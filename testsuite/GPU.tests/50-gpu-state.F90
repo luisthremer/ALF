@@ -307,10 +307,16 @@ contains
     Call accept_opt('Langevin')
 #endif
     Call refuse('HMC', 'HMC')
-    Call refuse('Global_moves', 'global moves')
-    Call refuse('Global_tau_moves', 'global moves')
-    Call refuse('N_Global_tau', 'global moves')
-    Call refuse('Propose_S0', 'Propose_S0')
+    Call refuse('Global_moves', 'Global_moves')
+#if defined(ALF_LA_HIP) || defined(ALF_LA_ONEMKL)
+    Call refuse('Global_tau_moves', 'not yet checked on GPU=amd and GPU=intel')
+    Call refuse('N_Global_tau', 'not yet checked on GPU=amd and GPU=intel')
+    Call refuse('Propose_S0', 'not yet checked on GPU=amd and GPU=intel')
+#else
+    Call accept_opt('Global_tau_moves')
+    Call accept_opt('N_Global_tau')
+    Call accept_opt('Propose_S0')
+#endif
     Call refuse('Sequential_MALA', 'MALA')
     Call refuse('Global_MALA_moves', 'MALA')
     Call refuse('Global_tau_MALA_moves', 'MALA')
