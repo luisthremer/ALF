@@ -3,17 +3,18 @@
 ! Checks per variant and matrix: info of the downstream ZUNMQR with the returned WORK/LWORK, Q*(D*R) = A*P,
 ! IPVT is a permutation (identity beyond N_part); variant 0 is bitwise QDRP_decompose; variant 3 with nb = 1
 ! makes ZGEQP3's pivots on graded matrices.
-! Matrices: seeded graded (shuffled columns), duplicated (tied) columns, Hilbert, rectangular N_part < Ndim;
+! Matrices: seeded graded (shuffled columns), tied column norms, Hilbert, rectangular N_part < Ndim;
 ! block sizes include a partial last block and nb > N_part.
 Program TEST_QDRP_PREPIVOT
   Use QDRP_mod, only: QDRP_decompose, QDRP_prepivot
   Implicit none
   Integer, parameter :: dp = Kind(0.d0)
-  Integer :: nfail, imat, iv, inb, Ndim, Npart, seed
+  Integer :: nfail, imat, iv, inb, Ndim, Npart
+  Integer(8) :: seed
   Integer, parameter :: nbs(4) = [1, 4, 7, 64]
 
   nfail = 0
-  seed = 12345
+  seed = 12345_8
   do imat = 1, 5
      select case (imat)
      case (1); Ndim = 48; Npart = 48    ! graded, square
@@ -41,8 +42,7 @@ Program TEST_QDRP_PREPIVOT
 contains
 
   real(dp) function rnd()
-    seed = mod(seed * 16807, 2147483647)
-    if (seed < 0) seed = seed + 2147483647
+    seed = mod(seed * 16807_8, 2147483647_8)   ! Park-Miller in 64-bit, no overflow
     rnd = dble(seed) / 2147483647.d0
   end function rnd
 
@@ -65,9 +65,9 @@ contains
           A(i,j) = cmplx(rnd() - 0.5d0, rnd() - 0.5d0, dp) * 10.d0**(-12.d0 * dble(j-1) / dble(n))
        enddo
     enddo
-    if (kind_ == 2) then   ! ties: columns 2k equal to columns 2k-1
+    if (kind_ == 2) then   ! ties: column 2k = conjg(column 2k-1), same 2-norm exactly, not collinear
        do j = 2, n, 2
-          A(:,j) = A(:,j-1)
+          A(:,j) = conjg(A(:,j-1))
        enddo
     endif
     do j = n, 2, -1        ! shuffle the columns
@@ -93,7 +93,7 @@ contains
     Integer :: LWORK, LWORK0, i, j, info
     Logical :: seen(Npart)
     Real(dp) :: err, nrmA
-    Integer :: s0
+    Integer(8) :: s0
 
     s0 = seed
     allocate(A(Ndim, Npart), M(Ndim, Npart), C(Ndim, Npart), D(Npart), TAU(Npart), IPVT(Ndim))

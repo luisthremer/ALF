@@ -31,7 +31,7 @@ the gate is the bitwise-unchanged default build.
 ## Checks (melmac, GNU -O3, reference BLAS)
 - Default build: 16 scenarios of `test_branch_parameters.json` byte-identical to `Code-modularity-CPU` 4853a472
   (`bitwise_vs_ref.py`); ctest 94/94.
-- Test `54-qdrp-prepivot` (default build, also Devel -fcheck=all -Werror): seeded graded / tied-column / Hilbert /
+- Test `54-qdrp-prepivot` (default build, also Devel -fcheck=all -Werror): seeded graded / tied-norm (column = conjg of its neighbour) / Hilbert /
   rectangular (40 x 25) / odd-size matrices, variants 1, 2 and 3 with nb = 1, 4, 7, 64: ZUNMQR with the returned
   WORK/LWORK gives Q (D R) = A P to 1e-13, IPVT a permutation with identity tail; variant 0 bitwise equal to
   `QDRP_decompose`; variant 3 nb = 1 makes exactly ZGEQP3's pivots (3 graded matrices).
