@@ -9,15 +9,19 @@
 Requirements per case: the info file of the active run says "ACTIVE (mirror, wraps and updates on the device path)" (cases that
 must stay inactive: an INACTIVE line with the expected reason, and then every output file byte-identical to 'disabled');
 confout_0 byte-identical to 'disabled' (the Markov chain is the CPU one for these short runs); every other output file equal to
-'disabled' to max(1e-11, 100 x Precision Green mean, Precision Green max) of the 'disabled' run (|x - y| / max(1, |y|)).  The 1e-11 is the round-off of the device
-kernels (e.g. FMA).  Since step 1d the device decomposition (ZGEQRF + ZUNMQR, column-norm pre-pivot) differs from the CPU one (ZGEQP3,
+'disabled' to tolerance_rule() (P2.4 step 3, one rule for every case, |x - y| / max(1, |y|)):
+  tol = max(1e-11, 100 x Precision Green mean of the 'disabled' run, 30 x null)
+null = largest scaled difference between two CPU-only runs of the same case (the 'disabled' run and one more with Nwrap halved: another
+stabilisation grid, same seeds), i.e. the round-off floor of the case itself.  The 1e-11 is the round-off of the device kernels (e.g. FMA).
+Since step 1d the device decomposition (ZGEQRF + ZUNMQR, column-norm pre-pivot) differs from the CPU one (ZGEQP3,
 ZUNGQR) in the last bits of G at every stabilisation point, and the wrap instability amplifies that by the factor that also makes the
 Precision Green line of the info file (mean deviation of the wrapped from the recomputed G) non-zero: 6e-11 for the Mz-Hubbard run
 below (observable differences 1e-10 .. 1e-9), 1e-14 for the SU(2) runs (differences 1e-14).  The criterion ties the tolerance to that
 noise floor of the run itself.  (The Precision Green means of 'active' and 'disabled' are printed: with Nwrap >= 25, where the
 wrap is unstable, the device wraps and updates of step 1c give a mean 4 - 6x that of the CPU, already without the device stabilisation.)
+Rule, data (396-cell campaign) and check script: docs/ai/phase2/GPU_TOLERANCE_RULE.md.
 Negative control (ALF_GPU_FAULT=upd, a deliberately wrong device
-update): the observables must then differ by more than 1e-8, i.e. the comparison can see an error.
+update): the observables must then differ by more than the tolerance rule's tol of the case (null run included), i.e. the rule rejects it.
 Step 1e (device observables and tau pass): every "ok" case also needs the info lines "GPU observables (step 1e): DEVICE" and
 "GPU tau pass (step 1e): ACTIVE" (Ltau = 1; "OFF, reason: Ltau /= 1" otherwise) and the counter "on-demand G copies ... D->H 0" (no host
 reader of G is left); the tau files (Green_tau, ...) are compared like all other files.  NOOBS_CASES are run a third time with
@@ -37,8 +41,9 @@ if it is on the PATH, otherwise skipped with a note."""
 import argparse, filecmp, os, re, shutil, subprocess, sys
 
 TOL = 1.0e-11          # round-off of the device kernels: |x - y| / max(1, |y|) over all numbers of an output file
+PG_FACTOR = 100.0      # tolerance rule: x Precision Green mean of the CPU run
+NULL_FACTOR = 30.0     # tolerance rule: x null (CPU-only pair of the same case, Nwrap halved)
 TOL_OBS = 1.0e-13      # device against host observables of the same chain: summation order only
-FAULT_SEEN = 1.0e-8    # a negative control must change the observables by more than this
 PREC_RATIO = 2.0       # "prec" cases: Precision Green mean of the device path at most this multiple of the CPU path's (KNOWN_ISSUES G10)
 TOL_PH = 1.0e-13       # tracked against LU phase of the CGR (same binary): the phases differ at rounding level (1e-15), observables by 1e-13
 PH_ABORT = 1.0e-8      # check mode limit
@@ -149,10 +154,6 @@ CASES = [
 ]
 
 
-# G7: Spin_Peierls 12x12 Part_scal round-off on CI runners, 2.2e-10 (run 46033748753); size-scaled rule in P2.4 step 3
-# per-case absolute floor of the tolerance (max(rule, floor)); the sp-delayed/submatrix floors since G11: the CPU run's Precision Green
-# mean fell 25x, the rule with it (1.7e-10 in the LOG build), while the device-vs-CPU difference stays at the G7 level (1.76e-10)
-TOL_FLOOR = {"sp-standard": 5.0e-10, "sp-delayed-N4": 5.0e-10, "sp-submatrix-N4": 5.0e-10}
 NOOBS_CASES = ("mz-standard", "su2-standard", "mz-h0", "mz-bilayer-honeycomb", "mz-lobs-all", "su2-symm-F")
 # step 1f: Mz-Hubbard (N_FL = 2, real), SU(2) Hubbard (N_FL = 1, complex phases of det U), both with Ltau = 1; large Nwrap; delayed
 PHASE_CASES = ("mz-standard", "su2-standard", "su2-nwrap25", "su2-delayed-N4")
@@ -221,6 +222,40 @@ def device_backend(d):
     return bool(m) and m.group(1) != "HOST"
 
 
+def tolerance_rule(pg_mean, null):
+    """the one GPU-vs-CPU tolerance of every case: max(1e-11, 100 x Precision Green mean of the CPU run, 30 x null); pg_mean / null
+    may be None (then that term is dropped)"""
+    return max(TOL, PG_FACTOR * (pg_mean or 0.0), NULL_FACTOR * (null or 0.0))
+
+
+def null_edits(edits, default_nwrap=10):
+    """parameter edits of the CPU-only null run: the case with Nwrap halved (1 -> 2), i.e. a different stabilisation grid"""
+    nw = int(edits.get("Nwrap", default_nwrap))
+    nn = nw // 2 if nw >= 2 else 2
+    if edits.get("Projector") == ".T.":
+        # Nwrap > Thtrot + 1 moves the host Tau_p to after the sweep (NST_IN = 0): a different measurement, not round-off, so the null
+        # keeps the same side of Thtrot + 1 (dtau = 0.1 in the Start parameters)
+        tht = int(round(float(edits.get("Theta", "10.d0").replace("d", "e").replace("D", "e")) / 0.1))
+        if nw > tht + 1:
+            nn = max(nn, tht + 2)
+    return dict(edits, Nwrap=str(nn))
+
+
+def null_level(d_cpu, d_null):
+    """null of a case: largest scaled difference over the numeric non-confout files of the two CPU-only run directories (confout may
+    differ in the last bits when the stabilisation grid changes: not an observable; the input files differ by Nwrap); None if a layout differs"""
+    worst = 0.0
+    for f in files(d_cpu):
+        fa, fb = os.path.join(d_cpu, f), os.path.join(d_null, f)
+        if f in ("parameters", "seeds") or f.startswith("confout") or f.endswith(".h5") or not os.path.exists(fb) or filecmp.cmp(fa, fb, shallow=False):
+            continue
+        dd = numdiff(fa, fb)
+        if dd is None:
+            return None
+        worst = max(worst, dd[1])
+    return worst
+
+
 def compare(a, b, strict, tol=TOL):
     """(files that are not within the rules, {file: (max abs diff, max scaled diff)} of the numeric files).  strict: every file
     byte-identical; else confout_* byte-identical and every other file equal to tol (scaled)."""
@@ -266,9 +301,11 @@ def main():
             runs["noobs"] = (a.exe, dict(env, ALF_GPU_DEBUG="1", ALF_GPU_NOOBS="1"))
         if a.ref_exe:
             runs["none"] = (a.ref_exe, {})
+        if expect in ("ok", "okh", "hostobs", "fault"):
+            runs["null"] = (a.exe, {"ALF_GPU_DISABLE": "1"})        # CPU-only, Nwrap halved: the round-off floor of the case
         for lab, (exe, e) in runs.items():
             dirs[lab] = os.path.join(a.work, label, lab)
-            prepare(dirs[lab], a.start, edits)
+            prepare(dirs[lab], a.start, null_edits(edits) if lab == "null" else edits)
             rc = run(exe, dirs[lab], e, a.mpiexec)
             if lab == "active":
                 rc_active = rc
@@ -323,21 +360,23 @@ def main():
         if not os.path.exists(os.path.join(dirs["active"], "confout_0")) and not os.path.exists(os.path.join(dirs["active"], "data.h5")):
             bad_case.append("no confout_0 / data.h5 in the active run")
         gp_act, gp_dis = green_precision(dirs["active"]), green_precision(dirs["disabled"])
-        # interim rule (KNOWN_ISSUES G7): the observables of two runs of the same chain differ by up to the largest wrap error, so
-        # the CPU run's Precision Green max is also accepted; the GPU run's max is not (it would hide a worse device path, G10)
-        tol = TOL if gp_dis is None else max(TOL, 100.0 * gp_dis[0], gp_dis[1])
-        tol = max(tol, TOL_FLOOR.get(label, 0.0))
+        # one rule (P2.4 step 3): max(1e-11, 100 x Precision Green mean of the CPU run, 30 x null); the GPU run's own Precision
+        # Green is not used (it would hide a worse device path, G10)
+        null = null_level(dirs["disabled"], dirs["null"]) if "null" in dirs else None
+        if "null" in dirs and null is None:
+            bad_case.append("null run (CPU, Nwrap halved): output layout differs from the 'disabled' run")
+        tol = tolerance_rule(gp_dis[0] if gp_dis else None, null)
         bad, diffs = compare(dirs["active"], dirs["disabled"], strict=expect.startswith("inactive:"), tol=tol)
         scal = ", ".join("%s %.3g / %.3g" % (f[:-5], diffs[f][0], diffs[f][1]) for f in ("Ener_scal", "Kin_scal", "Pot_scal")
                          if diffs.get(f) is not None)
         if expect == "fault":
-            # negative control: the comparison must see the injected error
-            seen = [f for f in files(dirs["active"]) if not f.startswith("confout") and (diffs.get(f) is None or diffs.get(f)[1] > FAULT_SEEN)]
+            # negative control: the rule itself must reject the injected error (some file beyond tol, with the null run of the case)
+            seen = [f for f in files(dirs["active"]) if not f.startswith("confout") and (diffs.get(f) is None or diffs.get(f)[1] > tol)]
             seen += [f for f in bad if not f.startswith("confout")]
             status = "OK (fault seen)" if seen else "FAILED (fault NOT seen)"
             if not seen:
-                bad_case.append("fault not visible in the observables")
-            print("%-16s active vs disabled: max abs / scaled diff (%s) %s" % (label, scal, status))
+                bad_case.append("fault not rejected by the tolerance rule (tol %.3g)" % tol)
+            print("%-16s active vs disabled: max abs / scaled diff (%s), tol %.2g %s" % (label, scal, tol, status))
         elif expect == "prec":
             ratio = gp_act[0] / gp_dis[0] if gp_act and gp_dis and gp_dis[0] > 0 else float("inf")
             if ratio > PREC_RATIO:
@@ -352,8 +391,8 @@ def main():
             status = "OK" if not bad and not bad_case else "FAILED"
             conf = "confout byte-identical" if "confout_0" in diffs and diffs["confout_0"][0] == 0.0 else "confout differs"
             worst = max([v[1] for f, v in diffs.items() if v is not None and not f.startswith("confout")] + [0.0])
-            gp = (", Precision Green mean active %.2g / disabled %.2g, max scaled diff of all files %.3g, tol %.2g"
-                  % (gp_act[0], gp_dis[0], worst, tol)) if gp_act and gp_dis else ""
+            gp = (", Precision Green mean active %.2g / disabled %.2g, null %.2g, max scaled diff of all files %.3g, tol %.2g"
+                  % (gp_act[0], gp_dis[0], null or 0.0, worst, tol)) if gp_act and gp_dis else ""
             print("%-16s active vs disabled: %s; max abs / scaled diff (%s)%s %s%s" % (label, conf, scal, gp, status,
                                                                                        (" [reason: %s]" % reason) if reason else ""))
             for b in bad:

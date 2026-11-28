@@ -4,7 +4,8 @@
   disabled  ALF_GPU_DISABLE=1 (CPU path)
 Verdict per case (printed as one TSV line, appended to <work>/results.tsv):
   works    info says "GPU path (gpu_state): ACTIVE", both runs exit 0, confout byte-identical, every other output file equal to
-           max(1e-11, 100 x Precision Green mean of the 'disabled' run) (same rule as testsuite/GPU.tests/gpu_e2e.py)
+           max(1e-11, 100 x Precision Green mean of the 'disabled' run, 30 x null) (same rule as testsuite/GPU.tests/gpu_e2e.py, P2.4 step 3;
+           null = scaled difference of 'disabled' and a third CPU-only run with Nwrap halved)
   refused  info says "INACTIVE, reason: ..." (reason quoted), both runs exit 0, every output file byte-identical to 'disabled'
   FAIL     anything else (exit code /= 0, active but outside the tolerance, inactive but files differ, unexpected state)
 The column 'expect' is what GPU_FEATURES.md predicted; MISMATCH marks a prediction that the run did not confirm.
@@ -108,9 +109,11 @@ def main():
         if only and label not in only:
             continue
         da, dd = os.path.join(a.work, label, "active"), os.path.join(a.work, label, "disabled")
-        prepare(da, a.start, edits, a.groups); prepare(dd, a.start, edits, a.groups)
+        dn = os.path.join(a.work, label, "null")
+        prepare(da, a.start, edits, a.groups); prepare(dd, a.start, edits, a.groups); prepare(dn, a.start, e2e.null_edits(edits), a.groups)
         rca, ta = run(a.exe, da, env, a.mpi, a.timeout)
         rcd, td = run(a.exe, dd, dict(env, ALF_GPU_DISABLE="1"), a.mpi, a.timeout)
+        rcn, _ = run(a.exe, dn, dict(env, ALF_GPU_DISABLE="1"), a.mpi, a.timeout) if rcd == 0 else (1, 0)    # null pair: CPU, Nwrap halved
         if a.restart and rca == 0 and rcd == 0:
             for d in (da, dd):
                 for f in os.listdir(d):
@@ -129,9 +132,10 @@ def main():
             detail += "; " + " | ".join(x.strip() for x in tail)[:300]
         else:
             bad, diffs, tol = [], {}, 1e-11
-            for sa, sd in zip(subdirs(da, a.groups), subdirs(dd, a.groups)):
+            for sa, sd, sn in zip(subdirs(da, a.groups), subdirs(dd, a.groups), subdirs(dn, a.groups)):
                 gp = e2e.green_precision(sd)
-                tol = max(tol, 100 * gp[0]) if gp else tol
+                nl = e2e.null_level(sd, sn) if rcn == 0 else None
+                tol = max(tol, e2e.tolerance_rule(gp[0] if gp else None, nl))
                 b, df = compare(sa, sd, state != "ACTIVE", tol, env.get("P25_CONFOUT_NUMERIC") == "1")
                 bad += b; diffs.update({os.path.basename(sa) + "/" + k: v for k, v in df.items()})
             mx = max([v[1] for v in diffs.values() if v] + [0.0])
