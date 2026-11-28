@@ -98,6 +98,8 @@ integration branch (`cm/dev/<feature>-integrate`) before the single canvas.
 | p26-langevin | Code-modularity-GPU | `4027f2e2` (2026-11-28) | `archive/cm/p26-langevin/dev` | `archive/cm/p26-langevin/feat` | Langevin part A: field type 3 vertices, force pass, storage reset on the device; CI 46151285947 |
 | p26-global | Code-modularity-GPU | `c5fe4bff` (2026-11-28) | `archive/cm/p26-global/dev` | `archive/cm/p26-global/feat` | Global_tau moves + Propose_S0 on the GPU path; Global_moves refused; CI 46159506885 |
 | p24-step3 | Code-modularity-GPU | `09318389` (2026-11-28) | `archive/cm/p24-step3/dev` | `archive/cm/p24-step3/feat` | One e2e tolerance rule max(1e-11, 100 PG, 30 null), TOL_FLOOR removed; la_device_sync/finalize; CI 46166148250 |
+| p262-scheme | Code-modularity-GPU | `59b9e427` (2026-11-28) | `archive/cm/p262-scheme/dev` | `archive/cm/p262-scheme/feat` | Sequential_scheme auto on the GPU path: submatrix if all vertices diagonal, else standard; CI 46171916510 |
+| p24-step4 | Code-modularity-GPU | `93665b06` (2026-11-29) | `archive/cm/p24-step4/dev` | `archive/cm/p24-step4/feat` | Timers_mod/ALF_TIMERS removed (last tree: tag `archive/timers-mod`); CI 46195759504 |
 | p26-g10-probe | — (deleted, Q18) | — | `archive/cm/p26-g10-probe/dev` | — | G10 probe branch, kept only as tag |
 
 ## Docs merged from `rd/` branches (no archive tags)
