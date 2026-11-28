@@ -74,11 +74,12 @@ Backends of gpu-port: NVIDIA = nvfortran OpenMP offload + cuBLAS/cuSOLVER; Intel
 | `Sequential_scheme = "auto"` | n/a | n/a | n/a | **refused**: `Sequential_scheme = "auto" is not supported on the GPU path` | `[serial/sch-auto]` |
 | Timed `N_delay = -1` with delayed/submatrix | untested | untested | untested | **refused**: `timed automatic N_delay (N_delay = -1) is not supported on the GPU path` | `[serial/sch-timed-N-1]` |
 | `Lowrank_cross_slice` | refused | refused | refused | n/a: the input reader stops (unknown namelist variable, exit 2) | `[serial/sch-lowrank-cross-slice]` |
-| Global moves (`Global_moves`, `Global_tau_moves`, `N_Global_tau` > 0) | refused | refused | refused | **refused**: `global moves are not supported on the GPU path` (continuous Hubbard ladder; discrete Hubbard `Global_moves = T` stops in the model on every path: `Global_move not implemented`) | `[serial/mv-global]`, `mv-global-tau`, `mv-global-discrete` |
+| Global moves (`Global_moves`) | refused | refused | refused | **refused** (P2.6 `p26-global`): `global moves (Global_moves) are not supported on the GPU path: no device-path model implements Global_move (Hubbard only for type-3 fields)`; discrete Hubbard `Global_moves = T` stops in the model on every path (`Global_move not implemented`). Port when field type 3 reaches the device: host-fallback hook in `Global_mod` | `[serial/mv-global]`, `mv-global-discrete`; ctest `gpu-state-refusals` |
+| Global tau moves (`Global_tau_moves`, `N_Global_tau` > 0, partial `Nt_sequential` range) | refused | refused | refused | **works** (P2.6 `p26-global`): `gpu_random_update` mirrors `Wrapgr_Random_update` (host proposal, standard device wraps and updates, INTERMEDIATE / FINAL modes, device copy of G for a rejected multi-flip move), `gpu_placegr` the H5 placement; same random numbers as the CPU. GPU=amd, GPU=intel: **refused** (`global tau moves / Propose_S0: not yet checked on GPU=amd and GPU=intel`) | ctest `gpu-state-e2e` `mz-gtau-*`, `z2-gtau*`, negative control `fault-gtau`; `52-global-tau-range` (H5) on the GPU path |
 | Langevin | refused | refused | refused | **works** (P2.6 `p26-langevin`, part A): force pass and storage reset on the device (`gpu_langevin_mod`); field update, S0, clipping and random numbers stay on the host in CPU order; with Ltau = 1 device observables are refused (Tau_m measures on the host); GPU=intel refuses (`Langevin: not yet verified on GPU=intel`) | `p26_runs/cases_langevin.py` |
 | HMC | refused | refused | refused | **refused**: `HMC is not supported on the GPU path` (part B) | `[serial/mv-hmc]` |
 | MALA (sequential, global, global-tau) | refused | refused | refused | **refused**: `MALA updates are not supported on the GPU path` (all three) | `[serial/mv-mala-seq]`, `mv-mala-global`, `mv-mala-global-tau` |
-| `Propose_S0` | refused | refused | refused | **refused**: `Propose_S0 is not supported on the GPU path` | `[serial/mv-propose-S0]` |
+| `Propose_S0` | refused | refused | refused | **works** (P2.6 `p26-global`): the T0 test of WRAPGRUP/DO was already mirrored, only the refusal went. GPU=amd, GPU=intel: **refused** (as global tau moves) | ctest `gpu-state-e2e` `mz-propose-s0*`, `z2-propose-s0` (type-1 vertices only, as on the CPU) |
 | **Stabilisation** | | | | | |
 | Default (pre-pivoted QR) | works | works | works | **works**: info `GPU stabilization (step 1d): ACTIVE`, CGR phase from the tracked reflector determinants (1f) | all `serial` Hubbard runs; ctest `gpu-stab-selftest`, `gpu-stab-selftest-nwrap7` |
 | `LOG` | host-assisted | same | same | **works** (host `ZGEQP3` in CGR, `STABLOG`): the whole case table (41 cases: 20 works, 19 refused, 2 stops) gives the same verdicts as the serial build | `[LOG/*]`; info `GPU tau pass ... CGR2_2 QR: host ZGEQP3 (STABLOG)` |
@@ -109,7 +110,7 @@ Backends of gpu-port: NVIDIA = nvfortran OpenMP offload + cuBLAS/cuSOLVER; Intel
 1. Everything that is not a Hubbard-like rank-1 diagonal vertex falls back to the CPU. Measured: **Kondo, tV, Spin_Peierls, Z2_Matter** stop at "Op_V not diagonal",
    **LRC** at field type 3; **Plain_Vanilla** (weight reconstruction) runs since P2.6 `p26-calcfl`. First: delayed/submatrix with rank > 1 and non-diagonal vertices
    (ROADMAP P2.6, ticket 407); LRC needs field type 3 (continuous), Plain_Vanilla the `Calc_Fl` weight reconstruction.
-2. Features that fall back by design and are covered by a test now: auto/timed N_delay, global moves, Langevin/HMC, MALA, `Propose_S0`, projector,
+2. Features that fall back by design and are covered by a test now: auto/timed N_delay, `Global_moves`, HMC, MALA, projector (global tau moves, `Propose_S0` run since P2.6 `p26-global`, Langevin since `p26-langevin`),
    STAB1/2 (refused and identical to the CPU path; STAB3 works since P2.6 `p26-stab`).
 3. Still untested after this round: HS field type 4, vertices of rank > 1 / differing field types / `g_t` (no stock model reaches those checks),
    time-dependent hopping and the defect model (not on this line), entanglement, a full-model run at N ~ 3000.
@@ -149,6 +150,30 @@ Evidence (melmac, gfortran, GPU=host, `OMP_NUM_THREADS=1`, Hubbard from `Scripts
 | **CUDA, Helma H100** (nvhpc 25.7, STAB3 GPU=nvidia build of cb921d86, preempt job 1468768, ~0.5 GPU-h in all) | ctest 147/147; GPU vs `ALF_GPU_DISABLE=1`: confout identical and observables within the rule at Mz L = 8 (2.7e-10, tol 2.3e-9), with submatrix, SU(2) L = 8, Mz L = 16 (1.7e-9, tol 4.2e-9); Precision Green GPU/CPU at L = 8 over 8 seeds 1.39 |
 | STAB3 GPU vs CPU, `confout` | byte-identical in every case (4x4 e2e set, L = 8 Mz / SU(2) / submatrix, L = 16, L = 8 Beta = 20 U = 8) |
 | STAB3 GPU vs CPU, observables (rule of `gpu_e2e.py`: max(1e-11, 100 x Precision Green mean of the CPU run)) | within the rule: 4x4 e2e set, SU(2) L = 8 (5e-13), Mz L = 16 (1.9e-10, tol 6.5e-9), Beta = 20 U = 8 (3.1e-4, tol 4.3e-4); **just above it** on the Start seed at Mz L = 8, also with submatrix: SpinXY_eq 7.5e-9 against 6.5e-9 (default build, same seed: 3.9e-9), because the GPU run's Precision Green there is 3.3x the CPU one |
+
+## P2.6 global: global tau moves and Propose_S0 (2026-11-28)
+
+Feature `p26-global` rebased on `Code-modularity-GPU` d8ec98eb (projector, G11, STAB3 included). Code commits: `gpu_update` device PlaceGR / H5, global tau moves (INTERMEDIATE mode, G backup `G_st_d`), `gpu_state` refusals + tests.
+
+**melmac (GPU=host / GPU=none, GNU)**
+- GPU=none: 16/16 models byte-identical to d8ec98eb.
+- GPU=host: identical except LRC and Hubbard_Global_moves (info line only: refusal text) and Z2_Matter (now on the GPU path; confout identical, observables within 7e-15).
+- ctest GPU=host: 159/159.
+- 51 GPU vs `ALF_GPU_DISABLE=1` comparisons (`extra.py`: L 4/8, N_Global_tau 1/4, full/partial range, 3 schemes, Ltau 0/1, CGR_LU=2, Z2, Spin_Peierls and Hubbard S0): all OK, confout identical; PG ratio GPU/CPU <= 2.2; fault-upd seen.
+
+**Helma H100 (GPU=nvidia, job 1476030, 12 min)**: ctest `gpu-|52-global` 56/56. GPU vs disabled, same seeds, confout identical in all cases:
+
+| case | max scaled diff (tol) | PG ratio | CPU time act / dis [s] |
+|---|---|---|---|
+| mz L8 gt4 partial | 3.3e-11 (7e-8) | 1.32 | 8.6 / 1.2 |
+| mz L8 gt4 full Ltau=1 | 6.2e-12 (3.7e-10) | 1.34 | 5.8 / 2.0 |
+| mz L8 gt4 partial submatrix | 3.3e-11 (7e-8) | 1.33 | 5.6 / 1.4 |
+| mz L16 gt8 partial | 1.9e-10 (1.4e-7) | 2.23 | 38.5 / 56.4 |
+| mz L16 gt8 partial submatrix | 1.8e-10 (1.4e-7) | 2.23 | 24.2 / 55.8 |
+| Z2 L8 gt | 1.8e-14 (1e-11) | 1.01 | 16.6 / 1.2 |
+| Spin_Peierls L12 Propose_S0 | 9.6e-11 (2.9e-9) | 1.61 | 20.2 / 7.3 |
+
+Open nit: `G_st_d` (Ndim^2 N_FL, 16 B) is allocated lazily and never freed. Global tau + projector on the device is not covered by a dedicated case.
 
 ## 3. Run evidence in the gpu-port docs (not repeated on the new line)
 
