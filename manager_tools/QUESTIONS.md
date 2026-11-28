@@ -52,3 +52,4 @@ Short form in `STATUS.md` ("Waiting for you"). Answer in the chat with the numbe
   `cm/dev/p26-g10-probe` (ff3812d1) deleted, kept as tag `archive/cm/p26-g10-probe/dev`. Q19: macOS Accelerate (AMX, FP64) backend
   + 1-page Metal note, branch `cm/feat/mac-accelerate`, new session. Grant: smuc-grant-bench updates
   `fassaad/juelich` SuperMUC_Phase2_Conversion_2026 with the final beta = 4 and beta = L reports.
+- **Q20:** "it is ok!" (owner chat 2026-11-28 ~13:40): SuperMUC grant benchmarks used about 60 node-hours instead of the ~8 approved; accepted in hindsight.
