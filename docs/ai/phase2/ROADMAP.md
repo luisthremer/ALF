@@ -73,7 +73,7 @@ Feature name `lowrank`. Source: fork `master_ai_cpu` (`8b18b95c`, LOWRANK in hoo
 The CPU line takes later CPU-only work; the GPU line merges the CPU line regularly
 (`Code-modularity-CPU` → `-GPU`, never the other way round).
 
-## P2.4 — GPU port onto Code-modularity-GPU (open; plan: [`P2_4_GPU_PLAN.md`](P2_4_GPU_PLAN.md))
+## P2.4 — GPU port onto Code-modularity-GPU (done 2026-11-28 except the Intel/SuperMUC checks listed in the plan; plan: [`P2_4_GPU_PLAN.md`](P2_4_GPU_PLAN.md))
 Existing GPU work to bring over (fork, state 2026-11-25):
 - `gpu-port` — general GPU code, backends `GPU=nvidia|intel|amd`, macros `ALF_LA_CUDA`,
   `ALF_LA_ONEMKL`, `ALF_LA_HIP`; docs in `docs/gpu/` (README, FEATURES, NOT_IMPLEMENTED,
@@ -93,6 +93,12 @@ Sub-phases, each a dev/canvas pair under `cm/dev/gpu-*`:
 4. **Consolidate**: canvas `cm/feat/gpu` with one task per commit, tree equal to the integrate
    tip, tested on every GPU machine, merge into `Code-modularity-GPU`, archive all branches.
 
+**Status (2026-11-28).** Steps 1a-1f (`fe2aec86` .. `b75f9d91`, see the archive in `BRANCHING.md`), 2 (vendor backends), 3 (`09318389`,
+one tolerance rule, `la_device_sync`/`la_device_finalize`) and the P2.6 features with P2.6.2 (`59b9e427`) are merged piecewise (no single
+`gpu-integrate` branch). Step 4 = `cm/feat/p24-step4`: `Timers_mod` / `ALF_TIMERS` removed (last tree: tag `archive/timers-mod`, base of
+CG-ALF T8); no dead code or duplicated helper was found in the `gpu_*` modules that is worth a commit (checked: `ALF_GPU_*` switches,
+`#if` branches, helper names).
+
 ## CPU-line queue (D4, owner 2026-11-26)
 gpu-port's unguarded CPU-path changes and other general features, each its own dev/canvas feature on
 `Code-modularity-CPU` (then merged into the GPU line), in this order unless the owner says otherwise:
@@ -100,7 +106,7 @@ gpu-port's unguarded CPU-path changes and other general features, each its own d
 2. `prepare_sim.py`: general PARALLEL_PARAMS helper (Q4a), newest version from gpu-port
    `Scripts_and_Parameters_files/Start_PP/` (327 lines), with the Helma documentation. Done: `Start_PP/` on the CPU line.
 3. `alf_exit` (clean exit path), `Trace_updates_mod`.
-4. `Timers_mod` / `ALF_TEAM_TIMERS` as base of the compile-time timing flag (CG-ALF T8).
+4. `Timers_mod` / `ALF_TEAM_TIMERS` as base of the compile-time timing flag (CG-ALF T8). Removed from the GPU line at P2.4 step 4; source in tag `archive/timers-mod`.
 5. MaxEnt `N_boot` (with the MaxEnt branch).
 6. `QR_PREPIVOT` variants 2/3 (variant 1 is a test-only flag in P2.4 1d/1e).
 Elsewhere: `Op_V_is_symmetric` rewrite = CG-ALF T3; `Lowrank_cross_slice` = CG-ALF T6 (research branch now).

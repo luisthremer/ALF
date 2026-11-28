@@ -1,6 +1,6 @@
 # P2.5 — GPU feature table (GPU=host column filled with run evidence)
 
-Draft of 2026-11-26 (read-only), evidence added 2026-11-26 on `Code-modularity-GPU` tip b0effdbd (P2.4 steps 1a-1f merged, GPU=host only).
+Draft of 2026-11-26 (read-only), evidence added 2026-11-26 on `Code-modularity-GPU` tip b0effdbd (P2.4 steps 1a-1f merged, GPU=host only). Tip at P2.4 step 4: see the section headers below (P2.6 / P2.6.2); `Timers_mod` removed there.
 Spec: ROADMAP.md section P2.5. It drives P2.6 (first: delayed/submatrix for every model).
 
 ## How to read it
