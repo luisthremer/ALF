@@ -53,11 +53,11 @@ module linalg_mod
   use iso_c_binding, only: c_loc, c_f_pointer
   use iso_fortran_env, only: int64
 #if defined(ALF_LA_ONEMKL)
-  use linalg_onemkl_mod, only: om_zgemm, om_zgemm_cr, om_ztrsm, om_zgeqrf, om_zunmqr, om_zgetrf, om_zgetri, om_zqrpp
+  use linalg_onemkl_mod, only: om_zgemm, om_zgemm_cr, om_ztrsm, om_zgeqrf, om_zunmqr, om_zgetrf, om_zgetri, om_zqrpp, om_finalize
 #endif
 #if defined(ALF_LA_CUDA)
   use linalg_cuda_mod, only: cu_zgemm, cu_zgemm_cr, cu_ztrsm, cu_zgeqrf, cu_zunmqr, cu_zgetrf, cu_zgetri, &
-       &                     cu_qrpp_on_device, cu_colnorms, cu_permute_cols
+       &                     cu_qrpp_on_device, cu_colnorms, cu_permute_cols, la_cuda_sync, la_cuda_finalize
 #endif
 #if defined(ALF_LA_HIP)
   use linalg_hip_mod, only: lh_pz, lh_pd, lh_pi, lh_dev, lh_zgemm, lh_zgemm_cr, lh_ztrsm, lh_zgeqrf, lh_zunmqr, lh_zqrpp, &
@@ -67,8 +67,28 @@ module linalg_mod
   private
   public :: la_dznrm2, la_zqrpp, la_zgemm, la_zgemm_cr, la_zhemm, la_ztrsm, la_ztrmm, la_zgemv, la_zgeru, la_zscal, la_zcopy, &
        &    la_zlacpy, la_zgetrf, la_zgetrs, la_zgetri, la_zgeqrf, la_zgeqp3, la_zungqr, la_zunmqr, &
-       &    la_zlaset, la_zlapmr, la_zlapmt, la_zgesvd, la_zheev, la_zgeev
+       &    la_zlaset, la_zlapmr, la_zlapmt, la_zgesvd, la_zheev, la_zgeev, &
+       &    la_device_sync, la_device_finalize
 contains
+  !> Vendor-neutral synchronisation point of the device backend: waits for the queued device work and checks deferred error
+  !> slots (CUDA: stream wait + cuSOLVER info slots).  No-op for GPU=none/host and for backends that need no explicit wait
+  !> (HIP: the wrappers synchronise themselves, ALF_HIP_ASYNC; oneMKL: queue drained inside its own calls).
+  subroutine la_device_sync()
+#if defined(ALF_LA_CUDA)
+    call la_cuda_sync()
+#endif
+  end subroutine la_device_sync
+
+  !> Vendor-neutral end of run for the backend: last sync, frees library handles and device scratch.  No-op without a backend.
+  subroutine la_device_finalize()
+#if defined(ALF_LA_ONEMKL)
+    call om_finalize()
+#endif
+#if defined(ALF_LA_CUDA)
+    call la_cuda_finalize()
+#endif
+  end subroutine la_device_finalize
+
   !> Euclidean norm of a complex vector (BLAS 1); used by the GPU path (pre-pivot of the stabilisation)
   real(kind=kind(0.d0)) function la_dznrm2(n, x, incx)
     integer, intent(in) :: n, incx

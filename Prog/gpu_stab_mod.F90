@@ -104,10 +104,7 @@ Module gpu_stab_mod
   Use wrapur_mod, only: WRAPUR
   Use wrapul_mod, only: WRAPUL
   Use cgr1_mod, only: CGR, CGRP
-  Use linalg_mod, only: la_zgemm, la_ztrsm, la_zunmqr, la_zgeqrf, la_zgetrf, la_zqrpp
-#if defined(ALF_LA_CUDA)
-  Use linalg_cuda_mod, only: la_cuda_sync
-#endif
+  Use linalg_mod, only: la_zgemm, la_ztrsm, la_zunmqr, la_zgeqrf, la_zgetrf, la_zqrpp, la_device_sync
 #if defined(ALF_LA_HIP)
   Use alf_hipk_mod, only: hk_enabled, hk_ident, hk_setd, hk_setl, hk_copyz, hk_scale_cols, hk_diagabs, hk_divrows, hk_phase, &
        &                  hk_scale_row1, hk_scale_col1, hk_triu, hk_perm, hk_perm_vec, hk_ct, hk_rowdiv, hk_colinv, hk_tpup, &
@@ -813,9 +810,7 @@ Contains
     else
        call dev_cgr(nfe, nvar)
     endif
-#if defined(ALF_LA_CUDA)
-    call la_cuda_sync()                            ! cuSOLVER info of this stabilisation, before its results are used
-#endif
+    call la_device_sync()                          ! (CUDA) cuSOLVER info of this stabilisation, before its results are used
     ! D->H: the phase (16 B)
     !$omp target update from(st_c(3:3))
     phase = st_c(3)
@@ -2381,9 +2376,7 @@ Contains
 
     n = s_N; np = s_nc(nfe); ld = s_npm
     call la_zgemm('C', 'N', np, np, n, z1, udw_U(1,1,1,nfe), n, udw_U(1,1,2,nfe), n, z0, p_S, ld)
-#if defined(ALF_LA_CUDA)
-    call la_cuda_sync()                                   ! S complete before the D->H
-#endif
+    call la_device_sync()                                 ! (CUDA) S complete before the D->H
     !$omp target update from(p_S)
     allocate(hS(np,np), hp(np))
     hS = p_S(1:np,1:np)                                   ! unmapped copy: linalg_mod takes the host path

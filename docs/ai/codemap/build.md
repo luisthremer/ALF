@@ -44,6 +44,8 @@ Verified 2026-11-25 by reading files; "unverified" marks anything not run.
 - `ALF_FLAGS_EXT`: extra flags appended everywhere (export before sourcing).
 - GNU opt flags: `-cpp -O3 -ffree-line-length-none -ffast-math -fopenmp`; `-std=f2008` for Prog/Analysis.
 - `configure.sh ... GPU=none|host` (GPU line `Code-modularity-GPU`, P2.4 step 1a): `GPU=host` builds the OpenMP device path (`gpu_*_mod`) running on the host; `GPU=none` (default) gives the CPU code unchanged. Vendor backends (`GPU=nvidia|intel|amd`) come with P2.4 step 2, see docs/ai/phase2/P2_4_GPU_PLAN.md.
+- GPU e2e tolerance (CI job `gpu_host`, ctest `gpu-state-e2e`, P2.4 step 3): one rule `max(1e-11, 100 x Precision Green mean, 30 x null)` with null = a CPU-only pair of the same case (Nwrap halved), run inside `gpu_e2e.py`; no per-case floors. Details and the 396-cell evidence: docs/ai/phase2/GPU_TOLERANCE_RULE.md.
+- Backend hooks (P2.4 step 3): common GPU code calls only `la_device_sync()` / `la_device_finalize()` of `linalg_mod` (CUDA: stream wait + cuSOLVER info check / handles freed; oneMKL: queue and scratch freed; HIP, host, none: no-op); no `ALF_LA_*` conditional around a sync or finalize in `gpu_*_mod`.
 - `GPU=amd` (P2.4 step 2), **experimental: KNOWN_ISSUES R2 open** (OpenMP target kernels unreliable on gfortran-14 amdgcn;
   the HIP replacements are mandatory). On the amd machine (MI210): `source configure.sh AMDGPU noMPI GPU=amd NO-INTERACTIVE && make`
   (MACHINE `AMDGPU` = GNU plus the toolchain under `ALF_AMD_HOME`, default `~/amd`: `env.sh` with the gcc 14 offload compiler,
