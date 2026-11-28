@@ -167,6 +167,7 @@ module Lowrank_update_mod
 
    public :: Lowrank_init, Lowrank_finalize, Lowrank_initialised, Lowrank_active, Lowrank_eligible, &
         &    Lowrank_pending, Lowrank_assert_flushed, Lowrank_max_pending_cols
+   public :: Lowrank_device_auto_std
    public :: Lowrank_static_N_delay, Lowrank_current_N_delay, Lowrank_set_N_delay, &
         &    Lowrank_tune_slice_begin, Lowrank_tune_slice_end
    public :: Lowrank_propose, Lowrank_accept, Upgrade_lowrank, Lowrank_wrap_hook, &
@@ -177,6 +178,7 @@ module Lowrank_update_mod
 
    ! ---- common state ----------------------------------------------------
    Logical              :: lr_initialised = .false.  ! true after Lowrank_init (any scheme)
+   Logical              :: lr_dev_auto_std = .false. ! P2.6.2: Sequential_scheme = auto resolved to standard by the GPU rule
    Integer              :: lr_scheme  = SCHEME_STANDARD
    Integer              :: lr_N_delay = 0
    Integer              :: N_cols_max = 0       ! allocated columns per flavour (capacity, see the header)
@@ -283,7 +285,18 @@ contains
 !>  Sequential vertex range (Nt_sequential_start/end); only used for max_pend of the automatic N_delay.
 !> \endverbatim
 !--------------------------------------------------------------------
-   subroutine Lowrank_init(scheme_name, N_delay, Nt_start, Nt_end, file_info)
+   Logical function Lowrank_device_auto_std()
+      Lowrank_device_auto_std = lr_dev_auto_std
+   end function Lowrank_device_auto_std
+
+   function lr_info_file_arg(file_info) result(f)
+      Character (len=*), optional, Intent(In) :: file_info
+      Character (len=64) :: f
+      f = "info"
+      if (present(file_info)) f = file_info
+   end function lr_info_file_arg
+
+   subroutine Lowrank_init(scheme_name, N_delay, Nt_start, Nt_end, file_info, on_device)
 
       Use Hamiltonian_main, only: Op_V, Ndim, N_FL, N_FL_eff
       Use Hamiltonian_main, only: Group_Comm
@@ -294,6 +307,7 @@ contains
       Integer,           Intent(In) :: N_delay
       Integer, optional, Intent(In) :: Nt_start, Nt_end
       Character (len=*), optional, Intent(In) :: file_info   ! default "info"
+      Logical,           optional, Intent(In) :: on_device   ! P2.6.2: "auto" follows the GPU rule (see below)
 
       Character (len=:), allocatable :: name
       Character (len=256)            :: line, line2, line_inel
@@ -304,6 +318,7 @@ contains
       if (lr_initialised) call Lowrank_assert_flushed("Lowrank_init")
       call Lowrank_finalize()
       lr_initialised = .true.
+      lr_dev_auto_std = .false.
 
       name = str_to_upper(trim(adjustl(scheme_name)))
       auto_scheme = .false.
@@ -366,6 +381,28 @@ contains
       ! auto: submatrix is the faster scheme for diagonal vertices; with non-diagonal (bond) vertices
       ! it flushes every such block at once (K_ND = 1) and delayed is faster (measured 2026-11-25:
       ! Hubbard 16x16 submatrix 9.8 s, delayed 10.1 s; tV 16x16 12.3 s / 10.3 s; Kondo 12x12 3.8 s / 2.7 s)
+      ! on the device (P2.6.2, docs/ai/phase2/GPU_SCHEME_RULE.md): submatrix if every vertex of the range is diagonal (Hubbard:
+      ! 5x on H100, 100x on MI210 against standard), else standard (tV, Kondo, Spin_Peierls: standard ~ submatrix on H100, faster
+      ! on MI210; delayed is the slowest on both)
+      if (auto_scheme .and. present(on_device)) then
+         if (on_device) then
+            if (nd_any) then
+               call Lowrank_finalize()
+               lr_initialised = .true.
+               lr_dev_auto_std = .true.
+               if (is_root(Group_Comm)) then
+                  line = 'Sequential scheme: AUTO -> STANDARD (GPU rule: non-diagonal vertices in the sequential range)'
+                  write(output_unit,'(A)') trim(line)
+                  Open(newunit=unit_info, file=lr_info_file_arg(file_info), status="unknown", position="append")
+                  write(unit_info,'(A)') trim(line)
+                  close(unit_info)
+               endif
+               return
+            endif
+            name = "AUTO -> SUBMATRIX (GPU rule)"
+            auto_scheme = .false.
+         endif
+      endif
       if (auto_scheme) then
          if (nd_any) then
             lr_scheme = SCHEME_DELAYED

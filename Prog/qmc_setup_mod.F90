@@ -74,6 +74,7 @@ Module qmc_setup_mod
   Use Hop_mod, only: Hop_mod_init
   Use Wrapgr_mod, only: Wrapgr_alloc
   Use lowrank_update_mod, only: Lowrank_init
+  Use Files_mod, only: str_to_upper
   Use set_random, only: Set_Random_number_Generator
   Use Langevin_HMC_mod, only: Langevin_HMC, Metropolis_Langevin
   Use Natural_Constants, only: Eps_small
@@ -330,6 +331,11 @@ Module qmc_setup_mod
       Character (len=*),   intent(in) :: file_info
 
       Call gpu_state_setup(walker, file_info)
+      ! P2.6.2: Sequential_scheme = auto on the device path follows the GPU rule (submatrix, or standard with non-diagonal
+      ! vertices): re-resolve it here, once the path is known to be active (the CPU rule of Setup_update_schemes stays otherwise)
+      If (gpu_active .and. str_to_upper(trim(adjustl(get_Sequential_scheme()))) == 'AUTO') &
+           & Call Lowrank_init(get_Sequential_scheme(), get_N_delay(), get_Nt_sequential_start(), get_Nt_sequential_end(), &
+           &                   file_info=file_info, on_device=.true.)
       ! kernel tuning variables and, with ALF_GPU_SELFTEST=2, the device wrap self-test
       If (gpu_active) Call gpu_wrap_hook()
       ! device stabilisation (on iff the device update path is active), then its self-test / fault controls

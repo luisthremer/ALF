@@ -28,7 +28,7 @@ CASES = [
  c("sch-delayed-N4", "works", {"Sequential_scheme": '"delayed"', "N_delay": "4"}),
  c("sch-submatrix-N4", "works", {"Sequential_scheme": '"submatrix"', "N_delay": "4"}),
  c("sch-delayed-N16-su2", "works", {"Mz": ".F.", "Sequential_scheme": '"delayed"', "N_delay": "16", "L1": "6", "L2": "6"}),
- c("sch-auto", "refused:auto", {"Sequential_scheme": '"auto"'}),
+ c("sch-auto", "works", {"Sequential_scheme": '"auto"'}),
  c("sch-timed-N-1", "refused:N_delay = -1", {"Sequential_scheme": '"delayed"', "N_delay": "-1"}),
  c("sch-lowrank-cross-slice", "stops", {"Lowrank_cross_slice": ".T."}, note="option does not exist on this line"),
  # --- moves that are refused

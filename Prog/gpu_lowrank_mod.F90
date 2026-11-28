@@ -69,7 +69,7 @@ Module gpu_lowrank_mod
   Use Files_mod, only: str_to_upper
   Use Hamiltonian_main, only: Ndim, N_FL, N_FL_eff, Calc_Fl_map, Op_V, nsigma
   Use QMC_runtime_var, only: get_Sequential_scheme
-  Use lowrank_update_mod, only: Lowrank_current_N_delay
+  Use lowrank_update_mod, only: Lowrank_current_N_delay, Lowrank_device_auto_std
   Use linalg_mod, only: la_zgemm
 #if defined(ALF_LA_HIP)
   Use alf_hipk_mod, only: hk_enabled, hk_blk_gather, hk_blk_scale, hk_sub_flush_gather, hk_dly_gpp, hk_dly_wrap
@@ -274,6 +274,12 @@ Contains
     case ('DELAYED')
        mode = LR_DELAYED
     case ('SUBMATRIX')
+       mode = LR_SUBMATRIX
+    case ('AUTO')
+       ! P2.6.2: resolved by Lowrank_init(..., on_device = .true.) in Setup_gpu: standard (non-diagonal vertices) or submatrix
+       if (Lowrank_device_auto_std()) then
+          mode = LR_STD; return
+       endif
        mode = LR_SUBMATRIX
     case default
        write(error_unit,*) 'gpu_lr_init: unknown Sequential_scheme "', trim(get_Sequential_scheme()), '"'

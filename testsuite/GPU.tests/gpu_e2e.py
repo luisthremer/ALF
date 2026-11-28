@@ -98,6 +98,10 @@ CASES = [
     ("kondo-standard", KONDO, {"ALF_GPU_SELFTEST": "2"}, "okh"),
     ("kondo-delayed-N4", dict(KONDO, Sequential_scheme='"delayed"', N_delay="4"), {}, "okh"),
     ("kondo-submatrix-N4", dict(KONDO, Sequential_scheme='"submatrix"', N_delay="4"), {}, "okh"),
+    # P2.6.2: Sequential_scheme = "auto" on the device path: Hubbard (diagonal vertices) -> submatrix, Kondo (non-diagonal) -> standard;
+    # same configuration as the explicit scheme (AUTO_REF below)
+    ("mz-auto-N4", {"Sequential_scheme": '"auto"', "N_delay": "4"}, {}, "ok"),
+    ("kondo-auto", dict(KONDO, Sequential_scheme='"auto"'), {}, "okh"),
     ("tV-standard", TV, {}, "okh"),
     ("tV-delayed-N4", dict(TV, Sequential_scheme='"delayed"', N_delay="4"), {}, "okh"),
     ("tV-submatrix-N4", dict(TV, Sequential_scheme='"submatrix"', N_delay="4"), {}, "okh"),
@@ -156,6 +160,9 @@ CASES = [
 
 NOOBS_CASES = ("mz-standard", "su2-standard", "mz-h0", "mz-bilayer-honeycomb", "mz-lobs-all", "su2-symm-F")
 # step 1f: Mz-Hubbard (N_FL = 2, real), SU(2) Hubbard (N_FL = 1, complex phases of det U), both with Ltau = 1; large Nwrap; delayed
+# P2.6.2: label -> (explicit-scheme case with the same edits, line of the info file of the active run)
+AUTO_REF = {"mz-auto-N4": ("mz-submatrix-N4", "Sequential scheme: AUTO -> SUBMATRIX (GPU rule)"),
+            "kondo-auto": ("kondo-standard", "Sequential scheme: AUTO -> STANDARD (GPU rule")}
 PHASE_CASES = ("mz-standard", "su2-standard", "su2-nwrap25", "su2-delayed-N4")
 PHASE_MODES = (("cgr0", "0", "CGR phase: tracked reflector determinants (no LU)"), ("cgr1", "1", "CGR phase: LU (ZGETRF)"),
                ("cgr2", "2", "CGR phase: tracked and LU, compared at every CGR (ALF_GPU_CGR_LU=2)"))
@@ -401,6 +408,20 @@ def main():
         for b in bad_case:
             print("    " + b)
         fail += bool(bad_case)
+        if label in AUTO_REF:
+            ref, want = AUTO_REF[label]
+            rdir = os.path.join(a.work, ref, "active")
+            bad_a = [] if want in info else ["info of the active run has no '%s'" % want]
+            if not os.path.isdir(rdir):
+                bad_a.append("reference case %s has not run" % ref)
+            else:
+                # byte for byte: same binary, same seeds, same scheme on the device (only the parameters file differs)
+                bad_a += ["auto vs %s: %s differs" % (ref, f) for f in files(dirs["active"]) if f != "parameters"
+                          and not (os.path.exists(os.path.join(rdir, f)) and filecmp.cmp(os.path.join(dirs["active"], f), os.path.join(rdir, f), shallow=False))]
+            print("%-16s auto vs explicit %s: %s" % (label, ref, "OK" if not bad_a else "FAILED"))
+            for b in bad_a:
+                print("    " + b)
+            fail += bool(bad_a)
         if "noobs" in dirs:
             ninfo = open(os.path.join(dirs["noobs"], "info"), errors="replace").read()
             tol_active = tol

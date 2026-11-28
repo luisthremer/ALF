@@ -119,6 +119,7 @@ green and the GPU checks passed. The table of P2.5 is updated at every merge.
 First (owner, Q4d): delayed and submatrix updates for every model (Kondo, tV, Spin_Peierls: non-diagonal and rank > 1
 vertices, `Calc_Fl` on the device; ticket 407 / "401-A", tag `archive/tickets/gpu-port-delayed-submatrix-rank-nd`),
 then a benchmark of which update scheme is fastest per model. Consistency across models has priority.
+P2.6.2 (scheme per model): done on `cm/feat/p262-scheme`: `Sequential_scheme = "auto"` on the GPU path picks submatrix (diagonal vertices) or standard (non-diagonal) from the campaign data, `GPU_SCHEME_RULE.md`; CPU auto unchanged.
 
 ## P2.7 — Archive discipline (every phase)
 After each merge: annotated tags `archive/cm/<x>/dev` and `archive/cm/<x>/feat` whose message says
