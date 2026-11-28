@@ -47,7 +47,7 @@
          implicit none
          private
          public :: Unit_cell, Lattice, Make_lattice, Fourier_K_to_R, &
-                   Fourier_R_to_K, Inv_K, Inv_R, Iscalar, npbc, Xnorm, Print_latt, &
+                   Fourier_R_to_K, FT_R_to_K_C_prepare, Inv_K, Inv_R, Iscalar, npbc, Xnorm, Print_latt, &
                    clear_lattice
 
          Type Unit_cell
@@ -66,6 +66,20 @@
             Real (Kind=Kind(0.d0)), pointer :: a1_p(:), a2_p(:), b1_p(:), b2_p(:), BZ1_p(:), BZ2_p(:), &
                  &                    L1_p(:), L2_p(:), b1_perp_p(:), b2_perp_p(:)
          end Type Lattice
+
+         ! Phase table of FT_R_to_K_C: ft_phase(nr,nk) = cmplx(cos(ang), sin(ang)), ang = -Iscalar(XK_p, IR_p), the very
+         ! numbers the direct sum computed in its inner loop (results are bitwise unchanged).  N*N complex (157 MB at 56x56),
+         ! built once per lattice, reused for every tau, orbital pair, observable and bin.  Cache of a few lattices, found by
+         ! value (N, list, listk, a and b vectors) so that copies of a Lattice and a reused address cannot give a stale table.
+         Integer, parameter :: FT_NCACHE = 4
+         Type FT_cache_t
+            Integer :: N = 0
+            Integer, allocatable :: list(:,:), listk(:,:)
+            Real (Kind=Kind(0.d0)) :: vec(8)
+            Complex (Kind=Kind(0.d0)), allocatable :: phase(:,:)
+         end Type FT_cache_t
+         Type (FT_cache_t), save :: ft_cache(FT_NCACHE)
+         Integer, save :: ft_next = 1
 
          Interface Iscalar
             module procedure Iscalar_II, Iscalar_IR, Iscalar_RR
@@ -876,6 +890,53 @@
          end subroutine FT_R_to_K
 
  !********
+         !> Build (or find) the phase table of a lattice.  Call it once before a parallel region that calls FT_R_to_K_C;
+         !> FT_R_to_K_C itself calls it too, which is only safe outside parallel regions.
+         subroutine FT_R_to_K_C_prepare( Latt, slot )
+
+           Implicit none
+
+           Type (Lattice), intent(in)  :: Latt
+           Integer, intent(out), optional :: slot
+
+           Real (Kind=Kind(0.d0)) :: XK_p(2), IR_p(2), ang, vec(8)
+           Integer :: LQ, nr, nk, i, s
+
+           LQ  = Latt%N
+           vec = [Latt%a1_p, Latt%a2_p, Latt%b1_p, Latt%b2_p]
+           s = 0
+           do i = 1, FT_NCACHE
+              if (ft_cache(i)%N == LQ .and. allocated(ft_cache(i)%phase)) then
+                 if (all(ft_cache(i)%vec == vec) .and. all(ft_cache(i)%list == Latt%list(1:LQ,:)) &
+                      & .and. all(ft_cache(i)%listk == Latt%listk(1:LQ,:))) then
+                    s = i; exit
+                 endif
+              endif
+           enddo
+           if (s == 0) then
+              s = ft_next
+              ft_next = mod(ft_next, FT_NCACHE) + 1
+              if (allocated(ft_cache(s)%phase)) deallocate(ft_cache(s)%phase, ft_cache(s)%list, ft_cache(s)%listk)
+              allocate(ft_cache(s)%phase(LQ,LQ), ft_cache(s)%list(LQ,2), ft_cache(s)%listk(LQ,2))
+              ft_cache(s)%N = LQ
+              ft_cache(s)%vec = vec
+              ft_cache(s)%list  = Latt%list(1:LQ,:)
+              ft_cache(s)%listk = Latt%listk(1:LQ,:)
+              !$OMP PARALLEL DO PRIVATE(nk, nr, XK_p, IR_p, ang) SCHEDULE(STATIC) IF(LQ >= 256)
+              do nk = 1,LQ
+                 XK_p =  dble(Latt%listk(nk,1))*Latt%b1_p + dble(Latt%listk(nk,2))*Latt%b2_p
+                 do nr = 1,LQ
+                    IR_p =  dble(Latt%list(nr,1))*Latt%a1_p + dble(Latt%list(nr,2))*Latt%a2_p
+                    ang = -Iscalar(XK_p,IR_p)
+                    ft_cache(s)%phase(nr,nk) = cmplx(cos(ang), sin(ang), kind(0.D0))
+                 enddo
+              enddo
+              !$OMP END PARALLEL DO
+           endif
+           if (present(slot)) slot = s
+
+         end subroutine FT_R_to_K_C_prepare
+
          subroutine FT_R_to_K_C( Xin_R, Xout_K, Latt)
 
            Implicit none
@@ -883,27 +944,21 @@
            Type (Lattice), intent(in)                  :: Latt
            Complex (Kind=Kind(0.d0)), Dimension(:)              :: Xin_R, Xout_K
            Complex (Kind=Kind(0.d0))                            :: X_MAT
-           Real    (Kind=Kind(0.d0))                            :: XK_p(2), IR_p(2), ang
 
-           Integer :: LQ, nr, nk
+           Integer :: LQ, nr, nk, s
 
            LQ     = Latt%N
-
-           !Write(6,*) 'Ltrot, norb ', Ltrot, norb
-           !Write(6,*) Xin_K(1,1)%el(1,1)
-           !Write(6,*) Xin_K(Latt%N,nb)%el(1,1)
+           Call FT_R_to_K_C_prepare(Latt, s)
 
            do nk = 1,LQ
-              XK_p =  dble(Latt%listk(nk,1))*Latt%b1_p + dble(Latt%listk(nk,2))*Latt%b2_p
               X_MAT = cmplx(0.d0,0.d0, kind(0.D0))
+              ! same order as the direct sum; with -ffast-math a vectorised reduction would reassociate it (last-bit changes)
+              !GCC$ novector
               do nr = 1,LQ
-                 IR_p =  dble(Latt%list(nr,1))*Latt%a1_p + dble(Latt%list(nr,2))*Latt%a2_p
-                 ang = -Iscalar(XK_p,IR_p)
- !                X_MAT = X_MAT + exp( cmplx(0.d0,-(Iscalar(XK_p,IR_p)), kind(0.D0)) ) *Xin_R(nr)
-                 X_MAT = X_MAT + cmplx(cos(ang), sin(ang), kind(0.D0)) * Xin_R(nr)
-             enddo
-             Xout_K(nk) = X_MAT/dble(LQ)
-          enddo
+                 X_MAT = X_MAT + ft_cache(s)%phase(nr,nk) * Xin_R(nr)
+              enddo
+              Xout_K(nk) = X_MAT/dble(LQ)
+           enddo
 
         end subroutine FT_R_to_K_C
 
