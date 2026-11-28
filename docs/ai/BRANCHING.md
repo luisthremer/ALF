@@ -92,6 +92,12 @@ integration branch (`cm/dev/<feature>-integrate`) before the single canvas.
 | p26-projector | Code-modularity-GPU | `562a24f0` (2026-11-27) | `archive/cm/p26-projector/*` | `archive/cm/p26-projector/*` | Projector (WF_L/WF_R, CGRP on the device); NBin test fix; `sp-standard` floor 5e-10 |
 | mac-accelerate | Code-modularity-CPU | `f777bd59` (2026-11-27) | `archive/cm/mac-accelerate/dev` | `archive/cm/mac-accelerate/feat` | Q19: `ALF_MAC_BLAS` (default Accelerate = unchanged), benchmark, Metal note; KNOWN_ISSUES MAC1 (f9de0972) |
 | gpu-g11 | Code-modularity-GPU | `c66dbe1e` (2026-11-27) | `archive/cm/gpu-g11/dev` | `archive/cm/gpu-g11/feat` | G11 on the device (`k_gen_accept` X/Tri) + CPU line f9de0972; 62-rank-r-precision delayed 18.1x -> 0.99x; floors 5e-10 for sp-delayed/submatrix-N4; CI 46070275942 |
+| intel-p26-check | Code-modularity-GPU | `34a31f2b` (2026-11-28) | — | `archive/cm/intel-p26-check/feat` | P2.5 Intel Max 1550 column of GPU_FEATURES (docs only); KNOWN_ISSUES G9 Max 1550 numbers |
+| p26-tempering | Code-modularity-GPU | `bca2d8e9` (2026-11-28) | — | `archive/cm/p26-tempering/feat` | Tempering (replica exchange without PP) on the GPU path, CI job gpu_host_tempering |
+| gpu-amd-g10 | Code-modularity-GPU | `1b27f175` (2026-11-28) | `archive/cm/gpu-amd-g10/dev` | `archive/cm/gpu-amd-g10/feat` | G10 on GPU=amd: HIP `alfhk_rk_accept` in Upgrade2's grouping; CI 46091222790 |
+| p26-langevin | Code-modularity-GPU | `4027f2e2` (2026-11-28) | `archive/cm/p26-langevin/dev` | `archive/cm/p26-langevin/feat` | Langevin part A: field type 3 vertices, force pass, storage reset on the device; CI 46151285947 |
+| p26-global | Code-modularity-GPU | `c5fe4bff` (2026-11-28) | `archive/cm/p26-global/dev` | `archive/cm/p26-global/feat` | Global_tau moves + Propose_S0 on the GPU path; Global_moves refused; CI 46159506885 |
+| p24-step3 | Code-modularity-GPU | `09318389` (2026-11-28) | `archive/cm/p24-step3/dev` | `archive/cm/p24-step3/feat` | One e2e tolerance rule max(1e-11, 100 PG, 30 null), TOL_FLOOR removed; la_device_sync/finalize; CI 46166148250 |
 | p26-g10-probe | — (deleted, Q18) | — | `archive/cm/p26-g10-probe/dev` | — | G10 probe branch, kept only as tag |
 
 ## Docs merged from `rd/` branches (no archive tags)
