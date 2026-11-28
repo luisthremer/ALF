@@ -615,10 +615,6 @@ Contains
        reason = 'MALA updates are not supported on the GPU path'; return
     endif
     scheme = str_to_upper(trim(adjustl(get_Sequential_scheme())))
-    if (scheme == 'AUTO') then
-       ! "auto" picks delayed or submatrix inside lowrank_update_mod; gpu_lowrank_mod knows only the explicit schemes.
-       reason = 'Sequential_scheme = "auto" is not supported on the GPU path'; return
-    endif
     if (get_N_delay() < 0 .and. scheme /= 'STANDARD') then
        ! Timed automatic N_delay: lowrank_update_mod times candidate values at run time; the device path uses the one N_delay
        ! Lowrank_current_N_delay() has at its first use, so the timed search stays on the CPU.
