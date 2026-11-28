@@ -31,3 +31,20 @@ At L=56 the ncu windows caught only GEMM and low-rank kernels; wrap/QR/LU at L=5
 | Several walkers per GPU, MPS | L=24 beta=24: 4.40 / 5.7 / 8.6 s for 1 / 2 / 4 walkers = x1.0 / 1.54 / 2.05 throughput; L=32 beta=32: 15.0 / 21.2 / 37.7 s = x1.0 / 1.41 / 1.59 |
 Same seeds in all processes, OMP_NUM_THREADS=1, 3-4 bins, median bin time. Needs code, not tested: fuse/batch the small kernels, GPU-side Ltau=1 measurement, GEMM shapes that keep the 32x32 tile.
 The ideas are in manager_tools/IDEAS.md on fork Code-modularity (214e0d7e).
+
+## Ltau=1 idle gaps at L=56 (A30, CUDA build, 2026-11-29)
+
+The 31 s GPU-idle gap after every sweep is **not** the device tau pass (that runs on the GPU) but the end-of-bin step `ham%Pr_obs`:
+
+| Step per bin (L=56, beta=4, Ltau=1, N_delay 64) | Time |
+|---|---|
+| sweep (stab 6.6 s, meas 39.2 s, other 8.3 s) | 54.3 s |
+| `gpu_obs_flush` (device to host copy) | 0.009 s |
+| `ham%Pr_obs` | 30.98 s |
+| `nsigma%out` | 0.006 s |
+
+Cause: `Print_bin_Latt` (Prog/observables_mod.F90) calls `Fourier_R_to_K` for every (tau, orbital pair, observable). `FT_R_to_K_C` (Libraries/Modules/lattices_v3_mod.F90) is a naive O(N^2) transform that evaluates cos/sin in the inner loop, single-threaded: about 3136^2 x 41 tau x (number of tau observables) terms per bin. Pure host CPU, no GPU use, no dependence on the next sweep.
+
+Fix options, cheapest first: (1) precompute the N x N phase table once and do one ZGEMM (or an FFT on the L1 x L2 grid) per observable; (2) OpenMP over the tau loop (16 cores); (3) run Pr_obs in a host thread while the next sweep runs (needs a second host buffer, serialised HDF5, MPI funnelled). Rounding-level differences only.
+
+Timing method: ALF_TIMERS build of a copy (prof_cc/tbuild), extra system_clock timers in main.F90 around the three calls; results in prof_cc/gap/timers.txt and prof_cc/gap2/run.log on nividia.
