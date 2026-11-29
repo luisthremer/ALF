@@ -61,4 +61,16 @@ if(Python3_FOUND AND NOT "${FLAG_LIST}" MATCHES "-D(MPI|TEMPERING|PARALLEL_PARAM
   fuzz_test(60-fuzz-confin-size FALSE confin_from_L6 confin_extra_lines confin_from_L2 ok_base)
   # data.h5 that HDF5 cannot open
   fuzz_test(61-fuzz-data-h5 TRUE datah5_truncated datah5_garbage h5_ok_restart)
+  # P2.8.2 parameter edges: Beta, Dtau, Ltrot, Nwrap, U, T, N_SUN, N_FL, Nt_sequential, N_delay, Theta, Projector
+  # (T = 0 was a segfault, Z11; not edge_Dtau_zero: nint(Beta/Dtau) traps in -ffpe-trap builds, Z12)
+  fuzz_test(62-fuzz-param-edges FALSE
+            edge_Beta_tiny edge_Beta_zero edge_Beta_neg edge_Beta_large edge_Dtau_large edge_Dtau_gt_Beta
+            edge_Ltrot_1 edge_Ltrot_2_Ltau edge_Nwrap_1 edge_Nwrap_gt_Ltrot edge_Nwrap_0 edge_Nwrap_neg
+            edge_Nwrap_not_divisor edge_U_0 edge_U_neg edge_U_huge edge_T_0 edge_T_neg edge_N_SUN_1
+            edge_N_SUN_3 edge_N_SUN_odd_Mz edge_N_SUN_4 edge_N_FL_2_noMz edge_N_FL_3 edge_Nt_seq_start_neg
+            edge_Nt_seq_end_gt_Ltrot edge_Nt_seq_start_gt_end edge_Nt_seq_partial_global_tau
+            edge_N_delay_0_delayed edge_N_delay_neg edge_N_delay_1 edge_N_delay_huge
+            edge_N_delay_huge_submatrix edge_scheme_unknown edge_Theta_0_proj edge_Theta_neg_proj
+            edge_Ltau_proj edge_proj_ok edge_Beta_gt_Theta_proj edge_NSweep_0 edge_NSweep_neg
+            edge_Checkerboard_Ltrot_odd)
 endif()

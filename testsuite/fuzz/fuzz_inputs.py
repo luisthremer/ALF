@@ -29,6 +29,7 @@ import subprocess
 import sys
 
 BASE = {"L1": 4, "L2": 4, "Beta": 1.0, "NSweep": 3, "NBin": 2, "Nwrap": 5, "Ltau": 0}
+OPTIONAL_QMC_KEYS = ("Sequential_scheme", "N_delay")
 OBS_FILES = ("Ener_scal", "Pot_scal", "Kin_scal", "Part_scal")
 NAN_RE = re.compile(r"(?i)\bnan\b|\binfinity\b|\binf\b")
 
@@ -37,6 +38,8 @@ def set_parameter(text, key, value):
     """Set every assignment of `key` (all namelists); value is written verbatim if str."""
     pattern = re.compile(r"^(\s*)%s(\s*)=\s*[^!\n]*" % re.escape(key), re.IGNORECASE | re.MULTILINE)
     new, n = pattern.subn(lambda m: "%s%s%s= %s " % (m.group(1), key, m.group(2), value), text)
+    if n == 0 and key in OPTIONAL_QMC_KEYS:  # not in the Start file: add to &VAR_QMC
+        return add_to_namelist(text, "VAR_QMC", "%s = %s" % (key, value))
     assert n > 0, "no key %s" % key
     return new
 
@@ -240,6 +243,50 @@ TEXT_CASES = [
     ("par_U2_nan", "stop", p(ham_U2="NaN")),
     ("par_Nwrap_huge", "stop?", p(Nwrap="2147483647")),
     ("par_N_Phi_huge", "stop?", p(N_Phi="2147483647")),
+    # --- P2.8.2 parameter edges (valid or absurd values: a clean stop or a finite run, never NaN / a crash / a hang)
+    ("edge_Beta_tiny", "stop?", p(Beta="1e-6")),
+    ("edge_Beta_zero", "stop", p(Beta="0.d0")),
+    ("edge_Beta_neg", "stop", p(Beta="-1.d0")),
+    ("edge_Beta_large", "stop?", p(Beta="40.d0", Nwrap="10", NSweep="1", NBin="1")),
+    ("edge_Dtau_large", "stop?", p(Dtau="1.0", Beta="2.0", Nwrap="1")),
+    ("edge_Dtau_gt_Beta", "stop?", p(Dtau="2.0", Beta="1.0", Nwrap="1")),
+    ("edge_Dtau_zero", "stop", p(Dtau="0.d0")),
+    ("edge_Ltrot_1", "run", p(Beta="0.1", Dtau="0.1", Nwrap="1")),
+    ("edge_Ltrot_2_Ltau", "stop?", p(Beta="0.2", Dtau="0.1", Nwrap="1", Ltau="1")),
+    ("edge_Nwrap_1", "run", p(Nwrap="1")),
+    ("edge_Nwrap_gt_Ltrot", "stop?", p(Nwrap="100")),
+    ("edge_Nwrap_0", "stop", p(Nwrap="0")),
+    ("edge_Nwrap_neg", "stop", p(Nwrap="-3")),
+    ("edge_Nwrap_not_divisor", "run", p(Nwrap="7")),
+    ("edge_U_0", "run", p(ham_U="0.d0")),
+    ("edge_U_neg", "run", p(ham_U="-4.d0")),
+    ("edge_U_huge", "stop?", p(ham_U="1e3")),
+    ("edge_T_0", "run", p(ham_T="0.d0")),
+    ("edge_T_neg", "stop?", p(ham_T="-1.d0")),
+    ("edge_N_SUN_1", "stop?", p(N_SUN="1", Mz=".F.")),
+    ("edge_N_SUN_3", "stop?", p(N_SUN="3", Mz=".F.")),
+    ("edge_N_SUN_odd_Mz", "stop", p(N_SUN="3", Mz=".T.")),
+    ("edge_N_SUN_4", "run", p(N_SUN="4", Mz=".F.")),
+    ("edge_N_FL_2_noMz", "stop?", p(N_FL="2", Mz=".F.")),
+    ("edge_N_FL_3", "stop?", p(N_FL="3")),
+    ("edge_Nt_seq_start_neg", "stop?", p(Nt_sequential_start="-5")),
+    ("edge_Nt_seq_end_gt_Ltrot", "stop?", p(Nt_sequential_end="1000")),
+    ("edge_Nt_seq_start_gt_end", "stop?", p(Nt_sequential_start="30", Nt_sequential_end="10")),
+    ("edge_Nt_seq_partial_global_tau", "stop?", p(Nt_sequential_start="0", Nt_sequential_end="10", Global_tau_moves=".T.")),
+    ("edge_N_delay_0_delayed", "stop?", p(Sequential_scheme='"delayed"', N_delay="0")),
+    ("edge_N_delay_neg", "stop?", p(Sequential_scheme='"delayed"', N_delay="-3")),
+    ("edge_N_delay_1", "run", p(Sequential_scheme='"delayed"', N_delay="1")),
+    ("edge_N_delay_huge", "stop?", p(Sequential_scheme='"delayed"', N_delay="100000")),
+    ("edge_N_delay_huge_submatrix", "stop?", p(Sequential_scheme='"submatrix"', N_delay="100000")),
+    ("edge_scheme_unknown", "stop", p(Sequential_scheme='"fastest"')),
+    ("edge_Theta_0_proj", "stop?", p(Projector=".T.", Theta="0.d0", Ltau="0")),
+    ("edge_Theta_neg_proj", "stop", p(Projector=".T.", Theta="-1.d0", Ltau="0")),
+    ("edge_Ltau_proj", "stop?", p(Projector=".T.", Theta="2.d0", Ltau="1")),
+    ("edge_proj_ok", "run", p(Projector=".T.", Theta="2.d0", Ltau="0")),
+    ("edge_Beta_gt_Theta_proj", "stop?", p(Projector=".T.", Theta="2.d0", Beta="50.d0", Ltau="0")),
+    ("edge_NSweep_0", "stop?", p(NSweep="0")),
+    ("edge_NSweep_neg", "stop?", p(NSweep="-1")),
+    ("edge_Checkerboard_Ltrot_odd", "run", p(Dtau="0.3", Beta="0.9", Nwrap="1")),
     # --- seeds
     ("seeds_missing", "stop", lambda d, t, c: write(d, "parameters", t)),
     ("seeds_empty", "stop", seeds("")),

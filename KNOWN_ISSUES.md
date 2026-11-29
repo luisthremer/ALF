@@ -63,6 +63,9 @@ fixed in a batch after each phase merge; **C** cosmetic or theoretical — fixed
 | Z8 | "Switch to LOG" message for absurd but finite inputs (U = 1e5, field 1e3) | C | open |
 | Z9 | Size limits: Ndim^2 in default integers, O(N^2) lattice tables | C | open (part of L3) |
 | Z10 | Namelist errors stop with the bare gfortran message ("End of file") | C | open |
+| Z11 | `ham_T = 0` (all hoppings zero, checkerboard): segfault in the checkerboard test (family tables never set up) | B | fixed in `cm/feat/p28-round2` |
+| Z12 | `nint(Beta/Dtau)` / `nint(Theta/Dtau)` trap (SIGFPE) in `-ffpe-trap=invalid` builds before the range checks (Dtau = 0 or 1e-300, Theta = 1e9); in every model file | C | open (extends Z9) |
+| Z13 | Beta not a multiple of Dtau accepted silently: simulated beta = Ltrot x Dtau (Beta = 1, Dtau = 2 runs at beta = 2; only the info line `dtau,Ltrot_eff` shows it) | C | open |
 | MAC1 | macOS: Homebrew reference LAPACK/BLAS 3.12 aborts Kondo 12x12 (G difference 107, Accelerate and OpenBLAS fine) | C | open, cause not investigated; see `docs/ai/phase2/MAC_ACCELERATE.md` |
 
 ## Determinant phase underflow for N >~ 3000 (L >~ 54) in CGR / DET_C
@@ -199,11 +202,44 @@ claude-bughunter plugin was not available in the session that ran this (triage b
 - **Z10. Namelist errors** (C, open). A missing namelist, an unknown key or a wrong type stops with the gfortran
   runtime error and the file and line of the READ ("End of file", "Cannot match namelist object name l3"), rc 2.
   Clear enough for a wrong key; "End of file" for a missing `&VAR_lattice` does not name the namelist.
+- **Z11. `ham_T = 0` segfaults** (B, P2.8.2). With every hopping zero (atomic limit) the Hubbard model sets
+  `N_bonds = 0` and no checkerboard families; `test_checkerboard_decomposition` still read `L_Fam(1)` (unallocated,
+  SIGSEGV; with `-fcheck=all` "Index '1' of dimension 1 of array 'this%l_fam' below lower bound"). **Fixed:** the test
+  returns at once if there is no bond. `ham_T = 0` then runs (finite output); regression test `62-fuzz-param-edges`.
+- **Z12. `nint` traps in trap builds** (C, open; P2.8.4). In a build with `-ffpe-trap=invalid,zero,overflow`: `Dtau = 0`,
+  `Dtau = 1e-300` and `Theta = 1e9` stop with SIGFPE in `Ltrot = nint(beta/dtau)` / `Thtrot = nint(theta/dtau)`
+  (every `Hamiltonian_*_smod.F90`) before the Ltrot checks of `Validate_Ham_Variables` can print their message; in normal
+  builds the message is clean. Fix = a range test before each `nint` in all model files (not done: touches every
+  Hamiltonian). Also in trap builds (by design, the trap does its job): `ham_U = 1e5 / 1e308`, `ham_T = 1e200`,
+  `ham_chem = 1e5`, continuous field 1e3 trap on overflow instead of the "Switch to LOG" stop of Z8.
+- **Z13. Beta not a multiple of Dtau** (C, open; P2.8.2). `Ltrot = nint(Beta/Dtau)`: `Beta = 1, Dtau = 2` simulates
+  beta = 2 (Ltrot = 1), Precision Green 4e-6, rc 0, no warning; the info file shows `Beta` and `dtau,Ltrot_eff` side by
+  side, nothing else. A warning needs Beta and Dtau in `Validate_Ham_Variables`, which are model variables.
 - **Checked and fine:** missing/empty parameters file, CRLF line ends, tabs, a UTF-8 BOM, duplicate keys (last wins),
   Beta/Dtau/Theta NaN, Inf, < 0, 1e-300 (Ltrot/Thtrot checks), Ltau, N_SUN, N_FL, L1/L2 out of range, unknown
   ham_name or lattice, seeds missing/empty/garbage/real/huge/binary (gfortran stops), seeds 0 and negative (run),
   confin empty/truncated/garbage/binary/too short/field 0, 3, 0.5, NaN as text, both confin_0 and confin_0.h5,
   continuous fields NaN/Inf (stopped, see Z8 for the message), `CPU_MAX < 0`, huge Nwrap, N_Phi, NSweep (runs).
+- **Round 2 (P2.8, 2026-11-29), checked and fine** (CPU line `c2c20f79`, GNU 14.2 on melmac, Apple gfortran 16 on the Mac):
+  - parameter edges (harness cases `edge_*`, 43 cases): Beta tiny / 0 / < 0 / 40, Dtau large and > Beta (Z13), Ltrot = 1 and 2 with
+    Ltau, Nwrap = 1, 7, > Ltrot, 0, < 0, U = 0, < 0, 1e3, T < 0, N_SUN 1, 3, 4, odd with Mz, N_FL 2 without Mz, 3, Nt_sequential
+    out of range / start > end, `Sequential_scheme` unknown, N_delay 0, 1, < 0, 100000 (delayed and submatrix), Theta 0, < 0,
+    Beta > Theta, Ltau = 1 with Projector, NSweep 0 / < 0: clean stop or finite run with Precision Green <= 1e-8 (4e-6 for Z13).
+  - `-ffpe-trap=invalid,zero,overflow -fcheck=all` Devel build: 102 of 103 CTest tests pass (the baseline fuzz test fails on Z12); the
+    whole fuzz harness (145 cases) finds only Z11 (before its fix), Z12 and the overflow traps of Z8.
+  - AddressSanitizer + UBSan build: the fuzz harness (142 cases, without the memory-limit cases) and the 16 `test_branch` scenarios:
+    no report, scenario output identical to the plain build to 4e-12 (confout identical).
+  - STAB1 / STAB2 / STAB3 / LOG against the default build, 16 scenarios, same seeds (`testsuite/Lowrank.tests/compare_stab.py`):
+    <= 5e-8 everywhere (Spin_Peierls 9e-9, rest <= 5e-11); HMC_1 differs by 2e-8 .. 4e-7 in all four (HMC trajectories amplify round-off,
+    confout differs; not a bug).
+  - delayed / submatrix against standard (`compare_schemes.py`, `--n-delay 0 3 -1`, test models, serial; tempering 2 replicas with
+    `--n-delay 0 3`): strict (confout byte-identical) and within tolerance.
+  - CPU_MAX truncation and restart: serial (4 truncation points), MPI 2 and 3 ranks, tempering 2 replicas on 4 ranks (3 points each):
+    every output file byte-identical to the uninterrupted run; ranks and replicas stop after the same bin. OMP_NUM_THREADS 2, 4, 8:
+    byte-identical to 1 thread.
+  - Not done: valgrind (no valgrind on melmac; the CI job `Valgrind GNU` covers it); ED reference for a second model (P2.8.7: no
+    ~200-line script written; the Hubbard chain stays the only ED reference, open); the claude-bughunter plugin (P2.8.8, needs the
+    owner to switch it on); attack 1 of the list (size limits) beyond Z9.
 - **Not checked:** MPI, tempering and PARALLEL_PARAMS input handling (several ranks reading partly corrupted files),
   models other than Hubbard, the analysis programs, the Intel compiler.
 
