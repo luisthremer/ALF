@@ -84,11 +84,11 @@ Module qmc_setup_mod
   Use iso8601_datetime_mod, only: iso8601_datetime
   Use iso_fortran_env, only: output_unit, error_unit
 #ifdef ALF_GPU
-  Use gpu_state_mod, only: gpu_state_setup, gpu_state_finalize, gpu_active
+  Use gpu_state_mod, only: gpu_state_setup, gpu_state_finalize, gpu_active, nsigma_d
   Use gpu_wrap_mod, only: gpu_wrap_hook
   Use gpu_lowrank_mod, only: gpu_lr_finalize
   Use gpu_update_mod, only: gpu_g_host_wrote
-  Use gpu_stab_mod, only: gpu_stab_on, gpu_stab_setup, gpu_stab_hook, gpu_stab_finalize, gpu_stab_put_udv
+  Use gpu_stab_mod, only: gpu_stab_on, gpu_stab_setup, gpu_stab_hook, gpu_stab_finalize, gpu_stab_put_udv, gpu_walker_finalize
   Use gpu_obs_mod, only: gpu_obs_report, gpu_obs_finalize
   Use gpu_tau_mod, only: gpu_tau_setup, gpu_tau_finalize
   Use gpu_langevin_mod, only: gpu_lang_register
@@ -355,6 +355,11 @@ Module qmc_setup_mod
     Subroutine Setup_gpu_stack(walker)
       Type (qmc_walker_t), intent(in) :: walker
 
+      ! fields of the active walker (gpu_state_setup copied those of walker 1; with N_walkers > 1 every walker has its own)
+      If (gpu_active) then
+         nsigma_d = nsigma%f
+         !$omp target update to(nsigma_d)
+      Endif
       If (gpu_stab_on) then
          ! H->D of udvst, udvl, udvr: built on the host once per run (Walker_init_stack, Walker_init_GR), the sweeps then keep them on the device;
          ! the wrapper also makes the tracked det(U) of every uploaded U (gpu_stab_mod)
@@ -375,6 +380,7 @@ Module qmc_setup_mod
       Call gpu_tau_finalize()
       Call gpu_obs_finalize()
       Call gpu_lr_finalize()          ! writes the update counts, frees the device arrays of the delayed/submatrix state
+      Call gpu_walker_finalize()
       Call gpu_stab_finalize()
       Call gpu_state_finalize()
     end Subroutine Finalize_gpu

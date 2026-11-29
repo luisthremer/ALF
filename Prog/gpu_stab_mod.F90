@@ -129,6 +129,7 @@ Module gpu_stab_mod
   Public :: gpu_stab_wrapur, gpu_stab_wrapul, gpu_stab_exchange, gpu_stab_store_l, gpu_stab_cgr, gpu_stab_recompute
   Public :: gpu_stab_reset_l, gpu_stab_reset_r, gpu_stab_reset_st, gpu_stab_put_udv, gpu_stab_untrack, gpu_stab_export_r
   Public :: gpu_temper_pre, gpu_temper_post
+  Public :: gpu_walker_store, gpu_walker_load, gpu_walker_finalize     ! T12 B1: device state per walker
   Public :: gpu_stab_load_l, gpu_stab_get_st          ! p26-langevin: read-only access to the storage
   Public :: gpu_lu_phase_select, k_det_phase, gpu_stab_hook, gpu_stab_selftest
   Public :: k_det_qr, k_det_phase_u, k_set_one      ! det tracking (tests)
@@ -165,6 +166,11 @@ Module gpu_stab_mod
   ! det tracking: det(U)/|det U| of every device slot U (udw: 1 udvl, 2 udvr; udv: udvst(nst)); the flag says that the value is valid
   Complex (Kind=Kind(0.d0)), Allocatable, Save :: udw_det(:,:), udv_det(:,:)    ! (2,nfe), (nstm,nfe), device
   Logical, Allocatable, Save :: w_det_ok(:,:), st_det_ok(:,:)                    ! host flags
+  ! T12 B1: chain state of the walkers that are not active (gpu_walker_store / gpu_walker_load; N_walkers > 1 only).
+  ! Device copies, not move_alloc: a mapped allocatable keeps its device address, the cached device pointers stay valid.
+  Complex (Kind=Kind(0.d0)), Allocatable, Save :: wk_c(:,:)     ! (G_d, udv_U/V/D, udw_U/V/D, nsigma_d, udw_det, udv_det, walker) device
+  Real    (Kind=Kind(0.d0)), Allocatable, Save :: wk_r(:,:)     ! (udv_L, udw_L, walker) device
+  Logical, Allocatable, Save :: wk_gd(:,:), wk_gh(:,:), wk_wd(:,:,:), wk_sd(:,:,:)   ! g_dev_ok, g_host_ok, w_det_ok, st_det_ok per walker
   Complex (Kind=Kind(0.d0)), Allocatable, Save :: st_work(:)                   ! LAPACK work space (queried once)
   Real    (Kind=Kind(0.d0)), Allocatable, Save :: st_r(:)                      ! scalars: 1-3 scale test, 4-7 precision numbers
   Real    (Kind=Kind(0.d0)), Allocatable, Save :: st_nrm(:), st_Lt(:)          ! log norms (STABLOG); L work vector
@@ -1286,6 +1292,97 @@ Contains
     call gpu_stab_put_udv(walker)
     call gpu_g_host_wrote()
   end subroutine gpu_temper_post
+
+!--------------------------------------------------------------------
+!> @brief
+!> T12 B1 (N_walkers > 1): the device chain state of walker iw (G, which copy of G is current, the UDV stacks with their
+!> tracked det(U), nsigma_d) is saved to (store) or restored from (load) slot iw of the wk_* arrays, device to device.
+!> Walkers run one after another, so the device scratch and the low-rank state (empty at a sweep boundary) are shared.
+!> Bitwise: the restored state is the state the walker left, so each chain runs exactly as a separate process would.
+!> @param[in] iw walker index, nw number of walkers in the process
+!--------------------------------------------------------------------
+  Subroutine gpu_walker_store(iw, nw)
+    Implicit none
+    Integer, intent(in) :: iw, nw
+    if (.not. gpu_active .or. nw == 1) return
+    if (gpu_lr_pending() /= 0) then
+       write(error_unit,*) 'gpu_walker_store: pending low-rank update at the walker switch'
+       call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
+    endif
+    call walker_xfer(iw, nw, .true.)
+  end subroutine gpu_walker_store
+
+  Subroutine gpu_walker_load(iw, nw)
+    Implicit none
+    Integer, intent(in) :: iw, nw
+    if (.not. gpu_active .or. nw == 1) return
+    if (gpu_env_is('ALF_GPU_FAULT', 'walker')) return     ! negative control: the next walker runs on the state of the last one
+    call walker_xfer(iw, nw, .false.)
+  end subroutine gpu_walker_load
+
+  Subroutine gpu_walker_finalize()
+    Implicit none
+    if (.not. allocated(wk_c)) return
+    !$omp target exit data map(delete: wk_c, wk_r)
+    deallocate(wk_c, wk_r, wk_gd, wk_gh)
+    if (allocated(wk_wd)) deallocate(wk_wd, wk_sd)
+  end subroutine gpu_walker_finalize
+
+  Subroutine walker_xfer(iw, nw, store)
+    Implicit none
+    Integer, intent(in) :: iw, nw
+    Logical, intent(in) :: store
+    Integer :: oc, orr
+    if (.not. allocated(wk_c)) then
+       oc = size(G_d) + size(udv_U) + size(udv_V) + size(udv_D) + size(udw_U) + size(udw_V) + size(udw_D) + size(nsigma_d)
+       if (gpu_stab_on) oc = oc + size(udw_det) + size(udv_det)
+       allocate(wk_c(oc, nw), wk_r(size(udv_L) + size(udw_L), nw), wk_gd(size(g_dev_ok), nw), wk_gh(size(g_host_ok), nw))
+       !$omp target enter data map(alloc: wk_c, wk_r)
+       if (gpu_stab_on) allocate(wk_wd(2, s_nfe, nw), wk_sd(s_nstm, s_nfe, nw))
+    endif
+    oc = 0; orr = 0
+    call xc(size(G_d), G_d)
+    call xc(size(udv_U), udv_U); call xc(size(udv_V), udv_V); call xc(size(udv_D), udv_D)
+    call xc(size(udw_U), udw_U); call xc(size(udw_V), udw_V); call xc(size(udw_D), udw_D)
+    call xc(size(nsigma_d), nsigma_d)
+    call xr(size(udv_L), udv_L); call xr(size(udw_L), udw_L)
+    if (store) then
+       wk_gd(:,iw) = g_dev_ok; wk_gh(:,iw) = g_host_ok
+    else
+       g_dev_ok = wk_gd(:,iw); g_host_ok = wk_gh(:,iw)
+       ! the host copy of nsigma_d is kept in step with the device one (the low-rank fast path reads it): D->H
+       ! (GPU=host shares the memory, so only an offload device sees a stale host copy here)
+       !$omp target update from(nsigma_d)
+    endif
+    if (.not. gpu_stab_on) return
+    call xc(size(udw_det), udw_det); call xc(size(udv_det), udv_det)
+    if (store) then
+       wk_wd(:,:,iw) = w_det_ok; wk_sd(:,:,iw) = st_det_ok
+    else
+       w_det_ok = wk_wd(:,:,iw); st_det_ok = wk_sd(:,:,iw)
+    endif
+  contains
+    Subroutine xc(n, a)
+      Integer, intent(in) :: n
+      Complex (Kind=Kind(0.d0)), intent(inout) :: a(n)
+      if (store) then
+         call k_copy_c(n, a, wk_c(oc+1, iw))
+      else
+         call k_copy_c(n, wk_c(oc+1, iw), a)
+      endif
+      oc = oc + n
+    end subroutine xc
+    Subroutine xr(n, a)
+      Integer, intent(in) :: n
+      Real (Kind=Kind(0.d0)), intent(inout) :: a(n)
+      if (store) then
+         call k_copy_r(n, a, wk_r(orr+1, iw))
+      else
+         call k_copy_r(n, wk_r(orr+1, iw), a)
+      endif
+      orr = orr + n
+    end subroutine xr
+  end subroutine walker_xfer
 
   !> det of the uploaded U (n x n, device) into d(1): QR of a copy in sA
   Subroutine upload_det(U, d)
