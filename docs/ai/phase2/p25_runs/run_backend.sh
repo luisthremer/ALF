@@ -11,8 +11,9 @@ R=$REPO/docs/ai/phase2/p25_runs; V=$W/var
 export OMP_TARGET_OFFLOAD=MANDATORY OMP_NUM_THREADS=1
 mkdir -p "$W"
 if [ "$MODE" = build ]; then
-  ( cd "$REPO" && source ./configure.sh $VMACH noMPI GPU=$VGPU NO-INTERACTIVE > "$W/main.cfg.log" 2>&1 && make -j$VJ > "$W/main.make.log" 2>&1 && echo "main: built" || echo "main: BUILD FAILED" )
+  # variants first: they copy REPO, which must still be unbuilt (a built tree would not be rebuilt with the other flags)
   bash $R/build_variants.sh "$REPO" "$V"
+  ( cd "$REPO" && source ./configure.sh $VMACH noMPI GPU=$VGPU NO-INTERACTIVE > "$W/main.cfg.log" 2>&1 && make -j$VJ > "$W/main.make.log" 2>&1 && echo "main: built" || echo "main: BUILD FAILED" )
 else
   bash $R/run_all.sh "$REPO" "$V" "$W/all" > "$W/run_all.log" 2>&1
   bash $R/run_p26.sh "$REPO" "$V" "$W/p26" > "$W/run_p26.log" 2>&1

@@ -1,6 +1,144 @@
 build	case	expect	verdict	gpu_state	vs_expect	info_reason	comparison	time_active/disabled	note
+MPI-np2	hub-mz-4x4	works	works	ACTIVE	OK		max scaled diff 1.06e-09 (tol 2.5e-08), 32 files	0.8s/0.6s	
+MPI-np2	hub-su2-4x4	works	works	ACTIVE	OK		max scaled diff 1.26e-13 (tol 1.0e-11), 24 files	0.7s/0.6s	
+MPI-np2	sch-delayed-N4	works	works	ACTIVE	OK		max scaled diff 1.06e-09 (tol 2.5e-08), 32 files	0.7s/0.6s	
+MPI-np2	sch-submatrix-N4	works	works	ACTIVE	OK		max scaled diff 1.06e-09 (tol 2.5e-08), 32 files	0.7s/0.6s	
+MPI-np2	mv-global	refused:global moves	refused	INACTIVE	OK	global moves (Global_moves) are not supported on the GPU path: no device-path model implements Global_move (Hubbard only for type-3 fields)	max scaled diff 0.00e+00 (tol 1.1e-10), 32 files	0.6s/0.6s	continuous fields (discrete Hubbard stops on every path)
+MPI-np2	mod-kondo	works	works	ACTIVE	OK		max scaled diff 1.14e-12 (tol 5.8e-11), 32 files	0.8s/0.7s	[expect updated to the P2.6 state]
 serial	restart-mz	works	works	ACTIVE	OK		max scaled diff 2.09e-09 (tol 5.8e-09), 32 files	0.3s/0.1s	restart
 serial	restart-su2-delayed	works	works	ACTIVE	OK		max scaled diff 2.48e-13 (tol 1.0e-11), 24 files	0.2s/0.1s	restart
+HDF5	hub-mz-4x4	works	works	ACTIVE	OK		max scaled diff 0.00e+00 (tol 5.8e-09), 4 files; .h5 via h5diff (exact for confout/refused, -d tol otherwise)	0.3s/0.1s	
+HDF5	hub-su2-4x4	works	works	ACTIVE	OK		max scaled diff 0.00e+00 (tol 1.0e-11), 4 files; .h5 via h5diff (exact for confout/refused, -d tol otherwise)	0.2s/0.1s	
+HDF5	sch-delayed-N4	works	works	ACTIVE	OK		max scaled diff 0.00e+00 (tol 5.8e-09), 4 files; .h5 via h5diff (exact for confout/refused, -d tol otherwise)	0.3s/0.1s	
+HDF5	mod-kondo	works	works	ACTIVE	OK		max scaled diff 0.00e+00 (tol 1.2e-11), 4 files; .h5 via h5diff (exact for confout/refused, -d tol otherwise)	0.4s/0.2s	[expect updated to the P2.6 state]
+PP-np2	grp-mz-4x4	works	works	ACTIVE	OK		max scaled diff 1.04e-09 (tol 2.8e-08), 60 files	0.7s/0.6s	
+PP-np2	grp-su2-4x4-delayed	works	works	ACTIVE	OK		max scaled diff 1.04e-13 (tol 1.0e-11), 44 files	0.7s/0.6s	
+QRREF	hub-mz-4x4	works	works	ACTIVE	OK		max scaled diff 2.09e-09 (tol 5.1e-08), 31 files	0.3s/0.1s	
+QRREF	hub-su2-4x4	works	works	ACTIVE	OK		max scaled diff 9.48e-14 (tol 1.0e-11), 23 files	0.2s/0.1s	
+QRREF	sch-delayed-N4	works	works	ACTIVE	OK		max scaled diff 2.09e-09 (tol 5.1e-08), 31 files	0.2s/0.1s	
+TEMPERING-np2	temper-mz-4x4	works	works	ACTIVE	OK		max scaled diff 8.47e-11 (tol 4.1e-09), 64 files	0.8s/0.6s	
+TEMPERING-np2	temper-su2-4x4-delayed	works	works	ACTIVE	OK		max scaled diff 1.01e-13 (tol 1.0e-11), 48 files	0.7s/0.6s	
+stab1	stab-mz-4x4	refused:STAB	refused	INACTIVE	OK	STAB1/STAB2 (legacy stabilization, reference only) are not supported on the GPU path: use the default, STAB3 or LOG	max scaled diff 0.00e+00 (tol 1.3e-07), 31 files	0.2s/0.2s	
+stab1	stab-su2-4x4	refused:STAB	refused	INACTIVE	OK	STAB1/STAB2 (legacy stabilization, reference only) are not supported on the GPU path: use the default, STAB3 or LOG	max scaled diff 0.00e+00 (tol 1.0e-11), 23 files	0.1s/0.1s	
+LOG	hub-mz-4x4	works	works	ACTIVE	OK		max scaled diff 7.35e-10 (tol 3.0e-08), 31 files	0.3s/0.2s	
+LOG	hub-mz-6x6-20sw	works	works	ACTIVE	OK		max scaled diff 5.06e-10 (tol 2.0e-08), 31 files	14.2s/4.5s	Start/parameters as shipped (20 sweeps, 5 bins)
+LOG	hub-su2-6x6-20sw	works	works	ACTIVE	OK		max scaled diff 1.87e-12 (tol 3.9e-11), 23 files	7.5s/2.4s	
+LOG	hub-mz-6x6	works	works	ACTIVE	OK		max scaled diff 2.74e-10 (tol 1.0e-08), 31 files	1.2s/0.4s	
+LOG	hub-su2-4x4	works	works	ACTIVE	OK		max scaled diff 7.60e-14 (tol 1.0e-11), 23 files	0.2s/0.1s	
+LOG	hub-su2-6x6	works	works	ACTIVE	OK		max scaled diff 1.97e-13 (tol 1.0e-11), 23 files	0.7s/0.2s	
+LOG	hub-nsun4-su2	works	works	ACTIVE	OK		max scaled diff 2.18e-13 (tol 1.2e-11), 23 files	0.2s/0.1s	N_SUN row
+LOG	hub-nsun4-mz	works	works	ACTIVE	OK		max scaled diff 2.60e-11 (tol 1.3e-09), 31 files	0.3s/0.1s	N_SUN row
+LOG	hub-complex-phiX	works	works	ACTIVE	OK		max scaled diff 1.05e-13 (tol 1.0e-11), 23 files	0.2s/0.1s	complex hopping
+LOG	hub-complex-flux	works	works	ACTIVE	OK		max scaled diff 1.76e-13 (tol 1.0e-11), 23 files	0.2s/0.1s	complex hopping, flux
+LOG	hub-ladder	works	works	ACTIVE	OK		max scaled diff 3.30e-11 (tol 6.4e-10), 31 files	0.2s/0.1s	
+LOG	hub-bilayer-square	works	works	ACTIVE	OK		max scaled diff 9.62e-13 (tol 2.1e-11), 23 files	0.6s/0.4s	
+LOG	hub-h0-pinning	works	works	ACTIVE	OK		max scaled diff 2.32e-10 (tol 1.2e-08), 33 files	0.3s/0.1s	
+LOG	hub-symm-F	works	works	ACTIVE	OK		max scaled diff 1.13e-13 (tol 1.0e-11), 23 files	0.1s/0.1s	
+LOG	hub-checkerboard-F	works	works	ACTIVE	OK		max scaled diff 2.46e-10 (tol 6.0e-09), 31 files	0.2s/0.2s	
+LOG	hub-ltau0	works	works	ACTIVE	OK		max scaled diff 7.92e-11 (tol 6.4e-09), 21 files	0.2s/0.1s	
+LOG	hub-lobs-window	works	works	ACTIVE	OK		max scaled diff 7.35e-10 (tol 3.0e-08), 31 files	0.2s/0.1s	LOBS_ST/LOBS_EN window
+LOG	sch-delayed-N4	works	works	ACTIVE	OK		max scaled diff 7.35e-10 (tol 3.0e-08), 31 files	0.2s/0.1s	
+LOG	sch-submatrix-N4	works	works	ACTIVE	OK		max scaled diff 7.35e-10 (tol 3.0e-08), 31 files	0.2s/0.1s	
+LOG	sch-delayed-N16-su2	works	works	ACTIVE	OK		max scaled diff 2.26e-13 (tol 1.0e-11), 23 files	0.7s/0.3s	
+LOG	sch-auto	works	works	ACTIVE	OK		max scaled diff 7.35e-10 (tol 3.0e-08), 31 files	0.2s/0.1s	
+LOG	sch-timed-N-1	refused:N_delay = -1	refused	INACTIVE	OK	timed automatic N_delay (N_delay = -1) is not supported on the GPU path	max scaled diff 0.00e+00 (tol 3.0e-08), 31 files	0.1s/0.1s	
+LOG	sch-lowrank-cross-slice	stops	stops	NOINFO	OK		exit codes active 2, disabled 2; ALF Copyright (C) 2016 - 2026 The ALF project contributors | This Program comes with ABSOLUTELY NO WARRANTY; for details see license.GPL | This is free software, and you are welcome to redistribute it under certain conditions.	0.0s/0.0s	option does not exist on this line
+LOG	mv-global	refused:global moves	refused	INACTIVE	OK	global moves (Global_moves) are not supported on the GPU path: no device-path model implements Global_move (Hubbard only for type-3 fields)	max scaled diff 0.00e+00 (tol 4.6e-11), 31 files	0.1s/0.1s	continuous fields (discrete Hubbard stops on every path)
+LOG	mv-global-discrete	stops	stops	INACTIVE	OK	global moves (Global_moves) are not supported on the GPU path: no device-path model implements Global_move (Hubbard only for type-3 fields)	exit codes active 6, disabled 6; Hamiltonians/Hamiltonian_Hubbard_smod.F90 (1140): | Error in Hamiltonian setup | Terminating program	0.0s/0.0s	Hubbard has no discrete global move: model stops, CPU and GPU path alike
+LOG	mv-global-tau	works	works	ACTIVE	OK		max scaled diff 5.25e-12 (tol 1.1e-10), 31 files	0.2s/0.1s	[expect updated to the P2.6 state]
+LOG	mv-propose-S0	works	works	ACTIVE	OK		max scaled diff 7.35e-10 (tol 3.0e-08), 31 files	0.3s/0.1s	[expect updated to the P2.6 state]
+LOG	mv-langevin	works	works	ACTIVE	OK		max scaled diff 1.87e-08 (tol 8.7e-07), 24 files (P25_CONFOUT_NUMERIC=1 rerun)	0.1s/0.1s	[expect updated to the P2.6 state]
+LOG	mv-hmc	refused	refused	INACTIVE	OK	HMC is not supported on the GPU path	max scaled diff 0.00e+00 (tol 1.7e-11), 23 files	0.1s/0.1s	[expect updated to the P2.6 state]
+LOG	mv-mala-seq	refused:MALA	refused	INACTIVE	OK	MALA updates are not supported on the GPU path	max scaled diff 0.00e+00 (tol 1.0e-11), 23 files	0.1s/0.1s	
+LOG	mv-mala-global	refused:MALA	refused	INACTIVE	OK	MALA updates are not supported on the GPU path	max scaled diff 0.00e+00 (tol 1.0e-11), 23 files	0.1s/0.1s	
+LOG	mv-mala-global-tau	refused:MALA	refused	INACTIVE	OK	MALA updates are not supported on the GPU path	max scaled diff 0.00e+00 (tol 1.0e-11), 23 files	0.1s/0.1s	
+LOG	mv-continuous-seq	works	works	ACTIVE	OK		max scaled diff 1.19e-13 (tol 1.0e-11), 23 files	0.2s/0.1s	HS field type 3 with sequential updates [expect updated to the P2.6 state]
+LOG	proj-hubbard	works	works	ACTIVE	OK		max scaled diff 5.65e-10 (tol 1.6e-08), 31 files	0.2s/0.1s	
+LOG	mod-plain-vanilla	works	works	ACTIVE	OK		max scaled diff 3.55e-14 (tol 1.0e-11), 31 files	0.1s/0.1s	[expect updated to the P2.6 state]
+LOG	mod-plain-vanilla-proj	works	works	ACTIVE	OK		max scaled diff 9.58e-13 (tol 1.7e-10), 21 files	0.4s/0.2s	
+LOG	mod-kondo	works	works	ACTIVE	OK		max scaled diff 3.11e-12 (tol 1.7e-10), 31 files	0.4s/0.2s	[expect updated to the P2.6 state]
+LOG	mod-tV	works	works	ACTIVE	OK		max scaled diff 3.16e-14 (tol 1.0e-11), 17 files	0.2s/0.1s	[expect updated to the P2.6 state]
+LOG	mod-Z2-matter	works	works	ACTIVE	OK		max scaled diff 3.33e-15 (tol 1.0e-11), 21 files	0.2s/0.1s	[expect updated to the P2.6 state]
+LOG	mod-LRC	works	works	ACTIVE	OK		max scaled diff 2.70e-14 (tol 1.0e-11), 18 files	0.1s/0.1s	[expect updated to the P2.6 state]
+LOG	mod-spin-peierls	works	works	ACTIVE	OK		max scaled diff 1.37e-10 (tol 1.1e-09), 21 files	0.6s/0.3s	[expect updated to the P2.6 state]
+stab3	stab-mz-4x4	works	works	ACTIVE	OK		max scaled diff 2.05e-09 (tol 5.2e-08), 31 files	0.3s/0.1s	[expect updated to the P2.6 state]
+stab3	stab-su2-4x4	works	works	ACTIVE	OK		max scaled diff 8.74e-14 (tol 1.0e-11), 23 files	0.2s/0.1s	[expect updated to the P2.6 state]
+stab2	stab-mz-4x4	refused:STAB	refused	INACTIVE	OK	STAB1/STAB2 (legacy stabilization, reference only) are not supported on the GPU path: use the default, STAB3 or LOG	max scaled diff 0.00e+00 (tol 2.0e-08), 31 files	0.1s/0.1s	
+stab2	stab-su2-4x4	refused:STAB	refused	INACTIVE	OK	STAB1/STAB2 (legacy stabilization, reference only) are not supported on the GPU path: use the default, STAB3 or LOG	max scaled diff 0.00e+00 (tol 1.0e-11), 23 files	0.1s/0.1s	
+serial	lang-ladder	works	works	ACTIVE	OK		max scaled diff 6.66e-15 (tol 1.0e-11), 22 files	0.1s/0.0s	
+serial	lang-ladder-tau	works	works	ACTIVE	OK		max scaled diff 1.26e-13 (tol 1.0e-11), 32 files	0.1s/0.1s	
+serial	lang-mz-4x4	works	works	ACTIVE	OK		max scaled diff 3.35e-13 (tol 9.5e-11), 22 files	0.1s/0.1s	
+serial	lang-su2-4x4	works	works	ACTIVE	OK		max scaled diff 3.70e-14 (tol 1.5e-11), 18 files	0.1s/0.0s	
+serial	lang-mz-4x4-tau	works	works	ACTIVE	OK		max scaled diff 7.23e-13 (tol 3.8e-11), 32 files	0.1s/0.1s	
+serial	lang-maxforce	works	works	ACTIVE	OK		max scaled diff 5.77e-15 (tol 4.7e-11), 22 files	0.1s/0.1s	
+serial	lang-mz-12x12	works	works	ACTIVE	OK		max scaled diff 4.71e-13 (tol 5.9e-11), 22 files	2.4s/0.8s	
+serial	lang-su2-12x12	works	works	ACTIVE	OK		max scaled diff 1.61e-12 (tol 7.5e-11), 18 files	1.3s/0.4s	
+serial	lrc-lang-4x4	works	works	ACTIVE	OK		max scaled diff 7.99e-15 (tol 1.0e-11), 19 files	0.1s/0.0s	
+serial	lrc-lang-12x12	works	works	ACTIVE	OK		max scaled diff 7.20e-14 (tol 1.0e-11), 19 files	0.7s/0.4s	
+TEMPERING-np2	tp-mz-std	works	works	ACTIVE	OK		max scaled diff 1.08e-10 (tol 3.2e-09), 64 files	0.8s/0.7s	
+TEMPERING-np2	tp-mz-dly4	works	works	ACTIVE	OK		max scaled diff 1.08e-10 (tol 3.3e-09), 64 files	0.8s/0.7s	
+TEMPERING-np2	tp-mz-sub4	works	works	ACTIVE	OK		max scaled diff 1.08e-10 (tol 3.3e-09), 64 files	0.7s/0.6s	
+TEMPERING-np2	tp-su2-sub4	works	works	ACTIVE	OK		max scaled diff 1.62e-13 (tol 1.0e-11), 48 files	0.7s/0.6s	
+TEMPERING-np2	tp-mz-ltau0	works	works	ACTIVE	OK		max scaled diff 3.13e-11 (tol 3.2e-09), 44 files	0.7s/0.6s	
+TEMPERING-np2	tp-mz-nex3	works	works	ACTIVE	OK		max scaled diff 1.78e-10 (tol 3.2e-09), 64 files	0.8s/0.7s	
+TEMPERING-np2	tp-mz-nodet	stops	stops	ACTIVE	OK		exit codes active 3, disabled 3; "abort". This may have caused other processes in the application to be | terminated by signals sent by prterun (as reported here). | --------------------------------------------------------------------------	0.5s/0.5s	S0-only weight is wrong for Hubbard U replicas: the CPU path stops too (unstable); both paths must stop alike
+TEMPERING-np2	tp-sp-sub4	works	works	ACTIVE	OK		max scaled diff 5.62e-11 (tol 1.7e-09), 44 files	1.1s/0.8s	P2.6 model (Spin_Peierls 6x6)
+TEMPERING-np2	tp-mz-8x8-sub16	works	works	ACTIVE	OK		max scaled diff 2.50e-10 (tol 7.3e-09), 64 files	5.6s/2.3s	bigger (device runs)
+TEMPERING-np2	tp-neg-temper	FAIL	FAIL	ACTIVE	OK		exit codes active 3, disabled 0; terminated by signals sent by prterun (as reported here). | -------------------------------------------------------------------------- |  	0.5s/0.6s	negative control: stale nsigma_d after the exchange
+serial	kondo-std	works	works	ACTIVE	OK		max scaled diff 2.54e-12 (tol 1.1e-10), 31 files	0.4s/0.2s	
+serial	kondo-dly4	works	works	ACTIVE	OK		max scaled diff 2.54e-12 (tol 1.1e-10), 31 files	0.4s/0.2s	
+serial	kondo-dly16	works	works	ACTIVE	OK		max scaled diff 2.54e-12 (tol 1.1e-10), 31 files	0.4s/0.2s	
+serial	kondo-sub4	works	works	ACTIVE	OK		max scaled diff 2.54e-12 (tol 1.1e-10), 31 files	0.4s/0.2s	
+serial	tV-std	works	works	ACTIVE	OK		max scaled diff 2.73e-13 (tol 1.0e-11), 17 files	0.2s/0.1s	
+serial	tV-dly4	works	works	ACTIVE	OK		max scaled diff 2.64e-14 (tol 1.0e-11), 17 files	0.2s/0.1s	
+serial	tV-dly16	works	works	ACTIVE	OK		max scaled diff 6.51e-14 (tol 1.0e-11), 17 files	0.2s/0.1s	
+serial	tV-sub4	works	works	ACTIVE	OK		max scaled diff 2.73e-13 (tol 1.0e-11), 17 files	0.2s/0.1s	
+serial	sp-std	works	works	ACTIVE	OK		max scaled diff 5.33e-11 (tol 5.6e-10), 21 files	0.6s/0.3s	
+serial	sp-dly4	works	works	ACTIVE	OK		max scaled diff 4.03e-11 (tol 2.3e-09), 21 files	0.6s/0.4s	
+serial	sp-dly16	works	works	ACTIVE	OK		max scaled diff 6.81e-11 (tol 4.0e-09), 21 files	0.6s/0.4s	
+serial	sp-sub4	works	works	ACTIVE	OK		max scaled diff 5.93e-11 (tol 1.4e-09), 21 files	0.6s/0.3s	
+serial	tV-std-tau	works	works	ACTIVE	OK		max scaled diff 2.73e-13 (tol 1.0e-11), 23 files	0.2s/0.1s	
+serial	hub-mz-4x4	works	works	ACTIVE	OK		max scaled diff 2.09e-09 (tol 5.1e-08), 31 files	0.3s/0.1s	
+serial	hub-dly4	works	works	ACTIVE	OK		max scaled diff 2.09e-09 (tol 5.1e-08), 31 files	0.2s/0.1s	
+serial	hub-sub4	works	works	ACTIVE	OK		max scaled diff 2.09e-09 (tol 5.1e-08), 31 files	0.2s/0.1s	
+serial	t3-mz-std	works	works	ACTIVE	OK		max scaled diff 6.23e-12 (tol 1.9e-10), 31 files	0.3s/0.2s	
+serial	t3-mz-dly4	works	works	ACTIVE	OK		max scaled diff 6.23e-12 (tol 1.9e-10), 31 files	0.3s/0.1s	
+serial	t3-mz-sub4	works	works	ACTIVE	OK		max scaled diff 6.23e-12 (tol 1.9e-10), 31 files	0.3s/0.1s	
+serial	t3-mz-8x8-dly16	works	works	ACTIVE	OK		max scaled diff 7.19e-12 (tol 2.7e-10), 31 files	6.2s/1.8s	
+serial	t3-mz-12x12	works	works	ACTIVE	OK		max scaled diff 1.11e-11 (tol 2.9e-10), 31 files	28.2s/7.4s	
+serial	t3-su2-std	works	works	ACTIVE	OK		max scaled diff 2.49e-13 (tol 1.0e-11), 23 files	0.2s/0.1s	
+serial	t3-su2-dly4	works	works	ACTIVE	OK		max scaled diff 2.53e-13 (tol 1.0e-11), 23 files	0.2s/0.1s	
+serial	t3-su2-sub4	works	works	ACTIVE	OK		max scaled diff 2.50e-13 (tol 1.0e-11), 23 files	0.2s/0.1s	
+serial	t3-su2-8x8-dly16	works	works	ACTIVE	OK		max scaled diff 1.77e-12 (tol 5.0e-11), 23 files	3.3s/0.9s	
+serial	t3-su2-12x12	works	works	ACTIVE	OK		max scaled diff 3.71e-12 (tol 7.4e-11), 23 files	14.3s/3.8s	
+serial	hub-mz-4x4	works	works	ACTIVE	OK		max scaled diff 2.09e-09 (tol 5.1e-08), 31 files	0.3s/0.1s	
+serial	hub-sub4	works	works	ACTIVE	OK		max scaled diff 2.09e-09 (tol 5.1e-08), 31 files	0.2s/0.1s	
+STAB3	kondo-std	works	works	ACTIVE	OK		max scaled diff 4.86e-12 (tol 6.5e-11), 31 files	0.4s/0.2s	
+STAB3	kondo-dly4	works	works	ACTIVE	OK		max scaled diff 4.86e-12 (tol 6.5e-11), 31 files	0.4s/0.2s	
+STAB3	kondo-dly16	works	works	ACTIVE	OK		max scaled diff 4.86e-12 (tol 6.5e-11), 31 files	0.4s/0.2s	
+STAB3	kondo-sub4	works	works	ACTIVE	OK		max scaled diff 4.86e-12 (tol 6.5e-11), 31 files	0.4s/0.2s	
+STAB3	tV-std	works	works	ACTIVE	OK		max scaled diff 1.83e-13 (tol 1.0e-11), 17 files	0.2s/0.1s	
+STAB3	tV-dly4	works	works	ACTIVE	OK		max scaled diff 3.58e-14 (tol 1.0e-11), 17 files	0.2s/0.1s	
+STAB3	tV-dly16	works	works	ACTIVE	OK		max scaled diff 1.23e-13 (tol 1.0e-11), 17 files	0.2s/0.1s	
+STAB3	tV-sub4	works	works	ACTIVE	OK		max scaled diff 1.83e-13 (tol 1.0e-11), 17 files	0.2s/0.1s	
+STAB3	sp-std	works	works	ACTIVE	OK		max scaled diff 3.96e-11 (tol 3.9e-10), 21 files	0.6s/0.3s	
+STAB3	sp-dly4	works	works	ACTIVE	OK		max scaled diff 1.92e-11 (tol 2.8e-10), 21 files	0.6s/0.3s	
+STAB3	sp-dly16	works	works	ACTIVE	OK		max scaled diff 2.36e-10 (tol 2.2e-09), 21 files	0.6s/0.4s	
+STAB3	sp-sub4	works	works	ACTIVE	OK		max scaled diff 2.68e-11 (tol 6.2e-10), 21 files	0.6s/0.3s	
+STAB3	tV-std-tau	works	works	ACTIVE	OK		max scaled diff 1.83e-13 (tol 1.0e-11), 23 files	0.2s/0.1s	
+STAB3	hub-mz-4x4	works	works	ACTIVE	OK		max scaled diff 2.05e-09 (tol 5.2e-08), 31 files	0.3s/0.1s	
+STAB3	hub-dly4	works	works	ACTIVE	OK		max scaled diff 2.05e-09 (tol 5.2e-08), 31 files	0.2s/0.1s	
+STAB3	hub-sub4	works	works	ACTIVE	OK		max scaled diff 2.05e-09 (tol 5.2e-08), 31 files	0.2s/0.1s	
+serial	pv-half-std	works	works	ACTIVE	OK		max scaled diff 2.89e-10 (tol 4.7e-09), 31 files	0.1s/0.1s	
+serial	pv-negU-std	works	works	ACTIVE	OK		max scaled diff 1.80e-14 (tol 1.0e-11), 31 files	0.1s/0.1s	
+serial	pv-half-dly4	works	works	ACTIVE	OK		max scaled diff 2.89e-10 (tol 4.7e-09), 31 files	0.1s/0.1s	
+serial	pv-negU-dly4	works	works	ACTIVE	OK		max scaled diff 1.80e-14 (tol 1.0e-11), 31 files	0.1s/0.1s	
+serial	pv-half-sub4	works	works	ACTIVE	OK		max scaled diff 2.89e-10 (tol 4.7e-09), 31 files	0.1s/0.1s	
+serial	pv-negU-sub4	works	works	ACTIVE	OK		max scaled diff 1.80e-14 (tol 1.0e-11), 31 files	0.1s/0.1s	
+serial	pv-negU-8x8-sub16	works	works	ACTIVE	OK		max scaled diff 3.02e-14 (tol 1.0e-11), 31 files	2.4s/2.1s	
+serial	pv-half-8x8-dly16	works	works	ACTIVE	OK		max scaled diff 5.23e-10 (tol 1.2e-08), 31 files	2.5s/2.1s	
+serial	hub-mz-4x4	works	works	ACTIVE	OK		max scaled diff 2.09e-09 (tol 5.1e-08), 31 files	0.3s/0.1s	
+serial	hub-sub4	works	works	ACTIVE	OK		max scaled diff 2.09e-09 (tol 5.1e-08), 31 files	0.2s/0.1s	
 serial	hub-mz-4x4	works	works	ACTIVE	OK		max scaled diff 2.09e-09 (tol 5.1e-08), 31 files	0.3s/0.1s	
 serial	hub-mz-6x6-20sw	works	works	ACTIVE	OK		max scaled diff 3.29e-10 (tol 6.2e-09), 31 files	14.4s/4.5s	Start/parameters as shipped (20 sweeps, 5 bins)
 serial	hub-su2-6x6-20sw	works	works	ACTIVE	OK		max scaled diff 1.37e-12 (tol 2.7e-11), 23 files	7.5s/2.4s	
@@ -42,77 +180,3 @@ serial	mod-tV	works	works	ACTIVE	OK		max scaled diff 2.73e-13 (tol 1.0e-11), 17 
 serial	mod-Z2-matter	works	works	ACTIVE	OK		max scaled diff 3.11e-15 (tol 1.0e-11), 21 files	0.2s/0.1s	
 serial	mod-LRC	works	works	ACTIVE	OK		max scaled diff 2.00e-14 (tol 1.0e-11), 18 files	0.1s/0.1s	
 serial	mod-spin-peierls	works	works	ACTIVE	OK		max scaled diff 5.33e-11 (tol 5.6e-10), 21 files	0.6s/0.4s	
-serial	kondo-std	works	works	ACTIVE	OK		max scaled diff 2.54e-12 (tol 1.1e-10), 31 files	0.4s/0.2s	
-serial	kondo-dly4	works	works	ACTIVE	OK		max scaled diff 2.54e-12 (tol 1.1e-10), 31 files	0.4s/0.2s	
-serial	kondo-dly16	works	works	ACTIVE	OK		max scaled diff 2.54e-12 (tol 1.1e-10), 31 files	0.4s/0.2s	
-serial	kondo-sub4	works	works	ACTIVE	OK		max scaled diff 2.54e-12 (tol 1.1e-10), 31 files	0.4s/0.2s	
-serial	tV-std	works	works	ACTIVE	OK		max scaled diff 2.73e-13 (tol 1.0e-11), 17 files	0.2s/0.1s	
-serial	tV-dly4	works	works	ACTIVE	OK		max scaled diff 2.64e-14 (tol 1.0e-11), 17 files	0.2s/0.1s	
-serial	tV-dly16	works	works	ACTIVE	OK		max scaled diff 6.51e-14 (tol 1.0e-11), 17 files	0.2s/0.1s	
-serial	tV-sub4	works	works	ACTIVE	OK		max scaled diff 2.73e-13 (tol 1.0e-11), 17 files	0.2s/0.1s	
-serial	sp-std	works	works	ACTIVE	OK		max scaled diff 5.33e-11 (tol 5.6e-10), 21 files	0.6s/0.3s	
-serial	sp-dly4	works	works	ACTIVE	OK		max scaled diff 4.03e-11 (tol 2.3e-09), 21 files	0.6s/0.4s	
-serial	sp-dly16	works	works	ACTIVE	OK		max scaled diff 6.81e-11 (tol 4.0e-09), 21 files	0.6s/0.4s	
-serial	sp-sub4	works	works	ACTIVE	OK		max scaled diff 5.93e-11 (tol 1.4e-09), 21 files	0.6s/0.3s	
-serial	tV-std-tau	works	works	ACTIVE	OK		max scaled diff 2.73e-13 (tol 1.0e-11), 23 files	0.2s/0.1s	
-serial	hub-mz-4x4	works	works	ACTIVE	OK		max scaled diff 2.09e-09 (tol 5.1e-08), 31 files	0.3s/0.1s	
-serial	hub-dly4	works	works	ACTIVE	OK		max scaled diff 2.09e-09 (tol 5.1e-08), 31 files	0.2s/0.1s	
-serial	hub-sub4	works	works	ACTIVE	OK		max scaled diff 2.09e-09 (tol 5.1e-08), 31 files	0.2s/0.1s	
-serial	pv-half-std	works	works	ACTIVE	OK		max scaled diff 2.89e-10 (tol 4.7e-09), 31 files	0.1s/0.1s	
-serial	pv-negU-std	works	works	ACTIVE	OK		max scaled diff 1.80e-14 (tol 1.0e-11), 31 files	0.1s/0.1s	
-serial	pv-half-dly4	works	works	ACTIVE	OK		max scaled diff 2.89e-10 (tol 4.7e-09), 31 files	0.1s/0.1s	
-serial	pv-negU-dly4	works	works	ACTIVE	OK		max scaled diff 1.80e-14 (tol 1.0e-11), 31 files	0.1s/0.1s	
-serial	pv-half-sub4	works	works	ACTIVE	OK		max scaled diff 2.89e-10 (tol 4.7e-09), 31 files	0.1s/0.1s	
-serial	pv-negU-sub4	works	works	ACTIVE	OK		max scaled diff 1.80e-14 (tol 1.0e-11), 31 files	0.1s/0.1s	
-serial	pv-negU-8x8-sub16	works	works	ACTIVE	OK		max scaled diff 3.02e-14 (tol 1.0e-11), 31 files	2.4s/2.1s	
-serial	pv-half-8x8-dly16	works	works	ACTIVE	OK		max scaled diff 5.23e-10 (tol 1.2e-08), 31 files	2.5s/2.1s	
-serial	hub-mz-4x4	works	works	ACTIVE	OK		max scaled diff 2.09e-09 (tol 5.1e-08), 31 files	0.3s/0.1s	
-serial	hub-sub4	works	works	ACTIVE	OK		max scaled diff 2.09e-09 (tol 5.1e-08), 31 files	0.2s/0.1s	
-serial	lang-ladder	works	works	ACTIVE	OK		max scaled diff 6.66e-15 (tol 1.0e-11), 22 files	0.1s/0.0s	
-serial	lang-ladder-tau	works	works	ACTIVE	OK		max scaled diff 1.26e-13 (tol 1.0e-11), 32 files	0.1s/0.1s	
-serial	lang-mz-4x4	works	works	ACTIVE	OK		max scaled diff 3.35e-13 (tol 9.5e-11), 22 files	0.1s/0.1s	
-serial	lang-su2-4x4	works	works	ACTIVE	OK		max scaled diff 3.70e-14 (tol 1.5e-11), 18 files	0.1s/0.0s	
-serial	lang-mz-4x4-tau	works	works	ACTIVE	OK		max scaled diff 7.23e-13 (tol 3.8e-11), 32 files	0.1s/0.1s	
-serial	lang-maxforce	works	works	ACTIVE	OK		max scaled diff 5.77e-15 (tol 4.7e-11), 22 files	0.1s/0.1s	
-serial	lang-mz-12x12	works	works	ACTIVE	OK		max scaled diff 4.71e-13 (tol 5.9e-11), 22 files	2.4s/0.8s	
-serial	lang-su2-12x12	works	works	ACTIVE	OK		max scaled diff 1.61e-12 (tol 7.5e-11), 18 files	1.3s/0.4s	
-serial	lrc-lang-4x4	works	works	ACTIVE	OK		max scaled diff 7.99e-15 (tol 1.0e-11), 19 files	0.1s/0.0s	
-serial	lrc-lang-12x12	works	works	ACTIVE	OK		max scaled diff 7.20e-14 (tol 1.0e-11), 19 files	0.7s/0.4s	
-serial	t3-mz-std	works	works	ACTIVE	OK		max scaled diff 6.23e-12 (tol 1.9e-10), 31 files	0.3s/0.2s	
-serial	t3-mz-dly4	works	works	ACTIVE	OK		max scaled diff 6.23e-12 (tol 1.9e-10), 31 files	0.3s/0.1s	
-serial	t3-mz-sub4	works	works	ACTIVE	OK		max scaled diff 6.23e-12 (tol 1.9e-10), 31 files	0.3s/0.1s	
-serial	t3-mz-8x8-dly16	works	works	ACTIVE	OK		max scaled diff 7.19e-12 (tol 2.7e-10), 31 files	6.2s/1.8s	
-serial	t3-mz-12x12	works	works	ACTIVE	OK		max scaled diff 1.11e-11 (tol 2.9e-10), 31 files	28.2s/7.4s	
-serial	t3-su2-std	works	works	ACTIVE	OK		max scaled diff 2.49e-13 (tol 1.0e-11), 23 files	0.2s/0.1s	
-serial	t3-su2-dly4	works	works	ACTIVE	OK		max scaled diff 2.53e-13 (tol 1.0e-11), 23 files	0.2s/0.1s	
-serial	t3-su2-sub4	works	works	ACTIVE	OK		max scaled diff 2.50e-13 (tol 1.0e-11), 23 files	0.2s/0.1s	
-serial	t3-su2-8x8-dly16	works	works	ACTIVE	OK		max scaled diff 1.77e-12 (tol 5.0e-11), 23 files	3.3s/0.9s	
-serial	t3-su2-12x12	works	works	ACTIVE	OK		max scaled diff 3.71e-12 (tol 7.4e-11), 23 files	14.3s/3.8s	
-serial	hub-mz-4x4	works	works	ACTIVE	OK		max scaled diff 2.09e-09 (tol 5.1e-08), 31 files	0.3s/0.1s	
-serial	hub-sub4	works	works	ACTIVE	OK		max scaled diff 2.09e-09 (tol 5.1e-08), 31 files	0.2s/0.1s	
-STAB3	kondo-std	works	works	ACTIVE	OK		max scaled diff 4.86e-12 (tol 6.5e-11), 31 files	0.4s/0.2s	
-STAB3	kondo-dly4	works	works	ACTIVE	OK		max scaled diff 4.86e-12 (tol 6.5e-11), 31 files	0.4s/0.2s	
-STAB3	kondo-dly16	works	works	ACTIVE	OK		max scaled diff 4.86e-12 (tol 6.5e-11), 31 files	0.4s/0.2s	
-STAB3	kondo-sub4	works	works	ACTIVE	OK		max scaled diff 4.86e-12 (tol 6.5e-11), 31 files	0.4s/0.2s	
-STAB3	tV-std	works	works	ACTIVE	OK		max scaled diff 1.83e-13 (tol 1.0e-11), 17 files	0.2s/0.1s	
-STAB3	tV-dly4	works	works	ACTIVE	OK		max scaled diff 3.58e-14 (tol 1.0e-11), 17 files	0.2s/0.1s	
-STAB3	tV-dly16	works	works	ACTIVE	OK		max scaled diff 1.23e-13 (tol 1.0e-11), 17 files	0.2s/0.1s	
-STAB3	tV-sub4	works	works	ACTIVE	OK		max scaled diff 1.83e-13 (tol 1.0e-11), 17 files	0.2s/0.1s	
-STAB3	sp-std	works	works	ACTIVE	OK		max scaled diff 3.96e-11 (tol 3.9e-10), 21 files	0.6s/0.3s	
-STAB3	sp-dly4	works	works	ACTIVE	OK		max scaled diff 1.92e-11 (tol 2.8e-10), 21 files	0.6s/0.3s	
-STAB3	sp-dly16	works	works	ACTIVE	OK		max scaled diff 2.36e-10 (tol 2.2e-09), 21 files	0.6s/0.4s	
-STAB3	sp-sub4	works	works	ACTIVE	OK		max scaled diff 2.68e-11 (tol 6.2e-10), 21 files	0.6s/0.3s	
-STAB3	tV-std-tau	works	works	ACTIVE	OK		max scaled diff 1.83e-13 (tol 1.0e-11), 23 files	0.2s/0.1s	
-STAB3	hub-mz-4x4	works	works	ACTIVE	OK		max scaled diff 2.05e-09 (tol 5.2e-08), 31 files	0.3s/0.1s	
-STAB3	hub-dly4	works	works	ACTIVE	OK		max scaled diff 2.05e-09 (tol 5.2e-08), 31 files	0.2s/0.1s	
-STAB3	hub-sub4	works	works	ACTIVE	OK		max scaled diff 2.05e-09 (tol 5.2e-08), 31 files	0.2s/0.1s	
-TEMPERING-np2	tp-mz-std	works	works	ACTIVE	OK		max scaled diff 1.08e-10 (tol 3.2e-09), 64 files	0.8s/0.7s	
-TEMPERING-np2	tp-mz-dly4	works	works	ACTIVE	OK		max scaled diff 1.08e-10 (tol 3.3e-09), 64 files	0.8s/0.7s	
-TEMPERING-np2	tp-mz-sub4	works	works	ACTIVE	OK		max scaled diff 1.08e-10 (tol 3.3e-09), 64 files	0.7s/0.6s	
-TEMPERING-np2	tp-su2-sub4	works	works	ACTIVE	OK		max scaled diff 1.62e-13 (tol 1.0e-11), 48 files	0.7s/0.6s	
-TEMPERING-np2	tp-mz-ltau0	works	works	ACTIVE	OK		max scaled diff 3.13e-11 (tol 3.2e-09), 44 files	0.7s/0.6s	
-TEMPERING-np2	tp-mz-nex3	works	works	ACTIVE	OK		max scaled diff 1.78e-10 (tol 3.2e-09), 64 files	0.8s/0.7s	
-TEMPERING-np2	tp-mz-nodet	stops	stops	ACTIVE	OK		exit codes active 3, disabled 3; "abort". This may have caused other processes in the application to be | terminated by signals sent by prterun (as reported here). | --------------------------------------------------------------------------	0.5s/0.5s	S0-only weight is wrong for Hubbard U replicas: the CPU path stops too (unstable); both paths must stop alike
-TEMPERING-np2	tp-sp-sub4	works	works	ACTIVE	OK		max scaled diff 5.62e-11 (tol 1.7e-09), 44 files	1.1s/0.8s	P2.6 model (Spin_Peierls 6x6)
-TEMPERING-np2	tp-mz-8x8-sub16	works	works	ACTIVE	OK		max scaled diff 2.50e-10 (tol 7.3e-09), 64 files	5.6s/2.3s	bigger (device runs)
-TEMPERING-np2	tp-neg-temper	FAIL	FAIL	ACTIVE	OK		exit codes active 3, disabled 0; terminated by signals sent by prterun (as reported here). | -------------------------------------------------------------------------- |  	0.5s/0.6s	negative control: stale nsigma_d after the exchange

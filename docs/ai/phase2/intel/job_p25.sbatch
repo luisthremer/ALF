@@ -25,6 +25,6 @@ tile 3 bash -c "for s in stab1 stab2 stab3; do $P --build \$s --exe $V/\$s/Prog/
 tile 4 bash -c "for c in cases_langevin cases_type3; do P25_CONFOUT_NUMERIC=1 $P --build serial --exe $X --work $O/t4_\$c $Q/\$c.py; done; $P --build QRREF --exe $V/qrref/Prog/ALF.out --work $O/t4_qrref --only hub-mz-4x4,hub-su2-4x4,sch-delayed-N4 $R/cases_main.py"
 tile 5 bash -c "$P --build MPI-np2 --exe $V/mpi/Prog/ALF.out --work $O/t5_mpi --mpi 2 --only hub-mz-4x4,hub-su2-4x4,sch-delayed-N4,sch-submatrix-N4,mv-global,mod-kondo $R/cases_main.py; $P --build PP-np2 --exe $V/pp/Prog/ALF.out --work $O/t5_pp --mpi 2 --groups 2 $R/cases_group.py"
 tile 6 bash -c "$P --build TEMPERING-np2 --exe $V/tempering/Prog/ALF.out --work $O/t6a --mpi 2 --groups 2 $R/cases_tempering.py; $P --build TEMPERING-np2 --exe $V/tempering/Prog/ALF.out --work $O/t6b --mpi 2 --groups 2 $Q/tempering/cases_tempering.py"
-tile 7 bash -c "if [ -x $V/hdf5/Prog/ALF.out ]; then export PATH=\$(ls -d $V/hdf5/HDF5/*/bin | head -1):\$PATH; $P --build HDF5 --exe $V/hdf5/Prog/ALF.out --work $O/t7 --only hub-mz-4x4,hub-su2-4x4,sch-delayed-N4,mod-kondo $R/cases_main.py; fi"
+tile 7 bash -c "if [ -x $V/hdf5/Prog/ALF.out ]; then module load hdf5/1.14.5-intel25; $P --build HDF5 --exe $V/hdf5/Prog/ALF.out --work $O/t7 --only hub-mz-4x4,hub-su2-4x4,sch-delayed-N4,mod-kondo $R/cases_main.py; fi"
 wait
 cat $(find $O -name results.tsv) > $O/results_max1550.tsv; wc -l $O/results_max1550.tsv
