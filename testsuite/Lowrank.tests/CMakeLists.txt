@@ -102,8 +102,9 @@ if(Python3_FOUND)
     set_tests_properties(62-rank-r-precision PROPERTIES PASS_REGULAR_EXPRESSION "PASS: rank-r precision" TIMEOUT 900)
   endif()
   # T12: 4 walkers in one process = 4 separate runs, chain by chain (confout byte-identical, also after a restart);
-  # in GPU builds this checks the device state per walker (gpu_walker_store / gpu_walker_load). Serial builds only.
-  if(LOWRANK_BUILD STREQUAL "serial")
+  # in GPU builds this checks the device state per walker (gpu_walker_store / gpu_walker_load). Serial builds only, not
+  # HDF5 (the gate compares the plain confout_<c> files).
+  if(LOWRANK_BUILD STREQUAL "serial" AND NOT "${FLAG_LIST}" MATCHES "-DHDF5")
     add_test(NAME walkers-gate
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../walkers/walker_gate.py
                      ${CMAKE_CURRENT_SOURCE_DIR}/../.. ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/ALF.out
