@@ -100,6 +100,9 @@ integration branch (`cm/dev/<feature>-integrate`) before the single canvas.
 | p24-step3 | Code-modularity-GPU | `09318389` (2026-11-28) | `archive/cm/p24-step3/dev` | `archive/cm/p24-step3/feat` | One e2e tolerance rule max(1e-11, 100 PG, 30 null), TOL_FLOOR removed; la_device_sync/finalize; CI 46166148250 |
 | p262-scheme | Code-modularity-GPU | `59b9e427` (2026-11-28) | `archive/cm/p262-scheme/dev` | `archive/cm/p262-scheme/feat` | Sequential_scheme auto on the GPU path: submatrix if all vertices diagonal, else standard; CI 46171916510 |
 | p24-step4 | Code-modularity-GPU | `93665b06` (2026-11-29) | `archive/cm/p24-step4/dev` | `archive/cm/p24-step4/feat` | Timers_mod/ALF_TIMERS removed (last tree: tag `archive/timers-mod`); CI 46195759504 |
+| p28-round2 | Code-modularity-CPU | `231de25f` (2026-11-29; into GPU `cc38c804`) | `archive/cm/p28-round2/dev` | `archive/cm/p28-round2/feat` | P2.8 round 2 bug hunt: parameter edges, fpe/fcheck/valgrind/ASan, differential, concurrency; Z11 fixed, Z12/Z13 open (C); CI 46203355698 |
+| ft-phase-table | Code-modularity-CPU | `74775b75` (2026-11-29; into GPU `06fca1d8`) | `archive/cm/ft-phase-table/dev` | `archive/cm/ft-phase-table/feat` | Fourier_R_to_K phase table + OpenMP over (tau, orbital pair), bitwise; 4x on the transform; OpenMP path skipped below 256 sites (valgrind), so threaded path not under valgrind; CI 46208882571 |
+| t12-walker-gpu-b | Code-modularity-GPU | `ef03adaf` (2026-11-29) | `archive/cm/t12-walker-gpu-b/dev` | `archive/cm/t12-walker-gpu-b/feat` | T12 part B: B0 batched ZGEMM bitwise on H100, B1 device state per walker (N_walkers > 1 on host/nvidia); B2 not done; CI 46216379761 |
 | p26-g10-probe | — (deleted, Q18) | — | `archive/cm/p26-g10-probe/dev` | — | G10 probe branch, kept only as tag |
 
 ## Docs merged from `rd/` branches (no archive tags)
