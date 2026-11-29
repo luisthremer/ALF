@@ -47,7 +47,7 @@ Sensitivity of the comparison: the negative controls of ctest `gpu-state-e2e` (`
 
 Findings of this round (KNOWN_ISSUES rows):
 - **R4 (class A, open)**: GPU=amd, `LOG` build, SU(2) Hubbard with `Ltau = 1`: `SpinZ_tau` is written with NaN on the device path, rc 0 (10 cases; `p25_runs/repro_amd_log_su2.sh`). Fix later.
-- **I1 (class B, open)**: GPU=intel, LRC cases abort with `double free or corruption` on the device path and with `ALF_GPU_DISABLE=1` (host code of the ifx build); CPU/host/nvidia/amd pass.
+- **I1 (class B, open)**: LRC cases abort with `double free or corruption` in the ifx build, with the device path, with `ALF_GPU_DISABLE=1`, and in an ifx GPU=none build (checked): not a GPU bug, a compiler/LRC host-code issue; gfortran CPU/host/nvidia/amd pass.
 - Not findings: amd refuses STAB3, tempering, global tau moves, Propose_S0, projector (R2 policy, refusal text in info); intel refuses Langevin, field type 3, global tau moves, Propose_S0, projector
   (`not yet verified on GPU=intel`).
 
@@ -91,7 +91,7 @@ Reading the rows that are not all-works:
 ## 2. What is still refused or untested (ranked by how often production needs it)
 
 1. **GPU=amd (R2 / R4)** — production needs it most where MI210 time is available: STAB3, tempering, global tau moves, Propose_S0, projector are refused; `LOG` + SU(2) + `Ltau = 1` writes NaN (R4, class A, open: the first fix).
-2. **GPU=intel** — Langevin and HS field type 3 (so LRC, Langevin, `t3-*`), global tau moves, Propose_S0 and the projector are refused as "not yet verified"; LRC aborts (I1). Port work is verification runs, not new kernels.
+2. **GPU=intel** — Langevin and HS field type 3 (so LRC, Langevin, `t3-*`), global tau moves, Propose_S0 and the projector are refused as "not yet verified"; LRC aborts in every ifx build (I1, also GPU=none). Port work is verification runs, not new kernels.
 3. **All GPUs** — `Global_moves` (needs field type 3 on the device and a host hook in `Global_mod`), timed `N_delay = -1`, HMC, MALA, STAB1/2 (kept refused by design, see P2.6 stab): fall back to the CPU, never wrong.
 4. **Untested, no stock model reaches them** (each needs a unit test that builds `Op_V` directly, > 150 lines per case: left untested in P2.5): HS field type 4 with diagonal operators, vertices with differing field types between flavours, time-dependent coupling `g_t`, a static element after a time-dependent one.
 5. **Not on this line / not run**: defect model with time-dependent hopping, entanglement (Renyi), a full-model run at N ~ 3000 (the det-phase fix is covered by unit tests only), tempering without determinant (stops everywhere).
@@ -241,7 +241,7 @@ Run evidence in the gpu-port docs (not repeated on the new line):
 
 ## 4. Open items for the owner / manager
 
-- R4 (class A, GPU=amd, `LOG` + SU(2) + `Ltau = 1`): open, fix is its own feature (reproducer `p25_runs/repro_amd_log_su2.sh`). I1 (class B, GPU=intel LRC abort): open; first check whether an ifx GPU=none build aborts too.
+- R4 (class A, GPU=amd, `LOG` + SU(2) + `Ltau = 1`): open, fix is its own feature (reproducer `p25_runs/repro_amd_log_su2.sh`). I1 (class B, LRC abort in every ifx build, also GPU=none): open.
 - Intel/amd refusals that only need verification runs: Langevin, field type 3, global tau moves, Propose_S0, projector, STAB3 (amd), tempering (amd).
 - Rows left untested for lack of a model: field type 4 diagonal, differing field types, `g_t`, static after time-dependent (a unit test that builds `Op_V` directly; not done in P2.5, > 150 lines per case).
 - The table must be refreshed at each merge of the GPU line: `run_backend.sh` on each machine, then `make_features_table.py`.
