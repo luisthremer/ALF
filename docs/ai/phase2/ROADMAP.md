@@ -148,6 +148,10 @@ Attack list (each a task; split into parallel subagents):
    thread counts, GPU streams.
 7. **Statistics:** long runs against ED (`test_vs_ed`) for every model; error bars must cover the
    exact value at the expected rate.
+**Status (2026-11-29).** Round 1 (`cm/feat/p28-fuzz`): input fuzzing, Z1-Z7 fixed. Round 2 (`cm/feat/p28-round2`): parameter edges (43 harness
+cases, Z11 fixed: `ham_T = 0` segfault; Z12, Z13 open, class C), trap / `-fcheck=all` / ASan runs of the fuzz harness and the 16 scenarios,
+STAB1/2/3/LOG differential (`compare_stab.py`), scheme comparison extended, CPU_MAX truncation and OpenMP threads (MPI, tempering): no class A
+finding. Open: ED for a second model (P2.8.7), valgrind locally, plugin (P2.8.8). Details: `KNOWN_ISSUES.md`.
 First switch the plugin back on (disabled 2026-11-26 until P2.8): `claude plugin enable claude-bughunter@elementalsouls`.
 **Subagent with Claude-BugHunter** (owner instruction): one subagent loads the plugin
 `claude-bughunter@elementalsouls` and applies its hunting method to ALF — `bb-methodology`

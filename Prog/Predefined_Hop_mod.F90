@@ -178,6 +178,8 @@
         Integer              :: maxl, i, j, n1, n2, unit1, bond1, site1a, site1b, unit2, bond2, site2a, site2b
 
         test_checkerboard_decomposition = .true.
+        ! No bond (all hoppings zero, e.g. ham_T = 0): no family was set up, nothing to check
+        if (this%N_bonds < 1) return
         allocate(all_bonds(Latt%N, this%N_bonds))
         all_bonds = .false.
 
