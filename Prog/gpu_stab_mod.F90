@@ -1350,6 +1350,9 @@ Contains
        wk_gd(:,iw) = g_dev_ok; wk_gh(:,iw) = g_host_ok
     else
        g_dev_ok = wk_gd(:,iw); g_host_ok = wk_gh(:,iw)
+       ! the host copy of nsigma_d is kept in step with the device one (the low-rank fast path reads it): D->H
+       ! (GPU=host shares the memory, so only an offload device sees a stale host copy here)
+       !$omp target update from(nsigma_d)
     endif
     if (.not. gpu_stab_on) return
     call xc(size(udw_det), udw_det); call xc(size(udv_det), udv_det)
