@@ -1,0 +1,182 @@
+build	case	expect	verdict	gpu_state	vs_expect	info_reason	comparison	time_active/disabled	note
+stab2	stab-mz-4x4	refused:STAB	refused	INACTIVE	OK	STAB1/STAB2 (legacy stabilization, reference only) are not supported on the GPU path: use the default, STAB3 or LOG	max scaled diff 0.00e+00 (tol 2.5e-08), 31 files	0.5s/0.5s	
+stab2	stab-su2-4x4	refused:STAB	refused	INACTIVE	OK	STAB1/STAB2 (legacy stabilization, reference only) are not supported on the GPU path: use the default, STAB3 or LOG	max scaled diff 0.00e+00 (tol 1.0e-11), 23 files	0.5s/0.5s	
+MPI-np2	hub-mz-4x4	works	works	ACTIVE	OK		max scaled diff 5.31e-10 (tol 1.0e-08), 32 files	34.5s/0.7s	
+MPI-np2	hub-su2-4x4	works	works	ACTIVE	OK		max scaled diff 3.27e-14 (tol 1.0e-11), 24 files	18.8s/0.6s	
+MPI-np2	sch-delayed-N4	works	works	ACTIVE	OK		max scaled diff 5.31e-10 (tol 1.0e-08), 32 files	19.6s/0.7s	
+MPI-np2	sch-submatrix-N4	works	works	ACTIVE	OK		max scaled diff 5.31e-10 (tol 1.0e-08), 32 files	9.8s/0.7s	
+MPI-np2	mv-global	refused:global moves	refused	INACTIVE	OK	global moves (Global_moves) are not supported on the GPU path: no device-path model implements Global_move (Hubbard only for type-3 fields)	max scaled diff 0.00e+00 (tol 1.5e-10), 32 files	0.6s/0.6s	continuous fields (discrete Hubbard stops on every path)
+MPI-np2	mod-kondo	works	works	ACTIVE	OK		max scaled diff 1.32e-12 (tol 2.6e-11), 32 files	22.0s/0.8s	
+stab1	stab-mz-4x4	refused:STAB	refused	INACTIVE	OK	STAB1/STAB2 (legacy stabilization, reference only) are not supported on the GPU path: use the default, STAB3 or LOG	max scaled diff 0.00e+00 (tol 4.8e-08), 31 files	0.6s/0.5s	
+stab1	stab-su2-4x4	refused:STAB	refused	INACTIVE	OK	STAB1/STAB2 (legacy stabilization, reference only) are not supported on the GPU path: use the default, STAB3 or LOG	max scaled diff 0.00e+00 (tol 1.0e-11), 23 files	0.5s/0.5s	
+PP-np2	grp-mz-4x4	works	works	ACTIVE	OK		max scaled diff 1.04e-09 (tol 2.0e-08), 60 files	34.6s/0.7s	
+PP-np2	grp-su2-4x4-delayed	works	works	ACTIVE	OK		max scaled diff 6.42e-14 (tol 1.0e-11), 44 files	16.8s/0.6s	
+TEMPERING-np2	temper-mz-4x4	works	refused	INACTIVE	MISMATCH	tempering: not yet verified on GPU=amd	max scaled diff 0.00e+00 (tol 6.5e-09), 64 files	0.7s/0.7s	
+TEMPERING-np2	temper-su2-4x4-delayed	works	refused	INACTIVE	MISMATCH	tempering: not yet verified on GPU=amd	max scaled diff 0.00e+00 (tol 1.0e-11), 48 files	0.6s/0.6s	
+stab3	stab-mz-4x4	refused:STAB	refused	INACTIVE	OK	STAB3 is not supported on GPU=amd (KNOWN_ISSUES R2)	max scaled diff 0.00e+00 (tol 2.0e-08), 31 files	0.5s/0.5s	
+stab3	stab-su2-4x4	refused:STAB	refused	INACTIVE	OK	STAB3 is not supported on GPU=amd (KNOWN_ISSUES R2)	max scaled diff 0.00e+00 (tol 1.0e-11), 23 files	0.5s/0.5s	
+HDF5	hub-mz-4x4	works	works	ACTIVE	OK		max scaled diff 0.00e+00 (tol 6.2e-09), 4 files; .h5 via h5diff (exact for confout/refused, -d tol otherwise)	30.9s/0.5s	
+HDF5	hub-su2-4x4	works	works	ACTIVE	OK		max scaled diff 0.00e+00 (tol 1.0e-11), 4 files; .h5 via h5diff (exact for confout/refused, -d tol otherwise)	16.8s/0.5s	
+HDF5	sch-delayed-N4	works	works	ACTIVE	OK		max scaled diff 0.00e+00 (tol 6.1e-09), 4 files; .h5 via h5diff (exact for confout/refused, -d tol otherwise)	18.0s/0.5s	
+HDF5	mod-kondo	works	works	ACTIVE	OK		max scaled diff 0.00e+00 (tol 1.4e-11), 4 files; .h5 via h5diff (exact for confout/refused, -d tol otherwise)	19.6s/0.6s	
+LOG	hub-mz-4x4	works	works	ACTIVE	OK		max scaled diff 5.39e-10 (tol 5.4e-08), 31 files	32.2s/0.5s	
+LOG	hub-mz-6x6-20sw	works	works	ACTIVE	OK		max scaled diff 2.68e-10 (tol 1.2e-08), 31 files	736.5s/6.7s	Start/parameters as shipped (20 sweeps, 5 bins)
+LOG	hub-su2-6x6-20sw	works	FAIL	ACTIVE	MISMATCH		max scaled diff 1.94e-12 (tol 3.2e-11), 23 files; BAD: SpinZ_tau (layout differs)	350.8s/3.9s	
+LOG	hub-mz-6x6	works	works	ACTIVE	OK		max scaled diff 2.95e-10 (tol 6.2e-09), 31 files	62.0s/0.9s	
+LOG	hub-su2-4x4	works	FAIL	ACTIVE	MISMATCH		max scaled diff 7.35e-14 (tol 1.0e-11), 23 files; BAD: SpinZ_tau (layout differs)	17.3s/0.5s	
+LOG	hub-su2-6x6	works	FAIL	ACTIVE	MISMATCH		max scaled diff 1.51e-13 (tol 1.0e-11), 23 files; BAD: SpinZ_tau (layout differs)	31.3s/0.7s	
+LOG	hub-nsun4-su2	works	FAIL	ACTIVE	MISMATCH		max scaled diff 6.61e-13 (tol 1.4e-11), 23 files; BAD: SpinZ_tau (layout differs)	17.7s/0.5s	N_SUN row
+LOG	hub-nsun4-mz	works	works	ACTIVE	OK		max scaled diff 1.84e-11 (tol 3.5e-10), 31 files	32.2s/0.5s	N_SUN row
+LOG	hub-complex-phiX	works	FAIL	ACTIVE	MISMATCH		max scaled diff 1.79e-13 (tol 1.0e-11), 23 files; BAD: SpinZ_tau (layout differs)	17.6s/0.5s	complex hopping
+LOG	hub-complex-flux	works	FAIL	ACTIVE	MISMATCH		max scaled diff 8.42e-14 (tol 1.0e-11), 23 files; BAD: SpinZ_tau (layout differs)	17.9s/0.5s	complex hopping, flux
+LOG	hub-ladder	works	works	ACTIVE	OK		max scaled diff 1.62e-11 (tol 2.7e-10), 31 files	26.0s/0.5s	
+LOG	hub-bilayer-square	works	FAIL	ACTIVE	MISMATCH		max scaled diff 5.29e-13 (tol 1.6e-11), 23 files; BAD: SpinZ_tau (layout differs)	18.2s/0.6s	
+LOG	hub-h0-pinning	works	works	ACTIVE	OK		max scaled diff 7.04e-10 (tol 1.7e-08), 33 files	32.4s/0.5s	
+LOG	hub-symm-F	works	FAIL	ACTIVE	MISMATCH		max scaled diff 1.24e-13 (tol 1.0e-11), 23 files; BAD: SpinZ_tau (layout differs)	17.1s/0.4s	
+LOG	hub-checkerboard-F	works	works	ACTIVE	OK		max scaled diff 1.53e-09 (tol 1.1e-08), 31 files	33.1s/0.5s	
+LOG	hub-ltau0	works	works	ACTIVE	OK		max scaled diff 3.74e-11 (tol 6.0e-09), 21 files	28.9s/0.5s	
+LOG	hub-lobs-window	works	works	ACTIVE	OK		max scaled diff 5.39e-10 (tol 5.4e-08), 31 files	32.1s/0.5s	LOBS_ST/LOBS_EN window
+LOG	sch-delayed-N4	works	works	ACTIVE	OK		max scaled diff 5.39e-10 (tol 5.4e-08), 31 files	19.1s/0.6s	
+LOG	sch-submatrix-N4	works	works	ACTIVE	OK		max scaled diff 5.39e-10 (tol 5.4e-08), 31 files	10.0s/0.5s	
+LOG	sch-delayed-N16-su2	works	FAIL	ACTIVE	MISMATCH		max scaled diff 1.51e-13 (tol 1.0e-11), 23 files; BAD: SpinZ_tau (layout differs)	28.1s/0.7s	
+LOG	sch-auto	works	works	ACTIVE	OK		max scaled diff 5.39e-10 (tol 5.4e-08), 31 files	9.3s/0.5s	
+LOG	sch-timed-N-1	refused:N_delay = -1	refused	INACTIVE	OK	timed automatic N_delay (N_delay = -1) is not supported on the GPU path	max scaled diff 0.00e+00 (tol 5.4e-08), 31 files	0.5s/0.5s	
+LOG	sch-lowrank-cross-slice	stops	stops	NOINFO	OK		exit codes active 2, disabled 2; ALF Copyright (C) 2016 - 2026 The ALF project contributors | This Program comes with ABSOLUTELY NO WARRANTY; for details see license.GPL | This is free software, and you are welcome to redistribute it under certain conditions.	0.6s/0.7s	option does not exist on this line
+LOG	mv-global	refused:global moves	refused	INACTIVE	OK	global moves (Global_moves) are not supported on the GPU path: no device-path model implements Global_move (Hubbard only for type-3 fields)	max scaled diff 0.00e+00 (tol 5.6e-11), 31 files	0.5s/0.4s	continuous fields (discrete Hubbard stops on every path)
+LOG	mv-global-discrete	stops	stops	INACTIVE	OK	global moves (Global_moves) are not supported on the GPU path: no device-path model implements Global_move (Hubbard only for type-3 fields)	exit codes active 6, disabled 6; Hamiltonians/Hamiltonian_Hubbard_smod.F90 (1140): | Error in Hamiltonian setup | Terminating program	0.7s/0.7s	Hubbard has no discrete global move: model stops, CPU and GPU path alike
+LOG	mv-global-tau	works	refused	INACTIVE	MISMATCH	global tau moves / Propose_S0: not yet checked on GPU=amd and GPU=intel	max scaled diff 0.00e+00 (tol 1.3e-10), 31 files	0.5s/0.5s	
+LOG	mv-propose-S0	works	refused	INACTIVE	MISMATCH	global tau moves / Propose_S0: not yet checked on GPU=amd and GPU=intel	max scaled diff 0.00e+00 (tol 5.4e-08), 31 files	0.5s/0.5s	
+LOG	mv-langevin	works	works	ACTIVE	OK		max scaled diff 2.79e-08 (tol 3.3e-06), 24 files	3.9s/0.4s	
+LOG	mv-hmc	refused:HMC	refused	INACTIVE	OK	HMC is not supported on the GPU path	max scaled diff 0.00e+00 (tol 1.8e-11), 23 files	0.5s/0.5s	
+LOG	mv-mala-seq	refused:MALA	refused	INACTIVE	OK	MALA updates are not supported on the GPU path	max scaled diff 0.00e+00 (tol 1.0e-11), 23 files	0.5s/0.5s	
+LOG	mv-mala-global	refused:MALA	refused	INACTIVE	OK	MALA updates are not supported on the GPU path	max scaled diff 0.00e+00 (tol 1.0e-11), 23 files	0.5s/0.5s	
+LOG	mv-mala-global-tau	refused:MALA	refused	INACTIVE	OK	MALA updates are not supported on the GPU path	max scaled diff 0.00e+00 (tol 1.0e-11), 23 files	0.5s/0.5s	
+LOG	mv-continuous-seq	works	FAIL	ACTIVE	MISMATCH		max scaled diff 4.38e-13 (tol 1.0e-11), 23 files; BAD: SpinZ_tau (layout differs)	18.7s/0.5s	HS field type 3 with sequential updates
+LOG	proj-hubbard	works	refused	INACTIVE	MISMATCH	projector code is not supported on the GPU path of this backend (GPU=host and GPU=nvidia only)	max scaled diff 0.00e+00 (tol 3.7e-09), 31 files	0.5s/0.5s	
+LOG	mod-plain-vanilla	works	works	ACTIVE	OK		max scaled diff 1.81e-13 (tol 1.0e-11), 31 files	8.8s/0.4s	
+LOG	mod-plain-vanilla-proj	works	refused	INACTIVE	MISMATCH	projector code is not supported on the GPU path of this backend (GPU=host and GPU=nvidia only)	max scaled diff 0.00e+00 (tol 3.9e-11), 21 files	0.6s/0.6s	
+LOG	mod-kondo	works	works	ACTIVE	OK		max scaled diff 5.91e-12 (tol 1.8e-10), 31 files	19.9s/0.6s	
+LOG	mod-tV	works	works	ACTIVE	OK		max scaled diff 8.40e-14 (tol 1.0e-11), 17 files	7.6s/0.4s	
+LOG	mod-Z2-matter	works	works	ACTIVE	OK		max scaled diff 2.55e-15 (tol 1.0e-11), 21 files	7.8s/0.5s	
+LOG	mod-LRC	works	works	ACTIVE	OK		max scaled diff 3.74e-14 (tol 1.0e-11), 18 files	18.5s/0.5s	
+LOG	mod-spin-peierls	works	works	ACTIVE	OK		max scaled diff 1.23e-10 (tol 1.2e-09), 21 files	19.4s/0.8s	
+serial	hub-mz-4x4	works	works	ACTIVE	OK		max scaled diff 2.66e-10 (tol 2.0e-08), 31 files	31.0s/0.5s	
+serial	hub-mz-6x6-20sw	works	works	ACTIVE	OK		max scaled diff 3.08e-10 (tol 1.6e-08), 31 files	724.6s/6.7s	Start/parameters as shipped (20 sweeps, 5 bins)
+serial	hub-su2-6x6-20sw	works	works	ACTIVE	OK		max scaled diff 9.69e-13 (tol 1.5e-11), 23 files	342.3s/3.9s	
+serial	hub-mz-6x6	works	works	ACTIVE	OK		max scaled diff 4.47e-10 (tol 5.6e-09), 31 files	62.5s/0.9s	
+serial	hub-su2-4x4	works	works	ACTIVE	OK		max scaled diff 6.66e-14 (tol 1.0e-11), 23 files	16.9s/0.5s	
+serial	hub-su2-6x6	works	works	ACTIVE	OK		max scaled diff 1.86e-13 (tol 1.0e-11), 23 files	30.6s/0.7s	
+serial	hub-nsun4-su2	works	works	ACTIVE	OK		max scaled diff 4.05e-13 (tol 1.0e-11), 23 files	17.0s/0.5s	N_SUN row
+serial	hub-nsun4-mz	works	works	ACTIVE	OK		max scaled diff 3.16e-11 (tol 9.1e-10), 31 files	30.9s/0.5s	N_SUN row
+serial	hub-complex-phiX	works	works	ACTIVE	OK		max scaled diff 8.04e-14 (tol 1.0e-11), 23 files	17.0s/0.5s	complex hopping
+serial	hub-complex-flux	works	works	ACTIVE	OK		max scaled diff 1.05e-13 (tol 1.0e-11), 23 files	17.3s/0.4s	complex hopping, flux
+serial	hub-ladder	works	works	ACTIVE	OK		max scaled diff 1.44e-11 (tol 4.5e-10), 31 files	24.9s/0.5s	
+serial	hub-bilayer-square	works	works	ACTIVE	OK		max scaled diff 4.39e-13 (tol 1.0e-11), 23 files	17.4s/0.6s	
+serial	hub-h0-pinning	works	works	ACTIVE	OK		max scaled diff 2.64e-10 (tol 6.7e-09), 33 files	31.3s/0.5s	
+serial	hub-symm-F	works	works	ACTIVE	OK		max scaled diff 1.00e-13 (tol 1.0e-11), 23 files	16.2s/0.4s	
+serial	hub-checkerboard-F	works	works	ACTIVE	OK		max scaled diff 9.95e-10 (tol 4.3e-08), 31 files	31.0s/0.5s	
+serial	hub-ltau0	works	works	ACTIVE	OK		max scaled diff 2.65e-11 (tol 6.2e-09), 21 files	27.5s/0.5s	
+serial	hub-lobs-window	works	works	ACTIVE	OK		max scaled diff 2.66e-10 (tol 2.0e-08), 31 files	30.5s/0.5s	LOBS_ST/LOBS_EN window
+serial	sch-delayed-N4	works	works	ACTIVE	OK		max scaled diff 2.66e-10 (tol 2.0e-08), 31 files	17.8s/0.5s	
+serial	sch-submatrix-N4	works	works	ACTIVE	OK		max scaled diff 2.66e-10 (tol 2.0e-08), 31 files	9.1s/0.5s	
+serial	sch-delayed-N16-su2	works	works	ACTIVE	OK		max scaled diff 1.86e-13 (tol 1.0e-11), 23 files	27.2s/0.7s	
+serial	sch-auto	works	works	ACTIVE	OK		max scaled diff 2.66e-10 (tol 2.0e-08), 31 files	8.3s/0.5s	
+serial	sch-timed-N-1	refused:N_delay = -1	refused	INACTIVE	OK	timed automatic N_delay (N_delay = -1) is not supported on the GPU path	max scaled diff 0.00e+00 (tol 2.0e-08), 31 files	0.5s/0.5s	
+serial	sch-lowrank-cross-slice	stops	stops	NOINFO	OK		exit codes active 2, disabled 2; ALF Copyright (C) 2016 - 2026 The ALF project contributors | This Program comes with ABSOLUTELY NO WARRANTY; for details see license.GPL | This is free software, and you are welcome to redistribute it under certain conditions.	0.6s/0.6s	option does not exist on this line
+serial	mv-global	refused:global moves	refused	INACTIVE	OK	global moves (Global_moves) are not supported on the GPU path: no device-path model implements Global_move (Hubbard only for type-3 fields)	max scaled diff 0.00e+00 (tol 2.9e-11), 31 files	0.4s/0.4s	continuous fields (discrete Hubbard stops on every path)
+serial	mv-global-discrete	stops	stops	INACTIVE	OK	global moves (Global_moves) are not supported on the GPU path: no device-path model implements Global_move (Hubbard only for type-3 fields)	exit codes active 6, disabled 6; Hamiltonians/Hamiltonian_Hubbard_smod.F90 (1140): | Error in Hamiltonian setup | Terminating program	0.7s/0.8s	Hubbard has no discrete global move: model stops, CPU and GPU path alike
+serial	mv-global-tau	works	refused	INACTIVE	MISMATCH	global tau moves / Propose_S0: not yet checked on GPU=amd and GPU=intel	max scaled diff 0.00e+00 (tol 6.8e-11), 31 files	0.6s/0.5s	
+serial	mv-propose-S0	works	refused	INACTIVE	MISMATCH	global tau moves / Propose_S0: not yet checked on GPU=amd and GPU=intel	max scaled diff 0.00e+00 (tol 2.0e-08), 31 files	0.5s/0.5s	
+serial	mv-langevin	works	works	ACTIVE	OK		max scaled diff 2.08e-08 (tol 2.8e-06), 24 files	3.8s/0.4s	
+serial	mv-hmc	refused:HMC	refused	INACTIVE	OK	HMC is not supported on the GPU path	max scaled diff 0.00e+00 (tol 1.0e-11), 23 files	0.5s/0.5s	
+serial	mv-mala-seq	refused:MALA	refused	INACTIVE	OK	MALA updates are not supported on the GPU path	max scaled diff 0.00e+00 (tol 1.0e-11), 23 files	0.5s/0.5s	
+serial	mv-mala-global	refused:MALA	refused	INACTIVE	OK	MALA updates are not supported on the GPU path	max scaled diff 0.00e+00 (tol 1.0e-11), 23 files	0.5s/0.5s	
+serial	mv-mala-global-tau	refused:MALA	refused	INACTIVE	OK	MALA updates are not supported on the GPU path	max scaled diff 0.00e+00 (tol 1.0e-11), 23 files	0.5s/0.5s	
+serial	mv-continuous-seq	works	works	ACTIVE	OK		max scaled diff 1.83e-13 (tol 1.0e-11), 23 files	18.0s/0.5s	HS field type 3 with sequential updates
+serial	proj-hubbard	works	refused	INACTIVE	MISMATCH	projector code is not supported on the GPU path of this backend (GPU=host and GPU=nvidia only)	max scaled diff 0.00e+00 (tol 3.8e-09), 31 files	0.5s/0.5s	
+serial	mod-plain-vanilla	works	works	ACTIVE	OK		max scaled diff 7.87e-14 (tol 1.0e-11), 31 files	8.6s/0.4s	
+serial	mod-plain-vanilla-proj	works	refused	INACTIVE	MISMATCH	projector code is not supported on the GPU path of this backend (GPU=host and GPU=nvidia only)	max scaled diff 0.00e+00 (tol 1.5e-10), 21 files	0.6s/0.6s	
+serial	mod-kondo	works	works	ACTIVE	OK		max scaled diff 2.52e-12 (tol 5.3e-11), 31 files	19.8s/0.6s	
+serial	mod-tV	works	works	ACTIVE	OK		max scaled diff 1.39e-13 (tol 1.0e-11), 17 files	7.4s/0.4s	
+serial	mod-Z2-matter	works	works	ACTIVE	OK		max scaled diff 4.11e-15 (tol 1.0e-11), 21 files	7.5s/0.4s	
+serial	mod-LRC	works	works	ACTIVE	OK		max scaled diff 4.81e-14 (tol 1.0e-11), 18 files	17.6s/0.4s	
+serial	mod-spin-peierls	works	works	ACTIVE	OK		max scaled diff 1.75e-11 (tol 2.2e-09), 21 files	19.1s/0.8s	
+serial	restart-mz	works	works	ACTIVE	OK		max scaled diff 2.66e-10 (tol 6.2e-09), 32 files	30.9s/0.5s	restart
+serial	restart-su2-delayed	works	works	ACTIVE	OK		max scaled diff 4.66e-13 (tol 1.0e-11), 24 files	15.5s/0.5s	restart
+QRREF	hub-mz-4x4	works	works	ACTIVE	OK		max scaled diff 2.66e-10 (tol 2.0e-08), 31 files	31.2s/0.6s	
+QRREF	hub-su2-4x4	works	works	ACTIVE	OK		max scaled diff 6.66e-14 (tol 1.0e-11), 23 files	17.0s/0.5s	
+QRREF	sch-delayed-N4	works	works	ACTIVE	OK		max scaled diff 2.66e-10 (tol 2.0e-08), 31 files	18.0s/0.5s	
+STAB3	kondo-std	works	refused	INACTIVE	MISMATCH	STAB3 is not supported on GPU=amd (KNOWN_ISSUES R2)	max scaled diff 0.00e+00 (tol 1.1e-10), 31 files	0.5s/0.6s	
+STAB3	kondo-dly4	works	refused	INACTIVE	MISMATCH	STAB3 is not supported on GPU=amd (KNOWN_ISSUES R2)	max scaled diff 0.00e+00 (tol 1.1e-10), 31 files	0.6s/0.5s	
+STAB3	kondo-dly16	works	refused	INACTIVE	MISMATCH	STAB3 is not supported on GPU=amd (KNOWN_ISSUES R2)	max scaled diff 0.00e+00 (tol 1.1e-10), 31 files	0.6s/0.6s	
+STAB3	kondo-sub4	works	refused	INACTIVE	MISMATCH	STAB3 is not supported on GPU=amd (KNOWN_ISSUES R2)	max scaled diff 0.00e+00 (tol 1.1e-10), 31 files	0.6s/0.6s	
+STAB3	tV-std	works	refused	INACTIVE	MISMATCH	STAB3 is not supported on GPU=amd (KNOWN_ISSUES R2)	max scaled diff 0.00e+00 (tol 1.0e-11), 17 files	0.3s/0.3s	
+STAB3	tV-dly4	works	refused	INACTIVE	MISMATCH	STAB3 is not supported on GPU=amd (KNOWN_ISSUES R2)	max scaled diff 0.00e+00 (tol 1.0e-11), 17 files	0.3s/0.4s	
+STAB3	tV-dly16	works	refused	INACTIVE	MISMATCH	STAB3 is not supported on GPU=amd (KNOWN_ISSUES R2)	max scaled diff 0.00e+00 (tol 1.0e-11), 17 files	0.4s/0.4s	
+STAB3	tV-sub4	works	refused	INACTIVE	MISMATCH	STAB3 is not supported on GPU=amd (KNOWN_ISSUES R2)	max scaled diff 0.00e+00 (tol 1.0e-11), 17 files	0.3s/0.4s	
+STAB3	sp-std	works	refused	INACTIVE	MISMATCH	STAB3 is not supported on GPU=amd (KNOWN_ISSUES R2)	max scaled diff 0.00e+00 (tol 2.9e-09), 21 files	0.8s/0.8s	
+STAB3	sp-dly4	works	refused	INACTIVE	MISMATCH	STAB3 is not supported on GPU=amd (KNOWN_ISSUES R2)	max scaled diff 0.00e+00 (tol 2.5e-09), 21 files	0.8s/0.8s	
+STAB3	sp-dly16	works	refused	INACTIVE	MISMATCH	STAB3 is not supported on GPU=amd (KNOWN_ISSUES R2)	max scaled diff 0.00e+00 (tol 2.0e-09), 21 files	0.9s/0.8s	
+STAB3	sp-sub4	works	refused	INACTIVE	MISMATCH	STAB3 is not supported on GPU=amd (KNOWN_ISSUES R2)	max scaled diff 0.00e+00 (tol 3.2e-09), 21 files	0.8s/0.8s	
+STAB3	tV-std-tau	works	refused	INACTIVE	MISMATCH	STAB3 is not supported on GPU=amd (KNOWN_ISSUES R2)	max scaled diff 0.00e+00 (tol 1.0e-11), 23 files	0.5s/0.4s	
+STAB3	hub-mz-4x4	works	refused	INACTIVE	MISMATCH	STAB3 is not supported on GPU=amd (KNOWN_ISSUES R2)	max scaled diff 0.00e+00 (tol 2.0e-08), 31 files	0.5s/0.5s	
+STAB3	hub-dly4	works	refused	INACTIVE	MISMATCH	STAB3 is not supported on GPU=amd (KNOWN_ISSUES R2)	max scaled diff 0.00e+00 (tol 2.0e-08), 31 files	0.5s/0.5s	
+STAB3	hub-sub4	works	refused	INACTIVE	MISMATCH	STAB3 is not supported on GPU=amd (KNOWN_ISSUES R2)	max scaled diff 0.00e+00 (tol 2.0e-08), 31 files	0.6s/0.6s	
+serial	kondo-std	works	works	ACTIVE	OK		max scaled diff 2.52e-12 (tol 5.3e-11), 31 files	19.6s/0.6s	
+serial	kondo-dly4	works	works	ACTIVE	OK		max scaled diff 2.52e-12 (tol 5.3e-11), 31 files	22.9s/0.7s	
+serial	kondo-dly16	works	works	ACTIVE	OK		max scaled diff 2.52e-12 (tol 5.3e-11), 31 files	22.6s/0.7s	
+serial	kondo-sub4	works	works	ACTIVE	OK		max scaled diff 2.52e-12 (tol 5.3e-11), 31 files	21.0s/0.6s	
+serial	tV-std	works	works	ACTIVE	OK		max scaled diff 1.39e-13 (tol 1.0e-11), 17 files	7.4s/0.4s	
+serial	tV-dly4	works	works	ACTIVE	OK		max scaled diff 1.68e-13 (tol 1.0e-11), 17 files	21.0s/0.4s	
+serial	tV-dly16	works	works	ACTIVE	OK		max scaled diff 2.78e-13 (tol 1.0e-11), 17 files	21.7s/0.5s	
+serial	tV-sub4	works	works	ACTIVE	OK		max scaled diff 1.45e-13 (tol 1.0e-11), 17 files	7.3s/0.4s	
+serial	sp-std	works	works	ACTIVE	OK		max scaled diff 1.75e-11 (tol 2.2e-09), 21 files	19.1s/0.8s	
+serial	sp-dly4	works	works	ACTIVE	OK		max scaled diff 2.73e-11 (tol 3.2e-10), 21 files	28.5s/0.8s	
+serial	sp-dly16	works	works	ACTIVE	OK		max scaled diff 3.58e-11 (tol 1.0e-09), 21 files	28.9s/0.8s	
+serial	sp-sub4	works	works	ACTIVE	OK		max scaled diff 9.63e-11 (tol 1.4e-09), 21 files	20.7s/0.8s	
+serial	tV-std-tau	works	works	ACTIVE	OK		max scaled diff 1.39e-13 (tol 1.0e-11), 23 files	7.5s/0.5s	
+serial	hub-mz-4x4	works	works	ACTIVE	OK		max scaled diff 2.66e-10 (tol 2.0e-08), 31 files	31.2s/0.5s	
+serial	hub-dly4	works	works	ACTIVE	OK		max scaled diff 2.66e-10 (tol 2.0e-08), 31 files	18.1s/0.5s	
+serial	hub-sub4	works	works	ACTIVE	OK		max scaled diff 2.66e-10 (tol 2.0e-08), 31 files	9.0s/0.5s	
+serial	pv-half-std	works	works	ACTIVE	OK		max scaled diff 2.66e-10 (tol 6.6e-09), 31 files	16.3s/0.5s	
+serial	pv-negU-std	works	works	ACTIVE	OK		max scaled diff 1.07e-14 (tol 1.0e-11), 31 files	15.4s/0.5s	
+serial	pv-half-dly4	works	works	ACTIVE	OK		max scaled diff 2.66e-10 (tol 6.6e-09), 31 files	14.3s/0.4s	
+serial	pv-negU-dly4	works	works	ACTIVE	OK		max scaled diff 1.04e-14 (tol 1.0e-11), 31 files	14.0s/0.4s	
+serial	pv-half-sub4	works	works	ACTIVE	OK		max scaled diff 2.66e-10 (tol 6.6e-09), 31 files	5.3s/0.4s	
+serial	pv-negU-sub4	works	works	ACTIVE	OK		max scaled diff 1.02e-14 (tol 1.0e-11), 31 files	5.2s/0.4s	
+serial	pv-negU-8x8-sub16	works	works	ACTIVE	OK		max scaled diff 2.89e-14 (tol 1.0e-11), 31 files	6.0s/1.2s	
+serial	pv-half-8x8-dly16	works	works	ACTIVE	OK		max scaled diff 3.23e-10 (tol 7.3e-09), 31 files	44.4s/1.1s	
+serial	hub-mz-4x4	works	works	ACTIVE	OK		max scaled diff 2.66e-10 (tol 2.0e-08), 31 files	30.7s/0.5s	
+serial	hub-sub4	works	works	ACTIVE	OK		max scaled diff 2.66e-10 (tol 2.0e-08), 31 files	8.7s/0.4s	
+serial	lang-ladder	works	works	ACTIVE	OK		max scaled diff 1.06e-14 (tol 1.0e-11), 22 files	4.4s/0.3s	
+serial	lang-ladder-tau	works	works	ACTIVE	OK		max scaled diff 1.02e-13 (tol 1.0e-11), 32 files	3.8s/0.3s	
+serial	lang-mz-4x4	works	works	ACTIVE	OK		max scaled diff 4.26e-13 (tol 8.7e-11), 22 files	4.6s/0.3s	
+serial	lang-su2-4x4	works	works	ACTIVE	OK		max scaled diff 1.84e-13 (tol 1.0e-11), 18 files	4.0s/0.3s	
+serial	lang-mz-4x4-tau	works	works	ACTIVE	OK		max scaled diff 7.75e-13 (tol 4.3e-11), 32 files	3.7s/0.4s	
+serial	lang-maxforce	works	works	ACTIVE	OK		max scaled diff 5.33e-15 (tol 4.1e-11), 22 files	4.9s/0.3s	
+serial	lang-mz-12x12	works	works	ACTIVE	OK		max scaled diff 5.10e-13 (tol 4.6e-11), 22 files	3.9s/0.8s	
+serial	lang-su2-12x12	works	works	ACTIVE	OK		max scaled diff 9.13e-13 (tol 5.7e-11), 18 files	3.7s/0.6s	
+serial	lrc-lang-4x4	works	works	ACTIVE	OK		max scaled diff 3.87e-15 (tol 1.0e-11), 19 files	4.2s/0.3s	
+serial	lrc-lang-12x12	works	works	ACTIVE	OK		max scaled diff 5.21e-14 (tol 1.0e-11), 19 files	3.6s/0.7s	
+serial	t3-mz-std	works	works	ACTIVE	OK		max scaled diff 8.53e-12 (tol 2.3e-10), 31 files	31.5s/0.4s	
+serial	t3-mz-dly4	works	works	ACTIVE	OK		max scaled diff 8.53e-12 (tol 2.3e-10), 31 files	31.8s/0.4s	
+serial	t3-mz-sub4	works	works	ACTIVE	OK		max scaled diff 8.53e-12 (tol 2.3e-10), 31 files	31.6s/0.5s	
+serial	t3-mz-8x8-dly16	works	works	ACTIVE	OK		max scaled diff 1.52e-11 (tol 1.1e-10), 31 files	109.2s/2.1s	
+serial	t3-mz-12x12	works	works	ACTIVE	OK		max scaled diff 9.15e-12 (tol 1.9e-10), 31 files	127.3s/5.4s	
+serial	t3-su2-std	works	works	ACTIVE	OK		max scaled diff 1.83e-13 (tol 1.0e-11), 23 files	18.3s/0.4s	
+serial	t3-su2-dly4	works	works	ACTIVE	OK		max scaled diff 1.91e-13 (tol 1.0e-11), 23 files	17.7s/0.4s	
+serial	t3-su2-sub4	works	works	ACTIVE	OK		max scaled diff 1.93e-13 (tol 1.0e-11), 23 files	17.7s/0.4s	
+serial	t3-su2-8x8-dly16	works	works	ACTIVE	OK		max scaled diff 1.68e-12 (tol 8.7e-11), 23 files	56.3s/1.3s	
+serial	t3-su2-12x12	works	works	ACTIVE	OK		max scaled diff 6.36e-12 (tol 2.6e-11), 23 files	64.9s/2.9s	
+serial	hub-mz-4x4	works	works	ACTIVE	OK		max scaled diff 2.66e-10 (tol 2.0e-08), 31 files	30.9s/0.4s	
+serial	hub-sub4	works	works	ACTIVE	OK		max scaled diff 2.66e-10 (tol 2.0e-08), 31 files	8.5s/0.4s	
+TEMPERING-np2	tp-mz-std	works	refused	INACTIVE	MISMATCH	tempering: not yet verified on GPU=amd	max scaled diff 0.00e+00 (tol 2.8e-09), 64 files	0.7s/0.7s	
+TEMPERING-np2	tp-mz-dly4	works	refused	INACTIVE	MISMATCH	tempering: not yet verified on GPU=amd	max scaled diff 0.00e+00 (tol 2.8e-09), 64 files	0.7s/0.7s	
+TEMPERING-np2	tp-mz-sub4	works	refused	INACTIVE	MISMATCH	tempering: not yet verified on GPU=amd	max scaled diff 0.00e+00 (tol 2.8e-09), 64 files	0.7s/0.7s	
+TEMPERING-np2	tp-su2-sub4	works	refused	INACTIVE	MISMATCH	tempering: not yet verified on GPU=amd	max scaled diff 0.00e+00 (tol 1.0e-11), 48 files	0.6s/0.6s	
+TEMPERING-np2	tp-mz-ltau0	works	refused	INACTIVE	MISMATCH	tempering: not yet verified on GPU=amd	max scaled diff 0.00e+00 (tol 2.2e-09), 44 files	0.6s/0.6s	
+TEMPERING-np2	tp-mz-nex3	works	refused	INACTIVE	MISMATCH	tempering: not yet verified on GPU=amd	max scaled diff 0.00e+00 (tol 2.3e-09), 64 files	0.7s/0.7s	
+TEMPERING-np2	tp-mz-nodet	stops	stops	INACTIVE	OK	tempering: not yet verified on GPU=amd	exit codes active 3, disabled 3; [gpuAMD-test:191375] PMIX ERROR: UNREACHABLE in file server/pmix_server.c at line 2198 | [gpuAMD-test:191375] 1 more process has sent help message help-mpi-api.txt / mpi-abort | [gpuAMD-test:191375] Set MCA parameter "orte_base_help_aggregate" to 0 to see all help / error messages	0.5s/0.5s	S0-only weight is wrong for Hubbard U replicas: the CPU path stops too (unstable); both paths must stop alike
+TEMPERING-np2	tp-sp-sub4	works	refused	INACTIVE	MISMATCH	tempering: not yet verified on GPU=amd	max scaled diff 0.00e+00 (tol 2.2e-09), 44 files	1.0s/1.0s	P2.6 model (Spin_Peierls 6x6)
+TEMPERING-np2	tp-mz-8x8-sub16	works	refused	INACTIVE	MISMATCH	tempering: not yet verified on GPU=amd	max scaled diff 0.00e+00 (tol 3.2e-09), 64 files	2.5s/2.5s	bigger (device runs)
+TEMPERING-np2	tp-neg-temper	FAIL	refused	INACTIVE	MISMATCH	tempering: not yet verified on GPU=amd	max scaled diff 0.00e+00 (tol 2.8e-09), 64 files	0.7s/0.7s	negative control: stale nsigma_d after the exchange

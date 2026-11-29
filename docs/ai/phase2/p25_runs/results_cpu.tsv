@@ -1,0 +1,144 @@
+build	case	expect	verdict	gpu_state	vs_expect	info_reason	comparison	time_active/disabled	note
+MPI-np2	hub-mz-4x4	works	works	CPU	OK		exit code 0	0.6s	
+MPI-np2	mv-global	works	works	CPU	OK		exit code 0	0.6s	continuous fields (discrete Hubbard stops on every path)
+MPI-np2	mod-kondo	works	works	CPU	OK		exit code 0	0.7s	
+serial	hub-mz-4x4	works	works	CPU	OK		exit code 0	0.1s	
+serial	hub-mz-6x6-20sw	works	works	CPU	OK		exit code 0	4.5s	Start/parameters as shipped (20 sweeps, 5 bins)
+serial	hub-su2-6x6-20sw	works	works	CPU	OK		exit code 0	2.4s	
+serial	hub-mz-6x6	works	works	CPU	OK		exit code 0	0.4s	
+serial	hub-su2-4x4	works	works	CPU	OK		exit code 0	0.1s	
+serial	hub-su2-6x6	works	works	CPU	OK		exit code 0	0.2s	
+serial	hub-nsun4-su2	works	works	CPU	OK		exit code 0	0.1s	N_SUN row
+serial	hub-nsun4-mz	works	works	CPU	OK		exit code 0	0.1s	N_SUN row
+serial	hub-complex-phiX	works	works	CPU	OK		exit code 0	0.1s	complex hopping
+serial	hub-complex-flux	works	works	CPU	OK		exit code 0	0.1s	complex hopping, flux
+serial	hub-ladder	works	works	CPU	OK		exit code 0	0.1s	
+serial	hub-bilayer-square	works	works	CPU	OK		exit code 0	0.4s	
+serial	hub-h0-pinning	works	works	CPU	OK		exit code 0	0.1s	
+serial	hub-symm-F	works	works	CPU	OK		exit code 0	0.1s	
+serial	hub-checkerboard-F	works	works	CPU	OK		exit code 0	0.2s	
+serial	hub-ltau0	works	works	CPU	OK		exit code 0	0.1s	
+serial	hub-lobs-window	works	works	CPU	OK		exit code 0	0.1s	LOBS_ST/LOBS_EN window
+serial	sch-delayed-N4	works	works	CPU	OK		exit code 0	0.1s	
+serial	sch-submatrix-N4	works	works	CPU	OK		exit code 0	0.1s	
+serial	sch-delayed-N16-su2	works	works	CPU	OK		exit code 0	0.3s	
+serial	sch-auto	works	works	CPU	OK		exit code 0	0.1s	
+serial	sch-timed-N-1	works	works	CPU	OK		exit code 0	0.1s	
+serial	sch-lowrank-cross-slice	stops	stops	CPU	OK		exit code 2	0.0s	option does not exist on this line
+serial	mv-global	works	works	CPU	OK		exit code 0	0.1s	continuous fields (discrete Hubbard stops on every path)
+serial	mv-global-discrete	stops	stops	CPU	OK		exit code 6	0.0s	Hubbard has no discrete global move: model stops, CPU and GPU path alike
+serial	mv-global-tau	works	works	CPU	OK		exit code 0	0.1s	
+serial	mv-propose-S0	works	works	CPU	OK		exit code 0	0.1s	
+serial	mv-langevin	works	works	CPU	OK		exit code 0	0.1s	
+serial	mv-hmc	works	works	CPU	OK		exit code 0	0.1s	
+serial	mv-mala-seq	works	works	CPU	OK		exit code 0	0.1s	
+serial	mv-mala-global	works	works	CPU	OK		exit code 0	0.1s	
+serial	mv-mala-global-tau	works	works	CPU	OK		exit code 0	0.1s	
+serial	mv-continuous-seq	works	works	CPU	OK		exit code 0	0.1s	HS field type 3 with sequential updates
+serial	proj-hubbard	works	works	CPU	OK		exit code 0	0.1s	
+serial	mod-plain-vanilla	works	works	CPU	OK		exit code 0	0.1s	
+serial	mod-plain-vanilla-proj	works	works	CPU	OK		exit code 0	0.2s	
+serial	mod-kondo	works	works	CPU	OK		exit code 0	0.2s	
+serial	mod-tV	works	works	CPU	OK		exit code 0	0.1s	
+serial	mod-Z2-matter	works	works	CPU	OK		exit code 0	0.1s	
+serial	mod-LRC	works	works	CPU	OK		exit code 0	0.1s	
+serial	mod-spin-peierls	works	works	CPU	OK		exit code 0	0.3s	
+serial	lang-ladder	works	works	CPU	OK		exit code 0	0.0s	
+serial	lang-ladder-tau	works	works	CPU	OK		exit code 0	0.0s	
+serial	lang-mz-4x4	works	works	CPU	OK		exit code 0	0.1s	
+serial	lang-su2-4x4	works	works	CPU	OK		exit code 0	0.0s	
+serial	lang-mz-4x4-tau	works	works	CPU	OK		exit code 0	0.1s	
+serial	lang-maxforce	works	works	CPU	OK		exit code 0	0.1s	
+serial	lang-mz-12x12	works	works	CPU	OK		exit code 0	0.8s	
+serial	lang-su2-12x12	works	works	CPU	OK		exit code 0	0.4s	
+serial	lrc-lang-4x4	works	works	CPU	OK		exit code 0	0.0s	
+serial	lrc-lang-12x12	works	works	CPU	OK		exit code 0	0.4s	
+PP-np2	grp-mz-4x4	works	works	CPU	OK		exit code 0	0.6s	
+PP-np2	grp-su2-4x4-delayed	works	works	CPU	OK		exit code 0	0.6s	
+TEMPERING-np2	temper-mz-4x4	works	works	CPU	OK		exit code 0	0.6s	
+TEMPERING-np2	temper-su2-4x4-delayed	works	works	CPU	OK		exit code 0	0.6s	
+serial	kondo-std	works	works	CPU	OK		exit code 0	0.2s	
+serial	kondo-dly4	works	works	CPU	OK		exit code 0	0.2s	
+serial	kondo-dly16	works	works	CPU	OK		exit code 0	0.2s	
+serial	kondo-sub4	works	works	CPU	OK		exit code 0	0.2s	
+serial	tV-std	works	works	CPU	OK		exit code 0	0.1s	
+serial	tV-dly4	works	works	CPU	OK		exit code 0	0.1s	
+serial	tV-dly16	works	works	CPU	OK		exit code 0	0.1s	
+serial	tV-sub4	works	works	CPU	OK		exit code 0	0.1s	
+serial	sp-std	works	works	CPU	OK		exit code 0	0.3s	
+serial	sp-dly4	works	works	CPU	OK		exit code 0	0.3s	
+serial	sp-dly16	works	works	CPU	OK		exit code 0	0.3s	
+serial	sp-sub4	works	works	CPU	OK		exit code 0	0.3s	
+serial	tV-std-tau	works	works	CPU	OK		exit code 0	0.1s	
+serial	hub-mz-4x4	works	works	CPU	OK		exit code 0	0.1s	
+serial	hub-dly4	works	works	CPU	OK		exit code 0	0.1s	
+serial	hub-sub4	works	works	CPU	OK		exit code 0	0.1s	
+serial	t3-mz-std	works	works	CPU	OK		exit code 0	0.1s	
+serial	t3-mz-dly4	works	works	CPU	OK		exit code 0	0.1s	
+serial	t3-mz-sub4	works	works	CPU	OK		exit code 0	0.2s	
+serial	t3-mz-8x8-dly16	works	works	CPU	OK		exit code 0	1.8s	
+serial	t3-mz-12x12	works	works	CPU	OK		exit code 0	7.4s	
+serial	t3-su2-std	works	works	CPU	OK		exit code 0	0.1s	
+serial	t3-su2-dly4	works	works	CPU	OK		exit code 0	0.1s	
+serial	t3-su2-sub4	works	works	CPU	OK		exit code 0	0.1s	
+serial	t3-su2-8x8-dly16	works	works	CPU	OK		exit code 0	0.9s	
+serial	t3-su2-12x12	works	works	CPU	OK		exit code 0	3.8s	
+serial	hub-mz-4x4	works	works	CPU	OK		exit code 0	0.1s	
+serial	hub-sub4	works	works	CPU	OK		exit code 0	0.1s	
+stab1	stab-mz-4x4	works	works	CPU	OK		exit code 0	0.2s	
+stab1	stab-su2-4x4	works	works	CPU	OK		exit code 0	0.1s	
+LOG	hub-mz-4x4	works	works	CPU	OK		exit code 0	0.1s	
+LOG	hub-mz-6x6-20sw	works	works	CPU	OK		exit code 0	4.5s	Start/parameters as shipped (20 sweeps, 5 bins)
+LOG	hub-su2-6x6-20sw	works	works	CPU	OK		exit code 0	2.4s	
+LOG	hub-mz-6x6	works	works	CPU	OK		exit code 0	0.4s	
+LOG	hub-su2-4x4	works	works	CPU	OK		exit code 0	0.1s	
+LOG	hub-su2-6x6	works	works	CPU	OK		exit code 0	0.2s	
+LOG	hub-nsun4-su2	works	works	CPU	OK		exit code 0	0.1s	N_SUN row
+LOG	hub-nsun4-mz	works	works	CPU	OK		exit code 0	0.1s	N_SUN row
+LOG	hub-complex-phiX	works	works	CPU	OK		exit code 0	0.1s	complex hopping
+LOG	hub-complex-flux	works	works	CPU	OK		exit code 0	0.1s	complex hopping, flux
+LOG	hub-ladder	works	works	CPU	OK		exit code 0	0.1s	
+LOG	hub-bilayer-square	works	works	CPU	OK		exit code 0	0.4s	
+LOG	hub-h0-pinning	works	works	CPU	OK		exit code 0	0.1s	
+LOG	hub-symm-F	works	works	CPU	OK		exit code 0	0.1s	
+LOG	hub-checkerboard-F	works	works	CPU	OK		exit code 0	0.2s	
+LOG	hub-ltau0	works	works	CPU	OK		exit code 0	0.1s	
+LOG	hub-lobs-window	works	works	CPU	OK		exit code 0	0.1s	LOBS_ST/LOBS_EN window
+LOG	sch-delayed-N4	works	works	CPU	OK		exit code 0	0.1s	
+LOG	sch-submatrix-N4	works	works	CPU	OK		exit code 0	0.1s	
+LOG	sch-delayed-N16-su2	works	works	CPU	OK		exit code 0	0.3s	
+LOG	sch-auto	works	works	CPU	OK		exit code 0	0.1s	
+LOG	sch-timed-N-1	works	works	CPU	OK		exit code 0	0.1s	
+LOG	sch-lowrank-cross-slice	stops	stops	CPU	OK		exit code 2	0.0s	option does not exist on this line
+LOG	mv-global	works	works	CPU	OK		exit code 0	0.1s	continuous fields (discrete Hubbard stops on every path)
+LOG	mv-global-discrete	stops	stops	CPU	OK		exit code 6	0.0s	Hubbard has no discrete global move: model stops, CPU and GPU path alike
+LOG	mv-global-tau	works	works	CPU	OK		exit code 0	0.1s	
+LOG	mv-propose-S0	works	works	CPU	OK		exit code 0	0.1s	
+LOG	mv-langevin	works	works	CPU	OK		exit code 0	0.1s	
+LOG	mv-hmc	works	works	CPU	OK		exit code 0	0.1s	
+LOG	mv-mala-seq	works	works	CPU	OK		exit code 0	0.1s	
+LOG	mv-mala-global	works	works	CPU	OK		exit code 0	0.1s	
+LOG	mv-mala-global-tau	works	works	CPU	OK		exit code 0	0.1s	
+LOG	mv-continuous-seq	works	works	CPU	OK		exit code 0	0.1s	HS field type 3 with sequential updates
+LOG	proj-hubbard	works	works	CPU	OK		exit code 0	0.1s	
+LOG	mod-plain-vanilla	works	works	CPU	OK		exit code 0	0.1s	
+LOG	mod-plain-vanilla-proj	works	works	CPU	OK		exit code 0	0.2s	
+LOG	mod-kondo	works	works	CPU	OK		exit code 0	0.2s	
+LOG	mod-tV	works	works	CPU	OK		exit code 0	0.1s	
+LOG	mod-Z2-matter	works	works	CPU	OK		exit code 0	0.1s	
+LOG	mod-LRC	works	works	CPU	OK		exit code 0	0.1s	
+LOG	mod-spin-peierls	works	works	CPU	OK		exit code 0	0.3s	
+stab3	stab-mz-4x4	works	works	CPU	OK		exit code 0	0.1s	
+stab3	stab-su2-4x4	works	works	CPU	OK		exit code 0	0.1s	
+stab2	stab-mz-4x4	works	works	CPU	OK		exit code 0	0.1s	
+stab2	stab-su2-4x4	works	works	CPU	OK		exit code 0	0.1s	
+serial	pv-half-std	works	works	CPU	OK		exit code 0	0.1s	
+serial	pv-negU-std	works	works	CPU	OK		exit code 0	0.1s	
+serial	pv-half-dly4	works	works	CPU	OK		exit code 0	0.1s	
+serial	pv-negU-dly4	works	works	CPU	OK		exit code 0	0.1s	
+serial	pv-half-sub4	works	works	CPU	OK		exit code 0	0.1s	
+serial	pv-negU-sub4	works	works	CPU	OK		exit code 0	0.1s	
+serial	pv-negU-8x8-sub16	works	works	CPU	OK		exit code 0	2.2s	
+serial	pv-half-8x8-dly16	works	works	CPU	OK		exit code 0	2.1s	
+serial	hub-mz-4x4	works	works	CPU	OK		exit code 0	0.1s	
+serial	hub-sub4	works	works	CPU	OK		exit code 0	0.1s	
