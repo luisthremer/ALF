@@ -28,4 +28,6 @@ CASES = [
     c("proj-su2-theta5", "works", dict(PROJ, Mz=".F.", Theta="5.d0")),
     c("mod-plain-vanilla-proj", "works", {"ham_name": '"Hubbard_Plain_Vanilla"', "Model": '"Hubbard_Plain_Vanilla"', "Beta": "1.d0", "Dtau": "0.05d0", "Projector": ".T.", "Ltau": "0"}),
     c("hub-mz-4x4", "works"),
+    # negative control: no G restore after a rejected multi-flip move, must be seen (FAIL = the check can fail)
+    c("fault-gtau", "FAIL", dict(Z2, Global_tau_moves=".T.", N_Global_tau="4"), {"ALF_GPU_DEBUG": "1", "ALF_GPU_FAULT": "gtau"}, "negative control"),
 ]
