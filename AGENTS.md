@@ -41,10 +41,9 @@ need to read the whole code base.
 - **Status and ideas** (owner rule, 2026-11-26) live in `manager_tools/` on branch `Code-modularity` of the fork
   (public, owner's OK 2026-11-26; until then the private repo `luisthremer/alf-ops`). Commit them directly on
   `Code-modularity` (they are not code: no dev/canvas), with `[skip ci]` in the subject:
-  - `manager_tools/STATUS.md` is the only status page, rewritten at every step in the owner's format (Now / Waiting for you /
-    Done since the last owner message / Next 3 steps / Open branches and running jobs), one screen at most, details
-    only as links. Always `git pull --rebase` before writing, never force-push. Decisions that block the work are
-    also sent through the calendar-invite channel.
+  - The owner's progress page https://claude.ai/artifact/PmMk2VMb8iUzXtnEYUcHc3 is the only status page and the one list of all ideas, plans,
+    tasks and bugs (owner, 2026-11-29; replaces `manager_tools/STATUS.md` and `.handoff/REGISTER.md`). Only the manager
+    writes it. Decisions that block the work are also sent through the calendar-invite channel.
   - `manager_tools/IDEAS.md` is the owner's inbox: read it at the start of a session, after every merge or finished
     step, and at least every two hours of work (e.g. while waiting for CI) (owner, 2026-11-26: "make sure the inbox
     is checked from time to time");
