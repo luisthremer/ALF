@@ -1,10 +1,26 @@
 # Open questions for the owner (2026-11-26)
 
-Short form in `STATUS.md` ("Waiting for you"). Answer in the chat with the number, e.g. "Q11 yes".
+Short form on the progress page ("Needs you"). Answer there or in the chat with the number, e.g. "Q11 yes".
 
 ## Open
 
 (none)
+
+## Decided 2026-11-29 (owner's chat answers to the register Y-items)
+
+- **Y2 / P2.5:** "Also it should have a CPU column and everything that is done everywhere can be archived in the file."
+  Intel login not answered: Intel column stays "untested, needs login" (open on the page).
+- **Y3:** "Delete" -> fork branch `cm/dev/p26-global-r3` (23260108) deleted.
+- **Y4:** "Okay, archive." -> mac-accelerate session was already archived.
+- **Y5-Y7:** "Uhm, I acknowledge this."  **Y8/Y9:** "I will leave them off for now."  **Y10:** "Not yet." (parked)
+- **Y11:** "Okay." -> SuperMUC session told to push its benchmark branches to fassaad/juelich.
+- **Y12:** "How large is this change?" -> answered (one word in configure.sh + needs Homebrew OpenBLAS); decision open on the page.
+- **Y13:** "Delete." -> old Intel-line items (V7 1e-13 limit for Mz=F, LRZ ticket 273051, det-phase fix on intel-batched) dropped.
+- **.handoff archive:** "Okay" -> history files moved to `.handoff/archive/` (manager worktree, not in git).
+- **Priorities:** GPU feature parity with the CPU "is the most important part"; fixing all bugs "is the second most important".
+- **T4 production guards:** "Move to CG ALF" -> now CG-ALF tasks T4.1-T4.6.
+- **Bookkeeping:** "Consolidate everything to the old artifact and remove the stale files." -> register moved onto the
+  progress page; `manager_tools/STATUS.md` removed.
 
 ## Decided (interview 2026-11-26; record with your exact words in the session notes)
 
