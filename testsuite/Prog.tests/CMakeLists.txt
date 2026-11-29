@@ -332,8 +332,9 @@ set(qmc_check_cases "nsweep|NSweep must be >= 1" "lobs|LOBS_ST > LOBS_EN" "proje
     "amplitude|Amplitude = 0 freezes" "langevin_dt|Langevin=.True. requires Delta_t_Langevin_HMC"
     "langevin_force|Langevin=.True. requires Max_Force" "hmc_dt|HMC=.True. requires Delta_t_Langevin_HMC"
     "hmc_leapfrog|HMC=.True. requires Leapfrog_steps" "hmc_sweeps|HMC=.True. requires N_HMC_sweeps")
-if("${FLAG_LIST}" MATCHES "-DALF_GPU")
-  list(APPEND qmc_check_cases "walkers_gpu|N_walkers > 1 is not supported \\(yet\\) in GPU builds")
+list(APPEND qmc_check_cases "walkers_langevin|N_walkers > 1 is not supported \\(yet\\) with Langevin")
+if("${FLAG_LIST}" MATCHES "-DALF_LA_HIP|-DALF_LA_ONEMKL")
+  list(APPEND qmc_check_cases "walkers_gpu|N_walkers > 1 is not supported \\(yet\\) in GPU=amd/intel builds")
 endif()
 foreach(case_msg ${qmc_check_cases})
   string(REPLACE "|" ";" case_msg_list "${case_msg}")

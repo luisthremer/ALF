@@ -101,6 +101,16 @@ if(Python3_FOUND)
                      --work ${CMAKE_CURRENT_BINARY_DIR}/rank_r_precision_runs)
     set_tests_properties(62-rank-r-precision PROPERTIES PASS_REGULAR_EXPRESSION "PASS: rank-r precision" TIMEOUT 900)
   endif()
+  # T12: 4 walkers in one process = 4 separate runs, chain by chain (confout byte-identical, also after a restart);
+  # in GPU builds this checks the device state per walker (gpu_walker_store / gpu_walker_load). Serial builds only, not
+  # HDF5 (the gate compares the plain confout_<c> files).
+  if(LOWRANK_BUILD STREQUAL "serial" AND NOT "${FLAG_LIST}" MATCHES "-DHDF5")
+    add_test(NAME walkers-gate
+             COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../walkers/walker_gate.py
+                     ${CMAKE_CURRENT_SOURCE_DIR}/../.. ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/ALF.out
+                     ${CMAKE_CURRENT_BINARY_DIR}/walkers_gate_runs --scenarios Hubbard_N_Leg_Ladder,Hubbard_Bilayer)
+    set_tests_properties(walkers-gate PROPERTIES TIMEOUT 900)
+  endif()
   # CGR determinant phase: tracked det(U) against the LU, ALF_CGR_LU = 0/1/2 and fault det (cgr_phase_e2e.py).
   # STAB1/STAB2 keep their own LU in CGR: there mode 2 must compare nothing.
   set(CGR_PHASE_OPTIONS "")

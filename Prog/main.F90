@@ -148,7 +148,7 @@ Program Main
         Use qmc_setup_mod, only: Setup_model, Setup_walker_fields, Setup_update_schemes, Write_info_parameters, Write_info_start, Write_info_end
 #ifdef ALF_GPU
         Use qmc_setup_mod, only: Setup_gpu, Setup_gpu_stack, Finalize_gpu
-        Use gpu_obs_mod, only: gpu_obs_flush; Use gpu_stab_mod, only: gpu_temper_pre, gpu_temper_post   ! one line: __LINE__ below unchanged
+        Use gpu_obs_mod, only: gpu_obs_flush; Use gpu_stab_mod, only: gpu_temper_pre, gpu_temper_post, gpu_walker_store, gpu_walker_load   ! one line: __LINE__ below unchanged
 #endif
         Use comm_mod, only: is_root, comm_world
         Use qmc_driver_mod, only: Langevin_update, HMC_update, MALA_update
@@ -331,7 +331,7 @@ Program Main
            Call Walker_alloc(walkers(iw))
 #ifdef ALF_GPU
            ! Device mirror of the model and walker layout (or the reason why the GPU path stays inactive)
-           Call Setup_gpu(walkers(iw), file_info)
+           If (iw == 1) Call Setup_gpu(walkers(iw), file_info)   ! the model mirror is built once; Setup_gpu_stack is per walker
 #endif
            ! Initial storage from Ltrot down to 0, then the Green function and phase on time slice 0
            Call Walker_init_stack(walkers(iw))
@@ -339,6 +339,7 @@ Program Main
 #ifdef ALF_GPU
            ! UDV stacks and Green function to the device stabilisation
            Call Setup_gpu_stack(walkers(iw))
+           Call gpu_walker_store(iw, size(walkers))
 #endif
            Call Walker_deactivate(walkers(iw))
         Enddo
@@ -366,6 +367,9 @@ Program Main
            DO NSW = 1, get_NSweep()
               DO iw = 1, size(walkers)
                  Call Walker_activate(walkers(iw))
+#ifdef ALF_GPU
+                 Call gpu_walker_load(iw, size(walkers))
+#endif
                  associate (walker => walkers(iw))
 
 #if defined(TEMPERING) && !defined(PARALLEL_PARAMS)
@@ -403,6 +407,9 @@ Program Main
                     Call Sweep_down(walker)
                  endif
                  end associate
+#ifdef ALF_GPU
+                 Call gpu_walker_store(iw, size(walkers))
+#endif
                  Call Walker_deactivate(walkers(iw))
               ENDDO
 
