@@ -98,7 +98,7 @@ def gpu_lines(d):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--exe", required=True); ap.add_argument("--start", required=True); ap.add_argument("--work", required=True)
-    ap.add_argument("--mpi", type=int, default=0); ap.add_argument("--build", default="serial", help="label of the build in the first column"); ap.add_argument("--groups", type=int, default=0, help="PARALLEL_PARAMS/TEMPERING layout: Temp_0..Temp_<n-1> with ham_U = 4 - 0.5 k"); ap.add_argument("--restart", action="store_true", help="after the first run copy confout_* to confin_* and run again"); ap.add_argument("--only", default=""); ap.add_argument("--timeout", type=int, default=900)
+    ap.add_argument("--mpi", type=int, default=0); ap.add_argument("--build", default="serial", help="label of the build in the first column"); ap.add_argument("--groups", type=int, default=0, help="PARALLEL_PARAMS/TEMPERING layout: Temp_0..Temp_<n-1> with ham_U = 4 - 0.5 k"); ap.add_argument("--restart", action="store_true", help="after the first run copy confout_* to confin_* and run again"); ap.add_argument("--cpu", action="store_true", help="CPU column: GPU=none binary, one run per case (no GPU path to compare); works = exit 0, stops = exit != 0"); ap.add_argument("--only", default=""); ap.add_argument("--timeout", type=int, default=900)
     ap.add_argument("cases")
     a = ap.parse_args()
     spec = importlib.util.spec_from_file_location("cases", a.cases); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
@@ -111,6 +111,13 @@ def main():
         da, dd = os.path.join(a.work, label, "active"), os.path.join(a.work, label, "disabled")
         dn = os.path.join(a.work, label, "null")
         prepare(da, a.start, edits, a.groups); prepare(dd, a.start, edits, a.groups); prepare(dn, a.start, e2e.null_edits(edits), a.groups)
+        if a.cpu:
+            rca, ta = run(a.exe, da, env, a.mpi, a.timeout)
+            verdict = "works" if rca == 0 else "stops"
+            exp = "stops" if expect == "stops" else "works"
+            line = "\t".join([a.build, label, exp, verdict, "CPU", "OK" if verdict == exp else "MISMATCH", "", "exit code %d" % rca, "%.1fs" % ta, note])
+            print(line, flush=True); res.write(line + "\n"); res.flush()
+            continue
         rca, ta = run(a.exe, da, env, a.mpi, a.timeout)
         rcd, td = run(a.exe, dd, dict(env, ALF_GPU_DISABLE="1"), a.mpi, a.timeout)
         rcn, _ = run(a.exe, dn, dict(env, ALF_GPU_DISABLE="1"), a.mpi, a.timeout) if rcd == 0 else (1, 0)    # null pair: CPU, Nwrap halved
