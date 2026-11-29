@@ -586,8 +586,8 @@ Contains
 #if defined(STAB3) && defined(ALF_LA_HIP)
     reason = 'STAB3 is not supported on GPU=amd (KNOWN_ISSUES R2)'; return
 #endif
-#if defined(ALF_LA_HIP) || defined(ALF_LA_ONEMKL)
-    ! projector: GPU=amd refuses (KNOWN_ISSUES R2), GPU=intel until its check on the Max 1550
+#if defined(ALF_LA_HIP)
+    ! projector: GPU=amd refuses (KNOWN_ISSUES R2)
     if (Projector) then
        reason = 'projector code is not supported on the GPU path of this backend (GPU=host and GPU=nvidia only)'; return
     endif
@@ -596,19 +596,14 @@ Contains
     if (get_HMC()) then
        reason = 'HMC is not supported on the GPU path'; return
     endif
-#if defined(ALF_LA_ONEMKL)
-    if (get_Langevin()) then
-       reason = 'Langevin: not yet verified on GPU=intel'; return
-    endif
-#endif
     ! Global_moves: the host-fallback hook (Global_Updates on the host, udv / G / fields uploaded) waits for a model that needs it
     if (get_Global_moves()) then
        reason = 'global moves (Global_moves) are not supported on the GPU path: no device-path model implements Global_move ' &
             & //'(Hubbard only for type-3 fields)'; return
     endif
-#if defined(ALF_LA_HIP) || defined(ALF_LA_ONEMKL)
+#if defined(ALF_LA_HIP)
     if (get_Global_tau_moves() .or. get_N_Global_tau() > 0 .or. get_Propose_S0()) then
-       reason = 'global tau moves / Propose_S0: not yet checked on GPU=amd and GPU=intel'; return
+       reason = 'global tau moves / Propose_S0: not yet checked on GPU=amd'; return
     endif
 #endif
     if (get_Sequential_MALA() .or. get_Global_MALA_moves() .or. get_Global_tau_MALA_moves() .or. get_N_Global_tau_MALA() > 0) then
@@ -641,13 +636,6 @@ Contains
                   & ': Op_V(', n, ',', nf, ') has field type ', Op_V(n,nf)%type, ' (only 1 to 4 supported)'
              return
           endif
-#if defined(ALF_LA_ONEMKL)
-          if (Op_V(n,nf)%type == 3) then
-             write(reason,'(A,A,A,I0,A,I0,A)') 'Hamiltonian ', trim(get_ham_name()), &
-                  & ': Op_V(', n, ',', nf, ') has field type 3: not yet verified on GPU=intel'
-             return
-          endif
-#endif
           if (Op_V(n,nf)%type == 4 .and. Op_V(n,nf)%diag) then
              write(reason,'(A,A,A,I0,A,I0,A)') 'Hamiltonian ', trim(get_ham_name()), &
                   & ': Op_V(', n, ',', nf, ') is a diagonal operator of field type 4 (device path: type 4 only non-diagonal)'
