@@ -353,7 +353,7 @@
 !--------------------------------------------------------------------
 
          Subroutine  Print_bin_Latt(Obs, Group_Comm)
-           Use Lattices_v3, only: Fourier_R_to_K
+           Use Lattices_v3, only: Fourier_R_to_K, FT_R_to_K_C_prepare
 #if defined HDF5
            Use hdf5
            Use alf_hdf5
@@ -424,18 +424,25 @@
 #endif
 #endif
               ! The  temporary arrays are needed to avoid a buf in the GCC  16.1.0  compiler on Mac Silicon
+              ! phase table built before the parallel region; every (tau, orbital pair) transform is independent, so the
+              ! threads (OMP_NUM_THREADS, 1 when unset) give the same numbers as the serial loop
+              Call FT_R_to_K_C_prepare(Obs%Latt)
+              ! small lattices: no thread team (the transform is then too short to pay for it; valgrind sees libgomp's thread stacks as leaks)
+              !$OMP PARALLEL PRIVATE(In_C, Out_C, nt, no, no1) IF(Ns >= 256)
               allocate(In_C(Size(Obs%Obs_Latt,1)), Out_C(Size(Obs%Obs_Latt,1)))
+              !$OMP DO COLLAPSE(3) SCHEDULE(DYNAMIC)
               do nt = 1, Ntau
                  do no = 1, Obs%Latt_unit%Norb
                     do no1 = 1, Obs%Latt_unit%Norb
                        In_C = Obs%Obs_Latt(:,nt,no,no1)
-                       !Call Fourier_R_to_K(Obs%Obs_Latt(:,nt,no,no1), Tmp(:,nt,no,no1), Obs%Latt)
                        Call Fourier_R_to_K(In_C, Out_C, Obs%Latt)
                        Tmp(:,nt,no,no1) = Out_C
                     enddo
                  enddo
               enddo
+              !$OMP END DO
               deallocate(In_C, Out_C)
+              !$OMP END PARALLEL
 
               !do nt = 1, Ntau
               !   do no = 1, Obs%Latt_unit%Norb
