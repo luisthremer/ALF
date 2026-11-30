@@ -14,6 +14,7 @@ fixed in a batch after each phase merge; **C** cosmetic or theoretical — fixed
 |---|---|---|---|
 | H2 | Large beta: scale overflow in CGR -> NaN | B | open; since aef50743 the run stops (phase guard) instead of silent NaN |
 | M7 | Phase update overflow for extreme R | C | open (from code reading) |
+| T15-1 | Hubbard on the periodic 2-site chain (`N_leg_ladder`, `L1 = 2`, `L2 = 1`): `Kin_scal` (and so `Ener_scal`) is twice the free-fermion value. At U = 0, beta = 1, mu = 0, t = 1: `Kin_scal` = -1.8485, exact for the hopping matrix of the code (one bond, eigenvalues +-1) -0.9242. The observable sums the bond list over both lattice sites, and for L1 = 2 the bond I -> I + a1 appears twice (I = 1, 2); the hopping matrix has the bond once. Found by the T15 enumeration test (a 2-site chain was the first reference; the test uses a 4-site ring instead). Not checked upstream | C (unphysical size, L = 2 periodic) | open |
 | M8 | Code-modularity not bitwise identical to master (1e-14); global-tau threshold changed | B | open (to investigate with Fakher's history) |
 | L4 | Restart not byte-identical for Langevin Ltau = 1 / HMC | C | open |
 | L6 | GPU line: confin 0 gives finite wrong numbers | B | open (GPU line) |
