@@ -255,6 +255,8 @@ Evidence: `p26_runs/results_rf_intel2_{host,max1550,h100}.tsv`, cases `p26_runs/
 | Global moves, discrete Hubbard | works | works | works | new model code: site flip `f -> -f` along time; **physics check against runs without the move and ED: `p25_runs/PHYSICS_CHECK_GLOBAL_MOVE.md`** | via `mv-global-neg` |
 | Tempering with exchange (the "stops") and without determinant | works | works | works | the "stops" was the test `tp-mz-nodet` (Hubbard U replicas with an action-only weight: wrong on the CPU too, stops by design); new valid cases `tp-z2-det`, `tp-z2-nodet` (Z2_Matter replicas in `ham_K`) | `tp-z2-nodet-neg`, `tp-neg-temper` fail |
 
+Notes: (1) `Global_moves` on the device path costs a full D->H and H->D of all stacks and G every sweep (the host `Global_Updates` bracket); HMC and global MALA do the same per determinant. (2) HMC with Global_moves, HMC with the tempering exchange (KNOWN_ISSUES L1, CPU-path bug) and projector + Langevin / HMC / global MALA with Ltau = 1 (L2) are refused. (3) The negative controls `mv-hmc-neg`, `mv-mala-global-neg` (`ALF_GPU_FAULT=lang`, stale `nsigma_d` in `gpu_lang_reset`) fail through the observables and G (Den_eq, Green_eq, Ener_scal), not through acceptance rates.
+
 Counts: host {'works': 23, 'FAIL': 5, 'stops': 1}; intel {'works': 28, 'FAIL': 5, 'stops': 1}; nvidia {'works': 28, 'FAIL': 5, 'stops': 1} (FAIL = negative controls, stops = `tp-mz-nodet`).
 
 ## Archive (done everywhere)

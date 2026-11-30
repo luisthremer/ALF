@@ -168,7 +168,7 @@ Contains
     ! the device measurement reads G of every flavour; with Calc_Fl the host Obser measures after GR_reconstruction
     o_reason = 'Calc_Fl (weight reconstruction)'
     if (reconstruction_needed) return
-    ! Langevin with Ltau = 1: the equal-time and time-displaced measurements are made by the host Tau_m on its own host copies
+    ! Langevin, HMC or global MALA with Ltau = 1: the equal-time and time-displaced measurements are made by the host Tau_m on its own host copies
     ! (qmc_driver_mod), which the device observables (G_d) would not see
     o_reason = 'Langevin, HMC or global MALA with Ltau = 1 (measurements in the host Tau_m)'
     if ((get_Langevin() .or. get_HMC() .or. get_Global_MALA_moves()) .and. get_Ltau() == 1) return

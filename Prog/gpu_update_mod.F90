@@ -780,7 +780,7 @@ Contains
 
 !--------------------------------------------------------------------
 !> WRAPGRUP of Wrapgr_mod on the device: G(tau) -> G(tau+1) with the sequential updates of slice tau+1.
-!> Global tau moves (N_Global_tau > 0) after the sequential range, as WRAPGRUP; Global_moves and MALA are refused by gpu_supported.
+!> Global tau moves (N_Global_tau > 0) after the sequential range, as WRAPGRUP; Global_moves run as the host Global_Updates (main.F90), MALA in the sweep as host sweeps.
   Subroutine gpu_wrapgrup(GR, NTAU, PHASE, Propose_S0, Nt_sequential_start, Nt_sequential_end, N_Global_tau)
     Implicit none
     Complex (Kind=Kind(0.d0)), intent(inout) :: GR(:,:,:)

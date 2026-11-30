@@ -130,7 +130,7 @@ Module gpu_state_mod
   Use Fields_mod, only: Fields
   Use Hamiltonian_main, only: N_FL, N_FL_eff, Ndim, Ltrot, Op_V, nsigma, Calc_Fl_map, Projector, &
        &                      reconstruction_needed, Group_Comm
-  Use QMC_runtime_var, only: get_Langevin, get_Global_tau_moves, get_N_Global_tau, &
+  Use QMC_runtime_var, only: get_Langevin, get_HMC, get_Global_moves, get_Global_tau_moves, get_N_Global_tau, &
        &                     get_Propose_S0, get_Sequential_MALA, get_Global_MALA_moves, get_Global_tau_MALA_moves, &
        &                     get_N_Global_tau_MALA, get_ham_name, get_Ltau, get_N_delay, &
        &                     get_Sequential_scheme
@@ -587,6 +587,23 @@ Contains
     ! global tau moves on GPU=amd: Mz Hubbard runs abort with "Unstable matrix" (KNOWN_ISSUES R6); Propose_S0 is fine
     if (get_Global_tau_moves() .or. get_N_Global_tau() > 0) then
        reason = 'global tau moves are not supported on GPU=amd (KNOWN_ISSUES R6)'; return
+    endif
+#endif
+    ! KNOWN_ISSUES L2: projector with Langevin, HMC or global MALA and Ltau = 1: the host Tau_p reads udvl / udvr that gpu_lang_reset does not fetch
+    ! (wrong time-displaced and equal-time results on GPU=host; found by rf-intel2, also with Langevin on the base line)
+    if (Projector .and. get_Ltau() == 1 .and. (get_Langevin() .or. get_HMC() .or. get_Global_MALA_moves())) then
+       reason = 'projector with Langevin, HMC or global MALA and Ltau = 1: stale host udvl/udvr in Tau_p (KNOWN_ISSUES L2)'; return
+    endif
+    ! KNOWN_ISSUES L1 (CPU path, pre-existing): HMC_update leaves L_Forces = .true. and does not reset it when another update changes the fields
+    ! before the next call (Global_Updates, tempering exchange); the next HMC step then reuses the forces and the determinant of the old
+    ! configuration.  The device path inherits that, so these combinations stay refused (byte-identical to the CPU path).  (Langevin mode switches
+    ! Global_moves and the exchange off, apply_Langevin_overrides, so it cannot meet them.)
+    if (get_HMC() .and. get_Global_moves()) then
+       reason = 'HMC with Global_moves: stale forces and determinant after the global update (KNOWN_ISSUES L1)'; return
+    endif
+#if defined(TEMPERING) && !defined(PARALLEL_PARAMS)
+    if (get_HMC()) then
+       reason = 'HMC with the tempering exchange: stale forces and determinant after the exchange (KNOWN_ISSUES L1)'; return
     endif
 #endif
     ! P2.6 (p26-langevin): Langevin runs on the device path (force pass and storage reset in gpu_langevin_mod); HMC = leapfrog of

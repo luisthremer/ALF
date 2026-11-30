@@ -36,7 +36,7 @@
 !>
 !> @details
 !> Called at the end of Sweep_down when gpu_tau_on (device stabilisation, Ltau = 1, device tau observables of gpu_obs_mod;
-!> no Projector, no Langevin/HMC, no weight reconstruction: refused by gpu_supported).
+!> no Projector, no Langevin/HMC/global MALA, no weight reconstruction: device observables are off then, see gpu_obs_mod).
 !>  * GT0, G0T, GTT (gpu_state_mod GT0_d, G0T_d, GTT_d) and G00 (G00_d, here) stay on the device during the pass.
 !>  * per slice, the propagation of TAU_M: GT0 = PROPR, G0T = PROPRM1, GTT = PROPRM1 then PROPR (device kernels of gpu_wrap_mod).
 !>  * at every stabilisation point Stab_nt(NST): the right propagation WRAPUR + decompose of a fresh udvr (device slot 2 of
