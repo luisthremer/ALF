@@ -164,6 +164,12 @@ CASES = [
 
 
 NOOBS_CASES = ("mz-standard", "su2-standard", "mz-h0", "mz-bilayer-honeycomb", "mz-lobs-all", "su2-symm-F")
+# Fourier transform of the tau files (gpu_ft_latt, hook of Print_bin_Latt): HOSTFT_CASES run once more with ALF_GPU_HOSTFT=1 (host loop,
+# same binary and chain); every file must agree with 'active' to TOL_OBS (summation order of the transform only), and the info lines must
+# name the two paths.  Norb = 2 (bilayer), N_FL = 1 and 2, projector (host Tau_p) included.
+HOSTFT_CASES = ("mz-standard", "su2-standard", "mz-bilayer-honeycomb", "proj-mz")
+HOSTFT_ON = "GPU Fourier transform of tau-resolved observables: phase-table GEMM"
+HOSTFT_OFF = "GPU Fourier transform of tau-resolved observables: HOST (ALF_GPU_HOSTFT=1)"
 # step 1f: Mz-Hubbard (N_FL = 2, real), SU(2) Hubbard (N_FL = 1, complex phases of det U), both with Ltau = 1; large Nwrap; delayed
 # P2.6.2: label -> (explicit-scheme case with the same edits, line of the info file of the active run)
 AUTO_REF = {"mz-auto-N4": ("mz-submatrix-N4", "Sequential scheme: AUTO -> SUBMATRIX (GPU rule)"),
@@ -311,6 +317,8 @@ def main():
         runs = {"active": (a.exe, env), "disabled": (a.exe, {"ALF_GPU_DISABLE": "1"})}
         if label in NOOBS_CASES:
             runs["noobs"] = (a.exe, dict(env, ALF_GPU_DEBUG="1", ALF_GPU_NOOBS="1"))
+        if label in HOSTFT_CASES:
+            runs["hostft"] = (a.exe, dict(env, ALF_GPU_DEBUG="1", ALF_GPU_HOSTFT="1"))
         if a.ref_exe:
             runs["none"] = (a.ref_exe, {})
         if expect in ("ok", "okh", "hostobs", "fault"):
@@ -443,6 +451,17 @@ def main():
             for b in badn:
                 print("    not within the rules: " + b)
             fail += not okn
+        if "hostft" in dirs:
+            finfo = open(os.path.join(dirs["hostft"], "info"), errors="replace").read()
+            ainfo = open(os.path.join(dirs["active"], "info"), errors="replace").read()
+            badf, df = compare(dirs["active"], dirs["hostft"], strict=False, tol=lambda f: TOL_OBS)
+            mxf = max([v[1] for f, v in df.items() if v is not None and "_tau" in f] + [0.0])
+            okf = not badf and HOSTFT_OFF in finfo and HOSTFT_ON in ainfo
+            print("%-16s device vs host Fourier transform (ALF_GPU_HOSTFT=1): max scaled diff tau files %.3g (tolerance %.0e), info lines %s: %s" %
+                  (label, mxf, TOL_OBS, "ok" if (HOSTFT_OFF in finfo and HOSTFT_ON in ainfo) else "MISSING", "OK" if okf else "FAILED"))
+            for b in badf:
+                print("    not within the rules: " + b)
+            fail += not okf
         if label in PHASE_CASES:
             pdirs = {}
             for lab, m, text in PHASE_MODES:
