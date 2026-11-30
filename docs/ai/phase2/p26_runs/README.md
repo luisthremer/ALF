@@ -68,4 +68,4 @@ Precision Green ratio: `pgratio.py` (GPU mean / CPU mean per case).
 The case now runs NSweep 2.
 
 Outside the agreed area (named in the commit bodies): `qmc_setup_mod.F90` (one line, `Call gpu_lang_register()`), `gpu_obs_mod.F90` (device observables refused
-for Langevin with Ltau = 1: Tau_m measures on the host), `p25_run.py`. HMC and MALA stay refused (part B). GPU=intel refuses type 3 and Langevin.
+for Langevin with Ltau = 1: Tau_m measures on the host), `p25_run.py`. HMC and MALA stay refused (part B). GPU=intel: works since `rf-intel` (job 568125, `results_rf_intel_max1550.tsv`).

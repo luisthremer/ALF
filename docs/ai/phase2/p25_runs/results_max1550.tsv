@@ -9,26 +9,8 @@ serial	pv-negU-8x8-sub16	works	works	ACTIVE	OK		max scaled diff 2.84e-14 (tol 1.
 serial	pv-half-8x8-dly16	works	works	ACTIVE	OK		max scaled diff 4.43e-10 (tol 9.7e-09), 31 files	8.3s/4.8s	
 serial	hub-mz-4x4	works	works	ACTIVE	OK		max scaled diff 1.59e-10 (tol 3.4e-09), 31 files	6.0s/1.7s	
 serial	hub-sub4	works	works	ACTIVE	OK		max scaled diff 1.59e-10 (tol 3.4e-09), 31 files	5.0s/1.7s	
-serial	t3-mz-std	works	refused	INACTIVE	MISMATCH	Hamiltonian Hubbard: Op_V(1,1) has field type 3: not yet verified on GPU=intel	max scaled diff 0.00e+00 (tol 4.5e-10), 31 files	1.6s/1.6s	
-serial	t3-mz-dly4	works	refused	INACTIVE	MISMATCH	Hamiltonian Hubbard: Op_V(1,1) has field type 3: not yet verified on GPU=intel	max scaled diff 0.00e+00 (tol 4.5e-10), 31 files	1.6s/1.6s	
-serial	t3-mz-sub4	works	refused	INACTIVE	MISMATCH	Hamiltonian Hubbard: Op_V(1,1) has field type 3: not yet verified on GPU=intel	max scaled diff 0.00e+00 (tol 4.5e-10), 31 files	1.7s/1.7s	
-serial	t3-mz-8x8-dly16	works	refused	INACTIVE	MISMATCH	Hamiltonian Hubbard: Op_V(1,1) has field type 3: not yet verified on GPU=intel	max scaled diff 0.00e+00 (tol 1.1e-10), 31 files	5.3s/5.4s	
-serial	t3-mz-12x12	works	refused	INACTIVE	MISMATCH	Hamiltonian Hubbard: Op_V(1,1) has field type 3: not yet verified on GPU=intel	max scaled diff 0.00e+00 (tol 2.5e-10), 31 files	11.4s/11.3s	
-serial	t3-su2-std	works	refused	INACTIVE	MISMATCH	Hamiltonian Hubbard: Op_V(1,1) has field type 3: not yet verified on GPU=intel	max scaled diff 0.00e+00 (tol 1.0e-11), 23 files	1.5s/1.5s	
-serial	t3-su2-dly4	works	refused	INACTIVE	MISMATCH	Hamiltonian Hubbard: Op_V(1,1) has field type 3: not yet verified on GPU=intel	max scaled diff 0.00e+00 (tol 1.0e-11), 23 files	1.5s/1.5s	
-serial	t3-su2-sub4	works	refused	INACTIVE	MISMATCH	Hamiltonian Hubbard: Op_V(1,1) has field type 3: not yet verified on GPU=intel	max scaled diff 0.00e+00 (tol 1.0e-11), 23 files	1.6s/1.7s	
-serial	t3-su2-8x8-dly16	works	refused	INACTIVE	MISMATCH	Hamiltonian Hubbard: Op_V(1,1) has field type 3: not yet verified on GPU=intel	max scaled diff 0.00e+00 (tol 1.7e-10), 23 files	4.6s/4.7s	
-serial	t3-su2-12x12	works	refused	INACTIVE	MISMATCH	Hamiltonian Hubbard: Op_V(1,1) has field type 3: not yet verified on GPU=intel	max scaled diff 0.00e+00 (tol 1.0e-10), 23 files	9.7s/10.0s	
 serial	hub-mz-4x4	works	works	ACTIVE	OK		max scaled diff 1.59e-10 (tol 3.4e-09), 31 files	5.2s/1.6s	
 serial	hub-sub4	works	works	ACTIVE	OK		max scaled diff 1.59e-10 (tol 3.4e-09), 31 files	5.2s/1.6s	
-serial	lang-ladder	works	refused	INACTIVE	MISMATCH	Langevin: not yet verified on GPU=intel	max scaled diff 0.00e+00 (tol 1.3e-11), 22 files	29.5s/0.9s	
-serial	lang-ladder-tau	works	refused	INACTIVE	MISMATCH	Langevin: not yet verified on GPU=intel	max scaled diff 0.00e+00 (tol 1.2e-11), 32 files	0.9s/0.9s	
-serial	lang-mz-4x4	works	refused	INACTIVE	MISMATCH	Langevin: not yet verified on GPU=intel	max scaled diff 0.00e+00 (tol 1.1e-10), 22 files	1.5s/1.5s	
-serial	lang-su2-4x4	works	refused	INACTIVE	MISMATCH	Langevin: not yet verified on GPU=intel	max scaled diff 0.00e+00 (tol 1.3e-11), 18 files	1.4s/1.4s	
-serial	lang-mz-4x4-tau	works	refused	INACTIVE	MISMATCH	Langevin: not yet verified on GPU=intel	max scaled diff 0.00e+00 (tol 6.6e-11), 32 files	1.7s/1.5s	
-serial	lang-maxforce	works	refused	INACTIVE	MISMATCH	Langevin: not yet verified on GPU=intel	max scaled diff 0.00e+00 (tol 7.4e-11), 22 files	1.5s/1.5s	
-serial	lang-mz-12x12	works	refused	INACTIVE	MISMATCH	Langevin: not yet verified on GPU=intel	max scaled diff 0.00e+00 (tol 3.1e-11), 22 files	4.0s/4.0s	
-serial	lang-su2-12x12	works	refused	INACTIVE	MISMATCH	Langevin: not yet verified on GPU=intel	max scaled diff 0.00e+00 (tol 7.7e-11), 18 files	3.8s/3.7s	
 serial	lrc-lang-4x4	works	stops	NOINFO	MISMATCH		exit codes active -6, disabled -6; This is free software, and you are welcome to redistribute it under certain conditions. | Test LRC:   6.661338147750939E-016  1.517129541595369E-016  0.000000000000000E+000 | double free or corruption (!prev)	0.5s/0.5s	
 serial	lrc-lang-12x12	works	stops	NOINFO	MISMATCH		exit codes active -6, disabled -6; This is free software, and you are welcome to redistribute it under certain conditions. | Test LRC:   2.220446049250313E-015  1.541284698684346E-016  0.000000000000000E+000 | double free or corruption (!prev)	0.6s/0.6s	
 serial	restart-mz	works	works	ACTIVE	OK		max scaled diff 5.36e-10 (tol 2.1e-09), 32 files	42.0s/1.8s	restart
@@ -152,17 +134,11 @@ serial	sch-timed-N-1	refused:N_delay = -1	refused	INACTIVE	OK	timed automatic N_
 serial	sch-lowrank-cross-slice	stops	stops	NOINFO	OK		exit codes active 19, disabled 19; ALF.out            00000000004096FD  Unknown               Unknown  Unknown | libc-2.31.so       00001511F39CA24D  __libc_start_main     Unknown  Unknown | ALF.out            000000000040962A  Unknown               Unknown  Unknown	0.4s/0.4s	option does not exist on this line
 serial	mv-global	refused:global moves	refused	INACTIVE	OK	global moves (Global_moves) are not supported on the GPU path: no device-path model implements Global_move (Hubbard only for type-3 fields)	max scaled diff 0.00e+00 (tol 1.4e-10), 31 files	1.0s/1.0s	continuous fields (discrete Hubbard stops on every path)
 serial	mv-global-discrete	stops	stops	INACTIVE	OK	global moves (Global_moves) are not supported on the GPU path: no device-path model implements Global_move (Hubbard only for type-3 fields)	exit codes active 6, disabled 6; Error in Hamiltonian setup | Terminating program | 6	0.5s/0.5s	Hubbard has no discrete global move: model stops, CPU and GPU path alike
-serial	mv-global-tau	works	refused	INACTIVE	MISMATCH	global tau moves / Propose_S0: not yet checked on GPU=amd and GPU=intel	max scaled diff 0.00e+00 (tol 1.2e-09), 31 files	1.6s/1.6s	
-serial	mv-propose-S0	works	refused	INACTIVE	MISMATCH	global tau moves / Propose_S0: not yet checked on GPU=amd and GPU=intel	max scaled diff 0.00e+00 (tol 3.4e-09), 31 files	1.6s/1.6s	
-serial	mv-langevin	works	refused	INACTIVE	MISMATCH	Langevin: not yet verified on GPU=intel	max scaled diff 0.00e+00 (tol 8.1e-08), 24 files	1.5s/1.5s	
 serial	mv-hmc	refused:HMC	refused	INACTIVE	OK	HMC is not supported on the GPU path	max scaled diff 0.00e+00 (tol 1.0e-11), 23 files	1.8s/1.6s	
 serial	mv-mala-seq	refused:MALA	refused	INACTIVE	OK	MALA updates are not supported on the GPU path	max scaled diff 0.00e+00 (tol 1.0e-11), 23 files	1.6s/1.6s	
 serial	mv-mala-global	refused:MALA	refused	INACTIVE	OK	MALA updates are not supported on the GPU path	max scaled diff 0.00e+00 (tol 1.0e-11), 23 files	1.6s/1.6s	
 serial	mv-mala-global-tau	refused:MALA	refused	INACTIVE	OK	MALA updates are not supported on the GPU path	max scaled diff 0.00e+00 (tol 1.0e-11), 23 files	1.6s/1.6s	
-serial	mv-continuous-seq	works	refused	INACTIVE	MISMATCH	Hamiltonian Hubbard: Op_V(1,1) has field type 3: not yet verified on GPU=intel	max scaled diff 0.00e+00 (tol 1.0e-11), 23 files	1.7s/1.6s	HS field type 3 with sequential updates
-serial	proj-hubbard	works	refused	INACTIVE	MISMATCH	projector code is not supported on the GPU path of this backend (GPU=host and GPU=nvidia only)	max scaled diff 0.00e+00 (tol 5.1e-09), 31 files	1.9s/1.8s	
 serial	mod-plain-vanilla	works	works	ACTIVE	OK		max scaled diff 2.96e-13 (tol 1.0e-11), 31 files	2.5s/1.1s	
-serial	mod-plain-vanilla-proj	works	refused	INACTIVE	MISMATCH	projector code is not supported on the GPU path of this backend (GPU=host and GPU=nvidia only)	max scaled diff 0.00e+00 (tol 1.0e-11), 21 files	8.2s/8.0s	
 serial	mod-kondo	works	works	ACTIVE	OK		max scaled diff 5.04e-12 (tol 6.7e-11), 31 files	6.8s/2.6s	
 serial	mod-tV	works	works	ACTIVE	OK		max scaled diff 1.03e-13 (tol 1.0e-11), 17 files	6.2s/1.9s	
 serial	mod-Z2-matter	works	works	ACTIVE	OK		max scaled diff 3.55e-15 (tol 1.0e-11), 21 files	7.0s/2.0s	
@@ -180,3 +156,46 @@ TEMPERING-np2	tp-mz-nodet	stops	stops	ACTIVE	OK		exit codes active 3, disabled 3
 TEMPERING-np2	tp-sp-sub4	works	works	ACTIVE	OK		max scaled diff 5.29e-10 (tol 1.3e-08), 44 files	28.2s/5.9s	P2.6 model (Spin_Peierls 6x6)
 TEMPERING-np2	tp-mz-8x8-sub16	works	works	ACTIVE	OK		max scaled diff 1.09e-10 (tol 3.6e-09), 64 files	25.3s/8.0s	bigger (device runs)
 TEMPERING-np2	tp-neg-temper	FAIL	FAIL	ACTIVE	OK		exit codes active 3, disabled 0; Unstable matrix | Terminating program | Abort(3) on node 0 (rank 0 in comm 0): application called MPI_Abort(MPI_COMM_WORLD, 3) - process 0	4.1s/3.8s	negative control: stale nsigma_d after the exchange
+serial	lang-mz-12x12	works	works	ACTIVE	OK		max scaled diff 3.94e-13 (tol 3.1e-11), 22 files	38.5s/4.2s	
+serial	lang-su2-12x12	works	works	ACTIVE	OK		max scaled diff 1.65e-12 (tol 7.7e-11), 18 files	4.6s/3.9s	
+serial	lang-ladder	works	works	ACTIVE	OK		max scaled diff 8.80e-14 (tol 1.3e-11), 22 files	36.3s/1.0s	
+serial	lang-ladder-tau	works	works	ACTIVE	OK		max scaled diff 5.05e-13 (tol 1.2e-11), 32 files	1.6s/1.0s	
+serial	lang-mz-4x4	works	works	ACTIVE	OK		max scaled diff 5.25e-13 (tol 1.1e-10), 22 files	3.2s/1.5s	
+serial	lang-su2-4x4	works	works	ACTIVE	OK		max scaled diff 1.49e-13 (tol 1.3e-11), 18 files	3.1s/1.4s	
+serial	lang-mz-4x4-tau	works	works	ACTIVE	OK		max scaled diff 1.18e-12 (tol 6.6e-11), 32 files	3.2s/1.6s	
+serial	lang-maxforce	works	works	ACTIVE	OK		max scaled diff 1.20e-14 (tol 7.4e-11), 22 files	3.3s/1.6s	
+serial	mv-global-tau	works	works	ACTIVE	OK		max scaled diff 5.75e-12 (tol 1.2e-09), 31 files	38.7s/1.7s	
+serial	mv-propose-S0	works	works	ACTIVE	OK		max scaled diff 1.59e-10 (tol 3.4e-09), 31 files	4.9s/1.6s	
+serial	mv-langevin	works	works	ACTIVE	OK		max scaled diff 1.46e-09 (tol 8.1e-08), 24 files	3.2s/1.5s	
+serial	mv-continuous-seq	works	works	ACTIVE	OK		max scaled diff 1.44e-13 (tol 1.0e-11), 23 files	5.3s/1.6s	HS field type 3 with sequential updates
+serial	proj-hubbard	works	works	ACTIVE	OK		max scaled diff 6.75e-11 (tol 5.1e-09), 31 files	4.3s/1.7s	
+serial	mod-plain-vanilla-proj	works	works	ACTIVE	OK		max scaled diff 2.05e-14 (tol 1.0e-11), 21 files	13.1s/7.8s	
+serial	t3-mz-std	works	works	ACTIVE	OK		max scaled diff 3.64e-11 (tol 4.5e-10), 31 files	41.1s/1.6s	
+serial	t3-mz-dly4	works	works	ACTIVE	OK		max scaled diff 3.64e-11 (tol 4.5e-10), 31 files	7.9s/1.6s	
+serial	t3-mz-sub4	works	works	ACTIVE	OK		max scaled diff 3.64e-11 (tol 4.5e-10), 31 files	7.5s/1.8s	
+serial	t3-mz-8x8-dly16	works	works	ACTIVE	OK		max scaled diff 6.62e-12 (tol 1.1e-10), 31 files	18.6s/5.4s	
+serial	t3-mz-12x12	works	works	ACTIVE	OK		max scaled diff 1.10e-11 (tol 2.5e-10), 31 files	23.8s/11.9s	
+serial	t3-su2-std	works	works	ACTIVE	OK		max scaled diff 1.44e-13 (tol 1.0e-11), 23 files	5.1s/1.6s	
+serial	t3-su2-dly4	works	works	ACTIVE	OK		max scaled diff 1.44e-13 (tol 1.0e-11), 23 files	4.8s/1.7s	
+serial	t3-su2-sub4	works	works	ACTIVE	OK		max scaled diff 1.43e-13 (tol 1.0e-11), 23 files	4.7s/1.6s	
+serial	t3-su2-8x8-dly16	works	works	ACTIVE	OK		max scaled diff 8.91e-12 (tol 1.7e-10), 23 files	11.5s/4.8s	
+serial	t3-su2-12x12	works	works	ACTIVE	OK		max scaled diff 1.98e-12 (tol 1.0e-10), 23 files	16.8s/10.2s	
+serial	mz-gtau-N3	works	works	ACTIVE	OK		max scaled diff 1.94e-10 (tol 5.0e-09), 31 files	40.1s/1.6s	
+serial	mz-gtau-range	works	works	ACTIVE	OK		max scaled diff 1.18e-10 (tol 1.5e-09), 31 files	6.4s/1.6s	
+serial	mz-gtau-range-delayed-N4	works	works	ACTIVE	OK		max scaled diff 1.18e-10 (tol 1.5e-09), 31 files	5.7s/1.6s	
+serial	mz-gtau-range-submatrix-N4	works	works	ACTIVE	OK		max scaled diff 1.18e-10 (tol 1.5e-09), 31 files	5.2s/1.6s	
+serial	z2-gtau	works	works	ACTIVE	OK		max scaled diff 7.99e-15 (tol 1.0e-11), 21 files	7.9s/2.1s	
+serial	z2-gtau-delayed-N4	works	works	ACTIVE	OK		max scaled diff 5.33e-15 (tol 1.0e-11), 21 files	8.4s/2.0s	
+serial	mz-propose-s0	works	works	ACTIVE	OK		max scaled diff 1.59e-10 (tol 3.4e-09), 31 files	5.6s/1.8s	
+serial	mz-propose-s0-delayed-N4	works	works	ACTIVE	OK		max scaled diff 1.59e-10 (tol 3.4e-09), 31 files	5.8s/1.6s	
+serial	mz-propose-s0-submatrix-N4	works	works	ACTIVE	OK		max scaled diff 1.59e-10 (tol 3.4e-09), 31 files	5.2s/1.7s	
+serial	z2-propose-s0	works	works	ACTIVE	OK		max scaled diff 6.66e-15 (tol 1.0e-11), 21 files	7.5s/2.1s	
+serial	proj-mz	works	works	ACTIVE	OK		max scaled diff 6.75e-11 (tol 5.1e-09), 31 files	4.4s/1.8s	
+serial	proj-su2	works	works	ACTIVE	OK		max scaled diff 6.90e-14 (tol 1.0e-11), 23 files	3.3s/1.7s	
+serial	proj-mz-ltau0	works	works	ACTIVE	OK		max scaled diff 6.32e-11 (tol 5.1e-09), 21 files	4.6s/1.9s	
+serial	proj-mz-delayed-N4	works	works	ACTIVE	OK		max scaled diff 6.75e-11 (tol 5.2e-09), 31 files	4.6s/1.7s	
+serial	proj-su2-submatrix-N4	works	works	ACTIVE	OK		max scaled diff 6.90e-14 (tol 1.0e-11), 23 files	3.3s/1.6s	
+serial	proj-su2-nwrap25	works	works	ACTIVE	OK		max scaled diff 9.58e-11 (tol 1.0e-09), 23 files	3.9s/1.7s	
+serial	proj-su2-theta5	works	works	ACTIVE	OK		max scaled diff 1.02e-13 (tol 1.0e-11), 23 files	5.7s/2.8s	
+serial	mod-plain-vanilla-proj	works	works	ACTIVE	OK		max scaled diff 2.05e-14 (tol 1.0e-11), 21 files	12.9s/7.9s	
+serial	fault-gtau	FAIL	FAIL	ACTIVE	OK		max scaled diff 2.15e+00 (tol 1.0e-11), 20 files; BAD: Den_eq (max abs diff 2.15, scaled 2.15), Flux_scal (max abs diff 2.28, scaled 0.204), Green_eq (max abs diff 0.196, scaled 0.196), Greenf_eq (max abs diff 0.188, scaled 0.188), Q_eq (max abs diff 0.0169, scaled 0.0168), SpinZ_eq (max abs diff 2.15, scaled 2.15), X_scal (max abs diff 3.2, scaled 0.231), confout_0	7.8s/2.1s	negative control

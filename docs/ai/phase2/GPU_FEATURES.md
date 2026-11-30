@@ -38,7 +38,7 @@ CPU     143 runs  {'works': 139, 'stops': 4}
 host    181 runs  {'works': 158, 'refused': 17, 'stops': 5, 'FAIL': 1}
 nvidia  180 runs  {'works': 158, 'refused': 17, 'stops': 4, 'FAIL': 1}
 amd     181 runs  {'refused': 54, 'works': 112, 'FAIL': 10, 'stops': 5}
-intel   181 runs  {'works': 124, 'refused': 47, 'stops': 9, 'FAIL': 1}
+intel   200 runs  {'works': 166, 'stops': 9, 'refused': 23, 'FAIL': 2}   (2 FAIL = the negative controls tp-neg-temper and fault-gtau, both must fail)
 ```
 
 **0 wrong results on host, nvidia and intel** (every `works` is inside the tolerance; every `refused` is byte-identical to the CPU path). The one FAIL on host and nvidia is the
@@ -48,32 +48,28 @@ Sensitivity of the comparison: the negative controls of ctest `gpu-state-e2e` (`
 Findings of this round (KNOWN_ISSUES rows):
 - **R4 (class A, open)**: GPU=amd, `LOG` build, SU(2) Hubbard with `Ltau = 1`: `SpinZ_tau` is written with NaN on the device path, rc 0 (10 cases; `p25_runs/repro_amd_log_su2.sh`). Fix later.
 - **I1 (class B, open)**: LRC cases abort with `double free or corruption` in the ifx build, with the device path, with `ALF_GPU_DISABLE=1`, and in an ifx GPU=none build (checked): not a GPU bug, a compiler/LRC host-code issue; gfortran CPU/host/nvidia/amd pass.
-- Not findings: amd refuses STAB3, tempering, global tau moves, Propose_S0, projector (R2 policy, refusal text in info); intel refuses Langevin, field type 3, global tau moves, Propose_S0, projector
-  (`not yet verified on GPU=intel`).
+- Not findings: amd refuses STAB3, tempering, global tau moves, Propose_S0, projector (R2 policy, refusal text in info); intel: the refusals of Langevin, field type 3, global tau moves, Propose_S0 and projector were lifted by feature `rf-intel` (job 568125, 43 runs, all inside the tolerance rule; `p26_runs/results_rf_intel_max1550.tsv`, cases `p26_runs/cases_rf_intel.py`); only the LRC cases (I1) stay out.
 
 Machines and GPU-hours: melmac (no GPU); Helma H100 (preempt jobs 1494464, 35 min on 1 GPU, and 1496688, Langevin rerun, ~0.7 GPU-h in all, cap 4);
 amd MI210 (interactive, not timed); SuperMUC (test partition, job 567922 on one node, limit 59 min, and 568078, HDF5 rerun with the LRZ module `hdf5/1.14.5-intel25`, limit 20 min; cap 10 GPU-h, used at most ~1 node-hour = 4 GPU-h for the first job and ~0.1 for the second; `sacct` was unreachable, so not read back).
 
-## 1. Feature table (21 rows not done on every backend; rows done everywhere are in the Archive at the end)
+## 1. Feature table (18 rows not done on every backend; rows done everywhere are in the Archive at the end)
 
 | Feature | CPU | host | nvidia | amd | intel | Evidence `[build/case]` |
 |---|---|---|---|---|---|---|
 | LRC (field type 3, Langevin) | works (3) | works (3) | works (3) | works (3) | stops (3) | `serial/mod-LRC, lrc-lang-*` |
-| HS field type 3, sequential (Hubbard Continuous) | works (11) | works (11) | works (11) | works (11) | refused (11) | `serial/t3-*, mv-continuous-seq` |
 | N_delay = -1 (timed) | works (1) | refused (1) | refused (1) | refused (1) | refused (1) | `serial/sch-timed-N-1` |
 | Global moves | works (1) | refused (1) | refused (1) | refused (1) | refused (1) | `serial/mv-global` |
 | Global moves, discrete Hubbard | stops (1) | stops (1) | stops (1) | stops (1) | stops (1) | `serial/mv-global-discrete` |
-| Global tau moves | works (1) | works (1) | works (1) | refused (1) | refused (1) | `serial/mv-global-tau` |
-| Propose_S0 | works (1) | works (1) | works (1) | refused (1) | refused (1) | `serial/mv-propose-S0` |
-| Langevin (Hubbard, ladder) | works (9) | works (9) | works (9) | works (9) | refused (9) | `serial/lang-*, mv-langevin` |
+| Global tau moves | works (1) | works (1) | works (1) | refused (1) | works (1) | `serial/mv-global-tau` |
+| Propose_S0 | works (1) | works (1) | works (1) | refused (1) | works (1) | `serial/mv-propose-S0` |
 | HMC | works (1) | refused (1) | refused (1) | refused (1) | refused (1) | `serial/mv-hmc` |
 | MALA | works (3) | refused (3) | refused (3) | refused (3) | refused (3) | `serial/mv-mala-*` |
 | LOG | works (17) | works (17) | works (17) | works 9, FAIL 8 of 17 | works (17) | `LOG/hub-* (17 cases)` |
 | STAB3 | works (2) | works (18) | works (18) | refused (18) | works (18) | `stab3/*, STAB3/* (P2.6 cases)` |
 | STAB1 / STAB2 | works (4) | refused (4) | refused (4) | refused (4) | refused (4) | `stab1/*, stab2/*` |
 | QRREF | untested | works (3) | works (3) | works (3) | works (3) | `QRREF/*` |
-| Ltau = 1 tau pass | works (6) | works (6) | works (6) | works (6) | works 5, refused 1 of 6 | `serial/hub-mz-4x4, tV-std-tau, lang-mz-4x4-tau` |
-| Projector | works (2) | works (2) | works (2) | refused (2) | refused (2) | `serial/proj-hubbard, mod-plain-vanilla-proj` |
+| Projector | works (2) | works (2) | works (2) | refused (2) | works (3) | `serial/proj-hubbard, mod-plain-vanilla-proj` |
 | MPI + Kondo / Global_moves | works (2) | refused 1, works 1 of 2 | refused 1, works 1 of 2 | refused 1, works 1 of 2 | refused 1, works 1 of 2 | `MPI-np2/mod-kondo, mv-global` |
 | Tempering with exchange | works (2) | works 10, stops 1 of 11 | works (10) | refused 10, stops 1 of 11 | works 10, stops 1 of 11 | `TEMPERING-np2/temper-*, tp-*` |
 | Tempering without determinant (tp-mz-nodet) | untested | stops (1) | untested | stops (1) | stops (1) | `TEMPERING-np2/tp-mz-nodet` |
@@ -85,13 +81,12 @@ Reading the rows that are not all-works:
 - *MPI + Kondo / Global_moves*: the Kondo case works, the Global_moves case is refused (as serial).
 - *Tempering without determinant* and *Global moves, discrete Hubbard*: the model stops the run on every path (CPU included).
 - *LOG, amd*: the FAIL cells are R4.
-- *Ltau = 1, intel*: one refused case is the Langevin tau case (`lang-mz-4x4-tau`).
 - *CPU untested* cells (QRREF, HDF5, Restart, tempering p26 cases): the CPU is the reference side of every GPU comparison; HDF5/restart/QRREF compare two runs and have no GPU=none run in this harness.
 
 ## 2. What is still refused or untested (ranked by how often production needs it)
 
 1. **GPU=amd (R2 / R4)** — production needs it most where MI210 time is available: STAB3, tempering, global tau moves, Propose_S0, projector are refused; `LOG` + SU(2) + `Ltau = 1` writes NaN (R4, class A, open: the first fix).
-2. **GPU=intel** — Langevin and HS field type 3 (so LRC, Langevin, `t3-*`), global tau moves, Propose_S0 and the projector are refused as "not yet verified"; LRC aborts in every ifx build (I1, also GPU=none). Port work is verification runs, not new kernels.
+2. **GPU=intel** — nothing refused any more for verification reasons (`rf-intel`: Langevin, field type 3, global tau moves, Propose_S0, projector run and agree); LRC aborts in every ifx build (I1, also GPU=none). Port work is verification runs, not new kernels.
 3. **All GPUs** — `Global_moves` (needs field type 3 on the device and a host hook in `Global_mod`), timed `N_delay = -1`, HMC, MALA, STAB1/2 (kept refused by design, see P2.6 stab): fall back to the CPU, never wrong.
 4. **Untested, no stock model reaches them** (each needs a unit test that builds `Op_V` directly, > 150 lines per case: left untested in P2.5): HS field type 4 with diagonal operators, vertices with differing field types between flavours, time-dependent coupling `g_t`, a static element after a time-dependent one.
 5. **Not on this line / not run**: defect model with time-dependent hopping, entanglement (Renyi), a full-model run at N ~ 3000 (the det-phase fix is covered by unit tests only), tempering without determinant (stops everywhere).
@@ -172,11 +167,11 @@ Backends of gpu-port: NVIDIA = nvfortran OpenMP offload + cuBLAS/cuSOLVER; Intel
 | tV | same | same | same | **works** (P2.6.1): standard, delayed 4 / 16, submatrix 4, and Ltau = 1 (tau pass with operator segments); max scaled diff 1.9e-13; GPU=amd works (`gpu-amd-p26`, MI210 1.2e-13) | P2.6.1 `p26_runs/` (GPU path ACTIVE vs ALF_GPU_DISABLE=1, same seeds: confout identical, observables within the e2e rule); ctest `gpu-state-e2e` cases `kondo-*`, `tV-*`, `sp-*` |
 | Spin_Peierls | same | same | same | **works** (P2.6.1, field type 4 on the device): standard, delayed 4 / 16, submatrix 4; max scaled diff 8.9e-11 (tol 2.5e-10); GPU=amd works at 6x6 (`gpu-amd-p26`, MI210 2.1e-10); 12x12 KNOWN_ISSUES G10 (all vendors' device algorithm, also GPU=host) | P2.6.1 `p26_runs/` (GPU path ACTIVE vs ALF_GPU_DISABLE=1, same seeds: confout identical, observables within the e2e rule); ctest `gpu-state-e2e` cases `kondo-*`, `tV-*`, `sp-*` |
 | Z2_Matter | same | same | same | **refused**: `Hamiltonian Z2_Matter: Op_V(1,1) is not diagonal` | `[serial/mod-Z2-matter]` |
-| LRC | same | same | same | **works** (P2.6 `p26-langevin`, field type 3 on the device, Langevin runs): `lrc-lang-4x4`, `lrc-lang-12x12`; GPU=intel refuses (Langevin not verified there) | `p26_runs/cases_langevin.py` |
+| LRC | same | same | same | **works** (P2.6 `p26-langevin`, field type 3 on the device, Langevin runs): `lrc-lang-4x4`, `lrc-lang-12x12`; GPU=intel works since `rf-intel` (was: refuses, Langevin not verified there) | `p26_runs/cases_langevin.py` |
 | Plain_Vanilla | same | same | same | **works** (P2.6 `p26-calcfl`): device updates (standard, delayed, submatrix) and stabilisation with `ham%weight_reconstruction` in the ratio and the CGR phase; observables and tau pass on the host (`GR(T)_reconstruction`; info `GPU observables: HOST`, `GPU tau pass: OFF, reason: Projector or reconstruction`). Same seeds vs `ALF_GPU_DISABLE=1`: confout byte-identical, scaled diff <= 1.3e-11 (U > 0 half filling, 4x4 and 6x6) and <= 7e-16 (U < 0 off half filling); CUDA H100 the same (<= 2.5e-12, also 8x8). GPU=amd works (`gpu-amd-calcfl`, MI210: 4x4 and 8x8, <= 3.2e-10 at half filling (tol >= 2.5e-9), <= 2.9e-14 for U < 0). With `Projector = T`: `projector code is not supported` | ctest `gpu-state-e2e` cases `pv-*` (GPU=host, melmac); Helma job 1468063 (GPU=nvidia); `[serial/mod-plain-vanilla-proj]` |
 | LR_Jz_Test | not run | same | same | n/a (not built on this line) | `Prog/Hamiltonians/` |
 | Non-diagonal `Op_V` | refused | refused | refused | **works** (P2.6.1; N <= 8): dense-block wraps (N_Type 1 and 2), operator segments in the slice kernels; device kernels against Operator_mod 0 .. 5e-17 (`ALF_GPU_SELFTEST=2`); GPU=amd works (`gpu-amd-p26`: HIP versions of the wrap and rank-r kernels) | `p26_runs/`; ctest `gpu-state-e2e` |
-| HS field type 3 (continuous) | refused | refused | refused | **works** (P2.6 `p26-langevin`; Hubbard `Continuous = T`, sequential updates): phi = Re f on the device, exp formed on the device (nd path); GPU=intel refuses | `p26_runs/cases_type3.py` |
+| HS field type 3 (continuous) | refused | refused | refused | **works** (P2.6 `p26-langevin`; Hubbard `Continuous = T`, sequential updates): phi = Re f on the device, exp formed on the device (nd path); GPU=intel works since `rf-intel` | `p26_runs/cases_type3.py` |
 | HS field type 4 | refused | refused | refused | **works** for non-diagonal operators (Spin_Peierls; exp(Phi g E) formed on the device); diagonal type-4 operators refused (no stock model) | `p26_runs/` sp-* |
 | Rank > 1 vertices (`N_non_zero` > 1) | refused | refused | refused | **works** (P2.6.1): r x r block D->H, Upgrade2's ratio on the host, accept G <- G - G(:,P) W R on the device; delayed: r new columns of X, Y per accept | `p26_runs/` (Kondo, tV, Spin_Peierls: r = 2) |
 | Field type differs between flavours | refused | refused | refused | untested (no stock model produces it) | code only |
@@ -199,11 +194,11 @@ Backends of gpu-port: NVIDIA = nvfortran OpenMP offload + cuBLAS/cuSOLVER; Intel
 | Timed `N_delay = -1` with delayed/submatrix | untested | untested | untested | **refused**: `timed automatic N_delay (N_delay = -1) is not supported on the GPU path` | `[serial/sch-timed-N-1]` |
 | `Lowrank_cross_slice` | refused | refused | refused | n/a: the input reader stops (unknown namelist variable, exit 2) | `[serial/sch-lowrank-cross-slice]` |
 | Global moves (`Global_moves`) | refused | refused | refused | **refused** (P2.6 `p26-global`): `global moves (Global_moves) are not supported on the GPU path: no device-path model implements Global_move (Hubbard only for type-3 fields)`; discrete Hubbard `Global_moves = T` stops in the model on every path (`Global_move not implemented`). Port when field type 3 reaches the device: host-fallback hook in `Global_mod` | `[serial/mv-global]`, `mv-global-discrete`; ctest `gpu-state-refusals` |
-| Global tau moves (`Global_tau_moves`, `N_Global_tau` > 0, partial `Nt_sequential` range) | refused | refused | refused | **works** (P2.6 `p26-global`): `gpu_random_update` mirrors `Wrapgr_Random_update` (host proposal, standard device wraps and updates, INTERMEDIATE / FINAL modes, device copy of G for a rejected multi-flip move), `gpu_placegr` the H5 placement; same random numbers as the CPU. GPU=amd, GPU=intel: **refused** (`global tau moves / Propose_S0: not yet checked on GPU=amd and GPU=intel`) | ctest `gpu-state-e2e` `mz-gtau-*`, `z2-gtau*`, negative control `fault-gtau`; `52-global-tau-range` (H5) on the GPU path |
-| Langevin | refused | refused | refused | **works** (P2.6 `p26-langevin`, part A): force pass and storage reset on the device (`gpu_langevin_mod`); field update, S0, clipping and random numbers stay on the host in CPU order; with Ltau = 1 device observables are refused (Tau_m measures on the host); GPU=intel refuses (`Langevin: not yet verified on GPU=intel`) | `p26_runs/cases_langevin.py` |
+| Global tau moves (`Global_tau_moves`, `N_Global_tau` > 0, partial `Nt_sequential` range) | refused | refused | refused | **works** (P2.6 `p26-global`): `gpu_random_update` mirrors `Wrapgr_Random_update` (host proposal, standard device wraps and updates, INTERMEDIATE / FINAL modes, device copy of G for a rejected multi-flip move), `gpu_placegr` the H5 placement; same random numbers as the CPU. GPU=intel: **works** since `rf-intel` (job 568125, `mz-gtau-*`, `z2-gtau*`, negative control `fault-gtau` fails as it must). GPU=amd: **refused** (`global tau moves / Propose_S0: not yet checked on GPU=amd`) | ctest `gpu-state-e2e` `mz-gtau-*`, `z2-gtau*`, negative control `fault-gtau`; `52-global-tau-range` (H5) on the GPU path |
+| Langevin | refused | refused | refused | **works** (P2.6 `p26-langevin`, part A): force pass and storage reset on the device (`gpu_langevin_mod`); field update, S0, clipping and random numbers stay on the host in CPU order; with Ltau = 1 device observables are refused (Tau_m measures on the host); GPU=intel works since `rf-intel` (job 568125) | `p26_runs/cases_langevin.py` |
 | HMC | refused | refused | refused | **refused**: `HMC is not supported on the GPU path` (part B) | `[serial/mv-hmc]` |
 | MALA (sequential, global, global-tau) | refused | refused | refused | **refused**: `MALA updates are not supported on the GPU path` (all three) | `[serial/mv-mala-seq]`, `mv-mala-global`, `mv-mala-global-tau` |
-| `Propose_S0` | refused | refused | refused | **works** (P2.6 `p26-global`): the T0 test of WRAPGRUP/DO was already mirrored, only the refusal went. GPU=amd, GPU=intel: **refused** (as global tau moves) | ctest `gpu-state-e2e` `mz-propose-s0*`, `z2-propose-s0` (type-1 vertices only, as on the CPU) |
+| `Propose_S0` | refused | refused | refused | **works** (P2.6 `p26-global`): the T0 test of WRAPGRUP/DO was already mirrored, only the refusal went. GPU=intel: **works** since `rf-intel`; GPU=amd: **refused** (as global tau moves) | ctest `gpu-state-e2e` `mz-propose-s0*`, `z2-propose-s0` (type-1 vertices only, as on the CPU) |
 | **Stabilisation** | | | | | |
 | Default (pre-pivoted QR) | works | works | works | **works**: info `GPU stabilization (step 1d): ACTIVE`, CGR phase from the tracked reflector determinants (1f) | all `serial` Hubbard runs; ctest `gpu-stab-selftest`, `gpu-stab-selftest-nwrap7` |
 | `LOG` | host-assisted | same | same | **works** (host `ZGEQP3` in CGR, `STABLOG`): the whole case table (41 cases: 20 works, 19 refused, 2 stops) gives the same verdicts as the serial build | `[LOG/*]`; info `GPU tau pass ... CGR2_2 QR: host ZGEQP3 (STABLOG)` |
@@ -219,7 +214,7 @@ Backends of gpu-port: NVIDIA = nvfortran OpenMP offload + cuBLAS/cuSOLVER; Intel
 | Defect local observables | works | works | works | n/a (defect = P2.6) | — |
 | Entanglement (Renyi) | CPU only | CPU only | CPU only | CPU only (not run) | — |
 | **Projector, MPI, I/O** | | | | | |
-| Projector (`Projector = .T.`) | refused | refused | refused | **works** (feature p26-projector): device decompose of the Ndim x N_part states and CGRP, host `Tau_p` for Ltau = 1 (udvr and G exported once per sweep); Mz and SU(2), Ltau 0 and 1, standard / delayed / submatrix, Nwrap > Thtrot+1, Theta 2 and 5; GPU=host and CUDA (H100). Refused on GPU=amd (R2) and GPU=intel (until checked): `projector code is not supported on the GPU path of this backend` | e2e `proj-*` cases (`gpu_e2e.py`); ctest `gpu-stab-selftest-proj`, `gpu-stab-fault-proj-*` |
+| Projector (`Projector = .T.`) | refused | refused | refused | **works** (feature p26-projector): device decompose of the Ndim x N_part states and CGRP, host `Tau_p` for Ltau = 1 (udvr and G exported once per sweep); Mz and SU(2), Ltau 0 and 1, standard / delayed / submatrix, Nwrap > Thtrot+1, Theta 2 and 5; GPU=host and CUDA (H100). GPU=intel works since `rf-intel` (`proj-*`, `mod-plain-vanilla-proj`). Refused on GPU=amd (R2): `projector code is not supported on the GPU path of this backend` | e2e `proj-*` cases (`gpu_e2e.py`); ctest `gpu-stab-selftest-proj`, `gpu-stab-fault-proj-*` |
 | MPI independent walkers | works | works | untested | **works** with `mpirun -np 2` (MPI build, GPU=host): Mz, SU(2), delayed, submatrix ACTIVE and equal to the CPU path; Kondo refused as serial | `[MPI-np2/hub-mz-4x4]`, `hub-su2-4x4`, `sch-delayed-N4`, `sch-submatrix-N4`, `mod-kondo`, `mv-global` |
 | `PARALLEL_PARAMS` (PP) | works | works | works | **works**: two groups of one rank (Temp_0: U = 4, Temp_1: U = 3.5), Mz and SU(2) delayed ACTIVE, every `Temp_k` file equal to the CPU path | `[PP-np2/grp-mz-4x4]`, `grp-su2-4x4-delayed` |
 | Tempering with state exchange | works (P2.6, H100, 2 ranks on 2 GPUs: `p26_runs/tempering`) | works (P2.6, Max 1550, 2 and 4 replicas) | refused (not yet checked) | **works** (P2.6 `p26-tempering`): host Exchange_Step bracketed by gpu_temper_pre/post; 2 and 4 replicas, std/delayed/submatrix, Ltau 0/1, LOG, Spin_Peierls; every `Temp_k` equal to the CPU path; negative control `ALF_GPU_FAULT=temper` fails | `p26_runs/tempering/`, `[TEMPERING-np2/temper-mz-4x4]` |
@@ -248,7 +243,7 @@ Run evidence in the gpu-port docs (not repeated on the new line):
 
 ## Archive (done everywhere)
 
-Rows whose every column (CPU, host, nvidia, amd, intel) is *works*, moved here by `make_features_table.py` (17 rows). Evidence key `[build/case]` as above.
+Rows whose every column (CPU, host, nvidia, amd, intel) is *works*, moved here by `make_features_table.py` (20 rows). Evidence key `[build/case]` as above.
 
 | Feature | CPU | host | nvidia | amd | intel | Evidence `[build/case]` |
 |---|---|---|---|---|---|---|
@@ -258,6 +253,7 @@ Rows whose every column (CPU, host, nvidia, amd, intel) is *works*, moved here b
 | Spin_Peierls (field type 4, non-diagonal) | works (5) | works (5) | works (5) | works (5) | works (5) | `serial/mod-spin-peierls; p26 cases_p26` |
 | Z2_Matter | works (1) | works (1) | works (1) | works (1) | works (1) | `serial/mod-Z2-matter` |
 | Plain_Vanilla (Calc_Fl) | works (9) | works (9) | works (9) | works (9) | works (9) | `serial/mod-plain-vanilla, pv-*` |
+| HS field type 3, sequential (Hubbard Continuous) | works (11) | works (11) | works (11) | works (11) | works (11) | `serial/t3-*, mv-continuous-seq` |
 | N_SUN 4 | works (2) | works (2) | works (2) | works (2) | works (2) | `serial/hub-nsun4-*` |
 | Complex hopping | works (2) | works (2) | works (2) | works (2) | works (2) | `serial/hub-complex-*` |
 | Dense hopping (Checkerboard = F) | works (1) | works (1) | works (1) | works (1) | works (1) | `serial/hub-checkerboard-F` |
@@ -265,7 +261,9 @@ Rows whose every column (CPU, host, nvidia, amd, intel) is *works*, moved here b
 | Delayed (Hubbard) | works (3) | works (3) | works (3) | works (3) | works (3) | `serial/sch-delayed-*` |
 | Submatrix (Hubbard) | works (4) | works (4) | works (4) | works (4) | works (4) | `serial/sch-submatrix-N4` |
 | Sequential_scheme = auto | works (1) | works (1) | works (1) | works (1) | works (1) | `serial/sch-auto` |
+| Langevin (Hubbard, ladder) | works (9) | works (9) | works (9) | works (9) | works (9) | `serial/lang-*, mv-langevin` |
 | Stabilisation default | works (4) | works (4) | works (4) | works (4) | works (4) | `serial/hub-mz-4x4 (all serial runs)` |
+| Ltau = 1 tau pass | works (6) | works (6) | works (6) | works (6) | works (6) | `serial/hub-mz-4x4, tV-std-tau, lang-mz-4x4-tau` |
 | Ltau = 0 | works (1) | works (1) | works (1) | works (1) | works (1) | `serial/hub-ltau0` |
 | MPI independent walkers (Hubbard) | works (1) | works (4) | works (4) | works (4) | works (4) | `MPI-np2/hub-*, sch-*` |
 | PARALLEL_PARAMS | works (2) | works (2) | works (2) | works (2) | works (2) | `PP-np2/*` |
