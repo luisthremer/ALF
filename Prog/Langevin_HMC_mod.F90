@@ -625,6 +625,10 @@
            Allocate ( Flip_list(Size(nsigma%f,1),size(nsigma%f,2)) )
 
            storage = "Full"
+#ifdef ALF_GPU
+           ! device path: host udvl/udvst are stale, rebuild them on the host (see the HMC branch)
+           If (associated(gpu_lang_reset_p)) storage = "Empty"
+#endif
            If ( .not. this%L_Forces) then
              Call Compute_Fermion_Det(Phase_det_old,Det_Vec_old, udvl, udvst, Stab_nt, storage)
            else

@@ -592,8 +592,10 @@ Contains
     ! P2.6 (p26-langevin): Langevin runs on the device path (force pass and storage reset in gpu_langevin_mod); HMC = leapfrog of
     ! those two, the determinants are the host Compute_Fermion_Det on a storage rebuilt on the host (Langevin_HMC_mod)
     ! Global_moves: Global_Updates stays host code; main.F90 brackets it with gpu_temper_pre / gpu_temper_post (as the tempering exchange)
-    if (get_Sequential_MALA() .or. get_Global_MALA_moves() .or. get_Global_tau_MALA_moves() .or. get_N_Global_tau_MALA() > 0) then
-       reason = 'MALA updates are not supported on the GPU path'; return
+    ! global MALA (Scheme_MALA): like HMC, force pass + storage reset on the device, host determinants.  Sequential MALA and global
+    ! tau MALA act inside the sweep (Upgrade2 on the host G): not on the device path.
+    if (get_Sequential_MALA() .or. get_Global_tau_MALA_moves() .or. get_N_Global_tau_MALA() > 0) then
+       reason = 'sequential and global tau MALA updates are not supported on the GPU path (global MALA is)'; return
     endif
     scheme = str_to_upper(trim(adjustl(get_Sequential_scheme())))
     if (get_N_delay() < 0 .and. scheme /= 'STANDARD') then
