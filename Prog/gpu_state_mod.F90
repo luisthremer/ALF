@@ -130,7 +130,7 @@ Module gpu_state_mod
   Use Fields_mod, only: Fields
   Use Hamiltonian_main, only: N_FL, N_FL_eff, Ndim, Ltrot, Op_V, nsigma, Calc_Fl_map, Projector, &
        &                      reconstruction_needed, Group_Comm
-  Use QMC_runtime_var, only: get_Langevin, get_HMC, get_Global_moves, get_Global_tau_moves, get_N_Global_tau, &
+  Use QMC_runtime_var, only: get_Langevin, get_HMC, get_Global_tau_moves, get_N_Global_tau, &
        &                     get_Propose_S0, get_Sequential_MALA, get_Global_MALA_moves, get_Global_tau_MALA_moves, &
        &                     get_N_Global_tau_MALA, get_ham_name, get_Ltau, get_N_delay, &
        &                     get_Sequential_scheme
@@ -593,11 +593,7 @@ Contains
     if (get_HMC()) then
        reason = 'HMC is not supported on the GPU path'; return
     endif
-    ! Global_moves: the host-fallback hook (Global_Updates on the host, udv / G / fields uploaded) waits for a model that needs it
-    if (get_Global_moves()) then
-       reason = 'global moves (Global_moves) are not supported on the GPU path: no device-path model implements Global_move ' &
-            & //'(Hubbard only for type-3 fields)'; return
-    endif
+    ! Global_moves: Global_Updates stays host code; main.F90 brackets it with gpu_temper_pre / gpu_temper_post (as the tempering exchange)
     if (get_Sequential_MALA() .or. get_Global_MALA_moves() .or. get_Global_tau_MALA_moves() .or. get_N_Global_tau_MALA() > 0) then
        reason = 'MALA updates are not supported on the GPU path'; return
     endif

@@ -386,7 +386,14 @@ Program Main
                  endif
 #endif
                  ! Global updates
+#ifdef ALF_GPU
+                 ! device path: Global_Updates is host code (weights from udvl/udvst, new G by CGR), bracketed as the tempering exchange
+                 If ( get_Global_moves() ) Call gpu_temper_pre(walker)
+#endif
                  If ( get_Global_moves() ) Call Global_Updates(walker%Phase, walker%GR, walker%udvr, walker%udvl, walker%Stab_nt, walker%udvst, get_N_Global() )
+#ifdef ALF_GPU
+                 If ( get_Global_moves() ) Call gpu_temper_post(walker)
+#endif
 
 
                  If ( str_to_upper(Langevin_HMC%get_Update_scheme()) == "LANGEVIN" )  then

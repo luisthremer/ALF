@@ -32,7 +32,7 @@ CASES = [
  c("sch-timed-N-1", "refused:N_delay = -1", {"Sequential_scheme": '"delayed"', "N_delay": "-1"}),
  c("sch-lowrank-cross-slice", "stops", {"Lowrank_cross_slice": ".T."}, note="option does not exist on this line"),
  # --- moves that are refused
- c("mv-global", "refused:global moves", {"Continuous": ".T.", "Global_moves": ".T.", "Global_tau_moves": ".T.", "N_Global": "2", "N_Global_tau": "1", "Nt_sequential_start": "1", "Nt_sequential_end": "6", "Lattice_type": '"N_leg_ladder"', "L1": "1", "L2": "6", "Beta": "4.d0", "ham_Tperp": "1.d0"}, note="continuous fields (discrete Hubbard stops on every path)"),
+ c("mv-global", "works", {"Continuous": ".T.", "Global_moves": ".T.", "Global_tau_moves": ".T.", "N_Global": "2", "N_Global_tau": "1", "Nt_sequential_start": "1", "Nt_sequential_end": "6", "Lattice_type": '"N_leg_ladder"', "L1": "1", "L2": "6", "Beta": "4.d0", "ham_Tperp": "1.d0"}, note="continuous fields (discrete Hubbard stops on every path)"),
  c("mv-global-discrete", "stops", {"Global_moves": ".T.", "N_Global": "1"}, note="Hubbard has no discrete global move: model stops, CPU and GPU path alike"),
  c("mv-global-tau", "works", {"Global_tau_moves": ".T.", "N_Global_tau": "1"}),
  c("mv-propose-S0", "works", {"Propose_S0": ".T."}),
