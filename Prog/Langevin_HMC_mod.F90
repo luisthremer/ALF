@@ -433,6 +433,11 @@
         case(Scheme_HMC) !("HMC")
            !Calc det[phi] if not stored (used after Leapfrog for acceptance/rejectance step)
            storage = "Full"
+#ifdef ALF_GPU
+           ! device path: the storage lives on the device, the host copies are stale.  "Empty" rebuilds the host storage from
+           ! nsigma by the host WRAPUL (Compute_Fermion_Det) and so needs nothing from the device.
+           If (associated(gpu_lang_reset_p)) storage = "Empty"
+#endif
            Allocate ( Phase_Det_new(N_FL), Det_vec_new(NDIM,N_FL) )
            Allocate ( Phase_Det_old(N_FL), Det_vec_old(NDIM,N_FL) )
            If ( .not. this%L_Forces) then

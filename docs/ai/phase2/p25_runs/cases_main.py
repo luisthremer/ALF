@@ -37,7 +37,7 @@ CASES = [
  c("mv-global-tau", "works", {"Global_tau_moves": ".T.", "N_Global_tau": "1"}),
  c("mv-propose-S0", "works", {"Propose_S0": ".T."}),
  c("mv-langevin", "works", {"Continuous": ".T.", "Langevin": ".T.", "Sequential": ".F.", "Mz": ".F."}, env={"P25_CONFOUT_NUMERIC": "1"}),
- c("mv-hmc", "refused:HMC", {"Continuous": ".T.", "HMC": ".T.", "Sequential": ".F.", "Leapfrog_steps": "5", "Mz": ".F."}),
+ c("mv-hmc", "works", {"Continuous": ".T.", "HMC": ".T.", "Sequential": ".F.", "Leapfrog_steps": "5", "Mz": ".F."}, env={"P25_CONFOUT_NUMERIC": "1"}),
  c("mv-mala-seq", "refused:MALA", {"Continuous": ".T.", "Sequential_MALA": ".T.", "Mz": ".F."}),
  c("mv-mala-global", "refused:MALA", {"Continuous": ".T.", "Global_MALA_moves": ".T.", "Sequential": ".F.", "Mz": ".F."}),
  c("mv-mala-global-tau", "refused:MALA", {"Continuous": ".T.", "Global_tau_MALA_moves": ".T.", "Mz": ".F."}),

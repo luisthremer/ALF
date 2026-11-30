@@ -130,7 +130,7 @@ Module gpu_state_mod
   Use Fields_mod, only: Fields
   Use Hamiltonian_main, only: N_FL, N_FL_eff, Ndim, Ltrot, Op_V, nsigma, Calc_Fl_map, Projector, &
        &                      reconstruction_needed, Group_Comm
-  Use QMC_runtime_var, only: get_Langevin, get_HMC, get_Global_tau_moves, get_N_Global_tau, &
+  Use QMC_runtime_var, only: get_Langevin, get_Global_tau_moves, get_N_Global_tau, &
        &                     get_Propose_S0, get_Sequential_MALA, get_Global_MALA_moves, get_Global_tau_MALA_moves, &
        &                     get_N_Global_tau_MALA, get_ham_name, get_Ltau, get_N_delay, &
        &                     get_Sequential_scheme
@@ -589,10 +589,8 @@ Contains
        reason = 'global tau moves are not supported on GPU=amd (KNOWN_ISSUES R6)'; return
     endif
 #endif
-    ! P2.6 (p26-langevin): Langevin runs on the device path (force pass and storage reset in gpu_langevin_mod); HMC not yet
-    if (get_HMC()) then
-       reason = 'HMC is not supported on the GPU path'; return
-    endif
+    ! P2.6 (p26-langevin): Langevin runs on the device path (force pass and storage reset in gpu_langevin_mod); HMC = leapfrog of
+    ! those two, the determinants are the host Compute_Fermion_Det on a storage rebuilt on the host (Langevin_HMC_mod)
     ! Global_moves: Global_Updates stays host code; main.F90 brackets it with gpu_temper_pre / gpu_temper_post (as the tempering exchange)
     if (get_Sequential_MALA() .or. get_Global_MALA_moves() .or. get_Global_tau_MALA_moves() .or. get_N_Global_tau_MALA() > 0) then
        reason = 'MALA updates are not supported on the GPU path'; return
