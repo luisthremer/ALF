@@ -70,6 +70,7 @@ Model-agnostic rule: every idea is a property of ALF's matrices (real/complex, d
 | T9 | **Fixed benchmark list + tuning script** (owner): models x L x hardware, tuning script with a correctness gate, results table | the table, reproducible from the script | T8 |
 | T10 | **Start-up auto-selection of tuning settings** (owner: "if it is worth it") | gain of auto-selected vs fixed defaults on the T9 list larger than the selection cost | T9 |
 | T11 | **New hardware** (owner: "we have to think about a way"): mechanism so tuned values (e.g. `ALFSH_*`, tuned on Max 1550 only) are re-checked on new GPUs: warn/fail when the device is not in the tuned table, or parameters-file entries — to be designed, not decided | a design note for the owner | T9, T10 |
+| T13 | (owner, 2026-11-30) **OpenBLAS on macOS**: Homebrew OpenBLAS as the Mac BLAS/LAPACK (was decision Y12; the main lines are back on Apple Accelerate because the GitHub macOS runners have no OpenBLAS) | Mac time per sweep OpenBLAS vs Accelerate on the T9 list with unchanged results; then a CI setup that installs OpenBLAS before it becomes a default anywhere | `configure.sh` `ALF_MAC_BLAS=openblas` (opt-in on -CPU/-GPU); tags `archive/cm/mac-openblas/{dev,feat}` |
 
 ## 4. Validation protocol (every idea)
 
