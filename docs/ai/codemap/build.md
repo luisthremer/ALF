@@ -83,6 +83,10 @@ mkdir -p testsuite/tests && cd testsuite/tests && cmake .. && cmake --build . -j
 cmake -S testsuite -B testsuite/tests -DALF_MALA_TESTS=ON && cmake --build testsuite/tests -j2
 OMP_NUM_THREADS=1 ctest --test-dir testsuite/tests --output-on-failure
 # CI also runs it as "debug": ALF_FLAGS_EXT='-O0 -fno-fast-math -g -fcheck=all -ffpe-trap=invalid,zero,overflow'
+
+# Exact-numerics tests (T15): same restriction (serial, non-HDF5, no TEMPERING); ~15 s optimized, ~35 s debug
+cmake -S testsuite -B testsuite/tests -DALF_EXACT_TESTS=ON && cmake --build testsuite/tests -j2
+OMP_NUM_THREADS=1 ctest --test-dir testsuite/tests -R exact --output-on-failure
 ```
 - Variant set used per Phase-6 commit (PR #657): clean builds noMPI, MPI, TEMPERING, PARALLEL_PARAMS,
   and MPI with STAB1, STAB2, STAB3, LOG, each followed by ctest; HDF5 builds for HDF5 steps.
@@ -91,7 +95,7 @@ OMP_NUM_THREADS=1 ctest --test-dir testsuite/tests --output-on-failure
 
 ### testsuite/ contents
 - `CMakeLists.txt`: compiler/flags/libs from env (`ALF_FC`, `ALF_FLAGS_PROG`, `ALF_LIB`), fallback
-  gfortran defaults. Subdirs: matmod.tests, Prog.tests, Analysis.tests; MALA.tests if `ALF_MALA_TESTS=ON`.
+  gfortran defaults. Subdirs: matmod.tests, Prog.tests, Analysis.tests; MALA.tests if `ALF_MALA_TESTS=ON`; Exact.tests if `ALF_EXACT_TESTS=ON`.
   Tests link the `.o` files of the normal make build → build first.
 - `matmod.tests/` (Libraries/Modules): 1 diag real; 2–9 matrix inverses (real/complex, variable sizes);
   10 initd; 11/12 UDV complex/real; 13-linalg: every `la_*` wrapper of `linalg_mod` vs direct BLAS/LAPACK, bitwise.
@@ -112,6 +116,11 @@ OMP_NUM_THREADS=1 ctest --test-dir testsuite/tests --output-on-failure
 - `Analysis.tests/1-maxent-kernel-overflow` (links `Analysis/maxent_wrapper_mod.o`).
 - `MALA.tests/`: `mala-measurement-cache` (Fortran, links all Prog objects except main.o via `Prog/.deps.mk`),
   `mala-measurements`, `mala-restart` (`integration.py` runs ALF.out on a 4-site Hubbard chain). Label MALA.
+- `Exact.tests/` (T15, label `exact`, references from exact calculations, each test with a negative control): `u0_free_fermions.py`
+  (U = 0 against the free-fermion k-sums, tolerance 1e-10), `hubbard_enum_vs_qmc.py` (ring of 4 sites and the atomic limit against
+  `ref_hubbard_enum.py`, exact enumeration of all HS configurations at the finite dtau; the numbers are hard-coded in the test; 4 sigma band),
+  `exact-fixed-config.F90` (fixed SU(2) configuration: G, phase, Upgrade2 ratio against a dense computation), `exact-global-move.F90`
+  (the Hubbard global move is an involution). Python tests are stdlib only.
 - `fuzz/` (P2.8 input fuzzing, KNOWN_ISSUES.md Z1-Z10): `fuzz_inputs.py ALF_DIR ALF_EXE WORK [--hdf5] [--only a,b]`
   changes one input of the Start case (parameters, seeds, confin_0, confin_0.h5, data.h5) per case and classifies
   the run (clean stop / runtime stop / crash / hang / NaN / frozen / runs); `h5mut.f90` corrupts HDF5 files (built
@@ -174,6 +183,7 @@ the generated GitLab pipeline.
 | tests.yml `test_linux` | push | matrix {trixie GNU, bookworm-pgi-24-09 PGI, bookworm-intel-2024.2 INTEL, bookworm-intel INTELLLVM} × {noMPI, MPI, TEMPERING, PARALLEL_PARAMS}, always `Devel HDF5`; action `alf_test` |
 | tests.yml `test_macos` | push | macos-latest, GNU × 4 modes, `Devel HDF5`; brew mpich + gcc |
 | tests.yml `mala_regressions` | push | trixie, GNU noMPI, `optimized` and `debug` builds, `-DALF_MALA_TESTS=ON`, ctest |
+| tests.yml `exact_numerics` | push | trixie, GNU noMPI, `optimized`, `debug`, `LOG`, `STAB3`; `-DALF_EXACT_TESTS=ON`, `ctest -R exact` (~20-40 s per job) |
 | tests.yml `valgrind_gnu_trixie` | push | GNU devel noMPI, valgrind on `test_valgrind` run, fails on leaks |
 | tests-broad.yml | manual dispatch | 9 images (bullseye/bookworm/trixie/bullseye-openblas GNU, 2 PGI, 2 INTEL, INTELLLVM) + macOS × 4 modes × {Devel,""} × {HDF5,""} |
 | test-branch.yaml | manual dispatch | alf_test_branch vs master, 8 container images + macOS, `--mpi --n_mpi 4 --devel`; uploads `test.txt` |

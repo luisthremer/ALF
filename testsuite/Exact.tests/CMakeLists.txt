@@ -1,0 +1,52 @@
+# T15: exact-numerics tests (ALF_EXACT_TESTS, serial non-HDF5 build; see testsuite/CMakeLists.txt).
+# Python tests (stdlib only) run the plain ALF.out of the build against references that are hard-coded in the test files; the Fortran tests link
+# the Prog objects like 44-Hubbard-pot-weights (object list from Prog/.deps.mk).  Every test has a negative control (a test that must detect a
+# wrong reference or a wrong configuration).
+set(PROG_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../Prog")
+set(START_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../Scripts_and_Parameters_files/Start")
+find_program(PYTHON_EXECUTABLE NAMES python3)
+if(NOT PYTHON_EXECUTABLE)
+  message(FATAL_ERROR "Exact tests require Python 3")
+endif()
+enable_testing()
+
+# Python: U = 0 free fermions, enumeration references (finite dtau) and atomic limit
+add_test(NAME exact-u0-free-fermions
+  COMMAND ${PYTHON_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/u0_free_fermions.py ${PROG_DIR}/ALF.out ${START_DIR})
+add_test(NAME exact-u0-control-mu
+  COMMAND ${PYTHON_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/u0_free_fermions.py ${PROG_DIR}/ALF.out ${START_DIR} --control mu)
+add_test(NAME exact-u0-control-beta
+  COMMAND ${PYTHON_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/u0_free_fermions.py ${PROG_DIR}/ALF.out ${START_DIR} --control beta)
+add_test(NAME exact-enum-vs-qmc
+  COMMAND ${PYTHON_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/hubbard_enum_vs_qmc.py ${PROG_DIR}/ALF.out ${START_DIR})
+add_test(NAME exact-enum-control-U
+  COMMAND ${PYTHON_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/hubbard_enum_vs_qmc.py ${PROG_DIR}/ALF.out ${START_DIR} --control U)
+set_tests_properties(exact-u0-free-fermions exact-u0-control-mu exact-u0-control-beta exact-enum-vs-qmc exact-enum-control-U
+  PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=1" TIMEOUT 300)
+
+# Fortran: links all Prog objects except main.o
+file(READ "${PROG_DIR}/.deps.mk" dependencies)
+string(FIND "${dependencies}" "\n\n" objects_end)
+string(SUBSTRING "${dependencies}" 0 ${objects_end} object_list)
+string(REGEX MATCHALL "[A-Za-z0-9_./+-]+\\.o" objects "${object_list}")
+list(REMOVE_ITEM objects main.o)
+set(prog_objects)
+foreach(object ${objects})
+  list(APPEND prog_objects "${PROG_DIR}/${object}")
+endforeach()
+foreach(prog exact-fixed-config exact-global-move)
+  add_executable(${prog} ${prog}.F90)
+  target_compile_options(${prog} PRIVATE ${FLAG_LIST})
+  target_include_directories(${prog} PRIVATE "${PROG_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+  target_link_libraries(${prog} ${prog_objects} ${LIB_LIST})
+endforeach()
+file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/fixed-config" "${CMAKE_CURRENT_BINARY_DIR}/global-move" "${CMAKE_CURRENT_BINARY_DIR}/global-move-control")
+configure_file(${START_DIR}/seeds ${CMAKE_CURRENT_BINARY_DIR}/global-move/seeds COPYONLY)
+configure_file(${START_DIR}/seeds ${CMAKE_CURRENT_BINARY_DIR}/global-move-control/seeds COPYONLY)
+add_test(NAME exact-fixed-config COMMAND exact-fixed-config WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/fixed-config")
+add_test(NAME exact-fixed-config-control-field COMMAND exact-fixed-config field WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/fixed-config")
+add_test(NAME exact-fixed-config-control-ratio COMMAND exact-fixed-config ratio WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/fixed-config")
+add_test(NAME exact-global-move COMMAND exact-global-move WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/global-move")
+add_test(NAME exact-global-move-control COMMAND exact-global-move control WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/global-move-control")
+set_tests_properties(exact-fixed-config exact-fixed-config-control-field exact-fixed-config-control-ratio exact-global-move exact-global-move-control
+  PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=1" TIMEOUT 120)
