@@ -431,9 +431,9 @@ case $MACHINE in
     ALF_FC="$GNUCOMPILER"
     LIB_BLAS_LAPACK="-llapack -lblas -fopenmp"
     # macOS: make the BLAS/LAPACK choice explicit (other platforms are untouched).
-    # ALF_MAC_BLAS = openblas (default, Homebrew) | accelerate (Apple vecLib, uses AMX) | reference
+    # ALF_MAC_BLAS = accelerate (default, Apple vecLib, uses AMX) | openblas | reference
     if [ "$(uname -s)" = "Darwin" ]; then
-      case "${ALF_MAC_BLAS:-openblas}" in
+      case "${ALF_MAC_BLAS:-accelerate}" in
         accelerate)
           # one token: the CMake test suite splits ALF_LIB at blanks and would turn a bare "Accelerate" into -lAccelerate
           LIB_BLAS_LAPACK="-Wl,-framework,Accelerate -fopenmp"
@@ -451,7 +451,7 @@ case $MACHINE in
           return 1
         ;;
       esac
-      printf "macOS: BLAS/LAPACK = %s\n" "${ALF_MAC_BLAS:-openblas}"
+      printf "macOS: BLAS/LAPACK = %s\n" "${ALF_MAC_BLAS:-accelerate}"
     fi
     if [ "${HDF5_ENABLED}" = "1" ]; then
       set_hdf5_flags gcc gfortran g++ || return 1
