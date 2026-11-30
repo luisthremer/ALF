@@ -477,6 +477,13 @@ Contains
     Implicit none
     Integer, intent(in) :: nst, nfe
     Class (UDV_State), intent(inout) :: ust
+    if (s_proj) then
+       ! projector (KNOWN_ISSUES PJ1): the host Tau_p reads U of udvst with N_part columns; no V, D unused by CGRP (as gpu_stab_exchange)
+       !$omp target update from(udv_U(:,1:s_nc(nfe),nst,nfe))
+       ust%U = udv_U(:,1:s_nc(nfe),nst,nfe)
+       ust%side = 'l'
+       return
+    endif
     !$omp target update from(udv_U(:,:,nst,nfe), udv_V(:,:,nst,nfe))
     ust%U = udv_U(:,:,nst,nfe)
     ust%V = udv_V(:,:,nst,nfe)
