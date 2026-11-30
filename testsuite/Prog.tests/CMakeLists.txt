@@ -236,6 +236,22 @@ else()
   set_tests_properties(41-check-phase-fail PROPERTIES
     PASS_REGULAR_EXPRESSION "phase\\| /= 1: *\\( *NaN")
 
+  # Terminate_on_error flushes stdout/stderr before MPI_ABORT (KNOWN_ISSUES.md, CI1).
+  add_executable(63-terminate-flush 63-terminate-flush.F90)
+  target_compile_options(63-terminate-flush PRIVATE ${FLAG_LIST})
+  target_include_directories(63-terminate-flush PRIVATE "${PROG_DIR}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+  target_link_libraries(63-terminate-flush ${prog_objects} ${LIB_LIST})
+  if("${FLAG_LIST}" MATCHES "-DMPI")
+    add_test(NAME 63-terminate-flush
+      COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 1 ${MPIEXEC_PREFLAGS}
+        $<TARGET_FILE:63-terminate-flush> ${MPIEXEC_POSTFLAGS})
+  else()
+    add_test(NAME 63-terminate-flush COMMAND 63-terminate-flush)
+  endif()
+  set_tests_properties(63-terminate-flush PROPERTIES
+    PASS_REGULAR_EXPRESSION "MARKER-STDOUT-BEFORE-ABORT" TIMEOUT 60)
+
   # Start-up checks outside QMC_runtime_var (KNOWN_ISSUES.md H4, M1, M3): each case must stop with its message.
   add_executable(43-prog-checks-fail 43-prog-checks-fail.F90)
   target_compile_options(43-prog-checks-fail PRIVATE ${FLAG_LIST})

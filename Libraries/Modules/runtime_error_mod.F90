@@ -122,6 +122,10 @@ Module runtime_error_mod
 #if !defined(MPI)
                 error stop error_code
 #else
+                ! MPI_ABORT kills the process without the Fortran I/O cleanup: flush the messages (and anything
+                ! the caller wrote to stdout) first, or a pipe/file reader may never see them.
+                flush(error_unit)
+                flush(output_unit)
                 call MPI_ABORT(MPI_COMM_WORLD,error_code,ierr)
 #endif
               end if
