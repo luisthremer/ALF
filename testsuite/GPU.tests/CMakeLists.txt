@@ -133,6 +133,10 @@ else()
   endfunction()
   gpu_stab_test(gpu-stab-selftest "ALF_GPU_SELFTEST=3" "GPU stab self-test PASSED" selftest)
   gpu_stab_test(gpu-stab-selftest-nwrap7 "ALF_GPU_SELFTEST=3" "GPU stab self-test PASSED" selftest 7)
+  gpu_stab_test(gpu-stab-selftest-su2 "ALF_GPU_SELFTEST=3" "GPU stab self-test PASSED" selftest-su2)
+  # host oracle by LU (ALF_CGR_LU=1): independent of the det(U) that dl_state copies from the device
+  gpu_stab_test(gpu-stab-selftest-su2-lu "ALF_GPU_SELFTEST=3;ALF_CGR_LU=1" "GPU stab self-test PASSED" selftest-su2)
+  gpu_stab_test(gpu-stab-selftest-lu "ALF_GPU_SELFTEST=3;ALF_CGR_LU=1" "GPU stab self-test PASSED" selftest)
   # fault controls: a wrong pivot permutation, a flipped CGR phase, a NaN scale or a flipped tracked det(U) phase must make the
   # self-test fail (the self-test runs in check mode: tracked phase used and compared with the LU phase, whatever the default is)
   foreach(fault perm phase nan det)

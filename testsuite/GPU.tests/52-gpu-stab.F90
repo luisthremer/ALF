@@ -6,6 +6,7 @@
 !                     left and right chains (WRAPUL/WRAPUR + decompose) and CGR NVAR = 1, 2 at every stabilisation point
 !                     against the upstream host routines, and the precision reduction against COMPARE.  With
 !                     ALF_GPU_FAULT_STAB=perm|phase|nan it must fail (negative controls).
+!   selftest-su2 [Nwrap]  the same with Mz = .F. (SU(2) HS field, complex phase; G8)
 !   selftest-proj [Nwrap]  the same with Projector = .T. (Theta = 1, Ltrot = 40): the projector self-test (decompose of the
 !                     Ndim x N_part states from WF_L / WF_R, CGRP on the device against the host CGRP).
 !   phase             determinant phase of the LU factors (no model): large N where the raw product underflows
@@ -56,10 +57,10 @@ Program Test_gpu_stab
   Call get_command_argument(2, arg)
 
   Select case (trim(mode))
-  Case ('selftest', 'selftest-proj')
+  Case ('selftest', 'selftest-proj', 'selftest-su2')
      nwrap_arg = 5
      If (len_trim(arg) > 0) Read(arg,*,iostat=ios) nwrap_arg
-     Call setup_model_for_run(nwrap_arg, N_op, trim(mode) == 'selftest-proj')
+     Call setup_model_for_run(nwrap_arg, N_op, trim(mode) == 'selftest-proj', trim(mode) == 'selftest-su2')
      Call Walker_layout(walker, Ltrot, nwrap_arg)
      Call Walker_alloc(walker)
      Call Setup_gpu(walker, 'info')           ! sets up the stabilisation and runs its self-test (ALF_GPU_SELFTEST=3); a failure ends the run
@@ -80,7 +81,7 @@ Program Test_gpu_stab
   Case ('refdet3200')
      Call refdet_3200()
   Case ('untracked')
-     Call setup_model_for_run(5, N_op, .false.)
+     Call setup_model_for_run(5, N_op, .false., .false.)
      Call Walker_layout(walker, Ltrot, 5)
      Call Walker_alloc(walker)
      Call Setup_gpu(walker, 'info')
@@ -94,7 +95,7 @@ Program Test_gpu_stab
      Call Walker_dealloc(walker)
      Call Clear_Ham_state()
   Case default
-     Write(error_unit,*) 'usage: 52-gpu-stab selftest [Nwrap] | selftest-proj [Nwrap] | phase | refdet | refdet3200 | untracked'
+     Write(error_unit,*) 'usage: 52-gpu-stab selftest [Nwrap] | selftest-proj [Nwrap] | selftest-su2 [Nwrap] | phase | refdet | refdet3200 | untracked'
      Call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
   End Select
 
@@ -110,9 +111,9 @@ Program Test_gpu_stab
 contains
 
   !> Hubbard model, parameters and seeds written here, model and fields set up as main does.
-  Subroutine setup_model_for_run(nwrap, N_op, proj)
+  Subroutine setup_model_for_run(nwrap, N_op, proj, su2)
     Integer, intent(in) :: nwrap
-    Logical, intent(in) :: proj
+    Logical, intent(in) :: proj, su2     ! su2: Mz = .F. (SU(2) symmetric HS field, complex determinant phase, G8)
     Integer, intent(out) :: N_op
     Integer :: u, i
     Open(newunit=u, file='parameters', status='replace', action='write')
@@ -137,7 +138,11 @@ contains
     Endif
     Write(u,'(A)') '/'
     Write(u,'(A)') '&VAR_Hubbard'
-    Write(u,'(A)') 'Mz = .T.'
+    If (su2) then
+       Write(u,'(A)') 'Mz = .F.'
+    Else
+       Write(u,'(A)') 'Mz = .T.'
+    Endif
     Write(u,'(A)') 'Continuous = .F.'
     Write(u,'(A)') 'ham_T = 1.d0'
     Write(u,'(A)') 'ham_chem = 0.d0'
