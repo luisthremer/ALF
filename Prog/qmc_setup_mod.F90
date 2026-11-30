@@ -75,7 +75,7 @@ Module qmc_setup_mod
   Use Wrapgr_mod, only: Wrapgr_alloc
   Use lowrank_update_mod, only: Lowrank_init
   Use set_random, only: Set_Random_number_Generator
-  Use Langevin_HMC_mod, only: Langevin_HMC, Metropolis_Langevin
+  Use Langevin_HMC_mod, only: Langevin_HMC, Metropolis_Langevin, Langevin_HMC_cache_restore
   Use Natural_Constants, only: Eps_small
   Use mpi_shared_memory, only: use_mpi_shm
   Use comm_mod, only: is_root, comm_size, comm_rank
@@ -222,6 +222,8 @@ Module qmc_setup_mod
          endif
          Call Walker_deactivate(walkers(iw))
       Enddo
+      ! The Langevin/HMC restart cache (KNOWN_ISSUES L4) is for a single walker only
+      If (N_w > 1 .and. allocated(nsigma%restart_cache)) deallocate(nsigma%restart_cache)
     end Subroutine Setup_walker_fields
 
 
@@ -284,6 +286,8 @@ Module qmc_setup_mod
       else
          Call Metropolis_Langevin%set_Update_scheme(.False., .False., get_Global_MALA_moves() )
       endif 
+      ! Forces stored with the configuration (KNOWN_ISSUES L4); only for a single walker, others recompute them
+      If (allocated(nsigma%restart_cache)) Call Langevin_HMC_cache_restore(nsigma%restart_cache, get_Ltau())
       Call check_MALA_variables()
       Call check_update_schemes_compatibility()
       !  HE1: HMC alone is not ergodic (KNOWN_ISSUES HE1). Warn on stderr and in the info file, do not stop.

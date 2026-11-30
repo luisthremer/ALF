@@ -530,6 +530,20 @@ if(NOT "${FLAG_LIST}" MATCHES "-DTEMPERING")
     PASS_REGULAR_EXPRESSION "PASS: summary written" FAIL_REGULAR_EXPRESSION "Warning: Precision Green" TIMEOUT 60)
 endif()
 
+# Z9: NaN/Inf guard over Ndim x Ndim without the product Ndim*Ndim
+add_executable(65-control-finite 65-control-finite.F90)
+target_compile_options(65-control-finite PRIVATE ${FLAG_LIST})
+target_include_directories(65-control-finite PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../Prog"
+  "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+target_link_libraries(65-control-finite "${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/control_mod.o" ${LIB_LIST})
+if("${FLAG_LIST}" MATCHES "-DMPI")
+  add_test(NAME 65-control-finite
+    COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 1 ${MPIEXEC_PREFLAGS}
+      $<TARGET_FILE:65-control-finite> ${MPIEXEC_POSTFLAGS})
+else()
+  add_test(NAME 65-control-finite COMMAND 65-control-finite)
+endif()
+
 # H2 (KNOWN_ISSUES.md): Beta = 30 at U = 8 overflows the scaled matrix of CGR; the default build stops with the H2 message, the LOG build runs.
 # Serial, non-HDF5 builds without STAB1/STAB2/STAB3 only (the run needs the plain ALF.out and its text output).
 find_program(PYTHON_EXECUTABLE_H2 NAMES python3)

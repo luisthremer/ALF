@@ -44,7 +44,7 @@
 MODULE UDV_State_mod
   Use linalg_mod, only: la_ztrmm, la_zscal, la_zlacpy, la_zungqr, la_zlaset, la_zlapmr, la_zlapmt
     use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
-    use iso_fortran_env, only: output_unit, error_unit
+    use iso_fortran_env, only: output_unit, error_unit, int64
 
     IMPLICIT NONE
     PRIVATE
@@ -627,24 +627,34 @@ CONTAINS
        CLASS(UDV_State), INTENT(INOUT) :: this
        INTEGER, intent(in)  :: dest, sendtag, source, recvtag
        Integer, intent(out) :: STATUS(MPI_STATUS_SIZE), IERR
-       INTEGER :: n
-
-       n = this%ndim * this%ndim
-       CALL MPI_Sendrecv_replace(this%U, n, MPI_COMPLEX16, dest, sendtag, &
-            &                source, recvtag, MPI_COMM_WORLD, STATUS, IERR)
-       CALL MPI_Sendrecv_replace(this%V, n, MPI_COMPLEX16, dest, sendtag, &
-            &                source, recvtag, MPI_COMM_WORLD, STATUS, IERR)
+       ! Z9: the MPI count is a default integer, so U and V go in blocks of whole columns of at most
+       ! MAX_COUNT elements; one block (as before) for ndim <= 32768. The shapes are those of the arrays
+       ! (U is ndim x N_part, V is absent in the projector case).
+       Integer, parameter :: MAX_COUNT = 2**30
+       Call send_columns(this%U)
+       if (allocated(this%V)) Call send_columns(this%V)
 #if !defined(STABLOG)
-       CALL MPI_Sendrecv_replace(this%D, this%ndim, MPI_COMPLEX16, dest, sendtag, &
+       CALL MPI_Sendrecv_replace(this%D, size(this%D), MPI_COMPLEX16, dest, sendtag, &
             &                source, recvtag, MPI_COMM_WORLD, STATUS, IERR)
 #else
-       CALL MPI_Sendrecv_replace(this%L, this%ndim, MPI_REAL8, dest, sendtag, &
+       CALL MPI_Sendrecv_replace(this%L, size(this%L), MPI_REAL8, dest, sendtag, &
             &                source, recvtag, MPI_COMM_WORLD, STATUS, IERR)
 #endif
        CALL MPI_Sendrecv_replace(this%det_U, 1, MPI_COMPLEX16, dest, sendtag, &
             &                source, recvtag, MPI_COMM_WORLD, STATUS, IERR)
        CALL MPI_Sendrecv_replace(this%det_ok, 1, MPI_LOGICAL, dest, sendtag, &
             &                source, recvtag, MPI_COMM_WORLD, STATUS, IERR)
+     contains
+       subroutine send_columns(A)
+         Complex (Kind=Kind(0.d0)), intent(inout), contiguous :: A(:,:)
+         Integer :: ncols, j1, ncol_now
+         ncols = int(max(1_int64, int(MAX_COUNT,int64) / int(max(1,size(A,1)),int64)))
+         Do j1 = 1, size(A,2), ncols
+            ncol_now = min(ncols, size(A,2) - j1 + 1)
+            CALL MPI_Sendrecv_replace(A(1,j1), size(A,1)*ncol_now, MPI_COMPLEX16, dest, sendtag, &
+                 &                source, recvtag, MPI_COMM_WORLD, STATUS, IERR)
+         Enddo
+       end subroutine send_columns
      END SUBROUTINE MPI_Sendrecv_UDV_state
 #endif
 

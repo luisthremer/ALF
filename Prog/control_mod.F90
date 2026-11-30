@@ -382,7 +382,7 @@ module Control
         Character (len=64) :: file1 
 
         ! bit-pattern test: any(A /= A) is folded to .false. under -ffast-math (KNOWN_ISSUES.md, H1)
-        if (.not. Control_All_Finite(A, Ndim*Ndim)) then
+        if (.not. Control_All_Finite_Mat(A, Ndim)) then
 #if defined(TEMPERING) 
           write(File1,'(A,I0,A)') "Temp_",igroup,"/info"
 #else
@@ -405,7 +405,7 @@ module Control
           CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
         endif
 
-        if (.not. Control_All_Finite(B, Ndim*Ndim)) then
+        if (.not. Control_All_Finite_Mat(B, Ndim)) then
 #if defined(TEMPERING) 
           write(File1,'(A,I0,A)') "Temp_",igroup,"/info"
 #else
@@ -494,6 +494,23 @@ module Control
         b = transfer(x, b)
         Control_Is_Finite = ( iand(b, expmask) /= expmask )
       End Function Control_Is_Finite
+
+!> True if no element of the complex matrix A(1:Ndim,1:Ndim) is NaN or Inf (bit-pattern test, see Control_Is_Finite),
+!> checked column by column: Ndim*Ndim would overflow a default integer
+!> for Ndim >= 46341 (KNOWN_ISSUES Z9), where the guard passed silently.
+      Logical Function Control_All_Finite_Mat(A, Ndim)
+        Implicit none
+        Integer, INTENT(IN) :: Ndim
+        Complex (Kind=Kind(0.D0)), INTENT(IN) :: A(Ndim,Ndim)
+        Integer :: j
+        Control_All_Finite_Mat = .true.
+        do j = 1, Ndim
+           if ( .not. Control_All_Finite(A(1,j), Ndim) ) then
+              Control_All_Finite_Mat = .false.
+              return
+           endif
+        enddo
+      End Function Control_All_Finite_Mat
 
 !> True if no element of the complex array A(1:n) is NaN or Inf (bit-pattern test, see Control_Is_Finite)
       Logical Function Control_All_Finite(A, n)

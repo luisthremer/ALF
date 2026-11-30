@@ -58,7 +58,8 @@
 
         Private
         
-        Public :: Langevin_HMC, Metropolis_Langevin, Langevin_HMC_type, Langevin_HMC_Reset_storage, calculate_Force
+        Public :: Langevin_HMC, Metropolis_Langevin, Langevin_HMC_type, Langevin_HMC_Reset_storage, calculate_Force, &
+             &         Langevin_HMC_cache_pack, Langevin_HMC_cache_restore
         
         enum, bind(c)
            enumerator :: Scheme_none = 0       !  No global moves
@@ -326,6 +327,104 @@
         Phase=Phase**N_SUN
 
       end Subroutine Langevin_HMC_Reset_storage
+
+!--------------------------------------------------------------------
+!> @brief
+!>   Restart cache (KNOWN_ISSUES L4). The forces and determinants stored by the Ltau = 1 measurement
+!>   (Tau_m / Tau_p wrap the forces) differ in the last bits from a fresh computation, so a restart that
+!>   recomputes them is not byte-identical to an uninterrupted run. Pack writes, for the Langevin_HMC and the
+!>   Metropolis_Langevin object that hold forces, [valid flag (1 + Ltau, 0 if not valid), forces (re,im), Det_vec_old, Phase_Det_old (re,im)]
+!>   (zeros if not valid, so that the output is deterministic) into cache; Restore reads it back.
+!>   Restore ignores a cache of another length (other model or settings), which gives the old behaviour.
+!--------------------------------------------------------------------
+      Subroutine Langevin_HMC_cache_pack(cache, cache_ok, ltau)
+        Implicit none
+        Real (Kind=Kind(0.d0)), allocatable, intent(inout) :: cache(:)
+        Logical, intent(in) :: cache_ok   ! no update after the measurement has changed the configuration
+        Integer, intent(in) :: ltau
+        Integer :: n
+        if (allocated(cache)) deallocate(cache)
+        n = total_length()
+        if (n == 0) return
+        allocate(cache(n))
+        n = 0
+        call pack_one(Langevin_HMC)
+        call pack_one(Metropolis_Langevin)
+      contains
+        subroutine pack_one(obj)
+          Type (Langevin_HMC_type), intent(in) :: obj
+          Integer :: m
+          if (.not. allocated(obj%Forces)) return
+          m = size(obj%Forces)
+          cache(n+1:n+1+2*m) = 0.d0
+          if (obj%L_Forces .and. cache_ok) then
+             cache(n+1) = 1.d0 + ltau
+             cache(n+2    :n+1+m  ) = real (reshape(obj%Forces,[m]),Kind(0.d0))
+             cache(n+2+m  :n+1+2*m) = aimag(reshape(obj%Forces,[m]))
+          endif
+          n = n + 1 + 2*m
+          if (allocated(obj%Det_vec_old)) then
+             m = size(obj%Det_vec_old)
+             cache(n+1:n+m+2*size(obj%Phase_Det_old)) = 0.d0
+             if (obj%L_Forces .and. cache_ok) then
+                cache(n+1:n+m) = reshape(obj%Det_vec_old,[m])
+                cache(n+m+1:n+m+size(obj%Phase_Det_old)) = real(obj%Phase_Det_old,Kind(0.d0))
+                cache(n+m+size(obj%Phase_Det_old)+1:n+m+2*size(obj%Phase_Det_old)) = aimag(obj%Phase_Det_old)
+             endif
+             n = n + m + 2*size(obj%Phase_Det_old)
+          endif
+        end subroutine pack_one
+      end Subroutine Langevin_HMC_cache_pack
+
+      Subroutine Langevin_HMC_cache_restore(cache, ltau)
+        Implicit none
+        Real (Kind=Kind(0.d0)), allocatable, intent(in) :: cache(:)
+        Integer, intent(in) :: ltau
+        Integer :: n
+        if (.not. allocated(cache)) return
+        if (size(cache) /= total_length()) return
+        n = 0
+        call restore_one(Langevin_HMC)
+        call restore_one(Metropolis_Langevin)
+      contains
+        subroutine restore_one(obj)
+          Type (Langevin_HMC_type), intent(inout) :: obj
+          Integer :: m, nr, nt, n_flag
+          if (.not. allocated(obj%Forces)) return
+          n_flag = n + 1
+          nr = size(obj%Forces,1); nt = size(obj%Forces,2); m = nr*nt
+          if (cache(n+1) == 1.d0 + ltau) then
+             obj%Forces = reshape(cmplx(cache(n+2:n+1+m), cache(n+2+m:n+1+2*m), Kind(0.d0)), [nr,nt])
+             obj%L_Forces = .true.
+          endif
+          n = n + 1 + 2*m
+          if (allocated(obj%Det_vec_old)) then
+             m = size(obj%Det_vec_old)
+             if (cache(n_flag) == 1.d0 + ltau) then
+                obj%Det_vec_old = reshape(cache(n+1:n+m), shape(obj%Det_vec_old))
+                obj%Phase_Det_old = cmplx(cache(n+m+1:n+m+size(obj%Phase_Det_old)), &
+                     &   cache(n+m+size(obj%Phase_Det_old)+1:n+m+2*size(obj%Phase_Det_old)), Kind(0.d0))
+             endif
+             n = n + m + 2*size(obj%Phase_Det_old)
+          endif
+        end subroutine restore_one
+      end Subroutine Langevin_HMC_cache_restore
+
+      ! Only Langevin/HMC runs have a cache (a MALA-only run, where just Metropolis_Langevin exists, writes none)
+      Integer function total_length()
+        total_length = 0
+        if (.not. allocated(Langevin_HMC%Forces)) return
+        total_length = cache_length(Langevin_HMC) + cache_length(Metropolis_Langevin)
+      end function total_length
+
+      Integer function cache_length(obj)
+        Type (Langevin_HMC_type), intent(in) :: obj
+        cache_length = 0
+        if (.not. allocated(obj%Forces)) return
+        cache_length = 1 + 2*size(obj%Forces)
+        if (allocated(obj%Det_vec_old)) cache_length = cache_length + size(obj%Det_vec_old) + 2*size(obj%Phase_Det_old)
+      end function cache_length
+
       
 !--------------------------------------------------------------------
 !> @author 
@@ -418,6 +517,8 @@
            storage = "Full"
            Allocate ( Phase_Det_new(N_FL), Det_vec_new(NDIM,N_FL) )
            Allocate ( Phase_Det_old(N_FL), Det_vec_old(NDIM,N_FL) )
+           ! Compute_Fermion_Det fills only N_FL_eff columns; the rest goes into the restart cache
+           Det_vec_new = 0.d0; Phase_Det_new = (0.d0,0.d0); Det_vec_old = 0.d0; Phase_Det_old = (0.d0,0.d0)
            If ( .not. this%L_Forces) then
              Call Compute_Fermion_Det(Phase_det_old,Det_Vec_old, udvl, udvst, Stab_nt, storage)
            else
@@ -599,6 +700,7 @@
 
            Allocate ( Phase_Det_new(N_FL), Det_vec_new(NDIM,N_FL))
            Allocate ( Phase_Det_old(N_FL), Det_vec_old(NDIM,N_FL))
+           Det_vec_new = 0.d0; Phase_Det_new = (0.d0,0.d0); Det_vec_old = 0.d0; Phase_Det_old = (0.d0,0.d0)
            Allocate ( Forces_old(n1,n2)  , Forces_0_old(n1,n2) )
            Allocate ( Flip_list(Size(nsigma%f,1),size(nsigma%f,2)) )
 
@@ -816,6 +918,7 @@
            enddo
            Allocate ( this%Forces(Nr,Nt),  this%Forces_0(Nr,Nt) )
            Allocate ( this%Det_vec_old(NDIM,N_FL), this%Phase_Det_old(N_FL) )
+           this%Det_vec_old = 0.d0; this%Phase_Det_old = (0.d0,0.d0)
            this%Update_scheme        =  "HMC"
            this%scheme               =  Scheme_HMC
            this%Delta_t_Langevin_HMC =  Delta_t_Langevin_HMC
@@ -839,6 +942,7 @@
            enddo
            Allocate ( this%Forces(Nr,Nt),  this%Forces_0(Nr,Nt) )
            Allocate ( this%Det_vec_old(NDIM,N_FL), this%Phase_Det_old(N_FL) )
+           this%Det_vec_old = 0.d0; this%Phase_Det_old = (0.d0,0.d0)
            this%Update_scheme        =  "MALA"
            this%scheme               =  Scheme_MALA
            this%Delta_t_Langevin_HMC =  Delta_t_Langevin_HMC
