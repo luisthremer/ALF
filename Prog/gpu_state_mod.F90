@@ -575,22 +575,10 @@ Contains
 ! Parallel parameters (PARALLEL_PARAMS, "PP"): the groups are independent runs with their own parameter set and no exchange step
 ! (main.F90 skips Exchange_Step), so the device mirror needs no change.  Tempering (state exchange, P2.6): Exchange_Step stays
 ! host code, main.F90 brackets it with gpu_temper_pre / gpu_temper_post (gpu_stab_mod); not yet verified on GPU=amd.
-#if defined(TEMPERING) && !defined(PARALLEL_PARAMS) && defined(ALF_LA_HIP)
-    reason = 'tempering: not yet verified on GPU=amd'; return
-#endif
 ! STAB1/STAB2: a port would be a second device stabilisation (own wrap, decompositions, CGR with the LU), see GPU_FEATURES.md
 #if defined(STAB1) || defined(STAB2)
     reason = 'STAB1/STAB2 (legacy stabilization, reference only) are not supported on the GPU path: use the default, STAB3 or LOG'
     return
-#endif
-#if defined(STAB3) && defined(ALF_LA_HIP)
-    reason = 'STAB3 is not supported on GPU=amd (KNOWN_ISSUES R2)'; return
-#endif
-#if defined(ALF_LA_HIP)
-    ! projector: GPU=amd refuses (KNOWN_ISSUES R2)
-    if (Projector) then
-       reason = 'projector code is not supported on the GPU path of this backend (GPU=host and GPU=nvidia only)'; return
-    endif
 #endif
     ! P2.6 (p26-langevin): Langevin runs on the device path (force pass and storage reset in gpu_langevin_mod); HMC not yet
     if (get_HMC()) then
@@ -601,11 +589,6 @@ Contains
        reason = 'global moves (Global_moves) are not supported on the GPU path: no device-path model implements Global_move ' &
             & //'(Hubbard only for type-3 fields)'; return
     endif
-#if defined(ALF_LA_HIP)
-    if (get_Global_tau_moves() .or. get_N_Global_tau() > 0 .or. get_Propose_S0()) then
-       reason = 'global tau moves / Propose_S0: not yet checked on GPU=amd'; return
-    endif
-#endif
     if (get_Sequential_MALA() .or. get_Global_MALA_moves() .or. get_Global_tau_MALA_moves() .or. get_N_Global_tau_MALA() > 0) then
        reason = 'MALA updates are not supported on the GPU path'; return
     endif
