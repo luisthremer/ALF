@@ -19,3 +19,13 @@ This issue was written by an AI assistant (Claude) while reviewing changes on a 
 **Where (master):** `Prog/udv_state_mod.F90:611` (`n = this%ndim * this%ndim`, used as MPI count).
 
 `n` is a default integer, so it overflows for ndim >= 46341, and an MPI count must stay below 2**31 anyway. The routine is the `%MPI_Sendrecv` of the tempering exchange (Global_mod.F90). Not reachable at today's sizes (G alone needs 34 GB there). **Suggested fix:** send U and V in blocks of whole columns (fork: blocks of at most 2**30 elements). Run once with a small block size in a tempering build.
+
+## U1: `MPI_Sendrecv_UDV_state` counts ignore `N_part` (projector + tempering)
+
+This issue was written by an AI assistant (Claude) while reviewing changes on a fork. The account owner has not reviewed it.
+
+**Where (master 224d0aa1):** `Prog/udv_state_mod.F90:611-620` (`n = this%ndim * this%ndim`; `this%D` with count `this%ndim`; `this%L` likewise with STABLOG), allocation at `:139-146`.
+
+With `t_part` present (projector), U is `ndim x N_part`, V is not allocated, D and L have `N_part` elements. The exchange of the walker state in the tempering step sends `ndim*ndim` elements of U and V and `ndim` of D, so for `N_part < ndim` it reads and writes beyond the arrays. Found by code reading; projector + tempering was not run (not known whether it is supported).
+
+**Suggested fix:** use the array sizes as counts and skip V when it is not allocated.

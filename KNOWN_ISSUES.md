@@ -21,6 +21,7 @@ fixed in a batch after each phase merge; **C** cosmetic or theoretical — fixed
 | Z9 | Size limits: Ndim^2 in default integers, O(N^2) lattice tables | C | partly fixed in `cm/feat/cbugs-1` (fb71281d: Green function guard, UDV MPI exchange); lattice tables and `N_op*Ltrot` MPI count open, see the entry |
 | MAC1 | macOS: Homebrew reference LAPACK/BLAS 3.12 aborts Kondo 12x12 (G difference 107, Accelerate and OpenBLAS fine) | C | investigated in `cm/feat/cbugs-1`: **not an ALF bug**. Homebrew `lapack` 3.12.1_1 (gfortran 16.2) ZGEQR2 (so ZGEQRF, small-n ZGEQP3) returns a non-unitary Q for a random 4x4 matrix in a stand-alone Fortran program (`docs/ai/phase2/mac1_zgeqr2_repro.f90`, no ALF code): Q^H Q - 1 ~ 0.5 instead of 1e-16, and the library routine differs from the same sequence of its own ZLARFG + ZLARF calls, which are correct. Accelerate and OpenBLAS give 1e-15. Open as an environment problem: use Accelerate (default) or OpenBLAS on the Mac. Cause inside the Homebrew build not analysed (no LAPACK source rebuilt). See `docs/ai/phase2/MAC_ACCELERATE.md` |
 | L4 | Restart not byte-identical for Langevin Ltau = 1 / HMC | C | fixed in `cm/feat/cbugs-1` (1738aa16) |
+| U1 | `MPI_Sendrecv_UDV_state` (tempering exchange) sends U, V, D, L with counts from `ndim`, not from the array sizes: overrun when `N_part < ndim` (projector) | B | fixed in `cm/feat/cbugs-1` (42aec16e: U, V; d26814d9: D, L) |
 | DP | Determinant phase underflow, CPU (CGR / DET_C) | A | fixed in aef50743 |
 | DP-GPU | Determinant phase underflow, GPU line | A | fixed on `fix/det-phase-underflow` (GPU line); not yet in every GPU branch |
 | H1 | NaN guards removed by -ffast-math | A | fixed by feature `nan-guards` (G and scale checks by bit pattern) |
@@ -370,6 +371,12 @@ Fix: weight with `Ham_U_vec(no_I)` (host and device).
   confout_0.h5, same four cases). Before the fix: difference 2e-16 in confout for Langevin and HMC with Ltau = 1.
   Everything else (observables, discrete runs) is bitwise unchanged (compared with 84330908). The GPU line restores its
   state in `gpu_lang_reset`; it needs a matching change there (not done here).
+- **U1.** (B, found by the cbugs-1 review; on master too.) In the projector code U is `ndim x N_part`, V is not allocated and D, L have `N_part`
+  elements, but `MPI_Sendrecv_UDV_state` (udv_state_mod, called for every UDV state in the tempering exchange, Global_mod) sent `ndim*ndim`
+  elements of U and V and `ndim` of D (L with STABLOG): `MPI_Sendrecv_replace` then reads and writes past the arrays for `N_part < ndim`
+  (heap corruption or wrong exchanged states, no error). Not run with projector + tempering. Fixed in `cm/feat/cbugs-1` (42aec16e, d26814d9):
+  counts follow the array shapes, V is skipped when not allocated (same messages as before for the non-projector case). Draft upstream
+  text in `docs/ai/phase2/upstream_issues/cbugs-1.md`.
 - **L5** (fixed in `cm/feat/small-bugs-1`, 7e7a1718). Tempering messages: np = 3 with mpi_per_parameter_set = 2 says the reverse of the problem; a missing Temp_n
   directory gives a raw "Cannot open file" error; extra Temp_ directories are ignored silently.
 - **L6.** GPU line (gpu-port): a confin with field value 0 gives finite, wrong numbers on the GPU (the device factor of
