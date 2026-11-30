@@ -158,7 +158,7 @@ def create_read_write_par(filename, parameters, ham_name):
 
       Subroutine read_parameters()
          use iso_fortran_env, only: error_unit
-         use runtime_error_mod, only: Check_finite_parameter
+         use runtime_error_mod, only: Check_finite_parameter, Check_namelist_read
 #ifdef MPI
          Use mpi
 #endif
@@ -167,6 +167,7 @@ def create_read_write_par(filename, parameters, ham_name):
          !Local variables
          integer            :: ierr, unit_para
          Character (len=64) :: file_info, file_para
+         Character (len=256) :: iomsg
          Integer, parameter :: dp = kind(0.d0)
 
          ##NAMELIST##
@@ -301,9 +302,11 @@ def create_read_write_par(filename, parameters, ham_name):
         elif '##READ_VAR##' in line:
             for nlist_name, nlist in parameters.items():
                 f.write('{}   REWIND(unit_para)\n'.format(INDENT*' '))
-                s = '{}   READ(unit_para, NML={})\n'.format(
+                s = '{}   READ(unit_para, NML={}, IOSTAT=ierr, IOMSG=iomsg)\n'.format(
                     INDENT*' ', nlist_name)
                 f.write(s)
+                f.write('{}   CALL Check_namelist_read(ierr, iomsg, file_para, "{}", __FILE__, __LINE__)\n'.format(
+                    INDENT*' ', nlist_name))
 
         elif '##CHECK_FINITE##' in line:
             for nlist_name, nlist in parameters.items():

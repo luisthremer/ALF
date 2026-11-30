@@ -144,7 +144,8 @@
 #endif
 
     Module Hamiltonian_main
-      Use runtime_error_mod, only: Terminate_on_error, ERROR_HAMILTONIAN
+      Use runtime_error_mod, only: Terminate_on_error, ERROR_HAMILTONIAN, Is_finite
+      Use comm_mod, only: is_root
       Use files_mod, only: str_to_upper
       Use Operator_mod, only: Operator, Op_V_is_symmetric, Op_clear
       Use WaveFunction_mod, only: WaveFunction, WF_clear
@@ -158,6 +159,7 @@
     
     private
     public :: Alloc_Ham, ham_base, ham, LOG_T0_REJECTED, Validate_Ham_Variables
+    public :: Ham_Trotter_slices, Ham_Trotter_warn
     public :: Setup_flavor_map, Clear_Ham_state, Set_Group_Comm, Set_model_for_testing
 #if defined(__PGI) || defined(ALF_GPU)
     public :: Obs_scal, Obs_eq, Obs_tau
@@ -1235,6 +1237,66 @@
       endif
 
     end subroutine Validate_Ham_Variables
+
+    !--------------------------------------------------------------------
+    !> @brief
+    !> Number of Trotter slices nint(T/Dtau) for T = Beta or Theta, range-checked before the nint.
+    !> @details
+    !> Replaces the bare `nint(T/Dtau)` of the models (KNOWN_ISSUES.md, Z12): for Dtau = 0, Dtau = 1e-300 or
+    !> Theta = 1e9 the division or the nint raises a floating-point trap in -ffpe-trap builds before the
+    !> checks of Validate_Ham_Variables can print their message. Stops if Dtau is not > 0 and finite or if
+    !> the result would exceed huge(0)/4 (so that Ltrot + 2*Thtrot cannot overflow). For every other input
+    !> the result is the same as nint(T/Dtau). If T is not a multiple of Dtau, a warning goes to stderr
+    !> (Z13; the info file gets it from Ham_Trotter_warn).
+    !> @param [in] T     Beta or Theta (finite)
+    !> @param [in] Dtau  Trotter step
+    !> @param [in] name  'Beta' or 'Theta', for the messages
+    !--------------------------------------------------------------------
+    integer function Ham_Trotter_slices(T, Dtau, name)
+      Implicit none
+      Real (Kind=Kind(0.d0)), Intent(IN) :: T, Dtau
+      Character (len=*),      Intent(IN) :: name
+      Real (Kind=Kind(0.d0)), parameter :: n_max = real(huge(0)/4, kind(0.d0))
+      Logical :: too_big
+
+      if ( .not. Is_finite(Dtau) .or. .not. (Dtau > 0.d0) ) then
+         write(error_unit, '(A,ES12.4)') 'Ham_set error: Dtau must be > 0 and finite; Dtau = ', Dtau
+         CALL Terminate_on_error(ERROR_HAMILTONIAN,__FILE__,__LINE__)
+      endif
+      ! Dtau < 1: compare without dividing (T/Dtau could overflow); Dtau >= 1: the quotient cannot overflow.
+      if (Dtau < 1.d0) then
+         too_big = abs(T) > n_max*Dtau
+      else
+         too_big = abs(T)/Dtau > n_max
+      endif
+      if ( too_big ) then
+         write(error_unit, '(A,A,A)') 'Ham_set error: ', name, '/Dtau is too large; the number of time slices must be below 5e8.'
+         write(error_unit, '(A,A,ES12.4,A,ES12.4)') name, ' =', T, ', Dtau =', Dtau
+         CALL Terminate_on_error(ERROR_HAMILTONIAN,__FILE__,__LINE__)
+      endif
+      Ham_Trotter_slices = nint(T/Dtau)
+      if ( is_root(Group_Comm) ) call Ham_Trotter_warn(error_unit, T, Dtau, name)
+    end function Ham_Trotter_slices
+
+    !--------------------------------------------------------------------
+    !> @brief
+    !> Writes a warning to unit if T (Beta or Theta) is not a multiple of Dtau (KNOWN_ISSUES.md, Z13).
+    !> @details
+    !> The simulation runs at Ltrot*Dtau, not at T. Warns if abs(Ltrot*Dtau - T) > 1e-10*abs(T). Writes nothing
+    !> otherwise. Call only after Ham_Trotter_slices accepted T and Dtau.
+    !--------------------------------------------------------------------
+    subroutine Ham_Trotter_warn(unit, T, Dtau, name)
+      Implicit none
+      Integer,                Intent(IN) :: unit
+      Real (Kind=Kind(0.d0)), Intent(IN) :: T, Dtau
+      Character (len=*),      Intent(IN) :: name
+      Integer :: n
+      n = nint(T/Dtau)
+      if ( abs(dble(n)*Dtau - T) > 1.d-10*abs(T) ) then
+         write(unit,'(A,A,ES14.6,A,ES14.6,A,I0,A,ES14.6)') 'Warning: ', name, T, ' is not a multiple of Dtau =', Dtau, &
+              &  '; the simulation uses ', n, ' slices, i.e. ', dble(n)*Dtau
+      endif
+    end subroutine Ham_Trotter_warn
 
 
     !--------------------------------------------------------------------

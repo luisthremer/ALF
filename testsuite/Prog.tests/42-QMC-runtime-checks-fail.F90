@@ -9,15 +9,19 @@ Program Test_QMC_runtime_checks_fail
        &                     check_Nt_sequential_range, check_Langevin_HMC_variables, set_Amplitude, &
        &                     set_Langevin, set_HMC, set_Delta_t_Langevin_HMC, set_Max_Force, &
        &                     set_Leapfrog_steps, set_N_HMC_sweeps, set_N_walkers, set_NBin, &
-       &                     check_update_schemes_compatibility
+       &                     check_update_schemes_compatibility, read_and_broadcast_QMC_var_and_ham_name
 #ifdef MPI
   Use mpi
 #endif
   Implicit none
   Character (len=32) :: name
+  Integer :: unit_par, group_comm
 #ifdef MPI
   Integer :: ierr
   Call MPI_Init(ierr)
+  group_comm = MPI_COMM_WORLD
+#else
+  group_comm = 0
 #endif
 
   Call set_QMC_runtime_default_var()
@@ -84,6 +88,13 @@ Program Test_QMC_runtime_checks_fail
   Case ("hmc_sweeps")
      Call set_N_HMC_sweeps(0)
      Call check_Langevin_HMC_variables()
+  Case ("namelist")      ! &VAR_QMC missing in the parameters file: file and namelist must be named (Z10)
+     Open(newunit=unit_par, file='parameters', status='replace', action='write')
+     write(unit_par,'(A)') '&VAR_HAM_NAME'
+     write(unit_par,'(A)') 'ham_name = "Hubbard"'
+     write(unit_par,'(A)') '/'
+     Close(unit_par)
+     Call read_and_broadcast_QMC_var_and_ham_name(group_comm)
   Case Default
      write(*,*) "ERROR: unknown case ", trim(name)
   end Select

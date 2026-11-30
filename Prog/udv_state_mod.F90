@@ -271,7 +271,9 @@ CONTAINS
        if ( .not. Control_All_Finite(this%D, size(this%D)) )  then
           write(error_unit,*) 
           write(error_unit,*) "Error: At least one scale is NaN or Inf."
-          write(error_unit,*) "       Switch to LOG is required."
+          write(error_unit,*) "       Likely cause: extreme parameters (very large interaction, hopping, chemical"
+          write(error_unit,*) "       potential or field values, or a very large Beta) overflowed double precision."
+          write(error_unit,*) "       Check the input values first; if they are meant, switch to LOG (configure.sh LOG)."
           call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
        end if 
 

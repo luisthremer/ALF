@@ -112,7 +112,7 @@ Module QMC_runtime_var
     public :: broadcast_QMC_runtime_var
 #endif
 #ifdef TEMPERING
-    public :: read_and_broadcast_TEMPERING_var
+    public :: read_and_broadcast_TEMPERING_var, check_tempering_directories
 #endif
     public :: read_and_broadcast_QMC_var_and_ham_name
 
@@ -1058,11 +1058,12 @@ Module QMC_runtime_var
         subroutine read_and_broadcast_TEMPERING_var()
 
           use iso_fortran_env, only: error_unit
-          use runtime_error_mod, only: Terminate_on_error, ERROR_FILE_NOT_FOUND
+          use runtime_error_mod, only: Terminate_on_error, ERROR_FILE_NOT_FOUND, Check_namelist_read
 
           implicit none
 
           Integer :: ierr, irank
+          Character (len=256) :: iomsg
 
           mpi_per_parameter_set = 1   ! Default value
           Tempering_calc_det = .true. ! Default value
@@ -1074,7 +1075,8 @@ Module QMC_runtime_var
               WRITE(error_unit,*) 'main: unable to open <parameters>',ierr
               CALL Terminate_on_error(ERROR_FILE_NOT_FOUND,__FILE__,__LINE__)
             END IF
-            READ(5,NML=VAR_TEMP)
+            READ(5,NML=VAR_TEMP,IOSTAT=ierr,IOMSG=iomsg)
+            Call Check_namelist_read(ierr, iomsg, 'parameters', 'VAR_TEMP', __FILE__, __LINE__)
             CLOSE(5)
           END IF
           CALL MPI_BCAST(N_exchange_steps        ,1,MPI_INTEGER,0,MPI_COMM_WORLD,ierr)
@@ -1083,13 +1085,58 @@ Module QMC_runtime_var
           CALL MPI_BCAST(Tempering_calc_det      ,1,MPI_LOGICAL,0,MPI_COMM_WORLD,ierr)
 
         end subroutine read_and_broadcast_TEMPERING_var
+
+!> @brief
+!> Tempering runs need one directory Temp_<g> for each parameter set g = 0 .. n_sets-1, n_sets = (number of MPI
+!> processes)/mpi_per_parameter_set. Stops with the name of the first missing directory (KNOWN_ISSUES.md, L5; before,
+!> the first write into it stopped with a raw "Cannot open file" error) and warns about directories Temp_<n_sets>,
+!> Temp_<n_sets+1>, ... that exist but are not used. Call after the checks of mpi_per_parameter_set.
+        subroutine check_tempering_directories()
+
+          use iso_fortran_env, only: error_unit
+          use runtime_error_mod, only: Terminate_on_error, ERROR_FILE_NOT_FOUND
+
+          implicit none
+
+          Integer :: ierr, irank, isize, n_sets, ig, unit_probe, ios
+          Logical :: dir_exists
+          Character (len=64) :: dir_name
+
+          CALL MPI_COMM_RANK(MPI_COMM_WORLD, irank, ierr)
+          CALL MPI_COMM_SIZE(MPI_COMM_WORLD, isize, ierr)
+          IF (irank == 0) THEN
+            n_sets = isize/mpi_per_parameter_set
+            do ig = 0, n_sets-1
+              write(dir_name,'(A,I0)') "Temp_", ig
+              ! probe by creating and deleting a file: inquire on a directory is compiler dependent
+              open(newunit=unit_probe, file=trim(dir_name)//"/.alf_dir_probe", status='replace', action='write', iostat=ios)
+              if (ios == 0) close(unit_probe, status='delete')
+              if (ios /= 0) then
+                write(error_unit,'(A,I0,A,I0,A)') "Error: tempering with ", n_sets, " parameter sets (", isize, &
+                     & " MPI processes) needs the directories Temp_0 .. Temp_n_sets-1."
+                write(error_unit,'(A,A,A)') "       Directory ", trim(dir_name), " does not exist or cannot be written."
+                CALL Terminate_on_error(ERROR_FILE_NOT_FOUND,__FILE__,__LINE__)
+              endif
+            enddo
+            ig = n_sets
+            do
+              write(dir_name,'(A,I0)') "Temp_", ig
+              inquire(file=trim(dir_name)//"/.", exist=dir_exists)
+              if (.not. dir_exists) exit
+              write(error_unit,'(A,A,A,I0,A)') "Warning: directory ", trim(dir_name), " is not used (", n_sets, &
+                   & " parameter sets)."
+              ig = ig + 1
+            enddo
+          END IF
+
+        end subroutine check_tempering_directories
 #endif
            
 
         subroutine read_and_broadcast_QMC_var_and_ham_name(Group_Comm)
 
           use iso_fortran_env, only: error_unit
-          use runtime_error_mod, only: Terminate_on_error, ERROR_FILE_NOT_FOUND, Check_finite_parameter
+          use runtime_error_mod, only: Terminate_on_error, ERROR_FILE_NOT_FOUND, Check_finite_parameter, Check_namelist_read
 
           implicit none
 
@@ -1097,6 +1144,7 @@ Module QMC_runtime_var
 
           integer :: ierr
           Character (len=64) :: file_para
+          Character (len=256) :: iomsg
 #ifdef MPI
           Integer :: MPI_COMM_i, irank, irank_g, Isize_g, igroup
 
@@ -1124,9 +1172,11 @@ Module QMC_runtime_var
                WRITE(error_unit,*) 'main: unable to open <parameters>', file_para, ierr
                CALL Terminate_on_error(ERROR_FILE_NOT_FOUND,__FILE__,__LINE__)
              END IF
-             READ(5,NML=VAR_QMC)
+             READ(5,NML=VAR_QMC,IOSTAT=ierr,IOMSG=iomsg)
+             Call Check_namelist_read(ierr, iomsg, file_para, 'VAR_QMC', __FILE__, __LINE__)
              REWIND(5)
-             READ(5,NML=VAR_HAM_NAME)
+             READ(5,NML=VAR_HAM_NAME,IOSTAT=ierr,IOMSG=iomsg)
+             Call Check_namelist_read(ierr, iomsg, file_para, 'VAR_HAM_NAME', __FILE__, __LINE__)
              CLOSE(5)
              ! NaN or Inf in a real parameter: e.g. Amplitude = Inf freezes the chain with return code 0 (KNOWN_ISSUES.md)
              Call Check_finite_parameter([CPU_MAX], "VAR_QMC", "CPU_MAX")
