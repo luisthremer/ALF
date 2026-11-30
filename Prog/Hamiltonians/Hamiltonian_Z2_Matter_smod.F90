@@ -175,9 +175,9 @@
           endif
 
           Call Ham_hop
-          Ltrot = nint(beta/dtau)
+          Ltrot = Ham_Trotter_slices(beta, dtau, "Beta")
           Thtrot = 0
-          if (Projector) Thtrot = nint(theta/dtau)
+          if (Projector) Thtrot = Ham_Trotter_slices(theta, dtau, "Theta")
           Ltrot = Ltrot+2*Thtrot
           
           If  ( str_to_upper(Model) == "Z2_MATTER" )  Call Setup_Ising_action_and_field_list
@@ -208,6 +208,8 @@
                  Write(unit_info,*) 'Beta          : ', Beta
               endif
               Write(unit_info,*) 'dtau,Ltrot    : ', dtau,Ltrot
+              Call Ham_Trotter_warn(unit_info, Beta, dtau, 'Beta')
+              if (Projector) Call Ham_Trotter_warn(unit_info, Theta, dtau, 'Theta')
               Write(unit_info,*) 'N_SUN         : ', N_SUN
               Write(unit_info,*) 'N_FL          : ', N_FL
               If (Abs(Ham_T) < Zero) then

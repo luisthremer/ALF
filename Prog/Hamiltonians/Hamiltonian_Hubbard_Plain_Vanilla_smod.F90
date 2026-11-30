@@ -227,9 +227,9 @@
           endif
 
           if (N_part < 0) N_part = L1*L2/2
-          Ltrot  = nint(beta/dtau)
+          Ltrot  = Ham_Trotter_slices(beta, dtau, "Beta")
           Thtrot = 0
-          if (Projector) Thtrot = nint(theta/dtau)
+          if (Projector) Thtrot = Ham_Trotter_slices(theta, dtau, "Theta")
           Ltrot = Ltrot+2*Thtrot
           N_SUN        = 1
           N_FL         = 2
@@ -284,6 +284,8 @@
                 Write(unit_info,*) 'Beta          : ', Beta
              endif
              Write(unit_info,*) 'dtau,Ltrot_eff: ', dtau,Ltrot
+             Call Ham_Trotter_warn(unit_info, Beta, dtau, 'Beta')
+             if (Projector) Call Ham_Trotter_warn(unit_info, Theta, dtau, 'Theta')
              Write(unit_info,*) 't             : ', Ham_T
              Write(unit_info,*) 'Ham_U         : ', Ham_U
              Write(unit_info,*) 'Ham_chem      : ', Ham_chem

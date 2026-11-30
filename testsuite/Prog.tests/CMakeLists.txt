@@ -236,6 +236,48 @@ else()
   set_tests_properties(41-check-phase-fail PROPERTIES
     PASS_REGULAR_EXPRESSION "phase\\| /= 1: *\\( *NaN")
 
+  # Terminate_on_error flushes stdout/stderr before MPI_ABORT (KNOWN_ISSUES.md, CI1).
+  add_executable(63-terminate-flush 63-terminate-flush.F90)
+  target_compile_options(63-terminate-flush PRIVATE ${FLAG_LIST})
+  target_include_directories(63-terminate-flush PRIVATE "${PROG_DIR}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+  target_link_libraries(63-terminate-flush ${prog_objects} ${LIB_LIST})
+  if("${FLAG_LIST}" MATCHES "-DMPI")
+    add_test(NAME 63-terminate-flush
+      COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 1 ${MPIEXEC_PREFLAGS}
+        $<TARGET_FILE:63-terminate-flush> ${MPIEXEC_POSTFLAGS})
+  else()
+    add_test(NAME 63-terminate-flush COMMAND 63-terminate-flush)
+  endif()
+  set_tests_properties(63-terminate-flush PROPERTIES
+    PASS_REGULAR_EXPRESSION "MARKER-STDOUT-BEFORE-ABORT" TIMEOUT 60)
+
+  # Ham_Trotter_slices / Ham_Trotter_warn (KNOWN_ISSUES.md, Z12, Z13): range check before the nint, warning if
+  # Beta or Theta is not a multiple of Dtau. Cases ok/warn must run through, the others must stop.
+  add_executable(64-trotter-slices 64-trotter-slices.F90)
+  target_compile_options(64-trotter-slices PRIVATE ${FLAG_LIST})
+  target_include_directories(64-trotter-slices PRIVATE "${PROG_DIR}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+  target_link_libraries(64-trotter-slices ${prog_objects} ${LIB_LIST})
+  foreach(case_msg "ok|slices = +50" "warn|Warning: Beta.*not a multiple of Dtau"
+      "zero|Dtau must be > 0 and finite" "tiny|Beta/Dtau is too large" "theta|Theta/Dtau is too large" "big|Beta/Dtau is too large")
+    string(REPLACE "|" ";" case_msg_list "${case_msg}")
+    list(GET case_msg_list 0 case_name)
+    list(GET case_msg_list 1 case_regex)
+    if("${FLAG_LIST}" MATCHES "-DMPI")
+      add_test(NAME 64-trotter-slices-${case_name}
+        COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 1 ${MPIEXEC_PREFLAGS}
+          $<TARGET_FILE:64-trotter-slices> ${MPIEXEC_POSTFLAGS} ${case_name})
+    else()
+      add_test(NAME 64-trotter-slices-${case_name} COMMAND 64-trotter-slices ${case_name})
+    endif()
+    set_tests_properties(64-trotter-slices-${case_name} PROPERTIES PASS_REGULAR_EXPRESSION "${case_regex}" TIMEOUT 60)
+  endforeach()
+  set_tests_properties(64-trotter-slices-ok PROPERTIES FAIL_REGULAR_EXPRESSION "Warning: Beta")
+  foreach(case zero tiny theta big)
+    set_property(TEST 64-trotter-slices-${case} APPEND PROPERTY FAIL_REGULAR_EXPRESSION "END-OF-CASE")
+  endforeach()
+
   # Start-up checks outside QMC_runtime_var (KNOWN_ISSUES.md H4, M1, M3): each case must stop with its message.
   add_executable(43-prog-checks-fail 43-prog-checks-fail.F90)
   target_compile_options(43-prog-checks-fail PRIVATE ${FLAG_LIST})
@@ -244,10 +286,13 @@ else()
   target_link_libraries(43-prog-checks-fail ${prog_objects} ${LIB_LIST})
   file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/43-prog-checks-fail.run")
   foreach(case_msg "field0|does not fit to type" "fieldnan|is NaN or Inf" "ltrot|Dtau must be > 0"
-      "nwrap|Nwrap must be >= 1")
+      "nwrap|Nwrap must be >= 1" "scale|Likely cause: extreme parameters")
     string(REPLACE "|" ";" case_msg_list "${case_msg}")
     list(GET case_msg_list 0 case_name)
     list(GET case_msg_list 1 case_regex)
+    if(case_name STREQUAL "scale" AND "${FLAG_LIST}" MATCHES "-DSTABLOG")
+      continue()   # no scale test in LOG builds
+    endif()
     if("${FLAG_LIST}" MATCHES "-DMPI")
       add_test(NAME 43-prog-checks-fail-${case_name}
         COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 1 ${MPIEXEC_PREFLAGS}
@@ -346,6 +391,23 @@ foreach(case_msg "nsweep|NSweep must be >= 1" "lobs|LOBS_ST > LOBS_EN" "projecto
     PASS_REGULAR_EXPRESSION "${case_regex}" TIMEOUT 60)
 endforeach()
 
+# A namelist missing in the parameters file must stop with the file and the namelist name (KNOWN_ISSUES.md, Z10).
+# (with PARALLEL_PARAMS the file is Temp_<g>/parameters, which a unit test does not have)
+if(NOT "${FLAG_LIST}" MATCHES "-DPARALLEL_PARAMS")
+  file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/42-namelist.run")
+  if("${FLAG_LIST}" MATCHES "-DMPI")
+    add_test(NAME 42-QMC-runtime-checks-fail-namelist
+      COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 1 ${MPIEXEC_PREFLAGS}
+        $<TARGET_FILE:42-QMC-runtime-checks-fail> ${MPIEXEC_POSTFLAGS} namelist
+      WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/42-namelist.run")
+  else()
+    add_test(NAME 42-QMC-runtime-checks-fail-namelist COMMAND 42-QMC-runtime-checks-fail namelist
+      WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/42-namelist.run")
+  endif()
+  set_tests_properties(42-QMC-runtime-checks-fail-namelist PROPERTIES
+    PASS_REGULAR_EXPRESSION "cannot read namelist &VAR_QMC from file parameters" TIMEOUT 60)
+endif()
+
 # Unit test for the communication layer comm_mod (Libraries/Modules).
 add_executable(39-comm-mod 39-comm-mod.F90)
 target_compile_options(39-comm-mod PRIVATE ${FLAG_LIST})
@@ -433,6 +495,13 @@ if(ALF_MAKE)
     COMMAND ${ALF_MAKE} -n -W ../Libraries/Modules/runtime_error_mod.mod ALF.out
     WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog)
   set_tests_properties(50-make-lib-deps PROPERTIES PASS_REGULAR_EXPRESSION "-o [A-Za-z0-9_/]+\\.o " TIMEOUT 60)
+  # Top Makefile (KNOWN_ISSUES.md, MK1): ALF_FC with two words (like "mpiifort -fc=ifx") must pass test_compiler_set.
+  add_test(NAME 55-make-compiler-two-words
+    COMMAND ${CMAKE_COMMAND} -E env "ALF_FC=${CMAKE_COMMAND} -E" ${ALF_MAKE} test_compiler_set
+    WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/../..)
+  # (the unquoted test of the old Makefile did not fail: it only printed "[: ...: binary operator expected")
+  set_tests_properties(55-make-compiler-two-words PROPERTIES TIMEOUT 60
+    FAIL_REGULAR_EXPRESSION "\\[: |does not exist|not set")
 endif()
 
 # Precision Green warning (control_mod, KNOWN_ISSUES.md M6): a deviation of 0.5 is reported, one of 1e-6 is not.

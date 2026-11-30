@@ -135,7 +135,7 @@ Program Main
 #if defined(TEMPERING)
         Use Global_mod, only: Exchange_Step
         Use QMC_runtime_var, only: read_and_broadcast_TEMPERING_var, get_N_exchange_steps, &
-             &                     get_N_Tempering_frequency
+             &                     get_N_Tempering_frequency, check_tempering_directories
 #endif
         Use Wrapgr_mod, only: Wrapgr_dealloc
         Use lowrank_update_mod, only: Lowrank_finalize
@@ -237,16 +237,18 @@ Program Main
 #if defined(TEMPERING) && defined(MPI)
         call read_and_broadcast_TEMPERING_var()
         if ( mod(ISIZE,get_mpi_per_parameter_set()) .ne. 0 ) then
-           Write (error_unit,*) "mpi_per_parameter_set is not a multiple of total mpi processes"
+           Write (error_unit,*) "The number of MPI processes (", ISIZE, ") is not a multiple of mpi_per_parameter_set (", &
+                &               get_mpi_per_parameter_set(), ")"
            CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
         endif
         ! Exchange_Step pairs the parameter sets: it needs an even number of them (not for PARALLEL_PARAMS)
 #if !defined(PARALLEL_PARAMS)
         if ( mod(ISIZE/get_mpi_per_parameter_set(),2) .ne. 0 ) then
-           Write (error_unit,*) "Tempering needs an even number (>= 2) of parameter sets"
+           Write (error_unit,*) "Tempering needs an even number (>= 2) of parameter sets (MPI processes / mpi_per_parameter_set)"
            CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
         endif
 #endif
+        call check_tempering_directories()
         Call Global_Tempering_setup
 #elif !defined(TEMPERING)  && defined(MPI)
         call set_mpi_per_parameter_set(Isize)

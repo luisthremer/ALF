@@ -12,10 +12,18 @@ fixed in a batch after each phase merge; **C** cosmetic or theoretical — fixed
 
 | ID | Issue | Class | Status |
 |---|---|---|---|
+| H2 | Large beta: scale overflow in CGR -> NaN | B | open; since aef50743 the run stops (phase guard) instead of silent NaN |
+| M7 | Phase update overflow for extreme R | C | open (from code reading) |
+| M8 | Code-modularity not bitwise identical to master (1e-14); global-tau threshold changed | B | open (to investigate with Fakher's history) |
+| L3 | Default-integer overflow at very large Ndim | C | partly fixed in `cm/feat/small-bugs-1` (7d0eb7d7: COMPARE mean, tempering GR count); Z9 tables open |
+| L4 | Restart not byte-identical for Langevin Ltau = 1 / HMC | C | open |
+| L6 | GPU line: confin 0 gives finite wrong numbers | B | open (GPU line) |
+| WF | Trial wave function normalisation, large N_part (suspected) | B | open, not reproduced |
+| Z9 | Size limits: Ndim^2 in default integers, O(N^2) lattice tables | C | open (part of L3) |
+| MAC1 | macOS: Homebrew reference LAPACK/BLAS 3.12 aborts Kondo 12x12 (G difference 107, Accelerate and OpenBLAS fine) | C | open, cause not investigated; see `docs/ai/phase2/MAC_ACCELERATE.md` |
 | DP | Determinant phase underflow, CPU (CGR / DET_C) | A | fixed in aef50743 |
 | DP-GPU | Determinant phase underflow, GPU line | A | fixed on `fix/det-phase-underflow` (GPU line); not yet in every GPU branch |
 | H1 | NaN guards removed by -ffast-math | A | fixed by feature `nan-guards` (G and scale checks by bit pattern) |
-| H2 | Large beta: scale overflow in CGR -> NaN | B | open; since aef50743 the run stops (phase guard) instead of silent NaN |
 | H3 | No measurements -> NaN observables | B | fixed by feature `b-batch-1` (start-up stop: NSweep < 1 or LOBS_ST > LOBS_EN) |
 | H4 | confin with field value 0 -> NaN | B | fixed by feature `b-batch-1` (two-sided field check, types 1, 2, 4) |
 | H5 | Global_tau_moves with partial Nt_sequential range | B | fixed in `cm/feat/b-batch-2` (commit "Wrapgr: …"; test 52) |
@@ -27,16 +35,10 @@ fixed in a batch after each phase merge; **C** cosmetic or theoretical — fixed
 | M4 | Nt_sequential range not checked -> segfault | B | fixed by feature `b-batch-1` (range check when the range is not empty) |
 | M5 | Langevin dt = 0 / Max_Force = 0 -> zeros; HMC/Amplitude edge cases | B | fixed in `cm/feat/b-batch-2` (commit "QMC_runtime_var: …"; start-up stop, test 42) |
 | M6 | Precision Green up to 10 passes silently | B | fixed in `cm/feat/b-batch-2` (commit "control: …"; warning above 1e-3, test 51) |
-| M7 | Phase update overflow for extreme R | C | open (from code reading) |
-| M8 | Code-modularity not bitwise identical to master (1e-14); global-tau threshold changed | B | open (to investigate with Fakher's history) |
 | L1 | master-only error-format bug | C | fixed on Code-modularity (Fakher) |
 | L2 | confin from another L accepted silently | C | fixed in `cm/feat/p28-fuzz` (Z6) |
-| L3 | Default-integer overflow at very large Ndim | C | open; extended by the P2.8.1 scan (Z9) |
-| L4 | Restart not byte-identical for Langevin Ltau = 1 / HMC | C | open |
-| L5 | Tempering messages | C | open |
-| L6 | GPU line: confin 0 gives finite wrong numbers | B | open (GPU line) |
+| L5 | Tempering messages | C | fixed in `cm/feat/small-bugs-1` (7e7a1718) |
 | MK | Makefile: Prog objects not rebuilt after Libraries/Modules changes | B | fixed in `cm/feat/b-batch-2` (commit "build: …"; test 50) |
-| WF | Trial wave function normalisation, large N_part (suspected) | B | open, not reproduced |
 | P1 | Op_V_is_symmetric slow (start-up, Symm = .T.) | B | fixed in a9fdbd64 (CPU line) |
 | G11 | CPU delayed / submatrix rank-r accept in the Woodbury form: Precision Green ~25x worse than standard (Spin_Peierls 12x12) | B | fixed in `cm/feat/g11` (CPU); device `k_gen_accept`: GPU line |
 | Z1 | NaN/Inf in a real model parameter: NaN results (rc 0) or segfault | B | fixed in `cm/feat/p28-fuzz` |
@@ -46,13 +48,14 @@ fixed in a batch after each phase merge; **C** cosmetic or theoretical — fixed
 | Z5 | confin_0.h5 read without error checks: heap overflow, undefined seed | B | fixed in `cm/feat/p28-fuzz` |
 | Z6 | Text confin with more values than fields accepted (= L2) | C | fixed in `cm/feat/p28-fuzz` |
 | Z7 | data.h5 that HDF5 cannot open: every bin lost with rc 0, or abort at the end | B | fixed in `cm/feat/p28-fuzz` |
-| Z8 | "Switch to LOG" message for absurd but finite inputs (U = 1e5, field 1e3) | C | open |
-| Z9 | Size limits: Ndim^2 in default integers, O(N^2) lattice tables | C | open (part of L3) |
-| Z10 | Namelist errors stop with the bare gfortran message ("End of file") | C | open |
+| Z8 | "Switch to LOG" message for absurd but finite inputs (U = 1e5, field 1e3) | C | fixed in `cm/feat/small-bugs-1` (86082b42) |
+| Z10 | Namelist errors stop with the bare gfortran message ("End of file") | C | fixed in `cm/feat/small-bugs-1` (b3fd2067) |
 | Z11 | `ham_T = 0` (all hoppings zero, checkerboard): segfault in the checkerboard test (family tables never set up) | B | fixed in `cm/feat/p28-round2` |
-| Z12 | `nint(Beta/Dtau)` / `nint(Theta/Dtau)` trap (SIGFPE) in `-ffpe-trap=invalid` builds before the range checks (Dtau = 0 or 1e-300, Theta = 1e9); in every model file | C | open (extends Z9) |
-| Z13 | Beta not a multiple of Dtau accepted silently: simulated beta = Ltrot x Dtau (Beta = 1, Dtau = 2 runs at beta = 2; only the info line `dtau,Ltrot_eff` shows it) | C | open |
-| MAC1 | macOS: Homebrew reference LAPACK/BLAS 3.12 aborts Kondo 12x12 (G difference 107, Accelerate and OpenBLAS fine) | C | open, cause not investigated; see `docs/ai/phase2/MAC_ACCELERATE.md` |
+| Z12 | `nint(Beta/Dtau)` / `nint(Theta/Dtau)` trap (SIGFPE) in `-ffpe-trap=invalid` builds before the range checks (Dtau = 0 or 1e-300, Theta = 1e9); in every model file | C | fixed in `cm/feat/small-bugs-1` (094fd506) |
+| Z13 | Beta not a multiple of Dtau accepted silently: simulated beta = Ltrot x Dtau (Beta = 1, Dtau = 2 runs at beta = 2; only the info line `dtau,Ltrot_eff` shows it) | C | fixed in `cm/feat/small-bugs-1` (9e045988) |
+| MK1 | Makefile `test_compiler_set`: unquoted ALF_FC breaks for a two-word compiler (`mpiifort -fc=ifx`) | C | fixed in `cm/feat/small-bugs-1` (d79ebd08) |
+| W1 | ifx `-std08`: ~150 warnings #5268 (lines > 132 characters) | C | fixed in `cm/feat/small-bugs-1` (8f8e4904) |
+| CI1 | flaky ctest `41-check-phase-fail`: output not flushed before MPI_ABORT | C | fixed in `cm/feat/small-bugs-1` (1baf8f80) |
 
 ## Determinant phase underflow for N >~ 3000 (L >~ 54) in CGR / DET_C
 
@@ -173,7 +176,7 @@ claude-bughunter plugin was not available in the session that ran this (triage b
   HDF5 messages, rc 0, no bin saved. A truncated one: the run aborts (SIGABRT) after the last sweep, results lost.
   **Fixed:** `Init_hdf5_file` stops at start-up if an existing data file cannot be opened (or a new one cannot be
   created); Print_bin stops if the open fails during the run.
-- **Z8. "Switch to LOG" for absurd but finite inputs** (C, open). `ham_U = 1e5`, `ham_T = 1e200`, `ham_chem = 1e5`,
+- **Z8. "Switch to LOG" for absurd but finite inputs** (C, fixed in cm/feat/small-bugs-1 (86082b42)). `ham_U = 1e5`, `ham_T = 1e200`, `ham_chem = 1e5`,
   a continuous field of 1e3: the run stops with "At least one scale is NaN or Inf. Switch to LOG is required.", which
   points at the build instead of the input.
 - **Z9. Size limits** (C, open; P2.8.1, adds to L3). Static scan for default-integer products of sizes:
@@ -185,20 +188,20 @@ claude-bughunter plugin was not available in the session that ran this (triage b
   the M1 message, except in builds with `-ffpe-trap=invalid` (CI "MALA ... (debug)"): there `Ltrot = nint(Beta/Dtau)`
   (in every model) traps with SIGFPE before the check. `N_SUN = 200`, Ltrot = 1,
   the 1-D chain and L = 1 behave. None of the overflows is reachable at today's sizes (G alone would need >= 32 GB).
-- **Z10. Namelist errors** (C, open). A missing namelist, an unknown key or a wrong type stops with the gfortran
+- **Z10. Namelist errors** (C, fixed in cm/feat/small-bugs-1 (b3fd2067)). A missing namelist, an unknown key or a wrong type stops with the gfortran
   runtime error and the file and line of the READ ("End of file", "Cannot match namelist object name l3"), rc 2.
   Clear enough for a wrong key; "End of file" for a missing `&VAR_lattice` does not name the namelist.
 - **Z11. `ham_T = 0` segfaults** (B, P2.8.2). With every hopping zero (atomic limit) the Hubbard model sets
   `N_bonds = 0` and no checkerboard families; `test_checkerboard_decomposition` still read `L_Fam(1)` (unallocated,
   SIGSEGV; with `-fcheck=all` "Index '1' of dimension 1 of array 'this%l_fam' below lower bound"). **Fixed:** the test
   returns at once if there is no bond. `ham_T = 0` then runs (finite output); regression test `62-fuzz-param-edges`.
-- **Z12. `nint` traps in trap builds** (C, open; P2.8.4). In a build with `-ffpe-trap=invalid,zero,overflow`: `Dtau = 0`,
+- **Z12. `nint` traps in trap builds** (C, fixed in cm/feat/small-bugs-1 (094fd506); P2.8.4). In a build with `-ffpe-trap=invalid,zero,overflow`: `Dtau = 0`,
   `Dtau = 1e-300` and `Theta = 1e9` stop with SIGFPE in `Ltrot = nint(beta/dtau)` / `Thtrot = nint(theta/dtau)`
   (every `Hamiltonian_*_smod.F90`) before the Ltrot checks of `Validate_Ham_Variables` can print their message; in normal
   builds the message is clean. Fix = a range test before each `nint` in all model files (not done: touches every
   Hamiltonian). Also in trap builds (by design, the trap does its job): `ham_U = 1e5 / 1e308`, `ham_T = 1e200`,
   `ham_chem = 1e5`, continuous field 1e3 trap on overflow instead of the "Switch to LOG" stop of Z8.
-- **Z13. Beta not a multiple of Dtau** (C, open; P2.8.2). `Ltrot = nint(Beta/Dtau)`: `Beta = 1, Dtau = 2` simulates
+- **Z13. Beta not a multiple of Dtau** (C, fixed in cm/feat/small-bugs-1 (9e045988); P2.8.2). `Ltrot = nint(Beta/Dtau)`: `Beta = 1, Dtau = 2` simulates
   beta = 2 (Ltrot = 1), Precision Green 4e-6, rc 0, no warning; the info file shows `Beta` and `dtau,Ltrot_eff` side by
   side, nothing else. A warning needs Beta and Dtau in `Validate_Ham_Variables`, which are model variables.
 - **Checked and fine:** missing/empty parameters file, CRLF line ends, tabs, a UTF-8 BOM, duplicate keys (last wins),
@@ -228,6 +231,14 @@ claude-bughunter plugin was not available in the session that ran this (triage b
     owner to switch it on); attack 1 of the list (size limits) beyond Z9.
 - **Not checked:** MPI, tempering and PARALLEL_PARAMS input handling (several ranks reading partly corrupted files),
   models other than Hubbard, the analysis programs, the Intel compiler.
+
+## Small bugs batch 1 (2026-11-30): MK1, W1, CI1 and the fixes of Z8, Z10, Z12, Z13, L3, L5
+
+Branch `cm/feat/small-bugs-1` (one commit per bug; results bitwise unchanged). Upstream drafts: `docs/ai/phase2/upstream_issues/small-bugs-1.md`.
+
+- **MK1** (C, fixed in d79ebd08). The Makefile test `[ -z ${ALF_FC} ]` was unquoted and `command -v ${ALF_FC}` got two words for `ALF_FC="mpiifort -fc=ifx"`: the shell printed `[: binary operator expected`. Also on upstream master (Makefile:41, 46).
+- **W1** (C, fixed in 8f8e4904). ifx with `-std08` warns #5268 for every line > 132 characters; `-diag-disable=5268` added for ifx only. Also on upstream master (configure.sh:202). Not run with ifx.
+- **CI1** (C, fixed in 1baf8f80). `Terminate_on_error` called `MPI_ABORT` without flushing; buffered output (stdout to a pipe) could be lost, which made ctest `41-check-phase-fail` flaky. Now flushed first (test 63). Also on upstream master (runtime_error_mod.F90:125).
 
 ## Bug hunt 2026-11-25 (P2.8, run early): summary
 
@@ -320,12 +331,12 @@ Fix: weight with `Ham_U_vec(no_I)` (host and device).
   ham_name in Hamiltonian_main_mod, bad confin values in Fields_mod).
 - **L2.** A confin from another L or Beta is accepted silently (the first N values are reused); L1 <= 0 gives the
   one-dimensional message.
-- **L3.** Default-integer products overflow at sizes not run today: COMPARE (`N*M`, mymats_mod) for Ndim >= 46341;
+- **L3** (COMPARE and the tempering count fixed in `cm/feat/small-bugs-1`, 7d0eb7d7). Default-integer products overflow at sizes not run today: COMPARE (`N*M`, mymats_mod) for Ndim >= 46341;
   tempering MPI count `size(GR)` for Ndim >= 32769 with N_FL = 2; `N_op*Ltrot` above 2.1e9.
 
 - **L4.** Restart is not byte-identical for Langevin with Ltau = 1 (confout <= 4e-16) and HMC (1e-14): the force reused
   from Tau_m is recomputed after a restart (qmc_driver_mod). Langevin with Ltau = 0 and all discrete cases are exact.
-- **L5.** Tempering messages: np = 3 with mpi_per_parameter_set = 2 says the reverse of the problem; a missing Temp_n
+- **L5** (fixed in `cm/feat/small-bugs-1`, 7e7a1718). Tempering messages: np = 3 with mpi_per_parameter_set = 2 says the reverse of the problem; a missing Temp_n
   directory gives a raw "Cannot open file" error; extra Temp_ directories are ignored silently.
 - **L6.** GPU line (gpu-port): a confin with field value 0 gives finite, wrong numbers on the GPU (the device factor of
   field 0 is 1, gpu_state_mod) where the CPU gives NaN (H4); neither build validates confin values.

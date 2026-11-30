@@ -122,6 +122,10 @@ Module runtime_error_mod
 #if !defined(MPI)
                 error stop error_code
 #else
+                ! MPI_ABORT kills the process without the Fortran I/O cleanup: flush the messages (and anything
+                ! the caller wrote to stdout) first, or a pipe/file reader may never see them.
+                flush(error_unit)
+                flush(output_unit)
                 call MPI_ABORT(MPI_COMM_WORLD,error_code,ierr)
 #endif
               end if
@@ -177,6 +181,30 @@ Module runtime_error_mod
                 Call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
               endif
             end Subroutine Check_finite_parameter
+
+            !--------------------------------------------------------------------
+            !> @brief
+            !> Stops the program with a clear message if reading a namelist failed (KNOWN_ISSUES.md, Z10).
+            !> @details
+            !> Use it after `READ(unit, NML=name, IOSTAT=ierr, IOMSG=iomsg)`. Without IOSTAT the Fortran
+            !> runtime stops with its bare message ("End of file") that names neither file nor namelist.
+            !> @param ierr      iostat of the READ (0 = fine, nothing happens)
+            !> @param iomsg     iomsg of the READ
+            !> @param file_name file that was read
+            !> @param nml_name  name of the namelist (without &)
+            !> @param src_file, src_line  caller, as `__FILE__, __LINE__`
+            !--------------------------------------------------------------------
+            Subroutine Check_namelist_read(ierr, iomsg, file_name, nml_name, src_file, src_line)
+              Implicit none
+              Integer,          Intent(IN) :: ierr, src_line
+              Character (len=*), Intent(IN) :: iomsg, file_name, nml_name, src_file
+              if (ierr /= 0) then
+                write(error_unit,*) "Error: cannot read namelist &", trim(nml_name), " from file ", trim(file_name), ": ", &
+                     & trim(iomsg), " (iostat = ", ierr, ")"
+                if (ierr < 0) write(error_unit,*) "       (end of file: is the namelist &", trim(nml_name), " missing?)"
+                Call Terminate_on_error(ERROR_GENERIC, src_file, src_line)
+              endif
+            end Subroutine Check_namelist_read
 
 end Module runtime_error_mod
           

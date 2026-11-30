@@ -706,7 +706,7 @@
                XMEAN = XMEAN + DIFF
             ENDDO
          ENDDO
-         XMEAN = XMEAN/DBLE(N*M)
+         XMEAN = XMEAN/(DBLE(N)*DBLE(M))   ! not DBLE(N*M): the default-integer product overflows for N*M > 2^31-1
        END SUBROUTINE COMPARE_C
 
        SUBROUTINE COMPARE_R(A,B,XMAX,XMEAN)
@@ -729,7 +729,7 @@
                XMEAN = XMEAN + DIFF
             ENDDO
          ENDDO
-         XMEAN = XMEAN/DBLE(N*M)
+         XMEAN = XMEAN/(DBLE(N)*DBLE(M))   ! not DBLE(N*M): the default-integer product overflows for N*M > 2^31-1
        END SUBROUTINE COMPARE_R
 
 !--------------------------------------------------------------------
