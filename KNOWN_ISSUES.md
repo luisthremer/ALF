@@ -17,10 +17,10 @@ fixed in a batch after each phase merge; **C** cosmetic or theoretical — fixed
 | T15-1 | Hubbard on the periodic 2-site chain (`N_leg_ladder`, `L1 = 2`, `L2 = 1`): `Kin_scal` (and so `Ener_scal`) is twice the free-fermion value. At U = 0, beta = 1, mu = 0, t = 1: `Kin_scal` = -1.8485, exact for the hopping matrix of the code (one bond, eigenvalues +-1) -0.9242. The observable sums the bond list over both lattice sites, and for L1 = 2 the bond I -> I + a1 appears twice (I = 1, 2); the hopping matrix has the bond once. Found by the T15 enumeration test (a 2-site chain was the first reference; the test uses a 4-site ring instead). **Upstream: same** (checked 2026-11-30: `Predefined_Hoppings_Compute_Kin`, `Prog/Predefined_Hop_mod.F90:1930-1944` on master 224d0aa1, is identical code; master's Hubbard at L1 = 2, L2 = 1, U = 0, beta = 1, Checkerboard F gives `Kin_scal` = -1.84846863, the same as this line); issue text in `docs/ai/phase2/upstream_issues/small-bugs-2.md`, not filed | C (unphysical size, L = 2 periodic) | open (not fixed, class C) |
 | M8 | Code-modularity not bitwise identical to master (1e-14); global-tau threshold changed | B | open (to investigate with Fakher's history) |
 | L3 | Default-integer overflow at very large Ndim | C | partly fixed in `cm/feat/small-bugs-1` (7d0eb7d7: COMPARE mean, tempering GR count); Z9 tables open |
-| L4 | Restart not byte-identical for Langevin Ltau = 1 / HMC | C | open |
 | L6 | GPU line: confin 0 gives finite wrong numbers | B | open (GPU line) |
-| Z9 | Size limits: Ndim^2 in default integers, O(N^2) lattice tables | C | open (part of L3) |
-| MAC1 | macOS: Homebrew reference LAPACK/BLAS 3.12 aborts Kondo 12x12 (G difference 107, Accelerate and OpenBLAS fine) | C | open, cause not investigated; see `docs/ai/phase2/MAC_ACCELERATE.md` |
+| Z9 | Size limits: Ndim^2 in default integers, O(N^2) lattice tables | C | partly fixed in `cm/feat/cbugs-1` (fb71281d: Green function guard, UDV MPI exchange); lattice tables and `N_op*Ltrot` MPI count open, see the entry |
+| MAC1 | macOS: Homebrew reference LAPACK/BLAS 3.12 aborts Kondo 12x12 (G difference 107, Accelerate and OpenBLAS fine) | C | investigated in `cm/feat/cbugs-1`: **not an ALF bug**. Homebrew `lapack` 3.12.1_1 (gfortran 16.2) ZGEQR2 (so ZGEQRF, small-n ZGEQP3) returns a non-unitary Q for a random 4x4 matrix in a stand-alone Fortran program (`docs/ai/phase2/mac1_zgeqr2_repro.f90`, no ALF code): Q^H Q - 1 ~ 0.5 instead of 1e-16, and the library routine differs from the same sequence of its own ZLARFG + ZLARF calls, which are correct. Accelerate and OpenBLAS give 1e-15. Open as an environment problem: use Accelerate (default) or OpenBLAS on the Mac. Cause inside the Homebrew build not analysed (no LAPACK source rebuilt). See `docs/ai/phase2/MAC_ACCELERATE.md` |
+| L4 | Restart not byte-identical for Langevin Ltau = 1 / HMC | C | fixed in `cm/feat/cbugs-1` (1738aa16) |
 | DP | Determinant phase underflow, CPU (CGR / DET_C) | A | fixed in aef50743 |
 | DP-GPU | Determinant phase underflow, GPU line | A | fixed on `fix/det-phase-underflow` (GPU line); not yet in every GPU branch |
 | H1 | NaN guards removed by -ffast-math | A | fixed by feature `nan-guards` (G and scale checks by bit pattern) |
@@ -193,6 +193,17 @@ claude-bughunter plugin was not available in the session that ran this (triage b
   the M1 message, except in builds with `-ffpe-trap=invalid` (CI "MALA ... (debug)"): there `Ltrot = nint(Beta/Dtau)`
   (in every model) traps with SIGFPE before the check. `N_SUN = 200`, Ltrot = 1,
   the 1-D chain and L = 1 behave. None of the overflows is reachable at today's sizes (G alone would need >= 32 GB).
+  **Partly fixed in `cm/feat/cbugs-1` (fb71281d), sites changed:** (1) `Control_PrecisionG` (control_mod.F90): the two
+  `Control_All_Finite(A|B, Ndim*Ndim)` calls are replaced by `Control_All_Finite_Mat(A, Ndim)`, a loop over the columns with
+  the same element order (bitwise unchanged; no product); (2) `MPI_Sendrecv_UDV_state` (udv_state_mod.F90): U and V go in blocks of
+  whole columns of at most 2**30 elements (one block as before for ndim <= 32768; the routine has no caller in the code today and
+  was compiled only, in the Tempering build). Unit test `65-control-finite`. A scan of Prog, Libraries/Modules and the
+  Hamiltonians for other products found only single products of two linear sizes (`Latt%N*Norb`, `N_op` sums), which are
+  below 2**31 for every Ndim up to 20000 and are left. **Still open:** (a) the MPI count `n = size(nsigma_old%f,1)*size(nsigma_old%f,2)`
+  in the tempering exchange (Global_mod.F90, N_op*Ltrot > 2.1e9, L3); (b) the O(N^2) lattice table `Latt%imj(LQ,LQ)` (default
+  integer, 4 bytes) with LQ = Latt%N unit cells, not restructured: 4 LQ^2 bytes = 1.6 GB at LQ = 20000 (Norb = 1, Ndim = 20000),
+  6.4 GB at LQ = 40000 (L = 200 square), 0.4 GB at Ndim = 20000 with Norb = 2; for comparison G alone is 16 Ndim^2 bytes
+  (6.4 GB at Ndim = 20000, 34 GB at 46341), more with Test, GR_Tilde and the UDV states.
 - **Z10. Namelist errors** (C, fixed in cm/feat/small-bugs-1 (b3fd2067)). A missing namelist, an unknown key or a wrong type stops with the gfortran
   runtime error and the file and line of the READ ("End of file", "Cannot match namelist object name l3"), rc 2.
   Clear enough for a wrong key; "End of file" for a missing `&VAR_lattice` does not name the namelist.
@@ -342,6 +353,19 @@ Fix: weight with `Ham_U_vec(no_I)` (host and device).
 
 - **L4.** Restart is not byte-identical for Langevin with Ltau = 1 (confout <= 4e-16) and HMC (1e-14): the force reused
   from Tau_m is recomputed after a restart (qmc_driver_mod). Langevin with Ltau = 0 and all discrete cases are exact.
+  **Fixed in `cm/feat/cbugs-1` (1738aa16).** Cause as stated: the forces (and, for HMC, the determinants) cached by the
+  Ltau = 1 measurement (Tau_m / Tau_p wrap them) differ in the last bits from a fresh computation. HMC with Ltau = 1 was the
+  same cause, no other state (RNG, step size) was involved. The cache (`Forces`, `Det_vec_old`, `Phase_Det_old`, valid flag,
+  of `Langevin_HMC` and `Metropolis_Langevin`) is now stored with the configuration: plain text as block `#restart_cache`
+  (marker line, count, values) after the configuration, HDF5 as dataset `restart_cache`; `Langevin_HMC_cache_pack/_restore`,
+  called in main.F90 and qmc_setup_mod.F90. Single walker only (several walkers per process recompute as before).
+  Old confin files without the block are read as before; a cache of another length is ignored. **Compatibility:** a confout
+  of a Langevin/HMC run now has the extra block, which a binary from before this fix rejects ("more values than fields");
+  runs without Langevin/HMC write the same confout as before. Test `mala-restart-exact` (Langevin and HMC, Ltau 0/1, with and
+  without projector: split into 6 restarts vs unsplit, byte-identical confout_0); HDF5 checked by hand on melmac (h5dump of
+  confout_0.h5, same four cases). Before the fix: difference 2e-16 in confout for Langevin and HMC with Ltau = 1.
+  Everything else (observables, discrete runs) is bitwise unchanged (compared with 84330908). The GPU line restores its
+  state in `gpu_lang_reset`; it needs a matching change there (not done here).
 - **L5** (fixed in `cm/feat/small-bugs-1`, 7e7a1718). Tempering messages: np = 3 with mpi_per_parameter_set = 2 says the reverse of the problem; a missing Temp_n
   directory gives a raw "Cannot open file" error; extra Temp_ directories are ignored silently.
 - **L6.** GPU line (gpu-port): a confin with field value 0 gives finite, wrong numbers on the GPU (the device factor of
