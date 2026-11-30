@@ -28,7 +28,7 @@ CASES = [
     c("tp-z2-det", dict(Z2T, Tempering_calc_det=".T."), note="Z2_Matter, replicas differ in ham_K, with determinant"),
     c("tp-z2-nodet", dict(Z2T, Tempering_calc_det=".F."), note="Z2_Matter, replicas differ in ham_K, action-only weight"),
     c("tp-z2-nodet-neg", dict(Z2T, Tempering_calc_det=".F."), "FAIL", FAULT, note="negative control for the action-only exchange"),
-    # KNOWN_ISSUES L1: HMC with the tempering exchange stays refused (the CPU path reuses stale forces)
-    c("tp-hmc-refused", {"Continuous": ".T.", "HMC": ".T.", "Sequential": ".F.", "Mz": ".F."}, "refused:KNOWN_ISSUES L1", note="HMC + tempering exchange"),
+    # HMC with the tempering exchange (the stale-L_Forces bug HF1 is fixed on the CPU path): GPU path vs CPU path
+    c("tp-hmc", {"Continuous": ".T.", "HMC": ".T.", "Sequential": ".F.", "Mz": ".F.", "Leapfrog_steps": "2", "Ltau": "0"}, "works", {"P25_CONFOUT_NUMERIC": "1"}, note="HMC + tempering exchange"),
     c("tp-neg-temper", {}, "FAIL", FAULT, note="negative control: stale nsigma_d after the exchange"),
 ]

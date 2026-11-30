@@ -1,0 +1,7 @@
+serial	mv-global	works	works	ACTIVE	OK		max scaled diff 1.13e-12 (tol 4.3e-11), 31 files	0.2s/0.0s	continuous fields (discrete Hubbard stops on every path)
+serial	mv-hmc	works	works	ACTIVE	OK		max scaled diff 3.51e-13 (tol 1.4e-11), 23 files	0.2s/0.1s	
+serial	mv-hmc-global	works	works	ACTIVE	OK		max scaled diff 1.31e-13 (tol 1.0e-11), 23 files	0.2s/0.1s	HMC + Global_moves (stale L_Forces fixed, HF1)
+serial	proj-langevin-tau1	refused:KNOWN_ISSUES PJ1	refused	INACTIVE	OK	projector with Langevin, HMC or global MALA and Ltau = 1: stale host udvl/udvr in Tau_p (KNOWN_ISSUES PJ1)	max scaled diff 0.00e+00 (tol 8.3e-04), 24 files	0.0s/0.0s	was accepted and wrong on the base line
+serial	proj-hmc-tau1	refused:KNOWN_ISSUES PJ1	refused	INACTIVE	OK	projector with Langevin, HMC or global MALA and Ltau = 1: stale host udvl/udvr in Tau_p (KNOWN_ISSUES PJ1)	max scaled diff 0.00e+00 (tol 1.0e-11), 23 files	0.0s/0.0s	Tau_p reads host udvl/udvr
+TEMPERING-np2	tp-mz-std	works	works	ACTIVE	OK		max scaled diff 1.08e-10 (tol 3.2e-09), 64 files	0.8s/0.6s	
+TEMPERING-np2	tp-hmc	works	works	ACTIVE	OK		max scaled diff 7.54e-14 (tol 1.0e-11), 36 files	0.7s/0.6s	HMC + tempering exchange
