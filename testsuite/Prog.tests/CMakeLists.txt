@@ -259,7 +259,7 @@ else()
   target_include_directories(64-trotter-slices PRIVATE "${PROG_DIR}"
     "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
   target_link_libraries(64-trotter-slices ${prog_objects} ${LIB_LIST})
-  foreach(case_msg "ok|slices = +50"
+  foreach(case_msg "ok|slices = +50" "warn|Warning: Beta.*not a multiple of Dtau"
       "zero|Dtau must be > 0 and finite" "tiny|Beta/Dtau is too large" "theta|Theta/Dtau is too large" "big|Beta/Dtau is too large")
     string(REPLACE "|" ";" case_msg_list "${case_msg}")
     list(GET case_msg_list 0 case_name)
@@ -273,6 +273,7 @@ else()
     endif()
     set_tests_properties(64-trotter-slices-${case_name} PROPERTIES PASS_REGULAR_EXPRESSION "${case_regex}" TIMEOUT 60)
   endforeach()
+  set_tests_properties(64-trotter-slices-ok PROPERTIES FAIL_REGULAR_EXPRESSION "Warning: Beta")
   foreach(case zero tiny theta big)
     set_property(TEST 64-trotter-slices-${case} APPEND PROPERTY FAIL_REGULAR_EXPRESSION "END-OF-CASE")
   endforeach()
