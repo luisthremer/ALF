@@ -615,10 +615,12 @@ Contains
              call rk_xtri(op_dim_nf, gb(1:op_dim_nf,1:op_dim_nf,nf), Dl(1:op_dim_nf,nf), Xm(1:op_dim_nf,1:op_dim_nf), &
                   & Tm(1:op_dim_nf,1:op_dim_nf))
              if (lrg) then
+                if (fault_upd) Xm(1:op_dim_nf,1:op_dim_nf) = Xm(1:op_dim_nf,1:op_dim_nf) * (1.d0 + 1.d-6)   ! negative control (G6)
                 call gpu_lr_gen_accept(nf, n_op, op_dim_nf, reshape(Xm(1:op_dim_nf,1:op_dim_nf), (/r2/)), &
                      & reshape(Tm(1:op_dim_nf,1:op_dim_nf), (/r2/)))
                 cycle
              endif
+             if (fault_upd) Xm(1:op_dim_nf,1:op_dim_nf) = Xm(1:op_dim_nf,1:op_dim_nf) * (1.d0 + 1.d-6)   ! negative control (G6)
              rk_p(1:op_dim_nf) = Op_V(n_op,nf)%P(1:op_dim_nf)
              rk_w(1:r2) = reshape(Xm(1:op_dim_nf,1:op_dim_nf), (/r2/))
              rk_w(r2+1:2*r2) = reshape(Tm(1:op_dim_nf,1:op_dim_nf), (/r2/))
@@ -641,6 +643,7 @@ Contains
              xv  = Delta(nf_eff)/(1.d0 + vii*Delta(nf_eff))
              Zg  = - xv
              if (lr) then
+                if (fault_upd) xv = xv * (1.d0 + 1.d-6)        ! negative control (ALF_GPU_FAULT=upd, G6)
                 call gpu_lr_accept(nf, nf_eff, p1, xv)
              else
                 if (fault_upd) Zg = Zg * (1.d0 + 1.d-6)        ! negative control (ALF_GPU_FAULT=upd)
