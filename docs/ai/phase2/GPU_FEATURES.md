@@ -257,7 +257,7 @@ Evidence: `p26_runs/results_rf_intel2_{host,max1550,h100}.tsv`, cases `p26_runs/
 
 Notes: (1) `Global_moves` on the device path costs a full D->H and H->D of all stacks and G every sweep (the host `Global_Updates` bracket); HMC and global MALA do the same per determinant. (2) HMC with Global_moves, HMC with the tempering exchange (KNOWN_ISSUES L1, CPU-path bug) and projector + Langevin / HMC / global MALA with Ltau = 1 (L2) are refused. (3) The negative controls `mv-hmc-neg`, `mv-mala-global-neg` (`ALF_GPU_FAULT=lang`, stale `nsigma_d` in `gpu_lang_reset`) fail through the observables and G (Den_eq, Green_eq, Ener_scal), not through acceptance rates.
 
-Counts: host {'works': 23, 'FAIL': 5, 'stops': 1}; intel {'works': 28, 'FAIL': 5, 'stops': 1}; nvidia {'works': 28, 'FAIL': 5, 'stops': 1} (FAIL = negative controls, stops = `tp-mz-nodet`).
+Counts: host {'works': 23, 'FAIL': 5, 'stops': 1, 'refused': 5}; intel {'works': 30, 'refused': 5, 'FAIL': 5, 'stops': 1}; nvidia {'works': 30, 'refused': 5, 'FAIL': 5, 'stops': 1} (FAIL = negative controls, stops = `tp-mz-nodet`, refused = the L1 / L2 refusals and `mv-hmc-global`, byte-identical to the CPU path).
 
 ## Archive (done everywhere)
 
