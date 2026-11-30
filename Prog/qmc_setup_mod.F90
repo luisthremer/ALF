@@ -286,6 +286,18 @@ Module qmc_setup_mod
       endif 
       Call check_MALA_variables()
       Call check_update_schemes_compatibility()
+      !  HE1: HMC alone is not ergodic (KNOWN_ISSUES HE1). Warn on stderr and in the info file, do not stop.
+      If ( get_HMC() .and. .not. get_Langevin() .and. .not. get_sequential() .and. .not. get_Global_moves() ) then
+         If (is_root(Group_Comm)) then
+            Write(error_unit,*) "Warning: HMC without Sequential and without Global_moves is not ergodic"
+            Write(error_unit,*) "on the continuous-field models tested (see KNOWN_ISSUES HE1); the results can be wrong."
+            Write(error_unit,*) "Set Sequential = .True. or Global_moves = .True. in addition to HMC."
+            Open (Unit = 50,file=file_info,status="unknown",position="append")
+            Write(50,*) "Warning: HMC without Sequential and without Global_moves is not ergodic"
+            Write(50,*) "on the continuous-field models tested (see KNOWN_ISSUES HE1); the results can be wrong."
+            Close(50)
+         endif
+      endif
       ! Delayed/submatrix state for the sequential update; allocates nothing for "standard"
       Call Lowrank_init(get_Sequential_scheme(), get_N_delay(), &
            &            get_Nt_sequential_start(), get_Nt_sequential_end(), file_info=file_info)
