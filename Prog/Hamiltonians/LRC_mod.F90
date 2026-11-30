@@ -236,7 +236,9 @@
         !   Enddo
         !Enddo
         Do J = 1,Latt%N * Latt_unit%Norb
-           Write(25,*) E_int(J)
+           ! explicit format: a list-directed write after the formatted ones on this unit corrupts the heap in the ifx 2025.3 runtime
+           ! (double free at Close, KNOWN_ISSUES I1)
+           Write(25,"(ES25.16)") E_int(J)
         Enddo
         Close(25)
 
