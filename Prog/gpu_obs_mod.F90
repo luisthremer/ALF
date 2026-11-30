@@ -53,7 +53,8 @@
 !> G_d itself is not changed.  Static hopping only: a time-dependent Symm half step declines the device observables.
 !>
 !> Time-displaced observables (Ltau = 1): gpu_obs_tau_measure works on the device matrices GT0, G0T, G00, GTT of the tau pass
-!> (gpu_tau_mod), accumulated in tacc / tacc0, also with Symm.
+!> (gpu_tau_mod), accumulated in tacc / tacc0, also with Symm (the symmetrised G00 is reused between two CGR2_2 calls of the pass,
+!> where G00 does not change).
 !> Fourier transform of every tau-resolved lattice observable (any model, Ltau = 1) in Print_bin_Latt: gpu_ft_latt through the hook
 !> Obs_FT_hook of observables_mod, one ZGEMM with the phase table per observable and bin (on the device with an offload backend;
 !> host BLAS with GPU=host).  Measurements: docs/ai/phase2/TAU1_SPEED.md.  ALF_GPU_HOSTFT=1 keeps the host transform (A/B).
@@ -738,15 +739,18 @@ Contains
 !> nt = 0 counts the measurement once per pass, as the Predefined_Obs_tau_* routines.  With Symm the four matrices are
 !> symmetrised into Ts first.
 !--------------------------------------------------------------------
-  Subroutine gpu_obs_tau_measure(nt, GT0, G0T, G00, GTT, Phase, Mc_step_weight)
+  Subroutine gpu_obs_tau_measure(nt, GT0, G0T, G00, GTT, Phase, Mc_step_weight, g00_same)
     Implicit none
     Integer, intent(in) :: nt
+    ! g00_same = .true.: G00 is unchanged since the last call (no CGR2_2 in between), so its symmetrised copy Ts(:,:,:,3) is reused
+    Logical, intent(in), optional :: g00_same
     Complex (Kind=Kind(0.d0)), intent(in) :: GT0(o_Ndim,o_Ndim,o_NFL), G0T(o_Ndim,o_Ndim,o_NFL), G00(o_Ndim,o_Ndim,o_NFL), GTT(o_Ndim,o_Ndim,o_NFL)
     Complex (Kind=Kind(0.d0)), intent(in) :: Phase
     Real (Kind=Kind(0.d0)), intent(in) :: Mc_step_weight
     Complex (Kind=Kind(0.d0)) :: ZP, ZS, ZW
     Integer :: I, k, nf
     Real (Kind=Kind(0.d0)) :: rs, wr, wi
+    Logical :: reuse
 
     if (.not. o_tdev) then
        allocate(tacc(o_N,o_Nt,o_Norb,o_Norb,o_nobs), tacc0(o_Norb,o_nobs))
@@ -769,14 +773,17 @@ Contains
        enddo
     endif
     if (o_symm) then
+       reuse = .false.
+       if (present(g00_same)) reuse = g00_same
        if (.not. allocated(Ts)) then
           allocate(Ts(o_Ndim,o_Ndim,o_NFL,4))
           !$omp target enter data map(alloc: Ts)
+          reuse = .false.                        ! a fresh Ts holds no symmetrised G00 yet
        endif
        do nf = 1, o_NFL
           call symm_apply(o_Ndim, GT0(1,1,nf), Ts(1,1,nf,1), nf)
           call symm_apply(o_Ndim, G0T(1,1,nf), Ts(1,1,nf,2), nf)
-          call symm_apply(o_Ndim, G00(1,1,nf), Ts(1,1,nf,3), nf)
+          if (.not. reuse) call symm_apply(o_Ndim, G00(1,1,nf), Ts(1,1,nf,3), nf)
           call symm_apply(o_Ndim, GTT(1,1,nf), Ts(1,1,nf,4), nf)
        enddo
        do k = 1, o_nobs
