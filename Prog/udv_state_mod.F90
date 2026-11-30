@@ -44,7 +44,7 @@
 MODULE UDV_State_mod
   Use linalg_mod, only: la_ztrmm, la_zscal, la_zlacpy, la_zungqr, la_zlaset, la_zlapmr, la_zlapmt
     use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
-    use iso_fortran_env, only: output_unit, error_unit
+    use iso_fortran_env, only: output_unit, error_unit, int64
 
     IMPLICIT NONE
     PRIVATE
@@ -627,13 +627,19 @@ CONTAINS
        CLASS(UDV_State), INTENT(INOUT) :: this
        INTEGER, intent(in)  :: dest, sendtag, source, recvtag
        Integer, intent(out) :: STATUS(MPI_STATUS_SIZE), IERR
-       INTEGER :: n
+       ! Z9: the MPI count is a default integer, so U and V (ndim x ndim) go in blocks of whole columns of
+       ! at most MAX_COUNT elements; one block (as before) for ndim <= 32768.
+       Integer, parameter :: MAX_COUNT = 2**30
+       Integer :: ncols, j1, ncol_now
 
-       n = this%ndim * this%ndim
-       CALL MPI_Sendrecv_replace(this%U, n, MPI_COMPLEX16, dest, sendtag, &
-            &                source, recvtag, MPI_COMM_WORLD, STATUS, IERR)
-       CALL MPI_Sendrecv_replace(this%V, n, MPI_COMPLEX16, dest, sendtag, &
-            &                source, recvtag, MPI_COMM_WORLD, STATUS, IERR)
+       ncols = int(max(1_int64, int(MAX_COUNT,int64) / int(this%ndim,int64)))
+       Do j1 = 1, this%ndim, ncols
+          ncol_now = min(ncols, this%ndim - j1 + 1)
+          CALL MPI_Sendrecv_replace(this%U(1,j1), this%ndim*ncol_now, MPI_COMPLEX16, dest, sendtag, &
+               &                source, recvtag, MPI_COMM_WORLD, STATUS, IERR)
+          CALL MPI_Sendrecv_replace(this%V(1,j1), this%ndim*ncol_now, MPI_COMPLEX16, dest, sendtag, &
+               &                source, recvtag, MPI_COMM_WORLD, STATUS, IERR)
+       Enddo
 #if !defined(STABLOG)
        CALL MPI_Sendrecv_replace(this%D, this%ndim, MPI_COMPLEX16, dest, sendtag, &
             &                source, recvtag, MPI_COMM_WORLD, STATUS, IERR)

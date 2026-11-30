@@ -505,6 +505,20 @@ if(ALF_MAKE)
 endif()
 
 # Precision Green warning (control_mod, KNOWN_ISSUES.md M6): a deviation of 0.5 is reported, one of 1e-6 is not.
+# Z9: NaN/Inf guard over Ndim x Ndim without the product Ndim*Ndim
+add_executable(65-control-finite 65-control-finite.F90)
+target_compile_options(65-control-finite PRIVATE ${FLAG_LIST})
+target_include_directories(65-control-finite PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../Prog"
+  "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+target_link_libraries(65-control-finite "${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/control_mod.o" ${LIB_LIST})
+if("${FLAG_LIST}" MATCHES "-DMPI")
+  add_test(NAME 65-control-finite
+    COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 1 ${MPIEXEC_PREFLAGS}
+      $<TARGET_FILE:65-control-finite> ${MPIEXEC_POSTFLAGS})
+else()
+  add_test(NAME 65-control-finite COMMAND 65-control-finite)
+endif()
+
 if(NOT "${FLAG_LIST}" MATCHES "-DTEMPERING")
   # (with TEMPERING Control_Print writes Temp_<igroup>/info, a directory a unit test does not have)
   add_executable(51-precision-green-warning 51-precision-green-warning.F90)
