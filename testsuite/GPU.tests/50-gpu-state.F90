@@ -287,9 +287,7 @@ contains
     Logical :: ok
     Type (Operator), dimension(:,:), allocatable :: Op_T, Op_V
     build_reason = ''
-#if defined(TEMPERING) && !defined(PARALLEL_PARAMS) && defined(ALF_LA_HIP)
-    build_reason = 'tempering'
-#elif defined(STAB1) || defined(STAB2)
+#if defined(STAB1) || defined(STAB2)
     build_reason = 'STAB1/STAB2'
 #elif defined(STAB3) && defined(ALF_LA_HIP)
     build_reason = 'STAB3 is not supported on GPU=amd'
@@ -300,27 +298,22 @@ contains
     else
        Call check(.not. ok .and. index(reason, trim(build_reason)) > 0, 'build-wide refusal: '//trim(reason))
     endif
-    ! P2.6 (p26-langevin): Langevin runs on the device path (not yet on GPU=intel); HMC is refused
-#if defined(ALF_LA_ONEMKL)
-    Call refuse('Langevin', 'Langevin')
-#else
+    ! rf-intel / rf-amd / rf-intel2: Langevin, HMC, Global_moves, all MALA flags, Propose_S0 and (but on GPU=amd) global tau moves are accepted
     Call accept_opt('Langevin')
-#endif
-    Call refuse('HMC', 'HMC')
-    Call refuse('Global_moves', 'Global_moves')
-#if defined(ALF_LA_HIP) || defined(ALF_LA_ONEMKL)
-    Call refuse('Global_tau_moves', 'not yet checked on GPU=amd and GPU=intel')
-    Call refuse('N_Global_tau', 'not yet checked on GPU=amd and GPU=intel')
-    Call refuse('Propose_S0', 'not yet checked on GPU=amd and GPU=intel')
+    Call accept_opt('HMC')
+    Call accept_opt('Global_moves')
+#if defined(ALF_LA_HIP)
+    Call refuse('Global_tau_moves', 'KNOWN_ISSUES R6')
+    Call refuse('N_Global_tau', 'KNOWN_ISSUES R6')
 #else
     Call accept_opt('Global_tau_moves')
     Call accept_opt('N_Global_tau')
-    Call accept_opt('Propose_S0')
 #endif
-    Call refuse('Sequential_MALA', 'MALA')
-    Call refuse('Global_MALA_moves', 'MALA')
-    Call refuse('Global_tau_MALA_moves', 'MALA')
-    Call refuse('N_Global_tau_MALA', 'MALA')
+    Call accept_opt('Propose_S0')
+    Call accept_opt('Sequential_MALA')
+    Call accept_opt('Global_MALA_moves')
+    Call accept_opt('Global_tau_MALA_moves')
+    Call accept_opt('N_Global_tau_MALA')
     ! projector code: a toy model flagged as projector; refused only on GPU=amd (R2) and GPU=intel (not checked yet), before any
     ! operator is looked at; elsewhere the projector is not a refusal reason
     Call Clear_Ham_state()
@@ -329,11 +322,7 @@ contains
     Call Setup_flavor_map()
     ok = gpu_supported(reason)
     If (len_trim(build_reason) == 0) then
-#if defined(ALF_LA_HIP) || defined(ALF_LA_ONEMKL)
-       Call check(.not. ok .and. index(reason, 'projector') > 0, 'projector refused (this backend): '//trim(reason))
-#else
        Call check(index(reason, 'projector') == 0, 'projector not refused: '//trim(reason))
-#endif
     else
        Call check(.not. ok .and. index(reason, trim(build_reason)) > 0, 'projector (build-wide): '//trim(reason))
     endif
@@ -345,9 +334,7 @@ contains
     Character (len=64) :: build_reason
     Logical :: ok
     build_reason = expected
-#if defined(TEMPERING) && !defined(PARALLEL_PARAMS) && defined(ALF_LA_HIP)
-    build_reason = 'tempering'
-#elif defined(STAB1) || defined(STAB2)
+#if defined(STAB1) || defined(STAB2)
     build_reason = 'STAB1/STAB2'
 #elif defined(STAB3) && defined(ALF_LA_HIP)
     build_reason = 'STAB3 is not supported on GPU=amd'
@@ -366,9 +353,7 @@ contains
     Character (len=64) :: build_reason
     Logical :: ok
     build_reason = ''
-#if defined(TEMPERING) && !defined(PARALLEL_PARAMS)
-    build_reason = 'tempering'
-#elif defined(STAB1) || defined(STAB2)
+#if defined(STAB1) || defined(STAB2)
     build_reason = 'STAB1/STAB2'
 #elif defined(STAB3) && defined(ALF_LA_HIP)
     build_reason = 'STAB3 is not supported on GPU=amd'
