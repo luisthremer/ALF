@@ -55,7 +55,7 @@ Module Global_mod
       Use Observables, only: Obser_Vec, Obser_Vec_make, Obser_Vec_Init, Print_bin_Vec
       Use Fields_mod, only: Fields
       Use Random_Wrap, only: ranf_wrap
-      use iso_fortran_env, only: output_unit, error_unit
+      use iso_fortran_env, only: output_unit, error_unit, int64
 
       Implicit none
 
@@ -139,6 +139,7 @@ Module Global_mod
         ! Keep track of where the configuration originally came from
         Integer        :: nsigma_irank, nsigma_old_irank, nsigma_irank_temp
         Integer        :: n_GR
+        Integer (Kind=int64) :: n_GR_64
 
         !Integer, Dimension(:,:),  allocatable :: nsigma_orig, nsigma_test
         !Integer :: I1, I2
@@ -381,7 +382,13 @@ Module Global_mod
               CALL MPI_Sendrecv_Replace(Phase, 1, MPI_COMPLEX16, nsigma_old_irank, 0, &
                    &        nsigma_irank, 0, MPI_COMM_WORLD, STATUS, IERR)
 
-              n_GR = size(GR,1)*size(GR,2)*size(GR,3)
+              ! 8-byte product: the element count of an MPI call is a default integer (KNOWN_ISSUES.md, L3)
+              n_GR_64 = int(size(GR,1),int64)*int(size(GR,2),int64)*int(size(GR,3),int64)
+              if ( n_GR_64 > int(huge(n_GR),int64) ) then
+                 write(error_unit,*) "Tempering exchange: the Green function has ", n_GR_64, " elements, more than an MPI call can send."
+                 CALL Terminate_on_error(ERROR_GLOBAL_UPDATES,__FILE__,__LINE__)
+              endif
+              n_GR = int(n_GR_64)
               CALL MPI_Sendrecv_Replace(GR, n_GR, MPI_COMPLEX16, nsigma_old_irank, 0, &
                    &        nsigma_irank, 0, MPI_COMM_WORLD, STATUS, IERR)
 
