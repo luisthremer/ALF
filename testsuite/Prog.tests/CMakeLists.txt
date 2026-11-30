@@ -517,3 +517,28 @@ if(NOT "${FLAG_LIST}" MATCHES "-DTEMPERING")
   set_tests_properties(51-precision-green-warning-small PROPERTIES
     PASS_REGULAR_EXPRESSION "PASS: summary written" FAIL_REGULAR_EXPRESSION "Warning: Precision Green" TIMEOUT 60)
 endif()
+
+# H2 (KNOWN_ISSUES.md): Beta = 30 at U = 8 overflows the scaled matrix of CGR; the default build stops with the H2 message, the LOG build runs.
+# Serial, non-HDF5 builds without STAB1/STAB2/STAB3 only (the run needs the plain ALF.out and its text output).
+find_program(PYTHON_EXECUTABLE_H2 NAMES python3)
+if(PYTHON_EXECUTABLE_H2 AND NOT "${FLAG_LIST}" MATCHES "-D(MPI|TEMPERING|PARALLEL_PARAMS|HDF5|STAB1|STAB2|STAB3)")
+  if("${FLAG_LIST}" MATCHES "-DSTABLOG")
+    set(h2_mode log)
+  else()
+    set(h2_mode default)
+  endif()
+  add_test(NAME h2-large-beta COMMAND ${PYTHON_EXECUTABLE_H2} ${CMAKE_CURRENT_SOURCE_DIR}/h2_large_beta.py
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/ALF.out ${CMAKE_CURRENT_SOURCE_DIR}/../../Scripts_and_Parameters_files/Start ${h2_mode})
+  set_tests_properties(h2-large-beta PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=1" TIMEOUT 300)
+endif()
+
+# WF (KNOWN_ISSUES.md): WF_overlap normalises <Psi_L|Psi_R> to 1 also when the raw determinant under- or overflows (large N_part, small overlap)
+if(NOT "${FLAG_LIST}" MATCHES "-D(MPI|TEMPERING)")
+  add_executable(55-wf-overlap 55-wf-overlap.F90)
+  target_compile_options(55-wf-overlap PRIVATE ${FLAG_LIST})
+  target_include_directories(55-wf-overlap PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../Prog" "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+  target_link_libraries(55-wf-overlap "${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/WaveFunction_mod.o" ${LIB_LIST})
+  add_test(NAME 55-wf-overlap COMMAND 55-wf-overlap)
+  add_test(NAME 55-wf-overlap-control COMMAND 55-wf-overlap control)
+  set_tests_properties(55-wf-overlap 55-wf-overlap-control PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=1" TIMEOUT 300)
+endif()
