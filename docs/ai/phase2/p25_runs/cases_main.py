@@ -33,7 +33,8 @@ CASES = [
  c("sch-lowrank-cross-slice", "stops", {"Lowrank_cross_slice": ".T."}, note="option does not exist on this line"),
  # --- moves that are refused
  c("mv-global", "works", {"Continuous": ".T.", "Global_moves": ".T.", "Global_tau_moves": ".T.", "N_Global": "2", "N_Global_tau": "1", "Nt_sequential_start": "1", "Nt_sequential_end": "6", "Lattice_type": '"N_leg_ladder"', "L1": "1", "L2": "6", "Beta": "4.d0", "ham_Tperp": "1.d0"}, note="continuous fields (discrete Hubbard stops on every path)"),
- c("mv-global-discrete", "stops", {"Global_moves": ".T.", "N_Global": "1"}, note="Hubbard has no discrete global move: model stops, CPU and GPU path alike"),
+ c("mv-global-discrete", "works", {"Global_moves": ".T.", "N_Global": "1"}, note="site-flip global move for discrete fields (was: model stopped)"),
+ c("mv-global-discrete-su2", "works", {"Global_moves": ".T.", "N_Global": "2", "Mz": ".F."}, note="type-2 fields"),
  c("mv-global-tau", "works", {"Global_tau_moves": ".T.", "N_Global_tau": "1"}),
  c("mv-propose-S0", "works", {"Propose_S0": ".T."}),
  c("mv-langevin", "works", {"Continuous": ".T.", "Langevin": ".T.", "Sequential": ".F.", "Mz": ".F."}, env={"P25_CONFOUT_NUMERIC": "1"}),
