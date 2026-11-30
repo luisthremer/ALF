@@ -1,0 +1,5 @@
+serial	mv-hmc	works	works	ACTIVE	OK		max scaled diff 1.16e-13 (tol 1.0e-11), 23 files	3.4s/1.6s	
+serial	proj-langevin-tau1	works	works	ACTIVE	OK		max scaled diff 9.00e-08 (tol 6.6e-06), 24 files	1.6s/1.4s	PJ1 fixed (was wrong on the base line)
+serial	proj-langevin-mz-tau1	works	works	ACTIVE	OK		max scaled diff 8.27e-11 (tol 2.7e-09), 32 files	1.8s/1.5s	PJ1 fixed, Mz (N_FL = 2)
+serial	proj-hmc-tau1	works	works	ACTIVE	OK		max scaled diff 1.85e-13 (tol 1.0e-11), 23 files	2.0s/1.5s	PJ1 fixed: Tau_p gets udvst with N_part columns
+serial	proj-mala-global-tau1	works	works	ACTIVE	OK		max scaled diff 1.67e-13 (tol 1.1e-11), 23 files	2.0s/1.4s	PJ1 fixed: Tau_p gets udvst with N_part columns

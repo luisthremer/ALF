@@ -4,7 +4,7 @@ device mirror is built; it used to run on with finite wrong numbers (device fact
 Steps: (1) short run -> confout_0; (2) control: confin_0 = confout_0 restarts and ends with rc 0 (so the stop below is the zero field, nothing
 else); (3) confin_0 with every field 0: rc /= 0, the message "does not fit to type" on the output, and no observable file is written.
 usage: gpu_confin_zero.py <ALF.out> <Start dir>"""
-import os, shutil, subprocess, sys, tempfile
+import os, re, shutil, subprocess, sys, tempfile
 
 exe, start = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2])
 d = tempfile.mkdtemp(prefix="gpu_confin0_")
@@ -18,7 +18,6 @@ try:
     for f in ("parameters", "seeds"):
         shutil.copy(os.path.join(start, f), d)
     t = open(os.path.join(d, "parameters")).read()
-    import re
     t = re.sub(r"(?m)^(NSweep\s*=\s*)\S+", r"\g<1>2", t); t = re.sub(r"(?m)^(NBin\s*=\s*)\S+", r"\g<1>2", t)
     open(os.path.join(d, "parameters"), "w").write(t)
     rc, out = run()
@@ -34,8 +33,11 @@ try:
     if rc != 0:
         print(out[-1500:]); sys.exit("control: restart from the unchanged confout_0 failed")
     # all fields 0 (first line holds the random number generator state)
-    zero = [lines[0]] + ["           0" if l.strip() else l for l in lines[1:]]
-    open(os.path.join(d, "confin_0"), "w").write("\n".join(zero))
+    # the random number generator state is on the leading lines (one line with gfortran, several with nvfortran); the fields are one value (+-1, +-2) per line
+    zero = ["           0" if re.fullmatch(r"\s*-?[12]\s*", l) else l for l in lines]
+    if zero == lines:
+        sys.exit("could not find the field lines of confout_0")
+    open(os.path.join(d, "confin_0"), "w").write("\n".join(zero) + "\n")      # final newline: nvfortran reads past the end of file without it
     for f in os.listdir(d):
         if f.endswith("_scal") or f.endswith("_eq") or f.endswith("_tau") or f in ("RUNNING", "info"):
             os.remove(os.path.join(d, f))
