@@ -116,7 +116,7 @@ def restart_exact(binary, root):
     random number generator state and the stored forces) for Langevin and HMC, with Ltau = 0 and 1."""
     cases = [(scheme, ltau, projector, False) for scheme, ltau, projector in
              itertools.product(["langevin", "hmc"], [0, 1], [False, True])]
-    # HMC with global MALA: the second cache object (Metropolis_Langevin)
+    # HMC with global MALA: determinism check only (both caches are discarded by the updates, qmc_driver_mod)
     cases += [("hmc", ltau, False, True) for ltau in [0, 1]]
     for scheme, ltau, projector, mala in cases:
         options = dict(langevin=scheme == "langevin", hmc=scheme == "hmc", ltau=ltau, projector=projector,

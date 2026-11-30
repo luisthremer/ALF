@@ -422,7 +422,7 @@ Program Main
               Call Walker_activate(walkers(iw))
               ! Langevin/HMC forces for an exactly reproducing restart (single walker only, KNOWN_ISSUES L4)
               If (size(walkers) == 1) Call Langevin_HMC_cache_pack(nsigma%restart_cache, &
-                   &   .not. (get_sequential() .or. get_Global_moves() .or. get_Global_tau_moves()), get_Ltau())
+                   &   .not. (get_sequential() .or. get_Global_moves() .or. get_Global_tau_moves() .or. get_Global_MALA_moves()), get_Ltau())
               Call nsigma%out(Group_Comm, walkers(iw)%chain)
               Call Walker_deactivate(walkers(iw))
            Enddo

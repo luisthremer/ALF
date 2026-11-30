@@ -634,10 +634,10 @@ CONTAINS
        Call send_columns(this%U)
        if (allocated(this%V)) Call send_columns(this%V)
 #if !defined(STABLOG)
-       CALL MPI_Sendrecv_replace(this%D, this%ndim, MPI_COMPLEX16, dest, sendtag, &
+       CALL MPI_Sendrecv_replace(this%D, size(this%D), MPI_COMPLEX16, dest, sendtag, &
             &                source, recvtag, MPI_COMM_WORLD, STATUS, IERR)
 #else
-       CALL MPI_Sendrecv_replace(this%L, this%ndim, MPI_REAL8, dest, sendtag, &
+       CALL MPI_Sendrecv_replace(this%L, size(this%L), MPI_REAL8, dest, sendtag, &
             &                source, recvtag, MPI_COMM_WORLD, STATUS, IERR)
 #endif
        CALL MPI_Sendrecv_replace(this%det_U, 1, MPI_COMPLEX16, dest, sendtag, &
@@ -646,7 +646,7 @@ CONTAINS
             &                source, recvtag, MPI_COMM_WORLD, STATUS, IERR)
      contains
        subroutine send_columns(A)
-         Complex (Kind=Kind(0.d0)), intent(inout) :: A(:,:)
+         Complex (Kind=Kind(0.d0)), intent(inout), contiguous :: A(:,:)
          Integer :: ncols, j1, ncol_now
          ncols = int(max(1_int64, int(MAX_COUNT,int64) / int(max(1,size(A,1)),int64)))
          Do j1 = 1, size(A,2), ncols
