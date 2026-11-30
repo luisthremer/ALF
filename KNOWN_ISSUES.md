@@ -12,7 +12,6 @@ fixed in a batch after each phase merge; **C** cosmetic or theoretical — fixed
 
 | ID | Issue | Class | Status |
 |---|---|---|---|
-| H2 | Large beta: scale overflow in CGR -> NaN | B | open; since aef50743 the run stops (phase guard) instead of silent NaN |
 | M7 | Phase update overflow for extreme R | C | open (from code reading) |
 | HE1 | HMC alone (no Global_moves, no Sequential) on the continuous-field Hubbard model is not ergodic: melmac check 4x4, U = 4, beta = 4, dtau = 0.1, Leapfrog 5, Delta_t 0.1, 6 seeds: energy z = 5.3 against a sequential-update reference, per-seed kinetic energies -20.72 .. -21.07 at +-0.015, one seed aborted "unstable". Known limitation of HMC (determinant zeros split the field space; also upstream). Since `cm/feat/small-bugs-2` a start-up warning (stderr and info file, no stop) when HMC runs without Sequential and without Global_moves. Data on melmac: `~/work/lforces_check`, `S_seq_*` against `A_fix_*` | B until the owner decides | open (warning added; use HMC together with Sequential or Global_moves) |
 | T15-1 | Hubbard on the periodic 2-site chain (`N_leg_ladder`, `L1 = 2`, `L2 = 1`): `Kin_scal` (and so `Ener_scal`) is twice the free-fermion value. At U = 0, beta = 1, mu = 0, t = 1: `Kin_scal` = -1.8485, exact for the hopping matrix of the code (one bond, eigenvalues +-1) -0.9242. The observable sums the bond list over both lattice sites, and for L1 = 2 the bond I -> I + a1 appears twice (I = 1, 2); the hopping matrix has the bond once. Found by the T15 enumeration test (a 2-site chain was the first reference; the test uses a 4-site ring instead). **Upstream: same** (checked 2026-11-30: `Predefined_Hoppings_Compute_Kin`, `Prog/Predefined_Hop_mod.F90:1930-1944` on master 224d0aa1, is identical code; master's Hubbard at L1 = 2, L2 = 1, U = 0, beta = 1, Checkerboard F gives `Kin_scal` = -1.84846863, the same as this line); issue text in `docs/ai/phase2/upstream_issues/small-bugs-2.md`, not filed | C (unphysical size, L = 2 periodic) | open (not fixed, class C) |
@@ -20,7 +19,6 @@ fixed in a batch after each phase merge; **C** cosmetic or theoretical — fixed
 | L3 | Default-integer overflow at very large Ndim | C | partly fixed in `cm/feat/small-bugs-1` (7d0eb7d7: COMPARE mean, tempering GR count); Z9 tables open |
 | L4 | Restart not byte-identical for Langevin Ltau = 1 / HMC | C | open |
 | L6 | GPU line: confin 0 gives finite wrong numbers | B | open (GPU line) |
-| WF | Trial wave function normalisation, large N_part (suspected) | B | open, not reproduced |
 | Z9 | Size limits: Ndim^2 in default integers, O(N^2) lattice tables | C | open (part of L3) |
 | MAC1 | macOS: Homebrew reference LAPACK/BLAS 3.12 aborts Kondo 12x12 (G difference 107, Accelerate and OpenBLAS fine) | C | open, cause not investigated; see `docs/ai/phase2/MAC_ACCELERATE.md` |
 | DP | Determinant phase underflow, CPU (CGR / DET_C) | A | fixed in aef50743 |
@@ -58,6 +56,8 @@ fixed in a batch after each phase merge; **C** cosmetic or theoretical — fixed
 | MK1 | Makefile `test_compiler_set`: unquoted ALF_FC breaks for a two-word compiler (`mpiifort -fc=ifx`) | C | fixed in `cm/feat/small-bugs-1` (d79ebd08) |
 | W1 | ifx `-std08`: ~150 warnings #5268 (lines > 132 characters) | C | fixed in `cm/feat/small-bugs-1` (8f8e4904) |
 | CI1 | flaky ctest `41-check-phase-fail`: output not flushed before MPI_ABORT | C | fixed in `cm/feat/small-bugs-1` (1baf8f80) |
+| H2 | Large beta: scale overflow in CGR -> NaN | B | fixed in `cm/feat/bugs-cpu-1` as a clear stop: `CGR_check_overflow` (default and STAB1/STAB2 branches of `cgr1_mod`) stops when the scaled matrix overflows, names the largest scales and says to configure with LOG, which runs these inputs; STAB3 also fails (the scales themselves overflow); no correct default-path result is possible without log scales on gfortran builds (nvfortran, GPU=nvidia, H100: the same input U 8 / Beta 30 runs correctly, Ener -8.4, Precision Green 7e-12, because its |z| and QR do not overflow; the guard does not fire there); inputs that do not overflow are bitwise unchanged (16/16 cases); test `h2-large-beta` |
+| WF | Trial wave function normalisation, large N_part | B | fixed in `cm/feat/bugs-cpu-1` for the overflow case; stock models (left = right trial function, overlap = identity) are not affected up to N_part = 800 (Ndim 1600), measured. `WF_overlap` formed `(1/Det(Mat))^(1/N_part)` from the raw determinant, which under- or overflows when the left and right trial functions overlap little (rotated trial function, overlap eigenvalues cos 1.5: N_part = 200 gave Inf/NaN, cos 1.2: N_part = 400; the complex power squares the magnitude, so det above 1e154 or below 1e-154 fails already); now a log|det| / phase of an LU decomposition is used only when the raw value is Inf, NaN or outside 1e-100 .. 1e100, so every other run is bitwise unchanged (16/16 cases); test `55-wf-overlap` |
 
 ## Determinant phase underflow for N >~ 3000 (L >~ 54) in CGR / DET_C
 
@@ -117,6 +117,9 @@ fixed in a batch after each phase merge; **C** cosmetic or theoretical — fixed
   raw LU product can under- or overflow for large `N_part` as above. Here the magnitude matters, so
   `DET_C_PHASE` is not a fix; a log-determinant would be. Projector runs with large N_part only.
   Status: suspected from the code, not reproduced (P2.8).
+  **Reproduced and fixed (`cm/feat/bugs-cpu-1`):** the stock trial function (left = right, orthonormal eigenvectors) has overlap matrix = identity and is fine up to N_part = 800;
+  a rotated right trial function (overlap eigenvalues cos th) gives Z_norm = Inf / NaN once cos(th)^N_part leaves the double range (N_part = 200 at th = 1.5). Fix: log|det| and phase from an LU
+  decomposition, only when the raw determinant is zero, Inf or NaN; test `55-wf-overlap` (the baseline fails it).
 
 ## G11. Delayed / submatrix rank-r accept loses precision (Woodbury form)
 
@@ -266,6 +269,7 @@ the two scale vectors directly, `TPUP(:,J) = udvr%D(:)*TPUP(:,J)*udvl%D(J)` (cgr
 overflows once the product passes 1.8e308 (~1e154 per side); the pre-check tests only element (1,1) and `testscale`
 warns at 0.1*huge but never checks for Inf. The LOG build is fine on the same input; with the det-phase feature the
 run now stops (phase guard), but with a phase message instead of one about the scales.
+**Fixed (`cm/feat/bugs-cpu-1`): the run stops earlier with a message about the scales that suggests the LOG build (`CGR_check_overflow`); test `h2-large-beta`. Measured on the reproducer: DR ~ 1e89, DL ~ 1e66, V entries up to ~1e60, so the scaled matrix passes 1e154 per component (|T| = Inf) long before the scale product itself reaches 1.8e308.**
 
 ### H3. No measurements: NaN in every observable, return code 0 (both, high) — re-checked
 `NSweep = 0` (also the default when the key is missing, QMC_runtime_var_mod.F90), `LOBS_ST > LOBS_EN`, or

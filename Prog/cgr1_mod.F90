@@ -116,6 +116,45 @@ module cgr1_mod
       END SUBROUTINE CGR_phase_compare
 
 
+#if !(defined(STAB3) || defined(STABLOG))
+      !> @brief H2: stops with a message about the scales if the scaled matrix T = DR * (VR VL) * DL (+ RHS) of the default and STAB1/STAB2
+      !> stabilisation has overflowed.
+      !> @details The scaled matrix overflows once its entries pass the range of a double (Beta of order 30 at U = 8 on a 4x4 lattice: DR ~ 1e89, DL ~ 1e66,
+      !> V entries up to 1e60 in between); |T| is Inf already above ~1e154 per component, and the QR then gives a NaN phase. This routine names the scales
+      !> and the way out (the LOG build keeps log scales and works on such inputs; STAB3 needs the scales themselves to be finite). Entries with a finite |T|
+      !> never stop the run: inputs that do not overflow are unchanged.
+      !> The bit test of Control_Is_Finite is used because -ffast-math drops NaN comparisons.
+      !> @param[in] T the scaled matrix, DR, DL the scale vectors of udvr and udvl
+      SUBROUTINE CGR_check_overflow(T, DR, DL)
+        Use iso_fortran_env, only: error_unit
+        Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
+        Use Control, only: Control_Is_Finite
+        Complex (Kind=Kind(0.d0)), intent(in) :: T(:,:), DR(:), DL(:)
+        Integer :: i, j
+        Real (Kind=Kind(0.d0)) :: xr, xl
+        Logical :: ok
+        ok = .true.
+        Do j = 1, size(T,2)
+           Do i = 1, size(T,1)
+              If (.not. Control_Is_Finite(abs(T(i,j)))) ok = .false.      ! |T| overflows: Inf / NaN entries, or components above ~1e154
+           Enddo
+        Enddo
+        If (ok) return
+        xr = 0.d0; xl = 0.d0
+        Do i = 1, size(DR)
+           If (Control_Is_Finite(abs(DR(i)))) xr = max(xr, abs(DR(i)))
+        Enddo
+        Do i = 1, size(DL)
+           If (Control_Is_Finite(abs(DL(i)))) xl = max(xl, abs(DL(i)))
+        Enddo
+        write(error_unit,'(A)') 'CGR: the product of the scales of the right and left UDV states overflows (H2).'
+        write(error_unit,'(A,ES10.3,A,ES10.3,A)') '     largest finite scales: right ', xr, ', left ', xl, '  (with the V factors in between the scaled matrix is out of'
+        write(error_unit,'(A)') '     range; a scale that is not finite is not counted). The inverse temperature is too large for the default'
+        write(error_unit,'(A)') '     stabilisation: configure with LOG (log scales, works on such inputs) or reduce Beta, U or Nwrap.'
+        CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+      END SUBROUTINE CGR_check_overflow
+#endif
+
       SUBROUTINE CGR(PHASE,NVAR, GRUP, udvr, udvl)
 
 !--------------------------------------------------------------------
@@ -191,6 +230,7 @@ module cgr1_mod
         DO J = 1,N_size
             TPUP(:,J) = udvr%D(:)*udvlocal%V(:,J)*udvl%D(J)
         ENDDO
+        Call CGR_check_overflow(TPUP, udvr%D, udvl%D)
         CALL la_zgemm('C', 'N', N_size, N_size, N_size, alpha, udvr%U, N_size, udvl%U, N_size, alpha, TPUP, N_size)
         !>  Syntax 
         !>  ZGEMM(TRANSA,TRANSB,M,N,K,ALPHA,A,LDA,B,LDB,BETA,C,LDC)
@@ -337,6 +377,7 @@ module cgr1_mod
             TPUP(:,J) = udvr%D(:) *TPUP(:,J)*udvl%D(J)
         ENDDO
         TPUP = TPUP + RHS
+        Call CGR_check_overflow(TPUP, udvr%D, udvl%D)
 #else
 #if ! defined(STABLOG)
         !missuse DUP(I) as DR(I) for temporary storage
