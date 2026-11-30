@@ -240,8 +240,8 @@
           call read_parameters()
 
           Thtrot = 0
-          Ltrot = nint(beta/dtau)
-          if (Projector) Thtrot = nint(theta/dtau)
+          Ltrot = Ham_Trotter_slices(beta, dtau, "Beta")
+          if (Projector) Thtrot = Ham_Trotter_slices(theta, dtau, "Theta")
           Ltrot = Ltrot+2*Thtrot
           toggle = any(N_FL == [1, 2])
           if (.not.toggle) then 

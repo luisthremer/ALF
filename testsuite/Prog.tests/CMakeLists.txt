@@ -252,6 +252,31 @@ else()
   set_tests_properties(63-terminate-flush PROPERTIES
     PASS_REGULAR_EXPRESSION "MARKER-STDOUT-BEFORE-ABORT" TIMEOUT 60)
 
+  # Ham_Trotter_slices / Ham_Trotter_warn (KNOWN_ISSUES.md, Z12, Z13): range check before the nint, warning if
+  # Beta or Theta is not a multiple of Dtau. Cases ok/warn must run through, the others must stop.
+  add_executable(64-trotter-slices 64-trotter-slices.F90)
+  target_compile_options(64-trotter-slices PRIVATE ${FLAG_LIST})
+  target_include_directories(64-trotter-slices PRIVATE "${PROG_DIR}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+  target_link_libraries(64-trotter-slices ${prog_objects} ${LIB_LIST})
+  foreach(case_msg "ok|slices = +50"
+      "zero|Dtau must be > 0 and finite" "tiny|Beta/Dtau is too large" "theta|Theta/Dtau is too large" "big|Beta/Dtau is too large")
+    string(REPLACE "|" ";" case_msg_list "${case_msg}")
+    list(GET case_msg_list 0 case_name)
+    list(GET case_msg_list 1 case_regex)
+    if("${FLAG_LIST}" MATCHES "-DMPI")
+      add_test(NAME 64-trotter-slices-${case_name}
+        COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 1 ${MPIEXEC_PREFLAGS}
+          $<TARGET_FILE:64-trotter-slices> ${MPIEXEC_POSTFLAGS} ${case_name})
+    else()
+      add_test(NAME 64-trotter-slices-${case_name} COMMAND 64-trotter-slices ${case_name})
+    endif()
+    set_tests_properties(64-trotter-slices-${case_name} PROPERTIES PASS_REGULAR_EXPRESSION "${case_regex}" TIMEOUT 60)
+  endforeach()
+  foreach(case zero tiny theta big)
+    set_property(TEST 64-trotter-slices-${case} APPEND PROPERTY FAIL_REGULAR_EXPRESSION "END-OF-CASE")
+  endforeach()
+
   # Start-up checks outside QMC_runtime_var (KNOWN_ISSUES.md H4, M1, M3): each case must stop with its message.
   add_executable(43-prog-checks-fail 43-prog-checks-fail.F90)
   target_compile_options(43-prog-checks-fail PRIVATE ${FLAG_LIST})

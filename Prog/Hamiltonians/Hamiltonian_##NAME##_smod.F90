@@ -198,8 +198,8 @@
 !           ! From dynamically generated file "Hamiltonian_##NAME##_read_write_parameters.F90"
 !           call read_parameters()
 ! 
-!           Ltrot = nint(beta/dtau)
-!           if (Projector) Thtrot = nint(theta/dtau)
+!           Ltrot = Ham_Trotter_slices(beta, dtau, "Beta")
+!           if (Projector) Thtrot = Ham_Trotter_slices(theta, dtau, "Theta")
 !           Ltrot = Ltrot+2*Thtrot
 ! 
 !           ! Setup the Bravais lattice

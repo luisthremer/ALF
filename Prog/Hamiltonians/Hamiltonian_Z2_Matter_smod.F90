@@ -175,9 +175,9 @@
           endif
 
           Call Ham_hop
-          Ltrot = nint(beta/dtau)
+          Ltrot = Ham_Trotter_slices(beta, dtau, "Beta")
           Thtrot = 0
-          if (Projector) Thtrot = nint(theta/dtau)
+          if (Projector) Thtrot = Ham_Trotter_slices(theta, dtau, "Theta")
           Ltrot = Ltrot+2*Thtrot
           
           If  ( str_to_upper(Model) == "Z2_MATTER" )  Call Setup_Ising_action_and_field_list

@@ -240,9 +240,9 @@
             CALL Terminate_on_error(ERROR_HAMILTONIAN,__FILE__,__LINE__)
           endif
 
-          Ltrot = nint(beta/dtau)
+          Ltrot = Ham_Trotter_slices(beta, dtau, "Beta")
           Thtrot = 0
-          if (Projector) Thtrot = nint(theta/dtau)
+          if (Projector) Thtrot = Ham_Trotter_slices(theta, dtau, "Theta")
           Ltrot = Ltrot+2*Thtrot
           N_FL  = 1
 

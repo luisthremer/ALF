@@ -227,9 +227,9 @@
           endif
 
           if (N_part < 0) N_part = L1*L2/2
-          Ltrot  = nint(beta/dtau)
+          Ltrot  = Ham_Trotter_slices(beta, dtau, "Beta")
           Thtrot = 0
-          if (Projector) Thtrot = nint(theta/dtau)
+          if (Projector) Thtrot = Ham_Trotter_slices(theta, dtau, "Theta")
           Ltrot = Ltrot+2*Thtrot
           N_SUN        = 1
           N_FL         = 2
