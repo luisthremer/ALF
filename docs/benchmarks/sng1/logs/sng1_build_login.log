@@ -1,0 +1,95 @@
+Notice: No version specified. Unloading version: 'intel-mkl/2025.2.0'.
+Currently Loaded Modulefiles:
+stack/24.5.0
+gcc/15.2.0
+python/3.10.12-extended
+slurm_setup/1.0
+intel/2025.3.0
+intel-mpi/2021.15.0
+intel-mkl/2025.3.0
+hdf5/1.14.5-intel25
+MKLROOT=/dss/lrzsys/sys/spack/release/sles15.3/24.5.0/opt/x86_64/intel-oneapi-mkl/2025.3.0-gcc-3bx3ewi/mkl/latest/
+configure IntelLLVM PP HDF5 NO-INTERACTIVE
+2026-11-30T16:13:26+01:00
+
+Using custom HDF5 directory '/hppfs/work/pn73xu/di38zuw/SNG1_BENCH_2026-11-30/build_cpu-pp/h5ext'
+[0;31mWarning: HDF5 installed without compression capabilies. The output files will not be compressed![0m
+
+HDF5 enabled
+
+GPU target: none (CPU build)
+
+[0;32mTemporary directory /hppfs/scratch/0C/di38zuw/tmp/tmp.skN2mffPot deleted[0m
+
+To compile your program use:    'make'
+
+ALF_FLAGS_ANA=-std08 -cpp -O3 -fp-model=fast=2 -no-prec-div -static -xHost -unroll -finline-functions -no-wrap-margin -I/hppfs/work/pn73xu/di38zuw/SNG1_BENCH_2026-11-30/build_cpu-pp/Libraries/Modules -I/hppfs/work/pn73xu/di38zuw/SNG1_BENCH_2026-11-30/build_cpu-pp/h5ext/Intel_R__Fortran_Compiler_for_applications_running_on_Intel_R__64__Version_2025.3.0_Build_20251010/include  -I/hppfs/work/pn73xu/d
+ALF_FC=mpiifort -fc=ifx
+ALF_FLAGS_MODULES=-cpp -O3 -fp-model=fast=2 -no-prec-div -static -xHost -unroll -finline-functions -no-wrap-margin  -DMPI -DTEMPERING -DPARALLEL_PARAMS  -I/hppfs/work/pn73xu/di38zuw/SNG1_BENCH_2026-11-30/build_cpu-pp/h5ext/Intel_R__Fortran_Compiler_for_applications_running_on_Intel_R__64__Version_2025.3.0_Build_20251010/include -DHDF5 -DHDF5_ZLIB
+ALF_FLAGS_PROG=-std08 -cpp -O3 -fp-model=fast=2 -no-prec-div -static -xHost -unroll -finline-functions -no-wrap-margin  -DMPI -DTEMPERING -DPARALLEL_PARAMS -I/hppfs/work/pn73xu/di38zuw/SNG1_BENCH_2026-11-30/build_cpu-pp/Libraries/Modules -I/hppfs/work/pn73xu/di38zuw/SNG1_BENCH_2026-11-30/build_cpu-pp/h5ext/Intel_R__Fortran_Compiler_for_applications_running_on_Intel_R__64__Version_2025.3.0_Build_20
+ALF_HDF5_DIR=/hppfs/work/pn73xu/di38zuw/SNG1_BENCH_2026-11-30/build_cpu-pp/h5ext
+ALF_LIB=/hppfs/work/pn73xu/di38zuw/SNG1_BENCH_2026-11-30/build_cpu-pp/Libraries/Modules/modules_90.a -qmkl /hppfs/work/pn73xu/di38zuw/SNG1_BENCH_2026-11-30/build_cpu-pp/Libraries/libqrref/libqrref.a -L/hppfs/work/pn73xu/di38zuw/SNG1_BENCH_2026-11-30/build_cpu-pp/h5ext/Intel_R__Fortran_Compiler_for_applications_running_on_Intel_R__64__Version_2025.3.0_Build_20251010/lib /hppfs/work/pn73xu/di38zuw/S
+ALF_FLAGS_QRREF=-cpp -O3 -fp-model=fast=2 -no-prec-div -static -xHost -unroll -finline-functions -no-wrap-margin 
+ALF_DIR=/hppfs/work/pn73xu/di38zuw/SNG1_BENCH_2026-11-30/build_cpu-pp
+mpiifort -fc=ifx -c -std08 -cpp -O3 -fp-model=fast=2 -no-prec-div -static -xHost -unroll -finline-functions -no-wrap-margin  -DMPI -DTEMPERING -DPARALLEL_PARAMS -I/hppfs/work/pn73xu/di38zuw/SNG1_BENCH_2026-11-30/build_cpu-pp/Libraries/Modules -I/hppfs/work/pn73xu/di38zuw/SNG1_BENCH_2026-11-30/build_cpu-pp/h5ext/Intel_R__Fortran_Compiler_for_applications_running_on_Intel_R__64__Version_2025.3.0_Build_20251010/include  -DHDF5 -DHDF5_ZLIB -o Hamiltonians/Hamiltonian_Spin_Peierls_smod.o Hamiltonians/Hamiltonian_Spin_Peierls_smod.F90
+mpiifort -fc=ifx -c -std08 -cpp -O3 -fp-model=fast=2 -no-prec-div -static -xHost -unroll -finline-functions -no-wrap-margin  -DMPI -DTEMPERING -DPARALLEL_PARAMS -I/hppfs/work/pn73xu/di38zuw/SNG1_BENCH_2026-11-30/build_cpu-pp/Libraries/Modules -I/hppfs/work/pn73xu/di38zuw/SNG1_BENCH_2026-11-30/build_cpu-pp/h5ext/Intel_R__Fortran_Compiler_for_applications_running_on_Intel_R__64__Version_2025.3.0_Build_20251010/include  -DHDF5 -DHDF5_ZLIB -o Hamiltonians/Hamiltonian_LR_Jz_Test_smod.o Hamiltonians/Hamiltonian_LR_Jz_Test_smod.F90
+Hamiltonians/Hamiltonian_Hubbard_smod.F90(189): warning #5268: Extension to standard: The text exceeds right hand column allowed on the line.
+      logical               :: Mz         = .true.   ! When true, sets the M_z-Hubbard model: Nf=2, demands that N_sun is even, HS field couples to the z-component of magnetization; otherwise, HS field couples to the density
+------------------------------------------------------------------------------------------------------------------------------------^
+Hamiltonians/Hamiltonian_LRC_smod.F90(390): warning #5268: Extension to standard: The text exceeds right hand column allowed on the line.
+             Call  Set_Default_hopping_parameters_honeycomb(Hopping_Matrix, Ham_T_vec, Ham_Lambda_vec, Ham_Chem_vec, Phi_X_vec, Phi_Y_vec, &
+-------------------------------------------------------------------------------------------------------------------------------------^
+Hamiltonians/Hamiltonian_LRC_smod.F90(398): warning #5268: Extension to standard: The text exceeds right hand column allowed on the line.
+             Call  Set_Default_hopping_parameters_Bilayer_honeycomb(Hopping_Matrix,Ham_T_vec,Ham_T2_vec,Ham_Tperp_vec, Ham_Chem_vec, &
+-------------------------------------------------------------------------------------------------------------------------------------^
+Hamiltonians/Hamiltonian_Hubbard_smod.F90(426): warning #5268: Extension to standard: The text exceeds right hand column allowed on the line.
+             Call  Set_Default_hopping_parameters_honeycomb(Hopping_Matrix, Ham_T_vec, Ham_Lambda_vec, Ham_Chem_vec, Phi_X_vec, Phi_Y_vec, &
+-------------------------------------------------------------------------------------------------------------------------------------^
+Hamiltonians/Hamiltonian_Hubbard_smod.F90(434): warning #5268: Extension to standard: The text exceeds right hand column allowed on the line.
+             Call  Set_Default_hopping_parameters_Bilayer_honeycomb(Hopping_Matrix,Ham_T_vec,Ham_T2_vec,Ham_Tperp_vec, Ham_Chem_vec, &
+-------------------------------------------------------------------------------------------------------------------------------------^
+Hamiltonians/Hamiltonian_tV_smod.F90(349): warning #5268: Extension to standard: The text exceeds right hand column allowed on the line.
+             Call  Set_Default_hopping_parameters_honeycomb(Hopping_Matrix, Ham_T_vec, Ham_Lambda_vec, Ham_Chem_vec, Phi_X_vec, Phi_Y_vec, &
+-------------------------------------------------------------------------------------------------------------------------------------^
+Hamiltonians/Hamiltonian_tV_smod.F90(357): warning #5268: Extension to standard: The text exceeds right hand column allowed on the line.
+             Call  Set_Default_hopping_parameters_Bilayer_honeycomb(Hopping_Matrix,Ham_T_vec,Ham_T2_vec,Ham_Tperp_vec, Ham_Chem_vec, &
+-------------------------------------------------------------------------------------------------------------------------------------^
+Hamiltonians/Hamiltonian_tV_smod.F90(441): warning #5268: Extension to standard: The text exceeds right hand column allowed on the line.
+             Call  Set_Default_hopping_parameters_honeycomb(Bond_Matrix, Ham_V_vec, Ham_Lambda_vec, Ham_Chem_vec, Phi_X_vec, Phi_Y_vec, &
+-------------------------------------------------------------------------------------------------------------------------------------^
+Hamiltonians/Hamiltonian_Kondo_smod.F90(425): warning #5268: Extension to standard: The text exceeds right hand column allowed on the line.
+             Call  Set_Default_hopping_parameters_Bilayer_honeycomb(Hopping_Matrix,Ham_T_vec,Ham_T2_vec,Ham_Tperp_vec, Ham_Chem_vec, &
+-------------------------------------------------------------------------------------------------------------------------------------^
+Hamiltonians/Hamiltonian_Hubbard_smod.F90(1232): warning #5268: Extension to standard: The text exceeds right hand column allowed on the line.
+!>  List of spins to be flipped: nsigma%f(Flip_list(1,1),Flip_list(1,2)) ... nsigma%f(Flip_list(Flip_Length,1),Flip_list(Flip_Length,2))
+------------------------------------------------------------------------------------------------------------------------------------^
+Hamiltonians/Hamiltonian_Spin_Peierls_smod.F90(537): warning #5268: Extension to standard: The text exceeds right hand column allowed on the line.
+             S_old  = Ham_M * ( (aimag(nsigma%f(n,ntp1)-nsigma%f(n,nt)))**2  + (aimag(nsigma%f(n,nt)-nsigma%f(n,ntm1)))**2)/(2.d0*Dtau) + &
+-------------------------------------------------------------------------------------------------------------------------------------^
+Hamiltonians/Hamiltonian_Spin_Peierls_smod.F90(540): warning #5268: Extension to standard: The text exceeds right hand column allowed on the line.
+             S_new  = Ham_M * ( (aimag(nsigma%f(n,ntp1)- Hs_new       ))**2  + (aimag(Hs_new        -nsigma%f(n,ntm1)))**2)/(2.d0*Dtau) + &
+-------------------------------------------------------------------------------------------------------------------------------------^
+Hamiltonians/Hamiltonian_Z2_Matter_smod.F90(488): warning #5268: Extension to standard: The text exceeds right hand column allowed on the line.
+                   F1 = nsigma%i(n,nt)*nsigma%i(Field_list(I1,2,1),nt)* nsigma%i(Field_list(I2,1,1),nt)*nsigma%i(Field_list(I3,2,1),nt)
+-------------------------------------------------------------------------------------------------------------------------------------^
+Hamiltonians/Hamiltonian_Z2_Matter_smod.F90(493): warning #5268: Extension to standard: The text exceeds right hand column allowed on the line.
+                   F2 = nsigma%i(n,nt)*nsigma%i(Field_list(I2,1,1),nt)* nsigma%i(Field_list(I2,2,1),nt)*nsigma%i(Field_list(I3,2,1),nt)
+-------------------------------------------------------------------------------------------------------------------------------------^
+Hamiltonians/Hamiltonian_Z2_Matter_smod.F90(499): warning #5268: Extension to standard: The text exceeds right hand column allowed on the line.
+                   F1 = nsigma%i(n,nt)*nsigma%i(Field_list(I2,1,1),nt)* nsigma%i(Field_list(I2,2,1),nt)*nsigma%i(Field_list(I3,1,1),nt)
+-------------------------------------------------------------------------------------------------------------------------------------^
+Hamiltonians/Hamiltonian_Z2_Matter_smod.F90(504): warning #5268: Extension to standard: The text exceeds right hand column allowed on the line.
+                   F2 = nsigma%i(n,nt)*nsigma%i(Field_list(I1,1,1),nt)* nsigma%i(Field_list(I2,1,1),nt)*nsigma%i(Field_list(I3,2,1),nt)
+-------------------------------------------------------------------------------------------------------------------------------------^
+Hamiltonians/Hamiltonian_Z2_Matter_smod.F90(735): warning #5268: Extension to standard: The text exceeds right hand column allowed on the line.
+!>  Field_list_inv(nc,3) = Field_type     ! 1 = gauge Field, 2 = Bond matter field, 3 =  HS for Hubbard, 4 = Matter field at a given site.
+------------------------------------------------------------------------------------------------------------------------------------^
+Link program
+mpiifort -fc=ifx -o "ALF.out" Hamiltonians/LRC_mod.o control_mod.o Fields_mod.o Operator_mod.o WaveFunction_mod.o observables_mod.o ContainerElementBase_mod.o DynamicMatrixArray_mod.o OpTTypes_mod.o OpT_time_dependent.o Hamiltonian_main_mod.o QDRP_decompose_mod.o udv_state_mod.o Hop_mod.o UDV_WRAP_mod.o Predefined_Int_mod.o Predefined_Obs_mod.o Predefined_Latt_mod.o Predefined_Hop_mod.o Predefined_Trial_mod.o wrapul_mod.o cgr1_mod.o wrapur_mod.o cgr2_2_mod.o upgrade_mod.o Lowrank_update_mod.o Set_random_mod.o Global_mod.o Langevin_HMC_mod.o Wrapgr_mod.o Trace_updates_mod.o Timers_mod.o tau_m_mod.o tau_p_mod.o QMC_runtime_var_mod.o main.o Hamiltonians/Hamiltonian_Kondo_smod.o Hamiltonians/Hamiltonian_Hubbard_smod.o Hamiltonians/Hamiltonian_Hubbard_Plain_Vanilla_smod.o Hamiltonians/Hamiltonian_tV_smod.o Hamiltonians/Hamiltonian_LRC_smod.o Hamiltonians/Hamiltonian_Z2_Matter_smod.o Hamiltonians/Hamiltonian_Spin_Peierls_smod.o Hamiltonians/Hamiltonian_LR_Jz_Test_smod.o /hppfs/work/pn73xu/di38zuw/SNG1_BENCH_2026-11-30/build_cpu-pp/Libraries/Modules/modules_90.a -qmkl /hppfs/work/pn73xu/di38zuw/SNG1_BENCH_2026-11-30/build_cpu-pp/Libraries/libqrref/libqrref.a -L/hppfs/work/pn73xu/di38zuw/SNG1_BENCH_2026-11-30/build_cpu-pp/h5ext/Intel_R__Fortran_Compiler_for_applications_running_on_Intel_R__64__Version_2025.3.0_Build_20251010/lib /hppfs/work/pn73xu/di38zuw/SNG1_BENCH_2026-11-30/build_cpu-pp/h5ext/Intel_R__Fortran_Compiler_for_applications_running_on_Intel_R__64__Version_2025.3.0_Build_20251010/lib/libhdf5hl_fortran.a /hppfs/work/pn73xu/di38zuw/SNG1_BENCH_2026-11-30/build_cpu-pp/h5ext/Intel_R__Fortran_Compiler_for_applications_running_on_Intel_R__64__Version_2025.3.0_Build_20251010/lib/libhdf5_hl.a /hppfs/work/pn73xu/di38zuw/SNG1_BENCH_2026-11-30/build_cpu-pp/h5ext/Intel_R__Fortran_Compiler_for_applications_running_on_Intel_R__64__Version_2025.3.0_Build_20251010/lib/libhdf5_fortran.a /hppfs/work/pn73xu/di38zuw/SNG1_BENCH_2026-11-30/build_cpu-pp/h5ext/Intel_R__Fortran_Compiler_for_applications_running_on_Intel_R__64__Version_2025.3.0_Build_20251010/lib/libhdf5.a  -lm -ldl -lz -Wl,-rpath -Wl,/hppfs/work/pn73xu/di38zuw/SNG1_BENCH_2026-11-30/build_cpu-pp/h5ext/Intel_R__Fortran_Compiler_for_applications_running_on_Intel_R__64__Version_2025.3.0_Build_20251010/lib /dss/lrzsys/sys/spack/release/sles15.3/24.5.0/opt/skylake_avx512/hdf5/1.14.5-oneapi-ylmoil4/lib/libhdf5_hl_f90cstub.a /dss/lrzsys/sys/spack/release/sles15.3/24.5.0/opt/skylake_avx512/hdf5/1.14.5-oneapi-ylmoil4/lib/libhdf5_hl.a /dss/lrzsys/sys/spack/release/sles15.3/24.5.0/opt/skylake_avx512/hdf5/1.14.5-oneapi-ylmoil4/lib/libhdf5_f90cstub.a /dss/lrzsys/sys/spack/release/sles15.3/24.5.0/opt/skylake_avx512/hdf5/1.14.5-oneapi-ylmoil4/lib/libhdf5.a -lz -ldl -lm
+make[1]: Leaving directory '/hppfs/work/pn73xu/di38zuw/SNG1_BENCH_2026-11-30/build_cpu-pp/Prog'
+
+real	1m18.209s
+user	2m10.587s
+sys	0m20.326s
+2026-11-30T16:14:46+01:00
+-rwxr-xr-x 1 di38zuw pn73xu-d 7856808 Nov 30 16:14 Prog/ALF.out

@@ -1,0 +1,6 @@
+Notice: No version specified. Unloading version: 'intel-mkl/2025.2.0'.
+job 6387269 host i01r01c05s08 cpu_L16_b4_t6 ranks 8 threads 6 exe /hppfs/work/pn73xu/di38zuw/SNG1_BENCH_2026-11-30/build_cpu-pp/Prog/ALF.out md5 ffb34709cefbb97fab064165f847ccb3 start 2026-11-30T16:38:52+01:00
+   rc=0 wall 47861 ms, bin writes 58
+  Precision Phase, Max       :   1.554673625498677E-010
+  Acceptance Tempering       :   0.000000000000000E+000
+end 2026-11-30T16:39:40+01:00
