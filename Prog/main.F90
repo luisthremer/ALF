@@ -120,7 +120,7 @@ Program Main
         Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC, ERROR_RUNNING_FILE_FOUND
         Use mpi_shared_memory, only: mpi_shared_memory_init, deallocate_all_shared_memory
         Use QMC_runtime_var, only: get_cpu_max, get_global_mala_moves, get_global_moves, &
-             &                     get_global_tau_mala_moves, get_ltau, get_mpi_per_parameter_set, &
+             &                     get_global_tau_mala_moves, get_global_tau_moves, get_ltau, get_mpi_per_parameter_set, &
              &                     get_n_global, get_n_global_tau, get_n_global_tau_mala, get_nbin, &
              &                     get_nsweep, get_nwrap, get_sequential, get_sequential_mala, &
              &                     get_tempering_calc_det, read_and_broadcast_qmc_var_and_ham_name, &
@@ -141,7 +141,7 @@ Program Main
         Use lowrank_update_mod, only: Lowrank_finalize
         use entanglement_mod, only: Init_Entanglement_replicas
         Use iso_fortran_env, only: error_unit
-        Use Langevin_HMC_mod, only: Langevin_HMC, Metropolis_Langevin
+        Use Langevin_HMC_mod, only: Langevin_HMC, Metropolis_Langevin, Langevin_HMC_cache_pack
 #if defined(HDF5)
         Use qmc_setup_mod, only: Init_hdf5_file
 #endif
@@ -441,6 +441,9 @@ Program Main
 
            Do iw = 1, size(walkers)
               Call Walker_activate(walkers(iw))
+              ! Langevin/HMC forces for an exactly reproducing restart (single walker only, KNOWN_ISSUES L4)
+              If (size(walkers) == 1) Call Langevin_HMC_cache_pack(nsigma%restart_cache, &
+                   &   .not. (get_sequential() .or. get_Global_moves() .or. get_Global_tau_moves() .or. get_Global_MALA_moves()), get_Ltau())
               Call nsigma%out(Group_Comm, walkers(iw)%chain)
               Call Walker_deactivate(walkers(iw))
            Enddo
