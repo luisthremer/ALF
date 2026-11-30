@@ -39,7 +39,7 @@ Module gpu_langevin_mod
   Use Hop_mod, only: Hop_mod_Symm
   Use QMC_runtime_var, only: get_Ltau
   Use UDV_State_mod, only: UDV_State
-  Use gpu_state_mod, only: G_d, g_dev_ok, g_host_ok, nsigma_d, V_meta, V_type, V_g, V_P, v_sstart, v_seg, v_hasnd, info_line
+  Use gpu_state_mod, only: G_d, g_dev_ok, g_host_ok, nsigma_d, V_meta, V_type, V_g, V_P, v_sstart, v_seg, v_hasnd, info_line, gpu_env_is
   Use gpu_wrap_mod, only: gpu_mmthr, gpu_mmthl_m1, gpu_Vop_wrap, gpu_nd_wrap_seg
   Use gpu_stab_mod, only: gpu_stab_wrapur, gpu_stab_wrapul, gpu_stab_store_l, gpu_stab_reset_l, gpu_stab_reset_r, &
        &                  gpu_stab_reset_st, gpu_stab_cgr, gpu_stab_load_l, gpu_stab_get_st
@@ -285,8 +285,11 @@ Contains
 
     call lg_setup()
     lg_nreset = lg_nreset + 1
-    nsigma_d = nsigma%f
-    !$omp target update to(nsigma_d)
+    ! ALF_GPU_FAULT=lang (negative control of Langevin, HMC and global MALA): the device keeps the old fields
+    if (.not. gpu_env_is('ALF_GPU_FAULT', 'lang')) then
+       nsigma_d = nsigma%f
+       !$omp target update to(nsigma_d)
+    endif
     NSTM = size(Stab_nt) - 1
     do nf_eff = 1, N_FL_eff
        call gpu_stab_reset_l(nf_eff)

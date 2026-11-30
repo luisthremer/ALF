@@ -1,0 +1,17 @@
+# rf-intel2: the cases of the eight features (Global_moves, MPI + Global_moves, HMC, MALA, LRC, discrete global moves, tempering) from
+# cases_main.py, plus negative controls.  Serial build: this file; MPI-np2 build: --only mv-global,mod-kondo of cases_main.py;
+# TEMPERING build: p26_runs/tempering/cases_tempering.py.  Runner ../p25_runs/p25_run.py.
+import os, sys
+here = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(here, "..", "p25_runs"))
+import cases_main as base
+KEEP = ("mv-global", "mv-global-discrete", "mv-global-discrete-su2", "mv-hmc", "mv-mala-seq", "mv-mala-global", "mv-mala-global-tau1",
+        "mv-mala-global-seq", "mv-mala-global-tau", "mod-LRC", "hub-mz-4x4")
+CASES = [c for c in base.CASES if c[0] in KEEP]
+FAULT = {"ALF_GPU_DEBUG": "1", "ALF_GPU_FAULT": "temper"}
+def neg(label, src, env):
+    for (l, e, ex, ev, n) in base.CASES:
+        if l == src:
+            d = dict(ev); d.update(env); return (label, e, "FAIL", d, "negative control (" + str(env) + ")")
+CASES += [neg("mv-global-neg", "mv-global", FAULT), neg("mv-hmc-neg", "mv-hmc", {"ALF_GPU_DEBUG": "1", "ALF_GPU_FAULT": "lang"}),
+          neg("mv-mala-global-neg", "mv-mala-global", {"ALF_GPU_DEBUG": "1", "ALF_GPU_FAULT": "lang"})]
