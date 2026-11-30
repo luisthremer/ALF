@@ -199,7 +199,8 @@ INTELLLVMOPTFLAGS="-cpp -O3 -fp-model=fast=2 -no-prec-div -static -xHost -unroll
 # uncomment the next line if you want to use additional openmp parallelization
 # INTELLLVMOPTFLAGS="${INTELLLVMOPTFLAGS} -qopenmp"
 INTELLLVMDEVFLAGS="-warn all -check all,nouninit -g -traceback"
-INTELLLVMUSEFULFLAGS="-std08"
+# #5268: ifx -std08 warns for every source line longer than 132 characters (many in Prog/)
+INTELLLVMUSEFULFLAGS="-std08 -diag-disable=5268"
 
 
 # default optimization flags for GNU compiler
