@@ -433,6 +433,13 @@ if(ALF_MAKE)
     COMMAND ${ALF_MAKE} -n -W ../Libraries/Modules/runtime_error_mod.mod ALF.out
     WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog)
   set_tests_properties(50-make-lib-deps PROPERTIES PASS_REGULAR_EXPRESSION "-o [A-Za-z0-9_/]+\\.o " TIMEOUT 60)
+  # Top Makefile (KNOWN_ISSUES.md, MK1): ALF_FC with two words (like "mpiifort -fc=ifx") must pass test_compiler_set.
+  add_test(NAME 55-make-compiler-two-words
+    COMMAND ${CMAKE_COMMAND} -E env "ALF_FC=${CMAKE_COMMAND} -E" ${ALF_MAKE} test_compiler_set
+    WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/../..)
+  # (the unquoted test of the old Makefile did not fail: it only printed "[: ...: binary operator expected")
+  set_tests_properties(55-make-compiler-two-words PROPERTIES TIMEOUT 60
+    FAIL_REGULAR_EXPRESSION "\\[: |does not exist|not set")
 endif()
 
 # Precision Green warning (control_mod, KNOWN_ISSUES.md M6): a deviation of 0.5 is reported, one of 1e-6 is not.
