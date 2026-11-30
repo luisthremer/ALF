@@ -1,0 +1,5 @@
+TEMPERING-np2	tp-mz-std	works	works	ACTIVE	OK		max scaled diff 5.61e-10 (tol 1.2e-08), 64 files	6.5s/3.9s	
+TEMPERING-np2	tp-hmc	works	works	ACTIVE	OK		max scaled diff 1.08e-13 (tol 1.0e-11), 36 files	5.3s/3.8s	HMC + tempering exchange
+serial	mv-hmc	works	works	ACTIVE	OK		max scaled diff 1.16e-13 (tol 1.0e-11), 23 files	4.0s/2.1s	
+serial	mv-hmc-global	works	works	ACTIVE	OK		max scaled diff 2.15e-13 (tol 1.0e-11), 23 files	3.3s/2.1s	HMC + Global_moves (stale L_Forces fixed, HF1)
+serial	proj-hmc-tau1	refused:KNOWN_ISSUES PJ1	refused	INACTIVE	OK	projector with Langevin, HMC or global MALA and Ltau = 1: stale host udvl/udvr in Tau_p (KNOWN_ISSUES PJ1)	max scaled diff 0.00e+00 (tol 1.0e-11), 23 files	2.0s/2.0s	Tau_p reads host udvl/udvr

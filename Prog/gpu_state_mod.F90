@@ -589,23 +589,13 @@ Contains
        reason = 'global tau moves are not supported on GPU=amd (KNOWN_ISSUES R6)'; return
     endif
 #endif
-    ! KNOWN_ISSUES L2: projector with Langevin, HMC or global MALA and Ltau = 1: the host Tau_p reads udvl / udvr that gpu_lang_reset does not fetch
+    ! KNOWN_ISSUES PJ1: projector with Langevin, HMC or global MALA and Ltau = 1: the host Tau_p reads udvl / udvr that gpu_lang_reset does not fetch
     ! (wrong time-displaced and equal-time results on GPU=host; found by rf-intel2, also with Langevin on the base line)
     if (Projector .and. get_Ltau() == 1 .and. (get_Langevin() .or. get_HMC() .or. get_Global_MALA_moves())) then
-       reason = 'projector with Langevin, HMC or global MALA and Ltau = 1: stale host udvl/udvr in Tau_p (KNOWN_ISSUES L2)'; return
+       reason = 'projector with Langevin, HMC or global MALA and Ltau = 1: stale host udvl/udvr in Tau_p (KNOWN_ISSUES PJ1)'; return
     endif
-    ! KNOWN_ISSUES L1 (CPU path, pre-existing): HMC_update leaves L_Forces = .true. and does not reset it when another update changes the fields
-    ! before the next call (Global_Updates, tempering exchange); the next HMC step then reuses the forces and the determinant of the old
-    ! configuration.  The device path inherits that, so these combinations stay refused (byte-identical to the CPU path).  (Langevin mode switches
-    ! Global_moves and the exchange off, apply_Langevin_overrides, so it cannot meet them.)
-    if (get_HMC() .and. get_Global_moves()) then
-       reason = 'HMC with Global_moves: stale forces and determinant after the global update (KNOWN_ISSUES L1)'; return
-    endif
-#if defined(TEMPERING) && !defined(PARALLEL_PARAMS)
-    if (get_HMC()) then
-       reason = 'HMC with the tempering exchange: stale forces and determinant after the exchange (KNOWN_ISSUES L1)'; return
-    endif
-#endif
+    ! HMC with Global_moves or the tempering exchange: the stale-L_Forces bug of the CPU path (HF1) is fixed in qmc_driver_mod (353dc55b), so these combinations
+    ! run on the device path as on the CPU path.
     ! P2.6 (p26-langevin): Langevin runs on the device path (force pass and storage reset in gpu_langevin_mod); HMC = leapfrog of
     ! those two, the determinants are the host Compute_Fermion_Det on a storage rebuilt on the host (Langevin_HMC_mod)
     ! Global_moves: Global_Updates stays host code; main.F90 brackets it with gpu_temper_pre / gpu_temper_post (as the tempering exchange)

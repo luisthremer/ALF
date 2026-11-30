@@ -300,14 +300,10 @@ contains
     endif
     ! rf-intel / rf-amd / rf-intel2: Langevin, HMC, Global_moves, all MALA flags, Propose_S0 and (but on GPU=amd) global tau moves are accepted
     Call accept_opt('Langevin')
-#if defined(TEMPERING) && !defined(PARALLEL_PARAMS)
-    ! tempering exchange: HMC starts from stale forces and determinant (KNOWN_ISSUES L1)
-    Call refuse('HMC', 'KNOWN_ISSUES L1')
-#else
+    ! HMC, also with the tempering exchange (HF1 fixed on the CPU path)
     Call accept_opt('HMC')
-#endif
     Call accept_opt('Global_moves')
-    Call refuse('HMC+Global_moves', 'KNOWN_ISSUES L1')
+    Call accept_opt('HMC+Global_moves')
     Call refuse('N_delay=-1', 'timed automatic N_delay')
 #if defined(ALF_LA_HIP)
     Call refuse('Global_tau_moves', 'KNOWN_ISSUES R6')
@@ -329,10 +325,10 @@ contains
     ok = gpu_supported(reason)
     If (len_trim(build_reason) == 0) then
        Call check(index(reason, 'projector') == 0, 'projector not refused: '//trim(reason))
-       ! projector with Langevin and Ltau = 1 (the set-up has Ltau = 1): Tau_p reads udvl/udvr the device reset does not fetch (KNOWN_ISSUES L2)
+       ! projector with Langevin and Ltau = 1 (the set-up has Ltau = 1): Tau_p reads udvl/udvr the device reset does not fetch (KNOWN_ISSUES PJ1)
        Call switch('Langevin', .true.)
        ok = gpu_supported(reason)
-       Call check(.not. ok .and. index(reason, 'KNOWN_ISSUES L2') > 0, 'projector + Langevin + Ltau = 1 refused: '//trim(reason))
+       Call check(.not. ok .and. index(reason, 'KNOWN_ISSUES PJ1') > 0, 'projector + Langevin + Ltau = 1 refused: '//trim(reason))
        Call switch('Langevin', .false.)
     else
        Call check(.not. ok .and. index(reason, trim(build_reason)) > 0, 'projector (build-wide): '//trim(reason))
