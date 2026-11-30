@@ -287,7 +287,7 @@ Module qmc_setup_mod
          Call Metropolis_Langevin%set_Update_scheme(.False., .False., get_Global_MALA_moves() )
       endif 
       ! Forces stored with the configuration (KNOWN_ISSUES L4); only for a single walker, others recompute them
-      If (allocated(nsigma%restart_cache)) Call Langevin_HMC_cache_restore(nsigma%restart_cache)
+      If (allocated(nsigma%restart_cache)) Call Langevin_HMC_cache_restore(nsigma%restart_cache, get_Ltau())
       Call check_MALA_variables()
       Call check_update_schemes_compatibility()
       !  HE1: HMC alone is not ergodic (KNOWN_ISSUES HE1). Warn on stderr and in the info file, do not stop.

@@ -30,3 +30,4 @@ foreach(scenario measurements restart restart-exact)
 endforeach()
 set_tests_properties(mala-measurement-cache mala-measurements mala-restart mala-restart-exact
   PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=1" TIMEOUT 120 LABELS "MALA")
+set_tests_properties(mala-restart-exact PROPERTIES TIMEOUT 600)

@@ -495,8 +495,8 @@ module Control
         Control_Is_Finite = ( iand(b, expmask) /= expmask )
       End Function Control_Is_Finite
 
-!> True if no element of the complex matrix A(1:Ndim,1:Ndim) is NaN or Inf (bit-pattern test, see Control_Is_Finite).
-!> Same for the square matrix A(1:Ndim,1:Ndim), column by column: Ndim*Ndim would overflow a default integer
+!> True if no element of the complex matrix A(1:Ndim,1:Ndim) is NaN or Inf (bit-pattern test, see Control_Is_Finite),
+!> checked column by column: Ndim*Ndim would overflow a default integer
 !> for Ndim >= 46341 (KNOWN_ISSUES Z9), where the guard passed silently.
       Logical Function Control_All_Finite_Mat(A, Ndim)
         Implicit none

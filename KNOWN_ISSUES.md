@@ -196,8 +196,8 @@ claude-bughunter plugin was not available in the session that ran this (triage b
   **Partly fixed in `cm/feat/cbugs-1` (fb71281d), sites changed:** (1) `Control_PrecisionG` (control_mod.F90): the two
   `Control_All_Finite(A|B, Ndim*Ndim)` calls are replaced by `Control_All_Finite_Mat(A, Ndim)`, a loop over the columns with
   the same element order (bitwise unchanged; no product); (2) `MPI_Sendrecv_UDV_state` (udv_state_mod.F90): U and V go in blocks of
-  whole columns of at most 2**30 elements (one block as before for ndim <= 32768; the routine has no caller in the code today and
-  was compiled only, in the Tempering build). Unit test `65-control-finite`. A scan of Prog, Libraries/Modules and the
+  whole columns of at most 2**30 elements (one block as before for ndim <= 32768; the shapes are those of the arrays, V is skipped in the projector case; the routine
+  is called in the tempering exchange of the walker state, Global_mod.F90, and was run once with a reduced block size). Unit test `65-control-finite`. A scan of Prog, Libraries/Modules and the
   Hamiltonians for other products found only single products of two linear sizes (`Latt%N*Norb`, `N_op` sums), which are
   below 2**31 for every Ndim up to 20000 and are left. **Still open:** (a) the MPI count `n = size(nsigma_old%f,1)*size(nsigma_old%f,2)`
   in the tempering exchange (Global_mod.F90, N_op*Ltrot > 2.1e9, L3); (b) the O(N^2) lattice table `Latt%imj(LQ,LQ)` (default
@@ -359,9 +359,13 @@ Fix: weight with `Ham_U_vec(no_I)` (host and device).
   of `Langevin_HMC` and `Metropolis_Langevin`) is now stored with the configuration: plain text as block `#restart_cache`
   (marker line, count, values) after the configuration, HDF5 as dataset `restart_cache`; `Langevin_HMC_cache_pack/_restore`,
   called in main.F90 and qmc_setup_mod.F90. Single walker only (several walkers per process recompute as before).
-  Old confin files without the block are read as before; a cache of another length is ignored. **Compatibility:** a confout
-  of a Langevin/HMC run now has the extra block, which a binary from before this fix rejects ("more values than fields");
-  runs without Langevin/HMC write the same confout as before. Test `mala-restart-exact` (Langevin and HMC, Ltau 0/1, with and
+  The cache is stored only when it is valid at the end of the bin: not with Sequential, Global_moves or Global_tau_moves (the
+  configuration changes after the measurement), flag = 1 + Ltau, and restored only into a run with the same Ltau and the same
+  array sizes (else ignored; a restart with changed Hamiltonian parameters of the same size is not detected: the first update
+  of such a run uses the old forces, as it did before for any cached state). Numbers are written with 18 significant digits
+  (`ES25.17E3`), the HDF5 dataset is overwritten in place. Old confin files without the block are read as before.
+  **Compatibility:** a confout of a Langevin/HMC run now has the extra block, which a binary from before this fix rejects
+  ("more values than fields"); runs without Langevin/HMC (also MALA-only) write the same confout as before. Test `mala-restart-exact` (Langevin and HMC, Ltau 0/1, with and
   without projector: split into 6 restarts vs unsplit, byte-identical confout_0); HDF5 checked by hand on melmac (h5dump of
   confout_0.h5, same four cases). Before the fix: difference 2e-16 in confout for Langevin and HMC with Ltau = 1.
   Everything else (observables, discrete runs) is bitwise unchanged (compared with 84330908). The GPU line restores its

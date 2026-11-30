@@ -910,11 +910,11 @@
                ENDDO
             ENDDO
             if (allocated(this%restart_cache)) then
-               ! Marker line, length, values (list-directed output of a double is exact on reading back).
+               ! Marker line, length, values (18 significant digits: exact on reading back with every compiler).
                WRITE(10,'(A)') "#restart_cache"
                WRITE(10,*) size(this%restart_cache)
                DO I = 1,size(this%restart_cache)
-                  WRITE(10,*) this%restart_cache(I)
+                  WRITE(10,'(ES25.17E3)') this%restart_cache(I)
                ENDDO
             endif
             CLOSE(10)
@@ -1020,11 +1020,28 @@
             ! Dataset "restart_cache" (extra state of Langevin/HMC runs, see Fields%restart_cache); replaced if it exists.
             subroutine write_restart_cache_h5()
               Logical :: ex
-              INTEGER(HSIZE_T) :: dims1(1)
-              if (.not. allocated(this%restart_cache)) return
+              INTEGER(HSIZE_T) :: dims1(1), dims_file1(1)
+              INTEGER(SIZE_T)  :: tsize
+              INTEGER          :: tclass
+              INTEGER(HID_T)   :: did
               CALL h5lexists_f(file_id, "restart_cache", ex, hdferr)
-              if (ex) CALL h5ldelete_f(file_id, "restart_cache", hdferr)
+              if (.not. allocated(this%restart_cache)) then
+                 ! a cache of an earlier run must not survive in a file that now has none
+                 if (ex) CALL h5ldelete_f(file_id, "restart_cache", hdferr)
+                 return
+              endif
               dims1(1) = size(this%restart_cache)
+              if (ex) then
+                 ! same size: overwrite in place (deleting and recreating would grow the file with every bin)
+                 CALL h5ltget_dataset_info_f(file_id, "restart_cache", dims_file1, tclass, tsize, hdferr)
+                 if (hdferr == 0 .and. dims_file1(1) == dims1(1)) then
+                    CALL h5dopen_f(file_id, "restart_cache", did, hdferr)
+                    CALL h5dwrite_f(did, H5T_NATIVE_DOUBLE, this%restart_cache, dims1, hdferr)
+                    CALL h5dclose_f(did, hdferr)
+                    return
+                 endif
+                 CALL h5ldelete_f(file_id, "restart_cache", hdferr)
+              endif
               CALL h5ltmake_dataset_double_f(file_id, "restart_cache", 1, dims1, this%restart_cache, hdferr)
             end subroutine write_restart_cache_h5
 #endif

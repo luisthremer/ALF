@@ -114,10 +114,14 @@ def restart(binary, root):
 def restart_exact(binary, root):
     """KNOWN_ISSUES L4: a run split into one-sweep restarts must give a byte-identical confout_0 (configuration,
     random number generator state and the stored forces) for Langevin and HMC, with Ltau = 0 and 1."""
-    for scheme, ltau, projector in itertools.product(["langevin", "hmc"], [0, 1], [False, True]):
+    cases = [(scheme, ltau, projector, False) for scheme, ltau, projector in
+             itertools.product(["langevin", "hmc"], [0, 1], [False, True])]
+    # HMC with global MALA: the second cache object (Metropolis_Langevin)
+    cases += [("hmc", ltau, False, True) for ltau in [0, 1]]
+    for scheme, ltau, projector, mala in cases:
         options = dict(langevin=scheme == "langevin", hmc=scheme == "hmc", ltau=ltau, projector=projector,
-                       global_mala=False, bins=1)
-        directory = root / f"{scheme}_ltau-{ltau}_projector-{projector}"
+                       global_mala=mala, bins=1)
+        directory = root / f"{scheme}_ltau-{ltau}_projector-{projector}_mala-{mala}"
         whole = run(binary, directory / "continuous", sweeps=6, **options)
         previous = None
         for step in range(6):

@@ -18,4 +18,4 @@ This issue was written by an AI assistant (Claude) while reviewing changes on a 
 
 **Where (master):** `Prog/udv_state_mod.F90:611` (`n = this%ndim * this%ndim`, used as MPI count).
 
-`n` is a default integer, so it overflows for ndim >= 46341, and an MPI count must stay below 2**31 anyway. The routine is not called anywhere on master. Not reachable at today's sizes (G alone needs 34 GB there). **Suggested fix:** send U and V in blocks of whole columns (fork: blocks of at most 2**30 elements). Compiled only, not run (no caller).
+`n` is a default integer, so it overflows for ndim >= 46341, and an MPI count must stay below 2**31 anyway. The routine is the `%MPI_Sendrecv` of the tempering exchange (Global_mod.F90). Not reachable at today's sizes (G alone needs 34 GB there). **Suggested fix:** send U and V in blocks of whole columns (fork: blocks of at most 2**30 elements). Run once with a small block size in a tempering build.
