@@ -141,7 +141,7 @@ Program Main
         Use lowrank_update_mod, only: Lowrank_finalize
         use entanglement_mod, only: Init_Entanglement_replicas
         Use iso_fortran_env, only: error_unit
-        Use Langevin_HMC_mod, only: Langevin_HMC, Metropolis_Langevin
+        Use Langevin_HMC_mod, only: Langevin_HMC, Metropolis_Langevin, Langevin_HMC_cache_pack
 #if defined(HDF5)
         Use qmc_setup_mod, only: Init_hdf5_file
 #endif
@@ -420,6 +420,8 @@ Program Main
 
            Do iw = 1, size(walkers)
               Call Walker_activate(walkers(iw))
+              ! Langevin/HMC forces for an exactly reproducing restart (single walker only, KNOWN_ISSUES L4)
+              If (size(walkers) == 1) Call Langevin_HMC_cache_pack(nsigma%restart_cache)
               Call nsigma%out(Group_Comm, walkers(iw)%chain)
               Call Walker_deactivate(walkers(iw))
            Enddo

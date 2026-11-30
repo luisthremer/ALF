@@ -23,10 +23,10 @@ if(NOT PYTHON_EXECUTABLE)
 endif()
 enable_testing()
 add_test(NAME mala-measurement-cache COMMAND mala-measurement-cache)
-foreach(scenario measurements restart)
+foreach(scenario measurements restart restart-exact)
   add_test(NAME mala-${scenario}
     COMMAND "${PYTHON_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/integration.py"
       "${PROG_DIR}/ALF.out" ${scenario})
 endforeach()
-set_tests_properties(mala-measurement-cache mala-measurements mala-restart
+set_tests_properties(mala-measurement-cache mala-measurements mala-restart mala-restart-exact
   PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=1" TIMEOUT 120 LABELS "MALA")

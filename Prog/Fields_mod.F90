@@ -82,6 +82,9 @@
           Integer                  , allocatable    :: t(:)               ! Type
           Integer                  , allocatable    :: Flip_protocol(:)   ! Flip_protocol   Allows  for different  flip  protocols.
                                                                           ! Used only  for  type  4.
+          Real (Kind=Kind(0.d0)), allocatable     :: restart_cache(:)   ! Optional extra state stored with the configuration
+                                                                          ! (Langevin/HMC forces, KNOWN_ISSUES L4); filled by
+                                                                          ! the caller before out and by in when present in the file.
         CONTAINS
           procedure  :: make  => Fields_make
           procedure  :: clear => Fields_clear
@@ -280,6 +283,7 @@
         Class (Fields) :: this
 
         deallocate (this%f, this%t,  this%Flip_protocol )
+        if (allocated(this%restart_cache)) deallocate(this%restart_cache)
       end Subroutine Fields_clear
 
 !-------------------------------------------------------------------
@@ -712,9 +716,27 @@
                ENDDO
             ENDDO
             ! More values than fields: a confin of a larger lattice or of more time slices would be used in part
+            ! An optional block "#restart_cache", n, n values follows the configuration (written for Langevin/HMC runs).
             DO
                READ(10,'(A)',IOSTAT=ios) line
                IF (ios /= 0) EXIT
+               IF (trim(adjustl(line)) == "#restart_cache") THEN
+                  READ(10,*,IOSTAT=ios) K
+                  IF (ios /= 0 .or. K < 0) THEN
+                     write(error_unit,'(A,A,A)') "Fields_read_conf: ", trim(filename), " has a damaged #restart_cache block"
+                     CALL Terminate_on_error(ERROR_FIELDS,__FILE__,__LINE__)
+                  ENDIF
+                  if (allocated(this%restart_cache)) deallocate(this%restart_cache)
+                  ALLOCATE(this%restart_cache(K))
+                  DO I = 1,K
+                     READ(10,*,IOSTAT=ios) this%restart_cache(I)
+                     IF (ios /= 0) THEN
+                        write(error_unit,'(A,A,A)') "Fields_read_conf: ", trim(filename), " has a damaged #restart_cache block"
+                        CALL Terminate_on_error(ERROR_FIELDS,__FILE__,__LINE__)
+                     ENDIF
+                  ENDDO
+                  CYCLE
+               ENDIF
                IF (len_trim(line) > 0) THEN
                   write(error_unit,'(A,A,A,I0,A,I0,A)') "Fields_read_conf: ", trim(filename), &
                        & " has more values than the ", SIZE(this%f,1), " x ", SIZE(this%f,2), &
@@ -742,6 +764,7 @@
             INTEGER(SIZE_T)     :: type_size
             INTEGER             :: type_class
             LOGICAL             :: exists
+            Character (len=64)  :: dataset_name_cache
 
             INTEGER :: rank
             real    (Kind=Kind(0.d0)), allocatable :: f_tmp_real(:,:)
@@ -800,6 +823,20 @@
                else
                   call conf_h5_error("dataset 'configuration' does not fit the fields")
                endif
+            endif
+            ! Optional extra state of Langevin/HMC runs; files without it are valid
+            CALL h5lexists_f(file_id, "restart_cache", exists, hdferr)
+            if (hdferr == 0 .and. exists) then
+               dataset_name_cache = "restart_cache"
+               call dataset_shape(dataset_name_cache)
+               if (rank /= 1) call conf_h5_error("dataset 'restart_cache' has an unexpected shape")
+               if (allocated(this%restart_cache)) deallocate(this%restart_cache)
+               allocate(this%restart_cache(dims_file(1)))
+               allocate( dims(1) )
+               dims(1) = dims_file(1)
+               CALL h5ltread_dataset_double_f(file_id, "restart_cache", this%restart_cache, dims, hdferr)
+               if (hdferr /= 0) call conf_h5_error("dataset 'restart_cache' cannot be read")
+               deallocate(dims)
             endif
             CALL h5fclose_f(file_id, hdferr)
 
@@ -872,6 +909,14 @@
                   endif
                ENDDO
             ENDDO
+            if (allocated(this%restart_cache)) then
+               ! Marker line, length, values (list-directed output of a double is exact on reading back).
+               WRITE(10,'(A)') "#restart_cache"
+               WRITE(10,*) size(this%restart_cache)
+               DO I = 1,size(this%restart_cache)
+                  WRITE(10,*) this%restart_cache(I)
+               ENDDO
+            endif
             CLOSE(10)
             DEALLOCATE(SEED_VEC)
 #else
@@ -936,6 +981,7 @@
                   CALL h5pclose_f(crp_list, hdferr)
                   CALL h5dclose_f(dset_id, hdferr)
                 endif
+                call write_restart_cache_h5()
                 CALL h5fclose_f(file_id, hdferr)
             else
                 !open file
@@ -964,9 +1010,23 @@
                   CALL h5dclose_f(dset_id,   hdferr)
                 endif
 
+                call write_restart_cache_h5()
                 CALL h5fclose_f(file_id, hdferr)
             endif
             DEALLOCATE(SEED_VEC)
+#endif
+#if defined HDF5
+          contains
+            ! Dataset "restart_cache" (extra state of Langevin/HMC runs, see Fields%restart_cache); replaced if it exists.
+            subroutine write_restart_cache_h5()
+              Logical :: ex
+              INTEGER(HSIZE_T) :: dims1(1)
+              if (.not. allocated(this%restart_cache)) return
+              CALL h5lexists_f(file_id, "restart_cache", ex, hdferr)
+              if (ex) CALL h5ldelete_f(file_id, "restart_cache", hdferr)
+              dims1(1) = size(this%restart_cache)
+              CALL h5ltmake_dataset_double_f(file_id, "restart_cache", 1, dims1, this%restart_cache, hdferr)
+            end subroutine write_restart_cache_h5
 #endif
             END SUBROUTINE Fields_write_conf
      end Module Fields_Mod

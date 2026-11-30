@@ -12,7 +12,7 @@ import tempfile
 
 
 def parameters(*, ltau=0, projector=False, hmc=False, mala_sweeps=1,
-               sweeps=8, bins=2):
+               sweeps=8, bins=2, langevin=False, global_mala=True):
     def logical(value):
         return ".true." if value else ".false."
 
@@ -31,7 +31,7 @@ ham_T = 1.0, ham_Tperp = 0.0, ham_U = 4.0, Mz = .true., Continuous = .true.
 /
 &VAR_QMC
 Nwrap = 5, NSweep = {sweeps}, NBin = {bins}, Ltau = {ltau}
-Sequential = .false., Global_MALA_moves = .true.
+Sequential = .false., Global_MALA_moves = {logical(global_mala)}, Langevin = {logical(langevin)}, Max_Force = 5.0
 N_Global_MALA_sweeps = {mala_sweeps}, Delta_t_MALA_global = 0.1
 Max_Force_MALA_global = 1.0
 HMC = {logical(hmc)}, N_HMC_sweeps = 1, Leapfrog_steps = 1
@@ -70,8 +70,9 @@ def close(a, b, description):
 
 
 def compare_configs(a, b):
-    lines_a = (a / "confout_0").read_text().splitlines()
-    lines_b = (b / "confout_0").read_text().splitlines()
+    # Configuration lines only: the "#restart_cache" block of Langevin/HMC runs is checked by restart-exact.
+    lines_a = (a / "confout_0").read_text().split("#restart_cache")[0].splitlines()
+    lines_b = (b / "confout_0").read_text().split("#restart_cache")[0].splitlines()
     assert lines_a[0].split() == lines_b[0].split(), "Different final RNG states"
     close([float(x) for x in lines_a[1:]], [float(x) for x in lines_b[1:]],
           "Final configurations")
@@ -110,14 +111,30 @@ def restart(binary, root):
         compare_configs(whole, previous)
 
 
+def restart_exact(binary, root):
+    """KNOWN_ISSUES L4: a run split into one-sweep restarts must give a byte-identical confout_0 (configuration,
+    random number generator state and the stored forces) for Langevin and HMC, with Ltau = 0 and 1."""
+    for scheme, ltau, projector in itertools.product(["langevin", "hmc"], [0, 1], [False, True]):
+        options = dict(langevin=scheme == "langevin", hmc=scheme == "hmc", ltau=ltau, projector=projector,
+                       global_mala=False, bins=1)
+        directory = root / f"{scheme}_ltau-{ltau}_projector-{projector}"
+        whole = run(binary, directory / "continuous", sweeps=6, **options)
+        previous = None
+        for step in range(6):
+            previous = run(binary, directory / f"restart-{step}", previous=previous, sweeps=1, **options)
+        a = (whole / "confout_0").read_bytes()
+        b = (previous / "confout_0").read_bytes()
+        assert a == b, f"{directory.name}: restarted confout_0 differs from the continuous run"
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
-    parser.add_argument("scenario", choices=["measurements", "restart"])
+    parser.add_argument("scenario", choices=["measurements", "restart", "restart-exact"])
     args = parser.parse_args()
     # Keep failed runs for inspection; successful test runs clean up their files.
     root = Path(tempfile.mkdtemp(prefix=f"alf-mala-{args.scenario}-"))
     print(f"Test runs: {root}", flush=True)
-    {"measurements": measurements, "restart": restart}[args.scenario](args.binary.resolve(), root)
+    {"measurements": measurements, "restart": restart, "restart-exact": restart_exact}[args.scenario](args.binary.resolve(), root)
     shutil.rmtree(root)
     print(f"MALA {args.scenario} checks passed")
