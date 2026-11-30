@@ -260,10 +260,13 @@ else()
   target_link_libraries(43-prog-checks-fail ${prog_objects} ${LIB_LIST})
   file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/43-prog-checks-fail.run")
   foreach(case_msg "field0|does not fit to type" "fieldnan|is NaN or Inf" "ltrot|Dtau must be > 0"
-      "nwrap|Nwrap must be >= 1")
+      "nwrap|Nwrap must be >= 1" "scale|Likely cause: extreme parameters")
     string(REPLACE "|" ";" case_msg_list "${case_msg}")
     list(GET case_msg_list 0 case_name)
     list(GET case_msg_list 1 case_regex)
+    if(case_name STREQUAL "scale" AND "${FLAG_LIST}" MATCHES "-DSTABLOG")
+      continue()   # no scale test in LOG builds
+    endif()
     if("${FLAG_LIST}" MATCHES "-DMPI")
       add_test(NAME 43-prog-checks-fail-${case_name}
         COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 1 ${MPIEXEC_PREFLAGS}

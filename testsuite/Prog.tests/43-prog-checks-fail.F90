@@ -6,8 +6,9 @@ Program Test_prog_checks_fail
   Use Fields_mod, only: Fields
   Use Hamiltonian_main, only: Set_model_for_testing, Validate_Ham_Variables
   Use Operator_mod, only: Operator
+  Use UDV_State_mod, only: UDV_State
   Use qmc_walker_mod, only: qmc_walker_t, Walker_layout
-  Use, intrinsic :: ieee_arithmetic, only: ieee_value, ieee_quiet_nan
+  Use, intrinsic :: ieee_arithmetic, only: ieee_value, ieee_quiet_nan, ieee_positive_inf
 #ifdef MPI
   Use mpi
 #endif
@@ -15,6 +16,7 @@ Program Test_prog_checks_fail
   Character (len=32) :: name
   Type (qmc_walker_t) :: walker
   Type (Fields) :: nsigma
+  Type (UDV_State) :: udv
   Type (Operator), dimension(:,:), allocatable :: Op_T, Op_V
   Integer :: unit_seeds
   Integer :: group_comm
@@ -50,6 +52,13 @@ Program Test_prog_checks_fail
      allocate(Op_T(0,1), Op_V(0,1))
      Call Set_model_for_testing(4, 1, 1, huge(1), 0, .false., .false., Op_T, Op_V)
      Call Validate_Ham_Variables()
+#if !defined(STABLOG)
+  Case ("scale")    ! an Inf scale (absurd input, Z8): the message must name the input as the likely cause
+     Call udv%alloc(4)
+     Call udv%reset('r')
+     udv%D(2) = ieee_value(1.d0, ieee_positive_inf)
+     Call udv%testscale()
+#endif
   Case ("nwrap")
      Call Walker_layout(walker, 10, 0)
   Case Default
