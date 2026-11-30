@@ -28,6 +28,7 @@ fixed in a batch after each phase merge; **C** cosmetic or theoretical — fixed
 | M5 | Langevin dt = 0 / Max_Force = 0 -> zeros; HMC/Amplitude edge cases | B | fixed in `cm/feat/b-batch-2` (commit "QMC_runtime_var: …"; start-up stop, test 42) |
 | M6 | Precision Green up to 10 passes silently | B | fixed in `cm/feat/b-batch-2` (commit "control: …"; warning above 1e-3, test 51) |
 | M7 | Phase update overflow for extreme R | C | open (from code reading) |
+| T15-1 | Hubbard on the periodic 2-site chain (`N_leg_ladder`, `L1 = 2`, `L2 = 1`): `Kin_scal` (and so `Ener_scal`) is twice the free-fermion value. At U = 0, beta = 1, mu = 0, t = 1: `Kin_scal` = -1.8485, exact for the hopping matrix of the code (one bond, eigenvalues +-1) -0.9242. The observable sums the bond list over both lattice sites, and for L1 = 2 the bond I -> I + a1 appears twice (I = 1, 2); the hopping matrix has the bond once. Found by the T15 enumeration test (a 2-site chain was the first reference; the test uses a 4-site ring instead). Not checked upstream | C (unphysical size, L = 2 periodic) | open |
 | M8 | Code-modularity not bitwise identical to master (1e-14); global-tau threshold changed | B | open (to investigate with Fakher's history) |
 | L1 | master-only error-format bug | C | fixed on Code-modularity (Fakher) |
 | L2 | confin from another L accepted silently | C | fixed in `cm/feat/p28-fuzz` (Z6) |

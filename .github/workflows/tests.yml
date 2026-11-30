@@ -207,6 +207,39 @@ jobs:
           ctest --test-dir testsuite/tests --output-on-failure
 
   # ======================
+  # Exact numerics (T15): references from exact calculations, with negative controls
+  # ======================
+  exact_numerics:
+    name: Exact numerics (GNU serial) ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - {name: optimized, build: optimized, args: "GNU noMPI"}
+          - {name: debug, build: debug, args: "GNU noMPI"}
+          - {name: LOG, build: optimized, args: "GNU noMPI LOG"}
+          - {name: STAB3, build: optimized, args: "GNU noMPI STAB3"}
+    container:
+      image: ghcr.io/alf-qmc/alf-container/alf-requirements/trixie
+    steps:
+      - uses: actions/checkout@v6
+      - name: Build and test
+        shell: bash
+        env:
+          BUILD: ${{ matrix.build }}
+          ARGS: ${{ matrix.args }}
+          OMP_NUM_THREADS: '1'
+        run: |
+          if [ "$BUILD" = debug ]; then
+            export ALF_FLAGS_EXT='-O0 -fno-fast-math -g -fcheck=all -ffpe-trap=invalid,zero,overflow'
+          fi
+          . ./configure.sh $ARGS
+          make -j2 all
+          cmake -S testsuite -B testsuite/tests -DALF_EXACT_TESTS=ON
+          cmake --build testsuite/tests -j2
+          ctest --test-dir testsuite/tests -R exact --output-on-failure
+
+  # ======================
   # Valgrind
   # ======================
   valgrind_gnu_trixie:
