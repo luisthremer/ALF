@@ -67,10 +67,19 @@ Module qmc_driver_mod
     !> @brief
     !> One Langevin update of all fields, with the equal-time measurements
     !> done inside the update and, for Ltau = 1, the time-displaced ones.
+    !> NSW (the sweep index) is needed only with tempering.
     !--------------------------------------------------------------------
-    Subroutine Langevin_update(walker)
+    Subroutine Langevin_update(walker, NSW)
       Type (qmc_walker_t), intent(inout) :: walker
+      Integer,             intent(in)    :: NSW
       Integer :: NST
+
+      ! The forces stored by the Ltau = 1 measurement of the previous sweep are only valid if no other update
+      ! (sequential sweep, global moves, tempering exchange) has changed the configuration since.
+      if ( get_sequential() .or. get_Global_moves() ) call Langevin_HMC%set_L_Forces(.False.)
+#if defined(TEMPERING) && !defined(PARALLEL_PARAMS)
+      IF (MOD(NSW,get_N_Tempering_frequency()) == 0) call Langevin_HMC%set_L_Forces(.False.)
+#endif
 
       !  Carry out a Langevin update and calculate equal time observables.
       Call Langevin_HMC%update(walker%Phase, walker%GR, walker%GR_Tilde, walker%Test, walker%udvr, walker%udvl, walker%Stab_nt, walker%udvst, &
@@ -91,14 +100,20 @@ Module qmc_driver_mod
     !--------------------------------------------------------------------
     !> @brief
     !> get_N_HMC_sweeps() HMC trajectories, then the measurements (time-displaced
-    !> for Ltau = 1) unless the sequential sweep follows.
+    !> for Ltau = 1) unless the sequential sweep follows. NSW (the sweep index)
+    !> is needed only with tempering.
     !--------------------------------------------------------------------
-    Subroutine HMC_update(walker)
+    Subroutine HMC_update(walker, NSW)
       Type (qmc_walker_t), intent(inout) :: walker
+      Integer,             intent(in)    :: NSW
       Integer :: NST, n
 
-      ! A preceding MALA sweep may have changed both the forces and determinants.
-      if ( get_sequential() .or. get_Global_MALA_moves() ) call Langevin_HMC%set_L_Forces(.False.)
+      ! The stored forces and determinants are only valid if no other update (sequential sweep, global MALA,
+      ! global moves, tempering exchange) has changed the configuration since they were computed.
+      if ( get_sequential() .or. get_Global_MALA_moves() .or. get_Global_moves() ) call Langevin_HMC%set_L_Forces(.False.)
+#if defined(TEMPERING) && !defined(PARALLEL_PARAMS)
+      IF (MOD(NSW,get_N_Tempering_frequency()) == 0) call Langevin_HMC%set_L_Forces(.False.)
+#endif
       Do n=1, get_N_HMC_sweeps()
           !  Carry out a Langevin update and calculate equal time observables.
           Call Langevin_HMC%update(walker%Phase, walker%GR, walker%GR_Tilde, walker%Test, walker%udvr, walker%udvl, walker%Stab_nt, walker%udvst, &
