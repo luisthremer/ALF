@@ -123,7 +123,7 @@ Contains
     Logical                   :: LR_n   ! vertex n handled by the delayed/submatrix scheme
 
 #ifdef ALF_GPU
-    ! Device path (gpu_update_mod, also the global tau moves; MALA is refused by gpu_supported). G stays on the device: the sweep
+    ! Device path (gpu_update_mod, also the global tau moves; sequential and global tau MALA run as host sweeps, gpu_host_sweep). G stays on the device: the sweep
     ! (qmc_sweep_mod) fetches it with gpu_g_host before the host readers. The delayed/submatrix state of the CPU Lowrank
     ! module stays idle.
     if (gpu_upd_enabled()) then
@@ -304,7 +304,7 @@ Contains
     Logical                   :: LR_n   ! vertex n handled by the delayed/submatrix scheme
 
 #ifdef ALF_GPU
-    ! Device path (gpu_update_mod, also the global tau moves; MALA is refused by gpu_supported). G stays on the device: the sweep
+    ! Device path (gpu_update_mod, also the global tau moves; sequential and global tau MALA run as host sweeps, gpu_host_sweep). G stays on the device: the sweep
     ! (qmc_sweep_mod) fetches it with gpu_g_host before the host readers. The delayed/submatrix state of the CPU Lowrank
     ! module stays idle.
     if (gpu_upd_enabled()) then

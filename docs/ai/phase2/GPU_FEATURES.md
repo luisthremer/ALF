@@ -239,6 +239,26 @@ Run evidence in the gpu-port docs (not repeated on the new line):
 - Rows left untested for lack of a model: field type 4 diagonal, differing field types, `g_t`, static after time-dependent (a unit test that builds `Op_V` directly; not done in P2.5, > 150 lines per case).
 - The table must be refreshed at each merge of the GPU line: `run_backend.sh` on each machine, then `make_features_table.py`.
 
+## rf-intel2 (2026-11-30): the remaining refused features, on GPU=host, GPU=intel (Max 1550) and GPU=nvidia (H100)
+
+Evidence: `p26_runs/results_rf_intel2_{host,max1550,h100}.tsv`, cases `p26_runs/cases_rf_intel2.py` (serial), `p25_runs/cases_main.py --only mv-global,mod-kondo` (MPI-np2),
+`p26_runs/tempering/cases_tempering.py` (TEMPERING-np2); GPU path vs `ALF_GPU_DISABLE=1`, same seeds, tolerance rule. GPU=amd not run (owner: no AMD this week); its rows stay as in the table above.
+
+| Feature | host | intel | nvidia | How | Negative control |
+|---|---|---|---|---|---|
+| Global moves (`Global_moves`, continuous) | works | works | works | host `Global_Updates` bracketed by `gpu_temper_pre/post` (as the tempering exchange) | `mv-global-neg` (`ALF_GPU_FAULT=temper`, discrete moves with accepted flips) fails on all three |
+| MPI + Kondo / Global_moves | works | works | works | no code change (same bracket per rank) | as above |
+| HMC | works | works | works | leapfrog of the device force pass + storage reset (Langevin hooks); determinants by the host `Compute_Fermion_Det` on a host-rebuilt storage; device observables refused with Ltau = 1 | `mv-hmc-neg` (`ALF_GPU_FAULT=lang`) fails |
+| MALA, global | works | works | works | as HMC | `mv-mala-global-neg` fails |
+| MALA, sequential and global tau | works | works | works | **host sweeps** (`gpu_host_sweep`): the sweep runs on the host, no device speed-up; result = CPU result (scaled diff 0) | none possible (no device state is used) |
+| LRC on intel | works | works (I1 fixed) | works | `LRC_Print`: explicit format (ifx runtime bug, KNOWN_ISSUES I1) | - |
+| Global moves, discrete Hubbard | works | works | works | new model code: site flip `f -> -f` along time; **physics check against runs without the move and ED: `p25_runs/PHYSICS_CHECK_GLOBAL_MOVE.md`** | via `mv-global-neg` |
+| Tempering with exchange (the "stops") and without determinant | works | works | works | the "stops" was the test `tp-mz-nodet` (Hubbard U replicas with an action-only weight: wrong on the CPU too, stops by design); new valid cases `tp-z2-det`, `tp-z2-nodet` (Z2_Matter replicas in `ham_K`) | `tp-z2-nodet-neg`, `tp-neg-temper` fail |
+
+Notes: (1) `Global_moves` on the device path costs a full D->H and H->D of all stacks and G every sweep (the host `Global_Updates` bracket); HMC and global MALA do the same per determinant. (2) HMC with Global_moves, HMC with the tempering exchange (KNOWN_ISSUES L1, CPU-path bug) and projector + Langevin / HMC / global MALA with Ltau = 1 (L2) are refused. (3) The negative controls `mv-hmc-neg`, `mv-mala-global-neg` (`ALF_GPU_FAULT=lang`, stale `nsigma_d` in `gpu_lang_reset`) fail through the observables and G (Den_eq, Green_eq, Ener_scal), not through acceptance rates.
+
+Counts: host {'works': 23, 'FAIL': 5, 'stops': 1, 'refused': 5}; intel {'works': 30, 'refused': 5, 'FAIL': 5, 'stops': 1}; nvidia {'works': 30, 'refused': 5, 'FAIL': 5, 'stops': 1} (FAIL = negative controls, stops = `tp-mz-nodet`, refused = the L1 / L2 refusals and `mv-hmc-global`, byte-identical to the CPU path).
+
 ## Archive (done everywhere)
 
 Rows whose every column (CPU, host, nvidia, amd, intel) is *works*, moved here by `make_features_table.py` (22 rows). Evidence key `[build/case]` as above.

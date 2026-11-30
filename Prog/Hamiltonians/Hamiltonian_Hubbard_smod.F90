@@ -1121,24 +1121,21 @@
       Integer :: nt, n
       Logical, save :: first_call = .True.
 
-      If (Continuous) then
-         If (first_call) then
-            write(output_unit,*)
-            write(output_unit,*) "User implementation of Global_move is being called!"
-            write(output_unit,*) "Choose a random site and flip all the fields along the time direction"
-            write(output_unit,*)
-            first_call = .false.
-         endif
-         size_clust = Ltrot
-         n  = nranf(Size(Op_V,1))
-         do nt = 1,Ltrot
-            nsigma%f(n,nt)   = -nsigma_old%f(n,nt)
-         enddo
-         T0_Proposal_ratio = 1
-      else
-         write(error_unit, *) 'Global_move not implemented'
-         CALL Terminate_on_error(ERROR_HAMILTONIAN,__FILE__,__LINE__)
-      endif 
+      ! Continuous fields (type 3) and discrete fields (types 1 and 2: f -> -f maps the set of values onto itself) alike: the move
+      ! is an involution, so T0_Proposal_ratio = 1.
+      If (first_call) then
+         write(output_unit,*)
+         write(output_unit,*) "User implementation of Global_move is being called!"
+         write(output_unit,*) "Choose a random site and flip all the fields along the time direction"
+         write(output_unit,*)
+         first_call = .false.
+      endif
+      size_clust = Ltrot
+      n  = nranf(Size(Op_V,1))
+      do nt = 1,Ltrot
+         nsigma%f(n,nt)   = -nsigma_old%f(n,nt)
+      enddo
+      T0_Proposal_ratio = 1
 
 
    End Subroutine Global_move

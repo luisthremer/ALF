@@ -148,7 +148,7 @@ Program Main
         Use qmc_setup_mod, only: Setup_model, Setup_walker_fields, Setup_update_schemes, Write_info_parameters, Write_info_start, Write_info_end
 #ifdef ALF_GPU
         Use qmc_setup_mod, only: Setup_gpu, Setup_gpu_stack, Finalize_gpu
-        Use gpu_obs_mod, only: gpu_obs_flush; Use gpu_stab_mod, only: gpu_temper_pre, gpu_temper_post, gpu_walker_store, gpu_walker_load   ! one line: __LINE__ below unchanged
+        Use gpu_obs_mod, only: gpu_obs_flush; Use gpu_stab_mod, only: gpu_temper_pre, gpu_temper_post, gpu_walker_store, gpu_walker_load; Use gpu_tau_mod, only: gpu_host_sweep   ! one line: __LINE__ below unchanged
 #endif
         Use comm_mod, only: is_root, comm_world
         Use qmc_driver_mod, only: Langevin_update, HMC_update, MALA_update
@@ -386,7 +386,14 @@ Program Main
                  endif
 #endif
                  ! Global updates
+#ifdef ALF_GPU
+                 ! device path: Global_Updates is host code (weights from udvl/udvst, new G by CGR), bracketed as the tempering exchange
+                 If ( get_Global_moves() ) Call gpu_temper_pre(walker)
+#endif
                  If ( get_Global_moves() ) Call Global_Updates(walker%Phase, walker%GR, walker%udvr, walker%udvl, walker%Stab_nt, walker%udvst, get_N_Global() )
+#ifdef ALF_GPU
+                 If ( get_Global_moves() ) Call gpu_temper_post(walker)
+#endif
 
 
                  If ( str_to_upper(Langevin_HMC%get_Update_scheme()) == "LANGEVIN" )  then
@@ -401,11 +408,18 @@ Program Main
                     Call MALA_update(walker, NSW)
                  endif
 
+#ifdef ALF_GPU
+                 ! sequential and global tau MALA act inside the sweep on the host G: host sweeps (gpu_tau_mod)
+                 If (get_sequential() .and. (get_Sequential_MALA() .or. get_Global_tau_MALA_moves() .or. get_N_Global_tau_MALA() > 0)) Call gpu_host_sweep(walker, .true.)
+#endif
                  If (get_sequential())  then 
                     Call Sweep_up(walker)
                  
                     Call Sweep_down(walker)
                  endif
+#ifdef ALF_GPU
+                 If (get_sequential() .and. (get_Sequential_MALA() .or. get_Global_tau_MALA_moves() .or. get_N_Global_tau_MALA() > 0)) Call gpu_host_sweep(walker, .false.)
+#endif
                  end associate
 #ifdef ALF_GPU
                  Call gpu_walker_store(iw, size(walkers))

@@ -9,6 +9,7 @@ S = {"L1": "4", "L2": "4", "NSweep": "4", "NBin": "2", "N_Tempering_frequency": 
 DLY = {"Sequential_scheme": '"delayed"', "N_delay": "4"}
 SUB = {"Sequential_scheme": '"submatrix"', "N_delay": "4"}
 FAULT = {"ALF_GPU_DEBUG": "1", "ALF_GPU_FAULT": "temper"}
+Z2T = {"ham_name": '"Z2_Matter"', "Model": '"Z2_Matter"', "Beta": "2.d0", "Ltau": "0", "_temp_key": "ham_K"}
 def c(label, edits=None, expect="works", env=None, note=""):
     e = dict(S); e.update(edits or {})
     return (label, e, expect, env or {}, note)
@@ -21,5 +22,13 @@ CASES = [
       note="S0-only weight is wrong for Hubbard U replicas: the CPU path stops too (unstable); both paths must stop alike"),
     c("tp-sp-sub4", dict(MODELS["sp"], **SUB), note="P2.6 model (Spin_Peierls 6x6)"),
     c("tp-mz-8x8-sub16", {"L1": "8", "L2": "8", "Sequential_scheme": '"submatrix"', "N_delay": "16"}, note="bigger (device runs)"),
+    # Tempering_calc_det = .F.: the weight is the action ratio only, valid when the replicas differ in S0 only.  Z2_Matter with
+    # ham_K = 1 + 0.5 k (plaquette term of the gauge field; the fermion determinant does not depend on it).  Same replicas with the
+    # determinant as the reference case.
+    c("tp-z2-det", dict(Z2T, Tempering_calc_det=".T."), note="Z2_Matter, replicas differ in ham_K, with determinant"),
+    c("tp-z2-nodet", dict(Z2T, Tempering_calc_det=".F."), note="Z2_Matter, replicas differ in ham_K, action-only weight"),
+    c("tp-z2-nodet-neg", dict(Z2T, Tempering_calc_det=".F."), "FAIL", FAULT, note="negative control for the action-only exchange"),
+    # KNOWN_ISSUES L1: HMC with the tempering exchange stays refused (the CPU path reuses stale forces)
+    c("tp-hmc-refused", {"Continuous": ".T.", "HMC": ".T.", "Sequential": ".F.", "Mz": ".F."}, "refused:KNOWN_ISSUES L1", note="HMC + tempering exchange"),
     c("tp-neg-temper", {}, "FAIL", FAULT, note="negative control: stale nsigma_d after the exchange"),
 ]

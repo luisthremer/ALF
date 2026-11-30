@@ -36,7 +36,7 @@
 !>
 !> @details
 !> Called at the end of Sweep_down when gpu_tau_on (device stabilisation, Ltau = 1, device tau observables of gpu_obs_mod;
-!> no Projector, no Langevin/HMC, no weight reconstruction: refused by gpu_supported).
+!> no Projector, no Langevin/HMC/global MALA, no weight reconstruction: device observables are off then, see gpu_obs_mod).
 !>  * GT0, G0T, GTT (gpu_state_mod GT0_d, G0T_d, GTT_d) and G00 (G00_d, here) stay on the device during the pass.
 !>  * per slice, the propagation of TAU_M: GT0 = PROPR, G0T = PROPRM1, GTT = PROPRM1 then PROPR (device kernels of gpu_wrap_mod).
 !>  * at every stabilisation point Stab_nt(NST): the right propagation WRAPUR + decompose of a fresh udvr (device slot 2 of
@@ -79,6 +79,8 @@ Module gpu_tau_mod
   Use gpu_state_mod, only: gpu_active, G_d, g_dev_ok, GT0_d, G0T_d, GTT_d, udv_U, udv_V, udv_D, udv_L, udw_U, udw_V, udw_D, udw_L, &
        &                   info_line, gpu_env_get, gpu_env_is, rel_diff, selftest_fail
   Use gpu_wrap_mod, only: gpu_mmthr, gpu_mmthl_m1, gpu_Vslice_R, gpu_Vslice_L
+  Use gpu_update_mod, only: gpu_set_host_sweep, gpu_g_host, gpu_g_host_wrote
+  Use gpu_stab_mod, only: gpu_temper_pre, gpu_temper_post
   Use gpu_stab_mod, only: gpu_stab_on, gpu_stab_tau_dev, gpu_stab_wrapur, gpu_stab_reset_r, dev_prec, k_ident, k_copy_c, k_ct, &
        &                  k_diagabs, k_divrows, say
 #if defined(STAB3)
@@ -88,9 +90,10 @@ Module gpu_tau_mod
   Implicit none
 
   Private
-  Public :: gpu_tau_on, gpu_tau_setup, gpu_tau_finalize, gpu_tau_pass, gpu_tau_selftest
+  Public :: gpu_host_sweep, gpu_tau_on, gpu_tau_setup, gpu_tau_finalize, gpu_tau_pass, gpu_tau_selftest
 
   Logical, Save :: gpu_tau_on = .false.
+  Logical, Save :: hs_stab = .false., hs_tau = .false.      ! gpu_host_sweep: saved device switches
   Integer, Save :: t_N = 0, t_N2 = 0, t_nfe = 0, t_lw = 0
   Complex (Kind=Kind(0.d0)), Parameter :: z1 = (1.d0, 0.d0), z0 = (0.d0, 0.d0)
 
@@ -113,6 +116,39 @@ Module gpu_tau_mod
   Integer, Save :: prec_k = 0
 
 Contains
+
+!--------------------------------------------------------------------
+!> @brief
+!> Host fallback for the updates that act inside the sweep on the host G (sequential MALA, global tau MALA).
+!> @details
+!> on = .true.: the host walker becomes current (as before the tempering exchange), the device stabilisation, the device tau pass
+!> and the device update path are switched off, so Sweep_up / Sweep_down run their host code (device observables are off with
+!> gpu_stab_on, the host Obser measures).  on = .false.: the switches are restored and the fields, stacks and G go back to the
+!> device (gpu_temper_post).  No device speed-up for those sweeps; the results are those of the CPU path.
+!> @param[inout] walker the active walker
+!> @param[in] on .true. before the sweeps, .false. after them
+!--------------------------------------------------------------------
+  Subroutine gpu_host_sweep(walker, on)
+    Implicit none
+    Type (qmc_walker_t), intent(inout) :: walker
+    Logical, intent(in) :: on
+    if (.not. gpu_active) return
+    if (on) then
+       if (gpu_stab_on) then
+          call gpu_temper_pre(walker)
+       else
+          call gpu_g_host(walker%GR)
+       endif
+       hs_stab = gpu_stab_on; hs_tau = gpu_tau_on
+       gpu_stab_on = .false.; gpu_tau_on = .false.
+       call gpu_set_host_sweep(.true.)
+    else
+       call gpu_set_host_sweep(.false.)
+       gpu_stab_on = hs_stab; gpu_tau_on = hs_tau
+       call gpu_temper_post(walker)
+       if (.not. gpu_stab_on) call gpu_g_host_wrote()
+    endif
+  end subroutine gpu_host_sweep
 
 !--------------------------------------------------------------------
 !> @brief

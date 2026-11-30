@@ -50,6 +50,7 @@ def compare(a, b, strict, tol, confout_numeric=False):
 def edit_parameters(path, edits):
     t = open(path).read()
     for key, val in edits.items():
+        if key.startswith("_"): continue   # harness keys (_temp_key), not parameters
         t, n = re.subn(r"(?mi)^(%s\s*=\s*)[^\s!]+" % re.escape(key), r"\g<1>%s" % val, t)   # every namelist that has the key
         if n == 0:   # new key of &VAR_QMC
             t, n = re.subn(r"(?m)^(Ltau\s*=)", "%s = %s\n\\g<1>" % (key, val), t, count=1)
@@ -67,7 +68,8 @@ def prepare(d, start, edits, groups=0):
     for k in range(groups):
         os.makedirs(os.path.join(d, "Temp_%d" % k))
         shutil.copy(os.path.join(d, "parameters"), os.path.join(d, "Temp_%d" % k, "parameters"))
-        edit_parameters(os.path.join(d, "Temp_%d" % k, "parameters"), {"ham_U": "%.1fd0" % (4.0 - 0.5 * k)})
+        tk = edits.get("_temp_key")   # replicas differ in this parameter: ham_K = 1 + 0.5 k (action only, Z2_Matter) instead of ham_U = 4 - 0.5 k
+        edit_parameters(os.path.join(d, "Temp_%d" % k, "parameters"), {tk: "%.1fd0" % (1.0 + 0.5 * k)} if tk else {"ham_U": "%.1fd0" % (4.0 - 0.5 * k)})
         if groups:
             edit_parameters(os.path.join(d, "parameters"), {"mpi_per_parameter_set": "1"})
 

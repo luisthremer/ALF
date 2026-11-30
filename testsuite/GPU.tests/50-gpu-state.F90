@@ -24,7 +24,7 @@ Program Test_gpu_state
   Use QMC_runtime_var, only: set_QMC_runtime_default_var, set_ham_name, set_Nwrap, set_Ltau, get_Nwrap, &
        &                     set_Langevin, set_HMC, set_Global_moves, set_Global_tau_moves, set_N_Global_tau, &
        &                     set_Propose_S0, set_Sequential_MALA, set_Global_MALA_moves, set_Global_tau_MALA_moves, &
-       &                     set_N_Global_tau_MALA, set_default_global_tau_sampling, set_NSweep, set_NBin
+       &                     set_N_Global_tau_MALA, set_default_global_tau_sampling, set_NSweep, set_NBin, set_Sequential_scheme, set_N_delay
   Use qmc_setup_mod, only: Setup_model, Setup_fields, Setup_update_schemes, Setup_gpu, Finalize_gpu
   Use qmc_walker_mod, only: qmc_walker_t, Walker_layout, Walker_alloc, Walker_dealloc
   Use UDV_State_mod, only: UDV_State
@@ -279,17 +279,15 @@ contains
   end Subroutine test_roundtrip
 
   !> One unsupported option after the other (the set-up leaves the settings unlocked): gpu_supported must say no, with
-  !> the reason of that option; with the option off again it must say yes.  Builds that refuse everything (tempering
-  !> without PP on GPU=amd, STAB1/2; STAB3 on GPU=amd) refuse with their own reason.
+  !> the reason of that option; with the option off again it must say yes.  Builds that refuse everything (STAB1/2; STAB3
+  !> on GPU=amd) refuse with their own reason.
   Subroutine test_refusals()
     Character (len=256) :: reason
     Character (len=64) :: build_reason
     Logical :: ok
     Type (Operator), dimension(:,:), allocatable :: Op_T, Op_V
     build_reason = ''
-#if defined(TEMPERING) && !defined(PARALLEL_PARAMS) && defined(ALF_LA_HIP)
-    build_reason = 'tempering'
-#elif defined(STAB1) || defined(STAB2)
+#if defined(STAB1) || defined(STAB2)
     build_reason = 'STAB1/STAB2'
 #elif defined(STAB3) && defined(ALF_LA_HIP)
     build_reason = 'STAB3 is not supported on GPU=amd'
@@ -300,40 +298,42 @@ contains
     else
        Call check(.not. ok .and. index(reason, trim(build_reason)) > 0, 'build-wide refusal: '//trim(reason))
     endif
-    ! P2.6 (p26-langevin): Langevin runs on the device path (not yet on GPU=intel); HMC is refused
-#if defined(ALF_LA_ONEMKL)
-    Call refuse('Langevin', 'Langevin')
-#else
+    ! rf-intel / rf-amd / rf-intel2: Langevin, HMC, Global_moves, all MALA flags, Propose_S0 and (but on GPU=amd) global tau moves are accepted
     Call accept_opt('Langevin')
+#if defined(TEMPERING) && !defined(PARALLEL_PARAMS)
+    ! tempering exchange: HMC starts from stale forces and determinant (KNOWN_ISSUES L1)
+    Call refuse('HMC', 'KNOWN_ISSUES L1')
+#else
+    Call accept_opt('HMC')
 #endif
-    Call refuse('HMC', 'HMC')
-    Call refuse('Global_moves', 'Global_moves')
-#if defined(ALF_LA_HIP) || defined(ALF_LA_ONEMKL)
-    Call refuse('Global_tau_moves', 'not yet checked on GPU=amd and GPU=intel')
-    Call refuse('N_Global_tau', 'not yet checked on GPU=amd and GPU=intel')
-    Call refuse('Propose_S0', 'not yet checked on GPU=amd and GPU=intel')
+    Call accept_opt('Global_moves')
+    Call refuse('HMC+Global_moves', 'KNOWN_ISSUES L1')
+    Call refuse('N_delay=-1', 'timed automatic N_delay')
+#if defined(ALF_LA_HIP)
+    Call refuse('Global_tau_moves', 'KNOWN_ISSUES R6')
+    Call refuse('N_Global_tau', 'KNOWN_ISSUES R6')
 #else
     Call accept_opt('Global_tau_moves')
     Call accept_opt('N_Global_tau')
-    Call accept_opt('Propose_S0')
 #endif
-    Call refuse('Sequential_MALA', 'MALA')
-    Call refuse('Global_MALA_moves', 'MALA')
-    Call refuse('Global_tau_MALA_moves', 'MALA')
-    Call refuse('N_Global_tau_MALA', 'MALA')
-    ! projector code: a toy model flagged as projector; refused only on GPU=amd (R2) and GPU=intel (not checked yet), before any
-    ! operator is looked at; elsewhere the projector is not a refusal reason
+    Call accept_opt('Propose_S0')
+    Call accept_opt('Sequential_MALA')
+    Call accept_opt('Global_MALA_moves')
+    Call accept_opt('Global_tau_MALA_moves')
+    Call accept_opt('N_Global_tau_MALA')
+    ! projector code: a toy model flagged as projector; the projector is not a refusal reason on any backend (rf-intel, rf-amd)
     Call Clear_Ham_state()
     Allocate(Op_T(0,2), Op_V(0,2))
     Call Set_model_for_testing(4, 2, 1, 10, 0, .true., .false., Op_T, Op_V)
     Call Setup_flavor_map()
     ok = gpu_supported(reason)
     If (len_trim(build_reason) == 0) then
-#if defined(ALF_LA_HIP) || defined(ALF_LA_ONEMKL)
-       Call check(.not. ok .and. index(reason, 'projector') > 0, 'projector refused (this backend): '//trim(reason))
-#else
        Call check(index(reason, 'projector') == 0, 'projector not refused: '//trim(reason))
-#endif
+       ! projector with Langevin and Ltau = 1 (the set-up has Ltau = 1): Tau_p reads udvl/udvr the device reset does not fetch (KNOWN_ISSUES L2)
+       Call switch('Langevin', .true.)
+       ok = gpu_supported(reason)
+       Call check(.not. ok .and. index(reason, 'KNOWN_ISSUES L2') > 0, 'projector + Langevin + Ltau = 1 refused: '//trim(reason))
+       Call switch('Langevin', .false.)
     else
        Call check(.not. ok .and. index(reason, trim(build_reason)) > 0, 'projector (build-wide): '//trim(reason))
     endif
@@ -345,9 +345,7 @@ contains
     Character (len=64) :: build_reason
     Logical :: ok
     build_reason = expected
-#if defined(TEMPERING) && !defined(PARALLEL_PARAMS) && defined(ALF_LA_HIP)
-    build_reason = 'tempering'
-#elif defined(STAB1) || defined(STAB2)
+#if defined(STAB1) || defined(STAB2)
     build_reason = 'STAB1/STAB2'
 #elif defined(STAB3) && defined(ALF_LA_HIP)
     build_reason = 'STAB3 is not supported on GPU=amd'
@@ -366,9 +364,7 @@ contains
     Character (len=64) :: build_reason
     Logical :: ok
     build_reason = ''
-#if defined(TEMPERING) && !defined(PARALLEL_PARAMS)
-    build_reason = 'tempering'
-#elif defined(STAB1) || defined(STAB2)
+#if defined(STAB1) || defined(STAB2)
     build_reason = 'STAB1/STAB2'
 #elif defined(STAB3) && defined(ALF_LA_HIP)
     build_reason = 'STAB3 is not supported on GPU=amd'
@@ -392,6 +388,13 @@ contains
     Select case (option)
     Case ('Langevin');              Call set_Langevin(on)
     Case ('HMC');                   Call set_HMC(on)
+    Case ('HMC+Global_moves');      Call set_HMC(on); Call set_Global_moves(on)
+    Case ('N_delay=-1')
+       If (on) then
+          Call set_Sequential_scheme('delayed'); Call set_N_delay(-1)
+       else
+          Call set_Sequential_scheme('standard'); Call set_N_delay(0)
+       endif
     Case ('Global_moves');          Call set_Global_moves(on)
     Case ('Global_tau_moves');      Call set_Global_tau_moves(on)
     Case ('N_Global_tau');          Call set_N_Global_tau(n)

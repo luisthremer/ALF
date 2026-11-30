@@ -485,7 +485,7 @@ Contains
     ! fault values: an unknown or unparsable value is an error in every run
     If (gpu_env_get('ALF_GPU_FAULT', v)) then
        Select case (trim(v))
-       Case ('hop', 'hopc', 'vexp', 'nan', 'order', 'upd', 'nsig', 'obs', 'temper', 'gtau', 'walker')
+       Case ('hop', 'hopc', 'vexp', 'nan', 'order', 'upd', 'nsig', 'obs', 'temper', 'gtau', 'walker', 'lang')
        Case default
           Call env_fail('GPU fault value invalid: ALF_GPU_FAULT='//trim(v))
        End Select
@@ -589,18 +589,28 @@ Contains
        reason = 'global tau moves are not supported on GPU=amd (KNOWN_ISSUES R6)'; return
     endif
 #endif
-    ! P2.6 (p26-langevin): Langevin runs on the device path (force pass and storage reset in gpu_langevin_mod); HMC not yet
+    ! KNOWN_ISSUES L2: projector with Langevin, HMC or global MALA and Ltau = 1: the host Tau_p reads udvl / udvr that gpu_lang_reset does not fetch
+    ! (wrong time-displaced and equal-time results on GPU=host; found by rf-intel2, also with Langevin on the base line)
+    if (Projector .and. get_Ltau() == 1 .and. (get_Langevin() .or. get_HMC() .or. get_Global_MALA_moves())) then
+       reason = 'projector with Langevin, HMC or global MALA and Ltau = 1: stale host udvl/udvr in Tau_p (KNOWN_ISSUES L2)'; return
+    endif
+    ! KNOWN_ISSUES L1 (CPU path, pre-existing): HMC_update leaves L_Forces = .true. and does not reset it when another update changes the fields
+    ! before the next call (Global_Updates, tempering exchange); the next HMC step then reuses the forces and the determinant of the old
+    ! configuration.  The device path inherits that, so these combinations stay refused (byte-identical to the CPU path).  (Langevin mode switches
+    ! Global_moves and the exchange off, apply_Langevin_overrides, so it cannot meet them.)
+    if (get_HMC() .and. get_Global_moves()) then
+       reason = 'HMC with Global_moves: stale forces and determinant after the global update (KNOWN_ISSUES L1)'; return
+    endif
+#if defined(TEMPERING) && !defined(PARALLEL_PARAMS)
     if (get_HMC()) then
-       reason = 'HMC is not supported on the GPU path'; return
+       reason = 'HMC with the tempering exchange: stale forces and determinant after the exchange (KNOWN_ISSUES L1)'; return
     endif
-    ! Global_moves: the host-fallback hook (Global_Updates on the host, udv / G / fields uploaded) waits for a model that needs it
-    if (get_Global_moves()) then
-       reason = 'global moves (Global_moves) are not supported on the GPU path: no device-path model implements Global_move ' &
-            & //'(Hubbard only for type-3 fields)'; return
-    endif
-    if (get_Sequential_MALA() .or. get_Global_MALA_moves() .or. get_Global_tau_MALA_moves() .or. get_N_Global_tau_MALA() > 0) then
-       reason = 'MALA updates are not supported on the GPU path'; return
-    endif
+#endif
+    ! P2.6 (p26-langevin): Langevin runs on the device path (force pass and storage reset in gpu_langevin_mod); HMC = leapfrog of
+    ! those two, the determinants are the host Compute_Fermion_Det on a storage rebuilt on the host (Langevin_HMC_mod)
+    ! Global_moves: Global_Updates stays host code; main.F90 brackets it with gpu_temper_pre / gpu_temper_post (as the tempering exchange)
+    ! MALA: global MALA (Scheme_MALA) = force pass + storage reset on the device, host determinants (like HMC); sequential MALA and global
+    ! tau MALA act inside the sweep on the host G: main.F90 runs those sweeps as host sweeps (gpu_host_sweep, no device speed-up)
     scheme = str_to_upper(trim(adjustl(get_Sequential_scheme())))
     if (get_N_delay() < 0 .and. scheme /= 'STANDARD') then
        ! Timed automatic N_delay: lowrank_update_mod times candidate values at run time; the device path uses the one N_delay
