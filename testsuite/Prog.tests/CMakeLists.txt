@@ -365,6 +365,23 @@ foreach(case_msg "nsweep|NSweep must be >= 1" "lobs|LOBS_ST > LOBS_EN" "projecto
     PASS_REGULAR_EXPRESSION "${case_regex}" TIMEOUT 60)
 endforeach()
 
+# A namelist missing in the parameters file must stop with the file and the namelist name (KNOWN_ISSUES.md, Z10).
+# (with PARALLEL_PARAMS the file is Temp_<g>/parameters, which a unit test does not have)
+if(NOT "${FLAG_LIST}" MATCHES "-DPARALLEL_PARAMS")
+  file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/42-namelist.run")
+  if("${FLAG_LIST}" MATCHES "-DMPI")
+    add_test(NAME 42-QMC-runtime-checks-fail-namelist
+      COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 1 ${MPIEXEC_PREFLAGS}
+        $<TARGET_FILE:42-QMC-runtime-checks-fail> ${MPIEXEC_POSTFLAGS} namelist
+      WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/42-namelist.run")
+  else()
+    add_test(NAME 42-QMC-runtime-checks-fail-namelist COMMAND 42-QMC-runtime-checks-fail namelist
+      WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/42-namelist.run")
+  endif()
+  set_tests_properties(42-QMC-runtime-checks-fail-namelist PROPERTIES
+    PASS_REGULAR_EXPRESSION "cannot read namelist &VAR_QMC from file parameters" TIMEOUT 60)
+endif()
+
 # Unit test for the communication layer comm_mod (Libraries/Modules).
 add_executable(39-comm-mod 39-comm-mod.F90)
 target_compile_options(39-comm-mod PRIVATE ${FLAG_LIST})

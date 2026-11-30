@@ -1053,11 +1053,12 @@ Module QMC_runtime_var
         subroutine read_and_broadcast_TEMPERING_var()
 
           use iso_fortran_env, only: error_unit
-          use runtime_error_mod, only: Terminate_on_error, ERROR_FILE_NOT_FOUND
+          use runtime_error_mod, only: Terminate_on_error, ERROR_FILE_NOT_FOUND, Check_namelist_read
 
           implicit none
 
           Integer :: ierr, irank
+          Character (len=256) :: iomsg
 
           mpi_per_parameter_set = 1   ! Default value
           Tempering_calc_det = .true. ! Default value
@@ -1069,7 +1070,8 @@ Module QMC_runtime_var
               WRITE(error_unit,*) 'main: unable to open <parameters>',ierr
               CALL Terminate_on_error(ERROR_FILE_NOT_FOUND,__FILE__,__LINE__)
             END IF
-            READ(5,NML=VAR_TEMP)
+            READ(5,NML=VAR_TEMP,IOSTAT=ierr,IOMSG=iomsg)
+            Call Check_namelist_read(ierr, iomsg, 'parameters', 'VAR_TEMP', __FILE__, __LINE__)
             CLOSE(5)
           END IF
           CALL MPI_BCAST(N_exchange_steps        ,1,MPI_INTEGER,0,MPI_COMM_WORLD,ierr)
@@ -1084,7 +1086,7 @@ Module QMC_runtime_var
         subroutine read_and_broadcast_QMC_var_and_ham_name(Group_Comm)
 
           use iso_fortran_env, only: error_unit
-          use runtime_error_mod, only: Terminate_on_error, ERROR_FILE_NOT_FOUND, Check_finite_parameter
+          use runtime_error_mod, only: Terminate_on_error, ERROR_FILE_NOT_FOUND, Check_finite_parameter, Check_namelist_read
 
           implicit none
 
@@ -1092,6 +1094,7 @@ Module QMC_runtime_var
 
           integer :: ierr
           Character (len=64) :: file_para
+          Character (len=256) :: iomsg
 #ifdef MPI
           Integer :: MPI_COMM_i, irank, irank_g, Isize_g, igroup
 
@@ -1119,9 +1122,11 @@ Module QMC_runtime_var
                WRITE(error_unit,*) 'main: unable to open <parameters>', file_para, ierr
                CALL Terminate_on_error(ERROR_FILE_NOT_FOUND,__FILE__,__LINE__)
              END IF
-             READ(5,NML=VAR_QMC)
+             READ(5,NML=VAR_QMC,IOSTAT=ierr,IOMSG=iomsg)
+             Call Check_namelist_read(ierr, iomsg, file_para, 'VAR_QMC', __FILE__, __LINE__)
              REWIND(5)
-             READ(5,NML=VAR_HAM_NAME)
+             READ(5,NML=VAR_HAM_NAME,IOSTAT=ierr,IOMSG=iomsg)
+             Call Check_namelist_read(ierr, iomsg, file_para, 'VAR_HAM_NAME', __FILE__, __LINE__)
              CLOSE(5)
              ! NaN or Inf in a real parameter: e.g. Amplitude = Inf freezes the chain with return code 0 (KNOWN_ISSUES.md)
              Call Check_finite_parameter([CPU_MAX], "VAR_QMC", "CPU_MAX")
