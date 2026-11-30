@@ -589,11 +589,6 @@ Contains
        reason = 'global tau moves are not supported on GPU=amd (KNOWN_ISSUES R6)'; return
     endif
 #endif
-    ! KNOWN_ISSUES PJ1: projector with Langevin, HMC or global MALA and Ltau = 1: the host Tau_p reads udvl / udvr that gpu_lang_reset does not fetch
-    ! (wrong time-displaced and equal-time results on GPU=host; found by rf-intel2, also with Langevin on the base line)
-    if (Projector .and. get_Ltau() == 1 .and. (get_Langevin() .or. get_HMC() .or. get_Global_MALA_moves())) then
-       reason = 'projector with Langevin, HMC or global MALA and Ltau = 1: stale host udvl/udvr in Tau_p (KNOWN_ISSUES PJ1)'; return
-    endif
     ! HMC with Global_moves or the tempering exchange: the stale-L_Forces bug of the CPU path (HF1) is fixed in qmc_driver_mod (353dc55b), so these combinations
     ! run on the device path as on the CPU path.
     ! P2.6 (p26-langevin): Langevin runs on the device path (force pass and storage reset in gpu_langevin_mod); HMC = leapfrog of

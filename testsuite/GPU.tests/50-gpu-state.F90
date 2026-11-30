@@ -325,10 +325,10 @@ contains
     ok = gpu_supported(reason)
     If (len_trim(build_reason) == 0) then
        Call check(index(reason, 'projector') == 0, 'projector not refused: '//trim(reason))
-       ! projector with Langevin and Ltau = 1 (the set-up has Ltau = 1): Tau_p reads udvl/udvr the device reset does not fetch (KNOWN_ISSUES PJ1)
+       ! projector with Langevin and Ltau = 1 (the set-up has Ltau = 1) runs since PJ1 is fixed (host Tau_p gets udvst with N_part columns)
        Call switch('Langevin', .true.)
        ok = gpu_supported(reason)
-       Call check(.not. ok .and. index(reason, 'KNOWN_ISSUES PJ1') > 0, 'projector + Langevin + Ltau = 1 refused: '//trim(reason))
+       Call check(index(reason, 'projector') == 0, 'projector + Langevin + Ltau = 1 not refused: '//trim(reason))
        Call switch('Langevin', .false.)
     else
        Call check(.not. ok .and. index(reason, trim(build_reason)) > 0, 'projector (build-wide): '//trim(reason))

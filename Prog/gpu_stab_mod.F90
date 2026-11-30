@@ -477,6 +477,13 @@ Contains
     Implicit none
     Integer, intent(in) :: nst, nfe
     Class (UDV_State), intent(inout) :: ust
+    if (s_proj) then
+       ! projector (KNOWN_ISSUES PJ1): the host Tau_p reads U of udvst with N_part columns; no V, D unused by CGRP (as gpu_stab_exchange)
+       !$omp target update from(udv_U(:,1:s_nc(nfe),nst,nfe))
+       ust%U = udv_U(:,1:s_nc(nfe),nst,nfe)
+       ust%side = 'l'
+       return
+    endif
     !$omp target update from(udv_U(:,:,nst,nfe), udv_V(:,:,nst,nfe))
     ust%U = udv_U(:,:,nst,nfe)
     ust%V = udv_V(:,:,nst,nfe)
@@ -760,6 +767,29 @@ Contains
 !====================================================================
 !  CGR
 !====================================================================
+#if !(defined(STAB3) || defined(STABLOG))
+  !> @brief H2 on the device path: the CGR phase is not finite; names the largest finite scales of the two UDV states (D->H, failure path only) and the LOG build, stops.
+  !> @details Same cause and message as CGR_check_overflow of cgr1_mod (the default stabilisation forms DR(i) VR VL DL(j) in k_tpup, which leaves the double range at
+  !> Beta of order 30 at U = 8). No check on the hot path: the phase is already on the host.
+  Subroutine h2_overflow_stop(nfe)
+    Implicit none
+    Integer, intent(in) :: nfe
+    Integer :: i
+    Real (Kind=Kind(0.d0)) :: xr, xl
+    !$omp target update from(udw_D(:,1:2,nfe))
+    xr = 0.d0; xl = 0.d0
+    do i = 1, s_N
+       if (Control_Is_Finite(abs(udw_D(i,2,nfe)))) xr = max(xr, abs(udw_D(i,2,nfe)))
+       if (Control_Is_Finite(abs(udw_D(i,1,nfe)))) xl = max(xl, abs(udw_D(i,1,nfe)))
+    enddo
+    write(error_unit,'(A)') 'CGR (GPU path): the determinant phase is not finite; most likely the scaled matrix of the default stabilisation overflowed (H2).'
+    write(error_unit,'(A,ES11.3E3,A,ES11.3E3)') '     largest finite scales: right ', xr, ', left ', xl
+    write(error_unit,'(A)') '     The inverse temperature is too large for the default stabilisation: configure with LOG (log scales, works on such inputs) or reduce Beta, U or Nwrap.'
+    call info_line('GPU error: non-finite CGR phase, scaled matrix overflow (H2)')
+    call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+  end subroutine h2_overflow_stop
+#endif
+
 !--------------------------------------------------------------------
 !> @brief
 !> CGR(Phase, NVAR, GRUP, udvr, udvl) of cgr1_mod for the device states of flavour nfe (udvl = slot 1, udvr = slot 2).
@@ -820,6 +850,10 @@ Contains
     ! D->H: the phase (16 B)
     !$omp target update from(st_c(3:3))
     phase = st_c(3)
+#if !(defined(STAB3) || defined(STABLOG))
+    ! H2 (KNOWN_ISSUES): a non-finite phase of the default stabilisation at large Beta comes from the overflow of the scaled matrix DR VR VL DL (k_tpup)
+    if (.not. s_proj .and. .not. (Control_Is_Finite(real(phase)) .and. Control_Is_Finite(aimag(phase)))) call h2_overflow_stop(nfe)
+#endif
     call Control_Check_Phase(phase)
     if (sess) then
        ! the new G becomes the device Green function (device to device)
