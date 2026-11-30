@@ -1,0 +1,54 @@
+serial	mz-gtau-N3	refused:global tau moves	refused	INACTIVE	OK	global tau moves are not supported on GPU=amd (KNOWN_ISSUES R6)	max scaled diff 0.00e+00 (tol 1.2e-08), 31 files	0.5s/0.4s	
+serial	mz-gtau-range	refused:global tau moves	refused	INACTIVE	OK	global tau moves are not supported on GPU=amd (KNOWN_ISSUES R6)	max scaled diff 0.00e+00 (tol 2.3e-08), 31 files	0.5s/0.4s	
+serial	mz-gtau-range-delayed-N4	refused:global tau moves	refused	INACTIVE	OK	global tau moves are not supported on GPU=amd (KNOWN_ISSUES R6)	max scaled diff 0.00e+00 (tol 2.3e-08), 31 files	0.5s/0.5s	
+serial	mz-gtau-range-submatrix-N4	refused:global tau moves	refused	INACTIVE	OK	global tau moves are not supported on GPU=amd (KNOWN_ISSUES R6)	max scaled diff 0.00e+00 (tol 2.3e-08), 31 files	0.6s/0.6s	
+serial	z2-gtau	refused:global tau moves	refused	INACTIVE	OK	global tau moves are not supported on GPU=amd (KNOWN_ISSUES R6)	max scaled diff 0.00e+00 (tol 1.0e-11), 21 files	0.5s/0.4s	
+serial	z2-gtau-delayed-N4	refused:global tau moves	refused	INACTIVE	OK	global tau moves are not supported on GPU=amd (KNOWN_ISSUES R6)	max scaled diff 0.00e+00 (tol 1.0e-11), 21 files	0.5s/0.3s	
+serial	mz-propose-s0	works	works	ACTIVE	OK		max scaled diff 2.66e-10 (tol 2.0e-08), 31 files	33.6s/0.4s	
+serial	mz-propose-s0-delayed-N4	works	works	ACTIVE	OK		max scaled diff 2.66e-10 (tol 2.0e-08), 31 files	19.1s/0.6s	
+serial	mz-propose-s0-submatrix-N4	works	works	ACTIVE	OK		max scaled diff 2.66e-10 (tol 2.0e-08), 31 files	9.4s/0.5s	
+serial	z2-propose-s0	works	works	ACTIVE	OK		max scaled diff 8.22e-15 (tol 1.0e-11), 21 files	7.4s/0.3s	
+serial	proj-mz	works	works	ACTIVE	OK		max scaled diff 3.33e-10 (tol 3.8e-09), 31 files	36.9s/0.4s	
+serial	proj-su2	works	works	ACTIVE	OK		max scaled diff 8.36e-14 (tol 1.0e-11), 23 files	18.9s/0.4s	
+serial	proj-mz-ltau0	works	works	ACTIVE	OK		max scaled diff 3.33e-10 (tol 3.4e-09), 21 files	36.6s/0.4s	
+serial	proj-mz-delayed-N4	works	works	ACTIVE	OK		max scaled diff 3.29e-10 (tol 3.8e-09), 31 files	18.3s/0.5s	
+serial	proj-su2-submatrix-N4	works	works	ACTIVE	OK		max scaled diff 8.56e-14 (tol 1.0e-11), 23 files	4.7s/0.4s	
+serial	proj-su2-nwrap25	works	works	ACTIVE	OK		max scaled diff 1.66e-10 (tol 2.7e-09), 23 files	18.9s/0.4s	
+serial	proj-su2-theta5	works	works	ACTIVE	OK		max scaled diff 3.59e-13 (tol 1.0e-11), 23 files	34.3s/0.5s	
+serial	mod-plain-vanilla-proj	works	works	ACTIVE	OK		max scaled diff 1.48e-12 (tol 1.5e-10), 21 files	120.1s/0.6s	
+serial	hub-mz-4x4	works	works	ACTIVE	OK		max scaled diff 2.66e-10 (tol 2.0e-08), 31 files	34.3s/0.5s	
+serial	fault-gtau	refused:global tau moves	refused	INACTIVE	OK	global tau moves are not supported on GPU=amd (KNOWN_ISSUES R6)	max scaled diff 0.00e+00 (tol 1.0e-11), 21 files	0.4s/0.4s	negative control cannot act while the feature is refused
+TEMPERING-np2	tp-mz-std	works	works	ACTIVE	OK		max scaled diff 9.11e-11 (tol 2.8e-09), 64 files	39.5s/0.7s	
+TEMPERING-np2	tp-mz-dly4	works	works	ACTIVE	OK		max scaled diff 9.11e-11 (tol 2.8e-09), 64 files	21.6s/0.7s	
+TEMPERING-np2	tp-mz-sub4	works	works	ACTIVE	OK		max scaled diff 9.11e-11 (tol 2.8e-09), 64 files	10.6s/0.7s	
+TEMPERING-np2	tp-su2-sub4	works	works	ACTIVE	OK		max scaled diff 3.00e-13 (tol 1.0e-11), 48 files	8.0s/0.7s	
+TEMPERING-np2	tp-mz-ltau0	works	works	ACTIVE	OK		max scaled diff 3.08e-11 (tol 2.2e-09), 44 files	35.8s/0.6s	
+TEMPERING-np2	tp-mz-nex3	works	works	ACTIVE	OK		max scaled diff 1.17e-10 (tol 2.3e-09), 64 files	39.7s/0.7s	
+TEMPERING-np2	tp-mz-nodet	stops	stops	ACTIVE	OK		exit codes active 3, disabled 3; You may or may not see output from other processes, depending on | exactly when Open MPI kills them. | --------------------------------------------------------------------------	8.4s/0.6s	S0-only weight is wrong for Hubbard U replicas: the CPU path stops too (unstable); both paths must stop alike
+TEMPERING-np2	tp-sp-sub4	works	works	ACTIVE	OK		max scaled diff 8.72e-11 (tol 2.2e-09), 44 files	24.9s/1.0s	P2.6 model (Spin_Peierls 6x6)
+TEMPERING-np2	tp-mz-8x8-sub16	works	works	ACTIVE	OK		max scaled diff 2.01e-10 (tol 3.2e-09), 64 files	12.9s/2.6s	bigger (device runs)
+TEMPERING-np2	tp-neg-temper	FAIL	FAIL	ACTIVE	OK		exit codes active 3, disabled 0; You may or may not see output from other processes, depending on | exactly when Open MPI kills them. | --------------------------------------------------------------------------	3.7s/0.8s	negative control: stale nsigma_d after the exchange
+STAB3	kondo-std	refused	refused	INACTIVE	OK	STAB3 is not supported on GPU=amd (KNOWN_ISSUES R2, R5: NaN in the tau observables)	max scaled diff 0.00e+00 (tol 1.1e-10), 31 files	0.6s/0.6s	
+STAB3	kondo-dly4	refused	refused	INACTIVE	OK	STAB3 is not supported on GPU=amd (KNOWN_ISSUES R2, R5: NaN in the tau observables)	max scaled diff 0.00e+00 (tol 1.1e-10), 31 files	0.6s/0.7s	
+STAB3	kondo-dly16	refused	refused	INACTIVE	OK	STAB3 is not supported on GPU=amd (KNOWN_ISSUES R2, R5: NaN in the tau observables)	max scaled diff 0.00e+00 (tol 1.1e-10), 31 files	0.6s/0.7s	
+STAB3	kondo-sub4	refused	refused	INACTIVE	OK	STAB3 is not supported on GPU=amd (KNOWN_ISSUES R2, R5: NaN in the tau observables)	max scaled diff 0.00e+00 (tol 1.1e-10), 31 files	0.6s/0.6s	
+STAB3	tV-std	refused	refused	INACTIVE	OK	STAB3 is not supported on GPU=amd (KNOWN_ISSUES R2, R5: NaN in the tau observables)	max scaled diff 0.00e+00 (tol 1.0e-11), 17 files	0.4s/0.4s	
+STAB3	tV-dly4	refused	refused	INACTIVE	OK	STAB3 is not supported on GPU=amd (KNOWN_ISSUES R2, R5: NaN in the tau observables)	max scaled diff 0.00e+00 (tol 1.0e-11), 17 files	0.5s/0.5s	
+STAB3	tV-dly16	refused	refused	INACTIVE	OK	STAB3 is not supported on GPU=amd (KNOWN_ISSUES R2, R5: NaN in the tau observables)	max scaled diff 0.00e+00 (tol 1.0e-11), 17 files	0.5s/0.5s	
+STAB3	tV-sub4	refused	refused	INACTIVE	OK	STAB3 is not supported on GPU=amd (KNOWN_ISSUES R2, R5: NaN in the tau observables)	max scaled diff 0.00e+00 (tol 1.0e-11), 17 files	0.4s/0.4s	
+STAB3	sp-std	refused	refused	INACTIVE	OK	STAB3 is not supported on GPU=amd (KNOWN_ISSUES R2, R5: NaN in the tau observables)	max scaled diff 0.00e+00 (tol 2.9e-09), 21 files	0.7s/0.7s	
+STAB3	sp-dly4	refused	refused	INACTIVE	OK	STAB3 is not supported on GPU=amd (KNOWN_ISSUES R2, R5: NaN in the tau observables)	max scaled diff 0.00e+00 (tol 2.5e-09), 21 files	0.7s/0.7s	
+STAB3	sp-dly16	refused	refused	INACTIVE	OK	STAB3 is not supported on GPU=amd (KNOWN_ISSUES R2, R5: NaN in the tau observables)	max scaled diff 0.00e+00 (tol 2.0e-09), 21 files	0.8s/0.8s	
+STAB3	sp-sub4	refused	refused	INACTIVE	OK	STAB3 is not supported on GPU=amd (KNOWN_ISSUES R2, R5: NaN in the tau observables)	max scaled diff 0.00e+00 (tol 3.2e-09), 21 files	0.8s/0.8s	
+STAB3	tV-std-tau	refused	refused	INACTIVE	OK	STAB3 is not supported on GPU=amd (KNOWN_ISSUES R2, R5: NaN in the tau observables)	max scaled diff 0.00e+00 (tol 1.0e-11), 23 files	0.4s/0.4s	
+STAB3	hub-mz-4x4	refused	refused	INACTIVE	OK	STAB3 is not supported on GPU=amd (KNOWN_ISSUES R2, R5: NaN in the tau observables)	max scaled diff 0.00e+00 (tol 2.0e-08), 31 files	0.4s/0.5s	
+STAB3	hub-dly4	refused	refused	INACTIVE	OK	STAB3 is not supported on GPU=amd (KNOWN_ISSUES R2, R5: NaN in the tau observables)	max scaled diff 0.00e+00 (tol 2.0e-08), 31 files	0.4s/0.4s	
+STAB3	hub-sub4	refused	refused	INACTIVE	OK	STAB3 is not supported on GPU=amd (KNOWN_ISSUES R2, R5: NaN in the tau observables)	max scaled diff 0.00e+00 (tol 2.0e-08), 31 files	0.4s/0.6s	
+serial	mv-global-tau	refused	refused	INACTIVE	OK	global tau moves are not supported on GPU=amd (KNOWN_ISSUES R6)	max scaled diff 0.00e+00 (tol 6.8e-11), 31 files	0.4s/0.4s	
+serial	mv-propose-S0	works	works	ACTIVE	OK		max scaled diff 2.66e-10 (tol 2.0e-08), 31 files	34.7s/0.4s	
+serial	proj-hubbard	works	works	ACTIVE	OK		max scaled diff 3.33e-10 (tol 3.8e-09), 31 files	36.7s/0.4s	
+serial	mod-plain-vanilla-proj	works	works	ACTIVE	OK		max scaled diff 1.48e-12 (tol 1.5e-10), 21 files	119.0s/0.6s	
+STAB3	stab-mz-4x4	refused:STAB	refused	INACTIVE	OK	STAB3 is not supported on GPU=amd (KNOWN_ISSUES R2, R5: NaN in the tau observables)	max scaled diff 0.00e+00 (tol 2.0e-08), 31 files	0.4s/0.5s	
+STAB3	stab-su2-4x4	refused:STAB	refused	INACTIVE	OK	STAB3 is not supported on GPU=amd (KNOWN_ISSUES R2, R5: NaN in the tau observables)	max scaled diff 0.00e+00 (tol 1.0e-11), 23 files	0.4s/0.4s	
+TEMPERING-np2	temper-mz-4x4	works	works	ACTIVE	OK		max scaled diff 2.02e-10 (tol 6.5e-09), 64 files	39.2s/0.7s	
+TEMPERING-np2	temper-su2-4x4-delayed	works	works	ACTIVE	OK		max scaled diff 5.84e-14 (tol 1.0e-11), 48 files	18.3s/0.6s	
