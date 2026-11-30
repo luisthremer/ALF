@@ -98,7 +98,7 @@ Contains
     Z_norm =  Det(Mat,N_part)
 
     If ( WF_det_out_of_range(Z_norm) ) then
-       ! KNOWN_ISSUES WF: the raw determinant under- or overflowed (large N_part, left and right trial functions of small overlap):
+       ! KNOWN_ISSUES WF: the raw determinant is out of range for the complex power below (large N_part, left and right trial functions of small overlap):
        ! the same Z_norm from log|det| and the phase of an LU decomposition; only then, so every other run is bitwise unchanged
        Z_norm = WF_norm_from_log_det(Mat_save, N_part)
     else
@@ -113,7 +113,7 @@ Contains
   end subroutine WF_overlap
   
 !--------------------------------------------------------------------
-!> @brief True if the raw determinant is zero, Inf or NaN (bit test: -ffast-math drops NaN comparisons).
+!> @brief True if the raw determinant is Inf or NaN (bit test: -ffast-math drops NaN comparisons) or outside 1e-100 .. 1e100 (largest component).
 !--------------------------------------------------------------------
   Logical Function WF_det_out_of_range(Z)
     use iso_fortran_env, only: int64
@@ -121,9 +121,16 @@ Contains
     Complex (Kind=Kind(0.d0)), intent(in) :: Z
     Integer (Kind=int64), parameter :: expmask = int(z'7FF0000000000000', int64)
     Integer (Kind=int64) :: br, bi
+    Real (Kind=Kind(0.d0)) :: Z_max
     br = transfer(real(Z), br)
     bi = transfer(aimag(Z), bi)
-    WF_det_out_of_range = ( iand(br, expmask) == expmask .or. iand(bi, expmask) == expmask .or. abs(Z) < tiny(1.d0) )
+    WF_det_out_of_range = ( iand(br, expmask) == expmask .or. iand(bi, expmask) == expmask )
+    If (.not. WF_det_out_of_range) then
+       ! the complex power below squares the magnitude: components above 1e100 (|Z|^2 overflows on some compilers, e.g. ifort -fp-model fast=2 and gfortran
+       ! -ffast-math already at det ~ 1e-230) or below 1e-100 would give Inf / NaN
+       Z_max = max(abs(real(Z)), abs(aimag(Z)))
+       WF_det_out_of_range = ( Z_max > 1.d100 .or. Z_max < 1.d-100 )
+    endif
   end Function WF_det_out_of_range
 
 !--------------------------------------------------------------------

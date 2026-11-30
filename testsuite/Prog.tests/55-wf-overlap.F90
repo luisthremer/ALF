@@ -15,7 +15,7 @@ Program Test_wf_overlap
   Use iso_fortran_env, only: error_unit, int64
   Implicit none
   Integer, parameter :: dp = Kind(0.d0)
-  Integer :: nfail, ic, N, Np, i, j, k, nrot
+  Integer :: nfail, ic, N, Np, i, j
   Type (WaveFunction) :: WL, WR
   Complex (Kind=dp) :: Z
   Complex (Kind=dp), allocatable :: H(:,:), U(:,:)
