@@ -85,6 +85,11 @@ CASES = [
     ("mz-checkerboard-F", {"Checkerboard": ".F."}, {}, "ok"),
     ("timed-N-1", {"Sequential_scheme": '"delayed"', "N_delay": "-1"}, {}, "inactive:N_delay = -1"),
     ("fault-upd", {}, {"ALF_GPU_DEBUG": "1", "ALF_GPU_FAULT": "upd"}, "fault"),
+    # G6: the same fault must also hit the delayed and submatrix updates (rank-1 and, for Kondo, rank-r accepts)
+    ("fault-upd-delayed", {"Sequential_scheme": '"delayed"', "N_delay": "4"}, {"ALF_GPU_DEBUG": "1", "ALF_GPU_FAULT": "upd"}, "fault"),
+    ("fault-upd-submatrix", {"Sequential_scheme": '"submatrix"', "N_delay": "4"}, {"ALF_GPU_DEBUG": "1", "ALF_GPU_FAULT": "upd"}, "fault"),
+    ("fault-upd-kondo-standard", dict(KONDO), {"ALF_GPU_DEBUG": "1", "ALF_GPU_FAULT": "upd"}, "fault"),   # the rank-r accept of the standard scheme
+    ("fault-upd-kondo-delayed", dict(KONDO, Sequential_scheme='"delayed"', N_delay="4"), {"ALF_GPU_DEBUG": "1", "ALF_GPU_FAULT": "upd"}, "fault"),
     # a wrong pivot permutation of the device decomposition (ALF_GPU_FAULT_STAB=perm) makes G wrong at the first stabilisation: the run
     # must stop with an error (expectation "abort": the active run exits with a non-zero return code)
     ("fault-obs", {}, {"ALF_GPU_DEBUG": "1", "ALF_GPU_FAULT": "obs"}, "fault"),
@@ -338,6 +343,10 @@ def main():
             reason = ""
             if ACTIVE_TEXT not in info:
                 bad_case.append("info of the active run has no ACTIVE line")
+            # G6 negative controls: the low-rank scheme must really have been active (else the standard-path fault would pass them)
+            for key, text in (("delayed", "GPU delayed update: N_delay = "), ("submatrix", "GPU submatrix update: N_delay = ")):
+                if label.startswith("fault-upd-") and key in label and text not in info:
+                    bad_case.append("info of the active run has no '%s' line (low-rank scheme not active)" % text.strip())
             if "ALF_GPU_SELFTEST" in env and "GPU self-test PASSED" not in out:
                 bad_case.append("stdout of the active run has no 'GPU self-test PASSED'")
             if expect in ("ok", "okh", "prec") and "GPU update path: ACTIVE" not in info:

@@ -88,7 +88,7 @@ Module gpu_update_mod
   Implicit none
 
   Private
-  Public :: gpu_upd_enabled, gpu_set_host_sweep, gpu_g_host, gpu_g_host_wrote, gpu_wrapgrup, gpu_wrapgrdo
+  Public :: gpu_upd_enabled, gpu_set_host_sweep, gpu_g_host, gpu_g_host_wrote, gpu_wrapgrup, gpu_wrapgrdo, gpu_upd_finalize
 
   Logical, Save :: checked = .false., enabled = .false.
   Logical, Save :: fault_upd = .false., fault_nsig = .false.     ! negative controls ALF_GPU_FAULT=upd|nsig (debug runs only)
@@ -345,6 +345,20 @@ Contains
 !====================================================================
 !  Host-side orchestration
 !====================================================================
+!> Frees the device arrays of this module (GSD): the copy G_st_d of the global tau moves and the scratch of the rank-r update.
+!> Called by Finalize_gpu before gpu_state_finalize; no-op if they were never allocated.
+  Subroutine gpu_upd_finalize()
+    Implicit none
+    if (allocated(G_st_d)) then
+       !$omp target exit data map(delete: G_st_d)
+       deallocate(G_st_d)
+    endif
+    if (allocated(rk_g)) then
+       !$omp target exit data map(delete: rk_g, rk_w, rk_c, rk_t, rk_p)
+       deallocate(rk_g, rk_w, rk_c, rk_t, rk_p)
+    endif
+  end subroutine gpu_upd_finalize
+
 !> P2.6.1: device scratch of the rank-r update, allocated once (no transfer)
   Subroutine rk_alloc()
     Implicit none
@@ -615,10 +629,12 @@ Contains
              call rk_xtri(op_dim_nf, gb(1:op_dim_nf,1:op_dim_nf,nf), Dl(1:op_dim_nf,nf), Xm(1:op_dim_nf,1:op_dim_nf), &
                   & Tm(1:op_dim_nf,1:op_dim_nf))
              if (lrg) then
+                if (fault_upd) Xm(1:op_dim_nf,1:op_dim_nf) = Xm(1:op_dim_nf,1:op_dim_nf) * (1.d0 + 1.d-6)   ! negative control (G6)
                 call gpu_lr_gen_accept(nf, n_op, op_dim_nf, reshape(Xm(1:op_dim_nf,1:op_dim_nf), (/r2/)), &
                      & reshape(Tm(1:op_dim_nf,1:op_dim_nf), (/r2/)))
                 cycle
              endif
+             if (fault_upd) Xm(1:op_dim_nf,1:op_dim_nf) = Xm(1:op_dim_nf,1:op_dim_nf) * (1.d0 + 1.d-6)   ! negative control (G6)
              rk_p(1:op_dim_nf) = Op_V(n_op,nf)%P(1:op_dim_nf)
              rk_w(1:r2) = reshape(Xm(1:op_dim_nf,1:op_dim_nf), (/r2/))
              rk_w(r2+1:2*r2) = reshape(Tm(1:op_dim_nf,1:op_dim_nf), (/r2/))
@@ -641,6 +657,7 @@ Contains
              xv  = Delta(nf_eff)/(1.d0 + vii*Delta(nf_eff))
              Zg  = - xv
              if (lr) then
+                if (fault_upd) xv = xv * (1.d0 + 1.d-6)        ! negative control (ALF_GPU_FAULT=upd, G6)
                 call gpu_lr_accept(nf, nf_eff, p1, xv)
              else
                 if (fault_upd) Zg = Zg * (1.d0 + 1.d-6)        ! negative control (ALF_GPU_FAULT=upd)

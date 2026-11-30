@@ -87,7 +87,7 @@ Module qmc_setup_mod
   Use gpu_state_mod, only: gpu_state_setup, gpu_state_finalize, gpu_active, nsigma_d
   Use gpu_wrap_mod, only: gpu_wrap_hook
   Use gpu_lowrank_mod, only: gpu_lr_finalize
-  Use gpu_update_mod, only: gpu_g_host_wrote
+  Use gpu_update_mod, only: gpu_g_host_wrote, gpu_upd_finalize
   Use gpu_stab_mod, only: gpu_stab_on, gpu_stab_setup, gpu_stab_hook, gpu_stab_finalize, gpu_stab_put_udv, gpu_walker_finalize
   Use gpu_obs_mod, only: gpu_obs_report, gpu_obs_finalize
   Use gpu_tau_mod, only: gpu_tau_setup, gpu_tau_finalize
@@ -396,6 +396,7 @@ Module qmc_setup_mod
       Call gpu_tau_finalize()
       Call gpu_obs_finalize()
       Call gpu_lr_finalize()          ! writes the update counts, frees the device arrays of the delayed/submatrix state
+      Call gpu_upd_finalize()         ! frees G_st_d and the rank-r scratch of gpu_update_mod
       Call gpu_walker_finalize()
       Call gpu_stab_finalize()
       Call gpu_state_finalize()

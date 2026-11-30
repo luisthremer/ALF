@@ -2187,6 +2187,12 @@ Contains
     ! self-test: D->H of the device state, the host oracle starts from it
     !$omp target update from(udw_U(:,:,slot,nfe), udw_V(:,:,slot,nfe))
     ust%U = udw_U(:,:,slot,nfe); ust%V = udw_V(:,:,slot,nfe)
+    ! G8: the host object also needs the tracked det(U) of the device U.  Without it ust%det_U keeps the value of the host
+    ! decomposition (hr: same block, other pivots; hl: an earlier block), and the host CGR of the self-test returned another phase for models
+    ! with a complex phase (N_SUN = 2: Hubbard SU(2), Kondo, Spin_Peierls), although G agreed.
+    !$omp target update from(udw_det(slot,nfe))
+    ! (so the host CGR phase of the default mode is no independent check of det tracking: the tests ending in -lu use ALF_CGR_LU=1)
+    ust%det_U = udw_det(slot,nfe); ust%det_ok = w_det_ok(slot,nfe)
 #if defined(STABLOG)
     !$omp target update from(udw_L(:,slot,nfe))
     ust%L = udw_L(:,slot,nfe)
