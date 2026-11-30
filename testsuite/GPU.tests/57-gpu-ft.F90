@@ -3,7 +3,8 @@
 !
 ! Random complex X(Ns, m) without any symmetry, on three lattices in turn (so the phase table is rebuilt and the X / Y buffers
 ! are reallocated): A = triangular 4 x 3 (a2 at 60 degrees, Ns = 12, m = 28 = Ntau 7 x Norb^2 4), B = square 5 x 5 (Ns = 25,
-! m = 9), A again with m = 5.  gpu_ft_latt must agree with the host transform Fourier_R_to_K (FT_R_to_K_C, column by column)
+! m = 9), A again with m = 5, then A twice more (cached table, m = 5 and 28, the path of every bin of a run) and C = square
+! 4 x 3 (same Ns = 12 as A, other vectors: the cache key must see the change).  gpu_ft_latt must agree with the host transform Fourier_R_to_K (FT_R_to_K_C, column by column)
 ! to 1e-13 relative to the largest |Y|.  Positive control: the transform with the opposite sign of the phase (exp(+i k.r)) and
 ! the one with the k points in reverse order must both differ from gpu_ft_latt by more than 1e-3 (else the comparison could
 ! not see a sign or ordering error).
@@ -18,7 +19,7 @@ Program Test_gpu_ft
   Use iso_fortran_env, only: error_unit, output_unit
   Implicit none
 
-  Type (Lattice) :: LA, LB
+  Type (Lattice) :: LA, LB, LC
   Integer :: n_fail, i
   Real (Kind=Kind(0.d0)) :: a1(2), a2(2), L1(2), L2(2)
 #ifdef MPI
@@ -33,9 +34,15 @@ Program Test_gpu_ft
   a1 = [1.d0, 0.d0]; a2 = [0.d0, 1.d0]
   L1 = 5.d0*a1; L2 = 5.d0*a2
   Call Make_lattice(L1, L2, a1, a2, LB)
+  a1 = [1.d0, 0.d0]; a2 = [0.d0, 1.d0]
+  L1 = 4.d0*a1; L2 = 3.d0*a2
+  Call Make_lattice(L1, L2, a1, a2, LC)
   Call check(LA, 28, 'triangular 4x3, m = 28')
   Call check(LB, 9,  'square 5x5, m = 9')
   Call check(LA, 5,  'triangular 4x3 again, m = 5')
+  Call check(LA, 5,  'triangular 4x3, cached table and buffers, m = 5')
+  Call check(LA, 28, 'triangular 4x3, cached table, m = 28')
+  Call check(LC, 28, 'square 4x3 (same Ns = 12, other vectors), m = 28')
   If (n_fail > 0) then
      Write(error_unit,*) 'gpu-ft test FAILED: ', n_fail, ' failure(s)'
      Call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)

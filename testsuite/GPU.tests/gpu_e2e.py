@@ -455,7 +455,10 @@ def main():
             finfo = open(os.path.join(dirs["hostft"], "info"), errors="replace").read()
             ainfo = open(os.path.join(dirs["active"], "info"), errors="replace").read()
             badf, df = compare(dirs["active"], dirs["hostft"], strict=False, tol=lambda f: TOL_OBS)
-            mxf = max([v[1] for f, v in df.items() if v is not None and "_tau" in f] + [0.0])
+            ntau = [v[1] for f, v in df.items() if v is not None and "_tau" in f]   # tau files compared number by number
+            mxf = max(ntau + [0.0])
+            if not ntau:
+                badf.append("no tau file compared numerically (HDF5 build or Ltau = 0: the A/B checks nothing)")
             okf = not badf and HOSTFT_OFF in finfo and HOSTFT_ON in ainfo
             print("%-16s device vs host Fourier transform (ALF_GPU_HOSTFT=1): max scaled diff tau files %.3g (tolerance %.0e), info lines %s: %s" %
                   (label, mxf, TOL_OBS, "ok" if (HOSTFT_OFF in finfo and HOSTFT_ON in ainfo) else "MISSING", "OK" if okf else "FAILED"))
