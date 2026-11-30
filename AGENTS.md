@@ -20,6 +20,19 @@ need to read the whole code base.
 - Every change that goes into `Code-modularity` uses a dev branch and a clean canvas branch
   ([`docs/ai/BRANCHING.md`](docs/ai/BRANCHING.md)). Never commit work-in-progress to `Code-modularity`.
 - Never push to origin (ALF-QMC/ALF). The working remote is the fork (`luisthremer/ALF`).
+- **CI usage** (owner, 2026-11-30; most wall-clock time was CI queueing):
+  - CI (`Tests`, docs) runs on pushes to `cm/feat/*` and the three lines only, not on `cm/dev/*` (same commits).
+  - Run the checks of "Checks before you say done" locally (melmac) before you push; push a canvas when a step is
+    finished, not every intermediate commit (each push cancels and restarts a ~60 min run).
+  - Commits that change only docs, results or job scripts (no `Prog/`, `Libraries/`, `Analysis/`, `testsuite/`,
+    build files or workflows) carry `[skip ci]` in the subject. Merge gate: green CI on the last commit that changed
+    code, and the manager checks that every later commit is docs/results only.
+- **KNOWN_ISSUES.md is a record** (owner, 2026-11-30): never delete a row or a section. A fixed issue keeps its row
+  with status `fixed in <feature> (<commit>)`; the Index lists open rows first, fixed rows below; a detail section
+  gets "(fixed in …)" in its heading.
+- **Upstream** (owner, 2026-11-30): for every bug, check whether it is also on ALF-QMC/ALF `master`. If yes, the
+  manager files an issue there (AI-authored note first: written by Claude, not reviewed by the account owner); workers
+  only draft the text. Never push to origin.
 - Report what you ran and what you did not run. "Bitwise identical" is claimed only after the
   check in [`docs/ai/codemap/build.md`](docs/ai/codemap/build.md) §2 (or the script it names).
 - **Bugs found along the way** (owner rule, 2026-11-26): classify every bug at once and record it in

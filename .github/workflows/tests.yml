@@ -2,6 +2,9 @@ name: "Tests"
 
 on:
   push:
+    # owner 2026-11-30: cm/dev/* carries the same commits as cm/feat/*; CI runs only on the canvas and the lines
+    branches-ignore:
+      - 'cm/dev/**'
   workflow_dispatch:
 
 concurrency:
