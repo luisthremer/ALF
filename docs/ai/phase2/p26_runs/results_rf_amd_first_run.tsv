@@ -1,0 +1,54 @@
+serial	mz-gtau-N3	works	FAIL	ACTIVE	MISMATCH		exit codes active 3, disabled 0; Terminating program | GPU mirror setup time (incl. host->device copies):     0.0025 s | linalg (HIP): device AMD Instinct MI210 (gfx90a:sramecc+:xnack-); QR: own HIP QR for m <= 2304, else hipSOLVER	15.0s/0.4s	
+serial	mz-gtau-range	works	FAIL	ACTIVE	MISMATCH		exit codes active 3, disabled 0; Terminating program | GPU mirror setup time (incl. host->device copies):     0.0031 s | linalg (HIP): device AMD Instinct MI210 (gfx90a:sramecc+:xnack-); QR: own HIP QR for m <= 2304, else hipSOLVER	12.8s/0.5s	
+serial	mz-gtau-range-delayed-N4	works	FAIL	ACTIVE	MISMATCH		exit codes active 3, disabled 0; Terminating program | GPU mirror setup time (incl. host->device copies):     0.0025 s | linalg (HIP): device AMD Instinct MI210 (gfx90a:sramecc+:xnack-); QR: own HIP QR for m <= 2304, else hipSOLVER	11.0s/0.5s	
+serial	mz-gtau-range-submatrix-N4	works	FAIL	ACTIVE	MISMATCH		exit codes active 3, disabled 0; Terminating program | GPU mirror setup time (incl. host->device copies):     0.0025 s | linalg (HIP): device AMD Instinct MI210 (gfx90a:sramecc+:xnack-); QR: own HIP QR for m <= 2304, else hipSOLVER	9.8s/0.5s	
+serial	z2-gtau	works	works	ACTIVE	OK		max scaled diff 4.66e-15 (tol 1.0e-11), 21 files	8.1s/0.4s	
+serial	z2-gtau-delayed-N4	works	works	ACTIVE	OK		max scaled diff 7.88e-15 (tol 1.0e-11), 21 files	14.5s/0.4s	
+serial	mz-propose-s0	works	works	ACTIVE	OK		max scaled diff 2.66e-10 (tol 2.0e-08), 31 files	34.3s/0.4s	
+serial	mz-propose-s0-delayed-N4	works	works	ACTIVE	OK		max scaled diff 2.66e-10 (tol 2.0e-08), 31 files	19.1s/0.4s	
+serial	mz-propose-s0-submatrix-N4	works	works	ACTIVE	OK		max scaled diff 2.66e-10 (tol 2.0e-08), 31 files	9.0s/0.4s	
+serial	z2-propose-s0	works	works	ACTIVE	OK		max scaled diff 8.22e-15 (tol 1.0e-11), 21 files	7.1s/0.5s	
+serial	proj-mz	works	works	ACTIVE	OK		max scaled diff 3.33e-10 (tol 3.8e-09), 31 files	36.6s/0.4s	
+serial	proj-su2	works	works	ACTIVE	OK		max scaled diff 8.36e-14 (tol 1.0e-11), 23 files	18.9s/0.3s	
+serial	proj-mz-ltau0	works	works	ACTIVE	OK		max scaled diff 3.33e-10 (tol 3.4e-09), 21 files	36.6s/0.4s	
+serial	proj-mz-delayed-N4	works	works	ACTIVE	OK		max scaled diff 3.29e-10 (tol 3.8e-09), 31 files	18.4s/0.4s	
+serial	proj-su2-submatrix-N4	works	works	ACTIVE	OK		max scaled diff 8.56e-14 (tol 1.0e-11), 23 files	5.0s/0.3s	
+serial	proj-su2-nwrap25	works	works	ACTIVE	OK		max scaled diff 1.66e-10 (tol 2.7e-09), 23 files	18.6s/0.3s	
+serial	proj-su2-theta5	works	works	ACTIVE	OK		max scaled diff 3.59e-13 (tol 1.0e-11), 23 files	34.4s/0.4s	
+serial	mod-plain-vanilla-proj	works	works	ACTIVE	OK		max scaled diff 1.48e-12 (tol 1.5e-10), 21 files	121.3s/0.5s	
+serial	hub-mz-4x4	works	works	ACTIVE	OK		max scaled diff 2.66e-10 (tol 2.0e-08), 31 files	33.9s/0.4s	
+serial	fault-gtau	FAIL	FAIL	ACTIVE	OK		max scaled diff 3.76e+01 (tol 1.0e-11), 20 files; BAD: Den_eq (max abs diff 37.6, scaled 37.6), Flux_scal (max abs diff 1.1, scaled 0.0988), Green_eq (max abs diff 0.281, scaled 0.281), Greenf_eq (max abs diff 0.136, scaled 0.136), Q_eq (max abs diff 17.6, scaled 17.6), SpinZ_eq (max abs diff 37.6, scaled 37.6), X_scal (max abs diff 5.16, scaled 0.162), confout_0	7.7s/0.4s	negative control
+TEMPERING-np2	tp-mz-std	works	works	ACTIVE	OK		max scaled diff 9.11e-11 (tol 2.8e-09), 64 files	39.7s/0.7s	
+TEMPERING-np2	tp-mz-dly4	works	works	ACTIVE	OK		max scaled diff 9.11e-11 (tol 2.8e-09), 64 files	21.7s/0.7s	
+TEMPERING-np2	tp-mz-sub4	works	works	ACTIVE	OK		max scaled diff 9.11e-11 (tol 2.8e-09), 64 files	10.2s/0.7s	
+TEMPERING-np2	tp-su2-sub4	works	works	ACTIVE	OK		max scaled diff 3.00e-13 (tol 1.0e-11), 48 files	7.8s/0.6s	
+TEMPERING-np2	tp-mz-ltau0	works	works	ACTIVE	OK		max scaled diff 3.08e-11 (tol 2.2e-09), 44 files	35.6s/0.6s	
+TEMPERING-np2	tp-mz-nex3	works	works	ACTIVE	OK		max scaled diff 1.17e-10 (tol 2.3e-09), 64 files	40.1s/0.7s	
+TEMPERING-np2	tp-mz-nodet	stops	stops	ACTIVE	OK		exit codes active 3, disabled 3; You may or may not see output from other processes, depending on | exactly when Open MPI kills them. | --------------------------------------------------------------------------	8.4s/0.5s	S0-only weight is wrong for Hubbard U replicas: the CPU path stops too (unstable); both paths must stop alike
+TEMPERING-np2	tp-sp-sub4	works	works	ACTIVE	OK		max scaled diff 8.72e-11 (tol 2.2e-09), 44 files	25.4s/1.0s	P2.6 model (Spin_Peierls 6x6)
+TEMPERING-np2	tp-mz-8x8-sub16	works	works	ACTIVE	OK		max scaled diff 2.01e-10 (tol 3.2e-09), 64 files	12.7s/2.5s	bigger (device runs)
+TEMPERING-np2	tp-neg-temper	FAIL	FAIL	ACTIVE	OK		exit codes active 3, disabled 0; You may or may not see output from other processes, depending on | exactly when Open MPI kills them. | --------------------------------------------------------------------------	3.9s/0.7s	negative control: stale nsigma_d after the exchange
+STAB3	kondo-std	works	works	ACTIVE	OK		max scaled diff 8.22e-12 (tol 1.1e-10), 31 files	21.3s/0.6s	
+STAB3	kondo-dly4	works	works	ACTIVE	OK		max scaled diff 8.22e-12 (tol 1.1e-10), 31 files	24.6s/0.6s	
+STAB3	kondo-dly16	works	works	ACTIVE	OK		max scaled diff 8.22e-12 (tol 1.1e-10), 31 files	24.0s/0.6s	
+STAB3	kondo-sub4	works	works	ACTIVE	OK		max scaled diff 8.22e-12 (tol 1.1e-10), 31 files	23.0s/0.5s	
+STAB3	tV-std	works	works	ACTIVE	OK		max scaled diff 1.01e-13 (tol 1.0e-11), 17 files	7.4s/0.4s	
+STAB3	tV-dly4	works	works	ACTIVE	OK		max scaled diff 5.25e-14 (tol 1.0e-11), 17 files	22.2s/0.4s	
+STAB3	tV-dly16	works	works	ACTIVE	OK		max scaled diff 6.81e-14 (tol 1.0e-11), 17 files	23.0s/0.4s	
+STAB3	tV-sub4	works	works	ACTIVE	OK		max scaled diff 1.30e-13 (tol 1.0e-11), 17 files	7.0s/0.4s	
+STAB3	sp-std	works	works	ACTIVE	OK		max scaled diff 7.31e-11 (tol 2.9e-09), 21 files	20.5s/0.7s	
+STAB3	sp-dly4	works	works	ACTIVE	OK		max scaled diff 1.66e-11 (tol 2.5e-09), 21 files	30.4s/0.7s	
+STAB3	sp-dly16	works	works	ACTIVE	OK		max scaled diff 2.02e-10 (tol 2.0e-09), 21 files	30.3s/0.8s	
+STAB3	sp-sub4	works	works	ACTIVE	OK		max scaled diff 1.99e-10 (tol 3.2e-09), 21 files	22.6s/0.8s	
+STAB3	tV-std-tau	works	works	ACTIVE	OK		max scaled diff 1.01e-13 (tol 1.0e-11), 23 files	7.6s/0.4s	
+STAB3	hub-mz-4x4	works	FAIL	ACTIVE	MISMATCH		max scaled diff 2.88e-10 (tol 2.0e-08), 31 files; BAD: Green_tau (layout differs)	34.7s/0.5s	
+STAB3	hub-dly4	works	FAIL	ACTIVE	MISMATCH		max scaled diff 2.88e-10 (tol 2.0e-08), 31 files; BAD: Green_tau (layout differs)	19.8s/0.5s	
+STAB3	hub-sub4	works	FAIL	ACTIVE	MISMATCH		max scaled diff 2.88e-10 (tol 2.0e-08), 31 files; BAD: Green_tau (layout differs)	9.7s/0.5s	
+serial	mv-global-tau	works	works	ACTIVE	OK		max scaled diff 3.88e-12 (tol 6.8e-11), 31 files	23.9s/0.5s	
+serial	mv-propose-S0	works	works	ACTIVE	OK		max scaled diff 2.66e-10 (tol 2.0e-08), 31 files	34.0s/0.5s	
+serial	proj-hubbard	works	works	ACTIVE	OK		max scaled diff 3.33e-10 (tol 3.8e-09), 31 files	37.3s/0.5s	
+serial	mod-plain-vanilla-proj	works	works	ACTIVE	OK		max scaled diff 1.48e-12 (tol 1.5e-10), 21 files	121.4s/0.6s	
+STAB3	stab-mz-4x4	refused:STAB	FAIL	ACTIVE	MISMATCH		max scaled diff 2.88e-10 (tol 2.0e-08), 31 files; BAD: Green_tau (layout differs)	34.7s/0.4s	
+STAB3	stab-su2-4x4	refused:STAB	FAIL	ACTIVE	MISMATCH		max scaled diff 5.91e-14 (tol 1.0e-11), 23 files; BAD: Green_tau (layout differs)	19.0s/0.4s	
+TEMPERING-np2	temper-mz-4x4	works	works	ACTIVE	OK		max scaled diff 2.02e-10 (tol 6.5e-09), 64 files	39.4s/0.7s	
+TEMPERING-np2	temper-su2-4x4-delayed	works	works	ACTIVE	OK		max scaled diff 5.84e-14 (tol 1.0e-11), 48 files	18.3s/0.6s	
