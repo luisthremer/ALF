@@ -88,7 +88,7 @@ Module gpu_update_mod
   Implicit none
 
   Private
-  Public :: gpu_upd_enabled, gpu_g_host, gpu_g_host_wrote, gpu_wrapgrup, gpu_wrapgrdo
+  Public :: gpu_upd_enabled, gpu_set_host_sweep, gpu_g_host, gpu_g_host_wrote, gpu_wrapgrup, gpu_wrapgrdo
 
   Logical, Save :: checked = .false., enabled = .false.
   Logical, Save :: fault_upd = .false., fault_nsig = .false.     ! negative controls ALF_GPU_FAULT=upd|nsig (debug runs only)
@@ -101,6 +101,8 @@ Module gpu_update_mod
   ! P2.6 global: .true. while G is moved by gpu_placegr or a global tau move runs: the wraps and the update take the standard
   ! device path (delayed / submatrix state flushed first, as the CPU calls Lowrank_flush before the global tau moves)
   Logical, Save :: glob_std = .false.
+  ! host sweep (gpu_host_sweep in gpu_tau_mod: sequential and global tau MALA): the sweep runs the host WRAPGRUP/DO
+  Logical, Save :: host_sweep = .false.
   ! P2.6 global: device copy GR_st of Wrapgr_Random_update (moves with Flip_length > 1), allocated at the first such move
   Complex (Kind=Kind(0.d0)), Allocatable, Save :: G_st_d(:,:,:)
 
@@ -125,8 +127,15 @@ Contains
        endif
        checked = .true.
     endif
-    gpu_upd_enabled = enabled
+    gpu_upd_enabled = enabled .and. .not. host_sweep
   end function gpu_upd_enabled
+
+!> switches the device update path off (.true.) or on again (.false.) for the host sweeps of gpu_host_sweep
+  Subroutine gpu_set_host_sweep(flag)
+    Implicit none
+    Logical, intent(in) :: flag
+    host_sweep = flag
+  end subroutine gpu_set_host_sweep
 
 !====================================================================
 !  Interim copies of G (host GR <-> G_d)
