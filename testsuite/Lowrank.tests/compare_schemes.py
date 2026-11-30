@@ -42,6 +42,7 @@ import re
 import shutil
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, ".."))
@@ -331,6 +332,8 @@ def main():
     ap.add_argument("--quick", action="store_true",
                     help="only a representative subset: scenarios flagged quick and those needing MPI ranks")
     ap.add_argument("--report", default=None, help="write a markdown table of the results")
+    ap.add_argument("--jobs", type=int, default=0,
+                    help="runs at the same time (0 = automatic: cores, halved for MPI builds)")
     args = ap.parse_args()
 
     build = args.build
@@ -343,8 +346,8 @@ def main():
     seeds = os.path.join(args.start, "seeds")
     exe = os.path.abspath(args.exe)
 
-    failed = 0
-    rows = []
+    # Phase 1: plan every scenario (which variants, which directories, which parameter texts).
+    plans = []  # (name, sc, plan) in scenario order; plan None = not run here, str = SKIP line, dict = runs
     for name, sc in load_scenarios(args.scenarios).items():
         if args.only and name not in args.only:
             continue
@@ -354,7 +357,7 @@ def main():
         mode = sc.get("mode", "serial")
         if not runs_here(sc, build, args.test_models):
             if not sc.get("testmodel"):
-                print("SKIP  %-34s needs another build than %s" % (name, build))
+                plans.append((name, sc, "SKIP  %-34s needs another build than %s" % (name, build)))
             continue
         if args.quick and not (sc.get("quick") or mode != "serial"):
             continue
@@ -369,28 +372,55 @@ def main():
         for scheme in SCHEMES[1:]:
             for nd in args.n_delay:
                 variants[scheme if nd == 0 else "%s-N%d" % (scheme, nd)] = (scheme, nd)
-        dirs, rcs, bad = {}, {}, None
+        texts, bad = {}, None
         for label, (scheme, nd) in variants.items():
-            texts = []
+            texts[label] = []
             for rep in replicas:
                 text, missing = make_text(template, rep, args.max_bins, n_stage[0])
                 if missing:
                     bad = "keys not in the parameter template: %s" % ", ".join(missing)
-                texts.append(with_scheme(text, scheme, nd))
+                texts[label].append(with_scheme(text, scheme, nd))
             if bad:
                 break
-            dirs[label] = os.path.join(args.work, name, label)
-            prepare(dirs[label], texts, seeds, mpi_per, build)
-            rcs[label] = execute(exe, dirs[label], launcher, ranks)
-            for _ in n_stage[1:]:
-                if rcs[label] != 0:
-                    break
-                restart_files(dirs[label])
-                rcs[label] = execute(exe, dirs[label], launcher, ranks)
-        if bad:
-            print("FAIL  %-34s scenario error: %s" % (name, bad))
+        plans.append((name, sc, {"mode": mode, "variants": variants, "texts": texts, "bad": bad, "mpi_per": mpi_per,
+                                 "ranks": ranks, "n_stage": n_stage,
+                                 "dirs": {label: os.path.join(args.work, name, label) for label in variants}}))
+
+    # Phase 2: every run (scenario x scheme variant) has its own directory, so they are independent: run --jobs of
+    # them at the same time (CI: the Intel debug builds needed ~45 min serially for this test). Restart stages of
+    # one run stay in order. Timed N_delay (-1) measures run time, so it stays serial.
+    def run_variant(p, label):
+        d = p["dirs"][label]
+        prepare(d, p["texts"][label], seeds, p["mpi_per"], build)
+        rc = execute(exe, d, launcher, p["ranks"])
+        for _ in p["n_stage"][1:]:
+            if rc != 0:
+                break
+            restart_files(d)
+            rc = execute(exe, d, launcher, p["ranks"])
+        return rc
+
+    jobs = args.jobs or max(1, (os.cpu_count() or 1) // (2 if build in MPI_BUILDS else 1))
+    if -1 in args.n_delay:
+        jobs = 1
+    with ThreadPoolExecutor(max_workers=jobs) as pool:
+        futures = {(name, label): pool.submit(run_variant, p, label)
+                   for name, _, p in plans if isinstance(p, dict) and not p["bad"] for label in p["variants"]}
+        rcs_all = {key: fut.result() for key, fut in futures.items()}
+
+    # Phase 3: compare, in scenario order (same output as the serial loop).
+    failed = 0
+    rows = []
+    for name, sc, p in plans:
+        if isinstance(p, str):
+            print(p)
+            continue
+        if p["bad"]:
+            print("FAIL  %-34s scenario error: %s" % (name, p["bad"]))
             failed += 1
             continue
+        mode, variants, dirs = p["mode"], p["variants"], p["dirs"]
+        rcs = {label: rcs_all[(name, label)] for label in variants}
         if rcs["standard"] != 0:
             print("FAIL  %-34s standard run stops with exit code %d (see %s/stdout)"
                   % (name, rcs["standard"], dirs["standard"]))
