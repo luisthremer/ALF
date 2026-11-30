@@ -1,0 +1,48 @@
+"""Helpers of the exact-numerics tests (stdlib only): write a parameter file, run ALF.out in a scratch directory, read the bins of a
+scalar observable, jackknife.  The Hubbard model of Prog/Hamiltonians/Hamiltonian_Hubbard_smod.F90 is meant throughout."""
+import math, os, re, shutil, subprocess, sys, tempfile
+
+def run_alf(exe, start, edits, label, keep=False):
+    """Copy the Start parameters and seeds, apply the namelist edits, run exe; returns the run directory (the caller removes it)."""
+    d = tempfile.mkdtemp(prefix="exact_%s_" % label)
+    for f in ("parameters", "seeds"):
+        shutil.copy(os.path.join(start, f), d)
+    p = os.path.join(d, "parameters")
+    t = open(p).read()
+    for k, v in edits.items():
+        t, n = re.subn(r"(?mi)^(%s\s*=\s*)[^\s!]+" % re.escape(k), r"\g<1>%s" % v, t)
+        if n == 0:   # key of &VAR_QMC that the Start file does not list
+            t, n = re.subn(r"(?m)^(Ltau\s*=)", "%s = %s\n\\g<1>" % (k, v), t, count=1)
+        if n == 0:
+            sys.exit("cannot set %s" % k)
+    open(p, "w").write(t)
+    r = subprocess.run([exe], cwd=d, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True)
+    if r.returncode != 0:
+        print(r.stdout[-2000:]); sys.exit("ALF.out failed in %s (rc %d)" % (d, r.returncode))
+    return d
+
+def bins(d, name):
+    """[(value, sign)] per bin of a scalar observable file (`N (re, im) sign` per line; the value is the bin mean of O*sign)."""
+    out = []
+    for l in open(os.path.join(d, name)):
+        m = re.match(r"\s*\d+\s+\(\s*([-+0-9.EeDd]+)\s*,\s*([-+0-9.EeDd]+)\s*\)\s+([-+0-9.EeDd]+)", l)
+        if m:
+            out.append((float(m.group(1).replace("D", "E")), float(m.group(3).replace("D", "E"))))
+    return out
+
+def jackknife(b, skip=1):
+    """Ratio estimator sum(value)/sum(sign) of the bins after the first `skip` ones, jackknife error (as ana.out)."""
+    b = b[skip:]; n = len(b)
+    sv = sum(x[0] for x in b); ss = sum(x[1] for x in b)
+    mean = sv / ss
+    j = [(sv - x[0]) / (ss - x[1]) for x in b]
+    jm = sum(j) / n
+    err = math.sqrt((n - 1) / n * sum((x - jm) ** 2 for x in j))
+    return mean, err
+
+def info_value(d, key):
+    """Value after `key :` in the info file written by the run."""
+    for l in open(os.path.join(d, "info")):
+        if l.strip().startswith(key):
+            return l.split(":", 1)[1].strip()
+    sys.exit("info has no line %r" % key)
