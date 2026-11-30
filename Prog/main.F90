@@ -348,11 +348,11 @@ Program Main
 
 
               If ( str_to_upper(Langevin_HMC%get_Update_scheme()) == "LANGEVIN" )  then
-                 Call Langevin_update(walker)
+                 Call Langevin_update(walker, NSW)
               endif
 
               If (  str_to_upper(Langevin_HMC%get_Update_scheme()) == "HMC" )  then
-                 Call HMC_update(walker)
+                 Call HMC_update(walker, NSW)
               endif
 
               If (  str_to_upper(Metropolis_Langevin%get_Update_scheme()) == "MALA" )  then
