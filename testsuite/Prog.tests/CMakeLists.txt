@@ -529,3 +529,17 @@ if(NOT "${FLAG_LIST}" MATCHES "-DTEMPERING")
   set_tests_properties(51-precision-green-warning-small PROPERTIES
     PASS_REGULAR_EXPRESSION "PASS: summary written" FAIL_REGULAR_EXPRESSION "Warning: Precision Green" TIMEOUT 60)
 endif()
+
+# H2 (KNOWN_ISSUES.md): Beta = 30 at U = 8 overflows the scaled matrix of CGR; the default build stops with the H2 message, the LOG build runs.
+# Serial, non-HDF5 builds without STAB1/STAB2/STAB3 only (the run needs the plain ALF.out and its text output).
+find_program(PYTHON_EXECUTABLE_H2 NAMES python3)
+if(PYTHON_EXECUTABLE_H2 AND NOT "${FLAG_LIST}" MATCHES "-D(MPI|TEMPERING|PARALLEL_PARAMS|HDF5|STAB1|STAB2|STAB3)")
+  if("${FLAG_LIST}" MATCHES "-DSTABLOG")
+    set(h2_mode log)
+  else()
+    set(h2_mode default)
+  endif()
+  add_test(NAME h2-large-beta COMMAND ${PYTHON_EXECUTABLE_H2} ${CMAKE_CURRENT_SOURCE_DIR}/h2_large_beta.py
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/ALF.out ${CMAKE_CURRENT_SOURCE_DIR}/../../Scripts_and_Parameters_files/Start ${h2_mode})
+  set_tests_properties(h2-large-beta PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=1" TIMEOUT 300)
+endif()
