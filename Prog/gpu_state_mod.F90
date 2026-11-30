@@ -580,6 +580,15 @@ Contains
     reason = 'STAB1/STAB2 (legacy stabilization, reference only) are not supported on the GPU path: use the default, STAB3 or LOG'
     return
 #endif
+#if defined(STAB3) && defined(ALF_LA_HIP)
+    reason = 'STAB3 is not supported on GPU=amd (KNOWN_ISSUES R2, R5: NaN in the tau observables)'; return
+#endif
+#if defined(ALF_LA_HIP)
+    ! global tau moves on GPU=amd: Mz Hubbard runs abort with "Unstable matrix" (KNOWN_ISSUES R6); Propose_S0 is fine
+    if (get_Global_tau_moves() .or. get_N_Global_tau() > 0) then
+       reason = 'global tau moves are not supported on GPU=amd (KNOWN_ISSUES R6)'; return
+    endif
+#endif
     ! P2.6 (p26-langevin): Langevin runs on the device path (force pass and storage reset in gpu_langevin_mod); HMC not yet
     if (get_HMC()) then
        reason = 'HMC is not supported on the GPU path'; return
