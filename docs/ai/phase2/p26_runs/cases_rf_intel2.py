@@ -13,5 +13,5 @@ def neg(label, src, env):
     for (l, e, ex, ev, n) in base.CASES:
         if l == src:
             d = dict(ev); d.update(env); return (label, e, "FAIL", d, "negative control (" + str(env) + ")")
-CASES += [neg("mv-global-neg", "mv-global", FAULT), neg("mv-hmc-neg", "mv-hmc", {"ALF_GPU_DEBUG": "1", "ALF_GPU_FAULT": "lang"}),
+CASES += [neg("mv-global-neg", "mv-global-discrete", FAULT), neg("mv-hmc-neg", "mv-hmc", {"ALF_GPU_DEBUG": "1", "ALF_GPU_FAULT": "lang"}),
           neg("mv-mala-global-neg", "mv-mala-global", {"ALF_GPU_DEBUG": "1", "ALF_GPU_FAULT": "lang"})]
