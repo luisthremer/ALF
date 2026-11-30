@@ -255,7 +255,7 @@ Evidence: `p26_runs/results_rf_intel2_{host,max1550,h100}.tsv`, cases `p26_runs/
 | Global moves, discrete Hubbard | works | works | works | new model code: site flip `f -> -f` along time; **physics check against runs without the move and ED: `p25_runs/PHYSICS_CHECK_GLOBAL_MOVE.md`** | via `mv-global-neg` |
 | Tempering with exchange (the "stops") and without determinant | works | works | works | the "stops" was the test `tp-mz-nodet` (Hubbard U replicas with an action-only weight: wrong on the CPU too, stops by design); new valid cases `tp-z2-det`, `tp-z2-nodet` (Z2_Matter replicas in `ham_K`) | `tp-z2-nodet-neg`, `tp-neg-temper` fail |
 
-Counts: host {'works': 23, 'FAIL': 3, 'stops': 1}; intel {'works': 28, 'FAIL': 5, 'stops': 1}; nvidia {'works': 28, 'FAIL': 5, 'stops': 1} (FAIL = negative controls, stops = `tp-mz-nodet`).
+Counts: host {'works': 23, 'FAIL': 5, 'stops': 1}; intel {'works': 28, 'FAIL': 5, 'stops': 1}; nvidia {'works': 28, 'FAIL': 5, 'stops': 1} (FAIL = negative controls, stops = `tp-mz-nodet`).
 
 ## Archive (done everywhere)
 
