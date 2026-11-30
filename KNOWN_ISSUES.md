@@ -19,7 +19,6 @@ fixed in a batch after each phase merge; **C** cosmetic or theoretical — fixed
 | L3 | Default-integer overflow at very large Ndim | C | partly fixed in `cm/feat/small-bugs-1` (7d0eb7d7: COMPARE mean, tempering GR count); Z9 tables open |
 | L4 | Restart not byte-identical for Langevin Ltau = 1 / HMC | C | open |
 | L6 | GPU line: confin 0 gives finite wrong numbers | B | open (GPU line) |
-| WF | Trial wave function normalisation, large N_part (suspected) | B | open, not reproduced |
 | Z9 | Size limits: Ndim^2 in default integers, O(N^2) lattice tables | C | open (part of L3) |
 | MAC1 | macOS: Homebrew reference LAPACK/BLAS 3.12 aborts Kondo 12x12 (G difference 107, Accelerate and OpenBLAS fine) | C | open, cause not investigated; see `docs/ai/phase2/MAC_ACCELERATE.md` |
 | DP | Determinant phase underflow, CPU (CGR / DET_C) | A | fixed in aef50743 |
@@ -58,6 +57,7 @@ fixed in a batch after each phase merge; **C** cosmetic or theoretical — fixed
 | W1 | ifx `-std08`: ~150 warnings #5268 (lines > 132 characters) | C | fixed in `cm/feat/small-bugs-1` (8f8e4904) |
 | CI1 | flaky ctest `41-check-phase-fail`: output not flushed before MPI_ABORT | C | fixed in `cm/feat/small-bugs-1` (1baf8f80) |
 | H2 | Large beta: scale overflow in CGR -> NaN | B | fixed in `cm/feat/bugs-cpu-1` as a clear stop: `CGR_check_overflow` (default and STAB1/STAB2 branches of `cgr1_mod`) stops when the scaled matrix overflows, names the largest scales and says to configure with LOG, which runs these inputs; STAB3 also fails (the scales themselves overflow); no correct default-path result is possible without log scales; inputs that do not overflow are bitwise unchanged (16/16 cases); test `h2-large-beta` |
+| WF | Trial wave function normalisation, large N_part | B | fixed in `cm/feat/bugs-cpu-1` for the overflow case; stock models (left = right trial function, overlap = identity) are not affected up to N_part = 800 (Ndim 1600), measured. `WF_overlap` formed `(1/Det(Mat))^(1/N_part)` from the raw determinant, which under- or overflows when the left and right trial functions overlap little (rotated trial function, overlap eigenvalues cos 1.5: N_part = 200 gave Inf/NaN, cos 1.2: N_part = 400); now a log|det| / phase of an LU decomposition is used only when the raw value is zero, Inf or NaN, so every other run is bitwise unchanged (16/16 cases); test `55-wf-overlap` |
 
 ## Determinant phase underflow for N >~ 3000 (L >~ 54) in CGR / DET_C
 
@@ -117,6 +117,9 @@ fixed in a batch after each phase merge; **C** cosmetic or theoretical — fixed
   raw LU product can under- or overflow for large `N_part` as above. Here the magnitude matters, so
   `DET_C_PHASE` is not a fix; a log-determinant would be. Projector runs with large N_part only.
   Status: suspected from the code, not reproduced (P2.8).
+  **Reproduced and fixed (`cm/feat/bugs-cpu-1`):** the stock trial function (left = right, orthonormal eigenvectors) has overlap matrix = identity and is fine up to N_part = 800;
+  a rotated right trial function (overlap eigenvalues cos th) gives Z_norm = Inf / NaN once cos(th)^N_part leaves the double range (N_part = 200 at th = 1.5). Fix: log|det| and phase from an LU
+  decomposition, only when the raw determinant is zero, Inf or NaN; test `55-wf-overlap` (the baseline fails it).
 
 ## G11. Delayed / submatrix rank-r accept loses precision (Woodbury form)
 

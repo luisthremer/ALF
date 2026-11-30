@@ -42,7 +42,7 @@
 !--------------------------------------------------------------------
 
 Module WaveFunction_mod
-  Use linalg_mod, only: la_zgemm
+  Use linalg_mod, only: la_zgemm, la_zgetrf
 
   Use MyMats, only: Det
 
@@ -82,29 +82,74 @@ Contains
     
     ! Local
     Integer :: N_Part, Ndim
-    Complex (Kind=Kind(0.d0)), allocatable ::  mat(:,:)
+    Complex (Kind=Kind(0.d0)), allocatable ::  mat(:,:), Mat_save(:,:)
     Complex (Kind=Kind(0.d0)) :: alpha, beta
 
     N_part = Size(WF_R%P,2)
     Ndim  = Size(WF_R%P,1)
-    Allocate  (Mat(N_part,N_Part)) 
+    Allocate  (Mat(N_part,N_Part), Mat_save(N_part,N_part)) 
 
     alpha=1.d0
     beta=0.d0
     call la_zgemm('C','N',N_part,N_part,Ndim,alpha,WF_L%P,Ndim,WF_R%P,Ndim,beta,Mat,N_part)
     ! Mat = (WL_L%P)^{dagger} WL_L%R 
     
+    Mat_save = Mat                       ! Det destroys its argument
     Z_norm =  Det(Mat,N_part)
 
-    Z_norm  = (cmplx(1.d0,0.d0,Kind(0.d0))/Z_norm)**(1.d0/Real(N_part,Kind(0.d0)))
+    If ( WF_det_out_of_range(Z_norm) ) then
+       ! KNOWN_ISSUES WF: the raw determinant under- or overflowed (large N_part, left and right trial functions of small overlap):
+       ! the same Z_norm from log|det| and the phase of an LU decomposition; only then, so every other run is bitwise unchanged
+       Z_norm = WF_norm_from_log_det(Mat_save, N_part)
+    else
+       Z_norm  = (cmplx(1.d0,0.d0,Kind(0.d0))/Z_norm)**(1.d0/Real(N_part,Kind(0.d0)))
+    endif
     
     WF_R%P  = Z_norm * WF_R%P
     
-    Deallocate  (Mat) 
+    Deallocate  (Mat, Mat_save) 
     
     
   end subroutine WF_overlap
   
+!--------------------------------------------------------------------
+!> @brief True if the raw determinant is zero, Inf or NaN (bit test: -ffast-math drops NaN comparisons).
+!--------------------------------------------------------------------
+  Logical Function WF_det_out_of_range(Z)
+    use iso_fortran_env, only: int64
+    Implicit none
+    Complex (Kind=Kind(0.d0)), intent(in) :: Z
+    Integer (Kind=int64), parameter :: expmask = int(z'7FF0000000000000', int64)
+    Integer (Kind=int64) :: br, bi
+    br = transfer(real(Z), br)
+    bi = transfer(aimag(Z), bi)
+    WF_det_out_of_range = ( iand(br, expmask) == expmask .or. iand(bi, expmask) == expmask .or. abs(Z) < tiny(1.d0) )
+  end Function WF_det_out_of_range
+
+!--------------------------------------------------------------------
+!> @brief Z = (1/det(A))^(1/N) with the principal branch, from log|det A| and arg det A of an LU decomposition (no raw product).
+!--------------------------------------------------------------------
+  Function WF_norm_from_log_det(A, N) Result(Z)
+    Implicit none
+    Integer, intent(in) :: N
+    Complex (Kind=Kind(0.d0)), intent(inout) :: A(N,N)
+    Complex (Kind=Kind(0.d0)) :: Z, ph
+    Integer, allocatable :: ipiv(:)
+    Integer :: i, info
+    Real (Kind=Kind(0.d0)) :: logabs, arg
+    Allocate (ipiv(N))
+    Call la_zgetrf(N, N, A, N, ipiv, info)
+    logabs = 0.d0; ph = cmplx(1.d0, 0.d0, Kind(0.d0))
+    Do i = 1, N
+       logabs = logabs + log(abs(A(i,i)))
+       ph = ph * A(i,i) / abs(A(i,i))
+       If (ipiv(i) /= i) ph = -ph
+    Enddo
+    arg = atan2(aimag(ph), real(ph))
+    Z = exp(cmplx(-logabs / Real(N, Kind(0.d0)), -arg / Real(N, Kind(0.d0)), Kind(0.d0)))
+    Deallocate (ipiv)
+  end Function WF_norm_from_log_det
+
 !--------------------------------------------------------------------
 
   Pure subroutine WF_alloc(WF, Ndim, N_part)
