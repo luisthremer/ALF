@@ -44,7 +44,7 @@
 !> Obs_scal as Obser does.  Correlations (Green, SpinZ/SpinXY/SpinT or SpinSUN, Den): for every output element (imj, no_I, no_J)
 !> of Obs_Latt one gather over the lattice sites I (the partner J at displacement imj is unique, table o_jc), accumulated on the
 !> device in acc / acc0 (shape of Obs_Latt / Obs_Latt0); the sum over I is a team reduction, so the summation order differs
-!> from the host at the 1e-13 level.  Local observable (ham_h0 /= 0, N_FL = 2): gather kernel into acc_loc(N,Norb).
+!> from the host at the 1e-13 level.  Local observable (ham_h0 /= 0; N_FL = 1 is the PH map): gather kernel into acc_loc(N,Norb).
 !> gpu_obs_flush adds the accumulators into the host arrays once per bin (before Pr_obs) and zeroes them.
 !>
 !> Weights of the interaction energy: U on the orbitals no <= Norb/2 and U2 above, for the bilayer lattices only (the rule of
@@ -191,9 +191,8 @@ Contains
     if (.not. allocated(Obs_eq)) return
     o_reason = 'Obs_eq layout is not the one of the Hubbard model'
     if (size(Obs_eq,1) /= merge(5, 3, N_FL == 2)) return
-    o_reason = 'ham_h0 /= 0 needs N_FL = 2 and Obs_local'
+    o_reason = 'ham_h0 /= 0 needs Obs_local'
     if (o_h0) then
-       if (N_FL /= 2) return
        if (.not. allocated(Obs_local)) return
        if (size(Obs_local,1) /= 1 .and. size(Obs_local,1) /= 2) return
        o_lt = (size(Obs_local,1) == 2)
@@ -544,7 +543,7 @@ Contains
     enddo
   End Subroutine measure_on
 
-  !> local observable Obs_local(1) = (GRC(i,i,1) - GRC(i,i,dec)) ZP ZS, gather into acc_loc
+  !> local observable Obs_local(1) = (GRC(i,i,1) - GRC(i,i,dec)) ZP ZS, gather into acc_loc (N_FL = 1, PH map: GRC(i,i,1) - G(i,i,1))
   Subroutine k_local(N, Norb, nd, nfl, dec, wr, wi, Gm)
     Implicit none
     Integer, intent(in) :: N, Norb, nd, nfl, dec
@@ -558,6 +557,7 @@ Contains
           i1 = o_inv(I,no)
           zc = (1.d0, 0.d0) - Gm(i1,i1,1)
           zt = (1.d0, 0.d0) - Gm(i1,i1,dec)
+          if (nfl == 1) zt = Gm(i1,i1,1)          ! PH map: n_dn = 1 - GRC(i,i,1) = G(i,i,1)
           acc_loc(I,no) = acc_loc(I,no) + (zc - zt)*cmplx(wr,wi,kind(0.d0))
        enddo
     enddo
@@ -583,6 +583,7 @@ Contains
           i1 = o_inv(I,no)
           zc = (1.d0, 0.d0) - Gm(i1,i1,1)
           zt = (1.d0, 0.d0) - Gm(i1,i1,dec)
+          if (nfl == 1) zt = Gm(i1,i1,1)          ! PH map: n_dn = 1 - GRC(i,i,1) = G(i,i,1)
           acc_lt(I,it,no) = acc_lt(I,it,no) + wt*(zc - zt)*cmplx(wr,wi,kind(0.d0))
        enddo
     enddo

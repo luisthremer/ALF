@@ -265,9 +265,16 @@
             Write(error_unit,*) 'Ham_Set: If N_FL = 2, N_SUN has to be even'
             CALL Terminate_on_error(ERROR_HAMILTONIAN,__FILE__,__LINE__)
           endif
-          If (abs(ham_h0) >= Eps_small .and. N_FL /= 2 ) then
-            Write(error_unit,*) 'Ham_Set: Set N_fl=2 if you want to use the pinning field'
-            CALL Terminate_on_error(ERROR_HAMILTONIAN,__FILE__,__LINE__)
+          ! RD (production-QCF-pinning-phmap): ham_h0 /= 0 with N_FL = 1 is the particle-hole mapped point defect
+          ! c_{i,dn} -> (-1)^i c^dag_{i,dn}: the repulsive model (U > 0, N_FL = 2, Mz = F) is simulated as ham_U = -U, N_FL = 1,
+          ! N_SUN = 2; the pin -h0 n_{0,up} + h0 n_{0,dn} becomes -h0 n_{0,sigma} for both species (up to a constant), and the
+          ! local observable 'SpinZ' measures the original n_up - n_dn = n_up + n_dn' - 1 (docs/ai/phase2/PH_MAP_RD.md).
+          If (abs(ham_h0) >= Eps_small .and. N_FL == 1 ) then
+            If (N_SUN /= 2 .or. abs(Ham_chem) >= Eps_small .or. str_to_upper(Lattice_type) /= "SQUARE" .or. &
+                 & mod(L1,2) /= 0 .or. mod(L2,2) /= 0) then
+               Write(error_unit,*) 'Ham_Set: pinning field with N_FL = 1 (PH map) needs N_SUN = 2, Ham_chem = 0, even square lattice'
+               CALL Terminate_on_error(ERROR_HAMILTONIAN,__FILE__,__LINE__)
+            endif
           endif
 
           If (N_FL == 2 )  then 
@@ -337,6 +344,7 @@
              Write(unit_info,*) 't             : ', Ham_T
              Write(unit_info,*) 'Ham_U         : ', Ham_U
              if (abs(ham_h0) >= Eps_small ) Write(unit_info,*) 'Pinning field : ', ham_h0
+             if (abs(ham_h0) >= Eps_small .and. N_FL == 1) Write(unit_info,*) 'PH map        : N_FL = 1 pin, SpinZ local = n_up - n_dn of the original model'
              if (Index(str_to_upper(Lattice_type),'BILAYER') > 0 )  then
                Write(unit_info,*) 't2            : ', Ham_T2
                Write(unit_info,*) 'Ham_U2        : ', Ham_U2
@@ -442,7 +450,7 @@
              CALL Terminate_on_error(ERROR_HAMILTONIAN,__FILE__,__LINE__)
           end Select
 
-         if (abs(ham_h0) >= 1.D-10 .and. N_FL == 2) then
+         if (abs(ham_h0) >= 1.D-10) then
             allocate(Op_T(2,N_FL))
             ! Op_T(1,nf) contains the bare hopping matrix, Op_T(2,nf) is the pinning Hamiltonian
             do nf = 1,N_FL
@@ -495,6 +503,12 @@
                Op_T(2,nf)%g_t(1) = -1.d0
                Op_T(1,nf)%alpha  =  cmplx(0.d0,0.d0, kind(0.D0))
                Op_T(2,nf)%alpha  =  cmplx(0.d0,0.d0, kind(0.D0))
+               ! PH map: the down species sees conjg(T); one flavour is exact only for a real hopping matrix
+               if (N_FL == 1 .and. maxval(abs(aimag(Op_T(1,nf)%O))) > 1.d-10) then
+                  Write(error_unit,*) 'Ham_Hop: PH map (N_FL = 1 pin) needs a real hopping matrix, max |Im T| = ', &
+                       &              maxval(abs(aimag(Op_T(1,nf)%O)))
+                  CALL Terminate_on_error(ERROR_HAMILTONIAN,__FILE__,__LINE__)
+               endif
                Call Op_set(Op_T(1,nf))
                Call Op_set(Op_T(2,nf))
             Enddo
@@ -802,7 +816,7 @@
 
           !Local
           Complex (Kind=Kind(0.d0)), allocatable :: GRC(:,:,:)
-          Complex (Kind=Kind(0.d0)) :: Zrho, Zkin, ZPot, ZP,ZS
+          Complex (Kind=Kind(0.d0)) :: Zrho, Zkin, ZPot, ZP,ZS, Zn_dn
           Integer :: I,J, nf, dec, I1, no_I
 
 #ifdef ALF_GPU
@@ -894,10 +908,13 @@
             Do I = 1,Latt%N
                do no_I = 1,Latt_unit%Norb
                   I1 = Invlist(I,no_I)
+                  ! N_FL = 2: n_dn = Grc(.,.,2); N_FL = 1 (PH map): n_dn = 1 - n_dn' = 1 - Grc(.,.,1)
+                  Zn_dn = Grc(i1,i1, dec)
+                  If (N_FL == 1) Zn_dn = 1.d0 - Grc(i1,i1,1)
                   Obs_Local(1)%Obs_Latt(I,1,no_I) = Obs_Local(1)%Obs_Latt(I,1,no_I)  + &
-                  &       (Grc(i1,i1,1)  -  Grc(i1,i1, dec))*ZP*ZS
+                  &       (Grc(i1,i1,1)  -  Zn_dn)*ZP*ZS
                   Obs_Local(2)%Obs_Latt(I,Ntau +1 - Thtrot,no_I) = Obs_Local(2)%Obs_Latt(I,Ntau +1 - Thtrot,no_I)  + &
-                  &       wt*(Grc(i1,i1,1)  -  Grc(i1,i1, dec))*ZP*ZS
+                  &       wt*(Grc(i1,i1,1)  -  Zn_dn)*ZP*ZS
                enddo
             Enddo
           endif
