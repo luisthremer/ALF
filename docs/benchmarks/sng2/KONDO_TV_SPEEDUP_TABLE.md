@@ -54,3 +54,17 @@ For comparison (same block, Hubbard submatrix scheme): FT-AFQMC Ltau=0: 0.92 (L1
 Source: `README.md` and `results.csv` in this folder (single runs, about 5%).
 
 <!-- Append the next block here: "### Block 2: <date>, build <commit>, <machine>" -->
+
+### Block 2: 2026-12-01, build 0f63afd6 (cm/feat/kondo-speedup, P2.11), SuperMUC-NG Phase 2
+
+Device vertex blocks with delayed rank-k update and Kondo device observables. Layout w4t3 (32 walkers per GPU node). GPU s/sweep
+per walker in brackets (L=24 measured; the others computed as 32 x 3600 / sweeps per hour); speedup in front. Job 568921.
+CPU values unchanged (CPU path not touched).
+
+| Model | Ltau | Method | L=12 | L=16 | L=20 | L=24 | L=28 | L=32 | L=40 |
+|---|---|---|---|---|---|---|---|---|---|
+| Kondo | 0 | FT-AFQMC | 0.26 (1.62) | 0.77 (3.56) | 1.39 (6.36) | 2.58 (11.12) | 3.37 (18.70) | not measured | not measured |
+| Kondo | 1 | FT-AFQMC | not measured | not measured | not measured | not measured | not measured | not measured | not measured |
+| t-V | 0, 1 | FT-AFQMC | not measured | not measured | not measured | not measured | not measured | not measured | not measured |
+
+Other layouts, Kondo Ltau=0 L=24: w2t7 2.12 (8537 sweeps/h), w8t1 1.79 (7201 sweeps/h). Single runs.
