@@ -69,7 +69,7 @@ Module gpu_obs_mod
   Use Lattices_v3, only: Lattice, Unit_cell, Iscalar
   Use Observables, only: Obs_FT_hook
   Use Predefined_Hoppings, only: Hopping_Matrix_type, inquire_hop, Generic_hopping
-  Use Hamiltonian_main, only: Obs_scal, Obs_eq, Obs_tau, Obs_local, reconstruction_needed
+  Use Hamiltonian_main, only: Obs_scal, Obs_eq, Obs_tau, Obs_local, reconstruction_needed, Thtrot, Ltrot
   Use QMC_runtime_var, only: get_Langevin, get_HMC, get_Global_MALA_moves, get_Ltau
   Use linalg_mod, only: la_zgemm
 #if defined(ALF_LA_HIP)
@@ -83,7 +83,7 @@ Module gpu_obs_mod
   Use linalg_onemkl_mod, only: om_get_queue
 #endif
   Use gpu_stab_mod, only: gpu_stab_on
-  Use gpu_wrap_mod, only: gpu_symm_build
+  Use gpu_wrap_mod, only: gpu_symm_build, gpu_symm_td
   Implicit none
   Private
   Public :: gpu_obs_setup, gpu_obs_report, gpu_obs_active, gpu_obs_measure, gpu_obs_flush, gpu_obs_finalize
@@ -96,6 +96,9 @@ Module gpu_obs_mod
   Logical, Save :: o_off = .false.         ! ALF_GPU_NOOBS=1
   Logical, Save :: o_fault = .false.       ! ALF_GPU_FAULT=obs
   Logical, Save :: o_symm = .false., o_h0 = .false.
+  ! RD (production-QCF-pinning-RD): Jakob's tau-resolved local observable Obs_local(2) = SpinZ_localtau on the device
+  Logical, Save :: o_lt = .false.
+  Integer, Save :: o_lNt = 0
   Logical, Save :: o_tau = .false., o_tdev = .false.     ! tau-resolved observables present / device arrays allocated
   Logical, Save :: symm_built = .false.
   ! device Fourier transform of the tau-resolved observables (hook of Print_bin_Latt): phase table of one lattice, X and Y
@@ -115,6 +118,7 @@ Module gpu_obs_mod
     End Function
   End Interface
 #endif
+  Integer, Save :: o_ntau = 0
   Integer, Save :: o_N = 0, o_Norb = 0, o_NFL = 0, o_NSUN = 0, o_Ndim = 0, o_nk = 0, o_nobs = 0, o_dec = 1, o_Nt = 0
   Integer, Save :: o_kind(5) = 0           ! per Obs_eq: 1 Green, 2 SpinSUN, 3 Den, 4 SpinMz (fills Obs_eq(k:k+2))
   Integer, Allocatable, Save :: o_inv(:,:), o_jc(:,:), hk_i(:), hk_j(:), hk_f(:)
@@ -123,6 +127,8 @@ Module gpu_obs_mod
   Complex (Kind=Kind(0.d0)), Allocatable, Save :: acc(:,:,:,:,:)    ! (N,1,Norb,Norb,nobs)
   Complex (Kind=Kind(0.d0)), Allocatable, Save :: acc0(:,:)        ! (Norb,nobs)
   Complex (Kind=Kind(0.d0)), Allocatable, Save :: acc_loc(:,:)     ! (N,Norb) local observable (ham_h0 /= 0)
+  Complex (Kind=Kind(0.d0)), Allocatable, Save :: Gtd(:,:)        ! RD: G_d copy for the time-dependent Symm half step
+  Complex (Kind=Kind(0.d0)), Allocatable, Save :: acc_lt(:,:,:)    ! (N,Nt,Norb) Obs_local(2), tau-resolved (RD)
   Complex (Kind=Kind(0.d0)), Allocatable, Save :: tacc(:,:,:,:,:)  ! (N,Nt,Norb,Norb,nobs)
   Complex (Kind=Kind(0.d0)), Allocatable, Save :: tacc0(:,:)       ! (Norb,nobs)
   Complex (Kind=Kind(0.d0)), Allocatable, Save :: Asy(:,:,:), Bsy(:,:,:), Tmp(:,:), Gw(:,:,:), Ts(:,:,:,:)
@@ -158,7 +164,7 @@ Contains
 #endif
 
     call gpu_obs_finalize()
-    o_set = .true.; o_ok = .false.; o_active = .false.; o_tau = .false.
+    o_set = .true.; o_ok = .false.; o_active = .false.; o_tau = .false.; o_lt = .false.; o_lNt = 0
     call get_environment_variable('ALF_GPU_NOOBS', s)
     o_off = (trim(s) == '1')
     o_fault = gpu_env_is('ALF_GPU_FAULT', 'obs')
@@ -189,7 +195,9 @@ Contains
     if (o_h0) then
        if (N_FL /= 2) return
        if (.not. allocated(Obs_local)) return
-       if (size(Obs_local,1) /= 1) return
+       if (size(Obs_local,1) /= 1 .and. size(Obs_local,1) /= 2) return
+       o_lt = (size(Obs_local,1) == 2)
+       if (o_lt) o_lNt = size(Obs_local(2)%Obs_Latt,2)
     endif
     o_N = Latt%N; o_Norb = Latt_unit%Norb; o_NFL = N_FL; o_NSUN = N_SUN; o_Ndim = size(List,1)
     o_reason = 'Ndim /= N*Norb'
@@ -309,12 +317,12 @@ Contains
        line = 'GPU observables (step 1e): HOST, reason: ALF_GPU_NOOBS=1 (debug)'
     elseif (.not. gpu_active .or. .not. gpu_stab_on) then
        line = 'GPU observables (step 1e): HOST, reason: device stabilisation inactive'
-    elseif (td_symm_active .and. o_symm) then
-       line = 'GPU observables (step 1e): HOST, reason: time-dependent Symm half step'
+    elseif (td_symm_active .and. o_symm .and. o_tau) then
+       line = 'GPU observables (step 1e): HOST, reason: time-dependent Symm half step with tau-resolved observables'
     else
        o_active = .true.
-       write(line,'(A,I0,A,I0,A,L1,A,L1,A,L1,A)') 'GPU observables (step 1e): DEVICE (N_FL ', o_NFL, ', N_SUN ', o_NSUN, &
-            & ', Symm ', o_symm, ', local h0 ', o_h0, ', tau-resolved ', o_tau, ')'
+       write(line,'(A,I0,A,I0,A,L1,A,L1,A,L1,A,L1,A)') 'GPU observables (step 1e): DEVICE (N_FL ', o_NFL, ', N_SUN ', o_NSUN, &
+            & ', Symm ', o_symm, ', local h0 ', o_h0, ', localtau ', o_lt, ', tau-resolved ', o_tau, ')'
 #if defined(ALF_LA_ONEMKL)
        if (o_corr_sycl) then
           line = trim(line)//', ALFSH_OBSCORR=1 (SYCL correlation kernel)'
@@ -358,6 +366,21 @@ Contains
     call la_zgemm('N', 'N', nd, nd, nd, cone, Tmp, nd, Bsy(1,1,nf), nd, czero, out, nd)
   End Subroutine symm_apply
 
+  !> RD: device copy dst = src (n x n, device-resident)
+  Subroutine copy_dev(n, src, dst)
+    Implicit none
+    Integer, intent(in) :: n
+    Complex (Kind=Kind(0.d0)), intent(in) :: src(n,n)
+    Complex (Kind=Kind(0.d0)), intent(inout) :: dst(n,n)
+    Integer :: i, j
+    !$omp target teams distribute parallel do collapse(2)
+    do j = 1, n
+       do i = 1, n
+          dst(i,j) = src(i,j)
+       enddo
+    enddo
+  End Subroutine copy_dev
+
   Subroutine alloc_dev()
     Implicit none
     allocate(acc(o_N,1,o_Norb,o_Norb,o_nobs), acc0(o_Norb,o_nobs), acc_loc(o_N,o_Norb))
@@ -365,6 +388,10 @@ Contains
     if (o_fault) o_uo(1) = o_uo(1)*(1.d0 + 1.d-3)       ! negative control ALF_GPU_FAULT=obs
     ! one-time upload of the constant tables and the zeroed accumulators
     !$omp target enter data map(to: o_inv, o_jc, o_uo, hk_i, hk_j, hk_f, hk_c, acc, acc0, acc_loc)
+    if (o_lt) then
+       allocate(acc_lt(o_N,o_lNt,o_Norb)); acc_lt = (0.d0, 0.d0)
+       !$omp target enter data map(to: acc_lt)
+    endif
     o_dev = .true.
   End Subroutine alloc_dev
 
@@ -408,15 +435,33 @@ Contains
     if (o_h0) then
        Obs_local(1)%N = Obs_local(1)%N + 1
        Obs_local(1)%Ave_sign = Obs_local(1)%Ave_sign + Real(ZS, kind(0.d0))
+       if (o_lt .and. Ntau == Ltrot/2) then          ! as the host Obser: counted once per sweep
+          Obs_local(2)%N = Obs_local(2)%N + 1
+          Obs_local(2)%Ave_sign = Obs_local(2)%Ave_sign + Real(ZS, kind(0.d0))
+       endif
     endif
+    o_ntau = Ntau
     if (o_symm) then                  ! measure on Symm(G), G_d stays as it is
        if (.not. allocated(Gw)) then
           allocate(Gw(o_Ndim,o_Ndim,o_NFL))
           !$omp target enter data map(alloc: Gw)
        endif
-       do nf = 1, o_NFL
-          call symm_apply(o_Ndim, G_d(1,1,nf), Gw(1,1,nf), nf)
-       enddo
+       if (td_symm_active) then
+          ! RD: Symm(G) = A (A_td(t) G B_td(t)) B at t = Ntau (Hop_mod_Symm(GR_Tilde, GR, ntau1) of the host sweep)
+          if (.not. allocated(Gtd)) then
+             allocate(Gtd(o_Ndim,o_Ndim))
+             !$omp target enter data map(alloc: Gtd)
+          endif
+          do nf = 1, o_NFL
+             call copy_dev(o_Ndim, G_d(1,1,nf), Gtd)
+             call gpu_symm_td(Gtd, o_Ndim, o_Ndim, nf, Ntau)
+             call symm_apply(o_Ndim, Gtd, Gw(1,1,nf), nf)
+          enddo
+       else
+          do nf = 1, o_NFL
+             call symm_apply(o_Ndim, G_d(1,1,nf), Gw(1,1,nf), nf)
+          enddo
+       endif
        call measure_on(o_Ndim, o_NFL, Gw, ZP, ZS, ZW)
     else
        call measure_on(o_Ndim, o_NFL, G_d, ZP, ZS, ZW)
@@ -488,6 +533,7 @@ Contains
 
     if (o_h0) then
        call k_local(N, Norb, nd, nfl, dec, wr, wi, Gm)
+       if (o_lt) call k_localtau(N, Norb, nd, nfl, dec, wr, wi, Gm)
     endif
     ! ---- correlations: one gather per output element (imj, no, no2)
     do k = 1, o_nobs
@@ -516,6 +562,31 @@ Contains
        enddo
     enddo
   End Subroutine k_local
+
+  !> RD: Obs_local(2)%Obs_Latt(I, Ntau+1-Thtrot, no) += wt (GRC(i,i,1) - GRC(i,i,dec)) ZP ZS, wt = 2 at Ntau = Thtrot, Ltrot-Thtrot
+  !> (the host Obser of Hamiltonian_Hubbard_smod, Jakob's point defect)
+  Subroutine k_localtau(N, Norb, nd, nfl, dec, wr, wi, Gm)
+    Implicit none
+    Integer, intent(in) :: N, Norb, nd, nfl, dec
+    Real (Kind=Kind(0.d0)), intent(in) :: wr, wi
+    Complex (Kind=Kind(0.d0)), intent(in) :: Gm(nd,nd,nfl)
+    Integer :: I, no, i1, it
+    Real (Kind=Kind(0.d0)) :: wt
+    Complex (Kind=Kind(0.d0)) :: zc, zt
+    it = o_ntau + 1 - Thtrot
+    if (it < 1 .or. it > o_lNt) return
+    wt = 1.d0
+    if (o_ntau == Thtrot .or. o_ntau == Ltrot - Thtrot) wt = 2.d0
+    !$omp target teams distribute parallel do collapse(2) private(i1,zc,zt)
+    do no = 1, Norb
+       do I = 1, N
+          i1 = o_inv(I,no)
+          zc = (1.d0, 0.d0) - Gm(i1,i1,1)
+          zt = (1.d0, 0.d0) - Gm(i1,i1,dec)
+          acc_lt(I,it,no) = acc_lt(I,it,no) + wt*(zc - zt)*cmplx(wr,wi,kind(0.d0))
+       enddo
+    enddo
+  End Subroutine k_localtau
 
 #if defined(ALF_LA_ONEMKL)
   !> corr on the SYCL queue of the OpenMP offload runtime (libalfsb alfsb_corr; ported from fork/intel-batched ee682f09):
@@ -695,6 +766,12 @@ Contains
     acc = (0.d0, 0.d0); acc0 = (0.d0, 0.d0); acc_loc = (0.d0, 0.d0)
     ! H->D: zero the device accumulators again
     !$omp target update to(acc, acc0, acc_loc)
+    if (o_lt) then
+       !$omp target update from(acc_lt)
+       Obs_local(2)%Obs_Latt = Obs_local(2)%Obs_Latt + acc_lt
+       acc_lt = (0.d0, 0.d0)
+       !$omp target update to(acc_lt)
+    endif
   End Subroutine gpu_obs_flush
 
 !> @brief Releases the device arrays and the host tables.
@@ -705,6 +782,10 @@ Contains
     if (allocated(Gw)) then
        !$omp target exit data map(delete: Gw)
        deallocate(Gw)
+    endif
+    if (allocated(Gtd)) then
+       !$omp target exit data map(delete: Gtd)
+       deallocate(Gtd)
     endif
     if (allocated(Ts)) then
        !$omp target exit data map(delete: Ts)
@@ -723,6 +804,10 @@ Contains
     if (o_dev) then
        !$omp target exit data map(delete: o_inv, o_jc, o_uo, hk_i, hk_j, hk_f, hk_c, acc, acc0, acc_loc)
        deallocate(acc, acc0, acc_loc)
+       if (allocated(acc_lt)) then
+          !$omp target exit data map(delete: acc_lt)
+          deallocate(acc_lt)
+       endif
        o_dev = .false.
     endif
     if (allocated(o_inv)) deallocate(o_inv)
