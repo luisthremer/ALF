@@ -102,7 +102,8 @@ VX_DEV inline void block_body(const Args &a, cplx *sh, cplx *Kx, int tid, int nt
     sact[idx] = a.vact[v1 - 1 + idx];
     svn[idx] = a.vn[v1 - 1 + idx];
   }
-  cplx Kr[KPT];
+  cplx Kr[KPT];   // K(idx), idx = tid + c * nt_: fixed-bound loops below, so that Kr stays in registers
+#pragma unroll
   for (int c = 0; c < KPT; ++c) Kr[c] = mk(0.0, 0.0);
   cplx phs = a.ph[0];
   int pacc = 0;
@@ -113,6 +114,7 @@ VX_DEV inline void block_body(const Args &a, cplx *sh, cplx *Kx, int tid, int nt
     int hw[2], N1[2], sl[2], vw[2], pq[NWS][2], pr[RMAX];
     vw[0] = u; sl[0] = 2 + pacc; vw[1] = v; sl[1] = 1;
     bool anyw = false;
+#pragma unroll
     for (int w = 0; w < 2; ++w) {
       hw[w] = 0; N1[w] = 0;
       if ((w == 0 && u >= v1) || (w == 1 && v <= v2)) {
@@ -122,31 +124,39 @@ VX_DEV inline void block_body(const Args &a, cplx *sh, cplx *Kx, int tid, int nt
       if ((a.fault / 2) & 1) hw[w] = 0;
       if (hw[w] == 0) N1[w] = 0;
       if (hw[w] != 0) anyw = true;
-      for (int k = 0; k < N1[w]; ++k) pq[k][w] = vplx(k + 1, vw[w]) - 1;
+#pragma unroll
+      for (int k = 0; k < NWS; ++k) pq[k][w] = (k < N1[w]) ? vplx(k + 1, vw[w]) - 1 : 0;
     }
     const int r = (v <= v2) ? srk[v - v1] : 0;
-    for (int k = 0; k < r; ++k) pr[k] = vplx(k + 1, v) - 1;
+#pragma unroll
+    for (int k = 0; k < RMAX; ++k) pr[k] = (k < r) ? vplx(k + 1, v) - 1 : -1;
     const int par = v & 1;
     for (int ww = 0; ww < 2; ++ww) {
       if (ww == 0 && !anyw) continue;
       for (int idx = tid; idx < 2 * m; idx += nt_) {
         const int e = idx / m, i = idx % m;   // e = 0: B / A, e = 1: Gs
+#pragma unroll
         for (int w = 0; w < 2; ++w) {
           if (hw[w] == 0) continue;
           cplx zz[NWS];
           const int n1 = N1[w];
-          for (int k = 0; k < n1; ++k) {
+#pragma unroll
+          for (int k = 0; k < NWS; ++k) {
+            if (k >= n1) break;
             const int p = pq[k][w];
             if (ww == 0) zz[k] = (e == 0) ? B[p + i * m] : G[p + i * m];
             else         zz[k] = (e == 0) ? A[i + p * m] : G[i + p * m];
           }
-          for (int k = 0; k < n1; ++k) {
+#pragma unroll
+          for (int k = 0; k < NWS; ++k) {
+            if (k >= n1) break;
             cplx sm;
             if (ww == 0) {     // rows: E zz
               if (hw[w] == 2) sm = WMx(k + 1, k + 1, 1, sl[w], vw[w]) * zz[k];
               else {
                 sm = WMx(k + 1, 1, 1, sl[w], vw[w]) * zz[0];
-                for (int q = 1; q < n1; ++q) sm = sm + WMx(k + 1, q + 1, 1, sl[w], vw[w]) * zz[q];
+#pragma unroll
+                for (int q = 1; q < NWS; ++q) if (q < n1) sm = sm + WMx(k + 1, q + 1, 1, sl[w], vw[w]) * zz[q];
               }
               const int p = pq[k][w];
               if (e == 0) B[p + i * m] = sm; else G[p + i * m] = sm;
@@ -154,7 +164,8 @@ VX_DEV inline void block_body(const Args &a, cplx *sh, cplx *Kx, int tid, int nt
               if (hw[w] == 2) sm = zz[k] * WMx(k + 1, k + 1, 2, sl[w], vw[w]);
               else {
                 sm = zz[0] * WMx(1, k + 1, 2, sl[w], vw[w]);
-                for (int q = 1; q < n1; ++q) sm = sm + zz[q] * WMx(q + 1, k + 1, 2, sl[w], vw[w]);
+#pragma unroll
+                for (int q = 1; q < NWS; ++q) if (q < n1) sm = sm + zz[q] * WMx(q + 1, k + 1, 2, sl[w], vw[w]);
               }
               const int p = pq[k][w];
               if (e == 0) A[i + p * m] = sm; else G[i + p * m] = sm;
@@ -162,9 +173,11 @@ VX_DEV inline void block_body(const Args &a, cplx *sh, cplx *Kx, int tid, int nt
           }
         }
         if (ww == 1 && e == 1) {
-          for (int k = 0; k < r; ++k) {
-            if (pr[k] != i) continue;
-            for (int l = 0; l < r; ++l) gpb[par * RMAX * RMAX + k + l * RMAX] = G[i + pr[l] * m];
+#pragma unroll
+          for (int k = 0; k < RMAX; ++k) {
+            if (k >= r || pr[k] != i) continue;
+#pragma unroll
+            for (int l = 0; l < RMAX; ++l) if (l < r) gpb[par * RMAX * RMAX + k + l * RMAX] = G[i + pr[l] * m];
           }
         }
       }
@@ -176,8 +189,10 @@ VX_DEV inline void block_body(const Args &a, cplx *sh, cplx *Kx, int tid, int nt
     const int n = svn[v - v1];
     // ---- decision, every thread ----
     cplx gp[RMAX][RMAX];
-    for (int k = 0; k < r; ++k)
-      for (int l = 0; l < r; ++l) gp[k][l] = gpb[par * RMAX * RMAX + k + l * RMAX];
+#pragma unroll
+    for (int k = 0; k < RMAX; ++k)
+#pragma unroll
+      for (int l = 0; l < RMAX; ++l) gp[k][l] = gpb[par * RMAX * RMAX + k + l * RMAX];
     const cplx *ex = sex + (RMAX + 1) * (v - v1);
     const double *rw = srw + 5 * (v - v1);
     int accf = 0;
@@ -218,9 +233,11 @@ VX_DEV inline void block_body(const Args &a, cplx *sh, cplx *Kx, int tid, int nt
     if (r == 0) continue;
     // Upgrade2's X and Tri (rk_xtri)
     cplx Xr[RMAX][RMAX], Tr[RMAX][RMAX], Vp[RMAX][RMAX], Dl[RMAX];
-    for (int k = 0; k < r; ++k) {
+#pragma unroll
+    for (int k = 0; k < RMAX; ++k) {
       Dl[k] = ex[k] - mk(1.0, 0.0);
-      for (int q = 0; q < r; ++q) Vp[q][k] = -gp[k][q];
+#pragma unroll
+      for (int q = 0; q < RMAX; ++q) Vp[q][k] = -gp[k][q];
       Vp[k][k] = mk(1.0, 0.0) - gp[k][k];
     }
     for (int k = 0; k < RMAX; ++k)
@@ -246,31 +263,39 @@ VX_DEV inline void block_body(const Args &a, cplx *sh, cplx *Kx, int tid, int nt
     for (int idx = tid; idx < 4 * m; idx += nt_) {
       const int q = idx / m, i = idx % m;
       cplx zz[RMAX];
-      for (int k = 0; k < r; ++k) {
+#pragma unroll
+      for (int k = 0; k < RMAX; ++k) {
+        if (k >= r) break;
         const int j = pr[k];
         if (q == 0) zz[k] = G[i + j * m];
         else if (q == 1) zz[k] = (i == j) ? mk(1.0, 0.0) - G[j + i * m] : -G[j + i * m];
         else if (q == 2) zz[k] = A[i + j * m];
         else zz[k] = B[j + i * m];
       }
-      for (int aa = 0; aa < r; ++aa) {
+#pragma unroll
+      for (int aa = 0; aa < RMAX; ++aa) {
+        if (aa >= r) break;
         cplx sm;
         if (q == 0 || q == 2) {
           sm = zz[0] * Xr[0][aa];
-          for (int k = 1; k < r; ++k) sm = sm + zz[k] * Xr[k][aa];
+#pragma unroll
+          for (int k = 1; k < RMAX; ++k) if (k < r) sm = sm + zz[k] * Xr[k][aa];
         } else {
           sm = Tr[0][aa] * zz[0];
-          for (int k = 1; k < r; ++k) sm = sm + Tr[k][aa] * zz[k];
+#pragma unroll
+          for (int k = 1; k < RMAX; ++k) if (k < r) sm = sm + Tr[k][aa] * zz[k];
         }
         pv[i + m * (aa + RMAX * q)] = sm;
       }
     }
     sync();
     // ---- accept 2: rank-r update ----
-    for (int idx = tid, c = 0; idx < m * m; idx += nt_, ++c) {
+    auto cell = [&](int idx) -> cplx {     // updates Gs, A, B at idx, returns the increment of K
       const int i = idx % m, j = idx / m;
       cplx s0 = mk(0.0, 0.0), s1 = s0, s2 = s0, s3 = s0;
-      for (int aa = 0; aa < r; ++aa) {
+#pragma unroll
+      for (int aa = 0; aa < RMAX; ++aa) {
+        if (aa >= r) break;
         const cplx c1 = pv[i + m * (aa)], t2 = pv[j + m * (aa + RMAX)];
         const cplx c3 = pv[i + m * (aa + 2 * RMAX)], b4 = pv[j + m * (aa + 3 * RMAX)];
         s0 = s0 + c1 * t2; s1 = s1 + c3 * t2; s2 = s2 + c1 * b4; s3 = s3 + c3 * b4;
@@ -278,17 +303,33 @@ VX_DEV inline void block_body(const Args &a, cplx *sh, cplx *Kx, int tid, int nt
       G[idx] = G[idx] - s0;
       A[idx] = A[idx] - s1;
       B[idx] = B[idx] + s2;
-      if (Kx) Kx[idx] = Kx[idx] + s3; else Kr[c] = Kr[c] + s3;
+      return s3;
+    };
+    if (Kx) {
+      for (int idx = tid; idx < m * m; idx += nt_) Kx[idx] = Kx[idx] + cell(idx);
+    } else {
+#pragma unroll
+      for (int c = 0; c < KPT; ++c) {
+        const int idx = tid + c * nt_;
+        if (idx < m * m) Kr[c] = Kr[c] + cell(idx);
+      }
     }
     sync();
   }
   // ---- block state to global memory: Gs(mb,mb), Bm(mb,mb), KA(mb,2mb) = [K | A] ----
-  for (int idx = tid, c = 0; idx < m * m; idx += nt_, ++c) {
+  for (int idx = tid; idx < m * m; idx += nt_) {
     const int i = idx % m, j = idx / m;
     a.Gs[i + (long)mb * j] = G[idx];
     a.Bm[i + (long)mb * j] = B[idx];
-    a.KA[i + (long)mb * j] = Kx ? Kx[idx] : Kr[c];
+    if (Kx) a.KA[i + (long)mb * j] = Kx[idx];
     a.KA[i + (long)mb * (m + j)] = A[idx];
+  }
+  if (!Kx) {
+#pragma unroll
+    for (int c = 0; c < KPT; ++c) {
+      const int idx = tid + c * nt_;
+      if (idx < m * m) a.KA[(idx % m) + (long)mb * (idx / m)] = Kr[c];
+    }
   }
   if (tid == 0) a.ph[0] = phs;
 }
