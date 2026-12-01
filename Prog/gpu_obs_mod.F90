@@ -83,7 +83,8 @@ Module gpu_obs_mod
   Use linalg_onemkl_mod, only: om_get_queue
 #endif
   Use gpu_stab_mod, only: gpu_stab_on
-  Use gpu_wrap_mod, only: gpu_symm_build, gpu_symm_td
+  Use gpu_wrap_mod, only: gpu_symm_build, gpu_symm_td, gpu_symm_static
+  Use gpu_hopfft_mod, only: hf_on
   Implicit none
   Private
   Public :: gpu_obs_setup, gpu_obs_report, gpu_obs_active, gpu_obs_measure, gpu_obs_flush, gpu_obs_finalize
@@ -354,6 +355,11 @@ Contains
     Complex (Kind=Kind(0.d0)), intent(inout) :: out(nd,nd)
     Complex (Kind=Kind(0.d0)), parameter :: cone = (1.d0,0.d0), czero = (0.d0,0.d0)
     Integer :: kb
+    if (hf_on) then        ! RD ALFRD_HOPFFT=1: factor by factor through the Bloch-basis hopping, no dense A, B
+       call copy_dev(nd, inn, out)
+       call gpu_symm_static(out, nd, nd, nf)
+       return
+    endif
     if (.not. symm_built) then
        allocate(Asy(nd,nd,o_NFL), Bsy(nd,nd,o_NFL), Tmp(nd,nd))
        !$omp target enter data map(alloc: Asy, Bsy, Tmp)

@@ -77,6 +77,7 @@ Module gpu_wrap_mod
   Use Hop_mod, only: hop_mod_mmthl, hop_mod_mmthl_m1, hop_mod_mmthlc, hop_mod_mmthr, hop_mod_mmthr_m1, &
        & hop_mod_symm
   Use linalg_mod, only: la_zgemm, la_zgemm_cr
+  Use gpu_hopfft_mod, only: hf_setup, hf_on, hf_left, hf_right
 #if defined(ALF_LA_HIP)
   Use alf_hipk_mod, only: hk_enabled, hk_copyz, hk_scatter_rows, hk_vslice_r, hk_cb_left, hk_cb_right, hk_nd
 #endif
@@ -88,7 +89,7 @@ Module gpu_wrap_mod
   Implicit none
 
   Private
-  Public :: gpu_mmthr, gpu_mmthr_m1, gpu_mmthlc, gpu_mmthl, gpu_mmthl_m1, gpu_symm, gpu_symm_build, gpu_symm_td
+  Public :: gpu_mmthr, gpu_mmthr_m1, gpu_mmthlc, gpu_mmthl, gpu_mmthl_m1, gpu_symm, gpu_symm_build, gpu_symm_td, gpu_symm_static
   Public :: gpu_mmthr_d, gpu_mmthl_m1_d, gpu_mmthl_d, gpu_mmthr_m1_d, gpu_hopd_on
   Public :: gpu_Vop_R, gpu_Vop_L, gpu_Vop_wrap, gpu_Vslice_R, gpu_Vslice_L, gpu_Vwrap_all, k_nd_rows, gpu_nd_wrap_seg
   Public :: gpu_wrapur_slices, gpu_wrapul_slices, gpu_wrapgr_up, gpu_wrapgr_do
@@ -362,6 +363,26 @@ Contains
     call td_apply(M, ld, n, nf, t, 2, 3, .true., .true.)
     call td_apply(M, ld, n, nf, t, 2, 4, .false., .true.)
   end subroutine gpu_symm_td
+
+!> Static part of Hop_mod_Symm in place: M <- A M B (A, B as gpu_symm_build), applied factor by factor (RD: used by gpu_obs_mod
+!> instead of the two dense GEMMs with A, B when ALFRD_HOPFFT=1).
+  Subroutine gpu_symm_static(M, ld, n, nf)
+    Implicit none
+    Integer, intent(in) :: ld, n, nf
+    Complex (Kind=Kind(0.d0)), intent(inout) :: M(ld,*)
+    Integer :: ga, gb, g, e
+    ga = hop_gstart(nf); gb = hop_gstart(nf+1) - 1
+    do g = gb, ga, -1
+       e = hop_gptr(g)
+       if (hop_big(nf) .and. hop_meta(2,e) > 8) then
+          call dense_left(M, ld, n, e, 3)
+          call dense_right(M, ld, n, e, 4)
+       else
+          call k_cb_left_g(M, ld, n, g, 3, gpu_tl)
+          call k_cb_right_g(M, ld, n, g, 4, gpu_tr)
+       endif
+    enddo
+  end subroutine gpu_symm_static
 
   Subroutine gpu_symm_build(A, B, ld, n, nf)
     Implicit none
@@ -794,6 +815,9 @@ Contains
     Integer, intent(in) :: ld, ncol, e, k
     Complex (Kind=Kind(0.d0)), intent(inout) :: M(ld,*)
     Integer :: nd, po, mo, xo, pid, mode
+    if (hf_on) then
+       if (hf_left(M, ld, ncol, e, k)) return
+    endif
     nd = hop_meta(2,e); po = hop_meta(3,e); mo = hop_meta(4,e) + (k-1)*nd*nd
     xo = hop_aux(1,e); pid = hop_aux(2,e)
     if (nd > Ndim .or. ncol > Ndim) call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
@@ -836,6 +860,9 @@ Contains
     Integer, intent(in) :: ld, nrow, e, k
     Complex (Kind=Kind(0.d0)), intent(inout) :: M(ld,*)
     Integer :: nd, po, mo, pid
+    if (hf_on) then
+       if (hf_right(M, ld, nrow, e, k)) return
+    endif
     nd = hop_meta(2,e); po = hop_meta(3,e); mo = hop_meta(4,e) + (k-1)*nd*nd
     pid = hop_aux(2,e)
     if (nd > Ndim .or. nrow > Ndim) call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
@@ -1702,6 +1729,7 @@ Contains
     call gpu_env_int('ALF_GPU_TR', gpu_tr)
     call gpu_env_int('ALF_GPU_VB', gpu_vb)
     hopd_opt = gpu_env_is('ALF_GPU_HOPD', '1')
+    call hf_setup()      ! RD: ALFRD_HOPFFT=1, dense hopping element in the magnetic Bloch basis
     if (hopd_opt) call info_line('GPU wrap: dense hopping product Hd ON (ALF_GPU_HOPD=1; Precision Green worse, KNOWN_ISSUES G2)')
     if (gpu_env_get('ALF_GPU_FAULT', f) .and. gpu_env_is('ALF_GPU_SELFTEST', '2')) call inject_fault(trim(f))
     if (gpu_env_is('ALF_GPU_SELFTEST', '2')) then
