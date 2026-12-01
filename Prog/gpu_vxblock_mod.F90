@@ -94,6 +94,7 @@ Module gpu_vxb_mod
   Integer, Parameter :: NWS = 4                 ! largest operator size N of the block kernel (staged in team memory)
   Integer, Save :: vstate = -1                  ! -1 not decided, 0 off, 1 on
   Integer, Save :: nat_maxm = 0
+  Character (len=64), Save :: nat_note = ''
   Integer, Save :: MB = 64, NTH = 256, nvmax = 0, nfl = 0, NW = 1, DBG = 0
   Logical, Save :: nat = .false.              ! P2.13: native CUDA / SYCL block kernel (alf_vxb_body.h) instead of k_vertices
   Integer, Allocatable, Target, Save :: vrk(:) ! update rank N_non_zero of each vertex of the pass (native kernel)
@@ -192,7 +193,7 @@ Contains
           if (nat) then
              call info_line('GPU vertex blocks (P2.13): native block kernel (block state in shared memory)')
           else
-             call info_line('GPU vertex blocks (P2.13): OpenMP block kernel')
+             call info_line('GPU vertex blocks (P2.13): OpenMP block kernel'//trim(nat_note))
           endif
        endif
     endif
@@ -426,6 +427,7 @@ Contains
     if (alf_vxb_init(om_get_queue()) /= 0) return
 #endif
     nat_maxm = alf_vxb_maxm(maxval(V_meta(1,:,:)), V_NMAX)
+    if (nat_maxm < 0) nat_note = ' (native kernel not built: no nvcc at build time)'
     if (nat_maxm < 8) return
     MB = min(64, 8*(nat_maxm/8))
     nat = .true.
