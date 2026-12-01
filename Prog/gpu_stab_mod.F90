@@ -194,7 +194,7 @@ Module gpu_stab_mod
   ! (ported from rd/cgalf-stab 7ad95cf6).  Falls back to the QR if a Cholesky fails.  No reflectors: the CGR phase is taken from the
   ! LU (cgr_mode 1).  oneMKL and host builds only.
   Logical, Save :: cqr_on = .false.
-  Integer, Save :: cqr_n = 0, cqr_fail = 0
+  Integer, Save :: cqr_n = 0, cqr_fail = 0, cqr_sgn = 1           ! cqr_sgn: sign of the pivot permutation (device parity)
   Complex (Kind=Kind(0.d0)), Allocatable, Save :: sQ(:,:), sDp(:)
 
 Contains
@@ -659,9 +659,13 @@ Contains
     ! separate D (|R_ii|) from R: U(i,j) = U(i,j)/|R_ii|, j >= i
     call k_diagabs(n, U, n, S)
     call k_divrows(n, U, n, S)
-    ph1 = z1
-    call Pivot_phase(ph1, st_ipvt, n)                     ! permutation sign, host (st_ipvt is valid on the host)
-    sgn = nint(real(ph1))
+    if (used_cqr .and. fault /= 1) then
+       sgn = cqr_sgn                                      ! RD: permutation sign from the device (st_ipvt is only on the device)
+    else
+       ph1 = z1
+       call Pivot_phase(ph1, st_ipvt, n)                  ! permutation sign, host (st_ipvt is valid on the host)
+       sgn = nint(real(ph1))
+    endif
 #else
     ! log-norm pre-sort: tmpnorm(i) = log(|U(:,i)|) + L(i), then the selection sort with column swaps of the CPU code
     call k_lognorm(n, U, n, S, st_nrm)
@@ -732,16 +736,16 @@ Contains
 
 #if !defined(STABLOG)
   !> RD: CholeskyQR2 decomposition of U D (see cqr_on; ported from rd/cgalf-stab).  On success U holds R = R2 R1 diag(D(p)) (upper,
-  !> zeros below), sQ = Q (explicit), st_ipvt = p (host and device), st_tau = 0 (reflector determinants 1).  U is untouched on failure.
+  !> zeros below), sQ = Q (explicit), st_ipvt = p (device only), cqr_sgn = sign(p), st_tau = 0 (reflector determinants 1).  U is untouched on failure.
   Subroutine cqr2_decompose(n, U, S, ok)
     Implicit none
     Integer, intent(in) :: n
     Complex (Kind=Kind(0.d0)), intent(inout) :: U(n,n)
     Complex (Kind=Kind(0.d0)), intent(in) :: S(n)
     Logical, intent(out) :: ok
-    Integer :: i, j, info, k, t
+    Integer :: i, j, info, k, t, ninv, nbad
     Real (Kind=Kind(0.d0)) :: acc
-    Real (Kind=Kind(0.d0)), allocatable :: nr(:)
+    Integer (Kind=int64), Parameter :: EXPMASK = int(z'7FF0000000000000', int64)
     ok = .false.
     if (.not. allocated(sQ)) then
        allocate(sQ(n,n), sDp(n))
@@ -757,25 +761,24 @@ Contains
        enddo
        st_nrm(j) = sqrt(acc)*abs(S(j))
     enddo
-    ! D->H: n norms for the host sort
-    !$omp target update from(st_nrm(1:n))
-    allocate(nr(n)); nr = st_nrm(1:n)
+    ! pivot on the device (no norms D->H, no permutation H->D): column j goes to position 1 + #{k: nrm(k) > nrm(j), or equal and
+    ! k < j} (the stable descending order of la_zqrpp's insertion sort).  The permutation sign is the parity of the inversions
+    ! #{j < k: nrm(k) > nrm(j)}; nbad counts non-finite norms (NaN/Inf -> fall back to the QR, which reports it).
+    ninv = 0; nbad = 0
+    !$omp target teams distribute parallel do private(i, acc, k, t) reduction(+: ninv, nbad) map(tofrom: ninv, nbad)
     do j = 1, n
-       st_ipvt(j) = j
-    enddo
-    do j = 1, n-1                               ! selection sort, descending (stable)
-       k = j
-       do i = j+1, n
-          if (nr(i) > nr(k)) k = i
+       acc = st_nrm(j)
+       if (iand(transfer(acc, 0_int64), EXPMASK) == EXPMASK) nbad = nbad + 1   ! bit test: -ffast-math drops NaN compares
+       k = 0; t = 0
+       do i = 1, n
+          if (st_nrm(i) > acc .or. (st_nrm(i) == acc .and. i < j)) k = k + 1
+          if (i > j .and. st_nrm(i) > acc) t = t + 1
        enddo
-       if (k /= j) then
-          acc = nr(k); nr(k) = nr(j); nr(j) = acc
-          t = st_ipvt(k); st_ipvt(k) = st_ipvt(j); st_ipvt(j) = t
-       endif
+       st_ipvt(k+1) = j
+       ninv = ninv + t
     enddo
-    deallocate(nr)
-    ! H->D: the permutation
-    !$omp target update to(st_ipvt(1:n))
+    if (nbad > 0) then; cqr_fail = cqr_fail + 1; return; endif
+    cqr_sgn = merge(-1, 1, mod(ninv, 2) == 1)
     call k_perm_cols(n, U, n, st_ipvt, sQ, n)            ! M = U(:,p)
     !$omp target teams distribute parallel do
     do j = 1, n
@@ -819,6 +822,7 @@ Contains
     Implicit none
     Integer :: t
     if (fault /= 1) return
+    !$omp target update from(st_ipvt(1:s_N))              ! RD: the CholeskyQR pivot exists only on the device
     t = st_ipvt(1); st_ipvt(1) = st_ipvt(2); st_ipvt(2) = t
     !$omp target update to(st_ipvt(1:s_N))
   end subroutine fault_perm
