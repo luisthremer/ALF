@@ -33,7 +33,7 @@ for t in range(tiles):
         env = dict(os.environ, ZE_AFFINITY_MASK=str(t), OMP_NUM_THREADS=os.environ.get("OMP_NUM_THREADS", "3"))
         cmd = ["numactl", "--physcpubind=%d-%d,%d-%d" % (c0, c1, c0 + 112, c1 + 112), "--membind=%d" % s, os.path.abspath(exe)]
         if os.environ.get("PERF") and t == 0 and p == 0:
-            cmd = ["perf", "record", "-D", os.environ.get("PERF_DELAY_MS", "0"), "-F", "199", "-g", "-o", os.path.join(d, "perf.data"), "--"] + cmd
+            cmd = ["perf", "record", "-D", os.environ.get("PERF_DELAY_MS", "0"), "-F", os.environ.get("PERF_F","199")] + os.environ.get("PERF_CG","-g").split() + ["-o", os.path.join(d, "perf.data"), "--"] + cmd
         f = open(os.path.join(d, "stdout"), "w")
         procs.append((d, subprocess.Popen(cmd, cwd=d, stdout=f, stderr=subprocess.STDOUT, env=env)))
 rc = [p.wait() for d, p in procs]
