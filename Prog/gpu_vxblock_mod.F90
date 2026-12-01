@@ -955,9 +955,9 @@ Contains
 !--------------------------------------------------------------------
 !> P2.13: the vertex kernel of block b with the block state kept explicit (G_SS = Gs, A = KA(:,m+1:2m), B = Bm,
 !> K = KA(:,1:m), all m x m, updated in place), one team.  Per vertex v:
-!>   phase W: the wrap after v - 1 (slot 2 + accept of v - 1) and the wrap before v (slot 1) in one phase:
-!>            rows of Gs / B by column items, columns of Gs / A by row items, the corner Gs(Q,Q) (Q = sites of both wraps)
-!>            by one thread, which also copies the wrapped Gs(P,P) of v to gpb(:,:,fl,parity of v);   barrier
+!>   phase W: the wrap after v - 1 (slot 2 + accept of v - 1) and the wrap before v (slot 1): E and F commute, so first
+!>            the rows (E, both wraps) of Gs and B by column items;   barrier;   then the columns (F) of Gs and A by row
+!>            items, which also copy the wrapped Gs(P,P) of v to gpb(:,:,fl,parity of v);   barrier
 !>   decision: every thread computes it from gpb (Upgrade2's ratio, the 2x2 determinant branch); no barrier if rejected
 !>            (the next phase W writes the other parity of gpb)
 !>   accept:  c = Gs(:,P) X, t = Tri^T (E_P^T - Gs(P,:)), aP = A(:,P) X, bP = Tri^T B(P,:) -> pv;   barrier
@@ -974,18 +974,17 @@ Contains
     Complex (Kind=Kind(0.d0)), intent(inout) :: ph(1), Gs(mb,mb,nfl), Bm(mb,mb,nfl), KA(mb,2*mb,nfl), pv(mb,mb,4,nfl)
     Complex (Kind=Kind(0.d0)), intent(inout) :: gpb(RMAX,RMAX,nfl,2)
 
-    Integer, parameter :: QMX = 2*NWS + RMAX
-    Integer :: tid, nt_, v, u, n, fl, nf, i, j, a, k, q, l, idx, e, r, w, nq, nqp, pacc, accf, nit, ww
-    Integer :: hw(2), N1(2), cf(2), sl(2), vw(2), pq(NWS,2), pr(RMAX), qs(QMX), rr(2)
-    Complex (Kind=Kind(0.d0)) :: zz(NWS), zc(QMX,QMX), sm, s1, s2, D, m11, m12, m21, m22, rt, phs, Zx, syu, sxv, rb
+    Integer :: tid, nt_, v, u, n, fl, nf, i, j, a, k, q, l, idx, e, r, w, pacc, accf, ww
+    Integer :: hw(2), N1(2), sl(2), vw(2), pq(NWS,2), pr(RMAX), rr(2)
+    Complex (Kind=Kind(0.d0)) :: zz(NWS), sm, s1, s2, D, m11, m12, m21, m22, rt, phs, Zx, syu, sxv, rb
     Complex (Kind=Kind(0.d0)) :: gp(RMAX,RMAX,2), Xr(RMAX,RMAX,2), Tr(RMAX,RMAX,2), Vp(RMAX,RMAX), Dl(RMAX)
     Real (Kind=Kind(0.d0)) :: weight
-    Logical :: inq, anyw
+    Logical :: anyw
 
     !$omp target teams num_teams(1) thread_limit(nth)
-    !$omp parallel private(tid, nt_, v, u, n, fl, nf, i, j, a, k, q, l, idx, e, r, w, nq, nqp, pacc, accf, nit, ww, hw, N1, cf, &
-    !$omp& sl, vw, pq, pr, qs, rr, zz, zc, sm, s1, s2, D, m11, m12, m21, m22, rt, phs, Zx, syu, sxv, rb, gp, Xr, Tr, Vp, Dl, weight, &
-    !$omp& inq, anyw)
+    !$omp parallel private(tid, nt_, v, u, n, fl, nf, i, j, a, k, q, l, idx, e, r, w, pacc, accf, ww, hw, N1, &
+    !$omp& sl, vw, pq, pr, rr, zz, sm, s1, s2, D, m11, m12, m21, m22, rt, phs, Zx, syu, sxv, rb, gp, Xr, Tr, Vp, Dl, weight, &
+    !$omp& anyw)
     tid = omp_get_thread_num()
     nt_ = omp_get_num_threads()
     ! ---- start of the block: Gs = G0(S,S), A = B = 1, K = 0 ----
@@ -1010,78 +1009,63 @@ Contains
 
     do v = bv(1,b), bv(2,b) + 1
        u = v - 1
-       ! ---- phase W: wrap 1 = after u (if u in the block), wrap 2 = before v (if v in the block) ----
+       ! ---- phase W: wrap 1 = after u (if u in the block), wrap 2 = before v (if v in the block).  E and F commute, so all
+       !      row operations (E, column items) come first, then all column operations (F, row items) ----
+       anyw = .false.
        do fl = 1, nfl
-          vw(1) = u; sl(1) = 2 + pacc
-          vw(2) = v; sl(2) = 1
           do w = 1, 2
-             hw(w) = 0; N1(w) = 0; cf(w) = 0
-             if ((w == 1 .and. u >= bv(1,b)) .or. (w == 2 .and. v <= bv(2,b))) then
-                hw(w) = WI(2,sl(w),fl,vw(w))
-                N1(w) = WI(1,sl(w),fl,vw(w))
-                cf(w) = WI(3,sl(w),fl,vw(w))
+             if (w == 1) then
+                if (u < bv(1,b)) cycle
+                e = WI(2, 2 + pacc, fl, u)
+             else
+                if (v > bv(2,b)) cycle
+                e = WI(2, 1, fl, v)
              endif
-             if (iand(fault/2, 1) == 1) hw(w) = 0
-             if (hw(w) == 0) N1(w) = 0
+             if (e /= 0 .and. iand(fault/2, 1) == 0) anyw = .true.
           enddo
-          ! Q = union of the wrapped sites; pq(k,w) = position of site k of wrap w in Q
-          nq = 0
-          do w = 1, 2
-             do k = 1, N1(w)
-                i = vpl(k,fl,vw(w))
-                e = 0
-                do q = 1, nq
-                   if (qs(q) == i) e = q
-                enddo
-                if (e == 0) then
-                   nq = nq + 1
-                   qs(nq) = i
-                   e = nq
+       enddo
+       do ww = 1, 2
+          if (ww == 1 .and. .not. anyw) cycle
+          do fl = 1, nfl
+             vw(1) = u; sl(1) = 2 + pacc
+             vw(2) = v; sl(2) = 1
+             do w = 1, 2
+                hw(w) = 0; N1(w) = 0
+                if ((w == 1 .and. u >= bv(1,b)) .or. (w == 2 .and. v <= bv(2,b))) then
+                   hw(w) = WI(2,sl(w),fl,vw(w))
+                   N1(w) = WI(1,sl(w),fl,vw(w))
                 endif
-                pq(k,w) = e
-             enddo
-          enddo
-          ! the rank-r sites of v (decision block), appended to the corner copy only
-          nqp = nq
-          r = 0
-          if (v <= bv(2,b)) then
-             nf = nf1
-             if (fl == 2) nf = nf2
-             r = V_meta(5, vn(v), nf)
-             do k = 1, r
-                i = vpl(k,fl,v)
-                e = 0
-                do q = 1, nqp
-                   if (qs(q) == i) e = q
+                if (iand(fault/2, 1) == 1) hw(w) = 0
+                if (hw(w) == 0) N1(w) = 0
+                do k = 1, N1(w)
+                   pq(k,w) = vpl(k,fl,vw(w))
                 enddo
-                if (e == 0) then
-                   nqp = nqp + 1
-                   qs(nqp) = i
-                   e = nqp
-                endif
-                pr(k) = e
              enddo
-          endif
-          nit = -1
-          if (nq > 0) nit = 2*m - 1
-          do idx = tid, nit, nt_
-             if (idx < m) then
-                ! column j: rows Q of B, and of Gs if j is not in Q (E from the left, wrap 1 then wrap 2)
-                j = idx + 1
-                inq = .false.
-                do q = 1, nq
-                   if (qs(q) == j) inq = .true.
+             r = 0
+             if (ww == 2 .and. v <= bv(2,b)) then
+                nf = nf1
+                if (fl == 2) nf = nf2
+                r = V_meta(5, vn(v), nf)
+                do k = 1, r
+                   pr(k) = vpl(k,fl,v)
                 enddo
-                do e = 1, 2
-                   if (e == 2 .and. inq) exit
-                   do w = 1, 2
-                      if (hw(w) == 0) cycle
-                      do k = 1, N1(w)
-                         i = qs(pq(k,w))
-                         if (e == 1) zz(k) = Bm(i,j,fl)
-                         if (e == 2) zz(k) = Gs(i,j,fl)
-                      enddo
-                      do k = 1, N1(w)
+             endif
+             if (N1(1) + N1(2) + r == 0) cycle
+             do idx = tid, 2*m - 1, nt_
+                ! ww = 1: column j = mod(idx,m)+1 of B (idx < m) or Gs, rows P <- E rows P (wrap 1, then wrap 2)
+                ! ww = 2: row i of A (idx < m) or Gs, columns P <- columns P F; then the decision block of v from Gs
+                e = idx/m
+                i = idx - e*m + 1
+                do w = 1, 2
+                   if (hw(w) == 0) cycle
+                   do k = 1, N1(w)
+                      if (ww == 1 .and. e == 0) zz(k) = Bm(pq(k,w),i,fl)
+                      if (ww == 1 .and. e == 1) zz(k) = Gs(pq(k,w),i,fl)
+                      if (ww == 2 .and. e == 0) zz(k) = KA(i,m+pq(k,w),fl)
+                      if (ww == 2 .and. e == 1) zz(k) = Gs(i,pq(k,w),fl)
+                   enddo
+                   do k = 1, N1(w)
+                      if (ww == 1) then
                          if (hw(w) == 2) then
                             sm = WM(k,k,1,sl(w),fl,vw(w)) * zz(k)
                          else
@@ -1090,29 +1074,9 @@ Contains
                                sm = sm + WM(k,q,1,sl(w),fl,vw(w)) * zz(q)
                             enddo
                          endif
-                         i = qs(pq(k,w))
-                         if (e == 1) Bm(i,j,fl) = sm
-                         if (e == 2) Gs(i,j,fl) = sm
-                      enddo
-                   enddo
-                enddo
-             elseif (idx < 2*m) then
-                ! row i: columns Q of A, and of Gs if i is not in Q (F from the right)
-                i = idx - m + 1
-                inq = .false.
-                do q = 1, nq
-                   if (qs(q) == i) inq = .true.
-                enddo
-                do e = 1, 2
-                   if (e == 2 .and. inq) exit
-                   do w = 1, 2
-                      if (hw(w) == 0) cycle
-                      do k = 1, N1(w)
-                         j = qs(pq(k,w))
-                         if (e == 1) zz(k) = KA(i,m+j,fl)
-                         if (e == 2) zz(k) = Gs(i,j,fl)
-                      enddo
-                      do k = 1, N1(w)
+                         if (e == 0) Bm(pq(k,w),i,fl) = sm
+                         if (e == 1) Gs(pq(k,w),i,fl) = sm
+                      else
                          if (hw(w) == 2) then
                             sm = zz(k) * WM(k,k,2,sl(w),fl,vw(w))
                          else
@@ -1121,75 +1085,23 @@ Contains
                                sm = sm + zz(q) * WM(q,k,2,sl(w),fl,vw(w))
                             enddo
                          endif
-                         j = qs(pq(k,w))
-                         if (e == 1) KA(i,m+j,fl) = sm
-                         if (e == 2) Gs(i,j,fl) = sm
-                      enddo
+                         if (e == 0) KA(i,m+pq(k,w),fl) = sm
+                         if (e == 1) Gs(i,pq(k,w),fl) = sm
+                      endif
                    enddo
                 enddo
-             endif
+                if (ww == 2 .and. e == 1) then
+                   do k = 1, r
+                      if (pr(k) /= i) cycle
+                      do l = 1, r
+                         gpb(k,l,fl,mod(v,2)+1) = Gs(i,pr(l),fl)
+                      enddo
+                   enddo
+                endif
+             enddo
           enddo
-          if (tid == 0) then
-             ! corner Gs(Q',Q') (Q' = Q + the rank sites of v): both wraps in order, each in Operator_mod's order (cf = 1: columns
-             ! first); stores Gs(Q,Q) and the decision block gpb(1:r,1:r) of v
-             do l = 1, nqp
-                do k = 1, nqp
-                   zc(k,l) = Gs(qs(k), qs(l), fl)
-                enddo
-             enddo
-             do w = 1, 2
-                if (hw(w) == 0) cycle
-                do ww = 1, 2
-                   if ((ww == 1) .eqv. (cf(w) == 1)) then
-                      do i = 1, nqp                         ! columns: zc(i,P) <- zc(i,P) F
-                         do k = 1, N1(w)
-                            zz(k) = zc(i, pq(k,w))
-                         enddo
-                         do k = 1, N1(w)
-                            if (hw(w) == 2) then
-                               sm = zz(k) * WM(k,k,2,sl(w),fl,vw(w))
-                            else
-                               sm = zz(1) * WM(1,k,2,sl(w),fl,vw(w))
-                               do q = 2, N1(w)
-                                  sm = sm + zz(q) * WM(q,k,2,sl(w),fl,vw(w))
-                               enddo
-                            endif
-                            zc(i, pq(k,w)) = sm
-                         enddo
-                      enddo
-                   else
-                      do j = 1, nqp                         ! rows: zc(P,j) <- E zc(P,j)
-                         do k = 1, N1(w)
-                            zz(k) = zc(pq(k,w), j)
-                         enddo
-                         do k = 1, N1(w)
-                            if (hw(w) == 2) then
-                               sm = WM(k,k,1,sl(w),fl,vw(w)) * zz(k)
-                            else
-                               sm = WM(k,1,1,sl(w),fl,vw(w)) * zz(1)
-                               do q = 2, N1(w)
-                                  sm = sm + WM(k,q,1,sl(w),fl,vw(w)) * zz(q)
-                               enddo
-                            endif
-                            zc(pq(k,w), j) = sm
-                         enddo
-                      enddo
-                   endif
-                enddo
-             enddo
-             do l = 1, nq
-                do k = 1, nq
-                   Gs(qs(k), qs(l), fl) = zc(k,l)
-                enddo
-             enddo
-             do l = 1, r
-                do k = 1, r
-                   gpb(k,l,fl,mod(v,2)+1) = zc(pr(k), pr(l))
-                enddo
-             enddo
-          endif
+          !$omp barrier
        enddo
-       !$omp barrier
        if (v > bv(2,b)) exit
        pacc = 0
        if (vact(v) /= 1) cycle
