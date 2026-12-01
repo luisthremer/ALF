@@ -5,7 +5,7 @@ All experiments start from `production-QCF-pinning` (= `Code-modularity-GPU` + J
 R&D branches `production-QCF-pinning-*` that will **not** go to master. The branches are local (worktrees
 `~/Documents/_WORK/Projects/QCF/ALF-*`), not pushed to the fork; commits named below exist only there until pushed.
 Input: `jakob_params` (Hubbard, pi flux, h0 = 1, N_FL = 2, beta = L), SuperMUC-NG Phase 2 (Max 1550) unless stated.
-Reusable lessons go to `docs/ai/LEVERAGES.md` (rows 14-17) and `KNOWN_ISSUES.md` (QCF1-QCF5).
+Reusable lessons go to `docs/ai/LEVERAGES.md` (rows 14-18) and `KNOWN_ISSUES.md` (QCF1-QCF5).
 
 | # | Experiment | Branch | Session | Status |
 |---|---|---|---|---|
@@ -46,9 +46,17 @@ usable Nwrap is ~15-20. 4 processes/tile beat 2/tile by ~20 %; N_delay 32 is 15 
 Max 1550: 0-5 % faster at L = 28, slower at L = 40; at Nwrap 56, 99 of 100 Cholesky factorisations fail. Not worth it here
 (same verdict as LEVERAGES row 5 on the H100).
 
-**Hopping with the pin:** with Jakob's pin the hopping is ONE dense N x N element (exact exp(-dtau T); `Checkerboard` is ignored).
-L = 56, beta 2: 12 min wall for 34 s CPU, GPU-bound far beyond the flop count. Suspect: the per-factor OpenMP kernel applied to a
-dense element; `ALF_GPU_HOPD=1` under test (job 569126). Entry QCF2 in KNOWN_ISSUES; experiments 7 and 8 attack it.
+**Hopping with the pin: start-up bug found and fixed.** With Jakob's pin the hopping is ONE dense N x N operator (exact
+exp(-dtau T); `Checkerboard` is ignored). Its exponentials in `Op_exp` (Kahan-summed, single-threaded N^3 triple loop, 4 calls per
+flavour, from `CmplxExpOpT_init` <- `Hop_mod_init`) took ~13 min at L = 56 (N = 3136) on every start: this, not the sweeps, was the
+"12 min wall for 34 s CPU" seen first (`ALF_GPU_HOPD=1` changed nothing). Fix 06a8b3e8 on `production-QCF-pinning-RD` (local):
+the same loop OpenMP-parallel over columns J, summation order per element unchanged, bit-identical (Mac L = 8: 1 vs 4 threads
+identical, confout identical to the old code). L = 56 start-up now ~20 s (1 chain/tile). Relevant upstream: any large dense
+non-diagonal operator hits this (LEVERAGES row 18).
+
+**L = 56 timing** (job 569132, beta 4 = 40 slices, Nwrap 20, N_delay 64, device observables, HDF5), s/sweep/chain (node sweeps/s):
+1 chain/tile 12 threads 50.4 (0.159); 2/tile 6 threads 75.9 (0.211, best); 4/tile 3 threads 172.5 (0.186). The best chains per
+tile drops from 4 (L = 28/40) to 2 at L = 56. Scaled to beta = 56: ~12-18 min per sweep per chain. Cost per slice ~L^6 from L = 28 to 56.
 
 **Physics fact:** with `Mz = .F.` the HS vertex factors are complex (measured, `~/Documents/_WORK/Projects/QCF/hs_phase_L4/HS_PHASE_REPORT.md`);
 real arithmetic needs `Mz = .T.` (or the particle-hole map, experiment 4).
@@ -184,4 +192,4 @@ pending
 - Nwrap: fixed 20 (+ N_delay 64) is the safe production choice at L = 28; at L = 40 ~15-20. The adaptive controller gets -15 to
   -29 % but needs owner-chosen thresholds and a long thermalised run.
 - Next candidates: a device-only QR (SYCL Householder from `-team-sycqr`, idea in IDEAS.md), kernel fusion of the memory-bound
-  N^2 kernels, and the dense hopping element (experiments 7, 8; QCF2).
+  N^2 kernels, and the dense hopping element in the sweep (experiments 7, 8); its start-up cost is fixed (section 1).
