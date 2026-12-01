@@ -115,6 +115,11 @@ CASES = [
     ("tV-vxb-m8", dict(TV, Sequential_scheme='"auto"'), {"ALF_GPU_DEBUG": "1", "ALF_GPU_VXB_M": "8"}, "okh"),
     ("fault-obs-kondo", dict(KONDO, Sequential_scheme='"auto"'), {"ALF_GPU_DEBUG": "1", "ALF_GPU_FAULT": "obs"}, "fault"),   # P2.11 device Kondo observables
     ("fault-upd-kondo-vxb", dict(KONDO, Sequential_scheme='"auto"'), {"ALF_GPU_DEBUG": "1", "ALF_GPU_FAULT": "upd", "ALF_GPU_VXB_M": "8"}, "fault"),
+    # P2.13: the native block kernel (CUDA / SYCL; on GPU=host the host reference backend) and the OpenMP block kernel forced
+    ("kondo-vxb-nat", dict(KONDO, Sequential_scheme='"auto"'), {"ALF_GPU_DEBUG": "1", "ALF_GPU_VXB_NAT": "1", "ALF_GPU_VXB_M": "8"}, "okh"),
+    ("tV-vxb-nat", dict(TV, Sequential_scheme='"auto"'), {"ALF_GPU_DEBUG": "1", "ALF_GPU_VXB_NAT": "1", "ALF_GPU_VXB_M": "8"}, "okh"),
+    ("kondo-vxb-omp", dict(KONDO, Sequential_scheme='"auto"'), {"ALF_GPU_DEBUG": "1", "ALF_GPU_VXB_NAT": "0", "ALF_GPU_VXB_M": "8"}, "okh"),
+    ("fault-upd-kondo-nat", dict(KONDO, Sequential_scheme='"auto"'), {"ALF_GPU_DEBUG": "1", "ALF_GPU_FAULT": "upd", "ALF_GPU_VXB_NAT": "1", "ALF_GPU_VXB_M": "8"}, "fault"),
     ("tV-standard", TV, {}, "okh"),
     ("tV-delayed-N4", dict(TV, Sequential_scheme='"delayed"', N_delay="4"), {}, "okh"),
     ("tV-submatrix-N4", dict(TV, Sequential_scheme='"submatrix"', N_delay="4"), {}, "okh"),
@@ -184,7 +189,9 @@ AUTO_REF = {"mz-auto-N4": ("mz-submatrix-N4", "Sequential scheme: AUTO -> SUBMAT
             "kondo-auto-vxb0": ("kondo-standard", "Sequential scheme: AUTO -> STANDARD (GPU rule")}
 # P2.11: auto cases that leave the explicit schemes for the device vertex blocks: label -> line of the info file of the active run
 VXB_LINE = "GPU vertex blocks (P2.11): ACTIVE"
-VXB_CASES = ("kondo-auto", "kondo-vxb-m8", "tV-auto", "tV-vxb-m8", "fault-upd-kondo-vxb")
+VXB_CASES = ("kondo-auto", "kondo-vxb-m8", "tV-auto", "tV-vxb-m8", "fault-upd-kondo-vxb", "kondo-vxb-nat", "tV-vxb-nat", "kondo-vxb-omp",
+             "fault-upd-kondo-nat")
+NAT_LINE = {"nat": "GPU vertex blocks (P2.13): native block kernel", "omp": "GPU vertex blocks (P2.13): OpenMP block kernel"}
 PHASE_CASES = ("mz-standard", "su2-standard", "su2-nwrap25", "su2-delayed-N4")
 PHASE_MODES = (("cgr0", "0", "CGR phase: tracked reflector determinants (no LU)"), ("cgr1", "1", "CGR phase: LU (ZGETRF)"),
                ("cgr2", "2", "CGR phase: tracked and LU, compared at every CGR (ALF_GPU_CGR_LU=2)"))
@@ -440,7 +447,16 @@ def main():
             ok_v = VXB_LINE in info
             if label.startswith("kondo") or "kondo" in label:
                 ok_v = ok_v and "Kondo scalars and dimer (P2.11)" in info      # Kondo device observables active
-            print("%-16s vertex blocks: %s" % (label, "OK" if ok_v else "FAILED (info has no '%s')" % VXB_LINE))
+            want_v = VXB_LINE
+            for key, line in NAT_LINE.items():
+                if label.endswith("-" + key):
+                    # P2.13: the requested block kernel ran; HIP builds have no native kernel and keep the OpenMP one
+                    if key == "nat" and "GPU build: backend HIP" in info:
+                        line = NAT_LINE["omp"]
+                    if line not in info:
+                        want_v = line
+                    ok_v = ok_v and line in info
+            print("%-16s vertex blocks: %s" % (label, "OK" if ok_v else "FAILED (info has no '%s')" % want_v))
             fail += not ok_v
         if label in AUTO_REF:
             ref, want = AUTO_REF[label]
