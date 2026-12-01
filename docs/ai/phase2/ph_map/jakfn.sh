@@ -1,0 +1,1 @@
+jak() { echo "L1=$1 L2=$1 Beta=$2 Dtau=0.1d0 N_Phi=$(( $1 * $1 / 2 )) N_SUN=2 N_FL=$3 Mz=.F. Checkerboard=.T. Symm=.T. ham_T=1.d0 ham_chem=0.d0 ham_U=$4 ham_h0=1.d0 ham_T2=1.d0 ham_U2=4.d0 ham_Tperp=1.d0 Projector=.F. Ltau=0 Sequential_scheme=\"submatrix\" N_delay=64 NSweep=1 NBin=100000 CPU_MAX=$CPUMAX"; }
