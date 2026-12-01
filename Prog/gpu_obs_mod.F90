@@ -578,10 +578,12 @@ Contains
     Real (Kind=Kind(0.d0)), intent(in) :: ns, sq3, wr, wi
     Complex (Kind=Kind(0.d0)), intent(in) :: Gm(nd,nd,NFL)
     Integer :: m, imj, no, no2, I, J, i1, j1, nf
-    Complex (Kind=Kind(0.d0)) :: s1, s2, s3, z, zi, zj, zxy, zz, a, b, zs0, zw
+    Complex (Kind=Kind(0.d0)) :: s1, s2, s3, z, zi, zj, zxy, zz, a, b, zs0
+    Real (Kind=Kind(0.d0)) :: ff
 
-    zw = cmplx(wr,wi,kind(0.d0))
-    if (kind_k == 5 .and. o_fault) zw = zw*(1.d0 + 1.d-3)     ! negative control ALF_GPU_FAULT=obs also hits the dimer
+    ! (no complex scalar enters the target regions: nvfortran loses complex firstprivate scalars, see k_upd_geru)
+    ff = 1.d0
+    if (kind_k == 5 .and. o_fault) ff = 1.d0 + 1.d-3          ! negative control ALF_GPU_FAULT=obs also hits the dimer
     if (kind_k == 5) then            ! P2.11: Kondo dimer (N_FL = 1, N_SUN = 2): OpenMP kernel on every backend (no vendor kind 5)
        !$omp target teams distribute private(imj,no,no2,s1)
        do m = 0, N*(Norb/2)*(Norb/2) - 1
@@ -593,7 +595,7 @@ Contains
              s1 = s1 + dimer_n2(o_inv(I,no), o_inv(I,no+Norb/2), o_inv(J,no2), o_inv(J,no2+Norb/2), nd, Gm)
           enddo
           !$omp end parallel do
-          acc(imj,1,no,no2,k) = acc(imj,1,no,no2,k) + s1*zw
+          acc(imj,1,no,no2,k) = acc(imj,1,no,no2,k) + s1*cmplx(wr*ff,wi*ff,kind(0.d0))
        enddo
        !$omp target teams distribute private(I,i1,j1,zs0)
        do no = 1, Norb/2
@@ -605,7 +607,7 @@ Contains
              zs0 = zs0 + ns*((0.5d0 - Gm(i1,i1,1))*(0.5d0 - Gm(j1,j1,1))) + (ns*ns)*((0.d0,0.d0) - Gm(j1,i1,1))*Gm(i1,j1,1)
           enddo
           !$omp end parallel do
-          acc0(no,k) = acc0(no,k) + zs0*zw
+          acc0(no,k) = acc0(no,k) + zs0*cmplx(wr*ff,wi*ff,kind(0.d0))
        enddo
        return
     endif
@@ -735,10 +737,11 @@ Contains
     Implicit none
     Integer, intent(in) :: nd
     Complex (Kind=Kind(0.d0)), intent(in) :: Gm(nd,nd,1), Zkin, ZP, ZS
-    Complex (Kind=Kind(0.d0)) :: Zh, ZJ, ZC, Zrho, Z, gcc, gff, gcf, gfc
+    Complex (Kind=Kind(0.d0)) :: Zh, ZJ, ZC, Zrho, gcc, gff, gcf, gfc
+    Real (Kind=Kind(0.d0)) :: Z
     Integer :: I, no, ic, jf, N, Norb
     N = o_N; Norb = o_Norb
-    Z = cmplx(real(o_NSUN,kind(0.d0)), 0.d0, kind(0.d0))
+    Z = real(o_NSUN,kind(0.d0))         ! real: no complex scalar enters the target region (nvfortran, see k_upd_geru)
     Zh = (0.d0,0.d0); ZJ = Zh; ZC = Zh
     !$omp target teams distribute parallel do collapse(2) reduction(+:Zh,ZJ,ZC) private(ic,jf,gcc,gff,gcf,gfc)
     do I = 1, N
