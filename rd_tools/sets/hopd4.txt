@@ -1,0 +1,4 @@
+hdp|0 1|3|ALF_GPU_DEBUG=1 ALF_GPU_HOPD=1 ALFRD_PROF=1|Nwrap=20 N_delay=64
+hd|2 3|3|ALF_GPU_DEBUG=1 ALF_GPU_HOPD=1|Nwrap=20 N_delay=64
+f64|4 5|3||Nwrap=20 N_delay=64
+hd10|6 7|3|ALF_GPU_DEBUG=1 ALF_GPU_HOPD=1|Nwrap=10 N_delay=64

@@ -1,0 +1,4 @@
+f64n1|0 1|3||Nwrap=1 N_delay=64
+f64p10|2 3|3|ALFRD_PROF=1|Nwrap=10 N_delay=64
+mx2n20|4 5|3|ALFRD_MIXED=2|Nwrap=20 N_delay=64
+mx3n5|6 7|3|ALFRD_MIXED=3|Nwrap=5 N_delay=64
