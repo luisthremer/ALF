@@ -72,6 +72,8 @@ Module gpu_vxb_mod
        & V_NMAX, V_P, V_phi4, V_type, V_U
   Use gpu_wrap_mod, only: nd_factors, nd_work
   Use omp_lib, only: omp_get_thread_num, omp_get_num_threads
+  Use gpu_uprof_mod, only: up_tic, up_toc, up_sync_toc, UP_VX_HOST, UP_VX_WMATS, UP_VX_GATHER, UP_VX_VERT, &
+       & UP_VX_BLKEND, UP_VX_GEMM, UP_VX_SCATTER, UP_VX_RES
 
   Implicit none
 
@@ -203,6 +205,7 @@ Contains
        fnew_made = .true.
     endif
     n_pass = n_pass + 1
+    call up_tic(UP_VX_HOST)
     nv = n2 - n1 + 1
     ! ---- host: proposals and random numbers in ALF's order, ratio scalars, blocks ----
     nb = 0; m = 0; ksum = 0
@@ -287,15 +290,19 @@ Contains
     ph_d(1) = PHASE
     !$omp target update to(vn(1:nv), vact(1:nv), vacc(1:nv), vpl(:,:,1:nv), vex(:,:,1:nv), vhs(1:nv), vrw(:,1:nv))
     !$omp target update to(bv(:,1:nb), bS(:,1:nb), bsz(1:nb), ph_d)
+    call up_sync_toc(UP_VX_HOST)
 
     ! ---- device: the wrap matrices of all vertices (one launch), then one kernel and one flush per block ----
+    call up_tic(UP_VX_WMATS)
     call k_wmats(nv, nt, dir, nvmax, nfl, Calc_Fl_map(1), Calc_Fl_map(nfl), NW, vn, vhs, WM, WI)
+    call up_sync_toc(UP_VX_WMATS)
     do b = 1, nb
        call vxb_block(b, bsz(b), nt, dir)
     enddo
     n_blk = n_blk + nb
 
     ! ---- host: results ----
+    call up_tic(UP_VX_RES)
     !$omp target update from(vacc(1:nv), ph_d)
     PHASE = ph_d(1)
     do v = 1, nv
@@ -314,6 +321,7 @@ Contains
        endif
     enddo
     upd_cnt(4) = upd_cnt(4) + 7*nb
+    call up_toc(UP_VX_RES)
   end subroutine gpu_vxb_pass
 
 !--------------------------------------------------------------------
@@ -325,10 +333,17 @@ Contains
     Complex (Kind=Kind(0.d0)), parameter :: cone = (1.d0,0.d0), czero = (0.d0,0.d0)
     nf1 = Calc_Fl_map(1)
     nf2 = Calc_Fl_map(nfl)
+    call up_tic(UP_VX_GATHER)
     call k_gather(G_d, size(G_d,1), size(G_d,3), Ndim, m, b, nfl, nf1, nf2, MB, nvmax, bS, CT, RT)
+    call up_sync_toc(UP_VX_GATHER)
+    call up_tic(UP_VX_VERT)
     call k_vertices(b, m, nt, Ndim, MB, nvmax, nfl, nf1, nf2, NTH, N_SUN, NW, merge(1, 0, fault_upd) + 2*DBG, &
          & vn, vact, vacc, vpl, vex, vhs, vrw, bv, bS, ph_d, CT, Gs, Bm, KA, pv, WM, WI, kcd)
+    call up_sync_toc(UP_VX_VERT)
+    call up_tic(UP_VX_BLKEND)
     call k_blkend(m, MB, nfl, kcd, Gs, Bm, KA, pv)
+    call up_sync_toc(UP_VX_BLKEND)
+    call up_tic(UP_VX_GEMM)
     do fl = 1, nfl
        nf = Calc_Fl_map(fl)
        ! TC = C [K | A];  G += (C K) Rr;  BR = B Rr
@@ -336,7 +351,10 @@ Contains
        call la_zgemm('N', 'N', Ndim, Ndim, m, cone, TC(1,1,fl), Ndim, RT(1,1,fl), MB, cone, G_d(1,1,nf), size(G_d,1))
        call la_zgemm('N', 'N', m, Ndim, m, cone, Bm(1,1,fl), MB, RT(1,1,fl), MB, czero, BR(1,1,fl), MB)
     enddo
+    call up_sync_toc(UP_VX_GEMM)
+    call up_tic(UP_VX_SCATTER)
     call k_scatter(G_d, size(G_d,1), size(G_d,3), Ndim, m, b, nfl, nf1, nf2, MB, nvmax, bS, TC, BR, Gs)
+    call up_sync_toc(UP_VX_SCATTER)
   end subroutine vxb_block
 
 !> CT(i,a,fl) = G(i,S(a)), RT(a,j,fl) = G(S(a),j) for flavour fl (G index nf1 or nf2)
