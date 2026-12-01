@@ -15,7 +15,7 @@ Reusable lessons go to `docs/ai/LEVERAGES.md` (rows 14-20) and `KNOWN_ISSUES.md`
 | 4 | Particle-hole map: attractive U, real fields, 1 flavour | `-phmap` 26f2c7cb | Particle-hole map: attractive U, real fields, 1 flavour | exact, but no: 100-320x variance |
 | 5 | Adaptive Nwrap with hysteresis control | `-adaptnwrap` ebf56351 | Adaptive Nwrap with hysteresis control | works; -15 % (defaults) to -29 % (relaxed) vs Nwrap 10 at L = 28; thresholds: owner |
 | 6 | Walker batching on the GPU line (T12 / I1) | `-walker` 759f34f5 | Walker batching on the GPU line | walkers per process work (identical); batching not built: cannot beat 4 processes/tile |
-| 7 | Checkerboard hopping with Jakob's pin + Trotter check | (ALF-hopcb) | Checkerboard hopping with Jakob's pin + Trotter check | pending |
+| 7 | Checkerboard hopping with Jakob's pin + Trotter check | `-hopcb` 6a02f9c3 | Checkerboard hopping with Jakob's pin + Trotter check | correct, 1.23-1.39x at L >= 40, but Trotter shift: not for chi_m production |
 | 8 | Exact hopping exponential by FFT (pi flux) | `-hopfft` dbc38216 | Exact hopping exponential by FFT | works, identical configurations; 1.15-1.3x per sweep |
 
 ## 1. Main session: device observables, tuning, CholeskyQR2
@@ -181,7 +181,21 @@ Batching update/wrap kernels touches at most ~15 % of node throughput.
 bench failed at Level Zero init). N = 8 on the Intel device not run.
 
 ## 7. Checkerboard hopping with Jakob's pin + Trotter check
-pending
+Branch `production-QCF-pinning-hopcb` (057ad28c code: checkerboard hopping with the pin as the last time-dependent element;
+`ham_pin_dense = .T.` restores the dense path; report 6a02f9c3 `docs/ai/phase2/HOP_CHECKERBOARD_RD.md`).
+GPU vs CPU path, same seed: identical configurations, chi to 3e-13.
+
+Trotter error at U = 0, (chi_cb - chi_dense) / chi_dense for dtau 0.1 / 0.05 / 0.025: L = 4 -2.7e-4 / -7.6e-5 / -2.1e-5; L = 8
+-8.7e-4 / -2.4e-4 / -6.4e-5 (scales as dtau^2, ratios 3.6-3.8). The production error bar at L = 4 is 4.4e-5, so at dtau 0.1 the shift is
+~6x the error bar (L = 8: 0.3 sigma of 0.3 %). U = 5.25, L = 4 (117500 bins per arm): chi diff -2.5e-4 +- 6.8e-4 relative, energy diff
+0.0145 +- 0.0105, no difference resolved (bound ~1.6e-3); L = 8 not run.
+
+Max 1550 (4 chains/tile, L = 56 2/tile; beta 4/4/2), s/sweep/chain dense -> checkerboard: L = 28 5.3 -> 5.2 (1.02x), L = 40 26.5 -> 21.6
+(1.23x), L = 56 79 -> 57 (1.39x). Start-up before the first bin: L = 28 12 -> 2 s, L = 40 125 -> 2 s, L = 56 740 -> 3 s (against the
+unfixed dense `Op_exp` start-up; with the parallel `Op_exp` of section 1 the dense start-up is ~20 s at L = 56).
+**Verdict:** correct and faster for L >= 40, but it changes the Trotter error against all production data (exact dense hopping).
+Keep dense for chi_m production; checkerboard only if the owner accepts a dtau extrapolation. The exact alternative is section 8
+(same configurations as dense, 1.15-1.3x).
 
 ## 8. Exact hopping exponential by FFT (magnetic Bloch basis)
 Branch `production-QCF-pinning-hopfft` (90ff03f8 feature `ALFRD_HOPFFT=1`, new `Prog/gpu_hopfft_mod.F90`, hooks in `gpu_wrap_mod`
