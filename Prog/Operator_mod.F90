@@ -502,6 +502,7 @@ Contains
     Complex (Kind=Kind(0.d0)), INTENT(IN) :: g
     Complex (Kind=Kind(0.d0)) :: Z, Z1, y, t
     Complex (Kind=Kind(0.d0)), allocatable, dimension(:,:) :: c
+    Complex (Kind=Kind(0.d0)), allocatable, dimension(:) :: zE
     
     Integer :: n, j, I, iters
     
@@ -512,24 +513,29 @@ Contains
           Mat(n,n)=exp(g*Op%E(n))
        enddo
     else
-       Allocate (c(iters, iters))
+       ! RD (production-QCF-pinning-RD): the same Kahan sum, parallel over the columns J.  For every element (I,J) the sum over n
+       ! runs in the same order as before, so the result is bit-identical; Jakob's dense hopping element at L = 56 (N = 3136) took
+       ! ~13 min single-threaded at start-up (4 calls per flavour).
+       Allocate (c(iters, iters), zE(iters))
        c = 0.D0
        Do n = 1, iters
-          Z = exp(g*Op%E(n))
-          do J = 1, iters
-             Z1 = Z*conjg(Op%U(J,n))
+          zE(n) = exp(g*Op%E(n))
+       enddo
+       !$omp parallel do private(n, I, Z1, y, t) schedule(static)
+       do J = 1, iters
+          Do n = 1, iters
+             Z1 = zE(n)*conjg(Op%U(J,n))
              do I = 1, iters
                 ! This performs Kahan summation so as to improve precision.
                 y = Z1 * Op%U(I, n) - c(I, J)
                 t = Mat(I, J) + y
                 c(I, J) = (t - Mat(I,J)) - y
                 Mat(I, J) = t
-                !  Mat(I, J) = Mat(I, J) + Z1 * Op%U(I, n)
              enddo
-             ! Mat(1:iters, J) = Mat(1:iters, J) + Z1 * Op%U(1:iters, n)
           enddo
        enddo
-       Deallocate(c)
+       !$omp end parallel do
+       Deallocate(c, zE)
     endif
   end subroutine Op_exp
 
