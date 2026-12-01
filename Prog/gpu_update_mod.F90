@@ -84,6 +84,7 @@ Module gpu_update_mod
   Use gpu_lowrank_mod, only: gpu_lr_accept, gpu_lr_blk_enter, gpu_lr_blk_leave, gpu_lr_blockmode, gpu_lr_commit, &
        & gpu_lr_defer, gpu_lr_fast, gpu_lr_flush, gpu_lr_flush_all, gpu_lr_gpp, gpu_lr_mode, gpu_lr_site_ok, &
        & gpu_lr_step_down, gpu_lr_step_up, gpu_lr_wrap, gpu_lr_gen_ok, gpu_lr_gen_wrap, gpu_lr_gen_block, gpu_lr_gen_accept
+  Use gpu_vxb_mod, only: gpu_vxb_on, gpu_vxb_pass, gpu_vxb_finalize
 
   Implicit none
 
@@ -349,6 +350,7 @@ Contains
 !> Called by Finalize_gpu before gpu_state_finalize; no-op if they were never allocated.
   Subroutine gpu_upd_finalize()
     Implicit none
+    call gpu_vxb_finalize()
     if (allocated(G_st_d)) then
        !$omp target exit data map(delete: G_st_d)
        deallocate(G_st_d)
@@ -809,7 +811,7 @@ Contains
     Integer :: nf, nf_eff, NTAU1, n, m
     Complex (Kind=Kind(0.d0)) :: HS_New
     Real (Kind=Kind(0.d0)) :: T0_proposal, T0_Proposal_ratio, S0_ratio
-    Logical :: Acc, toggle1, fast_lr, bm
+    Logical :: Acc, toggle1, fast_lr, bm, vxb
 
     upd_cnt(10) = upd_cnt(10) + 1
     fast_lr = gpu_lr_fast()
@@ -824,7 +826,11 @@ Contains
     Enddo
     ! G is at m = 0; the sequential range starts at m = Nt_sequential_start - 1 (KNOWN_ISSUES.md, H5)
     if (Nt_sequential_end >= Nt_sequential_start) call gpu_placegr(0, Nt_sequential_start-1, ntau1)
+    ! P2.11: device vertex blocks (whole vertex update on the device, delayed rank-k update per block)
+    vxb = (.not. glob_std) .and. gpu_vxb_on(.true., gpu_lr_mode())
+    if (vxb) call gpu_vxb_pass(Nt_sequential_start, Nt_sequential_end, ntau1, 1, PHASE, Propose_S0)
     Do n = Nt_sequential_start,Nt_sequential_end
+       if (vxb) exit
        if (bm) then
           call gpu_lr_blk_enter(n, Nt_sequential_end, 1, ntau1, .true.)   ! submatrix block mode: host block, wrap on the host copy
        elseif (fast_lr) then
@@ -888,7 +894,7 @@ Contains
     Integer :: nf, nf_eff, n, m, m1
     Complex (Kind=Kind(0.d0)) :: HS_New
     Real (Kind=Kind(0.d0)) :: T0_proposal, T0_Proposal_ratio, S0_ratio
-    Logical :: Acc, toggle1, fast_lr, bm
+    Logical :: Acc, toggle1, fast_lr, bm, vxb
 
     upd_cnt(10) = upd_cnt(10) + 1
     fast_lr = gpu_lr_fast()
@@ -899,7 +905,10 @@ Contains
     m1 = 0
     if (Nt_sequential_end >= Nt_sequential_start) m1 = Nt_sequential_end
     call gpu_placegr(m, m1, ntau)
+    vxb = (.not. glob_std) .and. gpu_vxb_on(.true., gpu_lr_mode())
+    if (vxb) call gpu_vxb_pass(Nt_sequential_start, Nt_sequential_end, ntau, -1, PHASE, Propose_S0)
     Do n =  Nt_sequential_end, Nt_sequential_start, -1
+       if (vxb) exit
        ! Op_Wrapdo with N_Type 2 (P2.6.1: non-diagonal operators; nothing for diagonal ones)
        if (.not. (bm .or. fast_lr)) then
           Do nf_eff = 1, N_FL_eff

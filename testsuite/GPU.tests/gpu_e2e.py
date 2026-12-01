@@ -107,6 +107,12 @@ CASES = [
     # same configuration as the explicit scheme (AUTO_REF below)
     ("mz-auto-N4", {"Sequential_scheme": '"auto"', "N_delay": "4"}, {}, "ok"),
     ("kondo-auto", dict(KONDO, Sequential_scheme='"auto"'), {}, "okh"),
+    # P2.11: auto on the device = vertex blocks (whole vertex update on the device, delayed rank-k update per block); blocks of
+    # 8 sites (ALF_GPU_VXB_M) so that one slice needs several blocks and flushes
+    ("kondo-vxb-m8", dict(KONDO, Sequential_scheme='"auto"'), {"ALF_GPU_DEBUG": "1", "ALF_GPU_VXB_M": "8"}, "okh"),
+    ("tV-auto", dict(TV, Sequential_scheme='"auto"'), {}, "okh"),
+    ("tV-vxb-m8", dict(TV, Sequential_scheme='"auto"'), {"ALF_GPU_DEBUG": "1", "ALF_GPU_VXB_M": "8"}, "okh"),
+    ("fault-upd-kondo-vxb", dict(KONDO, Sequential_scheme='"auto"'), {"ALF_GPU_DEBUG": "1", "ALF_GPU_FAULT": "upd", "ALF_GPU_VXB_M": "8"}, "fault"),
     ("tV-standard", TV, {}, "okh"),
     ("tV-delayed-N4", dict(TV, Sequential_scheme='"delayed"', N_delay="4"), {}, "okh"),
     ("tV-submatrix-N4", dict(TV, Sequential_scheme='"submatrix"', N_delay="4"), {}, "okh"),
@@ -173,7 +179,10 @@ HOSTFT_OFF = "GPU Fourier transform of tau-resolved observables: HOST (ALF_GPU_H
 # step 1f: Mz-Hubbard (N_FL = 2, real), SU(2) Hubbard (N_FL = 1, complex phases of det U), both with Ltau = 1; large Nwrap; delayed
 # P2.6.2: label -> (explicit-scheme case with the same edits, line of the info file of the active run)
 AUTO_REF = {"mz-auto-N4": ("mz-submatrix-N4", "Sequential scheme: AUTO -> SUBMATRIX (GPU rule)"),
-            "kondo-auto": ("kondo-standard", "Sequential scheme: AUTO -> STANDARD (GPU rule")}
+            }
+# P2.11: auto cases that leave the explicit schemes for the device vertex blocks: label -> line of the info file of the active run
+VXB_LINE = "GPU vertex blocks (P2.11): ACTIVE"
+VXB_CASES = ("kondo-auto", "kondo-vxb-m8", "tV-auto", "tV-vxb-m8", "fault-upd-kondo-vxb")
 PHASE_CASES = ("mz-standard", "su2-standard", "su2-nwrap25", "su2-delayed-N4")
 PHASE_MODES = (("cgr0", "0", "CGR phase: tracked reflector determinants (no LU)"), ("cgr1", "1", "CGR phase: LU (ZGETRF)"),
                ("cgr2", "2", "CGR phase: tracked and LU, compared at every CGR (ALF_GPU_CGR_LU=2)"))
@@ -425,6 +434,10 @@ def main():
         for b in bad_case:
             print("    " + b)
         fail += bool(bad_case)
+        if label in VXB_CASES:
+            ok_v = VXB_LINE in info
+            print("%-16s vertex blocks: %s" % (label, "OK" if ok_v else "FAILED (info has no '%s')" % VXB_LINE))
+            fail += not ok_v
         if label in AUTO_REF:
             ref, want = AUTO_REF[label]
             rdir = os.path.join(a.work, ref, "active")
