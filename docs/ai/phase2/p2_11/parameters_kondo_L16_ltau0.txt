@@ -1,0 +1,69 @@
+&VAR_ham_name
+ham_name = "Kondo"
+/
+&VAR_lattice
+L1           = 16
+L2           = 16
+Lattice_type = "Bilayer_square"
+Model        = "Kondo"
+/
+&VAR_Model_Generic
+Checkerboard = .T.
+Symm         = .T.
+N_SUN        = 2
+N_FL         = 1
+Phi_X        = 0.d0
+Phi_Y        = 0.d0
+Bulk         = .T.
+N_Phi        = 0
+Dtau         = 0.1d0
+Beta         = 4.d0
+Projector    = .F.
+Theta        = 10.d0
+/
+&VAR_QMC
+Nwrap                = 10
+NSweep               = 2
+NBin                 = 1
+Ltau                 = 0
+LOBS_ST              = 0
+LOBS_EN              = 0
+CPU_MAX              = 0.0
+Propose_S0           = .F.
+Global_moves         = .F.
+N_Global             = 1
+Global_tau_moves     = .F.
+N_Global_tau         = 1
+Sequential           = .T.
+Nt_sequential_start  = 0
+Nt_sequential_end    = -1
+Sequential_scheme    = "auto"
+N_delay              = 0
+Langevin             = .F.
+Delta_t_Langevin_HMC = 0.1
+Max_Force            = 5.0
+HMC                  = .F.
+N_HMC_sweeps         = 1
+Leapfrog_steps       = 0
+Amplitude            = 1.d0
+/
+&VAR_TEMP
+N_exchange_steps = 0
+N_Tempering_frequency = 100000
+mpi_per_parameter_set = 1
+Tempering_calc_det = .F.
+/
+&VAR_errors
+n_skip        = 0
+N_rebin       = 1
+N_Cov         = 0
+Extended_Zone = .F.
+N_BZ_Zones    = 1
+/
+&VAR_Kondo
+ham_T     = 1.d0
+ham_chem  = 0.d0
+ham_Uc    = 0.d0
+ham_Uf    = 2.d0
+ham_JK    = 2.d0
+/
