@@ -79,8 +79,9 @@ Module gpu_vxb_mod
   Public :: gpu_vxb_on, gpu_vxb_pass, gpu_vxb_finalize
 
   Integer, Parameter :: RMAX = 2                ! largest update rank (N_non_zero) of the block kernel
+  Integer, Parameter :: NWS = 4                 ! largest operator size N of the block kernel (staged in team memory)
   Integer, Save :: vstate = -1                  ! -1 not decided, 0 off, 1 on
-  Integer, Save :: MB = 64, NTH = 256, nvmax = 0, nfl = 0
+  Integer, Save :: MB = 64, NTH = 256, nvmax = 0, nfl = 0, NW = 1, DBG = 0
   Logical, Save :: fault_upd = .false.
   Integer(int64), Save :: n_pass = 0, n_blk = 0
 
@@ -92,9 +93,14 @@ Module gpu_vxb_mod
   ! blocks: first / last vertex (position in the pass), sites
   Integer, Allocatable, Save :: bv(:,:), bS(:,:), bsz(:)
   Complex (Kind=Kind(0.d0)), Allocatable, Save :: ph_d(:)
+  Integer, Allocatable, Save :: kcd(:)        ! pending columns per flavour at the end of the block kernel (device)
+  ! wrap matrices of the pass (device only): WM(:,:,1,k,fl,v) = E (rows), WM(:,:,2,k,fl,v) = F (columns) of slot k = 1 (wrap
+  ! before the update), 2 (after, rejected), 3 (after, accepted); WI(1:3,k,fl,v) = N, kind (0 none, 1 dense, 2 diagonal), columns first
+  Complex (Kind=Kind(0.d0)), Allocatable, Save :: WM(:,:,:,:,:,:)
+  Integer, Allocatable, Save :: WI(:,:,:,:)
   ! device work (per flavour index fl = 1..N_FL_eff)
   Complex (Kind=Kind(0.d0)), Allocatable, Save :: Gs(:,:,:), Bm(:,:,:), KA(:,:,:), CT(:,:,:), RT(:,:,:), TC(:,:,:), BR(:,:,:)
-  Complex (Kind=Kind(0.d0)), Allocatable, Save :: pv(:,:,:,:)    ! (MB, RMAX, 4, nfl): c, t^T, aP, bP^T of the accept
+  Complex (Kind=Kind(0.d0)), Allocatable, Save :: pv(:,:,:,:)    ! (MB, MB, 4, nfl): pending columns X, Y, AP, BP of the block
   ! host scratch
   Type (Fields), Save :: fnew
   Logical, Save :: fnew_made = .false.
@@ -121,7 +127,7 @@ Contains
        if (ok) then
           do nf = 1, N_FL
              do n = 1, size(Op_V,1)
-                if (Op_V(n,nf)%N_non_zero > RMAX .or. Op_V(n,nf)%N > V_NMAX .or. Op_V(n,nf)%get_g_t_alloc()) ok = .false.
+                if (Op_V(n,nf)%N_non_zero > RMAX .or. Op_V(n,nf)%N > NWS .or. Op_V(n,nf)%get_g_t_alloc()) ok = .false.
              enddo
           enddo
        endif
@@ -129,6 +135,7 @@ Contains
        if (ok) then
           call gpu_env_int('ALF_GPU_VXB_M', MB)
           call gpu_env_int('ALF_GPU_VXB_NT', NTH)
+          call gpu_env_int('ALF_GPU_VXB_DBG', DBG)      ! timing experiments only: 1 no wraps, 2 no decision, 4 no accept
           MB = max(MB, V_NMAX)
           fault_upd = gpu_env_is('ALF_GPU_FAULT', 'upd')
           call vxb_alloc()
@@ -145,16 +152,21 @@ Contains
     Implicit none
     nvmax = size(Op_V,1)
     nfl = N_FL_eff
+    NW = maxval(V_meta(1,:,:))
     allocate(vn(nvmax), vact(nvmax), vacc(nvmax), vpl(V_NMAX,nfl,nvmax), vex(RMAX+1,nfl,nvmax), vhs(nvmax), vrw(5,nvmax))
     allocate(bv(2,nvmax), bS(MB,nvmax), bsz(nvmax), ph_d(1), slot(Ndim))
     vn = 0; vact = 0; vacc = 0; vpl = 1; vex = (0.d0,0.d0); vhs = (0.d0,0.d0); vrw = 0.d0
     bv = 1; bS = 1; bsz = 0; ph_d = (1.d0,0.d0); slot = 0
     allocate(Gs(MB,MB,nfl), Bm(MB,MB,nfl), KA(MB,2*MB,nfl), CT(Ndim,MB,nfl), RT(MB,Ndim,nfl), TC(Ndim,2*MB,nfl), &
-         & BR(MB,Ndim,nfl), pv(MB,RMAX,4,nfl))
+         & BR(MB,Ndim,nfl), pv(MB,MB,4,nfl))
     Gs = (0.d0,0.d0); Bm = Gs(1,1,1); KA = Gs(1,1,1); CT = Gs(1,1,1); RT = Gs(1,1,1); TC = Gs(1,1,1); BR = Gs(1,1,1)
     pv = Gs(1,1,1)
     !$omp target enter data map(to: vn, vact, vacc, vpl, vex, vhs, vrw, bv, bS, bsz, ph_d)
     !$omp target enter data map(to: Gs, Bm, KA, CT, RT, TC, BR, pv)
+    allocate(WM(NW,NW,2,3,nfl,nvmax), WI(3,3,nfl,nvmax))
+    !$omp target enter data map(alloc: WM, WI)
+    allocate(kcd(2)); kcd = 0
+    !$omp target enter data map(to: kcd)
   end subroutine vxb_alloc
 
 !> @brief Frees the device arrays of the vertex-block pass (no-op if never allocated).
@@ -162,8 +174,8 @@ Contains
     Implicit none
     if (.not. allocated(vn)) return
     !$omp target exit data map(delete: vn, vact, vacc, vpl, vex, vhs, vrw, bv, bS, bsz, ph_d)
-    !$omp target exit data map(delete: Gs, Bm, KA, CT, RT, TC, BR, pv)
-    deallocate(vn, vact, vacc, vpl, vex, vhs, vrw, bv, bS, bsz, ph_d, slot, Gs, Bm, KA, CT, RT, TC, BR, pv)
+    !$omp target exit data map(delete: Gs, Bm, KA, CT, RT, TC, BR, pv, WM, WI, kcd)
+    deallocate(vn, vact, vacc, vpl, vex, vhs, vrw, bv, bS, bsz, ph_d, slot, Gs, Bm, KA, CT, RT, TC, BR, pv, WM, WI, kcd)
   end subroutine gpu_vxb_finalize
 
 !--------------------------------------------------------------------
@@ -231,11 +243,13 @@ Contains
        nin = 0
        do fl = 1, nfl
           nf = Calc_Fl_map(fl)
+          rk = max(rk, Op_V(n,nf)%N_non_zero)
           do k = 1, Op_V(n,nf)%N
              if (slot(Op_V(n,nf)%P(k)) == 0) nin = nin + 1
           enddo
        enddo
-       if (nb == 0 .or. m + nin > MB) then
+       ! capacity: m sites <= MB, pending update columns (sum of the ranks) <= MB
+       if (nb == 0 .or. m + nin > MB .or. ksum + rk > MB) then
           if (nb > 0) then
              do i = 1, m
                 slot(bS(i,nb)) = 0
@@ -245,7 +259,9 @@ Contains
           nb = nb + 1
           bv(1,nb) = v
           m = 0
+          ksum = 0
        endif
+       ksum = ksum + rk
        bv(2,nb) = v
        do fl = 1, nfl
           nf = Calc_Fl_map(fl)
@@ -268,7 +284,8 @@ Contains
     !$omp target update to(vn(1:nv), vact(1:nv), vacc(1:nv), vpl(:,:,1:nv), vex(:,:,1:nv), vhs(1:nv), vrw(:,1:nv))
     !$omp target update to(bv(:,1:nb), bS(:,1:nb), bsz(1:nb), ph_d)
 
-    ! ---- device: one kernel and one flush per block ----
+    ! ---- device: the wrap matrices of all vertices (one launch), then one kernel and one flush per block ----
+    call k_wmats(nv, nt, dir, nvmax, nfl, Calc_Fl_map(1), Calc_Fl_map(nfl), NW, vn, vhs, WM, WI)
     do b = 1, nb
        call vxb_block(b, bsz(b), nt, dir)
     enddo
@@ -305,8 +322,9 @@ Contains
     nf1 = Calc_Fl_map(1)
     nf2 = Calc_Fl_map(nfl)
     call k_gather(G_d, size(G_d,1), size(G_d,3), Ndim, m, b, nfl, nf1, nf2, MB, nvmax, bS, CT, RT)
-    call k_vertices(b, m, nt, dir, Ndim, MB, nvmax, nfl, nf1, nf2, NTH, N_SUN, merge(1, 0, fault_upd), &
-         & vn, vact, vacc, vpl, vex, vhs, vrw, bv, bS, ph_d, CT, Gs, Bm, KA, pv)
+    call k_vertices(b, m, nt, Ndim, MB, nvmax, nfl, nf1, nf2, NTH, N_SUN, NW, merge(1, 0, fault_upd) + 2*DBG, &
+         & vn, vact, vacc, vpl, vex, vhs, vrw, bv, bS, ph_d, CT, Gs, Bm, KA, pv, WM, WI, kcd)
+    call k_blkend(m, MB, nfl, kcd, Gs, Bm, KA, pv)
     do fl = 1, nfl
        nf = Calc_Fl_map(fl)
        ! TC = C [K | A];  G += (C K) Rr;  BR = B Rr
@@ -376,46 +394,156 @@ Contains
     enddo
   end subroutine k_scatter
 
-!--------------------------------------------------------------------
-!> The vertex kernel of block b: one team; thread 0 builds the wrap matrices and takes the decisions, all threads share the
-!> O(m) and O(m^2) work (explicit thread loops and barriers; no internal procedures in the device code).
-  Subroutine k_vertices(b, m, nt, dir, nd, mb, nvx, nfl, nf1, nf2, nth, nsun, fault, vn, vact, vacc, vpl, vex, vhs, vrw, bv, bS, &
-       & ph, C, Gs, Bm, KA, pv)
-    Implicit none
-    Integer, intent(in) :: b, m, nt, dir, nd, mb, nvx, nfl, nf1, nf2, nth, nsun, fault
-    Integer, intent(in) :: vn(nvx), vact(nvx), vpl(V_NMAX,nfl,nvx), bv(2,nvx), bS(mb,nvx)
-    Integer, intent(inout) :: vacc(nvx)
-    Complex (Kind=Kind(0.d0)), intent(in) :: vex(RMAX+1,nfl,nvx), vhs(nvx), C(nd,mb,nfl)
-    Real (Kind=Kind(0.d0)), intent(in) :: vrw(5,nvx)
-    Complex (Kind=Kind(0.d0)), intent(inout) :: ph(1), Gs(mb,mb,nfl), Bm(mb,mb,nfl), KA(mb,2*mb,nfl), pv(mb,RMAX,4,nfl)
 
+!--------------------------------------------------------------------
+!> Wrap matrices of every vertex of the pass, one thread per (vertex, slot, flavour): G <- E G F on the rows / columns P of
+!> Op_Wrapup (dir = +1) / Op_Wrapdo (dir = -1).  E(i,l), F(l,i) are the WORK matrices of k_nd_rows / k_nd_cols (k_vop_wrap_rows
+!> / _cols, k_site_wrap for a diagonal table operator).  Slot 1: before the update (dir > 0: N_Type 1, old field; dir < 0:
+!> N_Type 2), slots 2 / 3: after it (dir > 0: N_Type 2; dir < 0: N_Type 1 with the old / the new field).  nsigma_d holds the old
+!> fields of the pass.  WI(2) = 0 nothing, 1 dense, 2 diagonal; WI(3) = 1: columns first (the order of Operator_mod).
+  Subroutine k_wmats(nv, nt, dir, nvx, nfl, nf1, nf2, nw, vn, vhs, WM, WI)
+    Implicit none
+    Integer, intent(in) :: nv, nt, dir, nvx, nfl, nf1, nf2, nw
+    Integer, intent(in) :: vn(nvx)
+    Complex (Kind=Kind(0.d0)), intent(in) :: vhs(nvx)
+    Complex (Kind=Kind(0.d0)), intent(inout) :: WM(nw,nw,2,3,nfl,nvx)
+    Integer, intent(inout) :: WI(3,3,nfl,nvx)
+    Integer :: v, k, fl, n, nf, ntype, N1, i, l, sp, eo, po, mt(5), s, mr, mc, sr, sc, cf
+    Complex (Kind=Kind(0.d0)) :: f, zk(V_NMAX)
+    !$omp target teams distribute parallel do collapse(3) private(n, nf, ntype, N1, i, l, sp, eo, po, mt, s, mr, mc, sr, sc, cf, f, zk)
+    do v = 1, nv
+       do k = 1, 3
+          do fl = 1, nfl
+             n = vn(v)
+             nf = nf1
+             if (fl == 2) nf = nf2
+             ntype = 1
+             if ((dir > 0 .and. k >= 2) .or. (dir < 0 .and. k == 1)) ntype = 2
+             f = nsigma_d(n,nt)
+             if (k == 3) f = vhs(v)
+             N1 = V_meta(1,n,nf)
+             WI(1,k,fl,v) = N1
+             WI(2,k,fl,v) = 0
+             WI(3,k,fl,v) = 0
+             if (V_meta(6,n,nf) == 1 .and. V_type(n) <= 2) then
+                if (ntype == 1) then
+                   sp = nint(real(f))
+                   eo = V_meta(3,n,nf)
+                   do i = 1, N1
+                      WM(i,i,1,k,fl,v) = V_exp(eo + i + (dir*sp+V_type(n))*N1)
+                      WM(i,i,2,k,fl,v) = V_exp(eo + i + (-dir*sp+V_type(n))*N1)
+                   enddo
+                   WI(2,k,fl,v) = 2
+                endif
+             elseif (.not. (ntype == 2 .and. V_meta(6,n,nf) == 1)) then
+                po = V_meta(2,n,nf)
+                mt(1) = N1; mt(2) = V_meta(3,n,nf); mt(3) = V_meta(7,n,nf); mt(4) = V_meta(8,n,nf); mt(5) = V_type(n)
+                cf = 0
+                if (dir > 0 .and. ntype == 1) then
+                   mc = 4; sc = -1; mr = 5; sr = 1; cf = 1
+                elseif (dir > 0) then
+                   mr = 6; sr = 1; mc = 7; sc = 1
+                elseif (ntype == 1) then
+                   mr = 4; sr = -1; mc = 5; sc = 1
+                else
+                   mc = 6; sc = 1; mr = 7; sr = 1; cf = 1
+                endif
+                call nd_factors(N1, mt(5), V_g(n,nf), V_E(po+1), V_phi4, f, mr, sr, s, zk)
+                do l = 1, N1
+                   do i = 1, N1
+                      WM(i,l,1,k,fl,v) = nd_work(mt, mr, s, i, l, zk, V_M, V_U, V_exp)
+                   enddo
+                enddo
+                call nd_factors(N1, mt(5), V_g(n,nf), V_E(po+1), V_phi4, f, mc, sc, s, zk)
+                do i = 1, N1
+                   do l = 1, N1
+                      WM(l,i,2,k,fl,v) = nd_work(mt, mc, s, l, i, zk, V_M, V_U, V_exp)
+                   enddo
+                enddo
+                WI(2,k,fl,v) = 1
+                WI(3,k,fl,v) = cf
+             endif
+          enddo
+       enddo
+    enddo
+  end subroutine k_wmats
+
+
+!--------------------------------------------------------------------
+!> The vertex kernel of block b: one team; thread 0 takes the decisions, all threads share the O(m) and O(m k) work
+!> (explicit thread loops and barriers; no internal procedures in the device code).
+!> Delayed form inside the block, k pending columns (pv(:,:,q,fl), q = 1 X, 2 Y, 3 AP, 4 BP):
+!>   Gs = Gs0 - X Y^T,  A = Aw - AP Y^T,  B = Bw + X BP^T,  K = AP BP^T
+!> with Gs0, Aw, Bw the wrapped start values.  Wrap E (rows P): rows P of Gs0, Bw, X;  F (columns P): columns P of Gs0, Aw and
+!> rows P of Y (F^T); one phase, the corner Gs0(P,P) one thread per element in Operator_mod's order.  Accept: new columns
+!> X = Gs(:,P) Xr, Y = R_S^T Tri, AP = A(:,P) Xr, BP = B(P,:)^T Tri (current values).  k_blkend forms Gs, A, B, K.
+!> The small data of a vertex (sites, wrap matrices) is staged in team memory one vertex ahead (buffer mod(v,2)).
+  Subroutine k_vertices(b, m, nt, nd, mb, nvx, nfl, nf1, nf2, nth, nsun, nw, fault, vn, vact, vacc, vpl, vex, vhs, vrw, bv, bS, &
+       & ph, C, Gs, Bm, KA, pv, WM, WI, kcd)
+    Implicit none
+    Integer, intent(in) :: b, m, nt, nd, mb, nvx, nfl, nf1, nf2, nth, nsun, nw, fault
+    Integer, intent(in) :: vn(nvx), vact(nvx), vpl(V_NMAX,nfl,nvx), bv(2,nvx), bS(mb,nvx), WI(3,3,nfl,nvx)
+    Integer, intent(inout) :: vacc(nvx), kcd(2)
+    Complex (Kind=Kind(0.d0)), intent(in) :: vex(RMAX+1,nfl,nvx), vhs(nvx), C(nd,mb,nfl), WM(nw,nw,2,3,nfl,nvx)
+    Real (Kind=Kind(0.d0)), intent(in) :: vrw(5,nvx)
+    Complex (Kind=Kind(0.d0)), intent(inout) :: ph(1), Gs(mb,mb,nfl), Bm(mb,mb,nfl), KA(mb,2*mb,nfl), pv(mb,mb,4,nfl)
+
+    Integer, parameter :: NS = 32                ! slices of the pending columns in the wrap phase (partial sums of Gs(P,P))
     ! team-shared
-    Complex (Kind=Kind(0.d0)) :: Ew(V_NMAX,V_NMAX,2), Fw(V_NMAX,V_NMAX,2), Xr(RMAX,RMAX,2), Tr(RMAX,RMAX,2), phs
-    Integer :: hw(2), nw(2), cf(2), rr(2), accf
+    Complex (Kind=Kind(0.d0)) :: Xr(RMAX,RMAX,2), Tr(RMAX,RMAX,2), gp(RMAX,RMAX,2), part(RMAX*RMAX,NS,2), phs
+    Complex (Kind=Kind(0.d0)) :: sW(NWS,NWS,2,3,2,2)              ! staged WM of a vertex (E/F, slot, flavour, buffer)
+    Complex (Kind=Kind(0.d0)) :: cn(NWS*NWS)                      ! the new corner Gs0(P,P)
+    Integer :: sP(NWS,2,2), sI(3,3,2,2), sR(2,2)                    ! staged sites, WI, rank
+    Integer :: rr(2), accf
     ! per thread
-    Integer :: tid, nt_, v, n, fl, nf, i, j, a, w, idx, ntype, l, k, q, N1, p1, sp, eo, po, mt(5), s, mr, mc, sr, sc
-    Complex (Kind=Kind(0.d0)) :: zz(V_NMAX), zk(V_NMAX), sm, rb, rt, s1, s2, D, m11, m12, m21, m22
+    Integer :: tid, nt_, v, n, fl, nf, i, j, a, w, idx, sl, l, k, q, N1, p1, hw, kc(2), e, ia, ib, r, cf, it, bf, bn, vv, nst
+    Complex (Kind=Kind(0.d0)) :: zz(NWS), pa(RMAX*RMAX), sm, s2v, rb, rt, s1, s2, D, m11, m12, m21, m22, tk
     Complex (Kind=Kind(0.d0)) :: Vp(RMAX,RMAX), Dl(RMAX), syu, sxv, Zx
     Real (Kind=Kind(0.d0)) :: weight
-    Logical :: rows
+    Logical :: inP, dopart, any_w
 
-    !$omp target teams num_teams(1) thread_limit(nth) private(Ew, Fw, Xr, Tr, phs, hw, nw, cf, rr, accf)
-    !$omp parallel private(tid, nt_, v, n, fl, nf, i, j, a, w, idx, ntype, l, k, q, N1, p1, sp, eo, po, mt, s, mr, mc, sr, sc, &
-    !$omp& zz, zk, sm, rb, rt, s1, s2, D, m11, m12, m21, m22, Vp, Dl, syu, sxv, Zx, weight, rows)
+    nst = nfl*(2*3*nw*nw + nw + 3*3 + 1)       ! staged values per vertex
+    !$omp target teams num_teams(1) thread_limit(nth) private(Xr, Tr, gp, part, phs, sW, cn, sP, sI, sR, rr, accf)
+    !$omp parallel private(tid, nt_, v, n, fl, nf, i, j, a, w, idx, sl, l, k, q, N1, p1, hw, kc, e, ia, ib, r, cf, it, bf, bn, vv, &
+    !$omp& zz, pa, sm, s2v, rb, rt, s1, s2, D, m11, m12, m21, m22, tk, Vp, Dl, syu, sxv, Zx, weight, inP, dopart, any_w)
     tid = omp_get_thread_num()
     nt_ = omp_get_num_threads()
-    ! ---- start of the block: Gs = G0(S,S), A = B = 1, K = 0 ----
-    do idx = tid, nfl*m*m - 1, nt_
-       fl = idx/(m*m) + 1
-       j = mod(idx, m*m)/m + 1
-       i = mod(idx, m) + 1
-       Gs(i,j,fl) = C(bS(i,b), j, fl)
-       Bm(i,j,fl) = (0.d0,0.d0)
-       KA(i,j,fl) = (0.d0,0.d0)
-       KA(i,m+j,fl) = (0.d0,0.d0)
-       if (i == j) then
-          Bm(i,j,fl) = (1.d0,0.d0)
-          KA(i,m+j,fl) = (1.d0,0.d0)
+    kc = 0
+    ! ---- start of the block: Gs0 = G0(S,S), Aw = Bw = 1; stage the first vertex ----
+    do fl = 1, nfl
+       do idx = tid, m*m - 1, nt_
+          j = idx/m
+          i = idx - j*m + 1
+          j = j + 1
+          Gs(i,j,fl) = C(bS(i,b), j, fl)
+          Bm(i,j,fl) = (0.d0,0.d0)
+          KA(i,m+j,fl) = (0.d0,0.d0)
+          if (i == j) then
+             Bm(i,j,fl) = (1.d0,0.d0)
+             KA(i,m+j,fl) = (1.d0,0.d0)
+          endif
+       enddo
+    enddo
+    vv = bv(1,b)
+    bn = mod(vv,2) + 1
+    do idx = tid, nst - 1, nt_
+       fl = idx/(nst/nfl) + 1
+       e = idx - (fl-1)*(nst/nfl)
+       if (e < 6*nw*nw) then
+          q = e/(nw*nw)                  ! 0..5 = (E/F) + 2*(slot-1)
+          e = e - q*nw*nw
+          ia = e - (e/nw)*nw + 1
+          ib = e/nw + 1
+          sW(ia, ib, mod(q,2)+1, q/2+1, fl, bn) = WM(ia, ib, mod(q,2)+1, q/2+1, fl, vv)
+       elseif (e < 6*nw*nw + nw) then
+          sP(e - 6*nw*nw + 1, fl, bn) = vpl(e - 6*nw*nw + 1, fl, vv)
+       elseif (e < 6*nw*nw + nw + 9) then
+          e = e - 6*nw*nw - nw
+          sI(mod(e,3)+1, e/3+1, fl, bn) = WI(mod(e,3)+1, e/3+1, fl, vv)
+       else
+          nf = nf1
+          if (fl == 2) nf = nf2
+          sR(fl, bn) = V_meta(5, vn(vv), nf)
        endif
     enddo
     if (tid == 0) phs = ph(1)
@@ -423,123 +551,230 @@ Contains
 
     do v = bv(1,b), bv(2,b)
        n = vn(v)
+       bf = mod(v,2) + 1
        do w = 1, 2
-          ! ---- wrap: w = 1 before the update, w = 2 after it (N_Type 1 / 2 as Wrapgr_mod) ----
-          ntype = 1
-          if ((dir > 0 .and. w == 2) .or. (dir < 0 .and. w == 1)) ntype = 2
-          if (tid == 0) then
-             do fl = 1, nfl
-                nf = nf1
-                if (fl == 2) nf = nf2
-                ! E(i,l), F(l,i): WORK of k_nd_rows / k_nd_cols (k_vop_wrap_rows / _cols, k_site_wrap for diagonal tables)
-                N1 = V_meta(1,n,nf)
-                nw(fl) = N1
-                hw(fl) = 0
-                cf(fl) = 0
-                if (V_meta(6,n,nf) == 1 .and. V_type(n) <= 2) then
-                   if (ntype == 1) then
-                      sp = nint(real(nsigma_d(n,nt)))
-                      eo = V_meta(3,n,nf)
-                      do i = 1, N1
-                         Ew(i,i,fl) = V_exp(eo + i + (dir*sp+V_type(n))*N1)
-                         Fw(i,i,fl) = V_exp(eo + i + (-dir*sp+V_type(n))*N1)
-                      enddo
-                      hw(fl) = 2
-                   endif
-                elseif (.not. (ntype == 2 .and. V_meta(6,n,nf) == 1)) then
-                   po = V_meta(2,n,nf)
-                   mt(1) = N1; mt(2) = V_meta(3,n,nf); mt(3) = V_meta(7,n,nf); mt(4) = V_meta(8,n,nf); mt(5) = V_type(n)
-                   if (dir > 0 .and. ntype == 1) then
-                      mc = 4; sc = -1; mr = 5; sr = 1; cf(fl) = 1
-                   elseif (dir > 0) then
-                      mr = 6; sr = 1; mc = 7; sc = 1
-                   elseif (ntype == 1) then
-                      mr = 4; sr = -1; mc = 5; sc = 1
+          ! ---- wrap: w = 1 before the update, w = 2 after it (slot 2 + accept flag); w = 1 of an active vertex also forms the
+          !      partial sums of X(P,:) Y(P,:)^T for the decision; w = 1 stages the next vertex (so it always has a barrier) ----
+          sl = 1
+          if (w == 2) sl = 2 + vacc(v)
+          dopart = (w == 1 .and. vact(v) == 1)
+          any_w = dopart .or. (w == 1 .and. v < bv(2,b))
+          do fl = 1, nfl
+             if (sI(2,sl,fl,bf) /= 0) any_w = .true.
+          enddo
+          if (iand(fault/2, 1) == 1) any_w = (w == 1 .and. v < bv(2,b))
+          if (any_w) then
+             if (w == 1 .and. v < bv(2,b)) then
+                vv = v + 1
+                bn = mod(vv,2) + 1
+                do idx = tid, nst - 1, nt_
+                   fl = idx/(nst/nfl) + 1
+                   e = idx - (fl-1)*(nst/nfl)
+                   if (e < 6*nw*nw) then
+                      q = e/(nw*nw)                  ! 0..5 = (E/F) + 2*(slot-1)
+                      e = e - q*nw*nw
+                      ia = e - (e/nw)*nw + 1
+                      ib = e/nw + 1
+                      sW(ia, ib, mod(q,2)+1, q/2+1, fl, bn) = WM(ia, ib, mod(q,2)+1, q/2+1, fl, vv)
+                   elseif (e < 6*nw*nw + nw) then
+                      sP(e - 6*nw*nw + 1, fl, bn) = vpl(e - 6*nw*nw + 1, fl, vv)
+                   elseif (e < 6*nw*nw + nw + 9) then
+                      e = e - 6*nw*nw - nw
+                      sI(mod(e,3)+1, e/3+1, fl, bn) = WI(mod(e,3)+1, e/3+1, fl, vv)
                    else
-                      mc = 6; sc = 1; mr = 7; sr = 1; cf(fl) = 1
+                      nf = nf1
+                      if (fl == 2) nf = nf2
+                      sR(fl, bn) = V_meta(5, vn(vv), nf)
                    endif
-                   call nd_factors(N1, mt(5), V_g(n,nf), V_E(po+1), V_phi4, nsigma_d(n,nt), mr, sr, s, zk)
-                   do l = 1, N1
-                      do i = 1, N1
-                         Ew(i,l,fl) = nd_work(mt, mr, s, i, l, zk, V_M, V_U, V_exp)
+                enddo
+             endif
+             do fl = 1, nfl
+                hw = sI(2,sl,fl,bf)
+                N1 = sI(1,sl,fl,bf)
+                cf = sI(3,sl,fl,bf)
+                r = sR(fl,bf)
+                if (iand(fault/2, 1) == 1) hw = 0
+                if (hw == 0 .and. .not. dopart) cycle
+                do idx = tid, 4*m + NS + N1*N1 - 1, nt_
+                   if (idx < 4*m) then
+                      if (hw == 0) cycle
+                      a = idx/m                          ! 0: Gs0 column i (rows P), 1: Gs0 row i (columns P), 2: Bw column i, 3: Aw row i
+                      i = idx - a*m + 1
+                      inP = .false.
+                      do k = 1, N1
+                         if (sP(k,fl,bf) == i) inP = .true.
                       enddo
-                   enddo
-                   call nd_factors(N1, mt(5), V_g(n,nf), V_E(po+1), V_phi4, nsigma_d(n,nt), mc, sc, s, zk)
-                   do i = 1, N1
-                      do l = 1, N1
-                         Fw(l,i,fl) = nd_work(mt, mc, s, l, i, zk, V_M, V_U, V_exp)
+                      if (a <= 1 .and. inP) cycle        ! the corner: last items
+                      do k = 1, N1
+                         p1 = sP(k,fl,bf)
+                         if (a == 0) zz(k) = Gs(p1, i, fl)
+                         if (a == 1) zz(k) = Gs(i, p1, fl)
+                         if (a == 2) zz(k) = Bm(p1, i, fl)
+                         if (a == 3) zz(k) = KA(i, m + p1, fl)
                       enddo
+                      do k = 1, N1
+                         if (a == 0 .or. a == 2) then
+                            if (hw == 2) then
+                               sm = sW(k,k,1,sl,fl,bf) * zz(k)
+                            else
+                               sm = sW(k,1,1,sl,fl,bf) * zz(1)
+                               do q = 2, N1
+                                  sm = sm + sW(k,q,1,sl,fl,bf) * zz(q)
+                               enddo
+                            endif
+                         else
+                            if (hw == 2) then
+                               sm = zz(k) * sW(k,k,2,sl,fl,bf)
+                            else
+                               sm = zz(1) * sW(1,k,2,sl,fl,bf)
+                               do q = 2, N1
+                                  sm = sm + zz(q) * sW(q,k,2,sl,fl,bf)
+                               enddo
+                            endif
+                         endif
+                         p1 = sP(k,fl,bf)
+                         if (a == 0) Gs(p1, i, fl) = sm
+                         if (a == 1) Gs(i, p1, fl) = sm
+                         if (a == 2) Bm(p1, i, fl) = sm
+                         if (a == 3) KA(i, m + p1, fl) = sm
+                      enddo
+                   elseif (idx < 4*m + NS) then
+                      ! slice: pending columns l = s, s + NS, ...: X(P,l) <- E X(P,l), Y(P,l) <- F^T Y(P,l); partial sums
+                      it = idx - 4*m
+                      do e = 1, RMAX*RMAX
+                         pa(e) = (0.d0,0.d0)
+                      enddo
+                      do l = it + 1, kc(fl), NS
+                         if (hw /= 0) then
+                            do q = 1, 2
+                               do k = 1, N1
+                                  zz(k) = pv(sP(k,fl,bf), l, q, fl)
+                               enddo
+                               do k = 1, N1
+                                  if (hw == 2) then
+                                     if (q == 1) sm = sW(k,k,1,sl,fl,bf) * zz(k)
+                                     if (q == 2) sm = zz(k) * sW(k,k,2,sl,fl,bf)
+                                  elseif (q == 1) then
+                                     sm = sW(k,1,1,sl,fl,bf) * zz(1)
+                                     do e = 2, N1
+                                        sm = sm + sW(k,e,1,sl,fl,bf) * zz(e)
+                                     enddo
+                                  else
+                                     sm = zz(1) * sW(1,k,2,sl,fl,bf)
+                                     do e = 2, N1
+                                        sm = sm + zz(e) * sW(e,k,2,sl,fl,bf)
+                                     enddo
+                                  endif
+                                  pv(sP(k,fl,bf), l, q, fl) = sm
+                               enddo
+                            enddo
+                         endif
+                         if (dopart) then
+                            do ib = 1, r
+                               do ia = 1, r
+                                  pa(ia + (ib-1)*r) = pa(ia + (ib-1)*r) + pv(sP(ia,fl,bf), l, 1, fl) * pv(sP(ib,fl,bf), l, 2, fl)
+                               enddo
+                            enddo
+                         endif
+                      enddo
+                      if (dopart) then
+                         do e = 1, r*r
+                            part(e, it+1, fl) = pa(e)
+                         enddo
+                      endif
+                   elseif (hw /= 0) then
+                      ! corner element (k,q) of E Gs0(P,P) F, in the order of the two-step wrap (first side first)
+                      e = idx - 4*m - NS
+                      q = e/N1 + 1
+                      k = e - (q-1)*N1 + 1
+                      sm = (0.d0,0.d0)
+                      if (cf == 1) then
+                         ! columns first: T(a,q) = sum_c G(a,c) F(c,q); element = sum_a E(k,a) T(a,q)
+                         do a = 1, N1
+                            if (hw == 2) then
+                               tk = Gs(sP(a,fl,bf), sP(q,fl,bf), fl) * sW(q,q,2,sl,fl,bf)
+                            else
+                               tk = Gs(sP(a,fl,bf), sP(1,fl,bf), fl) * sW(1,q,2,sl,fl,bf)
+                               do ia = 2, N1
+                                  tk = tk + Gs(sP(a,fl,bf), sP(ia,fl,bf), fl) * sW(ia,q,2,sl,fl,bf)
+                               enddo
+                            endif
+                            if (hw == 2) then
+                               if (a == k) sm = sW(k,k,1,sl,fl,bf) * tk
+                            elseif (a == 1) then
+                               sm = sW(k,1,1,sl,fl,bf) * tk
+                            else
+                               sm = sm + sW(k,a,1,sl,fl,bf) * tk
+                            endif
+                         enddo
+                      else
+                         ! rows first: T(k,c) = sum_a E(k,a) G(a,c); element = sum_c T(k,c) F(c,q)
+                         do a = 1, N1
+                            if (hw == 2) then
+                               tk = sW(k,k,1,sl,fl,bf) * Gs(sP(k,fl,bf), sP(a,fl,bf), fl)
+                            else
+                               tk = sW(k,1,1,sl,fl,bf) * Gs(sP(1,fl,bf), sP(a,fl,bf), fl)
+                               do ia = 2, N1
+                                  tk = tk + sW(k,ia,1,sl,fl,bf) * Gs(sP(ia,fl,bf), sP(a,fl,bf), fl)
+                               enddo
+                            endif
+                            if (hw == 2) then
+                               if (a == q) sm = tk * sW(q,q,2,sl,fl,bf)
+                            elseif (a == 1) then
+                               sm = tk * sW(1,q,2,sl,fl,bf)
+                            else
+                               sm = sm + tk * sW(a,q,2,sl,fl,bf)
+                            endif
+                         enddo
+                      endif
+                      cn(e+1) = sm
+                   endif
+                enddo
+                ! the corner elements are written after all reads of the corner (barrier), by the same threads
+                !$omp barrier
+                if (hw /= 0) then
+                   do idx = tid, 4*m + NS + N1*N1 - 1, nt_
+                      if (idx >= 4*m + NS) then
+                         e = idx - 4*m - NS
+                         q = e/N1 + 1
+                         k = e - (q-1)*N1 + 1
+                         Gs(sP(k,fl,bf), sP(q,fl,bf), fl) = cn(e+1)
+                      endif
                    enddo
-                   hw(fl) = 1
                 endif
              enddo
-          endif
-          !$omp barrier
-          do l = 1, 2
-             ! l = 1: the side Operator_mod applies first (columns if cf = 1, else rows)
-             do idx = tid, nfl*2*m - 1, nt_
-                fl = idx/(2*m) + 1
-                if (hw(fl) == 0) cycle
-                j = mod(idx, 2*m)
-                i = mod(j, m) + 1                      ! column (rows step) / row (columns step) in the block
-                a = j/m                                ! 0: Gs, 1: B (rows step) or A (columns step)
-                rows = .not. ((l == 1) .eqv. (cf(fl) == 1))
-                N1 = nw(fl)
-                do k = 1, N1
-                   p1 = vpl(k,fl,v)
-                   if (rows .and. a == 0) zz(k) = Gs(p1, i, fl)
-                   if (rows .and. a == 1) zz(k) = Bm(p1, i, fl)
-                   if (.not. rows .and. a == 0) zz(k) = Gs(i, p1, fl)
-                   if (.not. rows .and. a == 1) zz(k) = KA(i, m + p1, fl)
-                enddo
-                do k = 1, N1
-                   if (rows) then
-                      if (hw(fl) == 2) then
-                         sm = Ew(k,k,fl) * zz(k)
-                      else
-                         sm = Ew(k,1,fl) * zz(1)
-                         do q = 2, N1
-                            sm = sm + Ew(k,q,fl) * zz(q)
-                         enddo
-                      endif
-                   else
-                      if (hw(fl) == 2) then
-                         sm = zz(k) * Fw(k,k,fl)
-                      else
-                         sm = zz(1) * Fw(1,k,fl)
-                         do q = 2, N1
-                            sm = sm + zz(q) * Fw(q,k,fl)
-                         enddo
-                      endif
-                   endif
-                   p1 = vpl(k,fl,v)
-                   if (rows .and. a == 0) Gs(p1, i, fl) = sm
-                   if (rows .and. a == 1) Bm(p1, i, fl) = sm
-                   if (.not. rows .and. a == 0) Gs(i, p1, fl) = sm
-                   if (.not. rows .and. a == 1) KA(i, m + p1, fl) = sm
-                enddo
-             enddo
              !$omp barrier
-          enddo
+          endif
           if (w == 2) exit
           if (vact(v) /= 1) cycle
           ! ---- decision (Upgrade2's ratio), Upgrade2's X and Tri (rk_xtri) ----
-          if (tid == 0) then
+          if (tid == 0 .and. iand(fault/4, 1) == 1) then
+             accf = 0
+             if (vrw(5,v) < 0.3d0) accf = 1
+             rr(1) = sR(1,bf); rr(2) = sR(2,bf)
+          elseif (tid == 0) then
              accf = 0
              rt = (1.d0,0.d0)
              do fl = 1, nfl
-                nf = nf1
-                if (fl == 2) nf = nf2
-                rr(fl) = V_meta(5,n,nf)
+                rr(fl) = sR(fl,bf)
+                r = rr(fl)
+                do ib = 1, r
+                   do ia = 1, r
+                      sm = (0.d0,0.d0)
+                      do q = 1, min(NS, kc(fl))
+                         sm = sm + part(ia + (ib-1)*r, q, fl)
+                      enddo
+                      gp(ia,ib,fl) = Gs(sP(ia,fl,bf), sP(ib,fl,bf), fl) - sm
+                   enddo
+                enddo
                 D = (1.d0,0.d0)
-                if (rr(fl) == 1) then
-                   p1 = vpl(1,fl,v)
-                   D = vex(1,fl,v) + ( - (vex(1,fl,v) - 1.d0) * Gs(p1,p1,fl) )
-                elseif (rr(fl) == 2) then
-                   m11 = vex(1,fl,v) + ( - (vex(1,fl,v) - 1.d0) * Gs(vpl(1,fl,v), vpl(1,fl,v), fl) )
-                   m22 = vex(2,fl,v) + ( - (vex(2,fl,v) - 1.d0) * Gs(vpl(2,fl,v), vpl(2,fl,v), fl) )
-                   m12 = - (vex(2,fl,v) - 1.d0) * Gs(vpl(1,fl,v), vpl(2,fl,v), fl)
-                   m21 = - (vex(1,fl,v) - 1.d0) * Gs(vpl(2,fl,v), vpl(1,fl,v), fl)
+                if (r == 1) then
+                   D = vex(1,fl,v) + ( - (vex(1,fl,v) - 1.d0) * gp(1,1,fl) )
+                elseif (r == 2) then
+                   m11 = vex(1,fl,v) + ( - (vex(1,fl,v) - 1.d0) * gp(1,1,fl) )
+                   m22 = vex(2,fl,v) + ( - (vex(2,fl,v) - 1.d0) * gp(2,2,fl) )
+                   m12 = - (vex(2,fl,v) - 1.d0) * gp(1,2,fl)
+                   m21 = - (vex(1,fl,v) - 1.d0) * gp(2,1,fl)
                    s1 = m11*m22
                    s2 = m21*m12
                    if (abs(s1) > abs(s2)) then
@@ -558,18 +793,19 @@ Contains
                 phs = phs * rt/sqrt(rt*conjg(rt))
                 nsigma_d(n,nt) = vhs(v)
                 do fl = 1, nfl
-                   if (rr(fl) == 0) cycle
-                   do k = 1, rr(fl)
+                   r = rr(fl)
+                   if (r == 0) cycle
+                   do k = 1, r
                       Dl(k) = vex(k,fl,v) - 1.d0
-                      do q = 1, rr(fl)
-                         Vp(q,k) = - Gs(vpl(k,fl,v), vpl(q,fl,v), fl)
+                      do q = 1, r
+                         Vp(q,k) = - gp(k,q,fl)
                       enddo
-                      Vp(k,k) = 1.d0 - Gs(vpl(k,fl,v), vpl(k,fl,v), fl)
+                      Vp(k,k) = 1.d0 - gp(k,k,fl)
                    enddo
                    Xr(:,:,fl) = (0.d0,0.d0); Tr(:,:,fl) = (0.d0,0.d0)
                    Xr(1,1,fl) = Dl(1)/(1.d0 + Vp(1,1)*Dl(1))
                    Tr(1,1,fl) = 1.d0
-                   if (rr(fl) == 2) then
+                   if (r == 2) then
                       Xr(2,2,fl) = Dl(2)
                       Tr(2,2,fl) = 1.d0
                       Zx = 1.d0 + Dl(2)*Vp(2,2)
@@ -581,84 +817,113 @@ Contains
                       Zx = 1.d0/Zx
                       Xr(:,2,fl) = Xr(:,2,fl) * Zx
                    endif
-                   if (fault == 1) Xr(:,:,fl) = Xr(:,:,fl) * (1.d0 + 1.d-6)     ! negative control ALF_GPU_FAULT=upd (G6)
+                   if (iand(fault, 1) == 1) Xr(:,:,fl) = Xr(:,:,fl) * (1.d0 + 1.d-6)     ! negative control ALF_GPU_FAULT=upd (G6)
                 enddo
              endif
           endif
           !$omp barrier
           if (accf /= 1) cycle
-          ! vectors: q = 1: c = Gs(:,P) X, 2: t^T (t = Tri^T R_S), 3: aP = A(:,P) X, 4: bP^T (bP = Tri^T B(P,:))
-          do idx = tid, nfl*4*m - 1, nt_
-             fl = idx/(4*m) + 1
-             if (rr(fl) == 0) cycle
-             j = mod(idx, 4*m)
-             i = mod(j, m) + 1
-             q = j/m + 1
-             do a = 1, rr(fl)
-                if (q == 1) then
-                   sm = Gs(i, vpl(1,fl,v), fl) * Xr(1,a,fl)
-                   do k = 2, rr(fl)
-                      sm = sm + Gs(i, vpl(k,fl,v), fl) * Xr(k,a,fl)
-                   enddo
-                elseif (q == 2) then
+          if (iand(fault/8, 1) == 1) cycle
+          ! ---- new pending columns kc+1..kc+r: q = 1 X = Gs(:,P) Xr, 2 Y = R_S^T Tri, 3 AP = A(:,P) Xr, 4 BP = B(P,:)^T Tri ----
+          do fl = 1, nfl
+             r = rr(fl)
+             if (r == 0) cycle
+             do idx = tid, 4*m - 1, nt_
+                q = idx/m
+                i = idx - q*m + 1
+                q = q + 1
+                do k = 1, r
+                   p1 = sP(k,fl,bf)
                    sm = (0.d0,0.d0)
-                   do k = 1, rr(fl)
-                      rb = - Gs(vpl(k,fl,v), i, fl)
-                      if (i == vpl(k,fl,v)) rb = 1.d0 - Gs(vpl(k,fl,v), i, fl)
-                      sm = sm + Tr(k,a,fl) * rb
-                   enddo
-                elseif (q == 3) then
-                   sm = KA(i, m + vpl(1,fl,v), fl) * Xr(1,a,fl)
-                   do k = 2, rr(fl)
-                      sm = sm + KA(i, m + vpl(k,fl,v), fl) * Xr(k,a,fl)
-                   enddo
-                else
-                   sm = Tr(1,a,fl) * Bm(vpl(1,fl,v), i, fl)
-                   do k = 2, rr(fl)
-                      sm = sm + Tr(k,a,fl) * Bm(vpl(k,fl,v), i, fl)
-                   enddo
-                endif
-                pv(i,a,q,fl) = sm
+                   if (q == 1) then
+                      do l = 1, kc(fl)
+                         sm = sm + pv(i,l,1,fl) * pv(p1,l,2,fl)
+                      enddo
+                      zz(k) = Gs(i,p1,fl) - sm
+                   elseif (q == 2) then
+                      do l = 1, kc(fl)
+                         sm = sm + pv(p1,l,1,fl) * pv(i,l,2,fl)
+                      enddo
+                      zz(k) = Gs(p1,i,fl) - sm
+                   elseif (q == 3) then
+                      do l = 1, kc(fl)
+                         sm = sm + pv(i,l,3,fl) * pv(p1,l,2,fl)
+                      enddo
+                      zz(k) = KA(i,m+p1,fl) - sm
+                   else
+                      do l = 1, kc(fl)
+                         sm = sm + pv(p1,l,1,fl) * pv(i,l,4,fl)
+                      enddo
+                      zz(k) = Bm(p1,i,fl) + sm
+                   endif
+                enddo
+                do a = 1, r
+                   if (q == 1 .or. q == 3) then
+                      s2v = zz(1) * Xr(1,a,fl)
+                      do k = 2, r
+                         s2v = s2v + zz(k) * Xr(k,a,fl)
+                      enddo
+                   elseif (q == 2) then
+                      s2v = (0.d0,0.d0)
+                      do k = 1, r
+                         rb = - zz(k)
+                         if (i == sP(k,fl,bf)) rb = 1.d0 - zz(k)
+                         s2v = s2v + Tr(k,a,fl) * rb
+                      enddo
+                   else
+                      s2v = Tr(1,a,fl) * zz(1)
+                      do k = 2, r
+                         s2v = s2v + Tr(k,a,fl) * zz(k)
+                      enddo
+                   endif
+                   pv(i, kc(fl)+a, q, fl) = s2v
+                enddo
              enddo
           enddo
-          !$omp barrier
-          ! q = 1: Gs -= c t, 2: A -= aP t, 3: B += c bP, 4: K += aP bP
-          do idx = tid, nfl*4*m*m - 1, nt_
-             fl = idx/(4*m*m) + 1
-             if (rr(fl) == 0) cycle
-             j = mod(idx, 4*m*m)
-             q = j/(m*m) + 1
-             i = mod(j, m) + 1
-             j = mod(j, m*m)/m + 1
-             mr = 1; mc = 2
-             if (q == 2) then
-                mr = 3; mc = 2
-             elseif (q == 3) then
-                mr = 1; mc = 4
-             elseif (q == 4) then
-                mr = 3; mc = 4
-             endif
-             sm = pv(i,1,mr,fl) * pv(j,1,mc,fl)
-             do a = 2, rr(fl)
-                sm = sm + pv(i,a,mr,fl) * pv(j,a,mc,fl)
-             enddo
-             if (q == 1) then
-                Gs(i,j,fl) = Gs(i,j,fl) - sm
-             elseif (q == 2) then
-                KA(i,m+j,fl) = KA(i,m+j,fl) - sm
-             elseif (q == 3) then
-                Bm(i,j,fl) = Bm(i,j,fl) + sm
-             else
-                KA(i,j,fl) = KA(i,j,fl) + sm
-             endif
+          do fl = 1, nfl
+             kc(fl) = kc(fl) + rr(fl)
           enddo
           !$omp barrier
        enddo
     enddo
-    if (tid == 0) ph(1) = phs
+    if (tid == 0) then
+       ph(1) = phs
+       kcd(1) = kc(1)
+       kcd(2) = kc(2)
+    endif
     !$omp end parallel
     !$omp end target teams
+
   end subroutine k_vertices
+
+!> End of a block (all of the device): Gs = Gs0 - X Y^T, A = Aw - AP Y^T, B = Bw + X BP^T, K = AP BP^T
+  Subroutine k_blkend(m, mb, nfl, kcd, Gs, Bm, KA, pv)
+    Implicit none
+    Integer, intent(in) :: m, mb, nfl
+    Integer, intent(in) :: kcd(2)
+    Complex (Kind=Kind(0.d0)), intent(inout) :: Gs(mb,mb,nfl), Bm(mb,mb,nfl), KA(mb,2*mb,nfl)
+    Complex (Kind=Kind(0.d0)), intent(in) :: pv(mb,mb,4,nfl)
+    Integer :: fl, i, j, l
+    Complex (Kind=Kind(0.d0)) :: s0, s1, s2, s3
+    !$omp target teams distribute parallel do collapse(3) private(l, s0, s1, s2, s3)
+    do fl = 1, nfl
+       do j = 1, m
+          do i = 1, m
+             s0 = (0.d0,0.d0); s1 = s0; s2 = s0; s3 = s0
+             do l = 1, kcd(fl)
+                s0 = s0 + pv(i,l,1,fl) * pv(j,l,2,fl)
+                s1 = s1 + pv(i,l,3,fl) * pv(j,l,2,fl)
+                s2 = s2 + pv(i,l,1,fl) * pv(j,l,4,fl)
+                s3 = s3 + pv(i,l,3,fl) * pv(j,l,4,fl)
+             enddo
+             Gs(i,j,fl) = Gs(i,j,fl) - s0
+             KA(i,m+j,fl) = KA(i,m+j,fl) - s1
+             Bm(i,j,fl) = Bm(i,j,fl) + s2
+             KA(i,j,fl) = s3
+          enddo
+       enddo
+    enddo
+  end subroutine k_blkend
 
 end Module gpu_vxb_mod
 #endif

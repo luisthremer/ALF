@@ -96,6 +96,9 @@ Module gpu_obs_mod
   Logical, Save :: o_off = .false.         ! ALF_GPU_NOOBS=1
   Logical, Save :: o_fault = .false.       ! ALF_GPU_FAULT=obs
   Logical, Save :: o_symm = .false., o_h0 = .false.
+  ! P2.11: Kondo model (Obser of Hamiltonian_Kondo_smod): its scalars (Uc, J, Constraint) and the dimer correlation (kind 5)
+  Logical, Save :: o_kondo = .false.
+  Real (Kind=Kind(0.d0)), Save :: o_JK = 0.d0, o_Uc = 0.d0
   Logical, Save :: o_tau = .false., o_tdev = .false.     ! tau-resolved observables present / device arrays allocated
   Logical, Save :: symm_built = .false.
   ! device Fourier transform of the tau-resolved observables (hook of Print_bin_Latt): phase table of one lattice, X and Y
@@ -139,7 +142,7 @@ Contains
 !> @param[in] h0 the pinning field ham_h0 (local observable if /= 0)
 !> @param[in] Symm_ the model symmetrises G before measuring
 !--------------------------------------------------------------------
-  Subroutine gpu_obs_setup(Latt, Latt_unit, List, Invlist, hop, N_SUN, N_FL, ham_U, ham_U2, bilayer, h0, Symm_)
+  Subroutine gpu_obs_setup(Latt, Latt_unit, List, Invlist, hop, N_SUN, N_FL, ham_U, ham_U2, bilayer, h0, Symm_, kondo_JK)
     Implicit none
     Type (Lattice), intent(in) :: Latt
     Type (Unit_cell), intent(in) :: Latt_unit
@@ -147,6 +150,7 @@ Contains
     Type (Hopping_Matrix_type), allocatable, intent(in) :: hop(:)
     Real (Kind=Kind(0.d0)), intent(in) :: ham_U, ham_U2, h0
     Logical, intent(in) :: bilayer, Symm_
+    Real (Kind=Kind(0.d0)), intent(in), optional :: kondo_JK     !< P2.11: Kondo model (ham_U = Ham_Uc)
     Integer :: I, J, no_I, nf, Nb, n_1, n_2, nz, k, mode, N_Phi, pass
     Real (Kind=Kind(0.d0)) :: Phi_X, Phi_Y
     Logical :: Bulk
@@ -183,8 +187,17 @@ Contains
     if ((get_Langevin() .or. get_HMC() .or. get_Global_MALA_moves()) .and. get_Ltau() == 1) return
     o_reason = 'Obs_eq is not allocated'
     if (.not. allocated(Obs_eq)) return
-    o_reason = 'Obs_eq layout is not the one of the Hubbard model'
-    if (size(Obs_eq,1) /= merge(5, 3, N_FL == 2)) return
+    o_kondo = present(kondo_JK)
+    if (o_kondo) then
+       o_reason = 'Kondo: device observables need N_FL = 1 and N_SUN = 2 (dimer formula)'
+       if (N_FL /= 1 .or. N_SUN /= 2) return
+       o_reason = 'Obs_eq / Obs_scal layout is not the one of the Kondo model'
+       if (size(Obs_eq,1) /= 4 .or. size(Obs_scal,1) /= 5 .or. Latt_unit%Norb /= 2*(Latt_unit%Norb/2)) return
+       o_JK = kondo_JK; o_Uc = ham_U
+    else
+       o_reason = 'Obs_eq layout is not the one of the Hubbard model'
+       if (size(Obs_eq,1) /= merge(5, 3, N_FL == 2)) return
+    endif
     o_reason = 'ham_h0 /= 0 needs N_FL = 2 and Obs_local'
     if (o_h0) then
        if (N_FL /= 2) return
@@ -266,7 +279,9 @@ Contains
        endif
     enddo
     o_nk = nz
-    if (N_FL == 2) then
+    if (o_kondo) then
+       o_nobs = 4; o_kind(1:4) = (/ 1, 2, 3, 5 /)
+    elseif (N_FL == 2) then
        o_nobs = 5; o_kind = (/ 1, 4, 4, 4, 3 /)
     else
        o_nobs = 3; o_kind(1:3) = (/ 1, 2, 3 /)
@@ -315,6 +330,7 @@ Contains
        o_active = .true.
        write(line,'(A,I0,A,I0,A,L1,A,L1,A,L1,A)') 'GPU observables (step 1e): DEVICE (N_FL ', o_NFL, ', N_SUN ', o_NSUN, &
             & ', Symm ', o_symm, ', local h0 ', o_h0, ', tau-resolved ', o_tau, ')'
+       if (o_kondo) line = trim(line)//', Kondo scalars and dimer (P2.11)'
 #if defined(ALF_LA_ONEMKL)
        if (o_corr_sycl) then
           line = trim(line)//', ALFSH_OBSCORR=1 (SYCL correlation kernel)'
@@ -363,6 +379,7 @@ Contains
     allocate(acc(o_N,1,o_Norb,o_Norb,o_nobs), acc0(o_Norb,o_nobs), acc_loc(o_N,o_Norb))
     acc = (0.d0, 0.d0); acc0 = (0.d0, 0.d0); acc_loc = (0.d0, 0.d0)
     if (o_fault) o_uo(1) = o_uo(1)*(1.d0 + 1.d-3)       ! negative control ALF_GPU_FAULT=obs
+    if (o_fault .and. o_kondo) o_JK = o_JK*(1.d0 + 1.d-3)
     ! one-time upload of the constant tables and the zeroed accumulators
     !$omp target enter data map(to: o_inv, o_jc, o_uo, hk_i, hk_j, hk_f, hk_c, acc, acc0, acc_loc)
     o_dev = .true.
@@ -456,6 +473,9 @@ Contains
        Zkin = Zkin + hk_c(k)*zc
     enddo
     Zkin = Zkin*dble(NSUN)
+    if (o_kondo) then
+       call kondo_scalars(nd, Gm, Zkin, ZP, ZS)
+    else
     Zpot = (0.d0, 0.d0)
     !$omp target teams distribute parallel do collapse(2) reduction(+:Zpot) private(i1,zc,zt)
     do I = 1, N
@@ -485,6 +505,7 @@ Contains
     Obs_scal(2)%Obs_vec(1) = Obs_scal(2)%Obs_vec(1) + Zpot*ZP*ZS
     Obs_scal(3)%Obs_vec(1) = Obs_scal(3)%Obs_vec(1) + Zrho*ZP*ZS
     Obs_scal(4)%Obs_vec(1) = Obs_scal(4)%Obs_vec(1) + (Zkin + Zpot)*ZP*ZS
+    endif
 
     if (o_h0) then
        call k_local(N, Norb, nd, nfl, dec, wr, wi, Gm)
@@ -627,6 +648,31 @@ Contains
           !$omp end parallel do
           acc0(no,k) = acc0(no,k) + zs0*cmplx(wr,wi,kind(0.d0))
        enddo
+    elseif (kind_k == 5) then        ! P2.11: Kondo dimer (N_FL = 1, N_SUN = 2), c orbital no, f orbital no + Norb/2
+       !$omp target teams distribute private(imj,no,no2,s1)
+       do m = 0, N*(Norb/2)*(Norb/2) - 1
+          imj = mod(m,N) + 1; no = mod(m/N,Norb/2) + 1; no2 = m/(N*(Norb/2)) + 1
+          s1 = (0.d0, 0.d0)
+          !$omp parallel do private(I,J) reduction(+:s1)
+          do I = 1, N
+             J = o_jc(I,imj)
+             s1 = s1 + dimer_n2(o_inv(I,no), o_inv(I,no+Norb/2), o_inv(J,no2), o_inv(J,no2+Norb/2), nd, Gm)
+          enddo
+          !$omp end parallel do
+          acc(imj,1,no,no2,k) = acc(imj,1,no,no2,k) + s1*cmplx(wr,wi,kind(0.d0))
+       enddo
+       !$omp target teams distribute private(I,i1,j1,zs0)
+       do no = 1, Norb/2
+          zs0 = (0.d0, 0.d0)
+          !$omp parallel do private(I,i1,j1) reduction(+:zs0)
+          do I = 1, N
+             i1 = o_inv(I,no); j1 = o_inv(I,no+Norb/2)
+             ! Predefined_Obs_dimer0_eq, N_FL = 1, I /= M
+             zs0 = zs0 + ns*((0.5d0 - Gm(i1,i1,1))*(0.5d0 - Gm(j1,j1,1))) + (ns*ns)*((0.d0,0.d0) - Gm(j1,i1,1))*Gm(i1,j1,1)
+          enddo
+          !$omp end parallel do
+          acc0(no,k) = acc0(no,k) + zs0*cmplx(wr,wi,kind(0.d0))
+       enddo
     else                             ! SpinMz (N_FL = 2, N_SUN = 1): Obs_eq(k) = SpinZ, k+1 = SpinXY, k+2 = SpinT
        !$omp target teams distribute private(imj,no,no2,s1,s2,s3)
        do m = 0, N*Norb*Norb - 1
@@ -669,6 +715,87 @@ Contains
 !--------------------------------------------------------------------
 !> @brief
 !> Adds the device accumulators to the host Obs_* (before Pr_obs normalises them) and zeroes them.
+!> P2.11: the scalars of the Kondo Obser (N_FL = 1, Z = N_SUN): Pot = Uc Hubc + J, Part, Ener = Kin + Pot, Constraint;
+!> GRC(i,j) = delta_ij - G(j,i).  Device reductions over the sites, then the host sums of Obs_scal as Obser.
+  Subroutine kondo_scalars(nd, Gm, Zkin, ZP, ZS)
+    Implicit none
+    Integer, intent(in) :: nd
+    Complex (Kind=Kind(0.d0)), intent(in) :: Gm(nd,nd,1), Zkin, ZP, ZS
+    Complex (Kind=Kind(0.d0)) :: Zh, ZJ, ZC, Zrho, Z, gcc, gff, gcf, gfc
+    Integer :: I, no, ic, jf, N, Norb
+    N = o_N; Norb = o_Norb
+    Z = cmplx(real(o_NSUN,kind(0.d0)), 0.d0, kind(0.d0))
+    Zh = (0.d0,0.d0); ZJ = Zh; ZC = Zh
+    !$omp target teams distribute parallel do collapse(2) reduction(+:Zh,ZJ,ZC) private(ic,jf,gcc,gff,gcf,gfc)
+    do I = 1, N
+       do no = 1, Norb/2
+          ic = o_inv(I,no); jf = o_inv(I,no+Norb/2)
+          gcc = (1.d0,0.d0) - Gm(ic,ic,1)            ! GRC(c,c)
+          gff = (1.d0,0.d0) - Gm(jf,jf,1)            ! GRC(f,f)
+          gcf = - Gm(jf,ic,1)                        ! GRC(c,f)
+          gfc = - Gm(ic,jf,1)                        ! GRC(f,c)
+          Zh = Zh + Z*(gcc - 0.5d0)**2 + gcc*Gm(ic,ic,1)
+          ZJ = ZJ + Z*2.d0*gcf*gfc + gcc*Gm(jf,jf,1) + Gm(ic,ic,1)*gff
+          ZC = ZC + Z*(gff - 0.5d0)**2 + gff*Gm(jf,jf,1)
+       enddo
+    enddo
+    Zrho = (0.d0,0.d0)
+    !$omp target teams distribute parallel do reduction(+:Zrho)
+    do I = 1, nd
+       Zrho = Zrho + ((1.d0,0.d0) - Gm(I,I,1))
+    enddo
+    Zh = o_Uc*Zh
+    ZJ = -o_JK*ZJ/2.d0 + Real((o_N*o_Norb)/8, kind(0.d0))*o_JK
+    Zrho = Zrho*dble(o_NSUN)
+    Obs_scal(1)%Obs_vec(1) = Obs_scal(1)%Obs_vec(1) + Zkin*ZP*ZS
+    Obs_scal(2)%Obs_vec(1) = Obs_scal(2)%Obs_vec(1) + (Zh + ZJ)*ZP*ZS
+    Obs_scal(3)%Obs_vec(1) = Obs_scal(3)%Obs_vec(1) + Zrho*ZP*ZS
+    Obs_scal(4)%Obs_vec(1) = Obs_scal(4)%Obs_vec(1) + (Zkin + Zh + ZJ)*ZP*ZS
+    Obs_scal(5)%Obs_vec(1) = Obs_scal(5)%Obs_vec(1) + ZC*ZP*ZS
+  End Subroutine kondo_scalars
+
+!> P2.11: Predefined_Obs_dimer_eq(i,m,j,n) for N_FL = 1, N_SUN = 2 on the device (the same expression; GRC(a,b) = delta - G(b,a))
+  Complex (Kind=Kind(0.d0)) function dimer_n2(i, m, j, n, nd, Gm)
+    Implicit none
+    !$omp declare target
+    Integer, intent(in) :: i, m, j, n, nd
+    Complex (Kind=Kind(0.d0)), intent(in) :: Gm(nd,nd,1)
+    Complex (Kind=Kind(0.d0)) :: G(4,4)
+    Integer :: p(4), a, c
+    p(1) = i; p(2) = m; p(3) = j; p(4) = n
+    do a = 1, 4
+       do c = 1, 4
+          if (c >= a) then
+             G(a,c) = - Gm(p(c),p(a),1)                 ! grc(p(a),p(c))
+             if (p(a) == p(c)) G(a,c) = G(a,c) + 1.d0
+          else
+             G(a,c) = - Gm(p(c),p(a),1)                 ! -gr(p(c),p(a))
+          endif
+       enddo
+    enddo
+    dimer_n2 = (1.0 - 2.0*G(1,3)*G(3,1) + G(2,2)*(-2.0 + 4.0*G(1,3)*G(3,1)) - 2.0*G(3,3) -  &
+         &  2.0*G(1,4)*G(4,1) + 4.0*G(2,2)*(G(3,3) + G(1,4)*G(4,1)) +                   &
+         &  2.0*(2.0*G(1,4)*G(3,3)*G(4,1) - 4.0*G(1,4)*G(2,2)*G(3,3)*G(4,1) -           &
+         &  4.0*G(1,4)*G(2,1)*G(4,2) - G(2,4)*G(4,2) +                                  &
+         &  8.0*G(1,4)*G(2,1)*G(3,3)*G(4,2) + 2.0*G(2,4)*G(3,3)*G(4,2) +                &
+         &  G(2,3)*(G(3,2)*(-1.0 + 8.0*G(1,4)*G(4,1)) -                                 &
+         &  4.0*(G(1,4)*G(3,1) + G(3,4))*G(4,2)) -                                      &
+         &  4.0*G(1,3)*((G(2,4)*G(3,2) + G(3,4) - 2.0*G(2,2)*G(3,4))*G(4,1) -           &
+         &  2.0*G(2,4)*G(3,1)*G(4,2) + G(2,1)*(G(3,2) + 4.0*G(3,4)*G(4,2))) -           &
+         &  4.0*(G(2,4)*G(3,2) + G(1,4)*                                                &
+         &  (G(3,1) - 2.0*G(2,2)*G(3,1) + 4.0*G(2,1)*G(3,2)) + G(3,4) -                 &
+         &  2.0*G(2,2)*G(3,4))*G(4,3)) - 2.0*G(4,4) +                                   &
+         &  4.0*(G(2,3)*G(3,2) + G(1,3)*(G(3,1) + 4.0*G(2,1)*G(3,2)) +                  &
+         &  G(2,2)*(1.0 - 2*G(1,3)*G(3,1) - 2.0*G(3,3)) + G(3,3))*G(4,4) -              &
+         &  8.0*G(1,2)*(G(2,4)*(G(4,1) - 2.0*G(3,3)*G(4,1) + 4.0*G(3,1)*G(4,3)) +       &
+         &  G(2,3)*(G(3,1) + 4.0*G(3,4)*G(4,1) - 2.0*G(3,1)*G(4,4)) +                     &
+         &  G(2,1)*(1.0 - 8.0*G(3,4)*G(4,3) - 2.0*G(4,4) + G(3,3)*(-2.0+4.0*G(4,4))))  +  &
+         &  2.0*G(1,1)*(-((-1.0 + 2.0*G(3,3))*(-1.0 + 2.0*G(2,4)*G(4,2))) + 2.0*G(4,4)  + &
+         &  2.0*G(2,2)*(1.0 - 8.0*G(3,4)*G(4,3) - 2.0*G(4,4) + G(3,3)*(-2.0+4.0*G(4,4)))+ &
+         &  2.0*(4.0*(G(2,4)*G(3,2) + G(3,4))*G(4,3) - 2.0*G(3,3)*G(4,4) +                &
+         &  G(2,3)*(G(3,2) + 4.0*G(3,4)*G(4,2) - 2.0*G(3,2)*G(4,4)))))/4.0
+  end function dimer_n2
+
 !--------------------------------------------------------------------
   Subroutine gpu_obs_flush()
     Implicit none
@@ -688,8 +815,9 @@ Contains
     ! D->H once per bin: Pr_obs and the bin files read the host arrays
     !$omp target update from(acc, acc0, acc_loc)
     do k = 1, o_nobs
-       Obs_eq(k)%Obs_Latt = Obs_eq(k)%Obs_Latt + acc(:,:,:,:,k)
-       Obs_eq(k)%Obs_Latt0 = Obs_eq(k)%Obs_Latt0 + acc0(:,k)
+       ! (the Kondo dimer lives on the f unit cell: Norb/2 orbitals, the leading part of acc)
+       Obs_eq(k)%Obs_Latt = Obs_eq(k)%Obs_Latt + acc(:,:,1:size(Obs_eq(k)%Obs_Latt,3),1:size(Obs_eq(k)%Obs_Latt,4),k)
+       Obs_eq(k)%Obs_Latt0 = Obs_eq(k)%Obs_Latt0 + acc0(1:size(Obs_eq(k)%Obs_Latt0),k)
     enddo
     if (o_h0) Obs_local(1)%Obs_Latt(:,1,:) = Obs_local(1)%Obs_Latt(:,1,:) + acc_loc
     acc = (0.d0, 0.d0); acc0 = (0.d0, 0.d0); acc_loc = (0.d0, 0.d0)

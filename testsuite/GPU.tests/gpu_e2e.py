@@ -112,6 +112,7 @@ CASES = [
     ("kondo-vxb-m8", dict(KONDO, Sequential_scheme='"auto"'), {"ALF_GPU_DEBUG": "1", "ALF_GPU_VXB_M": "8"}, "okh"),
     ("tV-auto", dict(TV, Sequential_scheme='"auto"'), {}, "okh"),
     ("tV-vxb-m8", dict(TV, Sequential_scheme='"auto"'), {"ALF_GPU_DEBUG": "1", "ALF_GPU_VXB_M": "8"}, "okh"),
+    ("fault-obs-kondo", dict(KONDO, Sequential_scheme='"auto"'), {"ALF_GPU_DEBUG": "1", "ALF_GPU_FAULT": "obs"}, "fault"),   # P2.11 device Kondo observables
     ("fault-upd-kondo-vxb", dict(KONDO, Sequential_scheme='"auto"'), {"ALF_GPU_DEBUG": "1", "ALF_GPU_FAULT": "upd", "ALF_GPU_VXB_M": "8"}, "fault"),
     ("tV-standard", TV, {}, "okh"),
     ("tV-delayed-N4", dict(TV, Sequential_scheme='"delayed"', N_delay="4"), {}, "okh"),

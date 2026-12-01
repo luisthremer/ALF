@@ -128,6 +128,9 @@
       Use Predefined_Hoppings
       Use LRC_Mod
       Use Natural_Constants, only: Eps_small
+#ifdef ALF_GPU
+      Use gpu_obs_mod, only: gpu_obs_setup, gpu_obs_active, gpu_obs_measure
+#endif
 
       Implicit none
       
@@ -626,6 +629,12 @@
              enddo
           endif
 
+#ifdef ALF_GPU
+          ! P2.11: device observables (gpu_obs_mod, Kondo scalars and dimer); Ham_Uc enters as the U weight
+          Call gpu_obs_setup(Latt, Latt_unit, List, Invlist, Hopping_Matrix, N_SUN, N_FL, Ham_Uc, Ham_Uc, .false., 0.d0, &
+               &             Symm, kondo_JK=Ham_JK)
+#endif
+
         End Subroutine Alloc_obs
 
 !--------------------------------------------------------------------
@@ -665,6 +674,13 @@
           Complex (Kind=Kind(0.d0)) :: Zrho, Zkin, Zhubc, ZCon, ZJ, Z, ZP,ZS
           Integer :: I,J, no, I_c,I_f, nf, J_c, J_f, no_I, no_J, imj
 
+#ifdef ALF_GPU
+          If (gpu_obs_active()) then
+             ! P2.11: Obs_scal and Obs_eq accumulate on the device; gpu_obs_flush adds them before Pr_obs
+             Call gpu_obs_measure(GR, Phase, Ntau, Mc_step_weight)
+             Return
+          Endif
+#endif
           ZP = PHASE/Real(Phase, kind(0.D0))
           ZS = Real(Phase, kind(0.D0))/Abs(Real(Phase, kind(0.D0)))
           ZS = ZS*Mc_step_weight
