@@ -38,7 +38,8 @@ Module gpu_hopfft_mod
   Use iso_fortran_env, only: output_unit, error_unit
   Use runtime_error_mod, only: error_generic, terminate_on_error
   Use Hamiltonian_main, only: ndim
-  Use linalg_mod, only: la_zgemm
+  Use linalg_mod, only: la_zgemm, la_zgemm_cr
+  Use omp_lib, only: omp_get_wtime
   Use gpu_state_mod, only: hop_meta, hop_Rval, hop_Cval, hop_aux, hop_gstart, hop_gptr, scr_c, info_line
 
   Implicit none
@@ -143,6 +144,8 @@ Contains
           call info_line(line)
        enddo
     enddo
+    call get_environment_variable('ALFRD_HOPFFT_BENCH', env, status=st)
+    if (st == 0 .and. trim(env) == '1') call bench(Tst, hf_el(maxloc(hf_el,1)))
     !$omp target exit data map(delete: Tst)
     deallocate(Tst, A)
     write(line,'(A,I0,A,I0,A,I0,A,I0,A,I0,A,ES10.3,A,ES10.3)') 'GPU hopfft: ON, L ', L, ', periods (', pa, ',', pb, &
@@ -358,6 +361,37 @@ Contains
        T(i,i) = z1
     enddo
   end subroutine set_id
+
+  ! ALFRD_HOPFFT_BENCH=1: time one N x N application from the right, dense (la_zgemm_cr with the stored real matrix, what
+  ! dense_right does) vs the Bloch chain; 3 warm-up + 20 timed calls each (the oneMKL calls are synchronous).
+  Subroutine bench(T, e)
+    Implicit none
+    Complex (Kind=Kind(0.d0)), intent(inout) :: T(Ndim,Ndim)
+    Integer, intent(in) :: e
+    Integer :: i, mo
+    Logical :: ok
+    Real (Kind=Kind(0.d0)) :: t0, td, tf
+    Character (len=256) :: line
+    mo = hop_meta(4,e)
+    do i = 1, 23
+       if (i == 4) t0 = omp_get_wtime()
+       if (hop_meta(1,e) == 1) then
+          call la_zgemm_cr(Ndim, Ndim, Ndim, T, Ndim, hop_Rval(mo+1), Ndim, scr_c(1,1,2), Ndim)
+       else
+          call la_zgemm('N', 'N', Ndim, Ndim, Ndim, z1, T, Ndim, hop_Cval(mo+1), Ndim, z0, scr_c(1,1,2), Ndim)
+       endif
+    enddo
+    td = (omp_get_wtime() - t0)/20.d0
+    do i = 1, 23
+       if (i == 4) t0 = omp_get_wtime()
+       ok = hf_right(T, Ndim, Ndim, e, 1)
+    enddo
+    tf = (omp_get_wtime() - t0)/20.d0
+    write(line,'(A,I0,A,I0,A,F10.3,A,F10.3,A,F7.2)') 'GPU hopfft bench: N ', Ndim, ' element kind ', hop_meta(1,e), ', dense GEMM ', 1.d3*td, ' ms, Bloch chain ', &
+         & 1.d3*tf, ' ms, ratio ', td/tf
+    call info_line(line)
+    write(output_unit,'(1X,A)') trim(line)
+  end subroutine bench
 
   Subroutine warn_fallback(side, ld, n)
     Implicit none
