@@ -84,7 +84,6 @@ Module gpu_vxb_mod
   Integer, Parameter :: NWS = 4                 ! largest operator size N of the block kernel (staged in team memory)
   Integer, Save :: vstate = -1                  ! -1 not decided, 0 off, 1 on
   Integer, Save :: MB = 64, NTH = 256, nvmax = 0, nfl = 0, NW = 1, DBG = 0
-  Integer, Save :: KVER = 2                     ! block kernel: 2 explicit block state (P2.13), 1 pending columns (P2.11)
   Logical, Save :: fault_upd = .false.
   Integer(int64), Save :: n_pass = 0, n_blk = 0
 
@@ -104,7 +103,6 @@ Module gpu_vxb_mod
   ! device work (per flavour index fl = 1..N_FL_eff)
   Complex (Kind=Kind(0.d0)), Allocatable, Save :: Gs(:,:,:), Bm(:,:,:), KA(:,:,:), CT(:,:,:), RT(:,:,:), TC(:,:,:), BR(:,:,:)
   Complex (Kind=Kind(0.d0)), Allocatable, Save :: pv(:,:,:,:)    ! (MB, MB, 4, nfl): pending columns X, Y, AP, BP of the block
-  Complex (Kind=Kind(0.d0)), Allocatable, Save :: gpb(:,:,:,:)   ! (RMAX, RMAX, nfl, 2): wrapped G(P,P) of a vertex (k_vx2)
   ! host scratch
   Type (Fields), Save :: fnew
   Logical, Save :: fnew_made = .false.
@@ -142,15 +140,13 @@ Contains
           call gpu_env_int('ALF_GPU_VXB_M', MB)
           call gpu_env_int('ALF_GPU_VXB_NT', NTH)
           call gpu_env_int('ALF_GPU_VXB_DBG', DBG)      ! timing experiments only: 1 no wraps, 2 no decision, 4 no accept
-          call gpu_env_int('ALF_GPU_VXB_K', KVER)       ! debug: 1 = the P2.11 kernel
-          if (KVER /= 1) KVER = 2
           MB = max(MB, V_NMAX)
           NTH = max(32, min(NTH, 1024))
           fault_upd = gpu_env_is('ALF_GPU_FAULT', 'upd')
           call vxb_alloc()
           vstate = 1
-          write(line,'(A,I0,A,I0,A,I0,A)') 'GPU vertex blocks (P2.11): ACTIVE (whole vertex update on the device, delayed rank-k ' // &
-               & 'update per block of <= ', MB, ' sites, ', NTH, ' threads, kernel ', KVER, ')'
+          write(line,'(A,I0,A,I0,A)') 'GPU vertex blocks (P2.11): ACTIVE (whole vertex update on the device, delayed rank-k ' // &
+               & 'update per block of <= ', MB, ' sites, ', NTH, ' threads)'
           call info_line(line)
        endif
     endif
@@ -176,8 +172,6 @@ Contains
     !$omp target enter data map(alloc: WM, WI)
     allocate(kcd(2)); kcd = 0
     !$omp target enter data map(to: kcd)
-    allocate(gpb(RMAX,RMAX,nfl,2)); gpb = (0.d0,0.d0)
-    !$omp target enter data map(to: gpb)
   end subroutine vxb_alloc
 
 !> @brief Frees the device arrays of the vertex-block pass (no-op if never allocated).
@@ -185,8 +179,8 @@ Contains
     Implicit none
     if (.not. allocated(vn)) return
     !$omp target exit data map(delete: vn, vact, vacc, vpl, vex, vhs, vrw, bv, bS, bsz, ph_d)
-    !$omp target exit data map(delete: Gs, Bm, KA, CT, RT, TC, BR, pv, WM, WI, kcd, gpb)
-    deallocate(vn, vact, vacc, vpl, vex, vhs, vrw, bv, bS, bsz, ph_d, slot, Gs, Bm, KA, CT, RT, TC, BR, pv, WM, WI, kcd, gpb)
+    !$omp target exit data map(delete: Gs, Bm, KA, CT, RT, TC, BR, pv, WM, WI, kcd)
+    deallocate(vn, vact, vacc, vpl, vex, vhs, vrw, bv, bS, bsz, ph_d, slot, Gs, Bm, KA, CT, RT, TC, BR, pv, WM, WI, kcd)
     vstate = -1
   end subroutine gpu_vxb_finalize
 
@@ -343,18 +337,12 @@ Contains
     call k_gather(G_d, size(G_d,1), size(G_d,3), Ndim, m, b, nfl, nf1, nf2, MB, nvmax, bS, CT, RT)
     call up_sync_toc(UP_VX_GATHER)
     call up_tic(UP_VX_VERT)
-    if (KVER == 2) then
-       call k_vx2(b, m, nt, Ndim, MB, nvmax, nfl, nf1, nf2, NTH, N_SUN, NW, merge(1, 0, fault_upd) + 2*DBG, &
-            & vn, vact, vacc, vpl, vex, vhs, vrw, bv, bS, ph_d, CT, Gs, Bm, KA, pv, gpb, WM, WI)
-       call up_sync_toc(UP_VX_VERT)
-    else
-       call k_vertices(b, m, nt, Ndim, MB, nvmax, nfl, nf1, nf2, NTH, N_SUN, NW, merge(1, 0, fault_upd) + 2*DBG, &
-            & vn, vact, vacc, vpl, vex, vhs, vrw, bv, bS, ph_d, CT, Gs, Bm, KA, pv, WM, WI, kcd)
-       call up_sync_toc(UP_VX_VERT)
-       call up_tic(UP_VX_BLKEND)
-       call k_blkend(m, MB, nfl, kcd, Gs, Bm, KA, pv)
-       call up_sync_toc(UP_VX_BLKEND)
-    endif
+    call k_vertices(b, m, nt, Ndim, MB, nvmax, nfl, nf1, nf2, NTH, N_SUN, NW, merge(1, 0, fault_upd) + 2*DBG, &
+         & vn, vact, vacc, vpl, vex, vhs, vrw, bv, bS, ph_d, CT, Gs, Bm, KA, pv, WM, WI, kcd)
+    call up_sync_toc(UP_VX_VERT)
+    call up_tic(UP_VX_BLKEND)
+    call k_blkend(m, MB, nfl, kcd, Gs, Bm, KA, pv)
+    call up_sync_toc(UP_VX_BLKEND)
     call up_tic(UP_VX_GEMM)
     do fl = 1, nfl
        nf = Calc_Fl_map(fl)
@@ -951,311 +939,6 @@ Contains
        enddo
     enddo
   end subroutine k_blkend
-
-!--------------------------------------------------------------------
-!> P2.13: the vertex kernel of block b with the block state kept explicit (G_SS = Gs, A = KA(:,m+1:2m), B = Bm,
-!> K = KA(:,1:m), all m x m, updated in place), one team.  Per vertex v:
-!>   phase W: the wrap after v - 1 (slot 2 + accept of v - 1) and the wrap before v (slot 1): E and F commute, so first
-!>            the rows (E, both wraps) of Gs and B by column items;   barrier;   then the columns (F) of Gs and A by row
-!>            items, which also copy the wrapped Gs(P,P) of v to gpb(:,:,fl,parity of v);   barrier
-!>   decision: every thread computes it from gpb (Upgrade2's ratio, the 2x2 determinant branch); no barrier if rejected
-!>            (the next phase W writes the other parity of gpb)
-!>   accept:  c = Gs(:,P) X, t = Tri^T (E_P^T - Gs(P,:)), aP = A(:,P) X, bP = Tri^T B(P,:) -> pv;   barrier
-!>            Gs -= c t, A -= aP t, B += c bP, K += aP bP;   barrier
-!> The algebra is that of k_vertices (same wraps, same ratio, same X and Tri); only the order of the sums differs.
-  Subroutine k_vx2(b, m, nt, nd, mb, nvx, nfl, nf1, nf2, nth, nsun, nw, fault, vn, vact, vacc, vpl, vex, vhs, vrw, bv, bS, &
-       & ph, C, Gs, Bm, KA, pv, gpb, WM, WI)
-    Implicit none
-    Integer, intent(in) :: b, m, nt, nd, mb, nvx, nfl, nf1, nf2, nth, nsun, nw, fault
-    Integer, intent(in) :: vn(nvx), vact(nvx), vpl(V_NMAX,nfl,nvx), bv(2,nvx), bS(mb,nvx), WI(3,3,nfl,nvx)
-    Integer, intent(inout) :: vacc(nvx)
-    Complex (Kind=Kind(0.d0)), intent(in) :: vex(RMAX+1,nfl,nvx), vhs(nvx), C(nd,mb,nfl), WM(nw,nw,2,3,nfl,nvx)
-    Real (Kind=Kind(0.d0)), intent(in) :: vrw(5,nvx)
-    Complex (Kind=Kind(0.d0)), intent(inout) :: ph(1), Gs(mb,mb,nfl), Bm(mb,mb,nfl), KA(mb,2*mb,nfl), pv(mb,mb,4,nfl)
-    Complex (Kind=Kind(0.d0)), intent(inout) :: gpb(RMAX,RMAX,nfl,2)
-
-    Integer :: tid, nt_, v, u, n, fl, nf, i, j, a, k, q, l, idx, e, r, w, pacc, accf, ww
-    Integer :: hw(2), N1(2), sl(2), vw(2), pq(NWS,2), pr(RMAX), rr(2)
-    Complex (Kind=Kind(0.d0)) :: zz(NWS), sm, s1, s2, D, m11, m12, m21, m22, rt, phs, Zx, syu, sxv, rb
-    Complex (Kind=Kind(0.d0)) :: gp(RMAX,RMAX,2), Xr(RMAX,RMAX,2), Tr(RMAX,RMAX,2), Vp(RMAX,RMAX), Dl(RMAX)
-    Real (Kind=Kind(0.d0)) :: weight
-    Logical :: anyw
-
-    !$omp target teams num_teams(1) thread_limit(nth)
-    !$omp parallel private(tid, nt_, v, u, n, fl, nf, i, j, a, k, q, l, idx, e, r, w, pacc, accf, ww, hw, N1, &
-    !$omp& sl, vw, pq, pr, rr, zz, sm, s1, s2, D, m11, m12, m21, m22, rt, phs, Zx, syu, sxv, rb, gp, Xr, Tr, Vp, Dl, weight, &
-    !$omp& anyw)
-    tid = omp_get_thread_num()
-    nt_ = omp_get_num_threads()
-    ! ---- start of the block: Gs = G0(S,S), A = B = 1, K = 0 ----
-    do fl = 1, nfl
-       do idx = tid, m*m - 1, nt_
-          j = idx/m
-          i = idx - j*m + 1
-          j = j + 1
-          Gs(i,j,fl) = C(bS(i,b), j, fl)
-          Bm(i,j,fl) = (0.d0,0.d0)
-          KA(i,j,fl) = (0.d0,0.d0)
-          KA(i,m+j,fl) = (0.d0,0.d0)
-          if (i == j) then
-             Bm(i,j,fl) = (1.d0,0.d0)
-             KA(i,m+j,fl) = (1.d0,0.d0)
-          endif
-       enddo
-    enddo
-    phs = ph(1)
-    pacc = 0
-    !$omp barrier
-
-    do v = bv(1,b), bv(2,b) + 1
-       u = v - 1
-       ! ---- phase W: wrap 1 = after u (if u in the block), wrap 2 = before v (if v in the block).  E and F commute, so all
-       !      row operations (E, column items) come first, then all column operations (F, row items) ----
-       anyw = .false.
-       do fl = 1, nfl
-          do w = 1, 2
-             if (w == 1) then
-                if (u < bv(1,b)) cycle
-                e = WI(2, 2 + pacc, fl, u)
-             else
-                if (v > bv(2,b)) cycle
-                e = WI(2, 1, fl, v)
-             endif
-             if (e /= 0 .and. iand(fault/2, 1) == 0) anyw = .true.
-          enddo
-       enddo
-       do ww = 1, 2
-          if (ww == 1 .and. .not. anyw) cycle
-          do fl = 1, nfl
-             vw(1) = u; sl(1) = 2 + pacc
-             vw(2) = v; sl(2) = 1
-             do w = 1, 2
-                hw(w) = 0; N1(w) = 0
-                if ((w == 1 .and. u >= bv(1,b)) .or. (w == 2 .and. v <= bv(2,b))) then
-                   hw(w) = WI(2,sl(w),fl,vw(w))
-                   N1(w) = WI(1,sl(w),fl,vw(w))
-                endif
-                if (iand(fault/2, 1) == 1) hw(w) = 0
-                if (hw(w) == 0) N1(w) = 0
-                do k = 1, N1(w)
-                   pq(k,w) = vpl(k,fl,vw(w))
-                enddo
-             enddo
-             r = 0
-             if (ww == 2 .and. v <= bv(2,b)) then
-                nf = nf1
-                if (fl == 2) nf = nf2
-                r = V_meta(5, vn(v), nf)
-                do k = 1, r
-                   pr(k) = vpl(k,fl,v)
-                enddo
-             endif
-             if (N1(1) + N1(2) + r == 0) cycle
-             do idx = tid, 2*m - 1, nt_
-                ! ww = 1: column j = mod(idx,m)+1 of B (idx < m) or Gs, rows P <- E rows P (wrap 1, then wrap 2)
-                ! ww = 2: row i of A (idx < m) or Gs, columns P <- columns P F; then the decision block of v from Gs
-                e = idx/m
-                i = idx - e*m + 1
-                do w = 1, 2
-                   if (hw(w) == 0) cycle
-                   do k = 1, N1(w)
-                      if (ww == 1 .and. e == 0) zz(k) = Bm(pq(k,w),i,fl)
-                      if (ww == 1 .and. e == 1) zz(k) = Gs(pq(k,w),i,fl)
-                      if (ww == 2 .and. e == 0) zz(k) = KA(i,m+pq(k,w),fl)
-                      if (ww == 2 .and. e == 1) zz(k) = Gs(i,pq(k,w),fl)
-                   enddo
-                   do k = 1, N1(w)
-                      if (ww == 1) then
-                         if (hw(w) == 2) then
-                            sm = WM(k,k,1,sl(w),fl,vw(w)) * zz(k)
-                         else
-                            sm = WM(k,1,1,sl(w),fl,vw(w)) * zz(1)
-                            do q = 2, N1(w)
-                               sm = sm + WM(k,q,1,sl(w),fl,vw(w)) * zz(q)
-                            enddo
-                         endif
-                         if (e == 0) Bm(pq(k,w),i,fl) = sm
-                         if (e == 1) Gs(pq(k,w),i,fl) = sm
-                      else
-                         if (hw(w) == 2) then
-                            sm = zz(k) * WM(k,k,2,sl(w),fl,vw(w))
-                         else
-                            sm = zz(1) * WM(1,k,2,sl(w),fl,vw(w))
-                            do q = 2, N1(w)
-                               sm = sm + zz(q) * WM(q,k,2,sl(w),fl,vw(w))
-                            enddo
-                         endif
-                         if (e == 0) KA(i,m+pq(k,w),fl) = sm
-                         if (e == 1) Gs(i,pq(k,w),fl) = sm
-                      endif
-                   enddo
-                enddo
-                if (ww == 2 .and. e == 1) then
-                   do k = 1, r
-                      if (pr(k) /= i) cycle
-                      do l = 1, r
-                         gpb(k,l,fl,mod(v,2)+1) = Gs(i,pr(l),fl)
-                      enddo
-                   enddo
-                endif
-             enddo
-          enddo
-          !$omp barrier
-       enddo
-       if (v > bv(2,b)) exit
-       pacc = 0
-       if (vact(v) /= 1) cycle
-       n = vn(v)
-       ! ---- decision, in every thread (same values, same result) ----
-       accf = 0
-       if (iand(fault/4, 1) == 1) then
-          if (vrw(5,v) < 0.3d0) accf = 1
-          do fl = 1, nfl
-             nf = nf1
-             if (fl == 2) nf = nf2
-             rr(fl) = V_meta(5, n, nf)
-             r = rr(fl)
-             do l = 1, r
-                do k = 1, r
-                   gp(k,l,fl) = gpb(k,l,fl,mod(v,2)+1)
-                enddo
-             enddo
-          enddo
-       else
-          rt = (1.d0,0.d0)
-          do fl = 1, nfl
-             nf = nf1
-             if (fl == 2) nf = nf2
-             rr(fl) = V_meta(5, n, nf)
-             r = rr(fl)
-             do l = 1, r
-                do k = 1, r
-                   gp(k,l,fl) = gpb(k,l,fl,mod(v,2)+1)
-                enddo
-             enddo
-             D = (1.d0,0.d0)
-             if (r == 1) then
-                D = vex(1,fl,v) + ( - (vex(1,fl,v) - 1.d0) * gp(1,1,fl) )
-             elseif (r == 2) then
-                m11 = vex(1,fl,v) + ( - (vex(1,fl,v) - 1.d0) * gp(1,1,fl) )
-                m22 = vex(2,fl,v) + ( - (vex(2,fl,v) - 1.d0) * gp(2,2,fl) )
-                m12 = - (vex(2,fl,v) - 1.d0) * gp(1,2,fl)
-                m21 = - (vex(1,fl,v) - 1.d0) * gp(2,1,fl)
-                s1 = m11*m22
-                s2 = m21*m12
-                if (abs(s1) > abs(s2)) then
-                   D = s1*(1.D0 - s2/s1)
-                else
-                   D = s2*(s1/s2 - 1.D0)
-                endif
-             endif
-             rt = rt * (D * vex(RMAX+1,fl,v))
-          enddo
-          rt = (rt**dble(nsun)) * vrw(1,v) / vrw(2,v)
-          weight = vrw(3,v) * vrw(4,v) * abs( real(phs * rt, kind=Kind(0.d0))/real(phs, kind=Kind(0.d0)) )
-          if (weight > vrw(5,v)) then
-             accf = 1
-             phs = phs * rt/sqrt(rt*conjg(rt))
-          endif
-       endif
-       if (accf /= 1) cycle
-       pacc = 1
-       if (tid == 0) then
-          vacc(v) = 1
-          nsigma_d(n,nt) = vhs(v)
-       endif
-       ! Upgrade2's X and Tri (rk_xtri), every thread
-       do fl = 1, nfl
-          r = rr(fl)
-          if (r == 0) cycle
-          do k = 1, r
-             Dl(k) = vex(k,fl,v) - 1.d0
-             do q = 1, r
-                Vp(q,k) = - gp(k,q,fl)
-             enddo
-             Vp(k,k) = 1.d0 - gp(k,k,fl)
-          enddo
-          Xr(:,:,fl) = (0.d0,0.d0); Tr(:,:,fl) = (0.d0,0.d0)
-          Xr(1,1,fl) = Dl(1)/(1.d0 + Vp(1,1)*Dl(1))
-          Tr(1,1,fl) = 1.d0
-          if (r == 2) then
-             Xr(2,2,fl) = Dl(2)
-             Tr(2,2,fl) = 1.d0
-             Zx = 1.d0 + Dl(2)*Vp(2,2)
-             syu = - (Vp(2,1)*Tr(1,1,fl)) * Dl(2)
-             sxv = - (Xr(1,1,fl)*Vp(1,2))
-             Xr(:,2,fl) = Xr(:,2,fl) + Xr(:,1,fl)*syu
-             Tr(:,2,fl) = Tr(:,2,fl) + Tr(:,1,fl)*sxv
-             Zx = Zx - syu*sxv
-             Zx = 1.d0/Zx
-             Xr(:,2,fl) = Xr(:,2,fl) * Zx
-          endif
-          if (iand(fault, 1) == 1) Xr(:,:,fl) = Xr(:,:,fl) * (1.d0 + 1.d-6)     ! negative control ALF_GPU_FAULT=upd (G6)
-       enddo
-       if (iand(fault/8, 1) == 1) cycle
-       ! ---- accept, step 1: q = 1 c = Gs(:,P) X, 2 t = Tri^T (E_P^T - Gs(P,:)), 3 aP = A(:,P) X, 4 bP = Tri^T B(P,:) ----
-       do fl = 1, nfl
-          r = rr(fl)
-          if (r == 0) cycle
-          do idx = tid, 4*m - 1, nt_
-             q = idx/m
-             i = idx - q*m + 1
-             q = q + 1
-             do k = 1, r
-                j = vpl(k,fl,v)
-                if (q == 1) zz(k) = Gs(i,j,fl)
-                if (q == 2) then
-                   rb = - Gs(j,i,fl)
-                   if (i == j) rb = 1.d0 - Gs(j,i,fl)
-                   zz(k) = rb
-                endif
-                if (q == 3) zz(k) = KA(i,m+j,fl)
-                if (q == 4) zz(k) = Bm(j,i,fl)
-             enddo
-             do a = 1, r
-                if (q == 1 .or. q == 3) then
-                   sm = zz(1) * Xr(1,a,fl)
-                   do k = 2, r
-                      sm = sm + zz(k) * Xr(k,a,fl)
-                   enddo
-                else
-                   sm = Tr(1,a,fl) * zz(1)
-                   do k = 2, r
-                      sm = sm + Tr(k,a,fl) * zz(k)
-                   enddo
-                endif
-                pv(i,a,q,fl) = sm
-             enddo
-          enddo
-       enddo
-       !$omp barrier
-       ! ---- accept, step 2: rank-r update of Gs, A, B, K ----
-       do fl = 1, nfl
-          r = rr(fl)
-          if (r == 0) cycle
-          do idx = tid, m*m - 1, nt_
-             j = idx/m
-             i = idx - j*m + 1
-             j = j + 1
-             sm = (0.d0,0.d0); s1 = sm; s2 = sm; rt = sm
-             do a = 1, r
-                sm = sm + pv(i,a,1,fl) * pv(j,a,2,fl)
-                s1 = s1 + pv(i,a,3,fl) * pv(j,a,2,fl)
-                s2 = s2 + pv(i,a,1,fl) * pv(j,a,4,fl)
-                rt = rt + pv(i,a,3,fl) * pv(j,a,4,fl)
-             enddo
-             Gs(i,j,fl) = Gs(i,j,fl) - sm
-             KA(i,m+j,fl) = KA(i,m+j,fl) - s1
-             Bm(i,j,fl) = Bm(i,j,fl) + s2
-             KA(i,j,fl) = KA(i,j,fl) + rt
-          enddo
-       enddo
-       !$omp barrier
-    enddo
-    if (tid == 0) ph(1) = phs
-    !$omp end parallel
-    !$omp end target teams
-  end subroutine k_vx2
 
 end Module gpu_vxb_mod
 #endif
