@@ -262,6 +262,12 @@ Contains
     !$omp target enter data map(to: cq_info)
     call get_environment_variable('ALFRD_DEVPOTRF', v)
     cqr_devpotrf = (trim(v) == '1')
+#if defined(ALF_LA_ONEMKL)
+    if (cqr_devpotrf) then                                     ! wrong on the Max 1550 (CHOLQR3_RD.md section 3): refused
+       cqr_devpotrf = .false.
+       call info_line('RD: ALFRD_DEVPOTRF=1 ignored in oneMKL builds (dev_potrf gives wrong results on the Max 1550), oneMKL potrf used')
+    endif
+#endif
     if (cqr_on .and. cqr_devpotrf) then
        write(line,'(A,I0)') 'RD: ALFRD_DEVPOTRF=1, CholeskyQR uses the device blocked Cholesky dev_potrf, block size ', cqr_nb
        call info_line(line)
@@ -873,20 +879,18 @@ Contains
     Complex (Kind=Kind(0.d0)), intent(inout) :: W(ld,n)
     Real (Kind=Kind(0.d0)) :: tr, s
     Integer :: j
+    ! two plain kernels (no barrier inside a target region: ifx does not keep it on the Max 1550, see dev_potrf); tr comes back
+    ! with the reduction, which the potrf info read-back after this needs anyway
     tr = 0.d0
-    !$omp target parallel map(to: tr) private(s)
-    !$omp do reduction(+: tr)
+    !$omp target teams distribute parallel do reduction(+: tr) map(tofrom: tr)
     do j = 1, n
        tr = tr + real(W(j,j))
     enddo
-    !$omp end do
     s = 11.d0 * (2.d0*dble(n)*dble(n) + dble(n)) * epsilon(1.d0)/2.d0 * tr
-    !$omp do
+    !$omp target teams distribute parallel do
     do j = 1, n
        W(j,j) = W(j,j) + s
     enddo
-    !$omp end do
-    !$omp end target parallel
   end subroutine k_cqr_shift
 
   !> RD: Cholesky W = R^H R (upper) of the device matrix W for the CholeskyQR: dev_potrf (ALFRD_DEVPOTRF=1) or la_zpotrf
@@ -902,6 +906,8 @@ Contains
     endif
   end subroutine cqr_potrf
 
+  !> RD: WRONG on the Max 1550 (ifx 2025.3: the barriers of the one-team diagonal kernel are not kept; residual ~1 even with one
+  !> block and num_threads(256)), correct on the host fallback; refused in oneMKL builds (setup).  Not faster than oneMKL potrf.
   !> RD: blocked right-looking Cholesky A = R^H R (upper; the strict lower part is overwritten with junk) of the device matrix A.
   !> Per block of cqr_nb columns: the diagonal block is factored in one OpenMP team (one column after the other, the rank-1 update
   !> of the block in parallel), the panel R12 = R11^-H A12 by la_ztrsm and the trailing A22 -= R12^H R12 by la_zgemm (full, not
