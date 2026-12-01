@@ -98,6 +98,10 @@ Module gpu_vxb_mod
   Logical, Save :: nat = .false.              ! P2.13: native CUDA / SYCL block kernel (alf_vxb_body.h) instead of k_vertices
   Integer, Allocatable, Target, Save :: vrk(:) ! update rank N_non_zero of each vertex of the pass (native kernel)
 #ifdef VXB_NATIVE
+  Type (c_ptr), Save :: np(18)                ! device addresses of the arrays of the native kernel (set at the first block)
+#endif
+  Logical, Save :: np_set = .false.
+#ifdef VXB_NATIVE
   Interface
     Integer (c_int) Function alf_vxb_maxm(nw, nvn) Bind(C, name='alf_vxb_maxm')
       Import :: c_int
@@ -226,6 +230,7 @@ Contains
     !$omp target exit data map(delete: Gs, Bm, KA, CT, RT, TC, BR, pv, WM, WI, kcd, vrk)
     deallocate(vn, vact, vacc, vpl, vex, vhs, vrw, bv, bS, bsz, ph_d, slot, Gs, Bm, KA, CT, RT, TC, BR, pv, WM, WI, kcd, vrk)
     vstate = -1
+    np_set = .false.
   end subroutine gpu_vxb_finalize
 
 !--------------------------------------------------------------------
@@ -428,7 +433,7 @@ Contains
   end subroutine native_setup
 
 !> P2.13: the vertex loop of block b by the native kernel (replaces k_vertices + k_blkend; same outputs Gs, Bm, KA, vacc, ph_d,
-!> nsigma_d).  The device addresses of the mapped arrays are handed to the C launcher.
+!> nsigma_d).  The device addresses of the mapped arrays are taken once (np_*, as gpu_lowrank_mod's asynchronous block path).
   Subroutine native_block(b, m, nt)
     Implicit none
     Integer, intent(in) :: b, m, nt
@@ -436,15 +441,20 @@ Contains
     Integer :: fault
     Integer (c_int) :: rc
     Type (c_ptr) :: strm
+    if (.not. np_set) then
+       np(1) = devi(vn); np(2) = devi(vact); np(3) = devi(vacc); np(4) = devi(vpl); np(5) = devi(bv); np(6) = devi(bS)
+       np(7) = devi(WI); np(8) = devi(vrk); np(9) = devz(vex); np(10) = devz(vhs); np(11) = devd(vrw); np(12) = devz(CT)
+       np(13) = devz(WM); np(14) = devz(ph_d); np(15) = devz(Gs); np(16) = devz(Bm); np(17) = devz(KA); np(18) = devz(nsigma_d)
+       np_set = .true.
+    endif
     fault = merge(1, 0, fault_upd) + 2*DBG
     strm = c_null_ptr
 #if defined(ALF_LA_CUDA)
     strm = transfer(acc_get_cuda_stream(acc_async_sync), c_null_ptr)
 #endif
-    !$omp target data use_device_addr(vn, vact, vacc, vpl, bv, bS, WI, vrk, vex, vhs, vrw, CT, WM, ph_d, Gs, Bm, KA, nsigma_d)
-    rc = native_call(strm, b, m, nt, fault, vn, vact, vacc, vpl, bv, bS, WI, vrk, vex, vhs, vrw, CT, WM, ph_d, Gs, Bm, KA, &
-         & nsigma_d)
-    !$omp end target data
+    rc = alf_vxb_block_c(strm, b, m, nt, Ndim, MB, nvmax, NW, V_NMAX, N_SUN, fault, size(nsigma_d,1), NTH, bv(2,b) - bv(1,b) + 1, &
+         & np(1), np(2), np(3), np(4), np(5), np(6), np(7), np(8), np(9), np(10), np(11), np(12), np(13), np(14), np(15), np(16), &
+         & np(17), np(18))
     if (rc /= 0) then
        write(*,*) 'gpu_vxb: native block kernel failed, code ', rc
        call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
@@ -453,19 +463,29 @@ Contains
   end subroutine native_block
 
 #ifdef VXB_NATIVE
-  Integer (c_int) Function native_call(strm, b, m, nt, fault, xvn, xvact, xvacc, xvpl, xbv, xbS, xWI, xvrk, xvex, xvhs, xvrw, &
-       & xC, xWM, xph, xGs, xBm, xKA, xns) result(rc)
-    Implicit none
-    Type (c_ptr), intent(in) :: strm
-    Integer, intent(in) :: b, m, nt, fault
-    Integer, Target :: xvn(*), xvact(*), xvacc(*), xvpl(*), xbv(*), xbS(*), xWI(*), xvrk(*)
-    Complex (Kind=Kind(0.d0)), Target :: xvex(*), xvhs(*), xC(*), xWM(*), xph(*), xGs(*), xBm(*), xKA(*), xns(*)
-    Real (Kind=Kind(0.d0)), Target :: xvrw(*)
-    rc = alf_vxb_block_c(strm, b, m, nt, Ndim, MB, nvmax, NW, V_NMAX, N_SUN, fault, size(nsigma_d,1), NTH, bv(2,b) - bv(1,b) + 1, &
-         & c_loc(xvn(1)), c_loc(xvact(1)), c_loc(xvacc(1)), c_loc(xvpl(1)), c_loc(xbv(1)), c_loc(xbS(1)), c_loc(xWI(1)), &
-         & c_loc(xvrk(1)), c_loc(xvex(1)), c_loc(xvhs(1)), c_loc(xvrw(1)), c_loc(xC(1)), c_loc(xWM(1)), c_loc(xph(1)), &
-         & c_loc(xGs(1)), c_loc(xBm(1)), c_loc(xKA(1)), c_loc(xns(1)))
-  end function native_call
+  Function devz(A) result(p)
+    Complex (Kind=Kind(0.d0)), Target :: A(*)
+    Type (c_ptr) :: p
+    !$omp target data use_device_addr(A)
+    p = c_loc(A(1))
+    !$omp end target data
+  end function devz
+
+  Function devd(A) result(p)
+    Real (Kind=Kind(0.d0)), Target :: A(*)
+    Type (c_ptr) :: p
+    !$omp target data use_device_addr(A)
+    p = c_loc(A(1))
+    !$omp end target data
+  end function devd
+
+  Function devi(A) result(p)
+    Integer, Target :: A(*)
+    Type (c_ptr) :: p
+    !$omp target data use_device_addr(A)
+    p = c_loc(A(1))
+    !$omp end target data
+  end function devi
 #endif
 
 !> CT(i,a,fl) = G(i,S(a)), RT(a,j,fl) = G(S(a),j) for flavour fl (G index nf1 or nf2)
