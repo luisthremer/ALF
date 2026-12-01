@@ -187,6 +187,7 @@
       real(Kind=Kind(0.d0)) :: ham_Tperp  = 1.d0     ! For bilayer systems
       real(Kind=Kind(0.d0)) :: ham_h0     = 0.d0     ! Pinning field strength. Local magnetic field on site i=0, orbital=1
       logical               :: Mz         = .true.   ! When true, sets the M_z-Hubbard model: Nf=2, demands that N_sun is even, HS field couples to the z-component of magnetization; otherwise, HS field couples to the density
+      logical               :: ham_pin_dense = .false. ! ham_h0 /= 0: .T. = old construction (one dense N x N exp(-dtau T), ignores Checkerboard); .F. = Checkerboard hopping + pin as a time-dependent element
       logical               :: Continuous = .false.  ! Uses (T: continuous; F: discrete) HS transformation
       !#PARAMETERS END#
 
@@ -337,6 +338,7 @@
              Write(unit_info,*) 't             : ', Ham_T
              Write(unit_info,*) 'Ham_U         : ', Ham_U
              if (abs(ham_h0) >= Eps_small ) Write(unit_info,*) 'Pinning field : ', ham_h0
+             if (abs(ham_h0) >= Eps_small ) Write(unit_info,*) 'Pin hopping   : dense = ', (ham_pin_dense .or. .not.Checkerboard)
              if (Index(str_to_upper(Lattice_type),'BILAYER') > 0 )  then
                Write(unit_info,*) 't2            : ', Ham_T2
                Write(unit_info,*) 'Ham_U2        : ', Ham_U2
@@ -395,6 +397,7 @@
           Integer,  allocatable                    :: pinned_vertices(:,:)
           ! Factor, by which the vertex matrix elements will get multiplied. Shape [N_pinned_vertices, N_FL]
           complex(Kind=Kind(0.d0)), allocatable    :: pinning_factor(:,:), pinning_offset(:,:)
+          Type(Operator), allocatable              :: Op_tmp(:,:)
 
 
           Allocate (Ham_T_vec(N_FL), Ham_T2_vec(N_FL), Ham_Tperp_vec(N_FL), Ham_Chem_vec(N_FL), Phi_X_vec(N_FL), Phi_Y_vec(N_FL),&
@@ -442,7 +445,7 @@
              CALL Terminate_on_error(ERROR_HAMILTONIAN,__FILE__,__LINE__)
           end Select
 
-         if (abs(ham_h0) >= 1.D-10 .and. N_FL == 2) then
+         if (abs(ham_h0) >= 1.D-10 .and. N_FL == 2 .and. .not.(Checkerboard .and. .not.ham_pin_dense)) then
             allocate(Op_T(2,N_FL))
             ! Op_T(1,nf) contains the bare hopping matrix, Op_T(2,nf) is the pinning Hamiltonian
             do nf = 1,N_FL
@@ -500,6 +503,35 @@
             Enddo
           else
             Call  Predefined_Hoppings_set_OPT(Hopping_Matrix,List,Invlist,Latt,  Latt_unit,  Dtau, Checkerboard, Symm, OP_T )
+            if (abs(ham_h0) >= 1.D-10 .and. N_FL == 2) then
+               ! Checkerboard hopping + Jakob's pin as one extra time-dependent element (last: GPU path needs
+               ! time-dependent elements after all static ones).  Same pin as the dense branch: -h0 (nf=1), +h0 (nf=2),
+               ! g_t(1) = -1, 0 elsewhere.
+               n = size(Op_T,1)
+               Allocate(Op_tmp(n,N_FL))
+               Op_tmp = Op_T          ! shallow copy (pointer components); Op_T is reallocated below, Op_tmp is never freed
+               Deallocate(Op_T)
+               Allocate(Op_T(n+1,N_FL))
+               L = nint(sqrt(dble(Latt%N)))
+               pin_site = Latt%N/2 - L/2
+               do nf = 1,N_FL
+                  do i = 1,n
+                     Op_T(i,nf) = Op_tmp(i,nf)
+                  enddo
+                  Call Op_make(Op_T(n+1,nf),Latt_Unit%Norb)
+                  do no_I = 1, Latt_Unit%Norb
+                     Op_T(n+1,nf)%P(no_I) = Invlist(pin_site, no_I)
+                     if (nf == 1) Op_T(n+1,nf)%O(no_I,no_I) = cmplx(-Ham_h0, 0.d0, kind(0.d0))
+                     if (nf == 2) Op_T(n+1,nf)%O(no_I,no_I) = cmplx( Ham_h0, 0.d0, kind(0.d0))
+                  enddo
+                  Allocate (Op_T(n+1,nf)%g_t(Ltrot))
+                  Op_T(n+1,nf)%g_t = 0.d0
+                  Op_T(n+1,nf)%g_t(1) = -1.d0
+                  Op_T(n+1,nf)%alpha = cmplx(0.d0,0.d0, kind(0.D0))
+                  Call Op_set(Op_T(n+1,nf))
+               enddo
+               Deallocate(Op_tmp)
+            endif
           endif
 
 
