@@ -450,8 +450,8 @@ def main():
             want_v = VXB_LINE
             for key, line in NAT_LINE.items():
                 if label.endswith("-" + key):
-                    # P2.13: the requested block kernel ran; HIP builds have no native kernel and keep the OpenMP one
-                    if key == "nat" and "GPU build: backend HIP" in info:
+                    # P2.13: the requested block kernel ran; HIP builds and CUDA builds without nvcc keep the OpenMP one
+                    if key == "nat" and ("GPU build: backend HIP" in info or "native kernel not built" in info):
                         line = NAT_LINE["omp"]
                     if line not in info:
                         want_v = line
