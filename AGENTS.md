@@ -33,6 +33,10 @@ need to read the whole code base.
 - **Upstream** (owner, 2026-11-30): for every bug, check whether it is also on ALF-QMC/ALF `master`. If yes, the
   manager files an issue there (AI-authored note first: written by Claude, not reviewed by the account owner); workers
   only draft the text. Never push to origin.
+- **Reporting to the manager** (owner, 2026-12-01, to save usage): send the manager exactly one message at the end
+  of a task with SendMessage: "ready <task no.>", "partial <task no.>" or "blocked: <why>". Put the details (results,
+  timings, tests run and not run, review verdict, CI run id) in `docs/ai/phase2/<task>_REPORT.md` on your branch and
+  name the commit in the message. No interim status messages; ask the owner directly in your session for decisions.
 - Report what you ran and what you did not run. "Bitwise identical" is claimed only after the
   check in [`docs/ai/codemap/build.md`](docs/ai/codemap/build.md) §2 (or the script it names).
 - **Bugs found along the way** (owner rule, 2026-11-26): classify every bug at once and record it in
