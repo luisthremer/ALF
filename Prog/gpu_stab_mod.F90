@@ -194,6 +194,7 @@ Module gpu_stab_mod
   ! (ported from rd/cgalf-stab 7ad95cf6).  Falls back to the QR if a Cholesky fails.  No reflectors: the CGR phase is taken from the
   ! LU (cgr_mode 1).  oneMKL and host builds only.
   Logical, Save :: cqr_on = .false.
+  Integer, Save :: cqr_mode = 1                                    ! 1: CholeskyQR2, 3: shifted CholeskyQR3 (ALFRD_CHOLQR=3)
   Integer, Save :: cqr_n = 0, cqr_fail = 0, cqr_sgn = 1           ! cqr_sgn: sign of the pivot permutation (device parity)
   Complex (Kind=Kind(0.d0)), Allocatable, Save :: sQ(:,:), sDp(:)
   ! RD (production-QCF-pinning-cholqr3): ALFRD_DEVPOTRF=1 replaces oneMKL's potrf (host-assisted on the Max 1550) in the
@@ -238,10 +239,16 @@ Contains
 #if !defined(STABLOG) && !defined(ALF_LA_CUDA) && !defined(ALF_LA_HIP)
     cqr_on = .false.
     call get_environment_variable('ALFRD_CHOLQR', v)
-    if (trim(v) == '1') then
+    if (trim(v) == '1' .or. trim(v) == '3') then
        cqr_on = .true.
        cgr_mode = 1                                             ! no reflectors: CGR phase from the LU
-       call info_line('RD: ALFRD_CHOLQR=1, decompose uses CholeskyQR2 (fallback: pre-pivoted QR); CGR phase from the LU')
+       if (trim(v) == '3') then
+          cqr_mode = 3
+          call info_line('RD: ALFRD_CHOLQR=3, decompose uses shifted CholeskyQR3 (fallback: pre-pivoted QR); CGR phase from the LU')
+       else
+          cqr_mode = 1
+          call info_line('RD: ALFRD_CHOLQR=1, decompose uses CholeskyQR2 (fallback: pre-pivoted QR); CGR phase from the LU')
+       endif
     endif
     call get_environment_variable('ALFRD_POTRF_NB', v)
     if (len_trim(v) > 0) read(v,*) cqr_nb
@@ -318,7 +325,7 @@ Contains
     if (cqr_on) then
        block
          character(len=160) :: ln
-         write(ln,'(A,I0,A,I0)') 'RD: CholeskyQR2 decompositions ', cqr_n, ', Cholesky failures (fallback to QR) ', cqr_fail
+         write(ln,'(A,I0,A,I0,A,I0)') 'RD: CholeskyQR', merge(3, 2, cqr_mode == 3), ' decompositions ', cqr_n, ', Cholesky failures (fallback to QR) ', cqr_fail
          call info_line(ln)
        end block
     endif
@@ -804,6 +811,7 @@ Contains
     enddo
     ! pass 1: W = M^H M = R1^H R1, Q1 = M R1^-1
     call la_zgemm('C', 'N', n, n, n, z1, sQ, n, sQ, n, z0, sB, n)
+    if (cqr_mode == 3) call k_cqr_shift(n, sB, n)        ! shifted CholeskyQR3: W + s I
     call cqr_potrf(n, sB, n, info)
     if (info /= 0) then; cqr_fail = cqr_fail + 1; return; endif
     call k_triu(n, sB, n, sC, n)                         ! R1 in sC
@@ -814,8 +822,19 @@ Contains
     if (info /= 0) then; cqr_fail = cqr_fail + 1; return; endif
     call k_triu(n, sB, n, sA, n)                         ! R2 in sA
     call la_ztrsm('R', 'U', 'N', 'N', n, n, z1, sA, n, sQ, n)
+    if (cqr_mode == 3) then
+       ! pass 3: R21 = R2 R1 (sB), W = Q2^H Q2 = R3^H R3, Q = Q2 R3^-1, R = R3 R21 diag(D(p)) -> U
+       call la_zgemm('N', 'N', n, n, n, z1, sA, n, sC, n, z0, sB, n)
+       call la_zgemm('C', 'N', n, n, n, z1, sQ, n, sQ, n, z0, sA, n)
+       call cqr_potrf(n, sA, n, info)
+       if (info /= 0) then; cqr_fail = cqr_fail + 1; return; endif
+       call k_triu(n, sA, n, sC, n)                      ! R3 in sC
+       call la_ztrsm('R', 'U', 'N', 'N', n, n, z1, sC, n, sQ, n)
+       call la_zgemm('N', 'N', n, n, n, z1, sC, n, sB, n, z0, U, n)
+    else
     ! R = R2 R1 diag(D(p)) -> U
     call la_zgemm('N', 'N', n, n, n, z1, sA, n, sC, n, z0, U, n)
+    endif
     call k_scale_cols(n, U, n, sDp)
     !$omp target teams distribute parallel do
     do j = 1, n
@@ -826,6 +845,31 @@ Contains
 #endif
 
 #if !defined(STABLOG)
+  !> RD: shift of the first pass of the shifted CholeskyQR3 (Fukaya, Kannan, Nakatsukasa, Yamamoto, Yanagisawa, SISC 2020):
+  !> W = W + s I, s = 11 (m n + n (n+1)) u ||M||_F^2 with m = n, u = 2^-53 and ||M||_F^2 = trace(W) (>= ||M||_2^2: safe side).
+  !> One team, no D->H.
+  Subroutine k_cqr_shift(n, W, ld)
+    Implicit none
+    Integer, intent(in) :: n, ld
+    Complex (Kind=Kind(0.d0)), intent(inout) :: W(ld,n)
+    Real (Kind=Kind(0.d0)) :: tr, s
+    Integer :: j
+    tr = 0.d0
+    !$omp target parallel map(to: tr) private(s)
+    !$omp do reduction(+: tr)
+    do j = 1, n
+       tr = tr + real(W(j,j))
+    enddo
+    !$omp end do
+    s = 11.d0 * (2.d0*dble(n)*dble(n) + dble(n)) * epsilon(1.d0)/2.d0 * tr
+    !$omp do
+    do j = 1, n
+       W(j,j) = W(j,j) + s
+    enddo
+    !$omp end do
+    !$omp end target parallel
+  end subroutine k_cqr_shift
+
   !> RD: Cholesky W = R^H R (upper) of the device matrix W for the CholeskyQR: dev_potrf (ALFRD_DEVPOTRF=1) or la_zpotrf
   Subroutine cqr_potrf(n, A, lda, info)
     Implicit none
