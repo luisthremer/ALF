@@ -7,11 +7,6 @@
 #define VX_DEV
 #define VX_FABS std::fabs
 #define VX_HYPOT std::hypot
-#define VX_ATAN2 std::atan2
-#define VX_EXP std::exp
-#define VX_LOG std::log
-#define VX_COS std::cos
-#define VX_SIN std::sin
 #define VX_SQRT std::sqrt
 #include "alf_vxb_body.h"
 
@@ -21,10 +16,10 @@ struct NoSync { void operator()() const {} };
 
 extern "C" {
 
-int alf_vxb_maxm() { return 64; }
+int alf_vxb_maxm(int nw, int nvn) { (void)nw; (void)nvn; return 64; }
 
 int alf_vxb_block_c(void *stream, int b, int m, int nt, int nd, int mb, int nvx, int nw, int nvn, int nsun, int fault, int ldns,
-                    int nth, const int *vn, const int *vact, int *vacc, const int *vpl, const int *bv, const int *bS,
+                    int nth, int nvb, const int *vn, const int *vact, int *vacc, const int *vpl, const int *bv, const int *bS,
                     const int *WI, const int *vrk, const void *vex, const void *vhs, const double *vrw, const void *C,
                     const void *WM, void *ph, void *Gs, void *Bm, void *KA, void *nsig) {
   (void)stream; (void)nth;
@@ -34,10 +29,12 @@ int alf_vxb_block_c(void *stream, int b, int m, int nt, int nd, int mb, int nvx,
   a.vn = vn; a.vact = vact; a.vacc = vacc; a.vpl = vpl; a.bv = bv; a.bS = bS; a.WI = WI; a.vrk = vrk;
   a.vex = (const cplx *)vex; a.vhs = (const cplx *)vhs; a.vrw = vrw; a.C = (const cplx *)C; a.WM = (const cplx *)WM;
   a.ph = (cplx *)ph; a.Gs = (cplx *)Gs; a.Bm = (cplx *)Bm; a.KA = (cplx *)KA; a.nsig = (cplx *)nsig;
-  cplx *sh = static_cast<cplx *>(std::malloc(sizeof(cplx) * alfvxb::shared_cplx(m)));
-  if (!sh) return -1;
-  alfvxb::block_body(a, sh, 0, 1, NoSync());
+  cplx *sh = static_cast<cplx *>(std::malloc(alfvxb::shared_bytes(m, nvb, nw, nvn)));
+  cplx *Kx = static_cast<cplx *>(std::calloc((size_t)m * m, sizeof(cplx)));
+  if (!sh || !Kx) return -1;
+  alfvxb::block_body(a, sh, Kx, 0, 1, NoSync());
   std::free(sh);
+  std::free(Kx);
   return 0;
 }
 

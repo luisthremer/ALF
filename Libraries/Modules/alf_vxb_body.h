@@ -5,7 +5,8 @@
 // thread count, a pointer to the work-group / block shared memory and a barrier functor.
 //
 // Algorithm (the same as the Fortran k_vx2 of P2.13 item 1, validated against the CPU path with gpu_e2e.py): the block
-// state G_SS = Gs, A, B, K (m x m each, A = B = 1, K = 0 at the start) lives in shared memory and is updated in place.
+// state G_SS = Gs, A, B (m x m each, A = B = 1 at the start) lives in shared memory, K (= 0 at the start; read only at the
+// end) in registers (KPT elements per thread); the small per-vertex data of the block is staged in shared memory at its start.
 //   per vertex v:  wrap after v - 1 (slot 2 + accept of v - 1) and wrap before v (slot 1): rows (E) of Gs and B by column
 //                  items | barrier | columns (F) of Gs and A by row items, copy of the wrapped Gs(P,P) of v to a parity
 //                  buffer | barrier | decision in every thread (Upgrade2's ratio) | if accepted: c = Gs(:,P) X,
@@ -41,13 +42,6 @@ VX_DEV inline cplx operator/(cplx a, cplx b) {
   }
 }
 VX_DEV inline double cabs_(cplx a) { return VX_HYPOT(a.x, a.y); }
-// z ** n for a real exponent (Fortran z ** dble(n)): exp(n log z)
-VX_DEV inline cplx cpow_(cplx z, double n) {
-  double r = cabs_(z);
-  if (r == 0.0) return mk(0.0, 0.0);
-  double t = VX_ATAN2(z.y, z.x) * n, s = VX_EXP(n * VX_LOG(r));
-  return mk(s * VX_COS(t), s * VX_SIN(t));
-}
 
 constexpr int RMAX = 2;   // largest update rank (gpu_vxblock_mod RMAX)
 constexpr int NWS = 4;    // largest operator size (gpu_vxblock_mod NWS)
@@ -63,30 +57,53 @@ struct Args {
   cplx *ph, *Gs, *Bm, *KA, *nsig;
 };
 
-// shared memory: 4 m^2 + 4 m RMAX + 2 RMAX^2 complex numbers
-inline int shared_cplx(int m) { return 4 * m * m + 4 * m * RMAX + 2 * RMAX * RMAX; }
+constexpr int KPT = 16;   // K elements per thread, kept in registers: needs m * m <= KPT * threads
 
+// shared memory of a block of m sites and nvb vertices (bytes): Gs, A, B (3 m^2), pv (4 m RMAX), gpb (2 RMAX^2), the staged
+// per-vertex data: WM (6 nw^2), vex (RMAX + 1) complex; vrw (5) double; WI (9), vpl (nvn), rank, active flag, vertex int
+inline long shared_bytes(int m, int nvb, int nw, int nvn) {
+  return 16L * (3L * m * m + 4L * m * RMAX + 2L * RMAX * RMAX + (long)nvb * (6L * nw * nw + RMAX + 1)) + 8L * 5 * nvb +
+         4L * nvb * (12 + nvn);
+}
+
+// Kx: K in memory (m x m, zero on entry) for a backend whose threads hold more than KPT elements (host reference); else nullptr
 template <class SYNC>
-VX_DEV inline void block_body(const Args &a, cplx *sh, int tid, int nt_, SYNC sync) {
+VX_DEV inline void block_body(const Args &a, cplx *sh, cplx *Kx, int tid, int nt_, SYNC sync) {
   const int m = a.m, mb = a.mb, nw = a.nw, nvn = a.nvn;
-  cplx *G = sh, *A = sh + m * m, *B = sh + 2 * m * m, *K = sh + 3 * m * m, *pv = sh + 4 * m * m;
-  cplx *gpb = pv + 4 * m * RMAX;
   const int *S = a.bS + (a.b - 1) * mb;
-  const int v1 = a.bv[2 * (a.b - 1)], v2 = a.bv[2 * (a.b - 1) + 1];
-  // Fortran index helpers (1-based arguments)
+  const int v1 = a.bv[2 * (a.b - 1)], v2 = a.bv[2 * (a.b - 1) + 1], nvb = v2 - v1 + 1;
+  const int nwm = 6 * nw * nw;
+  cplx *G = sh, *A = sh + m * m, *B = sh + 2 * m * m, *pv = sh + 3 * m * m;
+  cplx *gpb = pv + 4 * m * RMAX;
+  cplx *sWM = gpb + 2 * RMAX * RMAX, *sex = sWM + nvb * nwm;
+  double *srw = (double *)(sex + nvb * (RMAX + 1));
+  int *sWI = (int *)(srw + 5 * nvb), *spl = sWI + 9 * nvb, *srk = spl + nvn * nvb, *sact = srk + nvb, *svn = sact + nvb;
+  // index helpers (1-based arguments, v = vertex of the pass) on the staged copies
   auto WMx = [&](int i, int l, int ef, int sl, int v) -> cplx {    // WM(i,l,ef,sl,1,v)
-    return a.WM[(i - 1) + nw * ((l - 1) + nw * ((ef - 1) + 2 * ((sl - 1) + 3 * (v - 1))))];
+    return sWM[(i - 1) + nw * ((l - 1) + nw * ((ef - 1) + 2 * (sl - 1))) + nwm * (v - v1)];
   };
-  auto WIx = [&](int q, int sl, int v) -> int { return a.WI[(q - 1) + 3 * ((sl - 1) + 3 * (v - 1))]; };
-  auto vplx = [&](int k, int v) -> int { return a.vpl[(k - 1) + nvn * (v - 1)]; };   // vpl(V_NMAX, 1, nvx)
+  auto WIx = [&](int q, int sl, int v) -> int { return sWI[(q - 1) + 3 * (sl - 1) + 9 * (v - v1)]; };
+  auto vplx = [&](int k, int v) -> int { return spl[(k - 1) + nvn * (v - v1)]; };
 
+  // block start: Gs = G0(S,S), A = B = 1 (K = 0 in registers); stage the small per-vertex data of the block (one latency)
   for (int idx = tid; idx < m * m; idx += nt_) {
     int i = idx % m, j = idx / m;
     G[idx] = a.C[(S[i] - 1) + (long)a.nd * j];
     B[idx] = mk(i == j ? 1.0 : 0.0, 0.0);
     A[idx] = B[idx];
-    K[idx] = mk(0.0, 0.0);
   }
+  for (int idx = tid; idx < nvb * nwm; idx += nt_) sWM[idx] = a.WM[(long)nwm * (v1 - 1) + idx];   // WM(nw,nw,2,3,1,nvx)
+  for (int idx = tid; idx < nvb * (RMAX + 1); idx += nt_) sex[idx] = a.vex[(RMAX + 1) * (v1 - 1) + idx];
+  for (int idx = tid; idx < nvb * 5; idx += nt_) srw[idx] = a.vrw[5 * (v1 - 1) + idx];
+  for (int idx = tid; idx < nvb * 9; idx += nt_) sWI[idx] = a.WI[9 * (v1 - 1) + idx];
+  for (int idx = tid; idx < nvb * nvn; idx += nt_) spl[idx] = a.vpl[nvn * (v1 - 1) + idx];
+  for (int idx = tid; idx < nvb; idx += nt_) {
+    srk[idx] = a.vrk[v1 - 1 + idx];
+    sact[idx] = a.vact[v1 - 1 + idx];
+    svn[idx] = a.vn[v1 - 1 + idx];
+  }
+  cplx Kr[KPT];
+  for (int c = 0; c < KPT; ++c) Kr[c] = mk(0.0, 0.0);
   cplx phs = a.ph[0];
   int pacc = 0;
   sync();
@@ -107,7 +124,7 @@ VX_DEV inline void block_body(const Args &a, cplx *sh, int tid, int nt_, SYNC sy
       if (hw[w] != 0) anyw = true;
       for (int k = 0; k < N1[w]; ++k) pq[k][w] = vplx(k + 1, vw[w]) - 1;
     }
-    const int r = (v <= v2) ? a.vrk[v - 1] : 0;
+    const int r = (v <= v2) ? srk[v - v1] : 0;
     for (int k = 0; k < r; ++k) pr[k] = vplx(k + 1, v) - 1;
     const int par = v & 1;
     for (int ww = 0; ww < 2; ++ww) {
@@ -155,14 +172,14 @@ VX_DEV inline void block_body(const Args &a, cplx *sh, int tid, int nt_, SYNC sy
     }
     if (v > v2) break;
     pacc = 0;
-    if (a.vact[v - 1] != 1) continue;
-    const int n = a.vn[v - 1];
+    if (sact[v - v1] != 1) continue;
+    const int n = svn[v - v1];
     // ---- decision, every thread ----
     cplx gp[RMAX][RMAX];
     for (int k = 0; k < r; ++k)
       for (int l = 0; l < r; ++l) gp[k][l] = gpb[par * RMAX * RMAX + k + l * RMAX];
-    const cplx *ex = a.vex + (RMAX + 1) * (v - 1);
-    const double *rw = a.vrw + 5 * (v - 1);
+    const cplx *ex = sex + (RMAX + 1) * (v - v1);
+    const double *rw = srw + 5 * (v - v1);
     int accf = 0;
     if ((a.fault / 4) & 1) {
       if (rw[4] < 0.3) accf = 1;
@@ -181,7 +198,9 @@ VX_DEV inline void block_body(const Args &a, cplx *sh, int tid, int nt_, SYNC sy
         else D = s2 * (s1 / s2 - one);
       }
       cplx rt = D * ex[RMAX];
-      rt = cpow_(rt, (double)a.nsun) * mk(rw[0], 0.0) / mk(rw[1], 0.0);
+      cplx rn = rt;                                   // rt ** N_SUN (integer power; the CPU path uses ** dble(N_SUN))
+      for (int q = 1; q < a.nsun; ++q) rn = rn * rt;
+      rt = rn * mk(rw[0], 0.0) / mk(rw[1], 0.0);
       const cplx pr_ = phs * rt;
       const double weight = rw[2] * rw[3] * VX_FABS(pr_.x / phs.x);
       if (weight > rw[4]) {
@@ -248,7 +267,7 @@ VX_DEV inline void block_body(const Args &a, cplx *sh, int tid, int nt_, SYNC sy
     }
     sync();
     // ---- accept 2: rank-r update ----
-    for (int idx = tid; idx < m * m; idx += nt_) {
+    for (int idx = tid, c = 0; idx < m * m; idx += nt_, ++c) {
       const int i = idx % m, j = idx / m;
       cplx s0 = mk(0.0, 0.0), s1 = s0, s2 = s0, s3 = s0;
       for (int aa = 0; aa < r; ++aa) {
@@ -259,16 +278,16 @@ VX_DEV inline void block_body(const Args &a, cplx *sh, int tid, int nt_, SYNC sy
       G[idx] = G[idx] - s0;
       A[idx] = A[idx] - s1;
       B[idx] = B[idx] + s2;
-      K[idx] = K[idx] + s3;
+      if (Kx) Kx[idx] = Kx[idx] + s3; else Kr[c] = Kr[c] + s3;
     }
     sync();
   }
   // ---- block state to global memory: Gs(mb,mb), Bm(mb,mb), KA(mb,2mb) = [K | A] ----
-  for (int idx = tid; idx < m * m; idx += nt_) {
+  for (int idx = tid, c = 0; idx < m * m; idx += nt_, ++c) {
     const int i = idx % m, j = idx / m;
     a.Gs[i + (long)mb * j] = G[idx];
     a.Bm[i + (long)mb * j] = B[idx];
-    a.KA[i + (long)mb * j] = K[idx];
+    a.KA[i + (long)mb * j] = Kx ? Kx[idx] : Kr[c];
     a.KA[i + (long)mb * (m + j)] = A[idx];
   }
   if (tid == 0) a.ph[0] = phs;

@@ -99,8 +99,9 @@ Module gpu_vxb_mod
   Integer, Allocatable, Target, Save :: vrk(:) ! update rank N_non_zero of each vertex of the pass (native kernel)
 #ifdef VXB_NATIVE
   Interface
-    Integer (c_int) Function alf_vxb_maxm() Bind(C, name='alf_vxb_maxm')
+    Integer (c_int) Function alf_vxb_maxm(nw, nvn) Bind(C, name='alf_vxb_maxm')
       Import :: c_int
+      Integer (c_int), Value :: nw, nvn
     End Function
 #if defined(ALF_LA_ONEMKL)
     Integer (c_int) Function alf_vxb_init(q) Bind(C, name='alf_vxb_init')
@@ -108,11 +109,11 @@ Module gpu_vxb_mod
       Type (c_ptr), Value :: q
     End Function
 #endif
-    Integer (c_int) Function alf_vxb_block_c(strm, b, m, nt, nd, mb, nvx, nw, nvn, nsun, fault, ldns, nth, vn, vact, vacc, vpl, &
+    Integer (c_int) Function alf_vxb_block_c(strm, b, m, nt, nd, mb, nvx, nw, nvn, nsun, fault, ldns, nth, nvb, vn, vact, vacc, vpl, &
          & bv, bS, WI, vrk, vex, vhs, vrw, C, WM, ph, Gs, Bm, KA, nsig) Bind(C, name='alf_vxb_block_c')
       Import :: c_ptr, c_int
       Type (c_ptr), Value :: strm
-      Integer (c_int), Value :: b, m, nt, nd, mb, nvx, nw, nvn, nsun, fault, ldns, nth
+      Integer (c_int), Value :: b, m, nt, nd, mb, nvx, nw, nvn, nsun, fault, ldns, nth, nvb
       Type (c_ptr), Value :: vn, vact, vacc, vpl, bv, bS, WI, vrk, vex, vhs, vrw, C, WM, ph, Gs, Bm, KA, nsig
     End Function
   End Interface
@@ -176,7 +177,8 @@ Contains
           call gpu_env_int('ALF_GPU_VXB_DBG', DBG)      ! timing experiments only: 1 no wraps, 2 no decision, 4 no accept
           MB = max(MB, V_NMAX)
           NTH = max(32, min(NTH, 1024))
-          if (nat .and. MB > nat_maxm) nat = .false.    ! a requested block too large for shared memory: OpenMP kernel
+          ! a requested block too large for shared memory, or more K elements per thread than registers: OpenMP kernel
+          if (nat .and. (MB > nat_maxm .or. MB*MB > 16*NTH)) nat = .false.
           fault_upd = gpu_env_is('ALF_GPU_FAULT', 'upd')
           call vxb_alloc()
           vstate = 1
@@ -299,7 +301,7 @@ Contains
           enddo
        enddo
        ! capacity: m sites <= MB, pending update columns (sum of the ranks) <= MB
-       if (nb == 0 .or. m + nin > MB .or. ksum + rk > MB) then
+       if (nb == 0 .or. m + nin > MB .or. ksum + rk > MB .or. v - bv(1,max(nb,1)) + 1 > MB) then
           if (nb > 0) then
              do i = 1, m
                 slot(bS(i,nb)) = 0
@@ -418,7 +420,7 @@ Contains
 #if defined(ALF_LA_ONEMKL)
     if (alf_vxb_init(om_get_queue()) /= 0) return
 #endif
-    nat_maxm = alf_vxb_maxm()
+    nat_maxm = alf_vxb_maxm(maxval(V_meta(1,:,:)), V_NMAX)
     if (nat_maxm < 8) return
     MB = min(64, 8*(nat_maxm/8))
     nat = .true.
@@ -459,7 +461,7 @@ Contains
     Integer, Target :: xvn(*), xvact(*), xvacc(*), xvpl(*), xbv(*), xbS(*), xWI(*), xvrk(*)
     Complex (Kind=Kind(0.d0)), Target :: xvex(*), xvhs(*), xC(*), xWM(*), xph(*), xGs(*), xBm(*), xKA(*), xns(*)
     Real (Kind=Kind(0.d0)), Target :: xvrw(*)
-    rc = alf_vxb_block_c(strm, b, m, nt, Ndim, MB, nvmax, NW, V_NMAX, N_SUN, fault, size(nsigma_d,1), NTH, &
+    rc = alf_vxb_block_c(strm, b, m, nt, Ndim, MB, nvmax, NW, V_NMAX, N_SUN, fault, size(nsigma_d,1), NTH, bv(2,b) - bv(1,b) + 1, &
          & c_loc(xvn(1)), c_loc(xvact(1)), c_loc(xvacc(1)), c_loc(xvpl(1)), c_loc(xbv(1)), c_loc(xbS(1)), c_loc(xWI(1)), &
          & c_loc(xvrk(1)), c_loc(xvex(1)), c_loc(xvhs(1)), c_loc(xvrw(1)), c_loc(xC(1)), c_loc(xWM(1)), c_loc(xph(1)), &
          & c_loc(xGs(1)), c_loc(xBm(1)), c_loc(xKA(1)), c_loc(xns(1)))
