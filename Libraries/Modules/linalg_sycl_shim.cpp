@@ -93,6 +93,16 @@ int alfsh_zgeqrf(int64_t m, int64_t n, void *a, int64_t lda, void *tau, void *wo
   });
 }
 
+// RD (production-QCF-pinning-cholqr): Cholesky of the CholeskyQR2 stabilisation, upper (W = R^H R); info > 0: not positive definite
+int alfsh_zpotrf_ws(int64_t n, int64_t lda, int64_t *ws) {
+  return guarded("potrf_ws", [&] { *ws = lp::potrf_scratchpad_size<cd>(Q(), oneapi::mkl::uplo::upper, n, lda); });
+}
+int alfsh_zpotrf(int64_t n, void *a, int64_t lda, void *work, int64_t lwork) {
+  return guarded("potrf", [&] {
+    lp::potrf(Q(), oneapi::mkl::uplo::upper, n, (cd *)a, lda, (cd *)work, lwork).wait_and_throw();
+  });
+}
+
 int alfsh_zunmqr_ws(int side, int trans, int64_t m, int64_t n, int64_t k, int64_t lda, int64_t ldc, int64_t *ws) {
   return guarded("unmqr_ws", [&] { *ws = lp::unmqr_scratchpad_size<cd>(Q(), sd(side), tr(trans), m, n, k, lda, ldc); });
 }

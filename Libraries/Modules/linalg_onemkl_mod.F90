@@ -62,6 +62,7 @@ module linalg_onemkl_mod
   use iso_fortran_env, only: error_unit
   implicit none
   private
+  public :: om_zpotrf
   public :: om_zgemm, om_zgemm_cr, om_ztrsm, om_zgeqrf, om_zunmqr, om_zgetrf, om_zgetri, om_zqrpp, om_finalize, om_get_queue
 
   integer, save :: ndev = -1            ! number of offload devices, queried once
@@ -106,6 +107,16 @@ module linalg_onemkl_mod
     end function
     integer(c_int) function alfsh_wait() bind(C, name='alfsh_wait')
       import :: c_int
+    end function
+    integer(c_int) function alfsh_zpotrf_ws(n, lda, ws) bind(C, name='alfsh_zpotrf_ws')
+      import :: c_int, c_int64_t
+      integer(c_int64_t), value :: n, lda
+      integer(c_int64_t) :: ws
+    end function
+    integer(c_int) function alfsh_zpotrf(n, a, lda, work, lwork) bind(C, name='alfsh_zpotrf')
+      import :: c_ptr, c_int, c_int64_t
+      integer(c_int64_t), value :: n, lda, lwork
+      type(c_ptr), value :: a, work
     end function
     integer(c_int) function alfsh_zgeqrf_ws(m, n, lda, ws) bind(C, name='alfsh_zgeqrf_ws')
       import :: c_int, c_int64_t
@@ -447,6 +458,27 @@ contains
     call dev_zgeqrf(m, n, a, lda, tau, info)
     om_zgeqrf = .true.
   end function om_zgeqrf
+
+  !> RD: zpotrf (upper) on the device if a is there; info > 0: not positive definite (no message)
+  logical function om_zpotrf(n, a, lda, info)
+    integer, intent(in) :: n, lda
+    complex(kind=kind(0.d0)), target, intent(inout) :: a(lda,*)
+    integer, intent(out) :: info
+    type(c_ptr) :: p1(1), pn(1)
+    integer(c_int64_t) :: ws
+    om_zpotrf = .false.
+    if (n <= 0) return
+    call zends(a, ext2(n, n, lda), p1(1), pn(1))
+    if (.not. on_device('la_zpotrf', p1, pn)) return
+    call om_init()
+    ws = 0
+    call ws_check(alfsh_zpotrf_ws(int(n,c_int64_t), int(lda,c_int64_t), ws), 'zpotrf', __LINE__)
+    call ensure_dws(ws)
+    !$omp target data use_device_addr(a, dws)
+    info = alfsh_zpotrf(int(n,c_int64_t), c_loc(a(1,1)), int(lda,c_int64_t), c_loc(dws(1)), size(dws, kind=c_int64_t))
+    !$omp end target data
+    om_zpotrf = .true.
+  end function om_zpotrf
 
   !> device zgeqrf (a, tau present); info from oneMKL
   subroutine dev_zgeqrf(m, n, a, lda, tau, info)

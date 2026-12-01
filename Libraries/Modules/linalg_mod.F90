@@ -53,6 +53,7 @@ module linalg_mod
   use iso_c_binding, only: c_loc, c_f_pointer
   use iso_fortran_env, only: int64
 #if defined(ALF_LA_ONEMKL)
+  use linalg_onemkl_mod, only: om_zpotrf
   use linalg_onemkl_mod, only: om_zgemm, om_zgemm_cr, om_ztrsm, om_zgeqrf, om_zunmqr, om_zgetrf, om_zgetri, om_zqrpp, om_finalize
 #endif
 #if defined(ALF_LA_CUDA)
@@ -65,6 +66,7 @@ module linalg_mod
 #endif
   implicit none
   private
+  public :: la_zpotrf
   public :: la_dznrm2, la_zqrpp, la_zgemm, la_zgemm_cr, la_zhemm, la_ztrsm, la_ztrmm, la_zgemv, la_zgeru, la_zscal, la_zcopy, &
        &    la_zlacpy, la_zgetrf, la_zgetrs, la_zgetri, la_zgeqrf, la_zgeqp3, la_zungqr, la_zunmqr, &
        &    la_zlaset, la_zlapmr, la_zlapmt, la_zgesvd, la_zheev, la_zgeev, &
@@ -446,6 +448,18 @@ contains
   end subroutine la_zgetri
 
   !> QR factorisation
+  !> RD (cholqr): Cholesky A = R^H R (uplo 'U'), on the device with oneMKL, else host LAPACK (GPU=host / CPU)
+  subroutine la_zpotrf(n, a, lda, info)
+    integer, intent(in) :: n, lda
+    complex(kind=kind(0.d0)), intent(inout) :: a(lda,*)
+    integer, intent(out) :: info
+    external :: zpotrf
+#if defined(ALF_LA_ONEMKL)
+    if (om_zpotrf(n, a, lda, info)) return
+#endif
+    call zpotrf('U', n, a, lda, info)
+  end subroutine la_zpotrf
+
   subroutine la_zgeqrf(m, n, a, lda, tau, work, lwork, info)
     integer, intent(in) :: m, n, lda, lwork
     complex(kind=kind(0.d0)), intent(inout) :: a(lda,*)

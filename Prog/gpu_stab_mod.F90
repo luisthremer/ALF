@@ -104,7 +104,7 @@ Module gpu_stab_mod
   Use wrapur_mod, only: WRAPUR
   Use wrapul_mod, only: WRAPUL
   Use cgr1_mod, only: CGR, CGRP
-  Use linalg_mod, only: la_zgemm, la_ztrsm, la_zunmqr, la_zgeqrf, la_zgetrf, la_zqrpp, la_device_sync
+  Use linalg_mod, only: la_zgemm, la_ztrsm, la_zunmqr, la_zgeqrf, la_zgetrf, la_zqrpp, la_device_sync, la_zpotrf
 #if defined(ALF_LA_HIP)
   Use alf_hipk_mod, only: hk_enabled, hk_ident, hk_setd, hk_setl, hk_copyz, hk_scale_cols, hk_diagabs, hk_divrows, hk_phase, &
        &                  hk_scale_row1, hk_scale_col1, hk_triu, hk_perm, hk_perm_vec, hk_ct, hk_rowdiv, hk_colinv, hk_tpup, &
@@ -189,6 +189,13 @@ Module gpu_stab_mod
   Real (Kind=Kind(0.d0)), Save :: ph_maxdiff = 0.d0                            ! mode 2: max |phase(tracked) - phase(LU)|
   Real (Kind=Kind(0.d0)), Parameter :: PH_ABORT = 1.d-8                        ! mode 2: abort above this difference
   Logical, Save :: in_selftest = .false.                                      ! inside gpu_stab_selftest
+  ! RD (production-QCF-pinning-cholqr): ALFRD_CHOLQR=1 replaces the pre-pivoted Householder QR of dev_decompose (default, not
+  ! STABLOG) by CholeskyQR2 on the unscaled block M = U(:,p) (column pivot p from the norms of U D), R = R2 R1 diag(D(p)), Q explicit
+  ! (ported from rd/cgalf-stab 7ad95cf6).  Falls back to the QR if a Cholesky fails.  No reflectors: the CGR phase is taken from the
+  ! LU (cgr_mode 1).  oneMKL and host builds only.
+  Logical, Save :: cqr_on = .false.
+  Integer, Save :: cqr_n = 0, cqr_fail = 0
+  Complex (Kind=Kind(0.d0)), Allocatable, Save :: sQ(:,:), sDp(:)
 
 Contains
 
@@ -222,6 +229,15 @@ Contains
        end select
     endif
     ph_ncmp = 0; ph_maxdiff = 0.d0
+#if !defined(STABLOG) && !defined(ALF_LA_CUDA) && !defined(ALF_LA_HIP)
+    cqr_on = .false.
+    call get_environment_variable('ALFRD_CHOLQR', v)
+    if (trim(v) == '1') then
+       cqr_on = .true.
+       cgr_mode = 1                                             ! no reflectors: CGR phase from the LU
+       call info_line('RD: ALFRD_CHOLQR=1, decompose uses CholeskyQR2 (fallback: pre-pivoted QR); CGR phase from the LU')
+    endif
+#endif
     s_N = Ndim; s_nfe = N_FL_eff; s_nstm = walker%NSTM
     allocate(s_nt(0:s_nstm)); s_nt = walker%Stab_nt
     n = s_N
@@ -280,6 +296,19 @@ Contains
   Subroutine gpu_stab_finalize()
     Implicit none
     Character (len=256) :: line
+#if !defined(STABLOG)
+    if (cqr_on) then
+       block
+         character(len=160) :: ln
+         write(ln,'(A,I0,A,I0)') 'RD: CholeskyQR2 decompositions ', cqr_n, ', Cholesky failures (fallback to QR) ', cqr_fail
+         call info_line(ln)
+       end block
+    endif
+    if (allocated(sQ)) then
+       !$omp target exit data map(delete: sQ, sDp)
+       deallocate(sQ, sDp)
+    endif
+#endif
     if (.not. gpu_stab_on) return
     if (cgr_mode == 2) then
        write(line,'(A,I0,A,ES10.3)') 'GPU CGR phase check (ALF_GPU_CGR_LU=2): CGR calls compared ', ph_ncmp, &
@@ -608,7 +637,7 @@ Contains
     Character (len=1), intent(in) :: side
     Complex (Kind=Kind(0.d0)), intent(inout) :: U(s_N,s_N), V(s_N,s_N)
     Integer :: n, nswap, sgn, info
-    Logical :: rside
+    Logical :: rside, used_cqr
     Complex (Kind=Kind(0.d0)) :: ph1
 #if defined(STABLOG)
     Integer :: kk
@@ -617,11 +646,15 @@ Contains
     n = s_N
     rside = (side == 'R' .or. side == 'r')
 #if !defined(STABLOG)
+    used_cqr = .false.
+    if (cqr_on) call cqr2_decompose(n, U, S, used_cqr)   ! RD: success: U = R (upper), sQ = Q, st_ipvt, st_tau = 0
+    if (.not. used_cqr) then
     ! U(:,i) = U(:,i) * D(i)   (V is allocated for finite T)
     call k_scale_cols(n, U, n, S)
     ! column-norm pre-pivot + unpivoted QR: U holds the reflectors and R, st_ipvt the permutation (ZGEQP3 semantics)
     call la_zqrpp(n, n, U, n, st_ipvt, st_tau, st_work, s_lw, info)
     if (info /= 0) call lapack_fail('decompose: la_zqrpp (-101: NaN or Inf in the matrix to decompose)', info)
+    endif
     call fault_perm()
     ! separate D (|R_ii|) from R: U(i,j) = U(i,j)/|R_ii|, j >= i
     call k_diagabs(n, U, n, S)
@@ -675,10 +708,18 @@ Contains
     endif
     ! U = Q = H_1 ... H_n applied to the unit matrix by ZUNMQR (sC is free here).  Not ZUNGQR: the Precision Green of the sweep
     ! is better with ZUNMQR on the unit matrix (measured on the GPU line, ticket 206).
+#if !defined(STABLOG)
+    if (used_cqr) then
+       call k_copy_c(n*n, sQ, U)                          ! RD: Q of CholeskyQR2 (explicit)
+    else
+#endif
     call k_ident(n, sC, n)
     call la_zunmqr('L', 'N', n, n, n, U, n, st_tau, sC, n, st_work, s_lw, info)
     if (info /= 0) call lapack_fail('decompose: zunmqr', info)
     call k_copy_c(n*n, sC, U)
+#if !defined(STABLOG)
+    endif
+#endif
     call k_scale_col1(n, U, n, st_c)                      ! scale the first column of U with Phase
 #if defined(STABLOG)
     if (fault == 3) then                                  ! negative control: NaN in the new L(1)
@@ -688,6 +729,80 @@ Contains
     endif
 #endif
   end subroutine dev_decompose
+
+#if !defined(STABLOG)
+  !> RD: CholeskyQR2 decomposition of U D (see cqr_on; ported from rd/cgalf-stab).  On success U holds R = R2 R1 diag(D(p)) (upper,
+  !> zeros below), sQ = Q (explicit), st_ipvt = p (host and device), st_tau = 0 (reflector determinants 1).  U is untouched on failure.
+  Subroutine cqr2_decompose(n, U, S, ok)
+    Implicit none
+    Integer, intent(in) :: n
+    Complex (Kind=Kind(0.d0)), intent(inout) :: U(n,n)
+    Complex (Kind=Kind(0.d0)), intent(in) :: S(n)
+    Logical, intent(out) :: ok
+    Integer :: i, j, info, k, t
+    Real (Kind=Kind(0.d0)) :: acc
+    Real (Kind=Kind(0.d0)), allocatable :: nr(:)
+    ok = .false.
+    if (.not. allocated(sQ)) then
+       allocate(sQ(n,n), sDp(n))
+       !$omp target enter data map(alloc: sQ, sDp)
+    endif
+    cqr_n = cqr_n + 1
+    ! column norms of U D (pivot order of la_zqrpp: descending norms)
+    !$omp target teams distribute parallel do private(acc)
+    do j = 1, n
+       acc = 0.d0
+       do i = 1, n
+          acc = acc + abs(U(i,j))**2
+       enddo
+       st_nrm(j) = sqrt(acc)*abs(S(j))
+    enddo
+    ! D->H: n norms for the host sort
+    !$omp target update from(st_nrm(1:n))
+    allocate(nr(n)); nr = st_nrm(1:n)
+    do j = 1, n
+       st_ipvt(j) = j
+    enddo
+    do j = 1, n-1                               ! selection sort, descending (stable)
+       k = j
+       do i = j+1, n
+          if (nr(i) > nr(k)) k = i
+       enddo
+       if (k /= j) then
+          acc = nr(k); nr(k) = nr(j); nr(j) = acc
+          t = st_ipvt(k); st_ipvt(k) = st_ipvt(j); st_ipvt(j) = t
+       endif
+    enddo
+    deallocate(nr)
+    ! H->D: the permutation
+    !$omp target update to(st_ipvt(1:n))
+    call k_perm_cols(n, U, n, st_ipvt, sQ, n)            ! M = U(:,p)
+    !$omp target teams distribute parallel do
+    do j = 1, n
+       sDp(j) = S(st_ipvt(j))
+    enddo
+    ! pass 1: W = M^H M = R1^H R1, Q1 = M R1^-1
+    call la_zgemm('C', 'N', n, n, n, z1, sQ, n, sQ, n, z0, sB, n)
+    call la_zpotrf(n, sB, n, info)
+    if (info /= 0) then; cqr_fail = cqr_fail + 1; return; endif
+    call k_triu(n, sB, n, sC, n)                         ! R1 in sC
+    call la_ztrsm('R', 'U', 'N', 'N', n, n, z1, sC, n, sQ, n)
+    ! pass 2: W = Q1^H Q1 = R2^H R2, Q = Q1 R2^-1
+    call la_zgemm('C', 'N', n, n, n, z1, sQ, n, sQ, n, z0, sB, n)
+    call la_zpotrf(n, sB, n, info)
+    if (info /= 0) then; cqr_fail = cqr_fail + 1; return; endif
+    call k_triu(n, sB, n, sA, n)                         ! R2 in sA
+    call la_ztrsm('R', 'U', 'N', 'N', n, n, z1, sA, n, sQ, n)
+    ! R = R2 R1 diag(D(p)) -> U
+    call la_zgemm('N', 'N', n, n, n, z1, sA, n, sC, n, z0, U, n)
+    call k_scale_cols(n, U, n, sDp)
+    !$omp target teams distribute parallel do
+    do j = 1, n
+       st_tau(j) = z0
+    enddo
+    ok = .true.
+  end subroutine cqr2_decompose
+#endif
 
   !> Stops the run after a failed LAPACK call of the stabilisation
   Subroutine lapack_fail(what, info)
