@@ -61,6 +61,7 @@ Module qmc_sweep_mod
   Use gpu_stab_mod, only: gpu_stab_on, gpu_stab_wrapur, gpu_stab_wrapul, gpu_stab_exchange, gpu_stab_recompute, &
        &                  gpu_stab_reset_l, gpu_stab_reset_r, gpu_stab_reset_st, gpu_stab_export_r
   Use gpu_update_mod, only: gpu_g_host
+  Use gpu_state_mod, only: tm_acc, tm_now
   Use gpu_obs_mod, only: gpu_obs_active
   Use gpu_tau_mod, only: gpu_tau_on, gpu_tau_pass
 #endif
@@ -86,7 +87,7 @@ Module qmc_sweep_mod
     Subroutine Sweep_up(walker)
       Type (qmc_walker_t), intent(inout) :: walker
       Integer :: NST, NTAU, NTAU1, NT1, NVAR, nf_eff
-      Real (Kind=Kind(0.d0)) :: Mc_step_weight
+      Real (Kind=Kind(0.d0)) :: Mc_step_weight, t_st0
 
       ! Propagation from 1 to Ltrot
       ! Set the right storage to 1
@@ -111,6 +112,7 @@ Module qmc_sweep_mod
             NT1 = walker%Stab_nt(NST-1)
 #ifdef ALF_GPU
             If (gpu_stab_on) then
+               t_st0 = tm_now()
                CALL gpu_stab_wrapur(NT1, NTAU1)
                Do nf_eff = 1, N_FL_eff
                   Call gpu_stab_exchange(NST, nf_eff, .true., walker%udvst(NST, nf_eff))
@@ -118,6 +120,7 @@ Module qmc_sweep_mod
                NVAR = 1
                IF (NTAU1 .GT. LTROT/2) NVAR = 2
                Call gpu_stab_recompute(walker, NVAR)
+               tm_acc(4) = tm_acc(4) + tm_now() - t_st0
             else
 #endif
             CALL WRAPUR(NT1, NTAU1, walker%udvr)
@@ -178,7 +181,7 @@ Module qmc_sweep_mod
     Subroutine Sweep_down(walker)
       Type (qmc_walker_t), intent(inout) :: walker
       Integer :: NST, NTAU, NTAU1, NT, NT1, NVAR, nf_eff
-      Real (Kind=Kind(0.d0)) :: Mc_step_weight
+      Real (Kind=Kind(0.d0)) :: Mc_step_weight, t_st0
 
       Call Reset_udv(walker%udvl, 'l')
 #ifdef ALF_GPU
@@ -226,6 +229,7 @@ Module qmc_sweep_mod
             NT1 = walker%Stab_nt(NST+1)
 #ifdef ALF_GPU
             If (gpu_stab_on) then
+               t_st0 = tm_now()
                CALL gpu_stab_wrapul(NT1, NTAU1)
                do nf_eff = 1,N_FL_eff
                   ! with Ltau = 1 the new udvst(NST) is also copied to the host object (read by TAU_M)
@@ -234,6 +238,7 @@ Module qmc_sweep_mod
                NVAR = 1
                IF (NTAU1 .GT. LTROT/2) NVAR = 2
                Call gpu_stab_recompute(walker, NVAR)
+               tm_acc(4) = tm_acc(4) + tm_now() - t_st0
                ! projector: the host Tau_p below reads udvr and GR (udvst came over at the exchange)
                IF( get_Ltau() == 1 .and. Projector .and. walker%Stab_nt(NST)<=THTROT+1 .and. THTROT+1<walker%Stab_nt(NST+1) ) then
                   Call gpu_stab_export_r(walker%udvr)

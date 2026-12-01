@@ -155,7 +155,7 @@ Module gpu_state_mod
   Public :: V_U, V_M, V_E, V_g, V_phi4, v_sstart, v_seg, v_hasnd, V_NMAX, v_nd
   Public :: G_d, g_dev_ok, g_host_ok, udv_U, udv_V, udv_D, udv_L, udw_U, udw_V, udw_D, udw_L
   Public :: GT0_d, G0T_d, GTT_d, scr_c, scr_vec, scr_r, scr_work, scr_ipiv
-  Public :: upd_cnt
+  Public :: upd_cnt, tm_acc, tm_now
   ! ticket 212: the single reader of every ALF_GPU_* variable (all other GPU files only call these)
   Public :: gpu_env_get, gpu_env_is, gpu_env_int, gpu_env_check
 
@@ -216,6 +216,9 @@ Module gpu_state_mod
   ! 3 site-wrap launches, 4 update launches, 5 ratio-block D->H elements, 6 field H->D scalars, 7 interim G H->D copies,
   ! 8 interim G D->H copies, 9 interim bytes (both directions), 10 WRAPGRUP/DO calls
   Integer(int64) :: upd_cnt(10) = 0
+  ! R&D wall-clock accumulators (s) of the host call sites: 1 WRAPGRUP/DO, 2 blk_begin, 3 blk_end, 4 stabilisation (qmc_sweep), 5 observables,
+  ! 6 flush_all; tm_now() = system_clock in seconds (no device sync is added: device waits show up in the call that waits)
+  Real (Kind=Kind(0.d0)) :: tm_acc(10) = 0.d0
 
   Character (len=256) :: info_file = 'info'
   Logical :: info_root = .true.
@@ -1573,7 +1576,17 @@ Contains
          & ', field H->D scalars ', upd_cnt(6), ', on-demand G copies H->D ', upd_cnt(7), ' and D->H ', upd_cnt(8), &
          & ' (', upd_cnt(9), ' bytes)'
     call info_line(line)
+    write(line,'(A,6F10.2)') 'GPU host wall s: WRAPGRUP/DO, blk_begin, blk_end, stabilisation, observables, flush_all ', tm_acc(1:6)
+    call info_line(line)
   end subroutine report_update_counts
+
+  Function tm_now() result(t)
+    Implicit none
+    Real (Kind=Kind(0.d0)) :: t
+    Integer(int64) :: c, r
+    call system_clock(c, r)
+    t = dble(c)/dble(r)
+  end function tm_now
 
 !--------------------------------------------------------------------
   Subroutine report_layout()

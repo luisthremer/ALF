@@ -18,8 +18,7 @@ export OMP_NUM_THREADS=${OMP_NUM_THREADS:-3}
 export ZEX_NUMBER_OF_CCS=0:$PPT,1:$PPT,2:$PPT,3:$PPT,4:$PPT,5:$PPT,6:$PPT,7:$PPT
 S=$HOME/walker/scripts; R=$SCRATCH/walker/run_$SLURM_JOB_ID; mkdir -p $R
 ST=$HOME/walker/base/Scripts_and_Parameters_files/Start
-for nb in $NBA $NBB; do
-  python3 $S/wbench.py $EXE $R/nb$nb $ST $L $TILES $PPT $NW $NSW $nb $XTRA
-done
-echo "== info of t0_p0 (NBin=$NBB)"; grep -h -i "CPU Time\|GPU\|Precision\|Accept" $R/nb$NBB/t0_p0/info | head -40
-tail -3 $R/nb$NBB/t0_p0/stdout
+python3 $S/wbench.py $EXE $R $ST $L $TILES $PPT $NW $NSW $NBB $XTRA
+echo "== bin wall times (all processes)"; grep -H "Bin wall time" $R/t*_p*/stdout
+grep -h "Precision\|Acceptance  " -A1 $R/t0_p0/info | head
+if [ -n "$PERF" ]; then perf report -i $R/t0_p0/perf.data --no-children --stdio 2>/dev/null | grep -v "^#" | grep "%" | head -50; fi

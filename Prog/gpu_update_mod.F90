@@ -74,7 +74,7 @@ Module gpu_update_mod
   Use Control, only: Control_upgrade, Control_upgrade_eff
   Use Random_Wrap, only: ranf_wrap
   Use Natural_Constants, only: Eps_small
-  Use gpu_state_mod, only: g_d, g_dev_ok, g_host_ok, gpu_active, gpu_env_is, info_line, nsigma_d, scr_vec, &
+  Use gpu_state_mod, only: tm_acc, tm_now, g_d, g_dev_ok, g_host_ok, gpu_active, gpu_env_is, info_line, nsigma_d, scr_vec, &
        & upd_cnt, v_exp, v_meta, v_type, v_nmax, v_nd
   Use MyMats, only: Det
 #if defined(ALF_LA_HIP)
@@ -810,8 +810,10 @@ Contains
     Complex (Kind=Kind(0.d0)) :: HS_New
     Real (Kind=Kind(0.d0)) :: T0_proposal, T0_Proposal_ratio, S0_ratio
     Logical :: Acc, toggle1, fast_lr, bm
+    Real (Kind=Kind(0.d0)) :: t_w0
 
     upd_cnt(10) = upd_cnt(10) + 1
+    t_w0 = tm_now()
     fast_lr = gpu_lr_fast()
     bm = gpu_lr_blockmode()
     NTAU1 = NTAU + 1
@@ -873,6 +875,7 @@ Contains
     ! G leaves at m = Size(Op_V,1) (KNOWN_ISSUES.md, H5)
     call gpu_placegr(m, Size(Op_V,1), ntau1)
     call g_out(GR)
+    tm_acc(1) = tm_acc(1) + tm_now() - t_w0
   end Subroutine gpu_wrapgrup
 
 !--------------------------------------------------------------------
@@ -889,8 +892,10 @@ Contains
     Complex (Kind=Kind(0.d0)) :: HS_New
     Real (Kind=Kind(0.d0)) :: T0_proposal, T0_Proposal_ratio, S0_ratio
     Logical :: Acc, toggle1, fast_lr, bm
+    Real (Kind=Kind(0.d0)) :: t_w0
 
     upd_cnt(10) = upd_cnt(10) + 1
+    t_w0 = tm_now()
     fast_lr = gpu_lr_fast()
     bm = gpu_lr_blockmode()
     call g_in(GR)
@@ -951,6 +956,7 @@ Contains
        call gpu_mmthr_m1(G_d(1,1,nf), Ndim, Ndim, nf, ntau)
     enddo
     call g_out(GR)
+    tm_acc(1) = tm_acc(1) + tm_now() - t_w0
   end Subroutine gpu_wrapgrdo
 
 

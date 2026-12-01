@@ -74,7 +74,7 @@ Module gpu_lowrank_mod
 #if defined(ALF_LA_HIP)
   Use alf_hipk_mod, only: hk_enabled, hk_blk_gather, hk_blk_scale, hk_sub_flush_gather, hk_dly_gpp, hk_dly_wrap
 #endif
-  Use gpu_state_mod, only: g_d, info_line, nsigma_d, scr_c, upd_cnt, v_exp, v_meta, v_type, v_nmax, v_nd
+  Use gpu_state_mod, only: tm_acc, tm_now, g_d, info_line, nsigma_d, scr_c, upd_cnt, v_exp, v_meta, v_type, v_nmax, v_nd
   Use gpu_wrap_mod, only: gpu_Vop_wrap, k_nd_rows
 #if defined(ALF_LA_ONEMKL)
   Use iso_c_binding, only: c_ptr, c_int, c_int64_t, c_intptr_t, c_double, c_loc, c_f_pointer, c_associated, c_null_ptr
@@ -1684,10 +1684,12 @@ Contains
   Subroutine blk_begin(v1, dv, b)
     Implicit none
     Integer, intent(in) :: v1, dv, b
+    Real (Kind=Kind(0.d0)) :: t_b0
     Integer :: fl, nf, a, v, nfm(2)
 #if defined(ALF_LA_ONEMKL)
     Logical :: pfhit
 #endif
+    t_b0 = tm_now()
     call blk_alloc()
     blk_open = .true.; blk_v1 = v1; blk_dv = dv; blk_b = b; blk_cnt = 0
     do fl = 1, N_FL_eff
@@ -1754,6 +1756,7 @@ Contains
     enddo
     n_blocks = n_blocks + 1
     upd_cnt(3) = upd_cnt(3) + 1
+    tm_acc(2) = tm_acc(2) + tm_now() - t_b0
   end subroutine blk_begin
 
 !> block end: scalings of G0, flush of M, field values to the device
@@ -1763,11 +1766,14 @@ Contains
   Subroutine blk_end(t)
     Implicit none
     Integer, intent(in) :: t
+    Real (Kind=Kind(0.d0)) :: t_e0
     Integer :: fl, nf, a, k, b, m, v, vmin, vmax, nfm(2), kk
     b = blk_b
+    t_e0 = tm_now()
 #if defined(ALF_LA_ONEMKL)
     if (ab_on .and. ab_fuse > 0) then
        call blk_end_fuse(t)
+       tm_acc(3) = tm_acc(3) + tm_now() - t_e0
        return
     endif
 #endif
@@ -1836,6 +1842,7 @@ Contains
 #endif
     upd_cnt(6) = upd_cnt(6) + 1
     blk_open = .false.; blk_cnt = 0
+    tm_acc(3) = tm_acc(3) + tm_now() - t_e0
   end subroutine blk_end
 
 #if defined(ALF_LA_ONEMKL)
