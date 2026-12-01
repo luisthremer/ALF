@@ -1,0 +1,232 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=2.3cm]{geometry}
+\usepackage{amsmath,amssymb,bm}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{hyperref}
+\usepackage{xcolor}
+\newcommand{\Lt}{L_\tau}
+\newcommand{\dt}{\Delta\tau}
+\newcommand{\code}[1]{\texttt{#1}}
+
+\title{Exact $U=0$ response to the space-time point defect\\
+and the finite-size temperature $T^*(L)$}
+\author{Written by Claude (AI) for the QCF production, 1 December 2026; not yet reviewed}
+\date{ALF branch \code{production-QCF-pinning}, code state 18252c6b}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+For the half-filled square lattice with $\pi$ flux and Jakob's space-time point defect ($h_0=1$, $\dt=0.1$)
+we compute the magnetic response $\chi_m(\bm q=(\pi,\pi),\omega=0)$ exactly at $U=0$, using ALF's own
+discretisation (symmetric Trotter splitting of the one-slice pin, dense hopping, ALF's measurement).
+The result agrees with ALF runs at $U=0$ to $\le 1.4\times10^{-13}$. From a scan over $L=4\dots384$
+and $T=2.5\dots0.02$ we determine the temperature $T^*(L)$ below which $\chi_m(L)$ deviates from the
+thermodynamic limit by more than $1\,\%$, $0.1\,\%$ and $0.01\,\%$. All three follow power laws,
+$T^*_{1\%}=6.35\,L^{-1.34}$, $T^*_{0.1\%}=8.07\,L^{-1.24}$, $T^*_{0.01\%}=10.3\,L^{-1.19}$.
+The production choice $\beta=L$ lies below $T^*_{1\%}$ for all $L\le 64$.
+\end{abstract}
+
+\section{Model and parameters}
+Parameters of the reference set (\code{jakob\_params}): square lattice $L\times L$, \code{ham\_T}$=t=1$,
+\code{ham\_chem}$=0$, $N_\text{FL}=2$, $N_\text{SUN}=2$ (one colour per flavour after ALF divides by $N_\text{FL}$),
+\code{N\_Phi}$=L^2/2$ ($\pi$ flux per plaquette), \code{Phi\_X}$=$\code{Phi\_Y}$=0$, \code{Dtau}$=0.1$,
+\code{Checkerboard}$=$\code{Symm}$=$\code{.T.}, \code{ham\_h0}$=1$; here \code{ham\_U}$=0$, \code{Mz} is irrelevant.
+$\Lt=\beta/\dt$ is the number of time slices.
+
+\section{What ALF computes}\label{sec:alf}
+All statements in this section were read from the code; file names are relative to \code{Prog/}.
+
+\paragraph{Hopping.} With $h_0\neq0$ and $N_\text{FL}=2$, \code{Hamiltonians/Hamiltonian\_Hubbard\_smod.F90}
+(\code{Ham\_Hop}) does \emph{not} call \code{Predefined\_Hoppings\_set\_OPT}. It builds \code{Op\_T(1,nf)}
+as the dense $L^2\times L^2$ matrix $T_{ij}=-t\,Z_{ij}$, where $Z_{ij}$ is the phase from
+\code{Generic\_hopping} (\code{Predefined\_Hop\_mod.F90}): Landau gauge with $B=N_\Phi/L^2=1/2$,
+$Z=\exp[-2\pi i B\,\Delta x\,(y_i+y_j)/2]$ plus the boundary term $\exp[2\pi i B\,N_2L\,(x_j'+N_1L)]$ when
+the bond crosses the boundary ($x_j'$ the wrapped coordinate, $N_{1,2}$ the winding numbers from \code{npbc}).
+\code{Checkerboard} is therefore ignored. $\code{Op\_T(1)\%g}=-\dt$, so $H\equiv e^{-\dt T}$.
+
+\paragraph{Pin.} \code{Op\_T(2,nf)} is diagonal with $O_{pp}=-h_0$ (flavour 1) and $+h_0$ (flavour 2) at
+\code{pin\_site}$=N/2-L/2$, which is the origin $(0,0)$ of ALF's lattice (coordinates in $(-L/2,L/2]$, \code{list} ordered
+with $x$ outer, $y$ inner). It is time dependent: $g_t(1)=-1$, $g_t(t)=0$ otherwise, and it is handled by
+\code{OpT\_time\_dependent.F90}. With \code{Symm}$=$\code{.T.}, the multiplication on slice $t$ uses
+\begin{equation}
+  g_\text{eff}(t)=\tfrac12\bigl[g_t(t)+g_t(t-1)\bigr],\qquad t-1\equiv\Lt \text{ for } t=1,
+\end{equation}
+so the pin becomes two \emph{half pins} $P_\sigma=e^{\pm h_0/2}$ (at site $p$) on slices 1 and 2.
+\code{Hop\_mod\_mmthr} applies the elements from last to first, so $B_t = H\,P_t$ (the interaction is the identity at $U=0$).
+
+\paragraph{Green function and measurement.} $G(n)=(1+B_n\cdots B_1B_{\Lt}\cdots B_{n+1})^{-1}$.
+Before \code{Obser} the sweep calls \code{Hop\_mod\_Symm}, which for each element (last to first) applies
+the adjoint action: for the pin $Q_n=e^{\frac12 g_t(n)O}$ (raw $g_t$, not $g_\text{eff}$; $n=0$ uses $g_t(\Lt)$),
+for the hopping $H^{1/2}$. Hence $\tilde G(n)=H^{1/2}Q_n\,G(n)\,Q_n^{-1}H^{-1/2}$ with $Q_1=P$, $Q_{n\neq1}=1$.
+Collecting the factors gives one formula for all slices,
+\begin{equation}\label{eq:word}
+  \boxed{\;\tilde G_\sigma(n)=\Bigl(1+H^{\,n-\frac12}\,P_\sigma\,H\,P_\sigma\,H^{\,\Lt-n-\frac12}\Bigr)^{-1},\qquad n=1,\dots,\Lt\;}
+\end{equation}
+and $\tilde G(0)=\tilde G(\Lt)$. Reading the product as imaginary-time evolution, the two half pins sit at
+$\pm\dt/2$ around $\tau=0$: the defect is centred at $\tau=0$.
+
+\paragraph{Observable.} \code{SpinZ\_localtau} (\code{Obs\_local(2)}, channel \code{P}) accumulates
+$m_r(n)=\tilde G^{c}_1(r,r)-\tilde G^{c}_2(r,r)=\tilde G_2(r,r)-\tilde G_1(r,r)$ at time index $n+1$,
+$n=0\dots\Lt$. Up and down sweeps visit $n=1\dots\Lt-1$ twice and $n=0,\Lt$ once each with weight 2; the normalisation
+counts the visits of $n=\Lt/2$, so the stored value is exactly $\langle m_r(\tau_n)\rangle_h$, $\tau_n=n\dt$.
+
+\section{Exact method}\label{sec:method}
+\subsection{Rank-2 update}
+Write $P=1+c\,|p\rangle\langle p|$ with $c_\sigma=e^{\pm h_0/2}-1$. With $a=n-\frac12$, $b=\Lt-n-\frac12$ ($a+b=\Lt-1$),
+\begin{equation}
+ H^aPHPH^b = H^{\Lt} + X Y,\quad
+ X=\bigl(H^a|p\rangle,\;H^{a+1}|p\rangle\bigr),\quad
+ Y=\begin{pmatrix} c\langle p|H^{b+1}+c^2 h_{pp}\langle p|H^{b}\\ c\langle p|H^{b}\end{pmatrix},
+\end{equation}
+$h_{pp}=\langle p|H|p\rangle$. With the free Green function $G_0=(1+H^{\Lt})^{-1}$, Woodbury gives
+\begin{equation}
+ \tilde G(n)=G_0-\sum_{i,j=1}^{2}|g_i\rangle\,(K^{-1})_{ij}\,\langle\gamma_j|,\qquad
+ |g_i\rangle=G_0X_i,\quad \langle\gamma_j|=Y_jG_0,\quad K_{ji}=\delta_{ji}+Y_jG_0X_i .
+\end{equation}
+Every vector is a function of $T$ applied to $|p\rangle$, through
+\begin{equation}
+ F_x(\varepsilon)=\frac{e^{-x\varepsilon}}{1+e^{-\beta\varepsilon}}
+ =\begin{cases} e^{-x\varepsilon}/(1+e^{-\beta\varepsilon}) & \varepsilon\ge0\\ e^{(\beta-x)\varepsilon}/(1+e^{\beta\varepsilon}) & \varepsilon<0\end{cases},
+ \qquad -\dt\le x\le\beta+\dt,
+\end{equation}
+which is bounded, so no stabilisation is needed for any $\beta$. $K$ does not depend on $n$
+(it contains only $\langle p|F_{x}|p\rangle$ with $x=(\Lt-1)\dt,\Lt\dt,(\Lt+1)\dt$).
+
+\subsection{Staggered sum}
+At $\bm q=(\pi,\pi)$ we need $C(\tau_n)=\sum_r(-1)^{x+y}m_r(\tau_n)$. The free part $G_0$ is the same for both flavours and cancels, so
+\begin{equation}
+ C(\tau_n)=\Lambda_1(n)-\Lambda_2(n),\qquad
+ \Lambda_\sigma(n)=\sum_{ij}(K_\sigma^{-1})_{ij}\,\langle\gamma_j|S|g_i\rangle,\quad S=\mathrm{diag}\bigl((-1)^{x+y}\bigr),
+\end{equation}
+and each term is of the form $\langle p|F_u(T)\,S\,F_v(T)|p\rangle$.
+
+\subsection{Momentum space}
+Densities are gauge invariant, so we may replace ALF's Landau gauge by any gauge with the same fluxes through all plaquettes and the same
+Wilson loops around the torus. We use $x$-bonds $-t$ and $y$-bonds $-t(-1)^x$ (2$\times$1 magnetic cell, orbital $\alpha=x\bmod2$,
+plane waves with site-position phases). The Bloch matrix is
+\begin{equation}
+ h(\bm k)=-2t\begin{pmatrix}\cos k_y & \cos k_x\\ \cos k_x & -\cos k_y\end{pmatrix},\qquad
+ k_x=\tfrac{2\pi m}{L},\ m<\tfrac L2,\quad k_y=\tfrac{2\pi n}{L},\ n<L ,
+\end{equation}
+with $\varepsilon_\pm=\pm2t\sqrt{\cos^2k_x+\cos^2k_y}$ and $N_c=L^2/2$ cells. The staggering acts as
+$S:\ (k_x,k_y,\alpha)\mapsto(k_x,k_y+\pi)$ with $\sigma_z$ on the orbitals. With $f^{(\bm k)}_u=U_{\bm k}F_u(E_{\bm k})U_{\bm k}^\dagger e_0$,
+\begin{equation}
+ \langle p|F_u S F_v|p\rangle=\frac1{N_c}\sum_{\bm k}\bigl(f^{(\bm k+\pi\hat y)}_u\bigr)^{T}\sigma_z\,f^{(\bm k)}_v .
+\end{equation}
+The cost is $O(L^2\Lt)$: $L=256$, $\beta=50$ takes 14\,s on a laptop.
+Whether the simple gauge has the same Wilson loops as ALF's was checked numerically: the results agree with ALF for
+$L=4,6,8$ (i.e.\ $L\equiv0$ and $2\bmod4$), Table~\ref{tab:val}.
+
+\subsection{Symmetry $C(\tau)=C(\beta-\tau)$}
+Transposing the word in Eq.~\eqref{eq:word} exchanges $a\leftrightarrow b$, i.e.\ $n\leftrightarrow\Lt-n$, and replaces $T$ by $T^{*}$.
+For $\pi$ flux $T^*$ is a gauge transform of $T$, and the diagonal of $(1+W)^{-1}$ equals that of $(1+W^T)^{-1}$. Therefore
+$C(\tau_n)=C(\tau_{\Lt-n})$ exactly (numerically $\le10^{-16}$). The scan uses this to compute only $n\le\Lt/2$.
+
+\section{Definitions of $\chi_m$}
+The definition is not settled; both are kept. At $(\pi,\pi)$, $e^{\pm i\bm q\cdot\bm r}=(-1)^{x+y}$ in ALF's coordinates, so the sign of the
+Fourier exponent does not matter.
+\begin{align}
+ \chi_a&=\sum_{n=0}^{\Lt-1}C(\tau_n) \quad\text{(plain sum over $r$ and all distinct slices, no $\dt$)},\\
+ \chi_b&=2\dt\sum_{n=0}^{\Lt/2-1}\tfrac12\bigl[C(\tau_n)+C(\tau_{n+1})\bigr].
+\end{align}
+$\chi_b$ is what \code{ana\_tau} (\code{Analysis/ana\_mod.F90}, channel \code{PH}, called from \code{ana\_localtau\_mod.F90})
+writes into \code{SpinZlocal\_tauJK}: Fourier transform with $e^{-i\bm q\cdot\bm r}$, $L_\text{t,eff}=\Lt/2+1$, trapezoid over the raw bins on
+$[0,\beta/2]$, times 2 (\code{PartHole}) and $\dt$. Because of the symmetry above,
+\begin{equation}
+ \chi_b=\dt\,\chi_a\quad\text{exactly}
+\end{equation}
+(checked to $10^{-15}$ for all rows). Relative deviations and $d\log\chi/d\log T$ are therefore identical for both.
+
+\section{Validation against ALF}
+CPU build of the same commit (GNU, noMPI, \code{-DOBS\_LEGACY}, no HDF5) in a scratch copy; parameters as above with
+\code{ham\_U}$=0$, \code{Mz}$=$\code{.F.}, \code{NBin}$=2$, \code{NSweep}$=1$, \code{Ltau}$=0$.
+\begin{table}[h]\centering
+\begin{tabular}{lccc}\toprule
+case & $\max_n|C_\text{ALF}-C_\text{exact}|$ & $\max_{r,n}|m_\text{ALF}-m_\text{dense}|$ & ALF Precision Green max\\\midrule
+$L=4$, $\beta=4$, $N_\Phi=8$ & $5.7\times10^{-14}$ & $3.0\times10^{-12}$ & $2.9\times10^{-14}$\\
+$L=6$, $\beta=3$, $N_\Phi=18$ & $7.4\times10^{-14}$ & $2.1\times10^{-13}$ & $3.1\times10^{-14}$\\
+$L=8$, $\beta=8$, $N_\Phi=32$ & $1.4\times10^{-13}$ & ($1.8\times10^{-7}$, see text) & $4.9\times10^{-14}$\\\bottomrule
+\end{tabular}
+\caption{Validation. ``dense'' is a brute-force product of the $B$ matrices in ALF's own gauge (no stabilisation,
+hence the $10^{-7}$ at $\beta=8$); ``exact'' is the momentum-space method. The ALF \code{SpinZlocal\_tauJK} file itself
+was not produced (needs an HDF5 build).}\label{tab:val}
+\end{table}
+
+\section{Results}
+Scan: $L=4,8,\dots,40,48,56,64,80,96,128,192,256,384$; 36 temperatures, $\Lt$ even, log-spaced from $\beta=0.4$ to $50$
+($T=2.5\dots0.02$). Reference $\chi_\infty=\chi_{L=384}$: $|\chi_{256}-\chi_{384}|/\chi_{384}\le1.1\times10^{-5}$ over all $T$,
+and $|\chi_{384}-\chi_{512}|=6\times10^{-9}$ at $\beta=39.4$.
+The bulk curve rises from $\chi_a=1.827$ at $T=2.5$ to $3.742$ ($T=1$), $5.041$ ($T=0.5$) and saturates at $6.160$ ($T=0.02$),
+Fig.~\ref{fig:chi}. Below $T^*(L)$ the finite system rises above it.
+
+\begin{figure}[h]\centering
+\includegraphics[width=0.49\textwidth]{fig/fig_chi_vs_T.png}\hfill
+\includegraphics[width=0.49\textwidth]{fig/fig_dlogchi_dlogT.png}
+\caption{Left: $\chi_a$ vs $T$ for all $L$ ($\chi_b=\dt\chi_a$). Right: $d\log\chi/d\log T$. At $U=0$ the bulk value tends to 0
+(finite $\chi$ of free Dirac fermions); finite size pushes it towards $-1$, so finite-size effects can mimic the $-1$ expected in the
+quantum-critical fan.}\label{fig:chi}
+\end{figure}
+
+\paragraph{Definition of $T^*$.} For $\varepsilon=10^{-2},10^{-3},10^{-4}$, $T^*(L)$ is the highest temperature, scanning down from
+$T=2.5$, at which $|\chi_L-\chi_\infty|/\chi_\infty$ first exceeds $\varepsilon$, interpolated linearly in $\log T$ and $\log$ (deviation)
+between grid points. It is computed from $\chi_m$ itself, not from the log derivative.
+
+\begin{table}[h]\centering
+\begin{tabular}{rccccccc}\toprule
+$L$ & $T^*_{1\%}$ & $T^*_{0.1\%}$ & $T^*_{0.01\%}$ & $\beta^*_{1\%}$ & $\beta^*_{0.1\%}$ & $\beta^*_{0.01\%}$\\\midrule
+4 & 1.12 & 1.98 & $>2.5$ & 0.89 & 0.51 & $<0.4$\\
+8 & 0.388 & 0.648 & 0.971 & 2.58 & 1.54 & 1.03\\
+12 & 0.224 & 0.369 & 0.531 & 4.47 & 2.71 & 1.88\\
+16 & 0.153 & 0.256 & 0.365 & 6.52 & 3.90 & 2.74\\
+20 & 0.115 & 0.195 & 0.278 & 8.73 & 5.14 & 3.60\\
+24 & 0.0900 & 0.156 & 0.224 & 11.1 & 6.41 & 4.47\\
+28 & 0.0734 & 0.130 & 0.187 & 13.6 & 7.72 & 5.35\\
+32 & 0.0613 & 0.110 & 0.160 & 16.3 & 9.08 & 6.26\\
+36 & 0.0523 & 0.0955 & 0.140 & 19.1 & 10.5 & 7.17\\
+40 & 0.0453 & 0.0841 & 0.123 & 22.1 & 11.9 & 8.10\\
+48 & 0.0352 & 0.0674 & 0.100 & 28.4 & 14.8 & 9.99\\
+56 & 0.0284 & 0.0558 & 0.0838 & 35.2 & 17.9 & 11.9\\
+64 & 0.0235 & 0.0474 & 0.0718 & 42.6 & 21.1 & 13.9\\
+80 & $<0.02$ & 0.0360 & 0.0555 & $>50$ & 27.8 & 18.0\\
+96 & $<0.02$ & 0.0287 & 0.0449 & $>50$ & 34.8 & 22.3\\
+128 & $<0.02$ & 0.0200 & 0.0322 & $>50$ & 50.0 & 31.1\\
+192 & $<0.02$ & $<0.02$ & 0.0200 & $>50$ & $>50$ & 50.0\\\bottomrule
+\end{tabular}
+\caption{$T^*(L)$ and $\beta^*=1/T^*$. Data in \code{data/Tstar.csv}.}\label{tab:tstar}
+\end{table}
+
+\paragraph{Fits} (least squares in $\log$-$\log$, $L\ge8$, points inside the grid):
+\begin{equation}
+ T^*_{1\%}=6.35\,L^{-1.34}\ (L\le64),\qquad T^*_{0.1\%}=8.07\,L^{-1.24}\ (L\le128),\qquad T^*_{0.01\%}=10.3\,L^{-1.19}\ (L\le192).
+\end{equation}
+A pure $1/L$ law does not fit: $T^*_{1\%}L$ falls from 3.1 ($L=8$) to 1.5 ($L=64$). Rule at $U=0$: data for size $L$ are free of
+finite-size effects at level $\varepsilon$ for $\beta<\beta^*_\varepsilon(L)$, i.e.\ $\beta<0.157\,L^{1.34}$ (1\,\%),
+$0.124\,L^{1.24}$ (0.1\,\%), $0.097\,L^{1.19}$ (0.01\,\%). The production choice $\beta=L$ is above $\beta^*_{1\%}$ for every computed
+$L$ (by a factor 3 at $L=8$, 1.5 at $L=64$); the extrapolated lines would cross only near $L\approx230$.
+
+\begin{figure}[h]\centering
+\includegraphics[width=0.49\textwidth]{fig/fig_Tstar.png}\hfill
+\includegraphics[width=0.49\textwidth]{fig/fig_usable_beta.png}
+\caption{Left: $T^*(L)$ for 1\,\% and 0.1\,\% with fits. Right: usable $\beta$ per $L$ (only the computed grid $\beta\le50$),
+bands for 0.01, 0.1, 1\,\%, production line $\beta=L$.}\label{fig:usable}
+\end{figure}
+
+\section{Open points}
+\begin{itemize}
+ \item Definition of $\chi_m$ (with or without $\dt$; plain sum vs trapezoid): open. At $(\pi,\pi)$ they differ only by $\dt$.
+ \item $T^*$ holds at $U=0$. Interactions change the velocity and, near the critical point, the correlation length; a test at
+       $U=5.25$ on Helma (CPU) is the next step.
+ \item Not checked: ALF's HDF5 analysis output \code{SpinZlocal\_tauJK} directly; the GPU path against these numbers.
+ \item The $T$ grid ends at $\beta=50$, so $T^*_{1\%}$ for $L\ge80$ is only bounded.
+\end{itemize}
+
+\section*{Files}
+In \code{docs/ai/chi\_U0\_exact/}: this report, \code{code/} (\code{chi\_u0.py}: ALF conventions, dense brute force in ALF's gauge, fast
+method; \code{validate.py}, \code{read\_alf.py}; \code{scan.py}, \code{analyze.py}, \code{plot\_usable.py}), \code{data/}
+(\code{chi\_table.csv}: $L,\Lt,\beta,T,\chi_a,\chi_b,C(0),C(\beta/2)$; \code{Tstar.csv}, \code{Tstar\_fits.csv}, \code{dlogchi.csv}) and
+\code{fig/}. The working copy is \code{\textasciitilde/Documents/\_WORK/Projects/QCF/chi\_U0\_exact/}. Python: numpy, matplotlib (the scripts expect \code{data/} next to them, as in the working copy).
+\code{chi\_table.csv} also holds 98 rows with $\beta>50$ ($L\le64$) from a stopped extension; \code{analyze.py} ignores them.
+
+\end{document}
