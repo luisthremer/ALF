@@ -68,3 +68,17 @@ CPU values unchanged (CPU path not touched).
 | t-V | 0, 1 | FT-AFQMC | not measured | not measured | not measured | not measured | not measured | not measured | not measured |
 
 Other layouts, Kondo Ltau=0 L=24: w2t7 2.12 (8537 sweeps/h), w8t1 1.79 (7201 sweeps/h). Single runs.
+
+### Block 3: 2026-12-01, build 05672869 (cm/dev/p2-13-submatrix, P2.13 native vertex-block kernel), SuperMUC-NG Phase 2
+
+Native SYCL kernel of the vertex-block loop (block state in SLM). Layout w4t3, 8 bins, GPU s/sweep per walker in brackets; speedup in
+front. Jobs 569304 (L = 16 / 24 / 32, Kondo L = 24), 569305 (tV L = 40). Same harness, bff09867 measured again for tV in the same
+session (jobs 569214, 569335): tV 0.16 (5.84), 0.40 (16.68), 0.72 (61.82), 1.07 at L = 16 / 24 / 32 / 40. CPU values unchanged.
+
+| Model | Ltau | Method | L=12 | L=16 | L=20 | L=24 | L=28 | L=32 | L=40 |
+|---|---|---|---|---|---|---|---|---|---|
+| Kondo | 0 | FT-AFQMC | not measured | not measured | not measured | 3.20 (8.96) | not measured | not measured | not measured |
+| t-V | 0 | FT-AFQMC | not measured | 0.24 (3.85) | not measured | 0.54 (12.43) | not measured | 0.82 (54.75) | 1.19 (104.93) |
+| Kondo, t-V | 1 | FT-AFQMC | not measured | not measured | not measured | not measured | not measured | not measured | not measured |
+
+Single runs.
