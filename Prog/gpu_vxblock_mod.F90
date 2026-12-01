@@ -122,8 +122,10 @@ Contains
        ok = gpu_upd .and. lr_mode == 0 .and. Lowrank_device_auto_std()
        ok = ok .and. .not. gpu_env_is('ALF_GPU_VXB', '0')
        hn = str_to_upper(get_ham_name())
-       ok = ok .and. (trim(hn) == 'KONDO' .or. trim(hn) == 'TV')       ! ham%S0 = 1: proposals of a pass are independent
-       ok = ok .and. .not. reconstruction_needed .and. N_FL_eff == N_FL .and. N_FL <= 2
+       ! proposals of a pass are drawn up front: valid while ham%S0 is S0_base (= 1, Kondo and tV define no S0) and flip depends
+       ! only on the vertex's own field.  A model with its own S0 must not be added here.
+       ok = ok .and. (trim(hn) == 'KONDO' .or. trim(hn) == 'TV')
+       ok = ok .and. .not. reconstruction_needed .and. N_FL_eff == N_FL .and. N_FL == 1   ! N_FL = 2 paths untested
        if (ok) then
           do nf = 1, N_FL
              do n = 1, size(Op_V,1)
@@ -137,6 +139,7 @@ Contains
           call gpu_env_int('ALF_GPU_VXB_NT', NTH)
           call gpu_env_int('ALF_GPU_VXB_DBG', DBG)      ! timing experiments only: 1 no wraps, 2 no decision, 4 no accept
           MB = max(MB, V_NMAX)
+          NTH = max(32, min(NTH, 1024))
           fault_upd = gpu_env_is('ALF_GPU_FAULT', 'upd')
           call vxb_alloc()
           vstate = 1
@@ -176,6 +179,7 @@ Contains
     !$omp target exit data map(delete: vn, vact, vacc, vpl, vex, vhs, vrw, bv, bS, bsz, ph_d)
     !$omp target exit data map(delete: Gs, Bm, KA, CT, RT, TC, BR, pv, WM, WI, kcd)
     deallocate(vn, vact, vacc, vpl, vex, vhs, vrw, bv, bS, bsz, ph_d, slot, Gs, Bm, KA, CT, RT, TC, BR, pv, WM, WI, kcd)
+    vstate = -1
   end subroutine gpu_vxb_finalize
 
 !--------------------------------------------------------------------
@@ -558,8 +562,10 @@ Contains
           if (w == 2) sl = 2 + vacc(v)
           dopart = (w == 1 .and. vact(v) == 1)
           any_w = dopart .or. (w == 1 .and. v < bv(2,b))
+          ! from the global WI, not the staged copy: at w = 2 a phase without a barrier must not read a buffer that a
+          ! faster thread already re-stages for vertex v + 2
           do fl = 1, nfl
-             if (sI(2,sl,fl,bf) /= 0) any_w = .true.
+             if (WI(2,sl,fl,v) /= 0) any_w = .true.
           enddo
           if (iand(fault/2, 1) == 1) any_w = (w == 1 .and. v < bv(2,b))
           if (any_w) then

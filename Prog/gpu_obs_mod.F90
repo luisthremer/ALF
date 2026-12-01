@@ -456,6 +456,19 @@ Contains
     N = o_N; Norb = o_Norb; NFL_ = o_NFL; NSUN = o_NSUN; dec = o_dec; sq3 = sqrt(3.d0)
     wr = real(ZW); wi = aimag(ZW)
     ! ---- scalars: GRC(i,j,nf) = delta_ij - G(j,i,nf)
+    if (o_kondo) then
+       ! P2.11: Kondo scalars (OpenMP kernels on every backend)
+       Zkin = (0.d0, 0.d0)
+       !$omp target teams distribute parallel do reduction(+:Zkin) private(i1,J1,nf,zc)
+       do k = 1, o_nk
+          i1 = hk_i(k); J1 = hk_j(k); nf = hk_f(k)
+          zc = -Gm(J1,i1,nf)
+          if (i1 == J1) zc = zc + (1.d0, 0.d0)
+          Zkin = Zkin + hk_c(k)*zc
+       enddo
+       Zkin = Zkin*dble(NSUN)
+       call kondo_scalars(nd, Gm, Zkin, ZP, ZS)
+    else
 #if defined(ALF_LA_HIP)
     if (hk_enabled()) then
        call hk_scalars(o_nk, hk_i, hk_j, hk_f, hk_c, N, Norb, NFL_, dec, nd, Gm, o_inv, o_uo, hsc)
@@ -473,9 +486,6 @@ Contains
        Zkin = Zkin + hk_c(k)*zc
     enddo
     Zkin = Zkin*dble(NSUN)
-    if (o_kondo) then
-       call kondo_scalars(nd, Gm, Zkin, ZP, ZS)
-    else
     Zpot = (0.d0, 0.d0)
     !$omp target teams distribute parallel do collapse(2) reduction(+:Zpot) private(i1,zc,zt)
     do I = 1, N
@@ -568,8 +578,37 @@ Contains
     Real (Kind=Kind(0.d0)), intent(in) :: ns, sq3, wr, wi
     Complex (Kind=Kind(0.d0)), intent(in) :: Gm(nd,nd,NFL)
     Integer :: m, imj, no, no2, I, J, i1, j1, nf
-    Complex (Kind=Kind(0.d0)) :: s1, s2, s3, z, zi, zj, zxy, zz, a, b, zs0
+    Complex (Kind=Kind(0.d0)) :: s1, s2, s3, z, zi, zj, zxy, zz, a, b, zs0, zw
 
+    zw = cmplx(wr,wi,kind(0.d0))
+    if (kind_k == 5 .and. o_fault) zw = zw*(1.d0 + 1.d-3)     ! negative control ALF_GPU_FAULT=obs also hits the dimer
+    if (kind_k == 5) then            ! P2.11: Kondo dimer (N_FL = 1, N_SUN = 2): OpenMP kernel on every backend (no vendor kind 5)
+       !$omp target teams distribute private(imj,no,no2,s1)
+       do m = 0, N*(Norb/2)*(Norb/2) - 1
+          imj = mod(m,N) + 1; no = mod(m/N,Norb/2) + 1; no2 = m/(N*(Norb/2)) + 1
+          s1 = (0.d0, 0.d0)
+          !$omp parallel do private(I,J) reduction(+:s1)
+          do I = 1, N
+             J = o_jc(I,imj)
+             s1 = s1 + dimer_n2(o_inv(I,no), o_inv(I,no+Norb/2), o_inv(J,no2), o_inv(J,no2+Norb/2), nd, Gm)
+          enddo
+          !$omp end parallel do
+          acc(imj,1,no,no2,k) = acc(imj,1,no,no2,k) + s1*zw
+       enddo
+       !$omp target teams distribute private(I,i1,j1,zs0)
+       do no = 1, Norb/2
+          zs0 = (0.d0, 0.d0)
+          !$omp parallel do private(I,i1,j1) reduction(+:zs0)
+          do I = 1, N
+             i1 = o_inv(I,no); j1 = o_inv(I,no+Norb/2)
+             ! Predefined_Obs_dimer0_eq, N_FL = 1, I /= M
+             zs0 = zs0 + ns*((0.5d0 - Gm(i1,i1,1))*(0.5d0 - Gm(j1,j1,1))) + (ns*ns)*((0.d0,0.d0) - Gm(j1,i1,1))*Gm(i1,j1,1)
+          enddo
+          !$omp end parallel do
+          acc0(no,k) = acc0(no,k) + zs0*zw
+       enddo
+       return
+    endif
 #if defined(ALF_LA_HIP)
     if (hk_enabled()) then
        call hk_corr(kind_k, k, N, Norb, NFL, ns, sq3, wr, wi, nd, Gm, o_jc, o_inv, acc, acc0)
@@ -644,31 +683,6 @@ Contains
                 zi = zi + ((1.d0, 0.d0) - Gm(i1,i1,nf))
              enddo
              zs0 = zs0 + zi*ns
-          enddo
-          !$omp end parallel do
-          acc0(no,k) = acc0(no,k) + zs0*cmplx(wr,wi,kind(0.d0))
-       enddo
-    elseif (kind_k == 5) then        ! P2.11: Kondo dimer (N_FL = 1, N_SUN = 2), c orbital no, f orbital no + Norb/2
-       !$omp target teams distribute private(imj,no,no2,s1)
-       do m = 0, N*(Norb/2)*(Norb/2) - 1
-          imj = mod(m,N) + 1; no = mod(m/N,Norb/2) + 1; no2 = m/(N*(Norb/2)) + 1
-          s1 = (0.d0, 0.d0)
-          !$omp parallel do private(I,J) reduction(+:s1)
-          do I = 1, N
-             J = o_jc(I,imj)
-             s1 = s1 + dimer_n2(o_inv(I,no), o_inv(I,no+Norb/2), o_inv(J,no2), o_inv(J,no2+Norb/2), nd, Gm)
-          enddo
-          !$omp end parallel do
-          acc(imj,1,no,no2,k) = acc(imj,1,no,no2,k) + s1*cmplx(wr,wi,kind(0.d0))
-       enddo
-       !$omp target teams distribute private(I,i1,j1,zs0)
-       do no = 1, Norb/2
-          zs0 = (0.d0, 0.d0)
-          !$omp parallel do private(I,i1,j1) reduction(+:zs0)
-          do I = 1, N
-             i1 = o_inv(I,no); j1 = o_inv(I,no+Norb/2)
-             ! Predefined_Obs_dimer0_eq, N_FL = 1, I /= M
-             zs0 = zs0 + ns*((0.5d0 - Gm(i1,i1,1))*(0.5d0 - Gm(j1,j1,1))) + (ns*ns)*((0.d0,0.d0) - Gm(j1,i1,1))*Gm(i1,j1,1)
           enddo
           !$omp end parallel do
           acc0(no,k) = acc0(no,k) + zs0*cmplx(wr,wi,kind(0.d0))
