@@ -203,6 +203,12 @@ Module gpu_stab_mod
   Logical, Save :: cqr_devpotrf = .false.
   Integer, Save :: cqr_nb = 64
   Integer, Save :: cq_info(1) = 0
+  ! RD: ALFRD_PROF=1 times the stabilisation parts (host clock after a taskwait; device calls are synchronous): wrap slices of
+  ! WRAPUR/WRAPUL, decompose, CGR.  prof_t: seconds, prof_n: calls.  Printed in gpu_stab_finalize.
+  Logical, Save :: prof_on = .false.
+  Real (Kind=Kind(0.d0)), Save :: prof_t(3) = 0.d0
+  Integer, Save :: prof_n(3) = 0
+  Integer (Kind=int64), Save :: prof_c0 = 0
 
 Contains
 
@@ -260,6 +266,8 @@ Contains
        write(line,'(A,I0)') 'RD: ALFRD_DEVPOTRF=1, CholeskyQR uses the device blocked Cholesky dev_potrf, block size ', cqr_nb
        call info_line(line)
     endif
+    call get_environment_variable('ALFRD_PROF', v)
+    prof_on = (trim(v) == '1')
     call get_environment_variable('ALFRD_POTRF_BENCH', v)
     if (trim(v) == '1') call potrf_bench()
 #endif
@@ -322,6 +330,11 @@ Contains
     Implicit none
     Character (len=256) :: line
 #if !defined(STABLOG)
+    if (prof_on) then
+       write(line,'(A,3(F10.3,A,I0,A))') 'RD prof [s] (calls): wrap slices ', prof_t(1), ' (', prof_n(1), ')  decompose ', &
+            & prof_t(2), ' (', prof_n(2), ')  CGR ', prof_t(3), ' (', prof_n(3), ')'
+       call info_line(line)
+    endif
     if (cqr_on) then
        block
          character(len=160) :: ln
@@ -612,8 +625,11 @@ Contains
     Integer :: nfe, nf
     do nfe = 1, s_nfe
        nf = Calc_Fl_map(nfe)
+       call prof_tic()
        call gpu_wrapur_slices(udw_U(1,1,2,nfe), s_N, s_nc(nfe), nf, ntau, ntau1)
+       call prof_toc(1)
        call decompose_slot('R', 2, nfe)
+       call prof_toc(2)
     enddo
   end subroutine gpu_stab_wrapur
 
@@ -624,8 +640,11 @@ Contains
     Integer :: nfe, nf
     do nfe = 1, s_nfe
        nf = Calc_Fl_map(nfe)
+       call prof_tic()
        call gpu_wrapul_slices(udw_U(1,1,1,nfe), s_N, s_nc(nfe), nf, ntau, ntau1)
+       call prof_toc(1)
        call decompose_slot('L', 1, nfe)
+       call prof_toc(2)
     enddo
   end subroutine gpu_stab_wrapul
 
@@ -996,6 +1015,28 @@ Contains
   end subroutine potrf_bench
 #endif
 
+  !> RD (ALFRD_PROF=1): start / stop the part timers; prof_toc(k) adds the time since the last tic or toc to part k
+  Subroutine prof_tic()
+    Implicit none
+    Integer (Kind=int64) :: c, cr
+    if (.not. prof_on) return
+    !$omp taskwait
+    call system_clock(c, cr)
+    prof_c0 = c
+  end subroutine prof_tic
+
+  Subroutine prof_toc(k)
+    Implicit none
+    Integer, intent(in) :: k
+    Integer (Kind=int64) :: c, cr
+    if (.not. prof_on) return
+    !$omp taskwait
+    call system_clock(c, cr)
+    prof_t(k) = prof_t(k) + dble(c - prof_c0)/dble(cr)
+    prof_n(k) = prof_n(k) + 1
+    prof_c0 = c
+  end subroutine prof_toc
+
   !> Stops the run after a failed LAPACK call of the stabilisation
   Subroutine lapack_fail(what, info)
     Implicit none
@@ -1149,12 +1190,14 @@ Contains
           !$omp target update to(st_Gt)
        endif
     endif
+    call prof_tic()
     if (s_proj) then
        call dev_cgrp(nfe)
     else
        call dev_cgr(nfe, nvar)
     endif
     call la_device_sync()                          ! (CUDA) cuSOLVER info of this stabilisation, before its results are used
+    call prof_toc(3)
     ! D->H: the phase (16 B)
     !$omp target update from(st_c(3:3))
     phase = st_c(3)
