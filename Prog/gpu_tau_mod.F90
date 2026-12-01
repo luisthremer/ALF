@@ -271,21 +271,25 @@ Contains
     Type (qmc_walker_t), intent(in) :: walker
     Integer :: nfe, NT, NT1, NTST, NST
     Real (Kind=Kind(0.d0)) :: Mc_step_Weight
+    Logical :: g00_same
 
     Mc_step_Weight = 1.d0
     call tau_begin(walker%GR)
-    call gpu_obs_tau_measure(0, GT0_d, G0T_d, G00_d, GTT_d, walker%PHASE, Mc_step_Weight)
+    call gpu_obs_tau_measure(0, GT0_d, G0T_d, G00_d, GTT_d, walker%PHASE, Mc_step_Weight, .false.)
+    g00_same = .true.                              ! G00 changes only in CGR2_2: its symmetrised copy is reused until then
     NST = 1
     do NT = 0, Ltrot - 1
        NT1 = NT + 1
        call tau_slice(NT1)
-       call gpu_obs_tau_measure(NT1, GT0_d, G0T_d, G00_d, GTT_d, walker%PHASE, Mc_step_Weight)
+       call gpu_obs_tau_measure(NT1, GT0_d, G0T_d, G00_d, GTT_d, walker%PHASE, Mc_step_Weight, g00_same)
+       g00_same = .true.
        if (walker%Stab_nt(NST) == NT1) then
           NTST = walker%Stab_nt(NST-1)
           call gpu_stab_wrapur(NTST, NT1)          ! WRAPUR(NTST, NT1, udvr) of TAU_M: device slot udvr, decompose, scale test
           do nfe = 1, t_nfe
              call tau_stab_cgr(nfe, NST)           ! CGR2_2 + the four precision checks
           enddo
+          g00_same = .false.
           NST = NST + 1
        endif
     enddo

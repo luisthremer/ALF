@@ -47,6 +47,17 @@ else()
   target_include_directories(54-gpu-tau PRIVATE "${PROG_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
   target_link_libraries(54-gpu-tau ${prog_objects} ${LIB_LIST})
 
+  # 57: Fourier transform of the tau-resolved observables (gpu_ft_latt, hook of Print_bin_Latt) against the host transform
+  add_executable(57-gpu-ft 57-gpu-ft.F90)
+  target_compile_options(57-gpu-ft PRIVATE ${FLAG_LIST})
+  target_include_directories(57-gpu-ft PRIVATE "${PROG_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+  target_link_libraries(57-gpu-ft ${prog_objects} ${LIB_LIST})
+  if("${FLAG_LIST}" MATCHES "-DMPI")
+    add_test(NAME gpu-ft COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 1 ${MPIEXEC_PREFLAGS} $<TARGET_FILE:57-gpu-ft> ${MPIEXEC_POSTFLAGS})
+  else()
+    add_test(NAME gpu-ft COMMAND 57-gpu-ft)
+  endif()
+
   # gpu_state_test(<name> <env list as NAME=value;...> <regex or "" > <mode and arguments...>)
   function(gpu_state_test name env regex)
     set(run_dir "${CMAKE_CURRENT_BINARY_DIR}/${name}")

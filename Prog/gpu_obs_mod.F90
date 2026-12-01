@@ -53,7 +53,11 @@
 !> G_d itself is not changed.  Static hopping only: a time-dependent Symm half step declines the device observables.
 !>
 !> Time-displaced observables (Ltau = 1): gpu_obs_tau_measure works on the device matrices GT0, G0T, G00, GTT of the tau pass
-!> (gpu_tau_mod), accumulated in tacc / tacc0, also with Symm.
+!> (gpu_tau_mod), accumulated in tacc / tacc0, also with Symm (the symmetrised G00 is reused between two CGR2_2 calls of the pass,
+!> where G00 does not change).
+!> Fourier transform of every tau-resolved lattice observable (any model, Ltau = 1) in Print_bin_Latt: gpu_ft_latt through the hook
+!> Obs_FT_hook of observables_mod, one ZGEMM with the phase table per observable and bin (on the device with an offload backend;
+!> host BLAS with GPU=host).  Measurements: docs/ai/phase2/TAU1_SPEED.md.  ALF_GPU_HOSTFT=1 keeps the host transform (A/B).
 !>
 !> Negative control ALF_GPU_FAULT=obs: the device weight of U is multiplied by 1 + 1e-3.
 !> Debug switch ALF_GPU_NOOBS=1 keeps the host Obser (A/B tests).
@@ -62,7 +66,8 @@
 Module gpu_obs_mod
   Use iso_fortran_env, only: output_unit
   Use Natural_Constants, only: Eps_small
-  Use Lattices_v3, only: Lattice, Unit_cell
+  Use Lattices_v3, only: Lattice, Unit_cell, Iscalar
+  Use Observables, only: Obs_FT_hook
   Use Predefined_Hoppings, only: Hopping_Matrix_type, inquire_hop, Generic_hopping
   Use Hamiltonian_main, only: Obs_scal, Obs_eq, Obs_tau, Obs_local, reconstruction_needed
   Use QMC_runtime_var, only: get_Langevin, get_HMC, get_Global_MALA_moves, get_Ltau
@@ -82,7 +87,7 @@ Module gpu_obs_mod
   Implicit none
   Private
   Public :: gpu_obs_setup, gpu_obs_report, gpu_obs_active, gpu_obs_measure, gpu_obs_flush, gpu_obs_finalize
-  Public :: gpu_obs_tau_active, gpu_obs_tau_measure
+  Public :: gpu_obs_tau_active, gpu_obs_tau_measure, gpu_ft_latt
 
   Logical, Save :: o_set = .false.         ! model data stored (gpu_obs_setup called)
   Logical, Save :: o_ok = .false.          ! the model is supported
@@ -93,6 +98,10 @@ Module gpu_obs_mod
   Logical, Save :: o_symm = .false., o_h0 = .false.
   Logical, Save :: o_tau = .false., o_tdev = .false.     ! tau-resolved observables present / device arrays allocated
   Logical, Save :: symm_built = .false.
+  ! device Fourier transform of the tau-resolved observables (hook of Print_bin_Latt): phase table of one lattice, X and Y
+  Complex (Kind=Kind(0.d0)), Allocatable, Save :: ft_P(:,:), ft_X(:,:), ft_Y(:,:)
+  Integer, Allocatable, Save :: ft_list(:,:), ft_listk(:,:)
+  Real (Kind=Kind(0.d0)), Save :: ft_vec(8) = 0.d0
   Character (len=200), Save :: o_reason = 'gpu_obs_setup not called'
 #if defined(ALF_LA_ONEMKL)
   Logical, Save :: o_corr_sycl = .false.   ! ALFSH_OBSCORR=1: corr as a SYCL kernel (libalfsb alfsb_corr) on the OpenMP interop queue
@@ -283,6 +292,14 @@ Contains
   Subroutine gpu_obs_report()
     Implicit none
     Character (len=400) :: line
+    ! Fourier transform of the tau-resolved observables in Print_bin_Latt: device GEMM (any model), unless ALF_GPU_HOSTFT=1
+    if (gpu_active .and. .not. gpu_env_is('ALF_GPU_HOSTFT', '1')) then
+       Obs_FT_hook => gpu_ft_latt
+       call info_line('GPU Fourier transform of tau-resolved observables: phase-table GEMM through la_zgemm (device BLAS, host BLAS with GPU=host)')
+    else
+       Obs_FT_hook => null()
+       if (gpu_active) call info_line('GPU Fourier transform of tau-resolved observables: HOST (ALF_GPU_HOSTFT=1)')
+    endif
     o_active = .false.
     if (.not. o_set) then
        line = 'GPU observables (step 1e): HOST, reason: model has no device observables (Hubbard only)'
@@ -683,6 +700,8 @@ Contains
 !> @brief Releases the device arrays and the host tables.
   Subroutine gpu_obs_finalize()
     Implicit none
+    Obs_FT_hook => null()
+    call ft_free()
     if (allocated(Gw)) then
        !$omp target exit data map(delete: Gw)
        deallocate(Gw)
@@ -720,15 +739,18 @@ Contains
 !> nt = 0 counts the measurement once per pass, as the Predefined_Obs_tau_* routines.  With Symm the four matrices are
 !> symmetrised into Ts first.
 !--------------------------------------------------------------------
-  Subroutine gpu_obs_tau_measure(nt, GT0, G0T, G00, GTT, Phase, Mc_step_weight)
+  Subroutine gpu_obs_tau_measure(nt, GT0, G0T, G00, GTT, Phase, Mc_step_weight, g00_same)
     Implicit none
     Integer, intent(in) :: nt
+    ! g00_same = .true.: G00 is unchanged since the last call (no CGR2_2 in between), so its symmetrised copy Ts(:,:,:,3) is reused
+    Logical, intent(in), optional :: g00_same
     Complex (Kind=Kind(0.d0)), intent(in) :: GT0(o_Ndim,o_Ndim,o_NFL), G0T(o_Ndim,o_Ndim,o_NFL), G00(o_Ndim,o_Ndim,o_NFL), GTT(o_Ndim,o_Ndim,o_NFL)
     Complex (Kind=Kind(0.d0)), intent(in) :: Phase
     Real (Kind=Kind(0.d0)), intent(in) :: Mc_step_weight
     Complex (Kind=Kind(0.d0)) :: ZP, ZS, ZW
     Integer :: I, k, nf
     Real (Kind=Kind(0.d0)) :: rs, wr, wi
+    Logical :: reuse
 
     if (.not. o_tdev) then
        allocate(tacc(o_N,o_Nt,o_Norb,o_Norb,o_nobs), tacc0(o_Norb,o_nobs))
@@ -751,14 +773,17 @@ Contains
        enddo
     endif
     if (o_symm) then
+       reuse = .false.
+       if (present(g00_same)) reuse = g00_same
        if (.not. allocated(Ts)) then
           allocate(Ts(o_Ndim,o_Ndim,o_NFL,4))
           !$omp target enter data map(alloc: Ts)
+          reuse = .false.                        ! a fresh Ts holds no symmetrised G00 yet
        endif
        do nf = 1, o_NFL
           call symm_apply(o_Ndim, GT0(1,1,nf), Ts(1,1,nf,1), nf)
           call symm_apply(o_Ndim, G0T(1,1,nf), Ts(1,1,nf,2), nf)
-          call symm_apply(o_Ndim, G00(1,1,nf), Ts(1,1,nf,3), nf)
+          if (.not. reuse) call symm_apply(o_Ndim, G00(1,1,nf), Ts(1,1,nf,3), nf)
           call symm_apply(o_Ndim, GTT(1,1,nf), Ts(1,1,nf,4), nf)
        enddo
        do k = 1, o_nobs
@@ -911,5 +936,80 @@ Contains
        enddo
     endif
   End Subroutine k_tcorr
+!--------------------------------------------------------------------
+!> @brief
+!> Fourier transform of a tau-resolved lattice observable on the device (Obs_FT_hook of Print_bin_Latt).
+!> @details
+!> Y(nk, j) = sum_nr P(nr, nk) X(nr, j) / ns with the phase table of FT_R_to_K_C, P(nr, nk) = exp(-i k.r) (same host formula,
+!> built once per lattice and kept on the device), as one ZGEMM ('T', 'N') of the ns x m matrix X = Obs_Latt(:, :, :, :).
+!> Transfers per call: X H->D and Y D->H (ns m complex numbers each).  The host loop sums over nr in order; the GEMM does not,
+!> so Y differs from the host transform at the rounding level (no effect on the CPU path: the hook is only set in GPU builds
+!> with the device active).
+!> @param[in] X observable in real space, ns x m
+!> @param[inout] Y observable in k space, ns x m
+!> @param[in] Latt Bravais lattice of the observable
+!> @param[in] ns number of unit cells, m = Ntau Norb^2
+!--------------------------------------------------------------------
+  Subroutine gpu_ft_latt(X, Y, Latt, ns, m)
+    Implicit none
+    Integer, Intent(In) :: ns, m
+    Complex (Kind=Kind(0.d0)), Intent(In)    :: X(ns, m)
+    Complex (Kind=Kind(0.d0)), Intent(Inout) :: Y(ns, m)
+    Type (Lattice), Intent(In) :: Latt
+    Complex (Kind=Kind(0.d0)), parameter :: cone = (1.d0,0.d0), czero = (0.d0,0.d0)
+    Real (Kind=Kind(0.d0)) :: XK_p(2), IR_p(2), ang, vec(8)
+    Integer :: nr, nk
+    Logical :: same
+
+    vec = [Latt%a1_p, Latt%a2_p, Latt%b1_p, Latt%b2_p]
+    same = allocated(ft_P)
+    if (same) same = (size(ft_P,1) == ns)
+    if (same) same = all(ft_vec == vec) .and. all(ft_list == Latt%list(1:ns,:)) .and. all(ft_listk == Latt%listk(1:ns,:))
+    if (.not. same) then
+       call ft_free()
+       allocate(ft_P(ns,ns), ft_list(ns,2), ft_listk(ns,2))
+       ft_vec = vec; ft_list = Latt%list(1:ns,:); ft_listk = Latt%listk(1:ns,:)
+       do nk = 1, ns
+          XK_p = dble(Latt%listk(nk,1))*Latt%b1_p + dble(Latt%listk(nk,2))*Latt%b2_p
+          do nr = 1, ns
+             IR_p = dble(Latt%list(nr,1))*Latt%a1_p + dble(Latt%list(nr,2))*Latt%a2_p
+             ang = -Iscalar(XK_p, IR_p)
+             ft_P(nr,nk) = cmplx(cos(ang), sin(ang), kind(0.d0))
+          enddo
+       enddo
+       ! one-time upload of the phase table
+       !$omp target enter data map(to: ft_P)
+    endif
+    if (allocated(ft_X)) then
+       if (size(ft_X,2) /= m .or. size(ft_X,1) /= ns) then
+          !$omp target exit data map(delete: ft_X, ft_Y)
+          deallocate(ft_X, ft_Y)
+       endif
+    endif
+    if (.not. allocated(ft_X)) then
+       allocate(ft_X(ns,m), ft_Y(ns,m))
+       !$omp target enter data map(alloc: ft_X, ft_Y)
+    endif
+    ft_X = X
+    ! H->D of the observable, GEMM, D->H of the transform (once per observable and bin)
+    !$omp target update to(ft_X)
+    call la_zgemm('T', 'N', ns, m, ns, cone, ft_P, ns, ft_X, ns, czero, ft_Y, ns)
+    !$omp target update from(ft_Y)
+    Y = ft_Y/dble(ns)
+  End Subroutine gpu_ft_latt
+
+!> Releases the buffers of gpu_ft_latt.
+  Subroutine ft_free()
+    Implicit none
+    if (allocated(ft_P)) then
+       !$omp target exit data map(delete: ft_P)
+       deallocate(ft_P, ft_list, ft_listk)
+    endif
+    if (allocated(ft_X)) then
+       !$omp target exit data map(delete: ft_X, ft_Y)
+       deallocate(ft_X, ft_Y)
+    endif
+  End Subroutine ft_free
+
 End Module gpu_obs_mod
 #endif
