@@ -5,7 +5,7 @@ All experiments start from `production-QCF-pinning` (= `Code-modularity-GPU` + J
 R&D branches `production-QCF-pinning-*` that will **not** go to master. The branches are local (worktrees
 `~/Documents/_WORK/Projects/QCF/ALF-*`), not pushed to the fork; commits named below exist only there until pushed.
 Input: `jakob_params` (Hubbard, pi flux, h0 = 1, N_FL = 2, beta = L), SuperMUC-NG Phase 2 (Max 1550) unless stated.
-Reusable lessons go to `docs/ai/LEVERAGES.md` (rows 14-18) and `KNOWN_ISSUES.md` (QCF1-QCF5).
+Reusable lessons go to `docs/ai/LEVERAGES.md` (rows 14-20) and `KNOWN_ISSUES.md` (QCF1-QCF5).
 
 | # | Experiment | Branch | Session | Status |
 |---|---|---|---|---|
@@ -16,7 +16,7 @@ Reusable lessons go to `docs/ai/LEVERAGES.md` (rows 14-18) and `KNOWN_ISSUES.md`
 | 5 | Adaptive Nwrap with hysteresis control | `-adaptnwrap` ebf56351 | Adaptive Nwrap with hysteresis control | works; -15 % (defaults) to -29 % (relaxed) vs Nwrap 10 at L = 28; thresholds: owner |
 | 6 | Walker batching on the GPU line (T12 / I1) | `-walker` 759f34f5 | Walker batching on the GPU line | walkers per process work (identical); batching not built: cannot beat 4 processes/tile |
 | 7 | Checkerboard hopping with Jakob's pin + Trotter check | (ALF-hopcb) | Checkerboard hopping with Jakob's pin + Trotter check | pending |
-| 8 | Exact hopping exponential by FFT (pi flux) | (ALF-hopfft) | Exact hopping exponential by FFT | pending |
+| 8 | Exact hopping exponential by FFT (pi flux) | `-hopfft` dbc38216 | Exact hopping exponential by FFT | works, identical configurations; 1.15-1.3x per sweep |
 
 ## 1. Main session: device observables, tuning, CholeskyQR2
 
@@ -183,8 +183,29 @@ bench failed at Level Zero init). N = 8 on the Intel device not run.
 ## 7. Checkerboard hopping with Jakob's pin + Trotter check
 pending
 
-## 8. Exact hopping exponential by FFT
-pending
+## 8. Exact hopping exponential by FFT (magnetic Bloch basis)
+Branch `production-QCF-pinning-hopfft` (90ff03f8 feature `ALFRD_HOPFFT=1`, new `Prog/gpu_hopfft_mod.F90`, hooks in `gpu_wrap_mod`
+dense_left/right and `gpu_obs` symm_apply; d7fe6a00 cherry-pick of the parallel `Op_exp` 06a8b3e8; b457ad83 bench switch
+`ALFRD_HOPFFT_BENCH=1`; report dbc38216 `docs/ai/phase2/HOP_FFT_RD.md`).
+Derivation: sites I-1 = a + L b (a = y fast); pi flux in Landau gauge: x bonds carry (-1)^y, y bonds 1, boundary phases 1 for
+even L, so T commutes with translations (2 along y, 1 along x). exp(-dtau T) = F^H D F, F = DFT over magnetic cells, D = 2x2
+blocks, computed at set-up from the STORED dense matrices (mat, invmat, both half steps); periods found automatically.
+Applying it = 4 GEMMs with inner dimension L + 1 block kernel (32 N^2 L flops instead of 8 N^3); no FFT library.
+Identity: device chain on the identity vs stored matrix <= 1.6e-15 (L = 4-16, Mac), 1.3e-14 (L = 28, Max 1550). Same seeds dense vs
+FFT: configurations bitwise identical (Mac L = 8/16, 12 sweeps; Max 1550 L = 16/28/40/56), observables <= 9.4e-13 relative,
+Precision Green not worse.
+
+Per application (N x N, 1 chain/tile, Max 1550), dense ZGEMM vs chain, ms:
+
+| L | 16 | 24 | 28 | 32 | 40 | 48 | 56 | 64 |
+|---|---|---|---|---|---|---|---|---|
+| dense | 0.025 | 0.124 | 0.273 | 0.45 | 1.75 | 5.5 | 13.6 | 29.6 |
+| FFT chain | 0.100 | 0.153 | 0.215 | 0.25 | 0.57 | 1.1 | 2.1 | 4.8 |
+
+Crossover L ~ 26. Per sweep (s/sweep/chain, Nwrap 10, N_delay 64, 4 chains/tile; L = 56 2/tile): L = 16 beta 4 2.49 -> 2.08,
+L = 28 beta 4 4.90 -> 4.22, L = 40 beta 4 28.4 -> 21.8, L = 56 beta 2 47.3 -> 39.6 (1.15-1.3x). The hopping is only ~15 % of a sweep.
+Not tested: Ltau = 1, MPI/tempering, N_walkers > 1, production-length beta = L runs.
+**Verdict:** worth keeping for the pinned pi-flux production at L >= 28 after those tests (LEVERAGES row 20).
 
 ## Cross-cutting conclusions (so far)
 - On the Max 1550 at L = 28 the levers are the number of stabilisations (Nwrap) and host-side parallelism (processes per tile),
