@@ -45,6 +45,12 @@ SRCS += linalg_cuda_mod.F90
 # P2.13: native vertex-block kernel (alf_vxb_cuda.cu + alf_vxb_body.h), nvcc of the NVHPC SDK; arch from ALF_GPU_CC (cc80 -> sm_80)
 NVOBJS = alf_vxb_cuda.o
 VXB_SM := $(shell echo "$(if $(ALF_GPU_CC),$(ALF_GPU_CC),cc80)" | sed -e 's/^cc\([0-9]*\).*/\1/')
+# nvcc: the one of the CUDA version named in ALF_GPU_CC (e.g. cc80,cuda12.6, the version of the link step), else nvcc on the
+# PATH, else the SDK's cuda/bin (the NVHPC containers put only compilers/bin on the PATH)
+NVHPC_BIN := $(dir $(shell command -v nvfortran 2>/dev/null || command -v pgfortran 2>/dev/null))
+VXB_CUDAV := $(shell echo "$(ALF_GPU_CC)" | sed -n -e 's/.*cuda\([0-9.]*\).*/\1/p')
+NVCC ?= $(firstword $(if $(VXB_CUDAV),$(wildcard $(NVHPC_BIN)../../cuda/$(VXB_CUDAV)/bin/nvcc)) $(shell command -v nvcc 2>/dev/null) \
+        $(wildcard $(NVHPC_BIN)../../cuda/bin/nvcc) $(wildcard $(NVHPC_BIN)../../cuda/*/bin/nvcc) nvcc)
 endif
 
 # GPU=amd (configure.sh exports ALF_GPU=amd): the HIP device path of linalg_mod (Fortran layer, C++ hipBLAS/hipSOLVER shim,
@@ -72,7 +78,7 @@ $(LIB): $(DEPSFILE) $(OBJS) $(SHIMOBJ) $(HIPOBJS) $(NVOBJS)
 alf_vxb_host.o: alf_vxb_host.cpp alf_vxb_body.h
 	$(CXX) -O2 -std=c++17 -fno-exceptions -c $< -o $@
 alf_vxb_cuda.o: alf_vxb_cuda.cu alf_vxb_body.h
-	nvcc -O3 -std=c++17 -arch=sm_$(VXB_SM) -c $< -o $@
+	$(NVCC) -O3 -std=c++17 -arch=sm_$(VXB_SM) -c $< -o $@
 
 alf_la_hip_shim.o: alf_la_hip_shim.cpp
 	g++ -O2 -std=c++17 -D__HIP_PLATFORM_AMD__ -I$(ROCM_INC) -c $< -o $@
