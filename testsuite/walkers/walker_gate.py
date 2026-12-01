@@ -27,6 +27,8 @@ C = 4
 
 
 def with_walkers(text, n):
+    # the Start template lists N_walkers = 1 itself (P2.12): drop it, or the later line wins and the gate runs one walker
+    text = re.sub(r"(?im)^[ \t]*N_walkers[ \t]*=.*\n", "", text)
     return text.replace("&VAR_QMC", "&VAR_QMC\nN_walkers = %d" % n, 1)
 
 
