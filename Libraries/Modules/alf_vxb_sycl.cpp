@@ -30,15 +30,18 @@ int alf_vxb_maxm(int nw, int nvn) {
 
 int alf_vxb_block_c(void *stream, int b, int m, int nt, int nd, int mb, int nvx, int nw, int nvn, int nsun, int fault, int ldns,
                     int nth, int nvb, const int *vn, const int *vact, int *vacc, const int *vpl, const int *bv, const int *bS,
-                    const int *WI, const int *vrk, const void *vex, const void *vhs, const double *vrw, const void *C,
-                    const void *WM, void *ph, void *Gs, void *Bm, void *KA, void *nsig) {
+                    const int *WI, const int *vrk, const void *vex, const void *vhs, const double *vrw, const void *WM,
+                    void *ph, void *Gs, void *Bm, void *KA, void *nsig, int pb, int pm, int gld, void *Gf, void *CT, void *RT,
+                    const void *TC, const void *BR) {
   (void)stream;
   if (!VQ) return -1;
   alfvxb::Args a;
   a.b = b; a.m = m; a.nt = nt; a.nd = nd; a.mb = mb; a.nvx = nvx; a.nw = nw; a.nvn = nvn; a.nsun = nsun; a.fault = fault;
   a.ldns = ldns;
   a.vn = vn; a.vact = vact; a.vacc = vacc; a.vpl = vpl; a.bv = bv; a.bS = bS; a.WI = WI; a.vrk = vrk;
-  a.vex = (const cplx *)vex; a.vhs = (const cplx *)vhs; a.vrw = vrw; a.C = (const cplx *)C; a.WM = (const cplx *)WM;
+  a.vex = (const cplx *)vex; a.vhs = (const cplx *)vhs; a.vrw = vrw; a.WM = (const cplx *)WM;
+  a.pb = pb; a.pm = pm; a.gld = gld; a.Gf = (cplx *)Gf; a.CT = (cplx *)CT; a.RT = (cplx *)RT; a.TC = (const cplx *)TC;
+  a.BR = (const cplx *)BR;
   a.ph = (cplx *)ph; a.Gs = (cplx *)Gs; a.Bm = (cplx *)Bm; a.KA = (cplx *)KA; a.nsig = (cplx *)nsig;
   const size_t nsh = (size_t)((alfvxb::shared_bytes(m, nvb, nw, nvn) + 15) / 16);
   if (m * m > alfvxb::KPT * nth) return -3;

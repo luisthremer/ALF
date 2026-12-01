@@ -13,7 +13,8 @@
 //                  t = Tri^T (E_P^T - Gs(P,:)), aP = A(:,P) X, bP = Tri^T B(P,:) | barrier | Gs -= c t, A -= aP t,
 //                  B += c bP, K += aP bP | barrier
 //   end of the block: Gs, B, K, A to global memory in the layout of the Fortran flush (Gs(mb,mb), Bm(mb,mb), KA(mb,2mb)).
-// Only one flavour (the vertex-block gate is N_FL = 1).  All indices of the Fortran arrays are 1-based; they are shifted here.
+// The kernel of block b also scatters block b - 1 (after its flush GEMMs) and gathers block b, so that a block needs one
+// kernel and the three GEMMs; the pass ends with a scatter-only call (b = 0).  Only one flavour (the gate is N_FL = 1).  All indices of the Fortran arrays are 1-based; they are shifted here.
 #pragma once
 
 #ifndef VX_DEV
@@ -49,10 +50,13 @@ constexpr int NWS = 4;    // largest operator size (gpu_vxblock_mod NWS)
 struct Args {
   // sizes
   int b, m, nt, nd, mb, nvx, nw, nvn, nsun, fault, ldns;
+  int pb, pm, gld;     // previous block of the pass (0: none) and its size, leading dimension of G
+  cplx *Gf, *CT, *RT;  // G (the flavour's N x N block), gather outputs C = G(:,S), Rr = G(S,:)
+  const cplx *TC, *BR; // flush GEMM outputs of the previous block (TC(:,m+1:2m) = C A, BR = B Rr)
   // per pass (device pointers to the Fortran arrays)
   const int *vn, *vact, *vpl, *bv, *bS, *WI, *vrk;
   int *vacc;
-  const cplx *vex, *vhs, *C, *WM;
+  const cplx *vex, *vhs, *WM;
   const double *vrw;
   cplx *ph, *Gs, *Bm, *KA, *nsig;
 };
@@ -70,8 +74,35 @@ inline long shared_bytes(int m, int nvb, int nw, int nvn) {
 template <class SYNC>
 VX_DEV inline void block_body(const Args &a, cplx *sh, cplx *Kx, int tid, int nt_, SYNC sync) {
   const int m = a.m, mb = a.mb, nw = a.nw, nvn = a.nvn;
+  const int nd = a.nd, gld = a.gld;
+  // ---- scatter of the previous block (k_scatter): G(:,S') = C A, G(S',:) = B Rr, G(S',S') = Gs ----
+  if (a.pb > 0) {
+    const int *Sp = a.bS + (a.pb - 1) * mb, pm = a.pm;
+    for (long idx = tid; idx < (long)nd * pm; idx += nt_) {
+      const int i = idx % nd, c = idx / nd;
+      a.Gf[i + (long)gld * (Sp[c] - 1)] = a.TC[i + (long)nd * (pm + c)];
+    }
+    sync();
+    for (long idx = tid; idx < (long)nd * pm; idx += nt_) {
+      const int c = idx % pm, i = idx / pm;
+      a.Gf[(Sp[c] - 1) + (long)gld * i] = a.BR[c + (long)mb * i];
+    }
+    sync();
+    for (int idx = tid; idx < pm * pm; idx += nt_) {
+      const int c = idx % pm, d = idx / pm;
+      a.Gf[(Sp[c] - 1) + (long)gld * (Sp[d] - 1)] = a.Gs[c + (long)mb * d];
+    }
+    sync();
+  }
+  if (a.b == 0) return;   // scatter only (end of the pass)
   const int *S = a.bS + (a.b - 1) * mb;
   const int v1 = a.bv[2 * (a.b - 1)], v2 = a.bv[2 * (a.b - 1) + 1], nvb = v2 - v1 + 1;
+  // ---- gather of this block (k_gather): C = G(:,S), Rr = G(S,:) for the flush GEMMs ----
+  for (long idx = tid; idx < (long)nd * m; idx += nt_) {
+    const int i = idx % nd, c = idx / nd;
+    a.CT[i + (long)nd * c] = a.Gf[i + (long)gld * (S[c] - 1)];
+    a.RT[c + (long)mb * i] = a.Gf[(S[c] - 1) + (long)gld * i];
+  }
   const int nwm = 6 * nw * nw;
   cplx *G = sh, *A = sh + m * m, *B = sh + 2 * m * m, *pv = sh + 3 * m * m;
   cplx *gpb = pv + 4 * m * RMAX;
@@ -88,7 +119,7 @@ VX_DEV inline void block_body(const Args &a, cplx *sh, cplx *Kx, int tid, int nt
   // block start: Gs = G0(S,S), A = B = 1 (K = 0 in registers); stage the small per-vertex data of the block (one latency)
   for (int idx = tid; idx < m * m; idx += nt_) {
     int i = idx % m, j = idx / m;
-    G[idx] = a.C[(S[i] - 1) + (long)a.nd * j];
+    G[idx] = a.Gf[(S[i] - 1) + (long)gld * (S[j] - 1)];
     B[idx] = mk(i == j ? 1.0 : 0.0, 0.0);
     A[idx] = B[idx];
   }
