@@ -492,20 +492,19 @@ Contains
     ! team-shared
     Complex (Kind=Kind(0.d0)) :: Xr(RMAX,RMAX,2), Tr(RMAX,RMAX,2), gp(RMAX,RMAX,2), part(RMAX*RMAX,NS,2), phs
     Complex (Kind=Kind(0.d0)) :: sW(NWS,NWS,2,3,2,2)              ! staged WM of a vertex (E/F, slot, flavour, buffer)
-    Complex (Kind=Kind(0.d0)) :: cn(NWS*NWS)                      ! the new corner Gs0(P,P)
     Integer :: sP(NWS,2,2), sI(3,3,2,2), sR(2,2)                    ! staged sites, WI, rank
     Integer :: rr(2), accf
     ! per thread
     Integer :: tid, nt_, v, n, fl, nf, i, j, a, w, idx, sl, l, k, q, N1, p1, hw, kc(2), e, ia, ib, r, cf, it, bf, bn, vv, nst
-    Complex (Kind=Kind(0.d0)) :: zz(NWS), pa(RMAX*RMAX), sm, s2v, rb, rt, s1, s2, D, m11, m12, m21, m22, tk
+    Complex (Kind=Kind(0.d0)) :: zz(NWS), zc(NWS,NWS), pa(RMAX*RMAX), sm, s2v, rb, rt, s1, s2, D, m11, m12, m21, m22, tk
     Complex (Kind=Kind(0.d0)) :: Vp(RMAX,RMAX), Dl(RMAX), syu, sxv, Zx
     Real (Kind=Kind(0.d0)) :: weight
     Logical :: inP, dopart, any_w
 
     nst = nfl*(2*3*nw*nw + nw + 3*3 + 1)       ! staged values per vertex
-    !$omp target teams num_teams(1) thread_limit(nth) private(Xr, Tr, gp, part, phs, sW, cn, sP, sI, sR, rr, accf)
+    !$omp target teams num_teams(1) thread_limit(nth) private(Xr, Tr, gp, part, phs, sW, sP, sI, sR, rr, accf)
     !$omp parallel private(tid, nt_, v, n, fl, nf, i, j, a, w, idx, sl, l, k, q, N1, p1, hw, kc, e, ia, ib, r, cf, it, bf, bn, vv, &
-    !$omp& zz, pa, sm, s2v, rb, rt, s1, s2, D, m11, m12, m21, m22, tk, Vp, Dl, syu, sxv, Zx, weight, inP, dopart, any_w)
+    !$omp& zz, zc, pa, sm, s2v, rb, rt, s1, s2, D, m11, m12, m21, m22, tk, Vp, Dl, syu, sxv, Zx, weight, inP, dopart, any_w)
     tid = omp_get_thread_num()
     nt_ = omp_get_num_threads()
     kc = 0
@@ -595,7 +594,7 @@ Contains
                 r = sR(fl,bf)
                 if (iand(fault/2, 1) == 1) hw = 0
                 if (hw == 0 .and. .not. dopart) cycle
-                do idx = tid, 4*m + NS + N1*N1 - 1, nt_
+                do idx = tid, 4*m + NS, nt_
                    if (idx < 4*m) then
                       if (hw == 0) cycle
                       a = idx/m                          ! 0: Gs0 column i (rows P), 1: Gs0 row i (columns P), 2: Bw column i, 3: Aw row i
@@ -683,65 +682,57 @@ Contains
                          enddo
                       endif
                    elseif (hw /= 0) then
-                      ! corner element (k,q) of E Gs0(P,P) F, in the order of the two-step wrap (first side first)
-                      e = idx - 4*m - NS
-                      q = e/N1 + 1
-                      k = e - (q-1)*N1 + 1
-                      sm = (0.d0,0.d0)
-                      if (cf == 1) then
-                         ! columns first: T(a,q) = sum_c G(a,c) F(c,q); element = sum_a E(k,a) T(a,q)
-                         do a = 1, N1
-                            if (hw == 2) then
-                               tk = Gs(sP(a,fl,bf), sP(q,fl,bf), fl) * sW(q,q,2,sl,fl,bf)
-                            else
-                               tk = Gs(sP(a,fl,bf), sP(1,fl,bf), fl) * sW(1,q,2,sl,fl,bf)
-                               do ia = 2, N1
-                                  tk = tk + Gs(sP(a,fl,bf), sP(ia,fl,bf), fl) * sW(ia,q,2,sl,fl,bf)
-                               enddo
-                            endif
-                            if (hw == 2) then
-                               if (a == k) sm = sW(k,k,1,sl,fl,bf) * tk
-                            elseif (a == 1) then
-                               sm = sW(k,1,1,sl,fl,bf) * tk
-                            else
-                               sm = sm + sW(k,a,1,sl,fl,bf) * tk
-                            endif
+                      ! corner Gs0(P,P) <- E Gs0(P,P) F, one thread, the first side first (the order of the two-step wrap);
+                      ! no other item of the phase reads or writes the corner
+                      do k = 1, N1
+                         do q = 1, N1
+                            zc(k,q) = Gs(sP(k,fl,bf), sP(q,fl,bf), fl)
                          enddo
-                      else
-                         ! rows first: T(k,c) = sum_a E(k,a) G(a,c); element = sum_c T(k,c) F(c,q)
-                         do a = 1, N1
-                            if (hw == 2) then
-                               tk = sW(k,k,1,sl,fl,bf) * Gs(sP(k,fl,bf), sP(a,fl,bf), fl)
-                            else
-                               tk = sW(k,1,1,sl,fl,bf) * Gs(sP(1,fl,bf), sP(a,fl,bf), fl)
-                               do ia = 2, N1
-                                  tk = tk + sW(k,ia,1,sl,fl,bf) * Gs(sP(ia,fl,bf), sP(a,fl,bf), fl)
+                      enddo
+                      do e = 1, 2
+                         if ((e == 1) .eqv. (cf == 1)) then
+                            do k = 1, N1                       ! columns: zc <- zc F
+                               do q = 1, N1
+                                  zz(q) = zc(k,q)
                                enddo
-                            endif
-                            if (hw == 2) then
-                               if (a == q) sm = tk * sW(q,q,2,sl,fl,bf)
-                            elseif (a == 1) then
-                               sm = tk * sW(1,q,2,sl,fl,bf)
-                            else
-                               sm = sm + tk * sW(a,q,2,sl,fl,bf)
-                            endif
+                               do q = 1, N1
+                                  if (hw == 2) then
+                                     sm = zz(q) * sW(q,q,2,sl,fl,bf)
+                                  else
+                                     sm = zz(1) * sW(1,q,2,sl,fl,bf)
+                                     do ia = 2, N1
+                                        sm = sm + zz(ia) * sW(ia,q,2,sl,fl,bf)
+                                     enddo
+                                  endif
+                                  zc(k,q) = sm
+                               enddo
+                            enddo
+                         else
+                            do q = 1, N1                       ! rows: zc <- E zc
+                               do k = 1, N1
+                                  zz(k) = zc(k,q)
+                               enddo
+                               do k = 1, N1
+                                  if (hw == 2) then
+                                     sm = sW(k,k,1,sl,fl,bf) * zz(k)
+                                  else
+                                     sm = sW(k,1,1,sl,fl,bf) * zz(1)
+                                     do ia = 2, N1
+                                        sm = sm + sW(k,ia,1,sl,fl,bf) * zz(ia)
+                                     enddo
+                                  endif
+                                  zc(k,q) = sm
+                               enddo
+                            enddo
+                         endif
+                      enddo
+                      do k = 1, N1
+                         do q = 1, N1
+                            Gs(sP(k,fl,bf), sP(q,fl,bf), fl) = zc(k,q)
                          enddo
-                      endif
-                      cn(e+1) = sm
+                      enddo
                    endif
                 enddo
-                ! the corner elements are written after all reads of the corner (barrier), by the same threads
-                !$omp barrier
-                if (hw /= 0) then
-                   do idx = tid, 4*m + NS + N1*N1 - 1, nt_
-                      if (idx >= 4*m + NS) then
-                         e = idx - 4*m - NS
-                         q = e/N1 + 1
-                         k = e - (q-1)*N1 + 1
-                         Gs(sP(k,fl,bf), sP(q,fl,bf), fl) = cn(e+1)
-                      endif
-                   enddo
-                endif
              enddo
              !$omp barrier
           endif
