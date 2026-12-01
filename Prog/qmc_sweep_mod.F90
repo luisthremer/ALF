@@ -57,6 +57,7 @@ Module qmc_sweep_mod
   Use Tau_m_mod, only: Tau_m
   Use Tau_p_mod, only: Tau_p
   Use Hop_mod, only: Hop_mod_Symm
+  Use nwrap_adapt_mod, only: Nwrap_adapt_note
 #ifdef ALF_GPU
   Use gpu_stab_mod, only: gpu_stab_on, gpu_stab_wrapur, gpu_stab_wrapul, gpu_stab_exchange, gpu_stab_recompute, &
        &                  gpu_stab_reset_l, gpu_stab_reset_r, gpu_stab_reset_st, gpu_stab_export_r
@@ -133,6 +134,7 @@ Module qmc_sweep_mod
 #ifdef ALF_GPU
             Endif
 #endif
+            Call Nwrap_adapt_note(NTAU1)
             NST = NST + 1
          ENDIF
 
@@ -256,6 +258,7 @@ Module qmc_sweep_mod
 #ifdef ALF_GPU
             Endif
 #endif
+            Call Nwrap_adapt_note(NTAU1)
             IF( get_Ltau() == 1 .and. Projector .and. walker%Stab_nt(NST)<=THTROT+1 .and. THTROT+1<walker%Stab_nt(NST+1) ) then
                Call tau_p ( walker%udvl, walker%udvr, walker%udvst, walker%GR, walker%PHASE, walker%NSTM, walker%STAB_NT, NST,  get_LOBS_ST(), get_LOBS_EN() )
             endif
@@ -294,6 +297,7 @@ Module qmc_sweep_mod
 #ifdef ALF_GPU
       Endif
 #endif
+      Call Nwrap_adapt_note(0)
 
       IF ( get_Ltau() == 1 .and. .not. Projector ) then
 #ifdef ALF_GPU

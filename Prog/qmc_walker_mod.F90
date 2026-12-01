@@ -106,7 +106,7 @@ Module qmc_walker_mod
   ! Walkers allocated so far: the kernel work arrays exist once per process
   Integer :: n_walkers_alloc = 0
 
-  public :: Walker_layout, Walker_alloc, Walker_dealloc, Walker_init_stack, Walker_init_GR, &
+  public :: Walker_layout, Walker_relayout, Walker_alloc, Walker_dealloc, Walker_init_stack, Walker_init_GR, &
        &    Recompute_GR_phase, Reset_udv, Walker_activate, Walker_deactivate
 
   contains
@@ -238,6 +238,36 @@ Module qmc_walker_mod
       endif
       Call random_seed(get=walker%rng)
     end Subroutine Walker_deactivate
+
+    !--------------------------------------------------------------------
+    !> @brief
+    !> Adaptive Nwrap (nwrap_adapt_mod): new stabilisation interval Nwrap at the start of a sweep (G on slice 0).
+    !> @details Stab_nt and NSTM follow Walker_layout for the new Nwrap; the stacks keep the size they were allocated with
+    !> (Walker_layout with Nwrap_min), so NSTM may not exceed size(udvst,1). The left storage is rebuilt from the fields
+    !> as in Walker_init_stack (no host work when the device stabilisation owns the stacks: rebuild_host = .false.).
+    !> The fields, G and the phase are not touched: only the points at which the next sweep stabilises change.
+    !> @param[inout] walker active walker
+    !> @param[in] Ltrot, Nwrap number of slices, new stabilisation interval
+    !> @param[in] rebuild_host rebuild walker%udvst on the host
+    !--------------------------------------------------------------------
+    Subroutine Walker_relayout(walker, Ltrot, Nwrap, rebuild_host)
+      Type (qmc_walker_t), intent(inout) :: walker
+      Integer,             intent(in)    :: Ltrot, Nwrap
+      Logical,             intent(in)    :: rebuild_host
+      Integer :: ncap
+
+      ncap = size(walker%udvst, 1)
+      deallocate(walker%Stab_nt)
+      Call Walker_layout(walker, Ltrot, Nwrap)
+      If (walker%NSTM > ncap) then
+         write(error_unit,*) "Error: Walker_relayout: NSTM = ", walker%NSTM, " exceeds the allocated stack of ", ncap
+         CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+      endif
+      If (.not. rebuild_host) return
+      Call Reset_udv(walker%udvl, 'l')
+      Call Reset_udv(walker%udvst(walker%NSTM,:), 'l')
+      Call Walker_init_stack(walker)
+    end Subroutine Walker_relayout
 
     !--------------------------------------------------------------------
     !> @brief

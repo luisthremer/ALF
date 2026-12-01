@@ -128,7 +128,7 @@ Module gpu_stab_mod
   Public :: gpu_stab_on, gpu_stab_setup, gpu_stab_finalize
   Public :: gpu_stab_wrapur, gpu_stab_wrapul, gpu_stab_exchange, gpu_stab_store_l, gpu_stab_cgr, gpu_stab_recompute
   Public :: gpu_stab_reset_l, gpu_stab_reset_r, gpu_stab_reset_st, gpu_stab_put_udv, gpu_stab_untrack, gpu_stab_export_r
-  Public :: gpu_temper_pre, gpu_temper_post
+  Public :: gpu_temper_pre, gpu_temper_post, gpu_stab_relayout     ! adaptive Nwrap (nwrap_adapt_mod)
   Public :: gpu_walker_store, gpu_walker_load, gpu_walker_finalize     ! T12 B1: device state per walker
   Public :: gpu_stab_load_l, gpu_stab_get_st          ! p26-langevin: read-only access to the storage
   Public :: gpu_lu_phase_select, k_det_phase, gpu_stab_hook, gpu_stab_selftest
@@ -1290,6 +1290,37 @@ Contains
 
 !--------------------------------------------------------------------
 !> @brief
+!> Adaptive Nwrap (nwrap_adapt_mod): the device layout follows walker%NSTM / walker%Stab_nt (set by Walker_relayout) and
+!> the left storage of the active walker is rebuilt on the device from its fields, as gpu_lang_reset without the CGR.
+!> @details Called at the start of a sweep (G on slice 0, no low-rank update pending).  The stacks keep the size of the
+!> setup (Nwrap_min); G, udvr and the phase are not touched.  The work is one WRAPUL + decompose over all Ltrot slices.
+!> @param[in] walker the active walker, already re-laid out
+!--------------------------------------------------------------------
+  Subroutine gpu_stab_relayout(walker)
+    Implicit none
+    Type (qmc_walker_t), intent(in) :: walker
+    Integer :: nfe, nst
+    if (.not. gpu_stab_on) return
+    if (walker%NSTM > size(st_det_ok,1)) then
+       write(error_unit,*) 'gpu_stab_relayout: NSTM ', walker%NSTM, ' exceeds the device stack ', size(st_det_ok,1)
+       call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
+    endif
+    s_nstm = walker%NSTM
+    s_nt(0:s_nstm) = walker%Stab_nt
+    do nfe = 1, s_nfe
+       call gpu_stab_reset_l(nfe)
+       call gpu_stab_reset_st(s_nstm, nfe)
+    enddo
+    do nst = s_nstm-1, 1, -1
+       call gpu_stab_wrapul(s_nt(nst+1), s_nt(nst))
+       do nfe = 1, s_nfe
+          call gpu_stab_store_l(nst, nfe)
+       enddo
+    enddo
+  end subroutine gpu_stab_relayout
+
+!--------------------------------------------------------------------
+!> @brief
 !> Tempering (TEMPERING without PARALLEL_PARAMS), before Exchange_Step, and before Global_Updates (Global_moves): the host walker becomes current.  Exchange_Step is
 !> host code (weights from udvl/udvst, MPI swap of nsigma, GR and the stacks); on the device path the device owns them.
 !> D->H of udvst, udvl, udvr and of G.  The call site is the start of a sweep: no low-rank update may be pending.
@@ -1372,7 +1403,7 @@ Contains
        if (gpu_stab_on) oc = oc + size(udw_det) + size(udv_det)
        allocate(wk_c(oc, nw), wk_r(size(udv_L) + size(udw_L), nw), wk_gd(size(g_dev_ok), nw), wk_gh(size(g_host_ok), nw))
        !$omp target enter data map(alloc: wk_c, wk_r)
-       if (gpu_stab_on) allocate(wk_wd(2, s_nfe, nw), wk_sd(s_nstm, s_nfe, nw))
+       if (gpu_stab_on) allocate(wk_wd(2, s_nfe, nw), wk_sd(size(st_det_ok,1), s_nfe, nw))   ! the allocated stack (adaptive Nwrap: s_nstm may be smaller)
     endif
     oc = 0; orr = 0
     call xc(size(G_d), G_d)

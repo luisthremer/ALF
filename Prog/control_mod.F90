@@ -51,6 +51,9 @@ module Control
     Implicit none
 
     real    (Kind=Kind(0.d0)), private, save :: XMEANG, XMAXG, XMAXP,  Xmean_tau, Xmax_tau
+    !> Largest G deviation since the last Control_PrecisionG_window(reset=.true.): the feedback of the adaptive Nwrap
+    !> (nwrap_adapt_mod). Read only by that module; no effect on the run otherwise.
+    real    (Kind=Kind(0.d0)), private, save :: XMAXG_win = 0.d0
     Integer (Kind=Kind(0.d0)), private, save :: count_CPU_start,count_CPU_end,count_rate,count_max
     Integer          , private, save :: NCG, NCG_tau
     !> Abort threshold of the G precision check (max |G_wrapped - G_new|). Default 10 (upstream).
@@ -118,6 +121,19 @@ module Control
           endif
         endif
       end subroutine control_read_threshold
+
+!--------------------------------------------------------------------
+!> @brief
+!> Largest Precision Green (max |G_wrapped - G_new|) since the last call with reset = .true.
+!> @details Feedback of the adaptive Nwrap (nwrap_adapt_mod); host and device precision checks both enter it.
+!> @param[in] reset start a new window after reading
+!--------------------------------------------------------------------
+      real (Kind=Kind(0.d0)) function Control_PrecisionG_window(reset) result(x)
+        Implicit none
+        Logical, intent(in) :: reset
+        x = XMAXG_win
+        if (reset) XMAXG_win = 0.d0
+      end function Control_PrecisionG_window
 
       subroutine control_init(Group_Comm)
 #ifdef MPI
@@ -460,6 +476,7 @@ module Control
           
         endif
         IF (XMAX  >  XMAXG) XMAXG = XMAX
+        IF (XMAX  >  XMAXG_win) XMAXG_win = XMAX
         XMEANG = XMEANG + XMEAN
       End Subroutine Control_PrecisionG
 
@@ -535,6 +552,7 @@ module Control
           CALL Terminate_on_error(ERROR_UNSTABLE_MATRIX,__FILE__,__LINE__)
         endif
         IF (XMAX  >  XMAXG) XMAXG = XMAX
+        IF (XMAX  >  XMAXG_win) XMAXG_win = XMAX
         XMEANG = XMEANG + XMEAN
       End Subroutine Control_PrecisionG_vals
 #endif

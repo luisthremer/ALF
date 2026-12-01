@@ -51,6 +51,24 @@ _PARAMS_GENERIC = OrderedDict([
                      'value': 0},
          'N_walkers': {'comment': 'Independent Markov chains per process',
                        'value': 1},
+         'Nwrap_adapt': {'comment': 'Adapt Nwrap during the run by the '
+                                    'Precision Green (two-point control)',
+                         'value': False},
+         'Nwrap_min': {'comment': 'Adaptive Nwrap: floor (0: Nwrap/2)',
+                       'value': 0},
+         'Nwrap_max': {'comment': 'Adaptive Nwrap: ceiling (0: none)',
+                       'value': 0},
+         'Nwrap_k_up': {'comment': 'Adaptive Nwrap: quiet sweeps before '
+                                   'Nwrap grows by a step (Nwrap/8)',
+                        'value': 2},
+         'Nwrap_PG_low': {'comment': 'Adaptive Nwrap: grow below this '
+                                     'sweep max of Precision Green',
+                          'value': 1e-11},
+         'Nwrap_PG_high': {'comment': 'Adaptive Nwrap: shrink above this',
+                           'value': 1e-10},
+         'Nwrap_PG_hard': {'comment': 'Adaptive Nwrap: hard limit (shrink '
+                                      'by two steps, ban that Nwrap)',
+                           'value': 1e-8},
          'Max_Force_MALA_sequential': {'comment': 'Max Force for '
                                                   'sequential MALA '
                                                   'updates',

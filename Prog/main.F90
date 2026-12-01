@@ -122,7 +122,7 @@ Program Main
         Use QMC_runtime_var, only: get_cpu_max, get_global_mala_moves, get_global_moves, &
              &                     get_global_tau_mala_moves, get_global_tau_moves, get_ltau, get_mpi_per_parameter_set, &
              &                     get_n_global, get_n_global_tau, get_n_global_tau_mala, get_nbin, &
-             &                     get_nsweep, get_nwrap, get_sequential, get_sequential_mala, &
+             &                     get_nsweep, get_sequential, get_sequential_mala, &
              &                     get_tempering_calc_det, read_and_broadcast_qmc_var_and_ham_name, &
              &                     set_mpi_per_parameter_set, apply_CPU_MAX_policy, get_N_walkers
         Use Hamiltonian_main, only: ham, Clear_Ham_state, Set_Group_Comm, Ltrot, nsigma, Group_Comm
@@ -153,6 +153,7 @@ Program Main
         Use comm_mod, only: is_root, comm_world
         Use qmc_driver_mod, only: Langevin_update, HMC_update, MALA_update
         Use qmc_sweep_mod, only: Sweep_up, Sweep_down
+        Use nwrap_adapt_mod, only: Nwrap_adapt_layout_nwrap, Nwrap_adapt_init, Nwrap_adapt_sweep, Nwrap_adapt_finish
         Use qmc_walker_mod, only: qmc_walker_t, Walker_layout, Walker_alloc, Walker_dealloc, &
              &                    Walker_activate, Walker_deactivate, &
              &                    Walker_init_stack, Walker_init_GR
@@ -320,7 +321,8 @@ Program Main
         Call ham%Alloc_obs(get_Ltau())
 
         Do iw = 1, size(walkers)
-           Call Walker_layout(walkers(iw), Ltrot, get_Nwrap())
+           ! adaptive Nwrap: the stacks are allocated for Nwrap_min (nwrap_adapt_mod), else for Nwrap
+           Call Walker_layout(walkers(iw), Ltrot, Nwrap_adapt_layout_nwrap())
         Enddo
 
         Call Setup_update_schemes(N_op, file_info)
@@ -354,6 +356,7 @@ Program Main
 
 
         Call Control_init(Group_Comm)
+        Call Nwrap_adapt_init(file_info)
 
         DO  NBC = 1, get_NBin()
            ! Here, you have the green functions on time slice 1.
@@ -367,6 +370,8 @@ Program Main
 #endif
 
            DO NSW = 1, get_NSweep()
+              ! adaptive Nwrap: rule on the last sweep's Precision Green, re-layout of all walkers on a change (no-op if off)
+              Call Nwrap_adapt_sweep(walkers)
               DO iw = 1, size(walkers)
                  Call Walker_activate(walkers(iw))
 #ifdef ALF_GPU
@@ -482,6 +487,7 @@ Program Main
 
         Call Control_Print(Group_Comm, Langevin_HMC%get_Update_scheme(), get_Global_MALA_moves(), &
              &              get_Sequential_MALA(), get_Global_tau_MALA_moves())
+        Call Nwrap_adapt_finish(file_info)
 
         Call Write_info_end(file_info, NBin_eff)
         

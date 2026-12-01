@@ -252,6 +252,21 @@ else()
   set_tests_properties(63-terminate-flush PROPERTIES
     PASS_REGULAR_EXPRESSION "MARKER-STDOUT-BEFORE-ABORT" TIMEOUT 60)
 
+  # Adaptive Nwrap: the control rule (Nwrap_adapt_decide)
+  add_executable(66-nwrap-adapt 66-nwrap-adapt.F90)
+  target_compile_options(66-nwrap-adapt PRIVATE ${FLAG_LIST})
+  target_include_directories(66-nwrap-adapt PRIVATE "${PROG_DIR}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+  target_link_libraries(66-nwrap-adapt ${prog_objects} ${LIB_LIST})
+  if("${FLAG_LIST}" MATCHES "-DMPI")
+    add_test(NAME 66-nwrap-adapt
+      COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 1 ${MPIEXEC_PREFLAGS}
+        $<TARGET_FILE:66-nwrap-adapt> ${MPIEXEC_POSTFLAGS})
+  else()
+    add_test(NAME 66-nwrap-adapt COMMAND 66-nwrap-adapt)
+  endif()
+  set_tests_properties(66-nwrap-adapt PROPERTIES PASS_REGULAR_EXPRESSION "PASS: Nwrap_adapt_decide" TIMEOUT 60)
+
   # Ham_Trotter_slices / Ham_Trotter_warn (KNOWN_ISSUES.md, Z12, Z13): range check before the nint, warning if
   # Beta or Theta is not a multiple of Dtau. Cases ok/warn must run through, the others must stop.
   add_executable(64-trotter-slices 64-trotter-slices.F90)

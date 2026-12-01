@@ -64,6 +64,11 @@ Module QMC_runtime_var
         !  Number of independent Markov chains (walkers) per process (qmc_walker_mod)
         Integer            :: N_walkers
 
+        !  Adaptive Nwrap (nwrap_adapt_mod): two-point control of the stabilisation interval by the Precision Green
+        Logical                 :: Nwrap_adapt
+        Integer                 :: Nwrap_min, Nwrap_max, Nwrap_k_up
+        Real (Kind=Kind(0.d0))  :: Nwrap_PG_low, Nwrap_PG_high, Nwrap_PG_hard
+
         Logical :: settings_locked = .false.
 
 
@@ -92,7 +97,8 @@ Module QMC_runtime_var
               &               Global_MALA_moves, Sequential_MALA, N_Global_MALA_sweeps, N_Global_tau_MALA, Global_tau_MALA_moves, &
               &               MAX_Force_MALA_global, Max_Force_MALA_global_tau, Max_Force_MALA_sequential, &
               &               Delta_t_MALA_sequential, Delta_t_MALA_global_tau, Delta_t_MALA_global, &
-              &               Sequential_scheme, N_delay, N_walkers
+              &               Sequential_scheme, N_delay, N_walkers, &
+              &               Nwrap_adapt, Nwrap_min, Nwrap_max, Nwrap_k_up, Nwrap_PG_low, Nwrap_PG_high, Nwrap_PG_hard
        
         NAMELIST /VAR_HAM_NAME/ ham_name
 
@@ -152,6 +158,13 @@ Module QMC_runtime_var
     public :: get_Sequential_scheme,  set_Sequential_scheme
     public :: get_N_delay,            set_N_delay
     public :: get_N_walkers,          set_N_walkers
+    public :: get_Nwrap_adapt,        set_Nwrap_adapt
+    public :: get_Nwrap_min,          set_Nwrap_min
+    public :: get_Nwrap_max,          set_Nwrap_max
+    public :: get_Nwrap_k_up,         set_Nwrap_k_up
+    public :: get_Nwrap_PG_low,       set_Nwrap_PG_low
+    public :: get_Nwrap_PG_high,      set_Nwrap_PG_high
+    public :: get_Nwrap_PG_hard,      set_Nwrap_PG_hard
     public :: get_N_Global_MALA_sweeps,      set_N_Global_MALA_sweeps
     public :: get_N_Global_tau_MALA,  set_N_Global_tau_MALA
     public :: get_Global_tau_MALA_moves, set_Global_tau_MALA_moves
@@ -195,6 +208,8 @@ Module QMC_runtime_var
             Delta_t_MALA_global = 0.1d0; Max_Force_MALA_global = 1.d0
             Sequential_scheme = "standard"; N_delay = 0
             N_walkers = 1
+            Nwrap_adapt = .false.; Nwrap_min = 0; Nwrap_max = 0; Nwrap_k_up = 2
+            Nwrap_PG_low = 1.d-11; Nwrap_PG_high = 1.d-10; Nwrap_PG_hard = 1.d-8
 
         end subroutine set_QMC_runtime_default_var
 
@@ -398,10 +413,40 @@ Module QMC_runtime_var
 #endif
             endif
 
+            if ( Nwrap_adapt ) call check_Nwrap_adapt()
 
             call lock_QMC_runtime_settings()
             
         end subroutine check_update_schemes_compatibility
+
+        !--------------------------------------------------------------------
+        !> @brief
+        !> Adaptive Nwrap: completes the defaults (Nwrap_min = max(1, Nwrap/2), Nwrap_max = Ltrot as a bound, set later)
+        !> and stops the run for update schemes whose code reads the storage layout outside the sequential sweep.
+        !> @details The re-layout (nwrap_adapt_mod) keeps the UDV stacks sized for Nwrap_min; Global_mod, Langevin/HMC,
+        !> MALA, tempering and the time-displaced passes still take the layout from the stack size or from Nwrap.
+        !--------------------------------------------------------------------
+        subroutine check_Nwrap_adapt()
+            implicit none
+            if ( Nwrap_min <= 0 ) Nwrap_min = max(1, Nwrap/2)
+            if ( Nwrap_max <= 0 ) Nwrap_max = huge(1)
+            if ( Nwrap < Nwrap_min .or. Nwrap > Nwrap_max .or. Nwrap_k_up < 1 .or. &
+                 &   .not. (0.d0 < Nwrap_PG_low .and. Nwrap_PG_low < Nwrap_PG_high .and. Nwrap_PG_high < Nwrap_PG_hard) ) then
+                write(error_unit,*) "Error: Nwrap_adapt needs Nwrap_min <= Nwrap <= Nwrap_max, Nwrap_k_up >= 1 and", &
+                     &              " 0 < Nwrap_PG_low < Nwrap_PG_high < Nwrap_PG_hard."
+                CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+            endif
+            if ( .not. Sequential .or. Ltau /= 0 .or. Global_moves .or. Langevin .or. HMC .or. Global_MALA_moves &
+                 &   .or. Sequential_MALA .or. Global_tau_MALA_moves ) then
+                write(error_unit,*) "Error: Nwrap_adapt = .T. works only with Sequential = .T., Ltau = 0 and no", &
+                     &              " Global_moves, Langevin, HMC or MALA updates."
+                CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+            endif
+#if defined(TEMPERING)
+            write(error_unit,*) "Error: Nwrap_adapt = .T. is not supported in tempering builds."
+            CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+#endif
+        end subroutine check_Nwrap_adapt
 
         !--------------------------------------------------------------------
         !> @brief
@@ -898,6 +943,76 @@ Module QMC_runtime_var
             N_walkers = val
         end subroutine set_N_walkers
 
+        logical function get_Nwrap_adapt() result(val)
+            val = Nwrap_adapt
+        end function get_Nwrap_adapt
+
+        subroutine set_Nwrap_adapt(val)
+            logical, intent(in) :: val
+            call ensure_settings_unlocked("set_Nwrap_adapt")
+            Nwrap_adapt = val
+        end subroutine set_Nwrap_adapt
+
+        integer function get_Nwrap_min() result(val)
+            val = Nwrap_min
+        end function get_Nwrap_min
+
+        subroutine set_Nwrap_min(val)
+            integer, intent(in) :: val
+            call ensure_settings_unlocked("set_Nwrap_min")
+            Nwrap_min = val
+        end subroutine set_Nwrap_min
+
+        integer function get_Nwrap_max() result(val)
+            val = Nwrap_max
+        end function get_Nwrap_max
+
+        subroutine set_Nwrap_max(val)
+            integer, intent(in) :: val
+            call ensure_settings_unlocked("set_Nwrap_max")
+            Nwrap_max = val
+        end subroutine set_Nwrap_max
+
+        integer function get_Nwrap_k_up() result(val)
+            val = Nwrap_k_up
+        end function get_Nwrap_k_up
+
+        subroutine set_Nwrap_k_up(val)
+            integer, intent(in) :: val
+            call ensure_settings_unlocked("set_Nwrap_k_up")
+            Nwrap_k_up = val
+        end subroutine set_Nwrap_k_up
+
+        real(kind=kind(0.d0)) function get_Nwrap_PG_low() result(val)
+            val = Nwrap_PG_low
+        end function get_Nwrap_PG_low
+
+        subroutine set_Nwrap_PG_low(val)
+            real(kind=kind(0.d0)), intent(in) :: val
+            call ensure_settings_unlocked("set_Nwrap_PG_low")
+            Nwrap_PG_low = val
+        end subroutine set_Nwrap_PG_low
+
+        real(kind=kind(0.d0)) function get_Nwrap_PG_high() result(val)
+            val = Nwrap_PG_high
+        end function get_Nwrap_PG_high
+
+        subroutine set_Nwrap_PG_high(val)
+            real(kind=kind(0.d0)), intent(in) :: val
+            call ensure_settings_unlocked("set_Nwrap_PG_high")
+            Nwrap_PG_high = val
+        end subroutine set_Nwrap_PG_high
+
+        real(kind=kind(0.d0)) function get_Nwrap_PG_hard() result(val)
+            val = Nwrap_PG_hard
+        end function get_Nwrap_PG_hard
+
+        subroutine set_Nwrap_PG_hard(val)
+            real(kind=kind(0.d0)), intent(in) :: val
+            call ensure_settings_unlocked("set_Nwrap_PG_hard")
+            Nwrap_PG_hard = val
+        end subroutine set_Nwrap_PG_hard
+
         subroutine set_Sequential_MALA(val)
             logical, intent(in) :: val
             call ensure_settings_unlocked("set_Sequential_MALA")
@@ -1041,6 +1156,13 @@ Module QMC_runtime_var
             CALL MPI_BCAST(Sequential_scheme          ,64,MPI_CHARACTER,0,MPI_COMM_i,ierr)
             CALL MPI_BCAST(N_delay                    ,1 ,MPI_Integer  ,0,MPI_COMM_i,ierr)
             CALL MPI_BCAST(N_walkers                  ,1 ,MPI_Integer  ,0,MPI_COMM_i,ierr)
+            CALL MPI_BCAST(Nwrap_adapt                ,1 ,MPI_LOGICAL  ,0,MPI_COMM_i,ierr)
+            CALL MPI_BCAST(Nwrap_min                  ,1 ,MPI_Integer  ,0,MPI_COMM_i,ierr)
+            CALL MPI_BCAST(Nwrap_max                  ,1 ,MPI_Integer  ,0,MPI_COMM_i,ierr)
+            CALL MPI_BCAST(Nwrap_k_up                 ,1 ,MPI_Integer  ,0,MPI_COMM_i,ierr)
+            CALL MPI_BCAST(Nwrap_PG_low               ,1 ,MPI_REAL8    ,0,MPI_COMM_i,ierr)
+            CALL MPI_BCAST(Nwrap_PG_high              ,1 ,MPI_REAL8    ,0,MPI_COMM_i,ierr)
+            CALL MPI_BCAST(Nwrap_PG_hard              ,1 ,MPI_REAL8    ,0,MPI_COMM_i,ierr)
             CALL MPI_BCAST(N_Global_MALA_sweeps              ,1 ,MPI_Integer  ,0,MPI_COMM_i,ierr)
             CALL MPI_BCAST(N_Global_tau_MALA          ,1 ,MPI_Integer  ,0,MPI_COMM_i,ierr)
             CALL MPI_BCAST(Global_tau_MALA_moves      ,1 ,MPI_LOGICAL  ,0,MPI_COMM_i,ierr)
