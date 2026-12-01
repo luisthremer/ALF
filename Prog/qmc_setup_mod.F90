@@ -91,6 +91,7 @@ Module qmc_setup_mod
   Use gpu_stab_mod, only: gpu_stab_on, gpu_stab_setup, gpu_stab_hook, gpu_stab_finalize, gpu_stab_put_udv, gpu_walker_finalize
   Use gpu_obs_mod, only: gpu_obs_report, gpu_obs_finalize
   Use gpu_tau_mod, only: gpu_tau_setup, gpu_tau_finalize
+  Use rd_prof_mod, only: rd_prof_report
   Use gpu_langevin_mod, only: gpu_lang_register
 #endif
 #ifdef HDF5
@@ -393,6 +394,7 @@ Module qmc_setup_mod
     !> Called before Walker_dealloc.
     !--------------------------------------------------------------------
     Subroutine Finalize_gpu()
+      Call rd_prof_report()
       Call gpu_tau_finalize()
       Call gpu_obs_finalize()
       Call gpu_lr_finalize()          ! writes the update counts, frees the device arrays of the delayed/submatrix state

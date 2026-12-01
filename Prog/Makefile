@@ -12,7 +12,7 @@ SRCS = Hamiltonians/LRC_mod.F90 control_mod.F90 Fields_mod.F90 Operator_mod.F90 
 # GPU code path (GPU=host or a vendor target in configure.sh sets ALF_GPU): the device mirror module is compiled only then.
 # gen_deps.py ignores a "use gpu_state_mod" of a file when no listed source provides it, so GPU=none is unaffected.
 ifneq ($(strip $(ALF_GPU)),)
-SRCS += gpu_state_mod.F90 gpu_wrap_mod.F90 gpu_lowrank_mod.F90 gpu_update_mod.F90 gpu_stab_mod.F90 gpu_obs_mod.F90 gpu_tau_mod.F90 gpu_lang_hook_mod.F90 gpu_langevin_mod.F90
+SRCS += rd_prof_mod.F90 gpu_state_mod.F90 gpu_wrap_mod.F90 gpu_lowrank_mod.F90 gpu_update_mod.F90 gpu_stab_mod.F90 gpu_obs_mod.F90 gpu_tau_mod.F90 gpu_lang_hook_mod.F90 gpu_langevin_mod.F90
 endif
 
 # Stamp file holding the value of ALF_GPU: a change (none <-> host) regenerates $(DEPSFILE) and rebuilds all Prog

@@ -120,7 +120,8 @@ Module gpu_stab_mod
        &                   info_line, gpu_env_get, gpu_env_is, selftest_fail, rnd, rel_diff, finite_c, is_finite
   Use gpu_update_mod, only: gpu_upd_enabled, gpu_g_host, gpu_g_host_wrote
   Use gpu_lowrank_mod, only: gpu_lr_pending
-  Use gpu_wrap_mod, only: gpu_wrapur_slices, gpu_wrapul_slices
+  Use rd_prof_mod, only: rd_mark, rd_lap, rd_mixed
+  Use gpu_wrap_mod, only: gpu_wrapur_slices, gpu_wrapul_slices, rd_rnd, rd_round
 
   Implicit none
 
@@ -558,8 +559,15 @@ Contains
     Integer :: nfe, nf
     do nfe = 1, s_nfe
        nf = Calc_Fl_map(nfe)
+       call rd_mark()
+       if (iand(rd_mixed(), 1) /= 0) then
+          call rd_round(udw_U(1,1,2,nfe), s_N, s_N, s_nc(nfe)); rd_rnd = .true.
+       endif
        call gpu_wrapur_slices(udw_U(1,1,2,nfe), s_N, s_nc(nfe), nf, ntau, ntau1)
+       rd_rnd = .false.
+       call rd_lap(3)
        call decompose_slot('R', 2, nfe)
+       call rd_lap(4)
     enddo
   end subroutine gpu_stab_wrapur
 
@@ -570,8 +578,15 @@ Contains
     Integer :: nfe, nf
     do nfe = 1, s_nfe
        nf = Calc_Fl_map(nfe)
+       call rd_mark()
+       if (iand(rd_mixed(), 1) /= 0) then
+          call rd_round(udw_U(1,1,1,nfe), s_N, s_N, s_nc(nfe)); rd_rnd = .true.
+       endif
        call gpu_wrapul_slices(udw_U(1,1,1,nfe), s_N, s_nc(nfe), nf, ntau, ntau1)
+       rd_rnd = .false.
+       call rd_lap(3)
        call decompose_slot('L', 1, nfe)
+       call rd_lap(4)
     enddo
   end subroutine gpu_stab_wrapul
 
@@ -892,6 +907,7 @@ Contains
     Integer :: nf, nf_eff
     Complex (Kind=Kind(0.d0)) :: Z, Z1
 
+    call rd_mark()
     walker%Phase_array = cmplx(1.d0, 0.d0, kind(0.D0))
     do nf_eff = 1, N_FL_eff
        nf = Calc_Fl_map(nf_eff)
@@ -905,6 +921,7 @@ Contains
     Z = Z**N_SUN
     Call Control_PrecisionP(Z, walker%Phase)
     walker%Phase = Z
+    call rd_lap(5)
   end subroutine gpu_stab_recompute
 
   !> Control_PrecisionG as a reduction: xmax = max |A-B|, xsum = sum |A-B| (xmean = xsum/N^2), NaN or Inf entries of A and B.

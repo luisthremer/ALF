@@ -80,7 +80,8 @@ Module gpu_update_mod
 #if defined(ALF_LA_HIP)
   Use alf_hipk_mod, only: hk_enabled, hk_rk_gpp, hk_rk_accept
 #endif
-  Use gpu_wrap_mod, only: gpu_mmthr, gpu_mmthl_m1, gpu_mmthl, gpu_mmthr_m1, gpu_Vop_wrap
+  Use rd_prof_mod, only: rd_mark, rd_lap, rd_mixed
+  Use gpu_wrap_mod, only: rd_rnd, rd_round, gpu_mmthr, gpu_mmthl_m1, gpu_mmthl, gpu_mmthr_m1, gpu_Vop_wrap
   Use gpu_lowrank_mod, only: gpu_lr_accept, gpu_lr_blk_enter, gpu_lr_blk_leave, gpu_lr_blockmode, gpu_lr_commit, &
        & gpu_lr_defer, gpu_lr_fast, gpu_lr_flush, gpu_lr_flush_all, gpu_lr_gpp, gpu_lr_mode, gpu_lr_site_ok, &
        & gpu_lr_step_down, gpu_lr_step_up, gpu_lr_wrap, gpu_lr_gen_ok, gpu_lr_gen_wrap, gpu_lr_gen_block, gpu_lr_gen_accept
@@ -816,12 +817,18 @@ Contains
     bm = gpu_lr_blockmode()
     NTAU1 = NTAU + 1
     call g_in(GR)
+    call rd_mark()
     ! Wrap up with B(tau1)
     Do nf_eff = 1,N_FL_eff
        nf=Calc_Fl_map(nf_eff)
+       if (iand(rd_mixed(), 2) /= 0) then
+          call rd_round(G_d(1,1,nf), Ndim, Ndim, Ndim); rd_rnd = .true.
+       endif
        call gpu_mmthr   (G_d(1,1,nf), Ndim, Ndim, nf, ntau1)
        call gpu_mmthl_m1(G_d(1,1,nf), Ndim, Ndim, nf, ntau1)
+       rd_rnd = .false.
     Enddo
+    call rd_lap(1)
     ! G is at m = 0; the sequential range starts at m = Nt_sequential_start - 1 (KNOWN_ISSUES.md, H5)
     if (Nt_sequential_end >= Nt_sequential_start) call gpu_placegr(0, Nt_sequential_start-1, ntau1)
     Do n = Nt_sequential_start,Nt_sequential_end
@@ -872,6 +879,7 @@ Contains
     if (N_Global_tau > 0) call gpu_random_update(m, ntau1, PHASE, N_Global_tau)
     ! G leaves at m = Size(Op_V,1) (KNOWN_ISSUES.md, H5)
     call gpu_placegr(m, Size(Op_V,1), ntau1)
+    call rd_lap(2)
     call g_out(GR)
   end Subroutine gpu_wrapgrup
 
@@ -894,6 +902,7 @@ Contains
     fast_lr = gpu_lr_fast()
     bm = gpu_lr_blockmode()
     call g_in(GR)
+    call rd_mark()
     m = Size(Op_V,1)
     if (N_Global_tau > 0) call gpu_random_update(m, ntau, PHASE, N_Global_tau)
     m1 = 0
@@ -945,11 +954,17 @@ Contains
     call gpu_lr_flush_all(2)                    ! delayed / submatrix: flush before the hopping wrap
     ! G is at m = Nt_sequential_start - 1; the hopping propagation needs m = 0 (KNOWN_ISSUES.md, H5)
     if (Nt_sequential_end >= Nt_sequential_start) call gpu_placegr(Nt_sequential_start-1, 0, ntau)
+    call rd_lap(2)
     Do nf_eff = 1,N_FL_eff
        nf=Calc_Fl_map(nf_eff)
+       if (iand(rd_mixed(), 2) /= 0) then
+          call rd_round(G_d(1,1,nf), Ndim, Ndim, Ndim); rd_rnd = .true.
+       endif
        call gpu_mmthl   (G_d(1,1,nf), Ndim, Ndim, nf, ntau)
        call gpu_mmthr_m1(G_d(1,1,nf), Ndim, Ndim, nf, ntau)
+       rd_rnd = .false.
     enddo
+    call rd_lap(1)
     call g_out(GR)
   end Subroutine gpu_wrapgrdo
 

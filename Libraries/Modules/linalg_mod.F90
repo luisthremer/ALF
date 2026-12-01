@@ -53,7 +53,7 @@ module linalg_mod
   use iso_c_binding, only: c_loc, c_f_pointer
   use iso_fortran_env, only: int64
 #if defined(ALF_LA_ONEMKL)
-  use linalg_onemkl_mod, only: om_zgemm, om_zgemm_cr, om_ztrsm, om_zgeqrf, om_zunmqr, om_zgetrf, om_zgetri, om_zqrpp, om_finalize
+  use linalg_onemkl_mod, only: om_zgemm, om_zgemm_cr, om_ztrsm, om_zgeqrf, om_zunmqr, om_zgetrf, om_zgetri, om_zqrpp, om_finalize, om_wait
 #endif
 #if defined(ALF_LA_CUDA)
   use linalg_cuda_mod, only: cu_zgemm, cu_zgemm_cr, cu_ztrsm, cu_zgeqrf, cu_zunmqr, cu_zgetrf, cu_zgetri, &
@@ -68,7 +68,7 @@ module linalg_mod
   public :: la_dznrm2, la_zqrpp, la_zgemm, la_zgemm_cr, la_zhemm, la_ztrsm, la_ztrmm, la_zgemv, la_zgeru, la_zscal, la_zcopy, &
        &    la_zlacpy, la_zgetrf, la_zgetrs, la_zgetri, la_zgeqrf, la_zgeqp3, la_zungqr, la_zunmqr, &
        &    la_zlaset, la_zlapmr, la_zlapmt, la_zgesvd, la_zheev, la_zgeev, &
-       &    la_device_sync, la_device_finalize
+       &    la_device_sync, la_device_finalize, la_device_wait
 contains
   !> Vendor-neutral synchronisation point of the device backend: waits for the queued device work and checks deferred error
   !> slots (CUDA: stream wait + cuSOLVER info slots).  No-op for GPU=none/host and for backends that need no explicit wait
@@ -78,6 +78,16 @@ contains
     call la_cuda_sync()
 #endif
   end subroutine la_device_sync
+
+  !> RD (ALFRD_PROF timers): waits until all queued device work is done, on every backend (oneMKL: SYCL queue wait).
+  subroutine la_device_wait()
+#if defined(ALF_LA_ONEMKL)
+    call om_wait()
+#endif
+#if defined(ALF_LA_CUDA)
+    call la_cuda_sync()
+#endif
+  end subroutine la_device_wait
 
   !> Vendor-neutral end of run for the backend: last sync, frees library handles and device scratch.  No-op without a backend.
   subroutine la_device_finalize()

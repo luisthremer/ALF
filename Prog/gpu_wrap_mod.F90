@@ -94,6 +94,7 @@ Module gpu_wrap_mod
   Public :: gpu_wrapur_slices, gpu_wrapul_slices, gpu_wrapgr_up, gpu_wrapgr_do
   Public :: gpu_wrap_hook, gpu_wrap_selftest
   Public :: gpu_dense_left_mode, gpu_tl, gpu_tr, gpu_vb, gpu_n_launch, gpu_n_lib
+  Public :: rd_rnd, rd_round
 
   Integer, Save :: gpu_dense_left_mode = 0     ! 0 auto (v1 for nd <= 400, else v2), 1 complex copy + ZGEMM, 2 transposes + DGEMM (measured, ticket 204)
   Integer(int64), Save :: gpu_n_launch = 0, gpu_n_lib = 0    ! counters: target-region launches / linalg_mod calls issued here
@@ -107,6 +108,9 @@ Module gpu_wrap_mod
   Logical, Save :: hopd_opt = .false.          ! ALF_GPU_HOPD=1: dense hopping product Hd (opt-in; KNOWN_ISSUES G2)
   Integer, Save :: st_t = 1                    ! slice used by the self-test hop calls (cpu_hop / dev_hop)
   Complex (Kind=Kind(0.d0)), Allocatable, Save :: Hd(:,:,:,:)
+  ! RD ALFRD_MIXED: while rd_rnd is .true., every hopping / Op_V kernel of this module rounds the matrix it wrote to complex FP32
+  ! (exactly what a kernel with FP32 storage and FP64 arithmetic stores); set by the callers around the FP32 regions
+  Logical, Save :: rd_rnd = .false.
 
 Contains
 
@@ -762,6 +766,7 @@ Contains
           call el_left_d(M, ld, j1, j2, e, k, hop_meta, hop_P, hop_Rval, hop_Cval)
        enddo
     enddo
+    if (rd_rnd) call rd_round(M, ld, Ndim, ncol)
   end subroutine k_cb_left_g
 
   Subroutine k_cb_right_g(M, ld, nrow, g, k, tl)
@@ -784,6 +789,7 @@ Contains
           call el_right_d(M, ld, it, nrow, ntile, e, k, hop_meta, hop_P, hop_Rval, hop_Cval)
        enddo
     enddo
+    if (rd_rnd) call rd_round(M, ld, nrow, Ndim)
   end subroutine k_cb_right_g
 
 !--------------------------------------------------------------------
@@ -816,6 +822,7 @@ Contains
        call k_scatter_rows(nd, ncol, hop_P(po+1), M, ld, scr_c(1,1,2), Ndim)
        gpu_n_launch = gpu_n_launch + 1; gpu_n_lib = gpu_n_lib + 1
     endif
+    if (rd_rnd) call rd_round(M, ld, Ndim, ncol)
   end subroutine dense_left
 
   ! C(nd x ncol, ld Ndim) = A * B(nd x ncol, ld ldb) with A the element matrix as complex (complex element or the
@@ -848,6 +855,7 @@ Contains
     endif
     call k_scatter_cols(nrow, nd, hop_P(po+1), M, ld, scr_c(1,1,2))             ! M(i,P(j)) = scr2(i,j), ld = nrow
     gpu_n_launch = gpu_n_launch + 1; gpu_n_lib = gpu_n_lib + 1
+    if (rd_rnd) call rd_round(M, ld, nrow, Ndim)
   end subroutine dense_right
 
   ! C(nrow x nd, ld nrow) = B(nrow x nd, ld ldb) * A
@@ -1396,6 +1404,7 @@ Contains
     endif
     call k_vslice_R(M, ld, ncol, Ndim, nf, t, (cop == 'c' .or. cop == 'C'), desc, gpu_vb)
     gpu_n_launch = gpu_n_launch + 1
+    if (rd_rnd) call rd_round(M, ld, Ndim, ncol)
   end subroutine gpu_Vslice_R
 
   Subroutine k_vslice_R(M, ld, ncol, nd, nf, t, cj, desc, vb)
@@ -1570,6 +1579,7 @@ Contains
     endif
     call k_vwrap_all(G, ld, Ndim, nf, t, dir)
     gpu_n_launch = gpu_n_launch + 1
+    if (rd_rnd) call rd_round(G, ld, Ndim, Ndim)
   end subroutine gpu_Vwrap_all
 
   Subroutine k_vwrap_all(G, ld, nd, nf, t, dir)
@@ -1626,6 +1636,20 @@ Contains
        enddo
     enddo
   end subroutine k_vwrap_all
+
+!> RD ALFRD_MIXED: M(1:nrow,1:ncol) <- complex FP32 rounding of M (device kernel)
+  Subroutine rd_round(M, ld, nrow, ncol)
+    Implicit none
+    Integer, intent(in) :: ld, nrow, ncol
+    Complex (Kind=Kind(0.d0)), intent(inout) :: M(ld,ncol)
+    Integer :: i, j
+    !$omp target teams distribute parallel do collapse(2)
+    do j = 1, ncol
+       do i = 1, nrow
+          M(i,j) = cmplx(cmplx(M(i,j), kind=Kind(0.e0)), kind=Kind(0.d0))
+       enddo
+    enddo
+  end subroutine rd_round
 
 !====================================================================
 !  Composite slice routines (what wrapur / wrapul / WRAPGRUP / WRAPGRDO do without the decomposition / updates)

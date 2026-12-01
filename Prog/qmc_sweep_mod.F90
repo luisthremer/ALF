@@ -62,6 +62,7 @@ Module qmc_sweep_mod
        &                  gpu_stab_reset_l, gpu_stab_reset_r, gpu_stab_reset_st, gpu_stab_export_r
   Use gpu_update_mod, only: gpu_g_host
   Use gpu_obs_mod, only: gpu_obs_active
+  Use rd_prof_mod, only: rd_mark, rd_lap
   Use gpu_tau_mod, only: gpu_tau_on, gpu_tau_pass
 #endif
   Use QMC_runtime_var, only: get_Propose_S0, get_Nt_sequential_start, get_Nt_sequential_end, &
@@ -145,7 +146,9 @@ Module qmc_sweep_mod
 #ifdef ALF_GPU
             If (gpu_obs_active()) then
                ! device observables: G_d is read in place, Symm is applied on the device (the host GR is read only if G_d is stale)
+               call rd_mark()
                CALL ham%Obser( walker%GR, walker%PHASE, Ntau1, Mc_step_weight )
+               call rd_lap(6)
             else
             ! G is device-authoritative: D->H of the stale flavours before the host readers below
             If (gpu_stab_on) Call gpu_g_host(walker%GR)
@@ -203,7 +206,9 @@ Module qmc_sweep_mod
 #ifdef ALF_GPU
             If (gpu_obs_active()) then
                ! device observables: G_d is read in place, Symm is applied on the device (the host GR is read only if G_d is stale)
+               call rd_mark()
                CALL ham%Obser( walker%GR, walker%PHASE, Ntau1, Mc_step_weight )
+               call rd_lap(6)
             else
             ! G is device-authoritative: D->H of the stale flavours before the host readers below
             If (gpu_stab_on) Call gpu_g_host(walker%GR)

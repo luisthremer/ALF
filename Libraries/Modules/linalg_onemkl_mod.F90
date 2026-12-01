@@ -62,7 +62,7 @@ module linalg_onemkl_mod
   use iso_fortran_env, only: error_unit
   implicit none
   private
-  public :: om_zgemm, om_zgemm_cr, om_ztrsm, om_zgeqrf, om_zunmqr, om_zgetrf, om_zgetri, om_zqrpp, om_finalize, om_get_queue
+  public :: om_zgemm, om_zgemm_cr, om_ztrsm, om_zgeqrf, om_zunmqr, om_zgetrf, om_zgetri, om_zqrpp, om_finalize, om_get_queue, om_wait
 
   integer, save :: ndev = -1            ! number of offload devices, queried once
   logical, save :: inited = .false.     ! interop queue handed to the shim
@@ -267,6 +267,11 @@ contains
     qsave = c_null_ptr
     inited = .false.
   end subroutine om_finalize
+
+  !> RD: queue wait for callers outside this module (no-op before the backend was initialised)
+  subroutine om_wait()
+    if (inited) call om_sync()
+  end subroutine om_wait
 
   subroutine om_sync()
     if (alfsh_wait() /= 0) call om_fail('queue wait failed', __LINE__)
