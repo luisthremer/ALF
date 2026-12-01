@@ -98,7 +98,7 @@ Module gpu_vxb_mod
   Logical, Save :: nat = .false.              ! P2.13: native CUDA / SYCL block kernel (alf_vxb_body.h) instead of k_vertices
   Integer, Allocatable, Target, Save :: vrk(:) ! update rank N_non_zero of each vertex of the pass (native kernel)
 #ifdef VXB_NATIVE
-  Type (c_ptr), Save :: np(23)                ! device addresses of the arrays of the native kernel (set at the first block)
+  Type (c_ptr), Save :: np(18)                ! device addresses of the arrays of the native kernel (set at the first block)
 #endif
   Logical, Save :: np_set = .false.
 #ifdef VXB_NATIVE
@@ -114,11 +114,11 @@ Module gpu_vxb_mod
     End Function
 #endif
     Integer (c_int) Function alf_vxb_block_c(strm, b, m, nt, nd, mb, nvx, nw, nvn, nsun, fault, ldns, nth, nvb, vn, vact, vacc, vpl, &
-         & bv, bS, WI, vrk, vex, vhs, vrw, WM, ph, Gs, Bm, KA, nsig, pb, pm, gld, Gf, CT, RT, TC, BR) Bind(C, name='alf_vxb_block_c')
+         & bv, bS, WI, vrk, vex, vhs, vrw, C, WM, ph, Gs, Bm, KA, nsig) Bind(C, name='alf_vxb_block_c')
       Import :: c_ptr, c_int
       Type (c_ptr), Value :: strm
-      Integer (c_int), Value :: b, m, nt, nd, mb, nvx, nw, nvn, nsun, fault, ldns, nth, nvb, pb, pm, gld
-      Type (c_ptr), Value :: vn, vact, vacc, vpl, bv, bS, WI, vrk, vex, vhs, vrw, WM, ph, Gs, Bm, KA, nsig, Gf, CT, RT, TC, BR
+      Integer (c_int), Value :: b, m, nt, nd, mb, nvx, nw, nvn, nsun, fault, ldns, nth, nvb
+      Type (c_ptr), Value :: vn, vact, vacc, vpl, bv, bS, WI, vrk, vex, vhs, vrw, C, WM, ph, Gs, Bm, KA, nsig
     End Function
   End Interface
 #endif
@@ -349,11 +349,6 @@ Contains
     do b = 1, nb
        call vxb_block(b, bsz(b), nt, dir)
     enddo
-    if (nat) then
-       call up_tic(UP_VX_SCATTER)
-       call native_block(0, 0, nt, nb)        ! scatter of the last block
-       call up_sync_toc(UP_VX_SCATTER)
-    endif
     n_blk = n_blk + nb
 
     ! ---- host: results ----
@@ -388,17 +383,14 @@ Contains
     Complex (Kind=Kind(0.d0)), parameter :: cone = (1.d0,0.d0), czero = (0.d0,0.d0)
     nf1 = Calc_Fl_map(1)
     nf2 = Calc_Fl_map(nfl)
+    call up_tic(UP_VX_GATHER)
+    call k_gather(G_d, size(G_d,1), size(G_d,3), Ndim, m, b, nfl, nf1, nf2, MB, nvmax, bS, CT, RT)
+    call up_sync_toc(UP_VX_GATHER)
+    call up_tic(UP_VX_VERT)
     if (nat) then
-       ! native: scatter of block b - 1, gather and vertex loop of block b in one kernel (the scatter of the last block of the
-       ! pass: gpu_vxb_pass)
-       call up_tic(UP_VX_VERT)
-       call native_block(b, m, nt, b - 1)
+       call native_block(b, m, nt)
        call up_sync_toc(UP_VX_VERT)
     else
-       call up_tic(UP_VX_GATHER)
-       call k_gather(G_d, size(G_d,1), size(G_d,3), Ndim, m, b, nfl, nf1, nf2, MB, nvmax, bS, CT, RT)
-       call up_sync_toc(UP_VX_GATHER)
-       call up_tic(UP_VX_VERT)
        call k_vertices(b, m, nt, Ndim, MB, nvmax, nfl, nf1, nf2, NTH, N_SUN, NW, merge(1, 0, fault_upd) + 2*DBG, &
             & vn, vact, vacc, vpl, vex, vhs, vrw, bv, bS, ph_d, CT, Gs, Bm, KA, pv, WM, WI, kcd)
        call up_sync_toc(UP_VX_VERT)
@@ -415,11 +407,9 @@ Contains
        call la_zgemm('N', 'N', m, Ndim, m, cone, Bm(1,1,fl), MB, RT(1,1,fl), MB, czero, BR(1,1,fl), MB)
     enddo
     call up_sync_toc(UP_VX_GEMM)
-    if (.not. nat) then
-       call up_tic(UP_VX_SCATTER)
-       call k_scatter(G_d, size(G_d,1), size(G_d,3), Ndim, m, b, nfl, nf1, nf2, MB, nvmax, bS, TC, BR, Gs)
-       call up_sync_toc(UP_VX_SCATTER)
-    endif
+    call up_tic(UP_VX_SCATTER)
+    call k_scatter(G_d, size(G_d,1), size(G_d,3), Ndim, m, b, nfl, nf1, nf2, MB, nvmax, bS, TC, BR, Gs)
+    call up_sync_toc(UP_VX_SCATTER)
   end subroutine vxb_block
 
 !> P2.13: decides once whether the native block kernel is used (CUDA / oneMKL builds; ALF_GPU_VXB_NAT=0 switches it off) and
@@ -442,21 +432,19 @@ Contains
 #endif
   end subroutine native_setup
 
-!> P2.13: block b by the native kernel: the scatter of block pb (its flush GEMMs done; pb = 0: none), the gather of block b and
-!> its vertex loop (replaces k_scatter, k_gather, k_vertices + k_blkend; same results).  b = 0: the scatter of pb only (end of
-!> the pass).  The device addresses of the mapped arrays are taken once (np, as gpu_lowrank_mod's asynchronous block path).
-  Subroutine native_block(b, m, nt, pb)
+!> P2.13: the vertex loop of block b by the native kernel (replaces k_vertices + k_blkend; same outputs Gs, Bm, KA, vacc, ph_d,
+!> nsigma_d).  The device addresses of the mapped arrays are taken once (np_*, as gpu_lowrank_mod's asynchronous block path).
+  Subroutine native_block(b, m, nt)
     Implicit none
-    Integer, intent(in) :: b, m, nt, pb
+    Integer, intent(in) :: b, m, nt
 #ifdef VXB_NATIVE
-    Integer :: fault, nvb, pm
+    Integer :: fault
     Integer (c_int) :: rc
     Type (c_ptr) :: strm
     if (.not. np_set) then
        np(1) = devi(vn); np(2) = devi(vact); np(3) = devi(vacc); np(4) = devi(vpl); np(5) = devi(bv); np(6) = devi(bS)
        np(7) = devi(WI); np(8) = devi(vrk); np(9) = devz(vex); np(10) = devz(vhs); np(11) = devd(vrw); np(12) = devz(CT)
        np(13) = devz(WM); np(14) = devz(ph_d); np(15) = devz(Gs); np(16) = devz(Bm); np(17) = devz(KA); np(18) = devz(nsigma_d)
-       np(19) = devz(G_d(1,1,Calc_Fl_map(1))); np(20) = devz(RT); np(21) = devz(TC); np(22) = devz(BR)
        np_set = .true.
     endif
     fault = merge(1, 0, fault_upd) + 2*DBG
@@ -464,13 +452,9 @@ Contains
 #if defined(ALF_LA_CUDA)
     strm = transfer(acc_get_cuda_stream(acc_async_sync), c_null_ptr)
 #endif
-    nvb = 0
-    if (b > 0) nvb = bv(2,b) - bv(1,b) + 1
-    pm = 0
-    if (pb > 0) pm = bsz(pb)
-    rc = alf_vxb_block_c(strm, b, m, nt, Ndim, MB, nvmax, NW, V_NMAX, N_SUN, fault, size(nsigma_d,1), NTH, nvb, &
-         & np(1), np(2), np(3), np(4), np(5), np(6), np(7), np(8), np(9), np(10), np(11), np(13), np(14), np(15), np(16), &
-         & np(17), np(18), pb, pm, size(G_d,1), np(19), np(12), np(20), np(21), np(22))
+    rc = alf_vxb_block_c(strm, b, m, nt, Ndim, MB, nvmax, NW, V_NMAX, N_SUN, fault, size(nsigma_d,1), NTH, bv(2,b) - bv(1,b) + 1, &
+         & np(1), np(2), np(3), np(4), np(5), np(6), np(7), np(8), np(9), np(10), np(11), np(12), np(13), np(14), np(15), np(16), &
+         & np(17), np(18))
     if (rc /= 0) then
        write(*,*) 'gpu_vxb: native block kernel failed, code ', rc
        call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
