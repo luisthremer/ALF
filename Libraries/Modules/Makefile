@@ -70,7 +70,7 @@ $(LIB): $(DEPSFILE) $(OBJS) $(SHIMOBJ) $(HIPOBJS) $(NVOBJS)
 	ar -r $(LIB) $(OBJS) $(SHIMOBJ) $(HIPOBJS) $(NVOBJS)
 
 alf_vxb_host.o: alf_vxb_host.cpp alf_vxb_body.h
-	c++ -O2 -std=c++17 -c $< -o $@
+	$(CXX) -O2 -std=c++17 -fno-exceptions -c $< -o $@
 alf_vxb_cuda.o: alf_vxb_cuda.cu alf_vxb_body.h
 	nvcc -O3 -std=c++17 -arch=sm_$(VXB_SM) -c $< -o $@
 

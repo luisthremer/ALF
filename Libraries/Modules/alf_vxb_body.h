@@ -102,6 +102,7 @@ VX_DEV inline void block_body(const Args &a, cplx *sh, cplx *Kx, int tid, int nt
     sact[idx] = a.vact[v1 - 1 + idx];
     svn[idx] = a.vn[v1 - 1 + idx];
   }
+  for (int idx = tid; idx < 2 * RMAX * RMAX; idx += nt_) gpb[idx] = mk(0.0, 0.0);   // entries beyond rank r are read, unused
   cplx Kr[KPT];   // K(idx), idx = tid + c * nt_: fixed-bound loops below, so that Kr stays in registers
 #pragma unroll
   for (int c = 0; c < KPT; ++c) Kr[c] = mk(0.0, 0.0);

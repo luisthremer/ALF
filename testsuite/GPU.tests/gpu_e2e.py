@@ -447,10 +447,16 @@ def main():
             ok_v = VXB_LINE in info
             if label.startswith("kondo") or "kondo" in label:
                 ok_v = ok_v and "Kondo scalars and dimer (P2.11)" in info      # Kondo device observables active
+            want_v = VXB_LINE
             for key, line in NAT_LINE.items():
                 if label.endswith("-" + key):
-                    ok_v = ok_v and line in info                               # P2.13: the requested block kernel ran
-            print("%-16s vertex blocks: %s" % (label, "OK" if ok_v else "FAILED (info has no '%s')" % VXB_LINE))
+                    # P2.13: the requested block kernel ran; HIP builds have no native kernel and keep the OpenMP one
+                    if key == "nat" and "GPU build: backend HIP" in info:
+                        line = NAT_LINE["omp"]
+                    if line not in info:
+                        want_v = line
+                    ok_v = ok_v and line in info
+            print("%-16s vertex blocks: %s" % (label, "OK" if ok_v else "FAILED (info has no '%s')" % want_v))
             fail += not ok_v
         if label in AUTO_REF:
             ref, want = AUTO_REF[label]
