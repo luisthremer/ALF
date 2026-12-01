@@ -1,0 +1,23 @@
+# run start: Nwrap 12, min 8, ceiling 400, k_up 1, PG low  1.00E-10, high  1.00E-09, hard  1.00E-08
+# sweep  Nwrap  PG_max_sweep  slice  action  Nwrap_next
+      1    12   1.13670E-09    252  down         11
+      2    11   1.96181E-10    209  keep         11
+      3    11   1.94453E-10    231  keep         11
+      4    11   3.07544E-09     55  down         10
+      5    10   1.41348E-10    190  keep         10
+      6    10   1.10088E-10    220  keep         10
+      7    10   1.99308E-10    180  keep         10
+      8    10   1.90865E-10    220  keep         10
+      9    10   8.69396E-11    230  up           11
+     10    11   9.55081E-11    198  up           12
+     11    12   1.79641E-10    216  keep         12
+     12    12   1.29286E-10    204  keep         12
+     13    12   1.11915E-10    216  keep         12
+     14    12   2.36208E-10    252  keep         12
+     15    12   1.22047E-09    192  down         11
+     16    11   1.38688E-10    220  keep         11
+     17    11   1.78884E-10    264  keep         11
+     18    11   7.06254E-11    165  up           12
+     19    12   1.41604E-10    192  keep         12
+     20    12   3.54421E-10    168  keep         12
+# Adaptive Nwrap: start 12, final 12, mean   11.15, range 10..12, steps up 3, down 3, hard 0, ceiling 400, sweeps 20, max PG  3.075E-09, re-layout time     83.22 s

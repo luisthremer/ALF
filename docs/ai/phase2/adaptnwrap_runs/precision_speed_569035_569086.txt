@@ -1,0 +1,48 @@
+u525r_569086/ar20_t4_0  Precision Green Mean, Max : 8.000459729081796E-013 1.788467237321082E-008  Prec
+u525r_569086/ar20_t5_0  Precision Green Mean, Max : 8.000459729081796E-013 1.788467237321082E-008  Prec
+u525r_569086/ar28_t6_0  Precision Green Mean, Max : 9.756462321936588E-013 4.083929427687554E-008  Prec
+u525r_569086/ar28_t7_0  Precision Green Mean, Max : 9.756462321936588E-013 4.083929427687554E-008  Prec
+u525r_569086/nw16_t0_0  Precision Green Mean, Max : 7.879425307376529E-014 1.226789987990796E-009  Prec
+u525r_569086/nw16_t1_0  Precision Green Mean, Max : 7.865162821026022E-014 1.226789987990796E-009  Prec
+u525r_569086/nw28_t2_0  Precision Green Mean, Max : 1.755224804217946E-012 4.083929427687554E-008  Prec
+u525r_569086/nw28_t3_0  Precision Green Mean, Max : 1.755224804217946E-012 4.083929427687554E-008  Prec
+ar20    s/sweep/chain   16.9 (min 16.6 max 17.1, n=8)  node 1.895 sweeps/s  PrecGreen max 1.8e-08  G
+ar28    s/sweep/chain   16.8 (min 16.6 max 17.0, n=8)  node 1.900 sweeps/s  PrecGreen max 4.1e-08  G
+nw16    s/sweep/chain   18.6 (min 18.6 max 18.7, n=8)  node 1.717 sweeps/s  PrecGreen max 1.2e-09  G
+nw28    s/sweep/chain   15.9 (min 15.6 max 16.0, n=8)  node 2.018 sweeps/s  PrecGreen max 4.1e-08  G
+u8r_569086/ar20_t4_0  Precision Green Mean, Max : 2.420789049716927E-012 2.584786415013068E-009  Prec
+u8r_569086/ar20_t5_0  Precision Green Mean, Max : 2.420789049716927E-012 2.584786415013068E-009  Prec
+u8r_569086/ar28_t6_0  Precision Green Mean, Max : 2.619798010968864E-012 1.814578211483418E-009  Prec
+u8r_569086/ar28_t7_0  Precision Green Mean, Max : 2.619798010968864E-012 1.814578211483418E-009  Prec
+u8r_569086/nw16_t0_0  Precision Green Mean, Max : 4.349292169642568E-013 9.851482113206982E-009  Prec
+u8r_569086/nw16_t1_0  Precision Green Mean, Max : 4.349292169642568E-013 9.851482113206982E-009  Prec
+u8r_569086/nw28_t2_0  Precision Green Mean, Max : 3.975403290560158E-012 1.391928290536383E-007  Prec
+u8r_569086/nw28_t3_0  Precision Green Mean, Max : 3.975403290560158E-012 1.391928290536383E-007  Prec
+ar20    s/sweep/chain   16.7 (min 16.5 max 16.8, n=8)  node 1.917 sweeps/s  PrecGreen max 2.6e-09  G
+ar28    s/sweep/chain   16.3 (min 16.0 max 16.3, n=8)  node 1.967 sweeps/s  PrecGreen max 1.8e-09  G
+nw16    s/sweep/chain   18.1 (min 17.8 max 18.3, n=8)  node 1.772 sweeps/s  PrecGreen max 9.9e-09  G
+nw28    s/sweep/chain   15.7 (min 15.6 max 15.8, n=8)  node 2.032 sweeps/s  PrecGreen max 1.4e-07  G
+u40r_569086/ar12_t4_0  Precision Green Mean, Max : 1.565058349297588E-013 3.075442617383931E-009  Prec
+u40r_569086/ar12_t5_0  Precision Green Mean, Max : 1.565058349297588E-013 3.075442617383931E-009  Prec
+u40r_569086/ar20_t6_0  Precision Green Mean, Max : 4.961983979212504E-013 6.813444769786036E-009  Prec
+u40r_569086/ar20_t7_0  Precision Green Mean, Max : 4.961983979212504E-013 6.813444769786036E-009  Prec
+u40r_569086/nw12_t0_0  Precision Green Mean, Max : 1.662381684997476E-013 1.317736865477627E-009  Prec
+u40r_569086/nw12_t1_0  Precision Green Mean, Max : 1.662381684997476E-013 1.317736865477627E-009  Prec
+u40r_569086/nw16_t2_0  Precision Green Mean, Max : 4.569144796535815E-013 4.699061505555082E-009  Prec
+u40r_569086/nw16_t3_0  Precision Green Mean, Max : 4.569144796535815E-013 4.699061505555082E-009  Prec
+ar12    s/sweep/chain   77.8 (min 74.1 max 81.5, n=2)  node 0.411 sweeps/s  PrecGreen max 3.1e-09  G
+ar20    s/sweep/chain   61.8 (min 60.6 max 62.9, n=2)  node 0.518 sweeps/s  PrecGreen max 6.8e-09  G
+nw12    s/sweep/chain   69.4 (min 64.7 max 74.1, n=2)  node 0.461 sweeps/s  PrecGreen max 1.3e-09  G
+nw16    s/sweep/chain   58.2 (min 55.1 max 61.4, n=2)  node 0.549 sweeps/s  PrecGreen max 4.7e-09  G
+ad10    s/sweep/chain   23.8 (min 23.0 max 24.2, n=8)  node 1.343 sweeps/s  PrecGreen max 3.9e-10  G
+ad20    s/sweep/chain   19.5 (min 19.4 max 19.6, n=8)  node 1.643 sweeps/s  PrecGreen max 2.4e-10  G
+nw10    s/sweep/chain   23.5 (min 22.7 max 23.7, n=8)  node 1.359 sweeps/s  PrecGreen max 1.1e-10  G
+nw20    s/sweep/chain   17.5 (min 16.7 max 17.9, n=8)  node 1.830 sweeps/s  PrecGreen max 1.9e-09  G
+ad10    s/sweep/chain   23.3 (min 22.4 max 23.7, n=8)  node 1.373 sweeps/s  PrecGreen max 9.6e-10  G
+ad20    s/sweep/chain   20.4 (min 19.3 max 20.9, n=8)  node 1.569 sweeps/s  PrecGreen max 7.0e-10  G
+nw10    s/sweep/chain   23.2 (min 22.4 max 23.5, n=8)  node 1.380 sweeps/s  PrecGreen max 9.6e-10  G
+nw20    s/sweep/chain   17.7 (min 17.1 max 18.0, n=8)  node 1.808 sweeps/s  PrecGreen max 3.7e-10  G
+ad10    s/sweep/chain   96.1 (min 96.1 max 96.1, n=2)  node 0.333 sweeps/s  PrecGreen max 3.0e-10  G
+ad20    s/sweep/chain   84.6 (min 82.4 max 86.8, n=2)  node 0.378 sweeps/s  PrecGreen max 9.5e-10  G
+nw10    s/sweep/chain   77.6 (min 75.8 max 79.5, n=2)  node 0.412 sweeps/s  PrecGreen max 3.0e-09  G
+nw20    s/sweep/chain   51.3 (min 51.3 max 51.3, n=2)  node 0.624 sweeps/s  PrecGreen max 1.3e-08  G
