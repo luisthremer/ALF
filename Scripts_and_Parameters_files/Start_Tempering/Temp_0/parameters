@@ -57,6 +57,24 @@ N_HMC_sweeps        = 1     ! # of HMC updates between  sequential ones
 Leapfrog_steps      = 0     ! Number of leapfrog iterations
 
 Amplitude           = 1.d0  ! For update of  type=3,4  fields
+
+Sequential_MALA           = .F.  ! Sequential MALA updates. Requires continuous fields
+Delta_t_MALA_sequential   = 0.1d0 ! Time step for sequential MALA updates
+Max_Force_MALA_sequential = 1.d0 ! Maximum force for sequential MALA updates
+
+Global_tau_MALA_moves     = .F.  ! Allows for global tau MALA updates
+N_Global_tau_MALA         = 1    ! Number of global tau MALA moves
+Delta_t_MALA_global_tau   = 0.1d0 ! Time step for global tau MALA updates
+Max_Force_MALA_global_tau = 1.d0 ! Maximum force for global tau MALA updates
+
+Global_MALA_moves         = .F.  ! Allows for global MALA updates
+N_Global_MALA_sweeps      = 1    ! Number of global MALA sweeps
+Delta_t_MALA_global       = 0.1d0 ! Time step for global MALA updates
+Max_Force_MALA_global     = 1.d0 ! Maximum force for global MALA updates
+
+Sequential_scheme         = "standard" ! Sequential local update: "standard" (rank-1), "delayed", "submatrix" or "auto"
+N_delay                   = 0          ! Pending updates per block for delayed/submatrix: >=1 fixed, 0 automatic, -1 timed automatic (CPU only)
+N_walkers                 = 1          ! Independent Markov chains (walkers) per MPI process
 /
 
 &VAR_errors                !! Variables for analysis programs
@@ -110,6 +128,7 @@ ham_U      = 4.d0           ! Hubbard interaction
 ham_T2     = 1.d0           ! For bilayer systems
 ham_U2     = 4.d0           ! For bilayer systems
 ham_Tperp  = 1.d0           ! For bilayer systems
+ham_h0       = 0.d0    ! Pinning field strength. Local magnetic field on site i=0, orbital=1
 /
 
 &VAR_Hubbard_Plain_Vanilla !! Variables for the specific model
@@ -122,6 +141,7 @@ Projector = .F.             ! Whether the projective algorithm is used
 Theta     = 10.d0           ! Projection parameter
 Symm      = .T.             ! Whether symmetrization takes place
 Adiabatic = .F.             ! Adiabatic  switching on  of the interaction
+N_part       = -1      ! Number of particles in trial wave function. If N_part < 0 -> N_part = L1*L2/2
 /
 
 &VAR_tV                    !! Variables for the t-V class
@@ -163,6 +183,8 @@ Ham_h          = 1.0        ! sigma^x-term for matter
 Ham_g          = 1.0        ! tau^x-term for gauge
 Dtau           = 0.1d0      ! Thereby Ltrot=Beta/dtau
 Beta           = 10.d0      ! Inverse temperature
+Theta        = 0.d0    ! Projection parameter
+N_part       = -1      ! Number of particles in trial wave function. If N_part < 0 -> N_part = L1*L2/2
 /
 
 &VAR_Spin_Peierls         !! Variables for the  Spin-Peierls class
@@ -171,6 +193,8 @@ Ham_Jy  = 1.0              ! J along  the  a_y  direction
 ham_U   = 1.0              ! Hubbard  U  to impose  the constraint
 ham_Lambda =  0.2          ! Electron-phonon  coupling
 Ham_omega0 =  0.25         ! Phonon   frequency
+Ham_h        = 0.d0    ! Magnetic field (Zeeman term, SU(2) symmetric if 0)
+Ham_g_factor = 2.d0    ! g-factor of the Zeeman term
 /
 
 ! slash terminates namelist statement - DO NOT REMOVE
