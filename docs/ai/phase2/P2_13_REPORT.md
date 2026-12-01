@@ -4,9 +4,14 @@ Branch `cm/dev/p2-13-submatrix` (from `fork/Code-modularity-GPU` ac4e7455 = bff0
 (profile of step 1, items 1-4). Manager's go (2026-12-01): items 1-3 in order, stop after an item whose timing falls short of
 half its estimate; tV node throughput at bff09867 and after item 1 on the Max 1550.
 
-**Status: partial. Item 1 was built, is correct, and is slower than the P2.11 kernel on both GPUs, so the work stopped
-after item 1 (rule of the go). Items 2 and 3 were not started.** The branch tip keeps the update timers (f09a8f02) and the
-docs; the item-1 kernel is reverted (7fc7d7ac) and stays in the history (e2d36030, c553fe3b).
+Second go (2026-12-01, owner: "Speed up the t-V model!"): item 4, a native CUDA / SYCL kernel of the vertex-block loop; stop if
+after the first working backend the per-vertex cost is not at least 2x lower than the P2.11 kernel.
+
+**Status: ready.** Item 4 is built for CUDA and SYCL (GPU=host and HIP keep the OpenMP kernel; GPU=host also has a one-thread
+host reference of the native kernel, opt-in). `k_vertices` per sweep 3.1-3.4x lower than the P2.11 kernel on the A30,
+2.5x on the Max 1550 (one process); **tV GPU node vs CPU node (Max 1550, w4t3): 0.24 / 0.54 / 0.82 / 1.19 at L = 16 / 24 / 32 / 40
+(bff09867: 0.16 / 0.40 / 0.72 / 1.07; so the GPU node beats the CPU node at L = 40 only, where it already did slightly); Kondo L = 24: 3.20 (bff09867: 2.58)**. Items 1-3 (OpenMP route) were stopped after
+item 1 (sections 2-4: item 1 slower than P2.11 on both GPUs, reverted).
 
 ## 1. What is on the branch
 
@@ -14,12 +19,112 @@ docs; the item-1 kernel is reverted (7fc7d7ac) and stays in the history (e2d3603
 |---|---|---|
 | f09a8f02 | `Prog/gpu_uprof_mod.F90` + hooks: update phase timers, `ALF_GPU_DEBUG=1 ALF_GPU_UPROF=1` (debug allow-list) | kept |
 | e71c8859 | `P2_13_PLAN.md` (profile, plan) | kept |
-| e2d36030, c553fe3b | item 1: `k_vx2`, block kernel with explicit block state (`ALF_GPU_VXB_K=1` selected the P2.11 kernel) | reverted in 7fc7d7ac |
-| this commit | this report | |
+| e2d36030, c553fe3b | item 1: `k_vx2` (OpenMP, explicit block state) | reverted in 7fc7d7ac |
+| 5e9eae18 .. 05672869 | item 4: native block kernel (four steps, section 1a) | kept |
+| 98e270af | item 4: scatter / gather of the flush inside the native kernel | reverted in 02594982 (slower) |
 
-Net code change against bff09867: only the timers (off by default; no synchronisation, no result change when off).
+Net code change against bff09867: the timers (off by default) and the native block kernel.
 
-## 2. Item 1: what was tried
+## 1a. Item 4: native CUDA / SYCL block kernel
+
+### 1a.1 Structure (algorithm and backend separate, for the low-rank merge of P2.15)
+
+| file | role |
+|---|---|
+| `Libraries/Modules/alf_vxb_body.h` | the algorithm, backend-neutral C++: one work-group per vertex block; block state G_SS, A, B (m x m) in shared memory, K in registers (16 elements per thread); the per-vertex data of the block (wrap matrices, sites, ratio scalars) staged in shared memory at the block start; per vertex: rows (E) of both wraps, barrier, columns (F), barrier, decision in every thread (Upgrade2's ratio from a parity-buffered copy of the wrapped G(P,P): a rejected vertex needs no further barrier), accepted: four vectors, barrier, rank-r update, barrier. The explicit-state algebra is item 1's (validated there). |
+| `alf_vxb_cuda.cu` | CUDA launcher (nvcc of the NVHPC SDK, arch from ALF_GPU_CC), stream of the synchronous OpenMP regions (`acc_get_cuda_stream(acc_async_sync)`, as linalg_cuda_mod) |
+| `alf_vxb_sycl.cpp` | SYCL launcher on the in-order OpenMP interop queue (`om_get_queue`), waited for; part of `libalfsb.so` |
+| `alf_vxb_host.cpp` | one-thread host reference (GPU=host, `ALF_GPU_DEBUG=1 ALF_GPU_VXB_NAT=1`): runs the same body, checks the algorithm and indices on any machine and in CI |
+| `Prog/gpu_vxblock_mod.F90` | `native_setup` (backend, block size: the largest multiple of 8 <= 64 whose state fits into shared memory: 48 on the A30, 40 on the Max 1550), `native_block` (device addresses taken once, as gpu_lowrank_mod's async block path), `vxb_block` calls it instead of `k_vertices` + `k_blkend`; gather, flush GEMMs and scatter unchanged |
+
+Defaults: native on in CUDA and oneMKL builds; `ALF_GPU_VXB_NAT=0` (debug) keeps the OpenMP kernel; GPU=host and HIP use the
+OpenMP kernel (the host reference only on request). The info file says which kernel ran ("GPU vertex blocks (P2.13): native
+block kernel" / "OpenMP block kernel"). Results differ from the OpenMP kernel at rounding level (order of sums; rt ** N_SUN
+by multiplication where the CPU uses ** dble(N_SUN)); same Markov chain in every timed run (acceptance equal to all digits).
+
+### 1a.2 Steps and the 2x condition (A30, one process; `k_vertices` s per run, same binary, `ALF_GPU_VXB_NAT=0` = P2.11 kernel)
+
+| case | P2.11 (OpenMP) | native v1 (5e9eae18) | + staging, integer power (d48f1064) | + unrolled loops, K in registers (05672869) |
+|---|---|---|---|---|
+| Kondo L = 16, 4 sweeps | 3.65 | 2.17 | 1.61 | **1.20 (3.0x)** |
+| Kondo L = 24, 2 sweeps | 4.29 | 2.59 | 1.82 | **1.38 (3.1x)** |
+| tV L = 16, 4 sweeps | 8.36 | 4.63 | 3.54 | **2.48 (3.4x)** |
+| tV L = 24, 2 sweeps | 9.46 | 5.30 | 4.03 | **2.82 (3.4x)** |
+| tV L = 32, 1 sweep | 8.74 | 5.06 | 3.68 | **2.75 (3.2x)** |
+
+v1 was 1.7-1.8x (below the 2x condition); Nsight Compute showed a latency-bound kernel (8 warps per SM, 83 % of the cycles
+without an eligible warp, 36 % of the stalls at barriers) and per-thread arrays in local memory; staging of the per-vertex data
+and fixed-bound unrolled loops (0 bytes stack, 172 registers) brought it to 3.0-3.4x. More threads (512) did not help.
+Native v1 with blocks of 32 instead of 48 sites: `k_vertices` -8 %, flush GEMMs +24 %, sweep equal (Kondo L = 24).
+
+A30 sweeps (ALF CPU Time incl. start-up), same runs:
+
+| case | P2.11 | native | speedup |
+|---|---|---|---|
+| Kondo L = 16 (4 sweeps) | 5.17 s | 2.69 s | 1.92x |
+| Kondo L = 24 (2 sweeps) | 7.17 s | 4.28 s | 1.68x |
+| tV L = 16 (4 sweeps) | 11.98 s | 6.10 s | 1.96x |
+| tV L = 24 (2 sweeps) | 14.44 s | 7.73 s | 1.87x |
+| tV L = 32 (1 sweep) | 21.10 s | 15.23 s | 1.39x |
+
+### 1a.3 Max 1550 (SYCL)
+
+One process per tile (3 threads, jobs 569297 staging version, 569306 final): tV L = 16 4 sweeps 9.77 s native vs 17.81 s OpenMP
+(1.8x, staging version; final 11.0 s); Kondo L = 24 2 sweeps 8.62 s vs 12.94 s (1.5x; final 9.90 s); `k_vertices` Kondo L = 24
+1.48 s/sweep (420 us per block of <= 40 sites) vs 3.70 s/sweep with the P2.11 kernel (1711 us per block of <= 64 sites): 2.5x.
+The unrolled version is 10-15 % slower than the staging version for one process and equal at the production layout (next table);
+node-to-node spread on this partition is up to 30 % (R&D results section 6), so the difference is not resolved.
+
+**Node throughput** (sng2 harness, w4t3 = 4 processes x 3 threads per tile, 32 walkers per node, beta 4, Ltau 0, 8 bins; CPU node
+values of `KONDO_TV_SPEEDUP_TABLE.md`, not re-measured; final build 05672869, jobs 569304 / 569305; bff09867 = jobs 569214, 569230,
+569335):
+
+| model | L | CPU node sweeps/h | bff09867: GPU s/sweep per walker, node sweeps/h, speedup | P2.13: s/sweep, sweeps/h, speedup |
+|---|---|---|---|---|
+| tV | 16 | 126097 | 5.84, 19718, 0.16 | 3.85, 29910, **0.24** |
+| tV | 24 | 17302 | 16.68, 6905, 0.40 | 12.43, 9270, **0.54** |
+| tV | 32 | 2575 | 61.82, 1863, 0.72 | 54.75, 2104, **0.82** |
+| tV | 40 | 926 | 116.74, 987, 1.07 | 104.93, 1098, **1.19** |
+| Kondo | 24 | 4020 | 11.16, 10321, 2.57 | 8.96, 12858, **3.20** |
+
+Where the rest goes (4 processes on one tile, tV L = 24, `ALF_GPU_UPROF=1`, 1 sweep, per process; job 569306): sequential updates
+28.4 s of 32.1 s: flush GEMMs 10.2, native kernel 8.1, scatter 7.1, gather 3.0. With 4 processes per tile the small gather /
+scatter kernels and the three GEMMs per block dominate. Moving gather and scatter into the native kernel (98e270af) was slower on
+both GPUs (one work-group copies N x m elements: A30 Kondo L = 24 239 -> 866 us per block; Max 1550 tV w4t3 L = 24 12.43 ->
+14.09 s, L = 40 105 -> 124 s) and is reverted. Next levers: fewer flushes (larger blocks need more shared memory than the Max 1550
+has; K in registers already freed m^2), a flush that batches the GEMMs of the 4 processes is not possible across processes;
+several walkers per process with one launch for all (candidate b of the plan).
+
+### 1a.4 Correctness
+
+| machine, build | cases | result |
+|---|---|---|
+| Mac, GPU=host, host reference (`ALF_GPU_VXB_NAT=1`) | `kondo-vxb-nat`, `tV-vxb-nat`, `fault-upd-kondo-nat` + all vxb cases | PASSED: confout byte-identical to the CPU path, scaled diff <= 9.2e-13 (tol 3.8e-11 .. 7.3e-11), fault seen |
+| A30, CUDA, text build (d48f1064) | `kondo\|tV` (incl. the new nat / omp cases) | PASSED: confout byte-identical, scaled diff <= 7.9e-13, faults seen |
+| Max 1550, SYCL, serial text build (84d3f52c) | `kondo\|tV` | PASSED: confout byte-identical, scaled diff <= 2.4e-12, faults seen |
+| A30, CUDA, text build of the tip (review fixes included) | `kondo\|tV` | PASSED, max scaled diff 3.5e-12 (run before the fixes) / PASSED after them |
+| Max 1550, SYCL, serial text build of 05672869 (job 569334) | `kondo\|tV` | PASSED, max scaled diff 4.0e-12, nat / omp / fault cases OK (the later review fixes, zeroed decision buffer and the HIP case of gpu_e2e, not re-run there) |
+| Mac, GPU=host, tip | full `gpu_e2e.py`; ctest | PASSED; ctest GPU=host 179/179, GPU=none 119/119 (clean build) |
+
+GPU=none: no file compiled into a GPU=none build changed (the new sources are built only for ALF_GPU = host / nvidia / intel;
+configure.sh changes only the nvidia branch); the bitwise check of build.md section 2 was not run. Not measured: H100, Ltau = 1,
+N_walkers > 1 with the native kernel, GPU=amd (the native kernel is not built there; the OpenMP kernel stays).
+
+### 1a.5 Review
+
+numerics-reviewer on 02594982 (= 05672869 code): algebra equivalent to k_vertices + k_blkend (wrap order, slot after accept /
+reject, ratio, X, Tri, rank-r update, output layout), barriers and the parity buffer race-free, index arithmetic and shared-memory
+layout correct, host / device ordering correct, OpenMP partition unchanged, GPU=none unchanged, timers inert when off. Required:
+(1) run gpu_e2e on both GPUs at the final code (done, table above; `kondo-auto` uses the default block size, so the register
+part of K beyond the first element is covered); (2) the new nat cases would fail on HIP builds (no native kernel) -> fixed in
+gpu_e2e.py (expects the OpenMP line there). Nits applied: decision buffer zeroed at the block start, host reference built with
+$(CXX) -fno-exceptions, the failing info line is printed. Nits left (recorded): nvcc arch from ALF_GPU_CC defaults to sm_80 when
+the variable is not exported (PGI builds; PTX JIT on newer GPUs, cc70 unsupported); CUDA kernel faults surface at the next
+library call; ALF_GPU_VXB_NAT values other than 0/1 are not checked; vrk is uploaded also when the OpenMP kernel runs;
+rt ** N_SUN by multiplication and the corner order (E G) F instead of Operator_mod's `cf` order differ from the CPU path at
+rounding level, so the byte-identical confout of the tests is empirical.
+
+## 2. Item 1 (history): what was tried
 
 P2.11 kernel (`k_vertices` + `k_blkend`): delayed form inside the block (pending columns X, Y, AP, BP), up to 4 barriers per
 vertex plus a single-thread decision. Item 1 (`k_vx2`):
@@ -112,7 +217,7 @@ With 4 processes per tile the one-process gain of 32-site blocks (sections 3.1, 
   __syncthreads-class barriers). Needs the manager's separate go; the measured fixed cost (~10-20 us per vertex in OpenMP)
   is the number a native kernel has to beat.
 
-## 5. Tests run and not run
+## 5. Tests of item 1 (history)
 
 Run: Mac GPU=host `gpu_e2e.py` kondo|tV with item 1 (both versions, PASSED); branch tip (timers only) full `gpu_e2e.py`:
 PASSED (all cases, GPU=host, 1 thread). Timers on vs off: confout identical (Mac Kondo L = 6), run time within 2 % on A30 and Max 1550 (one
