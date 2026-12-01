@@ -1,0 +1,7 @@
+Three points on the GPU benchmarks for SuperMUC-NG Phase 2 (all measured on Phase 2, one GPU node with 4 Max 1550 against one CPU node with 2 Xeon 8480, same node-hour):
+
+1. Time-displaced measurements (Ltau=1): Ltau=1 costs about 2.2 to 2.4 times an equal-time sweep on the GPU and 2.3 to 2.8 times on the CPU, so the GPU advantage stays the same. For the Hubbard grant set the GPU node is 2.3 times faster than the CPU node at L=24, 5.8 times at L=32, 5.1 times at L=36 and 8.3 times at L=40. At L=16 it is about equal (0.9 times).
+
+2. Projector (Theta>0): the GPU version gives the same observables as the CPU version and runs at about the same speed as the finite temperature code. Speedup over the CPU node: 2.6 times at L=24, 5.2 times at L=32, 4.6 times at L=36, 6.8 times at L=40.
+
+3. Kondo and t-V: here the GPU is currently not faster. These models use the delayed-update scheme, which is not yet well adapted to the GPU. Measured GPU node versus CPU node: Kondo 0.4 to 0.6 times at L=24 to 28 (Ltau=0 and 1), t-V 0.27 times at L=32 and 0.42 times at L=40. The ratio improves with the lattice size, but we have not measured a crossover. The speedups of the proposal apply to the Hubbard type models with the submatrix scheme; for Kondo and t-V we do not claim a GPU advantage.
