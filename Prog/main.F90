@@ -186,6 +186,7 @@ Program Main
         ! For the truncation of the program:
         logical                   :: prog_truncation, run_file_exists
         integer (kind=kind(0.d0)) :: count_bin_start, count_bin_end
+        integer (kind=kind(0.d0)) :: count_rate_bin
         
         ! For MPI shared memory
 #ifdef MPI
@@ -449,6 +450,12 @@ Program Main
            Enddo
 
            call system_clock(count_bin_end)
+           ! wall time of the bin (R&D: layout benchmarks, no effect on the results)
+           If (is_root(comm_world())) then
+              call system_clock(count_rate=count_rate_bin)
+              write(6,'(A,I8,A,F12.4,A,I4)') ' Bin wall time: bin ', NBC, ' s ', dble(count_bin_end-count_bin_start)/dble(count_rate_bin), &
+                   &                         ' walkers ', size(walkers)
+           endif
            prog_truncation = .false.
            if ( abs(get_CPU_MAX()) > Eps_small ) then
               Call make_truncation(prog_truncation,get_CPU_MAX(),count_bin_start,count_bin_end,group_comm)

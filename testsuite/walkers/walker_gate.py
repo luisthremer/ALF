@@ -27,6 +27,9 @@ C = 4
 
 
 def with_walkers(text, n):
+    # the template may already set N_walkers (the last assignment in a namelist wins): replace it, else insert
+    if re.search(r"(?m)^\s*N_walkers\s*=", text):
+        return re.sub(r"(?m)^(\s*N_walkers\s*=\s*)\d+", lambda m: m.group(1) + str(n), text, count=1)
     return text.replace("&VAR_QMC", "&VAR_QMC\nN_walkers = %d" % n, 1)
 
 
