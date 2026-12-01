@@ -76,7 +76,7 @@ even when wraps and updates are switched off.
 ### 3.3 tV node throughput, Max 1550 GPU node (w4t3, 32 walkers) vs CPU node (sng2 harness, beta 4, Ltau 0, 8 bins)
 
 CPU node values: `docs/benchmarks/sng2/KONDO_TV_SPEEDUP_TABLE.md` (not re-measured). bff09867 = build of f09a8f02 (same code
-path, timers off; job 569214); item 1 = build of c553fe3b (job 569215). Builds and runs under `/hppfs/scratch/0C/di38zuw/P213`.
+path, timers off; job 569214); item 1 = build of c553fe3b (job 569215). Builds and runs under `$SCRATCH/P213`.
 
 | L | CPU node sweeps/h | bff09867: GPU s/sweep per walker, node sweeps/h, speedup | item 1: s/sweep, sweeps/h, speedup |
 |---|---|---|---|
@@ -123,11 +123,11 @@ not run); numerics review (no numerical code is left on the tip); CI (only cm/de
 
 ## 6. Machines, paths
 
-- A30: nividia `~/alf-gpu/src/ALF-p213` (source), `~/alf-gpu/bin/ALF-p213.out` (c553fe3b), `ALF-p213-base.out` (f09a8f02),
-  runs `~/alf-gpu/p213/runs*`.
-- Max 1550: `/hppfs/scratch/0C/di38zuw/P213` (src_base = f09a8f02, src_i1b = c553fe3b; builds `build_{nompi,pp}_{base,i1b}`;
+- A30: nividia: source copy `ALF-p213`, binaries `ALF-p213.out` (c553fe3b) and `ALF-p213-base.out` (f09a8f02), runs `p213/runs*` in
+  the work folder of the test account.
+- Max 1550: `$SCRATCH/P213` (src_base = f09a8f02, src_i1b = c553fe3b; builds `build_{nompi,pp}_{base,i1b}`;
   `jobs/build_intel.sh` refuses any build directory outside that folder). Earlier attempts in
-  `/hppfs/work/pn73xu/di38zuw/P213_2026-12-01` (step-1 profile, job 569192; cancelled builds there: `build_nompi_i1`,
+  the project WORK folder `P213_2026-12-01` (step-1 profile, job 569192; cancelled builds there: `build_nompi_i1`,
   `build_pp`, `build_pp_i1` may be half-copied, nothing uses them). No existing build directory was touched.
 - Incident: on 2026-12-01 evening the WORK file system needed 10-12 s per file create (a 17 MB tar did not unpack in 20 min);
   SCRATCH was fast. The jump host wtpp004 refused ssh for ~10 min around 19:30.

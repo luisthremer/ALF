@@ -739,7 +739,7 @@ case "$GPU_TARGET" in
     ALF_FLAGS_MODULES="$(echo "${ALF_FLAGS_MODULES} " | sed -e 's/ -mp / /g' -e 's/ $//') ${_alf_gpu}"
     ALF_FLAGS_ANA="$(echo "${ALF_FLAGS_ANA} " | sed -e 's/ -mp / /g' -e 's/ $//') ${_alf_gpu}"
     ALF_FLAGS_PROG="$(echo "${ALF_FLAGS_PROG} " | sed -e 's/ -mp / /g' -e 's/ $//') ${_alf_gpu}"
-    ALF_LIB="${ALF_LIB} -mp=gpu -gpu=${ALF_GPU_CC:-cc80} -cudalib=cublas,cusolver"
+    ALF_LIB="${ALF_LIB} -mp=gpu -gpu=${ALF_GPU_CC:-cc80} -cudalib=cublas,cusolver -cuda"   # -cuda: CUDA runtime of the native vertex-block kernel (P2.13)
     export ALF_LIB
     export ALF_GPU="nvidia"
     printf "\nGPU target: ${GREEN}nvidia${NC} (nvfortran, OpenMP offload %s, cuBLAS/cuSOLVER)\n" "${ALF_GPU_CC:-cc80}"

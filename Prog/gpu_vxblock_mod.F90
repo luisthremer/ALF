@@ -72,6 +72,16 @@ Module gpu_vxb_mod
        & V_NMAX, V_P, V_phi4, V_type, V_U
   Use gpu_wrap_mod, only: nd_factors, nd_work
   Use omp_lib, only: omp_get_thread_num, omp_get_num_threads
+#if !defined(ALF_LA_HIP)
+#define VXB_NATIVE 1
+  Use iso_c_binding, only: c_ptr, c_int, c_loc, c_null_ptr
+#endif
+#if defined(ALF_LA_CUDA)
+  Use openacc, only: acc_get_cuda_stream, acc_async_sync
+#endif
+#if defined(ALF_LA_ONEMKL)
+  Use linalg_onemkl_mod, only: om_get_queue
+#endif
   Use gpu_uprof_mod, only: up_tic, up_toc, up_sync_toc, UP_VX_HOST, UP_VX_WMATS, UP_VX_GATHER, UP_VX_VERT, &
        & UP_VX_BLKEND, UP_VX_GEMM, UP_VX_SCATTER, UP_VX_RES
 
@@ -83,25 +93,48 @@ Module gpu_vxb_mod
   Integer, Parameter :: RMAX = 2                ! largest update rank (N_non_zero) of the block kernel
   Integer, Parameter :: NWS = 4                 ! largest operator size N of the block kernel (staged in team memory)
   Integer, Save :: vstate = -1                  ! -1 not decided, 0 off, 1 on
+  Integer, Save :: nat_maxm = 0
   Integer, Save :: MB = 64, NTH = 256, nvmax = 0, nfl = 0, NW = 1, DBG = 0
+  Logical, Save :: nat = .false.              ! P2.13: native CUDA / SYCL block kernel (alf_vxb_body.h) instead of k_vertices
+  Integer, Allocatable, Target, Save :: vrk(:) ! update rank N_non_zero of each vertex of the pass (native kernel)
+#ifdef VXB_NATIVE
+  Interface
+    Integer (c_int) Function alf_vxb_maxm() Bind(C, name='alf_vxb_maxm')
+      Import :: c_int
+    End Function
+#if defined(ALF_LA_ONEMKL)
+    Integer (c_int) Function alf_vxb_init(q) Bind(C, name='alf_vxb_init')
+      Import :: c_ptr, c_int
+      Type (c_ptr), Value :: q
+    End Function
+#endif
+    Integer (c_int) Function alf_vxb_block_c(strm, b, m, nt, nd, mb, nvx, nw, nvn, nsun, fault, ldns, nth, vn, vact, vacc, vpl, &
+         & bv, bS, WI, vrk, vex, vhs, vrw, C, WM, ph, Gs, Bm, KA, nsig) Bind(C, name='alf_vxb_block_c')
+      Import :: c_ptr, c_int
+      Type (c_ptr), Value :: strm
+      Integer (c_int), Value :: b, m, nt, nd, mb, nvx, nw, nvn, nsun, fault, ldns, nth
+      Type (c_ptr), Value :: vn, vact, vacc, vpl, bv, bS, WI, vrk, vex, vhs, vrw, C, WM, ph, Gs, Bm, KA, nsig
+    End Function
+  End Interface
+#endif
   Logical, Save :: fault_upd = .false.
   Integer(int64), Save :: n_pass = 0, n_blk = 0
 
   ! per pass (host + device): vertex n, active flag, accept flag, local slots of P(1:N) per flavour
-  Integer, Allocatable, Save :: vn(:), vact(:), vacc(:), vpl(:,:,:)
+  Integer, Allocatable, Target, Save :: vn(:), vact(:), vacc(:), vpl(:,:,:)
   ! exp(Z1 E_m) (1:RMAX) and exp(Z1 alpha) (RMAX+1) per flavour; new field; Gama new, Gama old, S0, T0 ratio, acceptance draw
-  Complex (Kind=Kind(0.d0)), Allocatable, Save :: vex(:,:,:), vhs(:)
-  Real    (Kind=Kind(0.d0)), Allocatable, Save :: vrw(:,:)
+  Complex (Kind=Kind(0.d0)), Allocatable, Target, Save :: vex(:,:,:), vhs(:)
+  Real    (Kind=Kind(0.d0)), Allocatable, Target, Save :: vrw(:,:)
   ! blocks: first / last vertex (position in the pass), sites
-  Integer, Allocatable, Save :: bv(:,:), bS(:,:), bsz(:)
-  Complex (Kind=Kind(0.d0)), Allocatable, Save :: ph_d(:)
+  Integer, Allocatable, Target, Save :: bv(:,:), bS(:,:), bsz(:)
+  Complex (Kind=Kind(0.d0)), Allocatable, Target, Save :: ph_d(:)
   Integer, Allocatable, Save :: kcd(:)        ! pending columns per flavour at the end of the block kernel (device)
   ! wrap matrices of the pass (device only): WM(:,:,1,k,fl,v) = E (rows), WM(:,:,2,k,fl,v) = F (columns) of slot k = 1 (wrap
   ! before the update), 2 (after, rejected), 3 (after, accepted); WI(1:3,k,fl,v) = N, kind (0 none, 1 dense, 2 diagonal), columns first
-  Complex (Kind=Kind(0.d0)), Allocatable, Save :: WM(:,:,:,:,:,:)
-  Integer, Allocatable, Save :: WI(:,:,:,:)
+  Complex (Kind=Kind(0.d0)), Allocatable, Target, Save :: WM(:,:,:,:,:,:)
+  Integer, Allocatable, Target, Save :: WI(:,:,:,:)
   ! device work (per flavour index fl = 1..N_FL_eff)
-  Complex (Kind=Kind(0.d0)), Allocatable, Save :: Gs(:,:,:), Bm(:,:,:), KA(:,:,:), CT(:,:,:), RT(:,:,:), TC(:,:,:), BR(:,:,:)
+  Complex (Kind=Kind(0.d0)), Allocatable, Target, Save :: Gs(:,:,:), Bm(:,:,:), KA(:,:,:), CT(:,:,:), RT(:,:,:), TC(:,:,:), BR(:,:,:)
   Complex (Kind=Kind(0.d0)), Allocatable, Save :: pv(:,:,:,:)    ! (MB, MB, 4, nfl): pending columns X, Y, AP, BP of the block
   ! host scratch
   Type (Fields), Save :: fnew
@@ -137,17 +170,24 @@ Contains
        endif
        vstate = 0
        if (ok) then
+          call native_setup()
           call gpu_env_int('ALF_GPU_VXB_M', MB)
           call gpu_env_int('ALF_GPU_VXB_NT', NTH)
           call gpu_env_int('ALF_GPU_VXB_DBG', DBG)      ! timing experiments only: 1 no wraps, 2 no decision, 4 no accept
           MB = max(MB, V_NMAX)
           NTH = max(32, min(NTH, 1024))
+          if (nat .and. MB > nat_maxm) nat = .false.    ! a requested block too large for shared memory: OpenMP kernel
           fault_upd = gpu_env_is('ALF_GPU_FAULT', 'upd')
           call vxb_alloc()
           vstate = 1
           write(line,'(A,I0,A,I0,A)') 'GPU vertex blocks (P2.11): ACTIVE (whole vertex update on the device, delayed rank-k ' // &
                & 'update per block of <= ', MB, ' sites, ', NTH, ' threads)'
           call info_line(line)
+          if (nat) then
+             call info_line('GPU vertex blocks (P2.13): native block kernel (block state in shared memory)')
+          else
+             call info_line('GPU vertex blocks (P2.13): OpenMP block kernel')
+          endif
        endif
     endif
     gpu_vxb_on = (vstate == 1)
@@ -159,7 +199,9 @@ Contains
     nfl = N_FL_eff
     NW = maxval(V_meta(1,:,:))
     allocate(vn(nvmax), vact(nvmax), vacc(nvmax), vpl(V_NMAX,nfl,nvmax), vex(RMAX+1,nfl,nvmax), vhs(nvmax), vrw(5,nvmax))
-    allocate(bv(2,nvmax), bS(MB,nvmax), bsz(nvmax), ph_d(1), slot(Ndim))
+    allocate(bv(2,nvmax), bS(MB,nvmax), bsz(nvmax), ph_d(1), slot(Ndim), vrk(nvmax))
+    vrk = 0
+    !$omp target enter data map(to: vrk)
     vn = 0; vact = 0; vacc = 0; vpl = 1; vex = (0.d0,0.d0); vhs = (0.d0,0.d0); vrw = 0.d0
     bv = 1; bS = 1; bsz = 0; ph_d = (1.d0,0.d0); slot = 0
     allocate(Gs(MB,MB,nfl), Bm(MB,MB,nfl), KA(MB,2*MB,nfl), CT(Ndim,MB,nfl), RT(MB,Ndim,nfl), TC(Ndim,2*MB,nfl), &
@@ -179,8 +221,8 @@ Contains
     Implicit none
     if (.not. allocated(vn)) return
     !$omp target exit data map(delete: vn, vact, vacc, vpl, vex, vhs, vrw, bv, bS, bsz, ph_d)
-    !$omp target exit data map(delete: Gs, Bm, KA, CT, RT, TC, BR, pv, WM, WI, kcd)
-    deallocate(vn, vact, vacc, vpl, vex, vhs, vrw, bv, bS, bsz, ph_d, slot, Gs, Bm, KA, CT, RT, TC, BR, pv, WM, WI, kcd)
+    !$omp target exit data map(delete: Gs, Bm, KA, CT, RT, TC, BR, pv, WM, WI, kcd, vrk)
+    deallocate(vn, vact, vacc, vpl, vex, vhs, vrw, bv, bS, bsz, ph_d, slot, Gs, Bm, KA, CT, RT, TC, BR, pv, WM, WI, kcd, vrk)
     vstate = -1
   end subroutine gpu_vxb_finalize
 
@@ -225,6 +267,7 @@ Contains
        endif
        vact(v) = 0
        vacc(v) = 0
+       vrk(v) = Op_V(n,Calc_Fl_map(1))%N_non_zero
        if (T0_proposal > ranf_wrap()) then
           vact(v) = 1
           fnew%f(1,1) = Hs_new
@@ -288,7 +331,7 @@ Contains
     enddo
     bsz(nb) = m
     ph_d(1) = PHASE
-    !$omp target update to(vn(1:nv), vact(1:nv), vacc(1:nv), vpl(:,:,1:nv), vex(:,:,1:nv), vhs(1:nv), vrw(:,1:nv))
+    !$omp target update to(vn(1:nv), vact(1:nv), vacc(1:nv), vpl(:,:,1:nv), vex(:,:,1:nv), vhs(1:nv), vrw(:,1:nv), vrk(1:nv))
     !$omp target update to(bv(:,1:nb), bS(:,1:nb), bsz(1:nb), ph_d)
     call up_sync_toc(UP_VX_HOST)
 
@@ -337,12 +380,17 @@ Contains
     call k_gather(G_d, size(G_d,1), size(G_d,3), Ndim, m, b, nfl, nf1, nf2, MB, nvmax, bS, CT, RT)
     call up_sync_toc(UP_VX_GATHER)
     call up_tic(UP_VX_VERT)
-    call k_vertices(b, m, nt, Ndim, MB, nvmax, nfl, nf1, nf2, NTH, N_SUN, NW, merge(1, 0, fault_upd) + 2*DBG, &
-         & vn, vact, vacc, vpl, vex, vhs, vrw, bv, bS, ph_d, CT, Gs, Bm, KA, pv, WM, WI, kcd)
-    call up_sync_toc(UP_VX_VERT)
-    call up_tic(UP_VX_BLKEND)
-    call k_blkend(m, MB, nfl, kcd, Gs, Bm, KA, pv)
-    call up_sync_toc(UP_VX_BLKEND)
+    if (nat) then
+       call native_block(b, m, nt)
+       call up_sync_toc(UP_VX_VERT)
+    else
+       call k_vertices(b, m, nt, Ndim, MB, nvmax, nfl, nf1, nf2, NTH, N_SUN, NW, merge(1, 0, fault_upd) + 2*DBG, &
+            & vn, vact, vacc, vpl, vex, vhs, vrw, bv, bS, ph_d, CT, Gs, Bm, KA, pv, WM, WI, kcd)
+       call up_sync_toc(UP_VX_VERT)
+       call up_tic(UP_VX_BLKEND)
+       call k_blkend(m, MB, nfl, kcd, Gs, Bm, KA, pv)
+       call up_sync_toc(UP_VX_BLKEND)
+    endif
     call up_tic(UP_VX_GEMM)
     do fl = 1, nfl
        nf = Calc_Fl_map(fl)
@@ -356,6 +404,67 @@ Contains
     call k_scatter(G_d, size(G_d,1), size(G_d,3), Ndim, m, b, nfl, nf1, nf2, MB, nvmax, bS, TC, BR, Gs)
     call up_sync_toc(UP_VX_SCATTER)
   end subroutine vxb_block
+
+!> P2.13: decides once whether the native block kernel is used (CUDA / oneMKL builds; ALF_GPU_VXB_NAT=0 switches it off) and
+!> sets the default block size to the largest multiple of 8 (<= 64) whose block state fits into shared memory.
+  Subroutine native_setup()
+    Implicit none
+    nat = .false.
+#ifdef VXB_NATIVE
+    if (gpu_env_is('ALF_GPU_VXB_NAT', '0')) return
+#if !defined(ALF_LA_CUDA) && !defined(ALF_LA_ONEMKL)
+    if (.not. gpu_env_is('ALF_GPU_VXB_NAT', '1')) return      ! GPU=host: the host reference backend only on request
+#endif
+#if defined(ALF_LA_ONEMKL)
+    if (alf_vxb_init(om_get_queue()) /= 0) return
+#endif
+    nat_maxm = alf_vxb_maxm()
+    if (nat_maxm < 8) return
+    MB = min(64, 8*(nat_maxm/8))
+    nat = .true.
+#endif
+  end subroutine native_setup
+
+!> P2.13: the vertex loop of block b by the native kernel (replaces k_vertices + k_blkend; same outputs Gs, Bm, KA, vacc, ph_d,
+!> nsigma_d).  The device addresses of the mapped arrays are handed to the C launcher.
+  Subroutine native_block(b, m, nt)
+    Implicit none
+    Integer, intent(in) :: b, m, nt
+#ifdef VXB_NATIVE
+    Integer :: fault
+    Integer (c_int) :: rc
+    Type (c_ptr) :: strm
+    fault = merge(1, 0, fault_upd) + 2*DBG
+    strm = c_null_ptr
+#if defined(ALF_LA_CUDA)
+    strm = transfer(acc_get_cuda_stream(acc_async_sync), c_null_ptr)
+#endif
+    !$omp target data use_device_addr(vn, vact, vacc, vpl, bv, bS, WI, vrk, vex, vhs, vrw, CT, WM, ph_d, Gs, Bm, KA, nsigma_d)
+    rc = native_call(strm, b, m, nt, fault, vn, vact, vacc, vpl, bv, bS, WI, vrk, vex, vhs, vrw, CT, WM, ph_d, Gs, Bm, KA, &
+         & nsigma_d)
+    !$omp end target data
+    if (rc /= 0) then
+       write(*,*) 'gpu_vxb: native block kernel failed, code ', rc
+       call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
+    endif
+#endif
+  end subroutine native_block
+
+#ifdef VXB_NATIVE
+  Integer (c_int) Function native_call(strm, b, m, nt, fault, xvn, xvact, xvacc, xvpl, xbv, xbS, xWI, xvrk, xvex, xvhs, xvrw, &
+       & xC, xWM, xph, xGs, xBm, xKA, xns) result(rc)
+    Implicit none
+    Type (c_ptr), intent(in) :: strm
+    Integer, intent(in) :: b, m, nt, fault
+    Integer, Target :: xvn(*), xvact(*), xvacc(*), xvpl(*), xbv(*), xbS(*), xWI(*), xvrk(*)
+    Complex (Kind=Kind(0.d0)), Target :: xvex(*), xvhs(*), xC(*), xWM(*), xph(*), xGs(*), xBm(*), xKA(*), xns(*)
+    Real (Kind=Kind(0.d0)), Target :: xvrw(*)
+    rc = alf_vxb_block_c(strm, b, m, nt, Ndim, MB, nvmax, NW, V_NMAX, N_SUN, fault, size(nsigma_d,1), NTH, &
+         & c_loc(xvn(1)), c_loc(xvact(1)), c_loc(xvacc(1)), c_loc(xvpl(1)), c_loc(xbv(1)), c_loc(xbS(1)), c_loc(xWI(1)), &
+         & c_loc(xvrk(1)), c_loc(xvex(1)), c_loc(xvhs(1)), c_loc(xvrw(1)), c_loc(xC(1)), c_loc(xWM(1)), c_loc(xph(1)), &
+         & c_loc(xGs(1)), c_loc(xBm(1)), c_loc(xKA(1)), c_loc(xns(1)))
+  end function native_call
+#endif
 
 !> CT(i,a,fl) = G(i,S(a)), RT(a,j,fl) = G(S(a),j) for flavour fl (G index nf1 or nf2)
   Subroutine k_gather(G, ld, nfg, nd, m, b, nfl, nf1, nf2, mb, nvx, S, C, R)

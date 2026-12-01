@@ -16,7 +16,7 @@ step 2 (this plan) waits for the manager's go. Nothing below step 1 is built yet
   observables every slice, 1 bin, 2-4 sweeps, HDF5 builds, one process.
 - A30: nividia, nvhpc 26.11, PGI MPI HDF5 GPU=nvidia build of f09a8f02, 1 thread, plus nsys for one run per model.
 - Max 1550: SuperMUC-NG Ph. 2 test queue, IntelLLVM noMPI GPU=intel HDF5 build of f09a8f02 (job 569191), one tile, 3 threads,
-  production env (`ALFSH_ASYNCBLK=1 BLKFUSE=5 BLKPF=1`, ...; script `jobs/prof.sh` under `P213_2026-12-01`), job 569192;
+  production env (`ALFSH_ASYNCBLK=1 BLKFUSE=5 BLKPF=1`, ...; script `jobs/prof.sh` of the P2.13 work folder), job 569192;
   also 4 processes on one tile (the production layout, 4 chains per tile).
 - "s/sweep" = ALF CPU Time / sweeps. It includes start-up (~0.1-0.5 s), so the shares of the update are lower bounds.
 
