@@ -196,6 +196,12 @@ Module gpu_stab_mod
   Logical, Save :: cqr_on = .false.
   Integer, Save :: cqr_n = 0, cqr_fail = 0, cqr_sgn = 1           ! cqr_sgn: sign of the pivot permutation (device parity)
   Complex (Kind=Kind(0.d0)), Allocatable, Save :: sQ(:,:), sDp(:)
+  ! RD (production-QCF-pinning-cholqr3): ALFRD_DEVPOTRF=1 replaces oneMKL's potrf (host-assisted on the Max 1550) in the
+  ! CholeskyQR by dev_potrf, a blocked right-looking Cholesky (diagonal block in one OpenMP team, panel ZTRSM and trailing ZGEMM
+  ! on the device BLAS).  Block size ALFRD_POTRF_NB (default 64).  ALFRD_POTRF_BENCH=1: speed and accuracy against potrf in setup.
+  Logical, Save :: cqr_devpotrf = .false.
+  Integer, Save :: cqr_nb = 64
+  Integer, Save :: cq_info(1) = 0
 
 Contains
 
@@ -237,6 +243,18 @@ Contains
        cgr_mode = 1                                             ! no reflectors: CGR phase from the LU
        call info_line('RD: ALFRD_CHOLQR=1, decompose uses CholeskyQR2 (fallback: pre-pivoted QR); CGR phase from the LU')
     endif
+    call get_environment_variable('ALFRD_POTRF_NB', v)
+    if (len_trim(v) > 0) read(v,*) cqr_nb
+    cqr_nb = max(cqr_nb, 1)
+    !$omp target enter data map(to: cq_info)
+    call get_environment_variable('ALFRD_DEVPOTRF', v)
+    cqr_devpotrf = (trim(v) == '1')
+    if (cqr_on .and. cqr_devpotrf) then
+       write(line,'(A,I0)') 'RD: ALFRD_DEVPOTRF=1, CholeskyQR uses the device blocked Cholesky dev_potrf, block size ', cqr_nb
+       call info_line(line)
+    endif
+    call get_environment_variable('ALFRD_POTRF_BENCH', v)
+    if (trim(v) == '1') call potrf_bench()
 #endif
     s_N = Ndim; s_nfe = N_FL_eff; s_nstm = walker%NSTM
     allocate(s_nt(0:s_nstm)); s_nt = walker%Stab_nt
@@ -786,13 +804,13 @@ Contains
     enddo
     ! pass 1: W = M^H M = R1^H R1, Q1 = M R1^-1
     call la_zgemm('C', 'N', n, n, n, z1, sQ, n, sQ, n, z0, sB, n)
-    call la_zpotrf(n, sB, n, info)
+    call cqr_potrf(n, sB, n, info)
     if (info /= 0) then; cqr_fail = cqr_fail + 1; return; endif
     call k_triu(n, sB, n, sC, n)                         ! R1 in sC
     call la_ztrsm('R', 'U', 'N', 'N', n, n, z1, sC, n, sQ, n)
     ! pass 2: W = Q1^H Q1 = R2^H R2, Q = Q1 R2^-1
     call la_zgemm('C', 'N', n, n, n, z1, sQ, n, sQ, n, z0, sB, n)
-    call la_zpotrf(n, sB, n, info)
+    call cqr_potrf(n, sB, n, info)
     if (info /= 0) then; cqr_fail = cqr_fail + 1; return; endif
     call k_triu(n, sB, n, sA, n)                         ! R2 in sA
     call la_ztrsm('R', 'U', 'N', 'N', n, n, z1, sA, n, sQ, n)
@@ -805,6 +823,133 @@ Contains
     enddo
     ok = .true.
   end subroutine cqr2_decompose
+#endif
+
+#if !defined(STABLOG)
+  !> RD: Cholesky W = R^H R (upper) of the device matrix W for the CholeskyQR: dev_potrf (ALFRD_DEVPOTRF=1) or la_zpotrf
+  Subroutine cqr_potrf(n, A, lda, info)
+    Implicit none
+    Integer, intent(in) :: n, lda
+    Complex (Kind=Kind(0.d0)), intent(inout) :: A(lda,n)
+    Integer, intent(out) :: info
+    if (cqr_devpotrf) then
+       call dev_potrf(n, A, lda, info)
+    else
+       call la_zpotrf(n, A, lda, info)
+    endif
+  end subroutine cqr_potrf
+
+  !> RD: blocked right-looking Cholesky A = R^H R (upper; the strict lower part is overwritten with junk) of the device matrix A.
+  !> Per block of cqr_nb columns: the diagonal block is factored in one OpenMP team (one column after the other, the rank-1 update
+  !> of the block in parallel), the panel R12 = R11^-H A12 by la_ztrsm and the trailing A22 -= R12^H R12 by la_zgemm (full, not
+  !> HERK: the lower part is junk).  info = first column with a non-positive (or NaN) pivot, 0 on success; the factorisation goes
+  !> on with pivot 1 after a failure, so the only D->H is the info at the end.
+  Subroutine dev_potrf(n, A, lda, info)
+    Implicit none
+    Integer, intent(in) :: n, lda
+    Complex (Kind=Kind(0.d0)), intent(inout) :: A(lda,n)
+    Integer, intent(out) :: info
+    Integer :: kb, ke, j, p, q, nt
+    Real (Kind=Kind(0.d0)) :: d
+    Complex (Kind=Kind(0.d0)) :: c1
+    Integer (Kind=int64), Parameter :: EXPMASK = int(z'7FF0000000000000', int64)
+    do kb = 1, n, cqr_nb
+       ke = min(kb + cqr_nb - 1, n)
+       !$omp target parallel private(j, p, q, d, c1)
+       do j = kb, ke
+          !$omp single
+          if (j == 1) cq_info(1) = 0
+          d = real(A(j,j))
+          if (.not. (d > 0.d0) .or. iand(transfer(d, 0_int64), EXPMASK) == EXPMASK) then
+             if (cq_info(1) == 0) cq_info(1) = j
+             d = 1.d0
+          endif
+          A(j,j) = cmplx(sqrt(d), 0.d0, kind(0.d0))
+          !$omp end single
+          !$omp do
+          do q = j+1, ke
+             A(j,q) = A(j,q) / real(A(j,j))
+          enddo
+          !$omp end do
+          !$omp do collapse(2)
+          do q = j+1, ke
+             do p = j+1, ke
+                if (p <= q) A(p,q) = A(p,q) - conjg(A(j,p))*A(j,q)
+             enddo
+          enddo
+          !$omp end do
+       enddo
+       !$omp end target parallel
+       if (ke < n) then
+          nt = n - ke
+          call la_ztrsm('L', 'U', 'C', 'N', ke-kb+1, nt, z1, A(kb,kb), lda, A(kb,ke+1), lda)
+          call la_zgemm('C', 'N', nt, nt, ke-kb+1, -z1, A(kb,ke+1), lda, A(kb,ke+1), lda, z1, A(ke+1,ke+1), lda)
+       endif
+    enddo
+    !$omp target update from(cq_info)
+    info = cq_info(1)
+  end subroutine dev_potrf
+
+  !> RD (ALFRD_POTRF_BENCH=1): dev_potrf against la_zpotrf (oneMKL) at N = 576, 784, 1024 on W = M^H M, M random with the
+  !> columns scaled by 10^(-e (j-1)/(N-1)), e = 0 and 6 (kappa(W) ~ 1e12).  Time per factorisation (mean of 10 after one
+  !> warm-up), max |R^H R - W| / max |W| of both, max |R_dev - R_mkl| / max |R_mkl|.  Lines in info.
+  Subroutine potrf_bench()
+    Implicit none
+    Integer, Parameter :: NS(3) = [576, 784, 1024], NREP = 10
+    Integer :: is, ie, n, i, j, k, info, info2
+    Integer (Kind=int64) :: c0, c1, cr
+    Real (Kind=Kind(0.d0)) :: tm, td, rm, rd, dd, e, wmax
+    Real (Kind=Kind(0.d0)), allocatable :: xr(:,:), xi(:,:)
+    Complex (Kind=Kind(0.d0)), allocatable :: M(:,:), W(:,:), R1(:,:), R2(:,:), Rh(:,:)
+    Character (len=256) :: line
+    Integer, allocatable :: seed(:)
+    call random_seed(size=k); allocate(seed(k)); call random_seed(get=seed)   ! the run's intrinsic RNG state is restored at the end
+    do is = 1, size(NS)
+       n = NS(is)
+       allocate(xr(n,n), xi(n,n), M(n,n), W(n,n), R1(n,n), R2(n,n), Rh(n,n))
+       do ie = 0, 1
+          e = 6.d0*ie
+          call random_number(xr); call random_number(xi)
+          do j = 1, n
+             M(:,j) = cmplx(xr(:,j)-0.5d0, xi(:,j)-0.5d0, kind(0.d0)) * 10.d0**(-e*dble(j-1)/dble(n-1))
+          enddo
+          !$omp target enter data map(to: M) map(alloc: W, R1, R2)
+          call la_zgemm('C', 'N', n, n, n, z1, M, n, M, n, z0, W, n)
+          tm = 0.d0; td = 0.d0
+          do k = 0, NREP
+             call k_copy_c(n*n, W, R1)
+             call la_device_sync()
+             call system_clock(c0, cr)
+             call la_zpotrf(n, R1, n, info)
+             call la_device_sync()
+             call system_clock(c1)
+             if (k > 0) tm = tm + dble(c1-c0)/dble(cr)
+             call k_copy_c(n*n, W, R2)
+             call la_device_sync()
+             call system_clock(c0, cr)
+             call dev_potrf(n, R2, n, info2)
+             call system_clock(c1)
+             if (k > 0) td = td + dble(c1-c0)/dble(cr)
+          enddo
+          !$omp target update from(W, R1, R2)
+          wmax = maxval(abs(W))
+          do j = 1, n                                   ! upper triangles only
+             R1(j+1:n,j) = z0; R2(j+1:n,j) = z0
+          enddo
+          dd = maxval(abs(R2 - R1)) / maxval(abs(R1))
+          Rh = matmul(conjg(transpose(R1)), R1); rm = maxval(abs(Rh - W)) / wmax
+          Rh = matmul(conjg(transpose(R2)), R2); rd = maxval(abs(Rh - W)) / wmax
+          write(line,'(A,I5,A,F3.0,A,F8.3,A,F8.3,A,2ES9.2,A,ES9.2,A,2I3)') 'RD potrf bench: N', n, ' e', e, &
+               & '  t_mkl[ms]', 1.d3*tm/NREP, '  t_dev[ms]', 1.d3*td/NREP, '  resid mkl/dev', rm, rd, '  |Rdev-Rmkl|', dd, &
+               & '  info', info, info2
+          call info_line(line)
+          write(output_unit,'(A)') trim(line)
+          !$omp target exit data map(delete: M, W, R1, R2)
+       enddo
+       deallocate(xr, xi, M, W, R1, R2, Rh)
+    enddo
+    call random_seed(put=seed)
+  end subroutine potrf_bench
 #endif
 
   !> Stops the run after a failed LAPACK call of the stabilisation
