@@ -16,7 +16,8 @@
 !   bil1   Bilayer_honeycomb   1    F     0     (U = 4, U2 = 2)
 !   bil2   Bilayer_honeycomb   2    T     0     (U = 4, U2 = 2)
 !
-!   control 1|2   negative controls on bil2: 1 = the device G + 1e-6, 2 = Pot coefficients of the description x (1 + 1e-3); the
+!   control 1|2|3 negative controls on bil2: 1 = the device G + 1e-6, 2 = Pot coefficients of the description x (1 + 1e-3),
+!             3 = stale device G (the upload of the host G is skipped); the
 !             disagreement must exceed the tolerance by at least 1e3 (ALF_GPU_FAULT=obs is run as an eq case that must fail).
 ! This program should exit successfully (return code 0) in the modes that are expected to pass.
 Program Test_gpu_obs
@@ -32,7 +33,8 @@ Program Test_gpu_obs
   Use qmc_walker_mod, only: qmc_walker_t, Walker_layout, Walker_alloc, Walker_dealloc
   Use gpu_state_mod, only: gpu_active, G_d, g_dev_ok
   Use gpu_stab_mod, only: gpu_stab_on
-  Use obs_dev_mod, only: od_nt, od_t_tg, od_t_c, od_tg_typ, od_tg_a, OD_T_SCAL
+  Use gpu_state_mod, only: gpu_h2d
+  Use obs_dev_mod, only: od_keep, od_nt, od_t_tg, od_t_c, od_tg_typ, od_tg_a, OD_T_SCAL
   Use gpu_obs_mod, only: gpu_obs_report, gpu_obs_active, gpu_obs_tau_active, gpu_obs_measure, &
        &                 gpu_obs_tau_measure, gpu_obs_flush, gpu_obs_finalize
   Use Hop_mod, only: Hop_mod_Symm
@@ -70,7 +72,7 @@ Program Test_gpu_obs
      Read(cname,*) ncontrol
      Call run_case('bil2', ncontrol)
   Case default
-     Write(error_unit,*) 'usage: 53-gpu-obs eq <case> | control <1|2>'
+     Write(error_unit,*) 'usage: 53-gpu-obs eq <case> | control <1|2|3>'
      Call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
   End Select
   If (n_fail > 0) then
@@ -85,6 +87,7 @@ Program Test_gpu_obs
 contains
 
   !> One case (see the header). control = 0: device against host, must agree. 1: device G + 1e-6. 2: wrong Pot description.
+  !> 3: stale device G (no upload).
   !> In the control modes the disagreement must be at least 1e3 times the tolerance.
   Subroutine run_case(cs, control)
     Character (len=*), intent(in) :: cs
@@ -139,6 +142,7 @@ contains
     Call set_Ltau(1)
     Call Setup_model(N_op)
     Call Setup_fields(N_op)
+    od_keep = .true.            ! P2.18: the device is set up a second time below from the same description
     Call ham%Alloc_obs(1)
     Call Setup_update_schemes(N_op, 'info')
     Call Walker_layout(walker, Ltrot, 5)
@@ -186,6 +190,13 @@ contains
     ! ---- equal time, device: first measurement uploads the host G, the second reads the device G with a zero host array
     Call ham%Init_obs(1)
     g_dev_ok = .false.
+    If (control == 3) then
+       ! planted stale device G (KNOWN_ISSUES G14): the device copy is zero and marked current, so the host G is not uploaded; the
+       ! equal-time cases (g_dev_ok = .false.: upload through gpu_h2d) would show such a lost upload the same way
+       G_d = (0.d0, 0.d0)
+       Call gpu_h2d(size(G_d), G_d)
+       g_dev_ok = .true.
+    Endif
     If (control == 1) then
        Gs = Gh(:,:,:,1) + 1.d-6*Gh(:,:,:,2)     ! perturbed host G (uploaded)
        Call gpu_obs_measure(Gs, ph(1), 0, w(1))

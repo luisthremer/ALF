@@ -193,6 +193,9 @@ CASES = [
     ("lrc-ltau0", dict(LRC, Ltau="0"), {}, "okh"),
     ("fault-obs-tV", dict(TV, Ltau="1"), {"ALF_GPU_DEBUG": "1", "ALF_GPU_FAULT": "obs"}, "fault"),
     ("fault-obs-sp", dict(SP), {"ALF_GPU_DEBUG": "1", "ALF_GPU_FAULT": "obs"}, "fault"),
+    # negative control of the NOOBS comparison itself (file-scale rule of the Dimer file on): the device observables carry the fault,
+    # the NOOBS run measures on the host, so active vs NOOBS must FAIL (NOOBS_FAULT_CASES)
+    ("fault-obs-sp-noobs", dict(SP), {"ALF_GPU_DEBUG": "1", "ALF_GPU_FAULT": "obs"}, "fault"),
     ("fault-tau-prop-kondo", dict(KONDO), {"ALF_GPU_DEBUG": "1", "ALF_GPU_FAULT_TAU": "prop"}, "fault"),
     # ALF_GPU_FAULT=nsig (stale device copy of the field) cannot be seen on the host backend: host and "device" array are the
     # same memory there, so it is not a case here (to be added for the vendor backends, step 2).
@@ -200,7 +203,8 @@ CASES = [
 
 
 NOOBS_CASES = ("mz-standard", "su2-standard", "mz-h0", "mz-bilayer-honeycomb", "mz-lobs-all", "su2-symm-F",
-               "kondo-ltau1-okd", "tV-ltau1-okd", "sp-okd", "lrc-okd")
+               "kondo-ltau1-okd", "tV-ltau1-okd", "sp-okd", "lrc-okd", "fault-obs-sp-noobs")
+NOOBS_FAULT_CASES = ("fault-obs-sp-noobs",)    # the NOOBS comparison must reject these (Dimer_eq among the rejected files)
 # Fourier transform of the tau files (gpu_ft_latt, hook of Print_bin_Latt): HOSTFT_CASES run once more with ALF_GPU_HOSTFT=1 (host loop,
 # same binary and chain); every file must agree with 'active' to TOL_OBS (summation order of the transform only), and the info lines must
 # name the two paths.  Norb = 2 (bilayer), N_FL = 1 and 2, projector (host Tau_p) included.
@@ -538,6 +542,11 @@ def main():
             mx = lambda sel: max([v[1] for f, v in dn.items() if v is not None and sel(f) and not f.startswith("confout")] + [0.0])
             m = re.search(r"on-demand G copies H->D (\d+) and D->H (\d+)", ninfo)
             okn = (not badn and "HOST, reason: ALF_GPU_NOOBS=1" in ninfo and m is not None and int(m.group(2)) > 0)
+            if label in NOOBS_FAULT_CASES:
+                okn = any(b.startswith("Dimer_eq") for b in badn) and "HOST, reason: ALF_GPU_NOOBS=1" in ninfo
+                print("%-16s NOOBS negative control: rejected files %s: %s" % (label, [b.split(" ")[0] for b in badn],
+                      "OK (fault seen)" if okn else "FAILED (fault NOT seen)"))
+                badn = []
             print("%-16s active vs NOOBS=1: max scaled diff equal-time/scalar files %.3g (tolerance %.0e), tau files %.3g, D->H count %s: %s" %
                   (label, mx(lambda f: "_tau" not in f), TOL_OBS, mx(lambda f: "_tau" in f), m.group(2) if m else "?", "OK" if okn else "FAILED"))
             for b in badn:

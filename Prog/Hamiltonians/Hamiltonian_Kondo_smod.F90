@@ -645,6 +645,7 @@
           Complex (Kind=Kind(0.d0)) :: c1
 
           Call obs_dev_begin(Latt, Latt_unit, Invlist, Ndim, N_FL, N_SUN)
+          If (.not. od_set) return                      ! no device backend (CPU path): nothing to describe
           Z  = real(N_SUN, kind(0.d0))
           nh = Latt_unit%Norb/2
           tk = obs_dev_scal(1, 1)

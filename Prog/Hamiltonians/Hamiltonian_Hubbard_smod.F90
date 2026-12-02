@@ -704,6 +704,7 @@
           Logical :: bilayer
 
           Call obs_dev_begin(Latt, Latt_unit, Invlist, Ndim, N_FL, N_SUN)
+          If (.not. od_set) return                      ! no device backend (CPU path): nothing to describe
           dec = 1
           If (N_FL == 2) dec = 2
           bilayer = str_to_upper(Lattice_type) == "BILAYER_SQUARE" .or. str_to_upper(Lattice_type) == "BILAYER_HONEYCOMB"

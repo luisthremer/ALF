@@ -40,8 +40,9 @@
 !> entries and its scalar / local observables as a sparse Wick term list (obs_dev_mod); gpu_obs_report reads that description once
 !> and sets the hook obs_dev_hook, so ham%Obser (first line obs_dev_obser) measures on the device.  No model-specific code here.
 !>  * Wick terms (scalars Obs_scal, local Obs_local): target t = const_t + sum_k c_k E1_k [E2_k], E = GRC(i,j,f) = delta_ij - G(j,i,f)
-!>    or GR(i,j,f) = G(i,j,f); one kernel: a team per target, reduction over its terms (CSR by target), accumulated on the device in
-!>    acc_tg (times ZP ZS); gpu_obs_flush adds them to the host arrays once per bin.
+!>    or GR(i,j,f) = G(i,j,f); summed in a fixed order (chunks of TCH terms serially, then the chunks of a target in order: the
+!>    scalars are bit-identical from run to run), accumulated on the device in acc_tg (times ZP ZS); gpu_obs_flush adds them to the
+!>    host arrays once per bin.  (The correlation kernels below use OpenMP reductions: their order may vary with the scheduling.)
 !>  * correlations (Obs_Latt / Obs_Latt0): for every output element (imj, no_I, no_J) one gather over the sites I (the partner J at
 !>    displacement imj is unique, table o_jc), kinds Green, SpinSUN (N_FL = 1), SpinMz (N_FL = 2, three outputs), Den, dimer of a
 !>    bond table (N_FL = 1, N_SUN = 2); accumulated in acc / acc0 (slot per output entry).  The sum over I is a team reduction, so
@@ -72,11 +73,11 @@ Module gpu_obs_mod
        &                 od_NFL, od_NSUN, od_inv, od_imj, od_neq, od_ntau, od_eq_kind, od_eq_obs, od_tau_kind, od_tau_obs, &
        &                 od_bond, od_ntg, od_nt, od_tg_typ, od_tg_a, od_tg_b, od_tg_c, od_tg_const, od_t_tg, od_t_e, od_t_c, &
        &                 od_eq_norb, od_eq_orbs, od_tau_norb, od_tau_orbs, &
-       &                 OD_GREEN, OD_SPINSUN, OD_DEN, OD_SPINMZ, OD_DIMER, OD_COTUN, OD_T_SCAL
+       &                 obs_dev_release, od_keep, OD_GREEN, OD_SPINSUN, OD_DEN, OD_SPINMZ, OD_DIMER, OD_COTUN, OD_T_SCAL
 #if defined(ALF_LA_HIP)
   Use alf_hipk_mod, only: hk_enabled, hk_corr
 #endif
-  Use gpu_state_mod, only: gpu_active, G_d, g_dev_ok, td_symm_active, info_line, gpu_env_is
+  Use gpu_state_mod, only: gpu_active, G_d, g_dev_ok, td_symm_active, info_line, gpu_env_is, gpu_h2d
 #if defined(ALF_LA_ONEMKL)
   Use iso_c_binding, only: c_ptr, c_int, c_double, c_loc
   Use iso_fortran_env, only: error_unit
@@ -362,7 +363,9 @@ Contains
     Implicit none
     Character (len=400) :: line
     ! the description first: obs_setup starts with gpu_obs_finalize, which resets Obs_FT_hook
-    call obs_setup()                  ! (the registry stays: a later gpu_obs_report reads it again; nothing is kept on the CPU path)
+    call obs_setup()
+    ! the term lists were copied into this module: free the registry (LRC: ~Ndim^2 terms) unless a test reads it again (od_keep)
+    if (.not. od_keep) call obs_dev_release()
     ! Fourier transform of the tau-resolved observables in Print_bin_Latt: device GEMM (any model), unless ALF_GPU_HOSTFT=1
     if (gpu_active .and. .not. gpu_env_is('ALF_GPU_HOSTFT', '1')) then
        Obs_FT_hook => gpu_ft_latt
@@ -477,7 +480,7 @@ Contains
        if (.not. g_dev_ok(nf)) then
           ! H->D: the device copy of G is stale (a host writer ran since the last device update); once, not per slice
           G_d(:,:,nf) = GR(:,:,nf)
-          !$omp target update to(G_d(:,:,nf))
+          call gpu_h2d(o_Ndim*o_Ndim, G_d(1,1,nf))      ! explicit-shape copy (G14)
           g_dev_ok(nf) = .true.
        endif
     enddo

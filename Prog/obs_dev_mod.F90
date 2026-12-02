@@ -79,6 +79,7 @@ Module obs_dev_mod
 
   ! ---- the registry (read by the device backend) ----
   Logical, Public, Save :: od_set = .false.                  !< obs_dev_begin called
+  Logical, Public, Save :: od_keep = .false.                 !< tests: the backend keeps the description after copying it
   Logical, Public, Save :: od_eq_done = .false., od_tau_done = .false.   !< the registered parts are complete
   Logical, Public, Save :: od_eq_rest = .false., od_tau_rest = .false.   !< Obser / ObserT run a remainder without G
   Logical, Public, Save :: od_tau_dev = .false.             !< set by the backend only while it calls ObserT for the remainder
@@ -162,6 +163,9 @@ Contains
     Integer, intent(in) :: kind, k1
     Integer, intent(in), optional :: k2, k3, orbs(:)
     if (.not. od_set) return
+    if (od_neq == OD_MAXC) then
+       od_set = .false.; od_reason = 'more than OD_MAXC equal-time correlations'; return
+    endif
     od_neq = od_neq + 1
     od_eq_kind(od_neq) = kind; od_eq_obs(:,od_neq) = 0; od_eq_obs(1,od_neq) = k1
     if (present(k2)) od_eq_obs(2,od_neq) = k2
@@ -175,6 +179,9 @@ Contains
     Integer, intent(in) :: kind, k1
     Integer, intent(in), optional :: k2, k3, orbs(:)
     if (.not. od_set) return
+    if (od_ntau == OD_MAXC) then
+       od_set = .false.; od_reason = 'more than OD_MAXC time-displaced correlations'; return
+    endif
     od_ntau = od_ntau + 1
     od_tau_kind(od_ntau) = kind; od_tau_obs(:,od_ntau) = 0; od_tau_obs(1,od_ntau) = k1
     if (present(k2)) od_tau_obs(2,od_ntau) = k2
@@ -297,6 +304,8 @@ Contains
 !--------------------------------------------------------------------
 !> @brief Kinetic energy of the hopping matrix as one-body terms of target tg (Predefined_Hoppings_Compute_Kin times coef).
 !> @details Same terms and order as Predefined_Hoppings_Compute_Kin without pinning: mode 1 = T_Loc only, else bonds and T_Loc.
+!> Only for a model that calls Predefined_Hoppings_Compute_Kin without the pinning arguments (all stock models); a model with
+!> pinned vertices writes its kinetic terms with obs_dev_term.
 !--------------------------------------------------------------------
   Subroutine obs_dev_kin(tg, hop, Latt, Latt_unit, coef)
     Implicit none
@@ -403,6 +412,7 @@ Contains
 !> @brief Frees the term lists and tables after a backend has copied them (the flags stay).
   Subroutine obs_dev_release()
     Implicit none
+    od_set = .false.; od_reason = 'description released after the device copy'
     if (allocated(od_inv)) deallocate(od_inv)
     if (allocated(od_imj)) deallocate(od_imj)
     if (allocated(od_bond)) deallocate(od_bond)

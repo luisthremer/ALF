@@ -74,6 +74,7 @@ Module gpu_update_mod
   Use Control, only: Control_upgrade, Control_upgrade_eff
   Use Random_Wrap, only: ranf_wrap
   Use Natural_Constants, only: Eps_small
+  Use gpu_state_mod, only: gpu_h2d, gpu_d2h
   Use gpu_state_mod, only: g_d, g_dev_ok, g_host_ok, gpu_active, gpu_env_is, info_line, nsigma_d, scr_vec, &
        & upd_cnt, v_exp, v_meta, v_type, v_nmax, v_nd
   Use MyMats, only: Det
@@ -153,7 +154,7 @@ Contains
        nf = Calc_Fl_map(nf_eff)
        if (g_dev_ok(nf)) cycle
        G_d(:,:,nf) = GR(:,:,nf)
-       !$omp target update to(G_d(:,:,nf))
+       call gpu_h2d(size(G_d,1)*size(G_d,2), G_d(1,1,nf))       ! explicit-shape copy (G14)
        g_dev_ok(nf) = .true.
        upd_cnt(7) = upd_cnt(7) + 1
        upd_cnt(9) = upd_cnt(9) + 16_int64*Ndim*Ndim
@@ -179,7 +180,7 @@ Contains
     do nf_eff = 1, N_FL_eff
        nf = Calc_Fl_map(nf_eff)
        if (g_host_ok(nf)) cycle
-       !$omp target update from(G_d(:,:,nf))
+       call gpu_d2h(size(G_d,1)*size(G_d,2), G_d(1,1,nf))       ! explicit-shape copy (G14)
        GR(:,:,nf) = G_d(:,:,nf)
        g_host_ok(nf) = .true.
        upd_cnt(8) = upd_cnt(8) + 1
@@ -592,7 +593,7 @@ Contains
              ! delayed / submatrix (gpu_lowrank_mod): G(p,p) of G0 + pending update, one device region, one D->H
              call gpu_lr_gpp(nf, nf_eff, p1, gpp(nf_eff))
           else
-             !$omp target update from(G_d(p1,p1,nf))
+             call gpu_d2h(1, G_d(p1,p1,nf))                 ! explicit-shape copy (G14)
              upd_cnt(5) = upd_cnt(5) + 1
              gpp(nf_eff) = G_d(p1,p1,nf)
           endif

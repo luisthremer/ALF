@@ -116,6 +116,7 @@ Module gpu_stab_mod
   Use QMC_runtime_var, only: get_Ltau
   Use qmc_walker_mod, only: qmc_walker_t
   Use UDV_State_mod, only: UDV_State
+  Use gpu_state_mod, only: gpu_h2d
   Use gpu_state_mod, only: gpu_put_udv, gpu_get_udv, nsigma_d, gpu_active, G_d, g_dev_ok, g_host_ok, udv_U, udv_V, udv_D, udv_L, udw_U, udw_V, udw_D, udw_L, &
        &                   info_line, gpu_env_get, gpu_env_is, selftest_fail, rnd, rel_diff, finite_c, is_finite
   Use gpu_update_mod, only: gpu_upd_enabled, gpu_g_host, gpu_g_host_wrote
@@ -826,7 +827,7 @@ Contains
           if (.not. g_dev_ok(nf)) then
              ! the device copy is stale (host write since): H->D of the wrapped G once (16 N^2 B, unavoidable: host GR is the newer copy)
              G_d(:,:,nf) = G(:,:,nf)
-             !$omp target update to(G_d(:,:,nf))
+             call gpu_h2d(size(G_d,1)*size(G_d,2), G_d(1,1,nf))    ! explicit-shape copy (G14)
              g_dev_ok(nf) = .true.
           endif
           !$omp target teams distribute parallel do collapse(2)

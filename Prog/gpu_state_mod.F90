@@ -147,6 +147,7 @@ Module gpu_state_mod
 
   Private
   Public :: gpu_put_G, gpu_get_G, gpu_put_udv, gpu_get_udv, gpu_env_reader_name
+  Public :: gpu_h2d, gpu_d2h, gpu_d2h_r
   Public :: gpu_state_setup, gpu_state_finalize, gpu_supported, gpu_active, gpu_reason, gpu_scratch_lwork
   Public :: hop_start, hop_meta, hop_P, hop_Rval, hop_Cval
   Public :: hop_gstart, hop_gptr, hop_big, hop_aux, hop_At, hop_Ac, vr_ptr, vr_ent, g_ngroups
@@ -236,6 +237,37 @@ Module gpu_state_mod
   Integer :: env_rank = 0, env_size = 1              ! MPI_COMM_WORLD rank and size (1 and 0 without MPI)
 
 Contains
+
+!--------------------------------------------------------------------
+!> @brief
+!> Host <-> device copies of n contiguous elements starting at x (a mapped array), through an explicit-shape dummy.
+!> @details
+!> With nvfortran 26.11 a `target update` of a section of an array that is use-associated from another module and named in no
+!> target region of the updating module did not reach the mapped copy (KNOWN_ISSUES G14). The update here names the dummy, whose
+!> address the runtime finds in the present table (the pattern of rt_c). Use these for every copy of G_d, G00_d, GT0_d, ... .
+!--------------------------------------------------------------------
+  Subroutine gpu_h2d(n, x)
+    Implicit none
+    Integer, intent(in) :: n
+    Complex (Kind=Kind(0.d0)), intent(inout) :: x(n)
+    !$omp target update to(x)
+  end subroutine gpu_h2d
+
+  !> @brief D->H of n contiguous complex numbers (see gpu_h2d)
+  Subroutine gpu_d2h(n, x)
+    Implicit none
+    Integer, intent(in) :: n
+    Complex (Kind=Kind(0.d0)), intent(inout) :: x(n)
+    !$omp target update from(x)
+  end subroutine gpu_d2h
+
+  !> @brief D->H of n contiguous reals (see gpu_h2d)
+  Subroutine gpu_d2h_r(n, x)
+    Implicit none
+    Integer, intent(in) :: n
+    Real (Kind=Kind(0.d0)), intent(inout) :: x(n)
+    !$omp target update from(x)
+  end subroutine gpu_d2h_r
 
 !--------------------------------------------------------------------
 !> @brief

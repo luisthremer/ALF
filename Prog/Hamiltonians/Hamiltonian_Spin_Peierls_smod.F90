@@ -639,7 +639,13 @@
           Integer :: tp, tr, I, I1, no_I
           Integer, allocatable :: bond(:,:,:)
 
+          ! Obser passes the sites I, I1 to the dimer: the description needs Norb = 1 and Invlist(I,1) = I
+          If (Latt_unit%Norb /= 1) return
+          Do I = 1, Latt%N
+             If (Invlist(I,1) /= I) return
+          Enddo
           Call obs_dev_begin(Latt, Latt_unit, Invlist, Ndim, N_FL, N_SUN)
+          If (.not. od_set) return                      ! no device backend (CPU path): nothing to describe
           tp = obs_dev_scal(1, 1)
           tr = obs_dev_scal(2, 1)
           Do I = 1, Ndim

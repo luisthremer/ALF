@@ -193,6 +193,7 @@ else()
   # ALF_GPU_FAULT=obs (device weight of U x (1 + 1e-3)) must make the comparison fail
   gpu_obs_test(gpu-obs-control-g "" "gpu-obs test passed: control 1" control 1)
   gpu_obs_test(gpu-obs-control-weights "" "gpu-obs test passed: control 2" control 2)
+  gpu_obs_test(gpu-obs-control-stale-g "" "gpu-obs test passed: control 3" control 3)   # P2.18 review: lost H->D upload of G must show
   gpu_obs_test(gpu-obs-fault-obs "ALF_GPU_DEBUG=1;ALF_GPU_FAULT=obs" "gpu-obs test FAILED" eq sq2s)
 
   # I: device tau pass (gpu_tau_mod self-test run by the test executable with ALF_GPU_SELFTEST=4), 54-gpu-tau

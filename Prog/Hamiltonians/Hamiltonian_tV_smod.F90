@@ -616,6 +616,7 @@
           Complex (Kind=Kind(0.d0)) :: Zn, weight, c, delta
 
           Call obs_dev_begin(Latt, Latt_unit, Invlist, Ndim, N_FL, N_SUN)
+          If (.not. od_set) return                      ! no device backend (CPU path): nothing to describe
           tk = obs_dev_scal(1, 1)
           Call obs_dev_kin(tk, Hopping_Matrix, Latt, Latt_unit, dble(N_SUN))
           ! Pot (times the final Zn of Obser folded into every coefficient)
