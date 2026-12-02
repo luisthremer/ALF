@@ -128,6 +128,7 @@
       Use Observables
       Use Fields_mod
       Use Predefined_Hoppings
+      Use obs_dev_mod
       Use LRC_Mod
       use runtime_error_mod
 
@@ -564,7 +565,86 @@
              enddo
           endif
 
+          Call Obs_dev_describe()
         End Subroutine Alloc_obs
+
+!--------------------------------------------------------------------
+!> @brief
+!> P2.19 (G15): what Obser and ObserT measure, for a device backend (obs_dev_mod). The correlations are the predefined ones
+!> with N_SUN = 1 (Green, SpinMz without its background term, Den; tau Green without the 1/N_FL), the scalars Wick terms with the
+!> expressions of Obser, Calc_Fl reconstruction in the particle-hole form (sublattice signs, checked against the parity rule of
+!> GR_reconstruction) or the complex-conjugate copy.
+!--------------------------------------------------------------------
+        Subroutine Obs_dev_describe()
+          Implicit none
+          Integer :: tk, tp, tr, te, I, J, Ix, Iy, imj, nf
+          Real (Kind=Kind(0.d0)) :: X
+          Real (Kind=Kind(0.d0)), allocatable :: sg(:)
+          Integer, allocatable :: inv(:,:)
+          Complex (Kind=Kind(0.d0)) :: c1, cT
+
+          If (N_SUN /= 1 .or. N_FL /= 2 .or. Latt_unit%Norb /= 1) return   ! the hand-coded formulas: N_SUN = 1, N_FL = 2, site = index
+          allocate(inv(Latt%N,1))
+          Do I = 1, Latt%N
+             inv(I,1) = I
+          Enddo
+          Call obs_dev_begin(Latt, Latt_unit, inv, Ndim, N_FL, N_SUN)
+          If (.not. od_set) return                      ! no device backend (CPU path): nothing to describe
+          c1 = cmplx(1.d0, 0.d0, kind(0.d0)); cT = cmplx(-Ham_T, 0.d0, kind(0.d0))
+          tk = obs_dev_scal(1, 1)
+          Do I = 1, Latt%N
+             Ix = Latt%nnlist(I,1,0)
+             Do nf = 1, 2
+                Call obs_dev_term(tk, cT, I, Ix, nf, OD_GRC); Call obs_dev_term(tk, cT, Ix, I, nf, OD_GRC)
+             Enddo
+          Enddo
+          If (L2 > 1) then
+             Do I = 1, Latt%N
+                Iy = Latt%nnlist(I,0,1)
+                Do nf = 1, 2
+                   Call obs_dev_term(tk, cT, I, Iy, nf, OD_GRC); Call obs_dev_term(tk, cT, Iy, I, nf, OD_GRC)
+                Enddo
+             Enddo
+          Endif
+          tp = obs_dev_scal(2, 1)
+          tr = obs_dev_scal(3, 1)
+          Do I = 1, Ndim
+             Call obs_dev_term(tp, cmplx(ham_U, 0.d0, kind(0.d0)), I, I, 1, OD_GRC, I, I, 2, OD_GRC)
+             Call obs_dev_term(tr, c1, I, I, 1, OD_GRC); Call obs_dev_term(tr, c1, I, I, 2, OD_GRC)
+          Enddo
+          te = obs_dev_scal(4, 1)
+          Call obs_dev_copy(tk, te); Call obs_dev_copy(tp, te)
+          Call obs_dev_eq(OD_GREEN, 1); Call obs_dev_eq(OD_SPINMZ, 2, 3, 4, latt0=.false.); Call obs_dev_eq(OD_DEN, 5)
+          If (allocated(Obs_tau)) then
+             Call obs_dev_tau(OD_GREEN, 1, factor=2.d0); Call obs_dev_tau(OD_SPINMZ, 2, 3, 4, latt0=.false.)
+             Call obs_dev_tau(OD_DEN, 5)
+          Endif
+          If (allocated(Calc_Fl)) then
+             If (Ham_U >= 0.d0) then
+                ! GR_reconstruction: X(I,J) = +1 for an even imj, else -1; device form s_I s_J with s from the sublattice of I
+                allocate(sg(Ndim))
+                Do I = 1, Ndim
+                   sg(I) = 1.d0
+                   If (mod(Latt%list(I,1) + Latt%list(I,2), 2) /= 0) sg(I) = -1.d0
+                Enddo
+                Do J = 1, Ndim
+                   Do I = 1, Ndim
+                      X = -1.d0
+                      imj = latt%imj(I,J)
+                      If (mod(Latt%list(imj,1) + Latt%list(imj,2), 2) == 0) X = 1.d0
+                      If (X /= sg(I)*sg(J)) then
+                         Call obs_dev_done(.false., .false., reason='Plain_Vanilla: parity sign not of product form')
+                         return
+                      Endif
+                   Enddo
+                Enddo
+                Call obs_dev_recon(nf_reconst, nf_calc, OD_RC_PH, .false., .true., sg)
+             else
+                Call obs_dev_recon(nf_reconst, nf_calc, OD_RC_COPY, .true., .true.)
+             Endif
+          Endif
+          Call obs_dev_done(.true., .true.)
+        End Subroutine Obs_dev_describe
 
 !--------------------------------------------------------------------
 !> @author
@@ -607,6 +687,8 @@
 
           ZS = ZS*Mc_step_weight
 
+          ! P2.19: measured on the device if a backend is active (description in Obs_dev_describe)
+          If (obs_dev_obser(GR, Phase, Ntau, Mc_step_weight)) Return
           allocate(GRC(Ndim,Ndim,N_FL))
 
           Do nf = 1,N_FL

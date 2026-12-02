@@ -73,7 +73,10 @@ Module gpu_obs_mod
        &                 od_NFL, od_NSUN, od_inv, od_imj, od_neq, od_ntau, od_eq_kind, od_eq_obs, od_tau_kind, od_tau_obs, &
        &                 od_bond, od_ntg, od_nt, od_tg_typ, od_tg_a, od_tg_b, od_tg_c, od_tg_const, od_t_tg, od_t_e, od_t_c, &
        &                 od_eq_norb, od_eq_orbs, od_tau_norb, od_tau_orbs, &
-       &                 obs_dev_release, od_keep, OD_GREEN, OD_SPINSUN, OD_DEN, OD_SPINMZ, OD_DIMER, OD_COTUN, OD_T_SCAL
+       &                 obs_dev_release, od_keep, &
+       &                 od_eq_l0, od_tau_l0, od_eq_sc, od_tau_sc, od_rc_mode, od_rc_r, od_rc_c, od_rc_conj_eq, &
+       &                 od_rc_conj_tau, od_rc_s, OD_RC_NONE, OD_RC_PH, &
+       &                 OD_GREEN, OD_SPINSUN, OD_DEN, OD_SPINMZ, OD_DIMER, OD_COTUN, OD_T_SCAL
 #if defined(ALF_LA_HIP)
   Use alf_hipk_mod, only: hk_enabled, hk_corr
 #endif
@@ -84,7 +87,7 @@ Module gpu_obs_mod
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
   Use linalg_onemkl_mod, only: om_get_queue
 #endif
-  Use gpu_stab_mod, only: gpu_stab_on
+  Use gpu_stab_mod, only: gpu_stab_on, k_copy_c
   Use gpu_wrap_mod, only: gpu_symm_build
   Implicit none
   Private
@@ -128,6 +131,13 @@ Module gpu_obs_mod
   Integer, Save :: o_nor(64) = 0
   Logical, Save :: o_idm(64) = .false.
   Integer, Allocatable, Save :: o_invr(:,:,:)
+  ! P2.19 (G15): per registration rr: output factor o_sc(rr) and background term on/off o_l0(rr); Calc_Fl reconstruction
+  Real (Kind=Kind(0.d0)), Save :: o_sc(64) = 1.d0
+  Logical, Save :: o_l0(64) = .true.
+  Integer, Save :: o_rc = 0, o_rcr = 0, o_rcc = 0           ! mode (0 none, 1 copy, 2 particle-hole), reconstructed, computed flavour
+  Logical, Save :: o_rcq = .false., o_rcqt = .true.        ! conjugate (equal time, tau)
+  Real (Kind=Kind(0.d0)), Allocatable, Save :: o_rcs(:)    ! site signs
+  Complex (Kind=Kind(0.d0)), Allocatable, Save :: o_a0s(:,:) ! saved background slots (o_l0 = .false.)
   ! Wick terms in CSR by target: terms tp(t) .. tp(t+1)-1 of target t; te(1:8,k) = i1, j1, f1, y1, i2, j2, f2, y2
   Integer, Save :: o_ntg = 0, o_nterm = 0
   Integer, Allocatable, Save :: tp(:), te(:,:), tg_typ(:), tg_a(:), tg_b(:), tg_c(:)
@@ -212,8 +222,8 @@ Contains
 #endif
     if (.not. od_set) return
     ! the device measurement reads G of every flavour; with Calc_Fl the host Obser measures after GR_reconstruction
-    o_reason = 'Calc_Fl (weight reconstruction)'
-    if (reconstruction_needed) return
+    o_reason = 'Calc_Fl (weight reconstruction) without a device reconstruction rule (obs_dev_recon)'
+    if (reconstruction_needed .and. od_rc_mode == OD_RC_NONE) return
     ! Langevin, HMC or global MALA with Ltau = 1: the measurements are made by the host Tau_m on its own host copies
     o_reason = 'Langevin, HMC or global MALA with Ltau = 1 (measurements in the host Tau_m)'
     if ((get_Langevin() .or. get_HMC() .or. get_Global_MALA_moves()) .and. get_Ltau() == 1) return
@@ -228,6 +238,14 @@ Contains
        endif
     enddo
     o_N = od_N; o_Norb = od_Norb; o_NFL = od_NFL; o_NSUN = od_NSUN; o_Ndim = od_Ndim
+    o_rc = 0
+    if (reconstruction_needed) then
+       o_reason = 'reconstruction rule needs N_FL = 2 and two different flavours'
+       if (od_NFL /= 2 .or. od_rc_r == od_rc_c .or. min(od_rc_r, od_rc_c) < 1 .or. max(od_rc_r, od_rc_c) > 2) return
+       o_rc = od_rc_mode; o_rcr = od_rc_r; o_rcc = od_rc_c; o_rcq = od_rc_conj_eq; o_rcqt = od_rc_conj_tau
+       if (allocated(o_rcs)) deallocate(o_rcs)
+       allocate(o_rcs(o_Ndim)); o_rcs = od_rc_s
+    endif
     o_nb = 0
     if (allocated(od_bond)) o_nb = size(od_bond,2)
     o_nd2 = max(o_Norb, o_nb)
@@ -271,12 +289,14 @@ Contains
              o_invr(:,s,r) = o_inv(:,od_eq_orbs(s,r))
           enddo
           o_idm(r) = (o_nor(r) == o_Norb) .and. all(od_eq_orbs(1:o_nor(r),r) == (/ (s, s = 1, o_nor(r)) /))
+          o_sc(r) = od_eq_sc(r); o_l0(r) = od_eq_l0(r)
        else
           o_nor(r) = od_tau_norb(r-o_ncr)
           do s = 1, o_nor(r)
              o_invr(:,s,r) = o_inv(:,od_tau_orbs(s,r-o_ncr))
           enddo
           o_idm(r) = (o_nor(r) == o_Norb) .and. all(od_tau_orbs(1:o_nor(r),r-o_ncr) == (/ (s, s = 1, o_nor(r)) /))
+          o_sc(r) = od_tau_sc(r-o_ncr); o_l0(r) = od_tau_l0(r-o_ncr)
        endif
     enddo
     ! Wick terms: CSR by target (stable: the order of registration within a target)
@@ -451,11 +471,14 @@ Contains
 
   Subroutine alloc_dev()
     Implicit none
-    allocate(acc(o_N,1,o_nd2,o_nd2,max(o_nacc,1)), acc0(o_nd2,max(o_nacc,1)))
+    allocate(acc(o_N,1,o_nd2,o_nd2,max(o_nacc,1)), acc0(o_nd2,max(o_nacc,1)), o_a0s(o_nd2,3))
+    if (.not. allocated(o_rcs)) then
+       allocate(o_rcs(1)); o_rcs = 1.d0
+    endif
     acc = (0.d0, 0.d0); acc0 = (0.d0, 0.d0)
     if (o_fault) tcf = tcf*(1.d0 + 1.d-3)       ! negative control ALF_GPU_FAULT=obs
     ! one-time upload of the constant tables and the zeroed accumulators
-    !$omp target enter data map(to: o_inv, o_invr, o_jc, o_bond, tp, te, tcf, tconst, acc_tg, acc, acc0, cp, ch_a, ch_b, ch_s)
+    !$omp target enter data map(to: o_inv, o_invr, o_jc, o_bond, tp, te, tcf, tconst, acc_tg, acc, acc0, cp, ch_a, ch_b, ch_s, o_rcs, o_a0s)
     o_dev = .true.
   End Subroutine alloc_dev
 
@@ -477,6 +500,7 @@ Contains
 
     if (.not. o_dev) call alloc_dev()
     do nf = 1, o_NFL
+       if (o_rc /= 0 .and. nf == o_rcr) cycle      ! the reconstructed flavour is made on the device below
        if (.not. g_dev_ok(nf)) then
           ! H->D: the device copy of G is stale (a host writer ran since the last device update); once, not per slice
           G_d(:,:,nf) = GR(:,:,nf)
@@ -507,14 +531,20 @@ Contains
           Obs_local(I)%Ave_sign = Obs_local(I)%Ave_sign + Real(ZS, kind(0.d0))
        enddo
     endif
-    if (Symm) then                    ! measure on Symm(G), G_d stays as it is
+    if (Symm .or. o_rc /= 0) then     ! measure on Symm(G) (then the reconstructed flavour, as the sweep), G_d stays as it is
        if (.not. allocated(Gw)) then
           allocate(Gw(o_Ndim,o_Ndim,o_NFL))
           !$omp target enter data map(alloc: Gw)
        endif
        do nf = 1, o_NFL
-          call symm_apply(o_Ndim, G_d(1,1,nf), Gw(1,1,nf), nf)
+          if (o_rc /= 0 .and. nf == o_rcr) cycle
+          if (Symm) then
+             call symm_apply(o_Ndim, G_d(1,1,nf), Gw(1,1,nf), nf)
+          else
+             call k_copy_c(o_Ndim*o_Ndim, G_d(1,1,nf), Gw(1,1,nf))
+          endif
        enddo
+       if (o_rc /= 0) call k_recon_eq(o_Ndim, Gw)
        call measure_on(o_Ndim, o_NFL, Gw, ZW)
     else
        call measure_on(o_Ndim, o_NFL, G_d, ZW)
@@ -536,9 +566,87 @@ Contains
     do r = 1, o_ncr
        ! host Predefined_Obs_eq_SpinMz_measure measures only N_SUN = 1 (it just counts otherwise)
        if (o_ck(r) == OD_SPINMZ .and. o_NSUN /= 1) cycle
-       call k_corr(o_cs(r), o_ck(r), r, o_N, o_nor(r), nfl, dble(o_NSUN), sq3, wr, wi, nd, Gm)
+       if (.not. o_l0(r)) call a0_keep(acc0, size(acc0,2), o_cs(r), n_out(o_ck(r)), .true.)
+       call k_corr(o_cs(r), o_ck(r), r, o_N, o_nor(r), nfl, dble(o_NSUN), sq3, wr*o_sc(r), wi*o_sc(r), nd, Gm)
+       if (.not. o_l0(r)) call a0_keep(acc0, size(acc0,2), o_cs(r), n_out(o_ck(r)), .false.)
     enddo
   End Subroutine measure_on
+
+  !> P2.19 (G15): GR_reconstruction on the device: G(:,:,r) from G(:,:,c) (copy or particle-hole form of obs_dev_recon)
+  Subroutine k_recon_eq(nd, G)
+    Implicit none
+    Integer, intent(in) :: nd
+    Complex (Kind=Kind(0.d0)), intent(inout) :: G(nd,nd,2)
+    Integer :: i, j, r, c, mode
+    Logical :: cj
+    Complex (Kind=Kind(0.d0)) :: z
+    r = o_rcr; c = o_rcc; mode = o_rc; cj = o_rcq
+    !$omp target teams distribute parallel do collapse(2) private(z)
+    do j = 1, nd
+       do i = 1, nd
+          if (mode == OD_RC_PH) then
+             z = G(j,i,c); if (cj) z = conjg(z)
+             z = - o_rcs(i)*o_rcs(j)*z
+             if (i == j) z = z + (1.d0, 0.d0)
+          else
+             z = G(i,j,c); if (cj) z = conjg(z)
+          endif
+          G(i,j,r) = z
+       enddo
+    enddo
+  End Subroutine k_recon_eq
+
+  !> P2.19 (G15): GRT_reconstruction on the device: GT0(:,:,r), G0T(:,:,r) from flavour c
+  Subroutine k_recon_tau(nd, GT0, G0T)
+    Implicit none
+    Integer, intent(in) :: nd
+    Complex (Kind=Kind(0.d0)), intent(inout) :: GT0(nd,nd,2), G0T(nd,nd,2)
+    Integer :: i, j, r, c, mode
+    Logical :: cj
+    Complex (Kind=Kind(0.d0)) :: a, b
+    r = o_rcr; c = o_rcc; mode = o_rc; cj = o_rcqt
+    !$omp target teams distribute parallel do collapse(2) private(a, b)
+    do j = 1, nd
+       do i = 1, nd
+          if (mode == OD_RC_PH) then
+             a = GT0(j,i,c); b = G0T(j,i,c)
+             if (cj) then
+                a = conjg(a); b = conjg(b)
+             endif
+             G0T(i,j,r) = - o_rcs(i)*o_rcs(j)*a
+             GT0(i,j,r) = - o_rcs(i)*o_rcs(j)*b
+          else
+             a = GT0(i,j,c); b = G0T(i,j,c)
+             if (cj) then
+                a = conjg(a); b = conjg(b)
+             endif
+             GT0(i,j,r) = a; G0T(i,j,r) = b
+          endif
+       enddo
+    enddo
+  End Subroutine k_recon_tau
+
+  !> P2.19 (G15): background slots k .. k+n-1 of a0 saved (keep = .true.) or restored (.false.): a correlation registered without
+  !> its Obs_Latt0 term leaves a0 as it was
+  Subroutine a0_keep(a0, ns, k, n, keep)
+    Implicit none
+    Integer, intent(in) :: ns
+    Complex (Kind=Kind(0.d0)), intent(inout) :: a0(o_nd2,ns)
+    Integer, intent(in) :: k, n
+    Logical, intent(in) :: keep
+    Integer :: i, m, nr
+    nr = o_nd2
+    !$omp target teams distribute parallel do collapse(2)
+    do m = 1, n
+       do i = 1, nr
+          if (keep) then
+             o_a0s(i,m) = a0(i,k+m-1)
+          else
+             a0(i,k+m-1) = o_a0s(i,m)
+          endif
+       enddo
+    enddo
+  End Subroutine a0_keep
 
   !> matrix element of a Wick term: GRC(i,j,f) = delta_ij - G(j,i,f) (y = 0) or GR(i,j,f) = G(i,j,f) (y = 1)
   Complex (Kind=Kind(0.d0)) function od_elem(nd, nfl, Gm, i, j, f, y)
@@ -932,12 +1040,13 @@ Contains
        o_tdev = .false.
     endif
     if (o_dev) then
-       !$omp target exit data map(delete: o_inv, o_invr, o_jc, o_bond, tp, te, tcf, tconst, acc_tg, acc, acc0, cp, ch_a, ch_b, ch_s)
-       deallocate(acc, acc0)
+       !$omp target exit data map(delete: o_inv, o_invr, o_jc, o_bond, tp, te, tcf, tconst, acc_tg, acc, acc0, cp, ch_a, ch_b, ch_s, o_rcs, o_a0s)
+       deallocate(acc, acc0, o_a0s)
        o_dev = .false.
     endif
     if (allocated(o_inv)) deallocate(o_inv)
     if (allocated(o_invr)) deallocate(o_invr)
+    if (allocated(o_rcs)) deallocate(o_rcs)
     if (allocated(o_jc)) deallocate(o_jc)
     if (allocated(o_bond)) deallocate(o_bond)
     if (allocated(tp)) deallocate(tp, te, tcf, tconst, acc_tg, tg_typ, tg_a, tg_b, tg_c)
@@ -987,7 +1096,7 @@ Contains
           Obs_tau(o_tsobs(s))%Ave_sign = Obs_tau(o_tsobs(s))%Ave_sign + rs
        enddo
     endif
-    if (Symm) then
+    if (Symm .or. o_rc /= 0) then
        reuse = .false.
        if (present(g00_same)) reuse = g00_same
        if (.not. allocated(Ts)) then
@@ -996,18 +1105,36 @@ Contains
           reuse = .false.                        ! a fresh Ts holds no symmetrised G00 yet
        endif
        do nf = 1, o_NFL
-          call symm_apply(o_Ndim, GT0(1,1,nf), Ts(1,1,nf,1), nf)
-          call symm_apply(o_Ndim, G0T(1,1,nf), Ts(1,1,nf,2), nf)
-          if (.not. reuse) call symm_apply(o_Ndim, G00(1,1,nf), Ts(1,1,nf,3), nf)
-          call symm_apply(o_Ndim, GTT(1,1,nf), Ts(1,1,nf,4), nf)
+          if (o_rc /= 0 .and. nf == o_rcr) cycle
+          if (Symm) then
+             call symm_apply(o_Ndim, GT0(1,1,nf), Ts(1,1,nf,1), nf)
+             call symm_apply(o_Ndim, G0T(1,1,nf), Ts(1,1,nf,2), nf)
+             if (.not. reuse) call symm_apply(o_Ndim, G00(1,1,nf), Ts(1,1,nf,3), nf)
+             call symm_apply(o_Ndim, GTT(1,1,nf), Ts(1,1,nf,4), nf)
+          else
+             call k_copy_c(o_Ndim*o_Ndim, GT0(1,1,nf), Ts(1,1,nf,1))
+             call k_copy_c(o_Ndim*o_Ndim, G0T(1,1,nf), Ts(1,1,nf,2))
+             if (.not. reuse) call k_copy_c(o_Ndim*o_Ndim, G00(1,1,nf), Ts(1,1,nf,3))
+             call k_copy_c(o_Ndim*o_Ndim, GTT(1,1,nf), Ts(1,1,nf,4))
+          endif
        enddo
+       ! TAU_M order: Symm, then GR_reconstruction (G00, GTT) and GRT_reconstruction (GT0, G0T)
+       if (o_rc /= 0) then
+          if (.not. reuse) call k_recon_eq(o_Ndim, Ts(1,1,1,3))
+          call k_recon_eq(o_Ndim, Ts(1,1,1,4))
+          call k_recon_tau(o_Ndim, Ts(1,1,1,1), Ts(1,1,1,2))
+       endif
        do r = 1, o_ntr
-          call k_tcorr(o_ts(r), o_tk(r), o_ncr + r, nt, wr, wi, o_N, o_nor(o_ncr + r), o_NFL, o_NSUN, o_Ndim, &
+          if (.not. o_l0(o_ncr+r)) call a0_keep(tacc0, size(tacc0,2), o_ts(r), n_out(o_tk(r)), .true.)
+          call k_tcorr(o_ts(r), o_tk(r), o_ncr + r, nt, wr*o_sc(o_ncr+r), wi*o_sc(o_ncr+r), o_N, o_nor(o_ncr + r), o_NFL, o_NSUN, o_Ndim, &
                & Ts(1,1,1,1), Ts(1,1,1,2), Ts(1,1,1,3), Ts(1,1,1,4))
+          if (.not. o_l0(o_ncr+r)) call a0_keep(tacc0, size(tacc0,2), o_ts(r), n_out(o_tk(r)), .false.)
        enddo
     else
        do r = 1, o_ntr
-          call k_tcorr(o_ts(r), o_tk(r), o_ncr + r, nt, wr, wi, o_N, o_nor(o_ncr + r), o_NFL, o_NSUN, o_Ndim, GT0, G0T, G00, GTT)
+          if (.not. o_l0(o_ncr+r)) call a0_keep(tacc0, size(tacc0,2), o_ts(r), n_out(o_tk(r)), .true.)
+          call k_tcorr(o_ts(r), o_tk(r), o_ncr + r, nt, wr*o_sc(o_ncr+r), wi*o_sc(o_ncr+r), o_N, o_nor(o_ncr + r), o_NFL, o_NSUN, o_Ndim, GT0, G0T, G00, GTT)
+          if (.not. o_l0(o_ncr+r)) call a0_keep(tacc0, size(tacc0,2), o_ts(r), n_out(o_tk(r)), .false.)
        enddo
     endif
   End Subroutine gpu_obs_tau_measure
