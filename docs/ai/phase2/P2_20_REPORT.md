@@ -1,7 +1,8 @@
 # P2.20: vertex-update speed (cards G19, G18)
 
 Branch `cm/dev/p2-20-vertex-speed`, cut from `Code-modularity-GPU` a1f9fd59. Status: **G19 partial 1 (G19a) delivered;
-D5 not reached for Spin_Peierls; G19b and G18 not started** (weekly usage limit).
+D5 not reached for Spin_Peierls (the tau pass is now the main cost, moved to the P2.18 worker); G18: first lever measured, not
+faster, reverted; tV Ltau 0 already > 1x a CPU node at L >= 32; the lever for L <= 24 (walker batching) is not started** (weekly usage limit).
 
 ## 1. G19a: the vertex blocks for every model that declares it (5454eacc)
 
@@ -69,8 +70,38 @@ synchronise the device, so absolute times are a little above production). Per sw
   needs the CPU's `Det` (LU) on the device: a decision can differ at rounding level, so byte-identity would need the same LU.
 - **G19c** (models with slice-coupled S0: Z2_Matter, LRC): the up-front proposal is invalid; needs S0 on the device or
   per-block host round trips. Not started.
-- **G18** (batched walkers, delayed flush with K factors for L >= 32, device wrap matrices, device RNG switch): not started.
-  Applies to tV and Spin_Peierls.
+- **G18**: see section 2a.
+
+## 2a. G18: tV Ltau = 0
+
+**Measured state** (same harness, Ltau 0, jobs 570188 = binary 96b89617, which for tV is the P2.18 head; CPU node values of
+`docs/benchmarks/sng2/README.md`):
+
+| L | GPU s/sweep/walker | GPU node sweeps/h | CPU node sweeps/h | GPU/CPU node |
+|---|---|---|---|---|
+| 16 | 3.01 | 38219 | 126097 | **0.30** |
+| 24 | 7.39 | 15592 | 17302 | **0.90** |
+| 32 | 16.09 | 7160 | 2575 | **2.78** |
+| 40 | 34.05 | 3383 | 926 | **3.65** |
+
+D5 for tV Ltau 0 holds at L = 32 and 40 already (the P2.18 device observables did it; P2.13 had 0.82 / 1.19). It misses at L =
+16 and 24 (L = 24 reproduces P2.18's 0.89x).
+
+**Tried, not kept: G18a, `k_scatter` without the per-element search** (rows S written everywhere, the corner (S,S) by a third
+m x m kernel; same values, e2e byte-identical on the Mac). Jobs 570187 vs 570188: 36733 / 14953 / 7015 sweeps/h at L = 16 / 24 /
+32 against 38219 / 15592 / 7160, i.e. -2 to -4 % (noise level). Stop rule: reverted (7ac55d1f).
+
+**Why the other levers of the prototype do not close L <= 24:**
+- *Device wrap matrices* are already in ALF (`k_wmats`, P2.11); the prototype added them to itself, not to ALF.
+- *Delayed block flush with K factors* cuts the flush GEMM traffic; the prototype measured it as a loss at L <= 24 (more launches
+  than it saves; TV_BATCH_PROTO 7.4) and a gain only at L >= 32, where D5 is already met.
+- *Several walkers per launch* is the lever for L <= 24 (prototype 4.6-5.8x on the update at 32 walkers per tile; the block kernel's
+  per-block latency is 65 % of the update, section 1). In ALF the walkers of one process run whole sweeps one after another
+  (`qmc_walker_mod`: Walker_activate / deactivate per sweep). Batching needs the sweep to step all walkers of a process slice by
+  slice with per-walker device G, stacks and fields, and the vertex-block launches to take a walker index. That is a multi-day
+  change of `qmc_sweep_mod`, `qmc_walker_mod`, `gpu_state_mod`, `gpu_vxblock_mod` and the native kernel: **not started** (weekly
+  usage at 94 %). Proposed card G18b with that scope; random numbers stay host-drawn per walker (owner rule 2 Dec: device RNG
+  only where faster, with a CPU-RNG switch for the A/B tests).
 
 ## 3. For P2.15 (one low-rank module)
 
