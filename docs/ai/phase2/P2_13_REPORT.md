@@ -7,7 +7,7 @@ half its estimate; tV node throughput at bff09867 and after item 1 on the Max 15
 Second go (2026-12-01, owner: "Speed up the t-V model!"): item 4, a native CUDA / SYCL kernel of the vertex-block loop; stop if
 after the first working backend the per-vertex cost is not at least 2x lower than the P2.11 kernel.
 
-**Status: ready.** Item 4 is built for CUDA and SYCL (GPU=host and HIP keep the OpenMP kernel; GPU=host also has a one-thread
+**Status: ready** (CI green on d543f51e). Item 4 is built for CUDA and SYCL (GPU=host and HIP keep the OpenMP kernel; GPU=host also has a one-thread
 host reference of the native kernel, opt-in). `k_vertices` per sweep 3.1-3.4x lower than the P2.11 kernel on the A30,
 2.5x on the Max 1550 (one process); **tV GPU node vs CPU node (Max 1550, w4t3): 0.24 / 0.54 / 0.82 / 1.19 at L = 16 / 24 / 32 / 40
 (bff09867: 0.16 / 0.40 / 0.72 / 1.07; so the GPU node beats the CPU node at L = 40 only, where it already did slightly); Kondo L = 24: 3.20 (bff09867: 2.58)**. Items 1-3 (OpenMP route) were stopped after
@@ -109,6 +109,16 @@ several walkers per process with one launch for all (candidate b of the plan).
 GPU=none: no file compiled into a GPU=none build changed (the new sources are built only for ALF_GPU = host / nvidia / intel;
 configure.sh changes only the nvidia branch); the bitwise check of build.md section 2 was not run. Not measured: H100, Ltau = 1,
 N_walkers > 1 with the native kernel, GPU=amd (the native kernel is not built there; the OpenMP kernel stays).
+
+CI (fork, canvas `cm/feat/p2-13-submatrix` d543f51e): Tests run 46773830776 and docs run 46773830756 green. The first two CI runs
+failed in the GPU=nvidia build job only: the NVHPC 24.9 container has no nvcc. Since d543f51e a GPU=nvidia build without nvcc
+links a stub (`alf_vxb_none.c`) and runs the OpenMP block kernel (info: "OpenMP block kernel (native kernel not built: no nvcc at
+build time)"); with nvcc (nividia, SDK 26.11) nothing changes. The Makefile looks for the nvcc of the CUDA version in ALF_GPU_CC,
+then the PATH, then the SDK's cuda/bin.
+
+Canvas: `docs` (6c5f2e03, [skip ci]), `gpu: update phase timers` (998eb9c6), `vxb: native CUDA / SYCL kernel` (289e648e), `build: nvcc
+lookup` (8f2b927a), `build: stub without nvcc` (d543f51e), this report commit; `git diff cm/dev/p2-13-submatrix cm/feat/p2-13-submatrix`
+empty.
 
 ### 1a.5 Review
 
