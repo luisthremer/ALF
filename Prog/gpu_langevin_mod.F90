@@ -39,6 +39,7 @@ Module gpu_langevin_mod
   Use Hop_mod, only: Hop_mod_Symm
   Use QMC_runtime_var, only: get_Ltau
   Use UDV_State_mod, only: UDV_State
+  Use gpu_state_mod, only: gpu_h2d
   Use gpu_state_mod, only: G_d, g_dev_ok, g_host_ok, nsigma_d, V_meta, V_type, V_g, V_P, v_sstart, v_seg, v_hasnd, info_line, gpu_env_is
   Use gpu_wrap_mod, only: gpu_mmthr, gpu_mmthl_m1, gpu_Vop_wrap, gpu_nd_wrap_seg
   Use gpu_stab_mod, only: gpu_stab_wrapur, gpu_stab_wrapul, gpu_stab_store_l, gpu_stab_reset_l, gpu_stab_reset_r, &
@@ -119,7 +120,7 @@ Contains
        nf = Calc_Fl_map(nf_eff)
        if (g_dev_ok(nf)) cycle
        G_d(:,:,nf) = GR(:,:,nf)
-       !$omp target update to(G_d(:,:,nf))
+       call gpu_h2d(size(G_d,1)*size(G_d,2), G_d(1,1,nf))       ! explicit-shape copy (G14)
        g_dev_ok(nf) = .true.
     enddo
   end subroutine lg_g_in
