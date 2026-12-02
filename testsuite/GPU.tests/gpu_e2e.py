@@ -133,17 +133,17 @@ CASES = [
     # Woodbury form G(:,P) W R gave ~30, the same chain)
     ("sp12-precision", dict(SP, L1="12", L2="12", NSweep="4"), {}, "prec"),
     # P2.6 Calc_Fl: Plain_Vanilla reconstructs flavour 1 from flavour 2 (weight, G, GT0/G0T); repulsive U at half filling and attractive
-    # U off half filling (the two Calc_Fl triggers of the model). Device updates and stabilisation, host Obser and TAU_M ("hostobs").
-    ("pv-half-standard", {"ham_name": PV}, {}, "hostobs"),
-    ("pv-half-delayed-N4", {"ham_name": PV, "Sequential_scheme": '"delayed"', "N_delay": "4"}, {}, "hostobs"),
-    ("pv-half-submatrix-N4", {"ham_name": PV, "Sequential_scheme": '"submatrix"', "N_delay": "4"}, {}, "hostobs"),
-    ("pv-negU-standard", {"ham_name": PV, "ham_U": "-4.d0", "ham_chem": "0.5d0"}, {}, "hostobs"),
+    # U off half filling (the two Calc_Fl triggers of the model). P2.19: observables and tau pass on the device with the device reconstruction ("okd").
+    ("pv-half-standard", {"ham_name": PV}, {}, "okd"),
+    ("pv-half-delayed-N4", {"ham_name": PV, "Sequential_scheme": '"delayed"', "N_delay": "4"}, {}, "okd"),
+    ("pv-half-submatrix-N4", {"ham_name": PV, "Sequential_scheme": '"submatrix"', "N_delay": "4"}, {}, "okd"),
+    ("pv-negU-standard", {"ham_name": PV, "ham_U": "-4.d0", "ham_chem": "0.5d0"}, {}, "okd"),
     ("pv-negU-delayed-N4", {"ham_name": PV, "ham_U": "-4.d0", "ham_chem": "0.5d0", "Sequential_scheme": '"delayed"',
-                            "N_delay": "4"}, {}, "hostobs"),
+                            "N_delay": "4"}, {}, "okd"),
     ("pv-negU-submatrix-N4", {"ham_name": PV, "ham_U": "-4.d0", "ham_chem": "0.5d0", "Sequential_scheme": '"submatrix"',
-                              "N_delay": "4"}, {}, "hostobs"),
+                              "N_delay": "4"}, {}, "okd"),
     # Calc_Fl with the projector (p26-projector): device CGRP + weight reconstruction of the phase, host Obser and Tau_p
-    ("pv-projector", {"ham_name": PV, "Projector": ".T."}, {}, "hostobs"),
+    ("pv-projector", {"ham_name": PV, "Projector": ".T."}, {}, "okh"),   # P2.19: equal time on the device, host Tau_p (G16)
     # projector (P2.6): Hubbard with trial wave functions, Theta = 2 (Thtrot = 20, Ltrot = 60); Ltau = 1 runs the host Tau_p
     # (udvr and G exported at the stabilisation point around Thtrot); Nwrap 25 > Thtrot + 1: Tau_p after the sweep (NST_IN = 0)
     ("proj-mz", PROJ, {"ALF_GPU_SELFTEST": "1"}, "ok"),
@@ -194,13 +194,16 @@ CASES = [
     ("fault-obs-tV", dict(TV, Ltau="1"), {"ALF_GPU_DEBUG": "1", "ALF_GPU_FAULT": "obs"}, "fault"),
     ("fault-obs-sp", dict(SP), {"ALF_GPU_DEBUG": "1", "ALF_GPU_FAULT": "obs"}, "fault"),
     ("fault-tau-prop-kondo", dict(KONDO), {"ALF_GPU_DEBUG": "1", "ALF_GPU_FAULT_TAU": "prop"}, "fault"),
+    # P2.19 (G15): Plain_Vanilla on the general layer with the device Calc_Fl reconstruction (particle-hole form at half filling,
+    # complex-conjugate copy for U < 0): the pv-half-* / pv-negU-* cases are okd; obs fault on it
+    ("fault-obs-pv", {"ham_name": PV}, {"ALF_GPU_DEBUG": "1", "ALF_GPU_FAULT": "obs"}, "fault"),
     # ALF_GPU_FAULT=nsig (stale device copy of the field) cannot be seen on the host backend: host and "device" array are the
     # same memory there, so it is not a case here (to be added for the vendor backends, step 2).
 ]
 
 
 NOOBS_CASES = ("mz-standard", "su2-standard", "mz-h0", "mz-bilayer-honeycomb", "mz-lobs-all", "su2-symm-F",
-               "kondo-ltau1-okd", "tV-ltau1-okd", "sp-okd", "lrc-okd")
+               "kondo-ltau1-okd", "tV-ltau1-okd", "sp-okd", "lrc-okd", "pv-half-standard", "pv-negU-standard")
 # Fourier transform of the tau files (gpu_ft_latt, hook of Print_bin_Latt): HOSTFT_CASES run once more with ALF_GPU_HOSTFT=1 (host loop,
 # same binary and chain); every file must agree with 'active' to TOL_OBS (summation order of the transform only), and the info lines must
 # name the two paths.  Norb = 2 (bilayer), N_FL = 1 and 2, projector (host Tau_p) included.
