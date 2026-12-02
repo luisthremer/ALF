@@ -24,9 +24,15 @@ need to read the whole code base.
   - CI (`Tests`, docs) runs on pushes to `cm/feat/*` and the three lines only, not on `cm/dev/*` (same commits).
   - Run the checks of "Checks before you say done" locally (melmac) before you push; push a canvas when a step is
     finished, not every intermediate commit (each push cancels and restarts a ~60 min run).
-  - Commits that change only docs, results or job scripts (no `Prog/`, `Libraries/`, `Analysis/`, `testsuite/`,
-    build files or workflows) carry `[skip ci]` in the subject. Merge gate: green CI on the last commit that changed
-    code, and the manager checks that every later commit is docs/results only.
+  - `[skip ci]` only when every changed file is under `docs/` or `manager_tools/`, or is a `*.md` outside `Prog/`,
+    `Libraries/`, `Analysis/`, `testsuite/`, `Scripts_and_Parameters_files/` (owner, 2026-12-02; lesson L4: parameter
+    templates and scripts that tests read need CI). Never `[skip ci]` on the last commit of a push that changed code.
+    Merge gate: green CI on the last commit that changed code, and the manager checks that every later commit is
+    docs only.
+- **Lessons** (owner, 2026-12-02): read `docs/ai/LESSONS.md` before you plan any work and do not repeat those mistakes.
+  In particular D5: a GPU port or speed feature is done only when measured faster than the CPU path at the production
+  layout, or the exception is in the report and KNOWN_ISSUES with a card; a scope limit ("only X for now") needs a card
+  for the rest in the same step.
 - **KNOWN_ISSUES.md is a record** (owner, 2026-11-30): never delete a row or a section. A fixed issue keeps its row
   with status `fixed in <feature> (<commit>)`; the Index lists open rows first, fixed rows below; a detail section
   gets "(fixed in …)" in its heading.
