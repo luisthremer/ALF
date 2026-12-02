@@ -123,13 +123,14 @@
 !> Allocation: delayed N_cols_max = min(max(N_delay, N_P_LIM), size(Op_V,1)*N_P_LIM); submatrix
 !> N_cols_max = min(max(N_delay, N_P_LIM), Ndim) + N_P_LIM (headroom for the hook padding).
 !>
-!> Automatic N_delay (N_delay = 0, the default): n0 = Lowrank_static_N_delay(scheme, Ndim, max_pend),
+!> Static automatic N_delay (N_delay = 0): n0 = Lowrank_static_N_delay(scheme, Ndim, max_pend),
 !> where max_pend is the sum over the eligible vertices of the sequential range of
 !> max_f Op_V(n,f)%N_non_zero, the largest pending rank one slice can produce. N_delay changes only the
 !> summation order of the exact update, so the Markov chain is that of the standard update up to
 !> roundoff.
 !>
-!> Timed automatic N_delay (N_delay = -1): starts from n0 and times the candidates {n0/2, n0, 2 n0}, each
+!> Timed automatic N_delay (N_delay = -1, the default since P2.14): starts from n0 and times the candidates
+!> {n0/2, n0, 2 n0, 4 n0} (4 n0: on a fully loaded node the flush is memory-bound and wants a larger rank), each
 !> clamped as steps 3-4 of the static rule (repeats dropped), because the optimum depends on the machine
 !> (BLAS, cache). WRAPGRUP / WRAPGRDO bracket the sequential part of every slice (the vertex
 !> loop and the slice-end flush; no hopping wrap, no Global_tau move) with Lowrank_tune_slice_begin / _end.
@@ -201,10 +202,11 @@ module Lowrank_update_mod
    Logical                  :: tune_done = .true.        ! nothing (more) to time: decided, or not requested
    Integer                  :: tune_sweeps = 0           ! completed sweeps (counted up to 3)
    Integer                  :: tune_ncand = 0
-   Integer                  :: tune_cand(3) = 0          ! distinct candidates, ascending
+   Integer, parameter       :: TUNE_NCAND_MAX = 4        ! candidates n0/2, n0, 2 n0, 4 n0
+   Integer                  :: tune_cand(TUNE_NCAND_MAX) = 0          ! distinct candidates, ascending
    Integer                  :: tune_cur = 0              ! candidate of the open slice call (0: none open)
-   Real (Kind=Kind(0.d0))   :: tune_time(3) = 0.d0       ! wall seconds per candidate
-   Integer (Kind=Kind(0_8)) :: tune_nprop(3) = 0         ! Upgrade_lowrank proposals per candidate
+   Real (Kind=Kind(0.d0))   :: tune_time(TUNE_NCAND_MAX) = 0.d0       ! wall seconds per candidate
+   Integer (Kind=Kind(0_8)) :: tune_nprop(TUNE_NCAND_MAX) = 0         ! Upgrade_lowrank proposals per candidate
    Integer (Kind=Kind(0_8)) :: tune_ncalls = 0           ! timed slice calls so far
    Integer (Kind=Kind(0_8)) :: tune_t0 = 0, tune_p0 = 0  ! clock count and n_upgrade_lowrank at the start of the open call
    Integer (Kind=Kind(0_8)) :: n_upgrade_lowrank = 0     ! Upgrade_lowrank calls (proposals)
@@ -385,9 +387,9 @@ contains
       endif
       N_delay_cap = lr_N_delay
       if (N_delay == -1) then
-         ! candidates {n0/2, n0, 2 n0}, each through steps 3-4 of the static rule; non-decreasing, so drop repeats;
+         ! candidates {n0/2, n0, 2 n0, 4 n0}, each through steps 3-4 of the static rule; non-decreasing, so drop repeats;
          ! the arrays are sized for the largest one, so that Lowrank_set_N_delay never reallocates
-         do k = 1, 3
+         do k = 1, TUNE_NCAND_MAX
             c = Static_clamp(lr_scheme, Ndim, max_pend, int(min(int(lr_n0,8) * 2_8**(k-1) / 2_8, int(huge(1),8))))
             if (tune_ncand > 0) then
                if (tune_cand(tune_ncand) == c) cycle
@@ -642,8 +644,8 @@ contains
    subroutine Tune_decide()
       Use Hamiltonian_main, only: Group_Comm
       Implicit none
-      Real (Kind=Kind(0.d0))   :: t(3), spp(3)
-      Integer (Kind=Kind(0_8)) :: np(3)
+      Real (Kind=Kind(0.d0))   :: t(TUNE_NCAND_MAX), spp(TUNE_NCAND_MAX)
+      Integer (Kind=Kind(0_8)) :: np(TUNE_NCAND_MAX)
       Integer :: k, i0, ich, unit_info
       Logical :: no_prop
       Character (len=256) :: line
@@ -651,7 +653,7 @@ contains
       Real (Kind=Kind(0.d0))   :: x
       t  = tune_time
       np = tune_nprop
-      do k = 1, 3
+      do k = 1, TUNE_NCAND_MAX
          call comm_reduce_sum(t(k),  Group_Comm)
          call comm_reduce_sum(np(k), Group_Comm)
       enddo

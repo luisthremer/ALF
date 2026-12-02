@@ -1549,11 +1549,11 @@ contains
       complex(dp), allocatable :: G(:,:,:), Aex(:,:,:)
       complex(dp) :: phase
       logical :: ok
-      integer :: nd_seen(3)
+      integer :: nd_seen(4)
       ! Static n0 on case mz (Ndim = 64, max_pend = 64): delayed raw = 2**nint(log2(64/32)) = 2 (lower clamp 1);
       ! submatrix raw = 2**floor(log2(64/12)) = 4, clamp [16, 256] -> 16. Timed candidates {n0/2, n0, 2 n0}.
       integer, parameter :: N0_MZ(2) = [2, 16]
-      integer :: n0, cand(3)
+      integer :: n0, cand(4)
 
       sch_lr = [LR_DELAYED, LR_SUBMATRIX]
       sch_h  = [H_DELAYED, H_SUBMATRIX]
@@ -1604,7 +1604,7 @@ contains
          call auto_check(Lowrank_current_N_delay() == n0, trim(sname(is))//' N_delay = 0: set back to n0 (capacity)', &
               & n_fail)
          call Lowrank_finalize()
-         ! N_delay = -1: capacity 2 n0 (largest candidate)
+         ! N_delay = -1: capacity 4 n0 (largest candidate; mz: max_pend = Ndim = 64 >= 4 n0)
          call Lowrank_init(trim(sname(is)), -1)
          call auto_check(Lowrank_current_N_delay() == n0, trim(sname(is))//' N_delay = -1 on mz: n0 = '//trim(itoa(n0)), n_fail)
          call auto_check(info_has_line('Sequential scheme: '//trim(sname(is))// &
@@ -1612,8 +1612,8 @@ contains
               & n_fail)
          call Lowrank_set_N_delay(n0 / 2)
          call auto_check(Lowrank_current_N_delay() == n0 / 2, trim(sname(is))//' N_delay = -1: set down to n0/2', n_fail)
-         call Lowrank_set_N_delay(2 * n0)
-         call auto_check(Lowrank_current_N_delay() == 2 * n0, trim(sname(is))//' N_delay = -1: set up to 2 n0 (capacity)', &
+         call Lowrank_set_N_delay(4 * n0)
+         call auto_check(Lowrank_current_N_delay() == 4 * n0, trim(sname(is))//' N_delay = -1: set up to 4 n0 (capacity)', &
               & n_fail)
          call Lowrank_set_N_delay(n0)
          call auto_check(Lowrank_current_N_delay() == n0, trim(sname(is))//' N_delay = -1: set back to n0', n_fail)
@@ -1649,12 +1649,12 @@ contains
       call auto_check(info_has_line('Sequential scheme: DELAYED, N_delay = auto (static n0 = 2, Ndim = 48)'), &
            & 'info: delayed auto line without the K_ND note', n_fail)
 
-      ! ---- timing state machine (case mz, N_delay = -1: candidates n0/2 n0 2 n0); sweep 1: 2 slices, sweeps 2 and 3: 3 slices ----
+      ! ---- timing state machine (case mz, N_delay = -1: candidates n0/2 n0 2 n0 4 n0); sweep 1: 2 slices, sweeps 2 and 3: 4 slices ----
       call setup_case(CASE_MZ)
       allocate(G(Ndim, Ndim, N_FL), Aex(Ndim, Ndim, N_FL))
       do is = 1, 2
          n0 = N0_MZ(is)
-         cand = [n0 / 2, n0, 2 * n0]
+         cand = [n0 / 2, n0, 2 * n0, 4 * n0]
          do i = 1, N_FL
             call random_initial_G(G(:,:,i), Aex(:,:,i))
          enddo
@@ -1670,29 +1670,29 @@ contains
          enddo
          call auto_check(ok, trim(sname(is))//' timing: sweep 1 is not timed (N_delay = n0)', n_fail)
          do j = 2, 3                                  ! sweeps 2 and 3
-            do k = 1, 3
+            do k = 1, 4
                call Lowrank_tune_slice_begin()
                if (j == 2) nd_seen(k) = Lowrank_current_N_delay()
                ok = ok .and. Lowrank_current_N_delay() == cand(k)
                call tune_slice(G, phase)
-               call Lowrank_tune_slice_end(k == 3)    ! the last slice of sweep 3 decides
+               call Lowrank_tune_slice_end(k == 4)    ! the last slice of sweep 3 decides
             enddo
          enddo
          call auto_check(all(nd_seen == cand) .and. ok, &
-              & trim(sname(is))//' timing: round-robin candidates n0/2 n0 2 n0 in sweeps 2 and 3', n_fail)
+              & trim(sname(is))//' timing: round-robin candidates n0/2 n0 2 n0 4 n0 in sweeps 2 and 3', n_fail)
          nd_cur = Lowrank_current_N_delay()
          line = info_last_with_prefix('Auto N_delay: candidates '//trim(itoa(cand(1)))//' '//trim(itoa(cand(2)))//' '// &
-              & trim(itoa(cand(3)))//': ')
+              & trim(itoa(cand(3)))//' '//trim(itoa(cand(4)))//': ')
          call auto_check(any(nd_cur == cand) .and. len_trim(line) > 0 .and. &
               & index(line, ' s/proposal, chosen '//trim(itoa(nd_cur))) > 0 .and. &
               & line(len_trim(line) - len_trim(itoa(nd_cur)) + 1:len_trim(line)) == trim(itoa(nd_cur)), &
               & trim(sname(is))//' timing: decision line "'//trim(line)//'"', n_fail)
          c_before = info_count_line(trim(line))
          do j = 4, 5                                  ! after the decision: no change, no second decision
-            do k = 1, 3
+            do k = 1, 4
                call Lowrank_tune_slice_begin()
                call tune_slice(G, phase)
-               call Lowrank_tune_slice_end(k == 3)
+               call Lowrank_tune_slice_end(k == 4)
             enddo
          enddo
          call auto_check(Lowrank_current_N_delay() == nd_cur .and. info_count_line(trim(line)) == c_before, &

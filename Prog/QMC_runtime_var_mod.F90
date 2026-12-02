@@ -193,7 +193,7 @@ Module QMC_runtime_var
             Global_tau_MALA_moves = .false.; N_Global_tau_MALA = 1; Delta_t_MALA_global_tau = 0.1d0
             Max_Force_MALA_global_tau = 1.d0; Global_MALA_moves = .false.; N_Global_MALA_sweeps = 1
             Delta_t_MALA_global = 0.1d0; Max_Force_MALA_global = 1.d0
-            Sequential_scheme = "standard"; N_delay = 0
+            Sequential_scheme = "standard"; N_delay = -1
             N_walkers = 1
 
         end subroutine set_QMC_runtime_default_var
