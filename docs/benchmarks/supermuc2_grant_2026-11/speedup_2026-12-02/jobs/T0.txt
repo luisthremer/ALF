@@ -1,0 +1,4 @@
+gpu tv 16 0 4:3 8
+gpu tv 24 0 4:3 8
+gpu tv 32 0 4:3 8
+gpu tv 40 0 4:3 8
