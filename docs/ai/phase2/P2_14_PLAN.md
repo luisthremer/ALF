@@ -105,4 +105,7 @@ per-vertex share than melmac. The bigger Kondo lever is the stabilisation (~50 %
 Owner decisions needed: (a) item 2 changes the default N_delay (default delayed path not bitwise identical, same chain up to
 roundoff); (b) item 3 yes/no after item 1.
 
+**Owner decisions 2026-12-02 (in the P2.14 session):** item 1 yes (SNG2 CPU node, test queue); item 2 yes as the timed rule
+(`N_delay = -1` becomes the default, candidates widened to n0 .. 4 n0); item 3: ask again after the SNG2 numbers.
+
 Not measured: Kondo L=12/16 and tV L=16 on the full node; any MPI build; SNG2.

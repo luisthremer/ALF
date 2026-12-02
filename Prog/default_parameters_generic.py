@@ -48,7 +48,7 @@ _PARAMS_GENERIC = OrderedDict([
                                'value': 'standard'},
          'N_delay': {'comment': 'Delayed/submatrix block size: 0 '
                                 'automatic, -1 timed, >= 1 fixed',
-                     'value': 0},
+                     'value': -1},
          'Max_Force_MALA_sequential': {'comment': 'Max Force for '
                                                   'sequential MALA '
                                                   'updates',

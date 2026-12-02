@@ -25,7 +25,7 @@ standard update is used, and the results are bit-identical to a build without th
 &VAR_QMC
 ...
 Sequential_scheme = "auto"      ! "standard" (default) | "delayed" | "submatrix" | "auto"
-N_delay           = 0           ! 0: automatic, -1: automatic and timed, >= 1: fixed
+N_delay           = -1          ! -1: automatic and timed (default), 0: automatic, >= 1: fixed
 /
 \end{verbatim}
 \texttt{"auto"} picks the faster scheme from the vertices of the sequential range: submatrix if all of
@@ -43,12 +43,14 @@ $N_{\text{dim}}/20$ with a lower limit of 16: scans of \texttt{N\_delay} on Supe
 $N_{\text{dim}}\le 100$, where the old rule lost up to 33\,\% against the best fixed value (8.6\,\% on average over all
 points); the new rule loses 3.6\,\% on average. The best \texttt{N\_delay} depends on the machine (BLAS library, cache sizes), so
 \texttt{N\_delay = -1} starts from $n_0$ and measures: in the second and third sweep of the run the time
-slices cycle through the candidates $n_0/2$, $n_0$ and $2n_0$ (each limited as the static rule limits
-$n_0$), and the wall time per proposed update is summed for each candidate. After the third sweep the
+slices cycle through the candidates $n_0/2$, $n_0$, $2n_0$ and $4n_0$ (each limited as the static rule limits
+$n_0$; $4n_0$ because on a fully loaded node the flush is limited by memory bandwidth and a larger rank per flush
+pays, measured for Kondo and tV in P2.14), and the wall time per proposed update is summed for each candidate. After the third sweep the
 fastest candidate is kept for the rest of the run if it is more than 5\,\% faster than $n_0$; otherwise
 $n_0$ is kept. With MPI the times are summed over the ranks of a group, rank 0 of the group decides, and
 the choice is broadcast. The result is written to the \texttt{info} file, for example
-\texttt{Auto N\_delay: candidates 8 16 32: 1.97E-06 2.21E-06 2.36E-06 s/proposal, chosen 8}.
+\texttt{Auto N\_delay: candidates 8 16 32 64: 1.97E-06 2.21E-06 2.36E-06 2.80E-06 s/proposal, chosen 8}.
+\texttt{N\_delay = -1} is the default.
 \texttt{N\_delay} changes only the summation order, so the timing does not change the results beyond
 roundoff. A run with fewer than three sweeps ends before the decision and logs nothing; if only one
 candidate exists (very few sequential vertices) no timing is done.
