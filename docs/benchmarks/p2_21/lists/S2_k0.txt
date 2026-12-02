@@ -1,0 +1,7 @@
+gpu kondo 24 0 4:3 12 excl_n12 PIN=excl
+gpu kondo 24 0 4:3 12 base_n12 -
+gpu kondo 24 0 2:6 10 excl PIN=excl
+gpu kondo 24 0 7:2 10 excl PIN=excl
+gpu kondo 24 0 8:1 10 excl PIN=excl
+gpu kondo 24 0 6:2 10 excl PIN=excl
+gpu kondo 24 0 4:3 10 excl_ccs2 PIN=excl,CCS=2

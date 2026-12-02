@@ -1,0 +1,10 @@
+gpu kondo 24 1 4:3 6 base -
+gpu kondo 24 1 2:6 6 base -
+gpu kondo 24 1 6:2 6 base -
+gpu kondo 24 1 8:1 6 base -
+gpu kondo 24 1 4:3 6 ccs1 CCS=1
+gpu kondo 24 1 4:3 6 pinexcl PIN=excl
+gpu kondo 24 1 4:3 6 vxbm32 ALF_GPU_VXB_M=32
+gpu kondo 24 1 4:3 6 vxbnt512 ALF_GPU_VXB_NT=512
+gpu kondo 24 1 4:3 6 delayed SCHEME=delayed
+gpu kondo 24 1 4:3 6 submat SCHEME=submatrix

@@ -1,0 +1,10 @@
+gpu tv 24 0 4:3 6 base -
+gpu tv 24 0 2:6 6 base -
+gpu tv 24 0 6:2 6 base -
+gpu tv 24 0 8:1 6 base -
+gpu tv 24 0 4:3 6 ccs1 CCS=1
+gpu tv 24 0 4:3 6 pinexcl PIN=excl
+gpu tv 24 0 4:3 6 vxbm32 ALF_GPU_VXB_M=32
+gpu tv 24 0 4:3 6 vxbnt512 ALF_GPU_VXB_NT=512
+gpu tv 24 0 4:3 6 delayed SCHEME=delayed
+gpu tv 24 0 4:3 6 submat SCHEME=submatrix
