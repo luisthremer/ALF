@@ -52,7 +52,7 @@
 !>   G(:,S) = C A, G(S,:) = B Rr, G(S,S) = Gs (two scatter kernels).
 !> Derivation and numerical check against the full inverse: docs/ai/phase2/p2_11/block_oracle.py.
 !> Selected when Sequential_scheme = "auto" resolves to STANDARD on the device because of non-diagonal vertices
-!> (lowrank_update_mod), for the models Kondo and tV; ALF_GPU_VXB=0 switches it off (standard device path).
+!> (lowrank_update_mod), for models that declare S0_slice_local (Kondo, tV, Spin_Peierls; P2.20); ALF_GPU_VXB=0 switches it off (standard device path).
 !> ALF_GPU_VXB_M (sites per block, default 64), ALF_GPU_VXB_NT (threads of the block kernel, default 256).
 !--------------------------------------------------------------------
 #ifdef ALF_GPU
@@ -61,11 +61,9 @@ Module gpu_vxb_mod
   Use iso_fortran_env, only: int64
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
   Use Fields_mod, only: Fields
-  Use Hamiltonian_main, only: Calc_Fl_map, ham, N_FL, N_FL_eff, N_SUN, Ndim, nsigma, Op_V, reconstruction_needed
+  Use Hamiltonian_main, only: Calc_Fl_map, ham, N_FL, N_FL_eff, N_SUN, Ndim, nsigma, Op_V, reconstruction_needed, S0_slice_local
   Use Control, only: Control_upgrade, Control_upgrade_eff
   Use Random_Wrap, only: ranf_wrap
-  Use Files_mod, only: str_to_upper
-  Use QMC_runtime_var, only: get_ham_name
   Use linalg_mod, only: la_zgemm
   Use lowrank_update_mod, only: Lowrank_device_auto_std
   Use gpu_state_mod, only: g_d, gpu_env_int, gpu_env_is, info_line, nsigma_d, upd_cnt, V_E, V_exp, V_g, V_M, V_meta, &
@@ -155,17 +153,15 @@ Contains
     Implicit none
     Logical, intent(in) :: gpu_upd       !< the device update path is active
     Integer, intent(in) :: lr_mode       !< gpu_lr_mode(): 0 = standard on the device
-    Character (len=64) :: hn
     Character (len=200) :: line
     Integer :: n, nf
     Logical :: ok
     if (vstate < 0) then
        ok = gpu_upd .and. lr_mode == 0 .and. Lowrank_device_auto_std()
        ok = ok .and. .not. gpu_env_is('ALF_GPU_VXB', '0')
-       hn = str_to_upper(get_ham_name())
-       ! proposals of a pass are drawn up front: valid while ham%S0 is S0_base (= 1, Kondo and tV define no S0) and flip depends
-       ! only on the vertex's own field.  A model with its own S0 must not be added here.
-       ok = ok .and. (trim(hn) == 'KONDO' .or. trim(hn) == 'TV')
+       ! proposals of a pass are drawn up front: valid when ham%S0 and nsigma%flip of a vertex depend on no other field of the
+       ! slice (P2.20: the model declares it, Hamiltonian_main S0_slice_local; before: the model names Kondo and tV)
+       ok = ok .and. S0_slice_local
        ok = ok .and. .not. reconstruction_needed .and. N_FL_eff == N_FL .and. N_FL == 1   ! N_FL = 2 paths untested
        if (ok) then
           do nf = 1, N_FL

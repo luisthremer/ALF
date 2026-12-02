@@ -127,6 +127,13 @@ CASES = [
     ("tV-delayed-N4", dict(TV, Sequential_scheme='"delayed"', N_delay="4"), {}, "okh"),
     ("tV-submatrix-N4", dict(TV, Sequential_scheme='"submatrix"', N_delay="4"), {}, "okh"),
     ("sp-standard", SP, {"ALF_GPU_SELFTEST": "2"}, "okh"),
+    # P2.20 (G19): Spin_Peierls (type-2 and type-4 vertices, S0 coupling a field to the same field on slices nt +- 1) on the vertex
+    # blocks: auto, blocks of 8 sites, the native kernel (host reference on GPU=host) and the OpenMP kernel forced, negative control
+    ("sp-auto", dict(SP, Sequential_scheme='"auto"'), {}, "okh"),
+    ("sp-vxb-m8", dict(SP, Sequential_scheme='"auto"'), {"ALF_GPU_DEBUG": "1", "ALF_GPU_VXB_M": "8"}, "okh"),
+    ("sp-vxb-nat", dict(SP, Sequential_scheme='"auto"'), {"ALF_GPU_DEBUG": "1", "ALF_GPU_VXB_NAT": "1", "ALF_GPU_VXB_M": "8"}, "okh"),
+    ("sp-vxb-omp", dict(SP, Sequential_scheme='"auto"'), {"ALF_GPU_DEBUG": "1", "ALF_GPU_VXB_NAT": "0", "ALF_GPU_VXB_M": "8"}, "okh"),
+    ("fault-upd-sp-vxb", dict(SP, Sequential_scheme='"auto"'), {"ALF_GPU_DEBUG": "1", "ALF_GPU_FAULT": "upd", "ALF_GPU_VXB_M": "8"}, "fault"),
     ("sp-delayed-N4", dict(SP, Sequential_scheme='"delayed"', N_delay="4"), {}, "okh"),
     ("sp-submatrix-N4", dict(SP, Sequential_scheme='"submatrix"', N_delay="4"), {}, "okh"),
     # G10: Spin_Peierls 12x12, standard: the rank-2 accept of the type-4 J vertices in Upgrade2's grouping (device / CPU ~1.1; the
@@ -214,7 +221,7 @@ AUTO_REF = {"mz-auto-N4": ("mz-submatrix-N4", "Sequential scheme: AUTO -> SUBMAT
 # P2.11: auto cases that leave the explicit schemes for the device vertex blocks: label -> line of the info file of the active run
 VXB_LINE = "GPU vertex blocks (P2.11): ACTIVE"
 VXB_CASES = ("kondo-auto", "kondo-vxb-m8", "tV-auto", "tV-vxb-m8", "fault-upd-kondo-vxb", "kondo-vxb-nat", "tV-vxb-nat", "kondo-vxb-omp",
-             "fault-upd-kondo-nat")
+             "fault-upd-kondo-nat", "sp-auto", "sp-vxb-m8", "sp-vxb-nat", "sp-vxb-omp", "fault-upd-sp-vxb")
 NAT_LINE = {"nat": "GPU vertex blocks (P2.13): native block kernel", "omp": "GPU vertex blocks (P2.13): OpenMP block kernel"}
 PHASE_CASES = ("mz-standard", "su2-standard", "su2-nwrap25", "su2-delayed-N4")
 PHASE_MODES = (("cgr0", "0", "CGR phase: tracked reflector determinants (no LU)"), ("cgr1", "1", "CGR phase: LU (ZGETRF)"),

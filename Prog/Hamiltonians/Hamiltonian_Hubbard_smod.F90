@@ -351,6 +351,8 @@
 #ifdef MPI
           Endif
 #endif
+           ! P2.20 (GPU vertex blocks): S0 depends on the field itself only
+           S0_slice_local = .true.
         end Subroutine Ham_Set
 
 !--------------------------------------------------------------------

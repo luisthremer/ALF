@@ -225,6 +225,11 @@
       Logical      , public, protected        :: Symm
       Logical      , public, protected        :: reconstruction_needed
       Logical      , public        :: leap_frog_bulk
+      !> P2.20: .true. if ham%S0(n,nt,.) and nsigma%flip(n,nt) depend on no other field of slice nt (only on field n, on any
+      !> slice).  Then all proposals of one sequential pass over slice nt can be drawn before any of its updates (GPU vertex
+      !> blocks, gpu_vxb_mod).  A model opts in in Ham_Set; default .false. (models whose S0 couples fields of one slice,
+      !> e.g. Z2_Matter, LRC, must keep it .false.).
+      Logical      , public        :: S0_slice_local = .false.
 
 
       !>    Privat Observables
