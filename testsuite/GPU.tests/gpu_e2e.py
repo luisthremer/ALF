@@ -53,7 +53,9 @@ ACTIVE_TEXT = "ACTIVE (mirror; wraps, updates and stabilisation on the device pa
 
 # label, edits of the parameter file, env of the active run, expectation ("ok", "okh", "hostobs", "inactive:<text>", "fault" or "abort");
 # "okh" = "ok" for models whose observables and tau pass stay on the host (no step-1e line checks);
-# "hostobs" = "okh" plus the checks of a Calc_Fl run (update path ACTIVE, observables HOST, tau pass OFF for reconstruction);
+# "hostobs" = "okh" plus the checks of a Calc_Fl run (update path ACTIVE, observables HOST);
+# P2.18 step 1: for "okh", "hostobs" and "prec" the device tau pass must be ACTIVE with Ltau = 1 (host ObserT on D->H copies of the slice when
+# the model has no device tau observables), OFF with Ltau = 0 or the projector;
 # "prec" = "okh" lines, confout byte-identical and Precision Green mean active / disabled <= PREC_RATIO; the other files are compared
 # and printed but do not decide (at this size the 100 x Precision Green rule is below the round-off of the run, KNOWN_ISSUES G7)
 KONDO = {"ham_name": '"Kondo"', "Model": '"Kondo"', "Lattice_type": '"Bilayer_square"', "ham_Uf": "1.d0"}
@@ -171,6 +173,13 @@ CASES = [
     ("mz-propose-s0-delayed-N4", {"Propose_S0": ".T.", "Sequential_scheme": '"delayed"', "N_delay": "4"}, {}, "ok"),
     ("mz-propose-s0-submatrix-N4", {"Propose_S0": ".T.", "Sequential_scheme": '"submatrix"', "N_delay": "4"}, {}, "ok"),
     ("z2-propose-s0", dict(Z2, Propose_S0=".T."), {}, "okh"),
+    # P2.18 step 1: device tau pass (Ltau = 1) for the models without device tau observables (host ObserT on D->H copies of the slice);
+    # Calc_Fl (pv-half-*, pv-negU-*) reconstructs on the host copies; the tau negative controls must be seen through the host bridge
+    ("tV-ltau1", dict(TV, Ltau="1"), {}, "okh"),
+    ("tV-ltau1-symm-F", dict(TV, Ltau="1", Symm=".F."), {}, "okh"),
+    ("z2-ltau1", dict(Z2, Ltau="1"), {}, "okh"),
+    ("fault-tau-prop-tV", dict(TV, Ltau="1"), {"ALF_GPU_DEBUG": "1", "ALF_GPU_FAULT_TAU": "prop"}, "fault"),
+    ("fault-tau-blocks-sp", dict(SP), {"ALF_GPU_DEBUG": "1", "ALF_GPU_FAULT_TAU": "blocks"}, "fault"),
     # ALF_GPU_FAULT=nsig (stale device copy of the field) cannot be seen on the host backend: host and "device" array are the
     # same memory there, so it is not a case here (to be added for the vendor backends, step 2).
 ]
@@ -384,7 +393,7 @@ def main():
                     bad_case.append("info of the active run has no 'GPU observables (step 1e): DEVICE' line")
                 want = "GPU tau pass (step 1e): ACTIVE" if tau_on else "GPU tau pass (step 1e): OFF, reason: Ltau /= 1"
                 if proj_tau:
-                    want = "GPU tau pass (step 1e): OFF, reason: Projector or reconstruction"
+                    want = "GPU tau pass (step 1e): OFF, reason: Projector (host Tau_p)"
                 if want not in info:
                     bad_case.append("info of the active run has no '%s' line" % want)
                 if "local h0 T" in info and "ham_h0" not in edits:
@@ -394,9 +403,19 @@ def main():
                 m = re.search(r"on-demand G copies H->D (\d+) and D->H (\d+)", info)
                 if not m or (m.group(2) != "0") != proj_tau:
                     bad_case.append("D->H count of on-demand G copies is not %s: %s" % (">0 (host Tau_p)" if proj_tau else "0", m.group(0) if m else "line missing"))
+            if expect in ("okh", "hostobs", "prec"):
+                # P2.18 step 1: the device tau pass runs for every model (host ObserT on D->H copies without device tau observables);
+                # off only for Ltau = 0 and the projector (host Tau_p)
+                if edits.get("Ltau", "1") == "0":
+                    want_t = "GPU tau pass (step 1e): OFF, reason: Ltau /= 1"
+                elif edits.get("Projector") == ".T.":
+                    want_t = "GPU tau pass (step 1e): OFF, reason: Projector (host Tau_p)"
+                else:
+                    want_t = "GPU tau pass (step 1e): ACTIVE"
+                if want_t not in info:
+                    bad_case.append("info of the active run has no '%s' line" % want_t)
             if expect == "hostobs":
-                for want in ("GPU update path: ACTIVE", "GPU observables (step 1e): HOST",
-                             "GPU tau pass (step 1e): OFF, reason: Projector or reconstruction"):
+                for want in ("GPU update path: ACTIVE", "GPU observables (step 1e): HOST"):
                     if want not in info:
                         bad_case.append("info of the active run has no '%s' line" % want)
         if not os.path.exists(os.path.join(dirs["active"], "confout_0")) and not os.path.exists(os.path.join(dirs["active"], "data.h5")):

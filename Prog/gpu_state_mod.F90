@@ -90,7 +90,8 @@
 !>  alpha is not in the mirror; nsigma_d is a copy made at setup and goes stale as soon as updates run (205 must keep
 !>  it in sync); N and P of an operator may differ between flavours (V_meta is per (n,nf)).  Propose_S0 and the global
 !>  tau moves run on the device (P2.6, gpu_update_mod).  Calc_Fl (reconstruction_needed) runs: ratio and CGR phase use ham%weight_reconstruction, the
-!>  observables and the tau pass stay on the host (GR(T)_reconstruction).
+!>  observables stay on the host (GR_reconstruction); the tau pass runs on the device with the host ObserT and GR(T)_reconstruction
+!>  on D->H copies of the slice (P2.18 step 1, gpu_tau_mod).
 !>  (From the gpu-port notes, for step 1c:) alpha stays on the host (Op_V%alpha); per-flavour N/P are read from the host Op_V;
 !>  gpu_supported also refuses N_non_zero > 1 (the device update is rank 1).
 !>
