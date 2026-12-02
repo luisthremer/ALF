@@ -9,9 +9,11 @@ Branch `cm/dev/p2-18-all-models` from `fork/Code-modularity-GPU` ede8f1fa. Desig
 | 1 | 25409482, 5b5ee974 | `gpu_tau_mod`: the device tau pass (TAU_M: propagation, WRAPUR, CGR2_2, precision checks) runs for every model with Ltau = 1. A model without device tau observables is measured through a host bridge (`tau_host_obs`): D->H of GT0, G0T, GTT (G00 only after a CGR2_2) of the computed flavours, then the host code of TAU_M (Hop_mod_Symm, GR/GRT_reconstruction, `ham%OBSERT`). Calc_Fl is covered this way. A device sync comes before the copy (cuBLAS stream). |
 | 2 | ce0cdb83 | `obs_dev_mod` (every build, no GPU code): a model describes its measurements: predefined correlations per Obs_eq / Obs_tau entry; scalars and local observables as sparse Wick terms `const + sum c E1 [E2]` with E = GRC or GR. `gpu_obs_mod` reads that description: one Wick-term kernel (a team per target, CSR, accumulated on the device, flushed per bin) and the existing correlation kernels selected per registration. Hubbard and Kondo moved onto it; the hand-written Hubbard/Kondo selection and scalar kernels are gone. |
 | 3 | 27cc41a9 | Orbital subsets per registration (Kondo `Green_tau` on the c orbitals), bond kinds dimer (equal time and tau) and cotunneling (tau), G-free remainders (`obs_dev_obsert`, `tau_rest`). tV, LRC, Spin_Peierls and Kondo tau described. |
+| manager review | 9f24d671 | G14 class closed in both directions (`gpu_h2d` / `gpu_d2h` / `gpu_d2h_r` at every listed copy), registry bounded by OD_MAXC and released after the device copy, Spin_Peierls describes itself only for Norb = 1 and Invlist(I,1) = I, no description work on the CPU path, 53-gpu-obs control 3 (stale device G), e2e `fault-obs-sp-noobs` (negative control of the NOOBS comparison). |
 | review | 1ae790cf, 7cb70415 | numerics-reviewer fixes (device FT hook had been reset: every tau FT ran on the host; FT sync; no registry on the CPU path; bond-table checks; e2e: bridge faults, FT call count, bridge counters, NOOBS file scale only for bond files). A30: D->H of the bridge through explicit-shape dummies (KNOWN_ISSUES G14), Wick terms summed in a fixed order (bit-identical runs). |
 
-Canvas `cm/feat/p2-18-all-models`: 49104384 (step 1), 4d5efd4a (step 2 and the models), ea125de8 (e2e), then the docs commit.
+Canvas `cm/feat/p2-18-all-models`: rebuilt after the manager review (four commits: step 1 with the explicit-shape copies, step 2 with
+the models and the 53-gpu-obs unit test, e2e, docs); its tree equals `cm/dev/p2-18-all-models`.
 
 A model needs no GPU code: `Obs_dev_describe` in its submodule (the same expressions as its `Obser`), `If (obs_dev_obser(...)) Return` in `Obser`.
 GPU=none: `obs_dev_obser` is always `.false.`, so the host path is unchanged.
@@ -35,17 +37,20 @@ GPU=none: `obs_dev_obser` is always `.false.`, so the host path is unchanged.
 
 | Check | Where | Result |
 |---|---|---|
-| `gpu_e2e.py`, all cases (GPU path vs `ALF_GPU_DISABLE=1`, tolerance rule, NOOBS, HOSTFT, faults) | GPU=host, Mac (gfortran) | PASSED (7cb70415) |
-| same | A30, nvfortran 26.11, GPU=nvidia MPI text build | 117 OK, 1 FAILED: `sp12-precision` = KNOWN_ISSUES G12 (pre-existing, identical on the base) (7cb70415, run s4) |
-| same | Max 1550, GPU=intel, text build of 7cb70415 | PASSED (all cases in 3 jobs: `^(mz\|su2)`, `^(proj\|pv\|sp)`, the rest) |
+| `gpu_e2e.py`, all cases (GPU path vs `ALF_GPU_DISABLE=1`, tolerance rule, NOOBS, HOSTFT, faults) | GPU=host, Mac (gfortran) | PASSED (7cb70415; again on 9f24d671) |
+| same | A30, nvfortran 26.11, GPU=nvidia MPI text build | 9f24d671: 120 OK, 1 FAILED `sp12-precision` = KNOWN_ISSUES G12 (pre-existing, identical on the base); 7cb70415 (run s4): 117 OK, the same single failure |
+| GPU ctests (`ctest -R gpu- -E gpu-state-e2e`): incl. `gpu-tau-selftest-*` (ALF_GPU_SELFTEST=4) and `gpu-obs-control-stale-g` | A30 | 9f24d671: 59/59 passed |
+| full ctest | Mac, GPU=host | 9f24d671: 179/179 |
+| sync question of the review: `la_device_sync` before the bridge copies removed, explicit-shape copies kept | A30, e2e subset mz-standard, su2-standard, su2-symm-F, z2-ltau1 and the three bridge tau faults | PASSED: the stale host copies came from G14 (target update of use-associated arrays), not from a missing sync (cuBLAS runs on the synchronous OpenMP stream, linalg_cuda_mod). The sync stays (harmless) |
+| same | Max 1550, GPU=intel, text build | 7cb70415: PASSED (all cases in 3 jobs); 9f24d671: subset okd/NOOBS/pv/mz/su2-standard/fault-obs PASSED (job 570192) |
 | GPU=none bitwise vs ede8f1fa | Mac, Start runs of Hubbard, Hubbard SU(2)+h0, Kondo, tV, LRC, Spin_Peierls, Z2_Matter, Plain_Vanilla, Ltau = 1 | every output file and the info files (incl. Precision lines) identical |
 | canvas commits build | Mac, GPU=host (all three), GPU=none (step 1) | OK |
 | numerics-reviewer | ede8f1fa..27cc41a9 | changes required: 2 must-fix (FT hook, FT sync), 2 should-fix, e2e 2 must-fix + 1 should-fix: all done in 1ae790cf; descriptions of all five models, counting rule and bridge order verified |
-| CI | canvas ea125de8 | run 46923015573 (see message) |
+| CI | canvas ea125de8 / 4b3dffc8 | 46923015573: failed (53-gpu-obs still used gpu_obs_setup); 46928446861 on 4b3dffc8: 42 jobs passed, 1 docker pull failure, rerun green |
 
 New e2e cases: `tV-ltau1`, `tV-ltau1-symm-F`, `z2-ltau1`, okd cases `kondo-ltau1-okd`, `tV-ltau1-okd`, `sp-okd`, `lrc-okd` (each with a NOOBS run: device vs host observables on the same chain), `lrc-ltau0`, faults `fault-obs-tV`, `fault-obs-sp`, `fault-tau-prop-kondo`, `fault-tau-prop-z2`, `fault-tau-prop-tV` / `fault-tau-blocks-sp` through the bridge (NOOBS). All faults rejected by the rule.
 
-Found on the A30 (not visible on GPU=host, where host and device memory are the same): (1) the bridge needs a sync after the cuBLAS work (5b5ee974); (2) G14: `target update` of the use-associated tau matrices did not reach the device copy, fixed by explicit-shape dummies; (3) the team reduction of the Wick terms was not bit-reproducible run to run (byte checks auto vs explicit), fixed by a fixed summation order.
+Found on the A30 (not visible on GPU=host, where host and device memory are the same): (1) a sync before the bridge copies (5b5ee974) was added first, but the experiment above shows it was not the cause; (2) G14: `target update` of the use-associated tau matrices did not reach the device copy, fixed by explicit-shape dummies; (3) the team reduction of the Wick terms was not bit-reproducible run to run (byte checks auto vs explicit), fixed by a fixed summation order (the scalars only; the correlation kernels still use OpenMP reductions).
 
 Not run: H100, MI210 (GPU=amd: the Wick-term kernel replaces the HIP `hk_scalars` call; `hk_corr` is kept for identity orbital tables), MPI ctest locally (CI), the tau self-test on the A30 after the G14 fix.
 
@@ -68,6 +73,19 @@ best layout): Kondo and tV from `docs/benchmarks/sng2/README.md`; Spin_Peierls m
 Head info files: equal-time observables DEVICE (general layer, SYCL correlation kernel), with Ltau = 1 "GPU tau observables: DEVICE"
 and the tau pass ACTIVE with observables on the device. Kondo Ltau = 1 gains 7.7x (the host TAU_M is gone), tV 3.1x (Ltau 1) and
 1.7x (Ltau 0, equal-time observables), Spin_Peierls 1.6x. Kondo Ltau = 0 already had device observables (P2.11): unchanged.
+
+Hubbard (grant set, L = 24, N_delay 64, submatrix), the hand-written device observables replaced by the general layer, base
+ede8f1fa vs 9f24d671, same harness (jobs 570169/570190 base, 570189/570191 candidate):
+
+| Ltau | GPU s/sweep/walker base | 9f24d671 | GPU node sweeps/h base | 9f24d671 | CPU node sweeps/h | GPU/CPU node base | 9f24d671 |
+|---|---|---|---|---|---|---|---|
+| 0 | 2.906 | 2.960 | 39637 | 38918 | 18311 | 2.16 | 2.13 |
+| 1 | 6.816 | 6.909 | 16902 | 16674 | 7311 | 2.31 | 2.28 |
+
+-1.8 % / -1.4 %, within the node-to-node spread of the test partition (single runs on different nodes, run error 0.6-0.7 %):
+no regression. Max 1550 e2e subset (okd, NOOBS, pv, mz/su2-standard, fault-obs) on 9f24d671: PASSED (job 570192).
+The Kondo / tV / Spin_Peierls numbers above are from 7cb70415; 9f24d671 changes only host/device copy routines and the registry
+lifetime, not the device kernels.
 
 D5 exceptions (measured slower than a CPU node): tV Ltau = 0 at L = 24 (0.89x; the rest is the update path, P2.13 territory) and
 Spin_Peierls (0.15x; its time is in the type-4 vertex updates, not in the measurements): KNOWN_ISSUES G18, G19, cards requested.
