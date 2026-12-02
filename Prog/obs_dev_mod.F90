@@ -55,7 +55,7 @@ Module obs_dev_mod
   Private
   Public :: obs_dev_begin, obs_dev_eq, obs_dev_tau, obs_dev_bonds, obs_dev_scal, obs_dev_local, obs_dev_term, obs_dev_const, &
        &    obs_dev_kin, obs_dev_dens, obs_dev_copy, obs_dev_done, obs_dev_obser, obs_dev_obsert, obs_dev_hook, obs_dev_hook_t, &
-       &    obs_dev_release
+       &    obs_dev_release, obs_dev_recon
 
   !> correlation kinds (Predefined_Obs routines): SpinMz fills three entries (SpinZ, SpinXY, SpinT)
   !> OD_DIMER and OD_COTUN (time-displaced only) use the bond table of obs_dev_bonds
@@ -95,6 +95,14 @@ Module obs_dev_mod
   Integer, Parameter, Public :: OD_MAXO = 64
   Integer, Public, Save :: od_eq_norb(OD_MAXC) = 0, od_eq_orbs(OD_MAXO,OD_MAXC) = 0
   Integer, Public, Save :: od_tau_norb(OD_MAXC) = 0, od_tau_orbs(OD_MAXO,OD_MAXC) = 0
+  ! P2.19 (G15): per registration, without the background term Obs_Latt0 (latt0 = .false.) and a real factor on the output
+  Logical, Public, Save :: od_eq_l0(OD_MAXC) = .true., od_tau_l0(OD_MAXC) = .true.
+  Real (Kind=Kind(0.d0)), Public, Save :: od_eq_sc(OD_MAXC) = 1.d0, od_tau_sc(OD_MAXC) = 1.d0
+  ! P2.19 (G15): Calc_Fl reconstruction of flavour od_rc_r from the computed flavour od_rc_c (obs_dev_recon)
+  Integer, Parameter, Public :: OD_RC_NONE = 0, OD_RC_COPY = 1, OD_RC_PH = 2
+  Integer, Public, Save :: od_rc_mode = OD_RC_NONE, od_rc_r = 0, od_rc_c = 0
+  Logical, Public, Save :: od_rc_conj_eq = .false., od_rc_conj_tau = .true.
+  Real (Kind=Kind(0.d0)), Allocatable, Public, Save :: od_rc_s(:)       !< site signs s_i of the particle-hole form
   ! bond table of the dimer correlation: od_bond(I, nb, 1:2) = the two Ndim indices of bond nb of unit cell I
   Integer, Allocatable, Public, Save :: od_bond(:,:,:)
   ! Wick terms
@@ -158,35 +166,45 @@ Contains
 !> @brief Obs_eq(k1) (and k2, k3 for SpinMz: SpinZ, SpinXY, SpinT) is the predefined equal-time correlation of this kind.
 !> @param[in] orbs optional: the observable's unit cell is these orbitals of the model (List of the Predefined_Obs call restricted
 !> to them, e.g. the c orbitals of the Kondo model); default all orbitals.  Not used by the bond kinds.
-  Subroutine obs_dev_eq(kind, k1, k2, k3, orbs)
+  Subroutine obs_dev_eq(ckind, k1, k2, k3, orbs, latt0, factor)
     Implicit none
-    Integer, intent(in) :: kind, k1
+    Integer, intent(in) :: ckind, k1
     Integer, intent(in), optional :: k2, k3, orbs(:)
+    Logical, intent(in), optional :: latt0          !< .false.: no background term (Obs_Latt0) is accumulated
+    Real (Kind=Kind(0.d0)), intent(in), optional :: factor   !< factor on the output (default 1)
     if (.not. od_set) return
     if (od_neq == OD_MAXC) then
        od_set = .false.; od_reason = 'more than OD_MAXC equal-time correlations'; return
     endif
     od_neq = od_neq + 1
-    od_eq_kind(od_neq) = kind; od_eq_obs(:,od_neq) = 0; od_eq_obs(1,od_neq) = k1
+    od_eq_kind(od_neq) = ckind; od_eq_obs(:,od_neq) = 0; od_eq_obs(1,od_neq) = k1
     if (present(k2)) od_eq_obs(2,od_neq) = k2
     if (present(k3)) od_eq_obs(3,od_neq) = k3
     call set_orbs(od_eq_norb(od_neq), od_eq_orbs(:,od_neq), orbs)
+    od_eq_l0(od_neq) = .true.; od_eq_sc(od_neq) = 1.d0
+    if (present(latt0)) od_eq_l0(od_neq) = latt0
+    if (present(factor)) od_eq_sc(od_neq) = factor
   End Subroutine obs_dev_eq
 
 !> @brief Obs_tau(k1) (k2, k3 for SpinMz) is the predefined time-displaced correlation of this kind (orbs: as obs_dev_eq).
-  Subroutine obs_dev_tau(kind, k1, k2, k3, orbs)
+  Subroutine obs_dev_tau(ckind, k1, k2, k3, orbs, latt0, factor)
     Implicit none
-    Integer, intent(in) :: kind, k1
+    Integer, intent(in) :: ckind, k1
     Integer, intent(in), optional :: k2, k3, orbs(:)
+    Logical, intent(in), optional :: latt0          !< .false.: no background term (Obs_Latt0) is accumulated
+    Real (Kind=Kind(0.d0)), intent(in), optional :: factor   !< factor on the output (default 1)
     if (.not. od_set) return
     if (od_ntau == OD_MAXC) then
        od_set = .false.; od_reason = 'more than OD_MAXC time-displaced correlations'; return
     endif
     od_ntau = od_ntau + 1
-    od_tau_kind(od_ntau) = kind; od_tau_obs(:,od_ntau) = 0; od_tau_obs(1,od_ntau) = k1
+    od_tau_kind(od_ntau) = ckind; od_tau_obs(:,od_ntau) = 0; od_tau_obs(1,od_ntau) = k1
     if (present(k2)) od_tau_obs(2,od_ntau) = k2
     if (present(k3)) od_tau_obs(3,od_ntau) = k3
     call set_orbs(od_tau_norb(od_ntau), od_tau_orbs(:,od_ntau), orbs)
+    od_tau_l0(od_ntau) = .true.; od_tau_sc(od_ntau) = 1.d0
+    if (present(latt0)) od_tau_l0(od_ntau) = latt0
+    if (present(factor)) od_tau_sc(od_ntau) = factor
   End Subroutine obs_dev_tau
 
   Subroutine set_orbs(norb, list, orbs)
@@ -402,6 +420,30 @@ Contains
     if (associated(obs_dev_hook)) obs_dev_obser = obs_dev_hook(GR, Phase, Ntau, Mc_step_weight)
   End Function obs_dev_obser
 
+!--------------------------------------------------------------------
+!> @brief P2.19 (G15): the model's GR_reconstruction / GRT_reconstruction (Calc_Fl) in one of two forms.
+!> @details OD_RC_COPY: G_r(i,j) = op(G_c(i,j));  OD_RC_PH: G_r(i,j) = delta_ij - s_i s_j op(G_c(j,i)), op = conjg if conj_eq.
+!> Time displaced (GRT_reconstruction): COPY: GT0_r = op'(GT0_c), G0T_r = op'(G0T_c); PH: G0T_r(i,j) = -s_i s_j op'(GT0_c(j,i)),
+!> GT0_r(i,j) = -s_i s_j op'(G0T_c(j,i)), op' = conjg if conj_tau.  The model states that its own rule is this one (it checks a
+!> pair rule such as a sublattice parity against s_i s_j itself before calling).
+!--------------------------------------------------------------------
+  Subroutine obs_dev_recon(nf_r, nf_c, mode, conj_eq, conj_tau, s)
+    Implicit none
+    Integer, intent(in) :: nf_r, nf_c, mode
+    Logical, intent(in) :: conj_eq, conj_tau
+    Real (Kind=Kind(0.d0)), intent(in), optional :: s(:)
+    if (.not. od_set) return
+    od_rc_mode = mode; od_rc_r = nf_r; od_rc_c = nf_c; od_rc_conj_eq = conj_eq; od_rc_conj_tau = conj_tau
+    if (allocated(od_rc_s)) deallocate(od_rc_s)
+    allocate(od_rc_s(od_Ndim)); od_rc_s = 1.d0
+    if (present(s)) then
+       if (size(s) /= od_Ndim) then
+          od_set = .false.; od_reason = 'reconstruction signs: wrong length'; return
+       endif
+       od_rc_s = s
+    endif
+  End Subroutine obs_dev_recon
+
 !> @brief First line of ObserT of a model with a tau remainder: .true. when the registered tau parts were measured on the device
 !> (the host must not read the Green functions then; only the remainder runs).
   Logical Function obs_dev_obsert()
@@ -424,6 +466,8 @@ Contains
     Implicit none
     od_set = .false.; od_eq_done = .false.; od_tau_done = .false.; od_eq_rest = .false.; od_tau_rest = .false.
     od_neq = 0; od_ntau = 0; od_ntg = 0; od_nt = 0
+    od_rc_mode = OD_RC_NONE; od_rc_r = 0; od_rc_c = 0
+    if (allocated(od_rc_s)) deallocate(od_rc_s)
     od_reason = 'model has no device measurement description (obs_dev_mod)'
     if (allocated(od_inv)) deallocate(od_inv)
     if (allocated(od_imj)) deallocate(od_imj)
