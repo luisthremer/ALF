@@ -514,7 +514,7 @@ Contains
     Complex (Kind=Kind(0.d0)), intent(inout) :: G(ld,ld,nfg)
     Integer, intent(in) :: S(mb,nvx)
     Complex (Kind=Kind(0.d0)), intent(in) :: T(nd,2*mb,nfl), Q(mb,nd,nfl), Gss(mb,mb,nfl)
-    Integer :: fl, a, i, nf, c, cs
+    Integer :: fl, a, i, nf, c
     !$omp target teams distribute parallel do collapse(3) private(nf)
     do fl = 1, nfl
        do a = 1, m
@@ -525,21 +525,24 @@ Contains
           enddo
        enddo
     enddo
-    !$omp target teams distribute parallel do collapse(3) private(nf, c, cs)
+    ! P2.20: rows S everywhere, then the corner (S,S) = Gss in a third kernel (before: an O(m) search of i in S per element)
+    !$omp target teams distribute parallel do collapse(3) private(nf)
     do fl = 1, nfl
        do i = 1, nd
           do a = 1, m
              nf = nf1
              if (fl == 2) nf = nf2
-             cs = 0
-             do c = 1, m
-                if (S(c,b) == i) cs = c
-             enddo
-             if (cs == 0) then
-                G(S(a,b),i,nf) = Q(a,i,fl)
-             else
-                G(S(a,b),i,nf) = Gss(a,cs,fl)
-             endif
+             G(S(a,b),i,nf) = Q(a,i,fl)
+          enddo
+       enddo
+    enddo
+    !$omp target teams distribute parallel do collapse(3) private(nf)
+    do fl = 1, nfl
+       do c = 1, m
+          do a = 1, m
+             nf = nf1
+             if (fl == 2) nf = nf2
+             G(S(a,b),S(c,b),nf) = Gss(a,c,fl)
           enddo
        enddo
     enddo
