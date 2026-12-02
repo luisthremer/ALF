@@ -45,6 +45,19 @@ void be_gather(int nw, int N, int m, const int *S, const cplx *G, long sG, cplx 
 void be_scatter(int nw, int N, int m, const int *S, const int *islot, cplx *G, long sG, const cplx *TC, long sTC,
                 const cplx *BR, long sBR, const cplx *Gs, long sGs, int MB);
 void be_block(int nw, const alfvxb::Args *args_d, int b1, int m, int nvb, int nth, int nw_, int nvn);
+// block-level delayed flush (kmax > 0): gather from G0 plus pending kp columns Up / rows Wp; post: pending terms of one block
+void be_gather_d(int nw, int N, int m, int kp, const int *S, const cplx *G, long sG, cplx *CT, long sCT, cplx *RT, long sRT, int MB,
+                 const cplx *Up, long sU, const cplx *Wp, long sW, int KM, cplx *WS, long sWS, cplx *US, long sUS);
+void be_post_d(int nw, int N, int m, int kp, const int *S, const int *islot, cplx *G, long sG, const cplx *CT, long sCT,
+               const cplx *RT, long sRT, const cplx *KA, long sKA, const cplx *BR, long sBR, const cplx *Gs, long sGs, int MB,
+               cplx *Up, long sU, cplx *Wp, long sW, int KM);
+// wrap matrices of every vertex of every walker (as k_wmats): slot 1 from g and eta(old field), slots 2, 3 constant
+void be_wmats(int nw, int nv, const cplx *gv, const double *pho, cplx *WM, int nwm);
+// factored variant: G(:,S) rows outside S += TC - CT (TC = CT A); rows S += new - old; zero rows S of Up and columns S of Wp
+// in the new pending block of kb columns
+void be_post_f(int nw, int N, int m, int kb, int kp, const int *S, const int *isl, cplx *G, long sG, const cplx *CT, long sCT,
+               const cplx *RT, long sRT, const cplx *TC, long sTC, const cplx *BR, long sBR, const cplx *Gs, long sGs, int MB, cplx *Up,
+               long sU, cplx *Wp, long sW, int KM);
 // C(i) = alpha A(i) B(i) + beta C(i), column major, no transposes, i = 0 .. nb-1
 void be_gemm(int nb, int M, int Nn, int K, const cplx *A, int lda, long sA, const cplx *B, int ldb, long sB, double beta,
              cplx *C, int ldc, long sC);
@@ -58,6 +71,8 @@ struct Opts {
   int L = 8, W = 1, batched = 1, npass = 8, warm = 2, sync_each = 1, check = 0, mb = 0, nth = 256, proc = 0, seed = 1;
   double beta0 = 2.0, V = -1.0, dtau = 0.1;   // harness: ham_V = -1, Dtau = 0.1, Symm = .T.
   int symm = 1;
+  int kmax = 0;
+  int fact = 0;   // with kmax > 0: pending rank = 2 x accepted vertices (K factors from the kernel), columns S applied at once   // > 0: block-level delayed flush, pending rank up to kmax (P2.16b)
   long long t0_ms = 0;   // start barrier (epoch ms) for several processes on one device
 };
 
@@ -190,10 +205,10 @@ inline cplx C(double x) { cplx z; z.x = x; z.y = 0; return z; }
 inline cplx CZ(zc a) { cplx z; z.x = a.real(); z.y = a.imag(); return z; }
 
 // proposals in ALF's order (per vertex: flip, S0 = 1, T0 draw (always active, Propose_S0 false), acceptance draw); wrap matrices
-inline void make_pass(const Model &md, Walker &w, std::vector<int> &fnew, PassData &pd) {
+// WMo = nullptr: no wrap matrices (computed on the device from pho = eta(old field), as ALF's k_wmats)
+inline void make_pass_raw(const Model &md, Walker &w, std::vector<int> &fnew, cplx *vexo, cplx *vhso, double *vrwo, cplx *WMo,
+                          double *pho) {
   const int nv = md.nv, nwm = 6 * NW * NW;
-  pd.vex.assign((size_t)(RMAX + 1) * nv, C(0)); pd.vhs.assign(nv, C(0)); pd.vrw.assign((size_t)5 * nv, 0.0);
-  pd.WM.assign((size_t)nwm * nv, C(0));
   fnew.resize(nv);
   const int vals[4] = {-2, -1, 1, 2};
   for (int v = 0; v < nv; ++v) {
@@ -202,17 +217,19 @@ inline void make_pass(const Model &md, Walker &w, std::vector<int> &fnew, PassDa
     fnew[v] = fn;
     (void)w.ranf();   // T0 draw (T0_proposal = 1.5 > ranf: always active)
     const zc g = md.gv[v], Z1 = g * (md.eta[fn + 2] - md.eta[fo + 2]);
-    for (int k = 0; k < 2; ++k) pd.vex[k + (RMAX + 1) * v] = CZ(std::exp(Z1 * md.E[k]));
-    pd.vex[RMAX + (RMAX + 1) * v] = C(1.0);   // alpha = 0
-    pd.vhs[v] = C((double)fn);
-    pd.vrw[0 + 5 * v] = md.gama[fn + 2];
-    pd.vrw[1 + 5 * v] = md.gama[fo + 2];
-    pd.vrw[2 + 5 * v] = 1.0;
-    pd.vrw[3 + 5 * v] = 1.0;
-    pd.vrw[4 + 5 * v] = w.ranf();
+    for (int k = 0; k < 2; ++k) vexo[k + (RMAX + 1) * v] = CZ(std::exp(Z1 * md.E[k]));
+    vexo[RMAX + (RMAX + 1) * v] = C(1.0);   // alpha = 0
+    vhso[v] = C((double)fn);
+    vrwo[0 + 5 * v] = md.gama[fn + 2];
+    vrwo[1 + 5 * v] = md.gama[fo + 2];
+    vrwo[2 + 5 * v] = 1.0;
+    vrwo[3 + 5 * v] = 1.0;
+    vrwo[4 + 5 * v] = w.ranf();
+    if (pho) pho[v] = md.eta[fo + 2];
+    if (!WMo) continue;
     // wrap matrices: WM(i,l,ef,sl) at (i-1) + NW*((l-1) + NW*((ef-1) + 2*(sl-1)))
     auto wm = [&](int i, int l, int ef, int sl) -> cplx & {
-      return pd.WM[(i - 1) + NW * ((l - 1) + NW * ((ef - 1) + 2 * (sl - 1))) + (size_t)nwm * v];
+      return WMo[(i - 1) + NW * ((l - 1) + NW * ((ef - 1) + 2 * (sl - 1))) + (size_t)nwm * v];
     };
     double ph = md.eta[fo + 2];
     for (int i = 1; i <= 2; ++i)
@@ -226,6 +243,33 @@ inline void make_pass(const Model &md, Walker &w, std::vector<int> &fnew, PassDa
         }
       }
   }
+}
+
+inline void make_pass(const Model &md, Walker &w, std::vector<int> &fnew, PassData &pd) {
+  const int nv = md.nv, nwm = 6 * NW * NW;
+  pd.vex.assign((size_t)(RMAX + 1) * nv, C(0)); pd.vhs.assign(nv, C(0)); pd.vrw.assign((size_t)5 * nv, 0.0);
+  pd.WM.assign((size_t)nwm * nv, C(0));
+  make_pass_raw(md, w, fnew, pd.vex.data(), pd.vhs.data(), pd.vrw.data(), pd.WM.data(), nullptr);
+}
+
+// device wrap matrices of vertex v (same values as make_pass_raw; complex exp written out, so bits may differ from std::exp)
+VX_DEV inline void wmats_one(cplx g, double ph, cplx *WMv) {
+  const double r = 0.70710678118654752440;
+  const double U[2][2] = {{r, r}, {-r, r}};   // U[row][col]: columns = eigenvectors of -1, +1
+  const double E[2] = {-1.0, 1.0};
+  for (int i = 1; i <= 2; ++i)
+    for (int l = 1; l <= 2; ++l) {
+      // e^{g ph E_i}: g = gx + i gy
+      const double ar = g.x * ph * E[i - 1], ai = g.y * ph * E[i - 1], er = VX_EXP(ar);
+      const double br = -g.x * ph * E[l - 1], bi = -g.y * ph * E[l - 1], fr = VX_EXP(br);
+      const double u1 = U[l - 1][i - 1], u2 = U[i - 1][l - 1];
+      WMv[(i - 1) + NW * ((l - 1) + NW * 0)] = alfvxb::mk(er * VX_COS(ai) * u1, er * VX_SIN(ai) * u1);
+      WMv[(i - 1) + NW * ((l - 1) + NW * 1)] = alfvxb::mk(u2 * fr * VX_COS(bi), u2 * fr * VX_SIN(bi));
+      for (int sl = 2; sl <= 3; ++sl) {
+        WMv[(i - 1) + NW * ((l - 1) + NW * (0 + 2 * (sl - 1)))] = alfvxb::mk(u2, 0.0);
+        WMv[(i - 1) + NW * ((l - 1) + NW * (1 + 2 * (sl - 1)))] = alfvxb::mk(u1, 0.0);
+      }
+    }
 }
 
 // ---------------- host reference: vertex by vertex on the full G (Upgrade2 order, no blocks) ----------------
@@ -301,14 +345,21 @@ struct Run {
   const Blocks &bk;
   Opts o;
   int MB, W, N, nv, nwm;
-  long sG, sCT, sRT, sTC, sBR, sGs, sKA;
+  long sG, sCT, sRT, sTC, sBR, sGs, sKA, sU = 0, sW = 0, sWS = 0, sUS = 0;
+  int KM = 0, kp = 0;
+  cplx *Up = nullptr, *Wp = nullptr, *WS = nullptr, *US = nullptr, *Xo = nullptr, *Yt = nullptr;
+  int *ko_d = nullptr;
+  std::vector<int> hko;
   // device
   cplx *G, *CT, *RT, *TC, *BR, *Gs, *Bm, *KA, *vex, *vhs, *WM, *WMd, *ph, *nsig;
   double *vrw;
   int *vn, *vact, *vacc, *vpl, *bv, *bS, *WI, *vrk, *islot;
   alfvxb::Args *args_d;
   std::vector<Walker> wk;
-  std::vector<PassData> pd;
+  std::vector<cplx> hvex, hvhs;
+  std::vector<double> hvrw, hpho;
+  double *pho_d = nullptr;
+  cplx *gv_d = nullptr;
   std::vector<std::vector<int>> fnew;
   std::vector<int> hacc;
   std::vector<cplx> hph;
@@ -341,6 +392,12 @@ struct Run {
     for (int v = 0; v < nv; ++v)
       for (int sl = 0; sl < 3; ++sl) { wi[0 + 3 * sl + 9 * v] = 2; wi[1 + 3 * sl + 9 * v] = 1; }
     be_h2d(WI, wi.data(), sizeof(int) * wi.size());
+    if (o.kmax > 0) {   // pending low-rank terms: Up (N x KM), Wp (KM x N), and their gathered pieces WS = Wp(:,S), US = Up(S,:)
+      KM = std::max(o.kmax, MB);
+      sU = (long)N * KM; sW = (long)KM * N; sWS = (long)KM * MB; sUS = (long)MB * KM;
+      Up = zal(sU * W); Wp = zal(sW * W); WS = zal(sWS * W); US = zal(sUS * W);
+      if (o.fact) { Xo = zal(sGs * W); Yt = zal(sGs * W); ko_d = ial(W); hko.resize(W); }
+    }
     std::vector<alfvxb::Args> ar(W);
     for (int w = 0; w < W; ++w) {
       alfvxb::Args &a = ar[w];
@@ -349,12 +406,20 @@ struct Run {
       a.vacc = vacc + (long)nv * w;
       a.vex = vex + (long)(RMAX + 1) * nv * w; a.vhs = vhs + (long)nv * w; a.C = CT + sCT * w; a.WM = WM + (long)nwm * nv * w;
       a.vrw = vrw + 5L * nv * w;
+      a.Xo = nullptr; a.Yt = nullptr; a.ko = nullptr;
+      if (Xo) { a.Xo = Xo + sGs * w; a.Yt = Yt + sGs * w; a.ko = ko_d + w; }
       a.ph = ph + w; a.Gs = Gs + sGs * w; a.Bm = Bm + sGs * w; a.KA = KA + sKA * w; a.nsig = nsig + (long)nv * w;
     }
     args_d = (alfvxb::Args *)be_malloc(sizeof(alfvxb::Args) * W);
     be_h2d(args_d, ar.data(), sizeof(alfvxb::Args) * W);
     hacc.resize((size_t)nv * W); hph.resize(W);
-    pd.resize(W); fnew.resize(W);
+    fnew.resize(W);
+    hvex.resize((size_t)(RMAX + 1) * nv * W); hvhs.resize((size_t)nv * W); hvrw.resize((size_t)5 * nv * W); hpho.resize((size_t)nv * W);
+    pho_d = (double *)be_malloc(sizeof(double) * (size_t)nv * W);
+    gv_d = zal(nv);
+    std::vector<cplx> g(nv);
+    for (int v = 0; v < nv; ++v) g[v] = CZ(md.gv[v]);
+    be_h2d(gv_d, g.data(), sizeof(cplx) * nv);
   }
 
   // walkers start from the same free G with their own fields and random stream
@@ -368,7 +433,53 @@ struct Run {
     n_acc = n_prop = 0;
   }
 
+  // apply the pending terms: G0 += Up(:,1:kp) Wp(1:kp,:)
+  void flush_d(int w0, int nw) {
+    if (kp == 0) return;
+    be_gemm(nw, N, N, kp, Up + sU * w0, N, sU, Wp + sW * w0, KM, sW, 1.0, G + sG * w0, N, sG); be_after_launch();
+    kp = 0;
+  }
+
+  // P2.16b: one block with the flush delayed.  The block changes G by  Delta = Ct W + E_S Z  (Ct = G(:,S) with rows S zeroed;
+  // W = K R with columns S replaced by A - 1; Z = new rows S - old rows S).  E_S Z is added to the rows S of G0 at once (m x N),
+  // Ct W is kept pending (Up, Wp) and applied by one GEMM of rank kp when kp + m would exceed KM, and at the end of the pass.
+  // Every later gather reads G = G0 + Up Wp.  Same operations for every walker, so batched = unbatched.
+  void block_d(int b, int w0, int nw) {
+    const int m = bk.bsz[b], nvb = bk.bv[2 * b + 1] - bk.bv[2 * b] + 1;
+    const int *S = bS + (long)MB * b, *isl = islot + (long)N * b;
+    if (kp + (o.fact ? MB : m) > KM) flush_d(w0, nw);
+    be_gather_d(nw, N, m, kp, S, G + sG * w0, sG, CT + sCT * w0, sCT, RT + sRT * w0, sRT, MB, Up + sU * w0, sU, Wp + sW * w0, sW, KM,
+                WS + sWS * w0, sWS, US + sUS * w0, sUS); be_after_launch();
+    if (kp > 0) {   // CT += Up WS;  RT += US Wp
+      be_gemm(nw, N, m, kp, Up + sU * w0, N, sU, WS + sWS * w0, KM, sWS, 1.0, CT + sCT * w0, N, sCT); be_after_launch();
+      be_gemm(nw, m, N, kp, US + sUS * w0, MB, sUS, Wp + sW * w0, KM, sW, 1.0, RT + sRT * w0, MB, sRT); be_after_launch();
+    }
+    be_block(nw, args_d + w0, b + 1, m, nvb, o.nth, NW, NVN); be_after_launch();
+    if (o.fact) {   // pending rank kb = 2 x accepted vertices (max over the walkers of this launch; unused columns are zero)
+      be_d2h(hko.data(), ko_d + w0, sizeof(int) * nw);
+      int kb = 0;
+      for (int q = 0; q < nw; ++q) kb = std::max(kb, hko[q]);
+      if (kb > 0) {   // Up(:, kp+1:kp+kb) = C Xo;  Wp(kp+1:kp+kb, :) = Yt R
+        be_gemm(nw, N, kb, m, CT + sCT * w0, N, sCT, Xo + sGs * w0, MB, sGs, 0.0, Up + sU * w0 + (long)N * kp, N, sU); be_after_launch();
+        be_gemm(nw, kb, N, m, Yt + sGs * w0, MB, sGs, RT + sRT * w0, MB, sRT, 0.0, Wp + sW * w0 + kp, KM, sW); be_after_launch();
+      }
+      be_gemm(nw, m, N, m, Bm + sGs * w0, MB, sGs, RT + sRT * w0, MB, sRT, 0.0, BR + sBR * w0, MB, sBR); be_after_launch();
+      be_gemm(nw, N, m, m, CT + sCT * w0, N, sCT, KA + sKA * w0 + (long)MB * m, MB, sKA, 0.0, TC + sTC * w0, N, sTC); be_after_launch();
+      be_post_f(nw, N, m, kb, kp, S, isl, G + sG * w0, sG, CT + sCT * w0, sCT, RT + sRT * w0, sRT, TC + sTC * w0, sTC, BR + sBR * w0, sBR,
+                Gs + sGs * w0, sGs, MB, Up + sU * w0, sU, Wp + sW * w0, sW, KM); be_after_launch();
+      kp += kb;
+      return;
+    }
+    // Wp(kp+1:kp+m, :) = K R;  BR = B R
+    be_gemm(nw, m, N, m, KA + sKA * w0, MB, sKA, RT + sRT * w0, MB, sRT, 0.0, Wp + sW * w0 + kp, KM, sW); be_after_launch();
+    be_gemm(nw, m, N, m, Bm + sGs * w0, MB, sGs, RT + sRT * w0, MB, sRT, 0.0, BR + sBR * w0, MB, sBR); be_after_launch();
+    be_post_d(nw, N, m, kp, S, isl, G + sG * w0, sG, CT + sCT * w0, sCT, RT + sRT * w0, sRT, KA + sKA * w0, sKA, BR + sBR * w0, sBR,
+              Gs + sGs * w0, sGs, MB, Up + sU * w0, sU, Wp + sW * w0, sW, KM); be_after_launch();
+    kp += m;
+  }
+
   void block(int b, int w0, int nw) {
+    if (o.kmax > 0) { block_d(b, w0, nw); return; }
     const int m = bk.bsz[b], nvb = bk.bv[2 * b + 1] - bk.bv[2 * b] + 1;
     const int *S = bS + (long)MB * b, *isl = islot + (long)N * b;
     be_gather(nw, N, m, S, G + sG * w0, sG, CT + sCT * w0, sCT, RT + sRT * w0, sRT, MB); be_after_launch();
@@ -383,25 +494,30 @@ struct Run {
   // one time slice for all walkers
   void pass(std::vector<std::vector<int>> *acc_out = nullptr) {
     double t = now_s();
-    for (int w = 0; w < W; ++w) make_pass(md, wk[w], fnew[w], pd[w]);
+#pragma omp parallel for schedule(static)
+    for (int w = 0; w < W; ++w)
+      make_pass_raw(md, wk[w], fnew[w], &hvex[(size_t)(RMAX + 1) * nv * w], &hvhs[(size_t)nv * w], &hvrw[(size_t)5 * nv * w], nullptr,
+                    &hpho[(size_t)nv * w]);
     double t1 = now_s(); t_host += t1 - t;
-    for (int w = 0; w < W; ++w) {
-      be_h2d(vex + (long)(RMAX + 1) * nv * w, pd[w].vex.data(), sizeof(cplx) * pd[w].vex.size());
-      be_h2d(vhs + (long)nv * w, pd[w].vhs.data(), sizeof(cplx) * nv);
-      be_h2d(vrw + 5L * nv * w, pd[w].vrw.data(), sizeof(double) * pd[w].vrw.size());
-      be_h2d(WM + (long)nwm * nv * w, pd[w].WM.data(), sizeof(cplx) * pd[w].WM.size());
-      hph[w].x = wk[w].phase.real(); hph[w].y = wk[w].phase.imag();
-    }
+    be_h2d(vex, hvex.data(), sizeof(cplx) * hvex.size());
+    be_h2d(vhs, hvhs.data(), sizeof(cplx) * hvhs.size());
+    be_h2d(vrw, hvrw.data(), sizeof(double) * hvrw.size());
+    be_h2d(pho_d, hpho.data(), sizeof(double) * hpho.size());
+    for (int w = 0; w < W; ++w) { hph[w].x = wk[w].phase.real(); hph[w].y = wk[w].phase.imag(); }
     std::fill(hacc.begin(), hacc.end(), 0);
     be_h2d(vacc, hacc.data(), sizeof(int) * hacc.size());
     be_h2d(ph, hph.data(), sizeof(cplx) * W);
     be_sync();
+    be_wmats(W, nv, gv_d, pho_d, WM, nwm);
     double t2 = now_s(); t_up += t2 - t1;
     if (o.batched) {
       for (int b = 0; b < bk.nb; ++b) block(b, 0, W);
+      if (o.kmax > 0) flush_d(0, W);
     } else {
-      for (int w = 0; w < W; ++w)
+      for (int w = 0; w < W; ++w) {
         for (int b = 0; b < bk.nb; ++b) block(b, w, 1);
+        if (o.kmax > 0) flush_d(w, 1);
+      }
     }
     be_sync();
     double t3 = now_s(); t_dev += t3 - t2;
@@ -438,7 +554,7 @@ inline int main_driver(int argc, char **argv) {
     else if (k == "-npass") o.npass = (int)v; else if (k == "-warm") o.warm = (int)v; else if (k == "-sync") o.sync_each = (int)v;
     else if (k == "-check") o.check = (int)v; else if (k == "-mb") o.mb = (int)v; else if (k == "-nth") o.nth = (int)v;
     else if (k == "-proc") o.proc = (int)v; else if (k == "-seed") o.seed = (int)v; else if (k == "-beta0") o.beta0 = v;
-    else if (k == "-V") o.V = v; else if (k == "-symm") o.symm = (int)v;
+    else if (k == "-V") o.V = v; else if (k == "-kmax") o.kmax = (int)v; else if (k == "-fact") o.fact = (int)v; else if (k == "-symm") o.symm = (int)v;
     else if (k == "-t0") o.t0_ms = atoll(argv[i + 1]);
     else { fprintf(stderr, "unknown option %s\n", k.c_str()); return 2; }
   }
@@ -447,7 +563,7 @@ inline int main_driver(int argc, char **argv) {
   const int MB = pick_mb(o.mb);
   Blocks bk; bk.build(md, MB);
   std::vector<zc> G0; free_G(o.L, o.beta0, G0);
-  printf("# tvb %s V=%g symm=%d L=%d N=%d nv=%d MB=%d nb=%d W=%d batched=%d sync=%d nth=%d proc=%d\n", be_name().c_str(), o.V, o.symm, o.L, md.N, md.nv, MB,
+  printf("# tvb %s kmax=%d V=%g symm=%d L=%d N=%d nv=%d MB=%d nb=%d W=%d batched=%d sync=%d nth=%d proc=%d\n", be_name().c_str(), o.kmax, o.V, o.symm, o.L, md.N, md.nv, MB,
          bk.nb, o.W, o.batched, o.sync_each, o.nth, o.proc);
   fflush(stdout);
   printf("# proc %d initialised\n", o.proc);
@@ -523,8 +639,8 @@ inline int main_driver(int argc, char **argv) {
   be_sync();
   double tw = now_s() - t;
   const double ws = (double)o.npass * o.W;
-  printf("RESULT L=%d W=%d batched=%d sync=%d proc=%d MB=%d nb=%d wall=%.4f s per_walker_slice: total=%.3f ms dev=%.3f ms host=%.3f up=%.3f down=%.3f acc=%.3f\n",
-         o.L, o.W, o.batched, o.sync_each, o.proc, MB, bk.nb, tw, 1e3 * tw / ws, 1e3 * r.t_dev / ws, 1e3 * r.t_host / ws,
+  printf("RESULT kmax=%d L=%d W=%d batched=%d sync=%d proc=%d MB=%d nb=%d wall=%.4f s per_walker_slice: total=%.3f ms dev=%.3f ms host=%.3f up=%.3f down=%.3f acc=%.3f\n",
+         o.kmax, o.L, o.W, o.batched, o.sync_each, o.proc, MB, bk.nb, tw, 1e3 * tw / ws, 1e3 * r.t_dev / ws, 1e3 * r.t_host / ws,
          1e3 * r.t_up / ws, 1e3 * r.t_down / ws, (double)r.n_acc / std::max(1L, r.n_prop));
   return 0;
 }
