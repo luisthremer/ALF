@@ -325,6 +325,8 @@
              Calc_Fl(nf_reconst)=.False.
           endif
 
+           ! P2.20 (GPU vertex blocks): S0 of a type-4 field couples it to the same field on slices nt +- 1 only
+           S0_slice_local = .true.
         end Subroutine Ham_Set
 !--------------------------------------------------------------------
 !> @author

@@ -312,6 +312,8 @@
 #ifdef MPI
           Endif
 #endif
+           ! P2.20 (GPU vertex blocks): no S0 (S0_base = 1)
+           S0_slice_local = .true.
         end Subroutine Ham_Set
 
 !--------------------------------------------------------------------
