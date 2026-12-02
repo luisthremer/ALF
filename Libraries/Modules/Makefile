@@ -34,9 +34,24 @@ SHIMOBJ = linalg_sycl_shim.o
 BLKLIB = libalfsb.so
 endif
 
+# GPU=host: host reference backend of the native vertex-block kernel (P2.13, opt-in at run time)
+ifeq ($(strip $(ALF_GPU)),host)
+NVOBJS = alf_vxb_host.o
+endif
+
 # CUDA backend of linalg_mod (GPU=nvidia only)
 ifeq ($(strip $(ALF_GPU)),nvidia)
 SRCS += linalg_cuda_mod.F90
+# P2.13: native vertex-block kernel (alf_vxb_cuda.cu + alf_vxb_body.h), nvcc of the NVHPC SDK; arch from ALF_GPU_CC (cc80 -> sm_80)
+VXB_SM := $(shell echo "$(if $(ALF_GPU_CC),$(ALF_GPU_CC),cc80)" | sed -e 's/^cc\([0-9]*\).*/\1/')
+# nvcc: the one of the CUDA version named in ALF_GPU_CC (e.g. cc80,cuda12.6, the version of the link step), else nvcc on the
+# PATH, else the SDK's cuda/bin (the NVHPC containers put only compilers/bin on the PATH)
+NVHPC_BIN := $(dir $(shell command -v nvfortran 2>/dev/null || command -v pgfortran 2>/dev/null))
+VXB_CUDAV := $(shell echo "$(ALF_GPU_CC)" | sed -n -e 's/.*cuda\([0-9.]*\).*/\1/p')
+NVCC ?= $(firstword $(if $(VXB_CUDAV),$(wildcard $(NVHPC_BIN)../../cuda/$(VXB_CUDAV)/bin/nvcc)) $(shell command -v nvcc 2>/dev/null) \
+        $(wildcard $(NVHPC_BIN)../../cuda/bin/nvcc) $(wildcard $(NVHPC_BIN)../../cuda/*/bin/nvcc))
+# no nvcc: a stub (alf_vxb_none.c) that reports the native kernel as not built; the run uses the OpenMP block kernel
+NVOBJS = $(if $(NVCC),alf_vxb_cuda.o,alf_vxb_none.o)
 endif
 
 # GPU=amd (configure.sh exports ALF_GPU=amd): the HIP device path of linalg_mod (Fortran layer, C++ hipBLAS/hipSOLVER shim,
@@ -58,8 +73,15 @@ lib: $(LIB) libfakeintel.so $(BLKLIB)
 # OBJS and MODS are auto-generated into $(DEPSFILE) by gen_deps.py
 -include $(DEPSFILE)
 
-$(LIB): $(DEPSFILE) $(OBJS) $(SHIMOBJ) $(HIPOBJS)
-	ar -r $(LIB) $(OBJS) $(SHIMOBJ) $(HIPOBJS)
+$(LIB): $(DEPSFILE) $(OBJS) $(SHIMOBJ) $(HIPOBJS) $(NVOBJS)
+	ar -r $(LIB) $(OBJS) $(SHIMOBJ) $(HIPOBJS) $(NVOBJS)
+
+alf_vxb_none.o: alf_vxb_none.c
+	$(CC) -O2 -c $< -o $@
+alf_vxb_host.o: alf_vxb_host.cpp alf_vxb_body.h
+	$(CXX) -O2 -std=c++17 -fno-exceptions -c $< -o $@
+alf_vxb_cuda.o: alf_vxb_cuda.cu alf_vxb_body.h
+	$(NVCC) -O3 -std=c++17 -arch=sm_$(VXB_SM) -c $< -o $@
 
 alf_la_hip_shim.o: alf_la_hip_shim.cpp
 	g++ -O2 -std=c++17 -D__HIP_PLATFORM_AMD__ -I$(ROCM_INC) -c $< -o $@
@@ -103,8 +125,8 @@ linalg_sycl_shim.o: linalg_sycl_shim.cpp
 
 # SYCL kernels of the asynchronous block path (gpu_lowrank_mod): a shared library, because the device code of user SYCL kernels is
 # registered with the SYCL runtime only when the sycl driver links it (an ifx-linked object gives "No kernel named ... was found")
-libalfsb.so: linalg_sycl_blk.cpp
-	icpx -fsycl -fPIC -shared -O2 -std=c++17 $(ALF_SYCL_FLAGS) -I$(MKLROOT)/include $< -o $@ -qmkl -lmkl_sycl_blas
+libalfsb.so: linalg_sycl_blk.cpp alf_vxb_sycl.cpp alf_vxb_body.h
+	icpx -fsycl -fPIC -shared -O2 -std=c++17 $(ALF_SYCL_FLAGS) -I$(MKLROOT)/include linalg_sycl_blk.cpp alf_vxb_sycl.cpp -o $@ -qmkl -lmkl_sycl_blas
 
 entanglement_mod.o: entanglement_mod.F90
 	$(ALF_FC) -c $(shell echo $(ALF_FLAGS_MODULES) | sed 's| -pedantic||') $<
@@ -113,7 +135,7 @@ $(DEPSFILE): $(SRCS) $(DEPSGEN)
 	python3 $(DEPSGEN) $(SRCS) > $(DEPSFILE)
 
 clean: $(DEPSFILE)
-	rm -f $(OBJS) $(MODS) $(LIB) $(DEPSFILE) libfakeintel.so linalg_sycl_shim.o alf_la_hip_shim.o alf_hip_kernels.o alf_hip_qr.o libalfsb.so
+	rm -f $(OBJS) $(MODS) $(LIB) $(DEPSFILE) libfakeintel.so linalg_sycl_shim.o alf_la_hip_shim.o alf_hip_kernels.o alf_hip_qr.o libalfsb.so alf_vxb_cuda.o alf_vxb_host.o alf_vxb_none.o
 
 #unused modules: histograms histograms_v2 log_mesh natural_constants
 #unused, except for in Prog/FFA_Orginals/: precdef

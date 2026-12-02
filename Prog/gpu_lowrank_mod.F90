@@ -71,6 +71,7 @@ Module gpu_lowrank_mod
   Use QMC_runtime_var, only: get_Sequential_scheme
   Use lowrank_update_mod, only: Lowrank_current_N_delay, Lowrank_device_auto_std
   Use linalg_mod, only: la_zgemm
+  Use gpu_uprof_mod, only: up_tic, up_toc, UP_SB_BEGIN, UP_SB_END, UP_SB_FLUSH
 #if defined(ALF_LA_HIP)
   Use alf_hipk_mod, only: hk_enabled, hk_blk_gather, hk_blk_scale, hk_sub_flush_gather, hk_dly_gpp, hk_dly_wrap
 #endif
@@ -711,6 +712,7 @@ Contains
     Integer, intent(in) :: reason
     Integer :: nf_eff
     if (.not. inited .or. mode == LR_STD) return
+    call up_tic(UP_SB_FLUSH)
 #if defined(ALF_LA_ONEMKL)
     call ab_drain()
 #endif
@@ -718,6 +720,7 @@ Contains
     do nf_eff = 1, N_FL_eff
        call gpu_lr_flush(Calc_Fl_map(nf_eff), reason)
     enddo
+    call up_toc(UP_SB_FLUSH)
   end subroutine gpu_lr_flush_all
 
 !--------------------------------------------------------------------
@@ -2064,7 +2067,9 @@ Contains
 #endif
     if (.not. blk_open) then
        b = min(nd, abs(nlast - n) + 1)
+       call up_tic(UP_SB_BEGIN)
        call blk_begin(n, dv, b)
+       call up_toc(UP_SB_BEGIN)
     endif
     blk_a = abs(n - blk_v1) + 1
     if (wrap_first) call blk_wrap_vertex(n, t, 1)
@@ -2077,7 +2082,11 @@ Contains
     Logical, intent(in) :: wrap_after
     if (wrap_after) call blk_wrap_vertex(n, t, -1)
     blk_cnt = blk_cnt + 1
-    if (blk_cnt >= blk_b) call blk_end(t)
+    if (blk_cnt >= blk_b) then
+       call up_tic(UP_SB_END)
+       call blk_end(t)
+       call up_toc(UP_SB_END)
+    endif
   end subroutine gpu_lr_blk_leave
 
   Subroutine blk_wrap_vertex(n, t, dir)

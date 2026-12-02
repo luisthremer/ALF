@@ -84,6 +84,7 @@ Module gpu_update_mod
   Use gpu_lowrank_mod, only: gpu_lr_accept, gpu_lr_blk_enter, gpu_lr_blk_leave, gpu_lr_blockmode, gpu_lr_commit, &
        & gpu_lr_defer, gpu_lr_fast, gpu_lr_flush, gpu_lr_flush_all, gpu_lr_gpp, gpu_lr_mode, gpu_lr_site_ok, &
        & gpu_lr_step_down, gpu_lr_step_up, gpu_lr_wrap, gpu_lr_gen_ok, gpu_lr_gen_wrap, gpu_lr_gen_block, gpu_lr_gen_accept
+  Use gpu_uprof_mod, only: up_on, up_tic, up_toc, up_sync_toc, up_report, UP_HOP, UP_SEQ
   Use gpu_vxb_mod, only: gpu_vxb_on, gpu_vxb_pass, gpu_vxb_finalize
 
   Implicit none
@@ -350,6 +351,7 @@ Contains
 !> Called by Finalize_gpu before gpu_state_finalize; no-op if they were never allocated.
   Subroutine gpu_upd_finalize()
     Implicit none
+    call up_report()
     call gpu_vxb_finalize()
     if (allocated(G_st_d)) then
        !$omp target exit data map(delete: G_st_d)
@@ -818,6 +820,7 @@ Contains
     bm = gpu_lr_blockmode()
     NTAU1 = NTAU + 1
     call g_in(GR)
+    if (up_on()) call up_tic(UP_HOP)
     ! Wrap up with B(tau1)
     Do nf_eff = 1,N_FL_eff
        nf=Calc_Fl_map(nf_eff)
@@ -826,6 +829,8 @@ Contains
     Enddo
     ! G is at m = 0; the sequential range starts at m = Nt_sequential_start - 1 (KNOWN_ISSUES.md, H5)
     if (Nt_sequential_end >= Nt_sequential_start) call gpu_placegr(0, Nt_sequential_start-1, ntau1)
+    call up_sync_toc(UP_HOP)
+    call up_tic(UP_SEQ)
     ! P2.11: device vertex blocks (whole vertex update on the device, delayed rank-k update per block)
     vxb = (.not. glob_std) .and. gpu_vxb_on(.true., gpu_lr_mode())
     if (vxb) call gpu_vxb_pass(Nt_sequential_start, Nt_sequential_end, ntau1, 1, PHASE, Propose_S0)
@@ -873,6 +878,7 @@ Contains
        endif
     Enddo
     call gpu_lr_flush_all(2)                    ! delayed / submatrix: G_d must be current at the end of the slice
+    call up_sync_toc(UP_SEQ)
     m = 0
     if (Nt_sequential_end >= Nt_sequential_start) m = Nt_sequential_end
     if (N_Global_tau > 0) call gpu_random_update(m, ntau1, PHASE, N_Global_tau)
@@ -904,7 +910,10 @@ Contains
     if (N_Global_tau > 0) call gpu_random_update(m, ntau, PHASE, N_Global_tau)
     m1 = 0
     if (Nt_sequential_end >= Nt_sequential_start) m1 = Nt_sequential_end
+    if (up_on()) call up_tic(UP_HOP)
     call gpu_placegr(m, m1, ntau)
+    call up_sync_toc(UP_HOP)
+    call up_tic(UP_SEQ)
     vxb = (.not. glob_std) .and. gpu_vxb_on(.true., gpu_lr_mode())
     if (vxb) call gpu_vxb_pass(Nt_sequential_start, Nt_sequential_end, ntau, -1, PHASE, Propose_S0)
     Do n =  Nt_sequential_end, Nt_sequential_start, -1
@@ -952,6 +961,8 @@ Contains
        endif
     Enddo
     call gpu_lr_flush_all(2)                    ! delayed / submatrix: flush before the hopping wrap
+    call up_sync_toc(UP_SEQ)
+    call up_tic(UP_HOP)
     ! G is at m = Nt_sequential_start - 1; the hopping propagation needs m = 0 (KNOWN_ISSUES.md, H5)
     if (Nt_sequential_end >= Nt_sequential_start) call gpu_placegr(Nt_sequential_start-1, 0, ntau)
     Do nf_eff = 1,N_FL_eff
@@ -959,6 +970,7 @@ Contains
        call gpu_mmthl   (G_d(1,1,nf), Ndim, Ndim, nf, ntau)
        call gpu_mmthr_m1(G_d(1,1,nf), Ndim, Ndim, nf, ntau)
     enddo
+    call up_sync_toc(UP_HOP)
     call g_out(GR)
   end Subroutine gpu_wrapgrdo
 
