@@ -229,3 +229,98 @@ state, restart files).
   - the batched layout inside ALF;
   - an untimed ALF update split (section 4);
   - the bitwise check gemm_batch(batch 1) vs (batch W).
+
+## 7. P2.16b: maximum speed of the t-V update (test branch `rd/tv-max-speed`)
+
+Owner request (2026-12-02): push the prototype to the fastest update it can reach. Still R&D: stand-alone benchmark, nothing in
+ALF changed.
+
+### 7.1 What was added (options of `tvb_*`)
+
+- **`-kmax K`: block-level delayed flush.**
+  - Today every block ends with a rank-m GEMM over all of G (N^2 m flops, G read and written once per block).
+  - Instead, the block's change is split as $\Delta = \tilde C W + E_S Z$:
+    - $\tilde C$ = G(:,S) with rows S zeroed; W = K R with columns S replaced by A − 1;
+    - Z = new minus old rows S.
+  - $E_S Z$ is added to the rows S of $G_0$ at once (m × N). $\tilde C W$ is kept pending ($G = G_0 + U_p W_p$) and applied by
+    one GEMM of rank ≤ K when the next block would not fit, and at the end of the pass.
+  - Every later gather reads $G_0(:,S) + U_p W_p(:,S)$ and $G_0(S,:) + U_p(S,:) W_p$ (two small GEMMs).
+  - Fewer passes over G and longer GEMMs (k = K instead of m).
+- **`-fact 1`: K factors from the kernel** (with `-kmax`).
+  - The local kernel copy `rd/tv_batch/tvb_body.h` (= `alf_vxb_body.h` plus 15 lines) also writes the factors of
+    $K = X_o Y_t$: one column per accepted vertex and rank.
+  - The pending rank of a block is then 2 × (accepted vertices) instead of m. That is ~0.4 m at the measured acceptance, padded
+    to the largest over the walkers of a launch.
+  - The columns S are applied at once ($G_0(:,S) \mathrel{+}= \tilde C (A - 1)$).
+  - Costs one read-back of W integers per block.
+- **Wrap matrices on the device** (as ALF's `k_wmats`): upload only eta(old field), 16 KB instead of ~0.8 MB per walker and
+  pass. Host proposals run in parallel over the walkers (OpenMP), and there is one upload per array. Host plus upload fell from
+  ~1 ms to 0.02-0.3 ms per walker-slice.
+
+### 7.2 Correctness
+
+- **Mac (host backend), A30, Max 1550 (job 570126):** every variant (kmax 0 / 32 / 96 / 120 / 160 / 200 / 320 / 640, with and
+  without `-fact`) matches the vertex-by-vertex reference.
+  - Max scaled error ≤ 9e-14 on |G| ~ 1; accept flags identical.
+- **Batched vs unbatched per walker:**
+  - `-kmax`: bitwise on the Mac and the A30;
+  - `-fact`: to rounding only (≤ 4e-14). The padding to the largest rank of a launch moves the flush points of a walker.
+    Bitwise identity per chain would need per-walker pending offsets (pointer-array GEMM, not built).
+
+### 7.3 Results: update time per walker-slice (tile time)
+
+**Max 1550** (job 570127, one tile per L; production = 4 processes × 1 walker, 4 CCS, unbatched, measured in the same job):
+
+| L | production | 32 walkers/tile | 64 walkers/tile | 128 walkers/tile | best x |
+|---|---|---|---|---|---|
+| 16 | 6.59 | 1.06 (4×8, kmax 0) | 0.88 (4×16, kmax 0) | **0.75** (1×128, kmax 0) | **8.8x** (6.2x at 32/tile) |
+| 24 | 15.49 | 3.37 (4×8, kmax 120) | **2.94** (4×16, kmax 120) | 3.17 (1×128, kmax 0) | **5.3x** (4.6x) |
+| 32 | 31.08 | 9.42 (4×8, kmax 160) | **8.56** (4×16, kmax 160, fact) | 11.9 (1×128, kmax 0) | **3.6x** (3.3x) |
+| 40 | 62.19 | **23.11** (4×8, kmax 160, fact) | 23.11 (4×16, kmax 160, fact) | 37.5 (1×128, kmax 0) | **2.7x** (2.7x) |
+
+P2.16 (section 3.1) best was 1.15 / 3.50 / 11.84 / 37.45 at 32 walkers/tile. The new code is 1.0-1.6x faster on top of that.
+The gain comes from the device wrap matrices at small L and from the delayed flush (plus factors) at L ≥ 32.
+
+**A30** (one process, `results/a30_sweep_b.log`; baseline = 4 walkers one after another, unbatched):
+
+| L | unbatched | best batched (W, variant) | x |
+|---|---|---|---|
+| 16 | 12.60 | 0.74 (128, kmax 0) | **17x** |
+| 24 | 29.38 | 3.93 (128, kmax 160) | **7.5x** |
+| 32 | 62.77 | 14.49 (128, kmax 160, fact) | **4.3x** |
+| 40 | 126.85 | 43.23 (32, kmax 160, fact) | **2.9x** |
+
+### 7.4 What limits it now
+
+- **L ≤ 24.** The per-vertex latency of the block kernel: one work-group per walker, vertices strictly in sequence. Only more
+  concurrent walkers help (W = 64-128). The delayed flush costs more launches than it saves there.
+- **L ≥ 32.** The rank-update GEMMs (A30: 75 % of the time at ~6.5 TFLOP/s, nsys). Total flops are set by the sum of the
+  pending ranks per slice. `-fact` cuts that to the accepted vertices; padding to the largest rank in a launch gives part of it
+  back.
+- **Next levers, not built:**
+  - per-walker pending offsets with pointer-array GEMMs (no padding, no per-block read-back): estimated 10-25 % at L ≥ 32;
+  - overlapping the latency-bound kernel of one walker group with the GEMMs of another (streams / queues per group; on the Max
+    1550 the 4-CCS processes already do this);
+  - a faster block kernel per vertex (P2.13 territory).
+
+### 7.5 Node projection with these numbers (Max 1550, 32 walkers/tile, method of section 4)
+
+| L | GPU/CPU today | lower bound | upper bound |
+|---|---|---|---|
+| 16 | 0.24 | 0.44 | not measured |
+| 24 | 0.54 | 0.79 | 1.73 |
+| 32 | 0.82 | 0.94 | 1.88 |
+| 40 | 1.19 | 1.35 | not measured |
+
+- **Update share decides.** At L ≥ 32 the update is now 3-4x faster. Whether the node gains depends on how much of an ALF sweep
+  the update really is (section 4).
+- **The lower bound barely moves**, because it assigns everything the benchmark does not reproduce to the non-update part.
+
+### 7.6 Runs
+
+- **Max 1550:** jobs 570126 (variants), 570127 (tuning) -> `results/pvc_b_570126.log`, `results/pvc_c_570127.log`.
+- **A30:** under `flock ~/alf-gpu/gpu.lock` (`results/a30_sweep_b.log`). All machine use is in the central machine log.
+- **Not run:**
+  - Ltau = 1, H100;
+  - kmax tuned per L on the A30 beyond 80-640;
+  - more than 16 walkers per process at 4 processes per tile.
