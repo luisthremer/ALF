@@ -42,7 +42,6 @@ cores (4 ranks x 3 threads + runtime helper threads on 14 cores). Exclusive slic
 | w8t1 excl | 14545 | 10202 | 8210 | 7501 |
 | w4t3 excl, 2 compute streams per tile (`ZEX_NUMBER_OF_CCS=2`) | 10526 | 7791 | 6325 | 5804 |
 | w4t3 shared, 1 compute stream per tile | 5788 | 4097 | 3646 | 3310 |
-| w4t3 excl, shared | see above | | | |
 | `Sequential_scheme=delayed` (w4t3) | 2252 | 1989 | not finished in time | not finished |
 | `Sequential_scheme=submatrix` (w4t3) | 3514 | 2892 | not finished in time | not finished |
 
