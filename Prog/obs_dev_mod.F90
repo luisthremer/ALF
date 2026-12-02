@@ -57,7 +57,8 @@ Module obs_dev_mod
        &    obs_dev_kin, obs_dev_dens, obs_dev_copy, obs_dev_done, obs_dev_obser, obs_dev_obsert, obs_dev_hook, obs_dev_hook_t
 
   !> correlation kinds (Predefined_Obs routines): SpinMz fills three entries (SpinZ, SpinXY, SpinT)
-  Integer, Parameter, Public :: OD_GREEN = 1, OD_SPINSUN = 2, OD_DEN = 3, OD_SPINMZ = 4, OD_DIMER = 5
+  !> OD_DIMER and OD_COTUN (time-displaced only) use the bond table of obs_dev_bonds
+  Integer, Parameter, Public :: OD_GREEN = 1, OD_SPINSUN = 2, OD_DEN = 3, OD_SPINMZ = 4, OD_DIMER = 5, OD_COTUN = 6
   !> matrix element types of a Wick term: GRC(i,j,f) = delta_ij - G(j,i,f), GR(i,j,f) = G(i,j,f), none (one-body term)
   Integer, Parameter, Public :: OD_GRC = 0, OD_GR = 1, OD_NONE = -1
   !> target arrays
@@ -79,7 +80,7 @@ Module obs_dev_mod
   Logical, Public, Save :: od_set = .false.                  !< obs_dev_begin called
   Logical, Public, Save :: od_eq_done = .false., od_tau_done = .false.   !< the registered parts are complete
   Logical, Public, Save :: od_eq_rest = .false., od_tau_rest = .false.   !< Obser / ObserT run a remainder without G
-  Logical, Public, Save :: od_tau_dev = .false.             !< set by the backend: the registered tau parts are measured on the device
+  Logical, Public, Save :: od_tau_dev = .false.             !< set by the backend only while it calls ObserT for the remainder
   Character (len=200), Public, Save :: od_reason = 'model has no device measurement description (obs_dev_mod)'
   Integer, Public, Save :: od_N = 0, od_Norb = 0, od_Ndim = 0, od_NFL = 0, od_NSUN = 0
   Integer, Allocatable, Public, Save :: od_inv(:,:)          !< Invlist(1:N, 1:Norb)
@@ -88,6 +89,10 @@ Module obs_dev_mod
   Integer, Public, Save :: od_neq = 0, od_ntau = 0
   Integer, Public, Save :: od_eq_kind(OD_MAXC) = 0, od_eq_obs(3,OD_MAXC) = 0
   Integer, Public, Save :: od_tau_kind(OD_MAXC) = 0, od_tau_obs(3,OD_MAXC) = 0
+  ! orbitals of the observable's unit cell (default: all orbitals of the model, in order): od_*_orbs(1:od_*_norb(r), r)
+  Integer, Parameter, Public :: OD_MAXO = 64
+  Integer, Public, Save :: od_eq_norb(OD_MAXC) = 0, od_eq_orbs(OD_MAXO,OD_MAXC) = 0
+  Integer, Public, Save :: od_tau_norb(OD_MAXC) = 0, od_tau_orbs(OD_MAXO,OD_MAXC) = 0
   ! bond table of the dimer correlation: od_bond(I, nb, 1:2) = the two Ndim indices of bond nb of unit cell I
   Integer, Allocatable, Public, Save :: od_bond(:,:,:)
   ! Wick terms
@@ -138,28 +143,51 @@ Contains
   End Subroutine obs_dev_begin
 
 !> @brief Obs_eq(k1) (and k2, k3 for SpinMz: SpinZ, SpinXY, SpinT) is the predefined equal-time correlation of this kind.
-  Subroutine obs_dev_eq(kind, k1, k2, k3)
+!> @param[in] orbs optional: the observable's unit cell is these orbitals of the model (List of the Predefined_Obs call restricted
+!> to them, e.g. the c orbitals of the Kondo model); default all orbitals.  Not used by the bond kinds.
+  Subroutine obs_dev_eq(kind, k1, k2, k3, orbs)
     Implicit none
     Integer, intent(in) :: kind, k1
-    Integer, intent(in), optional :: k2, k3
+    Integer, intent(in), optional :: k2, k3, orbs(:)
     if (.not. od_set) return
     od_neq = od_neq + 1
     od_eq_kind(od_neq) = kind; od_eq_obs(:,od_neq) = 0; od_eq_obs(1,od_neq) = k1
     if (present(k2)) od_eq_obs(2,od_neq) = k2
     if (present(k3)) od_eq_obs(3,od_neq) = k3
+    call set_orbs(od_eq_norb(od_neq), od_eq_orbs(:,od_neq), orbs)
   End Subroutine obs_dev_eq
 
-!> @brief Obs_tau(k1) (k2, k3 for SpinMz) is the predefined time-displaced correlation of this kind.
-  Subroutine obs_dev_tau(kind, k1, k2, k3)
+!> @brief Obs_tau(k1) (k2, k3 for SpinMz) is the predefined time-displaced correlation of this kind (orbs: as obs_dev_eq).
+  Subroutine obs_dev_tau(kind, k1, k2, k3, orbs)
     Implicit none
     Integer, intent(in) :: kind, k1
-    Integer, intent(in), optional :: k2, k3
+    Integer, intent(in), optional :: k2, k3, orbs(:)
     if (.not. od_set) return
     od_ntau = od_ntau + 1
     od_tau_kind(od_ntau) = kind; od_tau_obs(:,od_ntau) = 0; od_tau_obs(1,od_ntau) = k1
     if (present(k2)) od_tau_obs(2,od_ntau) = k2
     if (present(k3)) od_tau_obs(3,od_ntau) = k3
+    call set_orbs(od_tau_norb(od_ntau), od_tau_orbs(:,od_ntau), orbs)
   End Subroutine obs_dev_tau
+
+  Subroutine set_orbs(norb, list, orbs)
+    Implicit none
+    Integer, intent(out) :: norb, list(:)
+    Integer, intent(in), optional :: orbs(:)
+    Integer :: no
+    list = 0
+    if (present(orbs)) then
+       norb = min(size(orbs), OD_MAXO); list(1:norb) = orbs(1:norb)
+    else
+       norb = min(od_Norb, OD_MAXO)
+       do no = 1, norb
+          list(no) = no
+       enddo
+    endif
+    if (any(list(1:norb) < 1) .or. any(list(1:norb) > od_Norb) .or. od_Norb > OD_MAXO) then
+       od_set = .false.; od_reason = 'orbital list of a correlation out of range'
+    endif
+  End Subroutine set_orbs
 
 !> @brief Bond table of OD_DIMER: bond(I, nb, 1:2) are the Ndim indices of the two ends of bond nb of unit cell I
 !> (Predefined_Obs_dimer_eq(bond(I,nb,1), bond(I,nb,2), bond(J,nb2,1), bond(J,nb2,2)) into Obs_Latt(imj(I,J),1,nb,nb2)).

@@ -633,9 +633,9 @@
 
 !--------------------------------------------------------------------
 !> @brief
-!> P2.18: what Obser measures, for a device backend (obs_dev_mod): Green, SpinSUN, Den and the c-f dimer correlation, the
-!> scalars as Wick terms (the same expressions as Obser).  ObserT (Green of the c orbitals, cotunneling, tau dimer) has no
-!> generic device kernel: it stays the host ObserT.
+!> P2.18: what Obser and ObserT measure, for a device backend (obs_dev_mod): Green, SpinSUN, Den and the c-f dimer correlation,
+!> the scalars as Wick terms (the same expressions as Obser); tau: Green of the c orbitals (List_c), SpinSUN, Den, cotunneling
+!> and dimer of the c-f bonds.
 !--------------------------------------------------------------------
         Subroutine Obs_dev_describe()
           Implicit none
@@ -686,7 +686,12 @@
           Enddo
           Call obs_dev_bonds(bond)
           Call obs_dev_eq(OD_DIMER, 4)
-          Call obs_dev_done(.true., .false., reason='Kondo ObserT: Green of the c orbitals, cotunneling and tau dimer')
+          If (allocated(Obs_tau)) then
+             Call obs_dev_tau(OD_GREEN, 1, orbs=(/ (no, no = 1, nh) /))
+             Call obs_dev_tau(OD_SPINSUN, 2); Call obs_dev_tau(OD_DEN, 3)
+             Call obs_dev_tau(OD_COTUN, 4); Call obs_dev_tau(OD_DIMER, 5)
+          Endif
+          Call obs_dev_done(.true., .true.)
         End Subroutine Obs_dev_describe
 
 !--------------------------------------------------------------------

@@ -90,6 +90,7 @@ Module gpu_tau_mod
   Use gpu_stab_mod, only: k_rowscale_d
 #endif
   Use gpu_obs_mod, only: gpu_obs_tau_active, gpu_obs_tau_measure
+  Use obs_dev_mod, only: od_tau_rest, od_tau_dev
   Implicit none
 
   Private
@@ -299,6 +300,7 @@ Contains
        call tau_host_obs(0, walker%PHASE, .false.)
     else
        call gpu_obs_tau_measure(0, GT0_d, G0T_d, G00_d, GTT_d, walker%PHASE, Mc_step_Weight, .false.)
+       call tau_rest(0, walker%PHASE)
     endif
     g00_same = .true.                              ! G00 changes only in CGR2_2: its symmetrised copy is reused until then
     NST = 1
@@ -309,6 +311,7 @@ Contains
           call tau_host_obs(NT1, walker%PHASE, g00_same)
        else
           call gpu_obs_tau_measure(NT1, GT0_d, G0T_d, G00_d, GTT_d, walker%PHASE, Mc_step_Weight, g00_same)
+          call tau_rest(NT1, walker%PHASE)
        endif
        g00_same = .true.
        if (walker%Stab_nt(NST) == NT1) then
@@ -386,6 +389,20 @@ Contains
        call ham%OBSERT(nt, GT0_d, G0T_d, G00_d, GTT_d, Phase, w)
     endif
   end subroutine tau_host_obs
+
+!> P2.18: the remainder of ObserT that reads no Green function (obs_dev_mod, od_tau_rest), after the device tau measurement of
+!> slice nt; obs_dev_obsert() is .true. only during this call (the matrices passed are not read).
+  Subroutine tau_rest(nt, Phase)
+    Implicit none
+    Integer, intent(in) :: nt
+    Complex (Kind=Kind(0.d0)), intent(in) :: Phase
+    Real (Kind=Kind(0.d0)) :: w
+    if (.not. od_tau_rest) return
+    w = 1.d0
+    od_tau_dev = .true.
+    call ham%OBSERT(nt, GT0_d, G0T_d, G00_d, GTT_d, Phase, w)
+    od_tau_dev = .false.
+  end subroutine tau_rest
 
 !> Start of the pass: G00 = GT0 = GTT = G, G0T = -(1 - G) (TAU_M, tau = 0), from G_d on the device.
   Subroutine tau_begin(GR)

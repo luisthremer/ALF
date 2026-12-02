@@ -71,7 +71,8 @@ Module gpu_obs_mod
   Use obs_dev_mod, only: obs_dev_hook, od_set, od_eq_done, od_tau_done, od_tau_dev, od_reason, od_N, od_Norb, od_Ndim, &
        &                 od_NFL, od_NSUN, od_inv, od_imj, od_neq, od_ntau, od_eq_kind, od_eq_obs, od_tau_kind, od_tau_obs, &
        &                 od_bond, od_ntg, od_nt, od_tg_typ, od_tg_a, od_tg_b, od_tg_c, od_tg_const, od_t_tg, od_t_e, od_t_c, &
-       &                 OD_GREEN, OD_SPINSUN, OD_DEN, OD_SPINMZ, OD_DIMER, OD_T_SCAL
+       &                 od_eq_norb, od_eq_orbs, od_tau_norb, od_tau_orbs, &
+       &                 OD_GREEN, OD_SPINSUN, OD_DEN, OD_SPINMZ, OD_DIMER, OD_COTUN, OD_T_SCAL
 #if defined(ALF_LA_HIP)
   Use alf_hipk_mod, only: hk_enabled, hk_corr
 #endif
@@ -120,6 +121,11 @@ Module gpu_obs_mod
   ! tau correlations, the same for Obs_tau
   Integer, Save :: o_ntr = 0, o_ntacc = 0, o_tk(32) = 0, o_ts(32) = 0, o_tsobs(96) = 0
   Integer, Allocatable, Save :: o_inv(:,:), o_jc(:,:), o_bond(:,:,:)
+  ! per registration rr (equal time: rr = r, tau: rr = o_ncr + r): orbitals of the observable's unit cell o_nor(rr) and the
+  ! Ndim index o_invr(I, no, rr) of its orbital no in unit cell I; o_idm(rr): the identity map (all orbitals in order)
+  Integer, Save :: o_nor(64) = 0
+  Logical, Save :: o_idm(64) = .false.
+  Integer, Allocatable, Save :: o_invr(:,:,:)
   ! Wick terms in CSR by target: terms tp(t) .. tp(t+1)-1 of target t; te(1:8,k) = i1, j1, f1, y1, i2, j2, f2, y2
   Integer, Save :: o_ntg = 0, o_nterm = 0
   Integer, Allocatable, Save :: tp(:), te(:,:), tg_typ(:), tg_a(:), tg_b(:), tg_c(:)
@@ -143,6 +149,7 @@ Contains
 
 !> '' if the correlation kind can be measured on the device for this model (tau: time-displaced), else the reason
   Function kind_check(kind, tau) result(r)
+    ! (bond kinds use o_bond; the others the orbital table of their registration)
     Implicit none
     Integer, intent(in) :: kind
     Logical, intent(in) :: tau
@@ -154,13 +161,13 @@ Contains
        if (od_NFL /= 1) r = 'SpinSUN needs N_FL = 1'
     case (OD_SPINMZ)
        if (od_NFL /= 2) r = 'SpinMz needs N_FL = 2'
-    case (OD_DIMER)
-       if (tau) then
-          r = 'tau dimer correlation has no device kernel'
+    case (OD_DIMER, OD_COTUN)
+       if (kind == OD_COTUN .and. .not. tau) then
+          r = 'cotunneling is a time-displaced correlation'
        elseif (od_NFL /= 1 .or. od_NSUN /= 2) then
-          r = 'dimer correlation needs N_FL = 1 and N_SUN = 2'
+          r = 'dimer / cotunneling correlation needs N_FL = 1 and N_SUN = 2'
        elseif (.not. allocated(od_bond)) then
-          r = 'dimer correlation without a bond table'
+          r = 'dimer / cotunneling correlation without a bond table'
        endif
     case default
        r = 'unknown correlation kind'
@@ -245,6 +252,24 @@ Contains
        do s = 1, n_out(o_ck(r))
           o_nacc = o_nacc + 1; o_sobs(o_nacc) = od_eq_obs(s,r)
        enddo
+    enddo
+    ! orbital tables of all registrations (equal time, then tau)
+    allocate(o_invr(o_N, o_Norb, max(o_ncr + od_ntau, 1)))
+    o_invr = 1
+    do r = 1, o_ncr + od_ntau
+       if (r <= o_ncr) then
+          o_nor(r) = od_eq_norb(r)
+          do s = 1, o_nor(r)
+             o_invr(:,s,r) = o_inv(:,od_eq_orbs(s,r))
+          enddo
+          o_idm(r) = (o_nor(r) == o_Norb) .and. all(od_eq_orbs(1:o_nor(r),r) == (/ (s, s = 1, o_nor(r)) /))
+       else
+          o_nor(r) = od_tau_norb(r-o_ncr)
+          do s = 1, o_nor(r)
+             o_invr(:,s,r) = o_inv(:,od_tau_orbs(s,r-o_ncr))
+          enddo
+          o_idm(r) = (o_nor(r) == o_Norb) .and. all(od_tau_orbs(1:o_nor(r),r-o_ncr) == (/ (s, s = 1, o_nor(r)) /))
+       endif
     enddo
     ! Wick terms: CSR by target (stable: the order of registration within a target)
     o_ntg = od_ntg; o_nterm = od_nt
@@ -336,7 +361,6 @@ Contains
     else
        o_active = .true.
        obs_dev_hook => obs_hook
-       od_tau_dev = o_tau
        write(line,'(A,I0,A,I0,A,L1,A,I0,A,I0,A,I0,A,L1,A)') 'GPU observables (step 1e): DEVICE (N_FL ', o_NFL, ', N_SUN ', o_NSUN, &
             & ', Symm ', Symm, ', correlations ', o_nacc, ', Wick targets ', o_ntg, ', terms ', o_nterm, ', tau-resolved ', o_tau, &
             & '; P2.18 general layer)'
@@ -404,7 +428,7 @@ Contains
     acc = (0.d0, 0.d0); acc0 = (0.d0, 0.d0)
     if (o_fault) tcf = tcf*(1.d0 + 1.d-3)       ! negative control ALF_GPU_FAULT=obs
     ! one-time upload of the constant tables and the zeroed accumulators
-    !$omp target enter data map(to: o_inv, o_jc, o_bond, tp, te, tcf, tconst, acc_tg, acc, acc0)
+    !$omp target enter data map(to: o_inv, o_invr, o_jc, o_bond, tp, te, tcf, tconst, acc_tg, acc, acc0)
     o_dev = .true.
   End Subroutine alloc_dev
 
@@ -485,7 +509,7 @@ Contains
     do r = 1, o_ncr
        ! host Predefined_Obs_eq_SpinMz_measure measures only N_SUN = 1 (it just counts otherwise)
        if (o_ck(r) == OD_SPINMZ .and. o_NSUN /= 1) cycle
-       call k_corr(o_cs(r), o_ck(r), o_N, o_Norb, nfl, dble(o_NSUN), sq3, wr, wi, nd, Gm)
+       call k_corr(o_cs(r), o_ck(r), r, o_N, o_nor(r), nfl, dble(o_NSUN), sq3, wr, wi, nd, Gm)
     enddo
   End Subroutine measure_on
 
@@ -550,9 +574,9 @@ Contains
 #endif
 
   !> equal-time correlators of kind kind_k into acc(:,:,:,:,k..)
-  Subroutine k_corr(k, kind_k, N, Norb, NFL, ns, sq3, wr, wi, nd, Gm)
+  Subroutine k_corr(k, kind_k, rr, N, Norb, NFL, ns, sq3, wr, wi, nd, Gm)
     Implicit none
-    Integer, intent(in) :: k, kind_k, N, Norb, NFL, nd
+    Integer, intent(in) :: k, kind_k, rr, N, Norb, NFL, nd
     Real (Kind=Kind(0.d0)), intent(in) :: ns, sq3, wr, wi
     Complex (Kind=Kind(0.d0)), intent(in) :: Gm(nd,nd,NFL)
     Integer :: m, imj, no, no2, I, J, i1, j1, nf
@@ -590,13 +614,13 @@ Contains
        return
     endif
 #if defined(ALF_LA_HIP)
-    if (hk_enabled() .and. o_nd2 == Norb) then
+    if (hk_enabled() .and. o_nd2 == Norb .and. o_idm(rr)) then
        call hk_corr(kind_k, k, N, Norb, NFL, ns, sq3, wr, wi, nd, Gm, o_jc, o_inv, acc, acc0)
        return
     endif
 #endif
 #if defined(ALF_LA_ONEMKL)
-    if (o_corr_sycl .and. o_nd2 == Norb) then
+    if (o_corr_sycl .and. o_nd2 == Norb .and. o_idm(rr)) then
        call sb_corr(kind_k, k, N, Norb, NFL, ns, sq3, wr, wi, nd, Gm, o_jc, o_inv, acc, acc0)
        return
     endif
@@ -608,7 +632,7 @@ Contains
           s1 = (0.d0, 0.d0)
           !$omp parallel do private(I,J,i1,j1,nf,z,a) reduction(+:s1)
           do I = 1, N
-             J = o_jc(I,imj); i1 = o_inv(I,no); j1 = o_inv(J,no2)
+             J = o_jc(I,imj); i1 = o_invr(I,no,rr); j1 = o_invr(J,no2,rr)
              z = (0.d0, 0.d0)
              do nf = 1, NFL
                 a = -Gm(j1,i1,nf); if (i1 == j1) a = a + (1.d0, 0.d0)
@@ -626,7 +650,7 @@ Contains
           s1 = (0.d0, 0.d0)
           !$omp parallel do private(I,J,i1,j1,a) reduction(+:s1)
           do I = 1, N
-             J = o_jc(I,imj); i1 = o_inv(I,no); j1 = o_inv(J,no2)
+             J = o_jc(I,imj); i1 = o_invr(I,no,rr); j1 = o_invr(J,no2,rr)
              a = -Gm(j1,i1,1); if (i1 == j1) a = a + (1.d0, 0.d0)
              s1 = s1 + a*Gm(i1,j1,1)*ns
           enddo
@@ -640,7 +664,7 @@ Contains
           s1 = (0.d0, 0.d0)
           !$omp parallel do private(I,J,i1,j1,nf,z,zi,zj,a) reduction(+:s1)
           do I = 1, N
-             J = o_jc(I,imj); i1 = o_inv(I,no); j1 = o_inv(J,no2)
+             J = o_jc(I,imj); i1 = o_invr(I,no,rr); j1 = o_invr(J,no2,rr)
              zi = (0.d0, 0.d0); zj = (0.d0, 0.d0); z = (0.d0, 0.d0)
              do nf = 1, NFL
                 zi = zi + ((1.d0, 0.d0) - Gm(i1,i1,nf))
@@ -658,7 +682,7 @@ Contains
           zs0 = (0.d0, 0.d0)
           !$omp parallel do private(I,i1,zi,nf) reduction(+:zs0)
           do I = 1, N
-             i1 = o_inv(I,no); zi = (0.d0, 0.d0)
+             i1 = o_invr(I,no,rr); zi = (0.d0, 0.d0)
              do nf = 1, NFL
                 zi = zi + ((1.d0, 0.d0) - Gm(i1,i1,nf))
              enddo
@@ -674,7 +698,7 @@ Contains
           s1 = (0.d0, 0.d0); s2 = (0.d0, 0.d0); s3 = (0.d0, 0.d0)
           !$omp parallel do private(I,J,i1,j1,zxy,zz,a,b,zi,zj) reduction(+:s1,s2,s3)
           do I = 1, N
-             J = o_jc(I,imj); i1 = o_inv(I,no); j1 = o_inv(J,no2)
+             J = o_jc(I,imj); i1 = o_invr(I,no,rr); j1 = o_invr(J,no2,rr)
              a = -Gm(j1,i1,1); if (i1 == j1) a = a + (1.d0, 0.d0)      ! GRC(I1,J1,1)
              b = -Gm(j1,i1,2); if (i1 == j1) b = b + (1.d0, 0.d0)      ! GRC(I1,J1,2)
              zxy = a*Gm(i1,j1,2) + b*Gm(i1,j1,1)
@@ -695,7 +719,7 @@ Contains
           zs0 = (0.d0, 0.d0)
           !$omp parallel do private(I,i1,zi) reduction(+:zs0)
           do I = 1, N
-             i1 = o_inv(I,no)
+             i1 = o_invr(I,no,rr)
              zi = ((1.d0, 0.d0) - Gm(i1,i1,2)) - ((1.d0, 0.d0) - Gm(i1,i1,1))
              zs0 = zs0 + zi
           enddo
@@ -726,7 +750,15 @@ Contains
           endif
        enddo
     enddo
-    dimer_n2 = (1.0 - 2.0*G(1,3)*G(3,1) + G(2,2)*(-2.0 + 4.0*G(1,3)*G(3,1)) - 2.0*G(3,3) -  &
+    dimer_n2 = dimer_poly(G)
+  end function dimer_n2
+
+!> The N_FL = 1, N_SUN = 2 polynomial of Predefined_Obs_dimer_eq / Predefined_Obs_dimer_tau in the 4 x 4 matrix G of the routines
+  Complex (Kind=Kind(0.d0)) function dimer_poly(G)
+    Implicit none
+    !$omp declare target
+    Complex (Kind=Kind(0.d0)), intent(in) :: G(4,4)
+    dimer_poly = (1.0 - 2.0*G(1,3)*G(3,1) + G(2,2)*(-2.0 + 4.0*G(1,3)*G(3,1)) - 2.0*G(3,3) -  &
          &  2.0*G(1,4)*G(4,1) + 4.0*G(2,2)*(G(3,3) + G(1,4)*G(4,1)) +                   &
          &  2.0*(2.0*G(1,4)*G(3,3)*G(4,1) - 4.0*G(1,4)*G(2,2)*G(3,3)*G(4,1) -           &
          &  4.0*G(1,4)*G(2,1)*G(4,2) - G(2,4)*G(4,2) +                                  &
@@ -747,7 +779,49 @@ Contains
          &  2.0*G(2,2)*(1.0 - 8.0*G(3,4)*G(4,3) - 2.0*G(4,4) + G(3,3)*(-2.0+4.0*G(4,4)))+ &
          &  2.0*(4.0*(G(2,4)*G(3,2) + G(3,4))*G(4,3) - 2.0*G(3,3)*G(4,4) +                &
          &  G(2,3)*(G(3,2) + 4.0*G(3,4)*G(4,2) - 2.0*G(3,2)*G(4,4)))))/4.0
-  end function dimer_n2
+  end function dimer_poly
+
+!> Predefined_Obs_dimer_tau(i,m,j,n) for N_FL = 1, N_SUN = 2 on the device (the G of the routine, then dimer_poly)
+  Complex (Kind=Kind(0.d0)) function dimer_tau_n2(i, m, j, n, nd, GT0, G0T, G00, GTT)
+    Implicit none
+    !$omp declare target
+    Integer, intent(in) :: i, m, j, n, nd
+    Complex (Kind=Kind(0.d0)), intent(in) :: GT0(nd,nd,1), G0T(nd,nd,1), G00(nd,nd,1), GTT(nd,nd,1)
+    Complex (Kind=Kind(0.d0)) :: G(4,4), zmi, zjn
+    zmi = (0.d0, 0.d0); if (m == i) zmi = (1.d0, 0.d0)
+    zjn = (0.d0, 0.d0); if (j == n) zjn = (1.d0, 0.d0)
+    G(1,1) = 1.d0 - GTT(i,i,1); G(1,2) = zmi - GTT(m,i,1); G(1,3) = - G0T(j,i,1);        G(1,4) = - G0T(n,i,1)
+    G(2,1) = - GTT(i,m,1);      G(2,2) = 1.d0 - GTT(m,m,1); G(2,3) = - G0T(j,m,1);        G(2,4) = - G0T(n,m,1)
+    G(3,1) = - GT0(i,j,1);      G(3,2) = - GT0(m,j,1);     G(3,3) = 1.d0 - G00(j,j,1); G(3,4) = zjn - G00(n,j,1)
+    G(4,1) = - GT0(i,n,1);      G(4,2) = - GT0(m,n,1);     G(4,3) = - G00(j,n,1);      G(4,4) = 1.d0 - G00(n,n,1)
+    dimer_tau_n2 = dimer_poly(G)
+  end function dimer_tau_n2
+
+!> Predefined_Obs_Cotunneling(i_c, i_f, j_c, j_f) for N_FL = 1, N_SUN = 2 on the device (the same expression)
+  Complex (Kind=Kind(0.d0)) function cotun_n2(ic, jf_, jc, jf, nd, GT0, G0T, G00, GTT)
+    Implicit none
+    !$omp declare target
+    Integer, intent(in) :: ic, jf_, jc, jf, nd
+    Complex (Kind=Kind(0.d0)), intent(in) :: GT0(nd,nd,1), G0T(nd,nd,1), G00(nd,nd,1), GTT(nd,nd,1)
+    Complex (Kind=Kind(0.d0)) :: G(3,3)
+    Integer :: i_f
+    i_f = jf_                                  ! (i_c, i_f) = the bond of unit cell I, (jc, jf) the one of J
+    G(1,1) = 1.d0 - GTT(i_f,i_f,1); G(1,2) = - G0T(jc,i_f,1);  G(1,3) = - G0T(jf,i_f,1)
+    G(2,1) = - GTT(i_f,ic,1);       G(2,2) = - G0T(jc,ic,1);   G(2,3) = - G0T(jf,ic,1)
+    G(3,1) = - GT0(i_f,jf,1);       G(3,2) = - G00(jc,jf,1);   G(3,3) = 1.d0 - G00(jf,jf,1)
+    cotun_n2 = (32.0*(1.*G(1,1)*G(2,3)*G(3,2) + 1.*G(1,2)*G(2,1)*G(3,3))  + &
+         &    2.0*((-25.*G(1,3)*G(2,2) - 20.*G(1,2)*G(2,3))*G(3,1)  + &
+         &       (-48.*G(1,3)*G(2,1) - 95.*G(1,1)*G(2,3))*G(3,2)    + &
+         &       (-84.*G(1,2)*G(2,1) - 21.5*G(1,1)*G(2,2))*G(3,3))  + &
+         &    8.0*(2*(-4.*G(1,3)*G(2,1) - 10.*G(1,1)*G(2,3))*G(3,2) + &
+         &       (-19.*G(1,2)*G(2,1) - 1.5*G(1,1)*G(2,2))*G(3,3))   + &
+         &    2.0*(9.*(1.*G(1,3)*G(2,2) + 1.*G(1,2)*G(2,3))*G(3,1)  + &
+         &       (9.*G(1,3)*G(2,1) + 21.*G(1,1)*G(2,3))*G(3,2)      + &
+         &       (18.*G(1,2)*G(2,1) + 7.5*G(1,1)*G(2,2))*G(3,3))    + &
+         &    4.0*((5.*G(1,3)*G(2,2) + 4.*G(1,2)*G(2,3))*G(3,1)     + &
+         &       (40.*G(1,3)*G(2,1) + 69.*G(1,1)*G(2,3))*G(3,2)     + &
+         &       (63.*G(1,2)*G(2,1) + 10.*G(1,1)*G(2,2))*G(3,3)))/4.
+  end function cotun_n2
 
 
 !--------------------------------------------------------------------
@@ -818,11 +892,12 @@ Contains
        o_tdev = .false.
     endif
     if (o_dev) then
-       !$omp target exit data map(delete: o_inv, o_jc, o_bond, tp, te, tcf, tconst, acc_tg, acc, acc0)
+       !$omp target exit data map(delete: o_inv, o_invr, o_jc, o_bond, tp, te, tcf, tconst, acc_tg, acc, acc0)
        deallocate(acc, acc0)
        o_dev = .false.
     endif
     if (allocated(o_inv)) deallocate(o_inv)
+    if (allocated(o_invr)) deallocate(o_invr)
     if (allocated(o_jc)) deallocate(o_jc)
     if (allocated(o_bond)) deallocate(o_bond)
     if (allocated(tp)) deallocate(tp, te, tcf, tconst, acc_tg, tg_typ, tg_a, tg_b, tg_c)
@@ -886,21 +961,21 @@ Contains
           call symm_apply(o_Ndim, GTT(1,1,nf), Ts(1,1,nf,4), nf)
        enddo
        do r = 1, o_ntr
-          call k_tcorr(o_ts(r), o_tk(r), nt, wr, wi, o_N, o_Norb, o_NFL, o_NSUN, o_Ndim, &
+          call k_tcorr(o_ts(r), o_tk(r), o_ncr + r, nt, wr, wi, o_N, o_nor(o_ncr + r), o_NFL, o_NSUN, o_Ndim, &
                & Ts(1,1,1,1), Ts(1,1,1,2), Ts(1,1,1,3), Ts(1,1,1,4))
        enddo
     else
        do r = 1, o_ntr
-          call k_tcorr(o_ts(r), o_tk(r), nt, wr, wi, o_N, o_Norb, o_NFL, o_NSUN, o_Ndim, GT0, G0T, G00, GTT)
+          call k_tcorr(o_ts(r), o_tk(r), o_ncr + r, nt, wr, wi, o_N, o_nor(o_ncr + r), o_NFL, o_NSUN, o_Ndim, GT0, G0T, G00, GTT)
        enddo
     endif
   End Subroutine gpu_obs_tau_measure
 
 
   !> time-displaced correlators of kind kind_k at slice nt into tacc(:,nt+1,:,:,k..)
-  Subroutine k_tcorr(k, kind_k, nt, wr, wi, N, Norb, NFL, NSUN, nd, GT0, G0T, G00, GTT)
+  Subroutine k_tcorr(k, kind_k, rr, nt, wr, wi, N, Norb, NFL, NSUN, nd, GT0, G0T, G00, GTT)
     Implicit none
-    Integer, intent(in) :: k, kind_k, nt, N, Norb, NFL, NSUN, nd
+    Integer, intent(in) :: k, kind_k, rr, nt, N, Norb, NFL, NSUN, nd
     Real (Kind=Kind(0.d0)), intent(in) :: wr, wi
     Complex (Kind=Kind(0.d0)), intent(in) :: GT0(nd,nd,NFL), G0T(nd,nd,NFL), G00(nd,nd,NFL), GTT(nd,nd,NFL)
     Integer :: m, imj, no, no2, I, J, i1, j1, nf, it
@@ -909,6 +984,38 @@ Contains
 
     it = nt + 1
     ns = dble(NSUN); rn = 1.d0/dble(NFL); sq3 = sqrt(3.d0)
+    if (kind_k == OD_DIMER .or. kind_k == OD_COTUN) then      ! bond kinds (N_FL = 1, N_SUN = 2): OpenMP kernel on every backend
+       !$omp target teams distribute private(imj,no,no2,s1)
+       do m = 0, N*o_nb*o_nb - 1
+          imj = mod(m,N) + 1; no = mod(m/N,o_nb) + 1; no2 = m/(N*o_nb) + 1
+          s1 = (0.d0, 0.d0)
+          !$omp parallel do private(I,J) reduction(+:s1)
+          do I = 1, N
+             J = o_jc(I,imj)
+             if (kind_k == OD_DIMER) then
+                s1 = s1 + dimer_tau_n2(o_bond(I,no,1), o_bond(I,no,2), o_bond(J,no2,1), o_bond(J,no2,2), nd, GT0, G0T, G00, GTT)
+             else
+                s1 = s1 + cotun_n2(o_bond(I,no,1), o_bond(I,no,2), o_bond(J,no2,1), o_bond(J,no2,2), nd, GT0, G0T, G00, GTT)
+             endif
+          enddo
+          !$omp end parallel do
+          tacc(imj,it,no,no2,k) = tacc(imj,it,no,no2,k) + s1*cmplx(wr,wi,kind(0.d0))
+       enddo
+       if (kind_k == OD_DIMER) then    ! Latt0: Predefined_Obs_dimer0_eq on GTT
+          !$omp target teams distribute private(I,i1,j1,zs0)
+          do no = 1, o_nb
+             zs0 = (0.d0, 0.d0)
+             !$omp parallel do private(I,i1,j1) reduction(+:zs0)
+             do I = 1, N
+                i1 = o_bond(I,no,1); j1 = o_bond(I,no,2)
+                zs0 = zs0 + ns*((0.5d0 - GTT(i1,i1,1))*(0.5d0 - GTT(j1,j1,1))) + (ns*ns)*((0.d0,0.d0) - GTT(j1,i1,1))*GTT(i1,j1,1)
+             enddo
+             !$omp end parallel do
+             tacc0(no,k) = tacc0(no,k) + zs0*cmplx(wr,wi,kind(0.d0))
+          enddo
+       endif
+       return
+    endif
     if (kind_k == 1) then            ! Green: sum_nf GT0 / N_FL
 #if defined(ALF_LA_HIP)
        !$omp target teams distribute parallel do private(imj,no,no2,s1,I,J,i1,j1,nf,z)
@@ -922,7 +1029,7 @@ Contains
           !$omp parallel do private(I,J,i1,j1,nf,z) reduction(+:s1)
 #endif
           do I = 1, N
-             J = o_jc(I,imj); i1 = o_inv(I,no); j1 = o_inv(J,no2)
+             J = o_jc(I,imj); i1 = o_invr(I,no,rr); j1 = o_invr(J,no2,rr)
              z = (0.d0, 0.d0)
              do nf = 1, NFL
                 z = z + GT0(i1,j1,nf)
@@ -947,7 +1054,7 @@ Contains
           !$omp parallel do private(I,J,i1,j1) reduction(+:s1)
 #endif
           do I = 1, N
-             J = o_jc(I,imj); i1 = o_inv(I,no); j1 = o_inv(J,no2)
+             J = o_jc(I,imj); i1 = o_invr(I,no,rr); j1 = o_invr(J,no2,rr)
              s1 = s1 - ns*G0T(j1,i1,1)*GT0(i1,j1,1)
           enddo
 #if !defined(ALF_LA_HIP)
@@ -968,7 +1075,7 @@ Contains
           !$omp parallel do private(I,J,i1,j1,nf,z,zi,zj) reduction(+:s1)
 #endif
           do I = 1, N
-             J = o_jc(I,imj); i1 = o_inv(I,no); j1 = o_inv(J,no2)
+             J = o_jc(I,imj); i1 = o_invr(I,no,rr); j1 = o_invr(J,no2,rr)
              zi = (0.d0, 0.d0); zj = (0.d0, 0.d0); z = (0.d0, 0.d0)
              do nf = 1, NFL
                 zi = zi + ((1.d0, 0.d0) - GTT(i1,i1,nf))
@@ -986,7 +1093,7 @@ Contains
        do no = 1, Norb
           zs0 = (0.d0, 0.d0)
           do I = 1, N
-             i1 = o_inv(I,no); zi = (0.d0, 0.d0)
+             i1 = o_invr(I,no,rr); zi = (0.d0, 0.d0)
              do nf = 1, NFL
                 zi = zi + ((1.d0, 0.d0) - GTT(i1,i1,nf))
              enddo
@@ -1007,7 +1114,7 @@ Contains
           !$omp parallel do private(I,J,i1,j1,zxy,zz) reduction(+:s1,s2,s3)
 #endif
           do I = 1, N
-             J = o_jc(I,imj); i1 = o_inv(I,no); j1 = o_inv(J,no2)
+             J = o_jc(I,imj); i1 = o_invr(I,no,rr); j1 = o_invr(J,no2,rr)
              zz  = (GTT(i1,i1,1) - GTT(i1,i1,2))*(G00(j1,j1,1) - G00(j1,j1,2)) &
                   &  - G0T(j1,i1,1)*GT0(i1,j1,1) - G0T(j1,i1,2)*GT0(i1,j1,2)
              zxy = - G0T(j1,i1,1)*GT0(i1,j1,2) - G0T(j1,i1,2)*GT0(i1,j1,1)
@@ -1026,7 +1133,7 @@ Contains
        do no = 1, Norb
           zs0 = (0.d0, 0.d0)
           do I = 1, N
-             i1 = o_inv(I,no)
+             i1 = o_invr(I,no,rr)
              zs0 = zs0 + (GTT(i1,i1,2) - GTT(i1,i1,1))
           enddo
           tacc0(no,k)   = tacc0(no,k)   + zs0*cmplx(wr,wi,kind(0.d0))

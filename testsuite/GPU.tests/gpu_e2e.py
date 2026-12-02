@@ -65,6 +65,7 @@ SP = {"ham_name": '"Spin_Peierls"', "Model": '"Spin_Peierls"', "L1": "6", "L2": 
 PV = '"Hubbard_Plain_Vanilla"'
 PROJ = {"Projector": ".T.", "Theta": "2.d0", "Beta": "2.d0"}
 GT_RANGE = {"Global_tau_moves": ".T.", "N_Global_tau": "3", "Nt_sequential_start": "3", "Nt_sequential_end": "12"}
+LRC = {"ham_name": '"LRC"', "Model": '"LRC"', "Beta": "2.d0"}
 Z2 = {"ham_name": '"Z2_Matter"', "Model": '"Z2_Matter"', "Beta": "2.d0", "Ltau": "0"}
 CASES = [
     ("mz-standard", {}, {"ALF_GPU_SELFTEST": "1"}, "ok"),
@@ -180,12 +181,23 @@ CASES = [
     ("z2-ltau1", dict(Z2, Ltau="1"), {}, "okh"),
     ("fault-tau-prop-tV", dict(TV, Ltau="1"), {"ALF_GPU_DEBUG": "1", "ALF_GPU_FAULT_TAU": "prop"}, "fault"),
     ("fault-tau-blocks-sp", dict(SP), {"ALF_GPU_DEBUG": "1", "ALF_GPU_FAULT_TAU": "blocks"}, "fault"),
+    # P2.18 step 2/3: models measured by the general device layer (obs_dev_mod): equal time and tau on the device ("okd" = "okh"
+    # plus the info lines DEVICE for both); LRC; the obs fault on tV / SP (Wick terms of the model) and the tau faults on Kondo
+    ("kondo-ltau1-okd", dict(KONDO), {}, "okd"),
+    ("tV-ltau1-okd", dict(TV, Ltau="1"), {}, "okd"),
+    ("sp-okd", dict(SP), {}, "okd"),
+    ("lrc-okd", dict(LRC), {}, "okd"),
+    ("lrc-ltau0", dict(LRC, Ltau="0"), {}, "okh"),
+    ("fault-obs-tV", dict(TV, Ltau="1"), {"ALF_GPU_DEBUG": "1", "ALF_GPU_FAULT": "obs"}, "fault"),
+    ("fault-obs-sp", dict(SP), {"ALF_GPU_DEBUG": "1", "ALF_GPU_FAULT": "obs"}, "fault"),
+    ("fault-tau-prop-kondo", dict(KONDO), {"ALF_GPU_DEBUG": "1", "ALF_GPU_FAULT_TAU": "prop"}, "fault"),
     # ALF_GPU_FAULT=nsig (stale device copy of the field) cannot be seen on the host backend: host and "device" array are the
     # same memory there, so it is not a case here (to be added for the vendor backends, step 2).
 ]
 
 
-NOOBS_CASES = ("mz-standard", "su2-standard", "mz-h0", "mz-bilayer-honeycomb", "mz-lobs-all", "su2-symm-F")
+NOOBS_CASES = ("mz-standard", "su2-standard", "mz-h0", "mz-bilayer-honeycomb", "mz-lobs-all", "su2-symm-F",
+               "kondo-ltau1-okd", "tV-ltau1-okd", "sp-okd", "lrc-okd")
 # Fourier transform of the tau files (gpu_ft_latt, hook of Print_bin_Latt): HOSTFT_CASES run once more with ALF_GPU_HOSTFT=1 (host loop,
 # same binary and chain); every file must agree with 'active' to TOL_OBS (summation order of the transform only), and the info lines must
 # name the two paths.  Norb = 2 (bilayer), N_FL = 1 and 2, projector (host Tau_p) included.
@@ -244,13 +256,18 @@ def files(d):
     return [f for f in sorted(os.listdir(d)) if f not in ("info", "info_git", "stdout") and not os.path.isdir(os.path.join(d, f))]
 
 
-def numdiff(fa, fb):
-    """(max abs difference, max of |x-y|/max(1,|y|)) over the numbers of two text files; None if the layout differs."""
+def numdiff(fa, fb, file_scale=False):
+    """(max abs difference, max of |x-y|/max(1,|y|)) over the numbers of two text files; None if the layout differs.
+    file_scale: |x-y|/max(1, max|y| of the file) instead (summation-order comparisons: the rounding error of a sum scales with
+    its largest terms, so a small element of a file with large ones carries an absolute error of their size, P2.18)."""
     ta, tb = open(fa, errors="replace").read(), open(fb, errors="replace").read()
     if NUM_WS.sub("#", ta) != NUM_WS.sub("#", tb):
         return None
     va = [float(x.replace("D", "E").replace("d", "e")) for x in NUM.findall(ta)]
     vb = [float(x.replace("D", "E").replace("d", "e")) for x in NUM.findall(tb)]
+    if file_scale:
+        sc = max([1.0] + [abs(y) for y in vb])
+        return (max([abs(x - y) for x, y in zip(va, vb)] + [0.0]), max([abs(x - y) / sc for x, y in zip(va, vb)] + [0.0]))
     return (max([abs(x - y) for x, y in zip(va, vb)] + [0.0]),
             max([abs(x - y) / max(1.0, abs(y)) for x, y in zip(va, vb)] + [0.0]))
 
@@ -301,7 +318,7 @@ def null_level(d_cpu, d_null):
     return worst
 
 
-def compare(a, b, strict, tol=TOL):
+def compare(a, b, strict, tol=TOL, file_scale=False):
     """(files that are not within the rules, {file: (max abs diff, max scaled diff)} of the numeric files).  strict: every file
     byte-identical; else confout_* byte-identical and every other file equal to tol (scaled)."""
     bad, diffs = [], {}
@@ -320,7 +337,7 @@ def compare(a, b, strict, tol=TOL):
         elif strict or f.startswith("confout"):
             bad.append(f)
         else:
-            dd = numdiff(fa, fb)
+            dd = numdiff(fa, fb, file_scale)
             if dd is None or dd[1] > (tol(f) if callable(tol) else tol):
                 bad.append("%s (%s)" % (f, "layout differs" if dd is None else "max abs diff %.3g, scaled %.3g" % dd))
             diffs[f] = dd
@@ -348,7 +365,7 @@ def main():
             runs["hostft"] = (a.exe, dict(env, ALF_GPU_DEBUG="1", ALF_GPU_HOSTFT="1"))
         if a.ref_exe:
             runs["none"] = (a.ref_exe, {})
-        if expect in ("ok", "okh", "hostobs", "fault"):
+        if expect in ("ok", "okh", "okd", "hostobs", "fault"):
             runs["null"] = (a.exe, {"ALF_GPU_DISABLE": "1"})        # CPU-only, Nwrap halved: the round-off floor of the case
         for lab, (exe, e) in runs.items():
             dirs[lab] = os.path.join(a.work, label, lab)
@@ -384,7 +401,7 @@ def main():
                     bad_case.append("info of the active run has no '%s' line (low-rank scheme not active)" % text.strip())
             if "ALF_GPU_SELFTEST" in env and "GPU self-test PASSED" not in out:
                 bad_case.append("stdout of the active run has no 'GPU self-test PASSED'")
-            if expect in ("ok", "okh", "prec") and "GPU update path: ACTIVE" not in info:
+            if expect in ("ok", "okh", "okd", "prec") and "GPU update path: ACTIVE" not in info:
                 bad_case.append("info of the active run has no 'GPU update path: ACTIVE' line")
             if expect == "ok":
                 tau_on = edits.get("Ltau", "1") != "0"
@@ -406,7 +423,12 @@ def main():
                 m = re.search(r"on-demand G copies H->D (\d+) and D->H (\d+)", info)
                 if not m or (m.group(2) != "0") != proj_tau:
                     bad_case.append("D->H count of on-demand G copies is not %s: %s" % (">0 (host Tau_p)" if proj_tau else "0", m.group(0) if m else "line missing"))
-            if expect in ("okh", "hostobs", "prec"):
+            if expect == "okd":
+                for want in ("GPU observables (step 1e): DEVICE", "GPU tau observables: DEVICE",
+                             "GPU tau pass (step 1e): ACTIVE (propagation, WRAPUR, CGR2_2, precision check and observables on the device)"):
+                    if want not in info:
+                        bad_case.append("info of the active run has no '%s' line" % want)
+            if expect in ("okh", "okd", "hostobs", "prec"):
                 # P2.18 step 1: the device tau pass runs for every model (host ObserT on D->H copies without device tau observables);
                 # off only for Ltau = 0 and the projector (host Tau_p)
                 if edits.get("Ltau", "1") == "0":
@@ -497,7 +519,9 @@ def main():
         if "noobs" in dirs:
             ninfo = open(os.path.join(dirs["noobs"], "info"), errors="replace").read()
             tol_active = tol
-            badn, dn = compare(dirs["active"], dirs["noobs"], strict=False, tol=lambda f: tol_active if "_tau" in f else TOL_OBS)
+            # device against host observables of the same chain: summation order only, scaled by the largest number of the file
+            badn, dn = compare(dirs["active"], dirs["noobs"], strict=False, tol=lambda f: tol_active if "_tau" in f else TOL_OBS,
+                               file_scale=True)
             mx = lambda sel: max([v[1] for f, v in dn.items() if v is not None and sel(f) and not f.startswith("confout")] + [0.0])
             m = re.search(r"on-demand G copies H->D (\d+) and D->H (\d+)", ninfo)
             okn = (not badn and "HOST, reason: ALF_GPU_NOOBS=1" in ninfo and m is not None and int(m.group(2)) > 0)
