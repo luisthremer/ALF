@@ -1,0 +1,1 @@
+name=kondo_L24_lt1 model=kondo L=24 ltau=1 nsw=1 xtra=- envx=- rc=0 wall_s=43.188 job=569985 exe_md5=946a42a04c181e5bd85fd858d4b1a81e

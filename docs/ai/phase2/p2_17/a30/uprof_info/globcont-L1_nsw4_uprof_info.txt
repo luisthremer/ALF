@@ -1,0 +1,113 @@
+ START TIME: 2026-12-02T17:40:15.997+01:00
+ =====================================
+ Model is      : 
+ Hubbard                                                         
+ Lattice is    : 
+ Square                                                          
+ # unit cells  :           256
+ # of orbitals :             1
+ Flux_1        :     0.000000000000000     
+ Flux_2        :     0.000000000000000     
+ Twist as phase factor in bulk
+ HS  couples to z-component of spin
+ Checkerboard  :   T
+ Symm. decomp  :   T
+ Finite temperture version
+ Beta          :     4.000000000000000     
+ dtau,Ltrot_eff:    0.1000000000000000                40
+ N_SUN         :             2
+ N_FL          :             2
+ t             :     1.000000000000000     
+ Ham_U         :     4.000000000000000     
+ Ham_chem      :     0.000000000000000     
+ No initial configuration, Seed_in       790789
+ Sweeps                              :             4
+ Bins                                :             1
+ No CPU-time limitation 
+ Measure Int.                        :             1           40
+ Stabilization,Wrap                  :            10
+ Nstm                                :             4
+ Ltau                                :             1
+ # of interacting Ops per time slice :           256
+ -------  Space-sequential Time-sequential moves -------
+ Nt_sequential_start:             1
+ Nt_sequential_end  :             6
+ -------  Space-global     Time-sequential moves -------
+ Metropolis
+ N_Global_tau       :             1
+ -------  Space-global     Time-global     moves -------
+ User Defined Metropolis   
+ #  moves / sweep   :            2
+ Amplitude  for  t=3,4  vertices is  set to:     1.000000000000000     
+ Number of mpi-processes :             1
+ GPU build: backend CUDA
+ GPU debug env reader: /proc/self/environ
+ GPU debug env: ALF_GPU_DEBUG=1, ALF_GPU_UPROF=1
+ GPU path (gpu_state): ACTIVE (mirror; wraps, updates and stabilisation on the device path), OpenMP device 0
+ GPU mirror: hopping elements 1792, Op_V operators 512, omp devices 1
+ GPU mirror: checkerboard groups 14 (flavour 1: 7 groups), dense element(s) in flavour 1: F
+ GPU mirror: non-diagonal operators 0, max N 1, max N_non_zero (update rank) 1, slice segments (all flavours) 2
+ GPU mirror array hop_start (3) int bytes 12
+ GPU mirror array hop_meta (4,1792) int bytes 28672
+ GPU mirror array hop_P (3584) int bytes 14336
+ GPU mirror array hop_Rval (28672) real bytes 229376
+ GPU mirror array hop_Cval (1) complex bytes 16
+ GPU mirror array V_meta (8,256,2) int bytes 16384
+ GPU mirror array V_type (256) int bytes 1024
+ GPU mirror array V_P (512) int bytes 2048
+ GPU mirror array V_exp (1) complex bytes 16
+ GPU mirror array V_U (512) complex bytes 8192
+ GPU mirror array V_M (1) complex bytes 16
+ GPU mirror array V_E (512) real bytes 4096
+ GPU mirror array V_g (256,2) complex bytes 8192
+ GPU mirror array nsigma_d (256,40) complex bytes 163840
+ GPU mirror array nsigma_t (256) int bytes 1024
+ GPU mirror array hop_gptr (15) int bytes 60
+ GPU mirror array hop_aux (2,1792) int bytes 14336
+ GPU mirror array hop_At (1) real bytes 8
+ GPU mirror array hop_Ac (1) complex bytes 16
+ GPU mirror array vr_ptr (257,2) int bytes 2056
+ GPU mirror array vr_ent (2,512) int bytes 4096
+ GPU mirror array G_d (256,256,2) complex bytes 2097152
+ GPU mirror array udv_U (256,256,4,2) complex bytes 8388608
+ GPU mirror array udv_V (256,256,4,2) complex bytes 8388608
+ GPU mirror array udv_D (256,4,2) complex bytes 32768
+ GPU mirror array udw_D (256,2,2) complex bytes 16384
+ GPU mirror array udw_U (256,256,2,2) complex bytes 4194304
+ GPU mirror array udw_V (256,256,2,2) complex bytes 4194304
+ GPU mirror array GT0_d (256,256,2) complex bytes 2097152
+ GPU mirror array G0T_d (256,256,2) complex bytes 2097152
+ GPU mirror array GTT_d (256,256,2) complex bytes 2097152
+ GPU mirror array scr_c (256,256,2) complex bytes 2097152
+ GPU mirror array scr_vec (256,4) complex bytes 16384
+ GPU mirror array scr_r (256,2) real bytes 4096
+ GPU mirror array scr_ipiv (256) int bytes 1024
+ GPU mirror array scr_work (16448) complex bytes 263168
+ GPU mirror total device bytes: 36483224 (arrays listed above)
+ GPU mirror setup time (incl. host->device copies):     0.0040 s
+ GPU update path: ACTIVE (device wraps and local updates, host decision; G stays on the device)
+ GPU stabilization (step 1d): ACTIVE (decompose, CGR and precision check on the device), N = 256, Nstm = 4, default: column-norm pre-pivoted QR in decompose and CGR; CGR phase: tracked reflector determinants (no LU)
+ GPU Fourier transform of tau-resolved observables: phase-table GEMM through la_zgemm (device BLAS, host BLAS with GPU=host)
+ GPU observables (step 1e): DEVICE (N_FL 2, N_SUN 1, Symm T, local h0 F, tau-resolved T)
+ GPU tau pass (step 1e): ACTIVE (propagation, WRAPUR, CGR2_2, precision check and observables on the device), N = 256, Nstm = 4, flavours 2, CGR2_2 QR: pre-pivoted (default)
+ GPU update timers (P2.13, ALF_GPU_UPROF=1): ON, device synchronised at phase ends
+ GPU tau pass counters: passes 4, CGR2_2 calls 32
+ GPU update timer: hopping+place wraps      total s       1.8109 calls 480 us/call   3772.667
+ GPU update timer: sequential updates       total s       0.3719 calls 320 us/call   1162.247
+ GPU update counts: WRAPGRUP/DO calls 320, site proposals tested 2240, accepted 2010, site-wrap launches 329224, update launches 8040
+ GPU update transfers: ratio-block D->H elements 4480, field H->D scalars 2010, on-demand G copies H->D 8 and D->H 6 (14680064 bytes)
+ -------  Acceptance precision and timing  -------
+  Precision Green  Mean, Max :    3.6316149290803938E-013 
+   1.5593106320044292E-010
+  Precision Phase, Max       :     0.000000000000000     
+  Precision tau    Mean, Max :    8.5739585745305044E-014 
+   1.4193182393262838E-010
+  Acceptance                 :    0.8973214285714286     
+  Effective Acceptance       :    0.8973214285714286     
+  Glob Acceptance              :    0.8750000000000000     
+  Glob Mean Phase diff         :     0.000000000000000     
+  Glob Max  Phase diff         :     0.000000000000000     
+  Glob Average cluster size         :     40.00000000000000     
+  Glob Average accepted cluster size:     40.00000000000000     
+  CPU Time                   :     16.76648590000000     
+ FIN TIME: 2026-12-02T17:40:33.988+01:00

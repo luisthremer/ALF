@@ -1,0 +1,1 @@
+name=tv_L24_lt0_nat0 model=tv L=24 ltau=0 nsw=3 xtra=- envx=ALF_GPU_VXB_NAT=0 rc=0 wall_s=44.322 job=569985 exe_md5=946a42a04c181e5bd85fd858d4b1a81e

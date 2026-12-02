@@ -1,0 +1,11 @@
+ ALF Copyright (C) 2016 - 2026 The ALF project contributors
+ This Program comes with ABSOLUTELY NO WARRANTY; for details see license.GPL
+ This is free software, and you are welcome to redistribute it under certain conditions.
+ No initial configuration
+Sequential scheme: AUTO -> DELAYED, N_delay = 64
+ GPU build: backend ONEMKL
+ GPU debug env reader: /proc/self/environ
+ GPU debug env: ALF_GPU_DEBUG=1, ALF_GPU_UPROF=1
+ GPU mirror setup time (incl. host->device copies):     0.0058 s
+Sequential scheme: AUTO -> STANDARD (GPU rule: non-diagonal vertices in the sequential range)
+ linalg_mod: oneMKL device: Intel(R) Data Center GPU Max 1550

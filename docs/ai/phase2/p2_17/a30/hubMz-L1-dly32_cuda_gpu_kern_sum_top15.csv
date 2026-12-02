@@ -1,0 +1,16 @@
+Time (%),Total Time (ns),Instances,Avg (ns),Med (ns),Min (ns),Max (ns),StdDev (ns),Name
+18.0,361205329,40960,8818.5,8544.0,2976,17152,2723.6,nvkernel_gpu_lowrank_mod_k_dly_down__F1L1167_48_
+16.4,329299881,40960,8039.5,7776.0,4064,16928,2400.8,nvkernel_gpu_lowrank_mod_k_dly_up__F1L1125_44_
+16.3,326818943,332,984394.4,1298629.0,361602,2014664,503516.5,"void geqr2_smem_domino_fast<double2, double, (int)8, (int)512>(int, int, T1 *, int, T1 *, int *, int *)"
+15.8,317279031,35159,9024.1,8736.0,3072,23296,3763.3,nvkernel_gpu_lowrank_mod_k_dly_accept2__F1L1244_56_
+6.6,132475060,15694,8441.1,8256.0,6752,14624,910.8,nvkernel_gpu_wrap_mod_k_cb_left_g__F1L757_10_
+5.9,117762319,4816,24452.3,28672.0,5824,47712,9492.2,void cutlass::Kernel2<cutlass_80_tensorop_z884gemm_32x16_16x3_nn_align1>(T1::Params)
+2.3,45768402,8974,5100.1,4896.0,4544,9056,555.5,nvkernel_gpu_wrap_mod_k_cb_right_g__F1L781_14_
+1.4,28669867,64,447966.7,429522.0,427521,659203,49604.2,nvkernel_gpu_stab_mod_k_cgr_phase__F1L1956_98_
+1.4,27137549,192,141341.4,140385.0,135232,206305,8475.3,nvkernel_gpu_stab_mod_k_prec__F1L2028_106_
+1.1,22210940,192,115682.0,97184.0,97056,191873,35338.7,nvkernel_linalg_cuda_mod_cu_colnorms__F1L525_10_
+0.9,18873256,164,115080.8,115200.0,114848,115393,169.6,nvkernel_gpu_obs_mod_k_tcorr__F1L1032_76_
+0.9,18055169,96,188074.7,183041.0,180929,282785,17806.0,nvkernel_gpu_stab_mod_k_phase__F1L1524_52_
+0.9,17760860,1978,8979.2,8576.0,7936,13504,1110.7,void cutlass::Kernel2<cutlass_80_tensorop_z884gemm_32x32_16x4_nt_align1>(T1::Params)
+0.8,16867073,32,527096.0,526754.0,524770,531522,1445.0,"void getrf_pivot<getrf_params_<double2, (int)256, (int)1, (int)256, (int)256, (int)1>>(int, int, int, void *, int, long *, int, gmem_sum_slot<T1::data_type> *, unsigned int *, gmem_sum_slot<T1::data_type> *, unsigned int, unsigned int, unsigned int, int *)"
+0.7,13478196,316,42652.5,40864.0,38784,63296,4905.5,nvkernel_gpu_obs_mod_k_corr__F1L693_34_

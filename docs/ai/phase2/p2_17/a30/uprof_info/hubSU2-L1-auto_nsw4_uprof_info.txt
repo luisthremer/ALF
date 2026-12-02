@@ -1,0 +1,107 @@
+ START TIME: 2026-12-02T17:25:56.495+01:00
+ =====================================
+ Model is      : 
+ Hubbard                                                         
+ Lattice is    : 
+ Square                                                          
+ # unit cells  :           256
+ # of orbitals :             1
+ Flux_1        :     0.000000000000000     
+ Flux_2        :     0.000000000000000     
+ Twist as phase factor in bulk
+ HS  couples to density
+ Checkerboard  :   T
+ Symm. decomp  :   T
+ Finite temperture version
+ Beta          :     4.000000000000000     
+ dtau,Ltrot_eff:    0.1000000000000000                40
+ N_SUN         :             2
+ N_FL          :             1
+ t             :     1.000000000000000     
+ Ham_U         :     4.000000000000000     
+ Ham_chem      :     0.000000000000000     
+ No initial configuration, Seed_in       790789
+Sequential scheme: AUTO -> SUBMATRIX, N_delay = auto (static n0 = 16, Ndim = 256)
+ Sweeps                              :             4
+ Bins                                :             1
+ No CPU-time limitation 
+ Measure Int.                        :             1           40
+ Stabilization,Wrap                  :            10
+ Nstm                                :             4
+ Ltau                                :             1
+ # of interacting Ops per time slice :           256
+ -------  Space-sequential Time-sequential moves -------
+ Nt_sequential_start:             1
+ Nt_sequential_end  :           256
+ Number of mpi-processes :             1
+ GPU build: backend CUDA
+ GPU debug env reader: /proc/self/environ
+ GPU debug env: ALF_GPU_DEBUG=1, ALF_GPU_UPROF=1
+ GPU path (gpu_state): ACTIVE (mirror; wraps, updates and stabilisation on the device path), OpenMP device 0
+ GPU mirror: hopping elements 896, Op_V operators 256, omp devices 1
+ GPU mirror: checkerboard groups 7 (flavour 1: 7 groups), dense element(s) in flavour 1: F
+ GPU mirror array hop_start (2) int bytes 8
+ GPU mirror array hop_meta (4,896) int bytes 14336
+ GPU mirror array hop_P (1792) int bytes 7168
+ GPU mirror array hop_Rval (14336) real bytes 114688
+ GPU mirror array hop_Cval (1) complex bytes 16
+ GPU mirror array V_meta (8,256,1) int bytes 8192
+ GPU mirror array V_type (256) int bytes 1024
+ GPU mirror array V_P (256) int bytes 1024
+ GPU mirror array V_exp (1280) complex bytes 20480
+ GPU mirror array V_U (1) complex bytes 16
+ GPU mirror array V_M (1) complex bytes 16
+ GPU mirror array V_E (256) real bytes 2048
+ GPU mirror array V_g (256,1) complex bytes 4096
+ GPU mirror array nsigma_d (256,40) complex bytes 163840
+ GPU mirror array nsigma_t (256) int bytes 1024
+ GPU mirror array hop_gptr (8) int bytes 32
+ GPU mirror array hop_aux (2,896) int bytes 7168
+ GPU mirror array hop_At (1) real bytes 8
+ GPU mirror array hop_Ac (1) complex bytes 16
+ GPU mirror array vr_ptr (257,1) int bytes 1028
+ GPU mirror array vr_ent (2,256) int bytes 2048
+ GPU mirror array G_d (256,256,1) complex bytes 1048576
+ GPU mirror array udv_U (256,256,4,1) complex bytes 4194304
+ GPU mirror array udv_V (256,256,4,1) complex bytes 4194304
+ GPU mirror array udv_D (256,4,1) complex bytes 16384
+ GPU mirror array udw_D (256,2,1) complex bytes 8192
+ GPU mirror array udw_U (256,256,2,1) complex bytes 2097152
+ GPU mirror array udw_V (256,256,2,1) complex bytes 2097152
+ GPU mirror array GT0_d (256,256,1) complex bytes 1048576
+ GPU mirror array G0T_d (256,256,1) complex bytes 1048576
+ GPU mirror array GTT_d (256,256,1) complex bytes 1048576
+ GPU mirror array scr_c (256,256,2) complex bytes 2097152
+ GPU mirror array scr_vec (256,4) complex bytes 16384
+ GPU mirror array scr_r (256,2) real bytes 4096
+ GPU mirror array scr_ipiv (256) int bytes 1024
+ GPU mirror array scr_work (16448) complex bytes 263168
+ GPU mirror total device bytes: 19531892 (arrays listed above)
+ GPU mirror setup time (incl. host->device copies):     0.0031 s
+Sequential scheme: AUTO -> SUBMATRIX (GPU rule), N_delay = auto (static n0 = 16, Ndim = 256)
+ GPU update path: ACTIVE (device wraps and local updates, host decision; G stays on the device)
+ GPU stabilization (step 1d): ACTIVE (decompose, CGR and precision check on the device), N = 256, Nstm = 4, default: column-norm pre-pivoted QR in decompose and CGR; CGR phase: tracked reflector determinants (no LU)
+ GPU Fourier transform of tau-resolved observables: phase-table GEMM through la_zgemm (device BLAS, host BLAS with GPU=host)
+ GPU observables (step 1e): DEVICE (N_FL 1, N_SUN 2, Symm T, local h0 F, tau-resolved T)
+ GPU tau pass (step 1e): ACTIVE (propagation, WRAPUR, CGR2_2, precision check and observables on the device), N = 256, Nstm = 4, flavours 1, CGR2_2 QR: pre-pivoted (default)
+ GPU submatrix update: N_delay = 16, Ndim = 256, M on the host, G0 untouched between flushes
+ GPU update timers (P2.13, ALF_GPU_UPROF=1): ON, device synchronised at phase ends
+ GPU tau pass counters: passes 4, CGR2_2 calls 16
+ GPU low-rank update counts: proposals 81920, accepted 28411, fused steps 0, blocks 5120, flushes 5114 (capacity 0, forced 5114)
+ GPU update timer: hopping+place wraps      total s       0.0905 calls 480 us/call    188.450
+ GPU update timer: sequential updates       total s       0.8771 calls 320 us/call   2740.876
+ GPU update timer: sub blk_begin (gather)   total s       0.2449 calls 5120 us/call     47.823
+ GPU update timer: sub blk_end (submit)     total s       0.5632 calls 5120 us/call    109.996
+ GPU update timer: sub slice-end flush      total s       0.0000 calls 320 us/call      0.127
+ GPU update counts: WRAPGRUP/DO calls 320, site proposals tested 81920, accepted 28411, site-wrap launches 5120, update launches 20462
+ GPU update transfers: ratio-block D->H elements 0, field H->D scalars 5120, on-demand G copies H->D 1 and D->H 0 (1048576 bytes)
+ -------  Acceptance precision and timing  -------
+  Precision Green  Mean, Max :    4.8265549895426287E-014 
+   3.1296679832297539E-011
+  Precision Phase, Max       :    9.2639052763772270E-012
+  Precision tau    Mean, Max :    2.4725189778806064E-015 
+   1.0054576314298653E-013
+  Acceptance                 :    0.3468139648437500     
+  Effective Acceptance       :    0.3468139648437500     
+  CPU Time                   :     1.762790900000000     
+ FIN TIME: 2026-12-02T17:25:59.203+01:00

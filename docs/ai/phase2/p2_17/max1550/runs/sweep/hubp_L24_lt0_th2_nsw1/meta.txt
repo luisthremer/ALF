@@ -1,0 +1,1 @@
+name=hubp_L24_lt0_th2 model=hubp L=24 ltau=0 nsw=1 xtra=2 envx=- rc=0 wall_s=13.677 job=569985 exe_md5=946a42a04c181e5bd85fd858d4b1a81e

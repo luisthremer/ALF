@@ -1,0 +1,99 @@
+ START TIME: 2026-12-02T17:27:24.063+01:00
+ =====================================
+ Model is      : Kondo
+ Lattice is    : 
+ Bilayer_square                                                  
+ # of orbitals :           288
+ Flux_1        :     0.000000000000000     
+ Flux_2        :     0.000000000000000     
+ Twist as phase factor in bulk
+ Checkerboard  :   T
+ Symm. decomp  :   T
+ Finite temperture version
+ Beta          :     4.000000000000000     
+ dtau,Ltrot_eff:    0.1000000000000000                40
+ N_SUN         :             2
+ N_FL          :             1
+ t             :     1.000000000000000     
+ Ham_Uc        :     0.000000000000000     
+ Ham_Uf        :     1.000000000000000     
+ Ham_JK        :     2.000000000000000     
+ Ham_chem      :     0.000000000000000     
+ No initial configuration, Seed_in       790789
+ Sweeps                              :             4
+ Bins                                :             1
+ No CPU-time limitation 
+ Measure Int.                        :             1           40
+ Stabilization,Wrap                  :            10
+ Nstm                                :             4
+ Ltau                                :             1
+ # of interacting Ops per time slice :           288
+ -------  Space-sequential Time-sequential moves -------
+ Nt_sequential_start:             1
+ Nt_sequential_end  :           288
+ Number of mpi-processes :             1
+ GPU build: backend CUDA
+ GPU debug env reader: /proc/self/environ
+ GPU debug env: ALF_GPU_DEBUG=1, ALF_GPU_UPROF=1
+ GPU path (gpu_state): ACTIVE (mirror; wraps, updates and stabilisation on the device path), OpenMP device 0
+ GPU mirror: hopping elements 504, Op_V operators 288, omp devices 1
+ GPU mirror: checkerboard groups 7 (flavour 1: 7 groups), dense element(s) in flavour 1: F
+ GPU mirror: non-diagonal operators 144, max N 2, max N_non_zero (update rank) 2, slice segments (all flavours) 2
+ GPU mirror array hop_start (2) int bytes 8
+ GPU mirror array hop_meta (4,504) int bytes 8064
+ GPU mirror array hop_P (1008) int bytes 4032
+ GPU mirror array hop_Rval (8064) real bytes 64512
+ GPU mirror array hop_Cval (1) complex bytes 16
+ GPU mirror array V_meta (8,288,1) int bytes 9216
+ GPU mirror array V_type (288) int bytes 1152
+ GPU mirror array V_P (432) int bytes 1728
+ GPU mirror array V_exp (2160) complex bytes 34560
+ GPU mirror array V_U (576) complex bytes 9216
+ GPU mirror array V_M (2880) complex bytes 46080
+ GPU mirror array V_E (432) real bytes 3456
+ GPU mirror array V_g (288,1) complex bytes 4608
+ GPU mirror array nsigma_d (288,40) complex bytes 184320
+ GPU mirror array nsigma_t (288) int bytes 1152
+ GPU mirror array hop_gptr (8) int bytes 32
+ GPU mirror array hop_aux (2,504) int bytes 4032
+ GPU mirror array hop_At (1) real bytes 8
+ GPU mirror array hop_Ac (1) complex bytes 16
+ GPU mirror array vr_ptr (289,1) int bytes 1156
+ GPU mirror array vr_ent (2,432) int bytes 3456
+ GPU mirror array G_d (288,288,1) complex bytes 1327104
+ GPU mirror array udv_U (288,288,4,1) complex bytes 5308416
+ GPU mirror array udv_V (288,288,4,1) complex bytes 5308416
+ GPU mirror array udv_D (288,4,1) complex bytes 18432
+ GPU mirror array udw_D (288,2,1) complex bytes 9216
+ GPU mirror array udw_U (288,288,2,1) complex bytes 2654208
+ GPU mirror array udw_V (288,288,2,1) complex bytes 2654208
+ GPU mirror array GT0_d (288,288,1) complex bytes 1327104
+ GPU mirror array G0T_d (288,288,1) complex bytes 1327104
+ GPU mirror array GTT_d (288,288,1) complex bytes 1327104
+ GPU mirror array scr_c (288,288,2) complex bytes 2654208
+ GPU mirror array scr_vec (288,4) complex bytes 18432
+ GPU mirror array scr_r (288,2) real bytes 4608
+ GPU mirror array scr_ipiv (288) int bytes 1152
+ GPU mirror array scr_work (18496) complex bytes 295936
+ GPU mirror total device bytes: 24616468 (arrays listed above)
+ GPU mirror setup time (incl. host->device copies):     0.0034 s
+ GPU update path: ACTIVE (device wraps and local updates, host decision; G stays on the device)
+ GPU stabilization (step 1d): ACTIVE (decompose, CGR and precision check on the device), N = 288, Nstm = 4, default: column-norm pre-pivoted QR in decompose and CGR; CGR phase: tracked reflector determinants (no LU)
+ GPU Fourier transform of tau-resolved observables: phase-table GEMM through la_zgemm (device BLAS, host BLAS with GPU=host)
+ GPU observables (step 1e): DEVICE (N_FL 1, N_SUN 2, Symm T, local h0 F, tau-resolved F), Kondo scalars and dimer (P2.11)
+ GPU tau pass (step 1e): OFF, reason: device tau observables inactive
+ GPU update timers (P2.13, ALF_GPU_UPROF=1): ON, device synchronised at phase ends
+ GPU update timer: hopping+place wraps      total s       0.0987 calls 480 us/call    205.691
+ GPU update timer: sequential updates       total s      10.5650 calls 320 us/call  33015.756
+ GPU update counts: WRAPGRUP/DO calls 320, site proposals tested 92160, accepted 37059, site-wrap launches 230400, update launches 74118
+ GPU update transfers: ratio-block D->H elements 92160, field H->D scalars 37059, on-demand G copies H->D 1 and D->H 4 (6635520 bytes)
+ -------  Acceptance precision and timing  -------
+  Precision Green  Mean, Max :    6.4745952590569128E-014 
+   2.1398015046926747E-011
+  Precision Phase, Max       :    1.5385831651594437E-011
+  Precision tau    Mean, Max :    3.8291620832897455E-014 
+   1.0646025185313949E-011
+  Acceptance                 :    0.4021158854166667     
+  Effective Acceptance       :    0.4021158854166667     
+  CPU Time                   :     14.91117600000000     
+ FIN TIME: 2026-12-02T17:27:39.796+01:00

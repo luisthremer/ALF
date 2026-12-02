@@ -1,0 +1,10 @@
+# NAME MODEL L LTAU XTRA ENVX   (P2.17 item 2; hub = Hubbard grant set as mk.py (Mz=.F.); hubp Theta=2; sanity rows: OpenMP block kernel)
+hub_L24_lt0 hub 24 0 - -
+hub_L24_lt1 hub 24 1 - -
+hubp_L24_lt0_th2 hubp 24 0 2 -
+kondo_L24_lt0 kondo 24 0 - -
+kondo_L24_lt1 kondo 24 1 - -
+tv_L24_lt0 tv 24 0 - -
+tv_L24_lt1 tv 24 1 - -
+kondo_L24_lt0_nat0 kondo 24 0 - ALF_GPU_VXB_NAT=0
+tv_L24_lt0_nat0 tv 24 0 - ALF_GPU_VXB_NAT=0

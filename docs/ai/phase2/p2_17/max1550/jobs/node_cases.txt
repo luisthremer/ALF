@@ -1,0 +1,5 @@
+# SIDE MODEL L LTAU LAYOUT NBIN   (P2.17 item 3; sng2 harness as P2.13: w4t3 = 32 walkers per node, beta 4, 8 bins)
+gpu kondo 24 1 4:3 8
+gpu tv 24 1 4:3 8
+gpu kondo 24 0 4:3 8
+gpu tv 24 0 4:3 8

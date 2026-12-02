@@ -1,0 +1,1 @@
+side=gpu L=24 beta=4 nbin=8 tag=tv_lt1_w4t3 rep=1 ranks=32 threads=3 w=4 rc=0 t0_ns=1796223678081800933 t1_ns=1796223956442227354 node=i20r01c01s10 job=569986 exe=ALF.out

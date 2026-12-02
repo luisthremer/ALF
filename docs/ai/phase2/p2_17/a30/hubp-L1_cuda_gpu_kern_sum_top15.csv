@@ -1,0 +1,16 @@
+Time (%),Total Time (ns),Instances,Avg (ns),Med (ns),Min (ns),Max (ns),StdDev (ns),Name
+41.8,1622423743,327680,4951.2,4864.0,4608,6336,250.4,nvkernel_gpu_update_mod_k_site_wrap__F1L209_2_
+23.8,921682327,140194,6574.3,6560.0,6336,6817,63.7,nvkernel_gpu_update_mod_k_upd_geru__F1L264_14_
+13.5,525490243,140194,3748.3,3712.0,3616,4704,97.6,nvkernel_gpu_update_mod_k_upd_prep__F1L245_10_
+4.6,177573789,17934,9901.5,11200.0,6880,15168,2825.5,nvkernel_gpu_wrap_mod_k_cb_left_g__F1L757_10_
+3.0,114528922,16384,6990.3,6944.0,6496,7776,227.5,"void ormtr_gerc<double2, (int)5, (int)3, (int)1>(int, const T1 *, long, long, long, T1 *, long, long, const T1 *, long, int, const T1 *, long)"
+2.8,109476551,128,855285.6,855204.0,848548,864612,3045.9,"void geqr2_smem_domino_fast<double2, double, (int)8, (int)512>(int, int, T1 *, int, T1 *, int *, int *)"
+2.4,91677702,16384,5595.6,5600.0,5120,5920,151.3,"void ormtr_gemv_c<double2, (int)4>(long, long, const T1 *, long, long, const T1 *, long, int, T1 *, long)"
+1.7,66894535,8974,7454.3,7392.0,6912,9120,312.1,nvkernel_gpu_wrap_mod_k_cb_right_g__F1L781_14_
+1.6,60196226,1408,42753.0,44192.0,26496,45888,4995.1,void cutlass::Kernel2<cutlass_80_tensorop_z884gemm_32x16_16x3_nn_align1>(T1::Params)
+0.6,23770160,128,185704.4,185488.5,184161,189185,1007.7,nvkernel_gpu_stab_mod_k_prec__F1L2028_106_
+0.5,20232509,320,63226.6,63168.0,61792,64960,528.5,nvkernel_gpu_obs_mod_k_corr__F1L693_34_
+0.5,19167218,128,149743.9,149777.0,149408,150017,190.8,nvkernel_linalg_cuda_mod_cu_colnorms__F1L525_10_
+0.5,19024516,320,59451.6,59424.0,57665,61088,530.3,nvkernel_gpu_obs_mod_k_corr__F1L659_30_
+0.5,18099163,128,141399.7,141424.5,140129,142432,456.5,nvkernel_gpu_stab_mod_k_phase__F1L1524_52_
+0.4,16972413,320,53038.8,52576.5,51264,58880,1480.8,nvkernel_gpu_obs_mod_k_corr__F1L627_26_
