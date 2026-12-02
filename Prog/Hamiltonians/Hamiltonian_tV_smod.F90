@@ -128,6 +128,7 @@
       Use Fields_mod
       Use Predefined_Hoppings
       Use LRC_Mod
+      Use obs_dev_mod
 
       Implicit none
       
@@ -601,7 +602,67 @@
              enddo
           endif
 
+          Call Obs_dev_describe()
         End Subroutine Alloc_obs
+
+!--------------------------------------------------------------------
+!> @brief
+!> P2.18: what Obser and ObserT measure, for a device backend (obs_dev_mod): Green, SpinSUN, Den (equal time and tau), the
+!> scalars as Wick terms with the expressions and the loop order of Obser (Pot from the perfect squares of Op_V).
+!--------------------------------------------------------------------
+        Subroutine Obs_dev_describe()
+          Implicit none
+          Integer :: tk, tp, tr, te, nf, nf2, n, I, J, K, L, I1, J1, K1, L1
+          Complex (Kind=Kind(0.d0)) :: Zn, weight, c, delta
+
+          Call obs_dev_begin(Latt, Latt_unit, Invlist, Ndim, N_FL, N_SUN)
+          tk = obs_dev_scal(1, 1)
+          Call obs_dev_kin(tk, Hopping_Matrix, Latt, Latt_unit, dble(N_SUN))
+          ! Pot (times the final Zn of Obser folded into every coefficient)
+          tp = obs_dev_scal(2, 1)
+          Zn = cmplx(dble(N_sun), 0.d0, kind(0.d0))
+          Do nf = 1, N_FL
+             Do n = 1, size(OP_V,1)
+                weight = -Op_V(n,nf)%g**2/dtau
+                Do J = 1, Op_V(n,nf)%N
+                   J1 = Op_V(n,nf)%P(J)
+                   Do I = 1, Op_V(n,nf)%N
+                      If (abs(Op_V(n,nf)%O(i,j)) >= 0.00001) then
+                         I1 = Op_V(n,nf)%P(I)
+                         c = Zn*N_FL*2.d0*Zn*Op_V(n,nf)%alpha*weight*Op_V(n,nf)%O(i,j)
+                         Call obs_dev_term(tp, c, I1, J1, nf, OD_GRC)
+                         Do nf2 = 1, N_FL
+                            delta = 0.d0
+                            If (nf == nf2) delta = 1.d0
+                            Do K = 1, Op_V(n,nf)%N
+                               K1 = Op_V(n,nf)%P(K)
+                               Do L = 1, Op_V(n,nf)%N
+                                  If (abs(Op_V(n,nf)%O(k,l)) >= 0.00001) then
+                                     L1 = Op_V(n,nf)%P(L)
+                                     c = Zn*weight*Op_V(n,nf)%O(i,j)*Op_V(n,nf)%O(k,l)
+                                     If (nf == nf2) Call obs_dev_term(tp, c*delta, I1, L1, nf, OD_GRC, J1, K1, nf, OD_GR)
+                                     Call obs_dev_term(tp, c*Zn, I1, J1, nf, OD_GRC, K1, L1, nf2, OD_GRC)
+                                  Endif
+                               Enddo
+                            Enddo
+                         Enddo
+                      Endif
+                   Enddo
+                Enddo
+                Call obs_dev_const(tp, Zn*N_FL*weight*(Op_V(n,nf)%alpha**2)*Zn)
+             Enddo
+          Enddo
+          tr = obs_dev_scal(3, 1)
+          Call obs_dev_dens(tr, dble(N_SUN))
+          te = obs_dev_scal(4, 1)
+          Call obs_dev_copy(tk, te)
+          Call obs_dev_copy(tp, te)
+          Call obs_dev_eq(OD_GREEN, 1); Call obs_dev_eq(OD_SPINSUN, 2); Call obs_dev_eq(OD_DEN, 3)
+          If (allocated(Obs_tau)) then
+             Call obs_dev_tau(OD_GREEN, 1); Call obs_dev_tau(OD_SPINSUN, 2); Call obs_dev_tau(OD_DEN, 3)
+          Endif
+          Call obs_dev_done(.true., .true.)
+        End Subroutine Obs_dev_describe
 
 !--------------------------------------------------------------------
 !> @author
@@ -638,6 +699,9 @@
           Complex (Kind=Kind(0.d0)) :: GRC(Ndim,Ndim,N_FL), Zn, weight, delta
           Complex (Kind=Kind(0.d0)) :: Zrho, Zkin, ZPot, ZP,ZS, tmp
           Integer :: I,J, nf, I1, J1,n, nf2, k, k1, l, l1
+
+          ! P2.18: measured on the device if a backend is active (description in Obs_dev_describe)
+          If (obs_dev_obser(GR, Phase, Ntau, Mc_step_weight)) Return
 
           ZP = PHASE/Real(Phase, kind(0.D0))
           ZS = Real(Phase, kind(0.D0))/Abs(Real(Phase, kind(0.D0)))
