@@ -1,0 +1,12 @@
+gpu hub 24 0 8:1 8 shared PIN=shared
+gpu hub 24 0 8:1 8 excl PIN=excl
+gpu hub 24 0 4:3 8 shared PIN=shared
+gpu hub 24 0 4:3 8 excl PIN=excl
+gpu hub 32 0 8:1 6 shared PIN=shared
+gpu hub 32 0 8:1 6 excl PIN=excl
+gpu hub 32 0 4:3 6 shared PIN=shared
+gpu hub 32 0 4:3 6 excl PIN=excl
+gpu hub 40 0 2:7 5 shared PIN=shared
+gpu hub 40 0 2:7 5 excl PIN=excl
+gpu hub 40 0 4:3 5 shared PIN=shared
+gpu hub 40 0 4:3 5 excl PIN=excl

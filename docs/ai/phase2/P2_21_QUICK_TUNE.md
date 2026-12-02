@@ -73,3 +73,30 @@ shared. The full tuning card P2.21 should start from w4t3 + excl and look at the
 `docs/benchmarks/p2_21/`: `run_set.sh`, `mk.py`, `pin.sh`, `watch.py`, `analyse.py`, `env_intel_pvc.sh`, `template_parameters_RUN_L24.txt`,
 `lists/` (the setting lists T_* stage 1, S2_* stage 2), `results_stage1.csv`, `results_stage2.csv`. Cluster run directory: new
 directory per task and commit (`P221_<commit>`, L8); nothing existing was touched. Machine log lines added.
+
+## Addendum (3 Dec): exclusive pinning is now the default; Hubbard check
+
+Owner decision: `PINMODE=excl` is the default in `docs/benchmarks/p2_21/pin.sh` (shared mode selectable with `PINMODE=shared`, in
+`run_set.sh` lists as `PIN=shared`). The stage 1/2 lists above ran before the change: their "default"/"base" rows are shared mode.
+
+Hubbard, same harness and binary (7cb70415), Max 1550 node, beta 4, Ltau 0, Hubbard grant set (N_Phi=L^2/2, U=5.25, N_delay 64),
+one run each (4-7 timed bins). Sweeps per node-hour; CPU node from `docs/benchmarks/sng2/README.md`.
+
+| L | layout | shared | **excl** | gain | CPU node | GPU/CPU shared -> excl |
+|---|---|---|---|---|---|---|
+| 24 | w4t3 | 39210 | **78301** | 2.00x | 18311 | 2.14 -> **4.28** |
+| 24 | w8t1 | 20870 | 43680 | 2.09x | | 1.14 -> 2.39 |
+| 32 | w4t3 | 12591 | **24598** | 1.95x | 2465 | 5.11 -> **9.98** |
+| 32 | w8t1 | 7175 | 23487 | 3.27x | | 2.91 -> 9.53 |
+| 40 | w4t3 | 4786 | **8259** | 1.73x | 942 | 5.08 -> **8.77** |
+| 40 | w2t7 (earlier tuned layout) | 6473 | 7695 | 1.19x | | 6.87 -> 8.17 |
+
+Exclusive pinning roughly doubles Hubbard on the GPU node too; w4t3 + excl is best at all three sizes (at L = 40 it replaces w2t7).
+Raw: `results_hubbard.csv`, lists `lists/H_L*.txt`; run directory `P221h_<commit>` (new, L8).
+
+Caveats. (1) The proposal's own Hubbard numbers (grant benchmark, w8t1, e.g. 130555 sweeps/h at L = 24) are far above any value here,
+shared or excl; this harness/binary does not reproduce them (different parameter set or pinning in the grant harness?). Not
+investigated; whoever quotes grant numbers should compare the grant `pin.sh` and `make_params.py` with this harness first.
+(2) The best repeat was not run (one run per setting, as requested); the gains are 1.7-2x, far above the 1-3 % run-to-run noise seen
+for the default numbers in P2.18. (3) Correctness of excl runs not compared for Hubbard (pinning does not change the chain; for
+Kondo/t-V the Precision Green values were identical).

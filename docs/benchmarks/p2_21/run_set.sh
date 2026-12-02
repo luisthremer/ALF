@@ -1,6 +1,6 @@
 #!/bin/bash
 # P2.21 copy of the P2.18 harness (run_set.sh). usage: P221=<dir> GPUEXE=<ALF.out> sbatch -N1 -J name -p test -t HH:MM:SS run_set.sh LISTFILE
-# LISTFILE line: gpu MODEL L LTAU W:T NBIN TAG ENVLIST   TAG run label; ENVLIST comma-separated VAR=val (or '-'); special keys SCHEME=, NDELAY=, PIN=excl, CCS=n
+# LISTFILE line: gpu MODEL L LTAU W:T NBIN TAG ENVLIST   TAG run label; ENVLIST comma-separated VAR=val (or '-'); special keys SCHEME=, NDELAY=, PIN=excl|shared (default excl since P2.21), CCS=n
 # defaults as P2.18: ALFSH_* Hubbard-tuned switches, ZEX CCS=min(W,4), Sequential_scheme auto, N_delay 64
 #SBATCH --output=%x.%j.log
 #SBATCH --error=%x.%j.err

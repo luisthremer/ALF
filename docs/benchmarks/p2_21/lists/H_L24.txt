@@ -1,0 +1,4 @@
+gpu hub 24 0 8:1 8 shared PIN=shared
+gpu hub 24 0 8:1 8 excl PIN=excl
+gpu hub 24 0 4:3 8 shared PIN=shared
+gpu hub 24 0 4:3 8 excl PIN=excl
