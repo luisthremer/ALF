@@ -41,10 +41,26 @@ after = build of 96b89617 (= P2.18 head 0b57e266 + 5454eacc, timing only, not on
 **D5: not met** at L = 24 (0.45x). The CPU node numbers for L = 16, 32, 40 are queued (general partition, P2.18 CPU binary,
 112 ranks x 1 thread); they are not extrapolated here. KNOWN_ISSUES G19 stays open with the new numbers.
 
-**Where the rest goes.** Spin_Peierls now runs the same block path as tV, so its remaining update time has the shape of the
-tV profile of P2.13 (flush GEMMs, gather/scatter, kernel latency per block; one walker per launch). The G18 levers (batched
-walkers per launch, delayed block flush, device wrap matrices; prototype `rd/tv-max-speed`, 2.7-8.8x on the update) apply to
-Spin_Peierls unchanged: G18 is now the path for both cards. Not profiled with `ALF_GPU_UPROF` on Spin_Peierls (not run).
+**Where the rest goes** (job 570166: same binary and layout, `ALF_GPU_DEBUG=1 ALF_GPU_UPROF=1`, 2 sweeps; the timers
+synchronise the device, so absolute times are a little above production). Per sweep and process, L = 24:
+
+| phase | Ltau = 1 | Ltau = 0 |
+|---|---|---|
+| sequential updates (all) | 7.48 s | 7.42 s |
+| - vertex-block kernel (847 us per block, 72 blocks per slice) | 4.88 s | 4.87 s |
+| - flush GEMMs | 1.61 s | 1.55 s |
+| - scatter / gather | 0.63 s | 0.65 s |
+| - host proposals, k_wmats, results | 0.36 s | 0.34 s |
+| whole sweep (CPU time of the process) | 29.8 s | 12.3 s |
+| rest: stabilisation, equal-time observables, (Ltau 1) tau pass | 22.3 s | 4.9 s |
+
+- **The update is now ~25 % of the Ltau = 1 sweep.** The device tau pass with tau observables costs ~17.5 s per sweep
+  (Ltau 1 minus Ltau 0), ~59 %. Even a zero-cost update gives at most ~1.3x on the sweep, i.e. ~0.6x a CPU node at L = 24.
+- **D5 for Spin_Peierls at Ltau = 1 needs the tau pass faster** (`gpu_tau_mod` / tau observables: the P2.18 worker's files,
+  G15-G17, not touched here). Not analysed further here.
+- Inside the update the block kernel's per-block latency dominates (65 %), as for tV at L = 24: the G18 lever "several
+  walkers per launch" is the one that addresses it; the delayed flush addresses the 21 % GEMM share (more at L >= 32).
+- L = 40 profile: in the same job (not read yet).
 
 ## 2. Open (cards needed, L1)
 
