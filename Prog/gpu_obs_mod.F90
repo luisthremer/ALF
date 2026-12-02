@@ -72,7 +72,7 @@ Module gpu_obs_mod
        &                 od_NFL, od_NSUN, od_inv, od_imj, od_neq, od_ntau, od_eq_kind, od_eq_obs, od_tau_kind, od_tau_obs, &
        &                 od_bond, od_ntg, od_nt, od_tg_typ, od_tg_a, od_tg_b, od_tg_c, od_tg_const, od_t_tg, od_t_e, od_t_c, &
        &                 od_eq_norb, od_eq_orbs, od_tau_norb, od_tau_orbs, &
-       &                 obs_dev_release, OD_GREEN, OD_SPINSUN, OD_DEN, OD_SPINMZ, OD_DIMER, OD_COTUN, OD_T_SCAL
+       &                 OD_GREEN, OD_SPINSUN, OD_DEN, OD_SPINMZ, OD_DIMER, OD_COTUN, OD_T_SCAL
 #if defined(ALF_LA_HIP)
   Use alf_hipk_mod, only: hk_enabled, hk_corr
 #endif
@@ -362,8 +362,7 @@ Contains
     Implicit none
     Character (len=400) :: line
     ! the description first: obs_setup starts with gpu_obs_finalize, which resets Obs_FT_hook
-    call obs_setup()
-    call obs_dev_release()            ! the registry was copied into the tables of this module
+    call obs_setup()                  ! (the registry stays: a later gpu_obs_report reads it again; nothing is kept on the CPU path)
     ! Fourier transform of the tau-resolved observables in Print_bin_Latt: device GEMM (any model), unless ALF_GPU_HOSTFT=1
     if (gpu_active .and. .not. gpu_env_is('ALF_GPU_HOSTFT', '1')) then
        Obs_FT_hook => gpu_ft_latt

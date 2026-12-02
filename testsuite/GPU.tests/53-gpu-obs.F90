@@ -16,7 +16,7 @@
 !   bil1   Bilayer_honeycomb   1    F     0     (U = 4, U2 = 2)
 !   bil2   Bilayer_honeycomb   2    T     0     (U = 4, U2 = 2)
 !
-!   control 1|2   negative controls on bil2: 1 = the device G + 1e-6, 2 = the weights U on every orbital (U2 ignored); the
+!   control 1|2   negative controls on bil2: 1 = the device G + 1e-6, 2 = Pot coefficients of the description x (1 + 1e-3); the
 !             disagreement must exceed the tolerance by at least 1e3 (ALF_GPU_FAULT=obs is run as an eq case that must fail).
 ! This program should exit successfully (return code 0) in the modes that are expected to pass.
 Program Test_gpu_obs
@@ -32,7 +32,8 @@ Program Test_gpu_obs
   Use qmc_walker_mod, only: qmc_walker_t, Walker_layout, Walker_alloc, Walker_dealloc
   Use gpu_state_mod, only: gpu_active, G_d, g_dev_ok
   Use gpu_stab_mod, only: gpu_stab_on
-  Use gpu_obs_mod, only: gpu_obs_setup, gpu_obs_report, gpu_obs_active, gpu_obs_tau_active, gpu_obs_measure, &
+  Use obs_dev_mod, only: od_nt, od_t_tg, od_t_c, od_tg_typ, od_tg_a, OD_T_SCAL
+  Use gpu_obs_mod, only: gpu_obs_report, gpu_obs_active, gpu_obs_tau_active, gpu_obs_measure, &
        &                 gpu_obs_tau_measure, gpu_obs_flush, gpu_obs_finalize
   Use Hop_mod, only: Hop_mod_Symm
   Use Lattices_v3, only: Lattice, Unit_cell
@@ -83,7 +84,7 @@ Program Test_gpu_obs
 
 contains
 
-  !> One case (see the header). control = 0: device against host, must agree. 1: device G + 1e-6. 2: weights U on every orbital.
+  !> One case (see the header). control = 0: device against host, must agree. 1: device G + 1e-6. 2: wrong Pot description.
   !> In the control modes the disagreement must be at least 1e3 times the tolerance.
   Subroutine run_case(cs, control)
     Character (len=*), intent(in) :: cs
@@ -150,7 +151,7 @@ contains
     Endif
 
     ! the hook of Alloc_obs has set the device observables up (Setup_gpu reported them): drop them, so that ham%Obser below is the
-    ! host reference; the device is set up again from the replica of the model data after it
+    ! host reference; the device is set up again from the model's description after it (gpu_obs_report below)
     Call gpu_obs_finalize()
     Allocate(Gh(Ndim,Ndim,N_FL,2), Gs(Ndim,Ndim,N_FL), Z0(Ndim,Ndim,N_FL))
     Z0 = (0.d0, 0.d0)
@@ -168,20 +169,13 @@ contains
     Allocate(Hbuf(1))
     Call pack_all(Hbuf, nhb, hblk, hlabel, .false.)
 
-    ! model data for the device observables: the same lattice and hopping as Ham_Set builds (Alloc_obs hands the model's own over, see e2e)
-    Call Predefined_Latt(lat, L1, L2, Ndim_l, List, Invlist, Latt, Latt_unit)
-    Allocate(tv(N_FL), t2v(N_FL), tpv(N_FL), cv(N_FL), fx(N_FL), fy(N_FL), nphi(N_FL))
-    tv = 1.d0; t2v = 1.d0; tpv = 1.d0; cv = 0.d0; fx = 0.d0; fy = 0.d0; nphi = 0
-    If (bilayer) then
-       Call Set_Default_hopping_parameters_Bilayer_honeycomb(hop, tv, t2v, tpv, cv, fx, fy, .true., nphi, N_FL, List, Invlist, Latt, Latt_unit)
-    else
-       Call Set_Default_hopping_parameters_square(hop, tv, cv, fx, fy, .true., nphi, N_FL, List, Invlist, Latt, Latt_unit)
-    endif
+    ! P2.18: the device reads the model's own description (Obs_dev_describe of Alloc_obs, obs_dev_mod); control 2 makes it wrong:
+    ! the potential-energy Wick coefficients (Obs_scal(2)) x (1 + 1e-3)
     If (control == 2) then
-       Call gpu_obs_setup(Latt, Latt_unit, List, Invlist, hop, N_SUN, N_FL, uu, u2, .false., h0, symm_c)   ! U2 ignored
-    else
-       Call gpu_obs_setup(Latt, Latt_unit, List, Invlist, hop, N_SUN, N_FL, uu, u2, bilayer, h0, symm_c)
-    endif
+       Do k = 1, od_nt
+          If (od_tg_typ(od_t_tg(k)) == OD_T_SCAL .and. od_tg_a(od_t_tg(k)) == 2) od_t_c(k) = od_t_c(k)*(1.d0 + 1.d-3)
+       Enddo
+    Endif
     Call gpu_obs_report()
     If (.not. gpu_obs_active()) then
        Write(error_unit,*) 'device observables inactive'
