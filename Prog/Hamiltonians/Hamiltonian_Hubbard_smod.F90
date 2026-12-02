@@ -130,9 +130,7 @@
       Use Predefined_Hoppings
       Use LRC_Mod
       Use Natural_Constants, only: Eps_small
-#ifdef ALF_GPU
-      Use gpu_obs_mod, only: gpu_obs_setup, gpu_obs_active, gpu_obs_measure
-#endif
+      Use obs_dev_mod
 
       Implicit none
       
@@ -690,14 +688,65 @@
              endif
           endif
 
-#ifdef ALF_GPU
-          ! device observables: hand the model data over (the sweep then measures on the device, see gpu_obs_mod)
-          Call gpu_obs_setup(Latt, Latt_unit, List, Invlist, Hopping_Matrix, N_SUN, N_FL, Ham_U, Ham_U2, &
-               &             str_to_upper(Lattice_type) == "BILAYER_SQUARE" .or. str_to_upper(Lattice_type) == "BILAYER_HONEYCOMB", &
-               &             ham_h0, Symm)
-#endif
+          Call Obs_dev_describe()
 
         End Subroutine Alloc_obs
+
+!--------------------------------------------------------------------
+!> @brief
+!> P2.18: what Obser and ObserT measure, for a device backend (obs_dev_mod): the predefined correlations and the scalars and
+!> the local observable as Wick terms (the same expressions as Obser).
+!--------------------------------------------------------------------
+        Subroutine Obs_dev_describe()
+          Implicit none
+          Integer :: tk, tp, tr, te, I, no_I, I1, dec
+          Real (Kind=Kind(0.d0)) :: U
+          Logical :: bilayer
+
+          Call obs_dev_begin(Latt, Latt_unit, Invlist, Ndim, N_FL, N_SUN)
+          If (.not. od_set) return                      ! no device backend (CPU path): nothing to describe
+          dec = 1
+          If (N_FL == 2) dec = 2
+          bilayer = str_to_upper(Lattice_type) == "BILAYER_SQUARE" .or. str_to_upper(Lattice_type) == "BILAYER_HONEYCOMB"
+          tk = obs_dev_scal(1, 1)
+          Call obs_dev_kin(tk, Hopping_Matrix, Latt, Latt_unit, dble(N_SUN))
+          tp = obs_dev_scal(2, 1)
+          Do I = 1, Latt%N
+             Do no_I = 1, Latt_unit%Norb
+                I1 = Invlist(I,no_I)
+                U = ham_U
+                If (bilayer .and. no_I > Latt_unit%Norb/2) U = ham_U2
+                Call obs_dev_term(tp, cmplx(U, 0.d0, kind(0.d0)), I1, I1, 1, OD_GRC, I1, I1, dec, OD_GRC)
+             Enddo
+          Enddo
+          tr = obs_dev_scal(3, 1)
+          Call obs_dev_dens(tr, dble(N_SUN))
+          te = obs_dev_scal(4, 1)
+          Call obs_dev_copy(tk, te)
+          Call obs_dev_copy(tp, te)
+          If (abs(ham_h0) >= Eps_small) then
+             Do I = 1, Latt%N
+                Do no_I = 1, Latt_unit%Norb
+                   I1 = Invlist(I,no_I)
+                   tr = obs_dev_local(1, I, no_I)
+                   Call obs_dev_term(tr, cmplx( 1.d0, 0.d0, kind(0.d0)), I1, I1, 1,   OD_GRC)
+                   Call obs_dev_term(tr, cmplx(-1.d0, 0.d0, kind(0.d0)), I1, I1, dec, OD_GRC)
+                Enddo
+             Enddo
+          Endif
+          If (N_FL == 2) then
+             Call obs_dev_eq(OD_GREEN, 1); Call obs_dev_eq(OD_SPINMZ, 2, 3, 4); Call obs_dev_eq(OD_DEN, 5)
+             If (allocated(Obs_tau)) then
+                Call obs_dev_tau(OD_GREEN, 1); Call obs_dev_tau(OD_SPINMZ, 2, 3, 4); Call obs_dev_tau(OD_DEN, 5)
+             Endif
+          Else
+             Call obs_dev_eq(OD_GREEN, 1); Call obs_dev_eq(OD_SPINSUN, 2); Call obs_dev_eq(OD_DEN, 3)
+             If (allocated(Obs_tau)) then
+                Call obs_dev_tau(OD_GREEN, 1); Call obs_dev_tau(OD_SPINSUN, 2); Call obs_dev_tau(OD_DEN, 3)
+             Endif
+          Endif
+          Call obs_dev_done(.true., .true.)
+        End Subroutine Obs_dev_describe
 
 !--------------------------------------------------------------------
 !> @author
@@ -735,13 +784,8 @@
           Complex (Kind=Kind(0.d0)) :: Zrho, Zkin, ZPot, ZP,ZS
           Integer :: I,J, nf, dec, I1, no_I
 
-#ifdef ALF_GPU
-          If (gpu_obs_active()) then
-             ! Obs_scal, Obs_eq (and Obs_local) accumulate on the device; gpu_obs_flush adds them before Pr_obs
-             Call gpu_obs_measure(GR, Phase, Ntau, Mc_step_weight)
-             Return
-          Endif
-#endif
+          ! P2.18: measured on the device if a backend is active (description in Obs_dev_describe)
+          If (obs_dev_obser(GR, Phase, Ntau, Mc_step_weight)) Return
           ZP = PHASE/Real(Phase, kind(0.D0))
           ZS = Real(Phase, kind(0.D0))/Abs(Real(Phase, kind(0.D0)))
 

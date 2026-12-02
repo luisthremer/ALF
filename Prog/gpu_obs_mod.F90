@@ -29,53 +29,55 @@
 !     - If you make substantial changes to the program we require you to either consider contributing
 !       to the ALF project or to mark your material in a reasonable way as different from the original version.
 
+
 !--------------------------------------------------------------------
 !> @brief
-!> GPU port, P2.4 step 1e: equal-time and time-displaced observables of the Hubbard model on the device.
+!> GPU port: equal-time and time-displaced measurements on the device, for every model that describes them (obs_dev_mod).
 !> Compiled only with -DALF_GPU.
 !>
 !> @details
-!> Replaces ham%Obser (and, through gpu_obs_tau_measure, ham%OBSERT) of Hamiltonian_Hubbard_smod for the supported case:
-!> N_FL = 1, or N_FL = 2 with the Obs_eq layout of the model (three or five observables), no time-dependent Symm, device
-!> stabilisation active (G_d is authoritative).  Everything else keeps the host Obser; gpu_obs_report writes one info line
-!> that says which (DEVICE or HOST with the reason).
-!>
-!> Scalars (Kin, Pot, Part, Ener): device reductions, three complex numbers back per call (48 B); the host accumulates them in
-!> Obs_scal as Obser does.  Correlations (Green, SpinZ/SpinXY/SpinT or SpinSUN, Den): for every output element (imj, no_I, no_J)
-!> of Obs_Latt one gather over the lattice sites I (the partner J at displacement imj is unique, table o_jc), accumulated on the
-!> device in acc / acc0 (shape of Obs_Latt / Obs_Latt0); the sum over I is a team reduction, so the summation order differs
-!> from the host at the 1e-13 level.  Local observable (ham_h0 /= 0, N_FL = 2): gather kernel into acc_loc(N,Norb).
-!> gpu_obs_flush adds the accumulators into the host arrays once per bin (before Pr_obs) and zeroes them.
-!>
-!> Weights of the interaction energy: U on the orbitals no <= Norb/2 and U2 above, for the bilayer lattices only (the rule of
-!> Obser, KNOWN_ISSUES H7); U everywhere else.
+!> P2.18 (decision D3.2): general layer.  A model describes in Alloc_obs which predefined correlations fill which Obs_eq / Obs_tau
+!> entries and its scalar / local observables as a sparse Wick term list (obs_dev_mod); gpu_obs_report reads that description once
+!> and sets the hook obs_dev_hook, so ham%Obser (first line obs_dev_obser) measures on the device.  No model-specific code here.
+!>  * Wick terms (scalars Obs_scal, local Obs_local): target t = const_t + sum_k c_k E1_k [E2_k], E = GRC(i,j,f) = delta_ij - G(j,i,f)
+!>    or GR(i,j,f) = G(i,j,f); summed in a fixed order (chunks of TCH terms serially, then the chunks of a target in order: the
+!>    scalars are bit-identical from run to run), accumulated on the device in acc_tg (times ZP ZS); gpu_obs_flush adds them to the
+!>    host arrays once per bin.  (The correlation kernels below use OpenMP reductions: their order may vary with the scheduling.)
+!>  * correlations (Obs_Latt / Obs_Latt0): for every output element (imj, no_I, no_J) one gather over the sites I (the partner J at
+!>    displacement imj is unique, table o_jc), kinds Green, SpinSUN (N_FL = 1), SpinMz (N_FL = 2, three outputs), Den, dimer of a
+!>    bond table (N_FL = 1, N_SUN = 2); accumulated in acc / acc0 (slot per output entry).  The sum over I is a team reduction, so
+!>    the summation order differs from the host at the 1e-13 level.
+!>  * tau correlations (Ltau = 1, kinds Green, SpinSUN, SpinMz, Den, dimer and cotunneling of the bond table): gpu_obs_tau_measure on the device matrices GT0, G0T, G00, GTT
+!>    of the tau pass (gpu_tau_mod), accumulated in tacc / tacc0.  A model whose tau part is not complete keeps the host ObserT
+!>    through the bridge of gpu_tau_mod (P2.18 step 1).
+!> Device measurement needs: the description complete (obs_dev_done), every kind supported for the model's N_FL / N_SUN, device
+!> stabilisation (G_d authoritative), no time-dependent Symm half step, no Calc_Fl reconstruction, not Langevin/HMC/global MALA
+!> with Ltau = 1.  gpu_obs_report writes one info line (DEVICE or HOST with the reason).
 !> Symm: the measurement is made on a symmetrised copy of G (A G B, built once from the hopping elements by gpu_symm_build);
-!> G_d itself is not changed.  Static hopping only: a time-dependent Symm half step declines the device observables.
-!>
-!> Time-displaced observables (Ltau = 1): gpu_obs_tau_measure works on the device matrices GT0, G0T, G00, GTT of the tau pass
-!> (gpu_tau_mod), accumulated in tacc / tacc0, also with Symm (the symmetrised G00 is reused between two CGR2_2 calls of the pass,
-!> where G00 does not change).
+!> G_d itself is not changed.
 !> Fourier transform of every tau-resolved lattice observable (any model, Ltau = 1) in Print_bin_Latt: gpu_ft_latt through the hook
-!> Obs_FT_hook of observables_mod, one ZGEMM with the phase table per observable and bin (on the device with an offload backend;
-!> host BLAS with GPU=host).  Measurements: docs/ai/phase2/TAU1_SPEED.md.  ALF_GPU_HOSTFT=1 keeps the host transform (A/B).
+!> Obs_FT_hook of observables_mod, one ZGEMM with the phase table per observable and bin.  ALF_GPU_HOSTFT=1 keeps the host transform.
 !>
-!> Negative control ALF_GPU_FAULT=obs: the device weight of U is multiplied by 1 + 1e-3.
+!> Negative control ALF_GPU_FAULT=obs: every Wick coefficient and the dimer are multiplied by 1 + 1e-3.
 !> Debug switch ALF_GPU_NOOBS=1 keeps the host Obser (A/B tests).
 !--------------------------------------------------------------------
 #ifdef ALF_GPU
 Module gpu_obs_mod
   Use iso_fortran_env, only: output_unit
-  Use Natural_Constants, only: Eps_small
-  Use Lattices_v3, only: Lattice, Unit_cell, Iscalar
+  Use Lattices_v3, only: Lattice, Iscalar
   Use Observables, only: Obs_FT_hook
-  Use Predefined_Hoppings, only: Hopping_Matrix_type, inquire_hop, Generic_hopping
-  Use Hamiltonian_main, only: Obs_scal, Obs_eq, Obs_tau, Obs_local, reconstruction_needed
+  Use Hamiltonian_main, only: Obs_scal, Obs_eq, Obs_tau, Obs_local, reconstruction_needed, Symm
   Use QMC_runtime_var, only: get_Langevin, get_HMC, get_Global_MALA_moves, get_Ltau
-  Use linalg_mod, only: la_zgemm
+  Use linalg_mod, only: la_zgemm, la_device_sync
+  Use obs_dev_mod, only: obs_dev_hook, od_set, od_eq_done, od_tau_done, od_tau_dev, od_reason, od_N, od_Norb, od_Ndim, &
+       &                 od_NFL, od_NSUN, od_inv, od_imj, od_neq, od_ntau, od_eq_kind, od_eq_obs, od_tau_kind, od_tau_obs, &
+       &                 od_bond, od_ntg, od_nt, od_tg_typ, od_tg_a, od_tg_b, od_tg_c, od_tg_const, od_t_tg, od_t_e, od_t_c, &
+       &                 od_eq_norb, od_eq_orbs, od_tau_norb, od_tau_orbs, &
+       &                 obs_dev_release, od_keep, OD_GREEN, OD_SPINSUN, OD_DEN, OD_SPINMZ, OD_DIMER, OD_COTUN, OD_T_SCAL
 #if defined(ALF_LA_HIP)
-  Use alf_hipk_mod, only: hk_enabled, hk_corr, hk_scalars
+  Use alf_hipk_mod, only: hk_enabled, hk_corr
 #endif
-  Use gpu_state_mod, only: gpu_active, G_d, g_dev_ok, td_symm_active, info_line, gpu_env_is
+  Use gpu_state_mod, only: gpu_active, G_d, g_dev_ok, td_symm_active, info_line, gpu_env_is, gpu_h2d
 #if defined(ALF_LA_ONEMKL)
   Use iso_c_binding, only: c_ptr, c_int, c_double, c_loc
   Use iso_fortran_env, only: error_unit
@@ -86,26 +88,23 @@ Module gpu_obs_mod
   Use gpu_wrap_mod, only: gpu_symm_build
   Implicit none
   Private
-  Public :: gpu_obs_setup, gpu_obs_report, gpu_obs_active, gpu_obs_measure, gpu_obs_flush, gpu_obs_finalize
+  Public :: gpu_obs_report, gpu_obs_active, gpu_obs_measure, gpu_obs_flush, gpu_obs_finalize
   Public :: gpu_obs_tau_active, gpu_obs_tau_measure, gpu_ft_latt
 
-  Logical, Save :: o_set = .false.         ! model data stored (gpu_obs_setup called)
-  Logical, Save :: o_ok = .false.          ! the model is supported
+  Logical, Save :: o_ok = .false.          ! the description is complete and supported (equal time)
   Logical, Save :: o_active = .false.      ! decided once by gpu_obs_report
   Logical, Save :: o_dev = .false.         ! device arrays allocated
   Logical, Save :: o_off = .false.         ! ALF_GPU_NOOBS=1
   Logical, Save :: o_fault = .false.       ! ALF_GPU_FAULT=obs
-  Logical, Save :: o_symm = .false., o_h0 = .false.
-  ! P2.11: Kondo model (Obser of Hamiltonian_Kondo_smod): its scalars (Uc, J, Constraint) and the dimer correlation (kind 5)
-  Logical, Save :: o_kondo = .false.
-  Real (Kind=Kind(0.d0)), Save :: o_JK = 0.d0, o_Uc = 0.d0
-  Logical, Save :: o_tau = .false., o_tdev = .false.     ! tau-resolved observables present / device arrays allocated
+  Logical, Save :: o_tau = .false., o_tdev = .false.     ! device tau observables supported / device arrays allocated
   Logical, Save :: symm_built = .false.
   ! device Fourier transform of the tau-resolved observables (hook of Print_bin_Latt): phase table of one lattice, X and Y
   Complex (Kind=Kind(0.d0)), Allocatable, Save :: ft_P(:,:), ft_X(:,:), ft_Y(:,:)
   Integer, Allocatable, Save :: ft_list(:,:), ft_listk(:,:)
   Real (Kind=Kind(0.d0)), Save :: ft_vec(8) = 0.d0
-  Character (len=200), Save :: o_reason = 'gpu_obs_setup not called'
+  Integer, Save :: n_ft = 0                ! calls of the device Fourier transform (info line at the end)
+  Character (len=200), Save :: o_reason = 'not set up'
+  Character (len=200), Save :: o_treason = 'not set up'
 #if defined(ALF_LA_ONEMKL)
   Logical, Save :: o_corr_sycl = .false.   ! ALFSH_OBSCORR=1: corr as a SYCL kernel (libalfsb alfsb_corr) on the OpenMP interop queue
   Logical, Parameter :: OBSCORR_DEFAULT = .true.    ! when ALFSH_OBSCORR is not set (an explicit 0|1 always wins); on since gpu-intel-speed (Q4b)
@@ -118,188 +117,244 @@ Module gpu_obs_mod
     End Function
   End Interface
 #endif
-  Integer, Save :: o_N = 0, o_Norb = 0, o_NFL = 0, o_NSUN = 0, o_Ndim = 0, o_nk = 0, o_nobs = 0, o_dec = 1, o_Nt = 0
-  Integer, Save :: o_kind(5) = 0           ! per Obs_eq: 1 Green, 2 SpinSUN, 3 Den, 4 SpinMz (fills Obs_eq(k:k+2))
-  Integer, Allocatable, Save :: o_inv(:,:), o_jc(:,:), hk_i(:), hk_j(:), hk_f(:)
-  Complex (Kind=Kind(0.d0)), Allocatable, Save :: hk_c(:)
-  Real (Kind=Kind(0.d0)), Allocatable, Save :: o_uo(:)
-  Complex (Kind=Kind(0.d0)), Allocatable, Save :: acc(:,:,:,:,:)    ! (N,1,Norb,Norb,nobs)
-  Complex (Kind=Kind(0.d0)), Allocatable, Save :: acc0(:,:)        ! (Norb,nobs)
-  Complex (Kind=Kind(0.d0)), Allocatable, Save :: acc_loc(:,:)     ! (N,Norb) local observable (ham_h0 /= 0)
-  Complex (Kind=Kind(0.d0)), Allocatable, Save :: tacc(:,:,:,:,:)  ! (N,Nt,Norb,Norb,nobs)
-  Complex (Kind=Kind(0.d0)), Allocatable, Save :: tacc0(:,:)       ! (Norb,nobs)
+  Integer, Save :: o_N = 0, o_Norb = 0, o_NFL = 0, o_NSUN = 0, o_Ndim = 0, o_Nt = 0, o_nb = 0, o_nd2 = 0
+  ! equal-time correlations: registration r -> kind o_ck(r), first slot o_cs(r); slot s -> Obs_eq(o_sobs(s)); o_nacc slots
+  Integer, Save :: o_ncr = 0, o_nacc = 0, o_ck(32) = 0, o_cs(32) = 0, o_sobs(96) = 0
+  ! tau correlations, the same for Obs_tau
+  Integer, Save :: o_ntr = 0, o_ntacc = 0, o_tk(32) = 0, o_ts(32) = 0, o_tsobs(96) = 0
+  Integer, Allocatable, Save :: o_inv(:,:), o_jc(:,:), o_bond(:,:,:)
+  ! per registration rr (equal time: rr = r, tau: rr = o_ncr + r): orbitals of the observable's unit cell o_nor(rr) and the
+  ! Ndim index o_invr(I, no, rr) of its orbital no in unit cell I; o_idm(rr): the identity map (all orbitals in order)
+  Integer, Save :: o_nor(64) = 0
+  Logical, Save :: o_idm(64) = .false.
+  Integer, Allocatable, Save :: o_invr(:,:,:)
+  ! Wick terms in CSR by target: terms tp(t) .. tp(t+1)-1 of target t; te(1:8,k) = i1, j1, f1, y1, i2, j2, f2, y2
+  Integer, Save :: o_ntg = 0, o_nterm = 0
+  Integer, Allocatable, Save :: tp(:), te(:,:), tg_typ(:), tg_a(:), tg_b(:), tg_c(:)
+  Complex (Kind=Kind(0.d0)), Allocatable, Save :: tcf(:), tconst(:), acc_tg(:)
+  ! deterministic sum (fixed order, no reduction clause: bit-identical runs on every backend): chunks of at most TCH terms of one
+  ! target, chunk c = terms ch_a(c) .. ch_b(c), summed serially into ch_s(c); the chunks of target t are cp(t) .. cp(t+1)-1
+  Integer, Parameter :: TCH = 256
+  Integer, Save :: o_nch = 0
+  Integer, Allocatable, Save :: ch_a(:), ch_b(:), cp(:)
+  Complex (Kind=Kind(0.d0)), Allocatable, Save :: ch_s(:)
+  Logical, Allocatable, Save :: o_loc_cnt(:)          ! Obs_local entries with a registered target (counted per measurement)
+  Complex (Kind=Kind(0.d0)), Allocatable, Save :: acc(:,:,:,:,:)    ! (N,1,nd2,nd2,nacc)
+  Complex (Kind=Kind(0.d0)), Allocatable, Save :: acc0(:,:)        ! (nd2,nacc)
+  Complex (Kind=Kind(0.d0)), Allocatable, Save :: tacc(:,:,:,:,:)  ! (N,Nt,nd2,nd2,ntacc)
+  Complex (Kind=Kind(0.d0)), Allocatable, Save :: tacc0(:,:)       ! (nd2,ntacc)
   Complex (Kind=Kind(0.d0)), Allocatable, Save :: Asy(:,:,:), Bsy(:,:,:), Tmp(:,:), Gw(:,:,:), Ts(:,:,:,:)
 
 Contains
 
+!> number of output entries of a correlation kind (SpinMz: SpinZ, SpinXY, SpinT)
+  Integer Function n_out(kind)
+    Implicit none
+    Integer, intent(in) :: kind
+    n_out = 1
+    if (kind == OD_SPINMZ) n_out = 3
+  End Function n_out
+
+!> '' if the correlation kind can be measured on the device for this model (tau: time-displaced), else the reason
+  Function kind_check(kind, tau) result(r)
+    ! (bond kinds use o_bond; the others the orbital table of their registration)
+    Implicit none
+    Integer, intent(in) :: kind
+    Logical, intent(in) :: tau
+    Character (len=120) :: r
+    r = ''
+    select case (kind)
+    case (OD_GREEN, OD_DEN)
+    case (OD_SPINSUN)
+       if (od_NFL /= 1) r = 'SpinSUN needs N_FL = 1'
+    case (OD_SPINMZ)
+       if (od_NFL /= 2) r = 'SpinMz needs N_FL = 2'
+    case (OD_DIMER, OD_COTUN)
+       if (kind == OD_COTUN .and. .not. tau) then
+          r = 'cotunneling is a time-displaced correlation'
+       elseif (od_NFL /= 1 .or. od_NSUN /= 2) then
+          r = 'dimer / cotunneling correlation needs N_FL = 1 and N_SUN = 2'
+       elseif (.not. allocated(od_bond)) then
+          r = 'dimer / cotunneling correlation without a bond table'
+       endif
+    case default
+       r = 'unknown correlation kind'
+    end select
+  End Function kind_check
+
 !--------------------------------------------------------------------
 !> @brief
-!> Stores the model data of the Hubbard model (host only; the device arrays are made at the first measurement).
+!> Reads the description of obs_dev_mod (host tables; the device arrays are made at the first measurement).
 !> @details
-!> Called from Alloc_obs (needs Obs_eq, Obs_tau, Obs_local allocated before).  Sets o_ok and, if the model is declined,
-!> o_reason.  May be called again (the previous data are dropped).
-!> @param[in] bilayer .true. for BILAYER_SQUARE / BILAYER_HONEYCOMB (U2 on the upper orbitals)
-!> @param[in] h0 the pinning field ham_h0 (local observable if /= 0)
-!> @param[in] Symm_ the model symmetrises G before measuring
+!> Sets o_ok / o_reason (equal time) and o_tau / o_treason (time displaced).
 !--------------------------------------------------------------------
-  Subroutine gpu_obs_setup(Latt, Latt_unit, List, Invlist, hop, N_SUN, N_FL, ham_U, ham_U2, bilayer, h0, Symm_, kondo_JK)
+  Subroutine obs_setup()
     Implicit none
-    Type (Lattice), intent(in) :: Latt
-    Type (Unit_cell), intent(in) :: Latt_unit
-    Integer, intent(in) :: List(:,:), Invlist(:,:), N_SUN, N_FL
-    Type (Hopping_Matrix_type), allocatable, intent(in) :: hop(:)
-    Real (Kind=Kind(0.d0)), intent(in) :: ham_U, ham_U2, h0
-    Logical, intent(in) :: bilayer, Symm_
-    Real (Kind=Kind(0.d0)), intent(in), optional :: kondo_JK     !< P2.11: Kondo model (ham_U = Ham_Uc)
-    Integer :: I, J, no_I, nf, Nb, n_1, n_2, nz, k, mode, N_Phi, pass
-    Real (Kind=Kind(0.d0)) :: Phi_X, Phi_Y
-    Logical :: Bulk
-    Complex (Kind=Kind(0.d0)) :: Z
-    Integer, Allocatable :: cnt(:,:)
-    Character (len=16) :: s
+    Integer :: I, J, k, r, s, t, nb
+    Integer, Allocatable :: cnt(:,:), pos(:)
+    Character (len=120) :: why
+    Character (len=16) :: sv
 #if defined(ALF_LA_ONEMKL)
     Integer :: st_env
 #endif
 
     call gpu_obs_finalize()
-    o_set = .true.; o_ok = .false.; o_active = .false.; o_tau = .false.
-    call get_environment_variable('ALF_GPU_NOOBS', s)
-    o_off = (trim(s) == '1')
+    o_ok = .false.; o_active = .false.; o_tau = .false.
+    o_reason = trim(od_reason); o_treason = trim(od_reason)
+    call get_environment_variable('ALF_GPU_NOOBS', sv)
+    o_off = (trim(sv) == '1')
     o_fault = gpu_env_is('ALF_GPU_FAULT', 'obs')
 #if defined(ALF_LA_ONEMKL)
-    ! ALFSH_OBSCORR=1: the correlation sums as one SYCL work-group per output element (alfsb_corr, the SYCL port of the HIP
-    ! k_corr); the summation order over I differs from the OpenMP kernels (rounding level)
-    s = ''
-    call get_environment_variable('ALFSH_OBSCORR', s, status=st_env)
+    sv = ''
+    call get_environment_variable('ALFSH_OBSCORR', sv, status=st_env)
     o_corr_sycl = OBSCORR_DEFAULT
-    if (st_env == 0) o_corr_sycl = (trim(s) == '1')
+    if (st_env == 0) o_corr_sycl = (trim(sv) == '1')
 #endif
-    o_symm = Symm_
-    o_h0 = (abs(h0) >= Eps_small)
-    o_reason = 'N_FL is not 1 or 2'
-    if (N_FL /= 1 .and. N_FL /= 2) return
+    if (.not. od_set) return
     ! the device measurement reads G of every flavour; with Calc_Fl the host Obser measures after GR_reconstruction
     o_reason = 'Calc_Fl (weight reconstruction)'
     if (reconstruction_needed) return
-    ! Langevin, HMC or global MALA with Ltau = 1: the equal-time and time-displaced measurements are made by the host Tau_m on its own host copies
-    ! (qmc_driver_mod), which the device observables (G_d) would not see
+    ! Langevin, HMC or global MALA with Ltau = 1: the measurements are made by the host Tau_m on its own host copies
     o_reason = 'Langevin, HMC or global MALA with Ltau = 1 (measurements in the host Tau_m)'
     if ((get_Langevin() .or. get_HMC() .or. get_Global_MALA_moves()) .and. get_Ltau() == 1) return
-    o_reason = 'Obs_eq is not allocated'
-    if (.not. allocated(Obs_eq)) return
-    o_kondo = present(kondo_JK)
-    if (o_kondo) then
-       o_reason = 'Kondo: device observables need N_FL = 1 and N_SUN = 2 (dimer formula)'
-       if (N_FL /= 1 .or. N_SUN /= 2) return
-       o_reason = 'Obs_eq / Obs_scal layout is not the one of the Kondo model'
-       if (size(Obs_eq,1) /= 4 .or. size(Obs_scal,1) /= 5 .or. Latt_unit%Norb /= 2*(Latt_unit%Norb/2)) return
-       o_JK = kondo_JK; o_Uc = ham_U
+    o_reason = 'model description incomplete: '//trim(od_reason)
+    if (.not. od_eq_done) return
+    o_reason = 'Obs_scal is not allocated'
+    if (od_ntg > 0 .and. .not. allocated(Obs_scal)) return
+    do r = 1, od_neq
+       why = kind_check(od_eq_kind(r), .false.)
+       if (len_trim(why) > 0) then
+          o_reason = trim(why); return
+       endif
+    enddo
+    o_N = od_N; o_Norb = od_Norb; o_NFL = od_NFL; o_NSUN = od_NSUN; o_Ndim = od_Ndim
+    o_nb = 0
+    if (allocated(od_bond)) o_nb = size(od_bond,2)
+    o_nd2 = max(o_Norb, o_nb)
+    allocate(o_inv(o_N,o_Norb), o_jc(o_N,o_N))
+    o_inv = od_inv
+    if (o_nb > 0) then
+       allocate(o_bond(o_N,o_nb,2)); o_bond = od_bond
     else
-       o_reason = 'Obs_eq layout is not the one of the Hubbard model'
-       if (size(Obs_eq,1) /= merge(5, 3, N_FL == 2)) return
+       allocate(o_bond(1,1,2)); o_bond = 1
     endif
-    o_reason = 'ham_h0 /= 0 needs N_FL = 2 and Obs_local'
-    if (o_h0) then
-       if (N_FL /= 2) return
-       if (.not. allocated(Obs_local)) return
-       if (size(Obs_local,1) /= 1) return
-    endif
-    o_N = Latt%N; o_Norb = Latt_unit%Norb; o_NFL = N_FL; o_NSUN = N_SUN; o_Ndim = size(List,1)
-    o_reason = 'Ndim /= N*Norb'
-    if (o_Ndim /= o_N*o_Norb) return
-    allocate(o_inv(o_N,o_Norb), o_jc(o_N,o_N), o_uo(o_Norb))
-    o_inv = Invlist(1:o_N, 1:o_Norb)
     ! partner table: o_jc(I, imj) = the J with imj(I,J) = imj; it must be a bijection per I
     allocate(cnt(o_N,o_N)); cnt = 0; o_jc = 0
-    o_reason = 'imj is not a bijection per site'
     do I = 1, o_N
        do J = 1, o_N
-          k = Latt%imj(I,J)
-          if (k < 1 .or. k > o_N) then; deallocate(o_inv, o_jc, o_uo, cnt); return; endif
+          k = od_imj(I,J)
+          if (k < 1 .or. k > o_N) then
+             o_reason = 'imj is not a bijection per site'; deallocate(cnt); return
+          endif
           o_jc(I,k) = J; cnt(I,k) = cnt(I,k) + 1
        enddo
     enddo
-    if (any(cnt /= 1)) then; deallocate(o_inv, o_jc, o_uo, cnt); return; endif
-    deallocate(cnt)
-    ! weights of the interaction energy, as in Obser
-    o_uo = ham_U
-    if (bilayer) then
-       do no_I = o_Norb/2 + 1, o_Norb
-          o_uo(no_I) = ham_U2
-       enddo
+    if (any(cnt /= 1)) then
+       o_reason = 'imj is not a bijection per site'; deallocate(cnt); return
     endif
-    o_dec = 1; if (N_FL == 2) o_dec = 2
-    ! kinetic energy as a sparse linear functional of GRC: Z_kin = sum_k hk_c(k) GRC(hk_i(k), hk_j(k), hk_f(k)); the code of
-    ! Predefined_Hoppings_Compute_Kin (no pinning): mode 1 = T_Loc only, else bonds + T_Loc
-    mode = inquire_hop(hop)
-    nz = 0
-    do pass = 1, 2
-       k = 0
-       if (mode == 1) then
-          do nf = 1, N_FL
-             do I = 1, o_N
-                do no_I = 1, o_Norb
-                   k = k + 1
-                   if (pass == 2) then
-                      hk_i(k) = o_inv(I,no_I); hk_j(k) = o_inv(I,no_I); hk_f(k) = nf; hk_c(k) = hop(nf)%T_Loc(no_I)
-                   endif
-                enddo
-             enddo
+    deallocate(cnt)
+    ! equal-time correlation slots
+    o_ncr = od_neq; o_nacc = 0
+    do r = 1, o_ncr
+       o_ck(r) = od_eq_kind(r); o_cs(r) = o_nacc + 1
+       do s = 1, n_out(o_ck(r))
+          o_nacc = o_nacc + 1; o_sobs(o_nacc) = od_eq_obs(s,r)
+       enddo
+    enddo
+    ! orbital tables of all registrations (equal time, then tau)
+    allocate(o_invr(o_N, o_Norb, max(o_ncr + od_ntau, 1)))
+    o_invr = 1
+    do r = 1, o_ncr + od_ntau
+       if (r <= o_ncr) then
+          o_nor(r) = od_eq_norb(r)
+          do s = 1, o_nor(r)
+             o_invr(:,s,r) = o_inv(:,od_eq_orbs(s,r))
           enddo
-       elseif (mode /= 0) then
-          do nf = 1, N_FL
-             N_Phi = hop(nf)%N_Phi; Phi_X = hop(nf)%Phi_X; Phi_Y = hop(nf)%Phi_Y; Bulk = hop(nf)%Bulk
-             do I = 1, o_N
-                do Nb = 1, hop(nf)%N_bonds
-                   no_I = hop(nf)%list(Nb,1)
-                   n_1 = hop(nf)%list(Nb,3); n_2 = hop(nf)%list(Nb,4)
-                   J = Latt%nnlist(I,n_1,n_2)
-                   Z = hop(nf)%T(Nb) * Generic_hopping(I, no_I, n_1, n_2, hop(nf)%list(Nb,2), N_Phi, Phi_X, Phi_Y, Bulk, Latt, Latt_unit)
-                   k = k + 1
-                   if (pass == 2) then
-                      hk_i(k) = o_inv(I,no_I); hk_j(k) = o_inv(J,hop(nf)%list(Nb,2)); hk_f(k) = nf; hk_c(k) = Z
-                   endif
-                   k = k + 1
-                   if (pass == 2) then
-                      hk_i(k) = o_inv(J,hop(nf)%list(Nb,2)); hk_j(k) = o_inv(I,no_I); hk_f(k) = nf; hk_c(k) = conjg(Z)
-                   endif
-                enddo
-                do no_I = 1, o_Norb
-                   k = k + 1
-                   if (pass == 2) then
-                      hk_i(k) = o_inv(I,no_I); hk_j(k) = o_inv(I,no_I); hk_f(k) = nf; hk_c(k) = hop(nf)%T_Loc(no_I)
-                   endif
-                enddo
-             enddo
+          o_idm(r) = (o_nor(r) == o_Norb) .and. all(od_eq_orbs(1:o_nor(r),r) == (/ (s, s = 1, o_nor(r)) /))
+       else
+          o_nor(r) = od_tau_norb(r-o_ncr)
+          do s = 1, o_nor(r)
+             o_invr(:,s,r) = o_inv(:,od_tau_orbs(s,r-o_ncr))
           enddo
-       endif
-       if (pass == 1) then
-          nz = k
-          allocate(hk_i(max(nz,1)), hk_j(max(nz,1)), hk_f(max(nz,1)), hk_c(max(nz,1)))
+          o_idm(r) = (o_nor(r) == o_Norb) .and. all(od_tau_orbs(1:o_nor(r),r-o_ncr) == (/ (s, s = 1, o_nor(r)) /))
        endif
     enddo
-    o_nk = nz
-    if (o_kondo) then
-       o_nobs = 4; o_kind(1:4) = (/ 1, 2, 3, 5 /)
-    elseif (N_FL == 2) then
-       o_nobs = 5; o_kind = (/ 1, 4, 4, 4, 3 /)
-    else
-       o_nobs = 3; o_kind(1:3) = (/ 1, 2, 3 /)
+    ! Wick terms: CSR by target (stable: the order of registration within a target)
+    o_ntg = od_ntg; o_nterm = od_nt
+    allocate(tp(o_ntg+1), te(8,max(o_nterm,1)), tcf(max(o_nterm,1)), tconst(max(o_ntg,1)), acc_tg(max(o_ntg,1)), pos(o_ntg+1))
+    allocate(tg_typ(max(o_ntg,1)), tg_a(max(o_ntg,1)), tg_b(max(o_ntg,1)), tg_c(max(o_ntg,1)))
+    te = 0; te(8,:) = -1; tcf = (0.d0, 0.d0); tconst = (0.d0, 0.d0); acc_tg = (0.d0, 0.d0)
+    tp = 0
+    do k = 1, o_nterm
+       tp(od_t_tg(k)+1) = tp(od_t_tg(k)+1) + 1
+    enddo
+    tp(1) = 1
+    do t = 1, o_ntg
+       tp(t+1) = tp(t+1) + tp(t)
+    enddo
+    pos = tp
+    do k = 1, o_nterm
+       t = od_t_tg(k)
+       te(:,pos(t)) = od_t_e(:,k); tcf(pos(t)) = od_t_c(k)
+       pos(t) = pos(t) + 1
+    enddo
+    deallocate(pos)
+    ! chunks of each target
+    allocate(cp(o_ntg+1))
+    o_nch = 0
+    do t = 1, o_ntg
+       cp(t) = o_nch + 1
+       o_nch = o_nch + (tp(t+1) - tp(t) + TCH - 1)/TCH
+    enddo
+    cp(o_ntg+1) = o_nch + 1
+    allocate(ch_a(max(o_nch,1)), ch_b(max(o_nch,1)), ch_s(max(o_nch,1)))
+    ch_a = 1; ch_b = 0; ch_s = (0.d0, 0.d0)
+    do t = 1, o_ntg
+       do k = cp(t), cp(t+1) - 1
+          ch_a(k) = tp(t) + (k - cp(t))*TCH
+          ch_b(k) = min(ch_a(k) + TCH - 1, tp(t+1) - 1)
+       enddo
+    enddo
+    do t = 1, o_ntg
+       tconst(t) = od_tg_const(t)
+       tg_typ(t) = od_tg_typ(t); tg_a(t) = od_tg_a(t); tg_b(t) = od_tg_b(t); tg_c(t) = od_tg_c(t)
+    enddo
+    if (allocated(Obs_local)) then
+       allocate(o_loc_cnt(size(Obs_local,1))); o_loc_cnt = .false.
+       do t = 1, o_ntg
+          if (tg_typ(t) /= OD_T_SCAL) o_loc_cnt(tg_a(t)) = .true.
+       enddo
     endif
     o_reason = ''
     o_ok = .true.
-    ! tau-resolved observables (allocated by Alloc_obs only for Ltau = 1): the same observables, one per Obs_eq
-    if (allocated(Obs_tau)) then
-       if (size(Obs_tau,1) == o_nobs) then
-          o_Nt = size(Obs_tau(1)%Obs_Latt,2)
-          o_tau = .true.
+    ! tau-resolved observables (allocated by Alloc_obs only for Ltau = 1)
+    o_treason = 'Ltau = 0'
+    if (.not. allocated(Obs_tau)) return
+    o_treason = 'model description of the tau part incomplete: '//trim(od_reason)
+    if (.not. od_tau_done) return
+    o_treason = 'no tau correlation registered'
+    if (od_ntau == 0) return
+    do r = 1, od_ntau
+       why = kind_check(od_tau_kind(r), .true.)
+       if (len_trim(why) > 0) then
+          o_treason = trim(why); return
        endif
-    endif
-  End Subroutine gpu_obs_setup
+    enddo
+    o_ntr = od_ntau; o_ntacc = 0
+    do r = 1, o_ntr
+       o_tk(r) = od_tau_kind(r); o_ts(r) = o_ntacc + 1
+       do s = 1, n_out(o_tk(r))
+          o_ntacc = o_ntacc + 1; o_tsobs(o_ntacc) = od_tau_obs(s,r)
+       enddo
+    enddo
+    o_Nt = size(Obs_tau(o_tsobs(1))%Obs_Latt,2)
+    o_treason = ''
+    o_tau = .true.
+  End Subroutine obs_setup
 
 !--------------------------------------------------------------------
 !> @brief
-!> Decides once whether the device observables are used and writes the one info line about it.
+!> Decides once whether the device observables are used and writes the info lines about it.
 !> @details
 !> Called at the end of Setup_gpu (device stabilisation set up, so gpu_stab_on is final).  Device observables need the
 !> device stabilisation (G_d is then authoritative) and no time-dependent Symm half step.
@@ -307,6 +362,10 @@ Contains
   Subroutine gpu_obs_report()
     Implicit none
     Character (len=400) :: line
+    ! the description first: obs_setup starts with gpu_obs_finalize, which resets Obs_FT_hook
+    call obs_setup()
+    ! the term lists were copied into this module: free the registry (LRC: ~Ndim^2 terms) unless a test reads it again (od_keep)
+    if (.not. od_keep) call obs_dev_release()
     ! Fourier transform of the tau-resolved observables in Print_bin_Latt: device GEMM (any model), unless ALF_GPU_HOSTFT=1
     if (gpu_active .and. .not. gpu_env_is('ALF_GPU_HOSTFT', '1')) then
        Obs_FT_hook => gpu_ft_latt
@@ -316,21 +375,22 @@ Contains
        if (gpu_active) call info_line('GPU Fourier transform of tau-resolved observables: HOST (ALF_GPU_HOSTFT=1)')
     endif
     o_active = .false.
-    if (.not. o_set) then
-       line = 'GPU observables (step 1e): HOST, reason: model has no device observables (Hubbard only)'
-    elseif (.not. o_ok) then
+    obs_dev_hook => null()
+    od_tau_dev = .false.
+    if (.not. o_ok) then
        line = 'GPU observables (step 1e): HOST, reason: '//trim(o_reason)
     elseif (o_off) then
        line = 'GPU observables (step 1e): HOST, reason: ALF_GPU_NOOBS=1 (debug)'
     elseif (.not. gpu_active .or. .not. gpu_stab_on) then
        line = 'GPU observables (step 1e): HOST, reason: device stabilisation inactive'
-    elseif (td_symm_active .and. o_symm) then
+    elseif (td_symm_active .and. Symm) then
        line = 'GPU observables (step 1e): HOST, reason: time-dependent Symm half step'
     else
        o_active = .true.
-       write(line,'(A,I0,A,I0,A,L1,A,L1,A,L1,A)') 'GPU observables (step 1e): DEVICE (N_FL ', o_NFL, ', N_SUN ', o_NSUN, &
-            & ', Symm ', o_symm, ', local h0 ', o_h0, ', tau-resolved ', o_tau, ')'
-       if (o_kondo) line = trim(line)//', Kondo scalars and dimer (P2.11)'
+       obs_dev_hook => obs_hook
+       write(line,'(A,I0,A,I0,A,L1,A,I0,A,I0,A,I0,A,L1,A)') 'GPU observables (step 1e): DEVICE (N_FL ', o_NFL, ', N_SUN ', o_NSUN, &
+            & ', Symm ', Symm, ', correlations ', o_nacc, ', Wick targets ', o_ntg, ', terms ', o_nterm, ', tau-resolved ', o_tau, &
+            & '; P2.18 general layer)'
 #if defined(ALF_LA_ONEMKL)
        if (o_corr_sycl) then
           line = trim(line)//', ALFSH_OBSCORR=1 (SYCL correlation kernel)'
@@ -338,6 +398,11 @@ Contains
           line = trim(line)//', ALFSH_OBSCORR=0'
        endif
 #endif
+       call info_line(trim(line))
+       if (.not. o_tau .and. allocated(Obs_tau)) line = 'GPU tau observables: HOST ObserT, reason: '//trim(o_treason)
+       if (o_tau) line = 'GPU tau observables: DEVICE'
+       if (allocated(Obs_tau)) call info_line(trim(line))
+       return
     endif
     call info_line(trim(line))
   End Subroutine gpu_obs_report
@@ -345,7 +410,7 @@ Contains
 !> .true. when the device measurement replaces ham%Obser
   Logical Function gpu_obs_active()
     Implicit none
-    gpu_obs_active = o_set .and. o_ok .and. o_active .and. gpu_stab_on
+    gpu_obs_active = o_ok .and. o_active .and. gpu_stab_on
   End Function gpu_obs_active
 
 !> .true. when the device tau-resolved measurement replaces ham%OBSERT (checked by gpu_tau_mod)
@@ -353,6 +418,16 @@ Contains
     Implicit none
     gpu_obs_tau_active = gpu_obs_active() .and. o_tau
   End Function gpu_obs_tau_active
+
+!> obs_dev_hook: the device measurement when it is active (not in a host sweep), else .false. (the host Obser measures)
+  Logical Function obs_hook(GR, Phase, Ntau, Mc_step_weight)
+    Implicit none
+    Complex (Kind=Kind(0.d0)), intent(in) :: GR(:,:,:), Phase
+    Integer, intent(in) :: Ntau
+    Real (Kind=Kind(0.d0)), intent(in) :: Mc_step_weight
+    obs_hook = gpu_obs_active()
+    if (obs_hook) call gpu_obs_measure(GR, Phase, Ntau, Mc_step_weight)
+  End Function obs_hook
 
 !> out = Symm(inn) = A inn B (A, B built once from the hopping elements); inn and out must be different arrays
   Subroutine symm_apply(nd, inn, out, nf)
@@ -376,37 +451,36 @@ Contains
 
   Subroutine alloc_dev()
     Implicit none
-    allocate(acc(o_N,1,o_Norb,o_Norb,o_nobs), acc0(o_Norb,o_nobs), acc_loc(o_N,o_Norb))
-    acc = (0.d0, 0.d0); acc0 = (0.d0, 0.d0); acc_loc = (0.d0, 0.d0)
-    if (o_fault) o_uo(1) = o_uo(1)*(1.d0 + 1.d-3)       ! negative control ALF_GPU_FAULT=obs
-    if (o_fault .and. o_kondo) o_JK = o_JK*(1.d0 + 1.d-3)
+    allocate(acc(o_N,1,o_nd2,o_nd2,max(o_nacc,1)), acc0(o_nd2,max(o_nacc,1)))
+    acc = (0.d0, 0.d0); acc0 = (0.d0, 0.d0)
+    if (o_fault) tcf = tcf*(1.d0 + 1.d-3)       ! negative control ALF_GPU_FAULT=obs
     ! one-time upload of the constant tables and the zeroed accumulators
-    !$omp target enter data map(to: o_inv, o_jc, o_uo, hk_i, hk_j, hk_f, hk_c, acc, acc0, acc_loc)
+    !$omp target enter data map(to: o_inv, o_invr, o_jc, o_bond, tp, te, tcf, tconst, acc_tg, acc, acc0, cp, ch_a, ch_b, ch_s)
     o_dev = .true.
   End Subroutine alloc_dev
 
 !--------------------------------------------------------------------
 !> @brief
-!> ham%Obser on the device.
+!> ham%Obser on the device (through obs_dev_hook).
 !> @details
 !> Reads G_d (device-authoritative with the device stabilisation); the host GR is copied to G_d only if the device copy of a
 !> flavour is stale.  Ntau is not used (static Symm only).
 !--------------------------------------------------------------------
   Subroutine gpu_obs_measure(GR, Phase, Ntau, Mc_step_weight)
     Implicit none
-    Complex (Kind=Kind(0.d0)), intent(in) :: GR(o_Ndim,o_Ndim,o_NFL)
+    Complex (Kind=Kind(0.d0)), intent(in) :: GR(:,:,:)
     Complex (Kind=Kind(0.d0)), intent(in) :: Phase
     Integer, intent(in) :: Ntau
     Real (Kind=Kind(0.d0)), intent(in) :: Mc_step_weight
     Complex (Kind=Kind(0.d0)) :: ZP, ZS, ZW
-    Integer :: I, nf
+    Integer :: I, nf, s
 
     if (.not. o_dev) call alloc_dev()
     do nf = 1, o_NFL
        if (.not. g_dev_ok(nf)) then
           ! H->D: the device copy of G is stale (a host writer ran since the last device update); once, not per slice
           G_d(:,:,nf) = GR(:,:,nf)
-          !$omp target update to(G_d(:,:,nf))
+          call gpu_h2d(o_Ndim*o_Ndim, G_d(1,1,nf))      ! explicit-shape copy (G14)
           g_dev_ok(nf) = .true.
        endif
     enddo
@@ -414,19 +488,26 @@ Contains
     ZS = Real(Phase, kind(0.D0))/Abs(Real(Phase, kind(0.D0)))
     ZS = ZS*Mc_step_weight
     ZW = ZP*ZS
-    do I = 1, size(Obs_scal,1)
-       Obs_scal(I)%N = Obs_scal(I)%N + 1
-       Obs_scal(I)%Ave_sign = Obs_scal(I)%Ave_sign + Real(ZS, kind(0.d0))
-    enddo
-    do I = 1, size(Obs_eq,1)
+    ! counting rule of obs_dev_mod: every Obs_scal, the registered Obs_eq and Obs_local
+    if (allocated(Obs_scal)) then
+       do I = 1, size(Obs_scal,1)
+          Obs_scal(I)%N = Obs_scal(I)%N + 1
+          Obs_scal(I)%Ave_sign = Obs_scal(I)%Ave_sign + Real(ZS, kind(0.d0))
+       enddo
+    endif
+    do s = 1, o_nacc
+       I = o_sobs(s)
        Obs_eq(I)%N = Obs_eq(I)%N + 1
        Obs_eq(I)%Ave_sign = Obs_eq(I)%Ave_sign + Real(ZS, kind(0.d0))
     enddo
-    if (o_h0) then
-       Obs_local(1)%N = Obs_local(1)%N + 1
-       Obs_local(1)%Ave_sign = Obs_local(1)%Ave_sign + Real(ZS, kind(0.d0))
+    if (allocated(o_loc_cnt)) then
+       do I = 1, size(o_loc_cnt)
+          if (.not. o_loc_cnt(I)) cycle
+          Obs_local(I)%N = Obs_local(I)%N + 1
+          Obs_local(I)%Ave_sign = Obs_local(I)%Ave_sign + Real(ZS, kind(0.d0))
+       enddo
     endif
-    if (o_symm) then                  ! measure on Symm(G), G_d stays as it is
+    if (Symm) then                    ! measure on Symm(G), G_d stays as it is
        if (.not. allocated(Gw)) then
           allocate(Gw(o_Ndim,o_Ndim,o_NFL))
           !$omp target enter data map(alloc: Gw)
@@ -434,119 +515,74 @@ Contains
        do nf = 1, o_NFL
           call symm_apply(o_Ndim, G_d(1,1,nf), Gw(1,1,nf), nf)
        enddo
-       call measure_on(o_Ndim, o_NFL, Gw, ZP, ZS, ZW)
+       call measure_on(o_Ndim, o_NFL, Gw, ZW)
     else
-       call measure_on(o_Ndim, o_NFL, G_d, ZP, ZS, ZW)
+       call measure_on(o_Ndim, o_NFL, G_d, ZW)
     endif
   End Subroutine gpu_obs_measure
 
-  !> scalars, local observable and correlations of the equal-time matrix Gm
-  Subroutine measure_on(nd, nfl, Gm, ZP, ZS, ZW)
+  !> Wick targets and correlations of the equal-time matrix Gm
+  Subroutine measure_on(nd, nfl, Gm, ZW)
     Implicit none
     Integer, intent(in) :: nd, nfl
     Complex (Kind=Kind(0.d0)), intent(in) :: Gm(nd,nd,nfl)
-    Complex (Kind=Kind(0.d0)), intent(in) :: ZP, ZS, ZW
-    Complex (Kind=Kind(0.d0)) :: Zkin, Zpot, Zrho, zc, zt
+    Complex (Kind=Kind(0.d0)), intent(in) :: ZW
     Real (Kind=Kind(0.d0)) :: wr, wi, sq3
-    Integer :: I, nf, k, no, i1, J1, N, Norb, NFL_, NSUN, dec, kind_k
-#if defined(ALF_LA_HIP)
-    Real (Kind=Kind(0.d0)) :: hsc(6)
-#endif
+    Integer :: r
 
-    N = o_N; Norb = o_Norb; NFL_ = o_NFL; NSUN = o_NSUN; dec = o_dec; sq3 = sqrt(3.d0)
+    sq3 = sqrt(3.d0)
     wr = real(ZW); wi = aimag(ZW)
-    ! ---- scalars: GRC(i,j,nf) = delta_ij - G(j,i,nf)
-    if (o_kondo) then
-       ! P2.11: Kondo scalars (OpenMP kernels on every backend)
-       Zkin = (0.d0, 0.d0)
-       !$omp target teams distribute parallel do reduction(+:Zkin) private(i1,J1,nf,zc)
-       do k = 1, o_nk
-          i1 = hk_i(k); J1 = hk_j(k); nf = hk_f(k)
-          zc = -Gm(J1,i1,nf)
-          if (i1 == J1) zc = zc + (1.d0, 0.d0)
-          Zkin = Zkin + hk_c(k)*zc
-       enddo
-       Zkin = Zkin*dble(NSUN)
-       call kondo_scalars(nd, Gm, Zkin, ZP, ZS)
-    else
-#if defined(ALF_LA_HIP)
-    if (hk_enabled()) then
-       call hk_scalars(o_nk, hk_i, hk_j, hk_f, hk_c, N, Norb, NFL_, dec, nd, Gm, o_inv, o_uo, hsc)
-       Zkin = cmplx(hsc(1), hsc(2), kind(0.d0))*dble(NSUN)
-       Zpot = cmplx(hsc(3), hsc(4), kind(0.d0))
-       Zrho = cmplx(hsc(5), hsc(6), kind(0.d0))
-    else
-#endif
-    Zkin = (0.d0, 0.d0)
-    !$omp target teams distribute parallel do reduction(+:Zkin) private(i1,J1,nf,zc)
-    do k = 1, o_nk
-       i1 = hk_i(k); J1 = hk_j(k); nf = hk_f(k)
-       zc = -Gm(J1,i1,nf)
-       if (i1 == J1) zc = zc + (1.d0, 0.d0)
-       Zkin = Zkin + hk_c(k)*zc
-    enddo
-    Zkin = Zkin*dble(NSUN)
-    Zpot = (0.d0, 0.d0)
-    !$omp target teams distribute parallel do collapse(2) reduction(+:Zpot) private(i1,zc,zt)
-    do I = 1, N
-       do no = 1, Norb
-          i1 = o_inv(I,no)
-          zc = (1.d0, 0.d0) - Gm(i1,i1,1)
-          zt = (1.d0, 0.d0) - Gm(i1,i1,dec)
-          Zpot = Zpot + zc*zt*o_uo(no)
-       enddo
-    enddo
-    Zrho = (0.d0, 0.d0)
-    !$omp target teams distribute parallel do collapse(3) reduction(+:Zrho) private(i1)
-    do nf = 1, NFL_
-       do I = 1, N
-          do no = 1, Norb
-             i1 = o_inv(I,no)
-             Zrho = Zrho + ((1.d0, 0.d0) - Gm(i1,i1,nf))
-          enddo
-       enddo
-    enddo
-    ! D->H: three complex scalars per call (48 B) enter the host sums of Obs_scal
-#if defined(ALF_LA_HIP)
-    endif
-#endif
-    Zrho = Zrho*dble(NSUN)
-    Obs_scal(1)%Obs_vec(1) = Obs_scal(1)%Obs_vec(1) + Zkin*ZP*ZS
-    Obs_scal(2)%Obs_vec(1) = Obs_scal(2)%Obs_vec(1) + Zpot*ZP*ZS
-    Obs_scal(3)%Obs_vec(1) = Obs_scal(3)%Obs_vec(1) + Zrho*ZP*ZS
-    Obs_scal(4)%Obs_vec(1) = Obs_scal(4)%Obs_vec(1) + (Zkin + Zpot)*ZP*ZS
-    endif
-
-    if (o_h0) then
-       call k_local(N, Norb, nd, nfl, dec, wr, wi, Gm)
-    endif
-    ! ---- correlations: one gather per output element (imj, no, no2)
-    do k = 1, o_nobs
-       kind_k = o_kind(k)
-       if (kind_k == 4 .and. k /= 2) cycle        ! SpinMz fills Obs_eq(2:4) from k = 2
-       if (kind_k == 4 .and. NSUN /= 1) cycle     ! host Predefined_Obs_eq_SpinMz_measure measures only N_SUN = 1 (it just counts otherwise)
-       call k_corr(k, kind_k, N, Norb, NFL_, dble(NSUN), sq3, wr, wi, nd, Gm)
+    if (o_ntg > 0) call k_terms(nd, nfl, Gm, wr, wi)
+    do r = 1, o_ncr
+       ! host Predefined_Obs_eq_SpinMz_measure measures only N_SUN = 1 (it just counts otherwise)
+       if (o_ck(r) == OD_SPINMZ .and. o_NSUN /= 1) cycle
+       call k_corr(o_cs(r), o_ck(r), r, o_N, o_nor(r), nfl, dble(o_NSUN), sq3, wr, wi, nd, Gm)
     enddo
   End Subroutine measure_on
 
-  !> local observable Obs_local(1) = (GRC(i,i,1) - GRC(i,i,dec)) ZP ZS, gather into acc_loc
-  Subroutine k_local(N, Norb, nd, nfl, dec, wr, wi, Gm)
+  !> matrix element of a Wick term: GRC(i,j,f) = delta_ij - G(j,i,f) (y = 0) or GR(i,j,f) = G(i,j,f) (y = 1)
+  Complex (Kind=Kind(0.d0)) function od_elem(nd, nfl, Gm, i, j, f, y)
     Implicit none
-    Integer, intent(in) :: N, Norb, nd, nfl, dec
-    Real (Kind=Kind(0.d0)), intent(in) :: wr, wi
+    !$omp declare target
+    Integer, intent(in) :: nd, nfl, i, j, f, y
     Complex (Kind=Kind(0.d0)), intent(in) :: Gm(nd,nd,nfl)
-    Integer :: I, no, i1
-    Complex (Kind=Kind(0.d0)) :: zc, zt
-    !$omp target teams distribute parallel do collapse(2) private(i1,zc,zt)
-    do no = 1, Norb
-       do I = 1, N
-          i1 = o_inv(I,no)
-          zc = (1.d0, 0.d0) - Gm(i1,i1,1)
-          zt = (1.d0, 0.d0) - Gm(i1,i1,dec)
-          acc_loc(I,no) = acc_loc(I,no) + (zc - zt)*cmplx(wr,wi,kind(0.d0))
+    if (y == 1) then
+       od_elem = Gm(i,j,f)
+    else
+       od_elem = - Gm(j,i,f)
+       if (i == j) od_elem = od_elem + (1.d0, 0.d0)
+    endif
+  end function od_elem
+
+  !> acc_tg(t) += (const_t + sum_k c_k E1_k [E2_k]) ZW in a fixed order: one thread per chunk of TCH terms (serial sum), then one
+  !> thread per target sums its chunks in order (no reduction clause: the result does not depend on the scheduling)
+  Subroutine k_terms(nd, nfl, Gm, wr, wi)
+    Implicit none
+    Integer, intent(in) :: nd, nfl
+    Complex (Kind=Kind(0.d0)), intent(in) :: Gm(nd,nd,nfl)
+    Real (Kind=Kind(0.d0)), intent(in) :: wr, wi
+    Integer :: t, k, c
+    Complex (Kind=Kind(0.d0)) :: s, e
+    !$omp target teams distribute parallel do private(s, e, k)
+    do c = 1, o_nch
+       s = (0.d0, 0.d0)
+       do k = ch_a(c), ch_b(c)
+          e = od_elem(nd, nfl, Gm, te(1,k), te(2,k), te(3,k), te(4,k))
+          if (te(8,k) >= 0) e = e*od_elem(nd, nfl, Gm, te(5,k), te(6,k), te(7,k), te(8,k))
+          s = s + tcf(k)*e
        enddo
+       ch_s(c) = s
     enddo
-  End Subroutine k_local
+    !$omp target teams distribute parallel do private(s, c)
+    do t = 1, o_ntg
+       s = (0.d0, 0.d0)
+       do c = cp(t), cp(t+1) - 1
+          s = s + ch_s(c)
+       enddo
+       acc_tg(t) = acc_tg(t) + (s + tconst(t))*cmplx(wr, wi, kind(0.d0))
+    enddo
+  End Subroutine k_terms
+
 
 #if defined(ALF_LA_ONEMKL)
   !> corr on the SYCL queue of the OpenMP offload runtime (libalfsb alfsb_corr; ported from fork/intel-batched ee682f09):
@@ -572,9 +608,9 @@ Contains
 #endif
 
   !> equal-time correlators of kind kind_k into acc(:,:,:,:,k..)
-  Subroutine k_corr(k, kind_k, N, Norb, NFL, ns, sq3, wr, wi, nd, Gm)
+  Subroutine k_corr(k, kind_k, rr, N, Norb, NFL, ns, sq3, wr, wi, nd, Gm)
     Implicit none
-    Integer, intent(in) :: k, kind_k, N, Norb, NFL, nd
+    Integer, intent(in) :: k, kind_k, rr, N, Norb, NFL, nd
     Real (Kind=Kind(0.d0)), intent(in) :: ns, sq3, wr, wi
     Complex (Kind=Kind(0.d0)), intent(in) :: Gm(nd,nd,NFL)
     Integer :: m, imj, no, no2, I, J, i1, j1, nf
@@ -584,25 +620,25 @@ Contains
     ! (no complex scalar enters the target regions: nvfortran loses complex firstprivate scalars, see k_upd_geru)
     ff = 1.d0
     if (kind_k == 5 .and. o_fault) ff = 1.d0 + 1.d-3          ! negative control ALF_GPU_FAULT=obs also hits the dimer
-    if (kind_k == 5) then            ! P2.11: Kondo dimer (N_FL = 1, N_SUN = 2): OpenMP kernel on every backend (no vendor kind 5)
+    if (kind_k == 5) then            ! dimer of the bond table o_bond (N_FL = 1, N_SUN = 2): OpenMP kernel on every backend
        !$omp target teams distribute private(imj,no,no2,s1)
-       do m = 0, N*(Norb/2)*(Norb/2) - 1
-          imj = mod(m,N) + 1; no = mod(m/N,Norb/2) + 1; no2 = m/(N*(Norb/2)) + 1
+       do m = 0, N*o_nb*o_nb - 1
+          imj = mod(m,N) + 1; no = mod(m/N,o_nb) + 1; no2 = m/(N*o_nb) + 1
           s1 = (0.d0, 0.d0)
           !$omp parallel do private(I,J) reduction(+:s1)
           do I = 1, N
              J = o_jc(I,imj)
-             s1 = s1 + dimer_n2(o_inv(I,no), o_inv(I,no+Norb/2), o_inv(J,no2), o_inv(J,no2+Norb/2), nd, Gm)
+             s1 = s1 + dimer_n2(o_bond(I,no,1), o_bond(I,no,2), o_bond(J,no2,1), o_bond(J,no2,2), nd, Gm)
           enddo
           !$omp end parallel do
           acc(imj,1,no,no2,k) = acc(imj,1,no,no2,k) + s1*cmplx(wr*ff,wi*ff,kind(0.d0))
        enddo
        !$omp target teams distribute private(I,i1,j1,zs0)
-       do no = 1, Norb/2
+       do no = 1, o_nb
           zs0 = (0.d0, 0.d0)
           !$omp parallel do private(I,i1,j1) reduction(+:zs0)
           do I = 1, N
-             i1 = o_inv(I,no); j1 = o_inv(I,no+Norb/2)
+             i1 = o_bond(I,no,1); j1 = o_bond(I,no,2)
              ! Predefined_Obs_dimer0_eq, N_FL = 1, I /= M
              zs0 = zs0 + ns*((0.5d0 - Gm(i1,i1,1))*(0.5d0 - Gm(j1,j1,1))) + (ns*ns)*((0.d0,0.d0) - Gm(j1,i1,1))*Gm(i1,j1,1)
           enddo
@@ -612,13 +648,13 @@ Contains
        return
     endif
 #if defined(ALF_LA_HIP)
-    if (hk_enabled()) then
+    if (hk_enabled() .and. o_nd2 == Norb .and. o_idm(rr)) then
        call hk_corr(kind_k, k, N, Norb, NFL, ns, sq3, wr, wi, nd, Gm, o_jc, o_inv, acc, acc0)
        return
     endif
 #endif
 #if defined(ALF_LA_ONEMKL)
-    if (o_corr_sycl) then
+    if (o_corr_sycl .and. o_nd2 == Norb .and. o_idm(rr)) then
        call sb_corr(kind_k, k, N, Norb, NFL, ns, sq3, wr, wi, nd, Gm, o_jc, o_inv, acc, acc0)
        return
     endif
@@ -630,7 +666,7 @@ Contains
           s1 = (0.d0, 0.d0)
           !$omp parallel do private(I,J,i1,j1,nf,z,a) reduction(+:s1)
           do I = 1, N
-             J = o_jc(I,imj); i1 = o_inv(I,no); j1 = o_inv(J,no2)
+             J = o_jc(I,imj); i1 = o_invr(I,no,rr); j1 = o_invr(J,no2,rr)
              z = (0.d0, 0.d0)
              do nf = 1, NFL
                 a = -Gm(j1,i1,nf); if (i1 == j1) a = a + (1.d0, 0.d0)
@@ -648,7 +684,7 @@ Contains
           s1 = (0.d0, 0.d0)
           !$omp parallel do private(I,J,i1,j1,a) reduction(+:s1)
           do I = 1, N
-             J = o_jc(I,imj); i1 = o_inv(I,no); j1 = o_inv(J,no2)
+             J = o_jc(I,imj); i1 = o_invr(I,no,rr); j1 = o_invr(J,no2,rr)
              a = -Gm(j1,i1,1); if (i1 == j1) a = a + (1.d0, 0.d0)
              s1 = s1 + a*Gm(i1,j1,1)*ns
           enddo
@@ -662,7 +698,7 @@ Contains
           s1 = (0.d0, 0.d0)
           !$omp parallel do private(I,J,i1,j1,nf,z,zi,zj,a) reduction(+:s1)
           do I = 1, N
-             J = o_jc(I,imj); i1 = o_inv(I,no); j1 = o_inv(J,no2)
+             J = o_jc(I,imj); i1 = o_invr(I,no,rr); j1 = o_invr(J,no2,rr)
              zi = (0.d0, 0.d0); zj = (0.d0, 0.d0); z = (0.d0, 0.d0)
              do nf = 1, NFL
                 zi = zi + ((1.d0, 0.d0) - Gm(i1,i1,nf))
@@ -680,7 +716,7 @@ Contains
           zs0 = (0.d0, 0.d0)
           !$omp parallel do private(I,i1,zi,nf) reduction(+:zs0)
           do I = 1, N
-             i1 = o_inv(I,no); zi = (0.d0, 0.d0)
+             i1 = o_invr(I,no,rr); zi = (0.d0, 0.d0)
              do nf = 1, NFL
                 zi = zi + ((1.d0, 0.d0) - Gm(i1,i1,nf))
              enddo
@@ -696,7 +732,7 @@ Contains
           s1 = (0.d0, 0.d0); s2 = (0.d0, 0.d0); s3 = (0.d0, 0.d0)
           !$omp parallel do private(I,J,i1,j1,zxy,zz,a,b,zi,zj) reduction(+:s1,s2,s3)
           do I = 1, N
-             J = o_jc(I,imj); i1 = o_inv(I,no); j1 = o_inv(J,no2)
+             J = o_jc(I,imj); i1 = o_invr(I,no,rr); j1 = o_invr(J,no2,rr)
              a = -Gm(j1,i1,1); if (i1 == j1) a = a + (1.d0, 0.d0)      ! GRC(I1,J1,1)
              b = -Gm(j1,i1,2); if (i1 == j1) b = b + (1.d0, 0.d0)      ! GRC(I1,J1,2)
              zxy = a*Gm(i1,j1,2) + b*Gm(i1,j1,1)
@@ -717,7 +753,7 @@ Contains
           zs0 = (0.d0, 0.d0)
           !$omp parallel do private(I,i1,zi) reduction(+:zs0)
           do I = 1, N
-             i1 = o_inv(I,no)
+             i1 = o_invr(I,no,rr)
              zi = ((1.d0, 0.d0) - Gm(i1,i1,2)) - ((1.d0, 0.d0) - Gm(i1,i1,1))
              zs0 = zs0 + zi
           enddo
@@ -728,48 +764,6 @@ Contains
     endif
   End Subroutine k_corr
 
-!--------------------------------------------------------------------
-!> @brief
-!> Adds the device accumulators to the host Obs_* (before Pr_obs normalises them) and zeroes them.
-!> P2.11: the scalars of the Kondo Obser (N_FL = 1, Z = N_SUN): Pot = Uc Hubc + J, Part, Ener = Kin + Pot, Constraint;
-!> GRC(i,j) = delta_ij - G(j,i).  Device reductions over the sites, then the host sums of Obs_scal as Obser.
-  Subroutine kondo_scalars(nd, Gm, Zkin, ZP, ZS)
-    Implicit none
-    Integer, intent(in) :: nd
-    Complex (Kind=Kind(0.d0)), intent(in) :: Gm(nd,nd,1), Zkin, ZP, ZS
-    Complex (Kind=Kind(0.d0)) :: Zh, ZJ, ZC, Zrho, gcc, gff, gcf, gfc
-    Real (Kind=Kind(0.d0)) :: Z
-    Integer :: I, no, ic, jf, N, Norb
-    N = o_N; Norb = o_Norb
-    Z = real(o_NSUN,kind(0.d0))         ! real: no complex scalar enters the target region (nvfortran, see k_upd_geru)
-    Zh = (0.d0,0.d0); ZJ = Zh; ZC = Zh
-    !$omp target teams distribute parallel do collapse(2) reduction(+:Zh,ZJ,ZC) private(ic,jf,gcc,gff,gcf,gfc)
-    do I = 1, N
-       do no = 1, Norb/2
-          ic = o_inv(I,no); jf = o_inv(I,no+Norb/2)
-          gcc = (1.d0,0.d0) - Gm(ic,ic,1)            ! GRC(c,c)
-          gff = (1.d0,0.d0) - Gm(jf,jf,1)            ! GRC(f,f)
-          gcf = - Gm(jf,ic,1)                        ! GRC(c,f)
-          gfc = - Gm(ic,jf,1)                        ! GRC(f,c)
-          Zh = Zh + Z*(gcc - 0.5d0)**2 + gcc*Gm(ic,ic,1)
-          ZJ = ZJ + Z*2.d0*gcf*gfc + gcc*Gm(jf,jf,1) + Gm(ic,ic,1)*gff
-          ZC = ZC + Z*(gff - 0.5d0)**2 + gff*Gm(jf,jf,1)
-       enddo
-    enddo
-    Zrho = (0.d0,0.d0)
-    !$omp target teams distribute parallel do reduction(+:Zrho)
-    do I = 1, nd
-       Zrho = Zrho + ((1.d0,0.d0) - Gm(I,I,1))
-    enddo
-    Zh = o_Uc*Zh
-    ZJ = -o_JK*ZJ/2.d0 + Real((o_N*o_Norb)/8, kind(0.d0))*o_JK
-    Zrho = Zrho*dble(o_NSUN)
-    Obs_scal(1)%Obs_vec(1) = Obs_scal(1)%Obs_vec(1) + Zkin*ZP*ZS
-    Obs_scal(2)%Obs_vec(1) = Obs_scal(2)%Obs_vec(1) + (Zh + ZJ)*ZP*ZS
-    Obs_scal(3)%Obs_vec(1) = Obs_scal(3)%Obs_vec(1) + Zrho*ZP*ZS
-    Obs_scal(4)%Obs_vec(1) = Obs_scal(4)%Obs_vec(1) + (Zkin + Zh + ZJ)*ZP*ZS
-    Obs_scal(5)%Obs_vec(1) = Obs_scal(5)%Obs_vec(1) + ZC*ZP*ZS
-  End Subroutine kondo_scalars
 
 !> P2.11: Predefined_Obs_dimer_eq(i,m,j,n) for N_FL = 1, N_SUN = 2 on the device (the same expression; GRC(a,b) = delta - G(b,a))
   Complex (Kind=Kind(0.d0)) function dimer_n2(i, m, j, n, nd, Gm)
@@ -790,7 +784,15 @@ Contains
           endif
        enddo
     enddo
-    dimer_n2 = (1.0 - 2.0*G(1,3)*G(3,1) + G(2,2)*(-2.0 + 4.0*G(1,3)*G(3,1)) - 2.0*G(3,3) -  &
+    dimer_n2 = dimer_poly(G)
+  end function dimer_n2
+
+!> The N_FL = 1, N_SUN = 2 polynomial of Predefined_Obs_dimer_eq / Predefined_Obs_dimer_tau in the 4 x 4 matrix G of the routines
+  Complex (Kind=Kind(0.d0)) function dimer_poly(G)
+    Implicit none
+    !$omp declare target
+    Complex (Kind=Kind(0.d0)), intent(in) :: G(4,4)
+    dimer_poly = (1.0 - 2.0*G(1,3)*G(3,1) + G(2,2)*(-2.0 + 4.0*G(1,3)*G(3,1)) - 2.0*G(3,3) -  &
          &  2.0*G(1,4)*G(4,1) + 4.0*G(2,2)*(G(3,3) + G(1,4)*G(4,1)) +                   &
          &  2.0*(2.0*G(1,4)*G(3,3)*G(4,1) - 4.0*G(1,4)*G(2,2)*G(3,3)*G(4,1) -           &
          &  4.0*G(1,4)*G(2,1)*G(4,2) - G(2,4)*G(4,2) +                                  &
@@ -811,18 +813,66 @@ Contains
          &  2.0*G(2,2)*(1.0 - 8.0*G(3,4)*G(4,3) - 2.0*G(4,4) + G(3,3)*(-2.0+4.0*G(4,4)))+ &
          &  2.0*(4.0*(G(2,4)*G(3,2) + G(3,4))*G(4,3) - 2.0*G(3,3)*G(4,4) +                &
          &  G(2,3)*(G(3,2) + 4.0*G(3,4)*G(4,2) - 2.0*G(3,2)*G(4,4)))))/4.0
-  end function dimer_n2
+  end function dimer_poly
 
+!> Predefined_Obs_dimer_tau(i,m,j,n) for N_FL = 1, N_SUN = 2 on the device (the G of the routine, then dimer_poly)
+  Complex (Kind=Kind(0.d0)) function dimer_tau_n2(i, m, j, n, nd, GT0, G0T, G00, GTT)
+    Implicit none
+    !$omp declare target
+    Integer, intent(in) :: i, m, j, n, nd
+    Complex (Kind=Kind(0.d0)), intent(in) :: GT0(nd,nd,1), G0T(nd,nd,1), G00(nd,nd,1), GTT(nd,nd,1)
+    Complex (Kind=Kind(0.d0)) :: G(4,4), zmi, zjn
+    zmi = (0.d0, 0.d0); if (m == i) zmi = (1.d0, 0.d0)
+    zjn = (0.d0, 0.d0); if (j == n) zjn = (1.d0, 0.d0)
+    G(1,1) = 1.d0 - GTT(i,i,1); G(1,2) = zmi - GTT(m,i,1); G(1,3) = - G0T(j,i,1);        G(1,4) = - G0T(n,i,1)
+    G(2,1) = - GTT(i,m,1);      G(2,2) = 1.d0 - GTT(m,m,1); G(2,3) = - G0T(j,m,1);        G(2,4) = - G0T(n,m,1)
+    G(3,1) = - GT0(i,j,1);      G(3,2) = - GT0(m,j,1);     G(3,3) = 1.d0 - G00(j,j,1); G(3,4) = zjn - G00(n,j,1)
+    G(4,1) = - GT0(i,n,1);      G(4,2) = - GT0(m,n,1);     G(4,3) = - G00(j,n,1);      G(4,4) = 1.d0 - G00(n,n,1)
+    dimer_tau_n2 = dimer_poly(G)
+  end function dimer_tau_n2
+
+!> Predefined_Obs_Cotunneling(i_c, i_f, j_c, j_f) for N_FL = 1, N_SUN = 2 on the device (the same expression)
+  Complex (Kind=Kind(0.d0)) function cotun_n2(ic, jf_, jc, jf, nd, GT0, G0T, G00, GTT)
+    Implicit none
+    !$omp declare target
+    Integer, intent(in) :: ic, jf_, jc, jf, nd
+    Complex (Kind=Kind(0.d0)), intent(in) :: GT0(nd,nd,1), G0T(nd,nd,1), G00(nd,nd,1), GTT(nd,nd,1)
+    Complex (Kind=Kind(0.d0)) :: G(3,3)
+    Integer :: i_f
+    i_f = jf_                                  ! (i_c, i_f) = the bond of unit cell I, (jc, jf) the one of J
+    G(1,1) = 1.d0 - GTT(i_f,i_f,1); G(1,2) = - G0T(jc,i_f,1);  G(1,3) = - G0T(jf,i_f,1)
+    G(2,1) = - GTT(i_f,ic,1);       G(2,2) = - G0T(jc,ic,1);   G(2,3) = - G0T(jf,ic,1)
+    G(3,1) = - GT0(i_f,jf,1);       G(3,2) = - G00(jc,jf,1);   G(3,3) = 1.d0 - G00(jf,jf,1)
+    cotun_n2 = (32.0*(1.*G(1,1)*G(2,3)*G(3,2) + 1.*G(1,2)*G(2,1)*G(3,3))  + &
+         &    2.0*((-25.*G(1,3)*G(2,2) - 20.*G(1,2)*G(2,3))*G(3,1)  + &
+         &       (-48.*G(1,3)*G(2,1) - 95.*G(1,1)*G(2,3))*G(3,2)    + &
+         &       (-84.*G(1,2)*G(2,1) - 21.5*G(1,1)*G(2,2))*G(3,3))  + &
+         &    8.0*(2*(-4.*G(1,3)*G(2,1) - 10.*G(1,1)*G(2,3))*G(3,2) + &
+         &       (-19.*G(1,2)*G(2,1) - 1.5*G(1,1)*G(2,2))*G(3,3))   + &
+         &    2.0*(9.*(1.*G(1,3)*G(2,2) + 1.*G(1,2)*G(2,3))*G(3,1)  + &
+         &       (9.*G(1,3)*G(2,1) + 21.*G(1,1)*G(2,3))*G(3,2)      + &
+         &       (18.*G(1,2)*G(2,1) + 7.5*G(1,1)*G(2,2))*G(3,3))    + &
+         &    4.0*((5.*G(1,3)*G(2,2) + 4.*G(1,2)*G(2,3))*G(3,1)     + &
+         &       (40.*G(1,3)*G(2,1) + 69.*G(1,1)*G(2,3))*G(3,2)     + &
+         &       (63.*G(1,2)*G(2,1) + 10.*G(1,1)*G(2,2))*G(3,3)))/4.
+  end function cotun_n2
+
+
+!--------------------------------------------------------------------
+!> @brief
+!> Adds the device accumulators to the host Obs_* (before Pr_obs normalises them) and zeroes them.
 !--------------------------------------------------------------------
   Subroutine gpu_obs_flush()
     Implicit none
-    Integer :: k
+    Integer :: s, t, k, n3, n4
     if (o_tdev) then
        ! D->H once per bin: Pr_obs and the bin files read the host arrays
        !$omp target update from(tacc, tacc0)
-       do k = 1, o_nobs
-          Obs_tau(k)%Obs_Latt = Obs_tau(k)%Obs_Latt + tacc(:,:,:,:,k)
-          Obs_tau(k)%Obs_Latt0 = Obs_tau(k)%Obs_Latt0 + tacc0(:,k)
+       do s = 1, o_ntacc
+          k = o_tsobs(s)
+          n3 = size(Obs_tau(k)%Obs_Latt,3); n4 = size(Obs_tau(k)%Obs_Latt,4)
+          Obs_tau(k)%Obs_Latt = Obs_tau(k)%Obs_Latt + tacc(:,:,1:n3,1:n4,s)
+          Obs_tau(k)%Obs_Latt0 = Obs_tau(k)%Obs_Latt0 + tacc0(1:size(Obs_tau(k)%Obs_Latt0),s)
        enddo
        tacc = (0.d0, 0.d0); tacc0 = (0.d0, 0.d0)
        ! H->D: zero the device accumulators again
@@ -830,22 +880,38 @@ Contains
     endif
     if (.not. o_dev) return
     ! D->H once per bin: Pr_obs and the bin files read the host arrays
-    !$omp target update from(acc, acc0, acc_loc)
-    do k = 1, o_nobs
-       ! (the Kondo dimer lives on the f unit cell: Norb/2 orbitals, the leading part of acc)
-       Obs_eq(k)%Obs_Latt = Obs_eq(k)%Obs_Latt + acc(:,:,1:size(Obs_eq(k)%Obs_Latt,3),1:size(Obs_eq(k)%Obs_Latt,4),k)
-       Obs_eq(k)%Obs_Latt0 = Obs_eq(k)%Obs_Latt0 + acc0(1:size(Obs_eq(k)%Obs_Latt0),k)
+    !$omp target update from(acc, acc0, acc_tg)
+    do s = 1, o_nacc
+       k = o_sobs(s)
+       ! (a dimer lives on the bond unit cell: its orbitals are the leading part of acc)
+       n3 = size(Obs_eq(k)%Obs_Latt,3); n4 = size(Obs_eq(k)%Obs_Latt,4)
+       Obs_eq(k)%Obs_Latt = Obs_eq(k)%Obs_Latt + acc(:,:,1:n3,1:n4,s)
+       Obs_eq(k)%Obs_Latt0 = Obs_eq(k)%Obs_Latt0 + acc0(1:size(Obs_eq(k)%Obs_Latt0),s)
     enddo
-    if (o_h0) Obs_local(1)%Obs_Latt(:,1,:) = Obs_local(1)%Obs_Latt(:,1,:) + acc_loc
-    acc = (0.d0, 0.d0); acc0 = (0.d0, 0.d0); acc_loc = (0.d0, 0.d0)
+    do t = 1, o_ntg
+       if (tg_typ(t) == OD_T_SCAL) then
+          Obs_scal(tg_a(t))%Obs_vec(tg_b(t)) = Obs_scal(tg_a(t))%Obs_vec(tg_b(t)) + acc_tg(t)
+       else
+          Obs_local(tg_a(t))%Obs_Latt(tg_b(t),1,tg_c(t)) = Obs_local(tg_a(t))%Obs_Latt(tg_b(t),1,tg_c(t)) + acc_tg(t)
+       endif
+    enddo
+    acc = (0.d0, 0.d0); acc0 = (0.d0, 0.d0); acc_tg = (0.d0, 0.d0)
     ! H->D: zero the device accumulators again
-    !$omp target update to(acc, acc0, acc_loc)
+    !$omp target update to(acc, acc0, acc_tg)
   End Subroutine gpu_obs_flush
 
 !> @brief Releases the device arrays and the host tables.
   Subroutine gpu_obs_finalize()
     Implicit none
+    Character (len=96) :: line
+    if (n_ft > 0) then
+       write(line,'(A,I0)') 'GPU Fourier transform of tau-resolved observables: device calls ', n_ft
+       call info_line(trim(line))
+       n_ft = 0
+    endif
     Obs_FT_hook => null()
+    obs_dev_hook => null()
+    od_tau_dev = .false.
     call ft_free()
     if (allocated(Gw)) then
        !$omp target exit data map(delete: Gw)
@@ -866,23 +932,27 @@ Contains
        o_tdev = .false.
     endif
     if (o_dev) then
-       !$omp target exit data map(delete: o_inv, o_jc, o_uo, hk_i, hk_j, hk_f, hk_c, acc, acc0, acc_loc)
-       deallocate(acc, acc0, acc_loc)
+       !$omp target exit data map(delete: o_inv, o_invr, o_jc, o_bond, tp, te, tcf, tconst, acc_tg, acc, acc0, cp, ch_a, ch_b, ch_s)
+       deallocate(acc, acc0)
        o_dev = .false.
     endif
     if (allocated(o_inv)) deallocate(o_inv)
+    if (allocated(o_invr)) deallocate(o_invr)
     if (allocated(o_jc)) deallocate(o_jc)
-    if (allocated(o_uo)) deallocate(o_uo)
-    if (allocated(hk_i)) deallocate(hk_i, hk_j, hk_f, hk_c)
-    o_set = .false.; o_ok = .false.; o_active = .false.; o_tau = .false.
+    if (allocated(o_bond)) deallocate(o_bond)
+    if (allocated(tp)) deallocate(tp, te, tcf, tconst, acc_tg, tg_typ, tg_a, tg_b, tg_c)
+    if (allocated(cp)) deallocate(cp, ch_a, ch_b, ch_s)
+    if (allocated(o_loc_cnt)) deallocate(o_loc_cnt)
+    o_ok = .false.; o_active = .false.; o_tau = .false.
+    o_ncr = 0; o_nacc = 0; o_ntr = 0; o_ntacc = 0; o_ntg = 0; o_nterm = 0
   End Subroutine gpu_obs_finalize
 
 !--------------------------------------------------------------------
 !> @brief
 !> ham%OBSERT on the device: GT0, G0T, G00, GTT are the device-resident matrices of the tau pass (no D->H per slice).
 !> @details
-!> nt = 0 counts the measurement once per pass, as the Predefined_Obs_tau_* routines.  With Symm the four matrices are
-!> symmetrised into Ts first.
+!> nt = 0 counts the measurement once per pass (registered Obs_tau), as the Predefined_Obs_tau_* routines.  With Symm the four
+!> matrices are symmetrised into Ts first.
 !--------------------------------------------------------------------
   Subroutine gpu_obs_tau_measure(nt, GT0, G0T, G00, GTT, Phase, Mc_step_weight, g00_same)
     Implicit none
@@ -893,12 +963,12 @@ Contains
     Complex (Kind=Kind(0.d0)), intent(in) :: Phase
     Real (Kind=Kind(0.d0)), intent(in) :: Mc_step_weight
     Complex (Kind=Kind(0.d0)) :: ZP, ZS, ZW
-    Integer :: I, k, nf
+    Integer :: s, r, nf
     Real (Kind=Kind(0.d0)) :: rs, wr, wi
     Logical :: reuse
 
     if (.not. o_tdev) then
-       allocate(tacc(o_N,o_Nt,o_Norb,o_Norb,o_nobs), tacc0(o_Norb,o_nobs))
+       allocate(tacc(o_N,o_Nt,o_nd2,o_nd2,o_ntacc), tacc0(o_nd2,o_ntacc))
        tacc = (0.d0, 0.d0); tacc0 = (0.d0, 0.d0)
        if (.not. o_dev) call alloc_dev()
        ! one-time upload of the zeroed accumulators
@@ -912,12 +982,12 @@ Contains
     wr = real(ZW); wi = aimag(ZW)
     rs = Real(ZS, kind(0.d0))
     if (nt == 0) then
-       do I = 1, o_nobs
-          Obs_tau(I)%N = Obs_tau(I)%N + 1
-          Obs_tau(I)%Ave_sign = Obs_tau(I)%Ave_sign + rs
+       do s = 1, o_ntacc
+          Obs_tau(o_tsobs(s))%N = Obs_tau(o_tsobs(s))%N + 1
+          Obs_tau(o_tsobs(s))%Ave_sign = Obs_tau(o_tsobs(s))%Ave_sign + rs
        enddo
     endif
-    if (o_symm) then
+    if (Symm) then
        reuse = .false.
        if (present(g00_same)) reuse = g00_same
        if (.not. allocated(Ts)) then
@@ -931,23 +1001,22 @@ Contains
           if (.not. reuse) call symm_apply(o_Ndim, G00(1,1,nf), Ts(1,1,nf,3), nf)
           call symm_apply(o_Ndim, GTT(1,1,nf), Ts(1,1,nf,4), nf)
        enddo
-       do k = 1, o_nobs
-          if (o_kind(k) == 4 .and. k /= 2) cycle
-          call k_tcorr(k, o_kind(k), nt, wr, wi, o_N, o_Norb, o_NFL, o_NSUN, o_Ndim, &
+       do r = 1, o_ntr
+          call k_tcorr(o_ts(r), o_tk(r), o_ncr + r, nt, wr, wi, o_N, o_nor(o_ncr + r), o_NFL, o_NSUN, o_Ndim, &
                & Ts(1,1,1,1), Ts(1,1,1,2), Ts(1,1,1,3), Ts(1,1,1,4))
        enddo
     else
-       do k = 1, o_nobs
-          if (o_kind(k) == 4 .and. k /= 2) cycle
-          call k_tcorr(k, o_kind(k), nt, wr, wi, o_N, o_Norb, o_NFL, o_NSUN, o_Ndim, GT0, G0T, G00, GTT)
+       do r = 1, o_ntr
+          call k_tcorr(o_ts(r), o_tk(r), o_ncr + r, nt, wr, wi, o_N, o_nor(o_ncr + r), o_NFL, o_NSUN, o_Ndim, GT0, G0T, G00, GTT)
        enddo
     endif
   End Subroutine gpu_obs_tau_measure
 
+
   !> time-displaced correlators of kind kind_k at slice nt into tacc(:,nt+1,:,:,k..)
-  Subroutine k_tcorr(k, kind_k, nt, wr, wi, N, Norb, NFL, NSUN, nd, GT0, G0T, G00, GTT)
+  Subroutine k_tcorr(k, kind_k, rr, nt, wr, wi, N, Norb, NFL, NSUN, nd, GT0, G0T, G00, GTT)
     Implicit none
-    Integer, intent(in) :: k, kind_k, nt, N, Norb, NFL, NSUN, nd
+    Integer, intent(in) :: k, kind_k, rr, nt, N, Norb, NFL, NSUN, nd
     Real (Kind=Kind(0.d0)), intent(in) :: wr, wi
     Complex (Kind=Kind(0.d0)), intent(in) :: GT0(nd,nd,NFL), G0T(nd,nd,NFL), G00(nd,nd,NFL), GTT(nd,nd,NFL)
     Integer :: m, imj, no, no2, I, J, i1, j1, nf, it
@@ -956,6 +1025,38 @@ Contains
 
     it = nt + 1
     ns = dble(NSUN); rn = 1.d0/dble(NFL); sq3 = sqrt(3.d0)
+    if (kind_k == OD_DIMER .or. kind_k == OD_COTUN) then      ! bond kinds (N_FL = 1, N_SUN = 2): OpenMP kernel on every backend
+       !$omp target teams distribute private(imj,no,no2,s1)
+       do m = 0, N*o_nb*o_nb - 1
+          imj = mod(m,N) + 1; no = mod(m/N,o_nb) + 1; no2 = m/(N*o_nb) + 1
+          s1 = (0.d0, 0.d0)
+          !$omp parallel do private(I,J) reduction(+:s1)
+          do I = 1, N
+             J = o_jc(I,imj)
+             if (kind_k == OD_DIMER) then
+                s1 = s1 + dimer_tau_n2(o_bond(I,no,1), o_bond(I,no,2), o_bond(J,no2,1), o_bond(J,no2,2), nd, GT0, G0T, G00, GTT)
+             else
+                s1 = s1 + cotun_n2(o_bond(I,no,1), o_bond(I,no,2), o_bond(J,no2,1), o_bond(J,no2,2), nd, GT0, G0T, G00, GTT)
+             endif
+          enddo
+          !$omp end parallel do
+          tacc(imj,it,no,no2,k) = tacc(imj,it,no,no2,k) + s1*cmplx(wr,wi,kind(0.d0))
+       enddo
+       if (kind_k == OD_DIMER) then    ! Latt0: Predefined_Obs_dimer0_eq on GTT
+          !$omp target teams distribute private(I,i1,j1,zs0)
+          do no = 1, o_nb
+             zs0 = (0.d0, 0.d0)
+             !$omp parallel do private(I,i1,j1) reduction(+:zs0)
+             do I = 1, N
+                i1 = o_bond(I,no,1); j1 = o_bond(I,no,2)
+                zs0 = zs0 + ns*((0.5d0 - GTT(i1,i1,1))*(0.5d0 - GTT(j1,j1,1))) + (ns*ns)*((0.d0,0.d0) - GTT(j1,i1,1))*GTT(i1,j1,1)
+             enddo
+             !$omp end parallel do
+             tacc0(no,k) = tacc0(no,k) + zs0*cmplx(wr,wi,kind(0.d0))
+          enddo
+       endif
+       return
+    endif
     if (kind_k == 1) then            ! Green: sum_nf GT0 / N_FL
 #if defined(ALF_LA_HIP)
        !$omp target teams distribute parallel do private(imj,no,no2,s1,I,J,i1,j1,nf,z)
@@ -969,7 +1070,7 @@ Contains
           !$omp parallel do private(I,J,i1,j1,nf,z) reduction(+:s1)
 #endif
           do I = 1, N
-             J = o_jc(I,imj); i1 = o_inv(I,no); j1 = o_inv(J,no2)
+             J = o_jc(I,imj); i1 = o_invr(I,no,rr); j1 = o_invr(J,no2,rr)
              z = (0.d0, 0.d0)
              do nf = 1, NFL
                 z = z + GT0(i1,j1,nf)
@@ -994,7 +1095,7 @@ Contains
           !$omp parallel do private(I,J,i1,j1) reduction(+:s1)
 #endif
           do I = 1, N
-             J = o_jc(I,imj); i1 = o_inv(I,no); j1 = o_inv(J,no2)
+             J = o_jc(I,imj); i1 = o_invr(I,no,rr); j1 = o_invr(J,no2,rr)
              s1 = s1 - ns*G0T(j1,i1,1)*GT0(i1,j1,1)
           enddo
 #if !defined(ALF_LA_HIP)
@@ -1015,7 +1116,7 @@ Contains
           !$omp parallel do private(I,J,i1,j1,nf,z,zi,zj) reduction(+:s1)
 #endif
           do I = 1, N
-             J = o_jc(I,imj); i1 = o_inv(I,no); j1 = o_inv(J,no2)
+             J = o_jc(I,imj); i1 = o_invr(I,no,rr); j1 = o_invr(J,no2,rr)
              zi = (0.d0, 0.d0); zj = (0.d0, 0.d0); z = (0.d0, 0.d0)
              do nf = 1, NFL
                 zi = zi + ((1.d0, 0.d0) - GTT(i1,i1,nf))
@@ -1033,7 +1134,7 @@ Contains
        do no = 1, Norb
           zs0 = (0.d0, 0.d0)
           do I = 1, N
-             i1 = o_inv(I,no); zi = (0.d0, 0.d0)
+             i1 = o_invr(I,no,rr); zi = (0.d0, 0.d0)
              do nf = 1, NFL
                 zi = zi + ((1.d0, 0.d0) - GTT(i1,i1,nf))
              enddo
@@ -1054,7 +1155,7 @@ Contains
           !$omp parallel do private(I,J,i1,j1,zxy,zz) reduction(+:s1,s2,s3)
 #endif
           do I = 1, N
-             J = o_jc(I,imj); i1 = o_inv(I,no); j1 = o_inv(J,no2)
+             J = o_jc(I,imj); i1 = o_invr(I,no,rr); j1 = o_invr(J,no2,rr)
              zz  = (GTT(i1,i1,1) - GTT(i1,i1,2))*(G00(j1,j1,1) - G00(j1,j1,2)) &
                   &  - G0T(j1,i1,1)*GT0(i1,j1,1) - G0T(j1,i1,2)*GT0(i1,j1,2)
              zxy = - G0T(j1,i1,1)*GT0(i1,j1,2) - G0T(j1,i1,2)*GT0(i1,j1,1)
@@ -1073,7 +1174,7 @@ Contains
        do no = 1, Norb
           zs0 = (0.d0, 0.d0)
           do I = 1, N
-             i1 = o_inv(I,no)
+             i1 = o_invr(I,no,rr)
              zs0 = zs0 + (GTT(i1,i1,2) - GTT(i1,i1,1))
           enddo
           tacc0(no,k)   = tacc0(no,k)   + zs0*cmplx(wr,wi,kind(0.d0))
@@ -1139,7 +1240,9 @@ Contains
     ! H->D of the observable, GEMM, D->H of the transform (once per observable and bin)
     !$omp target update to(ft_X)
     call la_zgemm('T', 'N', ns, m, ns, cone, ft_P, ns, ft_X, ns, czero, ft_Y, ns)
+    call la_device_sync()                          ! (CUDA) the GEMM complete before the D->H
     !$omp target update from(ft_Y)
+    n_ft = n_ft + 1
     Y = ft_Y/dble(ns)
   End Subroutine gpu_ft_latt
 

@@ -128,9 +128,7 @@
       Use Predefined_Hoppings
       Use LRC_Mod
       Use Natural_Constants, only: Eps_small
-#ifdef ALF_GPU
-      Use gpu_obs_mod, only: gpu_obs_setup, gpu_obs_active, gpu_obs_measure
-#endif
+      Use obs_dev_mod
 
       Implicit none
       
@@ -629,13 +627,73 @@
              enddo
           endif
 
-#ifdef ALF_GPU
-          ! P2.11: device observables (gpu_obs_mod, Kondo scalars and dimer); Ham_Uc enters as the U weight
-          Call gpu_obs_setup(Latt, Latt_unit, List, Invlist, Hopping_Matrix, N_SUN, N_FL, Ham_Uc, Ham_Uc, .false., 0.d0, &
-               &             Symm, kondo_JK=Ham_JK)
-#endif
+          Call Obs_dev_describe()
 
         End Subroutine Alloc_obs
+
+!--------------------------------------------------------------------
+!> @brief
+!> P2.18: what Obser and ObserT measure, for a device backend (obs_dev_mod): Green, SpinSUN, Den and the c-f dimer correlation,
+!> the scalars as Wick terms (the same expressions as Obser); tau: Green of the c orbitals (List_c), SpinSUN, Den, cotunneling
+!> and dimer of the c-f bonds.
+!--------------------------------------------------------------------
+        Subroutine Obs_dev_describe()
+          Implicit none
+          Integer :: tk, tp, tr, te, tc, I, no, I_c, I_f, nh
+          Integer, allocatable :: bond(:,:,:)
+          Real (Kind=Kind(0.d0)) :: Z
+          Complex (Kind=Kind(0.d0)) :: c1
+
+          Call obs_dev_begin(Latt, Latt_unit, Invlist, Ndim, N_FL, N_SUN)
+          If (.not. od_set) return                      ! no device backend (CPU path): nothing to describe
+          Z  = real(N_SUN, kind(0.d0))
+          nh = Latt_unit%Norb/2
+          tk = obs_dev_scal(1, 1)
+          Call obs_dev_kin(tk, Hopping_Matrix, Latt, Latt_unit, dble(N_SUN))
+          ! Pot = Uc sum_c [Z (GRC_cc - 1/2)^2 + GRC_cc GR_cc]  - JK/2 sum [2 Z GRC_cf GRC_fc + GRC_cc GR_ff + GR_cc GRC_ff] + N Norb/8 JK
+          tp = obs_dev_scal(2, 1)
+          tc = obs_dev_scal(5, 1)
+          Do I = 1, Latt%N
+             Do no = 1, nh
+                I_c = Invlist(I,no)
+                I_f = Invlist(I,no + nh)
+                Call obs_dev_term(tp, cmplx( Ham_Uc*Z, 0.d0, kind(0.d0)), I_c, I_c, 1, OD_GRC, I_c, I_c, 1, OD_GRC)
+                Call obs_dev_term(tp, cmplx(-Ham_Uc*Z, 0.d0, kind(0.d0)), I_c, I_c, 1, OD_GRC)
+                Call obs_dev_const(tp, cmplx(0.25d0*Ham_Uc*Z, 0.d0, kind(0.d0)))
+                Call obs_dev_term(tp, cmplx( Ham_Uc,   0.d0, kind(0.d0)), I_c, I_c, 1, OD_GRC, I_c, I_c, 1, OD_GR)
+                c1 = cmplx(-Ham_JK/2.d0, 0.d0, kind(0.d0))
+                Call obs_dev_term(tp, 2.d0*Z*c1, I_c, I_f, 1, OD_GRC, I_f, I_c, 1, OD_GRC)
+                Call obs_dev_term(tp, c1, I_c, I_c, 1, OD_GRC, I_f, I_f, 1, OD_GR)
+                Call obs_dev_term(tp, c1, I_c, I_c, 1, OD_GR,  I_f, I_f, 1, OD_GRC)
+                ! Constraint = sum_f [Z (GRC_ff - 1/2)^2 + GRC_ff GR_ff]
+                Call obs_dev_term(tc, cmplx( Z, 0.d0, kind(0.d0)), I_f, I_f, 1, OD_GRC, I_f, I_f, 1, OD_GRC)
+                Call obs_dev_term(tc, cmplx(-Z, 0.d0, kind(0.d0)), I_f, I_f, 1, OD_GRC)
+                Call obs_dev_const(tc, cmplx(0.25d0*Z, 0.d0, kind(0.d0)))
+                Call obs_dev_term(tc, cmplx(1.d0, 0.d0, kind(0.d0)), I_f, I_f, 1, OD_GRC, I_f, I_f, 1, OD_GR)
+             Enddo
+          Enddo
+          Call obs_dev_const(tp, cmplx(Real(Latt%N*Latt_unit%Norb/8, kind(0.d0))*Ham_JK, 0.d0, kind(0.d0)))
+          tr = obs_dev_scal(3, 1)
+          Call obs_dev_dens(tr, dble(N_SUN))
+          te = obs_dev_scal(4, 1)
+          Call obs_dev_copy(tk, te)
+          Call obs_dev_copy(tp, te)
+          Call obs_dev_eq(OD_GREEN, 1); Call obs_dev_eq(OD_SPINSUN, 2); Call obs_dev_eq(OD_DEN, 3)
+          allocate(bond(Latt%N, nh, 2))
+          Do I = 1, Latt%N
+             Do no = 1, nh
+                bond(I,no,1) = Invlist(I,no); bond(I,no,2) = Invlist(I,no + nh)
+             Enddo
+          Enddo
+          Call obs_dev_bonds(bond)
+          Call obs_dev_eq(OD_DIMER, 4)
+          If (allocated(Obs_tau)) then
+             Call obs_dev_tau(OD_GREEN, 1, orbs=(/ (no, no = 1, nh) /))
+             Call obs_dev_tau(OD_SPINSUN, 2); Call obs_dev_tau(OD_DEN, 3)
+             Call obs_dev_tau(OD_COTUN, 4); Call obs_dev_tau(OD_DIMER, 5)
+          Endif
+          Call obs_dev_done(.true., .true.)
+        End Subroutine Obs_dev_describe
 
 !--------------------------------------------------------------------
 !> @author
@@ -674,13 +732,8 @@
           Complex (Kind=Kind(0.d0)) :: Zrho, Zkin, Zhubc, ZCon, ZJ, Z, ZP,ZS
           Integer :: I,J, no, I_c,I_f, nf, J_c, J_f, no_I, no_J, imj
 
-#ifdef ALF_GPU
-          If (gpu_obs_active()) then
-             ! P2.11: Obs_scal and Obs_eq accumulate on the device; gpu_obs_flush adds them before Pr_obs
-             Call gpu_obs_measure(GR, Phase, Ntau, Mc_step_weight)
-             Return
-          Endif
-#endif
+          ! P2.18: measured on the device if a backend is active (description in Obs_dev_describe)
+          If (obs_dev_obser(GR, Phase, Ntau, Mc_step_weight)) Return
           ZP = PHASE/Real(Phase, kind(0.D0))
           ZS = Real(Phase, kind(0.D0))/Abs(Real(Phase, kind(0.D0)))
           ZS = ZS*Mc_step_weight

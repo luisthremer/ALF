@@ -129,6 +129,7 @@
       Use Fields_mod
       Use Predefined_Hoppings
       Use LRC_Mod
+      Use obs_dev_mod
       Use Predefined_Lattices 
       Use Natural_Constants, only: Eps_small
 
@@ -624,7 +625,52 @@
                  endif
               enddo
            endif
+           Call Obs_dev_describe()
          End Subroutine Alloc_obs
+
+!--------------------------------------------------------------------
+!> @brief
+!> P2.18: what Obser and ObserT measure from the Green functions, for a device backend (obs_dev_mod): Pot and Part as Wick
+!> terms, SpinSUN and the dimer of the bonds (I, I + a_no) (equal time and tau).  The phonon observables (Obs_scal(3), Obs_eq(2),
+!> Obs_tau(2)) read only the fields: they stay in Obser / ObserT as the remainder after obs_dev_obser / obs_dev_obsert.
+!--------------------------------------------------------------------
+        Subroutine Obs_dev_describe()
+          Implicit none
+          Integer :: tp, tr, I, I1, no_I
+          Integer, allocatable :: bond(:,:,:)
+
+          ! Obser passes the sites I, I1 to the dimer: the description needs Norb = 1 and Invlist(I,1) = I
+          If (Latt_unit%Norb /= 1) return
+          Do I = 1, Latt%N
+             If (Invlist(I,1) /= I) return
+          Enddo
+          Call obs_dev_begin(Latt, Latt_unit, Invlist, Ndim, N_FL, N_SUN)
+          If (.not. od_set) return                      ! no device backend (CPU path): nothing to describe
+          tp = obs_dev_scal(1, 1)
+          tr = obs_dev_scal(2, 1)
+          Do I = 1, Ndim
+             Call obs_dev_term(tp, cmplx(1.d0, 0.d0, kind(0.d0)), I, I, 1, OD_GRC, I, I, 1, OD_GRC)
+             Call obs_dev_term(tr, cmplx(2.d0*real(N_SUN,kind(0.d0)), 0.d0, kind(0.d0)), I, I, 1, OD_GRC)
+          Enddo
+          allocate(bond(Latt%N, Latt_phi_unit%Norb, 2))
+          Do I = 1, Latt%N
+             Do no_I = 1, Latt_phi_unit%Norb
+                If (no_I == 1) then
+                   I1 = latt%nnlist(I,1,0)
+                else
+                   I1 = latt%nnlist(I,0,1)
+                endif
+                ! (Obser passes the sites I, I1 themselves: the same, since Norb = 1 and Invlist(I,1) = I)
+                bond(I,no_I,1) = Invlist(I,1); bond(I,no_I,2) = Invlist(I1,1)
+             Enddo
+          Enddo
+          Call obs_dev_bonds(bond)
+          Call obs_dev_eq(OD_SPINSUN, 1); Call obs_dev_eq(OD_DIMER, 3)
+          If (allocated(Obs_tau)) then
+             Call obs_dev_tau(OD_SPINSUN, 1); Call obs_dev_tau(OD_DIMER, 3)
+          Endif
+          Call obs_dev_done(.true., .true., eq_rest=.true., tau_rest=.true.)
+        End Subroutine Obs_dev_describe
 
 !--------------------------------------------------------------------
 !> @author
@@ -661,13 +707,19 @@
           Complex (Kind=Kind(0.d0)) :: GRC(Ndim,Ndim,N_FL)
           Complex (Kind=Kind(0.d0)) :: ZP, ZS, Zrho,  ZPot,Zmag, Z_phi_x,  Z_phi_y
           Integer :: I, I1, J, J1, nf, no_I,  no_J, nc,  nc1, imj
+          Logical :: dev
           ! Add local variables as needed
+
+          ! P2.18: the parts that read G are measured on the device if a backend is active (Obs_dev_describe); the phonon
+          ! observables below are the remainder (no G)
+          dev = obs_dev_obser(GR, Phase, Ntau, Mc_step_weight)
 
           ZP = PHASE/Real(Phase, kind(0.D0))
           ZS = Real(Phase, kind(0.D0))/Abs(Real(Phase, kind(0.D0)))
 
           ZS = ZS*Mc_step_weight
           
+          If (.not. dev) then
           Do nf = 1,N_FL
              Do I = 1,Ndim
                 Do J = 1,Ndim
@@ -683,6 +735,7 @@
              Obs_scal(I)%N         =  Obs_scal(I)%N + 1
              Obs_scal(I)%Ave_sign  =  Obs_scal(I)%Ave_sign + Real(ZS,kind(0.d0))
           Enddo
+          Endif
 
           Z_phi_x  = cmplx(0.d0, 0.d0, kind(0.D0))
           Z_phi_y  = cmplx(0.d0, 0.d0, kind(0.D0))
@@ -701,6 +754,7 @@
           Obs_scal(3)%Obs_vec(1)  =  Obs_scal(3)%Obs_vec(1) + Z_phi_x * ZP*ZS
           Obs_scal(3)%Obs_vec(2)  =  Obs_scal(3)%Obs_vec(2) + Z_phi_y * ZP*ZS
           
+          If (.not. dev) then
           Zrho = cmplx(0.d0, 0.d0, kind(0.D0))
           ZPot = cmplx(0.d0, 0.d0, kind(0.D0))
           Zmag = cmplx(0.d0, 0.d0, kind(0.D0))
@@ -714,8 +768,10 @@
           Obs_scal(2)%Obs_vec(1)  =  Obs_scal(2)%Obs_vec(1) + ZRho * ZP*ZS
           
           Call Predefined_Obs_eq_SpinSUN_measure( Latt, Latt_unit, List,  GR, GRC, N_SUN, ZS, ZP, Obs_eq(1) )
-          !Phonon and  dimer correlations
+          Endif
+          !Phonon and  dimer correlations (with dev: the dimer is counted and measured on the device)
           Do  I  = 2,3
+             If (dev .and. I == 3) cycle
              Obs_eq(I)%N        = Obs_eq(I)%N + 1
              Obs_eq(I)%Ave_sign = Obs_eq(I)%Ave_sign + real(ZS,kind(0.d0))
           enddo
@@ -738,12 +794,14 @@
                       imj  = latt%imj(I,J)
                       Obs_eq(2)%Obs_Latt(imj,1,no_I,no_J) =  Obs_eq(2)%Obs_Latt(imj,1,no_I,no_J) + &
                            &    Aimag(nsigma%f(nc,ntau)) * Aimag(nsigma%f(nc1,ntau)) *ZP*ZS
-                      Obs_eq(3)%Obs_Latt(imj,1,no_I,no_J) =  Obs_eq(3)%Obs_Latt(imj,1,no_I,no_J) + &
+                      If (.not. dev) &
+                      & Obs_eq(3)%Obs_Latt(imj,1,no_I,no_J) =  Obs_eq(3)%Obs_Latt(imj,1,no_I,no_J) + &
                            &    Predefined_Obs_dimer_eq(I,I1,J,J1, GR, GRC, N_SUN, N_FL)*ZP*ZS
                    Enddo
                 Enddo
                 Obs_eq(2)%Obs_Latt0(no_I) = Obs_eq(2)%Obs_Latt0(no_I)  + Aimag(nsigma%f(nc,ntau)) *ZP*ZS
-                Obs_eq(3)%Obs_Latt0(no_I) = Obs_eq(3)%Obs_Latt0(no_I) +  &
+                If (.not. dev) &
+                & Obs_eq(3)%Obs_Latt0(no_I) = Obs_eq(3)%Obs_Latt0(no_I) +  &
                      &  Predefined_Obs_dimer0_eq(I,I1, GR, N_SUN, N_FL) * ZP*ZS
 
              Enddo
@@ -791,6 +849,7 @@
           Complex (Kind=Kind(0.d0)) :: ZP, ZS
           Integer :: I, I1, J, J1, No_I, No_J, imj,  nc, nc1, nt_st
           Real (Kind=Kind(0.d0)) :: X
+          Logical :: dev
           ! Add local variables as needed
 
           ZP = PHASE/Real(Phase, kind(0.D0))
@@ -798,10 +857,14 @@
           ZS = ZS * Mc_step_weight
 
           ! Compute observables
-          Call Predefined_Obs_tau_SpinSUN_measure( Latt, Latt_unit, List, NT, GT0,G0T,G00,GTT,  N_SUN, ZS, ZP, Obs_tau(1) )
+          ! P2.18: with obs_dev_obsert() the SpinSUN and dimer parts were measured on the device; only the phonon part runs here
+          dev = obs_dev_obsert()
+          If (.not. dev) &
+          & Call Predefined_Obs_tau_SpinSUN_measure( Latt, Latt_unit, List, NT, GT0,G0T,G00,GTT,  N_SUN, ZS, ZP, Obs_tau(1) )
 
           If (NT == 0 ) then
              Do  I  =  2,3 
+                If (dev .and. I == 3) cycle
                 Obs_tau(I)%N        = Obs_tau(I)%N + 1
                 Obs_tau(I)%Ave_sign = Obs_tau(I)%Ave_sign + real(ZS,kind(0.d0))
              enddo
@@ -830,12 +893,14 @@
                       X = X/dble(Ltrot)
                       Obs_tau(2)%Obs_Latt(imj,NT+1,no_I,no_J) =  Obs_tau(2)%Obs_Latt(imj,NT+1,no_I,no_J) + &
                            &     cmplx(X,0.d0,kind(0.d0))*ZP*ZS           
-                      Obs_tau(3)%Obs_Latt(imj,NT+1,no_I,no_J) =  Obs_tau(3)%Obs_Latt(imj,NT+1,no_I,no_J) + &
+                      If (.not. dev) &
+                      & Obs_tau(3)%Obs_Latt(imj,NT+1,no_I,no_J) =  Obs_tau(3)%Obs_Latt(imj,NT+1,no_I,no_J) + &
                            &     Predefined_Obs_dimer_tau(I, I1, J, J1, GT0,G0T,G00,GTT, N_SUN, N_FL)*ZP*ZS
                    Enddo
                 Enddo
                 Obs_tau(2)%Obs_Latt0(no_I) = Obs_tau(2)%Obs_Latt0(no_I)  + Aimag(nsigma%f(nc,NPBC_beta(NT+1,Ltrot) )) *ZP*ZS
-                Obs_tau(3)%Obs_Latt0(no_I) = Obs_tau(3)%Obs_Latt0(no_I)  + &
+                If (.not. dev) &
+                & Obs_tau(3)%Obs_Latt0(no_I) = Obs_tau(3)%Obs_Latt0(no_I)  + &
                      &                       Predefined_Obs_dimer0_eq(I,I1, GTT, N_SUN, N_FL)*ZP*ZS
              Enddo
           Enddo
