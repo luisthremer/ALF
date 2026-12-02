@@ -396,10 +396,13 @@ def main():
                     want = "GPU tau pass (step 1e): OFF, reason: Projector (host Tau_p)"
                 if want not in info:
                     bad_case.append("info of the active run has no '%s' line" % want)
-                if "local h0 T" in info and "ham_h0" not in edits:
+                # P2.18: Hubbard registers 4 scalar Wick targets, plus N*Norb local ones with ham_h0 /= 0
+                mt = re.search(r"Wick targets (\d+)", info)
+                ntg = int(mt.group(1)) if mt else -1
+                if ntg > 4 and "ham_h0" not in edits:
                     bad_case.append("local observable on the device without ham_h0")
-                if "ham_h0" in edits and "local h0 T" not in info:
-                    bad_case.append("ham_h0 /= 0 but the info line does not say 'local h0 T'")
+                if "ham_h0" in edits and ntg <= 4:
+                    bad_case.append("ham_h0 /= 0 but the info line has no local Wick targets (%d targets)" % ntg)
                 m = re.search(r"on-demand G copies H->D (\d+) and D->H (\d+)", info)
                 if not m or (m.group(2) != "0") != proj_tau:
                     bad_case.append("D->H count of on-demand G copies is not %s: %s" % (">0 (host Tau_p)" if proj_tau else "0", m.group(0) if m else "line missing"))
@@ -465,7 +468,7 @@ def main():
         if label in VXB_CASES:
             ok_v = VXB_LINE in info
             if label.startswith("kondo") or "kondo" in label:
-                ok_v = ok_v and "Kondo scalars and dimer (P2.11)" in info      # Kondo device observables active
+                ok_v = ok_v and "GPU observables (step 1e): DEVICE" in info      # Kondo device observables active (P2.11, P2.18)
             want_v = VXB_LINE
             for key, line in NAT_LINE.items():
                 if label.endswith("-" + key):
