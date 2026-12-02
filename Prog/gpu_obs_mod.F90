@@ -131,6 +131,12 @@ Module gpu_obs_mod
   Integer, Save :: o_ntg = 0, o_nterm = 0
   Integer, Allocatable, Save :: tp(:), te(:,:), tg_typ(:), tg_a(:), tg_b(:), tg_c(:)
   Complex (Kind=Kind(0.d0)), Allocatable, Save :: tcf(:), tconst(:), acc_tg(:)
+  ! deterministic sum (fixed order, no reduction clause: bit-identical runs on every backend): chunks of at most TCH terms of one
+  ! target, chunk c = terms ch_a(c) .. ch_b(c), summed serially into ch_s(c); the chunks of target t are cp(t) .. cp(t+1)-1
+  Integer, Parameter :: TCH = 256
+  Integer, Save :: o_nch = 0
+  Integer, Allocatable, Save :: ch_a(:), ch_b(:), cp(:)
+  Complex (Kind=Kind(0.d0)), Allocatable, Save :: ch_s(:)
   Logical, Allocatable, Save :: o_loc_cnt(:)          ! Obs_local entries with a registered target (counted per measurement)
   Complex (Kind=Kind(0.d0)), Allocatable, Save :: acc(:,:,:,:,:)    ! (N,1,nd2,nd2,nacc)
   Complex (Kind=Kind(0.d0)), Allocatable, Save :: acc0(:,:)        ! (nd2,nacc)
@@ -292,6 +298,22 @@ Contains
        pos(t) = pos(t) + 1
     enddo
     deallocate(pos)
+    ! chunks of each target
+    allocate(cp(o_ntg+1))
+    o_nch = 0
+    do t = 1, o_ntg
+       cp(t) = o_nch + 1
+       o_nch = o_nch + (tp(t+1) - tp(t) + TCH - 1)/TCH
+    enddo
+    cp(o_ntg+1) = o_nch + 1
+    allocate(ch_a(max(o_nch,1)), ch_b(max(o_nch,1)), ch_s(max(o_nch,1)))
+    ch_a = 1; ch_b = 0; ch_s = (0.d0, 0.d0)
+    do t = 1, o_ntg
+       do k = cp(t), cp(t+1) - 1
+          ch_a(k) = tp(t) + (k - cp(t))*TCH
+          ch_b(k) = min(ch_a(k) + TCH - 1, tp(t+1) - 1)
+       enddo
+    enddo
     do t = 1, o_ntg
        tconst(t) = od_tg_const(t)
        tg_typ(t) = od_tg_typ(t); tg_a(t) = od_tg_a(t); tg_b(t) = od_tg_b(t); tg_c(t) = od_tg_c(t)
@@ -431,7 +453,7 @@ Contains
     acc = (0.d0, 0.d0); acc0 = (0.d0, 0.d0)
     if (o_fault) tcf = tcf*(1.d0 + 1.d-3)       ! negative control ALF_GPU_FAULT=obs
     ! one-time upload of the constant tables and the zeroed accumulators
-    !$omp target enter data map(to: o_inv, o_invr, o_jc, o_bond, tp, te, tcf, tconst, acc_tg, acc, acc0)
+    !$omp target enter data map(to: o_inv, o_invr, o_jc, o_bond, tp, te, tcf, tconst, acc_tg, acc, acc0, cp, ch_a, ch_b, ch_s)
     o_dev = .true.
   End Subroutine alloc_dev
 
@@ -530,24 +552,31 @@ Contains
     endif
   end function od_elem
 
-  !> acc_tg(t) += (const_t + sum_k c_k E1_k [E2_k]) ZW: a team per target, reduction over its terms
+  !> acc_tg(t) += (const_t + sum_k c_k E1_k [E2_k]) ZW in a fixed order: one thread per chunk of TCH terms (serial sum), then one
+  !> thread per target sums its chunks in order (no reduction clause: the result does not depend on the scheduling)
   Subroutine k_terms(nd, nfl, Gm, wr, wi)
     Implicit none
     Integer, intent(in) :: nd, nfl
     Complex (Kind=Kind(0.d0)), intent(in) :: Gm(nd,nd,nfl)
     Real (Kind=Kind(0.d0)), intent(in) :: wr, wi
-    Integer :: t, k
+    Integer :: t, k, c
     Complex (Kind=Kind(0.d0)) :: s, e
-    !$omp target teams distribute private(s)
-    do t = 1, o_ntg
+    !$omp target teams distribute parallel do private(s, e, k)
+    do c = 1, o_nch
        s = (0.d0, 0.d0)
-       !$omp parallel do private(e) reduction(+:s)
-       do k = tp(t), tp(t+1) - 1
+       do k = ch_a(c), ch_b(c)
           e = od_elem(nd, nfl, Gm, te(1,k), te(2,k), te(3,k), te(4,k))
           if (te(8,k) >= 0) e = e*od_elem(nd, nfl, Gm, te(5,k), te(6,k), te(7,k), te(8,k))
           s = s + tcf(k)*e
        enddo
-       !$omp end parallel do
+       ch_s(c) = s
+    enddo
+    !$omp target teams distribute parallel do private(s, c)
+    do t = 1, o_ntg
+       s = (0.d0, 0.d0)
+       do c = cp(t), cp(t+1) - 1
+          s = s + ch_s(c)
+       enddo
        acc_tg(t) = acc_tg(t) + (s + tconst(t))*cmplx(wr, wi, kind(0.d0))
     enddo
   End Subroutine k_terms
@@ -901,7 +930,7 @@ Contains
        o_tdev = .false.
     endif
     if (o_dev) then
-       !$omp target exit data map(delete: o_inv, o_invr, o_jc, o_bond, tp, te, tcf, tconst, acc_tg, acc, acc0)
+       !$omp target exit data map(delete: o_inv, o_invr, o_jc, o_bond, tp, te, tcf, tconst, acc_tg, acc, acc0, cp, ch_a, ch_b, ch_s)
        deallocate(acc, acc0)
        o_dev = .false.
     endif
@@ -910,6 +939,7 @@ Contains
     if (allocated(o_jc)) deallocate(o_jc)
     if (allocated(o_bond)) deallocate(o_bond)
     if (allocated(tp)) deallocate(tp, te, tcf, tconst, acc_tg, tg_typ, tg_a, tg_b, tg_c)
+    if (allocated(cp)) deallocate(cp, ch_a, ch_b, ch_s)
     if (allocated(o_loc_cnt)) deallocate(o_loc_cnt)
     o_ok = .false.; o_active = .false.; o_tau = .false.
     o_ncr = 0; o_nacc = 0; o_ntr = 0; o_ntacc = 0; o_ntg = 0; o_nterm = 0

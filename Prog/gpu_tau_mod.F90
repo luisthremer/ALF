@@ -355,10 +355,12 @@ Contains
     do nfe = 1, t_nfe
        nf = Calc_Fl_map(nfe)
        ! D->H: three (four after a CGR2_2) N x N matrices of flavour nf for the host ObserT
-       !$omp target update from(GT0_d(:,:,nf), G0T_d(:,:,nf), GTT_d(:,:,nf))
+       ! through an explicit-shape dummy (d2h): with nvfortran a target update of a section of the use-associated GT0_d, G0T_d,
+       ! GTT_d did not reach the mapped copy in this module (A30: host copies stale, tau files wrong; P2.18)
+       call d2h(t_N*t_N, GT0_d(1,1,nf)); call d2h(t_N*t_N, G0T_d(1,1,nf)); call d2h(t_N*t_N, GTT_d(1,1,nf))
        n_hobs_mat = n_hobs_mat + 3
        if (.not. g00_same) then
-          !$omp target update from(G00_d(:,:,nf))
+          call d2h(t_N*t_N, G00_d(1,1,nf))
           n_hobs_mat = n_hobs_mat + 1
        endif
     enddo
@@ -389,6 +391,15 @@ Contains
        call ham%OBSERT(nt, GT0_d, G0T_d, G00_d, GTT_d, Phase, w)
     endif
   end subroutine tau_host_obs
+
+!> D->H of n contiguous complex numbers starting at x (a mapped array): the update names the dummy, whose address the runtime
+!> finds in the present table (the pattern of rt_c in gpu_state_mod)
+  Subroutine d2h(n, x)
+    Implicit none
+    Integer, intent(in) :: n
+    Complex (Kind=Kind(0.d0)), intent(inout) :: x(n)
+    !$omp target update from(x)
+  end subroutine d2h
 
 !> P2.18: the remainder of ObserT that reads no Green function (obs_dev_mod, od_tau_rest), after the device tau measurement of
 !> slice nt; obs_dev_obsert() is .true. only during this call (the matrices passed are not read).
@@ -836,7 +847,8 @@ Contains
        do nfe = 1, t_nfe
           nf = Calc_Fl_map(nfe)
           ! D->H: device matrices of the slice, for the comparison with the host (self-test only)
-          !$omp target update from(GT0_d(:,:,nf), G0T_d(:,:,nf), GTT_d(:,:,nf))
+          call la_device_sync()
+          call d2h(t_N*t_N, GT0_d(1,1,nf)); call d2h(t_N*t_N, G0T_d(1,1,nf)); call d2h(t_N*t_N, GTT_d(1,1,nf))
           r = max(rel_diff(GT0_d(:,:,nf), hGT0(:,:,nf)), rel_diff(G0T_d(:,:,nf), hG0T(:,:,nf)), rel_diff(GTT_d(:,:,nf), hGTT(:,:,nf)))
           worst_g = max(worst_g, r)
           if (.not. (r <= tol_g)) then
@@ -854,7 +866,9 @@ Contains
              call CGR2_2(hGT0(:,:,nf), hG00(:,:,nf), hGTT(:,:,nf), hG0T(:,:,nf), udvr(nfe), walker%udvst(NST,nfe), Ndim)
              call tau_stab_cgr(nfe, NST)
              ! D->H: device outputs and the inputs of the precision pairs (self-test only)
-             !$omp target update from(G00_d(:,:,nf), GT0_d(:,:,nf), GTT_d(:,:,nf), G0T_d(:,:,nf), t_GR(:,:,nf), t_old(:,:,:))
+             call la_device_sync()
+             call d2h(t_N*t_N, G00_d(1,1,nf)); call d2h(t_N*t_N, GT0_d(1,1,nf)); call d2h(t_N*t_N, GTT_d(1,1,nf))
+             call d2h(t_N*t_N, G0T_d(1,1,nf)); call d2h(t_N*t_N, t_GR(1,1,nf)); call d2h(3*t_N*t_N, t_old(1,1,1))
              r = max(rel_diff(G00_d(:,:,nf), hG00(:,:,nf)), rel_diff(GT0_d(:,:,nf), hGT0(:,:,nf)), &
                   & rel_diff(GTT_d(:,:,nf), hGTT(:,:,nf)), rel_diff(G0T_d(:,:,nf), hG0T(:,:,nf)))
              worst_g = max(worst_g, r)
