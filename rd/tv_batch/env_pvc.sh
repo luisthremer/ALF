@@ -3,3 +3,4 @@ module load slurm_setup 2>/dev/null
 module load intel/2025.3.0
 module unload intel-mkl
 module load intel-mkl/2025.3.0
+export OMP_TARGET_OFFLOAD=MANDATORY

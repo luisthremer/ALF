@@ -1,0 +1,120 @@
+job 569517 host i20r01c01s06 start 2026-12-02T09:26:00+01:00
+== probe: 2 processes, L=16, ccs=4
+RESULT L=16 W=1 batched=0 sync=1 proc=0 MB=40 nb=26 wall=0.0639 s per_walker_slice: total=15.981 ms dev=15.151 ms host=0.049 up=0.043 down=0.737 acc=0.482
+RESULT L=16 W=1 batched=0 sync=1 proc=1 MB=40 nb=26 wall=0.0657 s per_walker_slice: total=16.425 ms dev=15.408 ms host=0.050 up=0.043 down=0.924 acc=0.479
+AGG L=16 P=2 Wp=1 batched=0 sync=1 tile_ms_per_walker_slice=8.212 maxwall=0.066
+== probe: 2 processes, L=16, ccs=1
+RESULT L=16 W=1 batched=0 sync=1 proc=0 MB=40 nb=26 wall=0.1870 s per_walker_slice: total=46.743 ms dev=45.703 ms host=0.042 up=0.043 down=0.955 acc=0.482
+RESULT L=16 W=1 batched=0 sync=1 proc=1 MB=40 nb=26 wall=0.1971 s per_walker_slice: total=49.274 ms dev=48.371 ms host=0.044 up=0.042 down=0.816 acc=0.479
+AGG L=16 P=2 Wp=1 batched=0 sync=1 tile_ms_per_walker_slice=24.637 maxwall=0.197
+== L=16
+ccs=4:
+RESULT L=16 W=1 batched=0 sync=1 proc=0 MB=40 nb=26 wall=0.2537 s per_walker_slice: total=15.857 ms dev=15.218 ms host=0.034 up=0.031 down=0.574 acc=0.489
+RESULT L=16 W=1 batched=0 sync=1 proc=1 MB=40 nb=26 wall=0.2565 s per_walker_slice: total=16.028 ms dev=15.391 ms host=0.033 up=0.031 down=0.572 acc=0.485
+RESULT L=16 W=1 batched=0 sync=1 proc=2 MB=40 nb=26 wall=0.2577 s per_walker_slice: total=16.104 ms dev=15.486 ms host=0.034 up=0.031 down=0.553 acc=0.489
+RESULT L=16 W=1 batched=0 sync=1 proc=3 MB=40 nb=26 wall=0.2514 s per_walker_slice: total=15.712 ms dev=14.965 ms host=0.034 up=0.030 down=0.683 acc=0.489
+AGG L=16 P=4 Wp=1 batched=0 sync=1 tile_ms_per_walker_slice=4.027 maxwall=0.258
+RESULT L=16 W=2 batched=0 sync=1 proc=0 MB=40 nb=26 wall=0.4827 s per_walker_slice: total=15.084 ms dev=14.734 ms host=0.033 up=0.027 down=0.289 acc=0.485
+RESULT L=16 W=2 batched=0 sync=1 proc=1 MB=40 nb=26 wall=0.4805 s per_walker_slice: total=15.015 ms dev=14.656 ms host=0.034 up=0.028 down=0.298 acc=0.486
+RESULT L=16 W=2 batched=0 sync=1 proc=2 MB=40 nb=26 wall=0.4802 s per_walker_slice: total=15.008 ms dev=14.648 ms host=0.035 up=0.029 down=0.296 acc=0.488
+RESULT L=16 W=2 batched=0 sync=1 proc=3 MB=40 nb=26 wall=0.5049 s per_walker_slice: total=15.778 ms dev=15.438 ms host=0.033 up=0.027 down=0.280 acc=0.484
+AGG L=16 P=4 Wp=2 batched=0 sync=1 tile_ms_per_walker_slice=3.945 maxwall=0.505
+RESULT L=16 W=2 batched=1 sync=1 proc=0 MB=40 nb=26 wall=0.2689 s per_walker_slice: total=8.404 ms dev=8.061 ms host=0.032 up=0.027 down=0.284 acc=0.485
+RESULT L=16 W=2 batched=1 sync=1 proc=1 MB=40 nb=26 wall=0.2664 s per_walker_slice: total=8.325 ms dev=7.974 ms host=0.033 up=0.030 down=0.288 acc=0.486
+RESULT L=16 W=2 batched=1 sync=1 proc=2 MB=40 nb=26 wall=0.2681 s per_walker_slice: total=8.378 ms dev=8.031 ms host=0.033 up=0.027 down=0.287 acc=0.488
+RESULT L=16 W=2 batched=1 sync=1 proc=3 MB=40 nb=26 wall=0.2677 s per_walker_slice: total=8.365 ms dev=8.021 ms host=0.033 up=0.027 down=0.284 acc=0.484
+AGG L=16 P=4 Wp=2 batched=1 sync=1 tile_ms_per_walker_slice=2.101 maxwall=0.269
+RESULT L=16 W=4 batched=1 sync=1 proc=0 MB=40 nb=26 wall=0.2908 s per_walker_slice: total=4.544 ms dev=4.310 ms host=0.033 up=0.026 down=0.175 acc=0.488
+RESULT L=16 W=4 batched=1 sync=1 proc=1 MB=40 nb=26 wall=0.2991 s per_walker_slice: total=4.674 ms dev=4.446 ms host=0.032 up=0.025 down=0.170 acc=0.486
+RESULT L=16 W=4 batched=1 sync=1 proc=2 MB=40 nb=26 wall=0.2906 s per_walker_slice: total=4.541 ms dev=4.310 ms host=0.033 up=0.027 down=0.172 acc=0.488
+RESULT L=16 W=4 batched=1 sync=1 proc=3 MB=40 nb=26 wall=0.3008 s per_walker_slice: total=4.700 ms dev=4.459 ms host=0.033 up=0.025 down=0.184 acc=0.487
+AGG L=16 P=4 Wp=4 batched=1 sync=1 tile_ms_per_walker_slice=1.175 maxwall=0.301
+ccs4-1proc RESULT L=16 W=4 batched=1 sync=1 proc=0 MB=40 nb=26 wall=0.2993 s per_walker_slice: total=4.676 ms dev=4.457 ms host=0.033 up=0.026 down=0.160 acc=0.488
+ccs=1:
+
+
+
+RESULT L=16 W=1 batched=0 sync=1 proc=3 MB=40 nb=26 wall=0.9229 s per_walker_slice: total=57.682 ms dev=56.552 ms host=0.035 up=0.033 down=1.061 acc=0.489
+AGG L=16 P=4 Wp=1 batched=0 sync=1 tile_ms_per_walker_slice=14.420 maxwall=0.923
+== L=24
+ccs=4:
+RESULT L=24 W=1 batched=0 sync=1 proc=0 MB=40 nb=58 wall=0.2887 s per_walker_slice: total=36.089 ms dev=35.240 ms host=0.086 up=0.055 down=0.707 acc=0.483
+RESULT L=24 W=1 batched=0 sync=1 proc=1 MB=40 nb=58 wall=0.2967 s per_walker_slice: total=37.088 ms dev=36.268 ms host=0.085 up=0.052 down=0.682 acc=0.491
+RESULT L=24 W=1 batched=0 sync=1 proc=2 MB=40 nb=58 wall=0.3023 s per_walker_slice: total=37.784 ms dev=37.038 ms host=0.077 up=0.050 down=0.619 acc=0.484
+RESULT L=24 W=1 batched=0 sync=1 proc=3 MB=40 nb=58 wall=0.2964 s per_walker_slice: total=37.053 ms dev=36.247 ms host=0.085 up=0.054 down=0.666 acc=0.487
+AGG L=24 P=4 Wp=1 batched=0 sync=1 tile_ms_per_walker_slice=9.447 maxwall=0.302
+RESULT L=24 W=2 batched=0 sync=1 proc=0 MB=40 nb=58 wall=0.5917 s per_walker_slice: total=36.984 ms dev=36.458 ms host=0.080 up=0.048 down=0.398 acc=0.484
+RESULT L=24 W=2 batched=0 sync=1 proc=1 MB=40 nb=58 wall=0.5750 s per_walker_slice: total=35.938 ms dev=35.391 ms host=0.082 up=0.049 down=0.415 acc=0.487
+RESULT L=24 W=2 batched=0 sync=1 proc=2 MB=40 nb=58 wall=0.5958 s per_walker_slice: total=37.236 ms dev=36.729 ms host=0.079 up=0.052 down=0.376 acc=0.486
+RESULT L=24 W=2 batched=0 sync=1 proc=3 MB=40 nb=58 wall=0.5912 s per_walker_slice: total=36.952 ms dev=36.378 ms host=0.081 up=0.056 down=0.437 acc=0.480
+AGG L=24 P=4 Wp=2 batched=0 sync=1 tile_ms_per_walker_slice=9.309 maxwall=0.596
+RESULT L=24 W=2 batched=1 sync=1 proc=0 MB=40 nb=58 wall=0.3391 s per_walker_slice: total=21.195 ms dev=20.580 ms host=0.080 up=0.048 down=0.486 acc=0.484
+RESULT L=24 W=2 batched=1 sync=1 proc=1 MB=40 nb=58 wall=0.3399 s per_walker_slice: total=21.243 ms dev=20.631 ms host=0.081 up=0.048 down=0.483 acc=0.487
+RESULT L=24 W=2 batched=1 sync=1 proc=2 MB=40 nb=58 wall=0.3483 s per_walker_slice: total=21.769 ms dev=21.203 ms host=0.082 up=0.050 down=0.434 acc=0.486
+RESULT L=24 W=2 batched=1 sync=1 proc=3 MB=40 nb=58 wall=0.3479 s per_walker_slice: total=21.747 ms dev=21.151 ms host=0.079 up=0.048 down=0.469 acc=0.480
+AGG L=24 P=4 Wp=2 batched=1 sync=1 tile_ms_per_walker_slice=5.442 maxwall=0.348
+RESULT L=24 W=4 batched=1 sync=1 proc=0 MB=40 nb=58 wall=0.3893 s per_walker_slice: total=12.165 ms dev=11.816 ms host=0.083 up=0.046 down=0.221 acc=0.483
+RESULT L=24 W=4 batched=1 sync=1 proc=1 MB=40 nb=58 wall=0.4035 s per_walker_slice: total=12.608 ms dev=12.242 ms host=0.080 up=0.047 down=0.238 acc=0.486
+RESULT L=24 W=4 batched=1 sync=1 proc=2 MB=40 nb=58 wall=0.3924 s per_walker_slice: total=12.262 ms dev=11.918 ms host=0.079 up=0.051 down=0.214 acc=0.484
+RESULT L=24 W=4 batched=1 sync=1 proc=3 MB=40 nb=58 wall=0.3906 s per_walker_slice: total=12.207 ms dev=11.855 ms host=0.079 up=0.049 down=0.223 acc=0.482
+AGG L=24 P=4 Wp=4 batched=1 sync=1 tile_ms_per_walker_slice=3.152 maxwall=0.404
+ccs4-1proc RESULT L=24 W=4 batched=1 sync=1 proc=0 MB=40 nb=58 wall=0.4018 s per_walker_slice: total=12.556 ms dev=12.216 ms host=0.078 up=0.047 down=0.215 acc=0.483
+ccs=1:
+
+
+
+RESULT L=24 W=1 batched=0 sync=1 proc=3 MB=40 nb=58 wall=1.0333 s per_walker_slice: total=129.166 ms dev=128.143 ms host=0.080 up=0.053 down=0.890 acc=0.487
+AGG L=24 P=4 Wp=1 batched=0 sync=1 tile_ms_per_walker_slice=32.291 maxwall=1.033
+== L=32
+ccs=4:
+RESULT L=32 W=1 batched=0 sync=1 proc=0 MB=40 nb=103 wall=0.2940 s per_walker_slice: total=73.497 ms dev=72.641 ms host=0.163 up=0.083 down=0.608 acc=0.490
+RESULT L=32 W=1 batched=0 sync=1 proc=1 MB=40 nb=103 wall=0.3038 s per_walker_slice: total=75.947 ms dev=74.931 ms host=0.158 up=0.105 down=0.753 acc=0.493
+RESULT L=32 W=1 batched=0 sync=1 proc=2 MB=40 nb=103 wall=0.2953 s per_walker_slice: total=73.816 ms dev=72.809 ms host=0.164 up=0.086 down=0.757 acc=0.478
+RESULT L=32 W=1 batched=0 sync=1 proc=3 MB=40 nb=103 wall=0.3030 s per_walker_slice: total=75.743 ms dev=74.802 ms host=0.187 up=0.088 down=0.664 acc=0.490
+AGG L=32 P=4 Wp=1 batched=0 sync=1 tile_ms_per_walker_slice=18.988 maxwall=0.304
+RESULT L=32 W=2 batched=0 sync=1 proc=0 MB=40 nb=103 wall=0.6044 s per_walker_slice: total=75.553 ms dev=74.860 ms host=0.168 up=0.093 down=0.432 acc=0.491
+RESULT L=32 W=2 batched=0 sync=1 proc=1 MB=40 nb=103 wall=0.5878 s per_walker_slice: total=73.470 ms dev=72.802 ms host=0.159 up=0.075 down=0.435 acc=0.487
+RESULT L=32 W=2 batched=0 sync=1 proc=2 MB=40 nb=103 wall=0.6007 s per_walker_slice: total=75.082 ms dev=74.335 ms host=0.192 up=0.084 down=0.472 acc=0.482
+RESULT L=32 W=2 batched=0 sync=1 proc=3 MB=40 nb=103 wall=0.6008 s per_walker_slice: total=75.101 ms dev=74.438 ms host=0.166 up=0.079 down=0.418 acc=0.485
+AGG L=32 P=4 Wp=2 batched=0 sync=1 tile_ms_per_walker_slice=18.888 maxwall=0.604
+RESULT L=32 W=2 batched=1 sync=1 proc=0 MB=40 nb=103 wall=0.3648 s per_walker_slice: total=45.605 ms dev=44.855 ms host=0.162 up=0.093 down=0.495 acc=0.491
+RESULT L=32 W=2 batched=1 sync=1 proc=1 MB=40 nb=103 wall=0.3724 s per_walker_slice: total=46.547 ms dev=45.881 ms host=0.164 up=0.081 down=0.420 acc=0.487
+RESULT L=32 W=2 batched=1 sync=1 proc=2 MB=40 nb=103 wall=0.3642 s per_walker_slice: total=45.527 ms dev=44.742 ms host=0.173 up=0.075 down=0.536 acc=0.482
+RESULT L=32 W=2 batched=1 sync=1 proc=3 MB=40 nb=103 wall=0.3719 s per_walker_slice: total=46.482 ms dev=45.986 ms host=0.161 up=0.093 down=0.242 acc=0.485
+AGG L=32 P=4 Wp=2 batched=1 sync=1 tile_ms_per_walker_slice=11.638 maxwall=0.372
+RESULT L=32 W=4 batched=1 sync=1 proc=0 MB=40 nb=103 wall=0.5219 s per_walker_slice: total=32.618 ms dev=32.173 ms host=0.159 up=0.092 down=0.194 acc=0.487
+RESULT L=32 W=4 batched=1 sync=1 proc=1 MB=40 nb=103 wall=0.5118 s per_walker_slice: total=31.989 ms dev=31.544 ms host=0.159 up=0.089 down=0.197 acc=0.485
+RESULT L=32 W=4 batched=1 sync=1 proc=2 MB=40 nb=103 wall=0.5142 s per_walker_slice: total=32.140 ms dev=31.719 ms host=0.158 up=0.076 down=0.186 acc=0.480
+RESULT L=32 W=4 batched=1 sync=1 proc=3 MB=40 nb=103 wall=0.5218 s per_walker_slice: total=32.610 ms dev=32.162 ms host=0.156 up=0.079 down=0.213 acc=0.486
+AGG L=32 P=4 Wp=4 batched=1 sync=1 tile_ms_per_walker_slice=8.155 maxwall=0.522
+ccs4-1proc RESULT L=32 W=4 batched=1 sync=1 proc=0 MB=40 nb=103 wall=0.4947 s per_walker_slice: total=30.916 ms dev=30.457 ms host=0.158 up=0.080 down=0.220 acc=0.487
+ccs=1:
+
+
+
+RESULT L=32 W=1 batched=0 sync=1 proc=3 MB=40 nb=103 wall=0.9220 s per_walker_slice: total=230.497 ms dev=229.325 ms host=0.161 up=0.084 down=0.927 acc=0.490
+AGG L=32 P=4 Wp=1 batched=0 sync=1 tile_ms_per_walker_slice=57.625 maxwall=0.922
+== L=40
+ccs=4:
+RESULT L=40 W=1 batched=0 sync=1 proc=0 MB=40 nb=160 wall=0.2886 s per_walker_slice: total=144.322 ms dev=142.776 ms host=0.307 up=0.173 down=1.064 acc=0.473
+RESULT L=40 W=1 batched=0 sync=1 proc=1 MB=40 nb=160 wall=0.2914 s per_walker_slice: total=145.703 ms dev=144.160 ms host=0.361 up=0.125 down=1.056 acc=0.474
+RESULT L=40 W=1 batched=0 sync=1 proc=2 MB=40 nb=160 wall=0.2960 s per_walker_slice: total=147.982 ms dev=146.842 ms host=0.327 up=0.120 down=0.692 acc=0.479
+RESULT L=40 W=1 batched=0 sync=1 proc=3 MB=40 nb=160 wall=0.2974 s per_walker_slice: total=148.691 ms dev=147.210 ms host=0.359 up=0.117 down=1.004 acc=0.482
+AGG L=40 P=4 Wp=1 batched=0 sync=1 tile_ms_per_walker_slice=37.175 maxwall=0.297
+RESULT L=40 W=2 batched=0 sync=1 proc=0 MB=40 nb=160 wall=0.5848 s per_walker_slice: total=146.188 ms dev=145.329 ms host=0.295 up=0.163 down=0.400 acc=0.481
+RESULT L=40 W=2 batched=0 sync=1 proc=1 MB=40 nb=160 wall=0.5760 s per_walker_slice: total=144.000 ms dev=143.166 ms host=0.323 up=0.118 down=0.393 acc=0.479
+RESULT L=40 W=2 batched=0 sync=1 proc=2 MB=40 nb=160 wall=0.5872 s per_walker_slice: total=146.803 ms dev=145.972 ms host=0.296 up=0.124 down=0.410 acc=0.485
+RESULT L=40 W=2 batched=0 sync=1 proc=3 MB=40 nb=160 wall=0.5947 s per_walker_slice: total=148.675 ms dev=147.810 ms host=0.321 up=0.122 down=0.421 acc=0.480
+AGG L=40 P=4 Wp=2 batched=0 sync=1 tile_ms_per_walker_slice=37.169 maxwall=0.595
+RESULT L=40 W=2 batched=1 sync=1 proc=0 MB=40 nb=160 wall=0.4287 s per_walker_slice: total=107.167 ms dev=106.282 ms host=0.296 up=0.165 down=0.424 acc=0.481
+RESULT L=40 W=2 batched=1 sync=1 proc=1 MB=40 nb=160 wall=0.4271 s per_walker_slice: total=106.770 ms dev=105.922 ms host=0.287 up=0.122 down=0.438 acc=0.479
+RESULT L=40 W=2 batched=1 sync=1 proc=2 MB=40 nb=160 wall=0.4210 s per_walker_slice: total=105.240 ms dev=104.397 ms host=0.323 up=0.116 down=0.404 acc=0.485
+RESULT L=40 W=2 batched=1 sync=1 proc=3 MB=40 nb=160 wall=0.4276 s per_walker_slice: total=106.905 ms dev=105.956 ms host=0.314 up=0.138 down=0.497 acc=0.480
+AGG L=40 P=4 Wp=2 batched=1 sync=1 tile_ms_per_walker_slice=26.794 maxwall=0.429
+RESULT L=40 W=4 batched=1 sync=1 proc=0 MB=40 nb=160 wall=0.7077 s per_walker_slice: total=88.459 ms dev=87.723 ms host=0.300 up=0.152 down=0.284 acc=0.486
+RESULT L=40 W=4 batched=1 sync=1 proc=1 MB=40 nb=160 wall=0.7097 s per_walker_slice: total=88.710 ms dev=88.102 ms host=0.297 up=0.133 down=0.177 acc=0.484
+RESULT L=40 W=4 batched=1 sync=1 proc=2 MB=40 nb=160 wall=0.7093 s per_walker_slice: total=88.666 ms dev=88.015 ms host=0.304 up=0.162 down=0.185 acc=0.481
+RESULT L=40 W=4 batched=1 sync=1 proc=3 MB=40 nb=160 wall=0.7117 s per_walker_slice: total=88.959 ms dev=88.386 ms host=0.305 up=0.132 down=0.135 acc=0.486
+AGG L=40 P=4 Wp=4 batched=1 sync=1 tile_ms_per_walker_slice=22.241 maxwall=0.712
+ccs4-1proc RESULT L=40 W=4 batched=1 sync=1 proc=0 MB=40 nb=160 wall=0.5945 s per_walker_slice: total=74.317 ms dev=73.711 ms host=0.280 up=0.124 down=0.202 acc=0.486
+ccs=1:

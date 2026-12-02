@@ -17,6 +17,7 @@ echo "job $SLURM_JOB_ID host $(hostname) start $(date -Is)"
 export ZE_FLAT_DEVICE_HIERARCHY=FLAT
 ZE_AFFINITY_MASK=0 ./tvb_sycl -L 8 -W 3 -check 1 -npass 6
 ZE_AFFINITY_MASK=0 ./tvb_sycl -L 16 -W 4 -check 1 -npass 4
+ZE_AFFINITY_MASK=0 ./tvb_sycl -L 8 -W 2 -check 1 -npass 6 -symm 0 -V 1
 i=0
 for L in ${LS:-16 24 32 40}; do
   ./sweep_pvc.sh $(( 2 * i )) $L > sweep_L$L.$SLURM_JOB_ID.txt 2>&1 &

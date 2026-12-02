@@ -11,9 +11,29 @@
 static sycl::queue *Q = nullptr;
 static int SYNC = 1;
 
+#ifdef TVB_OMP_QUEUE
+#include <omp.h>
+#endif
+
+// TVB_OMP_QUEUE: take the in-order sycl::queue of the OpenMP offload runtime (OpenMP interop), as ALF does
+// (linalg_onemkl_mod om_init).  On SuperMUC-NG Phase 2 a stand-alone SYCL queue fails at Level Zero init (UR error 37),
+// the OpenMP runtime's queue works; it is also the queue ALF's native kernel runs on.
 void be_init(int s) {
   SYNC = s;
+#ifdef TVB_OMP_QUEUE
+  omp_interop_t iop = omp_interop_none;
+  const int dev = omp_get_default_device();
+#pragma omp interop init(prefer_type("sycl"), targetsync : iop) device(dev)
+  int rc = 0;
+  void *qh = nullptr;
+  if (iop != omp_interop_none && omp_get_interop_int(iop, omp_ipr_fr_id, &rc) == omp_ifr_sycl && rc == 0)
+    qh = omp_get_interop_ptr(iop, omp_ipr_targetsync, &rc);
+  if (!qh) { fprintf(stderr, "no sycl::queue from OpenMP interop\n"); exit(3); }
+  Q = static_cast<sycl::queue *>(qh);
+  if (!Q->is_in_order()) { fprintf(stderr, "OpenMP interop queue is not in order\n"); exit(3); }
+#else
   Q = new sycl::queue(sycl::gpu_selector_v, sycl::property::queue::in_order());
+#endif
 }
 std::string be_name() {
   auto d = Q->get_device();

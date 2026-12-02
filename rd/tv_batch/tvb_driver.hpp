@@ -4,7 +4,7 @@
 // the L x L square lattice (FT, N_FL = 1, N_SUN = 1, Ltau = 0), exactly the data the device vertex-block pass of ALF
 // (Prog/gpu_vxblock_mod.F90, gpu_vxb_pass, direction up) hands to the native kernel (Libraries/Modules/alf_vxb_body.h, used
 // unchanged): the checkerboard bond vertices in ALF's order (4 families, Predefined_Hop_mod), rank-2 operators O = [[0,1],[1,0]]
-// (U, E = -1, +1, g = sqrt(dtau V)), type-2 fields (eta, Gama of Fields_mod), the block partition of gpu_vxb_pass (<= MB sites,
+// (U, E = -1, +1, g = sqrt(-dtau T Prop) with T = -V), Symm = .T. (7 families, as the sng2 harness), type-2 fields (eta, Gama of Fields_mod), the block partition of gpu_vxb_pass (<= MB sites,
 // <= MB pending columns), the wrap matrices of Op_Wrapup (slot 1: e^{g phi E} U^T rows, U e^{-g phi E} columns; slots 2, 3: U, U^T).
 // G starts as the free Green function G = <c c^dagger> = 1 - f(T) of the hopping at beta0, a valid Green function, so ratios and
 // acceptance are realistic.  Not rebuilt: the propagation by Op_T between slices, stabilisation, measurements (they do not
@@ -56,7 +56,8 @@ constexpr int RMAX = alfvxb::RMAX, NWS = 4, NW = 2, NVN = 2;
 
 struct Opts {
   int L = 8, W = 1, batched = 1, npass = 8, warm = 2, sync_each = 1, check = 0, mb = 0, nth = 256, proc = 0, seed = 1;
-  double beta0 = 2.0, V = 1.0, dtau = 0.1;
+  double beta0 = 2.0, V = -1.0, dtau = 0.1;   // harness: ham_V = -1, Dtau = 0.1, Symm = .T.
+  int symm = 1;
   long long t0_ms = 0;   // start barrier (epoch ms) for several processes on one device
 };
 
@@ -67,24 +68,30 @@ inline double now_s() {
 struct Model {
   int L, N, nv;
   std::vector<int> P1, P2;   // sites (1-based) of vertex v (0-based)
-  double g;
+  std::vector<zc> gv;        // coupling g of vertex v: sqrt(-dtau T prop), T = -V (Bond_Matrix of Ham_Vint), complex for V < 0
   double eta[5], gama[5];    // index f + 2, f = -2, -1, 1, 2
   double U[2][2];            // eigenvectors (columns) of O, E = -1, +1
   double E[2] = {-1.0, 1.0};
-  void build(int L_, double V, double dtau) {
+  void build(int L_, double V, double dtau, bool symm) {
     L = L_; N = L * L;
     auto site = [&](int x, int y) { return ((x + L) % L) + L * ((y + L) % L); };
-    // Set_Default_hopping_parameters_square: families 1: even sites bond (0,1), 2: even (1,0), 3: odd (0,1), 4: odd (1,0)
-    for (int fam = 1; fam <= 4; ++fam)
+    // Set_Default_hopping_parameters_square: families 1: even sites bond (0,1), 2: even (1,0), 3: odd (0,1), 4: odd (1,0).
+    // Symm (Symmetrize_Families, all families of equal length): order 4,2,3,1,3,2,4, Prop 1/2 except the middle one (1).
+    std::vector<int> fams = {1, 2, 3, 4};
+    std::vector<double> prop = {1, 1, 1, 1};
+    if (symm) { fams = {4, 2, 3, 1, 3, 2, 4}; prop = {0.5, 0.5, 0.5, 1.0, 0.5, 0.5, 0.5}; }
+    for (size_t q = 0; q < fams.size(); ++q) {
+      const int fam = fams[q];
       for (int I = 0; I < N; ++I) {
         int x = I % L, y = I / L;
         bool even = ((x + y) % 2 == 0);
         if ((fam <= 2) != even) continue;
         int J = (fam % 2 == 1) ? site(x, y + 1) : site(x + 1, y);
         P1.push_back(I + 1); P2.push_back(J + 1);
+        gv.push_back(std::sqrt(zc(-dtau * (-V) * prop[q], 0.0)));
       }
+    }
     nv = (int)P1.size();
-    g = std::sqrt(dtau * V);
     const double s6 = std::sqrt(6.0);
     double e1 = std::sqrt(2.0 * (3.0 - s6)), e2 = std::sqrt(2.0 * (3.0 + s6));
     eta[0] = -e2; eta[1] = -e1; eta[2] = 0; eta[3] = e1; eta[4] = e2;
@@ -180,6 +187,7 @@ struct PassData {
 };
 
 inline cplx C(double x) { cplx z; z.x = x; z.y = 0; return z; }
+inline cplx CZ(zc a) { cplx z; z.x = a.real(); z.y = a.imag(); return z; }
 
 // proposals in ALF's order (per vertex: flip, S0 = 1, T0 draw (always active, Propose_S0 false), acceptance draw); wrap matrices
 inline void make_pass(const Model &md, Walker &w, std::vector<int> &fnew, PassData &pd) {
@@ -193,8 +201,8 @@ inline void make_pass(const Model &md, Walker &w, std::vector<int> &fnew, PassDa
     do { fn = vals[std::min(3, (int)(4 * w.ranf()))]; } while (fn == fo);   // type-2 flip: one of the three other values
     fnew[v] = fn;
     (void)w.ranf();   // T0 draw (T0_proposal = 1.5 > ranf: always active)
-    double Z1 = md.g * (md.eta[fn + 2] - md.eta[fo + 2]);
-    for (int k = 0; k < 2; ++k) pd.vex[k + (RMAX + 1) * v] = C(std::exp(Z1 * md.E[k]));
+    const zc g = md.gv[v], Z1 = g * (md.eta[fn + 2] - md.eta[fo + 2]);
+    for (int k = 0; k < 2; ++k) pd.vex[k + (RMAX + 1) * v] = CZ(std::exp(Z1 * md.E[k]));
     pd.vex[RMAX + (RMAX + 1) * v] = C(1.0);   // alpha = 0
     pd.vhs[v] = C((double)fn);
     pd.vrw[0 + 5 * v] = md.gama[fn + 2];
@@ -210,8 +218,8 @@ inline void make_pass(const Model &md, Walker &w, std::vector<int> &fnew, PassDa
     for (int i = 1; i <= 2; ++i)
       for (int l = 1; l <= 2; ++l) {
         // slot 1 (before): rows E = e^{g phi E} U^T, columns F = U e^{-g phi E}
-        wm(i, l, 1, 1) = C(std::exp(md.g * ph * md.E[i - 1]) * md.U[l - 1][i - 1]);
-        wm(i, l, 2, 1) = C(md.U[i - 1][l - 1] * std::exp(-md.g * ph * md.E[l - 1]));
+        wm(i, l, 1, 1) = CZ(std::exp(g * ph * md.E[i - 1]) * md.U[l - 1][i - 1]);
+        wm(i, l, 2, 1) = CZ(md.U[i - 1][l - 1] * std::exp(-g * ph * md.E[l - 1]));
         for (int sl = 2; sl <= 3; ++sl) {   // after (rejected / accepted): rows U, columns U^T
           wm(i, l, 1, sl) = C(md.U[i - 1][l - 1]);
           wm(i, l, 2, sl) = C(md.U[l - 1][i - 1]);
@@ -430,16 +438,19 @@ inline int main_driver(int argc, char **argv) {
     else if (k == "-npass") o.npass = (int)v; else if (k == "-warm") o.warm = (int)v; else if (k == "-sync") o.sync_each = (int)v;
     else if (k == "-check") o.check = (int)v; else if (k == "-mb") o.mb = (int)v; else if (k == "-nth") o.nth = (int)v;
     else if (k == "-proc") o.proc = (int)v; else if (k == "-seed") o.seed = (int)v; else if (k == "-beta0") o.beta0 = v;
+    else if (k == "-V") o.V = v; else if (k == "-symm") o.symm = (int)v;
     else if (k == "-t0") o.t0_ms = atoll(argv[i + 1]);
     else { fprintf(stderr, "unknown option %s\n", k.c_str()); return 2; }
   }
   be_init(o.sync_each);
-  Model md; md.build(o.L, o.V, o.dtau);
+  Model md; md.build(o.L, o.V, o.dtau, o.symm != 0);
   const int MB = pick_mb(o.mb);
   Blocks bk; bk.build(md, MB);
   std::vector<zc> G0; free_G(o.L, o.beta0, G0);
-  printf("# tvb %s L=%d N=%d nv=%d MB=%d nb=%d W=%d batched=%d sync=%d nth=%d proc=%d\n", be_name().c_str(), o.L, md.N, md.nv, MB,
+  printf("# tvb %s V=%g symm=%d L=%d N=%d nv=%d MB=%d nb=%d W=%d batched=%d sync=%d nth=%d proc=%d\n", be_name().c_str(), o.V, o.symm, o.L, md.N, md.nv, MB,
          bk.nb, o.W, o.batched, o.sync_each, o.nth, o.proc);
+  fflush(stdout);
+  printf("# proc %d initialised\n", o.proc);
   fflush(stdout);
 
   if (o.check) {
@@ -500,6 +511,8 @@ inline int main_driver(int argc, char **argv) {
   r.reset(G0);
   for (int p = 0; p < o.warm; ++p) r.pass();
   be_sync();
+  printf("# proc %d ready after warm-up\n", o.proc);
+  fflush(stdout);
   if (o.t0_ms > 0) {   // start barrier for several processes on one device
     while (std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count() < o.t0_ms)
       std::this_thread::sleep_for(std::chrono::milliseconds(1));

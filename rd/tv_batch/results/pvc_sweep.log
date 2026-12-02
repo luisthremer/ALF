@@ -1,0 +1,108 @@
+job 569523 host i20r01c01s10 start 2026-12-02T09:45:10+01:00
+# tvb SYCL Intel(R) Data Center GPU Max 1550 CUs=512 V=-1 symm=1 L=8 N=64 nv=224 MB=40 nb=12 W=3 batched=1 sync=1 nth=256 proc=0
+# proc 0 initialised
+check walker 0: unbatched vs batched G bitwise different (max |diff| 1.509e-14), accept flags equal, phase differs
+check walker 1: unbatched vs batched G bitwise different (max |diff| 2.045e-14), accept flags equal, phase differs
+check walker 2: unbatched vs batched G bitwise different (max |diff| 8.939e-15), accept flags equal, phase differs
+check acceptance rate 0.4501 over 4032 proposals
+check walker 0: device vs host vertex-by-vertex reference: max |dG| 1.478e-14 (max |G| 0.918), accept flags differing 0
+check walker 1: device vs host vertex-by-vertex reference: max |dG| 2.005e-14 (max |G| 1.245), accept flags differing 0
+check walker 2: device vs host vertex-by-vertex reference: max |dG| 1.034e-14 (max |G| 0.591), accept flags differing 0
+CHECK PASSED
+# tvb SYCL Intel(R) Data Center GPU Max 1550 CUs=512 V=-1 symm=1 L=16 N=256 nv=896 MB=40 nb=45 W=4 batched=1 sync=1 nth=256 proc=0
+# proc 0 initialised
+check walker 0: unbatched vs batched G bitwise different (max |diff| 2.362e-14), accept flags equal, phase differs
+check walker 1: unbatched vs batched G bitwise different (max |diff| 3.503e-14), accept flags equal, phase differs
+check walker 2: unbatched vs batched G bitwise different (max |diff| 1.810e-14), accept flags equal, phase differs
+check walker 3: unbatched vs batched G bitwise different (max |diff| 6.455e-15), accept flags equal, phase differs
+check acceptance rate 0.4729 over 14336 proposals
+check walker 0: device vs host vertex-by-vertex reference: max |dG| 2.662e-14 (max |G| 1.172), accept flags differing 0
+check walker 1: device vs host vertex-by-vertex reference: max |dG| 4.258e-14 (max |G| 0.854), accept flags differing 0
+check walker 2: device vs host vertex-by-vertex reference: max |dG| 1.611e-14 (max |G| 1.108), accept flags differing 0
+check walker 3: device vs host vertex-by-vertex reference: max |dG| 1.042e-14 (max |G| 0.779), accept flags differing 0
+CHECK PASSED
+# tvb SYCL Intel(R) Data Center GPU Max 1550 CUs=512 V=1 symm=0 L=8 N=64 nv=128 MB=40 nb=7 W=2 batched=1 sync=1 nth=256 proc=0
+# proc 0 initialised
+check walker 0: unbatched vs batched G bitwise IDENTICAL (max |diff| 0.000e+00), accept flags equal, phase equal
+check walker 1: unbatched vs batched G bitwise IDENTICAL (max |diff| 0.000e+00), accept flags equal, phase equal
+check acceptance rate 0.5189 over 1536 proposals
+check walker 0: device vs host vertex-by-vertex reference: max |dG| 2.554e-12 (max |G| 11.918), accept flags differing 0
+check walker 1: device vs host vertex-by-vertex reference: max |dG| 3.779e-12 (max |G| 6.006), accept flags differing 0
+CHECK PASSED
+== L=16
+RESULT L=16 W=1 batched=1 sync=1 proc=0 MB=40 nb=45 wall=0.3847 s per_walker_slice: total=24.045 ms dev=23.188 ms host=0.154 up=0.038 down=0.665 acc=0.409
+RESULT L=16 W=2 batched=1 sync=1 proc=0 MB=40 nb=45 wall=0.4212 s per_walker_slice: total=13.162 ms dev=12.623 ms host=0.155 up=0.035 down=0.349 acc=0.407
+RESULT L=16 W=4 batched=1 sync=1 proc=0 MB=40 nb=45 wall=0.4545 s per_walker_slice: total=7.101 ms dev=6.742 ms host=0.155 up=0.034 down=0.171 acc=0.410
+RESULT L=16 W=8 batched=1 sync=1 proc=0 MB=40 nb=45 wall=0.4964 s per_walker_slice: total=3.878 ms dev=3.597 ms host=0.155 up=0.036 down=0.091 acc=0.411
+RESULT L=16 W=16 batched=1 sync=1 proc=0 MB=40 nb=45 wall=0.5598 s per_walker_slice: total=2.187 ms dev=1.947 ms host=0.155 up=0.035 down=0.049 acc=0.410
+RESULT L=16 W=32 batched=1 sync=1 proc=0 MB=40 nb=45 wall=0.6745 s per_walker_slice: total=1.317 ms dev=1.097 ms host=0.156 up=0.036 down=0.029 acc=0.409
+RESULT L=16 W=4 batched=0 sync=1 proc=0 MB=40 nb=45 wall=1.5529 s per_walker_slice: total=24.264 ms dev=23.911 ms host=0.156 up=0.034 down=0.163 acc=0.410
+RESULT L=16 W=4 batched=0 sync=0 proc=0 MB=40 nb=45 wall=1.4157 s per_walker_slice: total=22.120 ms dev=21.718 ms host=0.155 up=0.036 down=0.211 acc=0.410
+== sweep_L16.569523.txt
+RESULT L=16 W=1 batched=1 sync=1 proc=0 MB=40 nb=45 wall=0.3847 s per_walker_slice: total=24.045 ms dev=23.188 ms host=0.154 up=0.038 down=0.665 acc=0.409
+RESULT L=16 W=2 batched=1 sync=1 proc=0 MB=40 nb=45 wall=0.4212 s per_walker_slice: total=13.162 ms dev=12.623 ms host=0.155 up=0.035 down=0.349 acc=0.407
+RESULT L=16 W=4 batched=1 sync=1 proc=0 MB=40 nb=45 wall=0.4545 s per_walker_slice: total=7.101 ms dev=6.742 ms host=0.155 up=0.034 down=0.171 acc=0.410
+RESULT L=16 W=8 batched=1 sync=1 proc=0 MB=40 nb=45 wall=0.4964 s per_walker_slice: total=3.878 ms dev=3.597 ms host=0.155 up=0.036 down=0.091 acc=0.411
+RESULT L=16 W=16 batched=1 sync=1 proc=0 MB=40 nb=45 wall=0.5598 s per_walker_slice: total=2.187 ms dev=1.947 ms host=0.155 up=0.035 down=0.049 acc=0.410
+RESULT L=16 W=32 batched=1 sync=1 proc=0 MB=40 nb=45 wall=0.6745 s per_walker_slice: total=1.317 ms dev=1.097 ms host=0.156 up=0.036 down=0.029 acc=0.409
+RESULT L=16 W=4 batched=0 sync=1 proc=0 MB=40 nb=45 wall=1.5529 s per_walker_slice: total=24.264 ms dev=23.911 ms host=0.156 up=0.034 down=0.163 acc=0.410
+RESULT L=16 W=4 batched=0 sync=0 proc=0 MB=40 nb=45 wall=1.4157 s per_walker_slice: total=22.120 ms dev=21.718 ms host=0.155 up=0.036 down=0.211 acc=0.410
+RESULT L=16 W=16 batched=1 sync=0 proc=0 MB=40 nb=45 wall=0.5216 s per_walker_slice: total=2.037 ms dev=1.798 ms host=0.155 up=0.036 down=0.048 acc=0.410
+ccs=4:
+AGG L=16 P=4 Wp=1 batched=0 sync=1 tile_ms_per_walker_slice=6.645 maxwall=0.425
+AGG L=16 P=4 Wp=2 batched=0 sync=1 tile_ms_per_walker_slice=6.493 maxwall=0.831
+AGG L=16 P=4 Wp=2 batched=1 sync=1 tile_ms_per_walker_slice=3.605 maxwall=0.462
+AGG L=16 P=4 Wp=4 batched=1 sync=1 tile_ms_per_walker_slice=1.957 maxwall=0.501
+AGG L=16 P=4 Wp=8 batched=1 sync=1 tile_ms_per_walker_slice=1.146 maxwall=0.587
+ccs4-1proc RESULT L=16 W=4 batched=1 sync=1 proc=0 MB=40 nb=45 wall=0.5025 s per_walker_slice: total=7.851 ms dev=7.507 ms host=0.154 up=0.035 down=0.155 acc=0.410
+== sweep_L24.569523.txt
+RESULT L=24 W=1 batched=1 sync=1 proc=0 MB=40 nb=101 wall=0.4573 s per_walker_slice: total=57.166 ms dev=55.980 ms host=0.361 up=0.071 down=0.754 acc=0.415
+RESULT L=24 W=2 batched=1 sync=1 proc=0 MB=40 nb=101 wall=0.4978 s per_walker_slice: total=31.112 ms dev=30.314 ms host=0.357 up=0.070 down=0.371 acc=0.415
+RESULT L=24 W=4 batched=1 sync=1 proc=0 MB=40 nb=101 wall=0.5504 s per_walker_slice: total=17.199 ms dev=16.583 ms host=0.355 up=0.072 down=0.189 acc=0.417
+RESULT L=24 W=8 batched=1 sync=1 proc=0 MB=40 nb=101 wall=0.6296 s per_walker_slice: total=9.838 ms dev=9.278 ms host=0.378 up=0.079 down=0.103 acc=0.417
+RESULT L=24 W=16 batched=1 sync=1 proc=0 MB=40 nb=101 wall=0.7648 s per_walker_slice: total=5.975 ms dev=5.454 ms host=0.382 up=0.080 down=0.059 acc=0.415
+RESULT L=24 W=32 batched=1 sync=1 proc=0 MB=40 nb=101 wall=1.0334 s per_walker_slice: total=4.037 ms dev=3.559 ms host=0.372 up=0.077 down=0.030 acc=0.414
+RESULT L=24 W=4 batched=0 sync=1 proc=0 MB=40 nb=101 wall=1.7663 s per_walker_slice: total=55.198 ms dev=54.600 ms host=0.360 up=0.074 down=0.163 acc=0.417
+RESULT L=24 W=4 batched=0 sync=0 proc=0 MB=40 nb=101 wall=1.6101 s per_walker_slice: total=50.314 ms dev=49.634 ms host=0.381 up=0.077 down=0.222 acc=0.417
+RESULT L=24 W=16 batched=1 sync=0 proc=0 MB=40 nb=101 wall=0.7199 s per_walker_slice: total=5.624 ms dev=5.129 ms host=0.360 up=0.074 down=0.062 acc=0.415
+ccs=4:
+AGG L=24 P=4 Wp=1 batched=0 sync=1 tile_ms_per_walker_slice=16.059 maxwall=0.514
+AGG L=24 P=4 Wp=2 batched=0 sync=1 tile_ms_per_walker_slice=15.639 maxwall=1.001
+AGG L=24 P=4 Wp=2 batched=1 sync=1 tile_ms_per_walker_slice=9.062 maxwall=0.580
+AGG L=24 P=4 Wp=4 batched=1 sync=1 tile_ms_per_walker_slice=5.453 maxwall=0.698
+AGG L=24 P=4 Wp=8 batched=1 sync=1 tile_ms_per_walker_slice=3.500 maxwall=0.896
+ccs4-1proc RESULT L=24 W=4 batched=1 sync=1 proc=0 MB=40 nb=101 wall=0.6642 s per_walker_slice: total=20.756 ms dev=20.125 ms host=0.353 up=0.072 down=0.205 acc=0.417
+== sweep_L32.569523.txt
+RESULT L=32 W=1 batched=1 sync=1 proc=0 MB=40 nb=180 wall=0.4141 s per_walker_slice: total=103.514 ms dev=101.986 ms host=0.676 up=0.108 down=0.744 acc=0.420
+RESULT L=32 W=2 batched=1 sync=1 proc=0 MB=40 nb=180 wall=0.4818 s per_walker_slice: total=60.219 ms dev=59.138 ms host=0.655 up=0.122 down=0.304 acc=0.424
+RESULT L=32 W=4 batched=1 sync=1 proc=0 MB=40 nb=180 wall=0.5580 s per_walker_slice: total=34.872 ms dev=33.887 ms host=0.657 up=0.121 down=0.208 acc=0.424
+RESULT L=32 W=8 batched=1 sync=1 proc=0 MB=40 nb=180 wall=0.6902 s per_walker_slice: total=21.570 ms dev=20.647 ms host=0.685 up=0.132 down=0.107 acc=0.424
+RESULT L=32 W=16 batched=1 sync=1 proc=0 MB=40 nb=180 wall=1.0248 s per_walker_slice: total=16.012 ms dev=15.073 ms host=0.725 up=0.147 down=0.068 acc=0.424
+RESULT L=32 W=32 batched=1 sync=1 proc=0 MB=40 nb=180 wall=1.6988 s per_walker_slice: total=13.272 ms dev=12.356 ms host=0.726 up=0.148 down=0.041 acc=0.423
+RESULT L=32 W=4 batched=0 sync=1 proc=0 MB=40 nb=180 wall=1.6902 s per_walker_slice: total=105.638 ms dev=104.627 ms host=0.675 up=0.124 down=0.212 acc=0.424
+RESULT L=32 W=4 batched=0 sync=0 proc=0 MB=40 nb=180 wall=1.5230 s per_walker_slice: total=95.188 ms dev=94.170 ms host=0.687 up=0.128 down=0.203 acc=0.424
+RESULT L=32 W=16 batched=1 sync=0 proc=0 MB=40 nb=180 wall=0.9991 s per_walker_slice: total=15.610 ms dev=14.683 ms host=0.718 up=0.142 down=0.068 acc=0.424
+ccs=4:
+AGG L=32 P=4 Wp=1 batched=0 sync=1 tile_ms_per_walker_slice=32.888 maxwall=0.526
+AGG L=32 P=4 Wp=2 batched=0 sync=1 tile_ms_per_walker_slice=32.072 maxwall=1.026
+AGG L=32 P=4 Wp=2 batched=1 sync=1 tile_ms_per_walker_slice=20.372 maxwall=0.652
+AGG L=32 P=4 Wp=4 batched=1 sync=1 tile_ms_per_walker_slice=14.039 maxwall=0.898
+AGG L=32 P=4 Wp=8 batched=1 sync=1 tile_ms_per_walker_slice=11.838 maxwall=1.515
+ccs4-1proc RESULT L=32 W=4 batched=1 sync=1 proc=0 MB=40 nb=180 wall=0.8311 s per_walker_slice: total=51.943 ms dev=50.965 ms host=0.645 up=0.117 down=0.216 acc=0.424
+== sweep_L40.569523.txt
+RESULT L=40 W=1 batched=1 sync=1 proc=0 MB=40 nb=280 wall=0.3644 s per_walker_slice: total=182.225 ms dev=180.443 ms host=1.087 up=0.174 down=0.520 acc=0.444
+RESULT L=40 W=2 batched=1 sync=1 proc=0 MB=40 nb=280 wall=0.4298 s per_walker_slice: total=107.445 ms dev=105.858 ms host=1.070 up=0.191 down=0.327 acc=0.443
+RESULT L=40 W=4 batched=1 sync=1 proc=0 MB=40 nb=280 wall=0.5578 s per_walker_slice: total=69.724 ms dev=68.230 ms host=1.078 up=0.188 down=0.227 acc=0.441
+RESULT L=40 W=8 batched=1 sync=1 proc=0 MB=40 nb=280 wall=0.8430 s per_walker_slice: total=52.686 ms dev=51.245 ms host=1.141 up=0.197 down=0.102 acc=0.439
+RESULT L=40 W=16 batched=1 sync=1 proc=0 MB=40 nb=280 wall=1.3885 s per_walker_slice: total=43.390 ms dev=41.938 ms host=1.160 up=0.208 down=0.084 acc=0.437
+RESULT L=40 W=32 batched=1 sync=1 proc=0 MB=40 nb=280 wall=2.5207 s per_walker_slice: total=39.387 ms dev=38.002 ms host=1.123 up=0.208 down=0.053 acc=0.437
+RESULT L=40 W=4 batched=0 sync=1 proc=0 MB=40 nb=280 wall=1.4372 s per_walker_slice: total=179.649 ms dev=178.100 ms host=1.123 up=0.194 down=0.231 acc=0.441
+RESULT L=40 W=4 batched=0 sync=0 proc=0 MB=40 nb=280 wall=1.3495 s per_walker_slice: total=168.692 ms dev=167.102 ms host=1.157 up=0.203 down=0.230 acc=0.441
+RESULT L=40 W=16 batched=1 sync=0 proc=0 MB=40 nb=280 wall=1.3681 s per_walker_slice: total=42.754 ms dev=41.402 ms host=1.090 up=0.193 down=0.069 acc=0.437
+ccs=4:
+AGG L=40 P=4 Wp=1 batched=0 sync=1 tile_ms_per_walker_slice=63.775 maxwall=0.510
+AGG L=40 P=4 Wp=2 batched=0 sync=1 tile_ms_per_walker_slice=63.681 maxwall=1.019
+AGG L=40 P=4 Wp=2 batched=1 sync=1 tile_ms_per_walker_slice=46.244 maxwall=0.740
+AGG L=40 P=4 Wp=4 batched=1 sync=1 tile_ms_per_walker_slice=39.509 maxwall=1.264
+AGG L=40 P=4 Wp=8 batched=1 sync=1 tile_ms_per_walker_slice=37.447 maxwall=2.397
+ccs4-1proc RESULT L=40 W=4 batched=1 sync=1 proc=0 MB=40 nb=280 wall=1.0480 s per_walker_slice: total=131.002 ms dev=129.558 ms host=1.046 up=0.185 down=0.212 acc=0.441

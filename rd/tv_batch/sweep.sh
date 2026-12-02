@@ -5,7 +5,7 @@
 BIN=$1; shift
 for L in "$@"; do
   case $L in 16) NP=16;; 24) NP=8;; 32) NP=4;; *) NP=2;; esac
-  for W in 1 2 4 8 16; do
+  for W in 1 2 4 8 16 32; do
     $BIN -L $L -W $W -batched 1 -npass $NP -warm 1 | grep RESULT
   done
   $BIN -L $L -W 4 -batched 0 -npass $NP -warm 1 | grep RESULT
