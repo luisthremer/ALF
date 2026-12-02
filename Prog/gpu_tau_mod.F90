@@ -348,6 +348,7 @@ Contains
     Real (Kind=Kind(0.d0)) :: w
 
     w = 1.d0
+    call la_device_sync()                          ! (CUDA) the propagation / CGR2_2 GEMMs complete before the D->H
     do nfe = 1, t_nfe
        nf = Calc_Fl_map(nfe)
        ! D->H: three (four after a CGR2_2) N x N matrices of flavour nf for the host ObserT
