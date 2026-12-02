@@ -54,7 +54,8 @@ Module obs_dev_mod
   Implicit none
   Private
   Public :: obs_dev_begin, obs_dev_eq, obs_dev_tau, obs_dev_bonds, obs_dev_scal, obs_dev_local, obs_dev_term, obs_dev_const, &
-       &    obs_dev_kin, obs_dev_dens, obs_dev_copy, obs_dev_done, obs_dev_obser, obs_dev_obsert, obs_dev_hook, obs_dev_hook_t
+       &    obs_dev_kin, obs_dev_dens, obs_dev_copy, obs_dev_done, obs_dev_obser, obs_dev_obsert, obs_dev_hook, obs_dev_hook_t, &
+       &    obs_dev_release
 
   !> correlation kinds (Predefined_Obs routines): SpinMz fills three entries (SpinZ, SpinXY, SpinT)
   !> OD_DIMER and OD_COTUN (time-displaced only) use the bond table of obs_dev_bonds
@@ -117,7 +118,18 @@ Contains
     Integer, intent(in) :: Invlist(:,:), Ndim, N_FL, N_SUN
     Integer :: I, no
     Logical, Allocatable :: seen(:)
+    Character (len=16) :: sv
     call od_free()
+    ! the description is only kept where a device backend can use it: GPU builds without ALF_GPU_DISABLE=1 (the CPU path
+    ! does not pay for the term lists)
+#ifdef ALF_GPU
+    sv = ''
+    call get_environment_variable('ALF_GPU_DISABLE', sv)
+    if (trim(sv) == '1') return
+#else
+    sv = ''
+    return
+#endif
     od_set = .true.
     od_N = Latt%N; od_Norb = Latt_unit%Norb; od_Ndim = Ndim; od_NFL = N_FL; od_NSUN = N_SUN
     od_reason = 'Ndim /= N*Norb or Invlist is not a bijection'
@@ -195,6 +207,12 @@ Contains
     Implicit none
     Integer, intent(in) :: bond(:,:,:)
     if (.not. od_set) return
+    ! the device kernels take one bond per unit cell and two different ends (the Latt0 term of the dimer assumes i /= m)
+    if (size(bond,1) /= od_N .or. size(bond,3) < 2 .or. any(bond(:,:,1:2) < 1) .or. any(bond(:,:,1:2) > od_Ndim) .or. &
+         & any(bond(:,:,1) == bond(:,:,2))) then
+       od_set = .false.; od_reason = 'bond table out of range or with equal ends'
+       return
+    endif
     if (allocated(od_bond)) deallocate(od_bond)
     allocate(od_bond(size(bond,1),size(bond,2),2))
     od_bond = bond(:,:,1:2)
@@ -381,6 +399,16 @@ Contains
     Implicit none
     obs_dev_obsert = od_tau_dev
   End Function obs_dev_obsert
+
+!> @brief Frees the term lists and tables after a backend has copied them (the flags stay).
+  Subroutine obs_dev_release()
+    Implicit none
+    if (allocated(od_inv)) deallocate(od_inv)
+    if (allocated(od_imj)) deallocate(od_imj)
+    if (allocated(od_bond)) deallocate(od_bond)
+    if (allocated(od_tg_typ)) deallocate(od_tg_typ, od_tg_a, od_tg_b, od_tg_c, od_tg_const)
+    if (allocated(od_t_tg)) deallocate(od_t_tg, od_t_e, od_t_c)
+  End Subroutine obs_dev_release
 
   Subroutine od_free()
     Implicit none

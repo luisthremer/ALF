@@ -284,7 +284,7 @@ Contains
   end subroutine gpu_tau_finalize
 
 !====================================================================
-!  The pass (what TAU_M does, without the Langevin / HMC / reconstruction parts, which gpu_supported refuses)
+!  The pass (what TAU_M does, without the Langevin / HMC parts, which gpu_tau_setup refuses; Calc_Fl reconstruction in tau_host_obs)
 !====================================================================
 !> @brief One pass of TAU_M on the device: the four Green functions on all slices, observables, CGR2_2 at the stabilisation points.
   Subroutine gpu_tau_pass(walker)

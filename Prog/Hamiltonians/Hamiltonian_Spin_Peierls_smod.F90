@@ -654,6 +654,7 @@
                 else
                    I1 = latt%nnlist(I,0,1)
                 endif
+                ! (Obser passes the sites I, I1 themselves: the same, since Norb = 1 and Invlist(I,1) = I)
                 bond(I,no_I,1) = Invlist(I,1); bond(I,no_I,2) = Invlist(I1,1)
              Enddo
           Enddo

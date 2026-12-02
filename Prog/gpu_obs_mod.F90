@@ -46,7 +46,7 @@
 !>    displacement imj is unique, table o_jc), kinds Green, SpinSUN (N_FL = 1), SpinMz (N_FL = 2, three outputs), Den, dimer of a
 !>    bond table (N_FL = 1, N_SUN = 2); accumulated in acc / acc0 (slot per output entry).  The sum over I is a team reduction, so
 !>    the summation order differs from the host at the 1e-13 level.
-!>  * tau correlations (Ltau = 1, kinds Green, SpinSUN, SpinMz, Den): gpu_obs_tau_measure on the device matrices GT0, G0T, G00, GTT
+!>  * tau correlations (Ltau = 1, kinds Green, SpinSUN, SpinMz, Den, dimer and cotunneling of the bond table): gpu_obs_tau_measure on the device matrices GT0, G0T, G00, GTT
 !>    of the tau pass (gpu_tau_mod), accumulated in tacc / tacc0.  A model whose tau part is not complete keeps the host ObserT
 !>    through the bridge of gpu_tau_mod (P2.18 step 1).
 !> Device measurement needs: the description complete (obs_dev_done), every kind supported for the model's N_FL / N_SUN, device
@@ -67,12 +67,12 @@ Module gpu_obs_mod
   Use Observables, only: Obs_FT_hook
   Use Hamiltonian_main, only: Obs_scal, Obs_eq, Obs_tau, Obs_local, reconstruction_needed, Symm
   Use QMC_runtime_var, only: get_Langevin, get_HMC, get_Global_MALA_moves, get_Ltau
-  Use linalg_mod, only: la_zgemm
+  Use linalg_mod, only: la_zgemm, la_device_sync
   Use obs_dev_mod, only: obs_dev_hook, od_set, od_eq_done, od_tau_done, od_tau_dev, od_reason, od_N, od_Norb, od_Ndim, &
        &                 od_NFL, od_NSUN, od_inv, od_imj, od_neq, od_ntau, od_eq_kind, od_eq_obs, od_tau_kind, od_tau_obs, &
        &                 od_bond, od_ntg, od_nt, od_tg_typ, od_tg_a, od_tg_b, od_tg_c, od_tg_const, od_t_tg, od_t_e, od_t_c, &
        &                 od_eq_norb, od_eq_orbs, od_tau_norb, od_tau_orbs, &
-       &                 OD_GREEN, OD_SPINSUN, OD_DEN, OD_SPINMZ, OD_DIMER, OD_COTUN, OD_T_SCAL
+       &                 obs_dev_release, OD_GREEN, OD_SPINSUN, OD_DEN, OD_SPINMZ, OD_DIMER, OD_COTUN, OD_T_SCAL
 #if defined(ALF_LA_HIP)
   Use alf_hipk_mod, only: hk_enabled, hk_corr
 #endif
@@ -101,6 +101,7 @@ Module gpu_obs_mod
   Complex (Kind=Kind(0.d0)), Allocatable, Save :: ft_P(:,:), ft_X(:,:), ft_Y(:,:)
   Integer, Allocatable, Save :: ft_list(:,:), ft_listk(:,:)
   Real (Kind=Kind(0.d0)), Save :: ft_vec(8) = 0.d0
+  Integer, Save :: n_ft = 0                ! calls of the device Fourier transform (info line at the end)
   Character (len=200), Save :: o_reason = 'not set up'
   Character (len=200), Save :: o_treason = 'not set up'
 #if defined(ALF_LA_ONEMKL)
@@ -338,6 +339,9 @@ Contains
   Subroutine gpu_obs_report()
     Implicit none
     Character (len=400) :: line
+    ! the description first: obs_setup starts with gpu_obs_finalize, which resets Obs_FT_hook
+    call obs_setup()
+    call obs_dev_release()            ! the registry was copied into the tables of this module
     ! Fourier transform of the tau-resolved observables in Print_bin_Latt: device GEMM (any model), unless ALF_GPU_HOSTFT=1
     if (gpu_active .and. .not. gpu_env_is('ALF_GPU_HOSTFT', '1')) then
        Obs_FT_hook => gpu_ft_latt
@@ -346,7 +350,6 @@ Contains
        Obs_FT_hook => null()
        if (gpu_active) call info_line('GPU Fourier transform of tau-resolved observables: HOST (ALF_GPU_HOSTFT=1)')
     endif
-    call obs_setup()
     o_active = .false.
     obs_dev_hook => null()
     od_tau_dev = .false.
@@ -869,6 +872,12 @@ Contains
 !> @brief Releases the device arrays and the host tables.
   Subroutine gpu_obs_finalize()
     Implicit none
+    Character (len=96) :: line
+    if (n_ft > 0) then
+       write(line,'(A,I0)') 'GPU Fourier transform of tau-resolved observables: device calls ', n_ft
+       call info_line(trim(line))
+       n_ft = 0
+    endif
     Obs_FT_hook => null()
     obs_dev_hook => null()
     od_tau_dev = .false.
@@ -1199,7 +1208,9 @@ Contains
     ! H->D of the observable, GEMM, D->H of the transform (once per observable and bin)
     !$omp target update to(ft_X)
     call la_zgemm('T', 'N', ns, m, ns, cone, ft_P, ns, ft_X, ns, czero, ft_Y, ns)
+    call la_device_sync()                          ! (CUDA) the GEMM complete before the D->H
     !$omp target update from(ft_Y)
+    n_ft = n_ft + 1
     Y = ft_Y/dble(ns)
   End Subroutine gpu_ft_latt
 
