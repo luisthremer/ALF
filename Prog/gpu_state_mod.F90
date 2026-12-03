@@ -147,7 +147,7 @@ Module gpu_state_mod
 
   Private
   Public :: gpu_put_G, gpu_get_G, gpu_put_udv, gpu_get_udv, gpu_env_reader_name
-  Public :: gpu_h2d, gpu_d2h, gpu_d2h_r
+  Public :: gpu_h2d, gpu_d2h, gpu_d2h_r, gpu_h2d_r
   Public :: gpu_state_setup, gpu_state_finalize, gpu_supported, gpu_active, gpu_reason, gpu_scratch_lwork
   Public :: hop_start, hop_meta, hop_P, hop_Rval, hop_Cval
   Public :: hop_gstart, hop_gptr, hop_big, hop_aux, hop_At, hop_Ac, vr_ptr, vr_ent, g_ngroups
@@ -260,6 +260,14 @@ Contains
     Complex (Kind=Kind(0.d0)), intent(inout) :: x(n)
     !$omp target update from(x)
   end subroutine gpu_d2h
+
+  !> @brief H->D of n contiguous reals (see gpu_h2d)
+  Subroutine gpu_h2d_r(n, x)
+    Implicit none
+    Integer, intent(in) :: n
+    Real (Kind=Kind(0.d0)), intent(inout) :: x(n)
+    !$omp target update to(x)
+  end subroutine gpu_h2d_r
 
   !> @brief D->H of n contiguous reals (see gpu_h2d)
   Subroutine gpu_d2h_r(n, x)
