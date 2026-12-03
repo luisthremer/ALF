@@ -631,7 +631,7 @@ contains
 !> Decision of the timed automatic N_delay at the end of sweep 3: the candidate with the least wall
 !> seconds per proposal if it beats the static n0 by more than 5 %, else n0 (also n0 if a candidate
 !> had no proposal). MPI: sums over Group_Comm, group rank 0 decides, broadcast. Sets N_delay and
-!> logs the line "Auto N_delay: candidates a b c: t_a t_b t_c s/proposal, chosen n" (ES10.3), or
+!> logs the line "Auto N_delay: candidates a b c [d]: t_a t_b t_c [t_d] s/proposal, chosen n" (ES10.3), or
 !> "Auto N_delay: tuning skipped (no proposals), N_delay = n0".
 !--------------------------------------------------------------------
    subroutine Tune_decide()

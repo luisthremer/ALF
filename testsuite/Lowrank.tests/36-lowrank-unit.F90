@@ -1407,7 +1407,7 @@ end module lowrank_kernel_equiv_section
 !  * Lowrank_static_N_delay against a table of hand-computed values (both schemes; Ndim x max_pend, plus rows at
 !    the rounding boundaries of the two log2 rules);
 !  * auto init (N_delay = 0 / -1): value in use, the exact info lines (incl. the K_ND suffix for submatrix with
-!    non-diagonal vertices), Lowrank_set_N_delay down (n0/2) and up (2 n0) with a driver run at the new value
+!    non-diagonal vertices), Lowrank_set_N_delay down (n0/2) and up (2 n0; capacity 4 n0 checked separately) with a driver run at the new value
 !    (errors <= TOL_UNIT, pending rank right after an accept reaches exactly the new value);
 !  * the timed automatic N_delay (N_delay = -1) without main.F90: slice calls and sweep ends are driven by hand
 !    through Lowrank_tune_slice_begin / _end (round-robin candidates, decision line after sweep 3, nothing after the
@@ -1551,7 +1551,7 @@ contains
       logical :: ok
       integer :: nd_seen(4)
       ! Static n0 on case mz (Ndim = 64, max_pend = 64): delayed raw = 2**nint(log2(64/32)) = 2 (lower clamp 1);
-      ! submatrix raw = 2**floor(log2(64/12)) = 4, clamp [16, 256] -> 16. Timed candidates {n0/2, n0, 2 n0}.
+      ! submatrix raw = 2**floor(log2(64/12)) = 4, clamp [16, 256] -> 16. Timed candidates {n0/2, n0, 2 n0, 4 n0}.
       integer, parameter :: N0_MZ(2) = [2, 16]
       integer :: n0, cand(4)
 
