@@ -1,0 +1,44 @@
+{
+  "task": "P2.18 device measurements for every model (decision D3.2)",
+  "rule": "docs/ai/LESSONS.md D6: thresholds fixed before the run; a change after a failing number needs the owner's OK",
+  "written": "2026-12-03, after the P2.18 runs (first acceptance file of this line, D6 rule 3); the values are those the P2.18 runs used",
+  "canvas": "cm/feat/p2-18-all-models-v2",
+  "comparators": [
+    {
+      "name": "device path vs CPU path (ALF_GPU_DISABLE=1), same binary and seeds",
+      "tool": "testsuite/GPU.tests/gpu_e2e.py, every case",
+      "threshold": "per number of every output file except confout: |x - y| / max(1, |y|) <= max(1e-11, 100 x Precision Green mean of the CPU run, 30 x null); null = largest scaled difference of two CPU-only runs (Nwrap halved)",
+      "also": "confout_0 byte-identical",
+      "source": "docs/ai/phase2/GPU_TOLERANCE_RULE.md",
+      "negative_controls": ["fault-upd*", "fault-obs", "fault-obs-kondo", "fault-obs-tV", "fault-obs-sp", "fault-tau-prop", "fault-tau-blocks", "fault-tau-prop-kondo", "fault-tau-prop-z2", "fault-tau-prop-tV (bridge, NOOBS)", "fault-tau-blocks-sp (bridge, NOOBS)"]
+    },
+    {
+      "name": "device observables vs host Obser / ObserT on the same chain (ALF_GPU_NOOBS=1, D6 rule 2)",
+      "tool": "gpu_e2e.py NOOBS_CASES: mz-standard, su2-standard, mz-h0, mz-bilayer-honeycomb, mz-lobs-all, su2-symm-F, kondo-ltau1-okd, tV-ltau1-okd, sp-okd, lrc-okd",
+      "threshold": "equal-time and scalar files: |x - y| / max(1, |y|) <= 1e-13 per number; the 4th-order bond files Dimer*, Greenf*: |x - y| / max(1, max |y| of the file) <= 1e-13; tau files: the case tolerance of the first comparator",
+      "negative_controls": ["fault-obs-sp-noobs: the NOOBS comparison must reject Dimer_eq"]
+    },
+    {
+      "name": "unit test: model description vs host Obser / ObserT on random G",
+      "tool": "ctest gpu-obs-* (testsuite/GPU.tests/53-gpu-obs.F90)",
+      "threshold": "every observable to 1e-12 relative to its largest entry",
+      "negative_controls": ["gpu-obs-control-g (device G + 1e-6)", "gpu-obs-control-weights (wrong Pot description)", "gpu-obs-control-stale-g (lost H->D upload, KNOWN_ISSUES G14)"],
+      "rule": "each control's disagreement >= 1e3 x tolerance"
+    },
+    {
+      "name": "CPU path unchanged (D6 rule 5)",
+      "tool": "GPU=none build vs the base, Start runs (4x4, Ltau 1) of Hubbard, Kondo, tV, LRC, Spin_Peierls, Z2_Matter, Plain_Vanilla",
+      "threshold": "every output file byte-identical; info files identical except time and git lines"
+    },
+    {
+      "name": "speed (D5)",
+      "tool": "sng2 harness, Max 1550 GPU node w4t3 vs CPU node (docs/benchmarks/sng2/README.md)",
+      "threshold": "done = GPU node faster than CPU node; otherwise a written exception with a KNOWN_ISSUES row and a card"
+    }
+  ],
+  "platforms": ["GPU=host (Mac, gfortran)", "A30 (nvfortran 26.11)", "Max 1550 (oneAPI)"],
+  "open_for_D6": [
+    "rule 2: NOOBS runs with Ltau = 0 for every covered model (present for Hubbard only)",
+    "rule 6: one statistical comparison with the CPU code at a production size per model"
+  ]
+}
