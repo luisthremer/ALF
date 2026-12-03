@@ -27,6 +27,16 @@ jobs:
             echo "STOP/ERROR STOP found."; exit 1;
           }
 
+  # KNOWN_ISSUES G14: no `!$omp target update` of a gpu_state_mod array that the module names in no target region
+  # (nvfortran: the copy silently did not happen); such copies go through gpu_h2d / gpu_d2h (P2.18 review)
+  check_target_update:
+    name: Check G14 target-update pattern
+    runs-on: ubuntu-slim
+    steps:
+      - uses: actions/checkout@v6
+      - name: check_target_update.py
+        run: python3 testsuite/check_target_update.py
+
   report_use_only:
     name: Check USE statements without ONLY
     runs-on: ubuntu-slim

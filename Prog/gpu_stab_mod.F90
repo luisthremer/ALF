@@ -1321,7 +1321,7 @@ Contains
     if (.not. gpu_active) return
     if (.not. gpu_env_is('ALF_GPU_FAULT', 'temper')) then
        nsigma_d = nsigma%f
-       !$omp target update to(nsigma_d)
+       call gpu_h2d(size(nsigma_d), nsigma_d)   ! explicit-shape copy (G14)
     endif
     if (.not. gpu_stab_on) return
     call gpu_stab_put_udv(walker)
@@ -1387,7 +1387,7 @@ Contains
        g_dev_ok = wk_gd(:,iw); g_host_ok = wk_gh(:,iw)
        ! the host copy of nsigma_d is kept in step with the device one (the low-rank fast path reads it): D->H
        ! (GPU=host shares the memory, so only an offload device sees a stale host copy here)
-       !$omp target update from(nsigma_d)
+       call gpu_d2h(size(nsigma_d), nsigma_d)   ! explicit-shape copy (G14)
     endif
     if (.not. gpu_stab_on) return
     call xc(size(udw_det), udw_det); call xc(size(udv_det), udv_det)

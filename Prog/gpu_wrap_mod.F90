@@ -80,6 +80,7 @@ Module gpu_wrap_mod
 #if defined(ALF_LA_HIP)
   Use alf_hipk_mod, only: hk_enabled, hk_copyz, hk_scatter_rows, hk_vslice_r, hk_cb_left, hk_cb_right, hk_nd
 #endif
+  Use gpu_state_mod, only: gpu_h2d, gpu_h2d_r
   Use gpu_state_mod, only: finite_c, g_d, gpu_env_get, gpu_env_int, gpu_env_is, hop_ac, hop_at, hop_aux, hop_big, &
        & hop_cval, hop_gptr, hop_gstart, hop_meta, hop_p, hop_rval, hop_start, info_line, is_finite, nsigma_d, &
        & rand_mat, rnd, scr_c, selftest_fail, td_any, td_grp, td_n, v_exp, v_meta, v_p, v_type, vr_ent, vr_ptr, &
@@ -1718,16 +1719,16 @@ Contains
     select case (f)
     case ('hop')
        hop_Rval(1) = hop_Rval(1)*(1.d0 + 1.d-6)
-       !$omp target update to(hop_Rval)
+       call gpu_h2d_r(size(hop_Rval), hop_Rval)   ! explicit-shape copy (G14)
     case ('hopc')
        hop_Cval(1) = hop_Cval(1) + cmplx(1.d-6, 0.d0, kind(0.d0))
-       !$omp target update to(hop_Cval)
+       call gpu_h2d(size(hop_Cval), hop_Cval)   ! explicit-shape copy (G14)
     case ('vexp')      ! 1e-6: a 1e-9 change of one table entry is below the 1e-10 Frobenius tolerance (one row of N)
        V_exp(1) = V_exp(1)*(1.d0 + 1.d-6)
-       !$omp target update to(V_exp)
+       call gpu_h2d(size(V_exp), V_exp)   ! explicit-shape copy (G14)
     case ('nan')
        hop_Rval(1) = nan
-       !$omp target update to(hop_Rval)
+       call gpu_h2d_r(size(hop_Rval), hop_Rval)   ! explicit-shape copy (G14)
     case ('order')
        fault_order = .true.
     case default
