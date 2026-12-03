@@ -1,0 +1,5 @@
+gpu hub 24 0 4:3 6 tsA -
+gpu hub 24 1 4:3 6 tsA -
+gpu hub 40 0 4:3 4 tsA -
+gpu hub 40 1 4:3 4 tsA -
+gpu hubp 24 1 4:3 6 tsA -

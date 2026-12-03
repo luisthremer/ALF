@@ -1,0 +1,4 @@
+gpu tv 24 0 4:3 6 tsA -
+gpu tv 24 1 4:3 6 tsA -
+gpu tv 40 0 4:3 4 tsA -
+gpu tv 40 1 4:3 4 tsA -
