@@ -132,7 +132,7 @@ Module gpu_obs_mod
   Integer, Save :: o_ntg = 0, o_nterm = 0
   Integer, Allocatable, Save :: tp(:), te(:,:), tg_typ(:), tg_a(:), tg_b(:), tg_c(:)
   Complex (Kind=Kind(0.d0)), Allocatable, Save :: tcf(:), tconst(:), acc_tg(:)
-  ! deterministic sum (fixed order, no reduction clause: bit-identical runs on every backend): chunks of at most TCH terms of one
+  ! deterministic sum (fixed order, no reduction clause: a build gives bit-identical scalars from run to run): chunks of at most TCH terms of one
   ! target, chunk c = terms ch_a(c) .. ch_b(c), summed serially into ch_s(c); the chunks of target t are cp(t) .. cp(t+1)-1
   Integer, Parameter :: TCH = 256
   Integer, Save :: o_nch = 0

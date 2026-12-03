@@ -640,6 +640,7 @@
           Integer, allocatable :: bond(:,:,:)
 
           ! Obser passes the sites I, I1 to the dimer: the description needs Norb = 1 and Invlist(I,1) = I
+          od_reason = 'Spin_Peierls: the description needs Norb = 1 and Invlist(I,1) = I'
           If (Latt_unit%Norb /= 1) return
           Do I = 1, Latt%N
              If (Invlist(I,1) /= I) return

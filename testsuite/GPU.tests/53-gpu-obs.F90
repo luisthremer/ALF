@@ -1,5 +1,5 @@
 ! Test of the device observables (P2.4 step 1e), registered only when the build has -DALF_GPU.
-! Usage: 53-gpu-obs eq <case> | control <1|2>; one ctest per case (see CMakeLists.txt), every run in its own directory.
+! Usage: 53-gpu-obs eq <case> | control <1|2|3>; one ctest per case (see CMakeLists.txt), every run in its own directory.
 !
 ! Random G (and random GT0, G0T, G00, GTT, which are not Green functions: the observables are algebraic in them) go through
 ! the host ham%Obser / ham%OBSERT (on Symm(G) when the case has Symm, as the sweep does) and through gpu_obs_measure /
@@ -206,7 +206,7 @@ contains
     G_d = Gh(:,:,:,2)
     If (control == 1) G_d = G_d + 1.d-6*Gh(:,:,:,1)
     ! H->D: test input, the device copy of G is set by the host
-    !$omp target update to(G_d)
+    Call gpu_h2d(size(G_d), G_d)        ! explicit-shape copy (G14)
     g_dev_ok = .true.
     Call gpu_obs_measure(Z0, ph(2), 0, w(2))
     Call gpu_obs_flush()
