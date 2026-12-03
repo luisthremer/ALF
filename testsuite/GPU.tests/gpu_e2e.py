@@ -543,7 +543,9 @@ def main():
             m = re.search(r"on-demand G copies H->D (\d+) and D->H (\d+)", ninfo)
             okn = (not badn and "HOST, reason: ALF_GPU_NOOBS=1" in ninfo and m is not None and int(m.group(2)) > 0)
             if label in NOOBS_FAULT_CASES:
-                okn = any(b.startswith("Dimer_eq") for b in badn) and "HOST, reason: ALF_GPU_NOOBS=1" in ninfo
+                # a missing file or a layout difference does not count: Dimer_eq must differ numerically beyond the tolerance
+                dd = dn.get("Dimer_eq")
+                okn = dd is not None and dd[1] > TOL_OBS and "HOST, reason: ALF_GPU_NOOBS=1" in ninfo
                 print("%-16s NOOBS negative control: rejected files %s: %s" % (label, [b.split(" ")[0] for b in badn],
                       "OK (fault seen)" if okn else "FAILED (fault NOT seen)"))
                 badn = []

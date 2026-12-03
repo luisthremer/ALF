@@ -289,7 +289,7 @@ Contains
     ! ALF_GPU_FAULT=lang (negative control of Langevin, HMC and global MALA): the device keeps the old fields
     if (.not. gpu_env_is('ALF_GPU_FAULT', 'lang')) then
        nsigma_d = nsigma%f
-       !$omp target update to(nsigma_d)
+       call gpu_h2d(size(nsigma_d), nsigma_d)   ! explicit-shape copy (G14)
     endif
     NSTM = size(Stab_nt) - 1
     do nf_eff = 1, N_FL_eff

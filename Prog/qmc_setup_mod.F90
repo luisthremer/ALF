@@ -84,12 +84,13 @@ Module qmc_setup_mod
   Use iso8601_datetime_mod, only: iso8601_datetime
   Use iso_fortran_env, only: output_unit, error_unit
 #ifdef ALF_GPU
-  Use gpu_state_mod, only: gpu_state_setup, gpu_state_finalize, gpu_active, nsigma_d
+  Use gpu_state_mod, only: gpu_state_setup, gpu_state_finalize, gpu_active, nsigma_d, gpu_h2d
   Use gpu_wrap_mod, only: gpu_wrap_hook
   Use gpu_lowrank_mod, only: gpu_lr_finalize
   Use gpu_update_mod, only: gpu_g_host_wrote, gpu_upd_finalize
   Use gpu_stab_mod, only: gpu_stab_on, gpu_stab_setup, gpu_stab_hook, gpu_stab_finalize, gpu_stab_put_udv, gpu_walker_finalize
   Use gpu_obs_mod, only: gpu_obs_report, gpu_obs_finalize
+  Use obs_dev_mod, only: obs_dev_release
   Use gpu_tau_mod, only: gpu_tau_setup, gpu_tau_finalize
   Use gpu_langevin_mod, only: gpu_lang_register
 #endif
@@ -358,7 +359,11 @@ Module qmc_setup_mod
       Call gpu_stab_setup(walker)
       Call gpu_stab_hook()
       ! one info line: device or host observables (the model data were stored by Alloc_obs)
-      If (gpu_active) Call gpu_obs_report()
+      If (gpu_active) then
+         Call gpu_obs_report()
+      else
+         Call obs_dev_release()          ! inactive GPU path: the description of obs_dev_mod is not used
+      Endif
       ! device tau pass (needs the device stabilisation and the device tau observables): one info line
       If (gpu_active) Call gpu_tau_setup(walker)
     end Subroutine Setup_gpu
@@ -374,7 +379,7 @@ Module qmc_setup_mod
       ! fields of the active walker (gpu_state_setup copied those of walker 1; with N_walkers > 1 every walker has its own)
       If (gpu_active) then
          nsigma_d = nsigma%f
-         !$omp target update to(nsigma_d)
+         Call gpu_h2d(size(nsigma_d), nsigma_d)   ! explicit-shape copy (G14)
       Endif
       If (gpu_stab_on) then
          ! H->D of udvst, udvl, udvr: built on the host once per run (Walker_init_stack, Walker_init_GR), the sweeps then keep them on the device;

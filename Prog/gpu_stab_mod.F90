@@ -116,7 +116,7 @@ Module gpu_stab_mod
   Use QMC_runtime_var, only: get_Ltau
   Use qmc_walker_mod, only: qmc_walker_t
   Use UDV_State_mod, only: UDV_State
-  Use gpu_state_mod, only: gpu_h2d
+  Use gpu_state_mod, only: gpu_h2d, gpu_d2h, gpu_d2h_r
   Use gpu_state_mod, only: gpu_put_udv, gpu_get_udv, nsigma_d, gpu_active, G_d, g_dev_ok, g_host_ok, udv_U, udv_V, udv_D, udv_L, udw_U, udw_V, udw_D, udw_L, &
        &                   info_line, gpu_env_get, gpu_env_is, selftest_fail, rnd, rel_diff, finite_c, is_finite
   Use gpu_update_mod, only: gpu_upd_enabled, gpu_g_host, gpu_g_host_wrote
@@ -480,20 +480,20 @@ Contains
     Class (UDV_State), intent(inout) :: ust
     if (s_proj) then
        ! projector (KNOWN_ISSUES PJ1): the host Tau_p reads U of udvst with N_part columns; no V, D unused by CGRP (as gpu_stab_exchange)
-       !$omp target update from(udv_U(:,1:s_nc(nfe),nst,nfe))
+       call gpu_d2h(size(udv_U,1)*s_nc(nfe), udv_U(1,1,nst,nfe))   ! explicit-shape copy (G14)
        ust%U = udv_U(:,1:s_nc(nfe),nst,nfe)
        ust%side = 'l'
        return
     endif
-    !$omp target update from(udv_U(:,:,nst,nfe), udv_V(:,:,nst,nfe))
+    call gpu_d2h(size(udv_U,1)*size(udv_U,2), udv_U(1,1,nst,nfe)); call gpu_d2h(size(udv_V,1)*size(udv_V,2), udv_V(1,1,nst,nfe))   ! explicit-shape copy (G14)
     ust%U = udv_U(:,:,nst,nfe)
     ust%V = udv_V(:,:,nst,nfe)
     ust%side = 'l'
 #if defined(STABLOG)
-    !$omp target update from(udv_L(:,nst,nfe))
+    call gpu_d2h_r(size(udv_L,1), udv_L(1,nst,nfe))   ! explicit-shape copy (G14)
     ust%L = udv_L(:,nst,nfe)
 #else
-    !$omp target update from(udv_D(:,nst,nfe))
+    call gpu_d2h(size(udv_D,1), udv_D(1,nst,nfe))   ! explicit-shape copy (G14)
     ust%D = udv_D(:,nst,nfe)
 #endif
   end subroutine gpu_stab_get_st
@@ -529,20 +529,20 @@ Contains
        call copy_w_to_st(1, nfe, nst)
        if (get_Ltau() == 1 .and. s_proj) then
           ! projector: Tau_p (host) reads U of udvst (N_part columns; no V, D unused by CGRP)
-          !$omp target update from(udv_U(:,1:s_nc(nfe),nst,nfe))
+          call gpu_d2h(size(udv_U,1)*s_nc(nfe), udv_U(1,1,nst,nfe))   ! explicit-shape copy (G14)
           ust%U = udv_U(:,1:s_nc(nfe),nst,nfe)
           ust%side = 'l'
        else if (get_Ltau() == 1 .and. .not. gpu_stab_tau_dev) then
           ! D->H of the stored left propagation: the host TAU_M reads walker%udvst (unavoidable until the device tau pass, step 1e)
-          !$omp target update from(udv_U(:,:,nst,nfe), udv_V(:,:,nst,nfe))
+          call gpu_d2h(size(udv_U,1)*size(udv_U,2), udv_U(1,1,nst,nfe)); call gpu_d2h(size(udv_V,1)*size(udv_V,2), udv_V(1,1,nst,nfe))   ! explicit-shape copy (G14)
           ust%U = udv_U(:,:,nst,nfe)
           ust%V = udv_V(:,:,nst,nfe)
           ust%side = 'l'
 #if defined(STABLOG)
-          !$omp target update from(udv_L(:,nst,nfe))
+          call gpu_d2h_r(size(udv_L,1), udv_L(1,nst,nfe))   ! explicit-shape copy (G14)
           ust%L = udv_L(:,nst,nfe)
 #else
-          !$omp target update from(udv_D(:,nst,nfe))
+          call gpu_d2h(size(udv_D,1), udv_D(1,nst,nfe))   ! explicit-shape copy (G14)
           ust%D = udv_D(:,nst,nfe)
 #endif
        endif
@@ -777,7 +777,7 @@ Contains
     Integer, intent(in) :: nfe
     Integer :: i
     Real (Kind=Kind(0.d0)) :: xr, xl
-    !$omp target update from(udw_D(:,1:2,nfe))
+    call gpu_d2h(2*size(udw_D,1), udw_D(1,1,nfe))   ! explicit-shape copy (G14)
     xr = 0.d0; xl = 0.d0
     do i = 1, s_N
        if (Control_Is_Finite(abs(udw_D(i,2,nfe)))) xr = max(xr, abs(udw_D(i,2,nfe)))
@@ -2186,19 +2186,19 @@ Contains
     Integer, intent(in) :: slot, nfe
     Class (UDV_State), intent(inout) :: ust
     ! self-test: D->H of the device state, the host oracle starts from it
-    !$omp target update from(udw_U(:,:,slot,nfe), udw_V(:,:,slot,nfe))
+    call gpu_d2h(size(udw_U,1)*size(udw_U,2), udw_U(1,1,slot,nfe)); call gpu_d2h(size(udw_V,1)*size(udw_V,2), udw_V(1,1,slot,nfe))   ! explicit-shape copy (G14)
     ust%U = udw_U(:,:,slot,nfe); ust%V = udw_V(:,:,slot,nfe)
     ! G8: the host object also needs the tracked det(U) of the device U.  Without it ust%det_U keeps the value of the host
     ! decomposition (hr: same block, other pivots; hl: an earlier block), and the host CGR of the self-test returned another phase for models
     ! with a complex phase (N_SUN = 2: Hubbard SU(2), Kondo, Spin_Peierls), although G agreed.
-    !$omp target update from(udw_det(slot,nfe))
+    call gpu_d2h(1, udw_det(slot,nfe))   ! explicit-shape copy (G14)
     ! (so the host CGR phase of the default mode is no independent check of det tracking: the tests ending in -lu use ALF_CGR_LU=1)
     ust%det_U = udw_det(slot,nfe); ust%det_ok = w_det_ok(slot,nfe)
 #if defined(STABLOG)
-    !$omp target update from(udw_L(:,slot,nfe))
+    call gpu_d2h_r(size(udw_L,1), udw_L(1,slot,nfe))   ! explicit-shape copy (G14)
     ust%L = udw_L(:,slot,nfe)
 #else
-    !$omp target update from(udw_D(:,slot,nfe))
+    call gpu_d2h(size(udw_D,1), udw_D(1,slot,nfe))   ! explicit-shape copy (G14)
     ust%D = udw_D(:,slot,nfe)
 #endif
   end subroutine dl_state
