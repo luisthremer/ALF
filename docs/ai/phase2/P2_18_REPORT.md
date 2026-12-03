@@ -49,7 +49,9 @@ GPU=none: `obs_dev_obser` is always `.false.`, so the host path is unchanged.
 | GPU=none bitwise vs ede8f1fa (the base; a1f9fd59 adds docs only, same code), checked on the trees of 27cc41a9, 7cb70415 and 67e5029e | Mac, Start runs of Hubbard, Hubbard SU(2)+h0, Kondo, tV, LRC, Spin_Peierls, Z2_Matter, Plain_Vanilla, Ltau = 1 | every output file and the info files (incl. Precision lines) identical |
 | canvas commits build | Mac, GPU=host (all three), GPU=none (step 1) | OK |
 | numerics-reviewer | ede8f1fa..27cc41a9 | changes required: 2 must-fix (FT hook, FT sync), 2 should-fix, e2e 2 must-fix + 1 should-fix: all done in 1ae790cf; descriptions of all five models, counting rule and bridge order verified |
-| CI | canvas ea125de8 / 4b3dffc8 | 46923015573: failed (53-gpu-obs still used gpu_obs_setup); 46928446861 on 4b3dffc8: 42 jobs passed, 1 docker pull failure, rerun green |
+| A30 after the re-check fix | nvfortran 26.11 | ebd10c77: GPU ctests 59/59; Langevin set (cases_langevin.py, Ltau 0/1) 10 OK; full e2e 120 OK, 1 FAILED `sp12-precision` (G12) |
+| CI | -v2 | ba35dc79: 47083901274, 43/43 (after a runner rerun); ebd10c77: 47088929421, 43/43 |
+| CI (old canvas) | canvas ea125de8 / 4b3dffc8 | 46923015573: failed (53-gpu-obs still used gpu_obs_setup); 46928446861 on 4b3dffc8: 42 jobs passed, 1 docker pull failure, rerun green |
 
 New e2e cases: `tV-ltau1`, `tV-ltau1-symm-F`, `z2-ltau1`, okd cases `kondo-ltau1-okd`, `tV-ltau1-okd`, `sp-okd`, `lrc-okd` (each with a NOOBS run: device vs host observables on the same chain), `lrc-ltau0`, faults `fault-obs-tV`, `fault-obs-sp`, `fault-tau-prop-kondo`, `fault-tau-prop-z2`, `fault-tau-prop-tV` / `fault-tau-blocks-sp` through the bridge (NOOBS). All faults rejected by the rule.
 
