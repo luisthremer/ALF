@@ -79,3 +79,28 @@ a row when a mistake is found; rows are never deleted. Each lesson has: what hap
 
 - **What happened.** On 2 Dec three feature tasks (P2.14, P2.17, P2.18) were open at once against the owner's limit of two.
 - **Rule.** Before starting a task that exceeds the WIP limit, the manager tells the owner and gets a yes for that task.
+
+## L10. A speed trick built for one path stayed in that path
+
+- **What happened.** Asynchronous submission, fused kernels and prefetch (`ALFSH_ASYNCBLK`, `ALFSH_BLKFUSE`, `ALFSH_BLKPF`) were
+  built for the Intel submatrix update of the Hubbard model. The stabilisation and the tau pass of every model, and the update of
+  Kondo, t-V and Spin_Peierls, still wait for the device at every step (P2.17: 38-43 % of the Hubbard auto sweep is sync wait).
+- **Cost.** Speed-ups held for one model and one update path; found only on 3 Dec (owner question).
+- **Rule.** A speed technique is built as a general mechanism (backend layer, used by every path that can use it), or in the
+  same step it gets a card to make it general. Same rule as L1 for scope limits.
+
+## D6. Observables keep their physics (owner, 2026-12-03)
+
+Owner: "can we make sure to not change any physics in the observables?!" Every change to the GPU path, the measurement layer or
+the update obeys:
+
+1. **One definition.** An observable is defined only in the host code (`Predefined_Obs_*`, the model's `Obser`/`ObserT`). Device
+   code evaluates the same formula; it never defines its own.
+2. **Same chain, per model.** gpu_e2e compares device observables with the host evaluation on the same configurations
+   (`ALF_GPU_NOOBS`), every covered model, Ltau 0 and 1, with the CPU-RNG setting where random numbers are drawn on the device.
+3. **Thresholds fixed before the result.** Tolerances, file rules and negative controls are written in the acceptance file
+   (`testsuite/gpu_reference/acceptance/NNN.json`) before the run; a change after a failing number needs the owner's OK.
+4. **Every comparator has a negative control** that must fail (a planted defect at the size of a real error).
+5. **CPU path unchanged.** GPU=none results byte-identical, unless the owner agreed to a rounding-level change.
+6. **Production size.** Per model and release, one statistical comparison with the CPU code at a production size (acceptance,
+   energy, observables within error bars), not only small-lattice tests.
