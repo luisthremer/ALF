@@ -1,0 +1,155 @@
+This is pdfTeX, Version 3.141592653-2.6-1.40.26 (TeX Live 2024) (preloaded format=pdflatex)
+ restricted \write18 enabled.
+entering extended mode
+(./report.tex
+LaTeX2e <2023-11-01> patch level 1
+L3 programming layer <2024-02-20>
+(/usr/local/texlive/2024/texmf-dist/tex/latex/base/article.cls
+Document Class: article 2023/05/17 v1.4n Standard LaTeX document class
+(/usr/local/texlive/2024/texmf-dist/tex/latex/base/size11.clo))
+(/usr/local/texlive/2024/texmf-dist/tex/latex/geometry/geometry.sty
+(/usr/local/texlive/2024/texmf-dist/tex/latex/graphics/keyval.sty)
+(/usr/local/texlive/2024/texmf-dist/tex/generic/iftex/ifvtex.sty
+(/usr/local/texlive/2024/texmf-dist/tex/generic/iftex/iftex.sty)))
+(/usr/local/texlive/2024/texmf-dist/tex/latex/tools/verbatim.sty)
+(/usr/local/texlive/2024/texmf-dist/tex/latex/booktabs/booktabs.sty)
+(/usr/local/texlive/2024/texmf-dist/tex/latex/graphics/graphicx.sty
+(/usr/local/texlive/2024/texmf-dist/tex/latex/graphics/graphics.sty
+(/usr/local/texlive/2024/texmf-dist/tex/latex/graphics/trig.sty)
+(/usr/local/texlive/2024/texmf-dist/tex/latex/graphics-cfg/graphics.cfg)
+(/usr/local/texlive/2024/texmf-dist/tex/latex/graphics-def/pdftex.def)))
+(/usr/local/texlive/2024/texmf-dist/tex/latex/amsmath/amsmath.sty
+For additional information on amsmath, use the `?' option.
+(/usr/local/texlive/2024/texmf-dist/tex/latex/amsmath/amstext.sty
+(/usr/local/texlive/2024/texmf-dist/tex/latex/amsmath/amsgen.sty))
+(/usr/local/texlive/2024/texmf-dist/tex/latex/amsmath/amsbsy.sty)
+(/usr/local/texlive/2024/texmf-dist/tex/latex/amsmath/amsopn.sty))
+(/usr/local/texlive/2024/texmf-dist/tex/latex/xcolor/xcolor.sty
+(/usr/local/texlive/2024/texmf-dist/tex/latex/graphics-cfg/color.cfg)
+(/usr/local/texlive/2024/texmf-dist/tex/latex/graphics/mathcolor.ltx))
+(/usr/local/texlive/2024/texmf-dist/tex/latex/float/float.sty)
+(/usr/local/texlive/2024/texmf-dist/tex/latex/caption/caption.sty
+(/usr/local/texlive/2024/texmf-dist/tex/latex/caption/caption3.sty))
+(/usr/local/texlive/2024/texmf-dist/tex/latex/base/fontenc.sty)
+(/usr/local/texlive/2024/texmf-dist/tex/latex/lm/lmodern.sty) (./datastate.tex)
+(/usr/local/texlive/2024/texmf-dist/tex/latex/lm/t1lmr.fd)
+(/usr/local/texlive/2024/texmf-dist/tex/latex/l3backend/l3backend-pdftex.def)
+(./report.aux)
+*geometry* driver: auto-detecting
+*geometry* detected driver: pdftex
+(/usr/local/texlive/2024/texmf-dist/tex/context/base/mkii/supp-pdf.mkii
+[Loading MPS to PDF converter (version 2006.09.02).]
+) (/usr/local/texlive/2024/texmf-dist/tex/latex/epstopdf-pkg/epstopdf-base.sty
+(/usr/local/texlive/2024/texmf-dist/tex/latex/latexconfig/epstopdf-sys.cfg))
+(/usr/local/texlive/2024/texmf-dist/tex/latex/lm/ot1lmr.fd)
+(/usr/local/texlive/2024/texmf-dist/tex/latex/lm/omllmm.fd)
+(/usr/local/texlive/2024/texmf-dist/tex/latex/lm/omslmsy.fd)
+(/usr/local/texlive/2024/texmf-dist/tex/latex/lm/omxlmex.fd)
+(/usr/local/texlive/2024/texmf-dist/tex/latex/lm/t1lmtt.fd)
+Overfull \hbox (39.09856pt too wide) in paragraph at lines 16--25
+\T1/lmr/m/n/10.95 of the pro-duc-tion run RUN_L36_batched). Hub-bard model, squ
+are lat-tice, $\OML/lmm/m/it/10.95 L \OMS/lmsy/m/n/10.95 2 f\OT1/lmr/m/n/10.95 
+16\OML/lmm/m/it/10.95 ; \OT1/lmr/m/n/10.95 24\OML/lmm/m/it/10.95 ; \OT1/lmr/m/n
+/10.95 32\OML/lmm/m/it/10.95 ; \OT1/lmr/m/n/10.95 36\OML/lmm/m/it/10.95 ; \OT1/
+lmr/m/n/10.95 44\OML/lmm/m/it/10.95 ; \OT1/lmr/m/n/10.95 48\OML/lmm/m/it/10.95 
+; \OT1/lmr/m/n/10.95 52\OML/lmm/m/it/10.95 ; \OT1/lmr/m/n/10.95 56\OMS/lmsy/m/n
+/10.95 g$
+[1{/usr/local/texlive/2024/texmf-var/fonts/map/pdftex/updmap/pdftex.map}{/usr/l
+ocal/texlive/2024/texmf-dist/fonts/enc/dvips/lm/lm-ec.enc}{/usr/local/texlive/2
+024/texmf-dist/fonts/enc/dvips/lm/lm-mathit.enc}{/usr/local/texlive/2024/texmf-
+dist/fonts/enc/dvips/lm/lm-rm.enc}{/usr/local/texlive/2024/texmf-dist/fonts/enc
+/dvips/lm/lm-mathsy.enc}] [2]
+(/usr/local/texlive/2024/texmf-dist/tex/latex/lm/ts1lmr.fd)
+Overfull \hbox (21.89658pt too wide) in paragraph at lines 79--80
+\T1/lmtt/m/n/10.95 IntelLLVM PP GPU=intel HDF5 \T1/lmr/m/n/10.95 (GPU) and \T1/
+lmtt/m/n/10.95 IntelLLVM PP HDF5 \T1/lmr/m/n/10.95 (CPU), i.e. \T1/lmtt/m/n/10.
+95 -DMPI -DTEMPERING
+[3{/usr/local/texlive/2024/texmf-dist/fonts/enc/dvips/lm/lm-ts1.enc}]
+Overfull \hbox (37.90062pt too wide) in paragraph at lines 80--81
+\T1/lmtt/m/n/10.95 mpiexec -bootstrap fork -n \T1/lmr/m/n/10.95 NR \T1/lmtt/m/n
+/10.95 -ppn \T1/lmr/m/n/10.95 NR \T1/lmtt/m/n/10.95 pin.sh ALF.out\T1/lmr/m/n/1
+0.95 ; \T1/lmtt/m/n/10.95 I_MPI_PIN=0\T1/lmr/m/n/10.95 , \T1/lmtt/m/n/10.95 OMP
+_PROC_BIND=close\T1/lmr/m/n/10.95 ,
+
+Overfull \hbox (46.17886pt too wide) in paragraph at lines 82--83
+[]\T1/lmr/m/n/10.95 GPU runs: \T1/lmtt/m/n/10.95 OMP_TARGET_OFFLOAD=MANDATORY\T
+1/lmr/m/n/10.95 , \T1/lmtt/m/n/10.95 ZE_FLAT_DEVICE_HIERARCHY=FLAT\T1/lmr/m/n/1
+0.95 , \T1/lmtt/m/n/10.95 ZEX_NUMBER_OF_CCS
+
+Overfull \hbox (255.79669pt too wide) in paragraph at lines 83--84
+[]\T1/lmr/m/n/10.95 Intel-optimised code, pro-duc-tion switches (not tuned fur-
+ther: no ef-fect be-yond noise): \T1/lmtt/m/n/10.95 LIBOMPTARGET_LEVEL_ZERO_STA
+GING_BUFFER_SIZE=1048576\T1/lmr/m/n/10.95 ,
+
+Overfull \hbox (0.63153pt too wide) in paragraph at lines 83--84
+\T1/lmtt/m/n/10.95 ALFSH_ASYNCBLK=1\T1/lmr/m/n/10.95 , \T1/lmtt/m/n/10.95 ALFSH
+_DEVQR=2\T1/lmr/m/n/10.95 , \T1/lmtt/m/n/10.95 ALFSH_DEVUNMQR=1\T1/lmr/m/n/10.9
+5 , \T1/lmtt/m/n/10.95 ALFSH_QRNB=16\T1/lmr/m/n/10.95 , \T1/lmtt/m/n/10.95 ALFS
+H_OBSCORR=1\T1/lmr/m/n/10.95 ,
+
+Overfull \hbox (24.14894pt too wide) in paragraph at lines 85--86
+\T1/lmtt/m/n/10.95 N_delay $\OMS/lmsy/m/n/10.95 2 f\OT1/lmr/m/n/10.95 64\OML/lm
+m/m/it/10.95 ; \OT1/lmr/m/n/10.95 128\OML/lmm/m/it/10.95 ; \OT1/lmr/m/n/10.95 2
+56\OML/lmm/m/it/10.95 ; \OT1/lmr/m/n/10.95 512\OML/lmm/m/it/10.95 ; \OT1/lmr/m/
+n/10.95 1024\OMS/lmsy/m/n/10.95 g$\T1/lmr/m/n/10.95 ; Intel-optimised only \T1/
+lmtt/m/n/10.95 ALFSH_ASYNCBLK $\OMS/lmsy/m/n/10.95 2 f\OT1/lmr/m/n/10.95 1\OML/
+lmm/m/it/10.95 ; \OT1/lmr/m/n/10.95 0\OMS/lmsy/m/n/10.95 g$\T1/lmr/m/n/10.95 , 
+\T1/lmtt/m/n/10.95 ALFSH_BLKFUSE
+(./tuned.tex) [4]
+Overfull \hbox (30.43474pt too wide) detected at line 107
+\OML/lmm/m/it/10.95 t[]\OT1/lmr/m/n/10.95 (\OML/lmm/m/it/10.95 k\OT1/lmr/m/n/10
+.95 ) = []\OML/lmm/m/it/10.95 k \OMS/lmsy/m/n/10.95 ^^@ []\OML/lmm/m/it/10.95 k
+[]\OT1/lmr/m/n/10.95 1\OML/lmm/m/it/10.95 ;  t[]\OT1/lmr/m/n/10.95 (\OML/lmm/m/
+it/10.95 k\OT1/lmr/m/n/10.95 ) = []\OML/lmm/m/it/10.95 k \OMS/lmsy/m/n/10.95 ^^
+@ []\OML/lmm/m/it/10.95 k:
+(./tables.tex
+
+LaTeX Warning: `h' float specifier changed to `ht'.
+
+
+LaTeX Warning: `h' float specifier changed to `ht'.
+
+
+LaTeX Warning: `h' float specifier changed to `ht'.
+
+
+LaTeX Warning: `h' float specifier changed to `ht'.
+
+
+LaTeX Warning: `h' float specifier changed to `ht'.
+
+
+LaTeX Warning: `h' float specifier changed to `ht'.
+
+
+LaTeX Warning: `h' float specifier changed to `ht'.
+
+
+LaTeX Warning: `h' float specifier changed to `ht'.
+
+
+LaTeX Warning: `h' float specifier changed to `ht'.
+
+
+LaTeX Warning: `h' float specifier changed to `ht'.
+
+) [5]
+Overfull \vbox (20.4995pt too high) has occurred while \output is active
+[6 <./fig/throughput_vs_L.pdf>] [7 <./fig/layout_scan.pdf> <./fig/walker_time.p
+df>] [8 <./fig/energy_per_sweep.pdf>] (./fig/cpu_fit_table.tex) [9 <./fig/gpu_u
+sage.pdf>] [10 <./fig/cpu_fit.pdf>] [11] (./report.aux) )
+(see the transcript file for additional information)</usr/local/texlive/2024/te
+xmf-dist/fonts/type1/public/lm/lmbx10.pfb></usr/local/texlive/2024/texmf-dist/f
+onts/type1/public/lm/lmbx12.pfb></usr/local/texlive/2024/texmf-dist/fonts/type1
+/public/lm/lmmi10.pfb></usr/local/texlive/2024/texmf-dist/fonts/type1/public/lm
+/lmmi12.pfb></usr/local/texlive/2024/texmf-dist/fonts/type1/public/lm/lmmi8.pfb
+></usr/local/texlive/2024/texmf-dist/fonts/type1/public/lm/lmr10.pfb></usr/loca
+l/texlive/2024/texmf-dist/fonts/type1/public/lm/lmr12.pfb></usr/local/texlive/2
+024/texmf-dist/fonts/type1/public/lm/lmr17.pfb></usr/local/texlive/2024/texmf-d
+ist/fonts/type1/public/lm/lmr7.pfb></usr/local/texlive/2024/texmf-dist/fonts/ty
+pe1/public/lm/lmr8.pfb></usr/local/texlive/2024/texmf-dist/fonts/type1/public/l
+m/lmri10.pfb></usr/local/texlive/2024/texmf-dist/fonts/type1/public/lm/lmsy10.p
+fb></usr/local/texlive/2024/texmf-dist/fonts/type1/public/lm/lmsy8.pfb></usr/lo
+cal/texlive/2024/texmf-dist/fonts/type1/public/lm/lmtt10.pfb>
+Output written on report.pdf (11 pages, 438167 bytes).
+Transcript written on report.log.

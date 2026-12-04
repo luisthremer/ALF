@@ -1,0 +1,32 @@
+\relax 
+\@writefile{toc}{\contentsline {section}{\numberline {1}What is compared}{1}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {section}{\numberline {2}Node and layouts (x axes of the figures)}{1}{}\protected@file@percent }
+\@writefile{lot}{\contentsline {table}{\numberline {1}{\ignorespaces CPU layouts. Tag \texttt  {t}$T$ = $T$ OpenMP threads per MPI rank (one walker per rank), ranks split evenly over the two sockets, each rank pinned to $T$ consecutive physical cores of one socket.}}{1}{}\protected@file@percent }
+\@writefile{lot}{\contentsline {table}{\numberline {2}{\ignorespaces GPU layouts (both GPU binaries). Tag \texttt  {w}$W$\texttt  {t}$T$ = $W$ walkers (MPI ranks) per tile on all 8 tiles, $T$ OpenMP host threads per rank. The $W$ ranks of a tile get disjoint core slices of $\lfloor 14/W\rfloor $ cores (plus hyperthreads); compute engines per tile $\min (W,4)$ (\texttt  {ZEX\_NUMBER\_OF\_CCS}). \texttt  {w4t3} is the production layout.}}{2}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {section}{\numberline {3}Parameters}{2}{}\protected@file@percent }
+\@writefile{lot}{\contentsline {table}{\numberline {3}{\ignorespaces Parameters that differ between runs; everything else is fixed as in the listing below.}}{2}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {section}{\numberline {4}Tuning of the GPU node}{4}{}\protected@file@percent }
+\@writefile{lot}{\contentsline {table}{\numberline {4}{\ignorespaces Tuned settings per code and $L$ (best of the search; $N_\text  {delay}=64$ and the production switches where not stated).}}{5}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {section}{\numberline {5}Timing and throughput}{5}{}\protected@file@percent }
+\@writefile{lot}{\contentsline {table}{\numberline {5}{\ignorespaces Best layout per side: node throughput (sweeps per node-hour) and factor against the best CPU layout.}}{6}{}\protected@file@percent }
+\providecommand*\caption@xref[2]{\@setref\relax\@undefined{#1}}
+\newlabel{tab:summary}{{5}{6}{}{}{}}
+\@writefile{toc}{\contentsline {section}{\numberline {6}Results}{6}{}\protected@file@percent }
+\@writefile{lof}{\contentsline {figure}{\numberline {1}{\ignorespaces Node throughput of the best layout per side against $L$; the factor is best GPU / best CPU.}}{6}{}\protected@file@percent }
+\@writefile{lot}{\contentsline {table}{\numberline {6}{\ignorespaces All layouts at $L=16$ ($\beta =4$). Time per sweep of one walker (mean of the timed sweeps, $\pm $ standard error; averaged over repeats) and node throughput.}}{7}{}\protected@file@percent }
+\@writefile{lot}{\contentsline {table}{\numberline {7}{\ignorespaces All layouts at $L=24$ ($\beta =4$). Time per sweep of one walker (mean of the timed sweeps, $\pm $ standard error; averaged over repeats) and node throughput.}}{7}{}\protected@file@percent }
+\@writefile{lof}{\contentsline {figure}{\numberline {2}{\ignorespaces Throughput of every layout (tags as in Tables 1 and 2), one panel per $L$.}}{7}{}\protected@file@percent }
+\@writefile{lof}{\contentsline {figure}{\numberline {3}{\ignorespaces Time per sweep of one walker; one panel per side (CPU: against threads per rank, GPU: against walkers per tile), colour = $L$.}}{7}{}\protected@file@percent }
+\@writefile{lot}{\contentsline {table}{\numberline {8}{\ignorespaces All layouts at $L=32$ ($\beta =4$). Time per sweep of one walker (mean of the timed sweeps, $\pm $ standard error; averaged over repeats) and node throughput.}}{8}{}\protected@file@percent }
+\@writefile{lot}{\contentsline {table}{\numberline {9}{\ignorespaces All layouts at $L=36$ ($\beta =4$). Time per sweep of one walker (mean of the timed sweeps, $\pm $ standard error; averaged over repeats) and node throughput.}}{8}{}\protected@file@percent }
+\@writefile{lof}{\contentsline {figure}{\numberline {4}{\ignorespaces Estimated energy per sweep of the best layout per side.}}{8}{}\protected@file@percent }
+\@writefile{lot}{\contentsline {table}{\numberline {10}{\ignorespaces All layouts at $L=40$ ($\beta =4$). Time per sweep of one walker (mean of the timed sweeps, $\pm $ standard error; averaged over repeats) and node throughput.}}{9}{}\protected@file@percent }
+\@writefile{lot}{\contentsline {table}{\numberline {11}{\ignorespaces All layouts at $L=44$ ($\beta =4$). Time per sweep of one walker (mean of the timed sweeps, $\pm $ standard error; averaged over repeats) and node throughput.}}{9}{}\protected@file@percent }
+\@writefile{lof}{\contentsline {figure}{\numberline {5}{\ignorespaces Mean GPU utilisation (top) and power of the four cards (bottom), xpu-smi 1\,s samples, against walkers per tile; one column per GPU binary, colour = $L$.}}{9}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {section}{\numberline {7}Extrapolation of the CPU node to larger $L$}{9}{}\protected@file@percent }
+\@writefile{lot}{\contentsline {table}{\numberline {12}{\ignorespaces All layouts at $L=48$ ($\beta =4$). Time per sweep of one walker (mean of the timed sweeps, $\pm $ standard error; averaged over repeats) and node throughput.}}{10}{}\protected@file@percent }
+\@writefile{lot}{\contentsline {table}{\numberline {13}{\ignorespaces All layouts at $L=52$ ($\beta =4$). Time per sweep of one walker (mean of the timed sweeps, $\pm $ standard error; averaged over repeats) and node throughput.}}{10}{}\protected@file@percent }
+\@writefile{lof}{\contentsline {figure}{\numberline {6}{\ignorespaces CPU node: measurements and fit $\propto L^{-6}$ extended to $L=56$; GPU node curves (tuned); speedup of the Intel-optimised code over the CPU node (in brackets: extrapolated).}}{10}{}\protected@file@percent }
+\@writefile{lot}{\contentsline {table}{\numberline {14}{\ignorespaces All layouts at $L=56$ ($\beta =4$). Time per sweep of one walker (mean of the timed sweeps, $\pm $ standard error; averaged over repeats) and node throughput.}}{11}{}\protected@file@percent }
+\@writefile{lot}{\contentsline {table}{\numberline {15}{\ignorespaces Throughput (work units per node-hour) and speedup over the CPU node; for $L>40$ the CPU value is the fit.}}{11}{}\protected@file@percent }
+\gdef \@abspage@last{11}
