@@ -640,13 +640,15 @@ def resolve_control(c, acc):
     base = next((g for g in acc["gates"] if g["id"] == c["like"]), None)
     if base is None:
         raise SystemExit(f"control {c['id']}: unknown gate {c['like']}")
-    allowed = {"runs", "pairs", "cases", "a", "b", "checks"}
+    allowed = {"runs", "pairs", "cases", "a", "b", "checks"} | ({"fault_runs"} if base["type"] == "qref" else set())
     rp = c.get("replace", {})
     extra = set(rp) - allowed
     if extra:
         raise SystemExit(f"control {c['id']}: may replace only {sorted(allowed)}, not {sorted(extra)}")
-    if base["type"] == "qref" and set(rp) - {"runs"}:  # qref (207-5): only the main runs change (e.g. mutate.py qref_swap copies)
-        raise SystemExit(f"control {c['id']}: a qref control may replace only runs")
+    # qref (207-5): either the main runs change (mutate.py qref_swap copies) or, fix round 4, fault_runs (device output-fault runs) join the
+    # gate's own runs as one more run-control role (qref_gate.py: derive_fault_spec, fault_detection)
+    if base["type"] == "qref" and (set(rp) - {"runs", "fault_runs"} or len(set(rp) & {"runs", "fault_runs"}) != 1):
+        raise SystemExit(f"control {c['id']}: a qref control replaces exactly one of runs or fault_runs")
     if "checks" in rp:  # only the files may change; regex, equals and the number of checks stay the gate's
         if len(rp["checks"]) != len(base["checks"]):
             raise SystemExit(f"control {c['id']}: must replace every check of {c['like']}")
@@ -1038,15 +1040,16 @@ def selfcheck(fixture=None):
     print(f"{'ok ' if ok_x else 'BAD'} lint: ALF_LA_TEST_ in a gate run, faults gate exempt, selector declared on GPU=intel, gpu flag, ctest pin")
     shutil.rmtree(tmp)
     import qref_selfcheck
-    qbad, qrun = qref_selfcheck.selfcheck(sys.modules[__name__], fixture)
+    qbad, qrun, qlabel = qref_selfcheck.selfcheck(sys.modules[__name__], fixture)
     bad += qbad
+    lab = f" [{qlabel}]" if qlabel else ""
     if bad:
-        print(f"selfcheck: FAIL ({bad} wrong)")
+        print(f"selfcheck: FAIL ({bad} wrong){lab}")
         return 1
     if not qrun:
         print("selfcheck: INCOMPLETE (every case run so far as expected; the QREF cases against the real 207-2 gate need --qref-fixture)")
         return 4
-    print("selfcheck: PASS")
+    print(f"selfcheck: PASS{lab}")
     return 0
 
 
@@ -1113,7 +1116,7 @@ def lint_errors(acc):
             return []
         cs = g.get("cases", {})
         cr = g.get("ctl_runs", {})  # qref gates (207-5): {control role: [run ids]}
-        out = list(g.get("runs", [])) + [x for v in (cr.values() if isinstance(cr, dict) else [cr]) for x in v] + [x for p in g.get("pairs", []) for x in p[:2]] + (list(cs.keys()) if isinstance(cs, dict) else [])
+        out = list(g.get("runs", [])) + list(g.get("fault_runs", [])) + [x for v in (cr.values() if isinstance(cr, dict) else [cr]) for x in v] + [x for p in g.get("pairs", []) for x in p[:2]] + (list(cs.keys()) if isinstance(cs, dict) else [])
         out += [g[k] for k in ("a", "b") if k in g]
         for c in cs if isinstance(cs, list) else []:
             out += [c["gpu"]] + c["cpu"]

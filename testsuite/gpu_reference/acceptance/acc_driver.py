@@ -233,7 +233,7 @@ def main():
             f.write(f"{time.strftime('%Y-%m-%dT%H:%M:%S')} {line}\n")
         log(f"qref stamp {rid}: written to {attempts}", fh)
 
-    def launch(rid):
+    def launch(rid, env=None):
         r = acc["runs"][rid]
         cmd = ["bash", os.path.join(HERE, "acc_run.sh"), os.path.join(rroot, rid), os.path.join(C, "bin", r["build"] + ".out"),
                os.path.join(cdir, seed_set(r, a.who), r["config"])]
@@ -241,7 +241,7 @@ def main():
             cmd.append("--allow-debug")
         if r.get("qref"):
             cmd.append("--qref")
-        return subprocess.Popen(cmd + r.get("env", []), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=renv)
+        return subprocess.Popen(cmd + r.get("env", []), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env or renv)
 
     def reap(block=False):
         for item in list(pool):
@@ -259,18 +259,42 @@ def main():
             log(f"run {rid}: directory exists, kept as is", fh)
             continue
         if acc["builds"][r["build"]].get("gpu", True):
-            if r.get("qref") and shutil.disk_usage(C).free / 2**30 < acc.get("disk_min_free_GB", 5) + 2:
-                log(f"STOP: not enough disk for the dumps of {rid}", fh)
-                return 1
+            lk = None
+            if r.get("qref"):
+                # QREF run (fix round 4): the driver takes the GPU lock itself and checks, inside it and right before the run, free disk >=
+                # disk_min_free_GB (the floor) + qref_disk_need_GB (the file's estimate of this run's dumps, lint); acc_run.sh then runs
+                # without its own flock (the driver holds it)
+                lk = open(LOCK, "a")
+                fcntl.flock(lk, fcntl.LOCK_EX)
+                need = acc.get("disk_min_free_GB", 5) + acc["qref_disk_need_GB"]
+                free = shutil.disk_usage(C).free / 2**30
+                if free < need:
+                    lk.close()
+                    log(f"STOP: not enough disk for the dumps of {rid}: {free:.3f} GiB free, need {need:.3f} (disk_min_free_GB "
+                        f"{acc.get('disk_min_free_GB', 5)} + qref_disk_need_GB {acc['qref_disk_need_GB']})", fh)
+                    return 1
+                log(f"qref disk check {rid} (inside the GPU lock): {free:.3f} GiB free >= {need:.3f}", fh)
             ok, detail = gpu_idle()
             if not ok:
+                if lk:
+                    lk.close()
                 log(f"STOP: GPU not idle before {rid}: {detail}", fh)
                 reap(block=True)
                 return 1
             t0 = time.time()
-            p = launch(rid)
+            p = launch(rid, env={k: v for k, v in renv.items() if k != "ACC_GPU_LOCK"} if lk else None)
             p.wait()
+            if lk:
+                lk.close()  # releases the flock
             log(f"gpu run {rid}: rc {p.returncode} wall {time.time() - t0:.0f} s", fh)
+            if r.get("qref"):
+                # the estimate behind qref_disk_need_GB is checked against the dumps the run wrote (before processing thins them)
+                qd = os.path.join(rroot, rid, "qref")
+                vol = sum(os.path.getsize(os.path.join(qd, f)) for f in os.listdir(qd)) if os.path.isdir(qd) else 0
+                est = acc["qref_disk_estimate"]["dumps_per_run"] * acc["qref_disk_estimate"]["dump_bytes"]
+                log(f"qref dumps {rid}: {vol} bytes written, estimate {est} bytes, qref_disk_need_GB {acc['qref_disk_need_GB']}", fh)
+                if vol > est:
+                    qref_over.append(rid)
             if r.get("qref") and p.returncode == 0:
                 # QREF run (207-5): its dumps are processed (strict check, then thinning) before the next run starts (~1.6 GB per run)
                 q = r["qref"]

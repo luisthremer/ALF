@@ -10,7 +10,7 @@ the instance fields of the pre-registered spec from the harness records, writes 
 Gate `qref` (acceptance file):
   id, type "qref", spec {the 207-2 gate spec, see t207_d5_gate.py; the instance fields binary_sha256, prog_sha and seeds may be the string
   "@harness", parameters_sha256 only in a DRAFT (lint); "@harness" seeds outside a DRAFT need acc* seeds in every run of the gate and its
-  controls}, spec_template_sha256 (sha256 of canon(spec), canon = sorted keys, no blanks, + newline), runs [main run ids],
+  controls, checked against the driver's seeds record (check_acc_seeds)}, spec_template_sha256 (sha256 of canon(spec), canon = sorted keys, no blanks, + newline), runs [main run ids],
   ctl_runs {control role of the spec: [run ids]}, tools_sha256 {207-2 script: sha256} (TOOL_FILES), _reason.
   Instance fields (known only after the candidate is built and the seeds are drawn, VERIFICATION section 3): "@harness" is replaced by the
   value of the harness records: binary_sha256 = the ALF binary of the runs (build record from the verified tarball, = provenance of every
@@ -21,8 +21,9 @@ Before the gate runs, for every run of the gate (verdict-side checks, INPUT_ERRO
   - check_prov (harness provenance, active lines, build from the candidate tarball, seeds record, MANDATORY offload);
   - env: the recorded environment holds exactly the declared ALF_GPU_* tokens, nothing with the prefix ALF (ALFSH_*, ALF_LA_TEST_*, ...), no
     LD_PRELOAD / LD_AUDIT, OMP_TARGET_OFFLOAD=MANDATORY, thread counts 1, and otherwise only the harness's own variables (ENV_BASE) and the
-    names the acceptance file lists in qref_env_allowed (what its env file sets; the lint refuses debug-like names there) or pins with their
-    exact value in qref_env_pinned: everything the gate cannot see is refused here;
+    names the acceptance file lists in qref_env_allowed (what its env file sets; the lint and this check refuse debug-like names there, case-
+    insensitively) or pins with their exact value in qref_env_pinned (only pairs of the allow-list PIN_OK): everything the gate cannot see is
+    refused here; the declared fault variables of a run (its role's) and nothing else; a main run never carries ALF_GPU_FAULT*;
   - no symbolic link anywhere in the run directory; stamp: exactly one qref_stamp line of the attempt log for the run directory, and every
     regular file of the run directory (records, provenance, qproc/: qref.txt, qref_proc.json, qref_manifest.txt, acc_qproc.json, the kept
     dumps, ...) has the stamped sha256, no file added or missing (checked again after the gate);
@@ -32,8 +33,18 @@ Before the gate runs, for every run of the gate (verdict-side checks, INPUT_ERRO
   - offline build record bin/qref_<path>.qbuild.json: from the candidate (sha, verified tarball), source hash = spec src_sha, program on
     disk = its prog_sha256, scripts = tools_sha256;
   - bridge records qproc/{parameters,info,run.log,provenance.json,stamp.txt} = the harness provenance (acc_qproc.sh wrote them from it).
-Harness control (a control of a qref gate, resolve_control sets _control_of): its main runs are qref_swap:dev:var8 copies of the gate's main
-runs; a gate FAIL counts as a detection only through the device (control_detection), else INPUT_ERROR "uninformative control".
+Harness controls (a control of a qref gate, resolve_control sets _control_of), per gate one of two kinds (fix round 4, manager decision
+2026-11-02):
+  - swap control, replace {"runs": [...]}: its main runs are qref_swap:dev:var8 copies of the gate's main runs, in the order of the gate's
+    main runs; a gate FAIL counts as a detection only through the device (control_detection), else INPUT_ERROR "uninformative control";
+  - fault control, replace {"fault_runs": [...]}: declared debug control runs (acc seeds of the driver's record, own seed sets, the build and
+    config of the main runs) whose ALF_GPU_* env is exactly env_roles.main plus ALF_GPU_FAULT_TAU=eps:<x> (optionally ALF_GPU_FAULT_TAU_AT=
+    <nst>:<nfe>), values as the 207-2 gate's FAULTS table accepts them.  The 207-2 gate fixes the env of its main role in code, so fault runs
+    cannot be its "main" runs: the harness calls the gate on the gate's own runs plus the fault runs as one more run-control role (HROLE) with
+    one control per gate of the spec (HCTL<gate>, trips that gate: the gate's statistic, pool and bound applied to the fault runs' device
+    output 'dev').  Detection (outcome FAIL) only if the report shows a fault runs' device value above its bound while the device and every
+    control of the spec behave as on the clean runs (fault_detection); fault runs' device within every bound: outcome PASS (the fault is not
+    killed, never a detection); a refused, missing or crashed run, a gate INPUT_ERROR / DEV-ONLY / TEST-ONLY: INPUT_ERROR.
 Gate `h5_identical`: pairs [[on, off]] of runs with the same build, config and seeds, `on` with ALF_GPU_TAUDIAG_QREF, `off` without any
 ALF_GPU_* variable; every dataset of data.h5 byte-identical.
 
@@ -47,6 +58,7 @@ import math
 import os
 import re
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -64,15 +76,20 @@ GATE_EXIT = {0: "PASS", 1: "FAIL", 2: "INPUT_ERROR", 3: "DEV-ONLY", 4: "TEST-ONL
 # the variables acc_run.sh itself puts into a run's environment (env -i + its own exports) and those bash adds
 ENV_BASE = ("HOME", "USER", "LANG", "LC_ALL", "PATH", "TMPDIR", "PWD", "OLDPWD", "SHLVL", "_", "OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS",
             "MKL_NUM_THREADS", "OMP_TARGET_OFFLOAD", "ONEAPI_DEVICE_SELECTOR")
-# names that may never be allowed by qref_env_allowed (lint): debug / fault / steering variables the gate cannot see
+# names that may never be allowed by qref_env_allowed (lint): debug / fault / steering variables the gate cannot see; matched case-insensitively
+# (fix round 4: NEOReadDebugKeys slipped past .*DEBUG.*)
 ENV_NEVER = re.compile(r"^(ALF.*|LD_PRELOAD|LD_AUDIT|OMP_.*|LIBOMPTARGET_.*|KMP_.*|GOMP_.*|NV_ACC_.*|NVCOMPILER_.*|PGI_.*|ACC_.*|CUDA_.*|CUBLAS_.*|"
-                       r"CUSOLVER_.*|ZE_.*|SYCL_.*|IGC_.*|NEO.*|MKL_.*|OPENBLAS_.*|.*DEBUG.*|.*FAULT.*|ONEAPI_DEVICE_SELECTOR)$")
-# qref_env_pinned {NAME: value} (fix round 3): a variable the env file sets that ENV_NEVER would refuse by name although its value is harmless
-# (intel: NEO_CACHE_PERSISTENT=0, the confinement setting of ~/alf-gpu/env/intel.sh: no compiled-kernel cache outside ~/alf-gpu); allowed
-# only with exactly the pre-registered value.  Never pinnable: what makes "dev" a host result, steers the device or switches debug/faults on.
-ENV_PIN_NEVER = re.compile(r"^(ALF.*|LD_PRELOAD|LD_AUDIT|OMP_.*|LIBOMPTARGET_.*|KMP_.*|GOMP_.*|NV_ACC_.*|ACC_.*|CUDA_VISIBLE_DEVICES|CUDA_MPS_.*|"
-                           r"ONEAPI_DEVICE_SELECTOR|ZE_AFFINITY_MASK|ZE_ENABLE_PCI_ID_DEVICE_ORDER|ZE_FLAT_DEVICE_HIERARCHY|SYCL_DEVICE_FILTER|"
-                           r"SYCL_DEVICE_ALLOWLIST|.*DEBUG.*|.*FAULT.*|.*TRACE.*)$")
+                       r"CUSOLVER_.*|ZE_.*|SYCL_.*|IGC_.*|NEO.*|MKL_.*|OPENBLAS_.*|.*DEBUG.*|.*FAULT.*|ONEAPI_DEVICE_SELECTOR)$", re.IGNORECASE)
+# qref_env_pinned {NAME: value} (fix round 3; fix round 4: a positive allow-list in code instead of a deny-list): a variable the env file sets
+# that ENV_NEVER refuses by name although its value is harmless, allowed only with exactly the pre-registered value, and only the pairs listed
+# here (intel: NEO_CACHE_PERSISTENT=0, the confinement setting of ~/alf-gpu/env/intel.sh: no compiled-kernel cache outside ~/alf-gpu).  Every
+# other name or value is refused by the lint and by the verdict's env check; extending this table is a reviewed code change.
+PIN_OK = {"NEO_CACHE_PERSISTENT": {"0"}}
+# harness fault control (fix round 4): the fault variables a fault run adds to env_roles.main, and the run-control role and control names the
+# harness gives the fault runs in the derived spec (a spec may not use these names itself)
+FAULT_VARS = ("ALF_GPU_FAULT_TAU", "ALF_GPU_FAULT_TAU_AT")
+HROLE = "harness_fault"
+HCTL = "harness_fault_"
 GATE_TIMEOUT_S = 7200  # hang guard of the 207-2 gate subprocess (decision 16), not a criterion: the gate re-runs the offline program on the kept
                        # dumps (6x6 dry run: a few seconds; a 12x12 acceptance set with ~10x the dumps stays far below); qref_gate_timeout_s overrides
 STAMP_SKIP = ("tmp",)  # the run's own TMPDIR is not evidence
@@ -209,6 +226,63 @@ def _num(x):
     return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)
 
 
+def fault_extra(spec, tokens):
+    """the fault variables of a harness fault run (fix round 4): its env must be exactly env_roles.main of the spec plus ALF_GPU_FAULT_TAU=eps:<x>
+    and optionally ALF_GPU_FAULT_TAU_AT=<nst>:<nfe>, each value as the 207-2 gate's FAULTS table accepts it for the spec's path (0 < x < 1e300);
+    returns {name: value} of the fault variables, raises ValueError otherwise"""
+    env = {}
+    for t in tokens:
+        if not (isinstance(t, str) and t.startswith("ALF_GPU_") and "=" in t):
+            raise ValueError(f"{t!r} is not an ALF_GPU_* assignment (a QREF run declares only ALF_GPU_* variables)")
+        k, v = t.split("=", 1)
+        if k in env:
+            raise ValueError(f"{k} given twice")
+        env[k] = v
+    main = (spec.get("env_roles") or {}).get("main")
+    rest = {k: v for k, v in env.items() if k not in FAULT_VARS}
+    if not isinstance(main, dict) or rest != main:
+        raise ValueError(f"the env besides {'/'.join(FAULT_VARS)} must be exactly env_roles.main of the spec "
+                         f"(differs in {sorted(set(rest.items()) ^ set((main or {}).items()))})")
+    f = {k: v for k, v in env.items() if k in FAULT_VARS}
+    if "ALF_GPU_FAULT_TAU" not in f:
+        raise ValueError("a fault run needs ALF_GPU_FAULT_TAU=eps:<x> (ALF_GPU_FAULT_TAU_AT only together with it)")
+    GATE = _load("t207_d5_gate")
+    for k, v in sorted(f.items()):
+        paths, rx, _meaning = GATE.FAULTS[k]
+        m = rx.match(v)
+        ok = spec.get("path") in paths and m is not None
+        if ok and k == "ALF_GPU_FAULT_TAU":
+            x = float(m.group(1).replace("d", "e").replace("D", "e"))
+            ok = 0 < x < 1e300
+        if not ok:
+            raise ValueError(f"{k}={v} is not a fault value the 207-2 gate accepts for the {spec.get('path')} path ({rx.pattern})")
+    return f
+
+
+def check_acc_seeds(V, acc, root, rid, why):
+    """fix round 4: an acceptance seed set is checked against the driver's seeds record, not by its name alone: the record holds the run's set
+    for its config (an acc* set, i.e. drawn or mapped by the driver after the freeze), the run's provenance has exactly that hash, the hash is
+    not the committed dev seeds of the config and no other acc* set of the config has the same hash"""
+    rec = acc.get("_seeds_record")
+    decl = acc["runs"][rid]
+    s, cfg = str(decl.get("seeds", "dev")), decl["config"]
+    key = f"{s}/{cfg}"
+    if rec is None:
+        raise V.InputFail(f"qref gate: {why}: no seeds record of the driver was given (--seeds-record)")
+    if not s.startswith("acc") or key not in rec:
+        raise V.InputFail(f"qref gate: {why}: {rid}: seed set {s} is not an acceptance set of the driver's seeds record (no entry {key}; dev "
+                          f"seeds only with concrete hashes in the spec)")
+    p = json.loads(V.read(os.path.join(root, rid, "provenance.json")))
+    got = (p.get("inputs") or {}).get("seeds_sha256")
+    if rec[key] != got:
+        raise V.InputFail(f"qref gate: {why}: {rid}: seeds {str(got)[:16]} are not the driver's record for {key} ({str(rec[key])[:16]})")
+    if rec[key] == rec.get(f"dev/{cfg}"):
+        raise V.InputFail(f"qref gate: {why}: {rid}: the record's {key} equals the committed dev seeds of {cfg}")
+    twin = sorted(k for k, v in rec.items() if k != key and k.startswith("acc") and k.endswith("/" + cfg) and v == rec[key])
+    if twin:
+        raise V.InputFail(f"qref gate: {why}: {rid}: the record's {key} has the same hash as {twin} (not a distinct seed set)")
+
+
 def lint(V, acc):
     errs = []
     runs, builds = acc.get("runs", {}), acc.get("builds", {})
@@ -222,9 +296,9 @@ def lint(V, acc):
         errs.append("qref_env_pinned must be {NAME: exact value}")
         pin = {}
     for n, v in pin.items():
-        if ENV_PIN_NEVER.match(n) or n in ENV_BASE or n in acc.get("qref_env_allowed", []) or not isinstance(v, str):
-            errs.append(f"qref_env_pinned: {n!r}={v!r} may not be pinned (offload, device steering, debug/fault/trace, a harness variable, already "
-                        f"in qref_env_allowed, or not a string value)")
+        if n not in PIN_OK or not isinstance(v, str) or v not in PIN_OK[n] or n in ENV_BASE or n in acc.get("qref_env_allowed", []):
+            errs.append(f"qref_env_pinned: {n!r}={v!r} may not be pinned (only the pairs of the allow-list PIN_OK in qref_gate.py: "
+                        f"{ {k: sorted(x) for k, x in PIN_OK.items()} }; not a harness variable, not also in qref_env_allowed)")
     if pin and not acc.get("_qref_env_pinned_reason"):
         errs.append("qref_env_pinned needs _qref_env_pinned_reason (which env file sets it and why the value is harmless)")
     if "qref_gate_timeout_s" in acc and not (_num(acc["qref_gate_timeout_s"]) and acc["qref_gate_timeout_s"] > 0):
@@ -284,8 +358,9 @@ def lint(V, acc):
                 errs.append(f"gate {gid}: spec.{k} missing (a value or \"{HARNESS}\")")
         if not draft and not is_sha(spec.get("parameters_sha256")):
             errs.append(f"gate {gid}: spec.parameters_sha256 must be concrete outside a DRAFT (known at pre-registration; manager decision 2026-11-01)")
-        if not draft and spec.get("seeds") == HARNESS:  # the driver's seeds record pins only acc* sets (fresh, drawn after the freeze)
-            ctl_rep = [rid for c in controls if c.get("like") == gid for rid in c.get("replace", {}).get("runs", [])]
+        if not draft and spec.get("seeds") == HARNESS:  # the driver's seeds record pins only acc* sets (fresh, drawn after the freeze); the verdict
+            # checks every run against the record itself (check_acc_seeds), this is the static part
+            ctl_rep = [rid for c in controls if c.get("like") == gid for k in ("runs", "fault_runs") for rid in c.get("replace", {}).get(k, [])]
             devs = [rid for rid in [x for v in roles.values() for x in v] + ctl_rep if not str(runs.get(rid, {}).get("seeds", "dev")).startswith("acc")]
             if devs:
                 errs.append(f"gate {gid}: spec.seeds \"{HARNESS}\" outside a DRAFT needs acceptance (acc*) seeds for every run of the gate and its "
@@ -333,6 +408,8 @@ def lint(V, acc):
                 if any(not kv.startswith("ALF_GPU_") for kv in r.get("env", [])):
                     errs.append(f"gate {gid}: run {rid}: a QREF run may declare only ALF_GPU_* variables (the gate sees no other)")
                     continue
+                if role == "main" and any(kv.startswith("ALF_GPU_FAULT") for kv in r.get("env", [])):
+                    errs.append(f"gate {gid}: main run {rid} declares fault variables (ALF_GPU_FAULT*: only in declared control runs)")
                 if table is not None and QP is not None:
                     try:
                         got = QP.role_of_env(QP.parse_env_tokens(r.get("env", []), f"run {rid} env"), table)
@@ -340,23 +417,84 @@ def lint(V, acc):
                             errs.append(f"gate {gid}: run {rid} is listed for role {role}, its env is that of role {got}")
                     except Exception as e:
                         errs.append(f"gate {gid}: run {rid}: {e}")
+        if HROLE in (er if isinstance(er, dict) else {}) or any(str(c.get("name", "")).startswith(HCTL) for c in spec.get("controls", [])
+                                                                if isinstance(c, dict)):
+            errs.append(f"gate {gid}: the spec uses the role {HROLE} or a control name {HCTL}* (reserved for the harness fault control)")
+        gate_ids = {x for v in roles.values() for x in v}
+        main_builds = {runs[x]["build"] for x in mains if x in runs}
+        main_cfgs = {runs[x]["config"] for x in mains if x in runs}
         for c in controls:
-            if c.get("like") == gid:
-                rp = c.get("replace", {})
-                if set(rp) - {"runs"}:
-                    errs.append(f"control {c.get('id')}: a qref control may replace only runs (the main runs; e.g. mutate.py qref_swap copies)")
+            if c.get("like") != gid:
+                continue
+            cid = c.get("id")
+            rp = c.get("replace", {})
+            kinds = [k for k in ("runs", "fault_runs") if k in rp]
+            if set(rp) - {"runs", "fault_runs"} or len(kinds) != 1:
+                errs.append(f"control {cid}: a qref control may replace only runs (qref_swap copies of the main runs) or fault_runs (device "
+                            f"output-fault runs), exactly one of runs / fault_runs (got {sorted(rp)})")
+                continue
+            if c.get("expect", "FAIL") != "FAIL" and not (draft and kinds == ["fault_runs"] and c.get("expect") == "PASS" and c.get("_reason")):
+                errs.append(f"control {cid}: a qref harness control must expect FAIL (a DRAFT may declare a fault control expect PASS with a _reason)")
+            if kinds == ["runs"]:
                 srcs = []
                 for rid in rp.get("runs", []):
                     used_runs.add(rid)
                     if rid not in runs or not runs[rid].get("qref"):
-                        errs.append(f"control {c.get('id')}: run {rid} is not a declared QREF run")
+                        errs.append(f"control {cid}: run {rid} is not a declared QREF run")
                     m = [x for x in acc.get("mutations", []) if x.get("dst") == rid]
                     if len(m) != 1 or m[0].get("kind") != SWAP_KIND:
-                        errs.append(f"control {c.get('id')}: run {rid} must be a mutations entry of kind {SWAP_KIND} (the harness control of a qref gate)")
+                        errs.append(f"control {cid}: run {rid} must be a mutations entry of kind {SWAP_KIND} (the harness control of a qref gate)")
                     else:
                         srcs.append(m[0].get("src"))
-                if sorted(srcs) != sorted(mains):
-                    errs.append(f"control {c.get('id')}: the {SWAP_KIND} copies must be made from exactly the gate's main runs {mains} (sources {srcs})")
+                if srcs != list(mains):  # fix round 4: control_detection compares run by run, so the order is the main runs' order
+                    errs.append(f"control {cid}: the {SWAP_KIND} copies must be made from exactly the gate's main runs {mains}, in that order "
+                                f"(sources {srcs})")
+                continue
+            # fault control (fix round 4, manager decision 2026-11-02)
+            fr = rp["fault_runs"]
+            if not (isinstance(fr, list) and fr and len(set(fr)) == len(fr)):
+                errs.append(f"control {cid}: fault_runs must be a non-empty list of distinct run ids")
+                continue
+            fenv = []
+            fseeds = []
+            gate_seeds = {str(runs[x].get("seeds", "dev")) for x in gate_ids if x in runs}
+            for rid in fr:
+                used_runs.add(rid)
+                r = runs.get(rid)
+                if r is None:
+                    errs.append(f"control {cid}: fault run {rid} not declared")
+                    continue
+                if rid in gate_ids:
+                    errs.append(f"control {cid}: fault run {rid} is also a run of gate {gid}")
+                if any(x.get("dst") == rid for x in acc.get("mutations", [])):
+                    errs.append(f"control {cid}: fault run {rid} is a mutation destination (a fault run is a real run)")
+                if {r.get("build")} != main_builds or {r.get("config")} != main_cfgs:
+                    errs.append(f"control {cid}: fault run {rid} must have the same build and config as the main runs (same binary, same "
+                                f"parameters; {r.get('build')}/{r.get('config')} vs {sorted(main_builds)}/{sorted(main_cfgs)})")
+                if not r.get("allow_debug"):
+                    errs.append(f"control {cid}: fault run {rid} needs allow_debug (a declared debug control run)")
+                q = r.get("qref")
+                if not isinstance(q, dict) or (q.get("path"), q.get("qs"), q.get("nul"), q.get("hostin"), q.get("keep")) != \
+                        (path, spec.get("qs"), nul, spec.get("hostin"), spec.get("keep")) or set(q) != {"path", "qs", "nul", "hostin", "keep"}:
+                    errs.append(f"control {cid}: fault run {rid}: qref entry must equal the spec's path/qs/nul/hostin/keep")
+                s = str(r.get("seeds", "dev"))
+                if not s.startswith("acc"):
+                    errs.append(f"control {cid}: fault run {rid} must use its own acceptance (acc*) seed set (got {s})")
+                if s in gate_seeds or s in fseeds:
+                    errs.append(f"control {cid}: fault run {rid}: seed set {s} is used by another run of the gate or control (own seeds required)")
+                fseeds.append(s)
+                try:
+                    fault_extra(spec, r.get("env", []))
+                    fenv.append(tuple(sorted(r.get("env", []))))
+                    if table is not None and QP is not None:
+                        same = [ro for ro, want in table.items() if want == QP.parse_env_tokens(r.get("env", []), f"run {rid} env")]
+                        if same:
+                            errs.append(f"control {cid}: fault run {rid} has the same env as role {same} of the spec (the gate would take it for "
+                                        f"that role)")
+                except ValueError as e:
+                    errs.append(f"control {cid}: fault run {rid}: {e}")
+            if len(set(fenv)) > 1:
+                errs.append(f"control {cid}: all fault runs of a control must have the same env")
     for p in sorted(used_paths):
         qb = acc.get("qbuilds", {}).get(p)
         if not (isinstance(qb, dict) and isinstance(qb.get("configure"), str) and isinstance(qb.get("qflags"), str)):
@@ -387,6 +525,13 @@ def check_env(V, rid, p, decl, acc, bdecl):
     if tok != sorted(decl.get("env", [])):
         raise V.InputFail(f"{rid}: recorded ALF_GPU_* {tok} differ from the declared env {sorted(decl.get('env', []))}")
     pin = acc.get("qref_env_pinned", {})
+    off = sorted(f"{k}={v!r}" for k, v in pin.items() if v not in PIN_OK.get(k, ()))
+    if off:  # fix round 4: the allow-list in code also binds the verdict (an acceptance file that bypassed the lint)
+        raise V.InputFail(f"{rid}: qref_env_pinned {off} is outside the allow-list PIN_OK of qref_gate.py "
+                          f"{ {k: sorted(x) for k, x in PIN_OK.items()} }: such a variable may not be pinned")
+    bad_allowed = sorted(n for n in acc.get("qref_env_allowed", []) if not isinstance(n, str) or ENV_NEVER.match(n))
+    if bad_allowed:
+        raise V.InputFail(f"{rid}: qref_env_allowed names {bad_allowed} that may never be allowed (debug, fault or steering variables)")
     allowed = set(ENV_BASE) | set(acc.get("qref_env_allowed", [])) | set(pin)
     bad = sorted(k for k in env if not k.startswith("ALF_GPU_") and (k.startswith("ALF") or k in ("LD_PRELOAD", "LD_AUDIT") or k not in allowed))
     if bad:
@@ -418,6 +563,15 @@ def check_run(V, g, acc, root, rid, role, mach_cache):
         raise V.InputFail(f"{rid}: the run's env file {str(p.get('env_file_sha256'))[:16]} is not the one of its build record "
                           f"{str(p['build'].get('env_file_sha256'))[:16]} (it could re-point the device libraries)")
     check_env(V, rid, p, decl, acc, bdecl)
+    if role == "main" and any(str(kv).startswith("ALF_GPU_FAULT") for kv in decl.get("env", [])):
+        raise V.InputFail(f"{rid}: a main run with fault variables (ALF_GPU_FAULT*: only in declared control runs)")
+    if role == HROLE:
+        try:
+            fault_extra(spec, decl.get("env", []))
+        except ValueError as e:
+            raise V.InputFail(f"{rid}: not a fault run of this gate: {e}")
+        if p.get("mutated"):
+            raise V.InputFail(f"{rid}: a fault run must be a real run, not a mutated copy ({p['mutated']})")
     stamp = check_stamp(V, acc, rd)
     if stamp["files"].get("provenance.json") != sha(os.path.join(rd, "provenance.json")):
         raise V.InputFail(f"{rid}: provenance.json not stamped")
@@ -511,24 +665,53 @@ def g_qref(V, g, root, acc):
     if hashlib.sha256(canon(spec)).hexdigest() != g.get("spec_template_sha256"):
         raise V.InputFail("qref gate: the spec differs from spec_template_sha256 of the acceptance file")
     check_tools(V, g)
-    roles = [("main", rid) for rid in g["runs"]] + [(r, rid) for r, ids in sorted(g["ctl_runs"].items()) for rid in ids]
+    fault_ids = list(g.get("fault_runs") or [])
+    if fault_ids and not g.get("_control_of"):
+        raise V.InputFail("qref gate: fault_runs only in a harness control of a qref gate")
+    if HROLE in spec.get("env_roles", {}) or any(str(c.get("name", "")).startswith(HCTL) for c in spec.get("controls", [])):
+        raise V.InputFail(f"qref gate: the spec uses the role {HROLE} or a control name {HCTL}* (reserved for the harness fault control)")
+    roles = [("main", rid) for rid in g["runs"]] + [(r, rid) for r, ids in sorted(g["ctl_runs"].items()) for rid in ids] \
+        + [(HROLE, rid) for rid in fault_ids]
     if len({rid for _, rid in roles}) != len(roles):
         raise V.InputFail("qref gate: a run listed twice")
+    for rid in fault_ids:  # fault runs (fix round 4): always acceptance seed sets of the driver's record, whatever the spec's seeds
+        if rid not in acc.get("runs", {}):
+            raise V.InputFail(f"qref fault control: fault run {rid} not declared")
+        check_acc_seeds(V, acc, root, rid, "fault run")
     if spec.get("seeds") == HARNESS:
-        # "@harness" seeds pin only what the driver's seeds record holds; outside a DRAFT that must be fresh acceptance (acc*) sets
+        # "@harness" seeds pin only what the driver's seeds record holds; outside a DRAFT every run must use an acceptance set of that record
         if acc.get("_seeds_record") is None:
             raise V.InputFail("qref gate: spec.seeds is \"@harness\", but no seeds record of the driver was given (--seeds-record)")
-        devs = [rid for _, rid in roles if not str(acc["runs"].get(rid, {}).get("seeds", "dev")).startswith("acc")]
-        if devs and "DRAFT" not in acc.get("_status", ""):
-            raise V.InputFail(f"qref gate: spec.seeds \"@harness\" outside a DRAFT with non-acceptance seeds in runs {devs} (dev seeds only with "
-                              f"concrete hashes in the spec)")
+        if "DRAFT" not in acc.get("_status", ""):
+            for _r, rid in roles:
+                if rid not in acc.get("runs", {}):
+                    raise V.InputFail(f"qref gate: run {rid} not declared")
+                check_acc_seeds(V, acc, root, rid, "spec.seeds \"@harness\" outside a DRAFT")
     mach_cache = {}
     infos = [check_run(V, g, acc, root, rid, role, mach_cache) for role, rid in roles]
-    if g.get("_control_of"):  # the harness control: the main runs replaced by qref_swap copies of the gate's main runs
+    if g.get("_control_of") and not fault_ids:  # the swap control: the main runs replaced by qref_swap copies of the gate's main runs
         notswap = [x["rid"] for x in infos if x["role"] == "main" and json.loads(V.read(os.path.join(root, x["rid"], "provenance.json"))).get("mutated") != SWAP_KIND]
         if notswap:
             raise V.InputFail(f"qref control: main runs {notswap} are not {SWAP_KIND} copies (mutate.py)")
-    filled, inst = fill_spec(V, spec, infos)
+    if fault_ids:  # the fault control judges the gate's own (unmutated) runs plus the fault runs
+        mut = [x["rid"] for x in infos if json.loads(V.read(os.path.join(root, x["rid"], "provenance.json"))).get("mutated")]
+        if mut:
+            raise V.InputFail(f"qref fault control: runs {mut} are mutated copies (a fault control judges the gate's real runs and real fault runs)")
+    infos_spec = [x for x in infos if x["role"] != HROLE]
+    filled, inst = fill_spec(V, spec, infos_spec)
+    if fault_ids:
+        fx = [x for x in infos if x["role"] == HROLE]
+        for x in fx:
+            for k, what in (("binary_sha256", "ALF binary"), ("prog_sha", "offline program"), ("parameters_sha256", "parameters")):
+                if x[k] != filled[k]:
+                    raise V.InputFail(f"qref fault control: fault run {x['rid']} on another {what} ({x[k][:16]}) than the gate's runs "
+                                      f"({filled[k][:16]}): a fault run uses the binary and parameters of the main runs")
+        envs = {tuple(sorted(acc["runs"][x["rid"]].get("env", []))) for x in fx}
+        if len(envs) != 1:
+            raise V.InputFail("qref fault control: the fault runs have different envs")
+        faults = fault_extra(spec, list(next(iter(envs))))
+        filled = derive_fault_spec(filled, faults, [x["seeds"] for x in fx])
+        inst = dict(inst, fault_runs={x["rid"]: x["seeds"] for x in fx}, fault_env=faults)
     raw = canon(filled)
     ssha = hashlib.sha256(raw).hexdigest()
     out = acc.get("_out") or V.tmpdir()
@@ -544,10 +727,18 @@ def g_qref(V, g, root, acc):
     cmd = [sys.executable, "-I", os.path.join(TOOLS, "t207_d5_gate.py"), "--spec", sp, "--spec-sha", ssha, "--prog", infos[0]["program"], "--report", rp] \
         + [x["qdir"] for x in infos]
     tmo = acc.get("qref_gate_timeout_s", GATE_TIMEOUT_S)
+    # own process group: on the hang guard the gate and the offline program it runs are stopped together
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env, cwd=out, start_new_session=True)
     try:
-        pr = subprocess.run(cmd, capture_output=True, text=True, env=env, cwd=out, timeout=tmo)
+        stdout, _stderr = proc.communicate(timeout=tmo)
     except subprocess.TimeoutExpired:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except OSError:
+            pass
+        proc.communicate()
         raise V.InputFail(f"qref gate: the 207-2 gate did not finish within {tmo} s (hang guard, decision 16; not a criterion)")
+    pr = subprocess.CompletedProcess(cmd, proc.returncode, stdout, _stderr)
     lines = [l for l in pr.stdout.splitlines() if l.strip()]
     for x in infos:  # nothing changed while the gate ran
         check_stamp(V, acc, os.path.join(root, x["rid"]), x["stamp"])
@@ -568,6 +759,8 @@ def g_qref(V, g, root, acc):
                          "checks": [{k: ch.get(k) for k in ("gate", "must_trip", "value", "pooled", "run_values", "ok")} for ch in c.get("checks", [])]}
                         for c in rep.get("controls", [])],
            "authenticity": rep.get("authenticity"), "reasons": rep.get("reasons"), "last_line": lines[-1]}
+    if fault_ids:
+        return fault_detection(V, g, res, pr.returncode, rp)
     if pr.returncode == 0:
         return res
     summary = "; ".join(rep.get("reasons", []))[:600]
@@ -614,6 +807,62 @@ def control_detection(V, g, acc, res):
                           f"judged by ({compared})")
     return "control detection: " + "; ".join(f"gate {x['name']}: device {x['device_value']:+.4f} > bound {x['bound']:+.4f} (= the clean "
                                              f"report's {SWAP_MEMBER} value)" for x in hit)
+
+
+def derive_fault_spec(filled, faults, seeds):
+    """the spec of a fault control's gate call (fix round 4): the filled spec of the gate plus the fault runs as the run-control role HROLE
+    (env = env_roles.main plus the fault variables, members = those of main, n_runs, seeds = the fault runs' acc seed sets) and, per gate of
+    the spec, one control HCTL<gate> of kind run on that role that trips the gate: the 207-2 gate applies the gate's statistic, pool and bound
+    to the fault runs' device output (member dev).  Nothing else of the spec changes (its own controls stay required)."""
+    d = json.loads(json.dumps(filled))
+    d["env_roles"][HROLE] = {"extra_env": {k: faults[k] for k in sorted(faults)}, "omit_env": []}
+    d["members"][HROLE] = list(d["members"]["main"])
+    d["n_runs"][HROLE] = len(seeds)
+    d["seeds"][HROLE] = list(seeds)
+    d["controls"] = list(d["controls"]) + [{"name": HCTL + x["name"], "kind": "run", "role": HROLE, "trips": x["name"]} for x in d["gates"]]
+    return d
+
+
+def fault_detection(V, g, res, code, rp):
+    """outcome of a fault control (fix round 4).  Detection (CriterionFail, outcome FAIL) only through a device statistic: the report shows,
+    for some gate of the spec, the fault runs' device value (control HCTL<gate>, the gate's statistic, pool and bound; each_run: every fault run)
+    above the bound, while on the same call the device of the main runs passes every gate and every control of the spec is killed (the gate
+    behaves as on the clean runs).  The fault runs' device within every bound: the fault is not killed, outcome PASS (never a detection).  A gate
+    INPUT_ERROR, DEV-ONLY, TEST-ONLY or any other exit status, or a report without the expected entries: INPUT_ERROR."""
+    tail = f" | report {rp}"
+    if code not in (0, 1):
+        raise V.InputFail(f"fault control: gate {res.get('gate_verdict')} ({'; '.join(res.get('reasons') or [])[:400]}): never a detection" + tail)
+    names = [x["name"] for x in g["spec"]["gates"]]
+    gates = {x.get("name"): x for x in res["gates"]}
+    hc = {c["name"]: c for c in res["controls"] if str(c.get("name", "")).startswith(HCTL)}
+    if set(gates) != set(names) or set(hc) != {HCTL + n for n in names}:
+        raise V.InputFail(f"fault control: the report lacks gates {sorted(set(names) - set(gates))} or harness controls "
+                          f"{sorted({HCTL + n for n in names} - set(hc))}" + tail)
+    dev_bad = [n for n in names if gates[n].get("passed") is not True]
+    own_bad = [c["name"] for c in res["controls"] if not str(c.get("name", "")).startswith(HCTL)
+               and not (c.get("checks") and all(ch.get("ok") is True for ch in c["checks"]))]
+    if dev_bad or own_bad:
+        raise V.InputFail(f"uninformative control: on the fault control's gate call the device fails {dev_bad} or controls of the spec are not "
+                          f"killed {own_bad} (reasons: {'; '.join(res.get('reasons') or [])[:300]})" + tail)
+    hits, vals = [], []
+    for n in names:
+        chs = hc[HCTL + n]["checks"]
+        if len(chs) != 1 or chs[0].get("gate") != n or chs[0].get("must_trip") is not True or not _num(chs[0].get("value")) \
+                or not _num(gates[n].get("bound")) or not isinstance(chs[0].get("ok"), bool):
+            raise V.InputFail(f"fault control: malformed harness check for gate {n}: {chs}" + tail)
+        v, b = chs[0]["value"], gates[n]["bound"]
+        if chs[0]["ok"] != (v > b):
+            raise V.InputFail(f"fault control: gate {n}: report check ok={chs[0]['ok']} disagrees with value {v} vs bound {b}" + tail)
+        x = gates[n]
+        vals.append(f"gate {n}: fault runs' device {x['statistic']}({x['measure']}) {x['pool']} {v:+.4f} vs bound {b:+.4f}")
+        if v > b:
+            hits.append(vals[-1].replace(" vs bound", " > bound"))
+    if hits:  # exit 0 (every harness check killed) or 1 (device and spec controls fine, so only harness checks of other gates not killed)
+        raise V.CriterionFail("control detection: " + "; ".join(hits) + tail)
+    if code != 1:
+        raise V.InputFail("fault control: no harness check killed but gate PASS" + tail)
+    res = dict(res, fault_detected=False, note="fault not killed: the fault runs' device stays within every bound (" + "; ".join(vals) + ")")
+    return res
 
 
 def g_h5_identical(V, g, root, acc):

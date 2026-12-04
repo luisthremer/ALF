@@ -9,7 +9,10 @@ directories into its own directory, plants one defect, writes its own stamps (as
 copy, i.e. the defect planted after the stamp), and runs verdict.run_gate -> qref_gate.g_qref -> the real t207_d5_gate.py (with the real
 re-processing of the kept dumps).  Expected outcomes are fixed per case; the decision cases use spec variants whose bounds are derived from
 the clean report (the self-check tests the mapping of the gate's verdicts, it is no calibration).
-Returns (number of wrong cases, part B run).
+Fix round 4: part B prints the fixture's candidate sha and tree next to the tree this self-check runs from and labels the fixture
+"dev fixture (not evidence)" unless it is an unpatched dry run of this very tree (fixture_label); the fixture needs a qref_swap control and a
+fault control (fault_runs), whose detected case is planted by exchanging the fault run's dev and var8 consistently (plant_fault).
+Returns (number of wrong cases, part B run, fixture label or None).
 """
 import copy
 import hashlib
@@ -148,6 +151,58 @@ def part_a(V, tmp, out):
         lint_case(f"qref_env_pinned {n}", G0, "may not be pinned", a=dict(acc, qref_env_pinned={n: "0"}, _qref_env_pinned_reason=pinr))
     lint_case("qref_env_allowed NEO_CACHE_PERSISTENT (by name)", G0, "may not be allowed", a=dict(acc, qref_env_allowed=["NEO_CACHE_PERSISTENT"]))
     lint_case("qref_gate_timeout_s 0", G0, "qref_gate_timeout_s", a=dict(acc, qref_gate_timeout_s=0))
+    # fix round 4: pins only from the allow-list PIN_OK (review (c) of round 3 found these accepted by the deny-list); ENV_NEVER case-insensitive
+    for kv in ("MKL_CBWR=AVX2", "MKL_ENABLE_INSTRUCTIONS=SSE4_2", "OPENBLAS_CORETYPE=Haswell", "SYCL_PROGRAM_COMPILE_OPTIONS=-cl-fast-relaxed-math",
+               "IGC_x=1", "CUDA_FORCE_PTX_JIT=1", "NEOReadDebugKeys=1", "NEO_CACHE_PERSISTENT=1"):
+        n_, v_ = kv.split("=", 1)
+        lint_case(f"qref_env_pinned {kv} (not in PIN_OK)", G0, "may not be pinned", a=dict(acc, qref_env_pinned={n_: v_}, _qref_env_pinned_reason=pinr))
+    lint_case("qref_env_allowed NEOReadDebugKeys (case-insensitive)", G0, "may not be allowed", a=dict(acc, qref_env_allowed=["NEOReadDebugKeys"]))
+    lint_case("qref_env_allowed neo_cache_persistent (lower case)", G0, "may not be allowed", a=dict(acc, qref_env_allowed=["neo_cache_persistent"]))
+    lint_case("qref_env_allowed Ze_Affinity_Mask (mixed case)", G0, "may not be allowed", a=dict(acc, qref_env_allowed=["Ze_Affinity_Mask"]))
+    # fix round 4: swap copies in the order of the main runs
+    lint_case("harness control: qref_swap copies in reversed order", G0, "in that order",
+              a=dict(acc, runs=swr, mutations=swm, controls=[dict(swc[0], replace={"runs": ["m2s", "m1s"]})]))
+    # fix round 4: fault-run controls (manager decision 2026-11-02)
+    fenv = main_env + ["ALF_GPU_FAULT_TAU=eps:1e-3"]
+    F1 = {"build": "gpu", "config": "c", "seeds": "acc4", "env": fenv, "allow_debug": True, "qref": qe}
+    FC = {"id": "cf", "like": "qref_def", "replace": {"fault_runs": ["f1"]}, "expect": "FAIL"}
+    facc = dict(acc, runs=dict(acc["runs"], f1=F1), controls=[FC])
+
+    def fa(f1=None, **kw):
+        return dict(facc, runs=dict(facc["runs"], f1=dict(F1, **(f1 or {}))), **kw)
+    lint_case("fault control: FAULT_TAU=eps:1e-3", G0, None, a=facc)
+    lint_case("fault control: FAULT_TAU + FAULT_TAU_AT=2:1", G0, None, a=fa({"env": fenv + ["ALF_GPU_FAULT_TAU_AT=2:1"]}))
+    lint_case("fault control: FAULT_TAU_AT without FAULT_TAU", G0, "needs ALF_GPU_FAULT_TAU", a=fa({"env": main_env + ["ALF_GPU_FAULT_TAU_AT=2:1"]}))
+    lint_case("fault control: FAULT_TAU=eps:0", G0, "not a fault value", a=fa({"env": main_env + ["ALF_GPU_FAULT_TAU=eps:0"]}))
+    lint_case("fault control: FAULT_TAU=perm (not graded)", G0, "not a fault value", a=fa({"env": main_env + ["ALF_GPU_FAULT_TAU=perm"]}))
+    lint_case("fault control: FAULT_TAU_AT=0:1", G0, "not a fault value", a=fa({"env": fenv + ["ALF_GPU_FAULT_TAU_AT=0:1"]}))
+    lint_case("fault control: fault run also sets TAU_NS=0", G0, "exactly env_roles.main", a=fa({"env": fenv + ["ALF_GPU_TAU_NS=0"]}))
+    lint_case("fault control: fault run without QVAR", G0, "exactly env_roles.main",
+              a=fa({"env": [x for x in fenv if not x.startswith("ALF_GPU_TAUDIAG_QVAR")]}))
+    lint_case("fault control: fault run on another build", G0, "same build and config",
+              a=fa({"build": "gpu2"}, builds=dict(acc["builds"], gpu2=acc["builds"]["gpu"])))
+    lint_case("fault control: fault run on dev seeds", G0, "acceptance (acc*) seed set", a=fa({"seeds": "dev4"}))
+    lint_case("fault control: fault run on a main run's seed set", G0, "own seeds required", a=fa({"seeds": "acc1"}))
+    lint_case("fault control: fault run is a mutation destination", G0, "mutation destination",
+              a=fa(mutations=[{"src": "m1", "dst": "f1", "kind": "seeds"}]))
+    lint_case("fault control: no allow_debug", G0, "needs allow_debug", a=fa({"allow_debug": False}))
+    lint_case("fault control: expect PASS in a frozen file", G0, "must expect FAIL", a=dict(facc, controls=[dict(FC, expect="PASS", _reason="x")]))
+    lint_case("fault control: expect PASS in a DRAFT with _reason", G0, None, a=dict(facc, controls=[dict(FC, expect="PASS", _reason="x")], _status="DRAFT x"))
+    lint_case("fault control: runs and fault_runs in one control", G0, "exactly one of runs",
+              a=dict(facc, runs=swr | {"f1": F1}, mutations=swm, controls=[dict(FC, replace={"runs": ["m1s", "m2s"], "fault_runs": ["f1"]})]))
+    lint_case("fault control: fault run also a main run", with_sha(dict(G0, runs=["m1", "f1"], spec=dict(G0["spec"]))), "also a run of gate",
+              a=dict(facc, runs=dict(facc["runs"])))
+    lint_case("fault variables in a main run", G0, "declares fault variables",
+              a=dict(acc, runs=dict(acc["runs"], m2=dict(acc["runs"]["m2"], env=fenv))))
+    spf = copy.deepcopy(G0["spec"])
+    spf["env_roles"]["ctl_f"] = {"extra_env": {"ALF_GPU_FAULT_TAU": "eps:1e-3"}, "omit_env": []}
+    spf["members"]["ctl_f"] = list(spf["members"]["main"]); spf["n_runs"]["ctl_f"] = 1
+    spf["controls"].append({"name": "f", "kind": "run", "role": "ctl_f", "trips": "acc"})
+    gfr = with_sha(dict(G0, spec=spf, ctl_runs={"ctl_ns0": ["c1"], "ctl_f": ["c2"]}))
+    lint_case("fault control: same env as a fault role of the spec", gfr, "same env as role",
+              a=dict(facc, runs=dict(facc["runs"], c2=dict(F1, seeds="acc5"))))
+    sph = copy.deepcopy(G0["spec"]); sph["controls"][0] = dict(sph["controls"][0], name=QG.HCTL + "x")
+    lint_case("spec using a reserved harness control name", with_sha(dict(G0, spec=sph)), "reserved for the harness")
 
     # check_env with the complete environment of a GPU=intel run on `intel` (names read on intel 2026-11-01: env -i + ~/alf-gpu/env/intel.sh
     # + the harness exports, as acc_run.sh builds it); only the names matter, values are placeholders except the checked ones
@@ -171,6 +226,11 @@ def part_a(V, tmp, out):
     env_case("check_env: NEO_CACHE_PERSISTENT=1 (wrong value)", dict(ienv, NEO_CACHE_PERSISTENT="1"), iacc, "pre-registered value")
     env_case("check_env: NEO_CACHE_PERSISTENT missing", {k: v for k, v in ienv.items() if k != "NEO_CACHE_PERSISTENT"}, iacc, "pre-registered value")
     env_case("check_env: intel env + SYCL_PI_TRACE", dict(ienv, SYCL_PI_TRACE="1"), iacc, "cannot see")
+    # fix round 4: the allow-list PIN_OK and the case-insensitive ENV_NEVER also bind the verdict (a file that bypassed the lint)
+    env_case("check_env: MKL_CBWR=AVX2 pinned (bypassing the lint)", dict(ienv, MKL_CBWR="AVX2"),
+             dict(iacc, qref_env_pinned={"NEO_CACHE_PERSISTENT": "0", "MKL_CBWR": "AVX2"}), "outside the allow-list PIN_OK")
+    env_case("check_env: NEOReadDebugKeys in qref_env_allowed (bypassing the lint)", dict(ienv, NEOReadDebugKeys="1"),
+             dict(iacc, qref_env_allowed=iacc["qref_env_allowed"] + ["NEOReadDebugKeys"]), "may never be allowed")
 
     # h5_identical on synthetic run directories (unchanged gate of the first round)
     root = os.path.join(tmp, "runs_h5")
@@ -217,6 +277,60 @@ def part_a(V, tmp, out):
 
 
 # ------------------------------------------------------------------ part B: against the real 207-2 gate
+def _kv(path):
+    return dict(l.split(None, 1) for l in open(path).read().splitlines() if " " in l)
+
+
+def own_tree():
+    """(sha, tree, how) of the tree this self-check runs from: a shipped candidate (<root>/src/testsuite/gpu_reference/acceptance with
+    <root>/.alf_candidate), else the git work tree (tree of HEAD; 'modified' if the judging tools differ from HEAD)"""
+    here = os.path.dirname(os.path.abspath(__file__))
+    root = os.path.abspath(os.path.join(here, "..", "..", "..", ".."))
+    ac = os.path.join(root, ".alf_candidate")
+    if os.path.basename(os.path.abspath(os.path.join(here, "..", "..", ".."))) == "src" and os.path.isfile(ac):
+        c = _kv(ac)
+        return c.get("sha"), c.get("tree"), f"shipped candidate {root}"
+    try:
+        g = lambda *a: subprocess.run(["git", "-C", here] + list(a), capture_output=True, text=True, timeout=30)  # noqa: E731
+        tree, head = g("rev-parse", "HEAD^{tree}").stdout.strip(), g("rev-parse", "HEAD").stdout.strip()
+        dirty = g("status", "--porcelain", "--", ".", "../../../docs/gpu/scripts/nividia").stdout.strip()
+        return head or None, (tree + (" (modified)" if dirty else "")) or None, "git work tree"
+    except (OSError, subprocess.SubprocessError):
+        return None, None, "unknown"
+
+
+def fixture_label(C, acc_name):
+    """evidence only if the fixture is an unpatched dry run of the very tree this self-check runs from: the fixture's candidate tree = this tree,
+    its acceptance part = the hash acc_ship / the shipping recorded, its judging tools = this tree's; otherwise 'dev fixture (not evidence)'"""
+    fc = _kv(os.path.join(C, ".alf_candidate"))
+    osha, otree, how = own_tree()
+    why = []
+    if not otree or otree != fc.get("tree"):
+        why.append(f"fixture tree {fc.get('tree')} is not this tree {otree}")
+    part = {l.split()[1]: l.split()[2] for l in open(os.path.join(C, ".alf_candidate")).read().splitlines() if l.startswith("acceptance_part ")}
+    af = os.path.join(C, "src", "testsuite", "gpu_reference", "acceptance", acc_name)
+    if QG.sha(af) != part.get(acc_name):
+        why.append(f"{acc_name} of the fixture differs from its recorded hash (patched)")
+    here = os.path.dirname(os.path.abspath(__file__))
+    for d_own, d_fix in ((here, os.path.join(C, "src", "testsuite", "gpu_reference", "acceptance")),
+                         (QG.TOOLS, os.path.join(C, "src", "docs", "gpu", "scripts", "nividia"))):
+        for f in sorted(os.listdir(d_own)):
+            if (f.endswith((".py", ".sh", ".F90")) and (d_own != QG.TOOLS or f.startswith("t207_d5_"))) and os.path.isfile(os.path.join(d_own, f)):
+                fp = os.path.join(d_fix, f)
+                if not os.path.isfile(fp) or QG.sha(fp) != QG.sha(os.path.join(d_own, f)):
+                    why.append(f"{f} of the fixture differs from this tree's")
+    tar = os.path.join(C, "src.tar")
+    if not os.path.isfile(tar) or QG.sha(tar) != fc.get("tar_sha256"):
+        why.append("src.tar missing or not the recorded tarball")
+    print(f"    fixture {C}: candidate {fc.get('sha')} tree {fc.get('tree')}; this self-check: {how}, sha {osha} tree {otree}")
+    if why:
+        lab = "dev fixture (not evidence): " + "; ".join(why[:4]) + (f" (+{len(why) - 4})" if len(why) > 4 else "")
+    else:
+        lab = f"fixture = this candidate {str(fc.get('sha'))[:12]} (unpatched)"
+    print(f"    {lab}")
+    return lab
+
+
 def _fixture(V, C):
     cand = dict(l.split(None, 1) for l in open(os.path.join(C, ".alf_candidate")).read().splitlines() if " " in l)
     parts = [l.split()[1] for l in open(os.path.join(C, ".alf_candidate")).read().splitlines() if l.startswith("acceptance_part ")]
@@ -226,6 +340,7 @@ def _fixture(V, C):
         if g is not None:
             acc["candidate_sha"] = cand["sha"]
             acc["_seeds_record"] = json.load(open(os.path.join(C, "configs", "seeds_record.json")))
+            acc["_part_name"] = name
             return acc, g, cand
     raise SystemExit(f"fixture {C}: no acceptance part with a qref gate")
 
@@ -282,14 +397,17 @@ def tok_edit(member, k, val):
 
 def part_b(V, C, tmp, out):
     acc, g0, cand = _fixture(V, C)
+    fix_label = fixture_label(C, acc["_part_name"])
     spec0 = g0["spec"]
     rids = list(g0["runs"]) + [r for v in g0["ctl_runs"].values() for r in v]
     mains = list(g0["runs"])
-    swaps = {}
+    swaps, faults = {}, []
     for c in acc.get("controls", []):
-        if c.get("like") == g0["id"]:
+        if c.get("like") == g0["id"] and "runs" in c.get("replace", {}):
             swaps = {r: r2 for r, r2 in zip(mains, c["replace"]["runs"])}
-    allr = rids + list(swaps.values())
+        if c.get("like") == g0["id"] and "fault_runs" in c.get("replace", {}):
+            faults = list(c["replace"]["fault_runs"])
+    allr = rids + list(swaps.values()) + faults
     n = [0]
 
     def setup(mutate=None, restamp=True, extra_lines=None, drop_stamp=None, stamp_cand=None):
@@ -326,6 +444,35 @@ def part_b(V, C, tmp, out):
         shutil.rmtree(T)
         return v, r, w
 
+    def plant_fault(runs):
+        """a planted device output fault in every fault run, consistent with the re-processing: its dev and var8 exchanged in the kept dumps
+        and in qref.txt (mutate.qref_swap; the processing record's 'mutated' note removed: the copy stands for a real fault run whose device
+        output is wrong, which the harness cannot tell from data)"""
+        import mutate
+        for fr in faults:
+            q = os.path.join(runs, fr, "qproc")
+            mutate.qref_swap(q)
+            pj = os.path.join(q, "qref_proc.json")
+            pr = json.load(open(pj))
+            pr.pop("mutated", None)
+            json.dump(pr, open(pj, "w"), indent=1)
+
+    def prov_env(rid, k, v):
+        def mm(runs):
+            pj = os.path.join(runs, rid, "provenance.json")
+            p = json.load(open(pj))
+            p["env"][k] = v
+            json.dump(p, open(pj, "w"), indent=1)
+        return mm
+
+    def jedit_r(rid, rel, fn):
+        def mm(runs):
+            pj = os.path.join(runs, rid, rel)
+            d = json.load(open(pj))
+            fn(d)
+            json.dump(d, open(pj, "w"), indent=1)
+        return mm
+
     t0 = time.time()
     T, runs, lines = setup()
     v0, r0, w0 = V.run_gate(g0, runs, dict(acc, _attempt_lines=lines, _out=os.path.join(T, "out")))
@@ -337,7 +484,7 @@ def part_b(V, C, tmp, out):
     print(f"{'ok ' if ok else 'BAD'} qref {'clean fixture, pre-registered spec':58s} PASS or FAIL (informational) got {v0}: {(w0 or '')[:200]}", flush=True)
     out.append(("clean fixture", "PASS|FAIL", v0, ok))
     if rep is None:
-        return
+        return fix_label
     # points per run for every measure, from the fixture's qref.txt (pTT: dumps with B; emax / eF: all)
     q1 = os.path.join(runs, mains[0], "qproc", "qref.txt")
     allp = sum(1 for l in _lines(q1) if l.startswith("QREF file "))
@@ -373,15 +520,37 @@ def part_b(V, C, tmp, out):
         print(f"    probe on the {label}: gate {vp}; " + "; ".join(
             f"{mm}: " + " ".join(f"{e['role']}/{e['member']} {e['pooled']['mean']:+.3f}" for e in loc.get(mm, [])) for mm in sorted(loc)), flush=True)
 
-        def val(mm, role, member, stat):
-            e = next(x for x in loc[mm] if x["role"] == role and x["member"] == member)
+        def val(mm, role, member, stat, L=None):
+            e = next(x for x in (L or loc)[mm] if x["role"] == role and x["member"] == member)
             return e["pooled"]["mean" if stat == "S_ens" else "q95" if stat == "S_ens_q95" else "max"]
+        # fault runs (fix round 4): their device as it is (must stay within the bound: "not killed") and with a planted device fault (the
+        # fault run's dev and var8 exchanged consistently, as mutate.py qref_swap does: must exceed the bound: "detected")
+        locF = {}
+        if faults:
+            fprobe = dict(probe, fault_runs=faults, _control_of=probe["id"])
+            for planted in (False, True):
+                T, runs, lines = setup(mutate=plant_fault if planted else None)
+                vq, rq, wq = V.run_gate(fprobe, runs, dict(acc, _attempt_lines=lines, _out=os.path.join(T, "out"), _allow_mutated=True))
+                mq = re.search(r"report (\S+\.report\.json)", wq or "")
+                rpq = rq["report"] if rq else (mq.group(1) if mq else None)
+                locF[planted] = json.load(open(rpq)).get("localized", {}) if rpq else {}
+                shutil.rmtree(T)
+                print(f"    fault probe ({'planted device fault' if planted else 'fault runs as they are'}): {vq}; " + "; ".join(
+                    f"{mm}: " + " ".join(f"{e['role']}/{e['member']} mean {e['pooled']['mean']:+.3f} max {e['pooled']['max']:+.3f}"
+                                         for e in locF[planted].get(mm, []) if e["role"] == QG.HROLE) for mm in sorted(locF[planted])), flush=True)
         for mm in sorted(loc):
             for st in ("S_ens", "S_ens_max", "S_ens_q95"):
                 d = val(mm, "main", "dev", st)
                 cmin = min(val(mm, r, x, st) for r, x in ctl_who)
-                if cmin > d + 1e-3:
-                    sep = (label, mset, mm, st, d, cmin)
+                lo, hi = d, cmin
+                if faults:
+                    try:
+                        lo = max(d, val(mm, QG.HROLE, "dev", st, locF[False]))
+                        hi = min(cmin, val(mm, QG.HROLE, "dev", st, locF[True]))
+                    except (KeyError, StopIteration):
+                        continue
+                if hi > lo + 1e-3:
+                    sep = (label, mset, mm, st, d, cmin, lo, hi)
                     break
             if sep:
                 break
@@ -390,13 +559,14 @@ def part_b(V, C, tmp, out):
     if sep is None:
         print("BAD qref no separable (measure, statistic) on this fixture: the PASS path cannot be shown (not a code defect; another fixture is needed)")
         out.append(("separable fixture", "exists", None, False))
-        return
-    label, mset, m, st, d, cmin = sep
+        return fix_label
+    label, mset, m, st, d, cmin, lo, hi = sep
     other = [x for x in (mains + [swaps[r] for r in mains] if swaps else mains) if x not in mset]
     MU = {"_allow_mutated": True}          # the qref_swap copies are mutated copies (allowed in controls only; here the self-check's cases)
-    b = (d + cmin) / 2
+    b = (lo + hi) / 2
     gP = variant([{"name": "sc", "measure": m, "statistic": st, "pool": "pooled", "bound": b}], runs_=mset)
-    print(f"    PASS-path spec on the {label}: {st}({m}) device {d:+.4f}, smallest control {cmin:+.4f}, bound {b:+.4f} (self-check only, no calibration)")
+    print(f"    PASS-path spec on the {label}: {st}({m}) device {d:+.4f}, smallest control {cmin:+.4f}, bound {b:+.4f} (self-check only, no calibration)"
+          + (f"; fault runs as they are / with the planted device fault: separation interval [{lo:+.4f}, {hi:+.4f}]" if faults else ""))
     vP, rP, _w = case("separable spec (bound between device and controls)", "PASS", gP, a=MU)
     DEVFAIL = re.compile(r"device [+-][0-9]+\.[0-9]+ > bound [+-][0-9]+\.[0-9]+")
     case("bound below the device value", "FAIL", variant([{"name": "sc", "measure": m, "statistic": st, "pool": "pooled", "bound": d - 0.05}], runs_=mset),
@@ -445,6 +615,88 @@ def part_b(V, C, tmp, out):
     else:
         print("BAD qref the fixture has no qref_swap control: the swapped-copy cases cannot run")
         out.append(("swap control present", "yes", None, False))
+    if faults:
+        # the fault control (fix round 4, manager decision 2026-11-02): a detection only through the fault runs' device above a bound
+        gF = dict(gP, fault_runs=faults, _control_of=gP["id"])
+        FDET = re.compile(r"^control detection: gate sc: fault runs' device \S+ pooled [+-][0-9]+\.[0-9]+ > bound [+-][0-9]+\.[0-9]+")
+        f1 = faults[0]
+        r1 = mset[0]
+        case("fault control: planted device fault (detection)", "FAIL", gF, mutate=plant_fault, why=FDET, a=MU)
+        gF2 = dict(variant([{"name": "sc", "measure": m, "statistic": st, "pool": "pooled", "bound": b},
+                            {"name": "nc", "measure": m, "statistic": st, "pool": "pooled", "bound": 50.0}], runs_=mset), fault_runs=faults,
+                   _control_of=gP["id"])
+        case("fault control: planted fault exceeds one of two gates (detection)", "FAIL", gF2, mutate=plant_fault, why=FDET, a=MU)
+        vN, rN, _wN = case("fault control: fault runs' device within the bound (not killed)", "PASS", gF, a=MU)
+        okN = isinstance(rN, dict) and rN.get("fault_detected") is False and "fault not killed" in (rN.get("note") or "")
+        print(f"{'ok ' if okN else 'BAD'} qref {'  ... the not-killed result says so (fault_detected false)':58s} {(rN or {}).get('note', '')[:160]}")
+        out.append(("fault not killed noted", True, okN, okN))
+        case("fault variables in a main run's recorded env (restamped)", "INPUT_ERROR", gP,
+             mutate=prov_env(r1, "ALF_GPU_FAULT_TAU", "eps:1e-3"), why="ALF_GPU")
+        acc_mf = {"runs": dict(acc["runs"], **{r1: dict(acc["runs"][r1], env=acc["runs"][r1]["env"] + ["ALF_GPU_FAULT_TAU=eps:1e-3"])})}
+        case("fault variables declared and recorded in a main run (restamped)", "INPUT_ERROR", gP,
+             mutate=lambda runs: [prov_env(r1, "ALF_GPU_FAULT_TAU", "eps:1e-3")(runs),
+                                  jedit_r(r1, "provenance.json", lambda p: p.update(extra_env=p["extra_env"] + ["ALF_GPU_FAULT_TAU=eps:1e-3"]))(runs)],
+             why="main run with fault variables", a=dict(MU, **acc_mf))
+
+        def other_binary(runs):
+            pj = os.path.join(runs, f1, "provenance.json")
+            p = json.load(open(pj))
+            p["binary_sha256"] = p["build"]["binary_sha256"] = "9" * 64
+            json.dump(p, open(pj, "w"), indent=1)
+            bp = os.path.join(runs, f1, "qproc", "provenance.json")
+            d_ = json.load(open(bp))
+            d_["binary_sha256"] = "9" * 64
+            json.dump(d_, open(bp, "w"), indent=1)
+            sp_ = os.path.join(runs, f1, "qproc", "stamp.txt")
+            ls = open(sp_).read().splitlines()
+            ls[0] = "binary " + "9" * 64
+            open(sp_, "w").write("\n".join(ls) + "\n")
+        case("fault run on another binary (consistent records, restamped)", "INPUT_ERROR", gF, mutate=other_binary, why="on another ALF binary", a=MU)
+        case("fault run crashed (exit code 1, restamped)", "INPUT_ERROR", gF, mutate=jedit_r(f1, "provenance.json", lambda p: p.update(exit_code=1)),
+             why="exit code 1", a=MU)
+        case("fault run directory missing", "INPUT_ERROR", gF, mutate=lambda runs: shutil.rmtree(os.path.join(runs, f1)), why="missing", a=MU)
+        case("fault run not processed (qproc/ missing, restamped)", "INPUT_ERROR", gF,
+             mutate=lambda runs: shutil.rmtree(os.path.join(runs, f1, "qproc")), why="no qproc/", a=MU)
+        case("fault run marked as a mutated copy (restamped)", "INPUT_ERROR", gF, mutate=jedit_r(f1, "provenance.json", lambda p: p.update(mutated="x")),
+             why="not a mutated copy", a=MU)
+        case("fault run: extra ALF_GPU_TAUSWAP in the recorded env (restamped)", "INPUT_ERROR", gF, mutate=prov_env(f1, "ALF_GPU_TAUSWAP", "8"),
+             why="ALF_GPU", a=MU)
+        fdecl = acc["runs"][f1]
+        case("fault run: declared env with another fault size than recorded", "INPUT_ERROR", gF, why="differs from the declared",
+             a=dict(MU, runs=dict(acc["runs"], **{f1: dict(fdecl, env=[x if not x.startswith("ALF_GPU_FAULT_TAU=") else "ALF_GPU_FAULT_TAU=eps:7"
+                                                                       for x in fdecl["env"]])})))
+        case("fault run: declared without FAULT_TAU (a main env)", "INPUT_ERROR", gF, why="needs ALF_GPU_FAULT_TAU",
+             mutate=lambda runs: [jedit_r(f1, "provenance.json", lambda p: (p.update(extra_env=[x for x in p["extra_env"] if not x.startswith("ALF_GPU_FAULT")]),
+                                                                            [p["env"].pop(k) for k in list(p["env"]) if k.startswith("ALF_GPU_FAULT")]))(runs)],
+             a=dict(MU, runs=dict(acc["runs"], **{f1: dict(fdecl, env=[x for x in fdecl["env"] if not x.startswith("ALF_GPU_FAULT")])})))
+        rec = acc["_seeds_record"]
+        fkey = f"{fdecl['seeds']}/{fdecl['config']}"
+        case("fault run without the driver's seeds record", "INPUT_ERROR", gF, why="no seeds record", a=dict(MU, _seeds_record=None))
+        case("fault run: its acc set missing from the seeds record", "INPUT_ERROR", gF, why="not an acceptance set",
+             a=dict(MU, _seeds_record={k: v for k, v in rec.items() if k != fkey}))
+        case("fault run: record entry = the committed dev seeds", "INPUT_ERROR", gF, why="committed dev seeds",
+             a=dict(MU, _seeds_record=dict(rec, **{f"dev/{fdecl['config']}": rec[fkey]})))
+        case("fault run: record entry = another acc set's", "INPUT_ERROR", gF, why="same hash as",
+             a=dict(MU, _seeds_record=dict(rec, **{f"acc99/{fdecl['config']}": rec[fkey]})))
+        case("fault control with gate timeout 0.5 s (hang guard)", "INPUT_ERROR", gF, why="did not finish within", a=dict(MU, qref_gate_timeout_s=0.5))
+        ev = V.evaluate
+        for planted, want_ok in ((True, True), (False, False)):
+            T, runs, lines = setup(mutate=plant_fault if planted else None)
+            accF = dict(acc, gates=[gP], controls=[{"id": "c_fault", "like": gP["id"], "replace": {"fault_runs": faults}, "expect": "FAIL"}],
+                        _attempt_lines=lines, _out=os.path.join(T, "out"), _status="DRAFT selfcheck", blocked=[], **MU)
+            e = ev(accF, runs)
+            c0 = e["controls"][0]
+            okF = e["gates"][0]["verdict"] == "PASS" and c0["as_expected"] is want_ok and c0["outcome"] == ("FAIL" if planted else "PASS") \
+                and (FDET.search(c0["reason"] or "") is not None if planted else c0["reason"] is None)
+            nm = "evaluate(): fault control, planted fault: FAIL as expected" if planted else "evaluate(): fault control not killed: PASS, not as expected"
+            print(f"{'ok ' if okF else 'BAD'} qref {nm:58s} got {e['gates'][0]['verdict']} / {c0['outcome']} as_expected {c0['as_expected']} | "
+                  f"{(c0['reason'] or '')[:140]}" + ("" if okF else f": {e['gates'][0]['reason']}"), flush=True)
+            out.append((nm, want_ok, c0["as_expected"], okF))
+            shutil.rmtree(T)
+    else:
+        print("BAD qref the fixture has no fault control (fault_runs): the fault-run cases cannot run")
+        out.append(("fault control present", "yes", None, False))
+    case("main gate with gate timeout 0.5 s (hang guard)", "INPUT_ERROR", gP, why="did not finish within", a=dict(MU, qref_gate_timeout_s=0.5))
     r1 = mset[0]
 
     def swap_text(line):
@@ -486,13 +738,6 @@ def part_b(V, C, tmp, out):
     case("changed header (nfe) in a line (restamped)", "INPUT_ERROR", gP,
          mutate=edit_line(r1, "deleted", lambda l: re.sub(r" nfe ([0-9]+) ", lambda x: " nfe %d " % (3 - int(x.group(1))), l, count=1)), why="header")
 
-    def prov_env(rid, k, v):
-        def mm(runs):
-            pj = os.path.join(runs, rid, "provenance.json")
-            p = json.load(open(pj))
-            p["env"][k] = v
-            json.dump(p, open(pj, "w"), indent=1)
-        return mm
     case("extra ALF_GPU_TAUSWAP in the recorded env (restamped)", "INPUT_ERROR", gP, mutate=prov_env(r1, "ALF_GPU_TAUSWAP", "8"), why="ALF_GPU")
     case("ALF_LA_TEST_X in the recorded env (restamped)", "INPUT_ERROR", gP, mutate=prov_env(r1, "ALF_LA_TEST_X", "1"), why="undeclared debug")
     case("ALFSH_X in the recorded env (restamped)", "INPUT_ERROR", gP, mutate=prov_env(r1, "ALFSH_X", "1"), why="undeclared debug")
@@ -591,6 +836,14 @@ def part_b(V, C, tmp, out):
     case("@harness seeds without the driver's seeds record", "INPUT_ERROR", gP, a={"_seeds_record": None}, why="no seeds record")
     case("@harness seeds, frozen file, a main run on dev seeds", "INPUT_ERROR", gP,
          a={"_status": "", "runs": dict(acc["runs"], **{r1: dict(acc["runs"][r1], seeds="dev1")})}, why="outside a DRAFT")
+    # fix round 4: acceptance seeds checked against the driver's seeds record, not by name
+    k1 = f"{acc['runs'][r1]['seeds']}/{acc['runs'][r1]['config']}"
+    case("@harness seeds, frozen file, a main run's acc set not in the record", "INPUT_ERROR", gP,
+         a={"_status": "", "_seeds_record": {k: v for k, v in acc["_seeds_record"].items() if k != k1}}, why="not an acceptance set")
+    case("@harness seeds, frozen file, record entry = the committed dev seeds", "INPUT_ERROR", gP,
+         a={"_status": "", "_seeds_record": dict(acc["_seeds_record"], **{f"dev/{acc['runs'][r1]['config']}": acc["_seeds_record"][k1]})},
+         why="committed dev seeds")
+    case("@harness seeds, frozen file, acc sets of the record (PASS)", "PASS", gP, a=dict(MU, _status=""))
     sp = copy.deepcopy(gP["spec"]); sp["parameters_sha256"] = rP["filled"]["parameters_sha256"] if rP else "0" * 64
     case("concrete parameters_sha256 = the runs' (frozen-file form)", "PASS", with_sha(dict(gP, spec=sp)), a=MU)
     sp2 = copy.deepcopy(sp); sp2["parameters_sha256"] = "1" * 64
@@ -605,6 +858,7 @@ def part_b(V, C, tmp, out):
     case("NEO_CACHE_PERSISTENT=0 recorded, not pinned (restamped)", "INPUT_ERROR", gP, mutate=prov_env(r1, "NEO_CACHE_PERSISTENT", "0"), why="cannot see",
          a=MU)
     print(f"    part B: {n[0]} case directories, {time.time() - t0:.0f} s")
+    return fix_label
 
 
 def selfcheck(V, fixture=None):
@@ -612,13 +866,13 @@ def selfcheck(V, fixture=None):
     tmp = V.tmpdir()
     out = []
     part_a(V, tmp, out)
-    ran = False
+    ran, label = False, None
     if fixture:
-        part_b(V, os.path.abspath(fixture), tmp, out)
+        label = part_b(V, os.path.abspath(fixture), tmp, out)
         ran = True
     else:
         print("    qref part B (cases against the real 207-2 gate) NOT RUN: no --qref-fixture")
     shutil.rmtree(tmp)
     bad = sum(1 for x in out if not x[3])
-    print(f"qref self-check: {len(out)} cases, {bad} wrong ({time.time() - t0:.0f} s)")
-    return bad, ran
+    print(f"qref self-check: {len(out)} cases, {bad} wrong ({time.time() - t0:.0f} s)" + (f"; {label}" if label else ""))
+    return bad, ran, label

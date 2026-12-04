@@ -4,7 +4,7 @@
  "candidate_sha": "self",
  "base_sha": "bbbbbbbbbbbb",
  "created": "2026-11-01",
- "_status": "DRAFT: TEST ONLY (dry run of the QREF harness support of ticket 207-5, second round), not an acceptance file: the bound 0.15 is a placeholder fixed before the run (207-3 calibrates); dev seeds only (--who agent); tools_sha256 pins the scripts of the shipped state.",
+ "_status": "DRAFT: TEST ONLY (dry run of the QREF harness support of ticket 207-5, fix round 4), not an acceptance file: the bound is a dry-run bound fixed before the run from the round-3 dev fixture on the same dev seeds (not a calibration, 207-3/207-6 calibrate); dev seeds only (--who agent); tools_sha256 pins the scripts of the shipped state.",
  "approvals": [],
  "machine": "nividia",
  "gpu_exclusive": true,
@@ -122,6 +122,35 @@
     "ALF_GPU_TAUDIAG_QREF=3",
     "ALF_GPU_TAUDIAG_FROM=11",
     "ALF_GPU_TAU_NS=0"
+   ],
+   "allow_debug": true,
+   "active_lines": [
+    "GPU path (gpu_state): ACTIVE",
+    "GPU update path (ticket 205): ACTIVE",
+    "GPU stabilization (206): ACTIVE",
+    "GPU tau pass (207): ACTIVE",
+    "GPU build: git none backend CUDA"
+   ],
+   "qref": {
+    "path": "def",
+    "qs": 20,
+    "nul": "0,4,100004,1,100001,2,1608,4808,5,100005",
+    "hostin": 0,
+    "keep": 39
+   }
+  },
+  "q_f1": {
+   "build": "nv_def_pp",
+   "config": "hub6x6_qdry",
+   "seeds": "acc4",
+   "env": [
+    "ALF_GPU_DEBUG=1",
+    "ALF_GPU_TAUDIAG_QHOST=1",
+    "ALF_GPU_TAUDIAG_QVAR=8",
+    "ALF_GPU_TAUDIAG_QREF=3",
+    "ALF_GPU_TAUDIAG_FROM=11",
+    "ALF_GPU_FAULT_TAU=eps:1e-3",
+    "ALF_GPU_FAULT_TAU_AT=2:1"
    ],
    "allow_debug": true,
    "active_lines": [
@@ -312,9 +341,9 @@
      {
       "name": "acc_pTT",
       "measure": "pTT",
-      "statistic": "S_ens",
+      "statistic": "S_ens_max",
       "pool": "pooled",
-      "bound": 0.15
+      "bound": 0.4887
      }
     ],
     "controls": [
@@ -332,7 +361,7 @@
      }
     ]
    },
-   "spec_template_sha256": "b35675e49837c31acc03f1cc5f653a87a407b8457f444e7e328e0a1f6bb78ed3",
+   "spec_template_sha256": "fffefba642ce69cc6a58ec31de38e329d88e8e51d57081028f4822c5e9e4040f",
    "runs": [
     "q_m1",
     "q_m2"
@@ -351,7 +380,7 @@
     "t207_d5_build.sh": "700dcc8d16b7b00b46df2e5f004af54762fc1b2974405fdc6b9c3b112842d27c",
     "t207_d5_qbuild.sh": "486efc7eb4750ec09baa959fa0b1812833352d3e55e2343ee37a54ffc9da92ef"
    },
-   "_reason": "dry run: placeholder bound 0.15 on S_ens(pTT) pooled (not calibrated; 207-3); 6x6 beta 4, 4 bins x 10 sweeps, FROM 11, stride 3, KEEP 39: 80 dumps per run, 60 with B, 3 kept (gcd(39, 8) = 1)"
+   "_reason": "dry run: bound 0.4887 on S_ens_max(pTT) pooled, fixed before the run as the midpoint of the round-3 dev fixture numbers on the same dev seeds (device 0.4636, smallest control 0.5138; 207-5 log sc_final_devfix3_9467449f.txt), not a calibration (207-3 / 207-6); 6x6 beta 4, 4 bins x 10 sweeps, FROM 11, stride 3, KEEP 39: 80 dumps per run, 60 with B, 3 kept (gcd(39, 8) = 1)"
   },
   {
    "id": "qref_identity",
@@ -377,6 +406,17 @@
     ]
    },
    "expect": "FAIL"
+  },
+  {
+   "id": "c_qref_fault",
+   "like": "qref_def",
+   "replace": {
+    "fault_runs": [
+     "q_f1"
+    ]
+   },
+   "expect": "PASS",
+   "_reason": "fault-run control (fix round 4, manager decision 2026-11-02) run end to end on a tree without 207-3's production output fault: here ALF_GPU_FAULT_TAU=eps:<x> acts only in the ALF_GPU_SELFTEST=4 comparison (Prog/gpu_tau_mod.F90 rel_diff_f) and ALF_GPU_FAULT_TAU_AT is not read, so the fault run's device output is a clean device's: the control must come out PASS (not killed, never a detection). The detected case is planted by the self-check (qref_selfcheck.plant_fault). In a frozen file a fault control expects FAIL (lint)."
   },
   {
    "id": "c_identity_mutated",
