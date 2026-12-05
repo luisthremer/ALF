@@ -13,6 +13,9 @@
 # throughput per node for independent Monte Carlo chains), i.e. NtaskPnode = 8 * NrankPtile.
 # A rank must not be pinned to a single core: the GPU runtime starts helper threads (one core made it ~6x slower).
 #
+# Acceleration settings (update scheme, N_delay): copy the machine file Accel_SuperMUC-NG-Phase2 of this folder into the run directory
+# and set Accel_file = "Accel_SuperMUC-NG-Phase2" in &VAR_QMC of the parameters file.
+#
 #SBATCH --job-name ##NAME##
 #SBATCH --output=out.%j.log
 #SBATCH --error=err.%j.log

@@ -18,7 +18,7 @@ usage: walker_gate.py <repo> <noMPI ALF.out> <workdir> [--mpi-exe ALF.out --mpie
 """
 import argparse, filecmp, os, re, shutil, sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../Lowrank.tests"))
-from compare_schemes import make_text, prepare, execute, restart_files, set_parameter  # noqa: E402
+from compare_schemes import make_text, prepare, execute, restart_files, set_parameter, with_scheme  # noqa: E402
 import json  # noqa: E402
 
 SCENARIOS = ["Hubbard_N_Leg_Ladder", "Hubbard_PAM_1", "Kondo", "LRC", "tV", "Z2_Matter", "Spin_Peierls",
@@ -86,7 +86,7 @@ def main():
         model, pars = d[name]
         text, missing = make_text(template, pars, 2, None)
         if name == "Hubbard_Bilayer":  # also the low-rank scheme (fixed N_delay: the timed choice is not reproducible)
-            text = text.replace("&VAR_QMC", '&VAR_QMC\nSequential_scheme = "submatrix"\nN_delay = 3', 1)
+            text = with_scheme(text, "submatrix", 3)
         if missing:
             print("SKIP %-22s missing %s" % (name, missing)); continue
         base = os.path.join(a.work, name)

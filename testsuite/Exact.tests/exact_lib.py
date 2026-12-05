@@ -9,6 +9,12 @@ def run_alf(exe, start, edits, label, keep=False):
         shutil.copy(os.path.join(start, f), d)
     p = os.path.join(d, "parameters")
     t = open(p).read()
+    accel = {k: v for k, v in edits.items() if k in ("Sequential_scheme", "N_delay")}   # acceleration file (ADR 0004)
+    edits = {k: v for k, v in edits.items() if k not in accel}
+    if accel:
+        edits["Accel_file"] = '"accel"'
+        with open(os.path.join(d, "accel"), "w") as f:
+            f.write("&ACCEL\n" + "".join("%s = %s\n" % kv for kv in accel.items()) + "/\n")
     for k, v in edits.items():
         t, n = re.subn(r"(?mi)^(%s\s*=\s*)[^\s!]+" % re.escape(k), r"\g<1>%s" % v, t)
         if n == 0:   # key of &VAR_QMC that the Start file does not list

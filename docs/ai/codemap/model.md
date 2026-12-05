@@ -160,11 +160,11 @@ Since ticket #6 the sources sit in role folders: `common/` (`runtime_error_mod`,
 | `files_mod.F90` | `Files_mod` | `File_i(file,i)`, `File_add(file,file1)`, `str_to_upper(s)` |
 | `alf_hdf5_mod.F90` | `alf_hdf5` | HDF5 helpers: `init_dset`, `append_dat`, `write_latt`, `write_attribute`, `read_attribute`, `test_attribute` |
 | `entanglement_mod.F90` | `entanglement_mod` | Rényi entropy / mutual information over replicas: `Init_Entanglement_replicas(Group_Comm)` :61, `Calc_Renyi_Ent`, `Calc_Mutual_Inf` (header @brief is a stale copy) |
-| `errors_mod.F90` | `ERRORS` | jackknife/bin error analysis: `ERRCALC`, `ERRCALCJ`, `COV`, `COV_ERR`, `INTERGRATE(_F)` |
-| `fourier_mod.F90` | `Fourier` | Matsubara ↔ tau transforms (`Matz_tau*`, `Tau_Matz*`, splines) |
-| `maxent_mod.F90`, `maxent_stoch_mod.F90` | `MaxEnt_mod`, `MaxEnt_stoch_mod` | classic and stochastic analytic continuation |
-| `histograms_mod.F90`, `histograms_v2_mod.F90` | `Histograms(_v2)` | histograms (v2 on a log mesh) |
-| `log_mesh_mod.F90` | `Log_Mesh` | `Make_log_mesh`, `Lookup_log_mesh`, `Inter_log_mesh` |
+| `Analysis/jackknife/errors_mod.F90` | `ERRORS` | jackknife/bin error analysis: `ERRCALC`, `ERRCALCJ`, `COV`, `COV_ERR`, `INTERGRATE(_F)` |
+| `Analysis/maxent/fourier_mod.F90` | `Fourier` | Matsubara ↔ tau transforms (`Matz_tau*`, `Tau_Matz*`, splines) |
+| `Analysis/maxent/maxent_mod.F90`, `maxent_stoch_mod.F90` | `MaxEnt_mod`, `MaxEnt_stoch_mod` | classic and stochastic analytic continuation |
+| `Analysis/maxent/histograms_mod.F90`, `histograms_v2_mod.F90` | `Histograms(_v2)` | histograms (v2 on a log mesh) |
+| `Analysis/maxent/log_mesh_mod.F90` | `Log_Mesh` | `Make_log_mesh`, `Lookup_log_mesh`, `Inter_log_mesh` |
 | `check_omp_num_threads_mod.F90` | `check_omp_num_threads_mod` | `check_omp_num_threads()` |
 | `iso8601_datetime_mod.F90` | `iso8601_datetime_mod` | `iso8601_datetime()` timestamp string |
 `Libraries/linalg/qrref/`: reference LAPACK QR sources (built by `Libraries/libqrref/Makefile`) (`zgeqrf`, `zungqr`, `zlarf*`, ...). There is no module named `mat_mod`; linear algebra lives in `linalg_mod`, `MyMats`, `mat_subroutines`.

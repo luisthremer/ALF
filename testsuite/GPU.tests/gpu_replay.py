@@ -82,6 +82,8 @@ def prepare(d, start, edits, groups):
         t = os.path.join(d, "Temp_%d" % k)
         os.makedirs(t)
         shutil.copy(os.path.join(d, "parameters"), t)
+        if os.path.exists(os.path.join(d, "accel")):   # PARALLEL_PARAMS reads it next to Temp_<k>/parameters
+            shutil.copy(os.path.join(d, "accel"), t)
         # replicas: ham_U = 4 - 0.5 k (as docs/ai/phase2/p26_runs/tempering)
         p = os.path.join(t, "parameters")
         txt = re.sub(r"(?mi)^(ham_U\s*=\s*)[^\s!]+", r"\g<1>%.1fd0" % (4.0 - 0.5 * k), open(p).read())

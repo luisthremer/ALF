@@ -8,3 +8,5 @@ add_test(NAME main-calls-only COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOUR
 add_test(NAME platform-blocks COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/platform_blocks.py)
 # Library dependency direction: common <- linalg <- accelerate (ticket luisthremer/ALF#6)
 add_test(NAME library-layers COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/library_layers_test.py)
+# Every declared acceleration setting is read by some variant (ticket luisthremer/ALF#15, ADR 0004)
+add_test(NAME accel-settings-read COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/accel_settings_test.py)

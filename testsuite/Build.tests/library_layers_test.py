@@ -53,6 +53,27 @@ class LibraryLayers(unittest.TestCase):
         write(self.root, "Analysis/prog.F90", "program p\n  use vendor_mod\nend program p\n")
         self.assertEqual(len(chk.violations(self.root)), 1)
 
+    def test_analysis_using_parallel_or_simulation_fails(self):
+        write(self.root, "Libraries/parallel/par_mod.F90", "module par_mod\nend module par_mod\n")
+        write(self.root, "Prog/montecarlo/sim_mod.F90", "module sim_mod\nend module sim_mod\n")
+        write(self.root, "Analysis/jackknife/p.F90", "program p\n  use par_mod\n  use sim_mod, only: x\nend program p\n")
+        self.assertEqual(len(chk.violations(self.root)), 2)
+
+    def test_analysis_may_use_common_io_lattice_linalg_and_itself(self):
+        write(self.root, "Libraries/linalg/la_mod.F90", "module la_mod\nend module la_mod\n")
+        write(self.root, "Libraries/io/io_mod.F90", "module io_mod\nend module io_mod\n")
+        write(self.root, "Libraries/lattice/lat_mod.F90", "module lat_mod\nend module lat_mod\n")
+        write(self.root, "Analysis/maxent/m_mod.F90", "module m_mod\n  use err_mod\nend module m_mod\n")
+        write(self.root, "Analysis/jackknife/p.F90",
+              "program p\n  use la_mod\n  use io_mod\n  use lat_mod\n  use m_mod\n  use hdf5\nend program p\n")
+        self.assertEqual(chk.violations(self.root), [])
+
+    def test_analysis_listed_exceptions_are_allowed(self):
+        write(self.root, "Libraries/parallel/par_mod.F90", "module check_omp_num_threads_mod\nend module check_omp_num_threads_mod\n")
+        write(self.root, "Prog/model/lat_mod.F90", "module predefined_lattices\nend module predefined_lattices\n")
+        write(self.root, "Analysis/p.F90", "program p\n  use check_omp_num_threads_mod\n  use Predefined_Lattices, only: x\nend program p\n")
+        self.assertEqual(chk.violations(self.root), [])
+
     def test_vendor_source_outside_backends_fails(self):
         write(self.root, "Libraries/linalg/kernel.cu")
         write(self.root, "Libraries/Modules/shim.cpp")

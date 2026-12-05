@@ -19,6 +19,9 @@
 #
 # For single node jobs, the number of cores is ##NtaskPnode## * ##Nthreads##.
 #
+# Acceleration settings (update scheme, N_delay): copy the machine file Accel_Helma of this folder into the run directory
+# and set Accel_file = "Accel_Helma" in &VAR_QMC of the parameters file.
+#
 #SBATCH --job-name ##NAME##
 #SBATCH --output=out.%j.log
 #SBATCH --error=err.%j.log
