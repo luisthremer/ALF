@@ -2,6 +2,7 @@
 
 Set-up of a run: reading parameters and seeds, building the model and the update schemes, writing the info file.
 
+- `qmc_init_mod.F90`: `QMC_init` and `QMC_finalize`: everything before the first bin (MPI, RUNNING lock, parameter-set groups, info file, the set-up calls in order) and after the last one (clean-up).
 - `qmc_setup_mod.F90`: Sets up the model, fields and update schemes, and writes the info file.
 - `QMC_runtime_var_mod.F90`: Run-time parameters (namelists VAR_QMC, VAR_TEMP): defaults, reading, broadcast, get/set, lock.
 - `Set_random_mod.F90`: Reads the seed file and hands one random-number seed to each MPI rank.
