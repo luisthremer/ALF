@@ -38,7 +38,7 @@ Cases: Mz-Hubbard (N_FL = 2) standard / delayed / submatrix with N_delay = 4, Lt
 delayed, small, odd and large Nwrap (2, 7, 25, 50 of Ltrot = 50), timed N_delay = -1 (refused).  The run of the build is Ltau = 1
 (time-displaced Green function: udvst exported to the host TAU_M) unless the case sets Ltau = 0.  .h5 files are compared with h5diff
 if it is on the PATH, otherwise skipped with a note."""
-import argparse, filecmp, os, re, shutil, subprocess, sys
+import argparse, filecmp, glob, os, re, shutil, subprocess, sys
 
 TOL = 1.0e-11          # round-off of the device kernels: |x - y| / max(1, |y|) over all numbers of an output file
 PG_FACTOR = 100.0      # tolerance rule: x Precision Green mean of the CPU run
@@ -199,6 +199,31 @@ PHASE_MODES = (("cgr0", "0", "CGR phase: tracked reflector determinants (no LU)"
 
 ACCEL_KEYS = ("Sequential_scheme", "N_delay")   # keys of the acceleration file (ADR 0004), written to <d>/accel
 
+# Debug switches (ticket #17): the cases below still name them as the old environment variables; run() writes them to the debug
+# namelist <d>/debug (named by Debug_file in parameters), which only a debug build (--debug-build) reads. Other builds skip those cases.
+DEBUG_BUILD = False
+DEBUG_ENV = {"ALF_REPLAY": "replay", "ALF_CGR_FAULT": "cgr_fault", "ALF_GPU_SELFTEST": "gpu_selftest", "ALF_GPU_FAULT": "gpu_fault",
+             "ALF_GPU_FAULT_STAB": "gpu_fault_stab", "ALF_GPU_FAULT_TAU": "gpu_fault_tau", "ALF_GPU_NOUPDATE": "gpu_noupdate",
+             "ALF_GPU_NOOBS": "gpu_noobs", "ALF_GPU_VXB_DBG": "gpu_vxb_dbg", "ALF_GPU_UPROF": "gpu_uprof"}
+
+
+def needs_debug(env):
+    """True if env (the old-style environment of a run) holds anything but ALF_GPU_DISABLE: a debug build is needed"""
+    return any(k != "ALF_GPU_DISABLE" for k in env)
+
+
+def debug_namelist(env):
+    """(namelist text, env without the switches that moved into it)"""
+    rest, lines = {}, []
+    for k, v in env.items():
+        if k in DEBUG_ENV:
+            lines.append('%s = "%s"\n' % (DEBUG_ENV[k], v))
+        elif k in ("ALF_GPU_CGR_LU", "ALF_CGR_LU") and v == "2":
+            lines.append("cgr_phase_check = .true.\n")
+        elif k != "ALF_GPU_DEBUG":
+            rest[k] = v
+    return "&DEBUG\n" + "".join(lines) + "/\n", rest
+
 
 def prepare(d, start, edits):
     if os.path.exists(d):
@@ -210,6 +235,10 @@ def prepare(d, start, edits):
         edits["Accel_file"] = '"accel"'
         with open(os.path.join(d, "accel"), "w") as f:
             f.write("&ACCEL\n" + "".join("%s = %s\n" % kv for kv in accel.items()) + "/\n")
+    if DEBUG_BUILD:
+        edits["Debug_file"] = '"debug"'
+        with open(os.path.join(d, "debug"), "w") as f:
+            f.write("&DEBUG\n/\n")
     for f in ("parameters", "seeds"):
         shutil.copy(os.path.join(start, f), os.path.join(d, f))
     p = os.path.join(d, "parameters")
@@ -233,7 +262,14 @@ def run(exe, d, env_extra, mpiexec):
     env = dict(os.environ, OMP_NUM_THREADS="1")
     for k in [k for k in env if k.startswith("ALF_GPU_") or k.startswith("ALF_LA_TEST_")]:
         del env[k]
-    env.update(env_extra)
+    text, rest = debug_namelist(env_extra)
+    if DEBUG_BUILD:
+        for t in [d] + sorted(glob.glob(os.path.join(d, "Temp_*"))):       # next to every parameters file
+            with open(os.path.join(t, "debug"), "w") as f:
+                f.write(text)
+    elif text != "&DEBUG\n/\n":
+        sys.exit("a debug switch %s needs a debug build" % sorted(env_extra))
+    env.update(rest)
     cmd = (mpiexec.split() + [exe]) if mpiexec else [exe]
     with open(os.path.join(d, "stdout"), "w") as out:
         rc = subprocess.call(cmd, cwd=d, env=env, stdout=out, stderr=subprocess.STDOUT)
@@ -241,7 +277,7 @@ def run(exe, d, env_extra, mpiexec):
 
 
 def files(d):
-    return [f for f in sorted(os.listdir(d)) if f not in ("info", "info_git", "stdout", "accel") and not os.path.isdir(os.path.join(d, f))]
+    return [f for f in sorted(os.listdir(d)) if f not in ("info", "info_git", "stdout", "accel", "debug") and not os.path.isdir(os.path.join(d, f))]
 
 
 def numdiff(fa, fb):
@@ -335,16 +371,22 @@ def main():
     ap.add_argument("--ref-exe", default=None)
     ap.add_argument("--mpiexec", default="")
     ap.add_argument("--only", default=None, help="run only the cases whose label matches this regular expression")
+    ap.add_argument("--debug-build", action="store_true", help="the binary is a debug build (configure.sh DEBUG): runs the debug cases")
     a = ap.parse_args()
+    global DEBUG_BUILD
+    DEBUG_BUILD = a.debug_build
     fail = 0
     for label, edits, env, expect in CASES:
         if a.only and not re.search(a.only, label):
             continue
+        if not DEBUG_BUILD and (needs_debug(env) or label in NOOBS_CASES or label in HOSTFT_CASES):
+            print("%-16s skipped: needs a debug build" % label)
+            continue
         dirs = {}
         runs = {"active": (a.exe, env), "disabled": (a.exe, {"ALF_GPU_DISABLE": "1"})}
-        if label in NOOBS_CASES:
+        if label in NOOBS_CASES and DEBUG_BUILD:
             runs["noobs"] = (a.exe, dict(env, ALF_GPU_DEBUG="1", ALF_GPU_NOOBS="1"))
-        if label in HOSTFT_CASES:
+        if label in HOSTFT_CASES and DEBUG_BUILD:
             runs["hostft"] = (a.exe, dict(env, ALF_GPU_DEBUG="1", ALF_GPU_HOSTFT="1"))
         if a.ref_exe:
             runs["none"] = (a.ref_exe, {})
@@ -507,7 +549,7 @@ def main():
             for b in badf:
                 print("    not within the rules: " + b)
             fail += not okf
-        if label in PHASE_CASES:
+        if label in PHASE_CASES and DEBUG_BUILD:
             pdirs = {}
             for lab, m, text in PHASE_MODES:
                 pdirs[lab] = os.path.join(a.work, label, lab)

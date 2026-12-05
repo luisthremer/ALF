@@ -35,8 +35,8 @@
 !> @brief
 !> Record and replay of the Metropolis decisions of a run (replay test, seam S2).
 !> @details
-!> Switch: environment variable ALF_REPLAY = "record" | "replay", read at the first decision (temporary: ticket #17 moves it
-!> to the debug namelist).  Unset: replay_mode = 0 and the callers skip this module (one integer test per decision).
+!> Switch: `replay = "record" | "replay"` of the debug namelist (debug build only, ticket #17), read at the first decision.
+!> Unset (and in every production build): replay_mode = 0 and the callers skip this module (one integer test per decision).
 !> Every decision site draws its random number r as before and then, if replay_mode /= 0, calls
 !>   Replay_decision(site, Weight, r)  before the test "Weight > r" (host and device paths with the weight on the host), or
 !>   Replay_force(site, r)             where the test runs on the device (vertex blocks: the weight is not on the host).
@@ -62,19 +62,19 @@ module replay_mod
 
 contains
 
-   !> Reads ALF_REPLAY and opens the files of the mode.
+   !> Reads `replay` of the debug namelist and opens the files of the mode.
    subroutine Replay_init()
       use iso_fortran_env, only: error_unit
       use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
       use comm_mod, only: comm_world_rank, comm_world_size
+      use debug_config_mod, only: Debug_get
       character(len=64) :: v, suffix
       integer :: st
 
-      call get_environment_variable('ALF_REPLAY', v, status=st)
       suffix = ''
       if (comm_world_size() > 1) write(suffix, '(A,I0)') '_', comm_world_rank()
       replay_mode = 0
-      if (st /= 0) return
+      if (.not. Debug_get('replay', v)) return     ! debug namelist (debug build only); the value is checked at start-up
       select case (trim(v))
       case ('record')
          replay_mode = 1
@@ -83,12 +83,12 @@ contains
          replay_mode = 2
          open(newunit=dec_unit, file='replay_decisions'//trim(suffix)//'.txt', status='old', action='read', iostat=st)
          if (st /= 0) then
-            write(error_unit,*) 'ALF_REPLAY=replay: no replay_decisions'//trim(suffix)//'.txt in the working directory'
+            write(error_unit,*) 'replay = replay: no replay_decisions'//trim(suffix)//'.txt in the working directory'
             call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
          endif
          open(newunit=chk_unit, file='replay_check'//trim(suffix)//'.txt', status='replace', action='write')
       case default
-         write(error_unit,*) 'ALF_REPLAY='//trim(v)//' invalid (record or replay)'
+         write(error_unit,*) 'replay = '//trim(v)//' invalid (record or replay)'
          call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
       end select
    end subroutine Replay_init
@@ -104,9 +104,9 @@ contains
       read(dec_unit, *, iostat=st) s, t, w
       if (st /= 0 .or. s /= site) then
          if (st /= 0) then
-            write(error_unit,'(A,I0)') 'ALF_REPLAY=replay: decisions out of sync, record file ended at a decision of site ', site
+            write(error_unit,'(A,I0)') 'replay = replay: decisions out of sync, record file ended at a decision of site ', site
          else
-            write(error_unit,'(A,I0,A,I0)') 'ALF_REPLAY=replay: decisions out of sync, record has site ', s, ', run is at site ', site
+            write(error_unit,'(A,I0,A,I0)') 'replay = replay: decisions out of sync, record has site ', s, ', run is at site ', site
          endif
          call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
       endif
@@ -140,7 +140,7 @@ contains
 
       if (replay_mode < 0) call Replay_init()
       if (replay_mode == 1) then
-         write(error_unit,*) 'ALF_REPLAY=record: the decisions are taken on the device here; record on the host (ALF_GPU_DISABLE=1)'
+         write(error_unit,*) 'replay = record: the decisions are taken on the device here; record on the host (ALF_GPU_DISABLE=1)'
          call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
       elseif (replay_mode == 2) then
          forced = next_toggle(site)

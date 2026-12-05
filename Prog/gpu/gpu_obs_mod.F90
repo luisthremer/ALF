@@ -149,15 +149,14 @@ Contains
     Logical :: Bulk
     Complex (Kind=Kind(0.d0)) :: Z
     Integer, Allocatable :: cnt(:,:)
-    Character (len=16) :: s
 #if defined(ALF_LA_ONEMKL)
+    Character (len=16) :: s
     Integer :: st_env
 #endif
 
     call gpu_obs_finalize()
     o_set = .true.; o_ok = .false.; o_active = .false.; o_tau = .false.
-    call get_environment_variable('ALF_GPU_NOOBS', s)
-    o_off = (trim(s) == '1')
+    o_off = gpu_env_is('ALF_GPU_NOOBS', '1')
     o_fault = gpu_env_is('ALF_GPU_FAULT', 'obs')
 #if defined(ALF_LA_ONEMKL)
     ! ALFSH_OBSCORR=1: the correlation sums as one SYCL work-group per output element (alfsb_corr, the SYCL port of the HIP

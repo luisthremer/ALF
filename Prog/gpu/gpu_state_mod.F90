@@ -134,6 +134,7 @@ Module gpu_state_mod
        &                     get_Propose_S0, get_Sequential_MALA, get_Global_MALA_moves, get_Global_tau_MALA_moves, &
        &                     get_N_Global_tau_MALA, get_ham_name, get_Ltau
   Use accel_config_mod, only: Accel_get_str, Accel_get_int
+  Use debug_config_mod, only: Debug_build, Debug_get, Debug_is
   Use Hop_mod, only: Hop_mod_mmthr, Hop_mod_mmthr_m1, Hop_mod_mmthl, Hop_mod_mmthlc, Hop_mod_mmthl_m1, Hop_mod_Symm, &
        &              Hop_mod_gpu_ncheck, Hop_mod_gpu_element, Hop_mod_gpu_td_element
   Use Mat_subroutines, only: ZDSLSYMM, ZSLHEMM
@@ -350,15 +351,47 @@ Contains
     name = env_reader
   End Function gpu_env_reader_name
 
-  !> .true. and the value if ALF_GPU_<name> (full name given) is set.
+  !> Key in the debug namelist of a switch that moved there (ticket #17), '' for one that is still an environment variable
+  !> (ALF_GPU_CGR_LU: only its value 2, the phase comparison, moved: key cgr_phase_check).
+  Function debug_key(name) result(key)
+    Implicit none
+    Character (len=*), intent(in) :: name
+    Character (len=16) :: key
+    Select case (trim(name))
+    Case ('ALF_GPU_SELFTEST');   key = 'gpu_selftest'
+    Case ('ALF_GPU_FAULT');      key = 'gpu_fault'
+    Case ('ALF_GPU_FAULT_STAB'); key = 'gpu_fault_stab'
+    Case ('ALF_GPU_FAULT_TAU');  key = 'gpu_fault_tau'
+    Case ('ALF_GPU_NOUPDATE');   key = 'gpu_noupdate'
+    Case ('ALF_GPU_NOOBS');      key = 'gpu_noobs'
+    Case ('ALF_GPU_VXB_DBG');    key = 'gpu_vxb_dbg'
+    Case ('ALF_GPU_UPROF');      key = 'gpu_uprof'
+    Case default;                key = ''
+    End select
+  End Function debug_key
+
+  !> .true. and the value if the switch \p name (full ALF_GPU_* name given) is set: in the debug namelist for the debug
+  !> switches, else in the environment.
   Logical Function gpu_env_get(name, val)
     Implicit none
     Character (len=*), intent(in)  :: name
     Character (len=*), intent(out) :: val
     Integer :: i
+    Character (len=16) :: key
     If (.not. env_read_done) Call gpu_env_read()
     gpu_env_get = .false.
     val = ''
+    key = debug_key(name)
+    If (len_trim(key) > 0) then
+       gpu_env_get = Debug_get(key, val)
+       Return
+    Endif
+    If (trim(name) == 'ALF_GPU_CGR_LU') then
+       If (Debug_is('cgr_phase_check', '.true.')) then
+          val = '2'; gpu_env_get = .true.
+          Return
+       Endif
+    Endif
     Do i = 1, env_n
        If (trim(env_name(i)) == trim(name)) then
           val = env_val(i); gpu_env_get = .true.; return
@@ -466,19 +499,16 @@ Contains
        Enddo
        Call env_say(line(1:ln))
     Endif
-    debug_run = .false.
-    Do i = 1, env_n
-       Select case (trim(env_name(i)))
-       Case ('ALF_GPU_SELFTEST', 'ALF_GPU_DEBUG'); if (trim(env_val(i)) /= '0') debug_run = .true.
-       End Select
-    Enddo
+    ! the debug switches live in the debug namelist (debug build only); the tuning switches still read from the
+    ! environment (they move to the acceleration file with ticket #18) are refused in a production build
+    debug_run = Debug_build()
     If (.not. debug_run) then
        Do i = 1, env_n
           Select case (trim(env_name(i)))
-          Case ('ALF_GPU_DISABLE', 'ALF_GPU_DEBUG')
+          Case ('ALF_GPU_DISABLE')
           Case default
              Call env_fail('GPU debug env refused: '//trim(env_name(i))// &
-                  & ' (production run; set ALF_GPU_DEBUG=1 for a debug run)')
+                  & ' (production build; a debug build reads it: source configure.sh ... DEBUG)')
           End Select
        Enddo
     Endif

@@ -2,7 +2,7 @@
 # shellcheck disable=SC2059
 # This script sets necessary environment variables for compiling ALF.
 # You need to source it prior to executing make.
-USAGE="usage 'source configure.sh MACHINE MODE STAB [HDF5] [Devel] [GPU=none|host|intel|nvidia|amd]'
+USAGE="usage 'source configure.sh MACHINE MODE STAB [HDF5] [Devel] [DEBUG] [GPU=none|host|intel|nvidia|amd]'
 
 Please choose one of the following MACHINEs:
  * GNU
@@ -30,6 +30,8 @@ Possible STABs are:
  * LOG (increases accessible scales, e.g. in beta or interaction strength by solving NaN issues)
 Further optional arguments: 
   Devel: Compile with additional flags for development and debugging
+  DEBUG: debug build (-DALF_DEBUG): reads the debug namelist (Debug_file in &VAR_QMC: fault injection, self-tests, traces,
+         profiling) and announces itself with a red banner. Not for production; without DEBUG a debug namelist is an error.
   HDF5: Compile with HDF5
   NO-INTERACTIVE: Do not ask for user confirmation during excution of this script
   GPU=none|host|intel|nvidia|amd: GPU target (default none = unchanged CPU build). GPU=host builds the GPU code path with
@@ -243,6 +245,7 @@ HDF5_ENABLED=""
 NO_INTERACTIVE=""
 NO_FALLBACK=""
 GPU_TARGET="none"
+DEBUG_BUILD=""
 
 while [ "$#" -gt "0" ]; do
   ARG="$(echo "$1" | tr '[:lower:]' '[:upper:]')"
@@ -271,6 +274,9 @@ while [ "$#" -gt "0" ]; do
       INTELOPTFLAGS="$INTELOPTFLAGS $INTELDEVFLAGS"
       INTELLLVMOPTFLAGS="$INTELLLVMOPTFLAGS $INTELLLVMDEVFLAGS"
       PGIOPTFLAGS="$PGIOPTFLAGS $PGIDEVFLAGS"
+    ;;
+    DEBUG)
+      DEBUG_BUILD="1"
     ;;
     NO-INTERACTIVE)
       NO_INTERACTIVE="1"
@@ -709,6 +715,12 @@ if [ "${HDF5_ENABLED}" = "1" ]; then
   ALF_FLAGS_MODULES="${ALF_FLAGS_MODULES} ${INC_HDF5} -DHDF5 -DHDF5_ZLIB"
   ALF_FLAGS_ANA="${ALF_FLAGS_ANA} ${INC_HDF5} -DHDF5 -DHDF5_ZLIB"
   ALF_FLAGS_PROG="${ALF_FLAGS_PROG} -DHDF5 -DHDF5_ZLIB"
+fi
+# Debug build: the debug namelist is read (Libraries/accelerate/config/debug_config_mod.F90); every library and Prog file sees the macro
+if [ "${DEBUG_BUILD}" = "1" ]; then
+  ALF_FLAGS_MODULES="${ALF_FLAGS_MODULES} -DALF_DEBUG"
+  ALF_FLAGS_PROG="${ALF_FLAGS_PROG} -DALF_DEBUG"
+  printf "\nDebug build: ${RED}DEBUG BUILD${NC} (-DALF_DEBUG), reads the debug namelist; not for production\n"
 fi
 # GPU target (GPU=none: nothing is changed; GPU=host: GPU code path on the host, no offload flags)
 case "$GPU_TARGET" in

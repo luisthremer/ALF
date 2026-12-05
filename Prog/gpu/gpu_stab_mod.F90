@@ -83,7 +83,7 @@
 !> st_det_ok record it; a CGR in a mode that uses the tracked phase stops with "untracked U in CGR" instead of a silent LU fallback.
 !> The device tau pass (gpu_tau_mod) only reads U.  A wrong det is silent in a model with a sign problem (the phase sign flips): hence
 !> the check mode and the fault control below.
-!> Check mode (debug runs, needs ALF_GPU_DEBUG=1): ALF_GPU_CGR_LU = 0 tracked, 1 LU, 2 both (the tracked phase is used and compared
+!> Check mode (debug build): ALF_GPU_CGR_LU = 0 tracked, 1 LU; cgr_phase_check in the debug namelist = both (the tracked phase is used and compared
 !> with the LU phase at every CGR; the number of comparisons and the largest difference are written to the info file at the end, a
 !> difference above 1e-8 stops the run).  The self-test runs in mode 2 whatever the default is.
 !>
@@ -182,7 +182,7 @@ Module gpu_stab_mod
   Logical, Save :: warn_once = .true.
   Integer, Save :: fault = 0                                                  ! 1 perm, 2 phase, 3 nan, 4 det (negative controls)
   ! source of the CGR determinant phase: 0 tracked det(U) (no LU), 1 LU of the RHS, 2 both (check: tracked used, compared with the LU).
-  ! CGR_PHASE_DEFAULT is the mode without ALF_GPU_CGR_LU (which needs ALF_GPU_DEBUG=1)
+  ! CGR_PHASE_DEFAULT is the mode without ALF_GPU_CGR_LU (a debug-build setting)
   Character (len=*), Parameter :: CGR_PHASE_DEFAULT = 'tracked'               ! 'lu' or 'tracked'
   Integer, Save :: cgr_mode = 1
   Integer, Save :: ph_ncmp = 0                                                 ! mode 2: CGR calls compared

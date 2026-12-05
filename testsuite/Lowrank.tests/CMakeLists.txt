@@ -111,11 +111,14 @@ if(Python3_FOUND)
                      ${CMAKE_CURRENT_BINARY_DIR}/walkers_gate_runs --scenarios Hubbard_N_Leg_Ladder,Hubbard_Bilayer)
     set_tests_properties(walkers-gate PROPERTIES TIMEOUT 900)
   endif()
-  # CGR determinant phase: tracked det(U) against the LU, ALF_CGR_LU = 0/1/2 and fault det (cgr_phase_e2e.py).
+  # CGR determinant phase: tracked det(U) against the LU, ALF_CGR_LU = 0/1, the debug-namelist comparison and fault det (cgr_phase_e2e.py).
   # STAB1/STAB2 keep their own LU in CGR: there mode 2 must compare nothing.
   set(CGR_PHASE_OPTIONS "")
   if("${FLAG_LIST}" MATCHES "-DSTAB[12]")
     set(CGR_PHASE_OPTIONS --no-tracked)
+  endif()
+  if("${FLAG_LIST}" MATCHES "-DALF_DEBUG")
+    list(APPEND CGR_PHASE_OPTIONS --debug-build)   # mode 2 and the fault control are debug-namelist switches
   endif()
   add_test(NAME cgr-phase-e2e
            COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/cgr_phase_e2e.py ${LOWRANK_COMPARE_MPI}

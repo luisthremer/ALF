@@ -59,10 +59,12 @@ module cgr1_mod
 
   contains
 
-      !> Allocates the work arrays of CGR for matrices of size N x N and reads ALF_CGR_LU, ALF_CGR_FAULT.
+      !> Allocates the work arrays of CGR and reads ALF_CGR_LU (0 tracked det(U), 1 LU) and, from the debug namelist,
+      !> cgr_phase_check (both, compared) and cgr_fault.
       SUBROUTINE CGR_work_alloc(N)
         Use iso_fortran_env, only: error_unit
         Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
+        Use debug_config_mod, only: Debug_is
         Integer, intent(in) :: N
         Character(len=64) :: v
         Integer :: st
@@ -72,29 +74,22 @@ module cgr1_mod
            select case (trim(v))
            case ('0'); cgr_phase_mode = 0
            case ('1'); cgr_phase_mode = 1
-           case ('2'); cgr_phase_mode = 2
            case default
-              write(error_unit,*) 'ALF_CGR_LU='//trim(v)//' invalid (0 tracked det(U), 1 LU, 2 both)'
+              write(error_unit,*) 'ALF_CGR_LU='//trim(v)//' invalid (0 tracked det(U), 1 LU; the comparison is cgr_phase_check in the debug namelist)'
               CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
            end select
         endif
-        call get_environment_variable('ALF_CGR_FAULT', v, status=st)
-        if (st == 0) then
-           if (trim(v) /= 'det') then
-              write(error_unit,*) 'ALF_CGR_FAULT='//trim(v)//' invalid (only det)'
-              CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
-           endif
-           cgr_fault_det = .true.
-        endif
+        if (Debug_is('cgr_phase_check', '.true.')) cgr_phase_mode = 2
+        cgr_fault_det = Debug_is('cgr_fault', 'det')
       END SUBROUTINE CGR_work_alloc
 
-      !> Releases the work arrays of CGR; in check mode (ALF_CGR_LU=2) prints the comparison summary.
+      !> Releases the work arrays of CGR; in check mode (cgr_phase_check) prints the comparison summary.
       SUBROUTINE CGR_work_dealloc
         Use iso_fortran_env, only: output_unit
         Deallocate(TPUP, RHS, IPVT, TAU, DUP, VISITED)
         ! shortcut: stdout, not the info file (control_mod is edited elsewhere now); move it once b-batch-2 is merged
         if (cgr_phase_mode == 2) write(output_unit,'(A,I0,A,ES10.3)') &
-             & ' CGR phase check (ALF_CGR_LU=2): CGR calls compared ', ph_ncmp, &
+             & ' CGR phase check (cgr_phase_check): CGR calls compared ', ph_ncmp, &
              & ', max |phase(tracked) - phase(LU)| ', ph_maxdiff
       END SUBROUTINE CGR_work_dealloc
 
