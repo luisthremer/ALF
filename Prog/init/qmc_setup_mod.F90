@@ -96,6 +96,7 @@ Module qmc_setup_mod
   Use gpu_lowrank_mod, only: gpu_lr_finalize, Gpu_lr_declare_settings
   Use gpu_vxb_mod, only: Vxb_declare_settings
   Use gpu_update_mod, only: gpu_g_host_wrote, gpu_upd_finalize, Gpu_local_declare_settings
+  Use householder_qr_device_mod, only: Householder_qr_device_declare_settings
   Use gpu_stab_mod, only: gpu_stab_on, gpu_stab_setup, gpu_stab_hook, gpu_stab_finalize, gpu_stab_put_udv, gpu_walker_finalize
   Use gpu_obs_mod, only: gpu_obs_report, gpu_obs_finalize, Obs_declare_settings
   Use gpu_tau_mod, only: gpu_tau_setup, gpu_tau_finalize
@@ -137,6 +138,9 @@ Module qmc_setup_mod
 #endif
       Call Cgr_declare_settings()
       Call Householder_qr_declare_settings()   ! stabilisation schemes, then the dispatcher's stab_scheme
+#ifdef ALF_GPU
+      Call Householder_qr_device_declare_settings()   ! device variant (default variant of the scheme in a GPU build)
+#endif
       Call Stab_declare()
       Call Langevin_declare_settings()         ! slot langevin_forces (host variant)
       Call Walker_sync_declare_settings()      ! slot walker_sync (host variant)

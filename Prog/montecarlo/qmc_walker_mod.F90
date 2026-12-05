@@ -105,8 +105,11 @@ Module qmc_walker_mod
   ! Walkers allocated so far: the kernel work arrays exist once per process
   Integer :: n_walkers_alloc = 0
 
+  !> .true. while the UDV stack lives on the device (set by the device stabilisation, gpu_stab_mod).
+  Logical :: Walker_stack_on_device = .false.
+
   public :: Walker_layout, Walker_alloc, Walker_dealloc, Walker_init_stack, Walker_init_GR, &
-       &    Walker_set_nwrap, Reset_udv, Walker_activate, Walker_deactivate
+       &    Walker_set_nwrap, Reset_udv, Walker_activate, Walker_deactivate, Walker_stack_on_device
 
   contains
 
@@ -291,7 +294,8 @@ Module qmc_walker_mod
     !> @details
     !> Call it after Sweep_down (G on slice 0, udvr reset) and before Sweep_up; G and the phase stay as they are. The
     !> walker is then bit for bit the walker a run started with this Nwrap would have after Walker_init_stack.
-    !> Host storage only: a device-resident stack (gpu_stab_on) must be rebuilt by the device variant (ticket #25).
+    !> Host storage only: with a device-resident stack (Walker_stack_on_device) a change of the layout stops the run (the
+    !> device buffers are sized by NSTM once; no caller changes Nwrap in production yet).
     !--------------------------------------------------------------------
     Subroutine Walker_set_nwrap(walker, Ltrot, Nwrap)
       Type (qmc_walker_t), intent(inout) :: walker
@@ -302,6 +306,10 @@ Module qmc_walker_mod
       Call Walker_layout(new, Ltrot, Nwrap)
       If (new%NSTM == walker%NSTM) then
          If (all(new%Stab_nt == walker%Stab_nt)) return
+      endif
+      If (Walker_stack_on_device) then
+         write(error_unit,*) 'Error: Walker_set_nwrap: the UDV stack lives on the device (device stabilisation), a new Nwrap is not supported there.'
+         CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
       endif
       do nf_eff = 1, N_FL_eff
          do n = 1, walker%NSTM
