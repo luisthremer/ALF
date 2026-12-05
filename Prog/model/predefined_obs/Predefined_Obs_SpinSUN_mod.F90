@@ -42,10 +42,9 @@
 
     Module Predefined_Obs_SpinSUN
 
-      use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
       Use Observables, only: Obser_Latt
       Use Lattices_v3, only: Lattice, Unit_cell
-      use iso_fortran_env, only: error_unit
+      Use Predefined_Obs_common, only: Obs_check_list, Obs_check_file, Obs_count_sign
 
       Implicit none
 
@@ -75,39 +74,26 @@
         Integer :: N_FL, I, I1, J, J1, no_I, no_J, imj
         Complex (Kind=Kind(0.d0)) :: ZZ
 
+        Call Obs_check_list( 'Predefined_Obs_eq_SpinSUN_measure', List, Size(GR,1) )
+        Call Obs_check_file( 'Predefined_Obs_eq_SpinSUN_measure', Obs, "SpinZ" )
+        Call Obs_count_sign( Obs, ZS )
 
-        If ( Size(List,1) .ne. Size(GR,1) .or. Size(List,2) .ne. 2  )   then
-           Write(error_unit,*) 'List in  Predefined_Obs_eq_SpinSUN_measure has  wrong  dim.'
-           CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
-        endif
-        If ( Obs%File_Latt .ne. "SpinZ" )   then
-           Write(error_unit,*) 'Predefined_Obs_eq_SpinSUN_measure: Wrong filename'
-           CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
-        endif
-        ! Count and average sign
-        Obs%N        = Obs%N + 1
-        Obs%Ave_sign = Obs%Ave_sign + real(ZS,kind(0.d0))
-
-        ! Measure
         N_FL = Size(GR,3)
         If (N_FL == 1)   then
            Do I1 = 1,Size(List,1)
               I    = List(I1,1)
-              If  ( I > 0 ) then 
-                 no_I = List(I1,2)
-                 Do J1 = 1,Size(List,1)
-                    J    = List(J1,1)
-                    if  (  J  > 0 )  then 
-                       no_J = List(J1,2)
-                       imj  = latt%imj(I,J)
-                       ZZ   = GRC(I1,J1,1) * GR(I1,J1,1) * cmplx(dble(N_SUN), 0.d0, kind(0.D0))
-                       Obs%Obs_Latt(imj,1,no_I,no_J) =  Obs%Obs_Latt(imj,1,no_I,no_J) + ZZ*ZP*ZS
-                    endif
-                 enddo
-              endif
+              If ( I <= 0 ) cycle
+              no_I = List(I1,2)
+              Do J1 = 1,Size(List,1)
+                 J    = List(J1,1)
+                 If ( J <= 0 ) cycle
+                 no_J = List(J1,2)
+                 imj  = latt%imj(I,J)
+                 ZZ   = GRC(I1,J1,1) * GR(I1,J1,1) * cmplx(dble(N_SUN), 0.d0, kind(0.D0))
+                 Obs%Obs_Latt(imj,1,no_I,no_J) =  Obs%Obs_Latt(imj,1,no_I,no_J) + ZZ*ZP*ZS
+              enddo
            enddo
         endif
-
 
       end Subroutine Predefined_Obs_eq_SpinSUN_measure
 
@@ -133,38 +119,24 @@
         Integer :: N_FL, I, I1, J, J1, no_I, no_J, imj
         Complex (Kind=Kind(0.d0)) :: Z
 
-        If ( Obs%File_Latt .ne. "SpinZ" )   then
-           Write(error_unit,*) 'Predefined_Obs_tau_SpinSUN_measure: Wrong filename'
-           CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
-        endif
-        If ( Size(List,1) .ne. Size(GT0,1) .or. Size(List,2) .ne. 2  )   then
-           Write(error_unit,*) 'List in  Predefined_Obs_tau_SpinSUN_measure  has  wrong  dim.'
-           CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
-        endif
+        Call Obs_check_file( 'Predefined_Obs_tau_SpinSUN_measure', Obs, "SpinZ" )
+        Call Obs_check_list( 'Predefined_Obs_tau_SpinSUN_measure', List, Size(GT0,1) )
+        Call Obs_count_sign( Obs, ZS, NT )
 
-        ! Count and average sign
-        If (NT == 0 ) then
-           Obs%N        = Obs%N + 1
-           Obs%Ave_sign = Obs%Ave_sign + real(ZS,kind(0.d0))
-        endif
-
-        ! Measure
         N_FL = Size(GT0,3)
         Z =  cmplx(dble(N_SUN),0.d0, kind(0.D0))
         Do I1 = 1,Size(List,1)
-           I   = List(I1,1)
-           If (I > 0 ) then
-              no_I = List(I1,2)
-              Do J1 = 1,Size(List,1)
-                 J    = List(J1,1)
-                 If  (J > 0)  then 
-                    no_J = List(J1,2)
-                    imj  = latt%imj(I,J)
-                    Obs%Obs_Latt(imj,NT+1,no_I,no_J) =  Obs%Obs_Latt(imj,NT+1,no_I,no_J) &
-                         &  -  Z*G0T(J1,I1,1) * GT0(I1,J1,1) *ZP*ZS
-                 endif
-              enddo
-           endif
+           I    = List(I1,1)
+           If ( I <= 0 ) cycle
+           no_I = List(I1,2)
+           Do J1 = 1,Size(List,1)
+              J    = List(J1,1)
+              If ( J <= 0 ) cycle
+              no_J = List(J1,2)
+              imj  = latt%imj(I,J)
+              Obs%Obs_Latt(imj,NT+1,no_I,no_J) =  Obs%Obs_Latt(imj,NT+1,no_I,no_J) &
+                   &  -  Z*G0T(J1,I1,1) * GT0(I1,J1,1) *ZP*ZS
+           enddo
         enddo
 
       end Subroutine Predefined_Obs_tau_SpinSUN_measure
