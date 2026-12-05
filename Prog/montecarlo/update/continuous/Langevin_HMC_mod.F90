@@ -50,9 +50,8 @@
         use cgr1_mod, only: CGR
         Use iso_fortran_env, only: output_unit, error_unit
         Use comm_mod, only: comm_world_rank, comm_world_size, comm_send, comm_recv
-#ifdef ALF_GPU
-        Use gpu_lang_hook_mod, only: gpu_lang_forces_p, gpu_lang_reset_p, gpu_lang_finalize_p
-#endif
+        Use slot_forces_mod, only: Forces_pass, Forces_reset, Forces_on_device_now, Forces_add
+        Use accel_config_mod, only: ACCEL_STABLE
 
         
         Implicit none
@@ -60,7 +59,8 @@
         Private
         
         Public :: Langevin_HMC, Metropolis_Langevin, Langevin_HMC_type, Langevin_HMC_Reset_storage, calculate_Force, &
-             &         Langevin_HMC_cache_pack, Langevin_HMC_cache_restore
+             &         Langevin_HMC_cache_pack, Langevin_HMC_cache_restore, Langevin_declare_settings, &
+             &         Forces_pass_host, Forces_reset_host
         
         enum, bind(c)
            enumerator :: Scheme_none = 0       !  No global moves
@@ -125,25 +125,44 @@
         Integer, intent(in),  dimension(:), allocatable :: Stab_nt
         Integer, intent(in) :: LOBS_ST, LOBS_EN
         Logical, intent(in) :: Calc_Obser_eq
+
+        ! slot langevin_forces (slot_forces_mod): host variant Forces_pass_host, device variant in Prog/gpu
+        Call Forces_pass(this%Forces, Phase, GR, GR_Tilde, Test, udvr, udvl, Stab_nt, udvst, LOBS_ST, LOBS_EN, &
+             &           Calc_Obser_eq, this%Delta_t_running)
+
+      end SUBROUTINE Langevin_HMC_Forces
+
+!--------------------------------------------------------------------
+!> @brief
+!>   Host variant of the slot langevin_forces (Forces_pass): the forces pass of Langevin_HMC_Forces on the host data.
+!>   Forces(:,t) of the continuous fields, Delta_t_running = weight of the equal-time measurements.
+!--------------------------------------------------------------------
+      SUBROUTINE  Forces_pass_host(Forces, Phase, GR, GR_Tilde, Test, udvr, udvl, Stab_nt, udvst, LOBS_ST, LOBS_EN, &
+           &                       Calc_Obser_eq, Delta_t_running)
+        Implicit none
+        
+        Complex (Kind=Kind(0.d0)), intent(inout)                     :: Forces(:,:)
+        CLASS(UDV_State), intent(inout), allocatable, dimension(:  ) :: udvl, udvr
+        CLASS(UDV_State), intent(in), allocatable, dimension(:,:)    :: udvst
+        Complex (Kind=Kind(0.d0)), intent(inout)                     :: Phase
+        Complex (Kind=Kind(0.d0)), intent(inout), allocatable, dimension(:,:)   :: Test
+        COMPLEX (Kind=Kind(0.d0)), intent(inout), allocatable, dimension(:,:,:) :: GR, GR_Tilde
+        Integer, intent(in),  dimension(:), allocatable :: Stab_nt
+        Integer, intent(in) :: LOBS_ST, LOBS_EN
+        Logical, intent(in) :: Calc_Obser_eq
+        Real (Kind=Kind(0.d0)), intent(in) :: Delta_t_running
         
 
         !Local
         Integer :: NSTM, nf, nf_eff, NST, NTAU, nt1, Ntau1, NVAR
         Complex (Kind=Kind(0.d0)) :: Z, Z1, Phase_array(N_FL)
         
-#ifdef ALF_GPU
-        If (associated(gpu_lang_forces_p)) then
-           ! P2.6 (p26-langevin): the force pass on the device path (gpu_langevin_mod, set when the device stabilisation is on)
-           Call gpu_lang_forces_p(this%Forces, Phase, GR, GR_Tilde, Stab_nt, LOBS_ST, LOBS_EN, Calc_Obser_eq, this%Delta_t_running)
-           return
-        endif
-#endif
         NSTM = Size(Stab_nt,1) - 1 
         !Do  n = 0,NSTM
         !   Write(6,*)  n, Stab_nt(n)
         !Enddo
         
-        this%Forces = cmplx(0.d0,0.d0,Kind(0.d0))
+        Forces = cmplx(0.d0,0.d0,Kind(0.d0))
         do nf_eff = 1,N_FL_eff
            if (Projector) then
               CALL udvr(nf_eff)%reset('r',WF_R(nf_eff)%P)
@@ -156,7 +175,7 @@
         DO NTAU = 0, LTROT-1
            NTAU1 = NTAU + 1
            
-           Call  this%Wrap_Forces(Gr, ntau1)
+           Call  wrap_forces_slice(Forces, Gr, ntau1)
            
            If (NTAU1 == Stab_nt(NST) ) then 
               NT1 = Stab_nt(NST-1)
@@ -184,11 +203,11 @@
            
            IF (NTAU1 .GE. LOBS_ST .AND. NTAU1 .LE. LOBS_EN .and. Calc_Obser_eq ) THEN
               ! slot measure (Symm, reconstruction, ham%Obser), a walker group of one
-              CALL Measure_eq(GR, Ndim, N_FL, 1, [PHASE], Ntau1, this%Delta_t_running)
+              CALL Measure_eq(GR, Ndim, N_FL, 1, [PHASE], Ntau1, Delta_t_running)
            endif
         enddo
 
-      end SUBROUTINE Langevin_HMC_Forces
+      end SUBROUTINE Forces_pass_host
 
 !--------------------------------------------------------------------
 !> @author 
@@ -202,10 +221,19 @@
 !--------------------------------------------------------------------
 
       Subroutine  Wrapgrup_Forces(this,Gr, NT1)
+        Implicit none
+        class (Langevin_HMC_type) :: this
+        Complex (Kind=Kind(0.d0)), intent(inout), dimension(:,:,:) :: Gr
+        Integer, intent(in)                                        :: nt1
+        Call wrap_forces_slice(this%Forces, Gr, NT1)
+      end Subroutine Wrapgrup_Forces
+
+!> @brief Wrapgrup_Forces on the forces array \p Forces (host forces pass, Tau_m, Tau_p).
+      Subroutine  wrap_forces_slice(Forces, Gr, NT1)
         
         Implicit none
         
-        class (Langevin_HMC_type) :: this
+        Complex (Kind=Kind(0.d0)), intent(inout), dimension(:,:)   :: Forces
         Complex (Kind=Kind(0.d0)), intent(inout), dimension(:,:,:) :: Gr
         Integer, intent(in)                                        :: nt1
 
@@ -217,7 +245,7 @@
 
         Call Propagate_slice(GR, Ndim, N_FL, 1, nt1, +1)    ! the hopping through the slot (a walker group of one)
         Do n = 1, size(OP_V,1) 
-           this%Forces(n,nt1)  = cmplx(0.d0,0.d0,Kind(0.d0))
+           Forces(n,nt1)  = cmplx(0.d0,0.d0,Kind(0.d0))
            Do nf_eff = 1, N_FL_eff
               nf=Calc_FL_map(nf_eff)
               spin = nsigma%f(n,nt1) ! Phi(nsigma(n,ntau1),Op_V(n,nf)%type)
@@ -246,13 +274,13 @@
               Do nf = 1, N_Fl
                  g_loc = Op_V(n,nf)%g
                  if (Op_V(n,nf)%get_g_t_alloc() ) g_loc = Op_V(n,nf)%g_t(nt1)
-                 this%Forces(n,nt1) =  this%Forces(n,nt1)  - &
+                 Forces(n,nt1) =  Forces(n,nt1)  - &
                       &    g_loc * Z(nf) *  cmplx(real(N_SUN,Kind(0.d0)), 0.d0, Kind(0.d0))
               Enddo
            endif
         enddo
         
-      end Subroutine Wrapgrup_Forces
+      end Subroutine wrap_forces_slice
 
 !--------------------------------------------------------------------
 !> @author 
@@ -264,6 +292,21 @@
 !>   udvl, udvr are on time slice 0. 
 !--------------------------------------------------------------------
       Subroutine Langevin_HMC_Reset_storage(Phase, GR, udvr, udvl, Stab_nt, udvst)
+        Implicit none
+        CLASS(UDV_State), intent(inout), allocatable, dimension(:  ) :: udvl, udvr
+        CLASS(UDV_State), intent(inout), allocatable, dimension(:,:) :: udvst
+        Complex (Kind=Kind(0.d0)), intent(inout) :: Phase
+        COMPLEX (Kind=Kind(0.d0)), intent(inout), allocatable, dimension(:,:,:) :: GR 
+        Integer, intent(in),  dimension(:), allocatable :: Stab_nt
+        ! slot langevin_forces (slot_forces_mod): host variant Forces_reset_host, device variant in Prog/gpu
+        Call Forces_reset(Phase, GR, udvr, udvl, Stab_nt, udvst)
+      end Subroutine Langevin_HMC_Reset_storage
+
+!--------------------------------------------------------------------
+!> @brief
+!>   Host variant of the slot langevin_forces (Forces_reset): the storage reset of Langevin_HMC_Reset_storage on the host.
+!--------------------------------------------------------------------
+      Subroutine Forces_reset_host(Phase, GR, udvr, udvl, Stab_nt, udvst)
 
         Implicit none
         
@@ -278,13 +321,6 @@
         Complex (Kind=Kind(0.d0)) :: Z, Phase_array(N_FL)
 
         
-#ifdef ALF_GPU
-        If (associated(gpu_lang_reset_p)) then
-           ! P2.6 (p26-langevin): storage and G on slice 0 rebuilt on the device path (gpu_langevin_mod)
-           Call gpu_lang_reset_p(Phase, GR, Stab_nt, udvst)
-           return
-        endif
-#endif
         NSTM = Size(Stab_nt,1) - 1 
         Do nf_eff = 1,N_FL_eff
            nf=Calc_FL_map(nf_eff)
@@ -331,7 +367,20 @@
         Phase=product(Phase_array)
         Phase=Phase**N_SUN
 
-      end Subroutine Langevin_HMC_Reset_storage
+      end Subroutine Forces_reset_host
+
+!> @brief Host variant of the slot langevin_forces: the walker data are on the host.
+      Logical function Forces_host_on_device()
+        Forces_host_on_device = .false.
+      end function Forces_host_on_device
+
+!--------------------------------------------------------------------
+!> @brief
+!>   Offers the host variant of the slot langevin_forces (Setup_accel, before Forces_declare).
+!--------------------------------------------------------------------
+      Subroutine Langevin_declare_settings()
+        Call Forces_add('host', Forces_pass_host, Forces_reset_host, Forces_host_on_device, ACCEL_STABLE, .false.)
+      end Subroutine Langevin_declare_settings
 
 !--------------------------------------------------------------------
 !> @brief
@@ -521,11 +570,9 @@
         case(Scheme_HMC) !("HMC")
            !Calc det[phi] if not stored (used after Leapfrog for acceptance/rejectance step)
            storage = "Full"
-#ifdef ALF_GPU
-           ! device path: the storage lives on the device, the host copies are stale.  "Empty" rebuilds the host storage from
-           ! nsigma by the host WRAPUL (Compute_Fermion_Det) and so needs nothing from the device.
-           If (associated(gpu_lang_reset_p)) storage = "Empty"
-#endif
+           ! device variant of the slot: the storage lives on the device, the host copies are stale.  "Empty" rebuilds the
+           ! host storage from nsigma by the host WRAPUL (Compute_Fermion_Det) and so needs nothing from the device.
+           If (Forces_on_device_now()) storage = "Empty"
            Allocate ( Phase_Det_new(N_FL), Det_vec_new(NDIM,N_FL) )
            Allocate ( Phase_Det_old(N_FL), Det_vec_old(NDIM,N_FL) )
            ! Compute_Fermion_Det fills only N_FL_eff columns; the rest goes into the restart cache
@@ -718,10 +765,8 @@
            Allocate ( Flip_list(Size(nsigma%f,1),size(nsigma%f,2)) )
 
            storage = "Full"
-#ifdef ALF_GPU
-           ! device path: host udvl/udvst are stale, rebuild them on the host (see the HMC branch)
-           If (associated(gpu_lang_reset_p)) storage = "Empty"
-#endif
+           ! device variant of the slot: host udvl/udvst are stale, rebuild them on the host (see the HMC branch)
+           If (Forces_on_device_now()) storage = "Empty"
            If ( .not. this%L_Forces) then
              Call Compute_Fermion_Det(Phase_det_old,Det_Vec_old, udvl, udvst, Stab_nt, storage)
            else
@@ -988,9 +1033,6 @@
         INTEGER                :: ISIZE, IRANK
         ISIZE = comm_world_size()
         IRANK = comm_world_rank()
-#ifdef ALF_GPU
-        If (associated(gpu_lang_finalize_p)) Call gpu_lang_finalize_p()
-#endif
 
         select case (this%scheme) !(trim(this%Update_scheme))
         case(Scheme_Langevin) !("Langevin")

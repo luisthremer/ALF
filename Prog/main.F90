@@ -123,8 +123,8 @@ Program Main
        &                    Walker_init_stack, Walker_init_GR
   Use qmc_init_mod, only: QMC_init, QMC_finalize
   Use tempering_mod, only: Tempering_init_obs, Tempering_due, Tempering_exchange, Tempering_print
-  Use qmc_hooks_mod, only: Device_setup, Device_upload, Device_load, Device_store, Device_to_host, Device_from_host, &
-       &                   Device_host_sweep, Device_obs_flush
+  Use qmc_hooks_mod, only: Device_setup, Device_upload, Device_load, Device_store, Device_host_sweep, Device_obs_flush
+  Use slot_walker_sync_mod, only: Walker_to_host, Walker_to_device
 
   Implicit none
 
@@ -162,19 +162,20 @@ Program Main
            Call Device_load(walkers, iw)
            associate (walker => walkers(iw))
 
-             ! Parallel tempering: exchange configurations with the neighbouring parameter set
+             ! Parallel tempering: exchange configurations with the neighbouring parameter set (host code; the slot
+             ! walker_sync makes the walker current on the host and hands it back)
              If (Tempering_due(NSW)) then
-                Call Device_to_host(walker)
+                Call Walker_to_host(walker)
                 Call Tempering_exchange(walker)
-                Call Device_from_host(walker)
+                Call Walker_to_device(walker)
              endif
 
-             ! Global moves on the whole space-time configuration (host code)
+             ! Global moves on the whole space-time configuration (host code, bracketed by walker_sync as above)
              If (get_Global_moves()) then
-                Call Device_to_host(walker)
+                Call Walker_to_host(walker)
                 Call Global_Updates(walker%Phase, walker%GR, walker%udvr, walker%udvl, walker%Stab_nt, walker%udvst, &
                      &              get_N_Global())
-                Call Device_from_host(walker)
+                Call Walker_to_device(walker)
              endif
 
              ! Continuous fields: one Langevin, HMC or MALA step, as chosen by Update_scheme

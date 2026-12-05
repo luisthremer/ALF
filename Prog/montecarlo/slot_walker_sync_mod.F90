@@ -1,0 +1,130 @@
+!  Copyright (C) 2026 The ALF project
+!
+!     The ALF project is free software: you can redistribute it and/or modify
+!     it under the terms of the GNU General Public License as published by
+!     the Free Software Foundation, either version 3 of the License, or
+!     (at your option) any later version.
+!
+!     The ALF project is distributed in the hope that it will be useful,
+!     but WITHOUT ANY WARRANTY; without even the implied warranty of
+!     MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+!     GNU General Public License for more details.
+!
+!     You should have received a copy of the GNU General Public License
+!     along with Foobar.  If not, see http://www.gnu.org/licenses/.
+!
+!     Under Section 7 of GPL version 3 we require you to fulfill the following additional terms:
+!
+!     - It is our hope that this program makes a contribution to the scientific community. Being
+!       part of that community we feel that it is reasonable to require you to give an attribution
+!       back to the original authors if you have benefitted from this program.
+!       Guidelines for a proper citation can be found on the project's homepage
+!       http://alf.physik.uni-wuerzburg.de .
+!
+!     - We require the preservation of the above copyright notice and this license in all original files.
+!
+!     - We prohibit the misrepresentation of the origin of the original source files. To obtain
+!       the original source files please visit the homepage http://alf.physik.uni-wuerzburg.de .
+!
+!     - If you make substantial changes to the program we require you to either consider contributing
+!       to the ALF project or to mark your material in a reasonable way as different from the original version.
+
+!--------------------------------------------------------------------
+!> @author
+!> ALF-project
+!
+!> @brief
+!> Slot walker_sync: the synchronisation points of a step that runs on the host only (the tempering exchange, the
+!> global moves).
+!>
+!> @details
+!> Walker_to_host(walker): before such a step, G, the UDV storage and the fields of the walker are made current on the
+!> host. Walker_to_device(walker): after it, the (possibly new) configuration is handed back to where the other steps
+!> keep it. The variant host does nothing (the host copies are the only ones); a device variant copies (every copy
+!> counted by the synchronisation points of device_memory_mod). Variants offer themselves with Walker_sync_add from
+!> Setup_accel (host: Walker_sync_declare_settings, here); Walker_sync_declare declares the acceleration key
+!> walker_sync, Walker_sync_pick fills the slot. The slot takes one walker; walker groups come with ticket #31.
+!> A slot call is one indirect call.
+!--------------------------------------------------------------------
+module slot_walker_sync_mod
+  Use qmc_walker_mod, only: qmc_walker_t
+  Use accel_slot_mod, only: accel_variants_t, ACCEL_MAX_VARIANTS
+  Use accel_config_mod, only: Accel_declare_slot, Accel_get_str, ACCEL_STABLE
+  Implicit none
+  private
+  public :: walker_sync_if
+  public :: Walker_to_host, Walker_to_device, Walker_sync_add, Walker_sync_declare, Walker_sync_pick, &
+       &    Walker_sync_on_device, Walker_sync_declare_settings
+
+  abstract interface
+     !> One synchronisation point of the walker (see the module header).
+     subroutine walker_sync_if(walker)
+       import :: qmc_walker_t
+       Type (qmc_walker_t), intent(inout) :: walker
+     end subroutine walker_sync_if
+  end interface
+
+  !> The slot: the chosen variant (null until Walker_sync_pick).
+  procedure(walker_sync_if), pointer, protected :: Walker_to_host => null()
+  procedure(walker_sync_if), pointer, protected :: Walker_to_device => null()
+
+  type :: proc_t
+     procedure(walker_sync_if), pointer, nopass :: to_host => null()
+     procedure(walker_sync_if), pointer, nopass :: to_device => null()
+  end type proc_t
+
+  type(accel_variants_t), save :: variants
+  type(proc_t), save :: procs(ACCEL_MAX_VARIANTS)
+
+contains
+
+  !> @brief Offers the host variant (no copies).
+  subroutine Walker_sync_declare_settings()
+    call Walker_sync_add('host', sync_none, sync_none, ACCEL_STABLE, .false.)
+  end subroutine Walker_sync_declare_settings
+
+  !> The host variant: nothing to copy.
+  subroutine sync_none(walker)
+    Type (qmc_walker_t), intent(inout) :: walker
+  end subroutine sync_none
+
+  !> @brief Offers variant \p name with its \p to_host and \p to_device, status ACCEL_STABLE or ACCEL_EXPERIMENTAL,
+  !> \p on_device = .true. if it works on device-resident walker data.
+  subroutine Walker_sync_add(name, to_host, to_device, status, on_device)
+    character(len=*), intent(in) :: name
+    procedure(walker_sync_if) :: to_host, to_device
+    integer, intent(in) :: status
+    logical, intent(in) :: on_device
+    integer :: i
+    i = variants%add('walker_sync', name, status, on_device)
+    procs(i)%to_host => to_host
+    procs(i)%to_device => to_device
+  end subroutine Walker_sync_add
+
+  !> @brief Declares the slot and its offered variants to the acceleration settings (before Accel_check).
+  subroutine Walker_sync_declare()
+    call Accel_declare_slot('walker_sync', trim(variants%default_name('walker_sync')))
+    call variants%declare('walker_sync')
+  end subroutine Walker_sync_declare
+
+  !> @brief Fills the slot: with variant \p name if given (tests), else with the acceleration file's choice (after
+  !> Accel_check).
+  subroutine Walker_sync_pick(name)
+    character(len=*), intent(in), optional :: name
+    integer :: i
+    if (present(name)) then
+       i = variants%find('walker_sync', name)
+    else
+       i = variants%find('walker_sync', trim(Accel_get_str('walker_sync')))
+    endif
+    Walker_to_host => procs(i)%to_host
+    Walker_to_device => procs(i)%to_device
+  end subroutine Walker_sync_pick
+
+  !> @brief .true. if the chosen variant works on device-resident walker data.
+  logical function Walker_sync_on_device()
+    Walker_sync_on_device = .false.
+    if (variants%chosen > 0) Walker_sync_on_device = variants%on_device(variants%chosen)
+  end function Walker_sync_on_device
+
+end module slot_walker_sync_mod

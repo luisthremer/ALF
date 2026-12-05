@@ -17,12 +17,14 @@
 !> @brief
 !> P2.6 (p26-langevin): the Langevin force pass and the storage reset of Langevin_HMC_mod on the device path.
 !> @details
-!> gpu_lang_forces replaces Langevin_HMC_Forces when the device stabilisation is on (gpu_stab_on): G is wrapped upward over all
+!> Device variant openmp_offload of the slots langevin_forces (slot_forces_mod) and walker_sync (slot_walker_sync_mod), offered by
+!> Lang_declare_settings; with the device stabilisation off (gpu_stab_on false) the forces variant runs the host variant.
+!> gpu_lang_forces = Forces_pass when the device stabilisation is on (gpu_stab_on): G is wrapped upward over all
 !> slices on the device (hopping, then per operator segment the Op_Wrapup N_Type 1 and 2 of gpu_wrap_mod), the force of every
 !> field of type 3 is formed on the device right after its segment is wrapped (Wrapgrup_Forces: Z = sum O(I,J) (delta_IJ -
 !> G(P(J),P(I))) + alpha per flavour, F = - sum_nf g Z N_SUN), and the stabilisation points use the stored left propagations
 !> read only.  The forces leave the device once per pass (N_op x Ltrot); G only for the host observables.
-!> gpu_lang_reset replaces Langevin_HMC_Reset_storage: H->D of the fields (changed on the host by the update), storage and
+!> gpu_lang_reset = Forces_reset: H->D of the fields (changed on the host by the update), storage and
 !> G on time slice 0 rebuilt on the device; with Ltau = 1 the storage and G are copied to the host for Tau_m.
 !> The field update, S0, clipping and every random number stay on the host in the CPU order (Langevin_HMC_update).
 !> Operators of one segment (v_seg kind 1) have pairwise disjoint P, so wrapping a later operator of the segment does not
@@ -40,18 +42,25 @@ Module gpu_langevin_mod
   Use UDV_State_mod, only: UDV_State
   Use device_memory_mod, only: Dev_map_langevin, Dev_unmap_langevin, G_d, nsigma_d, V_meta, V_type, V_g, V_P, lg_O, lg_ooff, &
        &                       lg_alpha, lg_Z, lg_F, Sync_to_device, Sync_to_host
-  Use gpu_state_mod, only: g_dev_ok, g_host_ok, v_sstart, v_seg, v_hasnd, info_line, gpu_env_is
+  Use gpu_state_mod, only: g_dev_ok, g_host_ok, v_sstart, v_seg, v_hasnd, info_line, gpu_env_is, gpu_active
   Use gpu_wrap_mod, only: gpu_Vop_wrap, gpu_nd_wrap_seg
   Use accelerate_mod, only: Propagate_slice, Measure_eq
   Use gpu_stab_mod, only: gpu_stab_wrapur, gpu_stab_wrapul, gpu_stab_store_l, gpu_stab_reset_l, gpu_stab_reset_r, &
-       &                  gpu_stab_reset_st, gpu_stab_cgr, gpu_stab_load_l, gpu_stab_get_st
+       &                  gpu_stab_reset_st, gpu_stab_cgr, gpu_stab_load_l, gpu_stab_get_st, gpu_stab_on, &
+       &                  gpu_temper_pre, gpu_temper_post
   Use gpu_update_mod, only: gpu_g_host
   Use gpu_obs_mod, only: gpu_obs_active
-  Use gpu_lang_hook_mod, only: gpu_lang_forces_p, gpu_lang_reset_p, gpu_lang_finalize_p
+  Use Langevin_HMC_mod, only: Forces_pass_host, Forces_reset_host
+  Use slot_forces_mod, only: Forces_add, Forces_on_device
+  Use slot_walker_sync_mod, only: Walker_sync_add, Walker_sync_on_device
+  Use qmc_walker_mod, only: qmc_walker_t
+  Use accel_config_mod, only: ACCEL_STABLE
+  Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
+  Use iso_fortran_env, only: error_unit
 
   Implicit none
   Private
-  Public :: gpu_lang_forces, gpu_lang_reset, gpu_lang_finalize, gpu_lang_register
+  Public :: gpu_lang_forces, gpu_lang_reset, gpu_lang_finalize, Lang_declare_settings, gpu_lang_check
 
   Logical, Save :: lg_ready = .false.
   Integer, Save :: lg_nop = 0
@@ -60,13 +69,45 @@ Module gpu_langevin_mod
 Contains
 
 !--------------------------------------------------------------------
-!> Langevin_HMC_mod's device hooks (gpu_lang_hook_mod); called once the device stabilisation is set up (gpu_stab_on)
-  Subroutine gpu_lang_register()
+!> Offers the device variants openmp_offload of the slots langevin_forces and walker_sync (Setup_accel).
+  Subroutine Lang_declare_settings()
     Implicit none
-    gpu_lang_forces_p   => gpu_lang_forces
-    gpu_lang_reset_p    => gpu_lang_reset
-    gpu_lang_finalize_p => gpu_lang_finalize
-  end subroutine gpu_lang_register
+    Call Forces_add('openmp_offload', gpu_lang_forces, gpu_lang_reset, gpu_lang_now, ACCEL_STABLE, .true.)
+    Call Walker_sync_add('openmp_offload', gpu_walker_to_host, gpu_walker_to_device, ACCEL_STABLE, .true.)
+  end subroutine Lang_declare_settings
+
+!> Setup_gpu_stack, once the GPU path is known: a host variant cannot see device data, so it stops the run there.
+  Subroutine gpu_lang_check()
+    Implicit none
+    if (gpu_stab_on .and. .not. Forces_on_device()) then
+       write(error_unit,'(A)') ' Error: langevin_forces = host needs the GPU path off (gpu_disable = .true.)'
+       call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
+    endif
+    if (gpu_active .and. .not. Walker_sync_on_device()) then
+       write(error_unit,'(A)') ' Error: walker_sync = host needs the GPU path off (gpu_disable = .true.)'
+       call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
+    endif
+  end subroutine gpu_lang_check
+
+!> walker_sync, device variant: before a host-only step (tempering exchange, global moves) the host walker becomes current
+!> (gpu_temper_pre), after it the configuration goes back to the device (gpu_temper_post). Both do nothing on an inactive path.
+  Subroutine gpu_walker_to_host(walker)
+    Implicit none
+    Type (qmc_walker_t), intent(inout) :: walker
+    call gpu_temper_pre(walker)
+  end subroutine gpu_walker_to_host
+
+  Subroutine gpu_walker_to_device(walker)
+    Implicit none
+    Type (qmc_walker_t), intent(inout) :: walker
+    call gpu_temper_post(walker)
+  end subroutine gpu_walker_to_device
+
+!> langevin_forces, device variant: G and the storage are on the device iff the device stabilisation is on.
+  Logical function gpu_lang_now()
+    Implicit none
+    gpu_lang_now = gpu_stab_on
+  end function gpu_lang_now
 
 !--------------------------------------------------------------------
 !> device copies of Op_V%O (N x N per operator and flavour), alpha, and the force buffers
@@ -203,16 +244,25 @@ Contains
 !> Langevin_HMC_Forces on the device.  On input G (host GR or G_d) on slice 0 and the device storage full of left propagations.
 !> On output the forces in Forces(:,:), Phase updated at the stabilisation points, the equal-time observables measured
 !> (Calc_Obser_eq) with weight Delta_t_running; G_d on slice Ltrot (as the CPU routine leaves GR).
-  Subroutine gpu_lang_forces(Forces, Phase, GR, GR_Tilde, Stab_nt, LOBS_ST, LOBS_EN, Calc_Obser_eq, Delta_t_running)
+  Subroutine gpu_lang_forces(Forces, Phase, GR, GR_Tilde, Test, udvr, udvl, Stab_nt, udvst, LOBS_ST, LOBS_EN, &
+       &                     Calc_Obser_eq, Delta_t_running)
     Implicit none
     Complex (Kind=Kind(0.d0)), intent(inout) :: Forces(:,:), Phase
-    Complex (Kind=Kind(0.d0)), intent(inout) :: GR(:,:,:), GR_Tilde(:,:,:)
-    Integer, intent(in) :: Stab_nt(0:), LOBS_ST, LOBS_EN
+    Complex (Kind=Kind(0.d0)), intent(inout), allocatable :: GR(:,:,:), GR_Tilde(:,:,:), Test(:,:)
+    Class (UDV_State), intent(inout), allocatable :: udvr(:), udvl(:)
+    Integer, intent(in), allocatable :: Stab_nt(:)
+    Class (UDV_State), intent(in), allocatable :: udvst(:,:)
+    Integer, intent(in) :: LOBS_ST, LOBS_EN
     Logical, intent(in) :: Calc_Obser_eq
     Real (Kind=Kind(0.d0)), intent(in) :: Delta_t_running
     Integer :: nf_eff, nf, NST, NTAU, NTAU1, NT1, NVAR
     Complex (Kind=Kind(0.d0)) :: Z, Z1, Phase_array(N_FL)
 
+    if (.not. gpu_stab_on) then       ! host data (GPU path off): the host variant
+       call Forces_pass_host(Forces, Phase, GR, GR_Tilde, Test, udvr, udvl, Stab_nt, udvst, LOBS_ST, LOBS_EN, &
+            &                Calc_Obser_eq, Delta_t_running)
+       return
+    endif
     call lg_setup()
     lg_npass = lg_npass + 1
     call lg_g_in(GR)
@@ -263,15 +313,20 @@ Contains
 !--------------------------------------------------------------------
 !> Langevin_HMC_Reset_storage on the device: storage from Ltrot down to 0 and G on slice 0 with the phase (CGR NVAR = 1, no
 !> precision control, as the CPU routine).  The fields were changed on the host: H->D of nsigma first.
-  Subroutine gpu_lang_reset(Phase, GR, Stab_nt, udvst)
+  Subroutine gpu_lang_reset(Phase, GR, udvr, udvl, Stab_nt, udvst)
     Implicit none
     Complex (Kind=Kind(0.d0)), intent(inout) :: Phase
-    Complex (Kind=Kind(0.d0)), intent(inout) :: GR(:,:,:)
-    Integer, intent(in) :: Stab_nt(0:)
-    Class (UDV_State), intent(inout) :: udvst(:,:)
+    Complex (Kind=Kind(0.d0)), intent(inout), allocatable :: GR(:,:,:)
+    Class (UDV_State), intent(inout), allocatable :: udvr(:), udvl(:)
+    Integer, intent(in), allocatable :: Stab_nt(:)
+    Class (UDV_State), intent(inout), allocatable :: udvst(:,:)
     Integer :: NSTM, nf_eff, nf, NST
     Complex (Kind=Kind(0.d0)) :: Z, Phase_array(N_FL)
 
+    if (.not. gpu_stab_on) then       ! host data (GPU path off): the host variant
+       call Forces_reset_host(Phase, GR, udvr, udvl, Stab_nt, udvst)
+       return
+    endif
     call lg_setup()
     lg_nreset = lg_nreset + 1
     ! ALF_GPU_FAULT=lang (negative control of Langevin, HMC and global MALA): the device keeps the old fields
