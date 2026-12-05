@@ -532,6 +532,7 @@
 !--------------------------------------------------------------------
         Subroutine  Alloc_obs(Ltau)
 
+          Use Predefined_Obs, only: Predefined_Obs_set_helpers_only
           Implicit none
           !>  Ltau=1 if time displaced correlations are considered.
           Integer, Intent(In) :: Ltau
@@ -620,6 +621,9 @@
           Call gpu_obs_setup(Latt, Latt_unit, List, Invlist, Hopping_Matrix, N_SUN, N_FL, Ham_Uc, Ham_Uc, .false., 0.d0, &
                &             Symm, kondo_JK=Ham_JK)
 #endif
+          ! Obser and ObserT read the Green functions only through the Predefined_Obs helpers (a device variant of the
+          ! slot measure may evaluate them on the device)
+          Call Predefined_Obs_set_helpers_only()
 
         End Subroutine Alloc_obs
 
@@ -657,8 +661,8 @@
 
           !Local
           Complex (Kind=Kind(0.d0)), allocatable :: GRC(:,:,:)
-          Complex (Kind=Kind(0.d0)) :: Zrho, Zkin, Zhubc, ZCon, ZJ, Z, ZP,ZS
-          Integer :: I,J, no, I_c,I_f, nf, J_c, J_f, no_I, no_J, imj
+          Complex (Kind=Kind(0.d0)) :: Zrho, Zkin, Zhubc, ZCon, ZJ, ZP,ZS
+          Integer :: I, bonds(Latt%N, Latt_unit%Norb/2, 2)
 
 #ifdef ALF_GPU
           If (gpu_obs_active()) then
@@ -673,14 +677,7 @@
 
           allocate(GRC(Ndim,Ndim,N_FL))
 
-          Do nf = 1,N_FL
-             Do I = 1,Ndim
-                Do J = 1,Ndim
-                   GRC(I, J, nf) = -GR(J, I, nf)
-                Enddo
-                GRC(I, I, nf) = 1.D0 + GRC(I, I, nf)
-             Enddo
-          Enddo
+          Call Predefined_Obs_GRC(GR, GRC)
           ! GRC(i,j,nf) = < c^{dagger}_{i,nf } c_{j,nf } >
 
           ! Compute scalar observables.
@@ -696,50 +693,24 @@
           Obs_scal(1)%Obs_vec(1)  =    Obs_scal(1)%Obs_vec(1) + Zkin *ZP* ZS
 
 
-          Z     = cmplx(real(N_SUN,kind(0.d0)),0.d0,Kind(0.d0))
-          ZHubc = cmplx(0.d0, 0.d0, kind(0.D0))
-          Do I = 1,Latt%N
-             Do no = 1, Latt_unit%Norb/2
-                I_c = invlist(I,no)
-                ZHubc =  ZHubc +  Z*( GRC(I_c,I_c,1) - 0.5d0)**2 +  GRC(I_c,I_c,1)* GR(I_c,I_c,1)
-             Enddo
-          Enddo
+          ZHubc = Predefined_Obs_onsite_ph(GR, GRC, N_SUN, Latt, Invlist, Latt_unit%Norb/2, 0)
           Zhubc = Ham_Uc*Zhubc
 
-          ZJ  = cmplx(0.d0, 0.d0, kind(0.D0))
-          Do I = 1,Latt%N
-             Do no = 1, Latt_unit%Norb/2
-                I_c  = Invlist(I,no) 
-                I_f  = Invlist(I,no + Latt_Unit%Norb/2) 
-                ZJ = ZJ +  Z*2.d0*GRC(I_c,I_f,1)* GRC(I_f,I_c,1) +  GRC(I_c,I_c,1)* GR(I_f,I_f,1) + &
-                     &     GR(I_c,I_c,1)* GRC(I_f,I_f,1)
-             Enddo
-          Enddo
-          ZJ = -Ham_JK*ZJ/2.d0 +  Real(Latt%N* Latt_unit%Norb/8,kind(0.d0))*Ham_JK
+          ZJ = Predefined_Obs_spin_exchange(GR, GRC, N_SUN, Latt, Invlist, Latt_unit%Norb/2, Latt_unit%Norb/2)
+          ZJ = -Ham_JK*ZJ/2.d0+  Real(Latt%N* Latt_unit%Norb/8,kind(0.d0))*Ham_JK
 
 
           Obs_scal(2)%Obs_vec(1)  =  Obs_scal(2)%Obs_vec(1) + ( Zhubc + ZJ )*ZP*ZS
 
 
-          Zrho = cmplx(0.d0,0.d0, kind(0.D0))
-          Do nf = 1,N_FL
-             Do I = 1,Ndim
-                Zrho = Zrho + Grc(i,i,nf)
-             enddo
-          enddo
+          Zrho = Predefined_Obs_density(GRC)
           Zrho = Zrho* dble(N_SUN)
           Obs_scal(3)%Obs_vec(1)  =    Obs_scal(3)%Obs_vec(1) + Zrho * ZP*ZS
           Obs_scal(4)%Obs_vec(1)  =    Obs_scal(4)%Obs_vec(1) + (Zkin + Zhubc + ZJ )*ZP*ZS
 
 
-          ZCon = cmplx(0.d0, 0.d0, kind(0.D0))
-          Do I = 1,Latt%N
-             Do no = 1, Latt_unit%Norb/2  ! Latt_unit%Norb/2 +1 , Latt_unit%Norb
-                I_f  = Invlist(I,no + Latt_Unit%Norb/2) 
-                ZCon =  ZCon +  Z*( GRC(I_f,I_f,1) - 0.5d0)**2 +  GRC(I_f,I_f,1)* GR(I_f,I_f,1)
-             Enddo
-          Enddo
-          Obs_scal(5)%Obs_vec(1)  =    Obs_scal(5)%Obs_vec(1) + ZCon*ZP*ZS
+          ZCon = Predefined_Obs_onsite_ph(GR, GRC, N_SUN, Latt, Invlist, Latt_unit%Norb/2, Latt_unit%Norb/2)
+Obs_scal(5)%Obs_vec(1)  =    Obs_scal(5)%Obs_vec(1) + ZCon*ZP*ZS
 
 
           ! Standard two-point correlations
@@ -751,23 +722,8 @@
           ! Dimer correlations
           obs_eq(4)%N        = obs_eq(4)%N + 1
           obs_eq(4)%Ave_sign = obs_eq(4)%Ave_sign + real(ZS,kind(0.d0))
-          Do I = 1,Latt%N
-             do no_I  = 1, Latt_unit%Norb / 2
-                I_c = Invlist(I,no_I)
-                I_f = Invlist(I,no_I + Latt_unit%Norb/2 ) 
-                Do J = 1,Latt%N
-                   Imj = latt%imj(I,J)
-                   do no_J  = 1, Latt_unit%Norb / 2
-                      J_c = Invlist(J,no_J)
-                      J_f = Invlist(J,no_J + Latt_unit%Norb / 2 )
-                      Z  = Predefined_Obs_dimer_eq(I_c,I_f,J_c,J_f, GR, GRC, N_SUN, N_FL) 
-                      obs_eq(4)%Obs_Latt(imj,1,no_I,no_J) =  Obs_eq(4)%Obs_Latt(imj,1,no_I,no_J) + Z*ZP*ZS
-                   enddo
-                enddo
-                Obs_eq(4)%Obs_Latt0(no_I) =  Obs_eq(4)%Obs_Latt0(no_I) +  &
-                     &  Predefined_Obs_dimer0_eq(I_c,I_f, GR, N_SUN, N_FL) * ZP*ZS
-             enddo
-          enddo
+          Call Kondo_bonds(bonds)
+          Call Predefined_Obs_eq_Dimer_measure(Latt, bonds, GR, GRC, N_SUN, ZS, ZP, Obs_eq(4))
 
           deallocate(GRC)
         end Subroutine Obser
@@ -808,8 +764,8 @@
 
           
           !Locals
-          Complex (Kind=Kind(0.d0)) :: Z, ZP, ZS
-          Integer :: IMJ, I_c, I_f, J_c, J_f, I,J, no_I, no_J
+          Complex (Kind=Kind(0.d0)) :: ZP, ZS
+          Integer :: bonds(Latt%N, Latt_unit%Norb/2, 2)
 
           ZP = PHASE/Real(Phase, kind(0.D0))
           ZS = Real(Phase, kind(0.D0))/Abs(Real(Phase, kind(0.D0)))
@@ -828,26 +784,25 @@
              obs_tau(5)%N        = obs_tau(5)%N + 1
              obs_tau(5)%Ave_sign = obs_tau(5)%Ave_sign + real(ZS,kind(0.d0))
           endif
+          Call Kondo_bonds(bonds)
+          Call Predefined_Obs_tau_Cotunneling_measure(Latt, bonds, NT, GT0, G0T, G00, GTT, N_SUN, ZS, ZP, Obs_tau(4))
+          Call Predefined_Obs_tau_Dimer_measure(Latt, bonds, NT, GT0, G0T, G00, GTT, N_SUN, ZS, ZP, Obs_tau(5))
+        end Subroutine OBSERT
+
+!--------------------------------------------------------------------
+!> @brief The Kondo bonds of the dimer and cotunneling observables: bonds(I, no, 1:2) = conduction and f orbital no of
+!> unit cell I.
+!--------------------------------------------------------------------
+        Subroutine Kondo_bonds(bonds)
+          Integer, Intent(out) :: bonds(:,:,:)
+          Integer :: I, no
           Do I = 1,Latt%N
-             do no_I  = 1, Latt_unit%Norb / 2
-                I_c = Invlist(I,no_I)
-                I_f = Invlist(I,no_I + Latt_unit%Norb / 2 ) 
-                Do J = 1,Latt%N
-                   Imj = latt%imj(I,J)
-                   do no_J  = 1, Latt_unit%Norb / 2
-                      J_c = Invlist(J,no_J)
-                      J_f = Invlist(J,no_J + Latt_unit%Norb / 2 )
-                      Z  = Predefined_Obs_Cotunneling(I_c, I_f, J_c, J_f,  GT0,G0T,G00,GTT, N_SUN, N_FL) 
-                      obs_tau(4)%Obs_Latt(imj,NT+1,no_I,no_J) =  Obs_tau(4)%Obs_Latt(imj,NT+1,no_I,no_J) + Z*ZP*ZS
-                      Z  = Predefined_Obs_dimer_tau(I_c, I_f, J_c, J_f, GT0,G0T,G00,GTT, N_SUN, N_FL) 
-                      obs_tau(5)%Obs_Latt(imj,NT+1,no_I,no_J) =  Obs_tau(5)%Obs_Latt(imj,NT+1,no_I,no_J) + Z*ZP*ZS
-                   enddo
-                enddo
-                Z = Predefined_Obs_dimer0_eq(I_c,I_f, GTT, N_SUN, N_FL)
-                Obs_tau(5)%Obs_Latt0(no_I) =  Obs_tau(5)%Obs_Latt0(no_I) +  Z*ZP*ZS
+             do no = 1, Latt_unit%Norb / 2
+                bonds(I,no,1) = Invlist(I,no)
+                bonds(I,no,2) = Invlist(I,no + Latt_unit%Norb / 2 )
              enddo
           enddo
-        end Subroutine OBSERT
+        end Subroutine Kondo_bonds
 
 
 

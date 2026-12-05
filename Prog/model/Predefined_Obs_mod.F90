@@ -66,8 +66,8 @@
            & Predefined_Obs_dimer0_eq, &
            & Predefined_Obs_dimer_eq, &
            & Predefined_Obs_dimer_tau, &
-           & Predefined_Obs_Cotunneling, &
-           & Predefined_Obs_eq_Dimer_measure, &
+           & Predefined_Obs_Cotunneling
+      Use Predefined_Obs_Dimer_lattice, only: Predefined_Obs_eq_Dimer_measure, &
            & Predefined_Obs_tau_Dimer_measure, &
            & Predefined_Obs_tau_Cotunneling_measure
       Use Predefined_Obs_Scal, only: Predefined_Obs_GRC, Predefined_Obs_density, Predefined_Obs_onsite_pair, &
