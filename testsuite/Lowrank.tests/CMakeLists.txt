@@ -50,6 +50,10 @@ set_tests_properties(36-lowrank-unit-pending PROPERTIES
 add_test(NAME 36-lowrank-unit-capacity COMMAND ${LOWRANK_UNIT_COMMAND} capacity WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/36-capacity)
 set_tests_properties(36-lowrank-unit-capacity PROPERTIES
   PASS_REGULAR_EXPRESSION "Lowrank_set_N_delay: N_delay = 3 outside 1 \\.\\. 2 \\(allocated capacity\\)")
+# Seam S3 of the slot local_update (ticket #22): delayed, submatrix and auto against the variant standard through the
+# slot (Local_wrap / Upgrade2 / Local_flush), with a control row that must differ.
+file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/36-slot)
+add_test(NAME slot-local-update COMMAND ${LOWRANK_UNIT_COMMAND} slot WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/36-slot)
 
 # Delayed and submatrix against the standard update on fixed seeds, whole runs (compare_schemes.py): the
 # final field configuration must be byte-identical, the observables agree to 1e-8, 2 bins per scenario.
