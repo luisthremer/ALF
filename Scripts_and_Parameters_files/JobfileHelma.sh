@@ -56,7 +56,8 @@ export I_MPI_PIN_ORDER=scatter
 export OMP_NUM_THREADS=$SLURM_CPUS_PER_TASK
 
  # Uncomment the following line to speed up MKL by making it believe it runs on an Intel CPU.
- # After `make`, `libfakeintel.so` is expected under `Libraries/Modules/`; use its absolute path here, e.g.:
+ # The helper's source is `Libraries/accelerate/backends/host/fakeintel.c`. After `make`, `libfakeintel.so` is expected
+ # under `Libraries/Modules/` (the library stays there); use its absolute path here, e.g.:
  # export LD_PRELOAD=/absolute/path/to/ALF/Libraries/Modules/libfakeintel.so
 
 bash ./out_to_in.sh

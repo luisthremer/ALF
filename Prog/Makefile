@@ -8,6 +8,8 @@ SRCS = Hamiltonians/LRC_mod.F90 control_mod.F90 Fields_mod.F90 Operator_mod.F90 
 	wrapul_mod.F90 cgr1_mod.F90 wrapur_mod.F90 cgr2_2_mod.F90 upgrade_mod.F90 Set_random_mod.F90 \
 	Global_mod.F90 Langevin_HMC_mod.F90 lowrank_update_mod.F90 Trace_updates_mod.F90 replay_mod.F90 Wrapgr_mod.F90 tau_m_mod.F90 tau_p_mod.F90 QMC_runtime_var_mod.F90 qmc_walker_mod.F90 qmc_sweep_mod.F90 qmc_driver_mod.F90 qmc_setup_mod.F90 \
 	main.F90
+# operator matrix routines (moved here from Libraries/Modules by ticket #6)
+SRCS += Mat_subroutines_mod.F90
 
 # GPU code path (GPU=host or a vendor target in configure.sh sets ALF_GPU): the device mirror module is compiled only then.
 # gen_deps.py ignores a "use gpu_state_mod" of a file when no listed source provides it, so GPU=none is unaffected.
