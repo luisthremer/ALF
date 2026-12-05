@@ -35,14 +35,14 @@
 !
 !> @brief 
 !> This module handles calculation of imaginary-time-displaced Green functions and  
-!> calls the routine ObserT.F90 in the Hamiltonian module, so as to compute  user
+!> measures through the slot measure (ham%ObserT of the model), so as to compute  user
 !> defined time-displaced correlations functions. This module is for the projector code.
 !--------------------------------------------------------------------
 
      Module Tau_p_mod
-       Use Hamiltonian_main, only: ham, Ndim, N_FL, N_FL_eff, Calc_Fl_map, Ltrot, Thtrot, Symm, reconstruction_needed
+       Use Hamiltonian_main, only: Ndim, N_FL, N_FL_eff, Calc_Fl_map, Ltrot, Thtrot
        Use Control, only: Control_Precision_tau
-       Use Hop_mod, only: Hop_mod_Symm
+       Use accelerate_mod, only: Measure_eq, Measure_tau
        Use UDV_State_mod, only: UDV_State
        Use Langevin_HMC_mod, only: Langevin_HMC
        Use tau_m_mod, only: PropR, PropRm1
@@ -59,26 +59,21 @@
        ! this is where a GPU build maps them to the device.
        Complex (Kind=Kind(0.d0)), Dimension(:,:,:), Allocatable, private :: GRUPB, GRUP
        Complex (Kind=Kind(0.d0)), Dimension(:,:,:), Allocatable, private :: G00UP, G0TUP, GT0UP, GTTUP
-       Complex (Kind=Kind(0.d0)), Dimension(:,:,:), Allocatable, private :: G00UP_T, G0TUP_T, GT0UP_T, GTTUP_T
        Complex (Kind=Kind(0.d0)), Dimension(:,:),   Allocatable, private :: TEMP
 
      Contains
 
-        !> Allocates the work arrays of Tau_p (the _T copies only if Symm).
+        !> Allocates the work arrays of Tau_p (the symmetrised copies are work arrays of the slot measure).
         SUBROUTINE Tau_p_work_alloc
           Integer :: LQ
           LQ = Ndim
           ALLOCATE (  GRUPB(LQ,LQ,N_FL), GRUP(LQ,LQ,N_FL), G00UP(LQ,LQ,N_FL), G0TUP(LQ,LQ,N_FL), &
                &      GT0UP(LQ,LQ,N_FL),  GTTUP(LQ,LQ,N_FL), TEMP(LQ,LQ) )
-          If (Symm) Then
-             Allocate ( G00UP_T(LQ,LQ,N_FL), G0TUP_T(LQ,LQ,N_FL), GT0UP_T(LQ,LQ,N_FL),  GTTUP_T(LQ,LQ,N_FL) )
-          endif
         END SUBROUTINE Tau_p_work_alloc
 
         !> Releases the work arrays of Tau_p.
         SUBROUTINE Tau_p_work_dealloc
           DEALLOCATE (GRUPB, GRUP, G00UP, G0TUP, GT0UP,  GTTUP, TEMP)
-          If (allocated(G00UP_T)) Deallocate ( G00UP_T, G0TUP_T, GT0UP_T,  GTTUP_T )
         END SUBROUTINE Tau_p_work_dealloc
 
 
@@ -122,6 +117,7 @@
 
         Integer :: LQ , I, NF, nf_eff, NT1, NT_ST, NT, NTAU, NTAU1, NCHECK
         Real (Kind=Kind(0.d0)) :: Mc_step_weight
+        Logical :: with_eq
         
         LQ = ndim
 
@@ -153,16 +149,7 @@
            If (( str_to_upper(Langevin_HMC%get_Update_scheme()) == "LANGEVIN"  &
               & .or. str_to_upper(Langevin_HMC%get_Update_scheme()) == "HMC" ) &
               .and. NT .ge. LOBS_ST .and. NT .le. LOBS_EN ) then
-              If (Symm) then
-                 Call Hop_mod_Symm(GTTUP_T,GTTUP,nt)
-                 !call reconstruction of non-calculated flavor blocks
-                 If (reconstruction_needed) Call ham%GR_reconstruction( GTTUP_T )
-                 CALL ham%Obser( GTTUP_T, PHASE, NT, Mc_step_weight )
-              else
-               !call reconstruction of non-calculated flavor blocks
-                 If (reconstruction_needed) Call ham%GR_reconstruction( GTTUP )
-                 CALL ham%Obser( GTTUP, PHASE, NT, Mc_step_weight )
-              endif
+              CALL Measure_eq(GTTUP, Ndim, N_FL, 1, [PHASE], NT, Mc_step_weight)   ! slot measure
            endif
            IF ( NT .EQ. STAB_NT(NT_ST+1) ) THEN
               Call Wrapur(STAB_NT(NT_ST), STAB_NT(NT_ST+1), UDVR_local)
@@ -192,27 +179,9 @@
         GT0UP = GTTUP
         G0TUP = GRUPB
         NTAU   = 0
-        If (Symm) then
-           Call Hop_mod_Symm(G00UP_T,G00UP,Thtrot + 1)
-           Call Hop_mod_Symm(GTTUP_T,GTTUP,Thtrot + 1)
-           Call Hop_mod_Symm(G0TUP_T,G0TUP,Thtrot + 1)
-           Call Hop_mod_Symm(GT0UP_T,GT0UP,Thtrot + 1)
-           !call reconstruction of non-calculated flavor blocks
-           If (reconstruction_needed) then
-               Call ham%GR_reconstruction( G00UP_T )
-               Call ham%GR_reconstruction( GTTUP_T )
-               Call ham%GRT_reconstruction( GT0UP_T, G0TUP_T )
-           endif
-           CALL ham%OBSERT (NTAU,GT0UP_T,G0TUP_T,G00UP_T,GTTUP_T,PHASE, Mc_step_Weight)
-        else
-           !call reconstruction of non-calculated flavor blocks
-           If (reconstruction_needed) then
-              Call ham%GR_reconstruction( G00UP )
-              Call ham%GR_reconstruction( GTTUP )
-              Call ham%GRT_reconstruction( GT0UP, G0TUP )
-           endif
-           CALL ham%OBSERT (NTAU,GT0UP,G0TUP,G00UP,GTTUP,PHASE, Mc_step_Weight)
-        endif
+        ! slot measure (Symm, reconstruction, ham%OBSERT): G00 and GTT on slice Thtrot+1
+        CALL Measure_tau(GT0UP, G0TUP, G00UP, GTTUP, Ndim, N_FL, 1, [PHASE], NTAU, Thtrot + 1, Thtrot + 1, Mc_step_Weight, &
+             &           .false.)
         NCHECK = 0
         DO NT = THTROT+1, Ltrot-THTROT
            ! UR is on time slice NT
@@ -258,33 +227,12 @@
            endif
 
            NTAU1 = NTAU + 1
-           If (Symm) then
-              Call Hop_mod_Symm(G00UP_T,G00UP,Thtrot + 1)
-              Call Hop_mod_Symm(GTTUP_T,GTTUP,nt1)
-              Call Hop_mod_Symm(G0TUP_T,G0TUP,Thtrot + 1,nt1)
-              Call Hop_mod_Symm(GT0UP_T,GT0UP,nt1,Thtrot + 1)
-              !call reconstruction of non-calculated flavor blocks
-              If (reconstruction_needed) then
-                  Call ham%GR_reconstruction( G00UP_T )
-                  Call ham%GR_reconstruction( GTTUP_T )
-                  Call ham%GRT_reconstruction( GT0UP_T, G0TUP_T )
-              endif
-              Call ham%OBSERT (NTAU1,GT0UP_T,G0TUP_T,G00UP_T,GTTUP_T,PHASE,Mc_step_weight)
-              If (( str_to_upper(Langevin_HMC%get_Update_scheme()) == "LANGEVIN" &
-                   & .or. str_to_upper(Langevin_HMC%get_Update_scheme()) == "HMC" )&
-                   &.and. NT1 .ge. LOBS_ST .and. NT1 .le. LOBS_EN ) CALL ham%Obser( GTTUP_T, PHASE, NT1, Mc_step_weight )
-           else
-              !call reconstruction of non-calculated flavor blocks
-              If (reconstruction_needed) then
-                  Call ham%GR_reconstruction( G00UP )
-                  Call ham%GR_reconstruction( GTTUP )
-                  Call ham%GRT_reconstruction( GT0UP, G0TUP )
-              endif
-              Call ham%OBSERT (NTAU1,GT0UP,G0TUP,G00UP,GTTUP,PHASE,Mc_step_weight)
-              If ((str_to_upper(Langevin_HMC%get_Update_scheme()) == "LANGEVIN" &
-                   & .or. str_to_upper(Langevin_HMC%get_Update_scheme()) == "HMC") &
-                   & .and. NT1 .ge. LOBS_ST .and. NT1 .le. LOBS_EN ) CALL ham%Obser( GTTUP, PHASE, NT1, Mc_step_weight )
-           endif
+           ! slot measure: time displaced (GTT on slice NT1, G00 on slice Thtrot+1), with Langevin/HMC also equal time
+           with_eq = ( str_to_upper(Langevin_HMC%get_Update_scheme()) == "LANGEVIN" &
+                & .or. str_to_upper(Langevin_HMC%get_Update_scheme()) == "HMC" )&
+                &.and. NT1 .ge. LOBS_ST .and. NT1 .le. LOBS_EN
+           Call Measure_tau(GT0UP, G0TUP, G00UP, GTTUP, Ndim, N_FL, 1, [PHASE], NTAU1, NT1, Thtrot + 1, Mc_step_weight, &
+                &           with_eq)
 
         ENDDO
 
@@ -336,18 +284,8 @@
               NT1 = NT + 1
               !TODO reconstruction required?
               Call Langevin_HMC%Wrap_Forces(GTTUP,NT1)
-              If (NT1 .ge. LOBS_ST .and. NT1 .le. LOBS_EN ) Then
-                 If (Symm) then
-                    Call Hop_mod_Symm(GTTUP_T,GTTUP,nt1)
-                    !call reconstruction of non-calculated flavor blocks
-                    If (reconstruction_needed) Call ham%GR_reconstruction( GTTUP_T )
-                    CALL ham%Obser( GTTUP_T, PHASE, NT1, Mc_step_weight )
-                 else
-                    !call reconstruction of non-calculated flavor blocks
-                    If (reconstruction_needed) Call ham%GR_reconstruction( GTTUP )
-                    CALL ham%Obser( GTTUP, PHASE, NT1, Mc_step_weight )
-                 endif
-              endif
+              If (NT1 .ge. LOBS_ST .and. NT1 .le. LOBS_EN ) &
+                   & CALL Measure_eq(GTTUP, Ndim, N_FL, 1, [PHASE], NT1, Mc_step_weight)   ! slot measure
            Enddo
         endif
         

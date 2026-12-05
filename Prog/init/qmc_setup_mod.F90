@@ -70,6 +70,7 @@ Module qmc_setup_mod
   Use runtime_error_mod, only: Terminate_on_error, ERROR_HAMILTONIAN, ERROR_GENERIC
   Use Fields_mod, only: Fields_init
   Use Hop_mod, only: Hop_mod_init, Hop_declare_settings
+  Use measure_mod, only: Measure_declare_settings
   Use Wrapgr_mod, only: Wrapgr_alloc
   Use lowrank_update_mod, only: Lowrank_init, Lowrank_declare_settings
   Use accel_config_mod, only: Accel_check, Accel_get_str, Accel_get_int, Accel_write_info, Accel_declare_real, ACCEL_STABLE
@@ -124,6 +125,7 @@ Module qmc_setup_mod
       If (is_root(comm_world())) Call Debug_banner(output_unit)   ! red banner of a debug build (nothing in production)
       Call Debug_check_env()     ! environment switches that moved to the debug namelist stop the run in every build
       Call Hop_declare_settings()
+      Call Measure_declare_settings()
       Call Lowrank_declare_settings()
       Call Cgr_declare_settings()
       Call Householder_qr_declare_settings()   ! stabilisation schemes, then the dispatcher's stab_scheme

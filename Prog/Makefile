@@ -10,6 +10,8 @@ SRCS = Hamiltonians/LRC_mod.F90 control_mod.F90 Fields_mod.F90 Operator_mod.F90 
 	qmc_hooks_mod.F90 program_variant_mod.F90 tempering_mod.F90 qmc_init_mod.F90 main.F90
 # operator matrix routines (moved here from Libraries/Modules by ticket #6)
 SRCS += Mat_subroutines_mod.F90
+# host variant of the slot measure (ticket #27)
+SRCS += measure_mod.F90
 # stabilisation dispatcher and its schemes (ticket #24)
 SRCS += stabilisation_mod.F90 householder_qr_mod.F90
 
