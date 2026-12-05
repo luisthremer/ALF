@@ -1,0 +1,109 @@
+# ALF
+
+ALF is an auxiliary-field quantum Monte Carlo code for lattice fermion models. This glossary fixes the words used
+for its algorithm, its hardware layers and its tuning, so that code, docs and discussions mean the same thing.
+
+## Monte Carlo
+
+**Walker**:
+One Markov chain: a field configuration with its Green function and UDV stack.
+_Avoid_: chain, replica (a replica is a tempering copy with other parameters)
+
+**Walker group**:
+The set of walkers that one process advances together; the unit every algorithm step works on. A single walker is a
+group of size one.
+_Avoid_: crowd, batch (as a noun for walkers)
+
+**Algorithm step**:
+One step of the Monte Carlo algorithm as written in `Prog/`: propagate a time slice, update a vertex block,
+stabilise, take a time-displaced step, measure.
+_Avoid_: kernel, phase
+
+**Stabilisation scheme**:
+The numerical method that re-orthogonalises the propagated matrices at stabilisation points (Householder QR,
+CholeskyQR2, ...).
+_Avoid_: stab variant, STAB flag (those are the compile-time switches of today)
+
+**Predefined observable**:
+A measurement routine of the library that any model can call (Green, Spin SU(N), Spin Mz, Density, entanglement,
+dimer); its equal-time and time-displaced forms belong together.
+
+**Lattice routine**:
+A predefined observable that fills a correlation function on the lattice.
+
+## Acceleration
+
+**Slot**:
+The interface of one algorithm step through which the algorithm reaches the hardware; it can have several variants.
+_Avoid_: hook, seam, kernel
+
+**Variant**:
+One implementation of a slot (for example oneMKL QR, a custom device QR, a batched QR). Every variant passes the
+same test against the host variant.
+
+**Backend**:
+The implementations written in one technology (host, OpenMP offload, SYCL/oneMKL, CUDA, HIP, ...). A backend is
+named after its technology, never after a vendor or machine.
+_Avoid_: vendor, platform, target
+
+**Host variant**:
+The CPU variant of a slot; it is the reference every other variant is checked against.
+_Avoid_: fallback, CPU path
+
+**Dispatcher**:
+The piece that picks, at start-up, which variant fills a slot. It contains no algorithm.
+_Avoid_: wrapper, selector
+
+**Fused kernel**:
+A variant that does several small operations of one slot in one device launch, so it cannot be composed from the
+host building blocks. It exists once per slot.
+
+**Experimental**:
+The status of a variant or stabilisation scheme that is being tried: it lives at its final place but can only be
+selected when the acceleration file allows experimental variants; each has a short README.
+_Avoid_: experimental folder, prototype
+
+**Device residency**:
+The rule that walker data stays in device memory between algorithm steps.
+
+**Synchronisation point**:
+A named place in the algorithm where data is copied between host and device; on the host backend it does nothing.
+_Avoid_: implicit copy, transfer
+
+**Batching level**:
+How far walkers in one walker group may differ. W1: same model, same parameters. W2: same model and size, different
+couplings (the goal). W3: different models or sizes (dropped; those run as separate MPI groups).
+_Avoid_: B1/B2/B3 (taken by progress-page cards)
+
+## Tuning and debugging
+
+**Acceleration file**:
+The namelist file that says how a run is computed: every choice of method or implementation (update scheme,
+stabilisation scheme, walker group size, the variant per slot and its parameters), as opposed to `parameters`, which
+says what is simulated.
+_Avoid_: profile, tuning parameters in `VAR_QMC`, environment variables
+
+**Machine file**:
+A ready-made acceleration file for one machine (SuperMUC-NG Phase 2, Helma, ...), kept next to that machine's job
+script, to copy and adapt.
+_Avoid_: profile, example
+
+**Debug namelist**:
+The settings for fault injection, self-tests, traces and profiling; read only by a debug build.
+_Avoid_: debug environment variables
+
+**Untuned**:
+The state of a run whose acceleration settings come from built-in defaults rather than a measured acceleration file.
+
+**Optimisation level**:
+Where a speed-up is made, from lowest to highest: tuning (another variant or setting), new variant (new code
+inside a slot), algorithm research (new algorithm steps or slot boundaries).
+
+## Testing
+
+**Bitwise identical**:
+The same output files, bit for bit, from the same input and seeds; required of every change to the host path.
+
+**Replay test**:
+A test in which a host run records its accept/reject decisions from a stored configuration and another backend
+replays them, so both follow the same Markov chain and must agree within the tolerance rule.
