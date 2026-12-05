@@ -24,7 +24,8 @@ SRCS = accel_config_mod.F90 \
 	precdef_mod.F90 \
 	random_wrap_mod.F90 \
 	runtime_error_mod.F90 \
-	slot_propagate_mod.F90
+	slot_propagate_mod.F90 \
+	slot_measure_mod.F90
 
 # The backend of the build (ticket #19): one technology set per build. Each file below provides the module accel_backend_mod
 # (Backend_install, BACKEND_NAME), whose variants Accel_init of accelerate_mod installs; GPU=none and GPU=host: the host backend.
