@@ -50,10 +50,8 @@ module set_random
      Subroutine Set_Random_number_Generator(File_seeds,Seed_in,chain,n_chains)
 
        
-#ifdef MPI
-        Use mpi
-#endif
         Use Random_Wrap, only: RANSET
+        Use comm_mod, only: comm_world_rank, comm_world_size, comm_send, comm_recv
 
         Use iso_fortran_env, only: output_unit, error_unit
 
@@ -62,22 +60,18 @@ module set_random
         Character (LEN=64), Intent(IN) :: File_seeds
         Integer,  Intent(out) :: SEED_IN
         Integer,  Intent(in), Optional :: chain, n_chains   ! several walkers per process: see Chain_seed
-        Integer :: IERR
+        Integer :: IERR, I, ISIZE, IRANK
         Integer, allocatable :: SEED_VEC(:)
-        
-#ifdef MPI
-        Integer :: I
-        INTEGER        :: STATUS(MPI_STATUS_SIZE), ISIZE, IRANK
-        CALL MPI_COMM_SIZE(MPI_COMM_WORLD,ISIZE,IERR)
-        CALL MPI_COMM_RANK(MPI_COMM_WORLD,IRANK,IERR)
-#endif
-        
+
+        ISIZE = comm_world_size()
+        IRANK = comm_world_rank()
+
        If (present(chain)) then
           SEED_IN = Chain_seed(File_seeds, chain, n_chains)
           CALL RANSET([SEED_IN])
           return
        endif
-#if defined(MPI)       
+       ! Rank 0 reads one seed per rank and sends it (without MPI: one rank, no sends)
        IF (IRANK == 0) THEN
           OPEN(UNIT=5,FILE=File_seeds,STATUS='OLD',ACTION='READ',IOSTAT=IERR)
           IF (IERR /= 0) THEN
@@ -86,31 +80,18 @@ module set_random
           END IF
           DO I = ISIZE-1,1,-1
              READ (5,*) SEED_IN
-             CALL MPI_SEND(SEED_IN,1,MPI_INTEGER, I, I+1024, MPI_COMM_WORLD,IERR)
+             CALL comm_send(SEED_IN, I, I+1024)
           ENDDO
           READ(5,*) SEED_IN
           CLOSE(5)
        ELSE
-          CALL MPI_RECV(SEED_IN, 1, MPI_INTEGER,0,  IRANK + 1024,  MPI_COMM_WORLD,STATUS,IERR)
+          CALL comm_recv(SEED_IN, 0, IRANK + 1024)
        ENDIF
        ALLOCATE (SEED_VEC(1))
        SEED_VEC(1) = SEED_IN
        CALL RANSET(SEED_VEC)
        DEALLOCATE (SEED_VEC)
-#else
-       OPEN(UNIT=5,FILE=FILE_seeds,STATUS='OLD',ACTION='READ',IOSTAT=IERR)
-       IF (IERR /= 0) THEN
-          WRITE(error_unit,*) 'Fields_in: unable to open <seeds>',IERR
-          CALL Terminate_on_error(ERROR_FILE_NOT_FOUND,__FILE__,__LINE__)
-       END IF
-       READ (5,*) SEED_IN
-       CLOSE(5)
-       ALLOCATE(SEED_VEC(1))
-       SEED_VEC(1) = SEED_IN
-       CALL RANSET (SEED_VEC)
-       DEALLOCATE  (SEED_VEC)
-#endif
-       
+
      end Subroutine Set_Random_number_Generator
 
 end module

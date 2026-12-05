@@ -35,9 +35,7 @@ Module QMC_runtime_var
         Use iso_fortran_env, only: output_unit, error_unit
         Use Natural_Constants, only: Eps_small
 
-#ifdef MPI
-        Use mpi
-#endif
+        Use comm_mod, only: comm_bcast, comm_world, comm_world_rank, comm_world_size, comm_rank, comm_size
 
         Implicit none
 
@@ -112,9 +110,7 @@ Module QMC_runtime_var
     public :: check_projector_Ltau
     public :: check_Nt_sequential_range
     public :: check_compatibility_reconstruct_greens_function
-#ifdef MPI
     public :: broadcast_QMC_runtime_var
-#endif
 #ifdef TEMPERING
     public :: read_and_broadcast_TEMPERING_var, check_tempering_directories
 #endif
@@ -996,55 +992,50 @@ Module QMC_runtime_var
 !>
 !
 !--------------------------------------------------------------------
-#ifdef MPI
-
         subroutine broadcast_QMC_runtime_var(MPI_COMM_i)
 
             implicit none
 
             Integer, intent(in) :: MPI_COMM_i
 
-            Integer :: ierr
-
-            CALL MPI_BCAST(Nwrap                ,1 ,MPI_INTEGER  ,0,MPI_COMM_i,ierr)
-            CALL MPI_BCAST(NSweep               ,1 ,MPI_INTEGER  ,0,MPI_COMM_i,ierr)
-            CALL MPI_BCAST(NBin                 ,1 ,MPI_INTEGER  ,0,MPI_COMM_i,ierr)
-            CALL MPI_BCAST(Ltau                 ,1 ,MPI_INTEGER  ,0,MPI_COMM_i,ierr)
-            CALL MPI_BCAST(LOBS_EN              ,1 ,MPI_INTEGER  ,0,MPI_COMM_i,ierr)
-            CALL MPI_BCAST(LOBS_ST              ,1 ,MPI_INTEGER  ,0,MPI_COMM_i,ierr)
-            CALL MPI_BCAST(CPU_MAX              ,1 ,MPI_REAL8    ,0,MPI_COMM_i,ierr)
-            CALL MPI_BCAST(Propose_S0           ,1 ,MPI_LOGICAL  ,0,MPI_COMM_i,ierr)
-            CALL MPI_BCAST(Global_moves         ,1 ,MPI_LOGICAL  ,0,MPI_COMM_i,ierr)
-            CALL MPI_BCAST(N_Global             ,1 ,MPI_Integer  ,0,MPI_COMM_i,ierr)
-            CALL MPI_BCAST(Global_tau_moves     ,1 ,MPI_LOGICAL  ,0,MPI_COMM_i,ierr)
-            CALL MPI_BCAST(Nt_sequential_start  ,1 ,MPI_Integer  ,0,MPI_COMM_i,ierr)
-            CALL MPI_BCAST(Nt_sequential_end    ,1 ,MPI_Integer  ,0,MPI_COMM_i,ierr)
-            CALL MPI_BCAST(N_Global_tau         ,1 ,MPI_Integer  ,0,MPI_COMM_i,ierr)
-            CALL MPI_BCAST(sequential           ,1 ,MPI_LOGICAL  ,0,MPI_COMM_i,ierr)
-            CALL MPI_BCAST(Langevin             ,1 ,MPI_LOGICAL  ,0,MPI_COMM_i,ierr)
-            CALL MPI_BCAST(HMC                  ,1 ,MPI_LOGICAL  ,0,MPI_COMM_i,ierr)
-            CALL MPI_BCAST(Leapfrog_steps       ,1 ,MPI_Integer  ,0,MPI_COMM_i,ierr)
-            CALL MPI_BCAST(N_HMC_sweeps         ,1 ,MPI_Integer  ,0,MPI_COMM_i,ierr)
-            CALL MPI_BCAST(Max_Force            ,1 ,MPI_REAL8    ,0,MPI_COMM_i,ierr)
-            CALL MPI_BCAST(Delta_t_Langevin_HMC ,1 ,MPI_REAL8    ,0,MPI_COMM_i,ierr)
-            CALL MPI_BCAST(Amplitude            ,1 ,MPI_REAL8    ,0,MPI_COMM_i,ierr)
-            CALL MPI_BCAST(Global_MALA_moves          ,1 ,MPI_LOGICAL  ,0,MPI_COMM_i,ierr)
-            CALL MPI_BCAST(Sequential_MALA            ,1 ,MPI_LOGICAL  ,0,MPI_COMM_i,ierr)
-            CALL MPI_BCAST(Accel_file                 ,256,MPI_CHARACTER,0,MPI_COMM_i,ierr)
-            CALL MPI_BCAST(Debug_file                 ,256,MPI_CHARACTER,0,MPI_COMM_i,ierr)
-            CALL MPI_BCAST(N_walkers                  ,1 ,MPI_Integer  ,0,MPI_COMM_i,ierr)
-            CALL MPI_BCAST(N_Global_MALA_sweeps              ,1 ,MPI_Integer  ,0,MPI_COMM_i,ierr)
-            CALL MPI_BCAST(N_Global_tau_MALA          ,1 ,MPI_Integer  ,0,MPI_COMM_i,ierr)
-            CALL MPI_BCAST(Global_tau_MALA_moves      ,1 ,MPI_LOGICAL  ,0,MPI_COMM_i,ierr)
-            CALL MPI_BCAST(MAX_Force_MALA_global      ,1 ,MPI_REAL8    ,0,MPI_COMM_i,ierr)
-            CALL MPI_BCAST(Max_Force_MALA_global_tau  ,1 ,MPI_REAL8    ,0,MPI_COMM_i,ierr)
-            CALL MPI_BCAST(Max_Force_MALA_sequential  ,1 ,MPI_REAL8    ,0,MPI_COMM_i,ierr)
-            CALL MPI_BCAST(Delta_t_MALA_sequential    ,1 ,MPI_REAL8    ,0,MPI_COMM_i,ierr)
-            CALL MPI_BCAST(Delta_t_MALA_global_tau    ,1 ,MPI_REAL8    ,0,MPI_COMM_i,ierr)
-            CALL MPI_BCAST(Delta_t_MALA_global        ,1 ,MPI_REAL8    ,0,MPI_COMM_i,ierr)
+            call comm_bcast(Nwrap, MPI_COMM_i)
+            call comm_bcast(NSweep, MPI_COMM_i)
+            call comm_bcast(NBin, MPI_COMM_i)
+            call comm_bcast(Ltau, MPI_COMM_i)
+            call comm_bcast(LOBS_EN, MPI_COMM_i)
+            call comm_bcast(LOBS_ST, MPI_COMM_i)
+            call comm_bcast(CPU_MAX, MPI_COMM_i)
+            call comm_bcast(Propose_S0, MPI_COMM_i)
+            call comm_bcast(Global_moves, MPI_COMM_i)
+            call comm_bcast(N_Global, MPI_COMM_i)
+            call comm_bcast(Global_tau_moves, MPI_COMM_i)
+            call comm_bcast(Nt_sequential_start, MPI_COMM_i)
+            call comm_bcast(Nt_sequential_end, MPI_COMM_i)
+            call comm_bcast(N_Global_tau, MPI_COMM_i)
+            call comm_bcast(sequential, MPI_COMM_i)
+            call comm_bcast(Langevin, MPI_COMM_i)
+            call comm_bcast(HMC, MPI_COMM_i)
+            call comm_bcast(Leapfrog_steps, MPI_COMM_i)
+            call comm_bcast(N_HMC_sweeps, MPI_COMM_i)
+            call comm_bcast(Max_Force, MPI_COMM_i)
+            call comm_bcast(Delta_t_Langevin_HMC, MPI_COMM_i)
+            call comm_bcast(Amplitude, MPI_COMM_i)
+            call comm_bcast(Global_MALA_moves, MPI_COMM_i)
+            call comm_bcast(Sequential_MALA, MPI_COMM_i)
+            call comm_bcast(Accel_file, MPI_COMM_i)
+            call comm_bcast(Debug_file, MPI_COMM_i)
+            call comm_bcast(N_walkers, MPI_COMM_i)
+            call comm_bcast(N_Global_MALA_sweeps, MPI_COMM_i)
+            call comm_bcast(N_Global_tau_MALA, MPI_COMM_i)
+            call comm_bcast(Global_tau_MALA_moves, MPI_COMM_i)
+            call comm_bcast(MAX_Force_MALA_global, MPI_COMM_i)
+            call comm_bcast(Max_Force_MALA_global_tau, MPI_COMM_i)
+            call comm_bcast(Max_Force_MALA_sequential, MPI_COMM_i)
+            call comm_bcast(Delta_t_MALA_sequential, MPI_COMM_i)
+            call comm_bcast(Delta_t_MALA_global_tau, MPI_COMM_i)
+            call comm_bcast(Delta_t_MALA_global, MPI_COMM_i)
 
         end subroutine broadcast_QMC_runtime_var
-#endif           
 
 #ifdef TEMPERING
         subroutine read_and_broadcast_TEMPERING_var()
@@ -1060,7 +1051,7 @@ Module QMC_runtime_var
           mpi_per_parameter_set = 1   ! Default value
           Tempering_calc_det = .true. ! Default value
           
-          CALL MPI_COMM_RANK(MPI_COMM_WORLD, irank, ierr)
+          irank = comm_world_rank()
           IF (irank == 0) THEN
             OPEN(UNIT=5,FILE='parameters',STATUS='old',ACTION='read',IOSTAT=ierr)
             IF (ierr /= 0) THEN
@@ -1071,10 +1062,10 @@ Module QMC_runtime_var
             Call Check_namelist_read(ierr, iomsg, 'parameters', 'VAR_TEMP', __FILE__, __LINE__)
             CLOSE(5)
           END IF
-          CALL MPI_BCAST(N_exchange_steps        ,1,MPI_INTEGER,0,MPI_COMM_WORLD,ierr)
-          CALL MPI_BCAST(N_Tempering_frequency   ,1,MPI_INTEGER,0,MPI_COMM_WORLD,ierr)
-          CALL MPI_BCAST(mpi_per_parameter_set   ,1,MPI_INTEGER,0,MPI_COMM_WORLD,ierr)
-          CALL MPI_BCAST(Tempering_calc_det      ,1,MPI_LOGICAL,0,MPI_COMM_WORLD,ierr)
+          call comm_bcast(N_exchange_steps, comm_world())
+          call comm_bcast(N_Tempering_frequency, comm_world())
+          call comm_bcast(mpi_per_parameter_set, comm_world())
+          call comm_bcast(Tempering_calc_det, comm_world())
 
         end subroutine read_and_broadcast_TEMPERING_var
 
@@ -1094,8 +1085,8 @@ Module QMC_runtime_var
           Logical :: dir_exists
           Character (len=64) :: dir_name
 
-          CALL MPI_COMM_RANK(MPI_COMM_WORLD, irank, ierr)
-          CALL MPI_COMM_SIZE(MPI_COMM_WORLD, isize, ierr)
+          irank = comm_world_rank()
+          isize = comm_world_size()
           IF (irank == 0) THEN
             n_sets = isize/mpi_per_parameter_set
             do ig = 0, n_sets-1
@@ -1140,26 +1131,23 @@ Module QMC_runtime_var
           Character (len=64) :: file_para
           Character (len=256) :: iomsg
           Character (len=:), allocatable :: accel_text, debug_text
-#ifdef MPI
-          Integer :: MPI_COMM_i, irank, irank_g, Isize_g, igroup
+          Integer :: MPI_COMM_i, irank, irank_g, igroup
+          Logical :: reader
 
-          CALL MPI_COMM_RANK(MPI_COMM_WORLD, irank, ierr)
-          call MPI_Comm_rank(Group_Comm, irank_g, ierr)
-          call MPI_Comm_size(Group_Comm, Isize_g, ierr)
-          igroup           = irank/isize_g
+          irank   = comm_world_rank()
+          irank_g = comm_rank(Group_Comm)
+          igroup  = irank/comm_size(Group_Comm)
 
 #ifdef PARALLEL_PARAMS
           MPI_COMM_i = Group_Comm
-          If ( irank_g == 0 ) then
-             write(file_para,'(A,I0,A)') "Temp_", igroup, "/parameters"
+          reader = ( irank_g == 0 )
+          write(file_para,'(A,I0,A)') "Temp_", igroup, "/parameters"
 #else
-          MPI_COMM_i = MPI_COMM_WORLD
-          If ( Irank == 0 ) then
-             file_para = "parameters"
+          MPI_COMM_i = comm_world()
+          reader = ( Irank == 0 )
+          file_para = "parameters"
 #endif
-#else
-             file_para = "parameters"
-#endif
+          If ( reader ) then
       
              Call set_QMC_runtime_default_var()
              OPEN(UNIT=5,FILE=file_para,STATUS='old',ACTION='read',IOSTAT=ierr)
@@ -1206,17 +1194,15 @@ Module QMC_runtime_var
                 debug_text = ''
              Endif
              n_dtext = len(debug_text)
-#ifdef MPI
            Endif
            call broadcast_QMC_runtime_var(MPI_COMM_i)
-           CALL MPI_BCAST(ham_name,64,MPI_CHARACTER,0,MPI_COMM_i,ierr)
-           CALL MPI_BCAST(n_text,1,MPI_INTEGER,0,MPI_COMM_i,ierr)
+           call comm_bcast(ham_name, MPI_COMM_i)
+           call comm_bcast(n_text, MPI_COMM_i)
            If (.not. allocated(accel_text)) allocate(character(len=n_text) :: accel_text)
-           If (n_text > 0) CALL MPI_BCAST(accel_text,n_text,MPI_CHARACTER,0,MPI_COMM_i,ierr)
-           CALL MPI_BCAST(n_dtext,1,MPI_INTEGER,0,MPI_COMM_i,ierr)
+           If (n_text > 0) call comm_bcast(accel_text, MPI_COMM_i)
+           call comm_bcast(n_dtext, MPI_COMM_i)
            If (.not. allocated(debug_text)) allocate(character(len=n_dtext) :: debug_text)
-           If (n_dtext > 0) CALL MPI_BCAST(debug_text,n_dtext,MPI_CHARACTER,0,MPI_COMM_i,ierr)
-#endif
+           If (n_dtext > 0) call comm_bcast(debug_text, MPI_COMM_i)
            ! every rank stores the file; the checks run once the variants have declared their settings (Setup_accel)
            Call Accel_load(accel_text, trim(Accel_file))
            Call Debug_load(debug_text, trim(Debug_file))

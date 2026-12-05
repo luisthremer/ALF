@@ -49,9 +49,7 @@
         use wrapul_mod, only: WRAPUL
         use cgr1_mod, only: CGR
         Use iso_fortran_env, only: output_unit, error_unit
-#ifdef MPI
-        Use mpi
-#endif
+        Use comm_mod, only: comm_world_rank, comm_world_size, comm_send, comm_recv
 #ifdef ALF_GPU
         Use gpu_lang_hook_mod, only: gpu_lang_forces_p, gpu_lang_reset_p, gpu_lang_finalize_p
 #endif
@@ -888,12 +886,10 @@
         !Local
         Integer ::  IERR
         Logical ::  lexist
-#ifdef MPI
         Real (Kind=Kind(0.d0)) :: X
-        INTEGER                :: STATUS(MPI_STATUS_SIZE), ISIZE, IRANK
-        CALL MPI_COMM_SIZE(MPI_COMM_WORLD,ISIZE,IERR)
-        CALL MPI_COMM_RANK(MPI_COMM_WORLD,IRANK,IERR)
-#endif
+        INTEGER                :: ISIZE, IRANK
+        ISIZE = comm_world_size()
+        IRANK = comm_world_rank()
         
 
         If (Langevin) then 
@@ -915,24 +911,18 @@
 
            inquire (file="Langevin_time_steps",exist=lexist)
            if (lexist) then
-#if defined(MPI)       
               IF (IRANK == 0) THEN
                  OPEN(UNIT=10,FILE="Langevin_time_steps",STATUS='OLD',ACTION='READ',IOSTAT=IERR)
                  Read(10,*) this%Delta_t_running
                  DO I = 1,ISIZE-1
                     Read (10,*) X
-                    CALL MPI_SEND(X,1,MPI_REAL8, I, I+1024, MPI_COMM_WORLD,IERR)
+                    CALL comm_send(X, I, I+1024)
                  ENDDO
                  Close(10)
               ELSE
-                 CALL MPI_RECV(X, 1, MPI_REAL8,0,  IRANK + 1024,  MPI_COMM_WORLD,STATUS,IERR)
+                 CALL comm_recv(X, 0, IRANK + 1024)
                  this%Delta_t_running = X
               ENDIF
-#else
-              OPEN(UNIT=10,FILE="Langevin_time_steps",STATUS='OLD',ACTION='READ',IOSTAT=IERR)
-              Read(10,*) this%Delta_t_running
-              Close(10)
-#endif
            else
               this%Delta_t_running      =  Delta_t_Langevin_HMC
            endif
@@ -1003,13 +993,11 @@
         !Local
         Integer :: IERR
 
-#ifdef MPI
         Real (Kind=Kind(0.d0)) :: X
         INTEGER                :: I
-        INTEGER                :: STATUS(MPI_STATUS_SIZE), ISIZE, IRANK
-        CALL MPI_COMM_SIZE(MPI_COMM_WORLD,ISIZE,IERR)
-        CALL MPI_COMM_RANK(MPI_COMM_WORLD,IRANK,IERR)
-#endif
+        INTEGER                :: ISIZE, IRANK
+        ISIZE = comm_world_size()
+        IRANK = comm_world_rank()
 #ifdef ALF_GPU
         If (associated(gpu_lang_finalize_p)) Call gpu_lang_finalize_p()
 #endif
@@ -1017,23 +1005,17 @@
         select case (this%scheme) !(trim(this%Update_scheme))
         case(Scheme_Langevin) !("Langevin")
            
-#if defined(MPI)       
            IF (IRANK .ne. 0) THEN
-              CALL MPI_SEND(this%Delta_t_running,1,MPI_REAL8, 0, Irank + 1024, MPI_COMM_WORLD,IERR)
+              CALL comm_send(this%Delta_t_running, 0, Irank + 1024)
            ELSE
               OPEN(UNIT=10,FILE="Langevin_time_steps",STATUS='Unknown',IOSTAT=IERR)
               Write(10,*) this%Delta_t_running
               Do I = 1, Isize-1
-                 CALL MPI_RECV(X, 1, MPI_REAL8,I,  I + 1024,  MPI_COMM_WORLD,STATUS,IERR)
+                 CALL comm_recv(X, I, I + 1024)
                  Write(10,*) X
               enddo
               Close(10)
            ENDIF
-#else
-           OPEN(UNIT=10,FILE="Langevin_time_steps",STATUS='Unknown',IOSTAT=IERR)
-           Write(10,*) this%Delta_t_running
-           Close(10)
-#endif
            Deallocate ( this%Forces, this%Forces_0 )
         case(Scheme_HMC) !("HMC")
            Deallocate ( this%Forces, this%Forces_0 )
