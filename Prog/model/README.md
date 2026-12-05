@@ -14,6 +14,6 @@ The physical model and the data types it is made of.
 - `Predefined_Hop_mod.F90`: Predefined hopping matrices.
 - `Predefined_Int_mod.F90`: Predefined interaction vertices.
 - `Predefined_Latt_mod.F90`: Predefined lattices.
-- `Predefined_Obs_mod.F90`: Predefined observables; includes Cotunneling_dimer_obs.F90.
-- `Cotunneling_dimer_obs.F90`: Cotunneling-dimer observable, included by Predefined_Obs_mod.F90 (must stay in the same folder).
+- `Predefined_Obs_mod.F90`: Predefined observables; only re-exports the modules in `predefined_obs/` (models keep `Use Predefined_Obs`).
+- `predefined_obs/`: one module per physical observable (Green, SpinSUN, SpinMz, Den, Int, Entanglement, Dimer), see its README.
 - `Predefined_Trial_mod.F90`: Predefined trial wave functions.
