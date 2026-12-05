@@ -50,6 +50,20 @@ MODULE UDV_State_mod
     PRIVATE
     PUBLIC :: UDV_State, Householder_det_phase
 
+    !> Storage layout of the UDV states in this build (configure.sh STAB argument, compile time): a stabilisation scheme
+    !> names the layouts it supports, the dispatcher (stabilisation_mod) stops the run on a mismatch.
+#if defined(STABLOG)
+    CHARACTER (len=*), PARAMETER, PUBLIC :: UDV_LAYOUT = 'LOG'
+#elif defined(STAB3)
+    CHARACTER (len=*), PARAMETER, PUBLIC :: UDV_LAYOUT = 'STAB3'
+#elif defined(STAB2)
+    CHARACTER (len=*), PARAMETER, PUBLIC :: UDV_LAYOUT = 'STAB2'
+#elif defined(STAB1)
+    CHARACTER (len=*), PARAMETER, PUBLIC :: UDV_LAYOUT = 'STAB1'
+#else
+    CHARACTER (len=*), PARAMETER, PUBLIC :: UDV_LAYOUT = 'default'
+#endif
+
 !--------------------------------------------------------------------
 !> @author
 !> ALF-project

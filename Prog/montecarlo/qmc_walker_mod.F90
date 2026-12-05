@@ -73,7 +73,6 @@ Module qmc_walker_mod
   Use Operator_mod, only: Op_phase
   Use wrapul_mod, only: WRAPUL
   Use cgr1_mod, only: CGR, CGR_work_alloc, CGR_work_dealloc
-  Use Control, only: Control_PrecisionG, Control_PrecisionP
   Use QMC_runtime_var, only: get_Ltau, get_N_walkers
   Use lowrank_update_mod, only: Lowrank_assert_flushed
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
@@ -107,7 +106,7 @@ Module qmc_walker_mod
   Integer :: n_walkers_alloc = 0
 
   public :: Walker_layout, Walker_alloc, Walker_dealloc, Walker_init_stack, Walker_init_GR, &
-       &    Recompute_GR_phase, Reset_udv, Walker_activate, Walker_deactivate
+       &    Walker_set_nwrap, Reset_udv, Walker_activate, Walker_deactivate
 
   contains
 
@@ -286,33 +285,42 @@ Module qmc_walker_mod
 
     !--------------------------------------------------------------------
     !> @brief
-    !> Stabilisation point: recomputes the Green function of every computed
-    !> flavour from the current udvl, udvr, compares it with the wrapped one
-    !> (Control_PrecisionG), and recomputes the phase (Control_PrecisionP).
-    !> NVAR selects the CGR variant (1 or 2).
-    !> In a GPU build this is the step that the stabilisation backend replaces.
+    !> Changes the stabilisation interval to Nwrap between two sweeps (spec #2, story 59): rebuilds Stab_nt and the
+    !> storage udvst for the new layout, then the left storage from the current fields as Walker_init_stack does.
+    !> Does nothing if the layout does not change, so the sweeps themselves never pay for a variable Nwrap.
+    !> @details
+    !> Call it after Sweep_down (G on slice 0, udvr reset) and before Sweep_up; G and the phase stay as they are. The
+    !> walker is then bit for bit the walker a run started with this Nwrap would have after Walker_init_stack.
+    !> Host storage only: a device-resident stack (gpu_stab_on) must be rebuilt by the device variant (ticket #25).
     !--------------------------------------------------------------------
-    Subroutine Recompute_GR_phase(walker, NVAR)
+    Subroutine Walker_set_nwrap(walker, Ltrot, Nwrap)
       Type (qmc_walker_t), intent(inout) :: walker
-      Integer,             intent(in)    :: NVAR
-      Integer :: nf, nf_eff
-      Complex (Kind=Kind(0.d0)) :: Z, Z1
+      Integer,             intent(in)    :: Ltrot, Nwrap
+      Type (qmc_walker_t) :: new
+      Integer :: nf_eff, n
 
-      walker%Phase_array = cmplx(1.d0, 0.d0, kind(0.D0))
-      do nf_eff = 1,N_FL_eff
-         nf=Calc_Fl_map(nf_eff)
-         walker%TEST(:,:) = walker%GR(:,:,nf)
-         CALL CGR(Z1, NVAR, walker%GR(:,:,nf), walker%UDVR(nf_eff), walker%UDVL(nf_eff))
-         Call Control_PrecisionG(walker%GR(:,:,nf),walker%Test,Ndim)
-         call Op_phase(Z1,OP_V,Nsigma,nf)
-         walker%Phase_array(nf)=Z1
-      ENDDO
-      if (reconstruction_needed) call ham%weight_reconstruction(walker%Phase_array)
-      Z=product(walker%Phase_array)
-      Z=Z**N_SUN
-      Call Control_PrecisionP(Z,walker%Phase)
-      walker%Phase = Z
-    end Subroutine Recompute_GR_phase
+      Call Walker_layout(new, Ltrot, Nwrap)
+      If (new%NSTM == walker%NSTM) then
+         If (all(new%Stab_nt == walker%Stab_nt)) return
+      endif
+      do nf_eff = 1, N_FL_eff
+         do n = 1, walker%NSTM
+            CALL walker%udvst(n,nf_eff)%dealloc
+         enddo
+      enddo
+      deallocate(walker%udvst, walker%Stab_nt)
+      walker%NSTM = new%NSTM
+      Call move_alloc(new%Stab_nt, walker%Stab_nt)
+      allocate(walker%udvst(walker%NSTM, N_FL_eff))
+      do nf_eff = 1, N_FL_eff
+         do n = 1, walker%NSTM
+            CALL walker%udvst(n,nf_eff)%alloc(ndim)
+         enddo
+      enddo
+      Call Reset_udv(walker%udvst(walker%NSTM,:), 'l')
+      Call Reset_udv(walker%udvl, 'l')
+      Call Walker_init_stack(walker)
+    end Subroutine Walker_set_nwrap
 
     !--------------------------------------------------------------------
     !> @brief

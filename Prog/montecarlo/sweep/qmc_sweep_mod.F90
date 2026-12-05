@@ -37,23 +37,23 @@ Module qmc_sweep_mod
   !
   !> @brief
   !> Sequential sweeps of one walker: local updates slice by slice
-  !> (WRAPGRUP/WRAPGRDO), stabilisation at the slices Stab_nt, and the
-  !> equal-time (and, for Ltau = 1, time-displaced) measurements.
+  !> (WRAPGRUP/WRAPGRDO), stabilisation at the slices Stab_nt (slot of
+  !> stabilisation_mod: Stab_begin, Stabilise), and the equal-time (and, for
+  !> Ltau = 1, time-displaced) measurements.
   !>
   !> @details
   !> The measurement calls (ham%Obser, Tau_m, Tau_p) are the points where a
   !> GPU build needs the Green function on the host. With the device
   !> stabilisation (gpu_stab_on) the UDV states and G stay on the device: the
   !> sweeps call gpu_stab_* in place of WRAPUR/WRAPUL, the exchange with the
-  !> storage and Recompute_GR_phase, and fetch G (gpu_g_host) before each host
+  !> storage and the recompute of G (Stabilise), and fetch G (gpu_g_host) before each host
   !> reader of walker%GR.
   !--------------------------------------------------------------------
 
-  Use qmc_walker_mod, only: qmc_walker_t, Recompute_GR_phase, Reset_udv
+  Use qmc_walker_mod, only: qmc_walker_t, Reset_udv
+  Use stabilisation_mod, only: Stab_begin, Stabilise
   Use Hamiltonian_main, only: ham, Ltrot, Thtrot, Symm, Projector, reconstruction_needed, N_FL_eff
   Use Wrapgr_mod, only: WRAPGRUP, WRAPGRDO
-  Use wrapur_mod, only: WRAPUR
-  Use wrapul_mod, only: WRAPUL
   Use Tau_m_mod, only: Tau_m
   Use Tau_p_mod, only: Tau_p
   Use Hop_mod, only: Hop_mod_Symm
@@ -90,7 +90,7 @@ Module qmc_sweep_mod
 
       ! Propagation from 1 to Ltrot
       ! Set the right storage to 1
-      Call Reset_udv(walker%udvr, 'r')
+      Call Stab_begin(walker, +1)
 #ifdef ALF_GPU
       If (gpu_stab_on) then
          Do nf_eff = 1, N_FL_eff
@@ -120,16 +120,7 @@ Module qmc_sweep_mod
                Call gpu_stab_recompute(walker, NVAR)
             else
 #endif
-            CALL WRAPUR(NT1, NTAU1, walker%udvr)
-            Do nf_eff = 1, N_FL_eff
-               ! Read from storage left propagation from LTROT to  NTAU1
-               walker%udvl(nf_eff) = walker%udvst(NST, nf_eff)
-               ! Write in storage right prop from 1 to NTAU1
-               walker%udvst(NST, nf_eff) = walker%udvr(nf_eff)
-            ENDDO
-            NVAR = 1
-            IF (NTAU1 .GT. LTROT/2) NVAR = 2
-            Call Recompute_GR_phase(walker, NVAR)
+            Call Stabilise(walker, NST, +1)
 #ifdef ALF_GPU
             Endif
 #endif
@@ -180,7 +171,7 @@ Module qmc_sweep_mod
       Integer :: NST, NTAU, NTAU1, NT, NT1, NVAR, nf_eff
       Real (Kind=Kind(0.d0)) :: Mc_step_weight
 
-      Call Reset_udv(walker%udvl, 'l')
+      Call Stab_begin(walker, -1)
 #ifdef ALF_GPU
       If (gpu_stab_on) then
          Do nf_eff = 1, N_FL_eff
@@ -241,18 +232,7 @@ Module qmc_sweep_mod
                endif
             else
 #endif
-            !Write(6,*) 'Wrapul : ', NT1, NTAU1
-            CALL WRAPUL(NT1, NTAU1, walker%udvl)
-            !Write(6,*)  'Write UL, read UR ', NTAU1, NST
-            do nf_eff = 1,N_FL_eff
-               ! Read from store the right prop. from 1 to LTROT/NWRAP-1
-               walker%udvr(nf_eff) = walker%udvst(NST, nf_eff)
-               ! WRITE in store the left prop. from LTROT/NWRAP-1 to 1
-               walker%udvst(NST, nf_eff) = walker%udvl(nf_eff)
-            ENDDO
-            NVAR = 1
-            IF (NTAU1 .GT. LTROT/2) NVAR = 2
-            Call Recompute_GR_phase(walker, NVAR)
+            Call Stabilise(walker, NST, -1)
 #ifdef ALF_GPU
             Endif
 #endif
@@ -284,13 +264,7 @@ Module qmc_sweep_mod
          IF ( get_LTAU() == 1 .and. Projector .and. walker%Stab_nt(1) > THTROT+1 ) Call gpu_g_host(walker%GR)
       else
 #endif
-      CALL WRAPUL(NT, NT1, walker%udvl)
-
-      Call Reset_udv(walker%udvr, 'r')
-      NVAR = 1
-      Call Recompute_GR_phase(walker, NVAR)
-      NST =  walker%NSTM
-      Call Reset_udv(walker%udvst(NST,:), 'l')
+      Call Stabilise(walker, 0, -1)
 #ifdef ALF_GPU
       Endif
 #endif
