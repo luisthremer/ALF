@@ -48,7 +48,7 @@
 module upgrade_mod
   Use linalg_mod, only: la_zgemm, la_zgemv, la_zgeru, la_zscal, la_zcopy, la_zlaset
    use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
-   use accelerate_mod, only: Local_ratio, Local_accept
+   use accelerate_mod, only: Local_ratio, Local_accept, Local_gstore_host
    implicit none
    private
    public :: Upgrade2
@@ -435,12 +435,13 @@ module upgrade_mod
 
 !--------------------------------------------------------------------
 !> @brief
-!> Host variant "standard", operation flush: nothing is ever pending.
+!> Host variant "standard", operation flush: nothing is ever pending (LOCAL_G_SAVE / LOCAL_G_RESTORE keep and put back G).
 !--------------------------------------------------------------------
       Subroutine Upgrade_flush_host(G, n, nfl, nw, point)
         Implicit none
         Integer, intent(in) :: n, nfl, nw, point
         Complex (Kind=Kind(0.d0)), intent(inout) :: G(n, n, nfl, nw)
+        call Local_gstore_host(G, n, nfl, nw, point)
       end Subroutine Upgrade_flush_host
 
 end module upgrade_mod

@@ -90,8 +90,8 @@ module device_memory_mod
   Public :: gp_d, gb_d, gw_d, gt_d
   Public :: Dev_map_lowrank, Dev_unmap_lowrank, Dev_map_lowrank_blk, Dev_unmap_lowrank_blk
   Public :: Dev_map_lowrank_gen, Dev_unmap_lowrank_gen, Dev_map_lowrank_fuse
-  Public :: vrk, vn, vact, vacc, vpl, vex, vhs, vrw, bv, bS, bsz, ph_d, kcd             ! gpu_vxblock_mod
-  Public :: Gs, Bm, KA, CT, RT, TC, BR, pv, WM, WI
+  Public :: vrk, vn, vact, vacc, vpl, vex, vhs, vrw, bv, bS, bsz, ph_d             ! gpu_vxblock_mod
+  Public :: Gs, Bm, KA, CT, RT, TC, BR, WM, WI
   Public :: Dev_map_vxblock, Dev_unmap_vxblock
   Public :: sA, sB, sC, st_Gn, st_Gt, st_tau, st_Dl, st_c, st_r, st_nrm, st_Lt, st_pw   ! gpu_stab_mod
   Public :: st_ipvt, st_perm, st_ipiv, udw_det, udv_det, p_wf, p_S, p_R, wk_c, wk_r
@@ -178,11 +178,9 @@ module device_memory_mod
   Real    (Kind=Kind(0.d0)), Allocatable, Target :: vrw(:,:)
   Integer, Allocatable, Target :: bv(:,:), bS(:,:), bsz(:)
   Complex (Kind=Kind(0.d0)), Allocatable, Target :: ph_d(:)
-  Integer, Allocatable :: kcd(:)
   Complex (Kind=Kind(0.d0)), Allocatable, Target :: WM(:,:,:,:,:,:)
   Integer, Allocatable, Target :: WI(:,:,:,:)
   Complex (Kind=Kind(0.d0)), Allocatable, Target :: Gs(:,:,:), Bm(:,:,:), KA(:,:,:), CT(:,:,:), RT(:,:,:), TC(:,:,:), BR(:,:,:)
-  Complex (Kind=Kind(0.d0)), Allocatable :: pv(:,:,:,:)
 
   ! ================= gpu_stab_mod: stabilisation work, determinants, projector, walker slots =================
   Complex (Kind=Kind(0.d0)), Allocatable :: sA(:,:), sB(:,:), sC(:,:), st_Gn(:,:), st_Gt(:,:), st_tau(:), st_Dl(:), st_c(:)
@@ -522,19 +520,17 @@ contains
     call Sync_to_device_i(P, size(vpl), vpl); call Sync_to_device(P, size(vex), vex); call Sync_to_device(P, size(vhs), vhs)
     call Sync_to_device_r(P, size(vrw), vrw); call Sync_to_device_i(P, size(bv), bv); call Sync_to_device_i(P, size(bS), bS)
     call Sync_to_device_i(P, size(bsz), bsz); call Sync_to_device(P, size(ph_d), ph_d)
-    !$omp target enter data map(alloc: Gs, Bm, KA, CT, RT, TC, BR, pv)
+    !$omp target enter data map(alloc: Gs, Bm, KA, CT, RT, TC, BR)
     call Sync_to_device(P, size(Gs), Gs); call Sync_to_device(P, size(Bm), Bm); call Sync_to_device(P, size(KA), KA)
     call Sync_to_device(P, size(CT), CT); call Sync_to_device(P, size(RT), RT); call Sync_to_device(P, size(TC), TC)
-    call Sync_to_device(P, size(BR), BR); call Sync_to_device(P, size(pv), pv)
+    call Sync_to_device(P, size(BR), BR)
     !$omp target enter data map(alloc: WM, WI)
-    !$omp target enter data map(alloc: kcd)
-    call Sync_to_device_i(P, size(kcd), kcd)
   end Subroutine Dev_map_vxblock
 
   !> @brief Releases the vertex-block arrays.
   Subroutine Dev_unmap_vxblock()
     !$omp target exit data map(delete: vn, vact, vacc, vpl, vex, vhs, vrw, bv, bS, bsz, ph_d)
-    !$omp target exit data map(delete: Gs, Bm, KA, CT, RT, TC, BR, pv, WM, WI, kcd, vrk)
+    !$omp target exit data map(delete: Gs, Bm, KA, CT, RT, TC, BR, WM, WI, vrk)
   end Subroutine Dev_unmap_vxblock
 
   !> @brief Stabilisation work arrays and determinants of gpu_stab_mod, device allocation.

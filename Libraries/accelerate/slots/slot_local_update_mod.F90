@@ -55,7 +55,10 @@
 !>   Local_flush (G, n, nfl, nw, point)
 !>        point = LOCAL_FLUSH_NOW: G becomes the explicit Green function (no pending state); LOCAL_SLICE_BEGIN /
 !>        LOCAL_SLICE_END / LOCAL_SWEEP_END bracket the vertex loop of a slice (the end also flushes; LOCAL_SWEEP_END
-!>        after the last slice of a sweep, WRAPGRDO with NTAU = 1).
+!>        after the last slice of a sweep, WRAPGRDO with NTAU = 1); LOCAL_SLICE_ENTER (before the hopping of
+!>        WRAPGRUP / WRAPGRDO), LOCAL_G_SAVE / LOCAL_G_RESTORE (the global tau move keeps G and puts it back).
+!>   Local_pass (optional, G, n, nfl, nw, nt, n1, n2, dir, phase, propose_s0, done)
+!>        the whole vertex loop of a slice in one go (device vertex blocks); a variant without it reports done = .false.
 !> explicit_g = .true.: G must stay the explicit Green function for this vertex (global tau moves, MALA vertices, the
 !> placement Wrapgr_PlaceGR); a variant that keeps updates pending flushes first and takes the standard update.
 !> Variants: standard (host, upgrade_mod), delayed, submatrix, auto (host, lowrank_update_mod), offered by
@@ -67,11 +70,14 @@ module slot_local_update_mod
   implicit none
   private
   public :: local_wrap_if, local_ratio_if, local_accept_if, local_flush_if
-  public :: Local_wrap, Local_ratio, Local_accept, Local_flush
+  public :: Local_wrap, Local_ratio, Local_accept, Local_flush, Local_pass, Local_gstore_host
   public :: Local_update_add, Local_update_declare, Local_update_pick, Local_update_on_device
 
   !> points of Local_flush
   integer, parameter, public :: LOCAL_FLUSH_NOW = 0, LOCAL_SLICE_BEGIN = 1, LOCAL_SLICE_END = 2, LOCAL_SWEEP_END = 3
+  !> LOCAL_SLICE_ENTER: first call of WRAPGRUP / WRAPGRDO, before the hopping (a device variant makes G resident);
+  !> LOCAL_G_SAVE / LOCAL_G_RESTORE: keep G of this moment / put it back (rejected multi-flip global tau move)
+  integer, parameter, public :: LOCAL_SLICE_ENTER = 4, LOCAL_G_SAVE = 5, LOCAL_G_RESTORE = 6
 
   abstract interface
      !> G <- wrap of vertex n_op at slice nt (N_Type wkind, dir = +1 Op_Wrapup, -1 Op_Wrapdo) with field(w).
@@ -101,6 +107,15 @@ module slot_local_update_mod
        integer, intent(in) :: n, nfl, nw, point
        complex(kind=kind(0.d0)), intent(inout) :: G(n, n, nfl, nw)
      end subroutine local_flush_if
+     !> Optional coarser operation (device vertex blocks): the whole vertex loop n1..n2 (step dir) of slice nt, with the
+     !> proposal, the decision and the accounting. done = .false. (nothing was done): the caller runs the per-vertex loop.
+     subroutine local_pass_if(G, n, nfl, nw, nt, n1, n2, dir, phase, propose_s0, done)
+       integer, intent(in) :: n, nfl, nw, nt, n1, n2, dir
+       complex(kind=kind(0.d0)), intent(inout) :: G(n, n, nfl, nw)
+       complex(kind=kind(0.d0)), intent(inout) :: phase(nw)
+       logical, intent(in) :: propose_s0
+       logical, intent(out) :: done
+     end subroutine local_pass_if
   end interface
 
   !> The slot: the four operations of the chosen variant (null until Local_update_pick).
@@ -108,12 +123,16 @@ module slot_local_update_mod
   procedure(local_ratio_if),  pointer, protected :: Local_ratio  => null()
   procedure(local_accept_if), pointer, protected :: Local_accept => null()
   procedure(local_flush_if),  pointer, protected :: Local_flush  => null()
+  procedure(local_pass_if),   pointer, protected :: Local_pass   => null()
+  !> G kept by LOCAL_G_SAVE of a host variant (Local_gstore_host)
+  complex(kind=kind(0.d0)), allocatable, save :: gstore(:,:,:,:)
 
   type :: proc_t
      procedure(local_wrap_if),   pointer, nopass :: wrap   => null()
      procedure(local_ratio_if),  pointer, nopass :: ratio  => null()
      procedure(local_accept_if), pointer, nopass :: accept => null()
      procedure(local_flush_if),  pointer, nopass :: flush  => null()
+     procedure(local_pass_if),   pointer, nopass :: pass   => null()
   end type proc_t
 
   type(accel_variants_t), save :: variants
@@ -123,7 +142,7 @@ contains
 
   !> @brief Offers variant \p name with its four operations, status ACCEL_STABLE or ACCEL_EXPERIMENTAL, \p on_device =
   !> .true. if it works on device-resident G.
-  subroutine Local_update_add(name, wrap, ratio, accept, flush, status, on_device)
+  subroutine Local_update_add(name, wrap, ratio, accept, flush, status, on_device, pass)
     character(len=*), intent(in) :: name
     procedure(local_wrap_if) :: wrap
     procedure(local_ratio_if) :: ratio
@@ -131,13 +150,45 @@ contains
     procedure(local_flush_if) :: flush
     integer, intent(in) :: status
     logical, intent(in) :: on_device
+    procedure(local_pass_if), optional :: pass
     integer :: i
     i = variants%add('Sequential_scheme', name, status, on_device)
     procs(i)%wrap   => wrap
     procs(i)%ratio  => ratio
     procs(i)%accept => accept
     procs(i)%flush  => flush
+    if (present(pass)) then
+       procs(i)%pass => pass
+    else
+       procs(i)%pass => pass_none
+    endif
   end subroutine Local_update_add
+
+  !> @brief The pass of a variant without one: nothing done.
+  subroutine pass_none(G, n, nfl, nw, nt, n1, n2, dir, phase, propose_s0, done)
+    integer, intent(in) :: n, nfl, nw, nt, n1, n2, dir
+    complex(kind=kind(0.d0)), intent(inout) :: G(n, n, nfl, nw)
+    complex(kind=kind(0.d0)), intent(inout) :: phase(nw)
+    logical, intent(in) :: propose_s0
+    logical, intent(out) :: done
+    done = .false.
+  end subroutine pass_none
+
+  !> @brief LOCAL_G_SAVE / LOCAL_G_RESTORE of the host variants: G is copied to / from a module array (any other
+  !> point does nothing).
+  subroutine Local_gstore_host(G, n, nfl, nw, point)
+    integer, intent(in) :: n, nfl, nw, point
+    complex(kind=kind(0.d0)), intent(inout) :: G(n, n, nfl, nw)
+    if (point == LOCAL_G_SAVE) then
+       if (allocated(gstore)) then
+          if (any(shape(gstore) /= shape(G))) deallocate(gstore)
+       endif
+       if (.not. allocated(gstore)) allocate(gstore(n, n, nfl, nw))
+       gstore = G
+    elseif (point == LOCAL_G_RESTORE) then
+       if (allocated(gstore)) G = gstore
+    endif
+  end subroutine Local_gstore_host
 
   !> @brief Declares the slot and its offered variants to the acceleration settings (before Accel_check; a second call
   !> does nothing new: Lowrank_declare_settings calls it early because its setting N_delay needs the variants declared).
@@ -160,6 +211,7 @@ contains
     Local_ratio  => procs(i)%ratio
     Local_accept => procs(i)%accept
     Local_flush  => procs(i)%flush
+    Local_pass   => procs(i)%pass
   end subroutine Local_update_pick
 
   !> @brief .true. if the chosen variant works on device-resident G.

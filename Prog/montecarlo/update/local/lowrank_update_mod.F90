@@ -160,7 +160,8 @@ module Lowrank_update_mod
    use comm_mod, only: is_root, comm_reduce_sum, comm_bcast
    use iso_fortran_env, only: output_unit, error_unit
    use accel_config_mod, only: Accel_declare_int, ACCEL_STABLE
-   use accelerate_mod, only: Local_update_add, Local_update_declare, LOCAL_SLICE_BEGIN, LOCAL_SLICE_END, LOCAL_SWEEP_END
+   use accelerate_mod, only: Local_update_add, Local_update_declare, LOCAL_SLICE_BEGIN, LOCAL_SLICE_END, LOCAL_SWEEP_END, &
+        &                       LOCAL_SLICE_ENTER, LOCAL_G_SAVE, LOCAL_G_RESTORE, Local_gstore_host
    use upgrade_mod, only: Upgrade_wrap_host, Upgrade_ratio_host, Upgrade_accept_host, Upgrade_flush_host
    implicit none
    private
@@ -169,7 +170,8 @@ module Lowrank_update_mod
 
    public :: Lowrank_init, Lowrank_finalize, Lowrank_initialised, Lowrank_active, Lowrank_eligible, &
         &    Lowrank_pending, Lowrank_assert_flushed, Lowrank_max_pending_cols
-   public :: Lowrank_device_auto_std, Lowrank_declare_settings
+   public :: Lowrank_device_auto_std, Lowrank_declare_settings, Lowrank_scheme_name
+   public :: Lowrank_wrap_slot, Lowrank_ratio_slot, Lowrank_accept_slot, Lowrank_flush_slot
    public :: Lowrank_static_N_delay, Lowrank_current_N_delay, Lowrank_set_N_delay, &
         &    Lowrank_tune_slice_begin, Lowrank_tune_slice_end
    public :: Lowrank_propose, Lowrank_accept, Lowrank_wrap_hook, &
@@ -255,27 +257,52 @@ contains
 !--------------------------------------------------------------------
 !> @brief
 !> Offers the host variants of the slot local_update (acceleration key Sequential_scheme): standard (upgrade_mod)
-!> first, the default, then delayed, submatrix and auto (this module), declares the slot and the setting N_delay
+!> first, the default, then delayed, submatrix and auto (this module), declares the slot and the setting N_delay.
+!> host_suffix: in a GPU build the device variants (gpu_update_mod, offered first) carry the plain names, so the host
+!> variants are offered as standard_host, delayed_host, ... (host_suffix = '_host'); without it the plain names
 !> (acceleration file, ADR 0004). Called once at start-up, before Accel_check (Setup_accel; tests without Setup_accel
 !> call it and Local_update_pick(name)).
 !> @details
 !> N_delay: >= 1 fixed, 0 automatic (static rule), -1 automatic and timed (see Lowrank_init). The slot is declared
 !> here, not only in Accel_declare_slots, because N_delay needs its variants declared.
 !--------------------------------------------------------------------
-   subroutine Lowrank_declare_settings()
-      call Local_update_add('standard', Upgrade_wrap_host, Upgrade_ratio_host, Upgrade_accept_host, Upgrade_flush_host, &
-           &                ACCEL_STABLE, .false.)
-      call Local_update_add('delayed', Lowrank_wrap_slot, Lowrank_ratio_slot, Lowrank_accept_slot, Lowrank_flush_slot, &
-           &                ACCEL_STABLE, .false.)
-      call Local_update_add('submatrix', Lowrank_wrap_slot, Lowrank_ratio_slot, Lowrank_accept_slot, Lowrank_flush_slot, &
-           &                ACCEL_STABLE, .false.)
-      call Local_update_add('auto', Lowrank_wrap_slot, Lowrank_ratio_slot, Lowrank_accept_slot, Lowrank_flush_slot, &
-           &                ACCEL_STABLE, .false.)
+   subroutine Lowrank_declare_settings(host_suffix)
+      character(len=*), optional, intent(in) :: host_suffix
+      character(len=16) :: sfx, vname
+      character(len=16), parameter :: names(3) = [character(len=16) :: 'delayed', 'submatrix', 'auto']
+      integer :: i
+      sfx = ''
+      if (present(host_suffix)) sfx = host_suffix
+      call Local_update_add('standard'//trim(sfx), Upgrade_wrap_host, Upgrade_ratio_host, Upgrade_accept_host, &
+           &                Upgrade_flush_host, ACCEL_STABLE, .false.)
+      call Local_update_add('delayed'//trim(sfx), Lowrank_wrap_slot, Lowrank_ratio_slot, Lowrank_accept_slot, &
+           &                Lowrank_flush_slot, ACCEL_STABLE, .false.)
+      call Local_update_add('submatrix'//trim(sfx), Lowrank_wrap_slot, Lowrank_ratio_slot, Lowrank_accept_slot, &
+           &                Lowrank_flush_slot, ACCEL_STABLE, .false.)
+      call Local_update_add('auto'//trim(sfx), Lowrank_wrap_slot, Lowrank_ratio_slot, Lowrank_accept_slot, &
+           &                Lowrank_flush_slot, ACCEL_STABLE, .false.)
       call Local_update_declare()
-      call Accel_declare_int('Sequential_scheme', 'delayed', 'N_delay', 0, -1, huge(0))
-      call Accel_declare_int('Sequential_scheme', 'submatrix', 'N_delay', 0, -1, huge(0))
-      call Accel_declare_int('Sequential_scheme', 'auto', 'N_delay', 0, -1, huge(0))
+      Do i = 1, 3
+         vname = trim(names(i))//trim(sfx)
+         call Accel_declare_int('Sequential_scheme', vname, 'N_delay', 0, -1, huge(0))
+         if (len_trim(sfx) > 0) then   ! the device variants of a GPU build (Gpu_local_declare_settings) take N_delay as well
+            vname = names(i)
+            call Accel_declare_int('Sequential_scheme', vname, 'N_delay', 0, -1, huge(0))
+         endif
+      Enddo
    end subroutine Lowrank_declare_settings
+
+!> @brief The scheme named by a Sequential_scheme value: the name without the suffix _host of the host variants of a GPU build.
+   function Lowrank_scheme_name(variant) result(name)
+      character(len=*), intent(in) :: variant
+      character(len=:), allocatable :: name
+      integer :: l
+      name = trim(adjustl(variant))
+      l = len(name)
+      if (l > 5) then
+         if (name(l-4:l) == '_host') name = name(1:l-5)
+      endif
+   end function Lowrank_scheme_name
 
 !--------------------------------------------------------------------
 !> @author
@@ -347,7 +374,7 @@ contains
       lr_initialised = .true.
       lr_dev_auto_std = .false.
 
-      name = str_to_upper(trim(adjustl(scheme_name)))
+      name = str_to_upper(trim(adjustl(Lowrank_scheme_name(scheme_name))))
       auto_scheme = .false.
       select case (name)
       case ("STANDARD")
@@ -1447,6 +1474,11 @@ contains
       case (LOCAL_SLICE_END, LOCAL_SWEEP_END)
          call Lowrank_flush(G(:,:,:,1))
          call Lowrank_tune_slice_end(point == LOCAL_SWEEP_END)
+      case (LOCAL_SLICE_ENTER)
+         continue
+      case (LOCAL_G_SAVE, LOCAL_G_RESTORE)
+         call Lowrank_flush(G(:,:,:,1))
+         call Local_gstore_host(G, n, nfl, nw, point)
       case default
          call Lowrank_flush(G(:,:,:,1))
       end select

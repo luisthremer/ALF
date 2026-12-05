@@ -230,6 +230,34 @@ else()
   slot_propagate_test(slot-propagate-dense "" "slot-propagate test passed: dense" dense)
   slot_propagate_test(slot-propagate-refuse "ALF_TEST_ACCEL=propagate_slice=host" "propagate_slice = host needs the GPU path off" refuse)
 
+  # S3 of the slot local_update, device variants (ticket luisthremer/ALF#23): standard / delayed / submatrix against standard_host
+  add_executable(62-slot-local-update-device 62-slot-local-update-device.F90)
+  target_compile_options(62-slot-local-update-device PRIVATE ${FLAG_LIST})
+  target_include_directories(62-slot-local-update-device PRIVATE "${PROG_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+  target_link_libraries(62-slot-local-update-device gpu_test_debug ${prog_objects} ${LIB_LIST})
+  function(slot_local_device_test name env regex)
+    gpu_test_env_convert()
+    set(run_dir "${CMAKE_CURRENT_BINARY_DIR}/${name}")
+    file(MAKE_DIRECTORY "${run_dir}")
+    if("${FLAG_LIST}" MATCHES "-DMPI")
+      add_test(NAME ${name}
+        COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 1 ${MPIEXEC_PREFLAGS}
+          $<TARGET_FILE:62-slot-local-update-device> ${MPIEXEC_POSTFLAGS} ${ARGN}
+        WORKING_DIRECTORY "${run_dir}")
+    else()
+      add_test(NAME ${name} COMMAND 62-slot-local-update-device ${ARGN} WORKING_DIRECTORY "${run_dir}")
+    endif()
+    set_tests_properties(${name} PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=1;${env}" TIMEOUT 300
+      PASS_REGULAR_EXPRESSION "${regex}")
+  endfunction()
+  foreach(dir up down)
+    slot_local_device_test(slot-local-device-standard-${dir} "" "slot-local-update-device test passed: standard ${dir}" ${dir})
+    slot_local_device_test(slot-local-device-delayed-${dir} "ALF_TEST_ACCEL=Sequential_scheme=delayed,N_delay=4"
+      "slot-local-update-device test passed: delayed ${dir}" ${dir})
+    slot_local_device_test(slot-local-device-submatrix-${dir} "ALF_TEST_ACCEL=Sequential_scheme=submatrix,N_delay=4"
+      "slot-local-update-device test passed: submatrix ${dir}" ${dir})
+  endforeach()
+
   # owner of the device memory (ticket luisthremer/ALF#21): counters, round trip of an owner array (KNOWN_ISSUES G14), sync_skip
   add_executable(59-device-memory 59-device-memory.F90)
   target_compile_options(59-device-memory PRIVATE ${FLAG_LIST})
