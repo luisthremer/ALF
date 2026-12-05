@@ -45,6 +45,8 @@
 
 module Control
 
+    Use program_variant_mod, only: tempering_enabled, parallel_params_enabled, Tempering_folder
+
     use files_mod, only: str_to_upper
     Use MyMats, only: Compare
     Use comm_mod, only: comm_rank, comm_size, comm_world_rank, mpi_enabled
@@ -364,11 +366,7 @@ module Control
 
         ! bit-pattern test: any(A /= A) is folded to .false. under -ffast-math (KNOWN_ISSUES.md, H1)
         if (.not. Control_All_Finite_Mat(A, Ndim)) then
-#if defined(TEMPERING) 
-          write(File1,'(A,I0,A)') "Temp_",igroup,"/info"
-#else
-          File1 = "info"
-#endif
+          File1 = Tempering_folder(igroup)//"info"
           Open (Unit=50,file=file1, status="unknown", position="append")
           write(50,*)
           if (mpi_enabled) write(50,*) "Task", Irank_g, "of group", igroup, "reports:"
@@ -383,11 +381,7 @@ module Control
         endif
 
         if (.not. Control_All_Finite_Mat(B, Ndim)) then
-#if defined(TEMPERING) 
-          write(File1,'(A,I0,A)') "Temp_",igroup,"/info"
-#else
-          File1 = "info"
-#endif
+          File1 = Tempering_folder(igroup)//"info"
           Open (Unit=50,file=file1, status="unknown", position="append")
           write(50,*)
           if (mpi_enabled) write(50,*) "Task", Irank_g, "of group", igroup, "reports:"
@@ -404,11 +398,7 @@ module Control
         NCG = NCG + 1
         CALL COMPARE(A, B, XMAX, XMEAN)
         IF (XMAX  >  G_thresh) then
-#if defined(TEMPERING) 
-          write(File1,'(A,I0,A)') "Temp_",igroup,"/info"
-#else
-          File1 = "info"
-#endif
+          File1 = Tempering_folder(igroup)//"info"
           Open (Unit=50,file=file1, status="unknown", position="append")
           write(50,*)
           if (mpi_enabled) write(50,*) "Task", Irank_g, "of group", igroup, "reports:"
@@ -451,11 +441,7 @@ module Control
         Real    (Kind=Kind(0.d0)) :: XMEAN
         Character (len=64) :: file1
 
-#if defined(TEMPERING)
-        write(File1,'(A,I0,A)') "Temp_",igroup,"/info"
-#else
-        File1 = "info"
-#endif
+        File1 = Tempering_folder(igroup)//"info"
         if (NNanA > 0 .or. NNanB > 0) then
           Open (Unit=50,file=file1, status="unknown", position="append")
           write(50,*)
@@ -601,11 +587,7 @@ module Control
         Implicit none
         Complex (Kind=Kind(0.D0)), INTENT(IN) :: Z
         Character (len=64) :: File1
-#if defined(TEMPERING)
-        write(File1,'(A,I0,A)') "Temp_",igroup,"/info"
-#else
-        File1 = "info"
-#endif
+        File1 = Tempering_folder(igroup)//"info"
         Open (Unit=50,file=file1, status="unknown", position="append")
         write(50,*)
         if (mpi_enabled) write(50,*) "Task", Irank_g, "of group", igroup, "reports:"
@@ -686,11 +668,9 @@ module Control
         Character (len=64) :: file1
         Real (Kind=Kind(0.d0)) :: Time, Acc, Acc_eff, Acc_Glob, Acc_Temp, size_clust_Glob, size_clust_Glob_ACC, Acc_HMC
         Real (Kind=Kind(0.d0)) :: Acc_MALA
-#if defined(TEMPERING)
         Integer        :: igroup
 
         igroup           = comm_world_rank()/comm_size(Group_Comm)
-#endif
 
         ACC = 0.d0
         IF (NC_up > 0 )  ACC = dble(ACC_up)/dble(NC_up)
@@ -797,11 +777,7 @@ module Control
         Call comm_reduce_max(XMAXP_MALA, Group_Comm)
 
 
-#if defined(TEMPERING)
-        write(File1,'(A,I0,A)') "Temp_",igroup,"/info"
-#else
-        File1 = "info"
-#endif
+        File1 = Tempering_folder(igroup)//"info"
 
         If (is_root(Group_Comm)) then
 
@@ -829,9 +805,7 @@ module Control
            If ( NC_eff_up > 0 ) then
               Write(50,*) ' Effective Acceptance       : ', ACC_eff
            Endif
-#if defined(TEMPERING)
-           Write(50,*) ' Acceptance Tempering       : ', ACC_Temp
-#endif
+           If (tempering_enabled) Write(50,*) ' Acceptance Tempering       : ', ACC_Temp
            If (ACC_Glob > 1.D-200 ) then
               Write(50,*) ' Glob Acceptance              : ', ACC_Glob
               Write(50,*) ' Glob Mean Phase diff         : ', XMEANP_Glob
@@ -902,11 +876,11 @@ module Control
 
       ! Average over the ranks (the group with PARALLEL_PARAMS, all ranks otherwise),
       ! so that all ranks take the same decision. No-op without MPI.
-#ifdef PARALLEL_PARAMS
-      comm = group_comm
-#else
-      comm = comm_world()
-#endif
+      if (parallel_params_enabled) then
+         comm = group_comm
+      else
+         comm = comm_world()
+      endif
       call comm_reduce_mean(bins_remain, comm)
       call comm_bcast(bins_remain, comm)
       if (bins_remain .lt. threshold) prog_truncation = .true.
