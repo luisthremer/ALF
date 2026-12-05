@@ -173,7 +173,8 @@ State: private work arrays `GT0,G00,GTT,G0T (Ndim,Ndim,N_FL)`, `_T` copies (Symm
   Langevin/HMC) slice by slice, measures through the slot `Measure_tau` (host: Symm, reconstruction,
   `ham%OBSERT(NT,GT0,G0T,G00,GTT,PHASE,Mc_step_weight)`) for NT=0..Ltrot;
   at Stab_nt recomputes via local udvr + WRAPUR + `CGR2_2(...,udvr,udvst(NST,:))` and `Control_Precision_tau`.
-  For Langevin/HMC also `Measure_eq` on GTT. Mc_step_weight = Delta_t_running for Langevin.
+  For Langevin/HMC also the equal-time measurement on GTT (`Measure_tau(..., with_eq=.true.)`). Mc_step_weight =
+  Delta_t_running for Langevin.
 - `PROPR(AIN,NT)` (232): $A\leftarrow B(NT)A$; `PROPRM1(AIN,NT)` (257): $A\leftarrow A B^{-1}(NT)$. Public (used by tau_p).
 
 ### tau_p_mod.F90 — time-displaced measurements, projector (42–361)
