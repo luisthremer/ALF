@@ -19,3 +19,7 @@ Notes snapshot is committed to docs/ai/readability/notes/ at merges; this folder
 ## Log
 - 2026-12-05 merged #16 (9aedeecf), #4 (f2c583fa). #8 closed (owner chose A). Tickets 19 20 21 25 26 28 30 got device gates.
 - #5 done, re-checking skipped variants before merge. #6 running.
+- 2940f165: #3 step 1 (CI per merge on integrate, macOS by hand) + notes committed. #28 set to option C, ready-for-agent.
+- Heartbeat cron at :13/:43 in the manager session (session-only). Device gate agent running (branch cm/dev/readability-device-gate).
+- Agents for #5, #6 and the device gate were stopped; new agents continue in the old worktrees (#5: agent-a2a7c63b863217685, #6: agent-a507263e5115610ff); the device gate restarts with a check for leftover jobs.
+- merged #5 (1155e19a). Started #9 (Opus) and #12 (Sonnet).
