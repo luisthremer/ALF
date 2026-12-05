@@ -72,16 +72,18 @@ Module gpu_wrap_mod
   Use runtime_error_mod, only: error_generic, terminate_on_error
   Use Natural_Constants, only: Eps_machine
   Use Operator_mod, only: op_mmultl, op_mmultr, op_wrapdo, op_wrapup, operator
-  Use Hamiltonian_main, only: ltrot, n_fl, ndim, nsigma, op_v
+  Use Hamiltonian_main, only: ltrot, n_fl, ndim, nsigma, op_v, n_fl_eff, calc_fl_map
   Use QMC_runtime_var, only: get_nwrap
   Use Hop_mod, only: hop_mod_mmthl, hop_mod_mmthl_m1, hop_mod_mmthlc, hop_mod_mmthr, hop_mod_mmthr_m1, &
-       & hop_mod_symm
+       & hop_mod_symm, Propagate_slice_host
+  Use accelerate_mod, only: Propagate_slice_add, Propagate_slice_on_device
   Use linalg_mod, only: la_zgemm, la_zgemm_cr
 #if defined(ALF_LA_HIP)
   Use alf_hipk_mod, only: hk_enabled, hk_copyz, hk_scatter_rows, hk_vslice_r, hk_cb_left, hk_cb_right, hk_nd
 #endif
-  Use accel_config_mod, only: Accel_declare_flag, Accel_declare_number, Accel_get_int, Accel_get_log, ACCEL_EXPERIMENTAL
-  Use gpu_state_mod, only: finite_c, g_d, gpu_env_get, gpu_env_is, hop_ac, hop_at, hop_aux, hop_big, &
+  Use accel_config_mod, only: Accel_declare_flag, Accel_declare_number, Accel_get_int, Accel_get_log, ACCEL_EXPERIMENTAL, &
+       & ACCEL_STABLE
+  Use gpu_state_mod, only: finite_c, g_d, gpu_is_g_d, gpu_env_get, gpu_env_is, hop_ac, hop_at, hop_aux, hop_big, &
        & hop_cval, hop_gptr, hop_gstart, hop_meta, hop_p, hop_rval, hop_start, info_line, is_finite, nsigma_d, &
        & rand_mat, rnd, scr_c, selftest_fail, td_any, td_grp, td_n, v_exp, v_meta, v_p, v_type, vr_ent, vr_ptr, &
        & v_u, v_m, v_e, v_g, v_phi4, v_sstart, v_seg, v_hasnd, v_nmax, v_nd
@@ -92,7 +94,7 @@ Module gpu_wrap_mod
   Public :: gpu_mmthr, gpu_mmthr_m1, gpu_mmthlc, gpu_mmthl, gpu_mmthl_m1, gpu_symm, gpu_symm_build, gpu_symm_td
   Public :: gpu_mmthr_d, gpu_mmthl_m1_d, gpu_mmthl_d, gpu_mmthr_m1_d, gpu_hopd_on
   Public :: gpu_Vop_R, gpu_Vop_L, gpu_Vop_wrap, gpu_Vslice_R, gpu_Vslice_L, gpu_Vwrap_all, k_nd_rows, gpu_nd_wrap_seg, nd_work, nd_factors
-  Public :: gpu_wrapur_slices, gpu_wrapul_slices, gpu_wrapgr_up, gpu_wrapgr_do
+  Public :: gpu_wrapur_slices, gpu_wrapul_slices, gpu_wrapgr_up, gpu_wrapgr_do, gpu_propagate_slice
   Public :: gpu_wrap_hook, gpu_wrap_selftest
   Public :: gpu_dense_left_mode, gpu_tl, gpu_tr, gpu_vb, gpu_n_launch, gpu_n_lib, Wrap_declare_settings
 
@@ -1655,6 +1657,33 @@ Contains
     enddo
   end subroutine gpu_wrapul_slices
 
+!> OpenMP offload variant of the slot propagate_slice (slot_propagate_mod): the hopping of slice t on the device copy G_d,
+!> B_T(t) G B_T(t)^-1 (dir = +1) or B_T(t)^-1 G B_T(t) (dir = -1), every walker of the group and computed flavour. Host data
+!> (GPU path off, the host sweeps of MALA, the host Langevin pass) goes to the host variant, as a la_* device variant leaves
+!> host operands to the host call.
+  Subroutine gpu_propagate_slice(G, n, nfl, nw, t, dir)
+    Implicit none
+    Integer, intent(in) :: n, nfl, nw, t, dir
+    Complex (Kind=Kind(0.d0)), intent(inout) :: G(n, n, nfl, nw)
+    Integer :: iw, nf_eff, nf
+    if (.not. gpu_is_g_d(G)) then
+       call Propagate_slice_host(G, n, nfl, nw, t, dir)
+       return
+    endif
+    do iw = 1, nw
+       do nf_eff = 1, N_FL_eff
+          nf = Calc_Fl_map(nf_eff)
+          if (dir > 0) then
+             call gpu_mmthr   (G(1,1,nf,iw), n, n, nf, t)
+             call gpu_mmthl_m1(G(1,1,nf,iw), n, n, nf, t)
+          else
+             call gpu_mmthl   (G(1,1,nf,iw), n, n, nf, t)
+             call gpu_mmthr_m1(G(1,1,nf,iw), n, n, nf, t)
+          endif
+       enddo
+    enddo
+  end subroutine gpu_propagate_slice
+
 !> WRAPGRUP without updates: G = B(ntau+1) G B(ntau+1)^-1  (mmthr, mmthl_m1, then Op_Wrapup N_Type 1 for n = 1..N_op)
   Subroutine gpu_wrapgr_up(G, ld, nf, ntau)
     Implicit none
@@ -1694,10 +1723,13 @@ Contains
 !====================================================================
 !  Hook and self-test
 !====================================================================
-!> Declares the tuning settings of the device wraps (experimental): columns / rows per thread of the group kernels (gpu_tl,
-!> gpu_tr) and of the fused Op_V slice kernels (gpu_vb), and the dense hopping product (gpu_hopd, KNOWN_ISSUES G2).
+!> Offers the OpenMP offload variant of the slot propagate_slice and declares the tuning settings of the device wraps
+!> (experimental): columns / rows per thread of the group kernels (gpu_tl, gpu_tr) and of the fused Op_V slice kernels
+!> (gpu_vb), and the dense hopping product (gpu_hopd, KNOWN_ISSUES G2). The kernels also serve the stabilisation and
+!> time-displaced wraps, so these settings belong to no single variant.
   Subroutine Wrap_declare_settings()
     Implicit none
+    Call Propagate_slice_add('openmp_offload', gpu_propagate_slice, ACCEL_STABLE, .true.)
     Call Accel_declare_number('gpu_tl', 1, 1, huge(0), ACCEL_EXPERIMENTAL)
     Call Accel_declare_number('gpu_tr', 2, 1, huge(0), ACCEL_EXPERIMENTAL)
     Call Accel_declare_number('gpu_vb', 8, 1, huge(0), ACCEL_EXPERIMENTAL)
@@ -1710,6 +1742,12 @@ Contains
   Subroutine gpu_wrap_hook()
     Implicit none
     Character (len=64) :: f
+    ! the device path keeps G on the device; a host variant would read a stale host copy (no synchronisation points yet, #21)
+    if (.not. Propagate_slice_on_device()) then
+       write(error_unit,'(A)') ' Error: propagate_slice = host needs the GPU path off (gpu_disable = .true.):'// &
+            & ' the device path keeps G on the device'
+       call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
+    endif
     gpu_tl = Accel_get_int('gpu_tl')
     gpu_tr = Accel_get_int('gpu_tr')
     gpu_vb = Accel_get_int('gpu_vb')

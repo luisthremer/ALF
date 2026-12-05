@@ -264,7 +264,7 @@ Sweep_up (qmc_sweep:75)
   Reset_udv(udvr,'r')
   DO NTAU=0,Ltrot-1
     WRAPGRUP(GR,NTAU,PHASE,...)                               qmc_sweep:87
-      Hop_mod_mmthr + Hop_mod_mmthl_m1 (kinetic B_T(ntau1) wrap)    Wrapgr:127–128
+      Propagate_slice(GR,..,ntau1,+1): slot, host variant Hop_mod_mmthr + Hop_mod_mmthl_m1 (kinetic B_T(ntau1) wrap)
       DO n=Nt_sequential_start..end:  Op_Wrapup(N_type=1) → [MALA prop.] → Upgrade2 → Op_Wrapup(N_type=2) [→ MALA accept]
       [N_Global_tau>0]      Wrapgr_Random_update  → ham%Global_move_tau, Wrapgr_PlaceGR, Upgrade2
       [N_Global_tau_MALA>0] Wrapgr_Langevin_update → ham%Global_MALA_move_tau, calculate_Force, Upgrade2
@@ -278,7 +278,7 @@ Sweep_down (qmc_sweep:135)
     WRAPGRDO(GR,NTAU,PHASE,...)                               qmc_sweep:145
       [global-τ moves first at m=N_op] → Wrapgr_PlaceGR(GR,N_op,m1)
       DO n=Nt_sequential_end..start,-1: Op_Wrapdo(N_type=2) → Upgrade2 → Op_Wrapdo(N_type=1, new field)
-      Hop_mod_mmthl + Hop_mod_mmthr_m1                                  Wrapgr:399–400
+      Propagate_slice(GR,..,ntau,-1): slot, host variant Hop_mod_mmthl + Hop_mod_mmthr_m1
     IF NTAU1∈[LOBS_ST,LOBS_EN]: ham%Obser(...)     (measurement BEFORE stabilisation on the way down)
     IF Stab_nt(NST)==NTAU1≠0: WRAPUL(Stab_nt(NST+1),NTAU1,udvl); udvr←udvst(NST); udvst(NST)←udvl
                               Recompute_GR_phase; [projector, Ltau=1, Stab_nt(NST)≤Thtrot+1<Stab_nt(NST+1)] Tau_p
@@ -366,7 +366,7 @@ Immediate full Ndim×Ndim update per accepted flip ⇒ this is what a delayed/su
 ### Structure of the per-slice loop (where a new scheme plugs in)
 WRAPGRUP, slice NTAU1 = NTAU+1 (Wrapgr:124–231):
 ```
-GR ← B_T(ntau1) GR B_T(ntau1)^{-1}                     (Hop_mod_mmthr, Hop_mod_mmthl_m1; 125–129)
+GR ← B_T(ntau1) GR B_T(ntau1)^{-1}                     (slot Propagate_slice, dir +1; host: Hop_mod_mmthr, Hop_mod_mmthl_m1)
 DO n = Nt_sequential_start, Nt_sequential_end           (130)
    L_MALA = Sequential_MALA .and. Op_V(n,1)%type == 3
    Op_Wrapup(Gr(:,:,nf),Op_V(n,nf),HS_Field,Ndim,1,ntau1)   ! N_type=1: apply vertex n (old field), go to its eigenbasis (136)
@@ -400,7 +400,7 @@ DO n = Nt_sequential_end, Nt_sequential_start, -1                               
    ELSE Control_upgrade_eff(.false.)
    HS_Field = nsigma%f(n,ntau)  (new field); Op_Wrapdo(...,N_type=1,ntau)   ! remove vertex n (389–395)
 ENDDO
-GR ← B_T(ntau)^{-1} GR B_T(ntau)                         (Hop_mod_mmthl, Hop_mod_mmthr_m1; 397–401)
+GR ← B_T(ntau)^{-1} GR B_T(ntau)                         (slot Propagate_slice, dir -1; host: Hop_mod_mmthl, Hop_mod_mmthr_m1)
 ```
 
 ### Facts relevant to a delayed / submatrix replacement

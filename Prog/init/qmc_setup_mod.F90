@@ -69,12 +69,12 @@ Module qmc_setup_mod
   Use tempering_mod, only: Tempering_write_info, Tempering_warn_langevin, Tempering_langevin_override
   Use runtime_error_mod, only: Terminate_on_error, ERROR_HAMILTONIAN, ERROR_GENERIC
   Use Fields_mod, only: Fields_init
-  Use Hop_mod, only: Hop_mod_init
+  Use Hop_mod, only: Hop_mod_init, Hop_declare_settings
   Use Wrapgr_mod, only: Wrapgr_alloc
   Use lowrank_update_mod, only: Lowrank_init, Lowrank_declare_settings
   Use accel_config_mod, only: Accel_check, Accel_get_str, Accel_get_int, Accel_write_info, Accel_declare_real, ACCEL_STABLE
   Use cgr1_mod, only: Cgr_declare_settings, Cgr_apply_settings
-  Use accelerate_mod, only: Accel_init
+  Use accelerate_mod, only: Accel_init, Accel_declare_slots, Accel_dispatch
   Use debug_config_mod, only: Debug_banner, Debug_check_env, Debug_write_info
   Use set_random, only: Set_Random_number_Generator
   Use Langevin_HMC_mod, only: Langevin_HMC, Metropolis_Langevin, Langevin_HMC_cache_restore
@@ -112,14 +112,16 @@ Module qmc_setup_mod
 
     !--------------------------------------------------------------------
     !> @brief
-    !> The acceleration settings (ADR 0004): every slot declares its variants and their settings, then the
-    !> acceleration file read with the parameters is checked (stops the run on a bad file). Before Setup_model.
+    !> The acceleration settings (ADR 0004): every variant offers itself to its slot and declares its settings, the slots
+    !> are declared, then the acceleration file read with the parameters is checked (stops the run on a bad file) and the
+    !> dispatcher fills every slot with the chosen variant. Before Setup_model.
     !> Accel_init first installs the variants of the build's backend (the device la_* of a GPU build).
     !--------------------------------------------------------------------
     Subroutine Setup_accel()
       Call Accel_init()
       If (is_root(comm_world())) Call Debug_banner(output_unit)   ! red banner of a debug build (nothing in production)
       Call Debug_check_env()     ! environment switches that moved to the debug namelist stop the run in every build
+      Call Hop_declare_settings()
       Call Lowrank_declare_settings()
       Call Cgr_declare_settings()
       If (mpi_enabled) Call Accel_declare_real('shm_chunk_gb', 0.d0, 0.d0, 1.d6, ACCEL_STABLE)   ! 0: plain Fortran allocation
@@ -130,7 +132,9 @@ Module qmc_setup_mod
       Call Obs_declare_settings()
       Call Gpu_lr_declare_settings()
 #endif
+      Call Accel_declare_slots()
       Call Accel_check()
+      Call Accel_dispatch()
       Call Cgr_apply_settings()
     end Subroutine Setup_accel
 

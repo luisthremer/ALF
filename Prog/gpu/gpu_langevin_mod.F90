@@ -40,7 +40,8 @@ Module gpu_langevin_mod
   Use QMC_runtime_var, only: get_Ltau
   Use UDV_State_mod, only: UDV_State
   Use gpu_state_mod, only: G_d, g_dev_ok, g_host_ok, nsigma_d, V_meta, V_type, V_g, V_P, v_sstart, v_seg, v_hasnd, info_line, gpu_env_is
-  Use gpu_wrap_mod, only: gpu_mmthr, gpu_mmthl_m1, gpu_Vop_wrap, gpu_nd_wrap_seg
+  Use gpu_wrap_mod, only: gpu_Vop_wrap, gpu_nd_wrap_seg
+  Use accelerate_mod, only: Propagate_slice
   Use gpu_stab_mod, only: gpu_stab_wrapur, gpu_stab_wrapul, gpu_stab_store_l, gpu_stab_reset_l, gpu_stab_reset_r, &
        &                  gpu_stab_reset_st, gpu_stab_cgr, gpu_stab_load_l, gpu_stab_get_st
   Use gpu_update_mod, only: gpu_g_host
@@ -175,11 +176,7 @@ Contains
     Implicit none
     Integer, intent(in) :: nt1
     Integer :: nf_eff, nf, k, n
-    do nf_eff = 1, N_FL_eff
-       nf = Calc_Fl_map(nf_eff)
-       call gpu_mmthr   (G_d(1,1,nf), Ndim, Ndim, nf, nt1)
-       call gpu_mmthl_m1(G_d(1,1,nf), Ndim, Ndim, nf, nt1)
-    enddo
+    call Propagate_slice(G_d, Ndim, N_FL, 1, nt1, +1)    ! the hopping through the slot, on G_d
     do nf_eff = 1, N_FL_eff
        nf = Calc_Fl_map(nf_eff)
        if (.not. v_hasnd(nf)) then

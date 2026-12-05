@@ -34,3 +34,6 @@
   (MPICH: `export MPIR_CVAR_NEMESIS_TCP_NETWORK_IFACE=lo0` / `-iface lo0`, host `localhost`), or run MPI ctest on
   melmac. If a test still hangs on it, record it as environment-blocked in KNOWN_ISSUES and say so. Never change
   firewall settings.
+- melmac: copying code there with scp was refused by the permission classifier (#9). Run checks locally unless you have a way that is allowed; do not try to work around a refusal.
+- configure: pass options as separate words (`source configure.sh GNU noMPI GPU=host NO-INTERACTIVE`); a quoted "noMPI GPU=host" silently builds plain noMPI. Check the build log for -DMPI / -DALF_GPU.
+- Scratchpad: work only in your own sub-folder (scratchpad/t<ticket>); never delete or overwrite another folder there.
