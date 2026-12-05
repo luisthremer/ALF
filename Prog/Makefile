@@ -13,7 +13,7 @@ SRCS += Mat_subroutines_mod.F90
 # host variant of the slot measure (ticket #27)
 SRCS += measure_mod.F90
 # Predefined_Obs helpers of the formulas models wrote inline, and their device modes (ticket #28)
-SRCS += Predefined_Obs_Device_mod.F90 Predefined_Obs_Scal_mod.F90 Predefined_Obs_Dimer_lattice_mod.F90 Predefined_Obs_SpinDen_mod.F90
+SRCS += Predefined_Obs_Device_mod.F90 Predefined_Obs_Scal_mod.F90 Predefined_Obs_Dimer_lattice_mod.F90 Predefined_Obs_SpinDen_mod.F90 Predefined_Obs_Parity_mod.F90
 # stabilisation dispatcher and its schemes (ticket #24)
 SRCS += stabilisation_mod.F90 householder_qr_mod.F90
 
