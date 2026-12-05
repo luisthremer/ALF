@@ -8,7 +8,6 @@
 !   roundtrip         bitwise round trip walker -> mirror -> walker of GR, udvst, udvl and udvr (D, or L with STABLOG)
 !   inactive <text>   the set-up must leave the GPU path inactive, with a reason that contains <text>
 !   refusals          gpu_supported refuses each runtime-detectable unsupported option, with the right reason
-!   envreader         environment reader: ALF_GPU_DISABLE=1 is seen by both readers, ALF_GPU_FOO=1 only by /proc
 !   plain             set-up only (used for the cases where the set-up has to stop the run)
 ! This program should exit successfully (return code 0) in the modes that are expected to pass.
 Program Test_gpu_state
@@ -26,11 +25,11 @@ Program Test_gpu_state
        &                     set_Propose_S0, set_Sequential_MALA, set_Global_MALA_moves, set_Global_tau_MALA_moves, &
        &                     set_N_Global_tau_MALA, set_default_global_tau_sampling, set_NSweep, set_NBin
   Use qmc_setup_mod, only: Setup_model, Setup_fields, Setup_update_schemes, Setup_accel, Setup_gpu, Finalize_gpu
-  Use gpu_test_debug_mod, only: Test_debug_from_env
+  Use gpu_test_debug_mod, only: Test_debug_from_env, Test_accel_from_env
   Use qmc_walker_mod, only: qmc_walker_t, Walker_layout, Walker_alloc, Walker_dealloc
   Use UDV_State_mod, only: UDV_State
   Use gpu_state_mod, only: gpu_active, gpu_reason, gpu_supported, gpu_put_G, gpu_get_G, gpu_put_udv, gpu_get_udv, &
-       &                   gpu_env_get, gpu_env_is, gpu_env_reader_name, rand_mat, rnd, same_bits_c, same_bits
+       &                   rand_mat, rnd, same_bits_c, same_bits
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
   Use accel_config_mod, only: Accel_load, Accel_check
   Use iso_fortran_env, only: error_unit, int64
@@ -93,15 +92,13 @@ Program Test_gpu_state
   Case ('refusals')
      Call setup_model_for_run(.true., N_op, .false.)
      Call test_refusals()
-  Case ('envreader')
-     Call test_envreader()
   Case default
-     Write(error_unit,*) 'usage: 50-gpu-state tables [dense] | roundtrip | inactive <text> | refusals | envreader | plain'
+     Write(error_unit,*) 'usage: 50-gpu-state tables [dense] | roundtrip | inactive <text> | refusals | plain'
      Call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
   End Select
 
-  ! (envreader has no model; refusals ends with a toy projector model that has no trial wave functions to clear)
-  If (trim(mode) /= 'envreader' .and. trim(mode) /= 'refusals') Call Clear_Ham_state()
+  ! (refusals ends with a toy projector model that has no trial wave functions to clear)
+  If (trim(mode) /= 'refusals') Call Clear_Ham_state()
   If (n_fail > 0) then
      Write(error_unit,*) 'gpu-state test (', trim(mode), '): ', n_fail, ' failure(s)'
      Call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
@@ -154,6 +151,7 @@ contains
     Close(u)
     Call set_QMC_runtime_default_var()
     Call Test_debug_from_env()     ! debug namelist of the test (ALF_TEST_DEBUG), debug builds only
+    Call Test_accel_from_env()    ! acceleration file of the test (ALF_TEST_ACCEL)
     Call Setup_accel()            ! acceleration settings: built-in defaults (no file)
     Call set_ham_name('Hubbard')
     Call set_Nwrap(5)
@@ -409,24 +407,6 @@ contains
        Call check(.false., 'unknown option '//option)
     End Select
   end Subroutine switch
-
-  !> The reader that ran is named; ALF_GPU_DISABLE=1 (on the allow-list) is seen by both readers; ALF_GPU_FOO=1 (not on
-  !> the allow-list) only by the /proc reader.
-  Subroutine test_envreader()
-    Character (len=256) :: v
-    Character (len=96) :: reader
-    Logical :: foo
-    reader = gpu_env_reader_name()
-    Write(*,*) 'reader: ', trim(reader)
-    Call check(gpu_env_is('ALF_GPU_DISABLE', '1'), 'ALF_GPU_DISABLE=1 seen')
-    foo = gpu_env_get('ALF_GPU_FOO', v)
-    If (reader(1:5) == '/proc') then
-       Call check(foo .and. trim(v) == '1', 'ALF_GPU_FOO=1 seen by the /proc reader')
-    else
-       Call check(reader(1:10) == 'allow-list', 'reader name')
-       Call check(.not. foo, 'ALF_GPU_FOO not seen by the allow-list reader')
-    endif
-  end Subroutine test_envreader
 
   Subroutine check(ok, label)
     Logical, intent(in) :: ok

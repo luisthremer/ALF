@@ -55,7 +55,7 @@ module Control
     Integer (Kind=Kind(0.d0)), private, save :: count_CPU_start,count_CPU_end,count_rate,count_max
     Integer          , private, save :: NCG, NCG_tau
     !> Abort threshold of the G precision check (max |G_wrapped - G_new|). Default 10 (upstream).
-    !> The environment variable ALF_UNSTABLE_THRESHOLD (read in control_init) can lower it, so that a
+    !> Unstable_threshold in &VAR_QMC (Control_set_threshold) can lower it, so that a
     !> corrupted G (e.g. faulty hardware) stops the run at once instead of entering the data.
     real    (Kind=Kind(0.d0)), private, save :: G_thresh = 10.d0
     !> Control_Print warns (info file and stderr) when the largest G deviation of the run is above this value
@@ -96,33 +96,26 @@ module Control
 
 !--------------------------------------------------------------------
 !> @brief
-!> Reads ALF_UNSTABLE_THRESHOLD (optional, > 0) into the abort threshold of Control_PrecisionG.
+!> Sets the abort threshold of Control_PrecisionG (Unstable_threshold of &VAR_QMC; default 10).
 !> @details
-!> Unset or empty: the threshold stays 10. A non-positive or unparsable value ends the program with exit status 2.
+!> A value that is not positive (or NaN) ends the program with exit status 2.
 !--------------------------------------------------------------------
-      subroutine control_read_threshold()
+      subroutine Control_set_threshold(x)
         use runtime_error_mod, only: alf_exit
         Implicit none
-        Character (len=64) :: v
-        Integer :: l, st
-        Real (Kind=Kind(0.d0)) :: x
-        call get_environment_variable('ALF_UNSTABLE_THRESHOLD', v, l, st)
-        if (st == 0 .and. l > 0) then
-          read(v, *, iostat=st) x
-          if (st == 0 .and. x > 0.d0) then
-            G_thresh = x
-          else
-            write(error_unit,*) 'ALF_UNSTABLE_THRESHOLD not a positive number: ', trim(v)
-            call alf_exit(2)
-          endif
+        Real (Kind=Kind(0.d0)), intent(in) :: x
+        if (x > 0.d0) then
+          G_thresh = x
+        else
+          write(error_unit,*) 'Unstable_threshold not a positive number: ', x
+          call alf_exit(2)
         endif
-      end subroutine control_read_threshold
+      end subroutine Control_set_threshold
 
       subroutine control_init(Group_Comm)
         Implicit none
         Integer       , INTENT(IN)               :: Group_Comm
 
-        call control_read_threshold()
         XMEANG     = 0.d0
         XMEAN_tau  = 0.d0
         XMAXG      = 0.d0
@@ -446,7 +439,7 @@ module Control
 !> @details
 !> XMAX = max |A-B| and XSUM = sum |A-B| over the Ndim x Ndim entries (entries that are NaN or Inf in A or B
 !> excluded), NNanA / NNanB = number of entries of A (new G) / B (wrapped G) that are NaN or Inf. Same messages,
-!> threshold (G_thresh: 10 or ALF_UNSTABLE_THRESHOLD) and NCG / XMAXG / XMEANG bookkeeping as Control_PrecisionG, so the Precision Green lines of the
+!> threshold (G_thresh: 10 or Unstable_threshold) and NCG / XMAXG / XMEANG bookkeeping as Control_PrecisionG, so the Precision Green lines of the
 !> info file agree between the host and the device path.
 !--------------------------------------------------------------------
       Subroutine Control_PrecisionG_vals(XMAX, XSUM, NNanA, NNanB, Ndim)

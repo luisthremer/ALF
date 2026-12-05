@@ -13,7 +13,13 @@ endif()
 foreach(case_msg "experimental|test_slot = trial is experimental; set allow_experimental = .true."
     "allow-bad|allow_experimental = yes is not .true. or .false."
     "allowed|test_slot +=  *trial +\\(file\\) experimental.*accel-config allowed: OK"
-    "defaults|Acceleration file +: none.*test_n +=  *3 +\\(untuned default\\).*accel-config defaults: OK")
+    "defaults|Acceleration file +: none.*test_n +=  *3 +\\(untuned default\\).*accel-config defaults: OK"
+    "free-experimental|test_xnum is experimental; set allow_experimental = .true."
+    "free-flag-bad|test_flag = 3 is not .true. or .false."
+    "free-range|test_xnum = 65 is out of range 1 \\.\\. +64"
+    "free-real-range|test_real = 5.0 is out of range"
+    "free-allowed|test_xnum +=  *16 +\\(file\\) experimental.*accel-config free-allowed: OK"
+    "free-defaults|test_xflag +=  *\\.false\\. +\\(untuned default\\) experimental.*accel-config free-defaults: OK")
   string(REPLACE "|" ";" case_msg_list "${case_msg}")
   list(GET case_msg_list 0 case_name)
   list(GET case_msg_list 1 case_regex)
@@ -27,6 +33,19 @@ foreach(case_msg "experimental|test_slot = trial is experimental; set allow_expe
   set_tests_properties(accel-config-${case_name} PROPERTIES PASS_REGULAR_EXPRESSION "${case_regex}" TIMEOUT 60)
 endforeach()
 
+# linalg_mod's device table and the dispatcher of accelerate_mod (ticket luisthremer/ALF#19)
+add_executable(accel-backend accel-backend.F90)
+target_compile_options(accel-backend PRIVATE ${FLAG_LIST})
+target_include_directories(accel-backend PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+target_link_libraries(accel-backend ${LIB_LIST})
+if("${FLAG_LIST}" MATCHES "-DMPI")
+  add_test(NAME accel-backend COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 1 ${MPIEXEC_PREFLAGS}
+    $<TARGET_FILE:accel-backend> ${MPIEXEC_POSTFLAGS})
+else()
+  add_test(NAME accel-backend COMMAND accel-backend)
+endif()
+set_tests_properties(accel-backend PROPERTIES PASS_REGULAR_EXPRESSION "accel-backend: OK" TIMEOUT 60)
+
 # ALF.out with bad and good acceleration files (accel_startup.py). Not in tempering builds (parameters in Temp_<g>/).
 if(Python3_FOUND AND NOT "${FLAG_LIST}" MATCHES "-DTEMPERING")
   set(ACCEL_MPIEXEC "")
@@ -37,10 +56,14 @@ if(Python3_FOUND AND NOT "${FLAG_LIST}" MATCHES "-DTEMPERING")
   if("${FLAG_LIST}" MATCHES "-DALF_DEBUG")
     set(ACCEL_DEBUG_ARG --debug-build)
   endif()
+  set(ACCEL_GPU_ARG "")
+  if("${FLAG_LIST}" MATCHES "-DALF_GPU")
+    set(ACCEL_GPU_ARG --gpu-build)
+  endif()
   add_test(NAME accel-startup
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/accel_startup.py ${CMAKE_CURRENT_SOURCE_DIR}/../..
       ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/ALF.out ${CMAKE_CURRENT_BINARY_DIR}/accel-startup --mpiexec "${ACCEL_MPIEXEC}"
-      ${ACCEL_DEBUG_ARG})
+      ${ACCEL_DEBUG_ARG} ${ACCEL_GPU_ARG})
   set_tests_properties(accel-startup PROPERTIES PASS_REGULAR_EXPRESSION "FAILED: 0" ENVIRONMENT "OMP_NUM_THREADS=1"
     TIMEOUT 900)
 endif()

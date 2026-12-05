@@ -75,6 +75,7 @@ Max_Force_MALA_global     = 1.d0 ! Maximum force for global MALA updates
 Accel_file                = ""         ! Acceleration file (update scheme, N_delay, ...): "" = built-in defaults (untuned)
 Debug_file                = ""         ! Debug namelist (debug build only; any other build stops on a name here): "" = none
 N_walkers                 = 1          ! Independent Markov chains (walkers) per MPI process
+Unstable_threshold        = 10.0       ! Abort threshold of the Green function precision check
 /
 
 &VAR_errors                !! Variables for analysis programs

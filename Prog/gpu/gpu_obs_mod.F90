@@ -57,7 +57,7 @@
 !> where G00 does not change).
 !> Fourier transform of every tau-resolved lattice observable (any model, Ltau = 1) in Print_bin_Latt: gpu_ft_latt through the hook
 !> Obs_FT_hook of observables_mod, one ZGEMM with the phase table per observable and bin (on the device with an offload backend;
-!> host BLAS with GPU=host).  Measurements: docs/ai/phase2/TAU1_SPEED.md.  ALF_GPU_HOSTFT=1 keeps the host transform (A/B).
+!> host BLAS with GPU=host).  Measurements: docs/ai/phase2/TAU1_SPEED.md.  gpu_hostft keeps the host transform (A/B).
 !>
 !> Negative control ALF_GPU_FAULT=obs: the device weight of U is multiplied by 1 + 1e-3.
 !> Debug switch ALF_GPU_NOOBS=1 keeps the host Obser (A/B tests).
@@ -75,18 +75,20 @@ Module gpu_obs_mod
 #if defined(ALF_LA_HIP)
   Use alf_hipk_mod, only: hk_enabled, hk_corr, hk_scalars
 #endif
+  Use accel_config_mod, only: Accel_declare_flag, Accel_get_log, ACCEL_STABLE
   Use gpu_state_mod, only: gpu_active, G_d, g_dev_ok, td_symm_active, info_line, gpu_env_is
 #if defined(ALF_LA_ONEMKL)
   Use iso_c_binding, only: c_ptr, c_int, c_double, c_loc
   Use iso_fortran_env, only: error_unit
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
   Use linalg_onemkl_mod, only: om_get_queue
+  Use alfsb_mod, only: alfsb_corr
 #endif
   Use gpu_stab_mod, only: gpu_stab_on
   Use gpu_wrap_mod, only: gpu_symm_build
   Implicit none
   Private
-  Public :: gpu_obs_setup, gpu_obs_report, gpu_obs_active, gpu_obs_measure, gpu_obs_flush, gpu_obs_finalize
+  Public :: gpu_obs_setup, gpu_obs_report, gpu_obs_active, gpu_obs_measure, gpu_obs_flush, gpu_obs_finalize, Obs_declare_settings
   Public :: gpu_obs_tau_active, gpu_obs_tau_measure, gpu_ft_latt
 
   Logical, Save :: o_set = .false.         ! model data stored (gpu_obs_setup called)
@@ -107,16 +109,8 @@ Module gpu_obs_mod
   Real (Kind=Kind(0.d0)), Save :: ft_vec(8) = 0.d0
   Character (len=200), Save :: o_reason = 'gpu_obs_setup not called'
 #if defined(ALF_LA_ONEMKL)
-  Logical, Save :: o_corr_sycl = .false.   ! ALFSH_OBSCORR=1: corr as a SYCL kernel (libalfsb alfsb_corr) on the OpenMP interop queue
-  Logical, Parameter :: OBSCORR_DEFAULT = .true.    ! when ALFSH_OBSCORR is not set (an explicit 0|1 always wins); on since gpu-intel-speed (Q4b)
-  Interface
-    Integer (c_int) Function alfsb_corr(q, kind, k, n, norb, nfl, ns, sq3, wr, wi, ld, g, jc, inv, acc, acc0) Bind(C, name='alfsb_corr')
-      Import :: c_ptr, c_int, c_double
-      Type (c_ptr), Value :: q, g, jc, inv, acc, acc0
-      Integer (c_int), Value :: kind, k, n, norb, nfl, ld
-      Real (c_double), Value :: ns, sq3, wr, wi
-    End Function
-  End Interface
+  Logical, Save :: o_corr_sycl = .false.   ! sycl_obscorr: corr as a SYCL kernel (libalfsb alfsb_corr) on the OpenMP interop queue
+  Logical, Parameter :: OBSCORR_DEFAULT = .true.    ! default of sycl_obscorr; on since gpu-intel-speed (Q4b)
 #endif
   Integer, Save :: o_N = 0, o_Norb = 0, o_NFL = 0, o_NSUN = 0, o_Ndim = 0, o_nk = 0, o_nobs = 0, o_dec = 1, o_Nt = 0
   Integer, Save :: o_kind(5) = 0           ! per Obs_eq: 1 Green, 2 SpinSUN, 3 Den, 4 SpinMz (fills Obs_eq(k:k+2))
@@ -156,22 +150,15 @@ Contains
     Logical :: Bulk
     Complex (Kind=Kind(0.d0)) :: Z
     Integer, Allocatable :: cnt(:,:)
-#if defined(ALF_LA_ONEMKL)
-    Character (len=16) :: s
-    Integer :: st_env
-#endif
 
     call gpu_obs_finalize()
     o_set = .true.; o_ok = .false.; o_active = .false.; o_tau = .false.
     o_off = gpu_env_is('ALF_GPU_NOOBS', '1')
     o_fault = gpu_env_is('ALF_GPU_FAULT', 'obs')
 #if defined(ALF_LA_ONEMKL)
-    ! ALFSH_OBSCORR=1: the correlation sums as one SYCL work-group per output element (alfsb_corr, the SYCL port of the HIP
-    ! k_corr); the summation order over I differs from the OpenMP kernels (rounding level)
-    s = ''
-    call get_environment_variable('ALFSH_OBSCORR', s, status=st_env)
-    o_corr_sycl = OBSCORR_DEFAULT
-    if (st_env == 0) o_corr_sycl = (trim(s) == '1')
+    ! sycl_obscorr = .true.: the correlation sums as one SYCL work-group per output element (alfsb_corr, the SYCL port of the
+    ! HIP k_corr); the summation order over I differs from the OpenMP kernels (rounding level)
+    o_corr_sycl = Accel_get_log('sycl_obscorr')
 #endif
     o_symm = Symm_
     o_h0 = (abs(h0) >= Eps_small)
@@ -297,6 +284,18 @@ Contains
   End Subroutine gpu_obs_setup
 
 !--------------------------------------------------------------------
+!> Declares the settings of the device observables: gpu_hostft (Fourier transform of the tau-resolved observables on the host, A/B
+!> switch) and, with the oneMKL backend, sycl_obscorr (correlation sums as a SYCL kernel).
+!--------------------------------------------------------------------
+  Subroutine Obs_declare_settings()
+    Implicit none
+    Call Accel_declare_flag('gpu_hostft', .false., ACCEL_STABLE)
+#if defined(ALF_LA_ONEMKL)
+    Call Accel_declare_flag('sycl_obscorr', OBSCORR_DEFAULT, ACCEL_STABLE)
+#endif
+  End Subroutine Obs_declare_settings
+
+!--------------------------------------------------------------------
 !> @brief
 !> Decides once whether the device observables are used and writes the one info line about it.
 !> @details
@@ -306,13 +305,13 @@ Contains
   Subroutine gpu_obs_report()
     Implicit none
     Character (len=400) :: line
-    ! Fourier transform of the tau-resolved observables in Print_bin_Latt: device GEMM (any model), unless ALF_GPU_HOSTFT=1
-    if (gpu_active .and. .not. gpu_env_is('ALF_GPU_HOSTFT', '1')) then
+    ! Fourier transform of the tau-resolved observables in Print_bin_Latt: device GEMM (any model), unless gpu_hostft
+    if (gpu_active .and. .not. Accel_get_log('gpu_hostft')) then
        Obs_FT_hook => gpu_ft_latt
        call info_line('GPU Fourier transform of tau-resolved observables: phase-table GEMM through la_zgemm (device BLAS, host BLAS with GPU=host)')
     else
        Obs_FT_hook => null()
-       if (gpu_active) call info_line('GPU Fourier transform of tau-resolved observables: HOST (ALF_GPU_HOSTFT=1)')
+       if (gpu_active) call info_line('GPU Fourier transform of tau-resolved observables: HOST (gpu_hostft)')
     endif
     o_active = .false.
     if (.not. o_set) then
@@ -332,9 +331,9 @@ Contains
        if (o_kondo) line = trim(line)//', Kondo scalars and dimer (P2.11)'
 #if defined(ALF_LA_ONEMKL)
        if (o_corr_sycl) then
-          line = trim(line)//', ALFSH_OBSCORR=1 (SYCL correlation kernel)'
+          line = trim(line)//', sycl_obscorr (SYCL correlation kernel)'
        else
-          line = trim(line)//', ALFSH_OBSCORR=0'
+          line = trim(line)//', sycl_obscorr = .false.'
        endif
 #endif
     endif
@@ -564,7 +563,7 @@ Contains
          int(ld,c_int), c_loc(g(1)), c_loc(jc(1)), c_loc(inv(1)), c_loc(acc_(1)), c_loc(acc0_(1)))
     !$omp end target data
     if (rc /= 0) then
-       write(error_unit,*) 'gpu_obs: alfsb_corr (ALFSH_OBSCORR=1) failed, rc = ', rc
+       write(error_unit,*) 'gpu_obs: alfsb_corr (sycl_obscorr) failed, rc = ', rc
        call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
     endif
   End Subroutine sb_corr

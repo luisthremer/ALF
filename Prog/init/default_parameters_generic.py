@@ -49,6 +49,9 @@ _PARAMS_GENERIC = OrderedDict([
          'Debug_file': {'comment': 'Debug namelist (debug build only: fault '
                                    'injection, self-tests); empty: none',
                         'value': ''},
+         'Unstable_threshold': {'comment': 'Abort threshold of the Green '
+                                           'function precision check',
+                                'value': 10.0},
          'N_walkers': {'comment': 'Independent Markov chains per process',
                        'value': 1},
          'Max_Force_MALA_sequential': {'comment': 'Max Force for '

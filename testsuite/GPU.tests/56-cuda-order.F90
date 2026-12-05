@@ -67,6 +67,7 @@ end module cuda_order_kernels
 program cuda_order
   use linalg_mod, only: la_zgemm, la_zgeqrf
   use linalg_cuda_mod, only: la_cuda_sync, la_cuda_finalize
+  use accelerate_mod, only: Accel_init
   use cuda_order_kernels, only: N, set_diag, fill_const, sum_diag, sum_all
   implicit none
   integer, parameter :: NREP = 24, NSLOT = 4096
@@ -75,6 +76,7 @@ program cuda_order
   complex(8), allocatable :: A(:,:), B(:,:), C(:,:), C1(:,:), small(:,:), tau(:), w(:)
   real(8) :: acc(NREP, 2), bsum, worst
 
+  call Accel_init()                ! device variants of the la_* (ticket #19)
   nfail = 0
   allocate(A(N,N), B(N,N), C(N,N), C1(N,N))
   do i = 1, N

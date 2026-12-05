@@ -52,8 +52,10 @@
 !>   G(:,S) = C A, G(S,:) = B Rr, G(S,S) = Gs (two scatter kernels).
 !> Derivation and numerical check against the full inverse: docs/ai/phase2/p2_11/block_oracle.py.
 !> Selected when Sequential_scheme = "auto" resolves to STANDARD on the device because of non-diagonal vertices
-!> (lowrank_update_mod), for the models Kondo and tV; ALF_GPU_VXB=0 switches it off (standard device path).
-!> ALF_GPU_VXB_M (sites per block, default 64), ALF_GPU_VXB_NT (threads of the block kernel, default 256).
+!> (lowrank_update_mod), for the models Kondo and tV; gpu_vxb = .false. switches it off (standard device path).
+!> gpu_vxb_m (sites per block, default 64 or what the native kernel fits), gpu_vxb_nt (threads of the block kernel, default 256),
+!> gpu_vxb_nat (native block kernel: -1 where the backend has one, 0 never, 1 also on the host backend); acceleration file,
+!> all experimental.
 !--------------------------------------------------------------------
 #ifdef ALF_GPU
 Module gpu_vxb_mod
@@ -69,13 +71,15 @@ Module gpu_vxb_mod
   Use QMC_runtime_var, only: get_ham_name
   Use linalg_mod, only: la_zgemm
   Use lowrank_update_mod, only: Lowrank_device_auto_std
-  Use gpu_state_mod, only: g_d, gpu_env_int, gpu_env_is, info_line, nsigma_d, upd_cnt, V_E, V_exp, V_g, V_M, V_meta, &
+  Use accel_config_mod, only: Accel_declare_flag, Accel_declare_number, Accel_get_int, Accel_get_log, ACCEL_EXPERIMENTAL
+  Use gpu_state_mod, only: g_d, gpu_env_get, gpu_env_is, info_line, nsigma_d, upd_cnt, V_E, V_exp, V_g, V_M, V_meta, &
        & V_NMAX, V_P, V_phi4, V_type, V_U
   Use gpu_wrap_mod, only: nd_factors, nd_work
   Use omp_lib, only: omp_get_thread_num, omp_get_num_threads
 #if !defined(ALF_LA_HIP)
 #define VXB_NATIVE 1
   Use iso_c_binding, only: c_ptr, c_int, c_loc, c_null_ptr
+  Use alf_vxb_mod, only: alf_vxb_maxm, alf_vxb_init, alf_vxb_block_c
 #endif
 #if defined(ALF_LA_CUDA)
   Use openacc, only: acc_get_cuda_stream, acc_async_sync
@@ -89,7 +93,7 @@ Module gpu_vxb_mod
   Implicit none
 
   Private
-  Public :: gpu_vxb_on, gpu_vxb_pass, gpu_vxb_finalize
+  Public :: gpu_vxb_on, gpu_vxb_pass, gpu_vxb_finalize, Vxb_declare_settings
 
   Integer, Parameter :: RMAX = 2                ! largest update rank (N_non_zero) of the block kernel
   Integer, Parameter :: NWS = 4                 ! largest operator size N of the block kernel (staged in team memory)
@@ -103,27 +107,6 @@ Module gpu_vxb_mod
   Type (c_ptr), Save :: np(18)                ! device addresses of the arrays of the native kernel (set at the first block)
 #endif
   Logical, Save :: np_set = .false.
-#ifdef VXB_NATIVE
-  Interface
-    Integer (c_int) Function alf_vxb_maxm(nw, nvn) Bind(C, name='alf_vxb_maxm')
-      Import :: c_int
-      Integer (c_int), Value :: nw, nvn
-    End Function
-#if defined(ALF_LA_ONEMKL)
-    Integer (c_int) Function alf_vxb_init(q) Bind(C, name='alf_vxb_init')
-      Import :: c_ptr, c_int
-      Type (c_ptr), Value :: q
-    End Function
-#endif
-    Integer (c_int) Function alf_vxb_block_c(strm, b, m, nt, nd, mb, nvx, nw, nvn, nsun, fault, ldns, nth, nvb, vn, vact, vacc, vpl, &
-         & bv, bS, WI, vrk, vex, vhs, vrw, C, WM, ph, Gs, Bm, KA, nsig) Bind(C, name='alf_vxb_block_c')
-      Import :: c_ptr, c_int
-      Type (c_ptr), Value :: strm
-      Integer (c_int), Value :: b, m, nt, nd, mb, nvx, nw, nvn, nsun, fault, ldns, nth, nvb
-      Type (c_ptr), Value :: vn, vact, vacc, vpl, bv, bS, WI, vrk, vex, vhs, vrw, C, WM, ph, Gs, Bm, KA, nsig
-    End Function
-  End Interface
-#endif
   Logical, Save :: fault_upd = .false.
   Integer(int64), Save :: n_pass = 0, n_blk = 0
 
@@ -158,11 +141,12 @@ Contains
     Integer, intent(in) :: lr_mode       !< gpu_lr_mode(): 0 = standard on the device
     Character (len=64) :: hn
     Character (len=200) :: line
-    Integer :: n, nf
+    Integer :: n, nf, iv, ios
+    Character (len=16) :: dv
     Logical :: ok
     if (vstate < 0) then
        ok = gpu_upd .and. lr_mode == 0 .and. Lowrank_device_auto_std()
-       ok = ok .and. .not. gpu_env_is('ALF_GPU_VXB', '0')
+       ok = ok .and. Accel_get_log('gpu_vxb')
        hn = str_to_upper(get_ham_name())
        ! proposals of a pass are drawn up front: valid while ham%S0 is S0_base (= 1, Kondo and tV define no S0) and flip depends
        ! only on the vertex's own field.  A model with its own S0 must not be added here.
@@ -178,9 +162,12 @@ Contains
        vstate = 0
        if (ok) then
           call native_setup()
-          call gpu_env_int('ALF_GPU_VXB_M', MB)
-          call gpu_env_int('ALF_GPU_VXB_NT', NTH)
-          call gpu_env_int('ALF_GPU_VXB_DBG', DBG)      ! timing experiments only: 1 no wraps, 2 no decision, 4 no accept
+          if (Accel_get_int('gpu_vxb_m') > 0) MB = Accel_get_int('gpu_vxb_m')     ! 0: the default above
+          if (Accel_get_int('gpu_vxb_nt') > 0) NTH = Accel_get_int('gpu_vxb_nt')
+          if (gpu_env_get('ALF_GPU_VXB_DBG', dv)) then   ! debug namelist gpu_vxb_dbg, timing experiments only: 1 no wraps, 2 no decision, 4 no accept
+             read(dv, *, iostat=ios) iv
+             if (ios == 0 .and. iv >= 1) DBG = iv
+          endif
           MB = max(MB, V_NMAX)
           NTH = max(32, min(NTH, 1024))
           ! a requested block too large for shared memory, or more K elements per thread than registers: OpenMP kernel
@@ -415,15 +402,25 @@ Contains
     call up_sync_toc(UP_VX_SCATTER)
   end subroutine vxb_block
 
-!> P2.13: decides once whether the native block kernel is used (CUDA / oneMKL builds; ALF_GPU_VXB_NAT=0 switches it off) and
+!> Declares the settings of the vertex-block kernel (all experimental): gpu_vxb (on, the default), gpu_vxb_m and gpu_vxb_nt
+!> (0 = automatic), gpu_vxb_nat (-1 automatic, 0 off, 1 on).
+  Subroutine Vxb_declare_settings()
+    Implicit none
+    Call Accel_declare_flag('gpu_vxb', .true., ACCEL_EXPERIMENTAL)
+    Call Accel_declare_number('gpu_vxb_m', 0, 0, huge(0), ACCEL_EXPERIMENTAL)
+    Call Accel_declare_number('gpu_vxb_nt', 0, 0, huge(0), ACCEL_EXPERIMENTAL)
+    Call Accel_declare_number('gpu_vxb_nat', -1, -1, 1, ACCEL_EXPERIMENTAL)
+  end subroutine Vxb_declare_settings
+
+!> P2.13: decides once whether the native block kernel is used (CUDA / oneMKL builds; gpu_vxb_nat = 0 switches it off) and
 !> sets the default block size to the largest multiple of 8 (<= 64) whose block state fits into shared memory.
   Subroutine native_setup()
     Implicit none
     nat = .false.
 #ifdef VXB_NATIVE
-    if (gpu_env_is('ALF_GPU_VXB_NAT', '0')) return
+    if (Accel_get_int('gpu_vxb_nat') == 0) return
 #if !defined(ALF_LA_CUDA) && !defined(ALF_LA_ONEMKL)
-    if (.not. gpu_env_is('ALF_GPU_VXB_NAT', '1')) return      ! GPU=host: the host reference backend only on request
+    if (Accel_get_int('gpu_vxb_nat') /= 1) return      ! GPU=host: the host reference backend only on request
 #endif
 #if defined(ALF_LA_ONEMKL)
     if (alf_vxb_init(om_get_queue()) /= 0) return

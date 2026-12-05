@@ -72,7 +72,9 @@ Module qmc_setup_mod
   Use Hop_mod, only: Hop_mod_init
   Use Wrapgr_mod, only: Wrapgr_alloc
   Use lowrank_update_mod, only: Lowrank_init, Lowrank_declare_settings
-  Use accel_config_mod, only: Accel_check, Accel_get_str, Accel_get_int, Accel_write_info
+  Use accel_config_mod, only: Accel_check, Accel_get_str, Accel_get_int, Accel_write_info, Accel_declare_real, ACCEL_STABLE
+  Use cgr1_mod, only: Cgr_declare_settings, Cgr_apply_settings
+  Use accelerate_mod, only: Accel_init
   Use debug_config_mod, only: Debug_banner, Debug_check_env, Debug_write_info
   Use set_random, only: Set_Random_number_Generator
   Use Langevin_HMC_mod, only: Langevin_HMC, Metropolis_Langevin, Langevin_HMC_cache_restore
@@ -83,12 +85,13 @@ Module qmc_setup_mod
   Use iso8601_datetime_mod, only: iso8601_datetime
   Use iso_fortran_env, only: output_unit, error_unit
 #ifdef ALF_GPU
-  Use gpu_state_mod, only: gpu_state_setup, gpu_state_finalize, gpu_active, nsigma_d
-  Use gpu_wrap_mod, only: gpu_wrap_hook
-  Use gpu_lowrank_mod, only: gpu_lr_finalize
+  Use gpu_state_mod, only: gpu_state_setup, gpu_state_finalize, gpu_active, nsigma_d, Gpu_declare_settings
+  Use gpu_wrap_mod, only: gpu_wrap_hook, Wrap_declare_settings
+  Use gpu_lowrank_mod, only: gpu_lr_finalize, Gpu_lr_declare_settings
+  Use gpu_vxb_mod, only: Vxb_declare_settings
   Use gpu_update_mod, only: gpu_g_host_wrote, gpu_upd_finalize
   Use gpu_stab_mod, only: gpu_stab_on, gpu_stab_setup, gpu_stab_hook, gpu_stab_finalize, gpu_stab_put_udv, gpu_walker_finalize
-  Use gpu_obs_mod, only: gpu_obs_report, gpu_obs_finalize
+  Use gpu_obs_mod, only: gpu_obs_report, gpu_obs_finalize, Obs_declare_settings
   Use gpu_tau_mod, only: gpu_tau_setup, gpu_tau_finalize
   Use gpu_langevin_mod, only: gpu_lang_register
 #endif
@@ -111,12 +114,24 @@ Module qmc_setup_mod
     !> @brief
     !> The acceleration settings (ADR 0004): every slot declares its variants and their settings, then the
     !> acceleration file read with the parameters is checked (stops the run on a bad file). Before Setup_model.
+    !> Accel_init first installs the variants of the build's backend (the device la_* of a GPU build).
     !--------------------------------------------------------------------
     Subroutine Setup_accel()
+      Call Accel_init()
       If (is_root(comm_world())) Call Debug_banner(output_unit)   ! red banner of a debug build (nothing in production)
       Call Debug_check_env()     ! environment switches that moved to the debug namelist stop the run in every build
       Call Lowrank_declare_settings()
+      Call Cgr_declare_settings()
+      If (mpi_enabled) Call Accel_declare_real('shm_chunk_gb', 0.d0, 0.d0, 1.d6, ACCEL_STABLE)   ! 0: plain Fortran allocation
+#ifdef ALF_GPU
+      Call Gpu_declare_settings()
+      Call Wrap_declare_settings()
+      Call Vxb_declare_settings()
+      Call Obs_declare_settings()
+      Call Gpu_lr_declare_settings()
+#endif
       Call Accel_check()
+      Call Cgr_apply_settings()
     end Subroutine Setup_accel
 
     !--------------------------------------------------------------------
@@ -353,7 +368,7 @@ Module qmc_setup_mod
       If (gpu_active .and. Accel_get_str('Sequential_scheme') == 'auto') &
            & Call Lowrank_init(Accel_get_str('Sequential_scheme'), Accel_get_int('N_delay'), get_Nt_sequential_start(), get_Nt_sequential_end(), &
            &                   file_info=file_info, on_device=.true.)
-      ! kernel tuning variables and, with ALF_GPU_SELFTEST=2, the device wrap self-test
+      ! kernel tuning settings and, with gpu_selftest = 2 of the debug namelist, the device wrap self-test
       If (gpu_active) Call gpu_wrap_hook()
       ! device stabilisation (on iff the device update path is active), then its self-test / fault controls
       Call gpu_stab_setup(walker)

@@ -15,7 +15,10 @@ program hipk_stab_test
 #endif
   use alf_hipk_mod, only: hk_set_enabled
   use linalg_mod, only: la_zgeqrf
+  use accelerate_mod, only: Accel_init
   use, intrinsic :: ieee_arithmetic, only: ieee_value, ieee_positive_inf
+  use gpu_test_debug_mod, only: Test_accel_from_env
+  use accel_config_mod, only: Accel_check
   implicit none
   integer, parameter :: dp = kind(0.d0)
   real(dp), parameter :: TOL = 1.d-12
@@ -25,6 +28,9 @@ program hipk_stab_test
   complex(dp) :: cs(8)
   integer, allocatable :: ipiv(:), perm(:)
 
+  call Accel_init()                ! device variants of the la_* and the HIP settings (hip_qr, ...)
+  call Test_accel_from_env()
+  call Accel_check()
   nfail = 0
   do k = 1, 2
      call run_order(ns(k))

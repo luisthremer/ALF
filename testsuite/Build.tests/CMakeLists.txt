@@ -12,3 +12,5 @@ add_test(NAME variant-blocks COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURC
 add_test(NAME library-layers COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/library_layers_test.py)
 # Every declared acceleration setting is read by some variant (ticket luisthremer/ALF#15, ADR 0004)
 add_test(NAME accel-settings-read COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/accel_settings_test.py)
+# No environment variable is read outside the config part of the accelerate layer (ticket luisthremer/ALF#18, ADR 0004)
+add_test(NAME env-reads COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/env_reads_test.py)

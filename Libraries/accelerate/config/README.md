@@ -52,8 +52,20 @@ Declare it next to the variant's code (see `Lowrank_declare_settings` in
 `Accel_get_*` (`testsuite/Build.tests/check_accel_settings.py`). A new variant that is not yet tested against the host
 is declared `ACCEL_EXPERIMENTAL`.
 
+## Settings that were environment variables (ticket #18)
+
+The GPU tuning switches are settings of the acceleration file. Experimental (they need `allow_experimental = .true.`): `gpu_tl`,
+`gpu_tr`, `gpu_vb`, `gpu_hopd`, `gpu_vxb`, `gpu_vxb_m`, `gpu_vxb_nt`, `gpu_vxb_nat`, and the variant `lu` of the slot `cgr_phase`
+(`tracked` is the default, host and device). Not experimental: `gpu_disable` (run the host path), `gpu_hostft`, `sycl_asyncblk`,
+`sycl_blkfuse`, `sycl_blkpf`, `sycl_obscorr`, `hip_qr`, `hip_async`, `shm_chunk_gb`.
+`ALF_UNSTABLE_THRESHOLD` is `Unstable_threshold` in `&VAR_QMC` (default 10), `ALFSB_COUNT` is `sycl_count` of the debug namelist.
+Every old variable stops the run with the name of its new place (`Debug_check_env`). The "GPU INFO" box of `ALF.out` lists each
+setting with its source (file or untuned default) and "experimental".
+
 ## Environment variables
 
-This folder is the only place that may read environment variables (design principle 21). Today's reads are still
-spread over the code; the inventory with the target of each is
+This folder is the only place that may read environment variables (design principle 21). CI check:
+`testsuite/Build.tests/check_env_reads.py` (ctest `env-reads`) fails on an environment read outside this folder; the one documented
+exception is `OMP_NUM_THREADS` in `check_omp_num_threads_mod` (Analysis cannot use `accelerate`). Variables of `configure.sh` and the
+Makefiles choose the build and are not scanned. The inventory with the target of each variable is
 [`docs/ai/readability/ENV_INVENTORY.md`](../../../docs/ai/readability/ENV_INVENTORY.md).

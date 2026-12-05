@@ -46,6 +46,10 @@ Verified 2026-11-25 by reading files; "unverified" marks anything not run.
 - `configure.sh ... GPU=none|host` (GPU line `Code-modularity-GPU`, P2.4 step 1a): `GPU=host` builds the OpenMP device path (`gpu_*_mod`) running on the host; `GPU=none` (default) gives the CPU code unchanged. Vendor backends (`GPU=nvidia|intel|amd`) come with P2.4 step 2, see docs/ai/phase2/P2_4_GPU_PLAN.md.
 - GPU e2e tolerance (CI job `gpu_host`, ctest `gpu-state-e2e`, P2.4 step 3): one rule `max(1e-11, 100 x Precision Green mean, 30 x null)` with null = a CPU-only pair of the same case (Nwrap halved), run inside `gpu_e2e.py`; no per-case floors. Details and the 396-cell evidence: docs/ai/phase2/GPU_TOLERANCE_RULE.md.
 - Backend hooks (P2.4 step 3): common GPU code calls only `la_device_sync()` / `la_device_finalize()` of `linalg_mod` (CUDA: stream wait + cuSOLVER info check / handles freed; oneMKL: queue and scratch freed; HIP, host, none: no-op); no `ALF_LA_*` conditional around a sync or finalize in `gpu_*_mod`.
+- Backend of the build (ticket #19): `Libraries/Modules/Makefile` compiles one `accel_backend_<technology>_mod.F90` (host for
+  `GPU=none|host`, cuda, sycl_onemkl, hip); `Accel_init` (`accelerate_mod`, called by `Setup_accel`) installs its device
+  variants of the `la_*` routines, sync and finalize in `linalg_mod`'s device table. `linalg_mod` has no `#if`. The analysis
+  programs link with `ALF_LIB_ANA` (configure.sh: `ALF_LIB` without any GPU SDK library, plus the compiler's offload runtime).
 - `GPU=amd` (P2.4 step 2), **experimental: KNOWN_ISSUES R2 open** (OpenMP target kernels unreliable on gfortran-14 amdgcn;
   the HIP replacements are mandatory). On the amd machine (MI210): `source configure.sh AMDGPU noMPI GPU=amd NO-INTERACTIVE && make`
   (MACHINE `AMDGPU` = GNU plus the toolchain under `ALF_AMD_HOME`, default `~/amd`: `env.sh` with the gcc 14 offload compiler,
@@ -55,14 +59,14 @@ Verified 2026-11-25 by reading files; "unverified" marks anything not run.
   -DALF_LA_HIP`, no `-static`, no `-ffast-math`. The HIP code is `Libraries/accelerate/backends/hip/linalg_hip_mod.F90` (device path of
   `linalg_mod`, presence dispatch), `alf_hipk_mod.F90` + `alf_hip_kernels.hip.cpp` (HIP kernels replacing hot OpenMP kernels
   of `gpu_*_mod` inside `#if defined(ALF_LA_HIP)`), `alf_hip_qr.hip.cpp` (own QR, m <= 2304), `alf_la_hip_shim.cpp`.
-  Run-time switches: `ALF_HIP_QR=0` (hipSOLVER QR only), `hip_omp_kernels = .true.` in the debug namelist (the OpenMP kernels instead of the HIP ones;
-  debug build only, warned in the info file; R2), `ALF_HIP_ASYNC=0` (synchronise after every HIP call). Recommended: `GCN_NUM_THREADS=4`,
+  Settings: `hip_qr = .false.` in the acceleration file (hipSOLVER QR only), `hip_omp_kernels = .true.` in the debug namelist (the OpenMP kernels instead of the HIP ones;
+  debug build only, warned in the info file; R2), `hip_async = .false.` in the acceleration file (synchronise after every HIP call; both declared by the HIP backend's `Backend_install`). Recommended: `GCN_NUM_THREADS=4`,
   `OMP_TARGET_OFFLOAD=MANDATORY`, and gpu-port's patched libgomp GCN plugin (`docs/gpu/platforms/amd_mi210/*.patch` on
   `fork/gpu-port`: pooled launches, presync hook for the deferred synchronisation; without it every HIP call synchronises).
   Device tests: `testsuite/GPU.tests/55-linalg-hip` (wrappers vs host), `56-hipk-stab` (HIP vs OpenMP stab kernels),
   registered only for `-DALF_LA_HIP`. CI does not build GPU=amd (no ROCm/amdgcn there): check on the MI210 (`ssh amd`).
-  Known: KNOWN_ISSUES R1 (rocSOLVER zgeqrf NaN, guarded), R2 (open; the CGR-phase LU of the debug modes
-  `ALF_GPU_CGR_LU=1,2` runs on host LAPACK on GPU=amd).
+  Known: KNOWN_ISSUES R1 (rocSOLVER zgeqrf NaN, guarded), R2 (open; the CGR-phase LU of `cgr_phase = "lu"` in the
+  acceleration file and of `cgr_phase_check` in the debug namelist runs on host LAPACK on GPU=amd).
 - Exports: `ALF_DIR ALF_FC ALF_LIB ALF_FLAGS_QRREF ALF_FLAGS_MODULES ALF_FLAGS_ANA ALF_FLAGS_PROG`.
 - Preprocessor macros actually used in Prog/ + Libraries/Modules: MPI (178 #if lines), HDF5, TEMPERING,
   PARALLEL_PARAMS, HDF5_ZLIB, STAB1/2/3, STABLOG (cgr1, wrapur, udv_state…), OLDNAG, `__PGI`/`__NVCOMPILER`.

@@ -80,10 +80,20 @@ class LibraryLayers(unittest.TestCase):
         write(self.root, "Libraries/accelerate/backends/cuda/ok.cu")
         self.assertEqual(len(chk.violations(self.root)), 2)
 
-    def test_listed_exception_is_allowed(self):
+    def test_linalg_with_a_gpu_switch_fails(self):
+        write(self.root, "Libraries/linalg/la_mod.F90",
+              "module la_mod\n#if defined(ALF_LA_CUDA)\n#endif\n#ifdef ALF_GPU\n#endif\nend module la_mod\n")
+        v = chk.violations(self.root)
+        self.assertEqual(len(v), 2)
+        self.assertIn("GPU switch", v[0])
+
+    def test_linalg_numerical_switch_is_allowed(self):
+        write(self.root, "Libraries/linalg/la_mod.F90", "module la_mod\n#if defined(QRREF)\n#endif\nend module la_mod\n")
+        self.assertEqual(chk.violations(self.root), [])
+
+    def test_linalg_has_no_listed_exception(self):
         write(self.root, "Libraries/linalg/linalg_mod.F90", "module linalg_mod\n  use vendor_mod\nend module linalg_mod\n")
-        self.assertEqual(chk.violations(self.root, allow={"Libraries/linalg/linalg_mod.F90"}), [])
-        self.assertEqual(len(chk.violations(self.root, allow=set())), 1)
+        self.assertEqual(len(chk.violations(self.root)), 1)
 
 
 class RealRepository(unittest.TestCase):

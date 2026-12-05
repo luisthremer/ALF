@@ -16,7 +16,7 @@ Program Test_gpu_tau
 #endif
   Use QMC_runtime_var, only: set_QMC_runtime_default_var, set_ham_name, set_Nwrap, set_Ltau, set_NSweep, set_NBin
   Use qmc_setup_mod, only: Setup_model, Setup_fields, Setup_update_schemes, Setup_accel, Setup_gpu, Setup_gpu_stack, Finalize_gpu
-  Use gpu_test_debug_mod, only: Test_debug_from_env
+  Use gpu_test_debug_mod, only: Test_debug_from_env, Test_accel_from_env
   Use qmc_walker_mod, only: qmc_walker_t, Walker_layout, Walker_alloc, Walker_dealloc, Walker_init_stack, Walker_init_GR
   Use gpu_state_mod, only: gpu_active
   Use gpu_stab_mod, only: gpu_stab_on
@@ -81,6 +81,7 @@ Program Test_gpu_tau
   Close(u)
   Call set_QMC_runtime_default_var()
   Call Test_debug_from_env()     ! debug namelist of the test (ALF_TEST_DEBUG), debug builds only
+  Call Test_accel_from_env()    ! acceleration file of the test (ALF_TEST_ACCEL)
   Call Setup_accel()            ! acceleration settings: built-in defaults (no file)
   Call set_ham_name('Hubbard')
   Call set_Nwrap(nwrap)

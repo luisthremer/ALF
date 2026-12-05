@@ -3,12 +3,12 @@
 LIB=modules_90.a
 
 SRCS = accel_config_mod.F90 \
+	accelerate_mod.F90 \
 	alf_hdf5_mod.F90 \
 	check_omp_num_threads_mod.F90 \
 	comm_mod.F90 \
 	config_text_mod.F90 \
 	debug_config_mod.F90 \
-	entanglement_mod.F90 \
 	files_mod.F90 \
 	io_adapter_mod.F90 \
 	iso8601_datetime_mod.F90 \
@@ -23,21 +23,28 @@ SRCS = accel_config_mod.F90 \
 	random_wrap_mod.F90 \
 	runtime_error_mod.F90
 
+# The backend of the build (ticket #19): one technology set per build. Each file below provides the module accel_backend_mod
+# (Backend_install, BACKEND_NAME), whose variants Accel_init of accelerate_mod installs; GPU=none and GPU=host: the host backend.
+ACCEL_BACKEND = accel_backend_host_mod.F90
+
 # GPU=intel (configure.sh): oneMKL device backend of linalg_mod
 ifeq ($(strip $(ALF_GPU)),intel)
-SRCS += linalg_onemkl_mod.F90
+SRCS += linalg_onemkl_mod.F90 alfsb_mod.F90 alf_vxb_mod.F90
+ACCEL_BACKEND = accel_backend_sycl_onemkl_mod.F90
 SHIMOBJ = linalg_sycl_shim.o
 BLKLIB = libalfsb.so
 endif
 
 # GPU=host: host reference backend of the native vertex-block kernel (P2.13, opt-in at run time)
 ifeq ($(strip $(ALF_GPU)),host)
+SRCS += alf_vxb_mod.F90
 NVOBJS = alf_vxb_host.o
 endif
 
 # CUDA backend of linalg_mod (GPU=nvidia only)
 ifeq ($(strip $(ALF_GPU)),nvidia)
-SRCS += linalg_cuda_mod.F90
+SRCS += linalg_cuda_mod.F90 alf_vxb_mod.F90
+ACCEL_BACKEND = accel_backend_cuda_mod.F90
 # P2.13: native vertex-block kernel (alf_vxb_cuda.cu + alf_vxb_body.h), nvcc of the NVHPC SDK; arch from ALF_GPU_CC (cc80 -> sm_80)
 VXB_SM := $(shell echo "$(if $(ALF_GPU_CC),$(ALF_GPU_CC),cc80)" | sed -e 's/^cc\([0-9]*\).*/\1/')
 # nvcc: the one of the CUDA version named in ALF_GPU_CC (e.g. cc80,cuda12.6, the version of the link step), else nvcc on the
@@ -54,11 +61,14 @@ endif
 # HIP kernels and QR); ROCM_PATH and ALF_AMD_ARCH come from configure.sh
 ifeq ($(ALF_GPU),amd)
 SRCS += linalg_hip_mod.F90 alf_hipk_mod.F90
+ACCEL_BACKEND = accel_backend_hip_mod.F90
 ALF_AMD_ARCH ?= gfx90a
 ROCM_INC ?= $(if $(ROCM_PATH),$(ROCM_PATH),/opt/rocm)/include
 HIPCC ?= $(if $(ROCM_PATH),$(ROCM_PATH),/opt/rocm)/bin/hipcc
 HIPOBJS = alf_la_hip_shim.o alf_hip_kernels.o alf_hip_qr.o
 endif
+
+SRCS += $(ACCEL_BACKEND)
 
 # Sources sit in the role folders of Libraries/ (common, parallel, io, lattice, linalg, accelerate/backends/<technology>;
 # see Libraries/README.md). Sources may sit in any sub-folder of Libraries/: SRCS and the rules name them without the folder, make finds
@@ -131,9 +141,6 @@ linalg_sycl_shim.o: linalg_sycl_shim.cpp
 # registered with the SYCL runtime only when the sycl driver links it (an ifx-linked object gives "No kernel named ... was found")
 libalfsb.so: linalg_sycl_blk.cpp alf_vxb_sycl.cpp alf_vxb_body.h
 	icpx -fsycl -fPIC -shared -O2 -std=c++17 $(ALF_SYCL_FLAGS) $(SRCINC) -I$(MKLROOT)/include $(filter %.cpp,$^) -o $@ -qmkl -lmkl_sycl_blas
-
-entanglement_mod.o: entanglement_mod.F90
-	$(ALF_FC) -c $(shell echo $(ALF_FLAGS_MODULES) | sed 's| -pedantic||') -o $@ $<
 
 $(DEPSFILE): $(SRCS) $(DEPSGEN)
 	python3 $(DEPSGEN) --search .. $(SRCS) > $@.tmp && mv $@.tmp $@

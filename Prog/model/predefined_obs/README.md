@@ -9,5 +9,6 @@ One module per physical observable; equal-time and time-displaced forms together
 - `Predefined_Obs_SpinMz_mod.F90`: spin Z / XY correlations (equal time and time displaced).
 - `Predefined_Obs_Den_mod.F90`: density-density correlations (equal time and time displaced).
 - `Predefined_Obs_Int_mod.F90`: interaction observable `Predefined_Obs_V_Int`.
+- `entanglement_mod.F90`: the entanglement replica code (module `entanglement_mod`: `Init_Entanglement_replicas`, `Calc_Renyi_Ent`, `Calc_Mutual_Inf`); MPI only through `comm_mod`, BLAS only through `linalg_mod`; test `68-entanglement`.
 - `Predefined_Obs_Entanglement_mod.F90`: Renyi entropy and mutual information (generic `Predefined_Obs_scal_Renyi_Ent`, `Predefined_Obs_scal_Mutual_Inf`).
 - `Predefined_Obs_Dimer_mod.F90`: dimer and cotunnelling observables.
