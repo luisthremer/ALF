@@ -15,6 +15,7 @@ program hipk_stab_test
 #endif
   use alf_hipk_mod, only: hk_set_enabled
   use linalg_mod, only: la_zgeqrf
+  use accelerate_mod, only: Accel_init
   use, intrinsic :: ieee_arithmetic, only: ieee_value, ieee_positive_inf
   implicit none
   integer, parameter :: dp = kind(0.d0)
@@ -25,6 +26,7 @@ program hipk_stab_test
   complex(dp) :: cs(8)
   integer, allocatable :: ipiv(:), perm(:)
 
+  call Accel_init()                ! device variants of the la_* (ticket #19)
   nfail = 0
   do k = 1, 2
      call run_order(ns(k))

@@ -52,8 +52,10 @@ Predefined_Latt_mod.o: Predefined_Latt_mod.F90
 %.o: %.F90
 	$(ALF_FC) -c -o $@ $(ALF_FLAGS_ANA) $<
 
+# ALF_LIB_ANA (configure.sh): the libraries without any GPU SDK; the analysis uses no accelerate code
+ALF_LIB_ANA ?= $(ALF_LIB)
 %.out: $(OBJS1) %.o
-	$(ALF_FC) -o $@ $^ $(ALF_LIB)
+	$(ALF_FC) -o $@ $^ $(ALF_LIB_ANA)
 
 $(DEPSFILE): $(SRCS) $(DEPSGEN)
 	python3 $(DEPSGEN) --search . $(SRCS) > $(DEPSFILE).tmp && mv $(DEPSFILE).tmp $(DEPSFILE)

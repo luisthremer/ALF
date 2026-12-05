@@ -9,6 +9,7 @@
 !> KNOWN_ISSUES R1): the device result must equal the host one.  Prints "linalg HIP test PASSED" or "... FAILED".
 program linalg_hip_test
   use linalg_mod, only: la_zgemm, la_zgemm_cr, la_ztrsm, la_zgeqrf, la_zunmqr, la_zqrpp, la_zgetrf, la_zgetri
+  use accelerate_mod, only: Accel_init
   use, intrinsic :: ieee_arithmetic, only: ieee_value, ieee_quiet_nan
   implicit none
   integer, parameter :: dp = kind(0.d0)
@@ -21,6 +22,7 @@ program linalg_hip_test
   integer :: info, nfail, lw
   complex(dp) :: wq(1)
 
+  call Accel_init()                ! device variants of the la_* (ticket #19)
   mode = 'compare'
   if (command_argument_count() >= 1) call get_command_argument(1, mode)
   nfail = 0

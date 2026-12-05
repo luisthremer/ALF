@@ -81,6 +81,7 @@ Module gpu_obs_mod
   Use iso_fortran_env, only: error_unit
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
   Use linalg_onemkl_mod, only: om_get_queue
+  Use alfsb_mod, only: alfsb_corr
 #endif
   Use gpu_stab_mod, only: gpu_stab_on
   Use gpu_wrap_mod, only: gpu_symm_build
@@ -109,14 +110,6 @@ Module gpu_obs_mod
 #if defined(ALF_LA_ONEMKL)
   Logical, Save :: o_corr_sycl = .false.   ! ALFSH_OBSCORR=1: corr as a SYCL kernel (libalfsb alfsb_corr) on the OpenMP interop queue
   Logical, Parameter :: OBSCORR_DEFAULT = .true.    ! when ALFSH_OBSCORR is not set (an explicit 0|1 always wins); on since gpu-intel-speed (Q4b)
-  Interface
-    Integer (c_int) Function alfsb_corr(q, kind, k, n, norb, nfl, ns, sq3, wr, wi, ld, g, jc, inv, acc, acc0) Bind(C, name='alfsb_corr')
-      Import :: c_ptr, c_int, c_double
-      Type (c_ptr), Value :: q, g, jc, inv, acc, acc0
-      Integer (c_int), Value :: kind, k, n, norb, nfl, ld
-      Real (c_double), Value :: ns, sq3, wr, wi
-    End Function
-  End Interface
 #endif
   Integer, Save :: o_N = 0, o_Norb = 0, o_NFL = 0, o_NSUN = 0, o_Ndim = 0, o_nk = 0, o_nobs = 0, o_dec = 1, o_Nt = 0
   Integer, Save :: o_kind(5) = 0           ! per Obs_eq: 1 Green, 2 SpinSUN, 3 Den, 4 SpinMz (fills Obs_eq(k:k+2))

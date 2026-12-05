@@ -1,0 +1,167 @@
+!  Copyright (C) 2026 The ALF project
+!
+!     The ALF project is free software: you can redistribute it and/or modify
+!     it under the terms of the GNU General Public License as published by
+!     the Free Software Foundation, either version 3 of the License, or
+!     (at your option) any later version.
+!
+!     The ALF project is distributed in the hope that it will be useful,
+!     but WITHOUT ANY WARRANTY; without even the implied warranty of
+!     MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+!     GNU General Public License for more details.
+!
+!     You should have received a copy of the GNU General Public License
+!     along with Foobar.  If not, see http://www.gnu.org/licenses/.
+!
+!     Under Section 7 of GPL version 3 we require you to fulfill the following additional terms:
+!
+!     - It is our hope that this program makes a contribution to the scientific community. Being
+!       part of that community we feel that it is reasonable to require you to give an attribution
+!       back to the original authors if you have benefitted from this program.
+!       Guidelines for a proper citation can be found on the project's homepage
+!       http://alf.physik.uni-wuerzburg.de .
+!
+!     - We require the preservation of the above copyright notice and this license in all original files.
+!
+!     - We prohibit the misrepresentation of the origin of the original source files. To obtain
+!       the original source files please visit the homepage http://alf.physik.uni-wuerzburg.de .
+!
+!     - If you make substantial changes to the program we require you to either consider contributing
+!       to the ALF project or to mark your material in a reasonable way as different from the original version.
+
+!--------------------------------------------------------------------
+!> @author
+!> ALF-project
+!
+!> @brief
+!> CUDA backend (GPU=nvidia): installs the cuBLAS/cuSOLVER variants of the la_* building blocks (linalg_cuda_mod).
+!>
+!> @details
+!> One of the files that provide accel_backend_mod; a build compiles exactly one (Libraries/Modules/Makefile). The
+!> variants are the former ALF_LA_CUDA blocks of linalg_mod, moved here unchanged (ticket #19): each runs on the device
+!> when its operands are mapped there and returns .true., else .false. and linalg_mod makes the host call.
+!> cuSOLVER's info is checked asynchronously at la_device_sync, so a device factorisation reports info = 0.
+!--------------------------------------------------------------------
+module accel_backend_mod
+  use linalg_mod, only: la_device_t, la_set_device, la_not_finite, la_qrpp_order, la_zgeqrf
+  use linalg_cuda_mod, only: cu_zgemm, cu_zgemm_cr, cu_ztrsm, cu_zgeqrf, cu_zunmqr, cu_zgetrf, cu_zgetri, &
+       &                     cu_qrpp_on_device, cu_colnorms, cu_permute_cols, la_cuda_sync, la_cuda_finalize
+  implicit none
+  private
+  public :: Backend_install, BACKEND_NAME
+
+  character(len=*), parameter :: BACKEND_NAME = 'cuda'
+contains
+
+  !> @brief Installs the cuBLAS/cuSOLVER variants, the stream wait (sync) and the end of run (finalize).
+  subroutine Backend_install()
+    type(la_device_t) :: t
+    t%zgemm => d_zgemm
+    t%zgemm_cr => d_zgemm_cr
+    t%ztrsm => d_ztrsm
+    t%zgetrf => d_zgetrf
+    t%zgetri => d_zgetri
+    t%zgeqrf => d_zgeqrf
+    t%zunmqr => d_zunmqr
+    t%zqrpp => d_zqrpp
+    t%sync => la_cuda_sync
+    t%finalize => la_cuda_finalize
+    call la_set_device(t)
+  end subroutine Backend_install
+
+  logical function d_zgemm(transa, transb, m, n, k, alpha, a, lda, b, ldb, beta, c, ldc)
+    character(len=1), intent(in) :: transa, transb
+    integer, intent(in) :: m, n, k, lda, ldb, ldc
+    complex(kind=kind(0.d0)), intent(in) :: alpha, beta
+    complex(kind=kind(0.d0)), intent(in) :: a(lda,*), b(ldb,*)
+    complex(kind=kind(0.d0)), intent(inout) :: c(ldc,*)
+    call cu_zgemm(transa, transb, m, n, k, alpha, a, lda, b, ldb, beta, c, ldc, d_zgemm)
+  end function d_zgemm
+
+  logical function d_zgemm_cr(m, n, k, a, lda, b, ldb, c, ldc)
+    integer, intent(in) :: m, n, k, lda, ldb, ldc
+    complex(kind=kind(0.d0)), intent(in) :: a(lda,*)
+    real(kind=kind(0.d0)), intent(in) :: b(ldb,*)
+    complex(kind=kind(0.d0)), intent(inout) :: c(ldc,*)
+    call cu_zgemm_cr(m, n, k, a, lda, b, ldb, c, ldc, d_zgemm_cr)
+  end function d_zgemm_cr
+
+  logical function d_ztrsm(side, uplo, transa, diag, m, n, alpha, a, lda, b, ldb)
+    character(len=1), intent(in) :: side, uplo, transa, diag
+    integer, intent(in) :: m, n, lda, ldb
+    complex(kind=kind(0.d0)), intent(in) :: alpha
+    complex(kind=kind(0.d0)), intent(in) :: a(lda,*)
+    complex(kind=kind(0.d0)), intent(inout) :: b(ldb,*)
+    call cu_ztrsm(side, uplo, transa, diag, m, n, alpha, a, lda, b, ldb, d_ztrsm)
+  end function d_ztrsm
+
+  logical function d_zgetrf(m, n, a, lda, ipiv, info)
+    integer, intent(in) :: m, n, lda
+    complex(kind=kind(0.d0)), intent(inout) :: a(lda,*)
+    integer, intent(out) :: ipiv(*), info
+    call cu_zgetrf(m, n, a, lda, ipiv, d_zgetrf)
+    if (d_zgetrf) info = 0                    ! cuSOLVER info is checked asynchronously (linalg_cuda_mod)
+  end function d_zgetrf
+
+  logical function d_zgetri(n, a, lda, ipiv, work, lwork, info)
+    integer, intent(in) :: n, lda, lwork
+    complex(kind=kind(0.d0)), intent(inout) :: a(lda,*)
+    integer, intent(in) :: ipiv(*)
+    complex(kind=kind(0.d0)), intent(inout) :: work(*)
+    integer, intent(out) :: info
+    d_zgetri = .false.
+    if (lwork == -1) return
+    call cu_zgetri(n, a, lda, ipiv, d_zgetri)
+    if (d_zgetri) info = 0
+  end function d_zgetri
+
+  logical function d_zgeqrf(m, n, a, lda, tau, work, lwork, info)
+    integer, intent(in) :: m, n, lda, lwork
+    complex(kind=kind(0.d0)), intent(inout) :: a(lda,*)
+    complex(kind=kind(0.d0)), intent(inout) :: tau(*), work(*)
+    integer, intent(out) :: info
+    d_zgeqrf = .false.
+    if (lwork == -1) return
+    call cu_zgeqrf(m, n, a, lda, tau, d_zgeqrf)
+    if (d_zgeqrf) info = 0
+  end function d_zgeqrf
+
+  logical function d_zunmqr(side, trans, m, n, k, a, lda, tau, c, ldc, work, lwork, info)
+    character(len=1), intent(in) :: side, trans
+    integer, intent(in) :: m, n, k, lda, ldc, lwork
+    complex(kind=kind(0.d0)), intent(in) :: a(lda,*), tau(*)
+    complex(kind=kind(0.d0)), intent(inout) :: c(ldc,*), work(*)
+    integer, intent(out) :: info
+    d_zunmqr = .false.
+    if (lwork == -1) return
+    call cu_zunmqr(side, trans, m, n, k, a, lda, tau, c, ldc, d_zunmqr)
+    if (d_zunmqr) info = 0
+  end function d_zunmqr
+
+  !> Pre-pivoted QR of a device matrix: norms on the device (NaN for a NaN or Inf column), sort and test on the host,
+  !> permutation on the device, then la_zgeqrf (cuSOLVER). Sizes the host path rejects stay with the host path.
+  logical function d_zqrpp(m, n, a, lda, ipvt, tau, work, lwork, info)
+    integer, intent(in) :: m, n, lda, lwork
+    complex(kind=kind(0.d0)), intent(inout) :: a(lda,*)
+    integer, intent(out) :: ipvt(*)
+    complex(kind=kind(0.d0)), intent(inout) :: tau(*), work(*)
+    integer, intent(out) :: info
+    real(kind=kind(0.d0)) :: nrm(max(n,1))
+    integer :: j
+    d_zqrpp = .false.
+    if (m <= 0 .or. n <= 0 .or. m < n) return
+    if (.not. cu_qrpp_on_device(a, tau, ipvt)) return
+    d_zqrpp = .true.
+    call cu_colnorms(m, n, a, lda, nrm)
+    do j = 1, n
+       if (la_not_finite(nrm(j))) then
+          info = -101
+          return
+       endif
+    enddo
+    call la_qrpp_order(n, nrm, ipvt)
+    call cu_permute_cols(m, n, a, lda, ipvt)
+    call la_zgeqrf(m, n, a, lda, tau, work, lwork, info)
+  end function d_zqrpp
+
+end module accel_backend_mod

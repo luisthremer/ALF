@@ -34,6 +34,7 @@ end module cuda_linalg_util
 program cuda_linalg
   use cuda_linalg_util
   use linalg_mod, only: la_zgemm, la_zgemm_cr, la_ztrsm, la_zgeqrf, la_zunmqr, la_zgetrf, la_zgetri, la_zqrpp
+  use accelerate_mod, only: Accel_init
   use linalg_cuda_mod, only: la_cuda_sync, la_cuda_finalize
   implicit none
   real(8), parameter :: TOL = 1.d-12
@@ -47,6 +48,7 @@ program cuda_linalg
   integer :: nfail, i, info, lw, t
   complex(8) :: ph_lu, ph_tr, wq(1)
 
+  call Accel_init()                ! device variants of the la_* (ticket #19)
   nfail = 0
   call get_command_argument(1, arg)
   if (trim(arg) == 'mixed') then

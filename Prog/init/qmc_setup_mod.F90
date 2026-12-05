@@ -75,6 +75,7 @@ Module qmc_setup_mod
   Use Wrapgr_mod, only: Wrapgr_alloc
   Use lowrank_update_mod, only: Lowrank_init, Lowrank_declare_settings
   Use accel_config_mod, only: Accel_check, Accel_get_str, Accel_get_int, Accel_write_info
+  Use accelerate_mod, only: Accel_init
   Use set_random, only: Set_Random_number_Generator
   Use Langevin_HMC_mod, only: Langevin_HMC, Metropolis_Langevin, Langevin_HMC_cache_restore
   Use Natural_Constants, only: Eps_small
@@ -117,8 +118,10 @@ Module qmc_setup_mod
     !> @brief
     !> The acceleration settings (ADR 0004): every slot declares its variants and their settings, then the
     !> acceleration file read with the parameters is checked (stops the run on a bad file). Before Setup_model.
+    !> Accel_init first installs the variants of the build's backend (the device la_* of a GPU build).
     !--------------------------------------------------------------------
     Subroutine Setup_accel()
+      Call Accel_init()
       Call Lowrank_declare_settings()
       Call Accel_check()
     end Subroutine Setup_accel
