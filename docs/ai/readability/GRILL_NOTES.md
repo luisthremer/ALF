@@ -394,3 +394,4 @@ production HPC (unverified absence). Its item "port submatrix" is wrong: ALF alr
 - Grilling finished 2026-12-05; next: /to-spec.
 
 - Published 2026-12-05: spec = luisthremer/ALF#2 (ready-for-agent), CI ticket = #3 (needs-triage). Issues enabled on the fork; interaction limit collaborators_only until 2027-06-05.
+- Tickets published 2026-12-05: #4-#33 as sub-issues of #2, native blocked-by edges. Frontier at start: #4 (build sub-folders), #8 (main prototype, ready-for-human), #16 (replay test).
