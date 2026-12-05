@@ -3,6 +3,11 @@
 Read this file first. It says what goes where and how to work. Details are linked, so you do not
 need to read the whole code base.
 
+> **Rule for branch `Code-modularity-GPU-luis` (owner, 2026-12-05):** this branch is **never merged into any other
+> branch** (`Code-modularity`, `-CPU`, `-GPU` or any other) until the owner explicitly says so. Ticket branches may
+> branch off it and merge back into it; nothing leaves it. It carries the readability project: spec
+> luisthremer/ALF#2, tickets #4–#33, design in `GLOSSARY.md`, `docs/adr/`, `docs/ai/DESIGN_PRINCIPLES.md`.
+
 | You need | Read |
 |---|---|
 | What the current phase is, what the owner wants | [`docs/ai/phase2/OWNER_BRIEF.md`](docs/ai/phase2/OWNER_BRIEF.md), [`docs/ai/phase2/ROADMAP.md`](docs/ai/phase2/ROADMAP.md) |
