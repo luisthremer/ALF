@@ -24,7 +24,8 @@ backend's device variants of the `la_*` building blocks in the device table of `
 `la_*` routine asks its device variant first; the variant returns `.true.` when it ran on the device (operands mapped
 there), else `linalg_mod` makes the host call. A new device variant of a `la_*` routine: an adapter function in the
 backend's `accel_backend_<technology>_mod.F90` with the interface `la_dev_<name>_if` of `linalg_mod`, set in its
-`Backend_install`.
+`Backend_install`. A backend's own settings (HIP: `hip_qr`, `hip_async`) are declared in its `Backend_install` too, so
+`Accel_init` comes before `Accel_check` and no `#if` on the technology is needed in `Prog/`.
 
 ## Slots
 

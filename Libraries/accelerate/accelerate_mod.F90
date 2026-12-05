@@ -58,7 +58,8 @@ module accelerate_mod
   logical :: installed = .false.
 contains
 
-  !> @brief Installs the variants of the build's backend, once (later calls do nothing). Called by Setup_accel and
+  !> @brief Installs the variants of the build's backend and declares its settings, once (later calls do nothing).
+  !> Before Accel_check. Called by Setup_accel and
   !> Setup_gpu before any device data exists, and by tests that call la_* on device data directly.
   subroutine Accel_init()
     if (installed) return

@@ -86,9 +86,6 @@ Module qmc_setup_mod
   Use qmc_walker_mod, only: qmc_walker_t, Walker_deactivate
   Use iso8601_datetime_mod, only: iso8601_datetime
   Use iso_fortran_env, only: output_unit, error_unit
-#if defined(ALF_LA_HIP)
-  Use linalg_hip_mod, only: Hip_declare_settings
-#endif
 #ifdef ALF_GPU
   Use gpu_state_mod, only: gpu_state_setup, gpu_state_finalize, gpu_active, nsigma_d, Gpu_declare_settings
   Use gpu_wrap_mod, only: gpu_wrap_hook, Wrap_declare_settings
@@ -136,9 +133,6 @@ Module qmc_setup_mod
       Call Vxb_declare_settings()
       Call Obs_declare_settings()
       Call Gpu_lr_declare_settings()
-#endif
-#if defined(ALF_LA_HIP)
-      Call Hip_declare_settings()
 #endif
       Call Accel_declare_slots()
       Call Accel_check()

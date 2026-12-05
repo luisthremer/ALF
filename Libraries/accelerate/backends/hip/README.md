@@ -2,7 +2,7 @@
 
 All files belong to `GPU=amd` (experimental, KNOWN_ISSUES R2).
 
-- `accel_backend_hip_mod.F90`: the HIP backend: installs the device variants of the `la_*` routines (adapters to `linalg_hip_mod`).
+- `accel_backend_hip_mod.F90`: the HIP backend: declares the HIP settings (`hip_qr`, `hip_async`) and installs the device variants of the `la_*` routines (adapters to `linalg_hip_mod`).
 - `linalg_hip_mod.F90`: hipBLAS/hipSOLVER implementations of the `la_*` routines.
 - `alf_la_hip_shim.cpp`: C++ shim to hipBLAS/hipSOLVER.
 - `alf_hipk_mod.F90`: Fortran interface of the HIP kernels.
