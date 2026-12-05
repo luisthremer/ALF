@@ -1,0 +1,130 @@
+!  Copyright (C) 2016 - 2026 The ALF project contributors
+!  (GPL v3 header and the VAR_QMC parameter documentation as in Prog/main.F90)
+!
+!  PROTOTYPE A (ticket luisthremer/ALF#8), throwaway: not merged. See prototypes/main/COMPARE.md.
+
+!--------------------------------------------------------------------
+!> @brief
+!> Determinant QMC: set-up, the initial Green function, the bin and sweep loop, clean-up.
+!>
+!> @details
+!> One bin = Nsweep sweeps, then the bin averages are written. One sweep of one walker = tempering exchange,
+!> global moves, a continuous-field update and a sequential sweep up and down in imaginary time.
+!> Every call of the algorithm is here; set-up and clean-up are in qmc_init_mod. Tempering_* and Device_*
+!> (qmc_hooks_mod) do nothing unless the program is built with tempering or a GPU.
+!--------------------------------------------------------------------
+Program Main
+
+  Use QMC_runtime_var, only: get_cpu_max, get_global_mala_moves, get_global_moves, get_global_tau_moves, get_ltau, &
+       &                     get_n_global, get_nbin, get_nsweep, get_sequential
+  Use Hamiltonian_main, only: ham, nsigma, Group_Comm
+  Use files_mod, only: str_to_upper
+  Use Natural_Constants, only: Eps_small
+  Use Control, only: Control_init, make_truncation
+  Use Global_mod, only: Global_Updates
+  Use Langevin_HMC_mod, only: Langevin_HMC, Metropolis_Langevin, Langevin_HMC_cache_pack
+  Use qmc_driver_mod, only: Langevin_update, HMC_update, MALA_update
+  Use qmc_sweep_mod, only: Sweep_up, Sweep_down
+  Use qmc_walker_mod, only: qmc_walker_t, Walker_alloc, Walker_activate, Walker_deactivate, &
+       &                    Walker_init_stack, Walker_init_GR
+  Use qmc_init_mod, only: QMC_init, QMC_finalize
+  Use qmc_hooks_mod, only: Tempering_init_obs, Tempering_exchange, Tempering_print, &
+       &                   Device_setup, Device_upload, Device_load, Device_store, Device_to_host, Device_from_host, &
+       &                   Device_host_sweep, Device_obs_flush
+
+  Implicit none
+
+  ! N_walkers independent Markov chains per process (one by default); they run one after another
+  Type (qmc_walker_t), allocatable :: walkers(:)
+  Integer :: NBC, NSW, iw, NBin_eff
+  Logical :: prog_truncation
+  Integer (kind=kind(0.d0)) :: count_bin_start, count_bin_end
+
+  ! Parameters, model, fields, observables, update schemes
+  Call QMC_init(walkers, NBin_eff)
+
+  ! Initial configuration: UDV storage from Ltrot down to 0, then the Green function and phase on time slice 0
+  Do iw = 1, size(walkers)
+     Call Walker_activate(walkers(iw))
+     Call Walker_alloc(walkers(iw))
+     Call Device_setup(walkers, iw)
+     Call Walker_init_stack(walkers(iw))
+     Call Walker_init_GR(walkers(iw))
+     Call Device_upload(walkers, iw)
+     Call Walker_deactivate(walkers(iw))
+  Enddo
+  ! Acceptance and precision statistics start with the first bin
+  Call Control_init(Group_Comm)
+
+  DO NBC = 1, get_NBin()
+     ! New bin: observables to zero (G is on time slice 0)
+     call system_clock(count_bin_start)
+     Call ham%Init_obs(get_Ltau())
+     Call Tempering_init_obs()
+
+     DO NSW = 1, get_NSweep()
+        DO iw = 1, size(walkers)
+           Call Walker_activate(walkers(iw))
+           Call Device_load(walkers, iw)
+           associate (walker => walkers(iw))
+
+             ! Parallel tempering: exchange configurations with the neighbouring parameter set
+             Call Tempering_exchange(walker, NSW)
+
+             ! Global moves on the whole space-time configuration (host code)
+             If (get_Global_moves()) then
+                Call Device_to_host(walker)
+                Call Global_Updates(walker%Phase, walker%GR, walker%udvr, walker%udvl, walker%Stab_nt, walker%udvst, &
+                     &              get_N_Global())
+                Call Device_from_host(walker)
+             endif
+
+             ! Continuous fields: one Langevin, HMC or MALA step, as chosen by Update_scheme
+             If (str_to_upper(Langevin_HMC%get_Update_scheme()) == "LANGEVIN")    Call Langevin_update(walker, NSW)
+             If (str_to_upper(Langevin_HMC%get_Update_scheme()) == "HMC")         Call HMC_update(walker, NSW)
+             If (str_to_upper(Metropolis_Langevin%get_Update_scheme()) == "MALA") Call MALA_update(walker, NSW)
+
+             ! Local updates, sweeping up and down in imaginary time; measurements happen inside the sweep
+             Call Device_host_sweep(walker, .true.)
+             If (get_sequential()) then
+                Call Sweep_up(walker)
+                Call Sweep_down(walker)
+             endif
+             Call Device_host_sweep(walker, .false.)
+
+           end associate
+           Call Device_store(walkers, iw)
+           Call Walker_deactivate(walkers(iw))
+        ENDDO
+     ENDDO
+
+     ! End of bin: normalise and write the bin averages
+     Call Device_obs_flush()
+     Call ham%Pr_obs(get_Ltau())
+     Call Tempering_print()
+
+     ! Configurations for a restart (with the Langevin/HMC forces for a single walker, KNOWN_ISSUES L4)
+     Do iw = 1, size(walkers)
+        Call Walker_activate(walkers(iw))
+        If (size(walkers) == 1) Call Langevin_HMC_cache_pack(nsigma%restart_cache, &
+             &   .not. (get_sequential() .or. get_Global_moves() .or. get_Global_tau_moves() .or. get_Global_MALA_moves()), get_Ltau())
+        Call nsigma%out(Group_Comm, walkers(iw)%chain)
+        Call Walker_deactivate(walkers(iw))
+     Enddo
+
+     ! CPU_MAX: stop before a bin that would not finish in time
+     call system_clock(count_bin_end)
+     prog_truncation = .false.
+     if (abs(get_CPU_MAX()) > Eps_small) then
+        Call make_truncation(prog_truncation, get_CPU_MAX(), count_bin_start, count_bin_end, Group_Comm)
+     endif
+     If (prog_truncation) then
+        NBin_eff = NBC
+        exit
+     Endif
+  ENDDO
+
+  ! Free everything, close the info file, remove RUNNING
+  Call QMC_finalize(walkers, NBin_eff)
+
+end Program Main
