@@ -66,9 +66,9 @@ program accel_backend_test
   If (any(C /= Cref)) Call fail('host zgemm without a device variant')
 
   ! installed variants: an accepting one replaces the host call, a declining one leaves it
-  dev%zgemm => fake_zgemm
-  dev%zgeqrf => fake_zgeqrf
-  dev%zqrpp => fake_zqrpp
+  dev%gemm => fake_zgemm
+  dev%geqrf => fake_zgeqrf
+  dev%qrpp => fake_zqrpp
   dev%sync => fake_sync
   Call la_set_device(dev)
   C = 0.d0

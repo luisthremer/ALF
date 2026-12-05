@@ -56,14 +56,14 @@ contains
   !> @brief Installs the cuBLAS/cuSOLVER variants, the stream wait (sync) and the end of run (finalize).
   subroutine Backend_install()
     type(la_device_t) :: t
-    t%zgemm => d_zgemm
-    t%zgemm_cr => d_zgemm_cr
-    t%ztrsm => d_ztrsm
-    t%zgetrf => d_zgetrf
-    t%zgetri => d_zgetri
-    t%zgeqrf => d_zgeqrf
-    t%zunmqr => d_zunmqr
-    t%zqrpp => d_zqrpp
+    t%gemm => d_zgemm
+    t%gemm_cr => d_zgemm_cr
+    t%trsm => d_ztrsm
+    t%getrf => d_zgetrf
+    t%getri => d_zgetri
+    t%geqrf => d_zgeqrf
+    t%unmqr => d_zunmqr
+    t%qrpp => d_zqrpp
     t%sync => la_cuda_sync
     t%finalize => la_cuda_finalize
     call la_set_device(t)

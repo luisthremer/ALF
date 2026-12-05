@@ -123,16 +123,17 @@ module linalg_mod
     end subroutine la_dev_call_if
   end interface
 
-  !> The device table: one optional variant per la_* routine, plus the synchronisation point and the end of run.
+  !> The device table: one optional variant per la_* routine (component = routine name without la_z: nvfortran 26.11
+  !> confuses a component named zgemm with `external :: zgemm`), plus the synchronisation point and the end of run.
   type :: la_device_t
-    procedure(la_dev_zgemm_if),    pointer, nopass :: zgemm => null()
-    procedure(la_dev_zgemm_cr_if), pointer, nopass :: zgemm_cr => null()
-    procedure(la_dev_ztrsm_if),    pointer, nopass :: ztrsm => null()
-    procedure(la_dev_zgetrf_if),   pointer, nopass :: zgetrf => null()
-    procedure(la_dev_zgetri_if),   pointer, nopass :: zgetri => null()
-    procedure(la_dev_zgeqrf_if),   pointer, nopass :: zgeqrf => null()
-    procedure(la_dev_zunmqr_if),   pointer, nopass :: zunmqr => null()
-    procedure(la_dev_zqrpp_if),    pointer, nopass :: zqrpp => null()
+    procedure(la_dev_zgemm_if),    pointer, nopass :: gemm => null()
+    procedure(la_dev_zgemm_cr_if), pointer, nopass :: gemm_cr => null()
+    procedure(la_dev_ztrsm_if),    pointer, nopass :: trsm => null()
+    procedure(la_dev_zgetrf_if),   pointer, nopass :: getrf => null()
+    procedure(la_dev_zgetri_if),   pointer, nopass :: getri => null()
+    procedure(la_dev_zgeqrf_if),   pointer, nopass :: geqrf => null()
+    procedure(la_dev_zunmqr_if),   pointer, nopass :: unmqr => null()
+    procedure(la_dev_zqrpp_if),    pointer, nopass :: qrpp => null()
     procedure(la_dev_call_if),     pointer, nopass :: sync => null()
     procedure(la_dev_call_if),     pointer, nopass :: finalize => null()
   end type la_device_t
@@ -153,14 +154,14 @@ contains
   !> Installs the device variants of a backend (Accel_init); an empty la_device_t() restores the host calls.
   subroutine la_set_device(table)
     type(la_device_t), intent(in) :: table
-    dev_zgemm => table%zgemm
-    dev_zgemm_cr => table%zgemm_cr
-    dev_ztrsm => table%ztrsm
-    dev_zgetrf => table%zgetrf
-    dev_zgetri => table%zgetri
-    dev_zgeqrf => table%zgeqrf
-    dev_zunmqr => table%zunmqr
-    dev_zqrpp => table%zqrpp
+    dev_zgemm => table%gemm
+    dev_zgemm_cr => table%gemm_cr
+    dev_ztrsm => table%trsm
+    dev_zgetrf => table%getrf
+    dev_zgetri => table%getri
+    dev_zgeqrf => table%geqrf
+    dev_zunmqr => table%unmqr
+    dev_zqrpp => table%qrpp
     dev_sync => table%sync
     dev_finalize => table%finalize
   end subroutine la_set_device
