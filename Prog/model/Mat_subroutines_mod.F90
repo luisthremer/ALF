@@ -43,7 +43,7 @@ module mat_subroutines
 !> type.
 !
 !--------------------------------------------------------------------
-use runtime_error_mod
+use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
 implicit none
 
 contains

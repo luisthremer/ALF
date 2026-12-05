@@ -1,0 +1,8 @@
+# common
+
+Code every other library folder may use. Uses nothing from `linalg/` or `accelerate/`.
+
+- `runtime_error_mod.F90`: `Terminate_on_error`, `ERROR_*` codes, `alf_exit`.
+- `precdef_mod.F90`: precision kinds.
+- `random_wrap_mod.F90`: random number generator wrapper.
+- `natural_constants_mod.F90`: physical and mathematical constants.

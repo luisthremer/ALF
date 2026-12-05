@@ -140,7 +140,9 @@ State (all private, :47-77): `Nwrap, NSweep, NBin, Ltau, LOBS_EN, LOBS_ST, CPU_M
 Namelists: `VAR_QMC` :80-87, `VAR_HAM_NAME` :89, `VAR_TEMP` :77 (TEMPERING).
 Public: `get_X/set_X` pairs (:114-153), `set_QMC_runtime_default_var` :167, `read_and_broadcast_QMC_var_and_ham_name(Group_Comm)` :917, `broadcast_QMC_runtime_var(comm)` :840 (MPI), `read_and_broadcast_TEMPERING_var` :886, `set_default_values_measuring_interval(Thtrot,Ltrot,Projector)` :217, checks `check_langevin_schemes_and_variables` :253, `check_update_schemes_compatibility` :285 (ends with lock, :312), `check_MALA_variables` :370, `check_compatibility_reconstruct_greens_function` :186, policies `apply_CPU_MAX_policy` :322 (`NBin=10^7` if CPU_MAX>0), `apply_Langevin_overrides` :333, `set_default_global_tau_sampling(N_op)` :353, `lock_QMC_runtime_settings` :424.
 
-### 1.11 `Libraries/Modules/` (archive `modules_90.a`, list in `Libraries/Modules/Makefile`)
+### 1.11 `Libraries/` (archive `Libraries/Modules/modules_90.a`, list in `Libraries/Modules/Makefile`)
+
+Since ticket #6 the sources sit in role folders: `common/` (`runtime_error_mod`, `precdef_mod`, `random_wrap_mod`, `natural_constants_mod`), `parallel/` (`comm_mod`, `mpi_shared_mem_mod_v2`, `check_omp_num_threads_mod`), `io/` (`alf_hdf5_mod`, `files_mod`, `iso8601_datetime_mod`), `lattice/` (`lattices_v3_mod`, `lattices_interface_mod`), `linalg/` (`linalg_mod`, `matrix_mod`, `mymats_mod`, `qrref/`), `accelerate/backends/<technology>/` (vendor files). `Mat_subroutines_mod.F90` is in `Prog/model/`; analysis-only modules and `entanglement_mod` stay in `Libraries/Modules/` for now. Full map: `Libraries/README.md` and the README of each folder. File names below are unchanged.
 | File | Module | Purpose |
 |---|---|---|
 | `comm_mod.F90` | `comm_mod` | MPI-optional communication layer (section 5) |
@@ -165,7 +167,7 @@ Public: `get_X/set_X` pairs (:114-153), `set_QMC_runtime_default_var` :167, `rea
 | `log_mesh_mod.F90` | `Log_Mesh` | `Make_log_mesh`, `Lookup_log_mesh`, `Inter_log_mesh` |
 | `check_omp_num_threads_mod.F90` | `check_omp_num_threads_mod` | `check_omp_num_threads()` |
 | `iso8601_datetime_mod.F90` | `iso8601_datetime_mod` | `iso8601_datetime()` timestamp string |
-`Libraries/libqrref/`: reference LAPACK QR sources (`zgeqrf`, `zungqr`, `zlarf*`, ...). There is no module named `mat_mod`; linear algebra lives in `linalg_mod`, `MyMats`, `mat_subroutines`.
+`Libraries/linalg/qrref/`: reference LAPACK QR sources (built by `Libraries/libqrref/Makefile`) (`zgeqrf`, `zungqr`, `zlarf*`, ...). There is no module named `mat_mod`; linear algebra lives in `linalg_mod`, `MyMats`, `mat_subroutines`.
 
 ---
 
@@ -236,7 +238,7 @@ Weight per vertex: `Gama · exp(g Phi O)`; the sweep (`upgrade_mod.F90:169,205,2
 
 ---
 
-## 5. `comm_mod` (`Libraries/Modules/comm_mod.F90`)
+## 5. `comm_mod` (`Libraries/parallel/comm_mod.F90`)
 Thin layer: the caller passes the communicator; no `#ifdef MPI` in callers; without MPI every routine acts as one rank (rank 0, size 1, root) and reductions leave the value unchanged (:27-30).
 | Routine | Line | Semantics |
 |---|---|---|
@@ -257,5 +259,5 @@ Users: `observables_mod.F90` (Print_bin_*), `control_mod.F90`, `main.F90`, `qmc_
 Rule for MPI use (inferred from the comm_mod header and Phase-5 commits 5.1-5.12, e.g. 7eb97370, 58b419b1, 0708cda5; no written rule found in the repo):
 - New communication goes through `comm_mod` with an explicit communicator (`Group_Comm` for the parameter group, `comm_world()` for all ranks), not raw `MPI_*` behind `#ifdef MPI`.
 - If a type/operation is missing, add a specific routine/overload to `comm_mod` (same MPI type and op as the old call, no-op serial branch) and extend test 39.
-- Since ticket #10 no `MPI_` call, `use mpi` or `#if` on MPI remains in `Prog/`, except the tempering exchange step in `Global_mod.F90` (ticket #11 moves it); ctest `platform-blocks` checks this. HDF5 is the same: all calls are in `Libraries/Modules/io_adapter_mod.F90` (`hdf5_enabled`, observable bins, field configuration, model parameters).
+- Since ticket #10 no `MPI_` call, `use mpi` or `#if` on MPI remains in `Prog/`, except the tempering exchange step in `Global_mod.F90` (ticket #11 moves it); ctest `platform-blocks` checks this. HDF5 is the same: all calls are in `Libraries/io/io_adapter_mod.F90` (`hdf5_enabled`, observable bins, field configuration, model parameters).
 - Termination always via `Terminate_on_error(code,__FILE__,__LINE__)` (MPI-safe abort); `alf_exit(code)` only where the exit status itself is the message (e.g. 2 for an invalid `ALF_UNSTABLE_THRESHOLD`).

@@ -48,7 +48,7 @@ Verified 2026-11-25 by reading files; "unverified" marks anything not run.
   the patched libgomp plugin as `ALF_GOMP`, ROCm `/opt/rocm/core-7.14` with dev headers; it lists missing pieces and stops).
   Elsewhere MACHINE GNU with gfortran >= 14 built with amdgcn offload, ROCm (hipcc, hipBLAS, hipSOLVER,
   rocSOLVER); env `ALF_AMD_ARCH` (default gfx90a), `ROCM_PATH`, `ROCM_INC`. Flags `-foffload=amdgcn-amdhsa -DALF_GPU
-  -DALF_LA_HIP`, no `-static`, no `-ffast-math`. The HIP code is `Libraries/Modules/linalg_hip_mod.F90` (device path of
+  -DALF_LA_HIP`, no `-static`, no `-ffast-math`. The HIP code is `Libraries/accelerate/backends/hip/linalg_hip_mod.F90` (device path of
   `linalg_mod`, presence dispatch), `alf_hipk_mod.F90` + `alf_hip_kernels.hip.cpp` (HIP kernels replacing hot OpenMP kernels
   of `gpu_*_mod` inside `#if defined(ALF_LA_HIP)`), `alf_hip_qr.hip.cpp` (own QR, m <= 2304), `alf_la_hip_shim.cpp`.
   Run-time switches: `ALF_HIP_QR=0` (hipSOLVER QR only), `ALF_HIP_KERNELS=0` (the OpenMP kernels instead of the HIP ones;
@@ -231,7 +231,7 @@ Facts to know:
    executable assignment. Applies to Hamiltonians and Libraries/Modules too. — 2.1–2.12, CI fails since
    2.13 `bc88e1a3`.
 3. No `STOP`/`ERROR STOP`; terminate via `Terminate_on_error(ERROR_*, __FILE__, __LINE__)` (or `alf_exit(code)` for a bare exit status) from
-   `Libraries/Modules/runtime_error_mod.F90`. — tests.yml `lint_stopcommands`; 5.13 `46c84bab`.
+   `Libraries/common/runtime_error_mod.F90`. — tests.yml `lint_stopcommands`; 5.13 `46c84bab`.
 4. Runtime (QMC control) parameters live in `Prog/init/QMC_runtime_var_mod.F90` with get_/set_ accessors and
    `lock_QMC_runtime_settings` (setter after lock aborts). Policy logic belongs there, not in main:
    `apply_CPU_MAX_policy`, `apply_Langevin_overrides`, `set_default_global_tau_sampling`. — 3.1–3.5
@@ -241,13 +241,13 @@ Facts to know:
    only Hamiltonian submodules write it. Outside: `Setup_flavor_map`, `Set_Group_Comm`, `Clear_Ham_state`,
    `Set_model_for_testing`. Writable: `nsigma`, `leap_frog_bulk`, `ham`. Allocatable arrays use macro
    `PROTECTED_ARRAY` (empty under `__PGI`/`__NVCOMPILER`, compiler bug). — 4.1–4.18, CHANGELOG 2026-11-21.
-6. MPI communication goes through `Libraries/Modules/comm_mod.F90` (`comm_rank/size`, `is_root`,
+6. MPI communication goes through `Libraries/parallel/comm_mod.F90` (`comm_rank/size`, `is_root`,
    `comm_world*`, `comm_reduce_sum/max/mean(_array)`, `comm_bcast`; serial no-ops without MPI).
    Root guards: `if (is_root(Group_Comm))` instead of `#ifdef MPI / Irank_g == 0`. — 5.1–5.13, 6.8 `d7411a7a`.
    (Convention, not CI-checked.)
 7. Walker state in `qmc_walker_t` (`Prog/montecarlo/qmc_walker_mod.F90`); work arrays allocated once per run by
    `*_work_alloc` called from `Walker_alloc`, not per call. — 6.1a `11e647cb`, 6G.D1–D3 (`6c65e82a`…).
-8. QMC core calls BLAS/LAPACK only through `la_*` wrappers in `Libraries/Modules/linalg_mod.F90`
+8. QMC core calls BLAS/LAPACK only through `la_*` wrappers in `Libraries/linalg/linalg_mod.F90`
    (same argument list as the reference routine), with whole arrays, not element addresses. — 6G.A*, 6G.B1
    `d2a3bb64`, 6G.C1–C9, CI since 6G.C10 `618674ac`.
 9. main.F90 only orchestrates (no `#if` since ALF#9; set-up and clean-up in `qmc_init_mod`); steps live in `qmc_setup_mod`, `qmc_walker_mod`, `qmc_sweep_mod`,
@@ -256,7 +256,7 @@ Facts to know:
     obviously so, the message argues why (e.g. "None of the moved calls draws random numbers", 6.7h `37ea48ea`).
 11. New/moved functionality gets a unit test in `testsuite/` (37–40, 13-linalg); tests must compile in all
     STAB/LOG variants (`5f1c3855`); core routines must not need MPI_Init in unit tests (`af22b976`).
-12. New core source file → add to `SRCS` in `Prog/Makefile` (or `Libraries/Modules/Makefile`); deps are automatic.
+12. New core source file → add to `SRCS` in `Prog/Makefile` (or `Libraries/Modules/Makefile`; library sources go into a role folder, see `Libraries/README.md`); deps are automatic.
 13. Interfaces of existing routines, Hamiltonians, input and output stay unchanged; CHANGELOG only for
     user-visible/backward-incompatible changes (PR #657: "the CHANGELOG, because nothing changes for users").
 14. Exempt directories: `Prog/Hamiltonians/` (USE/BLAS rules), `Prog/Hamiltonians/Not_supported/`

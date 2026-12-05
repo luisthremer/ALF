@@ -2,8 +2,7 @@
 
 LIB=modules_90.a
 
-SRCS = Mat_subroutines_mod.F90 \
-	alf_hdf5_mod.F90 \
+SRCS = alf_hdf5_mod.F90 \
 	check_omp_num_threads_mod.F90 \
 	comm_mod.F90 \
 	entanglement_mod.F90 \
@@ -65,7 +64,8 @@ HIPCC ?= $(if $(ROCM_PATH),$(ROCM_PATH),/opt/rocm)/bin/hipcc
 HIPOBJS = alf_la_hip_shim.o alf_hip_kernels.o alf_hip_qr.o
 endif
 
-# Sources may sit in any sub-folder of Libraries/: SRCS and the rules name them without the folder, make finds
+# Sources sit in the role folders of Libraries/ (common, parallel, io, lattice, linalg, accelerate/backends/<technology>;
+# see Libraries/README.md). Sources may sit in any sub-folder of Libraries/: SRCS and the rules name them without the folder, make finds
 # them through VPATH, gen_deps.py --search finds them too (and stops on a name found twice). Objects, .mod files
 # and the archives stay here. SRCINC lets a C/C++ source include a header from another folder.
 SRCDIRS := $(shell find .. -type d ! -path '*/.*')
@@ -98,20 +98,20 @@ alf_hip_kernels.o: alf_hip_kernels.hip.cpp
 alf_hip_qr.o: alf_hip_qr.hip.cpp
 	$(HIPCC) -O2 --offload-arch=$(ALF_AMD_ARCH) -I$(ROCM_INC) -c $< -o $@
 
-lattices_x86-64.so: runtime_error_mod.F90 lattices_interface_mod.F90 matrix_mod.F90 lattices_v3_mod.F90
+lattices_x86-64.so: ../common/runtime_error_mod.F90 ../lattice/lattices_interface_mod.F90 ../linalg/matrix_mod.F90 ../lattice/lattices_v3_mod.F90
 	(make clean)
-	gfortran -O3 -march=x86-64 -c runtime_error_mod.F90
-	gfortran -O3 -march=x86-64 -c matrix_mod.F90
-	gfortran -O3 -march=x86-64 -c lattices_v3_mod.F90
-	gfortran -O3 -march=x86-64 -shared -fPIC lattices_interface_mod.F90 -o lattices_x86-64.so \
+	gfortran -O3 -march=x86-64 -c ../common/runtime_error_mod.F90
+	gfortran -O3 -march=x86-64 -c ../linalg/matrix_mod.F90
+	gfortran -O3 -march=x86-64 -c ../lattice/lattices_v3_mod.F90
+	gfortran -O3 -march=x86-64 -shared -fPIC ../lattice/lattices_interface_mod.F90 -o lattices_x86-64.so \
 			runtime_error_mod.o matrix_mod.o lattices_v3_mod.o
 
-lattices_armv8.4-a.so: runtime_error_mod.F90 lattices_interface_mod.F90 matrix_mod.F90 lattices_v3_mod.F90
+lattices_armv8.4-a.so: ../common/runtime_error_mod.F90 ../lattice/lattices_interface_mod.F90 ../linalg/matrix_mod.F90 ../lattice/lattices_v3_mod.F90
 	(make clean)
-	gfortran -O3 -march=armv8.4-a -c runtime_error_mod.F90
-	gfortran -O3 -march=armv8.4-a -c matrix_mod.F90
-	gfortran -O3 -march=armv8.4-a -c lattices_v3_mod.F90
-	gfortran -O3 -march=armv8.4-a -shared -fPIC lattices_interface_mod.F90 -o lattices_armv8.4-a.so \
+	gfortran -O3 -march=armv8.4-a -c ../common/runtime_error_mod.F90
+	gfortran -O3 -march=armv8.4-a -c ../linalg/matrix_mod.F90
+	gfortran -O3 -march=armv8.4-a -c ../lattice/lattices_v3_mod.F90
+	gfortran -O3 -march=armv8.4-a -shared -fPIC ../lattice/lattices_interface_mod.F90 -o lattices_armv8.4-a.so \
 			runtime_error_mod.o matrix_mod.o lattices_v3_mod.o
 
 %.o: %.F90

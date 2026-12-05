@@ -101,7 +101,7 @@ fixed in a batch after each phase merge; **C** cosmetic or theoretical — fixed
   binary was built from the `gpu-port` tree, whose `mymats_mod.F90` (`DET_C`) is byte-identical to
   upstream master `4c690b04` and whose `DET_C`/phase lines of `cgr1_mod.F90` are unchanged.
   First found on the GPU port (entry below).
-- **Cause:** `DET_C` (`Libraries/Modules/mymats_mod.F90`) multiplies the raw LU diagonal,
+- **Cause:** `DET_C` (`Libraries/linalg/mymats_mod.F90`) multiplies the raw LU diagonal,
   `det_C = det_C*mat(i,i)`. For a unitary matrix |det| = 1, but the running product underflows
   double precision for large N. `CGR` (`Prog/cgr1_mod.F90`) forms the phase as
   `PHASE = CONJG(DET_C(RHS, N_size)); PHASE = PHASE/ABS(PHASE)` with RHS = U_R^dagger U_L (default,
