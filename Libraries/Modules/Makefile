@@ -6,19 +6,12 @@ SRCS = alf_hdf5_mod.F90 \
 	check_omp_num_threads_mod.F90 \
 	comm_mod.F90 \
 	entanglement_mod.F90 \
-	errors_mod.F90 \
 	files_mod.F90 \
-	fourier_mod.F90 \
-	histograms_mod.F90 \
-	histograms_v2_mod.F90 \
 	iso8601_datetime_mod.F90 \
 	lattices_interface_mod.F90 \
 	lattices_v3_mod.F90 \
 	linalg_mod.F90 \
-	log_mesh_mod.F90 \
 	matrix_mod.F90 \
-	maxent_mod.F90 \
-	maxent_stoch_mod.F90 \
 	mpi_shared_mem_mod_v2.F90 \
 	mymats_mod.F90 \
 	natural_constants_mod.F90 \
@@ -144,5 +137,5 @@ $(DEPSFILE): $(SRCS) $(DEPSGEN)
 clean: $(DEPSFILE)
 	rm -f $(OBJS) $(MODS) $(LIB) $(DEPSFILE) libfakeintel.so linalg_sycl_shim.o alf_la_hip_shim.o alf_hip_kernels.o alf_hip_qr.o libalfsb.so alf_vxb_cuda.o alf_vxb_host.o alf_vxb_none.o
 
-#unused modules: histograms histograms_v2 log_mesh natural_constants
+#unused modules: natural_constants
 #unused, except for in Prog/FFA_Orginals/: precdef

@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Check the dependency direction of the library tree (ticket luisthremer/ALF#6, ADR 0003).
 
-Direction: common <- linalg <- accelerate <- simulation; Analysis <- linalg. Rules:
-  1. nothing in Libraries/linalg/ or Analysis/ uses a module defined in Libraries/accelerate/;
+Direction: common <- linalg <- accelerate <- simulation; Analysis <- linalg (ticket #7: Analysis uses only common, io,
+lattice, linalg and itself). Rules:
+  1. nothing in Libraries/linalg/ or Analysis/ uses a module defined in Libraries/accelerate/; Analysis/ also uses none
+     of Libraries/parallel/ or Prog/ (listed exceptions below);
   2. nothing in Libraries/common/ uses a module defined in Libraries/linalg/ or Libraries/accelerate/;
   3. vendor sources (.cu, .c, .cpp, .h) sit only under Libraries/accelerate/backends/<technology>/.
 Usage: check_library_layers.py [repo-root]. Prints the violations and exits 1 if there is one.
@@ -14,6 +16,10 @@ import sys
 # linalg_mod selects the vendor la_* implementations with ALF_LA_* preprocessor blocks and so uses the vendor modules
 # under accelerate/backends/. Listed until the accelerate interface replaces that selection; do not add to this set.
 ALLOW = {"Libraries/linalg/linalg_mod.F90"}
+
+# Analysis programs take the OpenMP thread check from parallel/ and compile the lattice module Predefined_Lattices
+# (Prog/model/) themselves; listed, do not add to this set.
+ANALYSIS_ALLOW = {"check_omp_num_threads_mod", "predefined_lattices"}
 
 USE = re.compile(r"^\s*use\b[\s,]*(?:,\s*(?:non_)?intrinsic\s*)?(?:::)?\s*(\w+)", re.I)
 MODULE = re.compile(r"^\s*module\s+(\w+)\s*$", re.I)
@@ -50,7 +56,8 @@ def violations(root, allow=ALLOW):
     root = os.path.abspath(root)
     accelerate = modules_in(root, "Libraries/accelerate")
     linalg = modules_in(root, "Libraries/linalg")
-    rules = [("Libraries/linalg", accelerate, "accelerate"), ("Analysis", accelerate, "accelerate"),
+    not_analysis = (accelerate | modules_in(root, "Libraries/parallel") | modules_in(root, "Prog")) - ANALYSIS_ALLOW
+    rules = [("Libraries/linalg", accelerate, "accelerate"), ("Analysis", not_analysis, "parallel, accelerate or the simulation"),
              ("Libraries/common", accelerate | linalg, "linalg or accelerate")]
     out = []
     for folder, forbidden, what in rules:

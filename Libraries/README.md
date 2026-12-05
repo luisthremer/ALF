@@ -1,7 +1,7 @@
 # Libraries
 
 Library sources of ALF, grouped by role (ticket #6 of spec #2; decisions: `docs/adr/0002`, `0003`, `0006`).
-Dependency direction: `common` <- `linalg` <- `accelerate` <- simulation (`Prog/`); `Analysis/` <- `linalg`.
+Dependency direction: `common` <- `linalg` <- `accelerate` <- simulation (`Prog/`); `Analysis/` <- `linalg` (the analysis uses only `common`, `io`, `lattice`, `linalg`; two listed exceptions, see the CI check).
 `testsuite/Build.tests/check_library_layers.py` (ctest `library-layers`, CI job `report_use_only`) checks it.
 
 | Folder | Role |
@@ -12,7 +12,7 @@ Dependency direction: `common` <- `linalg` <- `accelerate` <- simulation (`Prog/
 | `lattice/` | lattice generation and its C interface |
 | `linalg/` | `la_*` interface with host implementation, matrix type, small linear-algebra wrappers, reference QR |
 | `accelerate/` | vendor files only, under `backends/<technology>/` |
-| `Modules/` | the build: `Makefile`, `modules_90.a`, `.mod` files, `libalfsb.so`, `libfakeintel.so`; plus the analysis-only modules until ticket #7 moves them |
+| `Modules/` | the build: `Makefile`, `modules_90.a`, `.mod` files, `libalfsb.so`, `libfakeintel.so` |
 | `libqrref/` | the build of `libqrref.a` (sources are in `linalg/qrref/`) |
 
 The build finds a source in any sub-folder (file names are unique; objects, `.mod` files and archives stay flat in
