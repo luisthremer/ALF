@@ -351,7 +351,6 @@
           Complex (Kind=Kind(0.d0)), allocatable :: GRC(:,:,:)
           Complex (Kind=Kind(0.d0)) :: ZK
           Complex (Kind=Kind(0.d0)) :: ZP, ZS
-          Integer :: I, J, nf
           ! Add local variables as needed
 
           ZP = PHASE/Real(Phase, kind(0.D0))
@@ -361,17 +360,12 @@
 
           allocate(GRC(Ndim,Ndim,N_FL))
           
-          Do nf = 1,N_FL
-             Do I = 1,Ndim
-                Do J = 1,Ndim
-                   GRC(I, J, nf) = -GR(J, I, nf)
-                Enddo
-                GRC(I, I, nf) = 1.D0 + GRC(I, I, nf)
-             Enddo
-          Enddo
+          Call Predefined_Obs_GRC(GR, GRC)
           ! GRC(i,j,nf) = < c^{dagger}_{i,nf } c_{j,nf } >
 
-          ! Compute scalar observables.
+          ! Compute scalar observables (the Predefined_Obs helpers: Predefined_Obs_density, Predefined_Obs_onsite_pair,
+          ! Predefined_Hoppings_Compute_Kin, ...). If Obser and ObserT read GR only through the helpers, call
+          ! Predefined_Obs_set_helpers_only() in Alloc_obs: a device build may then measure the model on the device.
 
 
           ! Compute equal-time correlations
