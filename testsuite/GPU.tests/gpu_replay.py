@@ -15,7 +15,7 @@ other output file equal to the GPU tolerance rule (gpu_e2e.tolerance_rule, docs/
 (the first sweep of a *_scal file outside the rule is printed), all recorded decisions consumed.  Printed, not decisive: decisions
 the backend would have taken otherwise ("flips") and the largest scaled difference of its weights.
 Expectations: ok (GPU path ACTIVE), refused (GPU path INACTIVE by design: the replay must be byte-identical), fault (an injected
-device fault: the rule must reject it), abort (the replay run must stop: decisions out of sync), invert (every recorded decision
+device fault: the rule must reject it, or the run stops on its own precision check "unstable"), abort (the replay run must stop: decisions out of sync), invert (every recorded decision
 inverted and replayed on the host: the run must take them, acceptance(record) + acceptance(inverted) = 1), stale (the debug switch
 sync_skip skips the copy of one synchronisation point (ticket #21): on a device the stale device copy must be rejected (by the
 rule, or the run stops on its own stability check);
@@ -45,6 +45,8 @@ GT = {"Global_tau_moves": ".T.", "N_Global_tau": "3", "Nt_sequential_start": "3"
 LANG = {"Continuous": ".T.", "Langevin": ".T.", "Sequential": ".F.", "Delta_t_Langevin_HMC": "0.05d0", "Ltau": "0"}
 HMC = {"Continuous": ".T.", "HMC": ".T.", "Sequential": ".F.", "Mz": ".F.", "Leapfrog_steps": "2", "Ltau": "0"}
 LRC = {"ham_name": '"LRC"', "Model": '"LRC"', "Langevin": ".T.", "Delta_t_Langevin_HMC": "0.05d0", "Ltau": "0"}
+MALA = {"Continuous": ".T.", "Global_MALA_moves": ".T.", "Sequential": ".F.", "Ltau": "0"}
+GLOB = {"Global_moves": ".T.", "N_Global": "2"}
 FAULT = {"ALF_GPU_DEBUG": "1", "ALF_GPU_FAULT": "upd"}
 STALE = {"ALF_SYNC_SKIP": "field, after an accepted update"}   # the device copy of the field misses every accepted flip
 BYTES_RECORD = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sync_bytes.json")
@@ -74,6 +76,11 @@ CASES = [
     ("lang-mz", dict(LANG, Mz=".T."), {}, "ok"),            # no decisions: nothing to force, chain kept short
     ("lrc-lang", LRC, {}, "ok"),
     ("hmc-su2", HMC, {}, "ok"),                             # HMC accept/reject (continuous fields: confout under the rule)
+    # ticket #29: global MALA and global moves; negative controls of the slots langevin_forces and walker_sync
+    ("mala-mz", MALA, {}, "ok"),                            # global MALA accept/reject (forces slot, host determinants)
+    ("glob-mz", GLOB, {}, "ok"),                            # global moves (host step bracketed by walker_sync)
+    ("fault-lang", dict(LANG, Mz=".T."), dict(FAULT, ALF_GPU_FAULT="lang"), "fault"),    # device keeps the old fields
+    ("fault-sync-glob", GLOB, dict(FAULT, ALF_GPU_FAULT="temper"), "fault"),             # walker_sync drops the fields
 ]
 # tempering (TEMPERING build, --groups 2 --mpiexec "mpirun -np 2"): one rank per replica, exchange every sweep
 TEMPER = {"N_Tempering_frequency": "1", "N_exchange_steps": "1", "mpi_per_parameter_set": "1"}
@@ -81,6 +88,9 @@ TEMPER_CASES = [
     ("tp-mz-standard", TEMPER, {}, "ok"),
     ("tp-mz-submatrix-N4", dict(TEMPER, **SUB), {}, "ok"),
     ("tp-fault-upd", TEMPER, FAULT, "fault"),
+    # ticket #29: six exchange attempts per sweep, so that exchanges are accepted and walker_sync carries new fields
+    ("tp-swap", dict(TEMPER, N_exchange_steps="6"), {}, "ok"),
+    ("tp-fault-sync", dict(TEMPER, N_exchange_steps="6"), dict(FAULT, ALF_GPU_FAULT="temper"), "fault"),   # fields dropped
 ]
 CONTINUOUS = ("Continuous", "Langevin")
 
@@ -209,6 +219,13 @@ def run_case(a, label, edits, env, expect, groups, record=None):
             out = open(os.path.join(first, "stdout"), errors="replace").read()
             m = re.search(r"^.*(unstable|error|differ).*$", out, re.I | re.M)
             print("%-26s stale device copy: the replay run stopped (%s)" % (label, m.group(0).strip() if m else "no message"))
+            return []
+        so = os.path.join(d["replay"], "stdout")
+        out = open(so, errors="replace").read() if os.path.exists(so) else ""
+        m = re.search(r"^.*unstable.*$", out, re.I | re.M)
+        if expect == "fault" and m:
+            # an injected fault that ALF's own precision check catches is rejected as well (#29: walker_sync dropping the fields)
+            print("%-26s injected fault: the replay run stopped (%s)" % (label, m.group(0).strip()))
             return []
         return ["replay run failed (see %s/stdout)" % d["replay"]]
     if e2e.run(a.exe, d["null"], dict(host, ALF_REPLAY="replay"), a.mpiexec) != 0:

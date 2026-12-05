@@ -20,11 +20,13 @@
   "z2-standard": 539624
  },
  "HOST": {
+  "glob-mz": 607345,
   "hmc-su2": 96375,
   "kondo-auto": 1097905,
   "kondo-standard": 703303,
   "lang-mz": 34799,
   "lrc-lang": 233851,
+  "mala-mz": 76716,
   "mz-delayed-N4": 537953,
   "mz-gtau": 332511,
   "mz-propose-s0-submatrix-N4": 845153,
@@ -36,6 +38,9 @@
   "sp-submatrix-N4": 503919,
   "su2-standard": 203607,
   "tV-delayed-N4": 454231,
+  "tp-mz-standard": 607223,
+  "tp-mz-submatrix-N4": 1108375,
+  "tp-swap": 607319,
   "z2-gtau": 293249,
   "z2-standard": 535209
  },
