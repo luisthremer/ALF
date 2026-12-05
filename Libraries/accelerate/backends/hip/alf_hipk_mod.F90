@@ -39,6 +39,7 @@
 module alf_hipk_mod
   use iso_c_binding, only: c_int, c_long, c_double, c_ptr, c_loc
   use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
+  use debug_config_mod, only: Debug_is
   implicit none
   private
   public :: hk_copyz, hk_ident, hk_colnorms, hk_permute_cols
@@ -50,7 +51,7 @@ module alf_hipk_mod
   public :: hk_cb_left, hk_cb_right
   public :: hk_dly_gpp, hk_dly_wrap, hk_nd, hk_rk_gpp, hk_rk_accept
 
-  ! HIP replacements on (default) or off (ALF_HIP_KERNELS=0: the OpenMP kernels run, for A/B checks); -1 = not read yet
+  ! HIP replacements on (default) or off (hip_omp_kernels in the debug namelist: the OpenMP kernels run, for A/B checks); -1 = not read yet
   integer, save :: hk_state = -1
 
   interface
@@ -303,24 +304,14 @@ contains
     call chk(rc, 'permute_cols')
   end subroutine hk_permute_cols
 
-  !> .true. if the HIP replacements are on (default; ALF_HIP_KERNELS=0 switches them off, read once)
+  !> .true. if the HIP replacements are on (default; `hip_omp_kernels = .true.` in the debug namelist switches them off, read once)
   logical function hk_enabled()
-    character(len=8) :: v
-    integer :: l, st
     if (hk_state < 0) then
        hk_state = 1
-       call get_environment_variable('ALF_HIP_KERNELS', v, l, st)
-       if (st == 0 .and. l >= 1) then
-          if (v(1:1) == '0') hk_state = 0
-       endif
-       if (hk_state == 0) then
-          ! the OpenMP kernels are not reliable on gfortran-14 amdgcn (KNOWN_ISSUES R2): debug runs only
-          call get_environment_variable('ALF_GPU_DEBUG', v, l, st)
-          if (.not. (st == 0 .and. l >= 1 .and. v(1:1) == '1')) then
-             write(*,'(A)') ' alf_hipk: ALF_HIP_KERNELS=0 is a debug setting (KNOWN_ISSUES R2): set ALF_GPU_DEBUG=1 as well'
-             call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
-          endif
-          write(*,'(A)') ' alf_hipk: HIP kernels OFF (ALF_HIP_KERNELS=0), OpenMP kernels run'
+       ! the OpenMP kernels are not reliable on gfortran-14 amdgcn (KNOWN_ISSUES R2): a debug-build setting only
+       if (Debug_is('hip_omp_kernels', '.true.')) then
+          hk_state = 0
+          write(*,'(A)') ' alf_hipk: HIP kernels OFF (hip_omp_kernels in the debug namelist), OpenMP kernels run'
        endif
     endif
     hk_enabled = (hk_state == 1)

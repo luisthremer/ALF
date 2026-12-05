@@ -17,7 +17,8 @@ the backend would have taken otherwise ("flips") and the largest scaled differen
 Expectations: ok (GPU path ACTIVE), refused (GPU path INACTIVE by design: the replay must be byte-identical), fault (an injected
 device fault: the rule must reject it), abort (the replay run must stop: decisions out of sync), invert (every recorded decision
 inverted and replayed on the host: the run must take them, acceptance(record) + acceptance(inverted) = 1).
-The switch ALF_REPLAY is a temporary environment variable (ticket #17 moves it to the debug namelist).
+The switch is `replay` of the debug namelist (ticket #17; the cases below still name it ALF_REPLAY, gpu_e2e.run writes it to
+the debug file): needs a debug build (--debug-build); the harness stops without one.
 Usage: gpu_replay.py --exe ALF.out --start Scripts_and_Parameters_files/Start --work DIR [--mpiexec "mpirun -np 1"] [--groups N]
        [--only REGEX]"""
 import argparse, filecmp, glob, os, re, shutil, sys
@@ -223,7 +224,12 @@ def main():
     ap.add_argument("--mpiexec", default="")
     ap.add_argument("--groups", type=int, default=0, help="tempering build: replicas Temp_0 .. Temp_<n-1>, runs TEMPER_CASES")
     ap.add_argument("--only", default=None)
+    ap.add_argument("--debug-build", action="store_true", help="the binary is a debug build (configure.sh DEBUG)")
     a = ap.parse_args()
+    if not a.debug_build:
+        print("skipped: the replay switch is in the debug namelist, which only a debug build reads")
+        return 0
+    e2e.DEBUG_BUILD = True
     fail = 0
     for label, edits, env, expect in (TEMPER_CASES if a.groups else CASES):
         if a.only and not re.search(a.only, label):

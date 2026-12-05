@@ -1,18 +1,18 @@
 #!/usr/bin/env python3
 """CGR determinant phase from the tracked det(U) against the LU (cgr1_mod, ALF_CGR_LU), whole ALF runs on fixed seeds.
 
-Each case runs with ALF_CGR_LU = 0 (tracked det(U)), 1 (LU) and 2 (both, compared at every CGR), so the checks do not
-depend on the default of the build:
-  mode 2: stdout has "CGR phase check (ALF_CGR_LU=2): CGR calls compared N, max ... X" on every rank with N > 0 and
+Each case runs with ALF_CGR_LU = 0 (tracked det(U)), 1 (LU) and, in a debug build (--debug-build), mode 2 (both, compared
+at every CGR: cgr_phase_check in the debug namelist), so the checks do not depend on the default of the build:
+  mode 2: stdout has "CGR phase check (cgr_phase_check): CGR calls compared N, max ... X" on every rank with N > 0 and
           X < 1e-8 (the run stops above), and every output file is byte-identical to mode 0 (the tracked phase is used);
   mode 0 against 1: confout byte-identical (same Markov chain), every other output number equal to TOL (the two phases
           differ at rounding level).
-Negative controls: ALF_CGR_FAULT=det (sign of the tracked phase flipped) in mode 2 must stop the run; ALF_CGR_LU=7 must
+Negative controls: cgr_fault = det (debug namelist; sign of the tracked phase flipped) in mode 2 must stop the run; ALF_CGR_LU=7 must
 be refused.  --no-tracked (STAB1/STAB2 builds, whose CGR keeps its own LU): mode 2 must report 0 comparisons, faults are
 not checked.
 
 Usage: cgr_phase_e2e.py --exe ALF.out --start Start/ --work DIR [--build serial|mpi|tempering|parallel_params]
-                        [--mpiexec "mpirun ..."] [--no-tracked]
+                        [--mpiexec "mpirun ..."] [--no-tracked] [--debug-build]
 """
 import argparse, filecmp, os, re, subprocess, sys
 
@@ -22,8 +22,8 @@ from compare_schemes import make_text, prepare, with_scheme, numbers, h5_text  #
 
 TOL = 1.0e-10
 TOL_DEV = 1.0e-13   # mode 2 against mode 0 on a device backend: two runs of the same binary differ at rounding level
-CHECK = re.compile(r"CGR phase check \(ALF_CGR_LU=2\): CGR calls compared (\d+), max \|phase\(tracked\) - phase\(LU\)\| +(\S+)")
-SKIP = {"info", "info_git", "parameters", "seeds", "stdout"}
+CHECK = re.compile(r"CGR phase check \(cgr_phase_check\): CGR calls compared (\d+), max \|phase\(tracked\) - phase\(LU\)\| +(\S+)")
+SKIP = {"info", "info_git", "parameters", "seeds", "stdout", "debug"}
 BASE = {"L1": 4, "L2": 4, "Beta": 2.0, "Nsweep": 4, "NBin": 1, "Ltau": 1,
         "N_Tempering_frequency": 2, "N_exchange_steps": 1, "Tempering_calc_det": False}
 # tempering builds: one exchange step without det moves the states between ranks (UDV_State MPI_Sendrecv, Exchange_Step)
@@ -58,6 +58,7 @@ def main():
     ap.add_argument("--build", default="serial")
     ap.add_argument("--mpiexec", default="")
     ap.add_argument("--no-tracked", action="store_true")
+    ap.add_argument("--debug-build", action="store_true", help="debug build (configure.sh DEBUG): mode 2 and the fault control")
     ap.add_argument("--test-models", action="store_true")  # passed by CMake with the lowrank options; unused
     a = ap.parse_args()
     template = open(os.path.join(a.start, "parameters")).read()
@@ -75,19 +76,35 @@ def main():
         if scheme:
             text = with_scheme(text, *scheme)
         prepare(d, [text] * nrep, seeds, 1, a.build)
-        return d, run(a.exe, d, mode_env, a)
+        env = dict(mode_env)
+        debug = []
+        if env.get("ALF_CGR_LU") == "2" or "ALF_CGR_FAULT" in env:      # moved into the debug namelist (ticket #17)
+            if env.pop("ALF_CGR_LU", None) == "2":
+                debug.append("cgr_phase_check = .true.")
+            if "ALF_CGR_FAULT" in env:
+                debug.append('cgr_fault = "%s"' % env.pop("ALF_CGR_FAULT"))
+            for root, _, names in os.walk(d):
+                if "parameters" in names:
+                    p = os.path.join(root, "parameters")
+                    t, n = re.subn(r'(?mi)^(\s*Debug_file\s*=\s*)""', r'\g<1>"debug"', open(p).read())
+                    if n != 1:
+                        sys.exit("no Debug_file in %s" % p)
+                    open(p, "w").write(t)
+                    open(os.path.join(root, "debug"), "w").write("&DEBUG\n" + "\n".join(debug) + "\n/\n")
+        return d, run(a.exe, d, env, a)
 
     for name, pars in CASES:
         dirs = {}
-        for m in ("0", "1", "2"):
+        modes = ("0", "1", "2") if a.debug_build else ("0", "1")
+        for m in modes:
             dirs[m], rc = fresh("%s/mode%s" % (name, m), pars, {"ALF_CGR_LU": m})
             if rc:
                 bad.append("%s mode %s: exit %d" % (name, m, rc))
         if any(b.startswith(name + " ") for b in bad):
             continue
-        found = CHECK.findall(open(os.path.join(dirs["2"], "stdout"), errors="replace").read())
+        found = CHECK.findall(open(os.path.join(dirs["2"], "stdout"), errors="replace").read()) if a.debug_build else []
         ranks = 2 if a.build != "serial" else 1
-        if len(found) != ranks:
+        if a.debug_build and len(found) != ranks:
             bad.append("%s: %d check lines, expected %d" % (name, len(found), ranks))
         for n, x in found:
             ok = int(n) == 0 if a.no_tracked else (int(n) > 0 and float(x) < 1e-8)
@@ -98,12 +115,13 @@ def main():
         m_dev = re.search(r"GPU build: backend (\w+)", open(info0, errors="replace").read()) if os.path.exists(info0) else None
         dev = bool(m_dev) and m_dev.group(1) != "HOST"
         f0 = outputs(dirs["0"])
-        if f0 != outputs(dirs["1"]) or f0 != outputs(dirs["2"]):
+        if any(f0 != outputs(dirs[m]) for m in modes):
             bad.append("%s: output file lists differ" % name)
             continue
         worst = 0.0
         for f in f0:
-            p0, p1, p2 = (os.path.join(dirs[m], f) for m in ("0", "1", "2"))
+            p0, p1 = (os.path.join(dirs[m], f) for m in ("0", "1"))
+            p2 = os.path.join(dirs["2"], f) if a.debug_build else p0
             # HDF5 files carry metadata (times): compare their contents (h5dump, as compare_schemes.py does)
             same = (lambda x, y: h5_text(x) == h5_text(y)) if f.endswith(".h5") else \
                    (lambda x, y: filecmp.cmp(x, y, shallow=False))
@@ -133,6 +151,8 @@ def main():
     if not a.no_tracked:
         for label, env, msg in (("fault-det", {"ALF_CGR_LU": "2", "ALF_CGR_FAULT": "det"}, "tracked det phase differs"),
                                 ("invalid-mode", {"ALF_CGR_LU": "7"}, "ALF_CGR_LU=7 invalid")):
+            if label == "fault-det" and not a.debug_build:
+                continue
             d, rc = fresh(label, CASES[0][1], env)
             out = open(os.path.join(d, "stdout"), errors="replace").read()
             ok = rc != 0 and msg in out
