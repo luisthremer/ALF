@@ -2,7 +2,8 @@
 
 GPU modules, moved unchanged and not yet split (ticket #5). They are dissolved later: algorithm into the Monte Carlo folders, kernels into the Libraries backends.
 
-- `gpu_state_mod.F90`: Device-resident copy of the data of a run.
+- `gpu_state_mod.F90`: Device-resident copy of the data of a run. The device arrays of all modules here are declared,
+  mapped and copied by `Libraries/accelerate/device_memory_mod.F90` (ticket #21): no `target update` / `target enter/exit data` here.
 - `gpu_wrap_mod.F90`: Device versions of the hopping and vertex wraps.
 - `gpu_update_mod.F90`: WRAPGRUP and WRAPGRDO on the device.
 - `gpu_lowrank_mod.F90`: Delayed and submatrix local updates on the device.
