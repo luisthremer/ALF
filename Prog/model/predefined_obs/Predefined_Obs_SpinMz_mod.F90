@@ -44,6 +44,7 @@
 
       Use Observables, only: Obser_Latt
       Use Lattices_v3, only: Lattice, Unit_cell
+      Use Predefined_Obs_device, only: obs_mode, OBS_HOST, OBS_SPINMZ, Obs_dev_corr, Obs_dev_tcorr
       Use Predefined_Obs_common, only: Obs_check_list, Obs_check_file, Obs_file_error, Obs_count_sign
 
       Implicit none
@@ -82,6 +83,11 @@
         Call Obs_count_sign( ObsZ, ZS )
         Call Obs_count_sign( ObsXY, ZS )
         Call Obs_count_sign( ObsXYZ, ZS )
+
+        If (obs_mode /= OBS_HOST) Then
+           Call Obs_dev_corr(OBS_SPINMZ, Latt, List, N_SUN, ZS, ZP, GR, ObsZ, ObsXY, ObsXYZ)
+           Return
+        endif
 
         N_FL = Size(GR,3)
         If (N_FL == 2 .and. N_SUN == 1 ) Then
@@ -143,6 +149,11 @@
         Call Obs_count_sign( ObsZ, ZS, NT )
         Call Obs_count_sign( ObsXY, ZS, NT )
         Call Obs_count_sign( ObsXYZ, ZS, NT )
+
+        If (obs_mode /= OBS_HOST) Then
+           Call Obs_dev_tcorr(OBS_SPINMZ, Latt, List, N_SUN, NT, ZS, ZP, GT0, G0T, G00, GTT, ObsZ, ObsXY, ObsXYZ)
+           Return
+        endif
 
         N_FL = Size(GT0,3)
         Do I1 = 1,Size(List,1)

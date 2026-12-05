@@ -66,7 +66,14 @@
            & Predefined_Obs_dimer0_eq, &
            & Predefined_Obs_dimer_eq, &
            & Predefined_Obs_dimer_tau, &
-           & Predefined_Obs_Cotunneling
+           & Predefined_Obs_Cotunneling, &
+           & Predefined_Obs_eq_Dimer_measure, &
+           & Predefined_Obs_tau_Dimer_measure, &
+           & Predefined_Obs_tau_Cotunneling_measure
+      Use Predefined_Obs_Scal, only: Predefined_Obs_GRC, Predefined_Obs_density, Predefined_Obs_onsite_pair, &
+           & Predefined_Obs_onsite_ph, Predefined_Obs_spin_exchange, Predefined_Obs_density_interaction, &
+           & Predefined_Obs_OpV_energy, Predefined_Obs_bond_sum, Predefined_Obs_local_diff
+      Use Predefined_Obs_device, only: Predefined_Obs_set_helpers_only, Predefined_Obs_host_formula
 
       ! Names that models used to get through `Use Predefined_Obs` (the former module imported them). Kept so that
       ! external models keep compiling.

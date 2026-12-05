@@ -46,6 +46,7 @@
       Use Observables, only: Obser_Latt
       Use Lattices_v3, only: Lattice, Unit_cell
       use iso_fortran_env, only: output_unit, error_unit
+      Use Predefined_Obs_device, only: obs_mode, OBS_HOST, OBS_RECORD, Obs_dev_dimer, Obs_dev_host_only
 
       Implicit none
 
@@ -760,5 +761,116 @@
         endif
  
       end function Predefined_Obs_Cotunneling
+
+!-------------------------------------------------------------------
+!> @brief
+!> Equal-time dimer-dimer correlation of the bonds of a lattice: Obs%Obs_Latt(imj,1,nb_I,nb_J) +=
+!> Predefined_Obs_dimer_eq of bond nb_I of unit cell I and bond nb_J of unit cell J, Obs%Obs_Latt0(nb_I) +=
+!> Predefined_Obs_dimer0_eq, times ZP ZS.
+!> bonds(I, nb, 1:2): the Ndim indices of the two ends of bond nb of unit cell I. The model counts the measurement.
+!--------------------------------------------------------------------
+      Subroutine Predefined_Obs_eq_Dimer_measure( Latt, bonds, GR, GRC, N_SUN, ZS, ZP, Obs )
+
+        Type (Lattice),       Intent(in)      :: Latt
+        Integer,              Intent(In)      :: bonds(:,:,:), N_SUN
+        Complex (Kind=Kind(0.d0)), Intent(In) :: GR(:,:,:), GRC(:,:,:), ZS, ZP
+        Type (Obser_Latt),    Intent(inout)   :: Obs
+
+        Integer :: I, J, nb_I, nb_J, imj, N_FL
+        Complex (Kind=Kind(0.d0)) :: Z
+
+        If (obs_mode /= OBS_HOST) Then
+           Call Obs_dev_dimer(Latt, bonds, N_SUN, ZS, ZP, GR, Obs)
+           Return
+        endif
+        N_FL = Size(GR,3)
+        Do I = 1, Size(bonds,1)
+           Do nb_I = 1, Size(bonds,2)
+              Do J = 1, Size(bonds,1)
+                 imj = latt%imj(I,J)
+                 Do nb_J = 1, Size(bonds,2)
+                    Z = Predefined_Obs_dimer_eq(bonds(I,nb_I,1), bonds(I,nb_I,2), bonds(J,nb_J,1), bonds(J,nb_J,2), &
+                         &                      GR, GRC, N_SUN, N_FL)
+                    Obs%Obs_Latt(imj,1,nb_I,nb_J) = Obs%Obs_Latt(imj,1,nb_I,nb_J) + Z*ZP*ZS
+                 enddo
+              enddo
+              Obs%Obs_Latt0(nb_I) = Obs%Obs_Latt0(nb_I) + &
+                   &  Predefined_Obs_dimer0_eq(bonds(I,nb_I,1), bonds(I,nb_I,2), GR, N_SUN, N_FL) * ZP*ZS
+           enddo
+        enddo
+
+      end Subroutine Predefined_Obs_eq_Dimer_measure
+
+!-------------------------------------------------------------------
+!> @brief
+!> Time-displaced dimer-dimer correlation of the bonds (see Predefined_Obs_eq_Dimer_measure): Obs_Latt(imj,NT+1,..)
+!> += Predefined_Obs_dimer_tau, Obs_Latt0 += Predefined_Obs_dimer0_eq of GTT, times ZP ZS. Host only.
+!--------------------------------------------------------------------
+      Subroutine Predefined_Obs_tau_Dimer_measure( Latt, bonds, NT, GT0, G0T, G00, GTT, N_SUN, ZS, ZP, Obs )
+
+        Type (Lattice),       Intent(in)      :: Latt
+        Integer,              Intent(In)      :: bonds(:,:,:), NT, N_SUN
+        Complex (Kind=Kind(0.d0)), Intent(In) :: GT0(:,:,:), G0T(:,:,:), G00(:,:,:), GTT(:,:,:), ZS, ZP
+        Type (Obser_Latt),    Intent(inout)   :: Obs
+
+        Integer :: I, J, nb_I, nb_J, imj, N_FL
+        Complex (Kind=Kind(0.d0)) :: Z
+
+        If (obs_mode == OBS_RECORD) Then
+           Call Obs_dev_host_only('dimer tau')
+           Return
+        endif
+        N_FL = Size(GT0,3)
+        Do I = 1, Size(bonds,1)
+           Do nb_I = 1, Size(bonds,2)
+              Do J = 1, Size(bonds,1)
+                 imj = latt%imj(I,J)
+                 Do nb_J = 1, Size(bonds,2)
+                    Z = Predefined_Obs_dimer_tau(bonds(I,nb_I,1), bonds(I,nb_I,2), bonds(J,nb_J,1), bonds(J,nb_J,2), &
+                         &                       GT0, G0T, G00, GTT, N_SUN, N_FL)
+                    Obs%Obs_Latt(imj,NT+1,nb_I,nb_J) = Obs%Obs_Latt(imj,NT+1,nb_I,nb_J) + Z*ZP*ZS
+                 enddo
+              enddo
+              Z = Predefined_Obs_dimer0_eq(bonds(I,nb_I,1), bonds(I,nb_I,2), GTT, N_SUN, N_FL)
+              Obs%Obs_Latt0(nb_I) = Obs%Obs_Latt0(nb_I) + Z*ZP*ZS
+           enddo
+        enddo
+
+      end Subroutine Predefined_Obs_tau_Dimer_measure
+
+!-------------------------------------------------------------------
+!> @brief
+!> Time-displaced cotunneling correlation of the bonds (c, f) = bonds(I, nb, 1:2) (see Predefined_Obs_Cotunneling):
+!> Obs_Latt(imj,NT+1,nb_I,nb_J) += Predefined_Obs_Cotunneling times ZP ZS. Host only.
+!--------------------------------------------------------------------
+      Subroutine Predefined_Obs_tau_Cotunneling_measure( Latt, bonds, NT, GT0, G0T, G00, GTT, N_SUN, ZS, ZP, Obs )
+
+        Type (Lattice),       Intent(in)      :: Latt
+        Integer,              Intent(In)      :: bonds(:,:,:), NT, N_SUN
+        Complex (Kind=Kind(0.d0)), Intent(In) :: GT0(:,:,:), G0T(:,:,:), G00(:,:,:), GTT(:,:,:), ZS, ZP
+        Type (Obser_Latt),    Intent(inout)   :: Obs
+
+        Integer :: I, J, nb_I, nb_J, imj, N_FL
+        Complex (Kind=Kind(0.d0)) :: Z
+
+        If (obs_mode == OBS_RECORD) Then
+           Call Obs_dev_host_only('cotunneling tau')
+           Return
+        endif
+        N_FL = Size(GT0,3)
+        Do I = 1, Size(bonds,1)
+           Do nb_I = 1, Size(bonds,2)
+              Do J = 1, Size(bonds,1)
+                 imj = latt%imj(I,J)
+                 Do nb_J = 1, Size(bonds,2)
+                    Z = Predefined_Obs_Cotunneling(bonds(I,nb_I,1), bonds(I,nb_I,2), bonds(J,nb_J,1), bonds(J,nb_J,2), &
+                         &                         GT0, G0T, G00, GTT, N_SUN, N_FL)
+                    Obs%Obs_Latt(imj,NT+1,nb_I,nb_J) = Obs%Obs_Latt(imj,NT+1,nb_I,nb_J) + Z*ZP*ZS
+                 enddo
+              enddo
+           enddo
+        enddo
+
+      end Subroutine Predefined_Obs_tau_Cotunneling_measure
 
     End Module Predefined_Obs_Dimer
