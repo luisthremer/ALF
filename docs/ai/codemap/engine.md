@@ -101,7 +101,7 @@ Hamiltonian_main, Random_wrap, Control, Fields_mod, MyMats(Det), linalg_mod.
 
 ### lowrank_update_mod.F90 — delayed and submatrix sequential update (added after af22b976)
 Selected by `Sequential_scheme` = "standard" (default, nothing allocated) | "delayed" | "submatrix" and
-`N_delay` in `&VAR_QMC` (QMC_runtime_var). Read the module header ("HOW IT WORKS") first.
+`N_delay` in the acceleration file (`accel_config_mod`, declared by `Lowrank_declare_settings`). Read the module header ("HOW IT WORKS") first.
 - Pending form: delayed `G = G0 - X Y^T`; submatrix `G = G0 - G0(:,S) M (E_S^T - G0(S,:))`; flushed by one
   ZGEMM (`Lowrank_flush`) after N_delay accepts, before any non-eligible vertex and at the end of every slice.
 - `Lowrank_init(scheme, N_delay, Nt_start, Nt_end, file_info)` from `Setup_update_schemes`;

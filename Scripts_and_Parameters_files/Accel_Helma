@@ -1,0 +1,11 @@
+! Machine file (acceleration file) for Helma (NHR@FAU), H100 GPU nodes, build HELMAGPU GPU=nvidia; the CPU job script
+! JobfileHelma.sh can use it too. Copy it into the run directory and name it in &VAR_QMC:
+!     Accel_file = "Accel_Helma"
+! Source of the values: campaign of docs/ai/phase2/GPU_SCHEME_RULE.md: on the H100 the submatrix update with N_delay = 16
+! was fastest for Hubbard (5x the standard update at L = 16) and "auto" chooses it there; for non-diagonal vertices
+! (Kondo, tV, Spin_Peierls) "auto" runs the standard update on the device. On the Helma CPUs the three schemes are within
+! 15 % with no consistent winner.
+&ACCEL
+Sequential_scheme = "auto"
+N_delay           = 16
+/

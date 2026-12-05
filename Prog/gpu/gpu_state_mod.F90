@@ -132,8 +132,8 @@ Module gpu_state_mod
        &                      reconstruction_needed, Group_Comm
   Use QMC_runtime_var, only: get_Langevin, get_HMC, get_Global_moves, get_Global_tau_moves, get_N_Global_tau, &
        &                     get_Propose_S0, get_Sequential_MALA, get_Global_MALA_moves, get_Global_tau_MALA_moves, &
-       &                     get_N_Global_tau_MALA, get_ham_name, get_Ltau, get_N_delay, &
-       &                     get_Sequential_scheme
+       &                     get_N_Global_tau_MALA, get_ham_name, get_Ltau
+  Use accel_config_mod, only: Accel_get_str, Accel_get_int
   Use Hop_mod, only: Hop_mod_mmthr, Hop_mod_mmthr_m1, Hop_mod_mmthl, Hop_mod_mmthlc, Hop_mod_mmthl_m1, Hop_mod_Symm, &
        &              Hop_mod_gpu_ncheck, Hop_mod_gpu_element, Hop_mod_gpu_td_element
   Use Mat_subroutines, only: ZDSLSYMM, ZSLHEMM
@@ -596,8 +596,8 @@ Contains
     ! Global_moves: Global_Updates stays host code; main.F90 brackets it with gpu_temper_pre / gpu_temper_post (as the tempering exchange)
     ! MALA: global MALA (Scheme_MALA) = force pass + storage reset on the device, host determinants (like HMC); sequential MALA and global
     ! tau MALA act inside the sweep on the host G: main.F90 runs those sweeps as host sweeps (gpu_host_sweep, no device speed-up)
-    scheme = str_to_upper(trim(adjustl(get_Sequential_scheme())))
-    if (get_N_delay() < 0 .and. scheme /= 'STANDARD') then
+    scheme = str_to_upper(trim(adjustl(Accel_get_str('Sequential_scheme'))))
+    if (Accel_get_int('N_delay') < 0 .and. scheme /= 'STANDARD') then
        ! Timed automatic N_delay: lowrank_update_mod times candidate values at run time; the device path uses the one N_delay
        ! Lowrank_current_N_delay() has at its first use, so the timed search stays on the CPU.
        reason = 'timed automatic N_delay (N_delay = -1) is not supported on the GPU path'; return

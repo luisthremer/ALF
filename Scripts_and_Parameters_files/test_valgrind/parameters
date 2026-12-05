@@ -23,7 +23,6 @@ NBin                 = 1
 Ltau                 = 1
 CPU_MAX              = 0.0
 
-Sequential_scheme         = "standard" ! Sequential local update: "standard" (rank-1), "delayed", "submatrix" or "auto"
-N_delay                   = 0          ! Pending updates per block for delayed/submatrix: >=1 fixed, 0 automatic, -1 timed automatic (CPU only)
+Accel_file                = ""         ! Acceleration file (update scheme, N_delay, ...): "" = built-in defaults (untuned)
 N_walkers                 = 1          ! Independent Markov chains (walkers) per MPI process
 /

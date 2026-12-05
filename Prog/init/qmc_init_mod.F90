@@ -66,7 +66,7 @@ module qmc_init_mod
   Use qmc_setup_mod, only: Init_hdf5_file
 #endif
   Use qmc_setup_mod, only: Setup_model, Setup_walker_fields, Setup_update_schemes, Write_info_parameters, &
-       &                   Write_info_start, Write_info_end
+       &                   Write_info_start, Write_info_end, Setup_accel
 #ifdef ALF_GPU
   Use qmc_setup_mod, only: Finalize_gpu
 #endif
@@ -99,6 +99,7 @@ contains
 
     Call Write_info_start(file_info, file_git_info)
     Call read_and_broadcast_QMC_var_and_ham_name(Group_Comm)
+    Call Setup_accel()
     NBin_eff = get_NBin()
 
     Call Setup_model(N_op)

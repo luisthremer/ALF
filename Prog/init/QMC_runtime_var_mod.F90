@@ -57,9 +57,9 @@ Module QMC_runtime_var
 
         Character (len=64) :: ham_name
 
-        !  Sequential local update: "standard" (rank-1, Upgrade2), "delayed", "submatrix" or "auto" (lowrank_update_mod)
-        Character (len=64) :: Sequential_scheme
-        Integer            :: N_delay
+        !  Acceleration file (ADR 0004): the update scheme, N_delay and later every other choice of method; '' = built-in
+        !  defaults. Relative to the folder of the parameters file. Read and checked by accel_config_mod.
+        Character (len=256) :: Accel_file
 
         !  Number of independent Markov chains (walkers) per process (qmc_walker_mod)
         Integer            :: N_walkers
@@ -92,7 +92,7 @@ Module QMC_runtime_var
               &               Global_MALA_moves, Sequential_MALA, N_Global_MALA_sweeps, N_Global_tau_MALA, Global_tau_MALA_moves, &
               &               MAX_Force_MALA_global, Max_Force_MALA_global_tau, Max_Force_MALA_sequential, &
               &               Delta_t_MALA_sequential, Delta_t_MALA_global_tau, Delta_t_MALA_global, &
-              &               Sequential_scheme, N_delay, N_walkers
+              &               Accel_file, N_walkers
        
         NAMELIST /VAR_HAM_NAME/ ham_name
 
@@ -149,8 +149,7 @@ Module QMC_runtime_var
     public :: get_Tempering_calc_det, set_Tempering_calc_det
     public :: get_Global_MALA_moves, set_Global_MALA_moves
     public :: get_Sequential_MALA,    set_Sequential_MALA
-    public :: get_Sequential_scheme,  set_Sequential_scheme
-    public :: get_N_delay,            set_N_delay
+    public :: get_Accel_file
     public :: get_N_walkers,          set_N_walkers
     public :: get_N_Global_MALA_sweeps,      set_N_Global_MALA_sweeps
     public :: get_N_Global_tau_MALA,  set_N_Global_tau_MALA
@@ -193,7 +192,7 @@ Module QMC_runtime_var
             Global_tau_MALA_moves = .false.; N_Global_tau_MALA = 1; Delta_t_MALA_global_tau = 0.1d0
             Max_Force_MALA_global_tau = 1.d0; Global_MALA_moves = .false.; N_Global_MALA_sweeps = 1
             Delta_t_MALA_global = 0.1d0; Max_Force_MALA_global = 1.d0
-            Sequential_scheme = "standard"; N_delay = 0
+            Accel_file = ""
             N_walkers = 1
 
         end subroutine set_QMC_runtime_default_var
@@ -868,25 +867,9 @@ Module QMC_runtime_var
             val = Sequential_MALA
         end function get_Sequential_MALA
 
-        character(len=64) function get_Sequential_scheme() result(val)
-            val = Sequential_scheme
-        end function get_Sequential_scheme
-
-        subroutine set_Sequential_scheme(val)
-            character(len=*), intent(in) :: val
-            call ensure_settings_unlocked("set_Sequential_scheme")
-            Sequential_scheme = val
-        end subroutine set_Sequential_scheme
-
-        integer function get_N_delay() result(val)
-            val = N_delay
-        end function get_N_delay
-
-        subroutine set_N_delay(val)
-            integer, intent(in) :: val
-            call ensure_settings_unlocked("set_N_delay")
-            N_delay = val
-        end subroutine set_N_delay
+        character(len=256) function get_Accel_file() result(val)
+            val = Accel_file
+        end function get_Accel_file
 
         integer function get_N_walkers() result(val)
             val = N_walkers
@@ -1038,8 +1021,7 @@ Module QMC_runtime_var
             CALL MPI_BCAST(Amplitude            ,1 ,MPI_REAL8    ,0,MPI_COMM_i,ierr)
             CALL MPI_BCAST(Global_MALA_moves          ,1 ,MPI_LOGICAL  ,0,MPI_COMM_i,ierr)
             CALL MPI_BCAST(Sequential_MALA            ,1 ,MPI_LOGICAL  ,0,MPI_COMM_i,ierr)
-            CALL MPI_BCAST(Sequential_scheme          ,64,MPI_CHARACTER,0,MPI_COMM_i,ierr)
-            CALL MPI_BCAST(N_delay                    ,1 ,MPI_Integer  ,0,MPI_COMM_i,ierr)
+            CALL MPI_BCAST(Accel_file                 ,256,MPI_CHARACTER,0,MPI_COMM_i,ierr)
             CALL MPI_BCAST(N_walkers                  ,1 ,MPI_Integer  ,0,MPI_COMM_i,ierr)
             CALL MPI_BCAST(N_Global_MALA_sweeps              ,1 ,MPI_Integer  ,0,MPI_COMM_i,ierr)
             CALL MPI_BCAST(N_Global_tau_MALA          ,1 ,MPI_Integer  ,0,MPI_COMM_i,ierr)
@@ -1137,14 +1119,16 @@ Module QMC_runtime_var
 
           use iso_fortran_env, only: error_unit
           use runtime_error_mod, only: Terminate_on_error, ERROR_FILE_NOT_FOUND, Check_finite_parameter, Check_namelist_read
+          use accel_config_mod, only: Accel_read_file, Accel_load
 
           implicit none
 
           Integer, intent(in) :: Group_Comm
 
-          integer :: ierr
+          integer :: ierr, n_text
           Character (len=64) :: file_para
           Character (len=256) :: iomsg
+          Character (len=:), allocatable :: accel_text
 #ifdef MPI
           Integer :: MPI_COMM_i, irank, irank_g, Isize_g, igroup
 
@@ -1173,6 +1157,10 @@ Module QMC_runtime_var
                CALL Terminate_on_error(ERROR_FILE_NOT_FOUND,__FILE__,__LINE__)
              END IF
              READ(5,NML=VAR_QMC,IOSTAT=ierr,IOMSG=iomsg)
+             If (ierr /= 0 .and. (index(iomsg, 'equential_scheme') > 0 .or. index(iomsg, 'EQUENTIAL_SCHEME') > 0 .or. &
+                  &               index(iomsg, 'n_delay') > 0 .or. index(iomsg, 'N_DELAY') > 0)) &
+                  & write(error_unit,*) 'Sequential_scheme and N_delay moved from &VAR_QMC to the acceleration file ', &
+                  &                     '(Accel_file in &VAR_QMC; see CHANGELOG.md)'
              Call Check_namelist_read(ierr, iomsg, file_para, 'VAR_QMC', __FILE__, __LINE__)
              REWIND(5)
              READ(5,NML=VAR_HAM_NAME,IOSTAT=ierr,IOMSG=iomsg)
@@ -1189,11 +1177,25 @@ Module QMC_runtime_var
              Call Check_finite_parameter([Max_Force_MALA_global_tau], "VAR_QMC", "Max_Force_MALA_global_tau")
              Call Check_finite_parameter([Delta_t_MALA_global], "VAR_QMC", "Delta_t_MALA_global")
              Call Check_finite_parameter([MAX_Force_MALA_global], "VAR_QMC", "MAX_Force_MALA_global")
+             ! The acceleration file, relative to the folder of the parameters file (Temp_<g>/ with PARALLEL_PARAMS)
+             If (len_trim(Accel_file) > 0 .and. Accel_file(1:1) /= '/') then
+                Call Accel_read_file(file_para(1:index(file_para, '/', back=.true.))//trim(Accel_file), accel_text)
+             Else If (len_trim(Accel_file) > 0) then
+                Call Accel_read_file(trim(Accel_file), accel_text)
+             Else
+                accel_text = ''
+             Endif
+             n_text = len(accel_text)
 #ifdef MPI
            Endif
            call broadcast_QMC_runtime_var(MPI_COMM_i)
            CALL MPI_BCAST(ham_name,64,MPI_CHARACTER,0,MPI_COMM_i,ierr)
+           CALL MPI_BCAST(n_text,1,MPI_INTEGER,0,MPI_COMM_i,ierr)
+           If (.not. allocated(accel_text)) allocate(character(len=n_text) :: accel_text)
+           If (n_text > 0) CALL MPI_BCAST(accel_text,n_text,MPI_CHARACTER,0,MPI_COMM_i,ierr)
 #endif
+           ! every rank stores the file; the checks run once the variants have declared their settings (Setup_accel)
+           Call Accel_load(accel_text, trim(Accel_file))
 
         end subroutine read_and_broadcast_QMC_var_and_ham_name
         

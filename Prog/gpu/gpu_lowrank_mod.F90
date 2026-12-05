@@ -68,7 +68,7 @@ Module gpu_lowrank_mod
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
   Use Files_mod, only: str_to_upper
   Use Hamiltonian_main, only: Ndim, N_FL, N_FL_eff, Calc_Fl_map, Op_V, nsigma
-  Use QMC_runtime_var, only: get_Sequential_scheme
+  Use accel_config_mod, only: Accel_get_str
   Use lowrank_update_mod, only: Lowrank_current_N_delay, Lowrank_device_auto_std
   Use linalg_mod, only: la_zgemm
   Use gpu_uprof_mod, only: up_tic, up_toc, UP_SB_BEGIN, UP_SB_END, UP_SB_FLUSH
@@ -268,7 +268,7 @@ Contains
     Integer :: nreq
     if (inited) return
     inited = .true.
-    name = str_to_upper(trim(adjustl(get_Sequential_scheme())))
+    name = str_to_upper(trim(adjustl(Accel_get_str('Sequential_scheme'))))
     select case (name)
     case ('STANDARD')
        mode = LR_STD; return
@@ -283,7 +283,7 @@ Contains
        endif
        mode = LR_SUBMATRIX
     case default
-       write(error_unit,*) 'gpu_lr_init: unknown Sequential_scheme "', trim(get_Sequential_scheme()), '"'
+       write(error_unit,*) 'gpu_lr_init: unknown Sequential_scheme "', trim(Accel_get_str('Sequential_scheme')), '"'
        call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
     end select
     ndim_ = Ndim; nfl_ = N_FL

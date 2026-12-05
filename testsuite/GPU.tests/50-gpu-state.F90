@@ -24,13 +24,14 @@ Program Test_gpu_state
   Use QMC_runtime_var, only: set_QMC_runtime_default_var, set_ham_name, set_Nwrap, set_Ltau, get_Nwrap, &
        &                     set_Langevin, set_HMC, set_Global_moves, set_Global_tau_moves, set_N_Global_tau, &
        &                     set_Propose_S0, set_Sequential_MALA, set_Global_MALA_moves, set_Global_tau_MALA_moves, &
-       &                     set_N_Global_tau_MALA, set_default_global_tau_sampling, set_NSweep, set_NBin, set_Sequential_scheme, set_N_delay
-  Use qmc_setup_mod, only: Setup_model, Setup_fields, Setup_update_schemes, Setup_gpu, Finalize_gpu
+       &                     set_N_Global_tau_MALA, set_default_global_tau_sampling, set_NSweep, set_NBin
+  Use qmc_setup_mod, only: Setup_model, Setup_fields, Setup_update_schemes, Setup_accel, Setup_gpu, Finalize_gpu
   Use qmc_walker_mod, only: qmc_walker_t, Walker_layout, Walker_alloc, Walker_dealloc
   Use UDV_State_mod, only: UDV_State
   Use gpu_state_mod, only: gpu_active, gpu_reason, gpu_supported, gpu_put_G, gpu_get_G, gpu_put_udv, gpu_get_udv, &
        &                   gpu_env_get, gpu_env_is, gpu_env_reader_name, rand_mat, rnd, same_bits_c, same_bits
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
+  Use accel_config_mod, only: Accel_load, Accel_check
   Use iso_fortran_env, only: error_unit, int64
   Implicit none
 
@@ -151,6 +152,7 @@ contains
     Enddo
     Close(u)
     Call set_QMC_runtime_default_var()
+    Call Setup_accel()            ! acceleration settings: built-in defaults (no file)
     Call set_ham_name('Hubbard')
     Call set_Nwrap(5)
     Call set_NSweep(1)          ! the start-up check (KNOWN_ISSUES H3) needs at least one sweep
@@ -387,10 +389,12 @@ contains
     Case ('HMC+Global_moves');      Call set_HMC(on); Call set_Global_moves(on)
     Case ('N_delay=-1')
        If (on) then
-          Call set_Sequential_scheme('delayed'); Call set_N_delay(-1)
+          Call Accel_load('&ACCEL'//new_line('a')//'Sequential_scheme = "delayed"'//new_line('a')//'N_delay = -1'// &
+               &          new_line('a')//'/', 'test')
        else
-          Call set_Sequential_scheme('standard'); Call set_N_delay(0)
+          Call Accel_load('', '')
        endif
+       Call Accel_check()
     Case ('Global_moves');          Call set_Global_moves(on)
     Case ('Global_tau_moves');      Call set_Global_tau_moves(on)
     Case ('N_Global_tau');          Call set_N_Global_tau(n)

@@ -81,9 +81,9 @@
 !>
 !> DETAILS
 !>
-!> Selected by Sequential_scheme = "standard" | "delayed" | "submatrix" (case-insensitive) and
-!> N_delay in the namelist &VAR_QMC (QMC_runtime_var; Lowrank_init is called by Setup_update_schemes). "standard" is the baseline
-!> update and allocates nothing.
+!> Selected by Sequential_scheme = "standard" | "delayed" | "submatrix" | "auto" (case-insensitive) and
+!> N_delay in the acceleration file (declared by Lowrank_declare_settings, read through accel_config_mod; Lowrank_init is
+!> called by Setup_update_schemes). "standard" is the baseline update and allocates nothing.
 !>
 !> Eligibility (both schemes): vertex n is eligible iff max_nf Op_V(n,nf)%N <= N_P_LIM = 8,
 !> whatever its structure (diagonal or not, any N_non_zero, field types 1-4, g_t). Ineligible
@@ -157,6 +157,7 @@ module Lowrank_update_mod
    use linalg_mod, only: la_zgemm, la_zgemv, la_zscal, la_zcopy
    use comm_mod, only: is_root, comm_reduce_sum, comm_bcast
    use iso_fortran_env, only: output_unit, error_unit
+   use accel_config_mod, only: Accel_declare_slot, Accel_declare_variant, Accel_declare_int, ACCEL_STABLE
    implicit none
    private
 
@@ -164,7 +165,7 @@ module Lowrank_update_mod
 
    public :: Lowrank_init, Lowrank_finalize, Lowrank_initialised, Lowrank_active, Lowrank_eligible, &
         &    Lowrank_pending, Lowrank_assert_flushed, Lowrank_max_pending_cols
-   public :: Lowrank_device_auto_std
+   public :: Lowrank_device_auto_std, Lowrank_declare_settings
    public :: Lowrank_static_N_delay, Lowrank_current_N_delay, Lowrank_set_N_delay, &
         &    Lowrank_tune_slice_begin, Lowrank_tune_slice_end
    public :: Lowrank_propose, Lowrank_accept, Upgrade_lowrank, Lowrank_wrap_hook, &
@@ -246,6 +247,24 @@ module Lowrank_update_mod
    Complex (Kind=Kind(0.d0)), allocatable :: Cw(:,:), Rw(:,:), Mw(:,:)  ! flush workspace: G0(:,S), E_S^T-G0(S,:), M Rw
 
 contains
+
+!--------------------------------------------------------------------
+!> @brief
+!> Declares the slot Sequential_scheme (the local update) with its variants and their setting N_delay
+!> (acceleration file, ADR 0004). Called once at start-up, before Accel_check.
+!> @details
+!> N_delay: >= 1 fixed, 0 automatic (static rule), -1 automatic and timed (see Lowrank_init).
+!--------------------------------------------------------------------
+   subroutine Lowrank_declare_settings()
+      call Accel_declare_slot('Sequential_scheme', 'standard')
+      call Accel_declare_variant('Sequential_scheme', 'standard', ACCEL_STABLE)
+      call Accel_declare_variant('Sequential_scheme', 'delayed', ACCEL_STABLE)
+      call Accel_declare_variant('Sequential_scheme', 'submatrix', ACCEL_STABLE)
+      call Accel_declare_variant('Sequential_scheme', 'auto', ACCEL_STABLE)
+      call Accel_declare_int('Sequential_scheme', 'delayed', 'N_delay', 0, -1, huge(0))
+      call Accel_declare_int('Sequential_scheme', 'submatrix', 'N_delay', 0, -1, huge(0))
+      call Accel_declare_int('Sequential_scheme', 'auto', 'N_delay', 0, -1, huge(0))
+   end subroutine Lowrank_declare_settings
 
 !--------------------------------------------------------------------
 !> @author

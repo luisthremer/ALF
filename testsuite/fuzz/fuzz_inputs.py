@@ -29,7 +29,7 @@ import subprocess
 import sys
 
 BASE = {"L1": 4, "L2": 4, "Beta": 1.0, "NSweep": 3, "NBin": 2, "Nwrap": 5, "Ltau": 0}
-OPTIONAL_QMC_KEYS = ("Sequential_scheme", "N_delay")
+ACCEL_KEYS = ("Sequential_scheme", "N_delay")   # written to the acceleration file (ADR 0004)
 OBS_FILES = ("Ener_scal", "Pot_scal", "Kin_scal", "Part_scal")
 NAN_RE = re.compile(r"(?i)\bnan\b|\binfinity\b|\binf\b")
 
@@ -38,8 +38,6 @@ def set_parameter(text, key, value):
     """Set every assignment of `key` (all namelists); value is written verbatim if str."""
     pattern = re.compile(r"^(\s*)%s(\s*)=\s*[^!\n]*" % re.escape(key), re.IGNORECASE | re.MULTILINE)
     new, n = pattern.subn(lambda m: "%s%s%s= %s " % (m.group(1), key, m.group(2), value), text)
-    if n == 0 and key in OPTIONAL_QMC_KEYS:  # not in the Start file: add to &VAR_QMC
-        return add_to_namelist(text, "VAR_QMC", "%s = %s" % (key, value))
     assert n > 0, "no key %s" % key
     return new
 
@@ -72,8 +70,13 @@ def base_text(alf):
 def p(**kv):
     """Parameter change(s): values are strings written verbatim."""
     def setup(d, text, ctx):
+        accel = {k: v for k, v in kv.items() if k in ACCEL_KEYS}
         for k, v in kv.items():
-            text = set_parameter(text, k, v)
+            if k not in accel:
+                text = set_parameter(text, k, v)
+        if accel:
+            text = set_parameter(text, "Accel_file", '"accel"')
+            write(d, "accel", "&ACCEL\n" + "".join("%s = %s\n" % kv for kv in accel.items()) + "/\n")
         write(d, "parameters", text)
     return setup
 

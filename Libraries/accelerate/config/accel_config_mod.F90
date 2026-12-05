@@ -1,0 +1,504 @@
+!  Copyright (C) 2026 The ALF project
+!
+!     The ALF project is free software: you can redistribute it and/or modify
+!     it under the terms of the GNU General Public License as published by
+!     the Free Software Foundation, either version 3 of the License, or
+!     (at your option) any later version.
+!
+!     The ALF project is distributed in the hope that it will be useful,
+!     but WITHOUT ANY WARRANTY; without even the implied warranty of
+!     MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+!     GNU General Public License for more details.
+!
+!     You should have received a copy of the GNU General Public License
+!     along with ALF.  If not, see http://www.gnu.org/licenses/.
+
+!--------------------------------------------------------------------
+!> @brief
+!> The acceleration settings of a run: declarations, the acceleration file, the start-up checks and the GPU INFO box
+!> (ADR 0004, ticket luisthremer/ALF#15).
+!>
+!> @details
+!> A slot is chosen by a setting named after the slot (e.g. Sequential_scheme); its value is one of the slot's declared
+!> variants. A variant declares its own settings next to its code (Accel_declare_int); a setting may be used by several
+!> variants of one slot. The acceleration file is a namelist-style file:
+!> \verbatim
+!>  &ACCEL                          ! comments as in a namelist
+!>  Sequential_scheme = "submatrix"
+!>  N_delay           = 64
+!>  /
+!> \endverbatim
+!> one `name = value` per line (a trailing comma is allowed), names case-insensitive. Order of use: the variants
+!> declare, Accel_load stores the file, Accel_check stops the run on an unknown name, a value that is not of the
+!> declared type or out of range, a setting the chosen variant does not use, or an experimental variant without
+!> `allow_experimental = .true.`. Only then Accel_get_* return values: the file's, else the built-in default
+!> (marked "untuned"). Settings are read once at start-up; they do not change during the run.
+!> This module (Libraries/accelerate/config/) is the only place that may read environment variables (design
+!> principle 21; the remaining reads move here with ticket #18). Its only preprocessor switches are the platform ones
+!> of the GPU INFO box (backend name, OpenMP device query), as in any Libraries/ adapter (ADR 0007).
+!--------------------------------------------------------------------
+module accel_config_mod
+
+  Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC, ERROR_FILE_NOT_FOUND
+  Use iso_fortran_env, only: error_unit
+#ifdef ALF_GPU
+  Use omp_lib, only: omp_get_num_devices, omp_get_default_device
+#endif
+
+  Implicit none
+  private
+
+  public :: Accel_declare_slot, Accel_declare_variant, Accel_declare_int
+  public :: Accel_read_file, Accel_load, Accel_check
+  public :: Accel_get_str, Accel_get_int
+  public :: Accel_write_info
+
+  Integer, parameter, public :: ACCEL_STABLE = 0, ACCEL_EXPERIMENTAL = 1
+
+  Integer, parameter :: NLEN = 64, VLEN = 256, ULEN = 512, MAXS = 64
+  Integer, parameter :: KIND_SLOT = 1, KIND_INT = 2
+  Character (len=*), parameter :: ALLOW_KEY = 'allow_experimental'
+
+  ! declared settings: slots (KIND_SLOT, value = a variant name) and variant settings (KIND_INT)
+  Integer :: n_set = 0
+  Character (len=NLEN) :: set_name(MAXS), set_slot(MAXS)
+  Integer :: set_kind(MAXS), set_lo(MAXS), set_hi(MAXS)
+  Character (len=VLEN) :: set_default(MAXS)
+  Character (len=ULEN) :: set_users(MAXS)            ! variants that use the setting (KIND_INT), ', '-separated
+
+  ! declared variants
+  Integer :: n_var = 0
+  Character (len=NLEN) :: var_slot(MAXS), var_name(MAXS)
+  Integer :: var_status(MAXS)
+
+  ! the acceleration file
+  Character (len=VLEN) :: file_name = ''
+  Integer :: n_ent = 0
+  Character (len=NLEN) :: ent_name(MAXS)
+  Character (len=VLEN) :: ent_value(MAXS)
+  Integer :: ent_line(MAXS)
+  Logical :: allow_exp = .false., allow_in_file = .false.
+  Logical :: checked = .false.
+
+contains
+
+  !> @brief Declares a slot: the setting named \p slot chooses one of its variants; \p default_variant without a file.
+  Subroutine Accel_declare_slot(slot, default_variant)
+    Character (len=*), intent(in) :: slot, default_variant
+    Integer :: i
+    i = find_set(slot)
+    If (i > 0) then
+       If (set_kind(i) /= KIND_SLOT .or. lower(set_default(i)) /= lower(default_variant)) &
+            & Call fail_decl('slot '//slot//' declared twice with different defaults')
+       Return
+    Endif
+    i = new_set(slot)
+    set_kind(i) = KIND_SLOT
+    set_default(i) = lower(default_variant)
+  end Subroutine Accel_declare_slot
+
+  !> @brief Declares variant \p variant of \p slot with status ACCEL_STABLE or ACCEL_EXPERIMENTAL.
+  Subroutine Accel_declare_variant(slot, variant, status)
+    Character (len=*), intent(in) :: slot, variant
+    Integer,           intent(in) :: status
+    If (find_set(slot) == 0) Call fail_decl('variant '//variant//' of the undeclared slot '//slot)
+    If (find_var(slot, variant) > 0) Return
+    If (n_var == MAXS) Call fail_decl('too many variants')
+    n_var = n_var + 1
+    var_slot(n_var) = slot
+    var_name(n_var) = lower(variant)
+    var_status(n_var) = status
+  end Subroutine Accel_declare_variant
+
+  !> @brief Declares the integer setting \p name, used by \p variant of \p slot, with its default and range lo..hi.
+  !> @details Several variants may declare the same setting; default and range must then agree.
+  Subroutine Accel_declare_int(slot, variant, name, default, lo, hi)
+    Character (len=*), intent(in) :: slot, variant, name
+    Integer,           intent(in) :: default, lo, hi
+    Character (len=VLEN) :: d
+    Integer :: i
+    If (find_var(slot, variant) == 0) Call fail_decl(name//' of the undeclared variant '//slot//' = '//variant)
+    Write(d,'(I0)') default
+    i = find_set(name)
+    If (i > 0) then
+       If (set_kind(i) /= KIND_INT .or. lower(set_slot(i)) /= lower(slot) .or. set_default(i) /= d .or. &
+            & set_lo(i) /= lo .or. set_hi(i) /= hi) Call fail_decl(name//' declared twice with different slot, default or range')
+       If (.not. in_list(lower(variant), set_users(i))) set_users(i) = trim(set_users(i))//', '//lower(variant)
+       Return
+    Endif
+    i = new_set(name)
+    set_kind(i) = KIND_INT
+    set_slot(i) = slot
+    set_default(i) = d
+    set_lo(i) = lo
+    set_hi(i) = hi
+    set_users(i) = lower(variant)
+  end Subroutine Accel_declare_int
+
+  !> @brief Reads the whole file \p path into \p text; stops the run if it cannot be read.
+  Subroutine Accel_read_file(path, text)
+    Character (len=*), intent(in) :: path
+    Character (len=:), allocatable, intent(out) :: text
+    Integer :: u, ios, n
+    Open(newunit=u, file=path, access='stream', form='unformatted', action='read', status='old', iostat=ios)
+    If (ios /= 0) then
+       Write(error_unit,'(A)') ' Error: cannot open the acceleration file '//trim(path)//' (named by Accel_file in &VAR_QMC)'
+       Call Terminate_on_error(ERROR_FILE_NOT_FOUND, __FILE__, __LINE__)
+    Endif
+    Inquire(unit=u, size=n)
+    allocate(character(len=max(n,0)) :: text)
+    If (n > 0) Read(u, iostat=ios) text
+    Close(u)
+    If (ios /= 0) then
+       Write(error_unit,'(A)') ' Error: cannot read the acceleration file '//trim(path)
+       Call Terminate_on_error(ERROR_FILE_NOT_FOUND, __FILE__, __LINE__)
+    Endif
+  end Subroutine Accel_read_file
+
+  !> @brief Stores the acceleration file \p text (named \p source; '' = no file, built-in defaults). Replaces an
+  !> earlier file. Stops the run on a syntax error, a name set twice, or no &ACCEL group.
+  Subroutine Accel_load(text, source)
+    Character (len=*), intent(in) :: text, source
+    Character (len=VLEN) :: line
+    Integer :: p, q, ln, state, eq, j
+    file_name = source
+    n_ent = 0
+    allow_exp = .false.
+    allow_in_file = .false.
+    checked = .false.
+    If (len_trim(source) == 0) Return
+    state = 0     ! 0 before &ACCEL, 1 inside, 2 after the closing /
+    p = 1
+    ln = 0
+    Do while (p <= len(text))
+       q = index(text(p:), new_line('a'))
+       If (q == 0) then
+          q = len(text) + 1
+       Else
+          q = p + q - 1
+       Endif
+       ln = ln + 1
+       line = strip_comment(text(p:q-1))
+       p = q + 1
+       If (len_trim(line) == 0) cycle
+       Select case (state)
+       Case (0)
+          If (lower(line) /= '&accel') Call fail_file(ln, 'the file must start with &ACCEL')
+          state = 1
+       Case (1)
+          If (trim(line) == '/') then
+             state = 2
+             cycle
+          Endif
+          eq = index(line, '=')
+          If (eq < 2) Call fail_file(ln, 'expected name = value')
+          If (n_ent == MAXS) Call fail_file(ln, 'too many settings')
+          n_ent = n_ent + 1
+          ent_name(n_ent) = adjustl(line(1:eq-1))
+          ent_value(n_ent) = adjustl(line(eq+1:))
+          j = len_trim(ent_value(n_ent))
+          If (j > 0) then
+             If (ent_value(n_ent)(j:j) == ',') ent_value(n_ent)(j:j) = ' '
+          Endif
+          ent_value(n_ent) = unquote(ent_value(n_ent))
+          ent_line(n_ent) = ln
+          Do j = 1, n_ent - 1
+             If (lower(ent_name(j)) == lower(ent_name(n_ent))) then
+                Write(line,'(A,I0,A,I0,A)') trim(ent_name(n_ent))//' is set twice (lines ', ent_line(j), ' and ', ln, ')'
+                Call fail_file(0, line)
+             Endif
+          Enddo
+       Case default
+          Call fail_file(ln, 'text after the closing /')
+       End select
+    Enddo
+    If (state == 0) Call fail_file(0, 'the file must start with &ACCEL')
+    If (state == 1) Call fail_file(0, 'no closing / after &ACCEL')
+  end Subroutine Accel_load
+
+  !> @brief The start-up checks (ADR 0004). Stops the run with a message on the first problem; afterwards Accel_get_*
+  !> may be called.
+  Subroutine Accel_check()
+    Character (len=VLEN) :: v, msg
+    Integer :: e, i, iv, ios, k
+    ! names, types and ranges
+    Do e = 1, n_ent
+       v = ent_value(e)
+       If (lower(ent_name(e)) == ALLOW_KEY) then
+          Select case (lower(v))
+          Case ('.true.', 't', '.t.'); allow_exp = .true.
+          Case ('.false.', 'f', '.f.'); allow_exp = .false.
+          Case default; Call fail_file(ent_line(e), ALLOW_KEY//' = '//trim(v)//' is not .true. or .false.')
+          End select
+          allow_in_file = .true.
+          cycle
+       Endif
+       i = find_set(ent_name(e))
+       If (i == 0) Call fail_file(ent_line(e), 'unknown setting '//trim(ent_name(e))//' (known: '//trim(known_names())//')')
+       Select case (set_kind(i))
+       Case (KIND_SLOT)
+          If (find_var(set_name(i), v) == 0) Call fail_file(ent_line(e), trim(set_name(i))//' = "'//trim(v)// &
+               & '" is not a variant; choose one of: '//variants_of(set_name(i)))
+       Case (KIND_INT)
+          Read(v, *, iostat=ios) iv
+          If (ios /= 0 .or. verify(trim(v), '+-0123456789') /= 0) &
+               & Call fail_file(ent_line(e), trim(set_name(i))//' = '//trim(v)//' is not an integer')
+          If (iv < set_lo(i) .or. iv > set_hi(i)) then
+             Write(msg,'(A,I0,A,I0)') trim(set_name(i))//' = '//trim(v)//' is out of range ', set_lo(i), ' .. ', set_hi(i)
+             Call fail_file(ent_line(e), msg)
+          Endif
+       End select
+    Enddo
+    ! settings the chosen variant does not use
+    Do e = 1, n_ent
+       i = find_set(ent_name(e))
+       If (i == 0) cycle
+       If (set_kind(i) /= KIND_INT) cycle
+       v = chosen(set_slot(i))
+       If (.not. in_list(trim(v), set_users(i))) Call fail_file(ent_line(e), trim(set_name(i))//' is not used by '// &
+            & trim(set_slot(i))//' = '//trim(v)//' (used by: '//trim(set_users(i))//'); remove it from the file')
+    Enddo
+    ! experimental variants need allow_experimental = .true.
+    Do i = 1, n_set
+       If (set_kind(i) /= KIND_SLOT) cycle
+       k = find_var(set_name(i), chosen(set_name(i)))
+       If (var_status(k) == ACCEL_EXPERIMENTAL .and. .not. allow_exp) Call fail_file(0, trim(set_name(i))//' = '// &
+            & trim(var_name(k))//' is experimental; set allow_experimental = .true. in the acceleration file to use it')
+    Enddo
+    checked = .true.
+  end Subroutine Accel_check
+
+  !> @brief The value of slot \p name: the chosen variant (lower case).
+  Function Accel_get_str(name) result(val)
+    Character (len=*), intent(in) :: name
+    Character (len=NLEN) :: val
+    Integer :: i
+    i = get_index(name, KIND_SLOT)
+    val = chosen(set_name(i))
+  end Function Accel_get_str
+
+  !> @brief The value of the integer setting \p name (file, else the declared default).
+  Integer Function Accel_get_int(name)
+    Character (len=*), intent(in) :: name
+    Integer :: i, e
+    i = get_index(name, KIND_INT)
+    e = find_ent(name)
+    If (e > 0) then
+       Read(ent_value(e), *) Accel_get_int
+    Else
+       Read(set_default(i), *) Accel_get_int
+    Endif
+  end Function Accel_get_int
+
+  !> @brief Writes the GPU INFO box (backend, devices, every acceleration setting with its source) to the open \p unit.
+  Subroutine Accel_write_info(unit)
+    Integer, intent(in) :: unit
+    Character (len=VLEN) :: v, src
+    Integer :: i, e
+    Write(unit,'(A)') ' ------------------------------ GPU INFO ------------------------------'
+#if defined(ALF_LA_CUDA)
+    Write(unit,'(A)') ' Backend              : CUDA (OpenMP offload)'
+#elif defined(ALF_LA_ONEMKL)
+    Write(unit,'(A)') ' Backend              : SYCL/oneMKL (OpenMP offload)'
+#elif defined(ALF_LA_HIP)
+    Write(unit,'(A)') ' Backend              : HIP (OpenMP offload)'
+#elif defined(ALF_GPU)
+    Write(unit,'(A)') ' Backend              : host (GPU code path on the host, GPU=host)'
+#else
+    Write(unit,'(A)') ' Backend              : host (no GPU build)'
+#endif
+#ifdef ALF_GPU
+    Write(unit,'(A,I0,A,I0)') ' OpenMP devices       : ', omp_get_num_devices(), ', default device ', omp_get_default_device()
+#endif
+    If (len_trim(file_name) == 0) then
+       Write(unit,'(A)') ' Acceleration file    : none (built-in defaults, untuned)'
+    Else
+       Write(unit,'(A)') ' Acceleration file    : '//trim(file_name)
+    Endif
+    Write(unit,'(A)') ' '//pad(ALLOW_KEY)//' = '//pad(trim(merge('.true. ', '.false.', allow_exp)))//' '// &
+         & trim(merge('(file)           ', '(untuned default)', allow_in_file))
+    Do i = 1, n_set
+       e = find_ent(set_name(i))
+       If (set_kind(i) == KIND_SLOT) then
+          v = chosen(set_name(i))
+       Else If (e > 0) then
+          v = ent_value(e)
+       Else
+          v = set_default(i)
+       Endif
+       src = merge('(file)           ', '(untuned default)', e > 0)
+       If (set_kind(i) == KIND_SLOT) then
+          If (var_status(find_var(set_name(i), v)) == ACCEL_EXPERIMENTAL) src = trim(src)//' experimental'
+       Else
+          src = trim(src)//' used by: '//trim(set_users(i))
+          If (.not. in_list(trim(chosen(set_slot(i))), set_users(i))) src = trim(src)//' (not used here)'
+       Endif
+       Write(unit,'(A)') ' '//pad(set_name(i))//' = '//pad(v)//' '//trim(src)
+    Enddo
+    Write(unit,'(A)') ' ----------------------------------------------------------------------'
+  end Subroutine Accel_write_info
+
+  ! ---------------------------------------------------------------- helpers
+
+  !> chosen variant of a slot: the file's value (lower case), else the slot's default
+  Function chosen(slot) result(v)
+    Character (len=*), intent(in) :: slot
+    Character (len=NLEN) :: v
+    Integer :: e
+    e = find_ent(slot)
+    If (e > 0) then
+       v = lower(ent_value(e))
+    Else
+       v = set_default(find_set(slot))
+    Endif
+  end Function chosen
+
+  Integer Function get_index(name, kind)
+    Character (len=*), intent(in) :: name
+    Integer, intent(in) :: kind
+    If (.not. checked) Call fail_decl('Accel_get('//name//') before Accel_check')
+    get_index = find_set(name)
+    If (get_index == 0) Call fail_decl('Accel_get('//name//'): not declared')
+    If (set_kind(get_index) /= kind) Call fail_decl('Accel_get('//name//'): wrong type')
+  end Function get_index
+
+  Integer Function new_set(name)
+    Character (len=*), intent(in) :: name
+    If (n_set == MAXS) Call fail_decl('too many settings')
+    n_set = n_set + 1
+    new_set = n_set
+    set_name(n_set) = name
+    set_slot(n_set) = ''
+    set_users(n_set) = ''
+    set_lo(n_set) = 0
+    set_hi(n_set) = 0
+  end Function new_set
+
+  Integer Function find_set(name)
+    Character (len=*), intent(in) :: name
+    Integer :: k
+    find_set = 0
+    Do k = 1, n_set
+       If (lower(set_name(k)) == lower(name)) find_set = k
+    Enddo
+  end Function find_set
+
+  Integer Function find_var(slot, variant)
+    Character (len=*), intent(in) :: slot, variant
+    Integer :: k
+    find_var = 0
+    Do k = 1, n_var
+       If (lower(var_slot(k)) == lower(slot) .and. var_name(k) == lower(variant)) find_var = k
+    Enddo
+  end Function find_var
+
+  Integer Function find_ent(name)
+    Character (len=*), intent(in) :: name
+    Integer :: k
+    find_ent = 0
+    Do k = 1, n_ent
+       If (lower(ent_name(k)) == lower(name)) find_ent = k
+    Enddo
+  end Function find_ent
+
+  Function variants_of(slot) result(s)
+    Character (len=*), intent(in) :: slot
+    Character (len=ULEN) :: s
+    Integer :: k
+    s = ''
+    Do k = 1, n_var
+       If (lower(var_slot(k)) /= lower(slot)) cycle
+       If (len_trim(s) > 0) s = trim(s)//', '
+       s = trim(s)//' '//trim(var_name(k))
+       If (var_status(k) == ACCEL_EXPERIMENTAL) s = trim(s)//' (experimental)'
+    Enddo
+    s = adjustl(s)
+  end Function variants_of
+
+  Function known_names() result(s)
+    Character (len=ULEN) :: s
+    Integer :: i
+    s = ALLOW_KEY
+    Do i = 1, n_set
+       s = trim(s)//', '//trim(set_name(i))
+    Enddo
+  end Function known_names
+
+  !> .true. if item is one of the ', '-separated names of list
+  Logical Function in_list(item, list)
+    Character (len=*), intent(in) :: item, list
+    in_list = index(', '//trim(list)//',', ', '//trim(item)//',') > 0
+  end Function in_list
+
+  Function lower(s) result(r)
+    Character (len=*), intent(in) :: s
+    Character (len=len(s)) :: r
+    Integer :: k
+    r = s
+    Do k = 1, len(s)
+       If (r(k:k) >= 'A' .and. r(k:k) <= 'Z') r(k:k) = achar(iachar(r(k:k)) + 32)
+    Enddo
+    r = adjustl(r)
+  end Function lower
+
+  !> the line without a trailing ! comment (outside quotes) and without a carriage return, left-adjusted
+  Function strip_comment(s) result(r)
+    Character (len=*), intent(in) :: s
+    Character (len=VLEN) :: r
+    Character (len=1) :: q
+    Integer :: k
+    r = s
+    q = ' '
+    Do k = 1, len_trim(r)
+       If (q == ' ') then
+          If (r(k:k) == '"' .or. r(k:k) == "'") then
+             q = r(k:k)
+          Else If (r(k:k) == '!') then
+             r(k:) = ''
+             exit
+          Endif
+       Else If (r(k:k) == q) then
+          q = ' '
+       Endif
+    Enddo
+    Do k = 1, len_trim(r)
+       If (r(k:k) == achar(13) .or. r(k:k) == achar(9)) r(k:k) = ' '
+    Enddo
+    r = adjustl(r)
+  end Function strip_comment
+
+  Function unquote(s) result(r)
+    Character (len=*), intent(in) :: s
+    Character (len=VLEN) :: r
+    Integer :: n
+    r = adjustl(s)
+    n = len_trim(r)
+    If (n >= 2) then
+       If ((r(1:1) == '"' .and. r(n:n) == '"') .or. (r(1:1) == "'" .and. r(n:n) == "'")) r = r(2:n-1)
+    Endif
+  end Function unquote
+
+  Function pad(s) result(r)
+    Character (len=*), intent(in) :: s
+    Character (len=20) :: r
+    r = s
+  end Function pad
+
+  Subroutine fail_file(ln, msg)
+    Integer, intent(in) :: ln
+    Character (len=*), intent(in) :: msg
+    If (ln > 0) then
+       Write(error_unit,'(A,I0,A)') ' Error: acceleration file '//trim(file_name)//', line ', ln, ': '//trim(msg)
+    Else
+       Write(error_unit,'(A)') ' Error: acceleration file '//trim(file_name)//': '//trim(msg)
+    Endif
+    Call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
+  end Subroutine fail_file
+
+  Subroutine fail_decl(msg)
+    Character (len=*), intent(in) :: msg
+    Write(error_unit,'(A)') ' accel_config_mod: '//trim(msg)
+    Call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
+  end Subroutine fail_decl
+
+end module accel_config_mod
