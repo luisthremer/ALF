@@ -390,6 +390,9 @@ Fix: weight with `Ham_U_vec(no_I)` (host and device).
   one-dimensional message.
 - **L3** (COMPARE and the tempering count fixed in `cm/feat/small-bugs-1`, 7d0eb7d7). Default-integer products overflow at sizes not run today: COMPARE (`N*M`, mymats_mod) for Ndim >= 46341;
   tempering MPI count `size(GR)` for Ndim >= 32769 with N_FL = 2; `N_op*Ltrot` above 2.1e9.
+  Same in the GPU guard halves of control_mod: `XSUM/DBLE(Ndim*Ndim)` for Ndim >= 46341; fixed in
+  `Control_PrecisionG_vals` by ticket #24 (cm/dev/readability-24, now the guard of every stabilisation scheme), still open in
+  `Control_Precision_tau_vals` (GPU builds).
 
 - **L4.** Restart is not byte-identical for Langevin with Ltau = 1 (confout <= 4e-16) and HMC (1e-14): the force reused
   from Tau_m is recomputed after a restart (qmc_driver_mod). Langevin with Ltau = 0 and all discrete cases are exact.

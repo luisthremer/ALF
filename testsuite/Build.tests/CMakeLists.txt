@@ -6,6 +6,8 @@ add_test(NAME gen-deps-subfolders COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_
 add_test(NAME main-calls-only COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/main_calls_only.py)
 # Platform switches (MPI, HDF5) live in the library adapters only (ticket luisthremer/ALF#10)
 add_test(NAME platform-blocks COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/platform_blocks.py)
+# Program-variant switches (TEMPERING, PARALLEL_PARAMS) live in tempering_mod (ticket luisthremer/ALF#11)
+add_test(NAME variant-blocks COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/variant_blocks.py)
 # Library dependency direction: common <- linalg <- accelerate (ticket luisthremer/ALF#6)
 add_test(NAME library-layers COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/library_layers_test.py)
 # Every declared acceleration setting is read by some variant (ticket luisthremer/ALF#15, ADR 0004)

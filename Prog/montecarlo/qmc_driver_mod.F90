@@ -52,9 +52,7 @@ Module qmc_driver_mod
   Use QMC_runtime_var, only: get_LOBS_ST, get_LOBS_EN, get_Ltau, get_Nwrap, &
        &                     get_N_HMC_sweeps, get_sequential, get_Global_MALA_moves, &
        &                     get_N_Global_MALA_sweeps, get_Global_moves, get_HMC, get_Langevin
-#if defined(TEMPERING) && !defined(PARALLEL_PARAMS)
-  Use QMC_runtime_var, only: get_N_Tempering_frequency
-#endif
+  Use tempering_mod, only: Tempering_due
 
   Implicit none
   private
@@ -77,9 +75,7 @@ Module qmc_driver_mod
       ! The forces stored by the Ltau = 1 measurement of the previous sweep are only valid if no other update
       ! (sequential sweep, global moves, tempering exchange) has changed the configuration since.
       if ( get_sequential() .or. get_Global_moves() ) call Langevin_HMC%set_L_Forces(.False.)
-#if defined(TEMPERING) && !defined(PARALLEL_PARAMS)
-      IF (MOD(NSW,get_N_Tempering_frequency()) == 0) call Langevin_HMC%set_L_Forces(.False.)
-#endif
+      IF (Tempering_due(NSW)) call Langevin_HMC%set_L_Forces(.False.)
 
       !  Carry out a Langevin update and calculate equal time observables.
       Call Langevin_HMC%update(walker%Phase, walker%GR, walker%GR_Tilde, walker%Test, walker%udvr, walker%udvl, walker%Stab_nt, walker%udvst, &
@@ -111,9 +107,7 @@ Module qmc_driver_mod
       ! The stored forces and determinants are only valid if no other update (sequential sweep, global MALA,
       ! global moves, tempering exchange) has changed the configuration since they were computed.
       if ( get_sequential() .or. get_Global_MALA_moves() .or. get_Global_moves() ) call Langevin_HMC%set_L_Forces(.False.)
-#if defined(TEMPERING) && !defined(PARALLEL_PARAMS)
-      IF (MOD(NSW,get_N_Tempering_frequency()) == 0) call Langevin_HMC%set_L_Forces(.False.)
-#endif
+      IF (Tempering_due(NSW)) call Langevin_HMC%set_L_Forces(.False.)
       Do n=1, get_N_HMC_sweeps()
           !  Carry out a Langevin update and calculate equal time observables.
           Call Langevin_HMC%update(walker%Phase, walker%GR, walker%GR_Tilde, walker%Test, walker%udvr, walker%udvl, walker%Stab_nt, walker%udvst, &
@@ -160,9 +154,7 @@ Module qmc_driver_mod
       if ( get_sequential() .or. get_Global_moves() .or. get_HMC() .or. get_Langevin() ) then
          call Metropolis_Langevin%set_L_Forces(.False.)
       endif
-#if defined(TEMPERING) && !defined(PARALLEL_PARAMS)
-      IF (MOD(NSW,get_N_Tempering_frequency()) == 0) call Metropolis_Langevin%set_L_Forces(.False.)
-#endif
+      IF (Tempering_due(NSW)) call Metropolis_Langevin%set_L_Forces(.False.)
       Do n=1, get_N_Global_MALA_sweeps()
           Call Metropolis_Langevin%update(walker%Phase, walker%GR, walker%GR_Tilde, walker%Test, walker%udvr, walker%udvl, walker%Stab_nt, walker%udvst, &
                &                   get_LOBS_ST(), get_LOBS_EN(), get_Ltau())

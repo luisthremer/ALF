@@ -42,6 +42,8 @@
 
      Module Observables
 
+       Use program_variant_mod, only: tempering_enabled
+
        Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC, ERROR_HAMILTONIAN
        Use io_adapter_mod, only: hdf5_enabled, io_hdf5_bin_latt, io_hdf5_bin_latt_local, io_hdf5_bin_vec
        Use Lattices_v3, only: Unit_cell, Lattice
@@ -391,11 +393,9 @@
            logical            :: File_exists
            Character (len=7), parameter  :: File_h5 = "data.h5"
            Character (len=64)            :: filename, groupname
-#if defined TEMPERING
            Integer         :: igroup
 
            igroup           = comm_world_rank()/comm_size(Group_Comm)
-#endif
 
            Ns    = Size(Obs%Obs_Latt,1)
            Ntau  = Size(Obs%Obs_Latt,2)
@@ -422,10 +422,10 @@
            Call comm_reduce_mean_array(Obs%Obs_Latt0, size(Obs%Obs_Latt0), Group_Comm)
 
            If (is_root(Group_Comm)) then
-#if defined TEMPERING
+              If (tempering_enabled) then
               write(File_pr ,'(A,I0,A,A,A)') "Temp_",igroup,"/",trim(Obs%File_Latt),trim(File_suff )
               write(filename ,'(A,I0,A,A)') "Temp_",igroup,"/",trim(File_h5)
-#endif
+              endif
 #ifdef ALF_GPU
               If (associated(Obs_FT_hook) .and. Ntau > 1) then
                  ! GPU path: one GEMM with the phase table (summation order differs from the host loop: rounding level)
@@ -549,11 +549,9 @@
             logical            :: File_exists
             Character (len=7), parameter  :: File_h5 = "data.h5"
             Character (len=64)            :: filename, groupname
-#if defined TEMPERING
             Integer         :: igroup
 
             igroup           = comm_world_rank()/comm_size(Group_Comm)
-#endif
 
             Ns    = Size(Obs%Obs_Latt,1)
             Ntau  = Size(Obs%Obs_Latt,2)
@@ -577,10 +575,10 @@
             Call comm_reduce_mean(Obs%Ave_sign, Group_Comm)
 
             If (is_root(Group_Comm)) then
-#if defined TEMPERING
+               If (tempering_enabled) then
                write(File_pr ,'(A,I0,A,A,A)') "Temp_",igroup,"/",trim(Obs%File_Latt),trim(File_suff )
                write(filename ,'(A,I0,A,A)') "Temp_",igroup,"/",trim(File_h5)
-#endif
+               endif
 
                if (obs_text_output) then
                write(File_aux, '(A,A)') trim(File_pr), "_info"
@@ -660,11 +658,9 @@
 
            Character (len=7), parameter  :: File_h5 = "data.h5"
            Character (len=64)            :: filename, groupname
-#if defined TEMPERING
            INTEGER        :: igroup
 
            igroup           = comm_world_rank()/comm_size(Group_Comm)
-#endif
            Obs%Obs_vec  = Obs%Obs_vec /dble(Obs%N)
            Obs%Ave_sign = Obs%Ave_sign/dble(Obs%N)
            write(File_pr, '(A,A)') trim(Obs%File_Vec), "_scal"
@@ -677,10 +673,10 @@
 
            if (is_root(Group_Comm)) then
 
-#if defined TEMPERING
+              If (tempering_enabled) then
               write(File_pr,'(A,I0,A,A,A)') "Temp_",igroup,"/",trim(Obs%File_Vec), "_scal"
               write(filename ,'(A,I0,A,A)') "Temp_",igroup,"/",trim(File_h5)
-#endif
+              endif
 
               if (obs_text_output) then
               write(File_aux, '(A,A)') trim(File_pr), "_info"

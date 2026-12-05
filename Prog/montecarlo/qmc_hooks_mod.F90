@@ -31,19 +31,15 @@
 
 !--------------------------------------------------------------------
 !> @brief
-!> No-op-when-not-built wrappers for the calls that main.F90 used to guard with #if.
+!> No-op-when-not-built wrappers for the GPU calls that main.F90 used to guard with #if.
 !>
 !> @details
 !> One wrapper per guarded call, same order and arguments as before, so that main.F90 keeps every call and
-!> has no #if. Tempering_* are empty without TEMPERING, Device_* are empty without ALF_GPU. In the final form
-!> the Tempering_* wrappers belong to Global_mod and the Device_* ones to the GPU adapter (ADR 0007).
+!> has no #if. Device_* are empty without ALF_GPU. In the final form they belong to the GPU adapter (ADR 0007).
+!> The tempering steps are in tempering_mod.
 !--------------------------------------------------------------------
 module qmc_hooks_mod
 
-#if defined(TEMPERING)
-  Use QMC_runtime_var, only: get_N_exchange_steps, get_N_Tempering_frequency, get_Tempering_calc_det
-  Use Global_mod, only: Exchange_Step, Global_Tempering_init_obs, Global_Tempering_Pr
-#endif
 #ifdef ALF_GPU
   Use QMC_runtime_var, only: get_sequential, get_Sequential_MALA, get_Global_tau_MALA_moves, get_N_Global_tau_MALA
   Use qmc_setup_mod, only: Setup_gpu, Setup_gpu_stack
@@ -57,40 +53,10 @@ module qmc_hooks_mod
 
   Implicit none
   private
-  public :: Tempering_init_obs, Tempering_exchange, Tempering_print, &
-       &    Device_setup, Device_upload, Device_load, Device_store, Device_to_host, Device_from_host, &
+  public :: Device_setup, Device_upload, Device_load, Device_store, Device_to_host, Device_from_host, &
        &    Device_host_sweep, Device_obs_flush
 
 contains
-
-  !> @brief Sets the tempering acceptance to zero (TEMPERING only).
-  Subroutine Tempering_init_obs()
-#if defined(TEMPERING)
-    Call Global_Tempering_init_obs
-#endif
-  end Subroutine Tempering_init_obs
-
-  !> @brief Writes the tempering acceptance of the bin (TEMPERING without PARALLEL_PARAMS only).
-  Subroutine Tempering_print()
-#if defined(TEMPERING) && !defined(PARALLEL_PARAMS)
-    Call Global_Tempering_Pr
-#endif
-  end Subroutine Tempering_print
-
-  !> @brief Every N_Tempering_frequency sweeps: exchange configurations between parameter sets
-  !> (TEMPERING without PARALLEL_PARAMS only).
-  Subroutine Tempering_exchange(walker, NSW)
-    Type (qmc_walker_t), intent(inout) :: walker
-    Integer, intent(in) :: NSW
-#if defined(TEMPERING) && !defined(PARALLEL_PARAMS)
-    IF (MOD(NSW,get_N_Tempering_frequency()) == 0) then
-       Call Device_to_host(walker)
-       CALL Exchange_Step(walker%Phase,walker%GR,walker%udvr, walker%udvl,walker%Stab_nt, walker%udvst, &
-            &             get_N_exchange_steps(), get_Tempering_calc_det())
-       Call Device_from_host(walker)
-    endif
-#endif
-  end Subroutine Tempering_exchange
 
   !> @brief Device mirror of the model (first walker) or the reason why the GPU path stays inactive.
   Subroutine Device_setup(walkers, iw)

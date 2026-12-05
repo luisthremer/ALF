@@ -63,12 +63,10 @@ Module qmc_setup_mod
        &                     get_NSweep, get_Nt_sequential_end, get_Nt_sequential_start, get_Nwrap, &
        &                     get_Propose_S0, get_sequential, get_Sequential_MALA, &
        &                     get_N_walkers, &
-       &                     get_Tempering_calc_det, set_default_global_tau_sampling, &
+       &                     set_default_global_tau_sampling, &
        &                     set_default_values_measuring_interval, set_N_Global_tau, &
        &                     set_N_Global_tau_MALA, set_Nt_sequential_end, set_Nt_sequential_start
-#if defined(TEMPERING)
-  Use QMC_runtime_var, only: get_N_exchange_steps, get_N_Tempering_frequency
-#endif
+  Use tempering_mod, only: Tempering_write_info, Tempering_warn_langevin, Tempering_langevin_override
   Use runtime_error_mod, only: Terminate_on_error, ERROR_HAMILTONIAN, ERROR_GENERIC
   Use Fields_mod, only: Fields_init
   Use Hop_mod, only: Hop_mod_init, Hop_declare_settings
@@ -76,6 +74,8 @@ Module qmc_setup_mod
   Use lowrank_update_mod, only: Lowrank_init, Lowrank_declare_settings
   Use accel_config_mod, only: Accel_check, Accel_get_str, Accel_get_int, Accel_write_info, Accel_declare_real, ACCEL_STABLE
   Use cgr1_mod, only: Cgr_declare_settings, Cgr_apply_settings
+  Use householder_qr_mod, only: Householder_qr_declare_settings
+  Use stabilisation_mod, only: Stab_declare, Stab_pick
   Use accelerate_mod, only: Accel_init, Accel_declare_slots, Accel_dispatch
   Use debug_config_mod, only: Debug_banner, Debug_check_env, Debug_write_info
   Use set_random, only: Set_Random_number_Generator
@@ -127,6 +127,8 @@ Module qmc_setup_mod
       Call Hop_declare_settings()
       Call Lowrank_declare_settings()
       Call Cgr_declare_settings()
+      Call Householder_qr_declare_settings()   ! stabilisation schemes, then the dispatcher's stab_scheme
+      Call Stab_declare()
       If (mpi_enabled) Call Accel_declare_real('shm_chunk_gb', 0.d0, 0.d0, 1.d6, ACCEL_STABLE)   ! 0: plain Fortran allocation
 #ifdef ALF_GPU
       Call Gpu_declare_settings()
@@ -138,6 +140,7 @@ Module qmc_setup_mod
       Call Accel_declare_slots()
       Call Accel_check()
       Call Accel_dispatch()
+      Call Stab_pick()           ! stops if stab_scheme does not support this build's STAB storage layout
       Call Cgr_apply_settings()
     end Subroutine Setup_accel
 
@@ -310,14 +313,10 @@ Module qmc_setup_mod
          if ( get_Langevin() ) then
               if (is_root(Group_Comm)) then
                   Call check_langevin_schemes_and_variables()
-#if defined(TEMPERING)
-                  if ( get_N_exchange_steps() > 0 ) then
-                      write(output_unit,*) "Langevin mode does not allow tempering updates."
-                      write(output_unit,*) "Overwriting N_exchange_steps to 0."
-                  endif
-#endif
+                  Call Tempering_warn_langevin(output_unit)
               endif
              call apply_Langevin_overrides()
+             Call Tempering_langevin_override()
          endif
          Call Langevin_HMC%make(get_Langevin(), get_HMC() , get_Global_MALA_moves(), get_Delta_t_Langevin_HMC(), get_Max_Force(), get_Leapfrog_Steps())
       else
@@ -558,11 +557,7 @@ Module qmc_setup_mod
 #if defined(QRREF)
          Write(50,*) 'QRREF is defined '
 #endif
-#if defined(TEMPERING) && !defined(PARALLEL_PARAMS)
-         Write(50,*) '# of exchange steps  ', get_N_exchange_steps()
-         Write(50,*) 'Tempering frequency  ', get_N_Tempering_frequency()
-         Write(50,*) 'Tempering Calc_det   ', get_Tempering_calc_det()
-#endif
+         Call Tempering_write_info(50)
          Call Debug_write_info(50)
          Call Accel_write_info(50)
          close(50)

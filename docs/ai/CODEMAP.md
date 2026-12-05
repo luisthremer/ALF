@@ -20,7 +20,8 @@ main.F90
      ├─ Sweep_up   (qmc_sweep_mod): for ntau = 0..Ltrot-1
      │    WRAPGRUP (Wrapgr_mod): hopping wrap, then per vertex n: Op_Wrapup, propose,
      │             Upgrade2 (or Upgrade_lowrank: delayed/submatrix), Op_Wrapup; then global-τ moves
-     │    at stabilisation slices: WRAPUR + Recompute_GR_phase (CGR, precision checks)
+     │    at stabilisation slices: Stabilise (stabilisation_mod: slot of the stab_scheme; householder_qr host variant
+     │             = WRAPUR + storage swap + CGR), then the precision guard and the phase
      │    equal-time measurements (ham%Obser)
      ├─ Sweep_down (qmc_sweep_mod): ntau = Ltrot..1, WRAPGRDO, WRAPUL, time-displaced (TAU_M/Tau_p)
      └─ Langevin / HMC / MALA (qmc_driver_mod), global moves and tempering (Global_mod)
