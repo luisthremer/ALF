@@ -48,6 +48,7 @@ module linalg_hip_mod
   use iso_c_binding, only: c_int, c_int64_t, c_double, c_char, c_null_char, c_ptr, c_loc
   use iso_fortran_env, only: error_unit
   use omp_lib, only: omp_get_default_device, omp_get_num_devices, omp_target_is_present
+  use device_memory_mod, only: Sync_to_host_r, Sync_to_device_i
   use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
   use alf_hipk_mod, only: hk_copyz, hk_ident, hk_colnorms, hk_permute_cols
   use accel_config_mod, only: Accel_declare_flag, Accel_get_log, ACCEL_STABLE
@@ -255,7 +256,7 @@ contains
     integer(kind=8) :: bits
     call ensure_dnrm(n)
     call hk_colnorms(m, n, a, lda, dnrm)
-    !$omp target update from(dnrm(1:n))
+    call Sync_to_host_r('backend, non-finite check', n, dnrm)
     has_nonfinite = .false.
     do j = 1, n
        bits = transfer(dnrm(j), 0_8)
@@ -437,7 +438,7 @@ contains
     call ensure_dnrm(n)
     call hk_colnorms(m, n, a, lda, dnrm)
     ! D->H: n column norms for the host sort
-    !$omp target update from(dnrm(1:n))
+    call Sync_to_host_r('backend, column norms (host sort)', n, dnrm)
     do j = 1, n
        bits = transfer(dnrm(j), 0_8)
        if (iand(bits, int(z'7FF0000000000000', 8)) == int(z'7FF0000000000000', 8)) then
@@ -459,7 +460,7 @@ contains
        ipvt(j+1) = kk
     enddo
     ! H->D: the n-entry permutation
-    !$omp target update to(ipvt(1:n))
+    call Sync_to_device_i('backend, pivot order', n, ipvt)
     call hk_permute_cols(m, n, a, lda, ipvt)
     call lh_zgeqrf(m, n, a, lda, tau, info)
   end subroutine lh_zqrpp

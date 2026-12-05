@@ -87,7 +87,8 @@ Module qmc_setup_mod
   Use iso8601_datetime_mod, only: iso8601_datetime
   Use iso_fortran_env, only: output_unit, error_unit
 #ifdef ALF_GPU
-  Use gpu_state_mod, only: gpu_state_setup, gpu_state_finalize, gpu_active, nsigma_d, Gpu_declare_settings
+  Use device_memory_mod, only: nsigma_d, Sync_to_device
+  Use gpu_state_mod, only: gpu_state_setup, gpu_state_finalize, gpu_active, Gpu_declare_settings
   Use gpu_wrap_mod, only: gpu_wrap_hook, Wrap_declare_settings
   Use gpu_lowrank_mod, only: gpu_lr_finalize, Gpu_lr_declare_settings
   Use gpu_vxb_mod, only: Vxb_declare_settings
@@ -401,7 +402,7 @@ Module qmc_setup_mod
       ! fields of the active walker (gpu_state_setup copied those of walker 1; with N_walkers > 1 every walker has its own)
       If (gpu_active) then
          nsigma_d = nsigma%f
-         !$omp target update to(nsigma_d)
+         call Sync_to_device('fields, upload of the walker', size(nsigma_d), nsigma_d)
       Endif
       If (gpu_stab_on) then
          ! H->D of udvst, udvl, udvr: built on the host once per run (Walker_init_stack, Walker_init_GR), the sweeps then keep them on the device;

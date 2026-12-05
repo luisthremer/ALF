@@ -72,8 +72,11 @@ Module gpu_vxb_mod
   Use linalg_mod, only: la_zgemm
   Use lowrank_update_mod, only: Lowrank_device_auto_std
   Use accel_config_mod, only: Accel_declare_flag, Accel_declare_number, Accel_get_int, Accel_get_log, ACCEL_EXPERIMENTAL
-  Use gpu_state_mod, only: g_d, gpu_env_get, gpu_env_is, info_line, nsigma_d, upd_cnt, V_E, V_exp, V_g, V_M, V_meta, &
-       & V_NMAX, V_P, V_phi4, V_type, V_U
+  Use device_memory_mod, only: Dev_map_vxblock, Dev_unmap_vxblock, g_d, nsigma_d, V_E, V_exp, V_g, V_M, V_meta, V_NMAX, V_P, &
+       &                       V_phi4, V_type, V_U, vrk, vn, vact, vacc, vpl, vex, vhs, vrw, bv, bS, bsz, ph_d, kcd, Gs, Bm, &
+       &                       KA, CT, RT, TC, BR, pv, WM, WI, Sync_to_device, Sync_to_host, Sync_to_device_r, &
+       &                       Sync_to_device_i, Sync_to_host_i
+  Use gpu_state_mod, only: gpu_env_get, gpu_env_is, info_line, upd_cnt
   Use gpu_wrap_mod, only: nd_factors, nd_work
   Use omp_lib, only: omp_get_thread_num, omp_get_num_threads
 #if !defined(ALF_LA_HIP)
@@ -102,7 +105,6 @@ Module gpu_vxb_mod
   Character (len=64), Save :: nat_note = ''
   Integer, Save :: MB = 64, NTH = 256, nvmax = 0, nfl = 0, NW = 1, DBG = 0
   Logical, Save :: nat = .false.              ! P2.13: native CUDA / SYCL block kernel (alf_vxb_body.h) instead of k_vertices
-  Integer, Allocatable, Target, Save :: vrk(:) ! update rank N_non_zero of each vertex of the pass (native kernel)
 #ifdef VXB_NATIVE
   Type (c_ptr), Save :: np(18)                ! device addresses of the arrays of the native kernel (set at the first block)
 #endif
@@ -111,21 +113,11 @@ Module gpu_vxb_mod
   Integer(int64), Save :: n_pass = 0, n_blk = 0
 
   ! per pass (host + device): vertex n, active flag, accept flag, local slots of P(1:N) per flavour
-  Integer, Allocatable, Target, Save :: vn(:), vact(:), vacc(:), vpl(:,:,:)
   ! exp(Z1 E_m) (1:RMAX) and exp(Z1 alpha) (RMAX+1) per flavour; new field; Gama new, Gama old, S0, T0 ratio, acceptance draw
-  Complex (Kind=Kind(0.d0)), Allocatable, Target, Save :: vex(:,:,:), vhs(:)
-  Real    (Kind=Kind(0.d0)), Allocatable, Target, Save :: vrw(:,:)
   ! blocks: first / last vertex (position in the pass), sites
-  Integer, Allocatable, Target, Save :: bv(:,:), bS(:,:), bsz(:)
-  Complex (Kind=Kind(0.d0)), Allocatable, Target, Save :: ph_d(:)
-  Integer, Allocatable, Save :: kcd(:)        ! pending columns per flavour at the end of the block kernel (device)
   ! wrap matrices of the pass (device only): WM(:,:,1,k,fl,v) = E (rows), WM(:,:,2,k,fl,v) = F (columns) of slot k = 1 (wrap
   ! before the update), 2 (after, rejected), 3 (after, accepted); WI(1:3,k,fl,v) = N, kind (0 none, 1 dense, 2 diagonal), columns first
-  Complex (Kind=Kind(0.d0)), Allocatable, Target, Save :: WM(:,:,:,:,:,:)
-  Integer, Allocatable, Target, Save :: WI(:,:,:,:)
   ! device work (per flavour index fl = 1..N_FL_eff)
-  Complex (Kind=Kind(0.d0)), Allocatable, Target, Save :: Gs(:,:,:), Bm(:,:,:), KA(:,:,:), CT(:,:,:), RT(:,:,:), TC(:,:,:), BR(:,:,:)
-  Complex (Kind=Kind(0.d0)), Allocatable, Save :: pv(:,:,:,:)    ! (MB, MB, 4, nfl): pending columns X, Y, AP, BP of the block
   ! host scratch
   Type (Fields), Save :: fnew
   Logical, Save :: fnew_made = .false.
@@ -196,27 +188,22 @@ Contains
     allocate(vn(nvmax), vact(nvmax), vacc(nvmax), vpl(V_NMAX,nfl,nvmax), vex(RMAX+1,nfl,nvmax), vhs(nvmax), vrw(5,nvmax))
     allocate(bv(2,nvmax), bS(MB,nvmax), bsz(nvmax), ph_d(1), slot(Ndim), vrk(nvmax))
     vrk = 0
-    !$omp target enter data map(to: vrk)
     vn = 0; vact = 0; vacc = 0; vpl = 1; vex = (0.d0,0.d0); vhs = (0.d0,0.d0); vrw = 0.d0
     bv = 1; bS = 1; bsz = 0; ph_d = (1.d0,0.d0); slot = 0
     allocate(Gs(MB,MB,nfl), Bm(MB,MB,nfl), KA(MB,2*MB,nfl), CT(Ndim,MB,nfl), RT(MB,Ndim,nfl), TC(Ndim,2*MB,nfl), &
          & BR(MB,Ndim,nfl), pv(MB,MB,4,nfl))
     Gs = (0.d0,0.d0); Bm = Gs(1,1,1); KA = Gs(1,1,1); CT = Gs(1,1,1); RT = Gs(1,1,1); TC = Gs(1,1,1); BR = Gs(1,1,1)
     pv = Gs(1,1,1)
-    !$omp target enter data map(to: vn, vact, vacc, vpl, vex, vhs, vrw, bv, bS, bsz, ph_d)
-    !$omp target enter data map(to: Gs, Bm, KA, CT, RT, TC, BR, pv)
     allocate(WM(NW,NW,2,3,nfl,nvmax), WI(3,3,nfl,nvmax))
-    !$omp target enter data map(alloc: WM, WI)
     allocate(kcd(2)); kcd = 0
-    !$omp target enter data map(to: kcd)
+    call Dev_map_vxblock()
   end subroutine vxb_alloc
 
 !> @brief Frees the device arrays of the vertex-block pass (no-op if never allocated).
   Subroutine gpu_vxb_finalize()
     Implicit none
     if (.not. allocated(vn)) return
-    !$omp target exit data map(delete: vn, vact, vacc, vpl, vex, vhs, vrw, bv, bS, bsz, ph_d)
-    !$omp target exit data map(delete: Gs, Bm, KA, CT, RT, TC, BR, pv, WM, WI, kcd, vrk)
+    call Dev_unmap_vxblock()
     deallocate(vn, vact, vacc, vpl, vex, vhs, vrw, bv, bS, bsz, ph_d, slot, Gs, Bm, KA, CT, RT, TC, BR, pv, WM, WI, kcd, vrk)
     vstate = -1
     np_set = .false.
@@ -328,8 +315,18 @@ Contains
     enddo
     bsz(nb) = m
     ph_d(1) = PHASE
-    !$omp target update to(vn(1:nv), vact(1:nv), vacc(1:nv), vpl(:,:,1:nv), vex(:,:,1:nv), vhs(1:nv), vrw(:,1:nv), vrk(1:nv))
-    !$omp target update to(bv(:,1:nb), bS(:,1:nb), bsz(1:nb), ph_d)
+    call Sync_to_device_i('vertex-block pass data', nv, vn(1))
+    call Sync_to_device_i('vertex-block pass data', nv, vact(1))
+    call Sync_to_device_i('vertex-block pass data', nv, vacc(1))
+    call Sync_to_device_i('vertex-block pass data', size(vpl,1)*size(vpl,2)*nv, vpl(1,1,1))
+    call Sync_to_device('vertex-block pass data', size(vex,1)*size(vex,2)*nv, vex(1,1,1))
+    call Sync_to_device('vertex-block pass data', nv, vhs(1))
+    call Sync_to_device_r('vertex-block pass data', size(vrw,1)*nv, vrw(1,1))
+    call Sync_to_device_i('vertex-block pass data', nv, vrk(1))
+    call Sync_to_device_i('vertex-block pass data', size(bv,1)*nb, bv(1,1))
+    call Sync_to_device_i('vertex-block pass data', size(bS,1)*nb, bS(1,1))
+    call Sync_to_device_i('vertex-block pass data', nb, bsz(1))
+    call Sync_to_device('vertex-block pass data', size(ph_d), ph_d)
     call up_sync_toc(UP_VX_HOST)
 
     ! ---- device: the wrap matrices of all vertices (one launch), then one kernel and one flush per block ----
@@ -343,7 +340,8 @@ Contains
 
     ! ---- host: results ----
     call up_tic(UP_VX_RES)
-    !$omp target update from(vacc(1:nv), ph_d)
+    call Sync_to_host_i('vertex-block decisions', nv, vacc(1))
+    call Sync_to_host('vertex-block decisions', size(ph_d), ph_d)
     PHASE = ph_d(1)
     do v = 1, nv
        n = vn(v)

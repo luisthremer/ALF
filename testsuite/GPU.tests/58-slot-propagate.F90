@@ -21,7 +21,8 @@ Program Test_slot_propagate
   Use qmc_setup_mod, only: Setup_model, Setup_fields, Setup_update_schemes, Setup_accel, Setup_gpu, Finalize_gpu
   Use gpu_test_debug_mod, only: Test_debug_from_env, Test_accel_from_env
   Use qmc_walker_mod, only: qmc_walker_t, Walker_layout, Walker_alloc, Walker_dealloc
-  Use gpu_state_mod, only: gpu_active, G_d
+  Use device_memory_mod, only: G_d, Sync_to_device, Sync_to_host
+  Use gpu_state_mod, only: gpu_active
   Use accelerate_mod, only: Propagate_slice, Propagate_slice_pick
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
   Use iso_fortran_env, only: error_unit
@@ -65,9 +66,9 @@ Program Test_slot_propagate
         ! device variant on the device copy
         Call Propagate_slice_pick('openmp_offload')
         G_d = G0
-        !$omp target update to(G_d)
+        Call Sync_to_device('test input', size(G_d), G_d)
         Call Propagate_slice(G_d, Ndim, N_FL, 1, t, dir)
-        !$omp target update from(G_d)
+        Call Sync_to_host('test output', size(G_d), G_d)
         d = rel_diff(G_d, Gh)
         Write(*,'(A,I3,A,I3,A,ES10.3)') ' t =', t, '  dir =', dir, '  device vs host: ', d
         If (.not. (d <= TOL)) Call fail('openmp_offload differs from host')

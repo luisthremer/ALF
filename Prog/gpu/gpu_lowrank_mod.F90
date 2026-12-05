@@ -76,7 +76,12 @@ Module gpu_lowrank_mod
 #if defined(ALF_LA_HIP)
   Use alf_hipk_mod, only: hk_enabled, hk_blk_gather, hk_blk_scale, hk_sub_flush_gather, hk_dly_gpp, hk_dly_wrap
 #endif
-  Use gpu_state_mod, only: g_d, info_line, nsigma_d, scr_c, upd_cnt, v_exp, v_meta, v_type, v_nmax, v_nd
+  Use device_memory_mod, only: Dev_map_lowrank, Dev_map_lowrank_fuse, Dev_map_lowrank_blk, Dev_map_lowrank_gen, &
+       &                       Dev_unmap_lowrank, Dev_unmap_lowrank_blk, Dev_unmap_lowrank_gen, g_d, nsigma_d, scr_c, v_exp, &
+       &                       v_meta, v_type, v_nmax, X_d, Y_d, gbuf, res2, S_d, M_d, slot_d, M_pk, gbd, cbuf, bsd, bS_d, &
+       &                       bsd2, pk_d, gp_d, gb_d, gw_d, gt_d, Sync_to_device, Sync_to_host, Sync_to_host_r, &
+       &                       Sync_to_device_i
+  Use gpu_state_mod, only: info_line, upd_cnt, v_nd
   Use gpu_wrap_mod, only: gpu_Vop_wrap, k_nd_rows
 #if defined(ALF_LA_ONEMKL)
   Use iso_c_binding, only: c_ptr, c_int, c_int64_t, c_intptr_t, c_double, c_loc, c_f_pointer, c_associated, c_null_ptr
@@ -105,18 +110,11 @@ Module gpu_lowrank_mod
 
   ! per flavour (index nf of G_d)
   Integer, Allocatable, Save :: jc(:)                          ! pending columns (delayed) / pending sites k (submatrix)
-  Complex (Kind=Kind(0.d0)), Allocatable, Save :: X_d(:,:,:), Y_d(:,:,:)       ! (Ndim, nd, N_FL) device
-  Complex (Kind=Kind(0.d0)), Allocatable, Save :: gbuf(:)      ! (2*nd+1) gather buffer, device + host
-  Real    (Kind=Kind(0.d0)), Allocatable, Save :: res2(:)      ! (2) single-thread result
   Integer, Allocatable, Save :: S_h(:,:), slot_h(:,:)          ! (nd, N_FL), (Ndim, N_FL) host
-  Integer, Allocatable, Save :: S_d(:)                          ! (nd) device copy of S of one flavour
   Complex (Kind=Kind(0.d0)), Allocatable, Save :: M_h(:,:,:)   ! (nd, nd, N_FL) host
-  Complex (Kind=Kind(0.d0)), Allocatable, Save :: M_d(:,:)     ! (nd, nd) device copy of M of one flavour (flush)
   ! ---- fast path (all flavours in one launch, no host->device transfer per accept) ----
   Logical, Save :: fast = .false., stepped = .false.
   Integer, Save :: gs = 0                                      ! gbuf stride per flavour (2 nd + 1)
-  Integer, Allocatable, Save :: slot_d(:,:)                    ! (Ndim, N_FL) device: site -> position in S (kept by the kernels)
-  Complex (Kind=Kind(0.d0)), Allocatable, Save :: M_pk(:)      ! (nd*nd) device/host packed M of one flavour (flush)
   ! deferred work, applied by the next launch (arguments of the kernel, not transfers)
   Logical, Save :: dfr_wrap = .false.
   Integer, Save :: dfr_n = 0, dfr_t = 0, dfr_rw(2) = 0, dfr_pp(2) = 0, dfr_pk(2) = 0
@@ -129,8 +127,8 @@ Module gpu_lowrank_mod
   ! block mode (submatrix): host copy of the principal block G0(B,B) per flavour
   Logical, Save :: blk_open = .false.
   Integer, Save :: blk_v1 = 0, blk_dv = 1, blk_b = 0, blk_cnt = 0, blk_a = 0
-  Complex (Kind=Kind(0.d0)), Allocatable, Save :: Gb(:,:,:), zab_h(:,:,:), gbd(:,:,:), cbuf(:,:)
-  Integer, Allocatable, Save :: bidx(:,:), bs_h(:,:), bsd(:,:), bS_d(:,:)
+  Complex (Kind=Kind(0.d0)), Allocatable, Save :: Gb(:,:,:), zab_h(:,:,:)
+  Integer, Allocatable, Save :: bidx(:,:), bs_h(:,:)
   Complex (Kind=Kind(0.d0)), Allocatable, Save :: W_h(:,:), grow_h(:,:)   ! cached proposal data (nd, N_FL) host, per flavour
   Integer, Allocatable, Save :: prop_p(:), prop_k(:)          ! site and pending count of the cached proposal, per flavour
 #if defined(ALF_LA_ONEMKL)
@@ -157,14 +155,10 @@ Module gpu_lowrank_mod
   Integer, Pointer, Save :: bsnp(:,:) => null(), invp(:,:) => null()
   Integer, Save :: ab_fuse = 0, ab_npk = 0
   Type (c_ptr), Save :: ab_pPk, ab_hpk, ab_hbs, ab_pBsB, ab_pBsCur, pf_pbs   ! two device buffers of the block sites: the prefetch writes the other one
-  Integer, Allocatable, Save :: bsd2(:,:)
-  Complex (Kind=Kind(0.d0)), Allocatable, Save :: pk_d(:)           ! device packed block-end data: cbuf(ldc,2), nsigma(nd), bS(nd,2) as integers
   Complex (Kind=Kind(0.d0)), Pointer, Save :: cbp(:,:) => null(), nsp(:) => null()   ! host-USM views of the packed upload
   Integer, Pointer, Save :: bsp(:,:) => null(), hbsp(:,:) => null()
 #endif
   ! P2.6.1 general vertices (delayed): sites, block and W of one flavour, device + host
-  Integer, Save :: gp_d(V_NMAX) = 0
-  Complex (Kind=Kind(0.d0)), Save :: gb_d(V_NMAX*V_NMAX), gw_d(V_NMAX*V_NMAX), gt_d(V_NMAX*V_NMAX)
   Logical, Save :: gen_mapped = .false.
 
 Contains
@@ -230,14 +224,11 @@ Contains
     if (mode == LR_DELAYED) then
        allocate( X_d(Ndim,nd,N_FL), Y_d(Ndim,nd,N_FL) )
        X_d = cmplx(0.d0,0.d0,kind(0.d0)); Y_d = X_d
-       !$omp target enter data map(alloc: X_d, Y_d)
     else
        allocate( X_d(Ndim,nd,N_FL), Y_d(1,1,1) )     ! X_d holds G0(:,S) in the flush
        X_d = cmplx(0.d0,0.d0,kind(0.d0)); Y_d = X_d(1,1,1)
-       !$omp target enter data map(alloc: X_d)
     endif
-    !$omp target enter data map(alloc: gbuf, res2, S_d, M_d, M_pk)
-    !$omp target enter data map(to: slot_d)
+    call Dev_map_lowrank(mode == LR_DELAYED)
     call fast_check()
     if (mode == LR_DELAYED) then
        write(line,'(A,I0,A,I0,A)') 'GPU delayed update: N_delay = ', nd, ', Ndim = ', Ndim, &
@@ -267,18 +258,14 @@ Contains
        write(line,'(A,I0,A,I0,A,I0,A,I0,A,I0,A,I0,A,I0)') 'GPU low-rank update counts: proposals ', n_prop, ', accepted ', n_acc, &
             & ', fused steps ', n_fused, ', blocks ', n_blocks, ', flushes ', n_flush(3), ' (capacity ', n_flush(1), ', forced ', n_flush(2)
        call info_line(trim(line)//')')
-       !$omp target exit data map(delete: gbuf, res2, S_d, M_d, M_pk, slot_d)
-       !$omp target exit data map(delete: X_d)
-       if (mode == LR_DELAYED) then
-          !$omp target exit data map(delete: Y_d)
-       endif
+       call Dev_unmap_lowrank(mode == LR_DELAYED)
        if (allocated(Gb)) then
-          !$omp target exit data map(delete: bsd, bS_d, gbd, cbuf)
+          call Dev_unmap_lowrank_blk()
           deallocate( Gb, bidx, bs_h, zab_h, bsd, bS_d, gbd, cbuf )
        endif
        deallocate( jc, S_h, slot_h, M_h, W_h, grow_h, prop_p, prop_k, gbuf, res2, S_d, M_d, X_d, Y_d, slot_d, M_pk )
        if (gen_mapped) then
-          !$omp target exit data map(delete: gp_d, gb_d, gw_d, gt_d)
+          call Dev_unmap_lowrank_gen()
           gen_mapped = .false.
        endif
     endif
@@ -348,7 +335,7 @@ Contains
   Subroutine gen_map()
     Implicit none
     if (gen_mapped) return
-    !$omp target enter data map(to: gp_d, gb_d, gw_d, gt_d)
+    call Dev_map_lowrank_gen()
     gen_mapped = .true.
   end subroutine gen_map
 
@@ -359,9 +346,9 @@ Contains
     Complex (Kind=Kind(0.d0)), intent(out) :: gb(r,r)
     call gen_map()
     gp_d(1:r) = Op_V(n,nf)%P(1:r)
-    !$omp target update to(gp_d(1:r))
+    call Sync_to_device_i('vertex sites (delayed)', r, gp_d(1))
     call k_gen_block(G_d(1,1,nf), X_d(1,1,nf), Y_d(1,1,nf), Ndim, nd, jc(nf), r, gp_d, gb_d)
-    !$omp target update from(gb_d(1:r*r))
+    call Sync_to_host('vertex block of G (delayed)', (r*r), gb_d(1))
     gb = reshape(gb_d(1:r*r), (/r, r/))
     upd_cnt(5) = upd_cnt(5) + 1
     n_prop = n_prop + 1
@@ -398,7 +385,9 @@ Contains
     gp_d(1:r) = Op_V(n,nf)%P(1:r)
     gw_d(1:r*r) = xm(1:r*r)
     gt_d(1:r*r) = tm(1:r*r)
-    !$omp target update to(gp_d(1:r), gw_d(1:r*r), gt_d(1:r*r))
+    call Sync_to_device_i('vertex accept factors (delayed)', r, gp_d(1))
+    call Sync_to_device('vertex accept factors (delayed)', (r*r), gw_d(1))
+    call Sync_to_device('vertex accept factors (delayed)', (r*r), gt_d(1))
     call k_gen_accept(G_d(1,1,nf), X_d(1,1,nf), Y_d(1,1,nf), Ndim, nd, jc(nf), r, gp_d, gw_d, gt_d)
     jc(nf) = jc(nf) + r
     n_acc = n_acc + 1
@@ -618,11 +607,11 @@ Contains
     else
        ! S, M (packed k x k) to the device, gather C = G0(:,S), Qt = E_S - G0(S,:)^T, Y = Qt M^T, G0 -= C Y^T
        S_d(1:k) = S_h(1:k,nf)
-       !$omp target update to(S_d(1:k))
+       call Sync_to_device_i('low-rank sites S', k, S_d(1))
        do m = 1, k
           M_pk((m-1)*k+1:m*k) = M_h(1:k,m,nf)
        enddo
-       !$omp target update to(M_pk(1:k*k))
+       call Sync_to_device('low-rank matrix M', (k*k), M_pk(1))
        call k_sub_flush_gather(G_d(1,1,nf), Ndim, Ndim, S_d, k, nf, X_d(1,1,nf), scr_c(1,1,1), slot_d, size(slot_d,2))
        call la_zgemm('N', 'T', Ndim, k, k, cone, scr_c(1,1,1), Ndim, M_pk, k, czero, scr_c(1,1,2), Ndim)
        call la_zgemm('N', 'T', Ndim, Ndim, k, cmone, X_d(1,1,nf), Ndim, scr_c(1,1,2), Ndim, cone, G_d(1,1,nf), Ndim)
@@ -726,7 +715,7 @@ Contains
     else
        if (mode == LR_DELAYED) then
           call k_dly_gpp(G_d(1,1,nf), X_d(1,1,nf), Y_d(1,1,nf), Ndim, jc(nf), p, res2)
-          !$omp target update from(res2)
+          call Sync_to_host_r('low-rank ratio', size(res2), res2)
           upd_cnt(5) = upd_cnt(5) + 1
           gpp = cmplx(res2(1), res2(2), kind(0.d0))
           return
@@ -734,11 +723,11 @@ Contains
        k = jc(nf)
        S_d(1:k) = S_h(1:k,nf)
        if (k > 0) then
-          !$omp target update to(S_d(1:k))
+          call Sync_to_device_i('low-rank sites S', k, S_d(1))
        endif
        call k_sub_gather(G_d(1,1,nf), Ndim, S_d, k, nd, p, gbuf)
        upd_cnt(5) = upd_cnt(5) + 1
-       !$omp target update from(gbuf(1:2*nd+1))
+       call Sync_to_host('low-rank gather of G', (2*nd+1), gbuf(1))
     endif
     ! submatrix: G(p,p) = G0(p,p) - G0(p,S) W,  W = M (J - G0(S,p))   (host, O(k^2))
     k = jc(nf)
@@ -926,7 +915,7 @@ Contains
           if (fl == 1 .and. j == 1 .and. dn > 0) nsig(dn,dt) = cmplx(dvr, dvi, kind(0.d0))
        enddo
     enddo
-    !$omp target update from(gb(1:nfl*gs_))
+    call Sync_to_host('low-rank gather of G', (nfl*gs_), gb(1))
   end subroutine k_sub_up
 
 !> DOWN, submatrix: deferred wrap of site rw (factors za_w, zb_w), gather at site pn of the wrapped G, deferred field / slot work.
@@ -1000,7 +989,7 @@ Contains
           if (fl == 1 .and. j == 1 .and. dn > 0) nsig(dn,dt) = cmplx(dvr, dvi, kind(0.d0))
        enddo
     enddo
-    !$omp target update from(gb(1:nfl*gs_))
+    call Sync_to_host('low-rank gather of G', (nfl*gs_), gb(1))
   end subroutine k_sub_down
 
 !> apply the deferred work only (sync): wrap of rw, slot pad, field write
@@ -1082,7 +1071,7 @@ Contains
           if (fl == 1 .and. j == 1 .and. dn > 0) nsigma_d(dn,dt) = cmplx(dvr, dvi, kind(0.d0))
        enddo
     enddo
-    !$omp target update from(gbuf(1:(nfl-1)*gs_+1))
+    call Sync_to_host('low-rank gather of G', ((nfl-1)*gs_+1), gbuf(1))
   end subroutine k_dly_up
 
 !> DOWN, delayed: deferred wrap of rw, G(pn,pn) of G0 + pending, deferred field write
@@ -1126,7 +1115,7 @@ Contains
           if (fl == 1 .and. j == 1 .and. dn > 0) nsigma_d(dn,dt) = cmplx(dvr, dvi, kind(0.d0))
        enddo
     enddo
-    !$omp target update from(gbuf(1:(nfl-1)*gs_+1))
+    call Sync_to_host('low-rank gather of G', ((nfl-1)*gs_+1), gbuf(1))
   end subroutine k_dly_down
 
 !> apply deferred work, delayed: wrap of rw (G0, X, Y rows), field write
@@ -1486,10 +1475,9 @@ Contains
     if (ab_fuse > 0) then
        ab_npk = 2*size(cbuf,1) + 3*nd + Ndim/2 + 1
        allocate(pk_d(ab_npk))
-       !$omp target enter data map(alloc: pk_d)
-       ab_pPk = devz(pk_d)
        allocate(bsd2(nd,2)); bsd2 = 0
-       !$omp target enter data map(alloc: bsd2)
+       call Dev_map_lowrank_fuse()
+       ab_pPk = devz(pk_d)
        ab_pBsB = devi(bsd2); ab_pBsCur = ab_pBs; pf_pbs = ab_pBs
        ab_hpk = alfsb_alloc_host(16_c_int64_t*ab_npk)
        ab_hbs = alfsb_alloc_host(16_c_int64_t*nd)
@@ -1519,7 +1507,7 @@ Contains
     allocate( bsd(nd,2), bS_d(nd,2), gbd(nd,nd,2), cbuf(2*nd+nd*nd,2) )
     bidx = 0; bs_h = 0; Gb = czero_c; zab_h = czero_c
     bsd = 0; bS_d = 0; gbd = czero_c; cbuf = czero_c
-    !$omp target enter data map(alloc: bsd, bS_d, gbd, cbuf)
+    call Dev_map_lowrank_blk()
 #if defined(ALF_LA_ONEMKL)
     call ab_setup()
 #endif
@@ -1655,9 +1643,9 @@ Contains
        call ab_drain()      ! the one unavoidable wait of a block: the host needs G0(B,B)
     else
 #endif
-    !$omp target update to(bsd)
+    call Sync_to_device_i('block sites', size(bsd), bsd)
     call k_blk_gather(N_FL_eff, nfm(1), nfm(2), Ndim, b, nd, size(G_d,3), gbd, bsd, G_d)
-    !$omp target update from(gbd)
+    call Sync_to_host('block of G', size(gbd), gbd)
 #if defined(ALF_LA_ONEMKL)
     endif
 #endif
@@ -1715,7 +1703,8 @@ Contains
        call ab_up_z(ab_pCb, cbuf, size(cbuf)); call ab_up_i(ab_pBS2, bS_d, size(bS_d))
     else
 #endif
-    !$omp target update to(cbuf, bS_d)
+    call Sync_to_device('block end data', size(cbuf), cbuf)
+    call Sync_to_device_i('block end data', size(bS_d), bS_d)
 #if defined(ALF_LA_ONEMKL)
     endif
 #endif
@@ -1750,7 +1739,7 @@ Contains
        ab_pending = .true.          ! drained by the next blk_begin, or by the flush / sync entry points at the end of the slice
     else
 #endif
-    !$omp target update to(nsigma_d(vmin:vmax,t))
+    call Sync_to_device('fields, after the block', (vmax)-(vmin)+1, nsigma_d(vmin,t))
 #if defined(ALF_LA_ONEMKL)
     endif
 #endif
