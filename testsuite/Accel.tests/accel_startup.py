@@ -118,6 +118,11 @@ GPU_CASES = [
      r"propagate_slice = host needs the GPU path off \(gpu_disable = \.true\.\)"),
     ("propagate-host-gpu-off", ACCEL, '&ACCEL\ngpu_disable = .true.\npropagate_slice = "host"\n/\n', "run",
      r"(?s)GPU INFO.*propagate_slice\s*= host\s+\(file\)"),
+    # example experimental variant of the experiment protocol (ticket #32): not selectable without permission
+    ("propagate-noop-experimental", ACCEL, '&ACCEL\ngpu_disable = .true.\npropagate_slice = "noop"\n/\n', "stop",
+     r"propagate_slice = noop is experimental; set allow_experimental = \.true\. in the acceleration file"),
+    ("propagate-noop-allowed", ACCEL, '&ACCEL\nallow_experimental = .true.\ngpu_disable = .true.\npropagate_slice = "noop"\n/\n',
+     "run", r"(?s)GPU INFO.*propagate_slice\s*= noop\s+\(file\)\s+experimental"),
 ]
 # ... and of a build without GPU
 CPU_CASES = [
@@ -125,6 +130,10 @@ CPU_CASES = [
     ("cpu-propagate-default", None, None, "run", r"(?s)GPU INFO.*propagate_slice\s*= host\s+\(untuned default\)"),
     ("cpu-no-offload-variant", ACCEL, '&ACCEL\npropagate_slice = "openmp_offload"\n/\n', "stop",
      r'propagate_slice = "openmp_offload" is not a variant; choose one of: host'),
+    ("cpu-propagate-noop-experimental", ACCEL, '&ACCEL\npropagate_slice = "noop"\n/\n', "stop",
+     r"propagate_slice = noop is experimental; set allow_experimental = \.true\. in the acceleration file"),
+    ("cpu-propagate-noop-allowed", ACCEL, '&ACCEL\nallow_experimental = .true.\npropagate_slice = "noop"\n/\n', "run",
+     r"(?s)GPU INFO.*propagate_slice\s*= noop\s+\(file\)\s+experimental"),
 ]
 
 SHORT = {"NSweep": "2", "NBin": "1", "Ltau": "0"}
