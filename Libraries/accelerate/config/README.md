@@ -5,6 +5,8 @@ How a run is computed (ADR 0004): the acceleration settings, their declarations 
 | File | Content |
 |---|---|
 | `accel_config_mod.F90` | declarations (`Accel_declare_slot/_variant/_int`), the acceleration-file reader (`Accel_read_file`, `Accel_load`), the start-up checks (`Accel_check`), the values (`Accel_get_str/_int`), the GPU INFO box (`Accel_write_info`) |
+| `debug_config_mod.F90` | the debug namelist (`Debug_read_file`, `Debug_load`, `Debug_get/_is`), `Debug_build`, the red banner and info box (`Debug_banner`, `Debug_write_info`), the check for environment switches that moved there (`Debug_check_env`) |
+| `config_text_mod.F90` | text helpers shared by the two readers (lower case, comment stripping, unquoting) |
 
 ## The acceleration file
 
@@ -22,6 +24,25 @@ Ready-made files per machine (machine files) sit next to the job scripts in `Scr
 (`Accel_<machine>`). The run stops at start-up on an unknown name, a value of the wrong type or out of range, a
 setting the chosen variant does not use, a name set twice, and an experimental variant without
 `allow_experimental = .true.`. Tests: `testsuite/Accel.tests/` (ctest `accel-startup`, `accel-config-*`).
+
+## The debug namelist
+
+Fault injection, self-tests, traces and profiling (ADR 0004, ticket #17). Named in `parameters` by `Debug_file` in `&VAR_QMC`
+(same rules as `Accel_file`), read only by a **debug build** (`source configure.sh ... DEBUG`, macro `ALF_DEBUG`, `make clean`
+when switching). A debug build prints a red `DEBUG BUILD` banner in the terminal and a box in the info file listing the
+settings; any other build stops on a `Debug_file` ("this is not a debug build"), so a debug namelist is never ignored. Format:
+
+```
+&DEBUG
+gpu_fault = "upd"      ! names: see `key_name` in debug_config_mod.F90 and Scripts_and_Parameters_files/Debug_default
+replay    = "record"
+/
+```
+The environment variables that these settings replaced (`ALF_REPLAY`, `ALF_GPU_FAULT*`, `ALF_GPU_SELFTEST`, `ALF_CGR_FAULT`,
+`ALF_CGR_LU=2`, ...) stop the run in every build with a pointer to the new name; `ALF_GPU_DEBUG` is removed (the debug build
+replaces it). A debug switch is read with `Debug_get/Debug_is('<name>', ...)`; to add one, add its name to the tables of
+`debug_config_mod.F90` (and a line to `Debug_default`). Tests: `accel_startup.py` (cases `debug-*`, `env-*`), the debug-only
+tests of the GPU, CGR-phase and replay harnesses (CI job `debug_build`).
 
 ## Adding a setting
 

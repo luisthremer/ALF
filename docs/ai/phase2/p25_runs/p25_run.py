@@ -12,7 +12,7 @@ The column 'expect' is what GPU_FEATURES.md predicted; MISMATCH marks a predicti
 Usage: p25_run.py --exe ALF.out --start Scripts_and_Parameters_files/Start --work DIR [--mpi N] [--only label,label] cases.py
 cases.py defines CASES = [(label, {namelist key: value}, expect, {env}, note)]; expect = "works" | "refused" | "refused:<text>" | "stops".
 """
-import argparse, importlib.util, os, re, shutil, subprocess, sys, time
+import argparse, glob, importlib.util, os, re, shutil, subprocess, sys, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "..", "..", "..", "testsuite", "GPU.tests"))
@@ -58,10 +58,14 @@ def edit_parameters(path, edits):
             sys.exit("cannot set %s" % key)
     open(path, "w").write(t)
 
+DEBUG_BUILD = False   # --debug-build: the binary reads the debug namelist (ticket #17); debug switches of the cases go there
+
 def prepare(d, start, edits, groups=0):
     if os.path.exists(d):
         shutil.rmtree(d)
     os.makedirs(d)
+    if DEBUG_BUILD:
+        edits = dict(edits, Debug_file='"debug"')
     for f in ("parameters", "seeds"):
         shutil.copy(os.path.join(start, f), os.path.join(d, f))
     edit_parameters(os.path.join(d, "parameters"), edits)
@@ -72,6 +76,9 @@ def prepare(d, start, edits, groups=0):
         edit_parameters(os.path.join(d, "Temp_%d" % k, "parameters"), {tk: "%.1fd0" % (1.0 + 0.5 * k)} if tk else {"ham_U": "%.1fd0" % (4.0 - 0.5 * k)})
         if groups:
             edit_parameters(os.path.join(d, "parameters"), {"mpi_per_parameter_set": "1"})
+    if DEBUG_BUILD:
+        for t in [d] + [os.path.join(d, "Temp_%d" % k) for k in range(groups)]:
+            open(os.path.join(t, "debug"), "w").write("&DEBUG\n/\n")
 
 def subdirs(d, groups):
     return [os.path.join(d, "Temp_%d" % k) for k in range(groups)] if groups else [d]
@@ -80,6 +87,12 @@ def run(exe, d, env_extra, mpi, timeout):
     env = dict(os.environ, OMP_NUM_THREADS="1")
     for k in [k for k in env if k.startswith("ALF_GPU_") or k.startswith("ALF_LA_TEST_")]:
         del env[k]
+    text, env_extra = e2e.debug_namelist(env_extra)       # debug switches (ALF_GPU_FAULT, ...) go to the debug namelist
+    if DEBUG_BUILD:
+        for t in [d] + sorted(glob.glob(os.path.join(d, "Temp_*"))):
+            open(os.path.join(t, "debug"), "w").write(text)
+    elif text != "&DEBUG\n/\n":
+        sys.exit("a debug switch needs a debug build (--debug-build)")
     env.update(env_extra)
     cmd = (os.environ.get("P25_MPIRUN", "mpirun --oversubscribe").split() + ["-np", str(mpi)] if mpi else []) + [exe]   # P25_MPIRUN: e.g. "mpiexec" (Intel MPI)
     t0 = time.time()
@@ -100,9 +113,12 @@ def gpu_lines(d):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--exe", required=True); ap.add_argument("--start", required=True); ap.add_argument("--work", required=True)
-    ap.add_argument("--mpi", type=int, default=0); ap.add_argument("--build", default="serial", help="label of the build in the first column"); ap.add_argument("--groups", type=int, default=0, help="PARALLEL_PARAMS/TEMPERING layout: Temp_0..Temp_<n-1> with ham_U = 4 - 0.5 k"); ap.add_argument("--restart", action="store_true", help="after the first run copy confout_* to confin_* and run again"); ap.add_argument("--cpu", action="store_true", help="CPU column: GPU=none binary, one run per case (no GPU path to compare); works = exit 0, stops = exit != 0"); ap.add_argument("--only", default=""); ap.add_argument("--timeout", type=int, default=900)
+    ap.add_argument("--mpi", type=int, default=0); ap.add_argument("--build", default="serial", help="label of the build in the first column"); ap.add_argument("--groups", type=int, default=0, help="PARALLEL_PARAMS/TEMPERING layout: Temp_0..Temp_<n-1> with ham_U = 4 - 0.5 k"); ap.add_argument("--restart", action="store_true", help="after the first run copy confout_* to confin_* and run again"); ap.add_argument("--cpu", action="store_true", help="CPU column: GPU=none binary, one run per case (no GPU path to compare); works = exit 0, stops = exit != 0"); ap.add_argument("--only", default=""); ap.add_argument("--timeout", type=int, default=900); ap.add_argument("--debug-build", action="store_true", help="debug build (configure.sh DEBUG): debug switches go to the debug namelist")
     ap.add_argument("cases")
     a = ap.parse_args()
+    global DEBUG_BUILD
+    DEBUG_BUILD = a.debug_build
+    e2e.DEBUG_BUILD = a.debug_build
     spec = importlib.util.spec_from_file_location("cases", a.cases); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
     only = [x for x in a.only.split(",") if x]
     os.makedirs(a.work, exist_ok=True)

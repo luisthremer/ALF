@@ -41,6 +41,7 @@ module accel_config_mod
 
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC, ERROR_FILE_NOT_FOUND
   Use iso_fortran_env, only: error_unit
+  Use config_text_mod, only: lower, strip_comment, unquote
 #ifdef ALF_GPU
   Use omp_lib, only: omp_get_num_devices, omp_get_default_device
 #endif
@@ -429,54 +430,6 @@ contains
     Character (len=*), intent(in) :: item, list
     in_list = index(', '//trim(list)//',', ', '//trim(item)//',') > 0
   end Function in_list
-
-  Function lower(s) result(r)
-    Character (len=*), intent(in) :: s
-    Character (len=len(s)) :: r
-    Integer :: k
-    r = s
-    Do k = 1, len(s)
-       If (r(k:k) >= 'A' .and. r(k:k) <= 'Z') r(k:k) = achar(iachar(r(k:k)) + 32)
-    Enddo
-    r = adjustl(r)
-  end Function lower
-
-  !> the line without a trailing ! comment (outside quotes) and without a carriage return, left-adjusted
-  Function strip_comment(s) result(r)
-    Character (len=*), intent(in) :: s
-    Character (len=VLEN) :: r
-    Character (len=1) :: q
-    Integer :: k
-    r = s
-    q = ' '
-    Do k = 1, len_trim(r)
-       If (q == ' ') then
-          If (r(k:k) == '"' .or. r(k:k) == "'") then
-             q = r(k:k)
-          Else If (r(k:k) == '!') then
-             r(k:) = ''
-             exit
-          Endif
-       Else If (r(k:k) == q) then
-          q = ' '
-       Endif
-    Enddo
-    Do k = 1, len_trim(r)
-       If (r(k:k) == achar(13) .or. r(k:k) == achar(9)) r(k:k) = ' '
-    Enddo
-    r = adjustl(r)
-  end Function strip_comment
-
-  Function unquote(s) result(r)
-    Character (len=*), intent(in) :: s
-    Character (len=VLEN) :: r
-    Integer :: n
-    r = adjustl(s)
-    n = len_trim(r)
-    If (n >= 2) then
-       If ((r(1:1) == '"' .and. r(n:n) == '"') .or. (r(1:1) == "'" .and. r(n:n) == "'")) r = r(2:n-1)
-    Endif
-  end Function unquote
 
   Function pad(s) result(r)
     Character (len=*), intent(in) :: s

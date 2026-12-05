@@ -6,6 +6,8 @@ SRCS = accel_config_mod.F90 \
 	alf_hdf5_mod.F90 \
 	check_omp_num_threads_mod.F90 \
 	comm_mod.F90 \
+	config_text_mod.F90 \
+	debug_config_mod.F90 \
 	files_mod.F90 \
 	io_adapter_mod.F90 \
 	iso8601_datetime_mod.F90 \
