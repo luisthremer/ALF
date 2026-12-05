@@ -44,7 +44,8 @@
 !>   Measure_eq:  G(:,:,:,w) on slice ntau, sign/phase phase(w), weight (Mc_step_weight: 1, or the Langevin step).
 !>   Measure_tau: GT0, G0T, G00, GTT of the time-displaced pass; nt = time displacement (the label of ObserT),
 !>                t = slice of GTT, t0 = reference slice of G00 (0 in TAU_M, Thtrot+1 in TAU_P). At nt = 0 all four
-!>                are taken at slice t.
+!>                are taken at slice t. with_eq = .true.: also the equal-time measurements on GTT at slice t (Langevin
+!>                and HMC measure equal time in the time-displaced pass; one preparation of GTT serves both).
 !> The arrays are intent(inout): a variant may reconstruct the flavours that are not computed in place (the host
 !> variant does, as the code before the slot did). One slot key (measure) chooses the variant of both entries.
 !> Variants offer themselves with Measure_add (Setup_accel, before Accel_declare_slots); the dispatcher (Accel_dispatch)
@@ -67,9 +68,11 @@ module slot_measure_mod
        complex(kind=kind(0.d0)), intent(in) :: phase(nw)
        real(kind=kind(0.d0)), intent(in) :: weight
      end subroutine measure_eq_if
-     !> Time-displaced measurements of nw walkers at displacement nt (GTT on slice t, G00 on slice t0).
-     subroutine measure_tau_if(GT0, G0T, G00, GTT, n, nfl, nw, phase, nt, t, t0, weight)
+     !> Time-displaced measurements of nw walkers at displacement nt (GTT on slice t, G00 on slice t0); with_eq: also
+     !> the equal-time ones on GTT.
+     subroutine measure_tau_if(GT0, G0T, G00, GTT, n, nfl, nw, phase, nt, t, t0, weight, with_eq)
        integer, intent(in) :: n, nfl, nw, nt, t, t0
+       logical, intent(in) :: with_eq
        complex(kind=kind(0.d0)), intent(inout) :: GT0(n, n, nfl, nw), G0T(n, n, nfl, nw), G00(n, n, nfl, nw), &
             &                                     GTT(n, n, nfl, nw)
        complex(kind=kind(0.d0)), intent(in) :: phase(nw)

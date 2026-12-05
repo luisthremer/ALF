@@ -46,7 +46,7 @@
        Use Operator_mod, only: Op_mmultL, Op_mmultR
        Use Control, only: Control_Precision_tau
        Use Hop_mod, only: Hop_mod_mmthR, Hop_mod_mmthl_m1
-       Use accelerate_mod, only: Measure_eq, Measure_tau
+       Use accelerate_mod, only: Measure_tau
        Use UDV_State_mod, only: UDV_State
        Use Langevin_HMC_mod, only: Langevin_HMC
        use wrapur_mod, only: WRAPUR
@@ -93,6 +93,7 @@
            Complex (Kind=Kind(0.d0))  ::  Z
            Integer  ::  I, J, nf, nf_eff, NT, NT1, NTST, NST
            Real (Kind=Kind(0.d0))  ::  Mc_step_Weight
+           Logical  ::  with_eq
            
            if (.not. allocated(G00)) then
               write(error_unit,*) "TAU_M: work arrays not allocated (call Tau_m_work_alloc)"
@@ -120,7 +121,7 @@
            Enddo
            NT = 0
            ! slot measure (Symm, reconstruction, ham%OBSERT): G00 and GTT on slice 0
-           CALL Measure_tau(GT0, G0T, G00, GTT, Ndim, N_FL, 1, [PHASE], NT, NT, 0, Mc_step_Weight)
+           CALL Measure_tau(GT0, G0T, G00, GTT, Ndim, N_FL, 1, [PHASE], NT, NT, 0, Mc_step_Weight, .false.)
            
            ALLOCATE(udvr(N_FL_eff))
            Z = cmplx(1.d0,0.d0,kind(0.d0))
@@ -147,11 +148,10 @@
                  CALL PROPR   (GTT,NT1)
               endif
               ! slot measure: time displaced (GTT on slice NT1, G00 on slice 0), with Langevin/HMC also equal time on GTT
-              CALL Measure_tau(GT0, G0T, G00, GTT, Ndim, N_FL, 1, [PHASE], NT1, NT1, 0, Mc_step_weight)
-              If (( str_to_upper(Langevin_HMC%get_Update_scheme()) == "LANGEVIN"  &
+              with_eq = ( str_to_upper(Langevin_HMC%get_Update_scheme()) == "LANGEVIN"  &
                    & .or. str_to_upper(Langevin_HMC%get_Update_scheme()) == "HMC" ) &
-                   &  .and. NT1.ge.LOBS_ST .and. NT1.le.LOBS_EN ) &
-                   &  CALL Measure_eq(GTT, Ndim, N_FL, 1, [PHASE], NT1, Mc_step_weight)
+                   &  .and. NT1.ge.LOBS_ST .and. NT1.le.LOBS_EN
+              CALL Measure_tau(GT0, G0T, G00, GTT, Ndim, N_FL, 1, [PHASE], NT1, NT1, 0, Mc_step_weight, with_eq)
               
               IF ( Stab_nt(NST) == NT1 ) THEN
                  !NTST = NT1 - NWRAP

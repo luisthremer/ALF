@@ -7,7 +7,8 @@
 !   recon        Symm = .F., flavour 2 reconstructed from flavour 1 (in place, as before)
 !   symm-recon   Symm = .T. and reconstruction
 ! Equal time: a group of two walkers (own G and phase each), slices 0 and 4. Time displaced: the TAU_M convention
-! (reference slice 0, written as Ltrot at the ends of G0T and GT0) and the TAU_P convention (reference slice t0 = 2), nt = 0 and 3.
+! (reference slice 0, written as Ltrot at the ends of G0T and GT0) and the TAU_P convention (reference slice t0 = 2), nt = 0 and
+! 3 (nt = 3 with the equal-time measurement on GTT of the Langevin/HMC pass, with_eq).
 ! Control (Symm cases): the same reference with the two ends of GT0 swapped must differ (the test sees the slices).
 Module slot_measure_fixture
   Use Hamiltonian_main
@@ -19,8 +20,8 @@ Module slot_measure_fixture
   Integer      :: lognt(MAXLOG), logkind(MAXLOG), nlog = 0
   Type, extends(ham_base) :: fixture_ham
    contains
-     procedure, nopass :: Obser => obs_eq
-     procedure, nopass :: ObserT => obs_tau
+     procedure, nopass :: Obser => log_eq
+     procedure, nopass :: ObserT => log_tau
      procedure, nopass :: GR_reconstruction => rec_eq
      procedure, nopass :: GRT_reconstruction => rec_tau
   end type fixture_ham
@@ -33,22 +34,22 @@ contains
     logkind(nlog) = kind_; lognt(nlog) = nt; logph(nlog) = ph; logw(nlog) = w
   End Subroutine add_log
 
-  Subroutine obs_eq(GR, Phase, Ntau, Mc_step_weight)
+  Subroutine log_eq(GR, Phase, Ntau, Mc_step_weight)
     Complex (dp), intent(in) :: GR(Ndim,Ndim,N_FL), Phase
     Integer, intent(in) :: Ntau
     Real (dp), intent(in) :: Mc_step_weight
     Call add_log(1, Ntau, Phase, Mc_step_weight)
     logm(:,:,:,1,nlog) = GR
     logm(:,:,:,2:4,nlog) = (0.d0, 0.d0)
-  End Subroutine obs_eq
+  End Subroutine log_eq
 
-  Subroutine obs_tau(NT, GT0, G0T, G00, GTT, PHASE, Mc_step_weight)
+  Subroutine log_tau(NT, GT0, G0T, G00, GTT, PHASE, Mc_step_weight)
     Integer, intent(in) :: NT
     Complex (dp), intent(in) :: GT0(Ndim,Ndim,N_FL), G0T(Ndim,Ndim,N_FL), G00(Ndim,Ndim,N_FL), GTT(Ndim,Ndim,N_FL), PHASE
     Real (dp), intent(in) :: Mc_step_weight
     Call add_log(2, NT, PHASE, Mc_step_weight)
     logm(:,:,:,1,nlog) = GT0; logm(:,:,:,2,nlog) = G0T; logm(:,:,:,3,nlog) = G00; logm(:,:,:,4,nlog) = GTT
-  End Subroutine obs_tau
+  End Subroutine log_tau
 
   ! flavour 2 from flavour 1 (Calc_Fl = [T, F]); reads only flavour 1, as the models do
   Subroutine rec_eq(GR)
@@ -163,17 +164,17 @@ Program Test_slot_measure
         T4ref = T4
         nlog = 0
         Do k = 1, 2
-           Call tau_reference(T4ref(:,:,:,k,:), conv, lab, t, ph(k), .false.)
+           Call tau_reference(T4ref(:,:,:,k,:), conv, lab, t, ph(k), .false., lab > 0)
         Enddo
         Call keep_ref()
-        Call Measure_tau(T4(:,:,:,:,1), T4(:,:,:,:,2), T4(:,:,:,:,3), T4(:,:,:,:,4), N, NFL, 2, ph, lab, t, t0, w)
+        Call Measure_tau(T4(:,:,:,:,1), T4(:,:,:,:,2), T4(:,:,:,:,3), T4(:,:,:,:,4), N, NFL, 2, ph, lab, t, t0, w, lab > 0)
         Call compare('time displaced')
         If (any(T4 /= T4ref)) Call fail('time displaced: matrices after the measurement')
         ! control: with Symm, the two ends of GT0 swapped give a different measurement
         If (Symm .and. lab > 0) then
            nlog = 0
            X = T4ref(:,:,:,1,:)
-           Call tau_reference(X, conv, lab, t, ph(1), .true.)
+           Call tau_reference(X, conv, lab, t, ph(1), .true., .false.)
            If (all(logm(:,:,:,:,1) == refm(:,:,:,:,1))) Call fail('control: swapped slices not told apart')
         Endif
      Enddo
@@ -188,12 +189,13 @@ Program Test_slot_measure
 
 contains
 
-  ! The code before the slot: TAU_M (conv 1) / TAU_P (conv 2) for one walker; swap = control with GT0's ends swapped.
-  Subroutine tau_reference(M, conv, lab, t, phase, swap)
+  ! The code before the slot: TAU_M (conv 1) / TAU_P (conv 2) for one walker; swap = control with GT0's ends swapped;
+  ! eq = the equal-time measurement on GTT of the Langevin/HMC pass.
+  Subroutine tau_reference(M, conv, lab, t, phase, swap, eq)
     Complex (dp), intent(inout) :: M(:,:,:,:)          ! (N, N, NFL, [GT0, G0T, G00, GTT])
     Integer, intent(in) :: conv, lab, t
     Complex (dp), intent(in) :: phase
-    Logical, intent(in) :: swap
+    Logical, intent(in) :: swap, eq
     Complex (dp) :: S(N,N,NFL,4)
     Integer :: a, b
     If (Symm) then
@@ -221,6 +223,7 @@ contains
           Call ham%GRT_reconstruction(S(:,:,:,1), S(:,:,:,2))
        endif
        Call ham%ObserT(lab, S(:,:,:,1), S(:,:,:,2), S(:,:,:,3), S(:,:,:,4), phase, w)
+       If (eq) Call ham%Obser(S(:,:,:,4), phase, t, w)
     else
        If (reconstruction_needed) then
           Call ham%GR_reconstruction(M(:,:,:,3))
@@ -228,6 +231,7 @@ contains
           Call ham%GRT_reconstruction(M(:,:,:,1), M(:,:,:,2))
        endif
        Call ham%ObserT(lab, M(:,:,:,1), M(:,:,:,2), M(:,:,:,3), M(:,:,:,4), phase, w)
+       If (eq) Call ham%Obser(M(:,:,:,4), phase, t, w)
     endif
   End Subroutine tau_reference
 

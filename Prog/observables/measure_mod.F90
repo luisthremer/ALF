@@ -87,10 +87,11 @@ contains
     Enddo
   end Subroutine Measure_eq_host
 
-!> @brief Time-displaced measurements of nw walkers at displacement nt, GTT on slice t, G00 on slice t0 (interface
-!> measure_tau_if).
-  Subroutine Measure_tau_host(GT0, G0T, G00, GTT, n, nfl, nw, phase, nt, t, t0, weight)
+!> @brief Time-displaced measurements of nw walkers at displacement nt, GTT on slice t, G00 on slice t0; with_eq: also
+!> ham%Obser on the prepared GTT at slice t (interface measure_tau_if).
+  Subroutine Measure_tau_host(GT0, G0T, G00, GTT, n, nfl, nw, phase, nt, t, t0, weight, with_eq)
     Integer, intent(in) :: n, nfl, nw, nt, t, t0
+    Logical, intent(in) :: with_eq
     Complex (Kind=Kind(0.d0)), intent(inout) :: GT0(n, n, nfl, nw), G0T(n, n, nfl, nw), G00(n, n, nfl, nw), &
          &                                      GTT(n, n, nfl, nw)
     Complex (Kind=Kind(0.d0)), intent(in) :: phase(nw)
@@ -119,6 +120,7 @@ contains
              Call ham%GRT_reconstruction(St(:,:,:,1), St(:,:,:,2))
           endif
           Call ham%ObserT(nt, St(:,:,:,1), St(:,:,:,2), St(:,:,:,3), St(:,:,:,4), phase(w), weight)
+          If (with_eq) Call ham%Obser(St(:,:,:,4), phase(w), t, weight)
        else
           If (reconstruction_needed) then
              Call ham%GR_reconstruction(G00(:,:,:,w))
@@ -126,6 +128,7 @@ contains
              Call ham%GRT_reconstruction(GT0(:,:,:,w), G0T(:,:,:,w))
           endif
           Call ham%ObserT(nt, GT0(:,:,:,w), G0T(:,:,:,w), G00(:,:,:,w), GTT(:,:,:,w), phase(w), weight)
+          If (with_eq) Call ham%Obser(GTT(:,:,:,w), phase(w), t, weight)
        endif
     Enddo
   end Subroutine Measure_tau_host

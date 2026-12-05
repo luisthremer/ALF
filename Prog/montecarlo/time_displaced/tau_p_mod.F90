@@ -117,6 +117,7 @@
 
         Integer :: LQ , I, NF, nf_eff, NT1, NT_ST, NT, NTAU, NTAU1, NCHECK
         Real (Kind=Kind(0.d0)) :: Mc_step_weight
+        Logical :: with_eq
         
         LQ = ndim
 
@@ -179,7 +180,8 @@
         G0TUP = GRUPB
         NTAU   = 0
         ! slot measure (Symm, reconstruction, ham%OBSERT): G00 and GTT on slice Thtrot+1
-        CALL Measure_tau(GT0UP, G0TUP, G00UP, GTTUP, Ndim, N_FL, 1, [PHASE], NTAU, Thtrot + 1, Thtrot + 1, Mc_step_Weight)
+        CALL Measure_tau(GT0UP, G0TUP, G00UP, GTTUP, Ndim, N_FL, 1, [PHASE], NTAU, Thtrot + 1, Thtrot + 1, Mc_step_Weight, &
+             &           .false.)
         NCHECK = 0
         DO NT = THTROT+1, Ltrot-THTROT
            ! UR is on time slice NT
@@ -226,11 +228,11 @@
 
            NTAU1 = NTAU + 1
            ! slot measure: time displaced (GTT on slice NT1, G00 on slice Thtrot+1), with Langevin/HMC also equal time
-           Call Measure_tau(GT0UP, G0TUP, G00UP, GTTUP, Ndim, N_FL, 1, [PHASE], NTAU1, NT1, Thtrot + 1, Mc_step_weight)
-           If (( str_to_upper(Langevin_HMC%get_Update_scheme()) == "LANGEVIN" &
+           with_eq = ( str_to_upper(Langevin_HMC%get_Update_scheme()) == "LANGEVIN" &
                 & .or. str_to_upper(Langevin_HMC%get_Update_scheme()) == "HMC" )&
-                &.and. NT1 .ge. LOBS_ST .and. NT1 .le. LOBS_EN ) &
-                & CALL Measure_eq(GTTUP, Ndim, N_FL, 1, [PHASE], NT1, Mc_step_weight)
+                &.and. NT1 .ge. LOBS_ST .and. NT1 .le. LOBS_EN
+           Call Measure_tau(GT0UP, G0TUP, G00UP, GTTUP, Ndim, N_FL, 1, [PHASE], NTAU1, NT1, Thtrot + 1, Mc_step_weight, &
+                &           with_eq)
 
         ENDDO
 
