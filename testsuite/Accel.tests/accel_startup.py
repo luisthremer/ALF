@@ -56,6 +56,13 @@ CASES = [
      r".*N_delay\s*= 0\s+\(untuned default"),
     ("from-file", ACCEL, '&ACCEL ! comment\n  sequential_scheme = "Delayed",\n  N_delay = 4  ! fixed\n/\n', "run",
      r"(?s)GPU INFO.*Acceleration file\s*: accel.*Sequential_scheme\s*= delayed\s+\(file\).*N_delay\s*= 4\s+\(file\)"),
+    # stabilisation dispatcher (ticket #24): the scheme from the file; a scheme this build does not offer stops the run
+    # (a scheme without this build's STAB storage layout: testsuite/Prog.tests/69-stab-dispatch layout)
+    ("stab-scheme-default", None, None, "run", r"(?s)GPU INFO.*stab_scheme\s*= householder_qr\s+\(untuned default\)"),
+    ("stab-scheme-file", ACCEL, '&ACCEL\nstab_scheme = "householder_qr"\n/\n', "run",
+     r"(?s)GPU INFO.*stab_scheme\s*= householder_qr\s+\(file\)"),
+    ("stab-scheme-unknown", ACCEL, '&ACCEL\nstab_scheme = "cholesky_qr2"\n/\n', "stop",
+     r'stab_scheme = "cholesky_qr2" is not a variant; choose one of: householder_qr'),
 ]
 
 DEBUG = 'Debug_file = "debug"'
@@ -123,6 +130,8 @@ GPU_CASES = [
      r"propagate_slice = noop is experimental; set allow_experimental = \.true\. in the acceleration file"),
     ("propagate-noop-allowed", ACCEL, '&ACCEL\nallow_experimental = .true.\ngpu_disable = .true.\npropagate_slice = "noop"\n/\n',
      "run", r"(?s)GPU INFO.*propagate_slice\s*= noop\s+\(file\)\s+experimental"),
+    # slot measure (ticket #27): host only until the device variant (#28)
+    ("measure-default-gpu", None, None, "run", r"(?s)GPU INFO.*measure\s*= host\s+\(untuned default\)"),
 ]
 # ... and of a build without GPU
 CPU_CASES = [
@@ -134,6 +143,10 @@ CPU_CASES = [
      r"propagate_slice = noop is experimental; set allow_experimental = \.true\. in the acceleration file"),
     ("cpu-propagate-noop-allowed", ACCEL, '&ACCEL\nallow_experimental = .true.\npropagate_slice = "noop"\n/\n', "run",
      r"(?s)GPU INFO.*propagate_slice\s*= noop\s+\(file\)\s+experimental"),
+    ("cpu-measure-default", None, None, "run", r"(?s)GPU INFO.*measure\s*= host\s+\(untuned default\)"),
+    ("cpu-measure-host", ACCEL, '&ACCEL\nmeasure = "host"\n/\n', "run", r"(?s)GPU INFO.*measure\s*= host\s+\(file\)"),
+    ("cpu-measure-unknown", ACCEL, '&ACCEL\nmeasure = "openmp_offload"\n/\n', "stop",
+     r'measure = "openmp_offload" is not a variant; choose one of: host'),
 ]
 
 SHORT = {"NSweep": "2", "NBin": "1", "Ltau": "0"}

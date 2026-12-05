@@ -89,7 +89,8 @@ program test_measurement_cache
   use UDV_State_mod
   use Tau_m_mod
   use cgr1_mod, only: CGR_work_alloc
-  use accelerate_mod, only: Propagate_slice_pick
+  use accelerate_mod, only: Propagate_slice_pick, Measure_pick
+  use measure_mod, only: Measure_declare_settings
   implicit none
   type(Langevin_HMC_type) :: cached, fresh
   class(UDV_State), allocatable :: left(:), right(:), storage(:,:)
@@ -119,6 +120,8 @@ program test_measurement_cache
   call Hop_mod_init
   call Hop_declare_settings()          ! the host variant of the slot propagate_slice (no Setup_accel here)
   call Propagate_slice_pick('host')
+  call Measure_declare_settings()      ! the host variant of the slot measure
+  call Measure_pick('host')
   call Control_init(Group_Comm)
   call CGR_work_alloc(Ndim)   ! CGR work arrays (normally allocated by Walker_alloc)
   call Tau_m_work_alloc        ! Tau_m work arrays (normally allocated by Walker_alloc)

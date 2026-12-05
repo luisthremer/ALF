@@ -260,6 +260,18 @@ else()
   endif()
   set_tests_properties(68-entanglement PROPERTIES PASS_REGULAR_EXPRESSION "PASS: entanglement replicas")
 
+  # Ticket #27 of spec ALF#2: seam S3 of the slot measure (host variant through the slot = the code before the slot)
+  add_executable(69-slot-measure 69-slot-measure.F90)
+  target_compile_options(69-slot-measure PRIVATE ${FLAG_LIST})
+  target_include_directories(69-slot-measure PRIVATE "${PROG_DIR}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+  target_link_libraries(69-slot-measure ${prog_objects} ${LIB_LIST})
+  foreach(case plain symm recon symm-recon)
+    add_test(NAME slot-measure-${case} COMMAND 69-slot-measure ${case})   # no MPI call (as 67)
+    set_tests_properties(slot-measure-${case} PROPERTIES PASS_REGULAR_EXPRESSION "slot-measure test passed: ${case}"
+      TIMEOUT 60)
+  endforeach()
+
   # Terminate_on_error flushes stdout/stderr before MPI_ABORT (KNOWN_ISSUES.md, CI1).
   add_executable(63-terminate-flush 63-terminate-flush.F90)
   target_compile_options(63-terminate-flush PRIVATE ${FLAG_LIST})
@@ -351,6 +363,35 @@ else()
     set_tests_properties(44-Hubbard-pot-weights-${lattice} PROPERTIES
       ENVIRONMENT "OMP_NUM_THREADS=1" TIMEOUT 60)
   endforeach()
+
+  # Ticket #24 of spec ALF#2: stabilisation dispatcher (Nwrap change between sweeps, scheme vs build layout (S4),
+  # precision guard after every scheme)
+  add_executable(69-stab-dispatch 69-stab-dispatch.F90)
+  target_compile_options(69-stab-dispatch PRIVATE ${FLAG_LIST})
+  target_include_directories(69-stab-dispatch PRIVATE "${PROG_DIR}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+  target_link_libraries(69-stab-dispatch ${prog_objects} ${LIB_LIST})
+  foreach(case_msg "nwrap|PASS: stab-dispatch nwrap" "layout|does not support the stabilisation storage of this build"
+      "abort|is exceeding the threshold" "warn|Warning: Precision Green Max" "clean|PASS: stab-dispatch clean")
+    string(REPLACE "|" ";" case_msg_list "${case_msg}")
+    list(GET case_msg_list 0 case_name)
+    list(GET case_msg_list 1 case_regex)
+    set(run_dir "${CMAKE_CURRENT_BINARY_DIR}/69-stab-dispatch.${case_name}")
+    file(MAKE_DIRECTORY "${run_dir}")
+    if("${FLAG_LIST}" MATCHES "-DMPI")
+      add_test(NAME 69-stab-dispatch-${case_name}
+        COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 1 ${MPIEXEC_PREFLAGS}
+          $<TARGET_FILE:69-stab-dispatch> ${MPIEXEC_POSTFLAGS} ${case_name}
+        WORKING_DIRECTORY "${run_dir}")
+    else()
+      add_test(NAME 69-stab-dispatch-${case_name} COMMAND 69-stab-dispatch ${case_name} WORKING_DIRECTORY "${run_dir}")
+    endif()
+    set_tests_properties(69-stab-dispatch-${case_name} PROPERTIES
+      ENVIRONMENT "OMP_NUM_THREADS=1" PASS_REGULAR_EXPRESSION "${case_regex}" TIMEOUT 60)
+  endforeach()
+  set_tests_properties(69-stab-dispatch-nwrap 69-stab-dispatch-clean PROPERTIES FAIL_REGULAR_EXPRESSION "FAILED|Warning")
+  set_tests_properties(69-stab-dispatch-layout PROPERTIES FAIL_REGULAR_EXPRESSION "FAILED: the dispatcher accepted")
+  set_tests_properties(69-stab-dispatch-abort PROPERTIES FAIL_REGULAR_EXPRESSION "PASS: stab-dispatch")
 endif()
 
 # Unit test for QMC_runtime_var (defaults, set/get round trip, lock).

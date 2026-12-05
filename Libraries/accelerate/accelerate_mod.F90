@@ -44,13 +44,14 @@
 !> The slots of the algorithm steps (slots/slot_<step>_mod.F90) are re-exported here: the algorithm calls the slot (one
 !> indirect call), each variant offers itself with <Slot>_add during Setup_accel, Accel_declare_slots declares every slot
 !> with its variants to the acceleration settings, and Accel_dispatch fills every slot with the variant the acceleration
-!> file names (accel_config_mod). Slots today: propagate_slice (slot_propagate_mod), local_update (acceleration key
-!> Sequential_scheme, slot_local_update_mod).
+!> file names (accel_config_mod). Slots today: propagate_slice (slot_propagate_mod), measure
+!> (slot_measure_mod), local_update (acceleration key Sequential_scheme, slot_local_update_mod).
 !--------------------------------------------------------------------
 module accelerate_mod
   use accel_backend_mod, only: Backend_install, BACKEND_NAME
   use slot_propagate_mod, only: Propagate_slice, Propagate_slice_add, Propagate_slice_declare, Propagate_slice_pick, &
        &                        Propagate_slice_on_device
+  use slot_measure_mod, only: Measure_eq, Measure_tau, Measure_add, Measure_declare, Measure_pick, Measure_on_device
   use slot_local_update_mod, only: Local_wrap, Local_ratio, Local_accept, Local_flush, Local_update_add, &
        &                           Local_update_declare, Local_update_pick, Local_update_on_device, &
        &                           LOCAL_FLUSH_NOW, LOCAL_SLICE_BEGIN, LOCAL_SLICE_END, LOCAL_SWEEP_END
@@ -58,6 +59,7 @@ module accelerate_mod
   private
   public :: Accel_init, Accel_backend, Accel_declare_slots, Accel_dispatch
   public :: Propagate_slice, Propagate_slice_add, Propagate_slice_pick, Propagate_slice_on_device
+  public :: Measure_eq, Measure_tau, Measure_add, Measure_pick, Measure_on_device
   public :: Local_wrap, Local_ratio, Local_accept, Local_flush, Local_update_add, Local_update_declare, &
        &    Local_update_pick, Local_update_on_device, LOCAL_FLUSH_NOW, LOCAL_SLICE_BEGIN, LOCAL_SLICE_END, LOCAL_SWEEP_END
 
@@ -82,12 +84,14 @@ contains
   !> @brief Declares every slot with the variants offered to it (after the variants' <Slot>_add, before Accel_check).
   subroutine Accel_declare_slots()
     call Propagate_slice_declare()
+    call Measure_declare()
     call Local_update_declare()
   end subroutine Accel_declare_slots
 
   !> @brief The dispatcher of the slots: fills every slot with the variant the acceleration file names (after Accel_check).
   subroutine Accel_dispatch()
     call Propagate_slice_pick()
+    call Measure_pick()
     call Local_update_pick()
   end subroutine Accel_dispatch
 
