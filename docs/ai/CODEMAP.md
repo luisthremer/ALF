@@ -28,7 +28,7 @@ main.F90
 
 ## Not covered here
 
-- `Analysis/` (ana.out, maxent) — read its sources when needed.
+- `Analysis/` (`jackknife/`, `maxent/`, `scripts/`; binaries `ana.out` etc. stay in `Analysis/`; see `Analysis/README.md`) — read its sources when needed.
 - `Prog/Hamiltonians/Not_supported/` — not built.
 - GPU code — lives on the GPU branches (see [`phase2/ROADMAP.md`](phase2/ROADMAP.md)).
 
