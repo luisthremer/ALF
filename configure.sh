@@ -730,7 +730,8 @@ case "$GPU_TARGET" in
     ALF_FLAGS_MODULES="$(echo "${ALF_FLAGS_MODULES} " | sed -e 's/ -static / /g' -e 's/ $//') ${_alf_omp} -I${MKLROOT}/include -DALF_GPU -DALF_LA_ONEMKL"
     ALF_FLAGS_PROG="$(echo "${ALF_FLAGS_PROG} " | sed -e 's/ -static / /g' -e 's/ $//') ${_alf_omp} -DALF_GPU -DALF_LA_ONEMKL"
     ALF_FLAGS_ANA="$(echo "${ALF_FLAGS_ANA} " | sed -e 's/ -static / /g' -e 's/ $//') ${_alf_omp} -DALF_GPU -DALF_LA_ONEMKL"
-    ALF_LIB_ANA="${ALF_LIB_ANA} ${_alf_omp}"
+    # -qmkl next to the offload flags links every oneMKL SYCL library: the analysis takes the CPU MKL explicitly
+    ALF_LIB_ANA="$(echo " ${ALF_LIB_ANA} " | sed -e "s| -qmkl[=a-z]* | -L${MKLROOT}/lib -lmkl_intel_lp64 -lmkl_intel_thread -lmkl_core |g") ${_alf_omp}"
     ALF_LIB="${ALF_LIB} ${_alf_omp} -qmkl -lmkl_sycl_blas -lmkl_sycl_lapack -lsycl -lstdc++ -ldl -L${ALF_DIR}/Libraries/Modules -lalfsb -Wl,-rpath,${ALF_DIR}/Libraries/Modules"
     export ALF_LIB
     export ALF_GPU="intel"
