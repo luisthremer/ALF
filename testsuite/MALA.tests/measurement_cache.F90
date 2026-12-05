@@ -92,6 +92,7 @@ program test_measurement_cache
   use accelerate_mod, only: Propagate_slice_pick, Measure_pick
   use measure_mod, only: Measure_declare_settings
   use slot_forces_mod, only: Forces_pick
+  use time_displaced_mod, only: Tau_step_pick
   implicit none
   type(Langevin_HMC_type) :: cached, fresh
   class(UDV_State), allocatable :: left(:), right(:), storage(:,:)
@@ -125,6 +126,8 @@ program test_measurement_cache
   call Measure_pick('host')
   call Langevin_declare_settings()     ! the host variant of the slot langevin_forces
   call Forces_pick('host')
+  call Tau_m_declare_settings()        ! the host variant of the slot time_displaced
+  call Tau_step_pick('host')
   call Control_init(Group_Comm)
   call CGR_work_alloc(Ndim)   ! CGR work arrays (normally allocated by Walker_alloc)
   call Tau_m_work_alloc        ! Tau_m work arrays (normally allocated by Walker_alloc)

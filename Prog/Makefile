@@ -14,6 +14,7 @@ SRCS += Mat_subroutines_mod.F90
 SRCS += measure_mod.F90
 # stabilisation dispatcher and its schemes (ticket #24)
 SRCS += stabilisation_mod.F90 householder_qr_mod.F90
+SRCS += time_displaced_mod.F90
 # slots langevin_forces and walker_sync (ticket #29)
 SRCS += slot_forces_mod.F90 slot_walker_sync_mod.F90
 

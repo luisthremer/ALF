@@ -31,19 +31,19 @@
 
 !--------------------------------------------------------------------
 !> @brief
-!> GPU port, P2.4 step 1e: the time-displaced pass TAU_M (tau_m_mod) of the finite-temperature code on the device.
-!> Compiled only with -DALF_GPU.
+!> Device variant openmp_offload of the slot time_displaced (time_displaced_mod): the operations of the time-displaced pass
+!> TAU_M (tau_m_mod, which holds the control flow) on the device. Compiled only with -DALF_GPU.
 !>
 !> @details
-!> Called at the end of Sweep_down when gpu_tau_on (device stabilisation, Ltau = 1, device tau observables of gpu_obs_mod;
-!> no Projector, no Langevin/HMC/global MALA, no weight reconstruction: device observables are off then, see gpu_obs_mod).
-!>  * GT0, G0T, GTT (gpu_state_mod GT0_d, G0T_d, GTT_d) and G00 (G00_d, here) stay on the device during the pass.
-!>  * per slice, the propagation of TAU_M: GT0 = PROPR, G0T = PROPRM1, GTT = PROPRM1 then PROPR (device kernels of gpu_wrap_mod).
-!>  * at every stabilisation point Stab_nt(NST): the right propagation WRAPUR + decompose of a fresh udvr (device slot 2 of
-!>    gpu_stab_mod, reset at the start of the pass) and CGR2_2 (below) with the left state udvst(NST) read on the device (the D->H
-!>    export of udvst of gpu_stab_exchange is switched off by gpu_stab_tau_dev), then the four Control_Precision_tau checks as
-!>    device reductions (Control_Precision_tau_vals).
-!>  * observables of every slice: gpu_obs_tau_measure on the device matrices.
+!> Active when gpu_tau_on (device stabilisation, Ltau = 1, device tau observables, variant chosen; no Projector, no
+!> Langevin/HMC/global MALA, no weight reconstruction). Otherwise every operation hands over to the host variant (tau_m_mod),
+!> so the host paths of a GPU build (gpu_disable, host sweeps of MALA, device observables off) run the host code bit for bit.
+!>  * begin: G00 = GT0 = GTT = G_d, G0T = -(1 - G) on the device (device_memory_mod GT0_d, G0T_d, GTT_d, G00_d), fresh udvr;
+!>    TAU_M gets pointers to these arrays and hands them to the slot measure (its device variant recognises them).
+!>  * slice: GT0 = PROPR, G0T = PROPRM1, GTT = PROPRM1 then PROPR (device kernels of gpu_wrap_mod).
+!>  * stab: the right propagation WRAPUR + decompose of the fresh udvr (device slot 2 of gpu_stab_mod) and CGR2_2 (below)
+!>    with the left state udvst(NST) read on the device (the D->H export of udvst of gpu_stab_exchange is switched off by
+!>    gpu_stab_tau_dev), then the four precision numbers as device reductions (TAU_M books them).
 !>
 !> CGR2_2 on the device (dev_cgr22), the algorithm of cgr2_2_mod (default, STAB3 and STABLOG; STAB1/2 are refused), 2N x 2N, N = Ndim:
 !>   MYU2 = U2^dagger, V1INV = V1^-1 (ZGETRF + ZGETRI as INV), D1m, D2m = D, or the STAB3 / STABLOG splitting, the branch D1(1) > D2(1)
@@ -56,7 +56,7 @@
 !> STAB3 and STABLOG additionally the 2N x 2N matrix both ways for ZGEQP3.  Nothing per slice.
 !>
 !> Negative controls ALF_GPU_FAULT_TAU = perm (wrong permutation), prop (wrong propagation of GT0 at slice 2), prec (wrong precision
-!> reduction), blocks (wrong block of GT0).
+!> reduction), blocks (wrong block of GT0). S3: gpu_tau_selftest (device variant against the host variant on the same state).
 !--------------------------------------------------------------------
 #ifdef ALF_GPU
 Module gpu_tau_mod
@@ -65,12 +65,11 @@ Module gpu_tau_mod
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
   Use Hamiltonian_main, only: Ndim, N_FL, N_FL_eff, Ltrot, Calc_Fl_map, Projector, reconstruction_needed
   Use QMC_runtime_var, only: get_Ltau
-  Use Control, only: Control_Precision_tau_vals
   Use MyMats, only: COMPARE
   Use UDV_State_mod, only: UDV_State
-  Use wrapur_mod, only: WRAPUR
-  Use cgr2_2_mod, only: CGR2_2
-  Use tau_m_mod, only: PropR, PropRm1
+  Use tau_m_mod, only: Tau_m_begin_host, Tau_m_slice_host, Tau_m_stab_host, Tau_m_end_host
+  Use time_displaced_mod, only: tau_check_t, Tau_step_add, Tau_step_on_device
+  Use accel_config_mod, only: ACCEL_STABLE
   Use linalg_mod, only: la_zgemm, la_ztrsm, la_zunmqr, la_zgetrf, la_zgetri, la_zqrpp, la_device_sync
 #if defined(STABLOG) || defined(STAB3)
   Use linalg_mod, only: la_zgeqp3
@@ -89,11 +88,11 @@ Module gpu_tau_mod
 #if defined(STAB3)
   Use gpu_stab_mod, only: k_rowscale_d
 #endif
-  Use gpu_obs_mod, only: gpu_obs_tau_active, gpu_obs_tau_measure
+  Use gpu_obs_mod, only: gpu_obs_tau_active
   Implicit none
 
   Private
-  Public :: gpu_host_sweep, gpu_tau_on, gpu_tau_setup, gpu_tau_finalize, gpu_tau_pass, gpu_tau_selftest
+  Public :: gpu_host_sweep, gpu_tau_on, gpu_tau_setup, gpu_tau_finalize, gpu_tau_selftest, Tau_device_declare_settings
 
   Logical, Save :: gpu_tau_on = .false.
   Logical, Save :: hs_stab = .false., hs_tau = .false.      ! gpu_host_sweep: saved device switches
@@ -106,11 +105,14 @@ Module gpu_tau_mod
 #endif
   Integer, Save :: fault = 0                                                   ! 1 perm, 2 prop, 3 prec, 4 blocks
   Integer, Save :: n_pass = 0, n_cgr = 0
-  Logical, Save :: prec_report = .true.                                      ! .false. in the self-test: the Control counters are not touched
-  Real (Kind=Kind(0.d0)), Save :: last_prec(2,4) = 0.d0                         ! last reduction: (max, sum) of the four pairs of tau_stab_cgr
-  Integer, Save :: prec_k = 0
 
 Contains
+
+!> @brief Offers the device variant openmp_offload of the slot time_displaced (Setup_accel, after the host variant).
+  Subroutine Tau_device_declare_settings()
+    Implicit none
+    call Tau_step_add('openmp_offload', Tau_dev_begin, Tau_dev_slice, Tau_dev_stab, Tau_dev_end, ACCEL_STABLE, .true.)
+  end subroutine Tau_device_declare_settings
 
 !--------------------------------------------------------------------
 !> @brief
@@ -170,6 +172,8 @@ Contains
        reason = 'Projector or reconstruction'
     elseif (.not. gpu_obs_tau_active()) then
        reason = 'device tau observables inactive'
+    elseif (.not. Tau_step_on_device()) then
+       reason = 'time_displaced = host'
     endif
     if (len_trim(reason) > 0) then
        call tau_off_refuse(trim(reason))
@@ -258,45 +262,71 @@ Contains
   end subroutine gpu_tau_finalize
 
 !====================================================================
-!  The pass (what TAU_M does, without the Langevin / HMC / reconstruction parts, which gpu_supported refuses)
+!  The operations of the slot (TAU_M holds the control flow); host variant when the device tau path is off
 !====================================================================
-!> @brief One pass of TAU_M on the device: the four Green functions on all slices, observables, CGR2_2 at the stabilisation points.
-  Subroutine gpu_tau_pass(walker)
+!> @brief begin: G00 = GT0 = GTT = G, G0T = -(1 - G) on the device, fresh udvr; the pointers go to the device arrays.
+  Subroutine Tau_dev_begin(GR, GT0, G0T, G00, GTT)
     Implicit none
-    Type (qmc_walker_t), intent(in) :: walker
-    Integer :: nfe, NT, NT1, NTST, NST
-    Real (Kind=Kind(0.d0)) :: Mc_step_Weight
-    Logical :: g00_same
+    Complex (Kind=Kind(0.d0)), intent(in) :: GR(:,:,:)
+    Complex (Kind=Kind(0.d0)), pointer, contiguous, intent(out) :: GT0(:,:,:), G0T(:,:,:), G00(:,:,:), GTT(:,:,:)
+    if (.not. gpu_tau_on) then
+       call Tau_m_begin_host(GR, GT0, G0T, G00, GTT)
+       return
+    endif
+    call tau_begin(GR)
+    GT0 => GT0_d
+    G0T => G0T_d
+    G00 => G00_d
+    GTT => GTT_d
+  end subroutine Tau_dev_begin
 
-    Mc_step_Weight = 1.d0
-    call tau_begin(walker%GR)
-    call gpu_obs_tau_measure(0, GT0_d, G0T_d, G00_d, GTT_d, walker%PHASE, Mc_step_Weight, .false.)
-    g00_same = .true.                              ! G00 changes only in CGR2_2: its symmetrised copy is reused until then
-    NST = 1
-    do NT = 0, Ltrot - 1
-       NT1 = NT + 1
-       call tau_slice(NT1)
-       call gpu_obs_tau_measure(NT1, GT0_d, G0T_d, G00_d, GTT_d, walker%PHASE, Mc_step_Weight, g00_same)
-       g00_same = .true.
-       if (walker%Stab_nt(NST) == NT1) then
-          NTST = walker%Stab_nt(NST-1)
-          call gpu_stab_wrapur(NTST, NT1)          ! WRAPUR(NTST, NT1, udvr) of TAU_M: device slot udvr, decompose, scale test
-          do nfe = 1, t_nfe
-             call tau_stab_cgr(nfe, NST)           ! CGR2_2 + the four precision checks
-          enddo
-          g00_same = .false.
-          NST = NST + 1
-       endif
+!> @brief slice: PROPR(GT0), PROPRM1(G0T), PROPRM1 + PROPR(GTT) on the device (gtt = .false. is Langevin/HMC: refused on the device).
+  Subroutine Tau_dev_slice(nt1, gtt)
+    Implicit none
+    Integer, intent(in) :: nt1
+    Logical, intent(in) :: gtt
+    if (.not. gpu_tau_on) then
+       call Tau_m_slice_host(nt1, gtt)
+       return
+    endif
+    if (.not. gtt) call tau_off_fail('GPU tau pass: GTT propagated by the forces (Langevin/HMC) is not a device case')
+    call tau_slice(nt1)
+  end subroutine Tau_dev_slice
+
+!> @brief stab: WRAPUR into the device udvr (slot 2), then CGR2_2 and the four precision reductions per computed flavour.
+  Subroutine Tau_dev_stab(GR, udvst, nst, ntst, nt1, chk)
+    Implicit none
+    Complex (Kind=Kind(0.d0)), intent(in) :: GR(:,:,:)
+    Class (UDV_State), intent(in) :: udvst(:,:)
+    Integer, intent(in) :: nst, ntst, nt1
+    Type (tau_check_t), intent(out) :: chk(:,:)
+    Integer :: nfe
+    if (.not. gpu_tau_on) then
+       call Tau_m_stab_host(GR, udvst, nst, ntst, nt1, chk)
+       return
+    endif
+    call gpu_stab_wrapur(ntst, nt1)          ! WRAPUR(NTST, NT1, udvr) of TAU_M: device slot udvr, decompose, scale test
+    do nfe = 1, t_nfe
+       call tau_stab_cgr(nfe, nst, chk(:, Calc_Fl_map(nfe)))
     enddo
+  end subroutine Tau_dev_stab
+
+!> @brief end: leaves the device udvr clean, waits for the device (cuSOLVER info), counts the pass.
+  Subroutine Tau_dev_end()
+    Implicit none
+    if (.not. gpu_tau_on) then
+       call Tau_m_end_host()
+       return
+    endif
     call tau_end()
     call la_device_sync()                          ! (CUDA) cuSOLVER info of the tau pass
     n_pass = n_pass + 1
-  end subroutine gpu_tau_pass
+  end subroutine Tau_dev_end
 
 !> Start of the pass: G00 = GT0 = GTT = G, G0T = -(1 - G) (TAU_M, tau = 0), from G_d on the device.
   Subroutine tau_begin(GR)
     Implicit none
-    Complex (Kind=Kind(0.d0)), intent(in) :: GR(Ndim,Ndim,N_FL)
+    Complex (Kind=Kind(0.d0)), intent(in) :: GR(:,:,:)
     Integer :: nfe, nf
     do nfe = 1, t_nfe
        nf = Calc_Fl_map(nfe)
@@ -346,37 +376,41 @@ Contains
 !====================================================================
 !  Stabilisation point: CGR2_2 and the precision checks (per flavour)
 !====================================================================
-  Subroutine tau_stab_cgr(nfe, nst)
+  Subroutine tau_stab_cgr(nfe, nst, chk)
     Implicit none
     Integer, intent(in) :: nfe, nst
+    Type (tau_check_t), intent(out) :: chk(4)
     Integer :: nf, n
 
     n = t_N
     nf = Calc_Fl_map(nfe)
-    ! HLP4/5/6 of TAU_M: the propagated matrices before CGR2_2 (device copies)
+    ! HLP4/5/6 of the host variant: the propagated matrices before CGR2_2 (device copies)
     call k_copy_c(n*n, GTT_d(1,1,nf), t_old(1,1,1))
     call k_copy_c(n*n, GT0_d(1,1,nf), t_old(1,1,2))
     call k_copy_c(n*n, G0T_d(1,1,nf), t_old(1,1,3))
     call dev_cgr22(nfe, nst, G00_d(1,1,nf), GT0_d(1,1,nf), GTT_d(1,1,nf), G0T_d(1,1,nf))
     n_cgr = n_cgr + 1
-    ! Control_Precision_tau(GR, G00), (HLP4, GTT), (HLP5, GT0), (HLP6, G0T)
-    call prec_pair(1, t_GR(1,1,nf), G00_d(1,1,nf))
-    call prec_pair(2, t_old(1,1,1), GTT_d(1,1,nf))
-    call prec_pair(3, t_old(1,1,2), GT0_d(1,1,nf))
-    call prec_pair(4, t_old(1,1,3), G0T_d(1,1,nf))
+    ! the pairs (GR, G00), (HLP4, GTT), (HLP5, GT0), (HLP6, G0T) of the host variant
+    call prec_pair(t_GR(1,1,nf), G00_d(1,1,nf), chk(1))
+    call prec_pair(t_old(1,1,1), GTT_d(1,1,nf), chk(2))
+    call prec_pair(t_old(1,1,2), GT0_d(1,1,nf), chk(3))
+    call prec_pair(t_old(1,1,3), G0T_d(1,1,nf), chk(4))
   end subroutine tau_stab_cgr
 
-!> Control_Precision_tau(A, B) as a device reduction (dev_prec of gpu_stab_mod: one D->H of four numbers, 32 B)
-  Subroutine prec_pair(k, A, B)
+!> COMPARE(A, B) as a device reduction (dev_prec of gpu_stab_mod: one D->H of four numbers, 32 B): max and mean of |A - B|;
+!> as COMPARE, a NaN entry makes the mean NaN.
+  Subroutine prec_pair(A, B, chk)
+    Use iso_fortran_env, only: int64
     Implicit none
-    Integer, intent(in) :: k
     Complex (Kind=Kind(0.d0)), intent(in) :: A(t_N,t_N), B(t_N,t_N)
+    Type (tau_check_t), intent(out) :: chk
     Real (Kind=Kind(0.d0)) :: xmax, xsum
     Integer :: nna, nnb
     call dev_prec(t_N, A, B, xmax, xsum, nna, nnb)
     if (fault == 3) xmax = xmax*(1.d0 + 1.d-6)            ! negative control: wrong reduction
-    last_prec(1,k) = xmax; last_prec(2,k) = xsum
-    if (prec_report) call Control_Precision_tau_vals(xmax, xsum, nna, nnb, t_N)
+    chk%xmax = xmax
+    chk%xmean = xsum/(DBLE(t_N)*DBLE(t_N))
+    if (nna > 0 .or. nnb > 0) chk%xmean = transfer(9221120237041090560_int64, 0.d0)
   end subroutine prec_pair
 
 !> Stops the run after a failed LAPACK call
@@ -668,71 +702,51 @@ Contains
   end subroutine k_blocks
 
 !====================================================================
-!  Self-test (ALF_GPU_SELFTEST=4, run by the test executable 54-gpu-tau)
+!  Self-test (ALF_GPU_SELFTEST=4, run by the test executable 54-gpu-tau): seam S3 of the slot time_displaced
 !====================================================================
 !--------------------------------------------------------------------
 !> @brief
-!> One pass of the device tau pass against the upstream host code on the same state.
+!> One pass of the device variant against the host variant of the slot time_displaced on the same state.
 !> @details
 !> Needs the device tau pass on and walker%udvst / walker%GR as set by Walker_init_stack / Walker_init_GR and handed to the
-!> device by Setup_gpu_stack.  Oracle: PropR / PropRm1 (tau_m_mod), WRAPUR and CGR2_2 on host objects.  Per slice GT0, G0T, GTT
-!> of the device against the host (max |A-B| / max |B| <= 1e-10); at every stabilisation point the four outputs of CGR2_2 the same
-!> way, and the four precision numbers (max, mean) of the device reduction against COMPARE of the downloaded device matrices
-!> (relative 1e-12: the reduction itself is tested, not the roundoff noise of the numbers).  A failure ends the run
-!> (selftest_fail).  The faults ALF_GPU_FAULT_TAU = perm, prop, prec, blocks must fail here.
+!> device by Setup_gpu_stack.  The control flow of TAU_M is driven with both variants' operations (host: tau_m_mod work arrays and
+!> its own udvr; device: device_memory_mod arrays, device udvr).  Per slice GT0, G0T, GTT of the device against the host
+!> (max |A-B| / max |B| <= 1e-10); at every stabilisation point the four outputs of CGR2_2 the same way, and the four precision
+!> numbers (max, mean) of the device reduction against COMPARE of the downloaded device matrices (relative 1e-12: the reduction
+!> itself is tested, not the roundoff noise of the numbers).  A failure ends the run (selftest_fail).  The faults
+!> ALF_GPU_FAULT_TAU = perm, prop, prec, blocks must fail here.
 !--------------------------------------------------------------------
   Subroutine gpu_tau_selftest(walker)
     Implicit none
     Type (qmc_walker_t), intent(inout) :: walker
     Real (Kind=Kind(0.d0)), parameter :: tol_g = 1.d-10, tol_p = 1.d-12
-    Complex (Kind=Kind(0.d0)), Allocatable :: hGT0(:,:,:), hG0T(:,:,:), hGTT(:,:,:), hG00(:,:,:), hold(:,:,:), dA(:,:), dB(:,:)
-    Class (UDV_State), Allocatable :: udvr(:)
-    Integer :: n, nfe, nf, NT, NT1, NTST, NST, I, J, k
+    Complex (Kind=Kind(0.d0)), Dimension(:,:,:), Pointer, Contiguous :: hGT0, hG0T, hG00, hGTT, dGT0, dG0T, dG00, dGTT
+    Complex (Kind=Kind(0.d0)), Allocatable :: dA(:,:), dB(:,:), dold(:,:,:,:)
+    Type (tau_check_t) :: hchk(4, N_FL), dchk(4, N_FL)
+    Integer :: n, nfe, nf, NT, NT1, NTST, NST, k
     Real (Kind=Kind(0.d0)) :: r, xmax, xmean, worst_g, worst_p
     Character (len=160) :: msg
 
     if (.not. gpu_tau_on) call selftest_fail('tau self-test: the device tau pass is off')
     n = t_N
-    prec_report = .false.
     worst_g = 0.d0; worst_p = 0.d0
-    allocate(hGT0(n,n,N_FL), hG0T(n,n,N_FL), hGTT(n,n,N_FL), hG00(n,n,N_FL), hold(n,n,3), dA(n,n), dB(n,n))
-    ! host: TAU_M at tau = 0
-    do nfe = 1, t_nfe
-       nf = Calc_Fl_map(nfe)
-       do J = 1, n
-          do I = 1, n
-             hG00(I,J,nf) = walker%GR(I,J,nf)
-             hGT0(I,J,nf) = walker%GR(I,J,nf)
-             hGTT(I,J,nf) = walker%GR(I,J,nf)
-             if (I == J) then
-                hG0T(I,J,nf) = -(z1 - walker%GR(I,J,nf))
-             else
-                hG0T(I,J,nf) = walker%GR(I,J,nf)
-             endif
-          enddo
-       enddo
-       ! G0T off the diagonal is -(0 - G) = +G, the diagonal -(1 - G)
-    enddo
-    call tau_begin(walker%GR)
-    allocate(UDV_State :: udvr(t_nfe))
-    do nfe = 1, t_nfe
-       call udvr(nfe)%init(Ndim, 'r')
-    enddo
+    allocate(dA(n,n), dB(n,n), dold(n,n,3,N_FL))
+    call Tau_m_begin_host(walker%GR, hGT0, hG0T, hG00, hGTT)
+    call Tau_dev_begin(walker%GR, dGT0, dG0T, dG00, dGTT)
     NST = 1
     do NT = 0, Ltrot - 1
        NT1 = NT + 1
-       call PropR(hGT0, NT1)
-       call PropRm1(hG0T, NT1)
-       call PropRm1(hGTT, NT1)
-       call PropR(hGTT, NT1)
-       call tau_slice(NT1)
+       call Tau_m_slice_host(NT1, .true.)
+       call Tau_dev_slice(NT1, .true.)
        do nfe = 1, t_nfe
           nf = Calc_Fl_map(nfe)
           ! D->H: device matrices of the slice, for the comparison with the host (self-test only)
-          call Sync_to_host('self-test', size(GT0_d,1)*size(GT0_d,2), GT0_d(1,1,nf))
-          call Sync_to_host('self-test', size(G0T_d,1)*size(G0T_d,2), G0T_d(1,1,nf))
-          call Sync_to_host('self-test', size(GTT_d,1)*size(GTT_d,2), GTT_d(1,1,nf))
-          r = max(rel_diff(GT0_d(:,:,nf), hGT0(:,:,nf)), rel_diff(G0T_d(:,:,nf), hG0T(:,:,nf)), rel_diff(GTT_d(:,:,nf), hGTT(:,:,nf)))
+          call Sync_to_host('self-test', n*n, GT0_d(1,1,nf))   ! the array behind dGT0
+          call Sync_to_host('self-test', n*n, G0T_d(1,1,nf))   ! the array behind dG0T
+          call Sync_to_host('self-test', n*n, GTT_d(1,1,nf))   ! the array behind dGTT
+          ! the propagated device matrices before a CGR2_2: inputs of the precision pairs 2-4
+          dold(:,:,1,nf) = dGTT(:,:,nf); dold(:,:,2,nf) = dGT0(:,:,nf); dold(:,:,3,nf) = dG0T(:,:,nf)
+          r = max(rel_diff(dGT0(:,:,nf), hGT0(:,:,nf)), rel_diff(dG0T(:,:,nf), hG0T(:,:,nf)), rel_diff(dGTT(:,:,nf), hGTT(:,:,nf)))
           worst_g = max(worst_g, r)
           if (.not. (r <= tol_g)) then
              write(msg,'(A,I0,A,I0,A,ES10.3)') 'tau pass: propagation slice ', NT1, ', flavour ', nf, ': relative difference ', r
@@ -741,22 +755,18 @@ Contains
        enddo
        if (walker%Stab_nt(NST) == NT1) then
           NTST = walker%Stab_nt(NST-1)
-          call WRAPUR(NTST, NT1, udvr)
-          call gpu_stab_wrapur(NTST, NT1)
+          call Tau_m_stab_host(walker%GR, walker%udvst, NST, NTST, NT1, hchk)
+          call Tau_dev_stab(walker%GR, walker%udvst, NST, NTST, NT1, dchk)
           do nfe = 1, t_nfe
              nf = Calc_Fl_map(nfe)
-             hold(:,:,1) = hGTT(:,:,nf); hold(:,:,2) = hGT0(:,:,nf); hold(:,:,3) = hG0T(:,:,nf)
-             call CGR2_2(hGT0(:,:,nf), hG00(:,:,nf), hGTT(:,:,nf), hG0T(:,:,nf), udvr(nfe), walker%udvst(NST,nfe), Ndim)
-             call tau_stab_cgr(nfe, NST)
              ! D->H: device outputs and the inputs of the precision pairs (self-test only)
-             call Sync_to_host('self-test', size(G00_d,1)*size(G00_d,2), G00_d(1,1,nf))
-             call Sync_to_host('self-test', size(GT0_d,1)*size(GT0_d,2), GT0_d(1,1,nf))
-             call Sync_to_host('self-test', size(GTT_d,1)*size(GTT_d,2), GTT_d(1,1,nf))
-             call Sync_to_host('self-test', size(G0T_d,1)*size(G0T_d,2), G0T_d(1,1,nf))
+             call Sync_to_host('self-test', n*n, G00_d(1,1,nf))   ! the array behind dG00
+             call Sync_to_host('self-test', n*n, GT0_d(1,1,nf))   ! the array behind dGT0
+             call Sync_to_host('self-test', n*n, GTT_d(1,1,nf))   ! the array behind dGTT
+             call Sync_to_host('self-test', n*n, G0T_d(1,1,nf))   ! the array behind dG0T
              call Sync_to_host('self-test', size(t_GR,1)*size(t_GR,2), t_GR(1,1,nf))
-             call Sync_to_host('self-test', size(t_old), t_old)
-             r = max(rel_diff(G00_d(:,:,nf), hG00(:,:,nf)), rel_diff(GT0_d(:,:,nf), hGT0(:,:,nf)), &
-                  & rel_diff(GTT_d(:,:,nf), hGTT(:,:,nf)), rel_diff(G0T_d(:,:,nf), hG0T(:,:,nf)))
+             r = max(rel_diff(dG00(:,:,nf), hG00(:,:,nf)), rel_diff(dGT0(:,:,nf), hGT0(:,:,nf)), &
+                  & rel_diff(dGTT(:,:,nf), hGTT(:,:,nf)), rel_diff(dG0T(:,:,nf), hG0T(:,:,nf)))
              worst_g = max(worst_g, r)
              if (.not. (r <= tol_g)) then
                 write(msg,'(A,I0,A,I0,A,ES10.3)') 'tau pass: CGR2_2 at stabilisation point ', NST, ', flavour ', nf, ': relative difference ', r
@@ -765,14 +775,14 @@ Contains
              ! precision numbers: device reduction against COMPARE of the same (downloaded) device matrices
              do k = 1, 4
                 select case (k)
-                case (1); dA = t_GR(:,:,nf);   dB = G00_d(:,:,nf)
-                case (2); dA = t_old(:,:,1);   dB = GTT_d(:,:,nf)
-                case (3); dA = t_old(:,:,2);   dB = GT0_d(:,:,nf)
-                case default; dA = t_old(:,:,3); dB = G0T_d(:,:,nf)
+                case (1); dA = t_GR(:,:,nf);      dB = dG00(:,:,nf)
+                case (2); dA = dold(:,:,1,nf);    dB = dGTT(:,:,nf)
+                case (3); dA = dold(:,:,2,nf);    dB = dGT0(:,:,nf)
+                case default; dA = dold(:,:,3,nf); dB = dG0T(:,:,nf)
                 end select
                 if (rel_diff(dA, dA) > 0.d0 .or. rel_diff(dB, dB) > 0.d0) call selftest_fail('tau pass: non-finite matrix in a precision pair')
                 call COMPARE(dA, dB, xmax, xmean)
-                r = max(abs(last_prec(1,k) - xmax)/max(xmax, tiny(1.d0)), abs(last_prec(2,k)/dble(n*n) - xmean)/max(xmean, tiny(1.d0)))
+                r = max(abs(dchk(k,nf)%xmax - xmax)/max(xmax, tiny(1.d0)), abs(dchk(k,nf)%xmean - xmean)/max(xmean, tiny(1.d0)))
                 worst_p = max(worst_p, r)
                 if (.not. (r <= tol_p)) then
                    write(msg,'(A,I0,A,I0,A,ES10.3)') 'tau pass: precision reduction, pair ', k, ', flavour ', nf, ': relative difference ', r
@@ -783,11 +793,8 @@ Contains
           NST = NST + 1
        endif
     enddo
-    call tau_end()
-    do nfe = 1, t_nfe
-       call udvr(nfe)%dealloc
-    enddo
-    prec_report = .true.
+    call Tau_m_end_host()
+    call Tau_dev_end()
     write(msg,'(A,ES9.2,A,ES9.2,A,ES9.2,A,ES9.2)') 'GPU tau self-test PASSED: largest relative difference of the matrices ', worst_g, &
          & ' (tolerance ', tol_g, '), of the precision reductions ', worst_p
     call say(trim(msg))
