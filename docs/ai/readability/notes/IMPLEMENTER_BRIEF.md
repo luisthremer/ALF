@@ -22,3 +22,15 @@
   ctest, bitwise result), what you did NOT run or could not verify, open questions, any KNOWN_ISSUES entries.
 - Shared notes for later implementers: write findings that others will need (e.g. how the build finds files) to
   /Users/luis/Documents/_WORK/Coding/ALF_WORKFOLDER/.readability-notes/<topic>.md (outside the repo).
+
+## Update 2026-12-05 (owner mandate)
+- Report at most 10 lines.
+- Builds/ctest may run on `ssh melmac` (at most 48 cores, shared, never delete or overwrite existing directories).
+- Tickets with a real-device acceptance line: follow the cluster rules in STATE.md (same folder) and add every job
+  to docs/ai/readability/GPU_LEDGER.md. Device order: Intel (SuperMUC-NG Ph2, SYCL), then NVIDIA, then AMD.
+- Check the S1 variants a change touches: if you move or edit GPU code, include GPU=host; MPI code -> MPI,
+  Tempering, PP; stabilisation -> STAB3 and LOG.
+- macOS firewall dialog for MPI test binaries (owner away, nobody clicks it): run local MPI tests on loopback only
+  (MPICH: `export MPIR_CVAR_NEMESIS_TCP_NETWORK_IFACE=lo0` / `-iface lo0`, host `localhost`), or run MPI ctest on
+  melmac. If a test still hangs on it, record it as environment-blocked in KNOWN_ISSUES and say so. Never change
+  firewall settings.

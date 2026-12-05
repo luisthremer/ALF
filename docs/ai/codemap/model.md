@@ -7,7 +7,7 @@ Status: facts read from the code on 2026-11-25. "Inferred" marks statements not 
 
 ## 1. Modules
 
-### 1.1 `Prog/Hamiltonian_main_mod.F90` (module `Hamiltonian_main`)
+### 1.1 `Prog/model/Hamiltonian_main_mod.F90` (module `Hamiltonian_main`)
 Purpose: owns the whole model state and the abstract model class `ham_base`; every model is a submodule of it.
 
 State (all module variables; `PROTECTED_ARRAY` = `, protected` except for PGI/NVHPC, where it is empty, :139-144):
@@ -99,7 +99,7 @@ Hubbard as reference (`Hamiltonian_Hubbard_smod.F90`):
 - `gen_deps.py` writes `.deps.mk` (OBJS/MODS + USE dependencies) from `SRCS` (:4-10) + model sources.
 - `default_parameters_generic.py`: Python dict of generic namelists (`VAR_QMC`, `VAR_errors`, `VAR_TEMP`, `VAR_Max_Stoch`) with defaults/comments for pyALF; not used by the Fortran build.
 
-### 1.4 `Prog/Operator_mod.F90` (module `Operator_mod`) — see section 4 for fields
+### 1.4 `Prog/model/Operator_mod.F90` (module `Operator_mod`) — see section 4 for fields
 No `private` statement: everything public. Uses `mpi_shared_memory` (U and M_exp may live in node-shared memory).
 - `Op_make(Op,N)` :196 — allocate `O(N,N)`, `P(N)`; zero; `type=0`, `diag=.false.`, `flip_protocol=1`.
 - `Op_set(Op)` :262 — (**known issue:** its det U normalisation uses `DET_C`, which underflows for large N; see `KNOWN_ISSUES.md`) validates (`type` in 0..4, `P>=1`, `O` Hermitian), sets `diag`, diagonalises `O` → `U`,`E`, sorts non-zero eigenvalues first (`N_non_zero`), normalises `det U = 1` (column 1 / det); for type 1/2 precomputes `E_exp`, `M_exp`; marks `g_t_alloc` if `g_t` allocated. Must be called after filling an operator (also for Op_T).
@@ -110,10 +110,10 @@ No `private` statement: everything public. Uses `mpi_shared_memory` (U and M_exp
 - `Op_Wrapup` :746 / `Op_Wrapdo` :865 `(Mat,Op,HS_Field,Ndim,N_Type,nt)` — Green-function wrapping; `N_Type`=1 full, 2 basis change only (not `Op%type`).
 - `Op_equal(a,b)` :966, `Op_V_is_symmetric(Op_V,N_FL,Ndim)` :1037 (all-diagonal shortcut, else column-local products), `Op_is_real(Op)` :1151, type-bound `get_g_t_alloc()` :1170.
 
-### 1.5 `Prog/Fields_mod.F90` (module `Fields_mod`) — see section 4
+### 1.5 `Prog/model/Fields_mod.F90` (module `Fields_mod`) — see section 4
 Public: `Fields`, `Fields_init` (:71-72). Private module state: `Phi_st(-2:2,2)`, `Gama_st(-2:2,2)`, `Flip_st(-2:2,3)`, `Amplitude` (:75-77), set in `Fields_init(Amplitude_in)` :258.
 
-### 1.6 `Prog/WaveFunction_mod.F90`
+### 1.6 `Prog/model/WaveFunction_mod.F90`
 `Type WaveFunction` (:53): `P(Ndim,N_part)` complex, `Degen` real. `WF_overlap(WF_L,WF_R,Z_norm)` :76 (rescales WF_R so ⟨L|R⟩=1, avoids fake sign), `WF_alloc(WF,Ndim,N_part)`, `WF_clear(WF)` (pure, ~:110-125).
 
 ### 1.7 Hopping propagation: `Hop_mod`, `ContainerElementBase_mod`, `DynamicMatrixArray_mod`, `OpTTypes_mod`, `OpT_time_dependent.F90`, `matTypes_mod`
@@ -131,11 +131,11 @@ Public: `Fields`, `Fields_init` (:71-72). Private module state: `Phi_st(-2:2,2)`
 - `Predefined_Obs_mod.F90` (`Predefined_Obs`): equal time `Predefined_Obs_eq_{SpinSUN,SpinMz,Green,Den}_measure(Latt,Latt_unit,List,GR,GRC,N_SUN,ZS,ZP,Obs...)` :78-267; time displaced `Predefined_Obs_tau_{Green,SpinSUN,SpinMz,Den}_measure(...,NT,GT0,G0T,G00,GTT,...)` :338-534; scalars `Predefined_Obs_scal_Renyi_Ent_*`, `..._Mutual_Inf_*` :665-759.
 - `Predefined_Trial_mod.F90` (`Predefined_Trial`): `Predefined_TrialWaveFunction(Lattice_type,Ndim,List,Invlist,Latt,Latt_unit,N_part,N_FL,WF_L,WF_R)` :115 (ground state of a hopping problem; Kekulé distortion for HONEYCOMB :189).
 
-### 1.9 `Prog/observables_mod.F90` (module `Observables`)
+### 1.9 `Prog/observables/observables_mod.F90` (module `Observables`)
 Types: `Obser_Vec` (:53: `N`, `Ave_Sign`, `Obs_vec(:)`, `analysis_mode`, `description(:)`; bindings `init`, `print_bin`, `measure`), `Obser_Latt_Local` (:70: `Obs_Latt(i,tau,norb)`), `Obser_Latt` (:91: `Obs_Latt(i-j,tau,no,no)`, `Obs_Latt0(no)`, pointer to `Latt`/`Latt_unit` — linked, not copied, `dtau`, `Channel` in {T0,P,P_PH,PH,PP} :107-112).
 API: `Obser_Vec_make(Obs,N,Filename[,analysis_mode,description])` :269, `Obser_Latt_make(Obs,Nt,Filename,Latt,Latt_unit,Channel,dtau)` :194, `Obser_Latt_local_make` :121, `*_Init` :184/:258/:319, `Obser_vec_measure(obs,value,Phase)` :329, `Print_bin_Latt(Obs,Group_Comm)` :355 (suffix `_eq`/`_tau`), `Print_bin_Latt_Local` :567 (`_local`/`_localtau`), `Print_bin_Vec` :739 (`_scal`). Print routines reduce with `comm_mod` (`comm_reduce_mean[_array]`, `is_root(Group_Comm)`, :415-419, :624-627, :782-785) and write text or `data.h5`.
 
-### 1.10 `Prog/QMC_runtime_var_mod.F90` (module `QMC_runtime_var`) — see section 3
+### 1.10 `Prog/init/QMC_runtime_var_mod.F90` (module `QMC_runtime_var`) — see section 3
 State (all private, :47-77): `Nwrap, NSweep, NBin, Ltau, LOBS_EN, LOBS_ST, CPU_MAX, Propose_S0, Global_moves, N_Global, Global_tau_moves, Nt_sequential_start/end, N_Global_tau, Sequential, Amplitude, Langevin, HMC, Leapfrog_steps, N_HMC_sweeps, Delta_t_Langevin_HMC, Max_Force, *MALA*`, `ham_name`, `mpi_per_parameter_set`, `Tempering_calc_det`, TEMPERING: `N_exchange_steps, N_Tempering_frequency`; `settings_locked` (:60).
 Namelists: `VAR_QMC` :80-87, `VAR_HAM_NAME` :89, `VAR_TEMP` :77 (TEMPERING).
 Public: `get_X/set_X` pairs (:114-153), `set_QMC_runtime_default_var` :167, `read_and_broadcast_QMC_var_and_ham_name(Group_Comm)` :917, `broadcast_QMC_runtime_var(comm)` :840 (MPI), `read_and_broadcast_TEMPERING_var` :886, `set_default_values_measuring_interval(Thtrot,Ltrot,Projector)` :217, checks `check_langevin_schemes_and_variables` :253, `check_update_schemes_compatibility` :285 (ends with lock, :312), `check_MALA_variables` :370, `check_compatibility_reconstruct_greens_function` :186, policies `apply_CPU_MAX_policy` :322 (`NBin=10^7` if CPU_MAX>0), `apply_Langevin_overrides` :333, `set_default_global_tau_sampling(N_op)` :353, `lock_QMC_runtime_settings` :424.
@@ -185,7 +185,7 @@ Since ticket #6 the sources sit in role folders: `common/` (`runtime_error_mod`,
 
 ---
 
-## 3. How to add a runtime (QMC) parameter `Xyz` (`Prog/QMC_runtime_var_mod.F90`)
+## 3. How to add a runtime (QMC) parameter `Xyz` (`Prog/init/QMC_runtime_var_mod.F90`)
 1. Declare the private module variable (:47-77 block).
 2. Add it to `NAMELIST /VAR_QMC/` (:80-87) (or `VAR_TEMP` :77 for tempering-only).
 3. Default: assign in `set_QMC_runtime_default_var` (:167-183). It is called inside `read_and_broadcast_QMC_var_and_ham_name` on the reading rank before `READ(5,NML=VAR_QMC)` (:955).
@@ -193,7 +193,7 @@ Since ticket #6 the sources sit in role folders: `common/` (`runtime_error_mod`,
 5. Accessors: `get_Xyz()` function and `set_Xyz(val)` subroutine that first calls `ensure_settings_unlocked("set_Xyz")` (pattern :442-450); add both to the `public` list (:114-153).
 6. Lock: settings are locked by `lock_QMC_runtime_settings` at the end of `check_update_schemes_compatibility` (:312), called in `qmc_setup_mod.F90:247`. After that every `set_*` and policy routine terminates (`ensure_settings_unlocked` :428). Derived values or overrides must be applied before (pattern: `apply_*` routines :322-360, called in `main.F90:287`, `qmc_setup_mod.F90:205,235`). Consistency checks go into `check_*` routines.
 7. Consumers `use QMC_runtime_var, only: get_Xyz`; no direct variable access.
-8. Also update: `Prog/default_parameters_generic.py` (`VAR_QMC` dict, pyALF defaults), `Scripts_and_Parameters_files/Start/parameters`, `Documentation/*.tex`, and `testsuite/Prog.tests/37-QMC-runtime-var.F90` (defaults / set-get round trip) and `38-QMC-runtime-lock-fail.F90` (lock).
+8. Also update: `Prog/init/default_parameters_generic.py` (`VAR_QMC` dict, pyALF defaults), `Scripts_and_Parameters_files/Start/parameters`, `Documentation/*.tex`, and `testsuite/Prog.tests/37-QMC-runtime-var.F90` (defaults / set-get round trip) and `38-QMC-runtime-lock-fail.F90` (lock).
 
 Model-specific parameters are NOT added here: they go into the model's `#PARAMETERS` block (section 2.3).
 
@@ -201,7 +201,7 @@ Model-specific parameters are NOT added here: they go into the model's `#PARAMET
 
 ## 4. Operator and Fields
 
-### 4.1 `Type Operator` (`Prog/Operator_mod.F90:59-93`)
+### 4.1 `Type Operator` (`Prog/model/Operator_mod.F90:59-93`)
 Represents `g · Phi(field) · (c† P^T O P c + alpha)` with exponent `exp(g Phi P^T O P)`.
 | Field | Type | Meaning |
 |---|---|---|
@@ -220,7 +220,7 @@ Represents `g · Phi(field) · (c† P^T O P c + alpha)` with exponent `exp(g Ph
 | private `M_exp(N,N,·)`, `E_exp(N,-type:type)` | | precomputed `exp(±g Phi O)` for type 1 (3 slices) and 2 (5 slices) only |
 | private `U_alloc, M_exp_alloc, g_t_alloc, win_U, win_M_exp` | | bookkeeping / MPI windows |
 
-### 4.2 `Type Fields` (`Prog/Fields_mod.F90:79-99`); global instance `nsigma` in `Hamiltonian_main:212`
+### 4.2 `Type Fields` (`Prog/model/Fields_mod.F90:79-99`); global instance `nsigma` in `Hamiltonian_main:212`
 | Component | Meaning |
 |---|---|
 | `f(N_op,Ltrot)` complex | field value per operator n (same index as `Op_V(n,:)`) and slice |

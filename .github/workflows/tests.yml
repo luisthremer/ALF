@@ -48,7 +48,7 @@ jobs:
         # external library interfaces mpi, hdf5, h5lt and alf_hdf5 (HDF5 builds
         # only), whose exported names differ between implementations.
         # Excluded files: Prog/Hamiltonians/ (user model templates, a later
-        # phase) and Prog/matTypes_mod.F90 (not compiled). 'Prog/*.F90' also
+        # phase) and Prog/model/matTypes_mod.F90 (not compiled). 'Prog/*.F90' also
         # matches sub-folders; the exclusions hold in any sub-folder (ALF#4).
         run: |
           files=$(git ls-files -- 'Prog/*.F90' ':(exclude,glob)Prog/**/Hamiltonians/**' ':(exclude,glob)Prog/**/matTypes_mod.F90')
@@ -64,9 +64,9 @@ jobs:
         # Since refactoring step 6G.C10 the core calls the wrappers of
         # Libraries/linalg/linalg_mod.F90 (la_zgemm, ...), so that a GPU
         # backend changes one module. Excluded: Prog/Hamiltonians/ (user
-        # models), Prog/Operator_mod.F90 (row/column scalings of the operators,
+        # models), Prog/model/Operator_mod.F90 (row/column scalings of the operators,
         # to be replaced by fused kernels in a GPU port) and
-        # Prog/matTypes_mod.F90 (not compiled). Since 6G.E7 it also covers
+        # Prog/model/matTypes_mod.F90 (not compiled). Since 6G.E7 it also covers
         # the complex routines of Libraries/linalg/mymats_mod.F90 and the
         # LAPACK helpers zlaset, zlapmr, zlapmt and zgesvd, zheev, zgeev.
         run: |
