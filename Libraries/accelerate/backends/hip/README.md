@@ -8,3 +8,4 @@ All files belong to `GPU=amd` (experimental, KNOWN_ISSUES R2).
 - `alf_hipk_mod.F90`: Fortran interface of the HIP kernels.
 - `alf_hip_kernels.hip.cpp`: HIP kernels that replace hot OpenMP kernels.
 - `alf_hip_qr.hip.cpp`: own QR on the device.
+- `alf_vxb_hip.hip.cpp`: HIP vertex-block kernel (wraps `../shared/alf_vxb_body.h`, ticket #23; compile-checked on the MI210).

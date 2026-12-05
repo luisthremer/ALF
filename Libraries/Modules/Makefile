@@ -40,7 +40,7 @@ SHIMOBJ = linalg_sycl_shim.o
 BLKLIB = libalfsb.so
 endif
 
-# GPU=host: host reference backend of the native vertex-block kernel (P2.13, opt-in at run time)
+# GPU=host: host reference backend of the native vertex-block kernel (P2.13)
 ifeq ($(strip $(ALF_GPU)),host)
 SRCS += alf_vxb_mod.F90
 NVOBJS = alf_vxb_host.o
@@ -58,19 +58,19 @@ NVHPC_BIN := $(dir $(shell command -v nvfortran 2>/dev/null || command -v pgfort
 VXB_CUDAV := $(shell echo "$(ALF_GPU_CC)" | sed -n -e 's/.*cuda\([0-9.]*\).*/\1/p')
 NVCC ?= $(firstword $(if $(VXB_CUDAV),$(wildcard $(NVHPC_BIN)../../cuda/$(VXB_CUDAV)/bin/nvcc)) $(shell command -v nvcc 2>/dev/null) \
         $(wildcard $(NVHPC_BIN)../../cuda/bin/nvcc) $(wildcard $(NVHPC_BIN)../../cuda/*/bin/nvcc))
-# no nvcc: a stub (alf_vxb_none.c) that reports the native kernel as not built; the run uses the OpenMP block kernel
+# no nvcc: a stub (alf_vxb_none.c) that reports the native kernel as not built; the run has no vertex blocks (standard device path)
 NVOBJS = $(if $(NVCC),alf_vxb_cuda.o,alf_vxb_none.o)
 endif
 
 # GPU=amd (configure.sh exports ALF_GPU=amd): the HIP device path of linalg_mod (Fortran layer, C++ hipBLAS/hipSOLVER shim,
 # HIP kernels and QR); ROCM_PATH and ALF_AMD_ARCH come from configure.sh
 ifeq ($(ALF_GPU),amd)
-SRCS += linalg_hip_mod.F90 alf_hipk_mod.F90
+SRCS += linalg_hip_mod.F90 alf_hipk_mod.F90 alf_vxb_mod.F90
 ACCEL_BACKEND = accel_backend_hip_mod.F90
 ALF_AMD_ARCH ?= gfx90a
 ROCM_INC ?= $(if $(ROCM_PATH),$(ROCM_PATH),/opt/rocm)/include
 HIPCC ?= $(if $(ROCM_PATH),$(ROCM_PATH),/opt/rocm)/bin/hipcc
-HIPOBJS = alf_la_hip_shim.o alf_hip_kernels.o alf_hip_qr.o
+HIPOBJS = alf_la_hip_shim.o alf_hip_kernels.o alf_hip_qr.o alf_vxb_hip.o
 endif
 
 SRCS += $(ACCEL_BACKEND)
@@ -108,6 +108,8 @@ alf_hip_kernels.o: alf_hip_kernels.hip.cpp
 	$(HIPCC) -O2 --offload-arch=$(ALF_AMD_ARCH) -I$(ROCM_INC) -c $< -o $@
 alf_hip_qr.o: alf_hip_qr.hip.cpp
 	$(HIPCC) -O2 --offload-arch=$(ALF_AMD_ARCH) -I$(ROCM_INC) -c $< -o $@
+alf_vxb_hip.o: alf_vxb_hip.hip.cpp alf_vxb_body.h
+	$(HIPCC) -O2 -std=c++17 --offload-arch=$(ALF_AMD_ARCH) -I$(ROCM_INC) $(SRCINC) -c $< -o $@
 
 lattices_x86-64.so: ../common/runtime_error_mod.F90 ../lattice/lattices_interface_mod.F90 ../linalg/matrix_mod.F90 ../lattice/lattices_v3_mod.F90
 	(make clean)
@@ -151,7 +153,7 @@ $(DEPSFILE): $(SRCS) $(DEPSGEN)
 	python3 $(DEPSGEN) --search .. $(SRCS) > $@.tmp && mv $@.tmp $@
 
 clean: $(DEPSFILE)
-	rm -f $(OBJS) $(MODS) $(LIB) $(DEPSFILE) libfakeintel.so linalg_sycl_shim.o alf_la_hip_shim.o alf_hip_kernels.o alf_hip_qr.o libalfsb.so alf_vxb_cuda.o alf_vxb_host.o alf_vxb_none.o
+	rm -f $(OBJS) $(MODS) $(LIB) $(DEPSFILE) libfakeintel.so linalg_sycl_shim.o alf_la_hip_shim.o alf_hip_kernels.o alf_hip_qr.o alf_vxb_hip.o libalfsb.so alf_vxb_cuda.o alf_vxb_host.o alf_vxb_none.o
 
 #unused modules: natural_constants
 #unused, except for in Prog/FFA_Orginals/: precdef

@@ -19,7 +19,7 @@ main.F90
  └─ loop bins → loop sweeps
      ├─ Sweep_up   (qmc_sweep_mod): for ntau = 0..Ltrot-1
      │    WRAPGRUP (Wrapgr_mod): hopping wrap, then per vertex n: Local_wrap, propose,
-     │             Upgrade2 (slot local_update: standard/delayed/submatrix), Local_wrap; then global-τ moves
+     │             Upgrade2 (slot local_update: standard/delayed/submatrix; device variants in GPU builds), Local_wrap; then global-τ moves
      │    at stabilisation slices: Stabilise (stabilisation_mod: slot of the stab_scheme; householder_qr host variant
      │             = WRAPUR + storage swap + CGR), then the precision guard and the phase
      │    equal-time measurements (ham%Obser)
