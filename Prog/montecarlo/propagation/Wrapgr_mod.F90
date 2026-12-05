@@ -50,7 +50,7 @@ Module Wrapgr_mod
        &             Control_MALA_Global_tau
   Use Random_Wrap, only: nranf, ranf_wrap, rang_wrap
   Use replay_mod, only: replay_mode, Replay_decision, REPLAY_MALA_SEQ, REPLAY_MALA_GTAU
-  Use Hop_mod, only: Hop_mod_mmthR, Hop_mod_mmthR_m1, Hop_mod_mmthl, Hop_mod_mmthl_m1
+  Use accelerate_mod, only: Propagate_slice
   use upgrade_mod, only: Upgrade2
   use lowrank_update_mod, only: Lowrank_eligible, Lowrank_flush, Lowrank_wrap_hook, Upgrade_lowrank, &
        &                        Lowrank_tune_slice_begin, Lowrank_tune_slice_end
@@ -137,13 +137,9 @@ Contains
     phase_st  = cmplx(1.d0,0.d0,kind(0.d0))
     nsigma_st = cmplx(0.d0,0.d0,kind(0.d0))
 
-    ! Wrap up, upgrade ntau1.  with B^{1}(tau1)
+    ! Wrap up, upgrade ntau1.  with B^{1}(tau1): the hopping through the slot (a walker group of one)
     NTAU1 = NTAU + 1
-    Do nf_eff = 1,N_FL_eff
-       nf=Calc_Fl_map(nf_eff)
-       CALL HOP_MOD_mmthr   (GR(:,:,nf), nf, ntau1 )
-       CALL HOP_MOD_mmthl_m1(GR(:,:,nf), nf, ntau1 )
-    Enddo
+    Call Propagate_slice(GR, Ndim, N_FL, 1, ntau1, +1)
     ! G is at m = 0; the sequential range starts at m = Nt_sequential_start - 1 (KNOWN_ISSUES.md, H5)
     if (Nt_sequential_end >= Nt_sequential_start) Call Wrapgr_PlaceGR(GR, 0, Nt_sequential_start-1, ntau1)
     call Lowrank_tune_slice_begin()
@@ -457,12 +453,8 @@ Contains
     call Lowrank_tune_slice_end(NTAU == 1)
     ! G is at m = Nt_sequential_start - 1; the hopping propagation needs m = 0 (KNOWN_ISSUES.md, H5)
     if (Nt_sequential_end >= Nt_sequential_start) Call Wrapgr_PlaceGR(GR, Nt_sequential_start-1, 0, ntau)
-    DO nf_eff = 1,N_FL_eff
-       nf=Calc_Fl_map(nf_eff)
-       Call Hop_mod_mmthl   (GR(:,:,nf), nf,ntau)
-       Call Hop_mod_mmthr_m1(GR(:,:,nf), nf,ntau)
-    enddo
-    
+    Call Propagate_slice(GR, Ndim, N_FL, 1, ntau, -1)    ! the hopping through the slot (a walker group of one)
+
   end SUBROUTINE WRAPGRDO
   
 

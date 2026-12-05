@@ -6,7 +6,8 @@ backend folder per technology (folders are named after technologies, never after
 
 | File or folder | Content |
 |---|---|
-| `accelerate_mod.F90` | the interface module the simulation uses: `Accel_init` (the dispatcher: installs the variants of the build's backend, called by `Setup_accel`), `Accel_backend` (technology of the build) |
+| `accelerate_mod.F90` | the interface module the simulation uses: `Accel_init` (installs the variants of the build's backend, called by `Setup_accel`), `Accel_backend` (technology of the build), the slots (re-exported), `Accel_declare_slots`, `Accel_dispatch` (the dispatcher of the slots) |
+| `slots/` | the slots of the algorithm steps: one module per slot (`slot_<step>_mod.F90`: interface, procedure pointer, variant list), the shared variant list `accel_slot_mod.F90` |
 | `config/` | the acceleration settings: declarations, acceleration file, start-up checks, GPU INFO box (ADR 0004) |
 | `backends/host/` | host reference (`GPU=none`, `GPU=host`): installs nothing; native vertex-block kernel on the CPU, the CPU MKL helper |
 | `backends/shared/` | the one fused vertex kernel body and its Fortran interface, used by host, cuda and sycl_onemkl |
@@ -25,6 +26,19 @@ there), else `linalg_mod` makes the host call. A new device variant of a `la_*` 
 backend's `accel_backend_<technology>_mod.F90` with the interface `la_dev_<name>_if` of `linalg_mod`, set in its
 `Backend_install`.
 
-The slots of the algorithm steps (propagate a time slice, update, stabilise, time-displaced step, measure) get their
-variants here with the slot tickets (#20 onwards); which variant runs is an acceleration setting. Until then the
-OpenMP offload code of the algorithm stays in `Prog/gpu/` and is called the old way.
+## Slots
+
+The algorithm reaches the hardware through one slot per algorithm step (ADR 0001). A slot is a procedure pointer with
+an abstract interface in `slots/slot_<step>_mod.F90`, re-exported by `accelerate_mod`; the algorithm calls it (one
+indirect call). Each variant offers itself with `<Slot>_add(name, proc, status, on_device)` from the declare routine of
+the module that holds its code (called by `Setup_accel`); `Accel_declare_slots` declares every slot and its variants,
+`Accel_check` checks the acceleration file, `Accel_dispatch` fills every slot with the chosen variant (default: the
+build's device variant, else host). Slots today:
+
+| Slot (acceleration file key) | Step | Variants |
+|---|---|---|
+| `propagate_slice` | G through the hopping of one time slice (WRAPGRUP, WRAPGRDO, Langevin force pass) | `host` (`Prog/montecarlo/propagation/Hop_mod.F90`), `openmp_offload` (`Prog/gpu/gpu_wrap_mod.F90`, GPU builds) |
+
+Variants that read model data (hopping tables, operators) stay next to that data in `Prog/` until the model data reaches
+them through the walker group; the other steps (update, stabilise, time-displaced step, measure) get their slots with
+tickets #21-#28. How to add a slot or variant: `docs/ai/readability/notes/slots.md`.

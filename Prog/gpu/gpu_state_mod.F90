@@ -142,6 +142,7 @@ Module gpu_state_mod
   Use qmc_walker_mod, only: qmc_walker_t
   Use UDV_State_mod, only: UDV_State
   Use comm_mod, only: is_root, comm_world_rank, comm_world_size
+  Use, intrinsic :: iso_c_binding, only: c_ptr, c_loc, c_associated
 
   Implicit none
 
@@ -154,6 +155,7 @@ Module gpu_state_mod
   Public :: rnd, rand_mat, rel_diff, is_finite, finite_c, selftest_fail, info_line, same_bits_c, same_bits
   Public :: V_meta, V_type, V_P, V_exp, nsigma_d, nsigma_t
   Public :: V_U, V_M, V_E, V_g, V_phi4, v_sstart, v_seg, v_hasnd, V_NMAX, v_nd
+  Public :: gpu_is_g_d
   Public :: G_d, g_dev_ok, g_host_ok, udv_U, udv_V, udv_D, udv_L, udw_U, udw_V, udw_D, udw_L
   Public :: GT0_d, G0T_d, GTT_d, scr_c, scr_vec, scr_r, scr_work, scr_ipiv
   Public :: upd_cnt
@@ -232,6 +234,20 @@ Contains
     Implicit none
     Call Accel_declare_flag('gpu_disable', .false., ACCEL_STABLE)
   End Subroutine Gpu_declare_settings
+
+  !> .true. iff X (passed without a copy, by its first element) is G_d, the device-resident Green function: the device
+  !> variants of the slots work on it and leave host data to the host variant (slot_propagate_mod).
+  Logical Function gpu_is_g_d(X)
+    Implicit none
+    Complex (Kind=Kind(0.d0)), Target, intent(in) :: X(*)
+    gpu_is_g_d = .false.
+    If (allocated(G_d)) gpu_is_g_d = c_associated(c_loc(X(1)), addr(G_d))
+  contains
+    Type (c_ptr) Function addr(Y)
+      Complex (Kind=Kind(0.d0)), Target, intent(in) :: Y(*)
+      addr = c_loc(Y(1))
+    End Function addr
+  End Function gpu_is_g_d
 
   !> Key in the debug namelist of a debug switch (ticket #17); the switches are named by their former variable.
   Function debug_key(name) result(key)

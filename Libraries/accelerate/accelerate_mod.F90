@@ -39,16 +39,21 @@
 !> @details
 !> Accel_init is the dispatcher of the build's backend. One build compiles one technology set (configure.sh GPU=...;
 !> Libraries/Modules/Makefile compiles the one file of backends/<technology>/ that provides accel_backend_mod), and
-!> Accel_init installs that backend's variants: today the device variants of the la_* building blocks, in the device
-!> table of linalg_mod. The host backend installs nothing, so every la_* call stays the host call. The slots of the
-!> algorithm steps get their variants here with the slot tickets; which variant runs is an acceleration setting
-!> (accel_config_mod).
+!> Accel_init installs that backend's variants of the la_* building blocks in the device table of linalg_mod. The host
+!> backend installs nothing, so every la_* call stays the host call.
+!> The slots of the algorithm steps (slots/slot_<step>_mod.F90) are re-exported here: the algorithm calls the slot (one
+!> indirect call), each variant offers itself with <Slot>_add during Setup_accel, Accel_declare_slots declares every slot
+!> with its variants to the acceleration settings, and Accel_dispatch fills every slot with the variant the acceleration
+!> file names (accel_config_mod). Slots today: propagate_slice (slot_propagate_mod).
 !--------------------------------------------------------------------
 module accelerate_mod
   use accel_backend_mod, only: Backend_install, BACKEND_NAME
+  use slot_propagate_mod, only: Propagate_slice, Propagate_slice_add, Propagate_slice_declare, Propagate_slice_pick, &
+       &                        Propagate_slice_on_device
   implicit none
   private
-  public :: Accel_init, Accel_backend
+  public :: Accel_init, Accel_backend, Accel_declare_slots, Accel_dispatch
+  public :: Propagate_slice, Propagate_slice_add, Propagate_slice_pick, Propagate_slice_on_device
 
   logical :: installed = .false.
 contains
@@ -66,5 +71,15 @@ contains
     character(len=len(BACKEND_NAME)) :: name
     name = BACKEND_NAME
   end function Accel_backend
+
+  !> @brief Declares every slot with the variants offered to it (after the variants' <Slot>_add, before Accel_check).
+  subroutine Accel_declare_slots()
+    call Propagate_slice_declare()
+  end subroutine Accel_declare_slots
+
+  !> @brief The dispatcher of the slots: fills every slot with the variant the acceleration file names (after Accel_check).
+  subroutine Accel_dispatch()
+    call Propagate_slice_pick()
+  end subroutine Accel_dispatch
 
 end module accelerate_mod

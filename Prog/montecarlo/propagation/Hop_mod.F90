@@ -54,6 +54,8 @@
       Use OpTTypes_mod, only: RealExpOpT, CmplxExpOpT
       Use OpT_time_dependent_mod, only: OpT_time_dependent
       use iso_fortran_env, only: output_unit, error_unit
+      Use accelerate_mod, only: Propagate_slice_add
+      Use accel_config_mod, only: ACCEL_STABLE
 
       ! Private variables
       Type(DynamicMatrixArray), private, allocatable :: ExpOpT_vec(:) ! for now we have for simplicity for each flavour a vector
@@ -247,6 +249,38 @@
           Enddo
 
         end Subroutine Hop_mod_mmthl_m1
+
+!--------------------------------------------------------------------
+!> @brief
+!> Host variant of the slot propagate_slice (slot_propagate_mod): G(:,:,nf,w) of every walker w and computed flavour nf
+!> through the hopping of slice t: B_T(t) G B_T(t)^-1 (dir = +1, Hop_mod_mmthr, Hop_mod_mmthl_m1) or B_T(t)^-1 G B_T(t)
+!> (dir = -1, Hop_mod_mmthl, Hop_mod_mmthr_m1). The reference of every other variant.
+!--------------------------------------------------------------------
+        Subroutine Propagate_slice_host(G, n, nfl, nw, t, dir)
+          Implicit none
+          Integer, intent(in) :: n, nfl, nw, t, dir
+          Complex (Kind=Kind(0.d0)), intent(inout) :: G(n, n, nfl, nw)
+          Integer :: iw, nf_eff, nf
+
+          Do iw = 1, nw
+             Do nf_eff = 1, N_FL_eff
+                nf = Calc_Fl_map(nf_eff)
+                If (dir > 0) then
+                   Call Hop_mod_mmthr   (G(:,:,nf,iw), nf, t)
+                   Call Hop_mod_mmthl_m1(G(:,:,nf,iw), nf, t)
+                else
+                   Call Hop_mod_mmthl   (G(:,:,nf,iw), nf, t)
+                   Call Hop_mod_mmthr_m1(G(:,:,nf,iw), nf, t)
+                endif
+             Enddo
+          Enddo
+        end Subroutine Propagate_slice_host
+
+!> @brief Offers the host variant of propagate_slice (called by Setup_accel; tests without Setup_accel call it and
+!> Propagate_slice_pick('host')).
+        Subroutine Hop_declare_settings()
+          Call Propagate_slice_add('host', Propagate_slice_host, ACCEL_STABLE, .false.)
+        end Subroutine Hop_declare_settings
 
 !!$        Subroutine  Hop_mod_test
 !!$
