@@ -1,7 +1,7 @@
 # Rank-r fast, delayed and submatrix updates in ALF conventions (independent derivation)
 
 Sources used: `Prog/upgrade_mod.F90` (Upgrade2), `Prog/Operator_mod.F90` (Op_set, Op_Wrapup, Op_Wrapdo),
-`Libraries/Modules/Mat_subroutines_mod.F90` (ZSLGEMM), `Prog/Wrapgr_mod.F90` (WRAPGRUP/WRAPGRDO), `Prog/Hop_mod.F90`,
+`Prog/model/Mat_subroutines_mod.F90` (ZSLGEMM), `Prog/Wrapgr_mod.F90` (WRAPGRUP/WRAPGRDO), `Prog/Hop_mod.F90`,
 arXiv:2308.12005 (Sun & Xu, delay update), arXiv:2404.09989 (Sun & Xu, submatrix), arXiv:1010.3690 (Gull et al.).
 arXiv:2602.03656 was not consulted. `Lowrank_update_mod.F90` was deliberately not read.
 
