@@ -116,6 +116,7 @@ module upgrade_mod
 #ifdef ALF_TRACE_UPDATES
         Use Trace_updates_mod, only: Trace_update_write
 #endif
+        Use replay_mod, only: replay_mode, Replay_decision, REPLAY_LOCAL
         Implicit none
 
         Complex (Kind=Kind(0.d0)), INTENT(INOUT) :: GR(Ndim,Ndim, N_FL)
@@ -135,10 +136,7 @@ module upgrade_mod
         Integer ::  n,m,nf, nf_eff, i, Op_dim, op_dim_nf
         Complex (Kind=Kind(0.d0)) :: Z, D_Mat, myexp, s1, s2
 
-        Real    (Kind=Kind(0.d0)) :: Weight
-#ifdef ALF_TRACE_UPDATES
-        Real    (Kind=Kind(0.d0)) :: ranf_val
-#endif
+        Real    (Kind=Kind(0.d0)) :: Weight, ranf_val
         Complex (Kind=Kind(0.d0)) :: alpha, beta, g_loc
         Complex (Kind=Kind(0.d0)), Dimension(:, :), Allocatable :: Mat, Delta
         Complex (Kind=Kind(0.d0)), Dimension(:, :), Allocatable :: u, v
@@ -228,12 +226,9 @@ module upgrade_mod
         endif
 
         toggle = .false.
-#ifdef ALF_TRACE_UPDATES
         ranf_val = ranf_wrap()
+        if (replay_mode /= 0) call Replay_decision(REPLAY_LOCAL, Weight, ranf_val)
         if ( Weight > ranf_val )  Then
-#else
-        if ( Weight > ranf_wrap() )  Then
-#endif
            toggle = .true.
            If ( str_to_upper(mode) == "FINAL"  )  Phase = Phase * Ratiotot/sqrt(Ratiotot*conjg(Ratiotot))
            !Write(6,*) 'Accepted : ', Ratiotot

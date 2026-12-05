@@ -64,6 +64,7 @@ Module gpu_vxb_mod
   Use Hamiltonian_main, only: Calc_Fl_map, ham, N_FL, N_FL_eff, N_SUN, Ndim, nsigma, Op_V, reconstruction_needed
   Use Control, only: Control_upgrade, Control_upgrade_eff
   Use Random_Wrap, only: ranf_wrap
+  Use replay_mod, only: replay_mode, Replay_force, REPLAY_LOCAL
   Use Files_mod, only: str_to_upper
   Use QMC_runtime_var, only: get_ham_name
   Use linalg_mod, only: la_zgemm
@@ -295,6 +296,7 @@ Contains
           vrw(3,v) = S0_ratio
           vrw(4,v) = T0_ratio
           vrw(5,v) = ranf_wrap()
+          if (replay_mode /= 0) call Replay_force(REPLAY_LOCAL, vrw(5,v))
        endif
        ! block partition: the sites of all flavours of vertex n must fit (union with the open block)
        rk = 0

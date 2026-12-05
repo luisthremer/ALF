@@ -49,6 +49,7 @@ Module Wrapgr_mod
   Use Control, only: Control_upgrade, Control_upgrade_eff, Control_MALA_sequential, &
        &             Control_MALA_Global_tau
   Use Random_Wrap, only: nranf, ranf_wrap, rang_wrap
+  Use replay_mod, only: replay_mode, Replay_decision, REPLAY_MALA_SEQ, REPLAY_MALA_GTAU
   Use Hop_mod, only: Hop_mod_mmthR, Hop_mod_mmthR_m1, Hop_mod_mmthl, Hop_mod_mmthl_m1
   use upgrade_mod, only: Upgrade2
   use lowrank_update_mod, only: Lowrank_eligible, Lowrank_flush, Lowrank_wrap_hook, Upgrade_lowrank, &
@@ -116,7 +117,7 @@ Contains
     Complex (Kind=Kind(0.d0)) :: Prev_Ratiotot, HS_Field, HS_New
     Complex (Kind=Kind(0.d0)) :: force_old, force_new, phase_st, nsigma_st
     Real    (Kind=Kind(0.d0)) :: T0_proposal,  T0_Proposal_ratio,  S0_ratio
-    real    (kind=kind(0.d0)) :: force_0_old, force_0_new, weight
+    real    (kind=kind(0.d0)) :: force_0_old, force_0_new, weight, ranf_val
     real    (kind=kind(0.d0)) :: delta_t_running_old, Xmax, Delta_t_running_new
     Character (Len=64)        :: Mode
     Logical                   :: Acc, toggle1, L_MALA
@@ -228,7 +229,9 @@ Contains
 
           weight = S0_ratio * T0_proposal_ratio * abs(  real(Phase_st * Prev_Ratiotot, kind=Kind(0.d0))/real(Phase_st,kind=Kind(0.d0)) )
 
-          if (weight > ranf_wrap()) then
+          ranf_val = ranf_wrap()
+          if (replay_mode /= 0) call Replay_decision(REPLAY_MALA_SEQ, weight, ranf_val)
+          if (weight > ranf_val) then
              acc = .true.
           else
              acc = .false.
@@ -297,7 +300,7 @@ Contains
     Complex (Kind=Kind(0.d0)) :: Prev_Ratiotot, HS_Field, HS_New
     Complex (Kind=Kind(0.d0)) :: force_old, force_new, phase_st, nsigma_st
     Real    (Kind=Kind(0.d0)) :: T0_proposal,  T0_Proposal_ratio,  S0_ratio
-    real    (kind=kind(0.d0)) :: force_0_old, force_0_new, weight
+    real    (kind=kind(0.d0)) :: force_0_old, force_0_new, weight, ranf_val
     real    (kind=kind(0.d0)) :: delta_t_running_old, Xmax, Delta_t_running_new
     Character (Len=64)        :: Mode
     Logical                   :: Acc, toggle1, L_MALA
@@ -405,7 +408,9 @@ Contains
 
              weight = S0_ratio * T0_proposal_ratio * abs(  real(Phase_st * Prev_Ratiotot, kind=Kind(0.d0))/real(Phase_st,kind=Kind(0.d0)) )
 
-             if (weight > ranf_wrap()) then
+             ranf_val = ranf_wrap()
+             if (replay_mode /= 0) call Replay_decision(REPLAY_MALA_SEQ, weight, ranf_val)
+             if (weight > ranf_val) then
                 acc = .true.
                 N_type = 2
                 do nf_eff = 1,N_FL_eff
@@ -701,7 +706,7 @@ Contains
     Character (Len=64)        :: Mode
     Integer,      allocatable :: Flip_list(:)
     Complex (Kind=Kind(0.d0)), allocatable :: Flip_value(:), Flip_value_st(:), forces_old(:), forces_new(:)
-    Real    (Kind=Kind(0.d0)) :: weight
+    Real    (Kind=Kind(0.d0)) :: weight, ranf_val
     real    (kind=kind(0.d0)), allocatable :: Forces_0_old(:), Forces_0_new(:)
     Real    (Kind=Kind(0.d0)) :: X, Xmax, delta_t_running_old, Delta_t_running_new
 
@@ -810,7 +815,9 @@ Contains
       
        weight = S0_ratio * T0_proposal_ratio * abs(  real(Phase_st * Prev_Ratiotot, kind=Kind(0.d0))/real(Phase_st,kind=Kind(0.d0)) )
 
-       if (weight > ranf_wrap()) then
+       ranf_val = ranf_wrap()
+       if (replay_mode /= 0) call Replay_decision(REPLAY_MALA_GTAU, weight, ranf_val)
+       if (weight > ranf_val) then
           acc = .true.
        else
           acc = .false.
