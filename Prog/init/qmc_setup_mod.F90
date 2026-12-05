@@ -94,6 +94,7 @@ Module qmc_setup_mod
   Use gpu_lowrank_mod, only: gpu_lr_finalize, Gpu_lr_declare_settings
   Use gpu_vxb_mod, only: Vxb_declare_settings
   Use gpu_update_mod, only: gpu_g_host_wrote, gpu_upd_finalize
+  Use householder_qr_device_mod, only: Householder_qr_device_declare_settings
   Use gpu_stab_mod, only: gpu_stab_on, gpu_stab_setup, gpu_stab_hook, gpu_stab_finalize, gpu_stab_put_udv, gpu_walker_finalize
   Use gpu_obs_mod, only: gpu_obs_report, gpu_obs_finalize, Obs_declare_settings
   Use gpu_tau_mod, only: gpu_tau_setup, gpu_tau_finalize
@@ -130,6 +131,9 @@ Module qmc_setup_mod
       Call Lowrank_declare_settings()
       Call Cgr_declare_settings()
       Call Householder_qr_declare_settings()   ! stabilisation schemes, then the dispatcher's stab_scheme
+#ifdef ALF_GPU
+      Call Householder_qr_device_declare_settings()   ! device variant (default variant of the scheme in a GPU build)
+#endif
       Call Stab_declare()
       If (mpi_enabled) Call Accel_declare_real('shm_chunk_gb', 0.d0, 0.d0, 1.d6, ACCEL_STABLE)   ! 0: plain Fortran allocation
 #ifdef ALF_GPU

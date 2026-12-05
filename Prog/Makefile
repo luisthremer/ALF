@@ -19,6 +19,8 @@ SRCS += stabilisation_mod.F90 householder_qr_mod.F90
 # gen_deps.py ignores a "use gpu_state_mod" of a file when no listed source provides it, so GPU=none is unaffected.
 ifneq ($(strip $(ALF_GPU)),)
 SRCS += gpu_state_mod.F90 gpu_uprof_mod.F90 gpu_wrap_mod.F90 gpu_lowrank_mod.F90 gpu_vxblock_mod.F90 gpu_update_mod.F90 gpu_stab_mod.F90 gpu_obs_mod.F90 gpu_tau_mod.F90 gpu_lang_hook_mod.F90 gpu_langevin_mod.F90
+# device variant of the stabilisation scheme householder_qr (ticket #25)
+SRCS += householder_qr_device_mod.F90
 endif
 
 # Stamp file holding the value of ALF_GPU: a change (none <-> host) regenerates $(DEPSFILE) and rebuilds all Prog
