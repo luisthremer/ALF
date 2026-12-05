@@ -23,3 +23,19 @@ Notes snapshot is committed to docs/ai/readability/notes/ at merges; this folder
 - Heartbeat cron at :13/:43 in the manager session (session-only). Device gate agent running (branch cm/dev/readability-device-gate).
 - Agents for #5, #6 and the device gate were stopped; new agents continue in the old worktrees (#5: agent-a2a7c63b863217685, #6: agent-a507263e5115610ff); the device gate restarts with a check for leftover jobs.
 - merged #5 (1155e19a). Started #9 (Opus) and #12 (Sonnet).
+- device gate passed (SuperMUC 0.51 GPU-h, A30), merged; ledger docs/ai/readability/GPU_LEDGER.md. Tempering replay not yet run on devices.
+- Reviews: the steering session reviews and merges PR #34 (integration -> Code-modularity-GPU-luis). Message it when a merge is wanted, at the latest before the done-tag, with one line per ticket (gate results, anything skipped or blocked by the environment). Worker branches are merged into integrate by the manager as before.
+- Wake rule: message the steering session at once whenever I would otherwise wait (PR to accept, decision, failed device gate, stuck cluster login, all done); keep working on everything else meanwhile.
+- merged #12. #13 waits for nothing else now -> start.
+- merged #9 (combined with #12 verified: noMPI 122, GPU=host 183). Start #10.
+- merged #6. Start #7 (analysis tree) and #15 (settings tracer bullet).
+- merged #7 (vendor-link gap noted on #19).
+- HANDOVER DUE (manager context > 150k): once #10, #13, #15 report and are merged, hand over to a fresh manager (handoff skill); start no new workers in the old session after that. Frontier then: #11 (after #10), #14 (after #10+#12), #17 (#15+#16), #19 (#6+#15).
+- merged #13 (loop stays per routine, noted on ticket).
+- merged #15 (d: GPU INFO box new in info). Started #17 (debug build, Opus) and #19 (accelerate interface, Opus). Manager stays in this session past 150k because subagent reports only reach this session; hand over when no worker runs.
+- merged #10. Started #11 (tempering/PP module) and #14 (entanglement replica).
+- merged #17. Started #18 (remaining switches).
+- merged #14.
+- merged #18. #19 must reconcile with #18's env-reads check when it merges integrate.
+- merged #19 (3.48 GPU-h used). Follow-up on #19 branch: HIP #if in qmc_setup -> backend; build.md names. Started #20 (Opus).
+- merged #19 follow-up. ALF_GPU blocks in qmc_setup noted on #30.
