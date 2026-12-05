@@ -32,7 +32,7 @@ Verified 2026-11-25 by reading files; "unverified" marks anything not run.
   Never uses a system HDF5.
 - Debug macro `ALF_TRACE_UPDATES` (not set by configure.sh): after `source configure.sh ...` run
   `export ALF_FLAGS_PROG="$ALF_FLAGS_PROG -DALF_TRACE_UPDATES"`, `make clean`, `make`. Every Metropolis decision of
-  `Upgrade2` (mode Final) and `Upgrade_lowrank` appends `nt n_op Re(R) Im(R) Weight ranf toggle` to
+  `Upgrade2` (mode Final, every variant of the slot local_update) appends `nt n_op Re(R) Im(R) Weight ranf toggle` to
   `trace_updates.txt` (`Prog/debug/Trace_updates_mod.F90`); diff the files of two runs that differ only in
   `Sequential_scheme`. Without the macro the build is unchanged.
 - Timing macro `ALF_TIMERS` was removed at P2.4 step 4; the last tree with it is the tag `archive/timers-mod` (CG-ALF T8 rebuilds a compile-time timing flag from it).

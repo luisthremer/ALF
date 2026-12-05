@@ -18,8 +18,8 @@ main.F90
  ├─ Walker_alloc, Walker_init_stack, Walker_init_GR     (qmc_walker_mod) G and UDV stacks at slice 0
  └─ loop bins → loop sweeps
      ├─ Sweep_up   (qmc_sweep_mod): for ntau = 0..Ltrot-1
-     │    WRAPGRUP (Wrapgr_mod): hopping wrap, then per vertex n: Op_Wrapup, propose,
-     │             Upgrade2 (or Upgrade_lowrank: delayed/submatrix), Op_Wrapup; then global-τ moves
+     │    WRAPGRUP (Wrapgr_mod): hopping wrap, then per vertex n: Local_wrap, propose,
+     │             Upgrade2 (slot local_update: standard/delayed/submatrix), Local_wrap; then global-τ moves
      │    at stabilisation slices: WRAPUR + Recompute_GR_phase (CGR, precision checks)
      │    equal-time measurements (ham%Obser)
      ├─ Sweep_down (qmc_sweep_mod): ntau = Ltrot..1, WRAPGRDO, WRAPUL, time-displaced (TAU_M/Tau_p)

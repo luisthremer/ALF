@@ -106,9 +106,11 @@ Selected by `Sequential_scheme` = "standard" (default, nothing allocated) | "del
   ZGEMM (`Lowrank_flush`) after N_delay accepts, before any non-eligible vertex and at the end of every slice.
 - `Lowrank_init(scheme, N_delay, Nt_start, Nt_end, file_info)` from `Setup_update_schemes`;
   `Lowrank_finalize` from main.
-- Called from WRAPGRUP/WRAPGRDO per vertex: `Lowrank_eligible(n)` (not for sequential-MALA vertices), else
-  `Lowrank_flush`; `Lowrank_wrap_hook` after each Op_Wrapup/Op_Wrapdo; `Upgrade_lowrank` instead of
-  Upgrade2 "Final"; `Lowrank_tune_slice_begin/_end` (timed N_delay = -1).
+- Variants delayed, submatrix, auto of the slot local_update (ticket #22; `Lowrank_*_slot`, offered by
+  `Lowrank_declare_settings`); WRAPGRUP/WRAPGRDO call the slot, not this module: `Local_wrap` (flush unless
+  `Lowrank_eligible(n)` and not explicit_g, then the wrap and `Lowrank_wrap_hook`), Upgrade2's `Local_ratio` /
+  `Local_accept` (`Lowrank_propose` / `Lowrank_accept`), `Local_flush` (slice bracket:
+  `Lowrank_tune_slice_begin/_end` for the timed N_delay = -1).
 - Module state (private): the pending X, Y / S, M per computed flavour, eligibility, N_delay and timing.
   For a GPU port this state belongs per walker.
 - Rank r >= 2 accepts in Upgrade2's grouping (`Accept_xtri`; submatrix: non-diagonal ones flush and go to G
