@@ -462,6 +462,7 @@
         use Global_mod, only: Compute_Fermion_Det, Compute_Ratio_Global
         use Fields_mod, only: Fields
         use Random_Wrap, only: ranf_wrap, rang_wrap
+        use replay_mod, only: replay_mode, Replay_decision, REPLAY_HMC
 
         Implicit none
         
@@ -476,7 +477,7 @@
 
         !Local
         Integer                   :: N_op, n, nt, n1, n2, i, j, t_leap, nf, nf_eff
-        Real    (Kind=Kind(0.d0)) :: X, Xmax,E_kin_old, E_kin_new,log_T0_Proposal_ratio, weight, cluster_size
+        Real    (Kind=Kind(0.d0)) :: X, Xmax,E_kin_old, E_kin_new,log_T0_Proposal_ratio, weight, cluster_size, ranf_val
         Real    (Kind=Kind(0.d0)) :: delta_t_running_old, delta_t_running_new
         Logical                   :: Calc_Obser_eq, toggle
         Real    (Kind=Kind(0.d0)), allocatable :: Det_vec_old(:,:), Det_vec_new(:,:)
@@ -680,7 +681,9 @@
            Phase_new=Phase_new**N_SUN
 
            TOGGLE = .false.
-           if ( Weight > ranf_wrap() )  Then
+           ranf_val = ranf_wrap()
+           if (replay_mode /= 0) call Replay_decision(REPLAY_HMC, Weight, ranf_val)
+           if ( Weight > ranf_val )  Then
               TOGGLE = .true.
               ! store det[phi']
               this%Det_vec_old   = Det_vec_new
@@ -824,7 +827,9 @@
 
 
            TOGGLE = .false.
-           if ( Weight > ranf_wrap() )  Then
+           ranf_val = ranf_wrap()
+           if (replay_mode /= 0) call Replay_decision(REPLAY_HMC, Weight, ranf_val)
+           if ( Weight > ranf_val )  Then
               TOGGLE = .true.
               this%Det_vec_old   = Det_vec_new
               this%Phase_Det_old = Phase_det_new

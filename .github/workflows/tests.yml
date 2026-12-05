@@ -238,7 +238,8 @@ jobs:
           ctest --test-dir testsuite/tests --output-on-failure
 
   # GPU path with tempering (TEMPERING without PARALLEL_PARAMS, replica exchange; P2.6): 2 replicas on 2 ranks, GPU path vs
-  # ALF_GPU_DISABLE=1 with the same seeds (docs/ai/phase2/p26_runs/tempering), plus the negative control (stale fields: must fail)
+  # ALF_GPU_DISABLE=1 with the same seeds (docs/ai/phase2/p26_runs/tempering), plus the negative control (stale fields: must fail);
+  # then the replay test with tempering (gpu_replay.py TEMPER_CASES)
   gpu_host_tempering:
     name: GPU=host (GNU Tempering, 2 replicas)
     runs-on: ubuntu-latest
@@ -257,7 +258,10 @@ jobs:
           python3 docs/ai/phase2/p25_runs/p25_run.py --build ci-np2 --exe "$PWD/Prog/ALF.out" \
             --start Scripts_and_Parameters_files/Start --work /tmp/tp --mpi 2 --groups 2 \
             --only tp-mz-std,tp-mz-sub4,tp-neg-temper docs/ai/phase2/p26_runs/tempering/cases_tempering.py | tee /tmp/tp.tsv
-          [ "$(wc -l < /tmp/tp.tsv)" -eq 3 ] && ! grep -q MISMATCH /tmp/tp.tsv
+          { [ "$(wc -l < /tmp/tp.tsv)" -eq 3 ] && ! grep -q MISMATCH /tmp/tp.tsv; } || exit 1
+          # replay test (seam S2, ticket #16) with the tempering exchange: host decisions replayed on the GPU path, 2 replicas
+          python3 testsuite/GPU.tests/gpu_replay.py --exe "$PWD/Prog/ALF.out" --start Scripts_and_Parameters_files/Start \
+            --work /tmp/rp --groups 2 --mpiexec "$P25_MPIRUN -np 2"
 
   # ======================
   # GPU=intel compile check (ifx + icpx + oneMKL, spir64 JIT; no device, nothing is run; P2.4 step 2)
