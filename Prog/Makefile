@@ -20,6 +20,11 @@ endif
 ALF_GPU_STAMP := .alf_gpu_stamp
 ALF_GPU_STAMP_UPD := $(shell echo '$(strip $(ALF_GPU))' | cmp -s - $(ALF_GPU_STAMP) 2>/dev/null || echo '$(strip $(ALF_GPU))' > $(ALF_GPU_STAMP))
 
+# Sources may sit in any sub-folder: SRCS names them without the folder, make finds them through VPATH,
+# gen_deps.py --search finds them too (and stops on a name found twice). Objects and .mod files stay here.
+# -I. in the compile rule: a source in a sub-folder still includes the generated git.h, Hamiltonians_*.h here.
+VPATH := $(shell find . -type d ! -path '*/.*')
+
 # Dependency helper variables
 DEPSFILE := .deps.mk
 DEPSGEN := ./gen_deps.py
@@ -73,12 +78,12 @@ Hamiltonians_case.h: Hamiltonians.list $(HAM_LIST_D)
 # Because it is order-only, Make never timestamps .echo_compile_mods against
 # the .o files, so it never triggers recompilation.
 %.o: %.F90 $(ALF_GPU_STAMP) | .echo_compile_mods
-	$(ALF_FC) -c $(ALF_FLAGS_PROG) -o $@ $<
+	$(ALF_FC) -c $(ALF_FLAGS_PROG) -I. -o $@ $<
 
 # Generate dependency file that maps object files to the object(s) providing
 # the Fortran modules they USE. This enables correct parallel builds.
 $(DEPSFILE): $(ALF_GPU_STAMP) $(SRCS) $(DEPSGEN) Hamiltonians.list $(HAM_LIST_D) $(shell ./parse_ham.py --print_src_list)
-	python3 $(DEPSGEN) $(SRCS) $(shell ./parse_ham.py --print_src_list) > $(DEPSFILE)
+	python3 $(DEPSGEN) --search . $(SRCS) $(shell ./parse_ham.py --print_src_list) > $@.tmp && mv $@.tmp $@
 
 tidy: $(DEPSFILE)
 	rm -f $(OBJS) $(OHAM) $(MODS) hamiltonian*.mod hamiltonian*.smod $(DEPSFILE) .echo_compile_mods $(ALF_GPU_STAMP)

@@ -70,6 +70,10 @@ Verified 2026-11-25 by reading files; "unverified" marks anything not run.
 - `Prog/Makefile`: `SRCS` is the single list of core sources (add new modules there, in any order).
   `Prog/gen_deps.py` scans `module`/`use` statements and writes `.deps.mk` (OBJS, MODS, `x.o: y.o`
   rules) → `make -j` safe. `Libraries/Modules/Makefile` uses the same script (`../../Prog/gen_deps.py`).
+  Sub-folders (ALF#4): `SRCS` names a source without its folder; make finds it through `VPATH` (any folder below
+  `Prog/`, resp. below `Libraries/` for `Libraries/Modules` and `libqrref`), `gen_deps.py --search` too, and stops
+  if a name is found twice. Objects, `.mod` files and archives stay flat in `Prog/`, `Libraries/Modules/`,
+  `Libraries/libqrref/`, so the test suite and `ALF_LIB` are unchanged. Test `gen-deps-subfolders`.
   Every Prog object also depends on the `.mod` files of `Libraries/Modules` and `ALF.out` on the two archives,
   so a library change rebuilds or relinks the program (no `make clean` needed; test `50-make-lib-deps`).
 - Hamiltonians: registered in `Prog/Hamiltonians.list` (+ `Prog/Hamiltonians.list.d/*`):
