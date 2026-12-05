@@ -11,6 +11,5 @@ GPU modules, moved unchanged and not yet split (ticket #5). They are dissolved l
 - `gpu_stab_mod.F90`: Stabilisation on the device.
 - `gpu_obs_mod.F90`: Equal-time and time-displaced observables on the device.
 - `gpu_tau_mod.F90`: Time-displaced pass on the device.
-- `gpu_langevin_mod.F90`: Langevin force pass on the device.
-- `gpu_lang_hook_mod.F90`: Hooks that let Langevin_HMC_mod call the device.
+- `gpu_langevin_mod.F90`: Device variants (`openmp_offload`) of the slots `langevin_forces` (force pass and storage reset on the device) and `walker_sync`.
 - `gpu_uprof_mod.F90`: Phase timers of the device update path (debug).

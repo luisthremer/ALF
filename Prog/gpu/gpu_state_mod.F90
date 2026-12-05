@@ -400,7 +400,7 @@ Contains
 ! owns its own device mirror and uses the host random numbers; the only MPI traffic stays the host-side observable reduction.
 ! Parallel parameters (PARALLEL_PARAMS, "PP"): the groups are independent runs with their own parameter set and no exchange step
 ! (main.F90 skips Exchange_Step), so the device mirror needs no change.  Tempering (state exchange, P2.6): Exchange_Step stays
-! host code, main.F90 brackets it with gpu_temper_pre / gpu_temper_post (gpu_stab_mod); not yet verified on GPU=amd.
+! host code, main.F90 brackets it with the slot walker_sync (device variant: gpu_temper_pre / gpu_temper_post); not yet verified on GPU=amd.
 ! STAB1/STAB2: a port would be a second device stabilisation (own wrap, decompositions, CGR with the LU), see GPU_FEATURES.md
 #if defined(STAB1) || defined(STAB2)
     reason = 'STAB1/STAB2 (legacy stabilization, reference only) are not supported on the GPU path: use the default, STAB3 or LOG'
@@ -419,7 +419,7 @@ Contains
     ! run on the device path as on the CPU path.
     ! P2.6 (p26-langevin): Langevin runs on the device path (force pass and storage reset in gpu_langevin_mod); HMC = leapfrog of
     ! those two, the determinants are the host Compute_Fermion_Det on a storage rebuilt on the host (Langevin_HMC_mod)
-    ! Global_moves: Global_Updates stays host code; main.F90 brackets it with gpu_temper_pre / gpu_temper_post (as the tempering exchange)
+    ! Global_moves: Global_Updates stays host code; main.F90 brackets it with the slot walker_sync (as the tempering exchange)
     ! MALA: global MALA (Scheme_MALA) = force pass + storage reset on the device, host determinants (like HMC); sequential MALA and global
     ! tau MALA act inside the sweep on the host G: main.F90 runs those sweeps as host sweeps (gpu_host_sweep, no device speed-up)
     scheme = str_to_upper(trim(adjustl(Accel_get_str('Sequential_scheme'))))
