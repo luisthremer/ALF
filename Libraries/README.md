@@ -11,7 +11,7 @@ Dependency direction: `common` <- `linalg` <- `accelerate` <- simulation (`Prog/
 | `io/` | HDF5, file helpers, date and time |
 | `lattice/` | lattice generation and its C interface |
 | `linalg/` | `la_*` interface with host implementation, matrix type, small linear-algebra wrappers, reference QR |
-| `accelerate/` | `config/`: acceleration settings, the acceleration file and its start-up checks; vendor files only under `backends/<technology>/` |
+| `accelerate/` | the interface module `accelerate_mod` and dispatcher (`Accel_init`); `config/`: acceleration settings, the acceleration file and its start-up checks; `backends/<technology>/`: the backends, the only place for vendor files |
 | `Modules/` | the build: `Makefile`, `modules_90.a`, `.mod` files, `libalfsb.so`, `libfakeintel.so` |
 | `libqrref/` | the build of `libqrref.a` (sources are in `linalg/qrref/`) |
 
