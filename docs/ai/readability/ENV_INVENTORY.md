@@ -47,6 +47,16 @@ The classification follows the spec; the rows marked * were not in the spec's li
 | `ALF_GPU_CC` | build variable of `configure.sh` and `Libraries/Modules/Makefile` (CUDA compute capability and version) | stays a build variable (grilling Q55) |
 | `ALF_GPU_STAMP`, `ALF_GPU_STAMP_UPD` | `make` variables of `Prog/Makefile` (stamp file that rebuilds `Prog/` when `GPU=` changes), not environment variables of the program | no change (not settings) |
 
+## Moved by ticket #17 (debug namelist, debug build only)
+
+Target D, done: `ALF_REPLAY` -> `replay`, `ALF_GPU_SELFTEST` -> `gpu_selftest`, `ALF_GPU_FAULT`, `_STAB`, `_TAU` -> `gpu_fault`,
+`gpu_fault_stab`, `gpu_fault_tau`, `ALF_GPU_NOUPDATE` / `_NOOBS` -> `gpu_noupdate` / `gpu_noobs`, `ALF_GPU_VXB_DBG` -> `gpu_vxb_dbg`,
+`ALF_GPU_UPROF` -> `gpu_uprof`, `ALF_CGR_FAULT` -> `cgr_fault`, `ALF_HIP_KERNELS=0` -> `hip_omp_kernels`, the value `2` of `ALF_CGR_LU`
+and `ALF_GPU_CGR_LU` -> `cgr_phase_check`. Setting one of these variables stops the run (`Debug_check_env`). Target X, done:
+`ALF_GPU_DEBUG` (the debug build replaces it; the A-class tuning variables that are still read from the environment are now refused
+by a production build instead of needing `ALF_GPU_DEBUG=1`; ticket #18 moves them). Left for #18: `ALFSB_COUNT` (D, profiling; read in
+`linalg_sycl_blk.cpp`, C++ outside the Fortran config module), `ALF_LA_TEST_*` (X), the A and P rows.
+
 ## Already moved (this ticket)
 
 `Sequential_scheme` and `N_delay` (formerly `&VAR_QMC`) are in the acceleration file, without a compatibility layer.
