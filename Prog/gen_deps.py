@@ -12,6 +12,10 @@ Output make-style variable definitions and dependency rules:
   path/to/target.o: path/to/provider.o
 so that object files depending on modules build after the objects that provide them.
 
+Sources named without a folder are looked up below the directory given with --search (e.g. "--search ."),
+so a source can sit in any sub-folder. The emitted object names stay as given (flat), so the Makefile finds
+the source through VPATH. A name that is found twice, or not at all, is an error.
+
 Notes:
 - Ignores "module procedure", "end module", and "submodule" statements.
 - Basic handling of line continuations with '&'.
@@ -117,13 +121,38 @@ def fmt_make_var(name: str, values: List[str], indent: str = "\t") -> str:
     return "\n".join(lines)
 
 
+def find_sources(srcs: List[str], root: str) -> Dict[str, str]:
+    """Map each source given without a folder to its one path below root (hidden folders skipped)."""
+    found: Dict[str, List[str]] = {s: [] for s in srcs if not os.path.dirname(s)}
+    for d, subdirs, files in os.walk(root):
+        subdirs[:] = sorted(x for x in subdirs if not x.startswith("."))
+        for f in files:
+            if f in found:
+                found[f].append(os.path.normpath(os.path.join(d, f)))
+    bad = {s: p for s, p in found.items() if len(p) != 1}
+    if bad:
+        for s, p in bad.items():
+            print(f"gen_deps.py: {s} found {len(p)} times below {root}: {' '.join(p)}", file=sys.stderr)
+        raise SystemExit(1)
+    return {s: p[0] for s, p in found.items()}
+
+
 def main(argv: List[str]) -> int:
-    if len(argv) < 2:
-        print("Usage: gen_deps.py <file1.F90> [file2.F90 ...]", file=sys.stderr)
+    args = argv[1:]
+    root = None
+    if args[:1] == ["--search"]:
+        root, args = args[1], args[2:]
+    if not args:
+        print("Usage: gen_deps.py [--search <dir>] <file1.F90> [file2.F90 ...]", file=sys.stderr)
         return 1
     # Accept both .F90 and .o paths; normalize to .F90 for scanning
-    srcs = list(dict.fromkeys(to_src(a) for a in argv[1:]))
-    provides, uses_by_src = discover_modules_and_uses(srcs)
+    srcs = list(dict.fromkeys(to_src(a) for a in args))
+    paths = find_sources(srcs, root) if root else {}
+    provides, uses_by_src = discover_modules_and_uses([paths.get(s, s) for s in srcs])
+    # report under the names given, not the paths found
+    name = {paths.get(s, s): s for s in srcs}
+    provides = {m: {name[p] for p in ps} for m, ps in provides.items()}
+    uses_by_src = {name[p]: u for p, u in uses_by_src.items()}
 
     # OBJS: object files corresponding to the given sources
     objs = [to_obj(s) for s in srcs]

@@ -18,6 +18,7 @@ environment
 __pycache__/
 testsuite/tests/
 .deps.mk
+.deps.mk.tmp
 Prog/.echo_compile_mods
 Prog/.parse_parameters
 # Editor backup / lock files and macOS metadata
