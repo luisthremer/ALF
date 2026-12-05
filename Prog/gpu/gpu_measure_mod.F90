@@ -1072,14 +1072,17 @@ Contains
   Subroutine gpu_measure_flush()
     Implicit none
     Integer :: r, g, n3, n4, nt
+    ! the host observables through local pointers (obs_refs is protected: its pointers are not changed, their targets are)
+    Complex (Kind=Kind(0.d0)), Pointer :: pl(:,:,:,:), pl0(:), plc(:,:,:)
     if (m_tdev) then
        call Sync_to_host('tau observables, end of bin', size(tacc), tacc)
        call Sync_to_host('tau observables, end of bin', size(tacc0), tacc0)
        do r = 1, obs_nref
           if (m_tslot(r) == 0) cycle
-          nt = size(obs_refs(r)%latt,2); n3 = size(obs_refs(r)%latt,3); n4 = size(obs_refs(r)%latt,4)
-          obs_refs(r)%latt = obs_refs(r)%latt + tacc(:,1:nt,1:n3,1:n4,m_tslot(r))
-          obs_refs(r)%latt0 = obs_refs(r)%latt0 + tacc0(1:size(obs_refs(r)%latt0),m_tslot(r))
+          pl => obs_refs(r)%latt; pl0 => obs_refs(r)%latt0
+          nt = size(pl,2); n3 = size(pl,3); n4 = size(pl,4)
+          pl = pl + tacc(:,1:nt,1:n3,1:n4,m_tslot(r))
+          pl0 = pl0 + tacc0(1:size(pl0),m_tslot(r))
        enddo
        tacc = (0.d0, 0.d0); tacc0 = (0.d0, 0.d0)
        ! H->D: zero the device accumulators again
@@ -1092,12 +1095,14 @@ Contains
     call Sync_to_host('observables, end of bin', size(ob_vacc), ob_vacc)
     do r = 1, obs_nref
        if (m_eslot(r) == 0) cycle
-       n3 = size(obs_refs(r)%latt,3); n4 = size(obs_refs(r)%latt,4)
-       obs_refs(r)%latt = obs_refs(r)%latt + acc(:,:,1:n3,1:n4,m_eslot(r))
-       obs_refs(r)%latt0 = obs_refs(r)%latt0 + acc0(1:size(obs_refs(r)%latt0),m_eslot(r))
+       pl => obs_refs(r)%latt; pl0 => obs_refs(r)%latt0
+       n3 = size(pl,3); n4 = size(pl,4)
+       pl = pl + acc(:,:,1:n3,1:n4,m_eslot(r))
+       pl0 = pl0 + acc0(1:size(pl0),m_eslot(r))
     enddo
     do g = 1, obs_ntarget
-       call add_at(obs_refs(obs_tg(1,g))%loc, obs_tg(2,g), ob_vacc(g))
+       plc => obs_refs(obs_tg(1,g))%loc
+       call add_at(plc, obs_tg(2,g), ob_vacc(g))
     enddo
     acc = (0.d0, 0.d0); acc0 = (0.d0, 0.d0); ob_vacc = (0.d0, 0.d0)
     call Sync_to_device('observables, end of bin', size(acc), acc)

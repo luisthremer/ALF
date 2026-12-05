@@ -9,7 +9,8 @@ GPU modules, moved unchanged and not yet split (ticket #5). They are dissolved l
 - `gpu_lowrank_mod.F90`: Delayed and submatrix local updates on the device.
 - `gpu_vxblock_mod.F90`: Device vertex blocks for models with non-diagonal vertices.
 - `gpu_stab_mod.F90`: Stabilisation on the device.
-- `gpu_obs_mod.F90`: Equal-time and time-displaced observables on the device.
+- `gpu_measure_mod.F90`: Device variant (`openmp_offload`) of the slot `measure` (ticket #28): records the model's plan of
+  `Predefined_Obs` helper calls once and evaluates it on G_d / GT0_d; knows no model (CI `check_gpu_model_free.py`).
 - `gpu_tau_mod.F90`: Time-displaced pass on the device.
 - `gpu_langevin_mod.F90`: Device variants (`openmp_offload`) of the slots `langevin_forces` (force pass and storage reset on the device) and `walker_sync`.
 - `gpu_uprof_mod.F90`: Phase timers of the device update path (debug).
