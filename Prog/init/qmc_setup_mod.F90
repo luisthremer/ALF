@@ -63,10 +63,10 @@ Module qmc_setup_mod
        &                     get_NSweep, get_Nt_sequential_end, get_Nt_sequential_start, get_Nwrap, &
        &                     get_Propose_S0, get_sequential, get_Sequential_MALA, &
        &                     get_N_walkers, &
-       &                     get_Tempering_calc_det, set_default_global_tau_sampling, &
+       &                     set_default_global_tau_sampling, &
        &                     set_default_values_measuring_interval, set_N_Global_tau, &
        &                     set_N_Global_tau_MALA, set_Nt_sequential_end, set_Nt_sequential_start
-  Use tempering_mod, only: Tempering_write_info, Tempering_warn_langevin
+  Use tempering_mod, only: Tempering_write_info, Tempering_warn_langevin, Tempering_langevin_override
   Use runtime_error_mod, only: Terminate_on_error, ERROR_HAMILTONIAN, ERROR_GENERIC
   Use Fields_mod, only: Fields_init
   Use Hop_mod, only: Hop_mod_init
@@ -306,6 +306,7 @@ Module qmc_setup_mod
                   Call Tempering_warn_langevin(output_unit)
               endif
              call apply_Langevin_overrides()
+             Call Tempering_langevin_override()
          endif
          Call Langevin_HMC%make(get_Langevin(), get_HMC() , get_Global_MALA_moves(), get_Delta_t_Langevin_HMC(), get_Max_Force(), get_Leapfrog_Steps())
       else

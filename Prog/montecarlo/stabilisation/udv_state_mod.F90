@@ -84,7 +84,7 @@ MODULE UDV_State_mod
 !> @param det_U Complex, det_ok Logical
 !> \verbatim
 !>  det_U = det(U)/|det(U)|, tracked by every writer of U (reset: 1; decompose: from the Householder reflectors of
-!>  the QR, see Householder_det_phase; assignment and MPI_Sendrecv copy it).  det_ok: det_U is valid (square U of
+!>  the QR, see Householder_det_phase; assignment and Sendrecv copy it).  det_ok: det_U is valid (square U of
 !>  the finite temperature code).  Used by CGR for the determinant phase without an LU (ALF_CGR_LU, cgr1_mod).
 !> \endverbatim
 !--------------------------------------------------------------------
@@ -112,9 +112,7 @@ MODULE UDV_State_mod
             PROCEDURE :: setscale => setscale_UDV_state
             PROCEDURE :: getscale => getscale_UDV_state
             PROCEDURE :: testscale => testscale_UDV_state
-#if defined(TEMPERING)
-            PROCEDURE :: MPI_Sendrecv => Sendrecv_UDV_state
-#endif
+            PROCEDURE :: Sendrecv => Sendrecv_UDV_state
             GENERIC :: ASSIGNMENT(=) => assign
     END TYPE UDV_State
 
@@ -655,7 +653,6 @@ CONTAINS
 !> @param [out] IERR
  !-------------------------------------------------------------------
 
-#if defined(TEMPERING)
      SUBROUTINE Sendrecv_UDV_state(this, dest, sendtag, source, recvtag, STATUS, IERR)
        Use comm_mod, only: comm_sendrecv_replace
        Implicit None
@@ -689,7 +686,6 @@ CONTAINS
          Enddo
        end subroutine send_columns
      END SUBROUTINE Sendrecv_UDV_state
-#endif
 
 !--------------------------------------------------------------------
 !> @brief

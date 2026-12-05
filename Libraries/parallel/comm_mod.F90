@@ -77,16 +77,16 @@
       !> MPI_Sendrecv_replace within MPI_COMM_WORLD: sends buf to dest and replaces it with the data from source.
       !> A no-op without MPI.
       interface comm_sendrecv_replace
-         module procedure sr_c16_2d, sr_c16_1d, sr_r8_1d, sr_c16, sr_l
+         module procedure sr_c16_3d, sr_c16_2d, sr_c16_1d, sr_r8_1d, sr_c16, sr_l, sr_i4
       end interface comm_sendrecv_replace
 
-      !> Point-to-point send / receive of one value within MPI_COMM_WORLD (not callable without MPI: never needed
+      !> Point-to-point send / receive of one value (or a complex rank-1 array) within MPI_COMM_WORLD (not callable without MPI: never needed
       !> when comm_world_size() == 1).
       interface comm_send
-         module procedure send_r8, send_i4
+         module procedure send_r8, send_i4, send_c16_1d, send_l
       end interface comm_send
       interface comm_recv
-         module procedure recv_r8, recv_i4
+         module procedure recv_r8, recv_i4, recv_c16_1d, recv_l
       end interface comm_recv
 
       public :: comm_reduce_mean, comm_reduce_mean_array, comm_alltoall, comm_allreduce_prod
@@ -295,6 +295,24 @@
 #endif
       end Subroutine bcast_c_1
 
+      Subroutine sr_c16_3d(buf, dest, sendtag, source, recvtag)
+        Complex (Kind=Kind(0.d0)), intent(inout), contiguous :: buf(:,:,:)
+        Integer, intent(in) :: dest, sendtag, source, recvtag
+#ifdef MPI
+        Integer :: ierr, status(MPI_STATUS_SIZE)
+        call MPI_Sendrecv_replace(buf, size(buf), MPI_COMPLEX16, dest, sendtag, source, recvtag, MPI_COMM_WORLD, status, ierr)
+#endif
+      end Subroutine sr_c16_3d
+
+      Subroutine sr_i4(buf, dest, sendtag, source, recvtag)
+        Integer, intent(inout) :: buf
+        Integer, intent(in) :: dest, sendtag, source, recvtag
+#ifdef MPI
+        Integer :: ierr, status(MPI_STATUS_SIZE)
+        call MPI_Sendrecv_replace(buf, 1, MPI_INTEGER, dest, sendtag, source, recvtag, MPI_COMM_WORLD, status, ierr)
+#endif
+      end Subroutine sr_i4
+
       Subroutine sr_c16_2d(buf, dest, sendtag, source, recvtag)
         Complex (Kind=Kind(0.d0)), intent(inout), contiguous :: buf(:,:)
         Integer, intent(in) :: dest, sendtag, source, recvtag
@@ -381,6 +399,46 @@
         x = 0
 #endif
       end Subroutine recv_i4
+
+      Subroutine send_c16_1d(x, dest, tag)
+        Complex (Kind=Kind(0.d0)), intent(in) :: x(:)
+        Integer, intent(in) :: dest, tag
+#ifdef MPI
+        Integer :: ierr
+        call MPI_Send(x, size(x), MPI_COMPLEX16, dest, tag, MPI_COMM_WORLD, ierr)
+#endif
+      end Subroutine send_c16_1d
+
+      Subroutine send_l(x, dest, tag)
+        Logical, intent(in) :: x
+        Integer, intent(in) :: dest, tag
+#ifdef MPI
+        Integer :: ierr
+        call MPI_Send(x, 1, MPI_LOGICAL, dest, tag, MPI_COMM_WORLD, ierr)
+#endif
+      end Subroutine send_l
+
+      Subroutine recv_c16_1d(x, source, tag)
+        Complex (Kind=Kind(0.d0)), intent(out) :: x(:)
+        Integer, intent(in) :: source, tag
+#ifdef MPI
+        Integer :: ierr, status(MPI_STATUS_SIZE)
+        call MPI_Recv(x, size(x), MPI_COMPLEX16, source, tag, MPI_COMM_WORLD, status, ierr)
+#else
+        x = (0.d0, 0.d0)
+#endif
+      end Subroutine recv_c16_1d
+
+      Subroutine recv_l(x, source, tag)
+        Logical, intent(out) :: x
+        Integer, intent(in) :: source, tag
+#ifdef MPI
+        Integer :: ierr, status(MPI_STATUS_SIZE)
+        call MPI_Recv(x, 1, MPI_LOGICAL, source, tag, MPI_COMM_WORLD, status, ierr)
+#else
+        x = .false.
+#endif
+      end Subroutine recv_l
 
       !> MPI_INIT (no-op without MPI).
       Subroutine comm_init()

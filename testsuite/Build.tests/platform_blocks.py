@@ -13,10 +13,6 @@ import unittest
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "Prog")
 EXCLUDED = os.sep + os.path.join("Hamiltonians", "Not_supported") + os.sep
 SOURCE = (".F90", ".f90", ".h", ".py")
-# The tempering exchange step calls MPI point-to-point itself (inside `#if defined(TEMPERING)`); comm_mod has no
-# send/receive. Since ticket #11 it lives in its own module.
-TEMPERING_EXCHANGE = os.path.join("montecarlo", "tempering", "tempering_mod.F90")
-
 SWITCH = re.compile(r"^\s*#\s*(if|ifdef|ifndef|elif)\b.*\b(MPI|HDF5)\b")
 LIBRARY_USE = re.compile(r"^\s*use\s+(mpi|hdf5|h5lt|alf_hdf5)\b", re.IGNORECASE)
 LIBRARY_CALL = re.compile(r"\bMPI_(?!shared_memory)[A-Za-z_]+\s*\(|\bh5[a-z0-9_]+_f\s*\(", re.IGNORECASE)
@@ -31,11 +27,9 @@ def sources():
                 yield os.path.join(folder, name)
 
 
-def offences(pattern, strip_comments=True, allow_tempering=False):
+def offences(pattern, strip_comments=True):
     found = []
     for path in sources():
-        if allow_tempering and path.endswith(TEMPERING_EXCHANGE):
-            continue
         with open(path, encoding="utf-8", errors="replace") as f:
             for number, line in enumerate(f, 1):
                 code = line
@@ -51,10 +45,10 @@ class PlatformBlocks(unittest.TestCase):
         self.assertEqual(offences(SWITCH, strip_comments=False), [])
 
     def test_no_mpi_or_hdf5_module(self):
-        self.assertEqual(offences(LIBRARY_USE, allow_tempering=True), [])
+        self.assertEqual(offences(LIBRARY_USE), [])
 
     def test_no_mpi_or_hdf5_call(self):
-        self.assertEqual(offences(LIBRARY_CALL, allow_tempering=True), [])
+        self.assertEqual(offences(LIBRARY_CALL), [])
 
 
 if __name__ == "__main__":

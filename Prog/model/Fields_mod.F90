@@ -57,6 +57,8 @@
 
      Module Fields_mod
        
+       Use program_variant_mod, only: Tempering_folder
+       
        Use comm_mod, only: comm_world_rank, comm_world_size, comm_rank, comm_size, comm_send, comm_recv
        Use io_adapter_mod, only: hdf5_enabled, io_hdf5_open, io_conf_read_h5, io_conf_write_h5
        Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC, ERROR_FIELDS, ERROR_FILE_NOT_FOUND, Is_finite
@@ -385,15 +387,9 @@
         ich = irank_g
         if (present(chain)) ich = chain
 
-#if defined(TEMPERING)
-            write(FILE1,'(A,I0,A)')      "Temp_",igroup,"/confin_0"
-            write(FILE_TG,'(A,I0,A,I0)') "Temp_",igroup,"/confin_",ich
-            write(FILE_info,'(A,I0,A)')  "Temp_",igroup,"/info"
-#else
-            File1 = "confin_0"
-            write(FILE_TG,'(A,I0)') "confin_",ich
-            FILE_info="info"
-#endif
+            File1 = Tempering_folder(igroup)//"confin_0"
+            write(FILE_TG,'(A,I0)') Tempering_folder(igroup)//"confin_",ich
+            FILE_info = Tempering_folder(igroup)//"info"
             FILE_seeds="seeds"
             write(FILE1_H5,  '(A,A)') trim(FILE1)  , ".h5"
             write(FILE_TG_H5,'(A,A)') trim(FILE_TG), ".h5"
@@ -505,11 +501,7 @@
          igroup  = comm_world_rank()/comm_size(Group_Comm)
          ich = irank_g
          if (present(chain)) ich = chain
-#if defined(TEMPERING)
-         write(FILE_TG,'(A,I0,A,I0)') "Temp_",igroup,"/confout_",ich
-#else
-         write(FILE_TG,'(A,I0)') "confout_",ich
-#endif
+         write(FILE_TG,'(A,I0)') Tempering_folder(igroup)//"confout_",ich
 
          if (hdf5_enabled) write(FILE_TG,'(A,A)') trim(FILE_TG), ".h5"
          call this%write_conf(FILE_TG)

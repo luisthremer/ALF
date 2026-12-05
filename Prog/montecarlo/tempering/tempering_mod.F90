@@ -45,18 +45,19 @@
 !> the groups are independent runs, no exchange). Without TEMPERING every routine here does (almost) nothing.
 !> The set-up (checks, group count, acceptance observable), the folder of a parameter set (Temp_<g>/) and the
 !> tempering lines of the info file are here too.
-!> Exchange_Step needs MPI point-to-point calls that comm_mod does not offer, so it keeps `use mpi`.
+!> All communication goes through comm_mod. The VAR_TEMP namelist and its settings are here as well.
 !--------------------------------------------------------------------
 module tempering_mod
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
   Use QMC_runtime_var, only: set_mpi_per_parameter_set
-  Use comm_mod, only: mpi_enabled
+  Use program_variant_mod, only: tempering_enabled, parallel_params_enabled, Tempering_folder
+  Use comm_mod, only: mpi_enabled, comm_world, comm_world_rank, comm_world_size, comm_rank, comm_size, comm_bcast, &
+       &              comm_send, comm_recv, comm_sendrecv_replace
   Use qmc_walker_mod, only: qmc_walker_t
   Use iso_fortran_env, only: error_unit
 #if defined(TEMPERING)
   Use runtime_error_mod, only: ERROR_GLOBAL_UPDATES
-  Use QMC_runtime_var, only: get_mpi_per_parameter_set, get_N_exchange_steps, get_N_Tempering_frequency, &
-       &                     get_Tempering_calc_det, read_and_broadcast_TEMPERING_var, check_tempering_directories
+  Use QMC_runtime_var, only: get_mpi_per_parameter_set
   Use Global_mod, only: Compute_Fermion_Det, Compute_Ratio_Global
   Use Hamiltonian_main, only: ham, Ndim, N_FL, N_FL_eff, N_SUN, Calc_Fl_map, Ltrot, Op_V, nsigma, &
        &                      Projector, WF_L, WF_R, Group_Comm, reconstruction_needed
@@ -70,8 +71,13 @@ module tempering_mod
 #endif
   Implicit none
   private
-  public :: Tempering_setup, Tempering_folder, Tempering_write_info, Tempering_warn_langevin, &
-       &    Tempering_init_obs, Tempering_print, Tempering_due, Tempering_exchange
+  public :: Tempering_setup, Tempering_folder, Tempering_write_info, Tempering_warn_langevin, Tempering_langevin_override, &
+       &    Tempering_init_obs, Tempering_print, Tempering_due, Tempering_exchange, &
+       &    get_N_exchange_steps, get_N_Tempering_frequency, get_Tempering_calc_det
+
+  ! VAR_TEMP of the parameters file (read with TEMPERING only)
+  Integer, save :: N_exchange_steps = 0, N_Tempering_frequency = 1
+  Logical, save :: Tempering_calc_det = .true.
 
 #if defined(TEMPERING)
   Type (Obser_Vec) :: Tempering_acceptance
@@ -116,19 +122,6 @@ contains
 #endif
   end Subroutine Tempering_setup
 
-  !> @brief Folder of parameter set igroup with its slash (Temp_<igroup>/ with tempering, empty otherwise).
-  Function Tempering_folder(igroup) result(folder)
-    Integer, intent(in) :: igroup
-    Character (len=:), allocatable :: folder
-#if defined(TEMPERING)
-    Character (len=32) :: tmp
-    write(tmp,'(A,I0,A)') "Temp_",igroup,"/"
-    folder = trim(tmp)
-#else
-    folder = ""
-#endif
-  end Function Tempering_folder
-
   !> @brief Tempering lines of the info file (open on unit; only TEMPERING without PARALLEL_PARAMS).
   Subroutine Tempering_write_info(unit)
     Integer, intent(in) :: unit
@@ -149,6 +142,23 @@ contains
     endif
 #endif
   end Subroutine Tempering_warn_langevin
+
+  !> @brief Langevin mode has no tempering updates: N_exchange_steps = 0 (every rank, before the settings are used).
+  Subroutine Tempering_langevin_override()
+    N_exchange_steps = 0
+  end Subroutine Tempering_langevin_override
+
+  integer function get_N_exchange_steps() result(val)
+    val = N_exchange_steps
+  end function get_N_exchange_steps
+
+  integer function get_N_Tempering_frequency() result(val)
+    val = N_Tempering_frequency
+  end function get_N_Tempering_frequency
+
+  logical function get_Tempering_calc_det() result(val)
+    val = Tempering_calc_det
+  end function get_Tempering_calc_det
 
   !> @brief True in a sweep with an exchange step (every N_Tempering_frequency sweeps; TEMPERING without PARALLEL_PARAMS).
   !> The stored Langevin/HMC/MALA forces are outdated after it.
@@ -185,6 +195,86 @@ contains
   end Subroutine Tempering_print
 
 #if defined(TEMPERING)
+
+!> @brief Reads &VAR_TEMP of the parameters file on rank 0 and broadcasts it (mpi_per_parameter_set goes to QMC_runtime_var).
+        subroutine read_and_broadcast_TEMPERING_var()
+
+          use runtime_error_mod, only: ERROR_FILE_NOT_FOUND, Check_namelist_read
+          use QMC_runtime_var, only: set_mpi_per_parameter_set
+
+          implicit none
+
+          Integer :: ierr, irank, mpi_per_parameter_set
+          Character (len=256) :: iomsg
+          NAMELIST /VAR_TEMP/  N_exchange_steps, N_Tempering_frequency, mpi_per_parameter_set, Tempering_calc_det
+
+          mpi_per_parameter_set = 1   ! Default value
+          Tempering_calc_det = .true. ! Default value
+
+          irank = comm_world_rank()
+          IF (irank == 0) THEN
+            OPEN(UNIT=5,FILE='parameters',STATUS='old',ACTION='read',IOSTAT=ierr)
+            IF (ierr /= 0) THEN
+              WRITE(error_unit,*) 'main: unable to open <parameters>',ierr
+              CALL Terminate_on_error(ERROR_FILE_NOT_FOUND,__FILE__,__LINE__)
+            END IF
+            READ(5,NML=VAR_TEMP,IOSTAT=ierr,IOMSG=iomsg)
+            Call Check_namelist_read(ierr, iomsg, 'parameters', 'VAR_TEMP', __FILE__, __LINE__)
+            CLOSE(5)
+          END IF
+          call comm_bcast(N_exchange_steps, comm_world())
+          call comm_bcast(N_Tempering_frequency, comm_world())
+          call comm_bcast(mpi_per_parameter_set, comm_world())
+          call comm_bcast(Tempering_calc_det, comm_world())
+          call set_mpi_per_parameter_set(mpi_per_parameter_set)
+
+        end subroutine read_and_broadcast_TEMPERING_var
+
+!> @brief
+!> Tempering runs need one directory Temp_<g> for each parameter set g = 0 .. n_sets-1, n_sets = (number of MPI
+!> processes)/mpi_per_parameter_set. Stops with the name of the first missing directory (KNOWN_ISSUES.md, L5; before,
+!> the first write into it stopped with a raw "Cannot open file" error) and warns about directories Temp_<n_sets>,
+!> Temp_<n_sets+1>, ... that exist but are not used. Call after the checks of mpi_per_parameter_set.
+        subroutine check_tempering_directories()
+
+          use iso_fortran_env, only: error_unit
+          use runtime_error_mod, only: Terminate_on_error, ERROR_FILE_NOT_FOUND
+
+          implicit none
+
+          Integer :: ierr, irank, isize, n_sets, ig, unit_probe, ios
+          Logical :: dir_exists
+          Character (len=64) :: dir_name
+
+          irank = comm_world_rank()
+          isize = comm_world_size()
+          IF (irank == 0) THEN
+            n_sets = isize/get_mpi_per_parameter_set()
+            do ig = 0, n_sets-1
+              write(dir_name,'(A,I0)') "Temp_", ig
+              ! probe by creating and deleting a file: inquire on a directory is compiler dependent
+              open(newunit=unit_probe, file=trim(dir_name)//"/.alf_dir_probe", status='replace', action='write', iostat=ios)
+              if (ios == 0) close(unit_probe, status='delete')
+              if (ios /= 0) then
+                write(error_unit,'(A,I0,A,I0,A)') "Error: tempering with ", n_sets, " parameter sets (", isize, &
+                     & " MPI processes) needs the directories Temp_0 .. Temp_n_sets-1."
+                write(error_unit,'(A,A,A)') "       Directory ", trim(dir_name), " does not exist or cannot be written."
+                CALL Terminate_on_error(ERROR_FILE_NOT_FOUND,__FILE__,__LINE__)
+              endif
+            enddo
+            ig = n_sets
+            do
+              write(dir_name,'(A,I0)') "Temp_", ig
+              inquire(file=trim(dir_name)//"/.", exist=dir_exists)
+              if (.not. dir_exists) exit
+              write(error_unit,'(A,A,A,I0,A)') "Warning: directory ", trim(dir_name), " is not used (", n_sets, &
+                   & " parameter sets)."
+              ig = ig + 1
+            enddo
+          END IF
+
+        end subroutine check_tempering_directories
+
 !--------------------------------------------------------------------
 !> @author
 !> ALF-project
@@ -231,7 +321,6 @@ contains
 !--------------------------------------------------------------------
       Subroutine Exchange_Step(Phase,GR, udvr, udvl, Stab_nt, udvst, N_exchange_steps, Tempering_calc_det)
         Use UDV_State_mod, only: UDV_State
-        Use mpi
         use wrapul_mod, only: WRAPUL
         use cgr1_mod, only: CGR
         Implicit none
@@ -266,15 +355,15 @@ contains
         !Integer :: I1, I2
 
         Integer        :: Isize, Irank, Ierr, irank_g, isize_g, igroup
-        Integer        :: STATUS(MPI_STATUS_SIZE)
+        Integer        :: STATUS(1)   ! only kept for the argument list of UDV_State%Sendrecv
 
         Character (Len=64)  :: storage
 
 
-        CALL MPI_COMM_SIZE(MPI_COMM_WORLD,ISIZE,IERR)
-        CALL MPI_COMM_RANK(MPI_COMM_WORLD,IRANK,IERR)
-        call MPI_Comm_rank(Group_Comm, irank_g, ierr)
-        call MPI_Comm_size(Group_Comm, isize_g, ierr)
+        ISIZE   = comm_world_size()
+        IRANK   = comm_world_rank()
+        irank_g = comm_rank(Group_Comm)
+        isize_g = comm_size(Group_Comm)
         igroup           = irank/isize_g
         nsigma_irank     = irank
 
@@ -340,7 +429,7 @@ contains
               enddo
            endif
 
-           CALL MPI_BCAST(List_partner, Isize  ,MPI_INTEGER,   0,MPI_COMM_WORLD,ierr)
+           call comm_bcast(List_partner, comm_world())
 
            If (L_test) then
               if (Irank == 0 ) then
@@ -357,10 +446,10 @@ contains
            !  Exchange configurations
            !  The types do not change --> no need to exchange them
            n = size(nsigma_old%f,1)*size(nsigma_old%f,2)
-           CALL MPI_Sendrecv(nsigma_old%f    , n, MPI_COMPLEX16, List_partner(IRANK), 0, &
-                    &        nsigma%f        , n, MPI_COMPLEX16, List_partner(IRANK), 0, MPI_COMM_WORLD,STATUS,IERR)
-           CALL MPI_Sendrecv(nsigma_old_irank, 1, MPI_INTEGER, List_partner(IRANK), 0, &
-                    &        nsigma_irank    , 1, MPI_INTEGER, List_partner(IRANK), 0, MPI_COMM_WORLD,STATUS,IERR)
+           nsigma%f     = nsigma_old%f
+           nsigma_irank = nsigma_old_irank
+           CALL comm_sendrecv_replace(nsigma%f, List_partner(IRANK), 0, List_partner(IRANK), 0)
+           CALL comm_sendrecv_replace(nsigma_irank, List_partner(IRANK), 0, List_partner(IRANK), 0)
 
            !  Each node now has a new configuration nsigma
 
@@ -397,9 +486,9 @@ contains
            Do nc = 1,Isize/2 ! Loop over masters
               I = List_masters(nc)
               If (Irank == I ) Then
-                 CALL MPI_SEND(Ratio   ,2, MPI_COMPLEX16  , List_partner(I), I+1024, MPI_COMM_WORLD,IERR)
+                 CALL comm_send(Ratio, List_partner(I), I+1024)
               else if (IRANK == List_Partner(I) ) Then
-                 CALL MPI_RECV(Ratio_p    , 2, MPI_COMPLEX16,  I, I+1024, MPI_COMM_WORLD,STATUS,IERR)
+                 CALL comm_recv(Ratio_p, I, I+1024)
                  !Weight = abs(Ratiotot_p*Ratiotot)
                  Weight= abs(Ratio(1) * Ratio_p(1) * exp( Ratio_p(2) + Ratio(2)  ) )
                  TOGGLE = .false.
@@ -415,9 +504,9 @@ contains
               I = List_masters(nc)
               If (Irank == List_Partner(I) ) Then
                  ! Write(6,*) 'Send from ', List_Partner(I), 'to, ', I, I + 512
-                 CALL MPI_SEND(Toggle, 1, MPI_LOGICAL, I, I+1024, MPI_COMM_WORLD,IERR)
+                 CALL comm_send(Toggle, I, I+1024)
               else if (IRANK == I ) Then
-                 CALL MPI_RECV(Toggle , 1, MPI_LOGICAL,   List_partner(I), I+1024 ,MPI_COMM_WORLD,STATUS,IERR)
+                 CALL comm_recv(Toggle, List_partner(I), I+1024)
                  If (L_Test) Write(6,*) 'Slave : ', Irank,  Toggle
               endif
            enddo
@@ -486,24 +575,23 @@ contains
            !  Finally, the variables get submitted
            If (Irank == 0) then
               Do I = 1,Isize-1
-                 CALL MPI_RECV(nsigma_irank_temp , 1, MPI_INTEGER, I, 0, MPI_COMM_WORLD,STATUS,IERR)
+                 CALL comm_recv(nsigma_irank_temp, I, 0)
                  If ( nsigma_irank_temp == 0) then
                     nsigma_old_irank = I
                  else
-                    CALL MPI_SEND(I , 1, MPI_INTEGER, nsigma_irank_temp, 0, MPI_COMM_WORLD,IERR)
+                    CALL comm_send(I, nsigma_irank_temp, 0)
                  endif
               enddo
               If ( nsigma_irank /= 0 ) then
-                 CALL MPI_SEND(0 , 1, MPI_INTEGER, nsigma_irank, 0, MPI_COMM_WORLD,IERR)
+                 CALL comm_send(0, nsigma_irank, 0)
               endif
            else
-              CALL MPI_SEND(nsigma_irank     , 1, MPI_INTEGER, 0, 0, MPI_COMM_WORLD,IERR)
-              CALL MPI_RECV(nsigma_old_irank , 1, MPI_INTEGER, 0, 0, MPI_COMM_WORLD,STATUS,IERR)
+              CALL comm_send(nsigma_irank, 0, 0)
+              CALL comm_recv(nsigma_old_irank, 0, 0)
            endif
 
            if ( nsigma_irank /= irank ) then
-              CALL MPI_Sendrecv_Replace(Phase, 1, MPI_COMPLEX16, nsigma_old_irank, 0, &
-                   &        nsigma_irank, 0, MPI_COMM_WORLD, STATUS, IERR)
+              CALL comm_sendrecv_replace(Phase, nsigma_old_irank, 0, nsigma_irank, 0)
 
               ! 8-byte product: the element count of an MPI call is a default integer (KNOWN_ISSUES.md, L3)
               n_GR_64 = int(size(GR,1),int64)*int(size(GR,2),int64)*int(size(GR,3),int64)
@@ -512,18 +600,17 @@ contains
                  CALL Terminate_on_error(ERROR_GLOBAL_UPDATES,__FILE__,__LINE__)
               endif
               n_GR = int(n_GR_64)
-              CALL MPI_Sendrecv_Replace(GR, n_GR, MPI_COMPLEX16, nsigma_old_irank, 0, &
-                   &        nsigma_irank, 0, MPI_COMM_WORLD, STATUS, IERR)
+              CALL comm_sendrecv_replace(GR, nsigma_old_irank, 0, nsigma_irank, 0)
 
               do nf_eff = 1,N_Fl_eff
-                 CALL udvr(nf_eff)%MPI_Sendrecv(nsigma_old_irank, 0, nsigma_irank, 0, STATUS, IERR)
+                 CALL udvr(nf_eff)%Sendrecv(nsigma_old_irank, 0, nsigma_irank, 0, STATUS, IERR)
               enddo
               do nf_eff = 1,N_Fl_eff
-                 CALL udvl(nf_eff)%MPI_Sendrecv(nsigma_old_irank, 0, nsigma_irank, 0, STATUS, IERR)
+                 CALL udvl(nf_eff)%Sendrecv(nsigma_old_irank, 0, nsigma_irank, 0, STATUS, IERR)
               enddo
               do NST = 1, NSTM
                  do nf_eff = 1,N_Fl_eff
-                    CALL udvst(NST, nf_eff)%MPI_Sendrecv(nsigma_old_irank, 0, nsigma_irank, 0, STATUS, IERR)
+                    CALL udvst(NST, nf_eff)%Sendrecv(nsigma_old_irank, 0, nsigma_irank, 0, STATUS, IERR)
                  enddo
               enddo
            endif
