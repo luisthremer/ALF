@@ -1,0 +1,81 @@
+#!/usr/bin/env python3
+"""Check the dependency direction of the library tree (ticket luisthremer/ALF#6, ADR 0003).
+
+Direction: common <- linalg <- accelerate <- simulation; Analysis <- linalg. Rules:
+  1. nothing in Libraries/linalg/ or Analysis/ uses a module defined in Libraries/accelerate/;
+  2. nothing in Libraries/common/ uses a module defined in Libraries/linalg/ or Libraries/accelerate/;
+  3. vendor sources (.cu, .c, .cpp, .h) sit only under Libraries/accelerate/backends/<technology>/.
+Usage: check_library_layers.py [repo-root]. Prints the violations and exits 1 if there is one.
+"""
+import os
+import re
+import sys
+
+# linalg_mod selects the vendor la_* implementations with ALF_LA_* preprocessor blocks and so uses the vendor modules
+# under accelerate/backends/. Listed until the accelerate interface replaces that selection; do not add to this set.
+ALLOW = {"Libraries/linalg/linalg_mod.F90"}
+
+USE = re.compile(r"^\s*use\b[\s,]*(?:,\s*(?:non_)?intrinsic\s*)?(?:::)?\s*(\w+)", re.I)
+MODULE = re.compile(r"^\s*module\s+(\w+)\s*$", re.I)
+VENDOR_EXT = (".cu", ".c", ".cpp", ".h")
+
+
+def fortran_files(root, folder):
+    for d, _, names in os.walk(os.path.join(root, folder)):
+        for n in sorted(names):
+            if n.lower().endswith((".f90", ".f")):
+                yield os.path.join(d, n)
+
+
+def modules_in(root, folder):
+    found = set()
+    for p in fortran_files(root, folder):
+        with open(p, errors="replace") as f:
+            for line in f:
+                m = MODULE.match(line.split("!")[0])
+                if m and m.group(1).lower() not in ("procedure",):
+                    found.add(m.group(1).lower())
+    return found
+
+
+def uses_in(path):
+    with open(path, errors="replace") as f:
+        for no, line in enumerate(f, 1):
+            m = USE.match(line.split("!")[0])
+            if m:
+                yield no, m.group(1).lower()
+
+
+def violations(root, allow=ALLOW):
+    root = os.path.abspath(root)
+    accelerate = modules_in(root, "Libraries/accelerate")
+    linalg = modules_in(root, "Libraries/linalg")
+    rules = [("Libraries/linalg", accelerate, "accelerate"), ("Analysis", accelerate, "accelerate"),
+             ("Libraries/common", accelerate | linalg, "linalg or accelerate")]
+    out = []
+    for folder, forbidden, what in rules:
+        for p in fortran_files(root, folder):
+            rel = os.path.relpath(p, root)
+            if rel in allow:
+                continue
+            for no, mod in uses_in(p):
+                if mod in forbidden:
+                    out.append("%s:%d: uses %s, a module of %s (direction: common <- linalg <- accelerate)"
+                               % (rel, no, mod, what))
+    lib = os.path.join(root, "Libraries")
+    for d, _, names in os.walk(lib):
+        rel_d = os.path.relpath(d, root)
+        if rel_d.startswith("Libraries/accelerate/backends/"):
+            continue
+        for n in sorted(names):
+            if n.lower().endswith(VENDOR_EXT):
+                out.append("%s: vendor source outside Libraries/accelerate/backends/<technology>/"
+                           % os.path.join(rel_d, n))
+    return out
+
+
+if __name__ == "__main__":
+    bad = violations(sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(__file__), "..", ".."))
+    for b in bad:
+        print(b)
+    sys.exit(1 if bad else 0)

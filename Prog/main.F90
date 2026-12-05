@@ -31,18 +31,16 @@
 
 
 !--------------------------------------------------------------------
-!> @author
-!> ALF-project
-!
 !> @brief
-!> Reads in the VAR_QMC and VAR_HAM_NAME namelists from the file parameters, calls Ham_set and carries out the sweeps.
-!> If the program is compiled with the Tempering flag on, then the VAR_TEMP namelist will also be read in.
-!> If the PARALLEL_PARAMS is set, VAR_QMC and VAR_HAM_NAME are read from Temp_{igroup}/parameters instead.
+!> Determinant QMC: set-up, the initial Green function, the bin and sweep loop, clean-up.
 !>
 !> @details
-!> \verbatim
-!>  The parameters in the VAR_QMC namelist read
-!> \endverbatim
+!> One bin = Nsweep sweeps, then the bin averages are written. One sweep of one walker = tempering exchange,
+!> global moves, a continuous-field update and a sequential sweep up and down in imaginary time.
+!> Every call of the algorithm is here; set-up and clean-up are in qmc_init_mod. Tempering_* and Device_*
+!> (qmc_hooks_mod) do nothing unless the program is built with tempering or a GPU.
+!>
+!> The parameters of the VAR_QMC namelist (read in QMC_init):
 !> @param Nwrap Integer
 !> \verbatim
 !>  Number of time slices between stabilization (QR)
@@ -108,394 +106,119 @@
 !> Default: Nt_sequential_start = 1  Nt_sequential_end=size(OP_V,1)). This default is
 !> automatically if Global_tau_moves=.false.
 !> \endverbatim
-
 !--------------------------------------------------------------------
-
-
 Program Main
 
-#ifdef MPI
-        Use mpi
-#endif
-        Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC, ERROR_RUNNING_FILE_FOUND
-        Use mpi_shared_memory, only: mpi_shared_memory_init, deallocate_all_shared_memory
-        Use QMC_runtime_var, only: get_cpu_max, get_global_mala_moves, get_global_moves, &
-             &                     get_global_tau_mala_moves, get_global_tau_moves, get_ltau, get_mpi_per_parameter_set, &
-             &                     get_n_global, get_n_global_tau, get_n_global_tau_mala, get_nbin, &
-             &                     get_nsweep, get_nwrap, get_sequential, get_sequential_mala, &
-             &                     get_tempering_calc_det, read_and_broadcast_qmc_var_and_ham_name, &
-             &                     set_mpi_per_parameter_set, apply_CPU_MAX_policy, get_N_walkers
-        Use Hamiltonian_main, only: ham, Clear_Ham_state, Set_Group_Comm, Ltrot, nsigma, Group_Comm
-        Use files_mod, only: str_to_upper
-        Use Natural_Constants, only: Eps_small
-        Use Control, only: Control_init, Control_Print, &
-             &             make_truncation
-        Use Global_mod, only: Global_Updates, Global_Tempering_setup, Global_Tempering_init_obs, &
-             &                Global_Tempering_Pr
-#if defined(TEMPERING)
-        Use Global_mod, only: Exchange_Step
-        Use QMC_runtime_var, only: read_and_broadcast_TEMPERING_var, get_N_exchange_steps, &
-             &                     get_N_Tempering_frequency, check_tempering_directories
-#endif
-        Use Wrapgr_mod, only: Wrapgr_dealloc
-        Use lowrank_update_mod, only: Lowrank_finalize
-        use entanglement_mod, only: Init_Entanglement_replicas
-        Use iso_fortran_env, only: error_unit
-        Use Langevin_HMC_mod, only: Langevin_HMC, Metropolis_Langevin, Langevin_HMC_cache_pack
-#if defined(HDF5)
-        Use qmc_setup_mod, only: Init_hdf5_file
-#endif
-        Use qmc_setup_mod, only: Setup_model, Setup_walker_fields, Setup_update_schemes, Write_info_parameters, Write_info_start, Write_info_end
-#ifdef ALF_GPU
-        Use qmc_setup_mod, only: Setup_gpu, Setup_gpu_stack, Finalize_gpu
-        Use gpu_obs_mod, only: gpu_obs_flush; Use gpu_stab_mod, only: gpu_temper_pre, gpu_temper_post, gpu_walker_store, gpu_walker_load; Use gpu_tau_mod, only: gpu_host_sweep   ! one line: __LINE__ below unchanged
-#endif
-        Use comm_mod, only: is_root, comm_world
-        Use qmc_driver_mod, only: Langevin_update, HMC_update, MALA_update
-        Use qmc_sweep_mod, only: Sweep_up, Sweep_down
-        Use qmc_walker_mod, only: qmc_walker_t, Walker_layout, Walker_alloc, Walker_dealloc, &
-             &                    Walker_activate, Walker_deactivate, &
-             &                    Walker_init_stack, Walker_init_GR
-         
-        Implicit none
+  Use QMC_runtime_var, only: get_cpu_max, get_global_mala_moves, get_global_moves, get_global_tau_moves, get_ltau, &
+       &                     get_n_global, get_nbin, get_nsweep, get_sequential
+  Use Hamiltonian_main, only: ham, nsigma, Group_Comm
+  Use files_mod, only: str_to_upper
+  Use Natural_Constants, only: Eps_small
+  Use Control, only: Control_init, make_truncation
+  Use Global_mod, only: Global_Updates
+  Use Langevin_HMC_mod, only: Langevin_HMC, Metropolis_Langevin, Langevin_HMC_cache_pack
+  Use qmc_driver_mod, only: Langevin_update, HMC_update, MALA_update
+  Use qmc_sweep_mod, only: Sweep_up, Sweep_down
+  Use qmc_walker_mod, only: qmc_walker_t, Walker_alloc, Walker_activate, Walker_deactivate, &
+       &                    Walker_init_stack, Walker_init_GR
+  Use qmc_init_mod, only: QMC_init, QMC_finalize
+  Use qmc_hooks_mod, only: Tempering_init_obs, Tempering_exchange, Tempering_print, &
+       &                   Device_setup, Device_upload, Device_load, Device_store, Device_to_host, Device_from_host, &
+       &                   Device_host_sweep, Device_obs_flush
 
-#include "git.h"
-        ! State of the Monte Carlo walker: Green function, phase, UDV propagations and storage
-        ! N_walkers independent chains per process (one by default); they run one after another
-        Type (qmc_walker_t), allocatable :: walkers(:)
-        Integer :: iw
-       
-        Integer :: NBC, NSW
-        Character (len=64) :: file_info, file_git_info
+  Implicit none
 
-#ifdef HDF5
-        Character (len=64) :: file_dat
-#endif
+  ! N_walkers independent Markov chains per process (one by default); they run one after another
+  Type (qmc_walker_t), allocatable :: walkers(:)
+  Integer :: NBC, NSW, iw, NBin_eff
+  Logical :: prog_truncation
+  Integer (kind=kind(0.d0)) :: count_bin_start, count_bin_end
 
-         
-        !General
-        Integer :: N_op, NBin_eff
-        Real    (Kind=Kind(0.d0)) :: chunk_size_gb   ! MPI shared memory chunk (GB); set with MPI only
+  ! Parameters, model, fields, observables, update schemes
+  Call QMC_init(walkers, NBin_eff)
 
-#if defined(MPI)
-        Integer :: Ierr
-#endif
+  ! Initial configuration: UDV storage from Ltrot down to 0, then the Green function and phase on time slice 0
+  Do iw = 1, size(walkers)
+     Call Walker_activate(walkers(iw))
+     Call Walker_alloc(walkers(iw))
+     Call Device_setup(walkers, iw)
+     Call Walker_init_stack(walkers(iw))
+     Call Walker_init_GR(walkers(iw))
+     Call Device_upload(walkers, iw)
+     Call Walker_deactivate(walkers(iw))
+  Enddo
+  ! Acceptance and precision statistics start with the first bin
+  Call Control_init(Group_Comm)
 
+  DO NBC = 1, get_NBin()
+     ! New bin: observables to zero (G is on time slice 0)
+     call system_clock(count_bin_start)
+     Call ham%Init_obs(get_Ltau())
+     Call Tempering_init_obs()
 
-
-        ! For the truncation of the program:
-        logical                   :: prog_truncation, run_file_exists
-        integer (kind=kind(0.d0)) :: count_bin_start, count_bin_end
-        
-        ! For MPI shared memory
-#ifdef MPI
-        character(64), parameter :: name="ALF_SHM_CHUNK_SIZE_GB"
-        character(64) :: chunk_size_str
-        Integer        :: Isize, Irank, Isize_g, color, key, igroup, comm_split
-
-        CALL MPI_INIT(ierr)
-        CALL MPI_COMM_SIZE(MPI_COMM_WORLD,ISIZE,IERR)
-        CALL MPI_COMM_RANK(MPI_COMM_WORLD,IRANK,IERR)
-#endif
-        
-        If (is_root(comm_world())) then
-           write (*,*) "ALF Copyright (C) 2016 - 2026 The ALF project contributors"
-           write (*,*) "This Program comes with ABSOLUTELY NO WARRANTY; for details see license.GPL"
-           write (*,*) "This is free software, and you are welcome to redistribute it under certain conditions."
-
-           ! Ensure that only one ALF is running at the same time, i.e. the file RUNNING is not present
-           inquire (file='RUNNING', exist=run_file_exists)
-           if (run_file_exists) then
-             write (error_unit,*)
-             write (error_unit,*) "ALF is already running or the previous run failed."
-             write (error_unit,*) "Please ensure the following:"
-             write (error_unit,*) " * Make sure no other simulation is currently running in this directory"
-             write (error_unit,*) "   (Wait until the previous run is finished; it will automatically remove RUNNING)"
-             write (error_unit,*) " * If the previous run crashed, make sure that"
-             write (error_unit,*) "    1) the data files are not corrupted"
-             write (error_unit,*) "       (run the analysis)"
-             write (error_unit,*) "    2) the configuration files are not corrupted"
-             write (error_unit,*) "       (e.g., h5dump confout_*.h5 or check number of lines in confout_*)"
-             write (error_unit,*) "    3) If either data or configuration file are currupted (rare event), either"
-             write (error_unit,*) "       * [PREFERED] remove them and start fresh (safe)"
-             write (error_unit,*) "       * repair them (if you know what you are doing)"
-             write (error_unit,*) "         (difficult or impossible; ensure data and configuration files synced)"
-             write (error_unit,*) "    4) remove the file RUNNING manually before resubmition"
-             write (error_unit,*) "Afterwards, you may rerun the simulation."
-#ifdef MPI
-             call MPI_ABORT(MPI_COMM_WORLD,1,ierr)
-#else
-   CALL Terminate_on_error(ERROR_RUNNING_FILE_FOUND,__FILE__,__LINE__)
-#endif
-           else
-             open (unit=5, file='RUNNING', status='replace', action='write')
-             write (5,*) "ALF is running"
-             close (5)
-           end if
-        endif
-
-#if defined(TEMPERING) && defined(MPI)
-        call read_and_broadcast_TEMPERING_var()
-        if ( mod(ISIZE,get_mpi_per_parameter_set()) .ne. 0 ) then
-           Write (error_unit,*) "The number of MPI processes (", ISIZE, ") is not a multiple of mpi_per_parameter_set (", &
-                &               get_mpi_per_parameter_set(), ")"
-           CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
-        endif
-        ! Exchange_Step pairs the parameter sets: it needs an even number of them (not for PARALLEL_PARAMS)
-#if !defined(PARALLEL_PARAMS)
-        if ( mod(ISIZE/get_mpi_per_parameter_set(),2) .ne. 0 ) then
-           Write (error_unit,*) "Tempering needs an even number (>= 2) of parameter sets (MPI processes / mpi_per_parameter_set)"
-           CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
-        endif
-#endif
-        call check_tempering_directories()
-        Call Global_Tempering_setup
-#elif !defined(TEMPERING)  && defined(MPI)
-        call set_mpi_per_parameter_set(Isize)
-#elif defined(TEMPERING)  && !defined(MPI)
-        Write(error_unit,*) 'Mpi has to be defined for tempering runs'
-        CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
-#endif
-#if defined(PARALLEL_PARAMS) && !defined(TEMPERING)
-        Write(error_unit,*) 'TEMPERING has to be defined for PARALLEL_PARAMS'
-        CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
-#endif
-
-#ifdef MPI
-        color = irank/get_mpi_per_parameter_set()
-        key   =  0
-        call MPI_COMM_SPLIT(MPI_COMM_WORLD,color,key,comm_split, ierr)
-        call Set_Group_Comm(comm_split)
-        call MPI_Comm_size(Group_Comm, Isize_g, ierr)
-        igroup           = irank/isize_g
-        !read environment variable called ALF_SHM_CHUNK_SIZE_GB
-        !it should be a positive integer setting the chunk size of shared memory blocks in GB
-        !if it is not set, or set to a non-positive (including 0) integer, the routine defaults back to the
-        !usual Fortran allocation routines.  The default is that ALF_SHM_CHUNK_SIZE_GB  is not set. 
-        CALL GET_ENVIRONMENT_VARIABLE(Name, VALUE=chunk_size_str, STATUS=ierr)
-        if (ierr==0) then
-           read(chunk_size_str,*,IOSTAT=ierr) chunk_size_gb
-        endif
-        if (ierr/=0 .or. chunk_size_gb<0) then
-              chunk_size_gb=0
-        endif
-        CALL mpi_shared_memory_init(Group_Comm, chunk_size_gb)
-#endif
-        !Initialize entanglement pairs of MPI jobs
-        !This routine can and should also be called if MPI is not activated
-        !It will then deactivate the entanglement measurements, i.e., the user does not have to care about this
-        call Init_Entanglement_replicas(Group_Comm)
-
-#if defined(TEMPERING)
-        write(file_info,'(A,I0,A)') "Temp_",igroup,"/info"
-        write(file_git_info,'(A,I0,A)') "Temp_",igroup,"/info_git"
-#else
-        file_info = "info"
-        file_git_info = "info_git"
-#endif
-
-        Call Write_info_start(file_info, file_git_info)
-        call read_and_broadcast_QMC_var_and_ham_name(Group_Comm)
-        NBin_eff = get_NBin()
-
-        Call Setup_model(N_op)
-
-        ! CPU_MAX > 0: run until the time limit (NBin is set very large)
-        Call apply_CPU_MAX_policy()
-
-        allocate(walkers(get_N_walkers()))
-        Call Setup_walker_fields(walkers, N_op)
-        
-#if defined(HDF5)
-#if defined(TEMPERING)
-        write(file_dat,'(A,I0,A)') "Temp_",igroup,"/data.h5"
-#else
-        file_dat = "data.h5"
-#endif
-        Call Init_hdf5_file(file_dat)
-#endif
-
-
-        Call control_init(Group_Comm)
-        Call ham%Alloc_obs(get_Ltau())
-
-        Do iw = 1, size(walkers)
-           Call Walker_layout(walkers(iw), Ltrot, get_Nwrap())
-        Enddo
-
-        Call Setup_update_schemes(N_op, file_info)
-
-        Call Write_info_parameters(file_info, walkers(1)%NSTM, N_op, chunk_size_gb)
-        
-        !Call Test_Hamiltonian
-        Do iw = 1, size(walkers)
+     DO NSW = 1, get_NSweep()
+        DO iw = 1, size(walkers)
            Call Walker_activate(walkers(iw))
-           Call Walker_alloc(walkers(iw))
-#ifdef ALF_GPU
-           ! Device mirror of the model and walker layout (or the reason why the GPU path stays inactive)
-           If (iw == 1) Call Setup_gpu(walkers(iw), file_info)   ! the model mirror is built once; Setup_gpu_stack is per walker
-#endif
-           ! Initial storage from Ltrot down to 0, then the Green function and phase on time slice 0
-           Call Walker_init_stack(walkers(iw))
-           Call Walker_init_GR(walkers(iw))
-#ifdef ALF_GPU
-           ! UDV stacks and Green function to the device stabilisation
-           Call Setup_gpu_stack(walkers(iw))
-           Call gpu_walker_store(iw, size(walkers))
-#endif
+           Call Device_load(walkers, iw)
+           associate (walker => walkers(iw))
+
+             ! Parallel tempering: exchange configurations with the neighbouring parameter set
+             Call Tempering_exchange(walker, NSW)
+
+             ! Global moves on the whole space-time configuration (host code)
+             If (get_Global_moves()) then
+                Call Device_to_host(walker)
+                Call Global_Updates(walker%Phase, walker%GR, walker%udvr, walker%udvl, walker%Stab_nt, walker%udvst, &
+                     &              get_N_Global())
+                Call Device_from_host(walker)
+             endif
+
+             ! Continuous fields: one Langevin, HMC or MALA step, as chosen by Update_scheme
+             If (str_to_upper(Langevin_HMC%get_Update_scheme()) == "LANGEVIN")    Call Langevin_update(walker, NSW)
+             If (str_to_upper(Langevin_HMC%get_Update_scheme()) == "HMC")         Call HMC_update(walker, NSW)
+             If (str_to_upper(Metropolis_Langevin%get_Update_scheme()) == "MALA") Call MALA_update(walker, NSW)
+
+             ! Local updates, sweeping up and down in imaginary time; measurements happen inside the sweep
+             Call Device_host_sweep(walker, .true.)
+             If (get_sequential()) then
+                Call Sweep_up(walker)
+                Call Sweep_down(walker)
+             endif
+             Call Device_host_sweep(walker, .false.)
+
+           end associate
+           Call Device_store(walkers, iw)
            Call Walker_deactivate(walkers(iw))
-        Enddo
-#ifdef MPI
-        !WRITE(6,*) 'Phase is: ', Irank, PHASE, GR(1,1,1)
-#else
-        !WRITE(6,*) 'Phase is: ',  PHASE
-#endif
+        ENDDO
+     ENDDO
 
+     ! End of bin: normalise and write the bin averages
+     Call Device_obs_flush()
+     Call ham%Pr_obs(get_Ltau())
+     Call Tempering_print()
 
+     ! Configurations for a restart (with the Langevin/HMC forces for a single walker, KNOWN_ISSUES L4)
+     Do iw = 1, size(walkers)
+        Call Walker_activate(walkers(iw))
+        If (size(walkers) == 1) Call Langevin_HMC_cache_pack(nsigma%restart_cache, &
+             &   .not. (get_sequential() .or. get_Global_moves() .or. get_Global_tau_moves() .or. get_Global_MALA_moves()), get_Ltau())
+        Call nsigma%out(Group_Comm, walkers(iw)%chain)
+        Call Walker_deactivate(walkers(iw))
+     Enddo
 
-        Call Control_init(Group_Comm)
+     ! CPU_MAX: stop before a bin that would not finish in time
+     call system_clock(count_bin_end)
+     prog_truncation = .false.
+     if (abs(get_CPU_MAX()) > Eps_small) then
+        Call make_truncation(prog_truncation, get_CPU_MAX(), count_bin_start, count_bin_end, Group_Comm)
+     endif
+     If (prog_truncation) then
+        NBin_eff = NBC
+        exit
+     Endif
+  ENDDO
 
-        DO  NBC = 1, get_NBin()
-           ! Here, you have the green functions on time slice 1.
-           ! Set bin observables to zero.
+  ! Free everything, close the info file, remove RUNNING
+  Call QMC_finalize(walkers, NBin_eff)
 
-           call system_clock(count_bin_start)
-
-           Call ham%Init_obs(get_Ltau())
-#if defined(TEMPERING)
-           Call Global_Tempering_init_obs
-#endif
-
-           DO NSW = 1, get_NSweep()
-              DO iw = 1, size(walkers)
-                 Call Walker_activate(walkers(iw))
-#ifdef ALF_GPU
-                 Call gpu_walker_load(iw, size(walkers))
-#endif
-                 associate (walker => walkers(iw))
-
-#if defined(TEMPERING) && !defined(PARALLEL_PARAMS)
-                 IF (MOD(NSW,get_N_Tempering_frequency()) == 0) then
-                    !Write(6,*) "Irank, Call tempering", Irank, NSW, get_N_exchange_steps()
-#ifdef ALF_GPU
-                    ! device path: the host walker is made current before, the device after the host exchange
-                    Call gpu_temper_pre(walker)
-#endif
-                    CALL Exchange_Step(walker%Phase,walker%GR,walker%udvr, walker%udvl,walker%Stab_nt, walker%udvst, get_N_exchange_steps(), get_Tempering_calc_det())
-#ifdef ALF_GPU
-                    Call gpu_temper_post(walker)
-#endif
-                 endif
-#endif
-                 ! Global updates
-#ifdef ALF_GPU
-                 ! device path: Global_Updates is host code (weights from udvl/udvst, new G by CGR), bracketed as the tempering exchange
-                 If ( get_Global_moves() ) Call gpu_temper_pre(walker)
-#endif
-                 If ( get_Global_moves() ) Call Global_Updates(walker%Phase, walker%GR, walker%udvr, walker%udvl, walker%Stab_nt, walker%udvst, get_N_Global() )
-#ifdef ALF_GPU
-                 If ( get_Global_moves() ) Call gpu_temper_post(walker)
-#endif
-
-
-                 If ( str_to_upper(Langevin_HMC%get_Update_scheme()) == "LANGEVIN" )  then
-                    Call Langevin_update(walker, NSW)
-                 endif
-
-                 If (  str_to_upper(Langevin_HMC%get_Update_scheme()) == "HMC" )  then
-                    Call HMC_update(walker, NSW)
-                 endif
-
-                 If (  str_to_upper(Metropolis_Langevin%get_Update_scheme()) == "MALA" )  then
-                    Call MALA_update(walker, NSW)
-                 endif
-
-#ifdef ALF_GPU
-                 ! sequential and global tau MALA act inside the sweep on the host G: host sweeps (gpu_tau_mod)
-                 If (get_sequential() .and. (get_Sequential_MALA() .or. get_Global_tau_MALA_moves() .or. get_N_Global_tau_MALA() > 0)) Call gpu_host_sweep(walker, .true.)
-#endif
-                 If (get_sequential())  then 
-                    Call Sweep_up(walker)
-                 
-                    Call Sweep_down(walker)
-                 endif
-#ifdef ALF_GPU
-                 If (get_sequential() .and. (get_Sequential_MALA() .or. get_Global_tau_MALA_moves() .or. get_N_Global_tau_MALA() > 0)) Call gpu_host_sweep(walker, .false.)
-#endif
-                 end associate
-#ifdef ALF_GPU
-                 Call gpu_walker_store(iw, size(walkers))
-#endif
-                 Call Walker_deactivate(walkers(iw))
-              ENDDO
-
-           ENDDO
-#ifdef ALF_GPU
-           ! device observables: add the accumulators to the host Obs_* before Pr_obs normalises them (no-op without device observables)
-           Call gpu_obs_flush()
-#endif
-           Call ham%Pr_obs(get_Ltau())
-#if defined(TEMPERING) && !defined(PARALLEL_PARAMS)
-           Call Global_Tempering_Pr
-#endif
-
-           Do iw = 1, size(walkers)
-              Call Walker_activate(walkers(iw))
-              ! Langevin/HMC forces for an exactly reproducing restart (single walker only, KNOWN_ISSUES L4)
-              If (size(walkers) == 1) Call Langevin_HMC_cache_pack(nsigma%restart_cache, &
-                   &   .not. (get_sequential() .or. get_Global_moves() .or. get_Global_tau_moves() .or. get_Global_MALA_moves()), get_Ltau())
-              Call nsigma%out(Group_Comm, walkers(iw)%chain)
-              Call Walker_deactivate(walkers(iw))
-           Enddo
-
-           call system_clock(count_bin_end)
-           prog_truncation = .false.
-           if ( abs(get_CPU_MAX()) > Eps_small ) then
-              Call make_truncation(prog_truncation,get_CPU_MAX(),count_bin_start,count_bin_end,group_comm)
-           endif
-           If (prog_truncation) then
-              Nbin_eff = nbc
-              exit !exit the loop over the bin index, labelled NBC.
-           Endif
-        Enddo
-
-        ! Deallocate things
-#ifdef ALF_GPU
-        Call Finalize_gpu()
-#endif
-        Do iw = 1, size(walkers)
-           Call Walker_dealloc(walkers(iw))
-        Enddo
-        deallocate(walkers)
-        If (get_N_Global_tau() > 0 .or. get_N_Global_tau_MALA() > 0 .or. get_Sequential_MALA()) then
-           Call Wrapgr_dealloc
-        endif
-        Call Lowrank_finalize()
-        ! Release the model state: trial wave functions, operators, flavour map
-        Call Clear_Ham_state()
-
-#if defined(MPI)  
-        ! Gracefully deallocate all shared MPI memory (thw whole chunks)
-        ! irrespective of where they actually have been used
-        call deallocate_all_shared_memory
-#endif
-
-        Call Control_Print(Group_Comm, Langevin_HMC%get_Update_scheme(), get_Global_MALA_moves(), &
-             &              get_Sequential_MALA(), get_Global_tau_MALA_moves())
-
-        Call Write_info_end(file_info, NBin_eff)
-        
-        Call Langevin_HMC%clean()
-        Call Metropolis_Langevin%clean()
-
-         ! Delete the file RUNNING since the simulation finished successfully
-        If (is_root(comm_world())) then
-           open(unit=5, file='RUNNING', status='old')
-           close(5, status='delete')
-        endif
-
-#ifdef MPI
-        CALL MPI_FINALIZE(ierr)
-#endif
-
-      end Program Main
+end Program Main

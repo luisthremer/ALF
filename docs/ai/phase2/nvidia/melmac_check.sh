@@ -4,7 +4,7 @@
 R=~/work/ALF_P2/wt-gpu-nvidia; C=~/work/ALF_P2/nv_check; cd $C
 BASE=${BASE:-889f4633}
 COMMITS=$(cd $R && git rev-list --reverse $BASE..HEAD)
-FILES="Libraries/Modules/linalg_mod.F90 Prog/gpu_state_mod.F90 Prog/gpu_wrap_mod.F90 Prog/gpu_update_mod.F90 Prog/gpu_lowrank_mod.F90 Prog/gpu_stab_mod.F90 Prog/gpu_obs_mod.F90 Prog/gpu_tau_mod.F90"
+FILES="Libraries/linalg/linalg_mod.F90 Prog/gpu_state_mod.F90 Prog/gpu_wrap_mod.F90 Prog/gpu_update_mod.F90 Prog/gpu_lowrank_mod.F90 Prog/gpu_stab_mod.F90 Prog/gpu_obs_mod.F90 Prog/gpu_tau_mod.F90"
 pp() { # $1 tree $2 defines -> concatenated preprocessed output
   for f in $FILES; do gfortran -E -cpp -P $2 $1/$f 2>/dev/null | grep -v "^[[:space:]]*$"; done | md5sum | cut -d' ' -f1; }
 rm -rf trees; mkdir trees

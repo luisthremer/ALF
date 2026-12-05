@@ -1,6 +1,6 @@
 #!/bin/bash
 cd ~/work/ALF_P2/nv_check/trees
-FILES="Libraries/Modules/linalg_mod.F90 Prog/gpu_state_mod.F90 Prog/gpu_wrap_mod.F90 Prog/gpu_update_mod.F90 Prog/gpu_lowrank_mod.F90 Prog/gpu_stab_mod.F90 Prog/gpu_obs_mod.F90 Prog/gpu_tau_mod.F90"
+FILES="Libraries/linalg/linalg_mod.F90 Prog/gpu_state_mod.F90 Prog/gpu_wrap_mod.F90 Prog/gpu_update_mod.F90 Prog/gpu_lowrank_mod.F90 Prog/gpu_stab_mod.F90 Prog/gpu_obs_mod.F90 Prog/gpu_tau_mod.F90"
 pp() { (cd $1 && for f in $FILES; do gfortran -E -cpp -P $2 $f 2>/dev/null | grep -v "^[[:space:]]*$"; done); }
 norm() { sed -E 's/(Terminate_on_error\([^,]*,"[^"]*",)[0-9]+\)/\1L)/'; }
 

@@ -1,0 +1,9 @@
+# hip
+
+All files belong to `GPU=amd` (experimental, KNOWN_ISSUES R2).
+
+- `linalg_hip_mod.F90`: hipBLAS/hipSOLVER implementations of the `la_*` routines.
+- `alf_la_hip_shim.cpp`: C++ shim to hipBLAS/hipSOLVER.
+- `alf_hipk_mod.F90`: Fortran interface of the HIP kernels.
+- `alf_hip_kernels.hip.cpp`: HIP kernels that replace hot OpenMP kernels.
+- `alf_hip_qr.hip.cpp`: own QR on the device.

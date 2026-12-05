@@ -14,7 +14,7 @@ changes, search for the routine name instead.
 
 ```
 main.F90
- ├─ Setup_model / Setup_fields / Setup_update_schemes  (qmc_setup_mod)   model, fields, update flags
+ ├─ QMC_init (qmc_init_mod): MPI, groups, info file; Setup_model / Setup_walker_fields / Setup_update_schemes (qmc_setup_mod)
  ├─ Walker_alloc, Walker_init_stack, Walker_init_GR     (qmc_walker_mod) G and UDV stacks at slice 0
  └─ loop bins → loop sweeps
      ├─ Sweep_up   (qmc_sweep_mod): for ntau = 0..Ltrot-1

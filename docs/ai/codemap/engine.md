@@ -11,11 +11,23 @@ After every Green-function/weight evaluation the engine calls `ham%weight_recons
 ---------------------------------------------------------------------------------------------
 ## 1. Modules
 
-### main.F90 — `Program Main` (115–418)
-Driver: MPI init, RUNNING lock file (193–227), tempering/group comm split (229–266), setup,
-bin/sweep loop, teardown. Owns the single `Type(qmc_walker_t) :: walker` (158). No routines.
-USEs: QMC_runtime_var (getters), Hamiltonian_main (ham, Ltrot, nsigma, Group_Comm), Control,
-Global_mod, Langevin_HMC_mod, qmc_setup_mod, qmc_driver_mod, qmc_sweep_mod, qmc_walker_mod, Wrapgr_mod.
+### main.F90 — `Program Main` (since ALF#9)
+`QMC_init`, initial walker set-up (Walker_alloc/init_stack/init_GR), bin/sweep/walker loops with every algorithm
+call, `QMC_finalize`. No `#if`: the calls that were guarded go through `qmc_hooks_mod`. Owns `walkers(:)`.
+USEs: QMC_runtime_var (getters), Hamiltonian_main (ham, nsigma, Group_Comm), Control, Global_mod,
+Langevin_HMC_mod, qmc_driver_mod, qmc_sweep_mod, qmc_walker_mod, qmc_init_mod, qmc_hooks_mod.
+
+### init/qmc_init_mod.F90 — start and end of a run (ALF#9)
+- `QMC_init(walkers, NBin_eff)`: MPI_INIT, RUNNING lock (`Claim_run_directory`), tempering checks, group
+  communicators, shared memory, entanglement replicas, info file names (`Set_up_groups`), then the set-up calls of
+  §2 in order up to `Write_info_parameters`. Module state: `file_info` (protected), `file_git_info`, `chunk_size_gb`, `igroup`.
+- `QMC_finalize(walkers, NBin_eff)`: Finalize_gpu, Walker_dealloc, Wrapgr_dealloc, Lowrank_finalize, Clear_Ham_state,
+  shared memory, Control_Print, Write_info_end, Langevin clean, RUNNING removed, MPI_FINALIZE.
+
+### montecarlo/qmc_hooks_mod.F90 — no-op wrappers (ALF#9, temporary)
+`Tempering_init_obs/exchange/print` (TEMPERING; exchange and print not with PARALLEL_PARAMS) and `Device_setup/upload/
+load/store/to_host/from_host/host_sweep/obs_flush` (ALF_GPU); empty otherwise. Dissolve into Global_mod and the GPU
+adapter (ADR 0007).
 
 ### qmc_walker_mod.F90 — walker state (32–277)
 Purpose: one type holding all large per-walker arrays + init/stabilisation helpers.
@@ -218,7 +230,7 @@ CPU clock.
 ## 2. Call graph of one run
 
 ```
-main (main.F90)
+main (main.F90; the set-up lines below up to Write_info_parameters are in QMC_init since ALF#9, line numbers are from before)
 ├─ read_and_broadcast_QMC_var_and_ham_name            main:281  (QMC_runtime_var:917; reads VAR_QMC, VAR_HAM_NAME)
 ├─ qmc_setup_mod:Setup_model(N_op)                    main:284  → ham%Ham_set, Setup_flavor_map, Hop_mod_init
 ├─ apply_CPU_MAX_policy                               main:287

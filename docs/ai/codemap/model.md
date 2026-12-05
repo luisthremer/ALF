@@ -34,15 +34,15 @@ Public routines:
 - `Alloc_Ham(ham_name)` :251 — `select case(str_to_upper(name))` from generated `Hamiltonians_case.h` (:256) → `Ham_Alloc_<Name>` (allocates `ham` as the model type), then `Init_Ham_Variables` (:1077, sets sentinels, `Projector=Symm=.false.`).
 - `Validate_Ham_Variables()` :1098 — after `ham%Ham_set`: sizes set and positive, `Thtrot>=0`, `Op_V/Op_T` allocated with 2nd dim `N_FL`, `WF_L/R` size `N_FL` if Projector, all `P(i)` in `1..Ndim`, Symm check via `Op_V_is_symmetric` (warning only, :1211-1226).
 - `Setup_flavor_map()` :1241 — if `Calc_Fl` unallocated → all `.true.`; sets `N_FL_eff`, `Calc_Fl_map`, `reconstruction_needed = (N_FL_eff /= N_FL)`.
-- `Clear_Ham_state()` :1277 — `WF_clear` (projector), `Op_clear` on all Op_V/Op_T, deallocate `Calc_Fl_map`. Called `main.F90:392`.
-- `Set_Group_Comm(comm)` :1306 — only writer of `Group_Comm` (called `main.F90:251` after MPI_COMM_SPLIT).
+- `Clear_Ham_state()` :1277 — `WF_clear` (projector), `Op_clear` on all Op_V/Op_T, deallocate `Calc_Fl_map`. Called in `QMC_finalize` (`init/qmc_init_mod.F90`).
+- `Set_Group_Comm(comm)` :1306 — only writer of `Group_Comm` (called in `qmc_init_mod` `Set_up_groups` after MPI_COMM_SPLIT).
 - `Set_model_for_testing(Ndim,N_FL,N_SUN,Ltrot,Thtrot,Projector,Symm,Op_T_in,Op_V_in)` :1324 — unit tests only; `move_alloc` of the operator arrays; call `Setup_flavor_map` afterwards (used by `testsuite/Prog.tests/40-walker.F90:26`, `testsuite/MALA.tests/measurement_cache.F90:114`).
 
 Type `ham_base` (:175-202): **no deferred procedures**; all are `nopass` with a `_base` default. A model overrides by re-binding the same name in its extended type.
 | Binding | Default (line) | Default behaviour | Called from |
 |---|---|---|---|
 | `Ham_set` | :273 | terminate ("Ham_set not defined") — must override | `qmc_setup_mod.F90:110` |
-| `Alloc_obs(Ltau)` | :316 | warning only | `main.F90:302` |
+| `Alloc_obs(Ltau)` | :316 | warning only | `QMC_init` (`qmc_init_mod`) |
 | `Obser(GR,Phase,Ntau,Mc_step_weight)` | :541 | warning once | sweep / `Langevin_HMC_mod.F90:180` |
 | `ObserT(NT,GT0,G0T,G00,GTT,Phase,Mc_step_weight)` | :582 | warning once | `tau_m_mod.F90:138` |
 | `Init_obs(Ltau)` | :650 | init all allocated `Obs_*` | `main.F90:332` |
@@ -140,7 +140,9 @@ State (all private, :47-77): `Nwrap, NSweep, NBin, Ltau, LOBS_EN, LOBS_ST, CPU_M
 Namelists: `VAR_QMC` :80-87, `VAR_HAM_NAME` :89, `VAR_TEMP` :77 (TEMPERING).
 Public: `get_X/set_X` pairs (:114-153), `set_QMC_runtime_default_var` :167, `read_and_broadcast_QMC_var_and_ham_name(Group_Comm)` :917, `broadcast_QMC_runtime_var(comm)` :840 (MPI), `read_and_broadcast_TEMPERING_var` :886, `set_default_values_measuring_interval(Thtrot,Ltrot,Projector)` :217, checks `check_langevin_schemes_and_variables` :253, `check_update_schemes_compatibility` :285 (ends with lock, :312), `check_MALA_variables` :370, `check_compatibility_reconstruct_greens_function` :186, policies `apply_CPU_MAX_policy` :322 (`NBin=10^7` if CPU_MAX>0), `apply_Langevin_overrides` :333, `set_default_global_tau_sampling(N_op)` :353, `lock_QMC_runtime_settings` :424.
 
-### 1.11 `Libraries/Modules/` (archive `modules_90.a`, list in `Libraries/Modules/Makefile`)
+### 1.11 `Libraries/` (archive `Libraries/Modules/modules_90.a`, list in `Libraries/Modules/Makefile`)
+
+Since ticket #6 the sources sit in role folders: `common/` (`runtime_error_mod`, `precdef_mod`, `random_wrap_mod`, `natural_constants_mod`), `parallel/` (`comm_mod`, `mpi_shared_mem_mod_v2`, `check_omp_num_threads_mod`), `io/` (`alf_hdf5_mod`, `files_mod`, `iso8601_datetime_mod`), `lattice/` (`lattices_v3_mod`, `lattices_interface_mod`), `linalg/` (`linalg_mod`, `matrix_mod`, `mymats_mod`, `qrref/`), `accelerate/backends/<technology>/` (vendor files). `Mat_subroutines_mod.F90` is in `Prog/model/`; analysis-only modules and `entanglement_mod` stay in `Libraries/Modules/` for now. Full map: `Libraries/README.md` and the README of each folder. File names below are unchanged.
 | File | Module | Purpose |
 |---|---|---|
 | `comm_mod.F90` | `comm_mod` | MPI-optional communication layer (section 5) |
@@ -165,7 +167,7 @@ Public: `get_X/set_X` pairs (:114-153), `set_QMC_runtime_default_var` :167, `rea
 | `log_mesh_mod.F90` | `Log_Mesh` | `Make_log_mesh`, `Lookup_log_mesh`, `Inter_log_mesh` |
 | `check_omp_num_threads_mod.F90` | `check_omp_num_threads_mod` | `check_omp_num_threads()` |
 | `iso8601_datetime_mod.F90` | `iso8601_datetime_mod` | `iso8601_datetime()` timestamp string |
-`Libraries/libqrref/`: reference LAPACK QR sources (`zgeqrf`, `zungqr`, `zlarf*`, ...). There is no module named `mat_mod`; linear algebra lives in `linalg_mod`, `MyMats`, `mat_subroutines`.
+`Libraries/linalg/qrref/`: reference LAPACK QR sources (built by `Libraries/libqrref/Makefile`) (`zgeqrf`, `zungqr`, `zlarf*`, ...). There is no module named `mat_mod`; linear algebra lives in `linalg_mod`, `MyMats`, `mat_subroutines`.
 
 ---
 
@@ -189,7 +191,7 @@ Public: `get_X/set_X` pairs (:114-153), `set_QMC_runtime_default_var` :167, `rea
 3. Default: assign in `set_QMC_runtime_default_var` (:167-183). It is called inside `read_and_broadcast_QMC_var_and_ham_name` on the reading rank before `READ(5,NML=VAR_QMC)` (:955).
 4. Broadcast: add `CALL MPI_BCAST(Xyz,1,MPI_<type>,0,MPI_COMM_i,ierr)` in `broadcast_QMC_runtime_var` (:840-882). The communicator is `MPI_COMM_WORLD`, or `Group_Comm` with `PARALLEL_PARAMS` (:935-943). (Raw MPI here; `comm_bcast` in `comm_mod` only has a real8 version.)
 5. Accessors: `get_Xyz()` function and `set_Xyz(val)` subroutine that first calls `ensure_settings_unlocked("set_Xyz")` (pattern :442-450); add both to the `public` list (:114-153).
-6. Lock: settings are locked by `lock_QMC_runtime_settings` at the end of `check_update_schemes_compatibility` (:312), called in `qmc_setup_mod.F90:247`. After that every `set_*` and policy routine terminates (`ensure_settings_unlocked` :428). Derived values or overrides must be applied before (pattern: `apply_*` routines :322-360, called in `main.F90:287`, `qmc_setup_mod.F90:205,235`). Consistency checks go into `check_*` routines.
+6. Lock: settings are locked by `lock_QMC_runtime_settings` at the end of `check_update_schemes_compatibility` (:312), called in `qmc_setup_mod.F90:247`. After that every `set_*` and policy routine terminates (`ensure_settings_unlocked` :428). Derived values or overrides must be applied before (pattern: `apply_*` routines :322-360, called in `QMC_init` (`qmc_init_mod`), `qmc_setup_mod.F90:205,235`). Consistency checks go into `check_*` routines.
 7. Consumers `use QMC_runtime_var, only: get_Xyz`; no direct variable access.
 8. Also update: `Prog/init/default_parameters_generic.py` (`VAR_QMC` dict, pyALF defaults), `Scripts_and_Parameters_files/Start/parameters`, `Documentation/*.tex`, and `testsuite/Prog.tests/37-QMC-runtime-var.F90` (defaults / set-get round trip) and `38-QMC-runtime-lock-fail.F90` (lock).
 
@@ -236,7 +238,7 @@ Weight per vertex: `Gama · exp(g Phi O)`; the sweep (`upgrade_mod.F90:169,205,2
 
 ---
 
-## 5. `comm_mod` (`Libraries/Modules/comm_mod.F90`)
+## 5. `comm_mod` (`Libraries/parallel/comm_mod.F90`)
 Thin layer: the caller passes the communicator; no `#ifdef MPI` in callers; without MPI every routine acts as one rank (rank 0, size 1, root) and reductions leave the value unchanged (:27-30).
 | Routine | Line | Semantics |
 |---|---|---|
