@@ -57,6 +57,15 @@ and `ALF_GPU_CGR_LU` -> `cgr_phase_check`. Setting one of these variables stops 
 by a production build instead of needing `ALF_GPU_DEBUG=1`; ticket #18 moves them). Left for #18: `ALFSB_COUNT` (D, profiling; read in
 `linalg_sycl_blk.cpp`, C++ outside the Fortran config module), `ALF_LA_TEST_*` (X), the A and P rows.
 
+## Moved by ticket #18 (acceleration file, parameters file, debug namelist)
+
+Done for every row above. A rows are settings of the acceleration file (`gpu_disable`, `gpu_tl`, `gpu_tr`, `gpu_vb`, `gpu_hopd`,
+`gpu_hostft`, `gpu_vxb`, `gpu_vxb_m`, `gpu_vxb_nt`, `gpu_vxb_nat`, `sycl_asyncblk`, `sycl_blkfuse`, `sycl_blkpf`, `sycl_obscorr`,
+`hip_qr`, `hip_async`, `shm_chunk_gb`, slot `cgr_phase` for `ALF_CGR_LU` and `ALF_GPU_CGR_LU` 0/1); the tuning ones are experimental.
+`ALF_UNSTABLE_THRESHOLD` -> `Unstable_threshold` (`&VAR_QMC`), `ALFSB_COUNT` -> `sycl_count` (debug namelist), `ALF_LA_TEST_*` and
+`ALF_GPU_NS` deleted. The old names stop the run in every build. Only `Libraries/accelerate/config/` reads the environment
+(`check_env_reads.py`); `OMP_NUM_THREADS` is read in `check_omp_num_threads_mod` as the one listed exception.
+
 ## Already moved (this ticket)
 
 `Sequential_scheme` and `N_delay` (formerly `&VAR_QMC`) are in the acceleration file, without a compatibility layer.
