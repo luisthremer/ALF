@@ -1,5 +1,31 @@
 # Log of backward compatibility changes and critical bugs
 
+### 2026-12-05 `Sequential_scheme` and `N_delay` moved to the acceleration file
+Branch `Code-modularity-GPU-luis` (spec luisthremer/ALF#2, ticket #15, ADR 0004)
+
+The update scheme and `N_delay` are no longer keys of `&VAR_QMC`; a `parameters` file that still sets them stops with
+"cannot read namelist &VAR_QMC" and a hint. They live in the acceleration file, named by the new optional key
+`Accel_file` of `&VAR_QMC` (relative to the folder of the parameters file; `""` = built-in defaults, standard
+update, as before):
+
+```
+&VAR_QMC
+...
+Accel_file = "accel"
+/
+```
+and the file `accel`:
+```
+&ACCEL
+Sequential_scheme = "submatrix"
+N_delay           = 32
+/
+```
+The run stops at start-up on an unknown name, a value out of range, or a setting the chosen scheme does not use
+(e.g. `N_delay` with the standard update). Ready-made files per machine: `Scripts_and_Parameters_files/Accel_*`. The
+`info` file has a new "GPU INFO" box with every acceleration setting and its source. With the same settings the
+results do not change.
+
 ### 2026-11-21 Model state in `Hamiltonian_main` is read-only outside the Hamiltonians
 Branch `Code-modularity`
 

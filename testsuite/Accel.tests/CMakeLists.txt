@@ -27,3 +27,15 @@ foreach(case_msg "experimental|test_slot = trial is experimental; set allow_expe
   set_tests_properties(accel-config-${case_name} PROPERTIES PASS_REGULAR_EXPRESSION "${case_regex}" TIMEOUT 60)
 endforeach()
 
+# ALF.out with bad and good acceleration files (accel_startup.py). Not in tempering builds (parameters in Temp_<g>/).
+if(Python3_FOUND AND NOT "${FLAG_LIST}" MATCHES "-DTEMPERING")
+  set(ACCEL_MPIEXEC "")
+  if("${FLAG_LIST}" MATCHES "-DMPI")
+    string(JOIN " " ACCEL_MPIEXEC ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 1 ${MPIEXEC_PREFLAGS})
+  endif()
+  add_test(NAME accel-startup
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/accel_startup.py ${CMAKE_CURRENT_SOURCE_DIR}/../..
+      ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/ALF.out ${CMAKE_CURRENT_BINARY_DIR}/accel-startup --mpiexec "${ACCEL_MPIEXEC}")
+  set_tests_properties(accel-startup PROPERTIES PASS_REGULAR_EXPRESSION "FAILED: 0" ENVIRONMENT "OMP_NUM_THREADS=1"
+    TIMEOUT 900)
+endif()

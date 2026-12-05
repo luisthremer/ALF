@@ -19,15 +19,16 @@ numbers are drawn in the same order, so a run reproduces the Markov chain of the
 up to roundoff.
 
 \paragraph{Parameters.}
-Two optional entries of the namelist \texttt{VAR\_QMC} in the file \texttt{parameters}; without them the
-standard update is used, and the results are bit-identical to a build without this feature:
+Two optional entries of the acceleration file, which \texttt{Accel\_file} in the namelist \texttt{VAR\_QMC} of the
+file \texttt{parameters} names (they were entries of \texttt{VAR\_QMC} before); without them the standard update is
+used, and the results are bit-identical to a build without this feature:
 \begin{verbatim}
-&VAR_QMC
-...
+&ACCEL
 Sequential_scheme = "auto"      ! "standard" (default) | "delayed" | "submatrix" | "auto"
 N_delay           = 0           ! 0: automatic, -1: automatic and timed, >= 1: fixed
 /
 \end{verbatim}
+\texttt{N\_delay} is accepted only with a low-rank scheme; the run stops on an unknown name or a value out of range.
 \texttt{"auto"} picks the faster scheme from the vertices of the sequential range: submatrix if all of
 them are diagonal (Hubbard-type models), delayed if any is non-diagonal (bond operators, Kondo, tV), because
 the submatrix scheme applies blocks with non-diagonal content immediately (see Numerics below). Measured on a

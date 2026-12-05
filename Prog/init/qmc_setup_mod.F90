@@ -61,7 +61,7 @@ Module qmc_setup_mod
        &                     get_Max_Force_MALA_sequential, get_N_Global, get_N_Global_MALA_sweeps, &
        &                     get_N_Global_tau, get_N_Global_tau_MALA, get_N_HMC_sweeps, get_NBin, &
        &                     get_NSweep, get_Nt_sequential_end, get_Nt_sequential_start, get_Nwrap, &
-       &                     get_Propose_S0, get_sequential, get_Sequential_MALA, get_Sequential_scheme, get_N_delay, &
+       &                     get_Propose_S0, get_sequential, get_Sequential_MALA, &
        &                     get_N_walkers, &
        &                     get_Tempering_calc_det, set_default_global_tau_sampling, &
        &                     set_default_values_measuring_interval, set_N_Global_tau, &
@@ -73,8 +73,8 @@ Module qmc_setup_mod
   Use Fields_mod, only: Fields_init
   Use Hop_mod, only: Hop_mod_init
   Use Wrapgr_mod, only: Wrapgr_alloc
-  Use lowrank_update_mod, only: Lowrank_init
-  Use Files_mod, only: str_to_upper
+  Use lowrank_update_mod, only: Lowrank_init, Lowrank_declare_settings
+  Use accel_config_mod, only: Accel_check, Accel_get_str, Accel_get_int, Accel_write_info
   Use set_random, only: Set_Random_number_Generator
   Use Langevin_HMC_mod, only: Langevin_HMC, Metropolis_Langevin, Langevin_HMC_cache_restore
   Use Natural_Constants, only: Eps_small
@@ -105,13 +105,23 @@ Module qmc_setup_mod
   public :: Init_hdf5_file
 #endif
   public :: Write_info_end, Write_info_start, Write_info_parameters, Setup_update_schemes, Setup_fields, Setup_model, &
-       &    Setup_walker_fields
+       &    Setup_walker_fields, Setup_accel
 #if defined(ALF_GPU)
   public :: Setup_gpu, Setup_gpu_stack, Finalize_gpu
 #endif
 
   contains
 
+
+    !--------------------------------------------------------------------
+    !> @brief
+    !> The acceleration settings (ADR 0004): every slot declares its variants and their settings, then the
+    !> acceleration file read with the parameters is checked (stops the run on a bad file). Before Setup_model.
+    !--------------------------------------------------------------------
+    Subroutine Setup_accel()
+      Call Lowrank_declare_settings()
+      Call Accel_check()
+    end Subroutine Setup_accel
 
     !--------------------------------------------------------------------
     !> @brief
@@ -317,7 +327,7 @@ Module qmc_setup_mod
          endif
       endif
       ! Delayed/submatrix state for the sequential update; allocates nothing for "standard"
-      Call Lowrank_init(get_Sequential_scheme(), get_N_delay(), &
+      Call Lowrank_init(Accel_get_str('Sequential_scheme'), Accel_get_int('N_delay'), &
            &            get_Nt_sequential_start(), get_Nt_sequential_end(), file_info=file_info)
 
       if ( get_Sequential_MALA() .or. get_Global_tau_MALA_moves() ) then
@@ -349,8 +359,8 @@ Module qmc_setup_mod
       Call gpu_state_setup(walker, file_info)
       ! P2.6.2: Sequential_scheme = auto on the device path follows the GPU rule (submatrix, or standard with non-diagonal
       ! vertices): re-resolve it here, once the path is known to be active (the CPU rule of Setup_update_schemes stays otherwise)
-      If (gpu_active .and. str_to_upper(trim(adjustl(get_Sequential_scheme()))) == 'AUTO') &
-           & Call Lowrank_init(get_Sequential_scheme(), get_N_delay(), get_Nt_sequential_start(), get_Nt_sequential_end(), &
+      If (gpu_active .and. Accel_get_str('Sequential_scheme') == 'auto') &
+           & Call Lowrank_init(Accel_get_str('Sequential_scheme'), Accel_get_int('N_delay'), get_Nt_sequential_start(), get_Nt_sequential_end(), &
            &                   file_info=file_info, on_device=.true.)
       ! kernel tuning variables and, with ALF_GPU_SELFTEST=2, the device wrap self-test
       If (gpu_active) Call gpu_wrap_hook()
@@ -535,6 +545,7 @@ Module qmc_setup_mod
          Write(50,*) 'Tempering frequency  ', get_N_Tempering_frequency()
          Write(50,*) 'Tempering Calc_det   ', get_Tempering_calc_det()
 #endif
+         Call Accel_write_info(50)
          close(50)
       endif
     end Subroutine Write_info_parameters

@@ -51,7 +51,7 @@ from scenarios import SCENARIOS  # noqa: E402
 
 SCHEMES = ("standard", "delayed", "submatrix")
 N_DELAYS = (0, 3)  # automatic N_delay and a small fixed one (many flushes)
-IGNORED = {"info", "info_git", "parameters", "seeds", "stdout"}
+IGNORED = {"info", "info_git", "parameters", "seeds", "stdout", "accel"}
 
 
 def set_parameter(text, key, value):
@@ -67,12 +67,27 @@ def set_parameter(text, key, value):
     return pattern.subn(lambda m: "%s%s%s= %s " % (m.group(1), key, m.group(2), val), text)
 
 
+ACCEL_MARK = re.compile(r"(?m)^! accel: (.*)$")
+
+
 def with_scheme(text, scheme, nd):
-    """Add Sequential_scheme and N_delay to &VAR_QMC."""
-    new, n = re.subn(r"(?im)^(\s*&VAR_QMC\b.*)$",
-                     lambda m: '%s\nSequential_scheme = "%s"\nN_delay = %d' % (m.group(1), scheme, nd), text)
+    """Choose the scheme through the acceleration file (ADR 0004): Accel_file = "accel" in &VAR_QMC, and a comment line
+    with the file's settings that prepare() writes to <dir>/accel (N_delay only for the low-rank schemes)."""
+    line = 'Accel_file = "accel"'
+    new, n = re.subn(r"(?im)^\s*Accel_file\s*=.*$", line, text)
+    if n == 0:
+        new, n = re.subn(r"(?im)^(\s*&VAR_QMC\b.*)$", lambda m: "%s\n%s" % (m.group(1), line), text)
     assert n == 1, "no &VAR_QMC in the parameter template"
-    return new
+    settings = 'Sequential_scheme = "%s"' % scheme + ("; N_delay = %d" % nd if scheme != "standard" else "")
+    return "! accel: %s\n%s" % (settings, new)
+
+
+def write_accel(directory, text):
+    """<directory>/accel from the comment line of with_scheme, if the text has one."""
+    m = ACCEL_MARK.search(text)
+    if m:
+        with open(os.path.join(directory, "accel"), "w") as f:
+            f.write("&ACCEL\n%s\n/\n" % m.group(1).replace("; ", "\n"))
 
 
 NUMBER = re.compile(r"[-+]?(?:\d+\.\d*|\.\d+|\d+)(?:[eEdD][-+]?\d+)?")
@@ -137,8 +152,10 @@ def prepare(directory, texts, seeds, mpi_per, build):
             os.makedirs(os.path.join(directory, "Temp_%d" % i))
             with open(os.path.join(directory, "Temp_%d" % i, "parameters"), "w") as f:
                 f.write(set_parameter(t, "mpi_per_parameter_set", mpi_per)[0])
+            write_accel(os.path.join(directory, "Temp_%d" % i), t)   # PARALLEL_PARAMS reads it there
     with open(os.path.join(directory, "parameters"), "w") as f:
         f.write(top)
+    write_accel(directory, top)
 
 
 def restart_files(directory):

@@ -197,10 +197,19 @@ PHASE_MODES = (("cgr0", "0", "CGR phase: tracked reflector determinants (no LU)"
                ("cgr2", "2", "CGR phase: tracked and LU, compared at every CGR (ALF_GPU_CGR_LU=2)"))
 
 
+ACCEL_KEYS = ("Sequential_scheme", "N_delay")   # keys of the acceleration file (ADR 0004), written to <d>/accel
+
+
 def prepare(d, start, edits):
     if os.path.exists(d):
         shutil.rmtree(d)
     os.makedirs(d)
+    accel = {k: v for k, v in edits.items() if k in ACCEL_KEYS}
+    edits = {k: v for k, v in edits.items() if k not in ACCEL_KEYS}
+    if accel:
+        edits["Accel_file"] = '"accel"'
+        with open(os.path.join(d, "accel"), "w") as f:
+            f.write("&ACCEL\n" + "".join("%s = %s\n" % kv for kv in accel.items()) + "/\n")
     for f in ("parameters", "seeds"):
         shutil.copy(os.path.join(start, f), os.path.join(d, f))
     p = os.path.join(d, "parameters")
@@ -232,7 +241,7 @@ def run(exe, d, env_extra, mpiexec):
 
 
 def files(d):
-    return [f for f in sorted(os.listdir(d)) if f not in ("info", "info_git", "stdout") and not os.path.isdir(os.path.join(d, f))]
+    return [f for f in sorted(os.listdir(d)) if f not in ("info", "info_git", "stdout", "accel") and not os.path.isdir(os.path.join(d, f))]
 
 
 def numdiff(fa, fb):
@@ -283,7 +292,7 @@ def null_level(d_cpu, d_null):
     worst = 0.0
     for f in files(d_cpu):
         fa, fb = os.path.join(d_cpu, f), os.path.join(d_null, f)
-        if f in ("parameters", "seeds") or f.startswith("confout") or f.endswith(".h5") or not os.path.exists(fb) or filecmp.cmp(fa, fb, shallow=False):
+        if f in ("parameters", "seeds", "accel") or f.startswith("confout") or f.endswith(".h5") or not os.path.exists(fb) or filecmp.cmp(fa, fb, shallow=False):
             continue
         dd = numdiff(fa, fb)
         if dd is None:
