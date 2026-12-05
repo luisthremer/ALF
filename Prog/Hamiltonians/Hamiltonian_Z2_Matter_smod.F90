@@ -43,6 +43,8 @@
 
     submodule (Hamiltonian_main) ham_Z2_Matter_smod
 
+      Use program_variant_mod, only: Tempering_folder
+
       Use Operator_mod
       Use WaveFunction_mod
       Use Lattices_v3
@@ -176,10 +178,7 @@
           if (Projector) Call Ham_Trial()
 
            If (irank_g == 0 ) then
-              File_info = "info"
-#if defined(TEMPERING)
-              write(File_info,'(A,I0,A)') "Temp_",igroup,"/info"
-#endif
+              File_info = Tempering_folder(igroup)//"info"
               Open(newunit=unit_info, file=file_info, status="unknown", position="append")
               Write(unit_info,*) '====================================='
               Write(unit_info,*) 'Model is      : Z2_Matter'

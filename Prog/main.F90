@@ -37,8 +37,8 @@
 !> @details
 !> One bin = Nsweep sweeps, then the bin averages are written. One sweep of one walker = tempering exchange,
 !> global moves, a continuous-field update and a sequential sweep up and down in imaginary time.
-!> Every call of the algorithm is here; set-up and clean-up are in qmc_init_mod. Tempering_* and Device_*
-!> (qmc_hooks_mod) do nothing unless the program is built with tempering or a GPU.
+!> Every call of the algorithm is here; set-up and clean-up are in qmc_init_mod. Tempering_* (tempering_mod) and
+!> Device_* (qmc_hooks_mod) do nothing unless the program is built with tempering or a GPU.
 !>
 !> The parameters of the VAR_QMC namelist (read in QMC_init):
 !> @param Nwrap Integer
@@ -122,8 +122,8 @@ Program Main
   Use qmc_walker_mod, only: qmc_walker_t, Walker_alloc, Walker_activate, Walker_deactivate, &
        &                    Walker_init_stack, Walker_init_GR
   Use qmc_init_mod, only: QMC_init, QMC_finalize
-  Use qmc_hooks_mod, only: Tempering_init_obs, Tempering_exchange, Tempering_print, &
-       &                   Device_setup, Device_upload, Device_load, Device_store, Device_to_host, Device_from_host, &
+  Use tempering_mod, only: Tempering_init_obs, Tempering_due, Tempering_exchange, Tempering_print
+  Use qmc_hooks_mod, only: Device_setup, Device_upload, Device_load, Device_store, Device_to_host, Device_from_host, &
        &                   Device_host_sweep, Device_obs_flush
 
   Implicit none
@@ -163,7 +163,11 @@ Program Main
            associate (walker => walkers(iw))
 
              ! Parallel tempering: exchange configurations with the neighbouring parameter set
-             Call Tempering_exchange(walker, NSW)
+             If (Tempering_due(NSW)) then
+                Call Device_to_host(walker)
+                Call Tempering_exchange(walker)
+                Call Device_from_host(walker)
+             endif
 
              ! Global moves on the whole space-time configuration (host code)
              If (get_Global_moves()) then
