@@ -295,5 +295,10 @@ Risks: Mz = .T.-type decoupling (judge by error per GPU second), maybe smaller N
 - **Padding the leading dimension** (CUDA): no gain; odd ld costs 10 %. Measured. [IDEAS 2026-11-28](../../manager_tools/IDEAS.md).
 - **Mixed submatrix/delayed block**: gain <= a few %, numerically delicate. Parked. [RM P2.2](phase2/ROADMAP.md), PAGE PK-MSD.
 - **Metal backend for Apple GPUs**: dropped (no FP64). PAGE DR-MTL.
+- **Local update through the slot `local_update`** (ticket #22, one shared Upgrade2, variants via procedure pointers):
+  instructions retired, Start (Hubbard 6x6, NSweep 40, NBin 5, noMPI, 1 thread, median of 5): standard 0.992x, delayed
+  (N_delay 4) 1.0165x of the integration tip (cycles 0.987x / 1.017x). The delayed cost is the per-vertex indirection
+  (`Lowrank_*_slot` wrappers, eligibility test per call); accepted up to +2 % by the steering session 2026-12-05. Next step if
+  wanted: one eligibility test per vertex instead of one per operation. Measured.
 - **Timing rule**: never time text-output builds (per-bin text output costs minutes on GPFS); use HDF5. Measured.
   [IDEAS 2026-12-01](../../manager_tools/IDEAS.md).
