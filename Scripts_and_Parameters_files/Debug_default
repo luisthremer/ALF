@@ -1,0 +1,19 @@
+! Default debug namelist (ticket luisthremer/ALF#17): fault injection, self-tests, traces and profiling. Only a DEBUG build
+! reads it (source configure.sh ... DEBUG); any other build stops on it. Copy it into the run directory, remove the "!" of the
+! switches you need and name it in &VAR_QMC:
+!     Debug_file = "Debug_default"
+! A debug build prints a red DEBUG BUILD banner and lists the active settings in the info file.
+&DEBUG
+! gpu_selftest    = 1           ! device self-tests: 1 tables, 2 wrap kernels, 3 stabilisation, 4 tau pass
+! gpu_fault       = "upd"       ! fault injection (negative controls): hop hopc vexp nan order upd nsig obs temper gtau walker lang
+! gpu_fault_stab  = "perm"      ! perm phase nan det
+! gpu_fault_tau   = "perm"      ! perm prop prec blocks
+! gpu_noupdate    = 1           ! host update in a GPU run (A/B check)
+! gpu_noobs       = 1           ! host observables in a GPU run (A/B check)
+! gpu_vxb_dbg     = 1           ! vertex-block timing experiments: 1 no wraps, 2 no decision, 4 no accept
+! gpu_uprof       = 1           ! update profiler of the device path
+! hip_omp_kernels = .true.      ! GPU=amd: OpenMP kernels instead of the HIP ones (KNOWN_ISSUES R2)
+! cgr_phase_check = .true.      ! CGR phase: compare the tracked det(U) with the LU at every CGR
+! cgr_fault       = "det"       ! flip the sign of the tracked phase (negative control of cgr_phase_check)
+! replay          = "record"    ! record the accept/reject decisions to replay_decisions.txt; "replay": force them from that file
+/

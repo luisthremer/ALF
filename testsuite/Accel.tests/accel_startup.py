@@ -5,7 +5,11 @@ Each case starts ALF.out on the small Scripts_and_Parameters_files/Start run (2 
 file, then checks the outcome: a bad file must stop the run (exit status != 0) with its message; a good file must run
 and show every setting with its source in the GPU INFO box of the info file.
 
-Usage: accel_startup.py ALF_DIR ALF_EXE WORK_DIR [--mpiexec "mpiexec -n 1"] [--only CASE,CASE]
+The debug namelist (ticket luisthremer/ALF#17) has its own cases: a debug build announces itself with a red banner in the
+terminal and the info file and reads the namelist named by Debug_file; a non-debug build stops on a Debug_file; the old
+environment switches that moved into the namelist stop the run in every build.
+
+Usage: accel_startup.py ALF_DIR ALF_EXE WORK_DIR [--mpiexec "mpiexec -n 1"] [--only CASE,CASE] [--debug-build]
 Prints one line per case and "FAILED: <n>" at the end; exit status 1 if a case failed.
 """
 import argparse
@@ -46,6 +50,35 @@ CASES = [
      r"(?s)GPU INFO.*Acceleration file\s*: accel.*Sequential_scheme\s*= delayed\s+\(file\).*N_delay\s*= 4\s+\(file\)"),
 ]
 
+DEBUG = 'Debug_file = "debug"'
+RED = r"\x1b\[1;31m"
+
+# debug namelist cases: (name, build "debug"/"prod"/"any", VAR_QMC line, debug file text, environment, "stop"/"run",
+#                        where the regex is searched "all"/"stdout"/"info", regex)
+DEBUG_CASES = [
+    ("debug-in-production", "prod", DEBUG, '&DEBUG\nreplay = "record"\n/\n', {}, "stop", "all",
+     r"Debug_file.*not a debug build"),
+    ("production-quiet", "prod", None, None, {}, "run", "all", r"(?s)\A(?!.*DEBUG BUILD).*GPU INFO"),
+    ("debug-banner-terminal", "debug", None, None, {}, "run", "stdout", RED + r".*DEBUG BUILD"),
+    ("debug-banner-info", "debug", None, None, {}, "run", "info", r"DEBUG BUILD"),
+    ("debug-listing", "debug", DEBUG, '&DEBUG ! comment\n  GPU_Fault = "upd",\n/\n', {}, "run", "info",
+     r"(?s)DEBUG BUILD.*Debug namelist\s*: debug.*gpu_fault\s*= upd"),
+    ("debug-default-file", "debug", DEBUG, "@Debug_default", {}, "run", "info", r"(?s)DEBUG BUILD.*Debug namelist\s*: debug"),
+    ("debug-unknown-name", "debug", DEBUG, '&DEBUG\ngpu_fualt = upd\n/\n', {}, "stop", "all",
+     r"debug namelist debug, line 2: unknown setting gpu_fualt \(known: .*gpu_fault"),
+    ("debug-bad-value", "debug", DEBUG, '&DEBUG\nreplay = bogus\n/\n', {}, "stop", "all",
+     r"replay = bogus is invalid \(record or replay\)"),
+    ("debug-no-group", "debug", DEBUG, 'replay = record\n', {}, "stop", "all", r"must start with &DEBUG"),
+    ("debug-missing-file", "debug", 'Debug_file = "no_such_file"', None, {}, "stop", "all",
+     r"cannot open the debug namelist no_such_file"),
+    ("env-replay-moved", "any", None, None, {"ALF_REPLAY": "record"}, "stop", "all",
+     r"ALF_REPLAY moved to the debug namelist: set replay = \"record\" there"),
+    ("env-fault-moved", "any", None, None, {"ALF_CGR_FAULT": "det"}, "stop", "all",
+     r"ALF_CGR_FAULT moved to the debug namelist"),
+    ("env-gpu-debug-removed", "any", None, None, {"ALF_GPU_DEBUG": "1"}, "stop", "all",
+     r"ALF_GPU_DEBUG was removed: configure a debug build"),
+]
+
 SHORT = {"NSweep": "2", "NBin": "1", "Ltau": "0"}
 
 
@@ -64,7 +97,7 @@ def parameters_text(alf, extra):
     return text
 
 
-def run_case(alf, exe, work, mpiexec, case):
+def run_case(alf, exe, work, mpiexec, case, debug_text=None, env=None, where="all"):
     name, extra, accel, expect, regex = case
     d = os.path.join(work, name)
     shutil.rmtree(d, ignore_errors=True)
@@ -75,10 +108,17 @@ def run_case(alf, exe, work, mpiexec, case):
     if accel is not None:
         with open(os.path.join(d, "accel"), "w") as f:
             f.write(accel)
-    p = subprocess.run(mpiexec + [exe], cwd=d, capture_output=True, text=True, timeout=300)
-    text = p.stdout + p.stderr
+    if debug_text is not None:
+        if debug_text.startswith("@"):      # a file next to the job scripts
+            debug_text = open(os.path.join(alf, "Scripts_and_Parameters_files", debug_text[1:])).read()
+        with open(os.path.join(d, "debug"), "w") as f:
+            f.write(debug_text)
+    e = {k: v for k, v in os.environ.items() if not k.startswith(("ALF_GPU_", "ALF_CGR_", "ALF_REPLAY"))}
+    e.update(env or {})
+    p = subprocess.run(mpiexec + [exe], cwd=d, capture_output=True, text=True, timeout=300, env=e)
+    text = p.stdout + p.stderr if where != "info" else ""
     info = os.path.join(d, "info")
-    if os.path.exists(info):
+    if os.path.exists(info) and where != "stdout":
         with open(info, errors="replace") as f:
             text += f.read()
     stopped = p.returncode != 0
@@ -98,6 +138,7 @@ def main():
     ap.add_argument("work")
     ap.add_argument("--mpiexec", default="")
     ap.add_argument("--only", default="")
+    ap.add_argument("--debug-build", action="store_true", help="the binary is a debug build (configure.sh DEBUG)")
     a = ap.parse_args()
     only = set(a.only.split(",")) if a.only else None
     # every machine file next to the job scripts must pass the start-up checks
@@ -106,8 +147,12 @@ def main():
                for f in sorted(glob.glob(os.path.join(a.alf, "Scripts_and_Parameters_files", "Accel_*")))]
     cases = [c for c in CASES + machine if only is None or c[0] in only]
     os.makedirs(a.work, exist_ok=True)
-    failed = sum(not run_case(os.path.abspath(a.alf), os.path.abspath(a.exe), a.work, shlex.split(a.mpiexec), c)
-                 for c in cases)
+    alf, exe, mpi = os.path.abspath(a.alf), os.path.abspath(a.exe), shlex.split(a.mpiexec)
+    failed = sum(not run_case(alf, exe, a.work, mpi, c) for c in cases)
+    for name, build, extra, dtext, env, expect, where, regex in DEBUG_CASES:
+        if (only is not None and name not in only) or build == ("prod" if a.debug_build else "debug"):
+            continue
+        failed += not run_case(alf, exe, a.work, mpi, (name, extra, None, expect, regex), dtext, env, where)
     print("FAILED: %d" % failed)
     sys.exit(1 if failed else 0)
 

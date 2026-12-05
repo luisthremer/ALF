@@ -61,6 +61,10 @@ Module QMC_runtime_var
         !  defaults. Relative to the folder of the parameters file. Read and checked by accel_config_mod.
         Character (len=256) :: Accel_file
 
+        !  Debug namelist (ADR 0004, ticket #17): fault injection, self-tests, traces; '' = none. Only a debug build takes
+        !  one (any other build stops on a non-empty value). Relative to the folder of the parameters file.
+        Character (len=256) :: Debug_file
+
         !  Number of independent Markov chains (walkers) per process (qmc_walker_mod)
         Integer            :: N_walkers
 
@@ -92,7 +96,7 @@ Module QMC_runtime_var
               &               Global_MALA_moves, Sequential_MALA, N_Global_MALA_sweeps, N_Global_tau_MALA, Global_tau_MALA_moves, &
               &               MAX_Force_MALA_global, Max_Force_MALA_global_tau, Max_Force_MALA_sequential, &
               &               Delta_t_MALA_sequential, Delta_t_MALA_global_tau, Delta_t_MALA_global, &
-              &               Accel_file, N_walkers
+              &               Accel_file, Debug_file, N_walkers
        
         NAMELIST /VAR_HAM_NAME/ ham_name
 
@@ -149,7 +153,7 @@ Module QMC_runtime_var
     public :: get_Tempering_calc_det, set_Tempering_calc_det
     public :: get_Global_MALA_moves, set_Global_MALA_moves
     public :: get_Sequential_MALA,    set_Sequential_MALA
-    public :: get_Accel_file
+    public :: get_Accel_file, get_Debug_file
     public :: get_N_walkers,          set_N_walkers
     public :: get_N_Global_MALA_sweeps,      set_N_Global_MALA_sweeps
     public :: get_N_Global_tau_MALA,  set_N_Global_tau_MALA
@@ -193,6 +197,7 @@ Module QMC_runtime_var
             Max_Force_MALA_global_tau = 1.d0; Global_MALA_moves = .false.; N_Global_MALA_sweeps = 1
             Delta_t_MALA_global = 0.1d0; Max_Force_MALA_global = 1.d0
             Accel_file = ""
+            Debug_file = ""
             N_walkers = 1
 
         end subroutine set_QMC_runtime_default_var
@@ -871,6 +876,10 @@ Module QMC_runtime_var
             val = Accel_file
         end function get_Accel_file
 
+        character(len=256) function get_Debug_file() result(val)
+            val = Debug_file
+        end function get_Debug_file
+
         integer function get_N_walkers() result(val)
             val = N_walkers
         end function get_N_walkers
@@ -1022,6 +1031,7 @@ Module QMC_runtime_var
             CALL MPI_BCAST(Global_MALA_moves          ,1 ,MPI_LOGICAL  ,0,MPI_COMM_i,ierr)
             CALL MPI_BCAST(Sequential_MALA            ,1 ,MPI_LOGICAL  ,0,MPI_COMM_i,ierr)
             CALL MPI_BCAST(Accel_file                 ,256,MPI_CHARACTER,0,MPI_COMM_i,ierr)
+            CALL MPI_BCAST(Debug_file                 ,256,MPI_CHARACTER,0,MPI_COMM_i,ierr)
             CALL MPI_BCAST(N_walkers                  ,1 ,MPI_Integer  ,0,MPI_COMM_i,ierr)
             CALL MPI_BCAST(N_Global_MALA_sweeps              ,1 ,MPI_Integer  ,0,MPI_COMM_i,ierr)
             CALL MPI_BCAST(N_Global_tau_MALA          ,1 ,MPI_Integer  ,0,MPI_COMM_i,ierr)
@@ -1120,15 +1130,16 @@ Module QMC_runtime_var
           use iso_fortran_env, only: error_unit
           use runtime_error_mod, only: Terminate_on_error, ERROR_FILE_NOT_FOUND, Check_finite_parameter, Check_namelist_read
           use accel_config_mod, only: Accel_read_file, Accel_load
+          use debug_config_mod, only: Debug_read_file, Debug_load
 
           implicit none
 
           Integer, intent(in) :: Group_Comm
 
-          integer :: ierr, n_text
+          integer :: ierr, n_text, n_dtext
           Character (len=64) :: file_para
           Character (len=256) :: iomsg
-          Character (len=:), allocatable :: accel_text
+          Character (len=:), allocatable :: accel_text, debug_text
 #ifdef MPI
           Integer :: MPI_COMM_i, irank, irank_g, Isize_g, igroup
 
@@ -1186,6 +1197,15 @@ Module QMC_runtime_var
                 accel_text = ''
              Endif
              n_text = len(accel_text)
+             ! The debug namelist, likewise (a build without ALF_DEBUG stops here on any Debug_file)
+             If (len_trim(Debug_file) > 0 .and. Debug_file(1:1) /= '/') then
+                Call Debug_read_file(file_para(1:index(file_para, '/', back=.true.))//trim(Debug_file), debug_text)
+             Else If (len_trim(Debug_file) > 0) then
+                Call Debug_read_file(trim(Debug_file), debug_text)
+             Else
+                debug_text = ''
+             Endif
+             n_dtext = len(debug_text)
 #ifdef MPI
            Endif
            call broadcast_QMC_runtime_var(MPI_COMM_i)
@@ -1193,9 +1213,13 @@ Module QMC_runtime_var
            CALL MPI_BCAST(n_text,1,MPI_INTEGER,0,MPI_COMM_i,ierr)
            If (.not. allocated(accel_text)) allocate(character(len=n_text) :: accel_text)
            If (n_text > 0) CALL MPI_BCAST(accel_text,n_text,MPI_CHARACTER,0,MPI_COMM_i,ierr)
+           CALL MPI_BCAST(n_dtext,1,MPI_INTEGER,0,MPI_COMM_i,ierr)
+           If (.not. allocated(debug_text)) allocate(character(len=n_dtext) :: debug_text)
+           If (n_dtext > 0) CALL MPI_BCAST(debug_text,n_dtext,MPI_CHARACTER,0,MPI_COMM_i,ierr)
 #endif
            ! every rank stores the file; the checks run once the variants have declared their settings (Setup_accel)
            Call Accel_load(accel_text, trim(Accel_file))
+           Call Debug_load(debug_text, trim(Debug_file))
 
         end subroutine read_and_broadcast_QMC_var_and_ham_name
         

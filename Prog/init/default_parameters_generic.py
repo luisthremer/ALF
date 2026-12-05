@@ -46,6 +46,9 @@ _PARAMS_GENERIC = OrderedDict([
          'Accel_file': {'comment': 'Acceleration file (update scheme, '
                                    'N_delay, ...); empty: built-in defaults',
                         'value': ''},
+         'Debug_file': {'comment': 'Debug namelist (debug build only: fault '
+                                   'injection, self-tests); empty: none',
+                        'value': ''},
          'N_walkers': {'comment': 'Independent Markov chains per process',
                        'value': 1},
          'Max_Force_MALA_sequential': {'comment': 'Max Force for '
