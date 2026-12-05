@@ -62,20 +62,22 @@
 !> transformation is applied to the pending state: Lowrank_wrap_hook does X(P,:) <- L X(P,:),
 !> Y(P,:) <- R^T Y(P,:) (delayed) or M <- L_S M R_S (submatrix).
 !>
-!> Call order for one vertex n at time slice nt (in WRAPGRUP / WRAPGRDO of Wrapgr_mod):
-!>   1. Lowrank_eligible(n)      is the vertex handled here at all? If not: Lowrank_flush, then the
-!>                               baseline Upgrade2 runs on the full G.
-!>   2. Op_Wrapup (baseline), Lowrank_wrap_hook   wrap G through the vertex, keep the pending state valid.
-!>   3. Upgrade_lowrank          = Lowrank_propose (ratio from G(P,P) read from the low-rank form)
-!>                               + Metropolis step with the same random number as Upgrade2
-!>                               + Lowrank_accept (append the correction, flush if the capacity is reached).
-!>   4. Op_Wrapup (baseline), Lowrank_wrap_hook   second half of the wrap.
-!>   at the end of the vertex loop of the time slice: Lowrank_flush, so that the rest of ALF
-!>   (Global_tau moves, measurements, stabilisation) sees the explicit Green function.
+!> The schemes are variants of the slot local_update (slot_local_update_mod, acceleration key Sequential_scheme); the
+!> algorithm (WRAPGRUP / WRAPGRDO of Wrapgr_mod, the decision Upgrade2 of upgrade_mod) calls the slot. For one vertex n
+!> at time slice nt the variant operations do:
+!>   1. Local_wrap (Lowrank_wrap_slot)     vertex not eligible (Lowrank_eligible) or explicit_g: Lowrank_flush, the
+!>                                         wrap, and the standard update below. Else the wrap and Lowrank_wrap_hook
+!>                                         (keeps the pending state valid).
+!>   2. Local_ratio (Lowrank_ratio_slot)   Lowrank_propose (ratio from G(P,P) read from the low-rank form).
+!>      Upgrade2 then draws the one random number and decides, as for every variant.
+!>   3. Local_accept (Lowrank_accept_slot) Lowrank_accept (append the correction, flush if the capacity is reached).
+!>   4. Local_wrap                         second half of the wrap, Lowrank_wrap_hook.
+!>   at the end of the vertex loop of the time slice: Local_flush (Lowrank_flush_slot) = Lowrank_flush, so that the
+!>   rest of ALF (Global_tau moves, measurements, stabilisation) sees the explicit Green function.
 !>
 !> Routines: Lowrank_init / Lowrank_finalize (allocate / free the state and choose N_delay),
-!> Lowrank_eligible, Lowrank_propose, Lowrank_accept, Upgrade_lowrank (interface of Upgrade2),
-!> Lowrank_wrap_hook, Lowrank_flush, Lowrank_current_G (read-only G for tests), Lowrank_static_N_delay
+!> Lowrank_eligible, Lowrank_propose, Lowrank_accept, Lowrank_wrap_hook, Lowrank_flush, the slot operations
+!> Lowrank_*_slot (offered by Lowrank_declare_settings), Lowrank_current_G (read-only G for tests), Lowrank_static_N_delay
 !> (automatic N_delay, N_delay = 0) and Lowrank_set_N_delay with the timing of the candidates (N_delay = -1). Delayed and submatrix share the interface; the module variables below are
 !> grouped into common, delayed and submatrix state.
 !>
@@ -137,7 +139,7 @@
 !> NTAU = Ltrot .. 1), so the call of WRAPGRDO with NTAU = 1 ends a sweep (flag sweep_end of
 !> Lowrank_tune_slice_end); main.F90 needs no hook for this. Sweep 1 is not timed (warm-up). In sweeps 2
 !> and 3 the i-th slice call runs with candidate mod(i-1, ncand)+1 and adds its wall time and its number of
-!> Upgrade_lowrank proposals to that candidate. At the end of sweep 3 the candidate with the least wall
+!> Lowrank_ratio_slot proposals to that candidate. At the end of sweep 3 the candidate with the least wall
 !> seconds per proposal is chosen if it beats n0 by more than 5 % (TUNE_GAIN), else n0 (n0 also if a
 !> candidate had no proposal), and stays fixed for the rest of the run. MPI: the sums are reduced over
 !> Group_Comm, group rank 0 decides and broadcasts (the only collective; every rank of the group reaches
@@ -157,7 +159,9 @@ module Lowrank_update_mod
    use linalg_mod, only: la_zgemm, la_zgemv, la_zscal, la_zcopy
    use comm_mod, only: is_root, comm_reduce_sum, comm_bcast
    use iso_fortran_env, only: output_unit, error_unit
-   use accel_config_mod, only: Accel_declare_slot, Accel_declare_variant, Accel_declare_int, ACCEL_STABLE
+   use accel_config_mod, only: Accel_declare_int, ACCEL_STABLE
+   use accelerate_mod, only: Local_update_add, Local_update_declare, LOCAL_SLICE_BEGIN, LOCAL_SLICE_END, LOCAL_SWEEP_END
+   use upgrade_mod, only: Upgrade_wrap_host, Upgrade_ratio_host, Upgrade_accept_host, Upgrade_flush_host
    implicit none
    private
 
@@ -168,7 +172,7 @@ module Lowrank_update_mod
    public :: Lowrank_device_auto_std, Lowrank_declare_settings
    public :: Lowrank_static_N_delay, Lowrank_current_N_delay, Lowrank_set_N_delay, &
         &    Lowrank_tune_slice_begin, Lowrank_tune_slice_end
-   public :: Lowrank_propose, Lowrank_accept, Upgrade_lowrank, Lowrank_wrap_hook, &
+   public :: Lowrank_propose, Lowrank_accept, Lowrank_wrap_hook, &
         &    Lowrank_flush, Lowrank_current_G
 
    !> Maximal support (Op_V(n,nf)%N) of a vertex eligible for a low-rank scheme
@@ -204,10 +208,10 @@ module Lowrank_update_mod
    Integer                  :: tune_cand(3) = 0          ! distinct candidates, ascending
    Integer                  :: tune_cur = 0              ! candidate of the open slice call (0: none open)
    Real (Kind=Kind(0.d0))   :: tune_time(3) = 0.d0       ! wall seconds per candidate
-   Integer (Kind=Kind(0_8)) :: tune_nprop(3) = 0         ! Upgrade_lowrank proposals per candidate
+   Integer (Kind=Kind(0_8)) :: tune_nprop(3) = 0         ! Lowrank_ratio_slot proposals per candidate
    Integer (Kind=Kind(0_8)) :: tune_ncalls = 0           ! timed slice calls so far
    Integer (Kind=Kind(0_8)) :: tune_t0 = 0, tune_p0 = 0  ! clock count and n_upgrade_lowrank at the start of the open call
-   Integer (Kind=Kind(0_8)) :: n_upgrade_lowrank = 0     ! Upgrade_lowrank calls (proposals)
+   Integer (Kind=Kind(0_8)) :: n_upgrade_lowrank = 0     ! Lowrank_ratio_slot calls (proposals)
 
    ! ---- cache of the last Lowrank_propose (consumed by Lowrank_accept) ---
    Logical                                :: prop_valid = .false.
@@ -250,17 +254,24 @@ contains
 
 !--------------------------------------------------------------------
 !> @brief
-!> Declares the slot Sequential_scheme (the local update) with its variants and their setting N_delay
-!> (acceleration file, ADR 0004). Called once at start-up, before Accel_check.
+!> Offers the host variants of the slot local_update (acceleration key Sequential_scheme): standard (upgrade_mod)
+!> first, the default, then delayed, submatrix and auto (this module), declares the slot and the setting N_delay
+!> (acceleration file, ADR 0004). Called once at start-up, before Accel_check (Setup_accel; tests without Setup_accel
+!> call it and Local_update_pick(name)).
 !> @details
-!> N_delay: >= 1 fixed, 0 automatic (static rule), -1 automatic and timed (see Lowrank_init).
+!> N_delay: >= 1 fixed, 0 automatic (static rule), -1 automatic and timed (see Lowrank_init). The slot is declared
+!> here, not only in Accel_declare_slots, because N_delay needs its variants declared.
 !--------------------------------------------------------------------
    subroutine Lowrank_declare_settings()
-      call Accel_declare_slot('Sequential_scheme', 'standard')
-      call Accel_declare_variant('Sequential_scheme', 'standard', ACCEL_STABLE)
-      call Accel_declare_variant('Sequential_scheme', 'delayed', ACCEL_STABLE)
-      call Accel_declare_variant('Sequential_scheme', 'submatrix', ACCEL_STABLE)
-      call Accel_declare_variant('Sequential_scheme', 'auto', ACCEL_STABLE)
+      call Local_update_add('standard', Upgrade_wrap_host, Upgrade_ratio_host, Upgrade_accept_host, Upgrade_flush_host, &
+           &                ACCEL_STABLE, .false.)
+      call Local_update_add('delayed', Lowrank_wrap_slot, Lowrank_ratio_slot, Lowrank_accept_slot, Lowrank_flush_slot, &
+           &                ACCEL_STABLE, .false.)
+      call Local_update_add('submatrix', Lowrank_wrap_slot, Lowrank_ratio_slot, Lowrank_accept_slot, Lowrank_flush_slot, &
+           &                ACCEL_STABLE, .false.)
+      call Local_update_add('auto', Lowrank_wrap_slot, Lowrank_ratio_slot, Lowrank_accept_slot, Lowrank_flush_slot, &
+           &                ACCEL_STABLE, .false.)
+      call Local_update_declare()
       call Accel_declare_int('Sequential_scheme', 'delayed', 'N_delay', 0, -1, huge(0))
       call Accel_declare_int('Sequential_scheme', 'submatrix', 'N_delay', 0, -1, huge(0))
       call Accel_declare_int('Sequential_scheme', 'auto', 'N_delay', 0, -1, huge(0))
@@ -1363,82 +1374,83 @@ contains
    end subroutine Accept_capacity
 
 !--------------------------------------------------------------------
-!> @author
-!> ALF-project
-!
 !> @brief
-!> Low-rank counterpart of Upgrade2 in mode "Final" for an eligible vertex.
-!> @details
-!> Lowrank_propose, then Weight, the single ranf_wrap() draw and the phase update exactly as
-!> Upgrade2 (Final, Prev_Ratiotot = 1), Lowrank_accept if accepted, and Control_upgrade / Control_upgrade_eff.
-!> @param [inout] GR(Ndim,Ndim,N_FL)
-!> Complex
-!> \verbatim
-!>  G0 (flushed part of G).
-!> \endverbatim
-!> @param [in] n_op, nt
-!> Integer
-!> @param [inout] Phase
-!> Complex
-!> \verbatim
-!>  Updated if the move is accepted.
-!> \endverbatim
-!> @param [in] Hs_new
-!> Complex
-!> @param [in] S0_ratio, T0_proposal_ratio
-!> Real
-!> @param [inout] toggle
-!> Logical
-!> \verbatim
-!>  True if the move is accepted.
-!> \endverbatim
+!> Variants delayed, submatrix and auto of the slot local_update, operation wrap: the wrap of vertex n_op (host
+!> Op_Wrapup / Op_Wrapdo, Upgrade_wrap_host) and Lowrank_wrap_hook for the pending state. A vertex that is not
+!> eligible or must see the explicit G (explicit_g) is flushed first and gets no hook. A walker group of one.
 !--------------------------------------------------------------------
-   subroutine Upgrade_lowrank(GR, n_op, nt, Phase, Hs_new, S0_ratio, T0_proposal_ratio, toggle)
-
-      Use Hamiltonian_main, only: Ndim, N_FL
-      Use Random_wrap, only: ranf_wrap
-      Use Control, only: Control_upgrade, Control_upgrade_eff
-#ifdef ALF_TRACE_UPDATES
-      Use Trace_updates_mod, only: Trace_update_write
-#endif
-      Use replay_mod, only: replay_mode, Replay_decision, REPLAY_LOCAL
+   subroutine Lowrank_wrap_slot(G, n, nfl, nw, n_op, nt, field, wkind, dir, explicit_g)
       Implicit none
+      Integer, Intent(In) :: n, nfl, nw, n_op, nt, wkind, dir
+      Complex (Kind=Kind(0.d0)), Intent(InOut) :: G(n, n, nfl, nw)
+      Complex (Kind=Kind(0.d0)), Intent(In) :: field(nw)
+      Logical, Intent(In) :: explicit_g
+      Logical :: lr
+      lr = (.not. explicit_g) .and. Lowrank_eligible(n_op)
+      if (.not. lr) call Lowrank_flush(G(:,:,:,1))
+      call Upgrade_wrap_host(G, n, nfl, nw, n_op, nt, field, wkind, dir, explicit_g)
+      if (lr) call Lowrank_wrap_hook(n_op, nt, field(1), wkind, dir, G(:,:,:,1))
+   end subroutine Lowrank_wrap_slot
 
-      Complex (Kind=Kind(0.d0)), Intent(InOut) :: GR(Ndim,Ndim,N_FL)
-      Integer,                   Intent(In)    :: n_op, nt
-      Complex (Kind=Kind(0.d0)), Intent(InOut) :: Phase
-      Complex (Kind=Kind(0.d0)), Intent(In)    :: Hs_new
-      Real    (Kind=Kind(0.d0)), Intent(In)    :: S0_ratio, T0_proposal_ratio
-      Logical,                   Intent(InOut) :: toggle
-
-      Complex (Kind=Kind(0.d0)) :: Ratiotot, Prev_Ratiotot
-      Real    (Kind=Kind(0.d0)) :: Weight, ranf_val
-
-      n_upgrade_lowrank = n_upgrade_lowrank + 1   ! proposals, for the timed automatic N_delay
-      call Lowrank_propose(GR, n_op, nt, Hs_new, Ratiotot)
-
-      ! Upgrade2, mode "Final"
-      Prev_Ratiotot = cmplx(1.d0, 0.d0, kind(0.d0))
-      Ratiotot = Ratiotot * Prev_Ratiotot
-      Weight = S0_ratio * T0_proposal_ratio * abs(  real(Phase * Ratiotot, kind=Kind(0.d0))/real(Phase,kind=Kind(0.d0)) )
-
-      toggle = .false.
-      ranf_val = ranf_wrap()           ! exactly one draw, as Upgrade2
-      if (replay_mode /= 0) call Replay_decision(REPLAY_LOCAL, Weight, ranf_val)
-      if ( Weight > ranf_val )  Then
-         toggle = .true.
-         Phase = Phase * Ratiotot/sqrt(Ratiotot*conjg(Ratiotot))
-         call Lowrank_accept(GR, n_op, nt, Hs_new)
+!--------------------------------------------------------------------
+!> @brief
+!> Variants delayed, submatrix, auto, operation ratio: Lowrank_propose for an eligible vertex (counted for the timed
+!> automatic N_delay), else the standard ratio (Upgrade_ratio_host; the vertex's wrap has flushed G).
+!--------------------------------------------------------------------
+   subroutine Lowrank_ratio_slot(G, n, nfl, nw, n_op, nt, hs_new, prev, ratio, explicit_g)
+      Implicit none
+      Integer, Intent(In) :: n, nfl, nw, n_op, nt
+      Complex (Kind=Kind(0.d0)), Intent(InOut) :: G(n, n, nfl, nw)
+      Complex (Kind=Kind(0.d0)), Intent(In) :: hs_new(nw), prev(nw)
+      Complex (Kind=Kind(0.d0)), Intent(Out) :: ratio(nw)
+      Logical, Intent(In) :: explicit_g
+      if (explicit_g .or. .not. Lowrank_eligible(n_op)) then
+         call Upgrade_ratio_host(G, n, nfl, nw, n_op, nt, hs_new, prev, ratio, explicit_g)
+         return
       endif
-      prop_valid = .false.
+      n_upgrade_lowrank = n_upgrade_lowrank + 1   ! proposals, for the timed automatic N_delay
+      call Lowrank_propose(G(:,:,:,1), n_op, nt, hs_new(1), ratio(1))
+      ratio(1) = ratio(1) * prev(1)               ! prev = 1 here (single flips of WRAPGR): exact
+   end subroutine Lowrank_ratio_slot
 
-#ifdef ALF_TRACE_UPDATES
-      Call Trace_update_write(nt, n_op, Ratiotot, Weight, ranf_val, toggle)
-#endif
-      Call Control_upgrade(toggle)
-      Call Control_upgrade_eff(toggle)
+!--------------------------------------------------------------------
+!> @brief
+!> Variants delayed, submatrix, auto, operation accept: Lowrank_accept (pending correction, field, capacity flush)
+!> for an eligible vertex, else the standard rank-r update (Upgrade_accept_host).
+!--------------------------------------------------------------------
+   subroutine Lowrank_accept_slot(G, n, nfl, nw, n_op, nt, hs_new, acc, explicit_g)
+      Implicit none
+      Integer, Intent(In) :: n, nfl, nw, n_op, nt
+      Complex (Kind=Kind(0.d0)), Intent(InOut) :: G(n, n, nfl, nw)
+      Complex (Kind=Kind(0.d0)), Intent(In) :: hs_new(nw)
+      Logical, Intent(In) :: acc(nw), explicit_g
+      if (explicit_g .or. .not. Lowrank_eligible(n_op)) then
+         call Upgrade_accept_host(G, n, nfl, nw, n_op, nt, hs_new, acc, explicit_g)
+         return
+      endif
+      if (acc(1)) call Lowrank_accept(G(:,:,:,1), n_op, nt, hs_new(1))
+   end subroutine Lowrank_accept_slot
 
-   end subroutine Upgrade_lowrank
+!--------------------------------------------------------------------
+!> @brief
+!> Variants delayed, submatrix, auto, operation flush: LOCAL_FLUSH_NOW = Lowrank_flush; the slice bracket drives the
+!> timed automatic N_delay (LOCAL_SLICE_BEGIN: Lowrank_tune_slice_begin; LOCAL_SLICE_END / LOCAL_SWEEP_END:
+!> Lowrank_flush, then Lowrank_tune_slice_end).
+!--------------------------------------------------------------------
+   subroutine Lowrank_flush_slot(G, n, nfl, nw, point)
+      Implicit none
+      Integer, Intent(In) :: n, nfl, nw, point
+      Complex (Kind=Kind(0.d0)), Intent(InOut) :: G(n, n, nfl, nw)
+      select case (point)
+      case (LOCAL_SLICE_BEGIN)
+         call Lowrank_tune_slice_begin()
+      case (LOCAL_SLICE_END, LOCAL_SWEEP_END)
+         call Lowrank_flush(G(:,:,:,1))
+         call Lowrank_tune_slice_end(point == LOCAL_SWEEP_END)
+      case default
+         call Lowrank_flush(G(:,:,:,1))
+      end select
+   end subroutine Lowrank_flush_slot
 
 !--------------------------------------------------------------------
 !> @author

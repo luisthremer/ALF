@@ -53,7 +53,7 @@ module lowrank_unit_harness
    use upgrade_mod
    use Random_Wrap
    use Lowrank_update_mod, only: Lowrank_init, Lowrank_finalize, Lowrank_propose, Lowrank_accept, &
-        &                        Lowrank_wrap_hook, Lowrank_flush, Upgrade_lowrank, Lowrank_eligible, &
+        &                        Lowrank_wrap_hook, Lowrank_flush, Lowrank_eligible, &
         &                        Lowrank_pending, Lowrank_max_pending_cols, Lowrank_current_G, &
         &                        Lowrank_current_N_delay, Lowrank_set_N_delay
    implicit none
@@ -304,6 +304,23 @@ contains
          call Lowrank_flush(Gc)
       end select
    end subroutine cand_flush
+
+   ! Upgrade2 (mode Final) through a low-rank variant of the slot local_update: the variant's operations are the same
+   ! for delayed, submatrix and auto (Lowrank_init chose the scheme); the standard variant is picked again afterwards.
+   subroutine upgrade_lr(G, n_op, nt, phase, hs_new, toggle)
+      use accelerate_mod, only: Local_update_pick
+      complex(dp), intent(inout) :: G(:,:,:), phase
+      integer,     intent(in)    :: n_op, nt
+      complex(dp), intent(in)    :: hs_new
+      logical,     intent(out)   :: toggle
+      complex(dp)       :: prev
+      character(len=64) :: mode
+      prev = cmplx(1.d0, 0.d0, dp)
+      mode = "Final"
+      call Local_update_pick('delayed')
+      call Upgrade2(G, n_op, nt, phase, hs_new, prev, 1.d0, 1.d0, toggle, mode, .false.)
+      call Local_update_pick('standard')
+   end subroutine upgrade_lr
 
    ! =====================================================================
    ! Linear algebra helpers
@@ -1286,18 +1303,19 @@ end module lowrank_eligibility_section
 
 ! Kernel-equivalence section: from a flushed state with the same RNG state, N_PROP_EQ
 ! proposals (case mz, mode "Final", S0_ratio = T0_proposal_ratio = 1, proposals drawn once
-! beforehand) through the real Upgrade2 and through Upgrade_lowrank (delayed and submatrix),
+! beforehand) through Upgrade2 with the standard variant of the slot local_update and with the low-rank one
+! (delayed and submatrix),
 ! each on its own G copy and its own copy of the global nsigma. The proposals hit random
 ! vertices, so sites repeat within a block (rank-N submatrix: no flush, one M-form accept formula). Asserted: identical toggle sequence and
 ! fields, |Delta Phase| <= PHASE_TOL, the same next ranf_wrap() value (same RNG consumption),
 ! and G after the final flush (and Lowrank_current_G before it) within TOL_UNIT.
 module lowrank_kernel_equiv_section
    use lowrank_unit_harness, only: dp, TOL_UNIT, N_SLICES, N_DELAY_LIST, N_NDELAY, CASE_MZ, &
-        &                          M_ops, setup_case, random_initial_G, clear_case
+        &                          M_ops, setup_case, random_initial_G, clear_case, upgrade_lr
    use Hamiltonian_main, only: nsigma, Ndim, N_FL
    use upgrade_mod
    use Random_Wrap
-   use Lowrank_update_mod, only: Lowrank_init, Lowrank_finalize, Upgrade_lowrank, Lowrank_flush, &
+   use Lowrank_update_mod, only: Lowrank_init, Lowrank_finalize, Lowrank_flush, &
         &                        Lowrank_pending, Lowrank_current_G
    implicit none
 
@@ -1323,7 +1341,7 @@ contains
       character(len=4)  :: flag
       logical     :: same_f
 
-      write(6,'(A,I0,A)') '36-lowrank-unit: kernel equivalence, Upgrade2(Final) vs Upgrade_lowrank, case mz, ', &
+      write(6,'(A,I0,A)') '36-lowrank-unit: kernel equivalence, Upgrade2(Final): standard vs low-rank variant, case mz, ', &
            & N_PROP_EQ, ' proposals'
       write(6,'(A10,1X,A7,1X,A5,1X,A8,1X,A8,1X,A10,1X,A22,1X,A22,1X,A11,1X,A11,1X,A6,1X,A4)') 'scheme', 'N_delay', &
            & 'acc', 'tog_mis', 'fld_same', '|dPhase|', 'next ranf (Upgrade2)', 'next ranf (lowrank)', 'G_cur_err', &
@@ -1359,14 +1377,14 @@ contains
          next_a = ranf_wrap()
          f_a = nsigma%f
 
-         ! ---- pass B: Upgrade_lowrank, same RNG state and fields ----
+         ! ---- pass B: Upgrade2 through the low-rank variant, same RNG state and fields ----
          nsigma%f = f_save
          call random_seed(put=rng_state)
          call Lowrank_init(trim(eq_scheme(isch)), N_DELAY_LIST(id))
          Gb = G0
          phase_b = phase0
          do k = 1, N_PROP_EQ
-            call Upgrade_lowrank(Gb, n_eq(k), nt_eq(k), phase_b, hs_eq(k), 1.d0, 1.d0, tog_b(k))
+            call upgrade_lr(Gb, n_eq(k), nt_eq(k), phase_b, hs_eq(k), tog_b(k))
          enddo
          next_b = ranf_wrap()
          n_pend_end = Lowrank_pending()
@@ -1417,13 +1435,13 @@ end module lowrank_kernel_equiv_section
 ! lowrank_auto_terminate below.
 module lowrank_auto_section
    use lowrank_unit_harness, only: dp, TOL_UNIT, CASE_MZ, CASE_MIXED, M_ops, setup_case, random_initial_G, &
-        &                          clear_case, run_case, cand_set_nd, n_cap_bad, max_pend_cols, info_path, &
+        &                          clear_case, run_case, cand_set_nd, n_cap_bad, max_pend_cols, info_path, upgrade_lr, &
         &                          H_DELAYED => SCHEME_DELAYED, H_SUBMATRIX => SCHEME_SUBMATRIX
    use lowrank_eligibility_section, only: info_has_line, info_count_line
    use Hamiltonian_main, only: nsigma, Ndim, N_FL
    use Lowrank_update_mod, only: Lowrank_init, Lowrank_finalize, Lowrank_static_N_delay, Lowrank_set_N_delay, &
         &                        Lowrank_current_N_delay, Lowrank_tune_slice_begin, Lowrank_tune_slice_end, &
-        &                        Upgrade_lowrank, Lowrank_flush, &
+        &                        Lowrank_flush, &
         &                        LR_STANDARD => SCHEME_STANDARD, LR_DELAYED => SCHEME_DELAYED, &
         &                        LR_SUBMATRIX => SCHEME_SUBMATRIX
    implicit none
@@ -1528,7 +1546,7 @@ contains
       integer :: n
       logical :: toggle
       do n = 1, M_ops
-         call Upgrade_lowrank(G, n, 1, phase, nsigma%flip(n, 1), 1.d0, 1.d0, toggle)
+         call upgrade_lr(G, n, 1, phase, nsigma%flip(n, 1), toggle)
       enddo
       call Lowrank_flush(G)
    end subroutine tune_slice
@@ -1800,11 +1818,171 @@ contains
 end module lowrank_auto_section
 
 
+! Seam S3 of the slot local_update (ticket #22; ctest slot-local-update = argument "slot"): every low-rank variant
+! (delayed, submatrix, auto) against the host variant standard, both through the slot. The driver is the vertex loop
+! of WRAPGRUP / WRAPGRDO without MALA and S0: the Local_flush slice bracket, Local_wrap N_Type 1 / 2, the proposal
+! nsigma%flip, a draw that skips some vertices, Upgrade2 in mode Final with explicit_g = .false.; N_SLICES slices from
+! a random G0 (random_initial_G), up and down. Asserted per row: the same accept / reject sequence and fields, the
+! same next ranf_wrap() value (same random-number consumption: the replay order), |Delta Phase| <= SLOT_TOL and the
+! flushed G within SLOT_TOL (relative to max |G|). Control row: the candidate does the N_Type 1 wrap of the first vertex
+! of the first slice in the wrong direction; that row must differ, else the comparison would not see a wrong variant.
+module lowrank_slot_section
+   use lowrank_unit_harness, only: dp, N_SLICES, M_ops, setup_case, random_initial_G, clear_case, case_name, &
+        &                          CASE_MZ, CASE_MIXED, CASE_ASYM, CASE_TV_BOND, CASE_KONDO_J, CASE_SP_TYPE4, CASE_BIGOP
+   use Hamiltonian_main, only: nsigma, Ndim, N_FL
+   use upgrade_mod, only: Upgrade2
+   use Random_Wrap
+   use Lowrank_update_mod, only: Lowrank_init, Lowrank_finalize
+   use accelerate_mod, only: Local_wrap, Local_flush, Local_update_pick, LOCAL_SLICE_BEGIN, LOCAL_SLICE_END
+   implicit none
+   private
+   public :: run_slot_section
+
+   real(dp), parameter :: SLOT_TOL = 1.0d-10
+   real(dp), parameter :: PROPOSE_PROB = 0.8d0   ! the other vertices are wrapped but not proposed
+   integer,  parameter :: SLOT_CASES(7) = [CASE_MZ, CASE_MIXED, CASE_ASYM, CASE_TV_BOND, CASE_KONDO_J, &
+        &                                  CASE_SP_TYPE4, CASE_BIGOP]
+   character(len=9), parameter :: VARIANTS(3) = [character(len=9) :: 'delayed', 'submatrix', 'auto']
+   integer,  parameter :: SLOT_NDELAY(3) = [1, 3, 1000]
+   integer,  parameter :: MAX_PROP = 8192
+
+contains
+
+   ! The vertex loop over N_SLICES slices through the slot (the picked variant), dir = +1 (WRAPGRUP) or -1 (WRAPGRDO).
+   ! control = .true.: the N_Type 1 wrap of the first vertex of the first slice goes the wrong way.
+   subroutine slot_run(G, phase, dir, tog, nprop, control)
+      complex(dp), intent(inout) :: G(:,:,:), phase
+      integer,     intent(in)    :: dir
+      logical,     intent(out)   :: tog(MAX_PROP)
+      integer,     intent(out)   :: nprop
+      logical,     intent(in)    :: control
+      integer     :: it, nt, i, n, d1
+      complex(dp) :: hs(1), hs_new, prev
+      logical     :: acc
+      character(len=64) :: mode
+      mode = "Final"
+      nprop = 0
+      do it = 1, N_SLICES
+         nt = it
+         if (dir < 0) nt = N_SLICES + 1 - it
+         call Local_flush(G, Ndim, N_FL, 1, LOCAL_SLICE_BEGIN)
+         do i = 1, M_ops
+            n = i
+            if (dir < 0) n = M_ops + 1 - i
+            d1 = dir
+            if (control .and. it == 1 .and. i == 1) d1 = -dir
+            hs(1) = nsigma%f(n, nt)
+            if (dir > 0) then
+               call Local_wrap(G, Ndim, N_FL, 1, n, nt, hs, 1, d1, .false.)
+            else
+               call Local_wrap(G, Ndim, N_FL, 1, n, nt, hs, 2, -1, .false.)
+            endif
+            if (ranf_wrap() < PROPOSE_PROB) then
+               hs_new = nsigma%flip(n, nt)
+               prev = cmplx(1.d0, 0.d0, dp)
+               call Upgrade2(G, n, nt, phase, hs_new, prev, 1.d0, 1.d0, acc, mode, .false.)
+               nprop = nprop + 1
+               if (nprop > MAX_PROP) error stop 'slot_run: MAX_PROP too small'
+               tog(nprop) = acc
+            endif
+            if (dir > 0) then
+               call Local_wrap(G, Ndim, N_FL, 1, n, nt, hs, 2, +1, .false.)
+            else
+               hs(1) = nsigma%f(n, nt)      ! the field after the update
+               call Local_wrap(G, Ndim, N_FL, 1, n, nt, hs, 1, d1, .false.)
+            endif
+         enddo
+         call Local_flush(G, Ndim, N_FL, 1, LOCAL_SLICE_END)
+      enddo
+   end subroutine slot_run
+
+   subroutine run_slot_section(n_fail)
+      integer, intent(inout) :: n_fail
+      complex(dp), allocatable :: G0(:,:,:), Gr(:,:,:), Gc(:,:,:), Aex(:,:,:), f_save(:,:), f_ref(:,:)
+      integer,     allocatable :: rng_state(:)
+      logical     :: tog_r(MAX_PROP), tog_c(MAX_PROP), ok, ctrl
+      integer     :: ic, iv, id, idir, dir, nf, k_seed, np_r, np_c, nd
+      complex(dp) :: phase0, phase_r, phase_c
+      real(dp)    :: next_r, next_c, gerr, dphase
+      character(len=4) :: flag
+
+      write(6,'(A,ES9.2)') '36-lowrank-unit slot: slot local_update, low-rank variants vs standard, tol ', SLOT_TOL
+      write(6,'(A13,1X,A9,1X,A4,1X,A7,1X,A5,1X,A5,1X,A10,1X,A10,1X,A4)') 'case', 'variant', 'dir', 'N_delay', &
+           & 'prop', 'acc', 'G_err', '|dPhase|', ''
+      call Get_seed_Len(k_seed)
+      allocate(rng_state(k_seed))
+      do ic = 1, size(SLOT_CASES)
+         call Ranset([2000 + 31 * SLOT_CASES(ic)])
+         call setup_case(SLOT_CASES(ic))
+         allocate(G0(Ndim,Ndim,N_FL), Gr(Ndim,Ndim,N_FL), Gc(Ndim,Ndim,N_FL), Aex(Ndim,Ndim,N_FL))
+         do nf = 1, N_FL
+            call random_initial_G(G0(:,:,nf), Aex(:,:,nf))
+         enddo
+         phase0 = cmplx(cos(0.3d0), sin(0.3d0), dp)
+         f_save = nsigma%f
+         call random_seed(get=rng_state)
+         do idir = 1, 2
+            dir = 3 - 2 * idir
+            ! reference: the variant standard
+            nsigma%f = f_save
+            call random_seed(put=rng_state)
+            call Local_update_pick('standard')
+            Gr = G0
+            phase_r = phase0
+            call slot_run(Gr, phase_r, dir, tog_r, np_r, .false.)
+            next_r = ranf_wrap()
+            f_ref = nsigma%f
+            do iv = 1, size(VARIANTS)
+               ! id = 0: the control row (delayed only, N_delay = 3, a wrong wrap)
+               do id = 0, size(SLOT_NDELAY)
+                  if (id == 0 .and. iv > 1) cycle
+                  ctrl = (id == 0)
+                  nd = 3
+                  if (id > 0) nd = SLOT_NDELAY(id)
+                  nsigma%f = f_save
+                  call random_seed(put=rng_state)
+                  call Lowrank_init(trim(VARIANTS(iv)), nd)
+                  call Local_update_pick(trim(VARIANTS(iv)))
+                  Gc = G0
+                  phase_c = phase0
+                  call slot_run(Gc, phase_c, dir, tog_c, np_c, ctrl)
+                  next_c = ranf_wrap()
+                  call Lowrank_finalize()
+                  call Local_update_pick('standard')
+                  gerr = maxval(abs(Gc - Gr)) / maxval(abs(Gr))
+                  dphase = abs(phase_c - phase_r)
+                  ok = np_c == np_r .and. next_c == next_r .and. gerr <= SLOT_TOL .and. dphase <= SLOT_TOL
+                  if (ok) ok = all(tog_c(1:np_c) .eqv. tog_r(1:np_r)) .and. all(nsigma%f == f_ref)
+                  flag = ''
+                  if (ctrl) then
+                     flag = 'CTRL'
+                     if (ok) flag = 'FAIL'     ! the control row must differ
+                  elseif (.not. ok) then
+                     flag = 'FAIL'
+                  endif
+                  if (flag == 'FAIL') n_fail = n_fail + 1
+                  write(6,'(A13,1X,A9,1X,A4,1X,I7,1X,I5,1X,I5,1X,ES10.3,1X,ES10.3,1X,A4)') case_name(SLOT_CASES(ic)), &
+                       & VARIANTS(iv), merge('up  ', 'down', dir > 0), nd, np_c, count(tog_c(1:np_c)), gerr, dphase, flag
+               enddo
+            enddo
+         enddo
+         nsigma%f = f_save
+         deallocate(G0, Gr, Gc, Aex)
+         call clear_case()
+      enddo
+   end subroutine run_slot_section
+
+end module lowrank_slot_section
+
+
 program lowrank_unit
    use lowrank_unit_harness
    use lowrank_eligibility_section, only: run_eligibility_section
    use lowrank_kernel_equiv_section, only: run_kernel_equivalence
    use lowrank_auto_section, only: run_auto_section, lowrank_auto_terminate
+   use lowrank_slot_section, only: run_slot_section
+   use Lowrank_update_mod, only: Lowrank_declare_settings
+   use accelerate_mod, only: Local_update_pick
 #ifdef MPI
    use mpi
    use Hamiltonian_main, only: Set_Group_Comm
@@ -1828,6 +2006,9 @@ program lowrank_unit
    call Set_Group_Comm(MPI_COMM_WORLD)
 #endif
    call Fields_init(1.d0)
+   ! The host variants of the slot local_update (no Setup_accel here); Upgrade2 runs the variant standard
+   call Lowrank_declare_settings()
+   call Local_update_pick('standard')
    n_fail = 0
    ! Lowrank_init (delayed candidate, eligibility section) appends to the file info_path.
    inquire(file=info_path, exist=info_existed)
@@ -1837,6 +2018,19 @@ program lowrank_unit
    ! error message): only the Lowrank_set_N_delay call that must terminate. If it returns, no message: the test fails.
    arg1 = ''
    if (command_argument_count() >= 1) call get_command_argument(1, arg1)
+   if (trim(arg1) == 'slot') then
+      ! Argument "slot" (ctest slot-local-update): only the S3 section of the slot local_update
+      call run_slot_section(n_fail)
+      if (n_fail > 0) then
+         write(6,'(A,I0,A)') '36-lowrank-unit slot: ', n_fail, ' row(s) FAILED'
+         error stop 1
+      endif
+      write(6,'(A)') '36-lowrank-unit slot: all rows passed'
+#ifdef MPI
+      call MPI_Finalize(ierr)
+#endif
+      stop
+   endif
    if (len_trim(arg1) > 0) then
       call lowrank_auto_terminate(trim(arg1))
 #ifdef MPI

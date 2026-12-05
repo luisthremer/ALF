@@ -390,6 +390,33 @@ jobs:
           ctest --test-dir testsuite/tests -R exact --output-on-failure
 
   # ======================
+  # Strict-flag S1 (ADR 0009, amendment 2026-12-05): the parent commit and HEAD built with -fno-fast-math
+  # -ffp-contract=off, one short run per variant of the local update (Hubbard, Kondo), outputs byte for byte.
+  # A commit that changes results on purpose says "[results change]" in its message (any commit since the parent).
+  # ======================
+  strict_s1:
+    name: Strict-flag S1 against the parent commit (GNU serial)
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/alf-qmc/alf-container/alf-requirements/trixie
+    steps:
+      - name: Install git (history for the reference build)
+        shell: bash
+        run: command -v git || (apt-get update && apt-get install -y --no-install-recommends git ca-certificates)
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - name: Build parent and HEAD with strict flags, compare
+        shell: bash
+        env:
+          OMP_NUM_THREADS: '1'
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          ALLOW=""
+          if git log --format=%B HEAD^1..HEAD | grep -q '\[results change\]'; then ALLOW=--allow-change; fi
+          python3 testsuite/Build.tests/strict_s1.py --ref HEAD^1 --head HEAD --jobs 2 $ALLOW
+
+  # ======================
   # Valgrind
   # ======================
   valgrind_gnu_trixie:
