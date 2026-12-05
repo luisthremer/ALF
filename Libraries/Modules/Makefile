@@ -12,6 +12,7 @@ SRCS = Mat_subroutines_mod.F90 \
 	fourier_mod.F90 \
 	histograms_mod.F90 \
 	histograms_v2_mod.F90 \
+	io_adapter_mod.F90 \
 	iso8601_datetime_mod.F90 \
 	lattices_interface_mod.F90 \
 	lattices_v3_mod.F90 \
