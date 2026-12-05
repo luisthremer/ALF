@@ -42,10 +42,9 @@
 
     Module Predefined_Obs_Den
 
-      use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
       Use Observables, only: Obser_Latt
       Use Lattices_v3, only: Lattice, Unit_cell
-      use iso_fortran_env, only: error_unit
+      Use Predefined_Obs_common, only: Obs_check_list, Obs_check_file, Obs_count_sign
 
       Implicit none
 
@@ -72,53 +71,40 @@
         Integer :: N_FL, I, I1, J, J1, no_I, no_J, imj,nf
         Complex (Kind=Kind(0.d0)) :: ZI, ZJ, Z
 
-
-        If ( Size(List,1) .ne. Size(GR,1) .or. Size(List,2) .ne. 2 )   then
-           Write(error_unit,*) 'List in  Predefined_Obs_eq_Den_measure  has  wrong  dim.'
-           CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
-        endif
-
-        If ( Obs%File_Latt .ne. "Den" )   then
-           Write(error_unit,*) 'Predefined_Obs_eq_Den_measure: Wrong filename'
-           CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
-        endif
-        ! Count and average sign
-        Obs%N        = Obs%N + 1
-        Obs%Ave_sign = Obs%Ave_sign + real(ZS,kind(0.d0))
-
-        ! Measure
+        Call Obs_check_list( 'Predefined_Obs_eq_Den_measure', List, Size(GR,1) )
+        Call Obs_check_file( 'Predefined_Obs_eq_Den_measure', Obs, "Den" )
+        Call Obs_count_sign( Obs, ZS )
 
         N_FL = Size(GR,3)
         Do I1 = 1,Size(List,1)
            I    = List(I1,1)
-           If (I > 0 )  then 
-              no_I = List(I1,2)
-              ZI = cmplx(0.d0,0.d0,Kind(0.d0))
+           If ( I <= 0 ) cycle
+           no_I = List(I1,2)
+           ZI = cmplx(0.d0,0.d0,Kind(0.d0))
+           Do nf = 1,N_FL
+              ZI  = ZI + GRC(I1,I1,nf)
+           enddo
+           ZI  = ZI * cmplx(dble(N_SUN), 0.d0, kind(0.D0))
+           Do J1 = 1,Size(List,1)
+              J    = List(J1,1)
+              If ( J <= 0 ) cycle
+              no_J = List(J1,2)
+              imj  = latt%imj(I,J)
+              ZJ = cmplx(0.d0,0.d0,Kind(0.d0))
               Do nf = 1,N_FL
-                 ZI  = ZI + GRC(I1,I1,nf)
+                 ZJ  = ZJ + GRC(J1,J1,nf)
               enddo
-              ZI  = ZI * cmplx(dble(N_SUN), 0.d0, kind(0.D0))
-              Do J1 = 1,Size(List,1)
-                 J    = List(J1,1)
-                 If  (J > 0 ) then 
-                    no_J = List(J1,2)
-                    imj  = latt%imj(I,J)
-                    ZJ = cmplx(0.d0,0.d0,Kind(0.d0))
-                    Do nf = 1,N_FL
-                       ZJ  = ZJ + GRC(J1,J1,nf)
-                    enddo
-                    ZJ  = ZJ * cmplx(dble(N_SUN), 0.d0, kind(0.D0))
-                    Z   = cmplx(0.d0,0.d0,Kind(0.d0))
-                    Do nf = 1,N_FL
-                       Z = Z + GRC(I1,J1,nf) * GR(I1,J1,nf)
-                    Enddo
-                    Z   =  Z * cmplx(dble(N_SUN), 0.d0, kind(0.D0))
-                    Obs%Obs_Latt(imj,1,no_I,no_J) =  Obs%Obs_Latt(imj,1,no_I,no_J) + (ZI*ZJ + Z)*ZP*ZS
-                 endif
-              enddo
-              Obs%Obs_Latt0(no_I) =  Obs%Obs_Latt0(no_I) +  ZI * ZP*ZS
-           endif
+              ZJ  = ZJ * cmplx(dble(N_SUN), 0.d0, kind(0.D0))
+              Z   = cmplx(0.d0,0.d0,Kind(0.d0))
+              Do nf = 1,N_FL
+                 Z = Z + GRC(I1,J1,nf) * GR(I1,J1,nf)
+              Enddo
+              Z   =  Z * cmplx(dble(N_SUN), 0.d0, kind(0.D0))
+              Obs%Obs_Latt(imj,1,no_I,no_J) =  Obs%Obs_Latt(imj,1,no_I,no_J) + (ZI*ZJ + Z)*ZP*ZS
+           enddo
+           Obs%Obs_Latt0(no_I) =  Obs%Obs_Latt0(no_I) +  ZI * ZP*ZS
         enddo
+
       end Subroutine Predefined_Obs_eq_Den_measure
 
 
@@ -144,54 +130,39 @@
         ! Local
         Integer :: N_FL, I, I1, J, J1, no_I, no_J, imj,nf
         Complex (Kind=Kind(0.d0)) :: Z, ZI, ZJ
-        
-        If ( Size(List,1) .ne. Size(GT0,1) .or. Size(List,2) .ne. 2 )   then
-           Write(error_unit,*) 'List in Predefined_Obs_tau_Den_measure has  wrong  dim.'
-           CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
-        endif
 
-        
-        If ( Obs%File_Latt .ne. "Den" )   then
-           Write(error_unit,*) 'Predefined_Obs_tau_Den_measure: Wrong filename'
-           CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
-        endif
+        Call Obs_check_list( 'Predefined_Obs_tau_Den_measure', List, Size(GT0,1) )
+        Call Obs_check_file( 'Predefined_Obs_tau_Den_measure', Obs, "Den" )
+        Call Obs_count_sign( Obs, ZS, NT )
 
-        ! Count and average sign
-        If (NT == 0 ) then
-           Obs%N        = Obs%N + 1
-           Obs%Ave_sign = Obs%Ave_sign + real(ZS,kind(0.d0))
-        endif
         N_FL = Size(GT0,3)
-        !Measure
         Do I1 = 1,Size(List,1)
            I    = List(I1,1)
-           If ( I > 0 )  then 
-              no_I = List(I1,2)
-              ZI = cmplx(0.d0,0.d0,Kind(0.d0))
+           If ( I <= 0 ) cycle
+           no_I = List(I1,2)
+           ZI = cmplx(0.d0,0.d0,Kind(0.d0))
+           Do nf = 1,N_FL
+              ZI  = ZI  + cmplx(1.d0,0.d0,kind(0.d0)) -  GTT(I1,I1,nf)
+           enddo
+           ZI  = ZI * cmplx(dble(N_SUN), 0.d0, kind(0.D0))
+           Do J1 = 1,Size(List,1)
+              J    = List(J1,1)
+              If ( J <= 0 ) cycle
+              no_J = List(J1,2)
+              imj  = latt%imj(I,J)
+              ZJ = cmplx(0.d0,0.d0,Kind(0.d0))
               Do nf = 1,N_FL
-                 ZI  = ZI  + cmplx(1.d0,0.d0,kind(0.d0)) -  GTT(I1,I1,nf)
+                 ZJ  = ZJ + cmplx(1.d0,0.d0,kind(0.d0)) -  G00(J1,J1,nf)
               enddo
-              ZI  = ZI * cmplx(dble(N_SUN), 0.d0, kind(0.D0))
-              Do J1 = 1,Size(List,1)
-                 J    = List(J1,1)
-                 If  ( J > 0 ) then
-                    no_J = List(J1,2)
-                    imj  = latt%imj(I,J)
-                    ZJ = cmplx(0.d0,0.d0,Kind(0.d0))
-                    Do nf = 1,N_FL
-                       ZJ  = ZJ + cmplx(1.d0,0.d0,kind(0.d0)) -  G00(J1,J1,nf)
-                    enddo
-                    ZJ  = ZJ * cmplx(dble(N_SUN), 0.d0, kind(0.D0))
-                    Z   = cmplx(0.d0,0.d0,Kind(0.d0))
-                    Do nf = 1,N_FL
-                       Z = Z - G0T(J1,I1,nf) * GT0(I1,J1,nf)
-                    Enddo
-                    Z   =  Z * cmplx(dble(N_SUN), 0.d0, kind(0.D0))
-                    Obs%Obs_Latt(imj,NT+1,no_I,no_J) =  Obs%Obs_Latt(imj,NT+1,no_I,no_J) + (ZI*ZJ + Z)*ZP*ZS
-                 endif
-              enddo
-              Obs%Obs_Latt0(no_I) =  Obs%Obs_Latt0(no_I) +  ZI * ZP*ZS
-           endif
+              ZJ  = ZJ * cmplx(dble(N_SUN), 0.d0, kind(0.D0))
+              Z   = cmplx(0.d0,0.d0,Kind(0.d0))
+              Do nf = 1,N_FL
+                 Z = Z - G0T(J1,I1,nf) * GT0(I1,J1,nf)
+              Enddo
+              Z   =  Z * cmplx(dble(N_SUN), 0.d0, kind(0.D0))
+              Obs%Obs_Latt(imj,NT+1,no_I,no_J) =  Obs%Obs_Latt(imj,NT+1,no_I,no_J) + (ZI*ZJ + Z)*ZP*ZS
+           enddo
+           Obs%Obs_Latt0(no_I) =  Obs%Obs_Latt0(no_I) +  ZI * ZP*ZS
         enddo
 
       end Subroutine Predefined_Obs_tau_Den_measure

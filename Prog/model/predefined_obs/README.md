@@ -3,6 +3,7 @@
 One module per physical observable; equal-time and time-displaced forms together. `../Predefined_Obs_mod.F90`
 (module `Predefined_Obs`) re-exports all of them, so models keep writing `Use Predefined_Obs`.
 
+- `Predefined_Obs_Common_mod.F90`: prologue shared by the eight lattice routines below (module `Predefined_Obs_common`: list and file checks, sign counting). Not re-exported.
 - `Predefined_Obs_Green_mod.F90`: Green function, `Predefined_Obs_eq_Green_measure`, `Predefined_Obs_tau_Green_measure`.
 - `Predefined_Obs_SpinSUN_mod.F90`: SU(N) spin-spin correlations (equal time and time displaced).
 - `Predefined_Obs_SpinMz_mod.F90`: spin Z / XY correlations (equal time and time displaced).
