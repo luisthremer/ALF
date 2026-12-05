@@ -36,6 +36,12 @@ else()
   target_include_directories(51-gpu-wrap PRIVATE "${PROG_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
   target_link_libraries(51-gpu-wrap gpu_test_debug ${prog_objects} ${LIB_LIST})
 
+  # seam S3 of the slot propagate_slice (ticket #20): every variant against the host variant through the slot
+  add_executable(58-slot-propagate 58-slot-propagate.F90)
+  target_compile_options(58-slot-propagate PRIVATE ${FLAG_LIST})
+  target_include_directories(58-slot-propagate PRIVATE "${PROG_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+  target_link_libraries(58-slot-propagate gpu_test_debug ${prog_objects} ${LIB_LIST})
+
   add_executable(52-gpu-stab 52-gpu-stab.F90)
   target_compile_options(52-gpu-stab PRIVATE ${FLAG_LIST})
   target_include_directories(52-gpu-stab PRIVATE "${PROG_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
@@ -203,6 +209,26 @@ else()
   foreach(fault hop vexp nan)
     gpu_wrap_test(gpu-wrap-fault-${fault} "ALF_GPU_SELFTEST=2;ALF_GPU_FAULT=${fault}" "GPU self-test FAILED" selftest)
   endforeach()
+
+  # S3 of the slot propagate_slice, 58-slot-propagate (same runner as the wrap tests)
+  function(slot_propagate_test name env regex)
+    gpu_test_env_convert()
+    set(run_dir "${CMAKE_CURRENT_BINARY_DIR}/${name}")
+    file(MAKE_DIRECTORY "${run_dir}")
+    if("${FLAG_LIST}" MATCHES "-DMPI")
+      add_test(NAME ${name}
+        COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 1 ${MPIEXEC_PREFLAGS}
+          $<TARGET_FILE:58-slot-propagate> ${MPIEXEC_POSTFLAGS} ${ARGN}
+        WORKING_DIRECTORY "${run_dir}")
+    else()
+      add_test(NAME ${name} COMMAND 58-slot-propagate ${ARGN} WORKING_DIRECTORY "${run_dir}")
+    endif()
+    set_tests_properties(${name} PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=1;${env}" TIMEOUT 300
+      PASS_REGULAR_EXPRESSION "${regex}")
+  endfunction()
+  slot_propagate_test(slot-propagate "" "slot-propagate test passed: checkerboard" checkerboard)
+  slot_propagate_test(slot-propagate-dense "" "slot-propagate test passed: dense" dense)
+  slot_propagate_test(slot-propagate-refuse "ALF_TEST_ACCEL=propagate_slice=host" "propagate_slice = host needs the GPU path off" refuse)
 
   # G: device stabilisation (gpu_stab_mod self-test run by the test executable with ALF_GPU_SELFTEST=3), 52-gpu-stab
   function(gpu_stab_test name env regex)

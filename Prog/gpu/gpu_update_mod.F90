@@ -81,7 +81,8 @@ Module gpu_update_mod
 #if defined(ALF_LA_HIP)
   Use alf_hipk_mod, only: hk_enabled, hk_rk_gpp, hk_rk_accept
 #endif
-  Use gpu_wrap_mod, only: gpu_mmthr, gpu_mmthl_m1, gpu_mmthl, gpu_mmthr_m1, gpu_Vop_wrap
+  Use gpu_wrap_mod, only: gpu_Vop_wrap
+  Use accelerate_mod, only: Propagate_slice
   Use gpu_lowrank_mod, only: gpu_lr_accept, gpu_lr_blk_enter, gpu_lr_blk_leave, gpu_lr_blockmode, gpu_lr_commit, &
        & gpu_lr_defer, gpu_lr_fast, gpu_lr_flush, gpu_lr_flush_all, gpu_lr_gpp, gpu_lr_mode, gpu_lr_site_ok, &
        & gpu_lr_step_down, gpu_lr_step_up, gpu_lr_wrap, gpu_lr_gen_ok, gpu_lr_gen_wrap, gpu_lr_gen_block, gpu_lr_gen_accept
@@ -824,12 +825,8 @@ Contains
     NTAU1 = NTAU + 1
     call g_in(GR)
     if (up_on()) call up_tic(UP_HOP)
-    ! Wrap up with B(tau1)
-    Do nf_eff = 1,N_FL_eff
-       nf=Calc_Fl_map(nf_eff)
-       call gpu_mmthr   (G_d(1,1,nf), Ndim, Ndim, nf, ntau1)
-       call gpu_mmthl_m1(G_d(1,1,nf), Ndim, Ndim, nf, ntau1)
-    Enddo
+    ! Wrap up with B(tau1): the hopping through the slot, on G_d (a walker group of one)
+    call Propagate_slice(G_d, Ndim, N_FL, 1, ntau1, +1)
     ! G is at m = 0; the sequential range starts at m = Nt_sequential_start - 1 (KNOWN_ISSUES.md, H5)
     if (Nt_sequential_end >= Nt_sequential_start) call gpu_placegr(0, Nt_sequential_start-1, ntau1)
     call up_sync_toc(UP_HOP)
@@ -968,11 +965,7 @@ Contains
     call up_tic(UP_HOP)
     ! G is at m = Nt_sequential_start - 1; the hopping propagation needs m = 0 (KNOWN_ISSUES.md, H5)
     if (Nt_sequential_end >= Nt_sequential_start) call gpu_placegr(Nt_sequential_start-1, 0, ntau)
-    Do nf_eff = 1,N_FL_eff
-       nf=Calc_Fl_map(nf_eff)
-       call gpu_mmthl   (G_d(1,1,nf), Ndim, Ndim, nf, ntau)
-       call gpu_mmthr_m1(G_d(1,1,nf), Ndim, Ndim, nf, ntau)
-    enddo
+    call Propagate_slice(G_d, Ndim, N_FL, 1, ntau, -1)    ! the hopping through the slot, on G_d
     call up_sync_toc(UP_HOP)
     call g_out(GR)
   end Subroutine gpu_wrapgrdo

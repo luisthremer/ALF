@@ -43,7 +43,8 @@
         Use Control, only: Control_Langevin, Control_MALA_Global, Control_PrecisionG, Control_PrecisionP, &
              &             Control_PrecisionP_HMC, Control_PrecisionP_MALA, Control_Upgrade_HMC, &
              &             Control_Upgrade_MALA
-        Use Hop_mod, only: Hop_mod_mmthR, Hop_mod_mmthl_m1, Hop_mod_Symm
+        Use Hop_mod, only: Hop_mod_Symm
+        Use accelerate_mod, only: Propagate_slice
         Use Operator_mod, only: Op_phase, Op_Wrapup
         use wrapur_mod, only: WRAPUR
         use wrapul_mod, only: WRAPUL
@@ -221,11 +222,7 @@
         Integer ::  nf, I, J, n, N_type, nf_eff
         Complex  (Kind=Kind(0.d0)) :: spin
 
-        Do nf_eff = 1,N_FL_eff
-           nf=Calc_FL_map(nf_eff)
-           CALL HOP_MOD_mmthr   (GR(:,:,nf), nf, nt1 )
-           CALL HOP_MOD_mmthl_m1(GR(:,:,nf), nf, nt1 )
-        Enddo
+        Call Propagate_slice(GR, Ndim, N_FL, 1, nt1, +1)    ! the hopping through the slot (a walker group of one)
         Do n = 1, size(OP_V,1) 
            this%Forces(n,nt1)  = cmplx(0.d0,0.d0,Kind(0.d0))
            Do nf_eff = 1, N_FL_eff
