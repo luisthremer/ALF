@@ -37,10 +37,10 @@
 !> lh_zgetri is ZGETRS on the identity (hipSOLVER has no getri).
 !>  - Ordering: the OpenMP target regions (libgomp GCN plugin) run on their own queues.  hipSOLVER calls synchronise before
 !>    they return.  hipBLAS calls and the own HIP kernels/QR only mark the work as pending when the patched plugin has the
-!>    presync hook (deferred synchronisation, ALF_HIP_ASYNC=0 switches it off); the plugin then synchronises before every
+!>    presync hook (deferred synchronisation, hip_async = .false. switches it off); the plugin then synchronises before every
 !>    OpenMP launch and device copy (alf_hip_kernels.hip.cpp).
 !>  - QR: own blocked Householder QR / Q-apply for m <= 2304 (alf_hip_qr.hip.cpp; LAPACK reflector convention, so the
-!>    tracked det(U) of gpu_stab_mod holds); larger m, trans = 'T', or ALF_HIP_QR=0: hipSOLVER.
+!>    tracked det(U) of gpu_stab_mod holds); larger m, trans = 'T', or hip_qr = .false.: hipSOLVER.
 !>  - Device scratch (solver work, norms) is owned here and grows on demand; the caller's work/lwork are not used.
 !--------------------------------------------------------------------
 #if defined(ALF_LA_HIP)
@@ -50,13 +50,14 @@ module linalg_hip_mod
   use omp_lib, only: omp_get_default_device, omp_get_num_devices, omp_target_is_present
   use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
   use alf_hipk_mod, only: hk_copyz, hk_ident, hk_colnorms, hk_permute_cols
+  use accel_config_mod, only: Accel_declare_flag, Accel_get_log, ACCEL_STABLE
   implicit none
   private
   public :: lh_pz, lh_pd, lh_pi, lh_dev
-  public :: lh_zgemm, lh_zgemm_cr, lh_ztrsm, lh_zgeqrf, lh_zunmqr, lh_zqrpp, lh_zgetrf, lh_zgetri
+  public :: lh_zgemm, lh_zgemm_cr, lh_ztrsm, lh_zgeqrf, lh_zunmqr, lh_zqrpp, lh_zgetrf, lh_zgetri, Hip_declare_settings
 
   logical, save :: inited = .false.
-  logical, save :: use_hq = .true.                             ! own HIP QR (ALF_HIP_QR=0 -> hipSOLVER)
+  logical, save :: use_hq = .true.                             ! own HIP QR (hip_qr = .false. -> hipSOLVER)
   complex(kind=kind(0.d0)), allocatable, target, save :: dws(:)   ! device work of the hipSOLVER calls
   complex(kind=kind(0.d0)), allocatable, target, save :: dscr(:)  ! device n x n scratch of lh_zgetri
   complex(kind=kind(0.d0)), allocatable, target, save :: dbak(:)  ! copy of A before a hipSOLVER zgeqrf (NaN guard)
@@ -64,6 +65,10 @@ module linalg_hip_mod
   integer, save :: n_geqr2 = 0                                    ! number of zgeqrf results recomputed with geqr2
 
   interface
+    subroutine alfhk_set_async(on) bind(C, name='alfhk_set_async')
+      import :: c_int
+      integer(c_int), value :: on
+    end subroutine alfhk_set_async
     integer(c_int) function alfhp_init(dev, name, nname) bind(C, name='alfhp_init')
       import :: c_char, c_int
       integer(c_int), value :: dev, nname
@@ -149,6 +154,13 @@ module linalg_hip_mod
 
 contains
 
+  !> Declares the settings of the HIP backend: hip_qr (own HIP QR instead of hipSOLVER) and hip_async (deferred
+  !> synchronisation of the HIP calls, off = synchronise after every call).
+  subroutine Hip_declare_settings()
+    call Accel_declare_flag('hip_qr', .true., ACCEL_STABLE)
+    call Accel_declare_flag('hip_async', .true., ACCEL_STABLE)
+  end subroutine Hip_declare_settings
+
   subroutine lh_fail(msg, line)
     character(len=*), intent(in) :: msg
     integer, intent(in) :: line
@@ -185,10 +197,9 @@ contains
   end function lh_dev
 
   subroutine lh_init()
-    integer :: dev, rc, i, evl, evs
+    integer :: dev, rc, i
     character(kind=c_char) :: nm(128)
     character(len=128) :: name
-    character(len=8) :: ev
     if (inited) return
     if (omp_get_num_devices() < 1) call lh_fail('no OpenMP offload device', __LINE__)
     dev = omp_get_default_device()
@@ -203,12 +214,12 @@ contains
        if (nm(i) == c_null_char) exit
        name(i:i) = nm(i)
     enddo
-    call get_environment_variable('ALF_HIP_QR', ev, evl, evs)
-    if (evs == 0 .and. evl >= 1) use_hq = (ev(1:1) /= '0')
+    use_hq = Accel_get_log('hip_qr')
+    call alfhk_set_async(merge(1_c_int, 0_c_int, Accel_get_log('hip_async')))
     if (use_hq) then
        write(*,'(3A)') ' linalg (HIP): device ', trim(name), '; QR: own HIP QR for m <= 2304, else hipSOLVER'
     else
-       write(*,'(3A)') ' linalg (HIP): device ', trim(name), '; QR: hipSOLVER (ALF_HIP_QR=0)'
+       write(*,'(3A)') ' linalg (HIP): device ', trim(name), '; QR: hipSOLVER (hip_qr = .false.)'
     endif
     inited = .true.
   end subroutine lh_init

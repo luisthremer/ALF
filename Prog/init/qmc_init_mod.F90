@@ -48,12 +48,13 @@ module qmc_init_mod
   Use QMC_runtime_var, only: get_global_mala_moves, get_global_tau_mala_moves, get_ltau, get_mpi_per_parameter_set, &
        &                     get_n_global_tau, get_n_global_tau_mala, get_nbin, get_nwrap, get_sequential_mala, &
        &                     read_and_broadcast_qmc_var_and_ham_name, set_mpi_per_parameter_set, &
-       &                     apply_CPU_MAX_policy, get_N_walkers
+       &                     apply_CPU_MAX_policy, get_N_walkers, get_Unstable_threshold
 #if defined(TEMPERING)
   Use QMC_runtime_var, only: read_and_broadcast_TEMPERING_var, check_tempering_directories
 #endif
   Use Hamiltonian_main, only: ham, Clear_Ham_state, Set_Group_Comm, Ltrot, Group_Comm
-  Use Control, only: Control_init, Control_Print
+  Use Control, only: Control_init, Control_Print, Control_set_threshold
+  Use accel_config_mod, only: Accel_get_real
   Use Global_mod, only: Global_Tempering_setup
   Use Wrapgr_mod, only: Wrapgr_dealloc
   Use lowrank_update_mod, only: Lowrank_finalize
@@ -96,6 +97,7 @@ contains
     Call Write_info_start(file_info, file_git_info)
     Call read_and_broadcast_QMC_var_and_ham_name(Group_Comm)
     Call Setup_accel()
+    Call Init_shared_memory()
     NBin_eff = get_NBin()
 
     Call Setup_model(N_op)
@@ -106,6 +108,7 @@ contains
     Call Setup_walker_fields(walkers, N_op)
     Call Open_data_file()
 
+    Call Control_set_threshold(get_Unstable_threshold())
     Call Control_init(Group_Comm)
     Call ham%Alloc_obs(get_Ltau())
     Do iw = 1, size(walkers)
@@ -194,9 +197,7 @@ contains
 
   !> @brief Tempering checks, parameter-set communicators, shared memory, entanglement replicas, info file names.
   Subroutine Set_up_groups()
-    character(64), parameter :: name="ALF_SHM_CHUNK_SIZE_GB"
-    character(64) :: chunk_size_str
-    Integer :: Isize, Irank, Isize_g, color, key, comm_sub, ierr
+    Integer :: Isize, Irank, Isize_g, color, key, comm_sub
     ISIZE = comm_world_size()
     IRANK = comm_world_rank()
     igroup = 0
@@ -237,15 +238,6 @@ contains
        call Set_Group_Comm(comm_sub)
        Isize_g = comm_size(Group_Comm)
        igroup = irank/isize_g
-       ! ALF_SHM_CHUNK_SIZE_GB > 0: shared memory blocks of that size; unset or <= 0: plain Fortran allocation
-       CALL GET_ENVIRONMENT_VARIABLE(Name, VALUE=chunk_size_str, STATUS=ierr)
-       if (ierr==0) then
-          read(chunk_size_str,*,IOSTAT=ierr) chunk_size_gb
-       endif
-       if (ierr/=0 .or. chunk_size_gb<0) then
-          chunk_size_gb=0
-       endif
-       CALL mpi_shared_memory_init(Group_Comm, chunk_size_gb)
     endif
     ! Entanglement replicas (deactivates the entanglement measurements without MPI)
     call Init_Entanglement_replicas(Group_Comm)
@@ -258,6 +250,14 @@ contains
     file_git_info = "info_git"
 #endif
   end Subroutine Set_up_groups
+
+  !> @brief Shared memory of the parameter set (MPI only): blocks of shm_chunk_gb of the acceleration file; 0 = plain Fortran
+  !> allocation. After the acceleration file is read, before the first shared allocation (Setup_model).
+  Subroutine Init_shared_memory()
+    If (.not. mpi_enabled) Return
+    chunk_size_gb = Accel_get_real('shm_chunk_gb')
+    Call mpi_shared_memory_init(Group_Comm, chunk_size_gb)
+  end Subroutine Init_shared_memory
 
   !> @brief Creates the HDF5 data file (Temp_<igroup>/data.h5 with tempering); no-op without HDF5.
   Subroutine Open_data_file()

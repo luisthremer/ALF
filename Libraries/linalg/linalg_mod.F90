@@ -72,7 +72,7 @@ module linalg_mod
 contains
   !> Vendor-neutral synchronisation point of the device backend: waits for the queued device work and checks deferred error
   !> slots (CUDA: stream wait + cuSOLVER info slots).  No-op for GPU=none/host and for backends that need no explicit wait
-  !> (HIP: the wrappers synchronise themselves, ALF_HIP_ASYNC; oneMKL: queue drained inside its own calls).
+  !> (HIP: the wrappers synchronise themselves, hip_async; oneMKL: queue drained inside its own calls).
   subroutine la_device_sync()
 #if defined(ALF_LA_CUDA)
     call la_cuda_sync()
