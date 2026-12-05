@@ -41,12 +41,13 @@
 !> One of the files that provide accel_backend_mod; a build compiles exactly one (Libraries/Modules/Makefile). The
 !> variants are the former ALF_LA_HIP blocks of linalg_mod, moved here unchanged (ticket #19): each runs on the device
 !> when all its operands are mapped there and returns .true.; when none is, .false. and linalg_mod makes the host call;
-!> a mix stops the run (lh_dev). No sync variant: the wrappers synchronise themselves.
+!> a mix stops the run (lh_dev). No sync variant: the wrappers synchronise themselves. Backend_install also declares
+!> the HIP settings (hip_qr, hip_async), so Accel_init must come before Accel_check.
 !--------------------------------------------------------------------
 module accel_backend_mod
   use linalg_mod, only: la_device_t, la_set_device
   use linalg_hip_mod, only: lh_pz, lh_pd, lh_pi, lh_dev, lh_zgemm, lh_zgemm_cr, lh_ztrsm, lh_zgeqrf, lh_zunmqr, lh_zqrpp, &
-       &                    lh_zgetrf, lh_zgetri
+       &                    lh_zgetrf, lh_zgetri, Hip_declare_settings
   implicit none
   private
   public :: Backend_install, BACKEND_NAME
@@ -54,9 +55,10 @@ module accel_backend_mod
   character(len=*), parameter :: BACKEND_NAME = 'hip'
 contains
 
-  !> @brief Installs the hipBLAS/hipSOLVER variants.
+  !> @brief Declares the HIP settings and installs the hipBLAS/hipSOLVER variants.
   subroutine Backend_install()
     type(la_device_t) :: t
+    call Hip_declare_settings()
     t%gemm => d_zgemm
     t%gemm_cr => d_zgemm_cr
     t%trsm => d_ztrsm
