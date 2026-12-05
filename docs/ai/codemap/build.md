@@ -218,8 +218,9 @@ Facts to know:
 - The analysis step tests `$CONFIG_ARGS` for HDF5, but nothing sets `CONFIG_ARGS`, so it always runs
   `ana.out *` (also in HDF5 builds).
 - Concurrency: tests.yml/tests-broad/doc cancel in-progress runs of the same ref.
-- Not enforced by CI: "MPI only via comm_mod" (`use mpi` still in 11 Prog files incl. main, control_mod,
-  qmc_setup_mod), "no implicit SAVE at module level", PROTECTED state (enforced by the compiler instead).
+- Enforced by ctest `platform-blocks` (ticket #10): no `#if` on MPI or HDF5, no `use mpi/hdf5/h5lt/alf_hdf5`, no `MPI_`
+  or `h5*_f` call in `Prog/` (except the tempering exchange step in `Global_mod`, until #11).
+- Not enforced by CI: "no implicit SAVE at module level", PROTECTED state (enforced by the compiler instead).
 
 ## 4. Coding conventions (Code-modularity rules) with evidence
 

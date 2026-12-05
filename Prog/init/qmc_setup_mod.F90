@@ -79,7 +79,7 @@ Module qmc_setup_mod
   Use Langevin_HMC_mod, only: Langevin_HMC, Metropolis_Langevin, Langevin_HMC_cache_restore
   Use Natural_Constants, only: Eps_small
   Use mpi_shared_memory, only: use_mpi_shm
-  Use comm_mod, only: is_root, comm_size, comm_rank
+  Use comm_mod, only: is_root, comm_size, comm_rank, mpi_enabled
   Use qmc_walker_mod, only: qmc_walker_t, Walker_deactivate
   Use iso8601_datetime_mod, only: iso8601_datetime
   Use iso_fortran_env, only: output_unit, error_unit
@@ -93,17 +93,12 @@ Module qmc_setup_mod
   Use gpu_tau_mod, only: gpu_tau_setup, gpu_tau_finalize
   Use gpu_langevin_mod, only: gpu_lang_register
 #endif
-#ifdef HDF5
-  Use hdf5
-  Use h5lt
-#endif
+  Use io_adapter_mod, only: hdf5_enabled, io_hdf5_create_data_file
 
   Implicit none
   private
 
-#if defined(HDF5)
   public :: Init_hdf5_file
-#endif
   public :: Write_info_end, Write_info_start, Write_info_parameters, Setup_update_schemes, Setup_fields, Setup_model, &
        &    Setup_walker_fields, Setup_accel
 #if defined(ALF_GPU)
@@ -517,10 +512,10 @@ Module qmc_setup_mod
             Write(50,*)
          endif
 
-#if defined(MPI)
-         Write(50,*) 'Number of mpi-processes : ', comm_size(Group_Comm)
-         if(use_mpi_shm) Write(50,*) 'Using mpi-shared memory in chunks of ', chunk_size_gb, 'GB.'
-#endif
+         if (mpi_enabled) then
+            Write(50,*) 'Number of mpi-processes : ', comm_size(Group_Comm)
+            if(use_mpi_shm) Write(50,*) 'Using mpi-shared memory in chunks of ', chunk_size_gb, 'GB.'
+         endif
 #if defined(GIT)
          Write(50,*) 'This executable represents commit '&
               &      , GIT_COMMIT_HASH , ' of branch ' , GIT_BRANCH , '.'
@@ -592,44 +587,19 @@ Module qmc_setup_mod
     end Subroutine Write_info_end
 
 
-#if defined(HDF5)
     !--------------------------------------------------------------------
     !> @brief
     !> Creates the HDF5 data file if needed and writes the model parameters
-    !> to it (group root only).
+    !> to it (group root only). Does nothing without HDF5.
     !--------------------------------------------------------------------
     Subroutine Init_hdf5_file(file_dat)
       Character (len=*), intent(in) :: file_dat
-      INTEGER(HID_T) :: file_id
-      Logical :: file_exists
-      Integer :: ierr
 
+      if (.not. hdf5_enabled) return
       if (is_root(Group_Comm)) then
-        CALL h5open_f(ierr)
-        inquire (file=file_dat, exist=file_exists)
-        IF (.not. file_exists) THEN
-          ! Create HDF5 file
-          CALL h5fcreate_f(file_dat, H5F_ACC_TRUNC_F, file_id, ierr)
-          if (ierr /= 0) call data_file_error("cannot be created")
-          call h5ltset_attribute_string_f(file_id, '/', 'program_name', 'ALF', ierr)
-          call h5fclose_f(file_id, ierr)
-        else
-          ! An existing file that HDF5 cannot open (truncated, corrupted) would lose every bin of this run
-          ! with return code 0 (KNOWN_ISSUES.md, P2.8 input fuzzing)
-          CALL h5fopen_f(file_dat, H5F_ACC_RDWR_F, file_id, ierr)
-          if (ierr /= 0) call data_file_error("exists but cannot be opened as an HDF5 file (corrupted or truncated?)")
-          call h5fclose_f(file_id, ierr)
-        endif
+        call io_hdf5_create_data_file(file_dat)
         call ham%write_parameters_hdf5(file_dat)
-
       endif
-    contains
-      subroutine data_file_error(what)
-        Character (len=*), intent(in) :: what
-        write(error_unit,'(A,A,A,A)') "Init_hdf5_file: ", trim(file_dat), " ", what
-        Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
-      end subroutine data_file_error
     end Subroutine Init_hdf5_file
-#endif
 
 end Module qmc_setup_mod

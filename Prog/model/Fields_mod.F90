@@ -57,13 +57,8 @@
 
      Module Fields_mod
        
-#ifdef MPI
-       Use mpi
-#endif
-#if defined HDF5
-       Use hdf5
-       use h5lt
-#endif
+       Use comm_mod, only: comm_world_rank, comm_world_size, comm_rank, comm_size, comm_send, comm_recv
+       Use io_adapter_mod, only: hdf5_enabled, io_hdf5_open, io_conf_read_h5, io_conf_write_h5
        Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC, ERROR_FIELDS, ERROR_FILE_NOT_FOUND, Is_finite
        Use Random_Wrap, only: RANSET, RANGET, NRANF, GET_SEED_LEN, RANF_WRAP
        use iso_fortran_env, only: output_unit, error_unit
@@ -96,9 +91,7 @@
           procedure  :: Gama  => Fields_Gama
           procedure  :: Flip  => Fields_Flip
           procedure, private  :: read_conf    => Fields_read_conf
-#if defined HDF5
           procedure, private  :: read_conf_h5 => Fields_read_conf_h5
-#endif
           procedure, private  :: write_conf   => Fields_write_conf
        END TYPE Fields
 
@@ -378,41 +371,26 @@
         Integer               , INTENT(IN   ), Optional :: chain, n_chains
 
         ! LOCAL
-        Integer                 :: IERR, SEED_IN
-#ifdef MPI
-        Integer                 :: I
-#endif
+        Integer                 :: IERR, SEED_IN, I, ISIZE, IRANK, irank_g, igroup
         Integer, DIMENSION(:), ALLOCATABLE :: SEED_VEC
-        Logical ::   LCONF, LCONF_H5
+        Logical ::   LCONF, LCONF_H5, LNEW
         Character (LEN=64) :: FILE_TG, FILE_seeds, FILE_info, File1, FILE_TG_H5, File1_h5
         Integer :: ich
 
-#ifdef MPI
-        INTEGER        :: STATUS(MPI_STATUS_SIZE), irank_g, isize_g, igroup, ISIZE, IRANK
-        CALL MPI_COMM_SIZE(MPI_COMM_WORLD,ISIZE,IERR)
-        CALL MPI_COMM_RANK(MPI_COMM_WORLD,IRANK,IERR)
-        call MPI_Comm_rank(Group_Comm, irank_g, ierr)
-        call MPI_Comm_size(Group_Comm, isize_g, ierr)
-        igroup           = irank/isize_g
+        ! Without MPI: one rank, group 0
+        ISIZE   = comm_world_size()
+        IRANK   = comm_world_rank()
+        irank_g = comm_rank(Group_Comm)
+        igroup  = irank/comm_size(Group_Comm)
         ich = irank_g
-#else
-        ich = 0
-#endif
         if (present(chain)) ich = chain
 
-
-#if defined(MPI)
 #if defined(TEMPERING)
             write(FILE1,'(A,I0,A)')      "Temp_",igroup,"/confin_0"
             write(FILE_TG,'(A,I0,A,I0)') "Temp_",igroup,"/confin_",ich
             write(FILE_info,'(A,I0,A)')  "Temp_",igroup,"/info"
 #else
             File1 = "confin_0"
-            write(FILE_TG,'(A,I0)') "confin_",ich
-            FILE_info="info"
-#endif
-#else
-            File1   = "confin_0"
             write(FILE_TG,'(A,I0)') "confin_",ich
             FILE_info="info"
 #endif
@@ -427,51 +405,51 @@
                write(error_unit,*) "   Delete one of them to remove ambiguity, program aborted!"
                CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
             ENDIF
-#if defined HDF5
-            CALL h5open_f(ierr)
-            IF (LCONF_H5) THEN
-               CALL this%read_conf_h5(FILE_TG_H5)
-            elseif (LCONF) THEN
-               write(error_unit,*) "WARNING: READING plain text configuration file confin_0 even though HDF5 support is compiled in."
-               write(error_unit,*) "   This feature is only for switching from plain text to HDF5, please do not mix up both formats!"
-               CALL this%read_conf(FILE_TG)
+            LNEW = .false.
+            IF (hdf5_enabled) THEN
+               CALL io_hdf5_open()
+               IF (LCONF_H5) THEN
+                  CALL this%read_conf_h5(FILE_TG_H5)
+               elseif (LCONF) THEN
+                  write(error_unit,*) "WARNING: READING plain text configuration file confin_0 even though HDF5 support is compiled in."
+                  write(error_unit,*) "   This feature is only for switching from plain text to HDF5, please do not mix up both formats!"
+                  CALL this%read_conf(FILE_TG)
+               ELSE
+                  LNEW = .true.
+               ENDIF
             ELSE
-#else
-            IF (LCONF_H5) THEN
-               write(error_unit,*) "ERROR: HDF5 configuration file confin_0.h5 exists, even though program is compiled"
-               write(error_unit,*) "   without HDF5! You cannot mix up HDF5 runs with non-HDF5 runs, program aborted!"
-               CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+               IF (LCONF_H5) THEN
+                  write(error_unit,*) "ERROR: HDF5 configuration file confin_0.h5 exists, even though program is compiled"
+                  write(error_unit,*) "   without HDF5! You cannot mix up HDF5 runs with non-HDF5 runs, program aborted!"
+                  CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+               ENDIF
+               IF (LCONF) THEN
+                  CALL this%read_conf(FILE_TG)
+               ELSE
+                  LNEW = .true.
+               ENDIF
             ENDIF
-            IF (LCONF) THEN
-               CALL this%read_conf(FILE_TG)
-            ELSE
-#endif
+            IF (LNEW) THEN
                if (present(chain)) then
                   SEED_IN = Chain_seed(FILE_seeds, chain, n_chains)
                else
-#if defined MPI
+               ! Rank 0 reads one seed per rank and sends it (without MPI: one rank, no sends)
                IF (IRANK == 0) THEN
-#endif
                   WRITE(6,*) 'No initial configuration'
                   OPEN(UNIT=5,FILE=FILE_seeds,STATUS='OLD',ACTION='READ',IOSTAT=IERR)
                   IF (IERR /= 0) THEN
                      WRITE(error_unit,*) 'Fields_in: unable to open <seeds>',IERR
                      CALL Terminate_on_error(ERROR_FILE_NOT_FOUND,__FILE__,__LINE__)
                   END IF
-#if defined MPI
                   DO I = ISIZE-1,1,-1
                      READ (5,*) SEED_IN
-                     CALL MPI_SEND(SEED_IN,1,MPI_INTEGER, I, I+1024, MPI_COMM_WORLD,IERR)
+                     CALL comm_send(SEED_IN, I, I+1024)
                   ENDDO
                   READ(5,*) SEED_IN
                   CLOSE(5)
                ELSE
-                  CALL MPI_RECV(SEED_IN, 1, MPI_INTEGER,0,  IRANK + 1024,  MPI_COMM_WORLD,STATUS,IERR)
+                  CALL comm_recv(SEED_IN, 0, IRANK + 1024)
                ENDIF
-#else
-               READ (5,*) SEED_IN
-               CLOSE(5)
-#endif
                endif
                ALLOCATE (SEED_VEC(1))
                SEED_VEC(1) = SEED_IN
@@ -482,15 +460,11 @@
                else
                   Call  this%set()
                endif
-#if defined MPI
                if (irank_g == 0) then
-#endif
                   Open (Unit = 50,file=FILE_info,status="unknown",position="append")
                   WRITE(50,*) 'No initial configuration, Seed_in', SEED_IN
                   Close(50)
-#if defined MPI
                endif
-#endif
             ENDIF
             call Fields_test(this)
 
@@ -525,34 +499,19 @@
 
          ! LOCAL
          CHARACTER (LEN=64) :: FILE_TG
-         Integer :: ich
+         Integer :: ich, irank_g, igroup
 
-#if defined(MPI)
-         INTEGER        :: irank_g, isize_g, igroup, ISIZE, IRANK, IERR
-         CALL MPI_COMM_SIZE(MPI_COMM_WORLD,ISIZE,IERR)
-         CALL MPI_COMM_RANK(MPI_COMM_WORLD,IRANK,IERR)
-         call MPI_Comm_rank(Group_Comm, irank_g, ierr)
-         call MPI_Comm_size(Group_Comm, isize_g, ierr)
-         igroup           = irank/isize_g
+         irank_g = comm_rank(Group_Comm)
+         igroup  = comm_world_rank()/comm_size(Group_Comm)
          ich = irank_g
-#else
-         ich = 0
-#endif
          if (present(chain)) ich = chain
-#if defined(MPI)
-         !Write(6,*) "Group, rank :", igroup, irank_g
 #if defined(TEMPERING)
          write(FILE_TG,'(A,I0,A,I0)') "Temp_",igroup,"/confout_",ich
 #else
          write(FILE_TG,'(A,I0)') "confout_",ich
 #endif
-#else
-         write(FILE_TG,'(A,I0)') "confout_",ich
-#endif
 
-#if defined HDF5
-         write(FILE_TG,'(A,A)') trim(FILE_TG), ".h5"
-#endif
+         if (hdf5_enabled) write(FILE_TG,'(A,A)') trim(FILE_TG), ".h5"
          call this%write_conf(FILE_TG)
 
        END SUBROUTINE Fields_out
@@ -748,121 +707,22 @@
             DEALLOCATE(SEED_VEC)
         END SUBROUTINE Fields_read_conf
 !--------------------------------------------------------------------
-#if defined HDF5
+        !> Reads seed and configuration from an HDF5 file (the file access is in io_adapter_mod).
         SUBROUTINE Fields_read_conf_h5(this, filename)
             IMPLICIT NONE
 
             Class (Fields)    , INTENT(INOUT) :: this
             CHARACTER (LEN=64), intent(in)    :: filename
 
-            INTEGER             :: K, hdferr
+            INTEGER             :: K
             INTEGER,ALLOCATABLE :: SEED_VEC(:)
-            INTEGER(HID_T)      :: file_id, dset_id
-            Character (len=64)  :: dset_name
-            INTEGER(HSIZE_T), allocatable :: dims(:)
-            INTEGER(HSIZE_T)    :: dims_file(3)
-            INTEGER(SIZE_T)     :: type_size
-            INTEGER             :: type_class
-            LOGICAL             :: exists
-            Character (len=64)  :: dataset_name_cache
-
-            INTEGER :: rank
-            real    (Kind=Kind(0.d0)), allocatable :: f_tmp_real(:,:)
-            Complex (Kind=Kind(0.d0)), allocatable, target :: f_tmp_cplx(:,:)
-            TYPE(C_PTR)                   :: dat_ptr
 
             CALL GET_SEED_LEN(K)
             ALLOCATE(SEED_VEC(K))
-
-            ! Every HDF5 call is checked: an unreadable file, a missing dataset or a dataset of another shape
-            ! (e.g. a confin of another lattice size) would otherwise leave the seed or the fields undefined or
-            ! overrun the buffers (KNOWN_ISSUES.md, P2.8 input fuzzing).
-            CALL h5fopen_f(filename, H5F_ACC_RDONLY_F, file_id, hdferr)
-            if (hdferr /= 0) call conf_h5_error("cannot be opened as an HDF5 file")
-
-            !Open and read random seed dataset
-            dset_name = "seed"
-            call dataset_shape(dset_name)
-            if (rank /= 1 .or. dims_file(1) /= int(K, HSIZE_T)) call conf_h5_error("dataset 'seed' does not hold the seed")
-            allocate( dims(1) )
-            dims(1) = K
-            CALL h5ltread_dataset_int_f(file_id, dset_name, SEED_VEC, dims, hdferr)
-            if (hdferr /= 0) call conf_h5_error("dataset 'seed' cannot be read")
+            CALL io_conf_read_h5(filename, SEED_VEC, this%f, this%restart_cache)
             CALL RANSET(SEED_VEC)
-            deallocate( dims, SEED_VEC )
-
-            if (SIZE(this%f) > 0) then
-               !Open and read configuration dataset
-               dset_name = "configuration"
-               call dataset_shape(dset_name)
-               if (rank == 2) then
-                  ! rank=2 -> Read real config values
-                  allocate( dims(2) )
-                  dims = [SIZE(this%f,1), SIZE(this%f,2)]
-                  if (any(dims_file(1:2) /= dims)) call conf_h5_error("dataset 'configuration' does not fit the fields")
-                  allocate(f_tmp_real(dims(1), dims(2)))
-                  CALL h5ltread_dataset_double_f(file_id, dset_name, f_tmp_real, dims, hdferr)
-                  if (hdferr /= 0) call conf_h5_error("dataset 'configuration' cannot be read")
-                  this%f(:,:) = f_tmp_real(:,:)
-                  deallocate(dims, f_tmp_real)
-               elseif (rank == 3) then
-                  ! Read complex config values
-                  allocate( dims(3) )
-                  dims = [2, SIZE(this%f,1), SIZE(this%f,2)]
-                  if (any(dims_file(1:3) /= dims)) call conf_h5_error("dataset 'configuration' does not fit the fields")
-                  !Open the  dataset.
-                  CALL h5dopen_f(file_id, dset_name, dset_id, hdferr)
-                  if (hdferr /= 0) call conf_h5_error("dataset 'configuration' cannot be opened")
-                  allocate(f_tmp_cplx(SIZE(this%f,1), SIZE(this%f,2)))
-                  dat_ptr = C_LOC(f_tmp_cplx(1,1))
-                  CALL H5dread_f(dset_id, H5T_NATIVE_DOUBLE, dat_ptr, hdferr)
-                  if (hdferr /= 0) call conf_h5_error("dataset 'configuration' cannot be read")
-                  this%f(:,:) = f_tmp_cplx(:,:)
-                  deallocate(dims, f_tmp_cplx)
-                  CALL h5dclose_f(dset_id, hdferr)
-               else
-                  call conf_h5_error("dataset 'configuration' does not fit the fields")
-               endif
-            endif
-            ! Optional extra state of Langevin/HMC runs; files without it are valid
-            CALL h5lexists_f(file_id, "restart_cache", exists, hdferr)
-            if (hdferr == 0 .and. exists) then
-               dataset_name_cache = "restart_cache"
-               call dataset_shape(dataset_name_cache)
-               if (rank /= 1) call conf_h5_error("dataset 'restart_cache' has an unexpected shape")
-               if (allocated(this%restart_cache)) deallocate(this%restart_cache)
-               allocate(this%restart_cache(dims_file(1)))
-               allocate( dims(1) )
-               dims(1) = dims_file(1)
-               CALL h5ltread_dataset_double_f(file_id, "restart_cache", this%restart_cache, dims, hdferr)
-               if (hdferr /= 0) call conf_h5_error("dataset 'restart_cache' cannot be read")
-               deallocate(dims)
-            endif
-            CALL h5fclose_f(file_id, hdferr)
-
-        contains
-
-            ! rank and dims_file of dataset name; stops if it does not exist
-            subroutine dataset_shape(name)
-              Character (len=*), intent(in) :: name
-              CALL h5lexists_f(file_id, trim(name), exists, hdferr)
-              if (hdferr /= 0 .or. .not. exists) call conf_h5_error("has no dataset '" // trim(name) // "'")
-              CALL h5ltget_dataset_ndims_f(file_id, trim(name), rank, hdferr)
-              if (hdferr /= 0 .or. rank < 1 .or. rank > 3) &
-                   & call conf_h5_error("dataset '" // trim(name) // "' has an unexpected shape")
-              dims_file = 0
-              CALL h5ltget_dataset_info_f(file_id, trim(name), dims_file, type_class, type_size, hdferr)
-              if (hdferr /= 0) call conf_h5_error("dataset '" // trim(name) // "' cannot be inspected")
-            end subroutine dataset_shape
-
-            subroutine conf_h5_error(what)
-              Character (len=*), intent(in) :: what
-              write(error_unit,'(A,A,A,A)') "Fields_read_conf_h5: ", trim(filename), " ", what
-              CALL Terminate_on_error(ERROR_FIELDS,__FILE__,__LINE__)
-            end subroutine conf_h5_error
-
+            DEALLOCATE(SEED_VEC)
         END SUBROUTINE Fields_read_conf_h5
-#endif
 
 
 !--------------------------------------------------------------------
@@ -883,7 +743,6 @@
 !> Name of file in which to write configuration and random seed \endverbatim
 !--------------------------------------------------------------------
         SUBROUTINE Fields_write_conf(this, filename)
-#if !defined HDF5
             IMPLICIT NONE
 
             Class (Fields)    , INTENT(INOUT) :: this
@@ -895,6 +754,12 @@
             CALL GET_SEED_LEN(K)
             ALLOCATE(SEED_VEC(K))
             CALL RANGET(SEED_VEC)
+
+            if (hdf5_enabled) then
+               CALL io_conf_write_h5(filename, SEED_VEC, this%f, this%restart_cache)
+               DEALLOCATE(SEED_VEC)
+               return
+            endif
 
             OPEN (UNIT = 10, FILE=filename, STATUS='UNKNOWN', ACTION='WRITE')
             WRITE(10,*) SEED_VEC
@@ -919,132 +784,5 @@
             endif
             CLOSE(10)
             DEALLOCATE(SEED_VEC)
-#else
-            IMPLICIT NONE
-
-            Class (Fields)    , INTENT(INOUT) :: this
-            CHARACTER (LEN=64), intent(in)    :: filename
-
-            INTEGER             :: K, hdferr, rank
-            INTEGER(HSIZE_T), allocatable :: dims(:)
-            Logical             :: file_exists
-            INTEGER,ALLOCATABLE :: SEED_VEC(:)
-            INTEGER(HID_T)      :: file_id, crp_list, space_id, dset_id
-            Character (len=64)  :: dset_name
-            Complex (Kind=Kind(0.d0)), allocatable, target :: f_tmp(:,:)
-            TYPE(C_PTR) :: dat_ptr
-
-
-            CALL GET_SEED_LEN(K)
-            ALLOCATE(SEED_VEC(K))
-            CALL RANGET(SEED_VEC)
-
-            inquire (file=filename, exist=file_exists)
-            IF (.not. file_exists) THEN
-                CALL h5fcreate_f(filename, H5F_ACC_TRUNC_F, file_id, hdferr)
-
-                !Create and write dataset for random seed
-                dset_name = "seed"
-                rank = 1
-                allocate( dims(1) )
-                dims(1) = K
-                CALL  h5ltmake_dataset_int_f(file_id, dset_name, rank, dims, SEED_VEC, hdferr)
-                deallocate( dims )
-
-                
-                if (SIZE(this%f) > 0) then
-                  !Create and write dataset for configuration
-                  dset_name = "configuration"
-                  rank = 3
-                  allocate( dims(rank) )
-                  dims = [2, SIZE(this%f,1), SIZE(this%f,2)]
-                  !Create Dataspace
-                  CALL h5screate_simple_f(rank, dims, space_id, hdferr)
-                  !Modify dataset creation properties, i.e. enable chunking
-                  CALL h5pcreate_f(H5P_DATASET_CREATE_F, crp_list, hdferr)
-                  CALL h5pset_chunk_f(crp_list, rank, dims, hdferr)
-#if defined HDF5_ZLIB
-                  ! Set ZLIB / DEFLATE Compression using compression level HDF5_ZLIB
-                  CALL h5pset_deflate_f(crp_list, HDF5_ZLIB, hdferr)
-#endif
-                  !Create a dataset using cparms creation properties.
-                  CALL h5dcreate_f(file_id, dset_name, H5T_NATIVE_DOUBLE, space_id, &
-                                 dset_id, hdferr, crp_list )
-                  !Write configuration
-                  allocate(f_tmp(SIZE(this%f,1), SIZE(this%f,2)))
-                  f_tmp(:,:) = this%f(:,:)
-                  dat_ptr = C_LOC(f_tmp(1,1))
-                  CALL H5dwrite_f(dset_id, H5T_NATIVE_DOUBLE, dat_ptr, hdferr)
-                  !Close objects
-                  deallocate(dims, f_tmp)
-                  CALL h5sclose_f(space_id, hdferr)
-                  CALL h5pclose_f(crp_list, hdferr)
-                  CALL h5dclose_f(dset_id, hdferr)
-                endif
-                call write_restart_cache_h5()
-                CALL h5fclose_f(file_id, hdferr)
-            else
-                !open file
-                CALL h5fopen_f (filename, H5F_ACC_RDWR_F, file_id, hdferr)
-
-                !open and write random seed dataset
-                dset_name = "seed"
-                CALL h5dopen_f(file_id, dset_name, dset_id, hdferr)
-                allocate( dims(1) )
-                dims(1) = K
-                CALL H5dwrite_f(dset_id, H5T_NATIVE_INTEGER, SEED_VEC, dims, hdferr)
-                deallocate( dims )
-                CALL h5dclose_f(dset_id,   hdferr)
-
-
-                if (SIZE(this%f) > 0) then
-                  !open and write configuration dataset
-                  dset_name = "configuration"
-                  CALL h5dopen_f(file_id, dset_name, dset_id, hdferr)
-                  allocate(f_tmp(SIZE(this%f,1), SIZE(this%f,2)))
-                  f_tmp(:,:) = this%f(:,:)
-                  dat_ptr = C_LOC(f_tmp(1,1))
-                  CALL H5dwrite_f(dset_id, H5T_NATIVE_DOUBLE, dat_ptr, hdferr)
-                  !Close objects
-                  deallocate(f_tmp)
-                  CALL h5dclose_f(dset_id,   hdferr)
-                endif
-
-                call write_restart_cache_h5()
-                CALL h5fclose_f(file_id, hdferr)
-            endif
-            DEALLOCATE(SEED_VEC)
-#endif
-#if defined HDF5
-          contains
-            ! Dataset "restart_cache" (extra state of Langevin/HMC runs, see Fields%restart_cache); replaced if it exists.
-            subroutine write_restart_cache_h5()
-              Logical :: ex
-              INTEGER(HSIZE_T) :: dims1(1), dims_file1(1)
-              INTEGER(SIZE_T)  :: tsize
-              INTEGER          :: tclass, rank_file1
-              INTEGER(HID_T)   :: did
-              CALL h5lexists_f(file_id, "restart_cache", ex, hdferr)
-              if (.not. allocated(this%restart_cache)) then
-                 ! a cache of an earlier run must not survive in a file that now has none
-                 if (ex) CALL h5ldelete_f(file_id, "restart_cache", hdferr)
-                 return
-              endif
-              dims1(1) = size(this%restart_cache)
-              if (ex) then
-                 ! same size: overwrite in place (deleting and recreating would grow the file with every bin)
-                 CALL h5ltget_dataset_ndims_f(file_id, "restart_cache", rank_file1, hdferr)
-                 if (hdferr == 0 .and. rank_file1 == 1) CALL h5ltget_dataset_info_f(file_id, "restart_cache", dims_file1, tclass, tsize, hdferr)
-                 if (hdferr == 0 .and. rank_file1 == 1 .and. dims_file1(1) == dims1(1)) then
-                    CALL h5dopen_f(file_id, "restart_cache", did, hdferr)
-                    CALL h5dwrite_f(did, H5T_NATIVE_DOUBLE, this%restart_cache, dims1, hdferr)
-                    CALL h5dclose_f(did, hdferr)
-                    return
-                 endif
-                 CALL h5ldelete_f(file_id, "restart_cache", hdferr)
-              endif
-              CALL h5ltmake_dataset_double_f(file_id, "restart_cache", 1, dims1, this%restart_cache, hdferr)
-            end subroutine write_restart_cache_h5
-#endif
             END SUBROUTINE Fields_write_conf
      end Module Fields_Mod

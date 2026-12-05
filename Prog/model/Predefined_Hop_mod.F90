@@ -49,6 +49,7 @@
       Use Natural_Constants, only: twopi, Eps_small
       use iso_fortran_env, only: output_unit, error_unit
       use Hamiltonian_main, only: Group_Comm
+      Use comm_mod, only: comm_rank, comm_size, comm_world_rank
       Implicit none
 
       Logical, private, save :: pinning_notice_issued = .false.
@@ -1573,19 +1574,12 @@
 !> symmetry is broken. 
 !--------------------------------------------------------------------
       subroutine issue_pinning_notice()
-#ifdef MPI
-         Use mpi
-#endif
          Character (len=64) :: file_info
          integer :: unit_info
-#ifdef MPI
-         integer :: Ierr, Isize, Irank, irank_g, isize_g, igroup
-         CALL MPI_COMM_SIZE(MPI_COMM_WORLD,ISIZE,IERR)
-         CALL MPI_COMM_RANK(MPI_COMM_WORLD,IRANK,IERR)
-         call MPI_Comm_rank(Group_Comm, irank_g, ierr)
-         call MPI_Comm_size(Group_Comm, isize_g, ierr)
-         igroup           = irank/isize_g
-#endif
+         integer :: irank_g, igroup
+
+         irank_g = comm_rank(Group_Comm)
+         igroup  = comm_world_rank()/comm_size(Group_Comm)
 
          If (first_pinning_notice_issued) then 
 #if defined(TEMPERING)
@@ -1597,20 +1591,14 @@
             file_info = "info"
 #endif
 
-#ifdef MPI
             If (Irank_g == 0) &
-#endif
                write(error_unit, *) 'Warning: you are using pinning, results will not have translation symmetry.'
 
-#if defined(MPI)
             If (Irank_g == 0 ) then
-#endif
                Open (newunit=unit_info, file=file_info, status="unknown", position="append")
                Write(unit_info,*) ' Pinning is used. Results will not have translation symmetry.'
                close(unit_info)
-#if defined(MPI)
             endif
-#endif
             first_pinning_notice_issued = .false.
          endif
       end subroutine issue_pinning_notice

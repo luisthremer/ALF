@@ -8,6 +8,7 @@ SRCS = accel_config_mod.F90 \
 	comm_mod.F90 \
 	entanglement_mod.F90 \
 	files_mod.F90 \
+	io_adapter_mod.F90 \
 	iso8601_datetime_mod.F90 \
 	lattices_interface_mod.F90 \
 	lattices_v3_mod.F90 \

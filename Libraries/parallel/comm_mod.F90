@@ -48,6 +48,14 @@
       public :: comm_rank, comm_size, is_root
       public :: comm_world, comm_world_rank, comm_world_size
       public :: comm_reduce_sum, comm_reduce_max, comm_bcast
+      public :: comm_sendrecv_replace, comm_send, comm_recv, comm_init, comm_finalize, comm_abort, comm_split, mpi_enabled
+
+      !> True if ALF was compiled with MPI. For the few places that must behave differently without it.
+#ifdef MPI
+      Logical, parameter :: mpi_enabled = .true.
+#else
+      Logical, parameter :: mpi_enabled = .false.
+#endif
 
       !> MPI_SUM to rank 0; the result is only meaningful on rank 0.
       interface comm_reduce_sum
@@ -59,10 +67,27 @@
          module procedure reduce_max_r8
       end interface comm_reduce_max
 
-      !> Broadcast from rank 0.
+      !> Broadcast from rank 0: scalars and rank-1 arrays of real(8), integer, logical and character (whole length).
+      !> A no-op without MPI.
       interface comm_bcast
-         module procedure bcast_r8
+         module procedure bcast_r8, bcast_i4, bcast_l, bcast_c
+         module procedure bcast_r8_1, bcast_i4_1, bcast_l_1, bcast_c_1
       end interface comm_bcast
+
+      !> MPI_Sendrecv_replace within MPI_COMM_WORLD: sends buf to dest and replaces it with the data from source.
+      !> A no-op without MPI.
+      interface comm_sendrecv_replace
+         module procedure sr_c16_2d, sr_c16_1d, sr_r8_1d, sr_c16, sr_l
+      end interface comm_sendrecv_replace
+
+      !> Point-to-point send / receive of one value within MPI_COMM_WORLD (not callable without MPI: never needed
+      !> when comm_world_size() == 1).
+      interface comm_send
+         module procedure send_r8, send_i4
+      end interface comm_send
+      interface comm_recv
+         module procedure recv_r8, recv_i4
+      end interface comm_recv
 
       public :: comm_reduce_mean, comm_reduce_mean_array
 
@@ -206,5 +231,191 @@
         deallocate(tmp)
 #endif
       end Subroutine comm_reduce_mean_array
+
+      Subroutine bcast_i4(x, comm)
+        Integer, intent(inout) :: x
+        Integer, intent(in) :: comm
+#ifdef MPI
+        Integer :: ierr
+        call MPI_Bcast(x, 1, MPI_INTEGER, 0, comm, ierr)
+#endif
+      end Subroutine bcast_i4
+
+      Subroutine bcast_l(x, comm)
+        Logical, intent(inout) :: x
+        Integer, intent(in) :: comm
+#ifdef MPI
+        Integer :: ierr
+        call MPI_Bcast(x, 1, MPI_LOGICAL, 0, comm, ierr)
+#endif
+      end Subroutine bcast_l
+
+      Subroutine bcast_c(x, comm)
+        Character (len=*), intent(inout) :: x
+        Integer, intent(in) :: comm
+#ifdef MPI
+        Integer :: ierr
+        call MPI_Bcast(x, len(x), MPI_CHARACTER, 0, comm, ierr)
+#endif
+      end Subroutine bcast_c
+
+      Subroutine bcast_r8_1(x, comm)
+        Real (Kind=Kind(0.d0)), intent(inout) :: x(:)
+        Integer, intent(in) :: comm
+#ifdef MPI
+        Integer :: ierr
+        call MPI_Bcast(x, size(x), MPI_REAL8, 0, comm, ierr)
+#endif
+      end Subroutine bcast_r8_1
+
+      Subroutine bcast_i4_1(x, comm)
+        Integer, intent(inout) :: x(:)
+        Integer, intent(in) :: comm
+#ifdef MPI
+        Integer :: ierr
+        call MPI_Bcast(x, size(x), MPI_INTEGER, 0, comm, ierr)
+#endif
+      end Subroutine bcast_i4_1
+
+      Subroutine bcast_l_1(x, comm)
+        Logical, intent(inout) :: x(:)
+        Integer, intent(in) :: comm
+#ifdef MPI
+        Integer :: ierr
+        call MPI_Bcast(x, size(x), MPI_LOGICAL, 0, comm, ierr)
+#endif
+      end Subroutine bcast_l_1
+
+      Subroutine bcast_c_1(x, comm)
+        Character (len=*), intent(inout) :: x(:)
+        Integer, intent(in) :: comm
+#ifdef MPI
+        Integer :: ierr
+        call MPI_Bcast(x, size(x)*len(x), MPI_CHARACTER, 0, comm, ierr)
+#endif
+      end Subroutine bcast_c_1
+
+      Subroutine sr_c16_2d(buf, dest, sendtag, source, recvtag)
+        Complex (Kind=Kind(0.d0)), intent(inout), contiguous :: buf(:,:)
+        Integer, intent(in) :: dest, sendtag, source, recvtag
+#ifdef MPI
+        Integer :: ierr, status(MPI_STATUS_SIZE)
+        call MPI_Sendrecv_replace(buf, size(buf), MPI_COMPLEX16, dest, sendtag, source, recvtag, MPI_COMM_WORLD, status, ierr)
+#endif
+      end Subroutine sr_c16_2d
+
+      Subroutine sr_c16_1d(buf, dest, sendtag, source, recvtag)
+        Complex (Kind=Kind(0.d0)), intent(inout), contiguous :: buf(:)
+        Integer, intent(in) :: dest, sendtag, source, recvtag
+#ifdef MPI
+        Integer :: ierr, status(MPI_STATUS_SIZE)
+        call MPI_Sendrecv_replace(buf, size(buf), MPI_COMPLEX16, dest, sendtag, source, recvtag, MPI_COMM_WORLD, status, ierr)
+#endif
+      end Subroutine sr_c16_1d
+
+      Subroutine sr_r8_1d(buf, dest, sendtag, source, recvtag)
+        Real (Kind=Kind(0.d0)), intent(inout), contiguous :: buf(:)
+        Integer, intent(in) :: dest, sendtag, source, recvtag
+#ifdef MPI
+        Integer :: ierr, status(MPI_STATUS_SIZE)
+        call MPI_Sendrecv_replace(buf, size(buf), MPI_REAL8, dest, sendtag, source, recvtag, MPI_COMM_WORLD, status, ierr)
+#endif
+      end Subroutine sr_r8_1d
+
+      Subroutine sr_c16(buf, dest, sendtag, source, recvtag)
+        Complex (Kind=Kind(0.d0)), intent(inout) :: buf
+        Integer, intent(in) :: dest, sendtag, source, recvtag
+#ifdef MPI
+        Integer :: ierr, status(MPI_STATUS_SIZE)
+        call MPI_Sendrecv_replace(buf, 1, MPI_COMPLEX16, dest, sendtag, source, recvtag, MPI_COMM_WORLD, status, ierr)
+#endif
+      end Subroutine sr_c16
+
+      Subroutine sr_l(buf, dest, sendtag, source, recvtag)
+        Logical, intent(inout) :: buf
+        Integer, intent(in) :: dest, sendtag, source, recvtag
+#ifdef MPI
+        Integer :: ierr, status(MPI_STATUS_SIZE)
+        call MPI_Sendrecv_replace(buf, 1, MPI_LOGICAL, dest, sendtag, source, recvtag, MPI_COMM_WORLD, status, ierr)
+#endif
+      end Subroutine sr_l
+
+      !> Send one value to rank dest of MPI_COMM_WORLD.
+      Subroutine send_r8(x, dest, tag)
+        Real (Kind=Kind(0.d0)), intent(in) :: x
+        Integer, intent(in) :: dest, tag
+#ifdef MPI
+        Integer :: ierr
+        call MPI_Send(x, 1, MPI_REAL8, dest, tag, MPI_COMM_WORLD, ierr)
+#endif
+      end Subroutine send_r8
+
+      Subroutine send_i4(x, dest, tag)
+        Integer, intent(in) :: x
+        Integer, intent(in) :: dest, tag
+#ifdef MPI
+        Integer :: ierr
+        call MPI_Send(x, 1, MPI_INTEGER, dest, tag, MPI_COMM_WORLD, ierr)
+#endif
+      end Subroutine send_i4
+
+      !> Receive one value from rank source of MPI_COMM_WORLD.
+      Subroutine recv_r8(x, source, tag)
+        Real (Kind=Kind(0.d0)), intent(out) :: x
+        Integer, intent(in) :: source, tag
+#ifdef MPI
+        Integer :: ierr, status(MPI_STATUS_SIZE)
+        call MPI_Recv(x, 1, MPI_REAL8, source, tag, MPI_COMM_WORLD, status, ierr)
+#else
+        x = 0.d0
+#endif
+      end Subroutine recv_r8
+
+      Subroutine recv_i4(x, source, tag)
+        Integer, intent(out) :: x
+        Integer, intent(in) :: source, tag
+#ifdef MPI
+        Integer :: ierr, status(MPI_STATUS_SIZE)
+        call MPI_Recv(x, 1, MPI_INTEGER, source, tag, MPI_COMM_WORLD, status, ierr)
+#else
+        x = 0
+#endif
+      end Subroutine recv_i4
+
+      !> MPI_INIT (no-op without MPI).
+      Subroutine comm_init()
+#ifdef MPI
+        Integer :: ierr
+        call MPI_Init(ierr)
+#endif
+      end Subroutine comm_init
+
+      !> MPI_FINALIZE (no-op without MPI).
+      Subroutine comm_finalize()
+#ifdef MPI
+        Integer :: ierr
+        call MPI_Finalize(ierr)
+#endif
+      end Subroutine comm_finalize
+
+      !> MPI_ABORT on comm (no-op without MPI).
+      Subroutine comm_abort(comm, code)
+        Integer, intent(in) :: comm, code
+#ifdef MPI
+        Integer :: ierr
+        call MPI_Abort(comm, code, ierr)
+#endif
+      end Subroutine comm_abort
+
+      !> Communicator of the processes of comm with the same color, ranked by key (0 without MPI).
+      Integer function comm_split(comm, color, key)
+        Integer, intent(in) :: comm, color, key
+#ifdef MPI
+        Integer :: ierr
+        call MPI_Comm_split(comm, color, key, comm_split, ierr)
+#else
+        comm_split = 0
+#endif
+      end function comm_split
 
     end Module comm_mod

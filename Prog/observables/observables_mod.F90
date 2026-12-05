@@ -42,12 +42,17 @@
 
      Module Observables
 
-#if !defined HDF5 && !defined OBS_LEGACY
-#define OBS_LEGACY 1
-#endif
        Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC, ERROR_HAMILTONIAN
+       Use io_adapter_mod, only: hdf5_enabled, io_hdf5_bin_latt, io_hdf5_bin_latt_local, io_hdf5_bin_vec
        Use Lattices_v3, only: Unit_cell, Lattice
        use iso_fortran_env, only: output_unit, error_unit
+
+       !> Text bins (<name>, <name>_info files): the format without HDF5, or always with -DOBS_LEGACY
+#if defined OBS_LEGACY
+       Logical, parameter :: obs_text_output = .true.
+#else
+       Logical, parameter :: obs_text_output = .not. hdf5_enabled
+#endif
 
 !--------------------------------------------------------------------       
        Type :: Obser_Vec
@@ -370,10 +375,6 @@
 
          Subroutine  Print_bin_Latt(Obs, Group_Comm)
            Use Lattices_v3, only: Fourier_R_to_K, FT_R_to_K_C_prepare
-#if defined HDF5
-           Use hdf5
-           Use alf_hdf5
-#endif
            Use comm_mod, only: comm_reduce_mean, comm_reduce_mean_array, is_root, comm_world_rank, comm_size
            Implicit none
 
@@ -385,21 +386,11 @@
            Complex (Kind=Kind(0.d0)), allocatable, target :: Tmp(:,:,:,:)
            Complex (Kind=Kind(0.d0)), allocatable :: In_C(:), Out_C(:) 
            Character (len=64) :: File_pr,  File_suff
-#if defined OBS_LEGACY
            Real    (Kind=Kind(0.d0))              :: x_p(2)
            Character (len=64) :: File_aux, tmp_str
            logical            :: File_exists
-#endif
-#ifdef HDF5
            Character (len=7), parameter  :: File_h5 = "data.h5"
-           Character (len=64)            :: filename, groupname, obs_dsetname, bak_dsetname, sgn_dsetname
-           INTEGER(HID_T)                :: file_id, group_id
-           logical                       :: link_exists
-           INTEGER                       :: hdferr
-           INTEGER(HSIZE_T), allocatable :: dims(:)
-           TYPE(C_PTR)                   :: dat_ptr
-           real(Kind=Kind(0.d0)), target :: sgn
-#endif
+           Character (len=64)            :: filename, groupname
 #if defined TEMPERING
            Integer         :: igroup
 
@@ -418,10 +409,8 @@
               File_suff = "_tau"
            endif
            write(File_pr, '(A,A)') trim(Obs%File_Latt), Trim(File_suff)
-#if defined HDF5
            groupname = File_pr
            filename = File_h5
-#endif
            Allocate (Tmp(Ns, Ntau, Obs%Latt_unit%Norb, Obs%Latt_unit%Norb))
            Obs%Obs_Latt  = Obs%Obs_Latt /dble(Obs%N   )
            Obs%Obs_Latt0 = Obs%Obs_Latt0/dble(Obs%N*Ns*Ntau)
@@ -435,9 +424,7 @@
            If (is_root(Group_Comm)) then
 #if defined TEMPERING
               write(File_pr ,'(A,I0,A,A,A)') "Temp_",igroup,"/",trim(Obs%File_Latt),trim(File_suff )
-#if defined HDF5
               write(filename ,'(A,I0,A,A)') "Temp_",igroup,"/",trim(File_h5)
-#endif
 #endif
 #ifdef ALF_GPU
               If (associated(Obs_FT_hook) .and. Ntau > 1) then
@@ -477,7 +464,7 @@
               !   enddo
               !enddo
 
-#if defined OBS_LEGACY
+              if (obs_text_output) then
               write(File_aux, '(A,A)') trim(File_pr), "_info"
               inquire(file=File_aux, exist=File_exists)
               if (.not.File_exists) then
@@ -534,63 +521,10 @@
                  enddo
               enddo
               close(10)
-#endif
-
-#if defined HDF5
-              write(obs_dsetname,'(A,A,A)') trim(groupname), "/obser"
-              write(bak_dsetname,'(A,A,A)') trim(groupname), "/back"
-              write(sgn_dsetname,'(A,A,A)') trim(groupname), "/sign"
-
-              CALL h5fopen_f (filename, H5F_ACC_RDWR_F, file_id, hdferr)
-
-              if (hdferr /= 0) Call Data_file_error(filename)
-
-              !Writes the lattice to HDF5 file if it doesn't already exist
-              call write_latt(file_id, Obs%Latt, Obs%Latt_Unit)
-
-              CALL h5lexists_f(file_id, groupname, link_exists, hdferr)
-              if ( .not. link_exists ) then
-                !Create Group for observable
-                CALL h5gcreate_f (file_id, groupname, group_id, hdferr)
-                call write_attribute(group_id, '.', "dtau", Obs%dtau, hdferr)
-                call write_attribute(group_id, '.', "Channel", Obs%Channel, hdferr)
-                call write_latt(group_id, Obs%Latt, Obs%Latt_Unit)
-                CALL h5gclose_f (group_id, hdferr)
-
-                !Create Dataset for data
-                allocate( dims(6) )
-                dims = [2, Obs%Latt%N, Ntau, Obs%Latt_unit%Norb, Obs%Latt_unit%Norb, 0]
-                CALL init_dset(file_id, obs_dsetname, dims, .true.)
-                deallocate( dims )
-
-                !Create Dataset for background
-                allocate( dims(3) )
-                dims = [2, Obs%Latt_unit%Norb, 0]
-                CALL init_dset(file_id, bak_dsetname, dims, .true.)
-                deallocate( dims )
-
-                !Create Dataset for sign
-                allocate( dims(1) )
-                dims = [0]
-                CALL init_dset(file_id, sgn_dsetname, dims, .False.)
-                deallocate( dims )
               endif
 
-              !Write data
-              dat_ptr = C_LOC(tmp(1,1,1,1))
-              CALL append_dat(file_id, obs_dsetname, dat_ptr)
-
-              !Write background
-              dat_ptr = C_LOC(Obs%Obs_Latt0(1))
-              CALL append_dat(file_id, bak_dsetname, dat_ptr)
-
-              !Write sign
-              sgn = Obs%Ave_sign
-              dat_ptr = C_LOC(sgn)
-              CALL append_dat(file_id, sgn_dsetname, dat_ptr)
-
-              CALL h5fclose_f(file_id, hdferr)
-#endif
+              if (hdf5_enabled) &
+                 Call io_hdf5_bin_latt(filename, groupname, Obs%Latt, Obs%Latt_Unit, Obs%dtau, Obs%Channel, tmp, Obs%Obs_Latt0, Obs%Ave_sign)
            Endif
 
            deallocate (Tmp)
@@ -600,10 +534,6 @@
 !--------------------------------------------------------------------
          Subroutine  Print_bin_Latt_Local(Obs, Group_Comm)
 
-#if defined HDF5
-            Use hdf5
-            Use alf_hdf5
-#endif
             Use comm_mod, only: comm_reduce_mean, comm_reduce_mean_array, is_root, comm_world_rank, comm_size
             Implicit none
 
@@ -613,22 +543,12 @@
             ! Local
             Integer :: Ns, I, Ntau
             Character (len=64) :: File_pr,  File_suff
-#if defined OBS_LEGACY
             Integer :: Nt, no
             Real    (Kind=Kind(0.d0))              :: x_r(2)
             Character (len=64) :: File_aux, tmp_str
             logical            :: File_exists
-#endif
-#ifdef HDF5
             Character (len=7), parameter  :: File_h5 = "data.h5"
-            Character (len=64)            :: filename, groupname, obs_dsetname, sgn_dsetname
-            INTEGER(HID_T)                :: file_id, group_id
-            logical                       :: link_exists
-            INTEGER                       :: hdferr
-            INTEGER(HSIZE_T), allocatable :: dims(:)
-            TYPE(C_PTR)                   :: dat_ptr
-            real(Kind=Kind(0.d0)), target :: sgn
-#endif
+            Character (len=64)            :: filename, groupname
 #if defined TEMPERING
             Integer         :: igroup
 
@@ -647,10 +567,8 @@
                File_suff = "_localtau"
             endif
             write(File_pr, '(A,A)') trim(Obs%File_Latt), Trim(File_suff)
-#if defined HDF5
             groupname = File_pr
             filename = File_h5
-#endif
             Obs%Obs_Latt  = Obs%Obs_Latt / dble(Obs%N)
             Obs%Ave_sign  = Obs%Ave_Sign / dble(Obs%N)
 
@@ -661,12 +579,10 @@
             If (is_root(Group_Comm)) then
 #if defined TEMPERING
                write(File_pr ,'(A,I0,A,A,A)') "Temp_",igroup,"/",trim(Obs%File_Latt),trim(File_suff )
-#if defined HDF5
                write(filename ,'(A,I0,A,A)') "Temp_",igroup,"/",trim(File_h5)
 #endif
-#endif
 
-#if defined OBS_LEGACY
+               if (obs_text_output) then
                write(File_aux, '(A,A)') trim(File_pr), "_info"
                inquire(file=File_aux, exist=File_exists)
                if (.not.File_exists) then
@@ -718,53 +634,10 @@
                   enddo
                enddo
                close(10)
-#endif
-
-#if defined HDF5
-               write(obs_dsetname,'(A,A,A)') trim(groupname), "/obser"
-               write(sgn_dsetname,'(A,A,A)') trim(groupname), "/sign"
-
-               CALL h5fopen_f (filename, H5F_ACC_RDWR_F, file_id, hdferr)
-
-               if (hdferr /= 0) Call Data_file_error(filename)
-
-               !Writes the lattice to HDF5 file if it doesn't already exist
-               call write_latt(file_id, Obs%Latt, Obs%Latt_Unit)
-
-               CALL h5lexists_f(file_id, groupname, link_exists, hdferr)
-               if ( .not. link_exists ) then
-                 !Create Group for observable
-                 CALL h5gcreate_f (file_id, groupname, group_id, hdferr)
-                 call write_attribute(group_id, '.', "dtau", Obs%dtau, hdferr)
-                 call write_attribute(group_id, '.', "Channel", Obs%Channel, hdferr)
-                 call write_latt(group_id, Obs%Latt, Obs%Latt_Unit)
-                 CALL h5gclose_f (group_id, hdferr)
-
-                 !Create Dataset for data
-                 allocate( dims(5) )
-                 dims = [2, Obs%Latt%N, Ntau, Obs%Latt_unit%Norb, 0]
-                 CALL init_dset(file_id, obs_dsetname, dims, .true.)
-                 deallocate( dims )
-
-                 !Create Dataset for sign
-                 allocate( dims(1) )
-                 dims = [0]
-                 CALL init_dset(file_id, sgn_dsetname, dims, .False.)
-                 deallocate( dims )
                endif
 
-               !Write data
-               dat_ptr = C_LOC(Obs%Obs_Latt(1,1,1))
-               CALL append_dat(file_id, obs_dsetname, dat_ptr)
-
-
-               !Write sign
-               sgn = Obs%Ave_sign
-               dat_ptr = C_LOC(sgn)
-               CALL append_dat(file_id, sgn_dsetname, dat_ptr)
-
-               CALL h5fclose_f(file_id, hdferr)
-#endif
+               if (hdf5_enabled) &
+                  Call io_hdf5_bin_latt_local(filename, groupname, Obs%Latt, Obs%Latt_Unit, Obs%dtau, Obs%Channel, Obs%Obs_Latt, Obs%Ave_sign)
             Endif
 
          End Subroutine Print_bin_Latt_Local
@@ -774,10 +647,6 @@
 
          Subroutine  Print_bin_Vec(Obs,Group_Comm)
            Use comm_mod, only: comm_reduce_mean, comm_reduce_mean_array, is_root, comm_world_rank, comm_size
-#if defined HDF5
-           Use hdf5
-           Use alf_hdf5
-#endif
            Implicit none
 
            class(Obser_vec), intent(Inout) :: Obs
@@ -786,21 +655,11 @@
            ! Local
            Integer :: I
            Character (len=64) :: File_pr
-#if defined OBS_LEGACY
            Character (len=64) :: File_aux
            logical            :: File_exists
-#endif
 
-#if defined HDF5
            Character (len=7), parameter  :: File_h5 = "data.h5"
-           Character (len=64)            :: filename, groupname, obs_dsetname, sgn_dsetname
-           INTEGER(HID_T)                :: file_id, group_id
-           logical                       :: link_exists
-           INTEGER                       :: hdferr
-           INTEGER(HSIZE_T), allocatable :: dims(:)
-           TYPE(C_PTR)                   :: dat_ptr
-           real(Kind=Kind(0.d0)), target :: sgn
-#endif
+           Character (len=64)            :: filename, groupname
 #if defined TEMPERING
            INTEGER        :: igroup
 
@@ -809,10 +668,8 @@
            Obs%Obs_vec  = Obs%Obs_vec /dble(Obs%N)
            Obs%Ave_sign = Obs%Ave_sign/dble(Obs%N)
            write(File_pr, '(A,A)') trim(Obs%File_Vec), "_scal"
-#if defined HDF5
            groupname = File_pr
            filename = File_h5
-#endif
 
            ! Average over the ranks of the group (no-op without MPI)
            Call comm_reduce_mean_array(Obs%Obs_vec, size(Obs%Obs_vec), Group_Comm)
@@ -822,12 +679,10 @@
 
 #if defined TEMPERING
               write(File_pr,'(A,I0,A,A,A)') "Temp_",igroup,"/",trim(Obs%File_Vec), "_scal"
-#if defined HDF5
               write(filename ,'(A,I0,A,A)') "Temp_",igroup,"/",trim(File_h5)
 #endif
-#endif
 
-#if defined OBS_LEGACY
+              if (obs_text_output) then
               write(File_aux, '(A,A)') trim(File_pr), "_info"
               inquire(file=File_aux, exist=File_exists)
               if (.not.File_exists) then
@@ -850,64 +705,12 @@
               enddo
               write(10, '(E26.17E3)') Obs%Ave_sign
               close(10)
-#endif
-
-#if defined HDF5
-              write(obs_dsetname,'(A,A,A)') trim(groupname), "/obser"
-              write(sgn_dsetname,'(A,A,A)') trim(groupname), "/sign"
-
-              CALL h5fopen_f (filename, H5F_ACC_RDWR_F, file_id, hdferr)
-
-              if (hdferr /= 0) Call Data_file_error(filename)
-
-              !Check if observable already exists in hdf5 file
-              CALL h5lexists_f(file_id, groupname, link_exists, hdferr)
-
-              if ( .not. link_exists ) then
-                !Create Group for observable and write auxiliary info
-                CALL h5gcreate_f (file_id, groupname, group_id, hdferr)
-                call write_attribute(group_id, '.', "analysis_mode", Obs%analysis_mode, hdferr)
-                if(allocated(Obs%description)) then
-                  call write_comment(group_id, '.', "description", Obs%description, hdferr)
-                endif
-                CALL h5gclose_f (group_id, hdferr)
-
-                !Create Dataset for data
-                allocate( dims(3) )
-                dims = [2, size(Obs%Obs_vec,1), 0]
-                CALL init_dset(file_id, obs_dsetname, dims, .true.)
-                deallocate( dims )
-
-                !Create Dataset for sign
-                allocate( dims(1) )
-                dims = [0]
-                CALL init_dset(file_id, sgn_dsetname, dims, .false.)
-                deallocate( dims )
               endif
 
-              !Write data
-              dat_ptr = C_LOC(Obs%Obs_vec(1))
-              CALL append_dat(file_id, obs_dsetname, dat_ptr)
-
-              !Write sign
-              sgn = Obs%Ave_sign
-              dat_ptr = C_LOC(sgn)
-              CALL append_dat(file_id, sgn_dsetname, dat_ptr)
-
-              CALL h5fclose_f(file_id, hdferr)
-#endif
+              if (hdf5_enabled) &
+                 Call io_hdf5_bin_vec(filename, groupname, Obs%analysis_mode, Obs%description, Obs%Obs_vec, Obs%Ave_sign)
            endif
 
          End Subroutine Print_bin_Vec
-
-#if defined HDF5
-         !> Stops the run when the observable file cannot be opened: the bin would be lost with return code 0
-         Subroutine Data_file_error(filename)
-           Character (len=*), intent(in) :: filename
-           write(error_unit,'(A,A,A)') "Print_bin: ", trim(filename), &
-                & " cannot be opened as an HDF5 file (corrupted or truncated?); the bin is not saved."
-           CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
-         End Subroutine Data_file_error
-#endif
 
        end Module Observables
