@@ -9,7 +9,6 @@ SRCS = accel_config_mod.F90 \
 	comm_mod.F90 \
 	config_text_mod.F90 \
 	debug_config_mod.F90 \
-	entanglement_mod.F90 \
 	files_mod.F90 \
 	io_adapter_mod.F90 \
 	iso8601_datetime_mod.F90 \
@@ -142,9 +141,6 @@ linalg_sycl_shim.o: linalg_sycl_shim.cpp
 # registered with the SYCL runtime only when the sycl driver links it (an ifx-linked object gives "No kernel named ... was found")
 libalfsb.so: linalg_sycl_blk.cpp alf_vxb_sycl.cpp alf_vxb_body.h
 	icpx -fsycl -fPIC -shared -O2 -std=c++17 $(ALF_SYCL_FLAGS) $(SRCINC) -I$(MKLROOT)/include $(filter %.cpp,$^) -o $@ -qmkl -lmkl_sycl_blas
-
-entanglement_mod.o: entanglement_mod.F90
-	$(ALF_FC) -c $(shell echo $(ALF_FLAGS_MODULES) | sed 's| -pedantic||') -o $@ $<
 
 $(DEPSFILE): $(SRCS) $(DEPSGEN)
 	python3 $(DEPSGEN) --search .. $(SRCS) > $@.tmp && mv $@.tmp $@
