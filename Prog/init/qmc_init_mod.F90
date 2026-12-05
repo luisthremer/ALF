@@ -38,8 +38,8 @@
 !> update schemes, walker layout. The walkers' initial UDV storage and Green function stay in main.F90.
 !> QMC_finalize: frees everything, writes the end of the info file, removes RUNNING, ends MPI.
 !> MPI and HDF5 are reached through comm_mod and io_adapter_mod (no preprocessor switch for them here, ticket #10).
-!> The program-variant (TEMPERING, PARALLEL_PARAMS) and GPU switches of the old main program live here now; in the
-!> final form they move to their modules / the GPU adapter (ADR 0007).
+!> The program-variant checks and names are in tempering_mod; the GPU switches of the old main program live here now
+!> and move to the GPU adapter in the final form (ADR 0007).
 !--------------------------------------------------------------------
 module qmc_init_mod
 
@@ -49,12 +49,9 @@ module qmc_init_mod
        &                     get_n_global_tau, get_n_global_tau_mala, get_nbin, get_nwrap, get_sequential_mala, &
        &                     read_and_broadcast_qmc_var_and_ham_name, set_mpi_per_parameter_set, &
        &                     apply_CPU_MAX_policy, get_N_walkers
-#if defined(TEMPERING)
-  Use QMC_runtime_var, only: read_and_broadcast_TEMPERING_var, check_tempering_directories
-#endif
   Use Hamiltonian_main, only: ham, Clear_Ham_state, Set_Group_Comm, Ltrot, Group_Comm
   Use Control, only: Control_init, Control_Print
-  Use Global_mod, only: Global_Tempering_setup
+  Use tempering_mod, only: Tempering_setup, Tempering_folder
   Use Wrapgr_mod, only: Wrapgr_dealloc
   Use lowrank_update_mod, only: Lowrank_finalize
   Use entanglement_mod, only: Init_Entanglement_replicas
@@ -201,33 +198,7 @@ contains
     IRANK = comm_world_rank()
     igroup = 0
 
-#if defined(TEMPERING)
-    if (.not. mpi_enabled) then
-       Write(error_unit,*) 'Mpi has to be defined for tempering runs'
-       CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
-    endif
-    call read_and_broadcast_TEMPERING_var()
-    if ( mod(ISIZE,get_mpi_per_parameter_set()) .ne. 0 ) then
-       Write (error_unit,*) "The number of MPI processes (", ISIZE, ") is not a multiple of mpi_per_parameter_set (", &
-            &               get_mpi_per_parameter_set(), ")"
-       CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
-    endif
-    ! Exchange_Step pairs the parameter sets: it needs an even number of them (not for PARALLEL_PARAMS)
-#if !defined(PARALLEL_PARAMS)
-    if ( mod(ISIZE/get_mpi_per_parameter_set(),2) .ne. 0 ) then
-       Write (error_unit,*) "Tempering needs an even number (>= 2) of parameter sets (MPI processes / mpi_per_parameter_set)"
-       CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
-    endif
-#endif
-    call check_tempering_directories()
-    Call Global_Tempering_setup
-#else
-    if (mpi_enabled) call set_mpi_per_parameter_set(Isize)
-#endif
-#if defined(PARALLEL_PARAMS) && !defined(TEMPERING)
-    Write(error_unit,*) 'TEMPERING has to be defined for PARALLEL_PARAMS'
-    CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
-#endif
+    Call Tempering_setup(Isize)
 
     ! Parameter-set communicators and shared memory exist only with MPI (without it Group_Comm stays unset)
     if (mpi_enabled) then
@@ -250,23 +221,14 @@ contains
     ! Entanglement replicas (deactivates the entanglement measurements without MPI)
     call Init_Entanglement_replicas(Group_Comm)
 
-#if defined(TEMPERING)
-    write(file_info,'(A,I0,A)') "Temp_",igroup,"/info"
-    write(file_git_info,'(A,I0,A)') "Temp_",igroup,"/info_git"
-#else
-    file_info = "info"
-    file_git_info = "info_git"
-#endif
+    file_info = Tempering_folder(igroup)//"info"
+    file_git_info = Tempering_folder(igroup)//"info_git"
   end Subroutine Set_up_groups
 
   !> @brief Creates the HDF5 data file (Temp_<igroup>/data.h5 with tempering); no-op without HDF5.
   Subroutine Open_data_file()
     Character (len=64) :: file_dat
-#if defined(TEMPERING)
-    write(file_dat,'(A,I0,A)') "Temp_",igroup,"/data.h5"
-#else
-    file_dat = "data.h5"
-#endif
+    file_dat = Tempering_folder(igroup)//"data.h5"
     Call Init_hdf5_file(file_dat)
   end Subroutine Open_data_file
 

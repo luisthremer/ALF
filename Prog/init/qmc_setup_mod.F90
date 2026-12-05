@@ -66,9 +66,7 @@ Module qmc_setup_mod
        &                     get_Tempering_calc_det, set_default_global_tau_sampling, &
        &                     set_default_values_measuring_interval, set_N_Global_tau, &
        &                     set_N_Global_tau_MALA, set_Nt_sequential_end, set_Nt_sequential_start
-#if defined(TEMPERING)
-  Use QMC_runtime_var, only: get_N_exchange_steps, get_N_Tempering_frequency
-#endif
+  Use tempering_mod, only: Tempering_write_info, Tempering_warn_langevin
   Use runtime_error_mod, only: Terminate_on_error, ERROR_HAMILTONIAN, ERROR_GENERIC
   Use Fields_mod, only: Fields_init
   Use Hop_mod, only: Hop_mod_init
@@ -287,12 +285,7 @@ Module qmc_setup_mod
          if ( get_Langevin() ) then
               if (is_root(Group_Comm)) then
                   Call check_langevin_schemes_and_variables()
-#if defined(TEMPERING)
-                  if ( get_N_exchange_steps() > 0 ) then
-                      write(output_unit,*) "Langevin mode does not allow tempering updates."
-                      write(output_unit,*) "Overwriting N_exchange_steps to 0."
-                  endif
-#endif
+                  Call Tempering_warn_langevin(output_unit)
               endif
              call apply_Langevin_overrides()
          endif
@@ -535,11 +528,7 @@ Module qmc_setup_mod
 #if defined(QRREF)
          Write(50,*) 'QRREF is defined '
 #endif
-#if defined(TEMPERING) && !defined(PARALLEL_PARAMS)
-         Write(50,*) '# of exchange steps  ', get_N_exchange_steps()
-         Write(50,*) 'Tempering frequency  ', get_N_Tempering_frequency()
-         Write(50,*) 'Tempering Calc_det   ', get_Tempering_calc_det()
-#endif
+         Call Tempering_write_info(50)
          Call Accel_write_info(50)
          close(50)
       endif
