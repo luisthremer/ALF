@@ -187,7 +187,7 @@ Public: `get_X/set_X` pairs (:114-153), `set_QMC_runtime_default_var` :167, `rea
 1. Declare the private module variable (:47-77 block).
 2. Add it to `NAMELIST /VAR_QMC/` (:80-87) (or `VAR_TEMP` :77 for tempering-only).
 3. Default: assign in `set_QMC_runtime_default_var` (:167-183). It is called inside `read_and_broadcast_QMC_var_and_ham_name` on the reading rank before `READ(5,NML=VAR_QMC)` (:955).
-4. Broadcast: add `CALL MPI_BCAST(Xyz,1,MPI_<type>,0,MPI_COMM_i,ierr)` in `broadcast_QMC_runtime_var` (:840-882). The communicator is `MPI_COMM_WORLD`, or `Group_Comm` with `PARALLEL_PARAMS` (:935-943). (Raw MPI here; `comm_bcast` in `comm_mod` only has a real8 version.)
+4. Broadcast: add `call comm_bcast(Xyz, MPI_COMM_i)` in `broadcast_QMC_runtime_var`. The communicator is `MPI_COMM_WORLD`, or `Group_Comm` with `PARALLEL_PARAMS` (:935-943).
 5. Accessors: `get_Xyz()` function and `set_Xyz(val)` subroutine that first calls `ensure_settings_unlocked("set_Xyz")` (pattern :442-450); add both to the `public` list (:114-153).
 6. Lock: settings are locked by `lock_QMC_runtime_settings` at the end of `check_update_schemes_compatibility` (:312), called in `qmc_setup_mod.F90:247`. After that every `set_*` and policy routine terminates (`ensure_settings_unlocked` :428). Derived values or overrides must be applied before (pattern: `apply_*` routines :322-360, called in `QMC_init` (`qmc_init_mod`), `qmc_setup_mod.F90:205,235`). Consistency checks go into `check_*` routines.
 7. Consumers `use QMC_runtime_var, only: get_Xyz`; no direct variable access.
@@ -247,7 +247,9 @@ Thin layer: the caller passes the communicator; no `#ifdef MPI` in callers; with
 | `comm_world_rank()`, `comm_world_size()` | :116, :126 | rank/size in MPI_COMM_WORLD |
 | `comm_reduce_sum(x,comm)` | :53 (r8 :135, i8 :147) | MPI_SUM to rank 0, valid only on rank 0 |
 | `comm_reduce_max(x,comm)` | :58 (r8 :159) | MPI_MAX to rank 0 |
-| `comm_bcast(x,comm)` | :63 (r8 :171) | broadcast from rank 0 (real8 only) |
+| `comm_bcast(x,comm)` | generic | broadcast from rank 0: scalars and rank-1 arrays of real8, integer, logical, character (ticket #10) |
+| `comm_send(x,dest,tag)`, `comm_recv(x,source,tag)`, `comm_sendrecv_replace(buf,dest,stag,source,rtag)` | generic | point-to-point in MPI_COMM_WORLD (one value / a buffer); never called without MPI |
+| `comm_init()`, `comm_finalize()`, `comm_abort(comm,code)`, `comm_split(comm,color,key)`, `mpi_enabled` | | MPI_INIT/FINALIZE/ABORT/COMM_SPLIT and the compile-time flag (ticket #10) |
 | `comm_reduce_mean(x,comm)` | :71 (r8 :181) | sum to rank 0 divided by `comm_size` |
 | `comm_reduce_mean_array(buf,n,comm)` | :196 | same for a complex array of any rank (pass `size`) |
 Users: `observables_mod.F90` (Print_bin_*), `control_mod.F90`, `main.F90`, `qmc_setup_mod.F90`; test `testsuite/Prog.tests/39-comm-mod.F90`.
@@ -255,5 +257,5 @@ Users: `observables_mod.F90` (Print_bin_*), `control_mod.F90`, `main.F90`, `qmc_
 Rule for MPI use (inferred from the comm_mod header and Phase-5 commits 5.1-5.12, e.g. 7eb97370, 58b419b1, 0708cda5; no written rule found in the repo):
 - New communication goes through `comm_mod` with an explicit communicator (`Group_Comm` for the parameter group, `comm_world()` for all ranks), not raw `MPI_*` behind `#ifdef MPI`.
 - If a type/operation is missing, add a specific routine/overload to `comm_mod` (same MPI type and op as the old call, no-op serial branch) and extend test 39.
-- Raw MPI still remains in: generated `read_parameters` (`parse_ham_mod.py:154-213`), model `Ham_Set` info blocks, `QMC_runtime_var_mod.F90` broadcasts, `Fields_mod.F90` (`in/out`), `Operator_mod.F90` (shared-memory fences), `Langevin_HMC_mod.F90`, `Predefined_Hop_mod.F90`, `Set_random_mod.F90`, `main.F90`, `runtime_error_mod.F90` (MPI_ABORT), `mpi_shared_mem_mod_v2.F90`.
+- Since ticket #10 no `MPI_` call, `use mpi` or `#if` on MPI remains in `Prog/`, except the tempering exchange step in `Global_mod.F90` (ticket #11 moves it); ctest `platform-blocks` checks this. HDF5 is the same: all calls are in `Libraries/Modules/io_adapter_mod.F90` (`hdf5_enabled`, observable bins, field configuration, model parameters).
 - Termination always via `Terminate_on_error(code,__FILE__,__LINE__)` (MPI-safe abort); `alf_exit(code)` only where the exit status itself is the message (e.g. 2 for an invalid `ALF_UNSTABLE_THRESHOLD`).

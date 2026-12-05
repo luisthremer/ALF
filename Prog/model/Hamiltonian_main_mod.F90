@@ -201,9 +201,7 @@
         procedure, nopass :: GR_reconstruction => GR_reconstruction_base
         procedure, nopass :: GRT_reconstruction => GRT_reconstruction_base
         procedure, nopass :: Apply_B_HMC => Apply_B_HMC_base
-#ifdef HDF5
         procedure, nopass :: write_parameters_hdf5 => write_parameters_hdf5_base
-#endif
       end type ham_base
       
       class(ham_base), allocatable :: ham
@@ -1051,7 +1049,6 @@
          end Subroutine GRT_reconstruction_base
          
          
-#ifdef HDF5
          subroutine write_parameters_hdf5_base(filename)
            implicit none
            
@@ -1065,7 +1062,6 @@
            write(output_unit,*)
            
          end subroutine write_parameters_hdf5_base
-#endif
 
 
     !--------------------------------------------------------------------

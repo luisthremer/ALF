@@ -159,9 +159,7 @@ def create_read_write_par(filename, parameters, ham_name):
       Subroutine read_parameters()
          use iso_fortran_env, only: error_unit
          use runtime_error_mod, only: Check_finite_parameter, Check_namelist_read
-#ifdef MPI
-         Use mpi
-#endif
+         Use comm_mod, only: comm_rank, comm_size, comm_world_rank, comm_bcast
          Implicit none
 
          !Local variables
@@ -172,23 +170,12 @@ def create_read_write_par(filename, parameters, ham_name):
 
          ##NAMELIST##
 
-#ifdef MPI
-         Integer        :: Isize, Irank, igroup, irank_g, isize_g
-         CALL MPI_COMM_SIZE(MPI_COMM_WORLD,ISIZE,IERR)
-         CALL MPI_COMM_RANK(MPI_COMM_WORLD,IRANK,IERR)
-         call MPI_Comm_rank(Group_Comm, irank_g, ierr)
-         call MPI_Comm_size(Group_Comm, isize_g, ierr)
-         IF (ierr /= 0) THEN
-            WRITE(error_unit,*) 'read_parameters: Error in MPI', ierr
-            Call Terminate_on_error(ERROR_HAMILTONIAN,__FILE__,__LINE__)
-         END IF
-         igroup           = irank/isize_g
-#endif
+         Integer        :: igroup, irank_g
+         irank_g = comm_rank(Group_Comm)
+         igroup  = comm_world_rank()/comm_size(Group_Comm)
 
          ##PARAMETER_DEF##
-#ifdef MPI
          If (Irank_g == 0 ) then
-#endif
 #ifdef TEMPERING
             write(file_para,'(A,I0,A)') "Temp_", igroup, "/parameters"
             write(file_info,'(A,I0,A)') "Temp_", igroup, "/info"
@@ -208,46 +195,26 @@ def create_read_write_par(filename, parameters, ham_name):
             ! Stop on NaN or Inf in a real parameter (KNOWN_ISSUES.md, P2.8 input fuzzing)
             ##CHECK_FINITE##
 
-#ifdef MPI
          Endif
-         !Broadcast parameters to all MPI tasks
-         ##MPI_BCAST##
-#endif
+         !Broadcast parameters to all MPI tasks (no-op without MPI)
+         ##BCAST##
 
       end subroutine read_parameters
 
 
-#ifdef HDF5
       Subroutine write_parameters_hdf5(filename)
-         Use hdf5
-         use alf_hdf5
+         Use io_adapter_mod, only: io_params_open, io_params_namelist, io_params_attr, io_params_close
          Implicit none
 
          Character (len=64), intent(in) :: filename
 
-         Logical            :: link_exists
-         INTEGER(HID_T)     :: file_id, group_id, group_id2
-         INTEGER            :: ierr
-
-         ! Open HDF5 file
-         CALL h5fopen_f (filename, H5F_ACC_RDWR_F, file_id, ierr)
-
-         CALL h5lexists_f(file_id, "parameters", link_exists, ierr)
-         if ( .not. link_exists ) then
-           ! Create parameters-group
-           call h5gcreate_f(file_id, "parameters", group_id, ierr)
-         else
-           ! Open parameters-group
-           call h5gopen_f (file_id, "parameters", group_id, ierr)
-         endif
+         call io_params_open(filename)
 
          ##TEST_ATTRS##
 
-         call h5gclose_f(group_id, ierr)
-         call h5fclose_f(file_id, ierr)
+         call io_params_close()
 
       end Subroutine write_parameters_hdf5
-#endif
 """
 
     f = open(filename, 'w', encoding='UTF-8')
@@ -315,28 +282,16 @@ def create_read_write_par(filename, parameters, ham_name):
                         name = par_name.split('(')[0]
                         f.write('{}   CALL Check_finite_parameter([{}], "{}", "{}")\n'.format(
                             INDENT*' ', name, nlist_name, name))
-        elif '##MPI_BCAST##' in line:
-            fstring = '{}CALL MPI_BCAST({},{:>3},{},0,Group_Comm,ierr)\n'
+        elif '##BCAST##' in line:
+            fstring = '{}call comm_bcast({}, Group_Comm)\n'
             for nlist_name, nlist in parameters.items():
-                names_len = _max_len(nlist)
                 for par_name, par in nlist.items():
-                    s = fstring.format(
-                        INDENT*' ',
-                        par_name.split('(')[0].ljust(names_len),
-                        _get_mpi_len(par['value']),
-                        _get_mpi_dtype(par['value']),
-                        )
-                    f.write(s)
+                    f.write(fstring.format(INDENT*' ', par_name.split('(')[0]))
         elif '##TEST_ATTRS##' in line:
             for nlist_name, nlist in parameters.items():
-                s = """CALL h5lexists_f(group_id, "{}", link_exists, ierr)
-                       if ( .not. link_exists ) then
-                         call h5gcreate_f(group_id, "{}", group_id2, ierr)
-                         call h5gclose_f(group_id2, ierr)
-                       endif\n""".format(nlist_name.lower(), nlist_name.lower())
-                f.write(s)
+                f.write('{}call io_params_namelist("{}")\n'.format(INDENT*' ', nlist_name.lower()))
                 for par_name, par in nlist.items():
-                    s = '{}call test_attribute(group_id, "{}", "{}", {}, ierr)\n'.format(
+                    s = '{}call io_params_attr("{}", "{}", {})\n'.format(
                         INDENT*' ', nlist_name.lower(), par_name.lower(), par_name
                         )
                     f.write(s)
@@ -369,28 +324,3 @@ def _to_value(dtype, value):
 
     raise Exception('"{}" can not be mapped to a type'.format(dtype))
 
-
-def _get_mpi_dtype(parameter):
-    if isinstance(parameter, list):
-        return _get_mpi_dtype(parameter[0])
-    if isinstance(parameter, bool):
-        return 'MPI_LOGICAL  '
-    if isinstance(parameter, float):
-        return 'MPI_REAL8    '
-    # if isinstance(parameter, complex):
-    #     return 'MPI_COMPLEX16'
-    if isinstance(parameter, int):
-        return 'MPI_INTEGER  '
-    if isinstance(parameter, str):
-        return 'MPI_CHARACTER'
-    raise Exception('Error in "_get_mpi_dtype": unrecognized type')
-
-
-def _get_mpi_len(parameter):
-    if isinstance(parameter, list):
-        return _get_mpi_len(parameter[0]) * len(parameter)
-    if isinstance(parameter, (bool, float, complex, int)):
-        return 1
-    if isinstance(parameter, str):
-        return 64
-    raise Exception('Error in "_get_mpi_len": unrecognized type')

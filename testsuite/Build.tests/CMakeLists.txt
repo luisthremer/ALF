@@ -4,3 +4,5 @@ enable_testing()   # without it the tests below are not registered (KNOWN_ISSUES
 add_test(NAME gen-deps-subfolders COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gen_deps_subfolders.py)
 # The main program holds the run, its set-up and clean-up are in qmc_init_mod (ticket luisthremer/ALF#9)
 add_test(NAME main-calls-only COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/main_calls_only.py)
+# Platform switches (MPI, HDF5) live in the library adapters only (ticket luisthremer/ALF#10)
+add_test(NAME platform-blocks COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/platform_blocks.py)

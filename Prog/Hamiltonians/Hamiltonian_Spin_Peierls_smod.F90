@@ -147,9 +147,7 @@
         procedure, nopass :: S0
         procedure, nopass :: Hamiltonian_set_nsigma
         ! procedure, nopass :: ##PROCEDURE_NAME##  ! Some other procedure defined in ham_base
-#ifdef HDF5
         procedure, nopass :: write_parameters_hdf5
-#endif
       end type ham_Spin_Peierls
 
       !#PARAMETERS START# VAR_lattice
@@ -214,23 +212,16 @@
 !--------------------------------------------------------------------
       Subroutine Ham_Set
 
-#if defined (MPI) || defined(TEMPERING)
-          Use mpi
-#endif
+          Use comm_mod, only: comm_rank, comm_size, comm_world_rank
           Implicit none
 
           integer                :: unit_info
           Character (len=64)     :: file_info
 
 
-#ifdef MPI
-          Integer        :: ierr, Isize, Irank, irank_g, isize_g, igroup
-          CALL MPI_COMM_SIZE(MPI_COMM_WORLD,ISIZE,IERR)
-          CALL MPI_COMM_RANK(MPI_COMM_WORLD,IRANK,IERR)
-          call MPI_Comm_rank(Group_Comm, irank_g, ierr)
-          call MPI_Comm_size(Group_Comm, isize_g, ierr)
-          igroup           = irank/isize_g
-#endif
+          Integer        :: irank_g, igroup
+          irank_g = comm_rank(Group_Comm)
+          igroup  = comm_world_rank()/comm_size(Group_Comm)
 
 !         ! From dynamically generated file "Hamiltonian_Spin_Peierls_read_write_parameters.F90"
           call read_parameters()
@@ -250,9 +241,7 @@
 !           ! Setup the trival wave function, in case of a projector approach
 !           if (Projector) Call Ham_Trial()
 
-#ifdef MPI
           If (Irank_g == 0) then
-#endif
              File_info = "info"
 #if defined(TEMPERING)
              write(File_info,'(A,I0,A)') "Temp_",igroup,"/info"
@@ -285,9 +274,7 @@
              Write(unit_info,*) 'Ham_omega0    : ', Ham_omega0
              
              Close(unit_info)
-#ifdef MPI
           Endif
-#endif
 
           Ham_k  =  1.d0/ (2.d0*Ham_Lambda)  !Lambda  =  g^2/2k = 1/2k
           Ham_M  =  Ham_k/(Ham_Omega0**2)    !Omega_0 =  sqrt{k/M}

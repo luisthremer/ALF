@@ -112,8 +112,8 @@ MODULE UDV_State_mod
             PROCEDURE :: setscale => setscale_UDV_state
             PROCEDURE :: getscale => getscale_UDV_state
             PROCEDURE :: testscale => testscale_UDV_state
-#if defined(MPI)
-            PROCEDURE :: MPI_Sendrecv => MPI_Sendrecv_UDV_state
+#if defined(TEMPERING)
+            PROCEDURE :: MPI_Sendrecv => Sendrecv_UDV_state
 #endif
             GENERIC :: ASSIGNMENT(=) => assign
     END TYPE UDV_State
@@ -655,31 +655,29 @@ CONTAINS
 !> @param [out] IERR
  !-------------------------------------------------------------------
 
-#if defined(MPI)
-     SUBROUTINE MPI_Sendrecv_UDV_state(this, dest, sendtag, source, recvtag, STATUS, IERR)
-       Use mpi
+#if defined(TEMPERING)
+     SUBROUTINE Sendrecv_UDV_state(this, dest, sendtag, source, recvtag, STATUS, IERR)
+       Use comm_mod, only: comm_sendrecv_replace
        Implicit None
 
        CLASS(UDV_State), INTENT(INOUT) :: this
        INTEGER, intent(in)  :: dest, sendtag, source, recvtag
-       Integer, intent(out) :: STATUS(MPI_STATUS_SIZE), IERR
+       Integer, intent(out) :: STATUS(:), IERR      ! kept for the caller (Exchange_Step); the status is not needed
        ! Z9: the MPI count is a default integer, so U and V go in blocks of whole columns of at most
        ! MAX_COUNT elements; one block (as before) for ndim <= 32768. The shapes are those of the arrays
        ! (U is ndim x N_part, V is absent in the projector case).
        Integer, parameter :: MAX_COUNT = 2**30
+       STATUS = 0
+       IERR = 0
        Call send_columns(this%U)
        if (allocated(this%V)) Call send_columns(this%V)
 #if !defined(STABLOG)
-       CALL MPI_Sendrecv_replace(this%D, size(this%D), MPI_COMPLEX16, dest, sendtag, &
-            &                source, recvtag, MPI_COMM_WORLD, STATUS, IERR)
+       CALL comm_sendrecv_replace(this%D, dest, sendtag, source, recvtag)
 #else
-       CALL MPI_Sendrecv_replace(this%L, size(this%L), MPI_REAL8, dest, sendtag, &
-            &                source, recvtag, MPI_COMM_WORLD, STATUS, IERR)
+       CALL comm_sendrecv_replace(this%L, dest, sendtag, source, recvtag)
 #endif
-       CALL MPI_Sendrecv_replace(this%det_U, 1, MPI_COMPLEX16, dest, sendtag, &
-            &                source, recvtag, MPI_COMM_WORLD, STATUS, IERR)
-       CALL MPI_Sendrecv_replace(this%det_ok, 1, MPI_LOGICAL, dest, sendtag, &
-            &                source, recvtag, MPI_COMM_WORLD, STATUS, IERR)
+       CALL comm_sendrecv_replace(this%det_U, dest, sendtag, source, recvtag)
+       CALL comm_sendrecv_replace(this%det_ok, dest, sendtag, source, recvtag)
      contains
        subroutine send_columns(A)
          Complex (Kind=Kind(0.d0)), intent(inout), contiguous :: A(:,:)
@@ -687,11 +685,10 @@ CONTAINS
          ncols = int(max(1_int64, int(MAX_COUNT,int64) / int(max(1,size(A,1)),int64)))
          Do j1 = 1, size(A,2), ncols
             ncol_now = min(ncols, size(A,2) - j1 + 1)
-            CALL MPI_Sendrecv_replace(A(1,j1), size(A,1)*ncol_now, MPI_COMPLEX16, dest, sendtag, &
-                 &                source, recvtag, MPI_COMM_WORLD, STATUS, IERR)
+            CALL comm_sendrecv_replace(A(:,j1:j1+ncol_now-1), dest, sendtag, source, recvtag)
          Enddo
        end subroutine send_columns
-     END SUBROUTINE MPI_Sendrecv_UDV_state
+     END SUBROUTINE Sendrecv_UDV_state
 #endif
 
 !--------------------------------------------------------------------

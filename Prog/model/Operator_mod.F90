@@ -41,7 +41,7 @@
 !--------------------------------------------------------------------
 Module Operator_mod
 
-  Use mpi_shared_memory, only: allocate_shared_memory, use_mpi_shm
+  Use mpi_shared_memory, only: allocate_shared_memory, use_mpi_shm, fence_shared_memory
   Use mat_subroutines, only: ZSLGEMM
   Use MyMats, only: DET_C_PHASE, Diag
   Use Fields_mod, only: Fields
@@ -49,9 +49,6 @@ Module Operator_mod
   Use iso_fortran_env, only: error_unit
   Use Natural_Constants, only: Eps_machine, Eps_small
   Use linalg_mod, only: la_zgemm
-#ifdef MPI
-  Use mpi
-#endif
   
   Implicit none
   
@@ -270,9 +267,6 @@ Contains
     Real    (Kind=Kind(0.d0)), parameter :: herm_tol = Eps_machine
     Real    (Kind=Kind(0.d0)) :: herm_dev
     Integer :: N, I, J, np,nz, noderank, arrayshape2d(2), arrayshape(3)
-#ifdef MPI
-    Integer :: ierr
-#endif
     Complex (Kind=Kind(0.d0)) :: Z
     Type  (Fields)   :: nsigma_single
     
@@ -403,9 +397,7 @@ Contains
        Op%N_non_zero = 1
        Op%diag = .true.
     endif
-#ifdef MPI
-    if (use_mpi_shm) call MPI_WIN_FENCE(0, Op%win_U, ierr)
-#endif
+    if (use_mpi_shm) call fence_shared_memory(Op%win_U)
     select case(OP%type)
     case(1)
        if (use_mpi_shm) then
@@ -434,9 +426,7 @@ Contains
              call Op_exp( Op%g*nsigma_single%Phi(1,1),Op,Op%M_exp(:,:, I+2))
              call Op_exp(-Op%g*nsigma_single%Phi(1,1),Op,Op%M_exp(:,:,-I+2))
           endif
-#ifdef MPI
-          if (use_mpi_shm) call MPI_WIN_FENCE(0, Op%win_M_exp, ierr)
-#endif
+          if (use_mpi_shm) call fence_shared_memory(Op%win_M_exp)
        enddo
     case(2)
        if (use_mpi_shm) then
@@ -463,9 +453,7 @@ Contains
              call Op_exp( Op%g*nsigma_single%Phi(1,1),Op,Op%M_exp(:,: ,I+3))
              call Op_exp(-Op%g*nsigma_single%Phi(1,1),Op,Op%M_exp(:,:,-I+3))
           endif
-#ifdef MPI
-          if (use_mpi_shm) call MPI_WIN_FENCE(0, Op%win_M_exp, ierr)
-#endif
+          if (use_mpi_shm) call fence_shared_memory(Op%win_M_exp)
           !call Op_exp(Op%g*Phi_st( I,2),Op,Op%M_exp(:,:,I))
           !call Op_exp(Op%g*Phi_st(-I,2),Op,Op%M_exp(:,:,-I))
        enddo

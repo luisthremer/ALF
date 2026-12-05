@@ -138,9 +138,7 @@
         procedure, nopass :: Alloc_obs
         procedure, nopass :: Obser
         procedure, nopass :: ObserT
-#ifdef HDF5
         procedure, nopass :: write_parameters_hdf5
-#endif
       end type ham_tV
 
       !#PARAMETERS START# VAR_lattice
@@ -199,9 +197,7 @@
 !--------------------------------------------------------------------
       Subroutine Ham_Set
 
-#if defined (MPI) || defined(TEMPERING)
-          Use mpi
-#endif
+          Use comm_mod, only: comm_rank, comm_size, comm_world_rank
           Implicit none
 
           integer                :: nf, unit_info
@@ -212,14 +208,9 @@
           ! Interaction                              -->  Model
           ! Simulation type                          -->  Finite  T or Projection  Symmetrize Trotter.
 
-#ifdef MPI
-          Integer        :: ierr, Isize, Irank, irank_g, isize_g, igroup
-          CALL MPI_COMM_SIZE(MPI_COMM_WORLD,ISIZE,IERR)
-          CALL MPI_COMM_RANK(MPI_COMM_WORLD,IRANK,IERR)
-          call MPI_Comm_rank(Group_Comm, irank_g, ierr)
-          call MPI_Comm_size(Group_Comm, isize_g, ierr)
-          igroup           = irank/isize_g
-#endif
+          Integer        :: irank_g, igroup
+          irank_g = comm_rank(Group_Comm)
+          igroup  = comm_world_rank()/comm_size(Group_Comm)
 
           ! From dynamically generated file "Hamiltonian_tV_read_write_parameters.F90"
           call read_parameters()
@@ -242,9 +233,7 @@
           ! Setup the trival wave function, in case of a projector approach
           if (Projector) Call Ham_Trial()
 
-#ifdef MPI
           If (Irank_g == 0) then
-#endif
              File_info = "info"
 #if defined(TEMPERING)
              write(File_info,'(A,I0,A)') "Temp_",igroup,"/info"
@@ -286,9 +275,7 @@
                enddo
              endif
              Close(unit_info)
-#ifdef MPI
           Endif
-#endif
         end Subroutine Ham_Set
 
 !--------------------------------------------------------------------

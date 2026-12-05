@@ -47,6 +47,7 @@ module Control
 
     use files_mod, only: str_to_upper
     Use MyMats, only: Compare
+    Use comm_mod, only: comm_rank, comm_size, comm_world_rank, mpi_enabled
     use iso_fortran_env, only: output_unit, error_unit
     Implicit none
 
@@ -88,9 +89,7 @@ module Control
     real    (Kind=Kind(0.d0)),  private, save :: Force_max_MALA_global, Force_mean_MALA_global
     real    (Kind=Kind(0.d0)),  private, save :: Force_0_max_MALA_global, Force_0_mean_MALA_global
     Integer, private, save  :: Force_Count_MALA_global
-#ifdef MPI
-    Integer                  ,  private, save :: Ierr, Isize, Irank, irank_g, isize_g, igroup
-#endif
+    Integer                  ,  private, save :: Irank_g, igroup
 
     
     Contains
@@ -120,9 +119,6 @@ module Control
       end subroutine control_read_threshold
 
       subroutine control_init(Group_Comm)
-#ifdef MPI
-        Use mpi
-#endif
         Implicit none
         Integer       , INTENT(IN)               :: Group_Comm
 
@@ -186,13 +182,8 @@ module Control
         Force_0_mean_MALA_global = 0.d0
         Force_Count_MALA_global  = 0
         
-#ifdef MPI
-        CALL MPI_COMM_SIZE(MPI_COMM_WORLD,ISIZE,IERR)
-        CALL MPI_COMM_RANK(MPI_COMM_WORLD,IRANK,IERR)
-        call MPI_Comm_rank(Group_Comm, irank_g, ierr)
-        call MPI_Comm_size(Group_Comm, isize_g, ierr)
-        igroup           = irank/isize_g
-#endif
+        irank_g = comm_rank(Group_Comm)
+        igroup  = comm_world_rank()/comm_size(Group_Comm)
         
         call system_clock(count_CPU_start,count_rate,count_max)
       end subroutine control_init
@@ -370,9 +361,6 @@ module Control
 
 
       Subroutine Control_PrecisionG(A,B,Ndim)
-#ifdef MPI
-        Use mpi
-#endif
         use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC, ERROR_UNSTABLE_MATRIX
         Implicit none
 
@@ -390,16 +378,12 @@ module Control
 #endif
           Open (Unit=50,file=file1, status="unknown", position="append")
           write(50,*)
-#ifdef MPI
-          write(50,*) "Task", Irank_g, "of group", igroup, "reports:"
-#endif
+          if (mpi_enabled) write(50,*) "Task", Irank_g, "of group", igroup, "reports:"
           write(50,*) "Green function A contains NaN or Inf, calculation is being aborted!"
           write(50,*)
           close(50)
           write(error_unit,*)
-#ifdef MPI
-          write(error_unit,*) "Task", Irank_g, "of group", igroup, "reports:"
-#endif
+          if (mpi_enabled) write(error_unit,*) "Task", Irank_g, "of group", igroup, "reports:"
           write(error_unit,*) "Green function A contains NaN or Inf, calculation is being aborted!"
           write(error_unit,*)
           CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
@@ -413,16 +397,12 @@ module Control
 #endif
           Open (Unit=50,file=file1, status="unknown", position="append")
           write(50,*)
-#ifdef MPI
-          write(50,*) "Task", Irank_g, "of group", igroup, "reports:"
-#endif
+          if (mpi_enabled) write(50,*) "Task", Irank_g, "of group", igroup, "reports:"
           write(50,*) "Green function B contains NaN or Inf, calculation is being aborted!"
           write(50,*)
           close(50)
           write(error_unit,*)
-#ifdef MPI
-          write(error_unit,*) "Task", Irank_g, "of group", igroup, "reports:"
-#endif
+          if (mpi_enabled) write(error_unit,*) "Task", Irank_g, "of group", igroup, "reports:"
           write(error_unit,*) "Green function B contains NaN or Inf, calculation is being aborted!"
           write(error_unit,*)
           CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
@@ -438,18 +418,14 @@ module Control
 #endif
           Open (Unit=50,file=file1, status="unknown", position="append")
           write(50,*)
-#ifdef MPI
-          write(50,*) "Task", Irank_g, "of group", igroup, "reports:"
-#endif
+          if (mpi_enabled) write(50,*) "Task", Irank_g, "of group", igroup, "reports:"
           write(50,*) XMAX, " is exceeding the threshold of ", G_thresh, " for G difference!"
           write(50,*) (XmeanG+Xmean)/ncg, " is the average deviation!"
           write(50,*) "This calculation is unstable and therefore aborted!!!"
           write(50,*)
           close(50)
           write(error_unit,*)
-#ifdef MPI
-          write(error_unit,*) "Task", Irank_g, "of group", igroup, "reports:"
-#endif
+          if (mpi_enabled) write(error_unit,*) "Task", Irank_g, "of group", igroup, "reports:"
           write(error_unit,*) XMAX, " is exceeding the threshold of ", G_thresh, " for G difference!"
           write(error_unit,*) (XmeanG+Xmean)/ncg, " is the average deviation!"
           write(error_unit,*) "This calculation is unstable and therefore aborted!!!"
@@ -474,9 +450,6 @@ module Control
 !> info file agree between the host and the device path.
 !--------------------------------------------------------------------
       Subroutine Control_PrecisionG_vals(XMAX, XSUM, NNanA, NNanB, Ndim)
-#ifdef MPI
-        Use mpi
-#endif
         use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC, ERROR_UNSTABLE_MATRIX
         Implicit none
 
@@ -493,17 +466,13 @@ module Control
         if (NNanA > 0 .or. NNanB > 0) then
           Open (Unit=50,file=file1, status="unknown", position="append")
           write(50,*)
-#ifdef MPI
-          write(50,*) "Task", Irank_g, "of group", igroup, "reports:"
-#endif
+          if (mpi_enabled) write(50,*) "Task", Irank_g, "of group", igroup, "reports:"
           if (NNanA > 0) write(50,*) "Green function A contains NaN or Inf, calculation is being aborted!"
           if (NNanA == 0) write(50,*) "Green function B contains NaN or Inf, calculation is being aborted!"
           write(50,*)
           close(50)
           write(error_unit,*)
-#ifdef MPI
-          write(error_unit,*) "Task", Irank_g, "of group", igroup, "reports:"
-#endif
+          if (mpi_enabled) write(error_unit,*) "Task", Irank_g, "of group", igroup, "reports:"
           if (NNanA > 0) write(error_unit,*) "Green function A contains NaN or Inf, calculation is being aborted!"
           if (NNanA == 0) write(error_unit,*) "Green function B contains NaN or Inf, calculation is being aborted!"
           write(error_unit,*)
@@ -515,18 +484,14 @@ module Control
         IF (XMAX  >  G_thresh) then
           Open (Unit=50,file=file1, status="unknown", position="append")
           write(50,*)
-#ifdef MPI
-          write(50,*) "Task", Irank_g, "of group", igroup, "reports:"
-#endif
+          if (mpi_enabled) write(50,*) "Task", Irank_g, "of group", igroup, "reports:"
           write(50,*) XMAX, " is exceeding the threshold of ", G_thresh, " for G difference!"
           write(50,*) (XmeanG+Xmean)/ncg, " is the average deviation!"
           write(50,*) "This calculation is unstable and therefore aborted!!!"
           write(50,*)
           close(50)
           write(error_unit,*)
-#ifdef MPI
-          write(error_unit,*) "Task", Irank_g, "of group", igroup, "reports:"
-#endif
+          if (mpi_enabled) write(error_unit,*) "Task", Irank_g, "of group", igroup, "reports:"
           write(error_unit,*) XMAX, " is exceeding the threshold of ", G_thresh, " for G difference!"
           write(error_unit,*) (XmeanG+Xmean)/ncg, " is the average deviation!"
           write(error_unit,*) "This calculation is unstable and therefore aborted!!!"
@@ -650,17 +615,13 @@ module Control
 #endif
         Open (Unit=50,file=file1, status="unknown", position="append")
         write(50,*)
-#ifdef MPI
-        write(50,*) "Task", Irank_g, "of group", igroup, "reports:"
-#endif
+        if (mpi_enabled) write(50,*) "Task", Irank_g, "of group", igroup, "reports:"
         write(50,*) "Determinant phase is NaN or has |phase| /= 1: ", Z
         write(50,*) "Every Metropolis proposal would be rejected; calculation is being aborted!"
         write(50,*)
         close(50)
         write(error_unit,*)
-#ifdef MPI
-        write(error_unit,*) "Task", Irank_g, "of group", igroup, "reports:"
-#endif
+        if (mpi_enabled) write(error_unit,*) "Task", Irank_g, "of group", igroup, "reports:"
         write(error_unit,*) "Determinant phase is NaN or has |phase| /= 1: ", Z
         write(error_unit,*) "Every Metropolis proposal would be rejected; calculation is being aborted!"
         write(error_unit,*)

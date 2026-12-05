@@ -151,9 +151,7 @@
         procedure, nopass :: Overide_global_tau_sampling_parameters
         procedure, nopass :: Global_move
         procedure, nopass :: Global_MALA_move
-#ifdef HDF5
         procedure, nopass :: write_parameters_hdf5
-#endif
       end type ham_Hubbard
 
       !#PARAMETERS START# VAR_lattice
@@ -215,9 +213,7 @@
 !--------------------------------------------------------------------
       Subroutine Ham_Set
 
-#if defined (MPI) || defined(TEMPERING)
-          Use mpi
-#endif
+          Use comm_mod, only: comm_rank, comm_size, comm_world_rank
           Implicit none
 
           integer                :: nf, unit_info
@@ -230,14 +226,9 @@
           ! Interaction                              -->  Model
           ! Simulation type                          -->  Finite  T or Projection  Symmetrize Trotter.
                   
-#ifdef MPI
-          Integer        :: ierr, Isize, Irank, irank_g, isize_g, igroup
-          CALL MPI_COMM_SIZE(MPI_COMM_WORLD,ISIZE,IERR)
-          CALL MPI_COMM_RANK(MPI_COMM_WORLD,IRANK,IERR)
-          call MPI_Comm_rank(Group_Comm, irank_g, ierr)
-          call MPI_Comm_size(Group_Comm, isize_g, ierr)
-          igroup           = irank/isize_g
-#endif
+          Integer        :: irank_g, igroup
+          irank_g = comm_rank(Group_Comm)
+          igroup  = comm_world_rank()/comm_size(Group_Comm)
 
           ! From dynamically generated file "Hamiltonian_Hubbard_read_write_parameters.F90"
           call read_parameters()
@@ -252,13 +243,9 @@
             CALL Terminate_on_error(ERROR_HAMILTONIAN,__FILE__,__LINE__)
           endif
           If (Mz .and. N_FL == 1) then
-#ifdef MPI
             If (Irank_g == 0) then
-#endif  
                Write(error_unit,*) 'Setting N_FL = 2 since this is mandatory for Mz-Hubbard model'
-#ifdef MPI
             endif 
-#endif
             N_FL = 2
           endif
           If (N_FL == 2 .and. mod(N_SUN,2) /= 0) then
@@ -294,9 +281,7 @@
           !Calc_Fl(nf_calc)=.True.
           !Calc_Fl(nf_reconst)=.False.
 
-#ifdef MPI
           If (Irank_g == 0) then
-#endif
              File_info = "info"
 #if defined(TEMPERING)
              write(File_info,'(A,I0,A)') "Temp_",igroup,"/info"
@@ -350,9 +335,7 @@
                 enddo
              endif
              Close(unit_info)
-#ifdef MPI
           Endif
-#endif
         end Subroutine Ham_Set
 
 !--------------------------------------------------------------------
