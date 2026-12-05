@@ -142,7 +142,7 @@ Public: `get_X/set_X` pairs (:114-153), `set_QMC_runtime_default_var` :167, `rea
 
 ### 1.11 `Libraries/` (archive `Libraries/Modules/modules_90.a`, list in `Libraries/Modules/Makefile`)
 
-Since ticket #6 the sources sit in role folders: `common/` (`runtime_error_mod`, `precdef_mod`, `random_wrap_mod`, `natural_constants_mod`), `parallel/` (`comm_mod`, `mpi_shared_mem_mod_v2`, `check_omp_num_threads_mod`), `io/` (`alf_hdf5_mod`, `files_mod`, `iso8601_datetime_mod`), `lattice/` (`lattices_v3_mod`, `lattices_interface_mod`), `linalg/` (`linalg_mod`, `matrix_mod`, `mymats_mod`, `qrref/`), `accelerate/backends/<technology>/` (vendor files). `Mat_subroutines_mod.F90` is in `Prog/model/`; analysis-only modules and `entanglement_mod` stay in `Libraries/Modules/` for now. Full map: `Libraries/README.md` and the README of each folder. File names below are unchanged.
+Since ticket #6 the sources sit in role folders: `common/` (`runtime_error_mod`, `precdef_mod`, `random_wrap_mod`, `natural_constants_mod`), `parallel/` (`comm_mod`, `mpi_shared_mem_mod_v2`, `check_omp_num_threads_mod`), `io/` (`alf_hdf5_mod`, `files_mod`, `iso8601_datetime_mod`), `lattice/` (`lattices_v3_mod`, `lattices_interface_mod`), `linalg/` (`linalg_mod`, `matrix_mod`, `mymats_mod`, `qrref/`), `accelerate/backends/<technology>/` (vendor files). `Mat_subroutines_mod.F90` is in `Prog/model/`; analysis-only modules moved to `Analysis/`; `entanglement_mod` moved to `Prog/model/predefined_obs/` (ticket #14). Full map: `Libraries/README.md` and the README of each folder. File names below are unchanged.
 | File | Module | Purpose |
 |---|---|---|
 | `comm_mod.F90` | `comm_mod` | MPI-optional communication layer (section 5) |
@@ -159,7 +159,7 @@ Since ticket #6 the sources sit in role folders: `common/` (`runtime_error_mod`,
 | `precdef_mod.F90` | `precdef` | kind params `byte,long,single,double`; `rone, rzero, cone, czero` |
 | `files_mod.F90` | `Files_mod` | `File_i(file,i)`, `File_add(file,file1)`, `str_to_upper(s)` |
 | `alf_hdf5_mod.F90` | `alf_hdf5` | HDF5 helpers: `init_dset`, `append_dat`, `write_latt`, `write_attribute`, `read_attribute`, `test_attribute` |
-| `entanglement_mod.F90` | `entanglement_mod` | Rényi entropy / mutual information over replicas: `Init_Entanglement_replicas(Group_Comm)` :61, `Calc_Renyi_Ent`, `Calc_Mutual_Inf` (header @brief is a stale copy) |
+| `Prog/model/predefined_obs/entanglement_mod.F90` | `entanglement_mod` | Rényi entropy / mutual information over replica pairs, through `comm_mod`: `Init_Entanglement_replicas(Group_Comm)`, `Calc_Renyi_Ent`, `Calc_Mutual_Inf`; 0 without MPI. Test `68-entanglement` |
 | `Analysis/jackknife/errors_mod.F90` | `ERRORS` | jackknife/bin error analysis: `ERRCALC`, `ERRCALCJ`, `COV`, `COV_ERR`, `INTERGRATE(_F)` |
 | `Analysis/maxent/fourier_mod.F90` | `Fourier` | Matsubara ↔ tau transforms (`Matz_tau*`, `Tau_Matz*`, splines) |
 | `Analysis/maxent/maxent_mod.F90`, `maxent_stoch_mod.F90` | `MaxEnt_mod`, `MaxEnt_stoch_mod` | classic and stochastic analytic continuation |

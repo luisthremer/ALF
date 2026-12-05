@@ -31,21 +31,31 @@
  
 Module entanglement_mod
 
-#ifndef MPI
-#warning "You are compiling entanglement without MPI. No Renyi entropy results possible, all other observables still work!"
-#endif
-
 !--------------------------------------------------------------------
 !> @author 
 !> ALF-project
 !
 !> @brief 
-!> This module generates one and two dimensional Bravais lattices.
+!> Entanglement replicas: second Renyi entropy and mutual information of patches of sites, measured on pairs of
+!> replicas (MPI tasks n, n+1 with n even) that exchange their reduced Green's functions.
+!
+!> @details
+!> All communication goes through comm_mod, so the module compiles without MPI. Without MPI the Renyi entropies are 0
+!> (a warning is written once); the mutual information then is 0 as well.
 !
 !--------------------------------------------------------------------
-      ! Used for MPI
+      Use comm_mod, only: comm_rank, comm_size, comm_split, comm_alltoall, comm_allreduce_prod, mpi_enabled
+      Use linalg_mod, only: la_zgemm, la_zgetrf
+      Use iso_fortran_env, only: error_unit
+
+      Implicit none
+
+      ! Communicator of the replica pair of this task, its rank and size (0 until Init_Entanglement_replicas is called)
       INTEGER, save, private :: ENTCOMM, ENT_RANK, ENT_SIZE=0, Norm, group
+      Logical, save, private :: Warned_no_mpi = .false.
       Real (kind=kind(0.d0)), save, private :: weight
+      Private :: comm_rank, comm_size, comm_split, comm_alltoall, comm_allreduce_prod, mpi_enabled, la_zgemm, la_zgetrf, &
+           &     error_unit, Warn_no_mpi
 
       INTERFACE Calc_Renyi_Ent
         !> Interface to Calc_Renyi_Ent function.
@@ -58,26 +68,32 @@ Module entanglement_mod
       Contains
 !========================================================================
 
+        ! Writes the "no MPI" warning once
+        Subroutine Warn_no_mpi()
+          If (.not. Warned_no_mpi) then
+            write(error_unit,*) "Entanglement module compiled without MPI, no Renyi entropy results possible!"
+            Warned_no_mpi = .true.
+          endif
+        End Subroutine Warn_no_mpi
+
+        !> @brief Splits the replicas of Group_Comm into pairs. Does nothing without MPI.
+        !> @param [IN] Group_Comm Integer  communicator of the replicas (tempering group or world)
         Subroutine Init_Entanglement_replicas(Group_Comm)
-#ifdef MPI
-          Use mpi
-#endif
-          Implicit none
           Integer, INTENT(IN)               :: Group_Comm
-#ifdef MPI
-          Integer                           :: ISIZE, IRANK, IERR
+          Integer                           :: ISIZE, IRANK
+
+          If (.not. mpi_enabled) return
           ! Create subgroups of two replicas each
-          CALL MPI_COMM_SIZE(Group_Comm,ISIZE,IERR)
-          CALL MPI_COMM_RANK(Group_Comm,IRANK,IERR)
-          CALL MPI_COMM_SPLIT(Group_Comm, IRANK / 2, IRANK, ENTCOMM, IERR)
-          CALL MPI_COMM_RANK(ENTCOMM,ENT_RANK,IERR)
-          CALL MPI_COMM_SIZE(ENTCOMM,ENT_SIZE,IERR)
+          ISIZE = comm_size(Group_Comm)
+          IRANK = comm_rank(Group_Comm)
+          ENTCOMM = comm_split(Group_Comm, IRANK / 2, IRANK)
+          ENT_RANK = comm_rank(ENTCOMM)
+          ENT_SIZE = comm_size(ENTCOMM)
           Norm=ISIZE/2 ! number of pairs
           norm=2*norm ! but each task of pair contributes
           group=Group_Comm
           weight=dble(ISIZE)/dble(Norm)
-#endif
-          
+
         end Subroutine Init_Entanglement_replicas
           
 !========================================================================
@@ -236,10 +252,6 @@ Module entanglement_mod
 !-------------------------------------------------------------------
 
           Complex (kind=kind(0.d0)) function Calc_Renyi_Ent_indep(GRC,List,Nsites,N_SUN)
-#ifdef MPI
-          Use mpi
-#endif
-          use iso_fortran_env, only: error_unit
   
           Implicit none
           
@@ -247,7 +259,6 @@ Module entanglement_mod
           Integer, INTENT(IN)               :: List(:)
           Integer, INTENT(IN)               :: Nsites, N_SUN
 
-#ifdef MPI
           Complex (kind=kind(0.d0)), Dimension(:,:), Allocatable :: GreenA, GreenA_tmp, IDA
           ! Integer, Dimension(:), Allocatable :: PIVOT
           Complex (kind=kind(0.d0)) :: PRODDET, alpha, beta
@@ -255,8 +266,12 @@ Module entanglement_mod
           Integer         , Dimension(:,:), Allocatable :: List_tmp
           Integer         , Dimension(2)              :: Nsites_tmp,nf_list,N_SUN_tmp
           
-          EXTERNAL ZGEMM
-          EXTERNAL ZGETRF
+
+          If (.not. mpi_enabled) then
+            Calc_Renyi_Ent_indep = 0.0d0
+            Call Warn_no_mpi()
+            return
+          endif
 
           N_FL = size(GRC,3)
           N_FL_half = N_FL/2
@@ -309,16 +324,6 @@ Module entanglement_mod
           Calc_Renyi_Ent_indep=Calc_Renyi_Ent_indep*weight
           ! At this point, each task of the temepering group / world returns the same averaged value of the pairs, including the possible "free"/ unpaired one.
           ! This mechanisms leads to some syncronization, but I (Johannes) am lacking a better way to treat odd number of tasks.
-#else
-          Block
-          Logical, save :: First_call = .True.
-          Calc_Renyi_Ent_indep=0.0d0
-          if (First_call) then
-            write(error_unit,*) "Entanglement module compiled without MPI, no Renyi entropy results possible!"
-            First_call = .false.
-          endif
-          End Block
-#endif
               
           End function Calc_Renyi_Ent_indep
 
@@ -350,10 +355,6 @@ Module entanglement_mod
 !-------------------------------------------------------------------        
         
         Complex (kind=kind(0.d0)) function Calc_Renyi_Ent_gen_fl(GRC,List,Nsites,N_SUN)
-#ifdef MPI
-          Use mpi
-#endif
-          use iso_fortran_env, only: error_unit
 
           Implicit none
           
@@ -362,7 +363,6 @@ Module entanglement_mod
           Integer, INTENT(IN) :: List(:,:)
           Integer, INTENT(IN)               :: Nsites(:), N_SUN(:) ! new
 
-#ifdef MPI
           Complex (kind=kind(0.d0)), Dimension(:,:), Allocatable :: GreenA, GreenA_tmp, IDA
           ! Integer, Dimension(:), Allocatable :: PIVOT
           Complex (kind=kind(0.d0)) :: PRODDET, alpha, beta
@@ -370,9 +370,13 @@ Module entanglement_mod
           Integer         , Dimension(:), Allocatable :: SortedFlavors ! new
           Integer         , Dimension(:,:), Allocatable :: List_tmp
           Integer         , Dimension(2)              :: Nsites_tmp,nf_list,N_SUN_tmp
-          EXTERNAL ZGEMM
-          EXTERNAL ZGETRF
           
+          If (.not. mpi_enabled) then
+            Calc_Renyi_Ent_gen_fl = 0.0d0
+            Call Warn_no_mpi()
+            return
+          endif
+
           N_FL = size(GRC,3)
 
           Allocate(SortedFlavors(N_FL)) ! new
@@ -445,16 +449,6 @@ Module entanglement_mod
           Calc_Renyi_Ent_gen_fl=Calc_Renyi_Ent_gen_fl*weight
           ! At this point, each task of the temepering group / world returns the same averaged value of the pairs, including the possible "free"/ unpaired one.
           ! This mechanisms leads to some syncronization, but I (Johannes) am lacking a better way to treat odd number of tasks.
-#else
-          Block
-          Logical, save :: First_call = .True.
-          Calc_Renyi_Ent_gen_fl=0.0d0
-          if (First_call) then
-            write(error_unit,*) "Entanglement module compiled without MPI, no Renyi entropy results possible!"
-            First_call = .false.
-          endif
-          End Block
-#endif
             
         End function Calc_Renyi_Ent_gen_fl
 
@@ -484,10 +478,6 @@ Module entanglement_mod
 !-------------------------------------------------------------------   
 
         Complex (kind=kind(0.d0)) function Calc_Renyi_Ent_gen_all(GRC,List,Nsites)
-#ifdef MPI
-          Use mpi
-#endif
-          use iso_fortran_env, only: error_unit
 
           Implicit none
           
@@ -495,7 +485,6 @@ Module entanglement_mod
           Integer, Dimension(:,:,:), INTENT(IN) :: List
           Integer, INTENT(IN)               :: Nsites(:,:)
 
-#ifdef MPI
           Complex (kind=kind(0.d0)), Dimension(:,:), Allocatable :: GreenA, GreenA_tmp, IDA
           ! Integer, Dimension(:), Allocatable :: PIVOT
           Complex (kind=kind(0.d0)) :: PRODDET, alpha, beta
@@ -504,9 +493,13 @@ Module entanglement_mod
           Integer         , Dimension(:), Allocatable :: SortedFlavors,N_SUN_fl
           Integer         , Dimension(:,:), Allocatable :: List_tmp, eff_ind, eff_ind_inv
           Integer         , Dimension(2)              :: Nsites_tmp,nf_list,N_SUN_tmp
-          EXTERNAL ZGEMM
-          EXTERNAL ZGETRF
           
+          If (.not. mpi_enabled) then
+            Calc_Renyi_Ent_gen_all = 0.0d0
+            Call Warn_no_mpi()
+            return
+          endif
+
           N_FL = size(GRC,3)
           num_nc = size(List,3)
           Allocate(SortedFlavors(num_nc*N_FL),N_SUN_fl(num_nc*N_FL),eff_ind(N_FL,num_nc),eff_ind_inv(2,N_FL*num_nc))
@@ -598,27 +591,13 @@ Module entanglement_mod
 
           ! At this point, each task of the temepering group / world returns the same averaged value of the pairs, including the possible "free"/ unpaired one.
           ! This mechanisms leads to some syncronization, but I (Johannes) am lacking a better way to treat odd number of tasks.
-#else
-          Block
-          Logical, save :: First_call = .True.
-          Calc_Renyi_Ent_gen_all=0.0d0
-          if (First_call) then
-            write(error_unit,*) "Entanglement module compiled without MPI, no Renyi entropy results possible!"
-            First_call = .false.
-          endif
-          End Block
-#endif
 
             
         End function Calc_Renyi_Ent_gen_all
        
        
-#ifdef MPI
-! The following two helper function cannot do meaningfull calculatios without MPI.
-! Hence they are only declared and defined when MPI is present.
-! They are designed as helper functions within this module and won't be called here if MPI isn't defined
-! However, they are currently still public such that a user may call them directly,
-! with the neccessary MPI protection clauses.
+! The following two helper functions are only called when the replica pair exists (MPI with an even number of tasks).
+! They are public such that a user may call them directly.
 
 
 !--------------------------------------------------------------------
@@ -665,18 +644,17 @@ Module entanglement_mod
 !> \endverbatim
 !-------------------------------------------------------------------   
         Complex (kind=kind(0.d0)) function Calc_Renyi_Ent_pair(GRC,List,Nsites,nf_list,N_SUN,GreenA, GreenA_tmp, IDA)
-          Use mpi
 
           Implicit none
           
           Complex (kind=kind(0.d0)), INTENT(IN)      :: GRC(:,:,:)
           Integer, Dimension(:,:), INTENT(IN) :: List ! new
           Integer, INTENT(IN)               :: Nsites(2), N_SUN(2),nf_list(2) ! new
-          Complex (kind=kind(0.d0)), INTENT(OUT), Dimension(:,:) :: GreenA, GreenA_tmp, IDA
+          Complex (kind=kind(0.d0)), INTENT(OUT), Dimension(:,:), contiguous :: GreenA, GreenA_tmp, IDA
 
           Integer, Dimension(:), Allocatable :: PIVOT
           Complex (kind=kind(0.d0)) :: DET, PRODDET, alpha, beta
-          Integer          :: I, J, IERR, INFO, dim, dim_eff, nf_eff, dim_sq
+          Integer          :: I, J, INFO, dim, dim_eff, nf_eff, dim_sq
 
 
           Calc_Renyi_Ent_pair=CMPLX(1.d0,0.d0,kind(0.d0))
@@ -706,7 +684,7 @@ Module entanglement_mod
           ! This exchange the last Nsites columns of GreenA_c_tmp between the two replicas
           ! such that GreenA contains the reduced Green's function for two replicas
           ! and a fixed spin sector.
-          CALL MPI_ALLTOALL(GreenA_tmp, dim_sq, MPI_COMPLEX16, GreenA, dim_sq, MPI_COMPLEX16, ENTCOMM, IERR)
+          CALL comm_alltoall(GreenA_tmp, GreenA, dim_sq, ENTCOMM)
 
           ! Compute Identity - GreenA(replica=1) - GreenA(replica=2) + 2 GreenA(replica=1) * GreenA(replica=2)
           dim_eff = Nsites(1+ENT_RANK)
@@ -714,8 +692,8 @@ Module entanglement_mod
           DO I = 1, dim_eff
               IDA(I,I) = IDA(I,I) + CMPLX(1.d0,0.d0,kind(0.d0))
           END DO
-          CALL ZGEMM('n', 'n', dim_eff, dim_eff, dim_eff, alpha, GreenA(1, 1), &
-              & dim, GreenA(1, dim+1), dim, beta, IDA, dim)
+          CALL la_zgemm('n', 'n', dim_eff, dim_eff, dim_eff, alpha, GreenA, &
+              & dim, GreenA(:, dim+1:), dim, beta, IDA, dim)
           ! Compute determinant
           SELECT CASE(dim_eff)
           CASE (1)
@@ -724,7 +702,7 @@ Module entanglement_mod
             DET = IDA(1,1) * IDA(2,2) - IDA(1,2) * IDA(2,1)
           CASE DEFAULT
             Allocate(PIVOT(dim_eff))
-            CALL ZGETRF(dim_eff, dim_eff, IDA, dim, PIVOT, INFO)
+            CALL la_zgetrf(dim_eff, dim_eff, IDA, dim, PIVOT, INFO)
             DET = cmplx(1.D0,0.D0,KIND(0.D0))
             DO I = 1, dim_eff
                 IF (PIVOT(I).NE.I) THEN
@@ -737,7 +715,7 @@ Module entanglement_mod
           END SELECT
           DET=DET**N_SUN(1+ENT_RANK)
           ! Compute the product of determinants for up and down spin sectors.
-          CALL MPI_ALLREDUCE(DET, PRODDET, 1, MPI_COMPLEX16, MPI_PROD, ENTCOMM, IERR)
+          CALL comm_allreduce_prod(DET, PRODDET, ENTCOMM)
           ! Now each thread contains in PRODDET the full determinant, as obtained by
           ! a pair of replicas.
           Calc_Renyi_Ent_pair = Calc_Renyi_Ent_pair * PRODDET
@@ -787,18 +765,17 @@ Module entanglement_mod
 !> \endverbatim
 !-------------------------------------------------------------------   
         Complex (Kind=8) function Calc_Renyi_Ent_single(GRC,List,Nsites,nf_eff,N_SUN,GreenA, GreenA_tmp, IDA)
-          Use mpi
           
           Implicit none
           
           Complex (kind=kind(0.d0)), INTENT(IN)      :: GRC(:,:,:)
           Integer, Dimension(:), INTENT(IN) :: List ! new
           Integer, INTENT(IN)               :: Nsites, N_SUN,nf_eff ! new
-          Complex (kind=kind(0.d0)), INTENT(OUT), Dimension(:,:) :: GreenA, GreenA_tmp, IDA
+          Complex (kind=kind(0.d0)), INTENT(OUT), Dimension(:,:), contiguous :: GreenA, GreenA_tmp, IDA
 
           Integer, Dimension(:), Allocatable :: PIVOT
           Complex (kind=kind(0.d0)) :: DET, PRODDET, alpha, beta
-          Integer          :: I, J, IERR, INFO, dim, dim_eff, dim_sq
+          Integer          :: I, J, INFO, dim, dim_eff, dim_sq
 
           Calc_Renyi_Ent_single=CMPLX(1.d0,0.d0,kind(0.d0))
           alpha=CMPLX(2.d0,0.d0,kind(0.d0))
@@ -819,7 +796,7 @@ Module entanglement_mod
           ! This exchange the last Nsites columns of GreenA_c_tmp between the two replicas
           ! such that GreenA contains the reduced Green's function for two replicas
           ! and a fixed spin sector.
-          CALL MPI_ALLTOALL(GreenA_tmp, dim_sq, MPI_COMPLEX16, GreenA, dim_sq, MPI_COMPLEX16, ENTCOMM, IERR)
+          CALL comm_alltoall(GreenA_tmp, GreenA, dim_sq, ENTCOMM)
           
           DET = cmplx(1.D0,0.D0,KIND(0.D0))
           if(ENT_RANK==0) then
@@ -829,8 +806,8 @@ Module entanglement_mod
             DO I = 1, dim_eff
                 IDA(I,I) = IDA(I,I) + CMPLX(1.d0,0.d0,kind(0.d0))
             END DO
-            CALL ZGEMM('n', 'n', dim_eff, dim_eff, dim_eff, alpha, GreenA(1, 1), &
-                & dim, GreenA(1, dim+1), dim, beta, IDA, dim)
+            CALL la_zgemm('n', 'n', dim_eff, dim_eff, dim_eff, alpha, GreenA, &
+                & dim, GreenA(:, dim+1:), dim, beta, IDA, dim)
             ! Compute determinant
             SELECT CASE(dim_eff)
             CASE (1)
@@ -839,7 +816,7 @@ Module entanglement_mod
               DET = IDA(1,1) * IDA(2,2) - IDA(1,2) * IDA(2,1)
             CASE DEFAULT
               Allocate(PIVOT(dim_eff))
-              CALL ZGETRF(dim_eff, dim_eff, IDA, dim, PIVOT, INFO)
+              CALL la_zgetrf(dim_eff, dim_eff, IDA, dim, PIVOT, INFO)
               DO I = 1, dim_eff
                   IF (PIVOT(I).NE.I) THEN
                     DET = -DET * IDA(I,I)
@@ -853,12 +830,11 @@ Module entanglement_mod
           endif
           
           ! Compute the product of determinants for up and down spin sectors.
-          CALL MPI_ALLREDUCE(DET, PRODDET, 1, MPI_COMPLEX16, MPI_PROD, ENTCOMM, IERR)
+          CALL comm_allreduce_prod(DET, PRODDET, ENTCOMM)
           ! Now each thread contains in PRODDET the full determinant, as obtained by
           ! a pair of replicas.
           Calc_Renyi_Ent_single = Calc_Renyi_Ent_single * PRODDET
         end function Calc_Renyi_Ent_single
-#endif
         
       end Module entanglement_mod
       
