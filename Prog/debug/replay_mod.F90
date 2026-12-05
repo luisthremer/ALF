@@ -45,8 +45,8 @@
 !> replay: the next line of that file is read; r becomes -huge (accept) or +huge (reject), so the caller takes the recorded
 !>         decision; "site forced own weight" goes to replay_check[_<rank>].txt (own = -1, weight = -1 for Replay_force).
 !>         A different site or the end of the file stops the run (decisions out of sync).
-!> The random numbers are drawn as without replay, so the stream stays aligned.  Sites: 1 local update (Upgrade2,
-!> Upgrade_lowrank, device site_update and vertex blocks), 2 sequential MALA, 3 global tau MALA, 4 tempering exchange,
+!> The random numbers are drawn as without replay, so the stream stays aligned.  Sites: 1 local update (Upgrade2, every
+!> variant of the slot local_update; device site_update and vertex blocks), 2 sequential MALA, 3 global tau MALA, 4 tempering exchange,
 !> 5 global move, 6 HMC / global MALA.
 module replay_mod
    implicit none

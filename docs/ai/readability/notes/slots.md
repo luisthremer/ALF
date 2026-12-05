@@ -54,3 +54,19 @@ A null slot pointer = segfault: that is the symptom of a missing registration.
 - S4: `testsuite/Accel.tests/accel_startup.py` GPU_CASES `propagate-*`, CPU_CASES `cpu-propagate-default`, `cpu-no-offload-variant`.
 - The GPU INFO box gains one line per slot (`propagate_slice = openmp_offload (untuned default)`): the info files of S1 differ
   by that line only.
+
+## Second slot: local_update (ticket #22)
+- Key `Sequential_scheme` (unchanged acceleration file). Four operations chosen together (`slot_local_update_mod`):
+  `Local_wrap` (Op_V wrap of one vertex, N_Type 1/2, up/down), `Local_ratio`, `Local_accept`, `Local_flush` (FLUSH_NOW,
+  SLICE_BEGIN/END, SWEEP_END). The decision (ratio -> weight -> ranf_wrap -> Replay_decision -> phase -> accept) exists once,
+  in Upgrade2; a variant never draws a random number.
+- `explicit_g = .true.`: G must be the explicit Green function for this vertex (global tau, MALA, PlaceGR, Langevin): a
+  pending variant flushes and takes the standard update. Upgrade2's optional `explicit_g` defaults to .true.
+- Host variants: standard (`Upgrade_*_host` in upgrade_mod), delayed / submatrix / auto (`Lowrank_*_slot`, one set of
+  operations, Lowrank_init picks the scheme). All offered in `Lowrank_declare_settings`, which calls `Local_update_declare`
+  early (its `N_delay` setting needs the variants declared). A test without Setup_accel:
+  `call Lowrank_declare_settings(); call Local_update_pick('standard')` (36-lowrank-unit, exact-fixed-config).
+- S3: `36-lowrank-unit slot` (ctest slot-local-update): delayed/submatrix/auto (N_delay 1, 3, 1000) against standard
+  through the slot, 7 vertex cases, up and down; control row (one N_Type 1 wrap in the wrong direction) must differ.
+  Note for controls: the N_Type 2 wrap is the identity for diagonal vertices, so it is NOT a valid control.
+- Device variants: #23, see .readability-notes/slot-update.md.

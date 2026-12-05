@@ -36,7 +36,7 @@
 !> Debug trace of the Metropolis decisions of the sequential local update.
 !> @details
 !> The module is compiled in every build, but Trace_update_write is only called from
-!> Upgrade2 (mode "Final") and Upgrade_lowrank under #ifdef ALF_TRACE_UPDATES, so the default
+!> Upgrade2 (mode "Final", every variant of the slot local_update) under #ifdef ALF_TRACE_UPDATES, so the default
 !> build is unchanged. With the macro, two runs that differ only in Sequential_scheme can be
 !> compared decision by decision (diff of the two trace files).
 !> Each call appends one line to trace_updates.txt in the working directory:

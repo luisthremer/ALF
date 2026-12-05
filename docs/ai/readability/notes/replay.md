@@ -13,7 +13,7 @@ Branch `cm/dev/readability-16`. Code: `Prog/replay_mod.F90` (new), harness `test
   (reject). Off: one integer test per decision; S1 bitwise identical (checked on Start, GPU=host active/disabled and GPU=none).
 - Device-side decisions (vertex blocks, `gpu_vxblock_mod`, weight only on the device): `Replay_force(site, vrw(5,v))` right after
   the draw replaces the uploaded random number; works unchanged for the native CUDA/SYCL block kernels (they compare against vrw(5,v)).
-- Sites (code in the record): 1 local update (Upgrade2, Upgrade_lowrank, gpu_update_mod site_update, vertex blocks), 2 sequential
+- Sites (code in the record): 1 local update (Upgrade2 for every variant of the slot local_update, gpu_update_mod site_update, vertex blocks), 2 sequential
   MALA, 3 global-tau MALA (Wrapgr_mod), 4 tempering exchange, 5 global move (Global_mod), 6 HMC / global MALA (Langevin_HMC_mod).
   A different site or end of file in replay = "decisions out of sync": the run stops.
 - **A new slot variant that takes or moves a decision must call `Replay_decision`/`Replay_force` at the same point in the

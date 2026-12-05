@@ -27,6 +27,8 @@ Program Exact_fixed_config
   Use wrapul_mod, only: WRAPUL
   Use cgr1_mod, only: CGR
   Use upgrade_mod, only: Upgrade2
+  Use Lowrank_update_mod, only: Lowrank_declare_settings
+  Use accelerate_mod, only: Local_update_pick
   Use iso_fortran_env, only: error_unit
   Implicit none
 
@@ -58,6 +60,8 @@ Program Exact_fixed_config
      Tm(i, j) = cmplx(-tt, 0.d0, dp); Tm(j, i) = cmplx(-tt, 0.d0, dp)
   Enddo
   Call Fields_init(1.d0)            ! first: Op_set tabulates exp(g phi) with the phi values of Fields_init
+  Call Lowrank_declare_settings()   ! the variants of the slot local_update (no Setup_accel here); Upgrade2 runs standard
+  Call Local_update_pick('standard')
   Allocate(Op_T(1, 1), Op_Vin(NS, 1))
   Call Op_make(Op_T(1, 1), NS)
   Do i = 1, NS

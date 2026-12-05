@@ -30,10 +30,33 @@
 !       to the ALF project or to mark your material in a reasonable way as different from the original version.
 
 
+
+!--------------------------------------------------------------------
+!> @author
+!> ALF-project
+!
+!> @brief
+!> The local update of one vertex: Upgrade2 is the Metropolis step (the algorithm, written once); the hardware side
+!> (ratio, accept, the wraps of a vertex) goes through the slot local_update (acceleration key Sequential_scheme).
+!> This module also holds the host variant "standard" of that slot (Upgrade_*_host: Upgrade2's former ratio and rank-r
+!> update code).
+!> @details
+!> Upgrade2: ratio = Local_ratio, the weight of the mode (Final / Intermediate), one random number, the replay hook,
+!> the decision, the phase, Local_accept. Every variant of the slot (standard, delayed, submatrix, later the device
+!> ones) shares this control flow; a variant only computes the ratio and applies the accepted update.
+!--------------------------------------------------------------------
 module upgrade_mod
   Use linalg_mod, only: la_zgemm, la_zgemv, la_zgeru, la_zscal, la_zcopy, la_zlaset
    use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
+   use accelerate_mod, only: Local_ratio, Local_accept
    implicit none
+   private
+   public :: Upgrade2
+   public :: Upgrade_wrap_host, Upgrade_ratio_host, Upgrade_accept_host, Upgrade_flush_host
+
+   !> Delta(m, nf_eff) = exp(Z1 E_m) - 1 of the last Upgrade_ratio_host, used by Upgrade_accept_host
+   Complex (Kind=Kind(0.d0)), allocatable :: std_Delta(:,:)
+
    contains
 
 !--------------------------------------------------------------------
@@ -101,18 +124,22 @@ module upgrade_mod
 !> \endverbatim
 !>  *  The phase is defeined as  \f$ e^{i \phi'}  = \frac{W(C')}{| W(C')|} \f$  where \f$ W(C') \f$ is the full fermion weight
 !>  *  The weight reads \f$ W(C)  =   \left[ \left( \prod_{n,\tau}  \exp \left[ g(n,\tau) \alpha(n,\tau) \phi(\sigma(n,\tau)) \right] \right) \det(M(C))\right]^{N_{SUN}} \prod_{n,\tau }\gamma(\sigma(n,\tau)) \f$
+!> @param [in] explicit_g
+!>  Logical, optional (default .true.)
+!> \verbatim
+!>  .false. only in the sequential vertex loop: the variant of the slot may keep the update pending (delayed,
+!>  submatrix). .true.: G stays the explicit Green function (global tau moves, MALA vertices, tests).
+!> \endverbatim
 !--------------------------------------------------------------------
 
-      Subroutine Upgrade2(GR,N_op,NT,PHASE,Hs_new, Prev_Ratiotot, S0_ratio, T0_proposal_ratio, toggle,  mode)
+      Subroutine Upgrade2(GR,N_op,NT,PHASE,Hs_new, Prev_Ratiotot, S0_ratio, T0_proposal_ratio, toggle,  mode, explicit_g)
 !--------------------------------------------------------------------
 
-        Use Hamiltonian_main, only: ham, Ndim, N_FL, N_FL_eff, N_SUN, Op_V, nsigma, Calc_Fl_map, reconstruction_needed
+        Use Hamiltonian_main, only: Ndim, N_FL
         Use Random_wrap, only: ranf_wrap
         Use Control, only: Control_upgrade, Control_upgrade_eff
-        Use Fields_mod, only: Fields
-        Use MyMats, only: Det
         Use files_mod, only: str_to_upper
-        use iso_fortran_env, only: output_unit, error_unit
+        use iso_fortran_env, only: error_unit
 #ifdef ALF_TRACE_UPDATES
         Use Trace_updates_mod, only: Trace_update_write
 #endif
@@ -127,38 +154,127 @@ module upgrade_mod
         Real    (Kind=Kind(0.d0)), INTENT(IN)    :: S0_ratio, T0_proposal_ratio
         Character (Len=64)       , INTENT(IN)    :: Mode
         Logical                  , INTENT(INOUT) :: toggle
+        Logical, optional        , INTENT(IN)    :: explicit_g
 
-
-
-        ! Local ::
-        Type   (Fields)   ::  nsigma_new
-        Complex (Kind=Kind(0.d0)) :: Ratio(N_FL), Ratiotot, Z1
-        Integer ::  n,m,nf, nf_eff, i, Op_dim, op_dim_nf
-        Complex (Kind=Kind(0.d0)) :: Z, D_Mat, myexp, s1, s2
-
+        Complex (Kind=Kind(0.d0)) :: Ratiotot, hs(1), prev(1), ratio(1)
         Real    (Kind=Kind(0.d0)) :: Weight, ranf_val
-        Complex (Kind=Kind(0.d0)) :: alpha, beta, g_loc
-        Complex (Kind=Kind(0.d0)), Dimension(:, :), Allocatable :: Mat, Delta
-        Complex (Kind=Kind(0.d0)), Dimension(:, :), Allocatable :: u, v
-        Complex (Kind=Kind(0.d0)), Dimension(:, :), Allocatable :: y_v, xp_v
-        Complex (Kind=Kind(0.d0)), Dimension(:, :), Allocatable :: x_v
-        Complex (Kind=Kind(0.D0)), Dimension(:, :), Allocatable :: Zarr, grarr
-        Complex (Kind=Kind(0.D0)), Dimension(:), Allocatable :: sxv, syu
+        Logical :: expl, acc(1)
 
         toggle = .false.
-        ! if ( abs(OP_V(n_op,1)%g) < 1.D-12 )   return
+        expl = .true.
+        if (present(explicit_g)) expl = explicit_g
+        hs(1) = Hs_new
+
+        ! Compute the ratio (the variant of the slot; a walker group of one)
+        ! ratio(1) = W(C')/W(C) * Prev_Ratiotot (the product with Prev_Ratiotot inside the variant: KNOWN_ISSUES T22-1)
+        prev(1) = Prev_Ratiotot
+        Call Local_ratio(GR, Ndim, N_FL, 1, N_op, NT, hs, prev, ratio, expl)
+        Ratiotot = ratio(1)
+
+        If      ( str_to_upper(mode) == "FINAL"       ) Then
+           Weight = S0_ratio * T0_proposal_ratio * abs(  real(Phase * Ratiotot, kind=Kind(0.d0))/real(Phase,kind=Kind(0.d0)) )
+        elseif  ( str_to_upper(mode) == "INTERMEDIATE" ) Then
+           Weight = 1.5D0
+           Prev_Ratiotot = Ratiotot
+        else
+           Write(error_unit,*) 'Error in upgrade2'
+           CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+        endif
+
+        toggle = .false.
+        ranf_val = ranf_wrap()
+        if (replay_mode /= 0) call Replay_decision(REPLAY_LOCAL, Weight, ranf_val)
+        if ( Weight > ranf_val )  Then
+           toggle = .true.
+           If ( str_to_upper(mode) == "FINAL"  )  Phase = Phase * Ratiotot/sqrt(Ratiotot*conjg(Ratiotot))
+           ! Update G and flip the field (the variant of the slot)
+           acc(1) = .true.
+           Call Local_accept(GR, Ndim, N_FL, 1, N_op, NT, hs, acc, expl)
+        endif
+
+#ifdef ALF_TRACE_UPDATES
+        If ( str_to_upper(mode) == "FINAL" )  Call Trace_update_write(nt, n_op, Ratiotot, Weight, ranf_val, toggle)
+#endif
+        If ( str_to_upper(mode) == "FINAL" )  then
+           Call Control_upgrade(toggle)
+           Call Control_upgrade_eff(toggle)
+        endif
+
+      End Subroutine Upgrade2
+
+!--------------------------------------------------------------------
+!> @brief
+!> Host variant "standard" of the slot local_update, operation wrap: Op_Wrapup (dir = +1) / Op_Wrapdo (dir = -1)
+!> with N_Type wkind of vertex n_op at slice nt, every computed flavour, field(1). A walker group of one.
+!--------------------------------------------------------------------
+      Subroutine Upgrade_wrap_host(G, n, nfl, nw, n_op, nt, field, wkind, dir, explicit_g)
+        Use Hamiltonian_main, only: N_FL_eff, Calc_Fl_map, Op_V
+        Use Operator_mod, only: Op_Wrapup, Op_Wrapdo
+        Implicit none
+        Integer, intent(in) :: n, nfl, nw, n_op, nt, wkind, dir
+        Complex (Kind=Kind(0.d0)), intent(inout) :: G(n, n, nfl, nw)
+        Complex (Kind=Kind(0.d0)), intent(in) :: field(nw)
+        Logical, intent(in) :: explicit_g
+        Integer :: nf, nf_eff
+        if (nw /= 1) call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)   ! walker groups: ticket #31
+        do nf_eff = 1, N_FL_eff
+           nf = Calc_Fl_map(nf_eff)
+           if (dir > 0) then
+              Call Op_Wrapup(G(:,:,nf,1), Op_V(n_op,nf), field(1), n, wkind, nt)
+           else
+              Call Op_Wrapdo(G(:,:,nf,1), Op_V(n_op,nf), field(1), n, wkind, nt)
+           endif
+        enddo
+      end Subroutine Upgrade_wrap_host
+
+!--------------------------------------------------------------------
+!> @brief
+!> Host variant "standard", operation ratio: the fermion weight ratio of the proposal nsigma%f(n_op,nt) -> hs_new(1)
+!> from the r x r block G(P,P) (r = N_non_zero) of every computed flavour, N_SUN power and Gama ratio included, times
+!> prev(1) (in Std_ratio, next to the Gama factor, as in the former Upgrade2: same bits under -ffast-math). Keeps Delta = exp(Z1 E) - 1 for Upgrade_accept_host.
+!--------------------------------------------------------------------
+      Subroutine Upgrade_ratio_host(G, n, nfl, nw, n_op, nt, hs_new, prev, ratio, explicit_g)
+        Implicit none
+        Integer, intent(in) :: n, nfl, nw, n_op, nt
+        Complex (Kind=Kind(0.d0)), intent(inout) :: G(n, n, nfl, nw)
+        Complex (Kind=Kind(0.d0)), intent(in) :: hs_new(nw), prev(nw)
+        Complex (Kind=Kind(0.d0)), intent(out) :: ratio(nw)
+        Logical, intent(in) :: explicit_g
+        if (nw /= 1) call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)   ! walker groups: ticket #31
+        call Std_ratio(G(:,:,:,1), n_op, nt, hs_new(1), prev(1), ratio(1))
+      end Subroutine Upgrade_ratio_host
+
+!> Upgrade2's former ratio code on one walker's G (GR(Ndim,Ndim,N_FL)).
+      Subroutine Std_ratio(GR, n_op, nt, Hs_new, Prev_Ratiotot, Ratiotot)
+        Use Hamiltonian_main, only: ham, Ndim, N_FL, N_FL_eff, N_SUN, Op_V, nsigma, Calc_Fl_map, reconstruction_needed
+        Use Fields_mod, only: Fields
+        Use MyMats, only: Det
+        Implicit none
+        Complex (Kind=Kind(0.d0)), INTENT(IN)  :: GR(Ndim,Ndim, N_FL)
+        Integer                  , INTENT(IN)  :: N_op, Nt
+        Complex (Kind=Kind(0.d0)), INTENT(IN)  :: Hs_new, Prev_Ratiotot
+        Complex (Kind=Kind(0.d0)), INTENT(OUT) :: Ratiotot
+
+        Type   (Fields)   ::  nsigma_new
+        Complex (Kind=Kind(0.d0)) :: Ratio_fl(N_FL), Z1
+        Integer ::  i, m, nf, nf_eff, Op_dim, op_dim_nf
+        Complex (Kind=Kind(0.d0)) :: Z, D_Mat, myexp, s1, s2, g_loc
+        Complex (Kind=Kind(0.d0)), Dimension(:, :), Allocatable :: Mat
 
         Call nsigma_new%make(1,1)
-        
+
         op_dim=Op_V(n_op,Calc_FL_map(1))%N_non_zero
         Do nf_eff = 2,N_FL_eff
            nf=Calc_Fl_map(nf_eff)
            if (op_dim<Op_V(n_op,nf)%N_non_zero) op_dim=Op_V(n_op,nf)%N_non_zero
         Enddo
-        
+
         if (op_dim > 0) then
-           Allocate ( Mat(Op_dim,Op_Dim), Delta(Op_dim,N_FL_eff), u(Ndim,Op_dim), v(Ndim,Op_dim) )
-           Allocate ( y_v(Ndim,Op_dim), xp_v(Ndim,Op_dim), x_v(Ndim,Op_dim) )
+           Allocate ( Mat(Op_dim,Op_Dim) )
+           if (allocated(std_Delta)) then
+              if (size(std_Delta,1) < op_dim .or. size(std_Delta,2) < N_FL_eff) deallocate(std_Delta)
+           endif
+           if (.not. allocated(std_Delta)) Allocate ( std_Delta(Op_dim,N_FL_eff) )
         endif
 
         ! Compute the ratio
@@ -167,7 +283,6 @@ module upgrade_mod
         nsigma_new%t(1)    = Op_V(n_op,nf)%Type
         Do nf_eff = 1,N_FL_eff
            nf=Calc_Fl_map(nf_eff)
-           !Z1 = Op_V(n_op,nf)%g * ( Phi_st(ns_new,Op_V(n_op,nf)%type) -  Phi_st(ns_old,Op_V(n_op,nf)%type))
            g_loc = Op_V(n_op,nf)%g
            if (op_v(n_op,nf)%get_g_t_alloc()) g_loc = Op_V(n_op,nf)%g_t(nt)
            Z1 = g_loc * ( nsigma_new%Phi(1,1) -  nsigma%Phi(n_op,nt) )
@@ -175,9 +290,9 @@ module upgrade_mod
            Do m = 1,op_dim_nf
               myexp = exp( Z1* Op_V(n_op,nf)%E(m) )
               Z = myexp - 1.d0
-              Delta(m,nf_eff) = Z
-              do n = 1,op_dim_nf
-                 Mat(n,m) = - Z * GR( Op_V(n_op,nf)%P(n), Op_V(n_op,nf)%P(m),nf )
+              std_Delta(m,nf_eff) = Z
+              do i = 1,op_dim_nf
+                 Mat(i,m) = - Z * GR( Op_V(n_op,nf)%P(i), Op_V(n_op,nf)%P(m),nf )
               Enddo
               Mat(m,m) = myexp + Mat(m,m)
            Enddo
@@ -193,124 +308,139 @@ module upgrade_mod
               else
                 D_mat = s2*(s1/s2 - 1.D0)
               Endif
-              !  D_mat =  - Mat(2,1)*Mat(1,2)
            else
               D_mat = Det(Mat,op_dim_nf)
            endif
-           Ratio(nf) =  D_Mat * exp( Z1*Op_V(n_op,nf)%alpha )
+           Ratio_fl(nf) =  D_Mat * exp( Z1*Op_V(n_op,nf)%alpha )
         Enddo
 
         !call reconstruct weight subroutine to fill the non-calculated blocks
-        if (reconstruction_needed) call ham%weight_reconstruction(Ratio)
+        if (reconstruction_needed) call ham%weight_reconstruction(Ratio_fl)
 
-        Ratiotot = Product(Ratio)
+        Ratiotot = Product(Ratio_fl)
         nf = 1
-        !Ratiotot = (Ratiotot**dble(N_SUN)) * Gama_st(ns_new, Op_V(n_op,nf)%type)/Gama_st(ns_old, Op_V(n_op,nf)%type)
         Ratiotot = (Ratiotot**dble(N_SUN)) * nsigma_new%Gama(1,1)/nsigma%Gama(n_op,nt)
+        Ratiotot = Ratiotot * Prev_Ratiotot
 
-        !Write(6,*) Ratiotot
-
-        If      ( str_to_upper(mode) == "FINAL"       ) Then
-           !Write(6,*) "Up_I: ", Ratiotot
-           Ratiotot = Ratiotot * Prev_Ratiotot
-           !Write(6,*) "Up_f: ", Ratiotot
-           Weight = S0_ratio * T0_proposal_ratio * abs(  real(Phase * Ratiotot, kind=Kind(0.d0))/real(Phase,kind=Kind(0.d0)) )
-           !Write(6,*) Phase, Prev_Ratiotot, S0_ratio, T0_proposal_ratio, ns_old,ns_new
-        elseif  ( str_to_upper(mode) == "INTERMEDIATE" ) Then
-           Weight = 1.5D0
-           !Write(6,*) "Up_I: ", Ratiotot
-           Prev_Ratiotot = Prev_Ratiotot*Ratiotot
-        else
-           Write(error_unit,*) 'Error in upgrade2'
-           CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
-        endif
-
-        toggle = .false.
-        ranf_val = ranf_wrap()
-        if (replay_mode /= 0) call Replay_decision(REPLAY_LOCAL, Weight, ranf_val)
-        if ( Weight > ranf_val )  Then
-           toggle = .true.
-           If ( str_to_upper(mode) == "FINAL"  )  Phase = Phase * Ratiotot/sqrt(Ratiotot*conjg(Ratiotot))
-           !Write(6,*) 'Accepted : ', Ratiotot
-
-           Do nf_eff = 1,N_FL_eff
-              nf=Calc_Fl_map(nf_eff)
-              ! Setup u(i,n), v(n,i)
-              op_dim_nf = Op_V(n_op,nf)%N_non_zero
-              if (op_dim_nf > 0) then
-                beta = 0.D0
-                call la_zlaset('N', Ndim, op_dim_nf, beta, beta, u, size(u, 1))
-                call la_zlaset('N', Ndim, op_dim_nf, beta, beta, v, size(v, 1))
-                do n = 1,op_dim_nf
-                    u( Op_V(n_op,nf)%P(n), n) = Delta(n,nf_eff)
-                    do i = 1,Ndim
-                        v(i,n) = - GR( Op_V(n_op,nf)%P(n), i, nf )
-                    enddo
-                    v(Op_V(n_op,nf)%P(n), n)  = 1.d0 - GR( Op_V(n_op,nf)%P(n),  Op_V(n_op,nf)%P(n), nf)
-                enddo
-
-                call la_zlaset('N', Ndim, op_dim_nf, beta, beta, x_v, size(x_v, 1))
-                call la_zlaset('N', Ndim, op_dim_nf, beta, beta, y_v, size(y_v, 1))
-                i = Op_V(n_op,nf)%P(1)
-                x_v(i, 1) = u(i, 1)/(1.d0 + v(i,1)*u(i,1) )
-                call la_zcopy(Ndim, v(:, 1), 1, y_v(:, 1), 1)
-                do n = 2,op_dim_nf
-                    call la_zcopy(Ndim, u(:, n), 1, x_v(:, n), 1)
-                    call la_zcopy(Ndim, v(:, n), 1, y_v(:, n), 1)
-                    Z = 1.d0 + u( Op_V(n_op,nf)%P(n), n)*v(Op_V(n_op,nf)%P(n),n)
-                    alpha = -1.D0
-                    Allocate(syu(n), sxv(n))
-                    call la_zgemv('T', NDim, n-1, alpha, y_v, Ndim, u(:,n), 1, beta , syu, 1)
-                    call la_zgemv('T', NDim, n-1, alpha, x_v, Ndim, v(:,n), 1, beta , sxv, 1)
-                    alpha = 1.D0
-                    call la_zgemv('N', NDim, n-1, alpha, x_v, Ndim, syu, 1, alpha, x_v(:,n), 1)
-                    call la_zgemv('N', NDim, n-1, alpha, y_v, Ndim, sxv, 1, alpha, y_v(:,n), 1)
-                    do m = 1,n-1
-                        Z = Z - syu(m)*sxv(m)
-                    enddo
-                    Z = 1.D0/Z
-                    call la_zscal(Ndim, Z, x_v(:,n), 1)
-                    Deallocate(syu, sxv)
-                enddo
-                IF (size(Op_V(n_op,nf)%P, 1) == 1) THEN
-                    CALL la_zcopy(Ndim, gr(1, Op_V(n_op,nf)%P(1), nf), 1, xp_v, 1)
-                    Z = -x_v(Op_V(n_op,nf)%P(1), 1)
-                    CALL la_zgeru(Ndim, Ndim, Z, xp_v, 1, y_v, 1, gr(:,:,nf), Ndim)
-                ELSE
-                    Allocate (zarr(op_dim_nf, op_dim_nf), grarr(NDim, op_dim_nf))
-                    Zarr = x_v(Op_V(n_op,nf)%P(1:op_dim_nf), :)
-                    grarr = gr(:, Op_V(n_op,nf)%P(1:op_dim_nf), nf)
-                    beta  = 0.d0
-                    alpha = 1.D0
-                    CALL la_zgemm('N', 'N', NDim, op_dim_nf, op_dim_nf, alpha, grarr, Ndim, Zarr, op_dim_nf, beta, xp_v, Ndim)
-                    Deallocate(Zarr, grarr)
-                    beta  = cmplx ( 1.0d0, 0.0d0, kind(0.D0))
-                    alpha = -1.D0
-                    CALL la_zgemm('N','T',Ndim,Ndim,op_dim_nf,alpha,xp_v, Ndim, y_v, Ndim,beta,gr(:,:,nf), Ndim)
-                ENDIF
-              endif
-
-           enddo
-
-           ! Flip the spin
-           nsigma%f(n_op,nt) = nsigma_new%f(1,1) ! real(ns_new,Kind=kind(0.d0))
-        endif
-        
-        if (op_dim > 0) then
-           deallocate ( Mat, Delta, u, v )
-           deallocate ( y_v, xp_v, x_v )
-        endif
-
-#ifdef ALF_TRACE_UPDATES
-        If ( str_to_upper(mode) == "FINAL" )  Call Trace_update_write(nt, n_op, Ratiotot, Weight, ranf_val, toggle)
-#endif
-        If ( str_to_upper(mode) == "FINAL" )  then
-           Call Control_upgrade(toggle)
-           Call Control_upgrade_eff(toggle)
-        endif
-
+        if (op_dim > 0) deallocate ( Mat )
         Call nsigma_new%clear()
+      end Subroutine Std_ratio
 
-      End Subroutine Upgrade2
+!--------------------------------------------------------------------
+!> @brief
+!> Host variant "standard", operation accept: the rank-r update G <- G - (G(:,P) X)(Tri^T R) of every computed
+!> flavour with the Delta of the last Upgrade_ratio_host (Upgrade2's recursion for x_v, y_v), then the field
+!> nsigma%f(n_op,nt) = hs_new(1).
+!--------------------------------------------------------------------
+      Subroutine Upgrade_accept_host(G, n, nfl, nw, n_op, nt, hs_new, acc, explicit_g)
+        Implicit none
+        Integer, intent(in) :: n, nfl, nw, n_op, nt
+        Complex (Kind=Kind(0.d0)), intent(inout) :: G(n, n, nfl, nw)
+        Complex (Kind=Kind(0.d0)), intent(in) :: hs_new(nw)
+        Logical, intent(in) :: acc(nw), explicit_g
+        if (nw /= 1) call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)   ! walker groups: ticket #31
+        if (acc(1)) call Std_accept(G(:,:,:,1), n_op, nt, hs_new(1))
+      end Subroutine Upgrade_accept_host
+
+!> Upgrade2's former accept code on one walker's G (GR(Ndim,Ndim,N_FL)).
+      Subroutine Std_accept(GR, n_op, nt, Hs_new)
+        Use Hamiltonian_main, only: Ndim, N_FL, N_FL_eff, Op_V, nsigma, Calc_Fl_map
+        Implicit none
+        Complex (Kind=Kind(0.d0)), INTENT(INOUT) :: GR(Ndim,Ndim, N_FL)
+        Integer                  , INTENT(IN)    :: N_op, Nt
+        Complex (Kind=Kind(0.d0)), INTENT(IN)    :: Hs_new
+
+        Integer ::  i, k, m, nf, nf_eff, Op_dim, op_dim_nf
+        Complex (Kind=Kind(0.d0)) :: Z, alpha, beta
+        Complex (Kind=Kind(0.d0)), Dimension(:, :), Allocatable :: u, v
+        Complex (Kind=Kind(0.d0)), Dimension(:, :), Allocatable :: y_v, xp_v
+        Complex (Kind=Kind(0.d0)), Dimension(:, :), Allocatable :: x_v
+        Complex (Kind=Kind(0.D0)), Dimension(:, :), Allocatable :: Zarr, grarr
+        Complex (Kind=Kind(0.D0)), Dimension(:), Allocatable :: sxv, syu
+
+
+        op_dim=Op_V(n_op,Calc_FL_map(1))%N_non_zero
+        Do nf_eff = 2,N_FL_eff
+           nf=Calc_Fl_map(nf_eff)
+           if (op_dim<Op_V(n_op,nf)%N_non_zero) op_dim=Op_V(n_op,nf)%N_non_zero
+        Enddo
+        if (op_dim > 0) then
+           Allocate ( u(Ndim,Op_dim), v(Ndim,Op_dim) )
+           Allocate ( y_v(Ndim,Op_dim), xp_v(Ndim,Op_dim), x_v(Ndim,Op_dim) )
+        endif
+
+        Do nf_eff = 1,N_FL_eff
+           nf=Calc_Fl_map(nf_eff)
+           ! Setup u(i,k), v(k,i)
+           op_dim_nf = Op_V(n_op,nf)%N_non_zero
+           if (op_dim_nf > 0) then
+             beta = 0.D0
+             call la_zlaset('N', Ndim, op_dim_nf, beta, beta, u, size(u, 1))
+             call la_zlaset('N', Ndim, op_dim_nf, beta, beta, v, size(v, 1))
+             do k = 1,op_dim_nf
+                 u( Op_V(n_op,nf)%P(k), k) = std_Delta(k,nf_eff)
+                 do i = 1,Ndim
+                     v(i,k) = - GR( Op_V(n_op,nf)%P(k), i, nf )
+                 enddo
+                 v(Op_V(n_op,nf)%P(k), k)  = 1.d0 - GR( Op_V(n_op,nf)%P(k),  Op_V(n_op,nf)%P(k), nf)
+             enddo
+
+             call la_zlaset('N', Ndim, op_dim_nf, beta, beta, x_v, size(x_v, 1))
+             call la_zlaset('N', Ndim, op_dim_nf, beta, beta, y_v, size(y_v, 1))
+             i = Op_V(n_op,nf)%P(1)
+             x_v(i, 1) = u(i, 1)/(1.d0 + v(i,1)*u(i,1) )
+             call la_zcopy(Ndim, v(:, 1), 1, y_v(:, 1), 1)
+             do k = 2,op_dim_nf
+                 call la_zcopy(Ndim, u(:, k), 1, x_v(:, k), 1)
+                 call la_zcopy(Ndim, v(:, k), 1, y_v(:, k), 1)
+                 Z = 1.d0 + u( Op_V(n_op,nf)%P(k), k)*v(Op_V(n_op,nf)%P(k),k)
+                 alpha = -1.D0
+                 Allocate(syu(k), sxv(k))
+                 call la_zgemv('T', NDim, k-1, alpha, y_v, Ndim, u(:,k), 1, beta , syu, 1)
+                 call la_zgemv('T', NDim, k-1, alpha, x_v, Ndim, v(:,k), 1, beta , sxv, 1)
+                 alpha = 1.D0
+                 call la_zgemv('N', NDim, k-1, alpha, x_v, Ndim, syu, 1, alpha, x_v(:,k), 1)
+                 call la_zgemv('N', NDim, k-1, alpha, y_v, Ndim, sxv, 1, alpha, y_v(:,k), 1)
+                 do m = 1,k-1
+                     Z = Z - syu(m)*sxv(m)
+                 enddo
+                 Z = 1.D0/Z
+                 call la_zscal(Ndim, Z, x_v(:,k), 1)
+                 Deallocate(syu, sxv)
+             enddo
+             IF (size(Op_V(n_op,nf)%P, 1) == 1) THEN
+                 CALL la_zcopy(Ndim, gr(1, Op_V(n_op,nf)%P(1), nf), 1, xp_v, 1)
+                 Z = -x_v(Op_V(n_op,nf)%P(1), 1)
+                 CALL la_zgeru(Ndim, Ndim, Z, xp_v, 1, y_v, 1, gr(:,:,nf), Ndim)
+             ELSE
+                 Allocate (zarr(op_dim_nf, op_dim_nf), grarr(NDim, op_dim_nf))
+                 Zarr = x_v(Op_V(n_op,nf)%P(1:op_dim_nf), :)
+                 grarr = gr(:, Op_V(n_op,nf)%P(1:op_dim_nf), nf)
+                 beta  = 0.d0
+                 alpha = 1.D0
+                 CALL la_zgemm('N', 'N', NDim, op_dim_nf, op_dim_nf, alpha, grarr, Ndim, Zarr, op_dim_nf, beta, xp_v, Ndim)
+                 Deallocate(Zarr, grarr)
+                 beta  = cmplx ( 1.0d0, 0.0d0, kind(0.D0))
+                 alpha = -1.D0
+                 CALL la_zgemm('N','T',Ndim,Ndim,op_dim_nf,alpha,xp_v, Ndim, y_v, Ndim,beta,gr(:,:,nf), Ndim)
+             ENDIF
+           endif
+        enddo
+
+        ! Flip the spin
+        nsigma%f(n_op,nt) = Hs_new
+
+        if (op_dim > 0) deallocate ( u, v, y_v, xp_v, x_v )
+      end Subroutine Std_accept
+
+!--------------------------------------------------------------------
+!> @brief
+!> Host variant "standard", operation flush: nothing is ever pending.
+!--------------------------------------------------------------------
+      Subroutine Upgrade_flush_host(G, n, nfl, nw, point)
+        Implicit none
+        Integer, intent(in) :: n, nfl, nw, point
+        Complex (Kind=Kind(0.d0)), intent(inout) :: G(n, n, nfl, nw)
+      end Subroutine Upgrade_flush_host
 
 end module upgrade_mod

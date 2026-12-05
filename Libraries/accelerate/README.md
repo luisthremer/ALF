@@ -42,6 +42,7 @@ build's device variant, else host). Slots today:
 | `propagate_slice` | G through the hopping of one time slice (WRAPGRUP, WRAPGRDO, Langevin force pass) | `host` (`Prog/montecarlo/propagation/Hop_mod.F90`), `openmp_offload` (`Prog/gpu/gpu_wrap_mod.F90`, GPU builds) |
 | `measure` | equal-time (`Measure_eq`) and time-displaced (`Measure_tau`) measurements of a walker group: Symm, reconstruction, the model's `Obser`/`ObserT` (sweeps, TAU_M, TAU_P, Langevin force pass) | `host` (`Prog/observables/measure_mod.F90`) |
 | `stab_scheme` (the scheme; its variant: default of the scheme) | stabilise at a stabilisation slice (sweeps); slot and dispatcher in `Prog/montecarlo/stabilisation/stabilisation_mod.F90`, because its arguments are Prog types | scheme `householder_qr`, variant `host` (`Prog/montecarlo/stabilisation/householder_qr/householder_qr_mod.F90`) |
+| `local_update` (key `Sequential_scheme`) | the local update of one vertex: wrap, ratio, accept, flush (WRAPGRUP, WRAPGRDO, global tau moves; the decision is `Upgrade2`) | `standard` (`Prog/montecarlo/update/local/upgrade_mod.F90`), `delayed`, `submatrix`, `auto` (`Prog/montecarlo/update/local/lowrank_update_mod.F90`) |
 
 Variants that read model data (hopping tables, operators) stay next to that data in `Prog/` until the model data reaches
 them through the walker group; the other steps (update, stabilise, time-displaced step, measure) get their slots with

@@ -7,3 +7,17 @@ with today's code. We decided: every change keeps the host path bitwise identica
 `GPU=host`, scheduled jobs on real devices); a replay test per model and simulation type that starts from a stored
 configuration and forces the host run's accept/reject decisions, compared sweep by sweep; and a statistical
 production check per changed backend before a merge.
+
+## Amendment 2026-12-05: refactors that merge duplicated arithmetic
+
+Status: accepted by the steering session in the owner's name 2026-12-05, for owner review on his return.
+
+Under the production flags (`-O3 -ffast-math`) gcc contracts (FMA) and reassociates floating-point expressions
+according to the code around them, so the same arithmetic gives different last bits once it sits in another routine
+(ticket #22: one shared Upgrade2 replaced two copies of the decision code that gcc had compiled differently,
+KNOWN_ISSUES T22-1). For refactors that merge duplicated arithmetic into one routine, the host check is:
+- S1 bitwise with `-fno-fast-math -ffp-contract=off` on both builds (strict-flag S1:
+  `testsuite/Build.tests/strict_s1.py`, CI job `strict_s1`), plus
+- identical accept/reject decisions under the production flags (`ALF_TRACE_UPDATES` traces), plus
+- production round-off of at most 1e-14 relative in every output.
+Pure moves and renames stay bitwise under the production flags, with no exception.
