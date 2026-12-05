@@ -89,7 +89,7 @@
          module procedure recv_r8, recv_i4
       end interface comm_recv
 
-      public :: comm_reduce_mean, comm_reduce_mean_array
+      public :: comm_reduce_mean, comm_reduce_mean_array, comm_alltoall, comm_allreduce_prod
 
       !> MPI_SUM to rank 0, then division by the number of processes in comm.
       !> The result is only meaningful on rank 0.
@@ -417,5 +417,33 @@
         comm_split = 0
 #endif
       end function comm_split
+
+      !> MPI_Alltoall of complex(8) data in comm: block j (count elements) of sendbuf goes to rank j; recvbuf block j comes
+      !> from rank j. Without MPI (one rank) recvbuf(1:count) = sendbuf(1:count).
+      Subroutine comm_alltoall(sendbuf, recvbuf, count, comm)
+        Complex (Kind=Kind(0.d0)), intent(in)  :: sendbuf(*)
+        Complex (Kind=Kind(0.d0)), intent(out) :: recvbuf(*)
+        Integer, intent(in) :: count, comm
+#ifdef MPI
+        Integer :: ierr
+        call MPI_Alltoall(sendbuf, count, MPI_COMPLEX16, recvbuf, count, MPI_COMPLEX16, comm, ierr)
+#else
+        recvbuf(1:count) = sendbuf(1:count)
+#endif
+      end Subroutine comm_alltoall
+
+      !> MPI_Allreduce with MPI_PROD of one complex(8) value in comm: xout = product of xin over all ranks of comm.
+      !> Without MPI xout = xin.
+      Subroutine comm_allreduce_prod(xin, xout, comm)
+        Complex (Kind=Kind(0.d0)), intent(in)  :: xin
+        Complex (Kind=Kind(0.d0)), intent(out) :: xout
+        Integer, intent(in) :: comm
+#ifdef MPI
+        Integer :: ierr
+        call MPI_Allreduce(xin, xout, 1, MPI_COMPLEX16, MPI_PROD, comm, ierr)
+#else
+        xout = xin
+#endif
+      end Subroutine comm_allreduce_prod
 
     end Module comm_mod

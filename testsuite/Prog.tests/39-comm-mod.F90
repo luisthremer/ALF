@@ -4,7 +4,7 @@ Program Test_comm_mod
 
   Use comm_mod, only: comm_rank, comm_size, is_root, comm_world, comm_world_rank, comm_world_size, &
        &              comm_reduce_sum, comm_reduce_max, comm_bcast, comm_reduce_mean, &
-       &              comm_reduce_mean_array, mpi_enabled
+       &              comm_reduce_mean_array, comm_alltoall, comm_allreduce_prod, mpi_enabled
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
   Use iso_fortran_env, only: error_unit
 #ifdef MPI
@@ -15,7 +15,8 @@ Program Test_comm_mod
   Integer :: n_fail, comm, rank_ref, size_ref
   Real (Kind=Kind(0.d0)) :: x
   Integer (Kind=8) :: n8
-  Complex (Kind=Kind(0.d0)) :: c(2,3)
+  Complex (Kind=Kind(0.d0)) :: c(2,3), zin, zout, zref
+  Complex (Kind=Kind(0.d0)), allocatable :: sbuf(:,:), rbuf(:,:)
   Integer :: i, j, k
   Logical :: flag, vl(3)
   Character (len=64) :: text
@@ -125,6 +126,30 @@ Program Test_comm_mod
      n_fail = n_fail + 1
   endif
   Call check_l("mpi_enabled", mpi_enabled, mpi_flag)
+
+  ! Ticket #14: all-to-all of complex blocks (block j of rank r goes to rank j) and the complex product over ranks.
+  Allocate(sbuf(2, size_ref), rbuf(2, size_ref))
+  Do j = 1, size_ref
+     sbuf(1,j) = cmplx(dble(10*rank_ref + j - 1), dble(rank_ref), kind(0.d0))
+     sbuf(2,j) = -sbuf(1,j)
+  enddo
+  rbuf = 0.d0
+  Call comm_alltoall(sbuf, rbuf, 2, comm)
+  Do j = 1, size_ref
+     zref = cmplx(dble(10*(j-1) + rank_ref), dble(j-1), kind(0.d0))
+     Call check_r("comm_alltoall re", dble(rbuf(1,j)), dble(zref))
+     Call check_r("comm_alltoall im", aimag(rbuf(1,j)), aimag(zref))
+     Call check_r("comm_alltoall block 2", dble(rbuf(2,j)), -dble(zref))
+  enddo
+  Deallocate(sbuf, rbuf)
+  zin = cmplx(dble(rank_ref + 1), 0.5d0, kind(0.d0))
+  zref = (1.d0, 0.d0)
+  Do j = 1, size_ref
+     zref = zref*cmplx(dble(j), 0.5d0, kind(0.d0))
+  enddo
+  Call comm_allreduce_prod(zin, zout, comm)
+  Call check_r("comm_allreduce_prod re", dble(zout), dble(zref))
+  Call check_r("comm_allreduce_prod im", aimag(zout), aimag(zref))
 
   If (n_fail > 0) then
      Write(error_unit,*) "comm_mod test: ", n_fail, " failure(s)"
