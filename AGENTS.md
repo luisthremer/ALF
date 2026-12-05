@@ -22,12 +22,13 @@ need to read the whole code base.
 
 - **Planning:** ponytail off. **Coding:** use the `ponytail` skill; a subagent that writes code
   uses it at level `lite` (owner rule, 2026-11-25).
-- Every change that goes into `Code-modularity` uses a dev branch and a clean canvas branch
-  ([`docs/ai/BRANCHING.md`](docs/ai/BRANCHING.md)). Never commit work-in-progress to `Code-modularity`.
+- Every change that goes into `Code-modularity` is written on a feature branch and merged from there
+  ([`docs/ai/BRANCHING.md`](docs/ai/BRANCHING.md)); there is no canvas branch (owner, 2026-12-05). Never commit
+  work-in-progress to `Code-modularity`.
 - Never push to origin (ALF-QMC/ALF). The working remote is the fork (`luisthremer/ALF`).
 - **CI usage** (owner, 2026-11-30; most wall-clock time was CI queueing):
-  - CI (`Tests`, docs) runs on pushes to `cm/feat/*` and the three lines only, not on `cm/dev/*` (same commits).
-  - Run the checks of "Checks before you say done" locally (melmac) before you push; push a canvas when a step is
+  - CI (`Tests`, docs) runs on pushes to `cm/feat/*` and the three lines only, not on `cm/dev/*`.
+  - Run the checks of "Checks before you say done" locally (melmac) before you push; push a feature branch when a step is
     finished, not every intermediate commit (each push cancels and restarts a ~60 min run).
   - Commits that change only docs, results or job scripts (no `Prog/`, `Libraries/`, `Analysis/`, `testsuite/`,
     build files or workflows) carry `[skip ci]` in the subject. Merge gate: green CI on the last commit that changed
@@ -49,7 +50,7 @@ need to read the whole code base.
   - **A** — silently wrong results in the code path being worked on or in a configuration used in production
     (the run ends normally but the numbers are wrong, or a guard that hides such failures): interrupt the current
     step, write the entry, warn the production users (the session or card that runs production) at once, fix it as
-    its own small dev/canvas feature, merge, return to the step.
+    its own small feature branch, merge, return to the step.
   - **B** — a real bug outside the current code path (wrong results or crashes elsewhere, hangs, wrong measurements
     of features nobody uses now): entry + one line on the whiteboard card; fixed in one batch feature after each
     phase merge.
@@ -58,11 +59,11 @@ need to read the whole code base.
   - Limits: one interruption at a time (an A found during an A fix comes next, no stack); at most two unmerged
     feature branches (the current step plus one A fix); unsure between A and B -> ask the owner, treat it as B
     meanwhile.
-    While CI runs on a canvas, the next canvas may already be prepared (owner, 2026-11-26); merges stay one
+    While CI runs on a feature branch, the next one may already be prepared (owner, 2026-11-26); merges stay one
     after another.
 - **Status and ideas** (owner rule, 2026-11-26) live in `manager_tools/` on `Code-modularity`, `Code-modularity-CPU`
   and `Code-modularity-GPU` of the fork, the same on all three (public, owner's OK 2026-11-26; until then the private
-  repo `luisthremer/alf-ops`). Commit them directly (they are not code: no dev/canvas) with `[skip ci]` in the
+  repo `luisthremer/alf-ops`). Commit them directly (they are not code: no feature branch) with `[skip ci]` in the
   subject on any of the three, then run `./manager_tools/sync.sh` to copy the folder to the other two:
   - The owner's progress page https://claude.ai/artifact/PmMk2VMb8iUzXtnEYUcHc3 is the only status page and the one list of all ideas, plans,
     tasks and bugs (owner, 2026-11-29; replaces `manager_tools/STATUS.md` and `.handoff/REGISTER.md`). Only the manager
@@ -110,7 +111,7 @@ need to read the whole code base.
 6. Keep the style of the file you edit (Fortran 2008, free form, `Kind=Kind(0.d0)`, `Implicit none`).
 7. Doxygen header on every new module and public routine (`!> @brief`, `!> @details`).
 
-## Commits (on canvas branches)
+## Commits
 
 - One task per commit. Subject: `<area>: <new state>`, no period (e.g.
   `lowrank: delayed scheme behind Sequential_scheme`). Inside a numbered plan: `<step>: <area>: …`.
