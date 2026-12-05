@@ -79,7 +79,8 @@ need to read the whole code base.
 
 | Kind of code | Place | Rule |
 |---|---|---|
-| Orchestration of a run | `Prog/main.F90` | Calls only. No logic, no new state. |
+| Orchestration of a run | `Prog/main.F90` | Bin, sweep and walker loops with every algorithm call (ADR 0008). Calls only: no logic, no new state, no `#if` (guarded calls go through the one-line wrappers of `Prog/montecarlo/qmc_hooks_mod.F90`). |
+| Start and end of a run | `Prog/init/qmc_init_mod.F90` | `QMC_init`, `QMC_finalize`: MPI, RUNNING lock, parameter-set groups, info file names, the set-up calls in order; all clean-up. |
 | One-time setup, info file | `Prog/init/qmc_setup_mod.F90` | `Setup_model`, `Setup_fields`, `Setup_update_schemes`, `Write_info_*`. |
 | Per-walker state (G, UDV stacks, phase) | `Prog/montecarlo/qmc_walker_mod.F90` (`qmc_walker_t`) | Large arrays are allocated once per run in `Walker_alloc`, not per call. With `N_walkers > 1`, `Walker_activate`/`Walker_deactivate` swap the walker's fields (`nsigma%f`) and RNG state in and out; new per-chain module state must be added there (engine.md §5). |
 | Sweeps | `Prog/montecarlo/sweep/qmc_sweep_mod.F90` | `Sweep_up`, `Sweep_down`. |

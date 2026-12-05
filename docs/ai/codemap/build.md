@@ -249,7 +249,7 @@ Facts to know:
 8. QMC core calls BLAS/LAPACK only through `la_*` wrappers in `Libraries/Modules/linalg_mod.F90`
    (same argument list as the reference routine), with whole arrays, not element addresses. — 6G.A*, 6G.B1
    `d2a3bb64`, 6G.C1–C9, CI since 6G.C10 `618674ac`.
-9. main.F90 only orchestrates; steps live in `qmc_setup_mod`, `qmc_walker_mod`, `qmc_sweep_mod`,
+9. main.F90 only orchestrates (no `#if` since ALF#9; set-up and clean-up in `qmc_init_mod`); steps live in `qmc_setup_mod`, `qmc_walker_mod`, `qmc_sweep_mod`,
    `qmc_driver_mod`. — 6.5–6.7, documented in sampling.tex (6.9 `0d5844c9`).
 10. Every refactor step is behaviour-neutral and bitwise identical to master (Section 2); when not
     obviously so, the message argues why (e.g. "None of the moved calls draws random numbers", 6.7h `37ea48ea`).
