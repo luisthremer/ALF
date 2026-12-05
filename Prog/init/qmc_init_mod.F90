@@ -37,8 +37,9 @@
 !> QMC_init: MPI and parameter-set groups, RUNNING lock, info file, parameters, model, fields, observables,
 !> update schemes, walker layout. The walkers' initial UDV storage and Green function stay in main.F90.
 !> QMC_finalize: frees everything, writes the end of the info file, removes RUNNING, ends MPI.
-!> The platform (MPI, HDF5, GPU) and program-variant (TEMPERING, PARALLEL_PARAMS) switches of the old main
-!> program live here now; in the final form they move to comm_mod / Global_mod / the GPU adapter (ADR 0007).
+!> MPI and HDF5 are reached through comm_mod and io_adapter_mod (no preprocessor switch for them here, ticket #10).
+!> The program-variant (TEMPERING, PARALLEL_PARAMS) and GPU switches of the old main program live here now; in the
+!> final form they move to their modules / the GPU adapter (ADR 0007).
 !--------------------------------------------------------------------
 module qmc_init_mod
 
