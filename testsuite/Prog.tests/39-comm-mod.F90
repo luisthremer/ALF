@@ -4,7 +4,7 @@ Program Test_comm_mod
 
   Use comm_mod, only: comm_rank, comm_size, is_root, comm_world, comm_world_rank, comm_world_size, &
        &              comm_reduce_sum, comm_reduce_max, comm_bcast, comm_reduce_mean, &
-       &              comm_reduce_mean_array
+       &              comm_reduce_mean_array, mpi_enabled
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
   Use iso_fortran_env, only: error_unit
 #ifdef MPI
@@ -16,7 +16,17 @@ Program Test_comm_mod
   Real (Kind=Kind(0.d0)) :: x
   Integer (Kind=8) :: n8
   Complex (Kind=Kind(0.d0)) :: c(2,3)
-  Integer :: i, j
+  Integer :: i, j, k
+  Logical :: flag, vl(3)
+  Character (len=64) :: text
+  Character (len=5) :: vc(3)
+  Real (Kind=Kind(0.d0)) :: va(3)
+  Integer :: vi(3)
+#ifdef MPI
+  Logical, parameter :: mpi_flag = .true.
+#else
+  Logical, parameter :: mpi_flag = .false.
+#endif
 #ifdef MPI
   Integer :: ierr
   Call MPI_Init(ierr)
@@ -72,6 +82,49 @@ Program Test_comm_mod
   If (rank_ref == 0) x = 42.d0
   Call comm_bcast(x, comm)
   Call check_r("comm_bcast r8", x, 42.d0)
+
+  ! The other overloads (ticket #10): integer, logical, character, rank-1 arrays.
+  k = 0
+  If (rank_ref == 0) k = 7
+  Call comm_bcast(k, comm)
+  Call check_i("comm_bcast i4", k, 7)
+  flag = .false.
+  If (rank_ref == 0) flag = .true.
+  Call comm_bcast(flag, comm)
+  Call check_l("comm_bcast logical", flag, .true.)
+  text = ""
+  If (rank_ref == 0) text = "Hubbard"
+  Call comm_bcast(text, comm)
+  If (text /= "Hubbard") then
+     Write(error_unit,*) "FAIL comm_bcast character: ", text
+     n_fail = n_fail + 1
+  endif
+  va = 0.d0
+  vi = 0
+  vl = .false.
+  vc = ""
+  If (rank_ref == 0) then
+     va = [1.5d0, 2.5d0, 3.5d0]
+     vi = [4, 5, 6]
+     vl = [.true., .false., .true.]
+     vc = ["alpha", "beta ", "gamma"]
+  endif
+  Call comm_bcast(va, comm)
+  Call comm_bcast(vi, comm)
+  Call comm_bcast(vl, comm)
+  Call comm_bcast(vc, comm)
+  Do i = 1, 3
+     Call check_r("comm_bcast r8 array", va(i), 0.5d0 + dble(i))
+     Call check_i("comm_bcast i4 array", vi(i), 3 + i)
+  enddo
+  Call check_l("comm_bcast logical array 1", vl(1), .true.)
+  Call check_l("comm_bcast logical array 2", vl(2), .false.)
+  Call check_l("comm_bcast logical array 3", vl(3), .true.)
+  If (vc(1) /= "alpha" .or. vc(2) /= "beta" .or. vc(3) /= "gamma") then
+     Write(error_unit,*) "FAIL comm_bcast character array: ", vc
+     n_fail = n_fail + 1
+  endif
+  Call check_l("mpi_enabled", mpi_enabled, mpi_flag)
 
   If (n_fail > 0) then
      Write(error_unit,*) "comm_mod test: ", n_fail, " failure(s)"

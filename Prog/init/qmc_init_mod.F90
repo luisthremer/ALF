@@ -37,14 +37,12 @@
 !> QMC_init: MPI and parameter-set groups, RUNNING lock, info file, parameters, model, fields, observables,
 !> update schemes, walker layout. The walkers' initial UDV storage and Green function stay in main.F90.
 !> QMC_finalize: frees everything, writes the end of the info file, removes RUNNING, ends MPI.
-!> The platform (MPI, HDF5, GPU) and program-variant (TEMPERING, PARALLEL_PARAMS) switches of the old main
-!> program live here now; in the final form they move to comm_mod / Global_mod / the GPU adapter (ADR 0007).
+!> MPI and HDF5 are reached through comm_mod and io_adapter_mod (no preprocessor switch for them here, ticket #10).
+!> The program-variant (TEMPERING, PARALLEL_PARAMS) and GPU switches of the old main program live here now; in the
+!> final form they move to their modules / the GPU adapter (ADR 0007).
 !--------------------------------------------------------------------
 module qmc_init_mod
 
-#ifdef MPI
-  Use mpi
-#endif
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC, ERROR_RUNNING_FILE_FOUND
   Use mpi_shared_memory, only: mpi_shared_memory_init, deallocate_all_shared_memory
   Use QMC_runtime_var, only: get_global_mala_moves, get_global_tau_mala_moves, get_ltau, get_mpi_per_parameter_set, &
@@ -62,15 +60,13 @@ module qmc_init_mod
   Use entanglement_mod, only: Init_Entanglement_replicas
   Use iso_fortran_env, only: error_unit
   Use Langevin_HMC_mod, only: Langevin_HMC, Metropolis_Langevin
-#if defined(HDF5)
-  Use qmc_setup_mod, only: Init_hdf5_file
-#endif
-  Use qmc_setup_mod, only: Setup_model, Setup_walker_fields, Setup_update_schemes, Write_info_parameters, &
+  Use qmc_setup_mod, only: Init_hdf5_file, Setup_model, Setup_walker_fields, Setup_update_schemes, Write_info_parameters, &
        &                   Write_info_start, Write_info_end, Setup_accel
 #ifdef ALF_GPU
   Use qmc_setup_mod, only: Finalize_gpu
 #endif
-  Use comm_mod, only: is_root, comm_world
+  Use comm_mod, only: is_root, comm_world, comm_world_rank, comm_world_size, comm_size, comm_split, comm_init, comm_finalize, &
+       &              comm_abort, mpi_enabled
   Use qmc_walker_mod, only: qmc_walker_t, Walker_layout, Walker_dealloc
 
   Implicit none
@@ -125,9 +121,6 @@ contains
     Type (qmc_walker_t), allocatable, intent(inout) :: walkers(:)
     Integer, intent(in) :: NBin_eff
     Integer :: iw
-#ifdef MPI
-    Integer :: ierr
-#endif
 
 #ifdef ALF_GPU
     Call Finalize_gpu()
@@ -139,34 +132,24 @@ contains
     If (get_N_Global_tau() > 0 .or. get_N_Global_tau_MALA() > 0 .or. get_Sequential_MALA()) Call Wrapgr_dealloc
     Call Lowrank_finalize()
     Call Clear_Ham_state()
-#if defined(MPI)
-    call deallocate_all_shared_memory
-#endif
+    if (mpi_enabled) call deallocate_all_shared_memory
     Call Control_Print(Group_Comm, Langevin_HMC%get_Update_scheme(), get_Global_MALA_moves(), &
          &              get_Sequential_MALA(), get_Global_tau_MALA_moves())
     Call Write_info_end(file_info, NBin_eff)
     Call Langevin_HMC%clean()
     Call Metropolis_Langevin%clean()
     Call Release_run_directory()
-#ifdef MPI
-    CALL MPI_FINALIZE(ierr)
-#endif
+    Call comm_finalize()
   end Subroutine QMC_finalize
 
   !> @brief MPI_INIT (no-op without MPI).
   Subroutine Start_parallel()
-#ifdef MPI
-    Integer :: ierr
-    CALL MPI_INIT(ierr)
-#endif
+    Call comm_init()
   end Subroutine Start_parallel
 
   !> @brief Prints the licence and creates the file RUNNING; stops if it exists (another or a crashed run).
   Subroutine Claim_run_directory()
     Logical :: run_file_exists
-#ifdef MPI
-    Integer :: ierr
-#endif
     If (.not. is_root(comm_world())) return
     write (*,*) "ALF Copyright (C) 2016 - 2026 The ALF project contributors"
     write (*,*) "This Program comes with ABSOLUTELY NO WARRANTY; for details see license.GPL"
@@ -189,11 +172,11 @@ contains
        write (error_unit,*) "         (difficult or impossible; ensure data and configuration files synced)"
        write (error_unit,*) "    4) remove the file RUNNING manually before resubmition"
        write (error_unit,*) "Afterwards, you may rerun the simulation."
-#ifdef MPI
-       call MPI_ABORT(MPI_COMM_WORLD,1,ierr)
-#else
-       CALL Terminate_on_error(ERROR_RUNNING_FILE_FOUND,__FILE__,__LINE__)
-#endif
+       if (mpi_enabled) then
+          call comm_abort(comm_world(), 1)
+       else
+          CALL Terminate_on_error(ERROR_RUNNING_FILE_FOUND,__FILE__,__LINE__)
+       endif
     else
        open (unit=5, file='RUNNING', status='replace', action='write')
        write (5,*) "ALF is running"
@@ -211,15 +194,18 @@ contains
 
   !> @brief Tempering checks, parameter-set communicators, shared memory, entanglement replicas, info file names.
   Subroutine Set_up_groups()
-#ifdef MPI
     character(64), parameter :: name="ALF_SHM_CHUNK_SIZE_GB"
     character(64) :: chunk_size_str
-    Integer :: Isize, Irank, Isize_g, color, key, comm_split, ierr
-    CALL MPI_COMM_SIZE(MPI_COMM_WORLD,ISIZE,IERR)
-    CALL MPI_COMM_RANK(MPI_COMM_WORLD,IRANK,IERR)
-#endif
+    Integer :: Isize, Irank, Isize_g, color, key, comm_sub, ierr
+    ISIZE = comm_world_size()
+    IRANK = comm_world_rank()
+    igroup = 0
 
-#if defined(TEMPERING) && defined(MPI)
+#if defined(TEMPERING)
+    if (.not. mpi_enabled) then
+       Write(error_unit,*) 'Mpi has to be defined for tempering runs'
+       CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+    endif
     call read_and_broadcast_TEMPERING_var()
     if ( mod(ISIZE,get_mpi_per_parameter_set()) .ne. 0 ) then
        Write (error_unit,*) "The number of MPI processes (", ISIZE, ") is not a multiple of mpi_per_parameter_set (", &
@@ -235,34 +221,32 @@ contains
 #endif
     call check_tempering_directories()
     Call Global_Tempering_setup
-#elif !defined(TEMPERING)  && defined(MPI)
-    call set_mpi_per_parameter_set(Isize)
-#elif defined(TEMPERING)  && !defined(MPI)
-    Write(error_unit,*) 'Mpi has to be defined for tempering runs'
-    CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+#else
+    if (mpi_enabled) call set_mpi_per_parameter_set(Isize)
 #endif
 #if defined(PARALLEL_PARAMS) && !defined(TEMPERING)
     Write(error_unit,*) 'TEMPERING has to be defined for PARALLEL_PARAMS'
     CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
 #endif
 
-#ifdef MPI
-    color = irank/get_mpi_per_parameter_set()
-    key   =  0
-    call MPI_COMM_SPLIT(MPI_COMM_WORLD,color,key,comm_split, ierr)
-    call Set_Group_Comm(comm_split)
-    call MPI_Comm_size(Group_Comm, Isize_g, ierr)
-    igroup = irank/isize_g
-    ! ALF_SHM_CHUNK_SIZE_GB > 0: shared memory blocks of that size; unset or <= 0: plain Fortran allocation
-    CALL GET_ENVIRONMENT_VARIABLE(Name, VALUE=chunk_size_str, STATUS=ierr)
-    if (ierr==0) then
-       read(chunk_size_str,*,IOSTAT=ierr) chunk_size_gb
+    ! Parameter-set communicators and shared memory exist only with MPI (without it Group_Comm stays unset)
+    if (mpi_enabled) then
+       color = irank/get_mpi_per_parameter_set()
+       key   =  0
+       comm_sub = comm_split(comm_world(), color, key)
+       call Set_Group_Comm(comm_sub)
+       Isize_g = comm_size(Group_Comm)
+       igroup = irank/isize_g
+       ! ALF_SHM_CHUNK_SIZE_GB > 0: shared memory blocks of that size; unset or <= 0: plain Fortran allocation
+       CALL GET_ENVIRONMENT_VARIABLE(Name, VALUE=chunk_size_str, STATUS=ierr)
+       if (ierr==0) then
+          read(chunk_size_str,*,IOSTAT=ierr) chunk_size_gb
+       endif
+       if (ierr/=0 .or. chunk_size_gb<0) then
+          chunk_size_gb=0
+       endif
+       CALL mpi_shared_memory_init(Group_Comm, chunk_size_gb)
     endif
-    if (ierr/=0 .or. chunk_size_gb<0) then
-       chunk_size_gb=0
-    endif
-    CALL mpi_shared_memory_init(Group_Comm, chunk_size_gb)
-#endif
     ! Entanglement replicas (deactivates the entanglement measurements without MPI)
     call Init_Entanglement_replicas(Group_Comm)
 
@@ -277,7 +261,6 @@ contains
 
   !> @brief Creates the HDF5 data file (Temp_<igroup>/data.h5 with tempering); no-op without HDF5.
   Subroutine Open_data_file()
-#if defined(HDF5)
     Character (len=64) :: file_dat
 #if defined(TEMPERING)
     write(file_dat,'(A,I0,A)') "Temp_",igroup,"/data.h5"
@@ -285,7 +268,6 @@ contains
     file_dat = "data.h5"
 #endif
     Call Init_hdf5_file(file_dat)
-#endif
   end Subroutine Open_data_file
 
 end module qmc_init_mod

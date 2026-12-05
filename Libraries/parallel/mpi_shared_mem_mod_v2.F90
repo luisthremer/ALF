@@ -51,7 +51,7 @@ module mpi_shared_memory
     use iso_fortran_env, only: output_unit, error_unit
     Implicit none
     private
-    public :: mpi_shared_memory_init, allocate_shared_memory, deallocate_all_shared_memory, use_mpi_shm
+    public :: mpi_shared_memory_init, allocate_shared_memory, deallocate_all_shared_memory, use_mpi_shm, fence_shared_memory
   
     ! internal arrays that contain the shared memory chunk that can be distributed
     complex (Kind=Kind(0.d0)), POINTER, save :: shm_mem_chunk_cmplx(:)
@@ -589,6 +589,16 @@ module mpi_shared_memory
   
       end subroutine allocate_shared_memory_4Dcmplx
       
+      !> Memory synchronisation barrier on a window handed out by allocate_shared_memory (no-op without MPI).
+      subroutine fence_shared_memory(mpi_win_loc)
+        Implicit none
+        integer, intent(in) :: mpi_win_loc
+#ifdef MPI
+        integer :: ierr
+        call MPI_WIN_FENCE(0, mpi_win_loc, ierr)
+#endif
+      end subroutine fence_shared_memory
+
       subroutine deallocate_all_shared_memory()
         Implicit none
         

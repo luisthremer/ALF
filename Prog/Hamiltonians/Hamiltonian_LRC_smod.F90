@@ -144,9 +144,7 @@
         procedure, nopass :: S0
         procedure, nopass :: Ham_Langevin_HMC_S0
         procedure, nopass :: Ham_Langevin_HMC_S0_single
-#ifdef HDF5
         procedure, nopass :: write_parameters_hdf5
-#endif
       end type ham_LRC
 
       !#PARAMETERS START# VAR_lattice
@@ -209,9 +207,7 @@
 !--------------------------------------------------------------------
       Subroutine Ham_Set
 
-#if defined (MPI) || defined(TEMPERING)
-          Use mpi
-#endif
+          Use comm_mod, only: comm_rank, comm_size, comm_world_rank
           Implicit none
 
           integer                :: ierr, nf, unit_info
@@ -223,14 +219,10 @@
           ! Interaction                              -->  Model
           ! Simulation type                          -->  Finite  T or Projection  Symmetrize Trotter.
 
-#ifdef MPI
-          Integer        :: Isize, Irank, irank_g, isize_g, igroup
-          CALL MPI_COMM_SIZE(MPI_COMM_WORLD,ISIZE,IERR)
-          CALL MPI_COMM_RANK(MPI_COMM_WORLD,IRANK,IERR)
-          call MPI_Comm_rank(Group_Comm, irank_g, ierr)
-          call MPI_Comm_size(Group_Comm, isize_g, ierr)
-          igroup           = irank/isize_g
-#endif
+          Integer        :: irank_g, igroup, Irank
+          Irank = comm_world_rank()
+          irank_g = comm_rank(Group_Comm)
+          igroup  = comm_world_rank()/comm_size(Group_Comm)
 
           ! From dynamically generated file "Hamiltonian_LRC_read_write_parameters.F90"
           call read_parameters()
@@ -256,9 +248,7 @@
           
           call Ham_V
 
-#ifdef MPI
           If (Irank_g == 0) then
-#endif
              File_info = "info"
 #if defined(TEMPERING)
              write(File_info,'(A,I0,A)') "Temp_",igroup,"/info"
@@ -310,9 +300,7 @@
              endif
              close(unit_info)
              Call LRC_Print(Latt, Latt_unit, list, invlist)
-#ifdef MPI
           Endif
-#endif
 
 ! #ifdef MPI
 !           If (Irank == 0 )  then
