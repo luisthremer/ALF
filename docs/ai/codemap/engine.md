@@ -170,16 +170,18 @@ State: private work arrays `GT0,G00,GTT,G0T (Ndim,Ndim,N_FL)`, `_T` copies (Symm
 `Tau_m_work_alloc` (68) / `Tau_m_work_dealloc` (77) from Walker_alloc/dealloc.
 - `TAU_M(udvst,GR,PHASE,NSTM,NWRAP,STAB_NT,LOBS_ST,LOBS_EN)` (84): needs G on slice 0 and udvst full of
   LEFT propagations. Propagates GT0 (PROPR), G0T (PROPRM1), GTT (both, or `Langevin_HMC%Wrap_Forces` for
-  Langevin/HMC) slice by slice, calls `ham%OBSERT(NT,GT0,G0T,G00,GTT,PHASE,Mc_step_weight)` for NT=0..Ltrot;
+  Langevin/HMC) slice by slice, measures through the slot `Measure_tau` (host: Symm, reconstruction,
+  `ham%OBSERT(NT,GT0,G0T,G00,GTT,PHASE,Mc_step_weight)`) for NT=0..Ltrot;
   at Stab_nt recomputes via local udvr + WRAPUR + `CGR2_2(...,udvr,udvst(NST,:))` and `Control_Precision_tau`.
-  For Langevin/HMC also does `ham%Obser` on GTT (188, 199). Mc_step_weight = Delta_t_running for Langevin.
+  For Langevin/HMC also `Measure_eq` on GTT. Mc_step_weight = Delta_t_running for Langevin.
 - `PROPR(AIN,NT)` (232): $A\leftarrow B(NT)A$; `PROPRM1(AIN,NT)` (257): $A\leftarrow A B^{-1}(NT)$. Public (used by tau_p).
 
 ### tau_p_mod.F90 — time-displaced measurements, projector (42–361)
-State: private `GRUPB,GRUP,G00UP,G0TUP,GT0UP,GTTUP (LQ,LQ,N_FL)`, `_T` copies, `TEMP` (60–63);
+State: private `GRUPB,GRUP,G00UP,G0TUP,GT0UP,GTTUP (LQ,LQ,N_FL)`, `TEMP` (the symmetrised copies are work arrays of
+the slot measure, `Prog/observables/measure_mod.F90`);
 `Tau_p_work_alloc` (68) / `Tau_p_work_dealloc` (79).
 - `Tau_p(udvl,udvr,udvst,GR,PHASE,NSTM,STAB_NT,NST_IN,LOBS_ST,LOBS_EN)` (104): input G on Stab_nt(NST_IN) ≤ Thtrot+1,
-  storage full of left props for Stab_nt > that. Propagates to Thtrot+1, then measures OBSERT for
+  storage full of left props for Stab_nt > that. Propagates to Thtrot+1, then measures (`Measure_tau`) for
   τ ∈ [0, Ltrot-2·Thtrot] with CGRP checks at Stab_nt (217–289); NCHECK fallback (300–317); Langevin/HMC tail (319–352).
 
 ### Global_mod.F90 — global (space-time) updates, parallel tempering (45–1044; everything public)
@@ -271,7 +273,8 @@ Sweep_up (qmc_sweep:75)
       Wrapgr_PlaceGR(GR,m,N_op,ntau1)  (bring G to m=N_op)
     IF NTAU1==Stab_nt(NST):  WRAPUR(Stab_nt(NST-1),NTAU1,udvr); udvl←udvst(NST); udvst(NST)←udvr
                              Recompute_GR_phase(walker, NVAR) (NVAR=2 if NTAU1>Ltrot/2) → CGR, Control_PrecisionG/P
-    IF NTAU1∈[LOBS_ST,LOBS_EN]: [Symm: Hop_mod_Symm→GR_Tilde]; [ham%GR_reconstruction]; ham%Obser(G,PHASE,NTAU1,1.0)
+    IF NTAU1∈[LOBS_ST,LOBS_EN]: Measure_eq(GR,..,[PHASE],NTAU1,1.0): slot measure, host variant (measure_mod)
+                                 [Symm: Hop_mod_Symm→work array]; [ham%GR_reconstruction]; ham%Obser
 Sweep_down (qmc_sweep:135)
   Reset_udv(udvl,'l')
   DO NTAU=Ltrot,1,-1
@@ -279,11 +282,11 @@ Sweep_down (qmc_sweep:135)
       [global-τ moves first at m=N_op] → Wrapgr_PlaceGR(GR,N_op,m1)
       DO n=Nt_sequential_end..start,-1: Op_Wrapdo(N_type=2) → Upgrade2 → Op_Wrapdo(N_type=1, new field)
       Propagate_slice(GR,..,ntau,-1): slot, host variant Hop_mod_mmthl + Hop_mod_mmthr_m1
-    IF NTAU1∈[LOBS_ST,LOBS_EN]: ham%Obser(...)     (measurement BEFORE stabilisation on the way down)
+    IF NTAU1∈[LOBS_ST,LOBS_EN]: Measure_eq(...)     (measurement BEFORE stabilisation on the way down)
     IF Stab_nt(NST)==NTAU1≠0: WRAPUL(Stab_nt(NST+1),NTAU1,udvl); udvr←udvst(NST); udvst(NST)←udvl
                               Recompute_GR_phase; [projector, Ltau=1, Stab_nt(NST)≤Thtrot+1<Stab_nt(NST+1)] Tau_p
   WRAPUL(Stab_nt(1),0,udvl); Reset_udv(udvr,'r'); Recompute_GR_phase(walker,1); Reset_udv(udvst(NSTM,:),'l')
-  [Ltau=1, finite T] TAU_M(udvst,GR,PHASE,NSTM,Nwrap,Stab_nt,LOBS_ST,LOBS_EN) → PROPR/PROPRM1, WRAPUR, CGR2_2, ham%OBSERT
+  [Ltau=1, finite T] TAU_M(udvst,GR,PHASE,NSTM,Nwrap,Stab_nt,LOBS_ST,LOBS_EN) → PROPR/PROPRM1, WRAPUR, CGR2_2, Measure_tau
   [Ltau=1, projector, Stab_nt(1)>Thtrot+1] Tau_p(...,NST_IN=0)
 ```
 Invariant between sweeps: G on slice 0, udvst holds LEFT propagations (β→Stab_nt(n)), udvl on slice 0.
@@ -295,8 +298,8 @@ Global_Updates, Langevin/HMC/MALA, Exchange_Step all assume and restore the "G o
 
 | Data | Owner / declaration | Written by | Read by |
 |---|---|---|---|
-| `GR(Ndim,Ndim,N_FL)` | walker (qmc_walker:76) | Walker_init_GR, Recompute_GR_phase (CGR), WRAPGRUP/WRAPGRDO (Hop_mod, Op_Wrapup/do, Upgrade2), Wrapgr_PlaceGR, Global_Updates (622–630), Exchange_Step, Langevin_HMC_Forces/Reset_storage/Wrap_Forces | ham%Obser (via qmc_sweep), Tau_m/Tau_p (as G00 input), calculate_Force |
-| `GR_Tilde`, `Test` | walker (76–77) | Hop_mod_Symm (qmc_sweep:114,154; Langevin_HMC:178); Recompute_GR_phase / Langevin_HMC_Forces | ham%Obser; Control_PrecisionG |
+| `GR(Ndim,Ndim,N_FL)` | walker (qmc_walker:76) | Walker_init_GR, Recompute_GR_phase (CGR), WRAPGRUP/WRAPGRDO (Hop_mod, Op_Wrapup/do, Upgrade2), Wrapgr_PlaceGR, Global_Updates (622–630), Exchange_Step, Langevin_HMC_Forces/Reset_storage/Wrap_Forces, Measure_eq (reconstruction in place without Symm) | Measure_eq (via qmc_sweep), Tau_m/Tau_p (as G00 input), calculate_Force |
+| `GR_Tilde`, `Test` | walker (76–77) | GR_Tilde: no longer written (the slot measure has its own Symm work array; still passed to Langevin_HMC_Forces / gpu_lang_forces); Test: Recompute_GR_phase / Langevin_HMC_Forces | Control_PrecisionG |
 | `GR_ST` | Wrapgr_mod private (64) | WRAPGRUP/DO MALA path (144,316), Wrapgr_Random_update (546), Wrapgr_Langevin_update (671) | rejection restore |
 | `Phase`, `Phase_array` | walker (79–80) | Walker_init_GR, Recompute_GR_phase, Upgrade2 (Final+accept, upgrade:227), MALA paths in Wrapgr (188, 339, 720), Global_Updates, Langevin_HMC_* | ham%Obser/OBSERT, Upgrade2 weight, Control_PrecisionP |
 | `udvl`, `udvr` (N_FL_eff) | walker (82) | Reset_udv, WRAPUL/WRAPUR, sweeps (copy from udvst), Compute_Fermion_Det, Reset_storage | CGR, Tau_p |

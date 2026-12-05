@@ -41,7 +41,7 @@ Module qmc_sweep_mod
   !> equal-time (and, for Ltau = 1, time-displaced) measurements.
   !>
   !> @details
-  !> The measurement calls (ham%Obser, Tau_m, Tau_p) are the points where a
+  !> The measurement calls (slot Measure_eq, Tau_m, Tau_p) are the points where a
   !> GPU build needs the Green function on the host. With the device
   !> stabilisation (gpu_stab_on) the UDV states and G stay on the device: the
   !> sweeps call gpu_stab_* in place of WRAPUR/WRAPUL, the exchange with the
@@ -50,13 +50,13 @@ Module qmc_sweep_mod
   !--------------------------------------------------------------------
 
   Use qmc_walker_mod, only: qmc_walker_t, Recompute_GR_phase, Reset_udv
-  Use Hamiltonian_main, only: ham, Ltrot, Thtrot, Symm, Projector, reconstruction_needed, N_FL_eff
+  Use Hamiltonian_main, only: ham, Ltrot, Thtrot, Projector, N_FL_eff, Ndim, N_FL
   Use Wrapgr_mod, only: WRAPGRUP, WRAPGRDO
   Use wrapur_mod, only: WRAPUR
   Use wrapul_mod, only: WRAPUL
   Use Tau_m_mod, only: Tau_m
   Use Tau_p_mod, only: Tau_p
-  Use Hop_mod, only: Hop_mod_Symm
+  Use accelerate_mod, only: Measure_eq
 #ifdef ALF_GPU
   Use gpu_stab_mod, only: gpu_stab_on, gpu_stab_wrapur, gpu_stab_wrapul, gpu_stab_exchange, gpu_stab_recompute, &
        &                  gpu_stab_reset_l, gpu_stab_reset_r, gpu_stab_reset_st, gpu_stab_export_r
@@ -150,16 +150,8 @@ Module qmc_sweep_mod
             ! G is device-authoritative: D->H of the stale flavours before the host readers below
             If (gpu_stab_on) Call gpu_g_host(walker%GR)
 #endif
-            If (Symm) then
-               Call Hop_mod_Symm(walker%GR_Tilde,walker%GR,ntau1)
-               !reconstruction of NOT calculated block!!!
-               If (reconstruction_needed) Call ham%GR_reconstruction( walker%GR_Tilde )
-               CALL ham%Obser( walker%GR_Tilde, walker%PHASE, Ntau1, Mc_step_weight )
-            else
-               !reconstruction of NOT calculated block!!!
-               If (reconstruction_needed) Call ham%GR_reconstruction( walker%GR )
-               CALL ham%Obser( walker%GR, walker%PHASE, Ntau1, Mc_step_weight  )
-            endif
+            ! slot measure (Symm, reconstruction, ham%Obser), the walker as a group of one
+            Call Measure_eq(walker%GR, Ndim, N_FL, 1, [walker%PHASE], Ntau1, Mc_step_weight)
 #ifdef ALF_GPU
             Endif
 #endif
@@ -208,16 +200,8 @@ Module qmc_sweep_mod
             ! G is device-authoritative: D->H of the stale flavours before the host readers below
             If (gpu_stab_on) Call gpu_g_host(walker%GR)
 #endif
-            If (Symm) then
-               Call Hop_mod_Symm(walker%GR_Tilde,walker%GR,ntau1)
-               !reconstruction of NOT calculated block!!!
-               If (reconstruction_needed) Call ham%GR_reconstruction( walker%GR_Tilde )
-               CALL ham%Obser( walker%GR_Tilde, walker%PHASE, Ntau1, Mc_step_weight )
-            else
-               !reconstruction of NOT calculated block!!!
-               If (reconstruction_needed) Call ham%GR_reconstruction( walker%GR )
-               CALL ham%Obser( walker%GR, walker%PHASE, Ntau1,Mc_step_weight )
-            endif
+            ! slot measure (Symm, reconstruction, ham%Obser), the walker as a group of one
+            Call Measure_eq(walker%GR, Ndim, N_FL, 1, [walker%PHASE], Ntau1, Mc_step_weight)
 #ifdef ALF_GPU
             Endif
 #endif

@@ -37,14 +37,13 @@
         
         Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
         Use Hamiltonian_main, only: ham, Ndim, N_FL, N_FL_eff, N_SUN, Calc_Fl_map, Ltrot, Op_V, nsigma, &
-             &                      Projector, Symm, WF_L, WF_R, Group_Comm, reconstruction_needed, &
+             &                      Projector, WF_L, WF_R, Group_Comm, reconstruction_needed, &
              &                      leap_frog_bulk
         Use UDV_State_mod, only: UDV_State
         Use Control, only: Control_Langevin, Control_MALA_Global, Control_PrecisionG, Control_PrecisionP, &
              &             Control_PrecisionP_HMC, Control_PrecisionP_MALA, Control_Upgrade_HMC, &
              &             Control_Upgrade_MALA
-        Use Hop_mod, only: Hop_mod_Symm
-        Use accelerate_mod, only: Propagate_slice
+        Use accelerate_mod, only: Propagate_slice, Measure_eq
         Use Operator_mod, only: Op_phase, Op_Wrapup
         use wrapur_mod, only: WRAPUR
         use wrapul_mod, only: WRAPUL
@@ -184,14 +183,8 @@
            ENDIF
            
            IF (NTAU1 .GE. LOBS_ST .AND. NTAU1 .LE. LOBS_EN .and. Calc_Obser_eq ) THEN
-              If (Symm) then
-                 Call Hop_mod_Symm(GR_Tilde,GR,ntau1)
-                 If (reconstruction_needed) Call ham%GR_reconstruction( GR_Tilde )
-                 CALL ham%Obser( GR_Tilde, PHASE, Ntau1,this%Delta_t_running )
-              else
-                 If (reconstruction_needed) Call ham%GR_reconstruction( GR )
-                 CALL ham%Obser( GR, PHASE, Ntau1, this%Delta_t_running )
-              endif
+              ! slot measure (Symm, reconstruction, ham%Obser), a walker group of one
+              CALL Measure_eq(GR, Ndim, N_FL, 1, [PHASE], Ntau1, this%Delta_t_running)
            endif
         enddo
 
