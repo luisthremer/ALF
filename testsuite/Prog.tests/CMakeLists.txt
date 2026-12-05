@@ -236,6 +236,15 @@ else()
   set_tests_properties(41-check-phase-fail PROPERTIES
     PASS_REGULAR_EXPRESSION "phase\\| /= 1: *\\( *NaN")
 
+  # Ticket #13 of spec ALF#2: the eight lattice routines of Predefined_Obs keep their values and sign counting
+  add_executable(67-predefined-obs-lattice 67-predefined-obs-lattice.F90)
+  target_compile_options(67-predefined-obs-lattice PRIVATE ${FLAG_LIST})
+  target_include_directories(67-predefined-obs-lattice PRIVATE "${PROG_DIR}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+  target_link_libraries(67-predefined-obs-lattice ${prog_objects} ${LIB_LIST})
+  add_test(NAME 67-predefined-obs-lattice COMMAND 67-predefined-obs-lattice)
+  set_tests_properties(67-predefined-obs-lattice PROPERTIES PASS_REGULAR_EXPRESSION "PASS: Predefined_Obs lattice routines")
+
   # Terminate_on_error flushes stdout/stderr before MPI_ABORT (KNOWN_ISSUES.md, CI1).
   add_executable(63-terminate-flush 63-terminate-flush.F90)
   target_compile_options(63-terminate-flush PRIVATE ${FLAG_LIST})
