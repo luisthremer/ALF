@@ -1,6 +1,6 @@
 # Delayed and submatrix local updates in ALF: an independent derivation
 
-Sources: Sun & Xu arXiv:2404.09989 (submatrix, Sec. II), Sun & Xu arXiv:2308.12005 (delayed), Gull et al. arXiv:1010.3690 (CT-AUX submatrix), and the ALF source files `Prog/upgrade_mod.F90` (Upgrade2), `Prog/Wrapgr_mod.F90`, `Prog/Operator_mod.F90` and `Documentation/model.tex`. I read the ALF code myself; everything below is in ALF notation. A numpy check is in `check_updates.py` in this directory, and its output is in `check_output.txt`.
+Sources: Sun & Xu arXiv:2404.09989 (submatrix, Sec. II), Sun & Xu arXiv:2308.12005 (delayed), Gull et al. arXiv:1010.3690 (CT-AUX submatrix), and the ALF source files `Prog/montecarlo/update/local/upgrade_mod.F90` (Upgrade2), `Prog/montecarlo/propagation/Wrapgr_mod.F90`, `Prog/model/Operator_mod.F90` and `Documentation/model.tex`. I read the ALF code myself; everything below is in ALF notation. A numpy check is in `check_updates.py` in this directory, and its output is in `check_output.txt`.
 
 Notation: `^T` means plain transpose throughout. Never use a conjugate transpose: ALF uses ZGERU and `'T'`, and G is complex. `e_q` is a unit vector. `S` is the ordered list of indices accepted in the current block. `1` is the identity.
 

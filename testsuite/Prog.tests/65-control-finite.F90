@@ -1,4 +1,4 @@
-! Control_All_Finite_Mat (Prog/control_mod.F90; KNOWN_ISSUES.md, Z9): the NaN/Inf guard of the Green
+! Control_All_Finite_Mat (Prog/montecarlo/control_mod.F90; KNOWN_ISSUES.md, Z9): the NaN/Inf guard of the Green
 ! function runs over the whole Ndim x Ndim matrix without forming the default-integer product Ndim*Ndim.
 ! Checks a finite matrix and a NaN or Inf in the first, the last and a middle element.
 Program control_finite_test

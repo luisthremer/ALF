@@ -7,7 +7,7 @@
 ! cand_accept / cand_flush (select case on the scheme id). Adding a scheme means adding
 ! one branch to each of these routines plus its state; the driver stays unchanged.
 !
-! Per vertex the driver mirrors WRAPGRUP / WRAPGRDO (Prog/Wrapgr_mod.F90):
+! Per vertex the driver mirrors WRAPGRUP / WRAPGRDO (Prog/montecarlo/propagation/Wrapgr_mod.F90):
 !   up  : pre_wrap -> Op_Wrapup type 1 (old phi) -> hook(1,+1) -> propose -> decide
 !         -> Op_Wrapup type 2 -> hook(2,+1)
 !   down: pre_wrap -> Op_Wrapdo type 2 -> hook(2,-1) -> propose -> decide

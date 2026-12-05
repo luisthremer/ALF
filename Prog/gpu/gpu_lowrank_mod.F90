@@ -33,7 +33,7 @@
 !> @brief
 !> GPU version of the delayed and submatrix local updates (merged into the production GPU path; it began as the test branch
 !> gpu-port-delayed-submatrix).
-!> The algebra is that of Prog/lowrank_update_mod.F90 (docs/algorithm-notes.md sections 3, 4, 12) restricted to what the
+!> The algebra is that of Prog/montecarlo/update/local/lowrank_update_mod.F90 (docs/algorithm-notes.md sections 3, 4, 12) restricted to what the
 !> GPU path supports (gpu_supported) on the fast paths: rank-1 vertices (N_non_zero <= 1), diagonal operators.  Selected by the parameters
 !> Sequential_scheme = "delayed" | "submatrix" and N_delay, the same keys as on the CPU.
 !>
