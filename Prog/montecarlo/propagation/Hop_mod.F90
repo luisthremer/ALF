@@ -55,7 +55,7 @@
       Use OpT_time_dependent_mod, only: OpT_time_dependent
       use iso_fortran_env, only: output_unit, error_unit
       Use accelerate_mod, only: Propagate_slice_add
-      Use accel_config_mod, only: ACCEL_STABLE
+      Use accel_config_mod, only: ACCEL_STABLE, ACCEL_EXPERIMENTAL
 
       ! Private variables
       Type(DynamicMatrixArray), private, allocatable :: ExpOpT_vec(:) ! for now we have for simplicity for each flavour a vector
@@ -276,10 +276,20 @@
           Enddo
         end Subroutine Propagate_slice_host
 
-!> @brief Offers the host variant of propagate_slice (called by Setup_accel; tests without Setup_accel call it and
-!> Propagate_slice_pick('host')).
+!> @brief Example variant of the experiment protocol (docs/ai/EXPERIMENT_PROTOCOL.md): does what the host variant does
+!> (it calls it), so it is bitwise equal to it. Experimental, host data only.
+        Subroutine Propagate_slice_noop(G, n, nfl, nw, t, dir)
+          Implicit none
+          Integer, intent(in) :: n, nfl, nw, t, dir
+          Complex (Kind=Kind(0.d0)), intent(inout) :: G(n, n, nfl, nw)
+          Call Propagate_slice_host(G, n, nfl, nw, t, dir)
+        end Subroutine Propagate_slice_noop
+
+!> @brief Offers the host variant of propagate_slice and the experimental example variant noop (called by Setup_accel;
+!> tests without Setup_accel call it and Propagate_slice_pick('host')).
         Subroutine Hop_declare_settings()
           Call Propagate_slice_add('host', Propagate_slice_host, ACCEL_STABLE, .false.)
+          Call Propagate_slice_add('noop', Propagate_slice_noop, ACCEL_EXPERIMENTAL, .false.)
         end Subroutine Hop_declare_settings
 
 !!$        Subroutine  Hop_mod_test

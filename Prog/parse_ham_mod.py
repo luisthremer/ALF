@@ -160,6 +160,7 @@ def create_read_write_par(filename, parameters, ham_name):
          use iso_fortran_env, only: error_unit
          use runtime_error_mod, only: Check_finite_parameter, Check_namelist_read
          Use comm_mod, only: comm_rank, comm_size, comm_world_rank, comm_bcast
+         Use program_variant_mod, only: Tempering_folder
          Implicit none
 
          !Local variables
@@ -176,13 +177,8 @@ def create_read_write_par(filename, parameters, ham_name):
 
          ##PARAMETER_DEF##
          If (Irank_g == 0 ) then
-#ifdef TEMPERING
-            write(file_para,'(A,I0,A)') "Temp_", igroup, "/parameters"
-            write(file_info,'(A,I0,A)') "Temp_", igroup, "/info"
-#else
-            file_para = "parameters"
-            file_info = "info"
-#endif
+            file_para = Tempering_folder(igroup)//"parameters"
+            file_info = Tempering_folder(igroup)//"info"
 
             !Read in parameters
             OPEN(NEWUNIT=unit_para, FILE=file_para, STATUS='old', ACTION='read', IOSTAT=ierr)

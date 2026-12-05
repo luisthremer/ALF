@@ -26,7 +26,7 @@ CHECK = re.compile(r"CGR phase check \(cgr_phase_check\): CGR calls compared (\d
 SKIP = {"info", "info_git", "parameters", "seeds", "stdout", "debug", "accel"}
 BASE = {"L1": 4, "L2": 4, "Beta": 2.0, "Nsweep": 4, "NBin": 1, "Ltau": 1,
         "N_Tempering_frequency": 2, "N_exchange_steps": 1, "Tempering_calc_det": False}
-# tempering builds: one exchange step without det moves the states between ranks (UDV_State MPI_Sendrecv, Exchange_Step)
+# tempering builds: one exchange step without det moves the states between ranks (UDV_State Sendrecv, Exchange_Step)
 CASES = [  # complex phases (flux, N_FL = 1), real sign problem with delayed updates, non-diagonal operators
     ("su2-flux", dict(BASE, Mz=False, N_Phi=1)),
     ("mz-chem-delayed", dict(BASE, Ham_chem=0.3, scheme=("delayed", 4))),

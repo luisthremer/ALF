@@ -118,6 +118,11 @@ GPU_CASES = [
      r"propagate_slice = host needs the GPU path off \(gpu_disable = \.true\.\)"),
     ("propagate-host-gpu-off", ACCEL, '&ACCEL\ngpu_disable = .true.\npropagate_slice = "host"\n/\n', "run",
      r"(?s)GPU INFO.*propagate_slice\s*= host\s+\(file\)"),
+    # example experimental variant of the experiment protocol (ticket #32): not selectable without permission
+    ("propagate-noop-experimental", ACCEL, '&ACCEL\ngpu_disable = .true.\npropagate_slice = "noop"\n/\n', "stop",
+     r"propagate_slice = noop is experimental; set allow_experimental = \.true\. in the acceleration file"),
+    ("propagate-noop-allowed", ACCEL, '&ACCEL\nallow_experimental = .true.\ngpu_disable = .true.\npropagate_slice = "noop"\n/\n',
+     "run", r"(?s)GPU INFO.*propagate_slice\s*= noop\s+\(file\)\s+experimental"),
     # slot measure (ticket #27): host only until the device variant (#28)
     ("measure-default-gpu", None, None, "run", r"(?s)GPU INFO.*measure\s*= host\s+\(untuned default\)"),
 ]
@@ -127,6 +132,10 @@ CPU_CASES = [
     ("cpu-propagate-default", None, None, "run", r"(?s)GPU INFO.*propagate_slice\s*= host\s+\(untuned default\)"),
     ("cpu-no-offload-variant", ACCEL, '&ACCEL\npropagate_slice = "openmp_offload"\n/\n', "stop",
      r'propagate_slice = "openmp_offload" is not a variant; choose one of: host'),
+    ("cpu-propagate-noop-experimental", ACCEL, '&ACCEL\npropagate_slice = "noop"\n/\n', "stop",
+     r"propagate_slice = noop is experimental; set allow_experimental = \.true\. in the acceleration file"),
+    ("cpu-propagate-noop-allowed", ACCEL, '&ACCEL\nallow_experimental = .true.\npropagate_slice = "noop"\n/\n', "run",
+     r"(?s)GPU INFO.*propagate_slice\s*= noop\s+\(file\)\s+experimental"),
     ("cpu-measure-default", None, None, "run", r"(?s)GPU INFO.*measure\s*= host\s+\(untuned default\)"),
     ("cpu-measure-host", ACCEL, '&ACCEL\nmeasure = "host"\n/\n', "run", r"(?s)GPU INFO.*measure\s*= host\s+\(file\)"),
     ("cpu-measure-unknown", ACCEL, '&ACCEL\nmeasure = "openmp_offload"\n/\n', "stop",

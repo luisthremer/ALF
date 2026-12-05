@@ -35,6 +35,7 @@ Module QMC_runtime_var
         Use iso_fortran_env, only: output_unit, error_unit
         Use Natural_Constants, only: Eps_small
 
+        Use program_variant_mod, only: tempering_enabled, parallel_params_enabled, Tempering_folder
         Use comm_mod, only: comm_bcast, comm_world, comm_world_rank, comm_world_size, comm_rank, comm_size
 
         Implicit none
@@ -45,7 +46,7 @@ Module QMC_runtime_var
         Integer :: Nwrap, NSweep, NBin,Ltau, LOBS_EN, LOBS_ST
         Real(Kind=Kind(0.d0)) :: CPU_MAX
         ! Space for choosing sampling scheme
-        Logical :: Propose_S0, Tempering_calc_det
+        Logical :: Propose_S0
         Logical :: Global_moves, Global_tau_moves
         Integer :: N_Global
         Integer :: Nt_sequential_start, Nt_sequential_end, mpi_per_parameter_set
@@ -84,10 +85,6 @@ Module QMC_runtime_var
         real  (kind=kind(0.d0))      :: MAX_Force_MALA_global, Max_Force_MALA_global_tau, Max_Force_MALA_sequential
         real  (kind=kind(0.d0))      :: Delta_t_MALA_sequential, Delta_t_MALA_global_tau, Delta_t_MALA_global
           
-#if defined(TEMPERING)
-        Integer :: N_exchange_steps, N_Tempering_frequency
-        NAMELIST /VAR_TEMP/  N_exchange_steps, N_Tempering_frequency, mpi_per_parameter_set, Tempering_calc_det
-#endif
 
         NAMELIST /VAR_QMC/   Nwrap, NSweep, NBin, Ltau, LOBS_EN, LOBS_ST, CPU_MAX, &
               &               Propose_S0,Global_moves,  N_Global, Global_tau_moves, &
@@ -114,9 +111,6 @@ Module QMC_runtime_var
     public :: check_Nt_sequential_range
     public :: check_compatibility_reconstruct_greens_function
     public :: broadcast_QMC_runtime_var
-#ifdef TEMPERING
-    public :: read_and_broadcast_TEMPERING_var, check_tempering_directories
-#endif
     public :: read_and_broadcast_QMC_var_and_ham_name
 
     public :: lock_QMC_runtime_settings
@@ -149,7 +143,6 @@ Module QMC_runtime_var
     public :: get_Amplitude,         set_Amplitude
     public :: get_ham_name,          set_ham_name
     public :: get_mpi_per_parameter_set, set_mpi_per_parameter_set
-    public :: get_Tempering_calc_det, set_Tempering_calc_det
     public :: get_Global_MALA_moves, set_Global_MALA_moves
     public :: get_Sequential_MALA,    set_Sequential_MALA
     public :: get_Accel_file, get_Debug_file, get_Unstable_threshold
@@ -163,10 +156,6 @@ Module QMC_runtime_var
     public :: get_Delta_t_MALA_sequential,   set_Delta_t_MALA_sequential
     public :: get_Delta_t_MALA_global_tau,   set_Delta_t_MALA_global_tau
     public :: get_Delta_t_MALA_global,       set_Delta_t_MALA_global
-#if defined(TEMPERING)
-    public :: get_N_exchange_steps,  set_N_exchange_steps
-    public :: get_N_Tempering_frequency, set_N_Tempering_frequency
-#endif
         
         
 
@@ -391,10 +380,10 @@ Module QMC_runtime_var
                     write(error_unit,*) "Error: N_walkers > 1 is not supported (yet) with Langevin, HMC or MALA updates."
                     CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
                 endif
-#if defined(TEMPERING)
-                write(error_unit,*) "Error: N_walkers > 1 is not supported (yet) in tempering builds."
-                CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
-#endif
+                if (tempering_enabled) then
+                   write(error_unit,*) "Error: N_walkers > 1 is not supported (yet) in tempering builds."
+                   CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+                endif
 #if defined(ALF_GPU) && (defined(ALF_LA_HIP) || defined(ALF_LA_ONEMKL))
                 ! T12 B1: device state per walker (gpu_walker_store/load) is checked on GPU=host and nvidia only
                 write(error_unit,*) "Error: N_walkers > 1 is not supported (yet) in GPU=amd/intel builds: only GPU=host and nvidia are checked."
@@ -432,9 +421,6 @@ Module QMC_runtime_var
             Global_moves          = .false.
             Global_tau_moves      = .false.
             Global_tau_MALA_moves = .false.
-#if defined(TEMPERING)
-            N_exchange_steps      = 0
-#endif
         end subroutine apply_Langevin_overrides
 
         !--------------------------------------------------------------------
@@ -712,28 +698,6 @@ Module QMC_runtime_var
             mpi_per_parameter_set = val
         end subroutine set_mpi_per_parameter_set
 
-#if defined(TEMPERING)
-        integer function get_N_exchange_steps() result(val)
-            val = N_exchange_steps
-        end function get_N_exchange_steps
-
-        subroutine set_N_exchange_steps(val)
-            integer, intent(in) :: val
-            call ensure_settings_unlocked("set_N_exchange_steps")
-            N_exchange_steps = val
-        end subroutine set_N_exchange_steps
-
-        integer function get_N_Tempering_frequency() result(val)
-            val = N_Tempering_frequency
-        end function get_N_Tempering_frequency
-
-        subroutine set_N_Tempering_frequency(val)
-            integer, intent(in) :: val
-            call ensure_settings_unlocked("set_N_Tempering_frequency")
-            N_Tempering_frequency = val
-        end subroutine set_N_Tempering_frequency
-#endif
-
         ! Real getters/setters
         real(kind=kind(0.d0)) function get_CPU_MAX() result(val)
             val = CPU_MAX
@@ -835,16 +799,6 @@ Module QMC_runtime_var
             call ensure_settings_unlocked("set_HMC")
             HMC = val
         end subroutine set_HMC
-
-        logical function get_Tempering_calc_det() result(val)
-            val = Tempering_calc_det
-        end function get_Tempering_calc_det
-
-        subroutine set_Tempering_calc_det(val)
-            logical, intent(in) :: val
-            call ensure_settings_unlocked("set_Tempering_calc_det")
-            Tempering_calc_det = val
-        end subroutine set_Tempering_calc_det
 
         ! Character getters/setters
         character(len=64) function get_ham_name() result(val)
@@ -1046,83 +1000,7 @@ Module QMC_runtime_var
 
         end subroutine broadcast_QMC_runtime_var
 
-#ifdef TEMPERING
-        subroutine read_and_broadcast_TEMPERING_var()
 
-          use iso_fortran_env, only: error_unit
-          use runtime_error_mod, only: Terminate_on_error, ERROR_FILE_NOT_FOUND, Check_namelist_read
-
-          implicit none
-
-          Integer :: ierr, irank
-          Character (len=256) :: iomsg
-
-          mpi_per_parameter_set = 1   ! Default value
-          Tempering_calc_det = .true. ! Default value
-          
-          irank = comm_world_rank()
-          IF (irank == 0) THEN
-            OPEN(UNIT=5,FILE='parameters',STATUS='old',ACTION='read',IOSTAT=ierr)
-            IF (ierr /= 0) THEN
-              WRITE(error_unit,*) 'main: unable to open <parameters>',ierr
-              CALL Terminate_on_error(ERROR_FILE_NOT_FOUND,__FILE__,__LINE__)
-            END IF
-            READ(5,NML=VAR_TEMP,IOSTAT=ierr,IOMSG=iomsg)
-            Call Check_namelist_read(ierr, iomsg, 'parameters', 'VAR_TEMP', __FILE__, __LINE__)
-            CLOSE(5)
-          END IF
-          call comm_bcast(N_exchange_steps, comm_world())
-          call comm_bcast(N_Tempering_frequency, comm_world())
-          call comm_bcast(mpi_per_parameter_set, comm_world())
-          call comm_bcast(Tempering_calc_det, comm_world())
-
-        end subroutine read_and_broadcast_TEMPERING_var
-
-!> @brief
-!> Tempering runs need one directory Temp_<g> for each parameter set g = 0 .. n_sets-1, n_sets = (number of MPI
-!> processes)/mpi_per_parameter_set. Stops with the name of the first missing directory (KNOWN_ISSUES.md, L5; before,
-!> the first write into it stopped with a raw "Cannot open file" error) and warns about directories Temp_<n_sets>,
-!> Temp_<n_sets+1>, ... that exist but are not used. Call after the checks of mpi_per_parameter_set.
-        subroutine check_tempering_directories()
-
-          use iso_fortran_env, only: error_unit
-          use runtime_error_mod, only: Terminate_on_error, ERROR_FILE_NOT_FOUND
-
-          implicit none
-
-          Integer :: ierr, irank, isize, n_sets, ig, unit_probe, ios
-          Logical :: dir_exists
-          Character (len=64) :: dir_name
-
-          irank = comm_world_rank()
-          isize = comm_world_size()
-          IF (irank == 0) THEN
-            n_sets = isize/mpi_per_parameter_set
-            do ig = 0, n_sets-1
-              write(dir_name,'(A,I0)') "Temp_", ig
-              ! probe by creating and deleting a file: inquire on a directory is compiler dependent
-              open(newunit=unit_probe, file=trim(dir_name)//"/.alf_dir_probe", status='replace', action='write', iostat=ios)
-              if (ios == 0) close(unit_probe, status='delete')
-              if (ios /= 0) then
-                write(error_unit,'(A,I0,A,I0,A)') "Error: tempering with ", n_sets, " parameter sets (", isize, &
-                     & " MPI processes) needs the directories Temp_0 .. Temp_n_sets-1."
-                write(error_unit,'(A,A,A)') "       Directory ", trim(dir_name), " does not exist or cannot be written."
-                CALL Terminate_on_error(ERROR_FILE_NOT_FOUND,__FILE__,__LINE__)
-              endif
-            enddo
-            ig = n_sets
-            do
-              write(dir_name,'(A,I0)') "Temp_", ig
-              inquire(file=trim(dir_name)//"/.", exist=dir_exists)
-              if (.not. dir_exists) exit
-              write(error_unit,'(A,A,A,I0,A)') "Warning: directory ", trim(dir_name), " is not used (", n_sets, &
-                   & " parameter sets)."
-              ig = ig + 1
-            enddo
-          END IF
-
-        end subroutine check_tempering_directories
-#endif
            
 
         subroutine read_and_broadcast_QMC_var_and_ham_name(Group_Comm)
@@ -1147,15 +1025,15 @@ Module QMC_runtime_var
           irank_g = comm_rank(Group_Comm)
           igroup  = irank/comm_size(Group_Comm)
 
-#ifdef PARALLEL_PARAMS
-          MPI_COMM_i = Group_Comm
-          reader = ( irank_g == 0 )
-          write(file_para,'(A,I0,A)') "Temp_", igroup, "/parameters"
-#else
-          MPI_COMM_i = comm_world()
-          reader = ( Irank == 0 )
-          file_para = "parameters"
-#endif
+          if (parallel_params_enabled) then
+             MPI_COMM_i = Group_Comm
+             reader = ( irank_g == 0 )
+             file_para = Tempering_folder(igroup)//"parameters"
+          else
+             MPI_COMM_i = comm_world()
+             reader = ( Irank == 0 )
+             file_para = "parameters"
+          endif
           If ( reader ) then
       
              Call set_QMC_runtime_default_var()

@@ -1,5 +1,5 @@
 # Prog/montecarlo/update/global
 
-Global moves of the fields and parallel tempering.
+Global moves of the fields.
 
-- `Global_mod.F90`: Global updates, fermion determinant ratio, and tempering exchange.
+- `Global_mod.F90`: Global updates and the fermion determinant (also used by the tempering exchange).

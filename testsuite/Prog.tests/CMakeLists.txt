@@ -50,11 +50,11 @@ set(progtests ${operatorparts} ${cgr1tests} ${cgr2_1tests} ${cgr2_2tests} ${udvs
 
 
 foreach(iter ${operatorparts})
-target_link_libraries(${iter} ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/Operator_mod.o ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/Mat_subroutines_mod.o ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/Fields_mod.o)
+target_link_libraries(${iter} ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/Operator_mod.o ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/Mat_subroutines_mod.o ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/Fields_mod.o ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/program_variant_mod.o)
 endforeach(iter)
 
 foreach(iter ${cgr2_2tests})
-target_link_libraries(${iter} ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/control_mod.o)
+target_link_libraries(${iter} ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/control_mod.o ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/program_variant_mod.o)
 target_link_libraries(${iter} ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/cgr2_2_mod.o)
 target_link_libraries(${iter} ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/UDV_WRAP_mod.o)
 target_link_libraries(${iter} ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/QDRP_decompose_mod.o)
@@ -69,14 +69,14 @@ endforeach(iter)
 
 foreach(iter ${cgr1tests})
 target_link_libraries(${iter} ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/cgr1_mod.o)
-target_link_libraries(${iter} ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/control_mod.o)
+target_link_libraries(${iter} ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/control_mod.o ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/program_variant_mod.o)
 target_link_libraries(${iter} ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/UDV_WRAP_mod.o)
 target_link_libraries(${iter} ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/QDRP_decompose_mod.o)
 target_link_libraries(${iter} ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/udv_state_mod.o)
 endforeach(iter)
 
 foreach(iter ${udvstatetests})
-target_link_libraries(${iter} ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/control_mod.o)
+target_link_libraries(${iter} ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/control_mod.o ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/program_variant_mod.o)
 target_link_libraries(${iter} ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/UDV_WRAP_mod.o)
 target_link_libraries(${iter} ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/udv_state_mod.o)
 target_link_libraries(${iter} ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/QDRP_decompose_mod.o)
@@ -375,7 +375,7 @@ target_compile_options(37-QMC-runtime-var PRIVATE ${FLAG_LIST})
 target_include_directories(37-QMC-runtime-var PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../Prog"
   "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
 target_link_libraries(37-QMC-runtime-var
-  "${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/QMC_runtime_var_mod.o" ${LIB_LIST})
+  "${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/QMC_runtime_var_mod.o" "${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/program_variant_mod.o" ${LIB_LIST})
 if("${FLAG_LIST}" MATCHES "-DMPI")
   add_test(NAME 37-QMC-runtime-var
     COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 1 ${MPIEXEC_PREFLAGS}
@@ -390,7 +390,7 @@ target_compile_options(38-QMC-runtime-lock-fail PRIVATE ${FLAG_LIST})
 target_include_directories(38-QMC-runtime-lock-fail PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../Prog"
   "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
 target_link_libraries(38-QMC-runtime-lock-fail
-  "${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/QMC_runtime_var_mod.o" ${LIB_LIST})
+  "${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/QMC_runtime_var_mod.o" "${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/program_variant_mod.o" ${LIB_LIST})
 if("${FLAG_LIST}" MATCHES "-DMPI")
   add_test(NAME 38-QMC-runtime-lock-fail
     COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 1 ${MPIEXEC_PREFLAGS}
@@ -406,7 +406,7 @@ target_compile_options(42-QMC-runtime-checks-fail PRIVATE ${FLAG_LIST})
 target_include_directories(42-QMC-runtime-checks-fail PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../Prog"
   "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
 target_link_libraries(42-QMC-runtime-checks-fail
-  "${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/QMC_runtime_var_mod.o" ${LIB_LIST})
+  "${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/QMC_runtime_var_mod.o" "${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/program_variant_mod.o" ${LIB_LIST})
 set(qmc_check_cases "nsweep|NSweep must be >= 1" "lobs|LOBS_ST > LOBS_EN" "projector|does not support Ltau = 1"
     "lobs_window|has no time slice in 1..10" "nbin|NBin = 0 \\(must be >= 1"
     "ntseq_start|Nt_sequential_start" "ntseq_end|Nt_sequential_end" "ltau|Ltau = 2 \\(must be 0 or 1\\)"
@@ -468,7 +468,7 @@ add_executable(45-unstable-threshold 45-unstable-threshold.F90)
 target_compile_options(45-unstable-threshold PRIVATE ${FLAG_LIST})
 target_include_directories(45-unstable-threshold PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../Prog"
   "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
-target_link_libraries(45-unstable-threshold "${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/control_mod.o" ${LIB_LIST})
+target_link_libraries(45-unstable-threshold "${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/control_mod.o" "${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/program_variant_mod.o" ${LIB_LIST})
 add_test(45-unstable-threshold-default 45-unstable-threshold)
 set_tests_properties(45-unstable-threshold-default PROPERTIES ENVIRONMENT "ALF_TEST_THRESHOLD="
   PASS_REGULAR_EXPRESSION "PASS: deviation")
@@ -535,7 +535,7 @@ if(NOT "${FLAG_LIST}" MATCHES "-DTEMPERING")
   target_compile_options(51-precision-green-warning PRIVATE ${FLAG_LIST})
   target_include_directories(51-precision-green-warning PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../Prog"
     "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
-  target_link_libraries(51-precision-green-warning "${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/control_mod.o" ${LIB_LIST})
+  target_link_libraries(51-precision-green-warning "${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/control_mod.o" "${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/program_variant_mod.o" ${LIB_LIST})
   foreach(case large small)
     file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/51-${case})
     if("${FLAG_LIST}" MATCHES "-DMPI")
@@ -559,7 +559,7 @@ add_executable(65-control-finite 65-control-finite.F90)
 target_compile_options(65-control-finite PRIVATE ${FLAG_LIST})
 target_include_directories(65-control-finite PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../Prog"
   "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
-target_link_libraries(65-control-finite "${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/control_mod.o" ${LIB_LIST})
+target_link_libraries(65-control-finite "${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/control_mod.o" "${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/program_variant_mod.o" ${LIB_LIST})
 if("${FLAG_LIST}" MATCHES "-DMPI")
   add_test(NAME 65-control-finite
     COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 1 ${MPIEXEC_PREFLAGS}

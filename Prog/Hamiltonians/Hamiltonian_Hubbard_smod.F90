@@ -118,6 +118,8 @@
 
     submodule (Hamiltonian_main) ham_Hubbard_smod
 
+      Use program_variant_mod, only: Tempering_folder
+
       Use Operator_mod
       Use WaveFunction_mod
       Use Lattices_v3
@@ -282,10 +284,7 @@
           !Calc_Fl(nf_reconst)=.False.
 
           If (Irank_g == 0) then
-             File_info = "info"
-#if defined(TEMPERING)
-             write(File_info,'(A,I0,A)') "Temp_",igroup,"/info"
-#endif
+             File_info = Tempering_folder(igroup)//"info"
              Open(newunit=unit_info, file=file_info, status="unknown", position="append")
              Write(unit_info,*) '====================================='
              Write(unit_info,*) 'Model is      : ', Model
