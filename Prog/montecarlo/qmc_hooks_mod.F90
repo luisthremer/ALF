@@ -45,7 +45,7 @@ module qmc_hooks_mod
   Use qmc_setup_mod, only: Setup_gpu, Setup_gpu_stack
   Use qmc_init_mod, only: file_info
   Use gpu_measure_mod, only: gpu_measure_flush
-  Use gpu_stab_mod, only: gpu_temper_pre, gpu_temper_post, gpu_walker_store, gpu_walker_load
+  Use gpu_stab_mod, only: gpu_walker_store, gpu_walker_load
   Use gpu_tau_mod, only: gpu_host_sweep
 #endif
   Use qmc_walker_mod, only: qmc_walker_t
@@ -53,8 +53,7 @@ module qmc_hooks_mod
 
   Implicit none
   private
-  public :: Device_setup, Device_upload, Device_load, Device_store, Device_to_host, Device_from_host, &
-       &    Device_host_sweep, Device_obs_flush
+  public :: Device_setup, Device_upload, Device_load, Device_store, Device_host_sweep, Device_obs_flush
 
 contains
 
@@ -95,22 +94,6 @@ contains
     Call gpu_walker_store(iw, size(walkers))
 #endif
   end Subroutine Device_store
-
-  !> @brief Before host code that reads or writes G and the UDV stacks: make the host walker current.
-  Subroutine Device_to_host(walker)
-    Type (qmc_walker_t), intent(inout) :: walker
-#ifdef ALF_GPU
-    Call gpu_temper_pre(walker)
-#endif
-  end Subroutine Device_to_host
-
-  !> @brief After such host code: copy the host walker back to the device.
-  Subroutine Device_from_host(walker)
-    Type (qmc_walker_t), intent(inout) :: walker
-#ifdef ALF_GPU
-    Call gpu_temper_post(walker)
-#endif
-  end Subroutine Device_from_host
 
   !> @brief Sequential and global-tau MALA act inside the sweep on the host G: switch to host sweeps (on) and back.
   Subroutine Device_host_sweep(walker, on)

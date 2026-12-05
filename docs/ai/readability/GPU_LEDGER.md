@@ -31,11 +31,18 @@ node, whole nodes only). Other machines are listed for the record and cost nothi
 | 2026-12-05 | 572377 | SuperMUC-NG Ph2, partition test, 1 node (one tile used) | 0.12 (about 7 min) | 0.47 | #21 at dab7b2af (after merging integrate 9afaa580, #22), DEBUG build: 59-device-memory PASSED on the tile; replay 24 of 24 OK, stale-field rejected (run stopped, G difference 565), bytes per sweep equal to the ONEMKL record in all 18 cases |
 | 2026-12-05 | (no Slurm, nohup) | A30 (`ssh nividia`) | 0.13 (7.7 min) | - | #21 at dab7b2af vs integrate 9afaa580, DEBUG builds: 59-device-memory PASSED, 55/56 pass in both; replay of both PASSED (new 24 cases, stale-field rejected, CUDA record matched in 18 cases); byte comparison: 0 files differ |
 | 2026-12-05 | (no Slurm, nohup) | MI210 (`ssh amd`) | 0.01 | - | #21 at dab7b2af (AMDGPU noMPI GPU=amd): lib, program and Analysis build |
+| 2026-12-05 | 572389 | SuperMUC-NG Ph2, partition test, 1 node (two tiles used) | 0.07 (about 4 min) | 0.27 | #29 at b378749f vs integrate efcf0ecc, DEBUG builds (GPU=intel AOT pvc): S3 test 66-slot-forces (openmp_offload vs host forces, max diff 1.2e-14) PASSED, `langevin_forces = host` with the GPU path on stops; replay (S2) of both: all OK except fault-sync-glob in both builds (no global move accepted on this RNG stream, the negative control had nothing to catch; edits strengthened in 5d4a3702); tempering 2 ranks 5 of 5 OK; byte comparison: 0 of 783 files differ |
+| 2026-12-05 | 572397 | SuperMUC-NG Ph2, partition test, 1 node (two tiles used) | 0.03 (about 1.5 min) | 0.10 | #29, glob-mz and fault-sync-glob with the 5d4a3702 edits (U = 1, six moves), new and reference: glob-mz OK (27 of 36 moves accepted), fault-sync-glob rejected (run stopped) in both; byte comparison: 0 of 194 files differ; ONEMKL bytes per sweep recorded |
+| 2026-12-05 | (no Slurm, nohup) | A30 (`ssh nividia`) | 0.08 (about 5 min) | - | #29 at b378749f vs efcf0ecc (GPU=nvidia cc80, DEBUG builds): 66-slot-forces 3 of 3 pass (max diff 2e-14, refuse cases stop); replay of both PASSED (8 Langevin/HMC/MALA/global cases); byte comparison: 0 of 754 files differ. No tempering run on the A30 |
+| 2026-12-05 | (no Slurm, nohup) | A30 (`ssh nividia`) | 0.02 (about 1 min) | - | #29, glob-mz and fault-sync-glob with the 5d4a3702 edits, new and reference: both PASSED (24 of 36 moves accepted, fault rejected); byte comparison: 0 of 194 files differ; CUDA bytes per sweep recorded |
+| 2026-12-05 | (no Slurm, nohup) | MI210 (`ssh amd`) | 0.01 | - | #29 at b378749f (AMDGPU noMPI GPU=amd): lib, program and Analysis build. Compile only |
 
-SuperMUC total so far: 6.76 GPU-h of 1000 (0.51 + 0.95 + 0.07 + 0.97 + 0.98 + 0.97 + 0.01 + 0.94 + 0.40 + 0.49 + 0.47). The build ran on the login node (no allocation). Elapsed time of 572149 is
+SuperMUC total so far: 7.13 GPU-h of 1000 (0.51 + 0.95 + 0.07 + 0.97 + 0.98 + 0.97 + 0.01 + 0.94 + 0.40 + 0.49 + 0.47 + 0.27 + 0.10). The build ran on the login node (no allocation). Elapsed time of 572149 is
 start 18:09:16 to the last write of its output file 18:16:57 (sacct database unreachable at the time).
 The sacct database was unreachable for 572162, 572167, 572171 and 572218 as well: start is the first file the job wrote, end the last
 write of its output file. For 572269 (sacct unreachable too) start is the start time squeue showed (21:17:29), end the last
 write of its output file (21:32:06).
 For 572343, 572356, 572362 and 572377 (sacct unreachable) the time is from the first file the job wrote to the last write of its output
 file (22:15:30 to 22:29:36; about 22:31 to 22:37:06; about 22:41 to 22:48:15; about 22:55 to 23:02:09).
+For 572389 and 572397 (sacct unreachable) the time is from the job's first output directory to the last write of its output file
+(about 23:29 to 23:33:02; about 23:34 to 23:35:18).

@@ -230,6 +230,30 @@ else()
   slot_propagate_test(slot-propagate-dense "" "slot-propagate test passed: dense" dense)
   slot_propagate_test(slot-propagate-refuse "ALF_TEST_ACCEL=propagate_slice=host" "propagate_slice = host needs the GPU path off" refuse)
 
+  # S3 of the slots langevin_forces and walker_sync (ticket luisthremer/ALF#29): device variant against the host variant
+  add_executable(66-slot-forces 66-slot-forces.F90)
+  target_compile_options(66-slot-forces PRIVATE ${FLAG_LIST})
+  target_include_directories(66-slot-forces PRIVATE "${PROG_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+  target_link_libraries(66-slot-forces gpu_test_debug ${prog_objects} ${LIB_LIST})
+  function(slot_forces_test name env regex)
+    gpu_test_env_convert()
+    set(run_dir "${CMAKE_CURRENT_BINARY_DIR}/${name}")
+    file(MAKE_DIRECTORY "${run_dir}")
+    if("${FLAG_LIST}" MATCHES "-DMPI")
+      add_test(NAME ${name}
+        COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 1 ${MPIEXEC_PREFLAGS}
+          $<TARGET_FILE:66-slot-forces> ${MPIEXEC_POSTFLAGS} ${ARGN}
+        WORKING_DIRECTORY "${run_dir}")
+    else()
+      add_test(NAME ${name} COMMAND 66-slot-forces ${ARGN} WORKING_DIRECTORY "${run_dir}")
+    endif()
+    set_tests_properties(${name} PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=1;${env}" TIMEOUT 300
+      PASS_REGULAR_EXPRESSION "${regex}")
+  endfunction()
+  slot_forces_test(slot-forces "" "slot-forces test passed: compare" compare)
+  slot_forces_test(slot-forces-refuse "ALF_TEST_ACCEL=langevin_forces=host" "langevin_forces = host needs the GPU path off" refuse)
+  slot_forces_test(slot-sync-refuse "ALF_TEST_ACCEL=walker_sync=host" "walker_sync = host needs the GPU path off" refuse)
+
   # owner of the device memory (ticket luisthremer/ALF#21): counters, round trip of an owner array (KNOWN_ISSUES G14), sync_skip
   add_executable(59-device-memory 59-device-memory.F90)
   target_compile_options(59-device-memory PRIVATE ${FLAG_LIST})
@@ -312,7 +336,7 @@ else()
   # negative controls: device G + 1e-6 (must exceed the tolerance by 1e3), and the fault ALF_GPU_FAULT=obs (device scalars and
   # weights x (1 + 1e-3)) must make the comparison fail
   gpu_obs_test(gpu-obs-control-g "" "gpu-obs test passed: control 1" control 1)
-gpu_obs_test(gpu-obs-fault-obs "ALF_GPU_DEBUG=1;ALF_GPU_FAULT=obs" "gpu-obs test FAILED" eq sq2s)
+  gpu_obs_test(gpu-obs-fault-obs "ALF_GPU_DEBUG=1;ALF_GPU_FAULT=obs" "gpu-obs test FAILED" eq sq2s)
 
   # I: device tau pass (gpu_tau_mod self-test run by the test executable with ALF_GPU_SELFTEST=4), 54-gpu-tau
   function(gpu_tau_test name env regex)
