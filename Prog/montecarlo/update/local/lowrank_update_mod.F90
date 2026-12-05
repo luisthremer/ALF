@@ -1397,19 +1397,20 @@ contains
 !> Variants delayed, submatrix, auto, operation ratio: Lowrank_propose for an eligible vertex (counted for the timed
 !> automatic N_delay), else the standard ratio (Upgrade_ratio_host; the vertex's wrap has flushed G).
 !--------------------------------------------------------------------
-   subroutine Lowrank_ratio_slot(G, n, nfl, nw, n_op, nt, hs_new, ratio, explicit_g)
+   subroutine Lowrank_ratio_slot(G, n, nfl, nw, n_op, nt, hs_new, prev, ratio, explicit_g)
       Implicit none
       Integer, Intent(In) :: n, nfl, nw, n_op, nt
       Complex (Kind=Kind(0.d0)), Intent(InOut) :: G(n, n, nfl, nw)
-      Complex (Kind=Kind(0.d0)), Intent(In) :: hs_new(nw)
+      Complex (Kind=Kind(0.d0)), Intent(In) :: hs_new(nw), prev(nw)
       Complex (Kind=Kind(0.d0)), Intent(Out) :: ratio(nw)
       Logical, Intent(In) :: explicit_g
       if (explicit_g .or. .not. Lowrank_eligible(n_op)) then
-         call Upgrade_ratio_host(G, n, nfl, nw, n_op, nt, hs_new, ratio, explicit_g)
+         call Upgrade_ratio_host(G, n, nfl, nw, n_op, nt, hs_new, prev, ratio, explicit_g)
          return
       endif
       n_upgrade_lowrank = n_upgrade_lowrank + 1   ! proposals, for the timed automatic N_delay
       call Lowrank_propose(G(:,:,:,1), n_op, nt, hs_new(1), ratio(1))
+      ratio(1) = ratio(1) * prev(1)               ! prev = 1 here (single flips of WRAPGR): exact
    end subroutine Lowrank_ratio_slot
 
 !--------------------------------------------------------------------

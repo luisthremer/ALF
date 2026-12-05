@@ -43,9 +43,12 @@
 !>   Local_wrap  (G, n, nfl, nw, n_op, nt, field, wkind, dir, explicit_g)
 !>        G <- the wrap of vertex n_op at slice nt with N_Type wkind (1 or 2), Op_Wrapup (dir = +1) or Op_Wrapdo
 !>        (dir = -1), field(w) = the field of the wrap; any pending state of the variant follows the wrap.
-!>   Local_ratio (G, n, nfl, nw, n_op, nt, hs_new, ratio, explicit_g)
-!>        ratio(w) = W(C')/W(C) of the proposal nsigma(n_op,nt) -> hs_new(w), N_SUN power and Gama included (Upgrade2's
-!>        Ratiotot before its mode branch); draws no random number, changes no G.
+!>   Local_ratio (G, n, nfl, nw, n_op, nt, hs_new, prev, ratio, explicit_g)
+!>        ratio(w) = W(C')/W(C) * prev(w) for the proposal nsigma(n_op,nt) -> hs_new(w), N_SUN power and Gama included;
+!>        prev(w) = the running product of a multi-flip move (Upgrade2's Prev_Ratiotot, 1 for a single flip). The product
+!>        with prev is part of the variant: under -ffast-math the compiler reassociates it with the Gama factor, so
+!>        moving it out would change the last bits of the standard ratio (KNOWN_ISSUES T22-1). Draws no random number,
+!>        changes no G.
 !>   Local_accept(G, n, nfl, nw, n_op, nt, hs_new, acc, explicit_g)
 !>        for every walker with acc(w): G and the field of vertex n_op take the accepted proposal of the last
 !>        Local_ratio (same n_op, nt, hs_new).
@@ -78,11 +81,11 @@ module slot_local_update_mod
        complex(kind=kind(0.d0)), intent(in) :: field(nw)
        logical, intent(in) :: explicit_g
      end subroutine local_wrap_if
-     !> ratio(w) of the proposal nsigma(n_op,nt) -> hs_new(w).
-     subroutine local_ratio_if(G, n, nfl, nw, n_op, nt, hs_new, ratio, explicit_g)
+     !> ratio(w) = W(C')/W(C) * prev(w) of the proposal nsigma(n_op,nt) -> hs_new(w).
+     subroutine local_ratio_if(G, n, nfl, nw, n_op, nt, hs_new, prev, ratio, explicit_g)
        integer, intent(in) :: n, nfl, nw, n_op, nt
        complex(kind=kind(0.d0)), intent(inout) :: G(n, n, nfl, nw)
-       complex(kind=kind(0.d0)), intent(in) :: hs_new(nw)
+       complex(kind=kind(0.d0)), intent(in) :: hs_new(nw), prev(nw)
        complex(kind=kind(0.d0)), intent(out) :: ratio(nw)
        logical, intent(in) :: explicit_g
      end subroutine local_ratio_if

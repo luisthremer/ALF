@@ -156,7 +156,7 @@ module upgrade_mod
         Logical                  , INTENT(INOUT) :: toggle
         Logical, optional        , INTENT(IN)    :: explicit_g
 
-        Complex (Kind=Kind(0.d0)) :: Ratiotot, hs(1), ratio(1)
+        Complex (Kind=Kind(0.d0)) :: Ratiotot, hs(1), prev(1), ratio(1)
         Real    (Kind=Kind(0.d0)) :: Weight, ranf_val
         Logical :: expl, acc(1)
 
@@ -166,15 +166,16 @@ module upgrade_mod
         hs(1) = Hs_new
 
         ! Compute the ratio (the variant of the slot; a walker group of one)
-        Call Local_ratio(GR, Ndim, N_FL, 1, N_op, NT, hs, ratio, expl)
+        ! ratio(1) = W(C')/W(C) * Prev_Ratiotot (the product with Prev_Ratiotot inside the variant: KNOWN_ISSUES T22-1)
+        prev(1) = Prev_Ratiotot
+        Call Local_ratio(GR, Ndim, N_FL, 1, N_op, NT, hs, prev, ratio, expl)
         Ratiotot = ratio(1)
 
         If      ( str_to_upper(mode) == "FINAL"       ) Then
-           Ratiotot = Ratiotot * Prev_Ratiotot
            Weight = S0_ratio * T0_proposal_ratio * abs(  real(Phase * Ratiotot, kind=Kind(0.d0))/real(Phase,kind=Kind(0.d0)) )
         elseif  ( str_to_upper(mode) == "INTERMEDIATE" ) Then
            Weight = 1.5D0
-           Prev_Ratiotot = Prev_Ratiotot*Ratiotot
+           Prev_Ratiotot = Ratiotot
         else
            Write(error_unit,*) 'Error in upgrade2'
            CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
@@ -229,29 +230,29 @@ module upgrade_mod
 !--------------------------------------------------------------------
 !> @brief
 !> Host variant "standard", operation ratio: the fermion weight ratio of the proposal nsigma%f(n_op,nt) -> hs_new(1)
-!> from the r x r block G(P,P) (r = N_non_zero) of every computed flavour, N_SUN power and Gama ratio included.
-!> Keeps Delta = exp(Z1 E) - 1 for Upgrade_accept_host.
+!> from the r x r block G(P,P) (r = N_non_zero) of every computed flavour, N_SUN power and Gama ratio included, times
+!> prev(1) (in Std_ratio, next to the Gama factor, as in the former Upgrade2: same bits under -ffast-math). Keeps Delta = exp(Z1 E) - 1 for Upgrade_accept_host.
 !--------------------------------------------------------------------
-      Subroutine Upgrade_ratio_host(G, n, nfl, nw, n_op, nt, hs_new, ratio, explicit_g)
+      Subroutine Upgrade_ratio_host(G, n, nfl, nw, n_op, nt, hs_new, prev, ratio, explicit_g)
         Implicit none
         Integer, intent(in) :: n, nfl, nw, n_op, nt
         Complex (Kind=Kind(0.d0)), intent(inout) :: G(n, n, nfl, nw)
-        Complex (Kind=Kind(0.d0)), intent(in) :: hs_new(nw)
+        Complex (Kind=Kind(0.d0)), intent(in) :: hs_new(nw), prev(nw)
         Complex (Kind=Kind(0.d0)), intent(out) :: ratio(nw)
         Logical, intent(in) :: explicit_g
         if (nw /= 1) call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)   ! walker groups: ticket #31
-        call Std_ratio(G(:,:,:,1), n_op, nt, hs_new(1), ratio(1))
+        call Std_ratio(G(:,:,:,1), n_op, nt, hs_new(1), prev(1), ratio(1))
       end Subroutine Upgrade_ratio_host
 
 !> Upgrade2's former ratio code on one walker's G (GR(Ndim,Ndim,N_FL)).
-      Subroutine Std_ratio(GR, n_op, nt, Hs_new, Ratiotot)
+      Subroutine Std_ratio(GR, n_op, nt, Hs_new, Prev_Ratiotot, Ratiotot)
         Use Hamiltonian_main, only: ham, Ndim, N_FL, N_FL_eff, N_SUN, Op_V, nsigma, Calc_Fl_map, reconstruction_needed
         Use Fields_mod, only: Fields
         Use MyMats, only: Det
         Implicit none
         Complex (Kind=Kind(0.d0)), INTENT(IN)  :: GR(Ndim,Ndim, N_FL)
         Integer                  , INTENT(IN)  :: N_op, Nt
-        Complex (Kind=Kind(0.d0)), INTENT(IN)  :: Hs_new
+        Complex (Kind=Kind(0.d0)), INTENT(IN)  :: Hs_new, Prev_Ratiotot
         Complex (Kind=Kind(0.d0)), INTENT(OUT) :: Ratiotot
 
         Type   (Fields)   ::  nsigma_new
@@ -319,6 +320,7 @@ module upgrade_mod
         Ratiotot = Product(Ratio_fl)
         nf = 1
         Ratiotot = (Ratiotot**dble(N_SUN)) * nsigma_new%Gama(1,1)/nsigma%Gama(n_op,nt)
+        Ratiotot = Ratiotot * Prev_Ratiotot
 
         if (op_dim > 0) deallocate ( Mat )
         Call nsigma_new%clear()
