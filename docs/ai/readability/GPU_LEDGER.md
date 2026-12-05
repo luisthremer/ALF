@@ -7,6 +7,14 @@ node, whole nodes only). Other machines are listed for the record and cost nothi
 |---|---|---|---|---|---|
 | 2026-12-05 | 572149 | SuperMUC-NG Ph2, partition test, 1 node (one tile used) | 0.13 (7 min 41 s) | 0.51 | replay gate (seam S2) of 2940f165 before #19: PASSED |
 | 2026-12-05 | (no Slurm, nohup) | A30 (`ssh nividia`) | 0.03 (about 1.5 min) | - | replay gate (seam S2) of 2940f165 before #19: PASSED |
+| 2026-12-05 | 572162 | SuperMUC-NG Ph2, partition test, 1 node (one tile used) | 0.24 (14 min 17 s) | 0.95 | #19 at 8a1f586c vs integrate 508dd2f4 (GPU=intel AOT pvc): replay (S2) of both PASSED; byte comparison of every output file: only the timing line "GPU mirror setup time" differs |
+| 2026-12-05 | 572167 | SuperMUC-NG Ph2, partition test, 1 node | 0.02 (under 1 min) | 0.07 | #19 at 12c2aa3a (after merging #17): no result, the builds were not DEBUG builds and the replay harness skipped (since #17 it needs `configure.sh ... DEBUG` and `--debug-build`) |
+| 2026-12-05 | 572171 | SuperMUC-NG Ph2, partition test, 1 node (one tile used) | 0.24 (14 min 30 s) | 0.97 | #19 at 12c2aa3a vs integrate 0ea75e54, DEBUG builds: replay (S2) of both PASSED; byte comparison: 0 files differ |
+| 2026-12-05 | (no Slurm, nohup) | A30 (`ssh nividia`) | 0.13 (7.6 min) | - | #19 at 8a1f586c vs 508dd2f4 (GPU=nvidia cc80): replay of both PASSED (23 cases); byte comparison: only the timing line differs. Also ctest 55-cuda-linalg, 56-cuda-order, accel-backend: passed |
+| 2026-12-05 | (no Slurm, nohup) | A30 (`ssh nividia`) | 0.13 (7.6 min) | - | #19 at 12c2aa3a vs 0ea75e54, DEBUG builds: replay of both PASSED; byte comparison: one bin of hmc-su2 replay `Ener_scal` differs by 2 ulp, not reproduced when the case runs alone (4 of 4 identical; KNOWN_ISSUES T19-1). A non-DEBUG attempt before it only printed "skipped" (seconds) |
+| 2026-12-05 | (no Slurm, nohup) | MI210 (`ssh amd`) | 0.01 | - | #19 at 1805322c and at 12c2aa3a (GPU=amd, compile and unit tests, built by hand: no cmake there): 55-linalg-hip compare PASSED, mixed control fails as it must, accel-backend OK; Analysis links no HIP library |
 
-SuperMUC total so far: 0.51 GPU-h of 1000. The build ran on the login node (no allocation). Elapsed time of 572149 is
+SuperMUC total so far: 2.50 GPU-h of 1000 (0.51 + 0.95 + 0.07 + 0.97). The build ran on the login node (no allocation). Elapsed time of 572149 is
 start 18:09:16 to the last write of its output file 18:16:57 (sacct database unreachable at the time).
+The sacct database was unreachable for 572162, 572167 and 572171 as well: start is the first file the job wrote, end the last
+write of its output file.
