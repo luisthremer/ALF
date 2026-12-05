@@ -73,6 +73,7 @@ Delta_t_MALA_global       = 0.1d0 ! Time step for global MALA updates
 Max_Force_MALA_global     = 1.d0 ! Maximum force for global MALA updates
 
 Accel_file                = ""         ! Acceleration file (update scheme, N_delay, ...): "" = built-in defaults (untuned)
+Debug_file                = ""         ! Debug namelist (debug build only; any other build stops on a name here): "" = none
 N_walkers                 = 1          ! Independent Markov chains (walkers) per MPI process
 /
 

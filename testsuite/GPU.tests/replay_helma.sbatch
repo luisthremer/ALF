@@ -22,6 +22,6 @@ nvidia-smi --query-gpu=name,driver_version --format=csv,noheader
 cd "$SRC" || exit 1
 git fetch -q origin && git checkout -q --detach "$REF" || exit 1
 git log --oneline -1
-. ./configure.sh HELMAGPU noMPI GPU=nvidia NO-INTERACTIVE > build.log 2>&1
+. ./configure.sh HELMAGPU noMPI GPU=nvidia DEBUG NO-INTERACTIVE > build.log 2>&1
 make -j8 lib program >> build.log 2>&1 || { tail -20 build.log; exit 1; }
-python3 testsuite/GPU.tests/gpu_replay.py --exe "$SRC/Prog/ALF.out" --start Scripts_and_Parameters_files/Start --work "$WORK"
+python3 testsuite/GPU.tests/gpu_replay.py --exe "$SRC/Prog/ALF.out" --start Scripts_and_Parameters_files/Start --work "$WORK" --debug-build

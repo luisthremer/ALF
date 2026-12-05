@@ -73,11 +73,12 @@ Module qmc_setup_mod
   Use Wrapgr_mod, only: Wrapgr_alloc
   Use lowrank_update_mod, only: Lowrank_init, Lowrank_declare_settings
   Use accel_config_mod, only: Accel_check, Accel_get_str, Accel_get_int, Accel_write_info
+  Use debug_config_mod, only: Debug_banner, Debug_check_env, Debug_write_info
   Use set_random, only: Set_Random_number_Generator
   Use Langevin_HMC_mod, only: Langevin_HMC, Metropolis_Langevin, Langevin_HMC_cache_restore
   Use Natural_Constants, only: Eps_small
   Use mpi_shared_memory, only: use_mpi_shm
-  Use comm_mod, only: is_root, comm_size, comm_rank, mpi_enabled
+  Use comm_mod, only: is_root, comm_size, comm_rank, comm_world, mpi_enabled
   Use qmc_walker_mod, only: qmc_walker_t, Walker_deactivate
   Use iso8601_datetime_mod, only: iso8601_datetime
   Use iso_fortran_env, only: output_unit, error_unit
@@ -112,6 +113,8 @@ Module qmc_setup_mod
     !> acceleration file read with the parameters is checked (stops the run on a bad file). Before Setup_model.
     !--------------------------------------------------------------------
     Subroutine Setup_accel()
+      If (is_root(comm_world())) Call Debug_banner(output_unit)   ! red banner of a debug build (nothing in production)
+      Call Debug_check_env()     ! environment switches that moved to the debug namelist stop the run in every build
       Call Lowrank_declare_settings()
       Call Accel_check()
     end Subroutine Setup_accel
@@ -529,6 +532,7 @@ Module qmc_setup_mod
          Write(50,*) 'QRREF is defined '
 #endif
          Call Tempering_write_info(50)
+         Call Debug_write_info(50)
          Call Accel_write_info(50)
          close(50)
       endif

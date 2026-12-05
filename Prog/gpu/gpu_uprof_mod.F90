@@ -15,7 +15,7 @@
 
 !--------------------------------------------------------------------
 !> @brief
-!> P2.13: phase timers of the device update path (debug runs only: ALF_GPU_DEBUG=1 ALF_GPU_UPROF=1).
+!> P2.13: phase timers of the device update path (debug build only: gpu_uprof = 1 in the debug namelist).
 !> @details
 !> Off by default: every entry point returns at once and nothing is synchronised.  With ALF_GPU_UPROF=1 the callers
 !> synchronise the device (la_device_sync) where a phase ends on the device, so the timed run is slower than a normal
