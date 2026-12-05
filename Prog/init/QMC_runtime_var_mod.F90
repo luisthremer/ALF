@@ -66,6 +66,9 @@ Module QMC_runtime_var
         !  Number of independent Markov chains (walkers) per process (qmc_walker_mod)
         Integer            :: N_walkers
 
+        !  Abort threshold of the precision check of the Green function (max |G_wrapped - G_new|, control_mod); > 0
+        Real  (Kind=Kind(0.d0)) :: Unstable_threshold
+
         Logical :: settings_locked = .false.
 
 
@@ -94,7 +97,7 @@ Module QMC_runtime_var
               &               Global_MALA_moves, Sequential_MALA, N_Global_MALA_sweeps, N_Global_tau_MALA, Global_tau_MALA_moves, &
               &               MAX_Force_MALA_global, Max_Force_MALA_global_tau, Max_Force_MALA_sequential, &
               &               Delta_t_MALA_sequential, Delta_t_MALA_global_tau, Delta_t_MALA_global, &
-              &               Accel_file, Debug_file, N_walkers
+              &               Accel_file, Debug_file, N_walkers, Unstable_threshold
        
         NAMELIST /VAR_HAM_NAME/ ham_name
 
@@ -149,7 +152,7 @@ Module QMC_runtime_var
     public :: get_Tempering_calc_det, set_Tempering_calc_det
     public :: get_Global_MALA_moves, set_Global_MALA_moves
     public :: get_Sequential_MALA,    set_Sequential_MALA
-    public :: get_Accel_file, get_Debug_file
+    public :: get_Accel_file, get_Debug_file, get_Unstable_threshold
     public :: get_N_walkers,          set_N_walkers
     public :: get_N_Global_MALA_sweeps,      set_N_Global_MALA_sweeps
     public :: get_N_Global_tau_MALA,  set_N_Global_tau_MALA
@@ -195,6 +198,7 @@ Module QMC_runtime_var
             Accel_file = ""
             Debug_file = ""
             N_walkers = 1
+            Unstable_threshold = 10.d0
 
         end subroutine set_QMC_runtime_default_var
 
@@ -872,6 +876,10 @@ Module QMC_runtime_var
             val = Accel_file
         end function get_Accel_file
 
+        real(kind=kind(0.d0)) function get_Unstable_threshold() result(val)
+            val = Unstable_threshold
+        end function get_Unstable_threshold
+
         character(len=256) function get_Debug_file() result(val)
             val = Debug_file
         end function get_Debug_file
@@ -1025,6 +1033,7 @@ Module QMC_runtime_var
             call comm_bcast(Accel_file, MPI_COMM_i)
             call comm_bcast(Debug_file, MPI_COMM_i)
             call comm_bcast(N_walkers, MPI_COMM_i)
+            call comm_bcast(Unstable_threshold, MPI_COMM_i)
             call comm_bcast(N_Global_MALA_sweeps, MPI_COMM_i)
             call comm_bcast(N_Global_tau_MALA, MPI_COMM_i)
             call comm_bcast(Global_tau_MALA_moves, MPI_COMM_i)
@@ -1170,6 +1179,7 @@ Module QMC_runtime_var
              Call Check_finite_parameter([Amplitude], "VAR_QMC", "Amplitude")
              Call Check_finite_parameter([Delta_t_Langevin_HMC], "VAR_QMC", "Delta_t_Langevin_HMC")
              Call Check_finite_parameter([Max_Force], "VAR_QMC", "Max_Force")
+             Call Check_finite_parameter([Unstable_threshold], "VAR_QMC", "Unstable_threshold")
              Call Check_finite_parameter([Delta_t_MALA_sequential], "VAR_QMC", "Delta_t_MALA_sequential")
              Call Check_finite_parameter([Max_Force_MALA_sequential], "VAR_QMC", "Max_Force_MALA_sequential")
              Call Check_finite_parameter([Delta_t_MALA_global_tau], "VAR_QMC", "Delta_t_MALA_global_tau")

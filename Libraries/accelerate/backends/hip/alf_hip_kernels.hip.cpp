@@ -28,10 +28,12 @@ __device__ inline cd& operator+=(cd& a, cd b) { a.r += b.r; a.i += b.i; return a
 // target regions (libgomp queue) and the copies of the libgomp plugin need the HIP work to be finished: the patched GCN
 // plugin calls alf_hip_presync() before every OpenMP kernel launch and before every device copy/free
 // (alf_gcn_set_presync, registered in alfhk_register_presync). So the wrappers only mark the work as pending.
-// ALF_HIP_ASYNC=0 restores a synchronisation after every call (debugging, A/B timing).
+// alfhk_set_async(0) (setting hip_async = .false. of the acceleration file) restores a synchronisation after every call
+// (debugging, A/B timing).
 extern "C" {
 int alf_hip_pending = 0;
 static int g_async = -1;
+static int g_async_req = 1;   // requested by alfhk_set_async
 static int g_registered = 0;
 int alf_hip_presync() {
   if (!alf_hip_pending) return 0;
@@ -41,13 +43,18 @@ int alf_hip_presync() {
   return 0;
 }
 int alfhk_register_presync();
+// on = 0: synchronise after every call (setting hip_async); before the first HIP call it fixes the mode, later it switches it
+void alfhk_set_async(int on) {
+  g_async_req = (on != 0);
+  if (g_async >= 0) g_async = g_async_req ? g_registered : 0;
+}
 int alf_hip_fin() {
   hipError_t e = hipGetLastError();
   if (e != hipSuccess) { fprintf(stderr, "alf_hip_kernels: launch error %s\n", hipGetErrorString(e)); return 1; }
   // the mode is fixed at the first call: register the plugin hook here too (HIP kernels may run before linalg_hip_mod's init)
   if (g_async < 0 && !g_registered) alfhk_register_presync();
-  if (g_async < 0) { const char* v = getenv("ALF_HIP_ASYNC"); g_async = (v && v[0] == '0') ? 0 : g_registered;   // without the plugin hook every call must synchronise
-    printf(" alf_la: HIP deferred synchronisation: %s\n", g_async ? "ON" : (g_registered ? "OFF (ALF_HIP_ASYNC=0)" : "OFF (libgomp plugin has no presync hook)")); }
+  if (g_async < 0) { g_async = g_async_req ? g_registered : 0;   // without the plugin hook every call must synchronise
+    printf(" alf_la: HIP deferred synchronisation: %s\n", g_async ? "ON" : (g_registered ? "OFF (hip_async = .false.)" : "OFF (libgomp plugin has no presync hook)")); }
   if (g_async) { alf_hip_pending = 1; return 0; }
   e = hipDeviceSynchronize();
   if (e != hipSuccess) { fprintf(stderr, "alf_hip_kernels: sync error %s\n", hipGetErrorString(e)); return 2; }

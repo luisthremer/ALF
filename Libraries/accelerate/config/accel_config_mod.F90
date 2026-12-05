@@ -34,7 +34,8 @@
 !> `allow_experimental = .true.`. Only then Accel_get_* return values: the file's, else the built-in default
 !> (marked "untuned"). Settings are read once at start-up; they do not change during the run.
 !> This module (Libraries/accelerate/config/) is the only place that may read environment variables (design
-!> principle 21; the remaining reads move here with ticket #18). Its only preprocessor switches are the platform ones
+!> principle 21; CI: testsuite/Build.tests/check_env_reads.py). A setting that belongs to no variant is declared with
+!> Accel_declare_flag / _number / _real (status ACCEL_EXPERIMENTAL: the file needs allow_experimental). Its only preprocessor switches are the platform ones
 !> of the GPU INFO box (backend name, OpenMP device query), as in any Libraries/ adapter (ADR 0007).
 !--------------------------------------------------------------------
 module accel_config_mod
@@ -50,20 +51,22 @@ module accel_config_mod
   private
 
   public :: Accel_declare_slot, Accel_declare_variant, Accel_declare_int
+  public :: Accel_declare_flag, Accel_declare_number, Accel_declare_real
   public :: Accel_read_file, Accel_load, Accel_check
-  public :: Accel_get_str, Accel_get_int
+  public :: Accel_get_str, Accel_get_int, Accel_get_log, Accel_get_real
   public :: Accel_write_info
 
   Integer, parameter, public :: ACCEL_STABLE = 0, ACCEL_EXPERIMENTAL = 1
 
   Integer, parameter :: NLEN = 64, VLEN = 256, ULEN = 512, MAXS = 64
-  Integer, parameter :: KIND_SLOT = 1, KIND_INT = 2
+  Integer, parameter :: KIND_SLOT = 1, KIND_INT = 2, KIND_LOG = 3, KIND_REAL = 4
   Character (len=*), parameter :: ALLOW_KEY = 'allow_experimental'
 
   ! declared settings: slots (KIND_SLOT, value = a variant name) and variant settings (KIND_INT)
   Integer :: n_set = 0
   Character (len=NLEN) :: set_name(MAXS), set_slot(MAXS)
-  Integer :: set_kind(MAXS), set_lo(MAXS), set_hi(MAXS)
+  Integer :: set_kind(MAXS), set_lo(MAXS), set_hi(MAXS), set_status(MAXS)
+  Real (Kind=Kind(0.d0)) :: set_rlo(MAXS), set_rhi(MAXS)
   Character (len=VLEN) :: set_default(MAXS)
   Character (len=ULEN) :: set_users(MAXS)            ! variants that use the setting (KIND_INT), ', '-separated
 
@@ -135,6 +138,41 @@ contains
     set_hi(i) = hi
     set_users(i) = lower(variant)
   end Subroutine Accel_declare_int
+
+  !> @brief Declares the logical setting \p name that belongs to no variant (a switch of the run), with its default and
+  !> status. A file that names an ACCEL_EXPERIMENTAL setting needs allow_experimental = .true.
+  Subroutine Accel_declare_flag(name, default, status)
+    Character (len=*), intent(in) :: name
+    Logical,           intent(in) :: default
+    Integer,           intent(in) :: status
+    Integer :: i
+    i = free_setting(name, KIND_LOG, status)
+    set_default(i) = merge('.true. ', '.false.', default)
+  end Subroutine Accel_declare_flag
+
+  !> @brief Declares the integer setting \p name that belongs to no variant, with default, range lo..hi and status.
+  Subroutine Accel_declare_number(name, default, lo, hi, status)
+    Character (len=*), intent(in) :: name
+    Integer,           intent(in) :: default, lo, hi, status
+    Integer :: i
+    i = free_setting(name, KIND_INT, status)
+    Write(set_default(i),'(I0)') default
+    set_lo(i) = lo
+    set_hi(i) = hi
+  end Subroutine Accel_declare_number
+
+  !> @brief Declares the real setting \p name that belongs to no variant, with default, range lo..hi and status.
+  Subroutine Accel_declare_real(name, default, lo, hi, status)
+    Character (len=*), intent(in) :: name
+    Real (Kind=Kind(0.d0)), intent(in) :: default, lo, hi
+    Integer,           intent(in) :: status
+    Integer :: i
+    i = free_setting(name, KIND_REAL, status)
+    Write(set_default(i),'(G0)') default
+    set_default(i) = adjustl(set_default(i))
+    set_rlo(i) = lo
+    set_rhi(i) = hi
+  end Subroutine Accel_declare_real
 
   !> @brief Reads the whole file \p path into \p text; stops the run if it cannot be read.
   Subroutine Accel_read_file(path, text)
@@ -222,16 +260,20 @@ contains
   Subroutine Accel_check()
     Character (len=VLEN) :: v, msg
     Integer :: e, i, iv, ios, k
+    Real (Kind=Kind(0.d0)) :: rv
     ! names, types and ranges
+    Do e = 1, n_ent
+       If (lower(ent_name(e)) /= ALLOW_KEY) cycle
+       Select case (lower(ent_value(e)))
+       Case ('.true.', 't', '.t.'); allow_exp = .true.
+       Case ('.false.', 'f', '.f.'); allow_exp = .false.
+       Case default; Call fail_file(ent_line(e), ALLOW_KEY//' = '//trim(ent_value(e))//' is not .true. or .false.')
+       End select
+       allow_in_file = .true.
+    Enddo
     Do e = 1, n_ent
        v = ent_value(e)
        If (lower(ent_name(e)) == ALLOW_KEY) then
-          Select case (lower(v))
-          Case ('.true.', 't', '.t.'); allow_exp = .true.
-          Case ('.false.', 'f', '.f.'); allow_exp = .false.
-          Case default; Call fail_file(ent_line(e), ALLOW_KEY//' = '//trim(v)//' is not .true. or .false.')
-          End select
-          allow_in_file = .true.
           cycle
        Endif
        i = find_set(ent_name(e))
@@ -248,13 +290,29 @@ contains
              Write(msg,'(A,I0,A,I0)') trim(set_name(i))//' = '//trim(v)//' is out of range ', set_lo(i), ' .. ', set_hi(i)
              Call fail_file(ent_line(e), msg)
           Endif
+       Case (KIND_LOG)
+          Select case (lower(v))
+          Case ('.true.', 't', '.t.', '.false.', 'f', '.f.')
+          Case default; Call fail_file(ent_line(e), trim(set_name(i))//' = '//trim(v)//' is not .true. or .false.')
+          End select
+       Case (KIND_REAL)
+          Read(v, *, iostat=ios) rv
+          If (ios /= 0 .or. verify(trim(v), '+-0123456789.eEdD') /= 0) &
+               & Call fail_file(ent_line(e), trim(set_name(i))//' = '//trim(v)//' is not a number')
+          If (rv < set_rlo(i) .or. rv > set_rhi(i)) then
+             Write(msg,'(A,ES9.2,A,ES9.2)') trim(set_name(i))//' = '//trim(v)//' is out of range ', set_rlo(i), ' .. ', set_rhi(i)
+             Call fail_file(ent_line(e), msg)
+          Endif
        End select
+       ! an experimental setting needs allow_experimental
+       If (set_status(i) == ACCEL_EXPERIMENTAL .and. .not. allow_exp) Call fail_file(ent_line(e), &
+            & trim(set_name(i))//' is experimental; set allow_experimental = .true. in the acceleration file to use it')
     Enddo
     ! settings the chosen variant does not use
     Do e = 1, n_ent
        i = find_set(ent_name(e))
        If (i == 0) cycle
-       If (set_kind(i) /= KIND_INT) cycle
+       If (set_kind(i) /= KIND_INT .or. len_trim(set_slot(i)) == 0) cycle
        v = chosen(set_slot(i))
        If (.not. in_list(trim(v), set_users(i))) Call fail_file(ent_line(e), trim(set_name(i))//' is not used by '// &
             & trim(set_slot(i))//' = '//trim(v)//' (used by: '//trim(set_users(i))//'); remove it from the file')
@@ -290,6 +348,34 @@ contains
        Read(set_default(i), *) Accel_get_int
     Endif
   end Function Accel_get_int
+
+  !> @brief The value of the logical setting \p name (file, else the declared default).
+  Logical Function Accel_get_log(name)
+    Character (len=*), intent(in) :: name
+    Integer :: i, e
+    Character (len=VLEN) :: v
+    i = get_index(name, KIND_LOG)
+    e = find_ent(name)
+    If (e > 0) then
+       v = ent_value(e)
+    Else
+       v = set_default(i)
+    Endif
+    Accel_get_log = (lower(v) == '.true.' .or. lower(v) == 't' .or. lower(v) == '.t.')
+  end Function Accel_get_log
+
+  !> @brief The value of the real setting \p name (file, else the declared default).
+  Real (Kind=Kind(0.d0)) Function Accel_get_real(name)
+    Character (len=*), intent(in) :: name
+    Integer :: i, e
+    i = get_index(name, KIND_REAL)
+    e = find_ent(name)
+    If (e > 0) then
+       Read(ent_value(e), *) Accel_get_real
+    Else
+       Read(set_default(i), *) Accel_get_real
+    Endif
+  end Function Accel_get_real
 
   !> @brief Writes the GPU INFO box (backend, devices, every acceleration setting with its source) to the open \p unit.
   Subroutine Accel_write_info(unit)
@@ -330,6 +416,8 @@ contains
        src = merge('(file)           ', '(untuned default)', e > 0)
        If (set_kind(i) == KIND_SLOT) then
           If (var_status(find_var(set_name(i), v)) == ACCEL_EXPERIMENTAL) src = trim(src)//' experimental'
+       Else If (len_trim(set_slot(i)) == 0) then
+          If (set_status(i) == ACCEL_EXPERIMENTAL) src = trim(src)//' experimental'
        Else
           src = trim(src)//' used by: '//trim(set_users(i))
           If (.not. in_list(trim(chosen(set_slot(i))), set_users(i))) src = trim(src)//' (not used here)'
@@ -363,6 +451,24 @@ contains
     If (set_kind(get_index) /= kind) Call fail_decl('Accel_get('//name//'): wrong type')
   end Function get_index
 
+  !> a setting of no variant: a second declaration must agree in kind and status
+  Integer Function free_setting(name, kind, status)
+    Character (len=*), intent(in) :: name
+    Integer, intent(in) :: kind, status
+    Integer :: i
+    i = find_set(name)
+    If (i > 0) then      ! declared again (a second Setup_accel): must agree
+       If (set_kind(i) /= kind .or. set_status(i) /= status .or. len_trim(set_slot(i)) > 0) &
+            & Call fail_decl(name//' declared twice with different kind or status')
+       free_setting = i
+       Return
+    Endif
+    i = new_set(name)
+    set_kind(i) = kind
+    set_status(i) = status
+    free_setting = i
+  end Function free_setting
+
   Integer Function new_set(name)
     Character (len=*), intent(in) :: name
     If (n_set == MAXS) Call fail_decl('too many settings')
@@ -373,6 +479,9 @@ contains
     set_users(n_set) = ''
     set_lo(n_set) = 0
     set_hi(n_set) = 0
+    set_status(n_set) = ACCEL_STABLE
+    set_rlo(n_set) = 0.d0
+    set_rhi(n_set) = 0.d0
   end Function new_set
 
   Integer Function find_set(name)

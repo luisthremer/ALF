@@ -11,6 +11,9 @@ program linalg_hip_test
   use linalg_mod, only: la_zgemm, la_zgemm_cr, la_ztrsm, la_zgeqrf, la_zunmqr, la_zqrpp, la_zgetrf, la_zgetri
   use accelerate_mod, only: Accel_init
   use, intrinsic :: ieee_arithmetic, only: ieee_value, ieee_quiet_nan
+  use gpu_test_debug_mod, only: Test_accel_from_env
+  use linalg_hip_mod, only: Hip_declare_settings
+  use accel_config_mod, only: Accel_check
   implicit none
   integer, parameter :: dp = kind(0.d0)
   real(dp), parameter :: TOL = 1.d-12
@@ -23,6 +26,9 @@ program linalg_hip_test
   complex(dp) :: wq(1)
 
   call Accel_init()                ! device variants of the la_* (ticket #19)
+  call Hip_declare_settings()           ! the HIP settings (hip_qr, ...): the test's acceleration file is ALF_TEST_ACCEL
+  call Test_accel_from_env()
+  call Accel_check()
   mode = 'compare'
   if (command_argument_count() >= 1) call get_command_argument(1, mode)
   nfail = 0

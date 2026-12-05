@@ -26,7 +26,7 @@ ACCEL = 'Accel_file = "accel"'
 # (name, VAR_QMC line(s) to add or None, acceleration file text or None, "stop"/"run", regex in stdout+stderr or info)
 CASES = [
     ("unknown-name", ACCEL, '&ACCEL\nN_dalay = 4\n/\n', "stop",
-     r"unknown setting N_dalay \(known: allow_experimental, Sequential_scheme, N_delay\)"),
+     r"unknown setting N_dalay \(known: allow_experimental, Sequential_scheme, N_delay, cgr_phase"),
     ("out-of-range", ACCEL, '&ACCEL\nSequential_scheme = "delayed"\nN_delay = -3\n/\n', "stop",
      r"N_delay = -3 is out of range -1 \.\."),
     ("unused-by-variant", ACCEL, '&ACCEL\nN_delay = 8\n/\n', "stop",
@@ -43,6 +43,14 @@ CASES = [
     ("missing-file", 'Accel_file = "no_such_file"', None, "stop", r"cannot open the acceleration file no_such_file"),
     ("old-key-in-VAR_QMC", 'Sequential_scheme = "delayed"', None, "stop",
      r"(?s)moved from &VAR_QMC to the acceleration file.*cannot read namelist &VAR_QMC"),
+    ("cgr-lu-experimental", ACCEL, '&ACCEL\ncgr_phase = "lu"\n/\n', "stop",
+     r'cgr_phase = lu is experimental; set allow_experimental = \.true\.'),
+    ("cgr-lu-allowed", ACCEL, '&ACCEL\nallow_experimental = .true.\ncgr_phase = "lu"\n/\n', "run",
+     r"(?s)GPU INFO.*allow_experimental\s*= \.true\..*cgr_phase\s*= lu\s+\(file\)\s+experimental"),
+    ("cgr-unknown-variant", ACCEL, '&ACCEL\ncgr_phase = "7"\n/\n', "stop",
+     r'cgr_phase = "7" is not a variant; choose one of: tracked, lu \(experimental\)'),
+    ("threshold-bad", "Unstable_threshold = -1.0", None, "stop", r"Unstable_threshold not a positive number"),
+    ("threshold-ok", "Unstable_threshold = 5.0", None, "run", r"(?s)GPU INFO"),
     ("untuned-defaults", None, None, "run",
      r"(?s)GPU INFO.*Acceleration file\s*: none.*Sequential_scheme\s*= standard\s+\(untuned default\)"
      r".*N_delay\s*= 0\s+\(untuned default"),
@@ -77,6 +85,37 @@ DEBUG_CASES = [
      r"ALF_CGR_FAULT moved to the debug namelist"),
     ("env-gpu-debug-removed", "any", None, None, {"ALF_GPU_DEBUG": "1"}, "stop", "all",
      r"ALF_GPU_DEBUG was removed: configure a debug build"),
+    ("env-count-moved", "any", None, None, {"ALFSB_COUNT": "1"}, "stop", "all",
+     r"ALFSB_COUNT moved to the debug namelist: set sycl_count = \.true\. there"),
+]
+
+# variables that moved into the acceleration file, the parameters file or the debug namelist stop the run in every build
+ENV_MOVED = [("ALF_GPU_DISABLE", "1", "acceleration file: set gpu_disable"), ("ALF_GPU_TL", "8", "acceleration file: set gpu_tl"),
+             ("ALF_GPU_VXB_NAT", "0", "acceleration file: set gpu_vxb_nat"), ("ALFSH_BLKFUSE", "2", "acceleration file: set sycl_blkfuse"),
+             ("ALFSH_OBSCORR", "0", "acceleration file: set sycl_obscorr"), ("ALF_HIP_QR", "0", "acceleration file: set hip_qr"),
+             ("ALF_HIP_ASYNC", "0", "acceleration file: set hip_async"), ("ALF_CGR_LU", "1", "acceleration file: set cgr_phase"),
+             ("ALF_GPU_CGR_LU", "0", "acceleration file: set cgr_phase"),
+             ("ALF_SHM_CHUNK_SIZE_GB", "1", "acceleration file: set shm_chunk_gb"),
+             ("ALF_UNSTABLE_THRESHOLD", "5", "parameters file: set Unstable_threshold in &VAR_QMC")]
+DEBUG_CASES += [("env-%s-moved" % n.lower(), "any", None, None, {n: v}, "stop", "all", r"%s moved to the %s" % (n, msg))
+                for n, v, msg in ENV_MOVED]
+
+# cases of a GPU build (GPU=host included): the settings of the device path; a build without GPU does not know them
+GPU_CASES = [
+    ("gpu-tl-experimental", ACCEL, '&ACCEL\ngpu_tl = 4\n/\n', "stop",
+     r"gpu_tl is experimental; set allow_experimental = \.true\. in the acceleration file"),
+    ("gpu-tl-allowed", ACCEL, '&ACCEL\nallow_experimental = .true.\ngpu_tl = 4\n/\n', "run",
+     r"(?s)GPU INFO.*gpu_tl\s*= 4\s+\(file\)\s+experimental.*gpu_tr\s*= 2\s+\(untuned default\)\s+experimental"),
+    ("gpu-tl-range", ACCEL, '&ACCEL\nallow_experimental = .true.\ngpu_tl = 0\n/\n', "stop", r"gpu_tl = 0 is out of range 1 \.\."),
+    ("gpu-vxb-nat-range", ACCEL, '&ACCEL\nallow_experimental = .true.\ngpu_vxb_nat = 2\n/\n', "stop",
+     r"gpu_vxb_nat = 2 is out of range -1 \.\. +1"),
+    ("gpu-hostft-stable", ACCEL, '&ACCEL\ngpu_hostft = .true.\n/\n', "run", r"(?s)GPU INFO.*gpu_hostft\s*= \.true\.\s+\(file\)\s*\n"),
+    ("gpu-disable", ACCEL, '&ACCEL\ngpu_disable = .true.\n/\n', "run",
+     r"(?s)gpu_disable\s*= \.true\.\s+\(file\).*INACTIVE, reason: disabled by gpu_disable = \.true\."),
+]
+# ... and of a build without GPU
+CPU_CASES = [
+    ("cpu-no-gpu-keys", ACCEL, '&ACCEL\ngpu_disable = .true.\n/\n', "stop", r"unknown setting gpu_disable"),
 ]
 
 SHORT = {"NSweep": "2", "NBin": "1", "Ltau": "0"}
@@ -113,7 +152,8 @@ def run_case(alf, exe, work, mpiexec, case, debug_text=None, env=None, where="al
             debug_text = open(os.path.join(alf, "Scripts_and_Parameters_files", debug_text[1:])).read()
         with open(os.path.join(d, "debug"), "w") as f:
             f.write(debug_text)
-    e = {k: v for k, v in os.environ.items() if not k.startswith(("ALF_GPU_", "ALF_CGR_", "ALF_REPLAY"))}
+    e = {k: v for k, v in os.environ.items() if not k.startswith(("ALF_GPU_", "ALF_CGR_", "ALF_REPLAY", "ALF_HIP_", "ALFSH_", "ALFSB_",
+                                                                  "ALF_UNSTABLE_", "ALF_SHM_"))}
     e.update(env or {})
     p = subprocess.run(mpiexec + [exe], cwd=d, capture_output=True, text=True, timeout=300, env=e)
     text = p.stdout + p.stderr if where != "info" else ""
@@ -139,13 +179,14 @@ def main():
     ap.add_argument("--mpiexec", default="")
     ap.add_argument("--only", default="")
     ap.add_argument("--debug-build", action="store_true", help="the binary is a debug build (configure.sh DEBUG)")
+    ap.add_argument("--gpu-build", action="store_true", help="the binary has the GPU code path (configure.sh GPU=...)")
     a = ap.parse_args()
     only = set(a.only.split(",")) if a.only else None
     # every machine file next to the job scripts must pass the start-up checks
     machine = [("machine-" + os.path.basename(f)[len("Accel_"):], ACCEL, open(f).read(), "run",
                 r"(?s)GPU INFO.*Sequential_scheme\s*= \w+\s+\(file\)")
                for f in sorted(glob.glob(os.path.join(a.alf, "Scripts_and_Parameters_files", "Accel_*")))]
-    cases = [c for c in CASES + machine if only is None or c[0] in only]
+    cases = [c for c in CASES + machine + (GPU_CASES if a.gpu_build else CPU_CASES) if only is None or c[0] in only]
     os.makedirs(a.work, exist_ok=True)
     alf, exe, mpi = os.path.abspath(a.alf), os.path.abspath(a.exe), shlex.split(a.mpiexec)
     failed = sum(not run_case(alf, exe, a.work, mpi, c) for c in cases)

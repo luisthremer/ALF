@@ -168,7 +168,7 @@ contains
 
   !> Vendor-neutral synchronisation point of the device backend: waits for the queued device work and checks deferred error
   !> slots (the backend's sync variant, e.g. CUDA: stream wait + cuSOLVER info slots).  No-op without one (GPU=none/host,
-  !> and backends that need no explicit wait).
+  !> and backends that need no explicit wait: HIP synchronises in its wrappers unless hip_async; oneMKL drains its queue).
   subroutine la_device_sync()
     if (associated(dev_sync)) call dev_sync()
   end subroutine la_device_sync

@@ -1,5 +1,16 @@
 # Log of backward compatibility changes and critical bugs
 
+### 2026-12-05 Remaining environment variables moved to the parameters file, the acceleration file and the debug namelist
+Branch `cm/dev/readability-18` (spec luisthremer/ALF#2, ticket #18, ADR 0004)
+
+`ALF_UNSTABLE_THRESHOLD` is now `Unstable_threshold` in `&VAR_QMC` (default 10; the `parameters` files of the repository carry it).
+`ALF_GPU_DISABLE`, `ALF_GPU_TL/TR/VB`, `ALF_GPU_HOPD`, `ALF_GPU_HOSTFT`, `ALF_GPU_VXB*`, `ALFSH_*`, `ALF_HIP_QR`, `ALF_HIP_ASYNC`,
+`ALF_SHM_CHUNK_SIZE_GB`, `ALF_CGR_LU` and `ALF_GPU_CGR_LU` (0/1) are settings of the acceleration file (`gpu_disable`, `gpu_tl`, ...,
+`shm_chunk_gb`, slot `cgr_phase`); the GPU tuning ones are experimental and need `allow_experimental = .true.`. `ALFSB_COUNT` is
+`sycl_count` of the debug namelist. Each old variable in the environment stops the run with the name of its new place. Production
+results are unchanged (checked bitwise on the Start case in all build variants). Job scripts that set one of these variables must
+set the acceleration-file key instead. CI now fails on any environment read outside `Libraries/accelerate/config/`.
+
 ### 2026-12-05 Debug switches moved from the environment to a debug namelist (debug build only)
 Branch `Code-modularity-GPU-luis` (spec luisthremer/ALF#2, ticket #17, ADR 0004)
 

@@ -80,7 +80,8 @@ Module gpu_wrap_mod
 #if defined(ALF_LA_HIP)
   Use alf_hipk_mod, only: hk_enabled, hk_copyz, hk_scatter_rows, hk_vslice_r, hk_cb_left, hk_cb_right, hk_nd
 #endif
-  Use gpu_state_mod, only: finite_c, g_d, gpu_env_get, gpu_env_int, gpu_env_is, hop_ac, hop_at, hop_aux, hop_big, &
+  Use accel_config_mod, only: Accel_declare_flag, Accel_declare_number, Accel_get_int, Accel_get_log, ACCEL_EXPERIMENTAL
+  Use gpu_state_mod, only: finite_c, g_d, gpu_env_get, gpu_env_is, hop_ac, hop_at, hop_aux, hop_big, &
        & hop_cval, hop_gptr, hop_gstart, hop_meta, hop_p, hop_rval, hop_start, info_line, is_finite, nsigma_d, &
        & rand_mat, rnd, scr_c, selftest_fail, td_any, td_grp, td_n, v_exp, v_meta, v_p, v_type, vr_ent, vr_ptr, &
        & v_u, v_m, v_e, v_g, v_phi4, v_sstart, v_seg, v_hasnd, v_nmax, v_nd
@@ -93,7 +94,7 @@ Module gpu_wrap_mod
   Public :: gpu_Vop_R, gpu_Vop_L, gpu_Vop_wrap, gpu_Vslice_R, gpu_Vslice_L, gpu_Vwrap_all, k_nd_rows, gpu_nd_wrap_seg, nd_work, nd_factors
   Public :: gpu_wrapur_slices, gpu_wrapul_slices, gpu_wrapgr_up, gpu_wrapgr_do
   Public :: gpu_wrap_hook, gpu_wrap_selftest
-  Public :: gpu_dense_left_mode, gpu_tl, gpu_tr, gpu_vb, gpu_n_launch, gpu_n_lib
+  Public :: gpu_dense_left_mode, gpu_tl, gpu_tr, gpu_vb, gpu_n_launch, gpu_n_lib, Wrap_declare_settings
 
   Integer, Save :: gpu_dense_left_mode = 0     ! 0 auto (v1 for nd <= 400, else v2), 1 complex copy + ZGEMM, 2 transposes + DGEMM (measured, ticket 204)
   Integer(int64), Save :: gpu_n_launch = 0, gpu_n_lib = 0    ! counters: target-region launches / linalg_mod calls issued here
@@ -104,7 +105,7 @@ Module gpu_wrap_mod
 
   Integer, parameter :: HOPD_NMAX = 800
   Logical, Save :: hopd_built = .false.
-  Logical, Save :: hopd_opt = .false.          ! ALF_GPU_HOPD=1: dense hopping product Hd (opt-in; KNOWN_ISSUES G2)
+  Logical, Save :: hopd_opt = .false.          ! gpu_hopd = .true.: dense hopping product Hd (opt-in; KNOWN_ISSUES G2)
   Integer, Save :: st_t = 1                    ! slice used by the self-test hop calls (cpu_hop / dev_hop)
   Complex (Kind=Kind(0.d0)), Allocatable, Save :: Hd(:,:,:,:)
 
@@ -252,7 +253,7 @@ Contains
 !--------------------------------------------------------------------
 !  Dense hopping products (small and medium N): every hop sequence is a fixed linear map, M -> Bl M or M -> M Br.  The four matrices
 !  are the sequences applied to the identity (the same kernels), built once; applying one is a GEMM plus a copy instead of one launch
-!  per checkerboard group.  Used for Ndim <= HOPD_NMAX; above that the group kernels are cheaper.  Opt-in (ALF_GPU_HOPD=1): the
+!  per checkerboard group.  Used for Ndim <= HOPD_NMAX; above that the group kernels are cheaper.  Opt-in (gpu_hopd = .true.): the
 !  once-rounded product can make the wrapped G less accurate than the factor-by-factor path of Hop_mod (Precision Green 1.4-2.5x
 !  the CPU's with Apple Accelerate, not with the reference BLAS; KNOWN_ISSUES G2); the default is the per-group path, which gives
 !  the CPU's precision.
@@ -1693,16 +1694,27 @@ Contains
 !====================================================================
 !  Hook and self-test
 !====================================================================
+!> Declares the tuning settings of the device wraps (experimental): columns / rows per thread of the group kernels (gpu_tl,
+!> gpu_tr) and of the fused Op_V slice kernels (gpu_vb), and the dense hopping product (gpu_hopd, KNOWN_ISSUES G2).
+  Subroutine Wrap_declare_settings()
+    Implicit none
+    Call Accel_declare_number('gpu_tl', 1, 1, huge(0), ACCEL_EXPERIMENTAL)
+    Call Accel_declare_number('gpu_tr', 2, 1, huge(0), ACCEL_EXPERIMENTAL)
+    Call Accel_declare_number('gpu_vb', 8, 1, huge(0), ACCEL_EXPERIMENTAL)
+    Call Accel_declare_flag('gpu_hopd', .false., ACCEL_EXPERIMENTAL)
+  end subroutine Wrap_declare_settings
+
 !> Called from Setup_gpu (qmc_setup_mod) after gpu_state_setup when the GPU path is active: reads the kernel tuning
-!> variables (ALF_GPU_TL, _TR, _VB, _HOPD) and runs the self-test if ALF_GPU_SELFTEST=2 (the run then continues).
+!> settings (gpu_tl, gpu_tr, gpu_vb, gpu_hopd of the acceleration file) and runs the self-test if gpu_selftest = 2 of the debug
+!> namelist (the run then continues).
   Subroutine gpu_wrap_hook()
     Implicit none
     Character (len=64) :: f
-    call gpu_env_int('ALF_GPU_TL', gpu_tl)
-    call gpu_env_int('ALF_GPU_TR', gpu_tr)
-    call gpu_env_int('ALF_GPU_VB', gpu_vb)
-    hopd_opt = gpu_env_is('ALF_GPU_HOPD', '1')
-    if (hopd_opt) call info_line('GPU wrap: dense hopping product Hd ON (ALF_GPU_HOPD=1; Precision Green worse, KNOWN_ISSUES G2)')
+    gpu_tl = Accel_get_int('gpu_tl')
+    gpu_tr = Accel_get_int('gpu_tr')
+    gpu_vb = Accel_get_int('gpu_vb')
+    hopd_opt = Accel_get_log('gpu_hopd')
+    if (hopd_opt) call info_line('GPU wrap: dense hopping product Hd ON (gpu_hopd; Precision Green worse, KNOWN_ISSUES G2)')
     if (gpu_env_get('ALF_GPU_FAULT', f) .and. gpu_env_is('ALF_GPU_SELFTEST', '2')) call inject_fault(trim(f))
     if (gpu_env_is('ALF_GPU_SELFTEST', '2')) then
        call gpu_wrap_selftest()

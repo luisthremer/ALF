@@ -24,14 +24,15 @@ using cd = std::complex<double>;
 namespace {
 sycl::queue *Q = nullptr;
 sycl::event g_mark;  // completion event of the last alfsb_gather2 (waited for by alfsb_wait_mark)
-// submission counters (ALFSB_COUNT=1: printed to stderr at exit; one increment per host submission through this library)
+// submission counters (alfsb_set_count(1), from the debug namelist key sycl_count: printed to stderr at exit; one increment per
+// host submission through this library)
 enum { C_WAIT, C_COPY, C_GATHER, C_SCALE, C_FGATHER, C_GEMM, C_SCALENS, C_FLUSH12, C_RANK2, C_GEMMB, C_CORR, C_GATHER2, C_MARK, C_FLUSH12R, C_SCALENS2, C_N };
 const char *cname[C_N] = {"wait", "copy", "gather", "scale", "fgather", "gemm", "scale_ns", "flush12", "rank2", "gemm_batch", "corr", "gather2", "wait_mark", "flush12r", "scale_ns2"};
 long cnt[C_N] = {0};
+bool count_report = false;
 struct CounterReport {
   ~CounterReport() {
-    const char *e = std::getenv("ALFSB_COUNT");
-    if (!e || e[0] != '1') return;
+    if (!count_report) return;
     std::fprintf(stderr, "alfsb counts:");
     for (int i = 0; i < C_N; ++i) std::fprintf(stderr, " %s=%ld", cname[i], cnt[i]);
     std::fprintf(stderr, "\n");
@@ -51,6 +52,8 @@ template <class F> int guarded(const char *what, F &&f) {
 }  // namespace
 
 extern "C" {
+// on != 0: print the submission counters to stderr at exit (debug namelist, sycl_count).
+void alfsb_set_count(int on) { count_report = (on != 0); }
 // q: sycl::queue* of the OpenMP runtime. Returns 0 if the queue is in-order, 1 if it is not (the caller must refuse), -1 error.
 int alfsb_init(void *q) {
   if (!q) return -1;

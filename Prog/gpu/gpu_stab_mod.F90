@@ -48,12 +48,12 @@
 !>   * gpu_stab_cgr: CGR for NVAR = 1 and 2 (cgr1_mod, branches default, STAB3, STABLOG).  Default: la_zqrpp.  STAB3, STABLOG: ZGEQP3 on
 !>     the host (la_zgeqp3, upstream numerics).  D separation, phase (permutation sign, R diagonal, reflector determinants),
 !>     ZUNMQR, ZTRSM, ZLAPMR/T and the final GEMM on the device;
-!>   * the determinant phase of U_R^dagger U_L, from one of two sources (ALF_GPU_CGR_LU, "det tracking" below).  LU: ZGETRF at
+!>   * the determinant phase of U_R^dagger U_L, from one of two sources (cgr_phase, "det tracking" below).  LU: ZGETRF at
 !>     every CGR, the kernel k_det_phase returns the normalised phase and the raw determinant (32 B D->H), the host picks between
 !>     them with the rule of LU_PHASE_SAFE (gpu_lu_phase_select, tested bitwise against it); the raw product alone underflows for
 !>     N > ~2950 (fix of fix/det-phase-underflow, KNOWN_ISSUES "Determinant phase underflow").  Tracked: det(U)/|det U| of every
-!>     device slot U is kept with the slot (no LU, no transfer).  CGR_PHASE_DEFAULT names the source of a run without
-!>     ALF_GPU_CGR_LU: 'tracked' (step 1f, speedup S1; one commit, "git revert" of it makes 'lu' the default again).
+!>     device slot U is kept with the slot (no LU, no transfer).  The slot cgr_phase of the acceleration file names the source (default
+!>     tracked): 'tracked' (step 1f, speedup S1; one commit, "git revert" of it makes 'lu' the default again).
 !>     Why no LU: the LU (ZGETRF of the N x N matrix, a serial determinant kernel and a 32 B D->H at every CGR) computes a number
 !>     the decompositions already know, since the reflectors of the two QRs fix det U_L and det U_R exactly; measured on an H100
 !>     (Hubbard, ham_h0 = 0): L = 32 8.57 -> 7.49 s per sweep (-12.6 %).  The tracked phase never forms a raw product and needs
@@ -83,7 +83,7 @@
 !> st_det_ok record it; a CGR in a mode that uses the tracked phase stops with "untracked U in CGR" instead of a silent LU fallback.
 !> The device tau pass (gpu_tau_mod) only reads U.  A wrong det is silent in a model with a sign problem (the phase sign flips): hence
 !> the check mode and the fault control below.
-!> Check mode (debug build): ALF_GPU_CGR_LU = 0 tracked, 1 LU; cgr_phase_check in the debug namelist = both (the tracked phase is used and compared
+!> Check mode (debug build): cgr_phase = tracked or lu (experimental); cgr_phase_check in the debug namelist = both (the tracked phase is used and compared
 !> with the LU phase at every CGR; the number of comparisons and the largest difference are written to the info file at the end, a
 !> difference above 1e-8 stops the run).  The self-test runs in mode 2 whatever the default is.
 !>
@@ -114,6 +114,8 @@ Module gpu_stab_mod
   Use linalg_mod, only: la_zgeqp3
 #endif
   Use QMC_runtime_var, only: get_Ltau
+  Use accel_config_mod, only: Accel_get_str
+  Use debug_config_mod, only: Debug_is
   Use qmc_walker_mod, only: qmc_walker_t
   Use UDV_State_mod, only: UDV_State
   Use gpu_state_mod, only: gpu_put_udv, gpu_get_udv, nsigma_d, gpu_active, G_d, g_dev_ok, g_host_ok, udv_U, udv_V, udv_D, udv_L, udw_U, udw_V, udw_D, udw_L, &
@@ -182,8 +184,7 @@ Module gpu_stab_mod
   Logical, Save :: warn_once = .true.
   Integer, Save :: fault = 0                                                  ! 1 perm, 2 phase, 3 nan, 4 det (negative controls)
   ! source of the CGR determinant phase: 0 tracked det(U) (no LU), 1 LU of the RHS, 2 both (check: tracked used, compared with the LU).
-  ! CGR_PHASE_DEFAULT is the mode without ALF_GPU_CGR_LU (a debug-build setting)
-  Character (len=*), Parameter :: CGR_PHASE_DEFAULT = 'tracked'               ! 'lu' or 'tracked'
+  ! the mode is the slot cgr_phase of the acceleration file (default tracked); cgr_phase_check of the debug namelist selects 2
   Integer, Save :: cgr_mode = 1
   Integer, Save :: ph_ncmp = 0                                                 ! mode 2: CGR calls compared
   Real (Kind=Kind(0.d0)), Save :: ph_maxdiff = 0.d0                            ! mode 2: max |phase(tracked) - phase(LU)|
@@ -208,19 +209,12 @@ Contains
     Integer :: n, nfe, info, lw
     Complex (Kind=Kind(0.d0)) :: wq(1)
     Character (len=256) :: line
-    Character (len=64) :: v
 
     gpu_stab_on = .false.
     if (.not. gpu_active) return
     if (.not. gpu_upd_enabled()) return
-    cgr_mode = merge(0, 1, CGR_PHASE_DEFAULT == 'tracked')
-    if (gpu_env_get('ALF_GPU_CGR_LU', v)) then                  ! values 0|1|2 are checked by gpu_env_check
-       select case (trim(v))
-       case ('0'); cgr_mode = 0
-       case ('1'); cgr_mode = 1
-       case ('2'); cgr_mode = 2
-       end select
-    endif
+    cgr_mode = merge(0, 1, trim(Accel_get_str('cgr_phase')) == 'tracked')    ! slot cgr_phase of the acceleration file
+    if (Debug_is('cgr_phase_check', '.true.')) cgr_mode = 2                  ! debug namelist: both, compared
     ph_ncmp = 0; ph_maxdiff = 0.d0
     s_N = Ndim; s_nfe = N_FL_eff; s_nstm = walker%NSTM
     allocate(s_nt(0:s_nstm)); s_nt = walker%Stab_nt
@@ -269,7 +263,7 @@ Contains
     select case (cgr_mode)
     case (0); line = trim(line)//'; CGR phase: tracked reflector determinants (no LU)'
     case (1); line = trim(line)//'; CGR phase: LU (ZGETRF)'
-    case (2); line = trim(line)//'; CGR phase: tracked and LU, compared at every CGR (ALF_GPU_CGR_LU=2)'
+    case (2); line = trim(line)//'; CGR phase: tracked and LU, compared at every CGR (cgr_phase_check)'
     end select
     call info_line(line)
   end subroutine gpu_stab_setup
@@ -282,7 +276,7 @@ Contains
     Character (len=256) :: line
     if (.not. gpu_stab_on) return
     if (cgr_mode == 2) then
-       write(line,'(A,I0,A,ES10.3)') 'GPU CGR phase check (ALF_GPU_CGR_LU=2): CGR calls compared ', ph_ncmp, &
+       write(line,'(A,I0,A,ES10.3)') 'GPU CGR phase check (cgr_phase_check): CGR calls compared ', ph_ncmp, &
             & ', max |phase(tracked) - phase(LU)| ', ph_maxdiff
        call info_line(line)
     endif
@@ -979,7 +973,7 @@ Contains
     endif
   end subroutine dev_cgr
 
-  !> Check mode (ALF_GPU_CGR_LU=2): |tracked phase - LU phase| counted and maximised; above PH_ABORT (or not finite) the run stops.
+  !> Check mode (cgr_phase_check): |tracked phase - LU phase| counted and maximised; above PH_ABORT (or not finite) the run stops.
   Subroutine check_phase(p_lu, p_tr)
     Implicit none
     Complex (Kind=Kind(0.d0)), intent(in) :: p_lu, p_tr
@@ -991,7 +985,7 @@ Contains
        if (dif > ph_maxdiff) ph_maxdiff = dif
        if (dif <= PH_ABORT) return
     endif
-    write(msg,'(A,ES10.3,A,I0)') 'CGR phase check (ALF_GPU_CGR_LU=2): tracked det phase differs from the LU phase by ', dif, &
+    write(msg,'(A,ES10.3,A,I0)') 'CGR phase check (cgr_phase_check): tracked det phase differs from the LU phase by ', dif, &
          & ' (limit 1e-8) at comparison ', ph_ncmp
     if (in_selftest) call selftest_fail('stab: '//trim(msg))
     write(error_unit,*)
@@ -1019,7 +1013,7 @@ Contains
   end subroutine gpu_stab_untrack
 
 #if defined(ALF_LA_HIP)
-  !> GPU=amd, debug modes ALF_GPU_CGR_LU = 1, 2: LU of the RHS sA on host LAPACK (KNOWN_ISSUES R2); sA and st_ipiv end as after
+  !> GPU=amd, modes cgr_phase = lu, cgr_phase_check: LU of the RHS sA on host LAPACK (KNOWN_ISSUES R2); sA and st_ipiv end as after
   !> la_zgetrf on the device.  The copies are not mapped, so linalg_mod's presence dispatch takes the host path.
   Subroutine host_lu(n, info)
     Implicit none

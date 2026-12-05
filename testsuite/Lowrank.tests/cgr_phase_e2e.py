@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""CGR determinant phase from the tracked det(U) against the LU (cgr1_mod, ALF_CGR_LU), whole ALF runs on fixed seeds.
+"""CGR determinant phase from the tracked det(U) against the LU (cgr1_mod, slot cgr_phase), whole ALF runs on fixed seeds.
 
-Each case runs with ALF_CGR_LU = 0 (tracked det(U)), 1 (LU) and, in a debug build (--debug-build), mode 2 (both, compared
+Each case runs with cgr_phase = "tracked" (det(U)), "lu" (experimental, allow_experimental) in the acceleration file and, in a debug build (--debug-build), mode 2 (both, compared
 at every CGR: cgr_phase_check in the debug namelist), so the checks do not depend on the default of the build:
   mode 2: stdout has "CGR phase check (cgr_phase_check): CGR calls compared N, max ... X" on every rank with N > 0 and
           X < 1e-8 (the run stops above), and every output file is byte-identical to mode 0 (the tracked phase is used);
   mode 0 against 1: confout byte-identical (same Markov chain), every other output number equal to TOL (the two phases
           differ at rounding level).
-Negative controls: cgr_fault = det (debug namelist; sign of the tracked phase flipped) in mode 2 must stop the run; ALF_CGR_LU=7 must
+Negative controls: cgr_fault = det (debug namelist; sign of the tracked phase flipped) in mode 2 must stop the run; cgr_phase = "7" must
 be refused.  --no-tracked (STAB1/STAB2 builds, whose CGR keeps its own LU): mode 2 must report 0 comparisons, faults are
 not checked.
 
@@ -18,12 +18,12 @@ import argparse, filecmp, os, re, subprocess, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from compare_schemes import make_text, prepare, with_scheme, numbers, h5_text  # noqa: E402
+from compare_schemes import make_text, prepare, with_scheme, numbers, h5_text, ACCEL_MARK  # noqa: E402
 
 TOL = 1.0e-10
 TOL_DEV = 1.0e-13   # mode 2 against mode 0 on a device backend: two runs of the same binary differ at rounding level
 CHECK = re.compile(r"CGR phase check \(cgr_phase_check\): CGR calls compared (\d+), max \|phase\(tracked\) - phase\(LU\)\| +(\S+)")
-SKIP = {"info", "info_git", "parameters", "seeds", "stdout", "debug"}
+SKIP = {"info", "info_git", "parameters", "seeds", "stdout", "debug", "accel"}
 BASE = {"L1": 4, "L2": 4, "Beta": 2.0, "Nsweep": 4, "NBin": 1, "Ltau": 1,
         "N_Tempering_frequency": 2, "N_exchange_steps": 1, "Tempering_calc_det": False}
 # tempering builds: one exchange step without det moves the states between ranks (UDV_State MPI_Sendrecv, Exchange_Step)
@@ -34,10 +34,25 @@ CASES = [  # complex phases (flux, N_FL = 1), real sign problem with delayed upd
 ]
 
 
+def with_cgr_phase(text, value):
+    """Parameter text that names an acceleration file with cgr_phase = value (added to the settings of with_scheme, if any);
+    prepare() writes it. The experimental source lu needs allow_experimental."""
+    extra = 'cgr_phase = "%s"' % value + ("; allow_experimental = .true." if value == "lu" else "")
+    m = ACCEL_MARK.search(text)
+    if m:
+        return text[:m.end(1)] + "; " + extra + text[m.end(1):]
+    line = 'Accel_file = "accel"'
+    new, n = re.subn(r"(?im)^\s*Accel_file\s*=.*$", line, text)
+    if n == 0:
+        new, n = re.subn(r"(?im)^(\s*&VAR_QMC\b.*)$", lambda m: "%s\n%s" % (m.group(1), line), text)
+    assert n == 1, "no &VAR_QMC in the parameter template"
+    return "! accel: %s\n%s" % (extra, new)
+
+
 def run(exe, d, env, a):
     ranks = 2 if a.build != "serial" else 1
     cmd = (a.mpiexec.split() + ["-np", str(ranks)] if a.mpiexec else []) + [exe]
-    e = {k: v for k, v in os.environ.items() if not k.startswith("ALF_CGR_")}
+    e = {k: v for k, v in os.environ.items() if not k.startswith(("ALF_CGR_", "ALF_GPU_"))}
     e.update(env, OMP_NUM_THREADS="1")
     with open(os.path.join(d, "stdout"), "w") as out:
         return subprocess.call(cmd, cwd=d, env=e, stdout=out, stderr=subprocess.STDOUT)
@@ -75,14 +90,16 @@ def main():
             sys.exit("cannot set %s" % missing)
         if scheme:
             text = with_scheme(text, *scheme)
-        prepare(d, [text] * nrep, seeds, 1, a.build)
         env = dict(mode_env)
+        mode = env.pop("cgr_phase", "0")                 # 0 tracked, 1 lu, 2 tracked + debug comparison, other: invalid value
+        text = with_cgr_phase(text, {"0": "tracked", "1": "lu", "2": "tracked"}.get(mode, mode))
+        prepare(d, [text] * nrep, seeds, 1, a.build)
         debug = []
-        if env.get("ALF_CGR_LU") == "2" or "ALF_CGR_FAULT" in env:      # moved into the debug namelist (ticket #17)
-            if env.pop("ALF_CGR_LU", None) == "2":
+        if mode == "2" or "cgr_fault" in env:      # the debug namelist (ticket #17)
+            if mode == "2":
                 debug.append("cgr_phase_check = .true.")
-            if "ALF_CGR_FAULT" in env:
-                debug.append('cgr_fault = "%s"' % env.pop("ALF_CGR_FAULT"))
+            if "cgr_fault" in env:
+                debug.append('cgr_fault = "%s"' % env.pop("cgr_fault"))
             for root, _, names in os.walk(d):
                 if "parameters" in names:
                     p = os.path.join(root, "parameters")
@@ -97,7 +114,7 @@ def main():
         dirs = {}
         modes = ("0", "1", "2") if a.debug_build else ("0", "1")
         for m in modes:
-            dirs[m], rc = fresh("%s/mode%s" % (name, m), pars, {"ALF_CGR_LU": m})
+            dirs[m], rc = fresh("%s/mode%s" % (name, m), pars, {"cgr_phase": m})
             if rc:
                 bad.append("%s mode %s: exit %d" % (name, m, rc))
         if any(b.startswith(name + " ") for b in bad):
@@ -149,8 +166,8 @@ def main():
         print("%-16s tracked vs LU: max scaled difference %.3g" % (name, worst))
 
     if not a.no_tracked:
-        for label, env, msg in (("fault-det", {"ALF_CGR_LU": "2", "ALF_CGR_FAULT": "det"}, "tracked det phase differs"),
-                                ("invalid-mode", {"ALF_CGR_LU": "7"}, "ALF_CGR_LU=7 invalid")):
+        for label, env, msg in (("fault-det", {"cgr_phase": "2", "cgr_fault": "det"}, "tracked det phase differs"),
+                                ("invalid-mode", {"cgr_phase": "7"}, 'cgr_phase = "7" is not a variant')):
             if label == "fault-det" and not a.debug_build:
                 continue
             d, rc = fresh(label, CASES[0][1], env)

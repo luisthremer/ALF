@@ -133,8 +133,8 @@ Module gpu_state_mod
   Use QMC_runtime_var, only: get_Langevin, get_HMC, get_Global_moves, get_Global_tau_moves, get_N_Global_tau, &
        &                     get_Propose_S0, get_Sequential_MALA, get_Global_MALA_moves, get_Global_tau_MALA_moves, &
        &                     get_N_Global_tau_MALA, get_ham_name, get_Ltau
-  Use accel_config_mod, only: Accel_get_str, Accel_get_int
-  Use debug_config_mod, only: Debug_build, Debug_get, Debug_is
+  Use accel_config_mod, only: Accel_get_str, Accel_get_int, Accel_get_log, Accel_declare_flag, ACCEL_STABLE
+  Use debug_config_mod, only: Debug_get
   Use Hop_mod, only: Hop_mod_mmthr, Hop_mod_mmthr_m1, Hop_mod_mmthl, Hop_mod_mmthlc, Hop_mod_mmthl_m1, Hop_mod_Symm, &
        &              Hop_mod_gpu_ncheck, Hop_mod_gpu_element, Hop_mod_gpu_td_element
   Use Mat_subroutines, only: ZDSLSYMM, ZSLHEMM
@@ -146,7 +146,7 @@ Module gpu_state_mod
   Implicit none
 
   Private
-  Public :: gpu_put_G, gpu_get_G, gpu_put_udv, gpu_get_udv, gpu_env_reader_name
+  Public :: gpu_put_G, gpu_get_G, gpu_put_udv, gpu_get_udv, Gpu_declare_settings
   Public :: gpu_state_setup, gpu_state_finalize, gpu_supported, gpu_active, gpu_reason, gpu_scratch_lwork
   Public :: hop_start, hop_meta, hop_P, hop_Rval, hop_Cval
   Public :: hop_gstart, hop_gptr, hop_big, hop_aux, hop_At, hop_Ac, vr_ptr, vr_ent, g_ngroups
@@ -157,8 +157,8 @@ Module gpu_state_mod
   Public :: G_d, g_dev_ok, g_host_ok, udv_U, udv_V, udv_D, udv_L, udw_U, udw_V, udw_D, udw_L
   Public :: GT0_d, G0T_d, GTT_d, scr_c, scr_vec, scr_r, scr_work, scr_ipiv
   Public :: upd_cnt
-  ! ticket 212: the single reader of every ALF_GPU_* variable (all other GPU files only call these)
-  Public :: gpu_env_get, gpu_env_is, gpu_env_int, gpu_env_check
+  ! the debug switches of the device path (debug namelist, ticket #17): the other GPU files only call these
+  Public :: gpu_env_get, gpu_env_is, gpu_env_check
 
   Logical :: gpu_active = .false.
   Character (len=256) :: gpu_reason = 'gpu_state_setup not called'
@@ -221,138 +221,19 @@ Module gpu_state_mod
   Character (len=256) :: info_file = 'info'
   Logical :: info_root = .true.
 
-  ! ---- ticket 212: environment, read once ----
-  Integer, parameter :: ENV_MAX = 256
-  Character (len=48)  :: env_name(ENV_MAX) = ''     ! set ALF_GPU_* variables (non-empty value; '0' counts as set), sorted by name
-  Character (len=256) :: env_val(ENV_MAX)  = ''
-  Integer :: env_n = 0
-  Character (len=96) :: env_reader = 'not read yet'
-  ! Variables the allow-list reader looks up: every ALF_GPU_* name that acts in the GPU port (step 1e)
-  Character (len=24), parameter :: env_allow(20) = [ Character(len=24) :: &
-       & 'ALF_GPU_DISABLE', 'ALF_GPU_DEBUG', 'ALF_GPU_SELFTEST', 'ALF_GPU_FAULT', 'ALF_GPU_FAULT_STAB', 'ALF_GPU_FAULT_TAU', &
-       & 'ALF_GPU_NOUPDATE', 'ALF_GPU_NOOBS', 'ALF_GPU_TL', 'ALF_GPU_TR', 'ALF_GPU_VB', 'ALF_GPU_HOPD', &
-       & 'ALF_GPU_CGR_LU', 'ALF_GPU_HOSTFT', 'ALF_GPU_VXB', 'ALF_GPU_VXB_M', 'ALF_GPU_VXB_NT', 'ALF_GPU_VXB_DBG', 'ALF_GPU_UPROF', 'ALF_GPU_VXB_NAT' ]
-  Logical :: env_read_done = .false.
-  Integer :: env_rank = 0, env_size = 1              ! MPI_COMM_WORLD rank and size (1 and 0 without MPI)
-
 Contains
 
 !--------------------------------------------------------------------
 !> @brief
-!> The one and only reader of the ALF_GPU_* environment.
-!> @details
-!> Listed / refused: defined and not empty (the value '0' included: ALF_GPU_NS=0 is the active setting of that
-!> switch).  Debug run: ALF_GPU_SELFTEST / _DEBUG set to a non-empty value other than '0'.
-!> Reader 1 (Linux, /proc present): /proc/self/environ lists the whole environment (Fortran cannot enumerate it), so
-!> unknown names (typos, other switches) are seen as well.  Reader 2 (no /proc, e.g. macOS): get_environment_variable
-!> over the fixed allow-list env_allow; unknown or misspelt names are NOT seen.  gpu_env_reader_name says which ran.
+!> Declares the settings of the device path: the switch gpu_disable of the acceleration file (the other device settings are
+!> declared next to the code that reads them).
 !--------------------------------------------------------------------
-  Subroutine gpu_env_read()
+  Subroutine Gpu_declare_settings()
     Implicit none
-    Character (len=512) :: envent
-    Character (len=1) :: c
-    Integer :: u, ios, l, ie
-    Logical :: have_proc
-    Call env_mpi_ids()
-    env_n = 0
-    env_read_done = .true.
-    Inquire(file='/proc/self/environ', exist=have_proc)
-    If (.not. have_proc) then
-       env_reader = 'allow-list (get_environment_variable; no /proc, unknown ALF_GPU_* names are not detected)'
-       Call env_read_allow_list()
-       Call env_sort()
-       Return
-    Endif
-    env_reader = '/proc/self/environ'
-    ! /proc/self/environ: NUL-separated NAME=value entries (Linux; read byte by byte, the file reports size 0)
-    Open(newunit=u, file='/proc/self/environ', access='stream', form='unformatted', action='read', status='old', iostat=ios)
-    If (ios /= 0) then
-       Write(error_unit,'(A)') ' GPU debug env: cannot read /proc/self/environ (needed for the ALF_GPU_* allow-list)'
-       Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
-    Endif
-    l = 0
-    ie = 0      ! position of the first '=' of the entry (0: none yet); l counts all bytes, only the first 512 are kept
-    envent = ''
-    Do
-       Read(u, iostat=ios) c
-       If (ios /= 0) then
-          If (.not. is_iostat_end(ios)) then
-             Write(error_unit,'(A,I0,A)') ' GPU debug env: error reading /proc/self/environ (iostat ', ios, &
-                  & '), cannot check the ALF_GPU_* allow-list'
-             Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
-          Endif
-          c = achar(0)       ! end of file: closes the last entry
-       Endif
-       If (c /= achar(0)) then
-          l = l + 1
-          If (l <= 512) envent(l:l) = c
-          If (c == '=' .and. ie == 0) ie = l
-       Else
-          ! entry(1:l) is ALF_GPU_<name>=<non-empty value> or ALF_LA_TEST_<name>=<non-empty value> (the alf_la
-          ! test hooks are debug variables too): never dropped; if it does not fit, the run is refused
-          If (l >= 9 .and. ie > 0 .and. ie < l .and. (envent(1:min(l,8)) == 'ALF_GPU_' .or. &
-               & (l >= 13 .and. envent(1:min(l,12)) == 'ALF_LA_TEST_'))) then
-             If (ie >= 2 .and. ie <= 49 .and. env_n < ENV_MAX) then
-                env_n = env_n + 1
-                env_name(env_n) = envent(1:ie-1)
-                env_val(env_n)  = envent(ie+1:min(l,512))
-             Else
-                Call env_fail('GPU debug env refused: '//envent(1:min(ie-1,48))// &
-                     & ' (name too long or too many ALF_GPU_/ALF_LA_TEST_ variables)')
-             Endif
-          Endif
-          l = 0; ie = 0
-          If (ios /= 0) exit
-       Endif
-    Enddo
-    Close(u)
-    Call env_sort()
-  End Subroutine gpu_env_read
+    Call Accel_declare_flag('gpu_disable', .false., ACCEL_STABLE)
+  End Subroutine Gpu_declare_settings
 
-  !> Reader 2: the names of env_allow looked up one by one (no /proc needed).
-  Subroutine env_read_allow_list()
-    Implicit none
-    Character (len=256) :: v
-    Integer :: i, vlen, st
-    Do i = 1, size(env_allow)
-       v = ''
-       Call get_environment_variable(trim(env_allow(i)), v, vlen, st)
-       If (st == 0 .and. vlen > 0 .and. env_n < ENV_MAX) then
-          env_n = env_n + 1
-          env_name(env_n) = env_allow(i)
-          env_val(env_n)  = v
-       Endif
-    Enddo
-  End Subroutine env_read_allow_list
-
-  !> Sorts the found variables by name (insertion sort).
-  Subroutine env_sort()
-    Implicit none
-    Character (len=48)  :: tn
-    Character (len=256) :: tv
-    Integer :: i, j
-    Do i = 2, env_n
-       tn = env_name(i); tv = env_val(i)
-       j = i - 1
-       Do while (j >= 1)
-          If (env_name(j) <= tn) exit
-          env_name(j+1) = env_name(j); env_val(j+1) = env_val(j)
-          j = j - 1
-       Enddo
-       env_name(j+1) = tn; env_val(j+1) = tv
-    Enddo
-  End Subroutine env_sort
-
-  !> Which reader ran: '/proc/self/environ' or the allow-list text (reads the environment first if needed).
-  Function gpu_env_reader_name() result(name)
-    Implicit none
-    Character (len=96) :: name
-    If (.not. env_read_done) Call gpu_env_read()
-    name = env_reader
-  End Function gpu_env_reader_name
-
-  !> Key in the debug namelist of a switch that moved there (ticket #17), '' for one that is still an environment variable
-  !> (ALF_GPU_CGR_LU: only its value 2, the phase comparison, moved: key cgr_phase_check).
+  !> Key in the debug namelist of a debug switch (ticket #17); the switches are named by their former variable.
   Function debug_key(name) result(key)
     Implicit none
     Character (len=*), intent(in) :: name
@@ -370,33 +251,16 @@ Contains
     End select
   End Function debug_key
 
-  !> .true. and the value if the switch \p name (full ALF_GPU_* name given) is set: in the debug namelist for the debug
-  !> switches, else in the environment.
+  !> .true. and the value if the debug switch \p name (its former ALF_GPU_* name) is set in the debug namelist (debug build).
   Logical Function gpu_env_get(name, val)
     Implicit none
     Character (len=*), intent(in)  :: name
     Character (len=*), intent(out) :: val
-    Integer :: i
     Character (len=16) :: key
-    If (.not. env_read_done) Call gpu_env_read()
     gpu_env_get = .false.
     val = ''
     key = debug_key(name)
-    If (len_trim(key) > 0) then
-       gpu_env_get = Debug_get(key, val)
-       Return
-    Endif
-    If (trim(name) == 'ALF_GPU_CGR_LU') then
-       If (Debug_is('cgr_phase_check', '.true.')) then
-          val = '2'; gpu_env_get = .true.
-          Return
-       Endif
-    Endif
-    Do i = 1, env_n
-       If (trim(env_name(i)) == trim(name)) then
-          val = env_val(i); gpu_env_get = .true.; return
-       Endif
-    Enddo
+    If (len_trim(key) > 0) gpu_env_get = Debug_get(key, val)
   End Function gpu_env_get
 
   !> variable is set and equals val
@@ -407,26 +271,6 @@ Contains
     gpu_env_is = gpu_env_get(name, e)
     If (gpu_env_is) gpu_env_is = (trim(e) == val)
   End Function gpu_env_is
-
-  !> integer >= 1 from the variable (unchanged if unset or unparsable)
-  Subroutine gpu_env_int(name, v)
-    Implicit none
-    Character (len=*), intent(in) :: name
-    Integer, intent(inout) :: v
-    Character (len=256) :: e
-    Integer :: iv, ios
-    If (gpu_env_get(name, e)) then
-       Read(e,*,iostat=ios) iv
-       If (ios == 0 .and. iv >= 1) v = iv
-    Endif
-  End Subroutine gpu_env_int
-
-  !> rank in and size of MPI_COMM_WORLD (0 and 1 in a build without MPI)
-  Subroutine env_mpi_ids()
-    Implicit none
-    env_rank = comm_world_rank()
-    env_size = comm_world_size()
-  End Subroutine env_mpi_ids
 
   !> setup line: info file and stdout, root rank only (every rank still runs the check)
   Subroutine env_say(text)
@@ -445,7 +289,7 @@ Contains
     Character (len=*), intent(in) :: text
     Character (len=24) :: sfx
     sfx = ''
-    If (env_size > 1) Write(sfx,'(A,I0,A)') ' (rank ', env_rank, ')'
+    If (comm_world_size() > 1) Write(sfx,'(A,I0,A)') ' (rank ', comm_world_rank(), ')'
     Call info_line(text)
     Write(output_unit,'(1X,A)') trim(text)//trim(sfx)
     Flush(output_unit)
@@ -453,20 +297,13 @@ Contains
   End Subroutine env_fail
 
 !--------------------------------------------------------------------
-!> At setup of every GPU run: backend line, env reader, debug-env line, allow-list (production runs refuse every set
-!> ALF_GPU_* variable except DISABLE and DEBUG), value check of the fault variables, armed-fault lines.
+!> At setup of every GPU run: backend line, value check of the fault switches of the debug namelist, armed-fault lines.
 !--------------------------------------------------------------------
   Subroutine gpu_env_check()
     Implicit none
-    ! fixed-length line buffer (a deferred-length allocatable with // crashes gfortran 14)
-    Character (len=8192) :: line
-    Character (len=400) :: tmpv
-    Integer :: ln
     Character (len=256) :: v
-    Logical :: debug_run, ok
-    Integer :: i
+    Logical :: ok
     Character (len=6) :: bk
-    If (.not. env_read_done) Call gpu_env_read()
 #if defined(ALF_LA_CUDA)
     bk = 'CUDA'
 #elif defined(ALF_LA_ONEMKL)
@@ -482,36 +319,6 @@ Contains
     if (.not. hk_enabled()) Call env_say('GPU WARNING: ALF_HIP_KERNELS=0: OpenMP kernels instead of the HIP replacements; '// &
          & 'not reliable on gfortran-14 amdgcn (KNOWN_ISSUES R2), debug only')
 #endif
-    Call env_say('GPU debug env reader: '//trim(env_reader))
-    If (env_n == 0) then
-       Call env_say('GPU debug env: none')
-    Else
-       line = 'GPU debug env: '
-       ln = 15
-       Do i = 1, env_n
-          If (i > 1) then
-             line(ln+1:ln+2) = ', '
-             ln = ln + 2
-          Endif
-          tmpv = trim(env_name(i)) // '=' // trim(env_val(i))
-          line(ln+1:ln+len_trim(tmpv)) = tmpv(1:len_trim(tmpv))
-          ln = ln + len_trim(tmpv)
-       Enddo
-       Call env_say(line(1:ln))
-    Endif
-    ! the debug switches live in the debug namelist (debug build only); the tuning switches still read from the
-    ! environment (they move to the acceleration file with ticket #18) are refused in a production build
-    debug_run = Debug_build()
-    If (.not. debug_run) then
-       Do i = 1, env_n
-          Select case (trim(env_name(i)))
-          Case ('ALF_GPU_DISABLE')
-          Case default
-             Call env_fail('GPU debug env refused: '//trim(env_name(i))// &
-                  & ' (production build; a debug build reads it: source configure.sh ... DEBUG)')
-          End Select
-       Enddo
-    Endif
     ! fault values: an unknown or unparsable value is an error in every run
     If (gpu_env_get('ALF_GPU_FAULT', v)) then
        Select case (trim(v))
@@ -530,15 +337,6 @@ Contains
           Call env_fail('GPU fault value invalid: ALF_GPU_FAULT_STAB='//trim(v))
        Endif
        Call env_say('GPU fault armed: ALF_GPU_FAULT_STAB='//trim(v))
-    Endif
-    ! gpu_stab_mod: source of the CGR determinant phase: 0 tracked det(U), 1 LU, 2 both (compared); debug runs only (checked above)
-    If (gpu_env_get('ALF_GPU_CGR_LU', v)) then
-       Select case (trim(v))
-       Case ('0', '1', '2')
-       Case default
-          Call env_fail('GPU env value invalid: ALF_GPU_CGR_LU='//trim(v)//' (0 tracked det(U), 1 LU, 2 both)')
-       End Select
-       Call env_say('GPU CGR phase mode: ALF_GPU_CGR_LU='//trim(v))
     Endif
     ! gpu_tau_mod: perm|prop|prec|blocks
     If (gpu_env_get('ALF_GPU_FAULT_TAU', v)) then
@@ -578,7 +376,7 @@ Contains
 
 !--------------------------------------------------------------------
 !> @brief
-!> Decides whether the run can use the GPU path: ALF_GPU_DISABLE, build options, run-time options, model.
+!> Decides whether the run can use the GPU path: gpu_disable, build options, run-time options, model.
 !> @details Returns .true. if yes; else reason says why not (the run then keeps the CPU path).
 !> GPU=host build: zero OpenMP offload devices are accepted.
 !--------------------------------------------------------------------
@@ -597,8 +395,8 @@ Contains
 
     gpu_supported = .false.
     reason = ''
-    if (gpu_env_is('ALF_GPU_DISABLE', '1')) then
-       reason = 'disabled by ALF_GPU_DISABLE=1'; return
+    if (Accel_get_log('gpu_disable')) then
+       reason = 'disabled by gpu_disable = .true. in the acceleration file'; return
     endif
 ! Plain MPI (independent chains, one Markov chain per rank, bins averaged over the group on the host) is supported: each rank
 ! owns its own device mirror and uses the host random numbers; the only MPI traffic stays the host-side observable reduction.
@@ -640,8 +438,8 @@ Contains
        ! GPU=host build (no vendor backend): the target regions run on the host (OpenMP host fallback)
     else
        ! several MPI ranks on one node: spread the ranks over the devices (rank mod number of devices); with one device every
-       ! rank uses device 0 (the ranks share it, best with the CUDA MPS daemon).  Without MPI env_rank = 0.
-       Call omp_set_default_device(Mod(env_rank, nd))
+       ! rank uses device 0 (the ranks share it, best with the CUDA MPS daemon).  Without MPI the rank is 0.
+       Call omp_set_default_device(Mod(comm_world_rank(), nd))
     endif
     ! P2.6.1: non-diagonal operators, N_non_zero > 1 and field type 4 run on the device (dense-block wraps, rank-r update);
     ! P2.6 (p26-langevin): field type 3 (continuous), diagonal or not, on the same path (exp formed on the device).
@@ -735,7 +533,7 @@ Contains
 
     info_file = file_info
     info_root = is_root(Group_Comm)
-    call gpu_env_check()      ! backend line, env reader, debug-env line, allow-list, fault values (may stop the run)
+    call gpu_env_check()      ! backend line, fault values of the debug namelist (may stop the run)
     call system_clock(c0, crate)
     ok = gpu_supported(reason)
     gpu_reason = reason

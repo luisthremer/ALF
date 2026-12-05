@@ -44,11 +44,15 @@ Module alfsb_mod
   Use iso_c_binding, only: c_ptr, c_int, c_int64_t, c_double
   Implicit none
   Private
-  Public :: alfsb_init, alfsb_alloc_host, alfsb_wait, alfsb_copy, alfsb_gather, alfsb_scale, alfsb_fgather, alfsb_gemm, &
+  Public :: alfsb_set_count, alfsb_init, alfsb_alloc_host, alfsb_wait, alfsb_copy, alfsb_gather, alfsb_scale, alfsb_fgather, alfsb_gemm, &
        &    alfsb_scale_ns, alfsb_flush12, alfsb_rank2, alfsb_gather2, alfsb_scale_ns2, alfsb_flush12r, alfsb_wait_mark, &
        &    alfsb_gemm_w, alfsb_corr
 
   Interface
+    Subroutine alfsb_set_count(on) Bind(C, name='alfsb_set_count')
+      Import :: c_int
+      Integer (c_int), Value :: on
+    End Subroutine
     Integer (c_int) Function alfsb_init(q) Bind(C, name='alfsb_init')
       Import :: c_ptr, c_int
       Type (c_ptr), Value :: q
@@ -126,7 +130,7 @@ Module alfsb_mod
     Integer (c_int) Function alfsb_wait_mark() Bind(C, name='alfsb_wait_mark')
       Import :: c_int
     End Function
-    ! batched GEMM of the two second flush GEMMs (ALFSH_BLKFUSE=3): walker/flavour w at base + w*stride
+    ! batched GEMM of the two second flush GEMMs (sycl_blkfuse = 3): walker/flavour w at base + w*stride
     Integer (c_int) Function alfsb_gemm_w(mode, W, ta, tb, m, n, k, ar, ai, A, lda, sA, B, ldb, sB, br, bi, C, ldc, sC) &
          & Bind(C, name='alfsb_gemm_w')
       Import :: c_ptr, c_int, c_int64_t, c_double

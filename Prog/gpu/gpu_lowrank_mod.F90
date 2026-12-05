@@ -59,7 +59,7 @@
 !> with the same compiler and seeds the trajectory is the CPU one until round-off first changes a decision, and the observables
 !> are compared with the same-compiler CPU run (docs/gpu/DELAYED_SUBMATRIX.md: per-bin agreement to ~1e-13, identical
 !> acceptance; docs/gpu/CONSOLIDATION.md for the later backends).  Later additions in this file: the fast path (all flavours
-!> in one launch, gpu_lr_step_*), block mode and, with oneMKL, the asynchronous block path (ALFSH_ASYNCBLK, see below).
+!> in one launch, gpu_lr_step_*), block mode and, with oneMKL, the asynchronous block path (sycl_asyncblk, see below).
 !--------------------------------------------------------------------
 #ifdef ALF_GPU
 Module gpu_lowrank_mod
@@ -68,7 +68,8 @@ Module gpu_lowrank_mod
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
   Use Files_mod, only: str_to_upper
   Use Hamiltonian_main, only: Ndim, N_FL, N_FL_eff, Calc_Fl_map, Op_V, nsigma
-  Use accel_config_mod, only: Accel_get_str
+  Use accel_config_mod, only: Accel_get_str, Accel_declare_flag, Accel_declare_number, Accel_get_int, Accel_get_log, ACCEL_STABLE
+  Use debug_config_mod, only: Debug_is
   Use lowrank_update_mod, only: Lowrank_current_N_delay, Lowrank_device_auto_std
   Use linalg_mod, only: la_zgemm
   Use gpu_uprof_mod, only: up_tic, up_toc, UP_SB_BEGIN, UP_SB_END, UP_SB_FLUSH
@@ -80,7 +81,7 @@ Module gpu_lowrank_mod
 #if defined(ALF_LA_ONEMKL)
   Use iso_c_binding, only: c_ptr, c_int, c_int64_t, c_intptr_t, c_double, c_loc, c_f_pointer, c_associated, c_null_ptr
   Use linalg_onemkl_mod, only: om_get_queue
-  Use alfsb_mod, only: alfsb_init, alfsb_alloc_host, alfsb_wait, alfsb_copy, alfsb_gather, alfsb_scale, alfsb_fgather, &
+  Use alfsb_mod, only: alfsb_set_count, alfsb_init, alfsb_alloc_host, alfsb_wait, alfsb_copy, alfsb_gather, alfsb_scale, alfsb_fgather, &
        & alfsb_gemm, alfsb_scale_ns, alfsb_flush12, alfsb_rank2, alfsb_gather2, alfsb_scale_ns2, alfsb_flush12r, alfsb_wait_mark, &
        & alfsb_gemm_w
 #endif
@@ -92,7 +93,7 @@ Module gpu_lowrank_mod
   Public :: gpu_lr_wrap, gpu_lr_gpp, gpu_lr_accept
   Public :: gpu_lr_blockmode, gpu_lr_blk_enter, gpu_lr_blk_leave
   Public :: gpu_lr_fast, gpu_lr_step_up, gpu_lr_step_down, gpu_lr_defer, gpu_lr_commit, gpu_lr_sync
-  Public :: gpu_lr_gen_ok, gpu_lr_gen_wrap, gpu_lr_gen_block, gpu_lr_gen_accept
+  Public :: gpu_lr_gen_ok, gpu_lr_gen_wrap, gpu_lr_gen_block, gpu_lr_gen_accept, Gpu_lr_declare_settings
 
   Integer, parameter :: LR_STD = 0, LR_DELAYED = 1, LR_SUBMATRIX = 2
   Complex (Kind=Kind(0.d0)), parameter :: czero_c = (0.d0,0.d0)
@@ -133,21 +134,21 @@ Module gpu_lowrank_mod
   Complex (Kind=Kind(0.d0)), Allocatable, Save :: W_h(:,:), grow_h(:,:)   ! cached proposal data (nd, N_FL) host, per flavour
   Integer, Allocatable, Save :: prop_p(:), prop_k(:)          ! site and pending count of the cached proposal, per flavour
 #if defined(ALF_LA_ONEMKL)
-  ! Asynchronous block path (env ALFSH_ASYNCBLK=1, read once in ab_setup): the device sequence of a block as SYCL kernels +
+  ! Asynchronous block path (setting sycl_asyncblk, read once in ab_setup): the device sequence of a block as SYCL kernels +
   ! oneMKL GEMM on the interop queue (libalfsb, Libraries/Modules/alf_la_sycl_blk.cpp), no wait except the D2H of the block gather
   Logical, Save :: ab_on = .false., ab_pending = .false.
-  ! defaults when the variable is not set (an explicit ALFSH_ASYNCBLK=0|1, ALFSH_BLKFUSE=0..5, ALFSH_BLKPF=0|1 always wins)
+  ! defaults of the settings sycl_asyncblk (0|1), sycl_blkfuse (0..5), sycl_blkpf (0|1)
   ! on by default since feature gpu-intel-speed (owner decision Q4b, after the Max 1550 check; docs/ai/phase2/intel/RESULTS.md)
   Logical, Parameter :: AB_ASYNC_DEFAULT = .true., AB_PF_DEFAULT = .true.
   Integer, Parameter :: AB_FUSE_DEFAULT = 5
   Type (c_ptr), Save :: ab_pG, ab_pX, ab_pS, ab_pBs, ab_pBS2, ab_pCb, ab_pSl, ab_pNs, ab_pGb, ab_ph
   Complex (Kind=Kind(0.d0)), Pointer, Save :: gbh(:,:,:) => null()      ! host-USM landing buffer of the block gather
-  ! Fused block steps (env ALFSH_BLKFUSE = 1..5, needs ALFSH_ASYNCBLK=1; default 0 = the path above, unchanged): fewer host submissions
+  ! Fused block steps (setting sycl_blkfuse = 1..5, needs sycl_asyncblk; 0 = the path above, unchanged): fewer host submissions
   ! per block (docs/gpu/platforms/INTEL_BATCHED.md section 6).  1: the three uploads of the block end packed into one copy from pinned
   ! memory + scale and nsigma copy in one kernel + the block gather written straight into host memory; 2: + flush gathers and first
   ! flush GEMM of both flavours in one own kernel; 3: + the two second flush GEMMs as one oneMKL gemm_batch; 4: + the second flush
   ! GEMMs as one own rank-k kernel; 5: level 2 with the flush gathers before the scale kernel (scale factors applied on the fly, scale kernel off the critical path).  Level 1 is bitwise equal to the unfused path, levels 2-4 equal up to rounding (own products).
-  ! ALFSH_BLKPF=1 (with BLKFUSE >= 2): the principal block of the NEXT block is computed by a small kernel right after the flush gathers (from the
+  ! sycl_blkpf (with sycl_blkfuse >= 2): the principal block of the NEXT block is computed by a small kernel right after the flush gathers (from the
   ! factors of the flush that is still queued) and written to host memory, so that the host waits only for that kernel and does the Metropolis
   ! steps of the next block while the two flush GEMMs run.  Rounding-level differences (own sums), consistent G for the Monte Carlo up to 1e-16.
   Logical, Save :: ab_pf = .false., pf_valid = .false.
@@ -167,6 +168,19 @@ Module gpu_lowrank_mod
   Logical, Save :: gen_mapped = .false.
 
 Contains
+
+!--------------------------------------------------------------------
+!> Declares the settings of the SYCL block path of the submatrix update (oneMKL backend; none with another backend):
+!> sycl_asyncblk (asynchronous path), sycl_blkfuse (fusion level 0..5), sycl_blkpf (prefetch of the next block).
+!--------------------------------------------------------------------
+  Subroutine Gpu_lr_declare_settings()
+    Implicit none
+#if defined(ALF_LA_ONEMKL)
+    Call Accel_declare_flag('sycl_asyncblk', AB_ASYNC_DEFAULT, ACCEL_STABLE)
+    Call Accel_declare_number('sycl_blkfuse', AB_FUSE_DEFAULT, 0, 5, ACCEL_STABLE)
+    Call Accel_declare_flag('sycl_blkpf', AB_PF_DEFAULT, ACCEL_STABLE)
+#endif
+  End Subroutine Gpu_lr_declare_settings
 
 !--------------------------------------------------------------------
   Integer function gpu_lr_mode()
@@ -245,7 +259,7 @@ Contains
 #endif
 #if defined(ALF_LA_ONEMKL)
     if (ab_pf) then
-       write(line,'(A,I0,A,I0)') 'GPU block prefetch (ALFSH_BLKPF): hits ', n_pfhit, ', misses ', n_pfmiss
+       write(line,'(A,I0,A,I0)') 'GPU block prefetch (sycl_blkpf): hits ', n_pfhit, ', misses ', n_pfmiss
        call info_line(trim(line))
     endif
 #endif
@@ -1395,7 +1409,7 @@ Contains
     Integer (c_int), intent(in) :: rc
     Character(len=*), intent(in) :: what
     if (rc /= 0) then
-       write(error_unit,*) 'gpu_lowrank: asynchronous block path (ALFSH_ASYNCBLK) failed: ', what
+       write(error_unit,*) 'gpu_lowrank: asynchronous block path (sycl_asyncblk) failed: ', what
        call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
     endif
   end subroutine ab_check
@@ -1444,21 +1458,18 @@ Contains
   end subroutine ab_drain
 
   Subroutine ab_setup()
-    Character(len=8) :: v
     Character(len=64) :: fuse_note
     Character(len=200) :: line
     Integer :: st
     Type (c_ptr) :: qh
-    ab_on = AB_ASYNC_DEFAULT
-    v = ''
-    call get_environment_variable('ALFSH_ASYNCBLK', v, status=st)
-    if (st == 0) ab_on = (trim(v) == '1')
+    ab_on = Accel_get_log('sycl_asyncblk')
     if (.not. ab_on) then
-       call info_line('GPU Intel block path (submatrix): ALFSH_ASYNCBLK=0 (synchronous OpenMP block path)')
+       call info_line('GPU Intel block path (submatrix): sycl_asyncblk = .false. (synchronous OpenMP block path)')
        return
     endif
     qh = om_get_queue()
     if (.not. c_associated(qh)) call ab_check(-1_c_int, 'no SYCL queue from the oneMKL backend')
+    if (Debug_is('sycl_count', '.true.')) call alfsb_set_count(1_c_int)     ! debug namelist: SYCL submission counters at exit
     st = alfsb_init(qh)
     if (st /= 0) call ab_check(-1_c_int, 'the interop queue is not in-order')
     ab_pG = devz(G_d); ab_pX = devz(X_d); ab_pS = devz(scr_c); ab_pSl = devi(slot_d); ab_pNs = devz(nsigma_d)
@@ -1466,13 +1477,7 @@ Contains
     ab_ph = alfsb_alloc_host(16_c_int64_t*nd*nd*2)
     if (.not. c_associated(ab_ph)) call ab_check(-1_c_int, 'host USM allocation')
     call c_f_pointer(ab_ph, gbh, [nd, nd, 2])
-    ab_fuse = AB_FUSE_DEFAULT
-    v = ''
-    call get_environment_variable('ALFSH_BLKFUSE', v, status=st)
-    if (st == 0) then
-       read(v, *, iostat=st) ab_fuse
-       if (st /= 0 .or. ab_fuse < 0 .or. ab_fuse > 5) ab_fuse = 0
-    endif
+    ab_fuse = Accel_get_int('sycl_blkfuse')
     fuse_note = ''
     if (ab_fuse >= 2 .and. nd > 64) then
        write(fuse_note,'(A,I0,A)') ' (level ', ab_fuse, ' needs N_delay <= 64: level 1 used)'
@@ -1497,15 +1502,12 @@ Contains
        call c_f_pointer(offp(ab_hpk, 16_int64*(2*size(cbuf,1) + 3*nd)), invp, [Ndim, 2])
        invp = 0
        cbp = czero_c; nsp = czero_c; bsp = 0; hbsp = 0; bsnp = 0
-       ab_pf = AB_PF_DEFAULT
-       v = ''
-       call get_environment_variable('ALFSH_BLKPF', v, status=st)
-       if (st == 0) ab_pf = (trim(v) == '1')
+       ab_pf = Accel_get_log('sycl_blkpf')
        if (ab_fuse < 2) ab_pf = .false.
     endif
     ! active values of the Intel switches (owner decision Q4b: written to the info file)
-    write(line,'(A,I0,A,A,I0,A)') 'GPU Intel block path (submatrix): ALFSH_ASYNCBLK=1, ALFSH_BLKFUSE=', ab_fuse, trim(fuse_note), &
-         & ', ALFSH_BLKPF=', merge(1, 0, ab_pf), ' (asynchronous SYCL block path)'
+    write(line,'(A,I0,A,A,I0,A)') 'GPU Intel block path (submatrix): sycl_asyncblk = .true., sycl_blkfuse = ', ab_fuse, trim(fuse_note), &
+         & ', sycl_blkpf = ', merge(1, 0, ab_pf), ' (asynchronous SYCL block path)'
     call info_line(trim(line))
   end subroutine ab_setup
 #endif
@@ -1757,7 +1759,7 @@ Contains
   end subroutine blk_end
 
 #if defined(ALF_LA_ONEMKL)
-!> block end of the fused path (ALFSH_BLKFUSE >= 1): same operations as blk_end + ab_flush_dev, packed into 5-6 submissions
+!> block end of the fused path (sycl_blkfuse >= 1): same operations as blk_end + ab_flush_dev, packed into 5-6 submissions
   Subroutine blk_end_fuse(t)
     Implicit none
     Integer, intent(in) :: t
@@ -1978,7 +1980,7 @@ Contains
     Logical, intent(in) :: wrap_first
     Integer :: b, fl, nf
 #if defined(ALF_LA_ONEMKL)
-    blk_nlast = nlast                     ! last vertex of the sequence: the prefetch (ALFSH_BLKPF) needs the next block's extent
+    blk_nlast = nlast                     ! last vertex of the sequence: the prefetch (sycl_blkpf) needs the next block's extent
 #endif
     if (.not. blk_open) then
        b = min(nd, abs(nlast - n) + 1)
