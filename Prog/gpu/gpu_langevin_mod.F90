@@ -46,7 +46,7 @@ Module gpu_langevin_mod
   Use gpu_stab_mod, only: gpu_stab_wrapur, gpu_stab_wrapul, gpu_stab_store_l, gpu_stab_reset_l, gpu_stab_reset_r, &
        &                  gpu_stab_reset_st, gpu_stab_cgr, gpu_stab_load_l, gpu_stab_get_st
   Use gpu_update_mod, only: gpu_g_host
-  Use gpu_obs_mod, only: gpu_obs_active
+  Use gpu_measure_mod, only: gpu_measure_eq_dev, gpu_measure_g_dev
   Use gpu_lang_hook_mod, only: gpu_lang_forces_p, gpu_lang_reset_p, gpu_lang_finalize_p
 
   Implicit none
@@ -247,8 +247,9 @@ Contains
           NST = NST + 1
        endif
        if (NTAU1 >= LOBS_ST .and. NTAU1 <= LOBS_EN .and. Calc_Obser_eq) then
-          if (gpu_obs_active()) then
-             call ham%Obser(GR, Phase, NTAU1, Delta_t_running)      ! device observables read G_d
+          if (gpu_measure_eq_dev()) then
+             call gpu_measure_g_dev(GR)
+             call Measure_eq(G_d, Ndim, N_FL, 1, [Phase], NTAU1, Delta_t_running)   ! slot measure, device variant on G_d
           else
              call gpu_g_host(GR)
              call Measure_eq(GR, Ndim, N_FL, 1, [Phase], NTAU1, Delta_t_running)   ! slot measure, host data

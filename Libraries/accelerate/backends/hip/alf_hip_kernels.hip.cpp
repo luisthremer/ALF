@@ -368,9 +368,8 @@ int alfhk_sub_flush_gather(int ld, int nrow, int k, int nf, int ldslot, void* G,
   return fin(); }
 }  // extern "C"
 
-// ---- gpu_obs_mod kernels (P2.4 step 2 amd, commit 6): equal-time correlations (k_corr) and the scalars Zkin, Zpot, Zrho of
-// measure_on; one block per output element, block tree reduction (summation order differs from the OpenMP reductions).
-// From gpu-port; the H7 weights come in through uo(no) (host array o_uo).
+// ---- gpu_measure_mod kernel (P2.4 step 2 amd, commit 6): equal-time correlations (k_corr); one block per output element,
+// block tree reduction (summation order differs from the OpenMP reductions). From gpu-port.
 #define RB 128
 // One block per output element m = (imj,no,no2) (gather over the lattice sites I) for m < MT; blocks MT..MT+Norb-1 do the acc0 sums (kinds 3, 4).
 __global__ void k_corr(int kind, int k, int N, int Norb, int NFL, double ns, double sq3, double wr, double wi, int ld,
@@ -447,37 +446,6 @@ __global__ void k_corr(int kind, int k, int N, int Norb, int NFL, double ns, dou
   }
 }
 
-// Zkin (nk terms), Zpot, Zrho in one block; out[0..5] = re/im of Zkin(before N_SUN), Zpot, Zrho
-__global__ void k_scalars(int nk, const int* hi, const int* hj, const int* hf, const cd* hc, int N, int Norb, int NFL, int dec,
-                          int ld, const cd* G, const int* inv, const double* uo, double* out) {
-  __shared__ double red[6][RB];
-  const long ld2 = (long)ld * ld;
-  cd zk, zp, zr;
-  cd one(1.0, 0.0);
-  for (int k = threadIdx.x; k < nk; k += blockDim.x) {
-    int i1 = hi[k] - 1, j1 = hj[k] - 1, nf = hf[k] - 1;
-    cd zc = -G[j1 + (long)i1 * ld + nf * ld2];
-    if (i1 == j1) zc = zc + one;
-    zk += hc[k] * zc;
-  }
-  for (int t = threadIdx.x; t < N * Norb; t += blockDim.x) {
-    int I = t % N, no = t / N;
-    int i1 = inv[I + (long)no * N] - 1;
-    cd zc = one - G[i1 + (long)i1 * ld];
-    cd zt = one - G[i1 + (long)i1 * ld + (long)(dec - 1) * ld2];
-    zp += (zc * zt) * uo[no];
-    for (int nf = 0; nf < NFL; nf++) zr += one - G[i1 + (long)i1 * ld + nf * ld2];
-  }
-  red[0][threadIdx.x] = zk.r; red[1][threadIdx.x] = zk.i;
-  red[2][threadIdx.x] = zp.r; red[3][threadIdx.x] = zp.i;
-  red[4][threadIdx.x] = zr.r; red[5][threadIdx.x] = zr.i;
-  __syncthreads();
-  for (int st = RB / 2; st > 0; st >>= 1) {
-    if (threadIdx.x < st) for (int q = 0; q < 6; q++) red[q][threadIdx.x] += red[q][threadIdx.x + st];
-    __syncthreads();
-  }
-  if (threadIdx.x == 0) for (int q = 0; q < 6; q++) out[q] = red[q][0];
-}
 extern "C" {
 int alfhk_corr(int kind, int k, int N, int Norb, int NFL, double ns, double sq3, double wr, double wi, int ld,
                void* G, void* jc, void* inv, void* acc, void* acc0) {
@@ -485,16 +453,6 @@ int alfhk_corr(int kind, int k, int N, int Norb, int NFL, double ns, double sq3,
   long blocks = MT + ((kind == 3 || kind == 4) ? Norb : 0);
   LAUNCH(k_corr, blocks, RB, kind, k, N, Norb, NFL, ns, sq3, wr, wi, ld, (const cd*)G, (const int*)jc, (const int*)inv, (cd*)acc, (cd*)acc0);
   return fin();
-}
-static double* dres = nullptr;
-int alfhk_scalars(int nk, void* hi, void* hj, void* hf, void* hc, int N, int Norb, int NFL, int dec, int ld, void* G, void* inv,
-                  void* uo, double* hres) {
-  if (!dres && hipMalloc((void**)&dres, 6 * sizeof(double)) != hipSuccess) return 3;
-  LAUNCH(k_scalars, 1, RB, nk, (const int*)hi, (const int*)hj, (const int*)hf, (const cd*)hc, N, Norb, NFL, dec, ld, (const cd*)G,
-         (const int*)inv, (const double*)uo, dres);
-  int r = fin();
-  if (r) return r;
-  return hipMemcpy(hres, dres, 6 * sizeof(double), hipMemcpyDeviceToHost) == hipSuccess ? 0 : 4;
 }
 }  // extern "C"
 

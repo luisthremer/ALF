@@ -125,7 +125,7 @@
 
 #ifdef ALF_GPU
        !> GPU builds: Fourier transform of a tau-resolved lattice observable (Ntau > 1) in Print_bin_Latt, set by the device
-       !> code (gpu_obs_mod) when the device path is active; null otherwise (then the host transform runs, as without ALF_GPU).
+       !> code (gpu_measure_mod) when the device path is active; null otherwise (then the host transform runs, as without ALF_GPU).
        !> Y(nk, j) = sum_nr exp(-i k.r) X(nr, j) / Ns for the ns x m matrix X = Obs_Latt(:, :, :, :).
        Abstract Interface
           Subroutine Obs_FT_hook_t(X, Y, Latt, ns, m)

@@ -1,0 +1,1213 @@
+!  Copyright (C) 2016 - 2026 The ALF project
+!
+!     The ALF project is free software: you can redistribute it and/or modify
+!     it under the terms of the GNU General Public License as published by
+!     the Free Software Foundation, either version 3 of the License, or
+!     (at your option) any later version.
+!
+!     The ALF project is distributed in the hope that it will be useful,
+!     but WITHOUT ANY WARRANTY; without even the implied warranty of
+!     MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+!     GNU General Public License for more details.
+!
+!     You should have received a copy of the GNU General Public License
+!     along with ALF.  If not, see http://www.gnu.org/licenses/.
+!
+!     Under Section 7 of GPL version 3 we require you to fulfill the following additional terms:
+!
+!     - It is our hope that this program makes a contribution to the scientific community. Being
+!       part of that community we feel that it is reasonable to require you to give an attribution
+!       back to the original authors if you have benefitted from this program.
+!       Guidelines for a proper citation can be found on the project's homepage
+!       http://alf.physik.uni-wuerzburg.de .
+!
+!     - We require the preservation of the above copyright notice and this license in all original files.
+!
+!     - We prohibit the misrepresentation of the origin of the original source files. To obtain
+!       the original source files please visit the homepage http://alf.physik.uni-wuerzburg.de .
+!
+!     - If you make substantial changes to the program we require you to either consider contributing
+!       to the ALF project or to mark your material in a reasonable way as different from the original version.
+
+!--------------------------------------------------------------------
+!> @brief
+!> Device variant 'openmp_offload' of the slot measure (ticket luisthremer/ALF#28, option C). Compiled only with -DALF_GPU.
+!>
+!> @details
+!> The variant evaluates the model's own ham%Obser / ham%ObserT on device-resident Green functions: the model reads G
+!> only through the Predefined_Obs helpers (it declared so with Predefined_Obs_set_helpers_only), and the helpers hand
+!> each formula to this engine (Predefined_Obs_device). No model and no observable layout is known here.
+!>  * Set-up (gpu_measure_setup, end of Setup_gpu): ham%Obser and ham%ObserT run once on dummy data in RECORD mode (the
+!>    host observables are saved before and restored after); the helpers record the plan: Wick terms of scalar and local
+!>    formulas, the correlation kind and index table of each predefined correlation, dimer bond tables. The plan runs on
+!>    the device if every step has a kernel here; otherwise the model is measured on the host, and the info line gives
+!>    the reason (a host-only helper names its formula).
+!>  * Residency rule: Measure_eq_dev / Measure_tau_dev measure on the device only if handed the device arrays (G_d; GT0_d of
+!>    the tau pass), else they call the host variant (every host path of a GPU run unchanged).
+!>  * Run: Symm is applied on the device (static hopping; a time-dependent Symm keeps the host variant), then ham%Obser /
+!>    ham%ObserT run in RUN mode on the device arrays. Scalars come back as device reductions (one complex number per
+!>    helper call); correlations and local observables accumulate on the device; gpu_measure_flush (hook Device_obs_flush,
+!>    named synchronisation point 'observables, end of bin') adds them into the host observables before Pr_obs.
+!> Kernels: generic Wick-term sums; the correlation sums of the predefined Green, SpinSUN, Den, SpinMz (one gather per output
+!> element, partner table o_jc of Latt%imj, index table of List); the dimer of N_FL = 1, N_SUN = 2; vendor kernels hk_corr
+!> (HIP) and alfsb_corr (SYCL, sycl_obscorr) for the correlations when the layout fits. Summation order differs from the
+!> host at the 1e-13 level.
+!> Fourier transform of every tau-resolved lattice observable in Print_bin_Latt: gpu_ft_latt (hook Obs_FT_hook), one ZGEMM
+!> with the phase table per observable and bin; gpu_hostft keeps the host transform.
+!> Negative control ALF_GPU_FAULT=obs: device scalars and weights times 1 + 1e-3. Debug switch ALF_GPU_NOOBS=1: host variant.
+!--------------------------------------------------------------------
+#ifdef ALF_GPU
+Module gpu_measure_mod
+  Use iso_fortran_env, only: output_unit, error_unit
+  Use iso_c_binding, only: c_loc, c_associated, c_ptr
+  Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
+  Use Lattices_v3, only: Lattice, Iscalar
+  Use Observables, only: Obs_FT_hook
+  Use Hamiltonian_main, only: ham, Obs_scal, Obs_eq, Obs_tau, Obs_local, reconstruction_needed, Symm
+  Use QMC_runtime_var, only: get_Langevin, get_HMC, get_Global_MALA_moves, get_Ltau
+  Use linalg_mod, only: la_zgemm
+#if defined(ALF_LA_HIP)
+  Use alf_hipk_mod, only: hk_enabled, hk_corr
+#endif
+  Use accel_config_mod, only: Accel_declare_flag, Accel_get_log, ACCEL_STABLE
+  Use accelerate_mod, only: Measure_add, Measure_on_device
+Use measure_mod, only: Measure_eq_host, Measure_tau_host
+  Use device_memory_mod, only: Dev_map_ft_phase, Dev_map_ft_work, Dev_map_obs, Dev_map_obs_gw, Dev_map_obs_tau, &
+       &                       Dev_map_obs_ts, Dev_map_symm, Dev_unmap_ft_phase, Dev_unmap_ft_work, Dev_unmap_obs, &
+       &                       Dev_unmap_obs_gw, Dev_unmap_obs_tau, Dev_unmap_obs_ts, Dev_unmap_symm, G_d, GT0_d, &
+       &                       o_jc, ob_ti, ob_te, ob_tc, ob_tg, ob_vacc, acc, acc0, tacc, tacc0, Asy, Bsy, Tmp, Gw, Ts, &
+       &                       ft_P, ft_X, ft_Y, Sync_to_device, Sync_to_host
+  Use gpu_state_mod, only: gpu_active, g_dev_ok, td_symm_active, info_line, gpu_env_is
+#if defined(ALF_LA_ONEMKL)
+  Use iso_c_binding, only: c_int, c_double
+  Use linalg_onemkl_mod, only: om_get_queue
+  Use alfsb_mod, only: alfsb_corr
+#endif
+  Use gpu_stab_mod, only: gpu_stab_on
+  Use gpu_wrap_mod, only: gpu_symm_build
+  Use Predefined_Obs_device, only: obs_helpers_only, obs_steps, obs_te, obs_tc, obs_tg, obs_ti, obs_refs, obs_imj, &
+       &                           obs_nterm, obs_ntarget, obs_nti, obs_nref, obs_plan_lo, obs_plan_hi, OBS_PLAN_EQ, &
+       &                           OBS_PLAN_TAU, OBS_STEP_GRC, OBS_STEP_SCAL, OBS_STEP_VEC, OBS_STEP_CORR, OBS_STEP_TCORR, &
+       &                           OBS_STEP_DIMER, OBS_STEP_HOST, OBS_GREEN, OBS_SPINSUN, OBS_DEN, OBS_SPINMZ, OBS_GRC, &
+       &                           OBS_GR, Obs_dev_record_begin, Obs_dev_record_end, Obs_dev_run_begin, Obs_dev_run_end, &
+       &                           Obs_dev_install, Obs_dev_reset
+  Use Observables, only: Obser_Vec, Obser_Latt, Obser_Latt_local
+  Implicit none
+  Private
+  Public :: Obs_declare_settings, gpu_measure_setup, gpu_measure_flush, gpu_measure_finalize, gpu_measure_eq_dev, &
+       &    gpu_measure_tau_dev, gpu_measure_g_dev, gpu_measure_g00_same, Measure_eq_dev, Measure_tau_dev, gpu_ft_latt
+
+  Logical, Save :: m_eq = .false., m_tau = .false.   ! the eq / tau plan runs on the device
+  Logical, Save :: m_dev = .false., m_tdev = .false. ! device pools allocated
+  Logical, Save :: m_fault = .false., m_symm = .false., m_g00_same = .false.
+  Logical, Save :: symm_built = .false.
+  Integer, Save :: m_N = 0, m_nb = 0, m_Nt = 0, m_neslot = 0, m_ntslot = 0, m_nd = 0, m_nfl = 0
+  Integer, Allocatable, Save :: m_eslot(:), m_tslot(:)   ! pool slot of an observable (obs_refs) in acc / tacc, 0 none
+  Real (Kind=Kind(0.d0)), Save :: m_ff = 1.d0              ! 1 + 1e-3 with ALF_GPU_FAULT=obs
+  Logical, Save :: m_gw = .false.                          ! the current equal-time G is Gw (Symm), else G_d
+  Integer, Allocatable, Save :: ft_list(:,:), ft_listk(:,:)
+  Real (Kind=Kind(0.d0)), Save :: ft_vec(8) = 0.d0
+#if defined(ALF_LA_ONEMKL)
+  Logical, Save :: o_corr_sycl = .false.   ! sycl_obscorr: corr as a SYCL kernel (libalfsb alfsb_corr) on the OpenMP interop queue
+  Logical, Parameter :: OBSCORR_DEFAULT = .true.    ! default of sycl_obscorr; on since gpu-intel-speed (Q4b)
+#endif
+  ! saved host observables of the recording (the dry ham%Obser / ham%ObserT must leave no trace)
+  Type :: snap_t
+     Integer, Allocatable :: n(:)
+     Real (Kind=Kind(0.d0)), Allocatable :: s(:)
+     Complex (Kind=Kind(0.d0)), Allocatable :: z(:)
+  end Type snap_t
+
+Contains
+
+!--------------------------------------------------------------------
+!> Offers the device variant of the slot measure and declares its settings: gpu_hostft (Fourier transform of the
+!> tau-resolved observables on the host) and, with the oneMKL backend, sycl_obscorr (correlation sums as a SYCL kernel).
+!--------------------------------------------------------------------
+  Subroutine Obs_declare_settings()
+    Implicit none
+    Call Measure_add('openmp_offload', Measure_eq_dev, Measure_tau_dev, ACCEL_STABLE, .true.)
+    Call Accel_declare_flag('gpu_hostft', .false., ACCEL_STABLE)
+#if defined(ALF_LA_ONEMKL)
+    Call Accel_declare_flag('sycl_obscorr', OBSCORR_DEFAULT, ACCEL_STABLE)
+#endif
+  End Subroutine Obs_declare_settings
+
+!> .true. if the equal-time measurement runs on the device (the caller then hands G_d to the slot)
+  Logical Function gpu_measure_eq_dev()
+    gpu_measure_eq_dev = m_eq .and. gpu_stab_on
+  End Function gpu_measure_eq_dev
+
+!> .true. if the time-displaced measurement runs on the device (checked by gpu_tau_mod)
+  Logical Function gpu_measure_tau_dev()
+    gpu_measure_tau_dev = m_tau .and. gpu_stab_on
+  End Function gpu_measure_tau_dev
+
+!> Hint of the tau pass: G00 is unchanged since the last Measure_tau call (its symmetrised copy is reused)
+  Subroutine gpu_measure_g00_same(same)
+    Logical, intent(in) :: same
+    m_g00_same = same
+  End Subroutine gpu_measure_g00_same
+
+!> H->D of the flavours whose device copy G_d is stale (a host writer ran since the last device update); once, not per slice
+  Subroutine gpu_measure_g_dev(GR)
+    Complex (Kind=Kind(0.d0)), intent(in) :: GR(:,:,:)
+    Integer :: nf
+    do nf = 1, size(GR,3)
+       if (.not. g_dev_ok(nf)) then
+          G_d(:,:,nf) = GR(:,:,nf)
+          call Sync_to_device('G, before the measurement', size(G_d,1)*size(G_d,2), G_d(1,1,nf))
+          g_dev_ok(nf) = .true.
+       endif
+    enddo
+  End Subroutine gpu_measure_g_dev
+
+  Logical Function same_addr(X, Y)
+    Complex (Kind=Kind(0.d0)), Target, intent(in) :: X(*), Y(*)
+    same_addr = c_associated(c_loc(X(1)), c_loc(Y(1)))
+  End Function same_addr
+
+!--------------------------------------------------------------------
+!> @brief
+!> Records the plans of the model and decides once whether they run on the device; writes the info lines.
+!> @details
+!> Called at the end of Setup_gpu (device stabilisation set up, so gpu_stab_on is final).
+!--------------------------------------------------------------------
+  Subroutine gpu_measure_setup()
+    Implicit none
+    Character (len=400) :: line
+    Character (len=200) :: reason, treason
+    Logical :: eq_ok, tau_ok
+    ! Fourier transform of the tau-resolved observables in Print_bin_Latt: device GEMM (any model), unless gpu_hostft
+    if (gpu_active .and. .not. Accel_get_log('gpu_hostft')) then
+       Obs_FT_hook => gpu_ft_latt
+       call info_line('GPU Fourier transform of tau-resolved observables: phase-table GEMM through la_zgemm (device BLAS, host BLAS with GPU=host)')
+    else
+       Obs_FT_hook => null()
+       if (gpu_active) call info_line('GPU Fourier transform of tau-resolved observables: HOST (gpu_hostft)')
+    endif
+#if defined(ALF_LA_ONEMKL)
+    o_corr_sycl = Accel_get_log('sycl_obscorr')
+#endif
+    m_fault = gpu_env_is('ALF_GPU_FAULT', 'obs')
+    m_ff = 1.d0
+    if (m_fault) m_ff = 1.d0 + 1.d-3
+    m_symm = Symm
+    m_eq = .false.; m_tau = .false.
+    reason = ''
+    if (.not. Measure_on_device()) then
+       reason = 'measure = host (acceleration settings)'
+    elseif (.not. obs_helpers_only) then
+       reason = 'the model reads G outside the Predefined_Obs helpers (no Predefined_Obs_set_helpers_only)'
+    elseif (reconstruction_needed) then
+       reason = 'Calc_Fl (weight reconstruction)'
+    elseif ((get_Langevin() .or. get_HMC() .or. get_Global_MALA_moves()) .and. get_Ltau() == 1) then
+       ! the equal-time and time-displaced measurements are made by the host Tau_m on its own host copies
+       reason = 'Langevin, HMC or global MALA with Ltau = 1 (measurements in the host Tau_m)'
+    elseif (gpu_env_is('ALF_GPU_NOOBS', '1')) then
+       reason = 'ALF_GPU_NOOBS=1 (debug)'
+    elseif (.not. gpu_active .or. .not. gpu_stab_on) then
+       reason = 'device stabilisation inactive'
+    elseif (td_symm_active .and. m_symm) then
+       reason = 'time-dependent Symm half step'
+    endif
+    treason = ''
+    if (len_trim(reason) == 0) then
+       call record_plans(eq_ok, tau_ok, reason, treason)
+       if (eq_ok) then
+          m_eq = .true.
+          m_tau = tau_ok
+          call Obs_dev_install(eng_scal, eng_vec, eng_corr, eng_tcorr)
+       endif
+    endif
+    if (m_eq) then
+       write(line,'(A,I0,A,L1,A,L1,A,L1,A,I0,A)') 'GPU observables (step 1e): DEVICE (N_FL ', m_nfl, ', Symm ', m_symm, &
+            & ', local h0 ', obs_ntarget > 0, ', tau-resolved ', m_tau, ', plan of ', &
+            & obs_plan_hi(OBS_PLAN_EQ) - obs_plan_lo(OBS_PLAN_EQ) + 1, ' helper calls)'
+       if (.not. m_tau .and. len_trim(treason) > 0) line = trim(line)//', tau-resolved on the host: '//trim(treason)
+#if defined(ALF_LA_ONEMKL)
+       if (o_corr_sycl) then
+          line = trim(line)//', sycl_obscorr (SYCL correlation kernel)'
+       else
+          line = trim(line)//', sycl_obscorr = .false.'
+       endif
+#endif
+    else
+       line = 'GPU observables (step 1e): HOST, reason: '//trim(reason)
+    endif
+    if (gpu_active) call info_line(trim(line))
+  End Subroutine gpu_measure_setup
+
+  !> RECORD runs of ham%Obser and ham%ObserT on dummy data, host observables saved and restored; which plans have kernels
+  Subroutine record_plans(eq_ok, tau_ok, reason, treason)
+    Logical, intent(out) :: eq_ok, tau_ok
+    Character (len=*), intent(inout) :: reason, treason
+    Type (snap_t) :: sn
+    Complex (Kind=Kind(0.d0)), allocatable :: Gz(:,:,:)
+    Logical :: lk
+    m_nd = size(G_d,1); m_nfl = size(G_d,3)
+    allocate(Gz(m_nd, m_nd, m_nfl))
+    Gz = (0.d0, 0.d0)
+    call snap(sn, .true.)
+    call Obs_dev_reset()
+    call Obs_dev_record_begin(OBS_PLAN_EQ)
+    call ham%Obser(Gz, (1.d0, 0.d0), 1, 1.d0)
+    lk = Obs_dev_record_end()
+    eq_ok = plan_ok(OBS_PLAN_EQ, lk, reason)
+    tau_ok = .false.
+    if (eq_ok .and. get_Ltau() == 1 .and. allocated(Obs_tau)) then
+       call Obs_dev_record_begin(OBS_PLAN_TAU)
+       call ham%ObserT(0, Gz, Gz, Gz, Gz, (1.d0, 0.d0), 1.d0)
+       lk = Obs_dev_record_end()
+       tau_ok = plan_ok(OBS_PLAN_TAU, lk, treason)
+    endif
+    call snap(sn, .false.)
+    deallocate(Gz)
+    if (eq_ok) then
+       m_eq = .true.
+       call build_tables(tau_ok)
+       if (.not. m_eq) reason = 'SpinMz observables shared with another correlation'
+       eq_ok = m_eq
+    endif
+    if (.not. eq_ok) call Obs_dev_reset()
+  End Subroutine record_plans
+
+  !> .true. if every step of plan p has a kernel here; else reason
+  Logical Function plan_ok(p, no_host, reason)
+    Integer, intent(in) :: p
+    Logical, intent(in) :: no_host
+    Character (len=*), intent(inout) :: reason
+    Integer :: k
+    plan_ok = .false.
+    do k = obs_plan_lo(p), obs_plan_hi(p)
+       associate (s => obs_steps(k))
+         select case (s%knd)
+         case (OBS_STEP_HOST)
+            reason = 'helper without a device form: '//trim(s%what); return
+         case (OBS_STEP_SCAL, OBS_STEP_VEC)
+            if (p /= OBS_PLAN_EQ) then
+               reason = 'scalar or local helper in ObserT: '//trim(s%what); return
+            endif
+         case (OBS_STEP_CORR, OBS_STEP_TCORR)
+            if (.not. s%inv_full .or. .not. s%same_latt .or. s%n /= size(obs_imj,1)) then
+               reason = trim(s%what)//' correlation: List is not one row per (unit cell, orbital), or another lattice'; return
+            endif
+            if (s%sub == OBS_SPINMZ .and. s%nref /= 3) then
+               reason = 'SpinMz without its three observables'; return
+            endif
+         case (OBS_STEP_DIMER)
+            if (s%nfl /= 1 .or. s%nsun /= 2 .or. .not. s%same_latt .or. s%n /= size(obs_imj,1)) then
+               reason = 'dimer correlation needs N_FL = 1, N_SUN = 2 and the lattice of the other correlations'; return
+            endif
+         end select
+       end associate
+    enddo
+    if (.not. no_host) then
+       reason = 'helper without a device form'; return
+    endif
+    if (allocated(obs_imj)) then
+       if (.not. jc_ok()) then
+          reason = 'imj is not a bijection per unit cell'; return
+       endif
+    endif
+    plan_ok = .true.
+  End Function plan_ok
+
+  !> partner table o_jc(I, imj) = the J with imj(I,J) = imj (a bijection per I)
+  Logical Function jc_ok()
+    Integer :: I, J, k, n
+    Integer, allocatable :: cnt(:,:)
+    n = size(obs_imj,1)
+    jc_ok = .false.
+    if (size(obs_imj,2) /= n) return
+    if (allocated(o_jc)) deallocate(o_jc)
+    allocate(o_jc(n,n), cnt(n,n)); cnt = 0; o_jc = 0
+    do I = 1, n
+       do J = 1, n
+          k = obs_imj(I,J)
+          if (k < 1 .or. k > n) return
+          o_jc(I,k) = J; cnt(I,k) = cnt(I,k) + 1
+       enddo
+    enddo
+    jc_ok = all(cnt == 1)
+  End Function jc_ok
+
+  !> host copies of the plan tables and the pool slots of the observables
+  Subroutine build_tables(tau_ok)
+    Logical, intent(inout) :: tau_ok
+    Integer :: k, r, j
+    m_N = 1; if (allocated(obs_imj)) m_N = size(obs_imj,1)
+    if (.not. allocated(o_jc)) then
+       allocate(o_jc(1,1)); o_jc = 1
+    endif
+    allocate(m_eslot(max(obs_nref,1)), m_tslot(max(obs_nref,1)))
+    m_eslot = 0; m_tslot = 0; m_neslot = 0; m_ntslot = 0; m_nb = 1; m_Nt = 1
+    do k = obs_plan_lo(OBS_PLAN_EQ), obs_plan_hi(OBS_PLAN_EQ)
+       associate (s => obs_steps(k))
+         if (s%knd == OBS_STEP_CORR .or. s%knd == OBS_STEP_DIMER) then
+            m_nb = max(m_nb, s%norb)
+            do j = 1, s%nref
+               r = s%ref(j)
+               if (m_eslot(r) == 0) then
+                  m_neslot = m_neslot + 1; m_eslot(r) = m_neslot
+               endif
+            enddo
+         endif
+       end associate
+    enddo
+    if (tau_ok) then
+       do k = obs_plan_lo(OBS_PLAN_TAU), obs_plan_hi(OBS_PLAN_TAU)
+          associate (s => obs_steps(k))
+            if (s%knd == OBS_STEP_TCORR) then
+               m_nb = max(m_nb, s%norb); m_Nt = max(m_Nt, s%nt)
+               do j = 1, s%nref
+                  r = s%ref(j)
+                  if (m_tslot(r) == 0) then
+                     m_ntslot = m_ntslot + 1; m_tslot(r) = m_ntslot
+                  endif
+               enddo
+            endif
+          end associate
+       enddo
+    endif
+    ! SpinMz writes its three observables into consecutive slots (the kernels' k, k+1, k+2)
+    do k = obs_plan_lo(OBS_PLAN_EQ), max(obs_plan_hi(OBS_PLAN_EQ), obs_plan_hi(OBS_PLAN_TAU))
+       associate (s => obs_steps(k))
+         if ((s%knd == OBS_STEP_CORR .or. s%knd == OBS_STEP_TCORR) .and. s%sub == OBS_SPINMZ) then
+            if (s%knd == OBS_STEP_CORR) then
+               if (m_eslot(s%ref(2)) /= m_eslot(s%ref(1)) + 1 .or. m_eslot(s%ref(3)) /= m_eslot(s%ref(1)) + 2) m_eq = .false.
+            elseif (tau_ok) then
+               if (m_tslot(s%ref(2)) /= m_tslot(s%ref(1)) + 1 .or. m_tslot(s%ref(3)) /= m_tslot(s%ref(1)) + 2) tau_ok = .false.
+            endif
+         endif
+       end associate
+    enddo
+    allocate(ob_ti(max(obs_nti,1)), ob_te(8,max(obs_nterm,1)), ob_tc(max(obs_nterm,1)), ob_tg(3,max(obs_ntarget,1)))
+    ob_ti = 1; ob_te = 1; ob_tc = (0.d0, 0.d0); ob_tg = 1
+    if (obs_nti > 0) ob_ti(1:obs_nti) = obs_ti(1:obs_nti)
+    if (obs_nterm > 0) then
+       ob_te(:,1:obs_nterm) = obs_te(:,1:obs_nterm); ob_tc(1:obs_nterm) = obs_tc(1:obs_nterm)
+    endif
+    if (obs_ntarget > 0) ob_tg(:,1:obs_ntarget) = obs_tg(:,1:obs_ntarget)
+  End Subroutine build_tables
+
+  !> save (.true.) or restore (.false.) the counters and values of every host observable
+  Subroutine snap(sn, save)
+    Type (snap_t), intent(inout) :: sn
+    Logical, intent(in) :: save
+    Integer :: ni, nz
+    ni = 0; nz = 0
+    if (save) then
+       allocate(sn%n(cnt_n()), sn%s(cnt_n()), sn%z(cnt_z()))
+    endif
+    if (allocated(Obs_scal)) call walk_vec(Obs_scal)
+    if (allocated(Obs_eq)) call walk_latt(Obs_eq)
+    if (allocated(Obs_tau)) call walk_latt(Obs_tau)
+    if (allocated(Obs_local)) call walk_loc(Obs_local)
+    if (.not. save) deallocate(sn%n, sn%s, sn%z)
+  contains
+    Integer Function cnt_n()
+      cnt_n = 0
+      if (allocated(Obs_scal)) cnt_n = cnt_n + size(Obs_scal)
+      if (allocated(Obs_eq)) cnt_n = cnt_n + size(Obs_eq)
+      if (allocated(Obs_tau)) cnt_n = cnt_n + size(Obs_tau)
+      if (allocated(Obs_local)) cnt_n = cnt_n + size(Obs_local)
+    End Function cnt_n
+    Integer Function cnt_z()
+      Integer :: i
+      cnt_z = 0
+      if (allocated(Obs_scal)) then
+         do i = 1, size(Obs_scal); cnt_z = cnt_z + size(Obs_scal(i)%Obs_vec); enddo
+      endif
+      if (allocated(Obs_eq)) then
+         do i = 1, size(Obs_eq); cnt_z = cnt_z + size(Obs_eq(i)%Obs_Latt) + size(Obs_eq(i)%Obs_Latt0); enddo
+      endif
+      if (allocated(Obs_tau)) then
+         do i = 1, size(Obs_tau); cnt_z = cnt_z + size(Obs_tau(i)%Obs_Latt) + size(Obs_tau(i)%Obs_Latt0); enddo
+      endif
+      if (allocated(Obs_local)) then
+         do i = 1, size(Obs_local); cnt_z = cnt_z + size(Obs_local(i)%Obs_Latt); enddo
+      endif
+    End Function cnt_z
+    Subroutine one(n, s)
+      Integer, intent(inout) :: n
+      Real (Kind=Kind(0.d0)), intent(inout) :: s
+      ni = ni + 1
+      if (save) then
+         sn%n(ni) = n; sn%s(ni) = s
+      else
+         n = sn%n(ni); s = sn%s(ni)
+      endif
+    End Subroutine one
+    Subroutine arr(x, m)
+      Integer, intent(in) :: m
+      Complex (Kind=Kind(0.d0)), intent(inout) :: x(m)
+      if (save) then
+         sn%z(nz+1:nz+m) = x
+      else
+         x = sn%z(nz+1:nz+m)
+      endif
+      nz = nz + m
+    End Subroutine arr
+    Subroutine walk_vec(o)
+      Type (Obser_Vec), intent(inout) :: o(:)
+      Integer :: i
+      do i = 1, size(o)
+         call one(o(i)%N, o(i)%Ave_sign); call arr(o(i)%Obs_vec, size(o(i)%Obs_vec))
+      enddo
+    End Subroutine walk_vec
+    Subroutine walk_latt(o)
+      Type (Obser_Latt), intent(inout) :: o(:)
+      Integer :: i
+      do i = 1, size(o)
+         call one(o(i)%N, o(i)%Ave_sign)
+         call arr(o(i)%Obs_Latt, size(o(i)%Obs_Latt)); call arr(o(i)%Obs_Latt0, size(o(i)%Obs_Latt0))
+      enddo
+    End Subroutine walk_latt
+    Subroutine walk_loc(o)
+      Type (Obser_Latt_local), intent(inout) :: o(:)
+      Integer :: i
+      do i = 1, size(o)
+         call one(o(i)%N, o(i)%Ave_sign); call arr(o(i)%Obs_Latt, size(o(i)%Obs_Latt))
+      enddo
+    End Subroutine walk_loc
+  End Subroutine snap
+
+!--------------------------------------------------------------------
+!> @brief Slot entry, equal time. On G_d (and the plan on the device): Symm on the device, then ham%Obser in RUN mode;
+!> otherwise the host variant.
+!--------------------------------------------------------------------
+  Subroutine Measure_eq_dev(G, n, nfl, nw, phase, ntau, weight)
+    Integer, intent(in) :: n, nfl, nw, ntau
+    Complex (Kind=Kind(0.d0)), intent(inout) :: G(n, n, nfl, nw)
+    Complex (Kind=Kind(0.d0)), intent(in) :: phase(nw)
+    Real (Kind=Kind(0.d0)), intent(in) :: weight
+    Integer :: nf
+    Logical :: on_dev
+    on_dev = .false.
+    if (allocated(G_d) .and. nw == 1) on_dev = same_addr(G, G_d)
+    if (.not. (on_dev .and. gpu_measure_eq_dev())) then
+       call Measure_eq_host(G, n, nfl, nw, phase, ntau, weight)
+       return
+    endif
+    if (.not. m_dev) call alloc_dev()
+    if (m_symm) then                  ! measure on Symm(G), G_d stays as it is
+       if (.not. allocated(Gw)) then
+          allocate(Gw(n,n,nfl))
+          call Dev_map_obs_gw()
+       endif
+       do nf = 1, nfl
+          call symm_apply(n, G_d(1,1,nf), Gw(1,1,nf), nf)
+       enddo
+       m_gw = .true.
+       call Obs_dev_run_begin(OBS_PLAN_EQ)
+       call ham%Obser(Gw, phase(1), ntau, weight)
+    else
+       m_gw = .false.
+       call Obs_dev_run_begin(OBS_PLAN_EQ)
+       call ham%Obser(G_d, phase(1), ntau, weight)
+    endif
+    call Obs_dev_run_end()
+  End Subroutine Measure_eq_dev
+
+!--------------------------------------------------------------------
+!> @brief Slot entry, time displaced. On the tau-pass arrays GT0_d.. (and the tau plan on the device): Symm on the device
+!> (G00 reused while gpu_measure_g00_same), then ham%ObserT in RUN mode; otherwise the host variant.
+!--------------------------------------------------------------------
+  Subroutine Measure_tau_dev(GT0, G0T, G00, GTT, n, nfl, nw, phase, nt, t, t0, weight, with_eq)
+    Integer, intent(in) :: n, nfl, nw, nt, t, t0
+    Logical, intent(in) :: with_eq
+    Complex (Kind=Kind(0.d0)), intent(inout) :: GT0(n, n, nfl, nw), G0T(n, n, nfl, nw), G00(n, n, nfl, nw), &
+         &                                      GTT(n, n, nfl, nw)
+    Complex (Kind=Kind(0.d0)), intent(in) :: phase(nw)
+    Real (Kind=Kind(0.d0)), intent(in) :: weight
+    Integer :: nf
+    Logical :: on_dev, reuse
+    on_dev = .false.
+    if (allocated(GT0_d) .and. nw == 1 .and. .not. with_eq) on_dev = same_addr(GT0, GT0_d)
+    if (.not. (on_dev .and. gpu_measure_tau_dev())) then
+       call Measure_tau_host(GT0, G0T, G00, GTT, n, nfl, nw, phase, nt, t, t0, weight, with_eq)
+       return
+    endif
+    if (.not. m_tdev) call alloc_tdev()
+    if (m_symm) then
+       reuse = m_g00_same
+       if (.not. allocated(Ts)) then
+          allocate(Ts(n,n,nfl,4))
+          call Dev_map_obs_ts()
+          reuse = .false.                        ! a fresh Ts holds no symmetrised G00 yet
+       endif
+       do nf = 1, nfl
+          call symm_apply(n, GT0(1,1,nf,1), Ts(1,1,nf,1), nf)
+          call symm_apply(n, G0T(1,1,nf,1), Ts(1,1,nf,2), nf)
+          if (.not. reuse) call symm_apply(n, G00(1,1,nf,1), Ts(1,1,nf,3), nf)
+          call symm_apply(n, GTT(1,1,nf,1), Ts(1,1,nf,4), nf)
+       enddo
+       call Obs_dev_run_begin(OBS_PLAN_TAU)
+       call ham%ObserT(nt, Ts(:,:,:,1), Ts(:,:,:,2), Ts(:,:,:,3), Ts(:,:,:,4), phase(1), weight)
+    else
+       call Obs_dev_run_begin(OBS_PLAN_TAU)
+       call ham%ObserT(nt, GT0(:,:,:,1), G0T(:,:,:,1), G00(:,:,:,1), GTT(:,:,:,1), phase(1), weight)
+    endif
+    call Obs_dev_run_end()
+  End Subroutine Measure_tau_dev
+
+!> out = Symm(inn) = A inn B (A, B built once from the hopping elements); inn and out must be different arrays
+  Subroutine symm_apply(nd, inn, out, nf)
+    Implicit none
+    Integer, intent(in) :: nd, nf
+    Complex (Kind=Kind(0.d0)), intent(in) :: inn(nd,nd)
+    Complex (Kind=Kind(0.d0)), intent(inout) :: out(nd,nd)
+    Complex (Kind=Kind(0.d0)), parameter :: cone = (1.d0,0.d0), czero = (0.d0,0.d0)
+    Integer :: kb
+    if (.not. symm_built) then
+       allocate(Asy(nd,nd,m_nfl), Bsy(nd,nd,m_nfl), Tmp(nd,nd))
+       call Dev_map_symm()
+       do kb = 1, m_nfl
+          call gpu_symm_build(Asy(1,1,kb), Bsy(1,1,kb), nd, nd, kb)
+       enddo
+       symm_built = .true.
+    endif
+    call la_zgemm('N', 'N', nd, nd, nd, cone, Asy(1,1,nf), nd, inn, nd, czero, Tmp, nd)
+    call la_zgemm('N', 'N', nd, nd, nd, cone, Tmp, nd, Bsy(1,1,nf), nd, czero, out, nd)
+  End Subroutine symm_apply
+
+  !> equal-time pools (zeroed) and the plan tables, copied once at the first device measurement
+  Subroutine alloc_dev()
+    Implicit none
+    allocate(acc(m_N,1,m_nb,m_nb,max(m_neslot,1)), acc0(m_nb,max(m_neslot,1)), ob_vacc(max(obs_ntarget,1)))
+    acc = (0.d0, 0.d0); acc0 = (0.d0, 0.d0); ob_vacc = (0.d0, 0.d0)
+    call Dev_map_obs()
+    m_dev = .true.
+  End Subroutine alloc_dev
+
+  !> time-displaced pools (zeroed), copied once
+  Subroutine alloc_tdev()
+    Implicit none
+    if (.not. m_dev) call alloc_dev()
+    allocate(tacc(m_N,m_Nt,m_nb,m_nb,max(m_ntslot,1)), tacc0(m_nb,max(m_ntslot,1)))
+    tacc = (0.d0, 0.d0); tacc0 = (0.d0, 0.d0)
+    call Dev_map_obs_tau()
+    m_tdev = .true.
+  End Subroutine alloc_tdev
+
+!====================================================================
+!  Engine (Predefined_Obs_device hooks)
+!====================================================================
+  !> E = GRC(i,j,f) = delta_ij - G(j,i,f), GR(i,j,f) = G(i,j,f), or 1
+  Complex (Kind=Kind(0.d0)) Function elem(i, j, f, y, nd, nfl, Gm)
+    !$omp declare target
+    Integer, intent(in) :: i, j, f, y, nd, nfl
+    Complex (Kind=Kind(0.d0)), intent(in) :: Gm(nd,nd,nfl)
+    if (y == OBS_GRC) then
+       elem = -Gm(j,i,f)
+       if (i == j) elem = elem + (1.d0, 0.d0)
+    elseif (y == OBS_GR) then
+       elem = Gm(i,j,f)
+    else
+       elem = (1.d0, 0.d0)
+    endif
+  End Function elem
+
+  !> s = sum_{t = t0..t1} c_t E1_t E2_t on Gm
+  Subroutine k_terms(t0, t1, nd, nfl, Gm, s)
+    Integer, intent(in) :: t0, t1, nd, nfl
+    Complex (Kind=Kind(0.d0)), intent(in) :: Gm(nd,nd,nfl)
+    Complex (Kind=Kind(0.d0)), intent(out) :: s
+    Integer :: t
+    s = (0.d0, 0.d0)
+    !$omp target teams distribute parallel do reduction(+:s)
+    do t = t0, t1
+       s = s + ob_tc(t)*elem(ob_te(1,t), ob_te(2,t), ob_te(3,t), ob_te(4,t), nd, nfl, Gm) &
+            &          *elem(ob_te(5,t), ob_te(6,t), ob_te(7,t), ob_te(8,t), nd, nfl, Gm)
+    enddo
+  End Subroutine k_terms
+
+  !> targets g0..g1 (terms from ob_tg(3,g) to the next target's first term - 1, the last to t1): ob_vacc(g) += ZW sum
+  Subroutine k_targets(g0, g1, t1, wr, wi, nd, nfl, Gm)
+    Integer, intent(in) :: g0, g1, t1, nd, nfl
+    Real (Kind=Kind(0.d0)), intent(in) :: wr, wi
+    Complex (Kind=Kind(0.d0)), intent(in) :: Gm(nd,nd,nfl)
+    Integer :: g, t, te
+    Complex (Kind=Kind(0.d0)) :: s
+    !$omp target teams distribute parallel do private(t, te, s)
+    do g = g0, g1
+       te = t1
+       if (g < g1) te = ob_tg(3,g+1) - 1
+       s = (0.d0, 0.d0)
+       do t = ob_tg(3,g), te
+          s = s + ob_tc(t)*elem(ob_te(1,t), ob_te(2,t), ob_te(3,t), ob_te(4,t), nd, nfl, Gm) &
+               &          *elem(ob_te(5,t), ob_te(6,t), ob_te(7,t), ob_te(8,t), nd, nfl, Gm)
+       enddo
+       ob_vacc(g) = ob_vacc(g) + s*cmplx(wr, wi, kind(0.d0))
+    enddo
+  End Subroutine k_targets
+
+  Subroutine eng_scal(k, Z)
+    Integer, intent(in) :: k
+    Complex (Kind=Kind(0.d0)), intent(out) :: Z
+    Complex (Kind=Kind(0.d0)) :: s
+    if (m_gw) then
+       call k_terms(obs_steps(k)%t0, obs_steps(k)%t1, m_nd, m_nfl, Gw, s)
+    else
+       call k_terms(obs_steps(k)%t0, obs_steps(k)%t1, m_nd, m_nfl, G_d, s)
+    endif
+    ! D->H: one complex number per helper call (the reduction)
+    Z = (obs_steps(k)%c0 + s)*m_ff
+  End Subroutine eng_scal
+
+  Subroutine eng_vec(k, ZW)
+    Integer, intent(in) :: k
+    Complex (Kind=Kind(0.d0)), intent(in) :: ZW
+    Real (Kind=Kind(0.d0)) :: wr, wi
+    if (obs_steps(k)%g1 < obs_steps(k)%g0) return
+    wr = real(ZW)*m_ff; wi = aimag(ZW)*m_ff
+    if (m_gw) then
+       call k_targets(obs_steps(k)%g0, obs_steps(k)%g1, obs_steps(k)%t1, wr, wi, m_nd, m_nfl, Gw)
+    else
+       call k_targets(obs_steps(k)%g0, obs_steps(k)%g1, obs_steps(k)%t1, wr, wi, m_nd, m_nfl, G_d)
+    endif
+  End Subroutine eng_vec
+
+  Subroutine eng_corr(k, G, nd, nfl, ZW)
+    Integer, intent(in) :: k, nd, nfl
+    Complex (Kind=Kind(0.d0)), intent(in) :: G(nd, nd, nfl), ZW
+    Real (Kind=Kind(0.d0)) :: wr, wi
+    wr = real(ZW)*m_ff; wi = aimag(ZW)*m_ff
+    associate (s => obs_steps(k))
+      if (s%knd == OBS_STEP_DIMER) then
+         call k_dimer(m_eslot(s%ref(1)), s%n, s%norb, dble(s%nsun), wr, wi, nd, G, ob_ti(s%i0+1))
+         return
+      endif
+      if (s%sub == OBS_SPINMZ .and. (s%nsun /= 1 .or. nfl /= 2)) return   ! the host routine measures only N_FL 2, N_SUN 1
+      ! vendor kernels index the pool with the step's orbital count: only if it is the pool's
+      call k_corr(m_eslot(s%ref(1)), s%sub, s%n, s%norb, nfl, dble(s%nsun), sqrt(3.d0), wr, wi, nd, G, ob_ti(s%i0+1), &
+           &      s%norb == m_nb)
+    end associate
+  End Subroutine eng_corr
+
+  Subroutine eng_tcorr(k, nt, GT0, G0T, G00, GTT, nd, nfl, ZW)
+    Integer, intent(in) :: k, nt, nd, nfl
+    Complex (Kind=Kind(0.d0)), intent(in) :: GT0(nd, nd, nfl), G0T(nd, nd, nfl), G00(nd, nd, nfl), GTT(nd, nd, nfl), ZW
+    Real (Kind=Kind(0.d0)) :: wr, wi
+    wr = real(ZW)*m_ff; wi = aimag(ZW)*m_ff
+    associate (s => obs_steps(k))
+      call k_tcorr(m_tslot(s%ref(1)), s%sub, nt, wr, wi, s%n, s%norb, nfl, s%nsun, nd, GT0, G0T, G00, GTT, ob_ti(s%i0+1))
+    end associate
+  End Subroutine eng_tcorr
+
+
+  !> equal-time correlators of kind kind_k into acc(:,:,:,:,k..)
+  Subroutine k_corr(k, kind_k, N, Norb, NFL, ns, sq3, wr, wi, nd, Gm, inv, vend)
+    Implicit none
+    Integer, intent(in) :: k, kind_k, N, Norb, NFL, nd
+    Real (Kind=Kind(0.d0)), intent(in) :: ns, sq3, wr, wi
+    Complex (Kind=Kind(0.d0)), intent(in) :: Gm(nd,nd,NFL)
+    Integer, intent(in) :: inv(N,Norb)        ! inv(I,no): the row of List of unit cell I, orbital no
+    Logical, intent(in) :: vend               ! the vendor kernels may be used (pool layout fits)
+    Integer :: m, imj, no, no2, I, J, i1, j1, nf
+    Complex (Kind=Kind(0.d0)) :: s1, s2, s3, z, zi, zj, zxy, zz, a, b, zs0
+
+    ! (no complex scalar enters the target regions: nvfortran loses complex firstprivate scalars, see k_upd_geru)
+#if defined(ALF_LA_HIP)
+    if (hk_enabled() .and. vend) then
+       call hk_corr(kind_k, k, N, Norb, NFL, ns, sq3, wr, wi, nd, Gm, o_jc, inv, acc, acc0)
+       return
+    endif
+#endif
+#if defined(ALF_LA_ONEMKL)
+    if (o_corr_sycl .and. vend) then
+       call sb_corr(kind_k, k, N, Norb, NFL, ns, sq3, wr, wi, nd, Gm, o_jc, inv, acc, acc0)
+       return
+    endif
+#endif
+    if (kind_k == 1) then            ! Green
+       !$omp target teams distribute private(imj,no,no2,s1)
+       do m = 0, N*Norb*Norb - 1
+          imj = mod(m,N) + 1; no = mod(m/N,Norb) + 1; no2 = m/(N*Norb) + 1
+          s1 = (0.d0, 0.d0)
+          !$omp parallel do private(I,J,i1,j1,nf,z,a) reduction(+:s1)
+          do I = 1, N
+             J = o_jc(I,imj); i1 = inv(I,no); j1 = inv(J,no2)
+             z = (0.d0, 0.d0)
+             do nf = 1, NFL
+                a = -Gm(j1,i1,nf); if (i1 == j1) a = a + (1.d0, 0.d0)
+                z = z + a
+             enddo
+             s1 = s1 + z*ns
+          enddo
+          !$omp end parallel do
+          acc(imj,1,no,no2,k) = acc(imj,1,no,no2,k) + s1*cmplx(wr,wi,kind(0.d0))
+       enddo
+    elseif (kind_k == 2) then        ! SpinSUN (N_FL = 1)
+       !$omp target teams distribute private(imj,no,no2,s1)
+       do m = 0, N*Norb*Norb - 1
+          imj = mod(m,N) + 1; no = mod(m/N,Norb) + 1; no2 = m/(N*Norb) + 1
+          s1 = (0.d0, 0.d0)
+          !$omp parallel do private(I,J,i1,j1,a) reduction(+:s1)
+          do I = 1, N
+             J = o_jc(I,imj); i1 = inv(I,no); j1 = inv(J,no2)
+             a = -Gm(j1,i1,1); if (i1 == j1) a = a + (1.d0, 0.d0)
+             s1 = s1 + a*Gm(i1,j1,1)*ns
+          enddo
+          !$omp end parallel do
+          acc(imj,1,no,no2,k) = acc(imj,1,no,no2,k) + s1*cmplx(wr,wi,kind(0.d0))
+       enddo
+    elseif (kind_k == 3) then        ! Den
+       !$omp target teams distribute private(imj,no,no2,s1)
+       do m = 0, N*Norb*Norb - 1
+          imj = mod(m,N) + 1; no = mod(m/N,Norb) + 1; no2 = m/(N*Norb) + 1
+          s1 = (0.d0, 0.d0)
+          !$omp parallel do private(I,J,i1,j1,nf,z,zi,zj,a) reduction(+:s1)
+          do I = 1, N
+             J = o_jc(I,imj); i1 = inv(I,no); j1 = inv(J,no2)
+             zi = (0.d0, 0.d0); zj = (0.d0, 0.d0); z = (0.d0, 0.d0)
+             do nf = 1, NFL
+                zi = zi + ((1.d0, 0.d0) - Gm(i1,i1,nf))
+                zj = zj + ((1.d0, 0.d0) - Gm(j1,j1,nf))
+                a = -Gm(j1,i1,nf); if (i1 == j1) a = a + (1.d0, 0.d0)
+                z = z + a*Gm(i1,j1,nf)
+             enddo
+             s1 = s1 + (zi*ns)*(zj*ns) + z*ns
+          enddo
+          !$omp end parallel do
+          acc(imj,1,no,no2,k) = acc(imj,1,no,no2,k) + s1*cmplx(wr,wi,kind(0.d0))
+       enddo
+       !$omp target teams distribute private(I,i1,zi,nf,zs0)
+       do no = 1, Norb
+          zs0 = (0.d0, 0.d0)
+          !$omp parallel do private(I,i1,zi,nf) reduction(+:zs0)
+          do I = 1, N
+             i1 = inv(I,no); zi = (0.d0, 0.d0)
+             do nf = 1, NFL
+                zi = zi + ((1.d0, 0.d0) - Gm(i1,i1,nf))
+             enddo
+             zs0 = zs0 + zi*ns
+          enddo
+          !$omp end parallel do
+          acc0(no,k) = acc0(no,k) + zs0*cmplx(wr,wi,kind(0.d0))
+       enddo
+    else                             ! SpinMz (N_FL = 2, N_SUN = 1): Obs_eq(k) = SpinZ, k+1 = SpinXY, k+2 = SpinT
+       !$omp target teams distribute private(imj,no,no2,s1,s2,s3)
+       do m = 0, N*Norb*Norb - 1
+          imj = mod(m,N) + 1; no = mod(m/N,Norb) + 1; no2 = m/(N*Norb) + 1
+          s1 = (0.d0, 0.d0); s2 = (0.d0, 0.d0); s3 = (0.d0, 0.d0)
+          !$omp parallel do private(I,J,i1,j1,zxy,zz,a,b,zi,zj) reduction(+:s1,s2,s3)
+          do I = 1, N
+             J = o_jc(I,imj); i1 = inv(I,no); j1 = inv(J,no2)
+             a = -Gm(j1,i1,1); if (i1 == j1) a = a + (1.d0, 0.d0)      ! GRC(I1,J1,1)
+             b = -Gm(j1,i1,2); if (i1 == j1) b = b + (1.d0, 0.d0)      ! GRC(I1,J1,2)
+             zxy = a*Gm(i1,j1,2) + b*Gm(i1,j1,1)
+             zi = ((1.d0, 0.d0) - Gm(i1,i1,2)) - ((1.d0, 0.d0) - Gm(i1,i1,1))     ! GRC(I1,I1,2) - GRC(I1,I1,1)
+             zj = ((1.d0, 0.d0) - Gm(j1,j1,2)) - ((1.d0, 0.d0) - Gm(j1,j1,1))
+             zz = a*Gm(i1,j1,1) + b*Gm(i1,j1,2) + zi*zj
+             s1 = s1 + zz
+             s2 = s2 + zxy
+             s3 = s3 + (2.d0*zxy + zz)/3.d0
+          enddo
+          !$omp end parallel do
+          acc(imj,1,no,no2,k)   = acc(imj,1,no,no2,k)   + s1*cmplx(wr,wi,kind(0.d0))
+          acc(imj,1,no,no2,k+1) = acc(imj,1,no,no2,k+1) + s2*cmplx(wr,wi,kind(0.d0))
+          acc(imj,1,no,no2,k+2) = acc(imj,1,no,no2,k+2) + s3*cmplx(wr,wi,kind(0.d0))
+       enddo
+       !$omp target teams distribute private(I,i1,zi,zs0)
+       do no = 1, Norb
+          zs0 = (0.d0, 0.d0)
+          !$omp parallel do private(I,i1,zi) reduction(+:zs0)
+          do I = 1, N
+             i1 = inv(I,no)
+             zi = ((1.d0, 0.d0) - Gm(i1,i1,2)) - ((1.d0, 0.d0) - Gm(i1,i1,1))
+             zs0 = zs0 + zi
+          enddo
+          !$omp end parallel do
+          acc0(no,k)   = acc0(no,k)   + zs0*cmplx(wr,wi,kind(0.d0))
+          acc0(no,k+2) = acc0(no,k+2) + zs0*cmplx(wr,wi,kind(0.d0))/sq3
+       enddo
+    endif
+  End Subroutine k_corr
+
+#if defined(ALF_LA_ONEMKL)
+  !> corr on the SYCL queue of the OpenMP offload runtime (libalfsb alfsb_corr; ported from fork/intel-batched ee682f09):
+  !> device addresses by use_device_addr, the same arguments as hk_corr of alf_hipk_mod
+  Subroutine sb_corr(kind_k, k, n, norb, nfl, ns, sq3, wr, wi, ld, g, jc, inv, acc_, acc0_)
+    Implicit none
+    Integer, intent(in) :: kind_k, k, n, norb, nfl, ld
+    Real (Kind=Kind(0.d0)), intent(in) :: ns, sq3, wr, wi
+    Complex (Kind=Kind(0.d0)), Target :: g(*), acc_(*), acc0_(*)
+    Integer, Target :: jc(*), inv(*)
+    Integer (c_int) :: rc
+    Type (c_ptr) :: qh
+    qh = om_get_queue()
+    !$omp target data use_device_addr(g, jc, inv, acc_, acc0_)
+    rc = alfsb_corr(qh, int(kind_k,c_int), int(k,c_int), int(n,c_int), int(norb,c_int), int(nfl,c_int), ns, sq3, wr, wi, &
+         int(ld,c_int), c_loc(g(1)), c_loc(jc(1)), c_loc(inv(1)), c_loc(acc_(1)), c_loc(acc0_(1)))
+    !$omp end target data
+    if (rc /= 0) then
+       write(error_unit,*) 'gpu_obs: alfsb_corr (sycl_obscorr) failed, rc = ', rc
+       call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+    endif
+  End Subroutine sb_corr
+#endif
+
+  !> time-displaced correlators of kind kind_k at slice nt into tacc(:,nt+1,:,:,k..)
+  Subroutine k_tcorr(k, kind_k, nt, wr, wi, N, Norb, NFL, NSUN, nd, GT0, G0T, G00, GTT, inv)
+    Implicit none
+    Integer, intent(in) :: k, kind_k, nt, N, Norb, NFL, NSUN, nd
+    Real (Kind=Kind(0.d0)), intent(in) :: wr, wi
+    Complex (Kind=Kind(0.d0)), intent(in) :: GT0(nd,nd,NFL), G0T(nd,nd,NFL), G00(nd,nd,NFL), GTT(nd,nd,NFL)
+    Integer, intent(in) :: inv(N,Norb)        ! inv(I,no): the row of List of unit cell I, orbital no
+    Integer :: m, imj, no, no2, I, J, i1, j1, nf, it
+    Complex (Kind=Kind(0.d0)) :: s1, s2, s3, z, zi, zj, zxy, zz, zs0
+    Real (Kind=Kind(0.d0)) :: ns, rn, sq3
+
+    it = nt + 1
+    ns = dble(NSUN); rn = 1.d0/dble(NFL); sq3 = sqrt(3.d0)
+    if (kind_k == 1) then            ! Green: sum_nf GT0 / N_FL
+#if defined(ALF_LA_HIP)
+       !$omp target teams distribute parallel do private(imj,no,no2,s1,I,J,i1,j1,nf,z)
+#else
+       !$omp target teams distribute private(imj,no,no2,s1)
+#endif
+       do m = 0, N*Norb*Norb - 1
+          imj = mod(m,N) + 1; no = mod(m/N,Norb) + 1; no2 = m/(N*Norb) + 1
+          s1 = (0.d0, 0.d0)
+#if !defined(ALF_LA_HIP)
+          !$omp parallel do private(I,J,i1,j1,nf,z) reduction(+:s1)
+#endif
+          do I = 1, N
+             J = o_jc(I,imj); i1 = inv(I,no); j1 = inv(J,no2)
+             z = (0.d0, 0.d0)
+             do nf = 1, NFL
+                z = z + GT0(i1,j1,nf)
+             enddo
+             s1 = s1 + z*rn
+          enddo
+#if !defined(ALF_LA_HIP)
+          !$omp end parallel do
+#endif
+          tacc(imj,it,no,no2,k) = tacc(imj,it,no,no2,k) + s1*cmplx(wr,wi,kind(0.d0))
+       enddo
+    elseif (kind_k == 2) then        ! SpinSUN (N_FL = 1): - N_SUN G0T(J1,I1,1) GT0(I1,J1,1)
+#if defined(ALF_LA_HIP)
+       !$omp target teams distribute parallel do private(imj,no,no2,s1,I,J,i1,j1)
+#else
+       !$omp target teams distribute private(imj,no,no2,s1)
+#endif
+       do m = 0, N*Norb*Norb - 1
+          imj = mod(m,N) + 1; no = mod(m/N,Norb) + 1; no2 = m/(N*Norb) + 1
+          s1 = (0.d0, 0.d0)
+#if !defined(ALF_LA_HIP)
+          !$omp parallel do private(I,J,i1,j1) reduction(+:s1)
+#endif
+          do I = 1, N
+             J = o_jc(I,imj); i1 = inv(I,no); j1 = inv(J,no2)
+             s1 = s1 - ns*G0T(j1,i1,1)*GT0(i1,j1,1)
+          enddo
+#if !defined(ALF_LA_HIP)
+          !$omp end parallel do
+#endif
+          tacc(imj,it,no,no2,k) = tacc(imj,it,no,no2,k) + s1*cmplx(wr,wi,kind(0.d0))
+       enddo
+    elseif (kind_k == 3) then        ! Den
+#if defined(ALF_LA_HIP)
+       !$omp target teams distribute parallel do private(imj,no,no2,s1,I,J,i1,j1,nf,z,zi,zj)
+#else
+       !$omp target teams distribute private(imj,no,no2,s1)
+#endif
+       do m = 0, N*Norb*Norb - 1
+          imj = mod(m,N) + 1; no = mod(m/N,Norb) + 1; no2 = m/(N*Norb) + 1
+          s1 = (0.d0, 0.d0)
+#if !defined(ALF_LA_HIP)
+          !$omp parallel do private(I,J,i1,j1,nf,z,zi,zj) reduction(+:s1)
+#endif
+          do I = 1, N
+             J = o_jc(I,imj); i1 = inv(I,no); j1 = inv(J,no2)
+             zi = (0.d0, 0.d0); zj = (0.d0, 0.d0); z = (0.d0, 0.d0)
+             do nf = 1, NFL
+                zi = zi + ((1.d0, 0.d0) - GTT(i1,i1,nf))
+                zj = zj + ((1.d0, 0.d0) - G00(j1,j1,nf))
+                z = z - G0T(j1,i1,nf)*GT0(i1,j1,nf)
+             enddo
+             s1 = s1 + (zi*ns)*(zj*ns) + z*ns
+          enddo
+#if !defined(ALF_LA_HIP)
+          !$omp end parallel do
+#endif
+          tacc(imj,it,no,no2,k) = tacc(imj,it,no,no2,k) + s1*cmplx(wr,wi,kind(0.d0))
+       enddo
+       !$omp target teams distribute parallel do private(I,i1,zi,nf,zs0)
+       do no = 1, Norb
+          zs0 = (0.d0, 0.d0)
+          do I = 1, N
+             i1 = inv(I,no); zi = (0.d0, 0.d0)
+             do nf = 1, NFL
+                zi = zi + ((1.d0, 0.d0) - GTT(i1,i1,nf))
+             enddo
+             zs0 = zs0 + zi*ns
+          enddo
+          tacc0(no,k) = tacc0(no,k) + zs0*cmplx(wr,wi,kind(0.d0))
+       enddo
+    else                             ! SpinMz (N_FL = 2): k = SpinZ, k+1 = SpinXY, k+2 = SpinT
+#if defined(ALF_LA_HIP)
+       !$omp target teams distribute parallel do private(imj,no,no2,s1,s2,s3,I,J,i1,j1,zxy,zz)
+#else
+       !$omp target teams distribute private(imj,no,no2,s1,s2,s3)
+#endif
+       do m = 0, N*Norb*Norb - 1
+          imj = mod(m,N) + 1; no = mod(m/N,Norb) + 1; no2 = m/(N*Norb) + 1
+          s1 = (0.d0, 0.d0); s2 = (0.d0, 0.d0); s3 = (0.d0, 0.d0)
+#if !defined(ALF_LA_HIP)
+          !$omp parallel do private(I,J,i1,j1,zxy,zz) reduction(+:s1,s2,s3)
+#endif
+          do I = 1, N
+             J = o_jc(I,imj); i1 = inv(I,no); j1 = inv(J,no2)
+             zz  = (GTT(i1,i1,1) - GTT(i1,i1,2))*(G00(j1,j1,1) - G00(j1,j1,2)) &
+                  &  - G0T(j1,i1,1)*GT0(i1,j1,1) - G0T(j1,i1,2)*GT0(i1,j1,2)
+             zxy = - G0T(j1,i1,1)*GT0(i1,j1,2) - G0T(j1,i1,2)*GT0(i1,j1,1)
+             s1 = s1 + zz
+             s2 = s2 + zxy
+             s3 = s3 + (2.d0*zxy + zz)/3.d0
+          enddo
+#if !defined(ALF_LA_HIP)
+          !$omp end parallel do
+#endif
+          tacc(imj,it,no,no2,k)   = tacc(imj,it,no,no2,k)   + s1*cmplx(wr,wi,kind(0.d0))
+          tacc(imj,it,no,no2,k+1) = tacc(imj,it,no,no2,k+1) + s2*cmplx(wr,wi,kind(0.d0))
+          tacc(imj,it,no,no2,k+2) = tacc(imj,it,no,no2,k+2) + s3*cmplx(wr,wi,kind(0.d0))
+       enddo
+       !$omp target teams distribute parallel do private(I,i1,zs0)
+       do no = 1, Norb
+          zs0 = (0.d0, 0.d0)
+          do I = 1, N
+             i1 = inv(I,no)
+             zs0 = zs0 + (GTT(i1,i1,2) - GTT(i1,i1,1))
+          enddo
+          tacc0(no,k)   = tacc0(no,k)   + zs0*cmplx(wr,wi,kind(0.d0))
+          tacc0(no,k+2) = tacc0(no,k+2) + zs0*cmplx(wr,wi,kind(0.d0))/sq3
+       enddo
+    endif
+  End Subroutine k_tcorr
+
+!> P2.11: Predefined_Obs_dimer_eq(i,m,j,n) for N_FL = 1, N_SUN = 2 on the device (the same expression; GRC(a,b) = delta - G(b,a))
+  Complex (Kind=Kind(0.d0)) function dimer_n2(i, m, j, n, nd, Gm)
+    Implicit none
+    !$omp declare target
+    Integer, intent(in) :: i, m, j, n, nd
+    Complex (Kind=Kind(0.d0)), intent(in) :: Gm(nd,nd,1)
+    Complex (Kind=Kind(0.d0)) :: G(4,4)
+    Integer :: p(4), a, c
+    p(1) = i; p(2) = m; p(3) = j; p(4) = n
+    do a = 1, 4
+       do c = 1, 4
+          if (c >= a) then
+             G(a,c) = - Gm(p(c),p(a),1)                 ! grc(p(a),p(c))
+             if (p(a) == p(c)) G(a,c) = G(a,c) + 1.d0
+          else
+             G(a,c) = - Gm(p(c),p(a),1)                 ! -gr(p(c),p(a))
+          endif
+       enddo
+    enddo
+    dimer_n2 = (1.0 - 2.0*G(1,3)*G(3,1) + G(2,2)*(-2.0 + 4.0*G(1,3)*G(3,1)) - 2.0*G(3,3) -  &
+         &  2.0*G(1,4)*G(4,1) + 4.0*G(2,2)*(G(3,3) + G(1,4)*G(4,1)) +                   &
+         &  2.0*(2.0*G(1,4)*G(3,3)*G(4,1) - 4.0*G(1,4)*G(2,2)*G(3,3)*G(4,1) -           &
+         &  4.0*G(1,4)*G(2,1)*G(4,2) - G(2,4)*G(4,2) +                                  &
+         &  8.0*G(1,4)*G(2,1)*G(3,3)*G(4,2) + 2.0*G(2,4)*G(3,3)*G(4,2) +                &
+         &  G(2,3)*(G(3,2)*(-1.0 + 8.0*G(1,4)*G(4,1)) -                                 &
+         &  4.0*(G(1,4)*G(3,1) + G(3,4))*G(4,2)) -                                      &
+         &  4.0*G(1,3)*((G(2,4)*G(3,2) + G(3,4) - 2.0*G(2,2)*G(3,4))*G(4,1) -           &
+         &  2.0*G(2,4)*G(3,1)*G(4,2) + G(2,1)*(G(3,2) + 4.0*G(3,4)*G(4,2))) -           &
+         &  4.0*(G(2,4)*G(3,2) + G(1,4)*                                                &
+         &  (G(3,1) - 2.0*G(2,2)*G(3,1) + 4.0*G(2,1)*G(3,2)) + G(3,4) -                 &
+         &  2.0*G(2,2)*G(3,4))*G(4,3)) - 2.0*G(4,4) +                                   &
+         &  4.0*(G(2,3)*G(3,2) + G(1,3)*(G(3,1) + 4.0*G(2,1)*G(3,2)) +                  &
+         &  G(2,2)*(1.0 - 2*G(1,3)*G(3,1) - 2.0*G(3,3)) + G(3,3))*G(4,4) -              &
+         &  8.0*G(1,2)*(G(2,4)*(G(4,1) - 2.0*G(3,3)*G(4,1) + 4.0*G(3,1)*G(4,3)) +       &
+         &  G(2,3)*(G(3,1) + 4.0*G(3,4)*G(4,1) - 2.0*G(3,1)*G(4,4)) +                     &
+         &  G(2,1)*(1.0 - 8.0*G(3,4)*G(4,3) - 2.0*G(4,4) + G(3,3)*(-2.0+4.0*G(4,4))))  +  &
+         &  2.0*G(1,1)*(-((-1.0 + 2.0*G(3,3))*(-1.0 + 2.0*G(2,4)*G(4,2))) + 2.0*G(4,4)  + &
+         &  2.0*G(2,2)*(1.0 - 8.0*G(3,4)*G(4,3) - 2.0*G(4,4) + G(3,3)*(-2.0+4.0*G(4,4)))+ &
+         &  2.0*(4.0*(G(2,4)*G(3,2) + G(3,4))*G(4,3) - 2.0*G(3,3)*G(4,4) +                &
+         &  G(2,3)*(G(3,2) + 4.0*G(3,4)*G(4,2) - 2.0*G(3,2)*G(4,4)))))/4.0
+  end function dimer_n2
+
+  !> dimer correlation of the bonds bd(I,nb,1:2) (N_FL = 1, N_SUN = 2) into acc(:,1,:,:,k), acc0(:,k)
+  Subroutine k_dimer(k, N, Nb, ns, wr, wi, nd, Gm, bd)
+    Implicit none
+    Integer, intent(in) :: k, N, Nb, nd
+    Real (Kind=Kind(0.d0)), intent(in) :: ns, wr, wi
+    Complex (Kind=Kind(0.d0)), intent(in) :: Gm(nd,nd,1)
+    Integer, intent(in) :: bd(N,Nb,2)
+    Integer :: m, imj, no, no2, I, J, i1, j1
+    Complex (Kind=Kind(0.d0)) :: s1, zs0
+    !$omp target teams distribute private(imj,no,no2,s1)
+    do m = 0, N*Nb*Nb - 1
+       imj = mod(m,N) + 1; no = mod(m/N,Nb) + 1; no2 = m/(N*Nb) + 1
+       s1 = (0.d0, 0.d0)
+       !$omp parallel do private(I,J) reduction(+:s1)
+       do I = 1, N
+          J = o_jc(I,imj)
+          s1 = s1 + dimer_n2(bd(I,no,1), bd(I,no,2), bd(J,no2,1), bd(J,no2,2), nd, Gm)
+       enddo
+       !$omp end parallel do
+       acc(imj,1,no,no2,k) = acc(imj,1,no,no2,k) + s1*cmplx(wr,wi,kind(0.d0))
+    enddo
+    !$omp target teams distribute private(I,i1,j1,zs0)
+    do no = 1, Nb
+       zs0 = (0.d0, 0.d0)
+       !$omp parallel do private(I,i1,j1) reduction(+:zs0)
+       do I = 1, N
+          i1 = bd(I,no,1); j1 = bd(I,no,2)
+          ! Predefined_Obs_dimer0_eq, N_FL = 1, I /= M
+          zs0 = zs0 + ns*((0.5d0 - Gm(i1,i1,1))*(0.5d0 - Gm(j1,j1,1))) + (ns*ns)*((0.d0,0.d0) - Gm(j1,i1,1))*Gm(i1,j1,1)
+       enddo
+       !$omp end parallel do
+       acc0(no,k) = acc0(no,k) + zs0*cmplx(wr,wi,kind(0.d0))
+    enddo
+  End Subroutine k_dimer
+
+!--------------------------------------------------------------------
+!> @brief Named synchronisation point 'observables, end of bin' (hook Device_obs_flush, before Pr_obs): adds the device
+!> accumulators into the host observables of the plan and zeroes them.
+!--------------------------------------------------------------------
+  Subroutine gpu_measure_flush()
+    Implicit none
+    Integer :: r, g, n3, n4, nt
+    if (m_tdev) then
+       call Sync_to_host('tau observables, end of bin', size(tacc), tacc)
+       call Sync_to_host('tau observables, end of bin', size(tacc0), tacc0)
+       do r = 1, obs_nref
+          if (m_tslot(r) == 0) cycle
+          nt = size(obs_refs(r)%latt,2); n3 = size(obs_refs(r)%latt,3); n4 = size(obs_refs(r)%latt,4)
+          obs_refs(r)%latt = obs_refs(r)%latt + tacc(:,1:nt,1:n3,1:n4,m_tslot(r))
+          obs_refs(r)%latt0 = obs_refs(r)%latt0 + tacc0(1:size(obs_refs(r)%latt0),m_tslot(r))
+       enddo
+       tacc = (0.d0, 0.d0); tacc0 = (0.d0, 0.d0)
+       ! H->D: zero the device accumulators again
+       call Sync_to_device('tau observables, end of bin', size(tacc), tacc)
+       call Sync_to_device('tau observables, end of bin', size(tacc0), tacc0)
+    endif
+    if (.not. m_dev) return
+    call Sync_to_host('observables, end of bin', size(acc), acc)
+    call Sync_to_host('observables, end of bin', size(acc0), acc0)
+    call Sync_to_host('observables, end of bin', size(ob_vacc), ob_vacc)
+    do r = 1, obs_nref
+       if (m_eslot(r) == 0) cycle
+       n3 = size(obs_refs(r)%latt,3); n4 = size(obs_refs(r)%latt,4)
+       obs_refs(r)%latt = obs_refs(r)%latt + acc(:,:,1:n3,1:n4,m_eslot(r))
+       obs_refs(r)%latt0 = obs_refs(r)%latt0 + acc0(1:size(obs_refs(r)%latt0),m_eslot(r))
+    enddo
+    do g = 1, obs_ntarget
+       call add_at(obs_refs(obs_tg(1,g))%loc, obs_tg(2,g), ob_vacc(g))
+    enddo
+    acc = (0.d0, 0.d0); acc0 = (0.d0, 0.d0); ob_vacc = (0.d0, 0.d0)
+    call Sync_to_device('observables, end of bin', size(acc), acc)
+    call Sync_to_device('observables, end of bin', size(acc0), acc0)
+    call Sync_to_device('observables, end of bin', size(ob_vacc), ob_vacc)
+  contains
+    Subroutine add_at(x, e, v)
+      Complex (Kind=Kind(0.d0)), intent(inout) :: x(*)
+      Integer, intent(in) :: e
+      Complex (Kind=Kind(0.d0)), intent(in) :: v
+      x(e) = x(e) + v
+    End Subroutine add_at
+  End Subroutine gpu_measure_flush
+
+!> @brief Releases the device arrays, the tables and the plans.
+  Subroutine gpu_measure_finalize()
+    Implicit none
+    Obs_FT_hook => null()
+    call ft_free()
+    if (allocated(Gw)) then
+       call Dev_unmap_obs_gw()
+       deallocate(Gw)
+    endif
+    if (allocated(Ts)) then
+       call Dev_unmap_obs_ts()
+       deallocate(Ts)
+    endif
+    if (symm_built) then
+       call Dev_unmap_symm()
+       deallocate(Asy, Bsy, Tmp)
+       symm_built = .false.
+    endif
+    if (m_tdev) then
+       call Dev_unmap_obs_tau()
+       deallocate(tacc, tacc0)
+       m_tdev = .false.
+    endif
+    if (m_dev) then
+       call Dev_unmap_obs()
+       deallocate(acc, acc0, ob_vacc)
+       m_dev = .false.
+    endif
+    if (allocated(o_jc)) deallocate(o_jc)
+    if (allocated(ob_ti)) deallocate(ob_ti, ob_te, ob_tc, ob_tg)
+    if (allocated(m_eslot)) deallocate(m_eslot, m_tslot)
+    m_eq = .false.; m_tau = .false.
+    call Obs_dev_reset()
+  End Subroutine gpu_measure_finalize
+
+!--------------------------------------------------------------------
+  Subroutine gpu_ft_latt(X, Y, Latt, ns, m)
+    Implicit none
+    Integer, Intent(In) :: ns, m
+    Complex (Kind=Kind(0.d0)), Intent(In)    :: X(ns, m)
+    Complex (Kind=Kind(0.d0)), Intent(Inout) :: Y(ns, m)
+    Type (Lattice), Intent(In) :: Latt
+    Complex (Kind=Kind(0.d0)), parameter :: cone = (1.d0,0.d0), czero = (0.d0,0.d0)
+    Real (Kind=Kind(0.d0)) :: XK_p(2), IR_p(2), ang, vec(8)
+    Integer :: nr, nk
+    Logical :: same
+
+    vec = [Latt%a1_p, Latt%a2_p, Latt%b1_p, Latt%b2_p]
+    same = allocated(ft_P)
+    if (same) same = (size(ft_P,1) == ns)
+    if (same) same = all(ft_vec == vec) .and. all(ft_list == Latt%list(1:ns,:)) .and. all(ft_listk == Latt%listk(1:ns,:))
+    if (.not. same) then
+       call ft_free()
+       allocate(ft_P(ns,ns), ft_list(ns,2), ft_listk(ns,2))
+       ft_vec = vec; ft_list = Latt%list(1:ns,:); ft_listk = Latt%listk(1:ns,:)
+       do nk = 1, ns
+          XK_p = dble(Latt%listk(nk,1))*Latt%b1_p + dble(Latt%listk(nk,2))*Latt%b2_p
+          do nr = 1, ns
+             IR_p = dble(Latt%list(nr,1))*Latt%a1_p + dble(Latt%list(nr,2))*Latt%a2_p
+             ang = -Iscalar(XK_p, IR_p)
+             ft_P(nr,nk) = cmplx(cos(ang), sin(ang), kind(0.d0))
+          enddo
+       enddo
+       ! one-time upload of the phase table
+       call Dev_map_ft_phase()
+    endif
+    if (allocated(ft_X)) then
+       if (size(ft_X,2) /= m .or. size(ft_X,1) /= ns) then
+          call Dev_unmap_ft_work()
+          deallocate(ft_X, ft_Y)
+       endif
+    endif
+    if (.not. allocated(ft_X)) then
+       allocate(ft_X(ns,m), ft_Y(ns,m))
+       call Dev_map_ft_work()
+    endif
+    ft_X = X
+    ! H->D of the observable, GEMM, D->H of the transform (once per observable and bin)
+    call Sync_to_device('Fourier transform input', size(ft_X), ft_X)
+    call la_zgemm('T', 'N', ns, m, ns, cone, ft_P, ns, ft_X, ns, czero, ft_Y, ns)
+    call Sync_to_host('Fourier transform output', size(ft_Y), ft_Y)
+    Y = ft_Y/dble(ns)
+  End Subroutine gpu_ft_latt
+
+!> Releases the buffers of gpu_ft_latt.
+  Subroutine ft_free()
+    Implicit none
+    if (allocated(ft_P)) then
+       call Dev_unmap_ft_phase()
+       deallocate(ft_P, ft_list, ft_listk)
+    endif
+    if (allocated(ft_X)) then
+       call Dev_unmap_ft_work()
+       deallocate(ft_X, ft_Y)
+    endif
+  End Subroutine ft_free
+
+End Module gpu_measure_mod
+#endif

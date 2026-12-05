@@ -61,7 +61,8 @@ Module qmc_sweep_mod
   Use gpu_stab_mod, only: gpu_stab_on, gpu_stab_wrapur, gpu_stab_wrapul, gpu_stab_exchange, gpu_stab_recompute, &
        &                  gpu_stab_reset_l, gpu_stab_reset_r, gpu_stab_reset_st, gpu_stab_export_r
   Use gpu_update_mod, only: gpu_g_host
-  Use gpu_obs_mod, only: gpu_obs_active
+  Use gpu_measure_mod, only: gpu_measure_eq_dev, gpu_measure_g_dev
+  Use device_memory_mod, only: G_d
   Use gpu_tau_mod, only: gpu_tau_on, gpu_tau_pass
 #endif
   Use QMC_runtime_var, only: get_Propose_S0, get_Nt_sequential_start, get_Nt_sequential_end, &
@@ -134,9 +135,10 @@ Module qmc_sweep_mod
             !write(*,*) "Phase before obser : ",phase
             Mc_step_weight = 1.d0
 #ifdef ALF_GPU
-            If (gpu_obs_active()) then
-               ! device observables: G_d is read in place, Symm is applied on the device (the host GR is read only if G_d is stale)
-               CALL ham%Obser( walker%GR, walker%PHASE, Ntau1, Mc_step_weight )
+            If (gpu_measure_eq_dev()) then
+               ! device variant of the slot measure on G_d (H->D of the flavours whose device copy is stale)
+               Call gpu_measure_g_dev(walker%GR)
+               Call Measure_eq(G_d, Ndim, N_FL, 1, [walker%PHASE], Ntau1, Mc_step_weight)
             else
             ! G is device-authoritative: D->H of the stale flavours before the host readers below
             If (gpu_stab_on) Call gpu_g_host(walker%GR)
@@ -184,9 +186,10 @@ Module qmc_sweep_mod
             !write(*,*) "Phase before obser : ",phase
             Mc_step_weight = 1.d0
 #ifdef ALF_GPU
-            If (gpu_obs_active()) then
-               ! device observables: G_d is read in place, Symm is applied on the device (the host GR is read only if G_d is stale)
-               CALL ham%Obser( walker%GR, walker%PHASE, Ntau1, Mc_step_weight )
+            If (gpu_measure_eq_dev()) then
+               ! device variant of the slot measure on G_d (H->D of the flavours whose device copy is stale)
+               Call gpu_measure_g_dev(walker%GR)
+               Call Measure_eq(G_d, Ndim, N_FL, 1, [walker%PHASE], Ntau1, Mc_step_weight)
             else
             ! G is device-authoritative: D->H of the stale flavours before the host readers below
             If (gpu_stab_on) Call gpu_g_host(walker%GR)

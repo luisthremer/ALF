@@ -518,7 +518,7 @@ def main():
         if label in VXB_CASES:
             ok_v = VXB_LINE in info
             if label.startswith("kondo") or "kondo" in label:
-                ok_v = ok_v and "Kondo scalars and dimer (P2.11)" in info      # Kondo device observables active
+                ok_v = ok_v and "GPU observables (step 1e): DEVICE" in info      # Kondo device observables active (slot measure, device variant)
             want_v = VXB_LINE
             for key, line in NAT_LINE.items():
                 if label.endswith("-" + key):
