@@ -33,7 +33,7 @@ Verified 2026-11-25 by reading files; "unverified" marks anything not run.
 - Debug macro `ALF_TRACE_UPDATES` (not set by configure.sh): after `source configure.sh ...` run
   `export ALF_FLAGS_PROG="$ALF_FLAGS_PROG -DALF_TRACE_UPDATES"`, `make clean`, `make`. Every Metropolis decision of
   `Upgrade2` (mode Final) and `Upgrade_lowrank` appends `nt n_op Re(R) Im(R) Weight ranf toggle` to
-  `trace_updates.txt` (`Prog/Trace_updates_mod.F90`); diff the files of two runs that differ only in
+  `trace_updates.txt` (`Prog/debug/Trace_updates_mod.F90`); diff the files of two runs that differ only in
   `Sequential_scheme`. Without the macro the build is unchanged.
 - Timing macro `ALF_TIMERS` was removed at P2.4 step 4; the last tree with it is the tag `archive/timers-mod` (CG-ALF T8 rebuilds a compile-time timing flag from it).
 - `Devel`: GNU adds `-Wconversion -fcheck=all -g -fbacktrace -fmax-errors=10 -pedantic -Werror -Wno-error=cpp`.
@@ -70,6 +70,10 @@ Verified 2026-11-25 by reading files; "unverified" marks anything not run.
 - `Prog/Makefile`: `SRCS` is the single list of core sources (add new modules there, in any order).
   `Prog/gen_deps.py` scans `module`/`use` statements and writes `.deps.mk` (OBJS, MODS, `x.o: y.o`
   rules) → `make -j` safe. `Libraries/Modules/Makefile` uses the same script (`../../Prog/gen_deps.py`).
+  Sub-folders (ALF#4): `SRCS` names a source without its folder; make finds it through `VPATH` (any folder below
+  `Prog/`, resp. below `Libraries/` for `Libraries/Modules` and `libqrref`), `gen_deps.py --search` too, and stops
+  if a name is found twice. Objects, `.mod` files and archives stay flat in `Prog/`, `Libraries/Modules/`,
+  `Libraries/libqrref/`, so the test suite and `ALF_LIB` are unchanged. Test `gen-deps-subfolders`.
   Every Prog object also depends on the `.mod` files of `Libraries/Modules` and `ALF.out` on the two archives,
   so a library change rebuilds or relinks the program (no `make clean` needed; test `50-make-lib-deps`).
 - Hamiltonians: registered in `Prog/Hamiltonians.list` (+ `Prog/Hamiltonians.list.d/*`):
@@ -191,7 +195,7 @@ the generated GitLab pipeline.
 | Workflow / job | Trigger | What it does / enforces |
 |---|---|---|
 | tests.yml `lint_stopcommands` | every push, dispatch | fails on `stop`/`error stop` at line start in `*.F90` (excl. Analysis, HDF5, testsuite, Not_supported, runtime_error_mod.F90) |
-| tests.yml `report_use_only` step 1 | push | **fails** on `USE` without `ONLY:` in `Prog/*.F90`, excl. `Prog/Hamiltonians/*`, `Prog/matTypes_mod.F90`; allowed bare: `mpi`, `hdf5`, `h5lt`, `alf_hdf5` (since 1.34 `af6be0f1`) |
+| tests.yml `report_use_only` step 1 | push | **fails** on `USE` without `ONLY:` in `Prog/*.F90`, excl. `Prog/Hamiltonians/*`, `Prog/model/matTypes_mod.F90`; allowed bare: `mpi`, `hdf5`, `h5lt`, `alf_hdf5` (since 1.34 `af6be0f1`) |
 | tests.yml `report_use_only` step 2 | push | **fails** on direct `call z(gemm|hemm|trsm|trmm|gemv|geru|scal|copy|lacpy|getrf|getrs|getri|geqrf|geqp3|ungqr|unmqr)(` in `Prog/*.F90` + `Libraries/Modules/Mat_subroutines_mod.F90`, excl. Hamiltonians, `Operator_mod.F90`, `matTypes_mod.F90` (since 6G.C10 `618674ac`) |
 | tests.yml `report_use_only` step 3 | push | report only: count of bare USE in Prog/ (step 0.14) |
 | tests.yml `report_save_state` | push | awk scan of `Prog/*.F90` + `Libraries/Modules/*.F90` (excl. Not_supported, **incl. Hamiltonians**): reports `local_save`, `module_save`; **fails** on `local_implicit` (local initialised in declaration, non-PARAMETER) (since 2.13 `bc88e1a3`) |
@@ -227,7 +231,7 @@ Facts to know:
    2.13 `bc88e1a3`.
 3. No `STOP`/`ERROR STOP`; terminate via `Terminate_on_error(ERROR_*, __FILE__, __LINE__)` (or `alf_exit(code)` for a bare exit status) from
    `Libraries/Modules/runtime_error_mod.F90`. — tests.yml `lint_stopcommands`; 5.13 `46c84bab`.
-4. Runtime (QMC control) parameters live in `Prog/QMC_runtime_var_mod.F90` with get_/set_ accessors and
+4. Runtime (QMC control) parameters live in `Prog/init/QMC_runtime_var_mod.F90` with get_/set_ accessors and
    `lock_QMC_runtime_settings` (setter after lock aborts). Policy logic belongs there, not in main:
    `apply_CPU_MAX_policy`, `apply_Langevin_overrides`, `set_default_global_tau_sampling`. — 3.1–3.5
    (`d2337a3f`, `80d25e4c`, `f366ceae`, `408618d4`, `b403b024`); tests 37, 38.
@@ -240,7 +244,7 @@ Facts to know:
    `comm_world*`, `comm_reduce_sum/max/mean(_array)`, `comm_bcast`; serial no-ops without MPI).
    Root guards: `if (is_root(Group_Comm))` instead of `#ifdef MPI / Irank_g == 0`. — 5.1–5.13, 6.8 `d7411a7a`.
    (Convention, not CI-checked.)
-7. Walker state in `qmc_walker_t` (`Prog/qmc_walker_mod.F90`); work arrays allocated once per run by
+7. Walker state in `qmc_walker_t` (`Prog/montecarlo/qmc_walker_mod.F90`); work arrays allocated once per run by
    `*_work_alloc` called from `Walker_alloc`, not per call. — 6.1a `11e647cb`, 6G.D1–D3 (`6c65e82a`…).
 8. QMC core calls BLAS/LAPACK only through `la_*` wrappers in `Libraries/Modules/linalg_mod.F90`
    (same argument list as the reference routine), with whole arrays, not element addresses. — 6G.A*, 6G.B1
@@ -255,7 +259,7 @@ Facts to know:
 13. Interfaces of existing routines, Hamiltonians, input and output stay unchanged; CHANGELOG only for
     user-visible/backward-incompatible changes (PR #657: "the CHANGELOG, because nothing changes for users").
 14. Exempt directories: `Prog/Hamiltonians/` (USE/BLAS rules), `Prog/Hamiltonians/Not_supported/`
-    (all scans), `Prog/matTypes_mod.F90` (not compiled), `Prog/Operator_mod.F90` (BLAS rule).
+    (all scans), `Prog/model/matTypes_mod.F90` (not compiled), `Prog/model/Operator_mod.F90` (BLAS rule).
 
 ## 5. Documentation, CHANGELOG, CONTRIBUTING
 

@@ -1,0 +1,19 @@
+# Prog/model
+
+The physical model and the data types it is made of.
+
+- `Hamiltonian_main_mod.F90`: Model state (Ndim, N_FL, Op_V, Op_T, wave functions) and the Hamiltonian interface. The Hamiltonians themselves are in Prog/Hamiltonians/.
+- `Operator_mod.F90`: The operator type and its multiplications, exponentials and phases.
+- `OpTTypes_mod.F90`: Types for the hopping operators (static and time dependent).
+- `DynamicMatrixArray_mod.F90`: Growable array of polymorphic matrix elements.
+- `ContainerElementBase_mod.F90`: Base type of the elements stored in a DynamicMatrixArray.
+- `OpT_time_dependent.F90`: Hopping operator that depends on time.
+- `Fields_mod.F90`: The auxiliary fields (nsigma): storage, reading and writing.
+- `WaveFunction_mod.F90`: Trial wave function type.
+- `matTypes_mod.F90`: Matrix types (not compiled).
+- `Predefined_Hop_mod.F90`: Predefined hopping matrices.
+- `Predefined_Int_mod.F90`: Predefined interaction vertices.
+- `Predefined_Latt_mod.F90`: Predefined lattices.
+- `Predefined_Obs_mod.F90`: Predefined observables; includes Cotunneling_dimer_obs.F90.
+- `Cotunneling_dimer_obs.F90`: Cotunneling-dimer observable, included by Predefined_Obs_mod.F90 (must stay in the same folder).
+- `Predefined_Trial_mod.F90`: Predefined trial wave functions.

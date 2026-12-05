@@ -296,7 +296,7 @@ contains
   end subroutine free_ops
 
   ! Reference: the dense implementation of Op_V_is_symmetric before the fast version
-  ! (Code-modularity-CPU a3c5e97f, Prog/Operator_mod.F90), copied apart from the name and comments.
+  ! (Code-modularity-CPU a3c5e97f, Prog/model/Operator_mod.F90), copied apart from the name and comments.
   logical function ref_is_symmetric(Op_V_arr, N_FL_in, Ndim_in)
     Implicit None
     Type(Operator), intent(in) :: Op_V_arr(:,:)

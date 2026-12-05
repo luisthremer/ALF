@@ -1,0 +1,239 @@
+#!/usr/bin/env python3
+"""Replay test (seam S2 of spec luisthremer/ALF#2, ticket #16): a whole run replayed on another backend.
+
+Per case (Hubbard 4x4 Start parameters with the case edits, same seeds, one sweep per bin so that every line of a *_scal file
+is one sweep):
+  warm     host run (ALF_GPU_DISABLE=1); its confout_* is the stored field configuration (confin_*) of the runs below
+  record   host run from that configuration with ALF_REPLAY=record: every accept/reject decision is written to
+           replay_decisions*.txt ("site toggle weight", one line per decision, in the order of the random-number draws)
+  replay   the GPU path (the backend under test) from the same configuration with ALF_REPLAY=replay: it reads the host decisions
+           and takes them instead of its own (a device round-off near Weight = ranf cannot fork the chain); replay_check*.txt
+           gets "site forced own weight" per decision
+  null     host run, Nwrap halved, replaying the same decisions: the round-off floor of the case (tolerance rule)
+Verdict: confout_* byte-identical (discrete fields: same decisions, same configuration; continuous fields: tolerance rule), every
+other output file equal to the GPU tolerance rule (gpu_e2e.tolerance_rule, docs/ai/phase2/GPU_TOLERANCE_RULE.md), sweep by sweep
+(the first sweep of a *_scal file outside the rule is printed), all recorded decisions consumed.  Printed, not decisive: decisions
+the backend would have taken otherwise ("flips") and the largest scaled difference of its weights.
+Expectations: ok (GPU path ACTIVE), refused (GPU path INACTIVE by design: the replay must be byte-identical), fault (an injected
+device fault: the rule must reject it), abort (the replay run must stop: decisions out of sync), invert (every recorded decision
+inverted and replayed on the host: the run must take them, acceptance(record) + acceptance(inverted) = 1).
+The switch ALF_REPLAY is a temporary environment variable (ticket #17 moves it to the debug namelist).
+Usage: gpu_replay.py --exe ALF.out --start Scripts_and_Parameters_files/Start --work DIR [--mpiexec "mpirun -np 1"] [--groups N]
+       [--only REGEX]"""
+import argparse, filecmp, glob, os, re, shutil, sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import gpu_e2e as e2e   # prepare, run, numdiff, compare, green_precision, null_edits, null_level, tolerance_rule
+
+SWEEPS = {"NSweep": "1", "NBin": "6"}         # one sweep per bin
+WARM = {"NSweep": "3", "NBin": "1"}
+KONDO = e2e.KONDO
+TV = e2e.TV
+SP = dict(e2e.SP, L1="4", L2="4")
+Z2 = e2e.Z2
+PV = {"ham_name": e2e.PV}
+PROJ = e2e.PROJ
+DLY = {"Sequential_scheme": '"delayed"', "N_delay": "4"}
+SUB = {"Sequential_scheme": '"submatrix"', "N_delay": "4"}
+GT = {"Global_tau_moves": ".T.", "N_Global_tau": "3", "Nt_sequential_start": "3", "Nt_sequential_end": "12"}
+LANG = {"Continuous": ".T.", "Langevin": ".T.", "Sequential": ".F.", "Delta_t_Langevin_HMC": "0.05d0", "Ltau": "0"}
+HMC = {"Continuous": ".T.", "HMC": ".T.", "Sequential": ".F.", "Mz": ".F.", "Leapfrog_steps": "2", "Ltau": "0"}
+LRC = {"ham_name": '"LRC"', "Model": '"LRC"', "Langevin": ".T.", "Delta_t_Langevin_HMC": "0.05d0", "Ltau": "0"}
+FAULT = {"ALF_GPU_DEBUG": "1", "ALF_GPU_FAULT": "upd"}
+# label, parameter edits, env of the replay run, expectation
+CASES = [
+    ("mz-standard", {}, {}, "ok"),
+    ("fault-upd", {}, FAULT, "fault"),                     # negative control: wrong device update
+    ("abort-short", {}, {}, "abort"),                      # negative control: record file cut in half
+    ("invert-mz", {}, {}, "invert"),                       # the decisions are really forced
+    ("su2-standard", {"Mz": ".F."}, {}, "ok"),
+    ("mz-delayed-N4", DLY, {}, "ok"),
+    ("mz-submatrix-N4", SUB, {}, "ok"),
+    ("fault-upd-submatrix", SUB, FAULT, "fault"),
+    ("pv-standard", PV, {}, "ok"),
+    ("kondo-standard", KONDO, {}, "ok"),
+    ("kondo-auto", dict(KONDO, Sequential_scheme='"auto"'), {}, "ok"),             # device vertex blocks (decision on the device)
+    ("fault-kondo-auto", dict(KONDO, Sequential_scheme='"auto"'), dict(FAULT, ALF_GPU_VXB_M="8"), "fault"),
+    ("tV-delayed-N4", dict(TV, **DLY), {}, "ok"),
+    ("sp-submatrix-N4", dict(SP, **SUB), {}, "ok"),
+    ("z2-standard", Z2, {}, "ok"),
+    ("proj-mz", PROJ, {}, "ok"),
+    ("proj-su2-delayed-N4", dict(PROJ, Mz=".F.", **DLY), {}, "ok"),
+    ("mz-gtau", GT, {}, "ok"),
+    ("z2-gtau", dict(Z2, Global_tau_moves=".T.", N_Global_tau="4"), {}, "ok"),
+    ("mz-propose-s0-submatrix-N4", dict(SUB, Propose_S0=".T."), {}, "ok"),
+    ("lang-mz", dict(LANG, Mz=".T."), {}, "ok"),            # no decisions: nothing to force, chain kept short
+    ("lrc-lang", LRC, {}, "ok"),
+    ("hmc-su2", HMC, {}, "ok"),                             # HMC accept/reject (continuous fields: confout under the rule)
+]
+# tempering (TEMPERING build, --groups 2 --mpiexec "mpirun -np 2"): one rank per replica, exchange every sweep
+TEMPER = {"N_Tempering_frequency": "1", "N_exchange_steps": "1", "mpi_per_parameter_set": "1"}
+TEMPER_CASES = [
+    ("tp-mz-standard", TEMPER, {}, "ok"),
+    ("tp-mz-submatrix-N4", dict(TEMPER, **SUB), {}, "ok"),
+    ("tp-fault-upd", TEMPER, FAULT, "fault"),
+]
+CONTINUOUS = ("Continuous", "Langevin")
+
+
+def prepare(d, start, edits, groups):
+    e2e.prepare(d, start, edits)
+    for k in range(groups):
+        t = os.path.join(d, "Temp_%d" % k)
+        os.makedirs(t)
+        shutil.copy(os.path.join(d, "parameters"), t)
+        # replicas: ham_U = 4 - 0.5 k (as docs/ai/phase2/p26_runs/tempering)
+        p = os.path.join(t, "parameters")
+        txt = re.sub(r"(?mi)^(ham_U\s*=\s*)[^\s!]+", r"\g<1>%.1fd0" % (4.0 - 0.5 * k), open(p).read())
+        open(p, "w").write(txt)
+
+
+def subdirs(d, groups):
+    return [os.path.join(d, "Temp_%d" % k) for k in range(groups)] if groups else [d]
+
+
+def copy_matching(src, dst, pattern, rename=None):
+    for f in glob.glob(os.path.join(src, pattern)):
+        b = os.path.basename(f)
+        shutil.copy(f, os.path.join(dst, rename(b) if rename else b))
+
+
+def lines(path):
+    return open(path).read().split("\n")[:-1] if os.path.exists(path) else []
+
+
+def decision_files(d):
+    return sorted(glob.glob(os.path.join(d, "replay_decisions*.txt")))
+
+
+def outputs(d):
+    return [f for f in e2e.files(d) if not f.startswith("replay_") and not f.startswith("confin")]
+
+
+def first_bad_sweep(fa, fb, tol):
+    """1-based number of the first line (= sweep, one sweep per bin) of a *_scal file outside tol, or None"""
+    for i, (la, lb) in enumerate(zip(lines(fa), lines(fb))):
+        va = [float(x.replace("D", "E")) for x in e2e.NUM.findall(la)]
+        vb = [float(x.replace("D", "E")) for x in e2e.NUM.findall(lb)]
+        if len(va) != len(vb) or any(abs(x - y) / max(1.0, abs(y)) > tol for x, y in zip(va, vb)):
+            return i + 1
+    return None
+
+
+def acceptance(d):
+    m = re.search(r"^\s*Acceptance\s*:\s*(\S+)", open(os.path.join(d, "info"), errors="replace").read(), re.M)
+    return float(m.group(1).replace("D", "E")) if m else None
+
+
+def run_case(a, label, edits, env, expect, groups):
+    base = os.path.join(a.work, label)
+    edits = dict(edits, **SWEEPS)
+    d = {k: os.path.join(base, k) for k in ("warm", "record", "replay", "null")}
+    host = {"ALF_GPU_DISABLE": "1"}
+    prepare(d["warm"], a.start, dict(edits, **WARM), groups)
+    if e2e.run(a.exe, d["warm"], host, a.mpiexec) != 0:
+        return ["warm run failed (see %s/stdout)" % d["warm"]]
+    for k in ("record", "replay", "null"):
+        prepare(d[k], a.start, e2e.null_edits(edits) if k == "null" else edits, groups)
+        for w, s in zip(subdirs(d["warm"], groups), subdirs(d[k], groups)):
+            copy_matching(w, s, "confout_*", lambda b: "confin_" + b[len("confout_"):])
+    if e2e.run(a.exe, d["record"], dict(host, ALF_REPLAY="record"), a.mpiexec) != 0:
+        return ["record run failed (see %s/stdout)" % d["record"]]
+    rec = decision_files(d["record"])
+    for k in ("replay", "null"):
+        copy_matching(d["record"], d[k], "replay_decisions*.txt")
+    if expect == "abort":
+        for f in decision_files(d["replay"]):
+            ls = lines(f)
+            open(f, "w").write("".join(x + "\n" for x in ls[:len(ls) // 2]))
+        rc = e2e.run(a.exe, d["replay"], dict(env, ALF_REPLAY="replay"), a.mpiexec)
+        out = open(os.path.join(d["replay"], "stdout"), errors="replace").read()
+        print("%-26s replay of a cut record: exit code %d" % (label, rc))
+        return [] if rc != 0 and "replay" in out.lower() else ["replay of a cut record did not stop with a replay message"]
+    if expect == "invert":
+        for f in decision_files(d["replay"]):
+            out = []
+            for x in lines(f):
+                s, t, w = x.split()
+                out.append("%s %d %s\n" % (s, 1 - int(t), w))
+            open(f, "w").write("".join(out))
+        if e2e.run(a.exe, d["replay"], dict(host, ALF_REPLAY="replay"), a.mpiexec) != 0:
+            return ["inverted replay run failed"]
+        ar, ai = acceptance(d["record"]), acceptance(d["replay"])
+        ok = ar is not None and ai is not None and abs(ar + ai - 1.0) < 1e-12
+        print("%-26s inverted decisions: acceptance record %s + replay %s = 1: %s" % (label, ar, ai, "OK" if ok else "FAILED"))
+        return [] if ok else ["inverted decisions were not taken"]
+    bad = []
+    if e2e.run(a.exe, d["replay"], dict(env, ALF_REPLAY="replay"), a.mpiexec) != 0:
+        return ["replay run failed (see %s/stdout)" % d["replay"]]
+    if e2e.run(a.exe, d["null"], dict(host, ALF_REPLAY="replay"), a.mpiexec) != 0:
+        return ["null run failed (see %s/stdout)" % d["null"]]
+    continuous = any(edits.get(k) == ".T." for k in CONTINUOUS) or "LRC" in edits.get("ham_name", "")
+    if not rec and not continuous:
+        bad.append("record run wrote no decisions")
+    nrec = sum(len(lines(f)) for f in rec)
+    chk = [x.split() for f in sorted(glob.glob(os.path.join(d["replay"], "replay_check*.txt"))) for x in lines(f)]
+    if len(chk) != nrec:
+        bad.append("replay took %d decisions, the record has %d" % (len(chk), nrec))
+    flips = sum(1 for c in chk if c[2] != "-1" and c[1] != c[2])
+    recw = [float(x.split()[2]) for f in rec for x in lines(f)]
+    wdiff = max([abs(float(c[3]) - w) / max(1.0, abs(w)) for c, w in zip(chk, recw) if float(c[3]) >= 0.0] + [0.0])
+    worst, sweep, tol = 0.0, None, 1e-11
+    for sr, sp, sn in zip(subdirs(d["record"], groups), subdirs(d["replay"], groups), subdirs(d["null"], groups)):
+        info = open(os.path.join(sp, "info"), errors="replace").read()
+        if expect in ("ok", "fault") and e2e.ACTIVE_TEXT not in info:
+            bad.append("%s: GPU path not ACTIVE in the replay run" % os.path.basename(sp))
+        if expect == "refused" and "INACTIVE" not in info:
+            bad.append("%s: GPU path not INACTIVE in the replay run" % os.path.basename(sp))
+        gp = e2e.green_precision(sr)
+        null = e2e.null_level(sr, sn)
+        tol = max(tol, e2e.tolerance_rule(gp[0] if gp else None, null))
+        for f in outputs(sr):
+            fa, fb = os.path.join(sp, f), os.path.join(sr, f)
+            if not os.path.exists(fa):
+                bad.append(f + " missing in the replay run")
+            elif filecmp.cmp(fa, fb, shallow=False):
+                continue
+            elif expect == "refused" or (f.startswith("confout") and not continuous):
+                bad.append("%s differs (must be byte-identical)" % f)
+            else:
+                dd = e2e.numdiff(fa, fb)
+                if dd is None:
+                    bad.append(f + " layout differs")
+                    continue
+                worst = max(worst, dd[1])
+                if f.endswith("_scal") and dd[1] > tol:
+                    s = first_bad_sweep(fa, fb, tol)
+                    sweep = s if sweep is None else min(sweep, s or sweep)
+    out_of_rule = worst > tol
+    print("%-26s decisions %d, flips %d, max weight diff %.2g; max scaled diff %.3g, tol %.2g%s" %
+          (label, nrec, flips, wdiff, worst, tol, (", first sweep outside: %s" % sweep) if sweep else ""))
+    if expect == "fault":
+        return bad + ([] if out_of_rule else ["fault NOT rejected by the tolerance rule"])
+    return bad + (["outside the tolerance rule"] if out_of_rule else [])
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--exe", required=True)
+    ap.add_argument("--start", required=True)
+    ap.add_argument("--work", required=True)
+    ap.add_argument("--mpiexec", default="")
+    ap.add_argument("--groups", type=int, default=0, help="tempering build: replicas Temp_0 .. Temp_<n-1>, runs TEMPER_CASES")
+    ap.add_argument("--only", default=None)
+    a = ap.parse_args()
+    fail = 0
+    for label, edits, env, expect in (TEMPER_CASES if a.groups else CASES):
+        if a.only and not re.search(a.only, label):
+            continue
+        bad = run_case(a, label, edits, env, expect, a.groups)
+        for b in bad:
+            print("    " + b)
+        print("%-26s %s" % (label, "OK" if not bad else "FAILED"))
+        fail += bool(bad)
+    print("PASSED" if not fail else "FAILED")
+    return 1 if fail else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -22,12 +22,13 @@ need to read the whole code base.
 
 - **Planning:** ponytail off. **Coding:** use the `ponytail` skill; a subagent that writes code
   uses it at level `lite` (owner rule, 2026-11-25).
-- Every change that goes into `Code-modularity` uses a dev branch and a clean canvas branch
-  ([`docs/ai/BRANCHING.md`](docs/ai/BRANCHING.md)). Never commit work-in-progress to `Code-modularity`.
+- Every change that goes into `Code-modularity` is written on a feature branch and merged from there
+  ([`docs/ai/BRANCHING.md`](docs/ai/BRANCHING.md)); there is no canvas branch (owner, 2026-12-05). Never commit
+  work-in-progress to `Code-modularity`.
 - Never push to origin (ALF-QMC/ALF). The working remote is the fork (`luisthremer/ALF`).
 - **CI usage** (owner, 2026-11-30; most wall-clock time was CI queueing):
-  - CI (`Tests`, docs) runs on pushes to `cm/feat/*` and the three lines only, not on `cm/dev/*` (same commits).
-  - Run the checks of "Checks before you say done" locally (melmac) before you push; push a canvas when a step is
+  - CI (`Tests`, docs) runs on pushes to `cm/feat/*` and the three lines only, not on `cm/dev/*`.
+  - Run the checks of "Checks before you say done" locally (melmac) before you push; push a feature branch when a step is
     finished, not every intermediate commit (each push cancels and restarts a ~60 min run).
   - Commits that change only docs, results or job scripts (no `Prog/`, `Libraries/`, `Analysis/`, `testsuite/`,
     build files or workflows) carry `[skip ci]` in the subject. Merge gate: green CI on the last commit that changed
@@ -49,7 +50,7 @@ need to read the whole code base.
   - **A** — silently wrong results in the code path being worked on or in a configuration used in production
     (the run ends normally but the numbers are wrong, or a guard that hides such failures): interrupt the current
     step, write the entry, warn the production users (the session or card that runs production) at once, fix it as
-    its own small dev/canvas feature, merge, return to the step.
+    its own small feature branch, merge, return to the step.
   - **B** — a real bug outside the current code path (wrong results or crashes elsewhere, hangs, wrong measurements
     of features nobody uses now): entry + one line on the whiteboard card; fixed in one batch feature after each
     phase merge.
@@ -58,11 +59,11 @@ need to read the whole code base.
   - Limits: one interruption at a time (an A found during an A fix comes next, no stack); at most two unmerged
     feature branches (the current step plus one A fix); unsure between A and B -> ask the owner, treat it as B
     meanwhile.
-    While CI runs on a canvas, the next canvas may already be prepared (owner, 2026-11-26); merges stay one
+    While CI runs on a feature branch, the next one may already be prepared (owner, 2026-11-26); merges stay one
     after another.
 - **Status and ideas** (owner rule, 2026-11-26) live in `manager_tools/` on `Code-modularity`, `Code-modularity-CPU`
   and `Code-modularity-GPU` of the fork, the same on all three (public, owner's OK 2026-11-26; until then the private
-  repo `luisthremer/alf-ops`). Commit them directly (they are not code: no dev/canvas) with `[skip ci]` in the
+  repo `luisthremer/alf-ops`). Commit them directly (they are not code: no feature branch) with `[skip ci]` in the
   subject on any of the three, then run `./manager_tools/sync.sh` to copy the folder to the other two:
   - The owner's progress page https://claude.ai/artifact/PmMk2VMb8iUzXtnEYUcHc3 is the only status page and the one list of all ideas, plans,
     tasks and bugs (owner, 2026-11-29; replaces `manager_tools/STATUS.md` and `.handoff/REGISTER.md`). Only the manager
@@ -79,19 +80,19 @@ need to read the whole code base.
 | Kind of code | Place | Rule |
 |---|---|---|
 | Orchestration of a run | `Prog/main.F90` | Calls only. No logic, no new state. |
-| One-time setup, info file | `Prog/qmc_setup_mod.F90` | `Setup_model`, `Setup_fields`, `Setup_update_schemes`, `Write_info_*`. |
-| Per-walker state (G, UDV stacks, phase) | `Prog/qmc_walker_mod.F90` (`qmc_walker_t`) | Large arrays are allocated once per run in `Walker_alloc`, not per call. With `N_walkers > 1`, `Walker_activate`/`Walker_deactivate` swap the walker's fields (`nsigma%f`) and RNG state in and out; new per-chain module state must be added there (engine.md §5). |
-| Sweeps | `Prog/qmc_sweep_mod.F90` | `Sweep_up`, `Sweep_down`. |
-| Langevin / HMC / global MALA steps | `Prog/qmc_driver_mod.F90` | |
-| Propagation of G through a slice, local updates | `Prog/Wrapgr_mod.F90` (`WRAPGRUP`, `WRAPGRDO`) | Local update: `Upgrade2` (`upgrade_mod`), or delayed/submatrix (`lowrank_update_mod`, selected by `Sequential_scheme`). |
+| One-time setup, info file | `Prog/init/qmc_setup_mod.F90` | `Setup_model`, `Setup_fields`, `Setup_update_schemes`, `Write_info_*`. |
+| Per-walker state (G, UDV stacks, phase) | `Prog/montecarlo/qmc_walker_mod.F90` (`qmc_walker_t`) | Large arrays are allocated once per run in `Walker_alloc`, not per call. With `N_walkers > 1`, `Walker_activate`/`Walker_deactivate` swap the walker's fields (`nsigma%f`) and RNG state in and out; new per-chain module state must be added there (engine.md §5). |
+| Sweeps | `Prog/montecarlo/sweep/qmc_sweep_mod.F90` | `Sweep_up`, `Sweep_down`. |
+| Langevin / HMC / global MALA steps | `Prog/montecarlo/qmc_driver_mod.F90` | |
+| Propagation of G through a slice, local updates | `Prog/montecarlo/propagation/Wrapgr_mod.F90` (`WRAPGRUP`, `WRAPGRDO`) | Local update: `Upgrade2` (`upgrade_mod`), or delayed/submatrix (`lowrank_update_mod`, selected by `Sequential_scheme`). |
 | Stabilisation point | `Recompute_GR_phase` in `qmc_walker_mod` | The one routine a GPU stabilisation replaces. |
-| Run-time parameters (`&VAR_QMC`, `&VAR_TEMP`) | `Prog/QMC_runtime_var_mod.F90` | Declaration, namelist, default, broadcast, `get_`/`set_` pair, `public`; also `Prog/default_parameters_generic.py`. Settings are locked after `check_update_schemes_compatibility`. |
-| Model state (`Ndim`, `N_FL`, `Op_V`, `Op_T`, `WF_*`, …) | `Prog/Hamiltonian_main_mod.F90` | `PUBLIC, PROTECTED`: only Hamiltonian submodules write it. Tests use `Set_model_for_testing` + `Setup_flavor_map`. |
+| Run-time parameters (`&VAR_QMC`, `&VAR_TEMP`) | `Prog/init/QMC_runtime_var_mod.F90` | Declaration, namelist, default, broadcast, `get_`/`set_` pair, `public`; also `Prog/init/default_parameters_generic.py`. Settings are locked after `check_update_schemes_compatibility`. |
+| Model state (`Ndim`, `N_FL`, `Op_V`, `Op_T`, `WF_*`, …) | `Prog/model/Hamiltonian_main_mod.F90` | `PUBLIC, PROTECTED`: only Hamiltonian submodules write it. Tests use `Set_model_for_testing` + `Setup_flavor_map`. |
 | A model | `Prog/Hamiltonians/Hamiltonian_<Name>_smod.F90` + `Prog/Hamiltonians.list` | Copy `Hamiltonian_##NAME##_smod.F90`. See [`codemap/model.md`](docs/ai/codemap/model.md) §2. |
 | MPI communication | `Libraries/Modules/comm_mod.F90` | Use `is_root`, `comm_reduce_*`, `comm_bcast`; add an overload there if a type is missing. No new `#ifdef MPI` in `Prog/`. |
 | BLAS / LAPACK | `Libraries/Modules/linalg_mod.F90` (`la_z*`) | No direct `call zgemm(...)` in `Prog/` (CI fails). Add a wrapper there if one is missing. |
 | Errors | `runtime_error_mod`: `Terminate_on_error(ERROR_*, __FILE__, __LINE__)` | No `STOP` / `ERROR STOP` (CI fails). |
-| A new core source file | `Prog/` (flat, no sub-folders) + `SRCS` in `Prog/Makefile` | Dependencies are generated by `gen_deps.py`. |
+| A new core source file | The role folder under `Prog/` (`init`, `montecarlo/...`, `model`, `observables`, `debug`; each has a README with one line per file) + the bare file name in `SRCS` of `Prog/Makefile` | Dependencies are generated by `gen_deps.py`; file names stay unique across the tree; `Prog/Hamiltonians/` stays where it is. Add the README line. |
 | Unit tests | `testsuite/<Area>.tests/`, registered in `testsuite/CMakeLists.txt` | Every new routine with logic gets a test; tests must build in all STAB/LOG and MPI variants. |
 | User-visible changes | `CHANGELOG.md` | Only backward-incompatible changes and critical bugs. |
 | Algorithms | `Documentation/*.tex` | `sampling.tex` Alg. 1 names the file of each QMC step. |
@@ -110,7 +111,7 @@ need to read the whole code base.
 6. Keep the style of the file you edit (Fortran 2008, free form, `Kind=Kind(0.d0)`, `Implicit none`).
 7. Doxygen header on every new module and public routine (`!> @brief`, `!> @details`).
 
-## Commits (on canvas branches)
+## Commits
 
 - One task per commit. Subject: `<area>: <new state>`, no period (e.g.
   `lowrank: delayed scheme behind Sequential_scheme`). Inside a numbered plan: `<step>: <area>: …`.

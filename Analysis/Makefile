@@ -31,7 +31,9 @@ cov_eq.o: Predefined_Latt_mod.o
 cov_tau_ph.o: cov_tau.F90
 	$(ALF_FC) -c -o $@ $(ALF_FLAGS_ANA) -DPartHole $<
 
-Predefined_Latt_mod.o: ../Prog/Predefined_Latt_mod.F90
+# the lattice module of the simulation, in whatever sub-folder of Prog/ it sits
+vpath Predefined_Latt_mod.F90 $(shell find ../Prog -type d ! -path '*/.*')
+Predefined_Latt_mod.o: Predefined_Latt_mod.F90
 	$(ALF_FC) -c -o $@ $(ALF_FLAGS_ANA) $<
 
 %.o: %.F90

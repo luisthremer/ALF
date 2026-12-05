@@ -1,51 +1,34 @@
-# Branching rule: dev branch, canvas branch, merge
+# Branching rule: feature branch, merge
 
-**Rule (owner, 2026-11-25).** Every change that is merged into `Code-modularity` (and later into
-`Code-modularity-CPU` / `Code-modularity-GPU`) is written twice:
+**Rule (owner, 2026-11-25; canvas branch removed by the owner on 2026-12-05).** Every change is written on one
+feature branch and merged from there. There is no separate clean canvas branch any more.
 
-1. **Dev branch** `cm/dev/<feature>` — the real work. Commit as often as you like, iterate, fix,
-   until the code is correct and CI is green.
-2. **Canvas branch** `cm/feat/<feature>` — made fresh from the target branch after the dev branch
-   works. Re-implement the change as a sequence of tasks, **one task per commit**, in the order
-   a reviewer best understands it (a "red thread" from the start to the merge). Commits may be
-   large, but each does exactly one thing. The canvas is written with full knowledge of the final
-   code, so it can be cleaner than the history of the dev branch.
-
-Only the canvas branch is merged.
+- **Feature branch** `cm/feat/<feature>` (CI runs on its pushes) or, for work checked only locally,
+  `cm/dev/<feature>` (no CI). Several branches per feature are fine (`cm/dev/<feature>-<part>`); larger efforts
+  use an integration branch (`cm/dev/<feature>-integrate`) that collects them.
+- Commit as you go; each commit does one thing and says so (see "Commits" in `AGENTS.md`).
 
 ## Before the merge
 
-- [ ] `git diff cm/dev/<feature> cm/feat/<feature>` is empty (same files, same content). If the
-      canvas is deliberately better (a comment, a name), port that back to the dev branch first.
-- [ ] Every canvas commit builds (`git rebase -x 'make -j8 program' <target>` or equivalent).
-- [ ] Fork CI is green on the canvas tip.
-- [ ] One more test after CI (the feature's own check, e.g. a run or the scheme comparison).
-- [ ] Merge with `git merge --no-ff cm/feat/<feature>` into the target; message
-      `Merge cm/feat/<feature>: <one line>`.
+- [ ] The tip builds and the checks of "Checks before you say done" in `AGENTS.md` pass.
+- [ ] Fork CI is green on the last commit that changed code (for `cm/feat/*`), or the local checks are recorded.
+- [ ] One more test of the feature itself (e.g. a run or the scheme comparison).
+- [ ] Merge with `git merge --no-ff <branch>` into the target; message `Merge <branch>: <one line>`.
 
 ## After the merge: archive
 
 ```bash
-git tag -a archive/cm/<feature>/dev  cm/dev/<feature>  -m "<what was tried here; merged as <merge sha>; results in <path>>"
-git tag -a archive/cm/<feature>/feat cm/feat/<feature> -m "Canvas of <feature>, merged into <target> as <merge sha>"
-git push fork archive/cm/<feature>/dev archive/cm/<feature>/feat
+git tag -a archive/cm/<feature> <branch> -m "<what was done; merged into <target> as <merge sha>; results in <path>>"
+git push fork archive/cm/<feature>
 ```
-Add a row to the table below. Then delete both branches, on the fork and locally
-(standing yes of the owner, 2026-11-26), but only when all of these hold:
-- the canvas is merged (its tip is an ancestor of the target branch);
-- `archive/cm/<feature>/dev` and `archive/cm/<feature>/feat` are on the fork and point exactly at the
-  branch tips (`git ls-remote fork 'refs/tags/archive/cm/<feature>/*'`);
-- no worktree has the branch checked out and no open pull request uses it as head.
+Add a row to the table below. Then delete the branch, on the fork and locally (standing yes of the owner,
+2026-11-26), but only when it is merged, its archive tag is on the fork and points at its tip, no worktree has it
+checked out and no open pull request uses it as head.
 
-```bash
-git push fork --delete cm/dev/<feature> cm/feat/<feature>
-git branch -D cm/dev/<feature> cm/feat/<feature>
-```
 Every other branch (R&D, production, backups, anything without an archive tag) is deleted only after
 the owner says yes for that branch.
 
-Several dev branches per feature are fine (`cm/dev/<feature>-<part>`); larger efforts may use an
-integration branch (`cm/dev/<feature>-integrate`) before the single canvas.
+Rows before 2026-12-05 list a dev tag and a canvas tag from the old two-branch rule.
 
 ## Archive
 

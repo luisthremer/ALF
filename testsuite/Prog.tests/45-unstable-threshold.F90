@@ -1,4 +1,4 @@
-! ALF_UNSTABLE_THRESHOLD (Prog/control_mod.F90, control_read_threshold): abort threshold of the G
+! ALF_UNSTABLE_THRESHOLD (Prog/montecarlo/control_mod.F90, control_read_threshold): abort threshold of the G
 ! precision check Control_PrecisionG (default: 10).
 ! The program reads the environment variable as control_init does and then compares two Green
 ! functions that differ by exactly 0.5 in one element (max |A - B| = 0.5, exact in binary).

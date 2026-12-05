@@ -1,4 +1,4 @@
-! Trace_updates_mod (Prog/Trace_updates_mod.F90): Trace_update_write appends one line per call to
+! Trace_updates_mod (Prog/debug/Trace_updates_mod.F90): Trace_update_write appends one line per call to
 ! trace_updates.txt with nt, n_op, Re(R), Im(R), Weight, ranf, toggle (0/1). The test removes the file,
 ! writes two lines and reads them back; values exact in binary, so the comparison is exact.
 Program trace_updates_test

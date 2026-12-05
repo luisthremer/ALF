@@ -1382,6 +1382,7 @@ contains
 #ifdef ALF_TRACE_UPDATES
       Use Trace_updates_mod, only: Trace_update_write
 #endif
+      Use replay_mod, only: replay_mode, Replay_decision, REPLAY_LOCAL
       Implicit none
 
       Complex (Kind=Kind(0.d0)), Intent(InOut) :: GR(Ndim,Ndim,N_FL)
@@ -1404,6 +1405,7 @@ contains
 
       toggle = .false.
       ranf_val = ranf_wrap()           ! exactly one draw, as Upgrade2
+      if (replay_mode /= 0) call Replay_decision(REPLAY_LOCAL, Weight, ranf_val)
       if ( Weight > ranf_val )  Then
          toggle = .true.
          Phase = Phase * Ratiotot/sqrt(Ratiotot*conjg(Ratiotot))

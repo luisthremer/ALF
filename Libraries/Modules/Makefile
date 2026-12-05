@@ -64,6 +64,13 @@ HIPCC ?= $(if $(ROCM_PATH),$(ROCM_PATH),/opt/rocm)/bin/hipcc
 HIPOBJS = alf_la_hip_shim.o alf_hip_kernels.o alf_hip_qr.o
 endif
 
+# Sources may sit in any sub-folder of Libraries/: SRCS and the rules name them without the folder, make finds
+# them through VPATH, gen_deps.py --search finds them too (and stops on a name found twice). Objects, .mod files
+# and the archives stay here. SRCINC lets a C/C++ source include a header from another folder.
+SRCDIRS := $(shell find .. -type d ! -path '*/.*')
+VPATH := $(SRCDIRS)
+SRCINC := $(addprefix -I,$(SRCDIRS))
+
 # Dependency helper variables
 DEPSFILE := .deps.mk
 DEPSGEN := ../../Prog/gen_deps.py
@@ -79,9 +86,9 @@ $(LIB): $(DEPSFILE) $(OBJS) $(SHIMOBJ) $(HIPOBJS) $(NVOBJS)
 alf_vxb_none.o: alf_vxb_none.c
 	$(CC) -O2 -c $< -o $@
 alf_vxb_host.o: alf_vxb_host.cpp alf_vxb_body.h
-	$(CXX) -O2 -std=c++17 -fno-exceptions -c $< -o $@
+	$(CXX) -O2 -std=c++17 -fno-exceptions $(SRCINC) -c $< -o $@
 alf_vxb_cuda.o: alf_vxb_cuda.cu alf_vxb_body.h
-	$(NVCC) -O3 -std=c++17 -arch=sm_$(VXB_SM) -c $< -o $@
+	$(NVCC) -O3 -std=c++17 -arch=sm_$(VXB_SM) $(SRCINC) -c $< -o $@
 
 alf_la_hip_shim.o: alf_la_hip_shim.cpp
 	g++ -O2 -std=c++17 -D__HIP_PLATFORM_AMD__ -I$(ROCM_INC) -c $< -o $@
@@ -107,12 +114,12 @@ lattices_armv8.4-a.so: runtime_error_mod.F90 lattices_interface_mod.F90 matrix_m
 			runtime_error_mod.o matrix_mod.o lattices_v3_mod.o
 
 %.o: %.F90
-	$(ALF_FC) -c $(ALF_FLAGS_MODULES) $<
+	$(ALF_FC) -c $(ALF_FLAGS_MODULES) -o $@ $<
 
 libfakeintel.so: fakeintel.c
 	@for cc in gcc clang icc icx cc; do \
 		if command -v $$cc > /dev/null 2>&1; then \
-			$$cc -shared -fPIC -o libfakeintel.so fakeintel.c; \
+			$$cc -shared -fPIC -o libfakeintel.so $<; \
 			break; \
 		fi; \
 	done; \
@@ -126,13 +133,13 @@ linalg_sycl_shim.o: linalg_sycl_shim.cpp
 # SYCL kernels of the asynchronous block path (gpu_lowrank_mod): a shared library, because the device code of user SYCL kernels is
 # registered with the SYCL runtime only when the sycl driver links it (an ifx-linked object gives "No kernel named ... was found")
 libalfsb.so: linalg_sycl_blk.cpp alf_vxb_sycl.cpp alf_vxb_body.h
-	icpx -fsycl -fPIC -shared -O2 -std=c++17 $(ALF_SYCL_FLAGS) -I$(MKLROOT)/include linalg_sycl_blk.cpp alf_vxb_sycl.cpp -o $@ -qmkl -lmkl_sycl_blas
+	icpx -fsycl -fPIC -shared -O2 -std=c++17 $(ALF_SYCL_FLAGS) $(SRCINC) -I$(MKLROOT)/include $(filter %.cpp,$^) -o $@ -qmkl -lmkl_sycl_blas
 
 entanglement_mod.o: entanglement_mod.F90
-	$(ALF_FC) -c $(shell echo $(ALF_FLAGS_MODULES) | sed 's| -pedantic||') $<
+	$(ALF_FC) -c $(shell echo $(ALF_FLAGS_MODULES) | sed 's| -pedantic||') -o $@ $<
 
 $(DEPSFILE): $(SRCS) $(DEPSGEN)
-	python3 $(DEPSGEN) $(SRCS) > $(DEPSFILE)
+	python3 $(DEPSGEN) --search .. $(SRCS) > $@.tmp && mv $@.tmp $@
 
 clean: $(DEPSFILE)
 	rm -f $(OBJS) $(MODS) $(LIB) $(DEPSFILE) libfakeintel.so linalg_sycl_shim.o alf_la_hip_shim.o alf_hip_kernels.o alf_hip_qr.o libalfsb.so alf_vxb_cuda.o alf_vxb_host.o alf_vxb_none.o

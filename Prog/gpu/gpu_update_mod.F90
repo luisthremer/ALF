@@ -73,6 +73,7 @@ Module gpu_update_mod
   Use Hamiltonian_main, only: calc_fl_map, ham, n_fl, n_fl_eff, n_sun, ndim, nsigma, op_v, reconstruction_needed
   Use Control, only: Control_upgrade, Control_upgrade_eff
   Use Random_Wrap, only: ranf_wrap
+  Use replay_mod, only: replay_mode, Replay_decision, REPLAY_LOCAL
   Use Natural_Constants, only: Eps_small
   Use gpu_state_mod, only: g_d, g_dev_ok, g_host_ok, gpu_active, gpu_env_is, info_line, nsigma_d, scr_vec, &
        & upd_cnt, v_exp, v_meta, v_type, v_nmax, v_nd
@@ -521,7 +522,7 @@ Contains
     Complex (Kind=Kind(0.d0)) :: Z, D_Mat, myexp, g_loc, Mat11, vii, xv, Zg, s1, s2
     Complex (Kind=Kind(0.d0)) :: gb(V_NMAX,V_NMAX,N_FL), Dl(V_NMAX,N_FL), Mat(V_NMAX,V_NMAX)
     Complex (Kind=Kind(0.d0)) :: Xm(V_NMAX,V_NMAX), Tm(V_NMAX,V_NMAX)
-    Real (Kind=Kind(0.d0)) :: Weight
+    Real (Kind=Kind(0.d0)) :: Weight, ranf_val
     Integer :: nf, nf_eff, op_dim_nf, p1, m, k, r2
     Logical :: lr, lrf, lrg, gen(N_FL), im
 
@@ -621,7 +622,9 @@ Contains
     endif
 
     upd_cnt(1) = upd_cnt(1) + 1
-    if ( Weight > ranf_wrap() )  Then
+    ranf_val = ranf_wrap()
+    if (replay_mode /= 0) call Replay_decision(REPLAY_LOCAL, Weight, ranf_val)
+    if ( Weight > ranf_val )  Then
        toggle = .true.
        upd_cnt(2) = upd_cnt(2) + 1
        if (.not. im) Phase = Phase * Ratiotot/sqrt(Ratiotot*conjg(Ratiotot))

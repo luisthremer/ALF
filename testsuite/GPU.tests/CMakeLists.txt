@@ -257,6 +257,15 @@ else()
     endif()
     add_test(NAME gpu-state-e2e COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gpu_e2e.py ${gpu_e2e_args})
     set_tests_properties(gpu-state-e2e PROPERTIES TIMEOUT 1200)
+    # replay test (seam S2, ticket #16): host run records its accept/reject decisions (ALF_REPLAY=record), the GPU path replays
+    # them from the same stored configuration and must agree sweep by sweep within the tolerance rule; negative controls inside
+    set(gpu_replay_args --exe ${PROG_DIR}/ALF.out --start ${CMAKE_CURRENT_SOURCE_DIR}/../../Scripts_and_Parameters_files/Start
+        --work ${CMAKE_CURRENT_BINARY_DIR}/replay_runs)
+    if("${FLAG_LIST}" MATCHES "-DMPI")
+      list(APPEND gpu_replay_args --mpiexec "${mpirun_string}")
+    endif()
+    add_test(NAME gpu-replay COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gpu_replay.py ${gpu_replay_args})
+    set_tests_properties(gpu-replay PROPERTIES TIMEOUT 1800)
     # L6: confin_0 with a field value 0 stops with the field check (serial builds)
     if(NOT "${FLAG_LIST}" MATCHES "-DMPI")
       add_test(NAME gpu-confin-zero COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gpu_confin_zero.py ${PROG_DIR}/ALF.out
