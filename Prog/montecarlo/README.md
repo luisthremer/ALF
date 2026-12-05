@@ -1,0 +1,7 @@
+# Prog/montecarlo
+
+The Monte Carlo run. Sub-folders hold one step each; this folder holds what they share.
+
+- `qmc_driver_mod.F90`: Langevin, HMC and global MALA steps of a run (the Monte Carlo driver).
+- `qmc_walker_mod.F90`: State of one walker (Green function, UDV stacks, phase) and its stabilisation point.
+- `control_mod.F90`: Run statistics (acceptance, precision of G, phase checks) used by sweep, updates, stabilisation, time-displaced and global moves; hence at this level.
