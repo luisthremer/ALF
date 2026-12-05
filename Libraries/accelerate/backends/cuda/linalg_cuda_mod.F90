@@ -61,6 +61,7 @@ module linalg_cuda_mod
   use omp_lib, only: omp_target_is_present, omp_get_default_device
   use openacc, only: acc_get_cuda_stream, acc_async_sync
   use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
+  use device_memory_mod, only: Sync_to_host_r, Sync_to_host_i, Sync_to_device_i
   implicit none
   private
   public :: cu_zgemm, cu_zgemm_cr, cu_ztrsm, cu_zgeqrf, cu_zunmqr, cu_zgetrf, cu_zgetri
@@ -233,7 +234,7 @@ contains
     if (.not. inited) return
     call chk(cudaStreamSynchronize(hstream), 'cudaStreamSynchronize')
     if (islot == 0) return
-    !$omp target update from(dinfo(1:islot))
+    call Sync_to_host_i('backend, cuSOLVER info slots', islot, dinfo)
     h = dinfo(1:islot)
     do i = 1, islot
       if (h(i) < 0 .or. (h(i) > 0 .and. .not. islot_tol(i))) then
@@ -548,7 +549,7 @@ contains
       endif
     enddo
     ! D->H: n column norms for the host sort of la_zqrpp
-    !$omp target update from(dnrm(1:n))
+    call Sync_to_host_r('backend, column norms (host sort)', n, dnrm)
     nrm(1:n) = dnrm(1:n)
   end subroutine cu_colnorms
 
@@ -559,7 +560,7 @@ contains
     integer(c_int), intent(inout) :: ipvt(n)
     integer :: i, j
     ! H->D: the n-entry permutation
-    !$omp target update to(ipvt(1:n))
+    call Sync_to_device_i('backend, pivot order', n, ipvt)
     call grow_c(dscr, m*n)
     !$omp target teams distribute parallel do collapse(2)
     do j = 1, n

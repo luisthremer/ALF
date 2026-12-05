@@ -83,10 +83,12 @@ Module gpu_wrap_mod
 #endif
   Use accel_config_mod, only: Accel_declare_flag, Accel_declare_number, Accel_get_int, Accel_get_log, ACCEL_EXPERIMENTAL, &
        & ACCEL_STABLE
-  Use gpu_state_mod, only: finite_c, g_d, gpu_is_g_d, gpu_env_get, gpu_env_is, hop_ac, hop_at, hop_aux, hop_big, &
-       & hop_cval, hop_gptr, hop_gstart, hop_meta, hop_p, hop_rval, hop_start, info_line, is_finite, nsigma_d, &
-       & rand_mat, rnd, scr_c, selftest_fail, td_any, td_grp, td_n, v_exp, v_meta, v_p, v_type, vr_ent, vr_ptr, &
-       & v_u, v_m, v_e, v_g, v_phi4, v_sstart, v_seg, v_hasnd, v_nmax, v_nd
+  Use device_memory_mod, only: Dev_map_hopd, Dev_map_test, Dev_unmap_test, Dt => dev_test, g_d, hop_ac, hop_at, hop_aux, &
+       &                       hop_cval, hop_gptr, hop_meta, hop_p, hop_rval, hop_start, nsigma_d, scr_c, v_exp, v_meta, v_p, &
+       &                       v_type, vr_ent, vr_ptr, v_u, v_m, v_e, v_g, v_phi4, v_nmax, Hd, Sync_to_device, Sync_to_host, &
+       &                       Sync_to_device_r, Sync_to_device_i
+  Use gpu_state_mod, only: finite_c, gpu_is_g_d, gpu_env_get, gpu_env_is, hop_big, hop_gstart, info_line, is_finite, rand_mat, &
+       &                        rnd, selftest_fail, td_any, td_grp, td_n, v_sstart, v_seg, v_hasnd, v_nd
 
   Implicit none
 
@@ -109,7 +111,6 @@ Module gpu_wrap_mod
   Logical, Save :: hopd_built = .false.
   Logical, Save :: hopd_opt = .false.          ! gpu_hopd = .true.: dense hopping product Hd (opt-in; KNOWN_ISSUES G2)
   Integer, Save :: st_t = 1                    ! slice used by the self-test hop calls (cpu_hop / dev_hop)
-  Complex (Kind=Kind(0.d0)), Allocatable, Save :: Hd(:,:,:,:)
 
 Contains
 
@@ -268,26 +269,20 @@ Contains
 
   Subroutine hopd_build()
     Implicit none
-    Integer :: nf, w, i, nfl
-    Complex (Kind=Kind(0.d0)), allocatable :: Id(:,:)
+    Integer :: nf, w, nfl
     if (hopd_built) return
     nfl = size(G_d,3)
     allocate(Hd(Ndim,Ndim,nfl,4))
-    !$omp target enter data map(alloc: Hd)
-    allocate(Id(Ndim,Ndim)); Id = (0.d0,0.d0)
-    do i = 1, Ndim
-       Id(i,i) = (1.d0,0.d0)
-    enddo
+    call Dev_map_hopd()
     do nf = 1, nfl
        do w = 1, 4
-          call k_set_c(Ndim*Ndim, Id, Hd(1,1,nf,w))
+          call k_set_id(Ndim, Ndim, Hd(1,1,nf,w))
        enddo
        call hop_left (Hd(1,1,nf,1), Ndim, Ndim, nf, 1, .true.)
        call hop_right(Hd(1,1,nf,2), Ndim, Ndim, nf, 2, .true.)
        call hop_right(Hd(1,1,nf,3), Ndim, Ndim, nf, 1, .false.)
        call hop_left (Hd(1,1,nf,4), Ndim, Ndim, nf, 2, .false.)
     enddo
-    deallocate(Id)
     hopd_built = .true.
   end subroutine hopd_build
 
@@ -370,15 +365,9 @@ Contains
     Implicit none
     Integer, intent(in) :: ld, n, nf
     Complex (Kind=Kind(0.d0)), intent(inout) :: A(ld,*), B(ld,*)
-    Integer :: ga, gb, g, e, i
-    Complex (Kind=Kind(0.d0)), allocatable :: Id(:,:)
-    allocate(Id(ld,n)); Id = (0.d0,0.d0)
-    do i = 1, n
-       Id(i,i) = (1.d0,0.d0)
-    enddo
-    call k_set_c(ld*n, Id, A)
-    call k_set_c(ld*n, Id, B)
-    deallocate(Id)
+    Integer :: ga, gb, g, e
+    call k_set_id(ld, n, A)
+    call k_set_id(ld, n, B)
     ga = hop_gstart(nf); gb = hop_gstart(nf+1) - 1
     if (gb < ga) return
     do g = gb, ga, -1
@@ -398,17 +387,20 @@ Contains
     enddo
   end subroutine gpu_symm_build
 
-  Subroutine k_set_c(nel, src, dst)
+  !> dst(1:ld,1:n) <- identity (rows n+1..ld zero), on the device: no host copy
+  Subroutine k_set_id(ld, n, dst)
     Implicit none
-    Integer, intent(in) :: nel
-    Complex (Kind=Kind(0.d0)), intent(in) :: src(nel)
-    Complex (Kind=Kind(0.d0)), intent(inout) :: dst(nel)
-    Integer :: i
-    !$omp target teams distribute parallel do map(to: src(1:nel))
-    do i = 1, nel
-       dst(i) = src(i)
+    Integer, intent(in) :: ld, n
+    Complex (Kind=Kind(0.d0)), intent(inout) :: dst(ld,n)
+    Integer :: i, j
+    !$omp target teams distribute parallel do collapse(2)
+    do j = 1, n
+       do i = 1, ld
+          dst(i,j) = (0.d0,0.d0)
+          if (i == j) dst(i,j) = (1.d0,0.d0)
+       enddo
     enddo
-  end subroutine k_set_c
+  end subroutine k_set_id
 
 !--------------------------------------------------------------------
   Subroutine hop_left(M, ld, ncol, nf, k, desc)
@@ -1768,16 +1760,16 @@ Contains
     select case (f)
     case ('hop')
        hop_Rval(1) = hop_Rval(1)*(1.d0 + 1.d-6)
-       !$omp target update to(hop_Rval)
+       call Sync_to_device_r('fault injection', size(hop_Rval), hop_Rval)
     case ('hopc')
        hop_Cval(1) = hop_Cval(1) + cmplx(1.d-6, 0.d0, kind(0.d0))
-       !$omp target update to(hop_Cval)
+       call Sync_to_device('fault injection', size(hop_Cval), hop_Cval)
     case ('vexp')      ! 1e-6: a 1e-9 change of one table entry is below the 1e-10 Frobenius tolerance (one row of N)
        V_exp(1) = V_exp(1)*(1.d0 + 1.d-6)
-       !$omp target update to(V_exp)
+       call Sync_to_device('fault injection', size(V_exp), V_exp)
     case ('nan')
        hop_Rval(1) = nan
-       !$omp target update to(hop_Rval)
+       call Sync_to_device_r('fault injection', size(hop_Rval), hop_Rval)
     case ('order')
        fault_order = .true.
     case default
@@ -1867,12 +1859,12 @@ Contains
     Real (Kind=Kind(0.d0)), intent(in) :: tol
     Integer :: nf, t, tt(3), it, op, j, ntest, nbad, t2
     Real (Kind=Kind(0.d0)) :: dmax(5), dsy, d, dctl
-    Complex (Kind=Kind(0.d0)), allocatable :: A0(:,:), A1(:,:), Dt(:,:), S0(:,:,:), S1(:,:,:)
+    Complex (Kind=Kind(0.d0)), allocatable :: A0(:,:), A1(:,:), S0(:,:,:), S1(:,:,:)
     Character (len=10), parameter :: opname(5) = (/ 'mmthr     ', 'mmthr_m1  ', 'mmthl     ', 'mmthlc    ', 'mmthl_m1  ' /)
     Character (len=256) :: line
     dmax = 0.d0; dsy = 0.d0; ntest = 0
-    allocate(A0(Ndim,Ndim), A1(Ndim,Ndim), Dt(Ndim,Ndim), S0(Ndim,Ndim,N_FL), S1(Ndim,Ndim,N_FL))
-    !$omp target enter data map(alloc: Dt)
+    allocate(A0(Ndim,Ndim), A1(Ndim,Ndim), S0(Ndim,Ndim,N_FL), S1(Ndim,Ndim,N_FL))
+    call Dev_map_test(Ndim,Ndim)
     do t = 1, Ltrot
        ! slices where some element is active (propagation or Symm kind) plus the boundaries
        if (t /= 1 .and. t /= Ltrot) then
@@ -1885,9 +1877,9 @@ Contains
              A1 = A0
              call cpu_hop(op, nf, A1)
              Dt = A0
-             !$omp target update to(Dt)
+             call Sync_to_device('self-test', size(Dt), Dt)
              call dev_hop(op, nf, Dt, Ndim, Ndim)
-             !$omp target update from(Dt)
+             call Sync_to_host('self-test', size(Dt), Dt)
              d = frob_rel(Dt, A1)
              if (d > dmax(op)) dmax(op) = d
              ntest = ntest + 1
@@ -1904,9 +1896,9 @@ Contains
              enddo
              call Hop_mod_Symm(S1, S0, t, t2)
              Dt = A0
-             !$omp target update to(Dt)
+             call Sync_to_device('self-test', size(Dt), Dt)
              call gpu_symm(Dt, Ndim, Ndim, nf, t, t2)
-             !$omp target update from(Dt)
+             call Sync_to_host('self-test', size(Dt), Dt)
              d = frob_rel(Dt, S1(:,:,nf))
              if (d > dsy) dsy = d
              ntest = ntest + 1
@@ -1929,13 +1921,13 @@ Contains
     A1 = A0
     st_t = tt(2); call cpu_hop(1, 1, A1)
     Dt = A0
-    !$omp target update to(Dt)
+    call Sync_to_device('self-test', size(Dt), Dt)
     st_t = tt(1); call dev_hop(1, 1, Dt, Ndim, Ndim)
-    !$omp target update from(Dt)
+    call Sync_to_host('self-test', size(Dt), Dt)
     dctl = frob_rel(Dt, A1)
     st_t = 1
-    !$omp target exit data map(delete: Dt)
-    deallocate(A0, A1, Dt, S0, S1)
+    call Dev_unmap_test()
+    deallocate(A0, A1, S0, S1)
     nbad = 0
     write(line,'(A,ES10.3,A)') 'GPU wrap self-test time-dependent hopping negative control (device at an inactive slice vs host at an active one): diff ', dctl, ' (must exceed tol)'
     call say(line)
@@ -1957,7 +1949,7 @@ Contains
     Integer(int64) :: s
     Integer :: nf, op, ic, ish, nrow, ncl, nbad, ncase, nsp, nops, nsyn
     Real (Kind=Kind(0.d0)) :: dh(5,2), dv(8), dsl(4), dwa(2), dwo(2), dskip, dsyn
-    Complex (Kind=Kind(0.d0)), allocatable :: A0(:,:), A1(:,:), A2(:,:), Dt(:,:)
+    Complex (Kind=Kind(0.d0)), allocatable :: A0(:,:), A1(:,:), A2(:,:)
     Character (len=512) :: line
     Character (len=10), parameter :: opname(5) = (/ 'mmthr     ', 'mmthr_m1  ', 'mmthl     ', 'mmthlc    ', 'mmthl_m1  ' /)
     Integer :: nw, ncolp
@@ -1991,14 +1983,15 @@ Contains
              endif
              ! left routines (1,2,4): matrix Ndim x ncl, right (3,5): nrow x Ndim
              if (op == 3 .or. op == 5) then
-                allocate(A0(nrow,Ndim), A1(nrow,Ndim), A2(nrow,Ndim), Dt(nrow,Ndim))
+                allocate(A0(nrow,Ndim), A1(nrow,Ndim), A2(nrow,Ndim))
+                call Dev_map_test(nrow,Ndim)
              else
-                allocate(A0(Ndim,ncl), A1(Ndim,ncl), A2(Ndim,ncl), Dt(Ndim,ncl))
+                allocate(A0(Ndim,ncl), A1(Ndim,ncl), A2(Ndim,ncl))
+                call Dev_map_test(Ndim,ncl)
              endif
              call rand_mat(A0, s)
              A1 = A0
              call cpu_hop(op, nf, A1)
-             !$omp target enter data map(alloc: Dt)
              do ic = 1, 2
                 if (ic == 1) then
                    gpu_dense_left_mode = 1
@@ -2006,19 +1999,19 @@ Contains
                    gpu_dense_left_mode = 0
                 endif
                 Dt = A0
-                !$omp target update to(Dt)       ! self-test: upload the random input
+                call Sync_to_device('self-test', size(Dt), Dt)   ! self-test: upload the random input
                 if (op == 3 .or. op == 5) then
                    call dev_hop(op, nf, Dt, size(Dt,1), size(Dt,1))      ! right: nrow rows
                 else
                    call dev_hop(op, nf, Dt, size(Dt,1), size(Dt,2))      ! left: ncol columns
                 endif
-                !$omp target update from(Dt)     ! self-test: download the result for the comparison
+                call Sync_to_host('self-test', size(Dt), Dt)   ! self-test: download the result for the comparison
                 A2 = Dt
                 call acc_max(dh(op,ic), frob_rel(A2, A1))
                 ncase = ncase + 1
              enddo
-             !$omp target exit data map(delete: Dt)
-             deallocate(A0, A1, A2, Dt)
+             call Dev_unmap_test()
+             deallocate(A0, A1, A2)
           enddo
        enddo
     enddo
@@ -2102,7 +2095,6 @@ Contains
     Implicit none
     Integer :: nf, e, nel, ng, nsmall, nbig, ndmax
     Integer(int64) :: l0
-    Complex (Kind=Kind(0.d0)), allocatable :: Dt(:,:)
     Character (len=512) :: line
 
     do nf = 1, N_FL
@@ -2122,13 +2114,13 @@ Contains
        call say(line)
     enddo
     if (.not. hop_big(1)) then
-       allocate(Dt(Ndim,Ndim)); Dt = z1
-       !$omp target enter data map(to: Dt)
+       call Dev_map_test(Ndim,Ndim)
+       Dt = z1
+       call Sync_to_device('self-test', size(Dt), Dt)
        l0 = gpu_n_launch; call gpu_mmthr(Dt, Ndim, Ndim, 1, 1)
        write(line,'(A,I0,A)') 'GPU wrap structure: launches per B_T (mmthr): ', gpu_n_launch - l0, ' (= number of groups)'
        call say(line)
-       !$omp target exit data map(delete: Dt)
-       deallocate(Dt)
+       call Dev_unmap_test()
     endif
   end subroutine report_structure
 
@@ -2142,7 +2134,7 @@ Contains
     Integer, intent(out) :: ncases, nops
     Integer :: nf, n, sp, nt, i, nstride, t0
     Complex (Kind=Kind(0.d0)) :: zsp, old
-    Complex (Kind=Kind(0.d0)), allocatable :: A0(:,:), A1(:,:), A2(:,:), Dt(:,:)
+    Complex (Kind=Kind(0.d0)), allocatable :: A0(:,:), A1(:,:), A2(:,:)
     Character (len=1) :: cop
     Type (Operator) :: Otmp
     Real (Kind=Kind(0.d0)) :: d
@@ -2150,8 +2142,8 @@ Contains
     t0 = 1
     dv = 0.d0; dwa = 0.d0; dwo = 0.d0; dskip = 0.d0; ncases = 0; nops = 0
     nstride = max(1, size(Op_V,1)/48)
-    allocate(A0(Ndim,Ndim), A1(Ndim,Ndim), A2(Ndim,Ndim), Dt(Ndim,Ndim))
-    !$omp target enter data map(alloc: Dt)
+    allocate(A0(Ndim,Ndim), A1(Ndim,Ndim), A2(Ndim,Ndim))
+    call Dev_map_test(Ndim,Ndim)
     do nf = 1, N_FL
        do n = 1, size(Op_V,1)
           if (mod(n-1, nstride) /= 0 .and. n /= size(Op_V,1)) cycle
@@ -2163,7 +2155,7 @@ Contains
              zsp = cmplx(real(sp,kind(0.d0)), 0.d0, kind(0.d0))
              if (V_type(n) == 4) zsp = cmplx(real(sp,kind(0.d0)), 0.3d0*real(sp,kind(0.d0)), kind(0.d0))
              nsigma_d(n,t0) = zsp
-             !$omp target update to(nsigma_d(n:n,t0:t0))   ! self-test: set the field value of this case on the device
+             call Sync_to_device('self-test', 1, nsigma_d(n,t0))   ! self-test: set the field value of this case on the device
              ncases = ncases + 1
              do i = 1, 2
                 if (i == 1) cop = 'n'
@@ -2199,7 +2191,7 @@ Contains
              call dev_run_W(A0, Dt, n, nf, t0, -1, 2, A2); call acc_max(dwo(2), frob_rel(A2, A1))
           enddo
           nsigma_d(n,t0) = old
-          !$omp target update to(nsigma_d(n:n,t0:t0))
+          call Sync_to_device('self-test', 1, nsigma_d(n,t0))
        enddo
     enddo
 
@@ -2213,7 +2205,7 @@ Contains
        if (sp == 0) cycle
        zsp = cmplx(real(sp,kind(0.d0)), 0.d0, kind(0.d0))
        nsigma_d(1,t0) = zsp
-       !$omp target update to(nsigma_d(1:1,t0:t0))
+       call Sync_to_device('self-test', 1, nsigma_d(1,t0))
        call rand_mat(A0, s)
        A1 = A0; call Op_mmultR(A1, Otmp, zsp, 'n', t0)
        call dev_run_R(A0, Dt, 1, 1, t0, 'n', A2); call acc_max(dskip, frob_rel(A2, A1))
@@ -2226,9 +2218,9 @@ Contains
     enddo
     V_meta(4,1,1) = v_skip_of(Op_V(1,1))
     nsigma_d(1,t0) = old
-    !$omp target update to(nsigma_d(1:1,t0:t0))
-    !$omp target exit data map(delete: Dt)
-    deallocate(A0, A1, A2, Dt)
+    call Sync_to_device('self-test', 1, nsigma_d(1,t0))
+    call Dev_unmap_test()
+    deallocate(A0, A1, A2)
   end subroutine test_vop
 
   Integer function v_skip_of(Op)
@@ -2246,9 +2238,9 @@ Contains
     Integer, intent(in) :: n, nf, t
     Character (len=1), intent(in) :: cop
     Dt = A0
-    !$omp target update to(Dt)
+    call Sync_to_device('self-test', size(Dt), Dt)
     call gpu_Vop_R(Dt, Ndim, Ndim, n, nf, t, cop)
-    !$omp target update from(Dt)
+    call Sync_to_host('self-test', size(Dt), Dt)
     Aout = Dt
   end subroutine dev_run_R
 
@@ -2259,9 +2251,9 @@ Contains
     Integer, intent(in) :: n, nf, t, sign
     Character (len=1), intent(in) :: cop
     Dt = A0
-    !$omp target update to(Dt)
+    call Sync_to_device('self-test', size(Dt), Dt)
     call gpu_Vop_L(Dt, Ndim, Ndim, n, nf, t, cop, sign)
-    !$omp target update from(Dt)
+    call Sync_to_host('self-test', size(Dt), Dt)
     Aout = Dt
   end subroutine dev_run_L
 
@@ -2271,9 +2263,9 @@ Contains
     Complex (Kind=Kind(0.d0)), intent(inout) :: Dt(Ndim,Ndim), Aout(Ndim,Ndim)
     Integer, intent(in) :: n, nf, t, dir, ntype
     Dt = A0
-    !$omp target update to(Dt)
+    call Sync_to_device('self-test', size(Dt), Dt)
     call gpu_Vop_wrap(Dt, Ndim, n, nf, t, dir, ntype)
-    !$omp target update from(Dt)
+    call Sync_to_host('self-test', size(Dt), Dt)
     Aout = Dt
   end subroutine dev_run_W
 
@@ -2284,7 +2276,7 @@ Contains
     Integer(int64), intent(inout) :: s
     Real (Kind=Kind(0.d0)), intent(out) :: dsl(4), dwu, dwd
     Integer :: nf, it, t, n, ish, iv, sg, nrow, ncl, ncolp
-    Complex (Kind=Kind(0.d0)), allocatable :: A0(:,:), A1(:,:), A2(:,:), Dt(:,:)
+    Complex (Kind=Kind(0.d0)), allocatable :: A0(:,:), A1(:,:), A2(:,:)
     Character (len=1) :: cop
     Logical :: desc
     Integer :: ts(3)
@@ -2304,8 +2296,8 @@ Contains
              endif
              if (nf == 1 .and. it == 1 .and. ish == 1) call say('GPU wrap self-test progress: fused slice rows')
              ! rows (matrix Ndim x ncl)
-             allocate(A0(Ndim,ncl), A1(Ndim,ncl), A2(Ndim,ncl), Dt(Ndim,ncl))
-             !$omp target enter data map(alloc: Dt)
+             allocate(A0(Ndim,ncl), A1(Ndim,ncl), A2(Ndim,ncl))
+             call Dev_map_test(Ndim,ncl)
              do iv = 1, 4
                 if (iv == 1 .or. iv == 3) then; cop = 'n'; else; cop = 'c'; endif
                 desc = (iv >= 3)
@@ -2316,18 +2308,18 @@ Contains
                    do n = size(Op_V,1), 1, -1; call Op_mmultR(A1, Op_V(n,nf), nsigma%f(n,t), cop, t); enddo
                 endif
                 Dt = A0
-                !$omp target update to(Dt)
+                call Sync_to_device('self-test', size(Dt), Dt)
                 call gpu_Vslice_R(Dt, Ndim, ncl, nf, t, cop, desc)
-                !$omp target update from(Dt)
+                call Sync_to_host('self-test', size(Dt), Dt)
                 A2 = Dt
                 call acc_max(dsl(1), frob_rel(A2, A1))
              enddo
-             !$omp target exit data map(delete: Dt)
-             deallocate(A0, A1, A2, Dt)
+             call Dev_unmap_test()
+             deallocate(A0, A1, A2)
              if (nf == 1 .and. it == 1 .and. ish == 1) call say('GPU wrap self-test progress: fused slice columns')
              ! columns (matrix nrow x Ndim)
-             allocate(A0(nrow,Ndim), A1(nrow,Ndim), A2(nrow,Ndim), Dt(nrow,Ndim))
-             !$omp target enter data map(alloc: Dt)
+             allocate(A0(nrow,Ndim), A1(nrow,Ndim), A2(nrow,Ndim))
+             call Dev_map_test(nrow,Ndim)
              do iv = 1, 8
                 if (mod(iv,2) == 1) then; cop = 'n'; else; cop = 'c'; endif
                 if (iv <= 4) then; sg = 1; else; sg = -1; endif
@@ -2339,70 +2331,70 @@ Contains
                    do n = size(Op_V,1), 1, -1; call Op_mmultL(A1, Op_V(n,nf), nsigma%f(n,t), cop, t, sg); enddo
                 endif
                 Dt = A0
-                !$omp target update to(Dt)
+                call Sync_to_device('self-test', size(Dt), Dt)
                 call gpu_Vslice_L(Dt, nrow, nrow, nf, t, cop, sg, desc)
-                !$omp target update from(Dt)
+                call Sync_to_host('self-test', size(Dt), Dt)
                 A2 = Dt
                 call acc_max(dsl(2), frob_rel(A2, A1))
              enddo
-             !$omp target exit data map(delete: Dt)
-             deallocate(A0, A1, A2, Dt)
+             call Dev_unmap_test()
+             deallocate(A0, A1, A2)
           enddo
           if (nf == 1 .and. it == 1) call say('GPU wrap self-test progress: fused slice wraps')
           ! slice wraps (G is Ndim x Ndim)
-          allocate(A0(Ndim,Ndim), A1(Ndim,Ndim), A2(Ndim,Ndim), Dt(Ndim,Ndim))
-          !$omp target enter data map(alloc: Dt)
+          allocate(A0(Ndim,Ndim), A1(Ndim,Ndim), A2(Ndim,Ndim))
+          call Dev_map_test(Ndim,Ndim)
           call rand_mat(A0, s); A1 = A0
           do n = 1, size(Op_V,1);  call Op_Wrapup(A1, Op_V(n,nf), nsigma%f(n,t), Ndim, 1, t); enddo
           Dt = A0
-          !$omp target update to(Dt)
+          call Sync_to_device('self-test', size(Dt), Dt)
           call gpu_Vwrap_all(Dt, Ndim, nf, t, 1)
-          !$omp target update from(Dt)
+          call Sync_to_host('self-test', size(Dt), Dt)
           A2 = Dt
           call acc_max(dwu, frob_rel(A2, A1))
           A1 = A0
           do n = size(Op_V,1), 1, -1;  call Op_Wrapdo(A1, Op_V(n,nf), nsigma%f(n,t), Ndim, 1, t); enddo
           Dt = A0
-          !$omp target update to(Dt)
+          call Sync_to_device('self-test', size(Dt), Dt)
           call gpu_Vwrap_all(Dt, Ndim, nf, t, -1)
-          !$omp target update from(Dt)
+          call Sync_to_host('self-test', size(Dt), Dt)
           A2 = Dt
           call acc_max(dwd, frob_rel(A2, A1))
-          !$omp target exit data map(delete: Dt)
-          deallocate(A0, A1, A2, Dt)
+          call Dev_unmap_test()
+          deallocate(A0, A1, A2)
        enddo
     enddo
 
     ! tiny-g in the fused kernels: operator 1 of flavour 1 skipped by R/L (device flag), still applied by the wrap
     Otmp = Op_V(1,1)
     Otmp%g = cmplx(1.d-20, 0.d0, kind(0.d0))
-    allocate(A0(Ndim,Ndim), A1(Ndim,Ndim), A2(Ndim,Ndim), Dt(Ndim,Ndim))
-    !$omp target enter data map(alloc: Dt)
+    allocate(A0(Ndim,Ndim), A1(Ndim,Ndim), A2(Ndim,Ndim))
+    call Dev_map_test(Ndim,Ndim)
     V_meta(4,1,1) = 1
-    !$omp target update to(V_meta)
+    call Sync_to_device_i('self-test', size(V_meta), V_meta)
     t = ts(1)
     call rand_mat(A0, s); A1 = A0
     call Op_mmultR(A1, Otmp, nsigma%f(1,t), 'n', t)
     do n = 2, size(Op_V,1);  call Op_mmultR(A1, Op_V(n,1), nsigma%f(n,t), 'n', t); enddo
     Dt = A0
-    !$omp target update to(Dt)
+    call Sync_to_device('self-test', size(Dt), Dt)
     call gpu_Vslice_R(Dt, Ndim, Ndim, 1, t, 'n', .false.)
-    !$omp target update from(Dt)
+    call Sync_to_host('self-test', size(Dt), Dt)
     A2 = Dt
     call acc_max(dsl(3), frob_rel(A2, A1))
     A1 = A0
     call Op_mmultL(A1, Otmp, nsigma%f(1,t), 'n', t, 1)
     do n = 2, size(Op_V,1);  call Op_mmultL(A1, Op_V(n,1), nsigma%f(n,t), 'n', t, 1); enddo
     Dt = A0
-    !$omp target update to(Dt)
+    call Sync_to_device('self-test', size(Dt), Dt)
     call gpu_Vslice_L(Dt, Ndim, Ndim, 1, t, 'n', 1, .false.)
-    !$omp target update from(Dt)
+    call Sync_to_host('self-test', size(Dt), Dt)
     A2 = Dt
     call acc_max(dsl(3), frob_rel(A2, A1))
     V_meta(4,1,1) = v_skip_of(Op_V(1,1))
-    !$omp target update to(V_meta)
-    !$omp target exit data map(delete: Dt)
-    deallocate(A0, A1, A2, Dt)
+    call Sync_to_device_i('self-test', size(V_meta), V_meta)
+    call Dev_unmap_test()
+    deallocate(A0, A1, A2)
   end subroutine test_slice
 
 !--------------------------------------------------------------------
@@ -2421,7 +2413,7 @@ Contains
     Integer, allocatable :: Pcopy(:), cnt(:)
     Integer, allocatable :: Vm_s(:,:,:), Vt_s(:), VP_s(:), vrp_s(:,:), vre_s(:,:)
     Complex (Kind=Kind(0.d0)), allocatable :: Ve_s(:), ns_s(:,:)
-    Complex (Kind=Kind(0.d0)), allocatable :: A0(:,:), A1(:,:), A2(:,:), A3(:,:), Dt(:,:)
+    Complex (Kind=Kind(0.d0)), allocatable :: A0(:,:), A1(:,:), A2(:,:), A3(:,:)
     Character (len=1) :: cop
     Real (Kind=Kind(0.d0)) :: x, y
 
@@ -2497,10 +2489,16 @@ Contains
        nsigma_d(n,t) = cmplx(real(sp,kind(0.d0)), 0.d0, kind(0.d0))
     enddo
     ! device copies (self-test only: synthetic data, restored below)
-    !$omp target update to(V_meta, V_type, V_P, V_exp, vr_ptr, vr_ent, nsigma_d)
+    call Sync_to_device_i('self-test', size(V_meta), V_meta)
+    call Sync_to_device_i('self-test', size(V_type), V_type)
+    call Sync_to_device_i('self-test', size(V_P), V_P)
+    call Sync_to_device('self-test', size(V_exp), V_exp)
+    call Sync_to_device_i('self-test', size(vr_ptr), vr_ptr)
+    call Sync_to_device_i('self-test', size(vr_ent), vr_ent)
+    call Sync_to_device('self-test', size(nsigma_d), nsigma_d)
 
-    allocate(A0(Ndim,Ndim), A1(Ndim,Ndim), A2(Ndim,Ndim), A3(Ndim,Ndim), Dt(Ndim,Ndim))
-    !$omp target enter data map(alloc: Dt)
+    allocate(A0(Ndim,Ndim), A1(Ndim,Ndim), A2(Ndim,Ndim), A3(Ndim,Ndim))
+    call Dev_map_test(Ndim,Ndim)
     ! rows / columns, all variants
     do iv = 0, 7
        if (mod(iv,2) == 0) then; cop = 'n'; else; cop = 'c'; endif
@@ -2511,38 +2509,38 @@ Contains
           call rand_mat(A0, s); A1 = A0
           call ref_slice('R', A1, cop, 1, dirv == 1, t)
           Dt = A0
-          !$omp target update to(Dt)
+          call Sync_to_device('self-test', size(Dt), Dt)
           call gpu_Vslice_R(Dt, Ndim, Ndim, 1, t, cop, dirv == 1)
-          !$omp target update from(Dt)
+          call Sync_to_host('self-test', size(Dt), Dt)
           A2 = Dt
           call acc_max(dmax, frob_rel(A2, A1))
           ! chained per-operator routines
           A3 = A0
           Dt = A0
-          !$omp target update to(Dt)
+          call Sync_to_device('self-test', size(Dt), Dt)
           do q = 1, ns
              n = merge(ns+1-q, q, dirv == 1)
              call gpu_Vop_R(Dt, Ndim, Ndim, n, 1, t, cop)
           enddo
-          !$omp target update from(Dt)
+          call Sync_to_host('self-test', size(Dt), Dt)
           A3 = Dt
           call acc_max(dmax, frob_rel(A3, A1))
        endif
        call rand_mat(A0, s); A1 = A0
        call ref_slice('L', A1, cop, sg, dirv == 1, t)
        Dt = A0
-       !$omp target update to(Dt)
+       call Sync_to_device('self-test', size(Dt), Dt)
        call gpu_Vslice_L(Dt, Ndim, Ndim, 1, t, cop, sg, dirv == 1)
-       !$omp target update from(Dt)
+       call Sync_to_host('self-test', size(Dt), Dt)
        A2 = Dt
        call acc_max(dmax, frob_rel(A2, A1))
        Dt = A0
-       !$omp target update to(Dt)
+       call Sync_to_device('self-test', size(Dt), Dt)
        do q = 1, ns
           n = merge(ns+1-q, q, dirv == 1)
           call gpu_Vop_L(Dt, Ndim, Ndim, n, 1, t, cop, sg)
        enddo
-       !$omp target update from(Dt)
+       call Sync_to_host('self-test', size(Dt), Dt)
        A3 = Dt
        call acc_max(dmax, frob_rel(A3, A1))
     enddo
@@ -2552,26 +2550,32 @@ Contains
        call rand_mat(A0, s); A1 = A0
        call ref_wrap(A1, dirv, t)
        Dt = A0
-       !$omp target update to(Dt)
+       call Sync_to_device('self-test', size(Dt), Dt)
        call gpu_Vwrap_all(Dt, Ndim, 1, t, dirv)
-       !$omp target update from(Dt)
+       call Sync_to_host('self-test', size(Dt), Dt)
        A2 = Dt
        call acc_max(dmax, frob_rel(A2, A1))
        Dt = A0
-       !$omp target update to(Dt)
+       call Sync_to_device('self-test', size(Dt), Dt)
        do q = 1, ns
           n = merge(q, ns+1-q, dirv == 1)
           call gpu_Vop_wrap(Dt, Ndim, n, 1, t, dirv, 1)
        enddo
-       !$omp target update from(Dt)
+       call Sync_to_host('self-test', size(Dt), Dt)
        A3 = Dt
        call acc_max(dmax, frob_rel(A3, A1))
     enddo
-    !$omp target exit data map(delete: Dt)
-    deallocate(A0, A1, A2, A3, Dt)
+    call Dev_unmap_test()
+    deallocate(A0, A1, A2, A3)
     ! restore host and device
     V_meta = Vm_s; V_type = Vt_s; V_P = VP_s; V_exp = Ve_s; vr_ptr = vrp_s; vr_ent = vre_s; nsigma_d = ns_s
-    !$omp target update to(V_meta, V_type, V_P, V_exp, vr_ptr, vr_ent, nsigma_d)
+    call Sync_to_device_i('self-test', size(V_meta), V_meta)
+    call Sync_to_device_i('self-test', size(V_type), V_type)
+    call Sync_to_device_i('self-test', size(V_P), V_P)
+    call Sync_to_device('self-test', size(V_exp), V_exp)
+    call Sync_to_device_i('self-test', size(vr_ptr), vr_ptr)
+    call Sync_to_device_i('self-test', size(vr_ent), vr_ent)
+    call Sync_to_device('self-test', size(nsigma_d), nsigma_d)
     deallocate(Vm_s, Vt_s, VP_s, Ve_s, vrp_s, vre_s, ns_s)
   end subroutine test_synthetic_V
 
@@ -2632,7 +2636,7 @@ Contains
     Integer :: nf, nsl, t, ic
     Real (Kind=Kind(0.d0)) :: dur(0:Ltrot), dul(0:Ltrot), dgu(0:Ltrot), dgd(0:Ltrot), dmax(5), dlong(4), dround, dret
     Real (Kind=Kind(0.d0)) :: drt(0:2*Ltrot), dsens(0:2*Ltrot)
-    Complex (Kind=Kind(0.d0)), allocatable :: U0(:,:), U1(:,:), U2(:,:), Dt(:,:), G0(:,:), G1(:,:), Gp(:,:)
+    Complex (Kind=Kind(0.d0)), allocatable :: U0(:,:), U1(:,:), U2(:,:), G0(:,:), G1(:,:), Gp(:,:)
     Character (len=1024) :: line
 
     nsl = min(max(nw,1), Ltrot)
@@ -2646,58 +2650,58 @@ Contains
           endif
           dur = 0.d0; dul = 0.d0; dgu = 0.d0; dgd = 0.d0; drt = 0.d0; dsens = 0.d0
           ! ---- wrapur: U (Ndim x ncolp), slices 1..Ltrot one at a time, compare after each
-          allocate(U0(Ndim,ncolp), U1(Ndim,ncolp), U2(Ndim,ncolp), Dt(Ndim,ncolp))
+          allocate(U0(Ndim,ncolp), U1(Ndim,ncolp), U2(Ndim,ncolp))
+          call Dev_map_test(Ndim,ncolp)
           call rand_mat(U0, s)
           U1 = U0
-          !$omp target enter data map(alloc: Dt)
           Dt = U0
-          !$omp target update to(Dt)
+          call Sync_to_device('self-test', size(Dt), Dt)
           do t = 1, Ltrot
              call cpu_wrapur(U1, nf, t-1, t)
              call gpu_wrapur_slices(Dt, Ndim, ncolp, nf, t-1, t)
-             !$omp target update from(Dt)    ! self-test: compare after every slice
+             call Sync_to_host('self-test', size(Dt), Dt)   ! self-test: compare after every slice
              U2 = Dt
              dur(t) = frob_rel(U2, U1)
              if (.not. is_finite(dur(t))) dur(t) = huge(1.d0)
           enddo
-          !$omp target exit data map(delete: Dt)
-          deallocate(U0, U1, U2, Dt)
+          call Dev_unmap_test()
+          deallocate(U0, U1, U2)
           ! ---- wrapul: U (Ndim x ncolp), slices Ltrot..1 descending
-          allocate(U0(Ndim,ncolp), U1(Ndim,ncolp), U2(Ndim,ncolp), Dt(Ndim,ncolp))
+          allocate(U0(Ndim,ncolp), U1(Ndim,ncolp), U2(Ndim,ncolp))
+          call Dev_map_test(Ndim,ncolp)
           call rand_mat(U0, s)
           U1 = U0
-          !$omp target enter data map(alloc: Dt)
           Dt = U0
-          !$omp target update to(Dt)
+          call Sync_to_device('self-test', size(Dt), Dt)
           do t = Ltrot, 1, -1
              call cpu_wrapul(U1, nf, t-1, t)
              call gpu_wrapul_slices(Dt, Ndim, ncolp, nf, t-1, t)
-             !$omp target update from(Dt)
+             call Sync_to_host('self-test', size(Dt), Dt)
              U2 = Dt
              dul(Ltrot-t+1) = frob_rel(U2, U1)
           enddo
-          !$omp target exit data map(delete: Dt)
-          deallocate(U0, U1, U2, Dt)
+          call Dev_unmap_test()
+          deallocate(U0, U1, U2)
           ! ---- WRAPGRUP chain (slices 1..Ltrot) and WRAPGRDO chain (Ltrot..1), each from a fresh G (Ndim x Ndim)
-          allocate(G0(Ndim,Ndim), G1(Ndim,Ndim), U2(Ndim,Ndim), Dt(Ndim,Ndim))
-          !$omp target enter data map(alloc: Dt)
+          allocate(G0(Ndim,Ndim), G1(Ndim,Ndim), U2(Ndim,Ndim))
+          call Dev_map_test(Ndim,Ndim)
           call rand_mat(G0, s)
           G1 = G0; Dt = G0
-          !$omp target update to(Dt)
+          call Sync_to_device('self-test', size(Dt), Dt)
           do t = 1, Ltrot
              call cpu_wrapgr_up(G1, nf, t-1)
              call gpu_wrapgr_up(Dt, Ndim, nf, t-1)
-             !$omp target update from(Dt)
+             call Sync_to_host('self-test', size(Dt), Dt)
              U2 = Dt
              dgu(t) = frob_rel(U2, G1)
           enddo
           call rand_mat(G0, s)
           G1 = G0; Dt = G0
-          !$omp target update to(Dt)
+          call Sync_to_device('self-test', size(Dt), Dt)
           do t = Ltrot, 1, -1
              call cpu_wrapgr_do(G1, nf, t)
              call gpu_wrapgr_do(Dt, Ndim, nf, t)
-             !$omp target update from(Dt)
+             call Sync_to_host('self-test', size(Dt), Dt)
              U2 = Dt
              dgd(Ltrot-t+1) = frob_rel(U2, G1)
           enddo
@@ -2705,7 +2709,7 @@ Contains
           ! is perturbed by 1e-16 relative: the intrinsic sensitivity of the chain to rounding)
           call rand_mat(G0, s)
           G1 = G0; Dt = G0
-          !$omp target update to(Dt)
+          call Sync_to_device('self-test', size(Dt), Dt)
           allocate(Gp(Ndim,Ndim))
           do t = 1, Ndim
              Gp(:,t) = G0(:,t) * (1.d0 + 1.d-16*(1.d0 + rnd(s)))
@@ -2714,20 +2718,20 @@ Contains
           do t = 1, nsl
              call cpu_wrapgr_up(G1, nf, t-1); call cpu_wrapgr_up(Gp, nf, t-1)
              call gpu_wrapgr_up(Dt, Ndim, nf, t-1)
-             !$omp target update from(Dt)
+             call Sync_to_host('self-test', size(Dt), Dt)
              U2 = Dt
              drt(t) = frob_rel(U2, G1); dsens(t) = frob_rel(Gp, G1)
           enddo
           do t = nsl, 1, -1
              call cpu_wrapgr_do(G1, nf, t); call cpu_wrapgr_do(Gp, nf, t)
              call gpu_wrapgr_do(Dt, Ndim, nf, t)
-             !$omp target update from(Dt)
+             call Sync_to_host('self-test', size(Dt), Dt)
              U2 = Dt
              drt(2*nsl-t+1) = frob_rel(U2, G1); dsens(2*nsl-t+1) = frob_rel(Gp, G1)
           enddo
           dret = frob_rel(U2, G0)
-          !$omp target exit data map(delete: Dt)
-          deallocate(G0, G1, U2, Dt, Gp)
+          call Dev_unmap_test()
+          deallocate(G0, G1, U2, Gp)
           write(line,'(A,I0,A,I0,A,I0,A,ES10.3,A,ES10.3,A,ES10.3,A,ES10.3)') 'GPU wrap self-test up/down round trip flavour ', nf, &
                & ' combination ', ic, ' (', nsl, ' up wraps, then ', drt(nsl), ' <- device vs CPU; CPU vs CPU with 1e-16 perturbed start ', dsens(nsl), &
                & ' | after the down wraps: ', drt(2*nsl), ' vs ', dsens(2*nsl)

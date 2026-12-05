@@ -38,7 +38,9 @@ Module gpu_langevin_mod
   Use Control, only: Control_PrecisionP
   Use QMC_runtime_var, only: get_Ltau
   Use UDV_State_mod, only: UDV_State
-  Use gpu_state_mod, only: G_d, g_dev_ok, g_host_ok, nsigma_d, V_meta, V_type, V_g, V_P, v_sstart, v_seg, v_hasnd, info_line, gpu_env_is
+  Use device_memory_mod, only: Dev_map_langevin, Dev_unmap_langevin, G_d, nsigma_d, V_meta, V_type, V_g, V_P, lg_O, lg_ooff, &
+       &                       lg_alpha, lg_Z, lg_F, Sync_to_device, Sync_to_host
+  Use gpu_state_mod, only: g_dev_ok, g_host_ok, v_sstart, v_seg, v_hasnd, info_line, gpu_env_is
   Use gpu_wrap_mod, only: gpu_Vop_wrap, gpu_nd_wrap_seg
   Use accelerate_mod, only: Propagate_slice, Measure_eq
   Use gpu_stab_mod, only: gpu_stab_wrapur, gpu_stab_wrapul, gpu_stab_store_l, gpu_stab_reset_l, gpu_stab_reset_r, &
@@ -53,8 +55,6 @@ Module gpu_langevin_mod
 
   Logical, Save :: lg_ready = .false.
   Integer, Save :: lg_nop = 0
-  Complex (Kind=Kind(0.d0)), Allocatable, Save :: lg_O(:), lg_alpha(:,:), lg_Z(:,:), lg_F(:,:)
-  Integer, Allocatable, Save :: lg_ooff(:,:)
   Integer(int64), Save :: lg_npass = 0, lg_nreset = 0
 
 Contains
@@ -93,7 +93,7 @@ Contains
        enddo
     enddo
     lg_Z = cmplx(0.d0,0.d0,kind(0.d0)); lg_F = cmplx(0.d0,0.d0,kind(0.d0))
-    !$omp target enter data map(to: lg_O, lg_ooff, lg_alpha, lg_Z, lg_F)
+    call Dev_map_langevin()
     lg_ready = .true.
     call info_line(' GPU Langevin force pass: ACTIVE (forces on the device, one D->H of the forces per pass)')
   end subroutine lg_setup
@@ -102,7 +102,7 @@ Contains
     Implicit none
     character(len=160) :: line
     if (.not. lg_ready) return
-    !$omp target exit data map(delete: lg_O, lg_ooff, lg_alpha, lg_Z, lg_F)
+    call Dev_unmap_langevin()
     deallocate(lg_O, lg_ooff, lg_alpha, lg_Z, lg_F)
     lg_ready = .false.
     write(line,'(A,I0,A,I0)') ' GPU Langevin: device force passes ', lg_npass, ', device storage resets ', lg_nreset
@@ -119,7 +119,7 @@ Contains
        nf = Calc_Fl_map(nf_eff)
        if (g_dev_ok(nf)) cycle
        G_d(:,:,nf) = GR(:,:,nf)
-       !$omp target update to(G_d(:,:,nf))
+       call Sync_to_device('G, before the Langevin forces', size(G_d,1)*size(G_d,2), G_d(1,1,nf))
        g_dev_ok(nf) = .true.
     enddo
   end subroutine lg_g_in
@@ -256,7 +256,7 @@ Contains
        endif
     enddo
     ! D->H of the forces of the pass (16 N_op Ltrot B)
-    !$omp target update from(lg_F)
+    call Sync_to_host('Langevin forces', size(lg_F), lg_F)
     Forces(1:lg_nop,1:Ltrot) = lg_F
   end subroutine gpu_lang_forces
 
@@ -277,7 +277,7 @@ Contains
     ! ALF_GPU_FAULT=lang (negative control of Langevin, HMC and global MALA): the device keeps the old fields
     if (.not. gpu_env_is('ALF_GPU_FAULT', 'lang')) then
        nsigma_d = nsigma%f
-       !$omp target update to(nsigma_d)
+       call Sync_to_device('fields, after the Langevin step', size(nsigma_d), nsigma_d)
     endif
     NSTM = size(Stab_nt) - 1
     do nf_eff = 1, N_FL_eff

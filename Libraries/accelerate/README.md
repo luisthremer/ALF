@@ -7,6 +7,7 @@ backend folder per technology (folders are named after technologies, never after
 | File or folder | Content |
 |---|---|
 | `accelerate_mod.F90` | the interface module the simulation uses: `Accel_init` (installs the variants of the build's backend, called by `Setup_accel`), `Accel_backend` (technology of the build), the slots (re-exported), `Accel_declare_slots`, `Accel_dispatch` (the dispatcher of the slots) |
+| `device_memory_mod.F90` | the owner of the device memory: every device array of the device path, its mapping (`Dev_map_*` / `Dev_unmap_*`) and the synchronisation points (`Sync_to_device` / `Sync_to_host`, counted; GPU INFO box "host/device copies") |
 | `slots/` | the slots of the algorithm steps: one module per slot (`slot_<step>_mod.F90`: interface, procedure pointer, variant list), the shared variant list `accel_slot_mod.F90` |
 | `config/` | the acceleration settings: declarations, acceleration file, start-up checks, GPU INFO box (ADR 0004) |
 | `backends/host/` | host reference (`GPU=none`, `GPU=host`): installs nothing; native vertex-block kernel on the CPU, the CPU MKL helper |
@@ -46,3 +47,19 @@ build's device variant, else host). Slots today:
 Variants that read model data (hopping tables, operators) stay next to that data in `Prog/` until the model data reaches
 them through the walker group; the other steps (update, stabilise, time-displaced step, measure) get their slots with
 tickets #21-#28. How to add a slot or variant: `docs/ai/readability/notes/slots.md`.
+
+## Device memory
+
+Every array the device path keeps on the device is declared in `device_memory_mod.F90` and mapped and unmapped only
+there (`Dev_map_<group>` / `Dev_unmap_<group>`, one pair per group of arrays; the module that fills the host array
+allocates it and calls the map routine). Kernels in `Prog/gpu/` use the arrays by use association and never map or copy.
+Every host <-> device copy is a call of a synchronisation point, `Sync_to_device(name, n, x)` / `Sync_to_host(name, n, x)`
+(`_r` real, `_i` integer): the name says why the copy happens, the counter adds the bytes, and the info file prints
+bytes per sweep and per point. Why through a routine (KNOWN_ISSUES G14): with nvfortran 26.11 a `target update` of an
+array use-associated from another module did not reach the device; the routine updates its explicit-shape dummy,
+which the OpenMP runtime finds by address. A backend may map its own private workspaces (column norms, info slots), but
+copies them through the synchronisation points too. CI check `testsuite/Build.tests/check_device_memory.py`: no
+`target update` outside the owner, no `target enter/exit data` and no map of an array section in `Prog/`, no data
+directive naming an owner array in a file that uses it. Replay test: the bytes per sweep of each case must not grow
+beyond `testsuite/GPU.tests/sync_bytes.json`; the case `stale-field` skips one point (debug switch `sync_skip`) and the
+stale device copy must be rejected on a device.

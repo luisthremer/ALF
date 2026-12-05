@@ -37,8 +37,11 @@
 !>
 !> @details
 !> Plain contiguous arrays only (no derived types on the device).  Host objects (Op_T, Op_V, nsigma, qmc_walker_t)
-!> stay the source of truth; this module copies from them once at setup.  In step 1b nothing in the sweep uses the
-!> mirror (the info file says so); the wrap, update, stabilisation and measurement kernels come in steps 1c-1e.
+!> stay the source of truth; this module copies from them once at setup.  The device arrays themselves are declared,
+!> mapped and copied by Libraries/accelerate/device_memory_mod.F90 (ticket #21): this module fills the host arrays, calls
+!> Dev_map_state and copies only through the synchronisation points Sync_to_device / Sync_to_host.  In step 1b
+!> nothing in the sweep uses the mirror (the info file says so); the wrap, update, stabilisation and measurement
+!> kernels come in steps 1c-1e.
 !>
 !> Hubbard model only (decision D3): gpu_supported refuses everything it cannot mirror and the run then keeps the CPU path.
 !> GPU=host build (no vendor backend macro): zero OpenMP offload devices are accepted, the target regions run on the
@@ -142,6 +145,12 @@ Module gpu_state_mod
   Use qmc_walker_mod, only: qmc_walker_t
   Use UDV_State_mod, only: UDV_State
   Use comm_mod, only: is_root, comm_world_rank, comm_world_size
+  Use device_memory_mod, only: hop_start, hop_meta, hop_P, hop_Rval, hop_Cval, V_meta, V_type, V_P, V_exp, V_U, V_M, V_g, &
+       &                       V_E, V_phi4, nsigma_d, nsigma_t, hop_gptr, hop_aux, vr_ptr, vr_ent, hop_At, hop_Ac, G_d, &
+       &                       udv_U, udv_V, udv_D, udv_L, udw_U, udw_V, udw_D, udw_L, GT0_d, G0T_d, GTT_d, scr_c, scr_vec, &
+       &                       scr_work, scr_r, scr_ipiv, V_NMAX, Sync_to_device, Sync_to_host, &
+       &                       Dev_map_state, Dev_unmap_state, Sync_write_info, Sync_to_device_r, Sync_to_host_r, &
+       &                       Sync_to_device_i, Sync_to_host_i
   Use, intrinsic :: iso_c_binding, only: c_ptr, c_loc, c_associated
 
   Implicit none
@@ -149,15 +158,12 @@ Module gpu_state_mod
   Private
   Public :: gpu_put_G, gpu_get_G, gpu_put_udv, gpu_get_udv, Gpu_declare_settings
   Public :: gpu_state_setup, gpu_state_finalize, gpu_supported, gpu_active, gpu_reason, gpu_scratch_lwork
-  Public :: hop_start, hop_meta, hop_P, hop_Rval, hop_Cval
-  Public :: hop_gstart, hop_gptr, hop_big, hop_aux, hop_At, hop_Ac, vr_ptr, vr_ent, g_ngroups
+  Public :: hop_gstart, hop_big, g_ngroups
   Public :: td_grp, td_n, td_any, td_symm_active
   Public :: rnd, rand_mat, rel_diff, is_finite, finite_c, selftest_fail, info_line, same_bits_c, same_bits
-  Public :: V_meta, V_type, V_P, V_exp, nsigma_d, nsigma_t
-  Public :: V_U, V_M, V_E, V_g, V_phi4, v_sstart, v_seg, v_hasnd, V_NMAX, v_nd
+  Public :: v_sstart, v_seg, v_hasnd, v_nd
   Public :: gpu_is_g_d
-  Public :: G_d, g_dev_ok, g_host_ok, udv_U, udv_V, udv_D, udv_L, udw_U, udw_V, udw_D, udw_L
-  Public :: GT0_d, G0T_d, GTT_d, scr_c, scr_vec, scr_r, scr_work, scr_ipiv
+  Public :: g_dev_ok, g_host_ok
   Public :: upd_cnt
   ! the debug switches of the device path (debug namelist, ticket #17): the other GPU files only call these
   Public :: gpu_env_get, gpu_env_is, gpu_env_check
@@ -179,41 +185,17 @@ Module gpu_state_mod
   Logical :: td_symm_active = .false.   ! some td element has a Symm half step that is active at some slice
 
   ! ---- constant data, built once from the host objects ----
-  Integer,                 Allocatable :: hop_start(:), hop_meta(:,:), hop_P(:)
-  Real    (Kind=Kind(0.d0)), Allocatable :: hop_Rval(:)
-  Complex (Kind=Kind(0.d0)), Allocatable :: hop_Cval(:)
-  Integer,                 Allocatable :: V_meta(:,:,:), V_type(:), V_P(:)
-  Complex (Kind=Kind(0.d0)), Allocatable :: V_exp(:)
   ! P2.6.1: non-diagonal / type-4 operators (see header)
-  Complex (Kind=Kind(0.d0)), Allocatable :: V_U(:), V_M(:), V_g(:,:)
-  Real    (Kind=Kind(0.d0)), Allocatable :: V_E(:)
-  Real    (Kind=Kind(0.d0)) :: V_phi4(-2:2)
   Integer,                 Allocatable :: v_sstart(:), v_seg(:,:)
   Logical,                 Allocatable :: v_hasnd(:)
-  Integer, Parameter :: V_NMAX = 8         ! largest operator N the device kernels accept (gpu_supported refuses larger)
-  Complex (Kind=Kind(0.d0)), Allocatable :: nsigma_d(:,:)
-  Integer,                 Allocatable :: nsigma_t(:)
   ! ticket 204: groups, dense auxiliaries, per-site operator lists (see header)
-  Integer,                 Allocatable :: hop_gstart(:), hop_gptr(:), hop_aux(:,:), vr_ptr(:,:), vr_ent(:,:)
+  Integer,                 Allocatable :: hop_gstart(:)
   Logical,                 Allocatable :: hop_big(:)
-  Real    (Kind=Kind(0.d0)), Allocatable :: hop_At(:)
-  Complex (Kind=Kind(0.d0)), Allocatable :: hop_Ac(:)
 
   ! ---- buffers allocated on the device only (not filled in ticket 203) ----
-  Complex (Kind=Kind(0.d0)), Allocatable :: G_d(:,:,:)                    ! (Ndim,Ndim,N_FL)
   !> ticket 208-1: which copy of G(nf) is current: g_dev_ok(nf) = G_d(:,:,nf) holds the Green function, g_host_ok(nf) = the host GR does
   !> (at least one is true).  Only the lazy sweep path (gpu_update_mod, gpu_stab_cgr with lazy=.true.) lets them differ.
   Logical, Allocatable :: g_dev_ok(:), g_host_ok(:)
-  Complex (Kind=Kind(0.d0)), Allocatable :: udv_U(:,:,:,:), udv_V(:,:,:,:)   ! (Ndim,Ndim,NSTM,N_FL_eff)
-  Complex (Kind=Kind(0.d0)), Allocatable :: udv_D(:,:,:)                  ! (Ndim,NSTM,N_FL_eff)  default
-  Real    (Kind=Kind(0.d0)), Allocatable :: udv_L(:,:,:)                  ! (Ndim,NSTM,N_FL_eff)  STABLOG
-  Complex (Kind=Kind(0.d0)), Allocatable :: udw_U(:,:,:,:), udw_V(:,:,:,:)   ! (Ndim,Ndim,2,N_FL_eff) udvl, udvr
-  Complex (Kind=Kind(0.d0)), Allocatable :: udw_D(:,:,:)                  ! (Ndim,2,N_FL_eff)
-  Real    (Kind=Kind(0.d0)), Allocatable :: udw_L(:,:,:)                  ! (Ndim,2,N_FL_eff)
-  Complex (Kind=Kind(0.d0)), Allocatable :: GT0_d(:,:,:), G0T_d(:,:,:), GTT_d(:,:,:)   ! only if Ltau = 1 (G00_d: gpu_tau_mod, ticket 207)
-  Complex (Kind=Kind(0.d0)), Allocatable :: scr_c(:,:,:), scr_vec(:,:), scr_work(:)
-  Real    (Kind=Kind(0.d0)), Allocatable :: scr_r(:,:)
-  Integer,                 Allocatable :: scr_ipiv(:)
   Logical :: have_tau = .false.
   ! ticket 205 counters (gpu_update_mod), reported by gpu_state_finalize: 1 site proposals reaching the ratio, 2 accepted,
   ! 3 site-wrap launches, 4 update launches, 5 ratio-block D->H elements, 6 field H->D scalars, 7 interim G H->D copies,
@@ -1208,20 +1190,9 @@ Contains
 !--------------------------------------------------------------------
   Subroutine map_to_device()
     Implicit none
-    ! One-time host->device copies of the constant data (unavoidable: the device cannot read the host objects).
-    !$omp target enter data map(to: hop_start, hop_meta, hop_P, hop_Rval, hop_Cval)
-    !$omp target enter data map(to: V_meta, V_type, V_P, V_exp)
-    !$omp target enter data map(to: V_U, V_M, V_E, V_g, V_phi4)      ! P2.6.1: non-diagonal / type-4 operator data
-    !$omp target enter data map(to: nsigma_d, nsigma_t)
-    ! ticket 204: group table, dense auxiliaries and per-site operator lists (constant data, uploaded once)
-    !$omp target enter data map(to: hop_gptr, hop_aux, hop_At, hop_Ac, vr_ptr, vr_ent)
-    ! Buffers that later tickets fill: device allocation only, no transfer.
-    !$omp target enter data map(alloc: G_d, udv_U, udv_V, udw_U, udw_V)
-    !$omp target enter data map(alloc: udv_D, udv_L, udw_D, udw_L)
-    !$omp target enter data map(alloc: scr_c, scr_vec, scr_r, scr_ipiv, scr_work)
-    if (have_tau) then
-       !$omp target enter data map(alloc: GT0_d, G0T_d, GTT_d)
-    endif
+    ! One-time host->device copies of the constant data (unavoidable: the device cannot read the host objects); the buffers
+    ! that later steps fill get a device allocation only. The owner of the device memory (device_memory_mod) maps them.
+    call Dev_map_state(have_tau)
   end subroutine map_to_device
 
 !--------------------------------------------------------------------
@@ -1231,18 +1202,9 @@ Contains
     Implicit none
     if (.not. gpu_active) return
     if (upd_cnt(10) > 0) call report_update_counts()
-    if (have_tau) then
-       !$omp target exit data map(delete: GT0_d, G0T_d, GTT_d)
-       deallocate(GT0_d, G0T_d, GTT_d)
-    endif
-    !$omp target exit data map(delete: scr_c, scr_vec, scr_r, scr_ipiv, scr_work)
-    !$omp target exit data map(delete: udv_D, udv_L, udw_D, udw_L)
-    !$omp target exit data map(delete: G_d, udv_U, udv_V, udw_U, udw_V)
-    !$omp target exit data map(delete: hop_gptr, hop_aux, hop_At, hop_Ac, vr_ptr, vr_ent)
-    !$omp target exit data map(delete: nsigma_d, nsigma_t)
-    !$omp target exit data map(delete: V_meta, V_type, V_P, V_exp)
-    !$omp target exit data map(delete: V_U, V_M, V_E, V_g, V_phi4)
-    !$omp target exit data map(delete: hop_start, hop_meta, hop_P, hop_Rval, hop_Cval)
+    call report_sync()
+    call Dev_unmap_state(have_tau)
+    if (have_tau) deallocate(GT0_d, G0T_d, GTT_d)
     deallocate(scr_c, scr_vec, scr_r, scr_ipiv, scr_work, udv_D, udv_L, udw_D, udw_L)
     deallocate(G_d, g_dev_ok, g_host_ok, udv_U, udv_V, udw_U, udw_V, nsigma_d, nsigma_t)
     deallocate(V_U, V_M, V_E, V_g, v_seg, v_sstart, v_hasnd)
@@ -1275,7 +1237,7 @@ Contains
        g_dev_ok(nf) = .true.
     enddo
     ! Host -> device: the device kernels of later steps cannot read the walker, so G must be uploaded after a host change.
-    !$omp target update to(G_d)
+    call Sync_to_device('G, upload of the walker', size(G_d), G_d)
   End Subroutine gpu_put_G
 
 !--------------------------------------------------------------------
@@ -1289,7 +1251,7 @@ Contains
     Integer :: nfe, nf
     Call need_active('gpu_get_G')
     ! Device -> host: the host observables and the CPU path read walker%GR, so G must be downloaded after a device change.
-    !$omp target update from(G_d)
+    call Sync_to_host('G, download to the walker', size(G_d), G_d)
     do nfe = 1, g_NFLeff
        nf = Calc_Fl_map(nfe)
        walker%GR(:,:,nf) = G_d(:,:,nf)
@@ -1334,11 +1296,16 @@ Contains
 #endif
     enddo
     ! Host -> device: the stabilisation kernels of later steps work on the device copy of the stacks.
-    !$omp target update to(udv_U, udv_V, udw_U, udw_V)
+    call Sync_to_device('UDV stacks, upload of the walker', size(udv_U), udv_U)
+    call Sync_to_device('UDV stacks, upload of the walker', size(udv_V), udv_V)
+    call Sync_to_device('UDV stacks, upload of the walker', size(udw_U), udw_U)
+    call Sync_to_device('UDV stacks, upload of the walker', size(udw_V), udw_V)
 #if defined(STABLOG)
-    !$omp target update to(udv_L, udw_L)
+    call Sync_to_device_r('UDV stacks, upload of the walker', size(udv_L), udv_L)
+    call Sync_to_device_r('UDV stacks, upload of the walker', size(udw_L), udw_L)
 #else
-    !$omp target update to(udv_D, udw_D)
+    call Sync_to_device('UDV stacks, upload of the walker', size(udv_D), udv_D)
+    call Sync_to_device('UDV stacks, upload of the walker', size(udw_D), udw_D)
 #endif
   End Subroutine gpu_put_udv
 
@@ -1354,11 +1321,16 @@ Contains
     Call need_active('gpu_get_udv')
     Call check_udv_layout(walker)
     ! Device -> host: the CPU path (storage exchange, Tau_m, ...) reads the stacks of the walker.
-    !$omp target update from(udv_U, udv_V, udw_U, udw_V)
+    call Sync_to_host('UDV stacks, download to the walker', size(udv_U), udv_U)
+    call Sync_to_host('UDV stacks, download to the walker', size(udv_V), udv_V)
+    call Sync_to_host('UDV stacks, download to the walker', size(udw_U), udw_U)
+    call Sync_to_host('UDV stacks, download to the walker', size(udw_V), udw_V)
 #if defined(STABLOG)
-    !$omp target update from(udv_L, udw_L)
+    call Sync_to_host_r('UDV stacks, download to the walker', size(udv_L), udv_L)
+    call Sync_to_host_r('UDV stacks, download to the walker', size(udw_L), udw_L)
 #else
-    !$omp target update from(udv_D, udw_D)
+    call Sync_to_host('UDV stacks, download to the walker', size(udv_D), udv_D)
+    call Sync_to_host('UDV stacks, download to the walker', size(udw_D), udw_D)
 #endif
     do nfe = 1, g_NFLeff
        do n = 1, g_NSTM
@@ -1418,6 +1390,15 @@ Contains
          & ' (', upd_cnt(9), ' bytes)'
     call info_line(line)
   end subroutine report_update_counts
+
+!> @brief The box "host/device copies" of the synchronisation points (bytes per sweep, per point) at the end of the info file.
+  Subroutine report_sync()
+    Implicit none
+    if (.not. info_root) return
+    Open (Unit=50, file=trim(info_file), status="unknown", position="append")
+    call Sync_write_info(50)
+    Close(50)
+  end subroutine report_sync
 
 !--------------------------------------------------------------------
   Subroutine report_layout()
@@ -2133,11 +2114,11 @@ Contains
        do i = 1, n
           x(i) = cmplx(1.d0 + mod(i,977), -1.d0 - mod(i,31)*0.5d0, kind(0.d0))
        enddo
-       !$omp target update to(x)
+       call Sync_to_device('self-test', size(x), x)
     endif
     c = x
     x = cmplx(1.2345d-300, -7.6543d-300, kind(0.d0))
-    !$omp target update from(x)
+    call Sync_to_host('self-test', size(x), x)
     same = same_bits_c(n, x, c)
     if (.not. same) then
        nbad = nbad + 1
@@ -2145,7 +2126,7 @@ Contains
     endif
     if (fill) then
        x = cmplx(0.d0, 0.d0, kind(0.d0))
-       !$omp target update to(x)
+       call Sync_to_device('self-test', size(x), x)
     endif
     deallocate(c)
   end subroutine rt_c
@@ -2164,18 +2145,18 @@ Contains
        do i = 1, n
           x(i) = 1.d0 + mod(i,977)*0.25d0
        enddo
-       !$omp target update to(x)
+       call Sync_to_device_r('self-test', size(x), x)
     endif
     c = x
     x = 1.2345d-300
-    !$omp target update from(x)
+    call Sync_to_host_r('self-test', size(x), x)
     if (.not. same_bits(n, x, c)) then
        nbad = nbad + 1
        write(error_unit,*) 'round trip mismatch: ', name
     endif
     if (fill) then
        x = 0.d0
-       !$omp target update to(x)
+       call Sync_to_device_r('self-test', size(x), x)
     endif
     deallocate(c)
   end subroutine rt_r
@@ -2194,18 +2175,18 @@ Contains
        do i = 1, n
           x(i) = 1 + mod(i,977)
        enddo
-       !$omp target update to(x)
+       call Sync_to_device_i('self-test', size(x), x)
     endif
     c = x
     x = -123456789
-    !$omp target update from(x)
+    call Sync_to_host_i('self-test', size(x), x)
     if (any(x /= c)) then
        nbad = nbad + 1
        write(error_unit,*) 'round trip mismatch: ', name
     endif
     if (fill) then
        x = 0
-       !$omp target update to(x)
+       call Sync_to_device_i('self-test', size(x), x)
     endif
     deallocate(c)
   end subroutine rt_i

@@ -48,7 +48,7 @@ include "mkl_blas_omp_offload.f90"
 !>    the device calls ignore the caller's work array and use the module scratch dws (oneMKL scratchpad size).
 !>  - zqrpp: column norms on the device (fixed summation order), host NaN test and the stable insertion sort of the
 !>    host branch, ipvt H->D (valid on host and device afterwards), device column permutation, device zgeqrf.
-!>  - zgeqp3 has no device path (the callers bracket it with target update).
+!>  - zgeqp3 has no device path (the callers bracket it with synchronisation points of device_memory_mod).
 !> Ported from fork/gpu-port alf_la_om_mod (Libraries/Modules/alf_la_mod.F90 :125-978) without its info slots and test
 !> hooks.
 !--------------------------------------------------------------------
@@ -59,6 +59,7 @@ module linalg_onemkl_mod
        & omp_interop_none, omp_ifr_sycl
   use onemkl_blas_omp_offload_lp64, only: zgemm, dgemm, ztrsm
   use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
+  use device_memory_mod, only: Sync_to_host_r, Sync_to_device_i
   use iso_fortran_env, only: error_unit
   implicit none
   private
@@ -595,7 +596,7 @@ contains
     call ensure_dscr(m*n)
     call k_colnorms(m, n, a, lda, dnrm)
     ! D->H: n column norms for the host sort
-    !$omp target update from(dnrm(1:n))
+    call Sync_to_host_r('backend, column norms (host sort)', n, dnrm)
     do j = 1, n
       if (not_finite(dnrm(j))) then
         info = -101
@@ -631,7 +632,7 @@ contains
   subroutine upd_to_i(n, ipvt)
     integer, intent(in) :: n
     integer, intent(in) :: ipvt(n)
-    !$omp target update to(ipvt(1:n))
+    call Sync_to_device_i('backend, pivot order', n, ipvt)
   end subroutine upd_to_i
 
   !> nrm(j) = 2-norm of column j of the device matrix A (scaled by the largest modulus; NaN if an entry is NaN or Inf)

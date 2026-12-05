@@ -230,6 +230,14 @@ else()
   slot_propagate_test(slot-propagate-dense "" "slot-propagate test passed: dense" dense)
   slot_propagate_test(slot-propagate-refuse "ALF_TEST_ACCEL=propagate_slice=host" "propagate_slice = host needs the GPU path off" refuse)
 
+  # owner of the device memory (ticket luisthremer/ALF#21): counters, round trip of an owner array (KNOWN_ISSUES G14), sync_skip
+  add_executable(59-device-memory 59-device-memory.F90)
+  target_compile_options(59-device-memory PRIVATE ${FLAG_LIST})
+  target_include_directories(59-device-memory PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+  target_link_libraries(59-device-memory ${LIB_LIST})
+  add_test(NAME device-memory-unit COMMAND 59-device-memory)
+  set_tests_properties(device-memory-unit PROPERTIES PASS_REGULAR_EXPRESSION "device-memory test PASSED" TIMEOUT 120)
+
   # G: device stabilisation (gpu_stab_mod self-test run by the test executable with ALF_GPU_SELFTEST=3), 52-gpu-stab
   function(gpu_stab_test name env regex)
     gpu_test_env_convert()

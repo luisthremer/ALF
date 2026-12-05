@@ -1,0 +1,687 @@
+!  Copyright (C) 2026 The ALF project
+!
+!     The ALF project is free software: you can redistribute it and/or modify
+!     it under the terms of the GNU General Public License as published by
+!     the Free Software Foundation, either version 3 of the License, or
+!     (at your option) any later version.
+!
+!     The ALF project is distributed in the hope that it will be useful,
+!     but WITHOUT ANY WARRANTY; without even the implied warranty of
+!     MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+!     GNU General Public License for more details.
+!
+!     You should have received a copy of the GNU General Public License
+!     along with ALF.  If not, see http://www.gnu.org/licenses/.
+!
+!     Under Section 7 of GPL version 3 we require you to fulfill the following additional terms:
+!
+!     - It is our hope that this program makes a contribution to the scientific community. Being
+!       part of that community we feel that it is reasonable to require you to give an attribution
+!       back to the original authors if you have benefitted from this program.
+!       Guidelines for a proper citation can be found on the project's homepage
+!       http://alf.physik.uni-wuerzburg.de .
+!
+!     - We require the preservation of the above copyright notice and this license in all original files.
+!
+!     - We prohibit the misrepresentation of the origin of the original source files. To obtain
+!       the original source files please visit the homepage http://alf.physik.uni-wuerzburg.de .
+!
+!     - If you make substantial changes to the program we require you to either consider contributing
+!       to the ALF project or to mark your material in a reasonable way as different from the original version.
+
+!--------------------------------------------------------------------
+!> @author
+!> ALF-project
+!
+!> @brief
+!> The owner of all device memory of the device path, and its synchronisation points (ticket luisthremer/ALF#21,
+!> spec stories 28-31, design principle 16).
+!>
+!> @details
+!> Every array that lives on the device is declared here and is mapped and unmapped only here (Dev_map_* /
+!> Dev_unmap_*: `target enter data` / `target exit data`). The kernels in Prog/gpu use the arrays (use association) in
+!> their target regions and pass them to the la_* building blocks; they never map, unmap or copy.
+!>
+!> Every host <-> device copy is a synchronisation point: Sync_to_device(name, n, x) / Sync_to_host(name, n, x) copy the n
+!> contiguous elements that start at x (complex; _r real, _i integer) and add n * (bytes per element) to the counter of the
+!> point `name`. No generic name: x is passed by sequence association (an element such as G_d(1,1,nf) starts the copy),
+!> which a generic interface does not allow. The name is
+!> written at the call site, so every copy is visible in the code; the counters are printed at the end of the run (GPU INFO
+!> box "host/device copies", Sync_write_info): bytes per sweep and per point. The copy is never switched off: on the host
+!> backend (GPU=host, no device) the OpenMP runtime makes it a no-op, the count stays, so CI sees the same bytes per sweep
+!> as a device. A copy that depends on a run-time switch could be skipped by mistake: the stale copy of G14 again.
+!>
+!> Why the copies go through these routines (KNOWN_ISSUES G14): with nvfortran 26.11 a `target update` of an array that is
+!> use-associated from another module, in a module whose target regions do not name it, did not reach the mapped copy
+!> (stale data, no error). Here the update names the explicit-shape dummy x, whose address the OpenMP runtime looks up in
+!> its table of mapped data; it does not depend on where the array is declared. So no `!$omp target update` may appear
+!> outside this module, and no `target enter/exit data` of these arrays (CI check testsuite/Build.tests/check_device_memory.py).
+!> The actual of x must be contiguous (a whole array or a section such as G_d(:,:,nf), passed as G_d(1,1,nf)).
+!>
+!> Debug build: `sync_skip = "<name>"` in the debug namelist makes the point <name> skip its copy (it is still counted and
+!> marked). It is the negative control of the replay test: on a device the stale copy must be seen (seam S2).
+!>
+!> Layout of the arrays: see the header of Prog/gpu/gpu_state_mod.F90 (model mirror, walker state) and the modules named
+!> in the sections below (their kernels are the only users).
+!--------------------------------------------------------------------
+module device_memory_mod
+  Use iso_fortran_env, only: int64
+  Use debug_config_mod, only: Debug_get
+  Implicit none
+  Private
+
+  ! ---- synchronisation points ----
+  Public :: Sync_to_device, Sync_to_host, Sync_to_device_r, Sync_to_host_r, Sync_to_device_i, Sync_to_host_i
+  Public :: Sync_sweep, Sync_write_info, Sync_reset, Sync_bytes, Sync_skipped
+  Public :: SYNC_SETUP, SYNC_RUN
+  ! ---- model mirror and walker state (gpu_state_mod) ----
+  Public :: V_NMAX
+  Public :: hop_start, hop_meta, hop_P, hop_Rval, hop_Cval, hop_gptr, hop_aux, hop_At, hop_Ac, vr_ptr, vr_ent
+  Public :: V_meta, V_type, V_P, V_exp, V_U, V_M, V_E, V_g, V_phi4, nsigma_d, nsigma_t
+  Public :: G_d, udv_U, udv_V, udv_D, udv_L, udw_U, udw_V, udw_D, udw_L, GT0_d, G0T_d, GTT_d
+  Public :: scr_c, scr_vec, scr_r, scr_ipiv, scr_work
+  Public :: Dev_map_state, Dev_unmap_state
+  ! ---- kernel work arrays ----
+  Public :: Hd, Dev_map_hopd                                                           ! gpu_wrap_mod
+  Public :: dev_test, Dev_map_test, Dev_unmap_test                                     ! self-tests of gpu_wrap_mod
+  Public :: rk_g, rk_w, rk_c, rk_t, rk_p, G_st_d                                       ! gpu_update_mod
+  Public :: Dev_map_rank, Dev_unmap_rank, Dev_map_gstore, Dev_unmap_gstore
+  Public :: X_d, Y_d, gbuf, res2, S_d, M_d, slot_d, M_pk, bsd, bS_d, gbd, cbuf, bsd2, pk_d   ! gpu_lowrank_mod
+  Public :: gp_d, gb_d, gw_d, gt_d
+  Public :: Dev_map_lowrank, Dev_unmap_lowrank, Dev_map_lowrank_blk, Dev_unmap_lowrank_blk
+  Public :: Dev_map_lowrank_gen, Dev_unmap_lowrank_gen, Dev_map_lowrank_fuse
+  Public :: vrk, vn, vact, vacc, vpl, vex, vhs, vrw, bv, bS, bsz, ph_d, kcd             ! gpu_vxblock_mod
+  Public :: Gs, Bm, KA, CT, RT, TC, BR, pv, WM, WI
+  Public :: Dev_map_vxblock, Dev_unmap_vxblock
+  Public :: sA, sB, sC, st_Gn, st_Gt, st_tau, st_Dl, st_c, st_r, st_nrm, st_Lt, st_pw   ! gpu_stab_mod
+  Public :: st_ipvt, st_perm, st_ipiv, udw_det, udv_det, p_wf, p_S, p_R, wk_c, wk_r
+  Public :: Dev_map_stab, Dev_unmap_stab, Dev_map_proj, Dev_unmap_proj, Dev_map_walkers, Dev_unmap_walkers
+  Public :: G00_d, t_H1, t_H2, t_V1i, t_U2h, t_old, t_GR, t_tau, t_D3, t_Dm1, t_Dm2, t_Rs  ! gpu_tau_mod
+  Public :: t_ipvt, t_ipiv, t_work
+  Public :: Dev_map_tau, Dev_map_tau_work, Dev_unmap_tau
+  Public :: o_inv, o_jc, o_uo, hk_i, hk_j, hk_f, hk_c, acc, acc0, acc_loc, tacc, tacc0   ! gpu_obs_mod
+  Public :: Asy, Bsy, Tmp, Gw, Ts, ft_P, ft_X, ft_Y
+  Public :: Dev_map_obs, Dev_unmap_obs, Dev_map_obs_tau, Dev_unmap_obs_tau, Dev_map_symm, Dev_unmap_symm
+  Public :: Dev_map_obs_gw, Dev_unmap_obs_gw, Dev_map_obs_ts, Dev_unmap_obs_ts
+  Public :: Dev_map_ft_phase, Dev_unmap_ft_phase, Dev_map_ft_work, Dev_unmap_ft_work
+  Public :: lg_O, lg_ooff, lg_alpha, lg_Z, lg_F, Dev_map_langevin, Dev_unmap_langevin  ! gpu_langevin_mod
+
+  !> Copies of one synchronisation point before the first sweep (set-up) and during the sweeps.
+  Integer, Parameter :: SYNC_SETUP = 1, SYNC_RUN = 2
+  Integer, Parameter :: H2D = 1, D2H = 2
+  Integer, Parameter :: SP_MAX = 128, SP_LEN = 48
+
+  Integer :: phase = SYNC_SETUP
+  Integer(int64) :: n_sweeps = 0
+  Integer :: n_sp = 0
+  Character (len=SP_LEN) :: sp_name(SP_MAX)
+  Integer :: sp_dir(SP_MAX)
+  Integer(int64) :: sp_calls(SP_MAX, 2), sp_bytes(SP_MAX, 2)
+  Logical :: skip_read = .false.
+  Character (len=SP_LEN) :: skip_name = ''
+  Integer(int64) :: n_skipped = 0
+
+  ! ================= model mirror and walker state (filled and documented by Prog/gpu/gpu_state_mod.F90) =================
+  Integer, Parameter :: V_NMAX = 8         ! largest operator N the device kernels accept (gpu_supported refuses larger)
+  Integer,                 Allocatable :: hop_start(:), hop_meta(:,:), hop_P(:)
+  Real    (Kind=Kind(0.d0)), Allocatable :: hop_Rval(:)
+  Complex (Kind=Kind(0.d0)), Allocatable :: hop_Cval(:)
+  Integer,                 Allocatable :: V_meta(:,:,:), V_type(:), V_P(:)
+  Complex (Kind=Kind(0.d0)), Allocatable :: V_exp(:)
+  Complex (Kind=Kind(0.d0)), Allocatable :: V_U(:), V_M(:), V_g(:,:)
+  Real    (Kind=Kind(0.d0)), Allocatable :: V_E(:)
+  Real    (Kind=Kind(0.d0)) :: V_phi4(-2:2)
+  Complex (Kind=Kind(0.d0)), Allocatable :: nsigma_d(:,:)
+  Integer,                 Allocatable :: nsigma_t(:)
+  Integer,                 Allocatable :: hop_gptr(:), hop_aux(:,:), vr_ptr(:,:), vr_ent(:,:)
+  Real    (Kind=Kind(0.d0)), Allocatable :: hop_At(:)
+  Complex (Kind=Kind(0.d0)), Allocatable :: hop_Ac(:)
+  Complex (Kind=Kind(0.d0)), Allocatable :: G_d(:,:,:)                       ! (Ndim,Ndim,N_FL)
+  Complex (Kind=Kind(0.d0)), Allocatable :: udv_U(:,:,:,:), udv_V(:,:,:,:)   ! (Ndim,Ndim,NSTM,N_FL_eff)
+  Complex (Kind=Kind(0.d0)), Allocatable :: udv_D(:,:,:)                     ! (Ndim,NSTM,N_FL_eff)  default
+  Real    (Kind=Kind(0.d0)), Allocatable :: udv_L(:,:,:)                     ! (Ndim,NSTM,N_FL_eff)  STABLOG
+  Complex (Kind=Kind(0.d0)), Allocatable :: udw_U(:,:,:,:), udw_V(:,:,:,:)   ! (Ndim,Ndim,2,N_FL_eff) udvl, udvr
+  Complex (Kind=Kind(0.d0)), Allocatable :: udw_D(:,:,:)                     ! (Ndim,2,N_FL_eff)
+  Real    (Kind=Kind(0.d0)), Allocatable :: udw_L(:,:,:)                     ! (Ndim,2,N_FL_eff)
+  Complex (Kind=Kind(0.d0)), Allocatable :: GT0_d(:,:,:), G0T_d(:,:,:), GTT_d(:,:,:)   ! only if Ltau = 1
+  Complex (Kind=Kind(0.d0)), Allocatable :: scr_c(:,:,:), scr_vec(:,:), scr_work(:)
+  Real    (Kind=Kind(0.d0)), Allocatable :: scr_r(:,:)
+  Integer,                 Allocatable :: scr_ipiv(:)
+
+  ! ================= gpu_wrap_mod: dense hopping product (gpu_hopd); self-test buffer =================
+  Complex (Kind=Kind(0.d0)), Allocatable :: Hd(:,:,:,:)
+  Complex (Kind=Kind(0.d0)), Allocatable :: dev_test(:,:)
+
+  ! ================= gpu_update_mod: rank-r update scratch, copy of G of the global tau moves =================
+  Complex (Kind=Kind(0.d0)), Allocatable :: rk_g(:), rk_w(:), rk_c(:), rk_t(:)
+  Integer, Allocatable :: rk_p(:)
+  Complex (Kind=Kind(0.d0)), Allocatable :: G_st_d(:,:,:)
+
+  ! ================= gpu_lowrank_mod: delayed / submatrix update =================
+  Complex (Kind=Kind(0.d0)), Allocatable :: X_d(:,:,:), Y_d(:,:,:)       ! (Ndim, nd, N_FL)
+  Complex (Kind=Kind(0.d0)), Allocatable :: gbuf(:)                      ! (2*nd+1) gather buffer, device + host
+  Real    (Kind=Kind(0.d0)), Allocatable :: res2(:)                      ! (2) single-thread result
+  Integer, Allocatable :: S_d(:)                                         ! (nd) S of one flavour
+  Complex (Kind=Kind(0.d0)), Allocatable :: M_d(:,:)                     ! (nd, nd) M of one flavour (flush)
+  Integer, Allocatable :: slot_d(:,:)                                    ! (Ndim, N_FL) site -> position in S
+  Complex (Kind=Kind(0.d0)), Allocatable :: M_pk(:)                      ! (nd*nd) packed M of one flavour (flush)
+  Complex (Kind=Kind(0.d0)), Allocatable :: gbd(:,:,:), cbuf(:,:)        ! block mode
+  Integer, Allocatable :: bsd(:,:), bS_d(:,:)
+  Integer, Allocatable :: bsd2(:,:)                                      ! sycl_blkfuse: second buffer of the block sites
+  Complex (Kind=Kind(0.d0)), Allocatable :: pk_d(:)                      ! sycl_blkfuse: packed block-end data
+  Integer :: gp_d(V_NMAX) = 0                                            ! general vertices: sites, block, W, Tri
+  Complex (Kind=Kind(0.d0)) :: gb_d(V_NMAX*V_NMAX), gw_d(V_NMAX*V_NMAX), gt_d(V_NMAX*V_NMAX)
+
+  ! ================= gpu_vxblock_mod: vertex blocks (Target: the native kernels take their addresses) =================
+  Integer, Allocatable, Target :: vrk(:), vn(:), vact(:), vacc(:), vpl(:,:,:)
+  Complex (Kind=Kind(0.d0)), Allocatable, Target :: vex(:,:,:), vhs(:)
+  Real    (Kind=Kind(0.d0)), Allocatable, Target :: vrw(:,:)
+  Integer, Allocatable, Target :: bv(:,:), bS(:,:), bsz(:)
+  Complex (Kind=Kind(0.d0)), Allocatable, Target :: ph_d(:)
+  Integer, Allocatable :: kcd(:)
+  Complex (Kind=Kind(0.d0)), Allocatable, Target :: WM(:,:,:,:,:,:)
+  Integer, Allocatable, Target :: WI(:,:,:,:)
+  Complex (Kind=Kind(0.d0)), Allocatable, Target :: Gs(:,:,:), Bm(:,:,:), KA(:,:,:), CT(:,:,:), RT(:,:,:), TC(:,:,:), BR(:,:,:)
+  Complex (Kind=Kind(0.d0)), Allocatable :: pv(:,:,:,:)
+
+  ! ================= gpu_stab_mod: stabilisation work, determinants, projector, walker slots =================
+  Complex (Kind=Kind(0.d0)), Allocatable :: sA(:,:), sB(:,:), sC(:,:), st_Gn(:,:), st_Gt(:,:), st_tau(:), st_Dl(:), st_c(:)
+  Complex (Kind=Kind(0.d0)), Allocatable :: udw_det(:,:), udv_det(:,:)
+  Real    (Kind=Kind(0.d0)), Allocatable :: st_r(:), st_nrm(:), st_Lt(:), st_pw(:)
+  Integer, Allocatable :: st_ipvt(:), st_perm(:), st_ipiv(:)
+  Complex (Kind=Kind(0.d0)), Allocatable :: p_wf(:,:,:,:), p_S(:,:), p_R(:,:)
+  Complex (Kind=Kind(0.d0)), Allocatable :: wk_c(:,:)
+  Real    (Kind=Kind(0.d0)), Allocatable :: wk_r(:,:)
+
+  ! ================= gpu_tau_mod: time-displaced pass =================
+  Complex (Kind=Kind(0.d0)), Allocatable :: G00_d(:,:,:), t_H1(:,:), t_H2(:,:), t_V1i(:,:), t_U2h(:,:), t_old(:,:,:), t_GR(:,:,:)
+  Complex (Kind=Kind(0.d0)), Allocatable :: t_tau(:), t_D3(:), t_Dm1(:), t_Dm2(:), t_work(:)
+  Real    (Kind=Kind(0.d0)), Allocatable :: t_Rs(:,:)
+  Integer, Allocatable :: t_ipvt(:), t_ipiv(:)
+
+  ! ================= gpu_obs_mod: observables, Fourier transform =================
+  Integer, Allocatable :: o_inv(:,:), o_jc(:,:), hk_i(:), hk_j(:), hk_f(:)
+  Complex (Kind=Kind(0.d0)), Allocatable :: hk_c(:)
+  Real    (Kind=Kind(0.d0)), Allocatable :: o_uo(:)
+  Complex (Kind=Kind(0.d0)), Allocatable :: acc(:,:,:,:,:), acc0(:,:), acc_loc(:,:), tacc(:,:,:,:,:), tacc0(:,:)
+  Complex (Kind=Kind(0.d0)), Allocatable :: Asy(:,:,:), Bsy(:,:,:), Tmp(:,:), Gw(:,:,:), Ts(:,:,:,:)
+  Complex (Kind=Kind(0.d0)), Allocatable :: ft_P(:,:), ft_X(:,:), ft_Y(:,:)
+
+  ! ================= gpu_langevin_mod: Langevin forces =================
+  Complex (Kind=Kind(0.d0)), Allocatable :: lg_O(:), lg_alpha(:,:), lg_Z(:,:), lg_F(:,:)
+  Integer, Allocatable :: lg_ooff(:,:)
+
+contains
+
+  !====================================================================
+  ! Synchronisation points
+  !====================================================================
+
+  !> @brief One sweep of one walker begins (hook Device_load): later copies count as copies of the sweeps.
+  Subroutine Sync_sweep()
+    phase = SYNC_RUN
+    n_sweeps = n_sweeps + 1
+  end Subroutine Sync_sweep
+
+  !> @brief Counters to zero, set-up phase, nothing skipped (unit tests).
+  Subroutine Sync_reset()
+    n_sp = 0; phase = SYNC_SETUP; n_sweeps = 0; n_skipped = 0
+  end Subroutine Sync_reset
+
+  !> Bytes copied so far in phase \p ph (SYNC_SETUP, SYNC_RUN) at the points named \p name (all points if name = '').
+  Integer(int64) Function Sync_bytes(ph, name)
+    Integer, intent(in) :: ph
+    Character (len=*), intent(in) :: name
+    Integer :: i
+    Sync_bytes = 0
+    Do i = 1, n_sp
+       If (len_trim(name) == 0 .or. sp_name(i) == name) Sync_bytes = Sync_bytes + sp_bytes(i, ph)
+    Enddo
+  end Function Sync_bytes
+
+  !> Copies skipped so far by the debug switch sync_skip.
+  Integer(int64) Function Sync_skipped()
+    Sync_skipped = n_skipped
+  end Function Sync_skipped
+
+  !> Counts a copy of n elements of nb bytes at the point (name, dir); .true. = skip the copy (debug switch sync_skip).
+  Logical Function count_point(name, dir, n, nb)
+    Character (len=*), intent(in) :: name
+    Integer, intent(in) :: dir, n, nb
+    Character (len=64) :: v
+    Integer :: i, k
+    If (.not. skip_read) then
+       skip_read = .true.
+       If (Debug_get('sync_skip', v)) skip_name = v
+    Endif
+    k = 0
+    Do i = 1, n_sp
+       If (sp_dir(i) == dir) then
+          If (sp_name(i) == name) then
+             k = i
+             Exit
+          Endif
+       Endif
+    Enddo
+    If (k == 0 .and. n_sp < SP_MAX) then
+       n_sp = n_sp + 1; k = n_sp
+       sp_name(k) = name; sp_dir(k) = dir
+       sp_calls(k, :) = 0; sp_bytes(k, :) = 0
+    Endif
+    If (k > 0) then
+       sp_calls(k, phase) = sp_calls(k, phase) + 1
+       sp_bytes(k, phase) = sp_bytes(k, phase) + int(n, int64)*int(nb, int64)
+    Endif
+    count_point = .false.
+    If (len_trim(skip_name) > 0) count_point = (trim(skip_name) == trim(name))
+    If (count_point) n_skipped = n_skipped + 1
+  end Function count_point
+
+  !> @brief H->D of the n complex numbers at x (a mapped array or a contiguous part of it), point \p name.
+  Subroutine Sync_to_device(name, n, x)
+    Character (len=*), intent(in) :: name
+    Integer, intent(in) :: n
+    Complex (Kind=Kind(0.d0)), intent(in) :: x(n)
+    If (n <= 0) Return
+    If (count_point(name, H2D, n, 16)) Return
+    !$omp target update to(x)
+  end Subroutine Sync_to_device
+
+  !> @brief D->H of the n complex numbers at x, point \p name.
+  Subroutine Sync_to_host(name, n, x)
+    Character (len=*), intent(in) :: name
+    Integer, intent(in) :: n
+    Complex (Kind=Kind(0.d0)), intent(inout) :: x(n)
+    If (n <= 0) Return
+    If (count_point(name, D2H, n, 16)) Return
+    !$omp target update from(x)
+  end Subroutine Sync_to_host
+
+  !> @brief H->D of the n reals at x, point \p name.
+  Subroutine Sync_to_device_r(name, n, x)
+    Character (len=*), intent(in) :: name
+    Integer, intent(in) :: n
+    Real (Kind=Kind(0.d0)), intent(in) :: x(n)
+    If (n <= 0) Return
+    If (count_point(name, H2D, n, 8)) Return
+    !$omp target update to(x)
+  end Subroutine Sync_to_device_r
+
+  !> @brief D->H of the n reals at x, point \p name.
+  Subroutine Sync_to_host_r(name, n, x)
+    Character (len=*), intent(in) :: name
+    Integer, intent(in) :: n
+    Real (Kind=Kind(0.d0)), intent(inout) :: x(n)
+    If (n <= 0) Return
+    If (count_point(name, D2H, n, 8)) Return
+    !$omp target update from(x)
+  end Subroutine Sync_to_host_r
+
+  !> @brief H->D of the n integers at x, point \p name.
+  Subroutine Sync_to_device_i(name, n, x)
+    Character (len=*), intent(in) :: name
+    Integer, intent(in) :: n
+    Integer, intent(in) :: x(n)
+    If (n <= 0) Return
+    If (count_point(name, H2D, n, storage_size(x)/8)) Return
+    !$omp target update to(x)
+  end Subroutine Sync_to_device_i
+
+  !> @brief D->H of the n integers at x, point \p name.
+  Subroutine Sync_to_host_i(name, n, x)
+    Character (len=*), intent(in) :: name
+    Integer, intent(in) :: n
+    Integer, intent(inout) :: x(n)
+    If (n <= 0) Return
+    If (count_point(name, D2H, n, storage_size(x)/8)) Return
+    !$omp target update from(x)
+  end Subroutine Sync_to_host_i
+
+  !> @brief Writes the box "host/device copies" (bytes per sweep, per point) to the open \p unit.
+  Subroutine Sync_write_info(unit)
+    Integer, intent(in) :: unit
+    Integer(int64) :: b(2, 2), per
+    Integer :: i, ph, d
+    Character (len=9), parameter :: dname(2) = [ 'to device', 'to host  ' ]
+    b = 0
+    Do i = 1, n_sp
+       Do ph = 1, 2
+          b(sp_dir(i), ph) = b(sp_dir(i), ph) + sp_bytes(i, ph)
+       Enddo
+    Enddo
+    per = 0
+    If (n_sweeps > 0) per = nint(real(b(1,SYNC_RUN) + b(2,SYNC_RUN), kind(0.d0))/real(n_sweeps, kind(0.d0)), int64)
+    Write(unit,'(A)') ' ---------------------- GPU INFO: host/device copies ----------------------'
+    Write(unit,'(A,I0)') ' Sweeps (walker sweeps) : ', n_sweeps
+    Write(unit,'(A,I0,A,I0,A,I0,A)') ' Bytes per sweep        : ', per, ' (sweeps: to device ', b(H2D,SYNC_RUN), &
+         & ', to host ', b(D2H,SYNC_RUN), ' bytes in all)'
+    Write(unit,'(A,I0,A,I0,A)') ' Bytes at set-up        : to device ', b(H2D,SYNC_SETUP), ', to host ', b(D2H,SYNC_SETUP), &
+         & ' (before the first sweep)'
+    If (len_trim(skip_name) > 0) Write(unit,'(A,I0,A)') ' DEBUG sync_skip        : "'//trim(skip_name)//'", ', n_skipped, &
+         & ' copies skipped'
+    Write(unit,'(A)') ' Synchronisation point                             direction   calls set-up/sweeps   bytes set-up/sweeps'
+    Do i = 1, n_sp
+       d = sp_dir(i)
+       Write(unit,'(1X,A48,2X,A9,2X,I8,A1,I0,2X,I12,A1,I0)') sp_name(i), dname(d), sp_calls(i,1), '/', sp_calls(i,2), &
+            & sp_bytes(i,1), '/', sp_bytes(i,2)
+    Enddo
+    Write(unit,'(A)') ' --------------------------------------------------------------------------'
+  end Subroutine Sync_write_info
+
+  !====================================================================
+  ! Residency: device allocation of each group of arrays (the host arrays are allocated and filled by their module first)
+  !====================================================================
+
+  !> @brief Model mirror (copied once) and walker state (device allocation only) of gpu_state_mod.
+  Subroutine Dev_map_state(have_tau)
+    Logical, intent(in) :: have_tau
+    Character (len=*), parameter :: P = 'model tables (mirror)'
+    !$omp target enter data map(alloc: hop_start, hop_meta, hop_P, hop_Rval, hop_Cval)
+    !$omp target enter data map(alloc: V_meta, V_type, V_P, V_exp)
+    !$omp target enter data map(alloc: V_U, V_M, V_E, V_g, V_phi4)
+    !$omp target enter data map(alloc: nsigma_d, nsigma_t)
+    !$omp target enter data map(alloc: hop_gptr, hop_aux, hop_At, hop_Ac, vr_ptr, vr_ent)
+    call Sync_to_device_i(P, size(hop_start), hop_start); call Sync_to_device_i(P, size(hop_meta), hop_meta)
+    call Sync_to_device_i(P, size(hop_P), hop_P); call Sync_to_device_r(P, size(hop_Rval), hop_Rval)
+    call Sync_to_device(P, size(hop_Cval), hop_Cval)
+    call Sync_to_device_i(P, size(V_meta), V_meta); call Sync_to_device_i(P, size(V_type), V_type)
+    call Sync_to_device_i(P, size(V_P), V_P); call Sync_to_device(P, size(V_exp), V_exp)
+    call Sync_to_device(P, size(V_U), V_U); call Sync_to_device(P, size(V_M), V_M); call Sync_to_device_r(P, size(V_E), V_E)
+    call Sync_to_device(P, size(V_g), V_g); call Sync_to_device_r(P, size(V_phi4), V_phi4)
+    call Sync_to_device('fields', size(nsigma_d), nsigma_d); call Sync_to_device_i('fields', size(nsigma_t), nsigma_t)
+    call Sync_to_device_i(P, size(hop_gptr), hop_gptr); call Sync_to_device_i(P, size(hop_aux), hop_aux)
+    call Sync_to_device_r(P, size(hop_At), hop_At); call Sync_to_device(P, size(hop_Ac), hop_Ac)
+    call Sync_to_device_i(P, size(vr_ptr), vr_ptr); call Sync_to_device_i(P, size(vr_ent), vr_ent)
+    !$omp target enter data map(alloc: G_d, udv_U, udv_V, udw_U, udw_V)
+    !$omp target enter data map(alloc: udv_D, udv_L, udw_D, udw_L)
+    !$omp target enter data map(alloc: scr_c, scr_vec, scr_r, scr_ipiv, scr_work)
+    if (have_tau) then
+       !$omp target enter data map(alloc: GT0_d, G0T_d, GTT_d)
+    endif
+  end Subroutine Dev_map_state
+
+  !> @brief Releases the device copies of Dev_map_state (the host arrays stay allocated).
+  Subroutine Dev_unmap_state(have_tau)
+    Logical, intent(in) :: have_tau
+    if (have_tau) then
+       !$omp target exit data map(delete: GT0_d, G0T_d, GTT_d)
+    endif
+    !$omp target exit data map(delete: scr_c, scr_vec, scr_r, scr_ipiv, scr_work)
+    !$omp target exit data map(delete: udv_D, udv_L, udw_D, udw_L)
+    !$omp target exit data map(delete: G_d, udv_U, udv_V, udw_U, udw_V)
+    !$omp target exit data map(delete: hop_gptr, hop_aux, hop_At, hop_Ac, vr_ptr, vr_ent)
+    !$omp target exit data map(delete: nsigma_d, nsigma_t)
+    !$omp target exit data map(delete: V_meta, V_type, V_P, V_exp)
+    !$omp target exit data map(delete: V_U, V_M, V_E, V_g, V_phi4)
+    !$omp target exit data map(delete: hop_start, hop_meta, hop_P, hop_Rval, hop_Cval)
+  end Subroutine Dev_unmap_state
+
+  !> @brief Dense hopping product Hd (gpu_wrap_mod, gpu_hopd): device allocation, kept to the end of the run.
+  Subroutine Dev_map_hopd()
+    !$omp target enter data map(alloc: Hd)
+  end Subroutine Dev_map_hopd
+
+  !> @brief Self-test buffer dev_test(nr, nc) of gpu_wrap_mod, device allocation (upload with Sync_to_device).
+  Subroutine Dev_map_test(nr, nc)
+    Integer, intent(in) :: nr, nc
+    allocate(dev_test(nr, nc))
+    !$omp target enter data map(alloc: dev_test)
+  end Subroutine Dev_map_test
+
+  !> @brief Releases the self-test buffer.
+  Subroutine Dev_unmap_test()
+    !$omp target exit data map(delete: dev_test)
+    deallocate(dev_test)
+  end Subroutine Dev_unmap_test
+
+  !> @brief Rank-r update scratch of gpu_update_mod (allocated and zeroed by rk_alloc), copied once.
+  Subroutine Dev_map_rank()
+    Character (len=*), parameter :: P = 'rank-r update scratch'
+    !$omp target enter data map(alloc: rk_g, rk_w, rk_c, rk_t, rk_p)
+    call Sync_to_device(P, size(rk_g), rk_g); call Sync_to_device(P, size(rk_w), rk_w)
+    call Sync_to_device(P, size(rk_c), rk_c); call Sync_to_device(P, size(rk_t), rk_t)
+    call Sync_to_device_i(P, size(rk_p), rk_p)
+  end Subroutine Dev_map_rank
+
+  !> @brief Releases the rank-r update scratch.
+  Subroutine Dev_unmap_rank()
+    !$omp target exit data map(delete: rk_g, rk_w, rk_c, rk_t, rk_p)
+  end Subroutine Dev_unmap_rank
+
+  !> @brief Copy G_st_d of G for the global tau moves (gpu_update_mod), device allocation.
+  Subroutine Dev_map_gstore()
+    !$omp target enter data map(alloc: G_st_d)
+  end Subroutine Dev_map_gstore
+
+  !> @brief Releases G_st_d.
+  Subroutine Dev_unmap_gstore()
+    !$omp target exit data map(delete: G_st_d)
+  end Subroutine Dev_unmap_gstore
+
+  !> @brief Delayed / submatrix buffers of gpu_lowrank_mod (Y_d only for delayed); slot_d copied once.
+  Subroutine Dev_map_lowrank(delayed)
+    Logical, intent(in) :: delayed
+    if (delayed) then
+       !$omp target enter data map(alloc: X_d, Y_d)
+    else
+       !$omp target enter data map(alloc: X_d)
+    endif
+    !$omp target enter data map(alloc: gbuf, res2, S_d, M_d, M_pk)
+    !$omp target enter data map(alloc: slot_d)
+    call Sync_to_device_i('low-rank site slots', size(slot_d), slot_d)
+  end Subroutine Dev_map_lowrank
+
+  !> @brief Releases the buffers of Dev_map_lowrank.
+  Subroutine Dev_unmap_lowrank(delayed)
+    Logical, intent(in) :: delayed
+    !$omp target exit data map(delete: gbuf, res2, S_d, M_d, M_pk, slot_d)
+    !$omp target exit data map(delete: X_d)
+    if (delayed) then
+       !$omp target exit data map(delete: Y_d)
+    endif
+  end Subroutine Dev_unmap_lowrank
+
+  !> @brief Block-mode buffers of gpu_lowrank_mod (submatrix), device allocation.
+  Subroutine Dev_map_lowrank_blk()
+    !$omp target enter data map(alloc: bsd, bS_d, gbd, cbuf)
+  end Subroutine Dev_map_lowrank_blk
+
+  !> @brief Releases the block-mode buffers.
+  Subroutine Dev_unmap_lowrank_blk()
+    !$omp target exit data map(delete: bsd, bS_d, gbd, cbuf)
+  end Subroutine Dev_unmap_lowrank_blk
+
+  !> @brief Fused SYCL block path (sycl_blkfuse): packed block-end data and second site buffer, device allocation.
+  Subroutine Dev_map_lowrank_fuse()
+    !$omp target enter data map(alloc: pk_d)
+    !$omp target enter data map(alloc: bsd2)
+  end Subroutine Dev_map_lowrank_fuse
+
+  !> @brief General vertices of the delayed update (fixed size), copied once.
+  Subroutine Dev_map_lowrank_gen()
+    Character (len=*), parameter :: P = 'low-rank general vertex buffers'
+    !$omp target enter data map(alloc: gp_d, gb_d, gw_d, gt_d)
+    call Sync_to_device_i(P, size(gp_d), gp_d); call Sync_to_device(P, size(gb_d), gb_d)
+    call Sync_to_device(P, size(gw_d), gw_d); call Sync_to_device(P, size(gt_d), gt_d)
+  end Subroutine Dev_map_lowrank_gen
+
+  !> @brief Releases the general-vertex buffers.
+  Subroutine Dev_unmap_lowrank_gen()
+    !$omp target exit data map(delete: gp_d, gb_d, gw_d, gt_d)
+  end Subroutine Dev_unmap_lowrank_gen
+
+  !> @brief Vertex-block arrays of gpu_vxblock_mod (allocated and set by vxb_alloc), copied once; WM, WI device only.
+  Subroutine Dev_map_vxblock()
+    Character (len=*), parameter :: P = 'vertex-block tables'
+    !$omp target enter data map(alloc: vrk)
+    call Sync_to_device_i(P, size(vrk), vrk)
+    !$omp target enter data map(alloc: vn, vact, vacc, vpl, vex, vhs, vrw, bv, bS, bsz, ph_d)
+    call Sync_to_device_i(P, size(vn), vn)
+    call Sync_to_device_i(P, size(vact), vact)
+    call Sync_to_device_i(P, size(vacc), vacc)
+    call Sync_to_device_i(P, size(vpl), vpl); call Sync_to_device(P, size(vex), vex); call Sync_to_device(P, size(vhs), vhs)
+    call Sync_to_device_r(P, size(vrw), vrw); call Sync_to_device_i(P, size(bv), bv); call Sync_to_device_i(P, size(bS), bS)
+    call Sync_to_device_i(P, size(bsz), bsz); call Sync_to_device(P, size(ph_d), ph_d)
+    !$omp target enter data map(alloc: Gs, Bm, KA, CT, RT, TC, BR, pv)
+    call Sync_to_device(P, size(Gs), Gs); call Sync_to_device(P, size(Bm), Bm); call Sync_to_device(P, size(KA), KA)
+    call Sync_to_device(P, size(CT), CT); call Sync_to_device(P, size(RT), RT); call Sync_to_device(P, size(TC), TC)
+    call Sync_to_device(P, size(BR), BR); call Sync_to_device(P, size(pv), pv)
+    !$omp target enter data map(alloc: WM, WI)
+    !$omp target enter data map(alloc: kcd)
+    call Sync_to_device_i(P, size(kcd), kcd)
+  end Subroutine Dev_map_vxblock
+
+  !> @brief Releases the vertex-block arrays.
+  Subroutine Dev_unmap_vxblock()
+    !$omp target exit data map(delete: vn, vact, vacc, vpl, vex, vhs, vrw, bv, bS, bsz, ph_d)
+    !$omp target exit data map(delete: Gs, Bm, KA, CT, RT, TC, BR, pv, WM, WI, kcd, vrk)
+  end Subroutine Dev_unmap_vxblock
+
+  !> @brief Stabilisation work arrays and determinants of gpu_stab_mod, device allocation.
+  Subroutine Dev_map_stab()
+    !$omp target enter data map(alloc: sA, sB, sC, st_Gn, st_Gt, st_tau, st_Dl, st_c)
+    !$omp target enter data map(alloc: st_r, st_nrm, st_Lt, st_pw, st_ipvt, st_perm, st_ipiv, udw_det, udv_det)
+  end Subroutine Dev_map_stab
+
+  !> @brief Releases the stabilisation arrays.
+  Subroutine Dev_unmap_stab()
+    !$omp target exit data map(delete: sA, sB, sC, st_Gn, st_Gt, st_tau, st_Dl, st_c)
+    !$omp target exit data map(delete: st_r, st_nrm, st_Lt, st_pw, st_ipvt, st_perm, st_ipiv, udw_det, udv_det)
+  end Subroutine Dev_unmap_stab
+
+  !> @brief Projector: trial wave functions (copied once) and the CGRP work arrays of gpu_stab_mod.
+  Subroutine Dev_map_proj()
+    !$omp target enter data map(alloc: p_wf, p_S, p_R)
+    call Sync_to_device('trial wave functions', size(p_wf), p_wf)
+  end Subroutine Dev_map_proj
+
+  !> @brief Releases the projector arrays.
+  Subroutine Dev_unmap_proj()
+    !$omp target exit data map(delete: p_wf, p_S, p_R)
+  end Subroutine Dev_unmap_proj
+
+  !> @brief Device slots of the walkers (N_walkers > 1, gpu_stab_mod), device allocation.
+  Subroutine Dev_map_walkers()
+    !$omp target enter data map(alloc: wk_c, wk_r)
+  end Subroutine Dev_map_walkers
+
+  !> @brief Releases the walker slots.
+  Subroutine Dev_unmap_walkers()
+    !$omp target exit data map(delete: wk_c, wk_r)
+  end Subroutine Dev_unmap_walkers
+
+  !> @brief Work arrays of the tau pass (gpu_tau_mod), device allocation (t_work: Dev_map_tau_work, after the work-space query).
+  Subroutine Dev_map_tau()
+    !$omp target enter data map(alloc: t_H1, t_H2, t_V1i, t_U2h, t_old, t_GR, t_tau)
+    !$omp target enter data map(alloc: t_D3, t_Dm1, t_Dm2, t_Rs, t_ipvt, t_ipiv, G00_d)
+  end Subroutine Dev_map_tau
+
+  !> @brief LAPACK work space of the tau pass, device allocation.
+  Subroutine Dev_map_tau_work()
+    !$omp target enter data map(alloc: t_work)
+  end Subroutine Dev_map_tau_work
+
+  !> @brief Releases the tau pass arrays.
+  Subroutine Dev_unmap_tau()
+    !$omp target exit data map(delete: t_H1, t_H2, t_V1i, t_U2h, t_old, t_GR, t_tau)
+    !$omp target exit data map(delete: t_D3, t_Dm1, t_Dm2, t_Rs, t_ipvt, t_ipiv, G00_d, t_work)
+  end Subroutine Dev_unmap_tau
+
+  !> @brief Observable tables and zeroed accumulators of gpu_obs_mod, copied once.
+  Subroutine Dev_map_obs()
+    Character (len=*), parameter :: P = 'observable tables'
+    !$omp target enter data map(alloc: o_inv, o_jc, o_uo, hk_i, hk_j, hk_f, hk_c, acc, acc0, acc_loc)
+    call Sync_to_device_i(P, size(o_inv), o_inv)
+    call Sync_to_device_i(P, size(o_jc), o_jc)
+    call Sync_to_device_r(P, size(o_uo), o_uo)
+    call Sync_to_device_i(P, size(hk_i), hk_i)
+    call Sync_to_device_i(P, size(hk_j), hk_j)
+    call Sync_to_device_i(P, size(hk_f), hk_f)
+    call Sync_to_device(P, size(hk_c), hk_c)
+    call Sync_to_device(P, size(acc), acc)
+    call Sync_to_device(P, size(acc0), acc0)
+    call Sync_to_device(P, size(acc_loc), acc_loc)
+  end Subroutine Dev_map_obs
+
+  !> @brief Releases the observable tables and accumulators.
+  Subroutine Dev_unmap_obs()
+    !$omp target exit data map(delete: o_inv, o_jc, o_uo, hk_i, hk_j, hk_f, hk_c, acc, acc0, acc_loc)
+  end Subroutine Dev_unmap_obs
+
+  !> @brief Zeroed tau accumulators of gpu_obs_mod, copied once.
+  Subroutine Dev_map_obs_tau()
+    !$omp target enter data map(alloc: tacc, tacc0)
+    call Sync_to_device('observable tables', size(tacc), tacc); call Sync_to_device('observable tables', size(tacc0), tacc0)
+  end Subroutine Dev_map_obs_tau
+
+  !> @brief Releases the tau accumulators.
+  Subroutine Dev_unmap_obs_tau()
+    !$omp target exit data map(delete: tacc, tacc0)
+  end Subroutine Dev_unmap_obs_tau
+
+  !> @brief Symm matrices of gpu_obs_mod, device allocation.
+  Subroutine Dev_map_symm()
+    !$omp target enter data map(alloc: Asy, Bsy, Tmp)
+  end Subroutine Dev_map_symm
+
+  !> @brief Releases the Symm matrices.
+  Subroutine Dev_unmap_symm()
+    !$omp target exit data map(delete: Asy, Bsy, Tmp)
+  end Subroutine Dev_unmap_symm
+
+  !> @brief Symmetrised G of gpu_obs_mod, device allocation.
+  Subroutine Dev_map_obs_gw()
+    !$omp target enter data map(alloc: Gw)
+  end Subroutine Dev_map_obs_gw
+
+  !> @brief Releases Gw.
+  Subroutine Dev_unmap_obs_gw()
+    !$omp target exit data map(delete: Gw)
+  end Subroutine Dev_unmap_obs_gw
+
+  !> @brief Symmetrised tau matrices of gpu_obs_mod, device allocation.
+  Subroutine Dev_map_obs_ts()
+    !$omp target enter data map(alloc: Ts)
+  end Subroutine Dev_map_obs_ts
+
+  !> @brief Releases Ts.
+  Subroutine Dev_unmap_obs_ts()
+    !$omp target exit data map(delete: Ts)
+  end Subroutine Dev_unmap_obs_ts
+
+  !> @brief Phase table of the device Fourier transform (gpu_obs_mod), copied once per lattice.
+  Subroutine Dev_map_ft_phase()
+    !$omp target enter data map(alloc: ft_P)
+    call Sync_to_device('Fourier phase table', size(ft_P), ft_P)
+  end Subroutine Dev_map_ft_phase
+
+  !> @brief Releases the phase table.
+  Subroutine Dev_unmap_ft_phase()
+    !$omp target exit data map(delete: ft_P)
+  end Subroutine Dev_unmap_ft_phase
+
+  !> @brief Input and output of the device Fourier transform, device allocation.
+  Subroutine Dev_map_ft_work()
+    !$omp target enter data map(alloc: ft_X, ft_Y)
+  end Subroutine Dev_map_ft_work
+
+  !> @brief Releases ft_X, ft_Y.
+  Subroutine Dev_unmap_ft_work()
+    !$omp target exit data map(delete: ft_X, ft_Y)
+  end Subroutine Dev_unmap_ft_work
+
+  !> @brief Operator data and zeroed force arrays of gpu_langevin_mod, copied once.
+  Subroutine Dev_map_langevin()
+    Character (len=*), parameter :: P = 'Langevin operator tables'
+    !$omp target enter data map(alloc: lg_O, lg_ooff, lg_alpha, lg_Z, lg_F)
+    call Sync_to_device(P, size(lg_O), lg_O); call Sync_to_device_i(P, size(lg_ooff), lg_ooff)
+    call Sync_to_device(P, size(lg_alpha), lg_alpha); call Sync_to_device(P, size(lg_Z), lg_Z)
+    call Sync_to_device(P, size(lg_F), lg_F)
+  end Subroutine Dev_map_langevin
+
+  !> @brief Releases the Langevin arrays.
+  Subroutine Dev_unmap_langevin()
+    !$omp target exit data map(delete: lg_O, lg_ooff, lg_alpha, lg_Z, lg_F)
+  end Subroutine Dev_unmap_langevin
+
+end module device_memory_mod

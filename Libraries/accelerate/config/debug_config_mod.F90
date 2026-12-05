@@ -46,16 +46,16 @@ module debug_config_mod
   public :: Debug_build, Debug_read_file, Debug_load, Debug_check_env, Debug_get, Debug_is
   public :: Debug_write_info, Debug_banner
 
-  Integer, parameter :: NLEN = 24, MAXE = 32, NKEY = 13
+  Integer, parameter :: NLEN = 24, MAXE = 32, NKEY = 14
   Character (len=*), parameter :: TXT_RED = achar(27)//'[1;31m', TXT_OFF = achar(27)//'[0m'
 
   ! name, kind ('s' string, 'l' logical), allowed values ('' = any, else ', '-separated)
   Character (len=NLEN), parameter :: key_name(NKEY) = [ Character (len=NLEN) :: &
        & 'replay', 'cgr_fault', 'cgr_phase_check', 'gpu_selftest', 'gpu_fault', 'gpu_fault_stab', 'gpu_fault_tau', &
-       & 'gpu_noupdate', 'gpu_noobs', 'gpu_vxb_dbg', 'gpu_uprof', 'hip_omp_kernels', 'sycl_count' ]
-  Character (len=1), parameter :: key_kind(NKEY) = [ 's', 's', 'l', 's', 's', 's', 's', 's', 's', 's', 's', 'l', 'l' ]
+       & 'gpu_noupdate', 'gpu_noobs', 'gpu_vxb_dbg', 'gpu_uprof', 'hip_omp_kernels', 'sycl_count', 'sync_skip' ]
+  Character (len=1), parameter :: key_kind(NKEY) = [ 's', 's', 'l', 's', 's', 's', 's', 's', 's', 's', 's', 'l', 'l', 's' ]
   Character (len=24), parameter :: key_allowed(NKEY) = [ Character (len=24) :: &
-       & 'record, replay', 'det', '', '', '', '', '', '', '', '', '', '', '' ]
+       & 'record, replay', 'det', '', '', '', '', '', '', '', '', '', '', '', '' ]
 
   ! environment variables that moved (or were removed): name, where it went (env_to: 'd' debug namelist key, 'a' acceleration
   ! file, 'p' parameters file &VAR_QMC, ' ' removed), the name there, the first character of the value that acts (' ' = any

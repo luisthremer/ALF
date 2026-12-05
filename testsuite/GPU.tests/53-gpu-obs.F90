@@ -31,7 +31,8 @@ Program Test_gpu_obs
   Use qmc_setup_mod, only: Setup_model, Setup_fields, Setup_update_schemes, Setup_accel, Setup_gpu, Finalize_gpu
   Use gpu_test_debug_mod, only: Test_debug_from_env, Test_accel_from_env
   Use qmc_walker_mod, only: qmc_walker_t, Walker_layout, Walker_alloc, Walker_dealloc
-  Use gpu_state_mod, only: gpu_active, G_d, g_dev_ok
+  Use device_memory_mod, only: G_d, Sync_to_device
+  Use gpu_state_mod, only: gpu_active, g_dev_ok
   Use gpu_stab_mod, only: gpu_stab_on
   Use gpu_obs_mod, only: gpu_obs_setup, gpu_obs_report, gpu_obs_active, gpu_obs_tau_active, gpu_obs_measure, &
        &                 gpu_obs_tau_measure, gpu_obs_flush, gpu_obs_finalize
@@ -205,7 +206,7 @@ contains
     G_d = Gh(:,:,:,2)
     If (control == 1) G_d = G_d + 1.d-6*Gh(:,:,:,1)
     ! H->D: test input, the device copy of G is set by the host
-    !$omp target update to(G_d)
+    Call Sync_to_device('test input', size(G_d), G_d)
     g_dev_ok = .true.
     Call gpu_obs_measure(Z0, ph(2), 0, w(2))
     Call gpu_obs_flush()

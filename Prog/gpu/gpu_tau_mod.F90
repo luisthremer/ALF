@@ -76,8 +76,11 @@ Module gpu_tau_mod
   Use linalg_mod, only: la_zgeqp3
 #endif
   Use qmc_walker_mod, only: qmc_walker_t
-  Use gpu_state_mod, only: gpu_active, G_d, g_dev_ok, GT0_d, G0T_d, GTT_d, udv_U, udv_V, udv_D, udv_L, udw_U, udw_V, udw_D, udw_L, &
-       &                   info_line, gpu_env_get, gpu_env_is, rel_diff, selftest_fail
+  Use device_memory_mod, only: Dev_map_tau, Dev_map_tau_work, Dev_unmap_tau, G_d, GT0_d, G0T_d, GTT_d, udv_U, udv_V, udv_D, &
+       &                       udv_L, udw_U, udw_V, udw_D, udw_L, G00_d, t_H1, t_H2, t_V1i, t_U2h, t_old, t_GR, t_tau, t_D3, &
+       &                       t_Dm1, t_Dm2, t_Rs, t_ipvt, t_ipiv, t_work, Sync_to_device, Sync_to_host, Sync_to_host_r, &
+       &                       Sync_to_device_i
+  Use gpu_state_mod, only: gpu_active, g_dev_ok, info_line, gpu_env_get, gpu_env_is, rel_diff, selftest_fail
   Use gpu_wrap_mod, only: gpu_mmthr, gpu_mmthl_m1, gpu_Vslice_R, gpu_Vslice_L
   Use gpu_update_mod, only: gpu_set_host_sweep, gpu_g_host, gpu_g_host_wrote
   Use gpu_stab_mod, only: gpu_temper_pre, gpu_temper_post
@@ -98,14 +101,6 @@ Module gpu_tau_mod
   Complex (Kind=Kind(0.d0)), Parameter :: z1 = (1.d0, 0.d0), z0 = (0.d0, 0.d0)
 
   ! ---- own device buffers (allocated once in gpu_tau_setup) ----
-  Complex (Kind=Kind(0.d0)), Allocatable, Save :: G00_d(:,:,:)                 ! N x N x N_FL
-  Complex (Kind=Kind(0.d0)), Allocatable, Save :: t_H1(:,:), t_H2(:,:)          ! 2N x 2N: QR matrix / solution
-  Complex (Kind=Kind(0.d0)), Allocatable, Save :: t_V1i(:,:), t_U2h(:,:)        ! N x N: V1^-1, U2^dagger
-  Complex (Kind=Kind(0.d0)), Allocatable, Save :: t_old(:,:,:)                 ! N x N x 3: GTT, GT0, G0T before CGR2_2
-  Complex (Kind=Kind(0.d0)), Allocatable, Save :: t_GR(:,:,:)                  ! N x N x N_FL: G at time 0 (precision reference)
-  Complex (Kind=Kind(0.d0)), Allocatable, Save :: t_tau(:), t_D3(:), t_Dm1(:), t_Dm2(:), t_work(:)
-  Real    (Kind=Kind(0.d0)), Allocatable, Save :: t_Rs(:,:)                    ! N x 2 row scale factors (STABLOG)
-  Integer, Allocatable, Save :: t_ipvt(:), t_ipiv(:)
 #if defined(STABLOG) || defined(STAB3)
   Real    (Kind=Kind(0.d0)), Allocatable, Save :: t_rw(:)                      ! RWORK of ZGEQP3
 #endif
@@ -187,7 +182,7 @@ Contains
     allocate(t_tau(n2), t_D3(n2), t_Dm1(n), t_Dm2(n), t_Rs(n,2), t_ipvt(n2), t_ipiv(n), G00_d(n,n,N_FL))
     t_ipvt = 1; t_ipiv = 1
     ! device allocation once, no transfer; the first use of each buffer is a device write
-    !$omp target enter data map(alloc: t_H1, t_H2, t_V1i, t_U2h, t_old, t_GR, t_tau, t_D3, t_Dm1, t_Dm2, t_Rs, t_ipvt, t_ipiv, G00_d)
+    call Dev_map_tau()
     ! LAPACK work space: the largest of the queries of the calls of dev_cgr22
     call la_zqrpp(n2, n2, t_H1, n2, t_ipvt, t_tau, wq, -1, info)
     lw = int(real(wq(1)))
@@ -202,7 +197,7 @@ Contains
 #endif
     t_lw = max(lw, 1)
     allocate(t_work(t_lw))
-    !$omp target enter data map(alloc: t_work)
+    call Dev_map_tau_work()
     if (gpu_env_get('ALF_GPU_FAULT_TAU', f)) then
        select case (trim(f))
        case ('perm');   fault = 1
@@ -253,7 +248,7 @@ Contains
     if (.not. gpu_tau_on) return
     write(line,'(A,I0,A,I0)') 'GPU tau pass counters: passes ', n_pass, ', CGR2_2 calls ', n_cgr
     call info_line(trim(line))
-    !$omp target exit data map(delete: t_H1, t_H2, t_V1i, t_U2h, t_old, t_GR, t_tau, t_D3, t_Dm1, t_Dm2, t_Rs, t_ipvt, t_ipiv, G00_d, t_work)
+    call Dev_unmap_tau()
     deallocate(t_H1, t_H2, t_V1i, t_U2h, t_old, t_GR, t_tau, t_D3, t_Dm1, t_Dm2, t_Rs, t_ipvt, t_ipiv, G00_d, t_work)
 #if defined(STABLOG) || defined(STAB3)
     deallocate(t_rw)
@@ -310,7 +305,7 @@ Contains
        else
           ! H->D: the device copy of G is stale (a host writer ran since the last device update); once per flavour and pass
           G00_d(:,:,nf) = GR(:,:,nf)
-          !$omp target update to(G00_d(:,:,nf))
+          call Sync_to_device('G00, start of the tau pass', size(G00_d,1)*size(G00_d,2), G00_d(1,1,nf))
        endif
        call k_tau_init(t_N, G00_d(1,1,nf), GT0_d(1,1,nf), GTT_d(1,1,nf), G0T_d(1,1,nf))
        call k_copy_c(t_N*t_N, G00_d(1,1,nf), t_GR(1,1,nf))
@@ -411,11 +406,13 @@ Contains
     ! the branch decision needs D1(1) and D2(1) (L1(1), L2(1)) on the host
 #if defined(STABLOG)
     ! D->H: L1(1), L2(1), 16 B (branch of CGR2_2)
-    !$omp target update from(udv_L(1:1,nst,nfe), udw_L(1:1,2,nfe))
+    call Sync_to_host_r('CGR2_2 scales', 1, udv_L(1,nst,nfe))
+    call Sync_to_host_r('CGR2_2 scales', 1, udw_L(1,2,nfe))
     d1 = udv_L(1,nst,nfe); d2 = udw_L(1,2,nfe)
 #else
     ! D->H: D1(1), D2(1), 32 B (branch of CGR2_2)
-    !$omp target update from(udv_D(1:1,nst,nfe), udw_D(1:1,2,nfe))
+    call Sync_to_host('CGR2_2 scales', 1, udv_D(1,nst,nfe))
+    call Sync_to_host('CGR2_2 scales', 1, udw_D(1,2,nfe))
     d1 = real(udv_D(1,nst,nfe)); d2 = real(udw_D(1,2,nfe))
 #endif
     br = 2
@@ -448,11 +445,13 @@ Contains
     call k_ct(n2, t_H2, n2, t_H1, n2)                      ! HLPB1 = conjg(transpose(HLPB2))
 #if defined(STABLOG) || defined(STAB3)
     ! host ZGEQP3: D->H of HLPB1 (16 (2N)^2 B), H->D of the factors, tau and the permutation (unavoidable: no device QRCP)
-    !$omp target update from(t_H1)
+    call Sync_to_host('CGR2_2 host QR', size(t_H1), t_H1)
     t_ipvt = 0
     call la_zgeqp3(n2, n2, t_H1, n2, t_ipvt, t_tau, t_work, t_lw, t_rw, info)
     if (info /= 0) call tau_fail('CGR2_2: zgeqp3', info)
-    !$omp target update to(t_H1, t_tau, t_ipvt)
+    call Sync_to_device('CGR2_2 host QR', size(t_H1), t_H1)
+    call Sync_to_device('CGR2_2 host QR', size(t_tau), t_tau)
+    call Sync_to_device_i('CGR2_2 host QR', size(t_ipvt), t_ipvt)
 #else
     ! column-norm pre-pivot + unpivoted QR
     call la_zqrpp(n2, n2, t_H1, n2, t_ipvt, t_tau, t_work, t_lw, info)
@@ -460,7 +459,7 @@ Contains
 #endif
     if (fault == 1) then                                    ! negative control: wrong permutation (host and device copy)
        kk = t_ipvt(1); t_ipvt(1) = t_ipvt(2); t_ipvt(2) = kk
-       !$omp target update to(t_ipvt(1:2))
+       call Sync_to_device_i('CGR2_2 host QR', 2, t_ipvt(1))
     endif
     call k_diagabs(n2, t_H1, n2, t_D3)                      ! separate off D = |R_ii|
     call k_divrows(n2, t_H1, n2, t_D3)
@@ -730,7 +729,9 @@ Contains
        do nfe = 1, t_nfe
           nf = Calc_Fl_map(nfe)
           ! D->H: device matrices of the slice, for the comparison with the host (self-test only)
-          !$omp target update from(GT0_d(:,:,nf), G0T_d(:,:,nf), GTT_d(:,:,nf))
+          call Sync_to_host('self-test', size(GT0_d,1)*size(GT0_d,2), GT0_d(1,1,nf))
+          call Sync_to_host('self-test', size(G0T_d,1)*size(G0T_d,2), G0T_d(1,1,nf))
+          call Sync_to_host('self-test', size(GTT_d,1)*size(GTT_d,2), GTT_d(1,1,nf))
           r = max(rel_diff(GT0_d(:,:,nf), hGT0(:,:,nf)), rel_diff(G0T_d(:,:,nf), hG0T(:,:,nf)), rel_diff(GTT_d(:,:,nf), hGTT(:,:,nf)))
           worst_g = max(worst_g, r)
           if (.not. (r <= tol_g)) then
@@ -748,7 +749,12 @@ Contains
              call CGR2_2(hGT0(:,:,nf), hG00(:,:,nf), hGTT(:,:,nf), hG0T(:,:,nf), udvr(nfe), walker%udvst(NST,nfe), Ndim)
              call tau_stab_cgr(nfe, NST)
              ! D->H: device outputs and the inputs of the precision pairs (self-test only)
-             !$omp target update from(G00_d(:,:,nf), GT0_d(:,:,nf), GTT_d(:,:,nf), G0T_d(:,:,nf), t_GR(:,:,nf), t_old(:,:,:))
+             call Sync_to_host('self-test', size(G00_d,1)*size(G00_d,2), G00_d(1,1,nf))
+             call Sync_to_host('self-test', size(GT0_d,1)*size(GT0_d,2), GT0_d(1,1,nf))
+             call Sync_to_host('self-test', size(GTT_d,1)*size(GTT_d,2), GTT_d(1,1,nf))
+             call Sync_to_host('self-test', size(G0T_d,1)*size(G0T_d,2), G0T_d(1,1,nf))
+             call Sync_to_host('self-test', size(t_GR,1)*size(t_GR,2), t_GR(1,1,nf))
+             call Sync_to_host('self-test', size(t_old), t_old)
              r = max(rel_diff(G00_d(:,:,nf), hG00(:,:,nf)), rel_diff(GT0_d(:,:,nf), hGT0(:,:,nf)), &
                   & rel_diff(GTT_d(:,:,nf), hGTT(:,:,nf)), rel_diff(G0T_d(:,:,nf), hG0T(:,:,nf)))
              worst_g = max(worst_g, r)

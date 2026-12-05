@@ -28,8 +28,8 @@ Program Test_gpu_state
   Use gpu_test_debug_mod, only: Test_debug_from_env, Test_accel_from_env
   Use qmc_walker_mod, only: qmc_walker_t, Walker_layout, Walker_alloc, Walker_dealloc
   Use UDV_State_mod, only: UDV_State
-  Use gpu_state_mod, only: gpu_active, gpu_reason, gpu_supported, gpu_put_G, gpu_get_G, gpu_put_udv, gpu_get_udv, &
-       &                   rand_mat, rnd, same_bits_c, same_bits
+  Use gpu_state_mod, only: gpu_active, gpu_reason, gpu_supported, gpu_put_G, gpu_get_G, gpu_put_udv, gpu_get_udv, rand_mat, &
+       &                        rnd, same_bits_c, same_bits
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
   Use accel_config_mod, only: Accel_load, Accel_check
   Use iso_fortran_env, only: error_unit, int64

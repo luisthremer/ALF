@@ -76,7 +76,12 @@ Module gpu_obs_mod
   Use alf_hipk_mod, only: hk_enabled, hk_corr, hk_scalars
 #endif
   Use accel_config_mod, only: Accel_declare_flag, Accel_get_log, ACCEL_STABLE
-  Use gpu_state_mod, only: gpu_active, G_d, g_dev_ok, td_symm_active, info_line, gpu_env_is
+  Use device_memory_mod, only: Dev_map_ft_phase, Dev_map_ft_work, Dev_map_obs, Dev_map_obs_gw, Dev_map_obs_tau, &
+       &                       Dev_map_obs_ts, Dev_map_symm, Dev_unmap_ft_phase, Dev_unmap_ft_work, Dev_unmap_obs, &
+       &                       Dev_unmap_obs_gw, Dev_unmap_obs_tau, Dev_unmap_obs_ts, Dev_unmap_symm, G_d, o_inv, o_jc, o_uo, &
+       &                       hk_i, hk_j, hk_f, hk_c, acc, acc0, acc_loc, tacc, tacc0, Asy, Bsy, Tmp, Gw, Ts, ft_P, ft_X, &
+       &                       ft_Y, Sync_to_device, Sync_to_host
+  Use gpu_state_mod, only: gpu_active, g_dev_ok, td_symm_active, info_line, gpu_env_is
 #if defined(ALF_LA_ONEMKL)
   Use iso_c_binding, only: c_ptr, c_int, c_double, c_loc
   Use iso_fortran_env, only: error_unit
@@ -104,7 +109,6 @@ Module gpu_obs_mod
   Logical, Save :: o_tau = .false., o_tdev = .false.     ! tau-resolved observables present / device arrays allocated
   Logical, Save :: symm_built = .false.
   ! device Fourier transform of the tau-resolved observables (hook of Print_bin_Latt): phase table of one lattice, X and Y
-  Complex (Kind=Kind(0.d0)), Allocatable, Save :: ft_P(:,:), ft_X(:,:), ft_Y(:,:)
   Integer, Allocatable, Save :: ft_list(:,:), ft_listk(:,:)
   Real (Kind=Kind(0.d0)), Save :: ft_vec(8) = 0.d0
   Character (len=200), Save :: o_reason = 'gpu_obs_setup not called'
@@ -114,15 +118,6 @@ Module gpu_obs_mod
 #endif
   Integer, Save :: o_N = 0, o_Norb = 0, o_NFL = 0, o_NSUN = 0, o_Ndim = 0, o_nk = 0, o_nobs = 0, o_dec = 1, o_Nt = 0
   Integer, Save :: o_kind(5) = 0           ! per Obs_eq: 1 Green, 2 SpinSUN, 3 Den, 4 SpinMz (fills Obs_eq(k:k+2))
-  Integer, Allocatable, Save :: o_inv(:,:), o_jc(:,:), hk_i(:), hk_j(:), hk_f(:)
-  Complex (Kind=Kind(0.d0)), Allocatable, Save :: hk_c(:)
-  Real (Kind=Kind(0.d0)), Allocatable, Save :: o_uo(:)
-  Complex (Kind=Kind(0.d0)), Allocatable, Save :: acc(:,:,:,:,:)    ! (N,1,Norb,Norb,nobs)
-  Complex (Kind=Kind(0.d0)), Allocatable, Save :: acc0(:,:)        ! (Norb,nobs)
-  Complex (Kind=Kind(0.d0)), Allocatable, Save :: acc_loc(:,:)     ! (N,Norb) local observable (ham_h0 /= 0)
-  Complex (Kind=Kind(0.d0)), Allocatable, Save :: tacc(:,:,:,:,:)  ! (N,Nt,Norb,Norb,nobs)
-  Complex (Kind=Kind(0.d0)), Allocatable, Save :: tacc0(:,:)       ! (Norb,nobs)
-  Complex (Kind=Kind(0.d0)), Allocatable, Save :: Asy(:,:,:), Bsy(:,:,:), Tmp(:,:), Gw(:,:,:), Ts(:,:,:,:)
 
 Contains
 
@@ -362,7 +357,7 @@ Contains
     Integer :: kb
     if (.not. symm_built) then
        allocate(Asy(nd,nd,o_NFL), Bsy(nd,nd,o_NFL), Tmp(nd,nd))
-       !$omp target enter data map(alloc: Asy, Bsy, Tmp)
+       call Dev_map_symm()
        do kb = 1, o_NFL
           call gpu_symm_build(Asy(1,1,kb), Bsy(1,1,kb), nd, nd, kb)
        enddo
@@ -379,7 +374,7 @@ Contains
     if (o_fault) o_uo(1) = o_uo(1)*(1.d0 + 1.d-3)       ! negative control ALF_GPU_FAULT=obs
     if (o_fault .and. o_kondo) o_JK = o_JK*(1.d0 + 1.d-3)
     ! one-time upload of the constant tables and the zeroed accumulators
-    !$omp target enter data map(to: o_inv, o_jc, o_uo, hk_i, hk_j, hk_f, hk_c, acc, acc0, acc_loc)
+    call Dev_map_obs()
     o_dev = .true.
   End Subroutine alloc_dev
 
@@ -404,7 +399,7 @@ Contains
        if (.not. g_dev_ok(nf)) then
           ! H->D: the device copy of G is stale (a host writer ran since the last device update); once, not per slice
           G_d(:,:,nf) = GR(:,:,nf)
-          !$omp target update to(G_d(:,:,nf))
+          call Sync_to_device('G, before the measurement', size(G_d,1)*size(G_d,2), G_d(1,1,nf))
           g_dev_ok(nf) = .true.
        endif
     enddo
@@ -427,7 +422,7 @@ Contains
     if (o_symm) then                  ! measure on Symm(G), G_d stays as it is
        if (.not. allocated(Gw)) then
           allocate(Gw(o_Ndim,o_Ndim,o_NFL))
-          !$omp target enter data map(alloc: Gw)
+          call Dev_map_obs_gw()
        endif
        do nf = 1, o_NFL
           call symm_apply(o_Ndim, G_d(1,1,nf), Gw(1,1,nf), nf)
@@ -817,18 +812,22 @@ Contains
     Integer :: k
     if (o_tdev) then
        ! D->H once per bin: Pr_obs and the bin files read the host arrays
-       !$omp target update from(tacc, tacc0)
+       call Sync_to_host('tau observables, end of bin', size(tacc), tacc)
+       call Sync_to_host('tau observables, end of bin', size(tacc0), tacc0)
        do k = 1, o_nobs
           Obs_tau(k)%Obs_Latt = Obs_tau(k)%Obs_Latt + tacc(:,:,:,:,k)
           Obs_tau(k)%Obs_Latt0 = Obs_tau(k)%Obs_Latt0 + tacc0(:,k)
        enddo
        tacc = (0.d0, 0.d0); tacc0 = (0.d0, 0.d0)
        ! H->D: zero the device accumulators again
-       !$omp target update to(tacc, tacc0)
+       call Sync_to_device('tau observables, end of bin', size(tacc), tacc)
+       call Sync_to_device('tau observables, end of bin', size(tacc0), tacc0)
     endif
     if (.not. o_dev) return
     ! D->H once per bin: Pr_obs and the bin files read the host arrays
-    !$omp target update from(acc, acc0, acc_loc)
+    call Sync_to_host('observables, end of bin', size(acc), acc)
+    call Sync_to_host('observables, end of bin', size(acc0), acc0)
+    call Sync_to_host('observables, end of bin', size(acc_loc), acc_loc)
     do k = 1, o_nobs
        ! (the Kondo dimer lives on the f unit cell: Norb/2 orbitals, the leading part of acc)
        Obs_eq(k)%Obs_Latt = Obs_eq(k)%Obs_Latt + acc(:,:,1:size(Obs_eq(k)%Obs_Latt,3),1:size(Obs_eq(k)%Obs_Latt,4),k)
@@ -837,7 +836,9 @@ Contains
     if (o_h0) Obs_local(1)%Obs_Latt(:,1,:) = Obs_local(1)%Obs_Latt(:,1,:) + acc_loc
     acc = (0.d0, 0.d0); acc0 = (0.d0, 0.d0); acc_loc = (0.d0, 0.d0)
     ! H->D: zero the device accumulators again
-    !$omp target update to(acc, acc0, acc_loc)
+    call Sync_to_device('observables, end of bin', size(acc), acc)
+    call Sync_to_device('observables, end of bin', size(acc0), acc0)
+    call Sync_to_device('observables, end of bin', size(acc_loc), acc_loc)
   End Subroutine gpu_obs_flush
 
 !> @brief Releases the device arrays and the host tables.
@@ -846,25 +847,25 @@ Contains
     Obs_FT_hook => null()
     call ft_free()
     if (allocated(Gw)) then
-       !$omp target exit data map(delete: Gw)
+       call Dev_unmap_obs_gw()
        deallocate(Gw)
     endif
     if (allocated(Ts)) then
-       !$omp target exit data map(delete: Ts)
+       call Dev_unmap_obs_ts()
        deallocate(Ts)
     endif
     if (symm_built) then
-       !$omp target exit data map(delete: Asy, Bsy, Tmp)
+       call Dev_unmap_symm()
        deallocate(Asy, Bsy, Tmp)
        symm_built = .false.
     endif
     if (o_tdev) then
-       !$omp target exit data map(delete: tacc, tacc0)
+       call Dev_unmap_obs_tau()
        deallocate(tacc, tacc0)
        o_tdev = .false.
     endif
     if (o_dev) then
-       !$omp target exit data map(delete: o_inv, o_jc, o_uo, hk_i, hk_j, hk_f, hk_c, acc, acc0, acc_loc)
+       call Dev_unmap_obs()
        deallocate(acc, acc0, acc_loc)
        o_dev = .false.
     endif
@@ -900,7 +901,7 @@ Contains
        tacc = (0.d0, 0.d0); tacc0 = (0.d0, 0.d0)
        if (.not. o_dev) call alloc_dev()
        ! one-time upload of the zeroed accumulators
-       !$omp target enter data map(to: tacc, tacc0)
+       call Dev_map_obs_tau()
        o_tdev = .true.
     endif
     ZP = Phase/Real(Phase, kind(0.D0))
@@ -920,7 +921,7 @@ Contains
        if (present(g00_same)) reuse = g00_same
        if (.not. allocated(Ts)) then
           allocate(Ts(o_Ndim,o_Ndim,o_NFL,4))
-          !$omp target enter data map(alloc: Ts)
+          call Dev_map_obs_ts()
           reuse = .false.                        ! a fresh Ts holds no symmetrised G00 yet
        endif
        do nf = 1, o_NFL
@@ -1121,23 +1122,23 @@ Contains
           enddo
        enddo
        ! one-time upload of the phase table
-       !$omp target enter data map(to: ft_P)
+       call Dev_map_ft_phase()
     endif
     if (allocated(ft_X)) then
        if (size(ft_X,2) /= m .or. size(ft_X,1) /= ns) then
-          !$omp target exit data map(delete: ft_X, ft_Y)
+          call Dev_unmap_ft_work()
           deallocate(ft_X, ft_Y)
        endif
     endif
     if (.not. allocated(ft_X)) then
        allocate(ft_X(ns,m), ft_Y(ns,m))
-       !$omp target enter data map(alloc: ft_X, ft_Y)
+       call Dev_map_ft_work()
     endif
     ft_X = X
     ! H->D of the observable, GEMM, D->H of the transform (once per observable and bin)
-    !$omp target update to(ft_X)
+    call Sync_to_device('Fourier transform input', size(ft_X), ft_X)
     call la_zgemm('T', 'N', ns, m, ns, cone, ft_P, ns, ft_X, ns, czero, ft_Y, ns)
-    !$omp target update from(ft_Y)
+    call Sync_to_host('Fourier transform output', size(ft_Y), ft_Y)
     Y = ft_Y/dble(ns)
   End Subroutine gpu_ft_latt
 
@@ -1145,11 +1146,11 @@ Contains
   Subroutine ft_free()
     Implicit none
     if (allocated(ft_P)) then
-       !$omp target exit data map(delete: ft_P)
+       call Dev_unmap_ft_phase()
        deallocate(ft_P, ft_list, ft_listk)
     endif
     if (allocated(ft_X)) then
-       !$omp target exit data map(delete: ft_X, ft_Y)
+       call Dev_unmap_ft_work()
        deallocate(ft_X, ft_Y)
     endif
   End Subroutine ft_free

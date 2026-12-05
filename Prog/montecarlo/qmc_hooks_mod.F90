@@ -49,6 +49,7 @@ module qmc_hooks_mod
   Use gpu_tau_mod, only: gpu_host_sweep
 #endif
   Use qmc_walker_mod, only: qmc_walker_t
+  Use device_memory_mod, only: Sync_sweep
 
   Implicit none
   private
@@ -76,10 +77,11 @@ contains
 #endif
   end Subroutine Device_upload
 
-  !> @brief Makes walker iw's device state current.
+  !> @brief A sweep of walker iw begins (counted by the synchronisation points); makes walker iw's device state current.
   Subroutine Device_load(walkers, iw)
     Type (qmc_walker_t), intent(inout) :: walkers(:)
     Integer, intent(in) :: iw
+    Call Sync_sweep()
 #ifdef ALF_GPU
     Call gpu_walker_load(iw, size(walkers))
 #endif

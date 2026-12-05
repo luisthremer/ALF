@@ -75,8 +75,10 @@ Module gpu_update_mod
   Use Random_Wrap, only: ranf_wrap
   Use replay_mod, only: replay_mode, Replay_decision, REPLAY_LOCAL
   Use Natural_Constants, only: Eps_small
-  Use gpu_state_mod, only: g_d, g_dev_ok, g_host_ok, gpu_active, gpu_env_is, info_line, nsigma_d, scr_vec, &
-       & upd_cnt, v_exp, v_meta, v_type, v_nmax, v_nd
+  Use device_memory_mod, only: Dev_map_gstore, Dev_map_rank, Dev_unmap_gstore, Dev_unmap_rank, g_d, nsigma_d, scr_vec, v_exp, &
+       &                       v_meta, v_type, v_nmax, rk_g, rk_w, rk_c, rk_t, rk_p, G_st_d, Sync_to_device, Sync_to_host, &
+       &                       Sync_to_device_i
+  Use gpu_state_mod, only: g_dev_ok, g_host_ok, gpu_active, gpu_env_is, info_line, upd_cnt, v_nd
   Use MyMats, only: Det
 #if defined(ALF_LA_HIP)
   Use alf_hipk_mod, only: hk_enabled, hk_rk_gpp, hk_rk_accept
@@ -100,15 +102,12 @@ Module gpu_update_mod
   Type (Fields), Save :: nsigma_new
   Logical, Save :: nsigma_new_made = .false.
   ! P2.6.1: device scratch of the rank-r update (block of G, W, sites, C = G(:,P), T = W R), allocated at the first use
-  Complex (Kind=Kind(0.d0)), Allocatable, Save :: rk_g(:), rk_w(:), rk_c(:), rk_t(:)
-  Integer, Allocatable, Save :: rk_p(:)
   ! P2.6 global: .true. while G is moved by gpu_placegr or a global tau move runs: the wraps and the update take the standard
   ! device path (delayed / submatrix state flushed first, as the CPU calls Lowrank_flush before the global tau moves)
   Logical, Save :: glob_std = .false.
   ! host sweep (gpu_host_sweep in gpu_tau_mod: sequential and global tau MALA): the sweep runs the host WRAPGRUP/DO
   Logical, Save :: host_sweep = .false.
   ! P2.6 global: device copy GR_st of Wrapgr_Random_update (moves with Flip_length > 1), allocated at the first such move
-  Complex (Kind=Kind(0.d0)), Allocatable, Save :: G_st_d(:,:,:)
 
 Contains
 
@@ -155,7 +154,7 @@ Contains
        nf = Calc_Fl_map(nf_eff)
        if (g_dev_ok(nf)) cycle
        G_d(:,:,nf) = GR(:,:,nf)
-       !$omp target update to(G_d(:,:,nf))
+       call Sync_to_device('G, before the device update', size(G_d,1)*size(G_d,2), G_d(1,1,nf))
        g_dev_ok(nf) = .true.
        upd_cnt(7) = upd_cnt(7) + 1
        upd_cnt(9) = upd_cnt(9) + 16_int64*Ndim*Ndim
@@ -181,7 +180,7 @@ Contains
     do nf_eff = 1, N_FL_eff
        nf = Calc_Fl_map(nf_eff)
        if (g_host_ok(nf)) cycle
-       !$omp target update from(G_d(:,:,nf))
+       call Sync_to_host('G, after the device update', size(G_d,1)*size(G_d,2), G_d(1,1,nf))
        GR(:,:,nf) = G_d(:,:,nf)
        g_host_ok(nf) = .true.
        upd_cnt(8) = upd_cnt(8) + 1
@@ -356,11 +355,11 @@ Contains
     call up_report()
     call gpu_vxb_finalize()
     if (allocated(G_st_d)) then
-       !$omp target exit data map(delete: G_st_d)
+       call Dev_unmap_gstore()
        deallocate(G_st_d)
     endif
     if (allocated(rk_g)) then
-       !$omp target exit data map(delete: rk_g, rk_w, rk_c, rk_t, rk_p)
+       call Dev_unmap_rank()
        deallocate(rk_g, rk_w, rk_c, rk_t, rk_p)
     endif
   end subroutine gpu_upd_finalize
@@ -371,7 +370,7 @@ Contains
     if (allocated(rk_g)) return
     allocate(rk_g(V_NMAX*V_NMAX), rk_w(2*V_NMAX*V_NMAX), rk_c(Ndim*V_NMAX), rk_t(V_NMAX*Ndim), rk_p(V_NMAX))
     rk_g = (0.d0,0.d0); rk_w = (0.d0,0.d0); rk_c = (0.d0,0.d0); rk_t = (0.d0,0.d0); rk_p = 1
-    !$omp target enter data map(to: rk_g, rk_w, rk_c, rk_t, rk_p)
+    call Dev_map_rank()
   end subroutine rk_alloc
 
 !> P2.6.1: G(P(a),P(b)) of flavour nf, a, b = 1..r, to the host (gb, column-major r x r): one kernel, one D->H of r*r elements
@@ -381,9 +380,9 @@ Contains
     Complex (Kind=Kind(0.d0)), intent(out) :: gb(r,r)
     call rk_alloc()
     rk_p(1:r) = Op_V(n_op,nf)%P(1:r)
-    !$omp target update to(rk_p(1:r))
+    call Sync_to_device_i('vertex sites (rank r)', r, rk_p(1))
     call k_rk_gpp(G_d(1,1,nf), Ndim, rk_p, r, rk_g)
-    !$omp target update from(rk_g(1:r*r))
+    call Sync_to_host('vertex block of G (rank r)', (r*r), rk_g(1))
     gb = reshape(rk_g(1:r*r), (/r, r/))
     upd_cnt(5) = upd_cnt(5) + 1
   end subroutine rk_block
@@ -594,7 +593,7 @@ Contains
              ! delayed / submatrix (gpu_lowrank_mod): G(p,p) of G0 + pending update, one device region, one D->H
              call gpu_lr_gpp(nf, nf_eff, p1, gpp(nf_eff))
           else
-             !$omp target update from(G_d(p1,p1,nf))
+             call Sync_to_host('G diagonal element', 1, G_d(p1,p1,nf))
              upd_cnt(5) = upd_cnt(5) + 1
              gpp(nf_eff) = G_d(p1,p1,nf)
           endif
@@ -646,7 +645,8 @@ Contains
              rk_p(1:op_dim_nf) = Op_V(n_op,nf)%P(1:op_dim_nf)
              rk_w(1:r2) = reshape(Xm(1:op_dim_nf,1:op_dim_nf), (/r2/))
              rk_w(r2+1:2*r2) = reshape(Tm(1:op_dim_nf,1:op_dim_nf), (/r2/))
-             !$omp target update to(rk_w(1:2*r2), rk_p(1:op_dim_nf))
+             call Sync_to_device('vertex accept factors (rank r)', (2*r2), rk_w(1))
+             call Sync_to_device_i('vertex accept factors (rank r)', op_dim_nf, rk_p(1))
 #if defined(ALF_LA_HIP)
              if (hk_enabled()) then
                 call hk_rk_accept(G_d(1,1,nf), Ndim, Ndim, rk_p, op_dim_nf, rk_w, rk_c, rk_t)
@@ -683,7 +683,7 @@ Contains
           continue                              ! the device copy is written by the next launch (gpu_lr_defer)
        elseif (.not. fault_nsig) then
           ! one scalar H->D: the device copy of the field must follow the accepted flip (no stale nsigma_d reads)
-          !$omp target update to(nsigma_d(n_op,nt))
+          call Sync_to_device('field, after an accepted update', 1, nsigma_d(n_op,nt))
           upd_cnt(6) = upd_cnt(6) + 1
        endif
     endif
@@ -748,7 +748,7 @@ Contains
                 n = Flip_list(Flip_count)
                 nsigma%f(n, nt) = Flip_value_st(Flip_count)
                 nsigma_d(n, nt) = nsigma%f(n, nt)
-                !$omp target update to(nsigma_d(n,nt))
+                call Sync_to_device('field, global tau move', 1, nsigma_d(n,nt))
                 upd_cnt(6) = upd_cnt(6) + 1
              Enddo
           Endif
@@ -765,7 +765,7 @@ Contains
     Integer :: nf, nf_eff
     if (.not. allocated(G_st_d)) then
        allocate(G_st_d(Ndim,Ndim,N_FL))
-       !$omp target enter data map(alloc: G_st_d)
+       call Dev_map_gstore()
     endif
     Do nf_eff = 1, N_FL_eff
        nf = Calc_Fl_map(nf_eff)

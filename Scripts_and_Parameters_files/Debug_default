@@ -16,4 +16,5 @@
 ! cgr_phase_check = .true.      ! CGR phase: compare the tracked det(U) with the LU at every CGR
 ! cgr_fault       = "det"       ! flip the sign of the tracked phase (negative control of cgr_phase_check)
 ! replay          = "record"    ! record the accept/reject decisions to replay_decisions.txt; "replay": force them from that file
+! sync_skip       = "field, after an accepted update"   ! skip the copy of this synchronisation point (negative control: stale device copy)
 /
