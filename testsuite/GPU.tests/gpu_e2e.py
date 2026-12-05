@@ -115,10 +115,11 @@ CASES = [
     ("tV-vxb-m8", dict(TV, Sequential_scheme='"auto"'), {"ALF_GPU_DEBUG": "1", "ALF_GPU_VXB_M": "8"}, "okh"),
     ("fault-obs-kondo", dict(KONDO, Sequential_scheme='"auto"'), {"ALF_GPU_DEBUG": "1", "ALF_GPU_FAULT": "obs"}, "fault"),   # P2.11 device Kondo observables
     ("fault-upd-kondo-vxb", dict(KONDO, Sequential_scheme='"auto"'), {"ALF_GPU_DEBUG": "1", "ALF_GPU_FAULT": "upd", "ALF_GPU_VXB_M": "8"}, "fault"),
-    # P2.13: the native block kernel (CUDA / SYCL; on GPU=host the host reference backend) and the OpenMP block kernel forced
+    # P2.13: the native block kernel (every backend wraps it: host reference, CUDA, SYCL, HIP); ticket #23: the OpenMP copy is gone,
+    # gpu_vxb_nat = 0 switches the vertex blocks off (the standard device path)
     ("kondo-vxb-nat", dict(KONDO, Sequential_scheme='"auto"'), {"ALF_GPU_DEBUG": "1", "ALF_GPU_VXB_NAT": "1", "ALF_GPU_VXB_M": "8"}, "okh"),
     ("tV-vxb-nat", dict(TV, Sequential_scheme='"auto"'), {"ALF_GPU_DEBUG": "1", "ALF_GPU_VXB_NAT": "1", "ALF_GPU_VXB_M": "8"}, "okh"),
-    ("kondo-vxb-omp", dict(KONDO, Sequential_scheme='"auto"'), {"ALF_GPU_DEBUG": "1", "ALF_GPU_VXB_NAT": "0", "ALF_GPU_VXB_M": "8"}, "okh"),
+    ("kondo-vxb-off", dict(KONDO, Sequential_scheme='"auto"'), {"ALF_GPU_DEBUG": "1", "ALF_GPU_VXB_NAT": "0", "ALF_GPU_VXB_M": "8"}, "okh"),
     ("fault-upd-kondo-nat", dict(KONDO, Sequential_scheme='"auto"'), {"ALF_GPU_DEBUG": "1", "ALF_GPU_FAULT": "upd", "ALF_GPU_VXB_NAT": "1", "ALF_GPU_VXB_M": "8"}, "fault"),
     ("tV-standard", TV, {}, "okh"),
     ("tV-delayed-N4", dict(TV, Sequential_scheme='"delayed"', N_delay="4"), {}, "okh"),
@@ -189,9 +190,10 @@ AUTO_REF = {"mz-auto-N4": ("mz-submatrix-N4", "Sequential scheme: AUTO -> SUBMAT
             "kondo-auto-vxb0": ("kondo-standard", "Sequential scheme: AUTO -> STANDARD (GPU rule")}
 # P2.11: auto cases that leave the explicit schemes for the device vertex blocks: label -> line of the info file of the active run
 VXB_LINE = "GPU vertex blocks (P2.11): ACTIVE"
-VXB_CASES = ("kondo-auto", "kondo-vxb-m8", "tV-auto", "tV-vxb-m8", "fault-upd-kondo-vxb", "kondo-vxb-nat", "tV-vxb-nat", "kondo-vxb-omp",
+VXB_CASES = ("kondo-auto", "kondo-vxb-m8", "tV-auto", "tV-vxb-m8", "fault-upd-kondo-vxb", "kondo-vxb-nat", "tV-vxb-nat",
              "fault-upd-kondo-nat")
-NAT_LINE = {"nat": "GPU vertex blocks (P2.13): native block kernel", "omp": "GPU vertex blocks (P2.13): OpenMP block kernel"}
+VXB_OFF_CASES = ("kondo-vxb-off",)   # vertex blocks switched off: the line below says so, the standard device path runs
+NAT_LINE = {"nat": "GPU vertex blocks (P2.13): native block kernel"}
 PHASE_CASES = ("mz-standard", "su2-standard", "su2-nwrap25", "su2-delayed-N4")
 PHASE_MODES = (("cgr0", "0", "CGR phase: tracked reflector determinants (no LU)"), ("cgr1", "1", "CGR phase: LU (ZGETRF)"),
                ("cgr2", "2", "CGR phase: tracked and LU, compared at every CGR (cgr_phase_check)"))
@@ -522,13 +524,16 @@ def main():
             want_v = VXB_LINE
             for key, line in NAT_LINE.items():
                 if label.endswith("-" + key):
-                    # P2.13: the requested block kernel ran; HIP builds and CUDA builds without nvcc keep the OpenMP one
-                    if key == "nat" and ("GPU build: backend HIP" in info or "native kernel not built" in info):
-                        line = NAT_LINE["omp"]
                     if line not in info:
                         want_v = line
                     ok_v = ok_v and line in info
+            if "native kernel not built" in info:       # CUDA build without nvcc: no native kernel, so no vertex blocks
+                ok_v = "GPU vertex blocks (P2.13): OFF" in info
             print("%-16s vertex blocks: %s" % (label, "OK" if ok_v else "FAILED (info has no '%s')" % want_v))
+            fail += not ok_v
+        if label in VXB_OFF_CASES:
+            ok_v = "GPU vertex blocks (P2.13): OFF" in info and VXB_LINE not in info
+            print("%-16s vertex blocks off: %s" % (label, "OK" if ok_v else "FAILED (info has no 'GPU vertex blocks (P2.13): OFF')"))
             fail += not ok_v
         if label in AUTO_REF:
             ref, want = AUTO_REF[label]

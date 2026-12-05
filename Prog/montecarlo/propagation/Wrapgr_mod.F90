@@ -49,14 +49,11 @@ Module Wrapgr_mod
        &             Control_MALA_Global_tau
   Use Random_Wrap, only: nranf, ranf_wrap, rang_wrap
   Use replay_mod, only: replay_mode, Replay_decision, REPLAY_MALA_SEQ, REPLAY_MALA_GTAU
-  Use accelerate_mod, only: Propagate_slice, Local_wrap, Local_flush, LOCAL_FLUSH_NOW, LOCAL_SLICE_BEGIN, &
-       &                    LOCAL_SLICE_END, LOCAL_SWEEP_END
+  Use accelerate_mod, only: Propagate_slice, Local_wrap, Local_flush, Local_pass, LOCAL_FLUSH_NOW, LOCAL_SLICE_BEGIN, &
+       &                    LOCAL_SLICE_END, LOCAL_SWEEP_END, LOCAL_SLICE_ENTER, LOCAL_G_SAVE, LOCAL_G_RESTORE
   use upgrade_mod, only: Upgrade2
   use Langevin_HMC_mod, only: Calculate_Force
   Use Natural_Constants, only: Eps_small
-#ifdef ALF_GPU
-  Use gpu_update_mod, only: gpu_upd_enabled, gpu_wrapgrup, gpu_wrapgrdo
-#endif
 
   Implicit none
 
@@ -118,17 +115,8 @@ Contains
     real    (kind=kind(0.d0)) :: force_0_old, force_0_new, weight, ranf_val
     real    (kind=kind(0.d0)) :: delta_t_running_old, Xmax, Delta_t_running_new
     Character (Len=64)        :: Mode
-    Logical                   :: Acc, toggle1, L_MALA
-
-#ifdef ALF_GPU
-    ! Device path (gpu_update_mod, also the global tau moves; sequential and global tau MALA run as host sweeps, gpu_host_sweep). G stays on the device: the sweep
-    ! (qmc_sweep_mod) fetches it with gpu_g_host before the host readers. The delayed/submatrix state of the CPU Lowrank
-    ! module stays idle.
-    if (gpu_upd_enabled()) then
-       call gpu_wrapgrup(GR,NTAU,PHASE,Propose_S0,Nt_sequential_start,Nt_sequential_end,N_Global_tau)
-       return
-    endif
-#endif
+    Logical                   :: Acc, toggle1, L_MALA, pass_done
+    Complex (Kind=Kind(0.d0)) :: Phase1(1)
 
     ! Only used for MALA fields, where they are set before use.
     phase_st  = cmplx(1.d0,0.d0,kind(0.d0))
@@ -136,11 +124,17 @@ Contains
 
     ! Wrap up, upgrade ntau1.  with B^{1}(tau1): the hopping through the slot (a walker group of one)
     NTAU1 = NTAU + 1
+    call Local_flush(GR, Ndim, N_FL, 1, LOCAL_SLICE_ENTER)
     Call Propagate_slice(GR, Ndim, N_FL, 1, ntau1, +1)
     ! G is at m = 0; the sequential range starts at m = Nt_sequential_start - 1 (KNOWN_ISSUES.md, H5)
     if (Nt_sequential_end >= Nt_sequential_start) Call Wrapgr_PlaceGR(GR, 0, Nt_sequential_start-1, ntau1)
     call Local_flush(GR, Ndim, N_FL, 1, LOCAL_SLICE_BEGIN)
+    ! a variant that does the whole vertex loop of the slice itself (device vertex blocks) reports pass_done
+    Phase1(1) = PHASE
+    call Local_pass(GR, Ndim, N_FL, 1, ntau1, Nt_sequential_start, Nt_sequential_end, +1, Phase1, Propose_S0, pass_done)
+    PHASE = Phase1(1)
     Do n = Nt_sequential_start,Nt_sequential_end
+       if (pass_done) exit
        ! A MALA vertex needs the explicit G (explicit_g of the slot: no pending update)
        L_MALA = Sequential_MALA .and. Op_V(n,1)%type == 3
        HS_Field(1) =  nsigma%f(n,ntau1)
@@ -275,22 +269,14 @@ Contains
     real    (kind=kind(0.d0)) :: force_0_old, force_0_new, weight, ranf_val
     real    (kind=kind(0.d0)) :: delta_t_running_old, Xmax, Delta_t_running_new
     Character (Len=64)        :: Mode
-    Logical                   :: Acc, toggle1, L_MALA
-
-#ifdef ALF_GPU
-    ! Device path (gpu_update_mod, also the global tau moves; sequential and global tau MALA run as host sweeps, gpu_host_sweep). G stays on the device: the sweep
-    ! (qmc_sweep_mod) fetches it with gpu_g_host before the host readers. The delayed/submatrix state of the CPU Lowrank
-    ! module stays idle.
-    if (gpu_upd_enabled()) then
-       call gpu_wrapgrdo(GR,NTAU,PHASE,Propose_S0,Nt_sequential_start,Nt_sequential_end,N_Global_tau)
-       return
-    endif
-#endif
+    Logical                   :: Acc, toggle1, L_MALA, pass_done
+    Complex (Kind=Kind(0.d0)) :: Phase1(1)
 
     ! Only used for MALA fields, where they are set before use.
     phase_st  = cmplx(1.d0,0.d0,kind(0.d0))
     nsigma_st = cmplx(0.d0,0.d0,kind(0.d0))
 
+    call Local_flush(GR, Ndim, N_FL, 1, LOCAL_SLICE_ENTER)
     m         = Size(OP_V,1)
     If ( N_Global_tau > 0 ) then 
        !Write(6,*) 'Call Ran_up ', m,ntau
@@ -311,7 +297,11 @@ Contains
     Call Wrapgr_PlaceGR(GR,m, m1, ntau)
 
     call Local_flush(GR, Ndim, N_FL, 1, LOCAL_SLICE_BEGIN)
+    Phase1(1) = PHASE
+    call Local_pass(GR, Ndim, N_FL, 1, ntau, Nt_sequential_start, Nt_sequential_end, -1, Phase1, Propose_S0, pass_done)
+    PHASE = Phase1(1)
     Do n =  Nt_sequential_end, Nt_sequential_start, -1
+       if (pass_done) exit
        ! A MALA vertex needs the explicit G (explicit_g of the slot: no pending update)
        L_MALA = Sequential_MALA .and. Op_V(n,1)%type == 3
        if (L_MALA) then
@@ -531,7 +521,7 @@ Contains
              !Write(6,*)  "PlaceGR",  m, n-1,ntau
              Call Wrapgr_PlaceGR(GR,m, n-1, ntau)
              !Write(6,*)  "Back from PlaceGR",  m, n-1,ntau
-             If ( Flip_count == 1 .and. Flip_length > 1 ) GR_st = Gr
+             If ( Flip_count == 1 .and. Flip_length > 1 ) call Local_flush(GR, Ndim, N_FL, 1, LOCAL_G_SAVE)
              HS_Field(1) = nsigma%f(n,ntau)
              Call Local_wrap(GR, Ndim, N_FL, 1, n, ntau, HS_Field, 1, +1, .true.)
              nf = 1
@@ -554,11 +544,11 @@ Contains
              m = n
           enddo
           If ( .not. Acc .and. Flip_length > 1 ) then
-             Gr = Gr_st
              m = Flip_list(1) - 1
              Do Flip_count = 1, Flip_length-1 
                 nsigma%f( Flip_list(Flip_count), ntau  ) = Flip_value_st(Flip_count)
              Enddo
+             call Local_flush(GR, Ndim, N_FL, 1, LOCAL_G_RESTORE)   ! G back, after the fields (a device variant syncs them with G)
           Endif
           !If (Acc) Call Hamiltonian_Print(Ntau)
        endif

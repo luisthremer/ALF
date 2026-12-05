@@ -87,7 +87,7 @@ Module gpu_wrap_mod
        &                       hop_cval, hop_gptr, hop_meta, hop_p, hop_rval, hop_start, nsigma_d, scr_c, v_exp, v_meta, v_p, &
        &                       v_type, vr_ent, vr_ptr, v_u, v_m, v_e, v_g, v_phi4, v_nmax, Hd, Sync_to_device, Sync_to_host, &
        &                       Sync_to_device_r, Sync_to_device_i
-  Use gpu_state_mod, only: finite_c, gpu_is_g_d, gpu_env_get, gpu_env_is, hop_big, hop_gstart, info_line, is_finite, rand_mat, &
+  Use gpu_state_mod, only: finite_c, gpu_is_g_d, gpu_is_mirror, gpu_env_get, gpu_env_is, hop_big, hop_gstart, info_line, is_finite, rand_mat, &
        &                        rnd, selftest_fail, td_any, td_grp, td_n, v_sstart, v_seg, v_hasnd, v_nd
 
   Implicit none
@@ -1660,6 +1660,20 @@ Contains
     Integer :: iw, nf_eff, nf
     if (.not. gpu_is_g_d(G)) then
        call Propagate_slice_host(G, n, nfl, nw, t, dir)
+       return
+    endif
+    if (gpu_is_mirror(G)) then       ! the host GR of the walker while G_d is the current copy: the kernels take G_d
+       if (nw /= 1) call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)   ! walker groups: ticket #31
+       do nf_eff = 1, N_FL_eff
+          nf = Calc_Fl_map(nf_eff)
+          if (dir > 0) then
+             call gpu_mmthr   (G_d(1,1,nf), n, n, nf, t)
+             call gpu_mmthl_m1(G_d(1,1,nf), n, n, nf, t)
+          else
+             call gpu_mmthl   (G_d(1,1,nf), n, n, nf, t)
+             call gpu_mmthr_m1(G_d(1,1,nf), n, n, nf, t)
+          endif
+       enddo
        return
     endif
     do iw = 1, nw
