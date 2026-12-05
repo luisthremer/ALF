@@ -22,7 +22,7 @@ Updated 2026-12-06 ~00:30. Full history: STATE_LOG_2026-12-05.md (same folder). 
 - Do not start the next phase (speed). No canvas branches (owner 2026-12-05).
 
 ## Branches
-Integration: cm/dev/readability-integrate (worktree ALF_WORKFOLDER/readability-integrate), tip ced94cff, draft PR #34
+Integration: cm/dev/readability-integrate (worktree ALF_WORKFOLDER/readability-integrate), tip d3094c5c (last code: ced94cff), draft PR #34
 -> Code-modularity-GPU-luis. CI (full matrix) runs on each push to the integration branch. Ticket branches
 cm/dev/readability-<n> in worktrees under ALF_WORKFOLDER/.bare/.claude/worktrees/agent-*.
 
@@ -51,7 +51,11 @@ Next: #26 (after 25), #30 (29 28 26 25 23)
 #31 (30), #33 (30). Then: code review of the integration branch (code-review skill), one fix worker, message steering
 to merge PR #34, tag luis/spec2-done-<date>.
 
-## Restart = compaction of this same session (steering, 2026-12-05)
+## Mode from 2026-12-06 (owner decision via steering): one fresh session per ticket
+Steering starts one session per ticket; that session reads TICKET_SESSION.md first and merges/closes its own ticket.
+The old manager session only finishes #23, #25, #28 (no new workers, heartbeat cron deleted) and then stops.
+
+## (old) Restart = compaction of this same session (steering, 2026-12-05)
 Do not pause for it: keep starting workers as tickets unblock. Keep this file current after every merge and every
 worker start. After a compaction: read this file first and continue from it.
 
