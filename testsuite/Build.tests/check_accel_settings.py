@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Every declared acceleration setting is read by some code (ticket luisthremer/ALF#15, ADR 0004, design principle 20).
 
-A setting is declared with Accel_declare_slot('<name>', ...) or Accel_declare_int(<slot>, <variant>, '<name>', ...) and
-read with Accel_get_<type>('<name>'), both in Prog/ or Libraries/ (names case-insensitive). A declared name that no
+A setting is declared with Accel_declare_slot('<name>', ...), Accel_declare_flag / _number / _real('<name>', ...) or
+Accel_declare_int(<slot>, <variant>, '<name>', ...) and read with Accel_get_<type>('<name>'), both in Prog/ or Libraries/ (names case-insensitive). A declared name that no
 Accel_get_* reads is a dead setting.
 Usage: check_accel_settings.py [repo-root]. Prints the dead settings and exits 1 if there is one.
 """
@@ -11,7 +11,7 @@ import re
 import sys
 
 LITERAL = re.compile(r"""['"](\w+)['"]""")
-DECLARE = re.compile(r"\bAccel_declare_(slot|int)\s*\((.*?)\)", re.I)
+DECLARE = re.compile(r"\bAccel_declare_(slot|int|flag|number|real)\s*\((.*?)\)", re.I)
 READ = re.compile(r"""\bAccel_get_\w+\s*\(\s*['"](\w+)['"]""", re.I)
 
 
@@ -44,7 +44,7 @@ def dead_settings(root):
                     for kind, args in DECLARE.findall(st):
                         lits = LITERAL.findall(args)
                         if lits:
-                            name = lits[0] if kind.lower() == "slot" else lits[-1]
+                            name = lits[-1] if kind.lower() == "int" else lits[0]     # int: (slot, variant, name, ...)
                             declared.setdefault(name.lower(), (os.path.relpath(p, root), name))
                     read.update(m.lower() for m in READ.findall(st))
     return ["%s: setting %s is declared but read by no Accel_get_*" % where_name

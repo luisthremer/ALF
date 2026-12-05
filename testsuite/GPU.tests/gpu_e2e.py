@@ -3,7 +3,7 @@
 
   active    ALF.out of the GPU build, GPU path active (device wraps, local updates and stabilisation; ALF_GPU_SELFTEST=1
             additionally runs the mirror self-test at start-up)
-  disabled  the same binary with ALF_GPU_DISABLE=1 (CPU path, mirror not built)
+  disabled  the same binary with gpu_disable = .true. in the acceleration file (CPU path, mirror not built)
   none      optional (--ref-exe): ALF.out of a GPU=none build (must be byte-identical to 'disabled': CPU path unchanged)
 
 Requirements per case: the info file of the active run says "ACTIVE (mirror, wraps and updates on the device path)" (cases that
@@ -29,7 +29,7 @@ ALF_GPU_NOOBS=1 (host observables, host TAU_M; same binary, same device chain): 
 TOL_OBS = 1e-13 (summation order only), tau files to the tolerance of the case, and the info of that run must say
 "HOST, reason: ALF_GPU_NOOBS=1" and show a D->H count > 0.  Faults ALF_GPU_FAULT=obs and ALF_GPU_FAULT_TAU = prop, blocks must be seen.
 Step 1f (CGR phase from the tracked det(U), speedup S1): PHASE_CASES are run three more times, with the source of the CGR phase named in the
-environment (ALF_GPU_DEBUG=1, ALF_GPU_CGR_LU = 0 tracked, 1 LU, 2 both), so the checks do not depend on the default of the build:
+acceleration file (cgr_phase = tracked or lu; both = cgr_phase_check of the debug namelist), so the checks do not depend on the default of the build:
 tracked against LU: confout byte-identical and every other file equal to TOL_PH (the phases differ at rounding level); check mode (2):
 every file byte-identical to the tracked run (the tracked phase is the one used), the info file reports the number of CGR calls compared
 and max |phase(tracked) - phase(LU)|, which must be below 1e-8 (the run aborts above that); tracked against 'disabled' like 'active'.
@@ -177,12 +177,12 @@ CASES = [
 
 
 NOOBS_CASES = ("mz-standard", "su2-standard", "mz-h0", "mz-bilayer-honeycomb", "mz-lobs-all", "su2-symm-F")
-# Fourier transform of the tau files (gpu_ft_latt, hook of Print_bin_Latt): HOSTFT_CASES run once more with ALF_GPU_HOSTFT=1 (host loop,
+# Fourier transform of the tau files (gpu_ft_latt, hook of Print_bin_Latt): HOSTFT_CASES run once more with gpu_hostft = .true. (host loop,
 # same binary and chain); every file must agree with 'active' to TOL_OBS (summation order of the transform only), and the info lines must
 # name the two paths.  Norb = 2 (bilayer), N_FL = 1 and 2, projector (host Tau_p) included.
 HOSTFT_CASES = ("mz-standard", "su2-standard", "mz-bilayer-honeycomb", "proj-mz")
 HOSTFT_ON = "GPU Fourier transform of tau-resolved observables: phase-table GEMM"
-HOSTFT_OFF = "GPU Fourier transform of tau-resolved observables: HOST (ALF_GPU_HOSTFT=1)"
+HOSTFT_OFF = "GPU Fourier transform of tau-resolved observables: HOST (gpu_hostft)"
 # step 1f: Mz-Hubbard (N_FL = 2, real), SU(2) Hubbard (N_FL = 1, complex phases of det U), both with Ltau = 1; large Nwrap; delayed
 # P2.6.2: label -> (explicit-scheme case with the same edits, line of the info file of the active run)
 AUTO_REF = {"mz-auto-N4": ("mz-submatrix-N4", "Sequential scheme: AUTO -> SUBMATRIX (GPU rule)"),
@@ -194,10 +194,20 @@ VXB_CASES = ("kondo-auto", "kondo-vxb-m8", "tV-auto", "tV-vxb-m8", "fault-upd-ko
 NAT_LINE = {"nat": "GPU vertex blocks (P2.13): native block kernel", "omp": "GPU vertex blocks (P2.13): OpenMP block kernel"}
 PHASE_CASES = ("mz-standard", "su2-standard", "su2-nwrap25", "su2-delayed-N4")
 PHASE_MODES = (("cgr0", "0", "CGR phase: tracked reflector determinants (no LU)"), ("cgr1", "1", "CGR phase: LU (ZGETRF)"),
-               ("cgr2", "2", "CGR phase: tracked and LU, compared at every CGR (ALF_GPU_CGR_LU=2)"))
+               ("cgr2", "2", "CGR phase: tracked and LU, compared at every CGR (cgr_phase_check)"))
 
 
-ACCEL_KEYS = ("Sequential_scheme", "N_delay")   # keys of the acceleration file (ADR 0004), written to <d>/accel
+ACCEL_KEYS = ("Sequential_scheme", "N_delay")   # keys of the acceleration file (ADR 0004), written to <d>/accel_base
+
+# Acceleration-file switches (ticket #18): the cases name them as the old environment variables (value as it was); run() turns them
+# into lines of <d>/accel (next to the case's own keys, which prepare() keeps in <d>/accel_base). Experimental ones add
+# allow_experimental.
+ACCEL_ENV = {"ALF_GPU_DISABLE": ("gpu_disable", {"1": ".true."}, False), "ALF_GPU_HOSTFT": ("gpu_hostft", {"1": ".true."}, False),
+             "ALF_GPU_TL": ("gpu_tl", None, True), "ALF_GPU_TR": ("gpu_tr", None, True), "ALF_GPU_VB": ("gpu_vb", None, True),
+             "ALF_GPU_HOPD": ("gpu_hopd", {"1": ".true."}, True), "ALF_GPU_VXB": ("gpu_vxb", {"0": ".false.", "1": ".true."}, True),
+             "ALF_GPU_VXB_M": ("gpu_vxb_m", None, True), "ALF_GPU_VXB_NT": ("gpu_vxb_nt", None, True),
+             "ALF_GPU_VXB_NAT": ("gpu_vxb_nat", None, True), "ALF_GPU_CGR_LU": ("cgr_phase", {"0": '"tracked"', "1": '"lu"'}, True),
+             "ALF_CGR_LU": ("cgr_phase", {"0": '"tracked"', "1": '"lu"'}, True)}
 
 # Debug switches (ticket #17): the cases below still name them as the old environment variables; run() writes them to the debug
 # namelist <d>/debug (named by Debug_file in parameters), which only a debug build (--debug-build) reads. Other builds skip those cases.
@@ -208,21 +218,27 @@ DEBUG_ENV = {"ALF_REPLAY": "replay", "ALF_CGR_FAULT": "cgr_fault", "ALF_GPU_SELF
 
 
 def needs_debug(env):
-    """True if env (the old-style environment of a run) holds anything but ALF_GPU_DISABLE: a debug build is needed"""
-    return any(k != "ALF_GPU_DISABLE" for k in env)
+    """True if env (the old-style environment of a run) holds a debug switch: a debug build is needed"""
+    return any(k in DEBUG_ENV or (k in ("ALF_GPU_CGR_LU", "ALF_CGR_LU") and v == "2") for k, v in env.items())
 
 
 def debug_namelist(env):
-    """(namelist text, env without the switches that moved into it)"""
-    rest, lines = {}, []
+    """(debug namelist text, lines of the acceleration file, env without the switches that moved)"""
+    rest, lines, accel, experimental = {}, [], [], False
     for k, v in env.items():
         if k in DEBUG_ENV:
             lines.append('%s = "%s"\n' % (DEBUG_ENV[k], v))
         elif k in ("ALF_GPU_CGR_LU", "ALF_CGR_LU") and v == "2":
             lines.append("cgr_phase_check = .true.\n")
+        elif k in ACCEL_ENV:
+            key, table, exp = ACCEL_ENV[k]
+            accel.append("%s = %s\n" % (key, table[v] if table else v))
+            experimental = experimental or exp
         elif k != "ALF_GPU_DEBUG":
             rest[k] = v
-    return "&DEBUG\n" + "".join(lines) + "/\n", rest
+    if experimental:
+        accel.append("allow_experimental = .true.\n")
+    return "&DEBUG\n" + "".join(lines) + "/\n", accel, rest
 
 
 def prepare(d, start, edits):
@@ -231,10 +247,9 @@ def prepare(d, start, edits):
     os.makedirs(d)
     accel = {k: v for k, v in edits.items() if k in ACCEL_KEYS}
     edits = {k: v for k, v in edits.items() if k not in ACCEL_KEYS}
-    if accel:
-        edits["Accel_file"] = '"accel"'
-        with open(os.path.join(d, "accel"), "w") as f:
-            f.write("&ACCEL\n" + "".join("%s = %s\n" % kv for kv in accel.items()) + "/\n")
+    edits["Accel_file"] = '"accel"'           # written by run(): the case's own keys (here) and the switches of its environment
+    with open(os.path.join(d, "accel_base"), "w") as f:
+        f.write("".join("%s = %s\n" % kv for kv in accel.items()))
     if DEBUG_BUILD:
         edits["Debug_file"] = '"debug"'
         with open(os.path.join(d, "debug"), "w") as f:
@@ -260,9 +275,13 @@ def prepare(d, start, edits):
 
 def run(exe, d, env_extra, mpiexec):
     env = dict(os.environ, OMP_NUM_THREADS="1")
-    for k in [k for k in env if k.startswith("ALF_GPU_") or k.startswith("ALF_LA_TEST_")]:
+    for k in [k for k in env if k.startswith(("ALF_GPU_", "ALF_LA_TEST_", "ALF_CGR_", "ALF_HIP_", "ALFSH_", "ALFSB_"))]:
         del env[k]
-    text, rest = debug_namelist(env_extra)
+    text, accel, rest = debug_namelist(env_extra)
+    base = open(os.path.join(d, "accel_base")).read()
+    for t in [d] + sorted(glob.glob(os.path.join(d, "Temp_*"))):             # next to every parameters file
+        with open(os.path.join(t, "accel"), "w") as f:
+            f.write("&ACCEL\n" + base + "".join(accel) + "/\n")
     if DEBUG_BUILD:
         for t in [d] + sorted(glob.glob(os.path.join(d, "Temp_*"))):       # next to every parameters file
             with open(os.path.join(t, "debug"), "w") as f:
@@ -277,7 +296,7 @@ def run(exe, d, env_extra, mpiexec):
 
 
 def files(d):
-    return [f for f in sorted(os.listdir(d)) if f not in ("info", "info_git", "stdout", "accel", "debug") and not os.path.isdir(os.path.join(d, f))]
+    return [f for f in sorted(os.listdir(d)) if f not in ("info", "info_git", "stdout", "accel", "accel_base", "debug") and not os.path.isdir(os.path.join(d, f))]
 
 
 def numdiff(fa, fb):
@@ -379,15 +398,16 @@ def main():
     for label, edits, env, expect in CASES:
         if a.only and not re.search(a.only, label):
             continue
-        if not DEBUG_BUILD and (needs_debug(env) or label in NOOBS_CASES or label in HOSTFT_CASES):
+        if not DEBUG_BUILD and (needs_debug(env) or label in NOOBS_CASES
+                                or (label in AUTO_REF and any(needs_debug(e) or l in NOOBS_CASES for l, _, e, _ in CASES if l == AUTO_REF[label][0]))):
             print("%-16s skipped: needs a debug build" % label)
             continue
         dirs = {}
         runs = {"active": (a.exe, env), "disabled": (a.exe, {"ALF_GPU_DISABLE": "1"})}
         if label in NOOBS_CASES and DEBUG_BUILD:
             runs["noobs"] = (a.exe, dict(env, ALF_GPU_DEBUG="1", ALF_GPU_NOOBS="1"))
-        if label in HOSTFT_CASES and DEBUG_BUILD:
-            runs["hostft"] = (a.exe, dict(env, ALF_GPU_DEBUG="1", ALF_GPU_HOSTFT="1"))
+        if label in HOSTFT_CASES:
+            runs["hostft"] = (a.exe, dict(env, ALF_GPU_HOSTFT="1"))
         if a.ref_exe:
             runs["none"] = (a.ref_exe, {})
         if expect in ("ok", "okh", "hostobs", "fault"):
@@ -409,7 +429,7 @@ def main():
         out = open(os.path.join(dirs["active"], "stdout"), errors="replace").read()
         dinfo = open(os.path.join(dirs["disabled"], "info"), errors="replace").read()
         bad_case = []
-        if "INACTIVE, reason: disabled by ALF_GPU_DISABLE=1" not in dinfo:
+        if "INACTIVE, reason: disabled by gpu_disable = .true." not in dinfo:
             bad_case.append("info of the disabled run has no INACTIVE line")
         if expect.startswith("inactive:"):
             m = re.search(r"INACTIVE, reason: (.*)", info)
@@ -544,7 +564,7 @@ def main():
             if not ntau:
                 badf.append("no tau file compared numerically (HDF5 build or Ltau = 0: the A/B checks nothing)")
             okf = not badf and HOSTFT_OFF in finfo and HOSTFT_ON in ainfo
-            print("%-16s device vs host Fourier transform (ALF_GPU_HOSTFT=1): max scaled diff tau files %.3g (tolerance %.0e), info lines %s: %s" %
+            print("%-16s device vs host Fourier transform (gpu_hostft): max scaled diff tau files %.3g (tolerance %.0e), info lines %s: %s" %
                   (label, mxf, TOL_OBS, "ok" if (HOSTFT_OFF in finfo and HOSTFT_ON in ainfo) else "MISSING", "OK" if okf else "FAILED"))
             for b in badf:
                 print("    not within the rules: " + b)

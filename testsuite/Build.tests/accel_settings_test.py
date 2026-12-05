@@ -50,6 +50,14 @@ class AccelSettings(unittest.TestCase):
         write(self.root, "Prog/init/setup.F90", "x = Accel_get_str('My_slot') ! Accel_get_int('Block_size')\n")
         self.assertEqual(len(chk.dead_settings(self.root)), 1)
 
+    def test_settings_of_no_variant(self):
+        write(self.root, "Prog/gpu/g_mod.F90", "call Accel_declare_flag('Gpu_flag', .false., ACCEL_STABLE)\n"
+              "call Accel_declare_number('Gpu_num', 4, 1, 9, &\n  & ACCEL_EXPERIMENTAL)\ncall Accel_declare_real('Gpu_real', 0.5d0, 0.d0, 1.d0, ACCEL_STABLE)\n")
+        write(self.root, "Prog/init/setup.F90", "call init(Accel_get_str('my_slot'), Accel_get_int('block_size'), Accel_get_log('gpu_flag'))\n")
+        dead = sorted(d.split(": ")[1] for d in chk.dead_settings(self.root))
+        self.assertEqual(dead, ["setting Gpu_num is declared but read by no Accel_get_*",
+                                "setting Gpu_real is declared but read by no Accel_get_*"])
+
     def test_testsuite_is_not_scanned(self):
         write(self.root, "Prog/init/setup.F90", "x = Accel_get_str('My_slot'); n = Accel_get_int('Block_size')\n")
         write(self.root, "testsuite/t.F90", "call Accel_declare_int('s', 'v', 'test_n', 3, 1, 10)\n")

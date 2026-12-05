@@ -33,7 +33,7 @@ module cgr1_mod
   Use linalg_mod, only: la_zgemm, la_ztrsm, la_zscal, la_zgetrf, la_zgetrs, la_zunmqr, la_zlapmr, la_zlapmt
   implicit none
   private
-  public :: CGR, CGRP, CGR_work_alloc, CGR_work_dealloc
+  public :: CGR, CGRP, CGR_work_alloc, CGR_work_dealloc, Cgr_declare_settings, Cgr_apply_settings
 
   ! Work arrays of CGR (finite temperature). They are allocated once per run
   ! by CGR_work_alloc, called from Walker_alloc, instead of on every call;
@@ -43,11 +43,12 @@ module cgr1_mod
   INTEGER,                   Dimension(:)  , Allocatable :: IPVT, VISITED
 
   ! Source of the determinant phase det(UR^dagger UL) in CGR (default, STAB3 and STABLOG builds; STAB1/STAB2 keep
-  ! their own LU, which they also need for G).  Environment ALF_CGR_LU (read by CGR_work_alloc; the GPU path reads its
-  ! own ALF_GPU_CGR_LU): 0 tracked det(U) of the UDV states (udv_state_mod, det_U: no LU), 1 LU (ZGETRF of
-  ! UR^dagger UL), 2 both: the tracked phase is used and compared with the LU phase at every CGR, a difference above
-  ! PH_ABORT stops the run, count and maximum are printed by CGR_work_dealloc.  Unset: CGR_PHASE_DEFAULT.
-  ! ALF_CGR_FAULT=det flips the sign of the tracked phase (negative control for mode 2).
+  ! their own LU, which they also need for G).  Setting cgr_phase of the acceleration file (Cgr_apply_settings; the GPU
+  ! path reads the same key): tracked = 0, det(U) of the UDV states (udv_state_mod, det_U: no LU); lu = 1, experimental
+  ! (ZGETRF of UR^dagger UL).  2 = both: the tracked phase is used and compared with the LU phase at every CGR, a
+  ! difference above PH_ABORT stops the run, count and maximum are printed by CGR_work_dealloc; debug namelist key
+  ! cgr_phase_check.  Not set: CGR_PHASE_DEFAULT.
+  ! cgr_fault = "det" (debug namelist) flips the sign of the tracked phase (negative control for mode 2).
   ! Default 0 (CG-ALF S1 on the CPU line, one commit: "git revert" of it makes the LU the default again).  Why no LU: the
   ! reflectors of the two QRs fix det(UR) and det(UL) exactly, so the ZGETRF of UR^dagger UL at every CGR computes a
   ! known number; the tracked phase never forms a raw product (no underflow for N > ~2950).
@@ -59,26 +60,28 @@ module cgr1_mod
 
   contains
 
-      !> Allocates the work arrays of CGR and reads ALF_CGR_LU (0 tracked det(U), 1 LU) and, from the debug namelist,
-      !> cgr_phase_check (both, compared) and cgr_fault.
+      !> Declares the slot cgr_phase of the acceleration file: how the CGR determinant phase is obtained (tracked
+      !> det(U), the default; lu: experimental, the LU of UR^dagger UL). The GPU path reads the same slot.
+      SUBROUTINE Cgr_declare_settings()
+        Use accel_config_mod, only: Accel_declare_slot, Accel_declare_variant, ACCEL_STABLE, ACCEL_EXPERIMENTAL
+        call Accel_declare_slot('cgr_phase', 'tracked')
+        call Accel_declare_variant('cgr_phase', 'tracked', ACCEL_STABLE)
+        call Accel_declare_variant('cgr_phase', 'lu', ACCEL_EXPERIMENTAL)
+      END SUBROUTINE Cgr_declare_settings
+
+      !> Takes the phase source from the acceleration file (after Accel_check); a run that does not call it keeps
+      !> CGR_PHASE_DEFAULT.
+      SUBROUTINE Cgr_apply_settings()
+        Use accel_config_mod, only: Accel_get_str
+        cgr_phase_mode = merge(0, 1, trim(Accel_get_str('cgr_phase')) == 'tracked')
+      END SUBROUTINE Cgr_apply_settings
+
+      !> Allocates the work arrays of CGR; from the debug namelist reads cgr_phase_check (both phases, compared) and
+      !> cgr_fault.
       SUBROUTINE CGR_work_alloc(N)
-        Use iso_fortran_env, only: error_unit
-        Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
         Use debug_config_mod, only: Debug_is
         Integer, intent(in) :: N
-        Character(len=64) :: v
-        Integer :: st
         Allocate(TPUP(N,N), RHS(N,N), IPVT(N), TAU(N), DUP(N), VISITED(N))
-        call get_environment_variable('ALF_CGR_LU', v, status=st)
-        if (st == 0) then
-           select case (trim(v))
-           case ('0'); cgr_phase_mode = 0
-           case ('1'); cgr_phase_mode = 1
-           case default
-              write(error_unit,*) 'ALF_CGR_LU='//trim(v)//' invalid (0 tracked det(U), 1 LU; the comparison is cgr_phase_check in the debug namelist)'
-              CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
-           end select
-        endif
         if (Debug_is('cgr_phase_check', '.true.')) cgr_phase_mode = 2
         cgr_fault_det = Debug_is('cgr_fault', 'det')
       END SUBROUTINE CGR_work_alloc
@@ -103,7 +106,7 @@ module cgr1_mod
         dif = abs(zt - zl)
         ph_ncmp = ph_ncmp + 1
         if (.not. Control_Is_Finite(dif) .or. dif > PH_ABORT) then   ! bit test: -ffast-math drops NaN comparisons
-           write(error_unit,'(A,ES10.3,A,I0)') 'CGR phase check (ALF_CGR_LU=2): tracked det phase differs from the LU '// &
+           write(error_unit,'(A,ES10.3,A,I0)') 'CGR phase check (cgr_phase_check): tracked det phase differs from the LU '// &
                 & 'phase by ', dif, ' (limit 1e-8) at comparison ', ph_ncmp
            CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
         endif
@@ -440,10 +443,10 @@ module cgr1_mod
         ! calculate determinant of UR*UL
         ! as the D's are real and positive, they do not contribute the the phase of det so they can be ignored
         ! Underflow-safe for large N_size, equal to DET_C otherwise (KNOWN_ISSUES.md)
-        ! Tracked: conj(det(UR^dagger UL)) = det(UR) conj(det(UL)) from the UDV states (cgr_phase_mode, ALF_CGR_LU)
+        ! Tracked: conj(det(UR^dagger UL)) = det(UR) conj(det(UL)) from the UDV states (cgr_phase_mode, cgr_phase)
         if (cgr_phase_mode /= 1) then
            if (.not. (udvr%det_ok .and. udvl%det_ok)) then
-              write(error_unit,*) "CGR: untracked U in CGR (det_U not set by reset/decompose), ALF_CGR_LU=1 uses the LU"
+              write(error_unit,*) "CGR: untracked U in CGR (det_U not set by reset/decompose), cgr_phase = lu uses the LU"
               CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
            endif
            Z = udvr%det_U*CONJG(udvl%det_U)

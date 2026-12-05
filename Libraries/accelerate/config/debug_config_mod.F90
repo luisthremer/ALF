@@ -46,29 +46,42 @@ module debug_config_mod
   public :: Debug_build, Debug_read_file, Debug_load, Debug_check_env, Debug_get, Debug_is
   public :: Debug_write_info, Debug_banner
 
-  Integer, parameter :: NLEN = 24, MAXE = 32, NKEY = 12
+  Integer, parameter :: NLEN = 24, MAXE = 32, NKEY = 13
   Character (len=*), parameter :: TXT_RED = achar(27)//'[1;31m', TXT_OFF = achar(27)//'[0m'
 
   ! name, kind ('s' string, 'l' logical), allowed values ('' = any, else ', '-separated)
   Character (len=NLEN), parameter :: key_name(NKEY) = [ Character (len=NLEN) :: &
        & 'replay', 'cgr_fault', 'cgr_phase_check', 'gpu_selftest', 'gpu_fault', 'gpu_fault_stab', 'gpu_fault_tau', &
-       & 'gpu_noupdate', 'gpu_noobs', 'gpu_vxb_dbg', 'gpu_uprof', 'hip_omp_kernels' ]
-  Character (len=1), parameter :: key_kind(NKEY) = [ 's', 's', 'l', 's', 's', 's', 's', 's', 's', 's', 's', 'l' ]
+       & 'gpu_noupdate', 'gpu_noobs', 'gpu_vxb_dbg', 'gpu_uprof', 'hip_omp_kernels', 'sycl_count' ]
+  Character (len=1), parameter :: key_kind(NKEY) = [ 's', 's', 'l', 's', 's', 's', 's', 's', 's', 's', 's', 'l', 'l' ]
   Character (len=24), parameter :: key_allowed(NKEY) = [ Character (len=24) :: &
-       & 'record, replay', 'det', '', '', '', '', '', '', '', '', '', '' ]
+       & 'record, replay', 'det', '', '', '', '', '', '', '', '', '', '', '' ]
 
-  ! environment variables that moved here (or, ALF_GPU_DEBUG, were removed): name, key, the first character of the
-  ! value that acts (' ' = any non-empty value)
-  Integer, parameter :: NENV = 14
+  ! environment variables that moved (or were removed): name, where it went (env_to: 'd' debug namelist key, 'a' acceleration
+  ! file, 'p' parameters file &VAR_QMC, ' ' removed), the name there, the first character of the value that acts (' ' = any
+  ! non-empty value). Every build, every rank, stops on one of them (Debug_check_env).
+  Integer, parameter :: NENV = 36
   Character (len=24), parameter :: env_name(NENV) = [ Character (len=24) :: &
        & 'ALF_REPLAY', 'ALF_CGR_FAULT', 'ALF_CGR_LU', 'ALF_GPU_SELFTEST', 'ALF_GPU_FAULT', 'ALF_GPU_FAULT_STAB', &
        & 'ALF_GPU_FAULT_TAU', 'ALF_GPU_NOUPDATE', 'ALF_GPU_NOOBS', 'ALF_GPU_VXB_DBG', 'ALF_GPU_UPROF', 'ALF_HIP_KERNELS', &
-       & 'ALF_GPU_CGR_LU', 'ALF_GPU_DEBUG' ]
+       & 'ALF_GPU_CGR_LU', 'ALF_GPU_DEBUG', 'ALFSB_COUNT', &
+       & 'ALF_CGR_LU', 'ALF_GPU_CGR_LU', 'ALF_GPU_DISABLE', 'ALF_GPU_TL', 'ALF_GPU_TR', 'ALF_GPU_VB', 'ALF_GPU_HOPD', &
+       & 'ALF_GPU_HOSTFT', 'ALF_GPU_VXB', 'ALF_GPU_VXB_M', 'ALF_GPU_VXB_NT', 'ALF_GPU_VXB_NAT', 'ALFSH_ASYNCBLK', &
+       & 'ALFSH_BLKFUSE', 'ALFSH_BLKPF', 'ALFSH_OBSCORR', 'ALF_HIP_QR', 'ALF_HIP_ASYNC', 'ALF_SHM_CHUNK_SIZE_GB', &
+       & 'ALF_UNSTABLE_THRESHOLD', 'ALF_GPU_NS' ]
+  Character (len=1), parameter :: env_to(NENV) = [ Character (len=1) :: &
+       & 'd', 'd', 'd', 'd', 'd', 'd', 'd', 'd', 'd', 'd', 'd', 'd', 'd', ' ', 'd', &
+       & 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'p', ' ' ]
   Character (len=24), parameter :: env_key(NENV) = [ Character (len=24) :: &
        & 'replay', 'cgr_fault', 'cgr_phase_check', 'gpu_selftest', 'gpu_fault', 'gpu_fault_stab', &
        & 'gpu_fault_tau', 'gpu_noupdate', 'gpu_noobs', 'gpu_vxb_dbg', 'gpu_uprof', 'hip_omp_kernels', &
-       & 'cgr_phase_check', '' ]
-  Character (len=1), parameter :: env_acts(NENV) = [ ' ', ' ', '2', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', '0', '2', ' ' ]
+       & 'cgr_phase_check', '', 'sycl_count', &
+       & 'cgr_phase', 'cgr_phase', 'gpu_disable', 'gpu_tl', 'gpu_tr', 'gpu_vb', 'gpu_hopd', &
+       & 'gpu_hostft', 'gpu_vxb', 'gpu_vxb_m', 'gpu_vxb_nt', 'gpu_vxb_nat', 'sycl_asyncblk', &
+       & 'sycl_blkfuse', 'sycl_blkpf', 'sycl_obscorr', 'hip_qr', 'hip_async', 'shm_chunk_gb', &
+       & 'Unstable_threshold', '' ]
+  Character (len=1), parameter :: env_acts(NENV) = [ ' ', ' ', '2', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', '0', '2', ' ', '1', &
+       & ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ' ]
 
   Character (len=CFG_VLEN) :: file_name = ''
   Integer :: n_ent = 0
@@ -169,8 +182,9 @@ contains
     If (state == 1) Call fail_file(0, 'no closing / after &DEBUG')
   end Subroutine Debug_load
 
-  !> @brief Stops the run if an environment variable that moved into the debug namelist (or ALF_GPU_DEBUG, removed with the
-  !> debug build) is set. Every build, every rank.
+  !> @brief Stops the run if an environment variable that moved to the debug namelist, the acceleration file or the parameters
+  !> file (or was removed, as ALF_GPU_DEBUG with the debug build) is set. Every build, every rank. The only reader of the
+  !> environment besides OMP_NUM_THREADS (check_omp_num_threads_mod).
   Subroutine Debug_check_env()
     Character (len=64) :: v
     Integer :: i, l, st
@@ -179,16 +193,29 @@ contains
        Call get_environment_variable(trim(env_name(i)), v, l, st)
        If (st /= 0 .or. l < 1) cycle
        If (env_acts(i) /= ' ' .and. v(1:1) /= env_acts(i)) cycle
-       If (len_trim(env_key(i)) == 0) then
-          Write(error_unit,'(A)') ' Error: '//trim(env_name(i))//' was removed: configure a debug build (source configure.sh '// &
-               & '... DEBUG) and name a debug namelist (Debug_file in &VAR_QMC)'
-       Else If (key_kind(find_key(env_key(i))) == 'l') then
-          Write(error_unit,'(A)') ' Error: '//trim(env_name(i))//' moved to the debug namelist: set '//trim(env_key(i))// &
-               & ' = .true. there (Debug_file in &VAR_QMC, debug build only)'
-       Else
-          Write(error_unit,'(A)') ' Error: '//trim(env_name(i))//' moved to the debug namelist: set '//trim(env_key(i))// &
-               & ' = "'//trim(v)//'" there (Debug_file in &VAR_QMC, debug build only)'
-       Endif
+       Select case (env_to(i))
+       Case ('a')
+          Write(error_unit,'(A)') ' Error: '//trim(env_name(i))//' moved to the acceleration file: set '//trim(env_key(i))// &
+               & ' there (Accel_file in &VAR_QMC; see Scripts_and_Parameters_files/Accel_* and Libraries/accelerate/config/README.md)'
+       Case ('p')
+          Write(error_unit,'(A)') ' Error: '//trim(env_name(i))//' moved to the parameters file: set '//trim(env_key(i))// &
+               & ' in &VAR_QMC'
+       Case ('d')
+          If (key_kind(find_key(env_key(i))) == 'l') then
+             Write(error_unit,'(A)') ' Error: '//trim(env_name(i))//' moved to the debug namelist: set '//trim(env_key(i))// &
+                  & ' = .true. there (Debug_file in &VAR_QMC, debug build only)'
+          Else
+             Write(error_unit,'(A)') ' Error: '//trim(env_name(i))//' moved to the debug namelist: set '//trim(env_key(i))// &
+                  & ' = "'//trim(v)//'" there (Debug_file in &VAR_QMC, debug build only)'
+          Endif
+       Case default
+          If (trim(env_name(i)) == 'ALF_GPU_DEBUG') then
+             Write(error_unit,'(A)') ' Error: '//trim(env_name(i))//' was removed: configure a debug build (source configure.sh '// &
+                  & '... DEBUG) and name a debug namelist (Debug_file in &VAR_QMC)'
+          Else
+             Write(error_unit,'(A)') ' Error: '//trim(env_name(i))//' was removed: it has no effect any more; unset it'
+          Endif
+       End select
        Call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
     Enddo
   end Subroutine Debug_check_env
