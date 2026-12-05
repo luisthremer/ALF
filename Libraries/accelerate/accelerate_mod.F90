@@ -1,0 +1,70 @@
+!  Copyright (C) 2026 The ALF project
+!
+!     The ALF project is free software: you can redistribute it and/or modify
+!     it under the terms of the GNU General Public License as published by
+!     the Free Software Foundation, either version 3 of the License, or
+!     (at your option) any later version.
+!
+!     The ALF project is distributed in the hope that it will be useful,
+!     but WITHOUT ANY WARRANTY; without even the implied warranty of
+!     MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+!     GNU General Public License for more details.
+!
+!     You should have received a copy of the GNU General Public License
+!     along with Foobar.  If not, see http://www.gnu.org/licenses/.
+!
+!     Under Section 7 of GPL version 3 we require you to fulfill the following additional terms:
+!
+!     - It is our hope that this program makes a contribution to the scientific community. Being
+!       part of that community we feel that it is reasonable to require you to give an attribution
+!       back to the original authors if you have benefitted from this program.
+!       Guidelines for a proper citation can be found on the project's homepage
+!       http://alf.physik.uni-wuerzburg.de .
+!
+!     - We require the preservation of the above copyright notice and this license in all original files.
+!
+!     - We prohibit the misrepresentation of the origin of the original source files. To obtain
+!       the original source files please visit the homepage http://alf.physik.uni-wuerzburg.de .
+!
+!     - If you make substantial changes to the program we require you to either consider contributing
+!       to the ALF project or to mark your material in a reasonable way as different from the original version.
+
+!--------------------------------------------------------------------
+!> @author
+!> ALF-project
+!
+!> @brief
+!> The accelerate interface: what the simulation uses of the accelerate layer (ADR 0001, 0002).
+!>
+!> @details
+!> Accel_init is the dispatcher of the build's backend. One build compiles one technology set (configure.sh GPU=...;
+!> Libraries/Modules/Makefile compiles the one file of backends/<technology>/ that provides accel_backend_mod), and
+!> Accel_init installs that backend's variants: today the device variants of the la_* building blocks, in the device
+!> table of linalg_mod. The host backend installs nothing, so every la_* call stays the host call. The slots of the
+!> algorithm steps get their variants here with the slot tickets; which variant runs is an acceleration setting
+!> (accel_config_mod).
+!--------------------------------------------------------------------
+module accelerate_mod
+  use accel_backend_mod, only: Backend_install, BACKEND_NAME
+  implicit none
+  private
+  public :: Accel_init, Accel_backend
+
+  logical :: installed = .false.
+contains
+
+  !> @brief Installs the variants of the build's backend, once (later calls do nothing). Called by Setup_accel and
+  !> Setup_gpu before any device data exists, and by tests that call la_* on device data directly.
+  subroutine Accel_init()
+    if (installed) return
+    call Backend_install()
+    installed = .true.
+  end subroutine Accel_init
+
+  !> @brief Technology of the build's backend: host, cuda, sycl_onemkl or hip.
+  function Accel_backend() result(name)
+    character(len=len(BACKEND_NAME)) :: name
+    name = BACKEND_NAME
+  end function Accel_backend
+
+end module accelerate_mod

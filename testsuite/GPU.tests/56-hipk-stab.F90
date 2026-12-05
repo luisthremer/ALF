@@ -15,6 +15,7 @@ program hipk_stab_test
 #endif
   use alf_hipk_mod, only: hk_set_enabled
   use linalg_mod, only: la_zgeqrf
+  use accelerate_mod, only: Accel_init
   use, intrinsic :: ieee_arithmetic, only: ieee_value, ieee_positive_inf
   use gpu_test_debug_mod, only: Test_accel_from_env
   use linalg_hip_mod, only: Hip_declare_settings
@@ -28,6 +29,7 @@ program hipk_stab_test
   complex(dp) :: cs(8)
   integer, allocatable :: ipiv(:), perm(:)
 
+  call Accel_init()                ! device variants of the la_* (ticket #19)
   call Hip_declare_settings()           ! the HIP settings (hip_qr, ...): the test's acceleration file is ALF_TEST_ACCEL
   call Test_accel_from_env()
   call Accel_check()

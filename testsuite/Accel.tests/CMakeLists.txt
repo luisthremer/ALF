@@ -33,6 +33,19 @@ foreach(case_msg "experimental|test_slot = trial is experimental; set allow_expe
   set_tests_properties(accel-config-${case_name} PROPERTIES PASS_REGULAR_EXPRESSION "${case_regex}" TIMEOUT 60)
 endforeach()
 
+# linalg_mod's device table and the dispatcher of accelerate_mod (ticket luisthremer/ALF#19)
+add_executable(accel-backend accel-backend.F90)
+target_compile_options(accel-backend PRIVATE ${FLAG_LIST})
+target_include_directories(accel-backend PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+target_link_libraries(accel-backend ${LIB_LIST})
+if("${FLAG_LIST}" MATCHES "-DMPI")
+  add_test(NAME accel-backend COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 1 ${MPIEXEC_PREFLAGS}
+    $<TARGET_FILE:accel-backend> ${MPIEXEC_POSTFLAGS})
+else()
+  add_test(NAME accel-backend COMMAND accel-backend)
+endif()
+set_tests_properties(accel-backend PROPERTIES PASS_REGULAR_EXPRESSION "accel-backend: OK" TIMEOUT 60)
+
 # ALF.out with bad and good acceleration files (accel_startup.py). Not in tempering builds (parameters in Temp_<g>/).
 if(Python3_FOUND AND NOT "${FLAG_LIST}" MATCHES "-DTEMPERING")
   set(ACCEL_MPIEXEC "")

@@ -693,6 +693,9 @@ else
   echo; echo "HDF5 disabled"
 fi
 export ALF_LIB
+# link line of the analysis programs: the libraries without any GPU SDK (ticket #19; GPU targets add only the compiler's
+# offload runtime below, because the modules are compiled with the offload flags)
+ALF_LIB_ANA="${ALF_LIB}"
 
 export ALF_DIR
 export ALF_FC="$ALF_FC"
@@ -739,6 +742,8 @@ case "$GPU_TARGET" in
     ALF_FLAGS_MODULES="$(echo "${ALF_FLAGS_MODULES} " | sed -e 's/ -static / /g' -e 's/ $//') ${_alf_omp} -I${MKLROOT}/include -DALF_GPU -DALF_LA_ONEMKL"
     ALF_FLAGS_PROG="$(echo "${ALF_FLAGS_PROG} " | sed -e 's/ -static / /g' -e 's/ $//') ${_alf_omp} -DALF_GPU -DALF_LA_ONEMKL"
     ALF_FLAGS_ANA="$(echo "${ALF_FLAGS_ANA} " | sed -e 's/ -static / /g' -e 's/ $//') ${_alf_omp} -DALF_GPU -DALF_LA_ONEMKL"
+    # -qmkl next to the offload flags links every oneMKL SYCL library: the analysis takes the CPU MKL explicitly
+    ALF_LIB_ANA="$(echo " ${ALF_LIB_ANA} " | sed -e "s| -qmkl[=a-z]* | -L${MKLROOT}/lib -lmkl_intel_lp64 -lmkl_intel_thread -lmkl_core |g") ${_alf_omp}"
     ALF_LIB="${ALF_LIB} ${_alf_omp} -qmkl -lmkl_sycl_blas -lmkl_sycl_lapack -lsycl -lstdc++ -ldl -L${ALF_DIR}/Libraries/Modules -lalfsb -Wl,-rpath,${ALF_DIR}/Libraries/Modules"
     export ALF_LIB
     export ALF_GPU="intel"
@@ -751,6 +756,7 @@ case "$GPU_TARGET" in
     ALF_FLAGS_MODULES="$(echo "${ALF_FLAGS_MODULES} " | sed -e 's/ -mp / /g' -e 's/ $//') ${_alf_gpu}"
     ALF_FLAGS_ANA="$(echo "${ALF_FLAGS_ANA} " | sed -e 's/ -mp / /g' -e 's/ $//') ${_alf_gpu}"
     ALF_FLAGS_PROG="$(echo "${ALF_FLAGS_PROG} " | sed -e 's/ -mp / /g' -e 's/ $//') ${_alf_gpu}"
+    ALF_LIB_ANA="${ALF_LIB_ANA} -mp=gpu -gpu=${ALF_GPU_CC:-cc80}"
     ALF_LIB="${ALF_LIB} -mp=gpu -gpu=${ALF_GPU_CC:-cc80} -cudalib=cublas,cusolver -cuda -lstdc++"   # -cuda -lstdc++: CUDA runtime and C++ ABI of the native vertex-block kernel (P2.13)
     export ALF_LIB
     export ALF_GPU="nvidia"
@@ -768,6 +774,7 @@ case "$GPU_TARGET" in
     ALF_FLAGS_MODULES="$(echo "${ALF_FLAGS_MODULES} " | sed -e 's/ -static / /g' -e 's/ -ffast-math / /g' -e 's/ $//') ${_alf_amd}"
     ALF_FLAGS_ANA="$(echo "${ALF_FLAGS_ANA} " | sed -e 's/ -static / /g' -e 's/ -ffast-math / /g' -e 's/ $//') ${_alf_amd}"
     ALF_FLAGS_PROG="$(echo "${ALF_FLAGS_PROG} " | sed -e 's/ -static / /g' -e 's/ -ffast-math / /g' -e 's/ $//') ${_alf_amd}"
+    ALF_LIB_ANA="${ALF_LIB_ANA} -foffload=amdgcn-amdhsa -foffload-options=amdgcn-amdhsa=-march=${ALF_AMD_ARCH:-gfx90a}"
     ALF_LIB="${ALF_LIB} -foffload=amdgcn-amdhsa -foffload-options=amdgcn-amdhsa=-march=${ALF_AMD_ARCH:-gfx90a} -L${ROCM_PATH:-/opt/rocm}/lib -Wl,-rpath,${ROCM_PATH:-/opt/rocm}/lib -lhipsolver -lhipblas -lrocsolver -lrocblas -lamdhip64 -lstdc++"
     export ALF_LIB
     unset _alf_amd
@@ -778,6 +785,7 @@ case "$GPU_TARGET" in
     unset ALF_GPU
   ;;
 esac
+export ALF_LIB_ANA
 export ALF_FLAGS_QRREF
 export ALF_FLAGS_MODULES
 export ALF_FLAGS_ANA

@@ -76,6 +76,7 @@ Module qmc_setup_mod
   Use lowrank_update_mod, only: Lowrank_init, Lowrank_declare_settings
   Use accel_config_mod, only: Accel_check, Accel_get_str, Accel_get_int, Accel_write_info, Accel_declare_real, ACCEL_STABLE
   Use cgr1_mod, only: Cgr_declare_settings, Cgr_apply_settings
+  Use accelerate_mod, only: Accel_init
   Use debug_config_mod, only: Debug_banner, Debug_check_env, Debug_write_info
   Use set_random, only: Set_Random_number_Generator
   Use Langevin_HMC_mod, only: Langevin_HMC, Metropolis_Langevin, Langevin_HMC_cache_restore
@@ -118,8 +119,10 @@ Module qmc_setup_mod
     !> @brief
     !> The acceleration settings (ADR 0004): every slot declares its variants and their settings, then the
     !> acceleration file read with the parameters is checked (stops the run on a bad file). Before Setup_model.
+    !> Accel_init first installs the variants of the build's backend (the device la_* of a GPU build).
     !--------------------------------------------------------------------
     Subroutine Setup_accel()
+      Call Accel_init()
       If (is_root(comm_world())) Call Debug_banner(output_unit)   ! red banner of a debug build (nothing in production)
       Call Debug_check_env()     ! environment switches that moved to the debug namelist stop the run in every build
       Call Lowrank_declare_settings()

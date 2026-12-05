@@ -16,6 +16,7 @@ Program Test_gpu_ft
   Use Lattices_v3, only: Lattice, Make_lattice, Fourier_R_to_K, Iscalar
   Use gpu_obs_mod, only: gpu_ft_latt
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
+  Use accelerate_mod, only: Accel_init
   Use iso_fortran_env, only: error_unit, output_unit
   Implicit none
 
@@ -26,6 +27,7 @@ Program Test_gpu_ft
   Integer :: ierr
   Call MPI_Init(ierr)
 #endif
+  Call Accel_init()                ! device variants of the la_* (ticket #19)
   n_fail = 0
   Call random_seed(put = [(12345 + 7*i, i = 1, 64)])
   a1 = [1.d0, 0.d0]; a2 = [0.5d0, sqrt(3.d0)/2.d0]

@@ -79,6 +79,7 @@ Module gpu_vxb_mod
 #if !defined(ALF_LA_HIP)
 #define VXB_NATIVE 1
   Use iso_c_binding, only: c_ptr, c_int, c_loc, c_null_ptr
+  Use alf_vxb_mod, only: alf_vxb_maxm, alf_vxb_init, alf_vxb_block_c
 #endif
 #if defined(ALF_LA_CUDA)
   Use openacc, only: acc_get_cuda_stream, acc_async_sync
@@ -106,27 +107,6 @@ Module gpu_vxb_mod
   Type (c_ptr), Save :: np(18)                ! device addresses of the arrays of the native kernel (set at the first block)
 #endif
   Logical, Save :: np_set = .false.
-#ifdef VXB_NATIVE
-  Interface
-    Integer (c_int) Function alf_vxb_maxm(nw, nvn) Bind(C, name='alf_vxb_maxm')
-      Import :: c_int
-      Integer (c_int), Value :: nw, nvn
-    End Function
-#if defined(ALF_LA_ONEMKL)
-    Integer (c_int) Function alf_vxb_init(q) Bind(C, name='alf_vxb_init')
-      Import :: c_ptr, c_int
-      Type (c_ptr), Value :: q
-    End Function
-#endif
-    Integer (c_int) Function alf_vxb_block_c(strm, b, m, nt, nd, mb, nvx, nw, nvn, nsun, fault, ldns, nth, nvb, vn, vact, vacc, vpl, &
-         & bv, bS, WI, vrk, vex, vhs, vrw, C, WM, ph, Gs, Bm, KA, nsig) Bind(C, name='alf_vxb_block_c')
-      Import :: c_ptr, c_int
-      Type (c_ptr), Value :: strm
-      Integer (c_int), Value :: b, m, nt, nd, mb, nvx, nw, nvn, nsun, fault, ldns, nth, nvb
-      Type (c_ptr), Value :: vn, vact, vacc, vpl, bv, bS, WI, vrk, vex, vhs, vrw, C, WM, ph, Gs, Bm, KA, nsig
-    End Function
-  End Interface
-#endif
   Logical, Save :: fault_upd = .false.
   Integer(int64), Save :: n_pass = 0, n_blk = 0
 
