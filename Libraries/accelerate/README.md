@@ -39,6 +39,7 @@ build's device variant, else host). Slots today:
 | Slot (acceleration file key) | Step | Variants |
 |---|---|---|
 | `propagate_slice` | G through the hopping of one time slice (WRAPGRUP, WRAPGRDO, Langevin force pass) | `host` (`Prog/montecarlo/propagation/Hop_mod.F90`), `openmp_offload` (`Prog/gpu/gpu_wrap_mod.F90`, GPU builds) |
+| `local_update` (key `Sequential_scheme`) | the local update of one vertex: wrap, ratio, accept, flush (WRAPGRUP, WRAPGRDO, global tau moves; the decision is `Upgrade2`) | `standard` (`Prog/montecarlo/update/local/upgrade_mod.F90`), `delayed`, `submatrix`, `auto` (`Prog/montecarlo/update/local/lowrank_update_mod.F90`) |
 
 Variants that read model data (hopping tables, operators) stay next to that data in `Prog/` until the model data reaches
 them through the walker group; the other steps (update, stabilise, time-displaced step, measure) get their slots with

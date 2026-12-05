@@ -53,7 +53,7 @@ module lowrank_unit_harness
    use upgrade_mod
    use Random_Wrap
    use Lowrank_update_mod, only: Lowrank_init, Lowrank_finalize, Lowrank_propose, Lowrank_accept, &
-        &                        Lowrank_wrap_hook, Lowrank_flush, Upgrade_lowrank, Lowrank_eligible, &
+        &                        Lowrank_wrap_hook, Lowrank_flush, Lowrank_eligible, &
         &                        Lowrank_pending, Lowrank_max_pending_cols, Lowrank_current_G, &
         &                        Lowrank_current_N_delay, Lowrank_set_N_delay
    implicit none
@@ -304,6 +304,23 @@ contains
          call Lowrank_flush(Gc)
       end select
    end subroutine cand_flush
+
+   ! Upgrade2 (mode Final) through a low-rank variant of the slot local_update: the variant's operations are the same
+   ! for delayed, submatrix and auto (Lowrank_init chose the scheme); the standard variant is picked again afterwards.
+   subroutine upgrade_lr(G, n_op, nt, phase, hs_new, toggle)
+      use accelerate_mod, only: Local_update_pick
+      complex(dp), intent(inout) :: G(:,:,:), phase
+      integer,     intent(in)    :: n_op, nt
+      complex(dp), intent(in)    :: hs_new
+      logical,     intent(out)   :: toggle
+      complex(dp)       :: prev
+      character(len=64) :: mode
+      prev = cmplx(1.d0, 0.d0, dp)
+      mode = "Final"
+      call Local_update_pick('delayed')
+      call Upgrade2(G, n_op, nt, phase, hs_new, prev, 1.d0, 1.d0, toggle, mode, .false.)
+      call Local_update_pick('standard')
+   end subroutine upgrade_lr
 
    ! =====================================================================
    ! Linear algebra helpers
@@ -1286,18 +1303,19 @@ end module lowrank_eligibility_section
 
 ! Kernel-equivalence section: from a flushed state with the same RNG state, N_PROP_EQ
 ! proposals (case mz, mode "Final", S0_ratio = T0_proposal_ratio = 1, proposals drawn once
-! beforehand) through the real Upgrade2 and through Upgrade_lowrank (delayed and submatrix),
+! beforehand) through Upgrade2 with the standard variant of the slot local_update and with the low-rank one
+! (delayed and submatrix),
 ! each on its own G copy and its own copy of the global nsigma. The proposals hit random
 ! vertices, so sites repeat within a block (rank-N submatrix: no flush, one M-form accept formula). Asserted: identical toggle sequence and
 ! fields, |Delta Phase| <= PHASE_TOL, the same next ranf_wrap() value (same RNG consumption),
 ! and G after the final flush (and Lowrank_current_G before it) within TOL_UNIT.
 module lowrank_kernel_equiv_section
    use lowrank_unit_harness, only: dp, TOL_UNIT, N_SLICES, N_DELAY_LIST, N_NDELAY, CASE_MZ, &
-        &                          M_ops, setup_case, random_initial_G, clear_case
+        &                          M_ops, setup_case, random_initial_G, clear_case, upgrade_lr
    use Hamiltonian_main, only: nsigma, Ndim, N_FL
    use upgrade_mod
    use Random_Wrap
-   use Lowrank_update_mod, only: Lowrank_init, Lowrank_finalize, Upgrade_lowrank, Lowrank_flush, &
+   use Lowrank_update_mod, only: Lowrank_init, Lowrank_finalize, Lowrank_flush, &
         &                        Lowrank_pending, Lowrank_current_G
    implicit none
 
@@ -1323,7 +1341,7 @@ contains
       character(len=4)  :: flag
       logical     :: same_f
 
-      write(6,'(A,I0,A)') '36-lowrank-unit: kernel equivalence, Upgrade2(Final) vs Upgrade_lowrank, case mz, ', &
+      write(6,'(A,I0,A)') '36-lowrank-unit: kernel equivalence, Upgrade2(Final): standard vs low-rank variant, case mz, ', &
            & N_PROP_EQ, ' proposals'
       write(6,'(A10,1X,A7,1X,A5,1X,A8,1X,A8,1X,A10,1X,A22,1X,A22,1X,A11,1X,A11,1X,A6,1X,A4)') 'scheme', 'N_delay', &
            & 'acc', 'tog_mis', 'fld_same', '|dPhase|', 'next ranf (Upgrade2)', 'next ranf (lowrank)', 'G_cur_err', &
@@ -1359,14 +1377,14 @@ contains
          next_a = ranf_wrap()
          f_a = nsigma%f
 
-         ! ---- pass B: Upgrade_lowrank, same RNG state and fields ----
+         ! ---- pass B: Upgrade2 through the low-rank variant, same RNG state and fields ----
          nsigma%f = f_save
          call random_seed(put=rng_state)
          call Lowrank_init(trim(eq_scheme(isch)), N_DELAY_LIST(id))
          Gb = G0
          phase_b = phase0
          do k = 1, N_PROP_EQ
-            call Upgrade_lowrank(Gb, n_eq(k), nt_eq(k), phase_b, hs_eq(k), 1.d0, 1.d0, tog_b(k))
+            call upgrade_lr(Gb, n_eq(k), nt_eq(k), phase_b, hs_eq(k), tog_b(k))
          enddo
          next_b = ranf_wrap()
          n_pend_end = Lowrank_pending()
@@ -1417,13 +1435,13 @@ end module lowrank_kernel_equiv_section
 ! lowrank_auto_terminate below.
 module lowrank_auto_section
    use lowrank_unit_harness, only: dp, TOL_UNIT, CASE_MZ, CASE_MIXED, M_ops, setup_case, random_initial_G, &
-        &                          clear_case, run_case, cand_set_nd, n_cap_bad, max_pend_cols, info_path, &
+        &                          clear_case, run_case, cand_set_nd, n_cap_bad, max_pend_cols, info_path, upgrade_lr, &
         &                          H_DELAYED => SCHEME_DELAYED, H_SUBMATRIX => SCHEME_SUBMATRIX
    use lowrank_eligibility_section, only: info_has_line, info_count_line
    use Hamiltonian_main, only: nsigma, Ndim, N_FL
    use Lowrank_update_mod, only: Lowrank_init, Lowrank_finalize, Lowrank_static_N_delay, Lowrank_set_N_delay, &
         &                        Lowrank_current_N_delay, Lowrank_tune_slice_begin, Lowrank_tune_slice_end, &
-        &                        Upgrade_lowrank, Lowrank_flush, &
+        &                        Lowrank_flush, &
         &                        LR_STANDARD => SCHEME_STANDARD, LR_DELAYED => SCHEME_DELAYED, &
         &                        LR_SUBMATRIX => SCHEME_SUBMATRIX
    implicit none
@@ -1528,7 +1546,7 @@ contains
       integer :: n
       logical :: toggle
       do n = 1, M_ops
-         call Upgrade_lowrank(G, n, 1, phase, nsigma%flip(n, 1), 1.d0, 1.d0, toggle)
+         call upgrade_lr(G, n, 1, phase, nsigma%flip(n, 1), toggle)
       enddo
       call Lowrank_flush(G)
    end subroutine tune_slice
@@ -1805,6 +1823,8 @@ program lowrank_unit
    use lowrank_eligibility_section, only: run_eligibility_section
    use lowrank_kernel_equiv_section, only: run_kernel_equivalence
    use lowrank_auto_section, only: run_auto_section, lowrank_auto_terminate
+   use Lowrank_update_mod, only: Lowrank_declare_settings
+   use accelerate_mod, only: Local_update_pick
 #ifdef MPI
    use mpi
    use Hamiltonian_main, only: Set_Group_Comm
@@ -1828,6 +1848,9 @@ program lowrank_unit
    call Set_Group_Comm(MPI_COMM_WORLD)
 #endif
    call Fields_init(1.d0)
+   ! The host variants of the slot local_update (no Setup_accel here); Upgrade2 runs the variant standard
+   call Lowrank_declare_settings()
+   call Local_update_pick('standard')
    n_fail = 0
    ! Lowrank_init (delayed candidate, eligibility section) appends to the file info_path.
    inquire(file=info_path, exist=info_existed)

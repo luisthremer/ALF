@@ -45,15 +45,13 @@ Module Wrapgr_mod
 
   Use Hamiltonian_main, only: ham, Ndim, N_FL, N_FL_eff, Calc_Fl_map, Op_V, nsigma
   Use MyMats, only: Compare
-  Use Operator_mod, only: Op_Wrapup, Op_Wrapdo
   Use Control, only: Control_upgrade, Control_upgrade_eff, Control_MALA_sequential, &
        &             Control_MALA_Global_tau
   Use Random_Wrap, only: nranf, ranf_wrap, rang_wrap
   Use replay_mod, only: replay_mode, Replay_decision, REPLAY_MALA_SEQ, REPLAY_MALA_GTAU
-  Use accelerate_mod, only: Propagate_slice
+  Use accelerate_mod, only: Propagate_slice, Local_wrap, Local_flush, LOCAL_FLUSH_NOW, LOCAL_SLICE_BEGIN, &
+       &                    LOCAL_SLICE_END, LOCAL_SWEEP_END
   use upgrade_mod, only: Upgrade2
-  use lowrank_update_mod, only: Lowrank_eligible, Lowrank_flush, Lowrank_wrap_hook, Upgrade_lowrank, &
-       &                        Lowrank_tune_slice_begin, Lowrank_tune_slice_end
   use Langevin_HMC_mod, only: Calculate_Force
   Use Natural_Constants, only: Eps_small
 #ifdef ALF_GPU
@@ -114,14 +112,13 @@ Contains
 
     !Local 
     Integer :: nf, nf_eff, N_Type, NTAU1,n, m
-    Complex (Kind=Kind(0.d0)) :: Prev_Ratiotot, HS_Field, HS_New
+    Complex (Kind=Kind(0.d0)) :: Prev_Ratiotot, HS_Field(1), HS_New
     Complex (Kind=Kind(0.d0)) :: force_old, force_new, phase_st, nsigma_st
     Real    (Kind=Kind(0.d0)) :: T0_proposal,  T0_Proposal_ratio,  S0_ratio
     real    (kind=kind(0.d0)) :: force_0_old, force_0_new, weight, ranf_val
     real    (kind=kind(0.d0)) :: delta_t_running_old, Xmax, Delta_t_running_new
     Character (Len=64)        :: Mode
     Logical                   :: Acc, toggle1, L_MALA
-    Logical                   :: LR_n   ! vertex n handled by the delayed/submatrix scheme
 
 #ifdef ALF_GPU
     ! Device path (gpu_update_mod, also the global tau moves; sequential and global tau MALA run as host sweeps, gpu_host_sweep). G stays on the device: the sweep
@@ -142,19 +139,12 @@ Contains
     Call Propagate_slice(GR, Ndim, N_FL, 1, ntau1, +1)
     ! G is at m = 0; the sequential range starts at m = Nt_sequential_start - 1 (KNOWN_ISSUES.md, H5)
     if (Nt_sequential_end >= Nt_sequential_start) Call Wrapgr_PlaceGR(GR, 0, Nt_sequential_start-1, ntau1)
-    call Lowrank_tune_slice_begin()
+    call Local_flush(GR, Ndim, N_FL, 1, LOCAL_SLICE_BEGIN)
     Do n = Nt_sequential_start,Nt_sequential_end
+       ! A MALA vertex needs the explicit G (explicit_g of the slot: no pending update)
        L_MALA = Sequential_MALA .and. Op_V(n,1)%type == 3
-       LR_n = Lowrank_eligible(n) .and. .not. L_MALA
-       ! The standard and MALA updates below need the explicit G
-       if (.not. LR_n) call Lowrank_flush(GR)
-       Do nf_eff = 1, N_FL_eff
-          nf=Calc_Fl_map(nf_eff)
-          HS_Field =  nsigma%f(n,ntau1)
-          N_type = 1
-          Call Op_Wrapup(Gr(:,:,nf),Op_V(n,nf),HS_Field,Ndim,N_Type,ntau1)
-       enddo
-       if (LR_n) call Lowrank_wrap_hook(n, ntau1, HS_Field, 1, +1, GR)
+       HS_Field(1) =  nsigma%f(n,ntau1)
+       Call Local_wrap(GR, Ndim, N_FL, 1, n, ntau1, HS_Field, 1, +1, L_MALA)
        nf = 1
        T0_proposal       = 1.5D0
        T0_Proposal_ratio = 1.D0
@@ -162,11 +152,7 @@ Contains
           nsigma_st = nsigma%f(n,ntau1)
           phase_st = Phase
           Gr_st = Gr
-          N_type = 2
-          Do nf_eff = 1, N_FL_eff
-             nf=Calc_Fl_map(nf_eff)
-             Call Op_Wrapup(Gr_st(:,:,nf),Op_V(n,nf),HS_Field,Ndim,N_Type,ntau1)
-          enddo
+          Call Local_wrap(Gr_st, Ndim, N_FL, 1, n, ntau1, HS_Field, 2, +1, .true.)
           force_old = calculate_force(n,ntau1,Gr_st)
           Call ham%Ham_Langevin_HMC_S0_single( force_0_old,n, ntau1)
           call Control_MALA_sequential(force_old, force_0_old)
@@ -193,21 +179,12 @@ Contains
              mode = "Final"
           endif
           Prev_Ratiotot = cmplx(1.d0,0.d0,kind(0.d0))
-          if (LR_n) then
-             Call Upgrade_lowrank(GR,n,ntau1,PHASE,HS_new, S0_ratio,T0_Proposal_ratio, Acc)
-          else
-             Call Upgrade2(GR,n,ntau1,PHASE,HS_new, Prev_Ratiotot, S0_ratio,T0_Proposal_ratio, Acc, mode )
-          endif
+          Call Upgrade2(GR,n,ntau1,PHASE,HS_new, Prev_Ratiotot, S0_ratio,T0_Proposal_ratio, Acc, mode, L_MALA )
        else
           toggle1 = .false.
           Call Control_upgrade_eff(toggle1)
        Endif
-       do nf_eff = 1,N_FL_eff
-          nf=Calc_Fl_map(nf_eff)
-          N_type =  2
-          Call Op_Wrapup(Gr(:,:,nf),Op_V(n,nf),HS_Field,Ndim,N_Type,ntau1)
-       enddo
-       if (LR_n) call Lowrank_wrap_hook(n, ntau1, HS_Field, 2, +1, GR)
+       Call Local_wrap(GR, Ndim, N_FL, 1, n, ntau1, HS_Field, 2, +1, L_MALA)
 
        if (L_MALA) then
           phase = Phase * Prev_Ratiotot/sqrt(Prev_Ratiotot*conjg(Prev_Ratiotot))
@@ -242,8 +219,7 @@ Contains
        endif
     Enddo
     ! G is the full Green function for the Global_tau moves and on return
-    call Lowrank_flush(GR)
-    call Lowrank_tune_slice_end(.false.)
+    call Local_flush(GR, Ndim, N_FL, 1, LOCAL_SLICE_END)
 
     if (Nt_sequential_end >= Nt_sequential_start) then 
       m         = Nt_sequential_end
@@ -293,14 +269,13 @@ Contains
     
     ! Local
     Integer :: nf, nf_eff, N_Type, n, m, m1
-    Complex (Kind=Kind(0.d0)) :: Prev_Ratiotot, HS_Field, HS_New
+    Complex (Kind=Kind(0.d0)) :: Prev_Ratiotot, HS_Field(1), HS_New
     Complex (Kind=Kind(0.d0)) :: force_old, force_new, phase_st, nsigma_st
     Real    (Kind=Kind(0.d0)) :: T0_proposal,  T0_Proposal_ratio,  S0_ratio
     real    (kind=kind(0.d0)) :: force_0_old, force_0_new, weight, ranf_val
     real    (kind=kind(0.d0)) :: delta_t_running_old, Xmax, Delta_t_running_new
     Character (Len=64)        :: Mode
     Logical                   :: Acc, toggle1, L_MALA
-    Logical                   :: LR_n   ! vertex n handled by the delayed/submatrix scheme
 
 #ifdef ALF_GPU
     ! Device path (gpu_update_mod, also the global tau moves; sequential and global tau MALA run as host sweeps, gpu_host_sweep). G stays on the device: the sweep
@@ -335,25 +310,18 @@ Contains
     endif
     Call Wrapgr_PlaceGR(GR,m, m1, ntau)
 
-    call Lowrank_tune_slice_begin()
+    call Local_flush(GR, Ndim, N_FL, 1, LOCAL_SLICE_BEGIN)
     Do n =  Nt_sequential_end, Nt_sequential_start, -1
+       ! A MALA vertex needs the explicit G (explicit_g of the slot: no pending update)
        L_MALA = Sequential_MALA .and. Op_V(n,1)%type == 3
-       LR_n = Lowrank_eligible(n) .and. .not. L_MALA
-       ! The standard and MALA updates below need the explicit G
-       if (.not. LR_n) call Lowrank_flush(GR)
        if (L_MALA) then
+          call Local_flush(GR, Ndim, N_FL, 1, LOCAL_FLUSH_NOW)
           nsigma_st = nsigma%f(n,ntau)
           phase_st = phase
           force_old = calculate_force(n,ntau,Gr)
        endif
-       N_type = 2
-       nf = 1
-       HS_Field = nsigma%f(n,ntau) 
-       do nf_eff = 1,N_FL_eff
-          nf=Calc_Fl_map(nf_eff)
-          Call Op_Wrapdo( Gr(:,:,nf), Op_V(n,nf), HS_Field, Ndim, N_Type,ntau)
-       enddo
-       if (LR_n) call Lowrank_wrap_hook(n, ntau, HS_Field, 2, -1, GR)
+       HS_Field(1) = nsigma%f(n,ntau) 
+       Call Local_wrap(GR, Ndim, N_FL, 1, n, ntau, HS_Field, 2, -1, L_MALA)
        !Write(6,*) 'Upgrade : ', ntau,n 
        nf = 1
        T0_proposal       = 1.5D0
@@ -384,11 +352,7 @@ Contains
              Call Upgrade2(GR,n,ntau,PHASE,HS_new, Prev_Ratiotot, S0_ratio,T0_Proposal_ratio, Acc, mode )
              phase = Phase * Prev_Ratiotot/sqrt(Prev_Ratiotot*conjg(Prev_Ratiotot))
 
-             N_type = 2
-             do nf_eff = 1,N_FL_eff
-                nf=Calc_Fl_map(nf_eff)
-                Call Op_Wrapup(Gr(:,:,nf),Op_V(n,nf),HS_Field,Ndim,N_Type,ntau)
-             enddo
+             Call Local_wrap(GR, Ndim, N_FL, 1, n, ntau, HS_Field, 2, +1, .true.)
 
              Call ham%Ham_Langevin_HMC_S0_single( force_0_new,n,ntau)
              force_new = calculate_force(n,ntau,GR)
@@ -408,11 +372,7 @@ Contains
              if (replay_mode /= 0) call Replay_decision(REPLAY_MALA_SEQ, weight, ranf_val)
              if (weight > ranf_val) then
                 acc = .true.
-                N_type = 2
-                do nf_eff = 1,N_FL_eff
-                   nf=Calc_Fl_map(nf_eff)
-                   Call Op_Wrapdo( Gr(:,:,nf), Op_V(n,nf), HS_Field, Ndim, N_Type,ntau)
-                enddo
+                Call Local_wrap(GR, Ndim, N_FL, 1, n, ntau, HS_Field, 2, -1, .true.)
              else
                 acc = .false.
                 nsigma%f(n,ntau) = nsigma_st
@@ -425,11 +385,7 @@ Contains
 
           else
              mode = "Final"
-             if (LR_n) then
-                Call Upgrade_lowrank(GR,n,ntau,PHASE,HS_new, S0_ratio,T0_Proposal_ratio, Acc)
-             else
-                Call Upgrade2(GR,n,ntau,PHASE,HS_new, Prev_Ratiotot, S0_ratio,T0_Proposal_ratio, Acc, mode )
-             endif
+             Call Upgrade2(GR,n,ntau,PHASE,HS_new, Prev_Ratiotot, S0_ratio,T0_Proposal_ratio, Acc, mode, .false. )
           endif
        else
           toggle1 = .false.
@@ -438,19 +394,16 @@ Contains
      
        !Call Upgrade(GR,n,ntau,PHASE,Op_V(n,1)%N_non_zero) 
        ! The spin has changed after the upgrade!
-       nf = 1
-       HS_Field = nsigma%f(n,ntau)  
-       N_type = 1
-       do nf_eff = 1,N_FL_eff
-          nf=Calc_Fl_map(nf_eff)
-          Call Op_Wrapdo( Gr(:,:,nf), Op_V(n,nf), HS_Field, Ndim, N_Type, ntau )
-       enddo
-       if (LR_n) call Lowrank_wrap_hook(n, ntau, HS_Field, 1, -1, GR)
+       HS_Field(1) = nsigma%f(n,ntau)
+       Call Local_wrap(GR, Ndim, N_FL, 1, n, ntau, HS_Field, 1, -1, L_MALA)
     enddo
-    ! G is the full Green function before the hopping propagation and on return
-    call Lowrank_flush(GR)
+    ! G is the full Green function before the hopping propagation and on return.
     ! NTAU = 1 ends a sweep (up sweep NTAU = 0..Ltrot-1, down sweep Ltrot..1)
-    call Lowrank_tune_slice_end(NTAU == 1)
+    if (NTAU == 1) then
+       call Local_flush(GR, Ndim, N_FL, 1, LOCAL_SWEEP_END)
+    else
+       call Local_flush(GR, Ndim, N_FL, 1, LOCAL_SLICE_END)
+    endif
     ! G is at m = Nt_sequential_start - 1; the hopping propagation needs m = 0 (KNOWN_ISSUES.md, H5)
     if (Nt_sequential_end >= Nt_sequential_start) Call Wrapgr_PlaceGR(GR, Nt_sequential_start-1, 0, ntau)
     Call Propagate_slice(GR, Ndim, N_FL, 1, ntau, -1)    ! the hopping through the slot (a walker group of one)
@@ -483,44 +436,24 @@ Contains
     Integer, INTENT(IN) :: m,m1, ntau
 
     !Local 
-    Integer :: n, nf, nf_eff, N_Type 
-    Complex (Kind=Kind(0.d0)) :: HS_Field
+    Integer :: n
+    Complex (Kind=Kind(0.d0)) :: HS_Field(1)
 
     If (m == m1)  then 
        return
     elseif  ( m1 > m  ) then
        !Write(6,*) "Wrapup from ",  m + 1, "to",  m1, " on tau=",  ntau
        Do n = m+1,m1
-          Do nf_eff = 1, N_FL_eff
-             nf=Calc_Fl_map(nf_eff)
-             HS_Field = nsigma%f(n,ntau)
-             N_type = 1
-             Call Op_Wrapup(Gr(:,:,nf),Op_V(n,nf),HS_Field,Ndim,N_Type,ntau)
-          enddo
-          do nf_eff = 1,N_FL_eff
-             nf=Calc_Fl_map(nf_eff)
-             N_type =  2
-             Call Op_Wrapup(Gr(:,:,nf),Op_V(n,nf),HS_Field,Ndim,N_Type,ntau)
-          enddo
+          HS_Field(1) = nsigma%f(n,ntau)
+          Call Local_wrap(GR, Ndim, N_FL, 1, n, ntau, HS_Field, 1, +1, .true.)
+          Call Local_wrap(GR, Ndim, N_FL, 1, n, ntau, HS_Field, 2, +1, .true.)
        Enddo
     elseif  (m1 < m ) then
        !Write(6,*) "Wrapdo from ",  m, "to",  m1 + 1 
        Do n =  m, m1+1 ,-1 
-          N_type = 2
-          nf = 1
-          HS_Field = nsigma%f(n,ntau)
-          do nf_eff = 1,N_FL_eff
-             nf=Calc_Fl_map(nf_eff)
-             Call Op_Wrapdo( Gr(:,:,nf), Op_V(n,nf), HS_Field, Ndim, N_Type,ntau)
-          enddo
-          !Write(6,*) 'Upgrade : ', ntau,n 
-          nf = 1
-          HS_Field= nsigma%f(n,ntau)
-          N_type = 1
-          do nf_eff = 1,N_FL_eff
-             nf=Calc_Fl_map(nf_eff)
-             Call Op_Wrapdo( Gr(:,:,nf), Op_V(n,nf), HS_Field, Ndim, N_Type, ntau )
-          enddo
+          HS_Field(1) = nsigma%f(n,ntau)
+          Call Local_wrap(GR, Ndim, N_FL, 1, n, ntau, HS_Field, 2, -1, .true.)
+          Call Local_wrap(GR, Ndim, N_FL, 1, n, ntau, HS_Field, 1, -1, .true.)
        enddo
     endif
     
@@ -570,7 +503,7 @@ Contains
     ! Space for local variables
     Integer                   :: n, Flip_length, nf, nf_eff, N_Type, ng_c, Flip_count
     Real    (Kind=Kind(0.d0)) :: T0_Proposal_ratio, S0_ratio
-    COMPLEX (Kind=Kind(0.d0)) :: Prev_Ratiotot, HS_Field, HS_New 
+    COMPLEX (Kind=Kind(0.d0)) :: Prev_Ratiotot, HS_Field(1), HS_New 
     Logical                   :: Acc
     Character (Len=64)        :: Mode
     Integer,      allocatable :: Flip_list(:)
@@ -599,23 +532,15 @@ Contains
              Call Wrapgr_PlaceGR(GR,m, n-1, ntau)
              !Write(6,*)  "Back from PlaceGR",  m, n-1,ntau
              If ( Flip_count == 1 .and. Flip_length > 1 ) GR_st = Gr
-             Do nf_eff = 1, N_FL_eff
-                nf=Calc_Fl_map(nf_eff)
-                HS_Field = nsigma%f(n,ntau)
-                N_type = 1
-                Call Op_Wrapup(Gr(:,:,nf),Op_V(n,nf),HS_Field,Ndim,N_Type,ntau)
-             enddo
+             HS_Field(1) = nsigma%f(n,ntau)
+             Call Local_wrap(GR, Ndim, N_FL, 1, n, ntau, HS_Field, 1, +1, .true.)
              nf = 1
              If (Flip_count <  Flip_length)  then 
                 mode = "Intermediate"
                 HS_new = Flip_value(Flip_count)
                 Call Upgrade2(GR,n,ntau,PHASE, HS_new , &
                      &        Prev_Ratiotot, S0_ratio, T0_Proposal_ratio, Acc, mode ) 
-                do nf_eff = 1,N_FL_eff
-                   nf=Calc_Fl_map(nf_eff)
-                   N_type =  2
-                   Call Op_Wrapup(Gr(:,:,nf),Op_V(n,nf),HS_Field,Ndim,N_Type,ntau)
-                enddo
+                Call Local_wrap(GR, Ndim, N_FL, 1, n, ntau, HS_Field, 2, +1, .true.)
              else
                 !Write(6,*)  "Call Up mode final", n,ntau
                 mode = "Final"
@@ -624,11 +549,7 @@ Contains
                      &        Prev_Ratiotot, S0_ratio, T0_Proposal_ratio, Acc, mode ) 
                 !Write(6,*)  "Back from up mode final", n,ntau
                 !Write(6,*)  "Acceptance", Acc
-                do nf_eff = 1,N_FL_eff
-                   nf=Calc_Fl_map(nf_eff)
-                   N_type =  2
-                   Call Op_Wrapup(Gr(:,:,nf),Op_V(n,nf),HS_Field,Ndim,N_Type,ntau)
-                enddo
+                Call Local_wrap(GR, Ndim, N_FL, 1, n, ntau, HS_Field, 2, +1, .true.)
              endif
              m = n
           enddo
@@ -693,7 +614,7 @@ Contains
     ! Space for local variables
     Integer                   :: n, Flip_length, nf, nf_eff, N_Type, ng_c, Flip_count
     Real    (Kind=Kind(0.d0)) :: T0_Proposal_ratio, S0_ratio, force_0
-    COMPLEX (Kind=Kind(0.d0)) :: Prev_Ratiotot, HS_Field, HS_New, Phase_st
+    COMPLEX (Kind=Kind(0.d0)) :: Prev_Ratiotot, HS_Field(1), HS_New, Phase_st
     Logical                   :: Acc
     Character (Len=64)        :: Mode
     Integer,      allocatable :: Flip_list(:)
@@ -753,23 +674,15 @@ Contains
           !Write(6,*)  "PlaceGR",  m, n-1,ntau
           Call Wrapgr_PlaceGR(GR,m, n-1, ntau)
           !Write(6,*)  "Back from PlaceGR",  m, n-1,ntau
-          Do nf_eff = 1, N_FL_eff
-             nf=Calc_Fl_map(nf_eff)
-             HS_Field = nsigma%f(n,ntau)
-             N_type = 1
-             Call Op_Wrapup(Gr(:,:,nf),Op_V(n,nf),HS_Field,Ndim,N_Type,ntau)
-          enddo
+          HS_Field(1) = nsigma%f(n,ntau)
+          Call Local_wrap(GR, Ndim, N_FL, 1, n, ntau, HS_Field, 1, +1, .true.)
           nf = 1
           mode = "Intermediate"
           HS_new = Flip_value(Flip_count)
           S0_ratio = S0_ratio * ham%S0(n,ntau,hs_new)
           Call Upgrade2(GR,n,ntau,PHASE, HS_new , &
                 &        Prev_Ratiotot, S0_ratio, T0_Proposal_ratio, Acc, mode )
-          do nf_eff = 1,N_FL_eff
-             nf=Calc_Fl_map(nf_eff)
-             N_type =  2
-             Call Op_Wrapup(Gr(:,:,nf),Op_V(n,nf),HS_Field,Ndim,N_Type,ntau)
-           enddo
+          Call Local_wrap(GR, Ndim, N_FL, 1, n, ntau, HS_Field, 2, +1, .true.)
            m = n
         enddo
         phase = Phase * Prev_Ratiotot/sqrt(Prev_Ratiotot*conjg(Prev_Ratiotot))
