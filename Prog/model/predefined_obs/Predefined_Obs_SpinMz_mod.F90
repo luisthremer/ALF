@@ -42,10 +42,9 @@
 
     Module Predefined_Obs_SpinMz
 
-      use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
       Use Observables, only: Obser_Latt
       Use Lattices_v3, only: Lattice, Unit_cell
-      use iso_fortran_env, only: error_unit
+      Use Predefined_Obs_common, only: Obs_check_list, Obs_check_file, Obs_file_error, Obs_count_sign
 
       Implicit none
 
@@ -74,52 +73,40 @@
         Integer :: N_FL, I, I1, J, J1, no_I, no_J, imj
         Complex (Kind=Kind(0.d0)) :: ZXY, ZZ
 
-        If ( Size(List,1) .ne. Size(GR,1) .or. Size(List,2) .ne. 2 )   then
-           Write(error_unit,*) 'List in Predefined_Obs_eq_SpinMz_measure  has  wrong  dim.'
-           CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
-        endif
-
-        
+        Call Obs_check_list( 'Predefined_Obs_eq_SpinMz_measure', List, Size(GR,1) )
+        ! Only an error if none of the three names fits (as before this ticket).
         If ( ObsZ%File_Latt .ne. "SpinZ" .and. ObsXY%File_Latt .ne. "SpinXY" .and.  &
            & ObsXYZ%File_Latt .ne. "SpinT"  )   then
-           Write(error_unit,*) 'Predefined_Obs_eq_SpinMz_measure: Wrong filename'
-           CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+           Call Obs_file_error( 'Predefined_Obs_eq_SpinMz_measure' )
         endif
-        ! Count and average sign
-        ObsZ%N          = ObsZ%N + 1
-        ObsZ%Ave_sign   = ObsZ%Ave_sign + real(ZS,kind(0.d0))
-        ObsXY%N         = ObsXY%N + 1
-        ObsXY%Ave_sign  = ObsXY%Ave_sign + real(ZS,kind(0.d0))
-        ObsXYZ%N        = ObsXYZ%N + 1
-        ObsXYZ%Ave_sign = ObsXYZ%Ave_sign + real(ZS,kind(0.d0))
+        Call Obs_count_sign( ObsZ, ZS )
+        Call Obs_count_sign( ObsXY, ZS )
+        Call Obs_count_sign( ObsXYZ, ZS )
 
-
-        ! Measure
         N_FL = Size(GR,3)
         If (N_FL == 2 .and. N_SUN == 1 ) Then
-           Do I1 = 1,Size(List,1) 
+           Do I1 = 1,Size(List,1)
               I    = List(I1,1)
-              If (I  > 0 )  then 
-                 no_I = List(I1,2)
-                 Do J1 = 1,Size(List,1) 
-                    J    = List(J1,1)
-                    If (J > 0 )  then 
-                       no_J = List(J1,2)
-                       imj  = latt%imj(I,J)
-                       ZXY  = GRC(I1,J1,1) * GR(I1,J1,2) +  GRC(I1,J1,2) * GR(I1,J1,1)
-                       ZZ   = GRC(I1,J1,1) * GR(I1,J1,1) +  GRC(I1,J1,2) * GR(I1,J1,2)    + &
-                            (GRC(I1,I1,2) - GRC(I1,I1,1))*(GRC(J1,J1,2) - GRC(J1,J1,1))
-                       
-                       ObsZ  %Obs_Latt(imj,1,no_I,no_J) =  ObsZ  %Obs_Latt(imj,1,no_I,no_J) +  ZZ  *ZP*ZS
-                       ObsXY %Obs_Latt(imj,1,no_I,no_J) =  ObsXY %Obs_Latt(imj,1,no_I,no_J) +  ZXY *ZP*ZS
-                       ObsXYZ%Obs_Latt(imj,1,no_I,no_J) =  ObsXYZ%Obs_Latt(imj,1,no_I,no_J) + (2.d0*ZXY + ZZ)*ZP*ZS/3.d0
-                    endif
-                 enddo
-                 ObsZ  %Obs_Latt0(no_I) =  ObsZ  %Obs_Latt0(no_I) +   (GRC(I1,I1,2) - GRC(I1,I1,1)) * ZP*ZS
-                 ObsXYZ%Obs_Latt0(no_I) =  ObsXYZ%Obs_Latt0(no_I) +   (GRC(I1,I1,2) - GRC(I1,I1,1)) * ZP*ZS/sqrt(3.d0)
-              endif
+              If ( I <= 0 ) cycle
+              no_I = List(I1,2)
+              Do J1 = 1,Size(List,1)
+                 J    = List(J1,1)
+                 If ( J <= 0 ) cycle
+                 no_J = List(J1,2)
+                 imj  = latt%imj(I,J)
+                 ZXY  = GRC(I1,J1,1) * GR(I1,J1,2) +  GRC(I1,J1,2) * GR(I1,J1,1)
+                 ZZ   = GRC(I1,J1,1) * GR(I1,J1,1) +  GRC(I1,J1,2) * GR(I1,J1,2)    + &
+                      (GRC(I1,I1,2) - GRC(I1,I1,1))*(GRC(J1,J1,2) - GRC(J1,J1,1))
+
+                 ObsZ  %Obs_Latt(imj,1,no_I,no_J) =  ObsZ  %Obs_Latt(imj,1,no_I,no_J) +  ZZ  *ZP*ZS
+                 ObsXY %Obs_Latt(imj,1,no_I,no_J) =  ObsXY %Obs_Latt(imj,1,no_I,no_J) +  ZXY *ZP*ZS
+                 ObsXYZ%Obs_Latt(imj,1,no_I,no_J) =  ObsXYZ%Obs_Latt(imj,1,no_I,no_J) + (2.d0*ZXY + ZZ)*ZP*ZS/3.d0
+              enddo
+              ObsZ  %Obs_Latt0(no_I) =  ObsZ  %Obs_Latt0(no_I) +   (GRC(I1,I1,2) - GRC(I1,I1,1)) * ZP*ZS
+              ObsXYZ%Obs_Latt0(no_I) =  ObsXYZ%Obs_Latt0(no_I) +   (GRC(I1,I1,2) - GRC(I1,I1,1)) * ZP*ZS/sqrt(3.d0)
            enddo
         endif
+
       End Subroutine Predefined_Obs_eq_SpinMz_measure
 
 
@@ -147,50 +134,35 @@
         Integer :: N_FL, I, I1, J, J1, no_I, no_J, imj
         Complex (Kind=Kind(0.d0)) :: ZZ, ZXY
 
-        If ( Size(List,1) .ne. Size(GT0,1) .or. Size(List,2) .ne. 2 )   then
-           Write(error_unit,*) 'List in Predefined_Obs_tau_SpinMz_measure has  wrong  dim.'
-           CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
-        endif
-
-
-        ! Count and average sign
+        Call Obs_check_list( 'Predefined_Obs_tau_SpinMz_measure', List, Size(GT0,1) )
+        ! Only an error if none of the three names fits (as before this ticket).
         If ( ObsZ%File_Latt .ne. "SpinZ" .and. ObsXY%File_Latt .ne. "SpinXY" .and.  &
            & ObsXYZ%File_Latt .ne. "SpinT"  )   then
-           Write(error_unit,*) 'Predefined_Obs_tau_SpinMz_measure: Wrong filename'
-           CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+           Call Obs_file_error( 'Predefined_Obs_tau_SpinMz_measure' )
         endif
-        If (NT == 0 ) then
-           ! Count and average sign
-           ObsZ%N          = ObsZ%N + 1
-           ObsZ%Ave_sign   = ObsZ%Ave_sign + real(ZS,kind(0.d0))
-           ObsXY%N         = ObsXY%N + 1
-           ObsXY%Ave_sign  = ObsXY%Ave_sign + real(ZS,kind(0.d0))
-           ObsXYZ%N        = ObsXYZ%N + 1
-           ObsXYZ%Ave_sign = ObsXYZ%Ave_sign + real(ZS,kind(0.d0))
-        endif
+        Call Obs_count_sign( ObsZ, ZS, NT )
+        Call Obs_count_sign( ObsXY, ZS, NT )
+        Call Obs_count_sign( ObsXYZ, ZS, NT )
 
-        ! Measure
         N_FL = Size(GT0,3)
         Do I1 = 1,Size(List,1)
            I    = List(I1,1)
-           If  (I > 0 ) then
-              no_I = List(I1,2)
-              Do J1 = 1,Size(List,1)
-                 J    = List(J1,1)
-                 if (J > 0 ) then 
-                    no_J = List(J1,2)
-                    imj  = latt%imj(I,J)
-                    ZZ   =      (GTT(I1,I1,1) -  GTT(I1,I1,2) ) * ( G00(J1,J1,1)  -  G00(J1,J1,2) )   &
-                         &    -  G0T(J1,I1,1) * GT0(I1,J1,1)  -  G0T(J1,I1,2) * GT0(I1,J1,2) 
-                    ZXY  =    -  G0T(J1,I1,1) * GT0(I1,J1,2)  -  G0T(J1,I1,2) * GT0(I1,J1,1) 
-                    ObsZ  %Obs_Latt(imj,NT+1,no_I,no_J) =  ObsZ %Obs_Latt(imj,NT+1,no_I,no_J)  +  ZZ*ZP*ZS
-                    ObsXY %Obs_Latt(imj,NT+1,no_I,no_J) =  ObsXY%Obs_Latt(imj,NT+1,no_I,no_J)  +  ZXY*ZP*ZS
-                    ObsXYZ%Obs_Latt(imj,NT+1,no_I,no_J) =  ObsXYZ%Obs_Latt(imj,NT+1,no_I,no_J) + (2.d0*ZXY + ZZ)*ZP*ZS/3.d0
-                 endif
-              enddo
-              ObsZ  %Obs_Latt0(no_I) =  ObsZ  %Obs_Latt0(no_I) +   (GTT(I1,I1,2) - GTT(I1,I1,1)) * ZP*ZS
-              ObsXYZ%Obs_Latt0(no_I) =  ObsXYZ%Obs_Latt0(no_I) +   (GTT(I1,I1,2) - GTT(I1,I1,1)) * ZP*ZS/sqrt(3.d0)
-           endif
+           If ( I <= 0 ) cycle
+           no_I = List(I1,2)
+           Do J1 = 1,Size(List,1)
+              J    = List(J1,1)
+              If ( J <= 0 ) cycle
+              no_J = List(J1,2)
+              imj  = latt%imj(I,J)
+              ZZ   =      (GTT(I1,I1,1) -  GTT(I1,I1,2) ) * ( G00(J1,J1,1)  -  G00(J1,J1,2) )   &
+                   &    -  G0T(J1,I1,1) * GT0(I1,J1,1)  -  G0T(J1,I1,2) * GT0(I1,J1,2) 
+              ZXY  =    -  G0T(J1,I1,1) * GT0(I1,J1,2)  -  G0T(J1,I1,2) * GT0(I1,J1,1) 
+              ObsZ  %Obs_Latt(imj,NT+1,no_I,no_J) =  ObsZ %Obs_Latt(imj,NT+1,no_I,no_J)  +  ZZ*ZP*ZS
+              ObsXY %Obs_Latt(imj,NT+1,no_I,no_J) =  ObsXY%Obs_Latt(imj,NT+1,no_I,no_J)  +  ZXY*ZP*ZS
+              ObsXYZ%Obs_Latt(imj,NT+1,no_I,no_J) =  ObsXYZ%Obs_Latt(imj,NT+1,no_I,no_J) + (2.d0*ZXY + ZZ)*ZP*ZS/3.d0
+           enddo
+           ObsZ  %Obs_Latt0(no_I) =  ObsZ  %Obs_Latt0(no_I) +   (GTT(I1,I1,2) - GTT(I1,I1,1)) * ZP*ZS
+           ObsXYZ%Obs_Latt0(no_I) =  ObsXYZ%Obs_Latt0(no_I) +   (GTT(I1,I1,2) - GTT(I1,I1,1)) * ZP*ZS/sqrt(3.d0)
         enddo
 
       end Subroutine Predefined_Obs_tau_SpinMz_measure

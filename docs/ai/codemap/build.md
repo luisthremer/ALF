@@ -132,7 +132,7 @@ OMP_NUM_THREADS=1 ctest --test-dir testsuite/tests -R exact --output-on-failure
   - 39-comm-mod (comm_mod rank/size/reduce/bcast); 40-walker (qmc_walker_mod layout/alloc/dealloc,
     skipped in TEMPERING builds). MPI builds run 36–40 via `mpiexec -n 1`.
   - Files 1–4, 6–8 exist but are commented out in CMake; `16-UDV/`, `18-UDV/` are old standalone Makefile tests.
-- `Analysis.tests/1-maxent-kernel-overflow` (links `Analysis/maxent_wrapper_mod.o`).
+- `Analysis.tests/1-maxent-kernel-overflow` (links `Analysis/maxent_wrapper_mod.o`; the source is `Analysis/maxent/maxent_wrapper_mod.F90`, objects and binaries stay flat in `Analysis/`).
 - `MALA.tests/`: `mala-measurement-cache` (Fortran, links all Prog objects except main.o via `Prog/.deps.mk`),
   `mala-measurements`, `mala-restart` (`integration.py` runs ALF.out on a 4-site Hubbard chain). Label MALA.
 - `Exact.tests/` (T15, label `exact`, references from exact calculations, each test with a negative control): `u0_free_fermions.py`
