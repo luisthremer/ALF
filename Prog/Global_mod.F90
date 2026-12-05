@@ -55,6 +55,7 @@ Module Global_mod
       Use Observables, only: Obser_Vec, Obser_Vec_make, Obser_Vec_Init, Print_bin_Vec
       Use Fields_mod, only: Fields
       Use Random_Wrap, only: ranf_wrap
+      Use replay_mod, only: replay_mode, Replay_decision, REPLAY_TEMPER, REPLAY_GLOBAL
       use iso_fortran_env, only: output_unit, error_unit, int64
 
       Implicit none
@@ -128,7 +129,7 @@ Module Global_mod
         !>  Local variables.
         Integer :: NST, NSTM, NF, nf_eff, NT, NT1, NVAR,N, N1,N2, I, NC, n_step,  N_count
         Type    (Fields)           :: nsigma_old
-        Real    (Kind=Kind(0.d0)) :: log_T0_Proposal_ratio, Weight, delta_S0_log
+        Real    (Kind=Kind(0.d0)) :: log_T0_Proposal_ratio, Weight, delta_S0_log, ranf_val
         Complex (Kind=Kind(0.d0)) :: Z, Ratiotot, Phase_old, Phase_new
         Real    (Kind=Kind(0.d0)), allocatable :: Det_vec_old(:,:), Det_vec_new(:,:)
         Complex (Kind=Kind(0.d0)), allocatable :: Phase_Det_new(:), Phase_Det_old(:)
@@ -282,7 +283,9 @@ Module Global_mod
                  !Weight = abs(Ratiotot_p*Ratiotot)
                  Weight= abs(Ratio(1) * Ratio_p(1) * exp( Ratio_p(2) + Ratio(2)  ) )
                  TOGGLE = .false.
-                 if ( Weight > ranf_wrap() )  Toggle =.true.
+                 ranf_val = ranf_wrap()
+                 if (replay_mode /= 0) call Replay_decision(REPLAY_TEMPER, Weight, ranf_val)
+                 if ( Weight > ranf_val )  Toggle =.true.
                  If (L_Test) Write(6,*) 'Master : ', List_Partner(I), I, Weight, Toggle
               endif
            enddo
@@ -475,7 +478,7 @@ Module Global_mod
 
         !  Local variables.
         Integer :: NST, NSTM, NF, NT, NT1, NVAR,N, N1,N2, I, NC, nf_eff
-        Real    (Kind=Kind(0.d0)) :: log_T0_Proposal_ratio, Weight
+        Real    (Kind=Kind(0.d0)) :: log_T0_Proposal_ratio, Weight, ranf_val
         Complex (Kind=Kind(0.d0)) :: Z, Ratiotot, Phase_old, Phase_new
         Complex (Kind=Kind(0.d0)), allocatable :: Det_vec_test(:,:), Phase_Det_new(:), Phase_Det_old(:)
         Real    (Kind=Kind(0.d0)), allocatable :: Det_vec_old(:,:), Det_vec_new(:,:)
@@ -586,7 +589,9 @@ Module Global_mod
 
 
               TOGGLE = .false.
-              if ( Weight > ranf_wrap() )  Then
+              ranf_val = ranf_wrap()
+              if (replay_mode /= 0) call Replay_decision(REPLAY_GLOBAL, Weight, ranf_val)
+              if ( Weight > ranf_val )  Then
                  TOGGLE = .true.
                  Phase_old     = Phase_new
                  Phase_det_old = Phase_det_new
