@@ -25,11 +25,14 @@ node, whole nodes only). Other machines are listed for the record and cost nothi
 | 2026-12-05 | (no Slurm, nohup) | A30 (`ssh nividia`) | 0.13 (7.7 min) | - | #21 at 57c141d8 vs 121a958d (GPU=nvidia cc80, DEBUG builds): 59-device-memory PASSED on the device, 55-cuda-linalg and 56-cuda-order pass in both builds; replay of the reference PASSED, of the new build 23 of 24 (stale-field stopped with G difference 78, counted as FAILED by that harness); byte comparison: 0 files differ |
 | 2026-12-05 | (no Slurm, nohup) | A30 (`ssh nividia`) | 0.06 (about 3.5 min) | - | #21, 4aca26c9 harness and CUDA record on the 57c141d8 build: replay 24 of 24 OK, stale-field rejected (run stopped), bytes per sweep equal to the record in all 18 cases |
 | 2026-12-05 | (no Slurm, nohup) | MI210 (`ssh amd`) | 0.01 | - | #21 at 57c141d8 (AMDGPU noMPI GPU=amd): lib, program and Analysis build; 59-device-memory built by hand (no DEBUG) PASSED on the device. Compile only for the replay |
+| 2026-12-05 | 572362 | SuperMUC-NG Ph2, partition test, 1 node (one tile used) | 0.12 (about 7 min) | 0.49 | #21 at be52d8b1 (after merging integrate a282e141, #27), DEBUG build: 59-device-memory PASSED on the tile; replay 24 of 24 OK, stale-field rejected (run stopped, G difference 565), bytes per sweep equal to the ONEMKL record in all 18 cases. No reference run (the byte comparison of the pure move was done in 572343) |
+| 2026-12-05 | (no Slurm, nohup) | A30 (`ssh nividia`) | 0.13 (7.7 min) | - | #21 at be52d8b1 vs integrate a282e141, DEBUG builds: 59-device-memory PASSED, 55/56 pass in both; replay of both PASSED (new 24 cases, stale-field rejected, CUDA record matched in 18 cases); byte comparison: 0 files differ |
+| 2026-12-05 | (no Slurm, nohup) | MI210 (`ssh amd`) | 0.01 | - | #21 at be52d8b1 (AMDGPU noMPI GPU=amd): lib, program and Analysis build |
 
-SuperMUC total so far: 5.80 GPU-h of 1000 (0.51 + 0.95 + 0.07 + 0.97 + 0.98 + 0.97 + 0.01 + 0.94 + 0.40). The build ran on the login node (no allocation). Elapsed time of 572149 is
+SuperMUC total so far: 6.29 GPU-h of 1000 (0.51 + 0.95 + 0.07 + 0.97 + 0.98 + 0.97 + 0.01 + 0.94 + 0.40 + 0.49). The build ran on the login node (no allocation). Elapsed time of 572149 is
 start 18:09:16 to the last write of its output file 18:16:57 (sacct database unreachable at the time).
 The sacct database was unreachable for 572162, 572167, 572171 and 572218 as well: start is the first file the job wrote, end the last
 write of its output file. For 572269 (sacct unreachable too) start is the start time squeue showed (21:17:29), end the last
 write of its output file (21:32:06).
-For 572343 and 572356 (sacct unreachable) the time is from the first file the job wrote to the last write of its output
-file (22:15:30 to 22:29:36; about 22:31 to 22:37:06).
+For 572343, 572356 and 572362 (sacct unreachable) the time is from the first file the job wrote to the last write of its output
+file (22:15:30 to 22:29:36; about 22:31 to 22:37:06; about 22:41 to 22:48:15).
