@@ -4,3 +4,5 @@ enable_testing()   # without it the tests below are not registered (KNOWN_ISSUES
 add_test(NAME gen-deps-subfolders COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gen_deps_subfolders.py)
 # The main program holds the run, its set-up and clean-up are in qmc_init_mod (ticket luisthremer/ALF#9)
 add_test(NAME main-calls-only COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/main_calls_only.py)
+# Library dependency direction: common <- linalg <- accelerate (ticket luisthremer/ALF#6)
+add_test(NAME library-layers COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/library_layers_test.py)

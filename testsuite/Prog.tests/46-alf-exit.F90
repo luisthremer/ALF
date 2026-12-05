@@ -1,4 +1,4 @@
-! alf_exit (Libraries/Modules/runtime_error_mod.F90): the process exit status equals the argument for
+! alf_exit (Libraries/common/runtime_error_mod.F90): the process exit status equals the argument for
 ! 0 and 2, and is 1 for any other value. The code is passed as the first command-line argument; the
 ! exit status is checked by expect_exit.cmake (ctest tests 46-alf-exit-<code>).
 Program alf_exit_test
