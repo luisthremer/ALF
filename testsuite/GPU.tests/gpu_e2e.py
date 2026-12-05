@@ -214,7 +214,8 @@ ACCEL_ENV = {"ALF_GPU_DISABLE": ("gpu_disable", {"1": ".true."}, False), "ALF_GP
 DEBUG_BUILD = False
 DEBUG_ENV = {"ALF_REPLAY": "replay", "ALF_CGR_FAULT": "cgr_fault", "ALF_GPU_SELFTEST": "gpu_selftest", "ALF_GPU_FAULT": "gpu_fault",
              "ALF_GPU_FAULT_STAB": "gpu_fault_stab", "ALF_GPU_FAULT_TAU": "gpu_fault_tau", "ALF_GPU_NOUPDATE": "gpu_noupdate",
-             "ALF_GPU_NOOBS": "gpu_noobs", "ALF_GPU_VXB_DBG": "gpu_vxb_dbg", "ALF_GPU_UPROF": "gpu_uprof"}
+             "ALF_GPU_NOOBS": "gpu_noobs", "ALF_GPU_VXB_DBG": "gpu_vxb_dbg", "ALF_GPU_UPROF": "gpu_uprof",
+             "ALF_SYNC_SKIP": "sync_skip"}
 
 
 def needs_debug(env):

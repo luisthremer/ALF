@@ -16,12 +16,16 @@ other output file equal to the GPU tolerance rule (gpu_e2e.tolerance_rule, docs/
 the backend would have taken otherwise ("flips") and the largest scaled difference of its weights.
 Expectations: ok (GPU path ACTIVE), refused (GPU path INACTIVE by design: the replay must be byte-identical), fault (an injected
 device fault: the rule must reject it), abort (the replay run must stop: decisions out of sync), invert (every recorded decision
-inverted and replayed on the host: the run must take them, acceptance(record) + acceptance(inverted) = 1).
+inverted and replayed on the host: the run must take them, acceptance(record) + acceptance(inverted) = 1), stale (the debug switch
+sync_skip skips the copy of one synchronisation point (ticket #21): on a device the stale device copy must be rejected by the rule;
+on the host backend host and device copy are the same memory and the run must stay inside the rule).
+Copies (ticket #21): every "ok" case compares the bytes per sweep of the replay run (GPU INFO box "host/device copies") with the
+record BYTES_RECORD for its backend: more bytes fail, fewer are reported (update the record: --update-bytes writes it).
 The switch is `replay` of the debug namelist (ticket #17; the cases below still name it ALF_REPLAY, gpu_e2e.run writes it to
 the debug file): needs a debug build (--debug-build); the harness stops without one.
 Usage: gpu_replay.py --exe ALF.out --start Scripts_and_Parameters_files/Start --work DIR [--mpiexec "mpirun -np 1"] [--groups N]
        [--only REGEX]"""
-import argparse, filecmp, glob, os, re, shutil, sys
+import argparse, filecmp, glob, json, os, re, shutil, sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gpu_e2e as e2e   # prepare, run, numdiff, compare, green_precision, null_edits, null_level, tolerance_rule
@@ -41,11 +45,14 @@ LANG = {"Continuous": ".T.", "Langevin": ".T.", "Sequential": ".F.", "Delta_t_La
 HMC = {"Continuous": ".T.", "HMC": ".T.", "Sequential": ".F.", "Mz": ".F.", "Leapfrog_steps": "2", "Ltau": "0"}
 LRC = {"ham_name": '"LRC"', "Model": '"LRC"', "Langevin": ".T.", "Delta_t_Langevin_HMC": "0.05d0", "Ltau": "0"}
 FAULT = {"ALF_GPU_DEBUG": "1", "ALF_GPU_FAULT": "upd"}
+STALE = {"ALF_SYNC_SKIP": "field, after an accepted update"}   # the device copy of the field misses every accepted flip
+BYTES_RECORD = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sync_bytes.json")
 # label, parameter edits, env of the replay run, expectation
 CASES = [
     ("mz-standard", {}, {}, "ok"),
     ("fault-upd", {}, FAULT, "fault"),                     # negative control: wrong device update
     ("abort-short", {}, {}, "abort"),                      # negative control: record file cut in half
+    ("stale-field", {}, STALE, "stale"),                   # negative control: one synchronisation point skipped (G14, #21)
     ("invert-mz", {}, {}, "invert"),                       # the decisions are really forced
     ("su2-standard", {"Mz": ".F."}, {}, "ok"),
     ("mz-delayed-N4", DLY, {}, "ok"),
@@ -126,7 +133,36 @@ def acceptance(d):
     return float(m.group(1).replace("D", "E")) if m else None
 
 
-def run_case(a, label, edits, env, expect, groups):
+def sync_bytes(d):
+    """(backend, bytes per sweep, copies skipped by sync_skip) from the info file of run directory d (None if absent)"""
+    info = open(os.path.join(d, "info"), errors="replace").read()
+    b = re.search(r"GPU build: backend (\w+)", info)
+    m = re.search(r"^\s*Bytes per sweep\s*:\s*(\d+)", info, re.M)
+    k = re.search(r"^\s*DEBUG sync_skip\s*:.*?(\d+) copies skipped", info, re.M)
+    return (b.group(1) if b else None, int(m.group(1)) if m else None, int(k.group(1)) if k else 0)
+
+
+def bytes_check(label, d, record, update):
+    """compares the bytes per sweep of run directory d with record[backend][label]; [] or the failure"""
+    backend, n, _ = sync_bytes(d)
+    if n is None:
+        return ["no 'Bytes per sweep' in the info file (GPU INFO box host/device copies)"]
+    old = record.get(backend, {}).get(label)
+    if update:
+        record.setdefault(backend, {})[label] = n
+    if old is None:
+        print("%-26s bytes per sweep %d (%s): no record" % (label, n, backend))
+        return []
+    print("%-26s bytes per sweep %d (%s), record %d" % (label, n, backend, old))
+    if n > old and not update:
+        return ["bytes per sweep grew: %d > record %d (%s); a new copy must be justified, then update %s (--update-bytes)" %
+                (n, old, backend, os.path.basename(BYTES_RECORD))]
+    if n < old and not update:
+        print("    fewer bytes than the record: update %s (--update-bytes)" % os.path.basename(BYTES_RECORD))
+    return []
+
+
+def run_case(a, label, edits, env, expect, groups, record=None):
     base = os.path.join(a.work, label)
     edits = dict(edits, **SWEEPS)
     d = {k: os.path.join(base, k) for k in ("warm", "record", "replay", "null")}
@@ -182,7 +218,7 @@ def run_case(a, label, edits, env, expect, groups):
     worst, sweep, tol = 0.0, None, 1e-11
     for sr, sp, sn in zip(subdirs(d["record"], groups), subdirs(d["replay"], groups), subdirs(d["null"], groups)):
         info = open(os.path.join(sp, "info"), errors="replace").read()
-        if expect in ("ok", "fault") and e2e.ACTIVE_TEXT not in info:
+        if expect in ("ok", "fault", "stale") and e2e.ACTIVE_TEXT not in info:
             bad.append("%s: GPU path not ACTIVE in the replay run" % os.path.basename(sp))
         if expect == "refused" and "INACTIVE" not in info:
             bad.append("%s: GPU path not INACTIVE in the replay run" % os.path.basename(sp))
@@ -211,6 +247,17 @@ def run_case(a, label, edits, env, expect, groups):
           (label, nrec, flips, wdiff, worst, tol, (", first sweep outside: %s" % sweep) if sweep else ""))
     if expect == "fault":
         return bad + ([] if out_of_rule else ["fault NOT rejected by the tolerance rule"])
+    if expect == "stale":
+        first = subdirs(d["replay"], groups)[0]
+        skipped = sync_bytes(first)[2]
+        device = e2e.device_backend(first)
+        print("%-26s sync_skip: %d copies skipped, %s backend" % (label, skipped, "device" if device else "host"))
+        if skipped == 0:
+            bad.append("sync_skip skipped no copy (the synchronisation point was not reached)")
+        if device:
+            return bad + ([] if out_of_rule else ["stale device copy NOT rejected by the tolerance rule"])
+    if expect == "ok" and record is not None:
+        bad += bytes_check(label, subdirs(d["replay"], groups)[0], record, a.update_bytes)
     return bad + (["outside the tolerance rule"] if out_of_rule else [])
 
 
@@ -223,20 +270,27 @@ def main():
     ap.add_argument("--groups", type=int, default=0, help="tempering build: replicas Temp_0 .. Temp_<n-1>, runs TEMPER_CASES")
     ap.add_argument("--only", default=None)
     ap.add_argument("--debug-build", action="store_true", help="the binary is a debug build (configure.sh DEBUG)")
+    ap.add_argument("--update-bytes", action="store_true", help="write the measured bytes per sweep into " + BYTES_RECORD)
     a = ap.parse_args()
     if not a.debug_build:
         print("skipped: the replay switch is in the debug namelist, which only a debug build reads")
         return 0
     e2e.DEBUG_BUILD = True
+    record = json.load(open(BYTES_RECORD)) if os.path.exists(BYTES_RECORD) else {}
     fail = 0
     for label, edits, env, expect in (TEMPER_CASES if a.groups else CASES):
         if a.only and not re.search(a.only, label):
             continue
-        bad = run_case(a, label, edits, env, expect, a.groups)
+        bad = run_case(a, label, edits, env, expect, a.groups, record)
         for b in bad:
             print("    " + b)
         print("%-26s %s" % (label, "OK" if not bad else "FAILED"))
         fail += bool(bad)
+    if a.update_bytes:
+        with open(BYTES_RECORD, "w") as f:
+            json.dump(record, f, indent=1, sort_keys=True)
+            f.write("\n")
+        print("bytes per sweep written to " + BYTES_RECORD)
     print("PASSED" if not fail else "FAILED")
     return 1 if fail else 0
 
