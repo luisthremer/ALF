@@ -532,6 +532,15 @@ else()
   add_test(NAME 65-control-finite COMMAND 65-control-finite)
 endif()
 
+# Story 15 (spec ALF#2): `Use Predefined_Obs` keeps re-exporting what external models relied on
+add_executable(66-predefined-obs-reexport 66-predefined-obs-reexport.F90)
+target_compile_options(66-predefined-obs-reexport PRIVATE ${FLAG_LIST})
+target_include_directories(66-predefined-obs-reexport PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../Prog"
+  "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+target_link_libraries(66-predefined-obs-reexport ${LIB_LIST})
+add_test(NAME 66-predefined-obs-reexport COMMAND 66-predefined-obs-reexport)
+set_tests_properties(66-predefined-obs-reexport PROPERTIES PASS_REGULAR_EXPRESSION "PASS: Predefined_Obs re-exports")
+
 # H2 (KNOWN_ISSUES.md): Beta = 30 at U = 8 overflows the scaled matrix of CGR; the default build stops with the H2 message, the LOG build runs.
 # Serial, non-HDF5 builds without STAB1/STAB2/STAB3 only (the run needs the plain ALF.out and its text output).
 find_program(PYTHON_EXECUTABLE_H2 NAMES python3)

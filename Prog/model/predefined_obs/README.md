@@ -1,0 +1,12 @@
+# Prog/model/predefined_obs
+
+One module per physical observable; equal-time and time-displaced forms together. `../Predefined_Obs_mod.F90`
+(module `Predefined_Obs`) re-exports all of them, so models keep writing `Use Predefined_Obs`.
+
+- `Predefined_Obs_Green_mod.F90`: Green function, `Predefined_Obs_eq_Green_measure`, `Predefined_Obs_tau_Green_measure`.
+- `Predefined_Obs_SpinSUN_mod.F90`: SU(N) spin-spin correlations (equal time and time displaced).
+- `Predefined_Obs_SpinMz_mod.F90`: spin Z / XY correlations (equal time and time displaced).
+- `Predefined_Obs_Den_mod.F90`: density-density correlations (equal time and time displaced).
+- `Predefined_Obs_Int_mod.F90`: interaction observable `Predefined_Obs_V_Int`.
+- `Predefined_Obs_Entanglement_mod.F90`: Renyi entropy and mutual information (generic `Predefined_Obs_scal_Renyi_Ent`, `Predefined_Obs_scal_Mutual_Inf`).
+- `Predefined_Obs_Dimer_mod.F90`: dimer and cotunnelling observables.
