@@ -1,5 +1,15 @@
 # Log of backward compatibility changes and critical bugs
 
+### 2026-12-05 Debug switches moved from the environment to a debug namelist (debug build only)
+Branch `Code-modularity-GPU-luis` (spec luisthremer/ALF#2, ticket #17, ADR 0004)
+
+`ALF_REPLAY`, `ALF_GPU_SELFTEST`, `ALF_GPU_FAULT`, `ALF_GPU_FAULT_STAB`, `ALF_GPU_FAULT_TAU`, `ALF_GPU_NOUPDATE`,
+`ALF_GPU_NOOBS`, `ALF_GPU_VXB_DBG`, `ALF_GPU_UPROF`, `ALF_CGR_FAULT`, `ALF_HIP_KERNELS=0` and the value 2 of `ALF_CGR_LU` /
+`ALF_GPU_CGR_LU` are now settings of the debug namelist (`Scripts_and_Parameters_files/Debug_default` lists them), named by the
+new optional key `Debug_file` of `&VAR_QMC` and read only by a build configured with `DEBUG`. Any of these variables in the
+environment now stops the run with the new name; `ALF_GPU_DEBUG` is gone (the debug build replaces it); a `Debug_file` in a
+build without `DEBUG` stops the run. Production results are unchanged.
+
 ### 2026-12-05 `Sequential_scheme` and `N_delay` moved to the acceleration file
 Branch `Code-modularity-GPU-luis` (spec luisthremer/ALF#2, ticket #15, ADR 0004)
 

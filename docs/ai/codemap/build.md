@@ -36,6 +36,10 @@ Verified 2026-11-25 by reading files; "unverified" marks anything not run.
   `trace_updates.txt` (`Prog/debug/Trace_updates_mod.F90`); diff the files of two runs that differ only in
   `Sequential_scheme`. Without the macro the build is unchanged.
 - Timing macro `ALF_TIMERS` was removed at P2.4 step 4; the last tree with it is the tag `archive/timers-mod` (CG-ALF T8 rebuilds a compile-time timing flag from it).
+- `DEBUG` (ticket #17): debug build, macro `-DALF_DEBUG` for `Libraries/Modules` and `Prog` (`make clean` when switching). It reads the debug
+  namelist named by `Debug_file` in `&VAR_QMC` (fault injection, self-tests, traces, profiling, replay) and prints a red DEBUG BUILD banner
+  in the terminal and the info file; every other build stops on a `Debug_file`. Run time results are identical to the build without it.
+  Tests that need it (GPU fault controls, self-tests, CGR phase comparison, replay) run only in a debug build (CI job `debug_build`).
 - `Devel`: GNU adds `-Wconversion -fcheck=all -g -fbacktrace -fmax-errors=10 -pedantic -Werror -Wno-error=cpp`.
 - `ALF_FLAGS_EXT`: extra flags appended everywhere (export before sourcing).
 - GNU opt flags: `-cpp -O3 -ffree-line-length-none -ffast-math -fopenmp`; `-std=f2008` for Prog/Analysis.
@@ -51,8 +55,8 @@ Verified 2026-11-25 by reading files; "unverified" marks anything not run.
   -DALF_LA_HIP`, no `-static`, no `-ffast-math`. The HIP code is `Libraries/accelerate/backends/hip/linalg_hip_mod.F90` (device path of
   `linalg_mod`, presence dispatch), `alf_hipk_mod.F90` + `alf_hip_kernels.hip.cpp` (HIP kernels replacing hot OpenMP kernels
   of `gpu_*_mod` inside `#if defined(ALF_LA_HIP)`), `alf_hip_qr.hip.cpp` (own QR, m <= 2304), `alf_la_hip_shim.cpp`.
-  Run-time switches: `ALF_HIP_QR=0` (hipSOLVER QR only), `ALF_HIP_KERNELS=0` (the OpenMP kernels instead of the HIP ones;
-  debug only, needs `ALF_GPU_DEBUG=1`, warned in the info file; R2), `ALF_HIP_ASYNC=0` (synchronise after every HIP call). Recommended: `GCN_NUM_THREADS=4`,
+  Run-time switches: `ALF_HIP_QR=0` (hipSOLVER QR only), `hip_omp_kernels = .true.` in the debug namelist (the OpenMP kernels instead of the HIP ones;
+  debug build only, warned in the info file; R2), `ALF_HIP_ASYNC=0` (synchronise after every HIP call). Recommended: `GCN_NUM_THREADS=4`,
   `OMP_TARGET_OFFLOAD=MANDATORY`, and gpu-port's patched libgomp GCN plugin (`docs/gpu/platforms/amd_mi210/*.patch` on
   `fork/gpu-port`: pooled launches, presync hook for the deferred synchronisation; without it every HIP call synchronises).
   Device tests: `testsuite/GPU.tests/55-linalg-hip` (wrappers vs host), `56-hipk-stab` (HIP vs OpenMP stab kernels),
