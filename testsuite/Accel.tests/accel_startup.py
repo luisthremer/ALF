@@ -118,6 +118,8 @@ GPU_CASES = [
      r"propagate_slice = host needs the GPU path off \(gpu_disable = \.true\.\)"),
     ("propagate-host-gpu-off", ACCEL, '&ACCEL\ngpu_disable = .true.\npropagate_slice = "host"\n/\n', "run",
      r"(?s)GPU INFO.*propagate_slice\s*= host\s+\(file\)"),
+    # slot measure (ticket #27): host only until the device variant (#28)
+    ("measure-default-gpu", None, None, "run", r"(?s)GPU INFO.*measure\s*= host\s+\(untuned default\)"),
 ]
 # ... and of a build without GPU
 CPU_CASES = [
@@ -125,6 +127,10 @@ CPU_CASES = [
     ("cpu-propagate-default", None, None, "run", r"(?s)GPU INFO.*propagate_slice\s*= host\s+\(untuned default\)"),
     ("cpu-no-offload-variant", ACCEL, '&ACCEL\npropagate_slice = "openmp_offload"\n/\n', "stop",
      r'propagate_slice = "openmp_offload" is not a variant; choose one of: host'),
+    ("cpu-measure-default", None, None, "run", r"(?s)GPU INFO.*measure\s*= host\s+\(untuned default\)"),
+    ("cpu-measure-host", ACCEL, '&ACCEL\nmeasure = "host"\n/\n', "run", r"(?s)GPU INFO.*measure\s*= host\s+\(file\)"),
+    ("cpu-measure-unknown", ACCEL, '&ACCEL\nmeasure = "openmp_offload"\n/\n', "stop",
+     r'measure = "openmp_offload" is not a variant; choose one of: host'),
 ]
 
 SHORT = {"NSweep": "2", "NBin": "1", "Ltau": "0"}

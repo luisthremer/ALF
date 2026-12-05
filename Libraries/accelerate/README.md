@@ -39,6 +39,7 @@ build's device variant, else host). Slots today:
 | Slot (acceleration file key) | Step | Variants |
 |---|---|---|
 | `propagate_slice` | G through the hopping of one time slice (WRAPGRUP, WRAPGRDO, Langevin force pass) | `host` (`Prog/montecarlo/propagation/Hop_mod.F90`), `openmp_offload` (`Prog/gpu/gpu_wrap_mod.F90`, GPU builds) |
+| `measure` | equal-time (`Measure_eq`) and time-displaced (`Measure_tau`) measurements of a walker group: Symm, reconstruction, the model's `Obser`/`ObserT` (sweeps, TAU_M, TAU_P, Langevin force pass) | `host` (`Prog/observables/measure_mod.F90`) |
 
 Variants that read model data (hopping tables, operators) stay next to that data in `Prog/` until the model data reaches
 them through the walker group; the other steps (update, stabilise, time-displaced step, measure) get their slots with

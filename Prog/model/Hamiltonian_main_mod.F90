@@ -1388,14 +1388,16 @@
     !> Production runs set the model state in ham_set. Unit tests that
     !> need a small hand-made model call this routine instead; the
     !> operator arrays are moved in (Op_T_in and Op_V_in are deallocated
-    !> on return). Call Setup_flavor_map afterwards.
+    !> on return). Calc_Fl_in (optional) marks the computed flavours, as a
+    !> model with reconstruction sets Calc_Fl. Call Setup_flavor_map afterwards.
     !--------------------------------------------------------------------
     subroutine Set_model_for_testing(Ndim_in, N_FL_in, N_SUN_in, Ltrot_in, Thtrot_in, &
-         &                           Projector_in, Symm_in, Op_T_in, Op_V_in)
+         &                           Projector_in, Symm_in, Op_T_in, Op_V_in, Calc_Fl_in)
       implicit none
       Integer, intent(in) :: Ndim_in, N_FL_in, N_SUN_in, Ltrot_in, Thtrot_in
       Logical, intent(in) :: Projector_in, Symm_in
       Type (Operator), dimension(:,:), allocatable, intent(inout) :: Op_T_in, Op_V_in
+      Logical, intent(in), optional :: Calc_Fl_in(:)
 
       Ndim      = Ndim_in
       N_FL      = N_FL_in
@@ -1406,6 +1408,7 @@
       Symm      = Symm_in
       call move_alloc(Op_T_in, Op_T)
       call move_alloc(Op_V_in, Op_V)
+      if (present(Calc_Fl_in)) Calc_Fl = Calc_Fl_in
 
     end subroutine Set_model_for_testing
 
