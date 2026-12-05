@@ -64,8 +64,8 @@ contains
 !> @brief GRC(i,j,nf) = delta_ij - GR(j,i,nf) (the first line of an Obser).
 !--------------------------------------------------------------------
   subroutine Predefined_Obs_GRC(GR, GRC)
-    complex(kind=kind(0.d0)), intent(in) :: GR(:,:,:)
-    complex(kind=kind(0.d0)), intent(inout) :: GRC(:,:,:)
+    complex(kind=kind(0.d0)), intent(in), contiguous :: GR(:,:,:)
+    complex(kind=kind(0.d0)), intent(inout), contiguous :: GRC(:,:,:)
     integer :: I, J, nf
 
     if (obs_mode /= OBS_HOST) then
@@ -87,7 +87,7 @@ contains
 !> flavours, sites outer): sum_{i = 1..n} GRC(i,i,fl(1)) + GRC(i,i,fl(2)).
 !--------------------------------------------------------------------
   complex(kind=kind(0.d0)) function Predefined_Obs_density(GRC, n, fl) result(Z)
-    complex(kind=kind(0.d0)), intent(in) :: GRC(:,:,:)
+    complex(kind=kind(0.d0)), intent(in), contiguous :: GRC(:,:,:)
     integer, intent(in), optional :: n, fl(2)
     integer :: nf, I, nn
 
@@ -129,7 +129,7 @@ contains
 !> w(no). Without them: sum over i = 1..size(GRC,1), no weight.
 !--------------------------------------------------------------------
   complex(kind=kind(0.d0)) function Predefined_Obs_onsite_pair(GRC, f1, f2, Latt, Latt_unit, Invlist, w) result(Z)
-    complex(kind=kind(0.d0)), intent(in) :: GRC(:,:,:)
+    complex(kind=kind(0.d0)), intent(in), contiguous :: GRC(:,:,:)
     integer, intent(in) :: f1, f2
     type(Lattice), intent(in), optional :: Latt
     type(Unit_cell), intent(in), optional :: Latt_unit
@@ -173,7 +173,7 @@ contains
 !> no = 1..n_orb (flavour 1; e.g. the Hubbard U of the conduction orbitals of the Kondo model, or its constraint).
 !--------------------------------------------------------------------
   complex(kind=kind(0.d0)) function Predefined_Obs_onsite_ph(GR, GRC, N_SUN, Latt, Invlist, n_orb, no_off) result(ZH)
-    complex(kind=kind(0.d0)), intent(in) :: GR(:,:,:), GRC(:,:,:)
+    complex(kind=kind(0.d0)), intent(in), contiguous :: GR(:,:,:), GRC(:,:,:)
     integer, intent(in) :: N_SUN, Invlist(:,:), n_orb, no_off
     type(Lattice), intent(in) :: Latt
     complex(kind=kind(0.d0)) :: Z
@@ -208,7 +208,7 @@ contains
 !> + GR(c,c,1) GRC(f,f,1), c = Invlist(I, no), f = Invlist(I, no + no_off), no = 1..n_orb (flavour 1).
 !--------------------------------------------------------------------
   complex(kind=kind(0.d0)) function Predefined_Obs_spin_exchange(GR, GRC, N_SUN, Latt, Invlist, n_orb, no_off) result(ZJ)
-    complex(kind=kind(0.d0)), intent(in) :: GR(:,:,:), GRC(:,:,:)
+    complex(kind=kind(0.d0)), intent(in), contiguous :: GR(:,:,:), GRC(:,:,:)
     integer, intent(in) :: N_SUN, Invlist(:,:), n_orb, no_off
     type(Lattice), intent(in) :: Latt
     complex(kind=kind(0.d0)) :: Z
@@ -244,7 +244,7 @@ contains
 !> sum_{j > i} N_SUN V(i,j) (N_SUN GRC(i,i) GRC(j,j) + GRC(i,j) GR(i,j)).
 !--------------------------------------------------------------------
   complex(kind=kind(0.d0)) function Predefined_Obs_density_interaction(GR, GRC, V, N_SUN) result(ZPot)
-    complex(kind=kind(0.d0)), intent(in) :: GR(:,:,:), GRC(:,:,:)
+    complex(kind=kind(0.d0)), intent(in), contiguous :: GR(:,:,:), GRC(:,:,:)
     real(kind=kind(0.d0)), intent(in) :: V(:,:)
     integer, intent(in) :: N_SUN
     complex(kind=kind(0.d0)) :: Z
@@ -278,7 +278,7 @@ contains
 !--------------------------------------------------------------------
   complex(kind=kind(0.d0)) function Predefined_Obs_OpV_energy(Op_V, GR, GRC, N_SUN, dtau) result(ZPot)
     type(Operator), intent(in) :: Op_V(:,:)
-    complex(kind=kind(0.d0)), intent(in) :: GR(:,:,:), GRC(:,:,:)
+    complex(kind=kind(0.d0)), intent(in), contiguous :: GR(:,:,:), GRC(:,:,:)
     integer, intent(in) :: N_SUN
     real(kind=kind(0.d0)), intent(in) :: dtau
     complex(kind=kind(0.d0)) :: Zn, weight, delta, tmp
@@ -365,7 +365,7 @@ contains
 !--------------------------------------------------------------------
   subroutine Predefined_Obs_bond_sum(Latt, GRC, n1, n2, fl, Z)
     type(Lattice), intent(in) :: Latt
-    complex(kind=kind(0.d0)), intent(in) :: GRC(:,:,:)
+    complex(kind=kind(0.d0)), intent(in), contiguous :: GRC(:,:,:)
     integer, intent(in) :: n1, n2, fl(2)
     complex(kind=kind(0.d0)), intent(inout) :: Z
     complex(kind=kind(0.d0)) :: S
@@ -400,7 +400,8 @@ contains
     type(Lattice), intent(in) :: Latt
     type(Unit_cell), intent(in) :: Latt_unit
     integer, intent(in) :: Invlist(:,:), f1, f2
-    complex(kind=kind(0.d0)), intent(in) :: GRC(:,:,:), ZS, ZP
+    complex(kind=kind(0.d0)), intent(in), contiguous :: GRC(:,:,:)
+    complex(kind=kind(0.d0)), intent(in) :: ZS, ZP
     type(Obser_Latt_local), intent(inout) :: Obs
     integer :: I, no_I, I1
 

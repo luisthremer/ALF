@@ -478,6 +478,7 @@
 !--------------------------------------------------------------------
         Subroutine  Alloc_obs(Ltau)
 
+          Use Predefined_Obs, only: Predefined_Obs_set_helpers_only
           Implicit none
           !>  Ltau=1 if time displaced correlations are considered.
           Integer, Intent(In) :: Ltau
@@ -549,6 +550,9 @@
                 Call Obser_Latt_make(Obs_tau(I), Nt, Filename, Latt, Latt_unit, Channel, dtau)
              enddo
           endif
+          ! Obser and ObserT read the Green functions only through the Predefined_Obs helpers (a device variant of the
+          ! slot measure may evaluate them on the device)
+          Call Predefined_Obs_set_helpers_only()
 
         End Subroutine Alloc_obs
 
@@ -585,8 +589,8 @@
 
           !Local
           Complex (Kind=Kind(0.d0)), allocatable :: GRC(:,:,:)
-          Complex (Kind=Kind(0.d0)) :: Zrho, Zkin, ZPot, ZP,ZS, ZZ, ZXY, ZDen
-          Integer :: I,J, imj, nf,  Ix, Iy
+          Complex (Kind=Kind(0.d0)) :: Zrho, Zkin, ZPot, ZP,ZS
+          Integer :: I
 
           ZP = PHASE/Real(Phase, kind(0.D0))
           ZS = Real(Phase, kind(0.D0))/Abs(Real(Phase, kind(0.D0)))
@@ -595,15 +599,8 @@
 
           allocate(GRC(Ndim,Ndim,N_FL))
 
-          Do nf = 1,N_FL
-             Do I = 1,Ndim
-                Do J = 1,Ndim
-                   GRC(I, J, nf) = -GR(J, I, nf)
-                Enddo
-                GRC(I, I, nf) = 1.D0 + GRC(I, I, nf)
-             Enddo
-          Enddo
-          ! GRC(i,j,nf) = < c^{dagger}_{i,nf } c_{j,nf } >
+          Call Predefined_Obs_GRC(GR, GRC)
+! GRC(i,j,nf) = < c^{dagger}_{i,nf } c_{j,nf } >
 
           ! Compute scalar observables.
           Do I = 1,Size(Obs_scal,1)
@@ -614,35 +611,19 @@
 
           Zkin = cmplx(0.d0, 0.d0, kind(0.D0))
           Zkin = Zkin* dble(N_SUN)
-          Do I = 1,Latt%N
-             Ix = Latt%nnlist(I,1,0)
-             Zkin = Zkin  + GRC(I,Ix,1)  + GRC(Ix,I,1)  &
-                  &       + GRC(I,Ix,2)  + GRC(Ix,I,2)
-          Enddo
-          If (L2 > 1) then
-             Do I = 1,Latt%N
-                Iy = Latt%nnlist(I,0,1)
-                Zkin = Zkin + GRC(I,Iy,2)  + GRC(Iy,I,2)   &
-                     &      + GRC(I,Iy,1)  + GRC(Iy,I,1)
-             Enddo
-          Endif
+          Call Predefined_Obs_bond_sum(Latt, GRC, 1, 0, [1, 2], Zkin)
+          If (L2 > 1) Call Predefined_Obs_bond_sum(Latt, GRC, 0, 1, [2, 1], Zkin)
           Zkin = Zkin*cmplx(-Ham_T,0.d0,Kind(0.d0))
           Obs_scal(1)%Obs_vec(1)  =    Obs_scal(1)%Obs_vec(1) + Zkin *ZP* ZS
 
 
-          ZPot = cmplx(0.d0, 0.d0, kind(0.D0))
-          Do I = 1,Ndim
-             ZPot = ZPot + Grc(i,i,1) * Grc(i,i, 2)
-          Enddo
-          Zpot = Zpot*ham_U
+          ZPot = Predefined_Obs_onsite_pair(GRC, 1, 2)
+Zpot = Zpot*ham_U
           Obs_scal(2)%Obs_vec(1)  =  Obs_scal(2)%Obs_vec(1) + Zpot * ZP*ZS
 
 
-          Zrho = cmplx(0.d0,0.d0, kind(0.D0))
-          Do I = 1,Ndim
-             Zrho = Zrho + Grc(i,i,1) +  Grc(i,i,2)
-          enddo
-          Obs_scal(3)%Obs_vec(1)  =    Obs_scal(3)%Obs_vec(1) + Zrho * ZP*ZS
+          Zrho = Predefined_Obs_density(GRC, fl=[1, 2])
+Obs_scal(3)%Obs_vec(1)  =    Obs_scal(3)%Obs_vec(1) + Zrho * ZP*ZS
           Obs_scal(4)%Obs_vec(1)  =    Obs_scal(4)%Obs_vec(1) + (Zkin + Zpot)*ZP*ZS
 
           Do I = 1,Size(Obs_eq,1)
@@ -650,26 +631,7 @@
              Obs_eq(I)%Ave_sign  =  Obs_eq(I)%Ave_sign + Real(ZS,kind(0.d0))
           Enddo
 
-          Do I = 1,Latt%N
-             Do J = 1,Latt%N
-                imj  = latt%imj(I,J)
-                ZXY  = GRC(I,J,1) * GR(I,J,2) +  GRC(I,J,2) * GR(I,J,1)
-                ZZ   = GRC(I,J,1) * GR(I,J,1) +  GRC(I,J,2) * GR(I,J,2)    + &
-                       (GRC(I,I,2) - GRC(I,I,1))*(GRC(J,J,2) - GRC(J,J,1))
-
-                ZDen = (GRC(I,I,1) + GRC(I,I,2)) * (GRC(J,J,1) + GRC(J,J,2)) + &
-                     &  GRC(I,J,1) * GR(I,J,1)   +  GRC(I,J,2) * GR(I,J,2)
-                
-                Obs_eq(1)%Obs_Latt(imj,1,1,1) =  Obs_eq(1)%Obs_Latt(imj,1,1,1) + (GRC(I,J,1) + GRC(I,J,2))*ZP*ZS
-                Obs_eq(2)%Obs_Latt(imj,1,1,1) =  Obs_eq(2)%Obs_Latt(imj,1,1,1) +  ZZ  *ZP*ZS
-                Obs_eq(3)%Obs_Latt(imj,1,1,1) =  Obs_eq(3)%Obs_Latt(imj,1,1,1) +  ZXY *ZP*ZS
-                Obs_eq(4)%Obs_Latt(imj,1,1,1) =  Obs_eq(4)%Obs_Latt(imj,1,1,1) + (2.d0*ZXY + ZZ)*ZP*ZS/3.d0
-                Obs_eq(5)%Obs_Latt(imj,1,1,1) =  Obs_eq(5)%Obs_Latt(imj,1,1,1) +  ZDen * ZP * ZS
-
-
-             enddo
-             Obs_eq(5)%Obs_Latt0(1) = Obs_eq(5)%Obs_Latt0(1) + (GRC(I,I,1) + GRC(I,I,2)) *  ZP*ZS
-          enddo
+          Call Predefined_Obs_eq_SpinDen_measure(Latt, GR, GRC, ZS, ZP, Obs_eq)
 
           deallocate(GRC)
         end Subroutine Obser
@@ -709,8 +671,8 @@
           Real    (Kind=Kind(0.d0)), INTENT(IN) :: Mc_step_weight
 
           !Locals
-          Complex (Kind=Kind(0.d0)) :: ZP, ZS, ZZ, ZXY, ZDEN
-          Integer :: IMJ, I, J
+          Complex (Kind=Kind(0.d0)) :: ZP, ZS
+          Integer :: I
 
           ZP = PHASE/Real(Phase, kind(0.D0))
           ZS = Real(Phase, kind(0.D0))/Abs(Real(Phase, kind(0.D0)))
@@ -722,32 +684,7 @@
                 Obs_tau(I)%Ave_sign  =  Obs_tau(I)%Ave_sign + Real(ZS,kind(0.d0))
              Enddo
           Endif
-          Do I = 1,Latt%N
-             Do J = 1,Latt%N
-                imj  = latt%imj(I,J)
-
-                ZZ   =      (GTT(I,I,1) -  GTT(I,I,2) ) * ( G00(J,J,1)  -  G00(J,J,2) )   &
-                     &    -  G0T(J,I,1) * GT0(I,J,1)  -  G0T(J,I,2) * GT0(I,J,2)
-                ZXY  =    -  G0T(J,I,1) * GT0(I,J,2)  -  G0T(J,I,2) * GT0(I,J,1)
-
-
-                ZDen =   (cmplx(2.d0,0.d0,kind(0.d0)) -  GTT(I,I,1) - GTT(I,I,2) ) * &
-                     &   (cmplx(2.d0,0.d0,kind(0.d0)) -  G00(J,J,1) - G00(J,J,2) )   &
-                     &   -G0T(J,I,1) * GT0(I,J,1)  -  G0T(J,I,2) * GT0(I,J,2)
-
-                Obs_tau(1)%Obs_Latt(imj,NT+1,1,1) =  Obs_tau(1)%Obs_Latt(imj,NT+1,1,1) + (GT0(I,J,1) + GT0(I,J,2))*ZP*ZS
-                Obs_tau(2)%Obs_Latt(imj,NT+1,1,1) =  Obs_tau(2)%Obs_Latt(imj,NT+1,1,1) +  ZZ  *ZP*ZS
-                Obs_tau(3)%Obs_Latt(imj,NT+1,1,1) =  Obs_tau(3)%Obs_Latt(imj,NT+1,1,1) +  ZXY *ZP*ZS
-                Obs_tau(4)%Obs_Latt(imj,NT+1,1,1) =  Obs_tau(4)%Obs_Latt(imj,NT+1,1,1) + (2.d0*ZXY + ZZ)*ZP*ZS/3.d0
-                Obs_tau(5)%Obs_Latt(imj,NT+1,1,1) =  Obs_tau(5)%Obs_Latt(imj,NT+1,1,1) +  ZDen * ZP * ZS
-
-
-             enddo
-             Obs_tau(5)%Obs_Latt0(1) = Obs_tau(5)%Obs_Latt0(1) + &
-                  &                   (cmplx(2.d0,0.d0,kind(0.d0)) -  GTT(I,I,1) - GTT(I,I,2))  *  ZP*ZS
-          enddo
-
-
+          Call Predefined_Obs_tau_SpinDen_measure(Latt, NT, GT0, G0T, G00, GTT, ZS, ZP, Obs_tau)
 
         end Subroutine OBSERT
 
