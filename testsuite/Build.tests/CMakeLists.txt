@@ -1,3 +1,5 @@
 # Build tooling: gen_deps.py finds sources in sub-folders (ticket luisthremer/ALF#4)
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 add_test(NAME gen-deps-subfolders COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gen_deps_subfolders.py)
+# Library dependency direction: common <- linalg <- accelerate (ticket luisthremer/ALF#6)
+add_test(NAME library-layers COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/library_layers_test.py)
