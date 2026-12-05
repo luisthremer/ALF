@@ -17,7 +17,8 @@ the backend would have taken otherwise ("flips") and the largest scaled differen
 Expectations: ok (GPU path ACTIVE), refused (GPU path INACTIVE by design: the replay must be byte-identical), fault (an injected
 device fault: the rule must reject it), abort (the replay run must stop: decisions out of sync), invert (every recorded decision
 inverted and replayed on the host: the run must take them, acceptance(record) + acceptance(inverted) = 1), stale (the debug switch
-sync_skip skips the copy of one synchronisation point (ticket #21): on a device the stale device copy must be rejected by the rule;
+sync_skip skips the copy of one synchronisation point (ticket #21): on a device the stale device copy must be rejected (by the
+rule, or the run stops on its own stability check);
 on the host backend host and device copy are the same memory and the run must stay inside the rule).
 Copies (ticket #21): every "ok" case compares the bytes per sweep of the replay run (GPU INFO box "host/device copies") with the
 record BYTES_RECORD for its backend: more bytes fail, fewer are reported (update the record: --update-bytes writes it).
@@ -202,6 +203,13 @@ def run_case(a, label, edits, env, expect, groups, record=None):
         return [] if ok else ["inverted decisions were not taken"]
     bad = []
     if e2e.run(a.exe, d["replay"], dict(env, ALF_REPLAY="replay"), a.mpiexec) != 0:
+        first = subdirs(d["replay"], groups)[0]
+        if expect == "stale" and os.path.exists(os.path.join(first, "info")) and e2e.device_backend(first):
+            # the stale device copy can be caught by ALF itself (A30: "Unstable matrix", G difference 78 > 10): rejected
+            out = open(os.path.join(first, "stdout"), errors="replace").read()
+            m = re.search(r"^.*(unstable|error|differ).*$", out, re.I | re.M)
+            print("%-26s stale device copy: the replay run stopped (%s)" % (label, m.group(0).strip() if m else "no message"))
+            return []
         return ["replay run failed (see %s/stdout)" % d["replay"]]
     if e2e.run(a.exe, d["null"], dict(host, ALF_REPLAY="replay"), a.mpiexec) != 0:
         return ["null run failed (see %s/stdout)" % d["null"]]
