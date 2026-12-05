@@ -77,10 +77,12 @@ Module qmc_setup_mod
   Use cgr1_mod, only: Cgr_declare_settings, Cgr_apply_settings
   Use householder_qr_mod, only: Householder_qr_declare_settings
   Use stabilisation_mod, only: Stab_declare, Stab_pick
+  Use slot_forces_mod, only: Forces_declare, Forces_pick
+  Use slot_walker_sync_mod, only: Walker_sync_declare, Walker_sync_pick, Walker_sync_declare_settings
   Use accelerate_mod, only: Accel_init, Accel_declare_slots, Accel_dispatch
   Use debug_config_mod, only: Debug_banner, Debug_check_env, Debug_write_info
   Use set_random, only: Set_Random_number_Generator
-  Use Langevin_HMC_mod, only: Langevin_HMC, Metropolis_Langevin, Langevin_HMC_cache_restore
+  Use Langevin_HMC_mod, only: Langevin_HMC, Metropolis_Langevin, Langevin_HMC_cache_restore, Langevin_declare_settings
   Use Natural_Constants, only: Eps_small
   Use mpi_shared_memory, only: use_mpi_shm
   Use comm_mod, only: is_root, comm_size, comm_rank, comm_world, mpi_enabled
@@ -97,7 +99,7 @@ Module qmc_setup_mod
   Use gpu_stab_mod, only: gpu_stab_on, gpu_stab_setup, gpu_stab_hook, gpu_stab_finalize, gpu_stab_put_udv, gpu_walker_finalize
   Use gpu_obs_mod, only: gpu_obs_report, gpu_obs_finalize, Obs_declare_settings
   Use gpu_tau_mod, only: gpu_tau_setup, gpu_tau_finalize
-  Use gpu_langevin_mod, only: gpu_lang_register
+  Use gpu_langevin_mod, only: Lang_declare_settings, gpu_lang_check, gpu_lang_finalize
 #endif
   Use io_adapter_mod, only: hdf5_enabled, io_hdf5_create_data_file
 
@@ -131,6 +133,8 @@ Module qmc_setup_mod
       Call Cgr_declare_settings()
       Call Householder_qr_declare_settings()   ! stabilisation schemes, then the dispatcher's stab_scheme
       Call Stab_declare()
+      Call Langevin_declare_settings()         ! slot langevin_forces (host variant)
+      Call Walker_sync_declare_settings()      ! slot walker_sync (host variant)
       If (mpi_enabled) Call Accel_declare_real('shm_chunk_gb', 0.d0, 0.d0, 1.d6, ACCEL_STABLE)   ! 0: plain Fortran allocation
 #ifdef ALF_GPU
       Call Gpu_declare_settings()
@@ -138,11 +142,16 @@ Module qmc_setup_mod
       Call Vxb_declare_settings()
       Call Obs_declare_settings()
       Call Gpu_lr_declare_settings()
+      Call Lang_declare_settings()
 #endif
+      Call Forces_declare()
+      Call Walker_sync_declare()
       Call Accel_declare_slots()
       Call Accel_check()
       Call Accel_dispatch()
       Call Stab_pick()           ! stops if stab_scheme does not support this build's STAB storage layout
+      Call Forces_pick()
+      Call Walker_sync_pick()
       Call Cgr_apply_settings()
     end Subroutine Setup_accel
 
@@ -411,9 +420,9 @@ Module qmc_setup_mod
          Call gpu_stab_put_udv(walker)
          ! Walker_init_GR wrote the host GR: the device copy is stale
          Call gpu_g_host_wrote()
-         ! P2.6 (p26-langevin): Langevin_HMC_mod's force pass and storage reset on the device
-         Call gpu_lang_register()
       Endif
+      ! the host variants of langevin_forces and walker_sync cannot see device data: stop if one is chosen on an active path
+      Call gpu_lang_check()
     end Subroutine Setup_gpu_stack
 
     !--------------------------------------------------------------------
@@ -422,6 +431,7 @@ Module qmc_setup_mod
     !> Called before Walker_dealloc.
     !--------------------------------------------------------------------
     Subroutine Finalize_gpu()
+      Call gpu_lang_finalize()        ! info line with the device force passes, frees the device force buffers
       Call gpu_tau_finalize()
       Call gpu_obs_finalize()
       Call gpu_lr_finalize()          ! writes the update counts, frees the device arrays of the delayed/submatrix state
