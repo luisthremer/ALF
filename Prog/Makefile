@@ -12,6 +12,8 @@ SRCS = Hamiltonians/LRC_mod.F90 control_mod.F90 Fields_mod.F90 Operator_mod.F90 
 SRCS += Mat_subroutines_mod.F90
 # host variant of the slot measure (ticket #27)
 SRCS += measure_mod.F90
+# stabilisation dispatcher and its schemes (ticket #24)
+SRCS += stabilisation_mod.F90 householder_qr_mod.F90
 
 # GPU code path (GPU=host or a vendor target in configure.sh sets ALF_GPU): the device mirror module is compiled only then.
 # gen_deps.py ignores a "use gpu_state_mod" of a file when no listed source provides it, so GPU=none is unaffected.

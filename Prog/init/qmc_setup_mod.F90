@@ -75,6 +75,8 @@ Module qmc_setup_mod
   Use lowrank_update_mod, only: Lowrank_init, Lowrank_declare_settings
   Use accel_config_mod, only: Accel_check, Accel_get_str, Accel_get_int, Accel_write_info, Accel_declare_real, ACCEL_STABLE
   Use cgr1_mod, only: Cgr_declare_settings, Cgr_apply_settings
+  Use householder_qr_mod, only: Householder_qr_declare_settings
+  Use stabilisation_mod, only: Stab_declare, Stab_pick
   Use accelerate_mod, only: Accel_init, Accel_declare_slots, Accel_dispatch
   Use debug_config_mod, only: Debug_banner, Debug_check_env, Debug_write_info
   Use set_random, only: Set_Random_number_Generator
@@ -126,6 +128,8 @@ Module qmc_setup_mod
       Call Measure_declare_settings()
       Call Lowrank_declare_settings()
       Call Cgr_declare_settings()
+      Call Householder_qr_declare_settings()   ! stabilisation schemes, then the dispatcher's stab_scheme
+      Call Stab_declare()
       If (mpi_enabled) Call Accel_declare_real('shm_chunk_gb', 0.d0, 0.d0, 1.d6, ACCEL_STABLE)   ! 0: plain Fortran allocation
 #ifdef ALF_GPU
       Call Gpu_declare_settings()
@@ -137,6 +141,7 @@ Module qmc_setup_mod
       Call Accel_declare_slots()
       Call Accel_check()
       Call Accel_dispatch()
+      Call Stab_pick()           ! stops if stab_scheme does not support this build's STAB storage layout
       Call Cgr_apply_settings()
     end Subroutine Setup_accel
 

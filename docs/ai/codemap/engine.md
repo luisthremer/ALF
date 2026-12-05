@@ -42,8 +42,11 @@ Purpose: one type holding all large per-walker arrays + init/stabilisation helpe
 - `Walker_dealloc(walker)` (157).
 - `Walker_init_stack(walker)` (181): left propagation Ltrot→0 via WRAPUL, storing udvst(NST,:) for NST=NSTM-1..1.
 - `Walker_init_GR(walker)` (203): CGR (NVAR=1) per flavour + `Op_phase` → Phase_array, Phase = prod^N_SUN.
-- `Recompute_GR_phase(walker, NVAR)` (229): stabilisation point: Test=GR, CGR(Z1,NVAR,GR,udvr,udvl),
-  `Control_PrecisionG(GR,Test)`, Op_phase, `Control_PrecisionP(Z,Phase)`, Phase=Z. (GPU stabilisation hook.)
+- `Walker_set_nwrap(walker, Ltrot, Nwrap)` (#24): between sweeps, rebuilds Stab_nt, udvst and the left storage for a
+  new Nwrap (nothing if the layout is unchanged); afterwards bit for bit a walker started with that Nwrap.
+- The stabilisation point moved to `Stabilise(walker, nst, dir)` of `stabilisation/stabilisation_mod.F90` (#24): slot
+  `Stab_step` (householder_qr host variant `Householder_qr_step_host`: wrap, storage swap, Test=GR, CGR, the four
+  numbers of `Control_G_deviation`), then `Control_PrecisionG_vals`, Op_phase, `Control_PrecisionP(Z,Phase)`, Phase=Z.
 - `Reset_udv(udv(:), side)` (258): reset to identity or trial WF (projector).
 - `Walker_activate(walker)` / `Walker_deactivate(walker)` (T12): swap the per-chain state that lives outside the
   walker (`nsigma%f` by `move_alloc`, RNG state by `random_seed` get/put) in and out; no-ops when
@@ -264,7 +267,7 @@ teardown: Walker_dealloc, Wrapgr_dealloc?, Clear_Ham_state, Control_Print, Write
 Sequential sweep detail:
 ```
 Sweep_up (qmc_sweep:75)
-  Reset_udv(udvr,'r')
+  Stab_begin(walker,+1)  (host variant: Reset_udv(udvr,'r'))
   DO NTAU=0,Ltrot-1
     WRAPGRUP(GR,NTAU,PHASE,...)                               qmc_sweep:87
       Propagate_slice(GR,..,ntau1,+1): slot, host variant Hop_mod_mmthr + Hop_mod_mmthl_m1 (kinetic B_T(ntau1) wrap)
@@ -272,21 +275,21 @@ Sweep_up (qmc_sweep:75)
       [N_Global_tau>0]      Wrapgr_Random_update  → ham%Global_move_tau, Wrapgr_PlaceGR, Upgrade2
       [N_Global_tau_MALA>0] Wrapgr_Langevin_update → ham%Global_MALA_move_tau, calculate_Force, Upgrade2
       Wrapgr_PlaceGR(GR,m,N_op,ntau1)  (bring G to m=N_op)
-    IF NTAU1==Stab_nt(NST):  WRAPUR(Stab_nt(NST-1),NTAU1,udvr); udvl←udvst(NST); udvst(NST)←udvr
-                             Recompute_GR_phase(walker, NVAR) (NVAR=2 if NTAU1>Ltrot/2) → CGR, Control_PrecisionG/P
+    IF NTAU1==Stab_nt(NST):  Stabilise(walker,NST,+1): slot step WRAPUR(Stab_nt(NST-1),NTAU1,udvr); udvl←udvst(NST);
+                             udvst(NST)←udvr; CGR (NVAR=2 if NTAU1>Ltrot/2); then Control_PrecisionG_vals/P
     IF NTAU1∈[LOBS_ST,LOBS_EN]: Measure_eq(GR,..,[PHASE],NTAU1,1.0): slot measure, host variant (measure_mod)
                                  [Symm: Hop_mod_Symm→work array]; [ham%GR_reconstruction]; ham%Obser
 Sweep_down (qmc_sweep:135)
-  Reset_udv(udvl,'l')
+  Stab_begin(walker,-1)  (host variant: Reset_udv(udvl,'l'))
   DO NTAU=Ltrot,1,-1
     WRAPGRDO(GR,NTAU,PHASE,...)                               qmc_sweep:145
       [global-τ moves first at m=N_op] → Wrapgr_PlaceGR(GR,N_op,m1)
       DO n=Nt_sequential_end..start,-1: Op_Wrapdo(N_type=2) → Upgrade2 → Op_Wrapdo(N_type=1, new field)
       Propagate_slice(GR,..,ntau,-1): slot, host variant Hop_mod_mmthl + Hop_mod_mmthr_m1
     IF NTAU1∈[LOBS_ST,LOBS_EN]: Measure_eq(...)     (measurement BEFORE stabilisation on the way down)
-    IF Stab_nt(NST)==NTAU1≠0: WRAPUL(Stab_nt(NST+1),NTAU1,udvl); udvr←udvst(NST); udvst(NST)←udvl
-                              Recompute_GR_phase; [projector, Ltau=1, Stab_nt(NST)≤Thtrot+1<Stab_nt(NST+1)] Tau_p
-  WRAPUL(Stab_nt(1),0,udvl); Reset_udv(udvr,'r'); Recompute_GR_phase(walker,1); Reset_udv(udvst(NSTM,:),'l')
+    IF Stab_nt(NST)==NTAU1≠0: Stabilise(walker,NST,-1): WRAPUL(Stab_nt(NST+1),NTAU1,udvl); udvr←udvst(NST);
+                              udvst(NST)←udvl; CGR; guard. [projector, Ltau=1, Stab_nt(NST)≤Thtrot+1<Stab_nt(NST+1)] Tau_p
+  Stabilise(walker,0,-1): WRAPUL(Stab_nt(1),0,udvl); Reset_udv(udvr,'r'); Reset_udv(udvst(NSTM,:),'l'); CGR (NVAR=1); guard
   [Ltau=1, finite T] TAU_M(udvst,GR,PHASE,NSTM,Nwrap,Stab_nt,LOBS_ST,LOBS_EN) → PROPR/PROPRM1, WRAPUR, CGR2_2, Measure_tau
   [Ltau=1, projector, Stab_nt(1)>Thtrot+1] Tau_p(...,NST_IN=0)
 ```

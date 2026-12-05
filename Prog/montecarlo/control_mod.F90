@@ -422,10 +422,41 @@ module Control
         XMEANG = XMEANG + XMEAN
       End Subroutine Control_PrecisionG
 
-#ifdef ALF_GPU
 !--------------------------------------------------------------------
 !> @brief
-!> Second half of Control_PrecisionG for values already reduced on the device (gpu_stab_mod).
+!> First half of Control_PrecisionG on the host: the numbers that Control_PrecisionG_vals judges.
+!> @details
+!> NNanA / NNanB = 1 if A (new G) / B (wrapped G) has a NaN or Inf entry, else 0; then XMAX and XSUM are 0. Otherwise
+!> XMAX = max |A-B| and XSUM = sum |A-B|, summed in the order of COMPARE, so that Control_PrecisionG_vals gives the
+!> bits of Control_PrecisionG. The host variant of a stabilisation scheme calls it (stabilisation_mod).
+!--------------------------------------------------------------------
+      Subroutine Control_G_deviation(A, B, Ndim, XMAX, XSUM, NNanA, NNanB)
+        Implicit none
+        Integer, intent(in) :: Ndim
+        Complex (Kind=Kind(0.d0)), intent(in) :: A(Ndim,Ndim), B(Ndim,Ndim)
+        Real    (Kind=Kind(0.d0)), intent(out) :: XMAX, XSUM
+        Integer, intent(out) :: NNanA, NNanB
+        Real    (Kind=Kind(0.d0)) :: DIFF
+        Integer :: I, J
+
+        NNanA = merge(0, 1, Control_All_Finite_Mat(A, Ndim))
+        NNanB = merge(0, 1, Control_All_Finite_Mat(B, Ndim))
+        XMAX = 0.D0
+        XSUM = 0.D0
+        if (NNanA > 0 .or. NNanB > 0) return
+        DO I = 1,Ndim
+           DO J = 1,Ndim
+              DIFF = ABS(A(I,J) - B(I,J))
+              IF (DIFF.GT.XMAX) XMAX = DIFF
+              XSUM = XSUM + DIFF
+           ENDDO
+        ENDDO
+      End Subroutine Control_G_deviation
+
+!--------------------------------------------------------------------
+!> @brief
+!> Second half of Control_PrecisionG, the precision guard of every stabilisation scheme: judges values reduced by the
+!> scheme's variant (Control_G_deviation on the host, a device reduction in gpu_stab_mod).
 !> @details
 !> XMAX = max |A-B| and XSUM = sum |A-B| over the Ndim x Ndim entries (entries that are NaN or Inf in A or B
 !> excluded), NNanA / NNanB = number of entries of A (new G) / B (wrapped G) that are NaN or Inf. Same messages,
@@ -459,7 +490,7 @@ module Control
         endif
 
         NCG = NCG + 1
-        XMEAN = XSUM/DBLE(Ndim*Ndim)
+        XMEAN = XSUM/(DBLE(Ndim)*DBLE(Ndim))   ! as COMPARE: Ndim*Ndim overflows a default integer for Ndim > 46340
         IF (XMAX  >  G_thresh) then
           Open (Unit=50,file=file1, status="unknown", position="append")
           write(50,*)
@@ -481,7 +512,6 @@ module Control
         IF (XMAX  >  XMAXG) XMAXG = XMAX
         XMEANG = XMEANG + XMEAN
       End Subroutine Control_PrecisionG_vals
-#endif
 
       Subroutine Control_Precision_tau(A,B,Ndim)
         Implicit none
