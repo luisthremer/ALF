@@ -79,7 +79,7 @@ Module qmc_setup_mod
   Use stabilisation_mod, only: Stab_declare, Stab_pick
   Use slot_forces_mod, only: Forces_declare, Forces_pick
   Use slot_walker_sync_mod, only: Walker_sync_declare, Walker_sync_pick, Walker_sync_declare_settings
-  Use accelerate_mod, only: Accel_init, Accel_declare_slots, Accel_dispatch
+  Use accelerate_mod, only: Accel_init, Accel_declare_slots, Accel_dispatch, Local_update_on_device
   Use debug_config_mod, only: Debug_banner, Debug_check_env, Debug_write_info
   Use set_random, only: Set_Random_number_Generator
   Use Langevin_HMC_mod, only: Langevin_HMC, Metropolis_Langevin, Langevin_HMC_cache_restore, Langevin_declare_settings
@@ -95,7 +95,7 @@ Module qmc_setup_mod
   Use gpu_wrap_mod, only: gpu_wrap_hook, Wrap_declare_settings
   Use gpu_lowrank_mod, only: gpu_lr_finalize, Gpu_lr_declare_settings
   Use gpu_vxb_mod, only: Vxb_declare_settings
-  Use gpu_update_mod, only: gpu_g_host_wrote, gpu_upd_finalize
+  Use gpu_update_mod, only: gpu_g_host_wrote, gpu_upd_finalize, Gpu_local_declare_settings
   Use gpu_stab_mod, only: gpu_stab_on, gpu_stab_setup, gpu_stab_hook, gpu_stab_finalize, gpu_stab_put_udv, gpu_walker_finalize
   Use gpu_obs_mod, only: gpu_obs_report, gpu_obs_finalize, Obs_declare_settings
   Use gpu_tau_mod, only: gpu_tau_setup, gpu_tau_finalize
@@ -129,7 +129,12 @@ Module qmc_setup_mod
       Call Debug_check_env()     ! environment switches that moved to the debug namelist stop the run in every build
       Call Hop_declare_settings()
       Call Measure_declare_settings()
+#ifdef ALF_GPU
+      Call Gpu_local_declare_settings()           ! device variants of local_update first (plain names, the default); host ones as <name>_host
+      Call Lowrank_declare_settings('_host')
+#else
       Call Lowrank_declare_settings()
+#endif
       Call Cgr_declare_settings()
       Call Householder_qr_declare_settings()   ! stabilisation schemes, then the dispatcher's stab_scheme
       Call Stab_declare()
@@ -385,6 +390,10 @@ Module qmc_setup_mod
       Character (len=*),   intent(in) :: file_info
 
       Call gpu_state_setup(walker, file_info)
+      If (gpu_active .and. .not. Local_update_on_device()) then
+         Write(error_unit,*) 'Sequential_scheme = ', trim(Accel_get_str('Sequential_scheme')), ' is a host variant: it needs the GPU path off (gpu_disable = .true.)'
+         Call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
+      Endif
       ! P2.6.2: Sequential_scheme = auto on the device path follows the GPU rule (submatrix, or standard with non-diagonal
       ! vertices): re-resolve it here, once the path is known to be active (the CPU rule of Setup_update_schemes stays otherwise)
       If (gpu_active .and. Accel_get_str('Sequential_scheme') == 'auto') &

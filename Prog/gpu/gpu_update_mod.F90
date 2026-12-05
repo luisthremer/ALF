@@ -31,37 +31,32 @@
 
 !--------------------------------------------------------------------
 !> @brief
-!> GPU port (P2.4 step 1c): WRAPGRUP / WRAPGRDO on a device-resident Green function.  The per-site
-!> wraps and the rank-1 update run on the device, the small ratio block and the accept/reject decision on the host, with
-!> the random numbers drawn in exactly ALF's order, so that for the same compiler and seeds the trajectory is the CPU
-!> one until round-off first changes a decision.  Compiled only with -DALF_GPU; entered from Wrapgr_mod through guarded
-!> early branches.
+!> Device variants of the slot local_update (acceleration key Sequential_scheme; ticket #23), the default of a GPU build:
+!> standard, delayed, submatrix and auto on a device-resident Green function. The host variants of the same slot are offered
+!> as standard_host, delayed_host, ... (Lowrank_declare_settings with host_suffix). Compiled only with -DALF_GPU.
 !>
-!> Per site and flavour (nf):
-!>   1. wrap: Op_Wrapup/Op_Wrapdo (N_Type 1) of operator n, one fused kernel launch for N = 1 operators (rows and columns
-!>      of the one site together, rows before columns for the corner element as in ALF), else the 204 two-kernel routine.
-!>      Non-diagonal / type-4 operators (P2.6.1): dense-block kernels of gpu_wrap_mod (nd_wrap), N_Type 1 and, after the update
-!>      (WRAPGRUP) / before it (WRAPGRDO), N_Type 2 as in Wrapgr_mod; N_Type 2 does nothing for a diagonal operator.
-!>   2. ratio (host, the code of Upgrade2): needs G(P(a),P(b),nf), a, b <= r = N_non_zero: one complex element D->H per
-!>      flavour for r = 1, N = 1, else the r x r block (one gather kernel, one D->H).  Op_V%alpha and exp(Z1*E) are host data.
-!>   3. decision (host): ranf_wrap() drawn at the same point as Upgrade2 (after the T0 test of WRAPGR).
-!>   4. accept: per flavour 2 launches (copy the column G(:,P) and the row y = (-G(P,:), 1-G(P,P) at P) into scratch, then
-!>      G += Zg * x y^T, the ZGERU of Upgrade2 for op_dim 1), then the field value on the host and one scalar H->D copy
-!>      of nsigma_d(n,t) (the wrap kernels read the field on the device, so it must not go stale).
-!>   Rank r > 1 or N > 1 (P2.6.1, port of gpu-port ticket 401-A): G <- G - (G(:,P) X) (Tri^T R), R = E_P^T - G(P,:), with
-!>   the r x r factors X = x_v(P,:) and Tri (y_v = R^T Tri) of Upgrade2's recursion (host, rk_xtri), one H->D, two kernels.
-!>   Upgrade2's grouping, not the Woodbury form G(:,P) W R with W = X Tri^T: that form loses ~30x in Precision Green for the
-!>   type-4 J vertices of Spin_Peierls 12x12 (KNOWN_ISSUES G10; the CPU delayed/submatrix updates use it and show the same).
+!> The slot ops (Local_wrap, Local_ratio, Local_accept, Local_flush and the optional Local_pass) are called by the one control
+!> flow of Wrapgr_mod / Upgrade2; there is no second copy of the wrap with updates. When G is host data (the variant was
+!> chosen but the device path is inactive, or the host sweep of a MALA step) each op hands over to the host code
+!> (Upgrade_*_host, Lowrank_*_slot). The device never draws random numbers: ranf_wrap() is drawn by Upgrade2 in ALF's order,
+!> so for the same compiler and seeds the trajectory is the CPU one until round-off first changes a decision.
 !>
-!> Global tau moves (P2.6): gpu_random_update mirrors Wrapgr_Random_update (model proposal on the host, standard device wraps
-!> and updates, INTERMEDIATE / FINAL modes of Upgrade2, device copy of G for a rejected multi-flip move); gpu_placegr mirrors
-!> Wrapgr_PlaceGR, also for the H5 placement around a partial sequential range.
+!> Per site and flavour (nf), as before the merge:
+!>   Local_wrap   the per-site wrap (Op_Wrapup/Op_Wrapdo, N_Type 1 and 2, fused kernel for N = 1, dense-block kernels for
+!>                non-diagonal and type-4 operators), the low-rank modes standard / delayed / submatrix of gpu_lowrank_mod.
+!>   Local_ratio  the small ratio block (Upgrade2's code, one complex element or the r x r block D->H); stores the data
+!>                Local_accept needs (l_gb, l_Dl, l_Delta, l_gpp, ...).
+!>   Local_accept the update of G_d (rank 1 fast path; rank r > 1 or N > 1 in Upgrade2's grouping, rk_xtri), the field value
+!>                on host and device (nsigma_d, Sync_to_device); explicit_g (global tau moves, PlaceGR, MALA vertices) flushes
+!>                the pending low-rank state and does the standard update.
+!>   Local_flush  LOCAL_SLICE_ENTER makes G_d current and registers the host GR as its mirror; the slice end flushes the
+!>                delayed / submatrix state; LOCAL_G_SAVE / _RESTORE keep and put back G_d for Wrapgr_Random_update.
+!>   Local_pass   the device vertex blocks (gpu_vxblock_mod) do a whole slice with their own proposals and decisions.
 !>
-!> G is device-authoritative while the sweep runs: WRAPGRUP/DO copy the host GR to G_d only when the device copy is not current
-!> (g_in) and leave the host GR stale (g_out).  The stabilisation (gpu_stab_mod, step 1d) keeps G on the device; the sweep
+!> G is device-authoritative while the sweep runs; the stabilisation (gpu_stab_mod) keeps G on the device; the sweep
 !> (qmc_sweep_mod) fetches it (gpu_g_host) before each host reader of GR, and host code that writes GR calls gpu_g_host_wrote.
 !>
-!> Environment (debug runs): ALF_GPU_NOUPDATE=1 keeps the host WRAPGRUP/DO in a GPU build; ALF_GPU_FAULT=upd|nsig injects a
+!> Environment (debug runs): ALF_GPU_NOUPDATE=1 keeps the host variants in a GPU build; ALF_GPU_FAULT=upd|nsig injects a
 !> fault into the device update, ALF_GPU_FAULT=gtau skips the G restore of a rejected multi-flip global tau move (negative controls).
 !--------------------------------------------------------------------
 #ifdef ALF_GPU
@@ -78,13 +73,18 @@ Module gpu_update_mod
   Use device_memory_mod, only: Dev_map_gstore, Dev_map_rank, Dev_unmap_gstore, Dev_unmap_rank, g_d, nsigma_d, scr_vec, v_exp, &
        &                       v_meta, v_type, v_nmax, rk_g, rk_w, rk_c, rk_t, rk_p, G_st_d, Sync_to_device, Sync_to_host, &
        &                       Sync_to_device_i
-  Use gpu_state_mod, only: g_dev_ok, g_host_ok, gpu_active, gpu_env_is, info_line, upd_cnt, v_nd
+  Use gpu_state_mod, only: g_dev_ok, g_host_ok, gpu_active, gpu_env_is, gpu_is_g_d, gpu_set_mirror, info_line, upd_cnt, v_nd
   Use MyMats, only: Det
 #if defined(ALF_LA_HIP)
   Use alf_hipk_mod, only: hk_enabled, hk_rk_gpp, hk_rk_accept
 #endif
   Use gpu_wrap_mod, only: gpu_Vop_wrap
-  Use accelerate_mod, only: Propagate_slice
+  Use accelerate_mod, only: Local_update_add, LOCAL_SLICE_BEGIN, LOCAL_SLICE_END, LOCAL_SWEEP_END, LOCAL_SLICE_ENTER, &
+       &                    LOCAL_G_SAVE, LOCAL_G_RESTORE
+  Use accel_config_mod, only: Accel_get_str, ACCEL_STABLE
+  Use upgrade_mod, only: Upgrade_wrap_host, Upgrade_ratio_host, Upgrade_accept_host, Upgrade_flush_host
+  Use lowrank_update_mod, only: Lowrank_wrap_slot, Lowrank_ratio_slot, Lowrank_accept_slot, Lowrank_flush_slot, Lowrank_scheme_name
+  Use QMC_runtime_var, only: get_Nt_sequential_start, get_Nt_sequential_end
   Use gpu_lowrank_mod, only: gpu_lr_accept, gpu_lr_blk_enter, gpu_lr_blk_leave, gpu_lr_blockmode, gpu_lr_commit, &
        & gpu_lr_defer, gpu_lr_fast, gpu_lr_flush, gpu_lr_flush_all, gpu_lr_gpp, gpu_lr_mode, gpu_lr_site_ok, &
        & gpu_lr_step_down, gpu_lr_step_up, gpu_lr_wrap, gpu_lr_gen_ok, gpu_lr_gen_wrap, gpu_lr_gen_block, gpu_lr_gen_accept
@@ -94,10 +94,18 @@ Module gpu_update_mod
   Implicit none
 
   Private
-  Public :: gpu_upd_enabled, gpu_set_host_sweep, gpu_g_host, gpu_g_host_wrote, gpu_wrapgrup, gpu_wrapgrdo, gpu_upd_finalize
+  Public :: gpu_upd_enabled, gpu_set_host_sweep, gpu_g_host, gpu_g_host_wrote, gpu_upd_finalize, Gpu_local_declare_settings
 
   Logical, Save :: checked = .false., enabled = .false.
   Logical, Save :: fault_upd = .false., fault_nsig = .false.     ! negative controls ALF_GPU_FAULT=upd|nsig (debug runs only)
+  Logical, Save :: host_known = .false., host_std = .false.   ! the scheme that takes over on host data is standard
+  Logical, Save :: vtx_acc = .false.                    ! the update of the current vertex was accepted (deferred wrap of the fast path)
+  Logical, Save :: lr = .false., lrf = .false., lrg = .false.   ! path of the vertex of the last ratio: low-rank, fused, general delayed
+  Complex (Kind=Kind(0.d0)), Allocatable, Save :: l_gb(:,:,:), l_Dl(:,:), l_Delta(:), l_gpp(:)   ! what the accept needs from the ratio
+  Logical, Allocatable, Save :: l_gen(:)
+  Integer, Allocatable, Save :: flog(:,:)                ! fields flipped by explicit updates since LOCAL_G_SAVE
+  Integer, Save :: nflog = 0
+  Logical, Save :: gsave_on = .false.
   Logical, Save :: fault_gtau = .false.     ! negative control ALF_GPU_FAULT=gtau: a rejected multi-flip move keeps the trial G
   Type (Fields), Save :: nsigma_new
   Logical, Save :: nsigma_new_made = .false.
@@ -466,86 +474,158 @@ Contains
     endif
   end subroutine site_wrap
 
-!--------------------------------------------------------------------
-!> Wrapgr_PlaceGR on the device: G(tau, m) -> G(tau, m1), the same wrap order (upward: N_Type 1 of all flavours, then
-!> N_Type 2; downward: N_Type 2, then N_Type 1).  The delayed / submatrix state is flushed first; standard wraps only.
-  Subroutine gpu_placegr(m, m1, nt)
+!====================================================================
+!  The device variants of the slot local_update (Sequential_scheme = standard | delayed | submatrix | auto of a GPU build)
+!====================================================================
+!> @brief Offers the device variants standard, delayed, submatrix and auto of the slot local_update (before the host
+!> variants of Lowrank_declare_settings, so the first device variant is the default). The scheme runs on the device
+!> (gpu_lowrank_mod: gpu_lr_mode); on host data (GPU path off, host sweeps of MALA, tests) every operation hands over to the
+!> host variant of the same scheme.
+  Subroutine Gpu_local_declare_settings()
     Implicit none
-    Integer, intent(in) :: m, m1, nt
-    Integer :: n, nf, nf_eff
-    Logical :: std0
-    if (m == m1) return
-    if (.not. glob_std) call gpu_lr_flush_all(2)
-    std0 = glob_std
-    glob_std = .true.
-    if (m1 > m) then
-       do n = m+1, m1
-          do nf_eff = 1, N_FL_eff
-             nf = Calc_Fl_map(nf_eff)
-             call site_wrap(nf, n, nt, 1)
-          enddo
-          do nf_eff = 1, N_FL_eff
-             nf = Calc_Fl_map(nf_eff)
-             call site_wrap2(nf, n, nt, 1)
-          enddo
-       enddo
-    else
-       do n = m, m1+1, -1
-          do nf_eff = 1, N_FL_eff
-             nf = Calc_Fl_map(nf_eff)
-             call site_wrap2(nf, n, nt, -1)
-          enddo
-          do nf_eff = 1, N_FL_eff
-             nf = Calc_Fl_map(nf_eff)
-             call site_wrap(nf, n, nt, -1)
-          enddo
-       enddo
+    call Local_update_add('standard', Gpu_local_wrap, Gpu_local_ratio, Gpu_local_accept, Gpu_local_flush, ACCEL_STABLE, &
+         & .true., Gpu_local_pass)
+    call Local_update_add('delayed', Gpu_local_wrap, Gpu_local_ratio, Gpu_local_accept, Gpu_local_flush, ACCEL_STABLE, &
+         & .true., Gpu_local_pass)
+    call Local_update_add('submatrix', Gpu_local_wrap, Gpu_local_ratio, Gpu_local_accept, Gpu_local_flush, ACCEL_STABLE, &
+         & .true., Gpu_local_pass)
+    call Local_update_add('auto', Gpu_local_wrap, Gpu_local_ratio, Gpu_local_accept, Gpu_local_flush, ACCEL_STABLE, &
+         & .true., Gpu_local_pass)
+  end Subroutine Gpu_local_declare_settings
+
+!> .true. iff the chosen scheme is standard (decided once): the host variant that takes over on host data
+  Logical function host_scheme_is_std()
+    Implicit none
+    if (.not. host_known) then
+       host_std = (Lowrank_scheme_name(Accel_get_str('Sequential_scheme')) == 'standard')
+       host_known = .true.
     endif
-    glob_std = std0
-  end subroutine gpu_placegr
+    host_scheme_is_std = host_std
+  end function host_scheme_is_std
 
-!--------------------------------------------------------------------
-!> Upgrade2 for the device-resident G: same ratio code, the decision draw at the same point, the update on the device.
-!> Mode FINAL with Prev_Ratiotot = 1 unless prev / inter are given (global tau moves: inter = .true. is mode INTERMEDIATE,
-!> prev the running Prev_Ratiotot).
-  Subroutine site_update(N_op, NT, PHASE, Hs_new, S0_ratio, T0_proposal_ratio, toggle, prev, inter)
+!> Operation wrap. Device: Op_Wrapup / Op_Wrapdo of vertex n_op on G_d (wkind 1 = N_Type 1, 2 = N_Type 2) with the delayed /
+!> submatrix state following, or the fused step / block of the scheme (the same launches as before, one slot call per
+!> wrap of the host vertex loop of WRAPGRUP / WRAPGRDO). explicit_g: pending state flushed, standard wrap.
+  Subroutine Gpu_local_wrap(G, n, nfl, nw, n_op, nt, field, wkind, dir, explicit_g)
     Implicit none
-    Integer, intent(in) :: N_op, NT
-    Complex (Kind=Kind(0.d0)), intent(inout) :: PHASE
-    Complex (Kind=Kind(0.d0)), intent(in) :: Hs_new
-    Real (Kind=Kind(0.d0)), intent(in) :: S0_ratio, T0_proposal_ratio
-    Logical, intent(inout) :: toggle
-    Complex (Kind=Kind(0.d0)), intent(inout), optional :: prev
-    Logical, intent(in), optional :: inter
+    Integer, intent(in) :: n, nfl, nw, n_op, nt, wkind, dir
+    Complex (Kind=Kind(0.d0)), intent(inout) :: G(n, n, nfl, nw)
+    Complex (Kind=Kind(0.d0)), intent(in) :: field(nw)
+    Logical, intent(in) :: explicit_g
+    Integer :: nf, nf_eff
+    Logical :: fast_lr, bm
+    if (.not. gpu_is_g_d(G)) then
+       if (host_scheme_is_std()) then
+          call Upgrade_wrap_host(G, n, nfl, nw, n_op, nt, field, wkind, dir, explicit_g)
+       else
+          call Lowrank_wrap_slot(G, n, nfl, nw, n_op, nt, field, wkind, dir, explicit_g)
+       endif
+       return
+    endif
+    if (nw /= 1) call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)   ! walker groups: ticket #31
+    glob_std = explicit_g
+    if (explicit_g) then
+       call gpu_lr_flush_all(2)            ! the placement and the global tau moves see the explicit G
+       fast_lr = .false.; bm = .false.
+    else
+       fast_lr = gpu_lr_fast()
+       bm = gpu_lr_blockmode()
+    endif
+    if (wkind == 1) then
+       if (dir > 0) then
+          vtx_acc = .false.
+          if (bm) then
+             call gpu_lr_blk_enter(n_op, get_Nt_sequential_end(), 1, nt, .true.)   ! submatrix block mode: host block, wrap on the host copy
+          elseif (fast_lr) then
+             call gpu_lr_step_up(n_op, nt)         ! wrap + gather / G(p,p) of all flavours, one launch (old field)
+          else
+             do nf_eff = 1, N_FL_eff
+                nf = Calc_Fl_map(nf_eff)
+                call site_wrap(nf, n_op, nt, 1)      ! Op_Wrapup, N_Type 1 (reads nsigma_d(n,nt), the old field)
+             enddo
+          endif
+       else
+          ! the field has changed after the update: Op_Wrapdo N_Type 1 reads the new nsigma_d(n,nt)
+          if (bm) then
+             call gpu_lr_blk_leave(n_op, nt, .true.)    ! host wrap (final field); the block closes after its last vertex
+          elseif (fast_lr) then
+             call gpu_lr_defer(n_op, nt, vtx_acc, .true.)   ! the wrap follows in the next launch (or the end-of-slice sync)
+          else
+             do nf_eff = 1, N_FL_eff
+                nf = Calc_Fl_map(nf_eff)
+                call site_wrap(nf, n_op, nt, -1)
+             enddo
+          endif
+       endif
+    else
+       if (dir > 0) then
+          if (bm) then
+             call gpu_lr_blk_leave(n_op, nt, .false.)
+          elseif (fast_lr) then
+             call gpu_lr_defer(n_op, nt, vtx_acc, .false.)
+          else
+             do nf_eff = 1, N_FL_eff
+                nf = Calc_Fl_map(nf_eff)
+                call site_wrap2(nf, n_op, nt, 1)     ! Op_Wrapup N_Type 2 (nothing for a diagonal vertex)
+             enddo
+          endif
+       else
+          vtx_acc = .false.
+          if (.not. (bm .or. fast_lr)) then
+             do nf_eff = 1, N_FL_eff
+                nf = Calc_Fl_map(nf_eff)
+                call site_wrap2(nf, n_op, nt, -1)    ! Op_Wrapdo N_Type 2 (nothing for a diagonal vertex)
+             enddo
+          endif
+          if (bm) then
+             call gpu_lr_blk_enter(n_op, get_Nt_sequential_start(), -1, nt, .false.)
+          elseif (fast_lr) then
+             call gpu_lr_step_down(n_op, nt)   ! deferred wrap of the previous vertex + gather / G(p,p), one launch
+          endif
+       endif
+    endif
+    glob_std = .false.
+  end Subroutine Gpu_local_wrap
 
-    Complex (Kind=Kind(0.d0)) :: Ratio(N_FL), Ratiotot, Z1, Prev_Ratiotot, Delta(N_FL), gpp(N_FL)
-    Complex (Kind=Kind(0.d0)) :: Z, D_Mat, myexp, g_loc, Mat11, vii, xv, Zg, s1, s2
-    Complex (Kind=Kind(0.d0)) :: gb(V_NMAX,V_NMAX,N_FL), Dl(V_NMAX,N_FL), Mat(V_NMAX,V_NMAX)
-    Complex (Kind=Kind(0.d0)) :: Xm(V_NMAX,V_NMAX), Tm(V_NMAX,V_NMAX)
-    Real (Kind=Kind(0.d0)) :: Weight, ranf_val
-    Integer :: nf, nf_eff, op_dim_nf, p1, m, k, r2
-    Logical :: lr, lrf, lrg, gen(N_FL), im
+!> Operation ratio. Device: the ratio of Upgrade2 for the device-resident G (the code of the former site_update up to the
+!> decision): G(P,P) from the device (one element for rank 1, N = 1, else the r x r block), Op_V%alpha and exp(Z1 E) on the
+!> host. Keeps what Gpu_local_accept needs (Delta, gpp, the block, the path of the vertex).
+  Subroutine Gpu_local_ratio(G, n, nfl, nw, n_op, nt, hs_new, prev, ratio, explicit_g)
+    Implicit none
+    Integer, intent(in) :: n, nfl, nw, n_op, nt
+    Complex (Kind=Kind(0.d0)), intent(inout) :: G(n, n, nfl, nw)
+    Complex (Kind=Kind(0.d0)), intent(in) :: hs_new(nw), prev(nw)
+    Complex (Kind=Kind(0.d0)), intent(out) :: ratio(nw)
+    Logical, intent(in) :: explicit_g
 
-    toggle = .false.
-    im = .false.
-    if (present(inter)) im = inter
-    if (im .and. .not. present(prev)) call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+    Complex (Kind=Kind(0.d0)) :: Ratio_fl(N_FL), Ratiotot, Z1
+    Complex (Kind=Kind(0.d0)) :: Z, D_Mat, myexp, g_loc, Mat11, s1, s2, Mat(V_NMAX,V_NMAX)
+    Integer :: nf, nf_eff, op_dim_nf, p1, m, k
+    if (.not. gpu_is_g_d(G)) then
+       if (host_scheme_is_std()) then
+          call Upgrade_ratio_host(G, n, nfl, nw, n_op, nt, hs_new, prev, ratio, explicit_g)
+       else
+          call Lowrank_ratio_slot(G, n, nfl, nw, n_op, nt, hs_new, prev, ratio, explicit_g)
+       endif
+       return
+    endif
+    if (nw /= 1) call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)   ! walker groups: ticket #31
+    glob_std = explicit_g
     lr = ( gpu_lr_mode() /= 0 .and. .not. glob_std )
-    if (lr) lr = gpu_lr_site_ok(N_op)
+    if (lr) lr = gpu_lr_site_ok(n_op)
     lrf = lr .and. gpu_lr_fast()
-    lrg = (.not. lr) .and. (.not. glob_std) .and. gpu_lr_gen_ok(N_op)    ! P2.6.1: delayed general vertex (G = G0 - X Y^T kept)
+    lrg = (.not. lr) .and. (.not. glob_std) .and. gpu_lr_gen_ok(n_op)    ! P2.6.1: delayed general vertex (G = G0 - X Y^T kept)
     if (.not. (lr .or. lrg)) call gpu_lr_flush_all(2)   ! standard update of this site: G_d must be current
     if (.not. nsigma_new_made) then
        Call nsigma_new%make(1,1)
        nsigma_new_made = .true.
     endif
-    Prev_Ratiotot = cmplx(1.d0,0.d0,kind(0.d0))
-    if (present(prev)) Prev_Ratiotot = prev
-    Ratio = cmplx(1.d0,0.d0,kind(0.d0)); Delta = cmplx(0.d0,0.d0,kind(0.d0)); gpp = Delta
+    if (.not. allocated(l_gb)) allocate(l_gb(V_NMAX,V_NMAX,N_FL), l_Dl(V_NMAX,N_FL), l_Delta(N_FL), l_gpp(N_FL), l_gen(N_FL))
+    Ratio_fl = cmplx(1.d0,0.d0,kind(0.d0)); l_Delta = cmplx(0.d0,0.d0,kind(0.d0)); l_gpp = l_Delta
 
     ! Compute the ratio (Upgrade2)
     nf = 1
-    nsigma_new%f(1,1)  = Hs_new
+    nsigma_new%f(1,1)  = hs_new(1)
     nsigma_new%t(1)    = Op_V(n_op,nf)%Type
     Do nf_eff = 1,N_FL_eff
        nf=Calc_Fl_map(nf_eff)
@@ -554,19 +634,19 @@ Contains
        Z1 = g_loc * ( nsigma_new%Phi(1,1) -  nsigma%Phi(n_op,nt) )
        op_dim_nf = Op_V(n_op,nf)%N_non_zero
        ! P2.6.1: general vertex (rank > 1 or N > 1): the r x r block, Upgrade2's Mat and determinant branches
-       gen(nf) = (op_dim_nf > 1 .or. (op_dim_nf == 1 .and. Op_V(n_op,nf)%N > 1))
-       if (gen(nf)) then
+       l_gen(nf) = (op_dim_nf > 1 .or. (op_dim_nf == 1 .and. Op_V(n_op,nf)%N > 1))
+       if (l_gen(nf)) then
           if (lrg) then
-             call gpu_lr_gen_block(nf, n_op, op_dim_nf, gb(1:op_dim_nf,1:op_dim_nf,nf))
+             call gpu_lr_gen_block(nf, n_op, op_dim_nf, l_gb(1:op_dim_nf,1:op_dim_nf,nf))
           else
-             call rk_block(nf, n_op, op_dim_nf, gb(1:op_dim_nf,1:op_dim_nf,nf))
+             call rk_block(nf, n_op, op_dim_nf, l_gb(1:op_dim_nf,1:op_dim_nf,nf))
           endif
           do m = 1, op_dim_nf
              myexp = exp( Z1* Op_V(n_op,nf)%E(m) )
              Z = myexp - 1.d0
-             Dl(m,nf) = Z
+             l_Dl(m,nf) = Z
              do k = 1, op_dim_nf
-                Mat(k,m) = - Z * gb(k,m,nf)
+                Mat(k,m) = - Z * l_gb(k,m,nf)
              enddo
              Mat(m,m) = myexp + Mat(m,m)
           enddo
@@ -591,172 +671,198 @@ Contains
           ! while the decision is on the host, ADR-001 section 5).
           if (lr) then
              ! delayed / submatrix (gpu_lowrank_mod): G(p,p) of G0 + pending update, one device region, one D->H
-             call gpu_lr_gpp(nf, nf_eff, p1, gpp(nf_eff))
+             call gpu_lr_gpp(nf, nf_eff, p1, l_gpp(nf_eff))
           else
              call Sync_to_host('G diagonal element', 1, G_d(p1,p1,nf))
              upd_cnt(5) = upd_cnt(5) + 1
-             gpp(nf_eff) = G_d(p1,p1,nf)
+             l_gpp(nf_eff) = G_d(p1,p1,nf)
           endif
           myexp = exp( Z1* Op_V(n_op,nf)%E(1) )
           Z = myexp - 1.d0
-          Delta(nf_eff) = Z
-          Mat11 = - Z * gpp(nf_eff)
+          l_Delta(nf_eff) = Z
+          Mat11 = - Z * l_gpp(nf_eff)
           Mat11 = myexp + Mat11
           D_mat = Mat11
        endif
-       Ratio(nf) =  D_Mat * exp( Z1*Op_V(n_op,nf)%alpha )
+       Ratio_fl(nf) =  D_Mat * exp( Z1*Op_V(n_op,nf)%alpha )
     Enddo
 
     ! Fill the non-calculated flavours, as Upgrade2
-    if (reconstruction_needed) call ham%weight_reconstruction(Ratio)
+    if (reconstruction_needed) call ham%weight_reconstruction(Ratio_fl)
 
-    Ratiotot = Product(Ratio)
+    Ratiotot = Product(Ratio_fl)
     nf = 1
     Ratiotot = (Ratiotot**dble(N_SUN)) * nsigma_new%Gama(1,1)/nsigma%Gama(n_op,nt)
-    if (im) then
-       Weight = 1.5D0
-       prev = Prev_Ratiotot*Ratiotot
-    else
-       Ratiotot = Ratiotot * Prev_Ratiotot
-       Weight = S0_ratio * T0_proposal_ratio * abs(  real(Phase * Ratiotot, kind=Kind(0.d0))/real(Phase,kind=Kind(0.d0)) )
-    endif
-
+    ratio(1) = Ratiotot * prev(1)
     upd_cnt(1) = upd_cnt(1) + 1
-    ranf_val = ranf_wrap()
-    if (replay_mode /= 0) call Replay_decision(REPLAY_LOCAL, Weight, ranf_val)
-    if ( Weight > ranf_val )  Then
-       toggle = .true.
-       upd_cnt(2) = upd_cnt(2) + 1
-       if (.not. im) Phase = Phase * Ratiotot/sqrt(Ratiotot*conjg(Ratiotot))
-       Do nf_eff = 1,N_FL_eff
-          nf=Calc_Fl_map(nf_eff)
-          if (gen(nf)) then
-             op_dim_nf = Op_V(n_op,nf)%N_non_zero
-             r2 = op_dim_nf**2
-             call rk_xtri(op_dim_nf, gb(1:op_dim_nf,1:op_dim_nf,nf), Dl(1:op_dim_nf,nf), Xm(1:op_dim_nf,1:op_dim_nf), &
-                  & Tm(1:op_dim_nf,1:op_dim_nf))
-             if (lrg) then
-                if (fault_upd) Xm(1:op_dim_nf,1:op_dim_nf) = Xm(1:op_dim_nf,1:op_dim_nf) * (1.d0 + 1.d-6)   ! negative control (G6)
-                call gpu_lr_gen_accept(nf, n_op, op_dim_nf, reshape(Xm(1:op_dim_nf,1:op_dim_nf), (/r2/)), &
-                     & reshape(Tm(1:op_dim_nf,1:op_dim_nf), (/r2/)))
-                cycle
-             endif
-             if (fault_upd) Xm(1:op_dim_nf,1:op_dim_nf) = Xm(1:op_dim_nf,1:op_dim_nf) * (1.d0 + 1.d-6)   ! negative control (G6)
-             rk_p(1:op_dim_nf) = Op_V(n_op,nf)%P(1:op_dim_nf)
-             rk_w(1:r2) = reshape(Xm(1:op_dim_nf,1:op_dim_nf), (/r2/))
-             rk_w(r2+1:2*r2) = reshape(Tm(1:op_dim_nf,1:op_dim_nf), (/r2/))
-             call Sync_to_device('vertex accept factors (rank r)', (2*r2), rk_w(1))
-             call Sync_to_device_i('vertex accept factors (rank r)', op_dim_nf, rk_p(1))
-#if defined(ALF_LA_HIP)
-             if (hk_enabled()) then
-                call hk_rk_accept(G_d(1,1,nf), Ndim, Ndim, rk_p, op_dim_nf, rk_w, rk_c, rk_t)
-             else
-#endif
-             call k_rk_prep(G_d(1,1,nf), Ndim, Ndim, rk_p, op_dim_nf, rk_w, rk_c, rk_t)
-             call k_rk_upd(G_d(1,1,nf), Ndim, Ndim, op_dim_nf, rk_c, rk_t)
-#if defined(ALF_LA_HIP)
-             endif
-#endif
-             upd_cnt(4) = upd_cnt(4) + 2
-          elseif (Op_V(n_op,nf)%N_non_zero > 0) then
-             p1 = Op_V(n_op,nf)%P(1)
-             ! u = Delta, v(P) = 1 - G(P,P): x_v = u/(1 + v u), ZGERU alpha = -x_v(P)
-             vii = 1.d0 - gpp(nf_eff)
-             xv  = Delta(nf_eff)/(1.d0 + vii*Delta(nf_eff))
-             Zg  = - xv
-             if (lr) then
-                if (fault_upd) xv = xv * (1.d0 + 1.d-6)        ! negative control (ALF_GPU_FAULT=upd, G6)
-                call gpu_lr_accept(nf, nf_eff, p1, xv)
-             else
-                if (fault_upd) Zg = Zg * (1.d0 + 1.d-6)        ! negative control (ALF_GPU_FAULT=upd)
-                call k_upd_prep(G_d(1,1,nf), Ndim, Ndim, p1, scr_vec(1,1), scr_vec(1,2))
-                call k_upd_geru(G_d(1,1,nf), Ndim, Ndim, real(Zg), aimag(Zg), scr_vec(1,1), scr_vec(1,2))
-                upd_cnt(4) = upd_cnt(4) + 2
-             endif
-          endif
-       enddo
-       if (lrf) call gpu_lr_commit()           ! delayed fast path: both flavours' accepts in one launch
-       ! Flip the spin: host field, and the device copy that the wrap kernels read
-       nsigma%f(n_op,nt) = nsigma_new%f(1,1)
-       nsigma_d(n_op,nt) = nsigma%f(n_op,nt)
-       if (lrf) then
-          continue                              ! the device copy is written by the next launch (gpu_lr_defer)
-       elseif (.not. fault_nsig) then
-          ! one scalar H->D: the device copy of the field must follow the accepted flip (no stale nsigma_d reads)
-          call Sync_to_device('field, after an accepted update', 1, nsigma_d(n_op,nt))
-          upd_cnt(6) = upd_cnt(6) + 1
-       endif
-    endif
-
-    if (.not. im) then
-       Call Control_upgrade(toggle)
-       Call Control_upgrade_eff(toggle)
-    endif
-  End Subroutine site_update
-
-!--------------------------------------------------------------------
-!> Wrapgr_Random_update on the device-resident G: the model proposes on the host (Global_move_tau, fields current there),
-!> per flip gpu_placegr, Op_Wrapup N_Type 1, site_update (INTERMEDIATE for all flips but the last, FINAL for the last),
-!> Op_Wrapup N_Type 2; a rejected move with Flip_length > 1 restores G from the device copy G_st_d and the fields (host and
-!> nsigma_d).  Same random numbers in the same order as the CPU.  On return G is at m.
-  Subroutine gpu_random_update(m, nt, PHASE, N_Global_tau)
-    Implicit none
-    Integer, intent(inout) :: m
-    Integer, intent(in) :: nt, N_Global_tau
-    Complex (Kind=Kind(0.d0)), intent(inout) :: PHASE
-
-    Integer :: n, Flip_length, nf, nf_eff, ng_c, Flip_count
-    Real (Kind=Kind(0.d0)) :: T0_Proposal_ratio, S0_ratio
-    Complex (Kind=Kind(0.d0)) :: Prev_Ratiotot
-    Logical :: Acc
-    Integer, allocatable :: Flip_list(:)
-    Complex (Kind=Kind(0.d0)), allocatable :: Flip_value(:), Flip_value_st(:)
-    Real (Kind=Kind(0.d0)), parameter :: Zero = Eps_small
-
-    Allocate ( Flip_list(Size(Op_V,1)), Flip_value(Size(Op_V,1)), Flip_value_st(Size(Op_V,1)) )
-    call gpu_lr_flush_all(2)
-    glob_std = .true.
-    Acc = .false.
-    Do ng_c = 1,N_Global_tau
-       Call ham%Global_move_tau(T0_Proposal_ratio, S0_ratio, Flip_list, Flip_length, Flip_value, nt)
-       If ( T0_Proposal_ratio > Zero ) Then
-          Call sort_flips(Flip_length, Flip_list, Flip_value)
-          Do Flip_count = 1, Flip_length-1
-             Flip_value_st(Flip_count) = nsigma%f( Flip_list(Flip_count), nt )
-          Enddo
-          Prev_Ratiotot = cmplx(1.d0,0.d0,kind(0.d0))
-          Do Flip_count = 1,Flip_length
-             n = Flip_list(Flip_count)
-             call gpu_placegr(m, n-1, nt)
-             If ( Flip_count == 1 .and. Flip_length > 1 ) call g_backup(.true.)
-             Do nf_eff = 1, N_FL_eff
-                nf = Calc_Fl_map(nf_eff)
-                call site_wrap(nf, n, nt, 1)
-             enddo
-             call site_update(n, nt, PHASE, Flip_value(Flip_count), S0_ratio, T0_Proposal_ratio, Acc, &
-                  & Prev_Ratiotot, Flip_count < Flip_length)
-             Do nf_eff = 1, N_FL_eff
-                nf = Calc_Fl_map(nf_eff)
-                call site_wrap2(nf, n, nt, 1)
-             enddo
-             m = n
-          enddo
-          If ( .not. Acc .and. Flip_length > 1 ) then
-             if (.not. fault_gtau) call g_backup(.false.)
-             m = Flip_list(1) - 1
-             Do Flip_count = 1, Flip_length-1
-                n = Flip_list(Flip_count)
-                nsigma%f(n, nt) = Flip_value_st(Flip_count)
-                nsigma_d(n, nt) = nsigma%f(n, nt)
-                call Sync_to_device('field, global tau move', 1, nsigma_d(n,nt))
-                upd_cnt(6) = upd_cnt(6) + 1
-             Enddo
-          Endif
-       endif
-    Enddo
     glob_std = .false.
-    Deallocate ( Flip_list, Flip_value, Flip_value_st )
-  end Subroutine gpu_random_update
+  end Subroutine Gpu_local_ratio
+
+!> Operation accept (the accepted branch of the former site_update): the update of G_d of the proposal of the last
+!> Gpu_local_ratio, then the field on the host and the device copy nsigma_d (one scalar H->D).
+  Subroutine Gpu_local_accept(G, n, nfl, nw, n_op, nt, hs_new, acc, explicit_g)
+    Implicit none
+    Integer, intent(in) :: n, nfl, nw, n_op, nt
+    Complex (Kind=Kind(0.d0)), intent(inout) :: G(n, n, nfl, nw)
+    Complex (Kind=Kind(0.d0)), intent(in) :: hs_new(nw)
+    Logical, intent(in) :: acc(nw), explicit_g
+
+    Complex (Kind=Kind(0.d0)) :: vii, xv, Zg
+    Complex (Kind=Kind(0.d0)) :: Xm(V_NMAX,V_NMAX), Tm(V_NMAX,V_NMAX)
+    Integer :: nf, nf_eff, op_dim_nf, p1, r2
+    if (.not. gpu_is_g_d(G)) then
+       if (host_scheme_is_std()) then
+          call Upgrade_accept_host(G, n, nfl, nw, n_op, nt, hs_new, acc, explicit_g)
+       else
+          call Lowrank_accept_slot(G, n, nfl, nw, n_op, nt, hs_new, acc, explicit_g)
+       endif
+       return
+    endif
+    if (.not. acc(1)) return
+    glob_std = explicit_g
+    vtx_acc = .true.
+    upd_cnt(2) = upd_cnt(2) + 1
+    Do nf_eff = 1,N_FL_eff
+       nf=Calc_Fl_map(nf_eff)
+       if (l_gen(nf)) then
+          op_dim_nf = Op_V(n_op,nf)%N_non_zero
+          r2 = op_dim_nf**2
+          call rk_xtri(op_dim_nf, l_gb(1:op_dim_nf,1:op_dim_nf,nf), l_Dl(1:op_dim_nf,nf), Xm(1:op_dim_nf,1:op_dim_nf), &
+               & Tm(1:op_dim_nf,1:op_dim_nf))
+          if (lrg) then
+             if (fault_upd) Xm(1:op_dim_nf,1:op_dim_nf) = Xm(1:op_dim_nf,1:op_dim_nf) * (1.d0 + 1.d-6)   ! negative control (G6)
+             call gpu_lr_gen_accept(nf, n_op, op_dim_nf, reshape(Xm(1:op_dim_nf,1:op_dim_nf), (/r2/)), &
+                  & reshape(Tm(1:op_dim_nf,1:op_dim_nf), (/r2/)))
+             cycle
+          endif
+          if (fault_upd) Xm(1:op_dim_nf,1:op_dim_nf) = Xm(1:op_dim_nf,1:op_dim_nf) * (1.d0 + 1.d-6)   ! negative control (G6)
+          rk_p(1:op_dim_nf) = Op_V(n_op,nf)%P(1:op_dim_nf)
+          rk_w(1:r2) = reshape(Xm(1:op_dim_nf,1:op_dim_nf), (/r2/))
+          rk_w(r2+1:2*r2) = reshape(Tm(1:op_dim_nf,1:op_dim_nf), (/r2/))
+          call Sync_to_device('vertex accept factors (rank r)', (2*r2), rk_w(1))
+          call Sync_to_device_i('vertex accept factors (rank r)', op_dim_nf, rk_p(1))
+#if defined(ALF_LA_HIP)
+          if (hk_enabled()) then
+             call hk_rk_accept(G_d(1,1,nf), Ndim, Ndim, rk_p, op_dim_nf, rk_w, rk_c, rk_t)
+          else
+#endif
+          call k_rk_prep(G_d(1,1,nf), Ndim, Ndim, rk_p, op_dim_nf, rk_w, rk_c, rk_t)
+          call k_rk_upd(G_d(1,1,nf), Ndim, Ndim, op_dim_nf, rk_c, rk_t)
+#if defined(ALF_LA_HIP)
+          endif
+#endif
+          upd_cnt(4) = upd_cnt(4) + 2
+       elseif (Op_V(n_op,nf)%N_non_zero > 0) then
+          p1 = Op_V(n_op,nf)%P(1)
+          ! u = Delta, v(P) = 1 - G(P,P): x_v = u/(1 + v u), ZGERU alpha = -x_v(P)
+          vii = 1.d0 - l_gpp(nf_eff)
+          xv  = l_Delta(nf_eff)/(1.d0 + vii*l_Delta(nf_eff))
+          Zg  = - xv
+          if (lr) then
+             if (fault_upd) xv = xv * (1.d0 + 1.d-6)        ! negative control (ALF_GPU_FAULT=upd, G6)
+             call gpu_lr_accept(nf, nf_eff, p1, xv)
+          else
+             if (fault_upd) Zg = Zg * (1.d0 + 1.d-6)        ! negative control (ALF_GPU_FAULT=upd)
+             call k_upd_prep(G_d(1,1,nf), Ndim, Ndim, p1, scr_vec(1,1), scr_vec(1,2))
+             call k_upd_geru(G_d(1,1,nf), Ndim, Ndim, real(Zg), aimag(Zg), scr_vec(1,1), scr_vec(1,2))
+             upd_cnt(4) = upd_cnt(4) + 2
+          endif
+       endif
+    enddo
+    if (lrf) call gpu_lr_commit()           ! delayed fast path: both flavours' accepts in one launch
+    ! Flip the spin: host field, and the device copy that the wrap kernels read
+    nsigma%f(n_op,nt) = hs_new(1)
+    nsigma_d(n_op,nt) = nsigma%f(n_op,nt)
+    if (lrf) then
+       continue                              ! the device copy is written by the next launch (gpu_lr_defer)
+    elseif (.not. fault_nsig) then
+       ! one scalar H->D: the device copy of the field must follow the accepted flip (no stale nsigma_d reads)
+       call Sync_to_device('field, after an accepted update', 1, nsigma_d(n_op,nt))
+       upd_cnt(6) = upd_cnt(6) + 1
+    endif
+    if (explicit_g .and. gsave_on) call log_field(n_op, nt)
+    glob_std = .false.
+  end Subroutine Gpu_local_accept
+
+!> Records a field flipped by an explicit update since LOCAL_G_SAVE (the restore re-sends it to the device)
+  Subroutine log_field(n_op, nt)
+    Implicit none
+    Integer, intent(in) :: n_op, nt
+    Integer, allocatable :: tmp(:,:)
+    if (.not. allocated(flog)) allocate(flog(2,16))
+    if (nflog == size(flog,2)) then
+       allocate(tmp(2, 2*nflog)); tmp(:,1:nflog) = flog; call move_alloc(tmp, flog)
+    endif
+    nflog = nflog + 1
+    flog(1,nflog) = n_op; flog(2,nflog) = nt
+  end Subroutine log_field
+
+!> Operation flush. Device: LOCAL_SLICE_ENTER makes G_d current (g_in), registers the host GR as its mirror and marks the host
+!> copy stale; the slice end flushes the delayed / submatrix state; LOCAL_G_SAVE / _RESTORE keep and put back G_d (device
+!> to device), the restore also re-sends the fields flipped since the save.
+  Subroutine Gpu_local_flush(G, n, nfl, nw, point)
+    Implicit none
+    Integer, intent(in) :: n, nfl, nw, point
+    Complex (Kind=Kind(0.d0)), intent(inout) :: G(n, n, nfl, nw)
+    Integer :: i
+    if (point == LOCAL_SLICE_ENTER) then
+       if (gpu_upd_enabled()) then
+          upd_cnt(10) = upd_cnt(10) + 1
+          call g_in(G(:,:,:,1))
+          call gpu_set_mirror(G)
+          call g_out(G(:,:,:,1))      ! the device copy is the current one from here on
+          nflog = 0; gsave_on = .false.
+       endif
+       return
+    endif
+    if (.not. gpu_is_g_d(G)) then
+       if (host_scheme_is_std()) then
+          call Upgrade_flush_host(G, n, nfl, nw, point)
+       else
+          call Lowrank_flush_slot(G, n, nfl, nw, point)
+       endif
+       return
+    endif
+    select case (point)
+    case (LOCAL_SLICE_BEGIN)
+       call up_tic(UP_SEQ)
+    case (LOCAL_SLICE_END, LOCAL_SWEEP_END)
+       call gpu_lr_flush_all(2)         ! delayed / submatrix: G_d must be current at the end of the slice
+       call up_sync_toc(UP_SEQ)
+    case (LOCAL_G_SAVE)
+       call gpu_lr_flush_all(2)
+       call g_backup(.true.)
+       nflog = 0; gsave_on = .true.
+    case (LOCAL_G_RESTORE)
+       if (.not. fault_gtau) call g_backup(.false.)
+       do i = 1, nflog
+          nsigma_d(flog(1,i), flog(2,i)) = nsigma%f(flog(1,i), flog(2,i))
+          call Sync_to_device('field, global tau move', 1, nsigma_d(flog(1,i), flog(2,i)))
+          upd_cnt(6) = upd_cnt(6) + 1
+       enddo
+       nflog = 0; gsave_on = .false.
+    case default                        ! LOCAL_FLUSH_NOW
+       call gpu_lr_flush_all(2)
+    end select
+  end Subroutine Gpu_local_flush
+
+!> Optional operation pass: the device vertex blocks (gpu_vxblock_mod) do the whole vertex loop of the slice, with their own
+!> proposals, decisions (Replay_force) and accounting, in the random-number order of the host loop. done = .false. when
+!> the blocks are not active (or G is host data): the caller runs the per-vertex loop.
+  Subroutine Gpu_local_pass(G, n, nfl, nw, nt, n1, n2, dir, phase, propose_s0, done)
+    Implicit none
+    Integer, intent(in) :: n, nfl, nw, nt, n1, n2, dir
+    Complex (Kind=Kind(0.d0)), intent(inout) :: G(n, n, nfl, nw)
+    Complex (Kind=Kind(0.d0)), intent(inout) :: phase(nw)
+    Logical, intent(in) :: propose_s0
+    Logical, intent(out) :: done
+    done = .false.
+    if (.not. gpu_is_g_d(G)) return
+    if (nw /= 1) return
+    if (.not. gpu_vxb_on(.true., gpu_lr_mode())) return
+    call gpu_vxb_pass(n1, n2, nt, dir, phase(1), propose_s0)
+    done = .true.
+  end Subroutine Gpu_local_pass
 
 !> save = .true.: G_st_d = G_d; else G_d = G_st_d (flavours of Calc_Fl_map, device to device)
   Subroutine g_backup(save)
@@ -776,200 +882,6 @@ Contains
        endif
     enddo
   end Subroutine g_backup
-
-!> Wrapgr_sort_value (Wrapgr_mod uses this module): bubble sort of Flip_list, Flip_value follows
-  Subroutine sort_flips(Flip_length, Flip_list, Flip_value)
-    Implicit none
-    Integer, intent(in) :: Flip_length
-    Integer, intent(inout) :: Flip_list(:)
-    Complex (Kind=Kind(0.d0)), intent(inout) :: Flip_value(:)
-    Integer :: swaps, nc, temp
-    Complex (Kind=Kind(0.d0)) :: X
-    if ( Flip_length == 1 ) return
-    do
-       swaps = 0
-       do nc = 1, (Flip_length - 1)
-          if ( Flip_list(nc) > Flip_list(nc+1) ) then
-             temp            = Flip_list(nc)
-             Flip_list(nc)   = Flip_list(nc+1)
-             Flip_list(nc+1) = temp
-             X                = Flip_value(nc)
-             Flip_value(nc)   = Flip_value(nc+1)
-             Flip_value(nc+1) = X
-             swaps = swaps + 1
-          end if
-       end do
-       if ( swaps == 0 ) exit
-    end do
-  end Subroutine sort_flips
-
-!--------------------------------------------------------------------
-!> WRAPGRUP of Wrapgr_mod on the device: G(tau) -> G(tau+1) with the sequential updates of slice tau+1.
-!> Global tau moves (N_Global_tau > 0) after the sequential range, as WRAPGRUP; Global_moves run as the host Global_Updates (main.F90), MALA in the sweep as host sweeps.
-  Subroutine gpu_wrapgrup(GR, NTAU, PHASE, Propose_S0, Nt_sequential_start, Nt_sequential_end, N_Global_tau)
-    Implicit none
-    Complex (Kind=Kind(0.d0)), intent(inout) :: GR(:,:,:)
-    Complex (Kind=Kind(0.d0)), intent(inout) :: PHASE
-    Integer, intent(in) :: NTAU
-    Logical, intent(in) :: Propose_S0
-    Integer, intent(in) :: Nt_sequential_start, Nt_sequential_end, N_Global_tau
-
-    Integer :: nf, nf_eff, NTAU1, n, m
-    Complex (Kind=Kind(0.d0)) :: HS_New
-    Real (Kind=Kind(0.d0)) :: T0_proposal, T0_Proposal_ratio, S0_ratio
-    Logical :: Acc, toggle1, fast_lr, bm, vxb
-
-    upd_cnt(10) = upd_cnt(10) + 1
-    fast_lr = gpu_lr_fast()
-    bm = gpu_lr_blockmode()
-    NTAU1 = NTAU + 1
-    call g_in(GR)
-    if (up_on()) call up_tic(UP_HOP)
-    ! Wrap up with B(tau1): the hopping through the slot, on G_d (a walker group of one)
-    call Propagate_slice(G_d, Ndim, N_FL, 1, ntau1, +1)
-    ! G is at m = 0; the sequential range starts at m = Nt_sequential_start - 1 (KNOWN_ISSUES.md, H5)
-    if (Nt_sequential_end >= Nt_sequential_start) call gpu_placegr(0, Nt_sequential_start-1, ntau1)
-    call up_sync_toc(UP_HOP)
-    call up_tic(UP_SEQ)
-    ! P2.11: device vertex blocks (whole vertex update on the device, delayed rank-k update per block)
-    vxb = (.not. glob_std) .and. gpu_vxb_on(.true., gpu_lr_mode())
-    if (vxb) call gpu_vxb_pass(Nt_sequential_start, Nt_sequential_end, ntau1, 1, PHASE, Propose_S0)
-    Do n = Nt_sequential_start,Nt_sequential_end
-       if (vxb) exit
-       if (bm) then
-          call gpu_lr_blk_enter(n, Nt_sequential_end, 1, ntau1, .true.)   ! submatrix block mode: host block, wrap on the host copy
-       elseif (fast_lr) then
-          call gpu_lr_step_up(n, ntau1)             ! wrap + gather / G(p,p) of all flavours, one launch (old field)
-       else
-          Do nf_eff = 1, N_FL_eff
-             nf=Calc_Fl_map(nf_eff)
-             call site_wrap(nf, n, ntau1, 1)           ! Op_Wrapup, N_Type 1 (reads nsigma_d(n,ntau1), the old field)
-          enddo
-       endif
-       nf = 1
-       T0_proposal       = 1.5D0
-       T0_Proposal_ratio = 1.D0
-       Hs_New =   nsigma%flip(n,ntau1)
-       S0_ratio          = ham%S0(n,ntau1, Hs_New )
-       if ( Propose_S0 ) then
-          If ( Op_V(n,nf)%type == 1)  then
-             T0_proposal       = 1.d0 - 1.d0/(1.d0+S0_ratio)
-             T0_Proposal_ratio = 1.d0/S0_ratio
-          endif
-       Endif
-       Acc = .false.
-       If ( T0_proposal > ranf_wrap() ) Then
-          call site_update(n, ntau1, PHASE, HS_new, S0_ratio, T0_Proposal_ratio, Acc)
-       else
-          toggle1 = .false.
-          Call Control_upgrade_eff(toggle1)
-       Endif
-       if (bm) then
-          call gpu_lr_blk_leave(n, ntau1, .false.)
-       elseif (fast_lr) then
-          call gpu_lr_defer(n, ntau1, Acc, .false.)
-       endif
-       ! Op_Wrapup with N_Type 2 (P2.6.1: non-diagonal operators; nothing for diagonal ones)
-       if (.not. (bm .or. fast_lr)) then
-          Do nf_eff = 1, N_FL_eff
-             nf=Calc_Fl_map(nf_eff)
-             call site_wrap2(nf, n, ntau1, 1)
-          enddo
-       endif
-    Enddo
-    call gpu_lr_flush_all(2)                    ! delayed / submatrix: G_d must be current at the end of the slice
-    call up_sync_toc(UP_SEQ)
-    m = 0
-    if (Nt_sequential_end >= Nt_sequential_start) m = Nt_sequential_end
-    if (N_Global_tau > 0) call gpu_random_update(m, ntau1, PHASE, N_Global_tau)
-    ! G leaves at m = Size(Op_V,1) (KNOWN_ISSUES.md, H5)
-    call gpu_placegr(m, Size(Op_V,1), ntau1)
-    call g_out(GR)
-  end Subroutine gpu_wrapgrup
-
-!--------------------------------------------------------------------
-!> WRAPGRDO of Wrapgr_mod on the device: updates of slice tau, then G(tau) -> G(tau-1).
-  Subroutine gpu_wrapgrdo(GR, NTAU, PHASE, Propose_S0, Nt_sequential_start, Nt_sequential_end, N_Global_tau)
-    Implicit none
-    Complex (Kind=Kind(0.d0)), intent(inout) :: GR(:,:,:)
-    Complex (Kind=Kind(0.d0)), intent(inout) :: PHASE
-    Integer, intent(in) :: NTAU
-    Logical, intent(in) :: Propose_S0
-    Integer, intent(in) :: Nt_sequential_start, Nt_sequential_end, N_Global_tau
-
-    Integer :: nf, nf_eff, n, m, m1
-    Complex (Kind=Kind(0.d0)) :: HS_New
-    Real (Kind=Kind(0.d0)) :: T0_proposal, T0_Proposal_ratio, S0_ratio
-    Logical :: Acc, toggle1, fast_lr, bm, vxb
-
-    upd_cnt(10) = upd_cnt(10) + 1
-    fast_lr = gpu_lr_fast()
-    bm = gpu_lr_blockmode()
-    call g_in(GR)
-    m = Size(Op_V,1)
-    if (N_Global_tau > 0) call gpu_random_update(m, ntau, PHASE, N_Global_tau)
-    m1 = 0
-    if (Nt_sequential_end >= Nt_sequential_start) m1 = Nt_sequential_end
-    if (up_on()) call up_tic(UP_HOP)
-    call gpu_placegr(m, m1, ntau)
-    call up_sync_toc(UP_HOP)
-    call up_tic(UP_SEQ)
-    vxb = (.not. glob_std) .and. gpu_vxb_on(.true., gpu_lr_mode())
-    if (vxb) call gpu_vxb_pass(Nt_sequential_start, Nt_sequential_end, ntau, -1, PHASE, Propose_S0)
-    Do n =  Nt_sequential_end, Nt_sequential_start, -1
-       if (vxb) exit
-       ! Op_Wrapdo with N_Type 2 (P2.6.1: non-diagonal operators; nothing for diagonal ones)
-       if (.not. (bm .or. fast_lr)) then
-          Do nf_eff = 1, N_FL_eff
-             nf=Calc_Fl_map(nf_eff)
-             call site_wrap2(nf, n, ntau, -1)
-          enddo
-       endif
-       if (bm) then
-          call gpu_lr_blk_enter(n, Nt_sequential_start, -1, ntau, .false.)
-       elseif (fast_lr) then
-          call gpu_lr_step_down(n, ntau)   ! deferred wrap of the previous vertex + gather / G(p,p), one launch
-       endif
-       nf = 1
-       T0_proposal       = 1.5D0
-       T0_Proposal_ratio = 1.D0
-       HS_new            = nsigma%flip(n,ntau)
-       S0_ratio          = ham%S0(n,ntau,HS_new)
-       if ( Propose_S0 ) then
-          If ( Op_V(n,nf)%type == 1)  then
-             T0_proposal       = 1.d0 - 1.d0/(1.d0+S0_ratio)
-             T0_Proposal_ratio = 1.d0/S0_ratio
-          endif
-       Endif
-       Acc = .false.
-       If ( T0_proposal > ranf_wrap() ) Then
-          call site_update(n, ntau, PHASE, HS_new, S0_ratio, T0_Proposal_ratio, Acc)
-       else
-          toggle1 = .false.
-          Call Control_upgrade_eff(toggle1)
-       Endif
-       ! the field has changed after the update: Op_Wrapdo N_Type 1 reads the new nsigma_d(n,ntau)
-       if (bm) then
-          call gpu_lr_blk_leave(n, ntau, .true.)      ! host wrap (final field); the block closes after its last vertex
-       elseif (fast_lr) then
-          call gpu_lr_defer(n, ntau, Acc, .true.)     ! the wrap follows in the next launch (or the end-of-slice sync)
-       else
-          Do nf_eff = 1, N_FL_eff
-             nf=Calc_Fl_map(nf_eff)
-             call site_wrap(nf, n, ntau, -1)
-          enddo
-       endif
-    Enddo
-    call gpu_lr_flush_all(2)                    ! delayed / submatrix: flush before the hopping wrap
-    call up_sync_toc(UP_SEQ)
-    call up_tic(UP_HOP)
-    ! G is at m = Nt_sequential_start - 1; the hopping propagation needs m = 0 (KNOWN_ISSUES.md, H5)
-    if (Nt_sequential_end >= Nt_sequential_start) call gpu_placegr(Nt_sequential_start-1, 0, ntau)
-    call Propagate_slice(G_d, Ndim, N_FL, 1, ntau, -1)    ! the hopping through the slot, on G_d
-    call up_sync_toc(UP_HOP)
-    call g_out(GR)
-  end Subroutine gpu_wrapgrdo
-
 
 end Module gpu_update_mod
 #endif

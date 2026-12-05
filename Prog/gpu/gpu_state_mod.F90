@@ -151,7 +151,7 @@ Module gpu_state_mod
        &                       scr_work, scr_r, scr_ipiv, V_NMAX, Sync_to_device, Sync_to_host, &
        &                       Dev_map_state, Dev_unmap_state, Sync_write_info, Sync_to_device_r, Sync_to_host_r, &
        &                       Sync_to_device_i, Sync_to_host_i
-  Use, intrinsic :: iso_c_binding, only: c_ptr, c_loc, c_associated
+  Use, intrinsic :: iso_c_binding, only: c_ptr, c_loc, c_associated, c_null_ptr
 
   Implicit none
 
@@ -162,7 +162,7 @@ Module gpu_state_mod
   Public :: td_grp, td_n, td_any, td_symm_active
   Public :: rnd, rand_mat, rel_diff, is_finite, finite_c, selftest_fail, info_line, same_bits_c, same_bits
   Public :: v_sstart, v_seg, v_hasnd, v_nd
-  Public :: gpu_is_g_d
+  Public :: gpu_is_g_d, gpu_is_mirror, gpu_set_mirror
   Public :: g_dev_ok, g_host_ok
   Public :: upd_cnt
   ! the debug switches of the device path (debug namelist, ticket #17): the other GPU files only call these
@@ -204,6 +204,9 @@ Module gpu_state_mod
 
   Character (len=256) :: info_file = 'info'
   Logical :: info_root = .true.
+  !> The host Green function GR of the walker that the slots are called with (set by the slot local_update at
+  !> LOCAL_SLICE_ENTER): while the device copy is the current one, a slot call with GR works on G_d.
+  Type (c_ptr), Save :: mirror_addr = c_null_ptr
 
 Contains
 
@@ -217,13 +220,31 @@ Contains
     Call Accel_declare_flag('gpu_disable', .false., ACCEL_STABLE)
   End Subroutine Gpu_declare_settings
 
-  !> .true. iff X (passed without a copy, by its first element) is G_d, the device-resident Green function: the device
-  !> variants of the slots work on it and leave host data to the host variant (slot_propagate_mod).
+  !> Records X (by its first element) as the host mirror of G_d.
+  Subroutine gpu_set_mirror(X)
+    Implicit none
+    Complex (Kind=Kind(0.d0)), Target, intent(in) :: X(*)
+    mirror_addr = c_loc(X(1))
+  End Subroutine gpu_set_mirror
+
+  !> .true. iff X is the registered host mirror of G_d (not G_d itself): a device kernel must then be given G_d.
+  Logical Function gpu_is_mirror(X)
+    Implicit none
+    Complex (Kind=Kind(0.d0)), Target, intent(in) :: X(*)
+    gpu_is_mirror = c_associated(c_loc(X(1)), mirror_addr)
+  End Function gpu_is_mirror
+
+  !> .true. iff X (passed without a copy, by its first element) is G_d, the device-resident Green function, or the host
+  !> mirror of G_d while the host copy is stale (g_host_ok false): the device variants of the slots work on G_d and leave
+  !> host data to the host variant (slot_propagate_mod, slot_local_update_mod).
   Logical Function gpu_is_g_d(X)
     Implicit none
     Complex (Kind=Kind(0.d0)), Target, intent(in) :: X(*)
     gpu_is_g_d = .false.
-    If (allocated(G_d)) gpu_is_g_d = c_associated(c_loc(X(1)), addr(G_d))
+    If (allocated(G_d)) then
+       gpu_is_g_d = c_associated(c_loc(X(1)), addr(G_d))
+       If (.not. gpu_is_g_d .and. c_associated(c_loc(X(1)), mirror_addr)) gpu_is_g_d = any(.not. g_host_ok)
+    Endif
   contains
     Type (c_ptr) Function addr(Y)
       Complex (Kind=Kind(0.d0)), Target, intent(in) :: Y(*)

@@ -54,14 +54,16 @@ module accelerate_mod
   use slot_measure_mod, only: Measure_eq, Measure_tau, Measure_add, Measure_declare, Measure_pick, Measure_on_device
   use slot_local_update_mod, only: Local_wrap, Local_ratio, Local_accept, Local_flush, Local_update_add, &
        &                           Local_update_declare, Local_update_pick, Local_update_on_device, &
-       &                           LOCAL_FLUSH_NOW, LOCAL_SLICE_BEGIN, LOCAL_SLICE_END, LOCAL_SWEEP_END
+       &                           LOCAL_FLUSH_NOW, LOCAL_SLICE_BEGIN, LOCAL_SLICE_END, LOCAL_SWEEP_END, &
+       &                           Local_pass, Local_gstore_host, LOCAL_SLICE_ENTER, LOCAL_G_SAVE, LOCAL_G_RESTORE
   implicit none
   private
   public :: Accel_init, Accel_backend, Accel_declare_slots, Accel_dispatch
   public :: Propagate_slice, Propagate_slice_add, Propagate_slice_pick, Propagate_slice_on_device
   public :: Measure_eq, Measure_tau, Measure_add, Measure_pick, Measure_on_device
   public :: Local_wrap, Local_ratio, Local_accept, Local_flush, Local_update_add, Local_update_declare, &
-       &    Local_update_pick, Local_update_on_device, LOCAL_FLUSH_NOW, LOCAL_SLICE_BEGIN, LOCAL_SLICE_END, LOCAL_SWEEP_END
+       &    Local_update_pick, Local_update_on_device, LOCAL_FLUSH_NOW, LOCAL_SLICE_BEGIN, LOCAL_SLICE_END, LOCAL_SWEEP_END, &
+       &    Local_pass, Local_gstore_host, LOCAL_SLICE_ENTER, LOCAL_G_SAVE, LOCAL_G_RESTORE
 
   logical :: installed = .false.
 contains

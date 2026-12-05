@@ -55,7 +55,7 @@ is declared `ACCEL_EXPERIMENTAL`.
 ## Settings that were environment variables (ticket #18)
 
 The GPU tuning switches are settings of the acceleration file. Experimental (they need `allow_experimental = .true.`): `gpu_tl`,
-`gpu_tr`, `gpu_vb`, `gpu_hopd`, `gpu_vxb`, `gpu_vxb_m`, `gpu_vxb_nt`, `gpu_vxb_nat`, and the variant `lu` of the slot `cgr_phase`
+`gpu_tr`, `gpu_vb`, `gpu_hopd`, `gpu_vxb`, `gpu_vxb_m`, `gpu_vxb_nt`, `gpu_vxb_nat` (0: no native kernel, so no vertex blocks), and the variant `lu` of the slot `cgr_phase`
 (`tracked` is the default, host and device). Not experimental: `gpu_disable` (run the host path), `gpu_hostft`, `sycl_asyncblk`,
 `sycl_blkfuse`, `sycl_blkpf`, `sycl_obscorr`, `hip_qr`, `hip_async`, `shm_chunk_gb`.
 `ALF_UNSTABLE_THRESHOLD` is `Unstable_threshold` in `&VAR_QMC` (default 10), `ALFSB_COUNT` is `sycl_count` of the debug namelist.

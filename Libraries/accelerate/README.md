@@ -11,7 +11,7 @@ backend folder per technology (folders are named after technologies, never after
 | `slots/` | the slots of the algorithm steps: one module per slot (`slot_<step>_mod.F90`: interface, procedure pointer, variant list), the shared variant list `accel_slot_mod.F90` |
 | `config/` | the acceleration settings: declarations, acceleration file, start-up checks, GPU INFO box (ADR 0004) |
 | `backends/host/` | host reference (`GPU=none`, `GPU=host`): installs nothing; native vertex-block kernel on the CPU, the CPU MKL helper |
-| `backends/shared/` | the one fused vertex kernel body and its Fortran interface, used by host, cuda and sycl_onemkl |
+| `backends/shared/` | the one fused vertex kernel body and its Fortran interface, used by host, cuda, hip and sycl_onemkl |
 | `backends/cuda/` | cuBLAS/cuSOLVER `la_*` variants, CUDA vertex kernel (`GPU=nvidia`) |
 | `backends/hip/` | hipBLAS/hipSOLVER `la_*` variants, HIP kernels and QR (`GPU=amd`) |
 | `backends/sycl_onemkl/` | oneMKL `la_*` variants, SYCL vertex kernel and blocks (`GPU=intel`) |
@@ -44,7 +44,7 @@ build's device variant, else host). Slots today:
 | `stab_scheme` (the scheme; its variant: default of the scheme) | stabilise at a stabilisation slice (sweeps); slot and dispatcher in `Prog/montecarlo/stabilisation/stabilisation_mod.F90`, because its arguments are Prog types | scheme `householder_qr`, variant `host` (`Prog/montecarlo/stabilisation/householder_qr/householder_qr_mod.F90`) |
 | `langevin_forces` | forces pass (`Forces_pass`) and storage reset (`Forces_reset`) of the Langevin, HMC and global MALA steps; slot in `Prog/montecarlo/update/continuous/slot_forces_mod.F90` (Prog types) | `host` (`Prog/montecarlo/update/continuous/Langevin_HMC_mod.F90`), `openmp_offload` (`Prog/gpu/gpu_langevin_mod.F90`, GPU builds) |
 | `walker_sync` | the synchronisation points around a host-only step (tempering exchange, global moves): `Walker_to_host`, `Walker_to_device`; slot in `Prog/montecarlo/slot_walker_sync_mod.F90` (Prog types) | `host` (no copies, same module), `openmp_offload` (`Prog/gpu/gpu_langevin_mod.F90`, GPU builds) |
-| `local_update` (key `Sequential_scheme`) | the local update of one vertex: wrap, ratio, accept, flush (WRAPGRUP, WRAPGRDO, global tau moves; the decision is `Upgrade2`) | `standard` (`Prog/montecarlo/update/local/upgrade_mod.F90`), `delayed`, `submatrix`, `auto` (`Prog/montecarlo/update/local/lowrank_update_mod.F90`) |
+| `local_update` (key `Sequential_scheme`) | the local update of one vertex: wrap, ratio, accept, flush (WRAPGRUP, WRAPGRDO, global tau moves; the decision is `Upgrade2`) | `standard` (`Prog/montecarlo/update/local/upgrade_mod.F90`), `delayed`, `submatrix`, `auto` (`Prog/montecarlo/update/local/lowrank_update_mod.F90`); in a GPU build the device variants of the same names (`Prog/gpu/gpu_update_mod.F90`) are the default and the host ones are `standard_host`, `delayed_host`, ... |
 
 Variants that read model data (hopping tables, operators) stay next to that data in `Prog/` until the model data reaches
 them through the walker group; the other steps (update, stabilise, time-displaced step, measure) get their slots with
