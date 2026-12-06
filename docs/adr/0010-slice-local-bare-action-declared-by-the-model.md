@@ -20,6 +20,15 @@ property, and general code reads only the declaration.
   Spin_Peierls (nt ± 1 only); not set in Z2_Matter and LRC. Hubbard and Hubbard_Plain_Vanilla do not reach the vertex
   blocks today (diagonal vertices take the submatrix update, and flavour reconstruction is refused); the declaration
   records a fact about their bare action, not a path.
+- **What else the vertex blocks rely on** (the declaration covers only S0; the rest holds for every model today, and a
+  change to one of these points needs the vertex-block gate revisited):
+  1. the proposal `nsigma%flip(n,nt)` depends only on field n's own value (`Fields_flip`, all field types);
+  2. no per-vertex model hook other than S0 enters the ratio, except `weight_reconstruction`, which the gate refuses
+     (flavour reconstruction keeps the per-vertex update);
+  3. the sequential MALA move runs on the host, outside the vertex-block pass;
+  4. the host `nsigma` holds the current fields of the other slices when the pass draws its proposals: an S0 that reads
+     slices nt ± 1 (Spin_Peierls) reads them on the host (`gpu_vxb_pass`); true because the fields of a pass are written
+     back to the host after the pass, before the next slice.
 - **Who reads it:** the dispatcher of the device local update (`gpu_vxb_on` in `gpu_vxblock_mod`), together with the
   kernel limits (rank, operator size, flavours) that stay where they are.
   When it refuses the vertex blocks for this reason it says so in the info file ("GPU vertex blocks (P2.13): OFF, the

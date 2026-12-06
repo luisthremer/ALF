@@ -114,7 +114,7 @@
 !> slices may enter). Then all proposals of one sequential pass over a slice may be drawn before
 !> any of its updates (device vertex-block pass). Default .false. (always safe); a model sets it
 !> in Ham_set only where its S0 has this property. Checked against the model's S0 by the test
-!> 45-S0-slice-local (ADR 0010). \endverbatim
+!> 70-S0-slice-local (ADR 0010). \endverbatim
 !
 !> @param [public] Symm
 !> \verbatim Logical  \endverbatim

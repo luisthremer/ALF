@@ -32,7 +32,7 @@
 !--------------------------------------------------------------------
 !> @brief
 !> P2.11: device vertex blocks.  The whole sequential pass of one time slice (WRAPGRUP / WRAPGRDO) for models with
-!> non-diagonal vertices whose S0 is slice-local (Kondo, tV, Spin_Peierls): every vertex update (wraps, ratio, Metropolis decision, rank-r update) runs on the
+!> non-diagonal vertices that declare a slice-local bare action (S0_slice_local, ADR 0010): every vertex update (wraps, ratio, Metropolis decision, rank-r update) runs on the
 !> device, with a delayed rank-k update of G per block of vertices.  No host round trip per vertex.
 !> @details
 !> Host, once per pass (before any device work): the proposals and random numbers in exactly ALF's order (per vertex
