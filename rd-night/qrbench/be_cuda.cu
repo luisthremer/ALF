@@ -228,18 +228,97 @@ __global__ void k_chol_col(int n, cuDoubleComplex* G, int ld, cuDoubleComplex* s
   }
   if (j == 0) *info = 99;
 }
+// Element-parallel variant: the trailing update of step k is spread over all threads; the division of row k by sqrt(d_k)
+// is deferred to step k+1 (row k is not read there), so one barrier per step.  R^-1 (optional) by the same scheme from the
+// bottom: rows i < l get X(i,:) -= R(i,l) X(l,:) / R(l,l) while row l+1 is scaled.  X lives in Ri (global).
+__global__ void k_chol_elem(int n, cuDoubleComplex* G, int ld, cuDoubleComplex* scratch, int* info, double shift,
+                            cuDoubleComplex* X, int ldx) {
+  extern __shared__ cuDoubleComplex smem[];
+  cuDoubleComplex* A = scratch ? scratch : smem;
+  int t = threadIdx.x, nt = blockDim.x;
+  for (int attempt = 0; attempt < 3; attempt++) {
+    __syncthreads();
+    double s = attempt == 0 ? 0.0 : (attempt == 1 ? shift : 1e4 * shift);
+    for (int idx = t; idx < n * n; idx += nt) {
+      int i = idx % n, j = idx / n;
+      cuDoubleComplex v = i <= j ? G[(size_t)j * ld + i] : make_cuDoubleComplex(0, 0);
+      if (i == j) { v.x += s; v.y = 0; }
+      A[idx] = v;
+    }
+    __syncthreads();
+    bool bad = false;
+    double dprev = 1.0;
+    for (int k = 0; k <= n; k++) {
+      if (k > 0) {   // final row k-1: divide by sqrt(d_{k-1}), diagonal = sqrt(d_{k-1})
+        double rp = sqrt(dprev), rip = 1.0 / rp;
+        for (int j = k - 1 + t; j < n; j += nt) {
+          if (j == k - 1) A[j * n + j] = make_cuDoubleComplex(rp, 0);
+          else { A[j * n + k - 1].x *= rip; A[j * n + k - 1].y *= rip; }
+        }
+      }
+      if (k == n) break;
+      double d = A[k * n + k].x;
+      if (!(d > 0) || !isfinite(d)) { bad = true; break; }
+      double di = 1.0 / d;
+      int m = n - k - 1;
+      for (int idx = t; idx < m * m; idx += nt) {
+        int i = k + 1 + idx % m, j = k + 1 + idx / m;
+        if (i <= j) {   // A(i,j) -= conj(A(k,i)) A(k,j) / d   (row k still unscaled)
+          cuDoubleComplex a = A[i * n + k], b = A[j * n + k];
+          A[j * n + i].x -= (a.x * b.x + a.y * b.y) * di;
+          A[j * n + i].y -= (a.x * b.y - a.y * b.x) * di;
+        }
+      }
+      dprev = d;
+      __syncthreads();
+    }
+    if (bad) continue;
+    __syncthreads();
+    for (int idx = t; idx < n * n; idx += nt) { int i = idx % n, j = idx / n; G[(size_t)j * ld + i] = A[idx]; }
+    if (X) {
+      for (int idx = t; idx < n * n; idx += nt) { int i = idx % n, j = idx / n; X[(size_t)j * ldx + i] = make_cuDoubleComplex(i == j ? 1.0 : 0.0, 0); }
+      __syncthreads();
+      for (int l = n - 1; l >= -1; l--) {
+        if (l < n - 1) {   // final row l+1 of X: divide by R(l+1,l+1)
+          double rr = 1.0 / A[(l + 1) * n + l + 1].x;
+          for (int j = l + 1 + t; j < n; j += nt) { X[(size_t)j * ldx + l + 1].x *= rr; X[(size_t)j * ldx + l + 1].y *= rr; }
+        }
+        if (l < 0) break;
+        double rl = 1.0 / A[l * n + l].x;
+        int w = n - l;
+        for (int idx = t; idx < l * w; idx += nt) {
+          int i = idx % l, j = l + idx / l;   // X(i,j) -= R(i,l) X(l,j) / R(l,l)
+          cuDoubleComplex r = A[l * n + i], x = X[(size_t)j * ldx + l];
+          X[(size_t)j * ldx + i].x -= (r.x * x.x - r.y * x.y) * rl;
+          X[(size_t)j * ldx + i].y -= (r.x * x.y + r.y * x.x) * rl;
+        }
+        __syncthreads();
+      }
+    }
+    if (t == 0) *info = attempt;
+    return;
+  }
+  if (t == 0) *info = 99;
+}
 static cuDoubleComplex* chol_scratch = nullptr;
-void chol_own(int n, cplx* G, int ld, int* info, double shift, cplx* Ri = nullptr, int ldr = 0) {
+// variant 1: column owner (k_chol_col), 2: element-parallel (k_chol_elem)
+void chol_own(int n, cplx* G, int ld, int* info, double shift, cplx* Ri = nullptr, int ldr = 0, int variant = 1) {
   if (n > 256) { fprintf(stderr, "chol_own: n > 256\n"); exit(2); }
-  int nt = ((n + 31) / 32) * 32;
   size_t sh = (size_t)n * n * 16;
-  if (sh <= 64 * 1024) {
-    static bool attr = false;
-    if (!attr) { CKE(cudaFuncSetAttribute(k_chol_col, cudaFuncAttributeMaxDynamicSharedMemorySize, 64 * 1024)); attr = true; }
-    k_chol_col<<<1, nt, sh, st>>>(n, Z(G), ld, nullptr, info, shift, Z(Ri), ldr);
+  bool smem = sh <= 64 * 1024;
+  if (!smem && !chol_scratch) CKE(cudaMalloc(&chol_scratch, (size_t)256 * 256 * 16));
+  static bool attr = false;
+  if (!attr) {
+    CKE(cudaFuncSetAttribute(k_chol_col, cudaFuncAttributeMaxDynamicSharedMemorySize, 64 * 1024));
+    CKE(cudaFuncSetAttribute(k_chol_elem, cudaFuncAttributeMaxDynamicSharedMemorySize, 64 * 1024));
+    attr = true;
+  }
+  if (variant == 1) {
+    int nt = ((n + 31) / 32) * 32;
+    k_chol_col<<<1, nt, smem ? sh : 0, st>>>(n, Z(G), ld, smem ? nullptr : chol_scratch, info, shift, Z(Ri), ldr);
   } else {
-    if (!chol_scratch) CKE(cudaMalloc(&chol_scratch, (size_t)256 * 256 * 16));
-    k_chol_col<<<1, nt, 0, st>>>(n, Z(G), ld, chol_scratch, info, shift, Z(Ri), ldr);
+    int nt = n <= 64 ? 256 : 512;
+    k_chol_elem<<<1, nt, smem ? sh : 0, st>>>(n, Z(G), ld, smem ? nullptr : chol_scratch, info, shift, Z(Ri), ldr);
   }
 }
 void host_potrf_u(const int* n, cplx* a, const int* lda, int* info) { zpotrf_("U", n, a, lda, info); }

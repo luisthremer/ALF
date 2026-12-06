@@ -92,7 +92,7 @@ void colscale_d(int m, int n, cplx* A, int ld, const double* s) { for (int j = 0
 void set_identity(int m, int n, cplx* A, int ld) { for (int j = 0; j < n; j++) for (int i = 0; i < m; i++) A[(size_t)j * ld + i] = i == j ? 1.0 : 0.0; }
 void triu_copy(int m, int n, const cplx* A, int lda, cplx* B, int ldb) { for (int j = 0; j < n; j++) for (int i = 0; i < m; i++) B[(size_t)j * ldb + i] = i <= j ? A[(size_t)j * lda + i] : cplx(0); }
 void add_diag(int n, cplx* A, int ld, double s) { for (int i = 0; i < n; i++) A[(size_t)i * ld + i] += s; }
-void chol_own(int n, cplx* G, int ld, int* info, double shift, cplx* Ri = nullptr, int ldr = 0) {
+void chol_own(int n, cplx* G, int ld, int* info, double shift, cplx* Ri = nullptr, int ldr = 0, int = 1) {
   std::vector<cplx> g0((size_t)ld * n); copy2d(n, n, G, ld, g0.data(), ld);
   for (int a = 0; a < 3; a++) {
     copy2d(n, n, g0.data(), ld, G, ld);

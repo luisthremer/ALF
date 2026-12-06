@@ -109,7 +109,8 @@ static void host_chol(Ctx& c, int nb, bool shifted, double shift) {
 
 // input: Q = AP; output: Q, R.  Returns the number of failed device Cholesky factorisations (dev mode).
 // chol: 0 = vendor device potrf, 1 = host LAPACK, 2 = own one-block kernel with in-kernel shift retry (+ trsm),
-//       3 = own kernel that also returns R^-1, and Y R^-1 as a GEMM (+ copy back) instead of the trsm.
+//       3 = own column-owner kernel that also returns R^-1, and Y R^-1 as a GEMM (+ copy back) instead of the trsm,
+//       4 = own element-parallel kernel + R^-1 + GEMM, 5 = own element-parallel kernel + trsm.
 // Returns fails; nshift (own kernel) = panels that needed the shift.
 static int bgs(Ctx& c, int b, const std::string& ops, int chol, int* nshift = nullptr) {
   bool hostchol = (chol == 1);
@@ -144,9 +145,10 @@ static int bgs(Ctx& c, int b, const std::string& ops, int chol, int* nshift = nu
           be::potrf_u(nb, c.G, ld, inf);
         } else {
           if (op == 'S') be::add_diag(nb, c.G, ld, shift);
-          be::chol_own(nb, c.G, ld, inf, shift, chol == 3 ? c.Ri : nullptr, ld);
+          bool inv = (chol == 3 || chol == 4);
+          be::chol_own(nb, c.G, ld, inf, shift, inv ? c.Ri : nullptr, ld, chol >= 4 ? 2 : 1);
         }
-        if (chol == 3) {
+        if (chol == 3 || chol == 4) {
           be::gemm('N', 'N', N, nb, nb, 1.0, Y, N, c.Ri, ld, 0.0, c.W, N);
           be::copy(Y, c.W, (size_t)N * nb);
         } else {
@@ -401,6 +403,14 @@ static void selftest_prims() {
     for (int i = 0; i < n; i++) for (int j = 0; j < n; j++) { cplx s2 = 0; for (int k = i; k <= j; k++) s2 += Gh[k * n + i] * Ri[j * n + k]; if (j < i) s2 = Ri[j * n + i]; im = std::max(im, std::abs(s2 - (i == j ? 1.0 : 0.0))); }
     rep("own chol R^-1", im, 1e-12);
   }
+  {
+    be::h2d(dC, C.data(), n * n); be::chol_own(n, dC, n, dinf, 0.0, dB, n, 2); be::sync();
+    std::vector<cplx> Ri(n * n), G2(n * n); be::d2h(Ri.data(), dB, n * n); be::d2h(G2.data(), dC, n * n);
+    double im = 0, cm2 = 0;
+    for (int i = 0; i < n; i++) for (int j = i; j < n; j++) cm2 = std::max(cm2, std::abs(G2[j * n + i] - Gh[j * n + i]));
+    for (int i = 0; i < n; i++) for (int j = 0; j < n; j++) { cplx s2 = 0; for (int k = i; k <= j; k++) s2 += Gh[k * n + i] * Ri[j * n + k]; if (j < i) s2 = Ri[j * n + i]; im = std::max(im, std::abs(s2 - (i == j ? 1.0 : 0.0))); }
+    rep("elem chol vs host potrf", cm2, 1e-13); rep("elem chol R^-1", im, 1e-12);
+  }
   // vendor potrf
   be::h2d(dC, C.data(), n * n); be::potrf_u(n, dC, n, dinf); be::sync(); be::d2h(G.data(), dC, n * n);
   cm = 0; for (int i = 0; i < n; i++) for (int j = i; j < n; j++) cm = std::max(cm, std::abs(G[j * n + i] - Gh[j * n + i]));
@@ -515,6 +525,10 @@ static void extras(Ctx& c) {   // rand matrix assumed in AP; Wk/tauN get the geq
     Stat d4 = tm([] {}, [&] { be::trsm('R', 'U', 'N', N, b, c.G, c.bmax, c.tmp2, N); });
     Stat d5 = tm(prep, [&] { be::chol_own(b, c.G, c.bmax, c.dinfo, 0.0); });
     Stat d6 = tm(prep, [&] { be::chol_own(b, c.G, c.bmax, c.dinfo, 0.0, c.Ri, c.bmax); });
+    Stat d8 = tm(prep, [&] { be::chol_own(b, c.G, c.bmax, c.dinfo, 0.0, nullptr, 0, 2); });
+    Stat d9 = tm(prep, [&] { be::chol_own(b, c.G, c.bmax, c.dinfo, 0.0, c.Ri, c.bmax, 2); });
+    printf("| %d | elem chol kernel, b=%d (sync each) | %.3f | %.3f | %.3f |\n", N, b, d8.med, d8.mn, d8.mx);
+    printf("| %d | elem chol kernel + R^-1, b=%d (sync each) | %.3f | %.3f | %.3f |\n", N, b, d9.med, d9.mn, d9.mx);
     Stat d7 = tm([] {}, [&] { be::gemm('N', 'N', N, b, b, 1.0, c.tmp2, N, c.Ri, c.bmax, 0.0, c.W, N); be::copy(c.tmp2, c.W, (size_t)N * b); });
     printf("| %d | own chol kernel + R^-1, b=%d (sync each) | %.3f | %.3f | %.3f |\n", N, b, d6.med, d6.mn, d6.mx);
     printf("| %d | gemm N x b x b + copy (Y R^-1), b=%d | %.3f | %.3f | %.3f |\n", N, b, d7.med, d7.mn, d7.mx);
@@ -543,16 +557,17 @@ int main(int argc, char** argv) {
     // method list: set "full" | "quick" | "own" (own kernel only) ; chol 0 vendor, 1 host, 2 own
     std::vector<Method> ms = {{"ref_unmqr", 0, "", 0}, {"ref_ungqr", 0, "", 0}};
     std::vector<int> bs = {32, 64, 128};
+    for (int b : bs) ms.push_back({"bgs", b, "PCPC", 4});
+    for (int b : bs) ms.push_back({"bgs", b, "PCPC", 5});
     for (int b : bs) ms.push_back({"bgs", b, "PCPC", 3});
-    for (int b : bs) ms.push_back({"bgs", b, "PSPC", 3});
-    ms.push_back({"bgs", 64, "PPCC", 3});
-    for (int b : bs) ms.push_back({"bgs", b, "PCPC", 2});
+    for (int b : bs) ms.push_back({"bgs", b, "PSPC", 4});
+    ms.push_back({"bgs", 64, "PPCC", 4});
     if (set == "full" || set == "quick") {
       for (int b : {64, 128}) ms.push_back({"bgs", b, "PCPC", 0});
     }
     if (set == "full") {
-      for (int b : bs) ms.push_back({"bgs", b, "PPCC", 3});
-      ms.push_back({"bgs", 64, "PSCPC", 3});
+      for (int b : {32, 128}) ms.push_back({"bgs", b, "PPCC", 4});
+      ms.push_back({"bgs", 64, "PSCPC", 4});
       ms.push_back({"bgs", 32, "PCPC", 1});
       ms.push_back({"bgs", 64, "PCPC", 1});
       ms.push_back({"bgs", 32, "PHPH", 0});
@@ -600,7 +615,7 @@ int main(int argc, char** argv) {
         const char* mat = k == 0 ? "rand" : (k == 10 ? "g10" : (k == 20 ? "g20" : (k == 40 ? "g40" : "g?")));
         printf("| %d | %s | %s | %s | %s | %s | %.3f | %.3f | %.3f | %.2f | %.1e | %.1e | %.1e | %.1e | %.1e | %s | %.1e | %.1e | %s |\n",
                N, mat, m.name.c_str(), m.b ? std::to_string(m.b).c_str() : "-", m.ops.empty() ? "-" : m.ops.c_str(),
-               m.name.rfind("ref", 0) == 0 ? "-" : (m.chol == 1 ? "host" : (m.chol == 2 ? "own+trsm" : (m.chol == 3 ? "own+inv" : "vendor"))), s.med, s.mn, s.mx, tref / s.med,
+               m.name.rfind("ref", 0) == 0 ? "-" : (m.chol == 1 ? "host" : (m.chol == 2 ? "col+trsm" : (m.chol == 3 ? "col+inv" : (m.chol == 4 ? "elem+inv" : (m.chol == 5 ? "elem+trsm" : "vendor"))))), s.med, s.mn, s.mx, tref / s.med,
                a.omax, a.ofro, a.resF, a.rescol, a.ddiff, dt, a.detdiff, a.qdiff, fl);
         fflush(stdout);
       }
