@@ -26,8 +26,8 @@
  "HOST": {
   "glob-mz": 607885,
   "hmc-su2": 96399,
-  "kondo-auto": 1054983,
-  "kondo-standard": 704073,
+  "kondo-auto": 1472549,
+  "kondo-standard": 1121638,
   "lang-mz": 35218,
   "lrc-lang": 33874,
   "mala-mz": 77135,
@@ -38,15 +38,17 @@
   "mz-submatrix-N4": 845605,
   "proj-mz": 219479,
   "proj-su2-delayed-N4": 109399,
-  "pv-standard": 612107,
-  "sp-submatrix-N4": 349406,
+  "pv-negU": 315261,
+  "pv-standard": 317922,
+  "sp-submatrix-N4": 430595,
   "su2-standard": 203663,
   "tV-delayed-N4": 301742,
   "tp-mz-standard": 607674,
   "tp-mz-submatrix-N4": 1108826,
   "tp-swap": 607770,
-  "z2-gtau": 293249,
-  "z2-standard": 535209
+  "z2-gtau": 231667,
+  "z2-ltau1": 542014,
+  "z2-standard": 473627
  },
  "ONEMKL": {
   "glob-mz": 621447,
