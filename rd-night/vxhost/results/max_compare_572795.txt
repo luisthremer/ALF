@@ -1,0 +1,36 @@
+== Max T1024 r1 off vs on
+datasets compared 17 (only in A 0, only in B 0); max rel diff (vs dataset max) 2.411e-11 at Green_eq/obser
+confout (field configuration + seeds) bit-identical: True
+T1024_1x3_off_r1_j572795_tile0 acc 0.385050310407366 precG_max 6.002080082267584E-010
+T1024_1x3_on_r1_j572795_tile1 acc 0.385050310407366 precG_max 5.461424526888036E-010
+== Max T1024 r2 off vs on
+datasets compared 17 (only in A 0, only in B 0); max rel diff (vs dataset max) 2.411e-11 at Green_eq/obser
+confout (field configuration + seeds) bit-identical: True
+T1024_1x3_off_r2_j572795_tile1 acc 0.385050310407366 precG_max 6.002080082267584E-010
+T1024_1x3_on_r2_j572795_tile0 acc 0.385050310407366 precG_max 5.461424526888036E-010
+== Max T1024 off r1 vs off r2 (run-to-run)
+datasets compared 17 (only in A 0, only in B 0); max rel diff (vs dataset max) 0.000e+00 at -
+confout (field configuration + seeds) bit-identical: True
+== Max K1152 r1 off vs on
+datasets compared 22 (only in A 0, only in B 0); max rel diff (vs dataset max) 5.737e-14 at Constraint_scal/obser
+confout (field configuration + seeds) bit-identical: True
+K1152_1x3_off_r1_j572795_tile2 acc 0.405701361762153 precG_max 1.839555486939798E-010
+K1152_1x3_on_r1_j572795_tile3 acc 0.405701361762153 precG_max 1.872305793021859E-010
+== Max K1152 r2 off vs on
+datasets compared 22 (only in A 0, only in B 0); max rel diff (vs dataset max) 5.737e-14 at Constraint_scal/obser
+confout (field configuration + seeds) bit-identical: True
+K1152_1x3_off_r2_j572795_tile3 acc 0.405701361762153 precG_max 1.839555486939798E-010
+K1152_1x3_on_r2_j572795_tile2 acc 0.405701361762153 precG_max 1.872305793021859E-010
+== Max K1152 off r1 vs off r2 (run-to-run)
+datasets compared 22 (only in A 0, only in B 0); max rel diff (vs dataset max) 0.000e+00 at -
+confout (field configuration + seeds) bit-identical: True
+== Max T1024 baseline d75c61c5 (job 572748 r1) vs vxhost flag off (572795 r1)
+datasets compared 17 (only in A 0, only in B 0); max rel diff (vs dataset max) 0.000e+00 at -
+confout (field configuration + seeds) bit-identical: True
+T1024_1x3_base_r1_j572748_tile5 acc 0.385050310407366 precG_max 6.002080082267584E-010
+T1024_1x3_off_r1_j572795_tile0 acc 0.385050310407366 precG_max 6.002080082267584E-010
+== Max K1152 baseline d75c61c5 (job 572748 r1) vs vxhost flag off (572795 r1)
+datasets compared 22 (only in A 0, only in B 0); max rel diff (vs dataset max) 0.000e+00 at -
+confout (field configuration + seeds) bit-identical: True
+K1152_1x3_base_r1_j572748_tile6 acc 0.405701361762153 precG_max 1.839555486939798E-010
+K1152_1x3_off_r1_j572795_tile2 acc 0.405701361762153 precG_max 1.839555486939798E-010

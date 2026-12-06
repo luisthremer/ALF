@@ -1,0 +1,18 @@
+# rd-night C2 vxhost on the Max: flag off vs on, same binary (commit a4231bf4), 1x3, same seeds; A/B on different tiles, swapped in round 2
+1 0 /dss/dsshome1/0C/di38zuw/rd-night-2026-12-06/vxhost/rel T1024 2 1x3 NBIN=4 TAG=off_r1
+1 1 /dss/dsshome1/0C/di38zuw/rd-night-2026-12-06/vxhost/rel T1024 2 1x3 NBIN=4 TAG=on_r1 ACCEL=gpu_vxb_host=.true.,allow_experimental=.true.
+1 2 /dss/dsshome1/0C/di38zuw/rd-night-2026-12-06/vxhost/rel K1152 4 1x3 NBIN=4 TAG=off_r1
+1 3 /dss/dsshome1/0C/di38zuw/rd-night-2026-12-06/vxhost/rel K1152 4 1x3 NBIN=4 TAG=on_r1 ACCEL=gpu_vxb_host=.true.,allow_experimental=.true.
+2 1 /dss/dsshome1/0C/di38zuw/rd-night-2026-12-06/vxhost/rel T1024 2 1x3 NBIN=4 TAG=off_r2
+2 0 /dss/dsshome1/0C/di38zuw/rd-night-2026-12-06/vxhost/rel T1024 2 1x3 NBIN=4 TAG=on_r2 ACCEL=gpu_vxb_host=.true.,allow_experimental=.true.
+2 3 /dss/dsshome1/0C/di38zuw/rd-night-2026-12-06/vxhost/rel K1152 4 1x3 NBIN=4 TAG=off_r2
+2 2 /dss/dsshome1/0C/di38zuw/rd-night-2026-12-06/vxhost/rel K1152 4 1x3 NBIN=4 TAG=on_r2 ACCEL=gpu_vxb_host=.true.,allow_experimental=.true.
+# per-slot split (DEBUG build + slot timers): two UPROF runs per setting (1 and 3 sweeps per bin, 2 bins), steady = difference
+3 0 /dss/dsshome1/0C/di38zuw/rd-night-2026-12-06/vxhost/dbg T1024 1 1x3 NBIN=2 UPROF=1 TAG=updA_off
+3 1 /dss/dsshome1/0C/di38zuw/rd-night-2026-12-06/vxhost/dbg T1024 3 1x3 NBIN=2 UPROF=1 TAG=updB_off
+3 2 /dss/dsshome1/0C/di38zuw/rd-night-2026-12-06/vxhost/dbg T1024 1 1x3 NBIN=2 UPROF=1 TAG=updA_on ACCEL=gpu_vxb_host=.true.,allow_experimental=.true.
+3 3 /dss/dsshome1/0C/di38zuw/rd-night-2026-12-06/vxhost/dbg T1024 3 1x3 NBIN=2 UPROF=1 TAG=updB_on ACCEL=gpu_vxb_host=.true.,allow_experimental=.true.
+3 4 /dss/dsshome1/0C/di38zuw/rd-night-2026-12-06/vxhost/dbg K1152 1 1x3 NBIN=2 UPROF=1 TAG=updA_off
+3 5 /dss/dsshome1/0C/di38zuw/rd-night-2026-12-06/vxhost/dbg K1152 3 1x3 NBIN=2 UPROF=1 TAG=updB_off
+3 6 /dss/dsshome1/0C/di38zuw/rd-night-2026-12-06/vxhost/dbg K1152 1 1x3 NBIN=2 UPROF=1 TAG=updA_on ACCEL=gpu_vxb_host=.true.,allow_experimental=.true.
+3 7 /dss/dsshome1/0C/di38zuw/rd-night-2026-12-06/vxhost/dbg K1152 3 1x3 NBIN=2 UPROF=1 TAG=updB_on ACCEL=gpu_vxb_host=.true.,allow_experimental=.true.
