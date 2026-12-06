@@ -1,0 +1,129 @@
+Sun Dec  6 17:08:37 CET 2026
+gpuNV-test
+NVIDIA A30, 620.70.10, 930 MHz, 1440 MHz
+commit: 750a4218
+cmd: ./qrbench_cuda 784 0,10,40 quick 1 0
+# backend CUDA cuBLAS/cuSOLVER, device NVIDIA A30
+# selftest exp(-dtau K) closed form vs Taylor (L=4): max diff 2.22e-16
+# selftest gemm C,N                     1.36e-15 ok
+# selftest gemm N,N beta=1              1.78e-15 ok
+# selftest gemm N,N 40x8x8 a=1 b=0      2.52e-16 ok
+# selftest gemm N,N 8x8x8 a=1 b=0       2.24e-16 ok
+# selftest gemm N,N 40x40x8 a=1 b=0     3.35e-16 ok
+# selftest herk upper                   1.78e-15 ok
+# selftest own chol vs host potrf       4.44e-16 ok
+# selftest own chol R^-1                2.22e-16 ok
+# selftest elem chol vs host potrf      4.44e-16 ok
+# selftest elem chol R^-1               2.22e-16 ok
+# selftest vendor potrf vs host potrf   4.44e-16 ok
+# selftest trsm R,U,N                   3.89e-16 ok
+# selftest trmm L,U,N                   4.58e-16 ok
+# selftest geqrf+ungqr orth             4.44e-16 ok
+# selftest geqrf+ungqr QR=A             6.21e-16 ok
+# selftest unmqr(I) = ungqr             9.21e-17 ok
+# selftest getrf P A = L U              1.81e-15 ok
+# selftest colscale_pow2 norms in [.5,1) 0.00e+00 ok
+# selftest primitives: ALL OK
+
+## N = 784 (L = 28)
+# matrix L=28 k=0: column norms after pre-pivot 1.180e+01 .. 1.099e+01
+| N | matrix | method | b | ops | chol | ms med | min | max | speed-up vs ref_unmqr | orth max | orth F | res F | res col max | D-scale diff | D-scale err (ld truth) | det-phase diff | Q diff | chol fails |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 784 | rand | ref_unmqr | - | - | - | 10.189 | 10.167 | 10.195 | 1.00 | 3.1e-15 | 7.2e-14 | 2.3e-15 | 3.3e-15 | 0.0e+00 | - | 3.4e-15 | 0.0e+00 | - |
+| 784 | rand | ref_ungqr | - | - | - | 8.101 | 8.096 | 10.185 | 1.26 | 3.1e-15 | 6.9e-14 | 2.3e-15 | 3.2e-15 | 0.0e+00 | - | 2.8e-15 | 2.4e-15 | - |
+| 784 | rand | bgs | 32 | PCPC | elem+inv | 10.392 | 10.376 | 10.508 | 0.98 | 2.2e-15 | 2.9e-14 | 8.4e-16 | 1.5e-15 | 2.6e-14 | - | 8.3e-14 | 4.8e-14 | 0 (shift used 0) |
+| 784 | rand | bgs | 64 | PCPC | elem+inv | 9.453 | 8.992 | 9.467 | 1.08 | 3.6e-15 | 4.0e-14 | 8.3e-16 | 1.5e-15 | 3.2e-14 | - | 2.5e-14 | 4.1e-14 | 0 (shift used 0) |
+| 784 | rand | bgs | 128 | PCPC | elem+inv | 12.400 | 12.394 | 12.414 | 0.82 | 3.8e-15 | 4.0e-14 | 8.5e-16 | 1.6e-15 | 4.4e-14 | - | 4.9e-14 | 5.7e-14 | 0 (shift used 0) |
+| 784 | rand | bgs | 32 | PCPC | elem+trsm | 7.849 | 7.827 | 7.938 | 1.30 | 1.3e-15 | 2.9e-14 | 8.6e-16 | 1.5e-15 | 2.8e-14 | - | 3.8e-14 | 5.1e-14 | 0 (shift used 0) |
+| 784 | rand | bgs | 64 | PCPC | elem+trsm | 6.557 | 6.553 | 6.569 | 1.55 | 3.6e-15 | 4.0e-14 | 8.4e-16 | 1.5e-15 | 3.2e-14 | - | 2.8e-14 | 4.8e-14 | 0 (shift used 0) |
+| 784 | rand | bgs | 128 | PCPC | elem+trsm | 9.779 | 9.770 | 9.781 | 1.04 | 3.1e-15 | 4.0e-14 | 8.4e-16 | 1.5e-15 | 2.1e-14 | - | 3.9e-14 | 4.9e-14 | 0 (shift used 0) |
+| 784 | rand | bgs | 32 | PCPC | col+inv | 9.957 | 9.945 | 10.070 | 1.02 | 1.8e-15 | 2.9e-14 | 8.4e-16 | 1.5e-15 | 2.1e-14 | - | 4.7e-14 | 4.5e-14 | 0 (shift used 0) |
+| 784 | rand | bgs | 64 | PCPC | col+inv | 10.133 | 10.122 | 10.137 | 1.01 | 3.6e-15 | 4.0e-14 | 8.3e-16 | 1.5e-15 | 4.0e-14 | - | 6.3e-14 | 5.3e-14 | 0 (shift used 0) |
+| 784 | rand | bgs | 128 | PCPC | col+inv | 26.212 | 26.145 | 26.308 | 0.39 | 3.2e-15 | 4.0e-14 | 8.4e-16 | 1.5e-15 | 2.6e-14 | - | 1.6e-14 | 4.4e-14 | 0 (shift used 0) |
+| 784 | rand | bgs | 32 | PSPC | elem+inv | 8.658 | 8.657 | 8.679 | 1.18 | 4.4e-15 | 4.8e-14 | 8.5e-16 | 1.5e-15 | 3.1e-14 | - | 5.0e-14 | 4.9e-14 | 0 (shift used 0) |
+| 784 | rand | bgs | 64 | PSPC | elem+inv | 7.819 | 7.817 | 7.827 | 1.30 | 3.3e-15 | 4.0e-14 | 8.4e-16 | 1.5e-15 | 2.4e-14 | - | 3.4e-14 | 4.7e-14 | 0 (shift used 0) |
+| 784 | rand | bgs | 128 | PSPC | elem+inv | 12.420 | 12.416 | 12.423 | 0.82 | 3.7e-15 | 4.3e-14 | 8.6e-16 | 1.6e-15 | 4.0e-14 | - | 3.5e-14 | 4.5e-14 | 0 (shift used 0) |
+| 784 | rand | bgs | 64 | PPCC | elem+inv | 7.783 | 7.773 | 7.792 | 1.31 | 3.6e-15 | 4.6e-14 | 8.4e-16 | 1.5e-15 | 4.3e-14 | - | 4.5e-14 | 5.2e-14 | 0 (shift used 0) |
+| 784 | rand | bgs | 64 | PCPC | vendor | 5.290 | 5.272 | 5.299 | 1.93 | 3.1e-15 | 4.0e-14 | 8.4e-16 | 1.5e-15 | 1.0e-14 | - | 6.7e-14 | 5.0e-14 | 0 |
+| 784 | rand | bgs | 128 | PCPC | vendor | 5.091 | 5.087 | 5.103 | 2.00 | 3.3e-15 | 4.0e-14 | 8.4e-16 | 1.5e-15 | 9.7e-15 | - | 3.9e-14 | 5.2e-14 | 0 |
+# matrix L=28 k=10: column norms after pre-pivot 2.889e+32 .. 4.415e-28
+| N | matrix | method | b | ops | chol | ms med | min | max | speed-up vs ref_unmqr | orth max | orth F | res F | res col max | D-scale diff | D-scale err (ld truth) | det-phase diff | Q diff | chol fails |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 784 | g10 | ref_unmqr | - | - | - | 6.658 | 6.643 | 6.670 | 1.00 | 3.8e-15 | 7.4e-14 | 3.9e-16 | 3.6e-15 | 0.0e+00 | - | 6.1e-15 | 0.0e+00 | - |
+| 784 | g10 | ref_ungqr | - | - | - | 6.667 | 6.662 | 6.672 | 1.00 | 3.6e-15 | 7.0e-14 | 3.9e-16 | 3.6e-15 | 0.0e+00 | - | 2.2e-15 | 2.5e-15 | - |
+| 784 | g10 | bgs | 32 | PCPC | elem+inv | 8.546 | 8.538 | 8.685 | 0.78 | 2.0e-15 | 3.0e-14 | 1.7e-16 | 3.1e-15 | 2.2e-11 | - | 4.1e-11 | 1.4e-10 | 0 (shift used 0) |
+| 784 | g10 | bgs | 64 | PCPC | elem+inv | 7.783 | 7.780 | 7.787 | 0.86 | 3.1e-15 | 4.0e-14 | 1.5e-16 | 3.2e-15 | 2.2e-11 | - | 6.5e-12 | 1.6e-10 | 0 (shift used 0) |
+| 784 | g10 | bgs | 128 | PCPC | elem+inv | 12.404 | 12.400 | 12.415 | 0.54 | 3.6e-15 | 4.0e-14 | 1.5e-16 | 2.8e-15 | 2.2e-11 | - | 2.3e-11 | 1.5e-10 | 0 (shift used 0) |
+| 784 | g10 | bgs | 32 | PCPC | elem+trsm | 7.915 | 7.833 | 7.940 | 0.84 | 3.1e-15 | 3.0e-14 | 1.8e-16 | 2.9e-15 | 1.9e-11 | - | 2.7e-11 | 1.5e-10 | 0 (shift used 0) |
+| 784 | g10 | bgs | 64 | PCPC | elem+trsm | 6.557 | 6.553 | 6.560 | 1.02 | 3.3e-15 | 4.0e-14 | 1.8e-16 | 2.6e-15 | 1.8e-11 | - | 7.8e-11 | 1.5e-10 | 0 (shift used 0) |
+| 784 | g10 | bgs | 128 | PCPC | elem+trsm | 9.778 | 9.766 | 9.785 | 0.68 | 3.8e-15 | 4.0e-14 | 1.8e-16 | 2.4e-15 | 2.1e-11 | - | 1.1e-10 | 1.6e-10 | 0 (shift used 0) |
+| 784 | g10 | bgs | 32 | PCPC | col+inv | 10.058 | 9.959 | 10.070 | 0.66 | 2.0e-15 | 3.0e-14 | 1.6e-16 | 2.7e-15 | 1.9e-11 | - | 6.3e-11 | 1.5e-10 | 0 (shift used 0) |
+| 784 | g10 | bgs | 64 | PCPC | col+inv | 10.130 | 10.120 | 10.144 | 0.66 | 4.0e-15 | 4.0e-14 | 1.5e-16 | 2.6e-15 | 2.2e-11 | - | 4.3e-11 | 1.6e-10 | 0 (shift used 0) |
+| 784 | g10 | bgs | 128 | PCPC | col+inv | 26.217 | 26.167 | 26.331 | 0.25 | 3.1e-15 | 4.0e-14 | 1.5e-16 | 2.5e-15 | 2.0e-11 | - | 6.8e-11 | 1.5e-10 | 0 (shift used 0) |
+| 784 | g10 | bgs | 32 | PSPC | elem+inv | 8.665 | 8.652 | 8.675 | 0.77 | 4.2e-15 | 4.7e-14 | 1.8e-16 | 3.2e-15 | 2.4e-11 | - | 4.0e-11 | 1.5e-10 | 0 (shift used 0) |
+| 784 | g10 | bgs | 64 | PSPC | elem+inv | 7.818 | 7.813 | 7.902 | 0.85 | 3.7e-15 | 4.1e-14 | 1.6e-16 | 2.4e-15 | 3.0e-11 | - | 8.2e-11 | 1.5e-10 | 0 (shift used 0) |
+| 784 | g10 | bgs | 128 | PSPC | elem+inv | 12.424 | 12.412 | 12.430 | 0.54 | 3.1e-15 | 4.0e-14 | 1.6e-16 | 2.5e-15 | 3.3e-11 | - | 4.5e-11 | 1.6e-10 | 0 (shift used 0) |
+| 784 | g10 | bgs | 64 | PPCC | elem+inv | 7.778 | 7.766 | 7.792 | 0.86 | 3.0e-15 | 6.0e-14 | 1.5e-16 | 3.1e-15 | 2.3e-11 | - | 4.1e-11 | 1.5e-10 | 0 (shift used 0) |
+| 784 | g10 | bgs | 64 | PCPC | vendor | 5.288 | 5.274 | 5.292 | 1.26 | 3.3e-15 | 3.9e-14 | 1.9e-16 | 2.7e-15 | 2.9e-11 | - | 1.2e-10 | 1.5e-10 | 0 |
+| 784 | g10 | bgs | 128 | PCPC | vendor | 5.096 | 5.092 | 5.099 | 1.31 | 3.3e-15 | 4.0e-14 | 1.9e-16 | 2.6e-15 | 3.1e-11 | - | 8.3e-12 | 1.5e-10 | 0 |
+# matrix L=28 k=40: column norms after pre-pivot 7.631e+40 .. 7.319e-20
+| N | matrix | method | b | ops | chol | ms med | min | max | speed-up vs ref_unmqr | orth max | orth F | res F | res col max | D-scale diff | D-scale err (ld truth) | det-phase diff | Q diff | chol fails |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 784 | g40 | ref_unmqr | - | - | - | 6.655 | 6.648 | 6.673 | 1.00 | 3.3e-15 | 7.4e-14 | 4.0e-16 | 4.0e-15 | 0.0e+00 | - | 2.4e-15 | 0.0e+00 | - |
+| 784 | g40 | ref_ungqr | - | - | - | 6.659 | 6.651 | 6.676 | 1.00 | 3.2e-15 | 7.1e-14 | 4.0e-16 | 4.0e-15 | 0.0e+00 | - | 1.6e-15 | 2.3e-15 | - |
+| 784 | g40 | bgs | 32 | PCPC | elem+inv | 8.632 | 8.607 | 8.762 | 0.77 | 9.5e-01 | 1.3e+01 | 1.9e-16 | 2.9e-15 | 4.4e+16 | - | 4.2e-01 | 1.5e+00 | 0 (shift used 4) |
+| 784 | g40 | bgs | 64 | PCPC | elem+inv | 7.785 | 7.781 | 7.796 | 0.85 | 3.3e-01 | 3.3e+00 | 1.8e-16 | 3.0e-15 | 4.2e+06 | - | 1.8e+00 | 1.5e+00 | 0 (shift used 0) |
+| 784 | g40 | bgs | 128 | PCPC | elem+inv | 12.398 | 12.396 | 12.407 | 0.54 | 1.2e-06 | 7.2e-06 | 1.8e-16 | 8.7e-15 | 8.0e+00 | - | 1.2e+00 | 1.5e+00 | 0 (shift used 0) |
+| 784 | g40 | bgs | 32 | PCPC | elem+trsm | 7.927 | 7.907 | 8.017 | 0.84 | 1.0e+00 | 1.2e+01 | 1.7e-16 | 2.8e-15 | 3.4e+16 | - | 1.4e+00 | 1.5e+00 | 0 (shift used 4) |
+| 784 | g40 | bgs | 64 | PCPC | elem+trsm | 6.556 | 6.552 | 6.561 | 1.02 | 4.5e-01 | 3.2e+00 | 1.7e-16 | 2.2e-15 | 5.0e+06 | - | 1.1e+00 | 1.6e+00 | 0 (shift used 0) |
+| 784 | g40 | bgs | 128 | PCPC | elem+trsm | 9.781 | 9.774 | 9.787 | 0.68 | 4.6e-06 | 3.2e-05 | 1.7e-16 | 1.8e-15 | 4.1e+00 | - | 6.1e-01 | 1.5e+00 | 0 (shift used 0) |
+| 784 | g40 | bgs | 32 | PCPC | col+inv | 10.082 | 10.065 | 10.193 | 0.66 | 1.0e+00 | 1.2e+01 | 1.7e-16 | 3.1e-15 | 4.6e+16 | - | 4.1e-03 | 1.5e+00 | 0 (shift used 4) |
+| 784 | g40 | bgs | 64 | PCPC | col+inv | 10.144 | 10.132 | 10.150 | 0.66 | 3.9e-01 | 3.2e+00 | 1.7e-16 | 2.9e-15 | 3.7e+06 | - | 1.1e-01 | 1.5e+00 | 0 (shift used 0) |
+| 784 | g40 | bgs | 128 | PCPC | col+inv | 26.252 | 26.175 | 26.318 | 0.25 | 1.6e-06 | 1.2e-05 | 1.7e-16 | 1.1e-14 | 5.4e+00 | - | 1.1e+00 | 1.5e+00 | 0 (shift used 0) |
+| 784 | g40 | bgs | 32 | PSPC | elem+inv | 8.706 | 8.691 | 8.714 | 0.76 | 1.0e+00 | 1.2e+01 | 1.8e-16 | 4.4e-15 | 5.9e+16 | - | 2.0e+00 | 1.5e+00 | 0 (shift used 2) |
+| 784 | g40 | bgs | 64 | PSPC | elem+inv | 7.818 | 7.813 | 7.823 | 0.85 | 3.9e-01 | 3.3e+00 | 1.8e-16 | 3.2e-15 | 8.5e+06 | - | 5.7e-01 | 1.5e+00 | 0 (shift used 0) |
+| 784 | g40 | bgs | 128 | PSPC | elem+inv | 12.420 | 12.412 | 12.425 | 0.54 | 1.8e-05 | 5.2e-05 | 1.8e-16 | 6.1e-15 | 9.1e+00 | - | 1.7e-01 | 1.6e+00 | 0 (shift used 0) |
+| 784 | g40 | bgs | 64 | PPCC | elem+inv | 7.910 | 7.904 | 7.918 | 0.84 | 9.9e-01 | 1.3e+01 | 1.8e-16 | 3.7e-15 | 1.7e+16 | - | 9.8e-01 | 1.4e+00 | 0 (shift used 2) |
+| 784 | g40 | bgs | 64 | PCPC | vendor | 5.290 | 5.278 | 5.294 | 1.26 | 4.2e-01 | 3.1e+00 | 1.6e-16 | 2.3e-15 | 6.0e+06 | - | 1.9e+00 | 1.5e+00 | 0 |
+| 784 | g40 | bgs | 128 | PCPC | vendor | 5.095 | 5.085 | 5.098 | 1.31 | 1.4e-06 | 1.1e-05 | 1.6e-16 | 1.8e-15 | 7.5e+00 | - | 5.6e-02 | 1.5e+00 | 0 |
+# matrix L=28 k=0: column norms after pre-pivot 1.178e+01 .. 1.108e+01
+
+| N | kernel | ms med | min | max |
+|---|---|---|---|---|
+| 784 | unmqr('L','C') N x N | 1.281 | 1.275 | 1.287 |
+| 784 | zgemm('C','N') Q^H X | 0.445 | 0.445 | 0.450 |
+| 784 | trsm('L','U','N') N x N | 0.724 | 0.723 | 0.726 |
+| 784 | getrf(Q) | 2.986 | 2.984 | 2.996 |
+| 784 | getrf(Q) + D->H diag (det phase) | 3.126 | 3.124 | 3.146 |
+| 784 | gemm C,N Gram b x b x N, b=32 | 0.048 | 0.048 | 0.048 |
+| 784 | elem chol kernel, b=32 (sync each) | 0.039 | 0.038 | 0.044 |
+| 784 | elem chol kernel + R^-1, b=32 (sync each) | 0.058 | 0.057 | 0.058 |
+| 784 | own chol kernel + R^-1, b=32 (sync each) | 0.086 | 0.086 | 0.086 |
+| 784 | gemm N x b x b + copy (Y R^-1), b=32 | 0.020 | 0.019 | 0.022 |
+| 784 | own chol kernel b=32 (sync each) | 0.063 | 0.063 | 0.063 |
+| 784 | potrf b=32 device (sync each) | 0.030 | 0.030 | 0.030 |
+| 784 | potrf b=32 host (D->H, zpotrf, H->D) | 0.042 | 0.041 | 0.042 |
+| 784 | herk N x b, b=32 | 0.154 | 0.153 | 0.160 |
+| 784 | trsm N x b, b=32 | 0.020 | 0.020 | 0.020 |
+| 784 | gemm C,N Gram b x b x N, b=64 | 0.028 | 0.027 | 0.224 |
+| 784 | elem chol kernel, b=64 (sync each) | 0.120 | 0.120 | 0.120 |
+| 784 | elem chol kernel + R^-1, b=64 (sync each) | 0.185 | 0.185 | 0.185 |
+| 784 | own chol kernel + R^-1, b=64 (sync each) | 0.284 | 0.280 | 0.285 |
+| 784 | gemm N x b x b + copy (Y R^-1), b=64 | 0.025 | 0.024 | 0.026 |
+| 784 | own chol kernel b=64 (sync each) | 0.200 | 0.200 | 0.200 |
+| 784 | potrf b=64 device (sync each) | 0.067 | 0.067 | 0.068 |
+| 784 | potrf b=64 host (D->H, zpotrf, H->D) | 0.099 | 0.098 | 0.101 |
+| 784 | herk N x b, b=64 | 0.154 | 0.154 | 0.154 |
+| 784 | trsm N x b, b=64 | 0.036 | 0.036 | 0.036 |
+| 784 | gemm C,N Gram b x b x N, b=128 | 0.038 | 0.037 | 0.038 |
+| 784 | elem chol kernel, b=128 (sync each) | 0.535 | 0.533 | 0.536 |
+| 784 | elem chol kernel + R^-1, b=128 (sync each) | 0.792 | 0.791 | 0.793 |
+| 784 | own chol kernel + R^-1, b=128 (sync each) | 1.941 | 1.917 | 1.967 |
+| 784 | gemm N x b x b + copy (Y R^-1), b=128 | 0.039 | 0.038 | 0.039 |
+| 784 | own chol kernel b=128 (sync each) | 1.540 | 1.534 | 1.543 |
+| 784 | potrf b=128 device (sync each) | 0.145 | 0.144 | 0.149 |
+| 784 | potrf b=128 host (D->H, zpotrf, H->D) | 0.367 | 0.364 | 0.389 |
+| 784 | herk N x b, b=128 | 0.155 | 0.154 | 0.155 |
+| 784 | trsm N x b, b=128 | 0.077 | 0.076 | 0.077 |
+rc=0
+Sun Dec  6 17:08:42 CET 2026
