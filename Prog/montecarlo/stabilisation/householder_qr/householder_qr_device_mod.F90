@@ -49,7 +49,7 @@
 !--------------------------------------------------------------------
 module householder_qr_device_mod
   Use stabilisation_mod, only: g_check_t, Stab_variant_add
-  Use accel_config_mod, only: Accel_limit
+  Use accel_config_mod, only: Accel_limit, Accel_declare_flag, Accel_declare_number, ACCEL_EXPERIMENTAL
   Use qmc_walker_mod, only: qmc_walker_t, Reset_udv
   Use Hamiltonian_main, only: N_FL_eff, Calc_Fl_map, Ltrot
   Use householder_qr_mod, only: Householder_qr_begin_host, Householder_qr_step_host
@@ -64,8 +64,13 @@ contains
 
   !> @brief Offers the device variant to the stabilisation dispatcher (Setup_accel), only for the layouts and backends
   !> of this build that have a device stabilisation (the others keep the host variant, see gpu_supported).
+  !> @details Also declares the experimental decompose of gpu_stab_mod: gpu_stab_bgs (BCGS2 with CholeskyQR2 panels and
+  !> Householder fallback; default off; ignored in STABLOG / STAB3 builds and for the projector) and its panel width
+  !> gpu_stab_bgs_nb (default 128).
   subroutine Householder_qr_device_declare_settings()
 #if !(defined(STAB1) || defined(STAB2))
+    call Accel_declare_flag('gpu_stab_bgs', .false., ACCEL_EXPERIMENTAL)
+    call Accel_declare_number('gpu_stab_bgs_nb', 128, 1, 4096, ACCEL_EXPERIMENTAL)
 #if defined(STAB3)
     if (Accel_limit('stab3')) return          ! a backend that cannot run the STAB3 layout on the device
 #endif

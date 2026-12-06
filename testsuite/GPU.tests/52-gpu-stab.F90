@@ -19,6 +19,13 @@
 !                     columns with tau = 0, a complex last reflector, and a negative control (one reflector factor dropped).
 !   refdet3200        the same formula at n = 3200 (diagonal A with moduli exp(-0.6) / exp(+0.6): the raw product of the R_ii
 !                     is not representable), modulus 1 and the analytic phase.
+!   bgs               experimental decompose gpu_stab_bgs (BCGS2, needs gpu_stab_bgs in ALF_TEST_ACCEL): the same state (random U, V,
+!                     graded D from 1e+6 to 1e-6) decomposed by the Householder path and by BCGS2, sides R and L.  The phase convention
+!                     of k_phase must hold on both paths: cs(1) cs(2) = 1, cs(6) = det(U_new)/|det U_new| (host LU of the returned U),
+!                     cs(6) of BCGS2 = cs(6) of Householder on both sides (ZGEQRF gives a real R diagonal, so the two U_new differ by
+!                     signs of columns that cancel in det(U_new) with the Phase of cs(1)); the represented matrix and
+!                     the scales of the two paths agree, U_new is unitary; BCGS2 was used (no fallback).  Negative control: a
+!                     wrong det (cs(6) times -1) must fail the check.
 !   untracked         Setup_gpu, then slot udvl of flavour 1 is marked untracked and one CGR is called.  With ALF_GPU_DEBUG=1 and
 !                     ALF_GPU_CGR_LU=0 or 2 it must stop with "untracked U in CGR"; with ALF_GPU_CGR_LU=1 (LU) it must pass.
 ! This program should exit successfully (return code 0) in the modes that are expected to pass.
@@ -37,7 +44,8 @@ Program Test_gpu_stab
   Use gpu_test_debug_mod, only: Test_debug_from_env, Test_accel_from_env
   Use qmc_walker_mod, only: qmc_walker_t, Walker_layout, Walker_alloc, Walker_dealloc
   Use gpu_state_mod, only: gpu_active
-  Use gpu_stab_mod, only: gpu_stab_on, gpu_lu_phase_select, k_det_phase, k_det_qr, gpu_stab_cgr, gpu_stab_untrack
+  Use gpu_stab_mod, only: gpu_stab_on, gpu_lu_phase_select, k_det_phase, k_det_qr, gpu_stab_cgr, gpu_stab_untrack, &
+       &                  gpu_stab_bgs_check
   Use Hamiltonian_main, only: Ndim, N_FL, Calc_Fl_map
   Use linalg_mod, only: la_zgeqrf, la_zgetrf
   Use MyMats, only: LU_PHASE_SAFE
@@ -82,6 +90,20 @@ Program Test_gpu_stab
      Call refdet_tests()
   Case ('refdet3200')
      Call refdet_3200()
+  Case ('bgs')
+     Call setup_model_for_run(5, N_op, .false., .false.)
+     Call Walker_layout(walker, Ltrot, 5)
+     Call Walker_alloc(walker)
+     Call Setup_gpu(walker, 'info')
+     If (.not. gpu_stab_on) then
+        Write(error_unit,*) 'GPU stabilisation inactive'
+        n_fail = n_fail + 1
+     Else
+        Call bgs_tests()
+     Endif
+     Call Finalize_gpu()
+     Call Walker_dealloc(walker)
+     Call Clear_Ham_state()
   Case ('untracked')
      Call setup_model_for_run(5, N_op, .false., .false.)
      Call Walker_layout(walker, Ltrot, 5)
@@ -97,7 +119,7 @@ Program Test_gpu_stab
      Call Walker_dealloc(walker)
      Call Clear_Ham_state()
   Case default
-     Write(error_unit,*) 'usage: 52-gpu-stab selftest [Nwrap] | selftest-proj [Nwrap] | selftest-su2 [Nwrap] | phase | refdet | refdet3200 | untracked'
+     Write(error_unit,*) 'usage: 52-gpu-stab selftest [Nwrap] | selftest-proj [Nwrap] | selftest-su2 [Nwrap] | phase | refdet | refdet3200 | bgs | untracked'
      Call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
   End Select
 
@@ -299,6 +321,78 @@ contains
     write(*,'(A,L1)') ' phase test zero pivot: marked, raw product returned as LU_PHASE_SAFE: ', ok
     if (.not. ok) n_fail = n_fail + 1
   end Subroutine phase_zero_pivot
+
+  !> gpu_stab_bgs against the Householder decompose on the same state (mode bgs, see the header).
+  Subroutine bgs_tests()
+    Integer :: n, i, j, k
+    Integer(int64) :: seed
+    Complex (Kind=Kind(0.d0)), Allocatable :: U0(:,:), V0(:,:), U(:,:,:), V(:,:,:), M(:,:,:), Id(:,:)
+    Complex (Kind=Kind(0.d0)) :: D0(Ndim), D(Ndim,2), cs(8,2), dl
+    Character (len=1) :: side
+    Logical :: used(2)
+    Real (Kind=Kind(0.d0)) :: e_cs(2), e_det(2), e_rs, e_m, e_d, e_u, e_neg
+    Real (Kind=Kind(0.d0)), parameter :: tol = 1.d-10
+    n = Ndim
+    allocate(U0(n,n), V0(n,n), U(n,n,2), V(n,n,2), M(n,n,2), Id(n,n))
+    seed = 20261206_int64
+    do j = 1, n
+       do i = 1, n
+          U0(i,j) = cmplx(rnd01(seed) - 0.5d0, rnd01(seed) - 0.5d0, kind(0.d0))
+          V0(i,j) = cmplx(rnd01(seed) - 0.5d0, rnd01(seed) - 0.5d0, kind(0.d0))
+       enddo
+       D0(j) = cmplx(10.d0**(6.d0 - 12.d0*dble(j-1)/dble(n-1)), 0.d0, kind(0.d0))
+    enddo
+    Id = (0.d0, 0.d0)
+    do i = 1, n
+       Id(i,i) = (1.d0, 0.d0)
+    enddo
+    do k = 1, 2
+       side = merge('R', 'L', k == 1)
+       do j = 1, 2                                   ! 1 Householder, 2 BCGS2
+          U(:,:,j) = U0; V(:,:,j) = V0; D(:,j) = D0
+          Call gpu_stab_bgs_check(side, j == 2, U(:,:,j), D(:,j), V(:,:,j), cs(:,j), used(j))
+          do i = 1, n
+             M(:,i,j) = U(:,i,j)*D(i,j)
+          enddo
+          if (side == 'R') then
+             M(:,:,j) = matmul(M(:,:,j), V(:,:,j))
+          else
+             M(:,:,j) = matmul(M(:,:,j), conjg(transpose(V(:,:,j))))
+          endif
+          e_cs(j) = abs(cs(1,j)*cs(2,j) - (1.d0, 0.d0))
+          dl = lu_det_phase(U(:,:,j))
+          e_det(j) = abs(cs(6,j) - dl)
+          if (j == 2) e_neg = abs(-cs(6,j) - dl)        ! negative control: a flipped det must be seen
+       enddo
+       e_rs = abs(cs(6,2) - cs(6,1))
+       e_m = maxval(abs(M(:,:,2) - M(:,:,1))) / maxval(abs(M(:,:,1)))
+       e_d = maxval(abs(D(:,2) - D(:,1)) / abs(D(:,1)))
+       e_u = maxval(abs(matmul(conjg(transpose(U(:,:,2))), U(:,:,2)) - Id))
+       Write(*,'(A,A,A,L1,A,2ES10.2,A,2ES10.2,A,ES10.2,A,ES10.2,A,ES10.2,A,ES10.2,A,ES10.2)') ' bgs side ', side, ': BCGS2 used ', &
+            & used(2), ', |cs1 cs2 - 1| H/B', e_cs, ', |cs6 - LU phase| H/B', e_det, ', |cs6(B) - cs6(H)|', e_rs, &
+            & ', represented matrix', e_m, ', scales', e_d, ', |U^H U - 1|', e_u, ', negative control', e_neg
+       Write(*,'(A,2F12.8,A,2F12.8,A,2F12.8,A,2F12.8)') '   cs1 H ', cs(1,1), '  B ', cs(1,2), '  cs6 H ', cs(6,1), '  B ', cs(6,2)
+       if (.not. used(2)) n_fail = n_fail + 1
+       if (.not. (maxval(e_cs) <= tol .and. maxval(e_det) <= tol .and. e_rs <= tol)) n_fail = n_fail + 1
+       if (.not. (e_m <= tol .and. e_d <= tol .and. e_u <= tol)) n_fail = n_fail + 1
+       if (.not. (e_neg > 1.d0)) n_fail = n_fail + 1
+    enddo
+    deallocate(U0, V0, U, V, M, Id)
+  end Subroutine bgs_tests
+
+  !> det(A)/|det A| by the host LU (normalised product of the pivots, pivot sign)
+  Complex (Kind=Kind(0.d0)) Function lu_det_phase(A)
+    Complex (Kind=Kind(0.d0)), intent(in) :: A(:,:)
+    Complex (Kind=Kind(0.d0)) :: B(size(A,1),size(A,2))
+    Integer :: ip(size(A,1)), i, info
+    B = A
+    Call la_zgetrf(size(A,1), size(A,1), B, size(A,1), ip, info)
+    lu_det_phase = (1.d0, 0.d0)
+    do i = 1, size(A,1)
+       lu_det_phase = lu_det_phase*B(i,i)/abs(B(i,i))
+       if (ip(i) /= i) lu_det_phase = -lu_det_phase
+    enddo
+  end Function lu_det_phase
 
   !> CGR on the identity states with udvl marked untracked: stops with "untracked U in CGR" if the phase is tracked (modes 0, 2)
   Subroutine untracked_cgr()
