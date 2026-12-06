@@ -16,6 +16,7 @@ SRCS += measure_mod.F90
 SRCS += Predefined_Obs_Device_mod.F90 Predefined_Obs_Scal_mod.F90 Predefined_Obs_Dimer_lattice_mod.F90 Predefined_Obs_SpinDen_mod.F90 Predefined_Obs_Parity_mod.F90
 # stabilisation dispatcher and its schemes (ticket #24)
 SRCS += stabilisation_mod.F90 householder_qr_mod.F90
+SRCS += time_displaced_mod.F90
 # slots langevin_forces and walker_sync (ticket #29)
 SRCS += slot_forces_mod.F90 slot_walker_sync_mod.F90
 

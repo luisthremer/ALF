@@ -44,9 +44,12 @@
        Use Hamiltonian_main, only: Ndim, N_FL, N_FL_eff, Calc_Fl_map, Ltrot, Op_V, nsigma, &
             &                      Projector, WF_R
        Use Operator_mod, only: Op_mmultL, Op_mmultR
-       Use Control, only: Control_Precision_tau
+       Use Control, only: Control_Precision_tau_vals
+       Use MyMats, only: COMPARE
        Use Hop_mod, only: Hop_mod_mmthR, Hop_mod_mmthl_m1
        Use accelerate_mod, only: Measure_tau
+       Use accel_config_mod, only: ACCEL_STABLE
+       Use time_displaced_mod, only: tau_check_t, Tau_step_add, Tau_step_begin, Tau_step_slice, Tau_step_stab, Tau_step_end
        Use UDV_State_mod, only: UDV_State
        Use Langevin_HMC_mod, only: Langevin_HMC
        use wrapur_mod, only: WRAPUR
@@ -55,28 +58,40 @@
        Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
        Use iso_fortran_env, only: error_unit
 
-       ! Work arrays of TAU_M. They are allocated once per run by
-       ! Tau_m_work_alloc, called from Walker_alloc when time-displaced
-       ! quantities are measured, instead of on every call; this is where a
-       ! GPU build maps them to the device.
-       Complex (Kind=Kind(0.d0)), Dimension(:,:,:), Allocatable, private :: GT0, G00, GTT, G0T
+       ! Work arrays of the host variant of the slot time_displaced. They are allocated once per run by
+       ! Tau_m_work_alloc, called from Walker_alloc when time-displaced quantities are measured, instead of on
+       ! every call. The device variant (gpu_tau_mod) has its own arrays in device_memory_mod.
+       Complex (Kind=Kind(0.d0)), Dimension(:,:,:), Allocatable, target, private :: h_GT0, h_G00, h_GTT, h_G0T
        Complex (Kind=Kind(0.d0)), Dimension(:,:),   Allocatable, private :: HLP4, HLP5, HLP6
+       CLASS(UDV_State), DIMENSION(:), ALLOCATABLE, private :: udvr
 
        Contains
 
          !> Allocates the work arrays of TAU_M (the symmetrised copies are work arrays of the slot measure).
          SUBROUTINE Tau_m_work_alloc
            Allocate( HLP4(Ndim,Ndim), HLP5(Ndim,Ndim), HLP6(Ndim,Ndim) )
-           Allocate( G00(Ndim,Ndim,N_FL), G0T(Ndim,Ndim,N_FL), GT0(Ndim,Ndim,N_FL),  GTT(Ndim,Ndim,N_FL) )
+           Allocate( h_G00(Ndim,Ndim,N_FL), h_G0T(Ndim,Ndim,N_FL), h_GT0(Ndim,Ndim,N_FL),  h_GTT(Ndim,Ndim,N_FL) )
          END SUBROUTINE Tau_m_work_alloc
 
          !> Releases the work arrays of TAU_M.
          SUBROUTINE Tau_m_work_dealloc
            Deallocate(HLP4, HLP5, HLP6)
-           Deallocate(G00, G0T, GT0, GTT)
+           Deallocate(h_G00, h_G0T, h_GT0, h_GTT)
          END SUBROUTINE Tau_m_work_dealloc
 
+         !> @brief Offers the host variant of the slot time_displaced (called by Setup_accel; tests call it, then Tau_step_pick('host')).
+         SUBROUTINE Tau_m_declare_settings
+           Call Tau_step_add('host', Tau_m_begin_host, Tau_m_slice_host, Tau_m_stab_host, Tau_m_end_host, ACCEL_STABLE, .false.)
+         END SUBROUTINE Tau_m_declare_settings
 
+!--------------------------------------------------------------------
+!> @brief
+!> Time-displaced pass of the finite-temperature code: G00, GT0, GTT, G0T on every slice, measured through the slot
+!> measure (ham%ObserT of the model), stabilised with CGR2_2 at the stabilisation points.
+!> @details
+!> The control flow exists once, here; the slot time_displaced computes (host variant below, device variant gpu_tau_mod).
+!> NWRAP is not used (Stab_nt holds the stabilisation points).
+!--------------------------------------------------------------------
          SUBROUTINE TAU_M(udvst, GR, PHASE, NSTM, NWRAP, STAB_NT, LOBS_ST, LOBS_EN) 
            
            Implicit none
@@ -87,44 +102,79 @@
            Integer, Intent(In) :: STAB_NT(0:NSTM)         
            Integer, Intent(In) :: LOBS_ST, LOBS_EN
 
-           ! Local (the G and HLP work arrays are module arrays, see Tau_m_work_alloc)
-           CLASS(UDV_State), DIMENSION(:), ALLOCATABLE :: udvr
-           
-           Complex (Kind=Kind(0.d0))  ::  Z
-           Integer  ::  I, J, nf, nf_eff, NT, NT1, NTST, NST
+           ! Local: the four Green functions are the arrays of the chosen variant
+           Complex (Kind=Kind(0.d0)), Dimension(:,:,:), Pointer, Contiguous :: GT0, G0T, G00, GTT
+           Type (tau_check_t) :: chk(4, N_FL)
+           Integer  ::  nf, nf_eff, k, NT, NT1, NST
            Real (Kind=Kind(0.d0))  ::  Mc_step_Weight
-           Logical  ::  with_eq
-           
-           if (.not. allocated(G00)) then
-              write(error_unit,*) "TAU_M: work arrays not allocated (call Tau_m_work_alloc)"
-              CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
-           endif
+           Logical  ::  with_eq, forces
 
-           
            Mc_step_Weight  = 1.d0
            !needed for integration weight in Langevin, dt is taken care of by acceptance ratio for HMC
            if ( str_to_upper(Langevin_HMC%get_Update_scheme()) == "LANGEVIN" ) Mc_step_weight = Langevin_HMC%get_Delta_t_running()
-           
+           forces = str_to_upper(Langevin_HMC%get_Update_scheme()) == "LANGEVIN" &
+                & .or. str_to_upper(Langevin_HMC%get_Update_scheme()) == "HMC"
+
            !Tau = 0
+           CALL Tau_step_begin(GR, GT0, G0T, G00, GTT)
+           NT = 0
+           ! slot measure (Symm, reconstruction, ham%OBSERT): G00 and GTT on slice 0
+           CALL Measure_tau(GT0, G0T, G00, GTT, Ndim, N_FL, 1, [PHASE], NT, NT, 0, Mc_step_Weight, .false.)
+
+           NST = 1
+           DO NT = 0,LTROT - 1
+              ! Now wrapup:
+              NT1 = NT + 1
+              ! Langevin/HMC propagate GTT with the forces
+              CALL Tau_step_slice(NT1, .not. forces)
+              If (forces) Call Langevin_HMC%Wrap_Forces(GTT,NT1)
+              ! slot measure: time displaced (GTT on slice NT1, G00 on slice 0), with Langevin/HMC also equal time on GTT
+              with_eq = forces .and. NT1.ge.LOBS_ST .and. NT1.le.LOBS_EN
+              CALL Measure_tau(GT0, G0T, G00, GTT, Ndim, N_FL, 1, [PHASE], NT1, NT1, 0, Mc_step_weight, with_eq)
+              
+              IF ( Stab_nt(NST) == NT1 ) THEN
+                 CALL Tau_step_stab(GR, udvst, NST, Stab_nt(NST-1), NT1, chk)
+                 DO nf_eff = 1,N_FL_eff
+                    nf=Calc_Fl_map(nf_eff)
+                    Do k = 1, 4
+                       Call Control_Precision_tau_vals(chk(k,nf)%xmax, chk(k,nf)%xmean)
+                    Enddo
+                 Enddo
+                 NST = NST + 1
+              Endif
+           ENDDO
+
+           CALL Tau_step_end()
+         END SUBROUTINE TAU_M
+
+!--------------------------------------------------------------------
+!> @brief Host variant, begin: G00 = GT0 = GTT = G, G0T = -(1 - G) of the computed flavours; fresh right state udvr.
+!--------------------------------------------------------------------
+         SUBROUTINE Tau_m_begin_host(GR, GT0, G0T, G00, GTT)
+           Implicit none
+           Complex (Kind=Kind(0.d0)), intent(in) :: GR(:,:,:)
+           Complex (Kind=Kind(0.d0)), pointer, contiguous, intent(out) :: GT0(:,:,:), G0T(:,:,:), G00(:,:,:), GTT(:,:,:)
+           Complex (Kind=Kind(0.d0))  ::  Z
+           Integer  ::  I, J, nf, nf_eff
+
+           if (.not. allocated(h_G00)) then
+              write(error_unit,*) "TAU_M: work arrays not allocated (call Tau_m_work_alloc)"
+              CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+           endif
            Do nf_eff = 1, N_FL_eff
               nf=Calc_Fl_map(nf_eff)
               DO J = 1,Ndim 
                  DO I = 1,Ndim
                     Z = cmplx(0.d0, 0.d0, kind(0.D0))
                     if (I == J ) Z = cmplx(1.d0,0.d0,kind(0.d0))
-                    G00(I,J,nf) = GR(I,J,nf)
-                    GT0(I,J,nf) = GR(I,J,nf)
-                    GTT(I,J,nf) = GR(I,J,nf)
-                    G0T(I,J,nf) = -(Z - GR(I,J,nf))
+                    h_G00(I,J,nf) = GR(I,J,nf)
+                    h_GT0(I,J,nf) = GR(I,J,nf)
+                    h_GTT(I,J,nf) = GR(I,J,nf)
+                    h_G0T(I,J,nf) = -(Z - GR(I,J,nf))
                  ENDDO
               ENDDO
            Enddo
-           NT = 0
-           ! slot measure (Symm, reconstruction, ham%OBSERT): G00 and GTT on slice 0
-           CALL Measure_tau(GT0, G0T, G00, GTT, Ndim, N_FL, 1, [PHASE], NT, NT, 0, Mc_step_Weight, .false.)
-           
            ALLOCATE(udvr(N_FL_eff))
-           Z = cmplx(1.d0,0.d0,kind(0.d0))
            Do nf_eff = 1, N_FL_eff
               nf=Calc_Fl_map(nf_eff)
               if (Projector) then
@@ -133,53 +183,60 @@
                 CALL udvr(nf_eff)%init(ndim,'r')
               endif
            enddo
+           GT0 => h_GT0
+           G0T => h_G0T
+           G00 => h_G00
+           GTT => h_GTT
+         END SUBROUTINE Tau_m_begin_host
 
-           NST = 1
-           DO NT = 0,LTROT - 1
-              ! Now wrapup:
-              NT1 = NT + 1
-              CALL PROPR   (GT0,NT1)
-              CALL PROPRM1 (G0T,NT1)
-              If  ( str_to_upper(Langevin_HMC%get_Update_scheme()) == "LANGEVIN" &
-              & .or. str_to_upper(Langevin_HMC%get_Update_scheme()) == "HMC" ) then
-                 Call Langevin_HMC%Wrap_Forces(GTT,NT1)
-              else
-                 CALL PROPRM1 (GTT,NT1)
-                 CALL PROPR   (GTT,NT1)
-              endif
-              ! slot measure: time displaced (GTT on slice NT1, G00 on slice 0), with Langevin/HMC also equal time on GTT
-              with_eq = ( str_to_upper(Langevin_HMC%get_Update_scheme()) == "LANGEVIN"  &
-                   & .or. str_to_upper(Langevin_HMC%get_Update_scheme()) == "HMC" ) &
-                   &  .and. NT1.ge.LOBS_ST .and. NT1.le.LOBS_EN
-              CALL Measure_tau(GT0, G0T, G00, GTT, Ndim, N_FL, 1, [PHASE], NT1, NT1, 0, Mc_step_weight, with_eq)
-              
-              IF ( Stab_nt(NST) == NT1 ) THEN
-                 !NTST = NT1 - NWRAP
-                 !NST  = NT1/(NWRAP)
-                 NTST = Stab_nt(NST-1)
-                 ! WRITE(6,*) 'NT1, NST: ', NT1,NST
-                 CALL WRAPUR(NTST, NT1, udvr)
-                 DO nf_eff = 1,N_FL_eff
-                    nf=Calc_Fl_map(nf_eff)
-                    HLP4(:,:) = GTT(:,:,nf)
-                    HLP5(:,:) = GT0(:,:,nf)
-                    HLP6(:,:) = G0T(:,:,nf)
-                    Call CGR2_2(GT0(:,:,nf), G00(:,:,nf), GTT(:,:,nf), G0T(:,:,nf), &
-                         & udvr(nf_eff), udvst(NST, nf_eff), NDIM)
-                    Call Control_Precision_tau(GR(:,:,nf), G00(:,:,nf), Ndim)
-                    Call Control_Precision_tau(HLP4      , GTT(:,:,nf), Ndim)
-                    Call Control_Precision_tau(HLP5      , GT0(:,:,nf), Ndim)
-                    Call Control_Precision_tau(HLP6      , G0T(:,:,nf), Ndim)
-                 Enddo
-                 NST = NST + 1
-              Endif
-           ENDDO
-           
+!> @brief Host variant, one slice: PROPR(GT0), PROPRM1(G0T) and, if gtt, PROPRM1 + PROPR of GTT.
+         SUBROUTINE Tau_m_slice_host(nt1, gtt)
+           Implicit none
+           Integer, intent(in) :: nt1
+           Logical, intent(in) :: gtt
+           CALL PROPR   (h_GT0,NT1)
+           CALL PROPRM1 (h_G0T,NT1)
+           If (gtt) then
+              CALL PROPRM1 (h_GTT,NT1)
+              CALL PROPR   (h_GTT,NT1)
+           endif
+         END SUBROUTINE Tau_m_slice_host
+
+!--------------------------------------------------------------------
+!> @brief Host variant, stabilisation point: WRAPUR(ntst, nt1, udvr), CGR2_2 per computed flavour, COMPARE of the four pairs.
+!--------------------------------------------------------------------
+         SUBROUTINE Tau_m_stab_host(GR, udvst, nst, ntst, nt1, chk)
+           Implicit none
+           Complex (Kind=Kind(0.d0)), intent(in) :: GR(:,:,:)
+           Class (UDV_State), intent(in) :: udvst(:,:)
+           Integer, intent(in) :: nst, ntst, nt1
+           Type (tau_check_t), intent(out) :: chk(:,:)
+           Integer :: nf, nf_eff
+
+           CALL WRAPUR(NTST, NT1, udvr)
+           DO nf_eff = 1,N_FL_eff
+              nf=Calc_Fl_map(nf_eff)
+              HLP4(:,:) = h_GTT(:,:,nf)
+              HLP5(:,:) = h_GT0(:,:,nf)
+              HLP6(:,:) = h_G0T(:,:,nf)
+              Call CGR2_2(h_GT0(:,:,nf), h_G00(:,:,nf), h_GTT(:,:,nf), h_G0T(:,:,nf), &
+                   & udvr(nf_eff), udvst(NST, nf_eff), NDIM)
+              Call COMPARE(GR(:,:,nf), h_G00(:,:,nf), chk(1,nf)%xmax, chk(1,nf)%xmean)
+              Call COMPARE(HLP4      , h_GTT(:,:,nf), chk(2,nf)%xmax, chk(2,nf)%xmean)
+              Call COMPARE(HLP5      , h_GT0(:,:,nf), chk(3,nf)%xmax, chk(3,nf)%xmean)
+              Call COMPARE(HLP6      , h_G0T(:,:,nf), chk(4,nf)%xmax, chk(4,nf)%xmean)
+           Enddo
+         END SUBROUTINE Tau_m_stab_host
+
+!> @brief Host variant, end of the pass: releases udvr.
+         SUBROUTINE Tau_m_end_host()
+           Implicit none
+           Integer :: nf_eff
            DO nf_eff = 1, N_Fl_eff
               CALL udvr(nf_eff)%dealloc
            ENDDO
            DEALLOCATE(udvr)
-         END SUBROUTINE TAU_M
+         END SUBROUTINE Tau_m_end_host
 
 !--------------------------------------------------------------------
 

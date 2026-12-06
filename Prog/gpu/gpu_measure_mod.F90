@@ -143,7 +143,7 @@ Contains
     gpu_measure_tau_dev = m_tau .and. gpu_stab_on
   End Function gpu_measure_tau_dev
 
-!> Hint of the tau pass: G00 is unchanged since the last Measure_tau call (its symmetrised copy is reused)
+!> The device variant of time_displaced clears it when G00 changes (begin, stab); Measure_tau_dev sets it after each measurement (the symmetrised G00 is then reused)
   Subroutine gpu_measure_g00_same(same)
     Logical, intent(in) :: same
     m_g00_same = same
@@ -554,6 +554,7 @@ Contains
        call ham%ObserT(nt, GT0(:,:,:,1), G0T(:,:,:,1), G00(:,:,:,1), GTT(:,:,:,1), phase(1), weight)
     endif
     call Obs_dev_run_end()
+    m_g00_same = .true.                          ! G00 changes only in the tau variant's begin and stab (they clear the flag)
   End Subroutine Measure_tau_dev
 
 !> out = Symm(inn) = A inn B (A, B built once from the hopping elements); inn and out must be different arrays

@@ -170,17 +170,26 @@ Methods: `alloc(t[,t_part])` (132), `init(t,side[,P])` (169), `dealloc` (295), `
 `print`, `setscale`, `getscale`, `testscale` (254; NaN abort / overflow warnings), `MPI_Sendrecv` (602, MPI).
 "Projector" ⇔ `.not. allocated(%V)`.
 
-### tau_m_mod.F90 — time-displaced measurements, finite T (43–283)
-State: private work arrays `GT0,G00,GTT,G0T (Ndim,Ndim,N_FL)`, `_T` copies (Symm only), `HLP4/5/6` (61–63);
-`Tau_m_work_alloc` (68) / `Tau_m_work_dealloc` (77) from Walker_alloc/dealloc.
-- `TAU_M(udvst,GR,PHASE,NSTM,NWRAP,STAB_NT,LOBS_ST,LOBS_EN)` (84): needs G on slice 0 and udvst full of
-  LEFT propagations. Propagates GT0 (PROPR), G0T (PROPRM1), GTT (both, or `Langevin_HMC%Wrap_Forces` for
-  Langevin/HMC) slice by slice, measures through the slot `Measure_tau` (host: Symm, reconstruction,
-  `ham%OBSERT(NT,GT0,G0T,G00,GTT,PHASE,Mc_step_weight)`) for NT=0..Ltrot;
-  at Stab_nt recomputes via local udvr + WRAPUR + `CGR2_2(...,udvr,udvst(NST,:))` and `Control_Precision_tau`.
+### time_displaced_mod.F90 — slot time_displaced (ticket #26)
+Four operations chosen together (key `time_displaced`): `Tau_step_begin(GR, GT0, G0T, G00, GTT)` (G00 = GT0 = GTT = G,
+G0T = -(1-G), fresh udvr; the four pointers go to the variant's arrays), `Tau_step_slice(nt1, gtt)`,
+`Tau_step_stab(GR, udvst, nst, ntst, nt1, chk)` (WRAPUR + CGR2_2 per flavour, `chk(4,N_FL)` = (max, mean) of the four
+Control_Precision_tau pairs), `Tau_step_end()`. `Tau_step_add/declare/pick/on_device`. Host variant: tau_m_mod; device
+variant `openmp_offload`: gpu_tau_mod (hands over to the host variant when `gpu_tau_on` is off). Tests without
+Setup_accel: `call Tau_m_declare_settings(); call Tau_step_pick('host')`.
+
+### tau_m_mod.F90 — time-displaced measurements, finite T
+State: private work arrays of the host variant `h_GT0,h_G00,h_GTT,h_G0T (Ndim,Ndim,N_FL)` (target), `HLP4/5/6`, `udvr`;
+`Tau_m_work_alloc` / `Tau_m_work_dealloc` from Walker_alloc/dealloc.
+- `TAU_M(udvst,GR,PHASE,NSTM,NWRAP,STAB_NT,LOBS_ST,LOBS_EN)`: the control flow (once): needs G on slice 0 and udvst
+  full of LEFT propagations. `Tau_step_begin`; per slice `Tau_step_slice` (GT0 PROPR, G0T PROPRM1, GTT both, or
+  `Langevin_HMC%Wrap_Forces` for Langevin/HMC), measures through the slot `Measure_tau` (host: Symm, reconstruction,
+  `ham%OBSERT(NT,GT0,G0T,G00,GTT,PHASE,Mc_step_weight)`) for NT=0..Ltrot; at Stab_nt `Tau_step_stab` and
+  `Control_Precision_tau_vals` for the four pairs; `Tau_step_end`.
   For Langevin/HMC also the equal-time measurement on GTT (`Measure_tau(..., with_eq=.true.)`). Mc_step_weight =
   Delta_t_running for Langevin.
-- `PROPR(AIN,NT)` (232): $A\leftarrow B(NT)A$; `PROPRM1(AIN,NT)` (257): $A\leftarrow A B^{-1}(NT)$. Public (used by tau_p).
+- Host variant `Tau_m_begin_host`, `Tau_m_slice_host`, `Tau_m_stab_host`, `Tau_m_end_host`, offered by `Tau_m_declare_settings`.
+- `PROPR(AIN,NT)`: $A\leftarrow B(NT)A$; `PROPRM1(AIN,NT)`: $A\leftarrow A B^{-1}(NT)$. Public (used by tau_p).
 
 ### tau_p_mod.F90 — time-displaced measurements, projector (42–361)
 State: private `GRUPB,GRUP,G00UP,G0TUP,GT0UP,GTTUP (LQ,LQ,N_FL)`, `TEMP` (the symmetrised copies are work arrays of

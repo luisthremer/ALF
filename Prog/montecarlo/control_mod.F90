@@ -520,38 +520,25 @@ module Control
         Complex (Kind=Kind(0.d0)) :: A(Ndim,Ndim), B(Ndim,Ndim)
         Real    (Kind=Kind(0.d0)) :: XMAX, XMEAN
 
-        NCG_tau = NCG_tau + 1
         CALL COMPARE(A, B, XMAX, XMEAN)
-        IF (XMAX  >  XMAX_tau) XMAX_tau = XMAX
-        XMEAN_tau = XMEAN_tau + XMEAN
+        CALL Control_Precision_tau_vals(XMAX, XMEAN)
       End Subroutine Control_Precision_tau
 
-
-#ifdef ALF_GPU
 !--------------------------------------------------------------------
 !> @brief
-!> Control_Precision_tau for values already reduced on the device (gpu_tau_mod).
-!> @details
-!> XMAX = max |A-B|,
-!> XSUM = sum |A-B| over the Ndim x Ndim entries (entries that are NaN in A or B are excluded from both), NNanA, NNanB = number
-!> of NaN entries of A and B.  Same bookkeeping as Control_Precision_tau; as COMPARE, a NaN entry makes the mean NaN
-!> (Control_Precision_tau does not abort on NaN either).
+!> Books one comparison of the time-displaced pass: XMAX = max |A-B|, XMEAN = mean |A-B| over the entries, as COMPARE
+!> returns them (a NaN entry makes the mean NaN; no abort). Called by Control_Precision_tau and by TAU_M with the numbers
+!> of the slot time_displaced (host: COMPARE, device: a device reduction).
 !--------------------------------------------------------------------
-      Subroutine Control_Precision_tau_vals(XMAX, XSUM, NNanA, NNanB, Ndim)
-        Use iso_fortran_env, only: int64
+      Subroutine Control_Precision_tau_vals(XMAX, XMEAN)
         Implicit none
 
-        Real    (Kind=Kind(0.d0)), intent(in) :: XMAX, XSUM
-        Integer, intent(in) :: NNanA, NNanB, Ndim
-        Real    (Kind=Kind(0.d0)) :: XMEAN
+        Real    (Kind=Kind(0.d0)), intent(in) :: XMAX, XMEAN
 
         NCG_tau = NCG_tau + 1
-        XMEAN = XSUM/DBLE(Ndim*Ndim)
-        if (NNanA > 0 .or. NNanB > 0) XMEAN = transfer(9221120237041090560_int64, 0.d0)
         IF (XMAX  >  XMAX_tau) XMAX_tau = XMAX
         XMEAN_tau = XMEAN_tau + XMEAN
       End Subroutine Control_Precision_tau_vals
-#endif
 
 
 !--------------------------------------------------------------------

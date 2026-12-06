@@ -77,6 +77,8 @@ Module qmc_setup_mod
   Use cgr1_mod, only: Cgr_declare_settings, Cgr_apply_settings
   Use householder_qr_mod, only: Householder_qr_declare_settings
   Use stabilisation_mod, only: Stab_declare, Stab_pick
+  Use Tau_m_mod, only: Tau_m_declare_settings
+  Use time_displaced_mod, only: Tau_step_declare, Tau_step_pick
   Use slot_forces_mod, only: Forces_declare, Forces_pick
   Use slot_walker_sync_mod, only: Walker_sync_declare, Walker_sync_pick, Walker_sync_declare_settings
   Use accelerate_mod, only: Accel_init, Accel_declare_slots, Accel_dispatch, Local_update_on_device
@@ -99,7 +101,7 @@ Module qmc_setup_mod
   Use householder_qr_device_mod, only: Householder_qr_device_declare_settings
   Use gpu_stab_mod, only: gpu_stab_on, gpu_stab_setup, gpu_stab_hook, gpu_stab_finalize, gpu_stab_put_udv, gpu_walker_finalize
   Use gpu_measure_mod, only: gpu_measure_setup, gpu_measure_finalize, Obs_declare_settings
-  Use gpu_tau_mod, only: gpu_tau_setup, gpu_tau_finalize
+  Use gpu_tau_mod, only: gpu_tau_setup, gpu_tau_finalize, Tau_device_declare_settings
   Use gpu_langevin_mod, only: Lang_declare_settings, gpu_lang_check, gpu_lang_finalize
 #endif
   Use io_adapter_mod, only: hdf5_enabled, io_hdf5_create_data_file
@@ -142,6 +144,11 @@ Module qmc_setup_mod
       Call Householder_qr_device_declare_settings()   ! device variant (default variant of the scheme in a GPU build)
 #endif
       Call Stab_declare()
+      Call Tau_m_declare_settings()            ! slot time_displaced: host variant
+#ifdef ALF_GPU
+      Call Tau_device_declare_settings()       ! device variant (default in a GPU build)
+#endif
+      Call Tau_step_declare()
       Call Langevin_declare_settings()         ! slot langevin_forces (host variant)
       Call Walker_sync_declare_settings()      ! slot walker_sync (host variant)
       If (mpi_enabled) Call Accel_declare_real('shm_chunk_gb', 0.d0, 0.d0, 1.d6, ACCEL_STABLE)   ! 0: plain Fortran allocation
@@ -159,6 +166,7 @@ Module qmc_setup_mod
       Call Accel_check()
       Call Accel_dispatch()
       Call Stab_pick()           ! stops if stab_scheme does not support this build's STAB storage layout
+      Call Tau_step_pick()
       Call Forces_pick()
       Call Walker_sync_pick()
       Call Cgr_apply_settings()

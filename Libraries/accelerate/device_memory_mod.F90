@@ -143,7 +143,8 @@ module device_memory_mod
   Complex (Kind=Kind(0.d0)), Allocatable :: udw_U(:,:,:,:), udw_V(:,:,:,:)   ! (Ndim,Ndim,2,N_FL_eff) udvl, udvr
   Complex (Kind=Kind(0.d0)), Allocatable :: udw_D(:,:,:)                     ! (Ndim,2,N_FL_eff)
   Real    (Kind=Kind(0.d0)), Allocatable :: udw_L(:,:,:)                     ! (Ndim,2,N_FL_eff)
-  Complex (Kind=Kind(0.d0)), Allocatable :: GT0_d(:,:,:), G0T_d(:,:,:), GTT_d(:,:,:)   ! only if Ltau = 1
+  ! only if Ltau = 1; target: the device variant of the slot time_displaced hands pointers to them to TAU_M
+  Complex (Kind=Kind(0.d0)), Allocatable, Target :: GT0_d(:,:,:), G0T_d(:,:,:), GTT_d(:,:,:)
   Complex (Kind=Kind(0.d0)), Allocatable :: scr_c(:,:,:), scr_vec(:,:), scr_work(:)
   Real    (Kind=Kind(0.d0)), Allocatable :: scr_r(:,:)
   Integer,                 Allocatable :: scr_ipiv(:)
@@ -192,7 +193,8 @@ module device_memory_mod
   Real    (Kind=Kind(0.d0)), Allocatable :: wk_r(:,:)
 
   ! ================= gpu_tau_mod: time-displaced pass =================
-  Complex (Kind=Kind(0.d0)), Allocatable :: G00_d(:,:,:), t_H1(:,:), t_H2(:,:), t_V1i(:,:), t_U2h(:,:), t_old(:,:,:), t_GR(:,:,:)
+  Complex (Kind=Kind(0.d0)), Allocatable, Target :: G00_d(:,:,:)
+  Complex (Kind=Kind(0.d0)), Allocatable :: t_H1(:,:), t_H2(:,:), t_V1i(:,:), t_U2h(:,:), t_old(:,:,:), t_GR(:,:,:)
   Complex (Kind=Kind(0.d0)), Allocatable :: t_tau(:), t_D3(:), t_Dm1(:), t_Dm2(:), t_work(:)
   Real    (Kind=Kind(0.d0)), Allocatable :: t_Rs(:,:)
   Integer, Allocatable :: t_ipvt(:), t_ipiv(:)
