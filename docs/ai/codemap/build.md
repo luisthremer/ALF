@@ -216,7 +216,7 @@ the generated GitLab pipeline.
 | tests.yml `debug_build` | push | `GPU=host DEBUG`: the debug-only tests (fault injection, self-tests, CGR phase, replay) |
 | tests.yml `gpu_host_tempering` | push | `GPU=host` with TEMPERING, 2 replicas on 2 ranks, device path vs `gpu_disable` |
 | tests.yml `gpu_intel_compile`, `gpu_nvidia_build` | push | compile only: `GPU=intel` (oneAPI), `GPU=nvidia` (PGI); no device in CI (`GPU=amd` is checked on the MI210) |
-| tests.yml `strict_s1` | push | parent commit and HEAD built with `-fno-fast-math -ffp-contract=off`, outputs byte for byte (`strict_s1.py`, ADR 0009); `[results change]` in a commit message allows a change; `DIFF info` on a merge commit that adds info lines (slot additions) is not a change of numbers |
+| tests.yml `strict_s1` | push | parent commit and HEAD built with `-fno-fast-math -ffp-contract=off`, outputs byte for byte (`strict_s1.py`, ADR 0009); `[results change]` in the SUBJECT line of the commit under test allows a change (body and other commits do not count; the commits using it are printed); `DIFF info` on a merge commit that adds info lines (slot additions) is not a change of numbers |
 | tests.yml `valgrind_gnu_trixie` | push | GNU devel noMPI, valgrind on `test_valgrind` run, fails on leaks |
 | tests-broad.yml | manual dispatch | 9 images (bullseye/bookworm/trixie/bullseye-openblas GNU, 2 PGI, 2 INTEL, INTELLLVM) + macOS × 4 modes × {Devel,""} × {HDF5,""} |
 | test-branch.yaml | manual dispatch | alf_test_branch vs master, 8 container images + macOS, `--mpi --n_mpi 4 --devel`; uploads `test.txt` |
