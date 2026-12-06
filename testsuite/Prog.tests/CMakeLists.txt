@@ -320,7 +320,6 @@ else()
   target_include_directories(43-prog-checks-fail PRIVATE "${PROG_DIR}"
     "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
   target_link_libraries(43-prog-checks-fail ${prog_objects} ${LIB_LIST})
-  file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/43-prog-checks-fail.run")
   foreach(case_msg "field0|does not fit to type" "fieldnan|is NaN or Inf" "ltrot|Dtau must be > 0"
       "nwrap|Nwrap must be >= 1" "scale|Likely cause: extreme parameters")
     string(REPLACE "|" ";" case_msg_list "${case_msg}")
@@ -329,14 +328,17 @@ else()
     if(case_name STREQUAL "scale" AND "${FLAG_LIST}" MATCHES "-DSTABLOG")
       continue()   # no scale test in LOG builds
     endif()
+    # one directory per case: field0 and fieldnan both write and read 'seeds' (raced under ctest -j, CT1)
+    set(case_dir "${CMAKE_CURRENT_BINARY_DIR}/43-prog-checks-fail.run/${case_name}")
+    file(MAKE_DIRECTORY "${case_dir}")
     if("${FLAG_LIST}" MATCHES "-DMPI")
       add_test(NAME 43-prog-checks-fail-${case_name}
         COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 1 ${MPIEXEC_PREFLAGS}
           $<TARGET_FILE:43-prog-checks-fail> ${MPIEXEC_POSTFLAGS} ${case_name}
-        WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/43-prog-checks-fail.run")
+        WORKING_DIRECTORY "${case_dir}")
     else()
       add_test(NAME 43-prog-checks-fail-${case_name} COMMAND 43-prog-checks-fail ${case_name}
-        WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/43-prog-checks-fail.run")
+        WORKING_DIRECTORY "${case_dir}")
     endif()
     set_tests_properties(43-prog-checks-fail-${case_name} PROPERTIES
       PASS_REGULAR_EXPRESSION "${case_regex}" TIMEOUT 60)

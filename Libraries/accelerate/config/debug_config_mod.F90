@@ -220,7 +220,7 @@ contains
     Integer :: l, st
     v = ''
     Call get_environment_variable(trim(e_name), v, l, st)
-    If (st /= 0 .or. l < 1) Return
+    If (st > 0 .or. l < 1) Return     ! st = -1: set, value longer than v (still a moved variable)
     If (e_acts /= ' ' .and. v(1:1) /= e_acts) Return
     Select case (e_to)
     Case ('a')

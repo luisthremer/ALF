@@ -19,6 +19,7 @@ foreach(case_msg "experimental|test_slot = trial is experimental; set allow_expe
     "free-range|test_xnum = 65 is out of range 1 \\.\\. +64"
     "free-real-range|test_real = 5.0 is out of range"
     "free-allowed|test_xnum +=  *16 +\\(file\\) experimental.*accel-config free-allowed: OK"
+    "default-undeclared|slot typo_slot: default variant nosuch is not declared"
     "free-defaults|test_xflag +=  *\\.false\\. +\\(untuned default\\) experimental.*accel-config free-defaults: OK")
   string(REPLACE "|" ";" case_msg_list "${case_msg}")
   list(GET case_msg_list 0 case_name)

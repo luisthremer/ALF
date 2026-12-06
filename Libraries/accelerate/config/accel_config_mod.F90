@@ -332,6 +332,8 @@ contains
     Do i = 1, n_set
        If (set_kind(i) /= KIND_SLOT) cycle
        k = find_var(set_name(i), chosen(set_name(i)))
+       If (k == 0) Call fail_decl('slot '//trim(set_name(i))//': default variant '//trim(chosen(set_name(i)))// &
+            & ' is not declared')   ! a file value is checked above; only a default can miss
        If (var_status(k) == ACCEL_EXPERIMENTAL .and. .not. allow_exp) Call fail_file(0, trim(set_name(i))//' = '// &
             & trim(var_name(k))//' is experimental; set allow_experimental = .true. in the acceleration file to use it')
     Enddo
