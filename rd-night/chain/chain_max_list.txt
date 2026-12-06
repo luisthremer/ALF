@@ -1,0 +1,33 @@
+# rd-night track V: gpu_vxb_host (off) vs gpu_vxb_host_fast (fast), build chain/rel = 8fdc676c; round 4 = slot timers (chain/dbg)
+1 0 /dss/dsshome1/0C/di38zuw/rd-night-2026-12-06/chain/rel T1024 2 1x3 NBIN=4 TAG=off_r1 ACCEL=gpu_stab_bgs=.true.,gpu_stab_bgs_cgr=.true.,gpu_vxb_host=.true.,allow_experimental=.true.
+1 1 /dss/dsshome1/0C/di38zuw/rd-night-2026-12-06/chain/rel T1024 2 1x3 NBIN=4 TAG=fast_r1 ACCEL=gpu_stab_bgs=.true.,gpu_stab_bgs_cgr=.true.,gpu_vxb_host=.true.,gpu_vxb_host_fast=.true.,allow_experimental=.true.
+1 2 /dss/dsshome1/0C/di38zuw/rd-night-2026-12-06/chain/rel K1152 4 1x3 NBIN=4 TAG=off_r1 ACCEL=gpu_stab_bgs=.true.,gpu_stab_bgs_cgr=.true.,gpu_vxb_host=.true.,allow_experimental=.true.
+1 3 /dss/dsshome1/0C/di38zuw/rd-night-2026-12-06/chain/rel K1152 4 1x3 NBIN=4 TAG=fast_r1 ACCEL=gpu_stab_bgs=.true.,gpu_stab_bgs_cgr=.true.,gpu_vxb_host=.true.,gpu_vxb_host_fast=.true.,allow_experimental=.true.
+1 4 /dss/dsshome1/0C/di38zuw/rd-night-2026-12-06/chain/rel T1024 2 4x3 NBIN=4 TAG=off_r1 ACCEL=gpu_stab_bgs=.true.,gpu_stab_bgs_cgr=.true.,gpu_vxb_host=.true.,allow_experimental=.true.
+1 5 /dss/dsshome1/0C/di38zuw/rd-night-2026-12-06/chain/rel T1024 2 4x3 NBIN=4 TAG=fast_r1 ACCEL=gpu_stab_bgs=.true.,gpu_stab_bgs_cgr=.true.,gpu_vxb_host=.true.,gpu_vxb_host_fast=.true.,allow_experimental=.true.
+1 6 /dss/dsshome1/0C/di38zuw/rd-night-2026-12-06/chain/rel K1152 4 4x3 NBIN=4 TAG=off_r1 ACCEL=gpu_stab_bgs=.true.,gpu_stab_bgs_cgr=.true.,gpu_vxb_host=.true.,allow_experimental=.true.
+1 7 /dss/dsshome1/0C/di38zuw/rd-night-2026-12-06/chain/rel K1152 4 4x3 NBIN=4 TAG=fast_r1 ACCEL=gpu_stab_bgs=.true.,gpu_stab_bgs_cgr=.true.,gpu_vxb_host=.true.,gpu_vxb_host_fast=.true.,allow_experimental=.true.
+2 1 /dss/dsshome1/0C/di38zuw/rd-night-2026-12-06/chain/rel T1024 2 1x3 NBIN=4 TAG=off_r2 ACCEL=gpu_stab_bgs=.true.,gpu_stab_bgs_cgr=.true.,gpu_vxb_host=.true.,allow_experimental=.true.
+2 0 /dss/dsshome1/0C/di38zuw/rd-night-2026-12-06/chain/rel T1024 2 1x3 NBIN=4 TAG=fast_r2 ACCEL=gpu_stab_bgs=.true.,gpu_stab_bgs_cgr=.true.,gpu_vxb_host=.true.,gpu_vxb_host_fast=.true.,allow_experimental=.true.
+2 3 /dss/dsshome1/0C/di38zuw/rd-night-2026-12-06/chain/rel K1152 4 1x3 NBIN=4 TAG=off_r2 ACCEL=gpu_stab_bgs=.true.,gpu_stab_bgs_cgr=.true.,gpu_vxb_host=.true.,allow_experimental=.true.
+2 2 /dss/dsshome1/0C/di38zuw/rd-night-2026-12-06/chain/rel K1152 4 1x3 NBIN=4 TAG=fast_r2 ACCEL=gpu_stab_bgs=.true.,gpu_stab_bgs_cgr=.true.,gpu_vxb_host=.true.,gpu_vxb_host_fast=.true.,allow_experimental=.true.
+2 5 /dss/dsshome1/0C/di38zuw/rd-night-2026-12-06/chain/rel T1024 2 4x3 NBIN=4 TAG=off_r2 ACCEL=gpu_stab_bgs=.true.,gpu_stab_bgs_cgr=.true.,gpu_vxb_host=.true.,allow_experimental=.true.
+2 4 /dss/dsshome1/0C/di38zuw/rd-night-2026-12-06/chain/rel T1024 2 4x3 NBIN=4 TAG=fast_r2 ACCEL=gpu_stab_bgs=.true.,gpu_stab_bgs_cgr=.true.,gpu_vxb_host=.true.,gpu_vxb_host_fast=.true.,allow_experimental=.true.
+2 7 /dss/dsshome1/0C/di38zuw/rd-night-2026-12-06/chain/rel K1152 4 4x3 NBIN=4 TAG=off_r2 ACCEL=gpu_stab_bgs=.true.,gpu_stab_bgs_cgr=.true.,gpu_vxb_host=.true.,allow_experimental=.true.
+2 6 /dss/dsshome1/0C/di38zuw/rd-night-2026-12-06/chain/rel K1152 4 4x3 NBIN=4 TAG=fast_r2 ACCEL=gpu_stab_bgs=.true.,gpu_stab_bgs_cgr=.true.,gpu_vxb_host=.true.,gpu_vxb_host_fast=.true.,allow_experimental=.true.
+3 2 /dss/dsshome1/0C/di38zuw/rd-night-2026-12-06/chain/rel T1024 2 1x3 NBIN=4 TAG=off_r3 ACCEL=gpu_stab_bgs=.true.,gpu_stab_bgs_cgr=.true.,gpu_vxb_host=.true.,allow_experimental=.true.
+3 3 /dss/dsshome1/0C/di38zuw/rd-night-2026-12-06/chain/rel T1024 2 1x3 NBIN=4 TAG=fast_r3 ACCEL=gpu_stab_bgs=.true.,gpu_stab_bgs_cgr=.true.,gpu_vxb_host=.true.,gpu_vxb_host_fast=.true.,allow_experimental=.true.
+3 4 /dss/dsshome1/0C/di38zuw/rd-night-2026-12-06/chain/rel K1152 4 1x3 NBIN=4 TAG=off_r3 ACCEL=gpu_stab_bgs=.true.,gpu_stab_bgs_cgr=.true.,gpu_vxb_host=.true.,allow_experimental=.true.
+3 5 /dss/dsshome1/0C/di38zuw/rd-night-2026-12-06/chain/rel K1152 4 1x3 NBIN=4 TAG=fast_r3 ACCEL=gpu_stab_bgs=.true.,gpu_stab_bgs_cgr=.true.,gpu_vxb_host=.true.,gpu_vxb_host_fast=.true.,allow_experimental=.true.
+3 6 /dss/dsshome1/0C/di38zuw/rd-night-2026-12-06/chain/rel T1024 2 4x3 NBIN=4 TAG=off_r3 ACCEL=gpu_stab_bgs=.true.,gpu_stab_bgs_cgr=.true.,gpu_vxb_host=.true.,allow_experimental=.true.
+3 7 /dss/dsshome1/0C/di38zuw/rd-night-2026-12-06/chain/rel T1024 2 4x3 NBIN=4 TAG=fast_r3 ACCEL=gpu_stab_bgs=.true.,gpu_stab_bgs_cgr=.true.,gpu_vxb_host=.true.,gpu_vxb_host_fast=.true.,allow_experimental=.true.
+3 0 /dss/dsshome1/0C/di38zuw/rd-night-2026-12-06/chain/rel K1152 4 4x3 NBIN=4 TAG=off_r3 ACCEL=gpu_stab_bgs=.true.,gpu_stab_bgs_cgr=.true.,gpu_vxb_host=.true.,allow_experimental=.true.
+3 1 /dss/dsshome1/0C/di38zuw/rd-night-2026-12-06/chain/rel K1152 4 4x3 NBIN=4 TAG=fast_r3 ACCEL=gpu_stab_bgs=.true.,gpu_stab_bgs_cgr=.true.,gpu_vxb_host=.true.,gpu_vxb_host_fast=.true.,allow_experimental=.true.
+4 0 /dss/dsshome1/0C/di38zuw/rd-night-2026-12-06/chain/dbg T1024 2 1x3 NBIN=2 UPROF=1 TAG=slotoffA ACCEL=gpu_stab_bgs=.true.,gpu_stab_bgs_cgr=.true.,gpu_vxb_host=.true.,allow_experimental=.true.
+4 1 /dss/dsshome1/0C/di38zuw/rd-night-2026-12-06/chain/dbg T1024 6 1x3 NBIN=2 UPROF=1 TAG=slotoffB ACCEL=gpu_stab_bgs=.true.,gpu_stab_bgs_cgr=.true.,gpu_vxb_host=.true.,allow_experimental=.true.
+4 2 /dss/dsshome1/0C/di38zuw/rd-night-2026-12-06/chain/dbg T1024 2 1x3 NBIN=2 UPROF=1 TAG=slotfastA ACCEL=gpu_stab_bgs=.true.,gpu_stab_bgs_cgr=.true.,gpu_vxb_host=.true.,gpu_vxb_host_fast=.true.,allow_experimental=.true.
+4 3 /dss/dsshome1/0C/di38zuw/rd-night-2026-12-06/chain/dbg T1024 6 1x3 NBIN=2 UPROF=1 TAG=slotfastB ACCEL=gpu_stab_bgs=.true.,gpu_stab_bgs_cgr=.true.,gpu_vxb_host=.true.,gpu_vxb_host_fast=.true.,allow_experimental=.true.
+4 4 /dss/dsshome1/0C/di38zuw/rd-night-2026-12-06/chain/dbg K1152 2 1x3 NBIN=2 UPROF=1 TAG=slotoffA ACCEL=gpu_stab_bgs=.true.,gpu_stab_bgs_cgr=.true.,gpu_vxb_host=.true.,allow_experimental=.true.
+4 5 /dss/dsshome1/0C/di38zuw/rd-night-2026-12-06/chain/dbg K1152 6 1x3 NBIN=2 UPROF=1 TAG=slotoffB ACCEL=gpu_stab_bgs=.true.,gpu_stab_bgs_cgr=.true.,gpu_vxb_host=.true.,allow_experimental=.true.
+4 6 /dss/dsshome1/0C/di38zuw/rd-night-2026-12-06/chain/dbg K1152 2 1x3 NBIN=2 UPROF=1 TAG=slotfastA ACCEL=gpu_stab_bgs=.true.,gpu_stab_bgs_cgr=.true.,gpu_vxb_host=.true.,gpu_vxb_host_fast=.true.,allow_experimental=.true.
+4 7 /dss/dsshome1/0C/di38zuw/rd-night-2026-12-06/chain/dbg K1152 6 1x3 NBIN=2 UPROF=1 TAG=slotfastB ACCEL=gpu_stab_bgs=.true.,gpu_stab_bgs_cgr=.true.,gpu_vxb_host=.true.,gpu_vxb_host_fast=.true.,allow_experimental=.true.

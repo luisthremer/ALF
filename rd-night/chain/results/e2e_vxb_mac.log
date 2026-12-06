@@ -1,0 +1,21 @@
+kondo-vxb-m8     active vs disabled: confout byte-identical; max abs / scaled diff (Ener 7e-13 / 7e-13, Kin 3.36e-13 / 3.36e-13, Pot 3.64e-13 / 3.64e-13), Precision Green mean active 1.3e-13 / disabled 1.3e-13, null 2.4e-12, max scaled diff of all files 5.15e-12, tol 7.3e-11 OK
+kondo-vxb-m8     vertex blocks: OK
+kondo-auto-vxb0  skipped: needs a debug build
+tV-vxb-m8        active vs disabled: confout byte-identical; max abs / scaled diff (Ener 3.88e-13 / 3.88e-13, Kin 5.45e-13 / 4.57e-13, Pot 9.34e-13 / 9.34e-13), Precision Green mean active 2.6e-14 / disabled 2.6e-14, null 1.2e-12, max scaled diff of all files 9.34e-13, tol 3.7e-11 OK
+tV-vxb-m8        vertex blocks: OK
+fault-upd-kondo-vxb skipped: needs a debug build
+kondo-vxb-nat    active vs disabled: confout byte-identical; max abs / scaled diff (Ener 7e-13 / 7e-13, Kin 3.36e-13 / 3.36e-13, Pot 3.64e-13 / 3.64e-13), Precision Green mean active 1.3e-13 / disabled 1.3e-13, null 2.4e-12, max scaled diff of all files 5.15e-12, tol 7.3e-11 OK
+kondo-vxb-nat    vertex blocks: OK
+tV-vxb-nat       active vs disabled: confout byte-identical; max abs / scaled diff (Ener 3.88e-13 / 3.88e-13, Kin 5.45e-13 / 4.57e-13, Pot 9.34e-13 / 9.34e-13), Precision Green mean active 2.6e-14 / disabled 2.6e-14, null 1.2e-12, max scaled diff of all files 9.34e-13, tol 3.7e-11 OK
+tV-vxb-nat       vertex blocks: OK
+kondo-vxb-host   active vs disabled: confout byte-identical; max abs / scaled diff (Ener 7e-13 / 7e-13, Kin 3.36e-13 / 3.36e-13, Pot 3.64e-13 / 3.64e-13), Precision Green mean active 1.3e-13 / disabled 1.3e-13, null 2.4e-12, max scaled diff of all files 5.15e-12, tol 7.3e-11 OK
+kondo-vxb-host   vertex blocks: OK
+tV-vxb-host      active vs disabled: confout byte-identical; max abs / scaled diff (Ener 3.88e-13 / 3.88e-13, Kin 5.45e-13 / 4.57e-13, Pot 9.34e-13 / 9.34e-13), Precision Green mean active 2.6e-14 / disabled 2.6e-14, null 1.2e-12, max scaled diff of all files 9.34e-13, tol 3.7e-11 OK
+tV-vxb-host      vertex blocks: OK
+kondo-vxb-host-fast active vs disabled: confout byte-identical; max abs / scaled diff (Ener 7e-13 / 7e-13, Kin 3.36e-13 / 3.36e-13, Pot 3.64e-13 / 3.64e-13), Precision Green mean active 1.3e-13 / disabled 1.3e-13, null 2.4e-12, max scaled diff of all files 5.15e-12, tol 7.3e-11 OK
+kondo-vxb-host-fast vertex blocks: OK
+tV-vxb-host-fast active vs disabled: confout byte-identical; max abs / scaled diff (Ener 3.88e-13 / 3.88e-13, Kin 5.45e-13 / 4.57e-13, Pot 9.34e-13 / 9.34e-13), Precision Green mean active 2.6e-14 / disabled 2.6e-14, null 1.2e-12, max scaled diff of all files 9.34e-13, tol 3.7e-11 OK
+tV-vxb-host-fast vertex blocks: OK
+kondo-vxb-off    active vs disabled: confout byte-identical; max abs / scaled diff (Ener 2.12e-13 / 2.12e-13, Kin 1.17e-13 / 3.22e-14, Pot 1.86e-13 / 1.86e-13), Precision Green mean active 1.3e-13 / disabled 1.3e-13, null 2.4e-12, max scaled diff of all files 5.15e-12, tol 7.3e-11 OK
+kondo-vxb-off    vertex blocks off: OK
+PASSED
