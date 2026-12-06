@@ -42,7 +42,7 @@ module accel_coverage_mod
   private
 
   public :: Coverage_add, Coverage_declare_assisted, Coverage_reset, Coverage_write, Coverage_n_host, Coverage_enforce, &
-       &    Coverage_report
+       &    Coverage_report, Coverage_write_host_build
 
   Integer, parameter, public :: COV_DEVICE = 1, COV_HOST = 2, COV_ASSISTED = 3
 
@@ -185,6 +185,15 @@ contains
     Endif
     Call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
   end Subroutine Coverage_enforce
+
+  !> @brief The box of a build without GPU code to the open \p unit; nothing in a GPU build (it writes its box at the end of
+  !> Device_setup, once the device path is decided).
+  Subroutine Coverage_write_host_build(unit)
+    Integer, intent(in) :: unit
+#ifndef ALF_GPU
+    Call Coverage_write(unit, .false.)
+#endif
+  end Subroutine Coverage_write_host_build
 
   !> @brief Appends the coverage box to the info file \p info_file (group root only: \p write_info).
   Subroutine Coverage_report(info_file, write_info, device_build)
