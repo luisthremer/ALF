@@ -115,6 +115,10 @@ Module gpu_vxb_mod
   Type (Fields), Save :: fnew
   Logical, Save :: fnew_made = .false.
   Integer, Allocatable, Save :: slot(:)
+  ! gpu_vxb_live: flush only the live columns (the sites of the accepted vertices of the block), see vxb_flush_live
+  Logical, Save :: live_on = .false.
+  Integer, Allocatable, Save, Target :: lvn(:), lvl(:), flg(:)                         ! m_live (host + device), live slots, flags
+  Complex (Kind=Kind(0.d0)), Allocatable, Save, Target :: CL(:,:), RL(:,:), KL(:,:)   ! compacted factors of the big flush GEMM
 
 Contains
 
@@ -191,6 +195,13 @@ Contains
     Gs = (0.d0,0.d0); Bm = Gs(1,1,1); KA = Gs(1,1,1); CT = Gs(1,1,1); RT = Gs(1,1,1); TC = Gs(1,1,1); BR = Gs(1,1,1)
     allocate(WM(NW,NW,2,3,nfl,nvmax), WI(3,3,nfl,nvmax))
     call Dev_map_vxblock()
+    live_on = (nfl == 1) .and. Accel_get_log('gpu_vxb_live')
+    if (live_on) then
+       allocate(lvn(1), lvl(MB), flg(MB), CL(Ndim,MB), RL(MB,Ndim), KL(MB,MB))
+       lvn = 0; lvl = 1; flg = 0
+       CL = Gs(1,1,1); RL = Gs(1,1,1); KL = Gs(1,1,1)
+       !$omp target enter data map(alloc: lvn, lvl, flg, CL, RL, KL)
+    endif
   end subroutine vxb_alloc
 
 !> @brief Frees the device arrays of the vertex-block pass (no-op if never allocated).
@@ -198,6 +209,11 @@ Contains
     Implicit none
     if (.not. allocated(vn)) return
     call Dev_unmap_vxblock()
+    if (live_on) then
+       !$omp target exit data map(delete: lvn, lvl, flg, CL, RL, KL)
+       deallocate(lvn, lvl, flg, CL, RL, KL)
+       live_on = .false.
+    endif
     deallocate(vn, vact, vacc, vpl, vex, vhs, vrw, bv, bS, bsz, ph_d, slot, Gs, Bm, KA, CT, RT, TC, BR, WM, WI, vrk)
     vstate = -1
     np_set = .false.
@@ -371,6 +387,10 @@ Contains
     call up_tic(UP_VX_VERT)
     call native_block(b, m, nt)
     call up_sync_toc(UP_VX_VERT)
+    if (live_on) then
+       call vxb_flush_live(b, m, nf1)
+       return
+    endif
     call up_tic(UP_VX_GEMM)
     do fl = 1, nfl
        nf = Calc_Fl_map(fl)
@@ -385,14 +405,106 @@ Contains
     call up_sync_toc(UP_VX_SCATTER)
   end subroutine vxb_block
 
+!> The flush of block b with the big GEMM restricted to the live sites L of the block (the sites P(1:N) of the ACCEPTED vertices; N
+!> covers the update and the wrap sites).  K = 0 outside L x L (checked numerically on the host build: the wraps of the rejected
+!> vertices live in A and B, not in K; A and B are NOT the unit matrix outside L, the wrap of a rejected vertex is not the identity).
+!> With CL = C(:,L), RL = R(L,:), ml = |L|:  G += (CL K_LL) RL  [Ndim x Ndim x ml, the GEMM that dominates]; the two small ones
+!> TC2 = C A and BR = B R keep the size m.  Then the unchanged k_scatter.  ml is read back to the host (one integer per block): the
+!> GEMM sizes need it.  Only for N_FL = 1 (the vertex-block gate).
+  Subroutine vxb_flush_live(b, m, nf)
+    Implicit none
+    Integer, intent(in) :: b, m, nf
+    Integer :: ml
+    Complex (Kind=Kind(0.d0)), parameter :: cone = (1.d0,0.d0), czero = (0.d0,0.d0)
+    call up_tic(UP_VX_BLKEND)
+    call k_live(m, b, MB, nvmax, size(vpl,1), bv, vacc, vrk, WI, vpl, flg, lvl, lvn)
+    call Sync_to_host_i('vertex-block live count', 1, lvn(1))
+    ml = lvn(1)
+    if (ml > 0) call k_compact(m, ml, Ndim, MB, lvl, CT, RT, KA, CL, RL, KL)
+    call up_sync_toc(UP_VX_BLKEND)
+    call up_tic(UP_VX_GEMM)
+    if (ml > 0) then
+       call la_zgemm('N', 'N', Ndim, ml, ml, cone, CL(1,1), Ndim, KL(1,1), MB, czero, TC(1,1,1), Ndim)
+       call la_zgemm('N', 'N', Ndim, Ndim, ml, cone, TC(1,1,1), Ndim, RL(1,1), MB, cone, G_d(1,1,nf), size(G_d,1))
+    endif
+    call la_zgemm('N', 'N', Ndim, m, m, cone, CT(1,1,1), Ndim, KA(1,m+1,1), MB, czero, TC(1,m+1,1), Ndim)
+    call la_zgemm('N', 'N', m, Ndim, m, cone, Bm(1,1,1), MB, RT(1,1,1), MB, czero, BR(1,1,1), MB)
+    call up_sync_toc(UP_VX_GEMM)
+    call up_tic(UP_VX_SCATTER)
+    call k_scatter(G_d, size(G_d,1), size(G_d,3), Ndim, m, b, 1, nf, nf, MB, nvmax, bS, TC, BR, Gs)
+    call up_sync_toc(UP_VX_SCATTER)
+  end subroutine vxb_flush_live
+
+!> Live slots of block b: slot a is live iff some accepted vertex of the block has a in P(1:nn), nn = max(rank, N of its wraps).
+!> flg(a) = 0/1, lvl(1:ml) the live slots ascending, lvn(1) = ml.
+  Subroutine k_live(m, b, mb, nvx, nvn, bv, vacc, vrk, WI, vpl, flg, lvl, lvn)
+    Implicit none
+    Integer, intent(in) :: m, b, mb, nvx, nvn
+    Integer, intent(in) :: bv(2,nvx), vacc(nvx), vrk(nvx), WI(3,3,1,nvx), vpl(nvn,1,nvx)
+    Integer, intent(inout) :: flg(mb), lvl(mb), lvn(1)
+    Integer :: a, v, k, sl, nn, f, v1, v2, cnt
+    v1 = bv(1,b); v2 = bv(2,b)
+    !$omp target teams distribute parallel do private(v, k, sl, nn, f)
+    do a = 1, m
+       f = 0
+       do v = v1, v2
+          if (vacc(v) == 1) then
+             nn = vrk(v)
+             do sl = 1, 3
+                if (WI(2,sl,1,v) /= 0) nn = max(nn, WI(1,sl,1,v))
+             enddo
+             do k = 1, nn
+                if (vpl(k,1,v) == a) f = 1
+             enddo
+          endif
+       enddo
+       flg(a) = f
+    enddo
+    !$omp target private(a, cnt)
+    cnt = 0
+    do a = 1, m
+       if (flg(a) == 1) then
+          cnt = cnt + 1
+          lvl(cnt) = a
+       endif
+    enddo
+    lvn(1) = cnt
+    !$omp end target
+  end subroutine k_live
+
+!> Compacted factors of the big flush GEMM for ml live slots lvl(1:ml) of a block of m slots: CL = C(:,L), RL = R(L,:), KL = K(L,L).
+  Subroutine k_compact(m, ml, nd, mb, lvl, C, R, KA, CL, RL, KL)
+    Implicit none
+    Integer, intent(in) :: m, ml, nd, mb
+    Integer, intent(in) :: lvl(mb)
+    Complex (Kind=Kind(0.d0)), intent(in) :: C(nd,mb,1), R(mb,nd,1), KA(mb,2*mb,1)
+    Complex (Kind=Kind(0.d0)), intent(inout) :: CL(nd,mb), RL(mb,nd), KL(mb,mb)
+    Integer :: i, a, p, q
+    !$omp target teams distribute parallel do collapse(2)
+    do a = 1, ml
+       do i = 1, nd
+          CL(i,a) = C(i,lvl(a),1)
+          RL(a,i) = R(lvl(a),i,1)
+       enddo
+    enddo
+    !$omp target teams distribute parallel do collapse(2)
+    do q = 1, ml
+       do p = 1, ml
+          KL(p,q) = KA(lvl(p),lvl(q),1)
+       enddo
+    enddo
+  end subroutine k_compact
+
 !> Declares the settings of the vertex-block kernel (all experimental): gpu_vxb (on, the default), gpu_vxb_m and gpu_vxb_nt
-!> (0 = automatic), gpu_vxb_nat (-1 and 1: the native kernel, 0: vertex blocks off).
+!> (0 = automatic), gpu_vxb_nat (-1 and 1: the native kernel, 0: vertex blocks off),
+!> gpu_vxb_live (off by default: the flush GEMMs take the live columns of the block only).
   Subroutine Vxb_declare_settings()
     Implicit none
     Call Accel_declare_flag('gpu_vxb', .true., ACCEL_EXPERIMENTAL)
     Call Accel_declare_number('gpu_vxb_m', 0, 0, huge(0), ACCEL_EXPERIMENTAL)
     Call Accel_declare_number('gpu_vxb_nt', 0, 0, huge(0), ACCEL_EXPERIMENTAL)
     Call Accel_declare_number('gpu_vxb_nat', -1, -1, 1, ACCEL_EXPERIMENTAL)
+    Call Accel_declare_flag('gpu_vxb_live', .false., ACCEL_EXPERIMENTAL)   ! flush only the live columns of a block
   end subroutine Vxb_declare_settings
 
 !> P2.13: decides once whether the native block kernel is available (every backend wraps it; gpu_vxb_nat = 0 switches the vertex blocks off) and
