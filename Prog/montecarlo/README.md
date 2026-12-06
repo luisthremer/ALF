@@ -9,3 +9,4 @@ The Monte Carlo run. Sub-folders hold one step each; this folder holds what they
 - `tempering/`: The tempering exchange step and the other TEMPERING / PARALLEL_PARAMS code of the Monte Carlo part (see its README).
 - `qmc_walker_mod.F90`: State of one walker (Green function, UDV stacks, phase), its storage layout (Nwrap, changeable between sweeps).
 - `control_mod.F90`: Run statistics (acceptance, precision of G, phase checks) used by sweep, updates, stabilisation, time-displaced and global moves; hence at this level.
+- `gpu_state_mod.F90`: Device-resident copy of the data of a run (device mirror of the model and walkers, the device path on/off decision). The device arrays are declared, mapped and copied by `Libraries/accelerate/device_memory_mod.F90` (ticket #21).

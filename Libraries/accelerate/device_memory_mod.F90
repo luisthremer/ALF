@@ -39,7 +39,7 @@
 !>
 !> @details
 !> Every array that lives on the device is declared here and is mapped and unmapped only here (Dev_map_* /
-!> Dev_unmap_*: `target enter data` / `target exit data`). The kernels in Prog/gpu use the arrays (use association) in
+!> Dev_unmap_*: `target enter data` / `target exit data`). The kernels of the device variants in Prog use the arrays (use association) in
 !> their target regions and pass them to the la_* building blocks; they never map, unmap or copy.
 !>
 !> Every host <-> device copy is a synchronisation point: Sync_to_device(name, n, x) / Sync_to_host(name, n, x) copy the n
@@ -61,7 +61,7 @@
 !> Debug build: `sync_skip = "<name>"` in the debug namelist makes the point <name> skip its copy (it is still counted and
 !> marked). It is the negative control of the replay test: on a device the stale copy must be seen (seam S2).
 !>
-!> Layout of the arrays: see the header of Prog/gpu/gpu_state_mod.F90 (model mirror, walker state) and the modules named
+!> Layout of the arrays: see the header of Prog/montecarlo/gpu_state_mod.F90 (model mirror, walker state) and the modules named
 !> in the sections below (their kernels are the only users).
 !--------------------------------------------------------------------
 module device_memory_mod
@@ -121,7 +121,7 @@ module device_memory_mod
   Character (len=SP_LEN) :: skip_name = ''
   Integer(int64) :: n_skipped = 0
 
-  ! ================= model mirror and walker state (filled and documented by Prog/gpu/gpu_state_mod.F90) =================
+  ! ================= model mirror and walker state (filled and documented by Prog/montecarlo/gpu_state_mod.F90) =================
   Integer, Parameter :: V_NMAX = 8         ! largest operator N the device kernels accept (gpu_supported refuses larger)
   Integer,                 Allocatable :: hop_start(:), hop_meta(:,:), hop_P(:)
   Real    (Kind=Kind(0.d0)), Allocatable :: hop_Rval(:)

@@ -38,7 +38,7 @@
 !> (alf_vxb_cuda.cu, or the stub alf_vxb_none.c) and SYCL (alf_vxb_sycl.cpp in libalfsb.so) backends.
 !>
 !> @details
-!> Moved unchanged from gpu_vxb_mod (Prog/gpu/gpu_vxblock_mod.F90) by ticket #19. alf_vxb_init exists only in the SYCL
+!> Moved unchanged from gpu_vxb_mod (Prog/montecarlo/update/local/gpu_vxblock_mod.F90) by ticket #19. alf_vxb_init exists only in the SYCL
 !> build and is called only there. Interfaces only: no code, no state.
 !--------------------------------------------------------------------
 Module alf_vxb_mod
