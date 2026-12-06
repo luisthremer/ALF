@@ -20,4 +20,4 @@ echo "== ZE driver"; ls /usr/lib64/libze_intel_gpu* 2>/dev/null; rpm -qa 2>/dev/
 echo "== M1c"; $D/omp_empty
 echo "== bench"; $D/bench
 echo "== verbose geqrf N=784 (head)"
-ONEAPI_DEVICE_SELECTOR=level_zero:gpu MKL_VERBOSE=1 ONEMKL_VERBOSE=1 $D/bench 2>&1 | grep -i -E "geqrf|ungqr|LAPACK|MKL_VERBOSE|ONEMKL" | head -12
+MKL_VERBOSE=1 ONEMKL_VERBOSE=1 $D/bench only 2>&1 | head -30
