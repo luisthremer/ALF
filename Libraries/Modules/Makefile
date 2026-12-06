@@ -35,7 +35,7 @@ ACCEL_BACKEND = accel_backend_host_mod.F90
 
 # GPU=intel (configure.sh): oneMKL device backend of linalg_mod
 ifeq ($(strip $(ALF_GPU)),intel)
-SRCS += linalg_onemkl_mod.F90 alfsb_mod.F90 alf_vxb_mod.F90
+SRCS += linalg_onemkl_mod.F90 alfsb_mod.F90 alf_vxb_mod.F90 sycl_kernels_mod.F90
 ACCEL_BACKEND = accel_backend_sycl_onemkl_mod.F90
 SHIMOBJ = linalg_sycl_shim.o
 BLKLIB = libalfsb.so

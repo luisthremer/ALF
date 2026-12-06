@@ -683,7 +683,7 @@ check_python || return 1
 PROGRAMMCONFIGURATION="$STABCONFIGURATION $PROGRAMMCONFIGURATION"
 
 Libs="$ALF_DIR/Libraries"
-ALF_INC="-I${Libs}/Modules"
+ALF_INC="-I${Libs}/Modules -I${Libs}/accelerate"   # accelerate: omp_capabilities.inc (ticket #35)
 ALF_LIB="${Libs}/Modules/modules_90.a ${LIB_BLAS_LAPACK} ${Libs}/libqrref/libqrref.a"
 if [ "${HDF5_ENABLED}" = "1" ]; then
   echo; echo "HDF5 enabled"
@@ -740,7 +740,8 @@ case "$GPU_TARGET" in
       export ALF_SYCL_FLAGS=""
     fi
     ALF_FLAGS_MODULES="$(echo "${ALF_FLAGS_MODULES} " | sed -e 's/ -static / /g' -e 's/ $//') ${_alf_omp} -I${MKLROOT}/include -DALF_GPU -DALF_LA_ONEMKL"
-    ALF_FLAGS_PROG="$(echo "${ALF_FLAGS_PROG} " | sed -e 's/ -static / /g' -e 's/ $//') ${_alf_omp} -DALF_GPU -DALF_LA_ONEMKL"
+    # ALF_OMP_PRESENT_MAP: OpenMP capability of ifx (Libraries/accelerate/omp_capabilities.inc; ticket #35)
+    ALF_FLAGS_PROG="$(echo "${ALF_FLAGS_PROG} " | sed -e 's/ -static / /g' -e 's/ $//') ${_alf_omp} -DALF_GPU -DALF_LA_ONEMKL -DALF_OMP_PRESENT_MAP"
     ALF_FLAGS_ANA="$(echo "${ALF_FLAGS_ANA} " | sed -e 's/ -static / /g' -e 's/ $//') ${_alf_omp} -DALF_GPU -DALF_LA_ONEMKL"
     # -qmkl next to the offload flags links every oneMKL SYCL library: the analysis takes the CPU MKL explicitly
     ALF_LIB_ANA="$(echo " ${ALF_LIB_ANA} " | sed -e "s| -qmkl[=a-z]* | -L${MKLROOT}/lib -lmkl_intel_lp64 -lmkl_intel_thread -lmkl_core |g") ${_alf_omp}"

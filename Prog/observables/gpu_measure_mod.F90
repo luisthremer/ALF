@@ -49,8 +49,8 @@
 !>    helper call); correlations and local observables accumulate on the device; gpu_measure_flush (hook Device_obs_flush,
 !>    named synchronisation point 'observables, end of bin') adds them into the host observables before Pr_obs.
 !> Kernels: generic Wick-term sums; the correlation sums of the predefined Green, SpinSUN, Den, SpinMz (one gather per output
-!> element, partner table o_jc of Latt%imj, index table of List); the dimer of N_FL = 1, N_SUN = 2; vendor kernels hk_corr
-!> (HIP) and alfsb_corr (SYCL, sycl_obscorr) for the correlations when the layout fits. Summation order differs from the
+!> element, partner table o_jc of Latt%imj, index table of List); the dimer of N_FL = 1, N_SUN = 2; the backend's own
+!> kernel for the correlations (kernel table kn_corr, accel_kernels_mod) when the layout fits. Summation order differs from the
 !> host at the 1e-13 level.
 !> Fourier transform of every tau-resolved lattice observable in Print_bin_Latt: gpu_ft_latt (hook Obs_FT_hook), one ZGEMM
 !> with the phase table per observable and bin; gpu_hostft keeps the host transform.
@@ -71,6 +71,7 @@ Module gpu_measure_mod
 #endif
   Use accel_config_mod, only: Accel_declare_flag, Accel_get_log, ACCEL_STABLE, Accel_limit
   Use accelerate_mod, only: Measure_add, Measure_on_device
+  Use accel_kernels_mod, only: kn_corr, kn_corr_note
 Use measure_mod, only: Measure_eq_host, Measure_tau_host
   Use device_memory_mod, only: Dev_map_ft_phase, Dev_map_ft_work, Dev_map_obs, Dev_map_obs_gw, Dev_map_obs_tau, &
        &                       Dev_map_obs_ts, Dev_map_symm, Dev_unmap_ft_phase, Dev_unmap_ft_work, Dev_unmap_obs, &
@@ -78,11 +79,6 @@ Use measure_mod, only: Measure_eq_host, Measure_tau_host
        &                       o_jc, ob_ti, ob_te, ob_tc, ob_tg, ob_vacc, acc, acc0, tacc, tacc0, Asy, Bsy, Tmp, Gw, Ts, &
        &                       ft_P, ft_X, ft_Y, Sync_to_device, Sync_to_host
   Use gpu_state_mod, only: gpu_active, g_dev_ok, td_symm_active, info_line, gpu_env_is
-#if defined(ALF_LA_ONEMKL)
-  Use iso_c_binding, only: c_int, c_double
-  Use linalg_onemkl_mod, only: om_get_queue
-  Use alfsb_mod, only: alfsb_corr
-#endif
   Use gpu_stab_mod, only: gpu_stab_on
   Use gpu_wrap_mod, only: gpu_symm_build
   Use Predefined_Obs_device, only: obs_helpers_only, obs_steps, obs_te, obs_tc, obs_tg, obs_ti, obs_refs, obs_imj, &
@@ -107,10 +103,6 @@ Use measure_mod, only: Measure_eq_host, Measure_tau_host
   Logical, Save :: m_gw = .false.                          ! the current equal-time G is Gw (Symm), else G_d
   Integer, Allocatable, Save :: ft_list(:,:), ft_listk(:,:)
   Real (Kind=Kind(0.d0)), Save :: ft_vec(8) = 0.d0
-#if defined(ALF_LA_ONEMKL)
-  Logical, Save :: o_corr_sycl = .false.   ! sycl_obscorr: corr as a SYCL kernel (libalfsb alfsb_corr) on the OpenMP interop queue
-  Logical, Parameter :: OBSCORR_DEFAULT = .true.    ! default of sycl_obscorr; on since gpu-intel-speed (Q4b)
-#endif
   ! saved host observables of the recording (the dry ham%Obser / ham%ObserT must leave no trace)
   Type :: snap_t
      Integer, Allocatable :: n(:)
@@ -122,15 +114,12 @@ Contains
 
 !--------------------------------------------------------------------
 !> Offers the device variant of the slot measure and declares its settings: gpu_hostft (Fourier transform of the
-!> tau-resolved observables on the host) and, with the oneMKL backend, sycl_obscorr (correlation sums as a SYCL kernel).
+!> tau-resolved observables on the host). A backend's own correlation kernel declares its settings itself.
 !--------------------------------------------------------------------
   Subroutine Obs_declare_settings()
     Implicit none
     Call Measure_add('openmp_offload', Measure_eq_dev, Measure_tau_dev, ACCEL_STABLE, .true.)
     Call Accel_declare_flag('gpu_hostft', .false., ACCEL_STABLE)
-#if defined(ALF_LA_ONEMKL)
-    Call Accel_declare_flag('sycl_obscorr', OBSCORR_DEFAULT, ACCEL_STABLE)
-#endif
   End Subroutine Obs_declare_settings
 
 !> .true. if the equal-time measurement runs on the device (the caller then hands G_d to the slot)
@@ -186,9 +175,6 @@ Contains
        Obs_FT_hook => null()
        if (gpu_active) call info_line('GPU Fourier transform of tau-resolved observables: HOST (gpu_hostft)')
     endif
-#if defined(ALF_LA_ONEMKL)
-    o_corr_sycl = Accel_get_log('sycl_obscorr')
-#endif
     m_fault = gpu_env_is('ALF_GPU_FAULT', 'obs')
     m_ff = 1.d0
     if (m_fault) m_ff = 1.d0 + 1.d-3
@@ -225,13 +211,7 @@ Contains
             & ', local h0 ', obs_ntarget > 0, ', tau-resolved ', m_tau, ', plan of ', &
             & obs_plan_hi(OBS_PLAN_EQ) - obs_plan_lo(OBS_PLAN_EQ) + 1, ' helper calls)'
        if (.not. m_tau .and. len_trim(treason) > 0) line = trim(line)//', tau-resolved on the host: '//trim(treason)
-#if defined(ALF_LA_ONEMKL)
-       if (o_corr_sycl) then
-          line = trim(line)//', sycl_obscorr (SYCL correlation kernel)'
-       else
-          line = trim(line)//', sycl_obscorr = .false.'
-       endif
-#endif
+       line = trim(line)//trim(kn_corr_note)       ! the backend's correlation kernel, if it has one
     else
        line = 'GPU observables (step 1e): HOST, reason: '//trim(reason)
     endif
@@ -717,12 +697,10 @@ Contains
        return
     endif
 #endif
-#if defined(ALF_LA_ONEMKL)
-    if (o_corr_sycl .and. vend) then
-       call sb_corr(kind_k, k, N, Norb, NFL, ns, sq3, wr, wi, nd, Gm, o_jc, inv, acc, acc0)
+    if (associated(kn_corr) .and. vend) then
+       call kn_corr(kind_k, k, N, Norb, NFL, ns, sq3, wr, wi, nd, Gm, o_jc, inv, acc, acc0)
        return
     endif
-#endif
     if (kind_k == 1) then            ! Green
        !$omp target teams distribute private(imj,no,no2,s1)
        do m = 0, N*Norb*Norb - 1
@@ -828,28 +806,6 @@ Contains
     endif
   End Subroutine k_corr
 
-#if defined(ALF_LA_ONEMKL)
-  !> corr on the SYCL queue of the OpenMP offload runtime (libalfsb alfsb_corr; ported from fork/intel-batched ee682f09):
-  !> device addresses by use_device_addr, the same arguments as hk_corr of alf_hipk_mod
-  Subroutine sb_corr(kind_k, k, n, norb, nfl, ns, sq3, wr, wi, ld, g, jc, inv, acc_, acc0_)
-    Implicit none
-    Integer, intent(in) :: kind_k, k, n, norb, nfl, ld
-    Real (Kind=Kind(0.d0)), intent(in) :: ns, sq3, wr, wi
-    Complex (Kind=Kind(0.d0)), Target :: g(*), acc_(*), acc0_(*)
-    Integer, Target :: jc(*), inv(*)
-    Integer (c_int) :: rc
-    Type (c_ptr) :: qh
-    qh = om_get_queue()
-    !$omp target data use_device_addr(g, jc, inv, acc_, acc0_)
-    rc = alfsb_corr(qh, int(kind_k,c_int), int(k,c_int), int(n,c_int), int(norb,c_int), int(nfl,c_int), ns, sq3, wr, wi, &
-         int(ld,c_int), c_loc(g(1)), c_loc(jc(1)), c_loc(inv(1)), c_loc(acc_(1)), c_loc(acc0_(1)))
-    !$omp end target data
-    if (rc /= 0) then
-       write(error_unit,*) 'gpu_obs: alfsb_corr (sycl_obscorr) failed, rc = ', rc
-       call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
-    endif
-  End Subroutine sb_corr
-#endif
 
   !> time-displaced correlators of kind kind_k at slice nt into tacc(:,nt+1,:,:,k..)
   Subroutine k_tcorr(k, kind_k, nt, wr, wi, N, Norb, NFL, NSUN, nd, GT0, G0T, G00, GTT, inv)

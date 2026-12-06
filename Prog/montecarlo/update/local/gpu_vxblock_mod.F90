@@ -81,13 +81,11 @@ Module gpu_vxb_mod
   Use omp_lib, only: omp_get_thread_num, omp_get_num_threads
 #define VXB_NATIVE 1
   Use iso_c_binding, only: c_ptr, c_int, c_loc, c_null_ptr
-  Use alf_vxb_mod, only: alf_vxb_maxm, alf_vxb_init, alf_vxb_block_c
+  Use alf_vxb_mod, only: alf_vxb_maxm, alf_vxb_block_c
 #if defined(ALF_LA_CUDA)
   Use openacc, only: acc_get_cuda_stream, acc_async_sync
 #endif
-#if defined(ALF_LA_ONEMKL)
-  Use linalg_onemkl_mod, only: om_get_queue
-#endif
+  Use accel_kernels_mod, only: kn_vxb_init
   Use gpu_uprof_mod, only: up_tic, up_toc, up_sync_toc, UP_VX_HOST, UP_VX_WMATS, UP_VX_GATHER, UP_VX_VERT, &
        & UP_VX_BLKEND, UP_VX_GEMM, UP_VX_SCATTER, UP_VX_RES
 
@@ -406,9 +404,9 @@ Contains
     Implicit none
     nat = .false.
     if (Accel_get_int('gpu_vxb_nat') == 0) return        ! gpu_vxb_nat = 0: no native kernel, so no vertex blocks
-#if defined(ALF_LA_ONEMKL)
-    if (alf_vxb_init(om_get_queue()) /= 0) return
-#endif
+    if (associated(kn_vxb_init)) then                 ! a backend whose native kernel runs on its own queue starts it
+       if (kn_vxb_init() /= 0) return
+    endif
     nat_maxm = alf_vxb_maxm(maxval(V_meta(1,:,:)), V_NMAX)
     if (nat_maxm < 0) nat_note = ' (native kernel not built: no nvcc at build time)'
     if (nat_maxm < 8) return
