@@ -330,6 +330,7 @@ Contains
              cbuf(2*nd+1,fl) = M_h(1,1,nf)
           endif
        endif
+    enddo
     call ab_up_z(ab_pCb, cbuf, size(cbuf)); call ab_up_i(ab_pBS2, bS_d, size(bS_d))
     call ab_check(alfsb_scale(nfl, nfm(1), nfm(2), Ndim, b, nd, size(cbuf,1), ab_pG, ab_pBs, ab_pCb), 'scale')
     do fl = 1, nfl
