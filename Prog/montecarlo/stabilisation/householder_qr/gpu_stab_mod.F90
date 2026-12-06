@@ -872,7 +872,9 @@ Contains
   end subroutine k_colnorm
 
   ! gpu_stab_bgs: column j of the m x nc panel Y is divided by s(j) = 2^e with ||Y(:,j)|| / 2^e in [0.5, 1) (exact: a power of
-  ! two); a zero or non-finite column keeps s(j) = 1.  One thread per column.
+  ! two; e clamped to [-1021, 1021]); a zero or non-finite column keeps s(j) = 1.  One thread per column.  The exponent and the
+  ! powers of two come from the bit pattern (bits_exponent, bits_pow2): the intrinsics EXPONENT and SCALE call the Fortran
+  ! runtime (for_exponent8_v, for_scale8_v with ifx), which does not exist in device code (Max 1550: image load fails).
   Subroutine k_colscale_pow2(m, nc, Y, ld, s)
     Implicit none
     Integer, intent(in) :: m, nc, ld
@@ -888,17 +890,18 @@ Contains
        enddo
        e = 0
        if (mx > 0.d0 .and. .not. is_nonfinite(mx)) then
-          e0 = exponent(mx)
+          e0 = min(max(bits_exponent(mx), -1021), 1021)
+          f = bits_pow2(-e0)
           acc = 0.d0
           do i = 1, m
-             a = scale(real(Y(i,j)), -e0)
-             b = scale(aimag(Y(i,j)), -e0)
+             a = real(Y(i,j))*f
+             b = aimag(Y(i,j))*f
              acc = acc + a*a + b*b
           enddo
-          if (.not. is_nonfinite(acc)) e = e0 + exponent(sqrt(acc))
+          if (acc > 0.d0 .and. .not. is_nonfinite(acc)) e = min(max(e0 + bits_exponent(sqrt(acc)), -1021), 1021)
        endif
-       s(j) = scale(1.d0, e)
-       f = scale(1.d0, -e)
+       s(j) = bits_pow2(e)
+       f = bits_pow2(-e)
        do i = 1, m
           Y(i,j) = Y(i,j)*f
        enddo
@@ -2346,6 +2349,22 @@ Contains
     b = transfer(x, 0_int64)
     is_nonfinite = (iand(b, expmask) == expmask)
   end function is_nonfinite
+
+  ! EXPONENT(x) of a normal x > 0 from the bit pattern (x = f 2^e, f in [0.5, 1)); device-safe (no Fortran runtime call)
+  Integer function bits_exponent(x)
+    Implicit none
+    !$omp declare target
+    Real (Kind=Kind(0.d0)), intent(in) :: x
+    bits_exponent = int(iand(shiftr(transfer(x, 0_int64), 52), int(z'7FF', int64))) - 1022
+  end function bits_exponent
+
+  ! 2^e for -1022 <= e <= 1023 (a normal power of two) from the bit pattern; device-safe
+  Real (Kind=Kind(0.d0)) function bits_pow2(e)
+    Implicit none
+    !$omp declare target
+    Integer, intent(in) :: e
+    bits_pow2 = transfer(shiftl(int(e + 1023, int64), 52), 0.d0)
+  end function bits_pow2
 
 #if defined(STABLOG)
   ! out(j) = log(|U(:,j)|_2) + L(j)   (the CPU's tmpnorm); scaled norm
