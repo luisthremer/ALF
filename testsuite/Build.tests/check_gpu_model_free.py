@@ -31,7 +31,8 @@ HAM_PARAM = re.compile(r"(?<!%)(?<!%\s)\bham_(?!name\b)\w+", re.I)
 # (path, text the line contains, owner): known exceptions, each with the ticket that removes it
 ALLOW = [
     ("Prog/montecarlo/update/local/gpu_vxblock_mod.F90", "trim(hn) == 'KONDO' .or. trim(hn) == 'TV'",
-     "luisthremer/ALF#35 (vertex blocks admit the models by name)"),
+     "speed phase: one vertex update for any operator type (vertex blocks admit the models by name; "
+     "steering kept it on #35)"),
 ]
 
 

@@ -73,11 +73,10 @@ Module gpu_lowrank_mod
   Use accel_config_mod, only: Accel_get_str, Accel_declare_flag, Accel_declare_number, Accel_get_int, Accel_get_log, ACCEL_STABLE
   Use debug_config_mod, only: Debug_is
   Use lowrank_update_mod, only: Lowrank_current_N_delay, Lowrank_device_auto_std
+  Use accel_kernels_mod, only: kn_blk_setup, kn_blk_begin, kn_blk_end, kn_blk_drain, kn_blk_report, kn_blk_gather, &
+       &                       kn_blk_scale, kn_dly_gpp, kn_dly_wrap, kn_sub_flush_gather
   Use linalg_mod, only: la_zgemm
   Use gpu_uprof_mod, only: up_tic, up_toc, UP_SB_BEGIN, UP_SB_END, UP_SB_FLUSH
-#if defined(ALF_LA_HIP)
-  Use alf_hipk_mod, only: hk_enabled, hk_blk_gather, hk_blk_scale, hk_sub_flush_gather, hk_dly_gpp, hk_dly_wrap
-#endif
   Use device_memory_mod, only: Dev_map_lowrank, Dev_map_lowrank_fuse, Dev_map_lowrank_blk, Dev_map_lowrank_gen, &
        &                       Dev_unmap_lowrank, Dev_unmap_lowrank_blk, Dev_unmap_lowrank_gen, g_d, nsigma_d, scr_c, v_exp, &
        &                       v_meta, v_type, v_nmax, X_d, Y_d, gbuf, res2, S_d, M_d, slot_d, M_pk, gbd, cbuf, bsd, bS_d, &
@@ -85,7 +84,6 @@ Module gpu_lowrank_mod
        &                       Sync_to_device_i
   Use gpu_state_mod, only: info_line, upd_cnt, v_nd
   Use gpu_wrap_mod, only: gpu_Vop_wrap, k_nd_rows
-  Use accel_kernels_mod, only: kn_blk_setup, kn_blk_begin, kn_blk_end, kn_blk_drain, kn_blk_report
 
   Implicit none
 
@@ -405,13 +403,10 @@ Contains
     Complex (Kind=Kind(0.d0)), intent(inout) :: G(ld,nd_), X(ld,jcnt), Y(ld,jcnt)
     Integer :: j, sp, nloop
     Complex (Kind=Kind(0.d0)) :: za, zb
-#if defined(ALF_LA_HIP)
-    ! GPU=amd: no implicit map of X(ld,jcnt), Y(ld,jcnt) (jcnt = 0 stops gfortran-14's libgomp; KNOWN_ISSUES R2)
-    if (hk_enabled()) then
-       call hk_dly_wrap(G, X, Y, ld, nd_, jcnt, n, t, dir, r, eo, nt, nsigma_d, size(nsigma_d,1), V_exp)
+    if (associated(kn_dly_wrap)) then
+       call kn_dly_wrap(G, X, Y, ld, nd_, jcnt, n, t, dir, r, eo, nt, nsigma_d, size(nsigma_d,1), V_exp)
        return
     endif
-#endif
     nloop = max(nd_, jcnt)
     !$omp target teams distribute parallel do private(sp, za, zb)
     do j = 1, nloop
@@ -441,13 +436,10 @@ Contains
     Real (Kind=Kind(0.d0)), intent(inout) :: res(2)
     Integer :: k
     Complex (Kind=Kind(0.d0)) :: s
-#if defined(ALF_LA_HIP)
-    ! GPU=amd: no implicit map of X(ld,jcnt), Y(ld,jcnt) (jcnt = 0 stops gfortran-14's libgomp; KNOWN_ISSUES R2)
-    if (hk_enabled()) then
-       call hk_dly_gpp(G, X, Y, ld, jcnt, p, res)
+    if (associated(kn_dly_gpp)) then
+       call kn_dly_gpp(G, X, Y, ld, jcnt, p, res)
        return
     endif
-#endif
     !$omp target private(s)
     s = G(p,p)
     do k = 1, jcnt
@@ -511,12 +503,10 @@ Contains
     Complex (Kind=Kind(0.d0)), intent(inout) :: C(ld,k), Qt(ld,k)
     Integer, intent(inout) :: slot(ld,nfg)
     Integer :: i, m
-#if defined(ALF_LA_HIP)
-    if (hk_enabled()) then
-       call hk_sub_flush_gather(G, ld, nrow, S, k, nf, C, Qt, slot, ld)
+    if (associated(kn_sub_flush_gather)) then
+       call kn_sub_flush_gather(G, ld, nrow, S, k, nf, C, Qt, slot, ld)
        return
     endif
-#endif
     !$omp target teams distribute parallel do collapse(2) map(OMP_DEV_ALLOC: G, S, C, Qt, slot)
     do m = 1, k
        do i = 1, nrow
@@ -1358,12 +1348,10 @@ Contains
     Complex (Kind=Kind(0.d0)), intent(inout) :: gbk(nd_,nd_,2), Gk(ld,ld,nfg)
     Integer, intent(in) :: bsk(nd_,2)
     Integer :: fl, a, c, nf
-#if defined(ALF_LA_HIP)
-    if (hk_enabled()) then
-       call hk_blk_gather(nfl, nfa, nfb, ld, b, nd_, Gk, bsk, gbk)
+    if (associated(kn_blk_gather)) then
+       call kn_blk_gather(nfl, nfa, nfb, ld, b, nd_, Gk, bsk, gbk)
        return
     endif
-#endif
     !$omp target teams distribute parallel do collapse(3) private(nf) map(OMP_DEV_ALLOC: gbk, bsk, Gk)
     do fl = 1, nfl
        do c = 1, b
@@ -1389,12 +1377,10 @@ Contains
     Complex (Kind=Kind(0.d0)), intent(in) :: cbk(ldc,2)
     Integer :: fl, a, j, c, cj, nf, sa
     Complex (Kind=Kind(0.d0)) :: v
-#if defined(ALF_LA_HIP)
-    if (hk_enabled()) then
-       call hk_blk_scale(nfl, nfa, nfb, ld, b, nd_, ldc, Gk, bsk, cbk)
+    if (associated(kn_blk_scale)) then
+       call kn_blk_scale(nfl, nfa, nfb, ld, b, nd_, ldc, Gk, bsk, cbk)
        return
     endif
-#endif
     !$omp target teams distribute parallel do collapse(3) private(nf, sa, c, cj, v) map(OMP_DEV_ALLOC: Gk, bsk, cbk)
     do fl = 1, nfl
        do a = 1, b
@@ -1543,7 +1529,7 @@ Contains
   Subroutine blk_flush(nf, fl, gathered)
     Implicit none
     Integer, intent(in) :: nf, fl
-    Logical, intent(in) :: gathered       ! gathers (X, scr 1) already done by hk_blk_end
+    Logical, intent(in) :: gathered       ! gathers (X, scr 1) already done by the caller
     Integer :: k, m, kk
     Complex (Kind=Kind(0.d0)), parameter :: cone = (1.d0,0.d0), cmone = (-1.d0,0.d0), czero = (0.d0,0.d0)
     k = jc(nf)

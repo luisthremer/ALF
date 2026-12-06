@@ -65,13 +65,10 @@ Module gpu_measure_mod
   Use Observables, only: Obs_FT_hook
   Use Hamiltonian_main, only: ham, Obs_scal, Obs_eq, Obs_tau, Obs_local, reconstruction_needed, Symm
   Use QMC_runtime_var, only: get_Langevin, get_HMC, get_Global_MALA_moves, get_Ltau
+  Use accel_kernels_mod, only: kn_corr, kn_corr_note, kn_tcorr
   Use linalg_mod, only: la_zgemm
-#if defined(ALF_LA_HIP)
-  Use alf_hipk_mod, only: hk_enabled, hk_corr
-#endif
   Use accel_config_mod, only: Accel_declare_flag, Accel_get_log, ACCEL_STABLE, Accel_limit
   Use accelerate_mod, only: Measure_add, Measure_on_device
-  Use accel_kernels_mod, only: kn_corr, kn_corr_note
 Use measure_mod, only: Measure_eq_host, Measure_tau_host
   Use device_memory_mod, only: Dev_map_ft_phase, Dev_map_ft_work, Dev_map_obs, Dev_map_obs_gw, Dev_map_obs_tau, &
        &                       Dev_map_obs_ts, Dev_map_symm, Dev_unmap_ft_phase, Dev_unmap_ft_work, Dev_unmap_obs, &
@@ -92,6 +89,7 @@ Use measure_mod, only: Measure_eq_host, Measure_tau_host
   Private
   Public :: Obs_declare_settings, gpu_measure_setup, gpu_measure_flush, gpu_measure_finalize, gpu_measure_eq_dev, &
        &    gpu_measure_tau_dev, gpu_measure_g_dev, gpu_measure_g00_same, Measure_eq_dev, Measure_tau_dev, gpu_ft_latt
+  Public :: k_corr                                   ! test hook (testsuite/GPU.tests/56-kernel-table)
 
   Logical, Save :: m_eq = .false., m_tau = .false.   ! the eq / tau plan runs on the device
   Logical, Save :: m_dev = .false., m_tdev = .false. ! device pools allocated
@@ -662,7 +660,7 @@ Contains
          return
       endif
       if (s%sub == OBS_SPINMZ .and. (s%nsun /= 1 .or. nfl /= 2)) return   ! the host routine measures only N_FL 2, N_SUN 1
-      ! vendor kernels index the pool with the step's orbital count: only if it is the pool's
+      ! backend kernels index the pool with the step's orbital count: only if it is the pool's
       call k_corr(m_eslot(s%ref(1)), s%sub, s%n, s%norb, nfl, dble(s%nsun), sqrt(3.d0), wr, wi, nd, G, ob_ti(s%i0+1), &
            &      s%norb == m_nb)
     end associate
@@ -686,17 +684,11 @@ Contains
     Real (Kind=Kind(0.d0)), intent(in) :: ns, sq3, wr, wi
     Complex (Kind=Kind(0.d0)), intent(in) :: Gm(nd,nd,NFL)
     Integer, intent(in) :: inv(N,Norb)        ! inv(I,no): the row of List of unit cell I, orbital no
-    Logical, intent(in) :: vend               ! the vendor kernels may be used (pool layout fits)
+    Logical, intent(in) :: vend               ! the backend kernel may be used (pool layout fits)
     Integer :: m, imj, no, no2, I, J, i1, j1, nf
     Complex (Kind=Kind(0.d0)) :: s1, s2, s3, z, zi, zj, zxy, zz, a, b, zs0
 
     ! (no complex scalar enters the target regions: nvfortran loses complex firstprivate scalars, see k_upd_geru)
-#if defined(ALF_LA_HIP)
-    if (hk_enabled() .and. vend) then
-       call hk_corr(kind_k, k, N, Norb, NFL, ns, sq3, wr, wi, nd, Gm, o_jc, inv, acc, acc0)
-       return
-    endif
-#endif
     if (associated(kn_corr) .and. vend) then
        call kn_corr(kind_k, k, N, Norb, NFL, ns, sq3, wr, wi, nd, Gm, o_jc, inv, acc, acc0)
        return
@@ -818,20 +810,19 @@ Contains
     Complex (Kind=Kind(0.d0)) :: s1, s2, s3, z, zi, zj, zxy, zz, zs0
     Real (Kind=Kind(0.d0)) :: ns, rn, sq3
 
+    if (associated(kn_tcorr)) then             ! a backend with its own form of this kernel
+       call kn_tcorr(k, kind_k, nt, wr, wi, N, Norb, NFL, NSUN, nd, GT0, G0T, G00, GTT, inv)
+       return
+    endif
+
     it = nt + 1
     ns = dble(NSUN); rn = 1.d0/dble(NFL); sq3 = sqrt(3.d0)
     if (kind_k == 1) then            ! Green: sum_nf GT0 / N_FL
-#if defined(ALF_LA_HIP)
-       !$omp target teams distribute parallel do private(imj,no,no2,s1,I,J,i1,j1,nf,z)
-#else
        !$omp target teams distribute private(imj,no,no2,s1)
-#endif
        do m = 0, N*Norb*Norb - 1
           imj = mod(m,N) + 1; no = mod(m/N,Norb) + 1; no2 = m/(N*Norb) + 1
           s1 = (0.d0, 0.d0)
-#if !defined(ALF_LA_HIP)
           !$omp parallel do private(I,J,i1,j1,nf,z) reduction(+:s1)
-#endif
           do I = 1, N
              J = o_jc(I,imj); i1 = inv(I,no); j1 = inv(J,no2)
              z = (0.d0, 0.d0)
@@ -840,44 +831,28 @@ Contains
              enddo
              s1 = s1 + z*rn
           enddo
-#if !defined(ALF_LA_HIP)
           !$omp end parallel do
-#endif
           tacc(imj,it,no,no2,k) = tacc(imj,it,no,no2,k) + s1*cmplx(wr,wi,kind(0.d0))
        enddo
     elseif (kind_k == 2) then        ! SpinSUN (N_FL = 1): - N_SUN G0T(J1,I1,1) GT0(I1,J1,1)
-#if defined(ALF_LA_HIP)
-       !$omp target teams distribute parallel do private(imj,no,no2,s1,I,J,i1,j1)
-#else
        !$omp target teams distribute private(imj,no,no2,s1)
-#endif
        do m = 0, N*Norb*Norb - 1
           imj = mod(m,N) + 1; no = mod(m/N,Norb) + 1; no2 = m/(N*Norb) + 1
           s1 = (0.d0, 0.d0)
-#if !defined(ALF_LA_HIP)
           !$omp parallel do private(I,J,i1,j1) reduction(+:s1)
-#endif
           do I = 1, N
              J = o_jc(I,imj); i1 = inv(I,no); j1 = inv(J,no2)
              s1 = s1 - ns*G0T(j1,i1,1)*GT0(i1,j1,1)
           enddo
-#if !defined(ALF_LA_HIP)
           !$omp end parallel do
-#endif
           tacc(imj,it,no,no2,k) = tacc(imj,it,no,no2,k) + s1*cmplx(wr,wi,kind(0.d0))
        enddo
     elseif (kind_k == 3) then        ! Den
-#if defined(ALF_LA_HIP)
-       !$omp target teams distribute parallel do private(imj,no,no2,s1,I,J,i1,j1,nf,z,zi,zj)
-#else
        !$omp target teams distribute private(imj,no,no2,s1)
-#endif
        do m = 0, N*Norb*Norb - 1
           imj = mod(m,N) + 1; no = mod(m/N,Norb) + 1; no2 = m/(N*Norb) + 1
           s1 = (0.d0, 0.d0)
-#if !defined(ALF_LA_HIP)
           !$omp parallel do private(I,J,i1,j1,nf,z,zi,zj) reduction(+:s1)
-#endif
           do I = 1, N
              J = o_jc(I,imj); i1 = inv(I,no); j1 = inv(J,no2)
              zi = (0.d0, 0.d0); zj = (0.d0, 0.d0); z = (0.d0, 0.d0)
@@ -888,9 +863,7 @@ Contains
              enddo
              s1 = s1 + (zi*ns)*(zj*ns) + z*ns
           enddo
-#if !defined(ALF_LA_HIP)
           !$omp end parallel do
-#endif
           tacc(imj,it,no,no2,k) = tacc(imj,it,no,no2,k) + s1*cmplx(wr,wi,kind(0.d0))
        enddo
        !$omp target teams distribute parallel do private(I,i1,zi,nf,zs0)
@@ -906,17 +879,11 @@ Contains
           tacc0(no,k) = tacc0(no,k) + zs0*cmplx(wr,wi,kind(0.d0))
        enddo
     else                             ! SpinMz (N_FL = 2): k = SpinZ, k+1 = SpinXY, k+2 = SpinT
-#if defined(ALF_LA_HIP)
-       !$omp target teams distribute parallel do private(imj,no,no2,s1,s2,s3,I,J,i1,j1,zxy,zz)
-#else
        !$omp target teams distribute private(imj,no,no2,s1,s2,s3)
-#endif
        do m = 0, N*Norb*Norb - 1
           imj = mod(m,N) + 1; no = mod(m/N,Norb) + 1; no2 = m/(N*Norb) + 1
           s1 = (0.d0, 0.d0); s2 = (0.d0, 0.d0); s3 = (0.d0, 0.d0)
-#if !defined(ALF_LA_HIP)
           !$omp parallel do private(I,J,i1,j1,zxy,zz) reduction(+:s1,s2,s3)
-#endif
           do I = 1, N
              J = o_jc(I,imj); i1 = inv(I,no); j1 = inv(J,no2)
              zz  = (GTT(i1,i1,1) - GTT(i1,i1,2))*(G00(j1,j1,1) - G00(j1,j1,2)) &
@@ -926,9 +893,7 @@ Contains
              s2 = s2 + zxy
              s3 = s3 + (2.d0*zxy + zz)/3.d0
           enddo
-#if !defined(ALF_LA_HIP)
           !$omp end parallel do
-#endif
           tacc(imj,it,no,no2,k)   = tacc(imj,it,no,no2,k)   + s1*cmplx(wr,wi,kind(0.d0))
           tacc(imj,it,no,no2,k+1) = tacc(imj,it,no,no2,k+1) + s2*cmplx(wr,wi,kind(0.d0))
           tacc(imj,it,no,no2,k+2) = tacc(imj,it,no,no2,k+2) + s3*cmplx(wr,wi,kind(0.d0))

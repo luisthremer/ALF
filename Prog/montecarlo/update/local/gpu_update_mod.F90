@@ -61,6 +61,7 @@
 !--------------------------------------------------------------------
 #ifdef ALF_GPU
 Module gpu_update_mod
+  Use accel_kernels_mod, only: kn_rk_gpp, kn_rk_accept
 
   Use iso_fortran_env, only: output_unit, error_unit, int64
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
@@ -75,9 +76,6 @@ Module gpu_update_mod
        &                       Sync_to_device_i
   Use gpu_state_mod, only: g_dev_ok, g_host_ok, gpu_active, gpu_env_is, gpu_is_g_d, gpu_set_mirror, info_line, upd_cnt, v_nd
   Use MyMats, only: Det
-#if defined(ALF_LA_HIP)
-  Use alf_hipk_mod, only: hk_enabled, hk_rk_gpp, hk_rk_accept
-#endif
   Use gpu_wrap_mod, only: gpu_Vop_wrap
   Use accelerate_mod, only: Local_update_add, LOCAL_SLICE_BEGIN, LOCAL_SLICE_END, LOCAL_SWEEP_END, LOCAL_SLICE_ENTER, &
        &                    LOCAL_G_SAVE, LOCAL_G_RESTORE
@@ -288,12 +286,10 @@ Contains
     Complex (Kind=Kind(0.d0)), intent(in) :: G(ld,Ndim)
     Complex (Kind=Kind(0.d0)), intent(inout) :: buf(V_NMAX*V_NMAX)
     Integer :: a, b
-#if defined(ALF_LA_HIP)
-    if (hk_enabled()) then
-       call hk_rk_gpp(G, ld, P, r, buf)
+    if (associated(kn_rk_gpp)) then
+       call kn_rk_gpp(G, ld, P, r, buf)
        return
     endif
-#endif
     !$omp target teams distribute parallel do collapse(2)
     do b = 1, r
        do a = 1, r
@@ -741,16 +737,12 @@ Contains
           rk_w(r2+1:2*r2) = reshape(Tm(1:op_dim_nf,1:op_dim_nf), (/r2/))
           call Sync_to_device('vertex accept factors (rank r)', (2*r2), rk_w(1))
           call Sync_to_device_i('vertex accept factors (rank r)', op_dim_nf, rk_p(1))
-#if defined(ALF_LA_HIP)
-          if (hk_enabled()) then
-             call hk_rk_accept(G_d(1,1,nf), Ndim, Ndim, rk_p, op_dim_nf, rk_w, rk_c, rk_t)
+          if (associated(kn_rk_accept)) then
+             call kn_rk_accept(G_d(1,1,nf), Ndim, Ndim, rk_p, op_dim_nf, rk_w, rk_c, rk_t)
           else
-#endif
           call k_rk_prep(G_d(1,1,nf), Ndim, Ndim, rk_p, op_dim_nf, rk_w, rk_c, rk_t)
           call k_rk_upd(G_d(1,1,nf), Ndim, Ndim, op_dim_nf, rk_c, rk_t)
-#if defined(ALF_LA_HIP)
           endif
-#endif
           upd_cnt(4) = upd_cnt(4) + 2
        elseif (Op_V(n_op,nf)%N_non_zero > 0) then
           p1 = Op_V(n_op,nf)%P(1)

@@ -42,7 +42,8 @@
 !> variants are the former ALF_LA_HIP blocks of linalg_mod, moved here unchanged (ticket #19): each runs on the device
 !> when all its operands are mapped there and returns .true.; when none is, .false. and linalg_mod makes the host call;
 !> a mix stops the run (lh_dev). No sync variant: the wrappers synchronise themselves. Backend_install also declares
-!> the HIP settings (hip_qr, hip_async), so Accel_init must come before Accel_check.
+!> the HIP settings (hip_qr, hip_async), so Accel_init must come before Accel_check, and the backend's limits; Backend_start
+!> installs the HIP kernels in the kernel table (accel_kernels_mod).
 !--------------------------------------------------------------------
 module accel_backend_mod
   use linalg_mod, only: la_device_t, la_set_device
@@ -50,6 +51,13 @@ module accel_backend_mod
        &                    lh_zgetrf, lh_zgetri, Hip_declare_settings
   use accel_config_mod, only: Accel_set_backend_label, Accel_declare_limit
   use debug_config_mod, only: Debug_declare_env
+  use accel_kernels_mod, only: accel_kernels_t, Kernels_install, Kernels_get
+  use hip_omp_kernels_mod, only: hp_tcorr, hp_lu_rhs
+  use alf_hipk_mod, only: hk_copyz, hk_ident, hk_setd, hk_setl, hk_scale_cols, hk_diagabs, hk_divrows, hk_phase, &
+       &                  hk_scale_row1, hk_scale_col1, hk_triu, hk_perm, hk_perm_vec, hk_ct, hk_rowdiv, hk_colinv, &
+       &                  hk_tpup, hk_det_phase, hk_cgr_phase, hk_testscale, hk_prec, hk_scatter_rows, hk_vslice_r, &
+       &                  hk_blk_gather, hk_blk_scale, hk_sub_flush_gather, hk_corr, hk_cb_left, hk_cb_right, &
+       &                  hk_dly_gpp, hk_dly_wrap, hk_nd, hk_rk_gpp, hk_rk_accept
   implicit none
   private
   public :: Backend_install, Backend_start, BACKEND_NAME
@@ -60,6 +68,7 @@ contains
   !> @brief Declares the HIP settings and installs the hipBLAS/hipSOLVER variants.
   subroutine Backend_install()
     type(la_device_t) :: t
+    type(accel_kernels_t) :: k
     call Hip_declare_settings()
     t%gemm => d_zgemm
     t%gemm_cr => d_zgemm_cr
@@ -84,10 +93,54 @@ contains
     call Debug_declare_env('ALF_HIP_KERNELS', 'd', 'generic_kernels', '0')
     call Debug_declare_env('ALF_HIP_QR', 'a', 'hip_qr', ' ')
     call Debug_declare_env('ALF_HIP_ASYNC', 'a', 'hip_async', ' ')
+    ! OpenMP forms this build must use (also with generic_kernels = .true.): tau correlations, LU of the CGR right-hand side
+    k = Kernels_get()
+    k%tcorr => hp_tcorr
+    k%lu_rhs => hp_lu_rhs
+    call Kernels_install(k)
   end subroutine Backend_install
 
-  !> @brief The backend's own kernels (kernel table, accel_kernels_mod), after the settings are read: none.
+  !> @brief The backend's own kernels in the kernel table (accel_kernels_mod): the HIP kernels of alf_hipk_mod
+  !> (alf_hip_kernels.hip.cpp), which replace the OpenMP kernels of the device variants. The OpenMP kernels are not
+  !> reliable on gfortran-14 amdgcn (KNOWN_ISSUES R2): generic_kernels = .true. (debug build) is for A/B checks only.
   subroutine Backend_start()
+    type(accel_kernels_t) :: k
+    k = Kernels_get()
+    k%copyz => hk_copyz
+    k%ident => hk_ident
+    k%setd => hk_setd
+    k%setl => hk_setl
+    k%scale_cols => hk_scale_cols
+    k%diagabs => hk_diagabs
+    k%divrows => hk_divrows
+    k%phase => hk_phase
+    k%scale_row1 => hk_scale_row1
+    k%scale_col1 => hk_scale_col1
+    k%triu => hk_triu
+    k%perm => hk_perm
+    k%perm_vec => hk_perm_vec
+    k%ct => hk_ct
+    k%rowdiv => hk_rowdiv
+    k%colinv => hk_colinv
+    k%tpup => hk_tpup
+    k%det_phase => hk_det_phase
+    k%cgr_phase => hk_cgr_phase
+    k%testscale => hk_testscale
+    k%prec => hk_prec
+    k%scatter_rows => hk_scatter_rows
+    k%vslice_r => hk_vslice_r
+    k%blk_gather => hk_blk_gather
+    k%blk_scale => hk_blk_scale
+    k%sub_flush_gather => hk_sub_flush_gather
+    k%corr => hk_corr
+    k%cb_left => hk_cb_left
+    k%cb_right => hk_cb_right
+    k%dly_gpp => hk_dly_gpp
+    k%dly_wrap => hk_dly_wrap
+    k%nd => hk_nd
+    k%rk_gpp => hk_rk_gpp
+    k%rk_accept => hk_rk_accept
+    call Kernels_install(k)
   end subroutine Backend_start
 
   logical function d_zgemm(transa, transb, m, n, k, alpha, a, lda, b, ldb, beta, c, ldc)

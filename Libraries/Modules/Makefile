@@ -66,7 +66,7 @@ endif
 # GPU=amd (configure.sh exports ALF_GPU=amd): the HIP device path of linalg_mod (Fortran layer, C++ hipBLAS/hipSOLVER shim,
 # HIP kernels and QR); ROCM_PATH and ALF_AMD_ARCH come from configure.sh
 ifeq ($(ALF_GPU),amd)
-SRCS += linalg_hip_mod.F90 alf_hipk_mod.F90 alf_vxb_mod.F90
+SRCS += linalg_hip_mod.F90 alf_hipk_mod.F90 alf_vxb_mod.F90 hip_omp_kernels_mod.F90
 ACCEL_BACKEND = accel_backend_hip_mod.F90
 ALF_AMD_ARCH ?= gfx90a
 ROCM_INC ?= $(if $(ROCM_PATH),$(ROCM_PATH),/opt/rocm)/include
