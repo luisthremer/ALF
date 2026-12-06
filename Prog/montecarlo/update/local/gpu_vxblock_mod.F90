@@ -63,6 +63,11 @@
 !> The flush GEMMs and the scatter are unchanged (they read K, A, B, Gs from XP).
 !> gpu_vxb_host_fast (experimental, default off; only with gpu_vxb_host): the host chain by alf_vxb_block_host_fast
 !> (alf_vxb_body_hostfast.h: the same operations per element in the same order, loops that the host compiler vectorises).
+!> gpu_vxb_flush1 (experimental, default off; only with gpu_vxb_host): the flush of a block as ONE target region and ONE ZGEMM
+!> (k_flush1) instead of 3 ZGEMMs + 2 scatter regions.  k_flush1: P = C K with the rows S set to 0 (into TC(:,1:m)), the columns S
+!> of Rr (RT) set to 0, and the scatter G(i,S) = (C A)(i,:) (i not in S), G(S,j) = (B Rr)(:,j) (j not in S), G(S,S) = Gs, all dot
+!> products of length m in the kernel; then G += P Rr, which adds exact zeros to the rows and columns S.  G(R,R) gets the same
+!> association (C K) Rr as before; all values change at rounding level only (other summation order of the small products).
 !--------------------------------------------------------------------
 #ifdef ALF_GPU
 Module gpu_vxb_mod
@@ -126,6 +131,7 @@ Module gpu_vxb_mod
   ! columns 1:2m | 2m+1:3m | 3m+1:4m (leading dimension MB); on entry its columns 1:m hold G0(S,S) (k_gather_hx); G0h host only
   Logical, Save :: hx_on = .false.
   Logical, Save :: hx_fast = .false.   ! gpu_vxb_host_fast
+  Logical, Save :: hx_fl1 = .false.    ! gpu_vxb_flush1
   Complex (Kind=Kind(0.d0)), Allocatable, Save, Target :: G0h(:,:)   ! XP: device_memory_mod
 
 Contains
@@ -187,6 +193,8 @@ Contains
                & 'block 1 D->H (G(S,S)) + 1 H->D (packed K, A, B, Gs), same kernel body')
           if (hx_fast) call info_line('GPU vertex blocks: host vertex chain with the vectorised host loops (gpu_vxb_host_fast, ' // &
                & 'experimental)')
+          if (hx_fl1) call info_line('GPU vertex blocks: flush of a host-chain block as 1 target region + 1 ZGEMM ' // &
+               & '(gpu_vxb_flush1, experimental)')
        endif
     endif
     gpu_vxb_on = (vstate == 1)
@@ -209,6 +217,7 @@ Contains
     call Dev_map_vxblock()
     hx_on = (nfl == 1) .and. Accel_get_log('gpu_vxb_host')
     hx_fast = hx_on .and. Accel_get_log('gpu_vxb_host_fast')
+    hx_fl1 = hx_on .and. Accel_get_log('gpu_vxb_flush1')
     if (hx_on) then
        allocate(XP(MB,4*MB), G0h(MB,MB))
        XP = (0.d0,0.d0); G0h = XP(1,1)
@@ -226,6 +235,7 @@ Contains
        deallocate(XP, G0h)
        hx_on = .false.
        hx_fast = .false.
+       hx_fl1 = .false.
     endif
     deallocate(vn, vact, vacc, vpl, vex, vhs, vrw, bv, bS, bsz, ph_d, slot, Gs, Bm, KA, CT, RT, TC, BR, WM, WI, vrk)
     vstate = -1
@@ -462,6 +472,16 @@ Contains
     call up_tic(UP_VX_BLKEND)
     call Sync_to_device('vertex-block host chain', 4*MB*m, XP(1,1))
     call up_sync_toc(UP_VX_BLKEND)
+    if (hx_fl1) then
+       ! gpu_vxb_flush1: scatter + P = C K (rows S zero) + Rr columns S zero in one region; then G += P Rr
+       call up_tic(UP_VX_SCATTER)
+       call k_flush1(G_d, size(G_d,1), size(G_d,3), Ndim, m, b, nf, MB, nvmax, bS, CT, RT, TC, XP)
+       call up_sync_toc(UP_VX_SCATTER)
+       call up_tic(UP_VX_GEMM)
+       call la_zgemm('N', 'N', Ndim, Ndim, m, cone, TC(1,1,1), Ndim, RT(1,1,1), MB, cone, G_d(1,1,nf), size(G_d,1))
+       call up_sync_toc(UP_VX_GEMM)
+       return
+    endif
     call up_tic(UP_VX_GEMM)
     ! TC = C [K | A];  G += (C K) Rr;  BR = B Rr  (as vxb_block, K | A, B from XP)
     call la_zgemm('N', 'N', Ndim, 2*m, m, cone, CT(1,1,1), Ndim, XP(1,1), MB, czero, TC(1,1,1), Ndim)
@@ -481,6 +501,7 @@ Contains
     Call Accel_declare_flag('gpu_vxb', .true., ACCEL_EXPERIMENTAL)
     Call Accel_declare_flag('gpu_vxb_host', .false., ACCEL_EXPERIMENTAL)
     Call Accel_declare_flag('gpu_vxb_host_fast', .false., ACCEL_EXPERIMENTAL)
+    Call Accel_declare_flag('gpu_vxb_flush1', .false., ACCEL_EXPERIMENTAL)
     Call Accel_declare_number('gpu_vxb_m', 0, 0, huge(0), ACCEL_EXPERIMENTAL)
     Call Accel_declare_number('gpu_vxb_nt', 0, 0, huge(0), ACCEL_EXPERIMENTAL)
     Call Accel_declare_number('gpu_vxb_nat', -1, -1, 1, ACCEL_EXPERIMENTAL)
@@ -632,6 +653,46 @@ Contains
        enddo
     enddo
   end subroutine k_scatter
+
+!> gpu_vxb_flush1, one flavour, one launch: X = [K | A | B | Gs] (columns 1:m | m+1:2m | 2m+1:3m | 3m+1:4m, as XP), C = G0(:,S),
+!> R = G0(S,:).  Thread (a, i): i not in S: P(i,a) = (C K)(i,a), G(i,S(a)) = (C A)(i,a), G(S(a),i) = (B R)(a,i); i = S(cs):
+!> P(i,a) = 0, R(a,i) = 0, G(S(a),i) = Gs(a,cs).  Every G entry of the rows and columns S is written by exactly one thread, and no
+!> thread reads G or a zeroed entry (C, R are copies; R(:,i) is read only for i not in S).  The caller then adds P R to G: zero
+!> on the rows S (P(S,:) = 0) and on the columns S (R(:,S) = 0), so the order region -> ZGEMM is exact.
+  Subroutine k_flush1(G, ld, nfg, nd, m, b, nf, mb, nvx, S, C, R, P, X)
+    Implicit none
+    Integer, intent(in) :: ld, nfg, nd, m, b, nf, mb, nvx
+    Complex (Kind=Kind(0.d0)), intent(inout) :: G(ld,ld,nfg)
+    Integer, intent(in) :: S(mb,nvx)
+    Complex (Kind=Kind(0.d0)), intent(in) :: C(nd,mb,1), X(mb,4*mb)
+    Complex (Kind=Kind(0.d0)), intent(inout) :: R(mb,nd,1), P(nd,2*mb,1)
+    Integer :: a, i, k, cs
+    Complex (Kind=Kind(0.d0)) :: s1, s2, s3
+    !$omp target teams distribute parallel do collapse(2) private(k, cs, s1, s2, s3)
+    do a = 1, m
+       do i = 1, nd
+          cs = 0
+          do k = 1, m
+             if (S(k,b) == i) cs = k
+          enddo
+          if (cs == 0) then
+             s1 = (0.d0,0.d0); s2 = s1; s3 = s1
+             do k = 1, m
+                s1 = s1 + C(i,k,1)*X(k,a)
+                s2 = s2 + C(i,k,1)*X(k,m+a)
+                s3 = s3 + X(a,2*m+k)*R(k,i,1)
+             enddo
+             P(i,a,1) = s1
+             G(i,S(a,b),nf) = s2
+             G(S(a,b),i,nf) = s3
+          else
+             P(i,a,1) = (0.d0,0.d0)
+             R(a,i,1) = (0.d0,0.d0)
+             G(S(a,b),i,nf) = X(a,3*m+cs)
+          endif
+       enddo
+    enddo
+  end subroutine k_flush1
 
 
 !--------------------------------------------------------------------
