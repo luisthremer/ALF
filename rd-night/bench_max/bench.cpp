@@ -18,10 +18,12 @@ template <class F> St rep5(F f) {   // f returns seconds per op; 1 warmup + 5
   for (int i = 0; i < 5; i++) v.push_back(f());
   sort(v.begin(), v.end()); return {v[2], v[0], v[4]};
 }
-int main() {
+int main(int argc, char**) {
+  bool only = argc > 1;   // any arg: only geqrf N=784 (for verbose logs)
   sycl::queue q{sycl::gpu_selector_v, sycl::property::queue::in_order{}};
   printf("DEVICE %s\n", q.get_device().get_info<sycl::info::device::name>().c_str());
   printf("DRIVER %s\n", q.get_device().get_info<sycl::info::device::driver_version>().c_str());
+  if (!only) {
   // M1
   const int NL = 10000;
   auto s = rep5([&] { double t = now(); for (int i = 0; i < NL; i++) q.single_task([]{}); q.wait(); return (now() - t) / NL; });
@@ -42,8 +44,10 @@ int main() {
   };
   for (int n : {64,128,256,384,576,784,1024,1600,2304}) gemm(n, n, n, "sq");
   for (int n : {576,1152,2304}) for (int k : {8,16,32,48,64,128}) gemm(n, n, k, "rankk");
+  }
   // M3
-  for (int n : {256,576,784,1024,1600,2304}) {
+  vector<int> ns = only ? vector<int>{784} : vector<int>{256,576,784,1024,1600,2304};
+  for (int n : ns) {
     cd *A = sycl::malloc_device<cd>((size_t)n*n, q), *tau = sycl::malloc_device<cd>(n, q);
     vector<cd> h((size_t)n*n); srand(1); for (auto& x : h) x = cd(rand()/(double)RAND_MAX - .5, rand()/(double)RAND_MAX - .5);
     cd* A0 = sycl::malloc_device<cd>((size_t)n*n, q); q.memcpy(A0, h.data(), h.size()*sizeof(cd)).wait();
