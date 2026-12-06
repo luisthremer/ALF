@@ -68,7 +68,7 @@ Module gpu_measure_mod
   Use QMC_runtime_var, only: get_Langevin, get_HMC, get_Global_MALA_moves, get_Ltau
   Use accel_kernels_mod, only: kn_corr, kn_corr_note, kn_tcorr
   Use linalg_mod, only: la_zgemm
-  Use accel_coverage_mod, only: Coverage_add, COV_DEVICE, COV_HOST
+  Use accel_coverage_mod, only: Coverage_add, COV_DEVICE, COV_HOST, COV_ASSISTED
   Use accel_config_mod, only: Accel_declare_flag, Accel_get_log, ACCEL_STABLE, Accel_limit
   Use accelerate_mod, only: Measure_add, Measure_on_device
 Use measure_mod, only: Measure_eq_host, Measure_tau_host
