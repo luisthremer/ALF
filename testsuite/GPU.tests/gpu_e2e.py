@@ -131,7 +131,8 @@ CASES = [
     # Woodbury form G(:,P) W R gave ~30, the same chain)
     ("sp12-precision", dict(SP, L1="12", L2="12", NSweep="4"), {}, "prec"),
     # P2.6 Calc_Fl: Plain_Vanilla reconstructs flavour 1 from flavour 2 (weight, G, GT0/G0T); repulsive U at half filling and attractive
-    # U off half filling (the two Calc_Fl triggers of the model). Device updates and stabilisation, host Obser and TAU_M ("ok").
+    # U off half filling (the two Calc_Fl triggers of the model). Device updates, stabilisation, reconstruction, Obser and tau pass
+    # (#38: reconstruction through Predefined_Obs_reconstruct / _reconstruct_tau).
     ("pv-half-standard", {"ham_name": PV}, {}, "ok"),
     ("pv-half-delayed-N4", {"ham_name": PV, "Sequential_scheme": '"delayed"', "N_delay": "4"}, {}, "ok"),
     ("pv-half-submatrix-N4", {"ham_name": PV, "Sequential_scheme": '"submatrix"', "N_delay": "4"}, {}, "ok"),
@@ -140,7 +141,8 @@ CASES = [
                             "N_delay": "4"}, {}, "ok"),
     ("pv-negU-submatrix-N4", {"ham_name": PV, "ham_U": "-4.d0", "ham_chem": "0.5d0", "Sequential_scheme": '"submatrix"',
                               "N_delay": "4"}, {}, "ok"),
-    # Calc_Fl with the projector (p26-projector): device CGRP + weight reconstruction of the phase, host Obser and Tau_p
+    # Calc_Fl with the projector (p26-projector): device CGRP + weight reconstruction of the phase, reconstruction and Obser on
+    # the device (#38); the time-displaced pass is Tau_p on the host (tau pass OFF, reason: Projector)
     ("pv-projector", {"ham_name": PV, "Projector": ".T."}, {}, "ok"),
     # projector (P2.6): Hubbard with trial wave functions, Theta = 2 (Thtrot = 20, Ltrot = 60); Ltau = 1 runs the host Tau_p
     # (udvr and G exported at the stabilisation point around Thtrot); Nwrap 25 > Thtrot + 1: Tau_p after the sweep (NST_IN = 0)

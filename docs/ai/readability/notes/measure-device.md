@@ -44,6 +44,14 @@ Device forms added by the coverage ticket:
   tau pass runs with Calc_Fl. A model whose reconstruction does not use the helpers is measured on the host
   ('Calc_Fl reconstruction outside the Predefined_Obs helpers').
 
+Plan rules added in the review of #38 (host variant with the reason in the info line, or a stop at run time):
+- Weighted correlations (parity, site signs) only in the equal-time plan; weight arrays exactly N x N + N or N.
+- Recording probes `Obser` / `ObserT` twice on two different G (GRC is formed in RECORD mode): observables that differ
+  were computed from G outside the helpers ('a formula of Obser reads G outside the Predefined_Obs helpers'). A
+  reconstruction that writes G in RECORD mode used a loop of its own and is refused.
+- RUN stops on a weight count other than the recorded one and on a sign table X other than the recorded one (X must be
+  constant over the run). What the checks cannot see: KNOWN_ISSUES T38-5.
+
 ## Figures (2026-12-05/06)
 - Host S1 of the model conversions (strict flags): 31 cases byte-identical. Production flags: Hubbard, tV, Z2, LRC
   byte-identical; Kondo 2e-28 (Dimer imaginary parts), Spin_Peierls <= 8.9e-16, PV <= 3.6e-15, LRC Langevin <= 3.7e-16;
@@ -58,4 +66,5 @@ Device forms added by the coverage ticket:
 - `testsuite/Build.tests/check_gpu_model_free.py` (CI and ctest `gpu-model-free`): no model name, model module,
   `ham_*` parameter or observable index literal in `Prog/gpu/` and `Libraries/accelerate/`. One allow entry:
   `gpu_vxblock_mod` admits Kondo and tV by name, owner #23.
-- `53-gpu-obs`: S3 through the slot (Hubbard x7, Kondo, tV, LRC, Spin_Peierls), control 1 (G + 1e-6), fault obs.
+- `53-gpu-obs`: S3 through the slot (Hubbard x7, Kondo, tV, LRC, Spin_Peierls, Plain_Vanilla x4, Z2_Matter), control 1
+  (G + 1e-6), fault obs; mode `plan <rule>` (wcorr-tau, weights-parity, weights-gsign); mode `cover <model>`.
