@@ -59,8 +59,8 @@ module linalg_onemkl_mod
        & omp_interop_none, omp_ifr_sycl
   use onemkl_blas_omp_offload_lp64, only: zgemm, dgemm, ztrsm
   use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
-  use device_memory_mod, only: Sync_to_host_r, Sync_to_device_i
-  use iso_fortran_env, only: error_unit
+  use device_memory_mod, only: Sync_to_host_r, Sync_to_device_i, Sync_count, SYNC_H2D
+  use iso_fortran_env, only: error_unit, int64
   implicit none
   private
   public :: om_zgemm, om_zgemm_cr, om_ztrsm, om_zgeqrf, om_zunmqr, om_zgetrf, om_zgetri, om_zqrpp, om_finalize, om_get_queue
@@ -227,6 +227,7 @@ contains
     allocate(probe(1))
     probe = (0.d0, 0.d0)
     !$omp target enter data map(to: probe)
+    call Sync_count('backend, pointer-kind probe', SYNC_H2D, 16_int64)
     !$omp target data use_device_addr(probe)
     rc = alfsh_ptr_kind(c_loc(probe(1)))
     !$omp end target data
@@ -554,6 +555,8 @@ contains
     om_zgetri = .true.
   end function om_zgetri
 
+  ! the map clauses of piv_from64, piv_to64, k_colnorms and k_permute_cols name arrays that are present (on_device checked
+  ! ipiv; dnrm and dscr are workspaces of this module): they copy nothing, so the copy counter has nothing to count
   !> ipiv(1:n) (int32, device) = dpiv(1:n) (int64, device)
   subroutine piv_from64(n, ipiv)
     integer, intent(in) :: n

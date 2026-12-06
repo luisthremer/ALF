@@ -60,7 +60,8 @@ module sycl_kernels_mod
        & alfsb_gemm, alfsb_scale_ns, alfsb_flush12, alfsb_rank2, alfsb_gather2, alfsb_scale_ns2, alfsb_flush12r, alfsb_wait_mark, &
        & alfsb_gemm_w, alfsb_corr
   Use alf_vxb_mod, only: alf_vxb_init
-  Use device_memory_mod, only: Dev_map_lowrank_fuse, G_d, X_d, scr_c, slot_d, nsigma_d, bsd, bS_d, cbuf, gbd, pk_d, bsd2
+  Use device_memory_mod, only: Sync_count, SYNC_H2D, SYNC_D2H, Dev_map_lowrank_fuse, G_d, X_d, scr_c, slot_d, nsigma_d, &
+       & bsd, bS_d, cbuf, gbd, pk_d, bsd2
 
   Implicit none
 
@@ -177,11 +178,14 @@ Contains
     q = transfer(transfer(p, 0_c_intptr_t) + int(nbytes, c_intptr_t), q)
   end function offp
 
+  ! copies on the SYCL queue count through Sync_count (point 'backend, block path'); the gather kernels that write G0(B,B)
+  ! straight into pinned host memory are kernels, not copies, and are not counted
   Subroutine ab_up_z(dev, h, n)       ! host -> device copy, queued
     Type (c_ptr), intent(in) :: dev
     Complex (Kind=Kind(0.d0)), Target :: h(*)
     Integer, intent(in) :: n
     call ab_check(alfsb_copy(dev, c_loc(h(1)), 16_c_int64_t*n), 'copy z')
+    call Sync_count('backend, block path', SYNC_H2D, 16_int64*n)
   end subroutine ab_up_z
 
   Subroutine ab_up_i(dev, h, n)
@@ -189,6 +193,7 @@ Contains
     Integer, Target :: h(*)
     Integer, intent(in) :: n
     call ab_check(alfsb_copy(dev, c_loc(h(1)), 4_c_int64_t*n), 'copy i')
+    call Sync_count('backend, block path', SYNC_H2D, 4_int64*n)
   end subroutine ab_up_i
 
   Subroutine ab_drain()               ! every queued block operation done (before any other device work / host read of G_d)
@@ -279,6 +284,7 @@ Contains
           hbsp = bsd
           ab_pBsCur = ab_pBs
           call ab_check(alfsb_copy(ab_pBs, ab_hbs, 4_c_int64_t*nd*2), 'copy bs')
+          call Sync_count('backend, block path', SYNC_H2D, 4_int64*nd*2)
           call ab_check(alfsb_gather(nfl, nfm(1), nfm(2), Ndim, b, nd, ab_ph, ab_pBs, ab_pG), 'gather')
           ab_pending = .true.
           call ab_drain()
@@ -287,6 +293,7 @@ Contains
        call ab_up_i(ab_pBs, bsd, size(bsd))
        call ab_check(alfsb_gather(nfl, nfm(1), nfm(2), Ndim, b, nd, ab_pGb, ab_pBs, ab_pG), 'gather')
        call ab_check(alfsb_copy(ab_ph, ab_pGb, 16_c_int64_t*nd*nd*2), 'copy gbd')
+       call Sync_count('backend, block path', SYNC_D2H, 16_int64*nd*nd*2)
        ab_pending = .true.
     endif
     do fl = 1, nfl
@@ -414,6 +421,7 @@ Contains
        if (nfl == 1) invp(1:Ndim,2) = 0
     endif
     call ab_check(alfsb_copy(ab_pPk, ab_hpk, 16_c_int64_t*ab_npk), 'copy pack')
+    call Sync_count('backend, block path', SYNC_H2D, 16_int64*ab_npk)
     kmax = maxval(kk)
     sG = int(Ndim,int64)*Ndim; sX = int(size(X_d,1),int64)*size(X_d,2); sS2 = int(Ndim,int64)*Ndim
     if (ab_fuse == 5) then

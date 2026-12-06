@@ -74,6 +74,7 @@ module device_memory_mod
   Public :: Sync_to_device, Sync_to_host, Sync_to_device_r, Sync_to_host_r, Sync_to_device_i, Sync_to_host_i
   Public :: Sync_sweep, Sync_write_info, Sync_reset, Sync_bytes, Sync_skipped
   Public :: SYNC_SETUP, SYNC_RUN
+  Public :: Sync_count, SYNC_H2D, SYNC_D2H                                             ! copies a backend makes itself
   ! ---- model mirror and walker state (gpu_state_mod) ----
   Public :: V_NMAX
   Public :: hop_start, hop_meta, hop_P, hop_Rval, hop_Cval, hop_gptr, hop_aux, hop_At, hop_Ac, vr_ptr, vr_ent
@@ -109,6 +110,7 @@ module device_memory_mod
   !> Copies of one synchronisation point before the first sweep (set-up) and during the sweeps.
   Integer, Parameter :: SYNC_SETUP = 1, SYNC_RUN = 2
   Integer, Parameter :: H2D = 1, D2H = 2
+  Integer, Parameter :: SYNC_H2D = H2D, SYNC_D2H = D2H
   Integer, Parameter :: SP_MAX = 128, SP_LEN = 48
 
   Integer :: phase = SYNC_SETUP
@@ -250,11 +252,22 @@ contains
     Character (len=*), intent(in) :: name
     Integer, intent(in) :: dir, n, nb
     Character (len=64) :: v
-    Integer :: i, k
     If (.not. skip_read) then
        skip_read = .true.
        If (Debug_get('sync_skip', v)) skip_name = v
     Endif
+    call add_bytes(name, dir, int(n, int64)*int(nb, int64))
+    count_point = .false.
+    If (len_trim(skip_name) > 0) count_point = (trim(skip_name) == trim(name))
+    If (count_point) n_skipped = n_skipped + 1
+  end Function count_point
+
+  !> One call of the point (name, dir) with nbytes bytes in the current phase (a new point is registered).
+  Subroutine add_bytes(name, dir, nbytes)
+    Character (len=*), intent(in) :: name
+    Integer, intent(in) :: dir
+    Integer(int64), intent(in) :: nbytes
+    Integer :: i, k
     k = 0
     Do i = 1, n_sp
        If (sp_dir(i) == dir) then
@@ -271,12 +284,19 @@ contains
     Endif
     If (k > 0) then
        sp_calls(k, phase) = sp_calls(k, phase) + 1
-       sp_bytes(k, phase) = sp_bytes(k, phase) + int(n, int64)*int(nb, int64)
+       sp_bytes(k, phase) = sp_bytes(k, phase) + nbytes
     Endif
-    count_point = .false.
-    If (len_trim(skip_name) > 0) count_point = (trim(skip_name) == trim(name))
-    If (count_point) n_skipped = n_skipped + 1
-  end Function count_point
+  end Subroutine add_bytes
+
+  !> @brief Counts a copy that a backend makes itself (an init map, a copy on its own queue) at the point \p name:
+  !> \p dir = SYNC_H2D or SYNC_D2H, \p nbytes bytes. The debug switch sync_skip does not apply (the copy is made).
+  Subroutine Sync_count(name, dir, nbytes)
+    Character (len=*), intent(in) :: name
+    Integer, intent(in) :: dir
+    Integer(int64), intent(in) :: nbytes
+    If (nbytes <= 0) Return
+    call add_bytes(name, dir, nbytes)
+  end Subroutine Sync_count
 
   !> @brief H->D of the n complex numbers at x (a mapped array or a contiguous part of it), point \p name.
   Subroutine Sync_to_device(name, n, x)
