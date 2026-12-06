@@ -20,7 +20,7 @@ interleaves the walkers slice by slice, so the decisions, fields and generator s
 byte-identical), the acceptance in info equal at 1e-13; the observable bins differ only in the order in which the
 walkers' measurements are summed: gated at 1e-10 relative, the largest difference is reported.
 
-usage: walker_gate.py <repo> <noMPI ALF.out> <workdir> [--mpi-exe ALF.out --mpiexec "mpirun --oversubscribe"]
+usage: walker_gate.py <repo> <noMPI ALF.out> <workdir> [--mpi-exe ALF.out --mpiexec "mpirun --oversubscribe"] [--gpu-build]
 """
 import argparse, filecmp, os, re, shutil, sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../Lowrank.tests"))
@@ -38,17 +38,19 @@ def with_walkers(text, n):
     return text.replace("&VAR_QMC", "&VAR_QMC\nN_walkers = %d" % n, 1)
 
 
-def with_group(text, g):
-    """walker_group_size = g in the acceleration file (added to the accel comment line of with_scheme, or a new one)."""
+def with_group(text, g, gpu):
+    """walker_group_size = g in the acceleration file (added to the accel comment line of with_scheme, or a new one).
+    A GPU build runs the group with the device path off (the device path runs groups of one walker)."""
+    setting = "walker_group_size = %d" % g + ("; gpu_disable = .true." if gpu else "")
     m = ACCEL_MARK.search(text)
     if m:
-        return text[:m.end()] + "; walker_group_size = %d" % g + text[m.end():]
+        return text[:m.end()] + "; " + setting + text[m.end():]
     line = 'Accel_file = "accel"'
     new, n = re.subn(r"(?im)^\s*Accel_file\s*=.*$", line, text)
     if n == 0:
         new, n = re.subn(r"(?im)^(\s*&VAR_QMC\b.*)$", lambda mm: "%s\n%s" % (mm.group(1), line), text)
     assert n == 1, "no &VAR_QMC in the parameter template"
-    return "! accel: walker_group_size = %d\n%s" % (g, new)
+    return "! accel: %s\n%s" % (setting, new)
 
 
 def acceptance(path):
@@ -92,6 +94,7 @@ def main():
     ap.add_argument("repo"); ap.add_argument("exe"); ap.add_argument("work")
     ap.add_argument("--mpi-exe"); ap.add_argument("--mpiexec", default="mpirun --oversubscribe")
     ap.add_argument("--scenarios", default=",".join(SCENARIOS))
+    ap.add_argument("--gpu-build", action="store_true", help="the binary has the GPU code path (configure.sh GPU=...)")
     a = ap.parse_args()
     start = os.path.join(a.repo, "Scripts_and_Parameters_files/Start")
     template = open(os.path.join(start, "parameters")).read()
@@ -148,7 +151,7 @@ def main():
         # walker groups: the same four chains advanced in groups of 2 and 4
         rel = 0.0
         for g in (2, C):
-            G = run("G%d" % g, with_group(with_walkers(text, C), g), seeds, a.exe)
+            G = run("G%d" % g, with_group(with_walkers(text, C), g, a.gpu_build), seeds, a.exe)
             for c in range(C):
                 same(os.path.join(W, "confout_%d" % c), os.path.join(G, "confout_%d" % c), "G%d c%d" % (g, c))
             if not close(acceptance(os.path.join(W, "info")), acceptance(os.path.join(G, "info"))):

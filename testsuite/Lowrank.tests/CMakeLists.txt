@@ -109,10 +109,15 @@ if(Python3_FOUND)
   # in GPU builds this checks the device state per walker (gpu_walker_store / gpu_walker_load). Serial builds only, not
   # HDF5 (the gate compares the plain confout_<c> files).
   if(LOWRANK_BUILD STREQUAL "serial" AND NOT "${FLAG_LIST}" MATCHES "-DHDF5")
+    set(WALKER_GATE_GPU "")
+    if("${FLAG_LIST}" MATCHES "-DALF_GPU")
+      set(WALKER_GATE_GPU --gpu-build)   # walker groups (#31) run with the device path off
+    endif()
     add_test(NAME walkers-gate
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../walkers/walker_gate.py
                      ${CMAKE_CURRENT_SOURCE_DIR}/../.. ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/ALF.out
-                     ${CMAKE_CURRENT_BINARY_DIR}/walkers_gate_runs --scenarios Hubbard_N_Leg_Ladder,Hubbard_Bilayer)
+                     ${CMAKE_CURRENT_BINARY_DIR}/walkers_gate_runs --scenarios Hubbard_N_Leg_Ladder,Hubbard_Bilayer
+                     ${WALKER_GATE_GPU})
     set_tests_properties(walkers-gate PROPERTIES TIMEOUT 900)
   endif()
   # CGR determinant phase: tracked det(U) against the LU, ALF_CGR_LU = 0/1, the debug-namelist comparison and fault det (cgr_phase_e2e.py).
