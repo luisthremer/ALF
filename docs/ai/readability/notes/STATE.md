@@ -22,12 +22,12 @@ Updated 2026-12-06 ~00:30. Full history: STATE_LOG_2026-12-05.md (same folder). 
 - Do not start the next phase (speed). No canvas branches (owner 2026-12-05).
 
 ## Branches
-Integration: cm/dev/readability-integrate (worktree ALF_WORKFOLDER/readability-integrate), tip f187139a, draft PR #34
+Integration: cm/dev/readability-integrate (worktree ALF_WORKFOLDER/readability-integrate), tip 30ddfc3b (+ STATE docs commit), draft PR #34
 -> Code-modularity-GPU-luis. CI (full matrix) runs on each push to the integration branch. Ticket branches
 cm/dev/readability-<n> in worktrees under ALF_WORKFOLDER/.bare/.claude/worktrees/agent-*.
 
 ## Tickets
-Closed (merged): #4 #5 #6 #7 #8(owner chose A) #9 #10 #12 #13(loop stays per routine, noted) #14 #15 #16 #17 #18 #19 #20 #32 #11 #24 #27 #22(strict-flag S1 rule, ADR 0009 amendment, T22-1) #21(device_memory_mod; open for #30: tempering replay has no byte record, backend-private maps not counted) #29(slots langevin_forces, walker_sync; Device_host_sweep left for #30) #23(device variants = plain names, host = <name>_host; T23-1) #25(householder_qr/openmp_offload; leftovers on #30) #28(option C all models; T28-1 AMD dimer step on host).
+Closed (merged): #4 #5 #6 #7 #8(owner chose A) #9 #10 #12 #13(loop stays per routine, noted) #14 #15 #16 #17 #18 #19 #20 #32 #11 #24 #27 #22(strict-flag S1 rule, ADR 0009 amendment, T22-1) #21(device_memory_mod; open for #30: tempering replay has no byte record, backend-private maps not counted) #29(slots langevin_forces, walker_sync; Device_host_sweep left for #30) #23(device variants = plain names, host = <name>_host; T23-1) #25(householder_qr/openmp_offload; leftovers on #30) #28(option C all models; T28-1 AMD dimer step on host) #26(slot time_displaced, gpu_tau_pass deleted; leftovers on #30, notes slot-tau.md).
 In flight: none from the old manager session (it stopped after #28, 2026-12-06).
 Cold-start resume (fresh manager, old workers gone): for each ticket above run `git -C <worktree> log --oneline -8` and
 `git -C <worktree> status --short`. Do NOT discard uncommitted work: a fresh worker started in that same worktree
@@ -35,7 +35,7 @@ Cold-start resume (fresh manager, old workers gone): for each ticket above run `
 on SuperMUC + A30 (+ MI210 compile) -> start a worker "verify host gates of #<n> at <tip> and report"; else "continue
 #<n> from <tip>: read SLOT_TICKET_BRIEF.md and the ticket, finish, run all gates". Treat any gate not recorded in a
 commit message or GPU_LEDGER.md as not run. Before merging, check the branch contains the current integration tip.
-Next: #26 (after 25), #30 (29 28 26 25 23)
+Next: #30 (29 28 26 25 23 all merged: unblocked)
 #31 (30), #33 (30). Then: code review of the integration branch (code-review skill), one fix worker, message steering
 to merge PR #34, tag luis/spec2-done-<date>.
 
