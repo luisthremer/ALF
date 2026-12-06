@@ -28,6 +28,7 @@ int main(int argc, char**) {
 static int real_main(int argc) {
   bool only = argc > 1;   // any arg: only geqrf N=784 (for verbose logs)
   sycl::queue q{sycl::gpu_selector_v, sycl::property::queue::in_order{}};
+  printf("NGPU_visible %zu\n", sycl::device::get_devices(sycl::info::device_type::gpu).size());
   printf("DEVICE %s\n", q.get_device().get_info<sycl::info::device::name>().c_str());
   printf("DRIVER %s\n", q.get_device().get_info<sycl::info::device::driver_version>().c_str());
   if (!only) {
