@@ -93,7 +93,7 @@ contains
     Integer, intent(in) :: control
     Integer :: nfl_req, nsun, L1, L2, k, nt
     Integer :: nts(3)
-    Logical :: symm_c, tau_dev
+    Logical :: symm_c, tau_dev, dimer
     Real (Kind=Kind(0.d0)) :: h0, w(3)
     Character (len=64) :: lat, model
     Complex (Kind=Kind(0.d0)), Allocatable :: Gh(:,:,:,:), Gs(:,:,:), Z0(:,:,:), Hbuf(:), Dbuf(:)
@@ -105,7 +105,7 @@ contains
     Real (Kind=Kind(0.d0)) :: worst, e
     Logical :: ok
 
-    model = 'Hubbard'; lat = 'Square'; L1 = 4; L2 = 4; nsun = 2; h0 = 0.d0; tau_dev = .true.
+    model = 'Hubbard'; lat = 'Square'; L1 = 4; L2 = 4; nsun = 2; h0 = 0.d0; tau_dev = .true.; dimer = .false.
     Select case (cs)
     Case ('sq1');  nfl_req = 1; symm_c = .false.
     Case ('sq1s'); nfl_req = 1; symm_c = .true.
@@ -114,10 +114,10 @@ contains
     Case ('sq2h'); nfl_req = 2; symm_c = .true.;  h0 = 0.5d0
     Case ('bil1'); lat = 'Bilayer_honeycomb'; L1 = 2; L2 = 2; nfl_req = 1; symm_c = .false.
     Case ('bil2'); lat = 'Bilayer_honeycomb'; L1 = 2; L2 = 2; nfl_req = 2; symm_c = .true.
-    Case ('kondo'); model = 'Kondo'; lat = 'Bilayer_square'; nfl_req = 1; symm_c = .true.; tau_dev = .false.
+    Case ('kondo'); model = 'Kondo'; lat = 'Bilayer_square'; nfl_req = 1; symm_c = .true.; tau_dev = .false.; dimer = .true.
     Case ('tv');   model = 'tV'; nfl_req = 1; nsun = 1; symm_c = .true.
     Case ('lrc');  model = 'LRC'; nfl_req = 1; symm_c = .true.
-    Case ('sp');   model = 'Spin_Peierls'; nfl_req = 1; symm_c = .true.; tau_dev = .false.
+    Case ('sp');   model = 'Spin_Peierls'; nfl_req = 1; symm_c = .true.; tau_dev = .false.; dimer = .true.
     Case default
        Write(error_unit,*) 'unknown case ', cs
        Call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
@@ -145,6 +145,18 @@ contains
        n_fail = n_fail + 1
        Return
     Endif
+#if defined(ALF_LA_HIP)
+    If (dimer) then
+       ! GPU=amd declines plans with a dimer step (KNOWN_ISSUES T28-1): the host variant measures
+       If (gpu_measure_eq_dev()) then
+          Write(error_unit,*) 'device variant of measure active with a dimer step on GPU=amd (expected: declined, T28-1)'
+          n_fail = n_fail + 1
+       Else
+          Write(*,*) 'gpu-obs ', trim(cs), ': device variant declined on GPU=amd as expected (T28-1)'
+       Endif
+       Return
+    Endif
+#endif
     If (.not. gpu_measure_eq_dev()) then
        Write(error_unit,*) 'device variant of measure inactive (equal time), see the info file'
        n_fail = n_fail + 1

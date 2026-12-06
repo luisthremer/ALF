@@ -296,6 +296,10 @@ Contains
                reason = 'SpinMz without its three observables'; return
             endif
          case (OBS_STEP_DIMER)
+#if defined(ALF_LA_HIP)
+            ! gfortran amdgcn: the device dimer step aborts (HSA memory aperture violation) and hangs; host variant
+            reason = 'dimer correlation on GPU=amd (KNOWN_ISSUES T28-1)'; return
+#endif
             if (s%nfl /= 1 .or. s%nsun /= 2 .or. .not. s%same_latt .or. s%n /= size(obs_imj,1)) then
                reason = 'dimer correlation needs N_FL = 1, N_SUN = 2 and the lattice of the other correlations'; return
             endif

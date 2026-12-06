@@ -30,6 +30,7 @@
 | Hubbard_Plain_Vanilla | Green/spin/density in one pass (`Predefined_Obs_{eq,tau}_SpinDen_measure`), and Calc_Fl reconstruction | whole model on the host | 'G, after the device update' |
 | Z2_Matter | site parity sum and correlation, Green with site signs (`Predefined_Obs_parity_sum`, `_eq_parity_measure`, `_eq_Green_sign_measure`) | whole model on the host | 'G, after the device update' |
 | any | Langevin / HMC / global MALA with Ltau = 1 | measurements in the host `Tau_m` | as before (#29) |
+| Kondo, Spin_Peierls on GPU=amd | dimer, equal time (`Predefined_Obs_eq_Dimer_measure`): the device step aborts on the MI210 (KNOWN_ISSUES T28-1) | whole model on the host (reason 'dimer correlation on GPU=amd (KNOWN_ISSUES T28-1)') | 'G, after the device update' (`gpu_g_host`) |
 
 ## Figures (2026-12-05/06)
 - Host S1 of the model conversions (strict flags): 31 cases byte-identical. Production flags: Hubbard, tV, Z2, LRC
