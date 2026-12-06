@@ -204,6 +204,15 @@ Module gpu_stab_mod
   Real (Kind=Kind(0.d0)), Parameter :: BGS_ORTH_TOL = 1.d-12
   Logical, Save :: bgs_force_reject = .false.             ! test hook (gpu_stab_bgs_check): the guard rejects every Q
   Logical, Save :: bgs_tau_reject = .false.               ! test hook (ALF_GPU_FAULT_TAU = bgsreject): every CGR2_2 Q rejected
+  ! experimental gpu_stab_cgr_lu (default stabilisation only; default off): the CGR matrix with split scales,
+  ! T' = Dmax_R^-1 (U_R^dagger U_L) Dmax_L^-1 + Dmin_R (V_R V_L) Dmin_L  (Dmax = max(D,1), Dmin = min(D,1)), solved by an LU with
+  ! partial pivoting (ZGETRF + row swaps + two ZTRSM); the Dmax^-1 enter as row / column scalings of the right-hand side and the
+  ! result.  Phase: the tracked (or LU) det(U_R^dagger U_L) phase times the LU diagonal phases and the pivot sign (nvar 2: of the
+  ! LU of T'^dagger, conjugated).  st_c(8): running minimum on the device of min|U_ii| / max|U_ii| of the LU (indicator).
+  Logical, Save :: lu_on = .false.
+  Integer (int64), Save :: lu_calls = 0
+  Integer, Save :: lph_ncmp = 0                                   ! check mode: LU phase against the Householder QR phase of T'
+  Real (Kind=Kind(0.d0)), Save :: lph_maxdiff = 0.d0
 
 Contains
 
@@ -236,6 +245,21 @@ Contains
     bgs_on = Accel_get_log('gpu_stab_bgs')               ! declared by householder_qr_device_mod
     bgs_cgr_on = Accel_get_log('gpu_stab_bgs_cgr')
 #endif
+    lu_on = .false.; lu_calls = 0; lph_ncmp = 0; lph_maxdiff = 0.d0
+#if !(defined(STAB1) || defined(STAB2) || defined(STABLOG) || defined(STAB3))
+    lu_on = Accel_get_log('gpu_stab_cgr_lu')
+#elif !(defined(STAB1) || defined(STAB2))
+    if (Accel_get_log('gpu_stab_cgr_lu')) &
+         & call info_line('GPU CGR: gpu_stab_cgr_lu ignored (STABLOG and STAB3 builds keep the host ZGEQP3 in CGR)')
+#endif
+    if (lu_on .and. Projector) then
+       call info_line('GPU CGR: gpu_stab_cgr_lu ignored (projector: dev_cgrp keeps its own solve)')
+       lu_on = .false.
+    endif
+    if (lu_on .and. bgs_cgr_on) then
+       call info_line('GPU CGR: gpu_stab_cgr_lu and gpu_stab_bgs_cgr both set: gpu_stab_cgr_lu is used, gpu_stab_bgs_cgr is off')
+       bgs_cgr_on = .false.
+    endif
     bgs_calls = 0; bgs_fb_chol = 0; bgs_fb_orth = 0; bgs_fb_nan = 0; bgs_orth_ok = 0.d0; bgs_orth_bad = 0.d0
     bph_ncmp = 0; bph_maxdiff = 0.d0
     bt_on = Debug_is('gpu_uprof', '1'); bt_sum = 0.d0; bt_n = 0
@@ -296,6 +320,13 @@ Contains
             & 'CholeskyQR2 panels, nb = ', lw, ', Cholesky on the host), Q applied by ZGEMM, det(Q) by LU; Householder ' // &
             & 'fallback (Cholesky failure or ||Q^H Q - I||_max > ', BGS_ORTH_TOL, ')'
        call info_line(line)
+    endif
+    if (lu_on) then
+       call info_line('GPU CGR: gpu_stab_cgr_lu (EXPERIMENTAL) ON: T'' = Dmax_R^-1 U_R^dagger U_L Dmax_L^-1 + Dmin_R V_R V_L ' // &
+            & 'Dmin_L (Dmax = max(D,1), Dmin = min(D,1)) solved by ZGETRF + two ZTRSM; phase from the LU diagonal and pivots')
+       st_c(8) = cmplx(1.d0, 0.d0, kind(0.d0))
+       ! H->D: the start value of the running conditioning indicator (16 B, once)
+       call Sync_to_device('CGR LU indicator', 1, st_c(8))
     endif
     do nfe = 1, s_nfe
        call gpu_stab_reset_l(nfe)
@@ -358,6 +389,18 @@ Contains
             & ', orthogonality ', bgs_fb_orth(3), ', non-finite ', bgs_fb_nan(3), '), max ||Q^H Q - I|| accepted ', &
             & bgs_orth_ok(3), ', rejected ', bgs_orth_bad(3)
        call info_line(line)
+    endif
+    if (lu_on) then
+       ! D->H: the running minimum of min|U_ii| / max|U_ii| (16 B, once)
+       call Sync_to_host('CGR LU indicator', 1, st_c(8))
+       write(line,'(A,I0,A,ES10.3)') 'GPU CGR gpu_stab_cgr_lu: calls ', lu_calls, &
+            & ', min over the run of min|U_ii|/max|U_ii| of the LU of T'' ', real(st_c(8))
+       call info_line(line)
+       if (cgr_mode == 2) then
+          write(line,'(A,I0,A,ES10.3)') 'GPU CGR gpu_stab_cgr_lu check (cgr_phase_check): LU phase against the Householder QR ' // &
+               & 'phase of T'', compared ', lph_ncmp, ', max |phase difference| ', lph_maxdiff
+          call info_line(line)
+       endif
     endif
     if (bt_on .and. (bgs_on .or. bgs_cgr_on .or. bgs_tau_on)) call bt_report()
     if (bgs_on .or. bgs_cgr_on .or. bgs_tau_on) then
@@ -1409,7 +1452,11 @@ Contains
 #elif defined(STAB3)
     call k_tpup_stab3(n, sB, sA, udw_D(1,2,nfe), udw_D(1,1,nfe))
 #else
-    call k_tpup(n, sB, sA, udw_D(1,2,nfe), udw_D(1,1,nfe))
+    if (lu_on) then
+       call k_tpup_split(n, sB, sA, udw_D(1,2,nfe), udw_D(1,1,nfe))    ! T' (gpu_stab_cgr_lu)
+    else
+       call k_tpup(n, sB, sA, udw_D(1,2,nfe), udw_D(1,1,nfe))
+    endif
 #endif
     ! NOTE: upstream's one-time "Large number encountered" warning of CGR is omitted here (the scale test of decompose warns instead).
     ! det(U_R^dagger U_L): from the tracked dets of U_L and U_R (cs(7), on the device, no transfer) and / or from the LU of the RHS.
@@ -1440,6 +1487,17 @@ Contains
        call Sync_to_host('CGR determinant check', 1, st_c(7))
        call check_phase(ph0, st_c(7))
     endif
+#if !(defined(STABLOG) || defined(STAB3))
+    if (lu_on) then
+       if (nvar == 1) then
+          call cgr_lu_solve(nfe, nvar, sB, ph0, use_tr)
+       else
+          call k_ct(n, sB, n, sC, n)                       ! T' = T'^dagger
+          call cgr_lu_solve(nfe, nvar, sC, ph0, use_tr)
+       endif
+       return
+    endif
+#endif
     if (nvar == 1) then
        call cgr_solve(nfe, nvar, sB, ph0, use_tr)
     else
@@ -1587,6 +1645,83 @@ Contains
   end subroutine cgr_solve
 
 #if !(defined(STABLOG) || defined(STAB3))
+  !> gpu_stab_cgr_lu: LU solve of the CGR with split scales (default stabilisation).  T: T' (nvar 1, in sB) or T'^dagger (nvar 2,
+  !> in sC), destroyed.  G = U_L Dmax_L^-1 T'^-1 Dmax_R^-1 U_R^dagger, result in st_Gn; phase st_c(3) = (tracked or LU phase of
+  !> det(U_R^dagger U_L)) * phase det(T') (Dmax > 0: phase det T' = phase det T of the default CGR).
+  !>   nvar 1: T' = P L U,  T'^-1 X = U^-1 L^-1 P^T X                        (row swaps, ZTRSM L-L-N-U, ZTRSM L-U-N-N)
+  !>   nvar 2: S = T'^dagger = P L U,  Z T'^-1 = Z P L^-dagger U^-dagger      (column swaps, ZTRSM R-L-C-U, ZTRSM R-U-C-N)
+  !> Check mode (cgr_phase_check): the phase is also computed from the Householder QR of the same matrix (copy in st_Gn) and
+  !> compared; a difference above PH_ABORT stops the run.
+  Subroutine cgr_lu_solve(nfe, nvar, T, ph0, devph)
+    Implicit none
+    Integer, intent(in) :: nfe, nvar
+    Complex (Kind=Kind(0.d0)), intent(inout) :: T(s_N,s_N)
+    Complex (Kind=Kind(0.d0)), intent(in) :: ph0
+    Logical, intent(in) :: devph
+    Integer :: n, info, sgn
+    Complex (Kind=Kind(0.d0)) :: ph1, pref
+    n = s_N
+    lu_calls = lu_calls + 1
+    if (cgr_mode == 2) then
+       ! reference phase: pre-pivoted Householder QR of a copy of the same matrix (check mode only)
+       call k_copy_c(n*n, T, st_Gn)
+       call la_zqrpp(n, n, st_Gn, n, st_ipvt, st_tau, st_work, s_lw, info)
+       if (info /= 0) call lapack_fail('CGR LU check: la_zqrpp', info)
+       ph1 = z1
+       call Pivot_phase(ph1, st_ipvt, n)
+       sgn = nint(real(ph1))
+       call k_cgr_phase(n, st_Gn, n, st_tau, st_c, nvar, sgn, 0, ph0, merge(1, 0, devph))
+       ! D->H: reference phase (16 B, check mode)
+       call Sync_to_host('CGR LU check', 1, st_c(3))
+       pref = st_c(3)
+    endif
+    call la_zgetrf(n, n, T, n, st_ipiv, info)
+    if (info < 0) call lapack_fail('CGR: zgetrf of T''', info)
+    if (fault == 1) call k_fault_ipiv(n, st_ipiv)            ! negative control: wrong pivot
+    call k_lu_phase(n, T, n, st_ipiv, st_c, nvar, merge(1, 0, fault == 2), ph0, merge(1, 0, devph))
+    if (cgr_mode == 2) call lu_check(pref)
+    if (nvar == 1) then
+       call k_ct(n, udw_U(1,1,2,nfe), n, sA, n)             ! X = U_R^dagger
+       call k_rowscale_imax(n, sA, n, udw_D(1,2,nfe))       ! Dmax_R^-1 X
+       call k_laswp_rows(n, sA, n, st_ipiv)                 ! P^T X
+       call la_ztrsm('L', 'L', 'N', 'U', n, n, z1, T, n, sA, n)
+       call la_ztrsm('L', 'U', 'N', 'N', n, n, z1, T, n, sA, n)
+       call k_rowscale_imax(n, sA, n, udw_D(1,1,nfe))       ! Dmax_L^-1 T'^-1 Dmax_R^-1 U_R^dagger
+       call la_zgemm('N', 'N', n, n, n, z1, udw_U(1,1,1,nfe), n, sA, n, z0, st_Gn, n)
+    else
+       call k_copy_c(n*n, udw_U(1,1,1,nfe), sA)              ! Z = U_L
+       call k_colscale_imax(n, sA, n, udw_D(1,1,nfe))       ! Z Dmax_L^-1
+       call k_laswp_cols(n, sA, n, st_ipiv)                 ! Z P
+       call la_ztrsm('R', 'L', 'C', 'U', n, n, z1, T, n, sA, n)
+       call la_ztrsm('R', 'U', 'C', 'N', n, n, z1, T, n, sA, n)
+       call k_colscale_imax(n, sA, n, udw_D(1,2,nfe))       ! U_L Dmax_L^-1 T'^-1 Dmax_R^-1
+       call la_zgemm('N', 'C', n, n, n, z1, sA, n, udw_U(1,1,2,nfe), n, z0, st_Gn, n)
+    endif
+  end subroutine cgr_lu_solve
+
+  !> gpu_stab_cgr_lu, check mode: the LU phase st_c(3) against the Householder QR phase pref of the same matrix
+  Subroutine lu_check(pref)
+    Implicit none
+    Complex (Kind=Kind(0.d0)), intent(in) :: pref
+    Real (Kind=Kind(0.d0)) :: dif
+    Character (len=200) :: msg
+    ! D->H: LU phase (16 B, check mode)
+    call Sync_to_host('CGR LU check', 1, st_c(3))
+    dif = abs(st_c(3) - pref)
+    lph_ncmp = lph_ncmp + 1
+    if (Control_Is_Finite(dif)) then
+       if (dif > lph_maxdiff) lph_maxdiff = dif
+       if (dif <= PH_ABORT) return
+    endif
+    write(msg,'(A,ES10.3,A,I0)') 'CGR gpu_stab_cgr_lu check: LU phase differs from the QR phase of T'' by ', dif, &
+         & ' (limit 1e-8) at comparison ', lph_ncmp
+    if (in_selftest) call selftest_fail('stab: '//trim(msg))
+    write(error_unit,*)
+    write(error_unit,*) 'Error in the GPU stabilisation: ', trim(msg)
+    call info_line('GPU error: '//trim(msg))
+    call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+  end subroutine lu_check
+
   !> gpu_stab_bgs_cgr: the solve of cgr_solve (default stabilisation) with the explicit Q: ZUNMQR('L','C') / ('R','N') become
   !> ZGEMMs.  T = R (rows divided by |R_ii|, st_Dl), Q explicit, st_ipvt the pivots.  Result in st_Gn.  Arrays: nvar 1: T = sB,
   !> Q = sC; nvar 2: T = sC, Q = sB; sA the right-hand side.
@@ -2360,6 +2495,148 @@ Contains
        enddo
     enddo
   end subroutine k_tpup
+
+  ! gpu_stab_cgr_lu: T(i,j) = R(i,j) / max(Dr(i),1) / max(Dl(j),1) + min(Dr(i),1) * T(i,j) * min(Dl(j),1)   (D real, positive)
+  Subroutine k_tpup_split(n, T, R, Dr, Dl)
+    Implicit none
+    Integer, intent(in) :: n
+    Complex (Kind=Kind(0.d0)), intent(inout) :: T(n,n)
+    Complex (Kind=Kind(0.d0)), intent(in) :: R(n,n), Dr(n), Dl(n)
+    Integer :: i, j
+    Real (Kind=Kind(0.d0)) :: xr, xl
+    !$omp target teams distribute parallel do collapse(2) private(xr, xl)
+    do j = 1, n
+       do i = 1, n
+          xr = real(Dr(i)); xl = real(Dl(j))
+          T(i,j) = min(xr, 1.d0) * T(i,j) * min(xl, 1.d0)
+          T(i,j) = T(i,j) + (R(i,j) / max(xr, 1.d0)) / max(xl, 1.d0)
+       enddo
+    enddo
+  end subroutine k_tpup_split
+
+  ! A(i,j) = A(i,j) / max(Re D(i), 1)
+  Subroutine k_rowscale_imax(n, A, lda, D)
+    Implicit none
+    Integer, intent(in) :: n, lda
+    Complex (Kind=Kind(0.d0)), intent(inout) :: A(lda,n)
+    Complex (Kind=Kind(0.d0)), intent(in) :: D(n)
+    Integer :: i, j
+    !$omp target teams distribute parallel do collapse(2)
+    do j = 1, n
+       do i = 1, n
+          A(i,j) = A(i,j) / max(real(D(i)), 1.d0)
+       enddo
+    enddo
+  end subroutine k_rowscale_imax
+
+  ! A(i,j) = A(i,j) / max(Re D(j), 1)
+  Subroutine k_colscale_imax(n, A, lda, D)
+    Implicit none
+    Integer, intent(in) :: n, lda
+    Complex (Kind=Kind(0.d0)), intent(inout) :: A(lda,n)
+    Complex (Kind=Kind(0.d0)), intent(in) :: D(n)
+    Integer :: i, j
+    !$omp target teams distribute parallel do collapse(2)
+    do j = 1, n
+       do i = 1, n
+          A(i,j) = A(i,j) / max(real(D(j)), 1.d0)
+       enddo
+    enddo
+  end subroutine k_colscale_imax
+
+  ! row interchanges of ZGETRF applied forward (ZLASWP, k = 1..n): A = P^T A; one column per thread
+  Subroutine k_laswp_rows(n, A, lda, ipiv)
+    Implicit none
+    Integer, intent(in) :: n, lda
+    Complex (Kind=Kind(0.d0)), intent(inout) :: A(lda,n)
+    Integer, intent(in) :: ipiv(n)
+    Integer :: j, k, p
+    Complex (Kind=Kind(0.d0)) :: t
+    !$omp target teams distribute parallel do private(k, p, t)
+    do j = 1, n
+       do k = 1, n
+          p = ipiv(k)
+          if (p /= k) then
+             t = A(k,j); A(k,j) = A(p,j); A(p,j) = t
+          endif
+       enddo
+    enddo
+  end subroutine k_laswp_rows
+
+  ! column interchanges of ZGETRF applied forward (k = 1..n): A = A P; one row per thread
+  Subroutine k_laswp_cols(n, A, lda, ipiv)
+    Implicit none
+    Integer, intent(in) :: n, lda
+    Complex (Kind=Kind(0.d0)), intent(inout) :: A(lda,n)
+    Integer, intent(in) :: ipiv(n)
+    Integer :: i, k, p
+    Complex (Kind=Kind(0.d0)) :: t
+    !$omp target teams distribute parallel do private(k, p, t)
+    do i = 1, n
+       do k = 1, n
+          p = ipiv(k)
+          if (p /= k) then
+             t = A(i,k); A(i,k) = A(i,p); A(i,p) = t
+          endif
+       enddo
+    enddo
+  end subroutine k_laswp_cols
+
+  ! gpu_stab_cgr_lu: cs(3) = base * pivot sign * prod_i A(i,i)/|A(i,i)| (conjugated for nvar 2: the LU is of T'^dagger);
+  ! base = ph0 (host LU phase) or (dev = 1) the tracked cs(7).  A zero pivot gives cs(3) = 0.  cs(8) = min(cs(8), min|A_ii| /
+  ! max|A_ii|) (running indicator).  bad = 1: fault injection (phase sign flipped).  Serial loop, no transfer.
+  Subroutine k_lu_phase(n, A, lda, ipiv, cs, nvar, bad, ph0, dev)
+    Implicit none
+    Integer, intent(in) :: n, lda, nvar, bad, dev
+    Complex (Kind=Kind(0.d0)), intent(in) :: A(lda,n)
+    Integer, intent(in) :: ipiv(n)
+    Complex (Kind=Kind(0.d0)), intent(inout) :: cs(8)
+    Complex (Kind=Kind(0.d0)), intent(in) :: ph0
+    Complex (Kind=Kind(0.d0)) :: ph, z
+    Real (Kind=Kind(0.d0)) :: am, amin, amax, r
+    Integer :: i
+    Logical :: zero
+    !$omp target map(to: ph0)
+    if (dev == 1) then
+       ph = cs(7)
+    else
+       ph = ph0
+    endif
+    amin = 1.d300; amax = 0.d0; zero = .false.
+    do i = 1, n
+       am = abs(A(i,i))
+       amin = min(amin, am); amax = max(amax, am)
+       if (am == 0.d0) then
+          zero = .true.
+       else
+          z = A(i,i)/am
+          if (nvar /= 1) z = conjg(z)
+          ph = ph*z
+       endif
+       if (ipiv(i) /= i) ph = -ph
+    enddo
+    if (zero) ph = cmplx(0.d0, 0.d0, kind(0.d0))
+    if (bad == 1) ph = -ph
+    cs(3) = ph
+    r = 0.d0
+    if (amax > 0.d0) r = amin/amax
+    if (r < real(cs(8))) cs(8) = cmplx(r, 0.d0, kind(0.d0))
+    !$omp end target
+  end subroutine k_lu_phase
+
+  ! negative control (ALF_GPU_FAULT_STAB=perm, gpu_stab_cgr_lu): a wrong first pivot (still a valid ZGETRF pivot vector)
+  Subroutine k_fault_ipiv(n, ipiv)
+    Implicit none
+    Integer, intent(in) :: n
+    Integer, intent(inout) :: ipiv(n)
+    !$omp target
+    if (ipiv(1) == 1) then
+       ipiv(1) = 2
+    else
+       ipiv(1) = 1
+    endif
+    !$omp end target
+  end subroutine k_fault_ipiv
 
 #if defined(STAB3)
   ! STAB3 CGR: the four cases of cgr1_mod (scales > 1 enter as 1/D, so no product of two large scales is formed)
