@@ -34,6 +34,23 @@ slice nt (fields of other slices may enter). Declared by the model as `S0_slice_
 (ADR 0010).
 _Avoid_: local S0, independent fields
 
+**Vertex**:
+One interaction term of one time slice with its auxiliary field: the unit a local update proposes to change. A vertex may
+touch several sites.
+_Avoid_: site, operator (for this)
+
+**Vertex block**:
+Consecutive vertices of one time slice whose sites fit into one small set of sites.
+
+**Vertex-block update**:
+The local update that visits the vertices one by one, as the sequential update does, but keeps only the part of the Green
+function on a vertex block's sites exact and applies the rest at the end of the block. It is the same Markov chain as the
+sequential update and needs a slice-local bare action.
+_Avoid_: slice update, global update, parallel flips
+
+**Per-vertex update**:
+The device local update without vertex blocks, for models whose bare action is not slice-local.
+
 **Lattice routine**:
 A predefined observable that fills a correlation function on the lattice.
 
@@ -55,6 +72,15 @@ _Avoid_: vendor, platform, target
 **Host variant**:
 The CPU variant of a slot; it is the reference every other variant is checked against.
 _Avoid_: fallback, CPU path
+
+**Host-assisted**:
+A device algorithm step or observable with a share computed on the host (a vendor routine, the accept decision, or a host
+step switched on in the acceleration file). Reported in the device coverage; it never stops a strict run.
+_Avoid_: hybrid, partly host
+
+**Strict coverage**:
+The setting under which a device run stops at start-up if any algorithm step or observable would run as a host variant.
+_Avoid_: GPU-only mode
 
 **Dispatcher**:
 The piece that picks, at start-up, which variant fills a slot. It contains no algorithm.
@@ -123,3 +149,9 @@ The same output files, bit for bit, from the same input and seeds; required of e
 **Replay test**:
 A test in which a host run records its accept/reject decisions from a stored configuration and another backend
 replays them, so both follow the same Markov chain and must agree within the tolerance rule.
+
+## Releases
+
+**ALF Warp**:
+The cleaned-up GPU release of ALF for users, a separate branch without development tools; the first is ALF Warp 1.0.
+_Avoid_: ALF GPU V1, GPU port (for the release)

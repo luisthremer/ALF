@@ -1,6 +1,11 @@
 # The model declares whether its bare action is slice-local
 
-Status: proposed, for owner review (ticket luisthremer/ALF#39, spec #37, 2026-12-06).
+Status: accepted by the owner 2026-12-07 (ticket luisthremer/ALF#39, spec #37, proposed 2026-12-06). With it: the
+vertex-block gate is to refuse sequential MALA explicitly (KNOWN_ISSUES T39-1).
+
+The vertex-block update is the same Markov chain as the sequential single-field update: vertices are visited one after
+another in the same order, each accept/reject uses the Green function of the current state, and only proposals, random
+numbers and bare-action ratios are drawn before the slice (checked against the code 2026-12-07).
 
 The device vertex-block update draws all proposals of one time slice, with their bare-action ratios `ham%S0`, before
 any of its updates. That is exact only if the ratio of a proposal does not depend on other fields of the same slice;
