@@ -50,7 +50,7 @@
 !>    named synchronisation point 'observables, end of bin') adds them into the host observables before Pr_obs.
 !> Kernels: generic Wick-term sums; the correlation sums of the predefined Green, SpinSUN, Den, SpinMz (one gather per output
 !> element, partner table o_jc of Latt%imj, index table of List); the dimer and cotunneling of N_FL = 1 with N_SUN = 2, 4, 6, 8
-!> and of N_FL = 2 (the cases of the host formulas); the backend's own
+!> and the dimer of N_FL = 2 (the cases of the host formulas); the backend's own
 !> kernel for the correlations (kernel table kn_corr, accel_kernels_mod) when the layout fits. Summation order differs from the
 !> host at the 1e-13 level.
 !> Fourier transform of every tau-resolved lattice observable in Print_bin_Latt: gpu_ft_latt (hook Obs_FT_hook), one ZGEMM
@@ -393,8 +393,9 @@ Contains
             endif
          case (OBS_STEP_DIMER, OBS_STEP_TBOND)
             if (Accel_limit('dimer_corr', reason)) return     ! a backend that cannot run the device dimer step: host variant
-            ! the cases of the host formulas (Predefined_Obs_Dimer): N_FL = 1 with N_SUN = 2, 4, 6, 8; N_FL = 2
-            if (.not. ((s%nfl == 1 .and. any(s%nsun == [2, 4, 6, 8])) .or. s%nfl == 2)) then
+            ! the cases of the host formulas (Predefined_Obs_Dimer): N_FL = 1 with N_SUN = 2, 4, 6, 8; the dimer also N_FL = 2
+            ! (cotunneling with N_FL = 2: no model measures it, so no device form)
+            if (.not. ((s%nfl == 1 .and. any(s%nsun == [2, 4, 6, 8])) .or. (s%nfl == 2 .and. s%sub /= OBS_COTUN))) then
                reason = trim(s%what)//' correlation: no formula for this N_FL and N_SUN'; return
             endif
             if (.not. s%same_latt .or. s%n /= size(obs_imj,1)) then
@@ -827,6 +828,7 @@ Contains
          return
       endif
       if (s%sub == OBS_SPINMZ .and. (s%nsun /= 1 .or. nfl /= 2)) return   ! the host routine measures only N_FL 2, N_SUN 1
+      if (s%sub == OBS_SPINSUN .and. nfl /= 1) return                     ! the host routine measures only N_FL 1 (#44)
       ! backend kernels index the pool with the step's orbital count: only if it is the pool's
       call k_corr(m_eslot(s%ref(1)), s%sub, s%n, s%norb, nfl, dble(s%nsun), sqrt(3.d0), wr, wi, nd, G, ob_ti(s%i0+1), &
            &      s%norb == m_nb)
@@ -1405,34 +1407,6 @@ Contains
     end select
   end function cotun_poly_sun
 
-!> #44: the N_FL = 2 polynomial of Predefined_Obs_Cotunneling in its matrices G1(3,3,flavour). Copied from Predefined_Obs_Dimer_mod
-  Complex (Kind=Kind(0.d0)) function cotun_poly_fl2(G1)
-    Implicit none
-    !$omp declare target
-    Complex (Kind=Kind(0.d0)), intent(in) :: G1(3,3,2)
-    cotun_poly_fl2 =    1.*(-(G1(1,3,2)*G1(2,2,1)*G1(3,1,1)) + G1(1,3,2)*G1(2,1,1)*G1(3,2,1))    - &
-         &  0.5*(G1(1,2,1)*G1(2,3,2)*G1(3,1,1) - G1(1,1,1)*G1(2,3,2)*G1(3,2,1))     + &
-         &  0.5*(G1(1,3,2)*G1(2,1,2)*G1(3,2,1) - G1(1,1,2)*G1(2,3,2)*G1(3,2,1))     + &
-         &  1.*(-(G1(1,3,1)*G1(2,2,2)*G1(3,1,2)) + G1(1,3,1)*G1(2,1,2)*G1(3,2,2))   + &
-         &   0.5*(G1(1,3,1)*G1(2,1,1)*G1(3,2,2) - G1(1,1,1)*G1(2,3,1)*G1(3,2,2))    - &
-         &  0.5*(G1(1,2,2)*G1(2,3,1)*G1(3,1,2) - G1(1,1,2)*G1(2,3,1)*G1(3,2,2))     - &
-         &   0.5*(G1(1,2,2)*G1(2,3,1)*G1(3,1,1) - G1(1,2,2)*G1(2,1,1)*G1(3,3,1))    + &
-         &  0.5*(G1(1,3,1)*G1(2,1,2)*G1(3,2,1) - G1(1,2,1)*G1(2,1,2)*G1(3,3,1))     + &
-         &  0.25*(-(G1(1,3,1)*G1(2,2,1)*G1(3,1,1)) + G1(1,2,1)*G1(2,3,1)*G1(3,1,1)  + &
-         &     G1(1,3,1)*G1(2,1,1)*G1(3,2,1) - G1(1,1,1)*G1(2,3,1)*G1(3,2,1)        - &
-         &     G1(1,2,1)*G1(2,1,1)*G1(3,3,1) + G1(1,1,1)*G1(2,2,1)*G1(3,3,1))       - &
-         &  0.25*(-(G1(1,1,2)*G1(2,3,1)*G1(3,2,1)) + G1(1,1,2)*G1(2,2,1)*G1(3,3,1)) + &
-         &  0.25*(-(G1(1,3,1)*G1(2,2,2)*G1(3,1,1)) + G1(1,1,1)*G1(2,2,2)*G1(3,3,1)) - &
-         &  0.25*(-(G1(1,2,2)*G1(2,1,2)*G1(3,3,1)) + G1(1,1,2)*G1(2,2,2)*G1(3,3,1)) + &
-         &  0.5*(G1(1,3,2)*G1(2,1,1)*G1(3,2,2) - G1(1,2,2)*G1(2,1,1)*G1(3,3,2))     - &
-         &  0.5*(G1(1,2,1)*G1(2,3,2)*G1(3,1,2) - G1(1,2,1)*G1(2,1,2)*G1(3,3,2))     - &
-         &  0.25*(-(G1(1,2,1)*G1(2,1,1)*G1(3,3,2)) + G1(1,1,1)*G1(2,2,1)*G1(3,3,2)) + &
-         &   0.25*(-(G1(1,3,2)*G1(2,2,1)*G1(3,1,2)) + G1(1,1,2)*G1(2,2,1)*G1(3,3,2))- &
-         &  0.25*(-(G1(1,1,1)*G1(2,3,2)*G1(3,2,2)) + G1(1,1,1)*G1(2,2,2)*G1(3,3,2)) + &
-         &  0.25*(-(G1(1,3,2)*G1(2,2,2)*G1(3,1,2)) + G1(1,2,2)*G1(2,3,2)*G1(3,1,2)  + &
-         &     G1(1,3,2)*G1(2,1,2)*G1(3,2,2) - G1(1,1,2)*G1(2,3,2)*G1(3,2,2)        - &
-         &     G1(1,2,2)*G1(2,1,2)*G1(3,3,2) + G1(1,1,2)*G1(2,2,2)*G1(3,3,2))
-  end function cotun_poly_fl2
 
 !> #44: the matrices of Predefined_Obs_dimer_eq(i,m,j,n) (GRC(a,b) = delta - G(b,a)) and its value, N_FL = 1 with
 !> N_SUN = 4, 6, 8, or N_FL = 2
@@ -1482,24 +1456,18 @@ Contains
     endif
   end function dimer_tau_any
 
-!> #44: Predefined_Obs_Cotunneling(i_c, i_f, j_c, j_f), N_FL = 1 with N_SUN = 4, 6, 8, or N_FL = 2 (the matrices of that routine)
-  Complex (Kind=Kind(0.d0)) function cotun_any(i_c, i_f, j_c, j_f, nd, nfl, nsun, GT0, G0T, G00, GTT)
+!> #44: Predefined_Obs_Cotunneling(i_c, i_f, j_c, j_f), N_FL = 1 with N_SUN = 4, 6, 8 (the matrix of that routine; N_FL = 2 has no
+!> device form: plan_ok)
+  Complex (Kind=Kind(0.d0)) function cotun_any(i_c, i_f, j_c, j_f, nd, nsun, GT0, G0T, G00, GTT)
     Implicit none
     !$omp declare target
-    Integer, intent(in) :: i_c, i_f, j_c, j_f, nd, nfl, nsun
-    Complex (Kind=Kind(0.d0)), intent(in) :: GT0(nd,nd,nfl), G0T(nd,nd,nfl), G00(nd,nd,nfl), GTT(nd,nd,nfl)
-    Complex (Kind=Kind(0.d0)) :: G1(3,3,2)
-    Integer :: f
-    do f = 1, min(nfl, 2)
-       G1(1,1,f) = 1.d0 - GTT(i_f,i_f,f); G1(1,2,f) = - G0T(j_c,i_f,f); G1(1,3,f) = - G0T(j_f,i_f,f)
-       G1(2,1,f) = - GTT(i_f,i_c,f);      G1(2,2,f) = - G0T(j_c,i_c,f); G1(2,3,f) = - G0T(j_f,i_c,f)
-       G1(3,1,f) = - GT0(i_f,j_f,f);      G1(3,2,f) = - G00(j_c,j_f,f); G1(3,3,f) = 1.d0 - G00(j_f,j_f,f)
-    enddo
-    if (nfl == 1) then
-       cotun_any = cotun_poly_sun(G1(:,:,1), nsun)
-    else
-       cotun_any = cotun_poly_fl2(G1)
-    endif
+    Integer, intent(in) :: i_c, i_f, j_c, j_f, nd, nsun
+    Complex (Kind=Kind(0.d0)), intent(in) :: GT0(nd,nd,1), G0T(nd,nd,1), G00(nd,nd,1), GTT(nd,nd,1)
+    Complex (Kind=Kind(0.d0)) :: G(3,3)
+    G(1,1) = 1.d0 - GTT(i_f,i_f,1); G(1,2) = - G0T(j_c,i_f,1); G(1,3) = - G0T(j_f,i_f,1)
+    G(2,1) = - GTT(i_f,i_c,1);      G(2,2) = - G0T(j_c,i_c,1); G(2,3) = - G0T(j_f,i_c,1)
+    G(3,1) = - GT0(i_f,j_f,1);      G(3,2) = - G00(j_c,j_f,1); G(3,3) = 1.d0 - G00(j_f,j_f,1)
+    cotun_any = cotun_poly_sun(G, nsun)
   end function cotun_any
 
 !> #44: Predefined_Obs_dimer0_eq(i, m) of G, N_FL = 1 (any N_SUN) or N_FL = 2
@@ -1632,7 +1600,7 @@ Contains
     enddo
   End Subroutine k_dimer_any
 
-  !> #44: k_tbond for N_FL = 1 with N_SUN = 4, 6, 8, or N_FL = 2 (dimer_tau_any, cotun_any, dimer0_any of GTT)
+  !> #44: k_tbond for N_FL = 1 with N_SUN = 4, 6, 8, or N_FL = 2 (dimer only) (dimer_tau_any, cotun_any, dimer0_any of GTT)
   Subroutine k_tbond_any(k, sub, nt, wr, wi, N, Nb, nfl, nsun, nd, GT0, G0T, G00, GTT, bd)
     Implicit none
     Integer, intent(in) :: k, sub, nt, N, Nb, nfl, nsun, nd
@@ -1652,7 +1620,7 @@ Contains
           if (sub == OBS_TDIMER) then
              s1 = s1 + dimer_tau_any(bd(I,no,1), bd(I,no,2), bd(J,no2,1), bd(J,no2,2), nd, nfl, nsun, GT0, G0T, G00, GTT)
           else
-             s1 = s1 + cotun_any(bd(I,no,1), bd(I,no,2), bd(J,no2,1), bd(J,no2,2), nd, nfl, nsun, GT0, G0T, G00, GTT)
+             s1 = s1 + cotun_any(bd(I,no,1), bd(I,no,2), bd(J,no2,1), bd(J,no2,2), nd, nsun, GT0, G0T, G00, GTT)
           endif
        enddo
        !$omp end parallel do
