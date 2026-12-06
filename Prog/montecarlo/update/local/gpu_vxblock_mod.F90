@@ -56,6 +56,11 @@
 !> gpu_vxb_m (sites per block, default 64 or what the native kernel fits), gpu_vxb_nt (threads of the block kernel, default 256),
 !> gpu_vxb_nat (native block kernel: -1 where the backend has one, 0 never, 1 also on the host backend); acceleration file,
 !> all experimental.
+!> gpu_vxb_host (experimental, default off; N_FL = 1): the vertex chain of every block runs on ONE host thread with the same body
+!> (alf_vxb_body.h, compiled for the host: alf_vxb_hostexec.cpp) instead of the device kernel: per block one D->H of G0(S,S)
+!> (written by the gather kernel into XP) and one H->D of the packed outputs XP = [K | A | B | Gs]; per pass one D->H of the
+!> wrap matrices (WM, WI) and one H->D of the fields of the slice (nsigma_d(:,nt)); the decisions (vacc, phase) stay on the host.
+!> The flush GEMMs and the scatter are unchanged (they read K, A, B, Gs from XP).
 !--------------------------------------------------------------------
 #ifdef ALF_GPU
 Module gpu_vxb_mod
@@ -81,7 +86,7 @@ Module gpu_vxb_mod
   Use omp_lib, only: omp_get_thread_num, omp_get_num_threads
 #define VXB_NATIVE 1
   Use iso_c_binding, only: c_ptr, c_int, c_loc, c_null_ptr
-  Use alf_vxb_mod, only: alf_vxb_maxm, alf_vxb_block_c
+  Use alf_vxb_mod, only: alf_vxb_maxm, alf_vxb_block_c, alf_vxb_block_host
   Use accel_kernels_mod, only: kn_vxb_init, kn_vxb_stream
   Use gpu_uprof_mod, only: up_tic, up_toc, up_sync_toc, UP_VX_HOST, UP_VX_WMATS, UP_VX_GATHER, UP_VX_VERT, &
        & UP_VX_BLKEND, UP_VX_GEMM, UP_VX_SCATTER, UP_VX_RES
@@ -115,6 +120,10 @@ Module gpu_vxb_mod
   Type (Fields), Save :: fnew
   Logical, Save :: fnew_made = .false.
   Integer, Allocatable, Save :: slot(:)
+  ! gpu_vxb_host: the vertex chain on the host (vxb_block_host).  XP(MB,4*MB) host + device, per block [K | A | B | Gs] in the
+  ! columns 1:2m | 2m+1:3m | 3m+1:4m (leading dimension MB); on entry its columns 1:m hold G0(S,S) (k_gather_hx); G0h host only
+  Logical, Save :: hx_on = .false.
+  Complex (Kind=Kind(0.d0)), Allocatable, Save, Target :: XP(:,:), G0h(:,:)
 
 Contains
 
@@ -171,6 +180,8 @@ Contains
                & 'update per block of <= ', MB, ' sites, ', NTH, ' threads)'
           call info_line(line)
           call info_line('GPU vertex blocks (P2.13): native block kernel (block state in shared memory)')
+          if (hx_on) call info_line('GPU vertex blocks: vertex chain on the HOST (gpu_vxb_host, experimental): 1 host thread, per ' // &
+               & 'block 1 D->H (G(S,S)) + 1 H->D (packed K, A, B, Gs), same kernel body')
        endif
     endif
     gpu_vxb_on = (vstate == 1)
@@ -191,6 +202,13 @@ Contains
     Gs = (0.d0,0.d0); Bm = Gs(1,1,1); KA = Gs(1,1,1); CT = Gs(1,1,1); RT = Gs(1,1,1); TC = Gs(1,1,1); BR = Gs(1,1,1)
     allocate(WM(NW,NW,2,3,nfl,nvmax), WI(3,3,nfl,nvmax))
     call Dev_map_vxblock()
+    hx_on = (nfl == 1) .and. Accel_get_log('gpu_vxb_host')
+    if (hx_on) then
+       allocate(XP(MB,4*MB), G0h(MB,MB))
+       XP = (0.d0,0.d0); G0h = XP(1,1)
+       !$omp target enter data map(alloc: XP)
+       call Sync_to_device('vertex-block host chain', size(XP), XP)
+    endif
   end subroutine vxb_alloc
 
 !> @brief Frees the device arrays of the vertex-block pass (no-op if never allocated).
@@ -198,6 +216,11 @@ Contains
     Implicit none
     if (.not. allocated(vn)) return
     call Dev_unmap_vxblock()
+    if (hx_on) then
+       !$omp target exit data map(delete: XP)
+       deallocate(XP, G0h)
+       hx_on = .false.
+    endif
     deallocate(vn, vact, vacc, vpl, vex, vhs, vrw, bv, bS, bsz, ph_d, slot, Gs, Bm, KA, CT, RT, TC, BR, WM, WI, vrk)
     vstate = -1
     np_set = .false.
@@ -326,6 +349,10 @@ Contains
     ! ---- device: the wrap matrices of all vertices (one launch), then one kernel and one flush per block ----
     call up_tic(UP_VX_WMATS)
     call k_wmats(nv, nt, dir, nvmax, nfl, Calc_Fl_map(1), Calc_Fl_map(nfl), NW, vn, vhs, WM, WI)
+    if (hx_on) then        ! the host chain reads the wrap matrices of the pass
+       call Sync_to_host('vertex-block host chain', size(WM,1)*size(WM,2)*size(WM,3)*size(WM,4)*nfl*nv, WM(1,1,1,1,1,1))
+       call Sync_to_host_i('vertex-block host chain', size(WI,1)*size(WI,2)*nfl*nv, WI(1,1,1,1))
+    endif
     call up_sync_toc(UP_VX_WMATS)
     do b = 1, nb
        call vxb_block(b, bsz(b), nt, dir)
@@ -334,8 +361,10 @@ Contains
 
     ! ---- host: results ----
     call up_tic(UP_VX_RES)
-    call Sync_to_host_i('vertex-block decisions', nv, vacc(1))
-    call Sync_to_host('vertex-block decisions', size(ph_d), ph_d)
+    if (.not. hx_on) then  ! gpu_vxb_host: vacc and ph_d were written on the host
+       call Sync_to_host_i('vertex-block decisions', nv, vacc(1))
+       call Sync_to_host('vertex-block decisions', size(ph_d), ph_d)
+    endif
     PHASE = ph_d(1)
     do v = 1, nv
        n = vn(v)
@@ -353,6 +382,10 @@ Contains
        endif
     enddo
     upd_cnt(4) = upd_cnt(4) + 7*nb
+    if (hx_on) then        ! the device fields of slice nt follow the accepted flips (the device kernel writes them itself)
+       nsigma_d(:,nt) = nsigma%f(:,nt)
+       call Sync_to_device('vertex-block host chain', size(nsigma_d,1), nsigma_d(1,nt))
+    endif
     call up_toc(UP_VX_RES)
   end subroutine gpu_vxb_pass
 
@@ -365,6 +398,10 @@ Contains
     Complex (Kind=Kind(0.d0)), parameter :: cone = (1.d0,0.d0), czero = (0.d0,0.d0)
     nf1 = Calc_Fl_map(1)
     nf2 = Calc_Fl_map(nfl)
+    if (hx_on) then
+       call vxb_block_host(b, m, nt, nf1)
+       return
+    endif
     call up_tic(UP_VX_GATHER)
     call k_gather(G_d, size(G_d,1), size(G_d,3), Ndim, m, b, nfl, nf1, nf2, MB, nvmax, bS, CT, RT)
     call up_sync_toc(UP_VX_GATHER)
@@ -385,11 +422,53 @@ Contains
     call up_sync_toc(UP_VX_SCATTER)
   end subroutine vxb_block
 
+!> gpu_vxb_host: one block with the vertex chain on the host (one flavour).  gather (+ G0(S,S) into XP) | D->H of G0(S,S) |
+!> the body of the device kernel on this thread (alf_vxb_block_host) | H->D of [K | A | B | Gs] | the flush GEMMs and the
+!> scatter of vxb_block on the packed factors.  Timers: 'vxb k_blkend' = the two copies, 'vxb k_vertices' = the host body.
+  Subroutine vxb_block_host(b, m, nt, nf)
+    Implicit none
+    Integer, intent(in) :: b, m, nt, nf
+    Integer :: v1, v2, fault
+    Integer (c_int) :: rc
+    Complex (Kind=Kind(0.d0)), parameter :: cone = (1.d0,0.d0), czero = (0.d0,0.d0)
+    call up_tic(UP_VX_GATHER)
+    call k_gather_hx(G_d, size(G_d,1), size(G_d,3), Ndim, m, b, nf, MB, nvmax, bS, CT, RT, XP)
+    call up_sync_toc(UP_VX_GATHER)
+    call up_tic(UP_VX_BLKEND)
+    call Sync_to_host('vertex-block host chain', MB*m, XP(1,1))
+    call up_toc(UP_VX_BLKEND)
+    call up_tic(UP_VX_VERT)
+    G0h(:,1:m) = XP(:,1:m)
+    v1 = bv(1,b); v2 = bv(2,b)
+    fault = merge(1, 0, fault_upd) + 2*DBG
+    rc = alf_vxb_block_host(m, v1, v2, nt, MB, nvmax, NW, V_NMAX, N_SUN, fault, size(nsigma_d,1), vn, vact, vacc, vpl, WI, vrk, &
+         & vex, vhs, vrw, G0h, WM, ph_d, XP(1,3*m+1), XP(1,2*m+1), XP(1,1), nsigma_d)
+    if (rc /= 0) then
+       write(*,*) 'gpu_vxb: host vertex chain failed, code ', rc
+       call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
+    endif
+    call up_toc(UP_VX_VERT)
+    call up_tic(UP_VX_BLKEND)
+    call Sync_to_device('vertex-block host chain', 4*MB*m, XP(1,1))
+    call up_sync_toc(UP_VX_BLKEND)
+    call up_tic(UP_VX_GEMM)
+    ! TC = C [K | A];  G += (C K) Rr;  BR = B Rr  (as vxb_block, K | A, B from XP)
+    call la_zgemm('N', 'N', Ndim, 2*m, m, cone, CT(1,1,1), Ndim, XP(1,1), MB, czero, TC(1,1,1), Ndim)
+    call la_zgemm('N', 'N', Ndim, Ndim, m, cone, TC(1,1,1), Ndim, RT(1,1,1), MB, cone, G_d(1,1,nf), size(G_d,1))
+    call la_zgemm('N', 'N', m, Ndim, m, cone, XP(1,2*m+1), MB, RT(1,1,1), MB, czero, BR(1,1,1), MB)
+    call up_sync_toc(UP_VX_GEMM)
+    call up_tic(UP_VX_SCATTER)
+    call k_scatter(G_d, size(G_d,1), size(G_d,3), Ndim, m, b, 1, nf, nf, MB, nvmax, bS, TC, BR, XP(1,3*m+1))
+    call up_sync_toc(UP_VX_SCATTER)
+  end subroutine vxb_block_host
+
 !> Declares the settings of the vertex-block kernel (all experimental): gpu_vxb (on, the default), gpu_vxb_m and gpu_vxb_nt
-!> (0 = automatic), gpu_vxb_nat (-1 and 1: the native kernel, 0: vertex blocks off).
+!> (0 = automatic), gpu_vxb_nat (-1 and 1: the native kernel, 0: vertex blocks off), gpu_vxb_host (off: the vertex chain on the
+!> host, see vxb_block_host).
   Subroutine Vxb_declare_settings()
     Implicit none
     Call Accel_declare_flag('gpu_vxb', .true., ACCEL_EXPERIMENTAL)
+    Call Accel_declare_flag('gpu_vxb_host', .false., ACCEL_EXPERIMENTAL)
     Call Accel_declare_number('gpu_vxb_m', 0, 0, huge(0), ACCEL_EXPERIMENTAL)
     Call Accel_declare_number('gpu_vxb_nt', 0, 0, huge(0), ACCEL_EXPERIMENTAL)
     Call Accel_declare_number('gpu_vxb_nat', -1, -1, 1, ACCEL_EXPERIMENTAL)
@@ -485,6 +564,24 @@ Contains
        enddo
     enddo
   end subroutine k_gather
+
+!> k_gather for one flavour (gpu_vxb_host), and G0(S,S) into P(1:m,1:m) in the same launch
+  Subroutine k_gather_hx(G, ld, nfg, nd, m, b, nf, mb, nvx, S, C, R, P)
+    Implicit none
+    Integer, intent(in) :: ld, nfg, nd, m, b, nf, mb, nvx
+    Complex (Kind=Kind(0.d0)), intent(in) :: G(ld,ld,nfg)
+    Integer, intent(in) :: S(mb,nvx)
+    Complex (Kind=Kind(0.d0)), intent(inout) :: C(nd,mb,1), R(mb,nd,1), P(mb,4*mb)
+    Integer :: a, i
+    !$omp target teams distribute parallel do collapse(2)
+    do a = 1, m
+       do i = 1, nd
+          C(i,a,1) = G(i,S(a,b),nf)
+          R(a,i,1) = G(S(a,b),i,nf)
+          if (i <= m) P(a,i) = G(S(a,b),S(i,b),nf)
+       enddo
+    enddo
+  end subroutine k_gather_hx
 
 !> G(:,S) = C A (TC(:,m+1:2m)), then G(S,:) = B Rr (BR) except G(S,S) = Gs
   Subroutine k_scatter(G, ld, nfg, nd, m, b, nfl, nf1, nf2, mb, nvx, S, T, Q, Gss)

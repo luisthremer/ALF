@@ -36,6 +36,7 @@ ACCEL_BACKEND = accel_backend_host_mod.F90
 # GPU=intel (configure.sh): oneMKL device backend of linalg_mod
 ifeq ($(strip $(ALF_GPU)),intel)
 SRCS += linalg_onemkl_mod.F90 alfsb_mod.F90 alf_vxb_mod.F90 sycl_kernels_mod.F90
+HXOBJ = alf_vxb_hostexec.o
 ACCEL_BACKEND = accel_backend_sycl_onemkl_mod.F90
 SHIMOBJ = linalg_sycl_shim.o
 BLKLIB = libalfsb.so
@@ -45,11 +46,13 @@ endif
 ifeq ($(strip $(ALF_GPU)),host)
 SRCS += alf_vxb_mod.F90
 NVOBJS = alf_vxb_host.o
+HXOBJ = alf_vxb_hostexec.o
 endif
 
 # CUDA backend of linalg_mod (GPU=nvidia only)
 ifeq ($(strip $(ALF_GPU)),nvidia)
 SRCS += linalg_cuda_mod.F90 alf_vxb_mod.F90
+HXOBJ = alf_vxb_hostexec.o
 ACCEL_BACKEND = accel_backend_cuda_mod.F90
 # P2.13: native vertex-block kernel (alf_vxb_cuda.cu + alf_vxb_body.h), nvcc of the NVHPC SDK; arch from ALF_GPU_CC (cc80 -> sm_80)
 VXB_SM := $(shell echo "$(if $(ALF_GPU_CC),$(ALF_GPU_CC),cc80)" | sed -e 's/^cc\([0-9]*\).*/\1/')
@@ -67,6 +70,7 @@ endif
 # HIP kernels and QR); ROCM_PATH and ALF_AMD_ARCH come from configure.sh
 ifeq ($(ALF_GPU),amd)
 SRCS += linalg_hip_mod.F90 alf_hipk_mod.F90 alf_vxb_mod.F90 hip_omp_kernels_mod.F90
+HXOBJ = alf_vxb_hostexec.o
 ACCEL_BACKEND = accel_backend_hip_mod.F90
 ALF_AMD_ARCH ?= gfx90a
 ROCM_INC ?= $(if $(ROCM_PATH),$(ROCM_PATH),/opt/rocm)/include
@@ -93,13 +97,18 @@ lib: $(LIB) libfakeintel.so $(BLKLIB)
 # OBJS and MODS are auto-generated into $(DEPSFILE) by gen_deps.py
 -include $(DEPSFILE)
 
-$(LIB): $(DEPSFILE) $(OBJS) $(SHIMOBJ) $(HIPOBJS) $(NVOBJS)
-	ar -r $(LIB) $(OBJS) $(SHIMOBJ) $(HIPOBJS) $(NVOBJS)
+$(LIB): $(DEPSFILE) $(OBJS) $(SHIMOBJ) $(HIPOBJS) $(NVOBJS) $(HXOBJ)
+	ar -r $(LIB) $(OBJS) $(SHIMOBJ) $(HIPOBJS) $(NVOBJS) $(HXOBJ)
 
 alf_vxb_none.o: alf_vxb_none.c
 	$(CC) -O2 -c $< -o $@
 alf_vxb_host.o: alf_vxb_host.cpp alf_vxb_body.h
 	$(CXX) -O2 -std=c++17 -fno-exceptions $(SRCINC) -c $< -o $@
+# experimental gpu_vxb_host: the same body on one host thread, every GPU build; no fast-math (-std=c++17: no FMA contraction
+# by GCC), -march=native of the build host by default (VXH_ARCH=: portable)
+VXH_ARCH ?= -march=native
+alf_vxb_hostexec.o: alf_vxb_hostexec.cpp alf_vxb_body.h
+	$(CXX) -O3 $(VXH_ARCH) -std=c++17 -fno-exceptions $(SRCINC) -c $< -o $@
 alf_vxb_cuda.o: alf_vxb_cuda.cu alf_vxb_body.h
 	$(NVCC) -O3 -std=c++17 -arch=sm_$(VXB_SM) $(SRCINC) -c $< -o $@
 
@@ -154,7 +163,7 @@ $(DEPSFILE): $(SRCS) $(DEPSGEN)
 	python3 $(DEPSGEN) --search .. $(SRCS) > $@.tmp && mv $@.tmp $@
 
 clean: $(DEPSFILE)
-	rm -f $(OBJS) $(MODS) $(LIB) $(DEPSFILE) libfakeintel.so linalg_sycl_shim.o alf_la_hip_shim.o alf_hip_kernels.o alf_hip_qr.o alf_vxb_hip.o libalfsb.so alf_vxb_cuda.o alf_vxb_host.o alf_vxb_none.o
+	rm -f $(OBJS) $(MODS) $(LIB) $(DEPSFILE) libfakeintel.so linalg_sycl_shim.o alf_la_hip_shim.o alf_hip_kernels.o alf_hip_qr.o alf_vxb_hip.o libalfsb.so alf_vxb_cuda.o alf_vxb_host.o alf_vxb_none.o alf_vxb_hostexec.o
 
 #unused modules: natural_constants
 #unused, except for in Prog/FFA_Orginals/: precdef
