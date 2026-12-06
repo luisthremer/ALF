@@ -25,8 +25,10 @@
 !   kondo4, kondo6, kondo8   as kondo with N_SUN = 4, 6, 8 (#44)
 !   sp4    Spin_Peierls  Square 4x4          1    T     -       yes (N_SUN = 4, #44)
 !   sp2f   Spin_Peierls  Square 4x4          2    T     -       yes (N_SUN = 2, N_FL = 2: the N_FL = 2 dimer formula, #44)
-!   spnan  as sp, with every field value NaN while Setup_gpu records and probes the plan (restored afterwards): formulas of the
-!          fields only give NaN twice, which is not a formula reading G; the plan must stay on the device (#44, Max 1550)
+!   spgarb as sp, with every observable accumulator NaN while Setup_gpu records and probes the plan (Alloc_obs has run, Init_obs
+!          not: unset memory, as on the Max 1550, KNOWN_ISSUES T44-1): the probe must not read them; the plan stays on the device
+!   spnan  as sp, with every field value NaN while Setup_gpu probes (restored afterwards): a NaN in a probe is never taken as
+!          "the same twice", so the plan must go to the host variant (a formula reading G times a NaN field must not pass)
 !   pv     Plain_Vanilla Square 4x4          2    T     -       yes (U > 0 at half filling: particle-hole reconstruction)
 !   pvneg  Plain_Vanilla Square 4x4          2    T     -       yes (U < 0: reconstruction by complex conjugation)
 !   pvnr   Plain_Vanilla Square 4x4          2    F     -       yes (chem /= 0, U > 0: no reconstruction, one-pass SpinDen)
@@ -127,7 +129,9 @@ contains
     Integer, intent(in) :: control
     Integer :: nfl_req, nsun, L1, L2, k, nt
     Integer :: nts(3)
-    Logical :: symm_c, tau_dev, dimer, nan_fields
+    Logical :: symm_c, tau_dev, dimer, nan_fields, nan_obs
+    Integer :: io
+    Complex (Kind=Kind(0.d0)) :: znan
     Complex (Kind=Kind(0.d0)), Allocatable :: f_save(:,:)
     Real (Kind=Kind(0.d0)) :: h0, w(3)
     Character (len=64) :: lat, model
@@ -141,7 +145,7 @@ contains
     Logical :: ok
 
     model = 'Hubbard'; lat = 'Square'; L1 = 4; L2 = 4; nsun = 2; h0 = 0.d0; tau_dev = .true.; dimer = .false.
-    nan_fields = .false.
+    nan_fields = .false.; nan_obs = .false.
     Select case (cs)
     Case ('sq1');  nfl_req = 1; symm_c = .false.
     Case ('sq1s'); nfl_req = 1; symm_c = .true.
@@ -159,6 +163,7 @@ contains
     Case ('sp4');  model = 'Spin_Peierls'; nfl_req = 1; nsun = 4; symm_c = .true.; dimer = .true.
     Case ('sp2f'); model = 'Spin_Peierls'; nfl_req = 2; nsun = 2; symm_c = .true.; dimer = .true.
     Case ('spnan'); model = 'Spin_Peierls'; nfl_req = 1; symm_c = .true.; dimer = .true.; nan_fields = .true.
+    Case ('spgarb'); model = 'Spin_Peierls'; nfl_req = 1; symm_c = .true.; dimer = .true.; nan_obs = .true.
     Case ('pv');   model = 'Hubbard_Plain_Vanilla'; nfl_req = 2; nsun = 1; symm_c = .true.
     Case ('pvneg'); model = 'Hubbard_Plain_Vanilla'; nfl_req = 2; nsun = 1; symm_c = .true.; h0 = -1.d0
     Case ('pvnr'); model = 'Hubbard_Plain_Vanilla'; nfl_req = 2; nsun = 1; symm_c = .false.; h0 = 1.d0
@@ -185,12 +190,32 @@ contains
     Call Setup_update_schemes(N_op, 'info')
     Call Walker_layout(walker, Ltrot, 5)
     Call Walker_alloc(walker)
+    znan = cmplx(ieee_value(1.d0, ieee_quiet_nan), ieee_value(1.d0, ieee_quiet_nan), kind(0.d0))
     If (nan_fields) then
        f_save = nsigma%f
-       nsigma%f = cmplx(ieee_value(1.d0, ieee_quiet_nan), ieee_value(1.d0, ieee_quiet_nan), kind(0.d0))
+       nsigma%f = znan
+    Endif
+    If (nan_obs) then                  ! unset accumulators (ham%Init_obs runs below, before the measurements)
+       Do io = 1, size(Obs_scal); Obs_scal(io)%Obs_vec = znan; Enddo
+       Do io = 1, size(Obs_eq); Obs_eq(io)%Obs_Latt = znan; Obs_eq(io)%Obs_Latt0 = znan; Enddo
+       If (allocated(Obs_tau)) then
+          Do io = 1, size(Obs_tau); Obs_tau(io)%Obs_Latt = znan; Obs_tau(io)%Obs_Latt0 = znan; Enddo
+       Endif
     Endif
     Call Setup_gpu(walker, 'info')     ! records the plans of ham%Obser / ham%ObserT and decides device or host
-    If (nan_fields) nsigma%f = f_save
+    If (nan_fields) then
+       nsigma%f = f_save
+       If (gpu_measure_eq_dev()) then
+          Write(error_unit,*) 'NaN fields in the probe: the plan must go to the host variant, it is on the device'
+          n_fail = n_fail + 1
+       Else
+          Write(*,*) 'gpu-obs ', trim(cs), ': plan on the host variant as expected (NaN in the probe)'
+       Endif
+       Call Finalize_gpu()
+       Call Walker_dealloc(walker)
+       Call Clear_Ham_state()
+       Return
+    Endif
     If (.not. gpu_active .or. .not. gpu_stab_on) then
        Write(error_unit,*) 'GPU path or device stabilisation inactive'
        n_fail = n_fail + 1
