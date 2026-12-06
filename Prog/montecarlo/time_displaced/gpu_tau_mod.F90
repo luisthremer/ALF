@@ -36,7 +36,7 @@
 !>
 !> @details
 !> Active when gpu_tau_on (device stabilisation, Ltau = 1, device tau observables, variant chosen; no Projector, no
-!> Langevin/HMC/global MALA, no weight reconstruction). Otherwise every operation hands over to the host variant (tau_m_mod),
+!> Langevin/HMC/global MALA; with Calc_Fl the tau observables reconstruct the other flavours on the device). Otherwise every operation hands over to the host variant (tau_m_mod),
 !> so the host paths of a GPU build (gpu_disable, host sweeps of MALA, device observables off) run the host code bit for bit.
 !>  * begin: G00 = GT0 = GTT = G_d, G0T = -(1 - G) on the device (device_memory_mod GT0_d, G0T_d, GTT_d, G00_d), fresh udvr;
 !>    TAU_M gets pointers to these arrays and hands them to the slot measure (its device variant recognises them).
@@ -63,7 +63,7 @@ Module gpu_tau_mod
 
   Use iso_fortran_env, only: output_unit, error_unit
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
-  Use Hamiltonian_main, only: Ndim, N_FL, N_FL_eff, Ltrot, Calc_Fl_map, Projector, reconstruction_needed
+  Use Hamiltonian_main, only: Ndim, N_FL, N_FL_eff, Ltrot, Calc_Fl_map, Projector
   Use QMC_runtime_var, only: get_Ltau
   Use MyMats, only: COMPARE
   Use UDV_State_mod, only: UDV_State
@@ -168,8 +168,8 @@ Contains
        reason = 'device stabilisation inactive'
     elseif (get_Ltau() /= 1) then
        reason = 'Ltau /= 1'
-    elseif (Projector .or. reconstruction_needed) then
-       reason = 'Projector or reconstruction'
+    elseif (Projector) then
+       reason = 'Projector'
     elseif (.not. gpu_measure_tau_dev()) then
        reason = 'device tau observables inactive'
     elseif (.not. Tau_step_on_device()) then

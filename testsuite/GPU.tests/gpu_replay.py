@@ -70,6 +70,9 @@ CASES = [
     ("tV-delayed-N4", dict(TV, **DLY), {}, "ok"),
     ("sp-submatrix-N4", dict(SP, **SUB), {}, "ok"),
     ("z2-standard", Z2, {}, "ok"),
+    # coverage ticket: Z2_Matter tau observables (parity, site signs, device tau pass) and Plain_Vanilla's second Calc_Fl form
+    ("z2-ltau1", dict(Z2, Ltau="1"), {}, "ok"),
+    ("pv-negU", dict(PV, ham_U="-4.d0", ham_chem="0.5d0"), {}, "ok"),
     ("proj-mz", PROJ, {}, "ok"),
     ("proj-su2-delayed-N4", dict(PROJ, Mz=".F.", **DLY), {}, "ok"),
     ("mz-gtau", GT, {}, "ok"),

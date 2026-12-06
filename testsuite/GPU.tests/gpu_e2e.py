@@ -100,13 +100,13 @@ CASES = [
     ("fault-stab-det", {}, {"ALF_GPU_DEBUG": "1", "ALF_GPU_CGR_LU": "2", "ALF_GPU_FAULT_STAB": "det"}, "abort"),
     # P2.6.1: non-diagonal (Kondo, tV), rank-2 and type-4 (Spin_Peierls) vertices on the device path, standard / delayed (rank-r
     # delayed path) / submatrix; the self-tests ALF_GPU_SELFTEST=2 (device wrap kernels against Operator_mod) on two of them
-    ("kondo-standard", KONDO, {"ALF_GPU_SELFTEST": "2"}, "okh"),
-    ("kondo-delayed-N4", dict(KONDO, Sequential_scheme='"delayed"', N_delay="4"), {}, "okh"),
-    ("kondo-submatrix-N4", dict(KONDO, Sequential_scheme='"submatrix"', N_delay="4"), {}, "okh"),
+    ("kondo-standard", KONDO, {"ALF_GPU_SELFTEST": "2"}, "ok"),
+    ("kondo-delayed-N4", dict(KONDO, Sequential_scheme='"delayed"', N_delay="4"), {}, "ok"),
+    ("kondo-submatrix-N4", dict(KONDO, Sequential_scheme='"submatrix"', N_delay="4"), {}, "ok"),
     # P2.6.2: Sequential_scheme = "auto" on the device path: Hubbard (diagonal vertices) -> submatrix, Kondo (non-diagonal) -> standard;
     # same configuration as the explicit scheme (AUTO_REF below)
     ("mz-auto-N4", {"Sequential_scheme": '"auto"', "N_delay": "4"}, {}, "ok"),
-    ("kondo-auto", dict(KONDO, Sequential_scheme='"auto"'), {}, "okh"),
+    ("kondo-auto", dict(KONDO, Sequential_scheme='"auto"'), {}, "ok"),
     # P2.11: auto on the device = vertex blocks (whole vertex update on the device, delayed rank-k update per block); blocks of
     # 8 sites (ALF_GPU_VXB_M) so that one slice needs several blocks and flushes
     ("kondo-vxb-m8", dict(KONDO, Sequential_scheme='"auto"'), {"ALF_GPU_DEBUG": "1", "ALF_GPU_VXB_M": "8"}, "okh"),
@@ -124,24 +124,26 @@ CASES = [
     ("tV-standard", TV, {}, "okh"),
     ("tV-delayed-N4", dict(TV, Sequential_scheme='"delayed"', N_delay="4"), {}, "okh"),
     ("tV-submatrix-N4", dict(TV, Sequential_scheme='"submatrix"', N_delay="4"), {}, "okh"),
-    ("sp-standard", SP, {"ALF_GPU_SELFTEST": "2"}, "okh"),
-    ("sp-delayed-N4", dict(SP, Sequential_scheme='"delayed"', N_delay="4"), {}, "okh"),
-    ("sp-submatrix-N4", dict(SP, Sequential_scheme='"submatrix"', N_delay="4"), {}, "okh"),
+    ("sp-standard", SP, {"ALF_GPU_SELFTEST": "2"}, "ok"),
+    ("sp-delayed-N4", dict(SP, Sequential_scheme='"delayed"', N_delay="4"), {}, "ok"),
+    ("sp-submatrix-N4", dict(SP, Sequential_scheme='"submatrix"', N_delay="4"), {}, "ok"),
     # G10: Spin_Peierls 12x12, standard: the rank-2 accept of the type-4 J vertices in Upgrade2's grouping (device / CPU ~1.1; the
     # Woodbury form G(:,P) W R gave ~30, the same chain)
     ("sp12-precision", dict(SP, L1="12", L2="12", NSweep="4"), {}, "prec"),
     # P2.6 Calc_Fl: Plain_Vanilla reconstructs flavour 1 from flavour 2 (weight, G, GT0/G0T); repulsive U at half filling and attractive
-    # U off half filling (the two Calc_Fl triggers of the model). Device updates and stabilisation, host Obser and TAU_M ("hostobs").
-    ("pv-half-standard", {"ham_name": PV}, {}, "hostobs"),
-    ("pv-half-delayed-N4", {"ham_name": PV, "Sequential_scheme": '"delayed"', "N_delay": "4"}, {}, "hostobs"),
-    ("pv-half-submatrix-N4", {"ham_name": PV, "Sequential_scheme": '"submatrix"', "N_delay": "4"}, {}, "hostobs"),
-    ("pv-negU-standard", {"ham_name": PV, "ham_U": "-4.d0", "ham_chem": "0.5d0"}, {}, "hostobs"),
+    # U off half filling (the two Calc_Fl triggers of the model). Device updates, stabilisation, reconstruction, Obser and tau pass
+    # (#38: reconstruction through Predefined_Obs_reconstruct / _reconstruct_tau).
+    ("pv-half-standard", {"ham_name": PV}, {}, "ok"),
+    ("pv-half-delayed-N4", {"ham_name": PV, "Sequential_scheme": '"delayed"', "N_delay": "4"}, {}, "ok"),
+    ("pv-half-submatrix-N4", {"ham_name": PV, "Sequential_scheme": '"submatrix"', "N_delay": "4"}, {}, "ok"),
+    ("pv-negU-standard", {"ham_name": PV, "ham_U": "-4.d0", "ham_chem": "0.5d0"}, {}, "ok"),
     ("pv-negU-delayed-N4", {"ham_name": PV, "ham_U": "-4.d0", "ham_chem": "0.5d0", "Sequential_scheme": '"delayed"',
-                            "N_delay": "4"}, {}, "hostobs"),
+                            "N_delay": "4"}, {}, "ok"),
     ("pv-negU-submatrix-N4", {"ham_name": PV, "ham_U": "-4.d0", "ham_chem": "0.5d0", "Sequential_scheme": '"submatrix"',
-                              "N_delay": "4"}, {}, "hostobs"),
-    # Calc_Fl with the projector (p26-projector): device CGRP + weight reconstruction of the phase, host Obser and Tau_p
-    ("pv-projector", {"ham_name": PV, "Projector": ".T."}, {}, "hostobs"),
+                              "N_delay": "4"}, {}, "ok"),
+    # Calc_Fl with the projector (p26-projector): device CGRP + weight reconstruction of the phase, reconstruction and Obser on
+    # the device (#38); the time-displaced pass is Tau_p on the host (tau pass OFF, reason: Projector)
+    ("pv-projector", {"ham_name": PV, "Projector": ".T."}, {}, "ok"),
     # projector (P2.6): Hubbard with trial wave functions, Theta = 2 (Thtrot = 20, Ltrot = 60); Ltau = 1 runs the host Tau_p
     # (udvr and G exported at the stabilisation point around Thtrot); Nwrap 25 > Thtrot + 1: Tau_p after the sweep (NST_IN = 0)
     ("proj-mz", PROJ, {"ALF_GPU_SELFTEST": "1"}, "ok"),
@@ -171,7 +173,7 @@ CASES = [
     ("mz-propose-s0", {"Propose_S0": ".T."}, {}, "ok"),
     ("mz-propose-s0-delayed-N4", {"Propose_S0": ".T.", "Sequential_scheme": '"delayed"', "N_delay": "4"}, {}, "ok"),
     ("mz-propose-s0-submatrix-N4", {"Propose_S0": ".T.", "Sequential_scheme": '"submatrix"', "N_delay": "4"}, {}, "ok"),
-    ("z2-propose-s0", dict(Z2, Propose_S0=".T."), {}, "okh"),
+    ("z2-propose-s0", dict(Z2, Propose_S0=".T."), {}, "ok"),
     # ALF_GPU_FAULT=nsig (stale device copy of the field) cannot be seen on the host backend: host and "device" array are the
     # same memory there, so it is not a case here (to be added for the vendor backends, step 2).
 ]
@@ -459,7 +461,7 @@ def main():
                     bad_case.append("info of the active run has no 'GPU observables (step 1e): DEVICE' line")
                 want = "GPU tau pass (step 1e): ACTIVE" if tau_on else "GPU tau pass (step 1e): OFF, reason: Ltau /= 1"
                 if proj_tau:
-                    want = "GPU tau pass (step 1e): OFF, reason: Projector or reconstruction"
+                    want = "GPU tau pass (step 1e): OFF, reason: Projector"
                 if want not in info:
                     bad_case.append("info of the active run has no '%s' line" % want)
                 if "local h0 T" in info and "ham_h0" not in edits:
@@ -471,7 +473,7 @@ def main():
                     bad_case.append("D->H count of on-demand G copies is not %s: %s" % (">0 (host Tau_p)" if proj_tau else "0", m.group(0) if m else "line missing"))
             if expect == "hostobs":
                 for want in ("GPU update path: ACTIVE", "GPU observables (step 1e): HOST",
-                             "GPU tau pass (step 1e): OFF, reason: Projector or reconstruction"):
+                             "GPU tau pass (step 1e): OFF, reason: Projector"):
                     if want not in info:
                         bad_case.append("info of the active run has no '%s' line" % want)
         if not os.path.exists(os.path.join(dirs["active"], "confout_0")) and not os.path.exists(os.path.join(dirs["active"], "data.h5")):
