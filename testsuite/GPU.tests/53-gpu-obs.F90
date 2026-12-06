@@ -1,6 +1,6 @@
 ! Test of the slot measure, device variant 'openmp_offload' (gpu_measure_mod) against the host variant 'host' (measure_mod),
 ! seam S3 (ticket luisthremer/ALF#28); registered only when the build has -DALF_GPU.
-! Usage: 53-gpu-obs eq <case> | control 1 | cover <model> | plan <rule>; one ctest per case (see CMakeLists.txt), every run
+! Usage: 53-gpu-obs eq <case> | control 1 | cover <model> [N_SUN N_FL] | plan <rule>; one ctest per case (see CMakeLists.txt), every run
 ! in its own directory.
 !
 ! Random G (and random GT0, G0T, G00, GTT, which are not Green functions: the observables are algebraic in them) go through
@@ -22,13 +22,17 @@
 !   tv     tV            Square 4x4          1    T     -       yes (N_SUN = 1)
 !   lrc    LRC           Square 4x4          1    T     -       yes
 !   sp     Spin_Peierls  Square 4x4          1    T     -       yes (dimer, equal time and tau)
+!   kondo4, kondo6, kondo8   as kondo with N_SUN = 4, 6, 8 (#44)
+!   sp4    Spin_Peierls  Square 4x4          1    T     -       yes (N_SUN = 4, #44)
+!   sp2f   Spin_Peierls  Square 4x4          2    T     -       yes (N_SUN = 2, N_FL = 2: the N_FL = 2 dimer formula, #44)
 !   pv     Plain_Vanilla Square 4x4          2    T     -       yes (U > 0 at half filling: particle-hole reconstruction)
 !   pvneg  Plain_Vanilla Square 4x4          2    T     -       yes (U < 0: reconstruction by complex conjugation)
 !   pvnr   Plain_Vanilla Square 4x4          2    F     -       yes (chem /= 0, U > 0: no reconstruction, one-pass SpinDen)
 !   pvf    Plain_Vanilla Square 4x4          2    F     -       yes (U > 0 at half filling, Symm F: reconstruction in place on G)
 !   z2     Z2_Matter     Square 4x4          1    T     -       yes (parity sum and correlation, Green with site signs)
 !
-!   cover <model>  coverage check: the model with its built-in defaults (empty namelists, as 36-Ham-smoke), Ltau = 1,
+!   cover <model> [N_SUN N_FL]  coverage check: the model with its built-in defaults (empty namelists, as 36-Ham-smoke;
+!               N_SUN and N_FL in VAR_Model_Generic if given), Ltau = 1,
 !               sequential updates; the equal-time and the time-displaced plan must both run on the device. One ctest per
 !               model of Prog/Hamiltonians.list, so a model that still measures a formula on the host fails here.
 !
@@ -68,7 +72,7 @@ Program Test_gpu_obs
   Implicit none
 
   Type (qmc_walker_t) :: walker
-  Character (len=64) :: mode, cname
+  Character (len=64) :: mode, cname, a3, a4
   Integer :: n_fail, ncontrol
   Real (Kind=Kind(0.d0)), parameter :: tol = 1.d-12
   Complex (Kind=Kind(0.d0)), Allocatable :: buf(:)
@@ -92,11 +96,13 @@ Program Test_gpu_obs
      Read(cname,*) ncontrol
      Call run_case('bil2', ncontrol)
   Case ('cover')
-     Call cover_model(trim(cname))
+     Call get_command_argument(3, a3)
+     Call get_command_argument(4, a4)
+     Call cover_model(trim(cname), trim(a3), trim(a4))
   Case ('plan')
      Call plan_rule(trim(cname))
   Case default
-     Write(error_unit,*) 'usage: 53-gpu-obs eq <case> | control 1 | cover <model> | plan <rule>'
+     Write(error_unit,*) 'usage: 53-gpu-obs eq <case> | control 1 | cover <model> [N_SUN N_FL] | plan <rule>'
      Call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
   End Select
   If (n_fail > 0) then
@@ -142,6 +148,10 @@ contains
     Case ('tv');   model = 'tV'; nfl_req = 1; nsun = 1; symm_c = .true.
     Case ('lrc');  model = 'LRC'; nfl_req = 1; symm_c = .true.
     Case ('sp');   model = 'Spin_Peierls'; nfl_req = 1; symm_c = .true.; dimer = .true.
+    Case ('kondo4', 'kondo6', 'kondo8')
+       model = 'Kondo'; lat = 'Bilayer_square'; nfl_req = 1; symm_c = .true.; dimer = .true.; Read(cs(6:6),*) nsun
+    Case ('sp4');  model = 'Spin_Peierls'; nfl_req = 1; nsun = 4; symm_c = .true.; dimer = .true.
+    Case ('sp2f'); model = 'Spin_Peierls'; nfl_req = 2; nsun = 2; symm_c = .true.; dimer = .true.
     Case ('pv');   model = 'Hubbard_Plain_Vanilla'; nfl_req = 2; nsun = 1; symm_c = .true.
     Case ('pvneg'); model = 'Hubbard_Plain_Vanilla'; nfl_req = 2; nsun = 1; symm_c = .true.; h0 = -1.d0
     Case ('pvnr'); model = 'Hubbard_Plain_Vanilla'; nfl_req = 2; nsun = 1; symm_c = .false.; h0 = 1.d0
@@ -285,12 +295,18 @@ contains
   end Subroutine run_case
 
   !> Coverage check of one model (see the header): built-in defaults, Ltau = 1; both plans must run on the device.
-  Subroutine cover_model(model)
-    Character (len=*), intent(in) :: model
+  Subroutine cover_model(model, nsun, nfl)
+    Character (len=*), intent(in) :: model, nsun, nfl
     Integer :: u, i, N_op
     Open(newunit=u, file='parameters', status='replace', action='write')
     Write(u,'(A)') '&VAR_lattice /'
-    Write(u,'(A)') '&VAR_Model_Generic /'
+    If (len(nsun) > 0) then                      ! a parameter set other than the defaults (#44)
+       Write(u,'(A)') '&VAR_Model_Generic'
+       Write(u,'(A)') ' N_SUN = '//nsun//', N_FL = '//nfl
+       Write(u,'(A)') '/'
+    else
+       Write(u,'(A)') '&VAR_Model_Generic /'
+    endif
     If (model == 'Spin_Peierls') then            ! the phonon parameters have no usable default (as 36-Ham-smoke)
        Write(u,'(A)') '&VAR_Spin_Peierls'
        Write(u,'(A)') ' Ham_Lambda=1.0, Ham_Omega0=1.0'
