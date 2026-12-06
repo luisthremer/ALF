@@ -146,6 +146,11 @@ inside a slot), algorithm research (new algorithm steps or slot boundaries).
 **Bitwise identical**:
 The same output files, bit for bit, from the same input and seeds; required of every change to the host path.
 
+**Reference result**:
+A result known independently of the code under test (exact diagonalisation, an analytic limit, a stored result of the
+host variant), which a test checks a run against.
+_Avoid_: golden file, expected output
+
 **Replay test**:
 A test in which a host run records its accept/reject decisions from a stored configuration and another backend
 replays them, so both follow the same Markov chain and must agree within the tolerance rule.
