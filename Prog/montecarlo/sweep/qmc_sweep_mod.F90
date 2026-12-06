@@ -43,10 +43,8 @@ Module qmc_sweep_mod
   !>
   !> @details
   !> The measurement calls (slot Measure_eq, Tau_m, Tau_p) are the points where a
-  !> GPU build needs the Green function on the host. With the device
-  !> stabilisation (gpu_stab_on) the UDV states and G stay on the device (the device
-  !> variant of the slot, householder_qr_device_mod): the sweeps fetch G (gpu_g_host) before each host
-  !> reader of walker%GR.
+  !> device variant may hold the Green function on the device: before each host reader of walker%GR the sweep
+  !> calls the synchronisation point Walker_sync_g of the slot walker_sync (the host variant does nothing).
   !--------------------------------------------------------------------
 
   Use qmc_walker_mod, only: qmc_walker_t
@@ -56,13 +54,8 @@ Module qmc_sweep_mod
   Use Tau_m_mod, only: Tau_m
   Use Tau_p_mod, only: Tau_p
   Use accelerate_mod, only: Measure_eq
-#ifdef ALF_GPU
-  Use gpu_stab_mod, only: gpu_stab_on, gpu_stab_export_r
-  Use gpu_update_mod, only: gpu_g_host
-  Use gpu_measure_mod, only: gpu_measure_eq_dev, gpu_measure_g_dev
+  Use slot_walker_sync_mod, only: Walker_sync_g, SYNC_G_MEASURE, SYNC_G_TAU_P_STAB, SYNC_G_TAU_P_END, SYNC_G_TAU_M
   Use device_memory_mod, only: G_d
-  Use gpu_tau_mod, only: gpu_tau_on
-#endif
   Use QMC_runtime_var, only: get_Propose_S0, get_Nt_sequential_start, get_Nt_sequential_end, &
        &                     get_N_Global_tau, get_Sequential_MALA, get_Delta_t_MALA_sequential, &
        &                     get_Max_Force_MALA_sequential, get_N_Global_tau_MALA, &
@@ -86,6 +79,7 @@ Module qmc_sweep_mod
       Type (qmc_walker_t), intent(inout) :: walker
       Integer :: NST, NTAU, NTAU1, NT1
       Real (Kind=Kind(0.d0)) :: Mc_step_weight
+      Logical :: on_dev
 
       ! Propagation from 1 to Ltrot
       ! Set the right storage to 1
@@ -111,20 +105,14 @@ Module qmc_sweep_mod
             !write(*,*) "GR before obser sum: ",sum(GR(:,:,1))
             !write(*,*) "Phase before obser : ",phase
             Mc_step_weight = 1.d0
-#ifdef ALF_GPU
-            If (gpu_measure_eq_dev()) then
-               ! device variant of the slot measure on G_d (H->D of the flavours whose device copy is stale)
-               Call gpu_measure_g_dev(walker%GR)
+            ! synchronisation point (slot walker_sync): G current where the measurement reads it
+            Call Walker_sync_g(walker, SYNC_G_MEASURE, on_dev)
+            ! slot measure (Symm, reconstruction, ham%Obser), the walker as a group of one
+            If (on_dev) then
                Call Measure_eq(G_d, Ndim, N_FL, 1, [walker%PHASE], Ntau1, Mc_step_weight)
             else
-            ! G is device-authoritative: D->H of the stale flavours before the host readers below
-            If (gpu_stab_on) Call gpu_g_host(walker%GR)
-#endif
-            ! slot measure (Symm, reconstruction, ham%Obser), the walker as a group of one
-            Call Measure_eq(walker%GR, Ndim, N_FL, 1, [walker%PHASE], Ntau1, Mc_step_weight)
-#ifdef ALF_GPU
+               Call Measure_eq(walker%GR, Ndim, N_FL, 1, [walker%PHASE], Ntau1, Mc_step_weight)
             Endif
-#endif
          ENDIF
       ENDDO
     end Subroutine Sweep_up
@@ -141,6 +129,7 @@ Module qmc_sweep_mod
       Type (qmc_walker_t), intent(inout) :: walker
       Integer :: NST, NTAU, NTAU1, NT, NT1
       Real (Kind=Kind(0.d0)) :: Mc_step_weight
+      Logical :: on_dev
 
       Call Stab_begin(walker, -1)
 
@@ -155,32 +144,21 @@ Module qmc_sweep_mod
             !write(*,*) "GR before obser sum: ",sum(GR(:,:,1))
             !write(*,*) "Phase before obser : ",phase
             Mc_step_weight = 1.d0
-#ifdef ALF_GPU
-            If (gpu_measure_eq_dev()) then
-               ! device variant of the slot measure on G_d (H->D of the flavours whose device copy is stale)
-               Call gpu_measure_g_dev(walker%GR)
+            ! synchronisation point (slot walker_sync): G current where the measurement reads it
+            Call Walker_sync_g(walker, SYNC_G_MEASURE, on_dev)
+            ! slot measure (Symm, reconstruction, ham%Obser), the walker as a group of one
+            If (on_dev) then
                Call Measure_eq(G_d, Ndim, N_FL, 1, [walker%PHASE], Ntau1, Mc_step_weight)
             else
-            ! G is device-authoritative: D->H of the stale flavours before the host readers below
-            If (gpu_stab_on) Call gpu_g_host(walker%GR)
-#endif
-            ! slot measure (Symm, reconstruction, ham%Obser), the walker as a group of one
-            Call Measure_eq(walker%GR, Ndim, N_FL, 1, [walker%PHASE], Ntau1, Mc_step_weight)
-#ifdef ALF_GPU
+               Call Measure_eq(walker%GR, Ndim, N_FL, 1, [walker%PHASE], Ntau1, Mc_step_weight)
             Endif
-#endif
          ENDIF
          IF ( walker%Stab_nt(NST) == NTAU1 .AND. NTAU1.NE.0 ) THEN
             NT1 = walker%Stab_nt(NST+1)
             Call Stabilise(walker, NST, -1)
-#ifdef ALF_GPU
-            ! projector: the host Tau_p below reads udvr and GR (udvst came over at the exchange)
-            If (gpu_stab_on .and. get_Ltau() == 1 .and. Projector .and. walker%Stab_nt(NST)<=THTROT+1 .and. THTROT+1<walker%Stab_nt(NST+1)) then
-               Call gpu_stab_export_r(walker%udvr)
-               Call gpu_g_host(walker%GR)
-            endif
-#endif
             IF( get_Ltau() == 1 .and. Projector .and. walker%Stab_nt(NST)<=THTROT+1 .and. THTROT+1<walker%Stab_nt(NST+1) ) then
+               ! synchronisation point: the host Tau_p reads udvr and GR (udvst came over at the exchange)
+               Call Walker_sync_g(walker, SYNC_G_TAU_P_STAB, on_dev)
                Call tau_p ( walker%udvl, walker%udvr, walker%udvst, walker%GR, walker%PHASE, walker%NSTM, walker%STAB_NT, NST,  get_LOBS_ST(), get_LOBS_EN() )
             endif
             NST = NST -1
@@ -191,16 +169,10 @@ Module qmc_sweep_mod
       NT1 = walker%Stab_nt(0)
       NT  = walker%Stab_nt(1)
       Call Stabilise(walker, 0, -1)
-#ifdef ALF_GPU
-      ! projector: the host Tau_p after the sweep reads GR (udvr was reset on the host)
-      If (gpu_stab_on .and. get_LTAU() == 1 .and. Projector .and. walker%Stab_nt(1) > THTROT+1) Call gpu_g_host(walker%GR)
-#endif
 
       IF ( get_Ltau() == 1 .and. .not. Projector ) then
-#ifdef ALF_GPU
-         ! host variant of time_displaced: TAU_M reads GR (and udvst, exported at the exchange) on the host
-         If (gpu_stab_on .and. .not. gpu_tau_on) Call gpu_g_host(walker%GR)
-#endif
+         ! synchronisation point: the host variant of time_displaced reads GR (and udvst, exported at the exchange)
+         Call Walker_sync_g(walker, SYNC_G_TAU_M, on_dev)
          Call TAU_M( walker%udvst, walker%GR, walker%PHASE, walker%NSTM, get_Nwrap(), walker%STAB_NT, get_LOBS_ST(), get_LOBS_EN() )
       endif
       ! When Nwrap > Thtrot+1, the smallest Stab_nt(1)=Nwrap already exceeds
@@ -211,6 +183,8 @@ Module qmc_sweep_mod
       ! udvst(1..Nstm) contains fresh left propagations from the backward
       ! sweep, so calling tau_p with NST_IN=0 is correct here.
       IF ( get_LTAU() == 1 .and. Projector .and. walker%Stab_nt(1) > THTROT+1 ) then
+         ! synchronisation point: the host Tau_p reads GR (udvr was reset on the host)
+         Call Walker_sync_g(walker, SYNC_G_TAU_P_END, on_dev)
          Call tau_p ( walker%udvl, walker%udvr, walker%udvst, walker%GR, walker%PHASE, walker%NSTM, walker%STAB_NT, 0, get_LOBS_ST(), get_LOBS_EN() )
       endif
     end Subroutine Sweep_down

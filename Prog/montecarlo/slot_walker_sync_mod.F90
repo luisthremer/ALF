@@ -41,7 +41,12 @@
 !> Walker_to_host(walker): before such a step, G, the UDV storage and the fields of the walker are made current on the
 !> host. Walker_to_device(walker): after it, the (possibly new) configuration is handed back to where the other steps
 !> keep it. The variant host does nothing (the host copies are the only ones); a device variant copies (every copy
-!> counted by the synchronisation points of device_memory_mod). Variants offer themselves with Walker_sync_add from
+!> counted by the synchronisation points of device_memory_mod).
+!> Walker_host_sweep(walker, on): sweeps whose steps act on the host G (sequential and global-tau MALA) switch the walker
+!> to the host (on) and back (off). Walker_sync_g(walker, point, on_dev): the named synchronisation points of the sweep
+!> before a host reader of G (SYNC_G_*); at SYNC_G_MEASURE on_dev = .true. says that G is current on the device and the
+!> measurement takes the device copy (G_d) instead. The host variant does nothing and returns on_dev = .false.
+!> Variants offer themselves with Walker_sync_add from
 !> Setup_accel (host: Walker_sync_declare_settings, here); Walker_sync_declare declares the acceleration key
 !> walker_sync, Walker_sync_pick fills the slot. The slot takes one walker; walker groups come with ticket #31.
 !> A slot call is one indirect call.
@@ -53,8 +58,14 @@ module slot_walker_sync_mod
   Implicit none
   private
   public :: walker_sync_if
-  public :: Walker_to_host, Walker_to_device, Walker_sync_add, Walker_sync_declare, Walker_sync_pick, &
-       &    Walker_sync_on_device, Walker_sync_declare_settings
+  public :: walker_host_sweep_if, walker_sync_g_if
+  public :: Walker_to_host, Walker_to_device, Walker_host_sweep, Walker_sync_g, Walker_sync_add, Walker_sync_declare, &
+       &    Walker_sync_pick, Walker_sync_on_device, Walker_sync_declare_settings
+  public :: SYNC_G_MEASURE, SYNC_G_TAU_P_STAB, SYNC_G_TAU_P_END, SYNC_G_TAU_M
+
+  !> Synchronisation points of the sweep (Walker_sync_g): equal-time measurement; projector Tau_p after a stabilisation
+  !> (reads udvr and G); projector Tau_p at the end of the downward sweep (reads G); Tau_m (reads G and udvst).
+  Integer, parameter :: SYNC_G_MEASURE = 1, SYNC_G_TAU_P_STAB = 2, SYNC_G_TAU_P_END = 3, SYNC_G_TAU_M = 4
 
   abstract interface
      !> One synchronisation point of the walker (see the module header).
@@ -62,15 +73,32 @@ module slot_walker_sync_mod
        import :: qmc_walker_t
        Type (qmc_walker_t), intent(inout) :: walker
      end subroutine walker_sync_if
+     !> Switch the walker to host sweeps (on) or back (see the module header).
+     subroutine walker_host_sweep_if(walker, on)
+       import :: qmc_walker_t
+       Type (qmc_walker_t), intent(inout) :: walker
+       Logical, intent(in) :: on
+     end subroutine walker_host_sweep_if
+     !> A synchronisation point of the sweep (see the module header).
+     subroutine walker_sync_g_if(walker, point, on_dev)
+       import :: qmc_walker_t
+       Type (qmc_walker_t), intent(inout) :: walker
+       Integer, intent(in) :: point
+       Logical, intent(out) :: on_dev
+     end subroutine walker_sync_g_if
   end interface
 
   !> The slot: the chosen variant (null until Walker_sync_pick).
   procedure(walker_sync_if), pointer, protected :: Walker_to_host => null()
   procedure(walker_sync_if), pointer, protected :: Walker_to_device => null()
+  procedure(walker_host_sweep_if), pointer, protected :: Walker_host_sweep => null()
+  procedure(walker_sync_g_if), pointer, protected :: Walker_sync_g => null()
 
   type :: proc_t
      procedure(walker_sync_if), pointer, nopass :: to_host => null()
      procedure(walker_sync_if), pointer, nopass :: to_device => null()
+     procedure(walker_host_sweep_if), pointer, nopass :: host_sweep => null()
+     procedure(walker_sync_g_if), pointer, nopass :: sync_g => null()
   end type proc_t
 
   type(accel_variants_t), save :: variants
@@ -80,7 +108,7 @@ contains
 
   !> @brief Offers the host variant (no copies).
   subroutine Walker_sync_declare_settings()
-    call Walker_sync_add('host', sync_none, sync_none, ACCEL_STABLE, .false.)
+    call Walker_sync_add('host', sync_none, sync_none, host_sweep_none, sync_g_none, ACCEL_STABLE, .false.)
   end subroutine Walker_sync_declare_settings
 
   !> The host variant: nothing to copy.
@@ -88,17 +116,35 @@ contains
     Type (qmc_walker_t), intent(inout) :: walker
   end subroutine sync_none
 
-  !> @brief Offers variant \p name with its \p to_host and \p to_device, status ACCEL_STABLE or ACCEL_EXPERIMENTAL,
-  !> \p on_device = .true. if it works on device-resident walker data.
-  subroutine Walker_sync_add(name, to_host, to_device, status, on_device)
+  !> The host variant: the walker is on the host already.
+  subroutine host_sweep_none(walker, on)
+    Type (qmc_walker_t), intent(inout) :: walker
+    Logical, intent(in) :: on
+  end subroutine host_sweep_none
+
+  !> The host variant: G is on the host, the measurement takes walker%GR.
+  subroutine sync_g_none(walker, point, on_dev)
+    Type (qmc_walker_t), intent(inout) :: walker
+    Integer, intent(in) :: point
+    Logical, intent(out) :: on_dev
+    on_dev = .false.
+  end subroutine sync_g_none
+
+  !> @brief Offers variant \p name with its \p to_host, \p to_device, \p host_sweep and \p sync_g, status ACCEL_STABLE or
+  !> ACCEL_EXPERIMENTAL, \p on_device = .true. if it works on device-resident walker data.
+  subroutine Walker_sync_add(name, to_host, to_device, host_sweep, sync_g, status, on_device)
     character(len=*), intent(in) :: name
     procedure(walker_sync_if) :: to_host, to_device
+    procedure(walker_host_sweep_if) :: host_sweep
+    procedure(walker_sync_g_if) :: sync_g
     integer, intent(in) :: status
     logical, intent(in) :: on_device
     integer :: i
     i = variants%add('walker_sync', name, status, on_device)
     procs(i)%to_host => to_host
     procs(i)%to_device => to_device
+    procs(i)%host_sweep => host_sweep
+    procs(i)%sync_g => sync_g
   end subroutine Walker_sync_add
 
   !> @brief Declares the slot and its offered variants to the acceleration settings (before Accel_check).
@@ -119,6 +165,8 @@ contains
     endif
     Walker_to_host => procs(i)%to_host
     Walker_to_device => procs(i)%to_device
+    Walker_host_sweep => procs(i)%host_sweep
+    Walker_sync_g => procs(i)%sync_g
   end subroutine Walker_sync_pick
 
   !> @brief .true. if the chosen variant works on device-resident walker data.

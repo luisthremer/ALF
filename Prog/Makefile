@@ -19,6 +19,8 @@ SRCS += stabilisation_mod.F90 householder_qr_mod.F90
 SRCS += time_displaced_mod.F90
 # slots langevin_forces and walker_sync (ticket #29)
 SRCS += slot_forces_mod.F90 slot_walker_sync_mod.F90
+# program variant device path (ALF_GPU): offers the device variants, sets up and releases the device state (ticket #30)
+SRCS += device_path_mod.F90
 
 # GPU code path (GPU=host or a vendor target in configure.sh sets ALF_GPU): the device mirror module is compiled only then.
 # gen_deps.py ignores a "use gpu_state_mod" of a file when no listed source provides it, so GPU=none is unaffected.

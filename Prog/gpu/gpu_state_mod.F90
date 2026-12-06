@@ -135,7 +135,7 @@ Module gpu_state_mod
        &                      reconstruction_needed, Group_Comm
   Use QMC_runtime_var, only: get_Langevin, get_HMC, get_Global_moves, get_Global_tau_moves, get_N_Global_tau, &
        &                     get_Propose_S0, get_Sequential_MALA, get_Global_MALA_moves, get_Global_tau_MALA_moves, &
-       &                     get_N_Global_tau_MALA, get_ham_name, get_Ltau
+       &                     get_N_Global_tau_MALA, get_ham_name, get_Ltau, get_N_walkers
   Use accel_config_mod, only: Accel_get_str, Accel_get_int, Accel_get_log, Accel_declare_flag, ACCEL_STABLE
   Use debug_config_mod, only: Debug_get
   Use Hop_mod, only: Hop_mod_mmthr, Hop_mod_mmthr_m1, Hop_mod_mmthl, Hop_mod_mmthlc, Hop_mod_mmthl_m1, Hop_mod_Symm, &
@@ -552,6 +552,14 @@ Contains
 
     info_file = file_info
     info_root = is_root(Group_Comm)
+#if defined(ALF_LA_HIP) || defined(ALF_LA_ONEMKL)
+    ! T12 B1: device state per walker (gpu_walker_store/load) is checked on GPU=host and nvidia only (moved from
+    ! QMC_runtime_var_mod, ticket #30)
+    if (get_N_walkers() > 1) then
+       write(error_unit,*) "Error: N_walkers > 1 is not supported (yet) in GPU=amd/intel builds: only GPU=host and nvidia are checked."
+       call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+    endif
+#endif
     call gpu_env_check()      ! backend line, fault values of the debug namelist (may stop the run)
     call system_clock(c0, crate)
     ok = gpu_supported(reason)

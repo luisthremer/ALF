@@ -412,11 +412,7 @@ Module QMC_runtime_var
                    write(error_unit,*) "Error: N_walkers > 1 is not supported (yet) in tempering builds."
                    CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
                 endif
-#if defined(ALF_GPU) && (defined(ALF_LA_HIP) || defined(ALF_LA_ONEMKL))
-                ! T12 B1: device state per walker (gpu_walker_store/load) is checked on GPU=host and nvidia only
-                write(error_unit,*) "Error: N_walkers > 1 is not supported (yet) in GPU=amd/intel builds: only GPU=host and nvidia are checked."
-                CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
-#endif
+                ! device builds: the backends that support walker groups are checked in gpu_state_setup
             endif
 
 

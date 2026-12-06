@@ -161,12 +161,7 @@
     public :: Alloc_Ham, ham_base, ham, LOG_T0_REJECTED, Validate_Ham_Variables
     public :: Ham_Trotter_slices, Ham_Trotter_warn
     public :: Setup_flavor_map, Clear_Ham_state, Set_Group_Comm, Set_model_for_testing
-#if defined(__PGI) || defined(ALF_GPU)
-    public :: Obs_scal, Obs_eq, Obs_tau
-#endif
-#ifdef ALF_GPU
-    public :: Obs_local   ! local observables (Predefined_Obs helpers)
-#endif
+    public :: Obs_scal, Obs_eq, Obs_tau, Obs_local   ! read by the device variant of the slot measure (Predefined_Obs helpers)
       
       ! Sentinel value for rejected global moves in log scale
       Real (Kind=Kind(0.d0)), parameter :: LOG_T0_REJECTED = -huge(1.d0)

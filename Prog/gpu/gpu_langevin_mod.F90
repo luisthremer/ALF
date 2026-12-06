@@ -47,12 +47,14 @@ Module gpu_langevin_mod
   Use accelerate_mod, only: Propagate_slice, Measure_eq
   Use gpu_stab_mod, only: gpu_stab_wrapur, gpu_stab_wrapul, gpu_stab_store_l, gpu_stab_reset_l, gpu_stab_reset_r, &
        &                  gpu_stab_reset_st, gpu_stab_cgr, gpu_stab_load_l, gpu_stab_get_st, gpu_stab_on, &
-       &                  gpu_temper_pre, gpu_temper_post
+       &                  gpu_temper_pre, gpu_temper_post, gpu_stab_export_r
+  Use gpu_tau_mod, only: gpu_host_sweep, gpu_tau_on
   Use gpu_update_mod, only: gpu_g_host
   Use gpu_measure_mod, only: gpu_measure_eq_dev, gpu_measure_g_dev
   Use Langevin_HMC_mod, only: Forces_pass_host, Forces_reset_host
   Use slot_forces_mod, only: Forces_add, Forces_on_device
-  Use slot_walker_sync_mod, only: Walker_sync_add, Walker_sync_on_device
+  Use slot_walker_sync_mod, only: Walker_sync_add, Walker_sync_on_device, SYNC_G_MEASURE, SYNC_G_TAU_P_STAB, &
+       &                          SYNC_G_TAU_P_END, SYNC_G_TAU_M
   Use qmc_walker_mod, only: qmc_walker_t
   Use accel_config_mod, only: ACCEL_STABLE
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
@@ -73,7 +75,8 @@ Contains
   Subroutine Lang_declare_settings()
     Implicit none
     Call Forces_add('openmp_offload', gpu_lang_forces, gpu_lang_reset, gpu_lang_now, ACCEL_STABLE, .true.)
-    Call Walker_sync_add('openmp_offload', gpu_walker_to_host, gpu_walker_to_device, ACCEL_STABLE, .true.)
+    Call Walker_sync_add('openmp_offload', gpu_walker_to_host, gpu_walker_to_device, gpu_walker_host_sweep, gpu_walker_sync_g, &
+         &               ACCEL_STABLE, .true.)
   end subroutine Lang_declare_settings
 
 !> Setup_gpu_stack, once the GPU path is known: a host variant cannot see device data, so it stops the run there.
@@ -102,6 +105,44 @@ Contains
     Type (qmc_walker_t), intent(inout) :: walker
     call gpu_temper_post(walker)
   end subroutine gpu_walker_to_device
+
+!> walker_sync, device variant: sequential / global-tau MALA sweeps run on the host G (gpu_host_sweep, gpu_tau_mod).
+  Subroutine gpu_walker_host_sweep(walker, on)
+    Implicit none
+    Type (qmc_walker_t), intent(inout) :: walker
+    Logical, intent(in) :: on
+    call gpu_host_sweep(walker, on)
+  end subroutine gpu_walker_host_sweep
+
+!> walker_sync, device variant: synchronisation points of the sweep before a host reader of G. Equal-time measurement:
+!> on the device (H->D of the stale flavours, on_dev = .true.) when the device measurement is active, else G to the host.
+!> Projector Tau_p: udvr (after a stabilisation) and G to the host. Tau_m: G to the host if the host variant of
+!> time_displaced runs while the stabilisation is on the device.
+  Subroutine gpu_walker_sync_g(walker, point, on_dev)
+    Implicit none
+    Type (qmc_walker_t), intent(inout) :: walker
+    Integer, intent(in) :: point
+    Logical, intent(out) :: on_dev
+    on_dev = .false.
+    select case (point)
+    case (SYNC_G_MEASURE)
+       if (gpu_measure_eq_dev()) then
+          call gpu_measure_g_dev(walker%GR)
+          on_dev = .true.
+       elseif (gpu_stab_on) then
+          call gpu_g_host(walker%GR)
+       endif
+    case (SYNC_G_TAU_P_STAB)
+       if (gpu_stab_on) then
+          call gpu_stab_export_r(walker%udvr)
+          call gpu_g_host(walker%GR)
+       endif
+    case (SYNC_G_TAU_P_END)
+       if (gpu_stab_on) call gpu_g_host(walker%GR)
+    case (SYNC_G_TAU_M)
+       if (gpu_stab_on .and. .not. gpu_tau_on) call gpu_g_host(walker%GR)
+    end select
+  end subroutine gpu_walker_sync_g
 
 !> langevin_forces, device variant: G and the storage are on the device iff the device stabilisation is on.
   Logical function gpu_lang_now()

@@ -340,9 +340,8 @@
           enddo
 
         End Subroutine Hop_mod_Symm
-#ifdef ALF_GPU
 !--------------------------------------------------------------------
-!> GPU mirror (P2.4 step 1b): read-only accessors used by gpu_state_mod. Not compiled without ALF_GPU.
+!> Device mirror (P2.4 step 1b): read-only accessors used by gpu_state_mod (no caller without a device path).
 !> Hop_mod_gpu_ncheck: number of hopping elements per flavour (size(Op_T,1)).
 !--------------------------------------------------------------------
         Integer function Hop_mod_gpu_ncheck()
@@ -431,5 +430,4 @@
              continue
           end select
         end subroutine Hop_mod_gpu_td_element
-#endif
       end Module Hop_mod

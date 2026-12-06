@@ -35,19 +35,17 @@
 !>
 !> @details
 !> One wrapper per guarded call, same order and arguments as before, so that main.F90 keeps every call and
-!> has no #if. Device_* are empty without ALF_GPU. In the final form they belong to the GPU adapter (ADR 0007).
+!> has no #if. Device_* call the program variant device_path_mod (nothing without a device path) and, for the host
+!> sweeps of MALA, the slot walker_sync.
 !> The tempering steps are in tempering_mod.
 !--------------------------------------------------------------------
 module qmc_hooks_mod
 
-#ifdef ALF_GPU
   Use QMC_runtime_var, only: get_sequential, get_Sequential_MALA, get_Global_tau_MALA_moves, get_N_Global_tau_MALA
-  Use qmc_setup_mod, only: Setup_gpu, Setup_gpu_stack
   Use qmc_init_mod, only: file_info
-  Use gpu_measure_mod, only: gpu_measure_flush
-  Use gpu_stab_mod, only: gpu_walker_store, gpu_walker_load
-  Use gpu_tau_mod, only: gpu_host_sweep
-#endif
+  Use device_path_mod, only: Device_path_setup => Device_setup, Device_setup_stack, Device_walker_store, &
+       &                     Device_walker_load, Device_path_obs_flush => Device_obs_flush
+  Use slot_walker_sync_mod, only: Walker_host_sweep
   Use qmc_walker_mod, only: qmc_walker_t
   Use device_memory_mod, only: Sync_sweep
 
@@ -61,19 +59,15 @@ contains
   Subroutine Device_setup(walkers, iw)
     Type (qmc_walker_t), intent(inout) :: walkers(:)
     Integer, intent(in) :: iw
-#ifdef ALF_GPU
-    If (iw == 1) Call Setup_gpu(walkers(iw), file_info)
-#endif
+    If (iw == 1) Call Device_path_setup(walkers(iw), file_info)
   end Subroutine Device_setup
 
   !> @brief UDV stacks and Green function of walker iw to the device stabilisation.
   Subroutine Device_upload(walkers, iw)
     Type (qmc_walker_t), intent(inout) :: walkers(:)
     Integer, intent(in) :: iw
-#ifdef ALF_GPU
-    Call Setup_gpu_stack(walkers(iw))
-    Call gpu_walker_store(iw, size(walkers))
-#endif
+    Call Device_setup_stack(walkers(iw))
+    Call Device_walker_store(iw, size(walkers))
   end Subroutine Device_upload
 
   !> @brief A sweep of walker iw begins (counted by the synchronisation points); makes walker iw's device state current.
@@ -81,35 +75,27 @@ contains
     Type (qmc_walker_t), intent(inout) :: walkers(:)
     Integer, intent(in) :: iw
     Call Sync_sweep()
-#ifdef ALF_GPU
-    Call gpu_walker_load(iw, size(walkers))
-#endif
+    Call Device_walker_load(iw, size(walkers))
   end Subroutine Device_load
 
   !> @brief Stores the current device state into walker iw's slot.
   Subroutine Device_store(walkers, iw)
     Type (qmc_walker_t), intent(inout) :: walkers(:)
     Integer, intent(in) :: iw
-#ifdef ALF_GPU
-    Call gpu_walker_store(iw, size(walkers))
-#endif
+    Call Device_walker_store(iw, size(walkers))
   end Subroutine Device_store
 
   !> @brief Sequential and global-tau MALA act inside the sweep on the host G: switch to host sweeps (on) and back.
   Subroutine Device_host_sweep(walker, on)
     Type (qmc_walker_t), intent(inout) :: walker
     Logical, intent(in) :: on
-#ifdef ALF_GPU
     If (get_sequential() .and. (get_Sequential_MALA() .or. get_Global_tau_MALA_moves() .or. get_N_Global_tau_MALA() > 0)) &
-         & Call gpu_host_sweep(walker, on)
-#endif
+         & Call Walker_host_sweep(walker, on)   ! slot walker_sync
   end Subroutine Device_host_sweep
 
   !> @brief Adds the device observable accumulators to the host Obs_* (before Pr_obs normalises them).
   Subroutine Device_obs_flush()
-#ifdef ALF_GPU
-    Call gpu_measure_flush()   ! named synchronisation point 'observables, end of bin'
-#endif
+    Call Device_path_obs_flush()   ! named synchronisation point 'observables, end of bin'
   end Subroutine Device_obs_flush
 
 end module qmc_hooks_mod
