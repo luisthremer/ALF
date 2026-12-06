@@ -349,7 +349,7 @@ Contains
     If (gpu_env_get('ALF_GPU_FAULT_TAU', v)) then
        ok = .false.
        Select case (trim(v))
-       Case ('perm', 'prop', 'prec', 'blocks'); ok = .true.
+       Case ('perm', 'prop', 'prec', 'blocks', 'bgsreject'); ok = .true.   ! bgsreject: gpu_tau_bgs test hook
        End Select
        If (.not. ok) then
           Call env_fail('GPU fault value invalid: ALF_GPU_FAULT_TAU='//trim(v))

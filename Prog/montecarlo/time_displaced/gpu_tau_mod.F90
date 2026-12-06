@@ -70,6 +70,8 @@ Module gpu_tau_mod
   Use tau_m_mod, only: Tau_m_begin_host, Tau_m_slice_host, Tau_m_stab_host, Tau_m_end_host
   Use time_displaced_mod, only: tau_check_t, Tau_step_add, Tau_step_on_device
   Use accel_config_mod, only: ACCEL_STABLE
+  Use debug_config_mod, only: Debug_is
+  Use omp_lib, only: omp_get_wtime
   Use linalg_mod, only: la_zgemm, la_ztrsm, la_zunmqr, la_zgetrf, la_zgetri, la_zqrpp, la_device_sync
 #if defined(STABLOG) || defined(STAB3)
   Use linalg_mod, only: la_zgeqp3
@@ -78,11 +80,11 @@ Module gpu_tau_mod
   Use device_memory_mod, only: Dev_map_tau, Dev_map_tau_work, Dev_unmap_tau, G_d, GT0_d, G0T_d, GTT_d, udv_U, udv_V, udv_D, &
        &                       udv_L, udw_U, udw_V, udw_D, udw_L, G00_d, t_H1, t_H2, t_V1i, t_U2h, t_old, t_GR, t_tau, t_D3, &
        &                       t_Dm1, t_Dm2, t_Rs, t_ipvt, t_ipiv, t_work, Sync_to_device, Sync_to_host, Sync_to_host_r, &
-       &                       Sync_to_device_i
+       &                       Sync_to_device_i, t_Q, t_W, t_bW, t_nrm, Dev_map_tau_bgs, Dev_unmap_tau_bgs
   Use gpu_state_mod, only: gpu_active, g_dev_ok, info_line, gpu_env_get, gpu_env_is, rel_diff, selftest_fail
   Use gpu_wrap_mod, only: gpu_mmthr, gpu_mmthl_m1, gpu_Vslice_R, gpu_Vslice_L
   Use gpu_update_mod, only: gpu_set_host_sweep, gpu_g_host, gpu_g_host_wrote
-  Use gpu_stab_mod, only: gpu_temper_pre, gpu_temper_post
+  Use gpu_stab_mod, only: gpu_temper_pre, gpu_temper_post, gpu_bgs_tau_setup, gpu_bgs_tau_qr
   Use gpu_stab_mod, only: gpu_stab_on, gpu_stab_tau_dev, gpu_stab_wrapur, gpu_stab_reset_r, dev_prec, k_ident, k_copy_c, k_ct, &
        &                  k_diagabs, k_divrows, say
 #if defined(STAB3)
@@ -103,8 +105,19 @@ Module gpu_tau_mod
 #if defined(STABLOG) || defined(STAB3)
   Real    (Kind=Kind(0.d0)), Allocatable, Save :: t_rw(:)                      ! RWORK of ZGEQP3
 #endif
-  Integer, Save :: fault = 0                                                   ! 1 perm, 2 prop, 3 prec, 4 blocks
+  Integer, Save :: fault = 0                                                   ! 1 perm, 2 prop, 3 prec, 4 blocks, 5 bgsreject
+  ! experimental gpu_tau_bgs: the 2N x 2N QR of CGR2_2 by pre-pivot + BCGS2 (gpu_bgs_tau_qr of gpu_stab_mod), Q applied by ZGEMM
+  Logical, Save :: tb_on = .false.
   Integer, Save :: n_pass = 0, n_cgr = 0
+  ! part timers of the tau pass (debug namelist gpu_uprof = "1" only; every mark synchronises the device): see tt_name
+  Integer, Parameter :: TT_NP = 12
+  Character (len=34), Parameter :: tt_name(TT_NP) = [ Character(len=34) :: 'begin (G00/GT0/GTT/G0T init)', &
+       & 'slice propagation (4 per flavour)', 'WRAPUR + decompose slot 2', 'CGR2_2 scales, U2^H, copy V1', &
+       & 'CGR2_2 ZGETRF+ZGETRI (N x N)', 'CGR2_2 build HLPB2, HLPB1', 'CGR2_2 QR (2N x 2N)', 'CGR2_2 |R_ii|, divrows, rhs', &
+       & 'CGR2_2 ZTRSM (2N x 2N)', 'CGR2_2 rowscale + apply Q', 'blocks, copies, precision checks', 'end (reset udvr, sync)' ]
+  Logical, Save :: tt_on = .false.
+  Real (Kind=Kind(0.d0)), Save :: tt_sum(TT_NP) = 0.d0, tt_t0 = 0.d0
+  Integer (Kind=8), Save :: tt_n(TT_NP) = 0
 
 Contains
 
@@ -157,9 +170,10 @@ Contains
   Subroutine gpu_tau_setup(walker)
     Implicit none
     Type (qmc_walker_t), intent(in) :: walker
-    Integer :: n, n2, lw, info
+    Integer :: n, n2, lw, info, nb
     Complex (Kind=Kind(0.d0)) :: wq(1)
-    Character (len=256) :: line, f
+    Character (len=400) :: line
+    Character (len=256) :: f
     Character (len=96) :: reason
 
     gpu_tau_on = .false.
@@ -208,9 +222,26 @@ Contains
        case ('prop');   fault = 2
        case ('prec');   fault = 3
        case ('blocks'); fault = 4
+       case ('bgsreject'); fault = 5                       ! test hook of gpu_tau_bgs: every BCGS2 Q rejected (forced fallback)
        end select
     endif
+    ! experimental gpu_tau_bgs (default off)
+    tb_on = gpu_bgs_tau_setup(nb, reason, fault == 5)
+    if (tb_on) then
+       allocate(t_Q(n2,n2), t_W(n2,n2), t_bW(n2,nb), t_nrm(n2))
+       call Dev_map_tau_bgs()
+       write(line,'(A,I0,A,F0.1,A)') 'GPU tau CGR2_2: gpu_tau_bgs (EXPERIMENTAL) ON: QR of the 2N x 2N matrix by pre-pivot + BCGS2 ' // &
+            & '(scaled CholeskyQR2 panels, nb = ', nb, ', Cholesky on the host), no det(Q), Q applied by ZGEMM; Householder ' // &
+            & 'fallback (la_zqrpp of the restored matrix) on Cholesky failure or ||Q^H Q - I||_max > 1e-12; extra device memory ', &
+            & (2.d0*16.d0*real(n2,kind(0.d0))**2 + 16.d0*real(n2,kind(0.d0))*nb + 8.d0*n2)/1048576.d0, ' MiB'
+       call info_line(trim(line))
+    elseif (len_trim(reason) > 0) then
+       call info_line('GPU tau CGR2_2: gpu_tau_bgs ignored ('//trim(reason)//')')
+    endif
+    if (fault == 5 .and. .not. tb_on) &
+         & call tau_off_fail('GPU tau pass: ALF_GPU_FAULT_TAU = bgsreject needs gpu_tau_bgs (it would act on nothing, refused)')
     n_pass = 0; n_cgr = 0
+    tt_on = Debug_is('gpu_uprof', '1'); tt_sum = 0.d0; tt_n = 0
     gpu_tau_on = .true.
     gpu_stab_tau_dev = .true.
     write(line,'(A,I0,A,I0,A,I0)') 'GPU tau pass (step 1e): ACTIVE (propagation, WRAPUR, CGR2_2, precision check and observables on the device), N = ', &
@@ -252,6 +283,12 @@ Contains
     if (.not. gpu_tau_on) return
     write(line,'(A,I0,A,I0)') 'GPU tau pass counters: passes ', n_pass, ', CGR2_2 calls ', n_cgr
     call info_line(trim(line))
+    if (tt_on) call tt_report()
+    if (tb_on) then
+       call Dev_unmap_tau_bgs()
+       deallocate(t_Q, t_W, t_bW, t_nrm)
+       tb_on = .false.
+    endif
     call Dev_unmap_tau()
     deallocate(t_H1, t_H2, t_V1i, t_U2h, t_old, t_GR, t_tau, t_D3, t_Dm1, t_Dm2, t_Rs, t_ipvt, t_ipiv, G00_d, t_work)
 #if defined(STABLOG) || defined(STAB3)
@@ -273,7 +310,9 @@ Contains
        call Tau_m_begin_host(GR, GT0, G0T, G00, GTT)
        return
     endif
+    call tt_start()
     call tau_begin(GR)
+    call tt_mark(1)
     call gpu_measure_g00_same(.false.)             ! G00 is new: the slot measure symmetrises it again
     GT0 => GT0_d
     G0T => G0T_d
@@ -291,7 +330,9 @@ Contains
        return
     endif
     if (.not. gtt) call tau_off_fail('GPU tau pass: GTT propagated by the forces (Langevin/HMC) is not a device case')
+    call tt_start()
     call tau_slice(nt1)
+    call tt_mark(2)
   end subroutine Tau_dev_slice
 
 !> @brief stab: WRAPUR into the device udvr (slot 2), then CGR2_2 and the four precision reductions per computed flavour.
@@ -306,7 +347,9 @@ Contains
        call Tau_m_stab_host(GR, udvst, nst, ntst, nt1, chk)
        return
     endif
+    call tt_start()
     call gpu_stab_wrapur(ntst, nt1)          ! WRAPUR(NTST, NT1, udvr) of TAU_M: device slot udvr, decompose, scale test
+    call tt_mark(3)
     do nfe = 1, t_nfe
        call tau_stab_cgr(nfe, nst, chk(:, Calc_Fl_map(nfe)))
     enddo
@@ -320,8 +363,10 @@ Contains
        call Tau_m_end_host()
        return
     endif
+    call tt_start()
     call tau_end()
     call la_device_sync()                          ! (CUDA) cuSOLVER info of the tau pass
+    call tt_mark(12)
     n_pass = n_pass + 1
   end subroutine Tau_dev_end
 
@@ -390,6 +435,7 @@ Contains
     call k_copy_c(n*n, GTT_d(1,1,nf), t_old(1,1,1))
     call k_copy_c(n*n, GT0_d(1,1,nf), t_old(1,1,2))
     call k_copy_c(n*n, G0T_d(1,1,nf), t_old(1,1,3))
+    call tt_mark(11)
     call dev_cgr22(nfe, nst, G00_d(1,1,nf), GT0_d(1,1,nf), GTT_d(1,1,nf), G0T_d(1,1,nf))
     n_cgr = n_cgr + 1
     ! the pairs (GR, G00), (HLP4, GTT), (HLP5, GT0), (HLP6, G0T) of the host variant
@@ -397,6 +443,7 @@ Contains
     call prec_pair(t_old(1,1,1), GTT_d(1,1,nf), chk(2))
     call prec_pair(t_old(1,1,2), GT0_d(1,1,nf), chk(3))
     call prec_pair(t_old(1,1,3), G0T_d(1,1,nf), chk(4))
+    call tt_mark(11)
   end subroutine tau_stab_cgr
 
 !> COMPARE(A, B) as a device reduction (dev_prec of gpu_stab_mod: one D->H of four numbers, 32 B): max and mean of |A - B|;
@@ -425,6 +472,40 @@ Contains
     call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
   end subroutine tau_fail
 
+!> part timers (tt_on): start, after the queued device work has finished
+  Subroutine tt_start()
+    Implicit none
+    if (.not. tt_on) return
+    call la_device_sync()
+    tt_t0 = omp_get_wtime()
+  end subroutine tt_start
+
+!> part timers (tt_on): the time since the last mark goes to part i (after the device has finished)
+  Subroutine tt_mark(i)
+    Implicit none
+    Integer, intent(in) :: i
+    Real (Kind=Kind(0.d0)) :: t
+    if (.not. tt_on) return
+    call la_device_sync()
+    t = omp_get_wtime()
+    tt_sum(i) = tt_sum(i) + (t - tt_t0)
+    tt_n(i) = tt_n(i) + 1
+    tt_t0 = t
+  end subroutine tt_mark
+
+!> part timers: totals to the info file
+  Subroutine tt_report()
+    Implicit none
+    Character (len=200) :: line
+    Integer :: i
+    do i = 1, TT_NP
+       if (tt_n(i) == 0) cycle
+       write(line,'(A,A34,A,F12.4,A,I0,A,F10.3)') 'GPU tau timer: ', tt_name(i), ' total s ', tt_sum(i), ' calls ', tt_n(i), &
+            & ' us/call ', 1.d6*tt_sum(i)/real(tt_n(i), kind(0.d0))
+       call info_line(line)
+    enddo
+  end subroutine tt_report
+
 !====================================================================
 !  CGR2_2 on the device
 !====================================================================
@@ -437,6 +518,9 @@ Contains
     Integer :: n, n2, br, info
     Real (Kind=Kind(0.d0)) :: d1, d2
     Integer :: kk
+#if !(defined(STABLOG) || defined(STAB3))
+    Logical :: bgs
+#endif
 
     n = t_N; n2 = t_N2
     ! the branch decision needs D1(1) and D2(1) (L1(1), L2(1)) on the host
@@ -457,10 +541,12 @@ Contains
     call k_ct(n, udw_U(1,1,2,nfe), n, t_U2h, n)
     ! V1INV = V1^-1: ZGETRF + ZGETRI as INV
     call k_copy_c(n*n, udv_V(1,1,nst,nfe), t_V1i)
+    call tt_mark(4)
     call la_zgetrf(n, n, t_V1i, n, t_ipiv, info)
     if (info < 0) call tau_fail('CGR2_2: zgetrf', info)
     call la_zgetri(n, t_V1i, n, t_ipiv, t_work, t_lw, info)
     if (info /= 0) call tau_fail('CGR2_2: zgetri', info)
+    call tt_mark(5)
 #if defined(STABLOG)
     ! scales smaller than 1 stay in D1m / D2m, larger ones move to the rows of V1INV / MYU2 (STABLOG branch of CGR2_2)
     call k_dm_log(n, udv_L(1,nst,nfe), t_Dm1, t_Rs(1,1))
@@ -479,6 +565,7 @@ Contains
     call k_build_H2(n, br, t_V1i, t_U2h, udv_D(1,nst,nfe), udv_U(1,1,nst,nfe), udw_D(1,2,nfe), udw_V(1,1,2,nfe), t_H2)
 #endif
     call k_ct(n2, t_H2, n2, t_H1, n2)                      ! HLPB1 = conjg(transpose(HLPB2))
+    call tt_mark(6)
 #if defined(STABLOG) || defined(STAB3)
     ! host ZGEQP3: D->H of HLPB1 (16 (2N)^2 B), H->D of the factors, tau and the permutation (unavoidable: no device QRCP)
     call Sync_to_host('CGR2_2 host QR', size(t_H1), t_H1)
@@ -489,22 +576,40 @@ Contains
     call Sync_to_device('CGR2_2 host QR', size(t_tau), t_tau)
     call Sync_to_device_i('CGR2_2 host QR', size(t_ipvt), t_ipvt)
 #else
-    ! column-norm pre-pivot + unpivoted QR
-    call la_zqrpp(n2, n2, t_H1, n2, t_ipvt, t_tau, t_work, t_lw, info)
-    if (info /= 0) call tau_fail('CGR2_2: la_zqrpp (-101: NaN or Inf in the matrix)', info)
+    ! experimental gpu_tau_bgs: pre-pivot + BCGS2, Q explicit in t_Q, t_H1 = R (t_H2 holds the copy of the input: it is rebuilt by
+    ! k_build_rhs below); .false.: t_H1 restored (or untouched), the Householder path below
+    bgs = .false.
+    if (tb_on) bgs = gpu_bgs_tau_qr(n2, t_H1, t_Q, t_H2, t_W, t_nrm, t_ipvt, t_bW)
+    if (.not. bgs) then
+       ! column-norm pre-pivot + unpivoted QR
+       call la_zqrpp(n2, n2, t_H1, n2, t_ipvt, t_tau, t_work, t_lw, info)
+       if (info /= 0) call tau_fail('CGR2_2: la_zqrpp (-101: NaN or Inf in the matrix)', info)
+    endif
 #endif
     if (fault == 1) then                                    ! negative control: wrong permutation (host and device copy)
        kk = t_ipvt(1); t_ipvt(1) = t_ipvt(2); t_ipvt(2) = kk
        call Sync_to_device_i('CGR2_2 host QR', 2, t_ipvt(1))
     endif
+    call tt_mark(7)
     call k_diagabs(n2, t_H1, n2, t_D3)                      ! separate off D = |R_ii|
     call k_divrows(n2, t_H1, n2, t_D3)
     ! solve_extended_System: rows of [[UCT,0],[0,VINV]] in the order of ZLAPMR(forward, IPVT), ZTRSM, scaling, ZUNMQR
     call k_build_rhs(n, br, t_ipvt, t_V1i, t_U2h, t_H2)
+    call tt_mark(8)
     call la_ztrsm('L', 'U', 'C', 'N', n2, n2, z1, t_H1, n2, t_H2, n2)
+    call tt_mark(9)
     call k_rowscale_inv(n2, t_H2, n2, t_D3)                 ! conj(1/D3(i)) * row i
+#if !(defined(STABLOG) || defined(STAB3))
+    if (bgs) then                                           ! gpu_tau_bgs: Q explicit, Q * X by ZGEMM into t_W
+       call la_zgemm('N', 'N', n2, n2, n2, z1, t_Q, n2, t_H2, n2, z0, t_W, n2)
+       call tt_mark(10)
+       call k_blocks(n, br, fault == 4, t_W, G00, GT0, GTT, G0T)
+       return
+    endif
+#endif
     call la_zunmqr('L', 'N', n2, n2, n2, t_H1, n2, t_tau, t_H2, n2, t_work, t_lw, info)
     if (info /= 0) call tau_fail('CGR2_2: zunmqr', info)
+    call tt_mark(10)
     call k_blocks(n, br, fault == 4, t_H2, G00, GT0, GTT, G0T)
   end subroutine dev_cgr22
 

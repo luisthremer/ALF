@@ -100,6 +100,8 @@ else()
         list(APPEND accel_env "gpu_stab_bgs=.true." "allow_experimental=.true.")
       elseif(item STREQUAL "ALF_GPU_STAB_BGS_CGR=1")
         list(APPEND accel_env "gpu_stab_bgs_cgr=.true." "allow_experimental=.true.")
+      elseif(item STREQUAL "ALF_GPU_TAU_BGS=1")
+        list(APPEND accel_env "gpu_tau_bgs=.true." "allow_experimental=.true.")
       elseif(item MATCHES "^ALF_GPU_STAB_BGS_NB=(.*)$")
         list(APPEND accel_env "gpu_stab_bgs_nb=${CMAKE_MATCH_1}" "allow_experimental=.true.")
       elseif(item STREQUAL "ALF_GPU_HOPD=1")
@@ -472,6 +474,19 @@ else()
   foreach(fault perm prop prec blocks)
     gpu_tau_test(gpu-tau-fault-${fault} "ALF_GPU_SELFTEST=4;ALF_GPU_FAULT_TAU=${fault}" "GPU self-test FAILED" selftest 5 mz)
   endforeach()
+  # experimental gpu_tau_bgs (QR of the 2N x 2N CGR2_2 matrix by BCGS2, Q applied by ZGEMM; default layout only): the self-test with
+  # the variant on (panel widths 4, 5 and the default: several panels, a short last one, one panel), the forced Householder fallback
+  # (bgsreject: every Q rejected, the la_zqrpp path on the restored matrix), the negative controls on the BCGS2 path
+  if(NOT "${FLAG_LIST}" MATCHES "-DSTABLOG|-DSTAB3")
+    gpu_tau_test(gpu-tau-selftest-mz-bgs "ALF_GPU_SELFTEST=4;ALF_GPU_TAU_BGS=1;ALF_GPU_STAB_BGS_NB=4" "GPU tau self-test PASSED" selftest 5 mz)
+    gpu_tau_test(gpu-tau-selftest-su2-bgs "ALF_GPU_SELFTEST=4;ALF_GPU_TAU_BGS=1;ALF_GPU_STAB_BGS_NB=5" "GPU tau self-test PASSED" selftest 5 su2)
+    gpu_tau_test(gpu-tau-selftest-nwrap7-bgs "ALF_GPU_SELFTEST=4;ALF_GPU_TAU_BGS=1" "GPU tau self-test PASSED" selftest 7 mz)
+    gpu_tau_test(gpu-tau-selftest-mz-allbgs "ALF_GPU_SELFTEST=4;ALF_GPU_TAU_BGS=1;ALF_GPU_STAB_BGS=1;ALF_GPU_STAB_BGS_CGR=1;ALF_GPU_STAB_BGS_NB=5" "GPU tau self-test PASSED" selftest 5 mz)
+    gpu_tau_test(gpu-tau-selftest-mz-bgs-reject "ALF_GPU_SELFTEST=4;ALF_GPU_TAU_BGS=1;ALF_GPU_STAB_BGS_NB=4;ALF_GPU_FAULT_TAU=bgsreject" "GPU tau self-test PASSED" selftest 5 mz)
+    foreach(fault perm prop prec blocks)
+      gpu_tau_test(gpu-tau-fault-${fault}-bgs "ALF_GPU_SELFTEST=4;ALF_GPU_FAULT_TAU=${fault};ALF_GPU_TAU_BGS=1;ALF_GPU_STAB_BGS_NB=4" "GPU self-test FAILED" selftest 5 mz)
+    endforeach()
+  endif()
 
   # S3, every GPU build: each kernel the backend installs in the kernel table against the generic body, same device data
   add_executable(56-kernel-table 56-kernel-table.F90)

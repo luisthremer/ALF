@@ -101,6 +101,7 @@ module device_memory_mod
   Public :: G00_d, t_H1, t_H2, t_V1i, t_U2h, t_old, t_GR, t_tau, t_D3, t_Dm1, t_Dm2, t_Rs  ! gpu_tau_mod
   Public :: t_ipvt, t_ipiv, t_work
   Public :: Dev_map_tau, Dev_map_tau_work, Dev_unmap_tau
+  Public :: t_Q, t_W, t_bW, t_nrm, Dev_map_tau_bgs, Dev_unmap_tau_bgs   ! gpu_tau_mod, CGR2_2 QR gpu_tau_bgs
   Public :: o_jc, ob_ti, ob_te, ob_tc, ob_tg, ob_vacc, ob_tx, ob_w, acc, acc0, tacc, tacc0   ! gpu_measure_mod
   Public :: Asy, Bsy, Tmp, Gw, Ts, ft_P, ft_X, ft_Y
   Public :: Dev_map_obs, Dev_unmap_obs, Dev_map_obs_tau, Dev_unmap_obs_tau, Dev_map_symm, Dev_unmap_symm
@@ -206,6 +207,9 @@ module device_memory_mod
   Complex (Kind=Kind(0.d0)), Allocatable :: t_tau(:), t_D3(:), t_Dm1(:), t_Dm2(:), t_work(:)
   Real    (Kind=Kind(0.d0)), Allocatable :: t_Rs(:,:)
   Integer, Allocatable :: t_ipvt(:), t_ipiv(:)
+  ! experimental CGR2_2 QR gpu_tau_bgs: explicit Q and work (2N x 2N), projection coefficients (2N x b), 2N column norms
+  Complex (Kind=Kind(0.d0)), Allocatable :: t_Q(:,:), t_W(:,:), t_bW(:,:)
+  Real    (Kind=Kind(0.d0)), Allocatable :: t_nrm(:)
 
   ! ================= gpu_measure_mod: observables, Fourier transform =================
   ! plan tables of Predefined_Obs_device: index tables (ob_ti), Wick terms (ob_te, ob_tc), targets of local helpers (ob_tg);
@@ -628,6 +632,16 @@ contains
   Subroutine Dev_map_tau_work()
     !$omp target enter data map(alloc: t_work)
   end Subroutine Dev_map_tau_work
+
+  !> @brief Work arrays of the experimental CGR2_2 QR gpu_tau_bgs (gpu_tau_mod), device allocation.
+  Subroutine Dev_map_tau_bgs()
+    !$omp target enter data map(alloc: t_Q, t_W, t_bW, t_nrm)
+  end Subroutine Dev_map_tau_bgs
+
+  !> @brief Releases the gpu_tau_bgs arrays.
+  Subroutine Dev_unmap_tau_bgs()
+    !$omp target exit data map(delete: t_Q, t_W, t_bW, t_nrm)
+  end Subroutine Dev_unmap_tau_bgs
 
   !> @brief Releases the tau pass arrays.
   Subroutine Dev_unmap_tau()

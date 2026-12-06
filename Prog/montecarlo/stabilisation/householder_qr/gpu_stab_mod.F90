@@ -142,6 +142,7 @@ Module gpu_stab_mod
   Public :: gpu_lu_phase_select, k_det_phase, gpu_stab_hook, gpu_stab_selftest
   Public :: k_det_qr, k_det_phase_u, k_set_one   ! det tracking (tests)
   Public :: gpu_stab_bgs_check                    ! experimental decompose gpu_stab_bgs (test 52-gpu-stab bgs)
+  Public :: gpu_bgs_tau_setup, gpu_bgs_tau_qr      ! experimental CGR2_2 QR gpu_tau_bgs (gpu_tau_mod)
   Public :: k_phase, k_cgr_phase, k_scale_cols, k_rowdiv, k_colinv, k_perm_rows, k_iperm_cols, k_triu, k_testscale   ! 56-kernel-table
 #if !defined(STABLOG)
   Public :: k_tpup
@@ -187,20 +188,22 @@ Module gpu_stab_mod
   ! the b x b Cholesky on the host; det(Q) by LU (option A of rd-night qr_bench.md).  Guard: a failed Cholesky, a non-finite
   ! column norm or ||Q^H Q - I||_max > BGS_ORTH_TOL restores the input and runs the Householder path (counted, info file).
   ! gpu_stab_bgs_cgr (independent flag): the same QR for the matrix T of the CGR, Q applied by ZGEMM instead of ZUNMQR.
-  ! Counters and maxima: index 1 decompose, 2 CGR.
-  Logical, Save :: bgs_on = .false., bgs_cgr_on = .false.
-  Integer (int64), Save :: bgs_calls(2) = 0, bgs_fb_chol(2) = 0, bgs_fb_orth(2) = 0, bgs_fb_nan(2) = 0
-  Real (Kind=Kind(0.d0)), Save :: bgs_orth_ok(2) = 0.d0, bgs_orth_bad(2) = 0.d0  ! largest accepted / rejected ||Q^H Q - I||_max
+  ! gpu_tau_bgs (gpu_tau_mod): the same QR (no det(Q)) for the 2N x 2N matrix of CGR2_2, own 2N-sized buffers (gpu_bgs_tau_qr).
+  ! Counters and maxima: index 1 decompose, 2 CGR, 3 CGR2_2 of the tau pass.
+  Logical, Save :: bgs_on = .false., bgs_cgr_on = .false., bgs_tau_on = .false.
+  Integer (int64), Save :: bgs_calls(3) = 0, bgs_fb_chol(3) = 0, bgs_fb_orth(3) = 0, bgs_fb_nan(3) = 0
+  Real (Kind=Kind(0.d0)), Save :: bgs_orth_ok(3) = 0.d0, bgs_orth_bad(3) = 0.d0  ! largest accepted / rejected ||Q^H Q - I||_max
   ! part timers of dev_bgs_qr (debug namelist gpu_uprof = "1" only; each mark synchronises the device): 1 pre-pivot (norms, sort,
   ! pivots, copies), 2 panel kernels and GEMMs/TRSM on the device, 3 host Cholesky with its transfers, 4 guard (Q^H Q, k_orth,
-  ! D->H), 5 LU of Q and its phase.  Second index: 1 decompose, 2 CGR.
+  ! D->H), 5 LU of Q and its phase.  Second index: 1 decompose, 2 CGR, 3 CGR2_2 (tau pass).
   Logical, Save :: bt_on = .false.
-  Real (Kind=Kind(0.d0)), Save :: bt_sum(5,2) = 0.d0, bt_t0 = 0.d0
-  Integer (int64), Save :: bt_n(2) = 0
+  Real (Kind=Kind(0.d0)), Save :: bt_sum(5,3) = 0.d0, bt_t0 = 0.d0
+  Integer (int64), Save :: bt_n(3) = 0
   Integer, Save :: bph_ncmp = 0                                   ! check mode, CGR: det(Q) by LU against the LU of T, compared
   Real (Kind=Kind(0.d0)), Save :: bph_maxdiff = 0.d0              ! check mode, CGR: max |det(Q) - sgn det(T)| (phases)
   Real (Kind=Kind(0.d0)), Parameter :: BGS_ORTH_TOL = 1.d-12
   Logical, Save :: bgs_force_reject = .false.             ! test hook (gpu_stab_bgs_check): the guard rejects every Q
+  Logical, Save :: bgs_tau_reject = .false.               ! test hook (ALF_GPU_FAULT_TAU = bgsreject): every CGR2_2 Q rejected
 
 Contains
 
@@ -228,7 +231,7 @@ Contains
     if (Debug_is('cgr_phase_check', '.true.')) cgr_mode = 2                  ! debug namelist: both, compared
     ph_ncmp = 0; ph_maxdiff = 0.d0
     s_N = Ndim; s_nfe = N_FL_eff; s_nstm = walker%NSTM
-    bgs_on = .false.; bgs_cgr_on = .false.
+    bgs_on = .false.; bgs_cgr_on = .false.; bgs_tau_on = .false.; bgs_tau_reject = .false.
 #if !(defined(STAB1) || defined(STAB2))
     bgs_on = Accel_get_log('gpu_stab_bgs')               ! declared by householder_qr_device_mod
     bgs_cgr_on = Accel_get_log('gpu_stab_bgs_cgr')
@@ -349,8 +352,15 @@ Contains
           call info_line(line)
        endif
     endif
-    if (bt_on .and. (bgs_on .or. bgs_cgr_on)) call bt_report()
-    if (bgs_on .or. bgs_cgr_on) then
+    if (bgs_tau_on) then
+       write(line,'(A,I0,A,I0,A,I0,A,I0,A,I0,A,ES9.2,A,ES9.2)') 'GPU tau CGR2_2 gpu_tau_bgs: calls ', bgs_calls(3), &
+            & ', Householder fallbacks ', bgs_fb_chol(3) + bgs_fb_orth(3) + bgs_fb_nan(3), ' (Cholesky ', bgs_fb_chol(3), &
+            & ', orthogonality ', bgs_fb_orth(3), ', non-finite ', bgs_fb_nan(3), '), max ||Q^H Q - I|| accepted ', &
+            & bgs_orth_ok(3), ', rejected ', bgs_orth_bad(3)
+       call info_line(line)
+    endif
+    if (bt_on .and. (bgs_on .or. bgs_cgr_on .or. bgs_tau_on)) call bt_report()
+    if (bgs_on .or. bgs_cgr_on .or. bgs_tau_on) then
        call Dev_unmap_bgs()
        deallocate(bg_G, bg_T, bg_T2, bg_W, bg_s)
     endif
@@ -780,27 +790,99 @@ Contains
     Implicit none
     Integer, intent(in) :: k, n
     Complex (Kind=Kind(0.d0)), intent(inout) :: U(n,n), Q(n,n), Bk(n,n), W(n,n)
+    dev_bgs_qr = bgs_qr_core(k, n, U, Q, Bk, W, st_nrm, st_ipvt, bg_W, .true., 'decompose bgs')
+  end function dev_bgs_qr
+
+!--------------------------------------------------------------------
+!> @brief
+!> Experimental CGR2_2 QR gpu_tau_bgs (gpu_tau_mod): the QR of dev_bgs_qr for an n x n matrix with its own buffers (n = 2N), no
+!> det(Q) (CGR2_2 uses no determinant: Q enters only as a product, and the |R_ii| split is independent of the phases of R_ii).
+!> .true.: Q explicit, U = R (upper triangle, real positive diagonal), ipvt the pivots (host and device).  .false.: U restored
+!> (or untouched for a non-finite norm), the caller runs its Householder path.  Counters index 3.  Arrays (device, distinct):
+!> U, Q, Bk (copy of the input), W (Q^H Q) n x n; nrm(n), ipvt(n); Wp(n, nb) with nb = the panel width of gpu_bgs_tau_setup.
+!--------------------------------------------------------------------
+  Logical Function gpu_bgs_tau_qr(n, U, Q, Bk, W, nrm, ipvt, Wp)
+    Implicit none
+    Integer, intent(in) :: n
+    Complex (Kind=Kind(0.d0)), intent(inout) :: U(n,n), Q(n,n), Bk(n,n), W(n,n), Wp(n,*)
+    Real (Kind=Kind(0.d0)), intent(inout) :: nrm(n)
+    Integer, intent(inout) :: ipvt(n)
+    gpu_bgs_tau_qr = bgs_qr_core(3, n, U, Q, Bk, W, nrm, ipvt, Wp, .false., 'tau bgs')
+  end function gpu_bgs_tau_qr
+
+!--------------------------------------------------------------------
+!> @brief
+!> gpu_tau_bgs: decides once whether the CGR2_2 QR of the tau pass uses BCGS2 (acceleration flag gpu_tau_bgs; default
+!> stabilisation build only, no projector), allocates the b x b panel buffers if gpu_stab_bgs / gpu_stab_bgs_cgr did not, returns
+!> the panel width nb (= size of bg_G) and writes nothing (gpu_tau_mod writes the info line).  Call after gpu_stab_setup.
+!> @param[out] nb panel width (0 when off)
+!> @param[out] why reason when off and the flag was set ('' otherwise)
+!> @param[in] reject test hook: the guard rejects every Q (forced Householder fallback)
+!--------------------------------------------------------------------
+  Logical Function gpu_bgs_tau_setup(nb, why, reject)
+    Implicit none
+    Integer, intent(out) :: nb
+    Character (len=*), intent(out) :: why
+    Logical, intent(in) :: reject
+    Integer :: lw, n
+    gpu_bgs_tau_setup = .false.; nb = 0; why = ''
+    bgs_tau_on = .false.
+#if !(defined(STAB1) || defined(STAB2))
+    if (.not. Accel_get_log('gpu_tau_bgs')) return
+#if defined(STABLOG) || defined(STAB3)
+    why = 'STABLOG and STAB3 builds keep the host ZGEQP3 in CGR2_2'
+    return
+#endif
+    if (s_proj) then
+       why = 'projector'
+       return
+    endif
+    n = s_N
+    if (.not. (bgs_on .or. bgs_cgr_on)) then
+       lw = min(Accel_get_int('gpu_stab_bgs_nb'), n)
+       allocate(bg_G(lw,lw), bg_T(lw,lw), bg_T2(lw,lw), bg_W(n,lw), bg_s(lw))
+       call Dev_map_bgs()
+    endif
+    nb = size(bg_G,1)
+    bgs_tau_on = .true.
+    bgs_tau_reject = reject
+    gpu_bgs_tau_setup = .true.
+#else
+    why = 'STAB1 / STAB2 build'
+#endif
+  end function gpu_bgs_tau_setup
+
+!> The QR of dev_bgs_qr (decompose, CGR) and gpu_bgs_tau_qr (CGR2_2): pre-pivot, BCGS2 panels, guard, optionally det(Q) by LU.
+!> nrm, ipvt, Wp: the buffers of the order n; want_det: det(Q)/|det Q| by LU into st_c(4); tag: prefix of the transfer names.
+  Logical Function bgs_qr_core(k, n, U, Q, Bk, W, nrm, ipvt, Wp, want_det, tag)
+    Implicit none
+    Integer, intent(in) :: k, n
+    Complex (Kind=Kind(0.d0)), intent(inout) :: U(n,n), Q(n,n), Bk(n,n), W(n,n), Wp(n,*)
+    Real (Kind=Kind(0.d0)), intent(inout) :: nrm(n)
+    Integer, intent(inout) :: ipvt(n)
+    Logical, intent(in) :: want_det
+    Character (len=*), intent(in) :: tag
     Integer :: j, p, c0, m, nb, pass, info
     Logical :: ok
-    dev_bgs_qr = .false.
+    bgs_qr_core = .false.
     bgs_calls(k) = bgs_calls(k) + 1
     call bt_start(k)
     nb = size(bg_G,1)
     ! pre-pivot as la_zqrpp: column norms on the device, the stable descending order on the host, columns permuted into Q
-    call k_colnorm(n, U, n, st_nrm)
+    call k_colnorm(n, U, n, nrm)
     ! D->H: n column norms for the host sort (gpu_stab_bgs)
-    call Sync_to_host_r('decompose bgs, column norms', n, st_nrm(1))
+    call Sync_to_host_r(tag//', column norms', n, nrm(1))
     do j = 1, n
-       if (la_not_finite(st_nrm(j))) then                 ! U untouched: the Householder path reports the NaN or Inf
+       if (la_not_finite(nrm(j))) then                    ! U untouched: the Householder path reports the NaN or Inf
           bgs_fb_nan(k) = bgs_fb_nan(k) + 1
           return
        endif
     enddo
-    call la_qrpp_order(n, st_nrm, st_ipvt)
+    call la_qrpp_order(n, nrm, ipvt)
     ! H->D: the n pivots (valid on host and device)
-    call Sync_to_device_i('decompose bgs, pivot order', n, st_ipvt(1))
+    call Sync_to_device_i(tag//', pivot order', n, ipvt(1))
     call k_copy_c(n*n, U, Bk)                             ! input kept for the fallback
-    call k_perm_cols(n, U, n, st_ipvt, Q, n)             ! Q(:,j) = U(:,ipvt(j))
+    call k_perm_cols(n, U, n, ipvt, Q, n)                ! Q(:,j) = U(:,ipvt(j))
     call k_zero_c(n*n, U)                                 ! R accumulates here
     call bt_mark(k, 1)
     ok = .true.
@@ -810,15 +892,15 @@ Contains
        call k_ident(m, bg_T, nb)
        do pass = 1, 2
           if (c0 > 0) then                                ! P: project against the finished columns Q(:,1:c0)
-             call la_zgemm('C', 'N', c0, m, n, z1, Q, n, Q(1,c0+1), n, z0, bg_W, n)
-             call la_zgemm('N', 'N', n, m, c0, -z1, Q, n, bg_W, n, z1, Q(1,c0+1), n)
-             call la_zgemm('N', 'N', c0, m, m, z1, bg_W, n, bg_T, nb, z1, U(1,c0+1), n)
+             call la_zgemm('C', 'N', c0, m, n, z1, Q, n, Q(1,c0+1), n, z0, Wp, n)
+             call la_zgemm('N', 'N', n, m, c0, -z1, Q, n, Wp, n, z1, Q(1,c0+1), n)
+             call la_zgemm('N', 'N', c0, m, m, z1, Wp, n, bg_T, nb, z1, U(1,c0+1), n)
           endif
           ! C: scaled CholeskyQR of the panel
           call k_colscale_pow2(n, m, Q(1,c0+1), n, bg_s)
           call la_zgemm('C', 'N', m, m, n, z1, Q(1,c0+1), n, Q(1,c0+1), n, z0, bg_G, nb)
           call bt_mark(k, 2)
-          ok = bgs_chol_host(m, nb)
+          ok = bgs_chol_host(m, nb, tag)
           call bt_mark(k, 3)
           if (.not. ok) exit
           call la_ztrsm('R', 'U', 'N', 'N', n, m, z1, bg_G, nb, Q(1,c0+1), n)
@@ -839,8 +921,9 @@ Contains
     call la_zgemm('C', 'N', n, n, n, z1, Q, n, Q, n, z0, W, n)
     call k_orth(n, W, n, st_r)
     ! D->H: largest deviation and non-finite count (16 B, gpu_stab_bgs)
-    call Sync_to_host_r('decompose bgs, orthogonality', 2, st_r(8))
-    if (st_r(9) > 0.5d0 .or. la_not_finite(st_r(8)) .or. .not. (st_r(8) <= BGS_ORTH_TOL) .or. bgs_force_reject) then
+    call Sync_to_host_r(tag//', orthogonality', 2, st_r(8))
+    if (st_r(9) > 0.5d0 .or. la_not_finite(st_r(8)) .or. .not. (st_r(8) <= BGS_ORTH_TOL) .or. bgs_force_reject .or. &
+         & (k == 3 .and. bgs_tau_reject)) then
        bgs_fb_orth(k) = bgs_fb_orth(k) + 1
        if (la_not_finite(st_r(8)) .or. st_r(9) > 0.5d0) then
           bgs_orth_bad(k) = huge(1.d0)
@@ -852,6 +935,10 @@ Contains
     endif
     bgs_orth_ok(k) = max(bgs_orth_ok(k), st_r(8))
     call bt_mark(k, 4)
+    if (.not. want_det) then                              ! CGR2_2: no determinant
+       bgs_qr_core = .true.
+       return
+    endif
     ! det(Q)/|det Q| by LU (option A): st_c(4), the normalised phase of k_det_phase (no raw product)
     call k_copy_c(n*n, Q, W)
     call la_zgetrf(n, n, W, n, st_ipiv, info)
@@ -862,8 +949,8 @@ Contains
     endif
     call k_det_phase(n, W, n, st_ipiv, st_c)
     call bt_mark(k, 5)
-    dev_bgs_qr = .true.
-  end function dev_bgs_qr
+    bgs_qr_core = .true.
+  end function bgs_qr_core
 
   !> part timers of dev_bgs_qr (bt_on): start of a call of kind k (1 decompose, 2 CGR)
   Subroutine bt_start(k)
@@ -892,10 +979,10 @@ Contains
     Implicit none
     Character (len=24), Parameter :: pn(5) = [ Character(len=24) :: 'pre-pivot', 'panels (device)', 'host Cholesky+transfers', &
          & 'guard Q^H Q', 'LU of Q + phase' ]
-    Character (len=10), Parameter :: kn(2) = [ Character(len=10) :: 'decompose', 'CGR' ]
+    Character (len=10), Parameter :: kn(3) = [ Character(len=10) :: 'decompose', 'CGR', 'tau CGR2_2' ]
     Character (len=200) :: line
     Integer :: i, k
-    do k = 1, 2
+    do k = 1, 3
        if (bt_n(k) == 0) cycle
        do i = 1, 5
           write(line,'(A,A10,A,A24,A,F12.4,A,I0,A,F10.3)') 'GPU bgs timer: ', kn(k), ' ', pn(i), ' total s ', bt_sum(i,k), &
@@ -908,14 +995,15 @@ Contains
   !> gpu_stab_bgs: Cholesky G = Rc^H Rc of the m x m Gram matrix bg_G (leading dimension ld) on the host (LAPACK ZPOTRF of a
   !> host copy).  On return bg_G holds Rc in its upper triangle and zeros below (so that it can enter a full GEMM).  .false.:
   !> ZPOTRF failed or the factor is not finite.  Transfers: m ld x 16 B each way.
-  Logical Function bgs_chol_host(m, ld)
+  Logical Function bgs_chol_host(m, ld, tag)
     Implicit none
     Integer, intent(in) :: m, ld
+    Character (len=*), intent(in) :: tag
     Complex (Kind=Kind(0.d0)) :: h(m,m)
     Integer :: i, j, info
     call la_device_sync()                                 ! the Gram ZGEMM has finished before the copy
     ! D->H: the Gram matrix of the panel (host Cholesky)
-    call Sync_to_host('decompose bgs, Gram matrix', ld*m, bg_G(1,1))
+    call Sync_to_host(tag//', Gram matrix', ld*m, bg_G(1,1))
     h = bg_G(1:m,1:m)
     call la_zpotrf('U', m, h, m, info)
     bgs_chol_host = (info == 0)
@@ -932,7 +1020,7 @@ Contains
     if (.not. bgs_chol_host) return
     bg_G(1:m,1:m) = h
     ! H->D: the Cholesky factor of the panel
-    call Sync_to_device('decompose bgs, Cholesky factor', ld*m, bg_G(1,1))
+    call Sync_to_device(tag//', Cholesky factor', ld*m, bg_G(1,1))
   end function bgs_chol_host
 
   ! gpu_stab_bgs: nrm(j) = ||U(:,j)||_2, two passes (max, then the scaled sum: no over- or underflow); one thread per column
