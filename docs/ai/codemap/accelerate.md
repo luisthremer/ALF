@@ -1,0 +1,91 @@
+# ALF code map: accelerate layer, slots, device path (state after ticket #30, 2026-12-06)
+
+Scope: how the algorithm reaches the hardware. Design: `GLOSSARY.md`, ADRs 0001 (slots), 0002 (backends by technology),
+0003 (linalg below accelerate), 0004 (settings), 0007 (preprocessor switch classes), 0009 (correctness rule). Each folder has a
+README with one line per file; this file gives the picture and the rules. There is no `Prog/gpu` folder any more:
+the device variants sit next to the code they replace.
+
+Not final: ticket #31 (walker groups: the slots then take a walker group, not one walker) and ticket #35 (device kernels
+that still sit in `Prog/` move into `Libraries/accelerate/backends/`) are open. Sections marked (#31) or (#35) must be
+updated by those tickets.
+
+## 1. The pieces
+
+```
+Prog/ (the algorithm, written once)          Libraries/accelerate/
+  calls a slot (one indirect call)  ------>    slots/   interface + variant list of each slot
+  offers its variants (<Slot>_add)             accelerate_mod   Accel_init, Accel_declare_slots, Accel_dispatch
+  device variants: gpu_*_mod,                  device_memory_mod   every device array, Dev_map_*, Sync_to_*
+   *_device_mod  (ALF_GPU builds)              config/  acceleration file, debug namelist, start-up checks
+                                               backends/<technology>/   vendor code, la_* device variants
+```
+
+Start-up order (`QMC_init` -> `Setup_accel`, `Prog/init/qmc_setup_mod.F90`): the modules that hold variants call their
+`*_declare_settings`/`*_add` routines; `Accel_init` installs the backend (`Backend_install`: device variants of the
+`la_*` routines in the device table of `linalg_mod`, backend settings); `Accel_check` checks the acceleration file;
+`Accel_dispatch` fills every slot with the chosen variant (default: the device variant of the build, else host).
+
+## 2. Slots (one row per slot; acceleration file key in the first column)
+
+| Slot | Module | Host variant | Device variant (GPU builds) |
+|---|---|---|---|
+| `propagate_slice` | `Libraries/accelerate/slots/slot_propagate_mod.F90` | `Hop_mod` (`propagation/`) | `openmp_offload`: `propagation/gpu_wrap_mod.F90` |
+| `measure` | `.../slots/slot_measure_mod.F90` | `observables/measure_mod.F90` | `observables/gpu_measure_mod.F90` (evaluates the model's plan of `Predefined_Obs` helper calls) |
+| `local_update` (key `Sequential_scheme`) | `.../slots/slot_local_update_mod.F90` | `standard`: `update/local/upgrade_mod.F90`; `delayed`, `submatrix`, `auto`: `update/local/lowrank_update_mod.F90`; in a GPU build these are named `standard_host`, ... | `update/local/gpu_update_mod.F90`, `gpu_lowrank_mod.F90`, `gpu_vxblock_mod.F90` (vertex blocks, optional op `Local_pass`) |
+| `stab_scheme` | `montecarlo/stabilisation/stabilisation_mod.F90` (Prog types) | `householder_qr/householder_qr_mod.F90` | `householder_qr/householder_qr_device_mod.F90`, `gpu_stab_mod.F90` |
+| `time_displaced` | `montecarlo/time_displaced/time_displaced_mod.F90` (Prog types) | `tau_m_mod.F90` | `time_displaced/gpu_tau_mod.F90` |
+| `langevin_forces` | `montecarlo/update/continuous/slot_forces_mod.F90` | `Langevin_HMC_mod.F90` | `update/continuous/gpu_langevin_mod.F90` |
+| `walker_sync` | `montecarlo/slot_walker_sync_mod.F90` | no copies (same module) | `gpu_langevin_mod.F90` |
+
+Paths without a prefix are under `Prog/`. Ops of `walker_sync`: `Walker_to_host`, `Walker_to_device`, the host sweep
+points (`host_sweep`) and the points of the sweep before a host reader of G (`sync_g`, points `SYNC_G_*`). Slots whose
+arguments are Prog types live in `Prog/`, the others in `Libraries/accelerate/slots/`. `cgr_phase` is a setting of the
+stabilisation, not a slot. How to add a slot or variant: `docs/ai/readability/notes/slots.md`; for a trial variant
+`docs/ai/EXPERIMENT_PROTOCOL.md`.
+
+## 3. The program variant for ALF_GPU: `Prog/montecarlo/device_path_mod.F90`
+
+The one module of `Prog/` that tests `ALF_GPU` for the algorithm's benefit (ADR 0007; the other device modules are
+whole-file device code). It offers the device variants of the slots, sets up and releases the device state
+(`Device_declare_*`, `Device_setup`, `Device_setup_stack`, `Device_finalize`), moves walkers in and out
+(`Device_walker_store`, `Device_walker_load`) and flushes the device observables (`Device_obs_flush`). Without a device path it does nothing. `qmc_hooks_mod.F90` keeps the one-line wrappers `main.F90`
+calls (`Device_setup`, `_upload`, `_load`, `_store`, `_host_sweep`, `_obs_flush`; `Tempering_*`). `gpu_state_mod.F90` is the device mirror of the model and walker data (declared and mapped
+by `device_memory_mod`). CI: `check_vendor_names.py` lists the modules allowed to test `ALF_GPU` (`DEVICE_MODULES`).
+
+## 4. Device memory and synchronisation
+
+`Libraries/accelerate/device_memory_mod.F90` owns every device array (`Dev_map_<group>` / `Dev_unmap_<group>`); every copy
+is `Sync_to_device` / `Sync_to_host` with a name that says why; bytes per sweep and point are printed in the info file.
+Never `target update` or `target enter/exit data` in `Prog/` (KNOWN_ISSUES G14). Notes: `docs/ai/readability/notes/device-memory.md`.
+
+## 5. Backends (`Libraries/accelerate/backends/<technology>/`)
+
+| Folder | `configure.sh` | Content |
+|---|---|---|
+| `host/` | `GPU=none`, `GPU=host` | installs nothing; CPU vertex-block kernel (`alf_vxb_host.cpp`), MKL helper (`fakeintel.c`) |
+| `shared/` | all | vertex kernel body `alf_vxb_body.h` and its Fortran interface `alf_vxb_mod.F90` |
+| `cuda/` | `GPU=nvidia` | cuBLAS/cuSOLVER `la_*` (`linalg_cuda_mod.F90`), vertex kernel |
+| `hip/` | `GPU=amd` | hipBLAS/hipSOLVER `la_*`, HIP kernels and QR (compile and unit tests only in CI) |
+| `sycl_onemkl/` | `GPU=intel` | oneMKL `la_*`, SYCL blocks (`alfsb_mod.F90`), vertex kernel |
+
+Each has `accel_backend_<technology>_mod.F90` (module `accel_backend_mod`, `Backend_install`); a build compiles one.
+Vendor names appear only here (CI `check_vendor_names.py`; the ALLOW list of known leftovers in `Prog/` and the rest of
+`Libraries/accelerate` may only shrink, owner ticket #35). Technology folders are named after the technology, never
+after a vendor or machine (ADR 0002).
+
+## 6. Settings and debug switches
+
+`Libraries/accelerate/config/`: acceleration file (`Accel_file` in `&VAR_QMC`, `accel_config_mod.F90`), debug namelist
+(`Debug_file`, `debug_config_mod.F90`, debug build only), the only reader of environment variables. Machine files
+`Scripts_and_Parameters_files/Accel_<machine>`. Debug-only modules in `Prog/debug/`: `replay_mod.F90` (record/replay of
+accept/reject decisions, the device replay gate S2), `Trace_updates_mod.F90`, `gpu_uprof_mod.F90`. Notes: `settings.md`,
+`debug.md`, `replay.md` in `docs/ai/readability/notes/`.
+
+## 7. Checks that guard this layer (all in `testsuite/Build.tests/`, run in CI job `report_use_only` unless noted)
+
+`check_library_layers.py` (direction, vendor files only in backends), `check_accel_settings.py` (declared setting is read),
+`check_env_reads.py`, `check_device_memory.py`, `check_gpu_model_free.py` (no model name in GPU code), `check_vendor_names.py`
+(no vendor name, technology switch or `ALF_GPU` outside the allowed places; shrink-only ALLOW). ctest-only: `main-calls-only`,
+`platform-blocks`, `variant-blocks`. `strict_s1.py`: CI job `strict_s1`, the strict-flag bitwise comparison with the parent
+commit (ADR 0009); on a merge commit it can print `DIFF info` when slot additions add lines to the info file, which is not a
+change of numbers. Device gates (S2 replay on SuperMUC, A30, MI210 compile): `docs/ai/readability/DEVICE_GATE_REPLAY.md`.

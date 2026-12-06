@@ -13,6 +13,7 @@ need to read the whole code base.
 | What the current phase is, what the owner wants | [`docs/ai/phase2/OWNER_BRIEF.md`](docs/ai/phase2/OWNER_BRIEF.md), [`docs/ai/phase2/ROADMAP.md`](docs/ai/phase2/ROADMAP.md) |
 | Which module does what, call graph, where data lives | [`docs/ai/CODEMAP.md`](docs/ai/CODEMAP.md) |
 | How to branch, commit and merge | [`docs/ai/BRANCHING.md`](docs/ai/BRANCHING.md) |
+| Slots, device variants, backends, device memory (the accelerate layer) | [`docs/ai/codemap/accelerate.md`](docs/ai/codemap/accelerate.md) |
 | Build commands, tests, CI jobs | [`docs/ai/codemap/build.md`](docs/ai/codemap/build.md) |
 | Tools that help you navigate the code | [`docs/ai/TOOLS.md`](docs/ai/TOOLS.md) |
 | Known bugs and their status | [`KNOWN_ISSUES.md`](KNOWN_ISSUES.md) — read before working on stabilisation, CGR or large N |
@@ -91,6 +92,9 @@ need to read the whole code base.
 | Acceleration settings (how a run is computed: update scheme, `N_delay`, later every variant choice) | `Libraries/accelerate/config/accel_config_mod.F90`, file named by `Accel_file` in `&VAR_QMC` | Declare next to the variant's code (`Accel_declare_*`, called from `Setup_accel`), read with `Accel_get_*`; never a new `&VAR_QMC` key or environment variable for a speed setting. CI: `check_accel_settings.py`; tests `testsuite/Accel.tests/`. Machine files `Scripts_and_Parameters_files/Accel_<machine>`. |
 | Debug switches (fault injection, self-tests, traces, profiling, replay) | `Libraries/accelerate/config/debug_config_mod.F90`, file named by `Debug_file` in `&VAR_QMC`, debug build only (`configure.sh ... DEBUG`) | Add the name to its tables and to `Scripts_and_Parameters_files/Debug_default`; read with `Debug_get/Debug_is`; never an environment variable. A debug build says so in red; any other build stops on a `Debug_file`. Tests that need it are skipped in other builds; CI job `debug_build`. |
 | Model state (`Ndim`, `N_FL`, `Op_V`, `Op_T`, `WF_*`, …) | `Prog/model/Hamiltonian_main_mod.F90` | `PUBLIC, PROTECTED`: only Hamiltonian submodules write it. Tests use `Set_model_for_testing` + `Setup_flavor_map`. |
+| Program variant for `ALF_GPU` (device set-up, device variants offered, walkers in and out of the device) | `Prog/montecarlo/device_path_mod.F90` | The one program-variant module for the device path (ADR 0007); the other device modules (`gpu_*_mod`, `*_device_mod`) are whole-file device code. `ALF_GPU` is tested nowhere else in `Prog/` (CI `check_vendor_names.py`, list `DEVICE_MODULES`); `main.F90` reaches it through `qmc_hooks_mod.F90`. There is no `Prog/gpu` folder: a device variant sits next to the host code of its slot (see each README). |
+| Synchronisation of host and device around a host-only step | slot `walker_sync`, `Prog/montecarlo/slot_walker_sync_mod.F90` | Ops `Walker_to_host`/`Walker_to_device`, the host sweep (`host_sweep`) and the points before a host reader of G (`sync_g`, `SYNC_G_*`); host variant = no copies. A new host-only step calls these ops, never a copy of its own. |
+| Vendor code (CUDA, HIP, SYCL, oneMKL kernels, vendor libraries) | `Libraries/accelerate/backends/<technology>/` | Vendor, machine or library names, technology/compiler `#if` and `use` of a vendor module only there. CI `testsuite/Build.tests/check_vendor_names.py`: the ALLOW list of known leftovers in `Prog/` (to be moved by #35) may only shrink, never grow; if you move code out, lower the count. GPU code names no model (`check_gpu_model_free.py`). |
 | A new slot variant (trying a speed-up) | In the module of the code it wraps, status `ACCEL_EXPERIMENTAL` | Follow [`docs/ai/EXPERIMENT_PROTOCOL.md`](docs/ai/EXPERIMENT_PROTOCOL.md): declaration, test against the host (S3, S4, replay S2), measurement, machine file, failed attempt into `docs/ai/OPTIMIZATION.md`. |
 | A model | `Prog/Hamiltonians/Hamiltonian_<Name>_smod.F90` + `Prog/Hamiltonians.list` | Copy `Hamiltonian_##NAME##_smod.F90`. See [`codemap/model.md`](docs/ai/codemap/model.md) §2. |
 | MPI communication | `Libraries/parallel/comm_mod.F90` (shared memory: `mpi_shared_mem_mod_v2.F90`) | Use `is_root`, `comm_rank/size`, `comm_reduce_*`, `comm_bcast`, `comm_send/recv`, `mpi_enabled`; add an overload there if a type is missing. No `#if` on MPI, no `use mpi`, no `MPI_` call in `Prog/` (ctest `platform-blocks`; the tempering exchange step in `Global_mod` is the exception until #11). |
@@ -132,5 +136,10 @@ need to read the whole code base.
 source configure.sh GNU noMPI NO-INTERACTIVE && make -j8 all
 mkdir -p testsuite/tests && cd testsuite/tests && cmake .. && make -j8 && ctest -j6
 ```
-Repeat with `MPI` (and `Tempering`/`PP` when MPI code changed). Run the three convention checks of
+Repeat with `MPI` (and `Tempering`/`PP` when MPI code changed). A change in the device path also runs `GPU=host` (with
+`OMP_NUM_THREADS=1`; steps in `docs/ai/codemap/build.md` §2 and `docs/ai/readability/DEVICE_GATE_REPLAY.md`).
+The structure checks are scripts in `testsuite/Build.tests/`; run them from the repo root (CI steps of job `report_use_only`): `check_library_layers.py`, `check_accel_settings.py`, `check_env_reads.py`, `check_device_memory.py`,
+`check_gpu_model_free.py`, `check_vendor_names.py` ; `main_calls_only.py`, `platform_blocks.py`, `variant_blocks.py` are ctest tests.
+CI job `strict_s1` compares with the parent commit under strict flags; it prints `DIFF info` on a merge commit when the info
+file gained lines (slot additions), which is not a change of numbers. Run the three convention checks of
 `.github/workflows/tests.yml` (job `report_use_only`, `report_save_state`) locally or wait for CI.
