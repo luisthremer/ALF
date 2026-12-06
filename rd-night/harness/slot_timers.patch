@@ -1,0 +1,323 @@
+diff --color -ruN a/Prog/debug/gpu_uprof_mod.F90 b/Prog/debug/gpu_uprof_mod.F90
+--- a/Prog/debug/gpu_uprof_mod.F90	2026-12-06 15:25:37
++++ b/Prog/debug/gpu_uprof_mod.F90	2026-12-06 16:32:39
+@@ -29,7 +29,7 @@
+   Use gpu_state_mod, only: gpu_env_is, info_line
+   Implicit none
+   Private
+-  Public :: up_on, up_tic, up_toc, up_sync_toc, up_report
++  Public :: up_on, up_tic, up_toc, up_sync_toc, up_report, st_tic, st_toc
+   Integer, Parameter, Public :: UP_HOP = 1, UP_SEQ = 2, UP_VX_HOST = 3, UP_VX_WMATS = 4, UP_VX_GATHER = 5, &
+        & UP_VX_VERT = 6, UP_VX_BLKEND = 7, UP_VX_GEMM = 8, UP_VX_SCATTER = 9, UP_VX_RES = 10, UP_SB_BEGIN = 11, &
+        & UP_SB_END = 12, UP_SB_FLUSH = 13, UP_SB_GPP = 14, UP_NT = 14
+@@ -37,6 +37,15 @@
+        & 'vxb host proposals', 'vxb k_wmats', 'vxb k_gather', 'vxb k_vertices', 'vxb k_blkend', 'vxb flush GEMMs', &
+        & 'vxb k_scatter', 'vxb results D->H', 'sub blk_begin (gather)', 'sub blk_end (submit)', 'sub slice-end flush', &
+        & '(unused)' ]
++  ! rd-night: exclusive slot timers of the sweep (st_tic/st_toc nest: a child pauses its parent; device synced at st_toc).
++  Integer, Parameter, Public :: ST_SWEEP = 1, ST_BEGIN = 2, ST_WRAP = 3, ST_PROP = 4, ST_DEC = 5, ST_EXCH = 6, ST_CGR = 7, ST_STAB = 8, &
++       & ST_SYNCG = 9, ST_MEAS = 10, ST_TAUM = 11, ST_TAUP = 12, ST_NT = 12
++  Character (len=34), Parameter :: st_name(ST_NT) = [ Character(len=34) :: 'sweep total (Sweep_up/down)', 'stab_begin', &
++       & 'wrap+update (Wrap_slice, excl.)', 'stab B-propagation (excl. decompose)', 'stab decompose', 'stab exchange', 'stab CGR', &
++       & 'stabilise other (guard, phase)', 'walker_sync_g', 'measure (excl. sync)', 'tau_m pass (all inside)', 'tau_p pass (all inside)' ]
++  Real (Kind=Kind(0.d0)), Save :: st_t0(ST_NT) = 0.d0, st_sum(ST_NT) = 0.d0
++  Integer (Kind=8), Save :: st_n(ST_NT) = 0
++  Integer, Save :: st_stack(32) = 0, st_depth = 0, st_hold = 0
+   Integer, Save :: state = -1
+   Real (Kind=Kind(0.d0)), Save :: t0(UP_NT) = 0.d0, tsum(UP_NT) = 0.d0
+   Integer (Kind=8), Save :: ncall(UP_NT) = 0
+@@ -79,12 +88,49 @@
+     call up_toc(i)
+   end subroutine up_sync_toc
+ 
++!> @brief start exclusive slot timer i (pauses the enclosing one)
++  Subroutine st_tic(i)
++    Implicit none
++    Integer, intent(in) :: i
++    Real (Kind=Kind(0.d0)) :: t
++    if (state < 0) then
++       if (.not. up_on()) return
++    endif
++    if (state /= 1) return
++    if (st_hold /= 0) return
++    t = omp_get_wtime()
++    if (st_depth > 0) st_sum(st_stack(st_depth)) = st_sum(st_stack(st_depth)) + (t - st_t0(st_stack(st_depth)))
++    st_depth = st_depth + 1; st_stack(st_depth) = i; st_t0(i) = t; st_n(i) = st_n(i) + 1
++    if (i == ST_TAUM .or. i == ST_TAUP) st_hold = i
++  end subroutine st_tic
++
++!> @brief end exclusive slot timer i (device synchronised first), resumes the enclosing one
++  Subroutine st_toc(i)
++    Implicit none
++    Integer, intent(in) :: i
++    Real (Kind=Kind(0.d0)) :: t
++    if (state /= 1) return
++    if (st_hold /= 0 .and. st_hold /= i) return
++    if (st_hold == i) st_hold = 0
++    call la_device_sync()
++    t = omp_get_wtime()
++    st_sum(i) = st_sum(i) + (t - st_t0(i))
++    st_depth = st_depth - 1
++    if (st_depth > 0) st_t0(st_stack(st_depth)) = t
++  end subroutine st_toc
++
+ !> @brief totals per phase to the info file
+   Subroutine up_report()
+     Implicit none
+     Integer :: i
+     Character (len=160) :: line
+     if (state /= 1) return
++    do i = 1, ST_NT
++       if (st_n(i) == 0) cycle
++       write(line,'(A,A34,A,F12.4,A,I0,A,F10.3)') 'GPU slot timer: ', st_name(i), ' total s ', st_sum(i), ' calls ', st_n(i), &
++            & ' us/call ', 1.d6*st_sum(i)/real(st_n(i),kind(0.d0))
++       call info_line(line)
++    enddo
+     do i = 1, UP_NT
+        if (ncall(i) == 0) cycle
+        write(line,'(A,A24,A,F12.4,A,I0,A,F10.3)') 'GPU update timer: ', up_name(i), ' total s ', tsum(i), ' calls ', ncall(i), &
+diff --color -ruN a/Prog/montecarlo/stabilisation/householder_qr/gpu_stab_mod.F90 b/Prog/montecarlo/stabilisation/householder_qr/gpu_stab_mod.F90
+--- a/Prog/montecarlo/stabilisation/householder_qr/gpu_stab_mod.F90	2026-12-06 15:25:37
++++ b/Prog/montecarlo/stabilisation/householder_qr/gpu_stab_mod.F90	2026-12-06 16:32:51
+@@ -98,6 +98,7 @@
+        &                       kn_lu_rhs
+ 
+   Use iso_fortran_env, only: output_unit, error_unit, int64
++  Use gpu_uprof_mod, only: st_tic, st_toc, ST_PROP, ST_DEC, ST_EXCH, ST_CGR
+   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
+   Use Hamiltonian_main, only: Ndim, N_FL, N_FL_eff, Calc_Fl_map, Nsigma, Op_V, Projector, WF_L, WF_R
+   Use QDRP_mod, only: Pivot_phase
+@@ -497,6 +498,7 @@
+     Integer, intent(in) :: nst, nfe
+     Logical, intent(in) :: fwd
+     Class (UDV_State), intent(inout) :: ust
++    call st_tic(ST_EXCH)
+     if (fwd) then
+        call copy_st_to_w(nst, nfe, 1)
+        call copy_w_to_st(2, nfe, nst)
+@@ -524,6 +526,7 @@
+ #endif
+        endif
+     endif
++    call st_toc(ST_EXCH)
+   end subroutine gpu_stab_exchange
+ 
+ !====================================================================
+@@ -534,11 +537,13 @@
+     Implicit none
+     Integer, intent(in) :: ntau, ntau1
+     Integer :: nfe, nf
++    call st_tic(ST_PROP)
+     do nfe = 1, s_nfe
+        nf = Calc_Fl_map(nfe)
+        call gpu_wrapur_slices(udw_U(1,1,2,nfe), s_N, s_nc(nfe), nf, ntau, ntau1)
+        call decompose_slot('R', 2, nfe)
+     enddo
++    call st_toc(ST_PROP)
+   end subroutine gpu_stab_wrapur
+ 
+ !> @brief WRAPUL(ntau1, ntau, udvl) for all flavours: slices ntau1..ntau+1 (descending) on U of udvl, decompose, scale test.
+@@ -546,19 +551,22 @@
+     Implicit none
+     Integer, intent(in) :: ntau1, ntau
+     Integer :: nfe, nf
++    call st_tic(ST_PROP)
+     do nfe = 1, s_nfe
+        nf = Calc_Fl_map(nfe)
+        call gpu_wrapul_slices(udw_U(1,1,1,nfe), s_N, s_nc(nfe), nf, ntau, ntau1)
+        call decompose_slot('L', 1, nfe)
+     enddo
++    call st_toc(ST_PROP)
+   end subroutine gpu_stab_wrapul
+ 
+   Subroutine decompose_slot(side, slot, nfe)
+     Implicit none
+     Character (len=1), intent(in) :: side
+     Integer, intent(in) :: slot, nfe
++    call st_tic(ST_DEC)
+     if (s_proj) then
+-       call dev_decompose_p(side, s_nc(nfe), udw_U(1,1,slot,nfe)); return
++       call dev_decompose_p(side, s_nc(nfe), udw_U(1,1,slot,nfe)); call st_toc(ST_DEC); return
+     endif
+ #if defined(STABLOG)
+     call dev_decompose(side, udw_U(1,1,slot,nfe), udw_V(1,1,slot,nfe), udw_L(1,slot,nfe))
+@@ -568,6 +576,7 @@
+ #endif
+     ! det(U) of the new U (k_phase), kept with the slot: U is rebuilt from the reflectors here, so its det is known exactly
+     call k_copy_c(1, st_c(6), udw_det(slot,nfe)); w_det_ok(slot,nfe) = .true.
++    call st_toc(ST_DEC)
+   end subroutine decompose_slot
+ 
+ !--------------------------------------------------------------------
+@@ -800,6 +809,7 @@
+     Integer :: nna, nnb
+     Logical :: sess
+ 
++    call st_tic(ST_CGR)
+     n = s_N
+     sess = .false.
+     if (present(lazy)) sess = lazy
+@@ -860,6 +870,7 @@
+           call Control_PrecisionG_vals(xmax, xsum, nna, nnb, n)
+        endif
+     endif
++    call st_toc(ST_CGR)
+   end subroutine gpu_stab_cgr
+ 
+   !> Control_PrecisionG as a reduction: xmax = max |A-B|, xsum = sum |A-B| (xmean = xsum/N^2), NaN or Inf entries of A and B.
+diff --color -ruN a/Prog/montecarlo/sweep/qmc_sweep_mod.F90 b/Prog/montecarlo/sweep/qmc_sweep_mod.F90
+--- a/Prog/montecarlo/sweep/qmc_sweep_mod.F90	2026-12-06 15:25:37
++++ b/Prog/montecarlo/sweep/qmc_sweep_mod.F90	2026-12-06 16:32:39
+@@ -61,6 +61,9 @@
+   Use accelerate_mod, only: Measure_eq
+   Use slot_walker_sync_mod, only: Walker_sync_g, SYNC_G_MEASURE, SYNC_G_TAU_P_STAB, SYNC_G_TAU_P_END, SYNC_G_TAU_M
+   Use device_memory_mod, only: G_d
++#ifdef ALF_GPU
++  Use gpu_uprof_mod, only: st_tic, st_toc, ST_SWEEP, ST_BEGIN, ST_WRAP, ST_STAB, ST_SYNCG, ST_MEAS, ST_TAUM, ST_TAUP
++#endif
+   Use QMC_runtime_var, only: get_Propose_S0, get_Nt_sequential_start, get_Nt_sequential_end, &
+        &                     get_N_Global_tau, get_Sequential_MALA, get_Delta_t_MALA_sequential, &
+        &                     get_Max_Force_MALA_sequential, get_N_Global_tau_MALA, &
+@@ -84,6 +87,9 @@
+       Type (qmc_walker_t), intent(inout) :: group(:)
+       Integer :: NST, NTAU, NTAU1
+ 
++#ifdef ALF_GPU
++      Call st_tic(ST_SWEEP)
++#endif
+       ! Propagation from 1 to Ltrot
+       ! Set the right storage to 1
+       Call Stab_begin_group(group, +1)
+@@ -100,6 +106,9 @@
+ 
+          IF (NTAU1.GE. get_LOBS_ST() .AND. NTAU1.LE. get_LOBS_EN() ) Call Measure_slice(group, NTAU1)
+       ENDDO
++#ifdef ALF_GPU
++      Call st_toc(ST_SWEEP)
++#endif
+     end Subroutine Sweep_up
+ 
+     !--------------------------------------------------------------------
+@@ -114,6 +123,9 @@
+       Type (qmc_walker_t), intent(inout) :: group(:)
+       Integer :: NST, NTAU, NTAU1
+ 
++#ifdef ALF_GPU
++      Call st_tic(ST_SWEEP)
++#endif
+       Call Stab_begin_group(group, -1)
+ 
+       NST = group(1)%NSTM-1
+@@ -141,6 +153,9 @@
+       ! udvst(1..Nstm) contains fresh left propagations from the backward
+       ! sweep, so calling tau_p with NST_IN=0 is correct here.
+       IF ( get_LTAU() == 1 .and. Projector .and. group(1)%Stab_nt(1) > THTROT+1 ) Call Tau_p_group(group, 0, SYNC_G_TAU_P_END)
++#ifdef ALF_GPU
++      Call st_toc(ST_SWEEP)
++#endif
+     end Subroutine Sweep_down
+ 
+     !> @brief Start of a sweep (slot stabilisation, Stab_begin) for every walker of the group.
+@@ -150,7 +165,13 @@
+       Integer :: iw
+       Do iw = 1, size(group)
+          Call Walker_select(group, iw)
++#ifdef ALF_GPU
++         Call st_tic(ST_BEGIN)
++#endif
+          Call Stab_begin(group(iw), dir)
++#ifdef ALF_GPU
++         Call st_toc(ST_BEGIN)
++#endif
+          Call Walker_release(group, iw)
+       Enddo
+     end Subroutine Stab_begin_group
+@@ -163,6 +184,9 @@
+       Integer :: iw
+       Do iw = 1, size(group)
+          Call Walker_select(group, iw)
++#ifdef ALF_GPU
++         Call st_tic(ST_WRAP)
++#endif
+          If (dir == +1) then
+             CALL WRAPGRUP(group(iw)%GR,NTAU,group(iw)%PHASE,get_Propose_S0(), get_Nt_sequential_start(), get_Nt_sequential_end(), &
+                  &        get_N_Global_tau(), &
+@@ -174,6 +198,9 @@
+                  &        get_Sequential_MALA(), get_Delta_t_MALA_sequential(), get_Max_Force_MALA_sequential(), &
+                  &        get_N_Global_tau_MALA(), get_delta_t_MALA_global_tau(), get_Max_Force_MALA_global_tau())
+          endif
++#ifdef ALF_GPU
++         Call st_toc(ST_WRAP)
++#endif
+          Call Walker_release(group, iw)
+       Enddo
+     end Subroutine Wrap_slice
+@@ -185,7 +212,13 @@
+       Integer :: iw
+       Do iw = 1, size(group)
+          Call Walker_select(group, iw)
++#ifdef ALF_GPU
++         Call st_tic(ST_STAB)
++#endif
+          Call Stabilise(group(iw), nst, dir)
++#ifdef ALF_GPU
++         Call st_toc(ST_STAB)
++#endif
+          Call Walker_release(group, iw)
+       Enddo
+     end Subroutine Stabilise_group
+@@ -202,12 +235,22 @@
+       Do iw = 1, size(group)
+          Call Walker_select(group, iw)
+          ! synchronisation point (slot walker_sync): G current where the measurement reads it
++#ifdef ALF_GPU
++         Call st_tic(ST_SYNCG)
++#endif
+          Call Walker_sync_g(group(iw), SYNC_G_MEASURE, on_dev)
++#ifdef ALF_GPU
++         Call st_toc(ST_SYNCG)
++         Call st_tic(ST_MEAS)
++#endif
+          If (on_dev) then
+             Call Measure_eq(G_d, Ndim, N_FL, 1, [group(iw)%PHASE], Ntau1, Mc_step_weight)
+          else
+             Call Measure_eq(group(iw)%GR, Ndim, N_FL, 1, [group(iw)%PHASE], Ntau1, Mc_step_weight)
+          Endif
++#ifdef ALF_GPU
++         Call st_toc(ST_MEAS)
++#endif
+          Call Walker_release(group, iw)
+       Enddo
+     end Subroutine Measure_slice
+@@ -222,9 +265,15 @@
+       Logical :: on_dev
+       Do iw = 1, size(group)
+          Call Walker_select(group, iw)
++#ifdef ALF_GPU
++         Call st_tic(ST_TAUP)
++#endif
+          Call Walker_sync_g(group(iw), sync, on_dev)
+          Call tau_p ( group(iw)%udvl, group(iw)%udvr, group(iw)%udvst, group(iw)%GR, group(iw)%PHASE, group(iw)%NSTM, &
+               &       group(iw)%STAB_NT, NST,  get_LOBS_ST(), get_LOBS_EN() )
++#ifdef ALF_GPU
++         Call st_toc(ST_TAUP)
++#endif
+          Call Walker_release(group, iw)
+       Enddo
+     end Subroutine Tau_p_group
+@@ -237,9 +286,15 @@
+       Logical :: on_dev
+       Do iw = 1, size(group)
+          Call Walker_select(group, iw)
++#ifdef ALF_GPU
++         Call st_tic(ST_TAUM)
++#endif
+          Call Walker_sync_g(group(iw), SYNC_G_TAU_M, on_dev)
+          Call TAU_M( group(iw)%udvst, group(iw)%GR, group(iw)%PHASE, group(iw)%NSTM, get_Nwrap(), group(iw)%STAB_NT, &
+               &      get_LOBS_ST(), get_LOBS_EN() )
++#ifdef ALF_GPU
++         Call st_toc(ST_TAUM)
++#endif
+          Call Walker_release(group, iw)
+       Enddo
+     end Subroutine Tau_m_group
