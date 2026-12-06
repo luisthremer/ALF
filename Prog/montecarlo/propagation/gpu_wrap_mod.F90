@@ -91,7 +91,7 @@ Module gpu_wrap_mod
   Implicit none
 
   Private
-  Public :: gpu_mmthr, gpu_mmthr_m1, gpu_mmthlc, gpu_mmthl, gpu_mmthl_m1, gpu_symm, gpu_symm_build, gpu_symm_td
+  Public :: gpu_mmthr, gpu_mmthr_m1, gpu_mmthlc, gpu_mmthl, gpu_mmthl_m1, gpu_symm, gpu_symm_copy, gpu_symm_build, gpu_symm_td
   Public :: gpu_mmthr_d, gpu_mmthl_m1_d, gpu_mmthl_d, gpu_mmthr_m1_d, gpu_hopd_on
   Public :: gpu_Vop_R, gpu_Vop_L, gpu_Vop_wrap, gpu_Vslice_R, gpu_Vslice_L, gpu_Vwrap_all, k_nd_rows, gpu_nd_wrap_seg, nd_work, nd_factors
   Public :: gpu_wrapur_slices, gpu_wrapul_slices, gpu_wrapgr_up, gpu_wrapgr_do, gpu_propagate_slice
@@ -250,6 +250,18 @@ Contains
        endif
     enddo
   end subroutine gpu_symm
+
+!--------------------------------------------------------------------
+!> dst <- Symm(src) for an n x n matrix pair, both device-resident with leading dimension n (src is not changed): the device copy,
+!> then gpu_symm on dst (O(N^2) per checkerboard family instead of the two dense GEMMs of A src B).
+  Subroutine gpu_symm_copy(src, dst, n, nf, t1)
+    Implicit none
+    Integer, intent(in) :: n, nf, t1
+    Complex (Kind=Kind(0.d0)), intent(in) :: src(n,n)
+    Complex (Kind=Kind(0.d0)), intent(inout) :: dst(n,n)
+    call k_cpy_n(n*n, src, dst)
+    call gpu_symm(dst, n, n, nf, t1)
+  end subroutine gpu_symm_copy
 
 !--------------------------------------------------------------------
 !  Dense hopping products (small and medium N): every hop sequence is a fixed linear map, M -> Bl M or M -> M Br.  The four matrices
