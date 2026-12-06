@@ -153,5 +153,6 @@ replays them, so both follow the same Markov chain and must agree within the tol
 ## Releases
 
 **ALF Warp**:
-The cleaned-up GPU release of ALF for users, a separate branch without development tools; the first is ALF Warp 1.0.
+The cleaned-up GPU release of ALF for users: a separate branch without the development-process files, with a short AI
+guide to the code; the first is ALF Warp 1.0.
 _Avoid_: ALF GPU V1, GPU port (for the release)
