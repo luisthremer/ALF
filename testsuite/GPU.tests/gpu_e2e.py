@@ -120,6 +120,10 @@ CASES = [
     ("su2-cgrlu-bgs-nb5-lusing", {"Mz": ".F."}, {"ALF_GPU_DEBUG": "1", "ALF_GPU_FAULT_STAB": "lusing", "ALF_GPU_STAB_BGS": "1", "ALF_GPU_STAB_CGR_LU": "1", "ALF_GPU_STAB_BGS_NB": "5"}, "ok"),
     ("su2-cgrlu-bgs-nb5-lucond", {"Mz": ".F."}, {"ALF_GPU_DEBUG": "1", "ALF_GPU_FAULT_STAB": "lucond", "ALF_GPU_STAB_BGS": "1", "ALF_GPU_STAB_CGR_LU": "1", "ALF_GPU_STAB_BGS_NB": "5"}, "ok"),
     ("mz-cgrlu-taubgs-lusing", {}, {"ALF_GPU_DEBUG": "1", "ALF_GPU_FAULT_STAB": "lusing", "ALF_GPU_TAU_BGS": "1", "ALF_GPU_STAB_CGR_LU": "1"}, "ok"),
+    # gpu_stab_cgr_lu with gpu_stab_bgs and gpu_tau_bgs (Ltau 1) on Hubbard and Kondo, with gpu_stab_bgs on tV (Ltau 0)
+    ("mz-cgrlu-bgs-taubgs", {}, {"ALF_GPU_STAB_BGS": "1", "ALF_GPU_STAB_CGR_LU": "1", "ALF_GPU_TAU_BGS": "1"}, "ok"),
+    ("kondo-cgrlu-bgs-taubgs", KONDO, {"ALF_GPU_STAB_BGS": "1", "ALF_GPU_STAB_CGR_LU": "1", "ALF_GPU_TAU_BGS": "1"}, "ok"),
+    ("tV-cgrlu-bgs", TV, {"ALF_GPU_STAB_BGS": "1", "ALF_GPU_STAB_CGR_LU": "1"}, "okh"),
     ("su2-nwrap25-cgrlu-bgsall-nb4-lucond", {"Mz": ".F.", "Nwrap": "25"}, {"ALF_GPU_DEBUG": "1", "ALF_GPU_FAULT_STAB": "lucond", "ALF_GPU_STAB_BGS": "1", "ALF_GPU_STAB_BGS_CGR": "1", "ALF_GPU_TAU_BGS": "1", "ALF_GPU_STAB_CGR_LU": "1", "ALF_GPU_STAB_BGS_NB": "4"}, "ok"),
     # step 1e: measurement at every slice (LOBS 1..Ltrot = 50), pinning field (local observable on the device), bilayer lattice with
     # U /= U2 (interaction energy weights, H7), Symm and Checkerboard off
