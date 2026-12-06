@@ -12,7 +12,7 @@ module load intel/2025.3.0 intel-mpi/2021.15.0 >/dev/null 2>&1
 module unload intel-mkl >/dev/null 2>&1
 module load intel-mkl/2025.3.0 >/dev/null 2>&1
 export ZE_FLAT_DEVICE_HIERARCHY=FLAT ZE_AFFINITY_MASK=0 OMP_NUM_THREADS=1 OMP_TARGET_OFFLOAD=MANDATORY
-D=$(dirname $(readlink -f $0))
+D=$HOME/rd-night-2026-12-06/consts
 echo HOST $(hostname); date; module list 2>&1 | tr '\n' ' '; echo
 icpx --version | head -1; ifx --version | head -1
 sycl-ls 2>&1 | head
