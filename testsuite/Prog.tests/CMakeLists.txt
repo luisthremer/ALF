@@ -175,6 +175,13 @@ else()
     if(line AND NOT line MATCHES "^#")
       string(REGEX MATCH "^[^ \t]+" ham_name "${line}")
       list(APPEND ham_names ${ham_name})
+      # source file of the model (default location as in Hamiltonians.list), read by the probe 70-S0-slice-local
+      string(REGEX MATCH "[ \t]+[^ \t]+$" ham_src "${line}")
+      string(STRIP "${ham_src}" ham_src)
+      if(NOT ham_src)
+        set(ham_src "Hamiltonians/Hamiltonian_${ham_name}_smod.F90")
+      endif()
+      set(ham_src_${ham_name} "${PROG_DIR}/${ham_src}")
     endif()
   endforeach()
   file(READ "${PROG_DIR}/.deps.mk" dependencies)
@@ -214,15 +221,21 @@ else()
     "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
   target_link_libraries(70-S0-slice-local ${prog_objects} ${LIB_LIST})
   foreach(ham_name ${ham_names})
+    # own_S0: the model binds its own S0 (its probe must then see S0 ratios different from 1)
+    set(s0_kind "base_S0")
+    file(STRINGS "${ham_src_${ham_name}}" own_s0 REGEX "^[ \t]*procedure[ \t]*,[ \t]*nopass[ \t]*::[ \t]*S0[ \t]*(=>.*)?$")
+    if(own_s0)
+      set(s0_kind "own_S0")
+    endif()
     set(run_dir "${CMAKE_CURRENT_BINARY_DIR}/70-S0-slice-local.${ham_name}")
     file(MAKE_DIRECTORY "${run_dir}")
     if("${FLAG_LIST}" MATCHES "-DMPI")
       add_test(NAME 70-S0-slice-local-${ham_name}
         COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 1 ${MPIEXEC_PREFLAGS}
-          $<TARGET_FILE:70-S0-slice-local> ${MPIEXEC_POSTFLAGS} ${ham_name}
+          $<TARGET_FILE:70-S0-slice-local> ${MPIEXEC_POSTFLAGS} ${ham_name} ${s0_kind}
         WORKING_DIRECTORY "${run_dir}")
     else()
-      add_test(NAME 70-S0-slice-local-${ham_name} COMMAND 70-S0-slice-local ${ham_name}
+      add_test(NAME 70-S0-slice-local-${ham_name} COMMAND 70-S0-slice-local ${ham_name} ${s0_kind}
         WORKING_DIRECTORY "${run_dir}")
     endif()
     set_tests_properties(70-S0-slice-local-${ham_name} PROPERTIES
