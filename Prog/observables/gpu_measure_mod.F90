@@ -67,7 +67,7 @@ Module gpu_measure_mod
   Use QMC_runtime_var, only: get_Langevin, get_HMC, get_Global_MALA_moves, get_Ltau
   Use accel_kernels_mod, only: kn_corr, kn_corr_note, kn_tcorr
   Use linalg_mod, only: la_zgemm
-  Use accel_config_mod, only: Accel_declare_flag, Accel_get_log, ACCEL_STABLE, Accel_limit
+  Use accel_config_mod, only: Accel_declare_flag, Accel_get_log, ACCEL_STABLE, ACCEL_EXPERIMENTAL, Accel_limit
   Use accelerate_mod, only: Measure_add, Measure_on_device
 Use measure_mod, only: Measure_eq_host, Measure_tau_host
   Use device_memory_mod, only: Dev_map_ft_phase, Dev_map_ft_work, Dev_map_obs, Dev_map_obs_gw, Dev_map_obs_tau, &
@@ -78,7 +78,7 @@ Use measure_mod, only: Measure_eq_host, Measure_tau_host
        &                       ft_P, ft_X, ft_Y, Sync_to_device, Sync_to_device_r, Sync_to_host
   Use gpu_state_mod, only: gpu_active, g_dev_ok, td_symm_active, info_line, gpu_env_is
   Use gpu_stab_mod, only: gpu_stab_on
-  Use gpu_wrap_mod, only: gpu_symm_build
+  Use gpu_wrap_mod, only: gpu_symm_build, gpu_symm_copy
   Use Predefined_Obs_device, only: obs_helpers_only, obs_steps, obs_te, obs_tc, obs_tg, obs_ti, obs_refs, obs_imj, &
        &                           obs_nterm, obs_ntarget, obs_nti, obs_nref, obs_plan_lo, obs_plan_hi, OBS_PLAN_EQ, &
        &                           OBS_PLAN_TAU, OBS_STEP_GRC, OBS_STEP_SCAL, OBS_STEP_VEC, OBS_STEP_CORR, OBS_STEP_TCORR, &
@@ -99,6 +99,7 @@ Use measure_mod, only: Measure_eq_host, Measure_tau_host
   Logical, Save :: m_dev = .false., m_tdev = .false. ! device pools allocated
   Logical, Save :: m_fault = .false., m_symm = .false., m_g00_same = .false.
   Logical, Save :: symm_built = .false.
+  Logical, Save :: m_msf = .false.                 ! gpu_meas_symm_fact: Symm of the measurement factor by factor (gpu_symm), not by dense products
   Integer, Save :: m_N = 0, m_nb = 0, m_Nt = 0, m_neslot = 0, m_ntslot = 0, m_nd = 0, m_nfl = 0
   Integer, Allocatable, Save :: m_eslot(:), m_tslot(:)   ! pool slot of an observable (obs_refs) in acc / tacc, 0 none
   Real (Kind=Kind(0.d0)), Save :: m_ff = 1.d0              ! 1 + 1e-3 with ALF_GPU_FAULT=obs
@@ -122,6 +123,7 @@ Contains
     Implicit none
     Call Measure_add('openmp_offload', Measure_eq_dev, Measure_tau_dev, ACCEL_STABLE, .true.)
     Call Accel_declare_flag('gpu_hostft', .false., ACCEL_STABLE)
+    Call Accel_declare_flag('gpu_meas_symm_fact', .false., ACCEL_EXPERIMENTAL)
   End Subroutine Obs_declare_settings
 
 !> .true. if the equal-time measurement runs on the device (the caller then hands G_d to the slot)
@@ -181,6 +183,7 @@ Contains
     m_ff = 1.d0
     if (m_fault) m_ff = 1.d0 + 1.d-3
     m_symm = Symm
+    m_msf = Accel_get_log('gpu_meas_symm_fact')
     m_eq = .false.; m_tau = .false.
     reason = ''
     if (.not. Measure_on_device()) then
@@ -212,6 +215,7 @@ Contains
             & obs_plan_hi(OBS_PLAN_EQ) - obs_plan_lo(OBS_PLAN_EQ) + 1, ' helper calls)'
        if (.not. m_tau .and. len_trim(treason) > 0) line = trim(line)//', tau-resolved on the host: '//trim(treason)
        line = trim(line)//trim(kn_corr_note)       ! the backend's correlation kernel, if it has one
+       if (m_symm .and. m_msf) line = trim(line)//', Symm by group kernels (gpu_meas_symm_fact)'
     else
        line = 'GPU observables (step 1e): HOST, reason: '//trim(reason)
     endif
@@ -622,7 +626,11 @@ Contains
           call Dev_map_obs_gw()
        endif
        do nf = 1, nfl
-          call symm_apply(n, G_d(1,1,nf), Gw(1,1,nf), nf)
+          if (m_msf) then
+             call gpu_symm_copy(G_d(1,1,nf), Gw(1,1,nf), n, nf, 1)
+          else
+             call symm_apply(n, G_d(1,1,nf), Gw(1,1,nf), nf)
+          endif
        enddo
        m_gw = .true.
        call Obs_dev_run_begin(OBS_PLAN_EQ)
@@ -665,10 +673,17 @@ Contains
           reuse = .false.                        ! a fresh Ts holds no symmetrised G00 yet
        endif
        do nf = 1, nfl
-          call symm_apply(n, GT0(1,1,nf,1), Ts(1,1,nf,1), nf)
-          call symm_apply(n, G0T(1,1,nf,1), Ts(1,1,nf,2), nf)
-          if (.not. reuse) call symm_apply(n, G00(1,1,nf,1), Ts(1,1,nf,3), nf)
-          call symm_apply(n, GTT(1,1,nf,1), Ts(1,1,nf,4), nf)
+          if (m_msf) then
+             call gpu_symm_copy(GT0(1,1,nf,1), Ts(1,1,nf,1), n, nf, 1)
+             call gpu_symm_copy(G0T(1,1,nf,1), Ts(1,1,nf,2), n, nf, 1)
+             if (.not. reuse) call gpu_symm_copy(G00(1,1,nf,1), Ts(1,1,nf,3), n, nf, 1)
+             call gpu_symm_copy(GTT(1,1,nf,1), Ts(1,1,nf,4), n, nf, 1)
+          else
+             call symm_apply(n, GT0(1,1,nf,1), Ts(1,1,nf,1), nf)
+             call symm_apply(n, G0T(1,1,nf,1), Ts(1,1,nf,2), nf)
+             if (.not. reuse) call symm_apply(n, G00(1,1,nf,1), Ts(1,1,nf,3), nf)
+             call symm_apply(n, GTT(1,1,nf,1), Ts(1,1,nf,4), nf)
+          endif
        enddo
        call Obs_dev_run_begin(OBS_PLAN_TAU)
        if (reconstruction_needed) then         ! idempotent: a reused symmetrised G00 may be reconstructed again

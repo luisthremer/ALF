@@ -229,7 +229,8 @@ ACCEL_KEYS = ("Sequential_scheme", "N_delay")   # keys of the acceleration file 
 # allow_experimental.
 ACCEL_ENV = {"ALF_GPU_DISABLE": ("gpu_disable", {"1": ".true."}, False), "ALF_GPU_HOSTFT": ("gpu_hostft", {"1": ".true."}, False),
              "ALF_GPU_TL": ("gpu_tl", None, True), "ALF_GPU_TR": ("gpu_tr", None, True), "ALF_GPU_VB": ("gpu_vb", None, True),
-             "ALF_GPU_HOPD": ("gpu_hopd", {"1": ".true."}, True), "ALF_GPU_VXB": ("gpu_vxb", {"0": ".false.", "1": ".true."}, True),
+             "ALF_GPU_HOPD": ("gpu_hopd", {"1": ".true."}, True),
+             "ALF_GPU_MEAS_SYMM_FACT": ("gpu_meas_symm_fact", {"1": ".true."}, True), "ALF_GPU_VXB": ("gpu_vxb", {"0": ".false.", "1": ".true."}, True),
              "ALF_GPU_VXB_M": ("gpu_vxb_m", None, True), "ALF_GPU_VXB_NT": ("gpu_vxb_nt", None, True),
              "ALF_GPU_VXB_NAT": ("gpu_vxb_nat", None, True),
              "ALF_GPU_VXB_HOST": ("gpu_vxb_host", {"1": ".true."}, True), "ALF_GPU_CGR_LU": ("cgr_phase", {"0": '"tracked"', "1": '"lu"'}, True),
