@@ -97,6 +97,7 @@ module device_memory_mod
   Public :: sA, sB, sC, st_Gn, st_Gt, st_tau, st_Dl, st_c, st_r, st_nrm, st_Lt, st_pw   ! gpu_stab_mod
   Public :: st_ipvt, st_perm, st_ipiv, udw_det, udv_det, p_wf, p_S, p_R, wk_c, wk_r
   Public :: Dev_map_stab, Dev_unmap_stab, Dev_map_proj, Dev_unmap_proj, Dev_map_walkers, Dev_unmap_walkers
+  Public :: bg_G, bg_T, bg_T2, bg_W, bg_s, Dev_map_bgs, Dev_unmap_bgs                ! gpu_stab_mod, decompose gpu_stab_bgs
   Public :: G00_d, t_H1, t_H2, t_V1i, t_U2h, t_old, t_GR, t_tau, t_D3, t_Dm1, t_Dm2, t_Rs  ! gpu_tau_mod
   Public :: t_ipvt, t_ipiv, t_work
   Public :: Dev_map_tau, Dev_map_tau_work, Dev_unmap_tau
@@ -191,6 +192,10 @@ module device_memory_mod
   Complex (Kind=Kind(0.d0)), Allocatable :: udw_det(:,:), udv_det(:,:)
   Real    (Kind=Kind(0.d0)), Allocatable :: st_r(:), st_nrm(:), st_Lt(:), st_pw(:)
   Integer, Allocatable :: st_ipvt(:), st_perm(:), st_ipiv(:)
+  ! experimental decompose gpu_stab_bgs (block Gram-Schmidt): b x b Gram / Cholesky factor, panel triangle and its update,
+  ! N x b projection coefficients, b power-of-two column scales
+  Complex (Kind=Kind(0.d0)), Allocatable :: bg_G(:,:), bg_T(:,:), bg_T2(:,:), bg_W(:,:)
+  Real    (Kind=Kind(0.d0)), Allocatable :: bg_s(:)
   Complex (Kind=Kind(0.d0)), Allocatable :: p_wf(:,:,:,:), p_S(:,:), p_R(:,:)
   Complex (Kind=Kind(0.d0)), Allocatable :: wk_c(:,:)
   Real    (Kind=Kind(0.d0)), Allocatable :: wk_r(:,:)
@@ -581,6 +586,16 @@ contains
     !$omp target exit data map(delete: sA, sB, sC, st_Gn, st_Gt, st_tau, st_Dl, st_c)
     !$omp target exit data map(delete: st_r, st_nrm, st_Lt, st_pw, st_ipvt, st_perm, st_ipiv, udw_det, udv_det)
   end Subroutine Dev_unmap_stab
+
+  !> @brief Work arrays of the experimental decompose gpu_stab_bgs (gpu_stab_mod), device allocation.
+  Subroutine Dev_map_bgs()
+    !$omp target enter data map(alloc: bg_G, bg_T, bg_T2, bg_W, bg_s)
+  end Subroutine Dev_map_bgs
+
+  !> @brief Releases the gpu_stab_bgs arrays.
+  Subroutine Dev_unmap_bgs()
+    !$omp target exit data map(delete: bg_G, bg_T, bg_T2, bg_W, bg_s)
+  end Subroutine Dev_unmap_bgs
 
   !> @brief Projector: trial wave functions (copied once) and the CGRP work arrays of gpu_stab_mod.
   Subroutine Dev_map_proj()

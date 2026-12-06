@@ -58,7 +58,7 @@ module linalg_mod
   implicit none
   private
   public :: la_dznrm2, la_zqrpp, la_zgemm, la_zgemm_cr, la_zhemm, la_ztrsm, la_ztrmm, la_zgemv, la_zgeru, la_zscal, la_zcopy, &
-       &    la_zlacpy, la_zgetrf, la_zgetrs, la_zgetri, la_zgeqrf, la_zgeqp3, la_zungqr, la_zunmqr, &
+       &    la_zlacpy, la_zgetrf, la_zgetrs, la_zpotrf, la_zgetri, la_zgeqrf, la_zgeqp3, la_zungqr, la_zunmqr, &
        &    la_zlaset, la_zlapmr, la_zlapmt, la_zgesvd, la_zheev, la_zgeev, &
        &    la_device_sync, la_device_finalize
   public :: la_device_t, la_set_device, la_not_finite, la_qrpp_order
@@ -409,6 +409,17 @@ contains
     endif
     call zgetrf(m, n, a, lda, ipiv, info)
   end subroutine la_zgetrf
+
+  !> Cholesky factorisation of a Hermitian positive definite matrix (host only: no device variant; used by the
+  !> experimental decompose gpu_stab_bgs on a host copy of a small Gram matrix)
+  subroutine la_zpotrf(uplo, n, a, lda, info)
+    character(len=1), intent(in) :: uplo
+    integer, intent(in) :: n, lda
+    complex(kind=kind(0.d0)), intent(inout) :: a(lda,*)
+    integer, intent(out) :: info
+    external :: zpotrf
+    call zpotrf(uplo, n, a, lda, info)
+  end subroutine la_zpotrf
 
   !> Solve with the LU factors of zgetrf
   subroutine la_zgetrs(trans, n, nrhs, a, lda, ipiv, b, ldb, info)
