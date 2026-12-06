@@ -76,8 +76,6 @@ ALLOW += [
     ("Prog/montecarlo/update/local/gpu_lowrank_mod.F90", "module alf_hipk_mod", 1, NEW),
     ("Prog/montecarlo/update/local/gpu_update_mod.F90", "switch ALF_LA_HIP", 4, NEW),
     ("Prog/montecarlo/update/local/gpu_update_mod.F90", "module alf_hipk_mod", 1, NEW),
-    ("Prog/montecarlo/update/local/gpu_vxblock_mod.F90", "switch ALF_LA_CUDA", 2, NEW),
-    ("Prog/montecarlo/update/local/gpu_vxblock_mod.F90", "word cuda", 2, NEW),
     ("Prog/montecarlo/propagation/gpu_wrap_mod.F90", "switch ALF_LA_HIP", 32, NEW),
     ("Prog/montecarlo/propagation/gpu_wrap_mod.F90", "module alf_hipk_mod", 1, NEW),
     ("Prog/montecarlo/stabilisation/householder_qr/gpu_stab_mod.F90", "switch ALF_LA_HIP", 28, NEW),

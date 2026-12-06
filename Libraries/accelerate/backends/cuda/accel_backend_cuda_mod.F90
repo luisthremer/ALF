@@ -47,6 +47,9 @@ module accel_backend_mod
   use linalg_cuda_mod, only: cu_zgemm, cu_zgemm_cr, cu_ztrsm, cu_zgeqrf, cu_zunmqr, cu_zgetrf, cu_zgetri, &
        &                     cu_qrpp_on_device, cu_colnorms, cu_permute_cols, la_cuda_sync, la_cuda_finalize
   use accel_config_mod, only: Accel_set_backend_label, Accel_declare_limit
+  use accel_kernels_mod, only: accel_kernels_t, Kernels_install, Kernels_get
+  use iso_c_binding, only: c_ptr, c_null_ptr
+  use openacc, only: acc_get_cuda_stream, acc_async_sync
   implicit none
   private
   public :: Backend_install, Backend_start, BACKEND_NAME
@@ -57,6 +60,7 @@ contains
   !> @brief Installs the cuBLAS/cuSOLVER variants, the stream wait (sync) and the end of run (finalize).
   subroutine Backend_install()
     type(la_device_t) :: t
+    type(accel_kernels_t) :: k
     t%gemm => d_zgemm
     t%gemm_cr => d_zgemm_cr
     t%trsm => d_ztrsm
@@ -70,7 +74,15 @@ contains
     call la_set_device(t)
     call Accel_set_backend_label('CUDA (OpenMP offload)', 'CUDA')
     call Accel_declare_limit('device_required', 'no OpenMP offload device found')
+    k = Kernels_get()
+    k%vxb_stream => cu_vxb_stream      ! the native vertex-block kernel runs on the OpenMP runtime's CUDA stream
+    call Kernels_install(k)
   end subroutine Backend_install
+
+  !> vxb_stream: the CUDA stream of the OpenMP runtime (moved from gpu_vxblock_mod by ticket #35)
+  type(c_ptr) function cu_vxb_stream()
+    cu_vxb_stream = transfer(acc_get_cuda_stream(acc_async_sync), c_null_ptr)
+  end function cu_vxb_stream
 
   !> @brief The backend's own kernels (kernel table, accel_kernels_mod), after the settings are read: none.
   subroutine Backend_start()
