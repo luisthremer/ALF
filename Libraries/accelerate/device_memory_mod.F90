@@ -91,6 +91,7 @@ module device_memory_mod
   Public :: gp_d, gb_d, gw_d, gt_d
   Public :: Dev_map_lowrank, Dev_unmap_lowrank, Dev_map_lowrank_blk, Dev_unmap_lowrank_blk
   Public :: Dev_map_lowrank_gen, Dev_unmap_lowrank_gen, Dev_map_lowrank_fuse
+  Public :: bvs, Dev_map_lowrank_vs, Dev_unmap_lowrank_vs
   Public :: vrk, vn, vact, vacc, vpl, vex, vhs, vrw, bv, bS, bsz, ph_d             ! gpu_vxblock_mod
   Public :: Gs, Bm, KA, CT, RT, TC, BR, WM, WI
   Public :: Dev_map_vxblock, Dev_unmap_vxblock
@@ -170,6 +171,7 @@ module device_memory_mod
   Complex (Kind=Kind(0.d0)), Allocatable :: M_pk(:)                      ! (nd*nd) packed M of one flavour (flush)
   Complex (Kind=Kind(0.d0)), Allocatable :: gbd(:,:,:), cbuf(:,:)        ! block mode
   Integer, Allocatable :: bsd(:,:), bS_d(:,:)
+  Integer, Allocatable :: bvs(:,:)                                       ! gpu_blk_fuse: site of every vertex (nv, N_FL)
   Integer, Allocatable :: bsd2(:,:)                                      ! sycl_blkfuse: second buffer of the block sites
   Complex (Kind=Kind(0.d0)), Allocatable :: pk_d(:)                      ! sycl_blkfuse: packed block-end data
   Integer :: gp_d(V_NMAX) = 0                                            ! general vertices: sites, block, W, Tri
@@ -541,6 +543,19 @@ contains
   Subroutine Dev_unmap_lowrank_blk()
     !$omp target exit data map(delete: bsd, bS_d, gbd, cbuf)
   end Subroutine Dev_unmap_lowrank_blk
+
+  !> @brief Vertex site table of the block path (gpu_blk_fuse), copied once; the block sites bsd copied once (the device
+  !> then writes them itself).
+  Subroutine Dev_map_lowrank_vs()
+    !$omp target enter data map(alloc: bvs)
+    call Sync_to_device_i('vertex site table', size(bvs), bvs)
+    call Sync_to_device_i('block sites', size(bsd), bsd)
+  end Subroutine Dev_map_lowrank_vs
+
+  !> @brief Releases the vertex site table.
+  Subroutine Dev_unmap_lowrank_vs()
+    !$omp target exit data map(delete: bvs)
+  end Subroutine Dev_unmap_lowrank_vs
 
   !> @brief Fused SYCL block path (sycl_blkfuse): packed block-end data and second site buffer, device allocation.
   Subroutine Dev_map_lowrank_fuse()

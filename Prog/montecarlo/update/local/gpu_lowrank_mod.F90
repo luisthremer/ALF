@@ -79,7 +79,8 @@ Module gpu_lowrank_mod
   Use linalg_mod, only: la_zgemm
   Use gpu_uprof_mod, only: up_tic, up_toc, UP_SB_BEGIN, UP_SB_END, UP_SB_FLUSH
   Use device_memory_mod, only: Dev_map_lowrank, Dev_map_lowrank_fuse, Dev_map_lowrank_blk, Dev_map_lowrank_gen, &
-       &                       Dev_unmap_lowrank, Dev_unmap_lowrank_blk, Dev_unmap_lowrank_gen, g_d, nsigma_d, scr_c, v_exp, &
+       &                       Dev_unmap_lowrank, Dev_unmap_lowrank_blk, Dev_unmap_lowrank_gen, Dev_map_lowrank_vs, &
+       &                       Dev_unmap_lowrank_vs, bvs, g_d, nsigma_d, scr_c, v_exp, &
        &                       v_meta, v_type, v_nmax, X_d, Y_d, gbuf, res2, S_d, M_d, slot_d, M_pk, gbd, cbuf, bsd, bS_d, &
        &                       bsd2, pk_d, gp_d, gb_d, gw_d, gt_d, Sync_to_device, Sync_to_host, Sync_to_host_r, &
        &                       Sync_to_device_i, Sync_to_device_zic
@@ -227,6 +228,10 @@ Contains
        call info_line(trim(line)//')')
        call Dev_unmap_lowrank(mode == LR_DELAYED)
        if (allocated(Gb)) then
+          if (allocated(bvs)) then
+             call Dev_unmap_lowrank_vs()
+             deallocate(bvs)
+          endif
           call Dev_unmap_lowrank_blk()
           deallocate( Gb, bidx, bs_h, zab_h, bsd, bS_d, gbd, cbuf )
        endif
@@ -1350,7 +1355,19 @@ Contains
           enddo
        endif
     endif
-    if (bfuse .and. .not. blk_ext) call info_line('GPU block path: gpu_blk_fuse on (regrouped uploads and launches)')
+    if (bfuse .and. .not. blk_ext) then
+       call info_line('GPU block path: gpu_blk_fuse on (regrouped uploads and launches)')
+       if (.not. associated(kn_blk_gather)) then     ! site table on the device once: blk_begin uploads no sites
+          allocate(bvs(size(Op_V,1), N_FL))
+          bvs = 0
+          do nf = 1, N_FL
+             do v = 1, size(Op_V,1)
+                if (Op_V(v,nf)%N > 0) bvs(v,nf) = Op_V(v,nf)%P(1)
+             enddo
+          enddo
+          call Dev_map_lowrank_vs()
+       endif
+    endif
   end subroutine blk_alloc
 
 !> k_blk_gather: gbd(a,c,fl) = G(s(a),s(c)) for the block sites.
@@ -1378,6 +1395,35 @@ Contains
        enddo
     enddo
   end subroutine k_blk_gather
+
+!> k_blk_gather_vs (gpu_blk_fuse): k_blk_gather with the sites read from the device table vsk (site of vertex v, flavour nf),
+!> v = v1 + dv*(a-1); writes the block sites bsk(1:b,fl) (0 for b < a <= nd_) as the host upload of blk_begin would, so no
+!> host -> device copy is needed at the block begin.
+  Subroutine k_blk_gather_vs(nfl, nfa, nfb, ld, b, nd_, nfg, nv, nfv, v1, dv, gbk, bsk, vsk, Gk)
+    Implicit none
+    Integer, intent(in) :: nfl, nfa, nfb, ld, b, nd_, nfg, nv, nfv, v1, dv
+    Complex (Kind=Kind(0.d0)), intent(inout) :: gbk(nd_,nd_,2), Gk(ld,ld,nfg)
+    Integer, intent(inout) :: bsk(nd_,2)
+    Integer, intent(in) :: vsk(nv,nfv)
+    Integer :: fl, a, c, nf, sa, sc
+    !$omp target teams distribute parallel do collapse(3) private(nf, sa, sc) map(OMP_DEV_ALLOC: gbk, bsk, vsk, Gk)
+    do fl = 1, nfl
+       do c = 1, b
+          do a = 1, nd_
+             nf = nfa
+             if (fl == 2) nf = nfb
+             if (a <= b) then
+                sa = vsk(v1 + dv*(a-1), nf)
+                sc = vsk(v1 + dv*(c-1), nf)
+                gbk(a,c,fl) = Gk(sa,sc,nf)
+                if (c == 1) bsk(a,fl) = sa
+             elseif (c == 1) then
+                bsk(a,fl) = 0
+             endif
+          enddo
+       enddo
+    enddo
+  end subroutine k_blk_gather_vs
 
 !> End of a block: rows, then columns of G(:,:,nf) scaled by the block's wrap factors (cbuf: za(1:b), zb(1:b) of each flavour),
 !> both flavours in ONE launch.  Every element is written by exactly one iteration and gets exactly the factors, in exactly the
@@ -1460,11 +1506,11 @@ Contains
     blk_open = .true.; blk_v1 = v1; blk_dv = dv; blk_b = b; blk_cnt = 0
     do fl = 1, N_FL_eff
        nf = Calc_Fl_map(fl); nfm(fl) = nf
-       bsd(1:nd,fl) = 0
+       if (.not. allocated(bvs)) bsd(1:nd,fl) = 0       ! gpu_blk_fuse: bsd is written by k_blk_gather_vs on the device
        do a = 1, b
           v = v1 + dv*(a-1)
           bs_h(a,fl) = Op_V(v,nf)%P(1)
-          bsd(a,fl) = bs_h(a,fl)
+          if (.not. allocated(bvs)) bsd(a,fl) = bs_h(a,fl)
           bidx(bs_h(a,fl),nf) = a
        enddo
        zab_h(1:nd,1:2,fl) = (1.d0,0.d0)
@@ -1473,8 +1519,13 @@ Contains
     if (blk_ext) then
        call kn_blk_begin(N_FL_eff, nfm, b, nd, v1, dv, Gb)      ! the backend's own block sequence fills Gb
     else
-    call Sync_to_device_i('block sites', size(bsd), bsd)
-    call k_blk_gather(N_FL_eff, nfm(1), nfm(2), Ndim, b, nd, size(G_d,3), gbd, bsd, G_d)
+    if (allocated(bvs)) then                ! gpu_blk_fuse: sites from the device table, bsd written by the gather
+       call k_blk_gather_vs(N_FL_eff, nfm(1), nfm(2), Ndim, b, nd, size(G_d,3), size(bvs,1), size(bvs,2), v1, dv, &
+            &               gbd, bsd, bvs, G_d)
+    else
+       call Sync_to_device_i('block sites', size(bsd), bsd)
+       call k_blk_gather(N_FL_eff, nfm(1), nfm(2), Ndim, b, nd, size(G_d,3), gbd, bsd, G_d)
+    endif
     call Sync_to_host('block of G', size(gbd), gbd)
     do fl = 1, N_FL_eff
        Gb(1:b,1:b,fl) = gbd(1:b,1:b,fl)
