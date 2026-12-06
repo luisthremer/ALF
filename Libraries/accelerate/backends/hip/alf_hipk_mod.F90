@@ -47,8 +47,8 @@ module alf_hipk_mod
   public :: hk_setd, hk_setl, hk_scale_cols, hk_diagabs, hk_divrows, hk_phase, hk_scale_row1, hk_scale_col1, hk_triu, &
        &    hk_perm, hk_perm_vec, hk_ct, hk_rowdiv, hk_colinv, hk_tpup, hk_det_phase, hk_cgr_phase, hk_testscale, hk_prec
   public :: hk_scatter_rows, hk_vslice_r, hk_blk_gather, hk_blk_scale, hk_sub_flush_gather
-  public :: hk_corr, hk_scalars
-  public :: hk_cb_left, hk_cb_right
+  public :: hk_corr
+public :: hk_cb_left, hk_cb_right
   public :: hk_dly_gpp, hk_dly_wrap, hk_nd, hk_rk_gpp, hk_rk_accept
 
   ! HIP replacements on (default) or off (hip_omp_kernels in the debug namelist: the OpenMP kernels run, for A/B checks); -1 = not read yet
@@ -203,13 +203,7 @@ module alf_hipk_mod
       real(c_double), value :: ns, sq3, wr, wi
       type(c_ptr), value :: g, jc, inv, acc, acc0
     end function
-    integer(c_int) function alfhk_scalars(nk, hi, hj, hf, hc, n, norb, nfl, dec, ld, g, inv, uo, hres) bind(C, name='alfhk_scalars')
-      import :: c_ptr, c_int, c_double
-      integer(c_int), value :: nk, n, norb, nfl, dec, ld
-      type(c_ptr), value :: hi, hj, hf, hc, g, inv, uo
-      real(c_double) :: hres(6)
-    end function
-    integer(c_int) function alfhk_cb_left(M, ld, ncol, e1, e2, k, tl, meta, P, R, C) bind(C, name='alfhk_cb_left')
+integer(c_int) function alfhk_cb_left(M, ld, ncol, e1, e2, k, tl, meta, P, R, C) bind(C, name='alfhk_cb_left')
       import :: c_ptr, c_int
       integer(c_int), value :: ld, ncol, e1, e2, k, tl
       type(c_ptr), value :: M, meta, P, R, C
@@ -587,7 +581,7 @@ contains
     call chk(rc, 'sub_flush_gather')
   end subroutine hk_sub_flush_gather
 
-  !> equal-time correlation of kind kind_k (k_corr of gpu_obs_mod) into acc(:,1,:,:,k..) and acc0(:,k..)
+  !> equal-time correlation of kind kind_k (k_corr of gpu_measure_mod) into acc(:,1,:,:,k..) and acc0(:,k..)
   subroutine hk_corr(kind_k, k, n, norb, nfl, ns, sq3, wr, wi, ld, g, jc, inv, acc, acc0)
     integer, intent(in) :: kind_k, k, n, norb, nfl, ld
     real(kind=kind(0.d0)), intent(in) :: ns, sq3, wr, wi
@@ -600,21 +594,6 @@ contains
     !$omp end target data
     call chk(rc, 'corr')
   end subroutine hk_corr
-
-  !> hres(1:6) = re/im of Zkin (before the N_SUN factor), Zpot, Zrho (before N_SUN) of measure_on (gpu_obs_mod); 48 B D->H
-  subroutine hk_scalars(nk, hi, hj, hf, hc, n, norb, nfl, dec, ld, g, inv, uo, hres)
-    integer, intent(in) :: nk, n, norb, nfl, dec, ld
-    integer, target :: hi(*), hj(*), hf(*), inv(*)
-    complex(kind=kind(0.d0)), target :: hc(*), g(*)
-    real(kind=kind(0.d0)), target :: uo(*)
-    real(kind=kind(0.d0)), intent(out) :: hres(6)
-    integer(c_int) :: rc
-    !$omp target data use_device_addr(hi, hj, hf, hc, g, inv, uo)
-    rc = alfhk_scalars(int(nk,c_int), c_loc(hi(1)), c_loc(hj(1)), c_loc(hf(1)), c_loc(hc(1)), int(n,c_int), int(norb,c_int), &
-         & int(nfl,c_int), int(dec,c_int), int(ld,c_int), c_loc(g(1)), c_loc(inv(1)), c_loc(uo(1)), hres)
-    !$omp end target data
-    call chk(rc, 'scalars')
-  end subroutine hk_scalars
 
   !> checkerboard group product, left (k_cb_left_g of gpu_wrap_mod): M(P(e),j) = A_e M(P(e),j) for the elements e1..e2 of a group
   subroutine hk_cb_left(M, ld, ncol, e1, e2, k, tl, meta, P, R, C)

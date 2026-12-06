@@ -99,7 +99,7 @@ module device_memory_mod
   Public :: G00_d, t_H1, t_H2, t_V1i, t_U2h, t_old, t_GR, t_tau, t_D3, t_Dm1, t_Dm2, t_Rs  ! gpu_tau_mod
   Public :: t_ipvt, t_ipiv, t_work
   Public :: Dev_map_tau, Dev_map_tau_work, Dev_unmap_tau
-  Public :: o_inv, o_jc, o_uo, hk_i, hk_j, hk_f, hk_c, acc, acc0, acc_loc, tacc, tacc0   ! gpu_obs_mod
+  Public :: o_jc, ob_ti, ob_te, ob_tc, ob_tg, ob_vacc, acc, acc0, tacc, tacc0   ! gpu_measure_mod
   Public :: Asy, Bsy, Tmp, Gw, Ts, ft_P, ft_X, ft_Y
   Public :: Dev_map_obs, Dev_unmap_obs, Dev_map_obs_tau, Dev_unmap_obs_tau, Dev_map_symm, Dev_unmap_symm
   Public :: Dev_map_obs_gw, Dev_unmap_obs_gw, Dev_map_obs_ts, Dev_unmap_obs_ts
@@ -199,11 +199,12 @@ module device_memory_mod
   Real    (Kind=Kind(0.d0)), Allocatable :: t_Rs(:,:)
   Integer, Allocatable :: t_ipvt(:), t_ipiv(:)
 
-  ! ================= gpu_obs_mod: observables, Fourier transform =================
-  Integer, Allocatable :: o_inv(:,:), o_jc(:,:), hk_i(:), hk_j(:), hk_f(:)
-  Complex (Kind=Kind(0.d0)), Allocatable :: hk_c(:)
-  Real    (Kind=Kind(0.d0)), Allocatable :: o_uo(:)
-  Complex (Kind=Kind(0.d0)), Allocatable :: acc(:,:,:,:,:), acc0(:,:), acc_loc(:,:), tacc(:,:,:,:,:), tacc0(:,:)
+  ! ================= gpu_measure_mod: observables, Fourier transform =================
+  ! plan tables of Predefined_Obs_device: index tables (ob_ti), Wick terms (ob_te, ob_tc), targets of local helpers (ob_tg);
+  ! partner table o_jc of Latt%imj; accumulators: correlations (acc, acc0, tacc, tacc0), local observables (ob_vacc)
+  Integer, Allocatable :: o_jc(:,:), ob_ti(:), ob_te(:,:), ob_tg(:,:)
+  Complex (Kind=Kind(0.d0)), Allocatable :: ob_tc(:), ob_vacc(:)
+  Complex (Kind=Kind(0.d0)), Allocatable :: acc(:,:,:,:,:), acc0(:,:), tacc(:,:,:,:,:), tacc0(:,:)
   Complex (Kind=Kind(0.d0)), Allocatable :: Asy(:,:,:), Bsy(:,:,:), Tmp(:,:), Gw(:,:,:), Ts(:,:,:,:)
   Complex (Kind=Kind(0.d0)), Allocatable :: ft_P(:,:), ft_X(:,:), ft_Y(:,:)
 
@@ -585,28 +586,26 @@ contains
     !$omp target exit data map(delete: t_D3, t_Dm1, t_Dm2, t_Rs, t_ipvt, t_ipiv, G00_d, t_work)
   end Subroutine Dev_unmap_tau
 
-  !> @brief Observable tables and zeroed accumulators of gpu_obs_mod, copied once.
+  !> @brief Plan tables and zeroed accumulators of gpu_measure_mod, copied once.
   Subroutine Dev_map_obs()
     Character (len=*), parameter :: P = 'observable tables'
-    !$omp target enter data map(alloc: o_inv, o_jc, o_uo, hk_i, hk_j, hk_f, hk_c, acc, acc0, acc_loc)
-    call Sync_to_device_i(P, size(o_inv), o_inv)
+    !$omp target enter data map(alloc: o_jc, ob_ti, ob_te, ob_tc, ob_tg, ob_vacc, acc, acc0)
     call Sync_to_device_i(P, size(o_jc), o_jc)
-    call Sync_to_device_r(P, size(o_uo), o_uo)
-    call Sync_to_device_i(P, size(hk_i), hk_i)
-    call Sync_to_device_i(P, size(hk_j), hk_j)
-    call Sync_to_device_i(P, size(hk_f), hk_f)
-    call Sync_to_device(P, size(hk_c), hk_c)
+    call Sync_to_device_i(P, size(ob_ti), ob_ti)
+    call Sync_to_device_i(P, size(ob_te), ob_te)
+    call Sync_to_device(P, size(ob_tc), ob_tc)
+    call Sync_to_device_i(P, size(ob_tg), ob_tg)
+    call Sync_to_device(P, size(ob_vacc), ob_vacc)
     call Sync_to_device(P, size(acc), acc)
     call Sync_to_device(P, size(acc0), acc0)
-    call Sync_to_device(P, size(acc_loc), acc_loc)
   end Subroutine Dev_map_obs
 
-  !> @brief Releases the observable tables and accumulators.
+  !> @brief Releases the plan tables and accumulators.
   Subroutine Dev_unmap_obs()
-    !$omp target exit data map(delete: o_inv, o_jc, o_uo, hk_i, hk_j, hk_f, hk_c, acc, acc0, acc_loc)
+    !$omp target exit data map(delete: o_jc, ob_ti, ob_te, ob_tc, ob_tg, ob_vacc, acc, acc0)
   end Subroutine Dev_unmap_obs
 
-  !> @brief Zeroed tau accumulators of gpu_obs_mod, copied once.
+  !> @brief Zeroed tau accumulators of gpu_measure_mod, copied once.
   Subroutine Dev_map_obs_tau()
     !$omp target enter data map(alloc: tacc, tacc0)
     call Sync_to_device('observable tables', size(tacc), tacc); call Sync_to_device('observable tables', size(tacc0), tacc0)
@@ -617,7 +616,7 @@ contains
     !$omp target exit data map(delete: tacc, tacc0)
   end Subroutine Dev_unmap_obs_tau
 
-  !> @brief Symm matrices of gpu_obs_mod, device allocation.
+  !> @brief Symm matrices of gpu_measure_mod, device allocation.
   Subroutine Dev_map_symm()
     !$omp target enter data map(alloc: Asy, Bsy, Tmp)
   end Subroutine Dev_map_symm
@@ -627,7 +626,7 @@ contains
     !$omp target exit data map(delete: Asy, Bsy, Tmp)
   end Subroutine Dev_unmap_symm
 
-  !> @brief Symmetrised G of gpu_obs_mod, device allocation.
+  !> @brief Symmetrised G of gpu_measure_mod, device allocation.
   Subroutine Dev_map_obs_gw()
     !$omp target enter data map(alloc: Gw)
   end Subroutine Dev_map_obs_gw
@@ -637,7 +636,7 @@ contains
     !$omp target exit data map(delete: Gw)
   end Subroutine Dev_unmap_obs_gw
 
-  !> @brief Symmetrised tau matrices of gpu_obs_mod, device allocation.
+  !> @brief Symmetrised tau matrices of gpu_measure_mod, device allocation.
   Subroutine Dev_map_obs_ts()
     !$omp target enter data map(alloc: Ts)
   end Subroutine Dev_map_obs_ts
@@ -647,7 +646,7 @@ contains
     !$omp target exit data map(delete: Ts)
   end Subroutine Dev_unmap_obs_ts
 
-  !> @brief Phase table of the device Fourier transform (gpu_obs_mod), copied once per lattice.
+  !> @brief Phase table of the device Fourier transform (gpu_measure_mod), copied once per lattice.
   Subroutine Dev_map_ft_phase()
     !$omp target enter data map(alloc: ft_P)
     call Sync_to_device('Fourier phase table', size(ft_P), ft_P)

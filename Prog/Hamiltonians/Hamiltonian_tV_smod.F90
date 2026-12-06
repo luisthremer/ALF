@@ -523,6 +523,7 @@
 !--------------------------------------------------------------------
         Subroutine  Alloc_obs(Ltau)
 
+          Use Predefined_Obs, only: Predefined_Obs_set_helpers_only
           Implicit none
           !>  Ltau=1 if time displaced correlations are considered.
           Integer, Intent(In) :: Ltau
@@ -586,6 +587,9 @@
                 Call Obser_Latt_make(Obs_tau(I), Nt, Filename, Latt, Latt_unit, Channel, dtau)
              enddo
           endif
+          ! Obser and ObserT read the Green functions only through the Predefined_Obs helpers (a device variant of the
+          ! slot measure may evaluate them on the device)
+          Call Predefined_Obs_set_helpers_only()
 
         End Subroutine Alloc_obs
 
@@ -621,24 +625,17 @@
           Real    (Kind=Kind(0.d0)), INTENT(IN) :: Mc_step_weight
 
           !Local
-          Complex (Kind=Kind(0.d0)) :: GRC(Ndim,Ndim,N_FL), Zn, weight, delta
-          Complex (Kind=Kind(0.d0)) :: Zrho, Zkin, ZPot, ZP,ZS, tmp
-          Integer :: I,J, nf, I1, J1,n, nf2, k, k1, l, l1
+          Complex (Kind=Kind(0.d0)) :: GRC(Ndim,Ndim,N_FL)
+          Complex (Kind=Kind(0.d0)) :: Zrho, Zkin, ZPot, ZP,ZS
+          Integer :: I
 
           ZP = PHASE/Real(Phase, kind(0.D0))
           ZS = Real(Phase, kind(0.D0))/Abs(Real(Phase, kind(0.D0)))
           
           ZS = ZS*Mc_step_weight
 
-          Do nf = 1,N_FL
-             Do I = 1,Ndim
-                Do J = 1,Ndim
-                   GRC(I, J, nf) = -GR(J, I, nf)
-                Enddo
-                GRC(I, I, nf) = 1.D0 + GRC(I, I, nf)
-             Enddo
-          Enddo
-          ! GRC(i,j,nf) = < c^{dagger}_{i,nf } c_{j,nf } >
+          Call Predefined_Obs_GRC(GR, GRC)
+! GRC(i,j,nf) = < c^{dagger}_{i,nf } c_{j,nf } >
 
           ! Compute scalar observables.
           Do I = 1,Size(Obs_scal,1)
@@ -653,50 +650,11 @@
           Obs_scal(1)%Obs_vec(1)  =    Obs_scal(1)%Obs_vec(1) + Zkin *ZP* ZS
 
 
-          Zn=cmplx(dble(N_sun),0.d0,kind(0.d0))
-          ZPot = cmplx(0.d0, 0.d0, kind(0.D0))
-          Do nf = 1,N_FL
-             Do n = 1,size(OP_V,1)
-                weight=-Op_V(n,nf)%g**2 /dtau
-                Do J = 1,Op_V(n,nf)%N
-                   J1 = Op_V(n,nf)%P(J)
-                   DO I = 1,Op_V(n,nf)%N
-                      if (abs(Op_V(n,nf)%O(i,j)) >= 0.00001) then
-                      I1 = Op_V(n,nf)%P(I)
-                      ZPot  = ZPot  + N_FL*2.d0*Zn*Op_V(n,nf)%alpha*weight*Op_V(n,nf)%O(i,j)*GRC(I1,J1,nf)
-
-                      Do nf2 = 1,N_FL
-                        Delta=0.d0
-                        if (nf==nf2) Delta=1.d0
-                        Do K = 1,Op_V(n,nf)%N
-                          K1 = Op_V(n,nf)%P(K)
-                          DO L = 1,Op_V(n,nf)%N
-                            if (abs(Op_V(n,nf)%O(k,l)) >= 0.00001) then
-                            L1 = Op_V(n,nf)%P(L)
-                            tmp =  (   delta*GRC(I1,L1,nf) * GR (J1,K1,nf)      +  &
-                                  &    Zn * GRC(I1,J1,nf) * GRC(K1,L1,nf2)         )
-                            ZPot  = ZPot  + weight*Op_V(n,nf)%O(i,j)*Op_V(n,nf)%O(k,l)*tmp
-                            endif
-                          Enddo
-                        ENddo
-                      enddo
-                      endif
-                   Enddo
-                ENddo
-!                 if ( .not. Projector)
-                ZPot  = ZPot  + N_FL*weight*(Op_V(n,nf)%alpha**2)*Zn
-             Enddo
-          Enddo
-          Zpot=Zn*Zpot
+          ZPot = Predefined_Obs_OpV_energy(Op_V, GR, GRC, N_SUN, dtau)
           Obs_scal(2)%Obs_vec(1)  =  Obs_scal(2)%Obs_vec(1) + Zpot * ZP*ZS
 
 
-          Zrho = cmplx(0.d0,0.d0, kind(0.D0))
-          Do nf = 1,N_FL
-             Do I = 1,Ndim
-                Zrho = Zrho + Grc(i,i,nf)
-             enddo
-          enddo
+          Zrho = Predefined_Obs_density(GRC)
           Zrho = Zrho* dble(N_SUN)
           Obs_scal(3)%Obs_vec(1)  =    Obs_scal(3)%Obs_vec(1) + Zrho * ZP*ZS
 

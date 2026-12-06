@@ -16,3 +16,6 @@ add_test(NAME accel-settings-read COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_
 add_test(NAME env-reads COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/env_reads_test.py)
 # Every host/device copy goes through the owner of the device memory (ticket luisthremer/ALF#21, KNOWN_ISSUES G14)
 add_test(NAME device-memory COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/device_memory_test.py)
+# GPU code names no model and no observable layout: the device variant of measure evaluates the plan of
+# Predefined_Obs helper calls (ticket luisthremer/ALF#28)
+add_test(NAME gpu-model-free COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gpu_model_free_test.py)

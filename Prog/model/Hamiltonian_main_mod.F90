@@ -165,7 +165,7 @@
     public :: Obs_scal, Obs_eq, Obs_tau
 #endif
 #ifdef ALF_GPU
-    public :: Obs_local   ! gpu_obs_mod: local observable of ham_h0 /= 0
+    public :: Obs_local   ! local observables (Predefined_Obs helpers)
 #endif
       
       ! Sentinel value for rejected global moves in log scale

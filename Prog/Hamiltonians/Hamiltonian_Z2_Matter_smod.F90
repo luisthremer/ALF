@@ -855,6 +855,7 @@
 
         Subroutine  Alloc_obs(Ltau)
 
+          Use Predefined_Obs, only: Predefined_Obs_set_helpers_only
           Implicit none
           Integer, Intent(In) :: Ltau
           Integer    ::  i, N, Nt
@@ -921,6 +922,9 @@
                 Call Obser_Latt_make(Obs_tau(I), Nt, Filename, Latt, Latt_unit, Channel, dtau)
              enddo
           endif
+          ! Obser and ObserT read the Green functions only through the Predefined_Obs helpers (a device variant of the
+          ! slot measure may evaluate them on the device)
+          Call Predefined_Obs_set_helpers_only()
 
         end Subroutine Alloc_obs
 
@@ -956,11 +960,12 @@
 
           !Local
           Complex (Kind=Kind(0.d0)) :: GRC(Ndim,Ndim,N_FL)
-          Complex (Kind=Kind(0.d0)) :: Zrho, Z, ZP,ZS, Z1, ZN
-          Integer :: I,J, imj, nf, I1, J1, iFlux_tot,  &
+          Complex (Kind=Kind(0.d0)) :: Zrho, ZP,ZS, ZN
+          Integer :: I,J, iFlux_tot,  &
                &     no, ntau1
           Real (Kind=Kind(0.d0)) :: X_ave
-          Integer,  allocatable  :: Isigma(:), Isigmap1(:)
+          Real (Kind=Kind(0.d0)), allocatable :: fac(:), facc(:,:)
+Integer,  allocatable  :: Isigma(:), Isigmap1(:)
 
           ZP = PHASE/Real(Phase, kind(0.D0))
           ZS = Real(Phase, kind(0.D0))/Abs(Real(Phase, kind(0.D0)))
@@ -968,15 +973,8 @@
 
           ZN =  cmplx(dble(N_SUN), 0.d0, kind(0.D0))
 
-          Do nf = 1,N_FL
-             Do I = 1,Ndim
-                Do J = 1,Ndim
-                   GRC(I, J, nf) = -GR(J, I, nf)
-                Enddo
-                GRC(I, I, nf) = 1.D0 + GRC(I, I, nf)
-             Enddo
-          Enddo
-          ! GRC(i,j,nf) = < c^{dagger}_{i,nf } c_{j,nf } >
+          Call Predefined_Obs_GRC(GR, GRC)
+! GRC(i,j,nf) = < c^{dagger}_{i,nf } c_{j,nf } >
 
           ! Compute scalar observables.
           Do I = 1,Size(Obs_scal,1)
@@ -1005,12 +1003,7 @@
              
           endif
 
-          Zrho = cmplx(0.d0,0.d0, kind(0.D0))
-          Do nf = 1,N_FL
-             Do I = 1,Latt%N
-                Zrho = Zrho + Grc(i,i,nf)
-             enddo
-          enddo
+          Zrho = Predefined_Obs_density(GRC, n=Latt%N)
           Zrho = Zrho* dble(N_SUN)
           Obs_scal(1)%Obs_vec(1)  =    Obs_scal(1)%Obs_vec(1) + Zrho * ZP*ZS
 
@@ -1033,29 +1026,17 @@
           Endif
 
           ! Constraint.
+          allocate (fac(Latt%N))
           do I  = 1, Latt%N
-             Z1 = cmplx(1.d0,0.d0,kind(0.d0)) - cmplx(2.d0,0.d0,kind(0.d0))*GRC(I,I,1)
-             Z1 = Z1**(N_SUN)
-             Z1 = Z1 * cmplx( star_sigma_x(I,ntau)*tau_x(I,ntau, Isigma, Isigmap1) ,0.d0,Kind(0.d0))
-             Obs_scal(4)%Obs_vec(1)  =  Obs_scal(4)%Obs_vec(1) + Z1*ZP*ZS
+             fac(I) = star_sigma_x(I,ntau)*tau_x(I,ntau, Isigma, Isigmap1)
           enddo
+          Call Predefined_Obs_parity_sum(Latt, GRC, N_SUN, fac, ZS, ZP, Obs_scal(4)%Obs_vec(1))
 
 
           ! Green function for electron.
           Obs_eq(1)%N        = Obs_eq(1)%N + 1
           Obs_eq(1)%Ave_sign = Obs_eq(1)%Ave_sign + real(ZS,kind(0.d0))
-          If ( abs(Ham_T) > Zero ) then
-             Z =  cmplx(dble(N_SUN), 0.d0, kind(0.D0))
-             Do I1 = 1,Latt%N
-                Do J1 = 1,Latt%N
-                   imj = latt%imj(I1,J1)
-                   ! Green_fermion
-                   Z1 = cmplx(real(Isigma(I1)*Isigma(J1), kind(0.d0)), 0.d0,kind(0.d0))
-                   Obs_eq(1)%Obs_Latt(imj,1,1,1) =  Obs_eq(1)%Obs_Latt(imj,1,1,1) + &
-                        &               Z * Z1*GRC(I1,J1,1) *  ZP*ZS
-                enddo
-             enddo
-          endif
+          If ( abs(Ham_T) > Zero ) Call Predefined_Obs_eq_Green_sign_measure(Latt, GRC, N_SUN, Isigma, ZS, ZP, Obs_eq(1))
 
           ! Compute spin-spin, Green, and den-den correlation functions
           Call Predefined_Obs_eq_SpinSUN_measure( Latt, Latt_unit, List,  GR, GRC, N_SUN, ZS, ZP, Obs_eq(2) )
@@ -1065,25 +1046,16 @@
           !  Constraint  correlation
           Obs_eq(5)%N        = Obs_eq(5)%N + 1
           Obs_eq(5)%Ave_sign = Obs_eq(5)%Ave_sign + real(ZS,kind(0.d0))
+          allocate (facc(Latt%N,Latt%N))
           Do I = 1,Latt%N
              Do J = 1,Latt%N
-                imj = latt%imj(I,J)
-                if ( i == j ) then
-                   Z1 = cmplx(1.d0,0.d0,kind(0.d0))
-                else
-                   Z1 =   (cmplx(1.d0,0.d0,kind(0.d0)) - cmplx(2.d0,0.d0,kind(0.d0))*GRC(I,I,1)) *  &
-                        & (cmplx(1.d0,0.d0,kind(0.d0)) - cmplx(2.d0,0.d0,kind(0.d0))*GRC(J,J,1)) +  &
-                        &  cmplx(4.d0,0.d0,kind(0.d0)) * GRC(I,J,1)*GR(I,J,1)
-                   Z1 = Z1**(N_SUN)
-                   Z1 = Z1 * cmplx(tau_x_c(I,J,ntau,Isigma, Isigmap1) * star_sigma_x_c(i,j,ntau) ,0.d0,kind(0.d0))
-                endif
-                Obs_eq(5)%Obs_Latt(imj,1,1,1) =  Obs_eq(5)%Obs_Latt(imj,1,1,1) + Z1*ZP*ZS
+                facc(I,J) = 1.d0
+                if ( i /= j ) facc(I,J) = tau_x_c(I,J,ntau,Isigma, Isigmap1) * star_sigma_x_c(i,j,ntau)
              Enddo
-             Z1 = cmplx(1.d0,0.d0,kind(0.d0)) - cmplx(2.d0,0.d0,kind(0.d0))*GRC(I,I,1)
-             Z1 = Z1**(N_SUN)
-             Z1 = Z1 * cmplx(tau_x(I,ntau, Isigma, Isigmap1)*star_sigma_x(i,ntau),0.d0,kind(0.d0))
-             Obs_eq(5)%Obs_Latt0(1)  = Obs_eq(5)%Obs_Latt0(1)  + Z1*ZP*ZS
+             fac(I) = tau_x(I,ntau, Isigma, Isigmap1)*star_sigma_x(i,ntau)
           Enddo
+          Call Predefined_Obs_eq_parity_measure(Latt, GR, GRC, N_SUN, facc, fac, ZS, ZP, Obs_eq(5))
+          deallocate (fac, facc)
 
           If (Abs(Ham_T) > Zero )  Deallocate ( Isigma, Isigmap1)
  

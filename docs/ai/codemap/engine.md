@@ -288,7 +288,8 @@ Sweep_up (qmc_sweep:75)
       Wrapgr_PlaceGR(GR,m,N_op,ntau1)  (bring G to m=N_op)
     IF NTAU1==Stab_nt(NST):  Stabilise(walker,NST,+1): slot step WRAPUR(Stab_nt(NST-1),NTAU1,udvr); udvl←udvst(NST);
                              udvst(NST)←udvr; CGR (NVAR=2 if NTAU1>Ltrot/2); then Control_PrecisionG_vals/P
-    IF NTAU1∈[LOBS_ST,LOBS_EN]: Measure_eq(GR,..,[PHASE],NTAU1,1.0): slot measure, host variant (measure_mod)
+    IF NTAU1∈[LOBS_ST,LOBS_EN]: Measure_eq(GR,..,[PHASE],NTAU1,1.0): slot measure, host variant (measure_mod);
+                                 GPU path: gpu_measure_g_dev + Measure_eq(G_d,..) (device variant, gpu_measure_mod)
                                  [Symm: Hop_mod_Symm→work array]; [ham%GR_reconstruction]; ham%Obser
 Sweep_down (qmc_sweep:135)
   Stab_begin(walker,-1)  (host variant: Reset_udv(udvl,'l'))

@@ -88,7 +88,7 @@ Module gpu_tau_mod
 #if defined(STAB3)
   Use gpu_stab_mod, only: k_rowscale_d
 #endif
-  Use gpu_obs_mod, only: gpu_obs_tau_active
+  Use gpu_measure_mod, only: gpu_measure_tau_dev, gpu_measure_g00_same
   Implicit none
 
   Private
@@ -152,7 +152,7 @@ Contains
 !> Decides once whether the device tau pass is used, allocates its buffers, writes one info line.
 !> @details
 !> On iff device stabilisation, Ltau = 1 and the device tau observables are active. Called at the end of Setup_gpu after
-!> gpu_obs_report. If it stays off, ALF_GPU_FAULT_TAU and ALF_GPU_SELFTEST=4 stop the run (they would act on nothing).
+!> gpu_measure_setup. If it stays off, ALF_GPU_FAULT_TAU and ALF_GPU_SELFTEST=4 stop the run (they would act on nothing).
 !--------------------------------------------------------------------
   Subroutine gpu_tau_setup(walker)
     Implicit none
@@ -170,7 +170,7 @@ Contains
        reason = 'Ltau /= 1'
     elseif (Projector .or. reconstruction_needed) then
        reason = 'Projector or reconstruction'
-    elseif (.not. gpu_obs_tau_active()) then
+    elseif (.not. gpu_measure_tau_dev()) then
        reason = 'device tau observables inactive'
     elseif (.not. Tau_step_on_device()) then
        reason = 'time_displaced = host'
@@ -274,6 +274,7 @@ Contains
        return
     endif
     call tau_begin(GR)
+    call gpu_measure_g00_same(.false.)             ! G00 is new: the slot measure symmetrises it again
     GT0 => GT0_d
     G0T => G0T_d
     G00 => G00_d
@@ -309,6 +310,7 @@ Contains
     do nfe = 1, t_nfe
        call tau_stab_cgr(nfe, nst, chk(:, Calc_Fl_map(nfe)))
     enddo
+    call gpu_measure_g00_same(.false.)             ! CGR2_2 wrote G00: the slot measure symmetrises it again
   end subroutine Tau_dev_stab
 
 !> @brief end: leaves the device udvr clean, waits for the device (cuSOLVER info), counts the pass.

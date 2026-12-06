@@ -44,6 +44,7 @@
 
       Use Observables, only: Obser_Latt
       Use Lattices_v3, only: Lattice, Unit_cell
+      Use Predefined_Obs_device, only: obs_mode, OBS_HOST, OBS_SPINSUN, Obs_dev_corr, Obs_dev_tcorr
       Use Predefined_Obs_common, only: Obs_check_list, Obs_check_file, Obs_count_sign
 
       Implicit none
@@ -77,6 +78,11 @@
         Call Obs_check_list( 'Predefined_Obs_eq_SpinSUN_measure', List, Size(GR,1) )
         Call Obs_check_file( 'Predefined_Obs_eq_SpinSUN_measure', Obs, "SpinZ" )
         Call Obs_count_sign( Obs, ZS )
+
+        If (obs_mode /= OBS_HOST) Then
+           Call Obs_dev_corr(OBS_SPINSUN, Latt, List, N_SUN, ZS, ZP, GR, Obs)
+           Return
+        endif
 
         N_FL = Size(GR,3)
         If (N_FL == 1)   then
@@ -122,6 +128,11 @@
         Call Obs_check_file( 'Predefined_Obs_tau_SpinSUN_measure', Obs, "SpinZ" )
         Call Obs_check_list( 'Predefined_Obs_tau_SpinSUN_measure', List, Size(GT0,1) )
         Call Obs_count_sign( Obs, ZS, NT )
+
+        If (obs_mode /= OBS_HOST) Then
+           Call Obs_dev_tcorr(OBS_SPINSUN, Latt, List, N_SUN, NT, ZS, ZP, GT0, G0T, G00, GTT, Obs)
+           Return
+        endif
 
         N_FL = Size(GT0,3)
         Z =  cmplx(dble(N_SUN),0.d0, kind(0.D0))

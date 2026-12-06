@@ -132,9 +132,6 @@
       Use Predefined_Hoppings
       Use LRC_Mod
       Use Natural_Constants, only: Eps_small
-#ifdef ALF_GPU
-      Use gpu_obs_mod, only: gpu_obs_setup, gpu_obs_active, gpu_obs_measure
-#endif
 
       Implicit none
       
@@ -554,6 +551,7 @@
 !--------------------------------------------------------------------
         Subroutine  Alloc_obs(Ltau)
 
+          Use Predefined_Obs, only: Predefined_Obs_set_helpers_only
           Implicit none
           !>  Ltau=1 if time displaced correlations are considered.
           Integer, Intent(In) :: Ltau
@@ -672,12 +670,9 @@
              endif
           endif
 
-#ifdef ALF_GPU
-          ! device observables: hand the model data over (the sweep then measures on the device, see gpu_obs_mod)
-          Call gpu_obs_setup(Latt, Latt_unit, List, Invlist, Hopping_Matrix, N_SUN, N_FL, Ham_U, Ham_U2, &
-               &             str_to_upper(Lattice_type) == "BILAYER_SQUARE" .or. str_to_upper(Lattice_type) == "BILAYER_HONEYCOMB", &
-               &             ham_h0, Symm)
-#endif
+          ! Obser and ObserT read the Green functions only through the Predefined_Obs helpers (a device variant of the
+          ! slot measure may evaluate them on the device)
+          Call Predefined_Obs_set_helpers_only()
 
         End Subroutine Alloc_obs
 
@@ -715,15 +710,9 @@
           !Local
           Complex (Kind=Kind(0.d0)), allocatable :: GRC(:,:,:)
           Complex (Kind=Kind(0.d0)) :: Zrho, Zkin, ZPot, ZP,ZS
-          Integer :: I,J, nf, dec, I1, no_I
+          Real    (Kind=Kind(0.d0)) :: w(Latt_unit%Norb)
+          Integer :: I, dec, no_I
 
-#ifdef ALF_GPU
-          If (gpu_obs_active()) then
-             ! Obs_scal, Obs_eq (and Obs_local) accumulate on the device; gpu_obs_flush adds them before Pr_obs
-             Call gpu_obs_measure(GR, Phase, Ntau, Mc_step_weight)
-             Return
-          Endif
-#endif
           ZP = PHASE/Real(Phase, kind(0.D0))
           ZS = Real(Phase, kind(0.D0))/Abs(Real(Phase, kind(0.D0)))
 
@@ -731,14 +720,7 @@
 
           allocate(GRC(Ndim,Ndim,N_FL))
           
-          Do nf = 1,N_FL
-             Do I = 1,Ndim
-                Do J = 1,Ndim
-                   GRC(I, J, nf) = -GR(J, I, nf)
-                Enddo
-                GRC(I, I, nf) = 1.D0 + GRC(I, I, nf)
-             Enddo
-          Enddo
+          Call Predefined_Obs_GRC(GR, GRC)
           ! GRC(i,j,nf) = < c^{dagger}_{i,nf } c_{j,nf } >
 
           ! Compute scalar observables.
@@ -754,38 +736,20 @@
           Obs_scal(1)%Obs_vec(1)  =    Obs_scal(1)%Obs_vec(1) + Zkin *ZP* ZS
 
 
-          ZPot = cmplx(0.d0, 0.d0, kind(0.D0))
           dec = 1
           If ( N_FL == 2 ) dec = 2
+          w = ham_U
           if ( str_to_upper(Lattice_type) == "BILAYER_SQUARE" .or. str_to_upper(Lattice_type) =="BILAYER_HONEYCOMB" ) then
-             Do I = 1,Latt%N
-                do no_I = 1,Latt_unit%Norb
-                   I1 = Invlist(I,no_I)
-                   ! Same weights as Ham_U_vec in Ham_V (without the 1/N_SUN): U on the first Norb/2 orbitals, U2 on the rest
-                   if (no_I <= Latt_unit%Norb/2) then
-                      ZPot = ZPot + Grc(i1,i1,1) * Grc(i1,i1, dec)* ham_U
-                   else
-                      ZPot = ZPot + Grc(i1,i1,1) * Grc(i1,i1, dec)* ham_U2
-                   endif
-                enddo
-             Enddo
-          else
-             Do I = 1,Latt%N
-                do no_I = 1,Latt_unit%Norb
-                   I1 = Invlist(I,no_I)
-                   ZPot = ZPot + Grc(i1,i1,1) * Grc(i1,i1, dec)* ham_U
-                enddo
-             Enddo
-          Endif
-          Obs_scal(2)%Obs_vec(1)  =  Obs_scal(2)%Obs_vec(1) + Zpot * ZP*ZS
-
-
-          Zrho = cmplx(0.d0,0.d0, kind(0.D0))
-          Do nf = 1,N_FL
-             Do I = 1,Ndim
-                Zrho = Zrho + Grc(i,i,nf)
+             ! Same weights as Ham_U_vec in Ham_V (without the 1/N_SUN): U on the first Norb/2 orbitals, U2 on the rest
+             do no_I = 1,Latt_unit%Norb
+                if (no_I > Latt_unit%Norb/2) w(no_I) = ham_U2
              enddo
-          enddo
+          Endif
+          ZPot = Predefined_Obs_onsite_pair(GRC, 1, dec, Latt, Latt_unit, Invlist, w)
+          Obs_scal(2)%Obs_vec(1)=  Obs_scal(2)%Obs_vec(1) + Zpot * ZP*ZS
+
+
+          Zrho = Predefined_Obs_density(GRC)
           Zrho = Zrho* dble(N_SUN)
           Obs_scal(3)%Obs_vec(1)  =    Obs_scal(3)%Obs_vec(1) + Zrho * ZP*ZS
 
@@ -797,13 +761,7 @@
                Obs_local(I)%N         =  Obs_local(I)%N + 1
                Obs_local(I)%Ave_sign  =  Obs_local(I)%Ave_sign + Real(ZS,kind(0.d0))
             Enddo
-            Do I = 1,Latt%N
-               do no_I = 1,Latt_unit%Norb
-                  I1 = Invlist(I,no_I)
-                  Obs_Local(1)%Obs_Latt(I,1,no_I) = Obs_Local(1)%Obs_Latt(I,1,no_I)  + & 
-                  &       (Grc(i1,i1,1)  -  Grc(i1,i1, dec))*ZP*ZS 
-               enddo
-            Enddo
+            Call Predefined_Obs_local_diff(Latt, Latt_unit, Invlist, GRC, 1, dec, ZS, ZP, Obs_Local(1))
           endif
 
           ! Standard two-point correlations

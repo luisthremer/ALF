@@ -139,8 +139,10 @@ GPU_CASES = [
      r"propagate_slice = noop is experimental; set allow_experimental = \.true\. in the acceleration file"),
     ("propagate-noop-allowed", ACCEL, '&ACCEL\nallow_experimental = .true.\ngpu_disable = .true.\npropagate_slice = "noop"\n/\n',
      "run", r"(?s)GPU INFO.*propagate_slice\s*= noop\s+\(file\)\s+experimental"),
-    # slot measure (ticket #27): host only until the device variant (#28)
-    ("measure-default-gpu", None, None, "run", r"(?s)GPU INFO.*measure\s*= host\s+\(untuned default\)"),
+    # slot measure (ticket #27): the device variant by default since #28; the host variant keeps the GPU path, observables on the host
+    ("measure-default-gpu", None, None, "run", r"(?s)GPU INFO.*measure\s*= openmp_offload\s+\(untuned default\)"),
+    ("measure-host-gpu-on", ACCEL, '&ACCEL\nmeasure = "host"\n/\n', "run",
+     r"(?s)GPU INFO.*measure\s*= host\s+\(file\).*GPU observables \(step 1e\): HOST, reason: measure = host"),
     # slot time_displaced (ticket #26): the device variant by default (it hands over to the host variant when the device
     # tau pass is off); the host variant may be chosen with the GPU path on (TAU_M then reads G on the host)
     ("time-displaced-default-gpu", None, None, "run", r"(?s)GPU INFO.*time_displaced\s*= openmp_offload\s+\(untuned default\)"),

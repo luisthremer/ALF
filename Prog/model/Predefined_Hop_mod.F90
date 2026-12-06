@@ -50,6 +50,7 @@
       use iso_fortran_env, only: output_unit, error_unit
       use Hamiltonian_main, only: Group_Comm
       Use comm_mod, only: comm_rank, comm_size, comm_world_rank
+      Use Predefined_Obs_device, only: obs_mode, OBS_HOST, OBS_GRC, Obs_dev_scal, Obs_dev_term
       Implicit none
 
       Logical, private, save :: pinning_notice_issued = .false.
@@ -1896,6 +1897,13 @@
            endif
         endif
 
+        if (obs_mode /= OBS_HOST) then
+           ! Device modes (Predefined_Obs_device): the sums below as Wick terms c GRC(i,j,nf).
+           if (Obs_dev_scal('kinetic energy', Z_Kin)) return
+           call Compute_Kin_record()
+           return
+        endif
+
         select case (inquire_hop(this))
         case(0)  !  Zero
            Z_Kin = cmplx(0.d0,0.d0,Kind(0.d0))
@@ -1946,6 +1954,60 @@
               enddo
            enddo
         end select
+
+      contains
+
+        !> the terms of the sums above, in their order
+        subroutine Compute_Kin_record()
+          select case (inquire_hop(this))
+          case(0)
+          case(1)
+             N_FL  =  Size(GRC,3)
+             do nf = 1,N_FL
+                do I = 1, Latt%N
+                   Do no_I = 1, Latt_Unit%Norb
+                      I1   = Invlist(I,no_I)
+                      call Obs_dev_term(this(nf)%T_Loc(no_I), I1, I1, nf, OBS_GRC)
+                   Enddo
+                enddo
+             enddo
+          case default
+             N_FL  =  Size(GRC,3)
+             do nf = 1,N_FL
+                N_Phi     = this(nf)%N_Phi
+                Phi_X     = this(nf)%Phi_X
+                Phi_Y     = this(nf)%Phi_Y
+                Bulk      = this(nf)%Bulk
+                DO I = 1, Latt%N
+                   do Nb = 1, this(nf)%N_bonds
+                      no_I = this(nf)%list(Nb,1)
+                      no_J = this(nf)%list(Nb,2)
+                      n_1  = this(nf)%list(Nb,3)
+                      n_2  = this(nf)%list(Nb,4)
+                      J    = Latt%nnlist(I,n_1,n_2)
+                      Z    = this(nf)%T(Nb)*Generic_hopping(I,no_I, n_1, n_2, no_J, N_Phi, Phi_x,Phi_y, Bulk, Latt, Latt_Unit)
+                      I1   = Invlist(I,no_I)
+                      J1   = Invlist(J,no_J)
+                      if(present(pinned_vertices)) then
+                         Z = Z*get_pinning_factor(I1, J1, N_pinned_vertices, pinned_vertices, pinning_factor, nf) + &
+                              & get_pinning_offset(I1, J1, N_pinned_vertices, pinned_vertices, pinning_offset, nf)
+                      endif
+                      call Obs_dev_term(Z, I1, J1, nf, OBS_GRC)
+                      call Obs_dev_term(conjg(Z), J1, I1, nf, OBS_GRC)
+                   enddo
+                   Do no_I = 1, Latt_Unit%Norb
+                      I1   = Invlist(I,no_I)
+                      Z = this(nf)%T_Loc(no_I)
+                      if(present(pinned_vertices)) then
+                         Z = Z*get_pinning_factor(I1, I1, N_pinned_vertices, pinned_vertices, pinning_factor, nf) + &
+                              & get_pinning_offset(I1, I1, N_pinned_vertices, pinned_vertices, pinning_offset, nf)
+                      endif
+                      call Obs_dev_term(Z, I1, I1, nf, OBS_GRC)
+                   Enddo
+                enddo
+             enddo
+          end select
+        end subroutine Compute_Kin_record
 
       end Subroutine Predefined_Hoppings_Compute_Kin
 !--------------------------------------------------------------------

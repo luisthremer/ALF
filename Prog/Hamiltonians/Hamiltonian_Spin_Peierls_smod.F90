@@ -542,6 +542,7 @@
 !--------------------------------------------------------------------
         Subroutine  Alloc_obs(Ltau)
 
+          Use Predefined_Obs, only: Predefined_Obs_set_helpers_only
           Implicit none
           !>  Ltau=1 if time displaced correlations are considered.
           Integer, Intent(In) :: Ltau
@@ -610,6 +611,9 @@
                  endif
               enddo
            endif
+           ! Obser and ObserT read the Green functions only through the Predefined_Obs helpers (a device variant of the
+           ! slot measure may evaluate them on the device)
+           Call Predefined_Obs_set_helpers_only()
          End Subroutine Alloc_obs
 
 !--------------------------------------------------------------------
@@ -646,23 +650,17 @@
           !Local
           Complex (Kind=Kind(0.d0)) :: GRC(Ndim,Ndim,N_FL)
           Complex (Kind=Kind(0.d0)) :: ZP, ZS, Zrho,  ZPot,Zmag, Z_phi_x,  Z_phi_y
-          Integer :: I, I1, J, J1, nf, no_I,  no_J, nc,  nc1, imj
-          ! Add local variables as needed
+          Integer :: I, J, no_I,  no_J, nc,  nc1, imj
+          Integer :: bonds(Latt%N, Latt_phi_unit%Norb, 2)
+! Add local variables as needed
 
           ZP = PHASE/Real(Phase, kind(0.D0))
           ZS = Real(Phase, kind(0.D0))/Abs(Real(Phase, kind(0.D0)))
 
           ZS = ZS*Mc_step_weight
           
-          Do nf = 1,N_FL
-             Do I = 1,Ndim
-                Do J = 1,Ndim
-                   GRC(I, J, nf) = -GR(J, I, nf)
-                Enddo
-                GRC(I, I, nf) = 1.D0 + GRC(I, I, nf)
-             Enddo
-          Enddo
-          ! GRC(i,j,nf) = < c^{dagger}_{i,nf } c_{j,nf } >
+          Call Predefined_Obs_GRC(GR, GRC)
+! GRC(i,j,nf) = < c^{dagger}_{i,nf } c_{j,nf } >
 
           ! Compute scalar observables.
           Do I = 1,Size(Obs_scal,1)
@@ -687,14 +685,10 @@
           Obs_scal(3)%Obs_vec(1)  =  Obs_scal(3)%Obs_vec(1) + Z_phi_x * ZP*ZS
           Obs_scal(3)%Obs_vec(2)  =  Obs_scal(3)%Obs_vec(2) + Z_phi_y * ZP*ZS
           
-          Zrho = cmplx(0.d0, 0.d0, kind(0.D0))
-          ZPot = cmplx(0.d0, 0.d0, kind(0.D0))
           Zmag = cmplx(0.d0, 0.d0, kind(0.D0))
-          Do I = 1,Ndim
-             ZPot = ZPot + Grc(i,i,1) * Grc(i,i,1)
-             ZRho = ZRho + Grc(i,i,1) + Grc(i,i,1)
-          Enddo
-          Zpot = Zpot 
+          ZPot = Predefined_Obs_onsite_pair(GRC, 1, 1)
+          ZRho = Predefined_Obs_density(GRC, fl=[1, 1])
+Zpot = Zpot 
           ZRho = ZRho*real(N_SUN,kind(0.d0))
           Obs_scal(1)%Obs_vec(1)  =  Obs_scal(1)%Obs_vec(1) + Zpot * ZP*ZS
           Obs_scal(2)%Obs_vec(1)  =  Obs_scal(2)%Obs_vec(1) + ZRho * ZP*ZS
@@ -708,32 +702,19 @@
           Do I  = 1, Latt%N
              Do  No_I = 1, Latt_phi_unit%Norb
                 nc  = listb(I,no_I)
-                If (no_I == 1) then
-                   I1 = latt%nnlist(I,1,0)
-                else
-                   I1 = latt%nnlist(I,0,1)
-                endif
                 Do  J  =  1, Latt%N
                    DO no_J  =  1, Latt_phi_unit%Norb
                       nc1  = listb(J,no_J)
-                      If (no_J == 1) then
-                         J1 = latt%nnlist(J,1,0)
-                      else
-                         J1 = latt%nnlist(J,0,1)
-                      endif
                       imj  = latt%imj(I,J)
                       Obs_eq(2)%Obs_Latt(imj,1,no_I,no_J) =  Obs_eq(2)%Obs_Latt(imj,1,no_I,no_J) + &
                            &    Aimag(nsigma%f(nc,ntau)) * Aimag(nsigma%f(nc1,ntau)) *ZP*ZS
-                      Obs_eq(3)%Obs_Latt(imj,1,no_I,no_J) =  Obs_eq(3)%Obs_Latt(imj,1,no_I,no_J) + &
-                           &    Predefined_Obs_dimer_eq(I,I1,J,J1, GR, GRC, N_SUN, N_FL)*ZP*ZS
                    Enddo
                 Enddo
                 Obs_eq(2)%Obs_Latt0(no_I) = Obs_eq(2)%Obs_Latt0(no_I)  + Aimag(nsigma%f(nc,ntau)) *ZP*ZS
-                Obs_eq(3)%Obs_Latt0(no_I) = Obs_eq(3)%Obs_Latt0(no_I) +  &
-                     &  Predefined_Obs_dimer0_eq(I,I1, GR, N_SUN, N_FL) * ZP*ZS
-
              Enddo
           Enddo
+          Call SP_bonds(bonds)
+          Call Predefined_Obs_eq_Dimer_measure(Latt, bonds, GR, GRC, N_SUN, ZS, ZP, Obs_eq(3))
 
         end Subroutine Obser
 
@@ -775,8 +756,9 @@
           
           !Locals
           Complex (Kind=Kind(0.d0)) :: ZP, ZS
-          Integer :: I, I1, J, J1, No_I, No_J, imj,  nc, nc1, nt_st
-          Real (Kind=Kind(0.d0)) :: X
+          Integer :: I, J, No_I, No_J, imj,  nc, nc1, nt_st
+          Integer :: bonds(Latt%N, Latt_phi_unit%Norb, 2)
+Real (Kind=Kind(0.d0)) :: X
           ! Add local variables as needed
 
           ZP = PHASE/Real(Phase, kind(0.D0))
@@ -795,19 +777,9 @@
           Do I  = 1, Latt%N
              Do  No_I = 1, Latt_phi_unit%Norb
                 nc  = listb(I,no_I)
-                If (no_I == 1) then
-                   I1 = latt%nnlist(I,1,0)
-                else
-                   I1 = latt%nnlist(I,0,1)
-                endif
                 Do  J  =  1, Latt%N
                    DO no_J  =  1, Latt_phi_unit%Norb
                       nc1  = listb(J,no_J)
-                      If (no_J == 1) then
-                         J1 = latt%nnlist(J,1,0)
-                      else
-                         J1 = latt%nnlist(J,0,1)
-                      endif
                       imj  = latt%imj(I,J)
                       X  = 0.d0
                       do  nt_st =  1,Ltrot
@@ -815,18 +787,35 @@
                       enddo
                       X = X/dble(Ltrot)
                       Obs_tau(2)%Obs_Latt(imj,NT+1,no_I,no_J) =  Obs_tau(2)%Obs_Latt(imj,NT+1,no_I,no_J) + &
-                           &     cmplx(X,0.d0,kind(0.d0))*ZP*ZS           
-                      Obs_tau(3)%Obs_Latt(imj,NT+1,no_I,no_J) =  Obs_tau(3)%Obs_Latt(imj,NT+1,no_I,no_J) + &
-                           &     Predefined_Obs_dimer_tau(I, I1, J, J1, GT0,G0T,G00,GTT, N_SUN, N_FL)*ZP*ZS
+                           &     cmplx(X,0.d0,kind(0.d0))*ZP*ZS
                    Enddo
                 Enddo
                 Obs_tau(2)%Obs_Latt0(no_I) = Obs_tau(2)%Obs_Latt0(no_I)  + Aimag(nsigma%f(nc,NPBC_beta(NT+1,Ltrot) )) *ZP*ZS
-                Obs_tau(3)%Obs_Latt0(no_I) = Obs_tau(3)%Obs_Latt0(no_I)  + &
-                     &                       Predefined_Obs_dimer0_eq(I,I1, GTT, N_SUN, N_FL)*ZP*ZS
              Enddo
           Enddo
-          
+          Call SP_bonds(bonds)
+          Call Predefined_Obs_tau_Dimer_measure(Latt, bonds, NT, GT0, G0T, G00, GTT, N_SUN, ZS, ZP, Obs_tau(3))
+
         end Subroutine OBSERT
+
+!--------------------------------------------------------------------
+!> @brief The bonds of the dimer observables: bonds(I, 1, 1:2) = site I and its neighbour in direction a1, bonds(I, 2, :)
+!> in direction a2 (if the phonon unit cell has two bonds).
+!--------------------------------------------------------------------
+        Subroutine SP_bonds(bonds)
+          Integer, Intent(out) :: bonds(:,:,:)
+          Integer :: I, no_I
+          Do I  = 1, Latt%N
+             Do  No_I = 1, Latt_phi_unit%Norb
+                bonds(I,no_I,1) = I
+                If (no_I == 1) then
+                   bonds(I,no_I,2) = latt%nnlist(I,1,0)
+                else
+                   bonds(I,no_I,2) = latt%nnlist(I,0,1)
+                endif
+             Enddo
+          Enddo
+        end Subroutine SP_bonds
 !--------------------------------------------------------------------
 !> @brief
 !> Periodic  boundary  conditions
