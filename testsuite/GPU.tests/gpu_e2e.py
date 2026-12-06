@@ -68,6 +68,7 @@ CASES = [
     ("mz-standard", {}, {"ALF_GPU_SELFTEST": "1"}, "ok"),
     ("mz-delayed-N4", {"Sequential_scheme": '"delayed"', "N_delay": "4"}, {}, "ok"),
     ("mz-submatrix-N4", {"Sequential_scheme": '"submatrix"', "N_delay": "4"}, {}, "ok"),
+    ("mz-submatrix-N4-blkfuse", {"Sequential_scheme": '"submatrix"', "N_delay": "4"}, {"ALF_GPU_BLK_FUSE": "1"}, "ok"),
     ("su2-standard", {"Mz": ".F."}, {}, "ok"),
     ("su2-delayed-N4", {"Mz": ".F.", "Sequential_scheme": '"delayed"', "N_delay": "4"}, {}, "ok"),
     ("mz-ltau0", {"Ltau": "0"}, {}, "ok"),
@@ -211,7 +212,8 @@ ACCEL_ENV = {"ALF_GPU_DISABLE": ("gpu_disable", {"1": ".true."}, False), "ALF_GP
              "ALF_GPU_HOPD": ("gpu_hopd", {"1": ".true."}, True), "ALF_GPU_VXB": ("gpu_vxb", {"0": ".false.", "1": ".true."}, True),
              "ALF_GPU_VXB_M": ("gpu_vxb_m", None, True), "ALF_GPU_VXB_NT": ("gpu_vxb_nt", None, True),
              "ALF_GPU_VXB_NAT": ("gpu_vxb_nat", None, True), "ALF_GPU_CGR_LU": ("cgr_phase", {"0": '"tracked"', "1": '"lu"'}, True),
-             "ALF_CGR_LU": ("cgr_phase", {"0": '"tracked"', "1": '"lu"'}, True)}
+             "ALF_CGR_LU": ("cgr_phase", {"0": '"tracked"', "1": '"lu"'}, True),
+             "ALF_GPU_BLK_FUSE": ("gpu_blk_fuse", {"1": ".true."}, True)}
 
 # Debug switches (ticket #17): the cases below still name them as the old environment variables; run() writes them to the debug
 # namelist <d>/debug (named by Debug_file in parameters), which only a debug build (--debug-build) reads. Other builds skip those cases.
