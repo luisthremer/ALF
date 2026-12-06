@@ -108,7 +108,7 @@ alf_vxb_host.o: alf_vxb_host.cpp alf_vxb_body.h
 # by GCC; icpx defaults to -fp-model=fast, so precise is asked for), -march=native of the build host by default (VXH_ARCH=: portable)
 VXH_ARCH ?= -march=native
 VXH_FP := $(if $(findstring icpx,$(CXX)),-fp-model=precise,)
-alf_vxb_hostexec.o: alf_vxb_hostexec.cpp alf_vxb_body.h
+alf_vxb_hostexec.o: alf_vxb_hostexec.cpp alf_vxb_body.h alf_vxb_body_hostfast.h
 	$(CXX) -O3 $(VXH_ARCH) $(VXH_FP) -std=c++17 -fno-exceptions $(SRCINC) -c $< -o $@
 alf_vxb_cuda.o: alf_vxb_cuda.cu alf_vxb_body.h
 	$(NVCC) -O3 -std=c++17 -arch=sm_$(VXB_SM) $(SRCINC) -c $< -o $@
