@@ -126,6 +126,8 @@ CASES = [
     ("fault-obs", {}, {"ALF_GPU_DEBUG": "1", "ALF_GPU_FAULT": "obs"}, "fault"),
     ("fault-tau-prop", {}, {"ALF_GPU_DEBUG": "1", "ALF_GPU_FAULT_TAU": "prop"}, "fault"),
     ("fault-tau-blocks", {}, {"ALF_GPU_DEBUG": "1", "ALF_GPU_FAULT_TAU": "blocks"}, "fault"),
+    ("fault-tau-prop-taubgs", {}, {"ALF_GPU_DEBUG": "1", "ALF_GPU_FAULT_TAU": "prop", "ALF_GPU_TAU_BGS": "1", "ALF_GPU_STAB_BGS_NB": "4"}, "fault"),
+    ("fault-tau-blocks-taubgs", {}, {"ALF_GPU_DEBUG": "1", "ALF_GPU_FAULT_TAU": "blocks", "ALF_GPU_TAU_BGS": "1", "ALF_GPU_STAB_BGS_NB": "4"}, "fault"),
     ("fault-stab-perm", {}, {"ALF_GPU_DEBUG": "1", "ALF_GPU_FAULT_STAB": "perm"}, "abort"),
     # a flipped sign of the tracked det(U) phase must be stopped by the check mode (compares with the LU phase)
     ("fault-stab-det", {}, {"ALF_GPU_DEBUG": "1", "ALF_GPU_CGR_LU": "2", "ALF_GPU_FAULT_STAB": "det"}, "abort"),
