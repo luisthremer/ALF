@@ -79,8 +79,8 @@ Module gpu_vxb_mod
   Use accel_config_mod, only: Accel_declare_flag, Accel_declare_number, Accel_get_int, Accel_get_log, ACCEL_EXPERIMENTAL
   Use device_memory_mod, only: Dev_map_vxblock, Dev_unmap_vxblock, g_d, nsigma_d, V_E, V_exp, V_g, V_M, V_meta, V_NMAX, V_P, &
        &                       V_phi4, V_type, V_U, vrk, vn, vact, vacc, vpl, vex, vhs, vrw, bv, bS, bsz, ph_d, Gs, Bm, &
-       &                       KA, CT, RT, TC, BR, WM, WI, Sync_to_device, Sync_to_host, Sync_to_device_r, &
-       &                       Sync_to_device_i, Sync_to_host_i
+       &                       KA, CT, RT, TC, BR, WM, WI, XP, Dev_map_vxhost, Dev_unmap_vxhost, Sync_to_device, &
+       &                       Sync_to_host, Sync_to_device_r, Sync_to_device_i, Sync_to_host_i
   Use gpu_state_mod, only: gpu_env_get, gpu_env_is, info_line, upd_cnt
   Use gpu_wrap_mod, only: nd_factors, nd_work
   Use omp_lib, only: omp_get_thread_num, omp_get_num_threads
@@ -123,7 +123,7 @@ Module gpu_vxb_mod
   ! gpu_vxb_host: the vertex chain on the host (vxb_block_host).  XP(MB,4*MB) host + device, per block [K | A | B | Gs] in the
   ! columns 1:2m | 2m+1:3m | 3m+1:4m (leading dimension MB); on entry its columns 1:m hold G0(S,S) (k_gather_hx); G0h host only
   Logical, Save :: hx_on = .false.
-  Complex (Kind=Kind(0.d0)), Allocatable, Save, Target :: XP(:,:), G0h(:,:)
+  Complex (Kind=Kind(0.d0)), Allocatable, Save, Target :: G0h(:,:)   ! XP: device_memory_mod
 
 Contains
 
@@ -206,8 +206,7 @@ Contains
     if (hx_on) then
        allocate(XP(MB,4*MB), G0h(MB,MB))
        XP = (0.d0,0.d0); G0h = XP(1,1)
-       !$omp target enter data map(alloc: XP)
-       call Sync_to_device('vertex-block host chain', size(XP), XP)
+       call Dev_map_vxhost()
     endif
   end subroutine vxb_alloc
 
@@ -217,7 +216,7 @@ Contains
     if (.not. allocated(vn)) return
     call Dev_unmap_vxblock()
     if (hx_on) then
-       !$omp target exit data map(delete: XP)
+       call Dev_unmap_vxhost()
        deallocate(XP, G0h)
        hx_on = .false.
     endif
