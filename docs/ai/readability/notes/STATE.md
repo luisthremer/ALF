@@ -1,5 +1,5 @@
 # Manager state for spec luisthremer/ALF#2 (readable ALF) - read this first after a restart
-Updated 2026-12-06 ~00:30. Full history: STATE_LOG_2026-12-05.md (same folder). Repo copy: docs/ai/readability/notes/.
+Updated 2026-12-06 (after the code review merge). Full history: STATE_LOG_2026-12-05.md (same folder). Repo copy: docs/ai/readability/notes/.
 
 ## Standing rules (owner's weekend mandate, confirmed by the owner in the manager session)
 - Goal by Monday: every ticket of #2 done; priority inside each ticket: finite T, sequential updates, Ltau 0/1, every model;
@@ -22,7 +22,7 @@ Updated 2026-12-06 ~00:30. Full history: STATE_LOG_2026-12-05.md (same folder). 
 - Do not start the next phase (speed). No canvas branches (owner 2026-12-05).
 
 ## Branches
-Integration: cm/dev/readability-integrate (worktree ALF_WORKFOLDER/readability-integrate), tip aa30cba2 (#35 merge; + STATE docs commit), draft PR #34
+Integration: cm/dev/readability-integrate (worktree ALF_WORKFOLDER/readability-integrate), tip 599f64cf (code review merge; + STATE docs commit), draft PR #34
 -> Code-modularity-GPU-luis. CI (full matrix) runs on each push to the integration branch. Ticket branches
 cm/dev/readability-<n> in worktrees under ALF_WORKFOLDER/.bare/.claude/worktrees/agent-*.
 
@@ -36,8 +36,12 @@ on SuperMUC + A30 (+ MI210 compile) -> start a worker "verify host gates of #<n>
 #<n> from <tip>: read SLOT_TICKET_BRIEF.md and the ticket, finish, run all gates". Treat any gate not recorded in a
 commit message or GPU_LEDGER.md as not run. Before merging, check the branch contains the current integration tip.
 Next: #30 (29 28 26 25 23 all merged: unblocked)
-#31 (30), #33 (30). Then: code review of the integration branch (code-review skill), one fix worker, message steering
-to merge PR #34, tag luis/spec2-done-<date>.
+#31 (30), #33 (30). Code review DONE (merged 599f64cf, branch cm/dev/readability-review): code-review high over
+Code-modularity-GPU-luis...integrate, 8 findings; fixed 3 (long env value ignored in check_env_row; Accel_check
+var_status(0) for an undeclared default variant; make tidy missed householder_qr_device_mod); open as KNOWN_ISSUES
+CR2-1 (Accel lines > 256 cut), CR2-2 (spurious moved hint), class C; 4 rejected after reading the code. CT1/BT2 flake of
+43-prog-checks-fail fixed (shared seeds file; one directory per case). Gates: S1 bitwise 5 variants, ctest, CI checks.
+Next: message steering to merge PR #34, tag luis/spec2-done-<date>.
 
 ## Mode from 2026-12-06 (owner decision via steering): one fresh session per ticket
 Steering starts one session per ticket; that session reads TICKET_SESSION.md first and merges/closes its own ticket.
