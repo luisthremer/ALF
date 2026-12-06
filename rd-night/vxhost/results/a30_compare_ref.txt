@@ -1,0 +1,32 @@
+base dev vs base again:
+datasets compared 17 (only in A 0, only in B 0); max rel diff (vs dataset max) 9.161e-16 at Ener_scal/obser
+confout (field configuration + seeds) bit-identical: True
+dev acc 0.3738124302455357 precG_max 5.0251948854936950E-011
+T1024_base_again acc 0.3738124302455357 precG_max 5.0251948854936950E-011
+base again vs off:
+datasets compared 17 (only in A 0, only in B 0); max rel diff (vs dataset max) 4.273e-16 at Green_eq/obser
+confout (field configuration + seeds) bit-identical: True
+T1024_base_again acc 0.3738124302455357 precG_max 5.0251948854936950E-011
+T1024_ref_off acc 0.3738124302455357 precG_max 5.0251948854936950E-011
+== T1024
+off vs on:
+datasets compared 17 (only in A 0, only in B 0); max rel diff (vs dataset max) 9.594e-12 at SpinZ_eq/obser
+confout (field configuration + seeds) bit-identical: True
+T1024_ref_off acc 0.3738124302455357 precG_max 5.0251948854936950E-011
+T1024_ref_on acc 0.3738124302455357 precG_max 4.5066256724905898E-011
+base dev vs off:
+datasets compared 17 (only in A 0, only in B 0); max rel diff (vs dataset max) 5.725e-16 at Ener_scal/obser
+confout (field configuration + seeds) bit-identical: True
+dev acc 0.3738124302455357 precG_max 5.0251948854936950E-011
+T1024_ref_off acc 0.3738124302455357 precG_max 5.0251948854936950E-011
+== K1152
+off vs on:
+datasets compared 22 (only in A 0, only in B 0); max rel diff (vs dataset max) 1.808e-14 at SpinZ_eq/obser
+confout (field configuration + seeds) bit-identical: True
+K1152_ref_off acc 0.3982476128472222 precG_max 2.0405588941281699E-011
+K1152_ref_on acc 0.3982476128472222 precG_max 1.7597099725752474E-011
+base dev vs off:
+datasets compared 22 (only in A 0, only in B 0); max rel diff (vs dataset max) 0.000e+00 at -
+confout (field configuration + seeds) bit-identical: True
+dev acc 0.3982476128472222 precG_max 2.0405588941281699E-011
+K1152_ref_off acc 0.3982476128472222 precG_max 2.0405588941281699E-011
