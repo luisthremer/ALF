@@ -69,7 +69,10 @@ CASES = [
     ("fault-kondo-auto", dict(KONDO, Sequential_scheme='"auto"'), dict(FAULT, ALF_GPU_VXB_M="8"), "fault"),
     ("tV-delayed-N4", dict(TV, **DLY), {}, "ok"),
     ("sp-submatrix-N4", dict(SP, **SUB), {}, "ok"),
+    ("sp-auto", dict(SP, Sequential_scheme='"auto"'), {}, "ok"),       # ADR 0010: device vertex blocks (slice-local bare action)
+    ("fault-sp-auto", dict(SP, Sequential_scheme='"auto"'), dict(FAULT, ALF_GPU_VXB_M="8"), "fault"),
     ("z2-standard", Z2, {}, "ok"),
+    ("z2-auto", dict(Z2, Sequential_scheme='"auto"'), {}, "ok"),       # ADR 0010: per-vertex device update (not slice-local)
     ("proj-mz", PROJ, {}, "ok"),
     ("proj-su2-delayed-N4", dict(PROJ, Mz=".F.", **DLY), {}, "ok"),
     ("mz-gtau", GT, {}, "ok"),

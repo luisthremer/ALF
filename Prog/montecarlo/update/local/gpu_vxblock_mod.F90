@@ -133,6 +133,8 @@ Contains
        ok = ok .and. Accel_get_log('gpu_vxb')
        ! proposals of a pass are drawn up front: valid when flip (always) and ham%S0 of a vertex depend on no other field of
        ! the slice; the model declares the second (ADR 0010)
+       if (ok .and. .not. S0_slice_local) call info_line('GPU vertex blocks (P2.13): OFF, the bare action is not ' // &
+            & 'slice-local (S0_slice_local, ADR 0010): per-vertex device update')
        ok = ok .and. S0_slice_local
        ok = ok .and. .not. reconstruction_needed .and. N_FL_eff == N_FL .and. N_FL == 1   ! N_FL = 2 paths untested
        if (ok) then
