@@ -31,5 +31,5 @@ same = set(ca) == set(cb) and all(ca[k].shape == cb[k].shape and np.array_equal(
 print("confout (field configuration + seeds) bit-identical:", same)
 for d in (a, b):
     t = open(os.path.join(d, "info")).read()
-    g = lambda p: re.search(p, t).group(1)
+    g = lambda p: re.search(p, t, re.M).group(1)
     print(d.rstrip("/").split("/")[-1], "acc", g(r"^\s*Acceptance\s*:\s*(\S+)"), "precG_max", re.search(r"Max :\s*\S+\s+(\S+)", t).group(1))
