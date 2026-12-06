@@ -25,7 +25,9 @@ record BYTES_RECORD for its backend: more bytes fail, fewer are reported (update
 The switch is `replay` of the debug namelist (ticket #17; the cases below still name it ALF_REPLAY, gpu_e2e.run writes it to
 the debug file): needs a debug build (--debug-build); the harness stops without one.
 Usage: gpu_replay.py --exe ALF.out --start Scripts_and_Parameters_files/Start --work DIR [--mpiexec "mpirun -np 1"] [--groups N]
-       [--only REGEX]"""
+       [--only REGEX] [--generic-kernels]
+--generic-kernels: every run with generic_kernels = .true. (no backend kernel installed: the generic bodies of the device
+variants; the bytes per sweep are not compared, ticket #35)."""
 import argparse, filecmp, glob, json, os, re, shutil, sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -295,6 +297,7 @@ def main():
     ap.add_argument("--groups", type=int, default=0, help="tempering build: replicas Temp_0 .. Temp_<n-1>, runs TEMPER_CASES")
     ap.add_argument("--only", default=None)
     ap.add_argument("--debug-build", action="store_true", help="the binary is a debug build (configure.sh DEBUG)")
+    ap.add_argument("--generic-kernels", action="store_true", help="debug key generic_kernels = .true. in every run")
     ap.add_argument("--update-bytes", action="store_true", help="write the measured bytes per sweep into " + BYTES_RECORD)
     a = ap.parse_args()
     if not a.debug_build:
@@ -302,6 +305,9 @@ def main():
         return 0
     e2e.DEBUG_BUILD = True
     record = json.load(open(BYTES_RECORD)) if os.path.exists(BYTES_RECORD) else {}
+    if a.generic_kernels:
+        e2e.DEBUG_EXTRA = "generic_kernels = .true.\n"
+        record = None
     fail = 0
     for label, edits, env, expect in (TEMPER_CASES if a.groups else CASES):
         if a.only and not re.search(a.only, label):
