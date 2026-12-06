@@ -70,6 +70,7 @@ Module gpu_tau_mod
   Use tau_m_mod, only: Tau_m_begin_host, Tau_m_slice_host, Tau_m_stab_host, Tau_m_end_host
   Use time_displaced_mod, only: tau_check_t, Tau_step_add, Tau_step_on_device
   Use accel_config_mod, only: ACCEL_STABLE
+  Use accel_coverage_mod, only: Coverage_add, COV_DEVICE, COV_HOST
   Use linalg_mod, only: la_zgemm, la_ztrsm, la_zunmqr, la_zgetrf, la_zgetri, la_zqrpp, la_device_sync
 #if defined(STABLOG) || defined(STAB3)
   Use linalg_mod, only: la_zgeqp3
@@ -88,7 +89,7 @@ Module gpu_tau_mod
 #if defined(STAB3)
   Use gpu_stab_mod, only: k_rowscale_d
 #endif
-  Use gpu_measure_mod, only: gpu_measure_tau_dev, gpu_measure_g00_same
+  Use gpu_measure_mod, only: gpu_measure_tau_dev, gpu_measure_g00_same, gpu_measure_register_tau
   Implicit none
 
   Private
@@ -178,6 +179,8 @@ Contains
     if (len_trim(reason) > 0) then
        call tau_off_refuse(trim(reason))
        if (gpu_active) call info_line('GPU tau pass (step 1e): OFF, reason: '//trim(reason))
+       if (gpu_active .and. get_Ltau() == 1) call Coverage_add('time_displaced', 'tau pass (step 1e)', COV_HOST, trim(reason))
+       if (gpu_active) call gpu_measure_register_tau(trim(reason))
        return
     endif
     t_N = Ndim; t_N2 = 2*Ndim; t_nfe = N_FL_eff
@@ -213,6 +216,8 @@ Contains
     n_pass = 0; n_cgr = 0
     gpu_tau_on = .true.
     gpu_stab_tau_dev = .true.
+    call Coverage_add('time_displaced', 'tau pass (step 1e)', COV_DEVICE)
+    call gpu_measure_register_tau('')
     write(line,'(A,I0,A,I0,A,I0)') 'GPU tau pass (step 1e): ACTIVE (propagation, WRAPUR, CGR2_2, precision check and observables on the device), N = ', &
          & n, ', Nstm = ', walker%NSTM, ', flavours ', t_nfe
 #if defined(STABLOG)

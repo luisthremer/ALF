@@ -1,5 +1,13 @@
 # Log of backward compatibility changes and critical bugs
 
+### 2026-12-06 Device coverage report in the info file; new setting `coverage_strict` (GPU builds)
+Branch `cm/dev/coverage-report` (spec luisthremer/ALF#37, ticket #40, ADR 0011)
+
+Every run now writes a DEVICE COVERAGE box into the info file: per slot and per observable device, host variant or
+host-assisted, with the reason (host builds say that every slot is a host variant). GPU builds know the new setting
+`coverage_strict = .true.` of the acceleration file: a device run that would use a host variant stops at start-up and
+prints the list. Default: report only. Results and output files other than the info text are unchanged.
+
 ### 2026-12-06 Debug keys renamed: `hip_omp_kernels` is `generic_kernels`, `sycl_count` is `queue_count`
 Branch `cm/dev/readability-35` (spec luisthremer/ALF#2, ticket #35)
 
