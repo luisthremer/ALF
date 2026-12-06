@@ -98,7 +98,7 @@ Module qmc_setup_mod
   Use gpu_update_mod, only: gpu_g_host_wrote, gpu_upd_finalize, Gpu_local_declare_settings
   Use householder_qr_device_mod, only: Householder_qr_device_declare_settings
   Use gpu_stab_mod, only: gpu_stab_on, gpu_stab_setup, gpu_stab_hook, gpu_stab_finalize, gpu_stab_put_udv, gpu_walker_finalize
-  Use gpu_obs_mod, only: gpu_obs_report, gpu_obs_finalize, Obs_declare_settings
+  Use gpu_measure_mod, only: gpu_measure_setup, gpu_measure_finalize, Obs_declare_settings
   Use gpu_tau_mod, only: gpu_tau_setup, gpu_tau_finalize
   Use gpu_langevin_mod, only: Lang_declare_settings, gpu_lang_check, gpu_lang_finalize
 #endif
@@ -408,8 +408,8 @@ Module qmc_setup_mod
       ! device stabilisation (on iff the device update path is active), then its self-test / fault controls
       Call gpu_stab_setup(walker)
       Call gpu_stab_hook()
-      ! one info line: device or host observables (the model data were stored by Alloc_obs)
-      If (gpu_active) Call gpu_obs_report()
+      ! one info line: device or host observables (the plans of ham%Obser / ham%ObserT recorded here)
+      If (gpu_active) Call gpu_measure_setup()
       ! device tau pass (needs the device stabilisation and the device tau observables): one info line
       If (gpu_active) Call gpu_tau_setup(walker)
     end Subroutine Setup_gpu
@@ -446,7 +446,7 @@ Module qmc_setup_mod
     Subroutine Finalize_gpu()
       Call gpu_lang_finalize()        ! info line with the device force passes, frees the device force buffers
       Call gpu_tau_finalize()
-      Call gpu_obs_finalize()
+      Call gpu_measure_finalize()
       Call gpu_lr_finalize()          ! writes the update counts, frees the device arrays of the delayed/submatrix state
       Call gpu_upd_finalize()         ! frees G_st_d and the rank-r scratch of gpu_update_mod
       Call gpu_walker_finalize()

@@ -44,6 +44,7 @@
 
       Use Observables, only: Obser_Latt
       Use Lattices_v3, only: Lattice, Unit_cell
+      Use Predefined_Obs_device, only: obs_mode, OBS_HOST, OBS_GREEN, Obs_dev_corr, Obs_dev_tcorr
       Use Predefined_Obs_common, only: Obs_check_list, Obs_check_file, Obs_count_sign
 
       Implicit none
@@ -73,6 +74,11 @@
         Call Obs_check_list( 'Predefined_Obs_eq_Green_measure', List, Size(GR,1) )
         Call Obs_check_file( 'Predefined_Obs_eq_Green_measure', Obs, "Green" )
         Call Obs_count_sign( Obs, ZS )
+
+        If (obs_mode /= OBS_HOST) Then
+           Call Obs_dev_corr(OBS_GREEN, Latt, List, N_SUN, ZS, ZP, GR, Obs)
+           Return
+        endif
 
         N_FL = Size(GR,3)
         Do I1 = 1,Size(List,1)
@@ -119,6 +125,11 @@
         Call Obs_check_list( 'Predefined_Obs_tau_Green_measure', List, Size(GT0,1) )
         Call Obs_check_file( 'Predefined_Obs_tau_Green_measure', Obs, "Green" )
         Call Obs_count_sign( Obs, ZS, NT )
+
+        If (obs_mode /= OBS_HOST) Then
+           Call Obs_dev_tcorr(OBS_GREEN, Latt, List, N_SUN, NT, ZS, ZP, GT0, G0T, G00, GTT, Obs)
+           Return
+        endif
 
         N_FL = Size(GT0,3)
         Do I1 = 1,Size(List,1)

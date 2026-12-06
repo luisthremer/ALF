@@ -35,15 +35,15 @@
 !> Compiled only with -DALF_GPU.
 !>
 !> @details
-!> Called at the end of Sweep_down when gpu_tau_on (device stabilisation, Ltau = 1, device tau observables of gpu_obs_mod;
-!> no Projector, no Langevin/HMC/global MALA, no weight reconstruction: device observables are off then, see gpu_obs_mod).
+!> Called at the end of Sweep_down when gpu_tau_on (device stabilisation, Ltau = 1, device tau observables of gpu_measure_mod;
+!> no Projector, no Langevin/HMC/global MALA, no weight reconstruction: device observables are off then, see gpu_measure_mod).
 !>  * GT0, G0T, GTT (gpu_state_mod GT0_d, G0T_d, GTT_d) and G00 (G00_d, here) stay on the device during the pass.
 !>  * per slice, the propagation of TAU_M: GT0 = PROPR, G0T = PROPRM1, GTT = PROPRM1 then PROPR (device kernels of gpu_wrap_mod).
 !>  * at every stabilisation point Stab_nt(NST): the right propagation WRAPUR + decompose of a fresh udvr (device slot 2 of
 !>    gpu_stab_mod, reset at the start of the pass) and CGR2_2 (below) with the left state udvst(NST) read on the device (the D->H
 !>    export of udvst of gpu_stab_exchange is switched off by gpu_stab_tau_dev), then the four Control_Precision_tau checks as
 !>    device reductions (Control_Precision_tau_vals).
-!>  * observables of every slice: gpu_obs_tau_measure on the device matrices.
+!>  * observables of every slice: the slot measure (device variant) on the device matrices.
 !>
 !> CGR2_2 on the device (dev_cgr22), the algorithm of cgr2_2_mod (default, STAB3 and STABLOG; STAB1/2 are refused), 2N x 2N, N = Ndim:
 !>   MYU2 = U2^dagger, V1INV = V1^-1 (ZGETRF + ZGETRI as INV), D1m, D2m = D, or the STAB3 / STABLOG splitting, the branch D1(1) > D2(1)
@@ -89,8 +89,9 @@ Module gpu_tau_mod
 #if defined(STAB3)
   Use gpu_stab_mod, only: k_rowscale_d
 #endif
-  Use gpu_obs_mod, only: gpu_obs_tau_active, gpu_obs_tau_measure
-  Implicit none
+  Use gpu_measure_mod, only: gpu_measure_tau_dev, gpu_measure_g00_same
+  Use accelerate_mod, only: Measure_tau
+Implicit none
 
   Private
   Public :: gpu_host_sweep, gpu_tau_on, gpu_tau_setup, gpu_tau_finalize, gpu_tau_pass, gpu_tau_selftest
@@ -150,7 +151,7 @@ Contains
 !> Decides once whether the device tau pass is used, allocates its buffers, writes one info line.
 !> @details
 !> On iff device stabilisation, Ltau = 1 and the device tau observables are active. Called at the end of Setup_gpu after
-!> gpu_obs_report. If it stays off, ALF_GPU_FAULT_TAU and ALF_GPU_SELFTEST=4 stop the run (they would act on nothing).
+!> gpu_measure_setup. If it stays off, ALF_GPU_FAULT_TAU and ALF_GPU_SELFTEST=4 stop the run (they would act on nothing).
 !--------------------------------------------------------------------
   Subroutine gpu_tau_setup(walker)
     Implicit none
@@ -168,7 +169,7 @@ Contains
        reason = 'Ltau /= 1'
     elseif (Projector .or. reconstruction_needed) then
        reason = 'Projector or reconstruction'
-    elseif (.not. gpu_obs_tau_active()) then
+    elseif (.not. gpu_measure_tau_dev()) then
        reason = 'device tau observables inactive'
     endif
     if (len_trim(reason) > 0) then
@@ -270,13 +271,15 @@ Contains
 
     Mc_step_Weight = 1.d0
     call tau_begin(walker%GR)
-    call gpu_obs_tau_measure(0, GT0_d, G0T_d, G00_d, GTT_d, walker%PHASE, Mc_step_Weight, .false.)
+    call gpu_measure_g00_same(.false.)
+    call Measure_tau(GT0_d, G0T_d, G00_d, GTT_d, Ndim, N_FL, 1, [walker%PHASE], 0, 0, 0, Mc_step_Weight, .false.)
     g00_same = .true.                              ! G00 changes only in CGR2_2: its symmetrised copy is reused until then
     NST = 1
     do NT = 0, Ltrot - 1
        NT1 = NT + 1
        call tau_slice(NT1)
-       call gpu_obs_tau_measure(NT1, GT0_d, G0T_d, G00_d, GTT_d, walker%PHASE, Mc_step_Weight, g00_same)
+       call gpu_measure_g00_same(g00_same)
+       call Measure_tau(GT0_d, G0T_d, G00_d, GTT_d, Ndim, N_FL, 1, [walker%PHASE], NT1, NT1, 0, Mc_step_Weight, .false.)
        g00_same = .true.
        if (walker%Stab_nt(NST) == NT1) then
           NTST = walker%Stab_nt(NST-1)

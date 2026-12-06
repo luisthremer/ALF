@@ -44,7 +44,7 @@ module qmc_hooks_mod
   Use QMC_runtime_var, only: get_sequential, get_Sequential_MALA, get_Global_tau_MALA_moves, get_N_Global_tau_MALA
   Use qmc_setup_mod, only: Setup_gpu, Setup_gpu_stack
   Use qmc_init_mod, only: file_info
-  Use gpu_obs_mod, only: gpu_obs_flush
+  Use gpu_measure_mod, only: gpu_measure_flush
   Use gpu_stab_mod, only: gpu_walker_store, gpu_walker_load
   Use gpu_tau_mod, only: gpu_host_sweep
 #endif
@@ -108,7 +108,7 @@ contains
   !> @brief Adds the device observable accumulators to the host Obs_* (before Pr_obs normalises them).
   Subroutine Device_obs_flush()
 #ifdef ALF_GPU
-    Call gpu_obs_flush()
+    Call gpu_measure_flush()   ! named synchronisation point 'observables, end of bin'
 #endif
   end Subroutine Device_obs_flush
 

@@ -418,10 +418,10 @@ int alfsb_wait_mark() {
   return guarded("wait_mark", [&] { g_mark.wait_and_throw(); });
 }
 
-// ---- observables: SYCL port of the HIP k_corr (alf_hip_kernels.hip.cpp), switch ALFSH_OBSCORR=1 in gpu_obs_mod ----------------
-// (Prog/gpu/gpu_obs_mod.F90 corr; not called unless the switch is set. -DALFSB_PLANT_CORR plants two wrong indices (kind 2 and kind 4): gate self-test only.)
+// ---- observables: SYCL port of the HIP k_corr (alf_hip_kernels.hip.cpp), switch ALFSH_OBSCORR=1 in gpu_measure_mod ----------------
+// (Prog/gpu/gpu_measure_mod.F90 corr; not called unless the switch is set. -DALFSB_PLANT_CORR plants two wrong indices (kind 2 and kind 4): gate self-test only.)
 // One work-group (256) per output m = (imj,no,no2); work-groups MT..MT+Norb-1 do the acc0 sums (kinds 3, 4). Same expressions as the
-// OpenMP kernels of gpu_obs_mod corr; the order of the sum over I differs (work-group tree reduction), i.e. rounding-level changes.
+// OpenMP kernels of gpu_measure_mod corr; the order of the sum over I differs (work-group tree reduction), i.e. rounding-level changes.
 // Callable without the block path: q is the OpenMP interop queue (alfsh_get_queue); waits at the end (acc is read by OpenMP code).
 int alfsb_corr(void *q, int kind, int k, int N, int Norb, int NFL, double ns, double sq3, double wr, double wi, int ld, const cd *G,
                const int *jc, const int *inv, cd *acc, cd *acc0) {

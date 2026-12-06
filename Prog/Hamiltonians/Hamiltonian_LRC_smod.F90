@@ -506,6 +506,7 @@
 !--------------------------------------------------------------------
         Subroutine  Alloc_obs(Ltau)
 
+          Use Predefined_Obs, only: Predefined_Obs_set_helpers_only
           Implicit none
           !>  Ltau=1 if time displaced correlations are considered.
           Integer, Intent(In) :: Ltau
@@ -569,6 +570,9 @@
                 Call Obser_Latt_make(Obs_tau(I), Nt, Filename, Latt, Latt_unit, Channel, dtau)
              enddo
           endif
+          ! Obser and ObserT read the Green functions only through the Predefined_Obs helpers (a device variant of the
+          ! slot measure may evaluate them on the device)
+          Call Predefined_Obs_set_helpers_only()
 
         End Subroutine Alloc_obs
 
@@ -606,8 +610,9 @@
 
           !Local
           Complex (Kind=Kind(0.d0)), allocatable :: GRC(:,:,:)
-          Complex (Kind=Kind(0.d0)) :: Z, Zrho, Zkin, ZPot, ZP,ZS
-          Integer :: I,J, nf
+          Real    (Kind=Kind(0.d0)), allocatable :: V(:,:)
+          Complex (Kind=Kind(0.d0)) :: Zrho, Zkin, ZPot, ZP,ZS
+          Integer :: I,J
 
           ZP = PHASE/Real(Phase, kind(0.D0))
           ZS = Real(Phase, kind(0.D0))/Abs(Real(Phase, kind(0.D0)))
@@ -616,15 +621,8 @@
           allocate (GRC(Ndim,Ndim,N_FL))
 
 
-          Do nf = 1,N_FL
-             Do I = 1,Ndim
-                Do J = 1,Ndim
-                   GRC(I, J, nf) = -GR(J, I, nf)
-                Enddo
-                GRC(I, I, nf) = 1.D0 + GRC(I, I, nf)
-             Enddo
-          Enddo
-          ! GRC(i,j,nf) = < c^{dagger}_{i,nf } c_{j,nf } >
+          Call Predefined_Obs_GRC(GR, GRC)
+! GRC(i,j,nf) = < c^{dagger}_{i,nf } c_{j,nf } >
 
           ! Compute scalar observables.
           Do I = 1,Size(Obs_scal,1)
@@ -639,23 +637,18 @@
           Obs_scal(1)%Obs_vec(1)  =    Obs_scal(1)%Obs_vec(1) + Zkin *ZP* ZS
 
 
-          ZPot = cmplx(0.d0, 0.d0, kind(0.D0))
-          Z =  cmplx(dble(N_SUN), 0.d0, kind(0.D0))
-          Do I = 1,Ndim
-             ZPot = ZPot +    LRC_V_int(I,I)* Grc(i,i, 1)* Grc(i,i,1)
-             Do J = I+1,Ndim
-                ZPot = ZPot + Z*LRC_V_int(I,J)*(Z *  Grc(i,i, 1)* Grc(j,j,1)  + Grc(i,j,1)*Gr(i,j,1) )
+          allocate (V(Ndim,Ndim))
+          Do J = 1,Ndim
+             Do I = 1,Ndim
+                V(I,J) = LRC_V_int(I,J)
              Enddo
           Enddo
-          Obs_scal(2)%Obs_vec(1)  =  Obs_scal(2)%Obs_vec(1) + Zpot * ZP*ZS
+          ZPot = Predefined_Obs_density_interaction(GR, GRC, V, N_SUN)
+          deallocate (V)
+Obs_scal(2)%Obs_vec(1)  =  Obs_scal(2)%Obs_vec(1) + Zpot * ZP*ZS
 
 
-          Zrho = cmplx(0.d0,0.d0, kind(0.D0))
-          Do nf = 1,N_FL
-             Do I = 1,Ndim
-                Zrho = Zrho + Grc(i,i,nf)
-             enddo
-          enddo
+          Zrho = Predefined_Obs_density(GRC)
           Zrho = Zrho* dble(N_SUN)
           Obs_scal(3)%Obs_vec(1)  =    Obs_scal(3)%Obs_vec(1) + Zrho * ZP*ZS
 

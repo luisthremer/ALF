@@ -1,4 +1,4 @@
-! Test of the GPU Fourier transform of the tau-resolved lattice observables (gpu_ft_latt of gpu_obs_mod, the Obs_FT_hook of
+! Test of the GPU Fourier transform of the tau-resolved lattice observables (gpu_ft_latt of gpu_measure_mod, the Obs_FT_hook of
 ! Print_bin_Latt), registered only when the build has -DALF_GPU.
 !
 ! Random complex X(Ns, m) without any symmetry, on three lattices in turn (so the phase table is rebuilt and the X / Y buffers
@@ -14,7 +14,7 @@ Program Test_gpu_ft
   Use mpi
 #endif
   Use Lattices_v3, only: Lattice, Make_lattice, Fourier_R_to_K, Iscalar
-  Use gpu_obs_mod, only: gpu_ft_latt
+  Use gpu_measure_mod, only: gpu_ft_latt
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
   Use accelerate_mod, only: Accel_init
   Use iso_fortran_env, only: error_unit, output_unit

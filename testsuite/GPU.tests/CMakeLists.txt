@@ -1,5 +1,5 @@
 # Tests of the GPU code path (P2.4 step 1b, 1c, 1d): gpu_state_mod (device mirror, gpu_supported, env guard, walker pack/unpack),
-# gpu_wrap_mod (device hopping and Op_V kernels, self-test), gpu_stab_mod (device stabilisation, self-test, phase test), gpu_obs_mod (53), gpu_tau_mod (54).
+# gpu_wrap_mod (device hopping and Op_V kernels, self-test), gpu_stab_mod (device stabilisation, self-test, phase test), gpu_measure_mod (53), gpu_tau_mod (54).
 # Registered only when the build has -DALF_GPU (configure.sh GPU=host); `make all` must have run before cmake.
 # One executable, one ctest per mode (see the header of 50-gpu-state.F90); each test has its own working directory
 # because Ham_set and the mirror write ./info. Skipped for TEMPERING builds (Ham_set reads Temp_<n>/ there), like
@@ -365,7 +365,8 @@ else()
   gpu_stab_test(gpu-stab-untracked-check "ALF_GPU_DEBUG=1;ALF_GPU_CGR_LU=2" "untracked U in CGR" untracked)
   gpu_stab_test(gpu-stab-untracked-lu "ALF_GPU_DEBUG=1;ALF_GPU_CGR_LU=1" "gpu-stab test passed: untracked" untracked)
 
-  # H: device observables (gpu_obs_mod), 53-gpu-obs: random G through host Obser/OBSERT and the device, every observable to 1e-12
+  # H: slot measure, device variant (gpu_measure_mod) against the host variant, 53-gpu-obs (seam S3): random G through both,
+  # every observable to 1e-12; Hubbard cases and one case per further opted-in model
   function(gpu_obs_test name env regex)
     gpu_test_env_convert()
     if(skip_test)
@@ -384,13 +385,12 @@ else()
     set_tests_properties(${name} PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=1;${env}" TIMEOUT 900
       PASS_REGULAR_EXPRESSION "${regex}")
   endfunction()
-  foreach(obs_case sq1 sq1s sq2 sq2s sq2h bil1 bil2)
+  foreach(obs_case sq1 sq1s sq2 sq2s sq2h bil1 bil2 kondo tv lrc sp)
     gpu_obs_test(gpu-obs-${obs_case} "" "gpu-obs test passed: eq ${obs_case}" eq ${obs_case})
   endforeach()
-  # negative controls: device G + 1e-6, weights U on every orbital (both must exceed the tolerance by 1e3), and the fault
-  # ALF_GPU_FAULT=obs (device weight of U x (1 + 1e-3)) must make the comparison fail
+  # negative controls: device G + 1e-6 (must exceed the tolerance by 1e3), and the fault ALF_GPU_FAULT=obs (device scalars and
+  # weights x (1 + 1e-3)) must make the comparison fail
   gpu_obs_test(gpu-obs-control-g "" "gpu-obs test passed: control 1" control 1)
-  gpu_obs_test(gpu-obs-control-weights "" "gpu-obs test passed: control 2" control 2)
   gpu_obs_test(gpu-obs-fault-obs "ALF_GPU_DEBUG=1;ALF_GPU_FAULT=obs" "gpu-obs test FAILED" eq sq2s)
 
   # I: device tau pass (gpu_tau_mod self-test run by the test executable with ALF_GPU_SELFTEST=4), 54-gpu-tau
