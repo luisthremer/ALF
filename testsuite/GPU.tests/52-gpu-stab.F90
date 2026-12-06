@@ -25,7 +25,10 @@
 !                     cs(6) of BCGS2 = cs(6) of Householder on both sides (ZGEQRF gives a real R diagonal, so the two U_new differ by
 !                     signs of columns that cancel in det(U_new) with the Phase of cs(1)); the represented matrix and
 !                     the scales of the two paths agree, U_new is unitary; BCGS2 was used (no fallback).  Negative control: a
-!                     wrong det (cs(6) times -1) must fail the check.
+!                     wrong det (cs(6) times -1) must fail the check.  Forced fallback (the guard rejects, test hook): result
+!                     bit-identical to the Householder path.  Ill-conditioned input (two columns 1e-14 apart): BCGS2 either
+!                     falls back (bit-identical) or passes the backward checks (represented matrix, unitary U, cs(6) = LU
+!                     phase); its scales are ill-determined for any double-precision QR and are only printed.
 !   untracked         Setup_gpu, then slot udvl of flavour 1 is marked untracked and one CGR is called.  With ALF_GPU_DEBUG=1 and
 !                     ALF_GPU_CGR_LU=0 or 2 it must stop with "untracked U in CGR"; with ALF_GPU_CGR_LU=1 (LU) it must pass.
 ! This program should exit successfully (return code 0) in the modes that are expected to pass.
@@ -376,6 +379,62 @@ contains
        if (.not. (maxval(e_cs) <= tol .and. maxval(e_det) <= tol .and. e_rs <= tol)) n_fail = n_fail + 1
        if (.not. (e_m <= tol .and. e_d <= tol .and. e_u <= tol)) n_fail = n_fail + 1
        if (.not. (e_neg > 1.d0)) n_fail = n_fail + 1
+    enddo
+    ! Fallback: the guard is made to reject the BCGS2 result (test hook reject): the input must be restored and the result must be
+    ! the Householder result bit for bit, sides R and L.
+    do k = 1, 2
+       side = merge('R', 'L', k == 1)
+       do j = 1, 2
+          U(:,:,j) = U0; V(:,:,j) = V0; D(:,j) = D0
+          Call gpu_stab_bgs_check(side, j == 2, U(:,:,j), D(:,j), V(:,:,j), cs(:,j), used(j), reject = .true.)
+       enddo
+       e_m = maxval(abs(U(:,:,2) - U(:,:,1))) + maxval(abs(V(:,:,2) - V(:,:,1))) + maxval(abs(D(:,2) - D(:,1))) &
+            & + maxval(abs(cs(:,2) - cs(:,1)))
+       Write(*,'(A,A,A,L1,A,ES10.2)') ' bgs forced fallback side ', side, ': BCGS2 used ', used(2), &
+            & ', max |Householder - fallback result| (U, V, D, cs) ', e_m
+       if (used(2) .or. .not. (e_m == 0.d0)) n_fail = n_fail + 1
+    enddo
+    ! Ill-conditioned input: column 2 of U0 = column 1 + 1e-14 x noise, same D (condition ~1e14).  Either BCGS2 falls back (result =
+    ! Householder bit for bit) or its result must pass the checks above (represented matrix, scales, unitary U, cs(6) = LU phase).
+    do i = 1, n
+       U0(i,2) = U0(i,1) + 1.d-14*cmplx(rnd01(seed) - 0.5d0, rnd01(seed) - 0.5d0, kind(0.d0))
+    enddo
+    D0(2) = D0(1)
+    do k = 1, 2
+       side = merge('R', 'L', k == 1)
+       do j = 1, 2
+          U(:,:,j) = U0; V(:,:,j) = V0; D(:,j) = D0
+          Call gpu_stab_bgs_check(side, j == 2, U(:,:,j), D(:,j), V(:,:,j), cs(:,j), used(j))
+          do i = 1, n
+             M(:,i,j) = U(:,i,j)*D(i,j)
+          enddo
+          if (side == 'R') then
+             M(:,:,j) = matmul(M(:,:,j), V(:,:,j))
+          else
+             M(:,:,j) = matmul(M(:,:,j), conjg(transpose(V(:,:,j))))
+          endif
+       enddo
+       e_m = maxval(abs(M(:,:,2) - M(:,:,1))) / maxval(abs(M(:,:,1)))
+       ! The scales of an ill-conditioned input are ill-determined for any QR in double precision (R_22 ~ 1e-14 R_11 rotates q_2 by
+       ! ~1e-2, which moves R_jj, j > 2): only backward quantities are checked (represented matrix, unitary U, phase).  Printed for
+       ! information: the scale difference BCGS2 - Householder (per entry, e_d) and Householder - Householder of the same input with a
+       ! relative 1e-15 perturbation of U0 (e_neg), the sensitivity of the problem itself.
+       e_d = maxval(abs(D(:,2) - D(:,1)) / abs(D(:,1)))
+       U(:,:,2) = U0*(1.d0 + 1.d-15); V(:,:,2) = V0; D(:,2) = D0
+       Call gpu_stab_bgs_check(side, .false., U(:,:,2), D(:,2), V(:,:,2), cs(:,2), used(2))
+       e_neg = maxval(abs(D(:,2) - D(:,1)) / abs(D(:,1)))
+       U(:,:,2) = U0; V(:,:,2) = V0; D(:,2) = D0
+       Call gpu_stab_bgs_check(side, .true., U(:,:,2), D(:,2), V(:,:,2), cs(:,2), used(2))
+       e_u = maxval(abs(matmul(conjg(transpose(U(:,:,2))), U(:,:,2)) - Id))
+       e_rs = abs(cs(6,2) - lu_det_phase(U(:,:,2)))
+       Write(*,'(A,A,A,L1,A,ES10.2,A,ES10.2,A,ES10.2,A,ES10.2,A,ES10.2,A)') ' bgs ill-conditioned side ', side, ': BCGS2 used ', &
+            & used(2), ', represented matrix', e_m, ', |U^H U - 1|', e_u, ', |cs6 - LU phase|', e_rs, &
+            & ' (not checked: scales B - H per entry', e_d, ', H - H of the input x (1 + 1e-15)', e_neg, ')'
+       if (used(2)) then
+          if (.not. (e_m <= tol .and. e_u <= tol .and. e_rs <= tol)) n_fail = n_fail + 1
+       else
+          if (.not. (maxval(abs(U(:,:,2) - U(:,:,1))) == 0.d0 .and. maxval(abs(D(:,2) - D(:,1))) == 0.d0)) n_fail = n_fail + 1
+       endif
     enddo
     deallocate(U0, V0, U, V, M, Id)
   end Subroutine bgs_tests
