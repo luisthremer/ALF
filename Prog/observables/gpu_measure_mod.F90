@@ -320,16 +320,16 @@ Contains
     Integer :: i
     allocate(nm(0))
     if (allocated(Obs_scal)) then
-       do i = 1, size(Obs_scal); nm = [nm, trim(Obs_scal(i)%File_Vec)//KEY_SCAL]; enddo
+       do i = 1, size(Obs_scal); nm = [Character (len=65) :: nm, trim(Obs_scal(i)%File_Vec)//KEY_SCAL]; enddo
     endif
     if (allocated(Obs_eq)) then
-       do i = 1, size(Obs_eq); nm = [nm, trim(Obs_eq(i)%File_Latt)//KEY_EQ]; enddo
+       do i = 1, size(Obs_eq); nm = [Character (len=65) :: nm, trim(Obs_eq(i)%File_Latt)//KEY_EQ]; enddo
     endif
     if (allocated(Obs_tau)) then
-       do i = 1, size(Obs_tau); nm = [nm, trim(Obs_tau(i)%File_Latt)//KEY_TAU]; enddo
+       do i = 1, size(Obs_tau); nm = [Character (len=65) :: nm, trim(Obs_tau(i)%File_Latt)//KEY_TAU]; enddo
     endif
     if (allocated(Obs_local)) then
-       do i = 1, size(Obs_local); nm = [nm, trim(Obs_local(i)%File_Latt)//KEY_LOC]; enddo
+       do i = 1, size(Obs_local); nm = [Character (len=65) :: nm, trim(Obs_local(i)%File_Latt)//KEY_LOC]; enddo
     endif
   End Function obs_names
 
