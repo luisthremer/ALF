@@ -7,7 +7,7 @@
 //   ref_ungqr : geqrf + triu(R) + ungqr
 //   bgs       : block Gram-Schmidt, panels of b columns left to right, the panel op string is applied in order:
 //                 P = project against the finished Q (W = Q1^H Y; Y -= Q1 W; R12 += W T)
-//                 C = scaled CholeskyQR pass (columns of Y scaled by powers of 2 to norm in [0.5,1), G = Y^H Y (herk),
+//                 C = scaled CholeskyQR pass (columns of Y scaled by powers of 2 to norm in [0.5,1), G = Y^H Y (gemm),
 //                     G = Rc^H Rc (potrf), Y = Y Rc^-1 (trsm), T = Rc S T)
 //                 S = as C with the shift s = 11 (N nb + nb (nb+1)) u nb of shifted CholeskyQR3 (Fukaya et al. 2020)
 //                 H = Householder of the N x nb panel (geqrf + ungqr), T = Rh T
@@ -45,13 +45,15 @@ static Stat stat_of(std::vector<double> t) {
 struct Ctx {
   int N = 0, bmax = 0;
   cplx *AP = nullptr, *Q = nullptr, *R = nullptr, *Wk = nullptr, *W = nullptr, *T = nullptr, *G = nullptr;
-  cplx *tauN = nullptr, *tauP = nullptr, *tmp1 = nullptr, *tmp2 = nullptr;
+  cplx *tauN = nullptr, *tauP = nullptr, *tmp1 = nullptr, *tmp2 = nullptr, *Ri = nullptr;
   double* svec = nullptr; int* infos = nullptr; int* ipiv = nullptr; int* dinfo = nullptr;
   int ninfo = 0;
   std::vector<cplx> hG, hG0;
   std::vector<int> hinf;
   long host_fail_plain = 0, host_fail_shift = 0;   // host Cholesky failures (plain pass, and after the shift)
   std::vector<double> apnorm;                     // column norms of AP (host)
+  std::vector<cplx> hAP;                          // AP on the host (for the extended-precision truth)
+  std::vector<long double> rtrue;                 // |R_ii| from a long-double Householder QR of AP (empty: not computed)
   double apF = 0;
 };
 
@@ -61,7 +63,7 @@ static void ctx_alloc(Ctx& c, int N, int bmax) {
   c.AP = be::dalloc(n2); c.Q = be::dalloc(n2); c.R = be::dalloc(n2); c.Wk = be::dalloc(n2);
   c.tmp1 = be::dalloc(n2); c.tmp2 = be::dalloc(n2);
   c.W = be::dalloc((size_t)N * bmax);
-  c.T = be::dalloc((size_t)bmax * bmax); c.G = be::dalloc((size_t)bmax * bmax);
+  c.T = be::dalloc((size_t)bmax * bmax); c.G = be::dalloc((size_t)bmax * bmax); c.Ri = be::dalloc((size_t)bmax * bmax);
   c.tauN = be::dalloc(N); c.tauP = be::dalloc(bmax);
   c.svec = be::dalloc_d(bmax);
   c.ninfo = 8 * (N + 1);
@@ -72,7 +74,7 @@ static void ctx_alloc(Ctx& c, int N, int bmax) {
 }
 static void ctx_free(Ctx& c) {
   for (void* p : {(void*)c.AP, (void*)c.Q, (void*)c.R, (void*)c.Wk, (void*)c.tmp1, (void*)c.tmp2, (void*)c.W, (void*)c.T,
-                  (void*)c.G, (void*)c.tauN, (void*)c.tauP, (void*)c.svec, (void*)c.infos, (void*)c.ipiv, (void*)c.dinfo})
+                  (void*)c.G, (void*)c.Ri, (void*)c.tauN, (void*)c.tauP, (void*)c.svec, (void*)c.infos, (void*)c.ipiv, (void*)c.dinfo})
     be::dfree(p);
 }
 
@@ -106,7 +108,8 @@ static void host_chol(Ctx& c, int nb, bool shifted, double shift) {
 }
 
 // input: Q = AP; output: Q, R.  Returns the number of failed device Cholesky factorisations (dev mode).
-// chol: 0 = vendor device potrf, 1 = host LAPACK, 2 = own one-block kernel with in-kernel shift retry.
+// chol: 0 = vendor device potrf, 1 = host LAPACK, 2 = own one-block kernel with in-kernel shift retry (+ trsm),
+//       3 = own kernel that also returns R^-1, and Y R^-1 as a GEMM (+ copy back) instead of the trsm.
 // Returns fails; nshift (own kernel) = panels that needed the shift.
 static int bgs(Ctx& c, int b, const std::string& ops, int chol, int* nshift = nullptr) {
   bool hostchol = (chol == 1);
@@ -132,7 +135,7 @@ static int bgs(Ctx& c, int b, const std::string& ops, int chol, int* nshift = nu
       } else if (op == 'C' || op == 'S') {
         double shift = 11.0 * ((double)N * nb + (double)nb * (nb + 1)) * std::ldexp(1.0, -53) * nb;
         be::colscale_pow2(N, nb, Y, N, c.svec);
-        be::herk_uc(nb, N, Y, N, c.G, ld);
+        be::gemm('C', 'N', nb, nb, N, 1.0, Y, N, Y, N, 0.0, c.G, ld);   // Gram; cuBLAS zherk N x b took ~157 us at any b (A30)
         if (hostchol) {
           if (op == 'S') be::add_diag(nb, c.G, ld, shift);
           host_chol(c, nb, op == 'S', shift);
@@ -141,9 +144,14 @@ static int bgs(Ctx& c, int b, const std::string& ops, int chol, int* nshift = nu
           be::potrf_u(nb, c.G, ld, inf);
         } else {
           if (op == 'S') be::add_diag(nb, c.G, ld, shift);
-          be::chol_own(nb, c.G, ld, inf, shift);
+          be::chol_own(nb, c.G, ld, inf, shift, chol == 3 ? c.Ri : nullptr, ld);
         }
-        be::trsm('R', 'U', 'N', N, nb, c.G, ld, Y, N);
+        if (chol == 3) {
+          be::gemm('N', 'N', N, nb, nb, 1.0, Y, N, c.Ri, ld, 0.0, c.W, N);
+          be::copy(Y, c.W, (size_t)N * nb);
+        } else {
+          be::trsm('R', 'U', 'N', N, nb, c.G, ld, Y, N);
+        }
         be::rowscale(nb, nb, c.T, ld, c.svec);
         be::trmm_lun(nb, nb, c.G, ld, c.T, ld);
       } else if (op == 'H') {
@@ -160,7 +168,7 @@ static int bgs(Ctx& c, int b, const std::string& ops, int chol, int* nshift = nu
     be::d2h_i(c.hinf.data(), c.infos, (size_t)npan * nops);   // the one D->H of the failure flags (inside the timing)
     int ns = 0;
     for (int i = 0; i < npan * nops; i++) {
-      if (chol == 2) { fails += (c.hinf[i] == 99); ns += (c.hinf[i] == 1 || c.hinf[i] == 2); }
+      if (chol >= 2) { fails += (c.hinf[i] == 99); ns += (c.hinf[i] == 1 || c.hinf[i] == 2); }
       else fails += (c.hinf[i] != 0);
     }
     if (nshift) *nshift = ns;
@@ -170,7 +178,7 @@ static int bgs(Ctx& c, int b, const std::string& ops, int chol, int* nshift = nu
 }
 
 // ---------------------------------------------------------------- accuracy
-struct Acc { double omax, ofro, resF, rescol, ddiff, detdiff, qdiff; };
+struct Acc { double omax, ofro, resF, rescol, ddiff, detdiff, qdiff, dtrue; };
 struct Ref { std::vector<cplx> Q, Rd; cplx phtau; bool ok = false; };
 
 static cplx uphase(cplx z) { double a = std::abs(z); return a > 0 ? z / a : cplx(1, 0); }
@@ -217,6 +225,12 @@ static Acc accuracy(Ctx& c, Ref& ref, bool is_ref, const cplx* tauN_dev) {
   // diag R, Q
   std::vector<cplx> Rd(N);
   be::d2h_diag(N, c.R, N, Rd.data());
+  a.dtrue = -1;
+  if (!c.rtrue.empty()) {
+    long double m = 0;
+    for (int i = 0; i < N; i++) { long double v = fabsl((long double)std::abs(Rd[i]) - c.rtrue[i]) / c.rtrue[i]; if (!(v <= m)) m = v; }
+    a.dtrue = (double)m;
+  }
   std::vector<cplx> hQ(n2);
   be::d2h(hQ.data(), c.Q, n2);
   cplx phlu = det_phase_lu(c, c.Q);
@@ -325,6 +339,7 @@ static void make_matrix(Ctx& c, int L, int k, unsigned seed) {
   }
   c.apF = std::sqrt(F);
   be::h2d(c.AP, hp.data(), n2);
+  c.hAP = hp; c.rtrue.clear();
   printf("# matrix L=%d k=%d: column norms after pre-pivot %.3e .. %.3e\n", L, k, c.apnorm[0], c.apnorm[N - 1]);
 }
 
@@ -379,6 +394,13 @@ static void selftest_prims() {
   be::chol_own(n, dC, n, dinf, 0.0); be::sync(); be::d2h(G.data(), dC, n * n);
   double cm = 0; for (int i = 0; i < n; i++) for (int j = i; j < n; j++) cm = std::max(cm, std::abs(G[j * n + i] - Gh[j * n + i]));
   rep("own chol vs host potrf", cm, 1e-13);
+  {
+    be::h2d(dC, C.data(), n * n); be::chol_own(n, dC, n, dinf, 0.0, dB, n); be::sync();
+    std::vector<cplx> Ri(n * n); be::d2h(Ri.data(), dB, n * n);
+    double im = 0;   // R Ri = I with R = Gh (upper)
+    for (int i = 0; i < n; i++) for (int j = 0; j < n; j++) { cplx s2 = 0; for (int k = i; k <= j; k++) s2 += Gh[k * n + i] * Ri[j * n + k]; if (j < i) s2 = Ri[j * n + i]; im = std::max(im, std::abs(s2 - (i == j ? 1.0 : 0.0))); }
+    rep("own chol R^-1", im, 1e-12);
+  }
   // vendor potrf
   be::h2d(dC, C.data(), n * n); be::potrf_u(n, dC, n, dinf); be::sync(); be::d2h(G.data(), dC, n * n);
   cm = 0; for (int i = 0; i < n; i++) for (int j = i; j < n; j++) cm = std::max(cm, std::abs(G[j * n + i] - Gh[j * n + i]));
@@ -424,6 +446,37 @@ static void selftest_prims() {
   for (void* p : {(void*)dA, (void*)dB, (void*)dC, (void*)dt, (void*)di, (void*)dinf, (void*)ds}) be::dfree(p);
 }
 
+
+// |R_ii| of AP by an unblocked Householder QR in long double (x86: 64-bit mantissa, u = 5.4e-20): the reference for the
+// D scales.  O(16/3 N^3) long-double operations on one host core.
+static void truth_rdiag(Ctx& c) {
+  typedef std::complex<long double> L;
+  int N = c.N;
+  std::vector<L> A((size_t)N * N);
+  for (size_t i = 0; i < A.size(); i++) A[i] = L(c.hAP[i].real(), c.hAP[i].imag());
+  c.rtrue.assign(N, 0);
+  std::vector<L> v(N);
+  for (int k = 0; k < N; k++) {
+    L* a = &A[(size_t)k * N];
+    long double nr = 0; for (int i = k; i < N; i++) nr += std::norm(a[i]);
+    nr = sqrtl(nr);
+    long double ak = std::abs(a[k]);
+    L ph = ak > 0 ? a[k] / ak : L(1);
+    L alpha = -ph * nr;
+    c.rtrue[k] = nr;
+    for (int i = k; i < N; i++) v[i] = a[i];
+    v[k] -= alpha;
+    long double vv = 0; for (int i = k; i < N; i++) vv += std::norm(v[i]);
+    if (vv == 0) continue;
+    for (int j = k + 1; j < N; j++) {
+      L* b = &A[(size_t)j * N];
+      L w = 0; for (int i = k; i < N; i++) w += std::conj(v[i]) * b[i];
+      w *= 2.0L / vv;
+      for (int i = k; i < N; i++) b[i] -= v[i] * w;
+    }
+  }
+}
+
 // ---------------------------------------------------------------- main
 struct Method { std::string name; int b; std::string ops; int chol; };
 
@@ -457,8 +510,14 @@ static void extras(Ctx& c) {   // rand matrix assumed in AP; Wk/tauN get the geq
     Stat d1 = tm(prep, [&] { be::potrf_u(b, c.G, c.bmax, c.dinfo); });
     Stat d2 = tm(prep, [&] { int info, n = b, ld = c.bmax; be::d2h_2d(b, b, c.G, ld, g.data(), ld); be::host_potrf_u(&n, g.data(), &ld, &info); be::h2d_2d(b, b, g.data(), ld, c.G, ld); });
     Stat d3 = tm([] {}, [&] { be::herk_uc(b, N, c.Q, N, c.G, c.bmax); });
+    Stat d3g = tm([] {}, [&] { be::gemm('C', 'N', b, b, N, 1.0, c.Q, N, c.Q, N, 0.0, c.G, c.bmax); });
+    printf("| %d | gemm C,N Gram b x b x N, b=%d | %.3f | %.3f | %.3f |\n", N, b, d3g.med, d3g.mn, d3g.mx);
     Stat d4 = tm([] {}, [&] { be::trsm('R', 'U', 'N', N, b, c.G, c.bmax, c.tmp2, N); });
     Stat d5 = tm(prep, [&] { be::chol_own(b, c.G, c.bmax, c.dinfo, 0.0); });
+    Stat d6 = tm(prep, [&] { be::chol_own(b, c.G, c.bmax, c.dinfo, 0.0, c.Ri, c.bmax); });
+    Stat d7 = tm([] {}, [&] { be::gemm('N', 'N', N, b, b, 1.0, c.tmp2, N, c.Ri, c.bmax, 0.0, c.W, N); be::copy(c.tmp2, c.W, (size_t)N * b); });
+    printf("| %d | own chol kernel + R^-1, b=%d (sync each) | %.3f | %.3f | %.3f |\n", N, b, d6.med, d6.mn, d6.mx);
+    printf("| %d | gemm N x b x b + copy (Y R^-1), b=%d | %.3f | %.3f | %.3f |\n", N, b, d7.med, d7.mn, d7.mx);
     printf("| %d | own chol kernel b=%d (sync each) | %.3f | %.3f | %.3f |\n", N, b, d5.med, d5.mn, d5.mx);
     printf("| %d | potrf b=%d device (sync each) | %.3f | %.3f | %.3f |\n", N, b, d1.med, d1.mn, d1.mx);
     printf("| %d | potrf b=%d host (D->H, zpotrf, H->D) | %.3f | %.3f | %.3f |\n", N, b, d2.med, d2.mn, d2.mx);
@@ -468,11 +527,12 @@ static void extras(Ctx& c) {   // rand matrix assumed in AP; Wk/tauN get the geq
 }
 
 int main(int argc, char** argv) {
-  // usage: qrbench [Ns=784,1024,1600,2304] [ks=0,10,20,40] [set=full|quick] [extras=1]
+  // usage: qrbench [Ns=784,1024,1600,2304] [ks=0,10,20,40] [set=full|quick] [extras=1] [truth_max=0]
   std::vector<int> Ns = parse_ints(argc > 1 ? argv[1] : "784,1024,1600,2304");
   std::vector<int> ks = parse_ints(argc > 2 ? argv[2] : "0,10,20,40");
   std::string set = argc > 3 ? argv[3] : "full";
   int do_extras = argc > 4 ? atoi(argv[4]) : 1;
+  int truth_max = argc > 5 ? atoi(argv[5]) : 0;   // long-double truth of the D scales for N <= truth_max
   be::init();
   printf("# backend %s, device %s\n", be::name(), be::device_name().c_str());
   selftest_expK();
@@ -483,18 +543,21 @@ int main(int argc, char** argv) {
     // method list: set "full" | "quick" | "own" (own kernel only) ; chol 0 vendor, 1 host, 2 own
     std::vector<Method> ms = {{"ref_unmqr", 0, "", 0}, {"ref_ungqr", 0, "", 0}};
     std::vector<int> bs = {32, 64, 128};
+    for (int b : bs) ms.push_back({"bgs", b, "PCPC", 3});
+    for (int b : bs) ms.push_back({"bgs", b, "PSPC", 3});
+    ms.push_back({"bgs", 64, "PPCC", 3});
     for (int b : bs) ms.push_back({"bgs", b, "PCPC", 2});
-    for (int b : bs) ms.push_back({"bgs", b, "PPCC", 2});
-    for (int b : bs) ms.push_back({"bgs", b, "PSPC", 2});
     if (set == "full" || set == "quick") {
-      for (int b : bs) ms.push_back({"bgs", b, "PCPC", 0});
+      for (int b : {64, 128}) ms.push_back({"bgs", b, "PCPC", 0});
     }
     if (set == "full") {
-      ms.push_back({"bgs", 64, "PSCPC", 2});
+      for (int b : bs) ms.push_back({"bgs", b, "PPCC", 3});
+      ms.push_back({"bgs", 64, "PSCPC", 3});
       ms.push_back({"bgs", 32, "PCPC", 1});
       ms.push_back({"bgs", 64, "PCPC", 1});
       ms.push_back({"bgs", 32, "PHPH", 0});
       ms.push_back({"bgs", 64, "PHPH", 0});
+      ms.push_back({"bgs", 128, "PHPH", 0});
       ms.push_back({"cholqr_whole", N, "CC", 0});
       ms.push_back({"cholqr_whole", N, "SCC", 0});
     }
@@ -503,8 +566,9 @@ int main(int argc, char** argv) {
     printf("\n## N = %d (L = %d)\n", N, L);
     for (int k : ks) {
       make_matrix(c, L, k, 1234 + 17 * k + N);
-      printf("| N | matrix | method | b | ops | chol | ms med | min | max | speed-up vs ref_unmqr | orth max | orth F | res F | res col max | D-scale diff | det-phase diff | Q diff | chol fails |\n");
-      printf("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n");
+      if (N <= truth_max) { double t0 = wall_ms(); truth_rdiag(c); printf("# long-double Householder truth of |R_ii| computed (%.1f s)\n", (wall_ms() - t0) / 1e3); }
+      printf("| N | matrix | method | b | ops | chol | ms med | min | max | speed-up vs ref_unmqr | orth max | orth F | res F | res col max | D-scale diff | D-scale err (ld truth) | det-phase diff | Q diff | chol fails |\n");
+      printf("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n");
       Ref ref; double tref = 0;
       for (auto& m : ms) {
         std::vector<double> t; int fails = 0, nshift = 0;
@@ -529,14 +593,15 @@ int main(int argc, char** argv) {
         Acc a = accuracy(c, ref, isref, c.tauN);
         char fl[64];
         if (m.chol == 1) snprintf(fl, sizeof fl, "%ld plain, %ld after shift", c.host_fail_plain, c.host_fail_shift);
-        else if (m.chol == 2 && m.ops.find_first_of("CS") != std::string::npos) snprintf(fl, sizeof fl, "%d (shift used %d)", fails, nshift);
+        else if (m.chol >= 2 && m.ops.find_first_of("CS") != std::string::npos) snprintf(fl, sizeof fl, "%d (shift used %d)", fails, nshift);
         else if (m.name.rfind("ref", 0) == 0 || m.ops.find_first_of("CS") == std::string::npos) snprintf(fl, sizeof fl, "-");
         else snprintf(fl, sizeof fl, "%d", fails);
+        char dt[16]; if (a.dtrue < 0) snprintf(dt, sizeof dt, "-"); else snprintf(dt, sizeof dt, "%.1e", a.dtrue);
         const char* mat = k == 0 ? "rand" : (k == 10 ? "g10" : (k == 20 ? "g20" : (k == 40 ? "g40" : "g?")));
-        printf("| %d | %s | %s | %s | %s | %s | %.3f | %.3f | %.3f | %.2f | %.1e | %.1e | %.1e | %.1e | %.1e | %.1e | %.1e | %s |\n",
+        printf("| %d | %s | %s | %s | %s | %s | %.3f | %.3f | %.3f | %.2f | %.1e | %.1e | %.1e | %.1e | %.1e | %s | %.1e | %.1e | %s |\n",
                N, mat, m.name.c_str(), m.b ? std::to_string(m.b).c_str() : "-", m.ops.empty() ? "-" : m.ops.c_str(),
-               m.name.rfind("ref", 0) == 0 ? "-" : (m.chol == 1 ? "host" : (m.chol == 2 ? "own" : "vendor")), s.med, s.mn, s.mx, tref / s.med,
-               a.omax, a.ofro, a.resF, a.rescol, a.ddiff, a.detdiff, a.qdiff, fl);
+               m.name.rfind("ref", 0) == 0 ? "-" : (m.chol == 1 ? "host" : (m.chol == 2 ? "own+trsm" : (m.chol == 3 ? "own+inv" : "vendor"))), s.med, s.mn, s.mx, tref / s.med,
+               a.omax, a.ofro, a.resF, a.rescol, a.ddiff, dt, a.detdiff, a.qdiff, fl);
         fflush(stdout);
       }
     }

@@ -92,14 +92,18 @@ void colscale_d(int m, int n, cplx* A, int ld, const double* s) { for (int j = 0
 void set_identity(int m, int n, cplx* A, int ld) { for (int j = 0; j < n; j++) for (int i = 0; i < m; i++) A[(size_t)j * ld + i] = i == j ? 1.0 : 0.0; }
 void triu_copy(int m, int n, const cplx* A, int lda, cplx* B, int ldb) { for (int j = 0; j < n; j++) for (int i = 0; i < m; i++) B[(size_t)j * ldb + i] = i <= j ? A[(size_t)j * lda + i] : cplx(0); }
 void add_diag(int n, cplx* A, int ld, double s) { for (int i = 0; i < n; i++) A[(size_t)i * ld + i] += s; }
-void chol_own(int n, cplx* G, int ld, int* info, double shift) {
+void chol_own(int n, cplx* G, int ld, int* info, double shift, cplx* Ri = nullptr, int ldr = 0) {
   std::vector<cplx> g0((size_t)ld * n); copy2d(n, n, G, ld, g0.data(), ld);
   for (int a = 0; a < 3; a++) {
     copy2d(n, n, g0.data(), ld, G, ld);
     double s = a == 0 ? 0 : (a == 1 ? shift : 1e4 * shift);
     for (int i = 0; i < n; i++) G[(size_t)i * ld + i] += s;
     int inf; zpotrf_("U", &n, G, &ld, &inf);
-    if (inf == 0) { for (int j = 0; j < n; j++) for (int i = j + 1; i < n; i++) G[(size_t)j * ld + i] = 0; *info = a; return; }
+    if (inf == 0) {
+      for (int j = 0; j < n; j++) for (int i = j + 1; i < n; i++) G[(size_t)j * ld + i] = 0;
+      if (Ri) { set_identity(n, n, Ri, ldr); trsm('L', 'U', 'N', n, n, G, ld, Ri, ldr); }
+      *info = a; return;
+    }
   }
   *info = 99;
 }

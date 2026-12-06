@@ -9,6 +9,7 @@ for i in $(seq 1 120); do
 done
 trap 'rmdir "$LOCK"' EXIT
 cd "$(dirname "$0")"
+export OPENBLAS_NUM_THREADS=1   # host zpotrf of the host-Cholesky variant (b=64 took 7.8 ms with the default threads)
 { date; hostname; nvidia-smi --query-gpu=name,driver_version,clocks.sm,clocks.max.sm --format=csv,noheader
   echo "commit: $(cat COMMIT 2>/dev/null)"; echo "cmd: ./qrbench_cuda $*"
   ./qrbench_cuda "$@"; echo "rc=$?"; date; } > "$LOG" 2>&1

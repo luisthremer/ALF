@@ -178,66 +178,77 @@ void add_diag(int n, cplx* Ac, int ld, double sh) {
   double* A = reinterpret_cast<double*>(Ac);
   chain(q->parallel_for(sycl::range<1>(n), dep, [=](sycl::id<1> i) { A[2 * ((size_t)i * ld + i)] += sh; }));
 }
-// Own one-work-group Cholesky (same algorithm as k_chol_small of be_cuda.cu): SLM if n*n*16 <= 64 KiB, else global scratch.
+// Own one-work-group Cholesky (same algorithm as k_chol_col of be_cuda.cu): work-item j owns column j, 2 barriers per
+// step; SLM if n*n*16 <= 64 KiB, else a global scratch copy.  Optional R^-1 (upper) in Ri.
 static double* chol_scratch = nullptr;
-void chol_own(int n, cplx* Gc, int ld, int* info, double shift) {
+void chol_own(int n, cplx* Gc, int ld, int* info, double shift, cplx* Ric = nullptr, int ldr = 0) {
   if (n > 256) { fprintf(stderr, "chol_own: n > 256\n"); exit(2); }
   double* G = reinterpret_cast<double*>(Gc);
+  double* Ri = reinterpret_cast<double*>(Ric);
   bool slm = (size_t)n * n * 16 <= 64 * 1024;
   if (!slm && !chol_scratch) chol_scratch = sycl::malloc_device<double>(2 * 256 * 256, *q);
   double* scr = chol_scratch;
-  const int WG = slm ? 512 : 1024;
+  const int WG = ((n + 31) / 32) * 32;
   chain(q->submit([&](sycl::handler& h) {
     h.depends_on(dep);
     sycl::local_accessor<double, 1> lm(sycl::range<1>(slm ? 2 * (size_t)n * n : 2), h);
-    sycl::local_accessor<int, 1> badl(sycl::range<1>(1), h);
     h.parallel_for(sycl::nd_range<1>(sycl::range<1>(WG), sycl::range<1>(WG)), [=](sycl::nd_item<1> it) {
       double* A = slm ? &lm[0] : scr;
-      int t = it.get_local_id(0);
+      int j = it.get_local_id(0);
+      bool act = j < n;
       auto g = it.get_group();
       for (int attempt = 0; attempt < 3; attempt++) {
         double s = attempt == 0 ? 0.0 : (attempt == 1 ? shift : 1e4 * shift);
-        for (int idx = t; idx < n * n; idx += WG) {
-          int i = idx % n, j = idx / n;
+        if (act) for (int i = 0; i < n; i++) {
           double re = 0, im = 0;
           if (i <= j) { re = G[2 * ((size_t)j * ld + i)]; im = G[2 * ((size_t)j * ld + i) + 1]; }
           if (i == j) { re += s; im = 0; }
-          A[2 * idx] = re; A[2 * idx + 1] = im;
+          A[2 * (j * n + i)] = re; A[2 * (j * n + i) + 1] = im;
         }
-        if (t == 0) badl[0] = 0;
         sycl::group_barrier(g);
+        bool bad = false;
         for (int k = 0; k < n; k++) {
-          if (t == 0) {
-            double d = A[2 * (k * n + k)];
-            if (!(d > 0) || !sycl::isfinite(d)) badl[0] = 1; else { A[2 * (k * n + k)] = sycl::sqrt(d); A[2 * (k * n + k) + 1] = 0; }
-          }
+          double d = A[2 * (k * n + k)];
+          if (!(d > 0) || !sycl::isfinite(d)) { bad = true; break; }
+          double r = sycl::sqrt(d), ri = 1.0 / r;
           sycl::group_barrier(g);
-          if (badl[0]) break;
-          double r = 1.0 / A[2 * (k * n + k)];
-          for (int j = k + 1 + t; j < n; j += WG) { A[2 * (j * n + k)] *= r; A[2 * (j * n + k) + 1] *= r; }
+          if (act && j > k) { A[2 * (j * n + k)] *= ri; A[2 * (j * n + k) + 1] *= ri; }
+          if (j == k) { A[2 * (k * n + k)] = r; A[2 * (k * n + k) + 1] = 0; }
           sycl::group_barrier(g);
-          int m = n - k - 1;
-          for (int idx = t; idx < m * m; idx += WG) {
-            int i = k + 1 + idx % m, j = k + 1 + idx / m;
-            if (i <= j) {
-              double ax = A[2 * (i * n + k)], ay = A[2 * (i * n + k) + 1], bx = A[2 * (j * n + k)], by = A[2 * (j * n + k) + 1];
+          if (act && j > k) {
+            double bx = A[2 * (j * n + k)], by = A[2 * (j * n + k) + 1];
+            for (int i = k + 1; i <= j; i++) {
+              double ax = A[2 * (i * n + k)], ay = A[2 * (i * n + k) + 1];
               A[2 * (j * n + i)] -= ax * bx + ay * by;
               A[2 * (j * n + i) + 1] -= ax * by - ay * bx;
             }
           }
           sycl::group_barrier(g);
         }
-        if (!badl[0]) {
-          for (int idx = t; idx < n * n; idx += WG) {
-            int i = idx % n, j = idx / n;
-            G[2 * ((size_t)j * ld + i)] = A[2 * idx]; G[2 * ((size_t)j * ld + i) + 1] = A[2 * idx + 1];
+        if (!bad) {
+          if (act) {
+            for (int i = 0; i < n; i++) { G[2 * ((size_t)j * ld + i)] = A[2 * (j * n + i)]; G[2 * ((size_t)j * ld + i) + 1] = A[2 * (j * n + i) + 1]; }
+            if (Ri) {
+              double* x = Ri + 2 * (size_t)j * ldr;
+              for (int i = j + 1; i < n; i++) { x[2 * i] = 0; x[2 * i + 1] = 0; }
+              x[2 * j] = 1.0 / A[2 * (j * n + j)]; x[2 * j + 1] = 0;
+              for (int i = j - 1; i >= 0; i--) {
+                double sx = 0, sy = 0;
+                for (int k = i + 1; k <= j; k++) {
+                  double ax = A[2 * (k * n + i)], ay = A[2 * (k * n + i) + 1], yx = x[2 * k], yy = x[2 * k + 1];
+                  sx += ax * yx - ay * yy; sy += ax * yy + ay * yx;
+                }
+                double rii = 1.0 / A[2 * (i * n + i)];
+                x[2 * i] = -sx * rii; x[2 * i + 1] = -sy * rii;
+              }
+            }
           }
-          if (t == 0) *info = attempt;
+          if (j == 0) *info = attempt;
           return;
         }
         sycl::group_barrier(g);
       }
-      if (t == 0) *info = 99;
+      if (j == 0) *info = 99;
     });
   }));
 }
