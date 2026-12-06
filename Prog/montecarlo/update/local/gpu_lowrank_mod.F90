@@ -70,7 +70,8 @@ Module gpu_lowrank_mod
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
   Use Files_mod, only: str_to_upper
   Use Hamiltonian_main, only: Ndim, N_FL, N_FL_eff, Calc_Fl_map, Op_V, nsigma
-  Use accel_config_mod, only: Accel_get_str, Accel_declare_flag, Accel_declare_number, Accel_get_int, Accel_get_log, ACCEL_STABLE
+  Use accel_config_mod, only: Accel_get_str, Accel_declare_flag, Accel_declare_number, Accel_get_int, Accel_get_log, ACCEL_STABLE, &
+       &                       ACCEL_EXPERIMENTAL
   Use debug_config_mod, only: Debug_is
   Use lowrank_update_mod, only: Lowrank_current_N_delay, Lowrank_device_auto_std
   Use accel_kernels_mod, only: kn_blk_setup, kn_blk_begin, kn_blk_end, kn_blk_drain, kn_blk_report, kn_blk_gather, &
@@ -81,7 +82,7 @@ Module gpu_lowrank_mod
        &                       Dev_unmap_lowrank, Dev_unmap_lowrank_blk, Dev_unmap_lowrank_gen, g_d, nsigma_d, scr_c, v_exp, &
        &                       v_meta, v_type, v_nmax, X_d, Y_d, gbuf, res2, S_d, M_d, slot_d, M_pk, gbd, cbuf, bsd, bS_d, &
        &                       bsd2, pk_d, gp_d, gb_d, gw_d, gt_d, Sync_to_device, Sync_to_host, Sync_to_host_r, &
-       &                       Sync_to_device_i
+       &                       Sync_to_device_i, Sync_to_device_zic
   Use gpu_state_mod, only: info_line, upd_cnt, v_nd
   Use gpu_wrap_mod, only: gpu_Vop_wrap, k_nd_rows
 
@@ -93,6 +94,7 @@ Module gpu_lowrank_mod
   Public :: gpu_lr_blockmode, gpu_lr_blk_enter, gpu_lr_blk_leave
   Public :: gpu_lr_fast, gpu_lr_step_up, gpu_lr_step_down, gpu_lr_defer, gpu_lr_commit, gpu_lr_sync
   Public :: gpu_lr_gen_ok, gpu_lr_gen_wrap, gpu_lr_gen_block, gpu_lr_gen_accept
+  Public :: Lr_declare_settings
 
   Integer, parameter :: LR_STD = 0, LR_DELAYED = 1, LR_SUBMATRIX = 2
   Complex (Kind=Kind(0.d0)), parameter :: czero_c = (0.d0,0.d0)
@@ -130,10 +132,21 @@ Module gpu_lowrank_mod
   Logical, Save :: blk_ext = .false.
   Integer, Save :: blk_nlast = 0
   Integer, Allocatable, Save :: vsite(:,:)
+  ! gpu_blk_fuse (experimental, default off; read at the first block): the generic block path with fewer host waits per block
+  ! (one upload at the block end), same device arithmetic. Not used by a backend's own block sequence (blk_ext).
+  Logical, Save :: bfuse = .false.
   ! P2.6.1 general vertices (delayed): sites, block and W of one flavour, device + host
   Logical, Save :: gen_mapped = .false.
 
 Contains
+
+!--------------------------------------------------------------------
+!> @brief Declares the settings of this module: gpu_blk_fuse (experimental, default off), the generic block path
+!> (submatrix block mode without a backend block sequence) with regrouped uploads and launches; results unchanged.
+  Subroutine Lr_declare_settings()
+    Implicit none
+    Call Accel_declare_flag('gpu_blk_fuse', .false., ACCEL_EXPERIMENTAL)
+  end Subroutine Lr_declare_settings
 
 !--------------------------------------------------------------------
   Integer function gpu_lr_mode()
@@ -1323,6 +1336,7 @@ Contains
     bidx = 0; bs_h = 0; Gb = czero_c; zab_h = czero_c
     bsd = 0; bS_d = 0; gbd = czero_c; cbuf = czero_c
     call Dev_map_lowrank_blk()
+    bfuse = Accel_get_log('gpu_blk_fuse')
     if (associated(kn_blk_setup)) then         ! the backend's own block sequence (kernel table)
        blk_ext = kn_blk_setup(nd, Ndim, line)
        call info_line(trim(line))
@@ -1336,6 +1350,7 @@ Contains
           enddo
        endif
     endif
+    if (bfuse .and. .not. blk_ext) call info_line('GPU block path: gpu_blk_fuse on (regrouped uploads and launches)')
   end subroutine blk_alloc
 
 !> k_blk_gather: gbd(a,c,fl) = G(s(a),s(c)) for the block sites.
@@ -1466,8 +1481,15 @@ Contains
           endif
        endif
     enddo
-    call Sync_to_device('block end data', size(cbuf), cbuf)
-    call Sync_to_device_i('block end data', size(bS_d), bS_d)
+    vmin = min(blk_v1, blk_v1 + blk_dv*(b-1)); vmax = max(blk_v1, blk_v1 + blk_dv*(b-1))
+    if (bfuse) then
+       ! one update instead of three: the fields of the block go up with cbuf, bS_d (no device work of the block end reads them)
+       call Sync_to_device_zic('block end data', size(cbuf), cbuf, size(bS_d), bS_d, &
+            &                  'fields, after the block', (vmax)-(vmin)+1, nsigma_d(vmin,t))
+    else
+       call Sync_to_device('block end data', size(cbuf), cbuf)
+       call Sync_to_device_i('block end data', size(bS_d), bS_d)
+    endif
     do fl = 1, N_FL_eff
        nfm(fl) = Calc_Fl_map(fl)
     enddo
@@ -1483,8 +1505,7 @@ Contains
           bidx(bs_h(a,fl),nf) = 0
        enddo
     enddo
-    vmin = min(blk_v1, blk_v1 + blk_dv*(b-1)); vmax = max(blk_v1, blk_v1 + blk_dv*(b-1))
-    call Sync_to_device('fields, after the block', (vmax)-(vmin)+1, nsigma_d(vmin,t))
+    if (.not. bfuse) call Sync_to_device('fields, after the block', (vmax)-(vmin)+1, nsigma_d(vmin,t))
     upd_cnt(6) = upd_cnt(6) + 1
     blk_open = .false.; blk_cnt = 0
   end subroutine blk_end

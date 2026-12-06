@@ -71,7 +71,7 @@ module device_memory_mod
   Private
 
   ! ---- synchronisation points ----
-  Public :: Sync_to_device, Sync_to_host, Sync_to_device_r, Sync_to_host_r, Sync_to_device_i, Sync_to_host_i
+  Public :: Sync_to_device, Sync_to_host, Sync_to_device_r, Sync_to_host_r, Sync_to_device_i, Sync_to_host_i, Sync_to_device_zic
   Public :: Sync_sweep, Sync_write_info, Sync_reset, Sync_bytes, Sync_skipped
   Public :: SYNC_SETUP, SYNC_RUN
   Public :: Sync_count, SYNC_H2D, SYNC_D2H                                             ! copies a backend makes itself
@@ -349,6 +349,34 @@ contains
     If (count_point(name, H2D, n, storage_size(x)/8)) Return
     !$omp target update to(x)
   end Subroutine Sync_to_device_i
+
+  !> @brief H->D of three pieces in ONE update (one synchronisation instead of three): n1 complex at x1 and n2 integers at
+  !> x2 (point \p name1), n3 complex at x3 (point \p name3). Counted exactly as the three single copies (same points, bytes,
+  !> calls). If sync_skip names one of the points, the others are copied one by one.
+  Subroutine Sync_to_device_zic(name1, n1, x1, n2, x2, name3, n3, x3)
+    Character (len=*), intent(in) :: name1, name3
+    Integer, intent(in) :: n1, n2, n3
+    Complex (Kind=Kind(0.d0)), intent(in) :: x1(n1), x3(n3)
+    Integer, intent(in) :: x2(n2)
+    Logical :: c1, c2, c3
+    c1 = n1 > 0; c2 = n2 > 0; c3 = n3 > 0
+    If (c1) c1 = .not. count_point(name1, H2D, n1, 16)
+    If (c2) c2 = .not. count_point(name1, H2D, n2, storage_size(x2)/8)
+    If (c3) c3 = .not. count_point(name3, H2D, n3, 16)
+    If (c1 .and. c2 .and. c3) then
+       !$omp target update to(x1, x2, x3)
+       Return
+    Endif
+    If (c1) then
+       !$omp target update to(x1)
+    Endif
+    If (c2) then
+       !$omp target update to(x2)
+    Endif
+    If (c3) then
+       !$omp target update to(x3)
+    Endif
+  end Subroutine Sync_to_device_zic
 
   !> @brief D->H of the n integers at x, point \p name.
   Subroutine Sync_to_host_i(name, n, x)
