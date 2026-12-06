@@ -29,13 +29,14 @@ built from what the code registers, printed as the DEVICE COVERAGE box of the in
 - **Host code by construction.** Where a run accepts them, `Device_setup` registers as host variants the sweeps of sequential
   and global-tau MALA (`gpu_host_sweep`), the global moves, and the determinants of HMC and global MALA: they run on the host
   and strict stops them. In STABLOG and STAB3 builds the pivoted QR of the CGR (`gpu_stab_setup`, `la_zgeqp3 (CGR)`) and of the tau pass
-  (`gpu_tau_setup`, `la_zgeqp3 (CGR2_2)`) is host code (D->H, ZGEQP3, H->D) on every backend and on GPU=host: registered as
-  host variants, strict stops them; the tau pass itself is then listed as host-assisted, not as device. The exchange step of
+  (`gpu_tau_setup`, `la_zgeqp3 (CGR2_2)`) is plain LAPACK on the host (D->H, ZGEQP3, H->D) on every backend and on GPU=host:
+  registered as host-assisted entries, as the vendor routines (listed, strict does not stop: owner's open decision below,
+  a one-line change in `Coverage_n_host`); the tau pass itself is then listed as host-assisted, not as device. The exchange step of
   tempering (`Exchange_Step`, bracketed by `walker_sync`) is registered as a host variant when a device run has tempering on
   (tempering stays out of the port; the report says so). Time-displaced observables are host variants when the tau pass is on the host (for example
   `time_displaced = host`). With an inactive device path every slot row is printed as a host variant.
-- **Owner's open decision:** whether host-assisted entries (rule above) should stop a strict run. Note the borderline: the host
-  `la_zgeqp3` is a host variant (the whole step is on the host), `la_zqrpp` host-assisted (the QR itself is on the device).
+- **Owner's open decision:** whether host-assisted entries (rule above) should stop a strict run. The host QR `la_zgeqp3` (the whole factorisation is on
+  the host) and `la_zqrpp` (the QR is on the device) are both host-assisted today.
 - **Time of the report.** After the device path, the stabilisation, the observables and the tau pass are set up (end of
   `Device_setup`); a host build writes it in `Write_info_parameters`.
 

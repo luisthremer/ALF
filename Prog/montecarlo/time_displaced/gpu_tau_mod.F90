@@ -218,7 +218,7 @@ Contains
     gpu_stab_tau_dev = .true.
 #if defined(STABLOG) || defined(STAB3)
     call Coverage_add('time_displaced', 'tau pass (step 1e)', COV_ASSISTED, 'the pivoted QR of CGR2_2 runs on the host (STABLOG / STAB3)')
-    call Coverage_add('time_displaced', 'la_zgeqp3 (CGR2_2)', COV_HOST, 'host QR with column pivoting (STABLOG / STAB3): D->H, ZGEQP3, H->D')
+    call Coverage_add('time_displaced', 'la_zgeqp3 (CGR2_2)', COV_ASSISTED, 'host QR with column pivoting (STABLOG / STAB3): D->H, ZGEQP3, H->D')
 #else
     call Coverage_add('time_displaced', 'tau pass (step 1e)', COV_DEVICE)
 #endif

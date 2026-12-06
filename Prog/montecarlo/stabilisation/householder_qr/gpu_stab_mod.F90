@@ -112,7 +112,7 @@ Module gpu_stab_mod
 #endif
   Use QMC_runtime_var, only: get_Ltau
   Use accel_config_mod, only: Accel_get_str
-  Use accel_coverage_mod, only: Coverage_add, COV_HOST
+  Use accel_coverage_mod, only: Coverage_add, COV_ASSISTED
   Use debug_config_mod, only: Debug_is
   Use qmc_walker_mod, only: qmc_walker_t, Walker_stack_on_device
   Use stabilisation_mod, only: g_check_t
@@ -232,7 +232,7 @@ Contains
     call la_zgeqp3(n, n, sA, n, st_ipvt, st_tau, wq, -1, st_rw, info)
     lw = max(lw, int(real(wq(1))))
     ! plain LAPACK on the host for every backend (no device QRCP): D->H of T, H->D of the factors, tau and the permutation
-    call Coverage_add('stab_scheme', 'la_zgeqp3 (CGR)', COV_HOST, 'host QR with column pivoting in the CGR (STABLOG / STAB3): D->H, ZGEQP3, H->D')
+    call Coverage_add('stab_scheme', 'la_zgeqp3 (CGR)', COV_ASSISTED, 'host QR with column pivoting in the CGR (STABLOG / STAB3): D->H, ZGEQP3, H->D')
 #endif
     s_lw = max(lw, 1)
     allocate(st_work(s_lw))

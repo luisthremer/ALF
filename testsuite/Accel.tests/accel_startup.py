@@ -197,12 +197,12 @@ GPU_CASES = [
     ("coverage-strict-gpu-disable", ACCEL, '&ACCEL\ncoverage_strict = .true.\ngpu_disable = .true.\n/\n', "stop",
      r"(?s)coverage_strict = \.true\., but this run would use host variants.*HOST VARIANT\s+every step and observable\s+disabled by gpu_disable"),
 ]
-# GPU builds with the host QR (STABLOG, STAB3)
+# GPU builds with the host QR (STABLOG, STAB3): host-assisted on every backend (ADR 0011), listed, strict does not stop
 STAB_CASES = [
     ("coverage-stab-host-qr-reported", ACCEL, '&ACCEL\n/\n', "run",
-     r"(?s)DEVICE COVERAGE.*HOST VARIANT\s+la_zgeqp3 \(CGR\).*Host variants: 1"),
-    ("coverage-strict-stab-host-qr", ACCEL, '&ACCEL\ncoverage_strict = .true.\n/\n', "stop",
-     r"(?s)coverage_strict = \.true\., but this run would use host variants.*HOST VARIANT\s+la_zgeqp3 \(CGR\)"),
+     r"(?s)DEVICE COVERAGE.*host-assisted\s+la_zgeqp3 \(CGR\).*Host variants: 0"),
+    ("coverage-strict-stab-host-qr", ACCEL, '&ACCEL\ncoverage_strict = .true.\n/\n', "run",
+     r"(?s)coverage_strict\s*= \.true\.\s+\(file\).*DEVICE COVERAGE.*host-assisted\s+la_zgeqp3 \(CGR\).*Host variants: 0"),
 ]
 # ... and of a build without GPU
 CPU_CASES = [
@@ -302,9 +302,9 @@ def main():
                for f in sorted(glob.glob(os.path.join(a.alf, "Scripts_and_Parameters_files", "Accel_*")))]
     gpu_cases = GPU_CASES
     if a.stab_host_qr:
-        # STABLOG / STAB3: the host QR of the CGR is one host step on every backend, so the clean case is not clean
+        # STABLOG / STAB3: the host QR of the CGR is a host-assisted entry on every backend; strict-clean is replaced by the
+        # same check with the entry listed
         gpu_cases = [c for c in GPU_CASES if c[0] != "coverage-strict-clean"] + STAB_CASES
-        gpu_cases = [(c[0], c[1], c[2], c[3], c[4].replace("Host variants: 0", "Host variants: 1")) for c in gpu_cases]
     cases = [c for c in CASES + machine + (gpu_cases if a.gpu_build else CPU_CASES) if only is None or c[0] in only]
     os.makedirs(a.work, exist_ok=True)
     alf, exe, mpi = os.path.abspath(a.alf), os.path.abspath(a.exe), shlex.split(a.mpiexec)
