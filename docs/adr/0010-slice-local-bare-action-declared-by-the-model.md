@@ -22,6 +22,8 @@ property, and general code reads only the declaration.
   records a fact about their bare action, not a path.
 - **Who reads it:** the dispatcher of the device local update (`gpu_vxb_on` in `gpu_vxblock_mod`), together with the
   kernel limits (rank, operator size, flavours) that stay where they are.
+  When it refuses the vertex blocks for this reason it says so in the info file ("GPU vertex blocks (P2.13): OFF, the
+  bare action is not slice-local"), so the device coverage report (#40) can name it.
 - **The probe:** test `testsuite/Prog.tests/70-S0-slice-local` (one ctest per model of `Hamiltonians.list`). On random
   fields and three slices, for every ordered pair (a, b) of fields of one slice it compares the ratio of a proposal for
   b before and after a has changed (the up-front order of the vertex blocks against the sequential order). A model
