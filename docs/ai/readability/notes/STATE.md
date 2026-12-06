@@ -41,6 +41,7 @@ Code-modularity-GPU-luis...integrate, 8 findings; fixed 3 (long env value ignore
 var_status(0) for an undeclared default variant; make tidy missed householder_qr_device_mod); open as KNOWN_ISSUES
 CR2-1 (Accel lines > 256 cut), CR2-2 (spurious moved hint), class C; 4 rejected after reading the code. CT1/BT2 flake of
 43-prog-checks-fail fixed (shared seeds file; one directory per case). Gates: S1 bitwise 5 variants, ctest, CI checks.
+PR #34 review item (steering, 2026-12-06, merged 97f8e59d, branch cm/dev/readability-pr34-b): issue #36 (needs-triage, not spec #2) names the 23 HIP kernels outside the S3 set, KNOWN_ISSUES T35-1; strict_s1 counts "[results change]" only in the subject of the commit under test and prints the commits using it (red on a planted change, green on the tip).
 Next: message steering to merge PR #34, tag luis/spec2-done-<date>.
 
 ## Mode from 2026-12-06 (owner decision via steering): one fresh session per ticket
