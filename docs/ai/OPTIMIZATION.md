@@ -116,7 +116,10 @@ KI QCF4: `ALF_GPU_HOPD=1` may not take effect. Status: open. Sources: [CG I6](ph
 **L2.5 Asynchronous slots: async/fused/prefetch as a general backend (P2.24).** Slots launch into one in-order queue per walker;
 the host waits only at decisions (OpenMP/SYCL/oneMKL share it via `interop`; check whether Intel orders OpenMP target regions
 on it). Today ALFSH_ASYNCBLK/BLKFUSE/BLKPF exist only in the Hubbard submatrix update; make them general (all schemes, stab,
-tau pass, every model; Intel tricks on CUDA/AMD = T7). P2.24 absorbs G4 and G11. Status: open. Sources:
+tau pass, every model; Intel tricks on CUDA/AMD = T7). P2.24 absorbs G4 and G11. Ticket #35 moved the block path into the
+SYCL backend as kernel-table entries `blk_setup/begin/end/drain/report` (`sycl_kernels_mod.F90`): provisional, moved as is,
+with their old arguments; this item replaces them by a general interface (the program runs correctly with all `blk_*`
+empty: the generic block path). Status: open. Sources:
 [RES P7, §4 Q6](readability/GPU_DESIGN_PRINCIPLES_RESEARCH.md), [CG T7](phase2/CG_ALF_PLAN.md), PAGE P2.24, PK-T7.
 
 **L2.6 Accept/reject on the device.** Saves one sync per vertex (~10-50 µs each, matters at small Ndim). Needs the RNG and a

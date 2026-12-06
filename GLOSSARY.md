@@ -58,6 +58,16 @@ _Avoid_: wrapper, selector
 A variant that does several small operations of one slot in one device launch, so it cannot be composed from the
 host building blocks. It exists once per slot.
 
+**Kernel**:
+A replaceable device routine inside a device variant (scale columns, a phase product, the correlation sum, ...). The
+device variant has a generic OpenMP body for it; a backend may install its own form. A slot is an algorithm step, chosen
+per run among variants; a kernel is a piece of one device variant, chosen by the backend of the build.
+_Avoid_: slot, hook (for this)
+
+**Kernel table**:
+The table of kernels a backend installs (`accel_kernels_mod`, `Kernels_install`); an empty entry means the generic body
+runs. The debug key `generic_kernels = .true.` keeps every backend from filling the replaceable entries.
+
 **Experimental**:
 The status of a variant or stabilisation scheme that is being tried: it lives at its final place but can only be
 selected when the acceleration file allows experimental variants; each has a short README.

@@ -1,5 +1,13 @@
 # Log of backward compatibility changes and critical bugs
 
+### 2026-12-06 Debug keys renamed: `hip_omp_kernels` is `generic_kernels`, `sycl_count` is `queue_count`
+Branch `cm/dev/readability-35` (spec luisthremer/ALF#2, ticket #35)
+
+The debug-namelist key that switches off the HIP kernels is now `generic_kernels = .true.` and acts on every backend: no
+backend fills the kernel table (`Libraries/accelerate/accel_kernels_mod.F90`), so the device variants run their generic
+OpenMP bodies. `sycl_count` is `queue_count`. `ALF_HIP_KERNELS=0` and `ALFSB_COUNT` in the environment stop the run with the
+new names. Production results are unchanged (GPU=none bitwise; devices replay byte-identical).
+
 ### 2026-12-05 Remaining environment variables moved to the parameters file, the acceleration file and the debug namelist
 Branch `cm/dev/readability-18` (spec luisthremer/ALF#2, ticket #18, ADR 0004)
 

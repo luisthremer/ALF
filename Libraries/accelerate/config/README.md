@@ -58,7 +58,8 @@ The GPU tuning switches are settings of the acceleration file. Experimental (the
 `gpu_tr`, `gpu_vb`, `gpu_hopd`, `gpu_vxb`, `gpu_vxb_m`, `gpu_vxb_nt`, `gpu_vxb_nat` (0: no native kernel, so no vertex blocks), and the variant `lu` of the slot `cgr_phase`
 (`tracked` is the default, host and device). Not experimental: `gpu_disable` (run the host path), `gpu_hostft`, `sycl_asyncblk`,
 `sycl_blkfuse`, `sycl_blkpf`, `sycl_obscorr`, `hip_qr`, `hip_async`, `shm_chunk_gb`.
-`ALF_UNSTABLE_THRESHOLD` is `Unstable_threshold` in `&VAR_QMC` (default 10), `ALFSB_COUNT` is `sycl_count` of the debug namelist.
+`ALF_UNSTABLE_THRESHOLD` is `Unstable_threshold` in `&VAR_QMC` (default 10), `ALFSB_COUNT` is `queue_count` of the debug namelist
+(was `sycl_count`; `ALF_HIP_KERNELS=0` is `generic_kernels = .true.`, ticket #35).
 Every old variable stops the run with the name of its new place (`Debug_check_env`). The "GPU INFO" box of `ALF.out` lists each
 setting with its source (file or untuned default) and "experimental".
 
