@@ -260,4 +260,4 @@ Rule for MPI use (inferred from the comm_mod header and Phase-5 commits 5.1-5.12
 - New communication goes through `comm_mod` with an explicit communicator (`Group_Comm` for the parameter group, `comm_world()` for all ranks), not raw `MPI_*` behind `#ifdef MPI`.
 - If a type/operation is missing, add a specific routine/overload to `comm_mod` (same MPI type and op as the old call, no-op serial branch) and extend test 39.
 - Since ticket #10 no `MPI_` call, `use mpi` or `#if` on MPI remains in `Prog/`, except the tempering exchange step in `Global_mod.F90` (ticket #11 moves it); ctest `platform-blocks` checks this. HDF5 is the same: all calls are in `Libraries/io/io_adapter_mod.F90` (`hdf5_enabled`, observable bins, field configuration, model parameters).
-- Termination always via `Terminate_on_error(code,__FILE__,__LINE__)` (MPI-safe abort); `alf_exit(code)` only where the exit status itself is the message (e.g. 2 for an invalid `ALF_UNSTABLE_THRESHOLD`).
+- Termination always via `Terminate_on_error(code,__FILE__,__LINE__)` (MPI-safe abort); `alf_exit(code)` only where the exit status itself is the message (e.g. 2 for an invalid `Unstable_threshold`).

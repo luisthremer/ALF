@@ -26,8 +26,8 @@ Langevin_HMC_mod, qmc_driver_mod, qmc_sweep_mod, qmc_walker_mod, qmc_init_mod, q
 
 ### montecarlo/qmc_hooks_mod.F90 — no-op wrappers (ALF#9, temporary)
 `Tempering_init_obs/exchange/print` (TEMPERING; exchange and print not with PARALLEL_PARAMS) and `Device_setup/upload/
-load/store/to_host/from_host/host_sweep/obs_flush` (ALF_GPU); empty otherwise. Dissolve into Global_mod and the GPU
-adapter (ADR 0007).
+load/store/host_sweep/obs_flush` (ALF_GPU); empty otherwise. They call `device_path_mod.F90` and the slot `walker_sync`
+(ADR 0007; `accelerate.md` §2-3). Temporary: the tempering ones dissolve into `tempering_mod`/`Global_mod`.
 
 ### qmc_walker_mod.F90 — walker state (32–277)
 Purpose: one type holding all large per-walker arrays + init/stabilisation helpers.
@@ -130,12 +130,12 @@ Selected by `Sequential_scheme` = "standard" (default, nothing allocated) | "del
   Note argument order differs: WRAPUL(high, low), WRAPUR(low, high).
 
 ### cgr1_mod.F90 — equal-time G from UDV pair
-Phase source (default, STAB3, STABLOG branch; env `ALF_CGR_LU`, read by `CGR_work_alloc`): 0 = default since
+Phase source (default, STAB3, STABLOG branch; acceleration key `cgr_phase` (`tracked` = 0, experimental `lu` = 1) and debug switch `cgr_phase_check` (= 2); formerly env `ALF_CGR_LU`, ticket #18): 0 = default since
 cpu-s1 (CG-ALF S1): phase of det(U_R^dagger U_L) = det_U(R) conj(det_U(L)) from the tracked `det_U` of the UDV
 states, no LU; 1 = LU (`DET_C_PHASE` of U_R^dagger U_L, underflow-safe, KNOWN_ISSUES "Determinant phase
 underflow"); 2 = both, compared at every CGR (`CGR_phase_compare`, stop above 1e-8; summary on stdout from
-`CGR_work_dealloc`). `ALF_CGR_FAULT=det` flips the tracked phase (test). An untracked U (`det_ok` false) stops the
-run. STAB1/STAB2 keep their own LU. The GPU path reads its own `ALF_GPU_CGR_LU` (`gpu_stab_mod`).
+`CGR_work_dealloc`). The debug switch `cgr_fault = det` (debug build; formerly `ALF_CGR_FAULT`) flips the tracked phase (test). An untracked U (`det_ok` false) stops the
+run. STAB1/STAB2 keep their own LU. The GPU path uses the acceleration key `cgr_phase` (`gpu_stab_mod`; the environment variable `ALF_GPU_CGR_LU` was removed, ticket #18).
 State: private work arrays `TPUP, RHS (N,N), DUP, TAU (N), IPVT, VISITED (N)` (41–43), allocated once by
 `CGR_work_alloc(N)` (48, from Walker_alloc), `CGR_work_dealloc` (54). Used only by the default (QR) branch.
 - `CGR(PHASE,NVAR,GRUP,udvr,udvl)` (59): $G=(1+U_R D_R V_R V_L D_L U_L)^{-1}$ (in ALF's storage convention),
@@ -164,7 +164,7 @@ CGR2_2 STAB1/2, `Compute_Fermion_Det` (Global_mod:929).
 Fields: `U(ndim,n_part)`, `V(n_part,n_part)` (finite T only; absent in projector), `D(n_part)` or, with STABLOG,
 `L(n_part)` (log scales), `ndim`, `n_part`, `side` ('l'/'r'), `det_U` = det(U)/|det U| and `det_ok` (tracked by
 every writer of U: reset 1, decompose from the reflectors via `Householder_det_phase(TAU,N)` times the column-1
-phase, assignment and MPI_Sendrecv copy; used by CGR, `ALF_CGR_LU`).
+phase, assignment and MPI_Sendrecv copy; used by CGR, `cgr_phase`).
 Methods: `alloc(t[,t_part])` (132), `init(t,side[,P])` (169), `dealloc` (295), `reset(side[,P])` (321),
 `assign` / `=` (398; deep copy), `decompose` (449; QR with pivoting of U·D, V updated, STABLOG variant),
 `print`, `setscale`, `getscale`, `testscale` (254; NaN abort / overflow warnings), `MPI_Sendrecv` (602, MPI).
@@ -235,7 +235,7 @@ State: private SAVE counters (53–85): G precision (XMEANG, XMAXG, NCG), tau pr
 CPU clock.
 - `control_init(Group_Comm)` (91; called twice: main:301 and main:324), `Control_upgrade(toggle)` (288),
   `Control_upgrade_eff(toggle)` (295), `_Temp` (302), `_Glob(toggle,size_clust)` (309), `_HMC` (321), `_MALA` (330),
-  `Control_PrecisionG(A,B,Ndim)` (aborts if max|ΔG| > G_thresh or NaN; G_thresh = 10, or env `ALF_UNSTABLE_THRESHOLD` > 0 read by `control_read_threshold` in `control_init`), `Control_Precision_tau` (433),
+  `Control_PrecisionG(A,B,Ndim)` (aborts if max|ΔG| > G_thresh or NaN; G_thresh = 10, or `Unstable_threshold` of `&VAR_QMC` > 0 (formerly env `ALF_UNSTABLE_THRESHOLD`, ticket #18)), `Control_Precision_tau` (433),
   `Control_PrecisionP*(Z,Z1)` (447/456/466/476), `Control_Langevin` (171), `Control_MALA_sequential` (201),
   `Control_MALA_Global` (221), `Control_MALA_Global_tau` (258), `Control_Print(...)` (487; writes info),
   `make_truncation(prog_truncation,cpu_max,count_bin_start,count_bin_end,group_comm)` (680; stop if <1.5 bins left).

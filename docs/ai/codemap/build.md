@@ -1,4 +1,4 @@
-# ALF codemap: build, tests, CI, conventions (written at Code-modularity af22b976)
+# ALF codemap: build, tests, CI, conventions (written at Code-modularity af22b976; GPU, check scripts and CI jobs updated by #33, 2026-12-06)
 
 Scope: Code-modularity refactor (origin ALF-QMC/ALF PR #656 = Phases 0–5, PR #657 = Phase 6;
 Phase 6G commits on top). Base master commit `4c690b04`; 149 commits `4c690b04..HEAD`.
@@ -43,9 +43,9 @@ Verified 2026-11-25 by reading files; "unverified" marks anything not run.
 - `Devel`: GNU adds `-Wconversion -fcheck=all -g -fbacktrace -fmax-errors=10 -pedantic -Werror -Wno-error=cpp`.
 - `ALF_FLAGS_EXT`: extra flags appended everywhere (export before sourcing).
 - GNU opt flags: `-cpp -O3 -ffree-line-length-none -ffast-math -fopenmp`; `-std=f2008` for Prog/Analysis.
-- `configure.sh ... GPU=none|host` (GPU line `Code-modularity-GPU`, P2.4 step 1a): `GPU=host` builds the OpenMP device path (`gpu_*_mod`) running on the host; `GPU=none` (default) gives the CPU code unchanged. Vendor backends (`GPU=nvidia|intel|amd`) come with P2.4 step 2, see docs/ai/phase2/P2_4_GPU_PLAN.md.
+- `configure.sh ... GPU=none|host` (GPU line `Code-modularity-GPU`, P2.4 step 1a): `GPU=host` builds the OpenMP device path (the device variants of the slots, `codemap/accelerate.md`) running on the host; `GPU=none` (default) gives the CPU code unchanged. Vendor backends (`GPU=nvidia|intel|amd`) come with P2.4 step 2, see docs/ai/phase2/P2_4_GPU_PLAN.md.
 - GPU e2e tolerance (CI job `gpu_host`, ctest `gpu-state-e2e`, P2.4 step 3): one rule `max(1e-11, 100 x Precision Green mean, 30 x null)` with null = a CPU-only pair of the same case (Nwrap halved), run inside `gpu_e2e.py`; no per-case floors. Details and the 396-cell evidence: docs/ai/phase2/GPU_TOLERANCE_RULE.md.
-- Backend hooks (P2.4 step 3): common GPU code calls only `la_device_sync()` / `la_device_finalize()` of `linalg_mod` (CUDA: stream wait + cuSOLVER info check / handles freed; oneMKL: queue and scratch freed; HIP, host, none: no-op); no `ALF_LA_*` conditional around a sync or finalize in `gpu_*_mod`.
+- Backend hooks (P2.4 step 3): common GPU code calls only `la_device_sync()` / `la_device_finalize()` of `linalg_mod` (CUDA: stream wait + cuSOLVER info check / handles freed; oneMKL: queue and scratch freed; HIP, host, none: no-op); no `ALF_LA_*` conditional around a sync or finalize in the device modules.
 - Backend of the build (ticket #19): `Libraries/Modules/Makefile` compiles one `accel_backend_<technology>_mod.F90` (host for
   `GPU=none|host`, cuda, sycl_onemkl, hip); `Accel_init` (`accelerate_mod`, called by `Setup_accel`) installs its device
   variants of the `la_*` routines, sync and finalize in `linalg_mod`'s device table. `linalg_mod` has no `#if`. The analysis
@@ -206,11 +206,17 @@ the generated GitLab pipeline.
 | tests.yml `report_use_only` step 1 | push | **fails** on `USE` without `ONLY:` in `Prog/*.F90`, excl. `Prog/Hamiltonians/*`, `Prog/model/matTypes_mod.F90`; allowed bare: `mpi`, `hdf5`, `h5lt`, `alf_hdf5` (since 1.34 `af6be0f1`) |
 | tests.yml `report_use_only` step 2 | push | **fails** on direct `call z(gemm|hemm|trsm|trmm|gemv|geru|scal|copy|lacpy|getrf|getrs|getri|geqrf|geqp3|ungqr|unmqr)(` in `Prog/*.F90` + `Libraries/Modules/Mat_subroutines_mod.F90`, excl. Hamiltonians, `Operator_mod.F90`, `matTypes_mod.F90` (since 6G.C10 `618674ac`) |
 | tests.yml `report_use_only` step 3 | push | report only: count of bare USE in Prog/ (step 0.14) |
+| tests.yml `report_use_only` structure checks | push | **fail** (scripts in `testsuite/Build.tests/`, ADRs 0002-0004, 0007): `check_library_layers.py` (library direction, vendor files only in backends), `check_accel_settings.py` (a declared setting is read), `check_env_reads.py` (environment read only in `accelerate/config`), `check_device_memory.py` (copies only through `device_memory_mod`), `check_gpu_model_free.py` (no model name in GPU code), `check_vendor_names.py` (no vendor/machine name, technology switch or `ALF_GPU` outside the backends and `DEVICE_MODULES`; ALLOW list may only shrink, owner #35) |
 | tests.yml `report_save_state` | push | awk scan of `Prog/*.F90` + `Libraries/Modules/*.F90` (excl. Not_supported, **incl. Hamiltonians**): reports `local_save`, `module_save`; **fails** on `local_implicit` (local initialised in declaration, non-PARAMETER) (since 2.13 `bc88e1a3`) |
 | tests.yml `test_linux` | push | matrix {trixie GNU, bookworm-pgi-24-09 PGI, bookworm-intel-2024.2 INTEL, bookworm-intel INTELLLVM} × {noMPI, MPI, TEMPERING, PARALLEL_PARAMS}, always `Devel HDF5`; action `alf_test` |
 | tests.yml `test_macos` | push | macos-latest, GNU × 4 modes, `Devel HDF5`; brew mpich + gcc |
 | tests.yml `mala_regressions` | push | trixie, GNU noMPI, `optimized` and `debug` builds, `-DALF_MALA_TESTS=ON`, ctest |
 | tests.yml `exact_numerics` | push | trixie, GNU noMPI, `optimized`, `debug`, `LOG`, `STAB3`; `-DALF_EXACT_TESTS=ON`, `ctest -R exact` (~20-40 s per job) |
+| tests.yml `gpu_host` | push | GNU serial, `GPU=host`, {optimized, debug} x {default, LOG, STAB3}: build, ctest incl. the GPU unit tests, e2e and replay (S2 on host) |
+| tests.yml `debug_build` | push | `GPU=host DEBUG`: the debug-only tests (fault injection, self-tests, CGR phase, replay) |
+| tests.yml `gpu_host_tempering` | push | `GPU=host` with TEMPERING, 2 replicas on 2 ranks, device path vs `gpu_disable` |
+| tests.yml `gpu_intel_compile`, `gpu_nvidia_build` | push | compile only: `GPU=intel` (oneAPI), `GPU=nvidia` (PGI); no device in CI (`GPU=amd` is checked on the MI210) |
+| tests.yml `strict_s1` | push | parent commit and HEAD built with `-fno-fast-math -ffp-contract=off`, outputs byte for byte (`strict_s1.py`, ADR 0009); `[results change]` in a commit message allows a change; `DIFF info` on a merge commit that adds info lines (slot additions) is not a change of numbers |
 | tests.yml `valgrind_gnu_trixie` | push | GNU devel noMPI, valgrind on `test_valgrind` run, fails on leaks |
 | tests-broad.yml | manual dispatch | 9 images (bullseye/bookworm/trixie/bullseye-openblas GNU, 2 PGI, 2 INTEL, INTELLLVM) + macOS × 4 modes × {Devel,""} × {HDF5,""} |
 | test-branch.yaml | manual dispatch | alf_test_branch vs master, 8 container images + macOS, `--mpi --n_mpi 4 --devel`; uploads `test.txt` |
