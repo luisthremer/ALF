@@ -61,7 +61,7 @@ module device_path_mod
   Use Hamiltonian_main, only: Group_Comm
   Use accelerate_mod, only: Local_update_on_device
   Use device_memory_mod, only: nsigma_d, Sync_to_device
-  Use gpu_state_mod, only: gpu_state_setup, gpu_state_finalize, gpu_active, Gpu_declare_settings
+  Use gpu_state_mod, only: gpu_state_setup, gpu_state_finalize, gpu_active, Gpu_declare_settings, gpu_env_is
   Use gpu_wrap_mod, only: gpu_wrap_hook, Wrap_declare_settings
   Use gpu_lowrank_mod, only: gpu_lr_finalize
   Use gpu_vxb_mod, only: Vxb_declare_settings
@@ -169,15 +169,26 @@ contains
   !> global MALA. Only with an active device path (else the entry of the inactive path says it).
   Subroutine run_coverage()
 #ifdef ALF_GPU
+    Logical :: seq_mala, tau_mala, hmc_det
     If (.not. gpu_active) return
-    If (get_Sequential_MALA()) Call Coverage_add('Sequential_scheme', 'sequential MALA sweeps', COV_HOST, &
+    seq_mala = get_Sequential_MALA(); tau_mala = get_Global_tau_MALA_moves(); hmc_det = get_HMC() .or. get_Global_MALA_moves()
+    ! debug-only faults (ALF_GPU_FAULT, debug builds): the report behaves as if the run used the update, for the S4 tests of
+    ! the registration (these updates need a continuous-field model)
+    If (gpu_env_is('ALF_GPU_FAULT', 'mala-seq')) seq_mala = .true.
+    If (gpu_env_is('ALF_GPU_FAULT', 'mala-tau')) tau_mala = .true.
+    If (gpu_env_is('ALF_GPU_FAULT', 'hmc')) hmc_det = .true.
+    If (seq_mala) Call Coverage_add('Sequential_scheme', 'sequential MALA sweeps', COV_HOST, &
          & 'the sweeps run on the host G (gpu_host_sweep)')
-    If (get_Global_tau_MALA_moves()) Call Coverage_add('Sequential_scheme', 'global tau MALA sweeps', COV_HOST, &
+    If (tau_mala) Call Coverage_add('Sequential_scheme', 'global tau MALA sweeps', COV_HOST, &
          & 'the sweeps run on the host G (gpu_host_sweep)')
     If (get_Global_moves()) Call Coverage_add('walker_sync', 'global moves (Global_Updates)', COV_HOST, &
          & 'host code, bracketed by the walker copies of the slot walker_sync')
-    If (get_HMC() .or. get_Global_MALA_moves()) Call Coverage_add('langevin_forces', 'fermion determinants of HMC / global MALA', &
+    If (hmc_det) Call Coverage_add('langevin_forces', 'fermion determinants of HMC / global MALA', &
          & COV_HOST, 'Compute_Fermion_Det on a storage rebuilt on the host')
+#if defined(TEMPERING) && !defined(PARALLEL_PARAMS)
+    Call Coverage_add('walker_sync', 'tempering exchange (Exchange_Step)', COV_HOST, &
+         & 'host code, bracketed by the walker copies of the slot walker_sync (gpu_temper_pre / gpu_temper_post)')
+#endif
 #endif
   end Subroutine run_coverage
 

@@ -61,7 +61,8 @@ module accel_config_mod
 
   Integer, parameter, public :: ACCEL_STABLE = 0, ACCEL_EXPERIMENTAL = 1
 
-  Integer, parameter :: NLEN = 64, VLEN = 256, ULEN = 512, MAXS = 64
+  Integer, parameter, public :: NLEN = 64, VLEN = 256, MAXS = 64   ! public: the widths of the rows of Accel_slot_rows
+  Integer, parameter :: ULEN = 512
   Integer, parameter :: KIND_SLOT = 1, KIND_INT = 2, KIND_LOG = 3, KIND_REAL = 4
   Character (len=*), parameter :: ALLOW_KEY = 'allow_experimental'
 

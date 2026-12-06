@@ -29,7 +29,10 @@ OBS_INDEX = re.compile(r"\bObs_(scal|eq|tau|local)\s*\(\s*\d", re.I)
 HAM_PARAM = re.compile(r"(?<!%)(?<!%\s)\bham_(?!name\b)\w+", re.I)
 
 # (path, text the line contains, owner): known exceptions, each with the ticket that removes it
-ALLOW = []
+ALLOW = [
+    # debug-only negative control of ticket #40 (ALF_GPU_FAULT=ownloop): imitates a model that reads G in a loop of its own
+    ("Prog/observables/gpu_measure_mod.F90", "Obs_scal(1)%Obs_vec(1) = Obs_scal(1)%Obs_vec(1) + G(1,2,1)", "luisthremer/ALF#40"),
+]
 
 
 def strip_comment(line, fortran):

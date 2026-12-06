@@ -34,7 +34,7 @@
 !--------------------------------------------------------------------
 module accel_coverage_mod
 
-  Use accel_config_mod, only: Accel_slot_rows, Accel_backend_tag
+  Use accel_config_mod, only: Accel_slot_rows, Accel_backend_tag, NLEN, VLEN, MAXS
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
   Use iso_fortran_env, only: error_unit
 
@@ -109,9 +109,9 @@ contains
   !> The number of entries in state COV_HOST plus the slots whose chosen variant is a host variant.
   Integer Function Coverage_n_host()
     Integer :: n, i
-    Character (len=64) :: s(64), v(64)
-    Logical :: d(64)
-    Character (len=RLEN) :: r(64)
+    Character (len=NLEN) :: s(MAXS), v(MAXS)
+    Logical :: d(MAXS)
+    Character (len=VLEN) :: r(MAXS)
     Call slot_rows(n, s, v, d, r)
     Coverage_n_host = count(.not. (d(1:n) .and. path_active))
     Do i = 1, n_ent
@@ -125,9 +125,9 @@ contains
     Integer, intent(in) :: unit
     Logical, intent(in) :: device_build
     Integer :: n, i, j
-    Character (len=64) :: s(64), v(64)
-    Logical :: d(64)
-    Character (len=RLEN) :: r(64)
+    Character (len=NLEN) :: s(MAXS), v(MAXS)
+    Logical :: d(MAXS)
+    Character (len=VLEN) :: r(MAXS)
     Write(unit,'(A)') ' --------------------------- DEVICE COVERAGE --------------------------'
     Call slot_rows(n, s, v, d, r)
     If (.not. device_build) then
@@ -249,7 +249,7 @@ contains
   Logical Function is_slot(name, n, s)
     Character (len=*), intent(in) :: name
     Integer, intent(in) :: n
-    Character (len=64), intent(in) :: s(64)
+    Character (len=NLEN), intent(in) :: s(MAXS)
     Integer :: i
     is_slot = .false.
     Do i = 1, n
@@ -259,9 +259,9 @@ contains
 
   Subroutine slot_rows(n, s, v, d, r)
     Integer, intent(out) :: n
-    Character (len=64), intent(out) :: s(64), v(64)
-    Logical, intent(out) :: d(64)
-    Character (len=RLEN), intent(out) :: r(64)
+    Character (len=NLEN), intent(out) :: s(MAXS), v(MAXS)
+    Logical, intent(out) :: d(MAXS)
+    Character (len=VLEN), intent(out) :: r(MAXS)
     Call Accel_slot_rows(n, s, v, d, r)
   end Subroutine slot_rows
 

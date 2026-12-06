@@ -79,6 +79,14 @@ DEBUG_GPU_CASES = [
     ("coverage-ownloop-runs-without-strict", ACCEL + "\n" + DEBUG, '&ACCEL\n/\n', '&DEBUG\ngpu_fault = ownloop\n/\n', "run",
      r"(?s)DEVICE COVERAGE.*HOST VARIANT\s+observable Kin\s+own loop: reads G outside.*Host variants: [1-9]"),
 ]
+for _f, _item in (("mala-seq", "sequential MALA sweeps"), ("mala-tau", "global tau MALA sweeps"),
+                  ("hmc", "fermion determinants of HMC / global MALA")):
+    # the registration of the host-by-construction updates (the fault makes the report behave as if the run used the update)
+    DEBUG_GPU_CASES.append(("coverage-%s-reported" % _f, ACCEL + "\n" + DEBUG, '&ACCEL\n/\n', '&DEBUG\ngpu_fault = %s\n/\n' % _f, "run",
+                            r"(?s)DEVICE COVERAGE.*HOST VARIANT\s+%s.*Host variants: [1-9]" % _item))
+    DEBUG_GPU_CASES.append(("coverage-strict-%s" % _f, ACCEL + "\n" + DEBUG, '&ACCEL\ncoverage_strict = .true.\n/\n',
+                            '&DEBUG\ngpu_fault = %s\n/\n' % _f, "stop",
+                            r"(?s)coverage_strict = \.true\., but this run would use host variants.*HOST VARIANT\s+%s" % _item))
 RED = r"\x1b\[1;31m"
 
 # debug namelist cases: (name, build "debug"/"prod"/"any", VAR_QMC line, debug file text, environment, "stop"/"run",
@@ -189,6 +197,13 @@ GPU_CASES = [
     ("coverage-strict-gpu-disable", ACCEL, '&ACCEL\ncoverage_strict = .true.\ngpu_disable = .true.\n/\n', "stop",
      r"(?s)coverage_strict = \.true\., but this run would use host variants.*HOST VARIANT\s+every step and observable\s+disabled by gpu_disable"),
 ]
+# GPU builds with the host QR (STABLOG, STAB3)
+STAB_CASES = [
+    ("coverage-stab-host-qr-reported", ACCEL, '&ACCEL\n/\n', "run",
+     r"(?s)DEVICE COVERAGE.*HOST VARIANT\s+la_zgeqp3 \(CGR\).*Host variants: 1"),
+    ("coverage-strict-stab-host-qr", ACCEL, '&ACCEL\ncoverage_strict = .true.\n/\n', "stop",
+     r"(?s)coverage_strict = \.true\., but this run would use host variants.*HOST VARIANT\s+la_zgeqp3 \(CGR\)"),
+]
 # ... and of a build without GPU
 CPU_CASES = [
     ("cpu-no-gpu-keys", ACCEL, '&ACCEL\ngpu_disable = .true.\n/\n', "stop", r"unknown setting gpu_disable"),
@@ -277,6 +292,7 @@ def main():
     ap.add_argument("--mpiexec", default="")
     ap.add_argument("--only", default="")
     ap.add_argument("--debug-build", action="store_true", help="the binary is a debug build (configure.sh DEBUG)")
+    ap.add_argument("--stab-host-qr", action="store_true", help="the build is STABLOG or STAB3 (host ZGEQP3 in the stabilisation)")
     ap.add_argument("--gpu-build", action="store_true", help="the binary has the GPU code path (configure.sh GPU=...)")
     a = ap.parse_args()
     only = set(a.only.split(",")) if a.only else None
@@ -284,7 +300,11 @@ def main():
     machine = [("machine-" + os.path.basename(f)[len("Accel_"):], ACCEL, open(f).read(), "run",
                 r"(?s)GPU INFO.*Sequential_scheme\s*= \w+\s+\(file\)")
                for f in sorted(glob.glob(os.path.join(a.alf, "Scripts_and_Parameters_files", "Accel_*")))]
-    cases = [c for c in CASES + machine + (GPU_CASES if a.gpu_build else CPU_CASES) if only is None or c[0] in only]
+    gpu_cases = GPU_CASES
+    if a.stab_host_qr:
+        # STABLOG / STAB3: the host QR of the CGR is one host step on every backend, so the clean case is not clean
+        gpu_cases = [c for c in GPU_CASES if c[0] != "coverage-strict-clean"] + STAB_CASES
+    cases = [c for c in CASES + machine + (gpu_cases if a.gpu_build else CPU_CASES) if only is None or c[0] in only]
     os.makedirs(a.work, exist_ok=True)
     alf, exe, mpi = os.path.abspath(a.alf), os.path.abspath(a.exe), shlex.split(a.mpiexec)
     failed = sum(not run_case(alf, exe, a.work, mpi, c) for c in cases)

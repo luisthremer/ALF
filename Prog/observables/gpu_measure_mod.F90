@@ -443,7 +443,6 @@ Contains
     Subroutine one_run(G, sx)
       Complex (Kind=Kind(0.d0)), intent(inout) :: G(:,:,:)
       Type (snap_t), intent(inout) :: sx
-      Integer, parameter :: i1 = 1   ! a name, not a literal: the model-free check reads a literal index as model layout
       call Obs_dev_reset()
       ! the accumulators are not set yet at Device_setup (Alloc_obs has run, Init_obs not; KNOWN_ISSUES T44-1): from zero, so
       ! both probes add to the same finite numbers (snap restores them afterwards)
@@ -458,7 +457,7 @@ Contains
       ! negative control ALF_GPU_FAULT=ownloop (debug build): the first scalar observable of the model reads G in a loop of
       ! its own, as a model that bypasses the helpers would
       if (p == OBS_PLAN_EQ .and. gpu_env_is('ALF_GPU_FAULT', 'ownloop') .and. allocated(Obs_scal)) &
-           & Obs_scal(i1)%Obs_vec(i1) = Obs_scal(i1)%Obs_vec(i1) + G(i1,2,i1)
+           & Obs_scal(1)%Obs_vec(1) = Obs_scal(1)%Obs_vec(1) + G(1,2,1)
       call snap(sx, .true.)
     End Subroutine one_run
   End Function reads_g

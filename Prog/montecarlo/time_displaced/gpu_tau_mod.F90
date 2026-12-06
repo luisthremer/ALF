@@ -70,7 +70,7 @@ Module gpu_tau_mod
   Use tau_m_mod, only: Tau_m_begin_host, Tau_m_slice_host, Tau_m_stab_host, Tau_m_end_host
   Use time_displaced_mod, only: tau_check_t, Tau_step_add, Tau_step_on_device
   Use accel_config_mod, only: ACCEL_STABLE
-  Use accel_coverage_mod, only: Coverage_add, COV_DEVICE, COV_HOST
+  Use accel_coverage_mod, only: Coverage_add, COV_DEVICE, COV_HOST, COV_ASSISTED
   Use linalg_mod, only: la_zgemm, la_ztrsm, la_zunmqr, la_zgetrf, la_zgetri, la_zqrpp, la_device_sync
 #if defined(STABLOG) || defined(STAB3)
   Use linalg_mod, only: la_zgeqp3
@@ -216,7 +216,12 @@ Contains
     n_pass = 0; n_cgr = 0
     gpu_tau_on = .true.
     gpu_stab_tau_dev = .true.
+#if defined(STABLOG) || defined(STAB3)
+    call Coverage_add('time_displaced', 'tau pass (step 1e)', COV_ASSISTED, 'the pivoted QR of CGR2_2 runs on the host (STABLOG / STAB3)')
+    call Coverage_add('time_displaced', 'la_zgeqp3 (CGR2_2)', COV_HOST, 'host QR with column pivoting (STABLOG / STAB3): D->H, ZGEQP3, H->D')
+#else
     call Coverage_add('time_displaced', 'tau pass (step 1e)', COV_DEVICE)
+#endif
     call gpu_measure_register_tau('')
     write(line,'(A,I0,A,I0,A,I0)') 'GPU tau pass (step 1e): ACTIVE (propagation, WRAPUR, CGR2_2, precision check and observables on the device), N = ', &
          & n, ', Nstm = ', walker%NSTM, ', flavours ', t_nfe
