@@ -92,7 +92,8 @@
 !-------------------------------------------------------------------
 !> @brief
 !> Time-displaced dimer-dimer correlation of the bonds (see Predefined_Obs_eq_Dimer_measure): Obs_Latt(imj,NT+1,..)
-!> += Predefined_Obs_dimer_tau, Obs_Latt0 += Predefined_Obs_dimer0_eq of GTT, times ZP ZS. Host only.
+!> += Predefined_Obs_dimer_tau, Obs_Latt0 += Predefined_Obs_dimer0_eq of GTT, times ZP ZS. Device form: step TBOND
+!> (N_FL = 1, N_SUN = 2 on the device; other cases make the plan a host one).
 !--------------------------------------------------------------------
       Subroutine Predefined_Obs_tau_Dimer_measure( Latt, bonds, NT, GT0, G0T, G00, GTT, N_SUN, ZS, ZP, Obs )
 
@@ -129,7 +130,7 @@
 !-------------------------------------------------------------------
 !> @brief
 !> Time-displaced cotunneling correlation of the bonds (c, f) = bonds(I, nb, 1:2) (see Predefined_Obs_Cotunneling):
-!> Obs_Latt(imj,NT+1,nb_I,nb_J) += Predefined_Obs_Cotunneling times ZP ZS. Host only.
+!> Obs_Latt(imj,NT+1,nb_I,nb_J) += Predefined_Obs_Cotunneling times ZP ZS. Device form: step TBOND (as the dimer).
 !--------------------------------------------------------------------
       Subroutine Predefined_Obs_tau_Cotunneling_measure( Latt, bonds, NT, GT0, G0T, G00, GTT, N_SUN, ZS, ZP, Obs )
 

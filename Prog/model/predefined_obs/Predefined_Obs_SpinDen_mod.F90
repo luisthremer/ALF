@@ -37,7 +37,8 @@
 !> Green, spin and density correlations of a one-orbital lattice with two flavours (spin up, down; N_SUN = 1), sites
 !> i = 1..Latt%N, all five in one pass (ticket luisthremer/ALF#28: the loops of the Plain_Vanilla model).
 !> Green = sum_s <c^dag_{i,s} c_{j,s}>, SpinZ, SpinXY, SpinT = (2 SpinXY + SpinZ)/3, Den with background <n_i>.
-!> Host only (no device form): a device plan with them is measured on the host. The model counts the measurement.
+!> Device form: the predefined Green (tau: times N_FL), SpinMz (no background term) and Den correlations on the device.
+!> The model counts the measurement.
 !--------------------------------------------------------------------
 module Predefined_Obs_SpinDen
   use Observables, only: Obser_Latt
