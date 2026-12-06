@@ -64,6 +64,7 @@ module device_path_mod
   Use gpu_state_mod, only: gpu_state_setup, gpu_state_finalize, gpu_active, Gpu_declare_settings, gpu_env_is
   Use gpu_wrap_mod, only: gpu_wrap_hook, Wrap_declare_settings
   Use gpu_lowrank_mod, only: gpu_lr_finalize
+  Use program_variant_mod, only: tempering_enabled, parallel_params_enabled
   Use gpu_vxb_mod, only: Vxb_declare_settings
   Use gpu_update_mod, only: gpu_g_host_wrote, gpu_upd_finalize, Gpu_local_declare_settings, gpu_upd_coverage
   Use householder_qr_device_mod, only: Householder_qr_device_declare_settings
@@ -185,10 +186,8 @@ contains
          & 'host code, bracketed by the walker copies of the slot walker_sync')
     If (hmc_det) Call Coverage_add('langevin_forces', 'fermion determinants of HMC / global MALA', &
          & COV_HOST, 'Compute_Fermion_Det on a storage rebuilt on the host')
-#if defined(TEMPERING) && !defined(PARALLEL_PARAMS)
-    Call Coverage_add('walker_sync', 'tempering exchange (Exchange_Step)', COV_HOST, &
-         & 'host code, bracketed by the walker copies of the slot walker_sync (gpu_temper_pre / gpu_temper_post)')
-#endif
+    If (tempering_enabled .and. .not. parallel_params_enabled) Call Coverage_add('walker_sync', 'tempering exchange (Exchange_Step)', &
+         & COV_HOST, 'host code, bracketed by the walker copies of the slot walker_sync (gpu_temper_pre / gpu_temper_post)')
 #endif
   end Subroutine run_coverage
 

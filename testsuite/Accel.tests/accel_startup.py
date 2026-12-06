@@ -304,6 +304,7 @@ def main():
     if a.stab_host_qr:
         # STABLOG / STAB3: the host QR of the CGR is one host step on every backend, so the clean case is not clean
         gpu_cases = [c for c in GPU_CASES if c[0] != "coverage-strict-clean"] + STAB_CASES
+        gpu_cases = [(c[0], c[1], c[2], c[3], c[4].replace("Host variants: 0", "Host variants: 1")) for c in gpu_cases]
     cases = [c for c in CASES + machine + (gpu_cases if a.gpu_build else CPU_CASES) if only is None or c[0] in only]
     os.makedirs(a.work, exist_ok=True)
     alf, exe, mpi = os.path.abspath(a.alf), os.path.abspath(a.exe), shlex.split(a.mpiexec)
