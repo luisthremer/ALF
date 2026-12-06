@@ -4,8 +4,11 @@ cases named with it must fail, and the clean file must pass them all.
 
 Usage (in a GPU=host DEBUG build: `source configure.sh GNU noMPI GPU=host DEBUG`, `make all`, test tree in testsuite/tests):
     python3 testsuite/GPU.tests/planted_44.py [--only N,N,...]
-For every defect: applies it, rebuilds (make all, make 53-gpu-obs), runs its cases (ctest -V), prints the result and the largest
-relative disagreement (tolerance 1e-12), restores the file. The file is restored even on error. Exit 1 if a defect is not caught.
+First the clean file: every case named below must pass, else the script stops (exit 2). Then for every defect: applies it,
+rebuilds (make all, make 53-gpu-obs), runs its cases (ctest -V), prints the result and the largest relative disagreement
+(tolerance 1e-12), restores the file. The file is restored even on error. A case counts as caught only if exactly one test ran
+and it failed with its own check (a disagreement above the tolerance or a wrong plan), not by a timeout, a crash or a missing
+test. Exit 1 if a defect is not caught.
 """
 import argparse, os, re, shutil, subprocess, sys
 
@@ -32,8 +35,11 @@ DEFECTS = {
     11: ("equal-time matrix: delta on the diagonal only", "if (c >= a .and. p(a) == p(c))", "if (c > a .and. p(a) == p(c))", ["kondo4", "sp2f"]),
     12: ("tau matrix entry G1(1,3)", "G1(1,3,f) = - G0T(j,i,f);", "G1(1,3,f) = - G0T(i,j,f);", ["kondo4", "sp2f"]),
     13: ("probe: accumulators not zeroed", "      call ham%Init_obs(get_Ltau())\n", "", ["spgarb"]),
-    14: ("probe: bit-pattern comparison (NaN equal to itself)",
-         "reads_g = any(sa%n /= sb%n) .or. any(sa%s /= sb%s) .or. any(sa%z /= sb%z)",
+    14: ("probe: bit-pattern comparison, no NaN check",
+         "reads_g = any(sa%n /= sb%n) .or. any(sa%s /= sb%s) .or. any(sa%z /= sb%z) &\n"
+         "         &  .or. any(nonfinite(sa%s)) .or. any(nonfinite(sb%s)) &\n"
+         "         &  .or. any(nonfinite(real(sa%z, kind(0.d0)))) .or. any(nonfinite(aimag(sa%z))) &\n"
+         "         &  .or. any(nonfinite(real(sb%z, kind(0.d0)))) .or. any(nonfinite(aimag(sb%z)))",
          "reads_g = any(sa%n /= sb%n) .or. any(transfer(sa%s, 0_8, size(sa%s)) /= transfer(sb%s, 0_8, size(sb%s))) .or. &\n"
          "         &    any(transfer(sa%z, 0_8, 2*size(sa%z)) /= transfer(sb%z, 0_8, 2*size(sb%z)))", ["spnan"]),
 }
@@ -47,12 +53,20 @@ def build(log):
 
 
 def run(case):
+    """'pass', 'caught' (failed by its own check) or 'invalid' (no test, more than one, timeout, crash), and a detail."""
     p = subprocess.run(["ctest", "-V", "-R", "^gpu-obs-%s$" % case], cwd=TESTS, capture_output=True, text=True,
                        env=dict(os.environ, OMP_NUM_THREADS="1"))
-    ok = "tests passed" in p.stdout and "100% tests passed" in p.stdout
-    m = re.findall(r"largest relative disagreement\s+([0-9.EeDd+-]+)", p.stdout)
-    why = re.findall(r"(device variant of measure inactive[^\n]*|plan must go to the host[^\n]*|FAILED[^\n]*)", p.stdout)
-    return ok, (m[-1] if m else (why[0].strip() if why else "-"))
+    out = p.stdout + p.stderr
+    m = re.findall(r"largest relative disagreement\s+([0-9.EeDd+-]+)", out)
+    why = re.findall(r"(device variant of measure inactive[^\n]*|plan must go to the host[^\n]*|device variant of measure \(time displaced\)[^\n]*)", out)
+    detail = m[-1] if m else (why[0].strip() if why else "-")
+    if not re.search(r"tests? (passed|failed) out of 1\b", out) or re.search(r"\*\*\*(Timeout|Exception)|SEGFAULT|Child aborted", out):
+        return "invalid", detail
+    if "100% tests passed" in out:
+        return "pass", detail
+    if "***Failed" in out and (why or (m and float(m[-1].replace("D", "E").replace("d", "e")) > 1e-12)):
+        return "caught", detail
+    return "invalid", detail
 
 
 def main():
@@ -64,6 +78,13 @@ def main():
     bad = 0
     log = open(os.path.join(TESTS, "planted_44.log"), "w")
     try:
+        if not build(log):
+            print("clean build failed (see %s)" % log.name); return 2
+        for c in sorted({c for n in only for c in DEFECTS[n][3]}):
+            r, val = run(c)
+            print("   %-48s %-8s %s (clean file)" % ("clean", c, r))
+            if r != "pass":
+                print("the clean file must pass every case: stopped"); return 2
         for n in only:
             what, old, new, cases = DEFECTS[n]
             if clean.count(old) != 1:
@@ -72,9 +93,9 @@ def main():
             if not build(log):
                 print("%2d %-48s build failed (see %s)" % (n, what, log.name)); bad += 1; continue
             for c in cases:
-                ok, val = run(c)
-                print("%2d %-48s %-8s %s (largest relative disagreement / reason: %s)" % (n, what, c, "PASSED" if ok else "caught", val))
-                if ok:
+                r, val = run(c)
+                print("%2d %-48s %-8s %s (largest relative disagreement / reason: %s)" % (n, what, c, r, val))
+                if r != "caught":
                     bad += 1
     finally:
         open(SRC, "w").write(clean)

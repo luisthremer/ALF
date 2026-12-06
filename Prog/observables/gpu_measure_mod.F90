@@ -238,6 +238,8 @@ Contains
     rc_w = .false.
     if (reconstruction_needed) rc_w = recon_writes_g()
     call Obs_dev_reset()
+    ! from zero, as in the probes (T44-1): no unset accumulator enters the recording run (snap restores them afterwards)
+    call ham%Init_obs(get_Ltau())
     ! the sequence of the host variant (measure_mod): Calc_Fl reconstruction, then ham%Obser / ham%ObserT
     call Obs_dev_record_begin(OBS_PLAN_EQ)
     if (reconstruction_needed) call ham%GR_reconstruction(Gz)
@@ -295,8 +297,12 @@ Contains
     call snap(s0, .true.)
     call one_run(GB, sb)
     call snap(s0, .false.)
-    ! by value: a NaN in a probe never counts as the same twice (the plan then goes to the host variant)
-    reads_g = any(sa%n /= sb%n) .or. any(sa%s /= sb%s) .or. any(sa%z /= sb%z)
+    ! a NaN or Inf in a probe never counts as the same twice (the plan then goes to the host variant); checked by the bit
+    ! pattern, since -ffast-math may drop the NaN case of the compare by value (CI run 47686148435)
+    reads_g = any(sa%n /= sb%n) .or. any(sa%s /= sb%s) .or. any(sa%z /= sb%z) &
+         &  .or. any(nonfinite(sa%s)) .or. any(nonfinite(sb%s)) &
+         &  .or. any(nonfinite(real(sa%z, kind(0.d0)))) .or. any(nonfinite(aimag(sa%z))) &
+         &  .or. any(nonfinite(real(sb%z, kind(0.d0)))) .or. any(nonfinite(aimag(sb%z)))
     deallocate(sa%n, sa%s, sa%z, sb%n, sb%s, sb%z, GA, GB)
     call Obs_dev_reset()
   contains
@@ -317,6 +323,14 @@ Contains
       call snap(sx, .true.)
     End Subroutine one_run
   End Function reads_g
+
+  !> .true. for NaN and Inf: the exponent bits all set. Integer arithmetic on the bit pattern, which no floating-point flag
+  !> (-ffast-math, -ffinite-math-only) may fold away, unlike x /= x or ieee_is_nan.
+  Elemental Logical Function nonfinite(x)
+    Real (Kind=Kind(0.d0)), intent(in) :: x
+    Integer, parameter :: i8 = selected_int_kind(18)
+    nonfinite = iand(ishft(transfer(x, 0_i8), -52), int(z'7FF', i8)) == int(z'7FF', i8)
+  End Function nonfinite
 
   !> Probe of the reconstruction in RECORD mode: .true. if ham%GR_reconstruction or ham%GRT_reconstruction writes G (the
   !> helpers only record there, so a loop of the model's own did it). The plan is reset afterwards.
