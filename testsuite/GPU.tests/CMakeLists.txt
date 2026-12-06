@@ -385,7 +385,7 @@ else()
     set_tests_properties(${name} PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=1;${env}" TIMEOUT 900
       PASS_REGULAR_EXPRESSION "${regex}")
   endfunction()
-  foreach(obs_case sq1 sq1s sq2 sq2s sq2h bil1 bil2 kondo tv lrc sp pv pvneg pvnr pvf z2)
+  foreach(obs_case sq1 sq1s sq2 sq2s sq2h bil1 bil2 kondo kondo4 kondo6 kondo8 tv lrc sp sp4 sp2f spnan pv pvneg pvnr pvf z2)
     gpu_obs_test(gpu-obs-${obs_case} "" "gpu-obs test passed: eq ${obs_case}" eq ${obs_case})
   endforeach()
   # rules of the device plan: a helper call the device variant cannot run must go to the host variant with a reason
@@ -406,6 +406,16 @@ else()
       string(REGEX MATCH "^[^ \t]+" obs_ham "${line}")
       gpu_obs_test(gpu-obs-cover-${obs_ham} "" "gpu-obs test passed: cover ${obs_ham}" cover ${obs_ham})
     endif()
+  endforeach()
+  # coverage of the parameter sets beyond the defaults that the parameter checks accept (#44): N_SUN and N_FL of the dimer
+  # and cotunneling formulas (<model>:<N_SUN>:<N_FL>)
+  foreach(obs_set Kondo:4:1 Kondo:6:1 Kondo:8:1 Spin_Peierls:4:1 Spin_Peierls:2:2)
+    string(REPLACE ":" ";" obs_set_l "${obs_set}")
+    list(GET obs_set_l 0 obs_ham)
+    list(GET obs_set_l 1 obs_nsun)
+    list(GET obs_set_l 2 obs_nfl)
+    gpu_obs_test(gpu-obs-cover-${obs_ham}-N${obs_nsun}-F${obs_nfl} "" "gpu-obs test passed: cover ${obs_ham}" cover ${obs_ham}
+      ${obs_nsun} ${obs_nfl})
   endforeach()
   # negative controls: device G + 1e-6 (must exceed the tolerance by 1e3), and the fault ALF_GPU_FAULT=obs (device scalars and
   # weights x (1 + 1e-3)) must make the comparison fail
