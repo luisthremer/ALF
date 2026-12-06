@@ -28,6 +28,11 @@ program accel_config_test
   Call Accel_declare_real('test_real', 0.5d0, 0.d0, 4.d0, ACCEL_STABLE)
 
   Select case (trim(mode))
+  Case ('default-undeclared')    ! must stop: a slot whose default variant was never declared
+     Call Accel_declare_slot('typo_slot', 'nosuch')
+     Call Accel_declare_variant('typo_slot', 'real', ACCEL_STABLE)
+     Call Accel_load('', '')
+     Call Accel_check()
   Case ('experimental')          ! must stop: experimental variant without permission
      Call Accel_load('&ACCEL'//nl//'test_slot = "trial"'//nl//'/'//nl, 'f')
      Call Accel_check()
