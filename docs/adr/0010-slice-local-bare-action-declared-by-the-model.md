@@ -1,6 +1,6 @@
 # The model declares whether its bare action is slice-local
 
-Status: proposed, for owner review (ticket luisthremer/ALF#39, spec #37, 2026-12-07).
+Status: proposed, for owner review (ticket luisthremer/ALF#39, spec #37, 2026-12-06).
 
 The device vertex-block update draws all proposals of one time slice, with their bare-action ratios `ham%S0`, before
 any of its updates. That is exact only if the ratio of a proposal does not depend on other fields of the same slice;
@@ -15,7 +15,7 @@ property, and general code reads only the declaration.
   `nsigma%flip` needs no declaration: it depends on the field's own value for every field type (`Fields_flip`).
 - **Default:** `.false.` (always correct, possibly slower). `Init_Ham_Variables` and `Clear_Ham_state` reset it, so
   a model that says nothing gets the per-vertex update.
-- **Who sets it:** the model, in its `Ham_set`, with a comment that says why it holds. Set at 2026-12-07 in Hubbard
+- **Who sets it:** the model, in its `Ham_set`, with a comment that says why it holds. Set at 2026-12-06 in Hubbard
   (S0 of a field depends on that field only), Hubbard_Plain_Vanilla, Kondo, tV (no S0: `S0_base` = 1) and
   Spin_Peierls (nt ± 1 only); not set in Z2_Matter and LRC. Hubbard and Hubbard_Plain_Vanilla do not reach the vertex
   blocks today (diagonal vertices take the submatrix update, and flavour reconstruction is refused); the declaration

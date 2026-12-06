@@ -94,3 +94,17 @@ For 572479 (sacct hung) the time is from the job's first file (05:21:06) to the 
 For 572463 (sacct unreachable) the time is from the first file the job wrote (about 02:30) to the last write of its output file (02:38:49).
 
 Final (2026-12-06, spec #2 closed): SuperMUC total 16.11 GPU-h of 1000. No job running or queued on SuperMUC, the A30 or locally at close.
+
+## Coverage phase (spec luisthremer/ALF#37)
+
+| date | job id | machine | node-h | GPU-h | purpose |
+|---|---|---|---|---|---|
+| 2026-12-06 | 572646 | SuperMUC-NG Ph2, partition test, 1 node (one tile used) | 0.25 (14 min 45 s) | 0.98 | #39 at 57e1d43f, DEBUG build: replay (seam S2) PASSED, all cases incl. new sp-auto (vertex blocks ACTIVE), fault-sp-auto (rejected), z2-auto (vertex blocks OFF, per-vertex); then Spin_Peierls 8x8 statistics run (production build, vertex blocks): Pot_scal -0.59 sigma against the host run |
+| 2026-12-06 | 572647 | SuperMUC-NG Ph2, partition test, 1 node (one tile used) | 0.29 (17 min 13 s) | 1.15 | #39 timing c64c3cba vs 57e1d43f, production builds: Spin_Peierls L 24 Ltau 0, 38.6 -> 22.2 s/sweep (sp24_lt1 lost: comma in --export split the cell list) |
+| 2026-12-06 | 572648 | SuperMUC-NG Ph2, partition test, 1 node (one tile used) | 0.08 (4 min 36 s) | 0.31 | #39 timing: Kondo L 16 Ltau 0, 7.08 -> 6.98 s/sweep, all output files byte-identical (tV lost: same --export comma) |
+| 2026-12-06 | 572656 | SuperMUC-NG Ph2, partition test, 1 node (one tile used) | 0.36 (21 min 51 s) | 1.46 | #39 timing: Spin_Peierls L 24 Ltau 1, 47.8 -> 31.3 s/sweep |
+| 2026-12-06 | 572657 | SuperMUC-NG Ph2, partition test, 1 node (one tile used) | 0.12 (7 min 5 s) | 0.47 | #39 timing: tV L 16 Ltau 0, 11.58 -> 11.61 s/sweep, all output files byte-identical |
+| 2026-12-06 | (no Slurm, nohup) | A30 (`ssh nividia`) | 0.08 (4.7 min) | - | #39 at 57e1d43f (PGI noMPI GPU=nvidia cc80 DEBUG): replay PASSED (sp-auto vertex blocks ACTIVE, z2-auto OFF), ctest 70-S0-slice-local 7/7 |
+| 2026-12-06 | - | MI210 (`ssh amd`) | - | - | #39 at 57e1d43f: AMDGPU noMPI GPU=amd compiles (lib, program); not run |
+
+#39 total: 4.37 GPU-h (SuperMUC total 16.11 + 2.20 (572499/572500, rows still missing above, per SPEED_PHASE_GRILL_DRAFT) + 4.37 = 22.68 of 1000).
