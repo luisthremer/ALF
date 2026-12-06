@@ -407,7 +407,7 @@ jobs:
   # ======================
   # Strict-flag S1 (ADR 0009, amendment 2026-12-05): the parent commit and HEAD built with -fno-fast-math
   # -ffp-contract=off, one short run per variant of the local update (Hubbard, Kondo), outputs byte for byte.
-  # A commit that changes results on purpose says "[results change]" in its message (any commit since the parent).
+  # A commit that changes results on purpose says "[results change]" in its SUBJECT line (body and other commits do not count).
   # ======================
   strict_s1:
     name: Strict-flag S1 against the parent commit (GNU serial)
@@ -427,9 +427,7 @@ jobs:
           OMP_NUM_THREADS: '1'
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
-          ALLOW=""
-          if git log --format=%B HEAD^1..HEAD | grep -q '\[results change\]'; then ALLOW=--allow-change; fi
-          python3 testsuite/Build.tests/strict_s1.py --ref HEAD^1 --head HEAD --jobs 2 $ALLOW
+          python3 testsuite/Build.tests/strict_s1.py --ref HEAD^1 --head HEAD --jobs 2
 
   # ======================
   # Valgrind

@@ -8,8 +8,10 @@ One short run per variant of the local update (standard, delayed, submatrix, aut
 times, git data and the timed N_delay are ignored.
 
 Usage: strict_s1.py --ref <commit> [--head <commit>] [--work <dir>] [--jobs N] [--allow-change]
-Exit 0: identical (or --allow-change); 1: a run differs; 2: build or run failed.
---allow-change reports differences without failing (for a commit that changes results on purpose).
+Exit 0: identical (or differences allowed); 1: a run differs; 2: build or run failed.
+Differences are allowed (reported, not failing) when --allow-change is given or when the SUBJECT line of the head commit
+contains "[results change]" (not its body, not the other commits of ref..head). The commits of ref..head that use the
+marker, in subject or body, are printed every time.
 """
 import argparse
 import filecmp
@@ -33,6 +35,28 @@ CASES = {
     "kondo-standard": ("kondo", None, None),
     "kondo-delayed": ("kondo", "delayed", 3),
 }
+
+
+MARKER = "[results change]"
+
+
+def marker_commits(repo, ref, head):
+    """Print the commits of ref..head that use MARKER; return True if the subject of head has it."""
+    git = ["git", "-C", repo]
+    head_subject = subprocess.check_output(git + ["log", "-1", "--format=%s", head], text=True).strip()
+    used = subprocess.check_output(git + ["log", "--format=%h%x09%s%x09%B%x1e", f"{ref}..{head}"], text=True)
+    print(f"strict_s1: commits in {ref}..{head} that use {MARKER}:")
+    n = 0
+    for rec in filter(str.strip, used.split("\x1e")):
+        h, subj, body = rec.strip().split("\t", 2)
+        if MARKER in body:
+            n += 1
+            print(f"  {h} {subj} [{'subject' if MARKER in subj else 'body only'}]")
+    if n == 0:
+        print("  (none)")
+    allowed = MARKER in head_subject
+    print(f"strict_s1: subject of {head}: {head_subject!r}: {'marker found, changes allowed' if allowed else 'no marker'}")
+    return allowed
 
 
 def sh(cmd, cwd, log):
@@ -102,6 +126,7 @@ def main():
     ap.add_argument("--allow-change", action="store_true")
     a = ap.parse_args()
     repo = subprocess.check_output(["git", "rev-parse", "--show-toplevel"], text=True).strip()
+    a.allow_change = marker_commits(repo, a.ref, a.head) or a.allow_change
     work = a.work or tempfile.mkdtemp(prefix="strict_s1_")
     log = os.path.join(work, "build.log")
     env_threads = os.environ.setdefault("OMP_NUM_THREADS", "1")
