@@ -1416,6 +1416,41 @@ Contains
     enddo
   end subroutine k_blk_scale
 
+!> k_blk_flush_gather (gpu_blk_fuse): the flush gathers of k_sub_flush_gather for both flavours of a block in ONE launch,
+!> C = X(:,1:kk,nf) = G(:,S), Qt = e_S - G(S,:)^T, slot(S,nf) = 0, with S = bsk(1:kk(fl),fl), nf = nfa (fl = 1), nfb (fl = 2);
+!> Qt of flavour fl goes to columns (fl-1)*nd_+1 .. of Qk(:,:,1) (2*nd_ <= ld). Every element gets the same expression as in
+!> k_sub_flush_gather; kkb = 0 (one flavour or nothing pending) skips flavour 2.
+  Subroutine k_blk_flush_gather(nfa, nfb, ld, nd_, nfg, nfx, nfs, kka, kkb, Gk, bsk, Xk, Qk, slot)
+    Implicit none
+    Integer, intent(in) :: nfa, nfb, ld, nd_, nfg, nfx, nfs, kka, kkb
+    Complex (Kind=Kind(0.d0)), intent(in) :: Gk(ld,ld,nfg)
+    Integer, intent(in) :: bsk(nd_,2)
+    Complex (Kind=Kind(0.d0)), intent(inout) :: Xk(ld,nd_,nfx), Qk(ld,ld,2)
+    Integer, intent(inout) :: slot(ld,nfs)
+    Integer :: fl, m, i, nf, kk, s, mq
+    !$omp target teams distribute parallel do collapse(3) private(nf, kk, s, mq) map(OMP_DEV_ALLOC: Gk, bsk, Xk, Qk, slot)
+    do fl = 1, 2
+       do m = 1, max(kka, kkb)
+          do i = 1, ld
+             nf = nfa; kk = kka
+             if (fl == 2) then
+                nf = nfb; kk = kkb
+             endif
+             if (m <= kk) then
+                s = bsk(m,fl)
+                mq = (fl-1)*nd_ + m
+                Xk(i,m,nf) = Gk(i,s,nf)
+                Qk(i,mq,1) = - Gk(s,i,nf)
+                if (i == s) then
+                   Qk(i,mq,1) = Qk(i,mq,1) + 1.d0
+                   slot(i,nf) = 0
+                endif
+             endif
+          enddo
+       enddo
+    enddo
+  end subroutine k_blk_flush_gather
+
 !> open a block at vertex v1 (v1, v1 + dv, ...), b vertices
   Subroutine blk_begin(v1, dv, b)
     Implicit none
@@ -1456,7 +1491,8 @@ Contains
   Subroutine blk_end(t)
     Implicit none
     Integer, intent(in) :: t
-    Integer :: fl, nf, a, k, b, m, v, vmin, vmax, nfm(2), kk
+    Integer :: fl, nf, a, k, b, m, v, vmin, vmax, nfm(2), kk, kkf(2)
+    Logical :: gathered
     b = blk_b
     if (blk_ext) then
        call blk_end_ext(t)
@@ -1496,10 +1532,21 @@ Contains
     if (N_FL_eff == 1) nfm(2) = nfm(1)
     call k_blk_scale(N_FL_eff, nfm(1), nfm(2), Ndim, b, nd, size(G_d,3), size(cbuf,1), G_d, bsd, cbuf)
     upd_cnt(4) = upd_cnt(4) + 1
+    gathered = bfuse .and. .not. associated(kn_sub_flush_gather) .and. 2*nd <= Ndim
+    if (gathered) then
+       ! flush gathers of both flavours in one launch; Qt of flavour fl in columns (fl-1)*nd+1.. of scr_c(:,:,1)
+       kkf = 0
+       do fl = 1, N_FL_eff
+          kkf(fl) = jc(nfm(fl))
+          if (kkf(fl) == 1 .and. nd >= 2) kkf(fl) = 2
+       enddo
+       if (maxval(kkf) > 0) call k_blk_flush_gather(nfm(1), nfm(2), Ndim, nd, size(G_d,3), size(X_d,3), size(slot_d,2), &
+            &                                       kkf(1), kkf(2), G_d, bS_d, X_d, scr_c, slot_d)
+    endif
     do fl = 1, N_FL_eff
        nf = Calc_Fl_map(fl)
        if (jc(nf) > 0) then
-          call blk_flush(nf, fl, .false.)
+          call blk_flush(nf, fl, gathered)
        endif
        do a = 1, b
           bidx(bs_h(a,fl),nf) = 0
@@ -1550,15 +1597,17 @@ Contains
   Subroutine blk_flush(nf, fl, gathered)
     Implicit none
     Integer, intent(in) :: nf, fl
-    Logical, intent(in) :: gathered       ! gathers (X, scr 1) already done by the caller
-    Integer :: k, m, kk
+    Logical, intent(in) :: gathered       ! gathers (X, scr 1) already done by the caller (k_blk_flush_gather: Qt of flavour fl at column (fl-1)*nd+1)
+    Integer :: k, m, kk, q
     Complex (Kind=Kind(0.d0)), parameter :: cone = (1.d0,0.d0), cmone = (-1.d0,0.d0), czero = (0.d0,0.d0)
     k = jc(nf)
     kk = k
     if (k == 1 .and. nd >= 2) kk = 2
     n_flush(3) = n_flush(3) + 1; n_flush(2) = n_flush(2) + 1
+    q = 1
+    if (gathered) q = (fl-1)*nd + 1
     if (.not. gathered) call k_sub_flush_gather(G_d(1,1,nf), Ndim, Ndim, bS_d(1,fl), kk, nf, X_d(1,1,nf), scr_c(1,1,1), slot_d, size(slot_d,2))
-    call la_zgemm('N', 'T', Ndim, kk, kk, cone, scr_c(1,1,1), Ndim, cbuf(2*nd+1,fl), kk, czero, scr_c(1,1,2), Ndim)
+    call la_zgemm('N', 'T', Ndim, kk, kk, cone, scr_c(1,q,1), Ndim, cbuf(2*nd+1,fl), kk, czero, scr_c(1,1,2), Ndim)
     call la_zgemm('N', 'T', Ndim, Ndim, kk, cmone, X_d(1,1,nf), Ndim, scr_c(1,1,2), Ndim, cone, G_d(1,1,nf), Ndim)
     upd_cnt(4) = upd_cnt(4) + 3
     do m = 1, k
