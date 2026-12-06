@@ -106,12 +106,13 @@ Module gpu_stab_mod
   Use wrapur_mod, only: WRAPUR
   Use wrapul_mod, only: WRAPUL
   Use cgr1_mod, only: CGR, CGRP
-  Use linalg_mod, only: la_zgemm, la_ztrsm, la_zunmqr, la_zgeqrf, la_zgetrf, la_zqrpp, la_device_sync
+  Use linalg_mod, only: la_zgemm, la_ztrsm, la_zunmqr, la_zgeqrf, la_zgetrf, la_zqrpp, la_device_sync, la_zpotrf, &
+       &                la_not_finite, la_qrpp_order
 #if defined(STABLOG) || defined(STAB3)
   Use linalg_mod, only: la_zgeqp3
 #endif
   Use QMC_runtime_var, only: get_Ltau
-  Use accel_config_mod, only: Accel_get_str
+  Use accel_config_mod, only: Accel_get_str, Accel_get_log, Accel_get_int
   Use accel_coverage_mod, only: Coverage_add, COV_ASSISTED
   Use debug_config_mod, only: Debug_is
   Use qmc_walker_mod, only: qmc_walker_t, Walker_stack_on_device
@@ -121,7 +122,8 @@ Module gpu_stab_mod
        &                       Dev_unmap_walkers, nsigma_d, G_d, udv_U, udv_V, udv_D, udv_L, udw_U, udw_V, udw_D, udw_L, sA, &
        &                       sB, sC, st_Gn, st_Gt, st_tau, st_Dl, st_c, st_r, st_nrm, st_Lt, st_pw, st_ipvt, st_perm, &
        &                       st_ipiv, udw_det, udv_det, p_wf, p_S, p_R, wk_c, wk_r, Sync_to_device, Sync_to_host, &
-       &                       Sync_to_device_r, Sync_to_host_r, Sync_to_device_i
+       &                       Sync_to_device_r, Sync_to_host_r, Sync_to_device_i, bg_G, bg_T, bg_T2, bg_W, bg_s, &
+       &                       Dev_map_bgs, Dev_unmap_bgs
   Use gpu_state_mod, only: gpu_put_udv, gpu_get_udv, gpu_active, g_dev_ok, g_host_ok, info_line, gpu_env_get, gpu_env_is, &
        &                        selftest_fail, rnd, rel_diff, finite_c, is_finite
   Use gpu_update_mod, only: gpu_upd_enabled, gpu_g_host, gpu_g_host_wrote
@@ -139,6 +141,7 @@ Module gpu_stab_mod
   Public :: gpu_stab_load_l, gpu_stab_get_st   ! p26-langevin: read-only access to the storage
   Public :: gpu_lu_phase_select, k_det_phase, gpu_stab_hook, gpu_stab_selftest
   Public :: k_det_qr, k_det_phase_u, k_set_one   ! det tracking (tests)
+  Public :: gpu_stab_bgs_check                    ! experimental decompose gpu_stab_bgs (test 52-gpu-stab bgs)
   Public :: k_phase, k_cgr_phase, k_scale_cols, k_rowdiv, k_colinv, k_perm_rows, k_iperm_cols, k_triu, k_testscale   ! 56-kernel-table
 #if !defined(STABLOG)
   Public :: k_tpup
@@ -179,6 +182,14 @@ Module gpu_stab_mod
   Real (Kind=Kind(0.d0)), Save :: ph_maxdiff = 0.d0                            ! mode 2: max |phase(tracked) - phase(LU)|
   Real (Kind=Kind(0.d0)), Parameter :: PH_ABORT = 1.d-8                        ! mode 2: abort above this difference
   Logical, Save :: in_selftest = .false.                                      ! inside gpu_stab_selftest
+  ! experimental decompose (acceleration file gpu_stab_bgs, panel width gpu_stab_bgs_nb; default path untouched when off):
+  ! column-norm pre-pivot, then A(:,ipvt) = Q R by BCGS2 (block Gram-Schmidt, project twice) with scaled CholeskyQR2 panels,
+  ! the b x b Cholesky on the host; det(Q) by LU (option A of rd-night qr_bench.md).  Guard: a failed Cholesky, a non-finite
+  ! column norm or ||Q^H Q - I||_max > BGS_ORTH_TOL restores the input and runs the Householder path (counted, info file).
+  Logical, Save :: bgs_on = .false.
+  Integer (int64), Save :: bgs_calls = 0, bgs_fb_chol = 0, bgs_fb_orth = 0, bgs_fb_nan = 0
+  Real (Kind=Kind(0.d0)), Save :: bgs_orth_ok = 0.d0, bgs_orth_bad = 0.d0  ! largest accepted / rejected ||Q^H Q - I||_max
+  Real (Kind=Kind(0.d0)), Parameter :: BGS_ORTH_TOL = 1.d-12
 
 Contains
 
@@ -206,6 +217,11 @@ Contains
     if (Debug_is('cgr_phase_check', '.true.')) cgr_mode = 2                  ! debug namelist: both, compared
     ph_ncmp = 0; ph_maxdiff = 0.d0
     s_N = Ndim; s_nfe = N_FL_eff; s_nstm = walker%NSTM
+    bgs_on = .false.
+#if !(defined(STAB1) || defined(STAB2))
+    bgs_on = Accel_get_log('gpu_stab_bgs')               ! declared by householder_qr_device_mod
+#endif
+    bgs_calls = 0; bgs_fb_chol = 0; bgs_fb_orth = 0; bgs_fb_nan = 0; bgs_orth_ok = 0.d0; bgs_orth_bad = 0.d0
     allocate(s_nt(0:s_nstm)); s_nt = walker%Stab_nt
     n = s_N
     allocate(s_nc(s_nfe)); s_nc = n
@@ -236,6 +252,23 @@ Contains
 #endif
     s_lw = max(lw, 1)
     allocate(st_work(s_lw))
+#if defined(STABLOG) || defined(STAB3)
+    if (bgs_on) call info_line('GPU decompose: gpu_stab_bgs ignored (STABLOG and STAB3 builds keep the Householder decompose)')
+    bgs_on = .false.
+#endif
+    if (bgs_on .and. s_proj) then
+       call info_line('GPU decompose: gpu_stab_bgs ignored (projector: dev_decompose_p keeps the Householder decompose)')
+       bgs_on = .false.
+    endif
+    if (bgs_on) then
+       lw = min(Accel_get_int('gpu_stab_bgs_nb'), n)
+       allocate(bg_G(lw,lw), bg_T(lw,lw), bg_T2(lw,lw), bg_W(n,lw), bg_s(lw))
+       call Dev_map_bgs()
+       write(line,'(A,I0,A,ES8.1,A)') 'GPU decompose: gpu_stab_bgs (EXPERIMENTAL) ON: pre-pivot + BCGS2 with scaled CholeskyQR2 ' // &
+            & 'panels, nb = ', lw, ', Cholesky on the host, det(Q) by LU; Householder fallback (Cholesky failure or ' // &
+            & '||Q^H Q - I||_max > ', BGS_ORTH_TOL, ')'
+       call info_line(line)
+    endif
     do nfe = 1, s_nfe
        call gpu_stab_reset_l(nfe)
        call gpu_stab_reset_r(nfe)
@@ -271,6 +304,14 @@ Contains
        write(line,'(A,I0,A,ES10.3)') 'GPU CGR phase check (cgr_phase_check): CGR calls compared ', ph_ncmp, &
             & ', max |phase(tracked) - phase(LU)| ', ph_maxdiff
        call info_line(line)
+    endif
+    if (bgs_on) then
+       write(line,'(A,I0,A,I0,A,I0,A,I0,A,I0,A,ES9.2,A,ES9.2)') 'GPU decompose gpu_stab_bgs: calls ', bgs_calls, &
+            & ', Householder fallbacks ', bgs_fb_chol + bgs_fb_orth + bgs_fb_nan, ' (Cholesky ', bgs_fb_chol, ', orthogonality ', &
+            & bgs_fb_orth, ', non-finite ', bgs_fb_nan, '), max ||Q^H Q - I|| accepted ', bgs_orth_ok, ', rejected ', bgs_orth_bad
+       call info_line(line)
+       call Dev_unmap_bgs()
+       deallocate(bg_G, bg_T, bg_T2, bg_W, bg_s)
     endif
     call Dev_unmap_stab()
     deallocate(sA, sB, sC, st_Gn, st_Gt, st_tau, st_Dl, st_c, st_r, st_nrm, st_Lt, st_pw, st_ipvt, st_perm, st_ipiv, st_work, s_nt)
@@ -589,7 +630,7 @@ Contains
     Character (len=1), intent(in) :: side
     Complex (Kind=Kind(0.d0)), intent(inout) :: U(s_N,s_N), V(s_N,s_N)
     Integer :: n, nswap, sgn, info
-    Logical :: rside
+    Logical :: rside, bgs
     Complex (Kind=Kind(0.d0)) :: ph1
 #if defined(STABLOG)
     Integer :: kk
@@ -597,12 +638,17 @@ Contains
 
     n = s_N
     rside = (side == 'R' .or. side == 'r')
+    bgs = .false.
 #if !defined(STABLOG)
     ! U(:,i) = U(:,i) * D(i)   (V is allocated for finite T)
     call k_scale_cols(n, U, n, S)
-    ! column-norm pre-pivot + unpivoted QR: U holds the reflectors and R, st_ipvt the permutation (ZGEQP3 semantics)
-    call la_zqrpp(n, n, U, n, st_ipvt, st_tau, st_work, s_lw, info)
-    if (info /= 0) call lapack_fail('decompose: la_zqrpp (-101: NaN or Inf in the matrix to decompose)', info)
+    ! experimental gpu_stab_bgs: sC = Q, U = R (positive diagonal), st_ipvt; .false.: U unchanged, the Householder path below
+    if (bgs_on) bgs = dev_bgs_qr(n, U)
+    if (.not. bgs) then
+       ! column-norm pre-pivot + unpivoted QR: U holds the reflectors and R, st_ipvt the permutation (ZGEQP3 semantics)
+       call la_zqrpp(n, n, U, n, st_ipvt, st_tau, st_work, s_lw, info)
+       if (info /= 0) call lapack_fail('decompose: la_zqrpp (-101: NaN or Inf in the matrix to decompose)', info)
+    endif
     call fault_perm()
     ! separate D (|R_ii|) from R: U(i,j) = U(i,j)/|R_ii|, j >= i
     call k_diagabs(n, U, n, S)
@@ -636,7 +682,9 @@ Contains
     call k_diagabs(n, U, n, st_Dl)
     call k_divrows(n, U, n, st_Dl)
 #endif
+    if (bgs) call k_zero_c(n, st_tau)                     ! gpu_stab_bgs: no reflectors (tau = 0: det H_i = 1 in k_phase)
     call k_phase(n, U, n, sgn, .not. rside, st_c, st_tau)        ! Phase = prod U(i,i), permutation sign, conj for side L; beta = 1/Phase
+    if (bgs) call k_mul_det(st_c)                         ! gpu_stab_bgs: cs(6) = det(Q)/|det Q| (LU, cs(4)) * Phase = det(U_new)
     call k_scale_row1(n, U, n, st_c)                      ! scale the first row of R with 1/Phase
 #if defined(STABLOG)
     call k_stablog_scale(n, U, n, S, st_Dl)               ! U(i,j) *= exp(L(j) - L(i)), j > i;  L(i) = log(D(i)) + L(i)
@@ -656,9 +704,11 @@ Contains
     endif
     ! U = Q = H_1 ... H_n applied to the unit matrix by ZUNMQR (sC is free here).  Not ZUNGQR: the Precision Green of the sweep
     ! is better with ZUNMQR on the unit matrix (measured on the GPU line, ticket 206).
-    call k_ident(n, sC, n)
-    call la_zunmqr('L', 'N', n, n, n, U, n, st_tau, sC, n, st_work, s_lw, info)
-    if (info /= 0) call lapack_fail('decompose: zunmqr', info)
+    if (.not. bgs) then                                   ! (gpu_stab_bgs: Q is already in sC)
+       call k_ident(n, sC, n)
+       call la_zunmqr('L', 'N', n, n, n, U, n, st_tau, sC, n, st_work, s_lw, info)
+       if (info /= 0) call lapack_fail('decompose: zunmqr', info)
+    endif
     call k_copy_c(n*n, sC, U)
     call k_scale_col1(n, U, n, st_c)                      ! scale the first column of U with Phase
 #if defined(STABLOG)
@@ -669,6 +719,274 @@ Contains
     endif
 #endif
   end subroutine dev_decompose
+
+!--------------------------------------------------------------------
+!> @brief
+!> Experimental decompose gpu_stab_bgs: column-norm pre-pivot and A(:,ipvt) = Q R by BCGS2 with scaled CholeskyQR2 panels.
+!> @details Port of bgs(b, "PCPC", host Cholesky) of rd-night/qrbench/driver.hpp.  Panels Y of nb columns, left to right; per
+!> panel twice: P (W = Q1^H Y, Y = Y - Q1 W, R12 = R12 + W T; Q1 = the finished columns) and C (power-of-two column scaling S,
+!> Gram G = Y^H Y by ZGEMM, G = Rc^H Rc by ZPOTRF on the host, Y = Y Rc^-1, T = Rc S T); A_p = Q1 R12 + Y T holds after every
+!> step.  On entry U holds the matrix (columns already scaled by D).  .true.: sC = Q, U = R (upper triangle, real positive
+!> diagonal, zeros below), st_ipvt = the pivots (host and device), st_c(4) = det(Q)/|det Q| from the LU of Q (k_det_phase).
+!> .false. (Householder fallback, counted): a non-finite column norm (U untouched), a failed or non-finite Cholesky, or
+!> ||Q^H Q - I||_max above BGS_ORTH_TOL (U restored from sA).  Work: sA (copy of the input), sB (Q^H Q, then the LU of Q), sC.
+!> Transfers per call: n norms D->H and the n pivots H->D, per panel 2 x (nb^2 x 16 B each way) for the host Cholesky,
+!> 16 B D->H for the orthogonality guard.
+!> @param[in] n order; U(n,n) device matrix
+!--------------------------------------------------------------------
+  Logical Function dev_bgs_qr(n, U)
+    Implicit none
+    Integer, intent(in) :: n
+    Complex (Kind=Kind(0.d0)), intent(inout) :: U(n,n)
+    Integer :: j, p, c0, m, nb, pass, info
+    Logical :: ok
+    dev_bgs_qr = .false.
+    bgs_calls = bgs_calls + 1
+    nb = size(bg_G,1)
+    ! pre-pivot as la_zqrpp: column norms on the device, the stable descending order on the host, columns permuted into sC
+    call k_colnorm(n, U, n, st_nrm)
+    ! D->H: n column norms for the host sort (gpu_stab_bgs)
+    call Sync_to_host_r('decompose bgs, column norms', n, st_nrm(1))
+    do j = 1, n
+       if (la_not_finite(st_nrm(j))) then                 ! U untouched: the Householder path reports the NaN or Inf
+          bgs_fb_nan = bgs_fb_nan + 1
+          return
+       endif
+    enddo
+    call la_qrpp_order(n, st_nrm, st_ipvt)
+    ! H->D: the n pivots (valid on host and device)
+    call Sync_to_device_i('decompose bgs, pivot order', n, st_ipvt(1))
+    call k_copy_c(n*n, U, sA)                             ! input kept for the fallback
+    call k_perm_cols(n, U, n, st_ipvt, sC, n)             ! sC(:,j) = U(:,ipvt(j))
+    call k_zero_c(n*n, U)                                 ! R accumulates here
+    ok = .true.
+    do p = 0, (n-1)/nb
+       c0 = p*nb
+       m = min(nb, n - c0)
+       call k_ident(m, bg_T, nb)
+       do pass = 1, 2
+          if (c0 > 0) then                                ! P: project against the finished columns sC(:,1:c0)
+             call la_zgemm('C', 'N', c0, m, n, z1, sC, n, sC(1,c0+1), n, z0, bg_W, n)
+             call la_zgemm('N', 'N', n, m, c0, -z1, sC, n, bg_W, n, z1, sC(1,c0+1), n)
+             call la_zgemm('N', 'N', c0, m, m, z1, bg_W, n, bg_T, nb, z1, U(1,c0+1), n)
+          endif
+          ! C: scaled CholeskyQR of the panel
+          call k_colscale_pow2(n, m, sC(1,c0+1), n, bg_s)
+          call la_zgemm('C', 'N', m, m, n, z1, sC(1,c0+1), n, sC(1,c0+1), n, z0, bg_G, nb)
+          ok = bgs_chol_host(m, nb)
+          if (.not. ok) exit
+          call la_ztrsm('R', 'U', 'N', 'N', n, m, z1, bg_G, nb, sC(1,c0+1), n)
+          call k_rowscale_s(m, bg_T, nb, bg_s)
+          call la_zgemm('N', 'N', m, m, m, z1, bg_G, nb, bg_T, nb, z0, bg_T2, nb)
+          call k_copy2d(m, m, bg_T2, nb, bg_T, nb)
+       enddo
+       if (.not. ok) exit
+       call k_copy2d(m, m, bg_T, nb, U(c0+1,c0+1), n)     ! diagonal block of R
+    enddo
+    if (.not. ok) then
+       bgs_fb_chol = bgs_fb_chol + 1
+       call k_copy_c(n*n, sA, U)
+       return
+    endif
+    ! guard: ||Q^H Q - I||_max of the finished Q (one ZGEMM)
+    call la_zgemm('C', 'N', n, n, n, z1, sC, n, sC, n, z0, sB, n)
+    call k_orth(n, sB, n, st_r)
+    ! D->H: largest deviation and non-finite count (16 B, gpu_stab_bgs)
+    call Sync_to_host_r('decompose bgs, orthogonality', 2, st_r(8))
+    if (st_r(9) > 0.5d0 .or. la_not_finite(st_r(8)) .or. .not. (st_r(8) <= BGS_ORTH_TOL)) then
+       bgs_fb_orth = bgs_fb_orth + 1
+       if (la_not_finite(st_r(8)) .or. st_r(9) > 0.5d0) then
+          bgs_orth_bad = huge(1.d0)
+       else
+          bgs_orth_bad = max(bgs_orth_bad, st_r(8))
+       endif
+       call k_copy_c(n*n, sA, U)
+       return
+    endif
+    bgs_orth_ok = max(bgs_orth_ok, st_r(8))
+    ! det(Q)/|det Q| by LU (option A): st_c(4), the normalised phase of k_det_phase (no raw product)
+    call k_copy_c(n*n, sC, sB)
+    call la_zgetrf(n, n, sB, n, st_ipiv, info)
+    if (info /= 0) then
+       bgs_fb_orth = bgs_fb_orth + 1
+       call k_copy_c(n*n, sA, U)
+       return
+    endif
+    call k_det_phase(n, sB, n, st_ipiv, st_c)
+    dev_bgs_qr = .true.
+  end function dev_bgs_qr
+
+  !> gpu_stab_bgs: Cholesky G = Rc^H Rc of the m x m Gram matrix bg_G (leading dimension ld) on the host (LAPACK ZPOTRF of a
+  !> host copy).  On return bg_G holds Rc in its upper triangle and zeros below (so that it can enter a full GEMM).  .false.:
+  !> ZPOTRF failed or the factor is not finite.  Transfers: m ld x 16 B each way.
+  Logical Function bgs_chol_host(m, ld)
+    Implicit none
+    Integer, intent(in) :: m, ld
+    Complex (Kind=Kind(0.d0)) :: h(m,m)
+    Integer :: i, j, info
+    call la_device_sync()                                 ! the Gram ZGEMM has finished before the copy
+    ! D->H: the Gram matrix of the panel (host Cholesky)
+    call Sync_to_host('decompose bgs, Gram matrix', ld*m, bg_G(1,1))
+    h = bg_G(1:m,1:m)
+    call la_zpotrf('U', m, h, m, info)
+    bgs_chol_host = (info == 0)
+    if (.not. bgs_chol_host) return
+    do j = 1, m
+       do i = 1, m
+          if (i > j) then
+             h(i,j) = z0
+          else if (la_not_finite(real(h(i,j))) .or. la_not_finite(aimag(h(i,j)))) then
+             bgs_chol_host = .false.
+          endif
+       enddo
+    enddo
+    if (.not. bgs_chol_host) return
+    bg_G(1:m,1:m) = h
+    ! H->D: the Cholesky factor of the panel
+    call Sync_to_device('decompose bgs, Cholesky factor', ld*m, bg_G(1,1))
+  end function bgs_chol_host
+
+  ! gpu_stab_bgs: nrm(j) = ||U(:,j)||_2, two passes (max, then the scaled sum: no over- or underflow); one thread per column
+  ! (fixed summation order).  A NaN or Inf column gives a non-finite norm.
+  Subroutine k_colnorm(n, U, ld, nrm)
+    Implicit none
+    Integer, intent(in) :: n, ld
+    Complex (Kind=Kind(0.d0)), intent(in) :: U(ld,n)
+    Real (Kind=Kind(0.d0)), intent(inout) :: nrm(n)
+    Integer :: i, j
+    Real (Kind=Kind(0.d0)) :: mx, s, v
+    !$omp target teams distribute parallel do private(i, mx, s, v)
+    do j = 1, n
+       mx = 0.d0
+       do i = 1, n
+          mx = max(mx, abs(real(U(i,j))), abs(aimag(U(i,j))))
+       enddo
+       s = 0.d0
+       if (mx > 0.d0) then
+          do i = 1, n
+             v = real(U(i,j)) / mx
+             s = s + v*v
+             v = aimag(U(i,j)) / mx
+             s = s + v*v
+          enddo
+       endif
+       nrm(j) = mx*sqrt(s)
+    enddo
+  end subroutine k_colnorm
+
+  ! gpu_stab_bgs: column j of the m x nc panel Y is divided by s(j) = 2^e with ||Y(:,j)|| / 2^e in [0.5, 1) (exact: a power of
+  ! two); a zero or non-finite column keeps s(j) = 1.  One thread per column.
+  Subroutine k_colscale_pow2(m, nc, Y, ld, s)
+    Implicit none
+    Integer, intent(in) :: m, nc, ld
+    Complex (Kind=Kind(0.d0)), intent(inout) :: Y(ld,nc)
+    Real (Kind=Kind(0.d0)), intent(inout) :: s(nc)
+    Integer :: i, j, e0, e
+    Real (Kind=Kind(0.d0)) :: mx, acc, a, b, f
+    !$omp target teams distribute parallel do private(i, e0, e, mx, acc, a, b, f)
+    do j = 1, nc
+       mx = 0.d0
+       do i = 1, m
+          mx = max(mx, abs(real(Y(i,j))), abs(aimag(Y(i,j))))
+       enddo
+       e = 0
+       if (mx > 0.d0 .and. .not. is_nonfinite(mx)) then
+          e0 = exponent(mx)
+          acc = 0.d0
+          do i = 1, m
+             a = scale(real(Y(i,j)), -e0)
+             b = scale(aimag(Y(i,j)), -e0)
+             acc = acc + a*a + b*b
+          enddo
+          if (.not. is_nonfinite(acc)) e = e0 + exponent(sqrt(acc))
+       endif
+       s(j) = scale(1.d0, e)
+       f = scale(1.d0, -e)
+       do i = 1, m
+          Y(i,j) = Y(i,j)*f
+       enddo
+    enddo
+  end subroutine k_colscale_pow2
+
+  ! gpu_stab_bgs: T(i,j) = s(i) T(i,j), i, j <= m
+  Subroutine k_rowscale_s(m, T, ld, s)
+    Implicit none
+    Integer, intent(in) :: m, ld
+    Complex (Kind=Kind(0.d0)), intent(inout) :: T(ld,m)
+    Real (Kind=Kind(0.d0)), intent(in) :: s(m)
+    Integer :: i, j
+    !$omp target teams distribute parallel do collapse(2)
+    do j = 1, m
+       do i = 1, m
+          T(i,j) = T(i,j)*s(i)
+       enddo
+    enddo
+  end subroutine k_rowscale_s
+
+  ! B(1:m,1:nc) = A(1:m,1:nc)
+  Subroutine k_copy2d(m, nc, A, lda, B, ldb)
+    Implicit none
+    Integer, intent(in) :: m, nc, lda, ldb
+    Complex (Kind=Kind(0.d0)), intent(in) :: A(lda,nc)
+    Complex (Kind=Kind(0.d0)), intent(inout) :: B(ldb,nc)
+    Integer :: i, j
+    !$omp target teams distribute parallel do collapse(2)
+    do j = 1, nc
+       do i = 1, m
+          B(i,j) = A(i,j)
+       enddo
+    enddo
+  end subroutine k_copy2d
+
+  ! a(1:nel) = 0
+  Subroutine k_zero_c(nel, a)
+    Implicit none
+    Integer, intent(in) :: nel
+    Complex (Kind=Kind(0.d0)), intent(inout) :: a(nel)
+    Integer :: i
+    !$omp target teams distribute parallel do
+    do i = 1, nel
+       a(i) = z0
+    enddo
+  end subroutine k_zero_c
+
+  ! gpu_stab_bgs guard: r(8) = max_ij |G(i,j) - delta_ij| over the finite entries, r(9) = number of NaN or Inf entries of G
+  Subroutine k_orth(n, G, ld, r)
+    Implicit none
+    Integer, intent(in) :: n, ld
+    Complex (Kind=Kind(0.d0)), intent(in) :: G(ld,n)
+    Real (Kind=Kind(0.d0)), intent(inout) :: r(16)
+    Integer :: i, j, nn
+    Real (Kind=Kind(0.d0)) :: xm, d
+    Complex (Kind=Kind(0.d0)) :: z
+    xm = 0.d0; nn = 0
+    !$omp target teams distribute parallel do collapse(2) reduction(max:xm) reduction(+:nn) private(d, z)
+    do j = 1, n
+       do i = 1, n
+          z = G(i,j)
+          if (i == j) z = z - z1
+          if (is_nonfinite(real(z)) .or. is_nonfinite(aimag(z))) then
+             nn = nn + 1
+          else
+             d = abs(z)
+             xm = max(xm, d)
+          endif
+       enddo
+    enddo
+    !$omp target
+    r(8) = xm
+    r(9) = real(nn, kind(0.d0))
+    !$omp end target
+  end subroutine k_orth
+
+  ! gpu_stab_bgs: cs(6) = cs(6) * cs(4) (det(U_new) = det(Q) * Phase; k_phase ran with tau = 0, cs(4) = det(Q)/|det Q| by LU)
+  Subroutine k_mul_det(cs)
+    Implicit none
+    Complex (Kind=Kind(0.d0)), intent(inout) :: cs(8)
+    !$omp target
+    cs(6) = cs(6)*cs(4)
+    !$omp end target
+  end subroutine k_mul_det
 
   !> Stops the run after a failed LAPACK call of the stabilisation
   Subroutine lapack_fail(what, info)
@@ -1045,6 +1363,55 @@ Contains
     endif
     if (info /= 0) call lapack_fail('CGR: zunmqr', info)
   end subroutine cgr_solve
+
+!--------------------------------------------------------------------
+!> @brief
+!> Test hook of the experimental decompose (52-gpu-stab bgs): one dev_decompose of the host input (U, D, V) on the device slot
+!> udvr of flavour 1, with gpu_stab_bgs on (use_bgs) or off (the Householder path), and the result back on the host.
+!> @details Needs gpu_stab_bgs = .true. in the acceleration file (work arrays).  The slot is left dirty (test programs only).
+!> STABLOG builds: nothing is done (used = .false.).
+!> @param[in] side 'R' or 'L'
+!> @param[in] use_bgs .true.: the BCGS2 decompose, .false.: Householder
+!> @param[inout] U, D, V the state to decompose on input, the new state on output
+!> @param[out] cs st_c(1:8) after the call (1: Phase, 2: 1/Phase, 6: det(U_new) as tracked, 4: det(Q) phase of the BCGS2 path)
+!> @param[out] used .true. if the BCGS2 result was used (no Householder fallback)
+!--------------------------------------------------------------------
+  Subroutine gpu_stab_bgs_check(side, use_bgs, U, D, V, cs, used)
+    Implicit none
+    Character (len=1), intent(in) :: side
+    Logical, intent(in) :: use_bgs
+    Complex (Kind=Kind(0.d0)), intent(inout) :: U(:,:), D(:), V(:,:)
+    Complex (Kind=Kind(0.d0)), intent(out) :: cs(8)
+    Logical, intent(out) :: used
+#if !defined(STABLOG)
+    Logical :: keep
+    Integer(int64) :: c0, f0
+    Integer :: n
+#endif
+    used = .false.
+    cs = z0
+#if !defined(STABLOG)
+    if (.not. allocated(bg_G)) return
+    n = s_N
+    keep = bgs_on
+    bgs_on = use_bgs
+    c0 = bgs_calls; f0 = bgs_fb_chol + bgs_fb_orth + bgs_fb_nan
+    udw_U(:,:,2,1) = U; udw_V(:,:,2,1) = V; udw_D(:,2,1) = D
+    ! self-test: H->D of the input state
+    call Sync_to_device('self-test', n*n, udw_U(1,1,2,1))
+    call Sync_to_device('self-test', n*n, udw_V(1,1,2,1))
+    call Sync_to_device('self-test', n, udw_D(1,2,1))
+    call dev_decompose(side, udw_U(1,1,2,1), udw_V(1,1,2,1), udw_D(1,2,1))
+    ! self-test: D->H of the result
+    call Sync_to_host('self-test', n*n, udw_U(1,1,2,1))
+    call Sync_to_host('self-test', n*n, udw_V(1,1,2,1))
+    call Sync_to_host('self-test', n, udw_D(1,2,1))
+    call Sync_to_host('self-test', 8, st_c(1))
+    U = udw_U(:,:,2,1); V = udw_V(:,:,2,1); D = udw_D(:,2,1); cs = st_c(1:8)
+    used = use_bgs .and. bgs_calls == c0 + 1 .and. bgs_fb_chol + bgs_fb_orth + bgs_fb_nan == f0
+    bgs_on = keep
+#endif
+  end subroutine gpu_stab_bgs_check
 
 !====================================================================
 !  LU phase (the rule of LU_PHASE_SAFE, mymats_mod)

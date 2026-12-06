@@ -75,6 +75,16 @@ CASES = [
     ("su2-nwrap7", {"Mz": ".F.", "Nwrap": "7"}, {}, "ok"),
     ("su2-nwrap25", {"Mz": ".F.", "Nwrap": "25"}, {}, "ok"),
     ("su2-nwrap50", {"Mz": ".F.", "Nwrap": "50"}, {}, "ok"),
+    # experimental decompose gpu_stab_bgs (BCGS2 + CholeskyQR2 panels, Householder fallback): the default panel width (one panel at
+    # N = 16) and narrow panels (several panels, a short last one); check mode compares the tracked det(U) with the LU phase at every CGR
+    ("mz-bgs", {}, {"ALF_GPU_STAB_BGS": "1"}, "ok"),
+    ("mz-bgs-nb4", {}, {"ALF_GPU_STAB_BGS": "1", "ALF_GPU_STAB_BGS_NB": "4"}, "ok"),
+    ("mz-submatrix-N4-bgs-nb5", {"Sequential_scheme": '"submatrix"', "N_delay": "4"}, {"ALF_GPU_STAB_BGS": "1", "ALF_GPU_STAB_BGS_NB": "5"}, "ok"),
+    ("su2-bgs-nb5", {"Mz": ".F."}, {"ALF_GPU_STAB_BGS": "1", "ALF_GPU_STAB_BGS_NB": "5"}, "ok"),
+    ("su2-nwrap7-bgs-nb4", {"Mz": ".F.", "Nwrap": "7"}, {"ALF_GPU_STAB_BGS": "1", "ALF_GPU_STAB_BGS_NB": "4"}, "ok"),
+    ("su2-nwrap25-bgs-nb4", {"Mz": ".F.", "Nwrap": "25"}, {"ALF_GPU_STAB_BGS": "1", "ALF_GPU_STAB_BGS_NB": "4"}, "ok"),
+    ("mz-bgs-nb4-check", {}, {"ALF_GPU_DEBUG": "1", "ALF_GPU_CGR_LU": "2", "ALF_GPU_STAB_BGS": "1", "ALF_GPU_STAB_BGS_NB": "4"}, "ok"),
+    ("su2-bgs-nb5-check", {"Mz": ".F."}, {"ALF_GPU_DEBUG": "1", "ALF_GPU_CGR_LU": "2", "ALF_GPU_STAB_BGS": "1", "ALF_GPU_STAB_BGS_NB": "5"}, "ok"),
     # step 1e: measurement at every slice (LOBS 1..Ltrot = 50), pinning field (local observable on the device), bilayer lattice with
     # U /= U2 (interaction energy weights, H7), Symm and Checkerboard off
     ("mz-lobs-all", {"LOBS_ST": "1", "LOBS_EN": "50"}, {}, "ok"),
@@ -220,7 +230,8 @@ ACCEL_ENV = {"ALF_GPU_DISABLE": ("gpu_disable", {"1": ".true."}, False), "ALF_GP
              "ALF_GPU_HOPD": ("gpu_hopd", {"1": ".true."}, True), "ALF_GPU_VXB": ("gpu_vxb", {"0": ".false.", "1": ".true."}, True),
              "ALF_GPU_VXB_M": ("gpu_vxb_m", None, True), "ALF_GPU_VXB_NT": ("gpu_vxb_nt", None, True),
              "ALF_GPU_VXB_NAT": ("gpu_vxb_nat", None, True), "ALF_GPU_CGR_LU": ("cgr_phase", {"0": '"tracked"', "1": '"lu"'}, True),
-             "ALF_CGR_LU": ("cgr_phase", {"0": '"tracked"', "1": '"lu"'}, True)}
+             "ALF_CGR_LU": ("cgr_phase", {"0": '"tracked"', "1": '"lu"'}, True),
+             "ALF_GPU_STAB_BGS": ("gpu_stab_bgs", {"1": ".true."}, True), "ALF_GPU_STAB_BGS_NB": ("gpu_stab_bgs_nb", None, True)}
 
 # Debug switches (ticket #17): the cases below still name them as the old environment variables; run() writes them to the debug
 # namelist <d>/debug (named by Debug_file in parameters), which only a debug build (--debug-build) reads. Other builds skip those cases.
