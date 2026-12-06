@@ -190,6 +190,7 @@ Module gpu_stab_mod
   Integer (int64), Save :: bgs_calls = 0, bgs_fb_chol = 0, bgs_fb_orth = 0, bgs_fb_nan = 0
   Real (Kind=Kind(0.d0)), Save :: bgs_orth_ok = 0.d0, bgs_orth_bad = 0.d0  ! largest accepted / rejected ||Q^H Q - I||_max
   Real (Kind=Kind(0.d0)), Parameter :: BGS_ORTH_TOL = 1.d-12
+  Logical, Save :: bgs_force_reject = .false.             ! test hook (gpu_stab_bgs_check): the guard rejects every Q
 
 Contains
 
@@ -793,7 +794,7 @@ Contains
     call k_orth(n, sB, n, st_r)
     ! D->H: largest deviation and non-finite count (16 B, gpu_stab_bgs)
     call Sync_to_host_r('decompose bgs, orthogonality', 2, st_r(8))
-    if (st_r(9) > 0.5d0 .or. la_not_finite(st_r(8)) .or. .not. (st_r(8) <= BGS_ORTH_TOL)) then
+    if (st_r(9) > 0.5d0 .or. la_not_finite(st_r(8)) .or. .not. (st_r(8) <= BGS_ORTH_TOL) .or. bgs_force_reject) then
        bgs_fb_orth = bgs_fb_orth + 1
        if (la_not_finite(st_r(8)) .or. st_r(9) > 0.5d0) then
           bgs_orth_bad = huge(1.d0)
@@ -1378,14 +1379,16 @@ Contains
 !> @param[inout] U, D, V the state to decompose on input, the new state on output
 !> @param[out] cs st_c(1:8) after the call (1: Phase, 2: 1/Phase, 6: det(U_new) as tracked, 4: det(Q) phase of the BCGS2 path)
 !> @param[out] used .true. if the BCGS2 result was used (no Householder fallback)
+!> @param[in] reject optional, .true.: the orthogonality guard rejects the BCGS2 result (forces the Householder fallback)
 !--------------------------------------------------------------------
-  Subroutine gpu_stab_bgs_check(side, use_bgs, U, D, V, cs, used)
+  Subroutine gpu_stab_bgs_check(side, use_bgs, U, D, V, cs, used, reject)
     Implicit none
     Character (len=1), intent(in) :: side
     Logical, intent(in) :: use_bgs
     Complex (Kind=Kind(0.d0)), intent(inout) :: U(:,:), D(:), V(:,:)
     Complex (Kind=Kind(0.d0)), intent(out) :: cs(8)
     Logical, intent(out) :: used
+    Logical, intent(in), optional :: reject
 #if !defined(STABLOG)
     Logical :: keep
     Integer(int64) :: c0, f0
@@ -1398,6 +1401,8 @@ Contains
     n = s_N
     keep = bgs_on
     bgs_on = use_bgs
+    bgs_force_reject = .false.
+    if (present(reject)) bgs_force_reject = reject
     c0 = bgs_calls; f0 = bgs_fb_chol + bgs_fb_orth + bgs_fb_nan
     udw_U(:,:,2,1) = U; udw_V(:,:,2,1) = V; udw_D(:,2,1) = D
     ! self-test: H->D of the input state
@@ -1413,6 +1418,7 @@ Contains
     U = udw_U(:,:,2,1); V = udw_V(:,:,2,1); D = udw_D(:,2,1); cs = st_c(1:8)
     used = use_bgs .and. bgs_calls == c0 + 1 .and. bgs_fb_chol + bgs_fb_orth + bgs_fb_nan == f0
     bgs_on = keep
+    bgs_force_reject = .false.
 #endif
   end subroutine gpu_stab_bgs_check
 
