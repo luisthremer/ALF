@@ -88,7 +88,8 @@
 !> difference above 1e-8 stops the run).  The self-test runs in mode 2 whatever the default is.
 !>
 !> Environment (debug runs): ALF_GPU_FAULT_STAB=perm|phase|nan|det injects a fault (negative controls of the self-test; det: sign of
-!> the tracked phase flipped, seen by mode 2).
+!> the tracked phase flipped, seen by mode 2); lusing|lucond (test hooks of gpu_stab_cgr_lu, refused without it): every LU of the
+!> CGR is treated as singular / as below LU_COND_MIN, i.e. every CGR takes the counted fallback to the replaced path.
 !--------------------------------------------------------------------
 #ifdef ALF_GPU
 Module gpu_stab_mod
@@ -213,6 +214,11 @@ Module gpu_stab_mod
   Integer (int64), Save :: lu_calls = 0
   Integer, Save :: lph_ncmp = 0                                   ! check mode: LU phase against the Householder QR phase of T'
   Real (Kind=Kind(0.d0)), Save :: lph_maxdiff = 0.d0
+  ! gpu_stab_cgr_lu fallback (per CGR call): a zero or non-finite pivot of the LU (or ZGETRF info > 0), or min|U_ii| / max|U_ii|
+  ! below LU_COND_MIN: this CGR call is redone by the path the flag replaces (gpu_stab_bgs_cgr if also set, else the Householder
+  ! CGR), counted.  LU_COND_MIN is fixed (lead's decision before any data; normal runs show >= 1.3e-3), not a tunable.
+  Real (Kind=Kind(0.d0)), Parameter :: LU_COND_MIN = 1.d-8
+  Integer (int64), Save :: lu_fb_sing = 0, lu_fb_cond = 0
 
 Contains
 
@@ -245,7 +251,7 @@ Contains
     bgs_on = Accel_get_log('gpu_stab_bgs')               ! declared by householder_qr_device_mod
     bgs_cgr_on = Accel_get_log('gpu_stab_bgs_cgr')
 #endif
-    lu_on = .false.; lu_calls = 0; lph_ncmp = 0; lph_maxdiff = 0.d0
+    lu_on = .false.; lu_calls = 0; lph_ncmp = 0; lph_maxdiff = 0.d0; lu_fb_sing = 0; lu_fb_cond = 0
 #if !(defined(STAB1) || defined(STAB2) || defined(STABLOG) || defined(STAB3))
     lu_on = Accel_get_log('gpu_stab_cgr_lu')
 #elif !(defined(STAB1) || defined(STAB2))
@@ -257,8 +263,8 @@ Contains
        lu_on = .false.
     endif
     if (lu_on .and. bgs_cgr_on) then
-       call info_line('GPU CGR: gpu_stab_cgr_lu and gpu_stab_bgs_cgr both set: gpu_stab_cgr_lu is used, gpu_stab_bgs_cgr is off')
-       bgs_cgr_on = .false.
+       call info_line('GPU CGR: gpu_stab_cgr_lu and gpu_stab_bgs_cgr both set: gpu_stab_cgr_lu is used, gpu_stab_bgs_cgr only ' // &
+            & 'in its fallback')
     endif
     bgs_calls = 0; bgs_fb_chol = 0; bgs_fb_orth = 0; bgs_fb_nan = 0; bgs_orth_ok = 0.d0; bgs_orth_bad = 0.d0
     bph_ncmp = 0; bph_maxdiff = 0.d0
@@ -395,6 +401,10 @@ Contains
        call Sync_to_host('CGR LU indicator', 1, st_c(8))
        write(line,'(A,I0,A,ES10.3)') 'GPU CGR gpu_stab_cgr_lu: calls ', lu_calls, &
             & ', min over the run of min|U_ii|/max|U_ii| of the LU of T'' ', real(st_c(8))
+       call info_line(line)
+       write(line,'(A,I0,A,I0,A,I0,A,ES8.1,A)') 'GPU CGR gpu_stab_cgr_lu: fallbacks ', lu_fb_sing + lu_fb_cond, &
+            & ' (singular pivot ', lu_fb_sing, ', conditioning ', lu_fb_cond, ': min|U_ii|/max|U_ii| < ', LU_COND_MIN, &
+            & ') to ' // trim(merge('gpu_stab_bgs_cgr', 'Householder     ', bgs_cgr_on))
        call info_line(line)
        if (cgr_mode == 2) then
           write(line,'(A,I0,A,ES10.3)') 'GPU CGR gpu_stab_cgr_lu check (cgr_phase_check): LU phase against the Householder QR ' // &
@@ -1439,6 +1449,19 @@ Contains
   Subroutine dev_cgr(nfe, nvar)
     Implicit none
     Integer, intent(in) :: nfe, nvar
+    Logical :: ok
+    ! gpu_stab_cgr_lu: if the LU is rejected (singular pivot or conditioning, counted in cgr_lu_solve), this call is redone from
+    ! the start by the path the flag replaces (same operations as with the flag off)
+    call dev_cgr_try(nfe, nvar, lu_on, ok)
+    if (.not. ok) call dev_cgr_try(nfe, nvar, .false., ok)
+  end subroutine dev_cgr
+
+  !> dev_cgr with (lu = .true.) or without gpu_stab_cgr_lu.  ok = .false.: the LU was rejected, st_Gn and st_c(3) not valid.
+  Subroutine dev_cgr_try(nfe, nvar, lu, ok)
+    Implicit none
+    Integer, intent(in) :: nfe, nvar
+    Logical, intent(in) :: lu
+    Logical, intent(out) :: ok
     Integer :: n, info
     Complex (Kind=Kind(0.d0)) :: ph0
     Logical :: use_lu, use_tr
@@ -1452,7 +1475,8 @@ Contains
 #elif defined(STAB3)
     call k_tpup_stab3(n, sB, sA, udw_D(1,2,nfe), udw_D(1,1,nfe))
 #else
-    if (lu_on) then
+    ok = .true.
+    if (lu) then
        call k_tpup_split(n, sB, sA, udw_D(1,2,nfe), udw_D(1,1,nfe))    ! T' (gpu_stab_cgr_lu)
     else
        call k_tpup(n, sB, sA, udw_D(1,2,nfe), udw_D(1,1,nfe))
@@ -1488,12 +1512,12 @@ Contains
        call check_phase(ph0, st_c(7))
     endif
 #if !(defined(STABLOG) || defined(STAB3))
-    if (lu_on) then
+    if (lu) then
        if (nvar == 1) then
-          call cgr_lu_solve(nfe, nvar, sB, ph0, use_tr)
+          call cgr_lu_solve(nfe, nvar, sB, ph0, use_tr, ok)
        else
           call k_ct(n, sB, n, sC, n)                       ! T' = T'^dagger
-          call cgr_lu_solve(nfe, nvar, sC, ph0, use_tr)
+          call cgr_lu_solve(nfe, nvar, sC, ph0, use_tr, ok)
        endif
        return
     endif
@@ -1504,7 +1528,7 @@ Contains
        call k_ct(n, sB, n, sC, n)                          ! T = T^dagger
        call cgr_solve(nfe, nvar, sC, ph0, use_tr)
     endif
-  end subroutine dev_cgr
+  end subroutine dev_cgr_try
 
   !> Check mode (cgr_phase_check): |tracked phase - LU phase| counted and maximised; above PH_ABORT (or not finite) the run stops.
   Subroutine check_phase(p_lu, p_tr)
@@ -1652,12 +1676,16 @@ Contains
   !>   nvar 2: S = T'^dagger = P L U,  Z T'^-1 = Z P L^-dagger U^-dagger      (column swaps, ZTRSM R-L-C-U, ZTRSM R-U-C-N)
   !> Check mode (cgr_phase_check): the phase is also computed from the Householder QR of the same matrix (copy in st_Gn) and
   !> compared; a difference above PH_ABORT stops the run.
-  Subroutine cgr_lu_solve(nfe, nvar, T, ph0, devph)
+  !> ok = .false. (counted, nothing solved): ZGETRF info > 0, a zero or non-finite pivot, or min|U_ii| / max|U_ii| < LU_COND_MIN
+  !> (16 B D->H per call); the caller redoes the CGR by the replaced path.  Test hooks ALF_GPU_FAULT_STAB = lusing / lucond force
+  !> the two rejections.
+  Subroutine cgr_lu_solve(nfe, nvar, T, ph0, devph, ok)
     Implicit none
     Integer, intent(in) :: nfe, nvar
     Complex (Kind=Kind(0.d0)), intent(inout) :: T(s_N,s_N)
     Complex (Kind=Kind(0.d0)), intent(in) :: ph0
     Logical, intent(in) :: devph
+    Logical, intent(out) :: ok
     Integer :: n, info, sgn
     Complex (Kind=Kind(0.d0)) :: ph1, pref
     n = s_N
@@ -1678,7 +1706,19 @@ Contains
     call la_zgetrf(n, n, T, n, st_ipiv, info)
     if (info < 0) call lapack_fail('CGR: zgetrf of T''', info)
     if (fault == 1) call k_fault_ipiv(n, st_ipiv)            ! negative control: wrong pivot
-    call k_lu_phase(n, T, n, st_ipiv, st_c, nvar, merge(1, 0, fault == 2), ph0, merge(1, 0, devph))
+    call k_lu_phase(n, T, n, st_ipiv, st_c, st_r, nvar, merge(1, 0, fault == 2), ph0, merge(1, 0, devph))
+    ! D->H: this call's min|U_ii|/max|U_ii| and the zero / non-finite pivot flag (16 B)
+    call Sync_to_host_r('CGR LU guard', 2, st_r(10))
+    ok = .false.
+    if (info > 0 .or. st_r(11) > 0.5d0 .or. fault == 5) then
+       lu_fb_sing = lu_fb_sing + 1
+       return
+    endif
+    if (.not. (st_r(10) >= LU_COND_MIN) .or. fault == 6) then
+       lu_fb_cond = lu_fb_cond + 1
+       return
+    endif
+    ok = .true.
     if (cgr_mode == 2) call lu_check(pref)
     if (nvar == 1) then
        call k_ct(n, udw_U(1,1,2,nfe), n, sA, n)             ! X = U_R^dagger
@@ -2584,16 +2624,19 @@ Contains
 
   ! gpu_stab_cgr_lu: cs(3) = base * pivot sign * prod_i A(i,i)/|A(i,i)| (conjugated for nvar 2: the LU is of T'^dagger);
   ! base = ph0 (host LU phase) or (dev = 1) the tracked cs(7).  A zero pivot gives cs(3) = 0.  cs(8) = min(cs(8), min|A_ii| /
-  ! max|A_ii|) (running indicator).  bad = 1: fault injection (phase sign flipped).  Serial loop, no transfer.
-  Subroutine k_lu_phase(n, A, lda, ipiv, cs, nvar, bad, ph0, dev)
+  ! max|A_ii|) (running indicator).  r(10) = min|A_ii| / max|A_ii| of this call (0 if a pivot is zero or not finite), r(11) = 1
+  ! if a pivot is zero or not finite (else 0): read by the host for the fallback decision of cgr_lu_solve.
+  ! bad = 1: fault injection (phase sign flipped).  Serial loop, no transfer.
+  Subroutine k_lu_phase(n, A, lda, ipiv, cs, r, nvar, bad, ph0, dev)
     Implicit none
     Integer, intent(in) :: n, lda, nvar, bad, dev
     Complex (Kind=Kind(0.d0)), intent(in) :: A(lda,n)
     Integer, intent(in) :: ipiv(n)
     Complex (Kind=Kind(0.d0)), intent(inout) :: cs(8)
+    Real (Kind=Kind(0.d0)), intent(inout) :: r(16)
     Complex (Kind=Kind(0.d0)), intent(in) :: ph0
     Complex (Kind=Kind(0.d0)) :: ph, z
-    Real (Kind=Kind(0.d0)) :: am, amin, amax, r
+    Real (Kind=Kind(0.d0)) :: am, amin, amax, rr
     Integer :: i
     Logical :: zero
     !$omp target map(to: ph0)
@@ -2606,7 +2649,7 @@ Contains
     do i = 1, n
        am = abs(A(i,i))
        amin = min(amin, am); amax = max(amax, am)
-       if (am == 0.d0) then
+       if (am == 0.d0 .or. is_nonfinite(real(A(i,i))) .or. is_nonfinite(aimag(A(i,i))) .or. is_nonfinite(am)) then
           zero = .true.
        else
           z = A(i,i)/am
@@ -2618,9 +2661,12 @@ Contains
     if (zero) ph = cmplx(0.d0, 0.d0, kind(0.d0))
     if (bad == 1) ph = -ph
     cs(3) = ph
-    r = 0.d0
-    if (amax > 0.d0) r = amin/amax
-    if (r < real(cs(8))) cs(8) = cmplx(r, 0.d0, kind(0.d0))
+    rr = 0.d0
+    if (amax > 0.d0) rr = amin/amax
+    if (rr < real(cs(8))) cs(8) = cmplx(rr, 0.d0, kind(0.d0))
+    if (zero) rr = 0.d0
+    r(10) = rr
+    r(11) = merge(1.d0, 0.d0, zero)
     !$omp end target
   end subroutine k_lu_phase
 
@@ -3006,7 +3052,14 @@ Contains
        case ('phase'); fault = 2
        case ('nan');   fault = 3
        case ('det');   fault = 4
+       case ('lusing'); fault = 5                          ! gpu_stab_cgr_lu test hook: every LU treated as singular (fallback)
+       case ('lucond'); fault = 6                          ! gpu_stab_cgr_lu test hook: every LU below LU_COND_MIN (fallback)
        end select
+       if ((fault == 5 .or. fault == 6) .and. .not. lu_on) then
+          write(error_unit,*) 'Error: ALF_GPU_FAULT_STAB = '//trim(f)//' needs gpu_stab_cgr_lu (it would act on nothing, refused)'
+          call info_line('GPU error: ALF_GPU_FAULT_STAB = '//trim(f)//' needs gpu_stab_cgr_lu')
+          call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+       endif
     endif
     if (gpu_env_is('ALF_GPU_SELFTEST', '3')) then
        if (s_proj) then

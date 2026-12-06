@@ -338,7 +338,7 @@ Contains
     If (gpu_env_get('ALF_GPU_FAULT_STAB', v)) then
        ok = .false.
        Select case (trim(v))
-       Case ('perm', 'phase', 'nan', 'det'); ok = .true.
+       Case ('perm', 'phase', 'nan', 'det', 'lusing', 'lucond'); ok = .true.   ! lusing, lucond: gpu_stab_cgr_lu test hooks
        End Select
        If (.not. ok) then
           Call env_fail('GPU fault value invalid: ALF_GPU_FAULT_STAB='//trim(v))

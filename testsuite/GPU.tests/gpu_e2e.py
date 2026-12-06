@@ -114,6 +114,13 @@ CASES = [
     ("su2-nwrap25-cgrlu", {"Mz": ".F.", "Nwrap": "25"}, {"ALF_GPU_STAB_CGR_LU": "1"}, "ok"),
     ("mz-cgrlu-check", {}, {"ALF_GPU_DEBUG": "1", "ALF_GPU_CGR_LU": "2", "ALF_GPU_STAB_CGR_LU": "1"}, "ok"),
     ("su2-cgrlu-check", {"Mz": ".F."}, {"ALF_GPU_DEBUG": "1", "ALF_GPU_CGR_LU": "2", "ALF_GPU_STAB_CGR_LU": "1"}, "ok"),
+    # gpu_stab_cgr_lu forced fallbacks (ALF_GPU_FAULT_STAB = lusing: every LU treated as singular, lucond: every LU below the
+    # conditioning threshold): every CGR is redone by the replaced path, so every output file must be byte-identical to the same
+    # flags without gpu_stab_cgr_lu (AUTO_REF), and the info file must count every call as a fallback of that kind (LUFB_CASES)
+    ("su2-cgrlu-bgs-nb5-lusing", {"Mz": ".F."}, {"ALF_GPU_DEBUG": "1", "ALF_GPU_FAULT_STAB": "lusing", "ALF_GPU_STAB_BGS": "1", "ALF_GPU_STAB_CGR_LU": "1", "ALF_GPU_STAB_BGS_NB": "5"}, "ok"),
+    ("su2-cgrlu-bgs-nb5-lucond", {"Mz": ".F."}, {"ALF_GPU_DEBUG": "1", "ALF_GPU_FAULT_STAB": "lucond", "ALF_GPU_STAB_BGS": "1", "ALF_GPU_STAB_CGR_LU": "1", "ALF_GPU_STAB_BGS_NB": "5"}, "ok"),
+    ("mz-cgrlu-taubgs-lusing", {}, {"ALF_GPU_DEBUG": "1", "ALF_GPU_FAULT_STAB": "lusing", "ALF_GPU_TAU_BGS": "1", "ALF_GPU_STAB_CGR_LU": "1"}, "ok"),
+    ("su2-nwrap25-cgrlu-bgsall-nb4-lucond", {"Mz": ".F.", "Nwrap": "25"}, {"ALF_GPU_DEBUG": "1", "ALF_GPU_FAULT_STAB": "lucond", "ALF_GPU_STAB_BGS": "1", "ALF_GPU_STAB_BGS_CGR": "1", "ALF_GPU_TAU_BGS": "1", "ALF_GPU_STAB_CGR_LU": "1", "ALF_GPU_STAB_BGS_NB": "4"}, "ok"),
     # step 1e: measurement at every slice (LOBS 1..Ltrot = 50), pinning field (local observable on the device), bilayer lattice with
     # U /= U2 (interaction energy weights, H7), Symm and Checkerboard off
     ("mz-lobs-all", {"LOBS_ST": "1", "LOBS_EN": "50"}, {}, "ok"),
@@ -239,7 +246,15 @@ HOSTFT_OFF = "GPU Fourier transform of tau-resolved observables: HOST (gpu_hostf
 # step 1f: Mz-Hubbard (N_FL = 2, real), SU(2) Hubbard (N_FL = 1, complex phases of det U), both with Ltau = 1; large Nwrap; delayed
 # P2.6.2: label -> (explicit-scheme case with the same edits, line of the info file of the active run)
 AUTO_REF = {"mz-auto-N4": ("mz-submatrix-N4", "Sequential scheme: AUTO -> SUBMATRIX (GPU rule)"),
-            "kondo-auto-vxb0": ("kondo-standard", "Sequential scheme: AUTO -> STANDARD (GPU rule")}
+            "kondo-auto-vxb0": ("kondo-standard", "Sequential scheme: AUTO -> STANDARD (GPU rule"),
+            "su2-cgrlu-bgs-nb5-lusing": ("su2-bgs-nb5", "GPU CGR gpu_stab_cgr_lu: fallbacks"),
+            "su2-cgrlu-bgs-nb5-lucond": ("su2-bgs-nb5", "GPU CGR gpu_stab_cgr_lu: fallbacks"),
+            "mz-cgrlu-taubgs-lusing": ("mz-taubgs", "GPU CGR gpu_stab_cgr_lu: fallbacks"),
+            "su2-nwrap25-cgrlu-bgsall-nb4-lucond": ("su2-nwrap25-bgsall-nb4", "to gpu_stab_bgs_cgr")}
+# gpu_stab_cgr_lu forced fallbacks: label -> kind; the info file must show calls > 0 and every call a fallback of that kind
+LUFB_CASES = {"su2-cgrlu-bgs-nb5-lusing": "singular", "su2-cgrlu-bgs-nb5-lucond": "conditioning",
+              "mz-cgrlu-taubgs-lusing": "singular", "su2-nwrap25-cgrlu-bgsall-nb4-lucond": "conditioning"}
+LUFB_RE = re.compile(r"gpu_stab_cgr_lu: calls (\d+),.*?gpu_stab_cgr_lu: fallbacks (\d+) \(singular pivot (\d+), conditioning (\d+)", re.S)
 # P2.11: auto cases that leave the explicit schemes for the device vertex blocks: label -> line of the info file of the active run
 VXB_LINE = "GPU vertex blocks (P2.11): ACTIVE"
 VXB_CASES = ("kondo-auto", "kondo-vxb-m8", "tV-auto", "tV-vxb-m8", "fault-upd-kondo-vxb", "kondo-vxb-nat", "tV-vxb-nat",
@@ -610,6 +625,16 @@ def main():
             for b in bad_a:
                 print("    " + b)
             fail += bool(bad_a)
+        if label in LUFB_CASES:
+            m = LUFB_RE.search(info)
+            ok_l = False
+            if m:
+                calls, fb, fs, fc = (int(x) for x in m.groups())
+                ok_l = calls > 0 and fb == calls and (fs if LUFB_CASES[label] == "singular" else fc) == calls
+            print("%-16s gpu_stab_cgr_lu forced fallback (%s): %s: %s" % (label, LUFB_CASES[label],
+                  "calls %d, fallbacks %d (singular %d, conditioning %d)" % (calls, fb, fs, fc) if m else "info line missing",
+                  "OK" if ok_l else "FAILED"))
+            fail += not ok_l
         if "noobs" in dirs:
             ninfo = open(os.path.join(dirs["noobs"], "info"), errors="replace").read()
             tol_active = tol
