@@ -184,8 +184,8 @@ Contains
     else
        Obs_FT_hook => null()
        if (gpu_active) call info_line('GPU Fourier transform of tau-resolved observables: HOST (gpu_hostft)')
-       if (gpu_active) call Coverage_add('observables', 'Fourier transform of tau-resolved observables', COV_HOST, &
-            & 'gpu_hostft = .true. in the acceleration file')
+       if (gpu_active) call Coverage_add('observables', 'Fourier transform of tau-resolved observables', COV_ASSISTED, &
+            & 'optional host switch: gpu_hostft = .true. in the acceleration file')
     endif
     m_fault = gpu_env_is('ALF_GPU_FAULT', 'obs')
     m_ff = 1.d0

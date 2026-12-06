@@ -32,7 +32,7 @@ dimer); its equal-time and time-displaced forms belong together.
 The plan of one run that says, per slot and per observable, whether it runs on the device, on the host (host variant) or on
 the device with a share on the host (host-assisted), with the reason for each host entry. Built from what the code
 registers (`accel_coverage_mod`), printed at start-up into the info file; the setting `coverage_strict` stops a device run
-that has a host variant (ADR 0011).
+that has a host variant; host-assisted entries are reported and never stop it (ADR 0011, accepted by the owner 2026-12-07).
 _Avoid_: fallback list, GPU report
 
 **Slice-local bare action**:

@@ -194,6 +194,8 @@ GPU_CASES = [
      r"(?s)coverage_strict = \.true\., but this run would use host variants.*HOST VARIANT\s+global moves \(Global_Updates\)"),
     ("coverage-strict-time-displaced-host", ACCEL + "\nLtau = 1", '&ACCEL\ncoverage_strict = .true.\ntime_displaced = "host"\n/\n', "stop",
      r"(?s)HOST VARIANT\s+observable Green \(time-displaced\)\s+the time-displaced pass is on the host: time_displaced = host"),
+    ("coverage-strict-hostft-assisted", ACCEL + "\nLtau = 1", '&ACCEL\ncoverage_strict = .true.\ngpu_hostft = .true.\n/\n', "run",
+     r"(?s)DEVICE COVERAGE.*host-assisted\s+Fourier transform of tau-resolved observables\s+optional host switch: gpu_hostft = \.true\..*Host variants: 0"),
     ("coverage-strict-gpu-disable", ACCEL, '&ACCEL\ncoverage_strict = .true.\ngpu_disable = .true.\n/\n', "stop",
      r"(?s)coverage_strict = \.true\., but this run would use host variants.*HOST VARIANT\s+every step and observable\s+disabled by gpu_disable"),
 ]
