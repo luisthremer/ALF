@@ -584,6 +584,10 @@ int main(int argc, char** argv) {
       if (N <= truth_max) { double t0 = wall_ms(); truth_rdiag(c); printf("# long-double Householder truth of |R_ii| computed (%.1f s)\n", (wall_ms() - t0) / 1e3); }
       printf("| N | matrix | method | b | ops | chol | ms med | min | max | speed-up vs ref_unmqr | orth max | orth F | res F | res col max | D-scale diff | D-scale err (ld truth) | det-phase diff | Q diff | chol fails |\n");
       printf("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n");
+      {   // GPU clock warm-up: the A30 timed the first method 50 % slow (10.2 vs 6.7 ms) with a single warm-up call
+        double tw = wall_ms(); int nw = 0;
+        while (wall_ms() - tw < 500 || nw < 3) { be::copy(c.Wk, c.AP, (size_t)N * N); ref_qr(c, false); be::sync(); nw++; }
+      }
       Ref ref; double tref = 0;
       for (auto& m : ms) {
         std::vector<double> t; int fails = 0, nshift = 0;
