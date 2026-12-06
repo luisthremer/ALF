@@ -92,3 +92,5 @@ For 572436 (sacct unreachable) likewise (00:59:41 to 01:07:57).
 For 572456 (sacct unreachable) likewise (01:25:36 to 01:33:38).
 For 572479 (sacct hung) the time is from the job's first file (05:21:06) to the last write of its output file (05:31:12).
 For 572463 (sacct unreachable) the time is from the first file the job wrote (about 02:30) to the last write of its output file (02:38:49).
+
+Final (2026-12-06, spec #2 closed): SuperMUC total 16.11 GPU-h of 1000. No job running or queued on SuperMUC, the A30 or locally at close.
