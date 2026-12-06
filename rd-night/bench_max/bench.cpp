@@ -18,7 +18,14 @@ template <class F> St rep5(F f) {   // f returns seconds per op; 1 warmup + 5
   for (int i = 0; i < 5; i++) v.push_back(f());
   sort(v.begin(), v.end()); return {v[2], v[0], v[4]};
 }
+static int real_main(int argc);
 int main(int argc, char**) {
+  setvbuf(stdout, nullptr, _IOLBF, 0);
+  try { return real_main(argc); }
+  catch (sycl::exception& e) { printf("SYCL EXC: %s code %d\n", e.what(), e.code().value()); return 1; }
+  catch (std::exception& e) { printf("EXC: %s\n", e.what()); return 1; }
+}
+static int real_main(int argc) {
   bool only = argc > 1;   // any arg: only geqrf N=784 (for verbose logs)
   sycl::queue q{sycl::gpu_selector_v, sycl::property::queue::in_order{}};
   printf("DEVICE %s\n", q.get_device().get_info<sycl::info::device::name>().c_str());

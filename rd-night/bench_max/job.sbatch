@@ -15,7 +15,7 @@ export ZE_FLAT_DEVICE_HIERARCHY=FLAT ZE_AFFINITY_MASK=0 OMP_NUM_THREADS=1 OMP_TA
 D=$HOME/rd-night-2026-12-06/consts
 echo HOST $(hostname); date; module list 2>&1 | tr '\n' ' '; echo
 icpx --version | head -1; ifx --version | head -1
-sycl-ls 2>&1 | head
+sycl-ls 2>&1 | head -12; env | grep -E '^(ZE_|ONEAPI|SYCL|MKLROOT)'
 echo "== ZE driver"; ls /usr/lib64/libze_intel_gpu* 2>/dev/null; rpm -qa 2>/dev/null | grep -i -E "level-zero|intel-level|igc|compute-runtime" | head
 echo "== M1c"; $D/omp_empty
 echo "== bench"; $D/bench
