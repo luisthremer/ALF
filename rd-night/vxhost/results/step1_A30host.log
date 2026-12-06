@@ -1,0 +1,16 @@
+# dump/T1024_m48/blocks.bin: 800 blocks, 19120 vertices (23.9 per block), m mean 47.7 max 48, mb 48, nw 2, nvn 8, nsun 1, mean rank 2.00, active 19120, acceptance (acc/active) 0.3498
+check vs dumped ALF outputs: accept flags differing 0, Gs/KA/Bm entries not bitwise equal 815838 of 7298048 (max |diff| 1.554e-15), phase max |diff| 7.022e-16
+RESULT dump/T1024_m48/blocks.bin blocks=800 vertices=19120 m_mean=47.7 us_per_vertex mean=10.586 min=9.856 us_per_block mean=253.0
+RESULT_O2 dump/T1024_m48/blocks.bin blocks=800 vertices=19120 m_mean=47.7 us_per_vertex mean=20.005 min=19.563 us_per_block mean=478.1
+# dump/K1152_m48/blocks.bin: 800 blocks, 25728 vertices (32.2 per block), m mean 48.0 max 48, mb 48, nw 2, nvn 8, nsun 2, mean rank 1.49, active 25728, acceptance (acc/active) 0.3715
+check vs dumped ALF outputs: accept flags differing 0, Gs/KA/Bm entries not bitwise equal 377594 of 7372800 (max |diff| 2.220e-16), phase max |diff| 3.534e-28
+RESULT dump/K1152_m48/blocks.bin blocks=800 vertices=25728 m_mean=48.0 us_per_vertex mean=8.255 min=7.985 us_per_block mean=265.5
+RESULT_O2 dump/K1152_m48/blocks.bin blocks=800 vertices=25728 m_mean=48.0 us_per_vertex mean=17.349 min=17.011 us_per_block mean=557.9
+# dump/T1024_m40/blocks.bin: 800 blocks, 15936 vertices (19.9 per block), m mean 39.8 max 40, mb 40, nw 2, nvn 8, nsun 1, mean rank 2.00, active 15936, acceptance (acc/active) 0.3485
+check vs dumped ALF outputs: accept flags differing 0, Gs/KA/Bm entries not bitwise equal 524480 of 5078400 (max |diff| 8.882e-16), phase max |diff| 7.850e-16
+RESULT dump/T1024_m40/blocks.bin blocks=800 vertices=15936 m_mean=39.8 us_per_vertex mean=8.161 min=7.896 us_per_block mean=162.6
+RESULT_O2 dump/T1024_m40/blocks.bin blocks=800 vertices=15936 m_mean=39.8 us_per_vertex mean=15.046 min=14.698 us_per_block mean=299.7
+# dump/K1152_m40/blocks.bin: 800 blocks, 21056 vertices (26.3 per block), m mean 39.3 max 40, mb 40, nw 2, nvn 8, nsun 2, mean rank 1.49, active 21056, acceptance (acc/active) 0.3719
+check vs dumped ALF outputs: accept flags differing 0, Gs/KA/Bm entries not bitwise equal 252732 of 5009408 (max |diff| 2.220e-16), phase max |diff| 1.262e-28
+RESULT dump/K1152_m40/blocks.bin blocks=800 vertices=21056 m_mean=39.3 us_per_vertex mean=6.193 min=6.034 us_per_block mean=163.0
+RESULT_O2 dump/K1152_m40/blocks.bin blocks=800 vertices=21056 m_mean=39.3 us_per_vertex mean=12.679 min=12.369 us_per_block mean=333.7

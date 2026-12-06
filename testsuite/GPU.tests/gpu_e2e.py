@@ -119,6 +119,9 @@ CASES = [
     # gpu_vxb_nat = 0 switches the vertex blocks off (the standard device path)
     ("kondo-vxb-nat", dict(KONDO, Sequential_scheme='"auto"'), {"ALF_GPU_DEBUG": "1", "ALF_GPU_VXB_NAT": "1", "ALF_GPU_VXB_M": "8"}, "okh"),
     ("tV-vxb-nat", dict(TV, Sequential_scheme='"auto"'), {"ALF_GPU_DEBUG": "1", "ALF_GPU_VXB_NAT": "1", "ALF_GPU_VXB_M": "8"}, "okh"),
+    # gpu_vxb_host: the vertex chain of every block on one host thread (same kernel body; rounding-level change of the device path)
+    ("kondo-vxb-host", dict(KONDO, Sequential_scheme='"auto"'), {"ALF_GPU_DEBUG": "1", "ALF_GPU_VXB_HOST": "1", "ALF_GPU_VXB_M": "8"}, "okh"),
+    ("tV-vxb-host", dict(TV, Sequential_scheme='"auto"'), {"ALF_GPU_DEBUG": "1", "ALF_GPU_VXB_HOST": "1", "ALF_GPU_VXB_M": "8"}, "okh"),
     ("kondo-vxb-off", dict(KONDO, Sequential_scheme='"auto"'), {"ALF_GPU_DEBUG": "1", "ALF_GPU_VXB_NAT": "0", "ALF_GPU_VXB_M": "8"}, "okh"),
     ("fault-upd-kondo-nat", dict(KONDO, Sequential_scheme='"auto"'), {"ALF_GPU_DEBUG": "1", "ALF_GPU_FAULT": "upd", "ALF_GPU_VXB_NAT": "1", "ALF_GPU_VXB_M": "8"}, "fault"),
     ("tV-standard", TV, {}, "okh"),
@@ -193,9 +196,9 @@ AUTO_REF = {"mz-auto-N4": ("mz-submatrix-N4", "Sequential scheme: AUTO -> SUBMAT
 # P2.11: auto cases that leave the explicit schemes for the device vertex blocks: label -> line of the info file of the active run
 VXB_LINE = "GPU vertex blocks (P2.11): ACTIVE"
 VXB_CASES = ("kondo-auto", "kondo-vxb-m8", "tV-auto", "tV-vxb-m8", "fault-upd-kondo-vxb", "kondo-vxb-nat", "tV-vxb-nat",
-             "fault-upd-kondo-nat")
+             "fault-upd-kondo-nat", "kondo-vxb-host", "tV-vxb-host")
 VXB_OFF_CASES = ("kondo-vxb-off",)   # vertex blocks switched off: the line below says so, the standard device path runs
-NAT_LINE = {"nat": "GPU vertex blocks (P2.13): native block kernel"}
+NAT_LINE = {"nat": "GPU vertex blocks (P2.13): native block kernel", "host": "GPU vertex blocks: vertex chain on the HOST"}
 PHASE_CASES = ("mz-standard", "su2-standard", "su2-nwrap25", "su2-delayed-N4")
 PHASE_MODES = (("cgr0", "0", "CGR phase: tracked reflector determinants (no LU)"), ("cgr1", "1", "CGR phase: LU (ZGETRF)"),
                ("cgr2", "2", "CGR phase: tracked and LU, compared at every CGR (cgr_phase_check)"))
@@ -210,7 +213,8 @@ ACCEL_ENV = {"ALF_GPU_DISABLE": ("gpu_disable", {"1": ".true."}, False), "ALF_GP
              "ALF_GPU_TL": ("gpu_tl", None, True), "ALF_GPU_TR": ("gpu_tr", None, True), "ALF_GPU_VB": ("gpu_vb", None, True),
              "ALF_GPU_HOPD": ("gpu_hopd", {"1": ".true."}, True), "ALF_GPU_VXB": ("gpu_vxb", {"0": ".false.", "1": ".true."}, True),
              "ALF_GPU_VXB_M": ("gpu_vxb_m", None, True), "ALF_GPU_VXB_NT": ("gpu_vxb_nt", None, True),
-             "ALF_GPU_VXB_NAT": ("gpu_vxb_nat", None, True), "ALF_GPU_CGR_LU": ("cgr_phase", {"0": '"tracked"', "1": '"lu"'}, True),
+             "ALF_GPU_VXB_NAT": ("gpu_vxb_nat", None, True),
+             "ALF_GPU_VXB_HOST": ("gpu_vxb_host", {"1": ".true."}, True), "ALF_GPU_CGR_LU": ("cgr_phase", {"0": '"tracked"', "1": '"lu"'}, True),
              "ALF_CGR_LU": ("cgr_phase", {"0": '"tracked"', "1": '"lu"'}, True)}
 
 # Debug switches (ticket #17): the cases below still name them as the old environment variables; run() writes them to the debug

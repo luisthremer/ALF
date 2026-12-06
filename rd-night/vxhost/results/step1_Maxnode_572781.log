@@ -1,0 +1,53 @@
+job 572781 node i20r03c04s02 start 2026-12-06T17:34:52+01:00
+Model name:                           Intel(R) Xeon(R) Platinum 8480L
+g++ (GCC) 15.2.0
+Intel(R) oneAPI DPC++/C++ Compiler 2025.3.0 (2025.3.0.20251010)
+== gcc T1024_m40
+# dump/T1024_m40/blocks.bin: 800 blocks, 15936 vertices (19.9 per block), m mean 39.8 max 40, mb 40, nw 2, nvn 8, nsun 1, mean rank 2.00, active 15936, acceptance (acc/active) 0.3485
+check vs dumped ALF outputs: accept flags differing 0, Gs/KA/Bm entries not bitwise equal 0 of 5078400 (max |diff| 0.000e+00), phase max |diff| 0.000e+00
+RESULT dump/T1024_m40/blocks.bin blocks=800 vertices=15936 m_mean=39.8 us_per_vertex mean=7.012 min=6.795 us_per_block mean=139.7
+== icx T1024_m40
+# dump/T1024_m40/blocks.bin: 800 blocks, 15936 vertices (19.9 per block), m mean 39.8 max 40, mb 40, nw 2, nvn 8, nsun 1, mean rank 2.00, active 15936, acceptance (acc/active) 0.3485
+check vs dumped ALF outputs: accept flags differing 0, Gs/KA/Bm entries not bitwise equal 0 of 5078400 (max |diff| 0.000e+00), phase max |diff| 0.000e+00
+RESULT dump/T1024_m40/blocks.bin blocks=800 vertices=15936 m_mean=39.8 us_per_vertex mean=6.885 min=6.788 us_per_block mean=137.1
+== gccO2 T1024_m40
+# dump/T1024_m40/blocks.bin: 800 blocks, 15936 vertices (19.9 per block), m mean 39.8 max 40, mb 40, nw 2, nvn 8, nsun 1, mean rank 2.00, active 15936, acceptance (acc/active) 0.3485
+check vs dumped ALF outputs: accept flags differing 0, Gs/KA/Bm entries not bitwise equal 2235068 of 5078400 (max |diff| 4.663e-15), phase max |diff| 1.072e-15
+RESULT dump/T1024_m40/blocks.bin blocks=800 vertices=15936 m_mean=39.8 us_per_vertex mean=11.022 min=10.921 us_per_block mean=219.5
+== gcc K1152_m40
+# dump/K1152_m40/blocks.bin: 800 blocks, 21056 vertices (26.3 per block), m mean 39.3 max 40, mb 40, nw 2, nvn 8, nsun 2, mean rank 1.49, active 21056, acceptance (acc/active) 0.3719
+check vs dumped ALF outputs: accept flags differing 0, Gs/KA/Bm entries not bitwise equal 0 of 5009408 (max |diff| 0.000e+00), phase max |diff| 0.000e+00
+RESULT dump/K1152_m40/blocks.bin blocks=800 vertices=21056 m_mean=39.3 us_per_vertex mean=5.346 min=5.287 us_per_block mean=140.7
+== icx K1152_m40
+# dump/K1152_m40/blocks.bin: 800 blocks, 21056 vertices (26.3 per block), m mean 39.3 max 40, mb 40, nw 2, nvn 8, nsun 2, mean rank 1.49, active 21056, acceptance (acc/active) 0.3719
+check vs dumped ALF outputs: accept flags differing 0, Gs/KA/Bm entries not bitwise equal 0 of 5009408 (max |diff| 0.000e+00), phase max |diff| 0.000e+00
+RESULT dump/K1152_m40/blocks.bin blocks=800 vertices=21056 m_mean=39.3 us_per_vertex mean=5.734 min=5.700 us_per_block mean=150.9
+== gccO2 K1152_m40
+# dump/K1152_m40/blocks.bin: 800 blocks, 21056 vertices (26.3 per block), m mean 39.3 max 40, mb 40, nw 2, nvn 8, nsun 2, mean rank 1.49, active 21056, acceptance (acc/active) 0.3719
+check vs dumped ALF outputs: accept flags differing 0, Gs/KA/Bm entries not bitwise equal 1471954 of 5009408 (max |diff| 2.220e-15), phase max |diff| 1.031e-15
+RESULT dump/K1152_m40/blocks.bin blocks=800 vertices=21056 m_mean=39.3 us_per_vertex mean=8.288 min=8.212 us_per_block mean=218.1
+== gcc T1024_m48
+# dump/T1024_m48/blocks.bin: 800 blocks, 19120 vertices (23.9 per block), m mean 47.7 max 48, mb 48, nw 2, nvn 8, nsun 1, mean rank 2.00, active 19120, acceptance (acc/active) 0.3498
+check vs dumped ALF outputs: accept flags differing 0, Gs/KA/Bm entries not bitwise equal 0 of 7298048 (max |diff| 0.000e+00), phase max |diff| 0.000e+00
+RESULT dump/T1024_m48/blocks.bin blocks=800 vertices=19120 m_mean=47.7 us_per_vertex mean=9.116 min=9.055 us_per_block mean=217.9
+== icx T1024_m48
+# dump/T1024_m48/blocks.bin: 800 blocks, 19120 vertices (23.9 per block), m mean 47.7 max 48, mb 48, nw 2, nvn 8, nsun 1, mean rank 2.00, active 19120, acceptance (acc/active) 0.3498
+check vs dumped ALF outputs: accept flags differing 0, Gs/KA/Bm entries not bitwise equal 0 of 7298048 (max |diff| 0.000e+00), phase max |diff| 0.000e+00
+RESULT dump/T1024_m48/blocks.bin blocks=800 vertices=19120 m_mean=47.7 us_per_vertex mean=9.582 min=9.299 us_per_block mean=229.0
+== gccO2 T1024_m48
+# dump/T1024_m48/blocks.bin: 800 blocks, 19120 vertices (23.9 per block), m mean 47.7 max 48, mb 48, nw 2, nvn 8, nsun 1, mean rank 2.00, active 19120, acceptance (acc/active) 0.3498
+check vs dumped ALF outputs: accept flags differing 0, Gs/KA/Bm entries not bitwise equal 3237402 of 7298048 (max |diff| 5.662e-15), phase max |diff| 2.405e-15
+RESULT dump/T1024_m48/blocks.bin blocks=800 vertices=19120 m_mean=47.7 us_per_vertex mean=14.519 min=14.391 us_per_block mean=347.0
+== gcc K1152_m48
+# dump/K1152_m48/blocks.bin: 800 blocks, 25728 vertices (32.2 per block), m mean 48.0 max 48, mb 48, nw 2, nvn 8, nsun 2, mean rank 1.49, active 25728, acceptance (acc/active) 0.3715
+check vs dumped ALF outputs: accept flags differing 0, Gs/KA/Bm entries not bitwise equal 0 of 7372800 (max |diff| 0.000e+00), phase max |diff| 0.000e+00
+RESULT dump/K1152_m48/blocks.bin blocks=800 vertices=25728 m_mean=48.0 us_per_vertex mean=7.509 min=7.084 us_per_block mean=241.5
+== icx K1152_m48
+# dump/K1152_m48/blocks.bin: 800 blocks, 25728 vertices (32.2 per block), m mean 48.0 max 48, mb 48, nw 2, nvn 8, nsun 2, mean rank 1.49, active 25728, acceptance (acc/active) 0.3715
+check vs dumped ALF outputs: accept flags differing 0, Gs/KA/Bm entries not bitwise equal 0 of 7372800 (max |diff| 0.000e+00), phase max |diff| 0.000e+00
+RESULT dump/K1152_m48/blocks.bin blocks=800 vertices=25728 m_mean=48.0 us_per_vertex mean=8.314 min=8.099 us_per_block mean=267.4
+== gccO2 K1152_m48
+# dump/K1152_m48/blocks.bin: 800 blocks, 25728 vertices (32.2 per block), m mean 48.0 max 48, mb 48, nw 2, nvn 8, nsun 2, mean rank 1.49, active 25728, acceptance (acc/active) 0.3715
+check vs dumped ALF outputs: accept flags differing 0, Gs/KA/Bm entries not bitwise equal 2192386 of 7372800 (max |diff| 1.776e-15), phase max |diff| 1.053e-15
+RESULT dump/K1152_m48/blocks.bin blocks=800 vertices=25728 m_mean=48.0 us_per_vertex mean=11.020 min=10.912 us_per_block mean=354.4
+end 2026-12-06T17:35:57+01:00

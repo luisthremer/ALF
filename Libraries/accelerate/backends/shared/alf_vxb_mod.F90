@@ -40,12 +40,13 @@
 !> @details
 !> Moved unchanged from gpu_vxb_mod (Prog/montecarlo/update/local/gpu_vxblock_mod.F90) by ticket #19. alf_vxb_init exists only in the SYCL
 !> build and is called only there. Interfaces only: no code, no state.
+!> alf_vxb_block_host (alf_vxb_hostexec.cpp, every GPU build): the same body on one host thread (experimental gpu_vxb_host).
 !--------------------------------------------------------------------
 Module alf_vxb_mod
-  Use iso_c_binding, only: c_ptr, c_int
+  Use iso_c_binding, only: c_ptr, c_int, c_double, c_double_complex
   Implicit none
   Private
-  Public :: alf_vxb_maxm, alf_vxb_init, alf_vxb_block_c
+  Public :: alf_vxb_maxm, alf_vxb_init, alf_vxb_block_c, alf_vxb_block_host
 
   Interface
     Integer (c_int) Function alf_vxb_maxm(nw, nvn) Bind(C, name='alf_vxb_maxm')
@@ -62,6 +63,16 @@ Module alf_vxb_mod
       Type (c_ptr), Value :: strm
       Integer (c_int), Value :: b, m, nt, nd, mb, nvx, nw, nvn, nsun, fault, ldns, nth, nvb
       Type (c_ptr), Value :: vn, vact, vacc, vpl, bv, bS, WI, vrk, vex, vhs, vrw, C, WM, ph, Gs, Bm, KA, nsig
+    End Function
+    Integer (c_int) Function alf_vxb_block_host(m, v1, v2, nt, mb, nvx, nw, nvn, nsun, fault, ldns, vn, vact, vacc, vpl, WI, vrk, &
+         & vex, vhs, vrw, G0, WM, ph, Gs, Bm, KA, nsig) Bind(C, name='alf_vxb_block_host')
+      Import :: c_int, c_double, c_double_complex
+      Integer (c_int), Value :: m, v1, v2, nt, mb, nvx, nw, nvn, nsun, fault, ldns
+      Integer (c_int), intent(in) :: vn(*), vact(*), vpl(*), WI(*), vrk(*)
+      Integer (c_int), intent(inout) :: vacc(*)
+      Complex (c_double_complex), intent(in) :: vex(*), vhs(*), G0(*), WM(*)
+      Real (c_double), intent(in) :: vrw(*)
+      Complex (c_double_complex), intent(inout) :: ph(*), Gs(*), Bm(*), KA(*), nsig(*)
     End Function
   End Interface
 
