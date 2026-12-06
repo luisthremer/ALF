@@ -332,6 +332,8 @@
              endif
              Close(unit_info)
           Endif
+          ! ADR 0010: S0 of a field depends on that field only (continuous HS: Gaussian weight; else 1)
+          S0_slice_local = .true.
         end Subroutine Ham_Set
 
 !--------------------------------------------------------------------

@@ -29,11 +29,7 @@ OBS_INDEX = re.compile(r"\bObs_(scal|eq|tau|local)\s*\(\s*\d", re.I)
 HAM_PARAM = re.compile(r"(?<!%)(?<!%\s)\bham_(?!name\b)\w+", re.I)
 
 # (path, text the line contains, owner): known exceptions, each with the ticket that removes it
-ALLOW = [
-    ("Prog/montecarlo/update/local/gpu_vxblock_mod.F90", "trim(hn) == 'KONDO' .or. trim(hn) == 'TV'",
-     "speed phase: one vertex update for any operator type (vertex blocks admit the models by name; "
-     "steering kept it on #35)"),
-]
+ALLOW = []
 
 
 def strip_comment(line, fortran):

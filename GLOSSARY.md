@@ -28,6 +28,12 @@ _Avoid_: stab variant, STAB flag (those are the compile-time switches of today)
 A measurement routine of the library that any model can call (Green, Spin SU(N), Spin Mz, Density, entanglement,
 dimer); its equal-time and time-displaced forms belong together.
 
+**Slice-local bare action**:
+A model property: the bare-action ratio `ham%S0(n,nt,new)` of a proposal for field n depends on no other field of time
+slice nt (fields of other slices may enter). Declared by the model as `S0_slice_local`, default not slice-local
+(ADR 0010).
+_Avoid_: local S0, independent fields
+
 **Lattice routine**:
 A predefined observable that fills a correlation function on the lattice.
 

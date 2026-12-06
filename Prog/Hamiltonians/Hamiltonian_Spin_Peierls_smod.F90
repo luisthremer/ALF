@@ -311,6 +311,8 @@
              Calc_Fl(nf_reconst)=.False.
           endif
 
+          ! ADR 0010: S0 of a phonon field couples it only to the same field on slices nt +- 1
+          S0_slice_local = .true.
         end Subroutine Ham_Set
 !--------------------------------------------------------------------
 !> @author
