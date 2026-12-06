@@ -718,30 +718,27 @@ Obs_scal(3)%Obs_vec(1)  =    Obs_scal(3)%Obs_vec(1) + Zrho * ZP*ZS
 !-------------------------------------------------------------------
       subroutine GR_reconstruction(GR)
 
+         Use Predefined_Obs, only: Predefined_Obs_reconstruct
          Implicit none
 
          Complex (Kind=Kind(0.d0)), INTENT(INOUT) :: GR(Ndim,Ndim,N_FL)
          Integer :: I,J,imj
-         real (kind=kind(0.d0)) :: X, ZZ
+         real (kind=kind(0.d0)), allocatable :: X(:,:)
 
          If  (Ham_U  >= 0.d0)  then 
+            ! GR(I,J,nf_reconst) = delta_IJ - X(I,J) GR(J,I,nf_calc), X = +1 for an even imj, else -1
+            allocate(X(Ndim,Ndim))
             Do J = 1,Ndim
                Do I = 1,Ndim
-                  X=-1.0
+                  X(I,J)=-1.0
                   imj = latt%imj(I,J)
-                  if (mod(Latt%list(imj,1)+Latt%list(imj,2),2)==0) X=1.d0
-                  !  write(*,*) Latt%list(I,:),Latt%list(J,:),mod(Latt%list(imj,1)+Latt%list(imj,2),2), X
-                  ZZ=0.d0
-                  if (I==J) ZZ=1.d0
-                  GR(I,J,nf_reconst) = ZZ - X*GR(J,I,nf_calc)
+                  if (mod(Latt%list(imj,1)+Latt%list(imj,2),2)==0) X(I,J)=1.d0
                Enddo
             Enddo
+            Call Predefined_Obs_reconstruct(GR, nf_reconst, nf_calc, .false., X)
+            deallocate(X)
          else
-            Do J = 1,Ndim
-               Do I = 1,Ndim
-                  GR(I,J,nf_reconst) = Conjg(GR(I,J,nf_calc))
-               Enddo
-            Enddo
+            Call Predefined_Obs_reconstruct(GR, nf_reconst, nf_calc, .true.)
          Endif
       end Subroutine GR_reconstruction
 
@@ -762,29 +759,27 @@ Obs_scal(3)%Obs_vec(1)  =    Obs_scal(3)%Obs_vec(1) + Zrho * ZP*ZS
 !> \endverbatim
 !-------------------------------------------------------------------
       Subroutine GRT_reconstruction(GT0, G0T)
+         Use Predefined_Obs, only: Predefined_Obs_reconstruct_tau
          Implicit none
 
          Complex (Kind=Kind(0.d0)), INTENT(INOUT) :: GT0(Ndim,Ndim,N_FL), G0T(Ndim,Ndim,N_FL)
          Integer :: I,J,imj
-         real (kind=kind(0.d0)) :: X
+         real (kind=kind(0.d0)), allocatable :: X(:,:)
 
          If (Ham_U >= 0.d0)  then
+            ! G0T(I,J,nf_reconst) = -X(I,J) conjg(GT0(J,I,nf_calc)), GT0(I,J,nf_reconst) = -X(I,J) conjg(G0T(J,I,nf_calc))
+            allocate(X(Latt%N,Latt%N))
             Do J = 1,Latt%N
                Do I = 1,Latt%N
-                  X=-1.0
+                  X(I,J)=-1.0
                   imj = latt%imj(I,J)
-                  if (mod(Latt%list(imj,1)+Latt%list(imj,2),2)==0) X=1.d0
-                  G0T(I,J,nf_reconst) = -X*conjg(GT0(J,I,nf_calc))
-                  GT0(I,J,nf_reconst) = -X*conjg(G0T(J,I,nf_calc))
+                  if (mod(Latt%list(imj,1)+Latt%list(imj,2),2)==0) X(I,J)=1.d0
                enddo
             enddo
+            Call Predefined_Obs_reconstruct_tau(GT0, G0T, nf_reconst, nf_calc, .true., X)
+            deallocate(X)
          else
-            Do J = 1,Latt%N
-               Do I = 1,Latt%N
-                  G0T(I,J,nf_reconst) = conjg(G0T(I,J,nf_calc))
-                  GT0(I,J,nf_reconst) = conjg(GT0(I,J,nf_calc))
-               enddo
-            enddo
+            Call Predefined_Obs_reconstruct_tau(GT0, G0T, nf_reconst, nf_calc, .true.)
          endif
       end Subroutine GRT_reconstruction
 

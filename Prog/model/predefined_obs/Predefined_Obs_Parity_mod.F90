@@ -42,7 +42,7 @@
 module Predefined_Obs_Parity
   use Observables, only: Obser_Latt
   use Lattices_v3, only: Lattice
-  use Predefined_Obs_device, only: obs_mode, OBS_RECORD, Obs_dev_host_only
+  use Predefined_Obs_device, only: obs_mode, OBS_HOST, Obs_dev_wsum, Obs_dev_wcorr, OBS_PARITY, OBS_GSIGN
   implicit none
   private
   public :: Predefined_Obs_parity_sum, Predefined_Obs_eq_parity_measure, Predefined_Obs_eq_Green_sign_measure
@@ -60,8 +60,9 @@ contains
     complex(kind=kind(0.d0)) :: Z1
     integer :: I
 
-    if (obs_mode == OBS_RECORD) then
-       call Obs_dev_host_only('site parity')
+    if (obs_mode /= OBS_HOST) then
+       ! device form: the sum on the device (RUN), one complex number back
+       if (Obs_dev_wsum('site parity', Latt, N_SUN, GRC, fac, Z1)) Z = Z + Z1*ZP*ZS
        return
     endif
           do I  = 1, Latt%N
@@ -83,8 +84,9 @@ contains
     complex(kind=kind(0.d0)) :: Z1
     integer :: I, J, imj
 
-    if (obs_mode == OBS_RECORD) then
-       call Obs_dev_host_only('site parity correlation')
+    if (obs_mode /= OBS_HOST) then
+       ! device form: weights facc (N x N) then fac (N), uploaded per measurement
+       call Obs_dev_wcorr(OBS_PARITY, Latt, N_SUN, ZS, ZP, GR, [reshape(facc, [size(facc)]), fac], Obs)
        return
     endif
           Do I = 1,Latt%N
@@ -118,8 +120,8 @@ contains
     complex(kind=kind(0.d0)) :: Z, Z1
     integer :: I1, J1, imj
 
-    if (obs_mode == OBS_RECORD) then
-       call Obs_dev_host_only('Green function with site signs')
+    if (obs_mode /= OBS_HOST) then
+       call Obs_dev_wcorr(OBS_GSIGN, Latt, N_SUN, ZS, ZP, GRC, real(isign(1:Latt%N), kind(0.d0)), Obs)
        return
     endif
              Z =  cmplx(dble(N_SUN), 0.d0, kind(0.D0))

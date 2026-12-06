@@ -100,7 +100,7 @@ module device_memory_mod
   Public :: G00_d, t_H1, t_H2, t_V1i, t_U2h, t_old, t_GR, t_tau, t_D3, t_Dm1, t_Dm2, t_Rs  ! gpu_tau_mod
   Public :: t_ipvt, t_ipiv, t_work
   Public :: Dev_map_tau, Dev_map_tau_work, Dev_unmap_tau
-  Public :: o_jc, ob_ti, ob_te, ob_tc, ob_tg, ob_vacc, acc, acc0, tacc, tacc0   ! gpu_measure_mod
+  Public :: o_jc, ob_ti, ob_te, ob_tc, ob_tg, ob_vacc, ob_tx, ob_w, acc, acc0, tacc, tacc0   ! gpu_measure_mod
   Public :: Asy, Bsy, Tmp, Gw, Ts, ft_P, ft_X, ft_Y
   Public :: Dev_map_obs, Dev_unmap_obs, Dev_map_obs_tau, Dev_unmap_obs_tau, Dev_map_symm, Dev_unmap_symm
   Public :: Dev_map_obs_gw, Dev_unmap_obs_gw, Dev_map_obs_ts, Dev_unmap_obs_ts
@@ -203,9 +203,10 @@ module device_memory_mod
 
   ! ================= gpu_measure_mod: observables, Fourier transform =================
   ! plan tables of Predefined_Obs_device: index tables (ob_ti), Wick terms (ob_te, ob_tc), targets of local helpers (ob_tg);
-  ! partner table o_jc of Latt%imj; accumulators: correlations (acc, acc0, tacc, tacc0), local observables (ob_vacc)
+  ! partner table o_jc of Latt%imj; accumulators: correlations (acc, acc0, tacc, tacc0), local observables (ob_vacc);
+  ! sign tables of the reconstruction steps (ob_tx, static), weights of the bosonic fields of a measurement (ob_w, per call)
   Integer, Allocatable :: o_jc(:,:), ob_ti(:), ob_te(:,:), ob_tg(:,:)
-  Complex (Kind=Kind(0.d0)), Allocatable :: ob_tc(:), ob_vacc(:)
+  Complex (Kind=Kind(0.d0)), Allocatable :: ob_tc(:), ob_vacc(:), ob_tx(:), ob_w(:)
   Complex (Kind=Kind(0.d0)), Allocatable :: acc(:,:,:,:,:), acc0(:,:), tacc(:,:,:,:,:), tacc0(:,:)
   Complex (Kind=Kind(0.d0)), Allocatable :: Asy(:,:,:), Bsy(:,:,:), Tmp(:,:), Gw(:,:,:), Ts(:,:,:,:)
   Complex (Kind=Kind(0.d0)), Allocatable :: ft_P(:,:), ft_X(:,:), ft_Y(:,:)
@@ -609,7 +610,8 @@ contains
   !> @brief Plan tables and zeroed accumulators of gpu_measure_mod, copied once.
   Subroutine Dev_map_obs()
     Character (len=*), parameter :: P = 'observable tables'
-    !$omp target enter data map(alloc: o_jc, ob_ti, ob_te, ob_tc, ob_tg, ob_vacc, acc, acc0)
+    !$omp target enter data map(alloc: o_jc, ob_ti, ob_te, ob_tc, ob_tg, ob_vacc, ob_tx, ob_w, acc, acc0)
+    call Sync_to_device(P, size(ob_tx), ob_tx)
     call Sync_to_device_i(P, size(o_jc), o_jc)
     call Sync_to_device_i(P, size(ob_ti), ob_ti)
     call Sync_to_device_i(P, size(ob_te), ob_te)
@@ -622,7 +624,7 @@ contains
 
   !> @brief Releases the plan tables and accumulators.
   Subroutine Dev_unmap_obs()
-    !$omp target exit data map(delete: o_jc, ob_ti, ob_te, ob_tc, ob_tg, ob_vacc, acc, acc0)
+    !$omp target exit data map(delete: o_jc, ob_ti, ob_te, ob_tc, ob_tg, ob_vacc, ob_tx, ob_w, acc, acc0)
   end Subroutine Dev_unmap_obs
 
   !> @brief Zeroed tau accumulators of gpu_measure_mod, copied once.

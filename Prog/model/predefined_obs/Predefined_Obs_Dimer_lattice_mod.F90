@@ -44,7 +44,7 @@
       Use Lattices_v3, only: Lattice
       Use Predefined_Obs_Dimer, only: Predefined_Obs_dimer0_eq, Predefined_Obs_dimer_eq, Predefined_Obs_dimer_tau, &
            &                          Predefined_Obs_Cotunneling
-      Use Predefined_Obs_device, only: obs_mode, OBS_HOST, OBS_RECORD, Obs_dev_dimer, Obs_dev_host_only
+      Use Predefined_Obs_device, only: obs_mode, OBS_HOST, Obs_dev_dimer, Obs_dev_tbond, OBS_TDIMER, OBS_COTUN
 
       Implicit none
 
@@ -104,8 +104,8 @@
         Integer :: I, J, nb_I, nb_J, imj, N_FL
         Complex (Kind=Kind(0.d0)) :: Z
 
-        If (obs_mode == OBS_RECORD) Then
-           Call Obs_dev_host_only('dimer tau')
+        If (obs_mode /= OBS_HOST) Then
+           Call Obs_dev_tbond(OBS_TDIMER, Latt, bonds, N_SUN, NT, ZS, ZP, GT0, G0T, G00, GTT, Obs, .true.)
            Return
         endif
         N_FL = Size(GT0,3)
@@ -141,8 +141,8 @@
         Integer :: I, J, nb_I, nb_J, imj, N_FL
         Complex (Kind=Kind(0.d0)) :: Z
 
-        If (obs_mode == OBS_RECORD) Then
-           Call Obs_dev_host_only('cotunneling tau')
+        If (obs_mode /= OBS_HOST) Then
+           Call Obs_dev_tbond(OBS_COTUN, Latt, bonds, N_SUN, NT, ZS, ZP, GT0, G0T, G00, GTT, Obs, .false.)
            Return
         endif
         N_FL = Size(GT0,3)

@@ -1,6 +1,7 @@
 ! Test of the slot measure, device variant 'openmp_offload' (gpu_measure_mod) against the host variant 'host' (measure_mod),
 ! seam S3 (ticket luisthremer/ALF#28); registered only when the build has -DALF_GPU.
-! Usage: 53-gpu-obs eq <case> | control 1; one ctest per case (see CMakeLists.txt), every run in its own directory.
+! Usage: 53-gpu-obs eq <case> | control 1 | cover <model>; one ctest per case (see CMakeLists.txt), every run in its own
+! directory.
 !
 ! Random G (and random GT0, G0T, G00, GTT, which are not Green functions: the observables are algebraic in them) go through
 ! Measure_eq / Measure_tau of the slot, once with the host variant (the model's ham%Obser / ham%ObserT on Symm(G), as the
@@ -17,10 +18,18 @@
 !   sq2h   Hubbard       Square 4x4          2    T     0.5     yes (local observable)
 !   bil1   Hubbard       Bilayer_honeycomb   1    F     0       yes (U = 4, U2 = 2)
 !   bil2   Hubbard       Bilayer_honeycomb   2    T     0       yes
-!   kondo  Kondo         Bilayer_square 4x4  1    T     -       no (dimer tau and cotunneling: host helpers)
+!   kondo  Kondo         Bilayer_square 4x4  1    T     -       yes (dimer and cotunneling, equal time and tau)
 !   tv     tV            Square 4x4          1    T     -       yes (N_SUN = 1)
 !   lrc    LRC           Square 4x4          1    T     -       yes
-!   sp     Spin_Peierls  Square 4x4          1    T     -       no (dimer tau: host helper)
+!   sp     Spin_Peierls  Square 4x4          1    T     -       yes (dimer, equal time and tau)
+!   pv     Plain_Vanilla Square 4x4          2    T     -       yes (U > 0 at half filling: particle-hole reconstruction)
+!   pvneg  Plain_Vanilla Square 4x4          2    T     -       yes (U < 0: reconstruction by complex conjugation)
+!   pvnr   Plain_Vanilla Square 4x4          2    F     -       yes (chem /= 0, U > 0: no reconstruction, one-pass SpinDen)
+!   z2     Z2_Matter     Square 4x4          1    T     -       yes (parity sum and correlation, Green with site signs)
+!
+!   cover <model>  coverage check: the model with its built-in defaults (empty namelists, as 36-Ham-smoke), Ltau = 1,
+!               sequential updates; the equal-time and the time-displaced plan must both run on the device. One ctest per
+!               model of Prog/Hamiltonians.list, so a model that still measures a formula on the host fails here.
 !
 !   control 1   negative control on bil2: the device G + 1e-6; the disagreement must exceed the tolerance by at least 1e3
 !               (ALF_GPU_FAULT=obs is run as an eq case that must fail).
@@ -72,8 +81,10 @@ Program Test_gpu_obs
   Case ('control')
      Read(cname,*) ncontrol
      Call run_case('bil2', ncontrol)
+  Case ('cover')
+     Call cover_model(trim(cname))
   Case default
-     Write(error_unit,*) 'usage: 53-gpu-obs eq <case> | control 1'
+     Write(error_unit,*) 'usage: 53-gpu-obs eq <case> | control 1 | cover <model>'
      Call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
   End Select
   If (n_fail > 0) then
@@ -115,10 +126,14 @@ contains
     Case ('sq2h'); nfl_req = 2; symm_c = .true.;  h0 = 0.5d0
     Case ('bil1'); lat = 'Bilayer_honeycomb'; L1 = 2; L2 = 2; nfl_req = 1; symm_c = .false.
     Case ('bil2'); lat = 'Bilayer_honeycomb'; L1 = 2; L2 = 2; nfl_req = 2; symm_c = .true.
-    Case ('kondo'); model = 'Kondo'; lat = 'Bilayer_square'; nfl_req = 1; symm_c = .true.; tau_dev = .false.; dimer = .true.
+    Case ('kondo'); model = 'Kondo'; lat = 'Bilayer_square'; nfl_req = 1; symm_c = .true.; dimer = .true.
     Case ('tv');   model = 'tV'; nfl_req = 1; nsun = 1; symm_c = .true.
     Case ('lrc');  model = 'LRC'; nfl_req = 1; symm_c = .true.
-    Case ('sp');   model = 'Spin_Peierls'; nfl_req = 1; symm_c = .true.; tau_dev = .false.; dimer = .true.
+    Case ('sp');   model = 'Spin_Peierls'; nfl_req = 1; symm_c = .true.; dimer = .true.
+    Case ('pv');   model = 'Hubbard_Plain_Vanilla'; nfl_req = 2; nsun = 1; symm_c = .true.
+    Case ('pvneg'); model = 'Hubbard_Plain_Vanilla'; nfl_req = 2; nsun = 1; symm_c = .true.; h0 = -1.d0
+    Case ('pvnr'); model = 'Hubbard_Plain_Vanilla'; nfl_req = 2; nsun = 1; symm_c = .false.; h0 = 1.d0
+    Case ('z2');   model = 'Z2_Matter'; nfl_req = 1; symm_c = .true.
     Case default
        Write(error_unit,*) 'unknown case ', cs
        Call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
@@ -255,6 +270,59 @@ contains
     Call Walker_dealloc(walker)
     Call Clear_Ham_state()
   end Subroutine run_case
+
+  !> Coverage check of one model (see the header): built-in defaults, Ltau = 1; both plans must run on the device.
+  Subroutine cover_model(model)
+    Character (len=*), intent(in) :: model
+    Integer :: u, i, N_op
+    Open(newunit=u, file='parameters', status='replace', action='write')
+    Write(u,'(A)') '&VAR_lattice /'
+    Write(u,'(A)') '&VAR_Model_Generic /'
+    If (model == 'Spin_Peierls') then            ! the phonon parameters have no usable default (as 36-Ham-smoke)
+       Write(u,'(A)') '&VAR_Spin_Peierls'
+       Write(u,'(A)') ' Ham_Lambda=1.0, Ham_Omega0=1.0'
+       Write(u,'(A)') '/'
+    else
+       Write(u,'(A)') '&VAR_'//model//' /'
+    endif
+    Close(u)
+    Open(newunit=u, file='seeds', status='replace', action='write')
+    Do i = 1, 12
+       Write(u,'(I10)') 1000003 * i + 17
+    Enddo
+    Close(u)
+    Call set_QMC_runtime_default_var()
+    Call Test_debug_from_env()
+    Call Test_accel_from_env()
+    Call Setup_accel()
+    Call set_ham_name(model)
+    Call set_Nwrap(5)
+    Call set_NSweep(1)
+    Call set_NBin(1)
+    Call set_Ltau(1)
+    Call Setup_model(N_op)
+    Call Setup_fields(N_op)
+    Call ham%Alloc_obs(1)
+    Call Setup_update_schemes(N_op, 'info')
+    Call Walker_layout(walker, Ltrot, 5)
+    Call Walker_alloc(walker)
+    Call Setup_gpu(walker, 'info')
+    If (.not. gpu_active .or. .not. gpu_stab_on) then
+       Write(error_unit,*) 'cover ', model, ': GPU path or device stabilisation inactive'
+       n_fail = n_fail + 1
+    elseif (.not. gpu_measure_eq_dev()) then
+       Write(error_unit,*) 'cover ', model, ': equal-time observables measured on the host (reason: info file, step 1e)'
+       n_fail = n_fail + 1
+    elseif (.not. gpu_measure_tau_dev()) then
+       Write(error_unit,*) 'cover ', model, ': time-displaced observables measured on the host (reason: info file, step 1e)'
+       n_fail = n_fail + 1
+    else
+       Write(*,*) 'gpu-obs cover ', model, ': equal time and time displaced on the device'
+    endif
+    Call Finalize_gpu()
+    Call Walker_dealloc(walker)
+    Call Clear_Ham_state()
+  end Subroutine cover_model
 
   !> random complex entries in (-0.5, 0.5)
   Subroutine fill_random(A)
@@ -435,6 +503,29 @@ contains
        Write(u,'(A)') 'ham_U = 4.d0'
        Write(u,'(A)') 'ham_alpha = 0.1d0'
        Write(u,'(A)') 'Percent_change = 0.1d0'
+    Case ('Hubbard_Plain_Vanilla')            ! h0 selects the Calc_Fl case: 0 half filling, U > 0; -1 U < 0; 1 chem /= 0
+       Write(u,'(A)') '&VAR_Hubbard_Plain_Vanilla'
+       Write(u,'(A)') 'ham_T = 1.d0'
+       If (h0 < 0.d0) then
+          Write(u,'(A)') 'ham_U = -4.d0'
+          Write(u,'(A)') 'ham_chem = 0.5d0'
+       elseif (h0 > 0.d0) then
+          Write(u,'(A)') 'ham_U = 4.d0'
+          Write(u,'(A)') 'ham_chem = 0.3d0'
+       else
+          Write(u,'(A)') 'ham_U = 4.d0'
+          Write(u,'(A)') 'ham_chem = 0.d0'
+       endif
+       Write(u,'(A)') 'Dtau = 0.1d0'
+       Write(u,'(A)') 'Beta = 2.d0'
+    Case ('Z2_Matter')
+       Write(u,'(A)') '&VAR_Z2_Matter'
+       Write(u,'(A)') 'ham_T = 1.d0'
+       Write(u,'(A)') 'ham_TZ2 = 1.d0'
+       Write(u,'(A)') 'Ham_chem = 0.2d0'
+       Write(u,'(A)') 'Ham_U = 0.5d0'
+       Write(u,'(A)') 'Dtau = 0.1d0'
+       Write(u,'(A)') 'Beta = 2.d0'
     Case ('Spin_Peierls')
        Write(u,'(A)') '&VAR_Spin_Peierls'
        Write(u,'(A)') 'ham_Jx = 1.d0'

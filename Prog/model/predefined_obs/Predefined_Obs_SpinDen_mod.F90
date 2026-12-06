@@ -42,7 +42,7 @@
 module Predefined_Obs_SpinDen
   use Observables, only: Obser_Latt
   use Lattices_v3, only: Lattice
-  use Predefined_Obs_device, only: obs_mode, OBS_RECORD, Obs_dev_host_only
+  use Predefined_Obs_device, only: obs_mode, OBS_HOST, Obs_dev_corr, Obs_dev_tcorr, OBS_GREEN, OBS_SPINMZ, OBS_DEN
   implicit none
   private
   public :: Predefined_Obs_eq_SpinDen_measure, Predefined_Obs_tau_SpinDen_measure
@@ -58,8 +58,11 @@ contains
     complex(kind=kind(0.d0)) :: ZZ, ZXY, ZDen
     integer :: I, J, imj
 
-    if (obs_mode == OBS_RECORD) then
-       call Obs_dev_host_only('spin and density correlations (two flavours)')
+    if (obs_mode /= OBS_HOST) then
+       ! device form: the predefined Green, SpinMz (without its background term) and Den correlations, one row per site
+       call Obs_dev_corr(OBS_GREEN, Latt, site_list(Latt), 1, ZS, ZP, GR, Obs(1))
+       call Obs_dev_corr(OBS_SPINMZ, Latt, site_list(Latt), 1, ZS, ZP, GR, Obs(2), Obs(3), Obs(4), latt0=.false.)
+       call Obs_dev_corr(OBS_DEN, Latt, site_list(Latt), 1, ZS, ZP, GR, Obs(5))
        return
     endif
           Do I = 1,Latt%N
@@ -94,8 +97,13 @@ contains
     complex(kind=kind(0.d0)) :: ZZ, ZXY, ZDen
     integer :: I, J, imj
 
-    if (obs_mode == OBS_RECORD) then
-       call Obs_dev_host_only('spin and density correlations (two flavours)')
+    if (obs_mode /= OBS_HOST) then
+       ! device form: the predefined tau correlations (Green without its 1/N_FL, SpinMz without background, Den)
+       call Obs_dev_tcorr(OBS_GREEN, Latt, site_list(Latt), 1, NT, ZS, ZP, GT0, G0T, G00, GTT, Obs(1), &
+            &             scale=dble(size(GT0, 3)))
+       call Obs_dev_tcorr(OBS_SPINMZ, Latt, site_list(Latt), 1, NT, ZS, ZP, GT0, G0T, G00, GTT, Obs(2), Obs(3), Obs(4), &
+            &             latt0=.false.)
+       call Obs_dev_tcorr(OBS_DEN, Latt, site_list(Latt), 1, NT, ZS, ZP, GT0, G0T, G00, GTT, Obs(5))
        return
     endif
           Do I = 1,Latt%N
@@ -123,5 +131,15 @@ contains
                   &                   (cmplx(2.d0,0.d0,kind(0.d0)) -  GTT(I,I,1) - GTT(I,I,2))  *  ZP*ZS
           enddo
   end subroutine Predefined_Obs_tau_SpinDen_measure
+
+  !> List of the predefined correlations for one orbital per unit cell: row I = (unit cell I, orbital 1)
+  function site_list(Latt) result(List)
+    type(Lattice), intent(in) :: Latt
+    integer :: List(Latt%N, 2), I
+    do I = 1, Latt%N
+       List(I, 1) = I
+       List(I, 2) = 1
+    enddo
+  end function site_list
 
 end module Predefined_Obs_SpinDen

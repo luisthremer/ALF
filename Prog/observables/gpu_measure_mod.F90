@@ -73,7 +73,8 @@ Use measure_mod, only: Measure_eq_host, Measure_tau_host
   Use device_memory_mod, only: Dev_map_ft_phase, Dev_map_ft_work, Dev_map_obs, Dev_map_obs_gw, Dev_map_obs_tau, &
        &                       Dev_map_obs_ts, Dev_map_symm, Dev_unmap_ft_phase, Dev_unmap_ft_work, Dev_unmap_obs, &
        &                       Dev_unmap_obs_gw, Dev_unmap_obs_tau, Dev_unmap_obs_ts, Dev_unmap_symm, G_d, GT0_d, &
-       &                       o_jc, ob_ti, ob_te, ob_tc, ob_tg, ob_vacc, acc, acc0, tacc, tacc0, Asy, Bsy, Tmp, Gw, Ts, &
+       &                       o_jc, ob_ti, ob_te, ob_tc, ob_tg, ob_vacc, ob_tx, ob_w, acc, acc0, tacc, tacc0, Asy, Bsy, &
+       &                       Tmp, Gw, Ts, &
        &                       ft_P, ft_X, ft_Y, Sync_to_device, Sync_to_host
   Use gpu_state_mod, only: gpu_active, g_dev_ok, td_symm_active, info_line, gpu_env_is
   Use gpu_stab_mod, only: gpu_stab_on
@@ -83,7 +84,9 @@ Use measure_mod, only: Measure_eq_host, Measure_tau_host
        &                           OBS_PLAN_TAU, OBS_STEP_GRC, OBS_STEP_SCAL, OBS_STEP_VEC, OBS_STEP_CORR, OBS_STEP_TCORR, &
        &                           OBS_STEP_DIMER, OBS_STEP_HOST, OBS_GREEN, OBS_SPINSUN, OBS_DEN, OBS_SPINMZ, OBS_GRC, &
        &                           OBS_GR, Obs_dev_record_begin, Obs_dev_record_end, Obs_dev_run_begin, Obs_dev_run_end, &
-       &                           Obs_dev_install, Obs_dev_reset
+       &                           Obs_dev_install, Obs_dev_reset, OBS_STEP_TBOND, OBS_STEP_WSUM, OBS_STEP_WCORR, &
+       &                           OBS_STEP_RECON, OBS_STEP_TRECON, OBS_TDIMER, OBS_COTUN, OBS_PARITY, OBS_GSIGN, &
+       &                           OBS_RC_COPY, OBS_RC_PH, obs_tx, obs_ntx
   Use Observables, only: Obser_Vec, Obser_Latt, Obser_Latt_local
   Implicit none
   Private
@@ -183,8 +186,6 @@ Contains
        reason = 'measure = host (acceleration settings)'
     elseif (.not. obs_helpers_only) then
        reason = 'the model reads G outside the Predefined_Obs helpers (no Predefined_Obs_set_helpers_only)'
-    elseif (reconstruction_needed) then
-       reason = 'Calc_Fl (weight reconstruction)'
     elseif ((get_Langevin() .or. get_HMC() .or. get_Global_MALA_moves()) .and. get_Ltau() == 1) then
        ! the equal-time and time-displaced measurements are made by the host Tau_m on its own host copies
        reason = 'Langevin, HMC or global MALA with Ltau = 1 (measurements in the host Tau_m)'
@@ -201,7 +202,7 @@ Contains
        if (eq_ok) then
           m_eq = .true.
           m_tau = tau_ok
-          call Obs_dev_install(eng_scal, eng_vec, eng_corr, eng_tcorr)
+          call Obs_dev_install(eng_scal, eng_vec, eng_corr, eng_tcorr, eng_wsum, eng_wcorr, eng_recon, eng_trecon)
        endif
     endif
     if (m_eq) then
@@ -221,26 +222,39 @@ Contains
     Logical, intent(out) :: eq_ok, tau_ok
     Character (len=*), intent(inout) :: reason, treason
     Type (snap_t) :: sn
-    Complex (Kind=Kind(0.d0)), allocatable :: Gz(:,:,:)
+    Complex (Kind=Kind(0.d0)), allocatable :: Gz(:,:,:), Gy(:,:,:)
     Logical :: lk
     m_nd = size(G_d,1); m_nfl = size(G_d,3)
-    allocate(Gz(m_nd, m_nd, m_nfl))
-    Gz = (0.d0, 0.d0)
+    allocate(Gz(m_nd, m_nd, m_nfl), Gy(m_nd, m_nd, m_nfl))
+    Gz = (0.d0, 0.d0); Gy = (0.d0, 0.d0)
     call snap(sn, .true.)
     call Obs_dev_reset()
+    ! the sequence of the host variant (measure_mod): Calc_Fl reconstruction, then ham%Obser / ham%ObserT
     call Obs_dev_record_begin(OBS_PLAN_EQ)
+    if (reconstruction_needed) call ham%GR_reconstruction(Gz)
     call ham%Obser(Gz, (1.d0, 0.d0), 1, 1.d0)
     lk = Obs_dev_record_end()
     eq_ok = plan_ok(OBS_PLAN_EQ, lk, reason)
+    if (eq_ok .and. reconstruction_needed .and. .not. has_step(OBS_PLAN_EQ, OBS_STEP_RECON)) then
+       eq_ok = .false.; reason = 'Calc_Fl reconstruction outside the Predefined_Obs helpers'
+    endif
     tau_ok = .false.
     if (eq_ok .and. get_Ltau() == 1 .and. allocated(Obs_tau)) then
        call Obs_dev_record_begin(OBS_PLAN_TAU)
+       if (reconstruction_needed) then
+          call ham%GR_reconstruction(Gz)
+          call ham%GR_reconstruction(Gz)
+          call ham%GRT_reconstruction(Gz, Gy)
+       endif
        call ham%ObserT(0, Gz, Gz, Gz, Gz, (1.d0, 0.d0), 1.d0)
        lk = Obs_dev_record_end()
        tau_ok = plan_ok(OBS_PLAN_TAU, lk, treason)
+       if (tau_ok .and. reconstruction_needed .and. .not. has_step(OBS_PLAN_TAU, OBS_STEP_TRECON)) then
+          tau_ok = .false.; treason = 'Calc_Fl reconstruction outside the Predefined_Obs helpers'
+       endif
     endif
     call snap(sn, .false.)
-    deallocate(Gz)
+    deallocate(Gz, Gy)
     if (eq_ok) then
        m_eq = .true.
        call build_tables(tau_ok)
@@ -249,6 +263,16 @@ Contains
     endif
     if (.not. eq_ok) call Obs_dev_reset()
   End Subroutine record_plans
+
+  !> .true. if plan p has a step of kind knd
+  Logical Function has_step(p, knd)
+    Integer, intent(in) :: p, knd
+    Integer :: k
+    has_step = .false.
+    do k = obs_plan_lo(p), obs_plan_hi(p)
+       if (obs_steps(k)%knd == knd) has_step = .true.
+    enddo
+  End Function has_step
 
   !> .true. if every step of plan p has a kernel here; else reason
   Logical Function plan_ok(p, no_host, reason)
@@ -273,10 +297,28 @@ Contains
             if (s%sub == OBS_SPINMZ .and. s%nref /= 3) then
                reason = 'SpinMz without its three observables'; return
             endif
-         case (OBS_STEP_DIMER)
+         case (OBS_STEP_DIMER, OBS_STEP_TBOND)
             if (Accel_limit('dimer_corr', reason)) return     ! a backend that cannot run the device dimer step: host variant
             if (s%nfl /= 1 .or. s%nsun /= 2 .or. .not. s%same_latt .or. s%n /= size(obs_imj,1)) then
-               reason = 'dimer correlation needs N_FL = 1, N_SUN = 2 and the lattice of the other correlations'; return
+               reason = trim(s%what)//' correlation needs N_FL = 1, N_SUN = 2 and the lattice of the other correlations'; return
+            endif
+         case (OBS_STEP_WSUM)
+            if (p /= OBS_PLAN_EQ) then
+               reason = 'scalar helper in ObserT: '//trim(s%what); return
+            endif
+            if (s%nw < s%n .or. s%n > s%ndim) then
+               reason = trim(s%what)//': fewer weights than sites'; return
+            endif
+         case (OBS_STEP_WCORR)
+            if (.not. s%same_latt .or. s%n /= size(obs_imj,1) .or. s%n > s%ndim) then
+               reason = trim(s%what)//': sites are not the unit cells of the other correlations'; return
+            endif
+         case (OBS_STEP_RECON, OBS_STEP_TRECON)
+            if (s%sub == OBS_RC_PH .and. (s%n < 1 .or. s%n > s%ndim)) then
+               reason = 'reconstruction: sign table larger than the Green function'; return
+            endif
+            if (s%knd == OBS_STEP_RECON .and. s%sub == OBS_RC_PH .and. s%n /= s%ndim) then
+               reason = 'reconstruction: sign table not of the size of the Green function'; return
             endif
          end select
        end associate
@@ -323,7 +365,7 @@ Contains
     m_eslot = 0; m_tslot = 0; m_neslot = 0; m_ntslot = 0; m_nb = 1; m_Nt = 1
     do k = obs_plan_lo(OBS_PLAN_EQ), obs_plan_hi(OBS_PLAN_EQ)
        associate (s => obs_steps(k))
-         if (s%knd == OBS_STEP_CORR .or. s%knd == OBS_STEP_DIMER) then
+         if (s%knd == OBS_STEP_CORR .or. s%knd == OBS_STEP_DIMER .or. s%knd == OBS_STEP_WCORR) then
             m_nb = max(m_nb, s%norb)
             do j = 1, s%nref
                r = s%ref(j)
@@ -337,7 +379,7 @@ Contains
     if (tau_ok) then
        do k = obs_plan_lo(OBS_PLAN_TAU), obs_plan_hi(OBS_PLAN_TAU)
           associate (s => obs_steps(k))
-            if (s%knd == OBS_STEP_TCORR) then
+            if (s%knd == OBS_STEP_TCORR .or. s%knd == OBS_STEP_TBOND) then
                m_nb = max(m_nb, s%norb); m_Nt = max(m_Nt, s%nt)
                do j = 1, s%nref
                   r = s%ref(j)
@@ -362,6 +404,9 @@ Contains
        end associate
     enddo
     allocate(ob_ti(max(obs_nti,1)), ob_te(8,max(obs_nterm,1)), ob_tc(max(obs_nterm,1)), ob_tg(3,max(obs_ntarget,1)))
+    allocate(ob_tx(max(obs_ntx,1)), ob_w(max(maxval(obs_steps(1:max(obs_plan_hi(OBS_PLAN_EQ),1))%nw),1)))
+    ob_tx = (0.d0, 0.d0); ob_w = (0.d0, 0.d0)
+    if (obs_ntx > 0) ob_tx(1:obs_ntx) = cmplx(obs_tx(1:obs_ntx), 0.d0, kind(0.d0))
     ob_ti = 1; ob_te = 1; ob_tc = (0.d0, 0.d0); ob_tg = 1
     if (obs_nti > 0) ob_ti(1:obs_nti) = obs_ti(1:obs_nti)
     if (obs_nterm > 0) then
@@ -480,10 +525,12 @@ Contains
        enddo
        m_gw = .true.
        call Obs_dev_run_begin(OBS_PLAN_EQ)
+       if (reconstruction_needed) call ham%GR_reconstruction(Gw)
        call ham%Obser(Gw, phase(1), ntau, weight)
     else
        m_gw = .false.
        call Obs_dev_run_begin(OBS_PLAN_EQ)
+       if (reconstruction_needed) call ham%GR_reconstruction(G_d)     ! flavours not computed, as the host variant does in G
        call ham%Obser(G_d, phase(1), ntau, weight)
     endif
     call Obs_dev_run_end()
@@ -523,9 +570,19 @@ Contains
           call symm_apply(n, GTT(1,1,nf,1), Ts(1,1,nf,4), nf)
        enddo
        call Obs_dev_run_begin(OBS_PLAN_TAU)
+       if (reconstruction_needed) then         ! idempotent: a reused symmetrised G00 may be reconstructed again
+          call ham%GR_reconstruction(Ts(:,:,:,3))
+          call ham%GR_reconstruction(Ts(:,:,:,4))
+          call ham%GRT_reconstruction(Ts(:,:,:,1), Ts(:,:,:,2))
+       endif
        call ham%ObserT(nt, Ts(:,:,:,1), Ts(:,:,:,2), Ts(:,:,:,3), Ts(:,:,:,4), phase(1), weight)
     else
        call Obs_dev_run_begin(OBS_PLAN_TAU)
+       if (reconstruction_needed) then
+          call ham%GR_reconstruction(G00(:,:,:,1))
+          call ham%GR_reconstruction(GTT(:,:,:,1))
+          call ham%GRT_reconstruction(GT0(:,:,:,1), G0T(:,:,:,1))
+       endif
        call ham%ObserT(nt, GT0(:,:,:,1), G0T(:,:,:,1), G00(:,:,:,1), GTT(:,:,:,1), phase(1), weight)
     endif
     call Obs_dev_run_end()
@@ -653,7 +710,7 @@ Contains
     Integer, intent(in) :: k, nd, nfl
     Complex (Kind=Kind(0.d0)), intent(in) :: G(nd, nd, nfl), ZW
     Real (Kind=Kind(0.d0)) :: wr, wi
-    wr = real(ZW)*m_ff; wi = aimag(ZW)*m_ff
+    wr = real(ZW)*m_ff*obs_steps(k)%scale; wi = aimag(ZW)*m_ff*obs_steps(k)%scale
     associate (s => obs_steps(k))
       if (s%knd == OBS_STEP_DIMER) then
          call k_dimer(m_eslot(s%ref(1)), s%n, s%norb, dble(s%nsun), wr, wi, nd, G, ob_ti(s%i0+1))
@@ -670,8 +727,12 @@ Contains
     Integer, intent(in) :: k, nt, nd, nfl
     Complex (Kind=Kind(0.d0)), intent(in) :: GT0(nd, nd, nfl), G0T(nd, nd, nfl), G00(nd, nd, nfl), GTT(nd, nd, nfl), ZW
     Real (Kind=Kind(0.d0)) :: wr, wi
-    wr = real(ZW)*m_ff; wi = aimag(ZW)*m_ff
+    wr = real(ZW)*m_ff*obs_steps(k)%scale; wi = aimag(ZW)*m_ff*obs_steps(k)%scale
     associate (s => obs_steps(k))
+      if (s%knd == OBS_STEP_TBOND) then
+         call k_tbond(m_tslot(s%ref(1)), s%sub, nt, wr, wi, s%n, s%norb, nd, GT0, G0T, G00, GTT, ob_ti(s%i0+1))
+         return
+      endif
       call k_tcorr(m_tslot(s%ref(1)), s%sub, nt, wr, wi, s%n, s%norb, nfl, s%nsun, nd, GT0, G0T, G00, GTT, ob_ti(s%i0+1))
     end associate
   End Subroutine eng_tcorr
@@ -930,7 +991,15 @@ Contains
           endif
        enddo
     enddo
-    dimer_n2 = (1.0 - 2.0*G(1,3)*G(3,1) + G(2,2)*(-2.0 + 4.0*G(1,3)*G(3,1)) - 2.0*G(3,3) -  &
+    dimer_n2 = dimer_poly(G)
+  end function dimer_n2
+
+!> The N_FL = 1, N_SUN = 2 polynomial of Predefined_Obs_dimer_eq and Predefined_Obs_dimer_tau in their 4 x 4 matrix G
+  Complex (Kind=Kind(0.d0)) function dimer_poly(G)
+    Implicit none
+    !$omp declare target
+    Complex (Kind=Kind(0.d0)), intent(in) :: G(4,4)
+    dimer_poly = (1.0 - 2.0*G(1,3)*G(3,1) + G(2,2)*(-2.0 + 4.0*G(1,3)*G(3,1)) - 2.0*G(3,3) -  &
          &  2.0*G(1,4)*G(4,1) + 4.0*G(2,2)*(G(3,3) + G(1,4)*G(4,1)) +                   &
          &  2.0*(2.0*G(1,4)*G(3,3)*G(4,1) - 4.0*G(1,4)*G(2,2)*G(3,3)*G(4,1) -           &
          &  4.0*G(1,4)*G(2,1)*G(4,2) - G(2,4)*G(4,2) +                                  &
@@ -951,7 +1020,47 @@ Contains
          &  2.0*G(2,2)*(1.0 - 8.0*G(3,4)*G(4,3) - 2.0*G(4,4) + G(3,3)*(-2.0+4.0*G(4,4)))+ &
          &  2.0*(4.0*(G(2,4)*G(3,2) + G(3,4))*G(4,3) - 2.0*G(3,3)*G(4,4) +                &
          &  G(2,3)*(G(3,2) + 4.0*G(3,4)*G(4,2) - 2.0*G(3,2)*G(4,4)))))/4.0
-  end function dimer_n2
+  end function dimer_poly
+
+!> Predefined_Obs_dimer_tau(i,m,j,n) for N_FL = 1, N_SUN = 2 on the device (the G of that routine, then dimer_poly)
+  Complex (Kind=Kind(0.d0)) function dimer_tau_n2(i, m, j, n, nd, GT0, G0T, G00, GTT)
+    Implicit none
+    !$omp declare target
+    Integer, intent(in) :: i, m, j, n, nd
+    Complex (Kind=Kind(0.d0)), intent(in) :: GT0(nd,nd,1), G0T(nd,nd,1), G00(nd,nd,1), GTT(nd,nd,1)
+    Complex (Kind=Kind(0.d0)) :: G(4,4), zmi, zjn
+    zmi = (0.d0, 0.d0); if (m == i) zmi = (1.d0, 0.d0)
+    zjn = (0.d0, 0.d0); if (j == n) zjn = (1.d0, 0.d0)
+    G(1,1) = 1.d0 - GTT(i,i,1); G(1,2) = zmi - GTT(m,i,1);  G(1,3) = - G0T(j,i,1);       G(1,4) = - G0T(n,i,1)
+    G(2,1) = - GTT(i,m,1);      G(2,2) = 1.d0 - GTT(m,m,1); G(2,3) = - G0T(j,m,1);       G(2,4) = - G0T(n,m,1)
+    G(3,1) = - GT0(i,j,1);      G(3,2) = - GT0(m,j,1);      G(3,3) = 1.d0 - G00(j,j,1); G(3,4) = zjn - G00(n,j,1)
+    G(4,1) = - GT0(i,n,1);      G(4,2) = - GT0(m,n,1);      G(4,3) = - G00(j,n,1);      G(4,4) = 1.d0 - G00(n,n,1)
+    dimer_tau_n2 = dimer_poly(G)
+  end function dimer_tau_n2
+
+!> Predefined_Obs_Cotunneling(i_c, i_f, j_c, j_f) for N_FL = 1, N_SUN = 2 on the device (the same expression)
+  Complex (Kind=Kind(0.d0)) function cotun_n2(i_c, i_f, j_c, j_f, nd, GT0, G0T, G00, GTT)
+    Implicit none
+    !$omp declare target
+    Integer, intent(in) :: i_c, i_f, j_c, j_f, nd
+    Complex (Kind=Kind(0.d0)), intent(in) :: GT0(nd,nd,1), G0T(nd,nd,1), G00(nd,nd,1), GTT(nd,nd,1)
+    Complex (Kind=Kind(0.d0)) :: G(3,3)
+    G(1,1) = 1.d0 - GTT(i_f,i_f,1); G(1,2) = - G0T(j_c,i_f,1); G(1,3) = - G0T(j_f,i_f,1)
+    G(2,1) = - GTT(i_f,i_c,1);      G(2,2) = - G0T(j_c,i_c,1); G(2,3) = - G0T(j_f,i_c,1)
+    G(3,1) = - GT0(i_f,j_f,1);      G(3,2) = - G00(j_c,j_f,1); G(3,3) = 1.d0 - G00(j_f,j_f,1)
+    cotun_n2 = (32.0*(1.*G(1,1)*G(2,3)*G(3,2) + 1.*G(1,2)*G(2,1)*G(3,3))  + &
+         &    2.0*((-25.*G(1,3)*G(2,2) - 20.*G(1,2)*G(2,3))*G(3,1)  + &
+         &       (-48.*G(1,3)*G(2,1) - 95.*G(1,1)*G(2,3))*G(3,2)    + &
+         &       (-84.*G(1,2)*G(2,1) - 21.5*G(1,1)*G(2,2))*G(3,3))  + &
+         &    8.0*(2*(-4.*G(1,3)*G(2,1) - 10.*G(1,1)*G(2,3))*G(3,2) + &
+         &       (-19.*G(1,2)*G(2,1) - 1.5*G(1,1)*G(2,2))*G(3,3))   + &
+         &    2.0*(9.*(1.*G(1,3)*G(2,2) + 1.*G(1,2)*G(2,3))*G(3,1)  + &
+         &       (9.*G(1,3)*G(2,1) + 21.*G(1,1)*G(2,3))*G(3,2)      + &
+         &       (18.*G(1,2)*G(2,1) + 7.5*G(1,1)*G(2,2))*G(3,3))    + &
+         &    4.0*((5.*G(1,3)*G(2,2) + 4.*G(1,2)*G(2,3))*G(3,1)     + &
+         &       (40.*G(1,3)*G(2,1) + 69.*G(1,1)*G(2,3))*G(3,2)     + &
+         &       (63.*G(1,2)*G(2,1) + 10.*G(1,1)*G(2,2))*G(3,3)))/4.
+  end function cotun_n2
 
   !> dimer correlation of the bonds bd(I,nb,1:2) (N_FL = 1, N_SUN = 2) into acc(:,1,:,:,k), acc0(:,k)
   Subroutine k_dimer(k, N, Nb, ns, wr, wi, nd, Gm, bd)
@@ -988,6 +1097,237 @@ Contains
     enddo
   End Subroutine k_dimer
 
+  !> time-displaced bond correlation (dimer or cotunneling, N_FL = 1, N_SUN = 2) of the bonds bd(I,nb,1:2) at slice nt into
+  !> tacc(:,nt+1,:,:,k); the dimer also its background (Predefined_Obs_dimer0_eq of GTT) into tacc0(:,k)
+  Subroutine k_tbond(k, sub, nt, wr, wi, N, Nb, nd, GT0, G0T, G00, GTT, bd)
+    Implicit none
+    Integer, intent(in) :: k, sub, nt, N, Nb, nd
+    Real (Kind=Kind(0.d0)), intent(in) :: wr, wi
+    Complex (Kind=Kind(0.d0)), intent(in) :: GT0(nd,nd,1), G0T(nd,nd,1), G00(nd,nd,1), GTT(nd,nd,1)
+    Integer, intent(in) :: bd(N,Nb,2)
+    Integer :: m, imj, no, no2, I, J, i1, j1, it
+    Complex (Kind=Kind(0.d0)) :: s1, zs0
+    Real (Kind=Kind(0.d0)) :: ns
+    it = nt + 1
+    ns = 2.d0
+    !$omp target teams distribute private(imj,no,no2,s1)
+    do m = 0, N*Nb*Nb - 1
+       imj = mod(m,N) + 1; no = mod(m/N,Nb) + 1; no2 = m/(N*Nb) + 1
+       s1 = (0.d0, 0.d0)
+       !$omp parallel do private(I,J) reduction(+:s1)
+       do I = 1, N
+          J = o_jc(I,imj)
+          if (sub == OBS_TDIMER) then
+             s1 = s1 + dimer_tau_n2(bd(I,no,1), bd(I,no,2), bd(J,no2,1), bd(J,no2,2), nd, GT0, G0T, G00, GTT)
+          else
+             s1 = s1 + cotun_n2(bd(I,no,1), bd(I,no,2), bd(J,no2,1), bd(J,no2,2), nd, GT0, G0T, G00, GTT)
+          endif
+       enddo
+       !$omp end parallel do
+       tacc(imj,it,no,no2,k) = tacc(imj,it,no,no2,k) + s1*cmplx(wr,wi,kind(0.d0))
+    enddo
+    if (sub /= OBS_TDIMER) return
+    !$omp target teams distribute private(I,i1,j1,zs0)
+    do no = 1, Nb
+       zs0 = (0.d0, 0.d0)
+       !$omp parallel do private(I,i1,j1) reduction(+:zs0)
+       do I = 1, N
+          i1 = bd(I,no,1); j1 = bd(I,no,2)
+          ! Predefined_Obs_dimer0_eq of GTT, N_FL = 1, I /= M
+          zs0 = zs0 + ns*((0.5d0 - GTT(i1,i1,1))*(0.5d0 - GTT(j1,j1,1))) + (ns*ns)*((0.d0,0.d0) - GTT(j1,i1,1))*GTT(i1,j1,1)
+       enddo
+       !$omp end parallel do
+       tacc0(no,k) = tacc0(no,k) + zs0*cmplx(wr,wi,kind(0.d0))
+    enddo
+  End Subroutine k_tbond
+
+  !> the run-time weights of a step to the device (ob_w(1:nw)), per measurement
+  Subroutine put_weights(w, nw)
+    Integer, intent(in) :: nw
+    Real (Kind=Kind(0.d0)), intent(in) :: w(nw)
+    ob_w(1:nw) = cmplx(w, 0.d0, kind(0.d0))
+    ! H->D: weights of the bosonic fields of this slice (N or N^2 + N reals)
+    call Sync_to_device('field weights of the measurement', nw, ob_w)
+  End Subroutine put_weights
+
+  Subroutine eng_wsum(k, w, nw, Z)
+    Integer, intent(in) :: k, nw
+    Real (Kind=Kind(0.d0)), intent(in) :: w(nw)
+    Complex (Kind=Kind(0.d0)), intent(out) :: Z
+    Complex (Kind=Kind(0.d0)) :: s
+    call put_weights(w, nw)
+    if (m_gw) then
+       call k_wsum(obs_steps(k)%n, obs_steps(k)%nsun, m_nd, m_nfl, Gw, s)
+    else
+       call k_wsum(obs_steps(k)%n, obs_steps(k)%nsun, m_nd, m_nfl, G_d, s)
+    endif
+    ! D->H: one complex number per helper call (the reduction)
+    Z = s*m_ff
+  End Subroutine eng_wsum
+
+  !> s = sum_i (1 - 2 GRC(i,i,1))^nsun w(i), i = 1..N (Predefined_Obs_parity_sum)
+  Subroutine k_wsum(N, nsun, nd, nfl, Gm, s)
+    Integer, intent(in) :: N, nsun, nd, nfl
+    Complex (Kind=Kind(0.d0)), intent(in) :: Gm(nd,nd,nfl)
+    Complex (Kind=Kind(0.d0)), intent(out) :: s
+    Integer :: I
+    Complex (Kind=Kind(0.d0)) :: z
+    s = (0.d0, 0.d0)
+    !$omp target teams distribute parallel do private(z) reduction(+:s)
+    do I = 1, N
+       z = (1.d0, 0.d0) - 2.d0*((1.d0, 0.d0) - Gm(I,I,1))
+       s = s + z**nsun*real(ob_w(I), kind(0.d0))
+    enddo
+  End Subroutine k_wsum
+
+  Subroutine eng_wcorr(k, ZW, w, nw)
+    Integer, intent(in) :: k, nw
+    Complex (Kind=Kind(0.d0)), intent(in) :: ZW
+    Real (Kind=Kind(0.d0)), intent(in) :: w(nw)
+    Real (Kind=Kind(0.d0)) :: wr, wi
+    wr = real(ZW)*m_ff; wi = aimag(ZW)*m_ff
+    call put_weights(w, nw)
+    associate (s => obs_steps(k))
+      if (m_gw) then
+         call k_wcorr(m_eslot(s%ref(1)), s%sub, s%n, s%nsun, wr, wi, m_nd, m_nfl, Gw)
+      else
+         call k_wcorr(m_eslot(s%ref(1)), s%sub, s%n, s%nsun, wr, wi, m_nd, m_nfl, G_d)
+      endif
+    end associate
+  End Subroutine eng_wcorr
+
+  !> correlations with field weights on the sites 1..N (= G indices): OBS_PARITY (ob_w = facc(N,N), fac(N);
+  !> Predefined_Obs_eq_parity_measure), OBS_GSIGN (ob_w = site signs; Predefined_Obs_eq_Green_sign_measure)
+  Subroutine k_wcorr(k, sub, N, nsun, wr, wi, nd, nfl, Gm)
+    Integer, intent(in) :: k, sub, N, nsun, nd, nfl
+    Real (Kind=Kind(0.d0)), intent(in) :: wr, wi
+    Complex (Kind=Kind(0.d0)), intent(in) :: Gm(nd,nd,nfl)
+    Integer :: imj, I, J
+    Complex (Kind=Kind(0.d0)) :: s1, z, a, b, zs0
+    Real (Kind=Kind(0.d0)) :: zr, zim
+    if (sub == OBS_GSIGN) then
+       !$omp target teams distribute private(s1)
+       do imj = 1, N
+          s1 = (0.d0, 0.d0)
+          !$omp parallel do private(I,J,a) reduction(+:s1)
+          do I = 1, N
+             J = o_jc(I,imj)
+             a = -Gm(J,I,1); if (I == J) a = a + (1.d0, 0.d0)            ! GRC(I,J,1)
+             s1 = s1 + dble(nsun)*(real(ob_w(I), kind(0.d0))*real(ob_w(J), kind(0.d0)))*a
+          enddo
+          !$omp end parallel do
+          acc(imj,1,1,1,k) = acc(imj,1,1,1,k) + s1*cmplx(wr,wi,kind(0.d0))
+       enddo
+       return
+    endif
+    !$omp target teams distribute private(s1)
+    do imj = 1, N
+       s1 = (0.d0, 0.d0)
+       !$omp parallel do private(I,J,a,b,z) reduction(+:s1)
+       do I = 1, N
+          J = o_jc(I,imj)
+          if (I == J) then
+             z = (1.d0, 0.d0)
+          else
+             a = (1.d0, 0.d0) - 2.d0*((1.d0, 0.d0) - Gm(I,I,1))
+             b = (1.d0, 0.d0) - 2.d0*((1.d0, 0.d0) - Gm(J,J,1))
+             z = a*b + 4.d0*((-Gm(J,I,1))*Gm(I,J,1))                    ! 4 GRC(I,J,1) GR(I,J,1), I /= J
+             z = z**nsun*real(ob_w(I + N*(J-1)), kind(0.d0))
+          endif
+          s1 = s1 + z
+       enddo
+       !$omp end parallel do
+       acc(imj,1,1,1,k) = acc(imj,1,1,1,k) + s1*cmplx(wr,wi,kind(0.d0))
+    enddo
+    zs0 = (0.d0, 0.d0)
+    !$omp target teams distribute parallel do private(a) reduction(+:zs0)
+    do I = 1, N
+       a = (1.d0, 0.d0) - 2.d0*((1.d0, 0.d0) - Gm(I,I,1))
+       zs0 = zs0 + a**nsun*real(ob_w(N*N + I), kind(0.d0))
+    enddo
+    ! the background term (real and imaginary part as reals: no complex scalar enters a target region)
+    zr = real(zs0, kind(0.d0)); zim = aimag(zs0)
+    !$omp target
+    acc0(1,k) = acc0(1,k) + cmplx(zr,zim,kind(0.d0))*cmplx(wr,wi,kind(0.d0))
+    !$omp end target
+  End Subroutine k_wcorr
+
+  Subroutine eng_recon(k, G, nd, nfl)
+    Integer, intent(in) :: k, nd, nfl
+    Complex (Kind=Kind(0.d0)), intent(inout) :: G(nd, nd, nfl)
+    associate (s => obs_steps(k))
+      if (s%sub == OBS_RC_PH) then
+         call k_recon(.true., s%conj, s%nfr, s%nfc, s%n, nd, nfl, G, s%n*s%n, ob_tx(s%x0+1))
+      else
+         call k_recon(.false., s%conj, s%nfr, s%nfc, nd, nd, nfl, G, 1, ob_tx(1))
+      endif
+    end associate
+  End Subroutine eng_recon
+
+  !> flavour nfr of G from nfc on i, j = 1..n: ph: delta_ij - X(i,j) op(G(j,i,nfc)), else op(G(i,j,nfc)); op = conjg if cj
+  Subroutine k_recon(ph, cj, nfr, nfc, n, nd, nfl, Gm, nx, X)
+    Logical, intent(in) :: ph, cj
+    Integer, intent(in) :: nfr, nfc, n, nd, nfl, nx
+    Complex (Kind=Kind(0.d0)), intent(inout) :: Gm(nd,nd,nfl)
+    Complex (Kind=Kind(0.d0)), intent(in) :: X(nx)          ! sign table X(n,n) (ph), else unused
+    Integer :: i, j
+    Complex (Kind=Kind(0.d0)) :: z
+    !$omp target teams distribute parallel do collapse(2) private(z)
+    do j = 1, n
+       do i = 1, n
+          if (ph) then
+             z = Gm(j,i,nfc)
+             if (cj) z = conjg(z)
+             z = -real(X(i + n*(j-1)), kind(0.d0))*z
+             if (i == j) z = z + (1.d0, 0.d0)
+          else
+             z = Gm(i,j,nfc)
+             if (cj) z = conjg(z)
+          endif
+          Gm(i,j,nfr) = z
+       enddo
+    enddo
+  End Subroutine k_recon
+
+  Subroutine eng_trecon(k, GT0, G0T, nd, nfl)
+    Integer, intent(in) :: k, nd, nfl
+    Complex (Kind=Kind(0.d0)), intent(inout) :: GT0(nd, nd, nfl), G0T(nd, nd, nfl)
+    associate (s => obs_steps(k))
+      if (s%sub == OBS_RC_PH) then
+         call k_trecon(.true., s%conj, s%nfr, s%nfc, s%n, nd, nfl, GT0, G0T, s%n*s%n, ob_tx(s%x0+1))
+      else
+         call k_trecon(.false., s%conj, s%nfr, s%nfc, nd, nd, nfl, GT0, G0T, 1, ob_tx(1))
+      endif
+    end associate
+  End Subroutine eng_trecon
+
+  !> GT0, G0T of flavour nfr from nfc on i, j = 1..n: ph: G0T_r(i,j) = -X(i,j) op(GT0_c(j,i)), GT0_r(i,j) = -X(i,j) op(G0T_c(j,i));
+  !> else GT0_r = op(GT0_c), G0T_r = op(G0T_c)
+  Subroutine k_trecon(ph, cj, nfr, nfc, n, nd, nfl, GT0, G0T, nx, X)
+    Logical, intent(in) :: ph, cj
+    Integer, intent(in) :: nfr, nfc, n, nd, nfl, nx
+    Complex (Kind=Kind(0.d0)), intent(inout) :: GT0(nd,nd,nfl), G0T(nd,nd,nfl)
+    Complex (Kind=Kind(0.d0)), intent(in) :: X(nx)          ! sign table X(n,n) (ph), else unused
+    Integer :: i, j
+    Complex (Kind=Kind(0.d0)) :: a, b
+    Real (Kind=Kind(0.d0)) :: x1
+    !$omp target teams distribute parallel do collapse(2) private(a, b, x1)
+    do j = 1, n
+       do i = 1, n
+          if (ph) then
+             a = GT0(j,i,nfc); b = G0T(j,i,nfc); x1 = -real(X(i + n*(j-1)), kind(0.d0))
+          else
+             a = G0T(i,j,nfc); b = GT0(i,j,nfc); x1 = 1.d0
+          endif
+          if (cj) then
+             a = conjg(a); b = conjg(b)
+          endif
+          G0T(i,j,nfr) = x1*a
+          GT0(i,j,nfr) = x1*b
+       enddo
+    enddo
+  End Subroutine k_trecon
+
 !--------------------------------------------------------------------
 !> @brief Named synchronisation point 'observables, end of bin' (hook Device_obs_flush, before Pr_obs): adds the device
 !> accumulators into the host observables of the plan and zeroes them.
@@ -1005,7 +1345,7 @@ Contains
           pl => obs_refs(r)%latt; pl0 => obs_refs(r)%latt0
           nt = size(pl,2); n3 = size(pl,3); n4 = size(pl,4)
           pl = pl + tacc(:,1:nt,1:n3,1:n4,m_tslot(r))
-          pl0 = pl0 + tacc0(1:size(pl0),m_tslot(r))
+          if (obs_refs(r)%with_latt0) pl0 = pl0 + tacc0(1:size(pl0),m_tslot(r))
        enddo
        tacc = (0.d0, 0.d0); tacc0 = (0.d0, 0.d0)
        ! H->D: zero the device accumulators again
@@ -1021,7 +1361,7 @@ Contains
        pl => obs_refs(r)%latt; pl0 => obs_refs(r)%latt0
        n3 = size(pl,3); n4 = size(pl,4)
        pl = pl + acc(:,:,1:n3,1:n4,m_eslot(r))
-       pl0 = pl0 + acc0(1:size(pl0),m_eslot(r))
+       if (obs_refs(r)%with_latt0) pl0 = pl0 + acc0(1:size(pl0),m_eslot(r))
     enddo
     do g = 1, obs_ntarget
        plc => obs_refs(obs_tg(1,g))%loc
@@ -1069,7 +1409,7 @@ Contains
        m_dev = .false.
     endif
     if (allocated(o_jc)) deallocate(o_jc)
-    if (allocated(ob_ti)) deallocate(ob_ti, ob_te, ob_tc, ob_tg)
+    if (allocated(ob_ti)) deallocate(ob_ti, ob_te, ob_tc, ob_tg, ob_tx, ob_w)
     if (allocated(m_eslot)) deallocate(m_eslot, m_tslot)
     m_eq = .false.; m_tau = .false.
     call Obs_dev_reset()
