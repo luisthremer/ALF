@@ -71,6 +71,9 @@ CASES = [
     ("sp-submatrix-N4", dict(SP, **SUB), {}, "ok"),
     ("sp-auto", dict(SP, Sequential_scheme='"auto"'), {}, "ok"),       # ADR 0010: device vertex blocks (slice-local bare action)
     ("fault-sp-auto", dict(SP, Sequential_scheme='"auto"'), dict(FAULT, ALF_GPU_VXB_M="8"), "fault"),
+    ("kondo-sun6", dict(KONDO, N_SUN="6"), {}, "ok"),             # #44: dimer and cotunneling, N_SUN 6, on the device
+    ("sp-sun4", dict(SP, N_SUN="4"), {}, "ok"),                   # #44: dimer N_SUN 4
+    ("sp-fl2", dict(SP, N_FL="2"), {}, "ok"),                     # #44: dimer N_FL 2
     ("z2-standard", Z2, {}, "ok"),
     # coverage ticket: Z2_Matter tau observables (parity, site signs, device tau pass) and Plain_Vanilla's second Calc_Fl form
     ("z2-ltau1", dict(Z2, Ltau="1"), {}, "ok"),
