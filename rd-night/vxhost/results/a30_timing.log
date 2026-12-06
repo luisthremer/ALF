@@ -1,0 +1,103 @@
+rep 1: n=5 T=25.8473029 s | lo=2 T=10.4180212 s | s/sweep=5.143093899999999 startup~0.13183340000000143 s | acc=0.3830817522321429 precG_max=1.2019362278533417e-09 precP_max=2.054321680433383e-11 rc=0 dir=/home/luis/rd-night-2026-12-06/vxhost/rel/runs/T1024_hi_n5_off_180102_1259025
+RESULT cell=T1024 build=/home/luis/rd-night-2026-12-06/vxhost/rel n=5 lo=2 reps=1 host=0 env='' s/sweep median,spread: 5.14309 0.0000
+rep 1: n=5 T=33.9647332 s | lo=2 T=13.5858319 s | s/sweep=6.7929670999999985 startup~-0.0001022999999964469 s | acc=0.3830817522321429 precG_max=1.8809672838860195e-09 precP_max=1.317060358386544e-10 rc=0 dir=/home/luis/rd-night-2026-12-06/vxhost/rel/runs/T1024_hi_n5_on_181156_1277728
+RESULT cell=T1024 build=/home/luis/rd-night-2026-12-06/vxhost/rel n=5 lo=2 reps=1 host=0 env='' s/sweep median,spread: 6.79297 0.0000
+rep 1: n=3 T=29.161227 s | lo=1 T=10.172499 s | s/sweep=9.494364000000001 startup~0.6781349999999993 s | acc=0.4014793113425926 precG_max=2.5630169608855428e-11 precP_max=2.4651110313887126e-11 rc=0 dir=/home/luis/rd-night-2026-12-06/vxhost/rel/runs/K1152_hi_n3_off_181302_1279166
+RESULT cell=K1152 build=/home/luis/rd-night-2026-12-06/vxhost/rel n=3 lo=1 reps=1 host=0 env='' s/sweep median,spread: 9.49436 0.0000
+rep 1: n=3 T=30.4285309 s | lo=1 T=10.239667 s | s/sweep=10.094431949999999 startup~0.14523505000000192 s | acc=0.4014793113425926 precG_max=2.5323646808620196e-11 precP_max=2.2966221319177157e-11 rc=0 dir=/home/luis/rd-night-2026-12-06/vxhost/rel/runs/K1152_hi_n3_on_181354_1280284
+RESULT cell=K1152 build=/home/luis/rd-night-2026-12-06/vxhost/rel n=3 lo=1 reps=1 host=0 env='' s/sweep median,spread: 10.0944 0.0000
+run dir /home/luis/rd-night-2026-12-06/vxhost/prof/runs/T1024_slots_n3_off_181448_1281907 (rc=0)
+cpu_time 16.458878 acc 0.3792887369791667 precG_max 1.2019362278533417e-09 precP_max 2.054321680433383e-11
+slot (exclusive)                       s/sweep   %sweep   calls/sweep  us/call
+stab_begin                               0.0048     0.1          2.0    2377.6
+wrap+update (Wrap_slice, excl.)          4.8619    89.0         80.0   60774.1
+stab B-propagation (excl. decompos       0.0996     1.8          8.0   12453.2
+stab decompose                           0.1053     1.9          8.0   13159.2
+stab exchange                            0.0017     0.0          7.0     249.3
+stab CGR                                 0.1457     2.7          8.0   18218.6
+stabilise other (guard, phase)           0.0251     0.5          8.0    3131.8
+walker_sync_g                            0.0001     0.0         79.0       1.5
+measure (excl. sync)                     0.2160     4.0         79.0    2733.8
+unaccounted (inside sweep loops)         0.0000     0.0
+sweep total (sum of slots)               5.4603
+-- inside 'wrap+update' (UPROF phases, nested, device-synced, may overlap each other):
+   sequential updates                    4.7901    87.7         80.0   59876.2
+   vxb host proposals                    0.0756     1.4         80.0     944.5
+   vxb k_wmats                           0.0041     0.1         80.0      51.6
+   vxb k_gather                          0.2920     5.3      12000.0      24.3
+   vxb k_vertices                        2.6332    48.2      12000.0     219.4
+   vxb flush GEMMs                       1.3683    25.1      12000.0     114.0
+   vxb k_scatter                         0.4070     7.5      12000.0      33.9
+   vxb results D->H                      0.0053     0.1         80.0      65.8
+run dir /home/luis/rd-night-2026-12-06/vxhost/prof/runs/T1024_slots_n3_on_181514_1282610 (rc=0)
+cpu_time 20.9496898 acc 0.3792887369791667 precG_max 1.8809672838860195e-09 precP_max 1.317060358386544e-10
+slot (exclusive)                       s/sweep   %sweep   calls/sweep  us/call
+stab_begin                               0.0047     0.1          2.0    2326.9
+wrap+update (Wrap_slice, excl.)          6.3591    91.4         80.0   79488.3
+stab B-propagation (excl. decompos       0.0995     1.4          8.0   12441.9
+stab decompose                           0.1054     1.5          8.0   13178.8
+stab exchange                            0.0017     0.0          7.0     249.4
+stab CGR                                 0.1459     2.1          8.0   18232.6
+stabilise other (guard, phase)           0.0256     0.4          8.0    3201.3
+walker_sync_g                            0.0001     0.0         79.0       1.1
+measure (excl. sync)                     0.2157     3.1         79.0    2730.7
+unaccounted (inside sweep loops)         0.0000     0.0
+sweep total (sum of slots)               6.9578
+-- inside 'wrap+update' (UPROF phases, nested, device-synced, may overlap each other):
+   sequential updates                    6.2878    90.4         80.0   78597.4
+   vxb host proposals                    0.0767     1.1         80.0     959.1
+   vxb k_wmats                           0.0534     0.8         80.0     667.4
+   vxb k_gather                          0.3194     4.6      12000.0      26.6
+   vxb k_vertices                        2.9318    42.1      12000.0     244.3
+   vxb k_blkend                          1.0778    15.5      24000.0      44.9
+   vxb flush GEMMs                       1.3984    20.1      12000.0     116.5
+   vxb k_scatter                         0.4186     6.0      12000.0      34.9
+   vxb results D->H                      0.0052     0.1         80.0      65.4
+run dir /home/luis/rd-night-2026-12-06/vxhost/prof/runs/K1152_slots_n2_off_181544_1283314 (rc=0)
+cpu_time 19.9911919 acc 0.3982476128472222 precG_max 2.04055889412817e-11 precP_max 1.697186682122864e-11
+slot (exclusive)                       s/sweep   %sweep   calls/sweep  us/call
+stab_begin                               0.0056     0.1          2.0    2790.3
+wrap+update (Wrap_slice, excl.)          1.6054    16.1         80.0   20067.1
+stab B-propagation (excl. decompos       0.0789     0.8          8.0    9862.9
+stab decompose                           0.1605     1.6          8.0   20066.8
+stab exchange                            0.0022     0.0          7.0     316.0
+stab CGR                                 0.2253     2.3          8.0   28160.2
+stabilise other (guard, phase)           0.0129     0.1          8.0    1605.9
+walker_sync_g                            0.5801     5.8         79.0    7343.0
+measure (excl. sync)                     7.2950    73.2         79.0   92341.5
+unaccounted (inside sweep loops)         0.0001     0.0
+sweep total (sum of slots)               9.9659
+-- inside 'wrap+update' (UPROF phases, nested, device-synced, may overlap each other):
+   sequential updates                    1.5176    15.2         80.0   18970.1
+   vxb host proposals                    0.0307     0.3         80.0     383.5
+   vxb k_wmats                           0.0041     0.0         80.0      51.1
+   vxb k_gather                          0.0846     0.8       2880.0      29.4
+   vxb k_vertices                        0.8185     8.2       2880.0     284.2
+   vxb flush GEMMs                       0.4645     4.7       2880.0     161.3
+   vxb k_scatter                         0.1082     1.1       2880.0      37.6
+   vxb results D->H                      0.0040     0.0         80.0      49.2
+run dir /home/luis/rd-night-2026-12-06/vxhost/prof/runs/K1152_slots_n2_on_181610_1284188 (rc=0)
+cpu_time 20.4279621 acc 0.3982476128472222 precG_max 1.7597099725752474e-11 precP_max 1.7540119857308126e-11
+slot (exclusive)                       s/sweep   %sweep   calls/sweep  us/call
+stab_begin                               0.0058     0.1          2.0    2907.5
+wrap+update (Wrap_slice, excl.)          1.8744    18.4         80.0   23430.6
+stab B-propagation (excl. decompos       0.0871     0.9          8.0   10885.9
+stab decompose                           0.1842     1.8          8.0   23026.5
+stab exchange                            0.0022     0.0          7.0     307.2
+stab CGR                                 0.2544     2.5          8.0   31797.1
+stabilise other (guard, phase)           0.0128     0.1          8.0    1601.3
+walker_sync_g                            0.6039     5.9         79.0    7644.8
+measure (excl. sync)                     7.1596    70.3         79.0   90627.5
+unaccounted (inside sweep loops)         0.0001     0.0
+sweep total (sum of slots)              10.1845
+-- inside 'wrap+update' (UPROF phases, nested, device-synced, may overlap each other):
+   sequential updates                    1.7770    17.4         80.0   22212.2
+   vxb host proposals                    0.0314     0.3         80.0     392.5
+   vxb k_wmats                           0.0138     0.1         80.0     172.1
+   vxb k_gather                          0.0971     1.0       2880.0      33.7
+   vxb k_vertices                        0.7345     7.2       2880.0     255.0
+   vxb k_blkend                          0.2305     2.3       5760.0      40.0
+   vxb flush GEMMs                       0.5438     5.3       2880.0     188.8
+   vxb k_scatter                         0.1194     1.2       2880.0      41.5
+   vxb results D->H                      0.0024     0.0         80.0      29.9
+ALLDONE
