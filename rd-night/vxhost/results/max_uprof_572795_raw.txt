@@ -1,0 +1,156 @@
+## T1024 updA_off
+ GPU slot timer: sweep total (Sweep_up/down)        total s       0.0001 calls 4 us/call     16.391
+ GPU slot timer: stab_begin                         total s       0.0064 calls 4 us/call   1598.239
+ GPU slot timer: wrap+update (Wrap_slice, excl.)    total s      16.1783 calls 160 us/call 101114.100
+ GPU slot timer: stab B-propagation (excl. decompos total s       0.2112 calls 16 us/call  13196.960
+ GPU slot timer: stab decompose                     total s       1.5595 calls 16 us/call  97471.282
+ GPU slot timer: stab exchange                      total s       0.0021 calls 14 us/call    149.199
+ GPU slot timer: stab CGR                           total s       1.3028 calls 16 us/call  81424.043
+ GPU slot timer: stabilise other (guard, phase)     total s       0.0262 calls 16 us/call   1640.245
+ GPU slot timer: walker_sync_g                      total s       0.0001 calls 158 us/call      0.389
+ GPU slot timer: measure (excl. sync)               total s       0.2651 calls 158 us/call   1677.726
+ GPU update timer: sequential updates       total s      16.0483 calls 160 us/call 100301.628
+ GPU update timer: vxb host proposals       total s       0.0801 calls 160 us/call    500.895
+ GPU update timer: vxb k_wmats              total s       0.0154 calls 160 us/call     96.367
+ GPU update timer: vxb k_gather             total s       0.4817 calls 28800 us/call     16.725
+ GPU update timer: vxb k_vertices           total s      11.3724 calls 28800 us/call    394.875
+ GPU update timer: vxb flush GEMMs          total s       3.0977 calls 28800 us/call    107.560
+ GPU update timer: vxb k_scatter            total s       0.9763 calls 28800 us/call     33.900
+ GPU update timer: vxb results D->H         total s       0.0174 calls 160 us/call    108.615
+## K1152 updA_off
+ GPU slot timer: sweep total (Sweep_up/down)        total s       0.0001 calls 4 us/call     14.901
+ GPU slot timer: stab_begin                         total s       0.0075 calls 4 us/call   1871.288
+ GPU slot timer: wrap+update (Wrap_slice, excl.)    total s       4.3614 calls 160 us/call  27258.946
+ GPU slot timer: stab B-propagation (excl. decompos total s       0.1194 calls 16 us/call   7462.740
+ GPU slot timer: stab decompose                     total s       1.8994 calls 16 us/call 118712.947
+ GPU slot timer: stab exchange                      total s       0.0029 calls 14 us/call    207.032
+ GPU slot timer: stab CGR                           total s       1.5747 calls 16 us/call  98419.756
+ GPU slot timer: stabilise other (guard, phase)     total s       0.0155 calls 16 us/call    968.099
+ GPU slot timer: walker_sync_g                      total s       0.0001 calls 158 us/call      0.429
+ GPU slot timer: measure (excl. sync)               total s       0.4586 calls 158 us/call   2902.280
+ GPU update timer: sequential updates       total s       4.2229 calls 160 us/call  26392.893
+ GPU update timer: vxb host proposals       total s       0.0282 calls 160 us/call    176.047
+ GPU update timer: vxb k_wmats              total s       0.0086 calls 160 us/call     53.850
+ GPU update timer: vxb k_gather             total s       0.1207 calls 7040 us/call     17.145
+ GPU update timer: vxb k_vertices           total s       2.8393 calls 7040 us/call    403.308
+ GPU update timer: vxb flush GEMMs          total s       0.9584 calls 7040 us/call    136.138
+ GPU update timer: vxb k_scatter            total s       0.2505 calls 7040 us/call     35.587
+ GPU update timer: vxb results D->H         total s       0.0136 calls 160 us/call     84.864
+## T1024 updB_off
+ GPU slot timer: sweep total (Sweep_up/down)        total s       0.0002 calls 12 us/call     15.815
+ GPU slot timer: stab_begin                         total s       0.0179 calls 12 us/call   1493.871
+ GPU slot timer: wrap+update (Wrap_slice, excl.)    total s      48.2112 calls 480 us/call 100439.990
+ GPU slot timer: stab B-propagation (excl. decompos total s       0.6248 calls 48 us/call  13016.169
+ GPU slot timer: stab decompose                     total s       3.4361 calls 48 us/call  71584.846
+ GPU slot timer: stab exchange                      total s       0.0060 calls 42 us/call    142.404
+ GPU slot timer: stab CGR                           total s       3.3354 calls 48 us/call  69487.159
+ GPU slot timer: stabilise other (guard, phase)     total s       0.0743 calls 48 us/call   1547.620
+ GPU slot timer: walker_sync_g                      total s       0.0002 calls 474 us/call      0.431
+ GPU slot timer: measure (excl. sync)               total s       0.6686 calls 474 us/call   1410.545
+ GPU update timer: sequential updates       total s      47.8373 calls 480 us/call  99661.101
+ GPU update timer: vxb host proposals       total s       0.2250 calls 480 us/call    468.659
+ GPU update timer: vxb k_wmats              total s       0.0453 calls 480 us/call     94.381
+ GPU update timer: vxb k_gather             total s       1.4166 calls 86400 us/call     16.396
+ GPU update timer: vxb k_vertices           total s      33.9498 calls 86400 us/call    392.938
+ GPU update timer: vxb flush GEMMs          total s       9.2428 calls 86400 us/call    106.976
+ GPU update timer: vxb k_scatter            total s       2.8905 calls 86400 us/call     33.455
+ GPU update timer: vxb results D->H         total s       0.0517 calls 480 us/call    107.745
+## K1152 updB_off
+ GPU slot timer: sweep total (Sweep_up/down)        total s       0.0002 calls 12 us/call     14.067
+ GPU slot timer: stab_begin                         total s       0.0216 calls 12 us/call   1800.239
+ GPU slot timer: wrap+update (Wrap_slice, excl.)    total s      12.6180 calls 480 us/call  26287.589
+ GPU slot timer: stab B-propagation (excl. decompos total s       0.3457 calls 48 us/call   7202.427
+ GPU slot timer: stab decompose                     total s       4.3871 calls 48 us/call  91398.060
+ GPU slot timer: stab exchange                      total s       0.0078 calls 42 us/call    186.103
+ GPU slot timer: stab CGR                           total s       4.2523 calls 48 us/call  88588.749
+ GPU slot timer: stabilise other (guard, phase)     total s       0.0459 calls 48 us/call    956.610
+ GPU slot timer: walker_sync_g                      total s       0.0001 calls 474 us/call      0.281
+ GPU slot timer: measure (excl. sync)               total s       1.2098 calls 474 us/call   2552.254
+ GPU update timer: sequential updates       total s      12.2322 calls 480 us/call  25483.676
+ GPU update timer: vxb host proposals       total s       0.0807 calls 480 us/call    168.155
+ GPU update timer: vxb k_wmats              total s       0.0251 calls 480 us/call     52.388
+ GPU update timer: vxb k_gather             total s       0.3596 calls 21120 us/call     17.027
+ GPU update timer: vxb k_vertices           total s       8.3727 calls 21120 us/call    396.437
+ GPU update timer: vxb flush GEMMs          total s       2.6211 calls 21120 us/call    124.105
+ GPU update timer: vxb k_scatter            total s       0.7265 calls 21120 us/call     34.401
+ GPU update timer: vxb results D->H         total s       0.0407 calls 480 us/call     84.725
+## T1024 updA_on
+ GPU slot timer: sweep total (Sweep_up/down)        total s       0.0001 calls 4 us/call     18.120
+ GPU slot timer: stab_begin                         total s       0.0063 calls 4 us/call   1579.523
+ GPU slot timer: wrap+update (Wrap_slice, excl.)    total s       9.8167 calls 160 us/call  61354.630
+ GPU slot timer: stab B-propagation (excl. decompos total s       0.2192 calls 16 us/call  13702.244
+ GPU slot timer: stab decompose                     total s       1.5220 calls 16 us/call  95125.124
+ GPU slot timer: stab exchange                      total s       0.0021 calls 14 us/call    147.956
+ GPU slot timer: stab CGR                           total s       1.3079 calls 16 us/call  81741.259
+ GPU slot timer: stabilise other (guard, phase)     total s       0.0255 calls 16 us/call   1595.035
+ GPU slot timer: walker_sync_g                      total s       0.0001 calls 158 us/call      0.320
+ GPU slot timer: measure (excl. sync)               total s       0.2660 calls 158 us/call   1683.647
+ GPU update timer: sequential updates       total s       9.6817 calls 160 us/call  60510.479
+ GPU update timer: vxb host proposals       total s       0.0812 calls 160 us/call    507.477
+ GPU update timer: vxb k_wmats              total s       0.0395 calls 160 us/call    246.893
+ GPU update timer: vxb k_gather             total s       0.4959 calls 28800 us/call     17.219
+ GPU update timer: vxb k_vertices           total s       4.1623 calls 28800 us/call    144.525
+ GPU update timer: vxb k_blkend             total s       0.7329 calls 57600 us/call     12.725
+ GPU update timer: vxb flush GEMMs          total s       3.1844 calls 28800 us/call    110.568
+ GPU update timer: vxb k_scatter            total s       0.9686 calls 28800 us/call     33.630
+ GPU update timer: vxb results D->H         total s       0.0079 calls 160 us/call     49.545
+## K1152 updA_on
+ GPU slot timer: sweep total (Sweep_up/down)        total s       0.0001 calls 4 us/call     13.590
+ GPU slot timer: stab_begin                         total s       0.0073 calls 4 us/call   1820.207
+ GPU slot timer: wrap+update (Wrap_slice, excl.)    total s       2.8487 calls 160 us/call  17804.454
+ GPU slot timer: stab B-propagation (excl. decompos total s       0.1154 calls 16 us/call   7210.895
+ GPU slot timer: stab decompose                     total s       1.8374 calls 16 us/call 114835.843
+ GPU slot timer: stab exchange                      total s       0.0026 calls 14 us/call    182.986
+ GPU slot timer: stab CGR                           total s       1.5255 calls 16 us/call  95342.919
+ GPU slot timer: stabilise other (guard, phase)     total s       0.0175 calls 16 us/call   1092.955
+ GPU slot timer: walker_sync_g                      total s       0.0001 calls 158 us/call      0.350
+ GPU slot timer: measure (excl. sync)               total s       0.4644 calls 158 us/call   2939.236
+ GPU update timer: sequential updates       total s       2.7111 calls 160 us/call  16944.066
+ GPU update timer: vxb host proposals       total s       0.0341 calls 160 us/call    212.917
+ GPU update timer: vxb k_wmats              total s       0.0173 calls 160 us/call    107.959
+ GPU update timer: vxb k_gather             total s       0.1315 calls 7040 us/call     18.676
+ GPU update timer: vxb k_vertices           total s       1.1053 calls 7040 us/call    157.001
+ GPU update timer: vxb k_blkend             total s       0.1883 calls 14080 us/call     13.371
+ GPU update timer: vxb flush GEMMs          total s       0.9728 calls 7040 us/call    138.184
+ GPU update timer: vxb k_scatter            total s       0.2556 calls 7040 us/call     36.311
+ GPU update timer: vxb results D->H         total s       0.0022 calls 160 us/call     13.974
+## T1024 updB_on
+ GPU slot timer: sweep total (Sweep_up/down)        total s       0.0002 calls 12 us/call     14.802
+ GPU slot timer: stab_begin                         total s       0.0177 calls 12 us/call   1475.871
+ GPU slot timer: wrap+update (Wrap_slice, excl.)    total s      29.8327 calls 480 us/call  62151.530
+ GPU slot timer: stab B-propagation (excl. decompos total s       0.6099 calls 48 us/call  12706.021
+ GPU slot timer: stab decompose                     total s       3.4227 calls 48 us/call  71306.209
+ GPU slot timer: stab exchange                      total s       0.0063 calls 42 us/call    150.300
+ GPU slot timer: stab CGR                           total s       3.3276 calls 48 us/call  69324.235
+ GPU slot timer: stabilise other (guard, phase)     total s       0.0773 calls 48 us/call   1611.243
+ GPU slot timer: walker_sync_g                      total s       0.0001 calls 474 us/call      0.308
+ GPU slot timer: measure (excl. sync)               total s       0.6678 calls 474 us/call   1408.928
+ GPU update timer: sequential updates       total s      29.4663 calls 480 us/call  61388.059
+ GPU update timer: vxb host proposals       total s       0.2464 calls 480 us/call    513.266
+ GPU update timer: vxb k_wmats              total s       0.1134 calls 480 us/call    236.225
+ GPU update timer: vxb k_gather             total s       1.4760 calls 86400 us/call     17.083
+ GPU update timer: vxb k_vertices           total s      13.0244 calls 86400 us/call    150.746
+ GPU update timer: vxb k_blkend             total s       2.4309 calls 172800 us/call     14.068
+ GPU update timer: vxb flush GEMMs          total s       9.2175 calls 86400 us/call    106.684
+ GPU update timer: vxb k_scatter            total s       2.9145 calls 86400 us/call     33.732
+ GPU update timer: vxb results D->H         total s       0.0236 calls 480 us/call     49.257
+## K1152 updB_on
+ GPU slot timer: sweep total (Sweep_up/down)        total s       0.0002 calls 12 us/call     17.484
+ GPU slot timer: stab_begin                         total s       0.0215 calls 12 us/call   1794.557
+ GPU slot timer: wrap+update (Wrap_slice, excl.)    total s       8.2122 calls 480 us/call  17108.670
+ GPU slot timer: stab B-propagation (excl. decompos total s       0.3418 calls 48 us/call   7120.475
+ GPU slot timer: stab decompose                     total s       4.3495 calls 48 us/call  90614.796
+ GPU slot timer: stab exchange                      total s       0.0077 calls 42 us/call    182.254
+ GPU slot timer: stab CGR                           total s       4.2189 calls 48 us/call  87894.112
+ GPU slot timer: stabilise other (guard, phase)     total s       0.0508 calls 48 us/call   1057.466
+ GPU slot timer: walker_sync_g                      total s       0.0002 calls 474 us/call      0.320
+ GPU slot timer: measure (excl. sync)               total s       1.2173 calls 474 us/call   2568.165
+ GPU update timer: sequential updates       total s       7.8353 calls 480 us/call  16323.450
+ GPU update timer: vxb host proposals       total s       0.0968 calls 480 us/call    201.602
+ GPU update timer: vxb k_wmats              total s       0.0516 calls 480 us/call    107.442
+ GPU update timer: vxb k_gather             total s       0.3585 calls 21120 us/call     16.972
+ GPU update timer: vxb k_vertices           total s       3.3628 calls 21120 us/call    159.224
+ GPU update timer: vxb k_blkend             total s       0.5765 calls 42240 us/call     13.647
+ GPU update timer: vxb flush GEMMs          total s       2.6517 calls 21120 us/call    125.556
+ GPU update timer: vxb k_scatter            total s       0.7226 calls 21120 us/call     34.213
+ GPU update timer: vxb results D->H         total s       0.0065 calls 480 us/call     13.496
