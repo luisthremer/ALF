@@ -24,6 +24,12 @@ built from what the code registers, printed as the DEVICE COVERAGE box of the in
   run: the accept decision of the per-vertex device update is host-assisted in every device run today, so counting it would
   make the setting useless until the vertex-block pass or a device decision covers every model; the owner may tighten this
   (open question for review).
+- **Host code by construction.** Where a run accepts them, `Device_setup` registers as host variants the sweeps of sequential
+  and global-tau MALA (`gpu_host_sweep`), the global moves, and the determinants of HMC and global MALA: they run on the host
+  and strict stops them. The oneMKL backend registers `la_zgeqp3` as a host step for STABLOG and STAB3 layouts (strict stops
+  these on Intel). Time-displaced observables are host variants when the tau pass is on the host (for example
+  `time_displaced = host`). With an inactive device path every slot row is printed as a host variant.
+- **Owner's open decision:** whether host-assisted entries (rule above) should stop a strict run.
 - **Time of the report.** After the device path, the stabilisation, the observables and the tau pass are set up (end of
   `Device_setup`); a host build writes it in `Write_info_parameters`.
 

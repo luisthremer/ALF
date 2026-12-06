@@ -34,7 +34,7 @@
 !--------------------------------------------------------------------
 module accel_coverage_mod
 
-  Use accel_config_mod, only: Accel_slot_rows
+  Use accel_config_mod, only: Accel_slot_rows, Accel_backend_tag
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
   Use iso_fortran_env, only: error_unit
 
@@ -42,12 +42,13 @@ module accel_coverage_mod
   private
 
   public :: Coverage_add, Coverage_declare_assisted, Coverage_reset, Coverage_write, Coverage_n_host, Coverage_enforce, &
-       &    Coverage_report, Coverage_write_host_build
+       &    Coverage_report, Coverage_write_host_build, Coverage_set_path
 
   Integer, parameter, public :: COV_DEVICE = 1, COV_HOST = 2, COV_ASSISTED = 3
 
   Integer, parameter :: MAXC = 256, MAXA = 16, SLEN = 40, ILEN = 96, RLEN = 256
 
+  Logical :: path_active = .true.     ! the device path of this run is active (else every slot works on host data)
   Integer :: n_ent = 0
   Character (len=SLEN) :: e_slot(MAXC)
   Character (len=ILEN) :: e_item(MAXC)
@@ -98,6 +99,13 @@ contains
     n_ent = 0
   end Subroutine Coverage_reset
 
+  !> @brief Says whether the device path of the run is active (Device_setup, after the decision). Inactive: every slot row is a
+  !> host variant, whatever variant the slot chose.
+  Subroutine Coverage_set_path(active)
+    Logical, intent(in) :: active
+    path_active = active
+  end Subroutine Coverage_set_path
+
   !> The number of entries in state COV_HOST plus the slots whose chosen variant is a host variant.
   Integer Function Coverage_n_host()
     Integer :: n, i
@@ -105,7 +113,7 @@ contains
     Logical :: d(64)
     Character (len=RLEN) :: r(64)
     Call slot_rows(n, s, v, d, r)
-    Coverage_n_host = count(.not. d(1:n))
+    Coverage_n_host = count(.not. (d(1:n) .and. path_active))
     Do i = 1, n_ent
        If (e_state(i) == COV_HOST) Coverage_n_host = Coverage_n_host + 1
     Enddo
@@ -128,9 +136,23 @@ contains
           Write(unit,'(A)') ' '//pad(s(i), 18)//' '//pad(v(i), 22)//' host variant'
        Enddo
     Else
+       If (trim(Accel_backend_tag()) == 'HOST') then
+          Write(unit,'(A)') ' Backend HOST (GPU=host): the device variants run on the host, there is no device.'
+       Else
+          Write(unit,'(A)') ' Backend '//trim(Accel_backend_tag())
+       Endif
+       If (.not. path_active) then
+          Do i = 1, n
+             d(i) = .false.
+             If (len_trim(r(i)) == 0) r(i) = 'the device path is inactive (entry "device path")'
+          Enddo
+       Endif
        Do i = 1, n
-          Write(unit,'(A)') ' '//pad(s(i), 18)//' '//pad(v(i), 22)//' '//trim(merge('device         ', 'host variant   ', d(i)))// &
-               & trim(merge('', ': '//trim(r(i)), d(i)))
+          If (d(i)) then
+             Write(unit,'(A)') ' '//pad(s(i), 18)//' '//pad(v(i), 22)//' device'
+          Else
+             Write(unit,'(A)') ' '//pad(s(i), 18)//' '//pad(v(i), 22)//' host variant: '//trim(r(i))
+          Endif
           Do j = 1, n_ent
              If (trim(e_slot(j)) == trim(s(i))) Call write_entry(unit, j)
           Enddo

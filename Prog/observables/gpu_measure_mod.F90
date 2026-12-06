@@ -92,7 +92,7 @@ Use measure_mod, only: Measure_eq_host, Measure_tau_host
   Implicit none
   Private
   Public :: Obs_declare_settings, gpu_measure_setup, gpu_measure_flush, gpu_measure_finalize, gpu_measure_eq_dev, &
-       &    gpu_measure_tau_dev, gpu_measure_g_dev, gpu_measure_g00_same, Measure_eq_dev, Measure_tau_dev, gpu_ft_latt
+       &    gpu_measure_tau_dev, gpu_measure_register_tau, gpu_measure_g_dev, gpu_measure_g00_same, Measure_eq_dev, Measure_tau_dev, gpu_ft_latt
   Public :: k_corr                                   ! test hook (testsuite/GPU.tests/56-kernel-table)
   Public :: gpu_measure_plan_ok                      ! test hook (testsuite/GPU.tests/53-gpu-obs, mode plan)
 
@@ -106,7 +106,9 @@ Use measure_mod, only: Measure_eq_host, Measure_tau_host
   Logical, Save :: m_gw = .false.                          ! the current equal-time G is Gw (Symm), else G_d
   Integer, Allocatable, Save :: ft_list(:,:), ft_listk(:,:)
   ! for the device coverage: observables that read G outside the helpers, helpers without a device form (found while recording)
-  Character (len=64), Allocatable, Save :: m_own(:)
+  Character (len=200), Save :: m_reason = '', m_treason = ''
+  Character (len=1), Parameter :: KEY_SCAL = '#', KEY_EQ = '~', KEY_TAU = '^', KEY_LOC = '%'   ! kind of an observable in m_own keys
+  Character (len=65), Allocatable, Save :: m_own(:)
   Character (len=48), Allocatable, Save :: m_hoststep(:)
   Real (Kind=Kind(0.d0)), Save :: ft_vec(8) = 0.d0
   ! saved host observables of the recording (the dry ham%Obser / ham%ObserT must leave no trace)
@@ -231,67 +233,69 @@ Contains
   !> outside the helpers (own loop) are named.
   Subroutine register_coverage(reason, treason)
     Character (len=*), intent(in) :: reason, treason
-    Integer :: i, k, p
+    Integer :: i, k
     Character (len=200) :: why
-    Character (len=64) :: nm
-    do p = OBS_PLAN_EQ, OBS_PLAN_TAU
-       if (p == OBS_PLAN_EQ .and. .not. m_eq) then
-          why = reason
-       elseif (p == OBS_PLAN_TAU .and. .not. m_tau) then
-          why = treason
-          if (m_eq .and. len_trim(why) == 0) why = 'Ltau /= 1 or no tau-resolved observable'
-       else
-          why = ''
-       endif
-       if (p == OBS_PLAN_TAU .and. .not. m_eq) why = reason
-       if (p == OBS_PLAN_EQ .and. allocated(m_hoststep)) then
-          do k = 1, size(m_hoststep)
-             call Coverage_add('measure', 'helper '//trim(m_hoststep(k)), COV_HOST, 'a helper of ham%Obser / ham%ObserT without a device form')
-          enddo
-       endif
-       if (p == OBS_PLAN_EQ) then
-          if (allocated(Obs_scal)) then
-             do i = 1, size(Obs_scal); nm = trim(Obs_scal(i)%File_Vec); call put(nm, p, why); enddo
-          endif
-          if (allocated(Obs_eq)) then
-             do i = 1, size(Obs_eq); nm = trim(Obs_eq(i)%File_Latt); call put(nm, p, why); enddo
-          endif
-          if (allocated(Obs_local)) then
-             do i = 1, size(Obs_local); nm = trim(Obs_local(i)%File_Latt); call put(nm, p, why); enddo
-          endif
-       else
-          if (allocated(Obs_tau) .and. get_Ltau() == 1) then
-             do i = 1, size(Obs_tau); nm = trim(Obs_tau(i)%File_Latt); call put(nm, p, why); enddo
-          endif
-       endif
-    enddo
-  contains
-    Subroutine put(name, plan, w)
-      Character (len=*), intent(in) :: name, w
-      Integer, intent(in) :: plan
-      Character (len=96) :: item
-      item = 'observable '//trim(name)
-      if (plan == OBS_PLAN_TAU) item = trim(item)//' (time-displaced)'
-      if (is_own(name)) then
-         call Coverage_add('measure', trim(item), COV_HOST, 'own loop: reads G outside the Predefined_Obs helpers')
-      elseif (len_trim(w) == 0) then
-         call Coverage_add('measure', trim(item), COV_DEVICE)
-      else
-         call Coverage_add('measure', trim(item), COV_HOST, trim(w))
-      endif
-    End Subroutine put
-    Logical Function is_own(name)
-      Character (len=*), intent(in) :: name
-      is_own = .false.
-      if (allocated(m_own)) is_own = any(m_own == name)
-    End Function is_own
+    m_reason = reason; m_treason = treason
+    why = reason
+    if (allocated(m_hoststep)) then
+       do k = 1, size(m_hoststep)
+          call Coverage_add('measure', 'helper '//trim(m_hoststep(k)), COV_HOST, 'a helper of ham%Obser / ham%ObserT without a device form')
+       enddo
+    endif
+    if (allocated(Obs_scal)) then
+       do i = 1, size(Obs_scal); call put(trim(Obs_scal(i)%File_Vec), KEY_SCAL, '', why); enddo
+    endif
+    if (allocated(Obs_eq)) then
+       do i = 1, size(Obs_eq); call put(trim(Obs_eq(i)%File_Latt), KEY_EQ, '', why); enddo
+    endif
+    if (allocated(Obs_local)) then
+       do i = 1, size(Obs_local); call put(trim(Obs_local(i)%File_Latt), KEY_LOC, '', why); enddo
+    endif
   End Subroutine register_coverage
+
+  !> The device coverage of the time-displaced observables, called by gpu_tau_setup once the tau pass is decided:
+  !> \p pass_reason is empty if the device tau pass runs, else why it does not (time_displaced = host, projector, ...).
+  Subroutine gpu_measure_register_tau(pass_reason)
+    Character (len=*), intent(in) :: pass_reason
+    Integer :: i
+    Character (len=200) :: why
+    if (get_Ltau() /= 1 .or. .not. allocated(Obs_tau)) return
+    if (.not. m_eq) then
+       why = m_reason
+    elseif (.not. m_tau) then
+       why = m_treason
+       if (len_trim(why) == 0) why = 'the time-displaced plan does not run on the device'
+    elseif (len_trim(pass_reason) > 0) then
+       why = 'the time-displaced pass is on the host: '//trim(pass_reason)
+    else
+       why = ''
+    endif
+    do i = 1, size(Obs_tau); call put(trim(Obs_tau(i)%File_Latt), KEY_TAU, ' (time-displaced)', why); enddo
+  End Subroutine gpu_measure_register_tau
+
+  !> one observable of kind key: device, or host variant with the reason (an observable that reads G outside the helpers
+  !> is named as such; the key is name + kind, since an equal-time and a time-displaced observable may share a file name)
+  Subroutine put(name, key, suffix, why)
+    Character (len=*), intent(in) :: name, key, suffix, why
+    Character (len=96) :: item
+    Logical :: own
+    item = 'observable '//name//suffix
+    own = .false.
+    if (allocated(m_own)) own = any(m_own == name//key)
+    if (own) then
+       call Coverage_add('measure', trim(item), COV_HOST, 'own loop: reads G outside the Predefined_Obs helpers')
+    elseif (len_trim(why) == 0) then
+       call Coverage_add('measure', trim(item), COV_DEVICE)
+    else
+       call Coverage_add('measure', trim(item), COV_HOST, trim(why))
+    endif
+  End Subroutine put
 
   !> Names of the observables whose values differ between two snapshots (the order of snap: Obs_scal, Obs_eq, Obs_tau,
   !> Obs_local), appended to m_own.
   Subroutine note_own(sa, sb)
     Type (snap_t), intent(in) :: sa, sb
-    Character (len=64), Allocatable :: nm(:), tmp(:)
+    Character (len=65), Allocatable :: nm(:), tmp(:)
     Integer :: i, n
     nm = obs_names()
     do i = 1, size(nm)
@@ -306,20 +310,20 @@ Contains
 
   !> the names of every host observable in the order of snap
   Function obs_names() result(nm)
-    Character (len=64), Allocatable :: nm(:)
+    Character (len=65), Allocatable :: nm(:)
     Integer :: i
     allocate(nm(0))
     if (allocated(Obs_scal)) then
-       do i = 1, size(Obs_scal); nm = [nm, Obs_scal(i)%File_Vec]; enddo
+       do i = 1, size(Obs_scal); nm = [nm, trim(Obs_scal(i)%File_Vec)//KEY_SCAL]; enddo
     endif
     if (allocated(Obs_eq)) then
-       do i = 1, size(Obs_eq); nm = [nm, Obs_eq(i)%File_Latt]; enddo
+       do i = 1, size(Obs_eq); nm = [nm, trim(Obs_eq(i)%File_Latt)//KEY_EQ]; enddo
     endif
     if (allocated(Obs_tau)) then
-       do i = 1, size(Obs_tau); nm = [nm, Obs_tau(i)%File_Latt]; enddo
+       do i = 1, size(Obs_tau); nm = [nm, trim(Obs_tau(i)%File_Latt)//KEY_TAU]; enddo
     endif
     if (allocated(Obs_local)) then
-       do i = 1, size(Obs_local); nm = [nm, Obs_local(i)%File_Latt]; enddo
+       do i = 1, size(Obs_local); nm = [nm, trim(Obs_local(i)%File_Latt)//KEY_LOC]; enddo
     endif
   End Function obs_names
 
@@ -434,6 +438,10 @@ Contains
          call ham%ObserT(0, G, G, G, G, (1.d0, 0.d0), 1.d0)
       endif
       lk = Obs_dev_record_end()
+      ! negative control ALF_GPU_FAULT=ownloop (debug build): the first scalar observable of the model reads G in a loop of
+      ! its own, as a model that bypasses the helpers would
+      if (p == OBS_PLAN_EQ .and. gpu_env_is('ALF_GPU_FAULT', 'ownloop') .and. allocated(Obs_scal)) &
+           & Obs_scal(1)%Obs_vec(1) = Obs_scal(1)%Obs_vec(1) + G(1,2,1)
       call snap(sx, .true.)
     End Subroutine one_run
   End Function reads_g

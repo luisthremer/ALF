@@ -50,12 +50,13 @@ module device_path_mod
 #ifdef ALF_GPU
   Use qmc_walker_mod, only: Walker_group_size
   Use Hamiltonian_main, only: nsigma
-  Use QMC_runtime_var, only: get_Nt_sequential_end, get_Nt_sequential_start
+  Use QMC_runtime_var, only: get_Nt_sequential_end, get_Nt_sequential_start, get_Sequential_MALA, get_Global_tau_MALA_moves, &
+       &                     get_Global_moves, get_HMC, get_Global_MALA_moves
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
   Use iso_fortran_env, only: error_unit
   Use lowrank_update_mod, only: Lowrank_init
   Use accel_config_mod, only: Accel_get_str, Accel_get_int, Accel_get_log
-  Use accel_coverage_mod, only: Coverage_enforce, Coverage_report
+  Use accel_coverage_mod, only: Coverage_enforce, Coverage_report, Coverage_add, Coverage_set_path, COV_HOST
   Use comm_mod, only: is_root
   Use Hamiltonian_main, only: Group_Comm
   Use accelerate_mod, only: Local_update_on_device
@@ -156,10 +157,29 @@ contains
     If (gpu_active) Call gpu_tau_setup(walker)
     ! device coverage (ADR 0011): the steps registered above and by the slots; the strict setting stops a run with a host variant
     Call gpu_upd_coverage()
+    Call run_coverage()
+    Call Coverage_set_path(gpu_active)
     Call Coverage_enforce(Accel_get_log('coverage_strict'), .true., file_info, is_root(Group_Comm))
     Call Coverage_report(file_info, is_root(Group_Comm), .true.)
 #endif
   end Subroutine Device_setup
+
+  !> The parts of a device run that are host code by construction, registered where the run accepts them (device coverage,
+  !> ADR 0011): the sweeps of sequential and global-tau MALA (gpu_host_sweep), the global moves, the determinants of HMC and
+  !> global MALA. Only with an active device path (else the entry of the inactive path says it).
+  Subroutine run_coverage()
+#ifdef ALF_GPU
+    If (.not. gpu_active) return
+    If (get_Sequential_MALA()) Call Coverage_add('Sequential_scheme', 'sequential MALA sweeps', COV_HOST, &
+         & 'the sweeps run on the host G (gpu_host_sweep)')
+    If (get_Global_tau_MALA_moves()) Call Coverage_add('Sequential_scheme', 'global tau MALA sweeps', COV_HOST, &
+         & 'the sweeps run on the host G (gpu_host_sweep)')
+    If (get_Global_moves()) Call Coverage_add('walker_sync', 'global moves (Global_Updates)', COV_HOST, &
+         & 'host code, bracketed by the walker copies of the slot walker_sync')
+    If (get_HMC() .or. get_Global_MALA_moves()) Call Coverage_add('langevin_forces', 'fermion determinants of HMC / global MALA', &
+         & COV_HOST, 'Compute_Fermion_Det on a storage rebuilt on the host')
+#endif
+  end Subroutine run_coverage
 
   !--------------------------------------------------------------------
   !> @brief

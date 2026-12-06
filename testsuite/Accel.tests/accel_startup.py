@@ -70,6 +70,15 @@ CASES = [
 ]
 
 DEBUG = 'Debug_file = "debug"'
+
+# cases of a GPU build that is a debug build: (name, VAR_QMC line, acceleration file, debug file, "stop"/"run", regex)
+# ALF_GPU_FAULT=ownloop (gpu_fault = ownloop): the probe sees the first scalar observable read G in a loop of its own
+DEBUG_GPU_CASES = [
+    ("coverage-ownloop-strict-stops", ACCEL + "\n" + DEBUG, '&ACCEL\ncoverage_strict = .true.\n/\n', '&DEBUG\ngpu_fault = ownloop\n/\n', "stop",
+     r"(?s)coverage_strict = \.true\., but this run would use host variants.*HOST VARIANT\s+observable Kin\s+own loop: reads G outside"),
+    ("coverage-ownloop-runs-without-strict", ACCEL + "\n" + DEBUG, '&ACCEL\n/\n', '&DEBUG\ngpu_fault = ownloop\n/\n', "run",
+     r"(?s)DEVICE COVERAGE.*HOST VARIANT\s+observable Kin\s+own loop: reads G outside.*Host variants: [1-9]"),
+]
 RED = r"\x1b\[1;31m"
 
 # debug namelist cases: (name, build "debug"/"prod"/"any", VAR_QMC line, debug file text, environment, "stop"/"run",
@@ -163,12 +172,20 @@ GPU_CASES = [
     # device coverage (ticket #40, ADR 0011): the report is in the info file; the strict setting stops a device run that has a host variant
     ("coverage-report-gpu", None, None, "run",
      r"(?s)DEVICE COVERAGE.*measure\s+openmp_offload\s+device.*device\s+observable Green.*Host variants: 0"),
+    ("coverage-gpu-disable-rows", ACCEL, '&ACCEL\ngpu_disable = .true.\n/\n', "run",
+     r"(?s)DEVICE COVERAGE.*measure\s+openmp_offload\s+host variant: the device path is inactive.*HOST VARIANT\s+every step and observable"),
     ("coverage-strict-clean", ACCEL, '&ACCEL\ncoverage_strict = .true.\n/\n', "run",
      r"(?s)coverage_strict\s*= \.true\.\s+\(file\).*DEVICE COVERAGE.*Host variants: 0"),
     ("coverage-host-measure-reported", ACCEL, '&ACCEL\nmeasure = "host"\n/\n', "run",
      r"(?s)DEVICE COVERAGE.*measure\s+host\s+host variant.*HOST VARIANT\s+observable Kin\s+measure = host.*Host variants: [1-9]"),
     ("coverage-strict-host-measure", ACCEL, '&ACCEL\ncoverage_strict = .true.\nmeasure = "host"\n/\n', "stop",
      r"(?s)coverage_strict = \.true\., but this run would use host variants.*HOST VARIANT\s+observable Kin"),
+    ("coverage-global-moves-reported", ACCEL + "\nGlobal_moves = .T.", '&ACCEL\n/\n', "run",
+     r"(?s)DEVICE COVERAGE.*HOST VARIANT\s+global moves \(Global_Updates\).*Host variants: [1-9]"),
+    ("coverage-strict-global-moves", ACCEL + "\nGlobal_moves = .T.", '&ACCEL\ncoverage_strict = .true.\n/\n', "stop",
+     r"(?s)coverage_strict = \.true\., but this run would use host variants.*HOST VARIANT\s+global moves \(Global_Updates\)"),
+    ("coverage-strict-time-displaced-host", ACCEL + "\nLtau = 1", '&ACCEL\ncoverage_strict = .true.\ntime_displaced = "host"\n/\n', "stop",
+     r"(?s)HOST VARIANT\s+observable Green \(time-displaced\)\s+the time-displaced pass is on the host: time_displaced = host"),
     ("coverage-strict-gpu-disable", ACCEL, '&ACCEL\ncoverage_strict = .true.\ngpu_disable = .true.\n/\n', "stop",
      r"(?s)coverage_strict = \.true\., but this run would use host variants.*HOST VARIANT\s+every step and observable\s+disabled by gpu_disable"),
 ]
@@ -275,6 +292,10 @@ def main():
         if (only is not None and name not in only) or build == ("prod" if a.debug_build else "debug"):
             continue
         failed += not run_case(alf, exe, a.work, mpi, (name, extra, None, expect, regex), dtext, env, where)
+    if a.debug_build and a.gpu_build:
+        for name, extra, accel, dtext, expect, regex in DEBUG_GPU_CASES:
+            if only is None or name in only:
+                failed += not run_case(alf, exe, a.work, mpi, (name, extra, accel, expect, regex), dtext, None, "all")
     print("FAILED: %d" % failed)
     sys.exit(1 if failed else 0)
 

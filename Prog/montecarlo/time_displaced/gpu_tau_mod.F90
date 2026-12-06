@@ -89,7 +89,7 @@ Module gpu_tau_mod
 #if defined(STAB3)
   Use gpu_stab_mod, only: k_rowscale_d
 #endif
-  Use gpu_measure_mod, only: gpu_measure_tau_dev, gpu_measure_g00_same
+  Use gpu_measure_mod, only: gpu_measure_tau_dev, gpu_measure_g00_same, gpu_measure_register_tau
   Implicit none
 
   Private
@@ -180,6 +180,7 @@ Contains
        call tau_off_refuse(trim(reason))
        if (gpu_active) call info_line('GPU tau pass (step 1e): OFF, reason: '//trim(reason))
        if (gpu_active .and. get_Ltau() == 1) call Coverage_add('time_displaced', 'tau pass (step 1e)', COV_HOST, trim(reason))
+       if (gpu_active) call gpu_measure_register_tau(trim(reason))
        return
     endif
     t_N = Ndim; t_N2 = 2*Ndim; t_nfe = N_FL_eff
@@ -216,6 +217,7 @@ Contains
     gpu_tau_on = .true.
     gpu_stab_tau_dev = .true.
     call Coverage_add('time_displaced', 'tau pass (step 1e)', COV_DEVICE)
+    call gpu_measure_register_tau('')
     write(line,'(A,I0,A,I0,A,I0)') 'GPU tau pass (step 1e): ACTIVE (propagation, WRAPUR, CGR2_2, precision check and observables on the device), N = ', &
          & n, ', Nstm = ', walker%NSTM, ', flavours ', t_nfe
 #if defined(STABLOG)
