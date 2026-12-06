@@ -126,5 +126,6 @@ output file (12:30:15), 572679 from its first output directory (13:11:06) to the
 | 2026-12-06 | 572714 | SuperMUC-NG Ph2, partition test, 1 node (one tile used) | 0.17 (607 s) | 0.67 | #39 after merging #38 (99b872cd), DEBUG build: replay (S2) 34 cases PASSED (sp-auto ACTIVE 3.63e-11 vs tol 7.6e-10, fault-sp-auto rejected, z2-auto OFF); `--update-bytes`: ONEMKL sp-auto 542829, z2-auto 484283 |
 | 2026-12-06 | (no Slurm, nohup) | A30 (`ssh nividia`) | 0.03 (122 s) | - | #39 at 99b872cd, DEBUG build: replay PASSED (sp-auto 5.13e-11 vs tol 9.9e-10); `--update-bytes`: CUDA sp-auto 554975, z2-auto 478042 |
 | 2026-12-06 | - | MI210 (`ssh amd`) | - | - | #39 at 99b872cd: AMDGPU noMPI GPU=amd compiles (lib, program); not run |
+| 2026-12-06 | (no Slurm, nohup) | A30 (`ssh nividia`) | 0.08 (302 s, two DEBUG builds and runs) | - | #39 review of PR 46, at badb7a1e: unforced same-seed gpu_e2e `sp-vxb-nat` (device vertex blocks vs host run) PASSED, confout byte-identical, Pot scaled 4.96e-12 vs tol 1e-9; with the S0 factor dropped from the block body (alf_vxb_body.h:221, planted) FAILED (confout differs, Pot scaled 1.09) |
 
 #39 total: 5.04 GPU-h (SuperMUC total 16.11 + 2.20 (572499/572500, rows still missing above, per SPEED_PHASE_GRILL_DRAFT) + 2.91 (#38, above) + 5.04 = 26.26 of 1000).
