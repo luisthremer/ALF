@@ -224,11 +224,18 @@ Contains
     Character (len=*), intent(inout) :: reason, treason
     Type (snap_t) :: sn
     Complex (Kind=Kind(0.d0)), allocatable :: Gz(:,:,:), Gy(:,:,:)
-    Logical :: lk
+    Logical :: lk, eq_g, tau_g, rc_w
     m_nd = size(G_d,1); m_nfl = size(G_d,3)
     allocate(Gz(m_nd, m_nd, m_nfl), Gy(m_nd, m_nd, m_nfl))
     Gz = (0.d0, 0.d0); Gy = (0.d0, 0.d0)
     call snap(sn, .true.)
+    ! probes (the observables are restored after each): a formula of Obser / ObserT that reads G outside the helpers
+    ! changes the observables differently for two different G; a reconstruction outside the helpers writes G
+    eq_g = reads_g(OBS_PLAN_EQ)
+    tau_g = .false.
+    if (get_Ltau() == 1 .and. allocated(Obs_tau)) tau_g = reads_g(OBS_PLAN_TAU)
+    rc_w = .false.
+    if (reconstruction_needed) rc_w = recon_writes_g()
     call Obs_dev_reset()
     ! the sequence of the host variant (measure_mod): Calc_Fl reconstruction, then ham%Obser / ham%ObserT
     call Obs_dev_record_begin(OBS_PLAN_EQ)
@@ -236,8 +243,11 @@ Contains
     call ham%Obser(Gz, (1.d0, 0.d0), 1, 1.d0)
     lk = Obs_dev_record_end()
     eq_ok = plan_ok(OBS_PLAN_EQ, lk, reason)
-    if (eq_ok .and. reconstruction_needed .and. .not. has_step(OBS_PLAN_EQ, OBS_STEP_RECON)) then
+    if (eq_ok .and. reconstruction_needed .and. (rc_w .or. .not. has_step(OBS_PLAN_EQ, OBS_STEP_RECON))) then
        eq_ok = .false.; reason = 'Calc_Fl reconstruction outside the Predefined_Obs helpers'
+    endif
+    if (eq_ok .and. eq_g) then
+       eq_ok = .false.; reason = 'a formula of Obser reads G outside the Predefined_Obs helpers'
     endif
     tau_ok = .false.
     if (eq_ok .and. get_Ltau() == 1 .and. allocated(Obs_tau)) then
@@ -250,8 +260,11 @@ Contains
        call ham%ObserT(0, Gz, Gz, Gz, Gz, (1.d0, 0.d0), 1.d0)
        lk = Obs_dev_record_end()
        tau_ok = plan_ok(OBS_PLAN_TAU, lk, treason)
-       if (tau_ok .and. reconstruction_needed .and. .not. has_step(OBS_PLAN_TAU, OBS_STEP_TRECON)) then
+       if (tau_ok .and. reconstruction_needed .and. (rc_w .or. .not. has_step(OBS_PLAN_TAU, OBS_STEP_TRECON))) then
           tau_ok = .false.; treason = 'Calc_Fl reconstruction outside the Predefined_Obs helpers'
+       endif
+       if (tau_ok .and. tau_g) then
+          tau_ok = .false.; treason = 'a formula of ObserT reads G outside the Predefined_Obs helpers'
        endif
     endif
     call snap(sn, .false.)
@@ -264,6 +277,77 @@ Contains
     endif
     if (.not. eq_ok) call Obs_dev_reset()
   End Subroutine record_plans
+
+  !> Probe of plan p (OBS_PLAN_EQ: ham%Obser, OBS_PLAN_TAU: ham%ObserT) in RECORD mode, twice, on two different G: .true. if
+  !> the observables differ (a formula reads G outside the helpers, which add nothing in RECORD mode; formulas of the fields
+  !> only give the same numbers twice). The observables and the plan are reset afterwards.
+  Logical Function reads_g(p)
+    Integer, intent(in) :: p
+    Type (snap_t) :: s0, sa, sb
+    Complex (Kind=Kind(0.d0)), allocatable :: GA(:,:,:), GB(:,:,:)
+    Logical :: lk
+    allocate(GA(m_nd, m_nd, m_nfl), GB(m_nd, m_nd, m_nfl))
+    call probe_g(GA, 1); call probe_g(GB, 2)
+    call snap(s0, .true.)
+    call one_run(GA, sa)
+    call snap(s0, .false.)
+    call snap(s0, .true.)
+    call one_run(GB, sb)
+    call snap(s0, .false.)
+    reads_g = any(sa%n /= sb%n) .or. any(sa%s /= sb%s) .or. any(sa%z /= sb%z)
+    deallocate(sa%n, sa%s, sa%z, sb%n, sb%s, sb%z, GA, GB)
+    call Obs_dev_reset()
+  contains
+    Subroutine one_run(G, sx)
+      Complex (Kind=Kind(0.d0)), intent(inout) :: G(:,:,:)
+      Type (snap_t), intent(inout) :: sx
+      call Obs_dev_reset()
+      call Obs_dev_record_begin(p)
+      if (p == OBS_PLAN_EQ) then
+         call ham%Obser(G, (1.d0, 0.d0), 1, 1.d0)
+      else
+         call ham%ObserT(0, G, G, G, G, (1.d0, 0.d0), 1.d0)
+      endif
+      lk = Obs_dev_record_end()
+      call snap(sx, .true.)
+    End Subroutine one_run
+  End Function reads_g
+
+  !> Probe of the reconstruction in RECORD mode: .true. if ham%GR_reconstruction or ham%GRT_reconstruction writes G (the
+  !> helpers only record there, so a loop of the model's own did it). The plan is reset afterwards.
+  Logical Function recon_writes_g()
+    Complex (Kind=Kind(0.d0)), allocatable :: GA(:,:,:), GB(:,:,:), GA0(:,:,:), GB0(:,:,:)
+    Logical :: lk
+    allocate(GA(m_nd, m_nd, m_nfl), GB(m_nd, m_nd, m_nfl), GA0(m_nd, m_nd, m_nfl), GB0(m_nd, m_nd, m_nfl))
+    call probe_g(GA0, 1); call probe_g(GB0, 2)
+    GA = GA0; GB = GB0
+    call Obs_dev_reset()
+    call Obs_dev_record_begin(OBS_PLAN_EQ)
+    call ham%GR_reconstruction(GA)
+    lk = Obs_dev_record_end()
+    recon_writes_g = any(GA /= GA0)
+    GA = GA0
+    call Obs_dev_record_begin(OBS_PLAN_TAU)
+    call ham%GRT_reconstruction(GA, GB)
+    lk = Obs_dev_record_end()
+    recon_writes_g = recon_writes_g .or. any(GA /= GA0) .or. any(GB /= GB0)
+    deallocate(GA, GB, GA0, GB0)
+    call Obs_dev_reset()
+  End Function recon_writes_g
+
+  !> a dense G without symmetries for the probes (variant v = 1, 2: two different ones)
+  Subroutine probe_g(G, v)
+    Complex (Kind=Kind(0.d0)), intent(out) :: G(:,:,:)
+    Integer, intent(in) :: v
+    Integer :: i, j, f
+    do f = 1, size(G,3)
+       do j = 1, size(G,2)
+          do i = 1, size(G,1)
+             G(i,j,f) = cmplx(0.3d0*sin(dble(v*i + 3*j + 7*f)), 0.2d0*cos(dble(2*i + v*j + 5*f)), kind(0.d0))
+          enddo
+       enddo
+    enddo
+  End Subroutine probe_g
 
   !> .true. if plan p has a step of kind knd
   Logical Function has_step(p, knd)

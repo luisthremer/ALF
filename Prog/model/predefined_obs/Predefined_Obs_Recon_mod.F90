@@ -43,6 +43,10 @@
 !> G(i,j,nf_r) = delta_ij - X(i,j) op(G(j,i,nf_c)), i, j = 1..size(G,1); op = conjg if conj.
 !> Time displaced, Predefined_Obs_reconstruct_tau: without X, GT0_r = op(GT0_c), G0T_r = op(G0T_c) on i, j = 1..size(GT0,1);
 !> with X, G0T(i,j,nf_r) = -X(i,j) op(GT0(j,i,nf_c)) and GT0(i,j,nf_r) = -X(i,j) op(G0T(j,i,nf_c)) on i, j = 1..size(X,1).
+!>
+!> Contract for a device variant: X is recorded once with the plan and must be the same in every call of the run (a
+!> different X stops the run). A GR_reconstruction / GRT_reconstruction must do all its work through these helpers: a loop
+!> of its own would write the host copy, not the device G; the recording sees such a write and the host variant measures.
 !--------------------------------------------------------------------
 module Predefined_Obs_Recon
   use Predefined_Obs_device, only: Obs_dev_recon, Obs_dev_trecon, OBS_RC_COPY, OBS_RC_PH

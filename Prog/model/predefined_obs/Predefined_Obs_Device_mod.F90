@@ -313,14 +313,16 @@ contains
   end subroutine close_step
 
 !--------------------------------------------------------------------
-!> @brief Equal-time Green function helper (Predefined_Obs_GRC): .true. if the helper must not form GRC (RECORD, RUN:
-!> the device steps read G itself).
+!> @brief Equal-time Green function helper (Predefined_Obs_GRC): .true. if the helper must not form GRC (RUN: the device
+!> steps read G itself). RECORD forms it (.false.), so a formula of the model that reads GRC outside the helpers changes
+!> the observables with G, which the recording sees (gpu_measure_mod: G read outside the helpers).
 !--------------------------------------------------------------------
   logical function Obs_dev_grc()
     integer :: k
     Obs_dev_grc = .true.
     if (obs_mode == OBS_RECORD) then
        k = new_step(OBS_STEP_GRC, 'GRC')
+       Obs_dev_grc = .false.
     else
        k = next_step(OBS_STEP_GRC, 'GRC')
     endif
@@ -625,6 +627,7 @@ contains
     select case (obs_mode)
     case (OBS_RUN)
        k = next_step(OBS_STEP_RECON, 'reconstruction')
+       call check_x(k, X)
        call dev_recon(k, G, size(G, 1), size(G, 3))
     case (OBS_RECORD)
        k = new_step(OBS_STEP_RECON, 'reconstruction')
@@ -644,6 +647,7 @@ contains
     select case (obs_mode)
     case (OBS_RUN)
        k = next_step(OBS_STEP_TRECON, 'reconstruction tau')
+       call check_x(k, X)
        call dev_trecon(k, GT0, G0T, size(GT0, 1), size(GT0, 3))
     case (OBS_RECORD)
        k = new_step(OBS_STEP_TRECON, 'reconstruction tau')
@@ -660,6 +664,27 @@ contains
        call sequence_error(trim(obs_steps(k)%what)//trim(msg))
     endif
   end subroutine check_nw
+
+  !> RUN: the sign table X of reconstruction step k must be the one recorded with the plan (the device keeps that copy;
+!> X must be constant over the run). A difference stops the run.
+  subroutine check_x(k, X)
+    integer, intent(in) :: k
+    real(kind=kind(0.d0)), intent(in), optional :: X(:,:)
+    integer :: m
+    associate (s => obs_steps(k))
+      if (present(X) .neqv. (s%sub == OBS_RC_PH)) then
+         call sequence_error(trim(s%what)//': sign table given / not given unlike the recorded plan')
+      endif
+      if (.not. present(X)) return
+      m = size(X)
+      if (size(X, 1) /= s%n .or. m /= s%n*s%n) then
+         call sequence_error(trim(s%what)//': sign table of another size than the recorded one')
+      endif
+      if (any(reshape(X, [m]) /= obs_tx(s%x0+1:s%x0+m))) then
+         call sequence_error(trim(s%what)//': sign table X changed since the plan was recorded (it must be constant)')
+      endif
+    end associate
+  end subroutine check_x
 
   subroutine recon_record(k, mode, nfr, nfc, conj, nd, nfl, X)
     integer, intent(in) :: k, mode, nfr, nfc, nd, nfl
