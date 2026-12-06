@@ -44,22 +44,20 @@ Module qmc_sweep_mod
   !> @details
   !> The measurement calls (slot Measure_eq, Tau_m, Tau_p) are the points where a
   !> GPU build needs the Green function on the host. With the device
-  !> stabilisation (gpu_stab_on) the UDV states and G stay on the device: the
-  !> sweeps call gpu_stab_* in place of WRAPUR/WRAPUL, the exchange with the
-  !> storage and the recompute of G (Stabilise), and fetch G (gpu_g_host) before each host
+  !> stabilisation (gpu_stab_on) the UDV states and G stay on the device (the device
+  !> variant of the slot, householder_qr_device_mod): the sweeps fetch G (gpu_g_host) before each host
   !> reader of walker%GR.
   !--------------------------------------------------------------------
 
-  Use qmc_walker_mod, only: qmc_walker_t, Reset_udv
+  Use qmc_walker_mod, only: qmc_walker_t
   Use stabilisation_mod, only: Stab_begin, Stabilise
-  Use Hamiltonian_main, only: ham, Ltrot, Thtrot, Projector, N_FL_eff, Ndim, N_FL
+  Use Hamiltonian_main, only: ham, Ltrot, Thtrot, Projector, Ndim, N_FL
   Use Wrapgr_mod, only: WRAPGRUP, WRAPGRDO
   Use Tau_m_mod, only: Tau_m
   Use Tau_p_mod, only: Tau_p
   Use accelerate_mod, only: Measure_eq
 #ifdef ALF_GPU
-  Use gpu_stab_mod, only: gpu_stab_on, gpu_stab_wrapur, gpu_stab_wrapul, gpu_stab_exchange, gpu_stab_recompute, &
-       &                  gpu_stab_reset_l, gpu_stab_reset_r, gpu_stab_reset_st, gpu_stab_export_r
+  Use gpu_stab_mod, only: gpu_stab_on, gpu_stab_export_r
   Use gpu_update_mod, only: gpu_g_host
   Use gpu_measure_mod, only: gpu_measure_eq_dev, gpu_measure_g_dev
   Use device_memory_mod, only: G_d
@@ -86,19 +84,12 @@ Module qmc_sweep_mod
     !--------------------------------------------------------------------
     Subroutine Sweep_up(walker)
       Type (qmc_walker_t), intent(inout) :: walker
-      Integer :: NST, NTAU, NTAU1, NT1, NVAR, nf_eff
+      Integer :: NST, NTAU, NTAU1, NT1
       Real (Kind=Kind(0.d0)) :: Mc_step_weight
 
       ! Propagation from 1 to Ltrot
       ! Set the right storage to 1
       Call Stab_begin(walker, +1)
-#ifdef ALF_GPU
-      If (gpu_stab_on) then
-         Do nf_eff = 1, N_FL_eff
-            Call gpu_stab_reset_r(nf_eff)
-         ENDDO
-      Endif
-#endif
 
       NST = 1
       DO NTAU = 0, LTROT-1
@@ -110,21 +101,7 @@ Module qmc_sweep_mod
 
          If (NTAU1 == walker%Stab_nt(NST) ) then
             NT1 = walker%Stab_nt(NST-1)
-#ifdef ALF_GPU
-            If (gpu_stab_on) then
-               CALL gpu_stab_wrapur(NT1, NTAU1)
-               Do nf_eff = 1, N_FL_eff
-                  Call gpu_stab_exchange(NST, nf_eff, .true., walker%udvst(NST, nf_eff))
-               ENDDO
-               NVAR = 1
-               IF (NTAU1 .GT. LTROT/2) NVAR = 2
-               Call gpu_stab_recompute(walker, NVAR)
-            else
-#endif
             Call Stabilise(walker, NST, +1)
-#ifdef ALF_GPU
-            Endif
-#endif
             NST = NST + 1
          ENDIF
 
@@ -162,17 +139,10 @@ Module qmc_sweep_mod
     !--------------------------------------------------------------------
     Subroutine Sweep_down(walker)
       Type (qmc_walker_t), intent(inout) :: walker
-      Integer :: NST, NTAU, NTAU1, NT, NT1, NVAR, nf_eff
+      Integer :: NST, NTAU, NTAU1, NT, NT1
       Real (Kind=Kind(0.d0)) :: Mc_step_weight
 
       Call Stab_begin(walker, -1)
-#ifdef ALF_GPU
-      If (gpu_stab_on) then
-         Do nf_eff = 1, N_FL_eff
-            Call gpu_stab_reset_l(nf_eff)
-         ENDDO
-      Endif
-#endif
 
       NST = walker%NSTM-1
       DO NTAU = LTROT,1,-1
@@ -202,26 +172,13 @@ Module qmc_sweep_mod
          ENDIF
          IF ( walker%Stab_nt(NST) == NTAU1 .AND. NTAU1.NE.0 ) THEN
             NT1 = walker%Stab_nt(NST+1)
-#ifdef ALF_GPU
-            If (gpu_stab_on) then
-               CALL gpu_stab_wrapul(NT1, NTAU1)
-               do nf_eff = 1,N_FL_eff
-                  ! with Ltau = 1 the new udvst(NST) is also copied to the host object (read by TAU_M)
-                  Call gpu_stab_exchange(NST, nf_eff, .false., walker%udvst(NST, nf_eff))
-               ENDDO
-               NVAR = 1
-               IF (NTAU1 .GT. LTROT/2) NVAR = 2
-               Call gpu_stab_recompute(walker, NVAR)
-               ! projector: the host Tau_p below reads udvr and GR (udvst came over at the exchange)
-               IF( get_Ltau() == 1 .and. Projector .and. walker%Stab_nt(NST)<=THTROT+1 .and. THTROT+1<walker%Stab_nt(NST+1) ) then
-                  Call gpu_stab_export_r(walker%udvr)
-                  Call gpu_g_host(walker%GR)
-               endif
-            else
-#endif
             Call Stabilise(walker, NST, -1)
 #ifdef ALF_GPU
-            Endif
+            ! projector: the host Tau_p below reads udvr and GR (udvst came over at the exchange)
+            If (gpu_stab_on .and. get_Ltau() == 1 .and. Projector .and. walker%Stab_nt(NST)<=THTROT+1 .and. THTROT+1<walker%Stab_nt(NST+1)) then
+               Call gpu_stab_export_r(walker%udvr)
+               Call gpu_g_host(walker%GR)
+            endif
 #endif
             IF( get_Ltau() == 1 .and. Projector .and. walker%Stab_nt(NST)<=THTROT+1 .and. THTROT+1<walker%Stab_nt(NST+1) ) then
                Call tau_p ( walker%udvl, walker%udvr, walker%udvst, walker%GR, walker%PHASE, walker%NSTM, walker%STAB_NT, NST,  get_LOBS_ST(), get_LOBS_EN() )
@@ -233,27 +190,10 @@ Module qmc_sweep_mod
       !Calculate and compare green functions on time slice 0.
       NT1 = walker%Stab_nt(0)
       NT  = walker%Stab_nt(1)
-#ifdef ALF_GPU
-      If (gpu_stab_on) then
-         CALL gpu_stab_wrapul(NT, NT1)
-         Do nf_eff = 1, N_FL_eff
-            Call gpu_stab_reset_r(nf_eff)
-         ENDDO
-         Call Reset_udv(walker%udvr, 'r')
-         NVAR = 1
-         Call gpu_stab_recompute(walker, NVAR)
-         NST =  walker%NSTM
-         Do nf_eff = 1, N_FL_eff
-            Call gpu_stab_reset_st(NST, nf_eff)
-         ENDDO
-         Call Reset_udv(walker%udvst(NST,:), 'l')
-         ! projector: the host Tau_p after the sweep reads GR (udvr was reset on the host above)
-         IF ( get_LTAU() == 1 .and. Projector .and. walker%Stab_nt(1) > THTROT+1 ) Call gpu_g_host(walker%GR)
-      else
-#endif
       Call Stabilise(walker, 0, -1)
 #ifdef ALF_GPU
-      Endif
+      ! projector: the host Tau_p after the sweep reads GR (udvr was reset on the host)
+      If (gpu_stab_on .and. get_LTAU() == 1 .and. Projector .and. walker%Stab_nt(1) > THTROT+1) Call gpu_g_host(walker%GR)
 #endif
 
       IF ( get_Ltau() == 1 .and. .not. Projector ) then

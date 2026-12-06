@@ -95,11 +95,9 @@ Module gpu_stab_mod
 
   Use iso_fortran_env, only: output_unit, error_unit, int64
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
-  Use Hamiltonian_main, only: Ndim, N_FL, N_FL_eff, N_SUN, Calc_Fl_map, Nsigma, Op_V, ham, reconstruction_needed, &
-       &                      Projector, WF_L, WF_R
-  Use Operator_mod, only: Op_phase
+  Use Hamiltonian_main, only: Ndim, N_FL, N_FL_eff, Calc_Fl_map, Nsigma, Op_V, Projector, WF_L, WF_R
   Use QDRP_mod, only: Pivot_phase
-  Use Control, only: Control_PrecisionG_vals, Control_PrecisionP, Control_Check_Phase, Control_Is_Finite
+  Use Control, only: Control_PrecisionG_vals, Control_Check_Phase, Control_Is_Finite
   Use MyMats, only: COMPARE
   Use wrapur_mod, only: WRAPUR
   Use wrapul_mod, only: WRAPUL
@@ -116,7 +114,8 @@ Module gpu_stab_mod
   Use QMC_runtime_var, only: get_Ltau
   Use accel_config_mod, only: Accel_get_str
   Use debug_config_mod, only: Debug_is
-  Use qmc_walker_mod, only: qmc_walker_t
+  Use qmc_walker_mod, only: qmc_walker_t, Walker_stack_on_device
+  Use stabilisation_mod, only: g_check_t
   Use UDV_State_mod, only: UDV_State
   Use device_memory_mod, only: Dev_map_proj, Dev_map_stab, Dev_map_walkers, Dev_unmap_proj, Dev_unmap_stab, &
        &                       Dev_unmap_walkers, nsigma_d, G_d, udv_U, udv_V, udv_D, udv_L, udw_U, udw_V, udw_D, udw_L, sA, &
@@ -133,7 +132,7 @@ Module gpu_stab_mod
 
   Private
   Public :: gpu_stab_on, gpu_stab_setup, gpu_stab_finalize
-  Public :: gpu_stab_wrapur, gpu_stab_wrapul, gpu_stab_exchange, gpu_stab_store_l, gpu_stab_cgr, gpu_stab_recompute
+  Public :: gpu_stab_wrapur, gpu_stab_wrapul, gpu_stab_exchange, gpu_stab_store_l, gpu_stab_cgr
   Public :: gpu_stab_reset_l, gpu_stab_reset_r, gpu_stab_reset_st, gpu_stab_put_udv, gpu_stab_untrack, gpu_stab_export_r
   Public :: gpu_temper_pre, gpu_temper_post
   Public :: gpu_walker_store, gpu_walker_load, gpu_walker_finalize   ! T12 B1: device state per walker
@@ -243,6 +242,7 @@ Contains
        call gpu_stab_reset_st(s_nstm, nfe)
     enddo
     gpu_stab_on = .true.
+    Walker_stack_on_device = .true.
     write(line,'(A,I0,A,I0)') 'GPU stabilization (step 1d): ACTIVE (decompose, CGR and precision check on the device), N = ', n, &
          & ', Nstm = ', s_nstm
 #if defined(STABLOG)
@@ -283,6 +283,7 @@ Contains
        deallocate(p_wf, p_S, p_R)
     endif
     gpu_stab_on = .false.
+    Walker_stack_on_device = .false.
   end subroutine gpu_stab_finalize
 
 !====================================================================
@@ -793,14 +794,18 @@ Contains
 !> @param[out] phase phase of the determinant, as CGR
 !> @param[in] with_prec precision check on/off
 !> @param[in] lazy device-authoritative G
+!> @param[out] chk optional (with_prec): the four numbers of the check, xmax, xsum, number of non-finite entries of the new and
+!>   of the wrapped G; if present they are returned and Control_PrecisionG_vals is NOT called (the stabilisation slot judges
+!>   them, stabilisation_mod), if absent the check is judged here (Langevin force pass, tests)
 !--------------------------------------------------------------------
-  Subroutine gpu_stab_cgr(nfe, nf, nvar, G, phase, with_prec, lazy)
+  Subroutine gpu_stab_cgr(nfe, nf, nvar, G, phase, with_prec, lazy, chk)
     Implicit none
     Integer, intent(in) :: nfe, nf, nvar
     Complex (Kind=Kind(0.d0)), intent(inout) :: G(Ndim,Ndim,N_FL)
     Complex (Kind=Kind(0.d0)), intent(out) :: phase
     Logical, intent(in) :: with_prec
     Logical, intent(in), optional :: lazy
+    Type (g_check_t), intent(inout), optional :: chk
     Integer :: n, i, j
     Real (Kind=Kind(0.d0)) :: xmax, xsum
     Integer :: nna, nnb
@@ -860,40 +865,13 @@ Contains
     endif
     if (with_prec) then
        call dev_prec(n, st_Gn, st_Gt, xmax, xsum, nna, nnb)
-       call Control_PrecisionG_vals(xmax, xsum, nna, nnb, n)
+       if (present(chk)) then
+          chk%xmax = xmax; chk%xsum = xsum; chk%n_bad_new = nna; chk%n_bad_old = nnb
+       else
+          call Control_PrecisionG_vals(xmax, xsum, nna, nnb, n)
+       endif
     endif
   end subroutine gpu_stab_cgr
-
-!--------------------------------------------------------------------
-!> @brief
-!> Stabilisation point of the sweep on the device: Recompute_GR_phase of qmc_walker_mod for the device states.
-!> @details
-!> Per computed flavour the device CGR with the precision check, then Op_phase, the product of the flavour phases,
-!> Control_PrecisionP and walker%Phase on the host.  walker%GR is not written (G stays on the device).
-!> @param[inout] walker the walker (Phase, Phase_array, GR as host copy)
-!> @param[in] NVAR CGR variant (1 or 2)
-!--------------------------------------------------------------------
-  Subroutine gpu_stab_recompute(walker, NVAR)
-    Implicit none
-    Type (qmc_walker_t), intent(inout) :: walker
-    Integer, intent(in) :: NVAR
-    Integer :: nf, nf_eff
-    Complex (Kind=Kind(0.d0)) :: Z, Z1
-
-    walker%Phase_array = cmplx(1.d0, 0.d0, kind(0.D0))
-    do nf_eff = 1, N_FL_eff
-       nf = Calc_Fl_map(nf_eff)
-       call gpu_stab_cgr(nf_eff, nf, NVAR, walker%GR, Z1, .true., .true.)
-       call Op_phase(Z1, OP_V, Nsigma, nf)
-       walker%Phase_array(nf) = Z1
-    enddo
-    ! phases of the non-calculated flavours, as Recompute_GR_phase
-    if (reconstruction_needed) call ham%weight_reconstruction(walker%Phase_array)
-    Z = product(walker%Phase_array)
-    Z = Z**N_SUN
-    Call Control_PrecisionP(Z, walker%Phase)
-    walker%Phase = Z
-  end subroutine gpu_stab_recompute
 
   !> Control_PrecisionG as a reduction: xmax = max |A-B|, xsum = sum |A-B| (xmean = xsum/N^2), NaN or Inf entries of A and B.
   !> Such entries do not enter xmax/xsum.  One D->H of four numbers.
