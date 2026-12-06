@@ -139,6 +139,17 @@ def execute(exe, directory, launcher, ranks):
     return res.returncode
 
 
+def print_tail(directory, n=20):
+    """Last lines of a stopped run's stdout (CI keeps no run directories, so the error message goes to the log)."""
+    try:
+        with open(os.path.join(directory, "stdout"), errors="replace") as out:
+            lines = out.read().splitlines()[-n:]
+    except OSError as err:
+        lines = ["(no stdout: %s)" % err]
+    for line in lines:
+        print("      | " + line)
+
+
 def prepare(directory, texts, seeds, mpi_per, build):
     """Create the run directory: `parameters` (+ Temp_i/parameters in the tempering builds), seeds."""
     if os.path.exists(directory):
@@ -441,6 +452,7 @@ def main():
         if rcs["standard"] != 0:
             print("FAIL  %-34s standard run stops with exit code %d (see %s/stdout)"
                   % (name, rcs["standard"], dirs["standard"]))
+            print_tail(dirs["standard"])
             failed += 1
             continue
         frac = lowrank_fraction(dirs[next(v for v in variants if v != "standard")])
@@ -449,6 +461,7 @@ def main():
                 continue
             if rcs[scheme] != 0:
                 print("FAIL  %-34s %-14s exit code %d" % (name, scheme, rcs[scheme]))
+                print_tail(dirs[scheme])
                 failed += 1
                 continue
             same, d, problem = compare(dirs["standard"], dirs[scheme])
