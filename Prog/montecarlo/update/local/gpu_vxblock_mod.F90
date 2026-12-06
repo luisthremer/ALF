@@ -61,6 +61,8 @@
 !> (written by the gather kernel into XP) and one H->D of the packed outputs XP = [K | A | B | Gs]; per pass one D->H of the
 !> wrap matrices (WM, WI) and one H->D of the fields of the slice (nsigma_d(:,nt)); the decisions (vacc, phase) stay on the host.
 !> The flush GEMMs and the scatter are unchanged (they read K, A, B, Gs from XP).
+!> gpu_vxb_host_fast (experimental, default off; only with gpu_vxb_host): the host chain by alf_vxb_block_host_fast
+!> (alf_vxb_body_hostfast.h: the same operations per element in the same order, loops that the host compiler vectorises).
 !--------------------------------------------------------------------
 #ifdef ALF_GPU
 Module gpu_vxb_mod
@@ -86,7 +88,7 @@ Module gpu_vxb_mod
   Use omp_lib, only: omp_get_thread_num, omp_get_num_threads
 #define VXB_NATIVE 1
   Use iso_c_binding, only: c_ptr, c_int, c_loc, c_null_ptr
-  Use alf_vxb_mod, only: alf_vxb_maxm, alf_vxb_block_c, alf_vxb_block_host
+  Use alf_vxb_mod, only: alf_vxb_maxm, alf_vxb_block_c, alf_vxb_block_host, alf_vxb_block_host_fast
   Use accel_kernels_mod, only: kn_vxb_init, kn_vxb_stream
   Use gpu_uprof_mod, only: up_tic, up_toc, up_sync_toc, UP_VX_HOST, UP_VX_WMATS, UP_VX_GATHER, UP_VX_VERT, &
        & UP_VX_BLKEND, UP_VX_GEMM, UP_VX_SCATTER, UP_VX_RES
@@ -123,6 +125,7 @@ Module gpu_vxb_mod
   ! gpu_vxb_host: the vertex chain on the host (vxb_block_host).  XP(MB,4*MB) host + device, per block [K | A | B | Gs] in the
   ! columns 1:2m | 2m+1:3m | 3m+1:4m (leading dimension MB); on entry its columns 1:m hold G0(S,S) (k_gather_hx); G0h host only
   Logical, Save :: hx_on = .false.
+  Logical, Save :: hx_fast = .false.   ! gpu_vxb_host_fast
   Complex (Kind=Kind(0.d0)), Allocatable, Save, Target :: G0h(:,:)   ! XP: device_memory_mod
 
 Contains
@@ -182,6 +185,8 @@ Contains
           call info_line('GPU vertex blocks (P2.13): native block kernel (block state in shared memory)')
           if (hx_on) call info_line('GPU vertex blocks: vertex chain on the HOST (gpu_vxb_host, experimental): 1 host thread, per ' // &
                & 'block 1 D->H (G(S,S)) + 1 H->D (packed K, A, B, Gs), same kernel body')
+          if (hx_fast) call info_line('GPU vertex blocks: host vertex chain with the vectorised host loops (gpu_vxb_host_fast, ' // &
+               & 'experimental)')
        endif
     endif
     gpu_vxb_on = (vstate == 1)
@@ -203,6 +208,7 @@ Contains
     allocate(WM(NW,NW,2,3,nfl,nvmax), WI(3,3,nfl,nvmax))
     call Dev_map_vxblock()
     hx_on = (nfl == 1) .and. Accel_get_log('gpu_vxb_host')
+    hx_fast = hx_on .and. Accel_get_log('gpu_vxb_host_fast')
     if (hx_on) then
        allocate(XP(MB,4*MB), G0h(MB,MB))
        XP = (0.d0,0.d0); G0h = XP(1,1)
@@ -219,6 +225,7 @@ Contains
        call Dev_unmap_vxhost()
        deallocate(XP, G0h)
        hx_on = .false.
+       hx_fast = .false.
     endif
     deallocate(vn, vact, vacc, vpl, vex, vhs, vrw, bv, bS, bsz, ph_d, slot, Gs, Bm, KA, CT, RT, TC, BR, WM, WI, vrk)
     vstate = -1
@@ -440,8 +447,13 @@ Contains
     G0h(:,1:m) = XP(:,1:m)
     v1 = bv(1,b); v2 = bv(2,b)
     fault = merge(1, 0, fault_upd) + 2*DBG
-    rc = alf_vxb_block_host(m, v1, v2, nt, MB, nvmax, NW, V_NMAX, N_SUN, fault, size(nsigma_d,1), vn, vact, vacc, vpl, WI, vrk, &
-         & vex, vhs, vrw, G0h, WM, ph_d, XP(1,3*m+1), XP(1,2*m+1), XP(1,1), nsigma_d)
+    if (hx_fast) then
+       rc = alf_vxb_block_host_fast(m, v1, v2, nt, MB, nvmax, NW, V_NMAX, N_SUN, fault, size(nsigma_d,1), vn, vact, vacc, vpl, WI, &
+            & vrk, vex, vhs, vrw, G0h, WM, ph_d, XP(1,3*m+1), XP(1,2*m+1), XP(1,1), nsigma_d)
+    else
+       rc = alf_vxb_block_host(m, v1, v2, nt, MB, nvmax, NW, V_NMAX, N_SUN, fault, size(nsigma_d,1), vn, vact, vacc, vpl, WI, vrk, &
+            & vex, vhs, vrw, G0h, WM, ph_d, XP(1,3*m+1), XP(1,2*m+1), XP(1,1), nsigma_d)
+    endif
     if (rc /= 0) then
        write(*,*) 'gpu_vxb: host vertex chain failed, code ', rc
        call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
@@ -468,6 +480,7 @@ Contains
     Implicit none
     Call Accel_declare_flag('gpu_vxb', .true., ACCEL_EXPERIMENTAL)
     Call Accel_declare_flag('gpu_vxb_host', .false., ACCEL_EXPERIMENTAL)
+    Call Accel_declare_flag('gpu_vxb_host_fast', .false., ACCEL_EXPERIMENTAL)
     Call Accel_declare_number('gpu_vxb_m', 0, 0, huge(0), ACCEL_EXPERIMENTAL)
     Call Accel_declare_number('gpu_vxb_nt', 0, 0, huge(0), ACCEL_EXPERIMENTAL)
     Call Accel_declare_number('gpu_vxb_nat', -1, -1, 1, ACCEL_EXPERIMENTAL)

@@ -155,6 +155,11 @@ CASES = [
     # gpu_vxb_host: the vertex chain of every block on one host thread (same kernel body; rounding-level change of the device path)
     ("kondo-vxb-host", dict(KONDO, Sequential_scheme='"auto"'), {"ALF_GPU_DEBUG": "1", "ALF_GPU_VXB_HOST": "1", "ALF_GPU_VXB_M": "8"}, "okh"),
     ("tV-vxb-host", dict(TV, Sequential_scheme='"auto"'), {"ALF_GPU_DEBUG": "1", "ALF_GPU_VXB_HOST": "1", "ALF_GPU_VXB_M": "8"}, "okh"),
+    # gpu_vxb_host_fast: the host chain with the vectorised host-only loops (same operations per element as gpu_vxb_host)
+    ("kondo-vxb-host-fast", dict(KONDO, Sequential_scheme='"auto"'),
+     {"ALF_GPU_DEBUG": "1", "ALF_GPU_VXB_HOST": "1", "ALF_GPU_VXB_HOST_FAST": "1", "ALF_GPU_VXB_M": "8"}, "okh"),
+    ("tV-vxb-host-fast", dict(TV, Sequential_scheme='"auto"'),
+     {"ALF_GPU_DEBUG": "1", "ALF_GPU_VXB_HOST": "1", "ALF_GPU_VXB_HOST_FAST": "1", "ALF_GPU_VXB_M": "8"}, "okh"),
     ("kondo-vxb-off", dict(KONDO, Sequential_scheme='"auto"'), {"ALF_GPU_DEBUG": "1", "ALF_GPU_VXB_NAT": "0", "ALF_GPU_VXB_M": "8"}, "okh"),
     ("fault-upd-kondo-nat", dict(KONDO, Sequential_scheme='"auto"'), {"ALF_GPU_DEBUG": "1", "ALF_GPU_FAULT": "upd", "ALF_GPU_VXB_NAT": "1", "ALF_GPU_VXB_M": "8"}, "fault"),
     ("tV-standard", TV, {}, "okh"),
@@ -230,9 +235,10 @@ AUTO_REF = {"mz-auto-N4": ("mz-submatrix-N4", "Sequential scheme: AUTO -> SUBMAT
 # P2.11: auto cases that leave the explicit schemes for the device vertex blocks: label -> line of the info file of the active run
 VXB_LINE = "GPU vertex blocks (P2.11): ACTIVE"
 VXB_CASES = ("kondo-auto", "kondo-vxb-m8", "tV-auto", "tV-vxb-m8", "fault-upd-kondo-vxb", "kondo-vxb-nat", "tV-vxb-nat",
-             "fault-upd-kondo-nat", "kondo-vxb-host", "tV-vxb-host")
+             "fault-upd-kondo-nat", "kondo-vxb-host", "tV-vxb-host", "kondo-vxb-host-fast", "tV-vxb-host-fast")
 VXB_OFF_CASES = ("kondo-vxb-off",)   # vertex blocks switched off: the line below says so, the standard device path runs
-NAT_LINE = {"nat": "GPU vertex blocks (P2.13): native block kernel", "host": "GPU vertex blocks: vertex chain on the HOST"}
+NAT_LINE = {"nat": "GPU vertex blocks (P2.13): native block kernel", "host": "GPU vertex blocks: vertex chain on the HOST",
+            "fast": "GPU vertex blocks: host vertex chain with the vectorised host loops"}
 PHASE_CASES = ("mz-standard", "su2-standard", "su2-nwrap25", "su2-delayed-N4")
 PHASE_MODES = (("cgr0", "0", "CGR phase: tracked reflector determinants (no LU)"), ("cgr1", "1", "CGR phase: LU (ZGETRF)"),
                ("cgr2", "2", "CGR phase: tracked and LU, compared at every CGR (cgr_phase_check)"))
@@ -249,7 +255,8 @@ ACCEL_ENV = {"ALF_GPU_DISABLE": ("gpu_disable", {"1": ".true."}, False), "ALF_GP
              "ALF_GPU_MEAS_SYMM_FACT": ("gpu_meas_symm_fact", {"1": ".true."}, True), "ALF_GPU_VXB": ("gpu_vxb", {"0": ".false.", "1": ".true."}, True),
              "ALF_GPU_VXB_M": ("gpu_vxb_m", None, True), "ALF_GPU_VXB_NT": ("gpu_vxb_nt", None, True),
              "ALF_GPU_VXB_NAT": ("gpu_vxb_nat", None, True),
-             "ALF_GPU_VXB_HOST": ("gpu_vxb_host", {"1": ".true."}, True), "ALF_GPU_CGR_LU": ("cgr_phase", {"0": '"tracked"', "1": '"lu"'}, True),
+             "ALF_GPU_VXB_HOST": ("gpu_vxb_host", {"1": ".true."}, True),
+             "ALF_GPU_VXB_HOST_FAST": ("gpu_vxb_host_fast", {"1": ".true."}, True), "ALF_GPU_CGR_LU": ("cgr_phase", {"0": '"tracked"', "1": '"lu"'}, True),
              "ALF_CGR_LU": ("cgr_phase", {"0": '"tracked"', "1": '"lu"'}, True),
              "ALF_GPU_STAB_BGS": ("gpu_stab_bgs", {"1": ".true."}, True), "ALF_GPU_STAB_BGS_NB": ("gpu_stab_bgs_nb", None, True),
              "ALF_GPU_STAB_BGS_CGR": ("gpu_stab_bgs_cgr", {"1": ".true."}, True),
