@@ -48,6 +48,7 @@ module device_path_mod
 
   Use qmc_walker_mod, only: qmc_walker_t
 #ifdef ALF_GPU
+  Use qmc_walker_mod, only: Walker_group_size
   Use Hamiltonian_main, only: nsigma
   Use QMC_runtime_var, only: get_Nt_sequential_end, get_Nt_sequential_start
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
@@ -128,6 +129,11 @@ contains
     Character (len=*),   intent(in) :: file_info
 #ifdef ALF_GPU
     Call gpu_state_setup(walker, file_info)
+    ! walker groups (ticket #31): the device path keeps the state of one walker; batched device variants come later
+    If (gpu_active .and. Walker_group_size() > 1) then
+       Write(error_unit,*) 'walker_group_size > 1 is not supported (yet) on the device path: set walker_group_size = 1 or gpu_disable = .true.'
+       Call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
+    Endif
     If (gpu_active .and. .not. Local_update_on_device()) then
        Write(error_unit,*) 'Sequential_scheme = ', trim(Accel_get_str('Sequential_scheme')), ' is a host variant: it needs the GPU path off (gpu_disable = .true.)'
        Call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)

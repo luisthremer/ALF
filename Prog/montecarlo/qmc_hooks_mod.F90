@@ -46,7 +46,7 @@ module qmc_hooks_mod
   Use device_path_mod, only: Device_path_setup => Device_setup, Device_setup_stack, Device_walker_store, &
        &                     Device_walker_load, Device_path_obs_flush => Device_obs_flush
   Use slot_walker_sync_mod, only: Walker_host_sweep
-  Use qmc_walker_mod, only: qmc_walker_t
+  Use qmc_walker_mod, only: qmc_walker_t, Walker_select, Walker_release
   Use device_memory_mod, only: Sync_sweep
 
   Implicit none
@@ -70,27 +70,41 @@ contains
     Call Device_walker_store(iw, size(walkers))
   end Subroutine Device_upload
 
-  !> @brief A sweep of walker iw begins (counted by the synchronisation points); makes walker iw's device state current.
-  Subroutine Device_load(walkers, iw)
+  !> @brief A sweep of the walker group walkers(first:last) begins (one sweep per walker, counted by the synchronisation
+  !> points); makes the group's device state current (the device path runs groups of one walker, device_path_mod).
+  Subroutine Device_load(walkers, first, last)
     Type (qmc_walker_t), intent(inout) :: walkers(:)
-    Integer, intent(in) :: iw
-    Call Sync_sweep()
-    Call Device_walker_load(iw, size(walkers))
+    Integer, intent(in) :: first, last
+    Integer :: iw
+    Do iw = first, last
+       Call Sync_sweep()
+       Call Device_walker_load(iw, size(walkers))
+    Enddo
   end Subroutine Device_load
 
-  !> @brief Stores the current device state into walker iw's slot.
-  Subroutine Device_store(walkers, iw)
+  !> @brief Stores the current device state of the walker group walkers(first:last) into the walkers' slots.
+  Subroutine Device_store(walkers, first, last)
     Type (qmc_walker_t), intent(inout) :: walkers(:)
-    Integer, intent(in) :: iw
-    Call Device_walker_store(iw, size(walkers))
+    Integer, intent(in) :: first, last
+    Integer :: iw
+    Do iw = first, last
+       Call Device_walker_store(iw, size(walkers))
+    Enddo
   end Subroutine Device_store
 
-  !> @brief Sequential and global-tau MALA act inside the sweep on the host G: switch to host sweeps (on) and back.
-  Subroutine Device_host_sweep(walker, on)
-    Type (qmc_walker_t), intent(inout) :: walker
+  !> @brief Sequential and global-tau MALA act inside the sweep on the host G: switch to host sweeps (on) and back, for
+  !> every walker of the group.
+  Subroutine Device_host_sweep(group, on)
+    Type (qmc_walker_t), intent(inout) :: group(:)
     Logical, intent(in) :: on
-    If (get_sequential() .and. (get_Sequential_MALA() .or. get_Global_tau_MALA_moves() .or. get_N_Global_tau_MALA() > 0)) &
-         & Call Walker_host_sweep(walker, on)   ! slot walker_sync
+    Integer :: iw
+    If (.not. (get_sequential() .and. (get_Sequential_MALA() .or. get_Global_tau_MALA_moves() .or. get_N_Global_tau_MALA() > 0))) &
+         & return
+    Do iw = 1, size(group)
+       Call Walker_select(group, iw)
+       Call Walker_host_sweep(group(iw), on)   ! slot walker_sync
+       Call Walker_release(group, iw)
+    Enddo
   end Subroutine Device_host_sweep
 
   !> @brief Adds the device observable accumulators to the host Obs_* (before Pr_obs normalises them).

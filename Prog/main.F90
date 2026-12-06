@@ -35,8 +35,9 @@
 !> Determinant QMC: set-up, the initial Green function, the bin and sweep loop, clean-up.
 !>
 !> @details
-!> One bin = Nsweep sweeps, then the bin averages are written. One sweep of one walker = tempering exchange,
-!> global moves, a continuous-field update and a sequential sweep up and down in imaginary time.
+!> One bin = Nsweep sweeps, then the bin averages are written. One sweep of a walker group = tempering exchange,
+!> global moves, a continuous-field update and a sequential sweep up and down in imaginary time; every step takes
+!> the group (a single walker is a group of one; walker_group_size in the acceleration file).
 !> Every call of the algorithm is here; set-up and clean-up are in qmc_init_mod. Tempering_* (tempering_mod) and
 !> Device_* (qmc_hooks_mod) do nothing unless the program is built with tempering or a GPU.
 !>
@@ -110,27 +111,26 @@
 Program Main
 
   Use QMC_runtime_var, only: get_cpu_max, get_global_mala_moves, get_global_moves, get_global_tau_moves, get_ltau, &
-       &                     get_n_global, get_nbin, get_nsweep, get_sequential
+       &                     get_nbin, get_nsweep, get_sequential
   Use Hamiltonian_main, only: ham, nsigma, Group_Comm
   Use files_mod, only: str_to_upper
   Use Natural_Constants, only: Eps_small
   Use Control, only: Control_init, make_truncation
-  Use Global_mod, only: Global_Updates
   Use Langevin_HMC_mod, only: Langevin_HMC, Metropolis_Langevin, Langevin_HMC_cache_pack
-  Use qmc_driver_mod, only: Langevin_update, HMC_update, MALA_update
+  Use qmc_driver_mod, only: Tempering_step, Global_step, Langevin_update, HMC_update, MALA_update
   Use qmc_sweep_mod, only: Sweep_up, Sweep_down
   Use qmc_walker_mod, only: qmc_walker_t, Walker_alloc, Walker_activate, Walker_deactivate, &
-       &                    Walker_init_stack, Walker_init_GR
+       &                    Walker_init_stack, Walker_init_GR, Walker_group_count, Walker_group_first, &
+       &                    Walker_group_last, Walker_group_enter, Walker_group_leave
   Use qmc_init_mod, only: QMC_init, QMC_finalize
-  Use tempering_mod, only: Tempering_init_obs, Tempering_due, Tempering_exchange, Tempering_print
+  Use tempering_mod, only: Tempering_init_obs, Tempering_due, Tempering_print
   Use qmc_hooks_mod, only: Device_setup, Device_upload, Device_load, Device_store, Device_host_sweep, Device_obs_flush
-  Use slot_walker_sync_mod, only: Walker_to_host, Walker_to_device
 
   Implicit none
 
-  ! N_walkers independent Markov chains per process (one by default); they run one after another
+  ! N_walkers independent Markov chains per process (one by default), advanced in walker groups
   Type (qmc_walker_t), allocatable :: walkers(:)
-  Integer :: NBC, NSW, iw, NBin_eff
+  Integer :: NBC, NSW, iw, ig, NBin_eff
   Logical :: prog_truncation
   Integer (kind=kind(0.d0)) :: count_bin_start, count_bin_end
 
@@ -157,43 +157,36 @@ Program Main
      Call Tempering_init_obs()
 
      DO NSW = 1, get_NSweep()
-        DO iw = 1, size(walkers)
-           Call Walker_activate(walkers(iw))
-           Call Device_load(walkers, iw)
-           associate (walker => walkers(iw))
+        ! Walker groups of walker_group_size walkers (acceleration file; default 1): every step advances a whole group
+        DO ig = 1, Walker_group_count()
+           associate (group => walkers(Walker_group_first(ig):Walker_group_last(ig)))
+           ! A group of one walker is active for the whole sweep; in a larger group each step activates every walker in turn
+           Call Walker_group_enter(group)
+           Call Device_load(walkers, Walker_group_first(ig), Walker_group_last(ig))
 
-             ! Parallel tempering: exchange configurations with the neighbouring parameter set (host code; the slot
-             ! walker_sync makes the walker current on the host and hands it back)
-             If (Tempering_due(NSW)) then
-                Call Walker_to_host(walker)
-                Call Tempering_exchange(walker)
-                Call Walker_to_device(walker)
-             endif
+             ! Parallel tempering: exchange configurations with the neighbouring parameter set (host code, bracketed by
+             ! the slot walker_sync)
+             If (Tempering_due(NSW)) Call Tempering_step(group)
 
              ! Global moves on the whole space-time configuration (host code, bracketed by walker_sync as above)
-             If (get_Global_moves()) then
-                Call Walker_to_host(walker)
-                Call Global_Updates(walker%Phase, walker%GR, walker%udvr, walker%udvl, walker%Stab_nt, walker%udvst, &
-                     &              get_N_Global())
-                Call Walker_to_device(walker)
-             endif
+             If (get_Global_moves()) Call Global_step(group)
 
              ! Continuous fields: one Langevin, HMC or MALA step, as chosen by Update_scheme
-             If (str_to_upper(Langevin_HMC%get_Update_scheme()) == "LANGEVIN")    Call Langevin_update(walker, NSW)
-             If (str_to_upper(Langevin_HMC%get_Update_scheme()) == "HMC")         Call HMC_update(walker, NSW)
-             If (str_to_upper(Metropolis_Langevin%get_Update_scheme()) == "MALA") Call MALA_update(walker, NSW)
+             If (str_to_upper(Langevin_HMC%get_Update_scheme()) == "LANGEVIN")    Call Langevin_update(group, NSW)
+             If (str_to_upper(Langevin_HMC%get_Update_scheme()) == "HMC")         Call HMC_update(group, NSW)
+             If (str_to_upper(Metropolis_Langevin%get_Update_scheme()) == "MALA") Call MALA_update(group, NSW)
 
              ! Local updates, sweeping up and down in imaginary time; measurements happen inside the sweep
-             Call Device_host_sweep(walker, .true.)
+             Call Device_host_sweep(group, .true.)
              If (get_sequential()) then
-                Call Sweep_up(walker)
-                Call Sweep_down(walker)
+                Call Sweep_up(group)
+                Call Sweep_down(group)
              endif
-             Call Device_host_sweep(walker, .false.)
+             Call Device_host_sweep(group, .false.)
 
+           Call Device_store(walkers, Walker_group_first(ig), Walker_group_last(ig))
+           Call Walker_group_leave(group)
            end associate
-           Call Device_store(walkers, iw)
-           Call Walker_deactivate(walkers(iw))
         ENDDO
      ENDDO
 
