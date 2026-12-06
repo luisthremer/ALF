@@ -169,6 +169,34 @@ Module QMC_runtime_var
 !
 !--------------------------------------------------------------------
     contains
+!--------------------------------------------------------------------
+!> @brief
+!> .true. if the parameters file on unit u sets Sequential_scheme or N_delay (keys that moved to the acceleration file).
+!> @details
+!> Scans the lines of the file (the namelist error message names the key in gfortran only; Intel and nvfortran do not).
+!> Leaves the unit at the end of the file: the caller stops right after.
+!--------------------------------------------------------------------
+        Logical function Old_accel_key_in_file(u)
+            Implicit none
+            Integer, intent(in) :: u
+            Character (len=1024) :: line
+            Character (len=64) :: key
+            Integer :: ios, k, i
+            Old_accel_key_in_file = .false.
+            Rewind(u)
+            Do
+               Read(u, '(A)', iostat=ios) line
+               If (ios /= 0) exit
+               k = index(line, '=')
+               If (k < 2) cycle
+               key = adjustl(line(1:k-1))
+               Do i = 1, len_trim(key)
+                  If (key(i:i) >= 'a' .and. key(i:i) <= 'z') key(i:i) = achar(iachar(key(i:i)) - 32)
+               Enddo
+               If (trim(key) == 'SEQUENTIAL_SCHEME' .or. trim(key) == 'N_DELAY') Old_accel_key_in_file = .true.
+            Enddo
+        end function Old_accel_key_in_file
+
         subroutine set_QMC_runtime_default_var()
 
             implicit none   
@@ -1043,10 +1071,10 @@ Module QMC_runtime_var
                CALL Terminate_on_error(ERROR_FILE_NOT_FOUND,__FILE__,__LINE__)
              END IF
              READ(5,NML=VAR_QMC,IOSTAT=ierr,IOMSG=iomsg)
-             If (ierr /= 0 .and. (index(iomsg, 'equential_scheme') > 0 .or. index(iomsg, 'EQUENTIAL_SCHEME') > 0 .or. &
-                  &               index(iomsg, 'n_delay') > 0 .or. index(iomsg, 'N_DELAY') > 0)) &
-                  & write(error_unit,*) 'Sequential_scheme and N_delay moved from &VAR_QMC to the acceleration file ', &
+             If (ierr /= 0) then
+                If (Old_accel_key_in_file(5)) write(error_unit,*) 'Sequential_scheme and N_delay moved from &VAR_QMC to the acceleration file ', &
                   &                     '(Accel_file in &VAR_QMC; see CHANGELOG.md)'
+             endif
              Call Check_namelist_read(ierr, iomsg, file_para, 'VAR_QMC', __FILE__, __LINE__)
              REWIND(5)
              READ(5,NML=VAR_HAM_NAME,IOSTAT=ierr,IOMSG=iomsg)

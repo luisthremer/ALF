@@ -13,6 +13,31 @@
 !   one step ahead.
 ! Model: ring of 4 sites, SU(2) Hubbard with the imaginary HS coupling of exact-fixed-config (non-trivial phase),
 ! Ltrot = 12, fixed fields.
+! The perturbed variant is a module procedure: nvfortran 24.9 segfaults when an internal procedure is the target of the
+! slot's procedure pointer (CI PGI jobs, ticket #30).
+Module stab_dispatch_perturbed
+  Use qmc_walker_mod, only: qmc_walker_t
+  Use stabilisation_mod, only: g_check_t
+  Use householder_qr_mod, only: Householder_qr_step_host
+  Use Control, only: Control_G_deviation
+  Implicit none
+  Integer, parameter, private :: dp = Kind(0.d0)
+  Real (Kind=dp) :: perturb = 0.d0
+
+contains
+
+  !> Host variant of householder_qr, then G moved by perturb in one element (a scheme that breaks the accuracy).
+  Subroutine perturbed_step(w, nst, dir, chk)
+    Type (qmc_walker_t), intent(inout) :: w
+    Integer, intent(in) :: nst, dir
+    Type (g_check_t), intent(inout) :: chk(:)
+    Call Householder_qr_step_host(w, nst, dir, chk)
+    w%GR(2, 3, 1) = w%GR(2, 3, 1) + cmplx(perturb, 0.d0, dp)
+    Call Control_G_deviation(w%GR(:, :, 1), w%Test, size(w%GR, 1), chk(1)%xmax, chk(1)%xsum, chk(1)%n_bad_new, &
+         &                   chk(1)%n_bad_old)
+  end Subroutine perturbed_step
+end Module stab_dispatch_perturbed
+
 Program Test_stab_dispatch
 #ifdef MPI
   Use mpi
@@ -28,7 +53,8 @@ Program Test_stab_dispatch
   Use stabilisation_mod, only: g_check_t, Stab_scheme_add, Stab_variant_add, Stab_declare, Stab_pick, Stab_begin, &
        &                       Stab_step, Stabilise
   Use householder_qr_mod, only: Householder_qr_declare_settings, Householder_qr_begin_host, Householder_qr_step_host
-  Use Control, only: control_init, Control_Print, Control_G_deviation
+  Use Control, only: control_init, Control_Print
+  Use stab_dispatch_perturbed, only: perturb, perturbed_step
   Use accel_config_mod, only: Accel_load, Accel_check, ACCEL_STABLE
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
   Use iso_fortran_env, only: error_unit
@@ -41,7 +67,6 @@ Program Test_stab_dispatch
   Type (Operator), dimension(:,:), allocatable :: Op_T, Op_Vin
   Character (len=32) :: mode
   Character (len=64) :: scheme_name
-  Real (Kind=dp) :: perturb
   Integer :: n, t, i, j, n_fail, group_comm
 #ifdef MPI
   Integer :: ierr
@@ -176,16 +201,6 @@ contains
     Enddo
     Call Stabilise(w, 0, -1)
   end Subroutine sweep
-
-  !> Host variant of householder_qr, then G moved by perturb in one element (a scheme that breaks the accuracy).
-  Subroutine perturbed_step(w, nst, dir, chk)
-    Type (qmc_walker_t), intent(inout) :: w
-    Integer, intent(in) :: nst, dir
-    Type (g_check_t), intent(inout) :: chk(:)
-    Call Householder_qr_step_host(w, nst, dir, chk)
-    w%GR(2, 3, 1) = w%GR(2, 3, 1) + cmplx(perturb, 0.d0, dp)
-    Call Control_G_deviation(w%GR(:, :, 1), w%Test, NS, chk(1)%xmax, chk(1)%xsum, chk(1)%n_bad_new, chk(1)%n_bad_old)
-  end Subroutine perturbed_step
 
   !> Layout, storage and current propagations of x and y bit for bit; with_g: also G and the phase.
   Subroutine same(x, y, label, with_g)
