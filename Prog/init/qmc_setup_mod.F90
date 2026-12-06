@@ -88,7 +88,7 @@ Module qmc_setup_mod
   Use Natural_Constants, only: Eps_small
   Use mpi_shared_memory, only: use_mpi_shm
   Use comm_mod, only: is_root, comm_size, comm_rank, comm_world, mpi_enabled
-  Use qmc_walker_mod, only: qmc_walker_t, Walker_deactivate
+  Use qmc_walker_mod, only: qmc_walker_t, Walker_deactivate, Walker_declare_settings, Walker_group_check
   Use iso8601_datetime_mod, only: iso8601_datetime
   Use iso_fortran_env, only: output_unit, error_unit
   Use device_path_mod, only: Device_declare_local_update, Device_declare_stab, Device_declare_tau, Device_declare_other
@@ -129,6 +129,7 @@ Module qmc_setup_mod
       Call Tau_step_declare()
       Call Langevin_declare_settings()         ! slot langevin_forces (host variant)
       Call Walker_sync_declare_settings()      ! slot walker_sync (host variant)
+      Call Walker_declare_settings()           ! walker_group_size
       If (mpi_enabled) Call Accel_declare_real('shm_chunk_gb', 0.d0, 0.d0, 1.d6, ACCEL_STABLE)   ! 0: plain Fortran allocation
       Call Device_declare_other()              ! device path settings, device variants of langevin_forces and walker_sync
       Call Forces_declare()
@@ -141,6 +142,7 @@ Module qmc_setup_mod
       Call Forces_pick()
       Call Walker_sync_pick()
       Call Cgr_apply_settings()
+      Call Walker_group_check()  ! stops unless walker_group_size divides N_walkers
     end Subroutine Setup_accel
 
     !--------------------------------------------------------------------

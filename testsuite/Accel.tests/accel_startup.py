@@ -63,6 +63,10 @@ CASES = [
      r"(?s)GPU INFO.*stab_scheme\s*= householder_qr\s+\(file\)"),
     ("stab-scheme-unknown", ACCEL, '&ACCEL\nstab_scheme = "cholesky_qr2"\n/\n', "stop",
      r'stab_scheme = "cholesky_qr2" is not a variant; choose one of: householder_qr'),
+    # walker groups (ticket #31): walker_group_size (default 1) must divide N_walkers
+    ("walker-group-default", None, None, "run", r"(?s)GPU INFO.*walker_group_size\s*= 1\s+\(untuned default\)"),
+    ("walker-group-not-divisor", ACCEL + "\nN_walkers = 2", '&ACCEL\nwalker_group_size = 3\n/\n', "stop",
+     r"walker_group_size = +3 \(acceleration file\) must divide N_walkers = +2"),
 ]
 
 DEBUG = 'Debug_file = "debug"'
@@ -148,6 +152,11 @@ GPU_CASES = [
     ("time-displaced-default-gpu", None, None, "run", r"(?s)GPU INFO.*time_displaced\s*= openmp_offload\s+\(untuned default\)"),
     ("time-displaced-host-gpu", ACCEL, '&ACCEL\ntime_displaced = "host"\n/\n', "run",
      r"(?s)GPU INFO.*time_displaced\s*= host\s+\(file\)"),
+    # walker groups (ticket #31): the device path runs groups of one walker; with the path off a group of two runs
+    ("walker-group-gpu-on", ACCEL + "\nN_walkers = 2", '&ACCEL\nwalker_group_size = 2\n/\n', "stop",
+     r"walker_group_size > 1 is not supported \(yet\) on the device path|N_walkers > 1 is not supported \(yet\) in GPU"),
+    ("walker-group-gpu-off", ACCEL + "\nN_walkers = 2", '&ACCEL\ngpu_disable = .true.\nwalker_group_size = 2\n/\n', "run",
+     r"(?s)GPU INFO.*walker_group_size\s*= 2\s+\(file\)"),
 ]
 # ... and of a build without GPU
 CPU_CASES = [
@@ -170,6 +179,8 @@ CPU_CASES = [
     ("cpu-time-displaced-default", None, None, "run", r"(?s)GPU INFO.*time_displaced\s*= host\s+\(untuned default\)"),
     ("cpu-time-displaced-unknown", ACCEL, '&ACCEL\ntime_displaced = "openmp_offload"\n/\n', "stop",
      r'time_displaced = "openmp_offload" is not a variant; choose one of: host'),
+    ("cpu-walker-group", ACCEL + "\nN_walkers = 2", '&ACCEL\nwalker_group_size = 2\n/\n', "run",
+     r"(?s)GPU INFO.*walker_group_size\s*= 2\s+\(file\)"),
 ]
 
 SHORT = {"NSweep": "2", "NBin": "1", "Ltau": "0"}
@@ -181,11 +192,11 @@ def parameters_text(alf, extra):
     for k, v in SHORT.items():
         text, n = re.subn(r"(?im)^(\s*%s\s*=\s*)[^!\n]*" % k, lambda m: m.group(1) + v + " ", text)
         assert n == 1, k
-    if extra:  # "key = value": replaces the key's line, else is added to &VAR_QMC
-        key = extra.split("=")[0].strip()
-        text, n = re.subn(r"(?im)^\s*%s\s*=.*$" % key, lambda m: extra, text)
+    for line in (extra.split("\n") if extra else []):  # "key = value": replaces the key's line, else is added to &VAR_QMC
+        key = line.split("=")[0].strip()
+        text, n = re.subn(r"(?im)^\s*%s\s*=.*$" % key, lambda m: line, text)
         if n == 0:
-            text, n = re.subn(r"(?im)^(\s*&VAR_QMC\b.*)$", lambda m: m.group(1) + "\n" + extra, text)
+            text, n = re.subn(r"(?im)^(\s*&VAR_QMC\b.*)$", lambda m: m.group(1) + "\n" + line, text)
         assert n == 1
     return text
 

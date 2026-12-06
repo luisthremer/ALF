@@ -36,30 +36,108 @@ Module qmc_driver_mod
   !> ALF-project
   !
   !> @brief
-  !> Steps of the Monte Carlo run that main calls in order: the global
-  !> continuous-field updates (Langevin, HMC, MALA) of one walker.
+  !> Steps of the Monte Carlo run that main calls in order, each for a walker
+  !> group: the tempering exchange, the global moves and the global
+  !> continuous-field updates (Langevin, HMC, MALA).
   !>
   !> @details
   !> These updates are not ported to the GPU at first; a GPU build can guard
-  !> them here in one place.
+  !> them here in one place. Each step loops over the walkers of the group
+  !> (Walker_select / Walker_release, qmc_walker_mod); the body for one walker
+  !> is the step as it was before walker groups (ticket #31). Tempering and the
+  !> continuous-field updates run with N_walkers = 1 only (QMC_runtime_var),
+  !> so their group is a group of one.
   !--------------------------------------------------------------------
 
-  Use qmc_walker_mod, only: qmc_walker_t
+  Use qmc_walker_mod, only: qmc_walker_t, Walker_select, Walker_release
   Use Hamiltonian_main, only: Projector
   Use Langevin_HMC_mod, only: Langevin_HMC, Langevin_HMC_Reset_storage, Metropolis_Langevin
   Use Tau_m_mod, only: Tau_m
   Use Tau_p_mod, only: Tau_p
   Use QMC_runtime_var, only: get_LOBS_ST, get_LOBS_EN, get_Ltau, get_Nwrap, &
        &                     get_N_HMC_sweeps, get_sequential, get_Global_MALA_moves, &
-       &                     get_N_Global_MALA_sweeps, get_Global_moves, get_HMC, get_Langevin
-  Use tempering_mod, only: Tempering_due
+       &                     get_N_Global_MALA_sweeps, get_Global_moves, get_HMC, get_Langevin, get_N_Global
+  Use tempering_mod, only: Tempering_due, Tempering_exchange
+  Use Global_mod, only: Global_Updates
+  Use slot_walker_sync_mod, only: Walker_to_host, Walker_to_device
 
   Implicit none
   private
 
-  public :: Langevin_update, HMC_update, MALA_update
+  public :: Tempering_step, Global_step, Langevin_update, HMC_update, MALA_update
 
   contains
+
+    !--------------------------------------------------------------------
+    !> @brief
+    !> Parallel tempering: every walker of the group exchanges its configuration with the neighbouring parameter set
+    !> (host code; the slot walker_sync makes the walker current on the host and hands it back).
+    !--------------------------------------------------------------------
+    Subroutine Tempering_step(group)
+      Type (qmc_walker_t), intent(inout) :: group(:)
+      Integer :: iw
+      Do iw = 1, size(group)
+         Call Walker_select(group, iw)
+         Call Walker_to_host(group(iw))
+         Call Tempering_exchange(group(iw))
+         Call Walker_to_device(group(iw))
+         Call Walker_release(group, iw)
+      Enddo
+    end Subroutine Tempering_step
+
+    !--------------------------------------------------------------------
+    !> @brief
+    !> Global moves on the whole space-time configuration of every walker of the group (host code, bracketed by
+    !> walker_sync as Tempering_step).
+    !--------------------------------------------------------------------
+    Subroutine Global_step(group)
+      Type (qmc_walker_t), intent(inout) :: group(:)
+      Integer :: iw
+      Do iw = 1, size(group)
+         Call Walker_select(group, iw)
+         Call Walker_to_host(group(iw))
+         Call Global_Updates(group(iw)%Phase, group(iw)%GR, group(iw)%udvr, group(iw)%udvl, group(iw)%Stab_nt, &
+              &              group(iw)%udvst, get_N_Global())
+         Call Walker_to_device(group(iw))
+         Call Walker_release(group, iw)
+      Enddo
+    end Subroutine Global_step
+
+    !> @brief One Langevin update (Langevin_update_walker) of every walker of the group.
+    Subroutine Langevin_update(group, NSW)
+      Type (qmc_walker_t), intent(inout) :: group(:)
+      Integer,             intent(in)    :: NSW
+      Integer :: iw
+      Do iw = 1, size(group)
+         Call Walker_select(group, iw)
+         Call Langevin_update_walker(group(iw), NSW)
+         Call Walker_release(group, iw)
+      Enddo
+    end Subroutine Langevin_update
+
+    !> @brief The HMC trajectories (HMC_update_walker) of every walker of the group.
+    Subroutine HMC_update(group, NSW)
+      Type (qmc_walker_t), intent(inout) :: group(:)
+      Integer,             intent(in)    :: NSW
+      Integer :: iw
+      Do iw = 1, size(group)
+         Call Walker_select(group, iw)
+         Call HMC_update_walker(group(iw), NSW)
+         Call Walker_release(group, iw)
+      Enddo
+    end Subroutine HMC_update
+
+    !> @brief The global MALA updates (MALA_update_walker) of every walker of the group.
+    Subroutine MALA_update(group, NSW)
+      Type (qmc_walker_t), intent(inout) :: group(:)
+      Integer,             intent(in)    :: NSW
+      Integer :: iw
+      Do iw = 1, size(group)
+         Call Walker_select(group, iw)
+         Call MALA_update_walker(group(iw), NSW)
+         Call Walker_release(group, iw)
+      Enddo
+    end Subroutine MALA_update
 
     !--------------------------------------------------------------------
     !> @brief
@@ -67,7 +145,7 @@ Module qmc_driver_mod
     !> done inside the update and, for Ltau = 1, the time-displaced ones.
     !> NSW (the sweep index) is needed only with tempering.
     !--------------------------------------------------------------------
-    Subroutine Langevin_update(walker, NSW)
+    Subroutine Langevin_update_walker(walker, NSW)
       Type (qmc_walker_t), intent(inout) :: walker
       Integer,             intent(in)    :: NSW
       Integer :: NST
@@ -91,7 +169,7 @@ Module qmc_driver_mod
             call Langevin_HMC%set_L_Forces(.true.)
          endif
       endif
-    end Subroutine Langevin_update
+    end Subroutine Langevin_update_walker
 
     !--------------------------------------------------------------------
     !> @brief
@@ -99,7 +177,7 @@ Module qmc_driver_mod
     !> for Ltau = 1) unless the sequential sweep follows. NSW (the sweep index)
     !> is needed only with tempering.
     !--------------------------------------------------------------------
-    Subroutine HMC_update(walker, NSW)
+    Subroutine HMC_update_walker(walker, NSW)
       Type (qmc_walker_t), intent(inout) :: walker
       Integer,             intent(in)    :: NSW
       Integer :: NST, n
@@ -136,7 +214,7 @@ Module qmc_driver_mod
          endif
          call Langevin_HMC%set_L_Forces(.true.)
       endif
-    end Subroutine HMC_update
+    end Subroutine HMC_update_walker
 
     !--------------------------------------------------------------------
     !> @brief
@@ -144,7 +222,7 @@ Module qmc_driver_mod
     !> unless the sequential sweep follows. NSW (the sweep index) is needed
     !> only with tempering.
     !--------------------------------------------------------------------
-    Subroutine MALA_update(walker, NSW)
+    Subroutine MALA_update_walker(walker, NSW)
       Type (qmc_walker_t), intent(inout) :: walker
       Integer,             intent(in)    :: NSW
       Integer :: NST, n
@@ -190,6 +268,6 @@ Module qmc_driver_mod
          endif
          call Metropolis_Langevin%set_L_Forces(.true.)
       endif
-    end Subroutine MALA_update
+    end Subroutine MALA_update_walker
 
 end Module qmc_driver_mod

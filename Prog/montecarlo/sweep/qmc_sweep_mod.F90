@@ -36,18 +36,23 @@ Module qmc_sweep_mod
   !> ALF-project
   !
   !> @brief
-  !> Sequential sweeps of one walker: local updates slice by slice
+  !> Sequential sweeps of a walker group: local updates slice by slice
   !> (WRAPGRUP/WRAPGRDO), stabilisation at the slices Stab_nt (slot of
   !> stabilisation_mod: Stab_begin, Stabilise), and the equal-time (and, for
   !> Ltau = 1, time-displaced) measurements.
   !>
   !> @details
+  !> Walker groups (ticket #31): the sweep runs over the time slices once for the whole group; each algorithm step
+  !> of a slice (Wrap_slice, Stabilise_group, Measure_slice, Tau_p_group, Tau_m_group) takes the group and is the one
+  !> place of its walker loop, so that a batched variant replaces that loop by one slot call with nw = size(group).
+  !> Inside the loop the step activates each walker of a larger group (Walker_select / Walker_release); a group of one
+  !> is active for the whole sweep, and the calls are then those of the single-walker sweep.
   !> The measurement calls (slot Measure_eq, Tau_m, Tau_p) are the points where a
   !> device variant may hold the Green function on the device: before each host reader of walker%GR the sweep
   !> calls the synchronisation point Walker_sync_g of the slot walker_sync (the host variant does nothing).
   !--------------------------------------------------------------------
 
-  Use qmc_walker_mod, only: qmc_walker_t
+  Use qmc_walker_mod, only: qmc_walker_t, Walker_select, Walker_release
   Use stabilisation_mod, only: Stab_begin, Stabilise
   Use Hamiltonian_main, only: ham, Ltrot, Thtrot, Projector, Ndim, N_FL
   Use Wrapgr_mod, only: WRAPGRUP, WRAPGRDO
@@ -71,110 +76,63 @@ Module qmc_sweep_mod
 
     !--------------------------------------------------------------------
     !> @brief
-    !> Sweep from time slice 0 up to Ltrot: local updates and equal-time
-    !> measurements; at each stabilisation slice the right propagation is
-    !> stored and G is recomputed.
+    !> Sweep of a walker group from time slice 0 up to Ltrot: local updates and
+    !> equal-time measurements; at each stabilisation slice the right
+    !> propagation is stored and G is recomputed.
     !--------------------------------------------------------------------
-    Subroutine Sweep_up(walker)
-      Type (qmc_walker_t), intent(inout) :: walker
-      Integer :: NST, NTAU, NTAU1, NT1
-      Real (Kind=Kind(0.d0)) :: Mc_step_weight
-      Logical :: on_dev
+    Subroutine Sweep_up(group)
+      Type (qmc_walker_t), intent(inout) :: group(:)
+      Integer :: NST, NTAU, NTAU1
 
       ! Propagation from 1 to Ltrot
       ! Set the right storage to 1
-      Call Stab_begin(walker, +1)
+      Call Stab_begin_group(group, +1)
 
       NST = 1
       DO NTAU = 0, LTROT-1
          NTAU1 = NTAU + 1
-         CALL WRAPGRUP(walker%GR,NTAU,walker%PHASE,get_Propose_S0(), get_Nt_sequential_start(), get_Nt_sequential_end(), &    
-              &        get_N_Global_tau(), &
-              &        get_Sequential_MALA(), get_Delta_t_MALA_sequential(), get_Max_Force_MALA_sequential(), &
-              &        get_N_Global_tau_MALA(), get_delta_t_MALA_global_tau(), get_Max_Force_MALA_global_tau())
+         Call Wrap_slice(group, NTAU, +1)
 
-         If (NTAU1 == walker%Stab_nt(NST) ) then
-            NT1 = walker%Stab_nt(NST-1)
-            Call Stabilise(walker, NST, +1)
+         If (NTAU1 == group(1)%Stab_nt(NST) ) then
+            Call Stabilise_group(group, NST, +1)
             NST = NST + 1
          ENDIF
 
-         IF (NTAU1.GE. get_LOBS_ST() .AND. NTAU1.LE. get_LOBS_EN() ) THEN
-            !Call  Global_tau_mod_Test(Gr,ntau1)
-            !Stop
-            !write(*,*) "GR before obser sum: ",sum(GR(:,:,1))
-            !write(*,*) "Phase before obser : ",phase
-            Mc_step_weight = 1.d0
-            ! synchronisation point (slot walker_sync): G current where the measurement reads it
-            Call Walker_sync_g(walker, SYNC_G_MEASURE, on_dev)
-            ! slot measure (Symm, reconstruction, ham%Obser), the walker as a group of one
-            If (on_dev) then
-               Call Measure_eq(G_d, Ndim, N_FL, 1, [walker%PHASE], Ntau1, Mc_step_weight)
-            else
-               Call Measure_eq(walker%GR, Ndim, N_FL, 1, [walker%PHASE], Ntau1, Mc_step_weight)
-            Endif
-         ENDIF
+         IF (NTAU1.GE. get_LOBS_ST() .AND. NTAU1.LE. get_LOBS_EN() ) Call Measure_slice(group, NTAU1)
       ENDDO
     end Subroutine Sweep_up
 
     !--------------------------------------------------------------------
     !> @brief
-    !> Sweep from Ltrot down to time slice 0: local updates and equal-time
-    !> measurements; at each stabilisation slice the left propagation is
-    !> stored and G is recomputed (projector: time-displaced measurement
-    !> around Thtrot). Ends with G on slice 0 and, for Ltau = 1, the
+    !> Sweep of a walker group from Ltrot down to time slice 0: local updates
+    !> and equal-time measurements; at each stabilisation slice the left
+    !> propagation is stored and G is recomputed (projector: time-displaced
+    !> measurement around Thtrot). Ends with G on slice 0 and, for Ltau = 1, the
     !> time-displaced measurements (Tau_m, or Tau_p in the projector code).
     !--------------------------------------------------------------------
-    Subroutine Sweep_down(walker)
-      Type (qmc_walker_t), intent(inout) :: walker
-      Integer :: NST, NTAU, NTAU1, NT, NT1
-      Real (Kind=Kind(0.d0)) :: Mc_step_weight
-      Logical :: on_dev
+    Subroutine Sweep_down(group)
+      Type (qmc_walker_t), intent(inout) :: group(:)
+      Integer :: NST, NTAU, NTAU1
 
-      Call Stab_begin(walker, -1)
+      Call Stab_begin_group(group, -1)
 
-      NST = walker%NSTM-1
+      NST = group(1)%NSTM-1
       DO NTAU = LTROT,1,-1
          NTAU1 = NTAU - 1
-         CALL WRAPGRDO(walker%GR,NTAU, walker%PHASE,get_Propose_S0(),get_Nt_sequential_start(), get_Nt_sequential_end(), & 
-              &        get_N_Global_tau(), &
-              &        get_Sequential_MALA(), get_Delta_t_MALA_sequential(), get_Max_Force_MALA_sequential(), &
-              &        get_N_Global_tau_MALA(), get_delta_t_MALA_global_tau(), get_Max_Force_MALA_global_tau())
-         IF (NTAU1.GE. get_LOBS_ST() .AND. NTAU1.LE. get_LOBS_EN() ) THEN
-            !write(*,*) "GR before obser sum: ",sum(GR(:,:,1))
-            !write(*,*) "Phase before obser : ",phase
-            Mc_step_weight = 1.d0
-            ! synchronisation point (slot walker_sync): G current where the measurement reads it
-            Call Walker_sync_g(walker, SYNC_G_MEASURE, on_dev)
-            ! slot measure (Symm, reconstruction, ham%Obser), the walker as a group of one
-            If (on_dev) then
-               Call Measure_eq(G_d, Ndim, N_FL, 1, [walker%PHASE], Ntau1, Mc_step_weight)
-            else
-               Call Measure_eq(walker%GR, Ndim, N_FL, 1, [walker%PHASE], Ntau1, Mc_step_weight)
-            Endif
-         ENDIF
-         IF ( walker%Stab_nt(NST) == NTAU1 .AND. NTAU1.NE.0 ) THEN
-            NT1 = walker%Stab_nt(NST+1)
-            Call Stabilise(walker, NST, -1)
-            IF( get_Ltau() == 1 .and. Projector .and. walker%Stab_nt(NST)<=THTROT+1 .and. THTROT+1<walker%Stab_nt(NST+1) ) then
-               ! synchronisation point: the host Tau_p reads udvr and GR (udvst came over at the exchange)
-               Call Walker_sync_g(walker, SYNC_G_TAU_P_STAB, on_dev)
-               Call tau_p ( walker%udvl, walker%udvr, walker%udvst, walker%GR, walker%PHASE, walker%NSTM, walker%STAB_NT, NST,  get_LOBS_ST(), get_LOBS_EN() )
-            endif
+         Call Wrap_slice(group, NTAU, -1)
+         IF (NTAU1.GE. get_LOBS_ST() .AND. NTAU1.LE. get_LOBS_EN() ) Call Measure_slice(group, NTAU1)
+         IF ( group(1)%Stab_nt(NST) == NTAU1 .AND. NTAU1.NE.0 ) THEN
+            Call Stabilise_group(group, NST, -1)
+            IF( get_Ltau() == 1 .and. Projector .and. group(1)%Stab_nt(NST)<=THTROT+1 .and. THTROT+1<group(1)%Stab_nt(NST+1) ) &
+                 & Call Tau_p_group(group, NST, SYNC_G_TAU_P_STAB)
             NST = NST -1
          ENDIF
       ENDDO
 
       !Calculate and compare green functions on time slice 0.
-      NT1 = walker%Stab_nt(0)
-      NT  = walker%Stab_nt(1)
-      Call Stabilise(walker, 0, -1)
+      Call Stabilise_group(group, 0, -1)
 
-      IF ( get_Ltau() == 1 .and. .not. Projector ) then
-         ! synchronisation point: the host variant of time_displaced reads GR (and udvst, exported at the exchange)
-         Call Walker_sync_g(walker, SYNC_G_TAU_M, on_dev)
-         Call TAU_M( walker%udvst, walker%GR, walker%PHASE, walker%NSTM, get_Nwrap(), walker%STAB_NT, get_LOBS_ST(), get_LOBS_EN() )
-      endif
+      IF ( get_Ltau() == 1 .and. .not. Projector ) Call Tau_m_group(group)
       ! When Nwrap > Thtrot+1, the smallest Stab_nt(1)=Nwrap already exceeds
       ! THTROT+1, so the backward-loop condition Stab_nt(NST)<=THTROT+1 was
       ! never met and tau_p was not called above.  At this point GR has just
@@ -182,11 +140,108 @@ Module qmc_sweep_mod
       ! udvl/udvr are set up such that CGRP reproduces GR.  The storage
       ! udvst(1..Nstm) contains fresh left propagations from the backward
       ! sweep, so calling tau_p with NST_IN=0 is correct here.
-      IF ( get_LTAU() == 1 .and. Projector .and. walker%Stab_nt(1) > THTROT+1 ) then
-         ! synchronisation point: the host Tau_p reads GR (udvr was reset on the host)
-         Call Walker_sync_g(walker, SYNC_G_TAU_P_END, on_dev)
-         Call tau_p ( walker%udvl, walker%udvr, walker%udvst, walker%GR, walker%PHASE, walker%NSTM, walker%STAB_NT, 0, get_LOBS_ST(), get_LOBS_EN() )
-      endif
+      IF ( get_LTAU() == 1 .and. Projector .and. group(1)%Stab_nt(1) > THTROT+1 ) Call Tau_p_group(group, 0, SYNC_G_TAU_P_END)
     end Subroutine Sweep_down
+
+    !> @brief Start of a sweep (slot stabilisation, Stab_begin) for every walker of the group.
+    Subroutine Stab_begin_group(group, dir)
+      Type (qmc_walker_t), intent(inout) :: group(:)
+      Integer,             intent(in)    :: dir
+      Integer :: iw
+      Do iw = 1, size(group)
+         Call Walker_select(group, iw)
+         Call Stab_begin(group(iw), dir)
+         Call Walker_release(group, iw)
+      Enddo
+    end Subroutine Stab_begin_group
+
+    !> @brief One time slice of the group, dir = +1 up from slice ntau (WRAPGRUP) or -1 down from slice ntau
+    !> (WRAPGRDO): propagation of G and the local updates.
+    Subroutine Wrap_slice(group, ntau, dir)
+      Type (qmc_walker_t), intent(inout) :: group(:)
+      Integer,             intent(in)    :: ntau, dir
+      Integer :: iw
+      Do iw = 1, size(group)
+         Call Walker_select(group, iw)
+         If (dir == +1) then
+            CALL WRAPGRUP(group(iw)%GR,NTAU,group(iw)%PHASE,get_Propose_S0(), get_Nt_sequential_start(), get_Nt_sequential_end(), &
+                 &        get_N_Global_tau(), &
+                 &        get_Sequential_MALA(), get_Delta_t_MALA_sequential(), get_Max_Force_MALA_sequential(), &
+                 &        get_N_Global_tau_MALA(), get_delta_t_MALA_global_tau(), get_Max_Force_MALA_global_tau())
+         else
+            CALL WRAPGRDO(group(iw)%GR,NTAU, group(iw)%PHASE,get_Propose_S0(),get_Nt_sequential_start(), get_Nt_sequential_end(), &
+                 &        get_N_Global_tau(), &
+                 &        get_Sequential_MALA(), get_Delta_t_MALA_sequential(), get_Max_Force_MALA_sequential(), &
+                 &        get_N_Global_tau_MALA(), get_delta_t_MALA_global_tau(), get_Max_Force_MALA_global_tau())
+         endif
+         Call Walker_release(group, iw)
+      Enddo
+    end Subroutine Wrap_slice
+
+    !> @brief Stabilisation at slice Stab_nt(nst) (Stabilise: slot, precision guard, phase) for every walker of the group.
+    Subroutine Stabilise_group(group, nst, dir)
+      Type (qmc_walker_t), intent(inout) :: group(:)
+      Integer,             intent(in)    :: nst, dir
+      Integer :: iw
+      Do iw = 1, size(group)
+         Call Walker_select(group, iw)
+         Call Stabilise(group(iw), nst, dir)
+         Call Walker_release(group, iw)
+      Enddo
+    end Subroutine Stabilise_group
+
+    !> @brief Equal-time measurement on slice ntau1 (slot measure: Symm, reconstruction, ham%Obser) of every walker of
+    !> the group, each passed as a group of one: the observables read the active walker's fields.
+    Subroutine Measure_slice(group, ntau1)
+      Type (qmc_walker_t), intent(inout) :: group(:)
+      Integer,             intent(in)    :: ntau1
+      Integer :: iw
+      Real (Kind=Kind(0.d0)) :: Mc_step_weight
+      Logical :: on_dev
+      Mc_step_weight = 1.d0
+      Do iw = 1, size(group)
+         Call Walker_select(group, iw)
+         ! synchronisation point (slot walker_sync): G current where the measurement reads it
+         Call Walker_sync_g(group(iw), SYNC_G_MEASURE, on_dev)
+         If (on_dev) then
+            Call Measure_eq(G_d, Ndim, N_FL, 1, [group(iw)%PHASE], Ntau1, Mc_step_weight)
+         else
+            Call Measure_eq(group(iw)%GR, Ndim, N_FL, 1, [group(iw)%PHASE], Ntau1, Mc_step_weight)
+         Endif
+         Call Walker_release(group, iw)
+      Enddo
+    end Subroutine Measure_slice
+
+    !> @brief Projector, Ltau = 1: time-displaced measurement around Thtrot (Tau_p) of every walker of the group, after
+    !> the synchronisation point sync (SYNC_G_TAU_P_STAB: the host Tau_p reads udvr and GR, udvst came over at the
+    !> exchange; SYNC_G_TAU_P_END: it reads GR, udvr was reset on the host).
+    Subroutine Tau_p_group(group, nst, sync)
+      Type (qmc_walker_t), intent(inout) :: group(:)
+      Integer,             intent(in)    :: nst, sync
+      Integer :: iw
+      Logical :: on_dev
+      Do iw = 1, size(group)
+         Call Walker_select(group, iw)
+         Call Walker_sync_g(group(iw), sync, on_dev)
+         Call tau_p ( group(iw)%udvl, group(iw)%udvr, group(iw)%udvst, group(iw)%GR, group(iw)%PHASE, group(iw)%NSTM, &
+              &       group(iw)%STAB_NT, NST,  get_LOBS_ST(), get_LOBS_EN() )
+         Call Walker_release(group, iw)
+      Enddo
+    end Subroutine Tau_p_group
+
+    !> @brief Finite temperature, Ltau = 1: time-displaced measurements (Tau_m) of every walker of the group, after the
+    !> synchronisation point (the host variant of time_displaced reads GR and udvst, exported at the exchange).
+    Subroutine Tau_m_group(group)
+      Type (qmc_walker_t), intent(inout) :: group(:)
+      Integer :: iw
+      Logical :: on_dev
+      Do iw = 1, size(group)
+         Call Walker_select(group, iw)
+         Call Walker_sync_g(group(iw), SYNC_G_TAU_M, on_dev)
+         Call TAU_M( group(iw)%udvst, group(iw)%GR, group(iw)%PHASE, group(iw)%NSTM, get_Nwrap(), group(iw)%STAB_NT, &
+              &      get_LOBS_ST(), get_LOBS_EN() )
+         Call Walker_release(group, iw)
+      Enddo
+    end Subroutine Tau_m_group
 
 end Module qmc_sweep_mod

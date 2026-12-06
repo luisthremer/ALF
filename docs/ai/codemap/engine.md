@@ -51,21 +51,31 @@ Purpose: one type holding all large per-walker arrays + init/stabilisation helpe
 - `Walker_activate(walker)` / `Walker_deactivate(walker)` (T12): swap the per-chain state that lives outside the
   walker (`nsigma%f` by `move_alloc`, RNG state by `random_seed` get/put) in and out; no-ops when
   `N_walkers = 1`. Components `chain`, `f`, `rng`. See §5.
+- Walker groups (#31): `Walker_declare_settings` (`walker_group_size`, acceleration file, default 1), `Walker_group_check`
+  (must divide `N_walkers`), `Walker_group_count/_first/_last(ig)` (consecutive walkers), `Walker_group_enter/_leave(group)`
+  (a group of one is active for the whole sweep), `Walker_select/_release(group, iw)` (inside a step: activate walker iw
+  of a larger group). See §5.
 USEs: UDV_State_mod, Hamiltonian_main, Operator_mod(Op_phase), wrapul_mod, cgr1_mod, Control, Tau_m/Tau_p_mod.
 
 ### qmc_sweep_mod.F90 — sequential sweeps (32–211)
-- `Sweep_up(walker)` (75): τ = 0→Ltrot; see §2. Equal-time measurement at NTAU1 ∈ [LOBS_ST, LOBS_EN].
-- `Sweep_down(walker)` (135): τ = Ltrot→1; stabilisation, Tau_p mid-sweep (projector), final G on slice 0,
-  Tau_m (finite T, Ltau=1) at the end (196–198), Tau_p fallback (206–208).
+- `Sweep_up(group)`: τ = 0→Ltrot; see §2. Equal-time measurement at NTAU1 ∈ [LOBS_ST, LOBS_EN].
+- `Sweep_down(group)`: τ = Ltrot→1; stabilisation, Tau_p mid-sweep (projector), final G on slice 0,
+  Tau_m (finite T, Ltau=1) at the end, Tau_p fallback.
+- One slice loop for the whole group; each step of a slice takes the group and holds its walker loop (private):
+  `Stab_begin_group`, `Wrap_slice` (WRAPGRUP/WRAPGRDO), `Stabilise_group`, `Measure_slice` (sync_g + slot measure),
+  `Tau_p_group`, `Tau_m_group`. W1: the walkers of a group share `Stab_nt` (read from `group(1)`).
 USEs: qmc_walker_mod, Wrapgr_mod(WRAPGRUP/WRAPGRDO), wrapur/wrapul, Tau_m/Tau_p, Hop_mod(Hop_mod_Symm), QMC_runtime_var.
 
-### qmc_driver_mod.F90 — continuous-field global updates (32–188)
-- `Langevin_update(walker)` (71): `Langevin_HMC%update(...)`, then Tau_p (NST=0) or Tau_m if Ltau=1; set_L_Forces(.true.).
-- `HMC_update(walker)` (96): N_HMC_sweeps × `Langevin_HMC%update`; between trajectories calc_Forces +
-  `Langevin_HMC_Reset_storage`; measurements only if `.not. sequential`.
-- `MALA_update(walker, NSW)` (138): same with `Metropolis_Langevin` and N_Global_MALA_sweeps;
-  invalidates cached forces if any other update ran (145–150).
-USEs: Langevin_HMC_mod, Tau_m/Tau_p, QMC_runtime_var.
+### qmc_driver_mod.F90 — tempering, global moves, continuous-field global updates, per walker group
+- `Tempering_step(group)`, `Global_step(group)`: per walker `Walker_to_host` → `Tempering_exchange` / `Global_Updates` →
+  `Walker_to_device` (slot walker_sync).
+- `Langevin_update(group, NSW)`, `HMC_update(group, NSW)`, `MALA_update(group, NSW)`: loop over the group around the
+  private one-walker bodies `*_update_walker`:
+  - Langevin: `Langevin_HMC%update(...)`, then Tau_p (NST=0) or Tau_m if Ltau=1; set_L_Forces(.true.).
+  - HMC: N_HMC_sweeps × `Langevin_HMC%update`; between trajectories calc_Forces + `Langevin_HMC_Reset_storage`;
+    measurements only if `.not. sequential`.
+  - MALA: same with `Metropolis_Langevin` and N_Global_MALA_sweeps; invalidates cached forces if any other update ran.
+USEs: Langevin_HMC_mod, Tau_m/Tau_p, QMC_runtime_var, tempering_mod, Global_mod, slot_walker_sync_mod.
 
 ### qmc_setup_mod.F90 — one-time setup + info file (35–465)
 - `Setup_model(N_op)` (103): `Fields_init(Amplitude)`, `Alloc_Ham(ham_name)`, `ham%Ham_set`,
@@ -460,13 +470,22 @@ GR ← B_T(ntau)^{-1} GR B_T(ntau)                         (slot Propagate_slice
   $C - c$ of `seeds` (`Chain_seed` in `Fields_mod`), the line rank c gets in a C-rank run with one walker, and reads
   `confin_<c>` / writes `confout_<c>`. With N_w = 1 the old code path runs (`Setup_walker_fields` calls `Setup_fields(N_op)`).
 - main: `Setup_walker_fields`, then per walker activate → `Walker_alloc` / `Walker_init_stack` / `Walker_init_GR` →
-  deactivate; in the sweep loop `DO iw` around global moves and `Sweep_up/Sweep_down` with activate/deactivate; per bin
+  deactivate; in the sweep loop `DO ig` over the walker groups (ticket #31) with every step called for the group; per bin
   `nsigma%out(Group_Comm, chain)` per walker.
+- Walker groups (#31, ADR 0005, batching level W1): `walker_group_size` (acceleration file, default 1) must divide
+  `N_walkers` (what is simulated: the number of chains); the walkers form `N_walkers/walker_group_size` groups of
+  consecutive walkers. A group of one is activated once around its sweep (`Walker_group_enter/_leave`): the calls are
+  then those of the code before groups (host bitwise). In a larger group each step loops over the walkers and activates
+  each in turn (`Walker_select/_release`), so the steps interleave the walkers slice by slice; the chains are the same
+  (confout byte-identical), the observable sums differ only in summation order. Per-walker model data is reached through
+  the walker by this activation (fields, RNG today; W2 adds the couplings there). Refused: `walker_group_size > 1` on an
+  active device path (`Device_setup`).
 - Per chain and swapped: `nsigma%f`, RNG state (`nsigma%t`, `%flip_protocol` come from `Op_V`, same for all chains). Shared on purpose: kernel work arrays (`cgr1`, `tau_m/p`, allocated
   once: `n_walkers_alloc`), `Wrapgr_mod` `GR_ST`, low-rank pending state (flushed at every slice end; `Walker_deactivate`
   asserts it), `Control` statistics (sums over walkers like the MPI reduction), observable accumulators (one bin per
   process averages over its walkers; format unchanged; walkers are independent chains, so error bars stay valid).
 - Refused for N_walkers > 1 (`check_update_schemes_compatibility`): Langevin, HMC, MALA (their cached forces are not per
   walker yet) and tempering builds. GPU builds: refused until device state is per walker (T12 PART B).
-- Gate: `testsuite/walkers/walker_gate.py` (N walkers = N separate runs and = N MPI ranks, confout byte-identical; restart);
+- Gate: `testsuite/walkers/walker_gate.py` (N walkers = N separate runs and = N MPI ranks, confout byte-identical; restart;
+  groups of 2 and 4 = independent walkers, confout byte-identical, observables within 1e-10);
   unit test `40-walker` (swap round trip).

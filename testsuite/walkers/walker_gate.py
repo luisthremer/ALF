@@ -8,17 +8,23 @@ For each scenario of testsuite/test_branch_parameters.json named below (2 bins),
   M   (with --mpi-exe) 4 MPI ranks, N_walkers = 1                      -> confout_c == W confout_c
   M2  (with --mpi-exe) 2 MPI ranks, N_walkers = 2                      -> confout_c == W confout_c
   R   restart: 1 bin, confout -> confin, 1 more bin, with N_walkers = 4 and per chain -> same confout_c
+  G_g walker groups (ticket #31): N_walkers = 4, walker_group_size = g (2, 4) in the acceleration file
+                                                                       -> confout_c == W confout_c
 confout_c holds the field configuration and the random number generator state, so "byte-identical" means
 the chain is the same. Acceptance in info (W against M) is gated at 1e-13 relative: MPI averages the
 per-rank ratios, the walkers form one ratio of sums. Observable bins (W against M) agree only within
 roundoff (different summation order); the largest relative difference is reported, not gated.
 Control: W confout_1 must differ from S_0 (the comparison sees which chain is which).
+G_g against W (the same chains advanced as independent walkers, group size 1): every step takes the group and
+interleaves the walkers slice by slice, so the decisions, fields and generator states must be the same (confout
+byte-identical), the acceptance in info equal at 1e-13; the observable bins differ only in the order in which the
+walkers' measurements are summed: gated at 1e-10 relative, the largest difference is reported.
 
-usage: walker_gate.py <repo> <noMPI ALF.out> <workdir> [--mpi-exe ALF.out --mpiexec "mpirun --oversubscribe"]
+usage: walker_gate.py <repo> <noMPI ALF.out> <workdir> [--mpi-exe ALF.out --mpiexec "mpirun --oversubscribe"] [--gpu-build]
 """
 import argparse, filecmp, os, re, shutil, sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../Lowrank.tests"))
-from compare_schemes import make_text, prepare, execute, restart_files, set_parameter, with_scheme  # noqa: E402
+from compare_schemes import make_text, prepare, execute, restart_files, set_parameter, with_scheme, ACCEL_MARK  # noqa: E402
 import json  # noqa: E402
 
 SCENARIOS = ["Hubbard_N_Leg_Ladder", "Hubbard_PAM_1", "Kondo", "LRC", "tV", "Z2_Matter", "Spin_Peierls",
@@ -30,6 +36,21 @@ def with_walkers(text, n):
     # the Start template lists N_walkers = 1 itself (P2.12): drop it, or the later line wins and the gate runs one walker
     text = re.sub(r"(?im)^[ \t]*N_walkers[ \t]*=.*\n", "", text)
     return text.replace("&VAR_QMC", "&VAR_QMC\nN_walkers = %d" % n, 1)
+
+
+def with_group(text, g, gpu):
+    """walker_group_size = g in the acceleration file (added to the accel comment line of with_scheme, or a new one).
+    A GPU build runs the group with the device path off (the device path runs groups of one walker)."""
+    setting = "walker_group_size = %d" % g + ("; gpu_disable = .true." if gpu else "")
+    m = ACCEL_MARK.search(text)
+    if m:
+        return text[:m.end()] + "; " + setting + text[m.end():]
+    line = 'Accel_file = "accel"'
+    new, n = re.subn(r"(?im)^\s*Accel_file\s*=.*$", line, text)
+    if n == 0:
+        new, n = re.subn(r"(?im)^(\s*&VAR_QMC\b.*)$", lambda mm: "%s\n%s" % (mm.group(1), line), text)
+    assert n == 1, "no &VAR_QMC in the parameter template"
+    return "! accel: %s\n%s" % (setting, new)
 
 
 def acceptance(path):
@@ -73,6 +94,7 @@ def main():
     ap.add_argument("repo"); ap.add_argument("exe"); ap.add_argument("work")
     ap.add_argument("--mpi-exe"); ap.add_argument("--mpiexec", default="mpirun --oversubscribe")
     ap.add_argument("--scenarios", default=",".join(SCENARIOS))
+    ap.add_argument("--gpu-build", action="store_true", help="the binary has the GPU code path (configure.sh GPU=...)")
     a = ap.parse_args()
     start = os.path.join(a.repo, "Scripts_and_Parameters_files/Start")
     template = open(os.path.join(start, "parameters")).read()
@@ -126,7 +148,18 @@ def main():
             T1 = run("T1_%d" % c, one, sd, a.exe)
             T2 = run("T2_%d" % c, one, sd, a.exe, restart_from=T1)
             same(os.path.join(R2, "confout_%d" % c), os.path.join(T2, "confout_0"), "restart c%d" % c)
-        extra = ""
+        # walker groups: the same four chains advanced in groups of 2 and 4
+        rel = 0.0
+        for g in (2, C):
+            G = run("G%d" % g, with_group(with_walkers(text, C), g, a.gpu_build), seeds, a.exe)
+            for c in range(C):
+                same(os.path.join(W, "confout_%d" % c), os.path.join(G, "confout_%d" % c), "G%d c%d" % (g, c))
+            if not close(acceptance(os.path.join(W, "info")), acceptance(os.path.join(G, "info"))):
+                fails.append("acceptance W/G%d" % g)
+            rel = max(rel, max_rel(W, G))
+        if rel > 1e-10:
+            fails.append("obs W/G %.1e" % rel)
+        extra = "obs max rel W/G %.1e" % rel
         if a.mpi_exe:
             M = run("M", text, seeds, a.mpi_exe, C, a.mpiexec)
             M2 = run("M2", with_walkers(text, 2), seeds, a.mpi_exe, 2, a.mpiexec)
@@ -136,7 +169,7 @@ def main():
             # MPI averages the ratios of the ranks, the walkers give one ratio of sums: equal up to roundoff
             if not close(acceptance(os.path.join(W, "info")), acceptance(os.path.join(M, "info"))):
                 fails.append("acceptance W/M")
-            extra = "obs max rel W/M %.1e" % max_rel(W, M)
+            extra += " obs max rel W/M %.1e" % max_rel(W, M)
         print("%-4s %-22s %s %s" % ("OK" if not fails else "FAIL", name, " ".join(fails), extra))
         bad += bool(fails)
     sys.exit(1 if bad else 0)
