@@ -1,0 +1,13 @@
+upload CUDA data  file=/home/luis/rd-night-2026-12-06/omp_bench/notify.F90 function=notify line=9 device=0 threadid=1 variable=a(:,:) bytes=1048576
+upload CUDA data  file=/home/luis/rd-night-2026-12-06/omp_bench/notify.F90 function=notify line=9 device=0 threadid=1 variable=b(:,:) bytes=1048576
+upload CUDA data  file=/home/luis/rd-night-2026-12-06/omp_bench/notify.F90 function=notify line=9 device=0 threadid=1 variable=c(:,:) bytes=1048576
+upload CUDA data  file=/home/luis/rd-night-2026-12-06/omp_bench/notify.F90 function=notify line=9 device=0 threadid=1 variable=d(:,:) bytes=1048576
+upload CUDA data  file=/home/luis/rd-night-2026-12-06/omp_bench/notify.F90 function=notify line=9 device=0 threadid=1 variable=e(:,:) bytes=1048576
+upload CUDA data  file=/home/luis/rd-night-2026-12-06/omp_bench/notify.F90 function=notify line=9 device=0 threadid=1 variable=f(:,:) bytes=1048576
+upload CUDA data  file=/home/luis/rd-night-2026-12-06/omp_bench/notify.F90 function=notify line=9 device=0 threadid=1 variable=g(:,:) bytes=1048576
+upload CUDA data  file=/home/luis/rd-night-2026-12-06/omp_bench/notify.F90 function=notify line=9 device=0 threadid=1 variable=h(:,:) bytes=1048576
+upload CUDA data  file=/home/luis/rd-night-2026-12-06/omp_bench/notify.F90 function=notify line=9 device=0 threadid=1 variable=p(:,:) bytes=1048576
+upload CUDA data  file=/home/luis/rd-night-2026-12-06/omp_bench/notify.F90 function=notify line=9 device=0 threadid=1 variable=q(:,:) bytes=1048576
+launch CUDA kernel file=/home/luis/rd-night-2026-12-06/omp_bench/notify.F90 function=k10 line=20 device=0 host-threadid=0 num_teams=0 thread_limit=0 kernelname=nvkernel_notify_k10_F1L20_2_ grid=<<<1,1,1>>> block=<<<128,1,1>>> shmem=0b
+launch CUDA kernel file=/home/luis/rd-night-2026-12-06/omp_bench/notify.F90 function=k10 line=20 device=0 host-threadid=0 num_teams=0 thread_limit=0 kernelname=nvkernel_notify_k10_F1L20_2_ grid=<<<1,1,1>>> block=<<<128,1,1>>> shmem=0b
+launch CUDA kernel file=/home/luis/rd-night-2026-12-06/omp_bench/notify.F90 function=k10 line=20 device=0 host-threadid=0 num_teams=0 thread_limit=0 kernelname=nvkernel_notify_k10_F1L20_2_ grid=<<<1,1,1>>> block=<<<128,1,1>>> shmem=0b

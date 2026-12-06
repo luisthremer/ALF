@@ -1,0 +1,13 @@
+
+Accelerator Kernel Timing data
+/home/luis/rd-night-2026-12-06/omp_bench/notify.F90
+  notify  NVIDIA  devicenum=0
+    time(us): 4,987
+    9: data region reached 1 time
+        9: data copyin transfers: 10
+             device time(us): total=4,987 max=661 min=448 avg=498
+    13: data region reached 1 time
+/home/luis/rd-night-2026-12-06/omp_bench/notify.F90
+  k10  NVIDIA  devicenum=0
+    time(us): 0
+    20: data region reached 6 times
