@@ -385,8 +385,12 @@ else()
     set_tests_properties(${name} PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=1;${env}" TIMEOUT 900
       PASS_REGULAR_EXPRESSION "${regex}")
   endfunction()
-  foreach(obs_case sq1 sq1s sq2 sq2s sq2h bil1 bil2 kondo tv lrc sp pv pvneg pvnr z2)
+  foreach(obs_case sq1 sq1s sq2 sq2s sq2h bil1 bil2 kondo tv lrc sp pv pvneg pvnr pvf z2)
     gpu_obs_test(gpu-obs-${obs_case} "" "gpu-obs test passed: eq ${obs_case}" eq ${obs_case})
+  endforeach()
+  # rules of the device plan: a helper call the device variant cannot run must go to the host variant with a reason
+  foreach(obs_rule wcorr-tau weights-parity weights-gsign)
+    gpu_obs_test(gpu-obs-plan-${obs_rule} "" "gpu-obs test passed: plan ${obs_rule}" plan ${obs_rule})
   endforeach()
   # coverage: every model of Prog/Hamiltonians.list (and Hamiltonians.list.d) with its built-in defaults must measure equal
   # time and time displaced on the device (cover mode of 53-gpu-obs); a newly registered model is checked automatically

@@ -563,6 +563,7 @@ contains
     select case (obs_mode)
     case (OBS_RUN)
        k = next_step(OBS_STEP_WSUM, what)
+       call check_nw(k, size(w))
        call dev_wsum(k, w, size(w), Z)
        Obs_dev_wsum = .true.
     case (OBS_RECORD)
@@ -576,19 +577,23 @@ contains
 !> @brief Equal-time correlation of kind \p knd with weights w of the bosonic fields (run time), on the sites 1..Latt%N
 !> (= Ndim indices) of Latt, into Obs: OBS_PARITY (w = facc(N,N), fac(N): Predefined_Obs_eq_parity_measure), OBS_GSIGN
 !> (w = site signs(N): Predefined_Obs_eq_Green_sign_measure). RECORD: records; RUN: the device adds it.
+!> w_ok = .false.: the helper's weight arrays are not of the size of the lattice (recorded as no weights: the plan check sends
+!> the plan to the host variant). RUN: a weight count other than the recorded one stops the run.
 !--------------------------------------------------------------------
-  subroutine Obs_dev_wcorr(knd, Latt, N_SUN, ZS, ZP, G, w, Obs)
+  subroutine Obs_dev_wcorr(knd, Latt, N_SUN, ZS, ZP, G, w, Obs, w_ok)
     integer, intent(in) :: knd, N_SUN
     type(Lattice), intent(in) :: Latt
     complex(kind=kind(0.d0)), intent(in) :: ZS, ZP, G(:,:,:)
     real(kind=kind(0.d0)), intent(in) :: w(:)
     type(Obser_Latt), intent(in) :: Obs
+    logical, intent(in), optional :: w_ok
     integer :: k
     character(len=24) :: nm
     nm = 'site parity correlation'
     if (knd == OBS_GSIGN) nm = 'Green with site signs'
     if (obs_mode == OBS_RUN) then
        k = next_step(OBS_STEP_WCORR, trim(nm))
+       call check_nw(k, size(w))
        call dev_wcorr(k, ZP*ZS, w, size(w))
        return
     endif
@@ -596,6 +601,9 @@ contains
     associate (s => obs_steps(k))
       s%sub = knd; s%nsun = N_SUN; s%nfl = size(G, 3); s%ndim = size(G, 1)
       s%n = Latt%N; s%norb = 1; s%nt = 1; s%nw = size(w)
+      if (present(w_ok)) then
+         if (.not. w_ok) s%nw = -1
+      endif
       s%nref = 1; s%ref(1) = ref_of(latt=Obs%Obs_Latt, latt0=Obs%Obs_Latt0)
       s%same_latt = same_lattice(Latt)
     end associate
@@ -642,6 +650,16 @@ contains
        call recon_record(k, mode, nfr, nfc, conj, size(GT0, 1), size(GT0, 3), X)
     end select
   end function Obs_dev_trecon
+
+  !> RUN: the field weights of step k must be as many as recorded (the device tables are sized from the plan)
+  subroutine check_nw(k, nw)
+    integer, intent(in) :: k, nw
+    character(len=96) :: msg
+    if (nw /= obs_steps(k)%nw) then
+       write(msg, '(A,I0,A,I0)') ': field weights ', nw, ', recorded ', obs_steps(k)%nw
+       call sequence_error(trim(obs_steps(k)%what)//trim(msg))
+    endif
+  end subroutine check_nw
 
   subroutine recon_record(k, mode, nfr, nfc, conj, nd, nfl, X)
     integer, intent(in) :: k, mode, nfr, nfc, nd, nfl

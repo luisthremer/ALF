@@ -1,7 +1,7 @@
 ! Test of the slot measure, device variant 'openmp_offload' (gpu_measure_mod) against the host variant 'host' (measure_mod),
 ! seam S3 (ticket luisthremer/ALF#28); registered only when the build has -DALF_GPU.
-! Usage: 53-gpu-obs eq <case> | control 1 | cover <model>; one ctest per case (see CMakeLists.txt), every run in its own
-! directory.
+! Usage: 53-gpu-obs eq <case> | control 1 | cover <model> | plan <rule>; one ctest per case (see CMakeLists.txt), every run
+! in its own directory.
 !
 ! Random G (and random GT0, G0T, G00, GTT, which are not Green functions: the observables are algebraic in them) go through
 ! Measure_eq / Measure_tau of the slot, once with the host variant (the model's ham%Obser / ham%ObserT on Symm(G), as the
@@ -25,11 +25,16 @@
 !   pv     Plain_Vanilla Square 4x4          2    T     -       yes (U > 0 at half filling: particle-hole reconstruction)
 !   pvneg  Plain_Vanilla Square 4x4          2    T     -       yes (U < 0: reconstruction by complex conjugation)
 !   pvnr   Plain_Vanilla Square 4x4          2    F     -       yes (chem /= 0, U > 0: no reconstruction, one-pass SpinDen)
+!   pvf    Plain_Vanilla Square 4x4          2    F     -       yes (U > 0 at half filling, Symm F: reconstruction in place on G)
 !   z2     Z2_Matter     Square 4x4          1    T     -       yes (parity sum and correlation, Green with site signs)
 !
 !   cover <model>  coverage check: the model with its built-in defaults (empty namelists, as 36-Ham-smoke), Ltau = 1,
 !               sequential updates; the equal-time and the time-displaced plan must both run on the device. One ctest per
 !               model of Prog/Hamiltonians.list, so a model that still measures a formula on the host fails here.
+!
+!   plan <rule> rules of the device plan (Z2_Matter set up; one helper call recorded by hand, the plan check must send it to the
+!               host variant with a reason naming the rule): wcorr-tau (a weighted correlation helper in ObserT),
+!               weights-parity (field weights not N x N and N), weights-gsign (fewer site signs than sites).
 !
 !   control 1   negative control on bil2: the device G + 1e-6; the disagreement must exceed the tolerance by at least 1e3
 !               (ALF_GPU_FAULT=obs is run as an eq case that must fail).
@@ -53,6 +58,11 @@ Program Test_gpu_obs
   Use gpu_measure_mod, only: gpu_measure_eq_dev, gpu_measure_tau_dev, gpu_measure_g_dev, gpu_measure_g00_same, &
        &                     gpu_measure_flush
   Use accelerate_mod, only: Measure_eq, Measure_tau, Measure_pick
+  Use gpu_measure_mod, only: gpu_measure_plan_ok
+  Use Predefined_Obs_device, only: Obs_dev_reset, Obs_dev_record_begin, Obs_dev_record_end, OBS_PLAN_EQ, OBS_PLAN_TAU
+  Use Predefined_Obs_Parity, only: Predefined_Obs_eq_parity_measure, Predefined_Obs_eq_Green_sign_measure
+  Use Predefined_Lattices, only: Predefined_Latt
+  Use Lattices_v3, only: Lattice, Unit_cell
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
   Use iso_fortran_env, only: error_unit, int64
   Implicit none
@@ -83,8 +93,10 @@ Program Test_gpu_obs
      Call run_case('bil2', ncontrol)
   Case ('cover')
      Call cover_model(trim(cname))
+  Case ('plan')
+     Call plan_rule(trim(cname))
   Case default
-     Write(error_unit,*) 'usage: 53-gpu-obs eq <case> | control 1 | cover <model>'
+     Write(error_unit,*) 'usage: 53-gpu-obs eq <case> | control 1 | cover <model> | plan <rule>'
      Call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
   End Select
   If (n_fail > 0) then
@@ -133,6 +145,7 @@ contains
     Case ('pv');   model = 'Hubbard_Plain_Vanilla'; nfl_req = 2; nsun = 1; symm_c = .true.
     Case ('pvneg'); model = 'Hubbard_Plain_Vanilla'; nfl_req = 2; nsun = 1; symm_c = .true.; h0 = -1.d0
     Case ('pvnr'); model = 'Hubbard_Plain_Vanilla'; nfl_req = 2; nsun = 1; symm_c = .false.; h0 = 1.d0
+    Case ('pvf');  model = 'Hubbard_Plain_Vanilla'; nfl_req = 2; nsun = 1; symm_c = .false.
     Case ('z2');   model = 'Z2_Matter'; nfl_req = 1; symm_c = .true.
     Case default
        Write(error_unit,*) 'unknown case ', cs
@@ -323,6 +336,80 @@ contains
     Call Walker_dealloc(walker)
     Call Clear_Ham_state()
   end Subroutine cover_model
+
+  !> One plan rule (see the header): Z2_Matter set up as the case z2, then one helper call recorded by hand into a fresh
+  !> plan; the plan check must refuse it with a reason that names the rule.
+  Subroutine plan_rule(rule)
+    Character (len=*), intent(in) :: rule
+    Integer :: N_op, p, nd, N
+    Integer, allocatable :: List(:,:), Invlist(:,:), isign(:)
+    Real (Kind=Kind(0.d0)), allocatable :: facc(:,:), fac(:)
+    Complex (Kind=Kind(0.d0)), allocatable :: Gz(:,:,:)
+    Character (len=64) :: lt
+    Character (len=256) :: reason
+    Character (len=16) :: want
+    Type (Lattice) :: Latt
+    Type (Unit_cell) :: Latt_unit
+    Logical :: lk, ok
+    Call write_parameters('Z2_Matter', 'Square', 4, 4, 1, 2, .true., 0.d0)
+    Call set_QMC_runtime_default_var()
+    Call Test_debug_from_env()
+    Call Test_accel_from_env()
+    Call Setup_accel()
+    Call set_ham_name('Z2_Matter')
+    Call set_Nwrap(5)
+    Call set_NSweep(1)
+    Call set_NBin(1)
+    Call set_Ltau(1)
+    Call Setup_model(N_op)
+    Call Setup_fields(N_op)
+    Call ham%Alloc_obs(1)
+    Call Setup_update_schemes(N_op, 'info')
+    Call Walker_layout(walker, Ltrot, 5)
+    Call Walker_alloc(walker)
+    Call Setup_gpu(walker, 'info')
+    lt = 'Square'
+    Call Predefined_Latt(lt, 4, 4, nd, List, Invlist, Latt, Latt_unit)
+    N = Latt%N
+    Allocate(Gz(Ndim, Ndim, N_FL), isign(N), facc(N, N), fac(N))
+    Gz = (0.d0, 0.d0); isign = 1; facc = 1.d0; fac = 1.d0
+    Call Obs_dev_reset()
+    Select case (rule)
+    Case ('wcorr-tau')
+       p = OBS_PLAN_TAU; want = 'ObserT'
+       Call Obs_dev_record_begin(p)
+       Call Predefined_Obs_eq_parity_measure(Latt, Gz, Gz, 2, facc, fac, (1.d0,0.d0), (1.d0,0.d0), Obs_eq(1))
+    Case ('weights-parity')
+       p = OBS_PLAN_EQ; want = 'weights'
+       Deallocate(facc); Allocate(facc(N, N-1)); facc = 1.d0
+       Call Obs_dev_record_begin(p)
+       Call Predefined_Obs_eq_parity_measure(Latt, Gz, Gz, 2, facc, fac, (1.d0,0.d0), (1.d0,0.d0), Obs_eq(1))
+    Case ('weights-gsign')
+       p = OBS_PLAN_EQ; want = 'weights'
+       Deallocate(isign); Allocate(isign(N-1)); isign = 1
+       Call Obs_dev_record_begin(p)
+       Call Predefined_Obs_eq_Green_sign_measure(Latt, Gz, 2, isign, (1.d0,0.d0), (1.d0,0.d0), Obs_eq(1))
+    Case default
+       Write(error_unit,*) 'unknown plan rule ', rule
+       Call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
+    End Select
+    lk = Obs_dev_record_end()
+    reason = ''
+    ok = gpu_measure_plan_ok(p, lk, reason)
+    If (ok) then
+       Write(error_unit,*) 'plan ', rule, ': the plan check accepted the plan'
+       n_fail = n_fail + 1
+    elseif (index(reason, trim(want)) == 0) then
+       Write(error_unit,*) 'plan ', rule, ': refused, but the reason does not name the rule: ', trim(reason)
+       n_fail = n_fail + 1
+    else
+       Write(*,*) 'gpu-obs plan ', rule, ': refused (', trim(reason), ')'
+    endif
+    Call Obs_dev_reset()
+    Call Finalize_gpu()
+    Call Walker_dealloc(walker)
+    Call Clear_Ham_state()
+  end Subroutine plan_rule
 
   !> random complex entries in (-0.5, 0.5)
   Subroutine fill_random(A)

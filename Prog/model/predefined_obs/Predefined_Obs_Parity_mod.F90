@@ -86,8 +86,12 @@ contains
     integer :: I, J, imj
 
     if (obs_mode /= OBS_HOST) then
-       ! device form: weights facc (N x N) then fac (N), uploaded per measurement
-       call Obs_dev_wcorr(OBS_PARITY, Latt, N_SUN, ZS, ZP, GR, [reshape(facc, [size(facc)]), fac], Obs)
+       ! device form: weights facc (N x N) then fac (N), uploaded per measurement; other sizes: no device form
+       if (size(facc,1) == Latt%N .and. size(facc,2) == Latt%N .and. size(fac) == Latt%N) then
+          call Obs_dev_wcorr(OBS_PARITY, Latt, N_SUN, ZS, ZP, GR, [reshape(facc, [size(facc)]), fac], Obs)
+       else
+          call Obs_dev_wcorr(OBS_PARITY, Latt, N_SUN, ZS, ZP, GR, [0.d0], Obs, w_ok=.false.)
+       endif
        return
     endif
           Do I = 1,Latt%N
@@ -122,7 +126,11 @@ contains
     integer :: I1, J1, imj
 
     if (obs_mode /= OBS_HOST) then
-       call Obs_dev_wcorr(OBS_GSIGN, Latt, N_SUN, ZS, ZP, GRC, real(isign(1:Latt%N), kind(0.d0)), Obs)
+       if (size(isign) == Latt%N) then
+          call Obs_dev_wcorr(OBS_GSIGN, Latt, N_SUN, ZS, ZP, GRC, real(isign, kind(0.d0)), Obs)
+       else
+          call Obs_dev_wcorr(OBS_GSIGN, Latt, N_SUN, ZS, ZP, GRC, [0.d0], Obs, w_ok=.false.)
+       endif
        return
     endif
              Z =  cmplx(dble(N_SUN), 0.d0, kind(0.D0))

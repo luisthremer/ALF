@@ -93,6 +93,7 @@ Use measure_mod, only: Measure_eq_host, Measure_tau_host
   Public :: Obs_declare_settings, gpu_measure_setup, gpu_measure_flush, gpu_measure_finalize, gpu_measure_eq_dev, &
        &    gpu_measure_tau_dev, gpu_measure_g_dev, gpu_measure_g00_same, Measure_eq_dev, Measure_tau_dev, gpu_ft_latt
   Public :: k_corr                                   ! test hook (testsuite/GPU.tests/56-kernel-table)
+  Public :: gpu_measure_plan_ok                      ! test hook (testsuite/GPU.tests/53-gpu-obs, mode plan)
 
   Logical, Save :: m_eq = .false., m_tau = .false.   ! the eq / tau plan runs on the device
   Logical, Save :: m_dev = .false., m_tdev = .false. ! device pools allocated
@@ -274,6 +275,14 @@ Contains
     enddo
   End Function has_step
 
+  !> The plan check of plan p (as recorded by Obs_dev_record_begin/_end; no_host = their result), for tests: plan_ok.
+  Logical Function gpu_measure_plan_ok(p, no_host, reason)
+    Integer, intent(in) :: p
+    Logical, intent(in) :: no_host
+    Character (len=*), intent(inout) :: reason
+    gpu_measure_plan_ok = plan_ok(p, no_host, reason)
+  End Function gpu_measure_plan_ok
+
   !> .true. if every step of plan p has a kernel here; else reason
   Logical Function plan_ok(p, no_host, reason)
     Integer, intent(in) :: p
@@ -307,9 +316,17 @@ Contains
                reason = 'scalar helper in ObserT: '//trim(s%what); return
             endif
             if (s%nw < s%n .or. s%n > s%ndim) then
-               reason = trim(s%what)//': fewer weights than sites'; return
+               reason = trim(s%what)//': fewer field weights than sites'; return
             endif
          case (OBS_STEP_WCORR)
+            ! equal time only: its pool slot (m_eslot), the size of ob_w and the G it reads are those of the equal-time plan
+            if (p /= OBS_PLAN_EQ) then
+               reason = 'weighted correlation helper in ObserT: '//trim(s%what); return
+            endif
+            ! the kernel reads w(I + N(J-1)), w(N^2 + I) (parity) or w(I) (site signs): exactly that many field weights
+            if ((s%sub == OBS_PARITY .and. s%nw /= s%n*s%n + s%n) .or. (s%sub == OBS_GSIGN .and. s%nw /= s%n)) then
+               reason = trim(s%what)//': field weights not of the size of the lattice'; return
+            endif
             if (.not. s%same_latt .or. s%n /= size(obs_imj,1) .or. s%n > s%ndim) then
                reason = trim(s%what)//': sites are not the unit cells of the other correlations'; return
             endif
