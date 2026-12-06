@@ -98,6 +98,9 @@ DEBUG_CASES = [
      r"ALF_GPU_DEBUG was removed: configure a debug build"),
     ("env-count-moved", "any", None, None, {"ALFSB_COUNT": "1"}, "stop", "all",
      r"ALFSB_COUNT moved to the debug namelist: set queue_count = \.true\. there"),
+    # a value longer than the read buffer (64 characters) still stops the run
+    ("env-long-value-moved", "any", None, None, {"ALF_CGR_FAULT": "det" + "x" * 80}, "stop", "all",
+     r"ALF_CGR_FAULT moved to the debug namelist"),
 ]
 
 # variables that moved into the acceleration file, the parameters file or the debug namelist stop the run in every build
