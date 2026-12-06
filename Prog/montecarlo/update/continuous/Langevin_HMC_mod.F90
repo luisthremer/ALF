@@ -126,7 +126,7 @@
         Integer, intent(in) :: LOBS_ST, LOBS_EN
         Logical, intent(in) :: Calc_Obser_eq
 
-        ! slot langevin_forces (slot_forces_mod): host variant Forces_pass_host, device variant in Prog/gpu
+        ! slot langevin_forces (slot_forces_mod): host variant Forces_pass_host, device variant in gpu_langevin_mod
         Call Forces_pass(this%Forces, Phase, GR, GR_Tilde, Test, udvr, udvl, Stab_nt, udvst, LOBS_ST, LOBS_EN, &
              &           Calc_Obser_eq, this%Delta_t_running)
 
@@ -298,7 +298,7 @@
         Complex (Kind=Kind(0.d0)), intent(inout) :: Phase
         COMPLEX (Kind=Kind(0.d0)), intent(inout), allocatable, dimension(:,:,:) :: GR 
         Integer, intent(in),  dimension(:), allocatable :: Stab_nt
-        ! slot langevin_forces (slot_forces_mod): host variant Forces_reset_host, device variant in Prog/gpu
+        ! slot langevin_forces (slot_forces_mod): host variant Forces_reset_host, device variant in gpu_langevin_mod
         Call Forces_reset(Phase, GR, udvr, udvl, Stab_nt, udvst)
       end Subroutine Langevin_HMC_Reset_storage
 

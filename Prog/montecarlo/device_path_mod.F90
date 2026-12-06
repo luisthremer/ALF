@@ -1,0 +1,218 @@
+!  Copyright (C) 2016 - 2026 The ALF project
+!
+!     The ALF project is free software: you can redistribute it and/or modify
+!     it under the terms of the GNU General Public License as published by
+!     the Free Software Foundation, either version 3 of the License, or
+!     (at your option) any later version.
+!
+!     The ALF project is distributed in the hope that it will be useful,
+!     but WITHOUT ANY WARRANTY; without even the implied warranty of
+!     MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+!     GNU General Public License for more details.
+!
+!     You should have received a copy of the GNU General Public License
+!     along with ALF.  If not, see http://www.gnu.org/licenses/.
+!
+!     Under Section 7 of GPL version 3 we require you to fulfill the following additional terms:
+!
+!     - It is our hope that this program makes a contribution to the scientific community. Being
+!       part of that community we feel that it is reasonable to require you to give an attribution
+!       back to the original authors if you have benefitted from this program.
+!       Guidelines for a proper citation can be found on the project's homepage
+!       http://alf.physik.uni-wuerzburg.de .
+!
+!     - We require the preservation of the above copyright notice and this license in all original files.
+!
+!     - We prohibit the misrepresentation of the origin of the original source files. To obtain
+!       the original source files please visit the homepage http://alf.physik.uni-wuerzburg.de .
+!
+!     - If you make substantial changes to the program we require you to either consider contributing
+!       to the ALF project or to mark your material in a reasonable way as different from the original version.
+
+!--------------------------------------------------------------------
+!> @author
+!> ALF-project
+!
+!> @brief
+!> Program variant "device path" (ALF_GPU): the one module of the simulation outside the device variants that knows
+!> whether the build has a device path (ADR 0007, program variants in their own module).
+!>
+!> @details
+!> Offers the device variants of the slots (Device_declare_*, called by Setup_accel in the order the defaults need),
+!> builds and releases the device mirror of the model and the walkers (Device_setup, Device_setup_stack, Device_finalize),
+!> swaps the device state of the walkers (Device_walker_store / _load) and flushes the device observable accumulators
+!> (Device_obs_flush). Without ALF_GPU every routine does nothing and no device variant is offered, so the slots keep
+!> their host variants. Moved from qmc_setup_mod and qmc_hooks_mod (ticket luisthremer/ALF#30).
+!--------------------------------------------------------------------
+module device_path_mod
+
+  Use qmc_walker_mod, only: qmc_walker_t
+#ifdef ALF_GPU
+  Use Hamiltonian_main, only: nsigma
+  Use QMC_runtime_var, only: get_Nt_sequential_end, get_Nt_sequential_start
+  Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
+  Use iso_fortran_env, only: error_unit
+  Use lowrank_update_mod, only: Lowrank_init
+  Use accel_config_mod, only: Accel_get_str, Accel_get_int
+  Use accelerate_mod, only: Local_update_on_device
+  Use device_memory_mod, only: nsigma_d, Sync_to_device
+  Use gpu_state_mod, only: gpu_state_setup, gpu_state_finalize, gpu_active, Gpu_declare_settings
+  Use gpu_wrap_mod, only: gpu_wrap_hook, Wrap_declare_settings
+  Use gpu_lowrank_mod, only: gpu_lr_finalize, Gpu_lr_declare_settings
+  Use gpu_vxb_mod, only: Vxb_declare_settings
+  Use gpu_update_mod, only: gpu_g_host_wrote, gpu_upd_finalize, Gpu_local_declare_settings
+  Use householder_qr_device_mod, only: Householder_qr_device_declare_settings
+  Use gpu_stab_mod, only: gpu_stab_on, gpu_stab_setup, gpu_stab_hook, gpu_stab_finalize, gpu_stab_put_udv, &
+       &                  gpu_walker_finalize, gpu_walker_store, gpu_walker_load
+  Use gpu_measure_mod, only: gpu_measure_setup, gpu_measure_finalize, gpu_measure_flush, Obs_declare_settings
+  Use gpu_tau_mod, only: gpu_tau_setup, gpu_tau_finalize, Tau_device_declare_settings
+  Use gpu_langevin_mod, only: Lang_declare_settings, gpu_lang_check, gpu_lang_finalize
+#endif
+
+  Implicit none
+  private
+  public :: Device_declare_local_update, Device_declare_stab, Device_declare_tau, Device_declare_other
+  public :: Device_setup, Device_setup_stack, Device_finalize, Device_walker_store, Device_walker_load, Device_obs_flush
+
+contains
+
+  !--------------------------------------------------------------------
+  !> @brief
+  !> Offers the device variants of local_update (plain names, the default of a GPU build) and returns the suffix of the
+  !> host variants: '_host' in a GPU build, '' otherwise (Lowrank_declare_settings(host_suffix) comes next).
+  !--------------------------------------------------------------------
+  Subroutine Device_declare_local_update(host_suffix)
+    Character (len=*), intent(out) :: host_suffix
+    host_suffix = ''
+#ifdef ALF_GPU
+    Call Gpu_local_declare_settings()
+    host_suffix = '_host'
+#endif
+  end Subroutine Device_declare_local_update
+
+  !> @brief Offers the device variant of the stabilisation scheme householder_qr (after the host variant).
+  Subroutine Device_declare_stab()
+#ifdef ALF_GPU
+    Call Householder_qr_device_declare_settings()
+#endif
+  end Subroutine Device_declare_stab
+
+  !> @brief Offers the device variant of time_displaced (after the host variant).
+  Subroutine Device_declare_tau()
+#ifdef ALF_GPU
+    Call Tau_device_declare_settings()
+#endif
+  end Subroutine Device_declare_tau
+
+  !> @brief The settings of the device path and the device variants of langevin_forces and walker_sync.
+  Subroutine Device_declare_other()
+#ifdef ALF_GPU
+    Call Gpu_declare_settings()
+    Call Wrap_declare_settings()
+    Call Vxb_declare_settings()
+    Call Obs_declare_settings()
+    Call Gpu_lr_declare_settings()
+    Call Lang_declare_settings()
+#endif
+  end Subroutine Device_declare_other
+
+  !--------------------------------------------------------------------
+  !> @brief
+  !> Builds the device mirror for the model and the walker layout, or records in the info file why the device path stays
+  !> inactive (gpu_state_mod). Called between Walker_alloc and Walker_init_stack. If the path is active it also runs the
+  !> gpu_wrap_mod hook (kernel tuning variables, self-test) and sets up the device stabilisation (gpu_stab_mod; its hook
+  !> runs the self-test and arms the fault controls).
+  !--------------------------------------------------------------------
+  Subroutine Device_setup(walker, file_info)
+    Type (qmc_walker_t), intent(in) :: walker
+    Character (len=*),   intent(in) :: file_info
+#ifdef ALF_GPU
+    Call gpu_state_setup(walker, file_info)
+    If (gpu_active .and. .not. Local_update_on_device()) then
+       Write(error_unit,*) 'Sequential_scheme = ', trim(Accel_get_str('Sequential_scheme')), ' is a host variant: it needs the GPU path off (gpu_disable = .true.)'
+       Call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
+    Endif
+    ! P2.6.2: Sequential_scheme = auto on the device path follows the GPU rule (submatrix, or standard with non-diagonal
+    ! vertices): re-resolve it here, once the path is known to be active (the CPU rule of Setup_update_schemes stays otherwise)
+    If (gpu_active .and. Accel_get_str('Sequential_scheme') == 'auto') &
+         & Call Lowrank_init(Accel_get_str('Sequential_scheme'), Accel_get_int('N_delay'), get_Nt_sequential_start(), get_Nt_sequential_end(), &
+         &                   file_info=file_info, on_device=.true.)
+    ! kernel tuning settings and, with gpu_selftest = 2 of the debug namelist, the device wrap self-test
+    If (gpu_active) Call gpu_wrap_hook()
+    ! device stabilisation (on iff the device update path is active), then its self-test / fault controls
+    Call gpu_stab_setup(walker)
+    Call gpu_stab_hook()
+    ! one info line: device or host observables (the plans of ham%Obser / ham%ObserT recorded here)
+    If (gpu_active) Call gpu_measure_setup()
+    ! device tau pass (needs the device stabilisation and the device tau observables): one info line
+    If (gpu_active) Call gpu_tau_setup(walker)
+#endif
+  end Subroutine Device_setup
+
+  !--------------------------------------------------------------------
+  !> @brief
+  !> Hands the host stacks built by Walker_init_stack and the Green function of Walker_init_GR over to the device
+  !> stabilisation. Called once per walker, after Walker_init_GR. Does nothing if the device stabilisation is off.
+  !--------------------------------------------------------------------
+  Subroutine Device_setup_stack(walker)
+    Type (qmc_walker_t), intent(in) :: walker
+#ifdef ALF_GPU
+    ! fields of the active walker (gpu_state_setup copied those of walker 1; with N_walkers > 1 every walker has its own)
+    If (gpu_active) then
+       nsigma_d = nsigma%f
+       call Sync_to_device('fields, upload of the walker', size(nsigma_d), nsigma_d)
+    Endif
+    If (gpu_stab_on) then
+       ! H->D of udvst, udvl, udvr: built on the host once per run (Walker_init_stack, Walker_init_GR), the sweeps then keep them on the device;
+       ! the wrapper also makes the tracked det(U) of every uploaded U (gpu_stab_mod)
+       Call gpu_stab_put_udv(walker)
+       ! Walker_init_GR wrote the host GR: the device copy is stale
+       Call gpu_g_host_wrote()
+    Endif
+    ! the host variants of langevin_forces and walker_sync cannot see device data: stop if one is chosen on an active path
+    Call gpu_lang_check()
+#endif
+  end Subroutine Device_setup_stack
+
+  !--------------------------------------------------------------------
+  !> @brief
+  !> Releases the device state (delayed/submatrix arrays, the stabilisation buffers, then the mirror). Called before
+  !> Walker_dealloc.
+  !--------------------------------------------------------------------
+  Subroutine Device_finalize()
+#ifdef ALF_GPU
+    Call gpu_lang_finalize()        ! info line with the device force passes, frees the device force buffers
+    Call gpu_tau_finalize()
+    Call gpu_measure_finalize()
+    Call gpu_lr_finalize()          ! writes the update counts, frees the device arrays of the delayed/submatrix state
+    Call gpu_upd_finalize()         ! frees G_st_d and the rank-r scratch of gpu_update_mod
+    Call gpu_walker_finalize()
+    Call gpu_stab_finalize()
+    Call gpu_state_finalize()
+#endif
+  end Subroutine Device_finalize
+
+  !> @brief Stores the current device state into the slot of walker iw (of nw walkers).
+  Subroutine Device_walker_store(iw, nw)
+    Integer, intent(in) :: iw, nw
+#ifdef ALF_GPU
+    Call gpu_walker_store(iw, nw)
+#endif
+  end Subroutine Device_walker_store
+
+  !> @brief Makes the device state of walker iw (of nw walkers) current.
+  Subroutine Device_walker_load(iw, nw)
+    Integer, intent(in) :: iw, nw
+#ifdef ALF_GPU
+    Call gpu_walker_load(iw, nw)
+#endif
+  end Subroutine Device_walker_load
+
+  !> @brief Adds the device observable accumulators to the host Obs_* (named synchronisation point 'observables, end of bin').
+  Subroutine Device_obs_flush()
+#ifdef ALF_GPU
+    Call gpu_measure_flush()
+#endif
+  end Subroutine Device_obs_flush
+
+end module device_path_mod

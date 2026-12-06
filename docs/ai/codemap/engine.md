@@ -21,7 +21,7 @@ Langevin_HMC_mod, qmc_driver_mod, qmc_sweep_mod, qmc_walker_mod, qmc_init_mod, q
 - `QMC_init(walkers, NBin_eff)`: MPI_INIT, RUNNING lock (`Claim_run_directory`), tempering checks, group
   communicators, shared memory, entanglement replicas, info file names (`Set_up_groups`), then the set-up calls of
   §2 in order up to `Write_info_parameters`. Module state: `file_info` (protected), `file_git_info`, `chunk_size_gb`, `igroup`.
-- `QMC_finalize(walkers, NBin_eff)`: Finalize_gpu, Walker_dealloc, Wrapgr_dealloc, Lowrank_finalize, Clear_Ham_state,
+- `QMC_finalize(walkers, NBin_eff)`: Device_finalize (device_path_mod), Walker_dealloc, Wrapgr_dealloc, Lowrank_finalize, Clear_Ham_state,
   shared memory, Control_Print, Write_info_end, Langevin clean, RUNNING removed, MPI_FINALIZE.
 
 ### montecarlo/qmc_hooks_mod.F90 — no-op wrappers (ALF#9, temporary)
@@ -288,8 +288,9 @@ Sweep_up (qmc_sweep:75)
       Wrapgr_PlaceGR(GR,m,N_op,ntau1)  (bring G to m=N_op)
     IF NTAU1==Stab_nt(NST):  Stabilise(walker,NST,+1): slot step WRAPUR(Stab_nt(NST-1),NTAU1,udvr); udvl←udvst(NST);
                              udvst(NST)←udvr; CGR (NVAR=2 if NTAU1>Ltrot/2); then Control_PrecisionG_vals/P
-    IF NTAU1∈[LOBS_ST,LOBS_EN]: Measure_eq(GR,..,[PHASE],NTAU1,1.0): slot measure, host variant (measure_mod);
-                                 GPU path: gpu_measure_g_dev + Measure_eq(G_d,..) (device variant, gpu_measure_mod)
+    IF NTAU1∈[LOBS_ST,LOBS_EN]: Walker_sync_g(walker,SYNC_G_MEASURE,on_dev) (slot walker_sync; host: on_dev=.false.)
+                                 Measure_eq(GR,..,[PHASE],NTAU1,1.0): slot measure, host variant (measure_mod);
+                                 on_dev: Measure_eq(G_d,..) (device variant, gpu_measure_mod)
                                  [Symm: Hop_mod_Symm→work array]; [ham%GR_reconstruction]; ham%Obser
 Sweep_down (qmc_sweep:135)
   Stab_begin(walker,-1)  (host variant: Reset_udv(udvl,'l'))

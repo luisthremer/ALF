@@ -22,7 +22,7 @@ the kernel.
 - Write the procedure with the exact interface of the slot (`<step>_if` in `Libraries/accelerate/slots/slot_<step>_mod.F90`;
   walker group: trailing walker dimension, a single walker is `nw = 1`).
 - Offer it with `<Step>_add(name, proc, ACCEL_EXPERIMENTAL, on_device)` in the `*_declare_settings` routine of the module
-  that holds the code (`Hop_declare_settings` for host code, `Wrap_declare_settings` in `Prog/gpu/gpu_wrap_mod.F90` for
+  that holds the code (`Hop_declare_settings` for host code, `Wrap_declare_settings` in `Prog/montecarlo/propagation/gpu_wrap_mod.F90` for
   device code). `Setup_accel` (`Prog/init/qmc_setup_mod.F90`) already calls those routines; a variant that sits in a new module
   needs one new call there, before `Accel_declare_slots`.
 - A new variant is always `ACCEL_EXPERIMENTAL`. Only a passed test (step 2, 3) and the owner's decision flip it to

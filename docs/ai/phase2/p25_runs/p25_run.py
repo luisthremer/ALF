@@ -66,6 +66,10 @@ def prepare(d, start, edits, groups=0):
     os.makedirs(d)
     if DEBUG_BUILD:
         edits = dict(edits, Debug_file='"debug"')
+    accel = {k: v for k, v in edits.items() if k in e2e.ACCEL_KEYS}     # keys of the acceleration file (ADR 0004)
+    edits = {k: v for k, v in edits.items() if k not in e2e.ACCEL_KEYS}
+    edits["Accel_file"] = '"accel"'                                      # written by run(): these keys + the case's switches
+    open(os.path.join(d, "accel_base"), "w").write("".join("%s = %s\n" % kv for kv in accel.items()))
     for f in ("parameters", "seeds"):
         shutil.copy(os.path.join(start, f), os.path.join(d, f))
     edit_parameters(os.path.join(d, "parameters"), edits)
@@ -87,7 +91,10 @@ def run(exe, d, env_extra, mpi, timeout):
     env = dict(os.environ, OMP_NUM_THREADS="1")
     for k in [k for k in env if k.startswith("ALF_GPU_") or k.startswith("ALF_LA_TEST_")]:
         del env[k]
-    text, env_extra = e2e.debug_namelist(env_extra)       # debug switches (ALF_GPU_FAULT, ...) go to the debug namelist
+    text, accel, env_extra = e2e.debug_namelist(env_extra)   # debug switches -> debug namelist, speed switches -> acceleration file
+    base = open(os.path.join(d, "accel_base")).read()
+    for t in [d] + sorted(glob.glob(os.path.join(d, "Temp_*"))):         # next to every parameters file
+        open(os.path.join(t, "accel"), "w").write("&ACCEL\n" + base + "".join(accel) + "/\n")
     if DEBUG_BUILD:
         for t in [d] + sorted(glob.glob(os.path.join(d, "Temp_*"))):
             open(os.path.join(t, "debug"), "w").write(text)

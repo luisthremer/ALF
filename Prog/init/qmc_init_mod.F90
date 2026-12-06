@@ -60,9 +60,7 @@ module qmc_init_mod
   Use Langevin_HMC_mod, only: Langevin_HMC, Metropolis_Langevin
   Use qmc_setup_mod, only: Init_hdf5_file, Setup_model, Setup_walker_fields, Setup_update_schemes, Write_info_parameters, &
        &                   Write_info_start, Write_info_end, Setup_accel
-#ifdef ALF_GPU
-  Use qmc_setup_mod, only: Finalize_gpu
-#endif
+  Use device_path_mod, only: Device_finalize
   Use comm_mod, only: is_root, comm_world, comm_world_rank, comm_world_size, comm_size, comm_split, comm_init, comm_finalize, &
        &              comm_abort, mpi_enabled
   Use qmc_walker_mod, only: qmc_walker_t, Walker_layout, Walker_dealloc
@@ -122,9 +120,7 @@ contains
     Integer, intent(in) :: NBin_eff
     Integer :: iw
 
-#ifdef ALF_GPU
-    Call Finalize_gpu()
-#endif
+    Call Device_finalize()
     Do iw = 1, size(walkers)
        Call Walker_dealloc(walkers(iw))
     Enddo

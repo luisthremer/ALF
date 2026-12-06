@@ -39,12 +39,12 @@ build's device variant, else host). Slots today:
 
 | Slot (acceleration file key) | Step | Variants |
 |---|---|---|
-| `propagate_slice` | G through the hopping of one time slice (WRAPGRUP, WRAPGRDO, Langevin force pass) | `host` (`Prog/montecarlo/propagation/Hop_mod.F90`), `openmp_offload` (`Prog/gpu/gpu_wrap_mod.F90`, GPU builds) |
+| `propagate_slice` | G through the hopping of one time slice (WRAPGRUP, WRAPGRDO, Langevin force pass) | `host` (`Prog/montecarlo/propagation/Hop_mod.F90`), `openmp_offload` (`Prog/montecarlo/propagation/gpu_wrap_mod.F90`, GPU builds) |
 | `measure` | equal-time (`Measure_eq`) and time-displaced (`Measure_tau`) measurements of a walker group: Symm, reconstruction, the model's `Obser`/`ObserT` (sweeps, TAU_M, TAU_P, Langevin force pass) | `host` (`Prog/observables/measure_mod.F90`) |
 | `stab_scheme` (the scheme; its variant: default of the scheme) | stabilise at a stabilisation slice (sweeps); slot and dispatcher in `Prog/montecarlo/stabilisation/stabilisation_mod.F90`, because its arguments are Prog types | scheme `householder_qr`, variant `host` (`Prog/montecarlo/stabilisation/householder_qr/householder_qr_mod.F90`) |
-| `langevin_forces` | forces pass (`Forces_pass`) and storage reset (`Forces_reset`) of the Langevin, HMC and global MALA steps; slot in `Prog/montecarlo/update/continuous/slot_forces_mod.F90` (Prog types) | `host` (`Prog/montecarlo/update/continuous/Langevin_HMC_mod.F90`), `openmp_offload` (`Prog/gpu/gpu_langevin_mod.F90`, GPU builds) |
-| `walker_sync` | the synchronisation points around a host-only step (tempering exchange, global moves): `Walker_to_host`, `Walker_to_device`; slot in `Prog/montecarlo/slot_walker_sync_mod.F90` (Prog types) | `host` (no copies, same module), `openmp_offload` (`Prog/gpu/gpu_langevin_mod.F90`, GPU builds) |
-| `local_update` (key `Sequential_scheme`) | the local update of one vertex: wrap, ratio, accept, flush (WRAPGRUP, WRAPGRDO, global tau moves; the decision is `Upgrade2`) | `standard` (`Prog/montecarlo/update/local/upgrade_mod.F90`), `delayed`, `submatrix`, `auto` (`Prog/montecarlo/update/local/lowrank_update_mod.F90`); in a GPU build the device variants of the same names (`Prog/gpu/gpu_update_mod.F90`) are the default and the host ones are `standard_host`, `delayed_host`, ... |
+| `langevin_forces` | forces pass (`Forces_pass`) and storage reset (`Forces_reset`) of the Langevin, HMC and global MALA steps; slot in `Prog/montecarlo/update/continuous/slot_forces_mod.F90` (Prog types) | `host` (`Prog/montecarlo/update/continuous/Langevin_HMC_mod.F90`), `openmp_offload` (`Prog/montecarlo/update/continuous/gpu_langevin_mod.F90`, GPU builds) |
+| `walker_sync` | the synchronisation points around a host-only step (tempering exchange, global moves): `Walker_to_host`, `Walker_to_device`; slot in `Prog/montecarlo/slot_walker_sync_mod.F90` (Prog types) | `host` (no copies, same module), `openmp_offload` (`Prog/montecarlo/update/continuous/gpu_langevin_mod.F90`, GPU builds) |
+| `local_update` (key `Sequential_scheme`) | the local update of one vertex: wrap, ratio, accept, flush (WRAPGRUP, WRAPGRDO, global tau moves; the decision is `Upgrade2`) | `standard` (`Prog/montecarlo/update/local/upgrade_mod.F90`), `delayed`, `submatrix`, `auto` (`Prog/montecarlo/update/local/lowrank_update_mod.F90`); in a GPU build the device variants of the same names (`Prog/montecarlo/update/local/gpu_update_mod.F90`) are the default and the host ones are `standard_host`, `delayed_host`, ... |
 
 Variants that read model data (hopping tables, operators) stay next to that data in `Prog/` until the model data reaches
 them through the walker group; the other steps (update, stabilise, time-displaced step, measure) get their slots with
@@ -54,7 +54,7 @@ tickets #21-#28. How to add a slot or variant: `docs/ai/readability/notes/slots.
 
 Every array the device path keeps on the device is declared in `device_memory_mod.F90` and mapped and unmapped only
 there (`Dev_map_<group>` / `Dev_unmap_<group>`, one pair per group of arrays; the module that fills the host array
-allocates it and calls the map routine). Kernels in `Prog/gpu/` use the arrays by use association and never map or copy.
+allocates it and calls the map routine). Kernels of the device variants in `Prog/` use the arrays by use association and never map or copy.
 Every host <-> device copy is a call of a synchronisation point, `Sync_to_device(name, n, x)` / `Sync_to_host(name, n, x)`
 (`_r` real, `_i` integer): the name says why the copy happens, the counter adds the bytes, and the info file prints
 bytes per sweep and per point. Why through a routine (KNOWN_ISSUES G14): with nvfortran 26.11 a `target update` of an

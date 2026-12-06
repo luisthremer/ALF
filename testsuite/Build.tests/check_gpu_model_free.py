@@ -2,13 +2,15 @@
 """GPU code knows no model (ticket luisthremer/ALF#28): the device variant of the slot measure evaluates the plan of
 Predefined_Obs helper calls a model records; no file of the device code names a model or an observable layout.
 
-Scanned: Prog/gpu/ and Libraries/accelerate/ (Fortran, C, C++, HIP, CUDA sources), code only (comments are skipped).
+Scanned: the algorithm and every device variant (Prog/init, Prog/montecarlo, Prog/observables, Prog/debug; the GPU modules
+of the former Prog/gpu sit there since #30) and Libraries/accelerate/ (Fortran, C, C++, HIP, CUDA sources), code only
+(comments are skipped). Prog/model and Prog/Hamiltonians are the models' own place and are not scanned.
 Findings:
   1. a model name in a string literal (Hubbard, Kondo, tV, LRC, Z2_Matter, Spin_Peierls, Hubbard_Plain_Vanilla, any case),
      or a use of a model module (Hamiltonian_<name>_smod / _mod);
   2. an observable layout: an observable array indexed by a literal (Obs_scal(1), Obs_eq(3), ...), or a string literal that is
      the name of an observable file (Green, SpinZ, Ener, ...);
-  3. a model parameter (an identifier ham_*).
+  3. a model parameter (an identifier ham_*; not a type-bound procedure ham%Ham_*, not the run-time key ham_name).
 ALLOW lists the known exceptions (path, text of the line, owner ticket); an entry that no longer matches is reported too.
 Usage: check_gpu_model_free.py [repo-root]. Prints the findings and exits 1 if there is one.
 """
@@ -16,7 +18,7 @@ import os
 import re
 import sys
 
-FOLDERS = ("Prog/gpu", "Libraries/accelerate")
+FOLDERS = ("Prog/init", "Prog/montecarlo", "Prog/observables", "Prog/debug", "Libraries/accelerate")
 SUFFIX = (".f90", ".f", ".c", ".cpp", ".h", ".hpp", ".cu", ".cuh", ".hip")
 MODELS = ("hubbard", "kondo", "tv", "lrc", "z2_matter", "spin_peierls", "hubbard_plain_vanilla", "plain_vanilla")
 OBS_FILES = ("green", "spinz", "spinxy", "spint", "den", "ener", "kin", "pot", "part", "dimer", "constraint", "cotunneling",
@@ -24,12 +26,12 @@ OBS_FILES = ("green", "spinz", "spinxy", "spint", "den", "ener", "kin", "pot", "
 STRING = re.compile(r"'([^']*)'|\"([^\"]*)\"")
 MODEL_USE = re.compile(r"\bHamiltonian_(?!main\b|base\b)\w+?_s?mod\b", re.I)
 OBS_INDEX = re.compile(r"\bObs_(scal|eq|tau|local)\s*\(\s*\d", re.I)
-HAM_PARAM = re.compile(r"\bham_\w+", re.I)
+HAM_PARAM = re.compile(r"(?<!%)(?<!%\s)\bham_(?!name\b)\w+", re.I)
 
 # (path, text the line contains, owner): known exceptions, each with the ticket that removes it
 ALLOW = [
-    ("Prog/gpu/gpu_vxblock_mod.F90", "trim(hn) == 'KONDO' .or. trim(hn) == 'TV'",
-     "luisthremer/ALF#23 (vertex blocks admit the models by name)"),
+    ("Prog/montecarlo/update/local/gpu_vxblock_mod.F90", "trim(hn) == 'KONDO' .or. trim(hn) == 'TV'",
+     "luisthremer/ALF#35 (vertex blocks admit the models by name)"),
 ]
 
 

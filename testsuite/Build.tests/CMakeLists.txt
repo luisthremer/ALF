@@ -19,3 +19,6 @@ add_test(NAME device-memory COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE
 # GPU code names no model and no observable layout: the device variant of measure evaluates the plan of
 # Predefined_Obs helper calls (ticket luisthremer/ALF#28)
 add_test(NAME gpu-model-free COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gpu_model_free_test.py)
+# No vendor, machine or vendor-library name and no technology switch outside the backends; ALF_GPU only in the device-variant
+# modules (ticket luisthremer/ALF#30; the ALLOW list is the checklist of luisthremer/ALF#35)
+add_test(NAME vendor-names COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/vendor_names_test.py)

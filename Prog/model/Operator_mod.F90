@@ -1163,9 +1163,8 @@ Contains
     operator_get_g_t_alloc = this%g_t_alloc
     
   end function operator_get_g_t_alloc
-#ifdef ALF_GPU
 !--------------------------------------------------------------------
-!> GPU mirror (P2.4 step 1b): returns a copy of the private table E_exp(N,-type:type) built by Op_set
+!> Device mirror (P2.4 step 1b): returns a copy of the private table E_exp(N,-type:type) built by Op_set
 !> (the table Op_mmultL/R apply for type 1,2 and diagonal operators). Column 0 is never set by Op_set.
 !--------------------------------------------------------------------
   subroutine Op_get_E_exp(Op, E)
@@ -1182,5 +1181,4 @@ Contains
        allocate( E(0,0) )
     endif
   end subroutine Op_get_E_exp
-#endif
 end Module Operator_mod
