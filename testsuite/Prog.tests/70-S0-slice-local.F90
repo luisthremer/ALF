@@ -10,7 +10,8 @@
 ! difference (relative > 1e-12) fails. A model that declares .false. passes either way (the safe default); the program
 ! reports how many coupled pairs it saw, so a declaration .false. on a model with no coupling is visible in the log.
 ! Model parameters: the built-in defaults (as 36-Ham-smoke), except nonzero phonon and exchange couplings for
-! Spin_Peierls, without which its S0 is 1. A probe is data-dependent: it can miss a coupling that appears only for some
+! Spin_Peierls and continuous fields for Hubbard, without which their S0 is 1. The program also counts the S0 ratios
+! that differ from 1, so that a pass on an S0 that is 1 everywhere is visible. A probe is data-dependent: it can miss a coupling that appears only for some
 ! field values or parameters (ADR 0010).
 ! Planted defect (ADR 0010): declare Z2_Matter slice-local in its Ham_set; this program must then fail for Z2_Matter.
 Program Test_S0_slice_local
@@ -26,7 +27,7 @@ Program Test_S0_slice_local
   Integer, parameter :: MAX_A = 64          ! fields a changed per slice (spread over the operator list)
   Real (Kind=dp), parameter :: TOL = 1.d-12
   Character (len=64) :: name
-  Integer :: unit_para, nop, n, k, nt, it, a, b, ia, stride, n_pairs, n_coupled, seed(1), nts(3), a1, b1, nt1
+  Integer :: unit_para, nop, n, k, nt, it, a, b, ia, stride, n_pairs, n_coupled, n_nontrivial, seed(1), nts(3), a1, b1, nt1
   Complex (Kind=dp), allocatable :: hs(:)
   Real (Kind=dp), allocatable :: r_up(:)
   Complex (Kind=dp) :: f_a
@@ -49,6 +50,10 @@ Program Test_S0_slice_local
   if (trim(name) == 'Spin_Peierls') then
      Write(unit_para,'(A)') '&VAR_Spin_Peierls'
      Write(unit_para,'(A)') ' Ham_Jx=1.0, Ham_Jy=1.0, Ham_Lambda=1.0, Ham_Omega0=1.0'
+     Write(unit_para,'(A)') '/'
+  elseif (trim(name) == 'Hubbard') then
+     Write(unit_para,'(A)') '&VAR_Hubbard'
+     Write(unit_para,'(A)') ' Continuous=.T.'
      Write(unit_para,'(A)') '/'
   else
      Write(unit_para,'(A)') '&VAR_' // trim(name) // ' /'
@@ -82,7 +87,7 @@ Program Test_S0_slice_local
   allocate(hs(nop), r_up(nop))
   nts = (/ 1, max(1, Ltrot/2), Ltrot /)
   stride = max(1, nop / MAX_A)
-  n_pairs = 0; n_coupled = 0; d_max = 0.d0; a1 = 0; b1 = 0; nt1 = 0
+  n_pairs = 0; n_coupled = 0; n_nontrivial = 0; d_max = 0.d0; a1 = 0; b1 = 0; nt1 = 0
   do it = 1, size(nts)
      nt = nts(it)
      if (it > 1) then
@@ -91,6 +96,7 @@ Program Test_S0_slice_local
      do b = 1, nop
         hs(b)   = nsigma%flip(b,nt)           ! depends on field b only (Fields_flip)
         r_up(b) = ham%S0(b, nt, hs(b))        ! up-front order: all fields of the slice as at the start
+        if (abs(r_up(b) - 1.d0) > TOL) n_nontrivial = n_nontrivial + 1
      enddo
      do ia = 1, nop, stride
         a = ia
@@ -114,6 +120,7 @@ Program Test_S0_slice_local
 
   Write(*,'(A,A,A,L1,A,I0,A,I0,A,I0,A,ES10.3)') 'S0 probe: ', trim(name), '  declared S0_slice_local=', S0_slice_local, &
        & '  pairs=', n_pairs, '  coupled=', n_coupled, '  fields=', nop, '  max rel. change=', d_max
+  Write(*,'(A,I0,A,I0)') '  S0 ratios different from 1: ', n_nontrivial, ' of ', nop*count_slices(nts)
   if (n_coupled > 0) Write(*,'(A,I0,A,I0,A,I0)') '  largest change: S0 of field ', b1, ' when field ', a1, &
        & ' changes, slice ', nt1
   if (S0_slice_local .and. n_coupled > 0) then
@@ -126,4 +133,15 @@ Program Test_S0_slice_local
 #ifdef MPI
   Call MPI_Finalize(ierr)
 #endif
+contains
+
+  Integer function count_slices(v)
+    Integer, intent(in) :: v(:)
+    Integer :: i
+    count_slices = 1
+    do i = 2, size(v)
+       if (v(i) /= v(i-1)) count_slices = count_slices + 1
+    enddo
+  end function count_slices
+
 end Program Test_S0_slice_local
