@@ -123,5 +123,8 @@ output file (12:30:15), 572679 from its first output directory (13:11:06) to the
 | 2026-12-06 | 572657 | SuperMUC-NG Ph2, partition test, 1 node (one tile used) | 0.12 (7 min 5 s) | 0.47 | #39 timing: tV L 16 Ltau 0, 11.58 -> 11.61 s/sweep, all output files byte-identical |
 | 2026-12-06 | (no Slurm, nohup) | A30 (`ssh nividia`) | 0.08 (4.7 min) | - | #39 at 57e1d43f (PGI noMPI GPU=nvidia cc80 DEBUG): replay PASSED (sp-auto vertex blocks ACTIVE, z2-auto OFF), ctest 70-S0-slice-local 7/7 |
 | 2026-12-06 | - | MI210 (`ssh amd`) | - | - | #39 at 57e1d43f: AMDGPU noMPI GPU=amd compiles (lib, program); not run |
+| 2026-12-06 | 572714 | SuperMUC-NG Ph2, partition test, 1 node (one tile used) | 0.17 (607 s) | 0.67 | #39 after merging #38 (99b872cd), DEBUG build: replay (S2) 34 cases PASSED (sp-auto ACTIVE 3.63e-11 vs tol 7.6e-10, fault-sp-auto rejected, z2-auto OFF); `--update-bytes`: ONEMKL sp-auto 542829, z2-auto 484283 |
+| 2026-12-06 | (no Slurm, nohup) | A30 (`ssh nividia`) | 0.03 (122 s) | - | #39 at 99b872cd, DEBUG build: replay PASSED (sp-auto 5.13e-11 vs tol 9.9e-10); `--update-bytes`: CUDA sp-auto 554975, z2-auto 478042 |
+| 2026-12-06 | - | MI210 (`ssh amd`) | - | - | #39 at 99b872cd: AMDGPU noMPI GPU=amd compiles (lib, program); not run |
 
-#39 total: 4.37 GPU-h (SuperMUC total 16.11 + 2.20 (572499/572500, rows still missing above, per SPEED_PHASE_GRILL_DRAFT) + 4.37 = 22.68 of 1000).
+#39 total: 5.04 GPU-h (SuperMUC total 16.11 + 2.20 (572499/572500, rows still missing above, per SPEED_PHASE_GRILL_DRAFT) + 2.91 (#38, above) + 5.04 = 26.26 of 1000).
