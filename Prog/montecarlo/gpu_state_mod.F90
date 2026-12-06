@@ -133,6 +133,7 @@ Module gpu_state_mod
   Use QMC_runtime_var, only: get_Langevin, get_HMC, get_Global_moves, get_Global_tau_moves, get_N_Global_tau, &
        &                     get_Propose_S0, get_Sequential_MALA, get_Global_MALA_moves, get_Global_tau_MALA_moves, &
        &                     get_N_Global_tau_MALA, get_ham_name, get_Ltau, get_N_walkers
+  Use accel_coverage_mod, only: Coverage_add, COV_HOST
   Use accel_config_mod, only: Accel_get_str, Accel_get_int, Accel_get_log, Accel_declare_flag, ACCEL_STABLE, &
        &                      Accel_backend_tag, Accel_limit
   Use debug_config_mod, only: Debug_get, Debug_is
@@ -216,6 +217,7 @@ Contains
   Subroutine Gpu_declare_settings()
     Implicit none
     Call Accel_declare_flag('gpu_disable', .false., ACCEL_STABLE)
+    Call Accel_declare_flag('coverage_strict', .false., ACCEL_STABLE)   ! ADR 0011: stop a device run that has a host variant
   End Subroutine Gpu_declare_settings
 
   !> Records X (by its first element) as the host mirror of G_d.
@@ -550,6 +552,7 @@ Contains
     if (.not. ok) then
        gpu_active = .false.
        call info_line('GPU path (gpu_state): INACTIVE, reason: '//trim(reason))
+       call Coverage_add('device path', 'every step and observable', COV_HOST, trim(reason))
        if (gpu_env_get('ALF_GPU_SELFTEST', env) .and. trim(env) /= '0') then
           write(error_unit,'(A)') ' ALF_GPU_SELFTEST is set but the GPU path is inactive: '//trim(reason)
           call info_line('GPU self-test requested but GPU path inactive: '//trim(reason))

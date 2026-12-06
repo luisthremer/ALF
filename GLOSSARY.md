@@ -28,6 +28,13 @@ _Avoid_: stab variant, STAB flag (those are the compile-time switches of today)
 A measurement routine of the library that any model can call (Green, Spin SU(N), Spin Mz, Density, entanglement,
 dimer); its equal-time and time-displaced forms belong together.
 
+**Device coverage**:
+The plan of one run that says, per slot and per observable, whether it runs on the device, on the host (host variant) or on
+the device with a share on the host (host-assisted), with the reason for each host entry. Built from what the code
+registers (`accel_coverage_mod`), printed at start-up into the info file; the setting `coverage_strict` stops a device run
+that has a host variant (ADR 0011).
+_Avoid_: fallback list, GPU report
+
 **Slice-local bare action**:
 A model property: the bare-action ratio `ham%S0(n,nt,new)` of a proposal for field n depends on no other field of time
 slice nt (fields of other slices may enter). Declared by the model as `S0_slice_local`, default not slice-local

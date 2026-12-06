@@ -80,6 +80,7 @@ Module gpu_update_mod
   Use accelerate_mod, only: Local_update_add, LOCAL_SLICE_BEGIN, LOCAL_SLICE_END, LOCAL_SWEEP_END, LOCAL_SLICE_ENTER, &
        &                    LOCAL_G_SAVE, LOCAL_G_RESTORE
   Use accel_config_mod, only: Accel_get_str, ACCEL_STABLE
+  Use accel_coverage_mod, only: Coverage_add, COV_ASSISTED, COV_HOST
   Use upgrade_mod, only: Upgrade_wrap_host, Upgrade_ratio_host, Upgrade_accept_host, Upgrade_flush_host
   Use lowrank_update_mod, only: Lowrank_wrap_slot, Lowrank_ratio_slot, Lowrank_accept_slot, Lowrank_flush_slot, Lowrank_scheme_name
   Use QMC_runtime_var, only: get_Nt_sequential_start, get_Nt_sequential_end
@@ -92,7 +93,7 @@ Module gpu_update_mod
   Implicit none
 
   Private
-  Public :: gpu_upd_enabled, gpu_set_host_sweep, gpu_g_host, gpu_g_host_wrote, gpu_upd_finalize, Gpu_local_declare_settings
+  Public :: gpu_upd_enabled, gpu_upd_coverage, gpu_set_host_sweep, gpu_g_host, gpu_g_host_wrote, gpu_upd_finalize, Gpu_local_declare_settings
 
   Logical, Save :: checked = .false., enabled = .false.
   Logical, Save :: fault_upd = .false., fault_nsig = .false.     ! negative controls ALF_GPU_FAULT=upd|nsig (debug runs only)
@@ -138,6 +139,19 @@ Contains
     endif
     gpu_upd_enabled = enabled .and. .not. host_sweep
   end function gpu_upd_enabled
+
+!> Registers the device coverage of the local update (accel_coverage_mod): the accept decision of the device update is
+!> drawn on the host (a host-assisted step, listed, not a host variant), or the update is the host one.
+  Subroutine gpu_upd_coverage()
+    Implicit none
+    if (.not. gpu_active) return
+    if (gpu_upd_enabled()) then
+       call Coverage_add('Sequential_scheme', 'accept decision', COV_ASSISTED, &
+            & 'drawn on the host, one scalar ratio per proposal from the device (the vertex-block pass decides on the device)')
+    else
+       call Coverage_add('Sequential_scheme', 'local update', COV_HOST, 'device update path disabled (host WRAPGRUP / WRAPGRDO)')
+    endif
+  end subroutine gpu_upd_coverage
 
 !> switches the device update path off (.true.) or on again (.false.) for the host sweeps of gpu_host_sweep
   Subroutine gpu_set_host_sweep(flag)

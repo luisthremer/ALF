@@ -54,14 +54,17 @@ module device_path_mod
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
   Use iso_fortran_env, only: error_unit
   Use lowrank_update_mod, only: Lowrank_init
-  Use accel_config_mod, only: Accel_get_str, Accel_get_int
+  Use accel_config_mod, only: Accel_get_str, Accel_get_int, Accel_get_log
+  Use accel_coverage_mod, only: Coverage_enforce, Coverage_report
+  Use comm_mod, only: is_root
+  Use Hamiltonian_main, only: Group_Comm
   Use accelerate_mod, only: Local_update_on_device
   Use device_memory_mod, only: nsigma_d, Sync_to_device
   Use gpu_state_mod, only: gpu_state_setup, gpu_state_finalize, gpu_active, Gpu_declare_settings
   Use gpu_wrap_mod, only: gpu_wrap_hook, Wrap_declare_settings
   Use gpu_lowrank_mod, only: gpu_lr_finalize
   Use gpu_vxb_mod, only: Vxb_declare_settings
-  Use gpu_update_mod, only: gpu_g_host_wrote, gpu_upd_finalize, Gpu_local_declare_settings
+  Use gpu_update_mod, only: gpu_g_host_wrote, gpu_upd_finalize, Gpu_local_declare_settings, gpu_upd_coverage
   Use householder_qr_device_mod, only: Householder_qr_device_declare_settings
   Use gpu_stab_mod, only: gpu_stab_on, gpu_stab_setup, gpu_stab_hook, gpu_stab_finalize, gpu_stab_put_udv, &
        &                  gpu_walker_finalize, gpu_walker_store, gpu_walker_load
@@ -151,6 +154,10 @@ contains
     If (gpu_active) Call gpu_measure_setup()
     ! device tau pass (needs the device stabilisation and the device tau observables): one info line
     If (gpu_active) Call gpu_tau_setup(walker)
+    ! device coverage (ADR 0011): the steps registered above and by the slots; the strict setting stops a run with a host variant
+    Call gpu_upd_coverage()
+    Call Coverage_enforce(Accel_get_log('coverage_strict'), .true., file_info, is_root(Group_Comm))
+    Call Coverage_report(file_info, is_root(Group_Comm), .true.)
 #endif
   end Subroutine Device_setup
 

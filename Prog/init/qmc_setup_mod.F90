@@ -73,6 +73,7 @@ Module qmc_setup_mod
   Use measure_mod, only: Measure_declare_settings
   Use Wrapgr_mod, only: Wrapgr_alloc
   Use lowrank_update_mod, only: Lowrank_init, Lowrank_declare_settings
+  Use accel_coverage_mod, only: Coverage_reset, Coverage_write
   Use accel_config_mod, only: Accel_check, Accel_get_str, Accel_get_int, Accel_write_info, Accel_declare_real, ACCEL_STABLE
   Use cgr1_mod, only: Cgr_declare_settings, Cgr_apply_settings
   Use householder_qr_mod, only: Householder_qr_declare_settings
@@ -113,6 +114,7 @@ Module qmc_setup_mod
     !--------------------------------------------------------------------
     Subroutine Setup_accel()
       Character (len=16) :: host_suffix
+      Call Coverage_reset()
       Call Accel_init()
       If (is_root(comm_world())) Call Debug_banner(output_unit)   ! red banner of a debug build (nothing in production)
       Call Debug_check_env()     ! environment switches that moved to the debug namelist stop the run in every build
@@ -493,6 +495,9 @@ Module qmc_setup_mod
          Call Tempering_write_info(50)
          Call Debug_write_info(50)
          Call Accel_write_info(50)
+#ifndef ALF_GPU
+         Call Coverage_write(50, .false.)       ! a GPU build writes its coverage at the end of Device_setup
+#endif
          close(50)
       endif
     end Subroutine Write_info_parameters

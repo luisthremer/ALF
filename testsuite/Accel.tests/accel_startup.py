@@ -160,6 +160,17 @@ GPU_CASES = [
      r"walker_group_size > 1 is not supported \(yet\) on the device path|N_walkers > 1 is not supported \(yet\) in GPU"),
     ("walker-group-gpu-off", ACCEL + "\nN_walkers = 2", '&ACCEL\ngpu_disable = .true.\nwalker_group_size = 2\n/\n', "run",
      r"(?s)GPU INFO.*walker_group_size\s*= 2\s+\(file\)"),
+    # device coverage (ticket #40, ADR 0011): the report is in the info file; the strict setting stops a device run that has a host variant
+    ("coverage-report-gpu", None, None, "run",
+     r"(?s)DEVICE COVERAGE.*measure\s+openmp_offload\s+device.*device\s+observable Green.*Host variants: 0"),
+    ("coverage-strict-clean", ACCEL, '&ACCEL\ncoverage_strict = .true.\n/\n', "run",
+     r"(?s)coverage_strict\s*= \.true\.\s+\(file\).*DEVICE COVERAGE.*Host variants: 0"),
+    ("coverage-host-measure-reported", ACCEL, '&ACCEL\nmeasure = "host"\n/\n', "run",
+     r"(?s)DEVICE COVERAGE.*measure\s+host\s+host variant.*HOST VARIANT\s+observable Kin\s+measure = host.*Host variants: [1-9]"),
+    ("coverage-strict-host-measure", ACCEL, '&ACCEL\ncoverage_strict = .true.\nmeasure = "host"\n/\n', "stop",
+     r"(?s)coverage_strict = \.true\., but this run would use host variants.*HOST VARIANT\s+observable Kin"),
+    ("coverage-strict-gpu-disable", ACCEL, '&ACCEL\ncoverage_strict = .true.\ngpu_disable = .true.\n/\n', "stop",
+     r"(?s)coverage_strict = \.true\., but this run would use host variants.*HOST VARIANT\s+every step and observable\s+disabled by gpu_disable"),
 ]
 # ... and of a build without GPU
 CPU_CASES = [
@@ -184,6 +195,8 @@ CPU_CASES = [
      r'time_displaced = "openmp_offload" is not a variant; choose one of: host'),
     ("cpu-walker-group", ACCEL + "\nN_walkers = 2", '&ACCEL\nwalker_group_size = 2\n/\n', "run",
      r"(?s)GPU INFO.*walker_group_size\s*= 2\s+\(file\)"),
+    ("cpu-coverage-host", None, None, "run", r"(?s)DEVICE COVERAGE.*Host build: every slot is a host variant.*measure\s+host\s+host variant"),
+    ("cpu-no-strict-key", ACCEL, '&ACCEL\ncoverage_strict = .true.\n/\n', "stop", r"unknown setting coverage_strict"),
 ]
 
 SHORT = {"NSweep": "2", "NBin": "1", "Ltau": "0"}
