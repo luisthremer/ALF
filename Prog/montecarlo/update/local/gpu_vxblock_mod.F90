@@ -32,13 +32,14 @@
 !--------------------------------------------------------------------
 !> @brief
 !> P2.11: device vertex blocks.  The whole sequential pass of one time slice (WRAPGRUP / WRAPGRDO) for models with
-!> non-diagonal vertices (Kondo, tV): every vertex update (wraps, ratio, Metropolis decision, rank-r update) runs on the
+!> non-diagonal vertices whose S0 is slice-local (Kondo, tV, Spin_Peierls): every vertex update (wraps, ratio, Metropolis decision, rank-r update) runs on the
 !> device, with a delayed rank-k update of G per block of vertices.  No host round trip per vertex.
 !> @details
 !> Host, once per pass (before any device work): the proposals and random numbers in exactly ALF's order (per vertex
 !> nsigma%flip, ham%S0, the T0 draw, the acceptance draw), the field-dependent scalars of the ratio (exp(Z1 E_m),
 !> exp(Z1 alpha), Gama) and the partition of the vertices into blocks.  This is valid because a vertex's proposal depends
-!> only on its own field, which no other vertex of the pass changes, and ham%S0 is 1 for the models admitted (Kondo, tV).
+!> only on its own field, which no other vertex of the pass changes, and ham%S0 of a vertex depends on no other field of
+!> the slice (the model declares it: Hamiltonian_main S0_slice_local, ADR 0010).
 !> One upload per pass, one download (accept flags, phase) at its end; the host then sets nsigma and the counters.
 !>
 !> Device, per block (site set S, m = |S| <= MB, every vertex of the block acts on sites in S; R = the other sites):
@@ -52,7 +53,7 @@
 !>   G(:,S) = C A, G(S,:) = B Rr, G(S,S) = Gs (two scatter kernels).
 !> Derivation and numerical check against the full inverse: docs/ai/phase2/p2_11/block_oracle.py.
 !> Selected when Sequential_scheme = "auto" resolves to STANDARD on the device because of non-diagonal vertices
-!> (lowrank_update_mod), for the models Kondo and tV; gpu_vxb = .false. switches it off (standard device path).
+!> (lowrank_update_mod), for models that declare S0_slice_local (ADR 0010); gpu_vxb = .false. switches it off (standard device path).
 !> gpu_vxb_m (sites per block, default 64 or what the native kernel fits), gpu_vxb_nt (threads of the block kernel, default 256),
 !> gpu_vxb_nat (native block kernel: -1 where the backend has one, 0 never, 1 also on the host backend); acceleration file,
 !> all experimental.
@@ -63,12 +64,11 @@ Module gpu_vxb_mod
   Use iso_fortran_env, only: int64
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
   Use Fields_mod, only: Fields
-  Use Hamiltonian_main, only: Calc_Fl_map, ham, N_FL, N_FL_eff, N_SUN, Ndim, nsigma, Op_V, reconstruction_needed
+  Use Hamiltonian_main, only: Calc_Fl_map, ham, N_FL, N_FL_eff, N_SUN, Ndim, nsigma, Op_V, reconstruction_needed, &
+       & S0_slice_local
   Use Control, only: Control_upgrade, Control_upgrade_eff
   Use Random_Wrap, only: ranf_wrap
   Use replay_mod, only: replay_mode, Replay_force, REPLAY_LOCAL
-  Use Files_mod, only: str_to_upper
-  Use QMC_runtime_var, only: get_ham_name
   Use linalg_mod, only: la_zgemm
   Use lowrank_update_mod, only: Lowrank_device_auto_std
   Use accel_config_mod, only: Accel_declare_flag, Accel_declare_number, Accel_get_int, Accel_get_log, ACCEL_EXPERIMENTAL
@@ -124,7 +124,6 @@ Contains
     Implicit none
     Logical, intent(in) :: gpu_upd       !< the device update path is active
     Integer, intent(in) :: lr_mode       !< gpu_lr_mode(): 0 = standard on the device
-    Character (len=64) :: hn
     Character (len=200) :: line
     Integer :: n, nf, iv, ios
     Character (len=16) :: dv
@@ -132,10 +131,9 @@ Contains
     if (vstate < 0) then
        ok = gpu_upd .and. lr_mode == 0 .and. Lowrank_device_auto_std()
        ok = ok .and. Accel_get_log('gpu_vxb')
-       hn = str_to_upper(get_ham_name())
-       ! proposals of a pass are drawn up front: valid while ham%S0 is S0_base (= 1, Kondo and tV define no S0) and flip depends
-       ! only on the vertex's own field.  A model with its own S0 must not be added here.
-       ok = ok .and. (trim(hn) == 'KONDO' .or. trim(hn) == 'TV')
+       ! proposals of a pass are drawn up front: valid when flip (always) and ham%S0 of a vertex depend on no other field of
+       ! the slice; the model declares the second (ADR 0010)
+       ok = ok .and. S0_slice_local
        ok = ok .and. .not. reconstruction_needed .and. N_FL_eff == N_FL .and. N_FL == 1   ! N_FL = 2 paths untested
        if (ok) then
           do nf = 1, N_FL

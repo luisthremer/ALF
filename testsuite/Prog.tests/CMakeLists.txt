@@ -207,6 +207,28 @@ else()
       ENVIRONMENT "OMP_NUM_THREADS=1" TIMEOUT 60)
   endforeach()
 
+  # Probe of the declaration S0_slice_local against the model's S0 (ADR 0010), one ctest per model.
+  add_executable(70-S0-slice-local 70-S0-slice-local.F90)
+  target_compile_options(70-S0-slice-local PRIVATE ${FLAG_LIST})
+  target_include_directories(70-S0-slice-local PRIVATE "${PROG_DIR}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+  target_link_libraries(70-S0-slice-local ${prog_objects} ${LIB_LIST})
+  foreach(ham_name ${ham_names})
+    set(run_dir "${CMAKE_CURRENT_BINARY_DIR}/70-S0-slice-local.${ham_name}")
+    file(MAKE_DIRECTORY "${run_dir}")
+    if("${FLAG_LIST}" MATCHES "-DMPI")
+      add_test(NAME 70-S0-slice-local-${ham_name}
+        COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 1 ${MPIEXEC_PREFLAGS}
+          $<TARGET_FILE:70-S0-slice-local> ${MPIEXEC_POSTFLAGS} ${ham_name}
+        WORKING_DIRECTORY "${run_dir}")
+    else()
+      add_test(NAME 70-S0-slice-local-${ham_name} COMMAND 70-S0-slice-local ${ham_name}
+        WORKING_DIRECTORY "${run_dir}")
+    endif()
+    set_tests_properties(70-S0-slice-local-${ham_name} PROPERTIES
+      ENVIRONMENT "OMP_NUM_THREADS=1" TIMEOUT 120)
+  endforeach()
+
   # Unit test for qmc_walker_mod (walker layout, allocation, deallocation).
   add_executable(40-walker 40-walker.F90)
   target_compile_options(40-walker PRIVATE ${FLAG_LIST})

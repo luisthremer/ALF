@@ -108,6 +108,14 @@
 !> \verbatim Integer
 !> Defines MPI communicator  \endverbatim
 !
+!> @param [public] S0_slice_local
+!> \verbatim Logical
+!> .true. if ham%S0(n,nt,Hs_new) depends on no field of slice nt other than field n (fields of other
+!> slices may enter). Then all proposals of one sequential pass over a slice may be drawn before
+!> any of its updates (device vertex-block pass). Default .false. (always safe); a model sets it
+!> in Ham_set only where its S0 has this property. Checked against the model's S0 by the test
+!> 45-S0-slice-local (ADR 0010). \endverbatim
+!
 !> @param [public] Symm
 !> \verbatim Logical  \endverbatim
 !> If set to true then the green functions will be symmetrized
@@ -121,7 +129,7 @@
 !>
 !> @par Write access
 !> Op_V, Op_T, WF_L, WF_R, Calc_Fl, Calc_Fl_map, Ndim, N_FL, N_FL_eff, N_SUN, Ltrot, Thtrot,
-!> Projector, Group_Comm, Symm and reconstruction_needed are PUBLIC, PROTECTED: every module can
+!> Projector, Group_Comm, Symm, reconstruction_needed and S0_slice_local are PUBLIC, PROTECTED: every module can
 !> read them, but only this module and its submodules (the Hamiltonians) can change them.
 !> They are fixed once Ham_set and Setup_flavor_map have run. The Monte Carlo core sets
 !> Group_Comm with Set_Group_Comm and releases the model with Clear_Ham_state. Unit tests that
@@ -217,6 +225,7 @@
       Integer      , public, protected        :: Group_Comm
       Logical      , public, protected        :: Symm
       Logical      , public, protected        :: reconstruction_needed
+      Logical      , public, protected        :: S0_slice_local = .false.   ! ADR 0010
       Logical      , public        :: leap_frog_bulk
 
 
@@ -1079,6 +1088,7 @@
       Thtrot    = HAM_VAR_UNSET_INT
       Projector = .false.
       Symm      = .false.
+      S0_slice_local = .false.
     end subroutine Init_Ham_Variables
 
 
@@ -1358,6 +1368,7 @@
       deallocate(Calc_Fl_map)
       ! Calc_Fl is set by Ham_set or Setup_flavor_map; a new model may have another N_FL
       if (allocated(Calc_Fl)) deallocate(Calc_Fl)
+      S0_slice_local = .false.
 
     end subroutine Clear_Ham_state
 
