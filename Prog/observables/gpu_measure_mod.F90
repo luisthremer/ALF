@@ -59,7 +59,7 @@
 !--------------------------------------------------------------------
 #ifdef ALF_GPU
 Module gpu_measure_mod
-  Use iso_fortran_env, only: output_unit, error_unit
+  Use iso_fortran_env, only: output_unit, error_unit, int64
   Use iso_c_binding, only: c_loc, c_associated, c_ptr
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
   Use Lattices_v3, only: Lattice, Iscalar
@@ -295,7 +295,10 @@ Contains
     call snap(s0, .true.)
     call one_run(GB, sb)
     call snap(s0, .false.)
-    reads_g = any(sa%n /= sb%n) .or. any(sa%s /= sb%s) .or. any(sa%z /= sb%z)
+    ! bit patterns, not values: a formula of the fields only on fields not yet set (NaN, KNOWN_ISSUES T44-1) gives the same NaN
+    ! twice, which is not a formula reading G (NaN /= NaN)
+    reads_g = any(sa%n /= sb%n) .or. any(transfer(sa%s, 0_int64, size(sa%s)) /= transfer(sb%s, 0_int64, size(sb%s))) .or. &
+         &    any(transfer(sa%z, 0_int64, 2*size(sa%z)) /= transfer(sb%z, 0_int64, 2*size(sb%z)))
     deallocate(sa%n, sa%s, sa%z, sb%n, sb%s, sb%z, GA, GB)
     call Obs_dev_reset()
   contains

@@ -25,6 +25,8 @@
 !   kondo4, kondo6, kondo8   as kondo with N_SUN = 4, 6, 8 (#44)
 !   sp4    Spin_Peierls  Square 4x4          1    T     -       yes (N_SUN = 4, #44)
 !   sp2f   Spin_Peierls  Square 4x4          2    T     -       yes (N_SUN = 2, N_FL = 2: the N_FL = 2 dimer formula, #44)
+!   spnan  as sp, with every field value NaN while Setup_gpu records and probes the plan (restored afterwards): formulas of the
+!          fields only give NaN twice, which is not a formula reading G; the plan must stay on the device (#44, Max 1550)
 !   pv     Plain_Vanilla Square 4x4          2    T     -       yes (U > 0 at half filling: particle-hole reconstruction)
 !   pvneg  Plain_Vanilla Square 4x4          2    T     -       yes (U < 0: reconstruction by complex conjugation)
 !   pvnr   Plain_Vanilla Square 4x4          2    F     -       yes (chem /= 0, U > 0: no reconstruction, one-pass SpinDen)
@@ -69,6 +71,8 @@ Program Test_gpu_obs
   Use Lattices_v3, only: Lattice, Unit_cell
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
   Use iso_fortran_env, only: error_unit, int64
+  Use ieee_arithmetic, only: ieee_value, ieee_quiet_nan
+  Use Hamiltonian_main, only: nsigma
   Implicit none
 
   Type (qmc_walker_t) :: walker
@@ -123,7 +127,8 @@ contains
     Integer, intent(in) :: control
     Integer :: nfl_req, nsun, L1, L2, k, nt
     Integer :: nts(3)
-    Logical :: symm_c, tau_dev, dimer
+    Logical :: symm_c, tau_dev, dimer, nan_fields
+    Complex (Kind=Kind(0.d0)), Allocatable :: f_save(:,:)
     Real (Kind=Kind(0.d0)) :: h0, w(3)
     Character (len=64) :: lat, model
     Complex (Kind=Kind(0.d0)), Allocatable :: Gh(:,:,:,:), Gs(:,:,:), Z0(:,:,:), Hbuf(:), Dbuf(:)
@@ -136,6 +141,7 @@ contains
     Logical :: ok
 
     model = 'Hubbard'; lat = 'Square'; L1 = 4; L2 = 4; nsun = 2; h0 = 0.d0; tau_dev = .true.; dimer = .false.
+    nan_fields = .false.
     Select case (cs)
     Case ('sq1');  nfl_req = 1; symm_c = .false.
     Case ('sq1s'); nfl_req = 1; symm_c = .true.
@@ -152,6 +158,7 @@ contains
        model = 'Kondo'; lat = 'Bilayer_square'; nfl_req = 1; symm_c = .true.; dimer = .true.; Read(cs(6:6),*) nsun
     Case ('sp4');  model = 'Spin_Peierls'; nfl_req = 1; nsun = 4; symm_c = .true.; dimer = .true.
     Case ('sp2f'); model = 'Spin_Peierls'; nfl_req = 2; nsun = 2; symm_c = .true.; dimer = .true.
+    Case ('spnan'); model = 'Spin_Peierls'; nfl_req = 1; symm_c = .true.; dimer = .true.; nan_fields = .true.
     Case ('pv');   model = 'Hubbard_Plain_Vanilla'; nfl_req = 2; nsun = 1; symm_c = .true.
     Case ('pvneg'); model = 'Hubbard_Plain_Vanilla'; nfl_req = 2; nsun = 1; symm_c = .true.; h0 = -1.d0
     Case ('pvnr'); model = 'Hubbard_Plain_Vanilla'; nfl_req = 2; nsun = 1; symm_c = .false.; h0 = 1.d0
@@ -178,7 +185,12 @@ contains
     Call Setup_update_schemes(N_op, 'info')
     Call Walker_layout(walker, Ltrot, 5)
     Call Walker_alloc(walker)
+    If (nan_fields) then
+       f_save = nsigma%f
+       nsigma%f = cmplx(ieee_value(1.d0, ieee_quiet_nan), ieee_value(1.d0, ieee_quiet_nan), kind(0.d0))
+    Endif
     Call Setup_gpu(walker, 'info')     ! records the plans of ham%Obser / ham%ObserT and decides device or host
+    If (nan_fields) nsigma%f = f_save
     If (.not. gpu_active .or. .not. gpu_stab_on) then
        Write(error_unit,*) 'GPU path or device stabilisation inactive'
        n_fail = n_fail + 1
