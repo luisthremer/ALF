@@ -24,3 +24,12 @@ Branch `cm/dev/readability-16`. Code: `Prog/replay_mod.F90` (new), harness `test
   (cut record: run must stop), `invert-mz` (inverted decisions are taken: acceptance sums to 1).
 - Langevin has no decision: the replay forces nothing there (chain kept short, confout under the rule).
 - For #17: S4 should also test `ALF_REPLAY=bogus` -> clear stop (the module already stops with "ALF_REPLAY=... invalid").
+
+## Known limit: the replay exists only in debug builds (PR #34 review, 2026-12-06; for the speed phase)
+Since #17 the switch `replay` is a key of the debug namelist, which only a debug build (`configure.sh ... DEBUG`, `-DALF_DEBUG`)
+reads; `gpu_replay.py` prints "skipped" without `--debug-build`. A production build cannot replay. Every device replay of
+spec #2 ran on DEBUG builds (same optimisation flags, plus the `#ifdef ALF_DEBUG` hooks). The production build of the
+integration tip c019aa12 was checked with `gpu_e2e.py` instead (device path against the host path of the same binary, same
+seeds, confout byte-identical, tolerance rule): SuperMUC 572479 and A30, GPU_LEDGER.md. A speed-phase change that is only in
+the production build (code under `#ifndef ALF_DEBUG`, or a kernel the debug hooks keep from being used) is not covered by the
+replay: run `gpu_e2e.py` on a production build too.
