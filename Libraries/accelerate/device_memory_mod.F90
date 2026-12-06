@@ -612,8 +612,12 @@ contains
   Subroutine Dev_map_obs()
     Character (len=*), parameter :: P = 'observable tables'
     !$omp target enter data map(alloc: o_jc, ob_ti, ob_te, ob_tc, ob_tg, ob_vacc, ob_tx, ob_w, acc, acc0)
-    ! the sign tables only if a reconstruction step has one (all zero: no table; the copy form reads none)
-    if (any(ob_tx /= 0.d0)) call Sync_to_device_r(P, size(ob_tx), ob_tx)
+    ! the sign tables only if a reconstruction step has one (all zero: no table; the copy form reads none). ob_tx and ob_w
+    ! are optional for an owner without weighted or reconstruction steps (e.g. the kernel test of k_corr): not allocated,
+    ! nothing is mapped or copied
+    if (allocated(ob_tx)) then
+       if (any(ob_tx /= 0.d0)) call Sync_to_device_r(P, size(ob_tx), ob_tx)
+    endif
     call Sync_to_device_i(P, size(o_jc), o_jc)
     call Sync_to_device_i(P, size(ob_ti), ob_ti)
     call Sync_to_device_i(P, size(ob_te), ob_te)
