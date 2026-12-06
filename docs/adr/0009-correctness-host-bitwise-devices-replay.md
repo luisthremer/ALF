@@ -21,3 +21,5 @@ KNOWN_ISSUES T22-1). For refactors that merge duplicated arithmetic into one rou
 - identical accept/reject decisions under the production flags (`ALF_TRACE_UPDATES` traces), plus
 - production round-off of at most 1e-14 relative in every output.
 Pure moves and renames stay bitwise under the production flags, with no exception.
+Bitwise is checked with the gcc S1 (production flags for pure moves, strict flags otherwise); builds with other
+compilers (nvfortran, ifx, the MI210 compiler) are checked by the tolerance rule (steering 2026-12-06, G12).

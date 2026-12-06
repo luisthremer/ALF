@@ -196,6 +196,10 @@ hopping 4.9x slower at Ndim <= 800: extend the HIP group-product kernel (one pat
 
 **L2.22 Per-vendor extras.** S2 (CUDA), SYCL batched update. Status: parked ("after the three backends"). Sources: PAGE PK-VX.
 
+**L2.23 No FMA in the precision-critical host arithmetic on NVIDIA.** On the A30 the device/host precision ratio
+(sp12-precision) is 3.2-4.17 with nvfortran FMA contraction and 1.05 with `-Mnofma` (limit 2.0). Candidate: no FMA in the
+ratio/accept and wrap arithmetic on NVIDIA; cost to be measured. Status: input for the speed phase. Sources: KNOWN_ISSUES G12.
+
 ---
 
 ## L1 Algorithm research
