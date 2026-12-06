@@ -141,6 +141,11 @@ GPU_CASES = [
      "run", r"(?s)GPU INFO.*propagate_slice\s*= noop\s+\(file\)\s+experimental"),
     # slot measure (ticket #27): host only until the device variant (#28)
     ("measure-default-gpu", None, None, "run", r"(?s)GPU INFO.*measure\s*= host\s+\(untuned default\)"),
+    # slot time_displaced (ticket #26): the device variant by default (it hands over to the host variant when the device
+    # tau pass is off); the host variant may be chosen with the GPU path on (TAU_M then reads G on the host)
+    ("time-displaced-default-gpu", None, None, "run", r"(?s)GPU INFO.*time_displaced\s*= openmp_offload\s+\(untuned default\)"),
+    ("time-displaced-host-gpu", ACCEL, '&ACCEL\ntime_displaced = "host"\n/\n', "run",
+     r"(?s)GPU INFO.*time_displaced\s*= host\s+\(file\)"),
 ]
 # ... and of a build without GPU
 CPU_CASES = [
@@ -160,6 +165,9 @@ CPU_CASES = [
     ("cpu-measure-host", ACCEL, '&ACCEL\nmeasure = "host"\n/\n', "run", r"(?s)GPU INFO.*measure\s*= host\s+\(file\)"),
     ("cpu-measure-unknown", ACCEL, '&ACCEL\nmeasure = "openmp_offload"\n/\n', "stop",
      r'measure = "openmp_offload" is not a variant; choose one of: host'),
+    ("cpu-time-displaced-default", None, None, "run", r"(?s)GPU INFO.*time_displaced\s*= host\s+\(untuned default\)"),
+    ("cpu-time-displaced-unknown", ACCEL, '&ACCEL\ntime_displaced = "openmp_offload"\n/\n', "stop",
+     r'time_displaced = "openmp_offload" is not a variant; choose one of: host'),
 ]
 
 SHORT = {"NSweep": "2", "NBin": "1", "Ltau": "0"}

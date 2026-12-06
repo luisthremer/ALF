@@ -2,6 +2,7 @@
 
 Time-displaced Green functions and their measurement.
 
-- `tau_m_mod.F90`: Time-displaced measurement for finite temperature.
+- `time_displaced_mod.F90`: Slot time_displaced (begin, slice, stab, end of the pass TAU_M; key `time_displaced`).
+- `tau_m_mod.F90`: Time-displaced measurement for finite temperature: TAU_M (control flow) and the host variant of the slot.
 - `tau_p_mod.F90`: Time-displaced measurement for the projector code.
 - `cgr2_2_mod.F90`: Time-displaced Green function from two UDV states (CGR2_2).
