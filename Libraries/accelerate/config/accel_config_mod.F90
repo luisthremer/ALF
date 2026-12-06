@@ -36,7 +36,9 @@
 !> This module (Libraries/accelerate/config/) is the only place that may read environment variables (design
 !> principle 21; CI: testsuite/Build.tests/check_env_reads.py). A setting that belongs to no variant is declared with
 !> Accel_declare_flag / _number / _real (status ACCEL_EXPERIMENTAL: the file needs allow_experimental). Its only preprocessor switches are the platform ones
-!> of the GPU INFO box (backend name, OpenMP device query), as in any Libraries/ adapter (ADR 0007).
+!> of the GPU INFO box (GPU build or not, OpenMP device query), as in any Libraries/ adapter (ADR 0007).
+!> The build's backend names itself (Accel_set_backend_label: GPU INFO box and backend line) and declares what it cannot
+!> run (Accel_declare_limit; the device path asks Accel_limit), both in its Backend_install (ticket #35).
 !--------------------------------------------------------------------
 module accel_config_mod
 
@@ -55,6 +57,7 @@ module accel_config_mod
   public :: Accel_read_file, Accel_load, Accel_check
   public :: Accel_get_str, Accel_get_int, Accel_get_log, Accel_get_real
   public :: Accel_write_info
+  public :: Accel_set_backend_label, Accel_backend_tag, Accel_declare_limit, Accel_limit
 
   Integer, parameter, public :: ACCEL_STABLE = 0, ACCEL_EXPERIMENTAL = 1
 
@@ -83,6 +86,14 @@ module accel_config_mod
   Integer :: ent_line(MAXS)
   Logical :: allow_exp = .false., allow_in_file = .false.
   Logical :: checked = .false.
+
+  ! the backend's names (empty: the host backend) and the features it cannot run, with the reason
+  Character (len=VLEN) :: bk_label = ''
+  Character (len=16) :: bk_tag = ''
+  Integer, parameter :: MAXL = 16
+  Integer :: n_lim = 0
+  Character (len=NLEN) :: lim_name(MAXL)
+  Character (len=VLEN) :: lim_reason(MAXL)
 
 contains
 
@@ -383,17 +394,15 @@ contains
     Character (len=VLEN) :: v, src
     Integer :: i, e
     Write(unit,'(A)') ' ------------------------------ GPU INFO ------------------------------'
-#if defined(ALF_LA_CUDA)
-    Write(unit,'(A)') ' Backend              : CUDA (OpenMP offload)'
-#elif defined(ALF_LA_ONEMKL)
-    Write(unit,'(A)') ' Backend              : SYCL/oneMKL (OpenMP offload)'
-#elif defined(ALF_LA_HIP)
-    Write(unit,'(A)') ' Backend              : HIP (OpenMP offload)'
-#elif defined(ALF_GPU)
-    Write(unit,'(A)') ' Backend              : host (GPU code path on the host, GPU=host)'
+    If (len_trim(bk_label) > 0) then
+       Write(unit,'(A)') ' Backend              : '//trim(bk_label)
+    Else
+#if defined(ALF_GPU)
+       Write(unit,'(A)') ' Backend              : host (GPU code path on the host, GPU=host)'
 #else
-    Write(unit,'(A)') ' Backend              : host (no GPU build)'
+       Write(unit,'(A)') ' Backend              : host (no GPU build)'
 #endif
+    Endif
 #ifdef ALF_GPU
     Write(unit,'(A,I0,A,I0)') ' OpenMP devices       : ', omp_get_num_devices(), ', default device ', omp_get_default_device()
 #endif
@@ -426,6 +435,47 @@ contains
     Enddo
     Write(unit,'(A)') ' ----------------------------------------------------------------------'
   end Subroutine Accel_write_info
+
+  !> @brief The build's backend names itself (in its Backend_install): \p label for the GPU INFO box, \p tag for the
+  !> backend line of a GPU run (e.g. a short upper-case name). Not called: the host backend.
+  Subroutine Accel_set_backend_label(label, tag)
+    Character (len=*), intent(in) :: label, tag
+    bk_label = label
+    bk_tag = tag
+  end Subroutine Accel_set_backend_label
+
+  !> The backend's tag (Accel_set_backend_label), 'HOST' for the host backend.
+  Function Accel_backend_tag() result(tag)
+    Character (len=16) :: tag
+    tag = bk_tag
+    If (len_trim(tag) == 0) tag = 'HOST'
+  end Function Accel_backend_tag
+
+  !> @brief The build's backend cannot run \p feature (in its Backend_install); \p reason is what the device path reports.
+  !> Features asked today: device_required (a run without an OpenMP device stops the device path), stab3 (STAB3 layout on
+  !> the device), global_tau (global tau moves), walkers (N_walkers > 1), dimer_corr (device dimer correlation).
+  Subroutine Accel_declare_limit(feature, reason)
+    Character (len=*), intent(in) :: feature, reason
+    If (n_lim == MAXL) Call fail_decl('too many backend limits')
+    n_lim = n_lim + 1
+    lim_name(n_lim) = lower(feature)
+    lim_reason(n_lim) = reason
+  end Subroutine Accel_declare_limit
+
+  !> .true. if the build's backend declared \p feature as a limit; then \p reason (if present) is its reason, else unchanged.
+  Logical Function Accel_limit(feature, reason)
+    Character (len=*), intent(in) :: feature
+    Character (len=*), intent(inout), optional :: reason
+    Integer :: i
+    Accel_limit = .false.
+    Do i = 1, n_lim
+       If (trim(lim_name(i)) == lower(feature)) then
+          Accel_limit = .true.
+          If (present(reason)) reason = lim_reason(i)
+          Return
+       Endif
+    Enddo
+  end Function Accel_limit
 
   ! ---------------------------------------------------------------- helpers
 

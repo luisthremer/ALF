@@ -48,9 +48,11 @@ module accel_backend_mod
   use linalg_mod, only: la_device_t, la_set_device
   use linalg_hip_mod, only: lh_pz, lh_pd, lh_pi, lh_dev, lh_zgemm, lh_zgemm_cr, lh_ztrsm, lh_zgeqrf, lh_zunmqr, lh_zqrpp, &
        &                    lh_zgetrf, lh_zgetri, Hip_declare_settings
+  use accel_config_mod, only: Accel_set_backend_label, Accel_declare_limit
+  use debug_config_mod, only: Debug_declare_env
   implicit none
   private
-  public :: Backend_install, BACKEND_NAME
+  public :: Backend_install, Backend_start, BACKEND_NAME
 
   character(len=*), parameter :: BACKEND_NAME = 'hip'
 contains
@@ -68,7 +70,25 @@ contains
     t%unmqr => d_zunmqr
     t%qrpp => d_zqrpp
     call la_set_device(t)
+    call Accel_set_backend_label('HIP (OpenMP offload)', 'HIP')
+    call Accel_declare_limit('device_required', 'no OpenMP offload device found')
+    ! T12 B1: device state per walker (gpu_walker_store/load) is checked on GPU=host and nvidia only
+    call Accel_declare_limit('walkers', &
+         & 'Error: N_walkers > 1 is not supported (yet) in GPU=amd/intel builds: only GPU=host and nvidia are checked.')
+    call Accel_declare_limit('stab3', 'STAB3 is not supported on GPU=amd (KNOWN_ISSUES R2, R5: NaN in the tau observables)')
+    ! global tau moves on GPU=amd: Mz Hubbard runs abort with "Unstable matrix" (KNOWN_ISSUES R6); Propose_S0 is fine
+    call Accel_declare_limit('global_tau', 'global tau moves are not supported on GPU=amd (KNOWN_ISSUES R6)')
+    ! gfortran amdgcn: the device dimer step aborts (HSA memory aperture violation) and hangs; host variant
+    call Accel_declare_limit('dimer_corr', 'dimer correlation on GPU=amd (KNOWN_ISSUES T28-1)')
+    ! environment variables of this backend that moved (stop the run, debug_config_mod)
+    call Debug_declare_env('ALF_HIP_KERNELS', 'd', 'generic_kernels', '0')
+    call Debug_declare_env('ALF_HIP_QR', 'a', 'hip_qr', ' ')
+    call Debug_declare_env('ALF_HIP_ASYNC', 'a', 'hip_async', ' ')
   end subroutine Backend_install
+
+  !> @brief The backend's own kernels (kernel table, accel_kernels_mod), after the settings are read: none.
+  subroutine Backend_start()
+  end subroutine Backend_start
 
   logical function d_zgemm(transa, transb, m, n, k, alpha, a, lda, b, ldb, beta, c, ldc)
     character(len=1), intent(in) :: transa, transb

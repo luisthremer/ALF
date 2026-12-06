@@ -44,11 +44,13 @@
 !> The slots of the algorithm steps (slots/slot_<step>_mod.F90) are re-exported here: the algorithm calls the slot (one
 !> indirect call), each variant offers itself with <Slot>_add during Setup_accel, Accel_declare_slots declares every slot
 !> with its variants to the acceleration settings, and Accel_dispatch fills every slot with the variant the acceleration
-!> file names (accel_config_mod). Slots today: propagate_slice (slot_propagate_mod), measure
+!> file names (accel_config_mod). Accel_start (first step of Accel_dispatch) lets the backend fill the kernel table
+!> (accel_kernels_mod) with its own kernels, unless the debug key generic_kernels is set. Slots today: propagate_slice (slot_propagate_mod), measure
 !> (slot_measure_mod), local_update (acceleration key Sequential_scheme, slot_local_update_mod).
 !--------------------------------------------------------------------
 module accelerate_mod
-  use accel_backend_mod, only: Backend_install, BACKEND_NAME
+  use accel_backend_mod, only: Backend_install, Backend_start, BACKEND_NAME
+  use debug_config_mod, only: Debug_is
   use slot_propagate_mod, only: Propagate_slice, Propagate_slice_add, Propagate_slice_declare, Propagate_slice_pick, &
        &                        Propagate_slice_on_device
   use slot_measure_mod, only: Measure_eq, Measure_tau, Measure_add, Measure_declare, Measure_pick, Measure_on_device
@@ -58,14 +60,14 @@ module accelerate_mod
        &                           Local_pass, Local_gstore_host, LOCAL_SLICE_ENTER, LOCAL_G_SAVE, LOCAL_G_RESTORE
   implicit none
   private
-  public :: Accel_init, Accel_backend, Accel_declare_slots, Accel_dispatch
+  public :: Accel_init, Accel_start, Accel_backend, Accel_declare_slots, Accel_dispatch
   public :: Propagate_slice, Propagate_slice_add, Propagate_slice_pick, Propagate_slice_on_device
   public :: Measure_eq, Measure_tau, Measure_add, Measure_pick, Measure_on_device
   public :: Local_wrap, Local_ratio, Local_accept, Local_flush, Local_update_add, Local_update_declare, &
        &    Local_update_pick, Local_update_on_device, LOCAL_FLUSH_NOW, LOCAL_SLICE_BEGIN, LOCAL_SLICE_END, LOCAL_SWEEP_END, &
        &    Local_pass, Local_gstore_host, LOCAL_SLICE_ENTER, LOCAL_G_SAVE, LOCAL_G_RESTORE
 
-  logical :: installed = .false.
+  logical :: installed = .false., started = .false.
 contains
 
   !> @brief Installs the variants of the build's backend and declares its settings, once (later calls do nothing).
@@ -76,6 +78,14 @@ contains
     call Backend_install()
     installed = .true.
   end subroutine Accel_init
+
+  !> @brief Lets the backend install its own kernels in the kernel table (accel_kernels_mod), once, after the acceleration
+  !> settings are read (Accel_check). The debug key generic_kernels = .true. skips it: every generic kernel runs.
+  subroutine Accel_start()
+    if (started) return
+    started = .true.
+    if (.not. Debug_is('generic_kernels', '.true.')) call Backend_start()
+  end subroutine Accel_start
 
   !> @brief Technology of the build's backend: host, cuda, sycl_onemkl or hip.
   function Accel_backend() result(name)
@@ -92,6 +102,7 @@ contains
 
   !> @brief The dispatcher of the slots: fills every slot with the variant the acceleration file names (after Accel_check).
   subroutine Accel_dispatch()
+    call Accel_start()
     call Propagate_slice_pick()
     call Measure_pick()
     call Local_update_pick()

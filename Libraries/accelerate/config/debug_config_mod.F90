@@ -43,7 +43,7 @@ module debug_config_mod
   Implicit none
   private
 
-  public :: Debug_build, Debug_read_file, Debug_load, Debug_check_env, Debug_get, Debug_is
+  public :: Debug_build, Debug_read_file, Debug_load, Debug_check_env, Debug_get, Debug_is, Debug_declare_env
   public :: Debug_write_info, Debug_banner
 
   Integer, parameter :: NLEN = 24, MAXE = 32, NKEY = 14
@@ -52,36 +52,38 @@ module debug_config_mod
   ! name, kind ('s' string, 'l' logical), allowed values ('' = any, else ', '-separated)
   Character (len=NLEN), parameter :: key_name(NKEY) = [ Character (len=NLEN) :: &
        & 'replay', 'cgr_fault', 'cgr_phase_check', 'gpu_selftest', 'gpu_fault', 'gpu_fault_stab', 'gpu_fault_tau', &
-       & 'gpu_noupdate', 'gpu_noobs', 'gpu_vxb_dbg', 'gpu_uprof', 'hip_omp_kernels', 'sycl_count', 'sync_skip' ]
+       & 'gpu_noupdate', 'gpu_noobs', 'gpu_vxb_dbg', 'gpu_uprof', 'generic_kernels', 'queue_count', 'sync_skip' ]
   Character (len=1), parameter :: key_kind(NKEY) = [ 's', 's', 'l', 's', 's', 's', 's', 's', 's', 's', 's', 'l', 'l', 's' ]
   Character (len=24), parameter :: key_allowed(NKEY) = [ Character (len=24) :: &
        & 'record, replay', 'det', '', '', '', '', '', '', '', '', '', '', '', '' ]
 
   ! environment variables that moved (or were removed): name, where it went (env_to: 'd' debug namelist key, 'a' acceleration
   ! file, 'p' parameters file &VAR_QMC, ' ' removed), the name there, the first character of the value that acts (' ' = any
-  ! non-empty value). Every build, every rank, stops on one of them (Debug_check_env).
-  Integer, parameter :: NENV = 36
+  ! non-empty value). Every build, every rank, stops on one of them (Debug_check_env). A backend adds the rows of its own
+  ! settings with Debug_declare_env (in its Backend_install, before Debug_check_env).
+  Integer, parameter :: NENV = 29, MAXX = 16
   Character (len=24), parameter :: env_name(NENV) = [ Character (len=24) :: &
        & 'ALF_REPLAY', 'ALF_CGR_FAULT', 'ALF_CGR_LU', 'ALF_GPU_SELFTEST', 'ALF_GPU_FAULT', 'ALF_GPU_FAULT_STAB', &
-       & 'ALF_GPU_FAULT_TAU', 'ALF_GPU_NOUPDATE', 'ALF_GPU_NOOBS', 'ALF_GPU_VXB_DBG', 'ALF_GPU_UPROF', 'ALF_HIP_KERNELS', &
-       & 'ALF_GPU_CGR_LU', 'ALF_GPU_DEBUG', 'ALFSB_COUNT', &
-       & 'ALF_CGR_LU', 'ALF_GPU_CGR_LU', 'ALF_GPU_DISABLE', 'ALF_GPU_TL', 'ALF_GPU_TR', 'ALF_GPU_VB', 'ALF_GPU_HOPD', &
-       & 'ALF_GPU_HOSTFT', 'ALF_GPU_VXB', 'ALF_GPU_VXB_M', 'ALF_GPU_VXB_NT', 'ALF_GPU_VXB_NAT', 'ALFSH_ASYNCBLK', &
-       & 'ALFSH_BLKFUSE', 'ALFSH_BLKPF', 'ALFSH_OBSCORR', 'ALF_HIP_QR', 'ALF_HIP_ASYNC', 'ALF_SHM_CHUNK_SIZE_GB', &
-       & 'ALF_UNSTABLE_THRESHOLD', 'ALF_GPU_NS' ]
+       & 'ALF_GPU_FAULT_TAU', 'ALF_GPU_NOUPDATE', 'ALF_GPU_NOOBS', 'ALF_GPU_VXB_DBG', 'ALF_GPU_UPROF', 'ALF_GPU_CGR_LU', &
+       & 'ALF_GPU_DEBUG', 'ALFSB_COUNT', 'ALF_CGR_LU', 'ALF_GPU_CGR_LU', 'ALF_GPU_DISABLE', 'ALF_GPU_TL', &
+       & 'ALF_GPU_TR', 'ALF_GPU_VB', 'ALF_GPU_HOPD', 'ALF_GPU_HOSTFT', 'ALF_GPU_VXB', 'ALF_GPU_VXB_M', &
+       & 'ALF_GPU_VXB_NT', 'ALF_GPU_VXB_NAT', 'ALF_SHM_CHUNK_SIZE_GB', 'ALF_UNSTABLE_THRESHOLD', 'ALF_GPU_NS' ]
   Character (len=1), parameter :: env_to(NENV) = [ Character (len=1) :: &
-       & 'd', 'd', 'd', 'd', 'd', 'd', 'd', 'd', 'd', 'd', 'd', 'd', 'd', ' ', 'd', &
-       & 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'p', ' ' ]
+       & 'd', 'd', 'd', 'd', 'd', 'd', 'd', 'd', 'd', 'd', 'd', 'd', ' ', 'd', 'a', &
+       & 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'p', ' ' ]
   Character (len=24), parameter :: env_key(NENV) = [ Character (len=24) :: &
        & 'replay', 'cgr_fault', 'cgr_phase_check', 'gpu_selftest', 'gpu_fault', 'gpu_fault_stab', &
-       & 'gpu_fault_tau', 'gpu_noupdate', 'gpu_noobs', 'gpu_vxb_dbg', 'gpu_uprof', 'hip_omp_kernels', &
-       & 'cgr_phase_check', '', 'sycl_count', &
-       & 'cgr_phase', 'cgr_phase', 'gpu_disable', 'gpu_tl', 'gpu_tr', 'gpu_vb', 'gpu_hopd', &
-       & 'gpu_hostft', 'gpu_vxb', 'gpu_vxb_m', 'gpu_vxb_nt', 'gpu_vxb_nat', 'sycl_asyncblk', &
-       & 'sycl_blkfuse', 'sycl_blkpf', 'sycl_obscorr', 'hip_qr', 'hip_async', 'shm_chunk_gb', &
-       & 'Unstable_threshold', '' ]
-  Character (len=1), parameter :: env_acts(NENV) = [ ' ', ' ', '2', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', '0', '2', ' ', '1', &
-       & ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ' ]
+       & 'gpu_fault_tau', 'gpu_noupdate', 'gpu_noobs', 'gpu_vxb_dbg', 'gpu_uprof', 'cgr_phase_check', &
+       & '', 'queue_count', 'cgr_phase', 'cgr_phase', 'gpu_disable', 'gpu_tl', &
+       & 'gpu_tr', 'gpu_vb', 'gpu_hopd', 'gpu_hostft', 'gpu_vxb', 'gpu_vxb_m', &
+       & 'gpu_vxb_nt', 'gpu_vxb_nat', 'shm_chunk_gb', 'Unstable_threshold', '' ]
+  Character (len=1), parameter :: env_acts(NENV) = [ &
+       & ' ', ' ', '2', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', '2', ' ', '1', ' ', &
+       & ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ' ]
+  ! rows added by the backend (Debug_declare_env)
+  Integer :: n_xenv = 0
+  Character (len=24) :: xenv_name(MAXX), xenv_key(MAXX)
+  Character (len=1) :: xenv_to(MAXX), xenv_acts(MAXX)
 
   Character (len=CFG_VLEN) :: file_name = ''
   Integer :: n_ent = 0
@@ -186,39 +188,65 @@ contains
   !> file (or was removed, as ALF_GPU_DEBUG with the debug build) is set. Every build, every rank. The only reader of the
   !> environment besides OMP_NUM_THREADS (check_omp_num_threads_mod).
   Subroutine Debug_check_env()
-    Character (len=64) :: v
-    Integer :: i, l, st
+    Integer :: i
     Do i = 1, NENV
-       v = ''
-       Call get_environment_variable(trim(env_name(i)), v, l, st)
-       If (st /= 0 .or. l < 1) cycle
-       If (env_acts(i) /= ' ' .and. v(1:1) /= env_acts(i)) cycle
-       Select case (env_to(i))
-       Case ('a')
-          Write(error_unit,'(A)') ' Error: '//trim(env_name(i))//' moved to the acceleration file: set '//trim(env_key(i))// &
-               & ' there (Accel_file in &VAR_QMC; see Scripts_and_Parameters_files/Accel_* and Libraries/accelerate/config/README.md)'
-       Case ('p')
-          Write(error_unit,'(A)') ' Error: '//trim(env_name(i))//' moved to the parameters file: set '//trim(env_key(i))// &
-               & ' in &VAR_QMC'
-       Case ('d')
-          If (key_kind(find_key(env_key(i))) == 'l') then
-             Write(error_unit,'(A)') ' Error: '//trim(env_name(i))//' moved to the debug namelist: set '//trim(env_key(i))// &
-                  & ' = .true. there (Debug_file in &VAR_QMC, debug build only)'
-          Else
-             Write(error_unit,'(A)') ' Error: '//trim(env_name(i))//' moved to the debug namelist: set '//trim(env_key(i))// &
-                  & ' = "'//trim(v)//'" there (Debug_file in &VAR_QMC, debug build only)'
-          Endif
-       Case default
-          If (trim(env_name(i)) == 'ALF_GPU_DEBUG') then
-             Write(error_unit,'(A)') ' Error: '//trim(env_name(i))//' was removed: configure a debug build (source configure.sh '// &
-                  & '... DEBUG) and name a debug namelist (Debug_file in &VAR_QMC)'
-          Else
-             Write(error_unit,'(A)') ' Error: '//trim(env_name(i))//' was removed: it has no effect any more; unset it'
-          Endif
-       End select
-       Call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
+       Call check_env_row(env_name(i), env_to(i), env_key(i), env_acts(i))
+    Enddo
+    Do i = 1, n_xenv
+       Call check_env_row(xenv_name(i), xenv_to(i), xenv_key(i), xenv_acts(i))
     Enddo
   end Subroutine Debug_check_env
+
+  !> @brief A backend adds a row to the moved environment variables (in its Backend_install): variable \p name moved to
+  !> \p to ('a' acceleration file, 'd' debug namelist, 'p' parameters file, ' ' removed) as \p key; \p acts = the first
+  !> character of a value that acts (' ' = any).
+  Subroutine Debug_declare_env(name, to, key, acts)
+    Character (len=*), intent(in) :: name, to, key, acts
+    If (n_xenv == MAXX) then
+       Write(error_unit,'(A)') ' Error: too many environment rows declared by the backend (debug_config_mod MAXX)'
+       Call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
+    Endif
+    n_xenv = n_xenv + 1
+    xenv_name(n_xenv) = name
+    xenv_to(n_xenv) = to
+    xenv_key(n_xenv) = key
+    xenv_acts(n_xenv) = acts
+  end Subroutine Debug_declare_env
+
+  !> one row of the moved environment variables: stops the run if the variable is set (and its value acts)
+  Subroutine check_env_row(e_name, e_to, e_key, e_acts)
+    Character (len=*), intent(in) :: e_name, e_to, e_key, e_acts
+    Character (len=64) :: v
+    Integer :: l, st
+    v = ''
+    Call get_environment_variable(trim(e_name), v, l, st)
+    If (st /= 0 .or. l < 1) Return
+    If (e_acts /= ' ' .and. v(1:1) /= e_acts) Return
+    Select case (e_to)
+    Case ('a')
+       Write(error_unit,'(A)') ' Error: '//trim(e_name)//' moved to the acceleration file: set '//trim(e_key)// &
+            & ' there (Accel_file in &VAR_QMC; see Scripts_and_Parameters_files/Accel_* and Libraries/accelerate/config/README.md)'
+    Case ('p')
+       Write(error_unit,'(A)') ' Error: '//trim(e_name)//' moved to the parameters file: set '//trim(e_key)// &
+            & ' in &VAR_QMC'
+    Case ('d')
+       If (key_kind(find_key(e_key)) == 'l') then
+          Write(error_unit,'(A)') ' Error: '//trim(e_name)//' moved to the debug namelist: set '//trim(e_key)// &
+               & ' = .true. there (Debug_file in &VAR_QMC, debug build only)'
+       Else
+          Write(error_unit,'(A)') ' Error: '//trim(e_name)//' moved to the debug namelist: set '//trim(e_key)// &
+               & ' = "'//trim(v)//'" there (Debug_file in &VAR_QMC, debug build only)'
+       Endif
+    Case default
+       If (trim(e_name) == 'ALF_GPU_DEBUG') then
+          Write(error_unit,'(A)') ' Error: '//trim(e_name)//' was removed: configure a debug build (source configure.sh '// &
+               & '... DEBUG) and name a debug namelist (Debug_file in &VAR_QMC)'
+       Else
+          Write(error_unit,'(A)') ' Error: '//trim(e_name)//' was removed: it has no effect any more; unset it'
+       Endif
+    End select
+    Call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
+  end Subroutine check_env_row
 
   !> .true. and the value if the setting \p name (a key of the namelist) is set; never in a build without ALF_DEBUG.
   Logical Function Debug_get(name, val)

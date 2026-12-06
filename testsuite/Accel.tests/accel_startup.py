@@ -93,14 +93,14 @@ DEBUG_CASES = [
     ("env-gpu-debug-removed", "any", None, None, {"ALF_GPU_DEBUG": "1"}, "stop", "all",
      r"ALF_GPU_DEBUG was removed: configure a debug build"),
     ("env-count-moved", "any", None, None, {"ALFSB_COUNT": "1"}, "stop", "all",
-     r"ALFSB_COUNT moved to the debug namelist: set sycl_count = \.true\. there"),
+     r"ALFSB_COUNT moved to the debug namelist: set queue_count = \.true\. there"),
 ]
 
 # variables that moved into the acceleration file, the parameters file or the debug namelist stop the run in every build
+# (the variables of a backend's own settings stop the run in that backend's builds only: Debug_declare_env, ticket #35)
 ENV_MOVED = [("ALF_GPU_DISABLE", "1", "acceleration file: set gpu_disable"), ("ALF_GPU_TL", "8", "acceleration file: set gpu_tl"),
-             ("ALF_GPU_VXB_NAT", "0", "acceleration file: set gpu_vxb_nat"), ("ALFSH_BLKFUSE", "2", "acceleration file: set sycl_blkfuse"),
-             ("ALFSH_OBSCORR", "0", "acceleration file: set sycl_obscorr"), ("ALF_HIP_QR", "0", "acceleration file: set hip_qr"),
-             ("ALF_HIP_ASYNC", "0", "acceleration file: set hip_async"), ("ALF_CGR_LU", "1", "acceleration file: set cgr_phase"),
+             ("ALF_GPU_VXB_NAT", "0", "acceleration file: set gpu_vxb_nat"),
+             ("ALF_CGR_LU", "1", "acceleration file: set cgr_phase"),
              ("ALF_GPU_CGR_LU", "0", "acceleration file: set cgr_phase"),
              ("ALF_SHM_CHUNK_SIZE_GB", "1", "acceleration file: set shm_chunk_gb"),
              ("ALF_UNSTABLE_THRESHOLD", "5", "parameters file: set Unstable_threshold in &VAR_QMC")]

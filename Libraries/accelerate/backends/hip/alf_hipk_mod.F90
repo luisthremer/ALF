@@ -303,9 +303,9 @@ contains
     if (hk_state < 0) then
        hk_state = 1
        ! the OpenMP kernels are not reliable on gfortran-14 amdgcn (KNOWN_ISSUES R2): a debug-build setting only
-       if (Debug_is('hip_omp_kernels', '.true.')) then
+       if (Debug_is('generic_kernels', '.true.')) then
           hk_state = 0
-          write(*,'(A)') ' alf_hipk: HIP kernels OFF (hip_omp_kernels in the debug namelist), OpenMP kernels run'
+          write(*,'(A)') ' alf_hipk: HIP kernels OFF (generic_kernels in the debug namelist), OpenMP kernels run'
        endif
     endif
     hk_enabled = (hk_state == 1)

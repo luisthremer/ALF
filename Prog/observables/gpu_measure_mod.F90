@@ -69,7 +69,7 @@ Module gpu_measure_mod
 #if defined(ALF_LA_HIP)
   Use alf_hipk_mod, only: hk_enabled, hk_corr
 #endif
-  Use accel_config_mod, only: Accel_declare_flag, Accel_get_log, ACCEL_STABLE
+  Use accel_config_mod, only: Accel_declare_flag, Accel_get_log, ACCEL_STABLE, Accel_limit
   Use accelerate_mod, only: Measure_add, Measure_on_device
 Use measure_mod, only: Measure_eq_host, Measure_tau_host
   Use device_memory_mod, only: Dev_map_ft_phase, Dev_map_ft_work, Dev_map_obs, Dev_map_obs_gw, Dev_map_obs_tau, &
@@ -296,10 +296,7 @@ Contains
                reason = 'SpinMz without its three observables'; return
             endif
          case (OBS_STEP_DIMER)
-#if defined(ALF_LA_HIP)
-            ! gfortran amdgcn: the device dimer step aborts (HSA memory aperture violation) and hangs; host variant
-            reason = 'dimer correlation on GPU=amd (KNOWN_ISSUES T28-1)'; return
-#endif
+            if (Accel_limit('dimer_corr', reason)) return     ! a backend that cannot run the device dimer step: host variant
             if (s%nfl /= 1 .or. s%nsun /= 2 .or. .not. s%same_latt .or. s%n /= size(obs_imj,1)) then
                reason = 'dimer correlation needs N_FL = 1, N_SUN = 2 and the lattice of the other correlations'; return
             endif
