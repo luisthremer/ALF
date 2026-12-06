@@ -1,4 +1,4 @@
-# ALF code map: accelerate layer, slots, device path (state after ticket #30, 2026-12-06)
+# ALF code map: accelerate layer, slots, device path (state after ticket #35, 2026-12-06)
 
 Scope: how the algorithm reaches the hardware. Design: `GLOSSARY.md`, ADRs 0001 (slots), 0002 (backends by technology),
 0003 (linalg below accelerate), 0004 (settings), 0007 (preprocessor switch classes), 0009 (correctness rule). Each folder has a
@@ -10,8 +10,8 @@ default 1). The slot interfaces of `Libraries/accelerate/slots/` already carry a
 Prog-type slots (`stab_scheme`, `time_displaced`, `langevin_forces`, `walker_sync`) take one walker. The walker loop of
 each step sits in one place (`qmc_sweep_mod`, `qmc_driver_mod`, `qmc_hooks_mod`) and calls the slot with one walker at a
 time (nw = 1); a batched variant replaces that loop by one call. The device path runs groups of one walker
-(`walker_group_size > 1` stops in `Device_setup`). Not final: ticket #35 (device kernels that still sit in `Prog/` move
-into `Libraries/accelerate/backends/`) is open; sections marked (#35) must be updated by it.
+(`walker_group_size > 1` stops in `Device_setup`). Device kernels of one technology sit in
+`Libraries/accelerate/backends/` and reach the device variants through the kernel table (#35, section 5).
 
 ## 1. The pieces
 
@@ -27,7 +27,9 @@ Prog/ (the algorithm, written once)          Libraries/accelerate/
 Start-up order (`QMC_init` -> `Setup_accel`, `Prog/init/qmc_setup_mod.F90`): the modules that hold variants call their
 `*_declare_settings`/`*_add` routines; `Accel_init` installs the backend (`Backend_install`: device variants of the
 `la_*` routines in the device table of `linalg_mod`, backend settings); `Accel_check` checks the acceleration file;
-`Accel_dispatch` fills every slot with the chosen variant (default: the device variant of the build, else host).
+`Accel_dispatch` first calls `Accel_start` (the backend fills the kernel table, `Backend_start`; skipped with the debug
+key `generic_kernels = .true.`), then fills every slot with the chosen variant (default: the device variant of the build,
+else host).
 
 ## 2. Slots (one row per slot; acceleration file key in the first column)
 
@@ -46,7 +48,11 @@ batched variant).
 | `langevin_forces` | `montecarlo/update/continuous/slot_forces_mod.F90` | `Langevin_HMC_mod.F90` | `update/continuous/gpu_langevin_mod.F90` |
 | `walker_sync` | `montecarlo/slot_walker_sync_mod.F90` | no copies (same module) | `gpu_langevin_mod.F90` |
 
-Paths without a prefix are under `Prog/`. Ops of `walker_sync`: `Walker_to_host`, `Walker_to_device`, the host sweep
+Paths without a prefix are under `Prog/`. The device variants are written once for every GPU build: they contain no
+technology switch; where a backend has its own form of a kernel, the variant calls it through the kernel table
+(`if (associated(kn_<name>)) ...`, `Libraries/accelerate/accel_kernels_mod.F90`) and otherwise runs its generic OpenMP
+body. A compiler capability is a macro of `Libraries/accelerate/omp_capabilities.inc` (`OMP_DEV_ALLOC`, ADR 0007).
+Ops of `walker_sync`: `Walker_to_host`, `Walker_to_device`, the host sweep
 points (`host_sweep`) and the points of the sweep before a host reader of G (`sync_g`, points `SYNC_G_*`). Slots whose
 arguments are Prog types live in `Prog/`, the others in `Libraries/accelerate/slots/`. `cgr_phase` is a setting of the
 stabilisation, not a slot. How to add a slot or variant: `docs/ai/readability/notes/slots.md`; for a trial variant
@@ -59,7 +65,9 @@ whole-file device code). It offers the device variants of the slots, sets up and
 (`Device_declare_*`, `Device_setup`, `Device_setup_stack`, `Device_finalize`), moves walkers in and out
 (`Device_walker_store`, `Device_walker_load`) and flushes the device observables (`Device_obs_flush`). Without a device path it does nothing. `qmc_hooks_mod.F90` keeps the one-line wrappers `main.F90`
 calls (`Device_setup`, `_upload`, `_load`, `_store`, `_host_sweep`, `_obs_flush`; `Tempering_*`). `gpu_state_mod.F90` is the device mirror of the model and walker data (declared and mapped
-by `device_memory_mod`). CI: `check_vendor_names.py` lists the modules allowed to test `ALF_GPU` (`DEVICE_MODULES`).
+by `device_memory_mod`). What a backend cannot do is a limit it declares (`Accel_declare_limit`: `device_required`,
+`walkers`, `stab3`, `global_tau`, `dimer_corr`); the device modules ask `Accel_limit(<feature>)`, never the technology.
+CI: `check_vendor_names.py` lists the modules allowed to test `ALF_GPU` (`DEVICE_MODULES`).
 
 ## 4. Device memory and synchronisation
 
@@ -71,15 +79,21 @@ Never `target update` or `target enter/exit data` in `Prog/` (KNOWN_ISSUES G14).
 
 | Folder | `configure.sh` | Content |
 |---|---|---|
-| `host/` | `GPU=none`, `GPU=host` | installs nothing; CPU vertex-block kernel (`alf_vxb_host.cpp`), MKL helper (`fakeintel.c`) |
-| `shared/` | all | vertex kernel body `alf_vxb_body.h` and its Fortran interface `alf_vxb_mod.F90` |
-| `cuda/` | `GPU=nvidia` | cuBLAS/cuSOLVER `la_*` (`linalg_cuda_mod.F90`), vertex kernel |
-| `hip/` | `GPU=amd` | hipBLAS/hipSOLVER `la_*`, HIP kernels and QR (compile and unit tests only in CI) |
-| `sycl_onemkl/` | `GPU=intel` | oneMKL `la_*`, SYCL blocks (`alfsb_mod.F90`), vertex kernel |
+| Folder | `configure.sh` | Content | Kernel table |
+|---|---|---|---|
+| `host/` | `GPU=none`, `GPU=host` | installs nothing; CPU vertex-block kernel (`alf_vxb_host.cpp`), MKL helper (`fakeintel.c`) | empty |
+| `shared/` | all | vertex kernel body `alf_vxb_body.h` and its Fortran interface `alf_vxb_mod.F90` | - |
+| `cuda/` | `GPU=nvidia` | cuBLAS/cuSOLVER `la_*` (`linalg_cuda_mod.F90`), vertex kernel | `vxb_stream` |
+| `hip/` | `GPU=amd` | hipBLAS/hipSOLVER `la_*`, HIP kernels (`alf_hipk_mod.F90`), OpenMP forms (`hip_omp_kernels_mod.F90`), QR (compile and unit tests only in CI) | 34 HIP kernels; `tcorr`, `lu_rhs` |
+| `sycl_onemkl/` | `GPU=intel` | oneMKL `la_*`, SYCL kernels (`sycl_kernels_mod.F90`, `alfsb_mod.F90`), vertex kernel | `corr`, `blk_*` (provisional), `vxb_init` |
 
-Each has `accel_backend_<technology>_mod.F90` (module `accel_backend_mod`, `Backend_install`); a build compiles one.
-Vendor names appear only here (CI `check_vendor_names.py`; the ALLOW list of known leftovers in `Prog/` and the rest of
-`Libraries/accelerate` may only shrink, owner ticket #35). Technology folders are named after the technology, never
+Each has `accel_backend_<technology>_mod.F90` (module `accel_backend_mod`, `Backend_install`, `Backend_start`); a build
+compiles one. `Backend_install` installs the `la_*` variants, the backend's settings, label (`Accel_set_backend_label`),
+limits and moved environment variables (`Debug_declare_env`); `Backend_start` fills the kernel table (how to add a kernel:
+`Libraries/accelerate/README.md`). Vendor names appear only here (CI `check_vendor_names.py`). Its ALLOW list keeps three
+compiler work-arounds of host code (nvfortran protected arrays in `Hamiltonian_main_mod.F90`, ifort 19 assignment in
+`udv_state_mod.F90`), each with reason and compiler version; `check_gpu_model_free.py` keeps KONDO/TV in
+`gpu_vxblock_mod.F90` for the speed phase. Technology folders are named after the technology, never
 after a vendor or machine (ADR 0002).
 
 ## 6. Settings and debug switches

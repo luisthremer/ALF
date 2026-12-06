@@ -61,7 +61,7 @@ module linalg_cuda_mod
   use omp_lib, only: omp_target_is_present, omp_get_default_device
   use openacc, only: acc_get_cuda_stream, acc_async_sync
   use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
-  use device_memory_mod, only: Sync_to_host_r, Sync_to_host_i, Sync_to_device_i
+  use device_memory_mod, only: Sync_to_host_r, Sync_to_host_i, Sync_to_device_i, Sync_count, SYNC_H2D
   implicit none
   private
   public :: cu_zgemm, cu_zgemm_cr, cu_ztrsm, cu_zgeqrf, cu_zunmqr, cu_zgetrf, cu_zgetri
@@ -210,6 +210,7 @@ contains
     rab(1) = 1.d0; rab(2) = 0.d0
     dinfo = 0
     !$omp target enter data map(to: dinfo)
+    call Sync_count('backend, cuSOLVER info slots', SYNC_H2D, 4_int64*size(dinfo))
 #if defined(ALF_LA_TEST_BADSTREAM)
     ! negative control of 56-cuda-order only: a created stream, not ordered against the target regions
     call chk(cudaStreamCreate(hstream), 'cudaStreamCreate')

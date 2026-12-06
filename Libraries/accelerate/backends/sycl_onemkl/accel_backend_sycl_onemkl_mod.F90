@@ -40,15 +40,20 @@
 !> One of the files that provide accel_backend_mod; a build compiles exactly one (Libraries/Modules/Makefile). The
 !> variants are the former ALF_LA_ONEMKL blocks of linalg_mod, moved here unchanged (ticket #19): each runs on the
 !> device when its operands are mapped there and returns .true., else .false. and linalg_mod makes the host call.
-!> No sync variant: the oneMKL calls drain their queue themselves.
+!> No sync variant: the oneMKL calls drain their queue themselves. Also declares the backend's settings, limits and moved
+!> environment variables, and installs its own kernels (sycl_kernels_mod) in the kernel table.
 !--------------------------------------------------------------------
 module accel_backend_mod
   use linalg_mod, only: la_device_t, la_set_device
   use linalg_onemkl_mod, only: om_zgemm, om_zgemm_cr, om_ztrsm, om_zgeqrf, om_zunmqr, om_zgetrf, om_zgetri, om_zqrpp, &
        &                       om_finalize
+  use accel_config_mod, only: Accel_set_backend_label, Accel_declare_limit
+  use debug_config_mod, only: Debug_declare_env
+  use accel_kernels_mod, only: accel_kernels_t, Kernels_install, Kernels_get
+  use sycl_kernels_mod, only: Sycl_declare_settings, Sycl_start, sb_vxb_init
   implicit none
   private
-  public :: Backend_install, BACKEND_NAME
+  public :: Backend_install, Backend_start, BACKEND_NAME
 
   character(len=*), parameter :: BACKEND_NAME = 'sycl_onemkl'
 contains
@@ -56,6 +61,7 @@ contains
   !> @brief Installs the oneMKL variants and the end of run (finalize).
   subroutine Backend_install()
     type(la_device_t) :: t
+    type(accel_kernels_t) :: k
     t%gemm => d_zgemm
     t%gemm_cr => d_zgemm_cr
     t%trsm => d_ztrsm
@@ -66,7 +72,30 @@ contains
     t%qrpp => d_zqrpp
     t%finalize => om_finalize
     call la_set_device(t)
+    call Accel_set_backend_label('SYCL/oneMKL (OpenMP offload)', 'ONEMKL')
+    call Accel_declare_limit('device_required', 'no OpenMP offload device found')
+    ! T12 B1: device state per walker (gpu_walker_store/load) is checked on GPU=host and nvidia only
+    call Accel_declare_limit('walkers', &
+         & 'Error: N_walkers > 1 is not supported (yet) in GPU=amd/intel builds: only GPU=host and nvidia are checked.')
+    ! environment variables of this backend that moved to the acceleration file (stop the run, debug_config_mod)
+    call Debug_declare_env('ALFSH_ASYNCBLK', 'a', 'sycl_asyncblk', ' ')
+    call Debug_declare_env('ALFSH_BLKFUSE', 'a', 'sycl_blkfuse', ' ')
+    call Debug_declare_env('ALFSH_BLKPF', 'a', 'sycl_blkpf', ' ')
+    call Debug_declare_env('ALFSH_OBSCORR', 'a', 'sycl_obscorr', ' ')
+    call Sycl_declare_settings()
+    k = Kernels_get()
+    k%vxb_init => sb_vxb_init          ! the native vertex-block kernel runs on the interop queue
+    call Kernels_install(k)
   end subroutine Backend_install
+
+  !> @brief The backend's own kernels in the kernel table (accel_kernels_mod), after the settings are read: the SYCL
+  !> correlation sums (sycl_obscorr) and the asynchronous block path of the submatrix update (sycl_kernels_mod).
+  subroutine Backend_start()
+    type(accel_kernels_t) :: k
+    k = Kernels_get()
+    call Sycl_start(k)
+    call Kernels_install(k)
+  end subroutine Backend_start
 
   logical function d_zgemm(transa, transb, m, n, k, alpha, a, lda, b, ldb, beta, c, ldc)
     character(len=1), intent(in) :: transa, transb

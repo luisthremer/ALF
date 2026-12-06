@@ -43,7 +43,7 @@
 module accel_backend_mod
   implicit none
   private
-  public :: Backend_install, BACKEND_NAME
+  public :: Backend_install, Backend_start, BACKEND_NAME
 
   character(len=*), parameter :: BACKEND_NAME = 'host'
 contains
@@ -51,5 +51,9 @@ contains
   !> @brief Nothing to install: the host calls of linalg_mod are the host variants.
   subroutine Backend_install()
   end subroutine Backend_install
+
+  !> @brief The backend's own kernels (kernel table, accel_kernels_mod), after the settings are read: none.
+  subroutine Backend_start()
+  end subroutine Backend_start
 
 end module accel_backend_mod

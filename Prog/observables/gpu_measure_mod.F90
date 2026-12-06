@@ -49,8 +49,8 @@
 !>    helper call); correlations and local observables accumulate on the device; gpu_measure_flush (hook Device_obs_flush,
 !>    named synchronisation point 'observables, end of bin') adds them into the host observables before Pr_obs.
 !> Kernels: generic Wick-term sums; the correlation sums of the predefined Green, SpinSUN, Den, SpinMz (one gather per output
-!> element, partner table o_jc of Latt%imj, index table of List); the dimer of N_FL = 1, N_SUN = 2; vendor kernels hk_corr
-!> (HIP) and alfsb_corr (SYCL, sycl_obscorr) for the correlations when the layout fits. Summation order differs from the
+!> element, partner table o_jc of Latt%imj, index table of List); the dimer of N_FL = 1, N_SUN = 2; the backend's own
+!> kernel for the correlations (kernel table kn_corr, accel_kernels_mod) when the layout fits. Summation order differs from the
 !> host at the 1e-13 level.
 !> Fourier transform of every tau-resolved lattice observable in Print_bin_Latt: gpu_ft_latt (hook Obs_FT_hook), one ZGEMM
 !> with the phase table per observable and bin; gpu_hostft keeps the host transform.
@@ -65,11 +65,9 @@ Module gpu_measure_mod
   Use Observables, only: Obs_FT_hook
   Use Hamiltonian_main, only: ham, Obs_scal, Obs_eq, Obs_tau, Obs_local, reconstruction_needed, Symm
   Use QMC_runtime_var, only: get_Langevin, get_HMC, get_Global_MALA_moves, get_Ltau
+  Use accel_kernels_mod, only: kn_corr, kn_corr_note, kn_tcorr
   Use linalg_mod, only: la_zgemm
-#if defined(ALF_LA_HIP)
-  Use alf_hipk_mod, only: hk_enabled, hk_corr
-#endif
-  Use accel_config_mod, only: Accel_declare_flag, Accel_get_log, ACCEL_STABLE
+  Use accel_config_mod, only: Accel_declare_flag, Accel_get_log, ACCEL_STABLE, Accel_limit
   Use accelerate_mod, only: Measure_add, Measure_on_device
 Use measure_mod, only: Measure_eq_host, Measure_tau_host
   Use device_memory_mod, only: Dev_map_ft_phase, Dev_map_ft_work, Dev_map_obs, Dev_map_obs_gw, Dev_map_obs_tau, &
@@ -78,11 +76,6 @@ Use measure_mod, only: Measure_eq_host, Measure_tau_host
        &                       o_jc, ob_ti, ob_te, ob_tc, ob_tg, ob_vacc, acc, acc0, tacc, tacc0, Asy, Bsy, Tmp, Gw, Ts, &
        &                       ft_P, ft_X, ft_Y, Sync_to_device, Sync_to_host
   Use gpu_state_mod, only: gpu_active, g_dev_ok, td_symm_active, info_line, gpu_env_is
-#if defined(ALF_LA_ONEMKL)
-  Use iso_c_binding, only: c_int, c_double
-  Use linalg_onemkl_mod, only: om_get_queue
-  Use alfsb_mod, only: alfsb_corr
-#endif
   Use gpu_stab_mod, only: gpu_stab_on
   Use gpu_wrap_mod, only: gpu_symm_build
   Use Predefined_Obs_device, only: obs_helpers_only, obs_steps, obs_te, obs_tc, obs_tg, obs_ti, obs_refs, obs_imj, &
@@ -96,6 +89,7 @@ Use measure_mod, only: Measure_eq_host, Measure_tau_host
   Private
   Public :: Obs_declare_settings, gpu_measure_setup, gpu_measure_flush, gpu_measure_finalize, gpu_measure_eq_dev, &
        &    gpu_measure_tau_dev, gpu_measure_g_dev, gpu_measure_g00_same, Measure_eq_dev, Measure_tau_dev, gpu_ft_latt
+  Public :: k_corr                                   ! test hook (testsuite/GPU.tests/56-kernel-table)
 
   Logical, Save :: m_eq = .false., m_tau = .false.   ! the eq / tau plan runs on the device
   Logical, Save :: m_dev = .false., m_tdev = .false. ! device pools allocated
@@ -107,10 +101,6 @@ Use measure_mod, only: Measure_eq_host, Measure_tau_host
   Logical, Save :: m_gw = .false.                          ! the current equal-time G is Gw (Symm), else G_d
   Integer, Allocatable, Save :: ft_list(:,:), ft_listk(:,:)
   Real (Kind=Kind(0.d0)), Save :: ft_vec(8) = 0.d0
-#if defined(ALF_LA_ONEMKL)
-  Logical, Save :: o_corr_sycl = .false.   ! sycl_obscorr: corr as a SYCL kernel (libalfsb alfsb_corr) on the OpenMP interop queue
-  Logical, Parameter :: OBSCORR_DEFAULT = .true.    ! default of sycl_obscorr; on since gpu-intel-speed (Q4b)
-#endif
   ! saved host observables of the recording (the dry ham%Obser / ham%ObserT must leave no trace)
   Type :: snap_t
      Integer, Allocatable :: n(:)
@@ -122,15 +112,12 @@ Contains
 
 !--------------------------------------------------------------------
 !> Offers the device variant of the slot measure and declares its settings: gpu_hostft (Fourier transform of the
-!> tau-resolved observables on the host) and, with the oneMKL backend, sycl_obscorr (correlation sums as a SYCL kernel).
+!> tau-resolved observables on the host). A backend's own correlation kernel declares its settings itself.
 !--------------------------------------------------------------------
   Subroutine Obs_declare_settings()
     Implicit none
     Call Measure_add('openmp_offload', Measure_eq_dev, Measure_tau_dev, ACCEL_STABLE, .true.)
     Call Accel_declare_flag('gpu_hostft', .false., ACCEL_STABLE)
-#if defined(ALF_LA_ONEMKL)
-    Call Accel_declare_flag('sycl_obscorr', OBSCORR_DEFAULT, ACCEL_STABLE)
-#endif
   End Subroutine Obs_declare_settings
 
 !> .true. if the equal-time measurement runs on the device (the caller then hands G_d to the slot)
@@ -186,9 +173,6 @@ Contains
        Obs_FT_hook => null()
        if (gpu_active) call info_line('GPU Fourier transform of tau-resolved observables: HOST (gpu_hostft)')
     endif
-#if defined(ALF_LA_ONEMKL)
-    o_corr_sycl = Accel_get_log('sycl_obscorr')
-#endif
     m_fault = gpu_env_is('ALF_GPU_FAULT', 'obs')
     m_ff = 1.d0
     if (m_fault) m_ff = 1.d0 + 1.d-3
@@ -225,13 +209,7 @@ Contains
             & ', local h0 ', obs_ntarget > 0, ', tau-resolved ', m_tau, ', plan of ', &
             & obs_plan_hi(OBS_PLAN_EQ) - obs_plan_lo(OBS_PLAN_EQ) + 1, ' helper calls)'
        if (.not. m_tau .and. len_trim(treason) > 0) line = trim(line)//', tau-resolved on the host: '//trim(treason)
-#if defined(ALF_LA_ONEMKL)
-       if (o_corr_sycl) then
-          line = trim(line)//', sycl_obscorr (SYCL correlation kernel)'
-       else
-          line = trim(line)//', sycl_obscorr = .false.'
-       endif
-#endif
+       line = trim(line)//trim(kn_corr_note)       ! the backend's correlation kernel, if it has one
     else
        line = 'GPU observables (step 1e): HOST, reason: '//trim(reason)
     endif
@@ -296,10 +274,7 @@ Contains
                reason = 'SpinMz without its three observables'; return
             endif
          case (OBS_STEP_DIMER)
-#if defined(ALF_LA_HIP)
-            ! gfortran amdgcn: the device dimer step aborts (HSA memory aperture violation) and hangs; host variant
-            reason = 'dimer correlation on GPU=amd (KNOWN_ISSUES T28-1)'; return
-#endif
+            if (Accel_limit('dimer_corr', reason)) return     ! a backend that cannot run the device dimer step: host variant
             if (s%nfl /= 1 .or. s%nsun /= 2 .or. .not. s%same_latt .or. s%n /= size(obs_imj,1)) then
                reason = 'dimer correlation needs N_FL = 1, N_SUN = 2 and the lattice of the other correlations'; return
             endif
@@ -685,7 +660,7 @@ Contains
          return
       endif
       if (s%sub == OBS_SPINMZ .and. (s%nsun /= 1 .or. nfl /= 2)) return   ! the host routine measures only N_FL 2, N_SUN 1
-      ! vendor kernels index the pool with the step's orbital count: only if it is the pool's
+      ! backend kernels index the pool with the step's orbital count: only if it is the pool's
       call k_corr(m_eslot(s%ref(1)), s%sub, s%n, s%norb, nfl, dble(s%nsun), sqrt(3.d0), wr, wi, nd, G, ob_ti(s%i0+1), &
            &      s%norb == m_nb)
     end associate
@@ -709,23 +684,15 @@ Contains
     Real (Kind=Kind(0.d0)), intent(in) :: ns, sq3, wr, wi
     Complex (Kind=Kind(0.d0)), intent(in) :: Gm(nd,nd,NFL)
     Integer, intent(in) :: inv(N,Norb)        ! inv(I,no): the row of List of unit cell I, orbital no
-    Logical, intent(in) :: vend               ! the vendor kernels may be used (pool layout fits)
+    Logical, intent(in) :: vend               ! the backend kernel may be used (pool layout fits)
     Integer :: m, imj, no, no2, I, J, i1, j1, nf
     Complex (Kind=Kind(0.d0)) :: s1, s2, s3, z, zi, zj, zxy, zz, a, b, zs0
 
     ! (no complex scalar enters the target regions: nvfortran loses complex firstprivate scalars, see k_upd_geru)
-#if defined(ALF_LA_HIP)
-    if (hk_enabled() .and. vend) then
-       call hk_corr(kind_k, k, N, Norb, NFL, ns, sq3, wr, wi, nd, Gm, o_jc, inv, acc, acc0)
+    if (associated(kn_corr) .and. vend) then
+       call kn_corr(kind_k, k, N, Norb, NFL, ns, sq3, wr, wi, nd, Gm, o_jc, inv, acc, acc0)
        return
     endif
-#endif
-#if defined(ALF_LA_ONEMKL)
-    if (o_corr_sycl .and. vend) then
-       call sb_corr(kind_k, k, N, Norb, NFL, ns, sq3, wr, wi, nd, Gm, o_jc, inv, acc, acc0)
-       return
-    endif
-#endif
     if (kind_k == 1) then            ! Green
        !$omp target teams distribute private(imj,no,no2,s1)
        do m = 0, N*Norb*Norb - 1
@@ -831,28 +798,6 @@ Contains
     endif
   End Subroutine k_corr
 
-#if defined(ALF_LA_ONEMKL)
-  !> corr on the SYCL queue of the OpenMP offload runtime (libalfsb alfsb_corr; ported from fork/intel-batched ee682f09):
-  !> device addresses by use_device_addr, the same arguments as hk_corr of alf_hipk_mod
-  Subroutine sb_corr(kind_k, k, n, norb, nfl, ns, sq3, wr, wi, ld, g, jc, inv, acc_, acc0_)
-    Implicit none
-    Integer, intent(in) :: kind_k, k, n, norb, nfl, ld
-    Real (Kind=Kind(0.d0)), intent(in) :: ns, sq3, wr, wi
-    Complex (Kind=Kind(0.d0)), Target :: g(*), acc_(*), acc0_(*)
-    Integer, Target :: jc(*), inv(*)
-    Integer (c_int) :: rc
-    Type (c_ptr) :: qh
-    qh = om_get_queue()
-    !$omp target data use_device_addr(g, jc, inv, acc_, acc0_)
-    rc = alfsb_corr(qh, int(kind_k,c_int), int(k,c_int), int(n,c_int), int(norb,c_int), int(nfl,c_int), ns, sq3, wr, wi, &
-         int(ld,c_int), c_loc(g(1)), c_loc(jc(1)), c_loc(inv(1)), c_loc(acc_(1)), c_loc(acc0_(1)))
-    !$omp end target data
-    if (rc /= 0) then
-       write(error_unit,*) 'gpu_obs: alfsb_corr (sycl_obscorr) failed, rc = ', rc
-       call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
-    endif
-  End Subroutine sb_corr
-#endif
 
   !> time-displaced correlators of kind kind_k at slice nt into tacc(:,nt+1,:,:,k..)
   Subroutine k_tcorr(k, kind_k, nt, wr, wi, N, Norb, NFL, NSUN, nd, GT0, G0T, G00, GTT, inv)
@@ -865,20 +810,19 @@ Contains
     Complex (Kind=Kind(0.d0)) :: s1, s2, s3, z, zi, zj, zxy, zz, zs0
     Real (Kind=Kind(0.d0)) :: ns, rn, sq3
 
+    if (associated(kn_tcorr)) then             ! a backend with its own form of this kernel
+       call kn_tcorr(k, kind_k, nt, wr, wi, N, Norb, NFL, NSUN, nd, GT0, G0T, G00, GTT, inv)
+       return
+    endif
+
     it = nt + 1
     ns = dble(NSUN); rn = 1.d0/dble(NFL); sq3 = sqrt(3.d0)
     if (kind_k == 1) then            ! Green: sum_nf GT0 / N_FL
-#if defined(ALF_LA_HIP)
-       !$omp target teams distribute parallel do private(imj,no,no2,s1,I,J,i1,j1,nf,z)
-#else
        !$omp target teams distribute private(imj,no,no2,s1)
-#endif
        do m = 0, N*Norb*Norb - 1
           imj = mod(m,N) + 1; no = mod(m/N,Norb) + 1; no2 = m/(N*Norb) + 1
           s1 = (0.d0, 0.d0)
-#if !defined(ALF_LA_HIP)
           !$omp parallel do private(I,J,i1,j1,nf,z) reduction(+:s1)
-#endif
           do I = 1, N
              J = o_jc(I,imj); i1 = inv(I,no); j1 = inv(J,no2)
              z = (0.d0, 0.d0)
@@ -887,44 +831,28 @@ Contains
              enddo
              s1 = s1 + z*rn
           enddo
-#if !defined(ALF_LA_HIP)
           !$omp end parallel do
-#endif
           tacc(imj,it,no,no2,k) = tacc(imj,it,no,no2,k) + s1*cmplx(wr,wi,kind(0.d0))
        enddo
     elseif (kind_k == 2) then        ! SpinSUN (N_FL = 1): - N_SUN G0T(J1,I1,1) GT0(I1,J1,1)
-#if defined(ALF_LA_HIP)
-       !$omp target teams distribute parallel do private(imj,no,no2,s1,I,J,i1,j1)
-#else
        !$omp target teams distribute private(imj,no,no2,s1)
-#endif
        do m = 0, N*Norb*Norb - 1
           imj = mod(m,N) + 1; no = mod(m/N,Norb) + 1; no2 = m/(N*Norb) + 1
           s1 = (0.d0, 0.d0)
-#if !defined(ALF_LA_HIP)
           !$omp parallel do private(I,J,i1,j1) reduction(+:s1)
-#endif
           do I = 1, N
              J = o_jc(I,imj); i1 = inv(I,no); j1 = inv(J,no2)
              s1 = s1 - ns*G0T(j1,i1,1)*GT0(i1,j1,1)
           enddo
-#if !defined(ALF_LA_HIP)
           !$omp end parallel do
-#endif
           tacc(imj,it,no,no2,k) = tacc(imj,it,no,no2,k) + s1*cmplx(wr,wi,kind(0.d0))
        enddo
     elseif (kind_k == 3) then        ! Den
-#if defined(ALF_LA_HIP)
-       !$omp target teams distribute parallel do private(imj,no,no2,s1,I,J,i1,j1,nf,z,zi,zj)
-#else
        !$omp target teams distribute private(imj,no,no2,s1)
-#endif
        do m = 0, N*Norb*Norb - 1
           imj = mod(m,N) + 1; no = mod(m/N,Norb) + 1; no2 = m/(N*Norb) + 1
           s1 = (0.d0, 0.d0)
-#if !defined(ALF_LA_HIP)
           !$omp parallel do private(I,J,i1,j1,nf,z,zi,zj) reduction(+:s1)
-#endif
           do I = 1, N
              J = o_jc(I,imj); i1 = inv(I,no); j1 = inv(J,no2)
              zi = (0.d0, 0.d0); zj = (0.d0, 0.d0); z = (0.d0, 0.d0)
@@ -935,9 +863,7 @@ Contains
              enddo
              s1 = s1 + (zi*ns)*(zj*ns) + z*ns
           enddo
-#if !defined(ALF_LA_HIP)
           !$omp end parallel do
-#endif
           tacc(imj,it,no,no2,k) = tacc(imj,it,no,no2,k) + s1*cmplx(wr,wi,kind(0.d0))
        enddo
        !$omp target teams distribute parallel do private(I,i1,zi,nf,zs0)
@@ -953,17 +879,11 @@ Contains
           tacc0(no,k) = tacc0(no,k) + zs0*cmplx(wr,wi,kind(0.d0))
        enddo
     else                             ! SpinMz (N_FL = 2): k = SpinZ, k+1 = SpinXY, k+2 = SpinT
-#if defined(ALF_LA_HIP)
-       !$omp target teams distribute parallel do private(imj,no,no2,s1,s2,s3,I,J,i1,j1,zxy,zz)
-#else
        !$omp target teams distribute private(imj,no,no2,s1,s2,s3)
-#endif
        do m = 0, N*Norb*Norb - 1
           imj = mod(m,N) + 1; no = mod(m/N,Norb) + 1; no2 = m/(N*Norb) + 1
           s1 = (0.d0, 0.d0); s2 = (0.d0, 0.d0); s3 = (0.d0, 0.d0)
-#if !defined(ALF_LA_HIP)
           !$omp parallel do private(I,J,i1,j1,zxy,zz) reduction(+:s1,s2,s3)
-#endif
           do I = 1, N
              J = o_jc(I,imj); i1 = inv(I,no); j1 = inv(J,no2)
              zz  = (GTT(i1,i1,1) - GTT(i1,i1,2))*(G00(j1,j1,1) - G00(j1,j1,2)) &
@@ -973,9 +893,7 @@ Contains
              s2 = s2 + zxy
              s3 = s3 + (2.d0*zxy + zz)/3.d0
           enddo
-#if !defined(ALF_LA_HIP)
           !$omp end parallel do
-#endif
           tacc(imj,it,no,no2,k)   = tacc(imj,it,no,no2,k)   + s1*cmplx(wr,wi,kind(0.d0))
           tacc(imj,it,no,no2,k+1) = tacc(imj,it,no,no2,k+1) + s2*cmplx(wr,wi,kind(0.d0))
           tacc(imj,it,no,no2,k+2) = tacc(imj,it,no,no2,k+2) + s3*cmplx(wr,wi,kind(0.d0))

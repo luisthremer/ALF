@@ -214,6 +214,7 @@ ACCEL_ENV = {"ALF_GPU_DISABLE": ("gpu_disable", {"1": ".true."}, False), "ALF_GP
 # Debug switches (ticket #17): the cases below still name them as the old environment variables; run() writes them to the debug
 # namelist <d>/debug (named by Debug_file in parameters), which only a debug build (--debug-build) reads. Other builds skip those cases.
 DEBUG_BUILD = False
+DEBUG_EXTRA = ""        # lines added to every debug namelist (gpu_replay.py --generic-kernels)
 DEBUG_ENV = {"ALF_REPLAY": "replay", "ALF_CGR_FAULT": "cgr_fault", "ALF_GPU_SELFTEST": "gpu_selftest", "ALF_GPU_FAULT": "gpu_fault",
              "ALF_GPU_FAULT_STAB": "gpu_fault_stab", "ALF_GPU_FAULT_TAU": "gpu_fault_tau", "ALF_GPU_NOUPDATE": "gpu_noupdate",
              "ALF_GPU_NOOBS": "gpu_noobs", "ALF_GPU_VXB_DBG": "gpu_vxb_dbg", "ALF_GPU_UPROF": "gpu_uprof",
@@ -241,7 +242,7 @@ def debug_namelist(env):
             rest[k] = v
     if experimental:
         accel.append("allow_experimental = .true.\n")
-    return "&DEBUG\n" + "".join(lines) + "/\n", accel, rest
+    return "&DEBUG\n" + "".join(lines) + DEBUG_EXTRA + "/\n", accel, rest
 
 
 def prepare(d, start, edits):
@@ -289,7 +290,7 @@ def run(exe, d, env_extra, mpiexec):
         for t in [d] + sorted(glob.glob(os.path.join(d, "Temp_*"))):       # next to every parameters file
             with open(os.path.join(t, "debug"), "w") as f:
                 f.write(text)
-    elif text != "&DEBUG\n/\n":
+    elif text != "&DEBUG\n" + DEBUG_EXTRA + "/\n":
         sys.exit("a debug switch %s needs a debug build" % sorted(env_extra))
     env.update(rest)
     cmd = (mpiexec.split() + [exe]) if mpiexec else [exe]

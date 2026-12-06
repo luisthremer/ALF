@@ -3,6 +3,7 @@
 LIB=modules_90.a
 
 SRCS = accel_config_mod.F90 \
+	accel_kernels_mod.F90 \
 	accel_slot_mod.F90 \
 	accelerate_mod.F90 \
 	alf_hdf5_mod.F90 \
@@ -34,7 +35,7 @@ ACCEL_BACKEND = accel_backend_host_mod.F90
 
 # GPU=intel (configure.sh): oneMKL device backend of linalg_mod
 ifeq ($(strip $(ALF_GPU)),intel)
-SRCS += linalg_onemkl_mod.F90 alfsb_mod.F90 alf_vxb_mod.F90
+SRCS += linalg_onemkl_mod.F90 alfsb_mod.F90 alf_vxb_mod.F90 sycl_kernels_mod.F90
 ACCEL_BACKEND = accel_backend_sycl_onemkl_mod.F90
 SHIMOBJ = linalg_sycl_shim.o
 BLKLIB = libalfsb.so
@@ -65,7 +66,7 @@ endif
 # GPU=amd (configure.sh exports ALF_GPU=amd): the HIP device path of linalg_mod (Fortran layer, C++ hipBLAS/hipSOLVER shim,
 # HIP kernels and QR); ROCM_PATH and ALF_AMD_ARCH come from configure.sh
 ifeq ($(ALF_GPU),amd)
-SRCS += linalg_hip_mod.F90 alf_hipk_mod.F90 alf_vxb_mod.F90
+SRCS += linalg_hip_mod.F90 alf_hipk_mod.F90 alf_vxb_mod.F90 hip_omp_kernels_mod.F90
 ACCEL_BACKEND = accel_backend_hip_mod.F90
 ALF_AMD_ARCH ?= gfx90a
 ROCM_INC ?= $(if $(ROCM_PATH),$(ROCM_PATH),/opt/rocm)/include

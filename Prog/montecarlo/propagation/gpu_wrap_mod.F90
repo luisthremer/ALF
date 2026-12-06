@@ -67,6 +67,7 @@
 !--------------------------------------------------------------------
 #ifdef ALF_GPU
 Module gpu_wrap_mod
+  Use accel_kernels_mod, only: kn_cb_left, kn_cb_right, kn_copyz, kn_nd, kn_scatter_rows, kn_vslice_r
 
   Use iso_fortran_env, only: output_unit, error_unit, int64
   Use runtime_error_mod, only: error_generic, terminate_on_error
@@ -78,9 +79,6 @@ Module gpu_wrap_mod
        & hop_mod_symm, Propagate_slice_host
   Use accelerate_mod, only: Propagate_slice_add, Propagate_slice_on_device
   Use linalg_mod, only: la_zgemm, la_zgemm_cr
-#if defined(ALF_LA_HIP)
-  Use alf_hipk_mod, only: hk_enabled, hk_copyz, hk_scatter_rows, hk_vslice_r, hk_cb_left, hk_cb_right, hk_nd
-#endif
   Use accel_config_mod, only: Accel_declare_flag, Accel_declare_number, Accel_get_int, Accel_get_log, ACCEL_EXPERIMENTAL, &
        & ACCEL_STABLE
   Use device_memory_mod, only: Dev_map_hopd, Dev_map_test, Dev_unmap_test, Dt => dev_test, g_d, hop_ac, hop_at, hop_aux, &
@@ -310,12 +308,10 @@ Contains
     Complex (Kind=Kind(0.d0)), intent(in) :: a(nel)
     Complex (Kind=Kind(0.d0)), intent(inout) :: b(nel)
     Integer :: i
-#if defined(ALF_LA_HIP)
-    if (hk_enabled()) then
-       call hk_copyz(nel, a, b)
+    if (associated(kn_copyz)) then
+       call kn_copyz(nel, a, b)
        return
     endif
-#endif
     !$omp target teams distribute parallel do
     do i = 1, nel
        b(i) = a(i)
@@ -499,9 +495,6 @@ Contains
           r = hP(po+1)
           a = hR(mo+1)
           !GCC$ novector
-#if defined(ALF_LA_HIP)
-          !GCC$ novector
-#endif
           do j = j1, j2
              M(r,j) = cmplx(a*real(M(r,j)), a*aimag(M(r,j)), kind(0.d0))
           enddo
@@ -509,9 +502,6 @@ Contains
           r1 = hP(po+1); r2 = hP(po+2)
           a11 = hR(mo+1); a21 = hR(mo+2); a12 = hR(mo+3); a22 = hR(mo+4)
           !GCC$ novector
-#if defined(ALF_LA_HIP)
-          !GCC$ novector
-#endif
           do j = j1, j2
              w1 = M(r1,j); w2 = M(r2,j)
              zr = a11*real(w1) + a12*real(w2); zi = a11*aimag(w1) + a12*aimag(w2)
@@ -521,28 +511,16 @@ Contains
           enddo
        else
           !GCC$ novector
-#if defined(ALF_LA_HIP)
-          !GCC$ novector
-#endif
           do j = j1, j2
              !GCC$ novector
-#if defined(ALF_LA_HIP)
-             !GCC$ novector
-#endif
              do l = 1, nd
                 w(l) = M(hP(po+l), j)
              enddo
              !GCC$ novector
-#if defined(ALF_LA_HIP)
-             !GCC$ novector
-#endif
              do i = 1, nd
                 a = hR(mo + i)
                 zr = a*real(w(1)); zi = a*aimag(w(1))
                 !GCC$ novector
-#if defined(ALF_LA_HIP)
-                !GCC$ novector
-#endif
                 do l = 2, nd
                    a = hR(mo + i + (l-1)*nd)
                    zr = zr + a*real(w(l)); zi = zi + a*aimag(w(l))
@@ -556,9 +534,6 @@ Contains
           r = hP(po+1)
           c11 = hC(mo+1)
           !GCC$ novector
-#if defined(ALF_LA_HIP)
-          !GCC$ novector
-#endif
           do j = j1, j2
              M(r,j) = c11 * M(r,j)
           enddo
@@ -566,9 +541,6 @@ Contains
           r1 = hP(po+1); r2 = hP(po+2)
           c11 = hC(mo+1); c21 = hC(mo+2); c12 = hC(mo+3); c22 = hC(mo+4)
           !GCC$ novector
-#if defined(ALF_LA_HIP)
-          !GCC$ novector
-#endif
           do j = j1, j2
              w1 = M(r1,j); w2 = M(r2,j)
              M(r1,j) = c11*w1 + c12*w2
@@ -576,27 +548,15 @@ Contains
           enddo
        else
           !GCC$ novector
-#if defined(ALF_LA_HIP)
-          !GCC$ novector
-#endif
           do j = j1, j2
              !GCC$ novector
-#if defined(ALF_LA_HIP)
-             !GCC$ novector
-#endif
              do l = 1, nd
                 w(l) = M(hP(po+l), j)
              enddo
              !GCC$ novector
-#if defined(ALF_LA_HIP)
-             !GCC$ novector
-#endif
              do i = 1, nd
                 z = hC(mo + i) * w(1)
                 !GCC$ novector
-#if defined(ALF_LA_HIP)
-                !GCC$ novector
-#endif
                 do l = 2, nd
                    z = z + hC(mo + i + (l-1)*nd) * w(l)
                 enddo
@@ -625,9 +585,6 @@ Contains
           c = hP(po+1)
           a = hR(mo+1)
           !GCC$ novector
-#if defined(ALF_LA_HIP)
-          !GCC$ novector
-#endif
           do i = i1, i2, istep
              M(i,c) = cmplx(a*real(M(i,c)), a*aimag(M(i,c)), kind(0.d0))
           enddo
@@ -635,9 +592,6 @@ Contains
           c1 = hP(po+1); c2 = hP(po+2)
           a11 = hR(mo+1); a21 = hR(mo+2); a12 = hR(mo+3); a22 = hR(mo+4)
           !GCC$ novector
-#if defined(ALF_LA_HIP)
-          !GCC$ novector
-#endif
           do i = i1, i2, istep
              w1 = M(i,c1); w2 = M(i,c2)
              zr = a11*real(w1) + a21*real(w2); zi = a11*aimag(w1) + a21*aimag(w2)
@@ -647,28 +601,16 @@ Contains
           enddo
        else
           !GCC$ novector
-#if defined(ALF_LA_HIP)
-          !GCC$ novector
-#endif
           do i = i1, i2, istep
              !GCC$ novector
-#if defined(ALF_LA_HIP)
-             !GCC$ novector
-#endif
              do l = 1, nd
                 w(l) = M(i, hP(po+l))
              enddo
              !GCC$ novector
-#if defined(ALF_LA_HIP)
-             !GCC$ novector
-#endif
              do j = 1, nd
                 a = hR(mo + 1 + (j-1)*nd)
                 zr = a*real(w(1)); zi = a*aimag(w(1))
                 !GCC$ novector
-#if defined(ALF_LA_HIP)
-                !GCC$ novector
-#endif
                 do l = 2, nd
                    a = hR(mo + l + (j-1)*nd)
                    zr = zr + a*real(w(l)); zi = zi + a*aimag(w(l))
@@ -682,9 +624,6 @@ Contains
           c = hP(po+1)
           c11 = hC(mo+1)
           !GCC$ novector
-#if defined(ALF_LA_HIP)
-          !GCC$ novector
-#endif
           do i = i1, i2, istep
              M(i,c) = M(i,c) * c11
           enddo
@@ -692,9 +631,6 @@ Contains
           c1 = hP(po+1); c2 = hP(po+2)
           c11 = hC(mo+1); c21 = hC(mo+2); c12 = hC(mo+3); c22 = hC(mo+4)
           !GCC$ novector
-#if defined(ALF_LA_HIP)
-          !GCC$ novector
-#endif
           do i = i1, i2, istep
              w1 = M(i,c1); w2 = M(i,c2)
              M(i,c1) = w1*c11 + w2*c21
@@ -702,27 +638,15 @@ Contains
           enddo
        else
           !GCC$ novector
-#if defined(ALF_LA_HIP)
-          !GCC$ novector
-#endif
           do i = i1, i2, istep
              !GCC$ novector
-#if defined(ALF_LA_HIP)
-             !GCC$ novector
-#endif
              do l = 1, nd
                 w(l) = M(i, hP(po+l))
              enddo
              !GCC$ novector
-#if defined(ALF_LA_HIP)
-             !GCC$ novector
-#endif
              do j = 1, nd
                 z = w(1) * hC(mo + 1 + (j-1)*nd)
                 !GCC$ novector
-#if defined(ALF_LA_HIP)
-                !GCC$ novector
-#endif
                 do l = 2, nd
                    z = z + w(l) * hC(mo + l + (j-1)*nd)
                 enddo
@@ -742,12 +666,10 @@ Contains
     Complex (Kind=Kind(0.d0)), intent(inout) :: M(ld,ncol)
     Integer :: jt, ntile, e, e1, e2, j1, j2
     e1 = hop_gptr(g); e2 = hop_gptr(g+1) - 1
-#if defined(ALF_LA_HIP)
-    if (hk_enabled()) then
-       call hk_cb_left(M, ld, ncol, e1, e2, k, tl, hop_meta, hop_P, hop_Rval, hop_Cval)
+    if (associated(kn_cb_left)) then
+       call kn_cb_left(M, ld, ncol, e1, e2, k, tl, hop_meta, hop_P, hop_Rval, hop_Cval)
        return
     endif
-#endif
     ntile = (ncol + tl - 1) / tl
     !$omp target teams distribute parallel do collapse(2) private(j1, j2)
     do jt = 1, ntile
@@ -765,12 +687,10 @@ Contains
     Complex (Kind=Kind(0.d0)), intent(inout) :: M(ld,Ndim)
     Integer :: it, ntile, e, e1, e2
     e1 = hop_gptr(g); e2 = hop_gptr(g+1) - 1
-#if defined(ALF_LA_HIP)
-    if (hk_enabled()) then
-       call hk_cb_right(M, ld, nrow, e1, e2, k, tl, hop_meta, hop_P, hop_Rval, hop_Cval)
+    if (associated(kn_cb_right)) then
+       call kn_cb_right(M, ld, nrow, e1, e2, k, tl, hop_meta, hop_P, hop_Rval, hop_Cval)
        return
     endif
-#endif
     ntile = (nrow + tl - 1) / tl
     ! thread (e, it) handles the rows it, it+ntile, it+2*ntile, ...: neighbouring threads touch neighbouring rows
     !$omp target teams distribute parallel do collapse(2)
@@ -879,12 +799,10 @@ Contains
     Complex (Kind=Kind(0.d0)), intent(inout) :: M(ld,ncol)
     Complex (Kind=Kind(0.d0)), intent(in) :: W(ldw,ncol)
     Integer :: j, l
-#if defined(ALF_LA_HIP)
-    if (hk_enabled()) then
-       call hk_scatter_rows(nd, ncol, P, M, ld, W, ldw)
+    if (associated(kn_scatter_rows)) then
+       call kn_scatter_rows(nd, ncol, P, M, ld, W, ldw)
        return
     endif
-#endif
     !$omp target teams distribute parallel do collapse(2)
     do j = 1, ncol
        do l = 1, nd
@@ -1234,13 +1152,11 @@ Contains
     Complex (Kind=Kind(0.d0)), intent(inout) :: M(ld,ncol)
     Integer :: j, n, i, l, N1, po, s, mt(5)
     Complex (Kind=Kind(0.d0)) :: z(V_NMAX), zk(V_NMAX), acc
-#if defined(ALF_LA_HIP)
-    if (hk_enabled()) then
-       call hk_nd(.true., M, ld, ncol, nf, t, na, nb, mode, sf, tw, size(V_meta,1), size(V_meta,2), size(nsigma_d,1), &
+    if (associated(kn_nd)) then
+       call kn_nd(.true., M, ld, ncol, nf, t, na, nb, mode, sf, tw, size(V_meta,1), size(V_meta,2), size(nsigma_d,1), &
             & size(V_g,1), V_meta, V_type, V_g, V_E, V_phi4, nsigma_d, V_P, V_M, V_U, V_exp)
        return
     endif
-#endif
     !$omp target teams distribute parallel do collapse(2) private(i, l, N1, po, s, mt, z, zk, acc)
     do j = 1, ncol
        do n = na, nb
@@ -1277,13 +1193,11 @@ Contains
     Complex (Kind=Kind(0.d0)), intent(inout) :: M(ld,Ndim)
     Integer :: j, n, i, l, N1, po, s, mt(5)
     Complex (Kind=Kind(0.d0)) :: z(V_NMAX), zk(V_NMAX), acc
-#if defined(ALF_LA_HIP)
-    if (hk_enabled()) then
-       call hk_nd(.false., M, ld, nrow, nf, t, na, nb, mode, sf, 0, size(V_meta,1), size(V_meta,2), size(nsigma_d,1), &
+    if (associated(kn_nd)) then
+       call kn_nd(.false., M, ld, nrow, nf, t, na, nb, mode, sf, 0, size(V_meta,1), size(V_meta,2), size(nsigma_d,1), &
             & size(V_g,1), V_meta, V_type, V_g, V_E, V_phi4, nsigma_d, V_P, V_M, V_U, V_exp)
        return
     endif
-#endif
     !$omp target teams distribute parallel do collapse(2) private(i, l, N1, po, s, mt, z, zk, acc)
     do j = 1, nrow
        do n = na, nb
@@ -1400,13 +1314,11 @@ Contains
     Complex (Kind=Kind(0.d0)), intent(inout) :: M(ld,ncol)
     Integer :: jb, nblk, j, j1, j2, r, pa, pb, p, q, n, i, sp, nact
     Complex (Kind=Kind(0.d0)) :: x, z, zq(4)
-#if defined(ALF_LA_HIP)
-    if (hk_enabled()) then
-       call hk_vslice_r(nd, ncol, ld, nf, t, cj, desc, size(vr_ptr,1), size(V_meta,1), size(V_meta,2), size(nsigma_d,1), vr_ptr, vr_ent, &
+    if (associated(kn_vslice_r)) then
+       call kn_vslice_r(nd, ncol, ld, nf, t, cj, desc, size(vr_ptr,1), size(V_meta,1), size(V_meta,2), size(nsigma_d,1), vr_ptr, vr_ent, &
             & V_meta, V_type, nsigma_d, V_exp, M)
        return
     endif
-#endif
 
     nblk = (ncol + vb - 1) / vb
     ! thread (r, column block): the factors of row r are looked up once per thread when there are at most 4 of them

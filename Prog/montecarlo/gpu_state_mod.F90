@@ -125,9 +125,6 @@ Module gpu_state_mod
   Use linalg_mod, only: la_device_finalize
   Use iso_fortran_env, only: output_unit, error_unit, int64
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
-#if defined(ALF_LA_HIP)
-  Use alf_hipk_mod, only: hk_enabled
-#endif
   Use Natural_Constants, only: Eps_machine
   Use Operator_mod, only: Operator, Op_mmultL, Op_mmultR, Op_Wrapup, Op_Wrapdo, Op_get_E_exp, Op_exp
   Use Fields_mod, only: Fields
@@ -136,8 +133,9 @@ Module gpu_state_mod
   Use QMC_runtime_var, only: get_Langevin, get_HMC, get_Global_moves, get_Global_tau_moves, get_N_Global_tau, &
        &                     get_Propose_S0, get_Sequential_MALA, get_Global_MALA_moves, get_Global_tau_MALA_moves, &
        &                     get_N_Global_tau_MALA, get_ham_name, get_Ltau, get_N_walkers
-  Use accel_config_mod, only: Accel_get_str, Accel_get_int, Accel_get_log, Accel_declare_flag, ACCEL_STABLE
-  Use debug_config_mod, only: Debug_get
+  Use accel_config_mod, only: Accel_get_str, Accel_get_int, Accel_get_log, Accel_declare_flag, ACCEL_STABLE, &
+       &                      Accel_backend_tag, Accel_limit
+  Use debug_config_mod, only: Debug_get, Debug_is
   Use Hop_mod, only: Hop_mod_mmthr, Hop_mod_mmthr_m1, Hop_mod_mmthl, Hop_mod_mmthlc, Hop_mod_mmthl_m1, Hop_mod_Symm, &
        &              Hop_mod_gpu_ncheck, Hop_mod_gpu_element, Hop_mod_gpu_td_element
   Use Mat_subroutines, only: ZDSLSYMM, ZSLHEMM
@@ -323,21 +321,11 @@ Contains
     Character (len=256) :: v
     Logical :: ok
     Character (len=6) :: bk
-#if defined(ALF_LA_CUDA)
-    bk = 'CUDA'
-#elif defined(ALF_LA_ONEMKL)
-    bk = 'ONEMKL'
-#elif defined(ALF_LA_HIP)
-    bk = 'HIP'
-#else
-    bk = 'HOST'
-#endif
+    bk = Accel_backend_tag()
     ! the commit is written to the info file by qmc_setup_mod
     Call env_say('GPU build: backend '//trim(bk))
-#if defined(ALF_LA_HIP)
-    if (.not. hk_enabled()) Call env_say('GPU WARNING: ALF_HIP_KERNELS=0: OpenMP kernels instead of the HIP replacements; '// &
-         & 'not reliable on gfortran-14 amdgcn (KNOWN_ISSUES R2), debug only')
-#endif
+    if (Debug_is('generic_kernels', '.true.')) Call env_say('GPU WARNING: generic_kernels = .true.: the generic OpenMP kernels '// &
+         & 'run instead of the backend''s own (debug only)')
     ! fault values: an unknown or unparsable value is an error in every run
     If (gpu_env_get('ALF_GPU_FAULT', v)) then
        Select case (trim(v))
@@ -427,15 +415,12 @@ Contains
     reason = 'STAB1/STAB2 (legacy stabilization, reference only) are not supported on the GPU path: use the default, STAB3 or LOG'
     return
 #endif
-#if defined(STAB3) && defined(ALF_LA_HIP)
-    reason = 'STAB3 is not supported on GPU=amd (KNOWN_ISSUES R2, R5: NaN in the tau observables)'; return
+#if defined(STAB3)
+    if (Accel_limit('stab3', reason)) return                 ! a backend that cannot run the STAB3 layout on the device
 #endif
-#if defined(ALF_LA_HIP)
-    ! global tau moves on GPU=amd: Mz Hubbard runs abort with "Unstable matrix" (KNOWN_ISSUES R6); Propose_S0 is fine
     if (get_Global_tau_moves() .or. get_N_Global_tau() > 0) then
-       reason = 'global tau moves are not supported on GPU=amd (KNOWN_ISSUES R6)'; return
+       if (Accel_limit('global_tau', reason)) return         ! a backend that cannot run global tau moves
     endif
-#endif
     ! HMC with Global_moves or the tempering exchange: the stale-L_Forces bug of the CPU path (HF1) is fixed in qmc_driver_mod (353dc55b), so these combinations
     ! run on the device path as on the CPU path.
     ! P2.6 (p26-langevin): Langevin runs on the device path (force pass and storage reset in gpu_langevin_mod); HMC = leapfrog of
@@ -451,9 +436,7 @@ Contains
     endif
     nd = omp_get_num_devices()
     if (nd < 1) then
-#if defined(ALF_LA_CUDA) || defined(ALF_LA_ONEMKL) || defined(ALF_LA_HIP)
-       reason = 'no OpenMP offload device found'; return
-#endif
+       if (Accel_limit('device_required', reason)) return   ! a device backend: no device, no device path
        ! GPU=host build (no vendor backend): the target regions run on the host (OpenMP host fallback)
     else
        ! several MPI ranks on one node: spread the ranks over the devices (rank mod number of devices); with one device every
@@ -552,14 +535,14 @@ Contains
 
     info_file = file_info
     info_root = is_root(Group_Comm)
-#if defined(ALF_LA_HIP) || defined(ALF_LA_ONEMKL)
-    ! T12 B1: device state per walker (gpu_walker_store/load) is checked on GPU=host and nvidia only (moved from
-    ! QMC_runtime_var_mod, ticket #30)
+    ! T12 B1: device state per walker (gpu_walker_store/load) is checked on some backends only (moved from
+    ! QMC_runtime_var_mod, ticket #30; the backend declares the limit walkers)
     if (get_N_walkers() > 1) then
-       write(error_unit,*) "Error: N_walkers > 1 is not supported (yet) in GPU=amd/intel builds: only GPU=host and nvidia are checked."
-       call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+       if (Accel_limit('walkers', line)) then
+          write(error_unit,*) trim(line)
+          call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+       endif
     endif
-#endif
     call gpu_env_check()      ! backend line, fault values of the debug namelist (may stop the run)
     call system_clock(c0, crate)
     ok = gpu_supported(reason)

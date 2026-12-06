@@ -39,11 +39,9 @@
 module alf_hipk_mod
   use iso_c_binding, only: c_int, c_long, c_double, c_ptr, c_loc
   use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
-  use debug_config_mod, only: Debug_is
   implicit none
   private
   public :: hk_copyz, hk_ident, hk_colnorms, hk_permute_cols
-  public :: hk_enabled, hk_set_enabled
   public :: hk_setd, hk_setl, hk_scale_cols, hk_diagabs, hk_divrows, hk_phase, hk_scale_row1, hk_scale_col1, hk_triu, &
        &    hk_perm, hk_perm_vec, hk_ct, hk_rowdiv, hk_colinv, hk_tpup, hk_det_phase, hk_cgr_phase, hk_testscale, hk_prec
   public :: hk_scatter_rows, hk_vslice_r, hk_blk_gather, hk_blk_scale, hk_sub_flush_gather
@@ -51,8 +49,6 @@ module alf_hipk_mod
 public :: hk_cb_left, hk_cb_right
   public :: hk_dly_gpp, hk_dly_wrap, hk_nd, hk_rk_gpp, hk_rk_accept
 
-  ! HIP replacements on (default) or off (hip_omp_kernels in the debug namelist: the OpenMP kernels run, for A/B checks); -1 = not read yet
-  integer, save :: hk_state = -1
 
   interface
     integer(c_int) function alfhk_copyz(n, a, b) bind(C, name='alfhk_copyz')
@@ -297,25 +293,6 @@ contains
     !$omp end target data
     call chk(rc, 'permute_cols')
   end subroutine hk_permute_cols
-
-  !> .true. if the HIP replacements are on (default; `hip_omp_kernels = .true.` in the debug namelist switches them off, read once)
-  logical function hk_enabled()
-    if (hk_state < 0) then
-       hk_state = 1
-       ! the OpenMP kernels are not reliable on gfortran-14 amdgcn (KNOWN_ISSUES R2): a debug-build setting only
-       if (Debug_is('hip_omp_kernels', '.true.')) then
-          hk_state = 0
-          write(*,'(A)') ' alf_hipk: HIP kernels OFF (hip_omp_kernels in the debug namelist), OpenMP kernels run'
-       endif
-    endif
-    hk_enabled = (hk_state == 1)
-  end function hk_enabled
-
-  !> switch the HIP replacements on or off (tests: the OpenMP and the HIP kernel on the same data)
-  subroutine hk_set_enabled(on)
-    logical, intent(in) :: on
-    hk_state = merge(1, 0, on)
-  end subroutine hk_set_enabled
 
   subroutine hk_setd(n, D)
     integer, intent(in) :: n

@@ -59,7 +59,7 @@ module device_path_mod
   Use device_memory_mod, only: nsigma_d, Sync_to_device
   Use gpu_state_mod, only: gpu_state_setup, gpu_state_finalize, gpu_active, Gpu_declare_settings
   Use gpu_wrap_mod, only: gpu_wrap_hook, Wrap_declare_settings
-  Use gpu_lowrank_mod, only: gpu_lr_finalize, Gpu_lr_declare_settings
+  Use gpu_lowrank_mod, only: gpu_lr_finalize
   Use gpu_vxb_mod, only: Vxb_declare_settings
   Use gpu_update_mod, only: gpu_g_host_wrote, gpu_upd_finalize, Gpu_local_declare_settings
   Use householder_qr_device_mod, only: Householder_qr_device_declare_settings
@@ -112,7 +112,6 @@ contains
     Call Wrap_declare_settings()
     Call Vxb_declare_settings()
     Call Obs_declare_settings()
-    Call Gpu_lr_declare_settings()
     Call Lang_declare_settings()
 #endif
   end Subroutine Device_declare_other

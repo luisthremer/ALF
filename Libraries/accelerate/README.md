@@ -7,14 +7,16 @@ backend folder per technology (folders are named after technologies, never after
 | File or folder | Content |
 |---|---|
 | `accelerate_mod.F90` | the interface module the simulation uses: `Accel_init` (installs the variants of the build's backend, called by `Setup_accel`), `Accel_backend` (technology of the build), the slots (re-exported), `Accel_declare_slots`, `Accel_dispatch` (the dispatcher of the slots) |
+| `accel_kernels_mod.F90` | the kernel table: one abstract interface per replaceable device kernel, the installed table (`kn_<name>`, protected procedure pointers), `Kernels_install` / `Kernels_get` |
+| `omp_capabilities.inc` | capability macros of the OpenMP compilers (`OMP_DEV_ALLOC`), set by `configure.sh` (ADR 0007) |
 | `device_memory_mod.F90` | the owner of the device memory: every device array of the device path, its mapping (`Dev_map_*` / `Dev_unmap_*`) and the synchronisation points (`Sync_to_device` / `Sync_to_host`, counted; GPU INFO box "host/device copies") |
 | `slots/` | the slots of the algorithm steps: one module per slot (`slot_<step>_mod.F90`: interface, procedure pointer, variant list), the shared variant list `accel_slot_mod.F90` |
 | `config/` | the acceleration settings: declarations, acceleration file, start-up checks, GPU INFO box (ADR 0004) |
 | `backends/host/` | host reference (`GPU=none`, `GPU=host`): installs nothing; native vertex-block kernel on the CPU, the CPU MKL helper |
 | `backends/shared/` | the one fused vertex kernel body and its Fortran interface, used by host, cuda, hip and sycl_onemkl |
-| `backends/cuda/` | cuBLAS/cuSOLVER `la_*` variants, CUDA vertex kernel (`GPU=nvidia`) |
-| `backends/hip/` | hipBLAS/hipSOLVER `la_*` variants, HIP kernels and QR (`GPU=amd`) |
-| `backends/sycl_onemkl/` | oneMKL `la_*` variants, SYCL vertex kernel and blocks (`GPU=intel`) |
+| `backends/cuda/` | cuBLAS/cuSOLVER `la_*` variants, CUDA vertex kernel and its stream (`GPU=nvidia`) |
+| `backends/hip/` | hipBLAS/hipSOLVER `la_*` variants, HIP kernels of the kernel table, OpenMP forms `tcorr`/`lu_rhs`, QR (`GPU=amd`) |
+| `backends/sycl_onemkl/` | oneMKL `la_*` variants, SYCL vertex kernel, block path and correlation kernel of the kernel table (`GPU=intel`) |
 
 ## Backends and dispatch
 
@@ -27,6 +29,20 @@ there), else `linalg_mod` makes the host call. A new device variant of a `la_*` 
 backend's `accel_backend_<technology>_mod.F90` with the interface `la_dev_<name>_if` of `linalg_mod`, set in its
 `Backend_install`. A backend's own settings (HIP: `hip_qr`, `hip_async`) are declared in its `Backend_install` too, so
 `Accel_init` comes before `Accel_check` and no `#if` on the technology is needed in `Prog/`.
+
+## Kernels: how a backend adds one
+
+A device variant in `Prog/` calls a replaceable kernel as `if (associated(kn_<name>)) then; call kn_<name>(...); return;
+endif` followed by its generic OpenMP body. To give a backend its own form: (1) if the kernel is new, add its abstract
+interface `kn_<name>_if`, the component `<name>` of `accel_kernels_t` and the pointer `kn_<name>` in
+`accel_kernels_mod.F90` (explicit-shape or assumed-size dummies, no array temporaries at the call), and the hook in the
+device variant; (2) write the kernel in the backend folder; (3) in the backend's `Backend_start`, `k = Kernels_get()`,
+`k%<name> => <routine>`, `call Kernels_install(k)`. `Backend_start` runs from `Accel_start` (first step of
+`Accel_dispatch`) and is skipped with the debug key `generic_kernels = .true.`; an entry the build cannot run without
+(a compiler work-around) is set in `Backend_install` instead. The test `testsuite/GPU.tests/56-kernel-table.F90` runs each
+installed kernel against the generic body on the device; add the new kernel there. The `blk_*` entries (block path of
+the submatrix update) are provisional, moved as is (`docs/ai/OPTIMIZATION.md`). A backend states its limits with
+`Accel_declare_limit` and its name with `Accel_set_backend_label`; `Prog/` asks `Accel_limit` and `Accel_backend_tag`.
 
 ## Slots
 
@@ -60,7 +76,8 @@ Every host <-> device copy is a call of a synchronisation point, `Sync_to_device
 bytes per sweep and per point. Why through a routine (KNOWN_ISSUES G14): with nvfortran 26.11 a `target update` of an
 array use-associated from another module did not reach the device; the routine updates its explicit-shape dummy,
 which the OpenMP runtime finds by address. A backend may map its own private workspaces (column norms, info slots), but
-copies them through the synchronisation points too. CI check `testsuite/Build.tests/check_device_memory.py`: no
+copies them through the synchronisation points too; a copy the backend makes itself (an init map, a copy on its own
+queue) is booked with `Sync_count(name, dir, nbytes)`. CI check `testsuite/Build.tests/check_device_memory.py`: no
 `target update` outside the owner, no `target enter/exit data` and no map of an array section in `Prog/`, no data
 directive naming an owner array in a file that uses it. Replay test: the bytes per sweep of each case must not grow
 beyond `testsuite/GPU.tests/sync_bytes.json`; the case `stale-field` skips one point (debug switch `sync_skip`) and the

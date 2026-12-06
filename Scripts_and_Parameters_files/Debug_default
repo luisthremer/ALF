@@ -12,7 +12,8 @@
 ! gpu_noobs       = 1           ! host observables in a GPU run (A/B check)
 ! gpu_vxb_dbg     = 1           ! vertex-block timing experiments: 1 no wraps, 2 no decision, 4 no accept
 ! gpu_uprof       = 1           ! update profiler of the device path
-! hip_omp_kernels = .true.      ! GPU=amd: OpenMP kernels instead of the HIP ones (KNOWN_ISSUES R2)
+! generic_kernels = .true.      ! the generic OpenMP kernels instead of the backend's own (kernel table; A/B check)
+! queue_count     = .true.      ! submission counters of the backend's own queue, printed at the end of the run
 ! cgr_phase_check = .true.      ! CGR phase: compare the tracked det(U) with the LU at every CGR
 ! cgr_fault       = "det"       ! flip the sign of the tracked phase (negative control of cgr_phase_check)
 ! replay          = "record"    ! record the accept/reject decisions to replay_decisions.txt; "replay": force them from that file
