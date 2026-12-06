@@ -64,6 +64,14 @@ Module qmc_walker_mod
   !> moves them back (move_alloc, no copy). Walkers run one after another;
   !> all other module state is scratch, statistics or model data.
   !> With N_walkers = 1 both routines do nothing.
+  !>
+  !> Walker groups (ticket #31, ADR 0005, batching level W1): the N_walkers walkers of a process form
+  !> N_walkers/walker_group_size groups of consecutive walkers (walker_group_size from the acceleration file,
+  !> default 1). Every algorithm step takes a group. A group of one walker is activated once around the whole
+  !> sweep (Walker_group_enter / _leave), exactly as before; in a larger group each step activates every walker in turn
+  !> (Walker_select / Walker_release), so the per-walker model data (today the fields and the random number state;
+  !> with W2 also the couplings) is reached through the walker. W1: the walkers of a group share the model, the
+  !> parameters and the storage layout Stab_nt.
   !--------------------------------------------------------------------
 
   Use iso_fortran_env, only: error_unit
@@ -76,6 +84,7 @@ Module qmc_walker_mod
   Use QMC_runtime_var, only: get_Ltau, get_N_walkers
   Use lowrank_update_mod, only: Lowrank_assert_flushed
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
+  Use accel_config_mod, only: Accel_declare_number, Accel_get_int, ACCEL_STABLE
   Use Tau_m_mod, only: Tau_m_work_alloc, Tau_m_work_dealloc
   Use Tau_p_mod, only: Tau_p_work_alloc, Tau_p_work_dealloc
 
@@ -110,6 +119,8 @@ Module qmc_walker_mod
 
   public :: Walker_layout, Walker_alloc, Walker_dealloc, Walker_init_stack, Walker_init_GR, &
        &    Walker_set_nwrap, Reset_udv, Walker_activate, Walker_deactivate, Walker_stack_on_device
+  public :: Walker_declare_settings, Walker_group_check, Walker_group_size, Walker_group_count, Walker_group_first, &
+       &    Walker_group_last, Walker_group_enter, Walker_group_leave, Walker_select, Walker_release
 
   contains
 
@@ -355,5 +366,74 @@ Module qmc_walker_mod
          endif
       enddo
     end Subroutine Reset_udv
+
+    !--------------------------------------------------------------------
+    !> @brief
+    !> Declares walker_group_size (acceleration file): the number of walkers that every algorithm step advances
+    !> together. Default 1 (each walker its own group, as before walker groups).
+    !--------------------------------------------------------------------
+    Subroutine Walker_declare_settings()
+      Call Accel_declare_number('walker_group_size', 1, 1, huge(0), ACCEL_STABLE)
+    end Subroutine Walker_declare_settings
+
+    !> @brief Walkers per group (walker_group_size of the acceleration file).
+    Integer function Walker_group_size()
+      Walker_group_size = Accel_get_int('walker_group_size')
+    end function Walker_group_size
+
+    !--------------------------------------------------------------------
+    !> @brief
+    !> Stops the run unless N_walkers is a multiple of walker_group_size (after Accel_check and the VAR_QMC checks).
+    !--------------------------------------------------------------------
+    Subroutine Walker_group_check()
+      If (mod(get_N_walkers(), Walker_group_size()) /= 0) then
+         write(error_unit,'(A,I0,A,I0)') ' Error: walker_group_size = ', Walker_group_size(), &
+              &              ' (acceleration file) must divide N_walkers = ', get_N_walkers()
+         CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+      endif
+    end Subroutine Walker_group_check
+
+    !> @brief Number of walker groups of this process.
+    Integer function Walker_group_count()
+      Walker_group_count = get_N_walkers() / Walker_group_size()
+    end function Walker_group_count
+
+    !> @brief Index of the first walker of group ig.
+    Integer function Walker_group_first(ig)
+      Integer, intent(in) :: ig
+      Walker_group_first = (ig - 1) * Walker_group_size() + 1
+    end function Walker_group_first
+
+    !> @brief Index of the last walker of group ig.
+    Integer function Walker_group_last(ig)
+      Integer, intent(in) :: ig
+      Walker_group_last = ig * Walker_group_size()
+    end function Walker_group_last
+
+    !> @brief Start of a sweep of a group: a group of one walker is activated here for the whole sweep.
+    Subroutine Walker_group_enter(group)
+      Type (qmc_walker_t), intent(inout) :: group(:)
+      If (size(group) == 1) Call Walker_activate(group(1))
+    end Subroutine Walker_group_enter
+
+    !> @brief End of a sweep of a group (counterpart of Walker_group_enter).
+    Subroutine Walker_group_leave(group)
+      Type (qmc_walker_t), intent(inout) :: group(:)
+      If (size(group) == 1) Call Walker_deactivate(group(1))
+    end Subroutine Walker_group_leave
+
+    !> @brief Inside an algorithm step: makes walker iw of a larger group active (a group of one already is).
+    Subroutine Walker_select(group, iw)
+      Type (qmc_walker_t), intent(inout) :: group(:)
+      Integer,             intent(in)    :: iw
+      If (size(group) > 1) Call Walker_activate(group(iw))
+    end Subroutine Walker_select
+
+    !> @brief Inside an algorithm step: stores walker iw of a larger group again (counterpart of Walker_select).
+    Subroutine Walker_release(group, iw)
+      Type (qmc_walker_t), intent(inout) :: group(:)
+      Integer,             intent(in)    :: iw
+      If (size(group) > 1) Call Walker_deactivate(group(iw))
+    end Subroutine Walker_release
 
 end Module qmc_walker_mod

@@ -5,9 +5,13 @@ Scope: how the algorithm reaches the hardware. Design: `GLOSSARY.md`, ADRs 0001 
 README with one line per file; this file gives the picture and the rules. There is no `Prog/gpu` folder any more:
 the device variants sit next to the code they replace.
 
-Not final: ticket #31 (walker groups: the slots then take a walker group, not one walker) and ticket #35 (device kernels
-that still sit in `Prog/` move into `Libraries/accelerate/backends/`) are open. Sections marked (#31) or (#35) must be
-updated by those tickets.
+Walker groups (#31, done): every algorithm step takes a walker group (`walker_group_size` in the acceleration file,
+default 1). The slot interfaces of `Libraries/accelerate/slots/` already carry a trailing walker dimension `nw`; the
+Prog-type slots (`stab_scheme`, `time_displaced`, `langevin_forces`, `walker_sync`) take one walker. The walker loop of
+each step sits in one place (`qmc_sweep_mod`, `qmc_driver_mod`, `qmc_hooks_mod`) and calls the slot with one walker at a
+time (nw = 1); a batched variant replaces that loop by one call. The device path runs groups of one walker
+(`walker_group_size > 1` stops in `Device_setup`). Not final: ticket #35 (device kernels that still sit in `Prog/` move
+into `Libraries/accelerate/backends/`) is open; sections marked (#35) must be updated by it.
 
 ## 1. The pieces
 
@@ -26,6 +30,11 @@ Start-up order (`QMC_init` -> `Setup_accel`, `Prog/init/qmc_setup_mod.F90`): the
 `Accel_dispatch` fills every slot with the chosen variant (default: the device variant of the build, else host).
 
 ## 2. Slots (one row per slot; acceleration file key in the first column)
+
+Every slot is called from an algorithm step that takes a walker group; the step loops over the group's walkers
+(`Walker_select`/`Walker_release`) and calls the slot per walker. Slots in `Libraries/accelerate/slots/` take the group
+as a trailing array dimension (`nw`, today 1); the Prog-type slots take one walker (group dimension: later, with a
+batched variant).
 
 | Slot | Module | Host variant | Device variant (GPU builds) |
 |---|---|---|---|

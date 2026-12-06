@@ -48,7 +48,7 @@
 !> A slot call is one indirect call (Stab_begin, Stab_step). The precision guard (Control_PrecisionG_vals: abort above
 !> Unstable_threshold; Control_Print warns above 1e-3) and the phase are applied here, after every variant, so that no
 !> scheme can skip them.
-!> The slot takes one walker; walker groups come with ticket #31. Its arguments are Prog types (qmc_walker_t,
+!> The slot takes one walker: the sweep's step Stabilise_group (qmc_sweep_mod) loops over the walker group (#31). Its arguments are Prog types (qmc_walker_t,
 !> UDV_State), so the slot lives here and not in Libraries/accelerate/slots.
 !--------------------------------------------------------------------
 module stabilisation_mod
