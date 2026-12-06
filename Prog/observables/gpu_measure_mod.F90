@@ -49,7 +49,8 @@
 !>    helper call); correlations and local observables accumulate on the device; gpu_measure_flush (hook Device_obs_flush,
 !>    named synchronisation point 'observables, end of bin') adds them into the host observables before Pr_obs.
 !> Kernels: generic Wick-term sums; the correlation sums of the predefined Green, SpinSUN, Den, SpinMz (one gather per output
-!> element, partner table o_jc of Latt%imj, index table of List); the dimer of N_FL = 1, N_SUN = 2; the backend's own
+!> element, partner table o_jc of Latt%imj, index table of List); the dimer and cotunneling of N_FL = 1 with N_SUN = 2, 4, 6, 8
+!> and the dimer of N_FL = 2 (the cases of the host formulas); the backend's own
 !> kernel for the correlations (kernel table kn_corr, accel_kernels_mod) when the layout fits. Summation order differs from the
 !> host at the 1e-13 level.
 !> Fourier transform of every tau-resolved lattice observable in Print_bin_Latt: gpu_ft_latt (hook Obs_FT_hook), one ZGEMM
@@ -237,6 +238,8 @@ Contains
     rc_w = .false.
     if (reconstruction_needed) rc_w = recon_writes_g()
     call Obs_dev_reset()
+    ! from zero, as in the probes (T44-1): no unset accumulator enters the recording run (snap restores them afterwards)
+    call ham%Init_obs(get_Ltau())
     ! the sequence of the host variant (measure_mod): Calc_Fl reconstruction, then ham%Obser / ham%ObserT
     call Obs_dev_record_begin(OBS_PLAN_EQ)
     if (reconstruction_needed) call ham%GR_reconstruction(Gz)
@@ -294,7 +297,12 @@ Contains
     call snap(s0, .true.)
     call one_run(GB, sb)
     call snap(s0, .false.)
-    reads_g = any(sa%n /= sb%n) .or. any(sa%s /= sb%s) .or. any(sa%z /= sb%z)
+    ! a NaN or Inf in a probe never counts as the same twice (the plan then goes to the host variant); checked by the bit
+    ! pattern, since -ffast-math may drop the NaN case of the compare by value (CI run 47686148435)
+    reads_g = any(sa%n /= sb%n) .or. any(sa%s /= sb%s) .or. any(sa%z /= sb%z) &
+         &  .or. any(nonfinite(sa%s)) .or. any(nonfinite(sb%s)) &
+         &  .or. any(nonfinite(real(sa%z, kind(0.d0)))) .or. any(nonfinite(aimag(sa%z))) &
+         &  .or. any(nonfinite(real(sb%z, kind(0.d0)))) .or. any(nonfinite(aimag(sb%z)))
     deallocate(sa%n, sa%s, sa%z, sb%n, sb%s, sb%z, GA, GB)
     call Obs_dev_reset()
   contains
@@ -302,6 +310,9 @@ Contains
       Complex (Kind=Kind(0.d0)), intent(inout) :: G(:,:,:)
       Type (snap_t), intent(inout) :: sx
       call Obs_dev_reset()
+      ! the accumulators are not set yet at Device_setup (Alloc_obs has run, Init_obs not; KNOWN_ISSUES T44-1): from zero, so
+      ! both probes add to the same finite numbers (snap restores them afterwards)
+      call ham%Init_obs(get_Ltau())
       call Obs_dev_record_begin(p)
       if (p == OBS_PLAN_EQ) then
          call ham%Obser(G, (1.d0, 0.d0), 1, 1.d0)
@@ -312,6 +323,14 @@ Contains
       call snap(sx, .true.)
     End Subroutine one_run
   End Function reads_g
+
+  !> .true. for NaN and Inf: the exponent bits all set. Integer arithmetic on the bit pattern, which no floating-point flag
+  !> (-ffast-math, -ffinite-math-only) may fold away, unlike x /= x or ieee_is_nan.
+  Elemental Logical Function nonfinite(x)
+    Real (Kind=Kind(0.d0)), intent(in) :: x
+    Integer, parameter :: i8 = selected_int_kind(18)
+    nonfinite = iand(ishft(transfer(x, 0_i8), -52), int(z'7FF', i8)) == int(z'7FF', i8)
+  End Function nonfinite
 
   !> Probe of the reconstruction in RECORD mode: .true. if ham%GR_reconstruction or ham%GRT_reconstruction writes G (the
   !> helpers only record there, so a loop of the model's own did it). The plan is reset afterwards.
@@ -392,8 +411,13 @@ Contains
             endif
          case (OBS_STEP_DIMER, OBS_STEP_TBOND)
             if (Accel_limit('dimer_corr', reason)) return     ! a backend that cannot run the device dimer step: host variant
-            if (s%nfl /= 1 .or. s%nsun /= 2 .or. .not. s%same_latt .or. s%n /= size(obs_imj,1)) then
-               reason = trim(s%what)//' correlation needs N_FL = 1, N_SUN = 2 and the lattice of the other correlations'; return
+            ! the cases of the host formulas (Predefined_Obs_Dimer): N_FL = 1 with N_SUN = 2, 4, 6, 8; the dimer also N_FL = 2
+            ! (cotunneling with N_FL = 2: no model measures it, so no device form)
+            if (.not. ((s%nfl == 1 .and. any(s%nsun == [2, 4, 6, 8])) .or. (s%nfl == 2 .and. s%sub /= OBS_COTUN))) then
+               reason = trim(s%what)//' correlation: no formula for this N_FL and N_SUN'; return
+            endif
+            if (.not. s%same_latt .or. s%n /= size(obs_imj,1)) then
+               reason = trim(s%what)//' correlation needs the lattice of the other correlations'; return
             endif
          case (OBS_STEP_WSUM)
             if (p /= OBS_PLAN_EQ) then
@@ -814,10 +838,15 @@ Contains
     wr = real(ZW)*m_ff*obs_steps(k)%scale; wi = aimag(ZW)*m_ff*obs_steps(k)%scale
     associate (s => obs_steps(k))
       if (s%knd == OBS_STEP_DIMER) then
-         call k_dimer(m_eslot(s%ref(1)), s%n, s%norb, dble(s%nsun), wr, wi, nd, G, ob_ti(s%i0+1))
+         if (nfl == 1 .and. s%nsun == 2) then
+            call k_dimer(m_eslot(s%ref(1)), s%n, s%norb, dble(s%nsun), wr, wi, nd, G, ob_ti(s%i0+1))
+         else
+            call k_dimer_any(m_eslot(s%ref(1)), s%n, s%norb, nfl, s%nsun, wr, wi, nd, G, ob_ti(s%i0+1))
+         endif
          return
       endif
       if (s%sub == OBS_SPINMZ .and. (s%nsun /= 1 .or. nfl /= 2)) return   ! the host routine measures only N_FL 2, N_SUN 1
+      if (s%sub == OBS_SPINSUN .and. nfl /= 1) return                     ! the host routine measures only N_FL 1 (#44)
       ! backend kernels index the pool with the step's orbital count: only if it is the pool's
       call k_corr(m_eslot(s%ref(1)), s%sub, s%n, s%norb, nfl, dble(s%nsun), sqrt(3.d0), wr, wi, nd, G, ob_ti(s%i0+1), &
            &      s%norb == m_nb)
@@ -831,7 +860,12 @@ Contains
     wr = real(ZW)*m_ff*obs_steps(k)%scale; wi = aimag(ZW)*m_ff*obs_steps(k)%scale
     associate (s => obs_steps(k))
       if (s%knd == OBS_STEP_TBOND) then
-         call k_tbond(m_tslot(s%ref(1)), s%sub, nt, wr, wi, s%n, s%norb, nd, GT0, G0T, G00, GTT, ob_ti(s%i0+1))
+         if (nfl == 1 .and. s%nsun == 2) then
+            call k_tbond(m_tslot(s%ref(1)), s%sub, nt, wr, wi, s%n, s%norb, nd, GT0, G0T, G00, GTT, ob_ti(s%i0+1))
+         else
+            call k_tbond_any(m_tslot(s%ref(1)), s%sub, nt, wr, wi, s%n, s%norb, nfl, s%nsun, nd, GT0, G0T, G00, GTT, &
+                 &           ob_ti(s%i0+1))
+         endif
          return
       endif
       call k_tcorr(m_tslot(s%ref(1)), s%sub, nt, wr, wi, s%n, s%norb, nfl, s%nsun, nd, GT0, G0T, G00, GTT, ob_ti(s%i0+1))
@@ -1163,6 +1197,315 @@ Contains
          &       (63.*G(1,2)*G(2,1) + 10.*G(1,1)*G(2,2))*G(3,3)))/4.
   end function cotun_n2
 
+!> #44: the polynomials of Predefined_Obs_dimer_eq / _dimer_tau (one per case; both routines share it) in their 4 x 4
+!> matrix G, N_FL = 1, N_SUN = 4, 6, 8 (N_SUN = 2: dimer_poly). Copied from Predefined_Obs_Dimer_mod; any other N_SUN: 0
+  Complex (Kind=Kind(0.d0)) function dimer_poly_sun(G, nsun)
+    Implicit none
+    !$omp declare target
+    Complex (Kind=Kind(0.d0)), intent(in) :: G(4,4)
+    Integer, intent(in) :: nsun
+       dimer_poly_sun = (0.d0, 0.d0)
+    select case (nsun)
+    case (4)
+       dimer_poly_sun =    +  1.0 - 2.*G(2,2) - G(1,3)*G(3,1) + 2.*G(1,3)*G(2,2)*G(3,1) -  &
+         &   8.*G(1,3)*G(2,1)*G(3,2) - G(2,3)*G(3,2) - 2.*G(3,3) + 4.*G(2,2)*G(3,3) - &
+         &   G(1,4)*G(4,1) + 2.*G(1,4)*G(2,2)*G(4,1) + 16.*G(1,4)*G(2,3)*G(3,2)*G(4,1) -   &
+         &   4.*G(1,3)*G(2,4)*G(3,2)*G(4,1) + 2.*G(1,4)*G(3,3)*G(4,1) -  &
+         &   4.*G(1,4)*G(2,2)*G(3,3)*G(4,1) - 8.*G(1,3)*G(3,4)*G(4,1) +  &
+         &   16.*G(1,3)*G(2,2)*G(3,4)*G(4,1) - 8.*G(1,4)*G(2,1)*G(4,2) - G(2,4)*G(4,2) -  &
+         &   4.*G(1,4)*G(2,3)*G(3,1)*G(4,2) + 16.*G(1,3)*G(2,4)*G(3,1)*G(4,2) + &
+         &   16.*G(1,4)*G(2,1)*G(3,3)*G(4,2) + 2.*G(2,4)*G(3,3)*G(4,2) -   &
+         &   64.*G(1,3)*G(2,1)*G(3,4)*G(4,2) - 8.*G(2,3)*G(3,4)*G(4,2) -  &
+         &   8.*G(1,4)*G(3,1)*G(4,3) + 16.*G(1,4)*G(2,2)*G(3,1)*G(4,3) -  &
+         &   64.*G(1,4)*G(2,1)*G(3,2)*G(4,3) - 8.*G(2,4)*G(3,2)*G(4,3) -   &
+         &   16.*G(3,4)*G(4,3) + 32.*G(2,2)*G(3,4)*G(4,3) +  &
+         &   2.*(-1. + G(2,3)*G(3,2) + G(1,3)*(G(3,1) + 8.*G(2,1)*G(3,2)) + 2.*G(3,3) -  &
+         &   2.*G(2,2)*(-1. + G(1,3)*G(3,1) + 2.*G(3,3)))*G(4,4) -   &
+         &   8.*G(1,2)*(G(2,4)*(G(4,1) - 2.*G(3,3)*G(4,1) + 8.*G(3,1)*G(4,3)) +  &
+         &   G(2,3)*(G(3,1) + 8.*G(3,4)*G(4,1) - 2.*G(3,1)*G(4,4)) +  &
+         &   G(2,1)*(2. - 32.*G(3,4)*G(4,3) - 4.*G(4,4) + G(3,3)*(-4. + 8.*G(4,4)))) +  &
+         &   2.*G(1,1)*(-((-1. + 2.*G(3,3))*(-1. + G(2,4)*G(4,2))) +   &
+         &   8.*(G(2,4)*G(3,2) + 2.*G(3,4))*G(4,3) +   G(2,3)*(8.*G(3,4)*G(4,2) + &
+         &   G(3,2)*(1. - 2.*G(4,4))) + 2.*G(4,4) - 4.*G(3,3)*G(4,4) + G(2,2)* &
+         &   (2. - 32.*G(3,4)*G(4,3) - 4.*G(4,4) +   G(3,3)*(-4. + 8.*G(4,4))))
+    case (6)
+       dimer_poly_sun =   (3*(3 - 2*G(1,3)*G(3,1) + G(2,2)*(-6 + 4*G(1,3)*G(3,1)) -  &
+         &      2*(12*G(1,3)*G(2,1) + G(2,3))*G(3,2) - 6*G(3,3) - 2*G(1,4)*G(4,1) + &
+         &      4*(G(1,4)*(12*G(2,3)*G(3,2) + (1 - 2*G(2,2))*G(3,3)) - &
+         &      2*G(1,3)*(G(2,4)*G(3,2) + 3*(1 - 2*G(2,2))*G(3,4)))*G(4,1) + &
+         &      4*G(2,2)*(3*G(3,3) + G(1,4)*G(4,1)) + &
+         &      2*(-4*G(1,4)*(G(2,3)*G(3,1) + G(2,1)*(3 - 6*G(3,3))) + &
+         &      G(2,4)*(-1 + 24*G(1,3)*G(3,1) + 2*G(3,3)) - &
+         &      12*(12*G(1,3)*G(2,1) + G(2,3))*G(3,4))*G(4,2) - &
+         &      24*(G(2,4)*G(3,2) + G(1,4)* &
+         &      ((1 - 2*G(2,2))*G(3,1) + 12*G(2,1)*G(3,2)) + &
+         &      3*(1 - 2*G(2,2))*G(3,4))*G(4,3) - 6*G(4,4) + &
+         &      4*(G(2,3)*G(3,2) + G(1,3)*(G(3,1) + 12*G(2,1)*G(3,2)) + &
+         &      G(2,2)*(3 - 2*G(1,3)*G(3,1) - 6*G(3,3)) + 3*G(3,3))*G(4,4) - &
+         &      24*G(1,2)*(G(2,4)*(G(4,1) - 2*G(3,3)*G(4,1) + 12*G(3,1)*G(4,3)) + &
+         &      G(2,3)*(G(3,1) + 12*G(3,4)*G(4,1) - 2*G(3,1)*G(4,4)) + &
+         &      3*G(2,1)*(1 - 24*G(3,4)*G(4,3) - 2*G(4,4) + &
+         &      G(3,3)*(-2 + 4*G(4,4)))) +  &
+         &      2*G(1,1)*(-((-1 + 2*G(3,3))*(-3 + 2*G(2,4)*G(4,2))) + &
+         &      24*(G(2,4)*G(3,2) + 3*G(3,4))*G(4,3) + &
+         &      2*G(2,3)*(12*G(3,4)*G(4,2) + G(3,2)*(1 - 2*G(4,4))) + 6*G(4,4) - &
+         &      12*G(3,3)*G(4,4) + 6*G(2,2)*&
+         &      (1 - 24*G(3,4)*G(4,3) - 2*G(4,4) + G(3,3)*(-2 + 4*G(4,4))))))/4.
+    case (8)
+       dimer_poly_sun = 2*(2 - 4*G(2,2) - G(1,3)*G(3,1) + 2*G(1,3)*G(2,2)*G(3,1) - &
+         &    16*G(1,3)*G(2,1)*G(3,2) - G(2,3)*G(3,2) - 4*G(3,3) + 8*G(2,2)*G(3,3) - &
+         &    G(1,4)*G(4,1) + 2*G(1,4)*G(2,2)*G(4,1) + &
+         &    32*G(1,4)*G(2,3)*G(3,2)*G(4,1) - 4*G(1,3)*G(2,4)*G(3,2)*G(4,1) + &
+         &    2*G(1,4)*G(3,3)*G(4,1) - 4*G(1,4)*G(2,2)*G(3,3)*G(4,1) - &
+         &    16*G(1,3)*G(3,4)*G(4,1) + 32*G(1,3)*G(2,2)*G(3,4)*G(4,1) - &
+         &    16*G(1,4)*G(2,1)*G(4,2) - G(2,4)*G(4,2) - &
+         &    4*G(1,4)*G(2,3)*G(3,1)*G(4,2) + 32*G(1,3)*G(2,4)*G(3,1)*G(4,2) + &
+         &    32*G(1,4)*G(2,1)*G(3,3)*G(4,2) + 2*G(2,4)*G(3,3)*G(4,2) - &
+         &    256*G(1,3)*G(2,1)*G(3,4)*G(4,2) - 16*G(2,3)*G(3,4)*G(4,2) - &
+         &    16*G(1,4)*G(3,1)*G(4,3) + 32*G(1,4)*G(2,2)*G(3,1)*G(4,3) - &
+         &    256*G(1,4)*G(2,1)*G(3,2)*G(4,3) - 16*G(2,4)*G(3,2)*G(4,3) - &
+         &    64*G(3,4)*G(4,3) + 128*G(2,2)*G(3,4)*G(4,3) + &
+         &    2*(-2 + G(2,3)*G(3,2) + G(1,3)*(G(3,1) + 16*G(2,1)*G(3,2)) + &
+         &    4*G(3,3) - 2*G(2,2)*(-2 + G(1,3)*G(3,1) + 4*G(3,3)))*G(4,4) - &
+         &    16*G(1,2)*(G(2,4)*(G(4,1) - 2*G(3,3)*G(4,1) + 16*G(3,1)*G(4,3)) + &
+         &    G(2,3)*(G(3,1) + 16*G(3,4)*G(4,1) - 2*G(3,1)*G(4,4)) + &
+         &    4*G(2,1)*(1 - 32*G(3,4)*G(4,3) - 2*G(4,4) + G(3,3)*(-2 + 4*G(4,4)))) + &
+         &    2*G(1,1)*(-((-1 + 2*G(3,3))*(-2 + G(2,4)*G(4,2))) +  &
+         &    16*(G(2,4)*G(3,2) + 4*G(3,4))*G(4,3) + &
+         &    G(2,3)*(16*G(3,4)*G(4,2) + G(3,2)*(1 - 2*G(4,4))) + 4*G(4,4) - &
+         &    8*G(3,3)*G(4,4) + 4*G(2,2)*&
+         &    (1 - 32*G(3,4)*G(4,3) - 2*G(4,4) + G(3,3)*(-2 + 4*G(4,4)))))
+    end select
+  end function dimer_poly_sun
+
+!> #44: the N_FL = 2 polynomial of Predefined_Obs_dimer_eq / _dimer_tau in their matrices G1(4,4,flavour) (the host routines
+!> use it for every N_SUN). Copied from Predefined_Obs_Dimer_mod
+  Complex (Kind=Kind(0.d0)) function dimer_poly_fl2(G1)
+    Implicit none
+    !$omp declare target
+    Complex (Kind=Kind(0.d0)), intent(in) :: G1(4,4,2)
+    dimer_poly_fl2 =      (-(G1(1,2,2)*G1(2,1,1)) - G1(1,2,1)*G1(2,1,2) -   &
+         &    G1(1,2,2)*G1(2,3,1)*G1(3,1,1) - G1(1,2,1)*G1(2,3,2)*G1(3,1,2) -  &
+         &    G1(1,3,1)*G1(2,1,2)*G1(3,2,1) - G1(1,3,2)*G1(2,1,1)*G1(3,2,2) +  &
+         &    G1(1,2,2)*G1(2,1,1)*G1(3,3,1) + G1(1,2,1)*G1(2,1,2)*G1(3,3,1) +  &
+         &    G1(1,2,2)*G1(2,1,1)*G1(3,3,2) + G1(1,2,1)*G1(2,1,2)*G1(3,3,2) -  &
+         &    G1(1,2,2)*G1(2,4,1)*G1(4,1,1) +      2*G1(1,4,2)*G1(2,3,1)*G1(3,2,2)*G1(4,1,1) +  &
+         &    2*G1(1,2,2)*G1(2,4,1)*G1(3,3,1)*G1(4,1,1) -      2*G1(1,2,2)*G1(2,3,1)*G1(3,4,1)*G1(4,1,1) -  &
+         &    ((G1(1,4,1)*(1 - 4*G1(2,3,1)*G1(3,2,1) - 2*G1(3,3,1) +  &
+         &            G1(2,2,1)*(-2 + 4*G1(3,3,1))) +  &
+         &         2*G1(1,3,1)*(2*G1(2,4,1)*G1(3,2,1) +  &
+         &            (1 - 2*G1(2,2,1))*G1(3,4,1)) +  &
+         &         2*G1(1,2,1)*(G1(2,4,1)*(1 - 2*G1(3,3,1)) +  &
+         &            2*G1(2,3,1)*G1(3,4,1)))*G1(4,1,1))/2. -  &
+         &    G1(1,3,1)*G1(3,4,2)*G1(4,1,1) +  &
+         &    2*G1(1,3,1)*G1(2,2,1)*G1(3,4,2)*G1(4,1,1) -  &
+         &    2*G1(1,2,1)*G1(2,3,1)*G1(3,4,2)*G1(4,1,1) -  &
+         &    2*G1(1,2,2)*G1(2,3,1)*G1(3,4,2)*G1(4,1,1) -  &
+         &    G1(1,2,1)*G1(2,4,2)*G1(4,1,2) + &
+         &    2*G1(1,4,1)*G1(2,3,2)*G1(3,2,1)*G1(4,1,2) +  &
+         &    2*G1(1,2,1)*G1(2,4,2)*G1(3,3,2)*G1(4,1,2) -  &
+         &    G1(1,3,2)*G1(3,4,1)*G1(4,1,2) +  &
+         &    2*G1(1,3,2)*G1(2,2,2)*G1(3,4,1)*G1(4,1,2) -  &
+         &    2*G1(1,2,1)*G1(2,3,2)*G1(3,4,1)*G1(4,1,2) -  &
+         &    2*G1(1,2,2)*G1(2,3,2)*G1(3,4,1)*G1(4,1,2) -  &
+         &    2*G1(1,2,1)*G1(2,3,2)*G1(3,4,2)*G1(4,1,2) -  &
+         &    ((G1(1,4,2)*(1 - 4*G1(2,3,2)*G1(3,2,2) - 2*G1(3,3,2) +  &
+         &            G1(2,2,2)*(-2 + 4*G1(3,3,2))) +  &
+         &         2*G1(1,3,2)*(2*G1(2,4,2)*G1(3,2,2) +  &
+         &            (1 - 2*G1(2,2,2))*G1(3,4,2)) +  &
+         &         2*G1(1,2,2)*(G1(2,4,2)*(1 - 2*G1(3,3,2)) +  &
+         &            2*G1(2,3,2)*G1(3,4,2)))*G1(4,1,2))/2. -  &
+         &    G1(1,4,1)*G1(2,1,2)*G1(4,2,1) +  &
+         &    2*G1(1,3,1)*G1(2,4,2)*G1(3,1,2)*G1(4,2,1) +  &
+         &    2*G1(1,4,1)*G1(2,1,2)*G1(3,3,1)*G1(4,2,1) -    2*G1(1,3,1)*G1(2,1,2)*G1(3,4,1)*G1(4,2,1) +  &
+         &    ((G1(2,4,1)*(-1 + 4*G1(1,3,1)*G1(3,1,1) +             G1(1,1,1)*(2 - 4*G1(3,3,1)) + 2*G1(3,3,1)) +  &
+         &         G1(1,4,1)*(-4*G1(2,3,1)*G1(3,1,1) +             G1(2,1,1)*(-2 + 4*G1(3,3,1))) -  &
+         &         2*(2*G1(1,3,1)*G1(2,1,1) + (1 - 2*G1(1,1,1))*G1(2,3,1))* &
+         &          G1(3,4,1))*G1(4,2,1))/2. -     2*G1(1,3,1)*G1(2,1,1)*G1(3,4,2)*G1(4,2,1) - &
+         &    2*G1(1,3,1)*G1(2,1,2)*G1(3,4,2)*G1(4,2,1) -     G1(2,3,1)*G1(3,4,2)*G1(4,2,1) +  &
+         &    2*G1(1,1,1)*G1(2,3,1)*G1(3,4,2)*G1(4,2,1) -     G1(1,4,2)*G1(2,1,1)*G1(4,2,2) +  &
+         &    2*G1(1,3,2)*G1(2,4,1)*G1(3,1,1)*G1(4,2,2) +      2*G1(1,4,2)*G1(2,1,1)*G1(3,3,2)*G1(4,2,2) -  &
+         &    2*G1(1,3,2)*G1(2,1,1)*G1(3,4,1)*G1(4,2,2) -      2*G1(1,3,2)*G1(2,1,2)*G1(3,4,1)*G1(4,2,2) - &
+         &    G1(2,3,2)*G1(3,4,1)*G1(4,2,2) +     2*G1(1,1,2)*G1(2,3,2)*G1(3,4,1)*G1(4,2,2) - &
+         &    2*G1(1,3,2)*G1(2,1,1)*G1(3,4,2)*G1(4,2,2) +     ((G1(2,4,2)*(-1 + 4*G1(1,3,2)*G1(3,1,2) +  &
+         &            G1(1,1,2)*(2 - 4*G1(3,3,2)) + 2*G1(3,3,2)) +           G1(1,4,2)*(-4*G1(2,3,2)*G1(3,1,2) + &
+         &            G1(2,1,2)*(-2 + 4*G1(3,3,2))) -           2*(2*G1(1,3,2)*G1(2,1,2) + (1 - 2*G1(1,1,2))*G1(2,3,2))*&
+         &          G1(3,4,2))*G1(4,2,2))/2. -     2*G1(1,2,2)*G1(2,4,1)*G1(3,1,1)*G1(4,3,1) - &
+         &    G1(1,4,2)*G1(3,1,2)*G1(4,3,1) +     2*G1(1,4,2)*G1(2,2,2)*G1(3,1,2)*G1(4,3,1) - &
+         &    2*G1(1,2,1)*G1(2,4,2)*G1(3,1,2)*G1(4,3,1) -     2*G1(1,2,2)*G1(2,4,2)*G1(3,1,2)*G1(4,3,1) - &
+         &    2*G1(1,4,1)*G1(2,1,2)*G1(3,2,1)*G1(4,3,1) -     2*G1(1,4,2)*G1(2,1,1)*G1(3,2,2)*G1(4,3,1) - &
+         &    2*G1(1,4,2)*G1(2,1,2)*G1(3,2,2)*G1(4,3,1) -     G1(2,4,2)*G1(3,2,2)*G1(4,3,1) + &
+         &    2*G1(1,1,2)*G1(2,4,2)*G1(3,2,2)*G1(4,3,1) +     2*G1(1,2,2)*G1(2,1,1)*G1(3,4,1)*G1(4,3,1) + &
+         &    2*G1(1,2,1)*G1(2,1,2)*G1(3,4,1)*G1(4,3,1) +     ((-1 + 4*G1(1,2,2)*G1(2,1,2) + G1(1,1,2)*(2 - 4*G1(2,2,2)) + &
+         &         2*G1(2,2,2))*G1(3,4,1)*G1(4,3,1))/2. +     ((G1(1,4,1)*((-2 + 4*G1(2,2,1))*G1(3,1,1) - 4*G1(2,1,1)*G1(3,2,1)) + &
+         &         G1(1,2,1)*(-4*G1(2,4,1)*G1(3,1,1) + 4*G1(2,1,1)*G1(3,4,1)) +          (-1 + 2*G1(1,1,1))*(2*G1(2,4,1)*G1(3,2,1) + &
+         &            (1 - 2*G1(2,2,1))*G1(3,4,1)))*G1(4,3,1))/2. -     G1(3,4,2)*G1(4,3,1) + G1(1,1,1)*G1(3,4,2)*G1(4,3,1) + &
+         &    G1(1,1,2)*G1(3,4,2)*G1(4,3,1) +     2*G1(1,2,1)*G1(2,1,1)*G1(3,4,2)*G1(4,3,1) + &
+         &    2*G1(1,2,2)*G1(2,1,1)*G1(3,4,2)*G1(4,3,1) +     2*G1(1,2,1)*G1(2,1,2)*G1(3,4,2)*G1(4,3,1) + &
+         &    2*G1(1,2,2)*G1(2,1,2)*G1(3,4,2)*G1(4,3,1) +     G1(2,2,1)*G1(3,4,2)*G1(4,3,1) - &
+         &    2*G1(1,1,1)*G1(2,2,1)*G1(3,4,2)*G1(4,3,1) +     G1(2,2,2)*G1(3,4,2)*G1(4,3,1) - &
+         &    2*G1(1,1,2)*G1(2,2,2)*G1(3,4,2)*G1(4,3,1) -     G1(1,4,1)*G1(3,1,1)*G1(4,3,2) + &
+         &    2*G1(1,4,1)*G1(2,2,1)*G1(3,1,1)*G1(4,3,2) -     2*G1(1,2,1)*G1(2,4,1)*G1(3,1,1)*G1(4,3,2) - &
+         &    2*G1(1,2,2)*G1(2,4,1)*G1(3,1,1)*G1(4,3,2) -     2*G1(1,2,1)*G1(2,4,2)*G1(3,1,2)*G1(4,3,2) - &
+         &    2*G1(1,4,1)*G1(2,1,1)*G1(3,2,1)*G1(4,3,2) -     2*G1(1,4,1)*G1(2,1,2)*G1(3,2,1)*G1(4,3,2) - &
+         &    G1(2,4,1)*G1(3,2,1)*G1(4,3,2) +     2*G1(1,1,1)*G1(2,4,1)*G1(3,2,1)*G1(4,3,2) - &
+         &    2*G1(1,4,2)*G1(2,1,1)*G1(3,2,2)*G1(4,3,2) - G1(3,4,1)*G1(4,3,2) +   &
+         &  G1(1,1,1)*G1(3,4,1)*G1(4,3,2) + G1(1,1,2)*G1(3,4,1)*G1(4,3,2) +     2*G1(1,2,1)*G1(2,1,1)*G1(3,4,1)*G1(4,3,2) + &
+         &    2*G1(1,2,2)*G1(2,1,1)*G1(3,4,1)*G1(4,3,2) +     2*G1(1,2,1)*G1(2,1,2)*G1(3,4,1)*G1(4,3,2) + &
+         &    2*G1(1,2,2)*G1(2,1,2)*G1(3,4,1)*G1(4,3,2) +     G1(2,2,1)*G1(3,4,1)*G1(4,3,2) - &
+         &    2*G1(1,1,1)*G1(2,2,1)*G1(3,4,1)*G1(4,3,2) +     G1(2,2,2)*G1(3,4,1)*G1(4,3,2) - &
+         &    2*G1(1,1,2)*G1(2,2,2)*G1(3,4,1)*G1(4,3,2) +     2*G1(1,2,2)*G1(2,1,1)*G1(3,4,2)*G1(4,3,2) + &
+         &    2*G1(1,2,1)*G1(2,1,2)*G1(3,4,2)*G1(4,3,2) +     ((-1 + 4*G1(1,2,1)*G1(2,1,1) + G1(1,1,1)*(2 - 4*G1(2,2,1)) + &
+         &         2*G1(2,2,1))*G1(3,4,2)*G1(4,3,2))/2. +     ((G1(1,4,2)*((-2 + 4*G1(2,2,2))*G1(3,1,2) - 4*G1(2,1,2)*G1(3,2,2)) + &
+         &         G1(1,2,2)*(-4*G1(2,4,2)*G1(3,1,2) + 4*G1(2,1,2)*G1(3,4,2)) +          (-1 + 2*G1(1,1,2))*(2*G1(2,4,2)*G1(3,2,2) + &
+         &            (1 - 2*G1(2,2,2))*G1(3,4,2)))*G1(4,3,2))/2. +     2*((G1(1,3,1)*(0.5 - G1(2,2,1)) + G1(1,2,1)*G1(2,3,1))*G1(3,1,1) + &
+         &       ((2*G1(1,3,1)*G1(2,1,1) + (1 - 2*G1(1,1,1))*G1(2,3,1))*G1(3,2,1))/        2. + ((1 - 4*G1(1,2,1)*G1(2,1,1) - 2*G1(2,2,1) + &
+         &            G1(1,1,1)*(-2 + 4*G1(2,2,1)))*(-1 + 2*G1(3,3,1)))/8.)*     (-0.5 + G1(4,4,1)) + G1(1,2,2)*G1(2,1,1)*G1(4,4,1) + &
+         &    G1(1,2,1)*G1(2,1,2)*G1(4,4,1) +     2*G1(1,2,2)*G1(2,3,1)*G1(3,1,1)*G1(4,4,1) + &
+         &    2*G1(1,3,1)*G1(2,1,2)*G1(3,2,1)*G1(4,4,1) -     2*G1(1,2,2)*G1(2,1,1)*G1(3,3,1)*G1(4,4,1) - &
+         &    2*G1(1,2,1)*G1(2,1,2)*G1(3,3,1)*G1(4,4,1) +     ((1 - 4*G1(1,2,2)*G1(2,1,2) - 2*G1(2,2,2) + &
+         &         G1(1,1,2)*(-2 + 4*G1(2,2,2)))*(-1 + 2*G1(3,3,1))*       (-1 + 2*G1(4,4,1)))/8. + &
+         &    2*((G1(1,3,2)*(0.5 - G1(2,2,2)) + G1(1,2,2)*G1(2,3,2))*G1(3,1,2) + &
+         &       ((2*G1(1,3,2)*G1(2,1,2) + (1 - 2*G1(1,1,2))*G1(2,3,2))*G1(3,2,2))/        2. + ((1 - 4*G1(1,2,2)*G1(2,1,2) - 2*G1(2,2,2) + &
+         &            G1(1,1,2)*(-2 + 4*G1(2,2,2)))*(-1 + 2*G1(3,3,2)))/8.)*     (-0.5 + G1(4,4,2)) + G1(1,2,2)*G1(2,1,1)*G1(4,4,2) + &
+         &    G1(1,2,1)*G1(2,1,2)*G1(4,4,2) +     2*G1(1,2,1)*G1(2,3,2)*G1(3,1,2)*G1(4,4,2) + &
+         &    2*G1(1,3,2)*G1(2,1,1)*G1(3,2,2)*G1(4,4,2) -     2*G1(1,2,2)*G1(2,1,1)*G1(3,3,2)*G1(4,4,2) - &
+         &    2*G1(1,2,1)*G1(2,1,2)*G1(3,3,2)*G1(4,4,2) +     ((1 - 4*G1(1,2,1)*G1(2,1,1) - 2*G1(2,2,1) + &
+         &         G1(1,1,1)*(-2 + 4*G1(2,2,1)))*(-1 + 2*G1(3,3,2))*       (-1 + 2*G1(4,4,2)))/8.)/2.
+  end function dimer_poly_fl2
+
+!> #44: the polynomials of Predefined_Obs_Cotunneling in its 3 x 3 matrix G, N_FL = 1, N_SUN = 4, 6, 8 (N_SUN = 2: cotun_n2).
+!> Copied from Predefined_Obs_Dimer_mod; any other N_SUN: 0
+  Complex (Kind=Kind(0.d0)) function cotun_poly_sun(G, nsun)
+    Implicit none
+    !$omp declare target
+    Complex (Kind=Kind(0.d0)), intent(in) :: G(3,3)
+    Integer, intent(in) :: nsun
+       cotun_poly_sun = (0.d0, 0.d0)
+    select case (nsun)
+    case (4)
+       cotun_poly_sun =  (1024.*(1.*G(1,1)*G(2,3)*G(3,2) + 1.*G(1,2)*G(2,1)*G(3,3))   + &
+         &    4.*((-153.*G(1,3)*G(2,2) - 72.*G(1,2)*G(2,3))*G(3,1)    + &
+         &       (-280.*G(1,3)*G(2,1) - 517.*G(1,1)*G(2,3))*G(3,2)    + &
+         &       (-459.*G(1,2)*G(2,1) - 70.5*G(1,1)*G(2,2))*G(3,3))   + &
+         &    64.*(4.*(-8.*G(1,3)*G(2,1) - 14.*G(1,1)*G(2,3))*G(3,2)  + &
+         &       (-54.*G(1,2)*G(2,1) - 1.5*G(1,1)*G(2,2))*G(3,3))     + &
+         &    16.*((17.*G(1,3)*G(2,2) + 8.*G(1,2)*G(2,3))*G(3,1)      + &
+         &       (248.*G(1,3)*G(2,1) + 273.*G(1,1)*G(2,3))*G(3,2)     + &
+         &       (253.*G(1,2)*G(2,1) + 18.*G(1,1)*G(2,2))*G(3,3))     + &
+         &    4.*(25.*(1.*G(1,3)*G(2,2) + 1.*G(1,2)*G(2,3))*G(3,1)    + &
+         &       (25.*G(1,3)*G(2,1) + 65.*G(1,1)*G(2,3))*G(3,2)       + &
+         &       (55.*G(1,2)*G(2,1) + 22.5*G(1,1)*G(2,2))*G(3,3)))/16.
+    case (6)
+       cotun_poly_sun = (7776.*(1.*G(1,1)*G(2,3)*G(3,2) + 1.*G(1,2)*G(2,1)*G(3,3))    + &
+         &    6.*((-481.*G(1,3)*G(2,2) - 156.*G(1,2)*G(2,3))*G(3,1)   + &
+         &       (-840.*G(1,3)*G(2,1) - 1507.*G(1,1)*G(2,3))*G(3,2)   + &
+         &       (-1342.*G(1,2)*G(2,1) - 147.5*G(1,1)*G(2,2))*G(3,3)) + &
+         &    216.*(6*(-12.*G(1,3)*G(2,1) - 18.*G(1,1)*G(2,3))*G(3,2) + &
+         &       (-105.*G(1,2)*G(2,1) - 1.5*G(1,1)*G(2,2))*G(3,3))    + &
+         &    36.*((37.*G(1,3)*G(2,2) + 12.*G(1,2)*G(2,3))*G(3,1)     + &
+         &       (768.*G(1,3)*G(2,1) + 661.*G(1,1)*G(2,3))*G(3,2)     + &
+         &       (619.*G(1,2)*G(2,1) + 26.*G(1,1)*G(2,2))*G(3,3))     + &
+         &    6.*(49.*(1.*G(1,3)*G(2,2) + 1.*G(1,2)*G(2,3))*G(3,1)    + &
+         &       (49.*G(1,3)*G(2,1) + 133.*G(1,1)*G(2,3))*G(3,2)      + &
+         &       (112.*G(1,2)*G(2,1) + 45.5*G(1,1)*G(2,2))*G(3,3)))/36.
+    case (8)
+       cotun_poly_sun = (32768*(1.*G(1,1)*G(2,3)*G(3,2) + 1.*G(1,2)*G(2,1)*G(3,3))    + &
+         &    8*((-1105.*G(1,3)*G(2,2) - 272.*G(1,2)*G(2,3))*G(3,1)   + &
+         &       (-1872.*G(1,3)*G(2,1) - 3305.*G(1,1)*G(2,3))*G(3,2)  + &
+         &       (-2949.*G(1,2)*G(2,1) - 252.5*G(1,1)*G(2,2))*G(3,3)) + &
+         &    512*(8*(-16.*G(1,3)*G(2,1) - 22.*G(1,1)*G(2,3))*G(3,2)  + &
+         &       (-172.*G(1,2)*G(2,1) - 1.5*G(1,1)*G(2,2))*G(3,3))    + &
+         &    64*((65.*G(1,3)*G(2,2) + 16.*G(1,2)*G(2,3))*G(3,1)      + &
+         &       (1744.*G(1,3)*G(2,1) + 1281.*G(1,1)*G(2,3))*G(3,2)   + &
+         &       (1209.*G(1,2)*G(2,1) + 34.*G(1,1)*G(2,2))*G(3,3))    + &
+         &    8*(81.*(1.*G(1,3)*G(2,2) + 1.*G(1,2)*G(2,3))*G(3,1)     + &
+         &       (81.*G(1,3)*G(2,1) + 225.*G(1,1)*G(2,3))*G(3,2)      + &
+         &       (189.*G(1,2)*G(2,1) + 76.5*G(1,1)*G(2,2))*G(3,3)))/64.
+    end select
+  end function cotun_poly_sun
+
+
+!> #44: the matrices of Predefined_Obs_dimer_eq(i,m,j,n) (GRC(a,b) = delta - G(b,a)) and its value, N_FL = 1 with
+!> N_SUN = 4, 6, 8, or N_FL = 2
+  Complex (Kind=Kind(0.d0)) function dimer_any(i, m, j, n, nd, nfl, nsun, Gm)
+    Implicit none
+    !$omp declare target
+    Integer, intent(in) :: i, m, j, n, nd, nfl, nsun
+    Complex (Kind=Kind(0.d0)), intent(in) :: Gm(nd,nd,nfl)
+    Complex (Kind=Kind(0.d0)) :: G1(4,4,2)
+    Integer :: p(4), a, c, f
+    p(1) = i; p(2) = m; p(3) = j; p(4) = n
+    do f = 1, min(nfl, 2)
+       do a = 1, 4
+          do c = 1, 4
+             G1(a,c,f) = - Gm(p(c),p(a),f)               ! c >= a: grc(p(a),p(c)); c < a: -gr(p(c),p(a))
+             if (c >= a .and. p(a) == p(c)) G1(a,c,f) = G1(a,c,f) + 1.d0
+          enddo
+       enddo
+    enddo
+    if (nfl == 1) then
+       dimer_any = dimer_poly_sun(G1(:,:,1), nsun)
+    else
+       dimer_any = dimer_poly_fl2(G1)
+    endif
+  end function dimer_any
+
+!> #44: Predefined_Obs_dimer_tau(i,m,j,n), N_FL = 1 with N_SUN = 4, 6, 8, or N_FL = 2 (the matrices of that routine)
+  Complex (Kind=Kind(0.d0)) function dimer_tau_any(i, m, j, n, nd, nfl, nsun, GT0, G0T, G00, GTT)
+    Implicit none
+    !$omp declare target
+    Integer, intent(in) :: i, m, j, n, nd, nfl, nsun
+    Complex (Kind=Kind(0.d0)), intent(in) :: GT0(nd,nd,nfl), G0T(nd,nd,nfl), G00(nd,nd,nfl), GTT(nd,nd,nfl)
+    Complex (Kind=Kind(0.d0)) :: G1(4,4,2), zmi, zjn
+    Integer :: f
+    zmi = (0.d0, 0.d0); if (m == i) zmi = (1.d0, 0.d0)
+    zjn = (0.d0, 0.d0); if (j == n) zjn = (1.d0, 0.d0)
+    do f = 1, min(nfl, 2)
+       G1(1,1,f) = 1.d0 - GTT(i,i,f); G1(1,2,f) = zmi - GTT(m,i,f);  G1(1,3,f) = - G0T(j,i,f);       G1(1,4,f) = - G0T(n,i,f)
+       G1(2,1,f) = - GTT(i,m,f);      G1(2,2,f) = 1.d0 - GTT(m,m,f); G1(2,3,f) = - G0T(j,m,f);       G1(2,4,f) = - G0T(n,m,f)
+       G1(3,1,f) = - GT0(i,j,f);      G1(3,2,f) = - GT0(m,j,f);      G1(3,3,f) = 1.d0 - G00(j,j,f); G1(3,4,f) = zjn - G00(n,j,f)
+       G1(4,1,f) = - GT0(i,n,f);      G1(4,2,f) = - GT0(m,n,f);      G1(4,3,f) = - G00(j,n,f);      G1(4,4,f) = 1.d0 - G00(n,n,f)
+    enddo
+    if (nfl == 1) then
+       dimer_tau_any = dimer_poly_sun(G1(:,:,1), nsun)
+    else
+       dimer_tau_any = dimer_poly_fl2(G1)
+    endif
+  end function dimer_tau_any
+
+!> #44: Predefined_Obs_Cotunneling(i_c, i_f, j_c, j_f), N_FL = 1 with N_SUN = 4, 6, 8 (the matrix of that routine; N_FL = 2 has no
+!> device form: plan_ok)
+  Complex (Kind=Kind(0.d0)) function cotun_any(i_c, i_f, j_c, j_f, nd, nsun, GT0, G0T, G00, GTT)
+    Implicit none
+    !$omp declare target
+    Integer, intent(in) :: i_c, i_f, j_c, j_f, nd, nsun
+    Complex (Kind=Kind(0.d0)), intent(in) :: GT0(nd,nd,1), G0T(nd,nd,1), G00(nd,nd,1), GTT(nd,nd,1)
+    Complex (Kind=Kind(0.d0)) :: G(3,3)
+    G(1,1) = 1.d0 - GTT(i_f,i_f,1); G(1,2) = - G0T(j_c,i_f,1); G(1,3) = - G0T(j_f,i_f,1)
+    G(2,1) = - GTT(i_f,i_c,1);      G(2,2) = - G0T(j_c,i_c,1); G(2,3) = - G0T(j_f,i_c,1)
+    G(3,1) = - GT0(i_f,j_f,1);      G(3,2) = - G00(j_c,j_f,1); G(3,3) = 1.d0 - G00(j_f,j_f,1)
+    cotun_any = cotun_poly_sun(G, nsun)
+  end function cotun_any
+
+!> #44: Predefined_Obs_dimer0_eq(i, m) of G, N_FL = 1 (any N_SUN) or N_FL = 2
+  Complex (Kind=Kind(0.d0)) function dimer0_any(i, m, nd, nfl, ns, Gm)
+    Implicit none
+    !$omp declare target
+    Integer, intent(in) :: i, m, nd, nfl
+    Real (Kind=Kind(0.d0)), intent(in) :: ns
+    Complex (Kind=Kind(0.d0)), intent(in) :: Gm(nd,nd,nfl)
+    Complex (Kind=Kind(0.d0)) :: zk, zn
+    zk = (0.d0, 0.d0); if (i == m) zk = (1.d0, 0.d0)
+    zn = cmplx(ns, 0.d0, kind(0.d0))
+    if (nfl == 1) then
+       dimer0_any = zn*(0.5d0 - Gm(i,i,1))*(0.5d0 - Gm(m,m,1)) + zn*zn*(zk - Gm(m,i,1))*Gm(i,m,1)
+    else
+       dimer0_any = (0.5d0 - Gm(i,i,1))*(0.5d0 - Gm(m,m,1)) + (0.5d0 - Gm(i,i,2))*(0.5d0 - Gm(m,m,2)) + &
+            &       (2.d0*zk - Gm(m,i,1) - Gm(m,i,2))*(Gm(i,m,1) + Gm(i,m,2))
+    endif
+  end function dimer0_any
+
   !> dimer correlation of the bonds bd(I,nb,1:2) (N_FL = 1, N_SUN = 2) into acc(:,1,:,:,k), acc0(:,k)
   Subroutine k_dimer(k, N, Nb, ns, wr, wi, nd, Gm, bd)
     Implicit none
@@ -1241,6 +1584,78 @@ Contains
        tacc0(no,k) = tacc0(no,k) + zs0*cmplx(wr,wi,kind(0.d0))
     enddo
   End Subroutine k_tbond
+
+  !> #44: k_dimer for N_FL = 1 with N_SUN = 4, 6, 8, or N_FL = 2 (dimer_any, dimer0_any)
+  Subroutine k_dimer_any(k, N, Nb, nfl, nsun, wr, wi, nd, Gm, bd)
+    Implicit none
+    Integer, intent(in) :: k, N, Nb, nfl, nsun, nd
+    Real (Kind=Kind(0.d0)), intent(in) :: wr, wi
+    Complex (Kind=Kind(0.d0)), intent(in) :: Gm(nd,nd,nfl)
+    Integer, intent(in) :: bd(N,Nb,2)
+    Integer :: m, imj, no, no2, I, J
+    Complex (Kind=Kind(0.d0)) :: s1, zs0
+    !$omp target teams distribute private(imj,no,no2,s1)
+    do m = 0, N*Nb*Nb - 1
+       imj = mod(m,N) + 1; no = mod(m/N,Nb) + 1; no2 = m/(N*Nb) + 1
+       s1 = (0.d0, 0.d0)
+       !$omp parallel do private(I,J) reduction(+:s1)
+       do I = 1, N
+          J = o_jc(I,imj)
+          s1 = s1 + dimer_any(bd(I,no,1), bd(I,no,2), bd(J,no2,1), bd(J,no2,2), nd, nfl, nsun, Gm)
+       enddo
+       !$omp end parallel do
+       acc(imj,1,no,no2,k) = acc(imj,1,no,no2,k) + s1*cmplx(wr,wi,kind(0.d0))
+    enddo
+    !$omp target teams distribute private(I,zs0)
+    do no = 1, Nb
+       zs0 = (0.d0, 0.d0)
+       !$omp parallel do private(I) reduction(+:zs0)
+       do I = 1, N
+          zs0 = zs0 + dimer0_any(bd(I,no,1), bd(I,no,2), nd, nfl, dble(nsun), Gm)
+       enddo
+       !$omp end parallel do
+       acc0(no,k) = acc0(no,k) + zs0*cmplx(wr,wi,kind(0.d0))
+    enddo
+  End Subroutine k_dimer_any
+
+  !> #44: k_tbond for N_FL = 1 with N_SUN = 4, 6, 8, or N_FL = 2 (dimer only) (dimer_tau_any, cotun_any, dimer0_any of GTT)
+  Subroutine k_tbond_any(k, sub, nt, wr, wi, N, Nb, nfl, nsun, nd, GT0, G0T, G00, GTT, bd)
+    Implicit none
+    Integer, intent(in) :: k, sub, nt, N, Nb, nfl, nsun, nd
+    Real (Kind=Kind(0.d0)), intent(in) :: wr, wi
+    Complex (Kind=Kind(0.d0)), intent(in) :: GT0(nd,nd,nfl), G0T(nd,nd,nfl), G00(nd,nd,nfl), GTT(nd,nd,nfl)
+    Integer, intent(in) :: bd(N,Nb,2)
+    Integer :: m, imj, no, no2, I, J, it
+    Complex (Kind=Kind(0.d0)) :: s1, zs0
+    it = nt + 1
+    !$omp target teams distribute private(imj,no,no2,s1)
+    do m = 0, N*Nb*Nb - 1
+       imj = mod(m,N) + 1; no = mod(m/N,Nb) + 1; no2 = m/(N*Nb) + 1
+       s1 = (0.d0, 0.d0)
+       !$omp parallel do private(I,J) reduction(+:s1)
+       do I = 1, N
+          J = o_jc(I,imj)
+          if (sub == OBS_TDIMER) then
+             s1 = s1 + dimer_tau_any(bd(I,no,1), bd(I,no,2), bd(J,no2,1), bd(J,no2,2), nd, nfl, nsun, GT0, G0T, G00, GTT)
+          else
+             s1 = s1 + cotun_any(bd(I,no,1), bd(I,no,2), bd(J,no2,1), bd(J,no2,2), nd, nsun, GT0, G0T, G00, GTT)
+          endif
+       enddo
+       !$omp end parallel do
+       tacc(imj,it,no,no2,k) = tacc(imj,it,no,no2,k) + s1*cmplx(wr,wi,kind(0.d0))
+    enddo
+    if (sub /= OBS_TDIMER) return
+    !$omp target teams distribute private(I,zs0)
+    do no = 1, Nb
+       zs0 = (0.d0, 0.d0)
+       !$omp parallel do private(I) reduction(+:zs0)
+       do I = 1, N
+          zs0 = zs0 + dimer0_any(bd(I,no,1), bd(I,no,2), nd, nfl, dble(nsun), GTT)
+       enddo
+       !$omp end parallel do
+       tacc0(no,k) = tacc0(no,k) + zs0*cmplx(wr,wi,kind(0.d0))
+    enddo
+  End Subroutine k_tbond_any
 
   !> the run-time weights of a step to the device (ob_w(1:nw)), per measurement
   Subroutine put_weights(w, nw)

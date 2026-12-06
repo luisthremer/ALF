@@ -93,7 +93,7 @@
 !> @brief
 !> Time-displaced dimer-dimer correlation of the bonds (see Predefined_Obs_eq_Dimer_measure): Obs_Latt(imj,NT+1,..)
 !> += Predefined_Obs_dimer_tau, Obs_Latt0 += Predefined_Obs_dimer0_eq of GTT, times ZP ZS. Device form: step TBOND
-!> (N_FL = 1, N_SUN = 2 on the device; other cases make the plan a host one).
+!> (on the device for N_FL = 1 with N_SUN = 2, 4, 6, 8 and for N_FL = 2; other cases make the plan a host one).
 !--------------------------------------------------------------------
       Subroutine Predefined_Obs_tau_Dimer_measure( Latt, bonds, NT, GT0, G0T, G00, GTT, N_SUN, ZS, ZP, Obs )
 
