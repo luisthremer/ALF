@@ -230,9 +230,11 @@ Contains
     if (tb_on) then
        allocate(t_Q(n2,n2), t_W(n2,n2), t_bW(n2,nb), t_nrm(n2))
        call Dev_map_tau_bgs()
-       write(line,'(A,I0,A,F0.1,A)') 'GPU tau CGR2_2: gpu_tau_bgs (EXPERIMENTAL) ON: QR of the 2N x 2N matrix by pre-pivot + BCGS2 ' // &
-            & '(scaled CholeskyQR2 panels, nb = ', nb, ', Cholesky on the host), no det(Q), Q applied by ZGEMM; Householder ' // &
-            & 'fallback (la_zqrpp of the restored matrix) on Cholesky failure or ||Q^H Q - I||_max > 1e-12; extra device memory ', &
+       write(line,'(A,I0,A)') 'GPU tau CGR2_2: gpu_tau_bgs (EXPERIMENTAL) ON: QR of the 2N x 2N matrix by pre-pivot + BCGS2 ' // &
+            & '(scaled CholeskyQR2 panels, nb = ', nb, ', Cholesky on the host), no det(Q), Q applied by ZGEMM'
+       call info_line(trim(line))
+       write(line,'(A,F0.1,A)') 'GPU tau CGR2_2: gpu_tau_bgs Householder fallback (la_zqrpp of the restored matrix) on Cholesky ' // &
+            & 'failure or ||Q^H Q - I||_max > 1e-12; extra device memory ', &
             & (2.d0*16.d0*real(n2,kind(0.d0))**2 + 16.d0*real(n2,kind(0.d0))*nb + 8.d0*n2)/1048576.d0, ' MiB'
        call info_line(trim(line))
     elseif (len_trim(reason) > 0) then
