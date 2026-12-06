@@ -21,16 +21,28 @@
   'tau observables, end of bin' (hook `Device_obs_flush`).
 - `measure = "host"` in the acceleration file keeps the GPU path and measures on the host (reason `measure = host`).
 
-## Formulas that stay on the host (listed as the ticket asks)
+## Formulas that stay on the host
+Since the coverage ticket (branch cm/dev/coverage-obs) every supported model measures equal time and Ltau = 1 on the
+device under sequential updates (ctest `gpu-obs-cover-<model>`, one per model of Prog/Hamiltonians.list, fails
+otherwise). Left on the host:
 | Model | Formula (helper) | Effect | Synchronisation point |
 |---|---|---|---|
-| Kondo | dimer and cotunnelling, time displaced (`Predefined_Obs_tau_Dimer_measure`, `_tau_Cotunneling_measure`) | equal time on the device, tau-resolved on the host | tau pass: host `TAU_M` (the device tau pass is off: "device tau observables inactive") |
-| Spin_Peierls | dimer, time displaced (`Predefined_Obs_tau_Dimer_measure`) | as Kondo | as Kondo |
 | Spin_Peierls | phonon observables (fields only, no G) | stay inline in `Obser`/`ObserT` (no G read, run on the host in every mode) | none needed |
-| Hubbard_Plain_Vanilla | Green/spin/density in one pass (`Predefined_Obs_{eq,tau}_SpinDen_measure`), and Calc_Fl reconstruction | whole model on the host | 'G, after the device update' |
-| Z2_Matter | site parity sum and correlation, Green with site signs (`Predefined_Obs_parity_sum`, `_eq_parity_measure`, `_eq_Green_sign_measure`) | whole model on the host | 'G, after the device update' |
-| any | Langevin / HMC / global MALA with Ltau = 1 | measurements in the host `Tau_m` | as before (#29) |
-| Kondo, Spin_Peierls on GPU=amd | dimer, equal time (`Predefined_Obs_eq_Dimer_measure`): the device step aborts on the MI210 (KNOWN_ISSUES T28-1) | whole model on the host (reason 'dimer correlation on GPU=amd (KNOWN_ISSUES T28-1)') | 'G, after the device update' (`gpu_g_host`) |
+| any | Langevin / HMC / global MALA with Ltau = 1 | measurements in the host `Tau_m` (GTT is propagated by the forces inside the tau pass; a device form needs the forces slot inside the tau pass, not a formula) | as before (#29) |
+| Kondo, Spin_Peierls on GPU=amd | dimer, equal time and tau (`Predefined_Obs_eq_Dimer_measure`, `_tau_Dimer_measure`, `_tau_Cotunneling_measure`): the device step aborts on the MI210 (KNOWN_ISSUES T28-1) | whole model on the host (reason 'dimer correlation on GPU=amd (KNOWN_ISSUES T28-1)') | 'G, after the device update' (`gpu_g_host`) |
+| any | dimer and cotunneling with N_FL /= 1 or N_SUN /= 2 (e.g. Spin_Peierls with N_FL = 2) | the device forms are the N_FL = 1, N_SUN = 2 polynomials; other cases are measured on the host with the reason in the info line | 'G, after the device update' |
+
+Device forms added by the coverage ticket:
+- `Predefined_Obs_{eq,tau}_SpinDen_measure` (Plain_Vanilla): the predefined Green (tau: scale N_FL, the host sums the
+  flavours without 1/N_FL), SpinMz without background (`latt0 = .false.`) and Den correlations.
+- `Predefined_Obs_parity_sum`, `_eq_parity_measure`, `_eq_Green_sign_measure` (Z2_Matter): steps WSUM / WCORR with the
+  field weights of the slice uploaded per measurement (named point 'field weights of the measurement', N or N^2 + N reals).
+- `Predefined_Obs_tau_Dimer_measure`, `_tau_Cotunneling_measure` (Kondo, Spin_Peierls): step TBOND; the device tau pass
+  is on for these models now.
+- Calc_Fl: `Predefined_Obs_reconstruct`, `_reconstruct_tau` (Plain_Vanilla's GR/GRT_reconstruction call them): steps
+  RECON / TRECON; the plans record the reconstruction before Obser / ObserT (the order of measure_mod), and the device
+  tau pass runs with Calc_Fl. A model whose reconstruction does not use the helpers is measured on the host
+  ('Calc_Fl reconstruction outside the Predefined_Obs helpers').
 
 ## Figures (2026-12-05/06)
 - Host S1 of the model conversions (strict flags): 31 cases byte-identical. Production flags: Hubbard, tV, Z2, LRC

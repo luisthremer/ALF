@@ -36,8 +36,9 @@
 !> @brief
 !> Site parity (1 - 2 n_i)^N_SUN of a one-orbital lattice (flavour 1, sites i = 1..Latt%N) times factors of bosonic
 !> fields, and the Green function times a sign per site (ticket luisthremer/ALF#28: the loops of the Z2_Matter model).
-!> The field factors are computed by the model. Host only (powers of N_SUN): a device plan with them is measured on the
-!> host. The model counts the measurement.
+!> The field factors are computed by the model. Device form: the factors are handed to the device per measurement
+!> (Predefined_Obs_device steps WSUM, WCORR); in device mode GRC is not formed and the device reads its own G.
+!> The model counts the measurement.
 !--------------------------------------------------------------------
 module Predefined_Obs_Parity
   use Observables, only: Obser_Latt
