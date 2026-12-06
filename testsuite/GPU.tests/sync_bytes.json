@@ -2,7 +2,7 @@
  "CUDA": {
   "glob-mz": 622438,
   "hmc-su2": 107204,
-  "kondo-auto": 1054723,
+  "kondo-auto": 1030145,
   "kondo-standard": 713677,
   "lang-mz": 41627,
   "lrc-lang": 37079,
@@ -24,7 +24,7 @@
  "HOST": {
   "glob-mz": 607885,
   "hmc-su2": 96399,
-  "kondo-auto": 1098675,
+  "kondo-auto": 1054983,
   "kondo-standard": 704073,
   "lang-mz": 35218,
   "lrc-lang": 33874,
@@ -49,7 +49,7 @@
  "ONEMKL": {
   "glob-mz": 621447,
   "hmc-su2": 106767,
-  "kondo-auto": 1049955,
+  "kondo-auto": 1032887,
   "kondo-standard": 711362,
   "lang-mz": 41362,
   "lrc-lang": 36946,
