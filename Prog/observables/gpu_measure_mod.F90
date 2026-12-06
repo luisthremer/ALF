@@ -75,7 +75,7 @@ Use measure_mod, only: Measure_eq_host, Measure_tau_host
        &                       Dev_unmap_obs_gw, Dev_unmap_obs_tau, Dev_unmap_obs_ts, Dev_unmap_symm, G_d, GT0_d, &
        &                       o_jc, ob_ti, ob_te, ob_tc, ob_tg, ob_vacc, ob_tx, ob_w, acc, acc0, tacc, tacc0, Asy, Bsy, &
        &                       Tmp, Gw, Ts, &
-       &                       ft_P, ft_X, ft_Y, Sync_to_device, Sync_to_host
+       &                       ft_P, ft_X, ft_Y, Sync_to_device, Sync_to_device_r, Sync_to_host
   Use gpu_state_mod, only: gpu_active, g_dev_ok, td_symm_active, info_line, gpu_env_is
   Use gpu_stab_mod, only: gpu_stab_on
   Use gpu_wrap_mod, only: gpu_symm_build
@@ -405,8 +405,8 @@ Contains
     enddo
     allocate(ob_ti(max(obs_nti,1)), ob_te(8,max(obs_nterm,1)), ob_tc(max(obs_nterm,1)), ob_tg(3,max(obs_ntarget,1)))
     allocate(ob_tx(max(obs_ntx,1)), ob_w(max(maxval(obs_steps(1:max(obs_plan_hi(OBS_PLAN_EQ),1))%nw),1)))
-    ob_tx = (0.d0, 0.d0); ob_w = (0.d0, 0.d0)
-    if (obs_ntx > 0) ob_tx(1:obs_ntx) = cmplx(obs_tx(1:obs_ntx), 0.d0, kind(0.d0))
+    ob_tx = 0.d0; ob_w = 0.d0
+    if (obs_ntx > 0) ob_tx(1:obs_ntx) = obs_tx(1:obs_ntx)
     ob_ti = 1; ob_te = 1; ob_tc = (0.d0, 0.d0); ob_tg = 1
     if (obs_nti > 0) ob_ti(1:obs_nti) = obs_ti(1:obs_nti)
     if (obs_nterm > 0) then
@@ -1145,9 +1145,9 @@ Contains
   Subroutine put_weights(w, nw)
     Integer, intent(in) :: nw
     Real (Kind=Kind(0.d0)), intent(in) :: w(nw)
-    ob_w(1:nw) = cmplx(w, 0.d0, kind(0.d0))
+    ob_w(1:nw) = w
     ! H->D: weights of the bosonic fields of this slice (N or N^2 + N reals)
-    call Sync_to_device('field weights of the measurement', nw, ob_w)
+    call Sync_to_device_r('field weights of the measurement', nw, ob_w)
   End Subroutine put_weights
 
   Subroutine eng_wsum(k, w, nw, Z)
@@ -1269,7 +1269,7 @@ Contains
     Logical, intent(in) :: ph, cj
     Integer, intent(in) :: nfr, nfc, n, nd, nfl, nx
     Complex (Kind=Kind(0.d0)), intent(inout) :: Gm(nd,nd,nfl)
-    Complex (Kind=Kind(0.d0)), intent(in) :: X(nx)          ! sign table X(n,n) (ph), else unused
+    Real (Kind=Kind(0.d0)), intent(in) :: X(nx)             ! sign table X(n,n) (ph), else unused
     Integer :: i, j
     Complex (Kind=Kind(0.d0)) :: z
     !$omp target teams distribute parallel do collapse(2) private(z)
@@ -1307,7 +1307,7 @@ Contains
     Logical, intent(in) :: ph, cj
     Integer, intent(in) :: nfr, nfc, n, nd, nfl, nx
     Complex (Kind=Kind(0.d0)), intent(inout) :: GT0(nd,nd,nfl), G0T(nd,nd,nfl)
-    Complex (Kind=Kind(0.d0)), intent(in) :: X(nx)          ! sign table X(n,n) (ph), else unused
+    Real (Kind=Kind(0.d0)), intent(in) :: X(nx)             ! sign table X(n,n) (ph), else unused
     Integer :: i, j
     Complex (Kind=Kind(0.d0)) :: a, b
     Real (Kind=Kind(0.d0)) :: x1

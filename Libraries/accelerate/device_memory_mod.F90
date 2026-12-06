@@ -206,7 +206,8 @@ module device_memory_mod
   ! partner table o_jc of Latt%imj; accumulators: correlations (acc, acc0, tacc, tacc0), local observables (ob_vacc);
   ! sign tables of the reconstruction steps (ob_tx, static), weights of the bosonic fields of a measurement (ob_w, per call)
   Integer, Allocatable :: o_jc(:,:), ob_ti(:), ob_te(:,:), ob_tg(:,:)
-  Complex (Kind=Kind(0.d0)), Allocatable :: ob_tc(:), ob_vacc(:), ob_tx(:), ob_w(:)
+  Complex (Kind=Kind(0.d0)), Allocatable :: ob_tc(:), ob_vacc(:)
+  Real (Kind=Kind(0.d0)), Allocatable :: ob_tx(:), ob_w(:)
   Complex (Kind=Kind(0.d0)), Allocatable :: acc(:,:,:,:,:), acc0(:,:), tacc(:,:,:,:,:), tacc0(:,:)
   Complex (Kind=Kind(0.d0)), Allocatable :: Asy(:,:,:), Bsy(:,:,:), Tmp(:,:), Gw(:,:,:), Ts(:,:,:,:)
   Complex (Kind=Kind(0.d0)), Allocatable :: ft_P(:,:), ft_X(:,:), ft_Y(:,:)
@@ -611,7 +612,8 @@ contains
   Subroutine Dev_map_obs()
     Character (len=*), parameter :: P = 'observable tables'
     !$omp target enter data map(alloc: o_jc, ob_ti, ob_te, ob_tc, ob_tg, ob_vacc, ob_tx, ob_w, acc, acc0)
-    call Sync_to_device(P, size(ob_tx), ob_tx)
+    ! the sign tables only if a reconstruction step has one (all zero: no table; the copy form reads none)
+    if (any(ob_tx /= 0.d0)) call Sync_to_device_r(P, size(ob_tx), ob_tx)
     call Sync_to_device_i(P, size(o_jc), o_jc)
     call Sync_to_device_i(P, size(ob_ti), ob_ti)
     call Sync_to_device_i(P, size(ob_te), ob_te)
