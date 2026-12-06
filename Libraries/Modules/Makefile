@@ -105,10 +105,11 @@ alf_vxb_none.o: alf_vxb_none.c
 alf_vxb_host.o: alf_vxb_host.cpp alf_vxb_body.h
 	$(CXX) -O2 -std=c++17 -fno-exceptions $(SRCINC) -c $< -o $@
 # experimental gpu_vxb_host: the same body on one host thread, every GPU build; no fast-math (-std=c++17: no FMA contraction
-# by GCC), -march=native of the build host by default (VXH_ARCH=: portable)
+# by GCC; icpx defaults to -fp-model=fast, so precise is asked for), -march=native of the build host by default (VXH_ARCH=: portable)
 VXH_ARCH ?= -march=native
+VXH_FP := $(if $(findstring icpx,$(CXX)),-fp-model=precise,)
 alf_vxb_hostexec.o: alf_vxb_hostexec.cpp alf_vxb_body.h
-	$(CXX) -O3 $(VXH_ARCH) -std=c++17 -fno-exceptions $(SRCINC) -c $< -o $@
+	$(CXX) -O3 $(VXH_ARCH) $(VXH_FP) -std=c++17 -fno-exceptions $(SRCINC) -c $< -o $@
 alf_vxb_cuda.o: alf_vxb_cuda.cu alf_vxb_body.h
 	$(NVCC) -O3 -std=c++17 -arch=sm_$(VXB_SM) $(SRCINC) -c $< -o $@
 
