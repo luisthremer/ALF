@@ -95,7 +95,24 @@ For 572463 (sacct unreachable) the time is from the first file the job wrote (ab
 
 Final (2026-12-06, spec #2 closed): SuperMUC total 16.11 GPU-h of 1000. No job running or queued on SuperMUC, the A30 or locally at close.
 
-## Coverage phase (spec luisthremer/ALF#37)
+## Spec #37 (coverage phase)
+
+| date | job id | machine | node-h | GPU-h | purpose |
+|---|---|---|---|---|---|
+| 2026-12-06 | 572651 | SuperMUC-NG Ph2, partition test, 1 node (one tile used) | 0.07 (about 4 min) | 0.27 | #38 at 3f115146, DEBUG build (GPU=intel AOT pvc): gpu_e2e.py retargeted cases (pv-*, kondo-*, sp-*, z2-propose-s0, `--debug-build`): PASSED, confout byte-identical in every case. The replay part only printed "skipped" (the job script lacked `--debug-build`; rerun as 572679) |
+| 2026-12-06 | 572653 | SuperMUC-NG Ph2, partition test, 1 node (one tile used) | 0.45 (26 min 43 s) | 1.78 | #38 device time per sweep, production builds of c64c3cba (OLD) and 3f115146 (NEW), Ltau 1, Beta 4, NSweep 2, NBin 5, order OLD/NEW then NEW/OLD: pv16 4.73/4.76 vs 3.73/3.75 s/sweep, kondo12 6.36/6.39 vs 5.94/5.97, sp12 wall 100.8/100.8 vs 98.4/99.9 s, z2_12 16.34/16.28 vs 19.51/19.43 (slower: KNOWN_ISSUES T38-1) |
+| 2026-12-06 | 572673 | SuperMUC-NG Ph2, partition test, 1 node (one tile used) | 0.15 (9 min 16 s) | 0.62 | #38 Z2_Matter 12x12 slot profile, production build of ae305d54: Ltau 1 default 19.48 s/sweep, `measure = host` 16.40, `time_displaced = host` 16.10; Ltau 0 default 16.20, `measure = host` 16.12: the device tau pass is the extra time, not the observables (T38-1) |
+| 2026-12-06 | 572679 | SuperMUC-NG Ph2, partition test, 1 node (one tile used) | 0.06 (about 3.5 min) | 0.24 | #38 at ae305d54, DEBUG build: replay (S2) 22 cases; 19 OK, 3 FAILED only on the byte record (kondo-standard, kondo-auto, sp-submatrix-N4: tau accumulators flushed per bin, now on the device; records updated in 242421bd), new records z2-ltau1, pv-negU; gpu_e2e.py retargeted cases PASSED |
+| 2026-12-06 | (no Slurm, nohup) | A30 (`ssh nividia`) | 0.06 (228 s) | - | #38 at 3f115146, DEBUG build (PGI noMPI GPU=nvidia cc80): replay and gpu_e2e.py retargeted cases: e2e PASSED; replay failed only on byte records (+3 bytes per sweep from an empty sign-table copy, Z2 field weights as complex: both fixed in ae305d54) |
+| 2026-12-06 | (no Slurm, nohup) | A30 (`ssh nividia`) | 0.11 (386 s) | - | #38 at ae305d54, DEBUG build: replay failed only on the byte records of kondo-standard, kondo-auto, sp-submatrix-N4 (as 572679); gpu_e2e.py retargeted cases PASSED. Then `--update-bytes` run (CUDA records in 242421bd): PASSED |
+| 2026-12-06 | (no Slurm, nohup) | A30 (`ssh nividia`) | 0.6 (short runs) | - | #38 Z2_Matter slot profile, DEBUG build of ae305d54, Ltau 1, device tau pass vs `time_displaced = host` (s/sweep): L12 9.74 vs 8.30, L16 17.6 vs 16.0, L20 29.9 vs 27.5, L24 45.1 vs 43.3, L28 64.5 vs 68.6 (device faster from L28 on); L12 Ltau 0: 8.25 vs `measure = host` 8.14 (T38-1) |
+| 2026-12-06 | (no Slurm, nohup) | MI210 (`ssh amd`) | 0.01 | - | #38 at 3f115146 (AMDGPU noMPI GPU=amd): lib and program build. Compile only |
+
+SuperMUC total of spec #37 rows above (#38): 0.27 + 1.78 + 0.62 + 0.24 = 2.91 GPU-h. sacct printed nothing for these jobs; 572653 and
+572673 times are from the job's own start/end stamps, 572651 from the start squeue showed (about 12:26) to the last write of its
+output file (12:30:15), 572679 from its first output directory (13:11:06) to the last write of its output file (13:14:36).
+
+### Ticket #39 (vertex blocks by declared property)
 
 | date | job id | machine | node-h | GPU-h | purpose |
 |---|---|---|---|---|---|

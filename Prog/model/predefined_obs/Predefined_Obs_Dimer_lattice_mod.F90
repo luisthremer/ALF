@@ -44,7 +44,7 @@
       Use Lattices_v3, only: Lattice
       Use Predefined_Obs_Dimer, only: Predefined_Obs_dimer0_eq, Predefined_Obs_dimer_eq, Predefined_Obs_dimer_tau, &
            &                          Predefined_Obs_Cotunneling
-      Use Predefined_Obs_device, only: obs_mode, OBS_HOST, OBS_RECORD, Obs_dev_dimer, Obs_dev_host_only
+      Use Predefined_Obs_device, only: obs_mode, OBS_HOST, Obs_dev_dimer, Obs_dev_tbond, OBS_TDIMER, OBS_COTUN
 
       Implicit none
 
@@ -92,7 +92,8 @@
 !-------------------------------------------------------------------
 !> @brief
 !> Time-displaced dimer-dimer correlation of the bonds (see Predefined_Obs_eq_Dimer_measure): Obs_Latt(imj,NT+1,..)
-!> += Predefined_Obs_dimer_tau, Obs_Latt0 += Predefined_Obs_dimer0_eq of GTT, times ZP ZS. Host only.
+!> += Predefined_Obs_dimer_tau, Obs_Latt0 += Predefined_Obs_dimer0_eq of GTT, times ZP ZS. Device form: step TBOND
+!> (N_FL = 1, N_SUN = 2 on the device; other cases make the plan a host one).
 !--------------------------------------------------------------------
       Subroutine Predefined_Obs_tau_Dimer_measure( Latt, bonds, NT, GT0, G0T, G00, GTT, N_SUN, ZS, ZP, Obs )
 
@@ -104,8 +105,8 @@
         Integer :: I, J, nb_I, nb_J, imj, N_FL
         Complex (Kind=Kind(0.d0)) :: Z
 
-        If (obs_mode == OBS_RECORD) Then
-           Call Obs_dev_host_only('dimer tau')
+        If (obs_mode /= OBS_HOST) Then
+           Call Obs_dev_tbond(OBS_TDIMER, Latt, bonds, N_SUN, NT, ZS, ZP, GT0, G0T, G00, GTT, Obs, .true.)
            Return
         endif
         N_FL = Size(GT0,3)
@@ -129,7 +130,7 @@
 !-------------------------------------------------------------------
 !> @brief
 !> Time-displaced cotunneling correlation of the bonds (c, f) = bonds(I, nb, 1:2) (see Predefined_Obs_Cotunneling):
-!> Obs_Latt(imj,NT+1,nb_I,nb_J) += Predefined_Obs_Cotunneling times ZP ZS. Host only.
+!> Obs_Latt(imj,NT+1,nb_I,nb_J) += Predefined_Obs_Cotunneling times ZP ZS. Device form: step TBOND (as the dimer).
 !--------------------------------------------------------------------
       Subroutine Predefined_Obs_tau_Cotunneling_measure( Latt, bonds, NT, GT0, G0T, G00, GTT, N_SUN, ZS, ZP, Obs )
 
@@ -141,8 +142,8 @@
         Integer :: I, J, nb_I, nb_J, imj, N_FL
         Complex (Kind=Kind(0.d0)) :: Z
 
-        If (obs_mode == OBS_RECORD) Then
-           Call Obs_dev_host_only('cotunneling tau')
+        If (obs_mode /= OBS_HOST) Then
+           Call Obs_dev_tbond(OBS_COTUN, Latt, bonds, N_SUN, NT, ZS, ZP, GT0, G0T, G00, GTT, Obs, .false.)
            Return
         endif
         N_FL = Size(GT0,3)
