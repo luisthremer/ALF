@@ -1,10 +1,28 @@
 ! Machine file (acceleration file) for SuperMUC-NG Phase 2 (LRZ), Intel Data Center GPU Max 1550, build GPU=intel;
 ! job script: JobfileSuperMUC-NG-Phase2.sh. Copy it into the run directory and name it in &VAR_QMC:
 !     Accel_file = "Accel_SuperMUC-NG-Phase2"
-! Source of the values: node benchmark docs/benchmarks/sng2/README.md (Sequential_scheme = auto, N_delay = 64).
-! "auto" picks submatrix for diagonal vertices (Hubbard) and the standard update for non-diagonal ones (Kondo, tV,
-! Spin_Peierls) on the device (ai/DESIGN.md, "The device path").
+! Every line below is measured faster on the Max 1550 at Nwrap 10 (median of 3, s/sweep); source in parentheses (PR = fork pull request).
+!
+! Sequential_scheme = auto, N_delay = 64: node benchmark docs/benchmarks/sng2/README.md. "auto" picks submatrix for diagonal
+!   vertices (Hubbard) and the standard update for non-diagonal ones (Kondo, tV, Spin_Peierls) on the device.
+! gpu_stab_bgs, gpu_stab_bgs_cgr: QR without the vendor routine, decompose and CGR. Hubbard H1024 (1 process x 3 threads: PR 72, job 573068,
+!   2.534 -> 1.851, x1.37; H576 x1.15). At the production layout of the job script (4 processes per tile x 3 threads, job 573401,
+!   median of 3 rounds): 3.845 -> 3.350 s/sweep, -12.9 %. Ignored in STABLOG / STAB3 builds (the info file says so).
+!   Experimental settings: they need allow_experimental. The panel Cholesky runs on the host (host-assisted in the DEVICE COVERAGE
+!   box; coverage_strict does not stop).
+! gpu_vxb_host: the vertex chain of tV and Kondo on one host core. At 4 x 3 (job 573401, median of 3): tV T1024 11.417 -> 8.886
+!   (-22.2 %), Kondo K1152 4.886 -> 4.268 (-12.6 %). With 1 x 3 (PR 73, job 573249): -27.8 % / -18.0 %. Portable host object.
+!   Host-assisted; a model not in the list keeps the device chain.
+!
+! Not switched on: gpu_meas_symm_fact (Symm half step by group kernels). PR 71 measured it on the A30 only: faster at N = 1024
+!   (-6.5 % Ltau 0, -10.5 % Ltau 1), slower at N <= 576 (+2 to +18 %); no gain seen on the Max in the R&D night. To switch it
+!   on, remove the "!" of the line at the end of the group.
 &ACCEL
-Sequential_scheme = "auto"
-N_delay           = 64
+allow_experimental = .true.
+Sequential_scheme  = "auto"
+N_delay            = 64
+gpu_stab_bgs       = .true.
+gpu_stab_bgs_cgr   = .true.
+gpu_vxb_host       = "tV, Kondo"
+! gpu_meas_symm_fact = .true.
 /
