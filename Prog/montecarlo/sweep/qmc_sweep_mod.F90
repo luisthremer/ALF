@@ -61,6 +61,8 @@ Module qmc_sweep_mod
   Use accelerate_mod, only: Measure_eq
   Use slot_walker_sync_mod, only: Walker_sync_g, SYNC_G_MEASURE, SYNC_G_TAU_P_STAB, SYNC_G_TAU_P_END, SYNC_G_TAU_M
   Use device_memory_mod, only: G_d
+  Use device_path_mod, only: Slot_timer_start, Slot_timer_stop, ST_SWEEP, ST_BEGIN, ST_WRAP, ST_STAB, ST_SYNCG, ST_MEAS, &
+       &                     ST_TAUM, ST_TAUP
   Use QMC_runtime_var, only: get_Propose_S0, get_Nt_sequential_start, get_Nt_sequential_end, &
        &                     get_N_Global_tau, get_Sequential_MALA, get_Delta_t_MALA_sequential, &
        &                     get_Max_Force_MALA_sequential, get_N_Global_tau_MALA, &
@@ -84,6 +86,7 @@ Module qmc_sweep_mod
       Type (qmc_walker_t), intent(inout) :: group(:)
       Integer :: NST, NTAU, NTAU1
 
+      Call Slot_timer_start(ST_SWEEP)
       ! Propagation from 1 to Ltrot
       ! Set the right storage to 1
       Call Stab_begin_group(group, +1)
@@ -100,6 +103,7 @@ Module qmc_sweep_mod
 
          IF (NTAU1.GE. get_LOBS_ST() .AND. NTAU1.LE. get_LOBS_EN() ) Call Measure_slice(group, NTAU1)
       ENDDO
+      Call Slot_timer_stop(ST_SWEEP)
     end Subroutine Sweep_up
 
     !--------------------------------------------------------------------
@@ -114,6 +118,7 @@ Module qmc_sweep_mod
       Type (qmc_walker_t), intent(inout) :: group(:)
       Integer :: NST, NTAU, NTAU1
 
+      Call Slot_timer_start(ST_SWEEP)
       Call Stab_begin_group(group, -1)
 
       NST = group(1)%NSTM-1
@@ -141,6 +146,7 @@ Module qmc_sweep_mod
       ! udvst(1..Nstm) contains fresh left propagations from the backward
       ! sweep, so calling tau_p with NST_IN=0 is correct here.
       IF ( get_LTAU() == 1 .and. Projector .and. group(1)%Stab_nt(1) > THTROT+1 ) Call Tau_p_group(group, 0, SYNC_G_TAU_P_END)
+      Call Slot_timer_stop(ST_SWEEP)
     end Subroutine Sweep_down
 
     !> @brief Start of a sweep (slot stabilisation, Stab_begin) for every walker of the group.
@@ -150,7 +156,9 @@ Module qmc_sweep_mod
       Integer :: iw
       Do iw = 1, size(group)
          Call Walker_select(group, iw)
+         Call Slot_timer_start(ST_BEGIN)
          Call Stab_begin(group(iw), dir)
+         Call Slot_timer_stop(ST_BEGIN)
          Call Walker_release(group, iw)
       Enddo
     end Subroutine Stab_begin_group
@@ -163,6 +171,7 @@ Module qmc_sweep_mod
       Integer :: iw
       Do iw = 1, size(group)
          Call Walker_select(group, iw)
+         Call Slot_timer_start(ST_WRAP)
          If (dir == +1) then
             CALL WRAPGRUP(group(iw)%GR,NTAU,group(iw)%PHASE,get_Propose_S0(), get_Nt_sequential_start(), get_Nt_sequential_end(), &
                  &        get_N_Global_tau(), &
@@ -174,6 +183,7 @@ Module qmc_sweep_mod
                  &        get_Sequential_MALA(), get_Delta_t_MALA_sequential(), get_Max_Force_MALA_sequential(), &
                  &        get_N_Global_tau_MALA(), get_delta_t_MALA_global_tau(), get_Max_Force_MALA_global_tau())
          endif
+         Call Slot_timer_stop(ST_WRAP)
          Call Walker_release(group, iw)
       Enddo
     end Subroutine Wrap_slice
@@ -185,7 +195,9 @@ Module qmc_sweep_mod
       Integer :: iw
       Do iw = 1, size(group)
          Call Walker_select(group, iw)
+         Call Slot_timer_start(ST_STAB)
          Call Stabilise(group(iw), nst, dir)
+         Call Slot_timer_stop(ST_STAB)
          Call Walker_release(group, iw)
       Enddo
     end Subroutine Stabilise_group
@@ -202,12 +214,16 @@ Module qmc_sweep_mod
       Do iw = 1, size(group)
          Call Walker_select(group, iw)
          ! synchronisation point (slot walker_sync): G current where the measurement reads it
+         Call Slot_timer_start(ST_SYNCG)
          Call Walker_sync_g(group(iw), SYNC_G_MEASURE, on_dev)
+         Call Slot_timer_stop(ST_SYNCG)
+         Call Slot_timer_start(ST_MEAS)
          If (on_dev) then
             Call Measure_eq(G_d, Ndim, N_FL, 1, [group(iw)%PHASE], Ntau1, Mc_step_weight)
          else
             Call Measure_eq(group(iw)%GR, Ndim, N_FL, 1, [group(iw)%PHASE], Ntau1, Mc_step_weight)
          Endif
+         Call Slot_timer_stop(ST_MEAS)
          Call Walker_release(group, iw)
       Enddo
     end Subroutine Measure_slice
@@ -222,9 +238,11 @@ Module qmc_sweep_mod
       Logical :: on_dev
       Do iw = 1, size(group)
          Call Walker_select(group, iw)
+         Call Slot_timer_start(ST_TAUP)
          Call Walker_sync_g(group(iw), sync, on_dev)
          Call tau_p ( group(iw)%udvl, group(iw)%udvr, group(iw)%udvst, group(iw)%GR, group(iw)%PHASE, group(iw)%NSTM, &
               &       group(iw)%STAB_NT, NST,  get_LOBS_ST(), get_LOBS_EN() )
+         Call Slot_timer_stop(ST_TAUP)
          Call Walker_release(group, iw)
       Enddo
     end Subroutine Tau_p_group
@@ -237,9 +255,11 @@ Module qmc_sweep_mod
       Logical :: on_dev
       Do iw = 1, size(group)
          Call Walker_select(group, iw)
+         Call Slot_timer_start(ST_TAUM)
          Call Walker_sync_g(group(iw), SYNC_G_TAU_M, on_dev)
          Call TAU_M( group(iw)%udvst, group(iw)%GR, group(iw)%PHASE, group(iw)%NSTM, get_Nwrap(), group(iw)%STAB_NT, &
               &      get_LOBS_ST(), get_LOBS_EN() )
+         Call Slot_timer_stop(ST_TAUM)
          Call Walker_release(group, iw)
       Enddo
     end Subroutine Tau_m_group
