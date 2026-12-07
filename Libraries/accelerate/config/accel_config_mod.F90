@@ -56,12 +56,13 @@ module accel_config_mod
   public :: Accel_declare_flag, Accel_declare_number, Accel_declare_real
   public :: Accel_read_file, Accel_load, Accel_check
   public :: Accel_get_str, Accel_get_int, Accel_get_log, Accel_get_real
-  public :: Accel_write_info
+  public :: Accel_write_info, Accel_slot_rows
   public :: Accel_set_backend_label, Accel_backend_tag, Accel_declare_limit, Accel_limit
 
   Integer, parameter, public :: ACCEL_STABLE = 0, ACCEL_EXPERIMENTAL = 1
 
-  Integer, parameter :: NLEN = 64, VLEN = 256, ULEN = 512, MAXS = 64
+  Integer, parameter, public :: NLEN = 64, VLEN = 256, MAXS = 64   ! public: the widths of the rows of Accel_slot_rows
+  Integer, parameter :: ULEN = 512
   Integer, parameter :: KIND_SLOT = 1, KIND_INT = 2, KIND_LOG = 3, KIND_REAL = 4
   Character (len=*), parameter :: ALLOW_KEY = 'allow_experimental'
 
@@ -77,6 +78,7 @@ module accel_config_mod
   Integer :: n_var = 0
   Character (len=NLEN) :: var_slot(MAXS), var_name(MAXS)
   Integer :: var_status(MAXS)
+  Integer :: var_dev(MAXS)                ! -1: the slot has no host/device meaning, 0: host variant, 1: device variant
 
   ! the acceleration file
   Character (len=VLEN) :: file_name = ''
@@ -113,9 +115,10 @@ contains
   end Subroutine Accel_declare_slot
 
   !> @brief Declares variant \p variant of \p slot with status ACCEL_STABLE or ACCEL_EXPERIMENTAL.
-  Subroutine Accel_declare_variant(slot, variant, status)
+  Subroutine Accel_declare_variant(slot, variant, status, on_device)
     Character (len=*), intent(in) :: slot, variant
     Integer,           intent(in) :: status
+    Logical, intent(in), optional :: on_device   !< works on device-resident data (device coverage); absent: not a host/device slot
     If (find_set(slot) == 0) Call fail_decl('variant '//variant//' of the undeclared slot '//slot)
     If (find_var(slot, variant) > 0) Return
     If (n_var == MAXS) Call fail_decl('too many variants')
@@ -123,6 +126,8 @@ contains
     var_slot(n_var) = slot
     var_name(n_var) = lower(variant)
     var_status(n_var) = status
+    var_dev(n_var) = -1
+    If (present(on_device)) var_dev(n_var) = merge(1, 0, on_device)
   end Subroutine Accel_declare_variant
 
   !> @brief Declares the integer setting \p name, used by \p variant of \p slot, with its default and range lo..hi.
@@ -437,6 +442,43 @@ contains
     Enddo
     Write(unit,'(A)') ' ----------------------------------------------------------------------'
   end Subroutine Accel_write_info
+
+  !> @brief The slots that have a host/device meaning (their variants were declared with on_device), one row each: the
+  !> chosen variant (file, else default), whether it works on the device, and why it does not (\p reason, empty for a
+  !> device variant). Used by the device coverage report (accel_coverage_mod); after Accel_check.
+  Subroutine Accel_slot_rows(n, slot, variant, on_device, reason)
+    Integer, intent(out) :: n
+    Character (len=NLEN), intent(out) :: slot(MAXS), variant(MAXS)
+    Logical, intent(out) :: on_device(MAXS)
+    Character (len=VLEN), intent(out) :: reason(MAXS)
+    Integer :: i, v, k
+    Logical :: any_dev
+    n = 0
+    Do i = 1, n_set
+       If (set_kind(i) /= KIND_SLOT) cycle
+       v = find_var(set_name(i), chosen(set_name(i)))
+       If (v == 0) cycle
+       If (var_dev(v) < 0) cycle
+       n = n + 1
+       slot(n) = set_name(i)
+       variant(n) = var_name(v)
+       on_device(n) = var_dev(v) == 1
+       reason(n) = ''
+       If (.not. on_device(n)) then
+          any_dev = .false.
+          Do k = 1, n_var
+             If (trim(var_slot(k)) == trim(set_name(i)) .and. var_dev(k) == 1) any_dev = .true.
+          Enddo
+          If (find_ent(set_name(i)) > 0) then
+             reason(n) = 'the acceleration file chooses the host variant'
+          Else If (any_dev) then
+             reason(n) = 'host variant by default'
+          Else
+             reason(n) = 'this build offers no device variant of the slot'
+          Endif
+       Endif
+    Enddo
+  end Subroutine Accel_slot_rows
 
   !> @brief The build's backend names itself (in its Backend_install): \p label for the GPU INFO box, \p tag for the
   !> backend line of a GPU run (e.g. a short upper-case name). Not called: the host backend.

@@ -385,7 +385,7 @@ else()
     set_tests_properties(${name} PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=1;${env}" TIMEOUT 900
       PASS_REGULAR_EXPRESSION "${regex}")
   endfunction()
-  foreach(obs_case sq1 sq1s sq2 sq2s sq2h bil1 bil2 kondo kondo4 kondo6 kondo8 tv lrc sp sp4 sp2f spnan spgarb pv pvneg pvnr pvf z2)
+  foreach(obs_case sq1 sq1s sq2 sq2s sq2h bil1 bil2 kondo kondo4 kondo6 kondo8 tv lrc sp sp4 sp2f spnan spgarb kondoheap spheap sq2hheap pv pvneg pvnr pvf z2)
     gpu_obs_test(gpu-obs-${obs_case} "" "gpu-obs test passed: eq ${obs_case}" eq ${obs_case})
   endforeach()
   # rules of the device plan: a helper call the device variant cannot run must go to the host variant with a reason
@@ -502,6 +502,8 @@ else()
     endif()
     if("${FLAG_LIST}" MATCHES "-DALF_DEBUG")
       list(APPEND gpu_replay_args --debug-build)   # the replay switch is in the debug namelist
+    elseif("${FLAG_LIST}" MATCHES "-DALF_REPLAY_BUILD")
+      list(APPEND gpu_replay_args --replay-build)  # production build with the replay switch only (ticket #52)
     endif()
     add_test(NAME gpu-replay COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gpu_replay.py ${gpu_replay_args})
     set_tests_properties(gpu-replay PROPERTIES TIMEOUT 1800)

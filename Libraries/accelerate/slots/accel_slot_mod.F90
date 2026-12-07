@@ -95,7 +95,7 @@ contains
     character(len=*), intent(in) :: slot
     integer :: i
     do i = 1, this%n
-       call Accel_declare_variant(slot, trim(this%name(i)), this%status(i))
+       call Accel_declare_variant(slot, trim(this%name(i)), this%status(i), this%on_device(i))
     enddo
   end subroutine variants_declare
 

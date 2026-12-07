@@ -159,9 +159,19 @@ contains
     Enddo
     call Accel_declare_slot('stab_scheme', trim(sch_name(d)))
     Do i = 1, n_sch
-       call Accel_declare_variant('stab_scheme', trim(sch_name(i)), sch_status(i))
+       call Accel_declare_variant('stab_scheme', trim(sch_name(i)), sch_status(i), scheme_on_device(i))
     Enddo
   end subroutine Stab_declare
+
+  !> .true. if scheme i has a variant that works on device-resident data (the one Stab_pick takes by default).
+  logical function scheme_on_device(i)
+    Integer, intent(in) :: i
+    Integer :: k
+    scheme_on_device = .false.
+    Do k = 1, n_var
+       If (trim(var(k)%scheme) == trim(sch_name(i)) .and. var(k)%on_device) scheme_on_device = .true.
+    Enddo
+  end function scheme_on_device
 
   !> @brief Fills the slot with \p variant of \p scheme if given (tests), else with stab_scheme of the acceleration file
   !> and its default variant: the first one offered that works on the device, else the first one. Stops if the scheme
