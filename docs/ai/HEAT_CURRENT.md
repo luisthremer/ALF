@@ -211,39 +211,43 @@ step (see section 6).
 
 ### 4.5 (c) 8x8 pi-flux lattice, $U = 10$, $\beta = 1.6667$
 
-**Not finished when this was written (2026-12-07, about 11:50).** ALF: `Mz = .T.`, `N_Phi = 32`,
-$\Delta\tau = 0.10416666666875$ (`Ltrot` = 16), `Nwrap = 4`, 8 runs of 40 bins of 500 sweeps. SuperLattice: pi-flux
-lattice, $N_t = 16$, 8 runs of 30 bins of 499 sweeps. The 16 jobs were still running on melmac
-(`~/heatcur/runs/alf_8x8_U10_b1667_pi_mz/r1..r8`, `~/heatcur/runs/sl_8x8_U10_b1667_pi/r1..r8/RUN`; expected end about
-12:20). Comparison of the bins finished so far (partial data, first bin of each run dropped; same script as in
-4.4; file `docs/ai/heat_current/results/8x8_U10_b1667_pi_alfMz_vs_sl_partial.txt`):
+ALF: `Mz = .T.`, `N_Phi = 32`, $\Delta\tau = 0.10416666666875$ (`Ltrot` = 16), `Nwrap = 4`, `Checkerboard = .F.`,
+`Symm = .F.`, 8 runs of 40 bins of 500 sweeps. SuperLattice: pi-flux lattice (its own, unmodified operator), $N_t = 16$,
+8 runs of 30 bins of 499 sweeps. First bin of each run dropped. Columns as in 4.4
+(file `docs/ai/heat_current/results/8x8_U10_b1667_pi_alfMz_vs_sl.txt`):
 
 ```
-# ALF: 135 bins from 8 runs, SL: 105 bins from 8 runs; max |Im|: ALF 5.9e-13, SL 1.2e-13
+# ALF: 312 bins from 8 runs, SL: 232 bins from 8 runs; max |Im|: ALF 2.6e-13, SL 9.4e-14
 # tau_index   ALF  err   SL  err   (ALF-SL)/combined_err
-  0     70.62702  0.27129     70.48513  0.43800    0.28
-  1     28.63538  0.15710     28.76553  0.27210   -0.41
-  2     13.14932  0.12259     13.23119  0.16085   -0.40
-  3      7.11782  0.09444      7.16017  0.10091   -0.31
-  4      4.62625  0.08648      4.74321  0.11343   -0.82
-  5      3.57928  0.08531      3.62406  0.08748   -0.37
-  6      3.27546  0.11058      3.04766  0.09136    1.59
-  7      2.93569  0.09936      2.85369  0.10329    0.57
-  8      2.79929  0.07701      2.77625  0.10472    0.18
-  9      2.81950  0.09039      2.94579  0.10258   -0.92
- 10      2.66957  0.39265      3.12511  0.11054   -1.12
- 11      3.54444  0.12891      3.57405  0.10952   -0.18
- 12      4.67411  0.08583      4.82189  0.12674   -0.97
- 13      7.20764  0.08872      7.42085  0.13078   -1.35
- 14     12.88952  0.12527     13.16921  0.16399   -1.36
- 15     28.36172  0.15040     28.58365  0.26857   -0.72
-# max |ALF-SL|/combined error = 1.59 at tau index 6
-# chi^2/dof (independent errors) = 11.43 / 16 = 0.71
-# chi^2/dof (full covariance)    = 13.24 / 16 = 0.83
-# mean relative error: ALF 0.0269, SL 0.0225
+  0     70.84098  0.20084     71.06402  0.26770   -0.67
+  1     28.84475  0.10416     28.58540  0.16519    1.33
+  2     13.33033  0.08957     13.30737  0.11065    0.16
+  3      7.22615  0.06585      7.16254  0.07585    0.63
+  4      4.69297  0.05830      4.69337  0.07942   -0.00
+  5      3.60905  0.05658      3.57210  0.06536    0.43
+  6      3.14940  0.06232      3.17546  0.09494   -0.23
+  7      2.86570  0.06125      2.83364  0.06243    0.37
+  8      2.85440  0.07731      2.70728  0.06956    1.41
+  9      2.74607  0.06001      2.75059  0.06403   -0.05
+ 10      2.93210  0.17605      3.00094  0.06496   -0.37
+ 11      3.51175  0.07148      3.57374  0.07109   -0.61
+ 12      4.61642  0.05632      4.82620  0.08658   -2.03
+ 13      7.20318  0.06248      7.35756  0.08606   -1.45
+ 14     13.17692  0.08300     13.14198  0.10346    0.26
+ 15     28.43137  0.09921     28.43337  0.16215   -0.01
+# max |ALF-SL|/combined error = 2.03 at tau index 12
+# chi^2/dof (independent errors) = 11.82 / 16 = 0.74
+# chi^2/dof (full covariance)    = 13.85 / 16 = 0.87
+# mean relative error: ALF 0.0157, SL 0.0156
 ```
 
-Rerun `compare_alf_sl.py` on the finished runs for the final numbers (section 7).
+**Result: agreement within errors for all $\tau$** (max 2.0 $\sigma$, $\chi^2$/dof 0.74 with independent errors, 0.87
+with the covariance matrix), at a precision of 0.3 % at $\tau = 0$ and 2 % in the middle. The comparison of the
+partial data taken earlier (`..._partial.txt`) is superseded by this one.
+
+Remarks: the ALF bins are less Gaussian here than at $U = 4$ (kurtosis 12 at $\tau = 0$ for bins of 500 sweeps; one
+bin makes the error at $\tau$ index 10 three times larger than its neighbours), so longer bins are advisable at
+$U = 10$. Precision Green of the ALF runs: mean $2.5\cdot10^{-12}$, max $8\cdot10^{-7}$.
 
 ## 5. Cost
 
@@ -261,6 +265,52 @@ Mac (Apple silicon), one thread, wall time of whole runs, with and without `Heat
 Single runs, on a machine that was also doing other work: read them as "5–15 % of a run with `Ltau = 1`".
 Script: `docs/ai/heat_current/timing.sh`.
 
+### 5.1 Time per sweep for the model of the SuperLattice series
+
+Pi-flux lattice (`N_Phi = L1*L2/2`), $U = 10$, $\beta = 1.6666666667$, `Ltrot` = 16, `Mz = .T.`, `Nwrap = 4`,
+`Ltau = 1`, `Checkerboard = .F.`, `Symm = .F.`, one thread. A sweep here includes the equal-time and time-displaced
+measurements of the Hubbard model. Raw numbers: `docs/ai/heat_current/results/timing_cpu_melmac.txt`,
+`timing_a30.txt`; scripts `timecpu.sh`, `a30_timecase.sh`, `a30_timeseries.sh`.
+
+**CPU, this branch (`heat-current`, from master), gfortran, melmac (AMD EPYC 9745), CPU time / sweeps, smaller of 2 runs
+(the two agree to 0.5 %):**
+
+| Lattice (sites) | sweeps | s/sweep, `Heat_current = .F.` | s/sweep, `.T.` | observable, s/sweep | overhead |
+|---|---|---|---|---|---|
+| 8x8 (64) | 100 | 0.1684 | 0.1732 | 0.0048 | 2.9 % |
+| 16x8 (128) | 30 | 1.350 | 1.367 | 0.017 | 1.2 % |
+| 16x16 (256) | 10 | 10.69 | 10.80 | 0.11 | 1.0 % |
+| 32x16 (512) | 4 | 82.29 | 83.37 | 1.08 | 1.3 % |
+
+**GPU, branch `Code-modularity-GPU-luis-heat-current` (commit 7ba89961), NVIDIA A30, nvhpc 26.11, `GPU=nvidia`, device
+path with the heat-current kernel on the device.** Wall time; s/sweep = (long run - short run)/(difference of sweeps),
+which removes the start-up (3 to 8 s). The GPU was shared with other jobs the whole time: of 3 to 6 repeats per run
+roughly one in three took 2 to 5 times longer. The table uses the fastest repeat of each run; the clean repeats scatter
+by about 3-5 %.
+
+| Lattice (sites) | sweeps short / long | s/sweep, `.F.` | s/sweep, `.T.` | difference |
+|---|---|---|---|---|
+| 8x8 (64) | 10 / 50 | 0.238 | 0.246 | +3 % |
+| 16x8 (128) | 5 / 25 | 0.439 | 0.462 | +5 % |
+| 16x16 (256) | 4 / 16 | 0.795 | 0.799 | +1 % |
+| 32x16 (512) | 2 / 8 | 1.71 | 1.77 | +4 % |
+
+On the device the cost of the observable is not larger than the scatter of the runs (a few per cent).
+
+**CPU, same GPU branch built with `GPU=none`, nvfortran, host of the A30 machine, wall time / sweeps, one run each
+(start-up included):**
+
+| Lattice (sites) | sweeps | s/sweep, `.F.` | s/sweep, `.T.` | overhead |
+|---|---|---|---|---|
+| 8x8 (64) | 50 | 0.078 | 0.085 | 8 % |
+| 16x8 (128) | 25 | 0.452 | 0.480 | 6 % |
+| 16x16 (256) | 16 | 2.94 | 3.08 | 4 % |
+| 32x16 (512) | 8 | 21.9 | 22.5 | 3 % |
+
+The gfortran build on melmac is 2 to 4 times slower per sweep than the nvfortran build on the other machine; the two
+machines and their BLAS libraries differ, this was not investigated. A30 against the nvfortran CPU build on its own
+host: slower at 64 sites, equal at 128, 3.7 times faster at 256 and 12 times faster at 512 sites.
+
 ## 6. Not verified, guessed, or failed
 
 - **Charge channel (`Mz = .F.`) against SuperLattice**: only marginal agreement ($\chi^2$/dof 1.3–1.9), see 4.4.
@@ -275,8 +325,9 @@ Script: `docs/ai/heat_current/timing.sh`.
 - **Chemical potential.** With `ham_chem /= 0` the term $-\mu n_i$ is part of $h_i$ (diagonal of $T$), so $J$ is the
   current of $H - \mu N$. Covered by the many-body check 4.1 (random diagonal), never run in ALF or compared with
   SuperLattice.
-- **Projector code (`Projector = .T.`)**: not run. **MPI build, HDF5 output, tempering**: not built, not run (the
-  observable is an ordinary scalar observable, so no special code is involved).
+- **Projector code (`Projector = .T.`)**: not run. **MPI build of this branch, HDF5 output, tempering**: not built, not
+  run (the observable is an ordinary scalar observable, so no special code is involved). The port on the GPU branch
+  was built with MPI and passed its test suite (section 8 of the copy of this file there).
 - **`Heat_current_diag = .T.` at $U > 0$**: per-configuration check (4.2) and $U = 0$ only; no QMC comparison.
 - Other lattices, `ham_T2`, bilayers, `N_SUN > 2`: refused at start.
 - The $U = 0$ SuperLattice numbers are from runs at $U = 10^{-6}$ with 6 printed digits.
