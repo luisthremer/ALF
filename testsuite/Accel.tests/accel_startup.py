@@ -277,6 +277,89 @@ CPU_CASES = [
 
 SHORT = {"NSweep": "2", "NBin": "1", "Ltau": "0"}
 
+DEVICE_PREFIX = ("gpu_", "sycl_", "hip_", "shm_")
+
+
+def file_settings(text):
+    """The (name, value) pairs of the &ACCEL group of an acceleration file text; quotes and ! comments removed."""
+    out, inside = [], False
+    for line in text.splitlines():
+        line = line.split("!")[0].strip()
+        if line.lower().startswith("&accel"):
+            inside = True
+        elif line == "/":
+            inside = False
+        elif inside and "=" in line:
+            k, v = line.split("=", 1)
+            out.append((k.strip(), v.strip().rstrip(",").strip().strip('"')))
+    return out
+
+
+def missing_settings(settings, info):
+    """Settings of a machine file that the GPU INFO box of the info text does not list with their value and source (file)."""
+    return [k for k, v in settings if k.lower() != "allow_experimental" and
+            re.search(r'(?im)^\s*%s\s*=\s*"?%s"?\s+\(file\)' % (re.escape(k), re.escape(v)), info) is None]
+
+
+def info_regex(settings):
+    """Regex for run_case: every setting of the file is listed with its value and (file)."""
+    return "(?s)GPU INFO" + "".join(r'(?=.*\n\s*%s\s*= "?%s"?\s+\(file\))' % (re.escape(k), re.escape(v))
+                                    for k, v in settings if k.lower() != "allow_experimental")
+
+
+def machine_selfcheck():
+    """The checker above must catch a planted defect: an info text with one setting dropped, or with a changed value."""
+    good = '&ACCEL\nSequential_scheme = "auto"\ngpu_vxb_host = "tV, Kondo"\n/\n'
+    st = file_settings(good)
+    info = 'GPU INFO\n  Sequential_scheme = auto  (file)\n  gpu_vxb_host = "tV, Kondo"  (file)\n'
+    cases = [("clean", info, []),
+             ("dropped", info.replace('  gpu_vxb_host = "tV, Kondo"  (file)\n', ""), ["gpu_vxb_host"]),
+             ("value-changed", info.replace("tV, Kondo", "tV"), ["gpu_vxb_host"]),
+             ("untuned-source", info.replace("Sequential_scheme = auto  (file)", "Sequential_scheme = auto  (untuned default)"),
+              ["Sequential_scheme"])]
+    bad = 0
+    for n, text, want in cases:
+        got = missing_settings(st, text)
+        ok = got == want and (not want) == (re.search(info_regex(st), text) is not None)
+        print("%-20s %s" % ("machine-selfcheck-" + n, "ok" if ok else "FAIL (got %s)" % got))
+        bad += not ok
+    return bad
+
+
+def check_machine_contents(alf):
+    """What each machine file must and must not switch on (ticket #58); the numbers are in the file's comments."""
+    d = os.path.join(alf, "Scripts_and_Parameters_files")
+    want = {
+        "Accel_SuperMUC-NG-Phase2": {"allow_experimental": ".true.", "gpu_stab_bgs": ".true.", "gpu_stab_bgs_cgr": ".true.",
+                                     "gpu_vxb_host": "tV, Kondo"},
+        "Accel_A30": {},
+    }
+    off = ("gpu_stab_bgs", "gpu_stab_bgs_cgr", "gpu_vxb_host", "gpu_meas_symm_fact")   # A30: slower or unproven; Symm OFF in both
+    bad = 0
+    for f, exp in want.items():
+        path = os.path.join(d, f)
+        ok, why = os.path.exists(path), "missing file"
+        if ok:
+            text = open(path).read()
+            st = dict(file_settings(text))
+            ok, why = True, ""
+            for k, v in exp.items():
+                if st.get(k) != v:
+                    ok, why = False, "%s should be %s, is %s" % (k, v, st.get(k))
+            if f == "Accel_A30":
+                for k in off:
+                    if k in st:
+                        ok, why = False, "%s must not be set in the A30 file" % k
+            if st.get("gpu_meas_symm_fact", ".false.") != ".false.":
+                ok, why = False, "Symm setting must stay off"
+            if not re.search(r"(?m)^\s*!\s*gpu_meas_symm_fact\s*=\s*\.true\.", text):
+                ok, why = False, "no commented gpu_meas_symm_fact = .true. line"
+            if not re.search(r"Nwrap 10", text):
+                ok, why = False, "no measurement cited (Nwrap 10)"
+        print("%-20s %s" % ("machine-content-" + f[len("Accel_"):], "ok" if ok else "FAIL (%s)" % why))
+        bad += not ok
+    return bad
+
 
 def parameters_text(alf, extra):
     with open(os.path.join(alf, "Scripts_and_Parameters_files", "Start", "parameters")) as f:
@@ -347,10 +430,18 @@ def main():
     a = ap.parse_args()
     only = set(a.only.split(",")) if a.only else None
     kind = "debug" if a.debug_build else "replay" if a.replay_build else "prod"
-    # every machine file next to the job scripts must pass the start-up checks
-    machine = [("machine-" + os.path.basename(f)[len("Accel_"):], ACCEL, open(f).read(), "run",
-                r"(?s)GPU INFO.*Sequential_scheme\s*= \w+\s+\(file\)")
-               for f in sorted(glob.glob(os.path.join(a.alf, "Scripts_and_Parameters_files", "Accel_*")))]
+    # every machine file next to the job scripts must pass the start-up checks, and in a GPU build every setting of the file
+    # must appear in the GPU INFO box with source (file) (ticket #58). A build without GPU stops on the first device setting.
+    machine = []
+    for f in sorted(glob.glob(os.path.join(a.alf, "Scripts_and_Parameters_files", "Accel_*"))):
+        text = open(f).read()
+        name = "machine-" + os.path.basename(f)[len("Accel_"):]
+        dev = [k for k, _ in file_settings(text) if k.lower().startswith(DEVICE_PREFIX)]
+        if a.gpu_build or not dev:
+            machine.append((name, ACCEL, text, "run", info_regex(file_settings(text))))
+        else:
+            machine.append((name, ACCEL, text, "stop", r"unknown setting " + dev[0]))
+    failed_self = machine_selfcheck()
     gpu_cases = GPU_CASES
     if a.stab_host_qr:
         # STABLOG / STAB3: the host QR of the CGR is a host-assisted entry on every backend; strict-clean is replaced by the
@@ -360,7 +451,7 @@ def main():
     cases = [c for c in CASES + machine + (gpu_cases if a.gpu_build else CPU_CASES) if only is None or c[0] in only]
     os.makedirs(a.work, exist_ok=True)
     alf, exe, mpi = os.path.abspath(a.alf), os.path.abspath(a.exe), shlex.split(a.mpiexec)
-    failed = sum(not run_case(alf, exe, a.work, mpi, c) for c in cases)
+    failed = failed_self + check_machine_contents(a.alf) + sum(not run_case(alf, exe, a.work, mpi, c) for c in cases)
     for name, build, extra, dtext, env, expect, where, regex in DEBUG_CASES:
         if (only is not None and name not in only) or build not in ("any", kind):
             continue
