@@ -22,6 +22,8 @@ note is removed too (PROCESS_NAME), so a
 new note added on the development branch does not slip through. Kept: code, tests, ADRs, GLOSSARY.md, KNOWN_ISSUES.md,
 machine files and job scripts, the user documentation, and the AI guide `ai/`.
 
+Planted cases (each leftover and each refused guard case): `test_warp_release.py`.
+
 For the next release (Warp 1.1): run `clean` on a fresh copy, then `check`. If `check` names a new file, add it to
 REMOVE (or a pattern to PROCESS_NAME); if it names a process word in KNOWN_ISSUES.md, add a line to KI_REWRITES; if it
 names a reference to a removed file in a source file (Fortran, C) or a private name or process word in a kept file, fix
