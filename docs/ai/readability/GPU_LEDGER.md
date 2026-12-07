@@ -185,3 +185,17 @@ output file (12:30:15), 572679 from its first output directory (13:11:06) to the
 | date | job id | machine | node-h | GPU-h | purpose |
 |---|---|---|---|---|---|
 | 2026-12-07 | (no Slurm, nohup, `~/alf-gpu/gpu.lock`) | A30 (`ssh nividia`) | 0.8 | - | #53, PRODUCTION builds (PGI noMPI GPU=nvidia cc80, nvhpc 26.11). Base bc6db29c: `gpu_e2e.py --only sp12-precision` 3.5e-11 / 8.5e-12 = 4.17 FAILED. Clean checkout (`git archive`) of code commit aebc17df (`-Mnofma` on Prog/), box load 1.1: 1.6e-11 / 1.5e-11 = 1.05 PASSED; full gpu_e2e.py of the same code 65 OK, 0 FAILED. Planted defect `xv * (1 + eps)` in `Gpu_local_ratio` (line 751 of gpu_update_mod.F90), same build: eps 1e-13 5.28, 1e-12 35.9, 1e-11 346, 1e-10 3.45e3, 1e-9 3.45e4, all FAILED. Device code: cuobjdump SASS of ALF.out base vs fix: DFMA 22412 -> 1632, DMUL 17146 -> 36001, DADD 14128 -> 34525 (FFMA 53 both): `-Mnofma` also removes FMA from the offload kernels compiled from Prog/. GPU path (active run of sp12-precision, Nwrap 10, 5 interleaved runs, load 1-2): wall median base 18.06 s, fix 17.96 s (spread 17.9-18.3 / 17.8-18.0), no loss. Host path (gpu_disable, 12 runs, load ~11 from other users): median CPU 12.13 s base, 12.73 s fix (+5 %), inconclusive |
+
+### Ticket #55 (speed setting: QR without the vendor routine, gpu_stab_bgs / gpu_stab_bgs_cgr)
+
+| date | job id | machine | node-h | GPU-h | purpose |
+|---|---|---|---|---|---|
+| 2026-12-07 | 573057, 573058 | SuperMUC-NG Ph2, partition test | 0 | 0 | cancelled while pending (built from 106b6388, before the k_copy2d fix); never ran |
+| 2026-12-07 | 573068 | SuperMUC-NG Ph2, partition test, 1 node (6 tiles used) | 0.06 (219 s) | 0.24 | #55 timing at a2df24cc (release HDF5 build rel2), 1x3, Nwrap 10, off / bgs / both, 3 rounds, tiles rotated: H1024 2.534 / 2.242 / 1.851 s/sweep, H576 0.951 / 0.876 / 0.824; acceptance identical, 0 Householder retries |
+| 2026-12-07 | 573069 | SuperMUC-NG Ph2, partition test, 1 node (one tile used) | 0.26 (920 s) | 1.02 | #55 at a2df24cc, DEBUG plain-text build dbg2: replay (S2) PASSED (57 OK; mz-qrbgs-nb4, su2-qrbgs, kondo-qrbgs-nb8 OK, fault-upd-qrbgs seen; ONEMKL byte records unchanged, new labels have none), gpu_e2e --only bgs PASSED (18 cases, forced Householder retry byte-identical to settings off) |
+| 2026-12-07 | (no Slurm, nohup, `~/alf-gpu/gpu.lock` + `~/rd-night-2026-12-06/gpu.lock`) | A30 (`ssh nividia`) | 0.4 | - | #55 at 106b6388, DEBUG plain text: replay and e2e bgs FAILED in multi-panel cases (k_copy2d map overrun, fixed in a2df24cc); timing release build: H1024 off 1.846 / bgs 2.224 / both 2.616 |
+| 2026-12-07 | (no Slurm, nohup, both locks) | A30 (`ssh nividia`) | 0.4 | - | #55 at a2df24cc: replay PASSED (41 OK, new qrbgs cases OK, planted fault seen), e2e bgs PASSED (18); timing release build REPS 3: H1024 off 1.845 / bgs 2.225 / both 2.621, H256 off 0.305 / bgs 0.354 / both 0.398 s/sweep |
+| 2026-12-07 | (no Slurm, nohup, both locks) | A30 (`ssh nividia`) | 0.1 | - | #55 at eed998d0 (merged tip ddc7566d, -Mnofma): replay PASSED (41 OK), e2e bgs PASSED (18) |
+| 2026-12-07 | - | MI210 (`ssh amd`) | - | - | #55 at a2df24cc: AMDGPU noMPI GPU=amd compiles (lib, program); not run |
+
+#55 total: 1.26 GPU-h (0.24 + 1.02; the A30 rows are not counted).
