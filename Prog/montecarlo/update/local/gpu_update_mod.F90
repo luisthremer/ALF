@@ -80,7 +80,7 @@ Module gpu_update_mod
   Use accelerate_mod, only: Local_update_add, LOCAL_SLICE_BEGIN, LOCAL_SLICE_END, LOCAL_SWEEP_END, LOCAL_SLICE_ENTER, &
        &                    LOCAL_G_SAVE, LOCAL_G_RESTORE
   Use accel_config_mod, only: Accel_get_str, ACCEL_STABLE
-  Use accel_coverage_mod, only: Coverage_add, COV_ASSISTED, COV_HOST
+  Use accel_coverage_mod, only: Coverage_add, COV_ASSISTED, COV_HOST, COV_DEVICE
   Use upgrade_mod, only: Upgrade_wrap_host, Upgrade_ratio_host, Upgrade_accept_host, Upgrade_flush_host
   Use lowrank_update_mod, only: Lowrank_wrap_slot, Lowrank_ratio_slot, Lowrank_accept_slot, Lowrank_flush_slot, Lowrank_scheme_name
   Use QMC_runtime_var, only: get_Nt_sequential_start, get_Nt_sequential_end
@@ -140,14 +140,20 @@ Contains
     gpu_upd_enabled = enabled .and. .not. host_sweep
   end function gpu_upd_enabled
 
-!> Registers the device coverage of the local update (accel_coverage_mod): the accept decision of the device update is
-!> drawn on the host (a host-assisted step, listed, not a host variant), or the update is the host one.
+!> Registers the device coverage of the local update (accel_coverage_mod): its form, vertex blocks (the whole vertex update,
+!> decision included, on the device) or per-vertex (the accept decision is drawn on the host: a host-assisted step, listed,
+!> not a host variant), or the update is the host one. Decides the vertex blocks here (gpu_vxb_on decides once).
   Subroutine gpu_upd_coverage()
     Implicit none
     if (.not. gpu_active) return
     if (gpu_upd_enabled()) then
-       call Coverage_add('Sequential_scheme', 'accept decision', COV_ASSISTED, &
-            & 'drawn on the host, one scalar ratio per proposal from the device (the vertex-block pass decides on the device)')
+       if (gpu_vxb_on(.true., gpu_lr_mode())) then
+          call Coverage_add('Sequential_scheme', 'local update: vertex blocks', COV_DEVICE)
+       else
+          call Coverage_add('Sequential_scheme', 'local update: per-vertex', COV_DEVICE)
+          call Coverage_add('Sequential_scheme', 'accept decision', COV_ASSISTED, &
+               & 'drawn on the host, one scalar ratio per proposal from the device')
+       endif
        call gpu_vxb_coverage(.true., gpu_lr_mode())     ! gpu_vxb_host: the host vertex chain (host-assisted)
     else
        call Coverage_add('Sequential_scheme', 'local update', COV_HOST, 'device update path disabled (host WRAPGRUP / WRAPGRDO)')

@@ -17,11 +17,13 @@ built from what the code registers, printed as the DEVICE COVERAGE box of the in
   register it (see below).
 - **Two levels (owner, 2026-12-07).** A host variant stops a strict run; a host-assisted entry is reported and never stops it.
   Host variant: the step or observable runs on the host (a slot with a host variant, an observable that reads G outside the
-  `Predefined_Obs` helpers (own loop), a helper without a device form, an inactive device path, the sweeps and determinants
+  `Predefined_Obs` helpers (own loop), an observable that nothing fills (no helper call writes it and the model's code leaves
+  it empty: `not measured`, ticket #41), a helper without a device form, an inactive device path, the sweeps and determinants
   that are host code by construction). Host-assisted: runs on the device with a share on the host (the accept decision of
   the device update, a vendor routine such as `la_zqrpp`, the host QR `la_zgeqp3` of STABLOG / STAB3) or is an optional host
   switch the user can turn on: such an entry is printed with the name of its setting (for example the Fourier transform
-  with `gpu_hostft = .true.`). Device is the third state.
+  with `gpu_hostft = .true.`). Device is the third state. The local update names its form (`local update: vertex blocks`, or `local update: per-vertex`
+  with the host-assisted accept decision; ticket #41), so that the coverage matrix test sees a model lose the vertex-block update.
 - **Setting:** `coverage_strict`, logical, default `.false.` (report only), declared with the other device settings in
   `Gpu_declare_settings`, in the acceleration file only (ADR 0004). A host build does not know it (unknown setting, like
   `gpu_disable`): there is no device run to stop. `.true.`: a device run with at least one host variant ends at the end of

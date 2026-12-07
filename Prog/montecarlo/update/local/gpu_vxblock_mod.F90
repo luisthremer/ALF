@@ -227,8 +227,8 @@ Contains
     np_set = .false.
   end subroutine gpu_vxb_finalize
 
-!> @brief Device coverage of gpu_vxb_host (ADR 0011): with the setting on, the vertex blocks are decided here at start-up (else
-!> at the first pass, as before) and the chain on the host core is listed as host-assisted with the setting's name.
+!> @brief Device coverage of gpu_vxb_host (ADR 0011): with the setting on and the vertex blocks active (decided at start-up by
+!> gpu_upd_coverage), the chain on the host core is listed as host-assisted with the setting's name.
   Subroutine gpu_vxb_coverage(gpu_upd, lr_mode)
     Implicit none
     Logical, intent(in) :: gpu_upd       !< the device update path is active

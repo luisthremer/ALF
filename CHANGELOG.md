@@ -1,5 +1,13 @@
 # Log of backward compatibility changes and critical bugs
 
+### 2026-12-07 Device coverage names the local-update form and observables that nothing fills
+Branch `cm/dev/warp-covmatrix` (spec luisthremer/ALF#37, ticket #41, ADR 0011)
+
+The DEVICE COVERAGE box lists the form of the device local update (`local update: vertex blocks` or `local update: per-vertex`;
+the host-assisted accept decision only with the per-vertex form). An observable that no Predefined_Obs helper call and no
+code of the model fills is a host variant `not measured` (so `coverage_strict = .true.` stops such a run). The vertex-block
+decision is taken at the end of the device set-up instead of at the first update; results are unchanged.
+
 ### 2026-12-06 Device coverage report in the info file; new setting `coverage_strict` (GPU builds)
 Branch `cm/dev/coverage-report` (spec luisthremer/ALF#37, ticket #40, ADR 0011)
 
