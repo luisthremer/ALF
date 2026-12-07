@@ -233,8 +233,10 @@ Contains
     Implicit none
     Logical, intent(in) :: gpu_upd       !< the device update path is active
     Integer, intent(in) :: lr_mode       !< gpu_lr_mode()
+    Logical :: on
     if (.not. (gpu_upd .and. Accel_get_log('gpu_vxb_host'))) return
-    if (gpu_vxb_on(gpu_upd, lr_mode) .and. hx_on) then
+    on = gpu_vxb_on(gpu_upd, lr_mode)    ! its own statement: in 'f() .and. hx_on' a compiler may skip the call (nvfortran does)
+    if (on .and. hx_on) then
        call Coverage_add('Sequential_scheme', 'vertex chain of the vertex blocks', COV_ASSISTED, &
             & 'optional host switch: gpu_vxb_host = .true. (the chain of each block on one host core)')
     else
