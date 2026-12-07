@@ -106,6 +106,7 @@ Program Test_gpu_obs
   Call Set_Group_Comm(MPI_COMM_WORLD)
 #endif
   n_fail = 0
+  symm_row = ''
   seed = 987654321_int64
   Call get_command_argument(1, mode)
   Call get_command_argument(2, cname)
