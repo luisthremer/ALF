@@ -5,8 +5,8 @@
 !
 ! The vertex loop of WRAPGRUP (up) or WRAPGRDO (down) over all slices, random proposals (probability 0.8), the decision of
 ! Upgrade2: the device variant must give the same accept / reject sequence, the same fields, the same next random number,
-! the same phase and the same flushed G (1e-10 relative; on GPU=host only the summation order differs). Control: an
-! input G with one element 1% off must be told apart (a wrong wrap can corrupt the pending low-rank state). Then LOCAL_G_SAVE / LOCAL_G_RESTORE: an
+! the same phase and the same flushed G (1e-10 relative; on GPU=host only the summation order differs). Control: one
+! N_Type 1 wrap of the first vertex in the wrong direction must be told apart (KNOWN_ISSUES T23-1). Then LOCAL_G_SAVE / LOCAL_G_RESTORE: an
 ! explicit update, then the restore, must give back the saved G and (with the fields reset by the caller) the old fields on
 ! the device.
 Program Test_slot_local_update_device
@@ -112,7 +112,7 @@ contains
     n_fail = n_fail + 1
   end Subroutine fail
 
-  !> The candidate variant (the scheme of the acceleration file, device) on the same input; control: a wrong input G
+  !> The candidate variant (the scheme of the acceleration file, device) on the same input; control: a wrong wrap
   Subroutine candidate(control)
     Logical, intent(in) :: control
     Logical :: ok
@@ -122,10 +122,9 @@ contains
     Call Sync_to_device('test input', size(nsigma_d), nsigma_d)
     Call random_seed(put=rng_state)
     Gc = G0; phase_c = phase0
-    If (control) Gc(1,1,1) = Gc(1,1,1) * 1.01d0                ! control: a wrong input G (a wrong wrap can corrupt the pending low-rank state)
     Call gpu_g_host_wrote()                                    ! Gc was written on the host: the device copy is stale
     Call Local_flush(Gc, Ndim, N_FL, 1, LOCAL_SLICE_ENTER)     ! G becomes device-resident, Gc its host mirror
-    Call slot_run(Gc, phase_c, dir, tog_c, np_c, .false.)
+    Call slot_run(Gc, phase_c, dir, tog_c, np_c, control)
     next_c = ranf_wrap()
     Call gpu_g_host(Gc)
     gerr = maxval(abs(Gc - Gr)) / maxval(abs(Gr))
@@ -135,7 +134,7 @@ contains
          & np_c, ' proposals ', count(tog_c(1:np_c)), ' accepted, G err ', gerr, ' dPhase ', abs(phase_c - phase_r)
     Flush(output_unit)
     If (control) then
-       If (ok) Call fail('the control (a wrong input G) is not detected')
+       If (ok) Call fail('the control (a wrong wrap) is not detected')
     else
        If (.not. ok) Call fail('device variant differs from the host variant')
        ! the device copy of the fields follows the accepted flips (no stale nsigma_d)
