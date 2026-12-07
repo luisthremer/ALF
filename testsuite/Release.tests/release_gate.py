@@ -925,8 +925,8 @@ def main():
             p.add_argument("--work", required=True)
             p.add_argument("--mpiexec", default="")
             p.add_argument("--timeout", type=float, default=7200)
-            p.add_argument("--gpu-lock", default="", help="lock file taken around every GPU run and the ctest (A30: "
-                           "~/alf-gpu/gpu.lock); also waits while nvidia-smi shows a foreign compute process")
+            p.add_argument("--gpu-lock", default="", help="lock file shared by everyone using the GPU, taken around every "
+                           "GPU run and the ctest; also waits while nvidia-smi shows a foreign compute process")
         return p
 
     p = sub.add_parser("pack")
