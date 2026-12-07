@@ -165,6 +165,7 @@ contains
     Case ('kondo4', 'kondo6', 'kondo8')
        model = 'Kondo'; lat = 'Bilayer_square'; nfl_req = 1; symm_c = .true.; dimer = .true.; Read(cs(6:6),*) nsun
     Case ('kondoheap'); model = 'Kondo'; lat = 'Bilayer_square'; L1 = 16; L2 = 16; nfl_req = 1; symm_c = .true.; dimer = .true.; heap_nan = .true.
+    Case ('sq2hheap'); nfl_req = 2; symm_c = .true.;  h0 = 0.5d0; L1 = 16; L2 = 16; heap_nan = .true.   ! Hubbard: Obs_local
     Case ('spheap'); model = 'Spin_Peierls'; L1 = 16; L2 = 16; nfl_req = 1; symm_c = .true.; dimer = .true.; heap_nan = .true.
     Case ('sp4');  model = 'Spin_Peierls'; nfl_req = 1; nsun = 4; symm_c = .true.; dimer = .true.
     Case ('sp2f'); model = 'Spin_Peierls'; nfl_req = 2; nsun = 2; symm_c = .true.; dimer = .true.
@@ -505,26 +506,40 @@ contains
     Integer :: io, nbad
     nbad = 0
     If (allocated(Obs_scal)) then
-       Do io = 1, size(Obs_scal); nbad = nbad + nonzero_bits(Obs_scal(io)%Obs_vec); Enddo
+       Do io = 1, size(Obs_scal)
+          nbad = nbad + nonzero_bits(Obs_scal(io)%Obs_vec) + nz_ns(Obs_scal(io)%N, Obs_scal(io)%Ave_Sign)
+       Enddo
     Endif
     If (allocated(Obs_eq)) then
        Do io = 1, size(Obs_eq)
-          nbad = nbad + nonzero_bits(reshape(Obs_eq(io)%Obs_Latt, [size(Obs_eq(io)%Obs_Latt)])) + nonzero_bits(reshape(Obs_eq(io)%Obs_Latt0, [size(Obs_eq(io)%Obs_Latt0)]))
+          nbad = nbad + nonzero_bits(reshape(Obs_eq(io)%Obs_Latt, [size(Obs_eq(io)%Obs_Latt)])) + nonzero_bits(reshape(Obs_eq(io)%Obs_Latt0, [size(Obs_eq(io)%Obs_Latt0)])) &
+               &  + nz_ns(Obs_eq(io)%N, Obs_eq(io)%Ave_Sign)
        Enddo
     Endif
     If (allocated(Obs_tau)) then
        Do io = 1, size(Obs_tau)
-          nbad = nbad + nonzero_bits(reshape(Obs_tau(io)%Obs_Latt, [size(Obs_tau(io)%Obs_Latt)])) + nonzero_bits(reshape(Obs_tau(io)%Obs_Latt0, [size(Obs_tau(io)%Obs_Latt0)]))
+          nbad = nbad + nonzero_bits(reshape(Obs_tau(io)%Obs_Latt, [size(Obs_tau(io)%Obs_Latt)])) + nonzero_bits(reshape(Obs_tau(io)%Obs_Latt0, [size(Obs_tau(io)%Obs_Latt0)])) &
+               &  + nz_ns(Obs_tau(io)%N, Obs_tau(io)%Ave_Sign)
        Enddo
     Endif
     If (allocated(Obs_local)) then
-       Do io = 1, size(Obs_local); nbad = nbad + nonzero_bits(reshape(Obs_local(io)%Obs_Latt, [size(Obs_local(io)%Obs_Latt)])); Enddo
+       Do io = 1, size(Obs_local)
+          nbad = nbad + nonzero_bits(reshape(Obs_local(io)%Obs_Latt, [size(Obs_local(io)%Obs_Latt)])) &
+               &  + nz_ns(Obs_local(io)%N, Obs_local(io)%Ave_Sign)
+       Enddo
     Endif
     If (nbad > 0) then
        Write(error_unit,*) 'observable arrays not zero at allocation: ', nbad, ' non-zero words (heap was NaN before Alloc_obs)'
        n_fail = n_fail + 1
     Endif
   End Subroutine check_allocated_zero
+
+  Integer Function nz_ns(n, s)
+    Integer, intent(in) :: n
+    Real (Kind=Kind(0.d0)), intent(in) :: s
+    nz_ns = count(transfer(s, [0_int64]) /= 0_int64)
+    If (n /= 0) nz_ns = nz_ns + 1
+  End Function nz_ns
 
   Integer Function nonzero_bits(x)
     Complex (Kind=Kind(0.d0)), intent(in) :: x(:)

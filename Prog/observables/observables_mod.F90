@@ -195,6 +195,8 @@
          endif
          Allocate (Obs%Obs_Latt(Latt%N, Nt, Latt_unit%Norb))
          Obs%Obs_Latt = cmplx(0.d0,0.d0,kind(0.d0))
+         Obs%N = 0
+         Obs%Ave_Sign = 0.d0
          Obs%File_Latt = Filename
          Obs%Latt => Latt
          Obs%Latt_unit => Latt_unit
@@ -271,6 +273,8 @@
            Allocate (Obs%Obs_Latt0(Latt_unit%Norb))
            Obs%Obs_Latt  = cmplx(0.d0,0.d0,kind(0.d0))
            Obs%Obs_Latt0 = cmplx(0.d0,0.d0,kind(0.d0))
+           Obs%N = 0
+           Obs%Ave_Sign = 0.d0
            Obs%File_Latt = Filename
            Obs%Latt => Latt
            Obs%Latt_unit => Latt_unit
@@ -328,6 +332,8 @@
            
            Allocate (Obs%Obs_vec(N))
            Obs%Obs_vec = cmplx(0.d0,0.d0,kind(0.d0))
+           Obs%N = 0
+           Obs%Ave_Sign = 0.d0
            Obs%File_Vec = Filename
            if(present(analysis_mode)) then
              Obs%analysis_mode = analysis_mode
