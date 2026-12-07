@@ -157,3 +157,10 @@ output file (12:30:15), 572679 from its first output directory (13:11:06) to the
 | 2026-12-06 | - | MI210 (`ssh amd`) | - | - | #44 review v2 at 17ded61f: AMDGPU noMPI GPU=amd compiles (lib, program); not run |
 
 #44 total so far: 5.82 GPU-h (of which 0.71 for the cancelled 572789 / 572790); SuperMUC total 26.26 + 5.82 = 32.08 of 1000.
+
+### Ticket #54 (investigate CT4 and T23-1)
+
+| date | job | machine | GPU-h | node-h | what |
+|---|---|---|---|---|---|
+| 2026-12-07 | (no Slurm, nohup, `flock ~/alf-gpu/gpu.lock`) | A30 (`ssh nividia`) | 0.01 (about 30 s) | - | #54 at f5e3a89e, PGI noMPI GPU=nvidia cc80 DEBUG, ctest slot-local-device (test 62 with the restored wrong-wrap control): base (bc6db29c gpu_lowrank_mod) submatrix-down CONTROL `Exception: SegFault` (T23-1), submatrix-up CONTROL G err 6.7e+01; fix 6/6 passed, submatrix CONTROL G err = standard's (up 7.785e-2, down 2.672e-1) |
+| 2026-12-07 | (no Slurm, nohup, `flock ~/alf-gpu/gpu.lock`) | A30 (`ssh nividia`) | 0.10 (about 6 min) | - | #54 replay (S2) `gpu_replay.py --debug-build`, fix and base DEBUG builds: both PASSED 37/37, decision lines identical; 14 of 4318 output files differ in the last bits, none in a submatrix case (all standard / delayed / Langevin / projector cases, which do not reach the change: A30 run-to-run rounding) |
