@@ -645,10 +645,17 @@ def apply_source_plant(d, pid):
 
 
 def parse_ctest(log):
-    """{test name: status} from ctest output, and the summary line"""
+    """{test name: status} from the ctest lines 'Test #k: name ....   Passed' / '***Failed ...' / 'Not Run' (the status
+    may be followed by a reason that wraps onto the next line), tests in the list 'The following tests FAILED' marked
+    failed, and the summary (text, failed, total)"""
     st = {}
-    for m in re.finditer(r"Test\s+#\d+:\s+(\S+)\s+\.*\s*(\*{0,3}\w[\w ]*?)\s+[\d.]+ sec", log):
-        st[m.group(1)] = m.group(2).strip("* ").strip()
+    for m in re.finditer(r"Test\s+#\d+:\s+(\S+)\s+\.*\s*(\*{3}\w+|Passed|Not Run|\w+)", log):
+        st[m.group(1)] = m.group(2).strip("* ")
+    tail = log.split("The following tests FAILED:", 1)
+    if len(tail) == 2:
+        for m in re.finditer(r"^\s*\d+ - (\S+) \(", tail[1], re.M):
+            if st.get(m.group(1)) == "Passed" or m.group(1) not in st:
+                st[m.group(1)] = "Failed"
     m = re.search(r"(\d+)% tests passed(?:, (\d+) tests? failed)? out of (\d+)", log)
     return st, (m.group(0), int(m.group(2) or 0), int(m.group(3))) if m else None
 
@@ -690,6 +697,7 @@ def part_build(a):
     st, summ = parse_ctest(log)
     bad = sorted(n for n, s in st.items() if s != "Passed")
     missing = [n for n in EXACT_TESTS if st.get(n) != "Passed"]
+    # the summary, the statuses and the exit code must agree (a status the parser cannot read is a failure)
     passed = bool(p) and p.returncode == 0 and summ is not None and summ[1] == 0 and not bad and not missing \
         and summ[2] == len(st)
     summary = "%s; %d tests, not passed: %s; exact tests missing or not passed: %s" % (

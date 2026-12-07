@@ -73,6 +73,22 @@ check("ctest: summary 'out of'", summ is not None and summ[1:] == (0, 2), str(su
 st, summ = g.parse_ctest("50% tests passed, 1 tests failed out of 2\n")
 check("ctest: summary with failures", summ is not None and summ[1:] == (1, 2), str(summ))
 
+# a failure whose reason wraps onto the next line (ctest output of ifx, 54-fuzz-baseline), and the FAILED list
+log_wrap = """133/173 Test #133: cgr-phase-e2e .................................   Passed    3.20 sec
+134/173 Test #134: 54-fuzz-baseline ..............................***Failed  Required regular expression not found. Regex=[FAILED: 0
+] 10.61 sec
+135/173 Test #135: 55-fuzz .......................................   Passed    1.00 sec
+
+99% tests passed, 1 tests failed out of 173
+
+The following tests FAILED:
+\t134 - 54-fuzz-baseline (Failed)
+"""
+st, summ = g.parse_ctest(log_wrap)
+check("ctest: wrapped failure line", st.get("54-fuzz-baseline") == "Failed" and st.get("55-fuzz") == "Passed", str(st))
+st, _ = g.parse_ctest("  1/1 Test   #1: gpu-a .......   Passed    0.31 sec\nThe following tests FAILED:\n\t  1 - gpu-a (Timeout)\n")
+check("ctest: FAILED list wins over a Passed status", st.get("gpu-a") == "Failed", str(st))
+
 # yaml subset of test_specs.yaml: anchors, aliases, merge keys, lists of mappings
 text = """t1:
   envs: &e
