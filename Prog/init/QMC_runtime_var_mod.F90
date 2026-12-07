@@ -171,9 +171,10 @@ Module QMC_runtime_var
     contains
 !--------------------------------------------------------------------
 !> @brief
-!> .true. if the parameters file on unit u sets Sequential_scheme or N_delay (keys that moved to the acceleration file).
-!> @details
-!> Scans the lines of the file (the namelist error message names the key in gfortran only; Intel and nvfortran do not).
+!> .true. if the group &VAR_QMC of the parameters file on unit u sets Sequential_scheme or N_delay (keys that moved to the
+!> acceleration file).
+!> @details Scans the lines of that group only (the namelist error message names the key in gfortran only; Intel and nvfortran
+!> do not): a key of the same name in another group is not this error (CR2-2). The group ends at a line starting with / or &end.
 !> Leaves the unit at the end of the file: the caller stops right after.
 !--------------------------------------------------------------------
         Logical function Old_accel_key_in_file(u)
@@ -182,11 +183,25 @@ Module QMC_runtime_var
             Character (len=1024) :: line
             Character (len=64) :: key
             Integer :: ios, k, i
+            Logical :: in_group
             Old_accel_key_in_file = .false.
+            in_group = .false.
             Rewind(u)
             Do
                Read(u, '(A)', iostat=ios) line
                If (ios /= 0) exit
+               line = adjustl(line)
+               If (.not. in_group) then
+                  key = line(1:8)
+                  Do i = 1, 8
+                     If (key(i:i) >= 'a' .and. key(i:i) <= 'z') key(i:i) = achar(iachar(key(i:i)) - 32)
+                  Enddo
+                  If (key(1:8) /= '&VAR_QMC') cycle
+                  in_group = .true.
+                  line = line(9:)
+               Else If (line(1:1) == '/' .or. line(1:4) == '&end' .or. line(1:4) == '&END') then
+                  exit
+               Endif
                k = index(line, '=')
                If (k < 2) cycle
                key = adjustl(line(1:k-1))

@@ -74,6 +74,20 @@ else()
     add_test(NAME gpu-ft COMMAND 57-gpu-ft)
   endif()
 
+  # 67: the vertex-block gate refuses sequential MALA by itself (ticket #51, KNOWN_ISSUES T39-1)
+  add_executable(67-vxb-mala-gate 67-vxb-mala-gate.F90)
+  target_compile_options(67-vxb-mala-gate PRIVATE ${FLAG_LIST})
+  target_include_directories(67-vxb-mala-gate PRIVATE "${PROG_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+  target_link_libraries(67-vxb-mala-gate ${prog_objects} ${LIB_LIST})
+  set(run_dir "${CMAKE_CURRENT_BINARY_DIR}/vxb-mala-gate")
+  file(MAKE_DIRECTORY "${run_dir}")
+  if("${FLAG_LIST}" MATCHES "-DMPI")
+    add_test(NAME vxb-mala-gate COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 1 ${MPIEXEC_PREFLAGS} $<TARGET_FILE:67-vxb-mala-gate> ${MPIEXEC_POSTFLAGS} WORKING_DIRECTORY "${run_dir}")
+  else()
+    add_test(NAME vxb-mala-gate COMMAND 67-vxb-mala-gate WORKING_DIRECTORY "${run_dir}")
+  endif()
+  set_tests_properties(vxb-mala-gate PROPERTIES PASS_REGULAR_EXPRESSION "vxb-mala-gate OK" TIMEOUT 60)
+
   # Debug switches (ticket #17) live in the debug namelist, which only a debug build reads; the switches of the acceleration file
   # (ticket #18) in the acceleration file. The tests below name them as the old environment variables; the macro turns them into
   # ALF_TEST_DEBUG and ALF_TEST_ACCEL (gpu_test_debug_mod.F90: key=value,key=value) and sets skip_test for a test that needs a debug

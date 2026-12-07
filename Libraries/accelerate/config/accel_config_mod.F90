@@ -209,7 +209,7 @@ contains
   !> earlier file. Stops the run on a syntax error, a name set twice, or no &ACCEL group.
   Subroutine Accel_load(text, source)
     Character (len=*), intent(in) :: text, source
-    Character (len=VLEN) :: line
+    Character (len=VLEN) :: line, msg
     Integer :: p, q, ln, state, eq, j
     file_name = source
     n_ent = 0
@@ -228,6 +228,10 @@ contains
           q = p + q - 1
        Endif
        ln = ln + 1
+       If (len_trim(text(p:q-1)) > VLEN) then     ! CR2-1: a longer line would be cut without a message
+          Write(msg,'(A,I0,A)') 'line longer than ', VLEN, ' characters'
+          Call fail_file(ln, msg)
+       Endif
        line = strip_comment(text(p:q-1))
        p = q + 1
        If (len_trim(line) == 0) cycle
