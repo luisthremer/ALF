@@ -225,5 +225,6 @@ Data and commands: docs/benchmarks/warp_baseline/README.md.
 | 2026-12-07 | - | MI210 (`ssh amd`) | - | - | #55 at a2df24cc: AMDGPU noMPI GPU=amd compiles (lib, program); not run |
 | 2026-12-07 | (no Slurm, nohup, both locks) | A30 (`ssh nividia`) | 0.1 | - | #55 at 5bdd516b (merged tip 29ea7a6b): replay PASSED, e2e bgs PASSED (14:10-14:15) |
 | 2026-12-07 | (no Slurm, nohup, both locks) | A30 (`ssh nividia`) | 0.2 | - | #55 v2 at 8b4ad8a5: replay PASSED (41 OK), e2e bgs PASSED (18), 14:23-14:28; Precision Green/Phase off / bgs / both, H1024 and H256, ONCE=1, re-run 15:05-15:14 (the first run 14:34-14:46 overlapped the foreign GPU jobs of 14:33-14:59 and is not used; its numbers were identical) |
+| 2026-12-07 | (no Slurm, nohup, both locks; card free before and after) | A30 (`ssh nividia`) | 0.6 | - | #55 v3 at 5d43599c (merged tip 6721d5b1, ibits/ishft for PGI 24.9): replay PASSED (46 OK; mz-qrbgs-nb4 2.24e-9 vs tol 8e-8, su2-qrbgs, kondo-qrbgs-nb8 OK, fault-upd-qrbgs seen), e2e bgs PASSED, 16:10-16:45 |
 
 #55 total: 1.35 GPU-h (0.24 + 1.02 + 0.09; the A30 rows are not counted).
