@@ -74,4 +74,14 @@ if(Python3_FOUND AND NOT "${FLAG_LIST}" MATCHES "-DTEMPERING")
       ${ACCEL_DEBUG_ARG} ${ACCEL_GPU_ARG} ${ACCEL_STAB_ARG})
   set_tests_properties(accel-startup PROPERTIES PASS_REGULAR_EXPRESSION "FAILED: 0" ENVIRONMENT "OMP_NUM_THREADS=1"
     TIMEOUT 900)
+  # coverage matrix of the seven supported models (ticket #41): the DEVICE COVERAGE box of a short run of each model against
+  # coverage_matrix.txt. GPU builds with the default stabilisation (the table is for that build; STABLOG / STAB3 add the
+  # host-assisted la_zgeqp3 entries of ADR 0011).
+  if("${FLAG_LIST}" MATCHES "-DALF_GPU" AND NOT "${FLAG_LIST}" MATCHES "-DSTAB(LOG|3)")
+    add_test(NAME coverage-matrix
+      COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/coverage_matrix.py ${CMAKE_CURRENT_SOURCE_DIR}/../..
+        ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/ALF.out ${CMAKE_CURRENT_BINARY_DIR}/coverage-matrix --mpiexec "${ACCEL_MPIEXEC}")
+    set_tests_properties(coverage-matrix PROPERTIES PASS_REGULAR_EXPRESSION "FAILED: 0" ENVIRONMENT "OMP_NUM_THREADS=1"
+      TIMEOUT 300)
+  endif()
 endif()

@@ -1,0 +1,16 @@
+# Expected device coverage of the seven supported models (ticket luisthremer/ALF#41, spec #37, ADR 0011).
+# Read by coverage_matrix.py. One line per model, eight fields:
+#   model | Ltau = 1: local update | equal-time | time-displaced | Ltau = 0: local update | equal-time | time-displaced | reason
+# Runs: GPU build (GPU=host in CI), default stabilisation, finite T, sequential updates, Sequential_scheme = auto (the
+# setting under which a model can get the vertex-block update), once with Ltau = 1 and once with Ltau = 0.
+# A cell is "device" (the step runs in a device variant with no host share), "host-assisted (<what>)" (device variant with a
+# share on the host, ADR 0011: listed, never stops a strict run), "host variant (<what>)", or "n/a" (time-displaced with
+# Ltau = 0: no tau pass and no time-displaced observable in the report). "per-vertex" = the device local update without
+# vertex blocks (glossary). Every cell that is not "device" or "n/a" needs a reason that points to spec #37 or the speed spec.
+Hubbard               | host-assisted (accept decision, per-vertex) | device | device | host-assisted (accept decision, per-vertex) | device | n/a | spec #37 decision: the Hubbard accept decision stays on the host per block, removed in the speed spec. Gate in this run: auto picks the submatrix update (diagonal vertices) and the vertex-block gate needs the standard device update (gpu_vxblock_mod.F90:132); Mz Hubbard (N_FL = 2) would also fail its N_FL = 1 gate (line 139)
+Hubbard_Plain_Vanilla | host-assisted (accept decision, per-vertex) | device | device | host-assisted (accept decision, per-vertex) | device | n/a | spec #37 decision: the Hubbard accept decision stays on the host per block, removed in the speed spec. Gate in this run: auto picks the submatrix update (diagonal vertices) and the vertex-block gate needs the standard device update (gpu_vxblock_mod.F90:132)
+Kondo                 | device                                      | device | device | device                                      | device | n/a |
+tV                    | device                                      | device | device | device                                      | device | n/a |
+Spin_Peierls          | device                                      | device | device | device                                      | device | n/a |
+Z2_Matter             | host-assisted (accept decision, per-vertex) | device | device | host-assisted (accept decision, per-vertex) | device | n/a | spec #37 decision: Z2_Matter and LRC run the per-vertex device update, counted as covered; no vertex-block update because the bare action is not slice-local (ADR 0010, KNOWN_ISSUES T39-1; gate gpu_vxblock_mod.F90:138); a faster update is a speed-spec question
+LRC                   | host-assisted (accept decision, per-vertex) | device | device | host-assisted (accept decision, per-vertex) | device | n/a | spec #37 decision: Z2_Matter and LRC run the per-vertex device update, counted as covered; no vertex-block update because the bare action is not slice-local (ADR 0010, KNOWN_ISSUES T39-1). Gate in this run: auto picks the submatrix update (diagonal vertices), so the gate at gpu_vxblock_mod.F90:132 refuses before the slice-local one; a faster update is a speed-spec question

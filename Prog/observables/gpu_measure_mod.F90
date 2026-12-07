@@ -111,6 +111,7 @@ Use measure_mod, only: Measure_eq_host, Measure_tau_host
   Character (len=200), Save :: m_reason = '', m_treason = ''
   Character (len=1), Parameter :: KEY_SCAL = '#', KEY_EQ = '~', KEY_TAU = '^', KEY_LOC = '%'   ! kind of an observable in m_own keys
   Character (len=65), Allocatable, Save :: m_own(:)
+  Character (len=65), Allocatable, Save :: m_unmeas(:)   ! observables that no helper call or code of the model fills (keys as m_own)
   Character (len=48), Allocatable, Save :: m_hoststep(:)
   Real (Kind=Kind(0.d0)), Save :: ft_vec(8) = 0.d0
   ! saved host observables of the recording (the dry ham%Obser / ham%ObserT must leave no trace)
@@ -296,6 +297,8 @@ Contains
     if (allocated(m_own)) own = any(m_own == name//key)
     if (own) then
        call Coverage_add('measure', trim(item), COV_HOST, 'own loop: reads G outside the Predefined_Obs helpers')
+    elseif (len_trim(why) == 0 .and. unmeasured(name//key)) then
+       call Coverage_add('measure', trim(item), COV_HOST, 'not measured: no Predefined_Obs helper call or code of the model fills it')
     elseif (len_trim(why) == 0) then
        call Coverage_add('measure', trim(item), COV_DEVICE)
     else
@@ -324,6 +327,81 @@ Contains
        endif
     enddo
   End Subroutine note_own
+
+  !> After the recording run of plan p (from Init_obs): the observables of the plan that nothing fills, appended to m_unmeas
+  !> (a helper call that was removed, for example). A lattice or local observable is filled when a recorded step writes it
+  !> (obs_refs) or the run left a value in it (a formula of the fields, which reads no G); a scalar observable, which the
+  !> model fills itself, when the run counted it.
+  Subroutine note_unmeasured(p)
+    Integer, intent(in) :: p
+    Type (snap_t) :: sx
+    Integer :: i, k
+    call snap(sx, .true.)
+    k = 0
+    if (allocated(Obs_scal)) then
+       do i = 1, size(Obs_scal)
+          k = k + 1
+          if (p == OBS_PLAN_EQ .and. sx%n(k) == 0) call add(trim(Obs_scal(i)%File_Vec)//KEY_SCAL)
+       enddo
+    endif
+    if (allocated(Obs_eq)) then
+       do i = 1, size(Obs_eq)
+          k = k + 1
+          if (p == OBS_PLAN_EQ .and. .not. (written(Obs_eq(i)%Obs_Latt) .or. filled(k))) &
+               & call add(trim(Obs_eq(i)%File_Latt)//KEY_EQ)
+       enddo
+    endif
+    if (allocated(Obs_tau)) then
+       do i = 1, size(Obs_tau)
+          k = k + 1
+          if (p == OBS_PLAN_TAU .and. .not. (written(Obs_tau(i)%Obs_Latt) .or. filled(k))) &
+               & call add(trim(Obs_tau(i)%File_Latt)//KEY_TAU)
+       enddo
+    endif
+    if (allocated(Obs_local)) then
+       do i = 1, size(Obs_local)
+          k = k + 1
+          if (p == OBS_PLAN_EQ .and. .not. (written_loc(Obs_local(i)%Obs_Latt) .or. filled(k))) &
+               & call add(trim(Obs_local(i)%File_Latt)//KEY_LOC)
+       enddo
+    endif
+    deallocate(sx%n, sx%s, sx%z, sx%zi)
+  contains
+    Logical Function filled(j)
+      Integer, intent(in) :: j
+      filled = any(sx%z(sx%zi(j):sx%zi(j+1)-1) /= (0.d0, 0.d0))
+    End Function filled
+    Subroutine add(nk)
+      Character (len=*), intent(in) :: nk
+      Character (len=65), Allocatable :: tmp(:)
+      Integer :: n
+      n = size(m_unmeas)
+      allocate(tmp(n+1)); tmp(1:n) = m_unmeas; tmp(n+1) = nk
+      call move_alloc(tmp, m_unmeas)
+    End Subroutine add
+    Logical Function written(x)
+      Complex (Kind=Kind(0.d0)), pointer, intent(in) :: x(:,:,:,:)
+      Integer :: r
+      written = .false.
+      do r = 1, obs_nref
+         if (associated(obs_refs(r)%latt, x)) written = .true.
+      enddo
+    End Function written
+    Logical Function written_loc(x)
+      Complex (Kind=Kind(0.d0)), pointer, intent(in) :: x(:,:,:)
+      Integer :: r
+      written_loc = .false.
+      do r = 1, obs_nref
+         if (associated(obs_refs(r)%loc, x)) written_loc = .true.
+      enddo
+    End Function written_loc
+  End Subroutine note_unmeasured
+
+  Logical Function unmeasured(nk)
+    Character (len=*), intent(in) :: nk
+    unmeasured = .false.
+    if (allocated(m_unmeas)) unmeasured = any(m_unmeas == nk)
+  End Function unmeasured
 
   !> the names of every host observable in the order of snap
   Function obs_names() result(nm)
@@ -368,7 +446,8 @@ Contains
     m_nd = size(G_d,1); m_nfl = size(G_d,3)
     if (allocated(m_own)) deallocate(m_own)
     if (allocated(m_hoststep)) deallocate(m_hoststep)
-    allocate(m_own(0), m_hoststep(0))
+    if (allocated(m_unmeas)) deallocate(m_unmeas)
+    allocate(m_own(0), m_hoststep(0), m_unmeas(0))
     allocate(Gz(m_nd, m_nd, m_nfl), Gy(m_nd, m_nd, m_nfl))
     Gz = (0.d0, 0.d0); Gy = (0.d0, 0.d0)
     call snap(sn, .true.)
@@ -388,6 +467,7 @@ Contains
     call ham%Obser(Gz, (1.d0, 0.d0), 1, 1.d0)
     lk = Obs_dev_record_end()
     call note_host_steps(OBS_PLAN_EQ)
+    call note_unmeasured(OBS_PLAN_EQ)
     eq_ok = plan_ok(OBS_PLAN_EQ, lk, reason)
     if (eq_ok .and. reconstruction_needed .and. (rc_w .or. .not. has_step(OBS_PLAN_EQ, OBS_STEP_RECON))) then
        eq_ok = .false.; reason = 'Calc_Fl reconstruction outside the Predefined_Obs helpers'
@@ -406,6 +486,7 @@ Contains
        call ham%ObserT(0, Gz, Gz, Gz, Gz, (1.d0, 0.d0), 1.d0)
        lk = Obs_dev_record_end()
        call note_host_steps(OBS_PLAN_TAU)
+       call note_unmeasured(OBS_PLAN_TAU)
        tau_ok = plan_ok(OBS_PLAN_TAU, lk, treason)
        if (tau_ok .and. reconstruction_needed .and. (rc_w .or. .not. has_step(OBS_PLAN_TAU, OBS_STEP_TRECON))) then
           tau_ok = .false.; treason = 'Calc_Fl reconstruction outside the Predefined_Obs helpers'
