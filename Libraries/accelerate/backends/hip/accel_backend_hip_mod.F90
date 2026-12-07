@@ -50,6 +50,7 @@ module accel_backend_mod
   use linalg_hip_mod, only: lh_pz, lh_pd, lh_pi, lh_dev, lh_zgemm, lh_zgemm_cr, lh_ztrsm, lh_zgeqrf, lh_zunmqr, lh_zqrpp, &
        &                    lh_zgetrf, lh_zgetri, Hip_declare_settings
   use accel_config_mod, only: Accel_set_backend_label, Accel_declare_limit
+  use accel_coverage_mod, only: Coverage_declare_assisted
   use debug_config_mod, only: Debug_declare_env
   use accel_kernels_mod, only: accel_kernels_t, Kernels_install, Kernels_get
   use hip_omp_kernels_mod, only: hp_tcorr, hp_lu_rhs
@@ -81,6 +82,7 @@ contains
     call la_set_device(t)
     call Accel_set_backend_label('HIP (OpenMP offload)', 'HIP')
     call Accel_declare_limit('device_required', 'no OpenMP offload device found')
+    call Coverage_declare_assisted('stab_scheme', 'la_zqrpp', 'pre-pivot: column norms on the device, norm test and ordering on the host (norms D->H, ipvt H->D), QR on the device')
     ! T12 B1: device state per walker (gpu_walker_store/load) is checked on GPU=host and nvidia only
     call Accel_declare_limit('walkers', &
          & 'Error: N_walkers > 1 is not supported (yet) in GPU=amd/intel builds: only GPU=host and nvidia are checked.')

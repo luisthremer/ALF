@@ -64,10 +64,14 @@ if(Python3_FOUND AND NOT "${FLAG_LIST}" MATCHES "-DTEMPERING")
   if("${FLAG_LIST}" MATCHES "-DALF_GPU")
     set(ACCEL_GPU_ARG --gpu-build)
   endif()
+  set(ACCEL_STAB_ARG "")
+  if("${FLAG_LIST}" MATCHES "-DSTAB(LOG|3)")
+    set(ACCEL_STAB_ARG --stab-host-qr)
+  endif()
   add_test(NAME accel-startup
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/accel_startup.py ${CMAKE_CURRENT_SOURCE_DIR}/../..
       ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/ALF.out ${CMAKE_CURRENT_BINARY_DIR}/accel-startup --mpiexec "${ACCEL_MPIEXEC}"
-      ${ACCEL_DEBUG_ARG} ${ACCEL_GPU_ARG})
+      ${ACCEL_DEBUG_ARG} ${ACCEL_GPU_ARG} ${ACCEL_STAB_ARG})
   set_tests_properties(accel-startup PROPERTIES PASS_REGULAR_EXPRESSION "FAILED: 0" ENVIRONMENT "OMP_NUM_THREADS=1"
     TIMEOUT 900)
 endif()
