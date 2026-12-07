@@ -202,6 +202,9 @@ Module gpu_stab_mod
   Real (Kind=Kind(0.d0)), Save :: bph_maxdiff = 0.d0              ! check mode, CGR: max |det(Q) - sgn det(T)| (phases)
   Real (Kind=Kind(0.d0)), Parameter :: BGS_ORTH_TOL = 1.d-12
   Logical, Save :: bgs_force_reject = .false.             ! test hook (gpu_stab_bgs_check): the guard rejects every Q
+  Integer, Save :: bgs_passes = 2                         ! test hook (gpu_stab_bgs_check): CholQR passes per panel (1 = planted defect)
+  ! host copy of the panel Gram matrix for the host Cholesky (nb x nb, on the heap: gpu_stab_bgs_nb may be up to 4096 = 256 MB)
+  Complex (Kind=Kind(0.d0)), Allocatable, Save :: bg_hc(:,:)
 
 Contains
 
@@ -282,7 +285,7 @@ Contains
     endif
     if (bgs_on .or. bgs_cgr_on) then
        lw = min(Accel_get_int('gpu_stab_bgs_nb'), n)
-       allocate(bg_G(lw,lw), bg_T(lw,lw), bg_T2(lw,lw), bg_W(n,lw), bg_s(lw))
+       allocate(bg_G(lw,lw), bg_T(lw,lw), bg_T2(lw,lw), bg_W(n,lw), bg_s(lw), bg_hc(lw,lw))
        call Dev_map_bgs()
     endif
     if (bgs_on) then
@@ -360,7 +363,7 @@ Contains
     if (bt_on .and. (bgs_on .or. bgs_cgr_on)) call bt_report()
     if (bgs_on .or. bgs_cgr_on) then
        call Dev_unmap_bgs()
-       deallocate(bg_G, bg_T, bg_T2, bg_W, bg_s)
+       deallocate(bg_G, bg_T, bg_T2, bg_W, bg_s, bg_hc)
     endif
     call Dev_unmap_stab()
     deallocate(sA, sB, sC, st_Gn, st_Gt, st_tau, st_Dl, st_c, st_r, st_nrm, st_Lt, st_pw, st_ipvt, st_perm, st_ipiv, st_work, s_nt)
@@ -816,7 +819,7 @@ Contains
        c0 = p*nb
        m = min(nb, n - c0)
        call k_ident(m, bg_T, nb)
-       do pass = 1, 2
+       do pass = 1, bgs_passes
           if (c0 > 0) then                                ! P: project against the finished columns Q(:,1:c0)
              call la_zgemm('C', 'N', c0, m, n, z1, Q, n, Q(1,c0+1), n, z0, bg_W, n)
              call la_zgemm('N', 'N', n, m, c0, -z1, Q, n, bg_W, n, z1, Q(1,c0+1), n)
@@ -919,26 +922,25 @@ Contains
   Logical Function bgs_chol_host(m, ld)
     Implicit none
     Integer, intent(in) :: m, ld
-    Complex (Kind=Kind(0.d0)) :: h(m,m)
     Integer :: i, j, info
     call la_device_sync()                                 ! the Gram ZGEMM has finished before the copy
     ! D->H: the Gram matrix of the panel (host Cholesky)
     call Sync_to_host('decompose bgs, Gram matrix', ld*m, bg_G(1,1))
-    h = bg_G(1:m,1:m)
-    call la_zpotrf('U', m, h, m, info)
+    bg_hc(1:m,1:m) = bg_G(1:m,1:m)
+    call la_zpotrf('U', m, bg_hc, size(bg_hc,1), info)
     bgs_chol_host = (info == 0)
     if (.not. bgs_chol_host) return
     do j = 1, m
        do i = 1, m
           if (i > j) then
-             h(i,j) = z0
-          else if (la_not_finite(real(h(i,j))) .or. la_not_finite(aimag(h(i,j)))) then
+             bg_hc(i,j) = z0
+          else if (la_not_finite(real(bg_hc(i,j))) .or. la_not_finite(aimag(bg_hc(i,j)))) then
              bgs_chol_host = .false.
           endif
        enddo
     enddo
     if (.not. bgs_chol_host) return
-    bg_G(1:m,1:m) = h
+    bg_G(1:m,1:m) = bg_hc(1:m,1:m)
     ! H->D: the Cholesky factor of the panel
     call Sync_to_device('decompose bgs, Cholesky factor', ld*m, bg_G(1,1))
   end function bgs_chol_host
@@ -1584,8 +1586,10 @@ Contains
 !> @param[out] cs st_c(1:8) after the call (1: Phase, 2: 1/Phase, 6: det(U_new) as tracked, 4: det(Q) phase of the BCGS2 path)
 !> @param[out] used .true. if the BCGS2 result was used (no Householder retry)
 !> @param[in] reject optional, .true.: the orthogonality guard rejects the BCGS2 result (forces the Householder retry)
+!> @param[in] passes optional, CholQR passes per panel (default 2; 1 plants a less orthogonal Q for the guard test)
+!> @param[out] orth optional, ||Q^H Q - I||_max measured by the guard (-1 if the guard was not reached)
 !--------------------------------------------------------------------
-  Subroutine gpu_stab_bgs_check(side, use_bgs, U, D, V, cs, used, reject)
+  Subroutine gpu_stab_bgs_check(side, use_bgs, U, D, V, cs, used, reject, passes, orth)
     Implicit none
     Character (len=1), intent(in) :: side
     Logical, intent(in) :: use_bgs
@@ -1593,6 +1597,8 @@ Contains
     Complex (Kind=Kind(0.d0)), intent(out) :: cs(8)
     Logical, intent(out) :: used
     Logical, intent(in), optional :: reject
+    Integer, intent(in), optional :: passes
+    Real (Kind=Kind(0.d0)), intent(out), optional :: orth
 #if !defined(STABLOG)
     Logical :: keep
     Integer(int64) :: c0, f0
@@ -1600,6 +1606,7 @@ Contains
 #endif
     used = .false.
     cs = z0
+    if (present(orth)) orth = -1.d0
 #if !defined(STABLOG)
     if (.not. allocated(bg_G)) return
     n = s_N
@@ -1607,6 +1614,8 @@ Contains
     bgs_on = use_bgs
     bgs_force_reject = .false.
     if (present(reject)) bgs_force_reject = reject
+    if (present(passes)) bgs_passes = passes
+    st_r(8) = -1.d0
     c0 = bgs_calls(1); f0 = bgs_fb_chol(1) + bgs_fb_orth(1) + bgs_fb_nan(1)
     udw_U(:,:,2,1) = U; udw_V(:,:,2,1) = V; udw_D(:,2,1) = D
     ! self-test: H->D of the input state
@@ -1621,8 +1630,10 @@ Contains
     call Sync_to_host('self-test', 8, st_c(1))
     U = udw_U(:,:,2,1); V = udw_V(:,:,2,1); D = udw_D(:,2,1); cs = st_c(1:8)
     used = use_bgs .and. bgs_calls(1) == c0 + 1 .and. bgs_fb_chol(1) + bgs_fb_orth(1) + bgs_fb_nan(1) == f0
+    if (present(orth)) orth = st_r(8)                   ! ||Q^H Q - I||_max measured by the guard (-1: not reached)
     bgs_on = keep
     bgs_force_reject = .false.
+    bgs_passes = 2
 #endif
   end subroutine gpu_stab_bgs_check
 

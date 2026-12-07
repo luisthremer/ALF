@@ -334,6 +334,8 @@ contains
     Character (len=1) :: side
     Logical :: used(2)
     Real (Kind=Kind(0.d0)) :: e_cs(2), e_det(2), e_rs, e_m, e_d, e_u, e_neg
+    Real (Kind=Kind(0.d0)) :: o_ok, o_bad
+    Complex (Kind=Kind(0.d0)), Allocatable :: U1(:,:)
     Real (Kind=Kind(0.d0)), parameter :: tol = 1.d-10
     n = Ndim
     allocate(U0(n,n), V0(n,n), U(n,n,2), V(n,n,2), M(n,n,2), Id(n,n))
@@ -394,6 +396,34 @@ contains
             & ', max |Householder - retry result| (U, V, D, cs) ', e_m
        if (used(2) .or. .not. (e_m == 0.d0)) n_fail = n_fail + 1
     enddo
+    ! Orthogonality guard against a real defect: column 2 = column 1 + 1e-6 x noise (condition ~1e6; the Cholesky still succeeds).
+    ! Two CholQR passes (the code) give ||Q^H Q - I|| ~ 1e-15 and are used; one pass (planted with passes = 1) leaves ~ kappa^2 eps
+    ! ~ 1e-4: the guard must reject it and the result must be the Householder result bit for bit.
+    allocate(U1(n,n))
+    U1 = U0
+    do i = 1, n
+       U1(i,2) = U1(i,1) + 1.d-6*cmplx(rnd01(seed) - 0.5d0, rnd01(seed) - 0.5d0, kind(0.d0))
+    enddo
+    do k = 1, 2
+       side = merge('R', 'L', k == 1)
+       U(:,:,1) = U1; V(:,:,1) = V0; D(:,1) = D0
+       Call gpu_stab_bgs_check(side, .false., U(:,:,1), D(:,1), V(:,:,1), cs(:,1), used(1))
+       U(:,:,2) = U1; V(:,:,2) = V0; D(:,2) = D0
+       Call gpu_stab_bgs_check(side, .true., U(:,:,2), D(:,2), V(:,:,2), cs(:,2), used(2), orth = o_ok)
+       e_u = maxval(abs(matmul(conjg(transpose(U(:,:,2))), U(:,:,2)) - Id))
+       if (.not. (used(2) .and. o_ok >= 0.d0 .and. o_ok <= 1.d-12 .and. e_u <= tol)) n_fail = n_fail + 1
+       Write(*,'(A,A,A,L1,A,ES10.2,A,ES10.2)') ' bgs guard side ', side, ': two passes (code) used ', used(2), &
+            & ', ||Q^H Q - I||_max', o_ok, ', |U^H U - 1|', e_u
+       U(:,:,2) = U1; V(:,:,2) = V0; D(:,2) = D0
+       Call gpu_stab_bgs_check(side, .true., U(:,:,2), D(:,2), V(:,:,2), cs(:,2), used(2), passes = 1, orth = o_bad)
+       ! cs(4:5): scratch of the det-phase kernel, read only when the BCGS2 result is used (here left over from the call before)
+       e_m = maxval(abs(U(:,:,2) - U(:,:,1))) + maxval(abs(V(:,:,2) - V(:,:,1))) + maxval(abs(D(:,2) - D(:,1))) &
+            & + maxval(abs(cs(1:3,2) - cs(1:3,1))) + maxval(abs(cs(6:8,2) - cs(6:8,1)))
+       if (used(2) .or. .not. (o_bad > 1.d-12) .or. .not. (e_m == 0.d0)) n_fail = n_fail + 1
+       Write(*,'(A,A,A,L1,A,ES10.2,A,ES10.2)') ' bgs guard side ', side, ': one pass (planted) used ', used(2), &
+            & ', ||Q^H Q - I||_max', o_bad, ', max |Householder - retry result| (U, V, D, cs 1-3, 6-8)', e_m
+    enddo
+    deallocate(U1)
     ! Ill-conditioned input: column 2 of U0 = column 1 + 1e-14 x noise, same D (condition ~1e14).  Either BCGS2 falls back (result =
     ! Householder bit for bit) or its result must pass the checks above (represented matrix, scales, unitary U, cs(6) = LU phase).
     do i = 1, n
