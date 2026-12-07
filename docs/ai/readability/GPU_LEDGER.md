@@ -157,3 +157,4 @@ output file (12:30:15), 572679 from its first output directory (13:11:06) to the
 | 2026-12-06 | - | MI210 (`ssh amd`) | - | - | #44 review v2 at 17ded61f: AMDGPU noMPI GPU=amd compiles (lib, program); not run |
 
 #44 total so far: 5.82 GPU-h (of which 0.71 for the cancelled 572789 / 572790); SuperMUC total 26.26 + 5.82 = 32.08 of 1000.
+| 2026-12-07 | (no Slurm, nohup) | A30 (`ssh nividia`) | 0.3 | - | #53 a30gate, PRODUCTION build (PGI noMPI GPU=nvidia cc80), under `~/alf-gpu/gpu.lock`: base bc6db29c sp12-precision 4.17 FAILED; with `-Mnofma` on Prog/ 1.05 OK, full gpu_e2e.py 65 OK 0 FAILED; planted defect 3.45e4 FAILED. Host speed (gpu_disable run of sp12-precision, 12 runs interleaved, machine load ~11 from other users): median CPU time base 12.13 s, fix 12.73 s (+5 %, spread 8.5-13 s) |
