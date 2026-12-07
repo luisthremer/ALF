@@ -1,6 +1,6 @@
 # The model declares whether its bare action is slice-local
 
-Status: accepted by the owner 2026-12-07 (ticket luisthremer/ALF#39, spec #37, proposed 2026-12-06). With it: the
+Status: accepted 2026-12-07 (luisthremer/ALF#39, luisthremer/ALF#37, proposed 2026-12-06). With it: the
 vertex-block gate is to refuse sequential MALA explicitly (KNOWN_ISSUES T39-1).
 
 The vertex-block update is the same Markov chain as the sequential single-field update: vertices are visited one after

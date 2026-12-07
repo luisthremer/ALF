@@ -69,5 +69,4 @@ setting with its source (file or untuned default) and "experimental".
 This folder is the only place that may read environment variables (design principle 21). CI check:
 `testsuite/Build.tests/check_env_reads.py` (ctest `env-reads`) fails on an environment read outside this folder; the one documented
 exception is `OMP_NUM_THREADS` in `check_omp_num_threads_mod` (Analysis cannot use `accelerate`). Variables of `configure.sh` and the
-Makefiles choose the build and are not scanned. The inventory with the target of each variable is
-[`docs/ai/readability/ENV_INVENTORY.md`](../../../docs/ai/readability/ENV_INVENTORY.md).
+Makefiles choose the build and are not scanned.
