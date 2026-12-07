@@ -664,7 +664,7 @@ def part_build(a):
     apply_source_plant(d, a.plant)
     setup = a.setup + " && " if a.setup else ""
     t0 = time.time()
-    cmd = "%scd %s && source ./configure.sh %s && make -j%d lib program" % (setup, shlex.quote(d), a.config, a.jobs)
+    cmd = "%scd %s && source ./configure.sh %s && make -j%d lib ana program" % (setup, shlex.quote(d), a.config, a.jobs)
     p = subprocess.run(["bash", "-c", cmd], capture_output=True, text=True)
     open(os.path.join(d, "gate_build.log"), "w").write(p.stdout + p.stderr)
     exe = os.path.join(d, "Prog", "ALF.out")
