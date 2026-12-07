@@ -8,10 +8,11 @@ on:
       - '**'
       - '!cm/dev/**'
       - 'cm/dev/readability-integrate'
+      # owner 2026-12-07: the full matrix (with macOS) runs once per merge on the integration branches
+      - 'cm/dev/coverage-integrate'
   workflow_dispatch:
-  schedule:
-    # owner 2026-12-05 (#3 step 1): macOS jobs only nightly or by hand, not per push
-    - cron: '17 2 * * *'
+  # owner 2026-12-07: no schedule. GitHub runs a cron every day, merge or not, and only from the default branch
+  # (master, which has none), so the nightly macOS run of 2026-12-05 never ran (KNOWN_ISSUES CI-3)
 
 concurrency:
   group: tests-ci-${{ github.ref }}
@@ -200,7 +201,12 @@ jobs:
   test_macos:
     name: macOS · ${{ matrix.mode }} · ${{ matrix.devel }} · ${{ matrix.config }}
     runs-on: macos-latest
-    if: github.event_name != 'push'
+    # macOS: by hand, or on a merge to an integration branch or to Code-modularity-GPU-luis (owner 2026-12-07)
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      github.ref == 'refs/heads/cm/dev/coverage-integrate' ||
+      github.ref == 'refs/heads/cm/dev/readability-integrate' ||
+      github.ref == 'refs/heads/Code-modularity-GPU-luis'
     strategy:
       fail-fast: false
       matrix:
