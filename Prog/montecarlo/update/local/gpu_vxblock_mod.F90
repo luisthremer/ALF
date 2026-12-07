@@ -57,7 +57,8 @@
 !> gpu_vxb_m (sites per block, default 64 or what the native kernel fits), gpu_vxb_nt (threads of the block kernel, default 256),
 !> gpu_vxb_nat (native block kernel: -1 where the backend has one, 0 never, 1 also on the host backend); acceleration file,
 !> all experimental.
-!> gpu_vxb_host (stable setting, default off; N_FL = 1; ticket #56): the vertex chain of every block runs on ONE host thread with the same body
+!> gpu_vxb_host (stable setting, a list of Hamiltonian names, default empty = off; N_FL = 1; ticket #56): for the models it
+!> names, the vertex chain of every block runs on ONE host thread with the same body
 !> (alf_vxb_body.h, compiled for the host: alf_vxb_hostexec.cpp) instead of the device kernel: per block one D->H of G0(S,S)
 !> (written by the gather kernel into XP) and one H->D of the packed outputs XP = [K | A | B | Gs]; per pass one D->H of the
 !> wrap matrices (WM, WI) and one H->D of the fields of the slice (nsigma_d(:,nt)); the decisions (vacc, phase) stay on the host.
@@ -77,7 +78,8 @@ Module gpu_vxb_mod
   Use linalg_mod, only: la_zgemm
   Use lowrank_update_mod, only: Lowrank_device_auto_std
   Use accel_config_mod, only: Accel_declare_flag, Accel_declare_number, Accel_get_int, Accel_get_log, ACCEL_EXPERIMENTAL, &
-       &                      ACCEL_STABLE
+       &                      ACCEL_STABLE, Accel_declare_text, Accel_get_text
+  Use QMC_runtime_var, only: get_ham_name
   Use accel_coverage_mod, only: Coverage_add, COV_ASSISTED
   Use device_memory_mod, only: Dev_map_vxblock, Dev_unmap_vxblock, g_d, nsigma_d, V_E, V_exp, V_g, V_M, V_meta, V_NMAX, V_P, &
        &                       V_phi4, V_type, V_U, vrk, vn, vact, vacc, vpl, vex, vhs, vrw, bv, bS, bsz, ph_d, Gs, Bm, &
@@ -204,7 +206,7 @@ Contains
     Gs = (0.d0,0.d0); Bm = Gs(1,1,1); KA = Gs(1,1,1); CT = Gs(1,1,1); RT = Gs(1,1,1); TC = Gs(1,1,1); BR = Gs(1,1,1)
     allocate(WM(NW,NW,2,3,nfl,nvmax), WI(3,3,nfl,nvmax))
     call Dev_map_vxblock()
-    hx_on = (nfl == 1) .and. Accel_get_log('gpu_vxb_host')
+    hx_on = (nfl == 1) .and. host_chain_named()
     if (hx_on) then
        allocate(XP(MB,4*MB), G0h(MB,MB))
        XP = (0.d0,0.d0); G0h = XP(1,1)
@@ -234,15 +236,53 @@ Contains
     Logical, intent(in) :: gpu_upd       !< the device update path is active
     Integer, intent(in) :: lr_mode       !< gpu_lr_mode()
     Logical :: on
-    if (.not. (gpu_upd .and. Accel_get_log('gpu_vxb_host'))) return
+    Character (len=:), allocatable :: list
+    list = trim(Accel_get_text('gpu_vxb_host'))
+    if (.not. gpu_upd .or. len(list) == 0) return
     on = gpu_vxb_on(gpu_upd, lr_mode)    ! its own statement: in 'f() .and. hx_on' a compiler may skip the call (nvfortran does)
     if (on .and. hx_on) then
        call Coverage_add('Sequential_scheme', 'vertex chain of the vertex blocks', COV_ASSISTED, &
-            & 'optional host switch: gpu_vxb_host = .true. (the chain of each block on one host core)')
+            & 'optional host switch: gpu_vxb_host = "'//list//'" names '//trim(get_ham_name())//' (one host core per block chain)')
+    elseif (.not. host_chain_named()) then
+       call info_line('GPU vertex blocks: gpu_vxb_host = "'//list//'" does not name '//trim(get_ham_name())// &
+            & ': the vertex chain stays on the device')
     else
-       call info_line('GPU vertex blocks: gpu_vxb_host = .true. has no effect (the vertex blocks are not active in this run)')
+       call info_line('GPU vertex blocks: gpu_vxb_host = "'//list//'" has no effect (the vertex blocks are not active in this run)')
     endif
   end subroutine gpu_vxb_coverage
+
+!> @brief .true. iff the list gpu_vxb_host (Hamiltonian names separated by commas or blanks, any case) names the model of the run.
+  Logical function host_chain_named()
+    Implicit none
+    Character (len=:), allocatable :: list, me
+    Integer :: i, j
+    list = Accel_get_text('gpu_vxb_host')
+    me = lower(trim(get_ham_name()))
+    host_chain_named = .false.
+    i = 1
+    do while (i <= len(list))
+       if (index(', ', list(i:i)) > 0) then
+          i = i + 1; cycle
+       endif
+       j = i
+       do while (j < len(list))
+          if (index(', ', list(j+1:j+1)) > 0) exit
+          j = j + 1
+       enddo
+       if (lower(list(i:j)) == me) host_chain_named = .true.
+       i = j + 1
+    enddo
+  contains
+    function lower(s) result(l)
+      Character (len=*), intent(in) :: s
+      Character (len=len(s)) :: l
+      Integer :: k
+      l = s
+      do k = 1, len(s)
+         if (s(k:k) >= 'A' .and. s(k:k) <= 'Z') l(k:k) = achar(iachar(s(k:k)) + 32)
+      enddo
+    end function lower
+  end function host_chain_named
 
 !--------------------------------------------------------------------
 !> @brief The sequential vertices n1..n2 of slice nt (dir = +1: WRAPGRUP order n1 -> n2, N_Type 1 wrap before and N_Type 2
@@ -481,12 +521,12 @@ Contains
   end subroutine vxb_block_host
 
 !> Declares the settings of the vertex-block kernel (all experimental): gpu_vxb (on, the default), gpu_vxb_m and gpu_vxb_nt
-!> (0 = automatic), gpu_vxb_nat (-1 and 1: the native kernel, 0: vertex blocks off), gpu_vxb_host (stable, off: the vertex chain
+!> (0 = automatic), gpu_vxb_nat (-1 and 1: the native kernel, 0: vertex blocks off), gpu_vxb_host (stable, a list of Hamiltonian names, empty = off: the vertex chain
 !> on a host core, see vxb_block_host).
   Subroutine Vxb_declare_settings()
     Implicit none
     Call Accel_declare_flag('gpu_vxb', .true., ACCEL_EXPERIMENTAL)
-    Call Accel_declare_flag('gpu_vxb_host', .false., ACCEL_STABLE)
+    Call Accel_declare_text('gpu_vxb_host', '', ACCEL_STABLE)
     Call Accel_declare_number('gpu_vxb_m', 0, 0, huge(0), ACCEL_EXPERIMENTAL)
     Call Accel_declare_number('gpu_vxb_nt', 0, 0, huge(0), ACCEL_EXPERIMENTAL)
     Call Accel_declare_number('gpu_vxb_nat', -1, -1, 1, ACCEL_EXPERIMENTAL)

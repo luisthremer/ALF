@@ -107,8 +107,10 @@ alf_vxb_host.o: alf_vxb_host.cpp alf_vxb_body.h
 	$(CXX) -O2 -std=c++17 -fno-exceptions $(SRCINC) -c $< -o $@
 # gpu_vxb_host (#56): the same body on one host thread, every GPU build; no fast-math (icpx defaults to -fp-model=fast, so
 # precise is asked for; FMA contraction inside an expression may still happen, as in the device kernel: the host chain is not
-# bitwise to it, the decisions are compared); -march=native of the build host by default (VXH_ARCH=: portable object)
-VXH_ARCH ?= -march=native
+# bitwise to it, the decisions are compared). Portable by default; VXH_ARCH=-march=native (make or environment) tunes the object to
+# the build host's CPU: 13-18 % faster host chain on the Max 1550 nodes, but SIGILL on a CPU without those instructions, so only
+# where the build host has the compute nodes' CPU (SuperMUC-NG Phase 2: login = compute, Xeon 8480L)
+VXH_ARCH ?=
 VXH_FP := $(if $(findstring icpx,$(CXX)),-fp-model=precise,)
 alf_vxb_hostexec.o: alf_vxb_hostexec.cpp alf_vxb_body.h
 	$(CXX) -O3 $(VXH_ARCH) $(VXH_FP) -std=c++17 -fno-exceptions $(SRCINC) -c $< -o $@
