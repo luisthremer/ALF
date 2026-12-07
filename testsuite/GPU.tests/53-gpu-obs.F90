@@ -1,7 +1,7 @@
 ! Test of the slot measure, device variant 'openmp_offload' (gpu_measure_mod) against the host variant 'host' (measure_mod),
 ! seam S3 (ticket luisthremer/ALF#28); registered only when the build has -DALF_GPU.
-! Usage: 53-gpu-obs eq <case> | control 1 | cover <model> [N_SUN N_FL] | plan <rule>; one ctest per case (see CMakeLists.txt), every run
-! in its own directory.
+! Usage: 53-gpu-obs eq <case> [symm_row] | control 1 | cover <model> [N_SUN N_FL] | plan <rule>; one ctest per case (see
+! CMakeLists.txt), every run in its own directory.
 !
 ! Random G (and random GT0, G0T, G00, GTT, which are not Green functions: the observables are algebraic in them) go through
 ! Measure_eq / Measure_tau of the slot, once with the host variant (the model's ham%Obser / ham%ObserT on Symm(G), as the
@@ -48,6 +48,15 @@
 !               host variant with a reason naming the rule): wcorr-tau (a weighted correlation helper in ObserT),
 !               weights-parity (field weights not N x N and N), weights-gsign (fewer site signs than sites).
 !
+!   eq <case> <symm_row>  as eq <case>, and the DEVICE COVERAGE box after Setup_gpu must have the row of the Symm half step of
+!               the measurement that the acceleration setting gpu_meas_symm_fact asks for (ticket #57; spec: with Symm on and the
+!               device measurement on, one device row under the slot measure naming how Symm is applied):
+!               symm_row = fact   'Symm half step: group kernels (gpu_meas_symm_fact = .true.)', no dense row
+!               symm_row = dense  'Symm half step: dense products', no group-kernel row
+!               symm_row = none   no Symm row at all (Symm = .F.)
+!               The cases with gpu_meas_symm_fact = .true. (ctest gpu-obs-msf-*) compare the device variant with the factorised
+!               Symm against the host variant, as every eq case.
+!
 !   control 1   negative control on bil2: the device G + 1e-6; the disagreement must exceed the tolerance by at least 1e3
 !               (ALF_GPU_FAULT=obs is run as an eq case that must fail).
 ! This program should exit successfully (return code 0) in the modes that are expected to pass.
@@ -70,6 +79,7 @@ Program Test_gpu_obs
   Use gpu_measure_mod, only: gpu_measure_eq_dev, gpu_measure_tau_dev, gpu_measure_g_dev, gpu_measure_g00_same, &
        &                     gpu_measure_flush
   Use accelerate_mod, only: Measure_eq, Measure_tau, Measure_pick
+  Use accel_coverage_mod, only: Coverage_write
   Use gpu_measure_mod, only: gpu_measure_plan_ok
   Use Predefined_Obs_device, only: Obs_dev_reset, Obs_dev_record_begin, Obs_dev_record_end, OBS_PLAN_EQ, OBS_PLAN_TAU
   Use Predefined_Obs_Parity, only: Predefined_Obs_eq_parity_measure, Predefined_Obs_eq_Green_sign_measure
@@ -82,7 +92,7 @@ Program Test_gpu_obs
   Implicit none
 
   Type (qmc_walker_t) :: walker
-  Character (len=64) :: mode, cname, a3, a4
+  Character (len=64) :: mode, cname, a3, a4, symm_row
   Integer :: n_fail, ncontrol
   Real (Kind=Kind(0.d0)), parameter :: tol = 1.d-12
   Complex (Kind=Kind(0.d0)), Allocatable :: buf(:)
@@ -96,11 +106,13 @@ Program Test_gpu_obs
   Call Set_Group_Comm(MPI_COMM_WORLD)
 #endif
   n_fail = 0
+  symm_row = ''
   seed = 987654321_int64
   Call get_command_argument(1, mode)
   Call get_command_argument(2, cname)
   Select case (trim(mode))
   Case ('eq')
+     Call get_command_argument(3, symm_row)
      Call run_case(trim(cname), 0)
   Case ('control')
      Read(cname,*) ncontrol
@@ -214,6 +226,7 @@ contains
        Endif
     Endif
     Call Setup_gpu(walker, 'info')     ! records the plans of ham%Obser / ham%ObserT and decides device or host
+    If (len_trim(symm_row) > 0) Call check_symm_row(trim(symm_row))
     If (nan_fields) then
        nsigma%f = f_save
        If (gpu_measure_eq_dev()) then
@@ -341,6 +354,39 @@ contains
     Call Walker_dealloc(walker)
     Call Clear_Ham_state()
   end Subroutine run_case
+
+  !> The Symm row of the DEVICE COVERAGE box (see the header, eq <case> <symm_row>): written to a file, searched line by line.
+  Subroutine check_symm_row(want)
+    Character (len=*), intent(in) :: want
+    Character (len=*), parameter :: FACT = 'Symm half step: group kernels (gpu_meas_symm_fact = .true.)'
+    Character (len=*), parameter :: DENSE = 'Symm half step: dense products'
+    Character (len=300) :: line
+    Integer :: u, ios, n_fact, n_dense, n_any
+    Logical :: ok
+    Open(newunit=u, file='coverage.txt', status='replace', action='readwrite')
+    Call Coverage_write(u, .true.)
+    Rewind(u)
+    n_fact = 0; n_dense = 0; n_any = 0
+    Do
+       Read(u,'(A)', iostat=ios) line
+       If (ios /= 0) exit
+       If (index(line, 'Symm half step') > 0) n_any = n_any + 1
+       If (index(line, 'device') > 0 .and. index(line, FACT) > 0) n_fact = n_fact + 1
+       If (index(line, 'device') > 0 .and. index(line, DENSE) > 0) n_dense = n_dense + 1
+    Enddo
+    Close(u)
+    Select case (want)
+    Case ('fact');  ok = (n_fact == 1 .and. n_any == 1)
+    Case ('dense'); ok = (n_dense == 1 .and. n_any == 1)
+    Case ('none');  ok = (n_any == 0)
+    Case default
+       Write(error_unit,*) 'unknown symm_row ', want
+       Call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
+    End Select
+    Write(*,'(A,A,A,I0,A,I0,A,I0,A,L1)') ' gpu-obs symm row ', want, ': group-kernel rows ', n_fact, ', dense rows ', n_dense, &
+         & ', Symm rows ', n_any, ', ok ', ok
+    If (.not. ok) n_fail = n_fail + 1
+  end Subroutine check_symm_row
 
   !> Coverage check of one model (see the header): built-in defaults, Ltau = 1; both plans must run on the device.
   Subroutine cover_model(model, nsun, nfl)
