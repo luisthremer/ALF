@@ -1,0 +1,254 @@
+#!/usr/bin/env python3
+"""Turn a copy of the development branch into the release form of ALF Warp, and check that a tree is in that form.
+
+    warp_release.py clean DIR    remove the development-process files, write the short root AGENTS.md / CLAUDE.md,
+                                 rewrite process words in KNOWN_ISSUES.md and references to removed files
+    warp_release.py check DIR    list every development-process file or reference left; exit code 1 if there is one
+
+DIR is the root of an ALF tree: a `git archive` export, or a worktree on a `release/*` branch (made from the development
+branch; commit the result with `git add -A`). `clean` refuses a git worktree on any other branch, so it cannot delete
+files on a development branch. Both commands are idempotent; `check` after `clean` must print "release check: clean".
+
+What is removed (development-process files): the agent notes and phase documents (`docs/ai/`), the agent definitions
+(`docs/agents/`, the development AGENTS.md / CLAUDE.md), the manager tools (`manager_tools/`), the GPU ledger and the
+job wrappers for the developers' machines (`testsuite/GPU.tests/replay_*.sbatch`), correspondence, and this directory.
+Any file whose name looks like a ledger, hand-over, brief, state file or ticket note is removed too (PROCESS_NAME), so a
+new note added on the development branch does not slip through. Kept: code, tests, ADRs, GLOSSARY.md, KNOWN_ISSUES.md,
+machine files and job scripts, the user documentation, and the AI guide `ai/`.
+
+For the next release (Warp 1.1): run `clean` on a fresh copy, then `check`. If `check` names a new file, add it to
+REMOVE (or a pattern to PROCESS_NAME); if it names a process word in KNOWN_ISSUES.md, add a line to KI_REWRITES; if it
+names a reference to a removed file in a source file (Fortran, C), point that comment at a kept file on the development
+branch.
+"""
+import os, re, shutil, subprocess, sys
+
+DEV_BRANCH = "Code-modularity-GPU-luis"   # where the removed files stay readable (`git show <branch>:<path>`)
+
+# Paths (files or directories) relative to the root that are removed.
+REMOVE = [
+    "AGENTS.md", "CLAUDE.md",                      # replaced by the short versions below
+    "docs/ai", "docs/agents", "manager_tools", "release_tools",
+    "docs/benchmarks/sng2/ANSWER_FAKHER.txt",
+    "testsuite/GPU.tests/replay_helma.sbatch", "testsuite/GPU.tests/replay_smuc2.sbatch",
+    ".claude", ".readability-notes", ".handoff", "bughunt",
+]
+# File or directory names (anywhere) that mark a development-process file.
+PROCESS_NAME = re.compile(r"(?i)(ledger|handoff|hand-over|grill|brief|state_log|^state\.md$|ticket|^ideas\.md$|"
+                          r"^questions\.md$|\.sbatch$|^report\.md$|_report\.md$|^\.claude$|^agents?$)")
+# Directories that are never scanned (not part of the tree, or build output).
+SKIP_PATHS = {".git", "testsuite/tests", "HDF5"}
+
+ROOT_FILES = {
+    "AGENTS.md": """# Instructions for AI assistants
+
+Read the directory `ai/` first, all of it (three short files): `ai/README.md` (what ALF Warp is, map, build and test),
+`ai/DESIGN.md` (the design choices) and `ai/AGENT_INSTRUCTIONS.md` (rules for changing code). Words are defined in
+`GLOSSARY.md`, decisions in `docs/adr/`, known bugs and limits in `KNOWN_ISSUES.md`.
+""",
+    "CLAUDE.md": """# CLAUDE.md
+
+Read `AGENTS.md`: it points to the AI guide in `ai/`.
+""",
+}
+
+# References to removed files: a path that contains one of these parts.
+REMOVED_REF = re.compile(r"(?P<q>%s:)?(?P<p>(?:\.\./)*(?:[\w.-]+/)*(?:docs/ai|docs/agents|manager_tools|\.readability-notes|"
+                         r"release_tools)(?:/[\w.#-]+)*/?|(?:[\w.-]+/)*(?:replay_helma\.sbatch|replay_smuc2\.sbatch|"
+                         r"ANSWER_FAKHER\.txt|GPU_LEDGER\.md))" % re.escape(DEV_BRANCH))
+# Removed documents whose content the AI guide carries; any other reference is qualified with the development branch.
+REF_MAP = {
+    "docs/ai/phase2/GPU_TOLERANCE_RULE.md": "ai/DESIGN.md",
+    "docs/ai/phase2/GPU_SCHEME_RULE.md": "ai/DESIGN.md",
+    "docs/ai/readability/notes/slots.md": "ai/DESIGN.md",
+    "docs/ai/EXPERIMENT_PROTOCOL.md": "ai/DESIGN.md",
+    "docs/ai/DESIGN_PRINCIPLES.md": "ai/DESIGN.md",
+    "docs/ai/CODEMAP.md": "ai/README.md",
+}
+# Files whose references are rewritten by `clean`; in source files they must be fixed on the development branch
+# (a rewrite could break a line-length limit).
+SOURCE_EXT = (".f90", ".f", ".inc", ".c", ".cpp", ".h", ".hpp", ".cu")
+TEXT_EXT = (".md", ".txt", ".py", ".sh", ".yml", ".yaml", ".cmake", ".tex", ".json", ".in") + SOURCE_EXT
+TEXT_NAMES = ("CMakeLists.txt", "Makefile", "README", "parameters", "seeds")
+
+# Process words in KNOWN_ISSUES.md, rewritten for outside readers. Applied in order; specific phrases first.
+KI_REWRITES = [
+    (r"New findings of the bug hunt \(docs/ai/phase2/ROADMAP\.md, P2\.8\) are added here first\.", "New findings are added here first."),
+    (r"\(owner rule 2026-11-26, AGENTS\.md \"Working mode\"\)", "(project rule since 2026-11-26)"),
+    (r"hunter agents A \(input handling, Claude-BugHunter method\)", "bug-hunt passes A (input handling)"),
+    (r"re-checked by the main session", "re-checked by hand"),
+    (r"hunter scratch files", "scratch files of the passes"),
+    (r"\bhunter ([A-D])\b", r"pass \1"),
+    (r"the claude-bughunter plugin was not available in the session that ran this", "no automated bug-hunt tool was used"),
+    (r"the claude-bughunter plugin \(P2\.8\.8, needs the\s+owner to switch it on\)", "an automated bug-hunt tool (not available)"),
+    (r"side-session notes of the G2 session", "development notes of the G2 investigation"),
+    (r"the manager tells the vendor sessions", "the maintainers tell the developers of each backend"),
+    (r"\bmanager's estimate\b", "maintainers' estimate"),
+    (r"\bmanager check\b", "maintainers' check"),
+    (r"\(manager, ", "(maintainers, "),
+    (r"\bmanager\b", "maintainers"),
+    (r"\bby steering\b", "by the maintainers"),
+    (r"\bsteering (\d{4}-\d\d-\d\d)", r"maintainers \1"),
+    (r"\bthe owner's\b", "the maintainers'"),
+    (r"\bowner's\b", "maintainers'"),
+    (r"\bthe owner\b", "the maintainers"),
+    (r"\bOwner decision\b", "Maintainers' decision"),
+    (r"\bowner decision\b", "maintainers' decision"),
+    (r"\bowner goal\b", "goal"),
+    (r"\bowner(?= \d{4}-\d\d-\d\d|, \d{4}-\d\d-\d\d)", "maintainers"),
+    (r"\bR&D night\b", "R&D run of 2026-12-06"),
+    (r"\b[Tt]icket (?:luisthremer/)?ALF#(\d+)", r"issue luisthremer/ALF#\1"),
+    (r"\b[Tt]ickets? #(\d+)", r"issue luisthremer/ALF#\1"),
+    (r"\b[Ss]pec #(\d+)", r"issue luisthremer/ALF#\1"),
+    (r"\bmelmac\b", "the Linux workstation"),
+    (r"(?<!phase )(?<![\w.])(P2\.\d+(?:\.\d+)?)", r"phase \1"),
+]
+# Words that must not be left in the files read by outside readers (KNOWN_ISSUES.md and ai/).
+PROCESS_WORD = re.compile(r"(?i)\b(owner|owner's|steering|manager|managers|sessions?|subagents?|agents?|claude|hunters?|"
+                          r"tickets?|melmac|nividia|ledger|handoff|worktree|whiteboard|progress page|grill\w*|mandate|"
+                          r"spec #\d+|R&D night)\b|(?<!phase )(?<![\w.])P2\.\d")
+WORD_ALLOW = re.compile(r"owner array")   # a technical term (the program unit that owns a device array)
+
+
+def files(root):
+    for d, dirs, fs in os.walk(root):
+        rel = os.path.relpath(d, root)
+        dirs[:] = sorted(x for x in dirs if x != ".git" and os.path.normpath(os.path.join(rel, x)) not in SKIP_PATHS)
+        for f in sorted(fs):
+            yield os.path.normpath(os.path.join(rel, f))
+        for x in dirs:
+            yield os.path.normpath(os.path.join(rel, x)) + "/"
+
+
+def is_text(path):
+    b = os.path.basename(path)
+    return path.lower().endswith(TEXT_EXT) or b in TEXT_NAMES or b.startswith(("Accel_", "Jobfile", "Debug_"))
+
+
+def process_files(root):
+    """Development-process files and directories present under root."""
+    found = [p for p in REMOVE if os.path.lexists(os.path.join(root, p)) and p not in ROOT_FILES]
+    for p in ROOT_FILES:
+        q = os.path.join(root, p)
+        if os.path.exists(q) and open(q).read() != ROOT_FILES[p]:
+            found.append(p + " (development version)")
+    for p in files(root):
+        if any(p.rstrip("/") == r or p.startswith(r + "/") for r in REMOVE):
+            continue
+        if PROCESS_NAME.search(os.path.basename(p.rstrip("/"))):
+            found.append(p)
+    return found
+
+
+def target(path):
+    p = re.sub(r"^(\.\./)+", "", path).rstrip("/")
+    return REF_MAP.get(p, "%s:%s" % (DEV_BRANCH, p))
+
+
+def rewrite_refs(text):
+    """Markdown links to removed files become plain text; other references are mapped or qualified with DEV_BRANCH."""
+    def link(m):
+        label, p = m.group(1), m.group(2)
+        t = target(p)
+        return "`%s`" % t if label.strip("`") == re.sub(r"^(\.\./)+", "", p) else "%s (`%s`)" % (label, t)
+    text = re.sub(r"\[([^\]]*)\]\(((?:\.\./)*(?:docs/ai|docs/agents|manager_tools)/[^)\s]*)\)", link, text)
+    return REMOVED_REF.sub(lambda m: m.group(0) if m.group("q") else target(m.group("p")), text)
+
+
+def read(path):
+    try:
+        return open(path, encoding="utf-8").read()
+    except (UnicodeDecodeError, OSError):
+        return None
+
+
+def refs_left(root):
+    out = []
+    for p in files(root):
+        if p.endswith("/") or not is_text(p):
+            continue
+        t = read(os.path.join(root, p))
+        if t is None:
+            continue
+        for n, line in enumerate(t.splitlines(), 1):
+            for m in REMOVED_REF.finditer(line):
+                if not m.group("q"):
+                    out.append("%s:%d: reference to removed %s" % (p, n, m.group("p")))
+    return out
+
+
+def words_left(root):
+    out = []
+    paths = ["KNOWN_ISSUES.md"] + ["ai/" + f for f in sorted(os.listdir(os.path.join(root, "ai")))] \
+        if os.path.isdir(os.path.join(root, "ai")) else ["KNOWN_ISSUES.md"]
+    for p in paths:
+        t = read(os.path.join(root, p))
+        if t is None:
+            out.append("%s: missing" % p)
+            continue
+        for n, line in enumerate(t.splitlines(), 1):
+            line = WORD_ALLOW.sub("", line)
+            for m in PROCESS_WORD.finditer(line):
+                out.append("%s:%d: process word '%s'" % (p, n, m.group(0)))
+    return out
+
+
+def check(root):
+    bad = ["process file: " + p for p in process_files(root)] + refs_left(root) + words_left(root)
+    if not os.path.isfile(os.path.join(root, "ai", "README.md")):
+        bad.append("ai/README.md missing (the AI guide)")
+    for line in bad:
+        print(line)
+    print("release check: %s" % ("clean" if not bad else "%d finding(s)" % len(bad)))
+    return 1 if bad else 0
+
+
+def guard(root):
+    if not os.path.isfile(os.path.join(root, "Prog", "main.F90")):
+        sys.exit("error: %s is not the root of an ALF tree" % root)
+    r = subprocess.run(["git", "-C", root, "rev-parse", "--show-toplevel", "--abbrev-ref", "HEAD"],
+                       capture_output=True, text=True)
+    if r.returncode == 0:
+        top, branch = r.stdout.split()
+        if os.path.realpath(top) == os.path.realpath(root) and not branch.startswith("release/"):
+            sys.exit("error: %s is a git worktree on branch %s; clean runs only on a release/* branch or on an export"
+                     % (root, branch))
+
+
+def clean(root):
+    guard(root)
+    for p in REMOVE:
+        q = os.path.join(root, p)
+        if os.path.isdir(q) and not os.path.islink(q):
+            shutil.rmtree(q)
+        elif os.path.lexists(q):
+            os.remove(q)
+    for p in process_files(root):        # files named like process files elsewhere in the tree
+        q = os.path.join(root, p.rstrip("/"))
+        if os.path.isdir(q):
+            shutil.rmtree(q)
+        elif os.path.lexists(q) and p not in ROOT_FILES:
+            os.remove(q)
+    for p, text in ROOT_FILES.items():
+        open(os.path.join(root, p), "w").write(text)
+    ki = os.path.join(root, "KNOWN_ISSUES.md")
+    t = read(ki)
+    for pat, rep in KI_REWRITES:
+        t = re.sub(pat, rep, t)
+    open(ki, "w").write(t)
+    for p in files(root):
+        if p.endswith("/") or not is_text(p) or p.lower().endswith(SOURCE_EXT):
+            continue
+        q = os.path.join(root, p)
+        t = read(q)
+        if t is not None:
+            n = rewrite_refs(t)
+            if n != t:
+                open(q, "w").write(n)
+    return check(root)
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 3 or sys.argv[1] not in ("clean", "check"):
+        sys.exit(__doc__)
+    sys.exit((clean if sys.argv[1] == "clean" else check)(os.path.abspath(sys.argv[2])))

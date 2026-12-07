@@ -76,7 +76,7 @@ module sycl_kernels_mod
   ! oneMKL GEMM on the interop queue (libalfsb, Libraries/Modules/alf_la_sycl_blk.cpp), no wait except the D2H of the block gather
   Logical, Save :: ab_on = .false., ab_pending = .false.
   ! defaults of the settings sycl_asyncblk (0|1), sycl_blkfuse (0..5), sycl_blkpf (0|1)
-  ! on by default since feature gpu-intel-speed (owner decision Q4b, after the Max 1550 check; docs/ai/phase2/intel/RESULTS.md)
+  ! on by default since feature gpu-intel-speed (decision Q4b, after the Max 1550 check; development notes phase2/intel/RESULTS.md)
   Logical, Parameter :: AB_ASYNC_DEFAULT = .true., AB_PF_DEFAULT = .true.
   Integer, Parameter :: AB_FUSE_DEFAULT = 5
   Type (c_ptr), Save :: ab_pG, ab_pX, ab_pS, ab_pBs, ab_pBS2, ab_pCb, ab_pSl, ab_pNs, ab_pGb, ab_ph
