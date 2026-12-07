@@ -934,7 +934,7 @@ def main():
         if getattr(a, "exe", None):
             a.exe = os.path.abspath(a.exe)
         os.makedirs(a.work, exist_ok=True)
-    if a.plant and PLANTS[a.plant][0] not in {"build": ("build", "ctest"), "measure": ("stats",), "compare": ("stats",)}.get(
+    if getattr(a, "plant", None) and PLANTS[a.plant][0] not in {"build": ("build", "ctest"), "measure": ("stats",), "compare": ("stats",)}.get(
             a.part, (a.part,)):
         raise SystemExit("plant %s belongs to the check %s" % (a.plant, PLANTS[a.plant][0]))
     {"pack": part_pack, "build": part_build, "coverage": part_coverage, "measure": part_measure, "compare": part_compare,
