@@ -73,6 +73,16 @@ CASES = [
     ("kondo-standard", KONDO, {}, "ok"),
     ("kondo-auto", dict(KONDO, Sequential_scheme='"auto"'), {}, "ok"),             # device vertex blocks (decision on the device)
     ("fault-kondo-auto", dict(KONDO, Sequential_scheme='"auto"'), dict(FAULT, ALF_GPU_VXB_M="8"), "fault"),
+    # gpu_vxb_host (#56): the vertex chain on a host core; negative controls: wrong update, block factors not uploaded
+    ("kondo-vxb-host", dict(KONDO, Sequential_scheme='"auto"'), dict(ALF_GPU_VXB_HOST='"Kondo"', ALF_GPU_VXB_M="8"), "ok"),
+    ("tV-vxb-host", dict(TV, Sequential_scheme='"auto"'), dict(ALF_GPU_VXB_HOST='"tV"', ALF_GPU_VXB_M="8"), "ok"),
+    ("fault-kondo-vxb-host", dict(KONDO, Sequential_scheme='"auto"'), dict(FAULT, ALF_GPU_VXB_HOST='"Kondo"', ALF_GPU_VXB_M="8"), "fault"),
+    ("stale-tV-vxb-host", dict(TV, Sequential_scheme='"auto"'),
+     dict(ALF_GPU_VXB_HOST='"tV"', ALF_GPU_VXB_M="8", ALF_SYNC_SKIP="vertex-block host chain: block factors"), "stale"),
+    ("stale-fields-tV-vxb-host", dict(TV, Sequential_scheme='"auto"'),          # the device fields miss the accepted flips
+     dict(ALF_GPU_VXB_HOST='"tV"', ALF_GPU_VXB_M="8", ALF_SYNC_SKIP="vertex-block host chain: fields"), "stale"),
+    ("stale-wrap-tV-vxb-host", dict(TV, Sequential_scheme='"auto"'),            # the host chain reads old wrap matrices
+     dict(ALF_GPU_VXB_HOST='"tV"', ALF_GPU_VXB_M="8", ALF_SYNC_SKIP="vertex-block host chain: wrap matrices"), "stale"),
     ("tV-delayed-N4", dict(TV, **DLY), {}, "ok"),
     ("sp-submatrix-N4", dict(SP, **SUB), {}, "ok"),
     ("sp-auto", dict(SP, Sequential_scheme='"auto"'), {}, "ok"),       # ADR 0010: device vertex blocks (slice-local bare action)
