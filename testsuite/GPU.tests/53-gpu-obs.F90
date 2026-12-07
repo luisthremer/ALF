@@ -29,6 +29,10 @@
 !          not: unset memory, as on the Max 1550, KNOWN_ISSUES T44-1): the probe must not read them; the plan stays on the device
 !   spnan  as sp, with every field value NaN while Setup_gpu probes (restored afterwards): a NaN in a probe is never taken as
 !          "the same twice", so the plan must go to the host variant (a formula reading G times a NaN field must not pass)
+!   kondoheap, spheap  as kondo, sp (equal time and time displaced), seam S4, ticket #50: the heap holds NaN before the observables
+!          are allocated, so every accumulator that is not zeroed at allocation starts as NaN (Alloc_obs has run, Init_obs not,
+!          as at Device_setup). Expected, from the specification and not from the code: the arrays are 0 right after
+!          Alloc_obs (bit pattern), and the start-up coverage puts both plans on the device. No measurement compare.
 !   pv     Plain_Vanilla Square 4x4          2    T     -       yes (U > 0 at half filling: particle-hole reconstruction)
 !   pvneg  Plain_Vanilla Square 4x4          2    T     -       yes (U < 0: reconstruction by complex conjugation)
 !   pvnr   Plain_Vanilla Square 4x4          2    F     -       yes (chem /= 0, U > 0: no reconstruction, one-pass SpinDen)
@@ -129,7 +133,7 @@ contains
     Integer, intent(in) :: control
     Integer :: nfl_req, nsun, L1, L2, k, nt
     Integer :: nts(3)
-    Logical :: symm_c, tau_dev, dimer, nan_fields, nan_obs
+    Logical :: symm_c, tau_dev, dimer, nan_fields, nan_obs, heap_nan
     Integer :: io
     Complex (Kind=Kind(0.d0)) :: znan
     Complex (Kind=Kind(0.d0)), Allocatable :: f_save(:,:)
@@ -145,7 +149,7 @@ contains
     Logical :: ok
 
     model = 'Hubbard'; lat = 'Square'; L1 = 4; L2 = 4; nsun = 2; h0 = 0.d0; tau_dev = .true.; dimer = .false.
-    nan_fields = .false.; nan_obs = .false.
+    nan_fields = .false.; nan_obs = .false.; heap_nan = .false.
     Select case (cs)
     Case ('sq1');  nfl_req = 1; symm_c = .false.
     Case ('sq1s'); nfl_req = 1; symm_c = .true.
@@ -160,6 +164,8 @@ contains
     Case ('sp');   model = 'Spin_Peierls'; nfl_req = 1; symm_c = .true.; dimer = .true.
     Case ('kondo4', 'kondo6', 'kondo8')
        model = 'Kondo'; lat = 'Bilayer_square'; nfl_req = 1; symm_c = .true.; dimer = .true.; Read(cs(6:6),*) nsun
+    Case ('kondoheap'); model = 'Kondo'; lat = 'Bilayer_square'; L1 = 16; L2 = 16; nfl_req = 1; symm_c = .true.; dimer = .true.; heap_nan = .true.
+    Case ('spheap'); model = 'Spin_Peierls'; L1 = 16; L2 = 16; nfl_req = 1; symm_c = .true.; dimer = .true.; heap_nan = .true.
     Case ('sp4');  model = 'Spin_Peierls'; nfl_req = 1; nsun = 4; symm_c = .true.; dimer = .true.
     Case ('sp2f'); model = 'Spin_Peierls'; nfl_req = 2; nsun = 2; symm_c = .true.; dimer = .true.
     Case ('spnan'); model = 'Spin_Peierls'; nfl_req = 1; symm_c = .true.; dimer = .true.; nan_fields = .true.
@@ -186,7 +192,11 @@ contains
     Call set_Ltau(1)
     Call Setup_model(N_op)
     Call Setup_fields(N_op)
+    If (heap_nan) Call poison_heap()
     Call ham%Alloc_obs(1)
+    If (heap_nan) then
+       Call check_allocated_zero()
+    Endif
     Call Setup_update_schemes(N_op, 'info')
     Call Walker_layout(walker, Ltrot, 5)
     Call Walker_alloc(walker)
@@ -463,6 +473,63 @@ contains
     Call Walker_dealloc(walker)
     Call Clear_Ham_state()
   end Subroutine plan_rule
+
+  !> Fills the heap with NaN: complex arrays of every size from 1 to 6000 elements (and larger ones up to 2**20) are allocated,
+  !> set to NaN and freed, so a later allocation of a similar size is likely to reuse NaN memory (seam S4, ticket #50).
+  Subroutine poison_heap()
+    Type blk_t
+       Complex (Kind=Kind(0.d0)), Allocatable :: z(:)
+    End Type blk_t
+    Type (blk_t), Allocatable :: held(:)
+    Integer :: i, nh, sz
+    Complex (Kind=Kind(0.d0)) :: znan
+    znan = cmplx(ieee_value(1.d0, ieee_quiet_nan), ieee_value(1.d0, ieee_quiet_nan), kind(0.d0))
+    nh = 6000 + 14
+    Allocate(held(nh))
+    Do i = 1, nh
+       If (i <= 6000) then
+          sz = i
+       Else
+          sz = 6000 * 2**(i - 6000)
+          If (sz > 2**20) sz = 2**20
+       Endif
+       Allocate(held(i)%z(sz))
+       held(i)%z = znan
+    Enddo
+    Deallocate(held)
+  End Subroutine poison_heap
+
+  !> Right after Alloc_obs (no Init_obs yet): every accumulator is 0 in its bit pattern. Expected value from the specification
+  !> (an allocated accumulator holds no measurement). The compare is on the bit pattern: -ffast-math may fold NaN == 0.
+  Subroutine check_allocated_zero()
+    Integer :: io, nbad
+    nbad = 0
+    If (allocated(Obs_scal)) then
+       Do io = 1, size(Obs_scal); nbad = nbad + nonzero_bits(Obs_scal(io)%Obs_vec); Enddo
+    Endif
+    If (allocated(Obs_eq)) then
+       Do io = 1, size(Obs_eq)
+          nbad = nbad + nonzero_bits(reshape(Obs_eq(io)%Obs_Latt, [size(Obs_eq(io)%Obs_Latt)])) + nonzero_bits(reshape(Obs_eq(io)%Obs_Latt0, [size(Obs_eq(io)%Obs_Latt0)]))
+       Enddo
+    Endif
+    If (allocated(Obs_tau)) then
+       Do io = 1, size(Obs_tau)
+          nbad = nbad + nonzero_bits(reshape(Obs_tau(io)%Obs_Latt, [size(Obs_tau(io)%Obs_Latt)])) + nonzero_bits(reshape(Obs_tau(io)%Obs_Latt0, [size(Obs_tau(io)%Obs_Latt0)]))
+       Enddo
+    Endif
+    If (allocated(Obs_local)) then
+       Do io = 1, size(Obs_local); nbad = nbad + nonzero_bits(reshape(Obs_local(io)%Obs_Latt, [size(Obs_local(io)%Obs_Latt)])); Enddo
+    Endif
+    If (nbad > 0) then
+       Write(error_unit,*) 'observable arrays not zero at allocation: ', nbad, ' non-zero words (heap was NaN before Alloc_obs)'
+       n_fail = n_fail + 1
+    Endif
+  End Subroutine check_allocated_zero
+
+  Integer Function nonzero_bits(x)
+    Complex (Kind=Kind(0.d0)), intent(in) :: x(:)
+    nonzero_bits = count(transfer(x, [0_int64], 2*size(x)) /= 0_int64)
+  End Function nonzero_bits
 
   !> random complex entries in (-0.5, 0.5)
   Subroutine fill_random(A)
