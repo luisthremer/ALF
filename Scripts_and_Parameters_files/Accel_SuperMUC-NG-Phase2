@@ -5,12 +5,14 @@
 !
 ! Sequential_scheme = auto, N_delay = 64: node benchmark docs/benchmarks/sng2/README.md. "auto" picks submatrix for diagonal
 !   vertices (Hubbard) and the standard update for non-diagonal ones (Kondo, tV, Spin_Peierls) on the device.
-! gpu_stab_bgs, gpu_stab_bgs_cgr: QR without the vendor routine, decompose and CGR (PR 72, job 573068, Hubbard H1024: 2.534 -> 1.851,
-!   x1.37; H576: 0.951 -> 0.824, x1.15). Measured for 1 process x 3 threads only; the production layout 4x3 was not measured.
-!   Ignored in STABLOG / STAB3 builds. Experimental settings: they need allow_experimental. The panel Cholesky runs on the host
-!   (host-assisted in the DEVICE COVERAGE box; coverage_strict does not stop).
-! gpu_vxb_host: the vertex chain of tV and Kondo on one host core (PR 73, job 573249, portable build: tV T1024 9.265 -> 6.692, -28 %;
-!   Kondo K1152 3.746 -> 3.073, -18 %). Host-assisted; a model not in the list keeps the device chain.
+! gpu_stab_bgs, gpu_stab_bgs_cgr: QR without the vendor routine, decompose and CGR. Hubbard H1024 (1 process x 3 threads: PR 72, job 573068,
+!   2.534 -> 1.851, x1.37; H576 x1.15). At the production layout of the job script (4 processes per tile x 3 threads, job 573401,
+!   median of 3 rounds): 3.845 -> 3.350 s/sweep, -12.9 %. Ignored in STABLOG / STAB3 builds (the info file says so).
+!   Experimental settings: they need allow_experimental. The panel Cholesky runs on the host (host-assisted in the DEVICE COVERAGE
+!   box; coverage_strict does not stop).
+! gpu_vxb_host: the vertex chain of tV and Kondo on one host core. At 4 x 3 (job 573401, median of 3): tV T1024 11.417 -> 8.886
+!   (-22.2 %), Kondo K1152 4.886 -> 4.268 (-12.6 %). With 1 x 3 (PR 73, job 573249): -27.8 % / -18.0 %. Portable host object.
+!   Host-assisted; a model not in the list keeps the device chain.
 !
 ! Not switched on: gpu_meas_symm_fact (Symm half step by group kernels). PR 71 measured it on the A30 only: faster at N = 1024
 !   (-6.5 % Ltau 0, -10.5 % Ltau 1), slower at N <= 576 (+2 to +18 %); no gain seen on the Max in the R&D night. To switch it
