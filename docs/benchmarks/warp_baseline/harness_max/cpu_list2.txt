@@ -1,0 +1,5 @@
+1 12 /dss/dsshome1/0C/di38zuw/warp-baseline/cpu z2_8 10 4x1 NBIN=3 LTAU=0 CORE0=48 TAG=cpu2_lt0
+1 13 /dss/dsshome1/0C/di38zuw/warp-baseline/cpu z2_8 10 4x1 NBIN=3 LTAU=1 CORE0=52 TAG=cpu2_lt1
+1 18 /dss/dsshome1/0C/di38zuw/warp-baseline/cpu lrc_8 10 4x1 NBIN=3 LTAU=0 CORE0=72 TAG=cpu2_lt0
+1 19 /dss/dsshome1/0C/di38zuw/warp-baseline/cpu lrc_8 10 4x1 NBIN=3 LTAU=1 CORE0=76 TAG=cpu2_lt1
+1 20 /dss/dsshome1/0C/di38zuw/warp-baseline/cpu lrc_12 10 4x1 NBIN=3 LTAU=0 CORE0=80 TAG=cpu2_lt0

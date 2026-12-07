@@ -134,13 +134,13 @@ Contains
     if (state /= 1) return
     do i = 1, ST_NT
        if (st_n(i) == 0) cycle
-       write(line,'(A,A36,A,F12.4,A,I0,A,F10.3)') 'GPU slot timer: ', st_name(i), ' total s ', st_sum(i), ' calls ', st_n(i), &
+       write(line,'(A,A36,A,F12.4,A,I0,A,F14.1)') 'GPU slot timer: ', st_name(i), ' total s ', st_sum(i), ' calls ', st_n(i), &
             & ' us/call ', 1.d6*st_sum(i)/real(st_n(i),kind(0.d0))
        call info_line(line)
     enddo
     do i = 1, UP_NT
        if (ncall(i) == 0) cycle
-       write(line,'(A,A24,A,F12.4,A,I0,A,F10.3)') 'GPU update timer: ', up_name(i), ' total s ', tsum(i), ' calls ', ncall(i), &
+       write(line,'(A,A24,A,F12.4,A,I0,A,F14.1)') 'GPU update timer: ', up_name(i), ' total s ', tsum(i), ' calls ', ncall(i), &
             & ' us/call ', 1.d6*tsum(i)/real(ncall(i),kind(0.d0))
        call info_line(line)
     enddo
