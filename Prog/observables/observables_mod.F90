@@ -194,6 +194,7 @@
             CALL Terminate_on_error(ERROR_HAMILTONIAN,__FILE__,__LINE__)
          endif
          Allocate (Obs%Obs_Latt(Latt%N, Nt, Latt_unit%Norb))
+         Obs%Obs_Latt = cmplx(0.d0,0.d0,kind(0.d0))
          Obs%File_Latt = Filename
          Obs%Latt => Latt
          Obs%Latt_unit => Latt_unit
@@ -268,6 +269,8 @@
            Real(Kind=Kind(0.d0)),  Intent(IN)    :: dtau
            Allocate (Obs%Obs_Latt(Latt%N, Nt, Latt_unit%Norb, Latt_unit%Norb))
            Allocate (Obs%Obs_Latt0(Latt_unit%Norb))
+           Obs%Obs_Latt  = cmplx(0.d0,0.d0,kind(0.d0))
+           Obs%Obs_Latt0 = cmplx(0.d0,0.d0,kind(0.d0))
            Obs%File_Latt = Filename
            Obs%Latt => Latt
            Obs%Latt_unit => Latt_unit
@@ -324,6 +327,7 @@
            Character (len=64), Intent(IN), optional :: description(:)
            
            Allocate (Obs%Obs_vec(N))
+           Obs%Obs_vec = cmplx(0.d0,0.d0,kind(0.d0))
            Obs%File_Vec = Filename
            if(present(analysis_mode)) then
              Obs%analysis_mode = analysis_mode
