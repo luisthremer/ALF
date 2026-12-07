@@ -86,6 +86,7 @@ Module gpu_vxb_mod
        &                       KA, CT, RT, TC, BR, WM, WI, XP, Dev_map_vxhost, Dev_unmap_vxhost, Sync_to_device, &
        &                       Sync_to_host, Sync_to_device_r, Sync_to_device_i, Sync_to_host_i
   Use gpu_state_mod, only: gpu_env_get, gpu_env_is, info_line, upd_cnt
+  Use QMC_runtime_var, only: get_Sequential_MALA
   Use gpu_wrap_mod, only: nd_factors, nd_work
   Use omp_lib, only: omp_get_thread_num, omp_get_num_threads
 #define VXB_NATIVE 1
@@ -98,7 +99,7 @@ Module gpu_vxb_mod
   Implicit none
 
   Private
-  Public :: gpu_vxb_on, gpu_vxb_pass, gpu_vxb_finalize, Vxb_declare_settings, gpu_vxb_coverage
+  Public :: gpu_vxb_on, gpu_vxb_pass, gpu_vxb_finalize, Vxb_declare_settings, gpu_vxb_coverage, Vxb_refusal
 
   Integer, Parameter :: RMAX = 2                ! largest update rank (N_non_zero) of the block kernel
   Integer, Parameter :: NWS = 4                 ! largest operator size N of the block kernel (staged in team memory)
@@ -141,6 +142,12 @@ Contains
     Integer :: n, nf, iv, ios
     Character (len=16) :: dv
     Logical :: ok
+    if (vstate < 0) then
+       if (Vxb_refusal(line)) then       ! KNOWN_ISSUES T39-1: the gate itself refuses, not only the routing of the sweeps
+          vstate = 0
+          call info_line('GPU vertex blocks (P2.13): OFF, ' // trim(line))
+       endif
+    endif
     if (vstate < 0) then
        ok = gpu_upd .and. lr_mode == 0 .and. Lowrank_device_auto_std()
        ok = ok .and. Accel_get_log('gpu_vxb')
@@ -190,6 +197,18 @@ Contains
     endif
     gpu_vxb_on = (vstate == 1)
   end function gpu_vxb_on
+
+!> @brief .true. (with the reason) when the run asks for something a vertex block cannot do, independent of the model and the device.
+!> @details Sequential MALA moves one vertex by the force of its field and draws its proposal inside the sweep; a block draws the
+!> proposals of the whole slice up front, so they would be the wrong ones. MALA sweeps run on the host today and never reach the
+!> gate; this check keeps a later change of the routing from giving MALA moves block proposals.
+  Logical function Vxb_refusal(reason)
+    Implicit none
+    Character (len=*), intent(out) :: reason
+    reason = ''
+    Vxb_refusal = get_Sequential_MALA()
+    if (Vxb_refusal) reason = 'sequential MALA (Sequential_MALA = .true.) needs its own proposal for each vertex: per-vertex update'
+  end function Vxb_refusal
 
   Subroutine vxb_alloc()
     Implicit none

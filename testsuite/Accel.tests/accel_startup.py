@@ -43,6 +43,26 @@ CASES = [
     ("missing-file", 'Accel_file = "no_such_file"', None, "stop", r"cannot open the acceleration file no_such_file"),
     ("old-key-in-VAR_QMC", 'Sequential_scheme = "delayed"', None, "stop",
      r"(?s)moved from &VAR_QMC to the acceleration file.*cannot read namelist &VAR_QMC"),
+    # CR2-2: the moved-key hint looks only inside &VAR_QMC; a broken &VAR_QMC with N_delay set in another group gets no hint
+    ("no-hint-other-group", "Bogus_key = 1\n@end:&OTHER\nN_delay = 4\n/", None, "stop",
+     r"(?s)\A(?!.*moved from &VAR_QMC).*cannot read namelist &VAR_QMC"),
+    # CR2-1: a line longer than the reader's buffer (256 characters) stops the run, naming the line (a cut comment too)
+    ("long-line", ACCEL, '&ACCEL\nSequential_scheme = "delayed"\nN_delay = 4 ! ' + 'x' * 300 + '\n/\n', "stop", r"line 3: line longer than 256 characters"),
+    ("line-at-limit", ACCEL, '&ACCEL\nSequential_scheme = "delayed"\nN_delay = 4 ! ' + 'x' * 242 + '\n/\n', "run",
+     r"(?s)GPU INFO.*N_delay\s*= 4\s+\(file\)"),
+    ("long-line-value", ACCEL, '&ACCEL\nSequential_scheme = "delayed"\nN_delay = ' + '1' * 300 + '\n/\n', "stop",
+     r"line 3: line longer than 256 characters"),
+    # CRLF files: the CR does not count toward the 256 characters
+    ("crlf-at-limit", ACCEL, '&ACCEL\r\nSequential_scheme = "delayed"\r\nN_delay = 4 ! ' + 'x' * 242 + '\r\n/\r\n', "run",
+     r"(?s)GPU INFO.*N_delay\s*= 4\s+\(file\)"),
+    ("crlf-over-limit", ACCEL, '&ACCEL\r\nSequential_scheme = "delayed"\r\nN_delay = 4 ! ' + 'x' * 243 + '\r\n/\r\n', "stop",
+     r"line 3: line longer than 256 characters"),
+    # CR2-2: the group ends at &End (any case) and at a / closing a value line (extra lines go in reverse order under &VAR_QMC)
+    ("no-hint-after-end", "N_delay = 4\n&End\nBogus_key = 1", None, "stop",
+     r"(?s)\A(?!.*moved from &VAR_QMC).*cannot read namelist &VAR_QMC"),
+    ("no-hint-after-slash", "N_delay = 4\nBogus_key = 1 /", None, "stop",
+     r"(?s)\A(?!.*moved from &VAR_QMC).*cannot read namelist &VAR_QMC"),
+    ("hint-before-end", "&End\nN_delay = 4", None, "stop", r"(?s)moved from &VAR_QMC to the acceleration file.*cannot read namelist &VAR_QMC"),
     ("cgr-lu-experimental", ACCEL, '&ACCEL\ncgr_phase = "lu"\n/\n', "stop",
      r'cgr_phase = lu is experimental; set allow_experimental = \.true\.'),
     ("cgr-lu-allowed", ACCEL, '&ACCEL\nallow_experimental = .true.\ncgr_phase = "lu"\n/\n', "run",
@@ -256,13 +276,18 @@ def parameters_text(alf, extra):
     for k, v in SHORT.items():
         text, n = re.subn(r"(?im)^(\s*%s\s*=\s*)[^!\n]*" % k, lambda m: m.group(1) + v + " ", text)
         assert n == 1, k
-    for line in (extra.split("\n") if extra else []):  # "key = value": replaces the key's line, else is added to &VAR_QMC
+    tail = []
+    lines = extra.split("\n") if extra else []
+    for i, line in enumerate(lines):  # "key = value": replaces the key's line, else is added to &VAR_QMC
+        if line.startswith("@end:"):    # "@end:<line>" and every later line of the case go to the end of the file
+            tail = [lines[i][len("@end:"):]] + lines[i + 1:]
+            break
         key = line.split("=")[0].strip()
         text, n = re.subn(r"(?im)^\s*%s\s*=.*$" % key, lambda m: line, text)
         if n == 0:
             text, n = re.subn(r"(?im)^(\s*&VAR_QMC\b.*)$", lambda m: m.group(1) + "\n" + line, text)
         assert n == 1
-    return text
+    return text + "".join(l + "\n" for l in tail)
 
 
 def run_case(alf, exe, work, mpiexec, case, debug_text=None, env=None, where="all"):

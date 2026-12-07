@@ -266,6 +266,28 @@ else()
       "slot-local-update-device test passed: submatrix ${dir}" ${dir})
   endforeach()
 
+  # 67: the vertex-block gate refuses sequential MALA by itself (ticket #51, KNOWN_ISSUES T39-1)
+  add_executable(67-vxb-mala-gate 67-vxb-mala-gate.F90)
+  target_compile_options(67-vxb-mala-gate PRIVATE ${FLAG_LIST})
+  target_include_directories(67-vxb-mala-gate PRIVATE "${PROG_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+  target_link_libraries(67-vxb-mala-gate gpu_test_debug ${prog_objects} ${LIB_LIST})
+  function(vxb_gate_test mode)
+    set(env "ALF_TEST_ACCEL=Sequential_scheme=auto,N_delay=0")     # the vertex blocks need the automatic standard path
+    gpu_test_env_convert()
+    set(run_dir "${CMAKE_CURRENT_BINARY_DIR}/vxb-gate-${mode}")
+    file(MAKE_DIRECTORY "${run_dir}")
+    if("${FLAG_LIST}" MATCHES "-DMPI")
+      add_test(NAME vxb-gate-${mode} COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 1 ${MPIEXEC_PREFLAGS}
+        $<TARGET_FILE:67-vxb-mala-gate> ${MPIEXEC_POSTFLAGS} ${mode} WORKING_DIRECTORY "${run_dir}")
+    else()
+      add_test(NAME vxb-gate-${mode} COMMAND 67-vxb-mala-gate ${mode} WORKING_DIRECTORY "${run_dir}")
+    endif()
+    set_tests_properties(vxb-gate-${mode} PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=1;${env}" TIMEOUT 120
+      PASS_REGULAR_EXPRESSION "vxb-mala-gate OK: ${mode}")
+  endfunction()
+  vxb_gate_test(plain)
+  vxb_gate_test(mala)
+
   # S3 of the slots langevin_forces and walker_sync (ticket luisthremer/ALF#29): device variant against the host variant
   add_executable(66-slot-forces 66-slot-forces.F90)
   target_compile_options(66-slot-forces PRIVATE ${FLAG_LIST})
