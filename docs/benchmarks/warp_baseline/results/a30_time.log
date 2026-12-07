@@ -1,0 +1,345 @@
+== hub_16 ltau 0 n 53 lo 13
+rep 1: n=53 T=18.5704159 s | lo=13 T=4.0451769 s | s/sweep=0.36313097499999997 startup~-0.6755257749999988 s | acc=0.3332666936910377 precG_max=3.232798922276382e-12 precP_max=1.0259485971957999e-12 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/hub_16_hi_n53_t0_102819_1982949
+rep 2: n=53 T=16.4027421 s | lo=13 T=4.1012211 s | s/sweep=0.30753802500000005 startup~0.10322677499999955 s | acc=0.3332666936910377 precG_max=3.232798922276382e-12 precP_max=1.0259485971957999e-12 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/hub_16_hi_n53_t0_104805_1982949
+rep 3: n=53 T=16.3000879 s | lo=13 T=4.081491 s | s/sweep=0.3054649225 startup~0.11044700749999947 s | acc=0.3332666936910377 precG_max=3.232798922276382e-12 precP_max=1.0259485971957999e-12 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/hub_16_hi_n53_t0_105043_1982949
+RESULT cell=hub_16 build=/home/luis/alf-gpu/work/warp-baseline/base n=53 lo=13 reps=3 host=0 env='' s/sweep median,spread: 0.307538 0.1875
+== hub_16 ltau 1 n 34 lo 8
+rep 1: n=34 T=15.8285451 s | lo=8 T=3.8212859 s | s/sweep=0.46181766153846154 startup~0.12674460769230755 s | acc=0.3328239889705882 precG_max=3.232798922276382e-12 precP_max=1.0259485971957999e-12 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/hub_16_hi_n34_t1_105222_2020776
+rep 2: n=34 T=15.8286731 s | lo=8 T=3.8293798 s | s/sweep=0.46151128076923076 startup~0.13728955384615382 s | acc=0.3328239889705882 precG_max=3.232798922276382e-12 precP_max=1.0259485971957999e-12 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/hub_16_hi_n34_t1_105423_2020776
+rep 3: n=34 T=15.8157621 s | lo=8 T=3.825031 s | s/sweep=0.4611819653846154 startup~0.1355752769230767 s | acc=0.3328239889705882 precG_max=3.232798922276382e-12 precP_max=1.0259485971957999e-12 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/hub_16_hi_n34_t1_105638_2020776
+RESULT cell=hub_16 build=/home/luis/alf-gpu/work/warp-baseline/base n=34 lo=8 reps=3 host=0 env='' s/sweep median,spread: 0.461511 0.0014
+== hub_24 ltau 0 n 25 lo 6
+rep 1: n=25 T=18.656214 s | lo=6 T=4.555847 s | s/sweep=0.7421245789473684 startup~0.10309952631578945 s | acc=0.3331423611111111 precG_max=4.083191229476641e-12 precP_max=1.206827291818623e-12 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/hub_24_hi_n25_t0_105737_2022603
+rep 2: n=25 T=18.7478559 s | lo=6 T=4.5715079 s | s/sweep=0.7461235789473685 startup~0.09476642631578969 s | acc=0.3331423611111111 precG_max=4.083191229476641e-12 precP_max=1.206827291818623e-12 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/hub_24_hi_n25_t0_105914_2022603
+rep 3: n=25 T=19.1583671 s | lo=6 T=4.5842951 s | s/sweep=0.7670564210526315 startup~-0.01804342631578848 s | acc=0.3331423611111111 precG_max=4.083191229476641e-12 precP_max=1.206827291818623e-12 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/hub_24_hi_n25_t0_110246_2022603
+RESULT cell=hub_24 build=/home/luis/alf-gpu/work/warp-baseline/base n=25 lo=6 reps=3 host=0 env='' s/sweep median,spread: 0.746124 0.0334
+== hub_24 ltau 1 n 16 lo 4
+rep 1: n=16 T=19.0074818 s | lo=4 T=4.8568681 s | s/sweep=1.1792178083333333 startup~0.13999686666666644 s | acc=0.3327202690972222 precG_max=4.083191229476641e-12 precP_max=1.087235787079706e-12 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/hub_24_hi_n16_t1_110534_2050298
+rep 2: n=16 T=19.019907 s | lo=4 T=4.889554 s | s/sweep=1.1775294166666666 startup~0.1794363333333342 s | acc=0.3327202690972222 precG_max=4.083191229476641e-12 precP_max=1.087235787079706e-12 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/hub_24_hi_n16_t1_110712_2050298
+foreign GPU process, waiting
+foreign GPU process, waiting
+rep 3: n=16 T=19.0720451 s | lo=4 T=7.017257 s | s/sweep=1.004565675 startup~2.9989942999999997 s | acc=0.3327202690972222 precG_max=4.083191229476641e-12 precP_max=1.087235787079706e-12 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/hub_24_hi_n16_t1_110929_2050298
+RESULT cell=hub_24 build=/home/luis/alf-gpu/work/warp-baseline/base n=16 lo=4 reps=3 host=0 env='' s/sweep median,spread: 1.17753 0.1483
+== hub_32 ltau 0 n 10 lo 2
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+rep 1: n=10 T=18.579492 s | lo=2 T=3.844877 s | s/sweep=1.8418268749999998 startup~0.16122325000000037 s | acc=0.331124267578125 precG_max=6.700984771687828e-12 precP_max=1.5060126470903388e-12 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/hub_32_hi_n10_t0_111803_2061676
+rep 2: n=10 T=18.6649182 s | lo=2 T=3.8247421 s | s/sweep=1.8550220124999999 startup~0.11469807500000018 s | acc=0.331124267578125 precG_max=6.700984771687828e-12 precP_max=1.5060126470903388e-12 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/hub_32_hi_n10_t0_112002_2061676
+rep 3: n=10 T=18.66694 s | lo=2 T=3.8682089 s | s/sweep=1.8498413875000002 startup~0.16852612499999964 s | acc=0.331124267578125 precG_max=6.700984771687828e-12 precP_max=1.5060126470903388e-12 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/hub_32_hi_n10_t0_112539_2061676
+RESULT cell=hub_32 build=/home/luis/alf-gpu/work/warp-baseline/base n=10 lo=2 reps=3 host=0 env='' s/sweep median,spread: 1.84984 0.0071
+== hub_32 ltau 1 n 6 lo 1
+rep 1: n=6 T=20.2828341 s | lo=1 T=3.4236522 s | s/sweep=3.37183638 startup~0.051815819999999846 s | acc=0.3299418131510417 precG_max=8.212030576538906e-13 precP_max=1.4799638758646391e-12 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/hub_32_hi_n6_t1_112649_2067373
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+rep 2: n=6 T=35.1207109 s | lo=1 T=3.472357 s | s/sweep=6.32967078 startup~-2.8573137799999997 s | acc=0.3299418131510417 precG_max=8.212030576538906e-13 precP_max=1.4799638758646391e-12 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/hub_32_hi_n6_t1_112802_2067373
+rep 3: n=6 T=19.2462991 s | lo=1 T=3.4522509 s | s/sweep=3.1588096400000003 startup~0.2934412599999998 s | acc=0.3299418131510417 precG_max=8.212030576538906e-13 precP_max=1.4799638758646391e-12 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/hub_32_hi_n6_t1_112929_2067373
+RESULT cell=hub_32 build=/home/luis/alf-gpu/work/warp-baseline/base n=6 lo=1 reps=3 host=0 env='' s/sweep median,spread: 3.37184 0.9404
+== pv_16 ltau 0 n 74 lo 18
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+rep 1: n=74 T=14.934534 s | lo=18 T=3.7360721 s | s/sweep=0.19997253392857142 startup~0.13656648928571435 s | acc=0.4321849926097973 precG_max=1.4116121747065336e-06 precP_max=0.0 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/pv_16_hi_n74_t0_113021_2078889
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+rep 2: n=74 T=25.638964 s | lo=18 T=3.747072 s | s/sweep=0.3909266428571429 startup~-3.289607571428572 s | acc=0.4321849926097973 precG_max=1.4116121747065336e-06 precP_max=0.0 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/pv_16_hi_n74_t0_113421_2078889
+rep 3: n=74 T=14.8124809 s | lo=18 T=3.7114441 s | s/sweep=0.19823280000000001 startup~0.14325369999999982 s | acc=0.4321849926097973 precG_max=1.4116121747065336e-06 precP_max=0.0 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/pv_16_hi_n74_t0_113537_2078889
+RESULT cell=pv_16 build=/home/luis/alf-gpu/work/warp-baseline/base n=74 lo=18 reps=3 host=0 env='' s/sweep median,spread: 0.199973 0.9636
+== pv_16 ltau 1 n 51 lo 12
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+rep 1: n=51 T=19.904875 s | lo=12 T=3.7158029 s | s/sweep=0.41510441282051286 startup~-1.2654500538461546 s | acc=0.4316971124387255 precG_max=1.4116121747065336e-06 precP_max=0.0 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/pv_16_hi_n51_t1_113558_2090423
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+foreign GPU process, waiting
+rep 2: n=51 T=15.3028019 s | lo=12 T=3.7326019 s | s/sweep=0.29667179487179485 startup~0.17254036153846197 s | acc=0.4316971124387255 precG_max=1.4116121747065336e-06 precP_max=0.0 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/pv_16_hi_n51_t1_114110_2090423
+rep 3: n=51 T=15.211442 s | lo=12 T=3.7280371 s | s/sweep=0.2944462794871795 startup~0.19468174615384592 s | acc=0.4316971124387255 precG_max=1.4116121747065336e-06 precP_max=0.0 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/pv_16_hi_n51_t1_114445_2090423
+RESULT cell=pv_16 build=/home/luis/alf-gpu/work/warp-baseline/base n=51 lo=12 reps=3 host=0 env='' s/sweep median,spread: 0.296672 0.4067
+== pv_24 ltau 0 n 33 lo 8
+rep 1: n=33 T=17.044075 s | lo=8 T=4.254668 s | s/sweep=0.51157628 startup~0.16205775999999972 s | acc=0.4317997685185185 precG_max=7.673923165113505e-07 precP_max=0.0 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/pv_24_hi_n33_t0_114507_2098116
+rep 2: n=33 T=17.077683 s | lo=8 T=4.3266959 s | s/sweep=0.510039484 startup~0.24638002799999992 s | acc=0.4317997685185185 precG_max=7.673923165113505e-07 precP_max=0.0 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/pv_24_hi_n33_t0_114538_2098116
+rep 3: n=33 T=17.0349582 s | lo=8 T=4.265338 s | s/sweep=0.5107848079999999 startup~0.17905953600000046 s | acc=0.4317997685185185 precG_max=7.673923165113505e-07 precP_max=0.0 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/pv_24_hi_n33_t0_114609_2098116
+RESULT cell=pv_24 build=/home/luis/alf-gpu/work/warp-baseline/base n=33 lo=8 reps=3 host=0 env='' s/sweep median,spread: 0.510785 0.0030
+== pv_24 ltau 1 n 20 lo 5
+rep 1: n=20 T=17.4555411 s | lo=5 T=4.5265018 s | s/sweep=0.8619359533333334 startup~0.21682203333333305 s | acc=0.4316178385416667 precG_max=7.673923165113505e-07 precP_max=0.0 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/pv_24_hi_n20_t1_114639_2098547
+rep 2: n=20 T=17.470288 s | lo=5 T=4.5304598 s | s/sweep=0.8626552133333334 startup~0.21718373333333307 s | acc=0.4316178385416667 precG_max=7.673923165113505e-07 precP_max=0.0 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/pv_24_hi_n20_t1_114711_2098547
+rep 3: n=20 T=17.4700031 s | lo=5 T=4.540453 s | s/sweep=0.8619700066666667 startup~0.2306029666666669 s | acc=0.4316178385416667 precG_max=7.673923165113505e-07 precP_max=0.0 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/pv_24_hi_n20_t1_114742_2098547
+RESULT cell=pv_24 build=/home/luis/alf-gpu/work/warp-baseline/base n=20 lo=5 reps=3 host=0 env='' s/sweep median,spread: 0.86197 0.0008
+== pv_32 ltau 0 n 14 lo 3
+rep 1: n=14 T=18.8121181 s | lo=3 T=4.2215591 s | s/sweep=1.3264144545454544 startup~0.24231573636363724 s | acc=0.43126220703125 precG_max=1.2939598822822498e-06 precP_max=0.0 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/pv_32_hi_n14_t0_114814_2098945
+rep 2: n=14 T=18.8792608 s | lo=3 T=4.2341129 s | s/sweep=1.331377081818182 startup~0.2399816545454545 s | acc=0.43126220703125 precG_max=1.2939598822822498e-06 precP_max=0.0 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/pv_32_hi_n14_t0_114924_2098945
+rep 3: n=14 T=18.7891469 s | lo=3 T=4.2020412 s | s/sweep=1.326100518181818 startup~0.22373964545454594 s | acc=0.43126220703125 precG_max=1.2939598822822498e-06 precP_max=0.0 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/pv_32_hi_n14_t0_115035_2098945
+RESULT cell=pv_32 build=/home/luis/alf-gpu/work/warp-baseline/base n=14 lo=3 reps=3 host=0 env='' s/sweep median,spread: 1.32641 0.0040
+== pv_32 ltau 1 n 7 lo 1
+rep 1: n=7 T=17.6901979 s | lo=1 T=3.1481678 s | s/sweep=2.4236716833333336 startup~0.7244961166666664 s | acc=0.4302751813616071 precG_max=1.2939598822822498e-06 precP_max=0.0 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/pv_32_hi_n7_t1_115146_2099752
+rep 2: n=7 T=17.718162 s | lo=1 T=2.8270619 s | s/sweep=2.4818500166666664 startup~0.3452118833333335 s | acc=0.4302751813616071 precG_max=1.2939598822822498e-06 precP_max=0.0 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/pv_32_hi_n7_t1_115256_2099752
+rep 3: n=7 T=20.0792771 s | lo=1 T=2.830266 s | s/sweep=2.874835183333333 startup~-0.04456918333333304 s | acc=0.4302751813616071 precG_max=1.2939598822822498e-06 precP_max=0.0 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/pv_32_hi_n7_t1_115404_2099752
+RESULT cell=pv_32 build=/home/luis/alf-gpu/work/warp-baseline/base n=7 lo=1 reps=3 host=0 env='' s/sweep median,spread: 2.48185 0.1818
+== tv_16 ltau 0 n 20 lo 5
+rep 1: n=20 T=18.8404209 s | lo=5 T=4.7839101 s | s/sweep=0.9371007200000001 startup~0.0984064999999994 s | acc=0.3877043805803572 precG_max=2.437757593562624e-11 precP_max=2.70314590493868e-12 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/tv_16_hi_n20_t0_115521_2100523
+rep 2: n=20 T=18.8792651 s | lo=5 T=4.7771192 s | s/sweep=0.9401430600000001 startup~0.07640389999999897 s | acc=0.3877043805803572 precG_max=2.437757593562624e-11 precP_max=2.70314590493868e-12 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/tv_16_hi_n20_t0_115547_2100523
+rep 3: n=20 T=18.8709171 s | lo=5 T=4.771694 s | s/sweep=0.9399482066666667 startup~0.07195296666666628 s | acc=0.3877043805803572 precG_max=2.437757593562624e-11 precP_max=2.70314590493868e-12 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/tv_16_hi_n20_t0_115614_2100523
+RESULT cell=tv_16 build=/home/luis/alf-gpu/work/warp-baseline/base n=20 lo=5 reps=3 host=0 env='' s/sweep median,spread: 0.939948 0.0032
+== tv_16 ltau 1 n 18 lo 4
+rep 1: n=18 T=18.9844711 s | lo=4 T=4.323765 s | s/sweep=1.0471932928571428 startup~0.13499182857142866 s | acc=0.3874961247519841 precG_max=2.437757593562624e-11 precP_max=2.70314590493868e-12 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/tv_16_hi_n18_t1_115640_2100849
+rep 2: n=18 T=18.979052 s | lo=4 T=4.3210721 s | s/sweep=1.0469985642857143 startup~0.1330778428571433 s | acc=0.3874961247519841 precG_max=2.437757593562624e-11 precP_max=2.70314590493868e-12 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/tv_16_hi_n18_t1_115706_2100849
+rep 3: n=18 T=19.0321589 s | lo=4 T=4.3336921 s | s/sweep=1.0498904857142857 startup~0.1341301571428577 s | acc=0.3874961247519841 precG_max=2.437757593562624e-11 precP_max=2.70314590493868e-12 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/tv_16_hi_n18_t1_115732_2100849
+RESULT cell=tv_16 build=/home/luis/alf-gpu/work/warp-baseline/base n=18 lo=4 reps=3 host=0 env='' s/sweep median,spread: 1.04719 0.0028
+== tv_24 ltau 0 n 9 lo 2
+rep 1: n=9 T=20.9913499 s | lo=2 T=4.7182331 s | s/sweep=2.3247309714285715 startup~0.06877115714285686 s | acc=0.3858038470017637 precG_max=9.100496586952722e-11 precP_max=1.1499543137924196e-11 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/tv_24_hi_n9_t0_115759_2101273
+rep 2: n=9 T=20.9441531 s | lo=2 T=4.70668 s | s/sweep=2.319639014285715 startup~0.06740197142857074 s | acc=0.3858038470017637 precG_max=9.100496586952722e-11 precP_max=1.1499543137924196e-11 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/tv_24_hi_n9_t0_115829_2101273
+rep 3: n=9 T=20.9893921 s | lo=2 T=4.7157841 s | s/sweep=2.324801142857143 startup~0.06618181428571379 s | acc=0.3858038470017637 precG_max=9.100496586952722e-11 precP_max=1.1499543137924196e-11 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/tv_24_hi_n9_t0_115859_2101273
+RESULT cell=tv_24 build=/home/luis/alf-gpu/work/warp-baseline/base n=9 lo=2 reps=3 host=0 env='' s/sweep median,spread: 2.32473 0.0022
+== tv_24 ltau 1 n 7 lo 1
+rep 1: n=7 T=18.4839709 s | lo=1 T=2.7888198 s | s/sweep=2.6158585166666666 startup~0.1729612833333336 s | acc=0.3846230158730159 precG_max=9.100496586952722e-11 precP_max=1.1499543137924196e-11 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/tv_24_hi_n7_t1_115929_2101716
+rep 2: n=7 T=18.4387111 s | lo=1 T=2.790921 s | s/sweep=2.6079650166666664 startup~0.18295598333333363 s | acc=0.3846230158730159 precG_max=9.100496586952722e-11 precP_max=1.1499543137924196e-11 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/tv_24_hi_n7_t1_115955_2101716
+rep 3: n=7 T=18.4286019 s | lo=1 T=2.7762508 s | s/sweep=2.6087251833333336 startup~0.16752561666666654 s | acc=0.3846230158730159 precG_max=9.100496586952722e-11 precP_max=1.1499543137924196e-11 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/tv_24_hi_n7_t1_120021_2101716
+RESULT cell=tv_24 build=/home/luis/alf-gpu/work/warp-baseline/base n=7 lo=1 reps=3 host=0 env='' s/sweep median,spread: 2.60873 0.0030
+== tv_32 ltau 0 n 4 lo 1
+rep 1: n=4 T=20.7521432 s | lo=1 T=5.262388 s | s/sweep=5.163251733333333 startup~0.0991362666666662 s | acc=0.3817670549665179 precG_max=1.2019362278533417e-09 precP_max=2.054321680433383e-11 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/tv_32_hi_n4_t0_120046_2102043
+rep 2: n=4 T=20.776572 s | lo=1 T=5.2646749 s | s/sweep=5.170632366666667 startup~0.09404253333333301 s | acc=0.3817670549665179 precG_max=1.2019362278533417e-09 precP_max=2.054321680433383e-11 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/tv_32_hi_n4_t0_120131_2102043
+rep 3: n=4 T=20.7282128 s | lo=1 T=5.2513051 s | s/sweep=5.158969233333334 startup~0.09233586666666582 s | acc=0.3817670549665179 precG_max=1.2019362278533417e-09 precP_max=2.054321680433383e-11 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/tv_32_hi_n4_t0_120216_2102043
+RESULT cell=tv_32 build=/home/luis/alf-gpu/work/warp-baseline/base n=4 lo=1 reps=3 host=0 env='' s/sweep median,spread: 5.16325 0.0023
+== tv_32 ltau 1 n 4 lo 1
+rep 1: n=4 T=24.2165069 s | lo=1 T=6.204067 s | s/sweep=6.004146633333332 startup~0.19992036666666824 s | acc=0.3817670549665179 precG_max=1.2019362278533417e-09 precP_max=2.054321680433383e-11 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/tv_32_hi_n4_t1_120300_2102620
+rep 2: n=4 T=24.1966629 s | lo=1 T=6.2286169 s | s/sweep=5.989348666666667 startup~0.23926823333333225 s | acc=0.3817670549665179 precG_max=1.2019362278533417e-09 precP_max=2.054321680433383e-11 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/tv_32_hi_n4_t1_120350_2102620
+rep 3: n=4 T=24.2234161 s | lo=1 T=6.2062938 s | s/sweep=6.005707433333334 startup~0.2005863666666663 s | acc=0.3817670549665179 precG_max=1.2019362278533417e-09 precP_max=2.054321680433383e-11 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/tv_32_hi_n4_t1_120439_2102620
+RESULT cell=tv_32 build=/home/luis/alf-gpu/work/warp-baseline/base n=4 lo=1 reps=3 host=0 env='' s/sweep median,spread: 6.00415 0.0027
+== kondo_12 ltau 0 n 54 lo 13
+rep 1: n=54 T=18.8155248 s | lo=13 T=4.5543389 s | s/sweep=0.34783380243902434 startup~0.03249946829268424 s | acc=0.4087922775205761 precG_max=1.1122143393299025e-10 precP_max=9.633547945746171e-11 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/kondo_12_hi_n54_t0_120528_2103227
+rep 2: n=54 T=18.8034811 s | lo=13 T=4.557214 s | s/sweep=0.3474699292682927 startup~0.040104919512195636 s | acc=0.4087922775205761 precG_max=1.1122143393299025e-10 precP_max=9.633547945746171e-11 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/kondo_12_hi_n54_t0_120554_2103227
+rep 3: n=54 T=18.8260582 s | lo=13 T=4.582126 s | s/sweep=0.3474129804878049 startup~0.06575725365853646 s | acc=0.4087922775205761 precG_max=1.1122143393299025e-10 precP_max=9.633547945746171e-11 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/kondo_12_hi_n54_t0_120620_2103227
+RESULT cell=kondo_12 build=/home/luis/alf-gpu/work/warp-baseline/base n=54 lo=13 reps=3 host=0 env='' s/sweep median,spread: 0.34747 0.0012
+== kondo_12 ltau 1 n 40 lo 10
+rep 1: n=40 T=18.067137 s | lo=10 T=4.582792 s | s/sweep=0.44947816666666657 startup~0.08801033333333486 s | acc=0.4085622829861111 precG_max=1.1122143393299025e-10 precP_max=9.633547945746171e-11 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/kondo_12_hi_n40_t1_120646_2103554
+rep 2: n=40 T=18.064303 s | lo=10 T=4.574065 s | s/sweep=0.4496745999999999 startup~0.07731900000000103 s | acc=0.4085622829861111 precG_max=1.1122143393299025e-10 precP_max=9.633547945746171e-11 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/kondo_12_hi_n40_t1_120711_2103554
+rep 3: n=40 T=18.081979 s | lo=10 T=4.560437 s | s/sweep=0.4507180666666667 startup~0.05325633333333357 s | acc=0.4085622829861111 precG_max=1.1122143393299025e-10 precP_max=9.633547945746171e-11 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/kondo_12_hi_n40_t1_120736_2103554
+RESULT cell=kondo_12 build=/home/luis/alf-gpu/work/warp-baseline/base n=40 lo=10 reps=3 host=0 env='' s/sweep median,spread: 0.449675 0.0028
+== kondo_16 ltau 0 n 30 lo 7
+rep 1: n=30 T=18.9036469 s | lo=7 T=4.472076 s | s/sweep=0.627459604347826 startup~0.07985876956521842 s | acc=0.40701904296875 precG_max=9.591259370891684e-11 precP_max=9.956186129540385e-11 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/kondo_16_hi_n30_t0_120802_2103925
+rep 2: n=30 T=18.9218469 s | lo=7 T=4.4976041 s | s/sweep=0.6271409913043478 startup~0.10761716086956596 s | acc=0.40701904296875 precG_max=9.591259370891684e-11 precP_max=9.956186129540385e-11 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/kondo_16_hi_n30_t0_120829_2103925
+rep 3: n=30 T=18.927047 s | lo=7 T=4.493818 s | s/sweep=0.6275316956521739 startup~0.10109613043478216 s | acc=0.40701904296875 precG_max=9.591259370891684e-11 precP_max=9.956186129540385e-11 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/kondo_16_hi_n30_t0_120857_2103925
+RESULT cell=kondo_16 build=/home/luis/alf-gpu/work/warp-baseline/base n=30 lo=7 reps=3 host=0 env='' s/sweep median,spread: 0.62746 0.0006
+== kondo_16 ltau 1 n 22 lo 5
+rep 1: n=22 T=18.2288261 s | lo=5 T=4.301826 s | s/sweep=0.8192352999999999 startup~0.2056495000000007 s | acc=0.4067060990767045 precG_max=6.117622267912767e-11 precP_max=3.181625938193816e-11 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/kondo_16_hi_n22_t1_120925_2104302
+rep 2: n=22 T=18.254987 s | lo=5 T=4.272506 s | s/sweep=0.8224988823529412 startup~0.16001158823529416 s | acc=0.4067060990767045 precG_max=6.117622267912767e-11 precP_max=3.181625938193816e-11 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/kondo_16_hi_n22_t1_120952_2104302
+rep 3: n=22 T=18.250288 s | lo=5 T=4.2862339 s | s/sweep=0.8214149470588237 startup~0.1791591647058821 s | acc=0.4067060990767045 precG_max=6.117622267912767e-11 precP_max=3.181625938193816e-11 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/kondo_16_hi_n22_t1_121019_2104302
+RESULT cell=kondo_16 build=/home/luis/alf-gpu/work/warp-baseline/base n=22 lo=5 reps=3 host=0 env='' s/sweep median,spread: 0.821415 0.0040
+== kondo_24 ltau 0 n 10 lo 2
+rep 1: n=10 T=20.151402 s | lo=2 T=4.1287899 s | s/sweep=2.0028265125 startup~0.12313687500000015 s | acc=0.4059006076388889 precG_max=8.349109256450813e-11 precP_max=7.321351791161118e-11 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/kondo_24_hi_n10_t0_121045_2104739
+rep 2: n=10 T=20.1474299 s | lo=2 T=4.1324539 s | s/sweep=2.0018719999999997 startup~0.1287099000000005 s | acc=0.4059006076388889 precG_max=8.349109256450813e-11 precP_max=7.321351791161118e-11 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/kondo_24_hi_n10_t0_121123_2104739
+rep 3: n=10 T=20.168956 s | lo=2 T=4.1315952 s | s/sweep=2.0046701000000002 startup~0.12225499999999911 s | acc=0.4059006076388889 precG_max=8.349109256450813e-11 precP_max=7.321351791161118e-11 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/kondo_24_hi_n10_t0_121201_2104739
+RESULT cell=kondo_24 build=/home/luis/alf-gpu/work/warp-baseline/base n=10 lo=2 reps=3 host=0 env='' s/sweep median,spread: 2.00283 0.0014
+== kondo_24 ltau 1 n 7 lo 1
+rep 1: n=7 T=20.6562231 s | lo=1 T=3.200316 s | s/sweep=2.9093178499999994 startup~0.2909981500000005 s | acc=0.4052129836309524 precG_max=8.349109256450813e-11 precP_max=7.321351791161118e-11 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/kondo_24_hi_n7_t1_121239_2105194
+rep 2: n=7 T=20.6872201 s | lo=1 T=3.2052209 s | s/sweep=2.9136665333333336 startup~0.29155436666666645 s | acc=0.4052129836309524 precG_max=8.349109256450813e-11 precP_max=7.321351791161118e-11 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/kondo_24_hi_n7_t1_121317_2105194
+rep 3: n=7 T=20.66381 s | lo=1 T=3.2081762 s | s/sweep=2.9092723 startup~0.2989039 s | acc=0.4052129836309524 precG_max=8.349109256450813e-11 precP_max=7.321351791161118e-11 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/kondo_24_hi_n7_t1_121354_2105194
+RESULT cell=kondo_24 build=/home/luis/alf-gpu/work/warp-baseline/base n=7 lo=1 reps=3 host=0 env='' s/sweep median,spread: 2.90932 0.0015
+== sp_12 ltau 0 n 43 lo 10
+rep 1: n=43 T=16.6653928 s | lo=10 T=4.068743 s | s/sweep=0.3817166606060605 startup~0.25157639393939535 s | acc=0.1987981804478897 precG_max=1.8656877790851503e-09 precP_max=1.894453267200059e-09 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/sp_12_hi_n43_t0_121432_2105705
+rep 2: n=43 T=16.7141349 s | lo=10 T=4.0519981 s | s/sweep=0.3837011151515152 startup~0.21498694848484723 s | acc=0.1987981804478897 precG_max=1.8656877790851503e-09 precP_max=1.894453267200059e-09 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/sp_12_hi_n43_t0_121455_2105705
+rep 3: n=43 T=16.636606 s | lo=10 T=4.0486969 s | s/sweep=0.3814517909090909 startup~0.23417899090909122 s | acc=0.1987981804478897 precG_max=1.8656877790851503e-09 precP_max=1.894453267200059e-09 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/sp_12_hi_n43_t0_121518_2105705
+RESULT cell=sp_12 build=/home/luis/alf-gpu/work/warp-baseline/base n=43 lo=10 reps=3 host=0 env='' s/sweep median,spread: 0.381717 0.0059
+== sp_12 ltau 1 n 19 lo 4
+rep 1: n=19 T=17.912014 s | lo=4 T=3.936105 s | s/sweep=0.9317272666666666 startup~0.20919593333333353 s | acc=0.2147508528265107 precG_max=1.8656877790851503e-09 precP_max=1.894453267200059e-09 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/sp_12_hi_n19_t1_121541_2106024
+rep 2: n=19 T=17.922327 s | lo=4 T=3.9188218 s | s/sweep=0.9335670133333333 startup~0.1845537466666669 s | acc=0.2147508528265107 precG_max=1.8656877790851503e-09 precP_max=1.894453267200059e-09 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/sp_12_hi_n19_t1_121605_2106024
+rep 3: n=19 T=18.0121861 s | lo=4 T=4.0036969 s | s/sweep=0.9338992800000001 startup~0.2680997799999991 s | acc=0.2147508528265107 precG_max=1.8656877790851503e-09 precP_max=1.894453267200059e-09 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/sp_12_hi_n19_t1_121629_2106024
+RESULT cell=sp_12 build=/home/luis/alf-gpu/work/warp-baseline/base n=19 lo=4 reps=3 host=0 env='' s/sweep median,spread: 0.933567 0.0023
+== sp_16 ltau 0 n 25 lo 6
+rep 1: n=25 T=18.0014649 s | lo=6 T=4.5328891 s | s/sweep=0.7088724105263157 startup~0.279654636842106 s | acc=0.207095703125 precG_max=1.0241318602734149e-07 precP_max=4.68757392102837e-08 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/sp_16_hi_n25_t0_121653_2106453
+rep 2: n=25 T=18.093847 s | lo=6 T=4.6406719 s | s/sweep=0.708061847368421 startup~0.39230081578947384 s | acc=0.207095703125 precG_max=1.0241318602734149e-07 precP_max=4.68757392102837e-08 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/sp_16_hi_n25_t0_121718_2106453
+rep 3: n=25 T=19.003752 s | lo=6 T=4.5523429 s | s/sweep=0.7606004789473684 startup~-0.0112599736842105 s | acc=0.207095703125 precG_max=1.0241318602734149e-07 precP_max=4.68757392102837e-08 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/sp_16_hi_n25_t0_121743_2106453
+RESULT cell=sp_16 build=/home/luis/alf-gpu/work/warp-baseline/base n=25 lo=6 reps=3 host=0 env='' s/sweep median,spread: 0.708872 0.0741
+== sp_16 ltau 1 n 7 lo 1
+rep 1: n=7 T=20.6707599 s | lo=1 T=3.1634472 s | s/sweep=2.91788545 startup~0.2455617499999998 s | acc=0.2489327566964286 precG_max=1.0241318602734149e-07 precP_max=4.68757392102837e-08 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/sp_16_hi_n7_t1_121810_2106780
+rep 2: n=7 T=20.769901 s | lo=1 T=3.204922 s | s/sweep=2.9274965 startup~0.27742549999999966 s | acc=0.2489327566964286 precG_max=1.0241318602734149e-07 precP_max=4.68757392102837e-08 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/sp_16_hi_n7_t1_121836_2106780
+rep 3: n=7 T=20.908536 s | lo=1 T=3.2453621 s | s/sweep=2.943862316666667 startup~0.30149978333333305 s | acc=0.2489327566964286 precG_max=1.0241318602734149e-07 precP_max=4.68757392102837e-08 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/sp_16_hi_n7_t1_121903_2106780
+RESULT cell=sp_16 build=/home/luis/alf-gpu/work/warp-baseline/base n=7 lo=1 reps=3 host=0 env='' s/sweep median,spread: 2.9275 0.0089
+== sp_24 ltau 0 n 9 lo 2
+rep 1: n=9 T=19.1356869 s | lo=2 T=4.5258309 s | s/sweep=2.087122285714286 startup~0.351586328571428 s | acc=0.2392312885802469 precG_max=6.043519751182916e-07 precP_max=1.312059656251052e-07 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/sp_24_hi_n9_t0_121931_2107206
+rep 2: n=9 T=19.0786791 s | lo=2 T=4.511408 s | s/sweep=2.0810387285714285 startup~0.3493305428571434 s | acc=0.2392312885802469 precG_max=6.043519751182916e-07 precP_max=1.312059656251052e-07 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/sp_24_hi_n9_t0_121959_2107206
+rep 3: n=9 T=18.965055 s | lo=2 T=4.791311 s | s/sweep=2.024820571428571 startup~0.7416698571428579 s | acc=0.2392312885802469 precG_max=6.043519751182916e-07 precP_max=1.312059656251052e-07 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/sp_24_hi_n9_t0_122026_2107206
+RESULT cell=sp_24 build=/home/luis/alf-gpu/work/warp-baseline/base n=9 lo=2 reps=3 host=0 env='' s/sweep median,spread: 2.08104 0.0299
+== sp_24 ltau 1 n 4 lo 1
+rep 1: n=4 T=43.1308209 s | lo=1 T=10.9601838 s | s/sweep=10.723545700000003 startup~0.23663809999999685 s | acc=0.2785734953703703 precG_max=6.043519751182916e-07 precP_max=1.312059656251052e-07 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/sp_24_hi_n4_t1_122054_2107538
+rep 2: n=4 T=43.1323731 s | lo=1 T=10.989624 s | s/sweep=10.714249700000002 startup~0.2753742999999975 s | acc=0.2785734953703703 precG_max=6.043519751182916e-07 precP_max=1.312059656251052e-07 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/sp_24_hi_n4_t1_122154_2107538
+rep 3: n=4 T=43.1263962 s | lo=1 T=10.9703601 s | s/sweep=10.7186787 startup~0.2516814000000007 s | acc=0.2785734953703703 precG_max=6.043519751182916e-07 precP_max=1.312059656251052e-07 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/sp_24_hi_n4_t1_122254_2107538
+RESULT cell=sp_24 build=/home/luis/alf-gpu/work/warp-baseline/base n=4 lo=1 reps=3 host=0 env='' s/sweep median,spread: 10.7187 0.0009
+== z2_8 ltau 0 n 6 lo 1
+rep 1: n=6 T=21.9928332 s | lo=1 T=3.6401951 s | s/sweep=3.67052762 startup~-0.030332519999999974 s | acc=0.4818660830090791 precG_max=1.7680301667155618e-13 precP_max=0.0 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/z2_8_hi_n6_t0_122353_2108215
+rep 2: n=6 T=22.0066591 s | lo=1 T=3.6115401 s | s/sweep=3.6790238000000004 startup~-0.06748370000000037 s | acc=0.4818660830090791 precG_max=1.7680301667155618e-13 precP_max=0.0 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/z2_8_hi_n6_t0_122421_2108215
+rep 3: n=6 T=21.942033 s | lo=1 T=3.5469649 s | s/sweep=3.67901362 startup~-0.13204872000000023 s | acc=0.4818660830090791 precG_max=1.7680301667155618e-13 precP_max=0.0 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/z2_8_hi_n6_t0_122449_2108215
+RESULT cell=z2_8 build=/home/luis/alf-gpu/work/warp-baseline/base n=6 lo=1 reps=3 host=0 env='' s/sweep median,spread: 3.67901 0.0023
+== z2_8 ltau 1 n 5 lo 1
+rep 1: n=5 T=21.373105 s | lo=1 T=4.4044869 s | s/sweep=4.242154525 startup~0.16233237500000008 s | acc=0.4799416342412451 precG_max=1.7680301667155618e-13 precP_max=0.0 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/z2_8_hi_n5_t1_122517_2108655
+rep 2: n=5 T=21.729192 s | lo=1 T=4.3907811 s | s/sweep=4.334602725 startup~0.056178375 s | acc=0.4799416342412451 precG_max=1.7680301667155618e-13 precP_max=0.0 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/z2_8_hi_n5_t1_122545_2108655
+rep 3: n=5 T=21.308264 s | lo=1 T=4.4300659 s | s/sweep=4.219549525000001 startup~0.2105163749999992 s | acc=0.4799416342412451 precG_max=1.7680301667155618e-13 precP_max=0.0 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/z2_8_hi_n5_t1_122614_2108655
+RESULT cell=z2_8 build=/home/luis/alf-gpu/work/warp-baseline/base n=5 lo=1 reps=3 host=0 env='' s/sweep median,spread: 4.24215 0.0271
+== z2_12 ltau 0 n 4 lo 1
+rep 1: n=4 T=32.9987331 s | lo=1 T=8.3084099 s | s/sweep=8.230107733333334 startup~0.07830216666666523 s | acc=0.4754116117850953 precG_max=3.3179015090922803e-13 precP_max=0.0 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/z2_12_hi_n4_t0_122642_2109124
+rep 2: n=4 T=33.498766 s | lo=1 T=8.3039 s | s/sweep=8.398288666666668 startup~-0.09438866666666712 s | acc=0.4754116117850953 precG_max=3.3179015090922803e-13 precP_max=0.0 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/z2_12_hi_n4_t0_122726_2109124
+rep 3: n=4 T=33.2423241 s | lo=1 T=8.4070471 s | s/sweep=8.278425666666665 startup~0.12862143333333442 s | acc=0.4754116117850953 precG_max=3.3179015090922803e-13 precP_max=0.0 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/z2_12_hi_n4_t0_122810_2109124
+RESULT cell=z2_12 build=/home/luis/alf-gpu/work/warp-baseline/base n=4 lo=1 reps=3 host=0 env='' s/sweep median,spread: 8.27843 0.0203
+== z2_12 ltau 1 n 4 lo 1
+rep 1: n=4 T=39.4989161 s | lo=1 T=10.179698 s | s/sweep=9.7730727 startup~0.40662529999999997 s | acc=0.4754116117850953 precG_max=3.3179015090922803e-13 precP_max=0.0 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/z2_12_hi_n4_t1_122854_2109655
+rep 2: n=4 T=39.3756969 s | lo=1 T=10.0958221 s | s/sweep=9.759958266666667 startup~0.3358638333333328 s | acc=0.4754116117850953 precG_max=3.3179015090922803e-13 precP_max=0.0 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/z2_12_hi_n4_t1_122946_2109655
+rep 3: n=4 T=39.3103941 s | lo=1 T=9.968242 s | s/sweep=9.780717366666668 startup~0.18752463333333225 s | acc=0.4754116117850953 precG_max=3.3179015090922803e-13 precP_max=0.0 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/z2_12_hi_n4_t1_123038_2109655
+RESULT cell=z2_12 build=/home/luis/alf-gpu/work/warp-baseline/base n=4 lo=1 reps=3 host=0 env='' s/sweep median,spread: 9.77307 0.0021
+== z2_16 ltau 0 n 4 lo 1
+rep 1: n=4 T=59.1231711 s | lo=1 T=14.8211201 s | s/sweep=14.767350333333333 startup~0.053769766666666996 s | acc=0.4726829268292683 precG_max=6.142863995250991e-13 precP_max=0.0 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/z2_16_hi_n4_t0_123129_2110261
+rep 2: n=4 T=60.5173321 s | lo=1 T=14.903711 s | s/sweep=15.204540366666665 startup~-0.30082936666666527 s | acc=0.4726829268292683 precG_max=6.142863995250991e-13 precP_max=0.0 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/z2_16_hi_n4_t0_123246_2110261
+rep 3: n=4 T=60.0016969 s | lo=1 T=15.025224 s | s/sweep=14.992157633333333 startup~0.033066366666666624 s | acc=0.4726829268292683 precG_max=6.142863995250991e-13 precP_max=0.0 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/z2_16_hi_n4_t0_123404_2110261
+RESULT cell=z2_16 build=/home/luis/alf-gpu/work/warp-baseline/base n=4 lo=1 reps=3 host=0 env='' s/sweep median,spread: 14.9922 0.0292
+== z2_16 ltau 1 n 4 lo 1
+rep 1: n=4 T=70.7414379 s | lo=1 T=17.973547 s | s/sweep=17.589296966666666 startup~0.3842500333333341 s | acc=0.4726829268292683 precG_max=6.142863995250991e-13 precP_max=0.0 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/z2_16_hi_n4_t1_123522_2111085
+rep 2: n=4 T=70.216121 s | lo=1 T=18.1634612 s | s/sweep=17.3508866 startup~0.8125746000000014 s | acc=0.4726829268292683 precG_max=6.142863995250991e-13 precP_max=0.0 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/z2_16_hi_n4_t1_123653_2111085
+rep 3: n=4 T=70.912662 s | lo=1 T=17.9699139 s | s/sweep=17.647582699999997 startup~0.32233120000000426 s | acc=0.4726829268292683 precG_max=6.142863995250991e-13 precP_max=0.0 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/z2_16_hi_n4_t1_123824_2111085
+RESULT cell=z2_16 build=/home/luis/alf-gpu/work/warp-baseline/base n=4 lo=1 reps=3 host=0 env='' s/sweep median,spread: 17.5893 0.0169
+== lrc_8 ltau 0 n 41 lo 10
+rep 1: n=41 T=22.8389859 s | lo=10 T=5.5954781 s | s/sweep=0.5562421870967742 startup~0.033056229032258244 s | acc=0.9929878048780488 precG_max=1.6825070599227028e-13 precP_max=3.256320180065641e-13 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/lrc_8_hi_n41_t0_123956_2112102
+rep 2: n=41 T=22.9128301 s | lo=10 T=5.6417589 s | s/sweep=0.5571313290322581 startup~0.0704456096774182 s | acc=0.9929878048780488 precG_max=1.6825070599227028e-13 precP_max=3.256320180065641e-13 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/lrc_8_hi_n41_t0_124026_2112102
+rep 3: n=41 T=22.890949 s | lo=10 T=5.6238079 s | s/sweep=0.5570045516129032 startup~0.053762383870968655 s | acc=0.9929878048780488 precG_max=1.6825070599227028e-13 precP_max=3.256320180065641e-13 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/lrc_8_hi_n41_t0_124057_2112102
+RESULT cell=lrc_8 build=/home/luis/alf-gpu/work/warp-baseline/base n=41 lo=10 reps=3 host=0 env='' s/sweep median,spread: 0.557005 0.0016
+== lrc_8 ltau 1 n 37 lo 9
+rep 1: n=37 T=20.3438849 s | lo=9 T=5.116631 s | s/sweep=0.5438304964285714 startup~0.2221565321428578 s | acc=0.9932801942567567 precG_max=1.6825070599227028e-13 precP_max=3.256320180065641e-13 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/lrc_8_hi_n37_t1_124128_2112488
+rep 2: n=37 T=20.312937 s | lo=9 T=4.974258 s | s/sweep=0.5478099642857144 startup~0.043968321428570434 s | acc=0.9932801942567567 precG_max=1.6825070599227028e-13 precP_max=3.256320180065641e-13 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/lrc_8_hi_n37_t1_124155_2112488
+rep 3: n=37 T=20.372344 s | lo=9 T=4.9533839 s | s/sweep=0.5506771464285714 startup~-0.002710417857141323 s | acc=0.9932801942567567 precG_max=1.6825070599227028e-13 precP_max=3.256320180065641e-13 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/lrc_8_hi_n37_t1_124223_2112488
+RESULT cell=lrc_8 build=/home/luis/alf-gpu/work/warp-baseline/base n=37 lo=9 reps=3 host=0 env='' s/sweep median,spread: 0.54781 0.0125
+== lrc_12 ltau 0 n 18 lo 4
+rep 1: n=18 T=22.3320451 s | lo=4 T=4.997838 s | s/sweep=1.23815765 startup~0.04520739999999979 s | acc=0.9940055941358025 precG_max=2.2501249794624097e-13 precP_max=3.243210917002349e-13 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/lrc_12_hi_n18_t0_124250_2112923
+rep 2: n=18 T=22.3208878 s | lo=4 T=5.0112989 s | s/sweep=1.2363992071428573 startup~0.06570207142857054 s | acc=0.9940055941358025 precG_max=2.2501249794624097e-13 precP_max=3.243210917002349e-13 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/lrc_12_hi_n18_t0_124320_2112923
+rep 3: n=18 T=22.2294679 s | lo=4 T=5.0033839 s | s/sweep=1.2304345714285714 startup~0.08164561428571471 s | acc=0.9940055941358025 precG_max=2.2501249794624097e-13 precP_max=3.243210917002349e-13 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/lrc_12_hi_n18_t0_124349_2112923
+RESULT cell=lrc_12 build=/home/luis/alf-gpu/work/warp-baseline/base n=18 lo=4 reps=3 host=0 env='' s/sweep median,spread: 1.2364 0.0062
+== lrc_12 ltau 1 n 17 lo 4
+rep 1: n=17 T=20.098171 s | lo=4 T=4.9233971 s | s/sweep=1.1672903000000001 startup~0.2542358999999994 s | acc=0.99406147875817 precG_max=2.2501249794624097e-13 precP_max=3.243210917002349e-13 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/lrc_12_hi_n17_t1_124419_2113308
+rep 2: n=17 T=19.6673848 s | lo=4 T=4.9541759 s | s/sweep=1.1317853000000002 startup~0.4270346999999992 s | acc=0.99406147875817 precG_max=2.2501249794624097e-13 precP_max=3.243210917002349e-13 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/lrc_12_hi_n17_t1_124446_2113308
+rep 3: n=17 T=19.669548 s | lo=4 T=4.9257191 s | s/sweep=1.1341406846153845 startup~0.3891563615384621 s | acc=0.99406147875817 precG_max=2.2501249794624097e-13 precP_max=3.243210917002349e-13 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/lrc_12_hi_n17_t1_124513_2113308
+RESULT cell=lrc_12 build=/home/luis/alf-gpu/work/warp-baseline/base n=17 lo=4 reps=3 host=0 env='' s/sweep median,spread: 1.13414 0.0313
+== lrc_16 ltau 0 n 10 lo 2
+rep 1: n=10 T=22.0042749 s | lo=2 T=4.4783619 s | s/sweep=2.190739125 startup~0.09688365000000054 s | acc=0.9948193359375 precG_max=3.611376800343782e-13 precP_max=4.967894536964785e-13 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/lrc_16_hi_n10_t0_124540_2113689
+rep 2: n=10 T=22.261157 s | lo=2 T=4.4747269 s | s/sweep=2.2233037625 startup~0.02811937500000017 s | acc=0.9948193359375 precG_max=3.611376800343782e-13 precP_max=4.967894536964785e-13 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/lrc_16_hi_n10_t0_124609_2113689
+rep 3: n=10 T=22.20015 s | lo=2 T=4.5325219 s | s/sweep=2.2084535125 startup~0.11561487499999945 s | acc=0.9948193359375 precG_max=3.611376800343782e-13 precP_max=4.967894536964785e-13 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/lrc_16_hi_n10_t0_124638_2113689
+RESULT cell=lrc_16 build=/home/luis/alf-gpu/work/warp-baseline/base n=10 lo=2 reps=3 host=0 env='' s/sweep median,spread: 2.20845 0.0147
+== lrc_16 ltau 1 n 10 lo 2
+rep 1: n=10 T=20.2550662 s | lo=2 T=4.237273 s | s/sweep=2.00222415 startup~0.2328247000000001 s | acc=0.9948193359375 precG_max=3.611376800343782e-13 precP_max=4.967894536964785e-13 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/lrc_16_hi_n10_t1_124708_2114131
+rep 2: n=10 T=20.0082231 s | lo=2 T=4.4363282 s | s/sweep=1.9464868624999998 startup~0.5433544750000006 s | acc=0.9948193359375 precG_max=3.611376800343782e-13 precP_max=4.967894536964785e-13 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/lrc_16_hi_n10_t1_124735_2114131
+rep 3: n=10 T=20.472662 s | lo=2 T=4.4523179 s | s/sweep=2.0025430125 startup~0.44723187499999995 s | acc=0.9948193359375 precG_max=3.611376800343782e-13 precP_max=4.967894536964785e-13 rc=0 dir=/home/luis/alf-gpu/work/warp-baseline/base/runs/lrc_16_hi_n10_t1_124802_2114131
+RESULT cell=lrc_16 build=/home/luis/alf-gpu/work/warp-baseline/base n=10 lo=2 reps=3 host=0 env='' s/sweep median,spread: 2.00222 0.0280
+BASELINE_time_DONE

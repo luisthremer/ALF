@@ -73,14 +73,36 @@ module device_path_mod
   Use gpu_measure_mod, only: gpu_measure_setup, gpu_measure_finalize, gpu_measure_flush, Obs_declare_settings
   Use gpu_tau_mod, only: gpu_tau_setup, gpu_tau_finalize, Tau_device_declare_settings
   Use gpu_langevin_mod, only: Lang_declare_settings, gpu_lang_check, gpu_lang_finalize
+  Use gpu_uprof_mod, only: st_tic, st_toc, ST_SWEEP, ST_BEGIN, ST_WRAP, ST_STAB, ST_SYNCG, ST_MEAS, ST_TAUM, ST_TAUP
 #endif
 
   Implicit none
   private
   public :: Device_declare_local_update, Device_declare_stab, Device_declare_tau, Device_declare_other
   public :: Device_setup, Device_setup_stack, Device_finalize, Device_walker_store, Device_walker_load, Device_obs_flush
+  public :: Slot_timer_start, Slot_timer_stop, ST_SWEEP, ST_BEGIN, ST_WRAP, ST_STAB, ST_SYNCG, ST_MEAS, ST_TAUM, ST_TAUP
+#ifndef ALF_GPU
+  ! slot timers of the sweep (gpu_uprof_mod, debug namelist gpu_uprof) exist in GPU builds only; here the calls do nothing
+  Integer, Parameter :: ST_SWEEP = 1, ST_BEGIN = 2, ST_WRAP = 3, ST_STAB = 8, ST_SYNCG = 9, ST_MEAS = 10, ST_TAUM = 11, ST_TAUP = 12
+#endif
 
 contains
+
+  !> @brief Starts the slot timer i of the sweep (ticket #42; off unless gpu_uprof = "1" in the debug namelist of a GPU build).
+  Subroutine Slot_timer_start(i)
+    Integer, intent(in) :: i
+#ifdef ALF_GPU
+    Call st_tic(i)
+#endif
+  end Subroutine Slot_timer_start
+
+  !> @brief Stops the slot timer i of the sweep (the device is synchronised first when the timers are on).
+  Subroutine Slot_timer_stop(i)
+    Integer, intent(in) :: i
+#ifdef ALF_GPU
+    Call st_toc(i)
+#endif
+  end Subroutine Slot_timer_stop
 
   !--------------------------------------------------------------------
   !> @brief

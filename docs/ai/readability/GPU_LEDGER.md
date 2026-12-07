@@ -195,6 +195,22 @@ output file (12:30:15), 572679 from its first output directory (13:11:06) to the
 | 2026-12-07 | (no Slurm, nohup, `flock ~/alf-gpu/gpu.lock`) | A30 (`ssh nividia`) | 0.01 (6 runs of about 5 s, plus lock waits) | - | #41 speed, production builds base 73167d6f vs head 9b5789ed: Kondo Bilayer_square 12x12, auto (vertex blocks), Nwrap 10, Ltau 1, Beta 4, 10 sweeps, ALF CPU Time base 4.712 / 4.558 / 4.555 s, head 4.565 / 4.574 / 4.576 s, medians 4.558 / 4.574 s (ratio 1.004); confout byte-identical |
 | 2026-12-07 | (no Slurm, nohup, `flock ~/alf-gpu/gpu.lock`) | A30 (`ssh nividia`) | 0.01 (14 runs, 9.3 s) | - | #41 v2 `coverage_matrix.py` (Ltau 1 and Ltau 0, f9b368d8) with the head DEBUG build (Fortran unchanged since 9b5789ed): 14/14 ok, FAILED 0 |
 
+### Ticket #42 (baseline timing of every supported model)
+
+Durations from the start/end epochs the batch script writes (sacct did not answer), rounded up to the full minute; GPU-h = 4 x node-h.
+Data and commands: docs/benchmarks/warp_baseline/README.md.
+
+| date | job | machine | GPU-h | node-h | what |
+|---|---|---|---|---|---|
+| 2026-12-07 | 573054 | SuperMUC-NG Ph2, partition test, 1 node | 0.00 | 0 | #42 probe runs: cancelled in the queue, never ran (sized from the A30 probe instead) |
+| 2026-12-07 | 573060 | SuperMUC-NG Ph2, partition test, 1 node (i20r06c05s08), CPU only | 0.40 | 0.10 (5 min 59 s) | #42 CPU reference, build `cpu` = 73167d6f IntelLLVM noMPI HDF5 without GPU: pv, sp, z2, lrc at three sizes, Ltau 0/1, 4 processes per cell, 96 on the node; 19 of 24 cells timed (5 too short for the burst timing, rerun in 573219) |
+| 2026-12-07 | 573077 | SuperMUC-NG Ph2, partition test, 1 node (i20r06c05s08), 8 tiles | 1.13 | 0.28 (16 min 35 s) | #42 timing, production build `base` = 73167d6f GPU=intel AOT pvc HDF5: 42 cells (7 models x 3 sizes x Ltau 0/1), 3 repetitions each, Nwrap 10 |
+| 2026-12-07 | 573078 | SuperMUC-NG Ph2, partition test, 1 node (i20r06c05s08), 8 tiles | 0.60 | 0.15 (8 min 49 s) | #42 slot shares, DEBUG build of f6ed335a with `gpu_uprof = "1"`: 42 cells; rounds 13-14 planted delay (2 ms in decompose, build `slots_sleep`): decompose +0.030 to +0.036 s/sweep (expected +0.032), other slots within 0.003 |
+| 2026-12-07 | 573219 | SuperMUC-NG Ph2, partition test, 1 node (i20r06c03s04), CPU only | 0.07 | 0.02 (11 s script) | #42 CPU reference rerun: z2_8 Ltau 0/1, lrc_8 Ltau 0/1, lrc_12 Ltau 0, NSweep 10, 20 processes on the node |
+| 2026-12-07 | (no Slurm, nohup, `flock ~/alf-gpu/gpu.lock`) | A30 (`ssh nividia`) | - | about 4 h | #42 A30: production build 73167d6f (PGI MPI HDF5 GPU=nvidia cc80), DEBUG build f6ed335a, nofma build (73167d6f + configure hunk of aebc17df); probe (ended 10:27), timing of 42 cells x 3 (10:28-12:48), slot shares (12:48-13:12), -Mnofma host/device comparison 5 x 2 x 4 runs (13:12-13:46), 2 extra repetitions of 6 disturbed cells (14:03-14:18) |
+
+#42 total: 2.20 GPU-h (0 + 0.40 + 1.13 + 0.60 + 0.07), within the 35 GPU-h of the ticket; SuperMUC total 38.92 + 2.20 = 41.12 of 1000.
+
 ### Ticket #55 (speed setting: QR without the vendor routine, gpu_stab_bgs / gpu_stab_bgs_cgr)
 
 | date | job id | machine | node-h | GPU-h | purpose |

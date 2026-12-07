@@ -11,7 +11,7 @@
 ! gpu_noupdate    = 1           ! host update in a GPU run (A/B check)
 ! gpu_noobs       = 1           ! host observables in a GPU run (A/B check)
 ! gpu_vxb_dbg     = 1           ! vertex-block timing experiments: 1 no wraps, 2 no decision, 4 no accept
-! gpu_uprof       = 1           ! update profiler of the device path
+! gpu_uprof       = 1           ! timers: slots of the sweep and phases of the device update and tau pass (info file)
 ! generic_kernels = .true.      ! the generic OpenMP kernels instead of the backend's own (kernel table; A/B check)
 ! queue_count     = .true.      ! submission counters of the backend's own queue, printed at the end of the run
 ! cgr_phase_check = .true.      ! CGR phase: compare the tracked det(U) with the LU at every CGR
