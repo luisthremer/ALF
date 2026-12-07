@@ -74,7 +74,8 @@ PLANTS = {
     "shift-coupling": ("stats", "the GPU run uses the model's coupling (COUPLING) x 1.1 while it records the nominal "
                        "parameters"),
     "stale-seeds": ("stats", "the GPU run takes the seeds of Scripts_and_Parameters_files/Start instead of fresh ones"),
-    "device-update": ("stats", "device local update: the G update scaled by (1 + 1e-2) (gpu_update_mod.F90)"),
+    "device-update": ("stats", "device local update: acceptance ratio x 1.1 in Gpu_local_ratio (gpu_update_mod.F90), "
+                      "wrong Markov chain on the device only"),
     "ed-shift-U": ("ed", "the runs use ham_U x 1.1 while they record the nominal parameters"),
     "process-file": ("clean", "a ledger file docs/ai/readability/GPU_LEDGER.md added to the tree"),
 }
@@ -83,10 +84,8 @@ SOURCE_PLANTS = {
     "syntax": [("Prog/main.F90", None, "\nthis line is not Fortran (planted defect)\n", 0)],
     "cpu-weight": [("Prog/montecarlo/update/local/upgrade_mod.F90", "Weight = S0_ratio * T0_proposal_ratio * abs(",
                     "Weight = 1.1d0 * S0_ratio * T0_proposal_ratio * abs(", 1)],
-    "device-update": [("Prog/montecarlo/update/local/gpu_update_mod.F90", "if (fault_upd) xv = xv * (1.d0 + 1.d-6)",
-                       "xv = xv * (1.d0 + 1.d-2)", 1),
-                      ("Prog/montecarlo/update/local/gpu_update_mod.F90", "if (fault_upd) Zg = Zg * (1.d0 + 1.d-6)",
-                       "Zg = Zg * (1.d0 + 1.d-2)", 1)],
+    "device-update": [("Prog/montecarlo/update/local/gpu_update_mod.F90", "ratio(1) = Ratiotot * prev(1)",
+                       "ratio(1) = 1.1d0 * Ratiotot * prev(1)", 1)],
 }
 # the coupling a hidden shift changes, per model (namelist the model reads, key)
 COUPLING = {"Hubbard": "VAR_Hubbard:ham_U", "Hubbard_Plain_Vanilla": "VAR_Hubbard_Plain_Vanilla:ham_U",
