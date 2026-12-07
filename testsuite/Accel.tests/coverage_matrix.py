@@ -27,7 +27,8 @@ MODEL_EDITS = {
     "Hubbard": {},
     "Hubbard_Plain_Vanilla": {"ham_name": '"Hubbard_Plain_Vanilla"'},
     "Kondo": {"ham_name": '"Kondo"', "Model": '"Kondo"', "Lattice_type": '"Bilayer_square"'},
-    "tV": {"ham_name": '"tV"', "Model": '"tV"', "N_SUN": "1"},
+    # attractive V without the bilayer terms (as gpu_e2e): the Start values (V = 4, N_SUN = 1) are numerically unstable
+    "tV": {"ham_name": '"tV"', "Model": '"tV"', "N_SUN": "1", "ham_V": "-1.d0", "ham_T2": "0.d0", "ham_Tperp": "0.d0"},
     "Spin_Peierls": {"ham_name": '"Spin_Peierls"', "Model": '"Spin_Peierls"'},
     "Z2_Matter": {"ham_name": '"Z2_Matter"', "Model": '"Z2_Matter"'},
     "LRC": {"ham_name": '"LRC"', "Model": '"LRC"'},
