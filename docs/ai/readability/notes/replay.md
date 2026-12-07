@@ -25,7 +25,7 @@ Branch `cm/dev/readability-16`. Code: `Prog/replay_mod.F90` (new), harness `test
 - Langevin has no decision: the replay forces nothing there (chain kept short, confout under the rule).
 - For #17: S4 should also test `ALF_REPLAY=bogus` -> clear stop (the module already stops with "ALF_REPLAY=... invalid").
 
-## Known limit: the replay exists only in debug builds (PR #34 review, 2026-12-06; for the speed phase)
+## Known limit (fixed by #52: `configure.sh ... REPLAY` builds an optimised binary that reads `replay` only): the replay existed only in debug builds (PR #34 review, 2026-12-06; for the speed phase)
 Since #17 the switch `replay` is a key of the debug namelist, which only a debug build (`configure.sh ... DEBUG`, `-DALF_DEBUG`)
 reads; `gpu_replay.py` prints "skipped" without `--debug-build`. A production build cannot replay. Every device replay of
 spec #2 ran on DEBUG builds (same optimisation flags, plus the `#ifdef ALF_DEBUG` hooks). The production build of the

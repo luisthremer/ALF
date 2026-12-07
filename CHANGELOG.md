@@ -8,6 +8,13 @@ host-assisted, with the reason (host builds say that every slot is a host varian
 `coverage_strict = .true.` of the acceleration file: a device run that would use a host variant stops at start-up and
 prints the list. Default: report only. Results and output files other than the info text are unchanged.
 
+### 2026-12-07 `configure.sh ... REPLAY`: replay with optimised binaries
+Branch `cm/dev/warp-replay` (spec luisthremer/ALF#49, ticket #52)
+
+A build configured with `REPLAY` (macro `-DALF_REPLAY_BUILD`) reads the debug namelist for its key `replay` only, so that a device run of
+an optimised binary can replay the accept/reject decisions of a host run. Any other key stops the run. `DEBUG` builds include it;
+a build with neither still stops on a `Debug_file`. Results of every build are unchanged (checked bitwise on the Start case).
+
 ### 2026-12-06 Debug keys renamed: `hip_omp_kernels` is `generic_kernels`, `sycl_count` is `queue_count`
 Branch `cm/dev/readability-35` (spec luisthremer/ALF#2, ticket #35)
 

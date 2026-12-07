@@ -165,8 +165,17 @@ output file (12:30:15), 572679 from its first output directory (13:11:06) to the
 | 2026-12-06 | (no Slurm, nohup) | A30 (`ssh nividia`) | 0.06 (224 s, after the R&D night GPU process had ended) | - | #44 review v2 at 17ded61f, DEBUG build: replay PASSED, no CUDA byte record changed; gpu_e2e kondo-standard, kondo-sun4, sp-standard, sp-sun4, sp-fl2, fault-obs-kondo PASSED |
 | 2026-12-06 | - | MI210 (`ssh amd`) | - | - | #44 at e7ae1ca6: AMDGPU noMPI GPU=amd compiles (lib, program); not run |
 | 2026-12-06 | - | MI210 (`ssh amd`) | - | - | #44 review v2 at 17ded61f: AMDGPU noMPI GPU=amd compiles (lib, program); not run |
+| 2026-12-07 | (no Slurm, nohup) | A30 (`ssh nividia`) | 0.1 (about 10 min, two builds, two runs) | - | #52 at a84f9479 (the A30 tree is `git archive a84f9479`, sha256 39512732...), optimised REPLAY build (PGI noMPI GPU=nvidia REPLAY, cc80, no DEBUG): replay PASSED (30 cases OK, debug-key cases skipped; mz-standard 2.73e-9 vs tol 8e-8; CUDA byte records unchanged). Planted `fault_upd = .true.` in gpu_update_mod (the first build, macro then named ALF_REPLAY): mz-standard FAILED (scaled 9.41e-2, 1 flip), kondo-standard FAILED (1.66e-4 vs 2.5e-10) |
 
 #44 total so far: 5.82 GPU-h (of which 0.71 for the cancelled 572789 / 572790); SuperMUC total 26.26 + 5.82 = 32.08 of 1000.
 
 
 #40 total: 6.84 GPU-h (1.50 + 0.05 + 1.45 + 0.00 + 1.84 + 2.00; GPU-h = 4 x node-h as in the rows above; the A30 rows are not counted); SuperMUC total 32.08 + 6.84 = 38.92 of 1000.
+
+### Ticket #54 (investigate CT4 and T23-1)
+
+| date | job | machine | GPU-h | node-h | what |
+|---|---|---|---|---|---|
+| 2026-12-07 | (no Slurm, nohup, `flock ~/alf-gpu/gpu.lock`) | A30 (`ssh nividia`) | 0.01 (about 30 s) | - | #54 at f5e3a89e, PGI noMPI GPU=nvidia cc80 DEBUG, ctest slot-local-device (test 62 with the restored wrong-wrap control): base (bc6db29c gpu_lowrank_mod) submatrix-down CONTROL `Exception: SegFault` (T23-1), submatrix-up CONTROL G err 6.7e+01; fix 6/6 passed, submatrix CONTROL G err = standard's (up 7.785e-2, down 2.672e-1) |
+| 2026-12-07 | (no Slurm, nohup, `flock ~/alf-gpu/gpu.lock`) | A30 (`ssh nividia`) | 0.10 (about 6 min) | - | #54 replay (S2) `gpu_replay.py --debug-build`, fix and base DEBUG builds: both PASSED 37/37, decision lines identical; 14 of 4318 output files differ in the last bits, none in a submatrix case (all standard / delayed / Langevin / projector cases, which do not reach the change: A30 run-to-run rounding) |
+| 2026-12-07 | (no Slurm, nohup, `flock ~/alf-gpu/gpu.lock`) | A30 (`ssh nividia`) | 0.02 (7 runs of about 9 s, plus lock waits) | - | #54 speed, production builds base (bc6db29c gpu_lowrank_mod) vs fix (f5e3a89e): Hubbard mz 12x12, submatrix N_delay 8, Nwrap 10, Ltau 0, 20 sweeps, ALF CPU Time base 8.829 / 8.803 / 8.817 / 9.068 s, fix 8.885 / 8.762 / 8.783 s, medians 8.817 / 8.783 s (ratio 0.996); confout byte-identical |
