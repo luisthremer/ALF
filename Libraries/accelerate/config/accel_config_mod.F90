@@ -215,7 +215,7 @@ contains
   Subroutine Accel_load(text, source)
     Character (len=*), intent(in) :: text, source
     Character (len=VLEN) :: line, msg
-    Integer :: p, q, ln, state, eq, j
+    Integer :: p, q, ln, state, eq, j, n
     file_name = source
     n_ent = 0
     allow_exp = .false.
@@ -233,7 +233,11 @@ contains
           q = p + q - 1
        Endif
        ln = ln + 1
-       If (len_trim(text(p:q-1)) > VLEN) then     ! CR2-1: a longer line would be cut without a message
+       n = len_trim(text(p:q-1))
+       If (n > 0) then
+          If (text(p+n-1:p+n-1) == achar(13)) n = n - 1       ! a CRLF line counts without its CR
+       Endif
+       If (n > VLEN) then     ! CR2-1: a longer line would be cut without a message
           Write(msg,'(A,I0,A)') 'line longer than ', VLEN, ' characters'
           Call fail_file(ln, msg)
        Endif

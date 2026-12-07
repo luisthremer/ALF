@@ -52,6 +52,17 @@ CASES = [
      r"(?s)GPU INFO.*N_delay\s*= 4\s+\(file\)"),
     ("long-line-value", ACCEL, '&ACCEL\nSequential_scheme = "delayed"\nN_delay = ' + '1' * 300 + '\n/\n', "stop",
      r"line 3: line longer than 256 characters"),
+    # CRLF files: the CR does not count toward the 256 characters
+    ("crlf-at-limit", ACCEL, '&ACCEL\r\nSequential_scheme = "delayed"\r\nN_delay = 4 ! ' + 'x' * 242 + '\r\n/\r\n', "run",
+     r"(?s)GPU INFO.*N_delay\s*= 4\s+\(file\)"),
+    ("crlf-over-limit", ACCEL, '&ACCEL\r\nSequential_scheme = "delayed"\r\nN_delay = 4 ! ' + 'x' * 243 + '\r\n/\r\n', "stop",
+     r"line 3: line longer than 256 characters"),
+    # CR2-2: the group ends at &End (any case) and at a / closing a value line (extra lines go in reverse order under &VAR_QMC)
+    ("no-hint-after-end", "N_delay = 4\n&End\nBogus_key = 1", None, "stop",
+     r"(?s)\A(?!.*moved from &VAR_QMC).*cannot read namelist &VAR_QMC"),
+    ("no-hint-after-slash", "N_delay = 4\nBogus_key = 1 /", None, "stop",
+     r"(?s)\A(?!.*moved from &VAR_QMC).*cannot read namelist &VAR_QMC"),
+    ("hint-before-end", "&End\nN_delay = 4", None, "stop", r"(?s)moved from &VAR_QMC to the acceleration file.*cannot read namelist &VAR_QMC"),
     ("cgr-lu-experimental", ACCEL, '&ACCEL\ncgr_phase = "lu"\n/\n', "stop",
      r'cgr_phase = lu is experimental; set allow_experimental = \.true\.'),
     ("cgr-lu-allowed", ACCEL, '&ACCEL\nallow_experimental = .true.\ncgr_phase = "lu"\n/\n', "run",

@@ -199,8 +199,12 @@ Module QMC_runtime_var
                   If (key(1:8) /= '&VAR_QMC') cycle
                   in_group = .true.
                   line = line(9:)
-               Else If (line(1:1) == '/' .or. line(1:4) == '&end' .or. line(1:4) == '&END') then
-                  exit
+               Else
+                  key = line(1:4)
+                  Do i = 1, 4
+                     If (key(i:i) >= 'a' .and. key(i:i) <= 'z') key(i:i) = achar(iachar(key(i:i)) - 32)
+                  Enddo
+                  If (line(1:1) == '/' .or. key(1:4) == '&END') exit     ! the group ends: / or &end in any case
                Endif
                k = index(line, '=')
                If (k < 2) cycle
@@ -209,6 +213,9 @@ Module QMC_runtime_var
                   If (key(i:i) >= 'a' .and. key(i:i) <= 'z') key(i:i) = achar(iachar(key(i:i)) - 32)
                Enddo
                If (trim(key) == 'SEQUENTIAL_SCHEME' .or. trim(key) == 'N_DELAY') Old_accel_key_in_file = .true.
+               If (len_trim(line) > 0) then
+                  If (line(len_trim(line):len_trim(line)) == '/') exit      ! a / at the end of a value line closes the group
+               Endif
             Enddo
         end function Old_accel_key_in_file
 
