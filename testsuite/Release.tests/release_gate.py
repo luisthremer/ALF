@@ -109,9 +109,10 @@ STATS_PARAMS = {"L1": "4", "L2": "4", "Beta": "2.d0", "Dtau": "0.1d0", "Nwrap": 
 COVERAGE_PARAMS = {"L1": "4", "L2": "4", "Beta": "1.d0", "NSweep": "1", "NBin": "1", "Accel_file": '"accel"'}
 ACCEL = '&ACCEL\nSequential_scheme = "auto"\ncoverage_strict = .true.\n/\n'
 # sign-free set-ups for the statistics (the Start values of tV and LRC have a sign problem: mean sign 0.02 and 0.34)
-# LRC and Spin_Peierls: long autocorrelation and rare large bins (null calibration, README): more sweeps per bin
+# LRC: long autocorrelation, rare large bins: more sweeps per bin. Spin_Peierls: the Start phonon frequency 0.25 gives
+# drifts over thousands of sweeps (null pairs p < 1e-3), Ham_omega0 = 1 mixes (null calibration, PR of #59)
 STATS_EDITS = {"tV": {"N_SUN": "2", "ham_V": "1.d0"}, "LRC": {"ham_chem": "0.d0", "NSweep": "200", "NBin": "84"},
-               "Spin_Peierls": {"NSweep": "200", "NBin": "84"}}
+               "Spin_Peierls": {"VAR_Spin_Peierls:Ham_omega0": "1.0"}}
 ENERGY_FILE = {"Spin_Peierls": "Pot_scal", "Z2_Matter": "Flux_scal"}   # models without Ener_scal: their energy term
 DENSITY_FILE = {"Spin_Peierls": "Dimer_eq"}   # a spin model: no density, its bond (dimer) correlation instead
 ED_OUT_OF_SCOPE = ("Projector", "Continuous", "Langevin", "HMC", "Global_moves", "Global_MALA_moves", "Global_tau_moves")
