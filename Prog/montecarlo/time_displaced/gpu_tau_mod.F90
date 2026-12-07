@@ -63,6 +63,7 @@ Module gpu_tau_mod
 
   Use iso_fortran_env, only: output_unit, error_unit
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
+  Use gpu_uprof_mod, only: up_tic, up_sync_toc, UP_TAU_HOP, UP_TAU_OPV, UP_TAU_CGR
   Use Hamiltonian_main, only: Ndim, N_FL, N_FL_eff, Ltrot, Calc_Fl_map, Projector
   Use QMC_runtime_var, only: get_Ltau
   Use MyMats, only: COMPARE
@@ -371,16 +372,31 @@ Contains
     N = t_N
     do nfe = 1, t_nfe
        nf = Calc_Fl_map(nfe)
-       ! PROPR: B_T from the left, then Op_mmultR('n') for n = 1..N_op
+       ! timers (debug, gpu_uprof): hopping (mmthr / mmthl_m1) and operator segments (Vslice) apart; off: one test each
+       call up_tic(UP_TAU_HOP)
        call gpu_mmthr(GT0_d(1,1,nf), N, N, nf, nt1)
+       call up_sync_toc(UP_TAU_HOP)
+       call up_tic(UP_TAU_OPV)
        call gpu_Vslice_R(GT0_d(1,1,nf), N, N, nf, nt1, 'n', .false.)
-       ! PROPRM1: B_T^-1 from the right, then Op_mmultL('n', sign = -1) for n = 1..N_op
+       call up_sync_toc(UP_TAU_OPV)
+       call up_tic(UP_TAU_HOP)
        call gpu_mmthl_m1(G0T_d(1,1,nf), N, N, nf, nt1)
+       call up_sync_toc(UP_TAU_HOP)
+       call up_tic(UP_TAU_OPV)
        call gpu_Vslice_L(G0T_d(1,1,nf), N, N, nf, nt1, 'n', -1, .false.)
+       call up_sync_toc(UP_TAU_OPV)
+       call up_tic(UP_TAU_HOP)
        call gpu_mmthl_m1(GTT_d(1,1,nf), N, N, nf, nt1)
+       call up_sync_toc(UP_TAU_HOP)
+       call up_tic(UP_TAU_OPV)
        call gpu_Vslice_L(GTT_d(1,1,nf), N, N, nf, nt1, 'n', -1, .false.)
+       call up_sync_toc(UP_TAU_OPV)
+       call up_tic(UP_TAU_HOP)
        call gpu_mmthr(GTT_d(1,1,nf), N, N, nf, nt1)
+       call up_sync_toc(UP_TAU_HOP)
+       call up_tic(UP_TAU_OPV)
        call gpu_Vslice_R(GTT_d(1,1,nf), N, N, nf, nt1, 'n', .false.)
+       call up_sync_toc(UP_TAU_OPV)
        if (fault == 2 .and. nt1 == 2) call k_fault_scale(N, GT0_d(1,1,nf))    ! negative control: wrong propagation
     enddo
   end subroutine tau_slice
@@ -400,7 +416,9 @@ Contains
     call k_copy_c(n*n, GTT_d(1,1,nf), t_old(1,1,1))
     call k_copy_c(n*n, GT0_d(1,1,nf), t_old(1,1,2))
     call k_copy_c(n*n, G0T_d(1,1,nf), t_old(1,1,3))
+    call up_tic(UP_TAU_CGR)
     call dev_cgr22(nfe, nst, G00_d(1,1,nf), GT0_d(1,1,nf), GTT_d(1,1,nf), G0T_d(1,1,nf))
+    call up_sync_toc(UP_TAU_CGR)
     n_cgr = n_cgr + 1
     ! the pairs (GR, G00), (HLP4, GTT), (HLP5, GT0), (HLP6, G0T) of the host variant
     call prec_pair(t_GR(1,1,nf), G00_d(1,1,nf), chk(1))

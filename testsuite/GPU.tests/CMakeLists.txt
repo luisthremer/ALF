@@ -507,6 +507,12 @@ else()
     endif()
     add_test(NAME gpu-replay COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gpu_replay.py ${gpu_replay_args})
     set_tests_properties(gpu-replay PROPERTIES TIMEOUT 1800)
+    # per-slot timers of the sweep (ticket #42, debug namelist gpu_uprof): off by default, call counts of the slots, outputs unchanged
+    if("${FLAG_LIST}" MATCHES "-DALF_DEBUG" AND NOT "${FLAG_LIST}" MATCHES "-DMPI")
+      add_test(NAME gpu-slot-timers COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gpu_slot_timers.py ${PROG_DIR}/ALF.out
+        ${CMAKE_CURRENT_SOURCE_DIR}/../../Scripts_and_Parameters_files/Start)
+      set_tests_properties(gpu-slot-timers PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=1" TIMEOUT 300)
+    endif()
     # L6: confin_0 with a field value 0 stops with the field check (serial builds)
     if(NOT "${FLAG_LIST}" MATCHES "-DMPI")
       add_test(NAME gpu-confin-zero COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gpu_confin_zero.py ${PROG_DIR}/ALF.out
