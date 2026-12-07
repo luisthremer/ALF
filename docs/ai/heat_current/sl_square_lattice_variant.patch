@@ -1,0 +1,63 @@
+diff --git a/src/USER_DEFINED_ED_observables.cpp b/src/USER_DEFINED_ED_observables.cpp
+index bed9b172..4e96c972 100644
+--- a/src/USER_DEFINED_ED_observables.cpp
++++ b/src/USER_DEFINED_ED_observables.cpp
+@@ -19,12 +19,16 @@ input file format:
+ int switcher_potentials
+ int flag_only_local_current
+ double_U_threshold(should be there only if switcher_potentials=1)
++double hopping_X_sublat1 (optional, only if switcher_potentials=0): x-hopping factor on sublattice 1; -1 (default) - pi-flux lattice, +1 - plain square lattice
++int flag_diagonal_pairs (optional, only if switcher_potentials=0): 1 - the commutators [h(x+1,y+1),h(x,y)] and [h(x+1,y-1),h(x,y)] are added to J_x (they are non-zero for the plain square lattice), 0 (default) - they are not
+ */
+ //see below for the explanation of the meaning of the parameters
+ 
+ const qmc_potentials_base* pot_pointer;
+ int switcher_potentials=0;//0 - hubbard, 1 - LRC, if input_file is not there, defaults to Hubbard OR LRC depending on the type of potentials used: if pot_c2 are defined - uses LRC
+ double U_threshold=0.1;//threshold for COulomb interaction in observable;
++double hopping_X_sublat1=-1.0;//x-hopping factor on sublattice 1 (Hubbard formulas only): -1 - pi-flux lattice, +1 - plain square lattice
++int flag_diagonal_pairs=0;//1 - commutators of h on diagonal neighbours are included in J_x_full (Hubbard formulas only)
+ int flag_only_local_current=0;//0 - <J_x_full.  J_x_full>; -1 -  N1*N2*<J_x_local J_x_full; any positive value means step while skipping (1 - no skip, 2 - skip 1  etc) unit cells in J_x_partial, and computation of (N1*N2/N_partial_terms)*<J_x_partial J_x_full>. 
+ //For both potentials, value from the input file is an absolute priority. 
+ //If there is no file, =0 for Hubbard and for COulomb, flag_only_local_current=-1 triggers automatically if  the size of the observables is too large , then the code switches between <J_x_full. J_x_full > to N1*N2*<J_x_local J_x_full> correlator;
+@@ -70,6 +74,17 @@ if(input_file!=NULL)
+             else
+                flag_successful_input=2;
+          }
++         else
++         {
++            //optional parameters of the Hubbard formulas, defaults are kept if they are absent
++            if(fscanf(input_file, "%le", &hopping_X_sublat1)==1)
++            {
++               if(fscanf(input_file, "%d", &flag_diagonal_pairs)!=1)
++                  flag_diagonal_pairs=0;
++            }
++            else
++               hopping_X_sublat1=-1.0;
++         }
+          flag_successful_input=2;
+       }
+     }
+@@ -131,7 +146,7 @@ for(int sublat=0; sublat<Plat->number_repeated_orbitals; sublat++)
+    if(sublat==0)
+       hopping_X=1.0;
+    else
+-      hopping_X=-1.0;
++      hopping_X=hopping_X_sublat1;
+ 
+    for(int spin=0; spin<2; spin++)
+    {
+@@ -149,6 +164,14 @@ for(int sublat=0; sublat<Plat->number_repeated_orbitals; sublat++)
+ 
+    J_x_full =J_x_full + im1 * COMM( h_current[(x_coordinate+1)%Plat->N1][y_coordinate][sublat],h_current[x_coordinate][y_coordinate][sublat]) ;
+    J_x_full =J_x_full + 2.0* im1 * COMM( h_current[(x_coordinate+2)%Plat->N1][y_coordinate][sublat],h_current[x_coordinate][y_coordinate][sublat]) ;
++   if(flag_diagonal_pairs==1)
++   {
++      //site (x+1, y+1) and site (x+1, y-1); the two sublattices are stacked in y-direction
++      int y_plus= sublat==0 ? y_coordinate : (y_coordinate+1)%Plat->N2;
++      int y_minus= sublat==0 ? (y_coordinate-1+Plat->N2)%Plat->N2 : y_coordinate;
++      J_x_full =J_x_full + im1 * COMM( h_current[(x_coordinate+1)%Plat->N1][y_plus][1-sublat],h_current[x_coordinate][y_coordinate][sublat]) ;
++      J_x_full =J_x_full + im1 * COMM( h_current[(x_coordinate+1)%Plat->N1][y_minus][1-sublat],h_current[x_coordinate][y_coordinate][sublat]) ;
++   }
+   
+ }
+    J_x_full = inverse_normal_ordering(&J_x_full);
