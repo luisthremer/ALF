@@ -366,8 +366,8 @@ Contains
     call up_tic(UP_VX_WMATS)
     call k_wmats(nv, nt, dir, nvmax, nfl, Calc_Fl_map(1), Calc_Fl_map(nfl), NW, vn, vhs, WM, WI)
     if (hx_on) then        ! the host chain reads the wrap matrices of the pass
-       call Sync_to_host('vertex-block host chain', size(WM,1)*size(WM,2)*size(WM,3)*size(WM,4)*nfl*nv, WM(1,1,1,1,1,1))
-       call Sync_to_host_i('vertex-block host chain', size(WI,1)*size(WI,2)*nfl*nv, WI(1,1,1,1))
+       call Sync_to_host('vertex-block host chain: wrap matrices', size(WM,1)*size(WM,2)*size(WM,3)*size(WM,4)*nfl*nv, WM(1,1,1,1,1,1))
+       call Sync_to_host_i('vertex-block host chain: wrap matrices', size(WI,1)*size(WI,2)*nfl*nv, WI(1,1,1,1))
     endif
     call up_sync_toc(UP_VX_WMATS)
     do b = 1, nb
@@ -400,7 +400,7 @@ Contains
     upd_cnt(4) = upd_cnt(4) + 7*nb
     if (hx_on) then        ! the device fields of slice nt follow the accepted flips (the device kernel writes them itself)
        nsigma_d(:,nt) = nsigma%f(:,nt)
-       call Sync_to_device('vertex-block host chain', size(nsigma_d,1), nsigma_d(1,nt))
+       call Sync_to_device('vertex-block host chain: fields', size(nsigma_d,1), nsigma_d(1,nt))
     endif
     call up_toc(UP_VX_RES)
   end subroutine gpu_vxb_pass
@@ -451,7 +451,7 @@ Contains
     call k_gather_hx(G_d, size(G_d,1), size(G_d,3), Ndim, m, b, nf, MB, nvmax, bS, CT, RT, XP)
     call up_sync_toc(UP_VX_GATHER)
     call up_tic(UP_VX_BLKEND)
-    call Sync_to_host('vertex-block host chain', MB*m, XP(1,1))
+    call Sync_to_host('vertex-block host chain: block state', MB*m, XP(1,1))
     call up_toc(UP_VX_BLKEND)
     call up_tic(UP_VX_VERT)
     G0h(:,1:m) = XP(:,1:m)
@@ -465,7 +465,7 @@ Contains
     endif
     call up_toc(UP_VX_VERT)
     call up_tic(UP_VX_BLKEND)
-    call Sync_to_device('vertex-block host chain', 4*MB*m, XP(1,1))
+    call Sync_to_device('vertex-block host chain: block factors', 4*MB*m, XP(1,1))
     call up_sync_toc(UP_VX_BLKEND)
     call up_tic(UP_VX_GEMM)
     ! TC = C [K | A];  G += (C K) Rr;  BR = B Rr  (as vxb_block, K | A, B from XP)
