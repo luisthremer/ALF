@@ -82,5 +82,8 @@ Dependency direction: `common <- linalg <- accelerate <- Prog`, and `Analysis <-
 5. Measure (median of several runs, `Nwrap` 10); a variant becomes `ACCEL_STABLE` only after its tests pass and the
    measurement shows a gain. A machine file switches it on where it is faster.
 
+The worked example is `noop`, an experimental variant of `propagate_slice` in `Prog/montecarlo/propagation/Hop_mod.F90`
+that calls the host variant, with its cases in `58-slot-propagate.F90` and `accel_startup.py`.
+
 A new slot: copy `slot_propagate_mod.F90`, add it to `Libraries/Modules/Makefile`, the READMEs and the declare/dispatch
 lists of `accelerate_mod`; the default variant is the first one offered `on_device` in a device build, else the first.

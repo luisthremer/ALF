@@ -58,8 +58,6 @@ REMOVED_REF = re.compile(r"(?P<q>%s:)?(?P<p>(?:\.\./)*(?:[\w.-]+/)*(?:docs/ai|do
                          r"ANSWER_FAKHER\.txt|GPU_LEDGER\.md))" % re.escape(DEV_BRANCH))
 # Removed documents whose content the AI guide carries; any other reference is qualified with the development branch.
 REF_MAP = {
-    "docs/ai/phase2/GPU_TOLERANCE_RULE.md": "ai/DESIGN.md",
-    "docs/ai/phase2/GPU_SCHEME_RULE.md": "ai/DESIGN.md",
     "docs/ai/readability/notes/slots.md": "ai/DESIGN.md",
     "docs/ai/EXPERIMENT_PROTOCOL.md": "ai/DESIGN.md",
     "docs/ai/DESIGN_PRINCIPLES.md": "ai/DESIGN.md",
@@ -73,7 +71,12 @@ TEXT_NAMES = ("CMakeLists.txt", "Makefile", "README", "parameters", "seeds")
 
 # Process words in KNOWN_ISSUES.md, rewritten for outside readers. Applied in order; specific phrases first.
 KI_REWRITES = [
-    (r"New findings of the bug hunt \(docs/ai/phase2/ROADMAP\.md, P2\.8\) are added here first\.", "New findings are added here first."),
+    (r"New findings of the bug hunt \(docs/ai/phase2/ROADMAP\.md, P2\.8\) are added here first\.",
+     "New findings are added here first. Labels such as \"phase P2.4\" name the development phases of the GPU line;\n"
+     "issue numbers refer to the fork luisthremer/ALF unless an entry names ALF-QMC/ALF."),
+    (r"\bThe\s+claude-bughunter plugin was not available in the session that ran this", "No automated bug-hunt tool was used"),
+    (r"\bthe owner decides\b", "the maintainers decide"),
+    (r"\bthe R&D night's\b", "the 2026-12-06 R&D run's"),
     (r"\(owner rule 2026-11-26, AGENTS\.md \"Working mode\"\)", "(project rule since 2026-11-26)"),
     (r"hunter agents A \(input handling, Claude-BugHunter method\)", "bug-hunt passes A (input handling)"),
     (r"re-checked by the main session", "re-checked by hand"),
@@ -96,7 +99,7 @@ KI_REWRITES = [
     (r"\bowner decision\b", "maintainers' decision"),
     (r"\bowner goal\b", "goal"),
     (r"\bowner(?= \d{4}-\d\d-\d\d|, \d{4}-\d\d-\d\d)", "maintainers"),
-    (r"\bR&D night\b", "R&D run of 2026-12-06"),
+    (r"\bR&D night\b", "2026-12-06 R&D run"),
     (r"\b[Tt]icket (?:luisthremer/)?ALF#(\d+)", r"issue luisthremer/ALF#\1"),
     (r"\b[Tt]ickets? #(\d+)", r"issue luisthremer/ALF#\1"),
     (r"\b[Ss]pec #(\d+)", r"issue luisthremer/ALF#\1"),
@@ -152,7 +155,13 @@ def rewrite_refs(text):
         t = target(p)
         return "`%s`" % t if label.strip("`") == re.sub(r"^(\.\./)+", "", p) else "%s (`%s`)" % (label, t)
     text = re.sub(r"\[([^\]]*)\]\(((?:\.\./)*(?:docs/ai|docs/agents|manager_tools)/[^)\s]*)\)", link, text)
-    return REMOVED_REF.sub(lambda m: m.group(0) if m.group("q") else target(m.group("p")), text)
+    def ref(m):
+        if m.group("q"):
+            return m.group(0)
+        p = m.group("p")
+        core = p.rstrip(".")                  # a sentence's full stop is not part of the path
+        return target(core) + p[len(core):]
+    return REMOVED_REF.sub(ref, text)
 
 
 def read(path):
