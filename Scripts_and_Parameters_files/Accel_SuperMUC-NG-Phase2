@@ -3,7 +3,7 @@
 !     Accel_file = "Accel_SuperMUC-NG-Phase2"
 ! Source of the values: node benchmark docs/benchmarks/sng2/README.md (Sequential_scheme = auto, N_delay = 64).
 ! "auto" picks submatrix for diagonal vertices (Hubbard) and the standard update for non-diagonal ones (Kondo, tV,
-! Spin_Peierls) on the device (docs/ai/phase2/GPU_SCHEME_RULE.md).
+! Spin_Peierls) on the device (ai/DESIGN.md, "The device path").
 &ACCEL
 Sequential_scheme = "auto"
 N_delay           = 64

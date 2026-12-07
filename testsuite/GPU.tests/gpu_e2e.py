@@ -19,7 +19,7 @@ Precision Green line of the info file (mean deviation of the wrapped from the re
 below (observable differences 1e-10 .. 1e-9), 1e-14 for the SU(2) runs (differences 1e-14).  The criterion ties the tolerance to that
 noise floor of the run itself.  (The Precision Green means of 'active' and 'disabled' are printed: with Nwrap >= 25, where the
 wrap is unstable, the device wraps and updates of step 1c give a mean 4 - 6x that of the CPU, already without the device stabilisation.)
-Rule, data (396-cell campaign) and check script: docs/ai/phase2/GPU_TOLERANCE_RULE.md.
+Rule and the 396-case campaign behind it: docs/gpu-tolerance-rule.md.
 Negative control (ALF_GPU_FAULT=upd, a deliberately wrong device
 update): the observables must then differ by more than the tolerance rule's tol of the case (null run included), i.e. the rule rejects it.
 Step 1e (device observables and tau pass): every "ok" case also needs the info lines "GPU observables (step 1e): DEVICE" and

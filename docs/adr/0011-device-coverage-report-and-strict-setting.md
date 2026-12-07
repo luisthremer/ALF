@@ -1,6 +1,6 @@
 # Device coverage is one plan, printed at start-up; `coverage_strict` stops a run with a host variant
 
-Status: accepted (owner, 2026-12-07). Ticket luisthremer/ALF#40, spec #37.
+Status: accepted (decision 2026-12-07). luisthremer/ALF#40, luisthremer/ALF#37.
 
 Which steps and observables of a run use a device variant and which a host variant was spread over six modules, each with
 its own info line and its own refusal. We decided: one plan per run (`accel_coverage_mod`, `Libraries/accelerate/config/`),
@@ -15,7 +15,7 @@ built from what the code registers, printed as the DEVICE COVERAGE box of the in
   backend; the report prints them under the slot that calls them. `la_zgeqp3` is not a backend routine: in STABLOG and
   STAB3 builds the stabilisation and the tau pass call plain LAPACK on the host for every backend, so those two setups
   register it (see below).
-- **Two levels (owner, 2026-12-07).** A host variant stops a strict run; a host-assisted entry is reported and never stops it.
+- **Two levels (decision 2026-12-07).** A host variant stops a strict run; a host-assisted entry is reported and never stops it.
   Host variant: the step or observable runs on the host (a slot with a host variant, an observable that reads G outside the
   `Predefined_Obs` helpers (own loop), an observable that nothing fills (no helper call writes it and the model's code leaves
   it empty: `not measured`, ticket #41), a helper without a device form, an inactive device path, the sweeps and determinants
@@ -42,4 +42,4 @@ built from what the code registers, printed as the DEVICE COVERAGE box of the in
   `Device_setup`); a host build writes it in `Write_info_parameters`.
 
 Considered and rejected: a table of slots and models in the report code (new models and the work of #44 would need an edit
-of it); detecting host assistance by timing or counters (not reliable); making host-assisted entries stop the run (decided by the owner: they never stop it).
+of it); detecting host assistance by timing or counters (not reliable); making host-assisted entries stop the run (decided 2026-12-07: they never stop it).
