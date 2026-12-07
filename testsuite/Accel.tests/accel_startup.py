@@ -224,6 +224,12 @@ GPU_CASES = [
      r"(?s)HOST VARIANT\s+observable Green \(time-displaced\)\s+the time-displaced pass is on the host: time_displaced = host"),
     ("coverage-strict-hostft-assisted", ACCEL + "\nLtau = 1", '&ACCEL\ncoverage_strict = .true.\ngpu_hostft = .true.\n/\n', "run",
      r"(?s)DEVICE COVERAGE.*host-assisted\s+Fourier transform of tau-resolved observables\s+optional host switch: gpu_hostft = \.true\..*Host variants: 0"),
+    # gpu_vxb_host (#56): a stable setting, a list of models; Hubbard (Start) has no vertex blocks, so naming it is a no-op, said
+    # in the info file; naming another model leaves the chain on the device
+    ("vxb-host-no-effect", ACCEL, '&ACCEL\ncoverage_strict = .true.\ngpu_vxb_host = "Hubbard"\n/\n', "run",
+     r'(?s)gpu_vxb_host\s*= "Hubbard"\s+\(file\).*gpu_vxb_host = "Hubbard" has no effect.*DEVICE COVERAGE.*Host variants: 0'),
+    ("vxb-host-other-model", ACCEL, '&ACCEL\ngpu_vxb_host = "tV, Kondo"\n/\n', "run",
+     r'(?s)gpu_vxb_host = "tV, Kondo" does not name Hubbard'),
     ("coverage-strict-gpu-disable", ACCEL, '&ACCEL\ncoverage_strict = .true.\ngpu_disable = .true.\n/\n', "stop",
      r"(?s)coverage_strict = \.true\., but this run would use host variants.*HOST VARIANT\s+every step and observable\s+disabled by gpu_disable"),
 ]
