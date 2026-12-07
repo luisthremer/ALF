@@ -11,7 +11,7 @@ is one sweep):
            gets "site forced own weight" per decision
   null     host run, Nwrap halved, replaying the same decisions: the round-off floor of the case (tolerance rule)
 Verdict: confout_* byte-identical (discrete fields: same decisions, same configuration; continuous fields: tolerance rule), every
-other output file equal to the GPU tolerance rule (gpu_e2e.tolerance_rule, docs/ai/phase2/GPU_TOLERANCE_RULE.md), sweep by sweep
+other output file equal to the GPU tolerance rule (gpu_e2e.tolerance_rule, docs/gpu-tolerance-rule.md), sweep by sweep
 (the first sweep of a *_scal file outside the rule is printed), all recorded decisions consumed.  Printed, not decisive: decisions
 the backend would have taken otherwise ("flips") and the largest scaled difference of its weights.
 Expectations: ok (GPU path ACTIVE), refused (GPU path INACTIVE by design: the replay must be byte-identical), fault (an injected
@@ -23,7 +23,7 @@ on the host backend host and device copy are the same memory and the run must st
 Copies (ticket #21): every "ok" case compares the bytes per sweep of the replay run (GPU INFO box "host/device copies") with the
 record BYTES_RECORD for its backend: more bytes fail, fewer are reported (update the record: --update-bytes writes it).
 The switch is `replay` of the debug namelist (ticket #17; the cases below still name it ALF_REPLAY, gpu_e2e.run writes it to
-the debug file): needs a debug build (--debug-build); the harness stops without one.
+the debug file): needs a debug build (--debug-build); the harness stops without one. A replay build (--replay-build, configure.sh REPLAY, #52) reads this key only.
 Usage: gpu_replay.py --exe ALF.out --start Scripts_and_Parameters_files/Start --work DIR [--mpiexec "mpirun -np 1"] [--groups N]
        [--only REGEX] [--generic-kernels]
 --generic-kernels: every run with generic_kernels = .true. (no backend kernel installed: the generic bodies of the device
@@ -60,6 +60,12 @@ CASES = [
     ("stale-field", {}, STALE, "stale"),                   # negative control: one synchronisation point skipped (G14, #21)
     ("invert-mz", {}, {}, "invert"),                       # the decisions are really forced
     ("su2-standard", {"Mz": ".F."}, {}, "ok"),
+    # ticket #57: Symm of the device measurement by the group kernels (gpu_meas_symm_fact), Ltau 1 (equal time and tau pass)
+    ("mz-msf", {}, {"ALF_GPU_MEAS_SYMM_FACT": "1"}, "ok"),
+    ("su2-msf", {"Mz": ".F."}, {"ALF_GPU_MEAS_SYMM_FACT": "1"}, "ok"),
+    ("kondo-msf", KONDO, {"ALF_GPU_MEAS_SYMM_FACT": "1"}, "ok"),
+    ("tV-msf", dict(TV, Ltau="1"), {"ALF_GPU_MEAS_SYMM_FACT": "1"}, "ok"),
+    ("mz-checkerboard-F-msf", {"Checkerboard": ".F."}, {"ALF_GPU_MEAS_SYMM_FACT": "1"}, "ok"),   # dense branch inside gpu_symm
     ("mz-delayed-N4", DLY, {}, "ok"),
     ("mz-submatrix-N4", SUB, {}, "ok"),
     ("fault-upd-submatrix", SUB, FAULT, "fault"),
@@ -112,7 +118,7 @@ def prepare(d, start, edits, groups):
         t = os.path.join(d, "Temp_%d" % k)
         os.makedirs(t)
         shutil.copy(os.path.join(d, "parameters"), t)
-        # replicas: ham_U = 4 - 0.5 k (as docs/ai/phase2/p26_runs/tempering)
+        # replicas: ham_U = 4 - 0.5 k (as testsuite/GPU.tests/tempering_cases.py)
         p = os.path.join(t, "parameters")
         txt = re.sub(r"(?mi)^(ham_U\s*=\s*)[^\s!]+", r"\g<1>%.1fd0" % (4.0 - 0.5 * k), open(p).read())
         open(p, "w").write(txt)
@@ -306,11 +312,15 @@ def main():
     ap.add_argument("--groups", type=int, default=0, help="tempering build: replicas Temp_0 .. Temp_<n-1>, runs TEMPER_CASES")
     ap.add_argument("--only", default=None)
     ap.add_argument("--debug-build", action="store_true", help="the binary is a debug build (configure.sh DEBUG)")
+    ap.add_argument("--replay-build", action="store_true", help="the binary is a replay build (configure.sh REPLAY, ticket #52): "
+                    "reads only replay from the debug namelist; the cases that need other debug keys (fault injection, sync_skip) are skipped")
     ap.add_argument("--generic-kernels", action="store_true", help="debug key generic_kernels = .true. in every run")
     ap.add_argument("--update-bytes", action="store_true", help="write the measured bytes per sweep into " + BYTES_RECORD)
     a = ap.parse_args()
-    if not a.debug_build:
-        print("skipped: the replay switch is in the debug namelist, which only a debug build reads")
+    if a.replay_build and not a.debug_build and a.generic_kernels:
+        ap.error("--generic-kernels sets the debug key generic_kernels: it needs a debug build (--debug-build), not --replay-build")
+    if not (a.debug_build or a.replay_build):
+        print("skipped: the replay switch is in the debug namelist, which only a debug or replay build (configure.sh DEBUG / REPLAY) reads")
         return 0
     e2e.DEBUG_BUILD = True
     record = json.load(open(BYTES_RECORD)) if os.path.exists(BYTES_RECORD) else {}
@@ -320,6 +330,9 @@ def main():
     fail = 0
     for label, edits, env, expect in (TEMPER_CASES if a.groups else CASES):
         if a.only and not re.search(a.only, label):
+            continue
+        if a.replay_build and not a.debug_build and any(k in e2e.DEBUG_ENV and k != "ALF_REPLAY" for k in env):
+            print("%-26s skipped: needs a debug build (debug key besides replay)" % label)
             continue
         bad = run_case(a, label, edits, env, expect, a.groups, record)
         for b in bad:

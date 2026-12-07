@@ -112,6 +112,8 @@ else()
         list(APPEND accel_env "gpu_${accel_key}=${CMAKE_MATCH_2}" "allow_experimental=.true.")
       elseif(item STREQUAL "ALF_GPU_HOPD=1")
         list(APPEND accel_env "gpu_hopd=.true." "allow_experimental=.true.")
+      elseif(item STREQUAL "ALF_GPU_MEAS_SYMM_FACT=1")
+        list(APPEND accel_env "gpu_meas_symm_fact=.true.")
       elseif(item STREQUAL "ALF_GPU_VXB=0")
         list(APPEND accel_env "gpu_vxb=.false." "allow_experimental=.true.")
       elseif(item STREQUAL "ALF_GPU_DISABLE=1")
@@ -399,9 +401,17 @@ else()
     set_tests_properties(${name} PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=1;${env}" TIMEOUT 900
       PASS_REGULAR_EXPRESSION "${regex}")
   endfunction()
-  foreach(obs_case sq1 sq1s sq2 sq2s sq2h bil1 bil2 kondo kondo4 kondo6 kondo8 tv lrc sp sp4 sp2f spnan spgarb pv pvneg pvnr pvf z2)
+  foreach(obs_case sq1 sq1s sq2 sq2s sq2h bil1 bil2 kondo kondo4 kondo6 kondo8 tv lrc sp sp4 sp2f spnan spgarb kondoheap spheap sq2hheap pv pvneg pvnr pvf z2)
     gpu_obs_test(gpu-obs-${obs_case} "" "gpu-obs test passed: eq ${obs_case}" eq ${obs_case})
   endforeach()
+  # gpu_meas_symm_fact (ticket #57): the Symm half step of the device measurement by the group kernels; every case with Symm
+  # against the host variant with the setting on, and the coverage row of the Symm step (on: group kernels; off: dense products;
+  # Symm = .F.: no row). z2 is left out: Z2_Matter does not read Symm from VAR_Model_Generic, so it measures with Symm = .F.
+  foreach(obs_case sq1s sq2s sq2h bil2 kondo tv lrc sp sp2f pv pvneg)
+    gpu_obs_test(gpu-obs-msf-${obs_case} "ALF_GPU_MEAS_SYMM_FACT=1" "gpu-obs test passed: eq ${obs_case}" eq ${obs_case} fact)
+  endforeach()
+  gpu_obs_test(gpu-obs-msf-off-sq2s "" "gpu-obs test passed: eq sq2s" eq sq2s dense)
+  gpu_obs_test(gpu-obs-msf-nosymm-sq2 "ALF_GPU_MEAS_SYMM_FACT=1" "gpu-obs test passed: eq sq2" eq sq2 none)
   # rules of the device plan: a helper call the device variant cannot run must go to the host variant with a reason
   foreach(obs_rule wcorr-tau weights-parity weights-gsign)
     gpu_obs_test(gpu-obs-plan-${obs_rule} "" "gpu-obs test passed: plan ${obs_rule}" plan ${obs_rule})
@@ -490,7 +500,7 @@ else()
 
   # E: whole ALF.out runs, Hubbard 4x4 (see gpu_e2e.py for the cases): GPU path active against the same binary with
   # ALF_GPU_DISABLE=1 (and, if ALF_GPU_REF_EXE names the ALF.out of a GPU=none build, against that): confout byte-identical,
-  # observables equal to the tolerance rule of docs/ai/phase2/GPU_TOLERANCE_RULE.md (max(1e-11, 100 x PG, 30 x null)); refusal of the timed N_delay; negative control ALF_GPU_FAULT=upd.
+  # observables equal to the tolerance rule of docs/gpu-tolerance-rule.md (max(1e-11, 100 x PG, 30 x null)); refusal of the timed N_delay; negative control ALF_GPU_FAULT=upd.
   find_package(Python3 COMPONENTS Interpreter)
   if(Python3_FOUND)
     set(gpu_e2e_args --exe ${PROG_DIR}/ALF.out --start ${CMAKE_CURRENT_SOURCE_DIR}/../../Scripts_and_Parameters_files/Start
@@ -516,9 +526,17 @@ else()
     endif()
     if("${FLAG_LIST}" MATCHES "-DALF_DEBUG")
       list(APPEND gpu_replay_args --debug-build)   # the replay switch is in the debug namelist
+    elseif("${FLAG_LIST}" MATCHES "-DALF_REPLAY_BUILD")
+      list(APPEND gpu_replay_args --replay-build)  # production build with the replay switch only (ticket #52)
     endif()
     add_test(NAME gpu-replay COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gpu_replay.py ${gpu_replay_args})
     set_tests_properties(gpu-replay PROPERTIES TIMEOUT 1800)
+    # per-slot timers of the sweep (ticket #42, debug namelist gpu_uprof): off by default, call counts of the slots, outputs unchanged
+    if("${FLAG_LIST}" MATCHES "-DALF_DEBUG" AND NOT "${FLAG_LIST}" MATCHES "-DMPI")
+      add_test(NAME gpu-slot-timers COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gpu_slot_timers.py ${PROG_DIR}/ALF.out
+        ${CMAKE_CURRENT_SOURCE_DIR}/../../Scripts_and_Parameters_files/Start)
+      set_tests_properties(gpu-slot-timers PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=1" TIMEOUT 300)
+    endif()
     # L6: confin_0 with a field value 0 stops with the field check (serial builds)
     if(NOT "${FLAG_LIST}" MATCHES "-DMPI")
       add_test(NAME gpu-confin-zero COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gpu_confin_zero.py ${PROG_DIR}/ALF.out

@@ -276,7 +276,7 @@
           Enddo
         end Subroutine Propagate_slice_host
 
-!> @brief Example variant of the experiment protocol (docs/ai/EXPERIMENT_PROTOCOL.md): does what the host variant does
+!> @brief Example variant of the experiment protocol (ai/DESIGN.md, Adding a variant): does what the host variant does
 !> (it calls it), so it is bitwise equal to it. Experimental, host data only.
         Subroutine Propagate_slice_noop(G, n, nfl, nw, t, dir)
           Implicit none

@@ -98,6 +98,7 @@ Module gpu_stab_mod
        &                       kn_lu_rhs
 
   Use iso_fortran_env, only: output_unit, error_unit, int64
+  Use gpu_uprof_mod, only: st_tic, st_toc, ST_PROP, ST_DEC, ST_EXCH, ST_CGR
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
   Use Hamiltonian_main, only: Ndim, N_FL, N_FL_eff, Calc_Fl_map, Nsigma, Op_V, Projector, WF_L, WF_R
   Use QDRP_mod, only: Pivot_phase
@@ -112,6 +113,7 @@ Module gpu_stab_mod
 #endif
   Use QMC_runtime_var, only: get_Ltau
   Use accel_config_mod, only: Accel_get_str
+  Use accel_coverage_mod, only: Coverage_add, COV_ASSISTED
   Use debug_config_mod, only: Debug_is
   Use qmc_walker_mod, only: qmc_walker_t, Walker_stack_on_device
   Use stabilisation_mod, only: g_check_t
@@ -230,6 +232,8 @@ Contains
     allocate(st_rw(2*n))
     call la_zgeqp3(n, n, sA, n, st_ipvt, st_tau, wq, -1, st_rw, info)
     lw = max(lw, int(real(wq(1))))
+    ! plain LAPACK on the host for every backend (no device QRCP): D->H of T, H->D of the factors, tau and the permutation
+    call Coverage_add('stab_scheme', 'la_zgeqp3 (CGR)', COV_ASSISTED, 'host QR with column pivoting in the CGR (STABLOG / STAB3): D->H, ZGEQP3, H->D')
 #endif
     s_lw = max(lw, 1)
     allocate(st_work(s_lw))
@@ -497,6 +501,7 @@ Contains
     Integer, intent(in) :: nst, nfe
     Logical, intent(in) :: fwd
     Class (UDV_State), intent(inout) :: ust
+    call st_tic(ST_EXCH)
     if (fwd) then
        call copy_st_to_w(nst, nfe, 1)
        call copy_w_to_st(2, nfe, nst)
@@ -524,6 +529,7 @@ Contains
 #endif
        endif
     endif
+    call st_toc(ST_EXCH)
   end subroutine gpu_stab_exchange
 
 !====================================================================
@@ -534,11 +540,13 @@ Contains
     Implicit none
     Integer, intent(in) :: ntau, ntau1
     Integer :: nfe, nf
+    call st_tic(ST_PROP)
     do nfe = 1, s_nfe
        nf = Calc_Fl_map(nfe)
        call gpu_wrapur_slices(udw_U(1,1,2,nfe), s_N, s_nc(nfe), nf, ntau, ntau1)
        call decompose_slot('R', 2, nfe)
     enddo
+    call st_toc(ST_PROP)
   end subroutine gpu_stab_wrapur
 
 !> @brief WRAPUL(ntau1, ntau, udvl) for all flavours: slices ntau1..ntau+1 (descending) on U of udvl, decompose, scale test.
@@ -546,19 +554,22 @@ Contains
     Implicit none
     Integer, intent(in) :: ntau1, ntau
     Integer :: nfe, nf
+    call st_tic(ST_PROP)
     do nfe = 1, s_nfe
        nf = Calc_Fl_map(nfe)
        call gpu_wrapul_slices(udw_U(1,1,1,nfe), s_N, s_nc(nfe), nf, ntau, ntau1)
        call decompose_slot('L', 1, nfe)
     enddo
+    call st_toc(ST_PROP)
   end subroutine gpu_stab_wrapul
 
   Subroutine decompose_slot(side, slot, nfe)
     Implicit none
     Character (len=1), intent(in) :: side
     Integer, intent(in) :: slot, nfe
+    call st_tic(ST_DEC)
     if (s_proj) then
-       call dev_decompose_p(side, s_nc(nfe), udw_U(1,1,slot,nfe)); return
+       call dev_decompose_p(side, s_nc(nfe), udw_U(1,1,slot,nfe)); call st_toc(ST_DEC); return
     endif
 #if defined(STABLOG)
     call dev_decompose(side, udw_U(1,1,slot,nfe), udw_V(1,1,slot,nfe), udw_L(1,slot,nfe))
@@ -568,6 +579,7 @@ Contains
 #endif
     ! det(U) of the new U (k_phase), kept with the slot: U is rebuilt from the reflectors here, so its det is known exactly
     call k_copy_c(1, st_c(6), udw_det(slot,nfe)); w_det_ok(slot,nfe) = .true.
+    call st_toc(ST_DEC)
   end subroutine decompose_slot
 
 !--------------------------------------------------------------------
@@ -800,6 +812,7 @@ Contains
     Integer :: nna, nnb
     Logical :: sess
 
+    call st_tic(ST_CGR)
     n = s_N
     sess = .false.
     if (present(lazy)) sess = lazy
@@ -860,6 +873,7 @@ Contains
           call Control_PrecisionG_vals(xmax, xsum, nna, nnb, n)
        endif
     endif
+    call st_toc(ST_CGR)
   end subroutine gpu_stab_cgr
 
   !> Control_PrecisionG as a reduction: xmax = max |A-B|, xsum = sum |A-B| (xmean = xsum/N^2), NaN or Inf entries of A and B.

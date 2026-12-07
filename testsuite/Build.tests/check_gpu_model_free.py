@@ -11,7 +11,7 @@ Findings:
   2. an observable layout: an observable array indexed by a literal (Obs_scal(1), Obs_eq(3), ...), or a string literal that is
      the name of an observable file (Green, SpinZ, Ener, ...);
   3. a model parameter (an identifier ham_*; not a type-bound procedure ham%Ham_*, not the run-time key ham_name).
-ALLOW lists the known exceptions (path, text of the line, owner ticket); an entry that no longer matches is reported too.
+ALLOW lists the known exceptions (path, text of the line, tracking issue); an entry that no longer matches is reported too.
 Usage: check_gpu_model_free.py [repo-root]. Prints the findings and exits 1 if there is one.
 """
 import os
@@ -28,8 +28,11 @@ MODEL_USE = re.compile(r"\bHamiltonian_(?!main\b|base\b)\w+?_s?mod\b", re.I)
 OBS_INDEX = re.compile(r"\bObs_(scal|eq|tau|local)\s*\(\s*\d", re.I)
 HAM_PARAM = re.compile(r"(?<!%)(?<!%\s)\bham_(?!name\b)\w+", re.I)
 
-# (path, text the line contains, owner): known exceptions, each with the ticket that removes it
-ALLOW = []
+# (path, text the line contains, owner): known exceptions, each with the issue that removes it
+ALLOW = [
+    # debug-only negative control of ticket #40 (ALF_GPU_FAULT=ownloop): imitates a model that reads G in a loop of its own
+    ("Prog/observables/gpu_measure_mod.F90", "Obs_scal(1)%Obs_vec(1) = Obs_scal(1)%Obs_vec(1) + G(1,2,1)", "luisthremer/ALF#40"),
+]
 
 
 def strip_comment(line, fortran):

@@ -3,6 +3,7 @@
 LIB=modules_90.a
 
 SRCS = accel_config_mod.F90 \
+	accel_coverage_mod.F90 \
 	accel_kernels_mod.F90 \
 	accel_slot_mod.F90 \
 	accelerate_mod.F90 \

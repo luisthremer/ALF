@@ -435,7 +435,7 @@ contains
       ! auto: submatrix is the faster scheme for diagonal vertices; with non-diagonal (bond) vertices
       ! it flushes every such block at once (K_ND = 1) and delayed is faster (measured 2026-11-25:
       ! Hubbard 16x16 submatrix 9.8 s, delayed 10.1 s; tV 16x16 12.3 s / 10.3 s; Kondo 12x12 3.8 s / 2.7 s)
-      ! on the device (P2.6.2, docs/ai/phase2/GPU_SCHEME_RULE.md): submatrix if every vertex of the range is diagonal (Hubbard:
+      ! on the device (P2.6.2, ai/DESIGN.md "The device path"): submatrix if every vertex of the range is diagonal (Hubbard:
       ! 5x on H100, 100x on MI210 against standard), else standard (tV, Kondo, Spin_Peierls: standard ~ submatrix on H100, faster
       ! on MI210; delayed is the slowest on both)
       if (auto_scheme .and. present(on_device)) then

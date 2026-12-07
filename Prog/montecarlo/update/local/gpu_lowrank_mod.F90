@@ -1555,6 +1555,9 @@ Contains
     Integer, intent(in) :: n, nlast, dv, t
     Logical, intent(in) :: wrap_first
     Integer :: b, fl, nf
+    if (blk_open) then                    ! not the next vertex of the open block (a caller out of sequence, KNOWN_ISSUES
+       if (.not. blk_next(n, dv)) call blk_end(t)   ! T23-1): close it, so the block index stays inside the block
+    endif
     blk_nlast = nlast                     ! last vertex of the sequence: a backend's block sequence may prefetch the next block
     if (.not. blk_open) then
        b = min(nd, abs(nlast - n) + 1)
@@ -1571,6 +1574,13 @@ Contains
     Implicit none
     Integer, intent(in) :: n, t
     Logical, intent(in) :: wrap_after
+    if (blk_open) then                    ! not the vertex the open block is at (KNOWN_ISSUES T23-1): close it
+       if (.not. blk_next(n, blk_dv)) call blk_end(t)
+    endif
+    if (.not. blk_open) then              ! no block entered for this vertex: a block of this vertex alone
+       call blk_begin(n, 1, 1)
+       blk_a = 1
+    endif
     if (wrap_after) call blk_wrap_vertex(n, t, -1)
     blk_cnt = blk_cnt + 1
     if (blk_cnt >= blk_b) then
@@ -1579,6 +1589,13 @@ Contains
        call up_toc(UP_SB_END)
     endif
   end subroutine gpu_lr_blk_leave
+
+!> .true. iff vertex n, direction dv, is the next vertex of the open block (the one blk_cnt vertices after its first)
+  Logical function blk_next(n, dv)
+    Implicit none
+    Integer, intent(in) :: n, dv
+    blk_next = (dv == blk_dv) .and. (blk_cnt < blk_b) .and. (n == blk_v1 + blk_dv*blk_cnt)
+  end function blk_next
 
   Subroutine blk_wrap_vertex(n, t, dir)
     Implicit none

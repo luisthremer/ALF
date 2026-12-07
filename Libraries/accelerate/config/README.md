@@ -56,7 +56,8 @@ is declared `ACCEL_EXPERIMENTAL`.
 
 The GPU tuning switches are settings of the acceleration file. Experimental (they need `allow_experimental = .true.`): `gpu_tl`,
 `gpu_tr`, `gpu_vb`, `gpu_hopd`, `gpu_vxb`, `gpu_vxb_m`, `gpu_vxb_nt`, `gpu_vxb_nat` (0: no native kernel, so no vertex blocks), and the variant `lu` of the slot `cgr_phase`
-(`tracked` is the default, host and device). Not experimental: `gpu_disable` (run the host path), `gpu_hostft`, `sycl_asyncblk`,
+(`tracked` is the default, host and device). Not experimental: `gpu_disable` (run the host path), `gpu_hostft`, `gpu_meas_symm_fact` (Symm half step of the device measurement by the
+group kernels instead of two dense products; faster only at large N, ticket #57), `sycl_asyncblk`,
 `sycl_blkfuse`, `sycl_blkpf`, `sycl_obscorr`, `hip_qr`, `hip_async`, `shm_chunk_gb`.
 `ALF_UNSTABLE_THRESHOLD` is `Unstable_threshold` in `&VAR_QMC` (default 10), `ALFSB_COUNT` is `queue_count` of the debug namelist
 (was `sycl_count`; `ALF_HIP_KERNELS=0` is `generic_kernels = .true.`, ticket #35).
@@ -68,5 +69,4 @@ setting with its source (file or untuned default) and "experimental".
 This folder is the only place that may read environment variables (design principle 21). CI check:
 `testsuite/Build.tests/check_env_reads.py` (ctest `env-reads`) fails on an environment read outside this folder; the one documented
 exception is `OMP_NUM_THREADS` in `check_omp_num_threads_mod` (Analysis cannot use `accelerate`). Variables of `configure.sh` and the
-Makefiles choose the build and are not scanned. The inventory with the target of each variable is
-[`docs/ai/readability/ENV_INVENTORY.md`](../../../docs/ai/readability/ENV_INVENTORY.md).
+Makefiles choose the build and are not scanned.

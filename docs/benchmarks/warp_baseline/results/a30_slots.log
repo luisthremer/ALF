@@ -1,0 +1,1849 @@
+== hub_16 ltau 0 slots n 16
+run dir /home/luis/alf-gpu/work/warp-baseline/slots_f6ed335a/runs/hub_16_slots_n16_s0_124830_2114510 (rc=0)
+cpu_time 5.052129 acc 0.3321502685546875 precG_max 1.027719093275633e-12 precP_max 7.28675960761339e-13
+slot (exclusive)                       s/sweep   %sweep   calls/sweep  us/call
+stab_begin                               0.0006     0.2          2.0     274.0
+wrap+update (Wrap_slice, excl.)          0.1727    59.5         80.0    2159.2
+stab decompose                           0.0329    11.3         16.0    2056.4
+stab exchange                            0.0014     0.5         14.0      98.0
+stab CGR                                 0.0455    15.7         16.0    2846.3
+stabilise other (guard, phase)           0.0035     1.2          8.0     440.3
+walker_sync_g                            0.0001     0.0         79.0       1.1
+measure (excl. sync)                     0.0334    11.5         79.0     423.1
+unaccounted (inside sweep loops)         0.0000     0.0
+sweep total (sum of slots)               0.2902
+-- inside 'wrap+update' (UPROF phases, nested, device-synced, may overlap each other):
+   sequential updates                    0.1334    46.0         80.0    1667.7
+   sub blk_begin (gather)                0.0327    11.3        320.0     102.3
+   sub blk_end (submit)                  0.0579    20.0        320.0     181.0
+   sub slice-end flush                   0.0000     0.0         80.0       0.1
+== hub_16 ltau 0 slots n 48
+run dir /home/luis/alf-gpu/work/warp-baseline/slots_f6ed335a/runs/hub_16_slots_n48_s0_124837_2114545 (rc=0)
+cpu_time 14.7930522 acc 0.333001708984375 precG_max 3.232798922276382e-12 precP_max 1.0259485971957999e-12
+slot (exclusive)                       s/sweep   %sweep   calls/sweep  us/call
+stab_begin                               0.0005     0.2          2.0     255.8
+wrap+update (Wrap_slice, excl.)          0.1684    59.4         80.0    2104.7
+stab decompose                           0.0322    11.4         16.0    2014.7
+stab exchange                            0.0014     0.5         14.0      96.8
+stab CGR                                 0.0444    15.7         16.0    2773.0
+stabilise other (guard, phase)           0.0035     1.2          8.0     435.1
+walker_sync_g                            0.0001     0.0         79.0       1.0
+measure (excl. sync)                     0.0330    11.6         79.0     417.5
+unaccounted (inside sweep loops)         0.0000     0.0
+sweep total (sum of slots)               0.2834
+-- inside 'wrap+update' (UPROF phases, nested, device-synced, may overlap each other):
+   sequential updates                    0.1295    45.7         80.0    1619.2
+   sub blk_begin (gather)                0.0323    11.4        320.0     100.9
+   sub blk_end (submit)                  0.0548    19.3        320.0     171.3
+   sub slice-end flush                   0.0000     0.0         80.0       0.1
+== hub_16 ltau 1 slots n 10
+run dir /home/luis/alf-gpu/work/warp-baseline/slots_f6ed335a/runs/hub_16_slots_n10_s1_124853_2114649 (rc=0)
+cpu_time 4.8079932 acc 0.3322314453125 precG_max 5.713371216980826e-13 precP_max 7.28675960761339e-13
+slot (exclusive)                       s/sweep   %sweep   calls/sweep  us/call
+stab_begin                               0.0007     0.2          2.0     344.7
+wrap+update (Wrap_slice, excl.)          0.1739    38.5         80.0    2174.2
+stab decompose                           0.0327     7.2         16.0    2044.9
+stab exchange                            0.0014     0.3         14.0      98.6
+stab CGR                                 0.0457    10.1         16.0    2853.8
+stabilise other (guard, phase)           0.0036     0.8          8.0     456.2
+walker_sync_g                            0.0001     0.0         79.0       1.0
+measure (excl. sync)                     0.0331     7.3         79.0     418.7
+tau_m pass (all inside) (own, incl. its stab calls)   0.1609    35.6          1.0  160909.2
+unaccounted (inside sweep loops)         0.0000     0.0
+sweep total (sum of slots)               0.4521
+-- inside 'wrap+update' (UPROF phases, nested, device-synced, may overlap each other):
+   sequential updates                    0.1347    29.8         80.0    1683.4
+   sub blk_begin (gather)                0.0324     7.2        320.0     101.4
+   sub blk_end (submit)                  0.0600    13.3        320.0     187.4
+   sub slice-end flush                   0.0000     0.0         80.0       0.1
+   tau hopping (mmthr/l)                 0.0388     8.6        320.0     121.3
+   tau op segments Vslice                0.0082     1.8        320.0      25.6
+   tau CGR2_2 (dev_cgr22)                0.0468    10.3          8.0    5847.3
+== hub_16 ltau 1 slots n 30
+run dir /home/luis/alf-gpu/work/warp-baseline/slots_f6ed335a/runs/hub_16_slots_n30_s1_124900_2114687 (rc=0)
+cpu_time 14.0638981 acc 0.3324251302083333 precG_max 3.232798922276382e-12 precP_max 1.0259485971957999e-12
+slot (exclusive)                       s/sweep   %sweep   calls/sweep  us/call
+stab_begin                               0.0006     0.1          2.0     298.6
+wrap+update (Wrap_slice, excl.)          0.1689    38.1         80.0    2111.3
+stab decompose                           0.0322     7.3         16.0    2015.3
+stab exchange                            0.0014     0.3         14.0      97.7
+stab CGR                                 0.0444    10.0         16.0    2774.8
+stabilise other (guard, phase)           0.0035     0.8          8.0     441.5
+walker_sync_g                            0.0001     0.0         79.0       1.0
+measure (excl. sync)                     0.0325     7.3         79.0     411.9
+tau_m pass (all inside) (own, incl. its stab calls)   0.1591    35.9          1.0  159143.0
+unaccounted (inside sweep loops)         0.0000     0.0
+sweep total (sum of slots)               0.4428
+-- inside 'wrap+update' (UPROF phases, nested, device-synced, may overlap each other):
+   sequential updates                    0.1298    29.3         80.0    1622.2
+   sub blk_begin (gather)                0.0322     7.3        320.0     100.6
+   sub blk_end (submit)                  0.0556    12.5        320.0     173.7
+   sub slice-end flush                   0.0000     0.0         80.0       0.1
+   tau hopping (mmthr/l)                 0.0391     8.8        320.0     122.1
+   tau op segments Vslice                0.0082     1.9        320.0      25.8
+   tau CGR2_2 (dev_cgr22)                0.0449    10.1          8.0    5608.7
+== hub_24 ltau 0 slots n 7
+run dir /home/luis/alf-gpu/work/warp-baseline/slots_f6ed335a/runs/hub_24_slots_n7_s0_124915_2114732 (rc=0)
+cpu_time 5.3260171 acc 0.33125 precG_max 4.083191229476641e-12 precP_max 1.0471512014604834e-12
+slot (exclusive)                       s/sweep   %sweep   calls/sweep  us/call
+stab_begin                               0.0031     0.4          2.0    1569.3
+wrap+update (Wrap_slice, excl.)          0.3829    54.0         80.0    4786.4
+stab decompose                           0.0895    12.6         16.0    5592.6
+stab exchange                            0.0020     0.3         14.0     139.4
+stab CGR                                 0.1199    16.9         16.0    7495.7
+stabilise other (guard, phase)           0.0097     1.4          8.0    1213.3
+walker_sync_g                            0.0001     0.0         79.0       1.1
+measure (excl. sync)                     0.1019    14.4         79.0    1289.9
+unaccounted (inside sweep loops)         0.0000     0.0
+sweep total (sum of slots)               0.7091
+-- inside 'wrap+update' (UPROF phases, nested, device-synced, may overlap each other):
+   sequential updates                    0.3139    44.3         80.0    3923.2
+   sub blk_begin (gather)                0.0715    10.1        720.0      99.3
+   sub blk_end (submit)                  0.1472    20.8        720.0     204.5
+   sub slice-end flush                   0.0000     0.0         80.0       0.1
+== hub_24 ltau 0 slots n 21
+run dir /home/luis/alf-gpu/work/warp-baseline/slots_f6ed335a/runs/hub_24_slots_n21_s0_124924_2114815 (rc=0)
+cpu_time 15.8101151 acc 0.3329427083333333 precG_max 4.083191229476641e-12 precP_max 1.206827291818623e-12
+slot (exclusive)                       s/sweep   %sweep   calls/sweep  us/call
+stab_begin                               0.0032     0.4          2.0    1579.6
+wrap+update (Wrap_slice, excl.)          0.3828    54.3         80.0    4785.1
+stab decompose                           0.0876    12.4         16.0    5474.8
+stab exchange                            0.0019     0.3         14.0     138.7
+stab CGR                                 0.1186    16.8         16.0    7414.7
+stabilise other (guard, phase)           0.0098     1.4          8.0    1227.0
+walker_sync_g                            0.0001     0.0         79.0       1.1
+measure (excl. sync)                     0.1009    14.3         79.0    1277.3
+unaccounted (inside sweep loops)         0.0000     0.0
+sweep total (sum of slots)               0.7050
+-- inside 'wrap+update' (UPROF phases, nested, device-synced, may overlap each other):
+   sequential updates                    0.3149    44.7         80.0    3936.5
+   sub blk_begin (gather)                0.0721    10.2        720.0     100.2
+   sub blk_end (submit)                  0.1472    20.9        720.0     204.4
+   sub slice-end flush                   0.0000     0.0         80.0       0.1
+== hub_24 ltau 1 slots n 5
+run dir /home/luis/alf-gpu/work/warp-baseline/slots_f6ed335a/runs/hub_24_slots_n5_s1_124942_2114915 (rc=0)
+cpu_time 6.1040559 acc 0.3298394097222222 precG_max 4.083191229476641e-12 precP_max 1.0471512014604834e-12
+slot (exclusive)                       s/sweep   %sweep   calls/sweep  us/call
+stab_begin                               0.0037     0.3          2.0    1848.5
+wrap+update (Wrap_slice, excl.)          0.3869    33.5         80.0    4836.9
+stab decompose                           0.0899     7.8         16.0    5619.2
+stab exchange                            0.0020     0.2         14.0     142.4
+stab CGR                                 0.1199    10.4         16.0    7493.0
+stabilise other (guard, phase)           0.0100     0.9          8.0    1244.5
+walker_sync_g                            0.0001     0.0         79.0       1.3
+measure (excl. sync)                     0.1025     8.9         79.0    1297.6
+tau_m pass (all inside) (own, incl. its stab calls)   0.4388    38.0          1.0  438797.0
+unaccounted (inside sweep loops)         0.0000     0.0
+sweep total (sum of slots)               1.1538
+-- inside 'wrap+update' (UPROF phases, nested, device-synced, may overlap each other):
+   sequential updates                    0.3169    27.5         80.0    3961.7
+   sub blk_begin (gather)                0.0728     6.3        720.0     101.1
+   sub blk_end (submit)                  0.1477    12.8        720.0     205.2
+   sub slice-end flush                   0.0000     0.0         80.0       0.1
+   tau hopping (mmthr/l)                 0.0673     5.8        320.0     210.4
+   tau op segments Vslice                0.0155     1.3        320.0      48.6
+   tau CGR2_2 (dev_cgr22)                0.1517    13.1          8.0   18958.2
+== hub_24 ltau 1 slots n 15
+run dir /home/luis/alf-gpu/work/warp-baseline/slots_f6ed335a/runs/hub_24_slots_n15_s1_124951_2114953 (rc=0)
+cpu_time 17.9436781 acc 0.3326345486111111 precG_max 4.083191229476641e-12 precP_max 1.087235787079706e-12
+slot (exclusive)                       s/sweep   %sweep   calls/sweep  us/call
+stab_begin                               0.0036     0.3          2.0    1795.4
+wrap+update (Wrap_slice, excl.)          0.3832    33.5         80.0    4789.5
+stab decompose                           0.0880     7.7         16.0    5497.7
+stab exchange                            0.0019     0.2         14.0     139.2
+stab CGR                                 0.1186    10.4         16.0    7410.6
+stabilise other (guard, phase)           0.0100     0.9          8.0    1250.6
+walker_sync_g                            0.0001     0.0         79.0       1.1
+measure (excl. sync)                     0.1012     8.8         79.0    1280.7
+tau_m pass (all inside) (own, incl. its stab calls)   0.4367    38.2          1.0  436715.6
+unaccounted (inside sweep loops)         0.0000     0.0
+sweep total (sum of slots)               1.1432
+-- inside 'wrap+update' (UPROF phases, nested, device-synced, may overlap each other):
+   sequential updates                    0.3152    27.6         80.0    3939.4
+   sub blk_begin (gather)                0.0719     6.3        720.0      99.9
+   sub blk_end (submit)                  0.1470    12.9        720.0     204.1
+   sub slice-end flush                   0.0000     0.0         80.0       0.1
+   tau hopping (mmthr/l)                 0.0672     5.9        320.0     210.0
+   tau op segments Vslice                0.0156     1.4        320.0      48.7
+   tau CGR2_2 (dev_cgr22)                0.1502    13.1          8.0   18770.7
+== hub_32 ltau 0 slots n 3
+run dir /home/luis/alf-gpu/work/warp-baseline/slots_f6ed335a/runs/hub_32_slots_n3_s0_125012_2115063 (rc=0)
+cpu_time 5.716892 acc 0.3275797526041667 precG_max 8.212030576538906e-13 precP_max 1.1650656843852057e-12
+slot (exclusive)                       s/sweep   %sweep   calls/sweep  us/call
+stab_begin                               0.0106     0.6          2.0    5289.2
+wrap+update (Wrap_slice, excl.)          0.8438    47.9         80.0   10547.7
+stab decompose                           0.2056    11.7         16.0   12852.9
+stab exchange                            0.0035     0.2         14.0     250.4
+stab CGR                                 0.2875    16.3         16.0   17970.7
+stabilise other (guard, phase)           0.0231     1.3          8.0    2881.8
+walker_sync_g                            0.0001     0.0         79.0       1.2
+measure (excl. sync)                     0.3887    22.0         79.0    4920.3
+unaccounted (inside sweep loops)         0.0000     0.0
+sweep total (sum of slots)               1.7630
+-- inside 'wrap+update' (UPROF phases, nested, device-synced, may overlap each other):
+   sequential updates                    0.6837    38.8         80.0    8546.8
+   sub blk_begin (gather)                0.1289     7.3       1280.0     100.7
+   sub blk_end (submit)                  0.3839    21.8       1280.0     299.9
+   sub slice-end flush                   0.0000     0.0         80.0       0.2
+== hub_32 ltau 0 slots n 9
+run dir /home/luis/alf-gpu/work/warp-baseline/slots_f6ed335a/runs/hub_32_slots_n9_s0_125032_2115157 (rc=0)
+cpu_time 16.77933 acc 0.3308783637152778 precG_max 8.327805349699606e-13 precP_max 1.5060126470903388e-12
+slot (exclusive)                       s/sweep   %sweep   calls/sweep  us/call
+stab_begin                               0.0105     0.6          2.0    5265.2
+wrap+update (Wrap_slice, excl.)          0.8336    47.8         80.0   10420.4
+stab decompose                           0.2024    11.6         16.0   12652.5
+stab exchange                            0.0035     0.2         14.0     250.4
+stab CGR                                 0.2849    16.3         16.0   17803.4
+stabilise other (guard, phase)           0.0228     1.3          8.0    2844.8
+walker_sync_g                            0.0001     0.0         79.0       1.1
+measure (excl. sync)                     0.3874    22.2         79.0    4904.4
+unaccounted (inside sweep loops)         0.0000     0.0
+sweep total (sum of slots)               1.7453
+-- inside 'wrap+update' (UPROF phases, nested, device-synced, may overlap each other):
+   sequential updates                    0.6807    39.0         80.0    8508.6
+   sub blk_begin (gather)                0.1287     7.4       1280.0     100.6
+   sub blk_end (submit)                  0.3855    22.1       1280.0     301.2
+   sub slice-end flush                   0.0000     0.0         80.0       0.1
+== hub_32 ltau 1 slots n 2
+run dir /home/luis/alf-gpu/work/warp-baseline/slots_f6ed335a/runs/hub_32_slots_n2_s1_125103_2115277 (rc=0)
+cpu_time 6.6357279 acc 0.325848388671875 precG_max 8.212030576538906e-13 precP_max 7.503499379887819e-13
+slot (exclusive)                       s/sweep   %sweep   calls/sweep  us/call
+stab_begin                               0.0112     0.4          2.0    5606.4
+wrap+update (Wrap_slice, excl.)          0.8457    27.3         80.0   10571.6
+stab decompose                           0.2079     6.7         16.0   12994.7
+stab exchange                            0.0034     0.1         14.0     248.0
+stab CGR                                 0.2888     9.3         16.0   18053.8
+stabilise other (guard, phase)           0.0230     0.7          8.0    2866.1
+walker_sync_g                            0.0001     0.0         79.0       1.2
+measure (excl. sync)                     0.3893    12.6         79.0    4928.2
+tau_m pass (all inside) (own, incl. its stab calls)   1.3243    42.8          1.0       nan
+unaccounted (inside sweep loops)         0.0001     0.0
+sweep total (sum of slots)               3.0939
+-- inside 'wrap+update' (UPROF phases, nested, device-synced, may overlap each other):
+   sequential updates                    0.6804    22.0         80.0    8505.4
+   sub blk_begin (gather)                0.1287     4.2       1280.0     100.6
+   sub blk_end (submit)                  0.3838    12.4       1280.0     299.9
+   sub slice-end flush                   0.0000     0.0         80.0       0.1
+   tau hopping (mmthr/l)                 0.1514     4.9        320.0     473.1
+   tau op segments Vslice                0.0392     1.3        320.0     122.5
+   tau CGR2_2 (dev_cgr22)                0.4193    13.6          8.0   52409.3
+== hub_32 ltau 1 slots n 6
+run dir /home/luis/alf-gpu/work/warp-baseline/slots_f6ed335a/runs/hub_32_slots_n6_s1_125124_2115326 (rc=0)
+cpu_time 19.3216021 acc 0.3299418131510417 precG_max 8.212030576538906e-13 precP_max 1.4799638758646391e-12
+slot (exclusive)                       s/sweep   %sweep   calls/sweep  us/call
+stab_begin                               0.0113     0.4          2.0    5657.8
+wrap+update (Wrap_slice, excl.)          0.8402    27.3         80.0   10502.5
+stab decompose                           0.2035     6.6         16.0   12721.2
+stab exchange                            0.0035     0.1         14.0     250.3
+stab CGR                                 0.2856     9.3         16.0   17852.1
+stabilise other (guard, phase)           0.0221     0.7          8.0    2764.8
+walker_sync_g                            0.0001     0.0         79.0       1.1
+measure (excl. sync)                     0.3879    12.6         79.0    4909.8
+tau_m pass (all inside) (own, incl. its stab calls)   1.3200    42.9          1.0       nan
+unaccounted (inside sweep loops)         0.0000     0.0
+sweep total (sum of slots)               3.0743
+-- inside 'wrap+update' (UPROF phases, nested, device-synced, may overlap each other):
+   sequential updates                    0.6853    22.3         80.0    8565.9
+   sub blk_begin (gather)                0.1302     4.2       1280.0     101.7
+   sub blk_end (submit)                  0.3851    12.5       1280.0     300.9
+   sub slice-end flush                   0.0000     0.0         80.0       0.1
+   tau hopping (mmthr/l)                 0.1515     4.9        320.0     473.4
+   tau op segments Vslice                0.0392     1.3        320.0     122.4
+   tau CGR2_2 (dev_cgr22)                0.4154    13.5          8.0   51924.6
+== pv_16 ltau 0 slots n 20
+run dir /home/luis/alf-gpu/work/warp-baseline/slots_f6ed335a/runs/pv_16_slots_n20_s0_125158_2115491 (rc=0)
+cpu_time 4.189883 acc 0.430732421875 precG_max 1.4116121747065336e-06 precP_max 0.0
+slot (exclusive)                       s/sweep   %sweep   calls/sweep  us/call
+stab_begin                               0.0002     0.1          2.0     123.5
+wrap+update (Wrap_slice, excl.)          0.1151    56.6         80.0    1439.0
+stab decompose                           0.0177     8.7          8.0    2206.9
+stab exchange                            0.0007     0.3          7.0      97.7
+stab CGR                                 0.0240    11.8          8.0    3004.4
+stabilise other (guard, phase)           0.0018     0.9          8.0     219.3
+walker_sync_g                            0.0001     0.1         79.0       1.4
+measure (excl. sync)                     0.0439    21.6         79.0     555.3
+unaccounted (inside sweep loops)         0.0000     0.0
+sweep total (sum of slots)               0.2035
+-- inside 'wrap+update' (UPROF phases, nested, device-synced, may overlap each other):
+   sequential updates                    0.1030    50.6         80.0    1287.1
+   sub blk_begin (gather)                0.0265    13.0        320.0      82.7
+   sub blk_end (submit)                  0.0422    20.7        320.0     131.7
+   sub slice-end flush                   0.0000     0.0         80.0       0.1
+== pv_16 ltau 0 slots n 60
+run dir /home/luis/alf-gpu/work/warp-baseline/slots_f6ed335a/runs/pv_16_slots_n60_s0_125204_2115529 (rc=0)
+cpu_time 12.214716 acc 0.43193603515625 precG_max 1.4116121747065336e-06 precP_max 0.0
+slot (exclusive)                       s/sweep   %sweep   calls/sweep  us/call
+stab_begin                               0.0002     0.1          2.0     115.6
+wrap+update (Wrap_slice, excl.)          0.1115    56.3         80.0    1394.0
+stab decompose                           0.0172     8.7          8.0    2150.4
+stab exchange                            0.0007     0.3          7.0      97.6
+stab CGR                                 0.0232    11.7          8.0    2898.3
+stabilise other (guard, phase)           0.0018     0.9          8.0     220.5
+walker_sync_g                            0.0001     0.0         79.0       1.2
+measure (excl. sync)                     0.0433    21.9         79.0     548.0
+unaccounted (inside sweep loops)         0.0000     0.0
+sweep total (sum of slots)               0.1980
+-- inside 'wrap+update' (UPROF phases, nested, device-synced, may overlap each other):
+   sequential updates                    0.1026    51.8         80.0    1282.2
+   sub blk_begin (gather)                0.0265    13.4        320.0      82.7
+   sub blk_end (submit)                  0.0417    21.0        320.0     130.2
+   sub slice-end flush                   0.0000     0.0         80.0       0.1
+== pv_16 ltau 1 slots n 15
+run dir /home/luis/alf-gpu/work/warp-baseline/slots_f6ed335a/runs/pv_16_slots_n15_s1_125217_2115621 (rc=0)
+cpu_time 4.6629792 acc 0.4303580729166667 precG_max 1.4116121747065336e-06 precP_max 0.0
+slot (exclusive)                       s/sweep   %sweep   calls/sweep  us/call
+stab_begin                               0.0003     0.1          2.0     144.4
+wrap+update (Wrap_slice, excl.)          0.1168    38.5         80.0    1459.4
+stab decompose                           0.0174     5.7          8.0    2169.1
+stab exchange                            0.0007     0.2          7.0      98.4
+stab CGR                                 0.0239     7.9          8.0    2985.3
+stabilise other (guard, phase)           0.0018     0.6          8.0     227.6
+walker_sync_g                            0.0002     0.1         79.0       2.0
+measure (excl. sync)                     0.0436    14.4         79.0     552.4
+tau_m pass (all inside) (own, incl. its stab calls)   0.0986    32.5          1.0   98595.5
+unaccounted (inside sweep loops)         0.0000     0.0
+sweep total (sum of slots)               0.3032
+-- inside 'wrap+update' (UPROF phases, nested, device-synced, may overlap each other):
+   sequential updates                    0.1031    34.0         80.0    1288.7
+   sub blk_begin (gather)                0.0265     8.7        320.0      82.8
+   sub blk_end (submit)                  0.0422    13.9        320.0     132.0
+   sub slice-end flush                   0.0000     0.0         80.0       0.1
+   tau hopping (mmthr/l)                 0.0072     2.4        160.0      44.8
+   tau op segments Vslice                0.0042     1.4        160.0      26.4
+   tau CGR2_2 (dev_cgr22)                0.0248     8.2          4.0    6208.0
+== pv_16 ltau 1 slots n 45
+run dir /home/luis/alf-gpu/work/warp-baseline/slots_f6ed335a/runs/pv_16_slots_n45_s1_125223_2115656 (rc=0)
+cpu_time 13.612499 acc 0.4312109375 precG_max 1.4116121747065336e-06 precP_max 0.0
+slot (exclusive)                       s/sweep   %sweep   calls/sweep  us/call
+stab_begin                               0.0003     0.1          2.0     134.1
+wrap+update (Wrap_slice, excl.)          0.1127    38.0         80.0    1408.2
+stab decompose                           0.0172     5.8          8.0    2152.3
+stab exchange                            0.0007     0.2          7.0      97.2
+stab CGR                                 0.0233     7.9          8.0    2910.7
+stabilise other (guard, phase)           0.0018     0.6          8.0     221.7
+walker_sync_g                            0.0001     0.0         79.0       1.4
+measure (excl. sync)                     0.0434    14.6         79.0     549.1
+tau_m pass (all inside) (own, incl. its stab calls)   0.0970    32.7          1.0   96983.4
+unaccounted (inside sweep loops)         0.0000     0.0
+sweep total (sum of slots)               0.2964
+-- inside 'wrap+update' (UPROF phases, nested, device-synced, may overlap each other):
+   sequential updates                    0.1032    34.8         80.0    1290.0
+   sub blk_begin (gather)                0.0266     9.0        320.0      83.1
+   sub blk_end (submit)                  0.0420    14.2        320.0     131.4
+   sub slice-end flush                   0.0000     0.0         80.0       0.1
+   tau hopping (mmthr/l)                 0.0072     2.4        160.0      44.8
+   tau op segments Vslice                0.0042     1.4        160.0      26.3
+   tau CGR2_2 (dev_cgr22)                0.0236     8.0          4.0    5902.0
+== pv_24 ltau 0 slots n 10
+run dir /home/luis/alf-gpu/work/warp-baseline/slots_f6ed335a/runs/pv_24_slots_n10_s0_125239_2115749 (rc=0)
+cpu_time 5.3176949 acc 0.4314973958333334 precG_max 7.673923165113505e-07 precP_max 0.0
+slot (exclusive)                       s/sweep   %sweep   calls/sweep  us/call
+stab_begin                               0.0016     0.3          2.0     790.6
+wrap+update (Wrap_slice, excl.)          0.2744    53.8         80.0    3429.7
+stab decompose                           0.0476     9.3          8.0    5946.3
+stab exchange                            0.0010     0.2          7.0     140.4
+stab CGR                                 0.0624    12.2          8.0    7800.9
+stabilise other (guard, phase)           0.0049     1.0          8.0     608.6
+walker_sync_g                            0.0004     0.1         79.0       4.6
+measure (excl. sync)                     0.1181    23.1         79.0    1495.5
+unaccounted (inside sweep loops)         0.0000     0.0
+sweep total (sum of slots)               0.5103
+-- inside 'wrap+update' (UPROF phases, nested, device-synced, may overlap each other):
+   sequential updates                    0.2434    47.7         80.0    3042.8
+   sub blk_begin (gather)                0.0588    11.5        720.0      81.6
+   sub blk_end (submit)                  0.1077    21.1        720.0     149.7
+   sub slice-end flush                   0.0000     0.0         80.0       0.1
+== pv_24 ltau 0 slots n 30
+run dir /home/luis/alf-gpu/work/warp-baseline/slots_f6ed335a/runs/pv_24_slots_n30_s0_125249_2115789 (rc=0)
+cpu_time 15.6327679 acc 0.43158203125 precG_max 7.673923165113505e-07 precP_max 0.0
+slot (exclusive)                       s/sweep   %sweep   calls/sweep  us/call
+stab_begin                               0.0015     0.3          2.0     775.8
+wrap+update (Wrap_slice, excl.)          0.2706    53.9         80.0    3382.0
+stab decompose                           0.0463     9.2          8.0    5784.3
+stab exchange                            0.0010     0.2          7.0     140.7
+stab CGR                                 0.0616    12.3          8.0    7705.1
+stabilise other (guard, phase)           0.0049     1.0          8.0     613.4
+walker_sync_g                            0.0002     0.0         79.0       2.3
+measure (excl. sync)                     0.1157    23.1         79.0    1464.3
+unaccounted (inside sweep loops)         0.0000     0.0
+sweep total (sum of slots)               0.5018
+-- inside 'wrap+update' (UPROF phases, nested, device-synced, may overlap each other):
+   sequential updates                    0.2423    48.3         80.0    3028.9
+   sub blk_begin (gather)                0.0581    11.6        720.0      80.7
+   sub blk_end (submit)                  0.1074    21.4        720.0     149.1
+   sub slice-end flush                   0.0000     0.0         80.0       0.1
+== pv_24 ltau 1 slots n 6
+run dir /home/luis/alf-gpu/work/warp-baseline/slots_f6ed335a/runs/pv_24_slots_n6_s1_125309_2115898 (rc=0)
+cpu_time 5.410824 acc 0.4289460358796297 precG_max 7.673923165113505e-07 precP_max 0.0
+slot (exclusive)                       s/sweep   %sweep   calls/sweep  us/call
+stab_begin                               0.0018     0.2          2.0     915.9
+wrap+update (Wrap_slice, excl.)          0.2786    32.1         80.0    3481.9
+stab decompose                           0.0486     5.6          8.0    6071.6
+stab exchange                            0.0010     0.1          7.0     140.5
+stab CGR                                 0.0631     7.3          8.0    7882.3
+stabilise other (guard, phase)           0.0050     0.6          8.0     624.0
+walker_sync_g                            0.0006     0.1         79.0       7.1
+measure (excl. sync)                     0.1233    14.2         79.0    1560.8
+tau_m pass (all inside) (own, incl. its stab calls)   0.3469    39.9          1.0  346904.2
+unaccounted (inside sweep loops)         0.0000     0.0
+sweep total (sum of slots)               0.8688
+-- inside 'wrap+update' (UPROF phases, nested, device-synced, may overlap each other):
+   sequential updates                    0.2448    28.2         80.0    3060.3
+   sub blk_begin (gather)                0.0584     6.7        720.0      81.1
+   sub blk_end (submit)                  0.1083    12.5        720.0     150.4
+   sub slice-end flush                   0.0000     0.0         80.0       0.1
+   tau hopping (mmthr/l)                 0.0269     3.1        160.0     168.3
+   tau op segments Vslice                0.0081     0.9        160.0      50.9
+   tau CGR2_2 (dev_cgr22)                0.0781     9.0          4.0   19530.8
+== pv_24 ltau 1 slots n 18
+run dir /home/luis/alf-gpu/work/warp-baseline/slots_f6ed335a/runs/pv_24_slots_n18_s1_125319_2115939 (rc=0)
+cpu_time 15.820643 acc 0.4315586419753086 precG_max 7.673923165113505e-07 precP_max 0.0
+slot (exclusive)                       s/sweep   %sweep   calls/sweep  us/call
+stab_begin                               0.0018     0.2          2.0     893.7
+wrap+update (Wrap_slice, excl.)          0.2747    32.1         80.0    3434.0
+stab decompose                           0.0467     5.5          8.0    5834.0
+stab exchange                            0.0010     0.1          7.0     141.4
+stab CGR                                 0.0618     7.2          8.0    7724.1
+stabilise other (guard, phase)           0.0050     0.6          8.0     623.0
+walker_sync_g                            0.0002     0.0         79.0       3.0
+measure (excl. sync)                     0.1196    14.0         79.0    1513.9
+tau_m pass (all inside) (own, incl. its stab calls)   0.3450    40.3          1.0  344998.5
+unaccounted (inside sweep loops)         0.0000     0.0
+sweep total (sum of slots)               0.8558
+-- inside 'wrap+update' (UPROF phases, nested, device-synced, may overlap each other):
+   sequential updates                    0.2456    28.7         80.0    3069.7
+   sub blk_begin (gather)                0.0589     6.9        720.0      81.8
+   sub blk_end (submit)                  0.1083    12.7        720.0     150.5
+   sub slice-end flush                   0.0000     0.0         80.0       0.1
+   tau hopping (mmthr/l)                 0.0269     3.1        160.0     168.2
+   tau op segments Vslice                0.0081     0.9        160.0      50.7
+   tau CGR2_2 (dev_cgr22)                0.0773     9.0          4.0   19335.0
+== pv_32 ltau 0 slots n 4
+run dir /home/luis/alf-gpu/work/warp-baseline/slots_f6ed335a/runs/pv_32_slots_n4_s0_125340_2116037 (rc=0)
+cpu_time 5.5369358 acc 0.4296234130859375 precG_max 1.2939598822822498e-06 precP_max 0.0
+slot (exclusive)                       s/sweep   %sweep   calls/sweep  us/call
+stab_begin                               0.0053     0.4          2.0    2653.2
+wrap+update (Wrap_slice, excl.)          0.6148    47.2         80.0    7685.5
+stab decompose                           0.1066     8.2          8.0   13326.3
+stab exchange                            0.0018     0.1          7.0     249.3
+stab CGR                                 0.1483    11.4          8.0   18534.5
+stabilise other (guard, phase)           0.0116     0.9          8.0    1453.5
+walker_sync_g                            0.0043     0.3         79.0      54.5
+measure (excl. sync)                     0.4090    31.4         79.0    5177.4
+unaccounted (inside sweep loops)         0.0001     0.0
+sweep total (sum of slots)               1.3017
+-- inside 'wrap+update' (UPROF phases, nested, device-synced, may overlap each other):
+   sequential updates                    0.5017    38.5         80.0    6271.6
+   sub blk_begin (gather)                0.1049     8.1       1280.0      82.0
+   sub blk_end (submit)                  0.2532    19.4       1280.0     197.8
+   sub slice-end flush                   0.0000     0.0         80.0       0.2
+== pv_32 ltau 0 slots n 12
+run dir /home/luis/alf-gpu/work/warp-baseline/slots_f6ed335a/runs/pv_32_slots_n12_s0_125409_2116150 (rc=0)
+cpu_time 16.2352352 acc 0.4307403564453125 precG_max 1.2939598822822498e-06 precP_max 0.0
+slot (exclusive)                       s/sweep   %sweep   calls/sweep  us/call
+stab_begin                               0.0053     0.4          2.0    2665.5
+wrap+update (Wrap_slice, excl.)          0.6100    47.5         80.0    7625.7
+stab decompose                           0.1056     8.2          8.0   13203.9
+stab exchange                            0.0018     0.1          7.0     254.0
+stab CGR                                 0.1466    11.4          8.0   18329.1
+stabilise other (guard, phase)           0.0121     0.9          8.0    1508.4
+walker_sync_g                            0.0015     0.1         79.0      19.3
+measure (excl. sync)                     0.4016    31.3         79.0    5083.6
+unaccounted (inside sweep loops)         0.0000     0.0
+sweep total (sum of slots)               1.2847
+-- inside 'wrap+update' (UPROF phases, nested, device-synced, may overlap each other):
+   sequential updates                    0.5061    39.4         80.0    6326.4
+   sub blk_begin (gather)                0.1078     8.4       1280.0      84.2
+   sub blk_end (submit)                  0.2521    19.6       1280.0     197.0
+   sub slice-end flush                   0.0000     0.0         80.0       0.1
+== pv_32 ltau 1 slots n 2
+run dir /home/luis/alf-gpu/work/warp-baseline/slots_f6ed335a/runs/pv_32_slots_n2_s1_125449_2116315 (rc=0)
+cpu_time 5.3866911 acc 0.424676513671875 precG_max 2.221701072002702e-07 precP_max 0.0
+slot (exclusive)                       s/sweep   %sweep   calls/sweep  us/call
+stab_begin                               0.0057     0.2          2.0    2860.1
+wrap+update (Wrap_slice, excl.)          0.6351    25.0         80.0    7938.1
+stab decompose                           0.1092     4.3          8.0   13657.8
+stab exchange                            0.0018     0.1          7.0     250.4
+stab CGR                                 0.1518     6.0          8.0   18977.5
+stabilise other (guard, phase)           0.0123     0.5          8.0    1532.1
+walker_sync_g                            0.0086     0.3         79.0     108.7
+measure (excl. sync)                     0.4214    16.6         79.0    5334.4
+tau_m pass (all inside) (own, incl. its stab calls)   1.1927    47.0          1.0       nan
+unaccounted (inside sweep loops)         0.0001     0.0
+sweep total (sum of slots)               2.5386
+-- inside 'wrap+update' (UPROF phases, nested, device-synced, may overlap each other):
+   sequential updates                    0.5074    20.0         80.0    6343.2
+   sub blk_begin (gather)                0.1081     4.3       1280.0      84.5
+   sub blk_end (submit)                  0.2520     9.9       1280.0     196.9
+   sub slice-end flush                   0.0000     0.0         80.0       0.2
+   tau hopping (mmthr/l)                 0.1002     3.9        160.0     625.9
+   tau op segments Vslice                0.0199     0.8        160.0     124.4
+   tau CGR2_2 (dev_cgr22)                0.2127     8.4          4.0   53159.9
+== pv_32 ltau 1 slots n 6
+run dir /home/luis/alf-gpu/work/warp-baseline/slots_f6ed335a/runs/pv_32_slots_n6_s1_125518_2116431 (rc=0)
+cpu_time 15.2544059 acc 0.43023681640625 precG_max 1.2939598822822498e-06 precP_max 0.0
+slot (exclusive)                       s/sweep   %sweep   calls/sweep  us/call
+stab_begin                               0.0056     0.2          2.0    2797.3
+wrap+update (Wrap_slice, excl.)          0.6081    24.8         80.0    7601.4
+stab decompose                           0.1064     4.3          8.0   13302.6
+stab exchange                            0.0018     0.1          7.0     250.0
+stab CGR                                 0.1478     6.0          8.0   18470.8
+stabilise other (guard, phase)           0.0115     0.5          8.0    1440.2
+walker_sync_g                            0.0032     0.1         79.0      40.8
+measure (excl. sync)                     0.4053    16.5         79.0    5130.4
+tau_m pass (all inside) (own, incl. its stab calls)   1.1605    47.4          1.0       nan
+unaccounted (inside sweep loops)         0.0000     0.0
+sweep total (sum of slots)               2.4503
+-- inside 'wrap+update' (UPROF phases, nested, device-synced, may overlap each other):
+   sequential updates                    0.4988    20.4         80.0    6235.3
+   sub blk_begin (gather)                0.1040     4.2       1280.0      81.3
+   sub blk_end (submit)                  0.2503    10.2       1280.0     195.5
+   sub slice-end flush                   0.0000     0.0         80.0       0.1
+   tau hopping (mmthr/l)                 0.1001     4.1        160.0     625.5
+   tau op segments Vslice                0.0199     0.8        160.0     124.1
+   tau CGR2_2 (dev_cgr22)                0.2110     8.6          4.0   52760.8
+== tv_16 ltau 0 slots n 6
+run dir /home/luis/alf-gpu/work/warp-baseline/slots_f6ed335a/runs/tv_16_slots_n6_s0_125558_2116547 (rc=0)
+cpu_time 6.173661 acc 0.384375 precG_max 1.530376204289445e-11 precP_max 1.8341188969959725e-12
+slot (exclusive)                       s/sweep   %sweep   calls/sweep  us/call
+stab_begin                               0.0003     0.0          2.0     142.1
+wrap+update (Wrap_slice, excl.)          0.9329    92.9         80.0   11660.6
+stab decompose                           0.0166     1.7          8.0    2072.9
+stab exchange                            0.0007     0.1          7.0      97.5
+stab CGR                                 0.0241     2.4          8.0    3009.8
+stabilise other (guard, phase)           0.0055     0.5          8.0     689.0
+walker_sync_g                            0.0001     0.0         79.0       1.4
+measure (excl. sync)                     0.0243     2.4         79.0     307.8
+unaccounted (inside sweep loops)         0.0000     0.0
+sweep total (sum of slots)               1.0045
+-- inside 'wrap+update' (UPROF phases, nested, device-synced, may overlap each other):
+   sequential updates                    0.9135    90.9         80.0   11419.2
+   vxb host proposals                    0.0249     2.5         80.0     311.2
+   vxb k_wmats                           0.0026     0.3         80.0      32.5
+   vxb k_gather                          0.0490     4.9       3040.0      16.1
+   vxb k_vertices                        0.6240    62.1       3040.0     205.3
+   vxb flush GEMMs                       0.1245    12.4       3040.0      40.9
+   vxb k_scatter                         0.0846     8.4       3040.0      27.8
+   vxb results D->H                      0.0028     0.3         80.0      35.3
+== tv_16 ltau 0 slots n 18
+run dir /home/luis/alf-gpu/work/warp-baseline/slots_f6ed335a/runs/tv_16_slots_n18_s0_125605_2116644 (rc=0)
+cpu_time 18.3683512 acc 0.3874961247519841 precG_max 2.437757593562624e-11 precP_max 2.70314590493868e-12
+slot (exclusive)                       s/sweep   %sweep   calls/sweep  us/call
+stab_begin                               0.0002     0.0          2.0     116.4
+wrap+update (Wrap_slice, excl.)          0.9275    93.0         80.0   11594.3
+stab decompose                           0.0164     1.6          8.0    2044.7
+stab exchange                            0.0007     0.1          7.0      97.9
+stab CGR                                 0.0227     2.3          8.0    2842.0
+stabilise other (guard, phase)           0.0054     0.5          8.0     678.5
+walker_sync_g                            0.0001     0.0         79.0       1.4
+measure (excl. sync)                     0.0240     2.4         79.0     304.3
+unaccounted (inside sweep loops)         0.0000     0.0
+sweep total (sum of slots)               0.9972
+-- inside 'wrap+update' (UPROF phases, nested, device-synced, may overlap each other):
+   sequential updates                    0.9084    91.1         80.0   11354.7
+   vxb host proposals                    0.0249     2.5         80.0     311.6
+   vxb k_wmats                           0.0026     0.3         80.0      32.9
+   vxb k_gather                          0.0490     4.9       3040.0      16.1
+   vxb k_vertices                        0.6258    62.8       3040.0     205.9
+   vxb flush GEMMs                       0.1177    11.8       3040.0      38.7
+   vxb k_scatter                         0.0845     8.5       3040.0      27.8
+   vxb results D->H                      0.0028     0.3         80.0      35.3
+== tv_16 ltau 1 slots n 5
+run dir /home/luis/alf-gpu/work/warp-baseline/slots_f6ed335a/runs/tv_16_slots_n5_s1_125625_2116692 (rc=0)
+cpu_time 5.7655239 acc 0.3836774553571429 precG_max 9.825567290960002e-12 precP_max 1.8341188969959725e-12
+slot (exclusive)                       s/sweep   %sweep   calls/sweep  us/call
+stab_begin                               0.0004     0.0          2.0     185.4
+wrap+update (Wrap_slice, excl.)          0.9353    83.2         80.0   11691.6
+stab decompose                           0.0166     1.5          8.0    2081.2
+stab exchange                            0.0007     0.1          7.0      97.0
+stab CGR                                 0.0245     2.2          8.0    3066.4
+stabilise other (guard, phase)           0.0056     0.5          8.0     703.3
+walker_sync_g                            0.0001     0.0         79.0       1.4
+measure (excl. sync)                     0.0244     2.2         79.0     309.2
+tau_m pass (all inside) (own, incl. its stab calls)   0.1164    10.4          1.0  116440.2
+unaccounted (inside sweep loops)         0.0000     0.0
+sweep total (sum of slots)               1.1242
+-- inside 'wrap+update' (UPROF phases, nested, device-synced, may overlap each other):
+   sequential updates                    0.9160    81.5         80.0   11450.1
+   vxb host proposals                    0.0249     2.2         80.0     310.7
+   vxb k_wmats                           0.0027     0.2         80.0      33.5
+   vxb k_gather                          0.0483     4.3       3040.0      15.9
+   vxb k_vertices                        0.6237    55.5       3040.0     205.2
+   vxb flush GEMMs                       0.1279    11.4       3040.0      42.1
+   vxb k_scatter                         0.0846     7.5       3040.0      27.8
+   vxb results D->H                      0.0028     0.2         80.0      35.0
+   tau hopping (mmthr/l)                 0.0191     1.7        160.0     119.1
+   tau op segments Vslice                0.0289     2.6        160.0     180.8
+   tau CGR2_2 (dev_cgr22)                0.0274     2.4          4.0    6848.0
+== tv_16 ltau 1 slots n 15
+run dir /home/luis/alf-gpu/work/warp-baseline/slots_f6ed335a/runs/tv_16_slots_n15_s1_125632_2116727 (rc=0)
+cpu_time 17.0698281 acc 0.3871279761904762 precG_max 2.437757593562624e-11 precP_max 2.70314590493868e-12
+slot (exclusive)                       s/sweep   %sweep   calls/sweep  us/call
+stab_begin                               0.0003     0.0          2.0     164.3
+wrap+update (Wrap_slice, excl.)          0.9298    83.5         80.0   11622.9
+stab decompose                           0.0163     1.5          8.0    2036.2
+stab exchange                            0.0007     0.1          7.0      98.2
+stab CGR                                 0.0229     2.1          8.0    2858.2
+stabilise other (guard, phase)           0.0058     0.5          8.0     719.3
+walker_sync_g                            0.0001     0.0         79.0       1.4
+measure (excl. sync)                     0.0241     2.2         79.0     305.0
+tau_m pass (all inside) (own, incl. its stab calls)   0.1132    10.2          1.0  113200.4
+unaccounted (inside sweep loops)         0.0000     0.0
+sweep total (sum of slots)               1.1132
+-- inside 'wrap+update' (UPROF phases, nested, device-synced, may overlap each other):
+   sequential updates                    0.9106    81.8         80.0   11382.7
+   vxb host proposals                    0.0251     2.3         80.0     313.6
+   vxb k_wmats                           0.0027     0.2         80.0      33.8
+   vxb k_gather                          0.0485     4.4       3040.0      15.9
+   vxb k_vertices                        0.6257    56.2       3040.0     205.8
+   vxb flush GEMMs                       0.1201    10.8       3040.0      39.5
+   vxb k_scatter                         0.0849     7.6       3040.0      27.9
+   vxb results D->H                      0.0028     0.3         80.0      34.8
+   tau hopping (mmthr/l)                 0.0193     1.7        160.0     120.4
+   tau op segments Vslice                0.0290     2.6        160.0     181.0
+   tau CGR2_2 (dev_cgr22)                0.0240     2.2          4.0    5996.7
+== tv_24 ltau 0 slots n 3
+run dir /home/luis/alf-gpu/work/warp-baseline/slots_f6ed335a/runs/tv_24_slots_n3_s0_125651_2116825 (rc=0)
+cpu_time 7.5344112 acc 0.3792431382275132 precG_max 9.100496586952722e-11 precP_max 8.616021989676075e-12
+slot (exclusive)                       s/sweep   %sweep   calls/sweep  us/call
+stab_begin                               0.0016     0.1          2.0     797.7
+wrap+update (Wrap_slice, excl.)          2.2691    92.3         80.0   28363.4
+stab decompose                           0.0486     2.0          8.0    6068.8
+stab exchange                            0.0010     0.0          7.0     140.5
+stab CGR                                 0.0617     2.5          8.0    7713.9
+stabilise other (guard, phase)           0.0134     0.5          8.0    1677.6
+walker_sync_g                            0.0001     0.0         79.0       1.5
+measure (excl. sync)                     0.0627     2.6         79.0     794.1
+unaccounted (inside sweep loops)         0.0000     0.0
+sweep total (sum of slots)               2.4583
+-- inside 'wrap+update' (UPROF phases, nested, device-synced, may overlap each other):
+   sequential updates                    2.2358    90.9         80.0   27946.9
+   vxb host proposals                    0.0464     1.9         80.0     579.7
+   vxb k_wmats                           0.0033     0.1         80.0      41.1
+   vxb k_gather                          0.1301     5.3       6720.0      19.4
+   vxb k_vertices                        1.4255    58.0       6720.0     212.1
+   vxb flush GEMMs                       0.4186    17.0       6720.0      62.3
+   vxb k_scatter                         0.2052     8.3       6720.0      30.5
+   vxb results D->H                      0.0038     0.2         80.0      47.9
+== tv_24 ltau 0 slots n 9
+run dir /home/luis/alf-gpu/work/warp-baseline/slots_f6ed335a/runs/tv_24_slots_n9_s0_125701_2116865 (rc=0)
+cpu_time 22.4660549 acc 0.3858038470017637 precG_max 9.100496586952722e-11 precP_max 1.1499543137924196e-11
+slot (exclusive)                       s/sweep   %sweep   calls/sweep  us/call
+stab_begin                               0.0016     0.1          2.0     804.1
+wrap+update (Wrap_slice, excl.)          2.2671    92.5         80.0   28339.0
+stab decompose                           0.0452     1.8          8.0    5644.2
+stab exchange                            0.0010     0.0          7.0     140.7
+stab CGR                                 0.0600     2.4          8.0    7499.2
+stabilise other (guard, phase)           0.0132     0.5          8.0    1654.7
+walker_sync_g                            0.0001     0.0         79.0       1.4
+measure (excl. sync)                     0.0616     2.5         79.0     779.2
+unaccounted (inside sweep loops)         0.0000     0.0
+sweep total (sum of slots)               2.4498
+-- inside 'wrap+update' (UPROF phases, nested, device-synced, may overlap each other):
+   sequential updates                    2.2351    91.2         80.0   27939.2
+   vxb host proposals                    0.0461     1.9         80.0     576.6
+   vxb k_wmats                           0.0033     0.1         80.0      40.9
+   vxb k_gather                          0.1294     5.3       6720.0      19.3
+   vxb k_vertices                        1.4295    58.4       6720.0     212.7
+   vxb flush GEMMs                       0.4173    17.0       6720.0      62.1
+   vxb k_scatter                         0.2038     8.3       6720.0      30.3
+   vxb results D->H                      0.0038     0.2         80.0      47.7
+== tv_24 ltau 1 slots n 2
+run dir /home/luis/alf-gpu/work/warp-baseline/slots_f6ed335a/runs/tv_24_slots_n2_s1_125725_2116975 (rc=0)
+cpu_time 5.6995361 acc 0.3748077876984127 precG_max 9.100496586952722e-11 precP_max 8.616021989676075e-12
+slot (exclusive)                       s/sweep   %sweep   calls/sweep  us/call
+stab_begin                               0.0019     0.1          2.0     928.0
+wrap+update (Wrap_slice, excl.)          2.2726    82.1         80.0   28407.7
+stab decompose                           0.0508     1.8          8.0    6348.6
+stab exchange                            0.0009     0.0          7.0     139.3
+stab CGR                                 0.0633     2.3          8.0    7907.4
+stabilise other (guard, phase)           0.0132     0.5          8.0    1658.1
+walker_sync_g                            0.0001     0.0         79.0       1.4
+measure (excl. sync)                     0.0630     2.3         79.0     797.8
+tau_m pass (all inside) (own, incl. its stab calls)   0.3009    10.9          1.0  300940.4
+unaccounted (inside sweep loops)         0.0001     0.0
+sweep total (sum of slots)               2.7668
+-- inside 'wrap+update' (UPROF phases, nested, device-synced, may overlap each other):
+   sequential updates                    2.2381    80.9         80.0   27976.5
+   vxb host proposals                    0.0474     1.7         80.0     592.7
+   vxb k_wmats                           0.0033     0.1         80.0      41.2
+   vxb k_gather                          0.1306     4.7       6720.0      19.4
+   vxb k_vertices                        1.4256    51.5       6720.0     212.1
+   vxb flush GEMMs                       0.4184    15.1       6720.0      62.3
+   vxb k_scatter                         0.2056     7.4       6720.0      30.6
+   vxb results D->H                      0.0037     0.1         80.0      46.9
+   tau hopping (mmthr/l)                 0.0316     1.1        160.0     197.2
+   tau op segments Vslice                0.0722     2.6        160.0     451.2
+   tau CGR2_2 (dev_cgr22)                0.0801     2.9          4.0   20042.2
+== tv_24 ltau 1 slots n 6
+run dir /home/luis/alf-gpu/work/warp-baseline/slots_f6ed335a/runs/tv_24_slots_n6_s1_125733_2117012 (rc=0)
+cpu_time 16.8566661 acc 0.3839595734126984 precG_max 9.100496586952722e-11 precP_max 8.616021989676075e-12
+slot (exclusive)                       s/sweep   %sweep   calls/sweep  us/call
+stab_begin                               0.0018     0.1          2.0     872.4
+wrap+update (Wrap_slice, excl.)          2.2710    82.5         80.0   28387.5
+stab decompose                           0.0461     1.7          8.0    5768.8
+stab exchange                            0.0010     0.0          7.0     139.9
+stab CGR                                 0.0607     2.2          8.0    7593.0
+stabilise other (guard, phase)           0.0135     0.5          8.0    1692.2
+walker_sync_g                            0.0001     0.0         79.0       1.4
+measure (excl. sync)                     0.0617     2.2         79.0     781.2
+tau_m pass (all inside) (own, incl. its stab calls)   0.2967    10.8          1.0  296726.5
+unaccounted (inside sweep loops)         0.0000     0.0
+sweep total (sum of slots)               2.7528
+-- inside 'wrap+update' (UPROF phases, nested, device-synced, may overlap each other):
+   sequential updates                    2.2384    81.3         80.0   27980.1
+   vxb host proposals                    0.0463     1.7         80.0     579.1
+   vxb k_wmats                           0.0033     0.1         80.0      41.2
+   vxb k_gather                          0.1306     4.7       6720.0      19.4
+   vxb k_vertices                        1.4295    51.9       6720.0     212.7
+   vxb flush GEMMs                       0.4172    15.2       6720.0      62.1
+   vxb k_scatter                         0.2055     7.5       6720.0      30.6
+   vxb results D->H                      0.0038     0.1         80.0      47.6
+   tau hopping (mmthr/l)                 0.0314     1.1        160.0     196.3
+   tau op segments Vslice                0.0725     2.6        160.0     453.1
+   tau CGR2_2 (dev_cgr22)                0.0765     2.8          4.0   19135.9
+== tv_32 ltau 0 slots n 1
+run dir /home/luis/alf-gpu/work/warp-baseline/slots_f6ed335a/runs/tv_32_slots_n1_s0_125752_2117110 (rc=0)
+cpu_time 5.551949 acc 0.3618966238839286 precG_max 1.4886671979930457e-11 precP_max 4.582541141434424e-12
+slot (exclusive)                       s/sweep   %sweep   calls/sweep  us/call
+stab_begin                               0.0058     0.1          2.0    2924.4
+wrap+update (Wrap_slice, excl.)          4.8536    90.3         80.0   60669.6
+stab decompose                           0.1141     2.1          8.0   14265.4
+stab exchange                            0.0017     0.0          7.0     247.8
+stab CGR                                 0.1527     2.8          8.0   19088.2
+stabilise other (guard, phase)           0.0267     0.5          8.0    3331.9
+walker_sync_g                            0.0001     0.0         79.0       1.4
+measure (excl. sync)                     0.2192     4.1         79.0    2774.1
+unaccounted (inside sweep loops)         0.0001     0.0
+sweep total (sum of slots)               5.3740
+-- inside 'wrap+update' (UPROF phases, nested, device-synced, may overlap each other):
+   sequential updates                    4.7735    88.8         80.0   59668.3
+   vxb host proposals                    0.0789     1.5         80.0     986.3
+   vxb k_wmats                           0.0041     0.1         80.0      50.9
+   vxb k_gather                          0.2915     5.4      12000.0      24.3
+   vxb k_vertices                        2.6069    48.5      12000.0     217.2
+   vxb flush GEMMs                       1.3707    25.5      12000.0     114.2
+   vxb k_scatter                         0.4079     7.6      12000.0      34.0
+   vxb results D->H                      0.0052     0.1         80.0      64.8
+== tv_32 ltau 0 slots n 3
+run dir /home/luis/alf-gpu/work/warp-baseline/slots_f6ed335a/runs/tv_32_slots_n3_s0_125807_2117212 (rc=0)
+cpu_time 16.4692919 acc 0.3792887369791667 precG_max 1.2019362278533417e-09 precP_max 2.054321680433383e-11
+slot (exclusive)                       s/sweep   %sweep   calls/sweep  us/call
+stab_begin                               0.0059     0.1          2.0    2954.7
+wrap+update (Wrap_slice, excl.)          4.8620    90.7         80.0   60775.4
+stab decompose                           0.1055     2.0          8.0   13189.7
+stab exchange                            0.0017     0.0          7.0     249.1
+stab CGR                                 0.1455     2.7          8.0   18185.6
+stabilise other (guard, phase)           0.0263     0.5          8.0    3290.6
+walker_sync_g                            0.0001     0.0         79.0       1.5
+measure (excl. sync)                     0.2155     4.0         79.0    2728.1
+unaccounted (inside sweep loops)         0.0000     0.0
+sweep total (sum of slots)               5.3627
+-- inside 'wrap+update' (UPROF phases, nested, device-synced, may overlap each other):
+   sequential updates                    4.7907    89.3         80.0   59883.6
+   vxb host proposals                    0.0777     1.4         80.0     971.7
+   vxb k_wmats                           0.0041     0.1         80.0      50.9
+   vxb k_gather                          0.2912     5.4      12000.0      24.3
+   vxb k_vertices                        2.6353    49.1      12000.0     219.6
+   vxb flush GEMMs                       1.3643    25.4      12000.0     113.7
+   vxb k_scatter                         0.4083     7.6      12000.0      34.0
+   vxb results D->H                      0.0051     0.1         80.0      64.1
+== tv_32 ltau 1 slots n 1
+run dir /home/luis/alf-gpu/work/warp-baseline/slots_f6ed335a/runs/tv_32_slots_n1_s1_125833_2117267 (rc=0)
+cpu_time 6.50927 acc 0.3618966238839286 precG_max 1.4886671979930457e-11 precP_max 4.582541141434424e-12
+slot (exclusive)                       s/sweep   %sweep   calls/sweep  us/call
+stab_begin                               0.0061     0.1          2.0    3038.6
+wrap+update (Wrap_slice, excl.)          4.8582    77.9         80.0   60727.3
+stab decompose                           0.1142     1.8          8.0   14272.8
+stab exchange                            0.0017     0.0          7.0     249.8
+stab CGR                                 0.1531     2.5          8.0   19143.0
+stabilise other (guard, phase)           0.0265     0.4          8.0    3316.3
+walker_sync_g                            0.0001     0.0         79.0       1.4
+measure (excl. sync)                     0.2196     3.5         79.0    2780.0
+tau_m pass (all inside) (own, incl. its stab calls)   0.8562    13.7          1.0  856242.9
+unaccounted (inside sweep loops)         0.0000     0.0
+sweep total (sum of slots)               6.2357
+-- inside 'wrap+update' (UPROF phases, nested, device-synced, may overlap each other):
+   sequential updates                    4.7748    76.6         80.0   59684.6
+   vxb host proposals                    0.0789     1.3         80.0     986.6
+   vxb k_wmats                           0.0041     0.1         80.0      50.9
+   vxb k_gather                          0.2903     4.7      12000.0      24.2
+   vxb k_vertices                        2.6059    41.8      12000.0     217.2
+   vxb flush GEMMs                       1.3733    22.0      12000.0     114.4
+   vxb k_scatter                         0.4101     6.6      12000.0      34.2
+   vxb results D->H                      0.0051     0.1         80.0      63.8
+   tau hopping (mmthr/l)                 0.0664     1.1        160.0     415.2
+   tau op segments Vslice                0.1828     2.9        160.0    1142.7
+   tau CGR2_2 (dev_cgr22)                0.2182     3.5          4.0   54550.8
+== tv_32 ltau 1 slots n 3
+run dir /home/luis/alf-gpu/work/warp-baseline/slots_f6ed335a/runs/tv_32_slots_n3_s1_125849_2117359 (rc=0)
+cpu_time 19.100159 acc 0.3792887369791667 precG_max 1.2019362278533417e-09 precP_max 2.054321680433383e-11
+slot (exclusive)                       s/sweep   %sweep   calls/sweep  us/call
+stab_begin                               0.0060     0.1          2.0    2978.8
+wrap+update (Wrap_slice, excl.)          4.8627    78.3         80.0   60783.4
+stab decompose                           0.1054     1.7          8.0   13174.3
+stab exchange                            0.0017     0.0          7.0     249.2
+stab CGR                                 0.1456     2.3          8.0   18200.8
+stabilise other (guard, phase)           0.0270     0.4          8.0    3369.4
+walker_sync_g                            0.0001     0.0         79.0       1.5
+measure (excl. sync)                     0.2159     3.5         79.0    2733.1
+tau_m pass (all inside) (own, incl. its stab calls)   0.8445    13.6          1.0  844498.3
+unaccounted (inside sweep loops)         0.0000     0.0
+sweep total (sum of slots)               6.2089
+-- inside 'wrap+update' (UPROF phases, nested, device-synced, may overlap each other):
+   sequential updates                    4.7911    77.2         80.0   59888.5
+   vxb host proposals                    0.0782     1.3         80.0     977.5
+   vxb k_wmats                           0.0040     0.1         80.0      50.3
+   vxb k_gather                          0.2892     4.7      12000.0      24.1
+   vxb k_vertices                        2.6357    42.4      12000.0     219.6
+   vxb flush GEMMs                       1.3648    22.0      12000.0     113.7
+   vxb k_scatter                         0.4093     6.6      12000.0      34.1
+   vxb results D->H                      0.0055     0.1         80.0      68.4
+   tau hopping (mmthr/l)                 0.0663     1.1        160.0     414.5
+   tau op segments Vslice                0.1827     2.9        160.0    1141.6
+   tau CGR2_2 (dev_cgr22)                0.2097     3.4          4.0   52436.4
+== kondo_12 ltau 0 slots n 16
+run dir /home/luis/alf-gpu/work/warp-baseline/slots_f6ed335a/runs/kondo_12_slots_n16_s0_125918_2117475 (rc=0)
+cpu_time 5.9273381 acc 0.4084771050347222 precG_max 2.8551831228623662e-11 precP_max 3.940709731144815e-11
+slot (exclusive)                       s/sweep   %sweep   calls/sweep  us/call
+stab_begin                               0.0003     0.1          2.0     146.4
+wrap+update (Wrap_slice, excl.)          0.2658    74.7         80.0    3322.7
+stab decompose                           0.0191     5.4          8.0    2392.2
+stab exchange                            0.0007     0.2          7.0     102.9
+stab CGR                                 0.0278     7.8          8.0    3475.8
+stabilise other (guard, phase)           0.0020     0.6          8.0     245.8
+walker_sync_g                            0.0001     0.0         79.0       1.4
+measure (excl. sync)                     0.0400    11.2         79.0     506.3
+unaccounted (inside sweep loops)         0.0000     0.0
+sweep total (sum of slots)               0.3559
+-- inside 'wrap+update' (UPROF phases, nested, device-synced, may overlap each other):
+   sequential updates                    0.2469    69.4         80.0    3086.0
+   vxb host proposals                    0.0136     3.8         80.0     170.0
+   vxb k_wmats                           0.0025     0.7         80.0      31.6
+   vxb k_gather                          0.0123     3.4        720.0      17.0
+   vxb k_vertices                        0.1658    46.6        720.0     230.2
+   vxb flush GEMMs                       0.0287     8.1        720.0      39.8
+   vxb k_scatter                         0.0212     6.0        720.0      29.5
+   vxb results D->H                      0.0024     0.7         80.0      29.7
+== kondo_12 ltau 0 slots n 48
+run dir /home/luis/alf-gpu/work/warp-baseline/slots_f6ed335a/runs/kondo_12_slots_n48_s0_125925_2117513 (rc=0)
+cpu_time 17.6996801 acc 0.4087167245370371 precG_max 1.1122143393299025e-10 precP_max 9.633547945746171e-11
+slot (exclusive)                       s/sweep   %sweep   calls/sweep  us/call
+stab_begin                               0.0002     0.1          2.0     122.6
+wrap+update (Wrap_slice, excl.)          0.2658    75.0         80.0    3322.6
+stab decompose                           0.0191     5.4          8.0    2387.8
+stab exchange                            0.0007     0.2          7.0     104.0
+stab CGR                                 0.0267     7.5          8.0    3336.3
+stabilise other (guard, phase)           0.0020     0.6          8.0     244.5
+walker_sync_g                            0.0001     0.0         79.0       1.5
+measure (excl. sync)                     0.0399    11.2         79.0     504.4
+unaccounted (inside sweep loops)         0.0000     0.0
+sweep total (sum of slots)               0.3545
+-- inside 'wrap+update' (UPROF phases, nested, device-synced, may overlap each other):
+   sequential updates                    0.2469    69.6         80.0    3086.2
+   vxb host proposals                    0.0137     3.9         80.0     171.7
+   vxb k_wmats                           0.0025     0.7         80.0      31.7
+   vxb k_gather                          0.0123     3.5        720.0      17.1
+   vxb k_vertices                        0.1657    46.7        720.0     230.1
+   vxb flush GEMMs                       0.0286     8.1        720.0      39.7
+   vxb k_scatter                         0.0213     6.0        720.0      29.5
+   vxb results D->H                      0.0024     0.7         80.0      30.0
+== kondo_12 ltau 1 slots n 12
+run dir /home/luis/alf-gpu/work/warp-baseline/slots_f6ed335a/runs/kondo_12_slots_n12_s1_125944_2117658 (rc=0)
+cpu_time 5.7300229 acc 0.4074761284722222 precG_max 2.8551831228623662e-11 precP_max 2.1272022040683998e-11
+slot (exclusive)                       s/sweep   %sweep   calls/sweep  us/call
+stab_begin                               0.0004     0.1          2.0     197.5
+wrap+update (Wrap_slice, excl.)          0.2659    57.8         80.0    3323.8
+stab decompose                           0.0192     4.2          8.0    2397.9
+stab exchange                            0.0007     0.2          7.0     104.0
+stab CGR                                 0.0284     6.2          8.0    3548.6
+stabilise other (guard, phase)           0.0021     0.4          8.0     256.5
+walker_sync_g                            0.0001     0.0         79.0       1.5
+measure (excl. sync)                     0.0400     8.7         79.0     506.6
+tau_m pass (all inside) (own, incl. its stab calls)   0.1030    22.4          1.0  103036.5
+unaccounted (inside sweep loops)         0.0000     0.0
+sweep total (sum of slots)               0.4599
+-- inside 'wrap+update' (UPROF phases, nested, device-synced, may overlap each other):
+   sequential updates                    0.2469    53.7         80.0    3086.5
+   vxb host proposals                    0.0136     3.0         80.0     170.4
+   vxb k_wmats                           0.0025     0.5         80.0      31.2
+   vxb k_gather                          0.0122     2.7        720.0      17.0
+   vxb k_vertices                        0.1656    36.0        720.0     230.1
+   vxb flush GEMMs                       0.0287     6.2        720.0      39.8
+   vxb k_scatter                         0.0214     4.7        720.0      29.7
+   vxb results D->H                      0.0024     0.5         80.0      29.6
+   tau hopping (mmthr/l)                 0.0187     4.1        160.0     117.0
+   tau op segments Vslice                0.0093     2.0        160.0      58.4
+   tau CGR2_2 (dev_cgr22)                0.0276     6.0          4.0    6895.3
+== kondo_12 ltau 1 slots n 36
+run dir /home/luis/alf-gpu/work/warp-baseline/slots_f6ed335a/runs/kondo_12_slots_n36_s1_125951_2117696 (rc=0)
+cpu_time 17.0308502 acc 0.4088831018518518 precG_max 1.1122143393299025e-10 precP_max 9.633547945746171e-11
+slot (exclusive)                       s/sweep   %sweep   calls/sweep  us/call
+stab_begin                               0.0003     0.1          2.0     162.7
+wrap+update (Wrap_slice, excl.)          0.2664    58.2         80.0    3329.8
+stab decompose                           0.0191     4.2          8.0    2390.9
+stab exchange                            0.0007     0.2          7.0     105.1
+stab CGR                                 0.0269     5.9          8.0    3366.8
+stabilise other (guard, phase)           0.0020     0.4          8.0     252.4
+walker_sync_g                            0.0001     0.0         79.0       1.5
+measure (excl. sync)                     0.0398     8.7         79.0     504.0
+tau_m pass (all inside) (own, incl. its stab calls)   0.1024    22.4          1.0  102362.5
+unaccounted (inside sweep loops)         0.0000     0.0
+sweep total (sum of slots)               0.4578
+-- inside 'wrap+update' (UPROF phases, nested, device-synced, may overlap each other):
+   sequential updates                    0.2474    54.0         80.0    3092.2
+   vxb host proposals                    0.0137     3.0         80.0     170.7
+   vxb k_wmats                           0.0025     0.5         80.0      31.4
+   vxb k_gather                          0.0123     2.7        720.0      17.1
+   vxb k_vertices                        0.1659    36.2        720.0     230.4
+   vxb flush GEMMs                       0.0290     6.3        720.0      40.2
+   vxb k_scatter                         0.0213     4.6        720.0      29.5
+   vxb results D->H                      0.0024     0.5         80.0      29.7
+   tau hopping (mmthr/l)                 0.0188     4.1        160.0     117.3
+   tau op segments Vslice                0.0094     2.1        160.0      58.8
+   tau CGR2_2 (dev_cgr22)                0.0269     5.9          4.0    6735.6
+== kondo_16 ltau 0 slots n 9
+run dir /home/luis/alf-gpu/work/warp-baseline/slots_f6ed335a/runs/kondo_16_slots_n9_s0_130009_2117745 (rc=0)
+cpu_time 6.0871182 acc 0.4061279296875 precG_max 6.117622267912767e-11 precP_max 2.2204003464877988e-11
+slot (exclusive)                       s/sweep   %sweep   calls/sweep  us/call
+stab_begin                               0.0013     0.2          2.0     638.4
+wrap+update (Wrap_slice, excl.)          0.4877    74.8         80.0    6096.4
+stab decompose                           0.0391     6.0          8.0    4891.5
+stab exchange                            0.0009     0.1          7.0     132.3
+stab CGR                                 0.0517     7.9          8.0    6467.2
+stabilise other (guard, phase)           0.0042     0.6          8.0     525.8
+walker_sync_g                            0.0001     0.0         79.0       1.5
+measure (excl. sync)                     0.0672    10.3         79.0     851.0
+unaccounted (inside sweep loops)         0.0001     0.0
+sweep total (sum of slots)               0.6524
+-- inside 'wrap+update' (UPROF phases, nested, device-synced, may overlap each other):
+   sequential updates                    0.4603    70.6         80.0    5754.1
+   vxb host proposals                    0.0175     2.7         80.0     218.2
+   vxb k_wmats                           0.0028     0.4         80.0      34.6
+   vxb k_gather                          0.0252     3.9       1280.0      19.7
+   vxb k_vertices                        0.3007    46.1       1280.0     234.9
+   vxb flush GEMMs                       0.0705    10.8       1280.0      55.1
+   vxb k_scatter                         0.0403     6.2       1280.0      31.5
+   vxb results D->H                      0.0026     0.4         80.0      32.6
+== kondo_16 ltau 0 slots n 27
+run dir /home/luis/alf-gpu/work/warp-baseline/slots_f6ed335a/runs/kondo_16_slots_n27_s0_130017_2117838 (rc=0)
+cpu_time 18.019346 acc 0.4069064670138889 precG_max 9.591259370891684e-11 precP_max 9.956186129540385e-11
+slot (exclusive)                       s/sweep   %sweep   calls/sweep  us/call
+stab_begin                               0.0010     0.2          2.0     494.5
+wrap+update (Wrap_slice, excl.)          0.4835    75.0         80.0    6043.5
+stab decompose                           0.0379     5.9          8.0    4741.4
+stab exchange                            0.0009     0.1          7.0     131.9
+stab CGR                                 0.0508     7.9          8.0    6348.4
+stabilise other (guard, phase)           0.0039     0.6          8.0     489.6
+walker_sync_g                            0.0001     0.0         79.0       1.5
+measure (excl. sync)                     0.0666    10.3         79.0     842.5
+unaccounted (inside sweep loops)         0.0000     0.0
+sweep total (sum of slots)               0.6447
+-- inside 'wrap+update' (UPROF phases, nested, device-synced, may overlap each other):
+   sequential updates                    0.4566    70.8         80.0    5707.3
+   vxb host proposals                    0.0174     2.7         80.0     218.0
+   vxb k_wmats                           0.0028     0.4         80.0      34.6
+   vxb k_gather                          0.0251     3.9       1280.0      19.6
+   vxb k_vertices                        0.2980    46.2       1280.0     232.8
+   vxb flush GEMMs                       0.0699    10.8       1280.0      54.6
+   vxb k_scatter                         0.0402     6.2       1280.0      31.4
+   vxb results D->H                      0.0026     0.4         80.0      32.6
+== kondo_16 ltau 1 slots n 7
+run dir /home/luis/alf-gpu/work/warp-baseline/slots_f6ed335a/runs/kondo_16_slots_n7_s1_130038_2117888 (rc=0)
+cpu_time 6.169585 acc 0.40703125 precG_max 4.551785995882549e-11 precP_max 2.2204003464877988e-11
+slot (exclusive)                       s/sweep   %sweep   calls/sweep  us/call
+stab_begin                               0.0012     0.1          2.0     608.1
+wrap+update (Wrap_slice, excl.)          0.4875    57.5         80.0    6093.7
+stab decompose                           0.0399     4.7          8.0    4981.6
+stab exchange                            0.0009     0.1          7.0     132.2
+stab CGR                                 0.0523     6.2          8.0    6537.1
+stabilise other (guard, phase)           0.0041     0.5          8.0     517.0
+walker_sync_g                            0.0001     0.0         79.0       1.5
+measure (excl. sync)                     0.0670     7.9         79.0     847.8
+tau_m pass (all inside) (own, incl. its stab calls)   0.1953    23.0          1.0  195288.1
+unaccounted (inside sweep loops)         0.0000     0.0
+sweep total (sum of slots)               0.8483
+-- inside 'wrap+update' (UPROF phases, nested, device-synced, may overlap each other):
+   sequential updates                    0.4600    54.2         80.0    5750.4
+   vxb host proposals                    0.0174     2.1         80.0     218.0
+   vxb k_wmats                           0.0028     0.3         80.0      35.0
+   vxb k_gather                          0.0255     3.0       1280.0      19.9
+   vxb k_vertices                        0.3008    35.5       1280.0     235.0
+   vxb flush GEMMs                       0.0700     8.2       1280.0      54.6
+   vxb k_scatter                         0.0401     4.7       1280.0      31.3
+   vxb results D->H                      0.0026     0.3         80.0      32.3
+   tau hopping (mmthr/l)                 0.0265     3.1        160.0     165.5
+   tau op segments Vslice                0.0162     1.9        160.0     101.3
+   tau CGR2_2 (dev_cgr22)                0.0610     7.2          4.0   15254.7
+== kondo_16 ltau 1 slots n 21
+run dir /home/luis/alf-gpu/work/warp-baseline/slots_f6ed335a/runs/kondo_16_slots_n21_s1_130046_2117974 (rc=0)
+cpu_time 18.134414 acc 0.4066301618303572 precG_max 6.117622267912767e-11 precP_max 3.181625938193816e-11
+slot (exclusive)                       s/sweep   %sweep   calls/sweep  us/call
+stab_begin                               0.0011     0.1          2.0     542.5
+wrap+update (Wrap_slice, excl.)          0.4822    57.6         80.0    6028.1
+stab decompose                           0.0380     4.5          8.0    4752.6
+stab exchange                            0.0009     0.1          7.0     132.9
+stab CGR                                 0.0509     6.1          8.0    6364.6
+stabilise other (guard, phase)           0.0040     0.5          8.0     501.1
+walker_sync_g                            0.0001     0.0         79.0       1.5
+measure (excl. sync)                     0.0662     7.9         79.0     838.1
+tau_m pass (all inside) (own, incl. its stab calls)   0.1939    23.2          1.0  193914.5
+unaccounted (inside sweep loops)         0.0000     0.0
+sweep total (sum of slots)               0.8375
+-- inside 'wrap+update' (UPROF phases, nested, device-synced, may overlap each other):
+   sequential updates                    0.4553    54.4         80.0    5691.5
+   vxb host proposals                    0.0175     2.1         80.0     218.6
+   vxb k_wmats                           0.0027     0.3         80.0      34.3
+   vxb k_gather                          0.0254     3.0       1280.0      19.9
+   vxb k_vertices                        0.2974    35.5       1280.0     232.3
+   vxb flush GEMMs                       0.0690     8.2       1280.0      53.9
+   vxb k_scatter                         0.0401     4.8       1280.0      31.3
+   vxb results D->H                      0.0026     0.3         80.0      32.7
+   tau hopping (mmthr/l)                 0.0266     3.2        160.0     166.3
+   tau op segments Vslice                0.0163     1.9        160.0     101.6
+   tau CGR2_2 (dev_cgr22)                0.0598     7.1          4.0   14960.3
+== kondo_24 ltau 0 slots n 3
+run dir /home/luis/alf-gpu/work/warp-baseline/slots_f6ed335a/runs/kondo_24_slots_n3_s0_130106_2118026 (rc=0)
+cpu_time 6.368299 acc 0.4014793113425926 precG_max 2.5630169608855428e-11 precP_max 2.4651110313887126e-11
+slot (exclusive)                       s/sweep   %sweep   calls/sweep  us/call
+stab_begin                               0.0067     0.3          2.0    3356.2
+wrap+update (Wrap_slice, excl.)          1.3718    67.4         80.0   17147.9
+stab decompose                           0.1304     6.4          8.0   16304.1
+stab exchange                            0.0020     0.1          7.0     291.7
+stab CGR                                 0.1811     8.9          8.0   22632.8
+stabilise other (guard, phase)           0.0134     0.7          8.0    1670.2
+walker_sync_g                            0.0001     0.0         79.0       1.4
+measure (excl. sync)                     0.3301    16.2         79.0    4178.8
+unaccounted (inside sweep loops)         0.0000     0.0
+sweep total (sum of slots)               2.0357
+-- inside 'wrap+update' (UPROF phases, nested, device-synced, may overlap each other):
+   sequential updates                    1.2989    63.8         80.0   16235.7
+   vxb host proposals                    0.0275     1.4         80.0     344.2
+   vxb k_wmats                           0.0028     0.1         80.0      35.0
+   vxb k_gather                          0.0751     3.7       2880.0      26.1
+   vxb k_vertices                        0.6932    34.1       2880.0     240.7
+   vxb flush GEMMs                       0.3957    19.4       2880.0     137.4
+   vxb k_scatter                         0.0989     4.9       2880.0      34.3
+   vxb results D->H                      0.0031     0.2         80.0      39.0
+== kondo_24 ltau 0 slots n 9
+run dir /home/luis/alf-gpu/work/warp-baseline/slots_f6ed335a/runs/kondo_24_slots_n9_s0_130119_2118121 (rc=0)
+cpu_time 18.806741 acc 0.4055145640432099 precG_max 8.349109256450813e-11 precP_max 7.321351791161118e-11
+slot (exclusive)                       s/sweep   %sweep   calls/sweep  us/call
+stab_begin                               0.0066     0.3          2.0    3319.9
+wrap+update (Wrap_slice, excl.)          1.3620    67.5         80.0   17024.5
+stab decompose                           0.1269     6.3          8.0   15865.2
+stab exchange                            0.0020     0.1          7.0     292.8
+stab CGR                                 0.1786     8.9          8.0   22328.4
+stabilise other (guard, phase)           0.0132     0.7          8.0    1655.5
+walker_sync_g                            0.0001     0.0         79.0       1.4
+measure (excl. sync)                     0.3276    16.2         79.0    4146.6
+unaccounted (inside sweep loops)         0.0000     0.0
+sweep total (sum of slots)               2.0172
+-- inside 'wrap+update' (UPROF phases, nested, device-synced, may overlap each other):
+   sequential updates                    1.2944    64.2         80.0   16180.2
+   vxb host proposals                    0.0276     1.4         80.0     345.0
+   vxb k_wmats                           0.0028     0.1         80.0      34.9
+   vxb k_gather                          0.0749     3.7       2880.0      26.0
+   vxb k_vertices                        0.6922    34.3       2880.0     240.3
+   vxb flush GEMMs                       0.3934    19.5       2880.0     136.6
+   vxb k_scatter                         0.0991     4.9       2880.0      34.4
+   vxb results D->H                      0.0031     0.2         80.0      38.7
+== kondo_24 ltau 1 slots n 2
+run dir /home/luis/alf-gpu/work/warp-baseline/slots_f6ed335a/runs/kondo_24_slots_n2_s1_130145_2118227 (rc=0)
+cpu_time 6.254615 acc 0.3982476128472222 precG_max 2.04055889412817e-11 precP_max 1.697186682122864e-11
+slot (exclusive)                       s/sweep   %sweep   calls/sweep  us/call
+stab_begin                               0.0076     0.3          2.0    3796.5
+wrap+update (Wrap_slice, excl.)          1.3840    46.7         80.0   17299.1
+stab decompose                           0.1321     4.5          8.0   16510.3
+stab exchange                            0.0021     0.1          7.0     291.5
+stab CGR                                 0.1829     6.2          8.0   22864.4
+stabilise other (guard, phase)           0.0138     0.5          8.0    1719.1
+walker_sync_g                            0.0001     0.0         79.0       1.5
+measure (excl. sync)                     0.3320    11.2         79.0    4202.7
+tau_m pass (all inside) (own, incl. its stab calls)   0.9092    30.7          1.0  909217.6
+unaccounted (inside sweep loops)         0.0001     0.0
+sweep total (sum of slots)               2.9637
+-- inside 'wrap+update' (UPROF phases, nested, device-synced, may overlap each other):
+   sequential updates                    1.3078    44.1         80.0   16348.3
+   vxb host proposals                    0.0276     0.9         80.0     344.1
+   vxb k_wmats                           0.0028     0.1         80.0      35.2
+   vxb k_gather                          0.0751     2.5       2880.0      26.1
+   vxb k_vertices                        0.6976    23.5       2880.0     242.2
+   vxb flush GEMMs                       0.3981    13.4       2880.0     138.2
+   vxb k_scatter                         0.1005     3.4       2880.0      34.9
+   vxb results D->H                      0.0032     0.1         80.0      39.4
+   tau hopping (mmthr/l)                 0.0664     2.2        160.0     414.6
+   tau op segments Vslice                0.0590     2.0        160.0     368.5
+   tau CGR2_2 (dev_cgr22)                0.2730     9.2          4.0   68246.5
+== kondo_24 ltau 1 slots n 6
+run dir /home/luis/alf-gpu/work/warp-baseline/slots_f6ed335a/runs/kondo_24_slots_n6_s1_130158_2118267 (rc=0)
+cpu_time 18.1963339 acc 0.4050094039351852 precG_max 8.349109256450813e-11 precP_max 7.321351791161118e-11
+slot (exclusive)                       s/sweep   %sweep   calls/sweep  us/call
+stab_begin                               0.0074     0.3          2.0    3693.3
+wrap+update (Wrap_slice, excl.)          1.3699    46.7         80.0   17123.7
+stab decompose                           0.1280     4.4          8.0   15992.8
+stab exchange                            0.0021     0.1          7.0     292.6
+stab CGR                                 0.1797     6.1          8.0   22463.7
+stabilise other (guard, phase)           0.0135     0.5          8.0    1688.0
+walker_sync_g                            0.0001     0.0         79.0       1.4
+measure (excl. sync)                     0.3280    11.2         79.0    4152.2
+tau_m pass (all inside) (own, incl. its stab calls)   0.9036    30.8          1.0  903606.0
+unaccounted (inside sweep loops)         0.0000     0.0
+sweep total (sum of slots)               2.9323
+-- inside 'wrap+update' (UPROF phases, nested, device-synced, may overlap each other):
+   sequential updates                    1.3011    44.4         80.0   16264.1
+   vxb host proposals                    0.0277     0.9         80.0     346.7
+   vxb k_wmats                           0.0028     0.1         80.0      34.9
+   vxb k_gather                          0.0747     2.5       2880.0      26.0
+   vxb k_vertices                        0.6953    23.7       2880.0     241.4
+   vxb flush GEMMs                       0.3957    13.5       2880.0     137.4
+   vxb k_scatter                         0.1003     3.4       2880.0      34.8
+   vxb results D->H                      0.0031     0.1         80.0      38.8
+   tau hopping (mmthr/l)                 0.0667     2.3        160.0     417.0
+   tau op segments Vslice                0.0588     2.0        160.0     367.7
+   tau CGR2_2 (dev_cgr22)                0.2693     9.2          4.0   67316.2
+== sp_12 ltau 0 slots n 13
+run dir /home/luis/alf-gpu/work/warp-baseline/slots_f6ed335a/runs/sp_12_slots_n13_s0_130223_2118380 (rc=0)
+cpu_time 5.6168919 acc 0.226295405982906 precG_max 1.8656877790851503e-09 precP_max 1.894453267200059e-09
+slot (exclusive)                       s/sweep   %sweep   calls/sweep  us/call
+stab_begin                               0.0001     0.0          2.0      67.9
+wrap+update (Wrap_slice, excl.)          0.3426    81.1         80.0    4282.8
+stab decompose                           0.0102     2.4          8.0    1273.5
+stab exchange                            0.0006     0.2          7.0      92.3
+stab CGR                                 0.0157     3.7          8.0    1964.1
+stabilise other (guard, phase)           0.0039     0.9          8.0     487.9
+walker_sync_g                            0.0001     0.0         79.0       1.5
+measure (excl. sync)                     0.0492    11.6         79.0     622.9
+unaccounted (inside sweep loops)         0.0000     0.0
+sweep total (sum of slots)               0.4226
+-- inside 'wrap+update' (UPROF phases, nested, device-synced, may overlap each other):
+   sequential updates                    0.3424    81.0         80.0    4280.3
+   vxb host proposals                    0.0174     4.1         80.0     217.4
+   vxb k_wmats                           0.0027     0.6         80.0      33.2
+   vxb k_gather                          0.0181     4.3       1200.0      15.1
+   vxb k_vertices                        0.2204    52.2       1200.0     183.7
+   vxb flush GEMMs                       0.0470    11.1       1200.0      39.2
+   vxb k_scatter                         0.0339     8.0       1200.0      28.3
+   vxb results D->H                      0.0024     0.6         80.0      30.1
+== sp_12 ltau 0 slots n 39
+run dir /home/luis/alf-gpu/work/warp-baseline/slots_f6ed335a/runs/sp_12_slots_n39_s0_130230_2118418 (rc=0)
+cpu_time 16.3880779 acc 0.200315319325736 precG_max 1.8656877790851503e-09 precP_max 1.894453267200059e-09
+slot (exclusive)                       s/sweep   %sweep   calls/sweep  us/call
+stab_begin                               0.0001     0.0          2.0      65.5
+wrap+update (Wrap_slice, excl.)          0.3325    80.9         80.0    4156.1
+stab decompose                           0.0101     2.5          8.0    1264.4
+stab exchange                            0.0007     0.2          7.0      93.6
+stab CGR                                 0.0143     3.5          8.0    1783.6
+stabilise other (guard, phase)           0.0039     1.0          8.0     491.5
+walker_sync_g                            0.0001     0.0         79.0       1.5
+measure (excl. sync)                     0.0494    12.0         79.0     625.2
+unaccounted (inside sweep loops)         0.0000     0.0
+sweep total (sum of slots)               0.4111
+-- inside 'wrap+update' (UPROF phases, nested, device-synced, may overlap each other):
+   sequential updates                    0.3323    80.8         80.0    4153.7
+   vxb host proposals                    0.0175     4.3         80.0     218.8
+   vxb k_wmats                           0.0027     0.6         80.0      33.1
+   vxb k_gather                          0.0183     4.4       1200.0      15.2
+   vxb k_vertices                        0.2132    51.9       1200.0     177.7
+   vxb flush GEMMs                       0.0439    10.7       1200.0      36.5
+   vxb k_scatter                         0.0339     8.3       1200.0      28.3
+   vxb results D->H                      0.0024     0.6         80.0      30.5
+== sp_12 ltau 1 slots n 6
+run dir /home/luis/alf-gpu/work/warp-baseline/slots_f6ed335a/runs/sp_12_slots_n6_s1_130247_2118513 (rc=0)
+cpu_time 6.005306 acc 0.2589023919753086 precG_max 1.8656877790851503e-09 precP_max 1.894453267200059e-09
+slot (exclusive)                       s/sweep   %sweep   calls/sweep  us/call
+stab_begin                               0.0002     0.0          2.0      85.8
+wrap+update (Wrap_slice, excl.)          0.3571    36.2         80.0    4463.5
+stab decompose                           0.0104     1.1          8.0    1302.8
+stab exchange                            0.0006     0.1          7.0      93.6
+stab CGR                                 0.0181     1.8          8.0    2259.2
+stabilise other (guard, phase)           0.0042     0.4          8.0     519.7
+walker_sync_g                            0.0001     0.0         79.0       1.4
+measure (excl. sync)                     0.0492     5.0         79.0     622.9
+tau_m pass (all inside) (own, incl. its stab calls)   0.5465    55.4          1.0  546536.0
+unaccounted (inside sweep loops)         0.0000     0.0
+sweep total (sum of slots)               0.9864
+-- inside 'wrap+update' (UPROF phases, nested, device-synced, may overlap each other):
+   sequential updates                    0.3568    36.2         80.0    4460.4
+   vxb host proposals                    0.0173     1.8         80.0     215.8
+   vxb k_wmats                           0.0027     0.3         80.0      33.4
+   vxb k_gather                          0.0180     1.8       1200.0      15.0
+   vxb k_vertices                        0.2294    23.3       1200.0     191.1
+   vxb flush GEMMs                       0.0527     5.3       1200.0      43.9
+   vxb k_scatter                         0.0338     3.4       1200.0      28.2
+   vxb results D->H                      0.0024     0.2         80.0      29.7
+   tau hopping (mmthr/l)                 0.0003     0.0        160.0       1.6
+   tau op segments Vslice                0.0187     1.9        160.0     116.7
+   tau CGR2_2 (dev_cgr22)                0.0133     1.4          4.0    3334.8
+== sp_12 ltau 1 slots n 18
+run dir /home/luis/alf-gpu/work/warp-baseline/slots_f6ed335a/runs/sp_12_slots_n18_s1_130254_2118548 (rc=0)
+cpu_time 17.4886809 acc 0.2161651234567901 precG_max 1.8656877790851503e-09 precP_max 1.894453267200059e-09
+slot (exclusive)                       s/sweep   %sweep   calls/sweep  us/call
+stab_begin                               0.0002     0.0          2.0      75.3
+wrap+update (Wrap_slice, excl.)          0.3391    35.3         80.0    4238.3
+stab decompose                           0.0102     1.1          8.0    1274.0
+stab exchange                            0.0007     0.1          7.0      94.4
+stab CGR                                 0.0152     1.6          8.0    1898.8
+stabilise other (guard, phase)           0.0039     0.4          8.0     491.1
+walker_sync_g                            0.0001     0.0         79.0       1.5
+measure (excl. sync)                     0.0496     5.2         79.0     627.6
+tau_m pass (all inside) (own, incl. its stab calls)   0.5420    56.4          1.0  541993.1
+unaccounted (inside sweep loops)         0.0000     0.0
+sweep total (sum of slots)               0.9609
+-- inside 'wrap+update' (UPROF phases, nested, device-synced, may overlap each other):
+   sequential updates                    0.3389    35.3         80.0    4235.9
+   vxb host proposals                    0.0175     1.8         80.0     218.8
+   vxb k_wmats                           0.0027     0.3         80.0      33.9
+   vxb k_gather                          0.0182     1.9       1200.0      15.2
+   vxb k_vertices                        0.2177    22.7       1200.0     181.4
+   vxb flush GEMMs                       0.0459     4.8       1200.0      38.3
+   vxb k_scatter                         0.0339     3.5       1200.0      28.3
+   vxb results D->H                      0.0024     0.3         80.0      30.5
+   tau hopping (mmthr/l)                 0.0003     0.0        160.0       1.6
+   tau op segments Vslice                0.0187     1.9        160.0     116.9
+   tau CGR2_2 (dev_cgr22)                0.0121     1.3          4.0    3023.9
+== sp_16 ltau 0 slots n 7
+run dir /home/luis/alf-gpu/work/warp-baseline/slots_f6ed335a/runs/sp_16_slots_n7_s0_130313_2118598 (rc=0)
+cpu_time 5.7139051 acc 0.2489327566964286 precG_max 1.0241318602734149e-07 precP_max 4.68757392102837e-08
+slot (exclusive)                       s/sweep   %sweep   calls/sweep  us/call
+stab_begin                               0.0003     0.0          2.0     136.5
+wrap+update (Wrap_slice, excl.)          0.6269    78.1         80.0    7836.3
+stab decompose                           0.0167     2.1          8.0    2089.8
+stab exchange                            0.0007     0.1          7.0      99.7
+stab CGR                                 0.0242     3.0          8.0    3029.3
+stabilise other (guard, phase)           0.0072     0.9          8.0     899.2
+walker_sync_g                            0.0001     0.0         79.0       1.5
+measure (excl. sync)                     0.1270    15.8         79.0    1607.2
+unaccounted (inside sweep loops)         0.0000     0.0
+sweep total (sum of slots)               0.8031
+-- inside 'wrap+update' (UPROF phases, nested, device-synced, may overlap each other):
+   sequential updates                    0.6266    78.0         80.0    7832.2
+   vxb host proposals                    0.0240     3.0         80.0     299.6
+   vxb k_wmats                           0.0028     0.3         80.0      34.7
+   vxb k_gather                          0.0353     4.4       2160.0      16.3
+   vxb k_vertices                        0.4071    50.7       2160.0     188.5
+   vxb flush GEMMs                       0.0922    11.5       2160.0      42.7
+   vxb k_scatter                         0.0616     7.7       2160.0      28.5
+   vxb results D->H                      0.0028     0.3         80.0      34.5
+== sp_16 ltau 0 slots n 21
+run dir /home/luis/alf-gpu/work/warp-baseline/slots_f6ed335a/runs/sp_16_slots_n21_s0_130320_2118693 (rc=0)
+cpu_time 16.3294611 acc 0.2108390687003968 precG_max 1.0241318602734149e-07 precP_max 4.68757392102837e-08
+slot (exclusive)                       s/sweep   %sweep   calls/sweep  us/call
+stab_begin                               0.0002     0.0          2.0     115.7
+wrap+update (Wrap_slice, excl.)          0.5922    77.3         80.0    7402.9
+stab decompose                           0.0164     2.1          8.0    2045.4
+stab exchange                            0.0007     0.1          7.0      99.4
+stab CGR                                 0.0227     3.0          8.0    2842.9
+stabilise other (guard, phase)           0.0071     0.9          8.0     884.3
+walker_sync_g                            0.0001     0.0         79.0       1.5
+measure (excl. sync)                     0.1265    16.5         79.0    1601.0
+unaccounted (inside sweep loops)         0.0000     0.0
+sweep total (sum of slots)               0.7660
+-- inside 'wrap+update' (UPROF phases, nested, device-synced, may overlap each other):
+   sequential updates                    0.5920    77.3         80.0    7400.1
+   vxb host proposals                    0.0240     3.1         80.0     300.5
+   vxb k_wmats                           0.0027     0.4         80.0      34.3
+   vxb k_gather                          0.0350     4.6       2160.0      16.2
+   vxb k_vertices                        0.3809    49.7       2160.0     176.3
+   vxb flush GEMMs                       0.0848    11.1       2160.0      39.3
+   vxb k_scatter                         0.0612     8.0       2160.0      28.3
+   vxb results D->H                      0.0026     0.3         80.0      32.8
+== sp_16 ltau 1 slots n 2
+run dir /home/luis/alf-gpu/work/warp-baseline/slots_f6ed335a/runs/sp_16_slots_n2_s1_130337_2118738 (rc=0)
+cpu_time 6.3137241 acc 0.3104085286458333 precG_max 1.0241318602734149e-07 precP_max 4.68757392102837e-08
+slot (exclusive)                       s/sweep   %sweep   calls/sweep  us/call
+stab_begin                               0.0004     0.0          2.0     204.8
+wrap+update (Wrap_slice, excl.)          0.7006    22.5         80.0    8757.9
+stab decompose                           0.0179     0.6          8.0    2234.2
+stab exchange                            0.0007     0.0          7.0     101.7
+stab CGR                                 0.0290     0.9          8.0    3622.8
+stabilise other (guard, phase)           0.0073     0.2          8.0     919.7
+walker_sync_g                            0.0001     0.0         79.0       1.5
+measure (excl. sync)                     0.1323     4.2         79.0    1673.8
+tau_m pass (all inside) (own, incl. its stab calls)   2.2269    71.5          1.0       nan
+unaccounted (inside sweep loops)         0.0001     0.0
+sweep total (sum of slots)               3.1153
+-- inside 'wrap+update' (UPROF phases, nested, device-synced, may overlap each other):
+   sequential updates                    0.6998    22.5         80.0    8748.4
+   vxb host proposals                    0.0241     0.8         80.0     301.1
+   vxb k_wmats                           0.0029     0.1         80.0      35.5
+   vxb k_gather                          0.0357     1.1       2160.0      16.5
+   vxb k_vertices                        0.4528    14.5       2160.0     209.6
+   vxb flush GEMMs                       0.1174     3.8       2160.0      54.4
+   vxb k_scatter                         0.0628     2.0       2160.0      29.1
+   vxb results D->H                      0.0027     0.1         80.0      34.1
+   tau hopping (mmthr/l)                 0.0003     0.0        160.0       1.7
+   tau op segments Vslice                0.0262     0.8        160.0     164.1
+   tau CGR2_2 (dev_cgr22)                0.0384     1.2          4.0    9595.9
+== sp_16 ltau 1 slots n 6
+run dir /home/luis/alf-gpu/work/warp-baseline/slots_f6ed335a/runs/sp_16_slots_n6_s1_130345_2118776 (rc=0)
+cpu_time 18.2233002 acc 0.2561740451388889 precG_max 1.0241318602734149e-07 precP_max 4.68757392102837e-08
+slot (exclusive)                       s/sweep   %sweep   calls/sweep  us/call
+stab_begin                               0.0003     0.0          2.0     169.3
+wrap+update (Wrap_slice, excl.)          0.6744    22.4         80.0    8429.7
+stab decompose                           0.0176     0.6          8.0    2201.4
+stab exchange                            0.0007     0.0          7.0     104.4
+stab CGR                                 0.0255     0.8          8.0    3187.0
+stabilise other (guard, phase)           0.0071     0.2          8.0     889.5
+walker_sync_g                            0.0001     0.0         79.0       1.5
+measure (excl. sync)                     0.1339     4.4         79.0    1694.7
+tau_m pass (all inside) (own, incl. its stab calls)   2.1560    71.5          1.0       nan
+unaccounted (inside sweep loops)         0.0000     0.0
+sweep total (sum of slots)               3.0157
+-- inside 'wrap+update' (UPROF phases, nested, device-synced, may overlap each other):
+   sequential updates                    0.6740    22.4         80.0    8425.3
+   vxb host proposals                    0.0244     0.8         80.0     304.5
+   vxb k_wmats                           0.0029     0.1         80.0      36.4
+   vxb k_gather                          0.0369     1.2       2160.0      17.1
+   vxb k_vertices                        0.4435    14.7       2160.0     205.3
+   vxb flush GEMMs                       0.0986     3.3       2160.0      45.6
+   vxb k_scatter                         0.0642     2.1       2160.0      29.7
+   vxb results D->H                      0.0027     0.1         80.0      33.8
+   tau hopping (mmthr/l)                 0.0003     0.0        160.0       1.7
+   tau op segments Vslice                0.0263     0.9        160.0     164.2
+   tau CGR2_2 (dev_cgr22)                0.0293     1.0          4.0    7319.1
+== sp_24 ltau 0 slots n 3
+run dir /home/luis/alf-gpu/work/warp-baseline/slots_f6ed335a/runs/sp_24_slots_n3_s0_130405_2118877 (rc=0)
+cpu_time 7.0383809 acc 0.2939091435185185 precG_max 6.043519751182916e-07 precP_max 1.312059656251052e-07
+slot (exclusive)                       s/sweep   %sweep   calls/sweep  us/call
+stab_begin                               0.0017     0.1          2.0     857.3
+wrap+update (Wrap_slice, excl.)          1.5621    67.7         80.0   19526.6
+stab decompose                           0.0484     2.1          8.0    6049.1
+stab exchange                            0.0010     0.0          7.0     139.8
+stab CGR                                 0.0618     2.7          8.0    7719.4
+stabilise other (guard, phase)           0.0165     0.7          8.0    2067.5
+walker_sync_g                            0.0001     0.0         79.0       1.4
+measure (excl. sync)                     0.6143    26.6         79.0    7776.4
+unaccounted (inside sweep loops)         0.0000     0.0
+sweep total (sum of slots)               2.3060
+-- inside 'wrap+update' (UPROF phases, nested, device-synced, may overlap each other):
+   sequential updates                    1.5600    67.7         80.0   19500.6
+   vxb host proposals                    0.0432     1.9         80.0     539.8
+   vxb k_wmats                           0.0033     0.1         80.0      41.2
+   vxb k_gather                          0.0931     4.0       4800.0      19.4
+   vxb k_vertices                        0.9709    42.1       4800.0     202.3
+   vxb flush GEMMs                       0.3002    13.0       4800.0      62.5
+   vxb k_scatter                         0.1436     6.2       4800.0      29.9
+   vxb results D->H                      0.0034     0.1         80.0      42.1
+== sp_24 ltau 0 slots n 9
+run dir /home/luis/alf-gpu/work/warp-baseline/slots_f6ed335a/runs/sp_24_slots_n9_s0_130414_2118912 (rc=0)
+cpu_time 20.0471439 acc 0.2392312885802469 precG_max 6.043519751182916e-07 precP_max 1.312059656251052e-07
+slot (exclusive)                       s/sweep   %sweep   calls/sweep  us/call
+stab_begin                               0.0016     0.1          2.0     781.5
+wrap+update (Wrap_slice, excl.)          1.4827    67.5         80.0   18533.7
+stab decompose                           0.0450     2.0          8.0    5623.9
+stab exchange                            0.0010     0.0          7.0     140.7
+stab CGR                                 0.0596     2.7          8.0    7455.1
+stabilise other (guard, phase)           0.0165     0.8          8.0    2062.7
+walker_sync_g                            0.0001     0.0         79.0       1.4
+measure (excl. sync)                     0.5899    26.9         79.0    7467.1
+unaccounted (inside sweep loops)         0.0000     0.0
+sweep total (sum of slots)               2.1964
+-- inside 'wrap+update' (UPROF phases, nested, device-synced, may overlap each other):
+   sequential updates                    1.4819    67.5         80.0   18523.6
+   vxb host proposals                    0.0433     2.0         80.0     540.9
+   vxb k_wmats                           0.0032     0.1         80.0      39.9
+   vxb k_gather                          0.0925     4.2       4800.0      19.3
+   vxb k_vertices                        0.8997    41.0       4800.0     187.4
+   vxb flush GEMMs                       0.2953    13.4       4800.0      61.5
+   vxb k_scatter                         0.1429     6.5       4800.0      29.8
+   vxb results D->H                      0.0033     0.1         80.0      41.0
+== sp_24 ltau 1 slots n 1
+run dir /home/luis/alf-gpu/work/warp-baseline/slots_f6ed335a/runs/sp_24_slots_n1_s1_130436_2119025 (rc=0)
+cpu_time 11.1599281 acc 0.3375289351851852 precG_max 6.043519751182916e-07 precP_max 1.312059656251052e-07
+slot (exclusive)                       s/sweep   %sweep   calls/sweep  us/call
+stab_begin                               0.0018     0.0          2.0     912.9
+wrap+update (Wrap_slice, excl.)          1.6562    15.1         80.0   20702.4
+stab decompose                           0.0588     0.5          8.0    7344.6
+stab exchange                            0.0010     0.0          7.0     142.7
+stab CGR                                 0.0681     0.6          8.0    8514.3
+stabilise other (guard, phase)           0.0171     0.2          8.0    2142.8
+walker_sync_g                            0.0001     0.0         79.0       1.4
+measure (excl. sync)                     0.6084     5.5         79.0    7701.3
+tau_m pass (all inside) (own, incl. its stab calls)   8.5740    78.0          1.0       nan
+unaccounted (inside sweep loops)         0.0000     0.0
+sweep total (sum of slots)              10.9855
+-- inside 'wrap+update' (UPROF phases, nested, device-synced, may overlap each other):
+   sequential updates                    1.6500    15.0         80.0   20625.5
+   vxb host proposals                    0.0439     0.4         80.0     548.4
+   vxb k_wmats                           0.0033     0.0         80.0      40.8
+   vxb k_gather                          0.0947     0.9       4800.0      19.7
+   vxb k_vertices                        1.0490     9.5       4800.0     218.5
+   vxb flush GEMMs                       0.3054     2.8       4800.0      63.6
+   vxb k_scatter                         0.1458     1.3       4800.0      30.4
+   vxb results D->H                      0.0035     0.0         80.0      43.6
+   tau hopping (mmthr/l)                 0.0003     0.0        160.0       1.9
+   tau op segments Vslice                0.0905     0.8        160.0     565.6
+   tau CGR2_2 (dev_cgr22)                0.1245     1.1          4.0   31129.2
+== sp_24 ltau 1 slots n 3
+run dir /home/luis/alf-gpu/work/warp-baseline/slots_f6ed335a/runs/sp_24_slots_n3_s1_130450_2119165 (rc=0)
+cpu_time 32.9620819 acc 0.2939091435185185 precG_max 6.043519751182916e-07 precP_max 1.312059656251052e-07
+slot (exclusive)                       s/sweep   %sweep   calls/sweep  us/call
+stab_begin                               0.0019     0.0          2.0     935.4
+wrap+update (Wrap_slice, excl.)          1.5927    14.6         80.0   19908.2
+stab decompose                           0.0485     0.4          8.0    6063.0
+stab exchange                            0.0010     0.0          7.0     139.3
+stab CGR                                 0.0619     0.6          8.0    7732.2
+stabilise other (guard, phase)           0.0168     0.2          8.0    2098.5
+walker_sync_g                            0.0001     0.0         79.0       1.4
+measure (excl. sync)                     0.6170     5.7         79.0    7810.0
+tau_m pass (all inside) (own, incl. its stab calls)   8.5713    78.6          1.0       nan
+unaccounted (inside sweep loops)         0.0000     0.0
+sweep total (sum of slots)              10.9111
+-- inside 'wrap+update' (UPROF phases, nested, device-synced, may overlap each other):
+   sequential updates                    1.5905    14.6         80.0   19881.6
+   vxb host proposals                    0.0439     0.4         80.0     549.1
+   vxb k_wmats                           0.0033     0.0         80.0      41.2
+   vxb k_gather                          0.0946     0.9       4800.0      19.7
+   vxb k_vertices                        0.9956     9.1       4800.0     207.4
+   vxb flush GEMMs                       0.3024     2.8       4800.0      63.0
+   vxb k_scatter                         0.1448     1.3       4800.0      30.2
+   vxb results D->H                      0.0035     0.0         80.0      43.7
+   tau hopping (mmthr/l)                 0.0003     0.0        160.0       2.0
+   tau op segments Vslice                0.0902     0.8        160.0     563.5
+   tau CGR2_2 (dev_cgr22)                0.1167     1.1          4.0   29168.5
+== z2_8 ltau 0 slots n 2
+run dir /home/luis/alf-gpu/work/warp-baseline/slots_f6ed335a/runs/z2_8_slots_n2_s0_130526_2119288 (rc=0)
+cpu_time 7.2725492 acc 0.4721060311284047 precG_max 1.7680301667155618e-13 precP_max 0.0
+slot (exclusive)                       s/sweep   %sweep   calls/sweep  us/call
+stab_begin                               0.0001     0.0          2.0      69.2
+wrap+update (Wrap_slice, excl.)          3.1504    95.3         80.0   39380.0
+stab decompose                           0.0146     0.4          8.0    1831.1
+stab exchange                            0.0007     0.0          7.0      99.9
+stab CGR                                 0.0200     0.6          8.0    2497.1
+stabilise other (guard, phase)           0.0016     0.0          8.0     205.4
+walker_sync_g                            0.0001     0.0         79.0       1.0
+measure (excl. sync)                     0.1186     3.6         79.0    1500.8
+unaccounted (inside sweep loops)         0.0001     0.0
+sweep total (sum of slots)               3.3062
+-- inside 'wrap+update' (UPROF phases, nested, device-synced, may overlap each other):
+   sequential updates                    3.1502    95.3         80.0   39377.7
+== z2_8 ltau 0 slots n 6
+run dir /home/luis/alf-gpu/work/warp-baseline/slots_f6ed335a/runs/z2_8_slots_n6_s0_130534_2119325 (rc=0)
+cpu_time 21.9315791 acc 0.4818660830090791 precG_max 1.7680301667155618e-13 precP_max 0.0
+slot (exclusive)                       s/sweep   %sweep   calls/sweep  us/call
+stab_begin                               0.0001     0.0          2.0      64.9
+wrap+update (Wrap_slice, excl.)          3.1704    95.4         80.0   39629.6
+stab decompose                           0.0146     0.4          8.0    1828.7
+stab exchange                            0.0007     0.0          7.0     104.4
+stab CGR                                 0.0182     0.5          8.0    2273.6
+stabilise other (guard, phase)           0.0017     0.0          8.0     206.6
+walker_sync_g                            0.0001     0.0         79.0       1.2
+measure (excl. sync)                     0.1173     3.5         79.0    1485.2
+unaccounted (inside sweep loops)         0.0000     0.0
+sweep total (sum of slots)               3.3232
+-- inside 'wrap+update' (UPROF phases, nested, device-synced, may overlap each other):
+   sequential updates                    3.1702    95.4         80.0   39627.5
+== z2_8 ltau 1 slots n 1
+run dir /home/luis/alf-gpu/work/warp-baseline/slots_f6ed335a/runs/z2_8_slots_n1_s1_130557_2119426 (rc=0)
+cpu_time 4.5006728 acc 0.4694066147859922 precG_max 1.7680301667155618e-13 precP_max 0.0
+slot (exclusive)                       s/sweep   %sweep   calls/sweep  us/call
+stab_begin                               0.0002     0.0          2.0      79.6
+wrap+update (Wrap_slice, excl.)          3.1868    76.7         80.0   39834.9
+stab decompose                           0.0154     0.4          8.0    1929.0
+stab exchange                            0.0007     0.0          7.0     102.1
+stab CGR                                 0.0236     0.6          8.0    2948.1
+stabilise other (guard, phase)           0.0016     0.0          8.0     197.4
+walker_sync_g                            0.0001     0.0         79.0       1.1
+measure (excl. sync)                     0.1194     2.9         79.0    1511.0
+tau_m pass (all inside) (own, incl. its stab calls)   0.8094    19.5          1.0  809439.2
+unaccounted (inside sweep loops)         0.0000     0.0
+sweep total (sum of slots)               4.1572
+-- inside 'wrap+update' (UPROF phases, nested, device-synced, may overlap each other):
+   sequential updates                    3.1866    76.7         80.0   39832.1
+   tau hopping (mmthr/l)                 0.0002     0.0        160.0       1.5
+   tau op segments Vslice                0.6109    14.7        160.0    3817.8
+   tau CGR2_2 (dev_cgr22)                0.0265     0.6          4.0    6625.8
+== z2_8 ltau 1 slots n 3
+run dir /home/luis/alf-gpu/work/warp-baseline/slots_f6ed335a/runs/z2_8_slots_n3_s1_130603_2119463 (rc=0)
+cpu_time 12.7535119 acc 0.4737029831387808 precG_max 1.7680301667155618e-13 precP_max 0.0
+slot (exclusive)                       s/sweep   %sweep   calls/sweep  us/call
+stab_begin                               0.0001     0.0          2.0      67.6
+wrap+update (Wrap_slice, excl.)          3.0018    76.3         80.0   37522.8
+stab decompose                           0.0134     0.3          8.0    1670.8
+stab exchange                            0.0007     0.0          7.0      99.5
+stab CGR                                 0.0176     0.4          8.0    2205.1
+stabilise other (guard, phase)           0.0016     0.0          8.0     206.0
+walker_sync_g                            0.0001     0.0         79.0       1.1
+measure (excl. sync)                     0.1168     3.0         79.0    1479.0
+tau_m pass (all inside) (own, incl. its stab calls)   0.7805    19.8          1.0  780481.6
+unaccounted (inside sweep loops)         0.0000     0.0
+sweep total (sum of slots)               3.9327
+-- inside 'wrap+update' (UPROF phases, nested, device-synced, may overlap each other):
+   sequential updates                    3.0016    76.3         80.0   37520.4
+   tau hopping (mmthr/l)                 0.0002     0.0        160.0       1.4
+   tau op segments Vslice                0.5989    15.2        160.0    3743.2
+   tau CGR2_2 (dev_cgr22)                0.0174     0.4          4.0    4342.9
+== z2_12 ltau 0 slots n 1
+run dir /home/luis/alf-gpu/work/warp-baseline/slots_f6ed335a/runs/z2_12_slots_n1_s0_130617_2119506 (rc=0)
+cpu_time 8.3132499 acc 0.4663561525129983 precG_max 2.1681896729408567e-13 precP_max 0.0
+slot (exclusive)                       s/sweep   %sweep   calls/sweep  us/call
+stab_begin                               0.0002     0.0          2.0      99.9
+wrap+update (Wrap_slice, excl.)          6.9438    91.7         80.0   86797.6
+stab decompose                           0.0814     1.1          8.0   10177.6
+stab exchange                            0.0007     0.0          7.0     105.4
+stab CGR                                 0.0473     0.6          8.0    5909.6
+stabilise other (guard, phase)           0.0037     0.0          8.0     462.4
+walker_sync_g                            0.0001     0.0         79.0       1.1
+measure (excl. sync)                     0.4912     6.5         79.0    6218.1
+unaccounted (inside sweep loops)         0.0000     0.0
+sweep total (sum of slots)               7.5684
+-- inside 'wrap+update' (UPROF phases, nested, device-synced, may overlap each other):
+   sequential updates                    6.9433    91.7         80.0   86791.0
+== z2_12 ltau 0 slots n 3
+run dir /home/luis/alf-gpu/work/warp-baseline/slots_f6ed335a/runs/z2_12_slots_n3_s0_130626_2119601 (rc=0)
+cpu_time 24.6466101 acc 0.4745522819179665 precG_max 3.3179015090922803e-13 precP_max 0.0
+slot (exclusive)                       s/sweep   %sweep   calls/sweep  us/call
+stab_begin                               0.0002     0.0          2.0      98.0
+wrap+update (Wrap_slice, excl.)          6.9269    92.6         80.0   86586.6
+stab decompose                           0.0363     0.5          8.0    4532.5
+stab exchange                            0.0007     0.0          7.0     104.8
+stab CGR                                 0.0286     0.4          8.0    3576.6
+stabilise other (guard, phase)           0.0037     0.0          8.0     463.3
+walker_sync_g                            0.0001     0.0         79.0       1.1
+measure (excl. sync)                     0.4860     6.5         79.0    6152.0
+unaccounted (inside sweep loops)         0.0000     0.0
+sweep total (sum of slots)               7.4826
+-- inside 'wrap+update' (UPROF phases, nested, device-synced, may overlap each other):
+   sequential updates                    6.9266    92.6         80.0   86583.1
+== z2_12 ltau 1 slots n 1
+run dir /home/luis/alf-gpu/work/warp-baseline/slots_f6ed335a/runs/z2_12_slots_n1_s1_130652_2119658 (rc=0)
+cpu_time 9.9720421 acc 0.4663561525129983 precG_max 2.1681896729408567e-13 precP_max 0.0
+slot (exclusive)                       s/sweep   %sweep   calls/sweep  us/call
+stab_begin                               0.0002     0.0          2.0     103.6
+wrap+update (Wrap_slice, excl.)          6.9047    74.8         80.0   86308.2
+stab decompose                           0.0807     0.9          8.0   10082.5
+stab exchange                            0.0007     0.0          7.0     103.0
+stab CGR                                 0.0464     0.5          8.0    5797.7
+stabilise other (guard, phase)           0.0039     0.0          8.0     493.4
+walker_sync_g                            0.0001     0.0         79.0       1.1
+measure (excl. sync)                     0.4919     5.3         79.0    6226.3
+tau_m pass (all inside) (own, incl. its stab calls)   1.6987    18.4          1.0       nan
+unaccounted (inside sweep loops)         0.0000     0.0
+sweep total (sum of slots)               9.2273
+-- inside 'wrap+update' (UPROF phases, nested, device-synced, may overlap each other):
+   sequential updates                    6.9041    74.8         80.0   86301.8
+   tau hopping (mmthr/l)                 0.0002     0.0        160.0       1.4
+   tau op segments Vslice                1.3206    14.3        160.0    8254.0
+   tau CGR2_2 (dev_cgr22)                0.0259     0.3          4.0    6463.8
+== z2_12 ltau 1 slots n 3
+run dir /home/luis/alf-gpu/work/warp-baseline/slots_f6ed335a/runs/z2_12_slots_n3_s1_130703_2119746 (rc=0)
+cpu_time 29.7081349 acc 0.4745522819179665 precG_max 3.3179015090922803e-13 precP_max 0.0
+slot (exclusive)                       s/sweep   %sweep   calls/sweep  us/call
+stab_begin                               0.0002     0.0          2.0     100.7
+wrap+update (Wrap_slice, excl.)          6.8920    75.2         80.0   86150.3
+stab decompose                           0.0369     0.4          8.0    4613.1
+stab exchange                            0.0007     0.0          7.0     102.0
+stab CGR                                 0.0285     0.3          8.0    3558.7
+stabilise other (guard, phase)           0.0037     0.0          8.0     461.0
+walker_sync_g                            0.0001     0.0         79.0       1.1
+measure (excl. sync)                     0.4872     5.3         79.0    6166.7
+tau_m pass (all inside) (own, incl. its stab calls)   1.7181    18.7          1.0       nan
+unaccounted (inside sweep loops)         0.0000     0.0
+sweep total (sum of slots)               9.1674
+-- inside 'wrap+update' (UPROF phases, nested, device-synced, may overlap each other):
+   sequential updates                    6.8917    75.2         80.0   86146.9
+   tau hopping (mmthr/l)                 0.0002     0.0        160.0       1.5
+   tau op segments Vslice                1.3438    14.7        160.0    8398.7
+   tau CGR2_2 (dev_cgr22)                0.0181     0.2          4.0    4513.8
+== z2_16 ltau 0 slots n 1
+run dir /home/luis/alf-gpu/work/warp-baseline/slots_f6ed335a/runs/z2_16_slots_n1_s0_130734_2119861 (rc=0)
+cpu_time 15.14197 acc 0.4650365853658537 precG_max 6.142863995250991e-13 precP_max 0.0
+slot (exclusive)                       s/sweep   %sweep   calls/sweep  us/call
+stab_begin                               0.0004     0.0          2.0     197.9
+wrap+update (Wrap_slice, excl.)         12.1957    88.2         80.0  152446.3
+stab decompose                           0.0895     0.6          8.0   11192.2
+stab exchange                            0.0008     0.0          7.0     110.3
+stab CGR                                 0.0427     0.3          8.0    5332.1
+stabilise other (guard, phase)           0.0065     0.0          8.0     815.5
+walker_sync_g                            0.0001     0.0         79.0       1.2
+measure (excl. sync)                     1.4867    10.8         79.0   18818.6
+unaccounted (inside sweep loops)         0.0000     0.0
+sweep total (sum of slots)              13.8224
+-- inside 'wrap+update' (UPROF phases, nested, device-synced, may overlap each other):
+   sequential updates                   12.1944    88.2         80.0  152430.4
+== z2_16 ltau 0 slots n 3
+run dir /home/luis/alf-gpu/work/warp-baseline/slots_f6ed335a/runs/z2_16_slots_n3_s0_130750_2119907 (rc=0)
+cpu_time 45.0324661 acc 0.470650406504065 precG_max 6.142863995250991e-13 precP_max 0.0
+slot (exclusive)                       s/sweep   %sweep   calls/sweep  us/call
+stab_begin                               0.0004     0.0          2.0     200.8
+wrap+update (Wrap_slice, excl.)         12.1608    88.6         80.0  152010.3
+stab decompose                           0.0448     0.3          8.0    5604.0
+stab exchange                            0.0008     0.0          7.0     112.5
+stab CGR                                 0.0344     0.3          8.0    4298.9
+stabilise other (guard, phase)           0.0067     0.0          8.0     836.5
+walker_sync_g                            0.0001     0.0         79.0       1.2
+measure (excl. sync)                     1.4773    10.8         79.0   18699.9
+unaccounted (inside sweep loops)         0.0001     0.0
+sweep total (sum of slots)              13.7254
+-- inside 'wrap+update' (UPROF phases, nested, device-synced, may overlap each other):
+   sequential updates                   12.1603    88.6         80.0  152003.4
+== z2_16 ltau 1 slots n 1
+run dir /home/luis/alf-gpu/work/warp-baseline/slots_f6ed335a/runs/z2_16_slots_n1_s1_130837_2120086 (rc=0)
+cpu_time 18.0053651 acc 0.4650365853658537 precG_max 6.142863995250991e-13 precP_max 0.0
+slot (exclusive)                       s/sweep   %sweep   calls/sweep  us/call
+stab_begin                               0.0004     0.0          2.0     189.5
+wrap+update (Wrap_slice, excl.)         12.0808    72.4         80.0  151010.1
+stab decompose                           0.0890     0.5          8.0   11125.1
+stab exchange                            0.0011     0.0          7.0     157.3
+stab CGR                                 0.0426     0.3          8.0    5330.9
+stabilise other (guard, phase)           0.0068     0.0          8.0     844.5
+walker_sync_g                            0.0001     0.0         79.0       1.2
+measure (excl. sync)                     1.4779     8.9         79.0   18708.1
+tau_m pass (all inside) (own, incl. its stab calls)   2.9974    18.0          1.0       nan
+unaccounted (inside sweep loops)         0.0001     0.0
+sweep total (sum of slots)              16.6962
+-- inside 'wrap+update' (UPROF phases, nested, device-synced, may overlap each other):
+   sequential updates                   12.0796    72.3         80.0  150994.4
+   tau hopping (mmthr/l)                 0.0002     0.0        160.0       1.4
+   tau op segments Vslice                2.3277    13.9        160.0   14548.2
+   tau CGR2_2 (dev_cgr22)                0.0516     0.3          4.0   12888.5
+== z2_16 ltau 1 slots n 3
+run dir /home/luis/alf-gpu/work/warp-baseline/slots_f6ed335a/runs/z2_16_slots_n3_s1_130856_2120134 (rc=0)
+cpu_time 53.1006999 acc 0.470650406504065 precG_max 6.142863995250991e-13 precP_max 0.0
+slot (exclusive)                       s/sweep   %sweep   calls/sweep  us/call
+stab_begin                               0.0004     0.0          2.0     187.1
+wrap+update (Wrap_slice, excl.)         11.9235    72.6         80.0  149043.5
+stab decompose                           0.0435     0.3          8.0    5435.9
+stab exchange                            0.0008     0.0          7.0     118.3
+stab CGR                                 0.0334     0.2          8.0    4173.1
+stabilise other (guard, phase)           0.0065     0.0          8.0     811.5
+walker_sync_g                            0.0001     0.0         79.0       1.1
+measure (excl. sync)                     1.4718     9.0         79.0   18629.8
+tau_m pass (all inside) (own, incl. its stab calls)   2.9415    17.9          1.0       nan
+unaccounted (inside sweep loops)         0.0000     0.0
+sweep total (sum of slots)              16.4214
+-- inside 'wrap+update' (UPROF phases, nested, device-synced, may overlap each other):
+   sequential updates                   11.9229    72.6         80.0  149036.8
+   tau hopping (mmthr/l)                 0.0002     0.0        160.0       1.5
+   tau op segments Vslice                2.2992    14.0        160.0   14369.9
+   tau CGR2_2 (dev_cgr22)                0.0332     0.2          4.0    8293.4
+== lrc_8 ltau 0 slots n 12
+run dir /home/luis/alf-gpu/work/warp-baseline/slots_f6ed335a/runs/lrc_8_slots_n12_s0_130951_2120370 (rc=0)
+cpu_time 6.7009151 acc 0.9945475260416666 precG_max 1.6825070599227028e-13 precP_max 2.1908986453152204e-13
+slot (exclusive)                       s/sweep   %sweep   calls/sweep  us/call
+stab_begin                               0.0001     0.0          2.0      56.7
+wrap+update (Wrap_slice, excl.)          0.4942    90.3         80.0    6177.3
+stab decompose                           0.0141     2.6          8.0    1767.0
+stab exchange                            0.0007     0.1          7.0     100.8
+stab CGR                                 0.0172     3.1          8.0    2152.6
+stabilise other (guard, phase)           0.0004     0.1          8.0      54.7
+walker_sync_g                            0.0001     0.0         79.0       1.0
+measure (excl. sync)                     0.0203     3.7         79.0     257.5
+unaccounted (inside sweep loops)         0.0000     0.0
+sweep total (sum of slots)               0.5473
+-- inside 'wrap+update' (UPROF phases, nested, device-synced, may overlap each other):
+   sequential updates                    0.4759    87.0         80.0    5948.5
+   sub slice-end flush                   0.0002     0.0       5200.0       0.0
+== lrc_8 ltau 0 slots n 36
+run dir /home/luis/alf-gpu/work/warp-baseline/slots_f6ed335a/runs/lrc_8_slots_n36_s0_130959_2120405 (rc=0)
+cpu_time 20.1416972 acc 0.9933213975694445 precG_max 1.6825070599227028e-13 precP_max 3.256320180065641e-13
+slot (exclusive)                       s/sweep   %sweep   calls/sweep  us/call
+stab_begin                               0.0001     0.0          2.0      58.2
+wrap+update (Wrap_slice, excl.)          0.4966    90.5         80.0    6207.8
+stab decompose                           0.0139     2.5          8.0    1734.0
+stab exchange                            0.0007     0.1          7.0     100.7
+stab CGR                                 0.0166     3.0          8.0    2075.3
+stabilise other (guard, phase)           0.0004     0.1          8.0      55.3
+walker_sync_g                            0.0001     0.0         79.0       1.1
+measure (excl. sync)                     0.0202     3.7         79.0     255.7
+unaccounted (inside sweep loops)         0.0000     0.0
+sweep total (sum of slots)               0.5487
+-- inside 'wrap+update' (UPROF phases, nested, device-synced, may overlap each other):
+   sequential updates                    0.4783    87.2         80.0    5979.2
+   sub slice-end flush                   0.0002     0.0       5200.0       0.0
+== lrc_8 ltau 1 slots n 11
+run dir /home/luis/alf-gpu/work/warp-baseline/slots_f6ed335a/runs/lrc_8_slots_n11_s1_131020_2120504 (rc=0)
+cpu_time 6.212991 acc 0.9946732954545454 precG_max 1.6825070599227028e-13 precP_max 2.1908986453152204e-13
+slot (exclusive)                       s/sweep   %sweep   calls/sweep  us/call
+stab_begin                               0.0001     0.0          2.0      56.3
+wrap+update (Wrap_slice, excl.)          0.4549    82.1         80.0    5686.8
+stab decompose                           0.0117     2.1          8.0    1467.2
+stab exchange                            0.0007     0.1          7.0      93.9
+stab CGR                                 0.0144     2.6          8.0    1798.5
+stabilise other (guard, phase)           0.0004     0.1          8.0      54.9
+walker_sync_g                            0.0001     0.0         79.0       1.0
+measure (excl. sync)                     0.0180     3.2         79.0     227.6
+tau_m pass (all inside) (own, incl. its stab calls)   0.0539     9.7          1.0   53857.4
+unaccounted (inside sweep loops)         0.0000     0.0
+sweep total (sum of slots)               0.5542
+-- inside 'wrap+update' (UPROF phases, nested, device-synced, may overlap each other):
+   sequential updates                    0.4384    79.1         80.0    5480.2
+   sub slice-end flush                   0.0002     0.0       5200.0       0.0
+   tau hopping (mmthr/l)                 0.0165     3.0        160.0     103.0
+   tau op segments Vslice                0.0035     0.6        160.0      21.9
+   tau CGR2_2 (dev_cgr22)                0.0137     2.5          4.0    3415.7
+== lrc_8 ltau 1 slots n 33
+run dir /home/luis/alf-gpu/work/warp-baseline/slots_f6ed335a/runs/lrc_8_slots_n33_s1_131027_2120541 (rc=0)
+cpu_time 18.2918279 acc 0.993459990530303 precG_max 1.6825070599227028e-13 precP_max 3.256320180065641e-13
+slot (exclusive)                       s/sweep   %sweep   calls/sweep  us/call
+stab_begin                               0.0001     0.0          2.0      52.7
+wrap+update (Wrap_slice, excl.)          0.4484    82.4         80.0    5604.6
+stab decompose                           0.0114     2.1          8.0    1423.2
+stab exchange                            0.0006     0.1          7.0      91.2
+stab CGR                                 0.0136     2.5          8.0    1704.5
+stabilise other (guard, phase)           0.0004     0.1          8.0      54.3
+walker_sync_g                            0.0001     0.0         79.0       1.0
+measure (excl. sync)                     0.0177     3.2         79.0     223.7
+tau_m pass (all inside) (own, incl. its stab calls)   0.0521     9.6          1.0   52102.0
+unaccounted (inside sweep loops)         0.0000     0.0
+sweep total (sum of slots)               0.5445
+-- inside 'wrap+update' (UPROF phases, nested, device-synced, may overlap each other):
+   sequential updates                    0.4320    79.3         80.0    5400.1
+   sub slice-end flush                   0.0002     0.0       5200.0       0.0
+   tau hopping (mmthr/l)                 0.0163     3.0        160.0     102.2
+   tau op segments Vslice                0.0034     0.6        160.0      21.5
+   tau CGR2_2 (dev_cgr22)                0.0126     2.3          4.0    3142.8
+== lrc_12 ltau 0 slots n 5
+run dir /home/luis/alf-gpu/work/warp-baseline/slots_f6ed335a/runs/lrc_12_slots_n5_s0_131047_2120649 (rc=0)
+cpu_time 6.2322461 acc 0.99484375 precG_max 1.7048594734114732e-13 precP_max 3.18482088812902e-13
+slot (exclusive)                       s/sweep   %sweep   calls/sweep  us/call
+stab_begin                               0.0002     0.0          2.0      97.0
+wrap+update (Wrap_slice, excl.)          1.1469    93.0         80.0   14335.9
+stab decompose                           0.0148     1.2          8.0    1848.3
+stab exchange                            0.0008     0.1          7.0     108.7
+stab CGR                                 0.0252     2.0          8.0    3145.2
+stabilise other (guard, phase)           0.0009     0.1          8.0     110.9
+walker_sync_g                            0.0001     0.0         79.0       1.1
+measure (excl. sync)                     0.0447     3.6         79.0     565.8
+unaccounted (inside sweep loops)         0.0000     0.0
+sweep total (sum of slots)               1.2335
+-- inside 'wrap+update' (UPROF phases, nested, device-synced, may overlap each other):
+   sequential updates                    1.1271    91.4         80.0   14088.6
+   sub slice-end flush                   0.0005     0.0      11600.0       0.0
+== lrc_12 ltau 0 slots n 15
+run dir /home/luis/alf-gpu/work/warp-baseline/slots_f6ed335a/runs/lrc_12_slots_n15_s0_131054_2120686 (rc=0)
+cpu_time 18.5508599 acc 0.9942013888888889 precG_max 2.2501249794624097e-13 precP_max 3.243210917002349e-13
+slot (exclusive)                       s/sweep   %sweep   calls/sweep  us/call
+stab_begin                               0.0002     0.0          2.0      84.3
+wrap+update (Wrap_slice, excl.)          1.1512    94.0         80.0   14389.9
+stab decompose                           0.0146     1.2          8.0    1819.5
+stab exchange                            0.0008     0.1          7.0     109.5
+stab CGR                                 0.0215     1.8          8.0    2685.1
+stabilise other (guard, phase)           0.0009     0.1          8.0     108.5
+walker_sync_g                            0.0001     0.0         79.0       1.1
+measure (excl. sync)                     0.0354     2.9         79.0     448.7
+unaccounted (inside sweep loops)         0.0000     0.0
+sweep total (sum of slots)               1.2246
+-- inside 'wrap+update' (UPROF phases, nested, device-synced, may overlap each other):
+   sequential updates                    1.1314    92.4         80.0   14142.7
+   sub slice-end flush                   0.0006     0.0      11600.0       0.0
+== lrc_12 ltau 1 slots n 5
+run dir /home/luis/alf-gpu/work/warp-baseline/slots_f6ed335a/runs/lrc_12_slots_n5_s1_131114_2120784 (rc=0)
+cpu_time 6.215003 acc 0.99484375 precG_max 1.7048594734114732e-13 precP_max 3.18482088812902e-13
+slot (exclusive)                       s/sweep   %sweep   calls/sweep  us/call
+stab_begin                               0.0002     0.0          2.0      95.3
+wrap+update (Wrap_slice, excl.)          1.0806    87.9         80.0   13507.6
+stab decompose                           0.0129     1.0          8.0    1607.8
+stab exchange                            0.0007     0.1          7.0     102.7
+stab CGR                                 0.0229     1.9          8.0    2857.8
+stabilise other (guard, phase)           0.0009     0.1          8.0     111.5
+walker_sync_g                            0.0001     0.0         79.0       1.1
+measure (excl. sync)                     0.0418     3.4         79.0     529.1
+tau_m pass (all inside) (own, incl. its stab calls)   0.0687     5.6          1.0   68746.6
+unaccounted (inside sweep loops)         0.0000     0.0
+sweep total (sum of slots)               1.2288
+-- inside 'wrap+update' (UPROF phases, nested, device-synced, may overlap each other):
+   sequential updates                    1.0623    86.5         80.0   13278.8
+   sub slice-end flush                   0.0005     0.0      11600.0       0.0
+   tau hopping (mmthr/l)                 0.0183     1.5        160.0     114.2
+   tau op segments Vslice                0.0041     0.3        160.0      25.4
+   tau CGR2_2 (dev_cgr22)                0.0170     1.4          4.0    4240.7
+== lrc_12 ltau 1 slots n 15
+run dir /home/luis/alf-gpu/work/warp-baseline/slots_f6ed335a/runs/lrc_12_slots_n15_s1_131121_2120822 (rc=0)
+cpu_time 18.2441409 acc 0.9942013888888889 precG_max 2.2501249794624097e-13 precP_max 3.243210917002349e-13
+slot (exclusive)                       s/sweep   %sweep   calls/sweep  us/call
+stab_begin                               0.0002     0.0          2.0      85.7
+wrap+update (Wrap_slice, excl.)          1.0744    89.2         80.0   13430.3
+stab decompose                           0.0121     1.0          8.0    1514.6
+stab exchange                            0.0007     0.1          7.0     101.5
+stab CGR                                 0.0181     1.5          8.0    2268.5
+stabilise other (guard, phase)           0.0009     0.1          8.0     109.6
+walker_sync_g                            0.0001     0.0         79.0       1.1
+measure (excl. sync)                     0.0322     2.7         79.0     407.0
+tau_m pass (all inside) (own, incl. its stab calls)   0.0657     5.5          1.0   65702.5
+unaccounted (inside sweep loops)         0.0000     0.0
+sweep total (sum of slots)               1.2044
+-- inside 'wrap+update' (UPROF phases, nested, device-synced, may overlap each other):
+   sequential updates                    1.0564    87.7         80.0   13205.2
+   sub slice-end flush                   0.0005     0.0      11600.0       0.0
+   tau hopping (mmthr/l)                 0.0182     1.5        160.0     113.9
+   tau op segments Vslice                0.0040     0.3        160.0      25.3
+   tau CGR2_2 (dev_cgr22)                0.0149     1.2          4.0    3732.8
+== lrc_16 ltau 0 slots n 3
+run dir /home/luis/alf-gpu/work/warp-baseline/slots_f6ed335a/runs/lrc_16_slots_n3_s0_131140_2120929 (rc=0)
+cpu_time 6.734544 acc 0.9952473958333333 precG_max 1.7201921593458558e-13 precP_max 3.240897993147175e-13
+slot (exclusive)                       s/sweep   %sweep   calls/sweep  us/call
+stab_begin                               0.0006     0.0          2.0     312.8
+wrap+update (Wrap_slice, excl.)          2.0867    93.8         80.0   26084.1
+stab decompose                           0.0247     1.1          8.0    3084.3
+stab exchange                            0.0008     0.0          7.0     118.3
+stab CGR                                 0.0363     1.6          8.0    4543.6
+stabilise other (guard, phase)           0.0023     0.1          8.0     282.1
+walker_sync_g                            0.0001     0.0         79.0       1.2
+measure (excl. sync)                     0.0729     3.3         79.0     922.3
+unaccounted (inside sweep loops)         0.0000     0.0
+sweep total (sum of slots)               2.2245
+-- inside 'wrap+update' (UPROF phases, nested, device-synced, may overlap each other):
+   sequential updates                    2.0620    92.7         80.0   25775.1
+   sub slice-end flush                   0.0009     0.0      20560.0       0.0
+== lrc_16 ltau 0 slots n 9
+run dir /home/luis/alf-gpu/work/warp-baseline/slots_f6ed335a/runs/lrc_16_slots_n9_s0_131148_2120964 (rc=0)
+cpu_time 20.0741871 acc 0.9949110243055556 precG_max 3.611376800343782e-13 precP_max 4.967894536964785e-13
+slot (exclusive)                       s/sweep   %sweep   calls/sweep  us/call
+stab_begin                               0.0004     0.0          2.0     189.0
+wrap+update (Wrap_slice, excl.)          2.0939    94.6         80.0   26174.3
+stab decompose                           0.0242     1.1          8.0    3019.7
+stab exchange                            0.0008     0.0          7.0     119.9
+stab CGR                                 0.0339     1.5          8.0    4238.4
+stabilise other (guard, phase)           0.0017     0.1          8.0     209.4
+walker_sync_g                            0.0001     0.0         79.0       1.1
+measure (excl. sync)                     0.0585     2.6         79.0     740.4
+unaccounted (inside sweep loops)         0.0000     0.0
+sweep total (sum of slots)               2.2135
+-- inside 'wrap+update' (UPROF phases, nested, device-synced, may overlap each other):
+   sequential updates                    2.0694    93.5         80.0   25868.0
+   sub slice-end flush                   0.0009     0.0      20560.0       0.0
+== lrc_16 ltau 1 slots n 3
+run dir /home/luis/alf-gpu/work/warp-baseline/slots_f6ed335a/runs/lrc_16_slots_n3_s1_131210_2121065 (rc=0)
+cpu_time 6.4120061 acc 0.9952473958333333 precG_max 1.7201921593458558e-13 precP_max 3.240897993147175e-13
+slot (exclusive)                       s/sweep   %sweep   calls/sweep  us/call
+stab_begin                               0.0004     0.0          2.0     208.7
+wrap+update (Wrap_slice, excl.)          1.8868    89.2         80.0   23585.2
+stab decompose                           0.0199     0.9          8.0    2489.0
+stab exchange                            0.0008     0.0          7.0     108.7
+stab CGR                                 0.0297     1.4          8.0    3718.6
+stabilise other (guard, phase)           0.0017     0.1          8.0     214.0
+walker_sync_g                            0.0001     0.0         79.0       1.2
+measure (excl. sync)                     0.0678     3.2         79.0     858.2
+tau_m pass (all inside) (own, incl. its stab calls)   0.1069     5.1          1.0  106896.0
+unaccounted (inside sweep loops)         0.0000     0.0
+sweep total (sum of slots)               2.1142
+-- inside 'wrap+update' (UPROF phases, nested, device-synced, may overlap each other):
+   sequential updates                    1.8649    88.2         80.0   23311.7
+   sub slice-end flush                   0.0011     0.1      20560.0       0.1
+   tau hopping (mmthr/l)                 0.0218     1.0        160.0     136.1
+   tau op segments Vslice                0.0054     0.3        160.0      34.0
+   tau CGR2_2 (dev_cgr22)                0.0362     1.7          4.0    9042.8
+== lrc_16 ltau 1 slots n 9
+run dir /home/luis/alf-gpu/work/warp-baseline/slots_f6ed335a/runs/lrc_16_slots_n9_s1_131218_2121101 (rc=0)
+cpu_time 18.249059 acc 0.9949110243055556 precG_max 3.611376800343782e-13 precP_max 4.967894536964785e-13
+slot (exclusive)                       s/sweep   %sweep   calls/sweep  us/call
+stab_begin                               0.0004     0.0          2.0     182.2
+wrap+update (Wrap_slice, excl.)          1.8208    90.5         80.0   22760.4
+stab decompose                           0.0177     0.9          8.0    2211.8
+stab exchange                            0.0007     0.0          7.0     103.6
+stab CGR                                 0.0250     1.2          8.0    3120.7
+stabilise other (guard, phase)           0.0016     0.1          8.0     205.9
+walker_sync_g                            0.0001     0.0         79.0       1.1
+measure (excl. sync)                     0.0501     2.5         79.0     634.6
+tau_m pass (all inside) (own, incl. its stab calls)   0.0950     4.7          1.0   95003.8
+unaccounted (inside sweep loops)         0.0000     0.0
+sweep total (sum of slots)               2.0115
+-- inside 'wrap+update' (UPROF phases, nested, device-synced, may overlap each other):
+   sequential updates                    1.8005    89.5         80.0   22506.3
+   sub slice-end flush                   0.0009     0.0      20560.0       0.0
+   tau hopping (mmthr/l)                 0.0208     1.0        160.0     130.1
+   tau op segments Vslice                0.0052     0.3        160.0      32.3
+   tau CGR2_2 (dev_cgr22)                0.0286     1.4          4.0    7137.9
+BASELINE_slots_DONE

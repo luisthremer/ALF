@@ -41,7 +41,7 @@ device variant; (2) write the kernel in the backend folder; (3) in the backend's
 `Accel_dispatch`) and is skipped with the debug key `generic_kernels = .true.`; an entry the build cannot run without
 (a compiler work-around) is set in `Backend_install` instead. The test `testsuite/GPU.tests/56-kernel-table.F90` runs each
 installed kernel against the generic body on the device; add the new kernel there. The `blk_*` entries (block path of
-the submatrix update) are provisional, moved as is (`docs/ai/OPTIMIZATION.md`). A backend states its limits with
+the submatrix update) are provisional, moved as is. A backend states its limits with
 `Accel_declare_limit` and its name with `Accel_set_backend_label`; `Prog/` asks `Accel_limit` and `Accel_backend_tag`.
 
 ## Slots

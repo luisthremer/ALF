@@ -77,7 +77,7 @@ Program Test_slot_propagate
         Gx = G0
         Call Propagate_slice(Gx, Ndim, N_FL, 1, t, dir)
         If (any(Gx /= Gh)) Call fail('openmp_offload on host data is not the host variant')
-        ! experimental example variant (docs/ai/EXPERIMENT_PROTOCOL.md): bit for bit the host variant
+        ! experimental example variant (ai/DESIGN.md, Adding a variant): bit for bit the host variant
         Call Propagate_slice_pick('noop')
         Gx = G0
         Call Propagate_slice(Gx, Ndim, N_FL, 1, t, dir)

@@ -2,7 +2,7 @@ name: Build (and deploy) documentations
 
 on:
   push:
-    # owner 2026-11-30: no CI on cm/dev/* (local checks only); owner 2026-12-05 (#3 step 1): except the
+    # decision 2026-11-30: no CI on cm/dev/* (local checks only); decision 2026-12-05 (#3 step 1): except the
     # readability integration branch, where the full matrix runs once per merge
     branches:
       - '**'
