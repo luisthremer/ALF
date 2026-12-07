@@ -88,7 +88,7 @@ Module gpu_update_mod
        & gpu_lr_defer, gpu_lr_fast, gpu_lr_flush, gpu_lr_flush_all, gpu_lr_gpp, gpu_lr_mode, gpu_lr_site_ok, &
        & gpu_lr_step_down, gpu_lr_step_up, gpu_lr_wrap, gpu_lr_gen_ok, gpu_lr_gen_wrap, gpu_lr_gen_block, gpu_lr_gen_accept
   Use gpu_uprof_mod, only: up_on, up_tic, up_toc, up_sync_toc, up_report, UP_HOP, UP_SEQ
-  Use gpu_vxb_mod, only: gpu_vxb_on, gpu_vxb_pass, gpu_vxb_finalize
+  Use gpu_vxb_mod, only: gpu_vxb_on, gpu_vxb_pass, gpu_vxb_finalize, gpu_vxb_coverage
 
   Implicit none
 
@@ -148,6 +148,7 @@ Contains
     if (gpu_upd_enabled()) then
        call Coverage_add('Sequential_scheme', 'accept decision', COV_ASSISTED, &
             & 'drawn on the host, one scalar ratio per proposal from the device (the vertex-block pass decides on the device)')
+       call gpu_vxb_coverage(.true., gpu_lr_mode())     ! gpu_vxb_host: the host vertex chain (host-assisted)
     else
        call Coverage_add('Sequential_scheme', 'local update', COV_HOST, 'device update path disabled (host WRAPGRUP / WRAPGRDO)')
     endif

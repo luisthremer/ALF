@@ -93,7 +93,7 @@ module device_memory_mod
   Public :: Dev_map_lowrank_gen, Dev_unmap_lowrank_gen, Dev_map_lowrank_fuse
   Public :: vrk, vn, vact, vacc, vpl, vex, vhs, vrw, bv, bS, bsz, ph_d             ! gpu_vxblock_mod
   Public :: Gs, Bm, KA, CT, RT, TC, BR, WM, WI
-  Public :: Dev_map_vxblock, Dev_unmap_vxblock
+  Public :: Dev_map_vxblock, Dev_unmap_vxblock, XP, Dev_map_vxhost, Dev_unmap_vxhost
   Public :: sA, sB, sC, st_Gn, st_Gt, st_tau, st_Dl, st_c, st_r, st_nrm, st_Lt, st_pw   ! gpu_stab_mod
   Public :: st_ipvt, st_perm, st_ipiv, udw_det, udv_det, p_wf, p_S, p_R, wk_c, wk_r
   Public :: Dev_map_stab, Dev_unmap_stab, Dev_map_proj, Dev_unmap_proj, Dev_map_walkers, Dev_unmap_walkers
@@ -184,6 +184,7 @@ module device_memory_mod
   Complex (Kind=Kind(0.d0)), Allocatable, Target :: WM(:,:,:,:,:,:)
   Integer, Allocatable, Target :: WI(:,:,:,:)
   Complex (Kind=Kind(0.d0)), Allocatable, Target :: Gs(:,:,:), Bm(:,:,:), KA(:,:,:), CT(:,:,:), RT(:,:,:), TC(:,:,:), BR(:,:,:)
+  Complex (Kind=Kind(0.d0)), Allocatable, Target :: XP(:,:)        ! gpu_vxb_host: packed block buffer (allocated by vxb_alloc)
 
   ! ================= gpu_stab_mod: stabilisation work, determinants, projector, walker slots =================
   Complex (Kind=Kind(0.d0)), Allocatable :: sA(:,:), sB(:,:), sC(:,:), st_Gn(:,:), st_Gt(:,:), st_tau(:), st_Dl(:), st_c(:)
@@ -551,6 +552,17 @@ contains
     call Sync_to_device(P, size(BR), BR)
     !$omp target enter data map(alloc: WM, WI)
   end Subroutine Dev_map_vxblock
+
+  !> @brief Packed block buffer XP of the host vertex chain (gpu_vxb_host; allocated and set by vxb_alloc).
+  Subroutine Dev_map_vxhost()
+    !$omp target enter data map(alloc: XP)
+    call Sync_to_device('vertex-block host chain', size(XP), XP)
+  end Subroutine Dev_map_vxhost
+
+  !> @brief Releases XP.
+  Subroutine Dev_unmap_vxhost()
+    !$omp target exit data map(delete: XP)
+  end Subroutine Dev_unmap_vxhost
 
   !> @brief Releases the vertex-block arrays.
   Subroutine Dev_unmap_vxblock()
