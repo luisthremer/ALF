@@ -14,4 +14,4 @@ with a red "DEBUG BUILD" banner.
 
 - Existing `parameters` files that set `Sequential_scheme` or `N_delay` in `VAR_QMC` must be changed.
 - Tuning is hierarchical: categorical choices first, each variant tuned to its own optimum before variants are
-  compared (strategy still debatable, see `docs/ai/OPTIMIZATION.md`).
+  compared (strategy still debatable).

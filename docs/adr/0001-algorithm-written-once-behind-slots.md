@@ -6,7 +6,7 @@ parallel gpu-only world). We decided on three layers: the algorithm exists once 
 granularity of one algorithm step; the slots' variants live in per-technology backends under
 `Libraries/accelerate/`; every speed setting lives in one acceleration file. The host is a backend like the others
 and is the reference. A fused kernel may only fuse inside one slot; if fusing across slots pays off, the slot
-boundary is moved instead. Slot boundaries follow the research in `docs/ai/readability/GPU_DESIGN_PRINCIPLES_RESEARCH.md`
+boundary is moved instead. Slot boundaries follow a survey of GPU designs of determinant QMC codes
 (libraries for $O(N^3)$ work, fused kernels for the $O(N^2)$ glue).
 
 ## Considered Options

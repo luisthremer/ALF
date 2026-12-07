@@ -51,7 +51,7 @@
 !>   The decision needs only Gs(P,P).  One kernel (one team) runs all vertices of the block; then the flush:
 !>   gather C = G0(:,S), Rr = G0(S,:);  TC = C [K | A] (one GEMM);  G += TC(:,1:m) Rr;  BR = B Rr;
 !>   G(:,S) = C A, G(S,:) = B Rr, G(S,S) = Gs (two scatter kernels).
-!> Derivation and numerical check against the full inverse: docs/ai/phase2/p2_11/block_oracle.py.
+!> Derivation and numerical check against the full inverse: development notes phase2/p2_11/block_oracle.py.
 !> Selected when Sequential_scheme = "auto" resolves to STANDARD on the device because of non-diagonal vertices
 !> (lowrank_update_mod), for models that declare S0_slice_local (ADR 0010); gpu_vxb = .false. switches it off (standard device path).
 !> gpu_vxb_m (sites per block, default 64 or what the native kernel fits), gpu_vxb_nt (threads of the block kernel, default 256),

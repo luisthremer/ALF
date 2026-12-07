@@ -76,7 +76,7 @@ module sycl_kernels_mod
   ! oneMKL GEMM on the interop queue (libalfsb, Libraries/Modules/alf_la_sycl_blk.cpp), no wait except the D2H of the block gather
   Logical, Save :: ab_on = .false., ab_pending = .false.
   ! defaults of the settings sycl_asyncblk (0|1), sycl_blkfuse (0..5), sycl_blkpf (0|1)
-  ! on by default since feature gpu-intel-speed (owner decision Q4b, after the Max 1550 check; docs/ai/phase2/intel/RESULTS.md)
+  ! on by default since feature gpu-intel-speed (decision Q4b, after the Max 1550 check; development notes phase2/intel/RESULTS.md)
   Logical, Parameter :: AB_ASYNC_DEFAULT = .true., AB_PF_DEFAULT = .true.
   Integer, Parameter :: AB_FUSE_DEFAULT = 5
   Type (c_ptr), Save :: ab_pG, ab_pX, ab_pS, ab_pBs, ab_pBS2, ab_pCb, ab_pSl, ab_pNs, ab_pGb, ab_ph
@@ -253,7 +253,7 @@ Contains
        ab_pf = Accel_get_log('sycl_blkpf')
        if (ab_fuse < 2) ab_pf = .false.
     endif
-    ! active values of the Intel switches (owner decision Q4b: written to the info file)
+    ! active values of the Intel switches (decision Q4b: written to the info file)
     write(line,'(A,I0,A,A,I0,A)') 'GPU Intel block path (submatrix): sycl_asyncblk = .true., sycl_blkfuse = ', ab_fuse, trim(fuse_note), &
          & ', sycl_blkpf = ', merge(1, 0, ab_pf), ' (asynchronous SYCL block path)'
   end Function sb_blk_setup

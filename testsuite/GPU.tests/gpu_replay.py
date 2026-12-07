@@ -11,7 +11,7 @@ is one sweep):
            gets "site forced own weight" per decision
   null     host run, Nwrap halved, replaying the same decisions: the round-off floor of the case (tolerance rule)
 Verdict: confout_* byte-identical (discrete fields: same decisions, same configuration; continuous fields: tolerance rule), every
-other output file equal to the GPU tolerance rule (gpu_e2e.tolerance_rule, docs/ai/phase2/GPU_TOLERANCE_RULE.md), sweep by sweep
+other output file equal to the GPU tolerance rule (gpu_e2e.tolerance_rule, docs/gpu-tolerance-rule.md), sweep by sweep
 (the first sweep of a *_scal file outside the rule is printed), all recorded decisions consumed.  Printed, not decisive: decisions
 the backend would have taken otherwise ("flips") and the largest scaled difference of its weights.
 Expectations: ok (GPU path ACTIVE), refused (GPU path INACTIVE by design: the replay must be byte-identical), fault (an injected
@@ -60,6 +60,12 @@ CASES = [
     ("stale-field", {}, STALE, "stale"),                   # negative control: one synchronisation point skipped (G14, #21)
     ("invert-mz", {}, {}, "invert"),                       # the decisions are really forced
     ("su2-standard", {"Mz": ".F."}, {}, "ok"),
+    # ticket #57: Symm of the device measurement by the group kernels (gpu_meas_symm_fact), Ltau 1 (equal time and tau pass)
+    ("mz-msf", {}, {"ALF_GPU_MEAS_SYMM_FACT": "1"}, "ok"),
+    ("su2-msf", {"Mz": ".F."}, {"ALF_GPU_MEAS_SYMM_FACT": "1"}, "ok"),
+    ("kondo-msf", KONDO, {"ALF_GPU_MEAS_SYMM_FACT": "1"}, "ok"),
+    ("tV-msf", dict(TV, Ltau="1"), {"ALF_GPU_MEAS_SYMM_FACT": "1"}, "ok"),
+    ("mz-checkerboard-F-msf", {"Checkerboard": ".F."}, {"ALF_GPU_MEAS_SYMM_FACT": "1"}, "ok"),   # dense branch inside gpu_symm
     ("mz-delayed-N4", DLY, {}, "ok"),
     ("mz-submatrix-N4", SUB, {}, "ok"),
     ("fault-upd-submatrix", SUB, FAULT, "fault"),
@@ -122,7 +128,7 @@ def prepare(d, start, edits, groups):
         t = os.path.join(d, "Temp_%d" % k)
         os.makedirs(t)
         shutil.copy(os.path.join(d, "parameters"), t)
-        # replicas: ham_U = 4 - 0.5 k (as docs/ai/phase2/p26_runs/tempering)
+        # replicas: ham_U = 4 - 0.5 k (as testsuite/GPU.tests/tempering_cases.py)
         p = os.path.join(t, "parameters")
         txt = re.sub(r"(?mi)^(ham_U\s*=\s*)[^\s!]+", r"\g<1>%.1fd0" % (4.0 - 0.5 * k), open(p).read())
         open(p, "w").write(txt)

@@ -12,7 +12,7 @@ Proposal repo: `git.physik.uni-wuerzburg.de:fassaad/juelich` (Wuerzburg GitLab, 
 - Layout: one full node, T threads per rank, ranks = 48/T (Phase 2: 112/T). T = 1, 2, 4, 6, 8 -> 48, 24, 12, 8, 6 ranks. Pinning: Intel MPI (`I_MPI_PIN=1, I_MPI_PIN_DOMAIN=omp`, `OMP_PROC_BIND=close`) because `numactl` (used in Phase 2) is not installed on the compute nodes. Small deviation from Phase 2 pinning.
 - Metric as Phase 2: seconds per sweep from the HDF5 bin write times (`jobs/analyse.py`, bin 1 discarded; t = compute gap + write time/10), node throughput = ranks x 3600 / t.
 - Number of timed sweeps (differs from Phase 2 for the big cases, because the test queue has a 30 min limit): L16: 10; L24: 5; L32: 3; L36: 2; L40: 2 (Phase 2: 10, 10, 10, 10, 5). Errors in `results.csv` (s.e.m.) are therefore larger for L>=32.
-- Not run, extrapolated (marked): L=40 with 1 and 2 threads per rank (Phase 1 would need > 30 min, Phase 2 only ran t1). Method: measured L=36 time x mean ratio L40/L36 of the measured t4/t6/t8 runs (1.944, 1.932, 1.961 -> 1.946). The beta = L series of the proposal was dropped (owner decision).
+- Not run, extrapolated (marked): L=40 with 1 and 2 threads per rank (Phase 1 would need > 30 min, Phase 2 only ran t1). Method: measured L=36 time x mean ratio L40/L36 of the measured t4/t6/t8 runs (1.944, 1.932, 1.961 -> 1.946). The beta = L series of the proposal was dropped.
 
 ## Results (measured unless marked)
 ### s/sweep, beta = 4 (Phase 1: 48 ranks x 1 thread ... 6 x 8; Phase 2: 112 x 1 ... 14 x 8)
