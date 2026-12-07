@@ -19,7 +19,7 @@ Precision Green line of the info file (mean deviation of the wrapped from the re
 below (observable differences 1e-10 .. 1e-9), 1e-14 for the SU(2) runs (differences 1e-14).  The criterion ties the tolerance to that
 noise floor of the run itself.  (The Precision Green means of 'active' and 'disabled' are printed: with Nwrap >= 25, where the
 wrap is unstable, the device wraps and updates of step 1c give a mean 4 - 6x that of the CPU, already without the device stabilisation.)
-Rule, data (396-cell campaign) and check script: docs/ai/phase2/GPU_TOLERANCE_RULE.md.
+Rule and the 396-case campaign behind it: docs/gpu-tolerance-rule.md.
 Negative control (ALF_GPU_FAULT=upd, a deliberately wrong device
 update): the observables must then differ by more than the tolerance rule's tol of the case (null run included), i.e. the rule rejects it.
 Step 1e (device observables and tau pass): every "ok" case also needs the info lines "GPU observables (step 1e): DEVICE" and
@@ -145,6 +145,15 @@ CASES = [
     # gpu_vxb_nat = 0 switches the vertex blocks off (the standard device path)
     ("kondo-vxb-nat", dict(KONDO, Sequential_scheme='"auto"'), {"ALF_GPU_DEBUG": "1", "ALF_GPU_VXB_NAT": "1", "ALF_GPU_VXB_M": "8"}, "okh"),
     ("tV-vxb-nat", dict(TV, Sequential_scheme='"auto"'), {"ALF_GPU_DEBUG": "1", "ALF_GPU_VXB_NAT": "1", "ALF_GPU_VXB_M": "8"}, "okh"),
+    # gpu_vxb_host (#56): for the models it names, the vertex chain of every block on one host core, same kernel body; strict
+    # coverage on: the chain is host-assisted (ADR 0011), so the run must not stop; same decisions as the device chain (rounding-level
+    # change of G). tV-vxb-unlisted: the list names another model, so the chain stays on the device
+    ("kondo-vxb-host", dict(KONDO, Sequential_scheme='"auto"'), {"ALF_GPU_DEBUG": "1", "ALF_GPU_VXB_HOST": '"tV, Kondo"', "ALF_GPU_VXB_NAT": "1",
+                                                                 "ALF_GPU_VXB_M": "8", "ALF_COVERAGE_STRICT": "1"}, "okh"),
+    ("tV-vxb-host", dict(TV, Sequential_scheme='"auto"'), {"ALF_GPU_DEBUG": "1", "ALF_GPU_VXB_HOST": '"tv"', "ALF_GPU_VXB_NAT": "1",
+                                                           "ALF_GPU_VXB_M": "8", "ALF_COVERAGE_STRICT": "1"}, "okh"),
+    ("tV-vxb-unlisted", dict(TV, Sequential_scheme='"auto"'), {"ALF_GPU_DEBUG": "1", "ALF_GPU_VXB_HOST": '"Kondo"', "ALF_GPU_VXB_NAT": "1",
+                                                               "ALF_GPU_VXB_M": "8", "ALF_COVERAGE_STRICT": "1"}, "okh"),
     ("kondo-vxb-off", dict(KONDO, Sequential_scheme='"auto"'), {"ALF_GPU_DEBUG": "1", "ALF_GPU_VXB_NAT": "0", "ALF_GPU_VXB_M": "8"}, "okh"),
     ("fault-upd-kondo-nat", dict(KONDO, Sequential_scheme='"auto"'), {"ALF_GPU_DEBUG": "1", "ALF_GPU_FAULT": "upd", "ALF_GPU_VXB_NAT": "1", "ALF_GPU_VXB_M": "8"}, "fault"),
     # ADR 0010: Spin_Peierls declares its bare action slice-local and takes the vertex blocks; Z2_Matter does not (the dispatcher
@@ -229,9 +238,13 @@ AUTO_REF = {"mz-auto-N4": ("mz-submatrix-N4", "Sequential scheme: AUTO -> SUBMAT
 # P2.11: auto cases that leave the explicit schemes for the device vertex blocks: label -> line of the info file of the active run
 VXB_LINE = "GPU vertex blocks (P2.11): ACTIVE"
 VXB_CASES = ("kondo-auto", "kondo-vxb-m8", "tV-auto", "tV-vxb-m8", "fault-upd-kondo-vxb", "kondo-vxb-nat", "tV-vxb-nat",
-             "fault-upd-kondo-nat", "sp-vxb-nat", "fault-upd-sp-nat")
+             "fault-upd-kondo-nat", "sp-vxb-nat", "fault-upd-sp-nat", "kondo-vxb-host", "tV-vxb-host", "tV-vxb-unlisted")
 VXB_OFF_CASES = ("kondo-vxb-off", "z2-auto-nat")   # vertex blocks switched off: the line below says so, the standard device path runs
-NAT_LINE = {"nat": "GPU vertex blocks (P2.13): native block kernel"}
+NAT_LINE = {"nat": "GPU vertex blocks (P2.13): native block kernel", "host": "GPU vertex blocks: vertex chain on a host core (gpu_vxb_host)"}
+# gpu_vxb_host (#56, ADR 0011): the coverage box lists the chain as host-assisted with the setting's name, and no host variant
+VXB_HOST_COVERAGE = re.compile(r"(?s)DEVICE COVERAGE.*host-assisted\s+vertex chain of the vertex blocks\s+optional host switch: "
+                               r"gpu_vxb_host = \"[^\"]*\" names \w+.*Host variants: 0")
+VXB_HOST_UNLISTED = 'gpu_vxb_host = "Kondo" does not name tV: the vertex chain stays on the device'
 # forced Householder retry of the QR settings (#55): a third run "house" with the same device path but the QR settings and the fault
 # removed; every output file of "active" must be byte-identical to it (the retry is the Householder path itself), and the info file of
 # "active" must report as many Householder retries as calls, for the decompose and the CGR.  Independent of the tolerance rule.
@@ -252,7 +265,8 @@ ACCEL_ENV = {"ALF_GPU_DISABLE": ("gpu_disable", {"1": ".true."}, False), "ALF_GP
              "ALF_GPU_HOPD": ("gpu_hopd", {"1": ".true."}, True),
              "ALF_GPU_MEAS_SYMM_FACT": ("gpu_meas_symm_fact", {"1": ".true."}, False), "ALF_GPU_VXB": ("gpu_vxb", {"0": ".false.", "1": ".true."}, True),
              "ALF_GPU_VXB_M": ("gpu_vxb_m", None, True), "ALF_GPU_VXB_NT": ("gpu_vxb_nt", None, True),
-             "ALF_GPU_VXB_NAT": ("gpu_vxb_nat", None, True), "ALF_GPU_CGR_LU": ("cgr_phase", {"0": '"tracked"', "1": '"lu"'}, True),
+             "ALF_GPU_VXB_NAT": ("gpu_vxb_nat", None, True), "ALF_GPU_VXB_HOST": ("gpu_vxb_host", None, False),
+             "ALF_COVERAGE_STRICT": ("coverage_strict", {"1": ".true."}, False), "ALF_GPU_CGR_LU": ("cgr_phase", {"0": '"tracked"', "1": '"lu"'}, True),
              "ALF_CGR_LU": ("cgr_phase", {"0": '"tracked"', "1": '"lu"'}, True),
              "ALF_GPU_STAB_BGS": ("gpu_stab_bgs", {"1": ".true."}, True), "ALF_GPU_STAB_BGS_NB": ("gpu_stab_bgs_nb", None, True),
              "ALF_GPU_STAB_BGS_CGR": ("gpu_stab_bgs_cgr", {"1": ".true."}, True)}
@@ -594,6 +608,14 @@ def main():
                 ok_v = "GPU vertex blocks (P2.13): OFF" in info
             print("%-16s vertex blocks: %s" % (label, "OK" if ok_v else "FAILED (info has no '%s')" % want_v))
             fail += not ok_v
+            if label.endswith("-host"):
+                ok_c = VXB_HOST_COVERAGE.search(info) is not None
+                print("%-16s coverage: host chain host-assisted (gpu_vxb_host), no host variant: %s" % (label, "OK" if ok_c else "FAILED"))
+                fail += not ok_c
+            if label.endswith("-unlisted"):      # the list names another model: no host chain, no host-assisted chain row
+                ok_c = (VXB_HOST_UNLISTED in info and NAT_LINE["host"] not in info and "vertex chain of the vertex blocks" not in info)
+                print("%-16s gpu_vxb_host names another model: chain on the device: %s" % (label, "OK" if ok_c else "FAILED"))
+                fail += not ok_c
         if label in VXB_OFF_CASES:
             ok_v = "GPU vertex blocks (P2.13): OFF" in info and VXB_LINE not in info
             print("%-16s vertex blocks off: %s" % (label, "OK" if ok_v else "FAILED (info has no 'GPU vertex blocks (P2.13): OFF')"))

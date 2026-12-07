@@ -16,7 +16,7 @@ The machine files (Scripts_and_Parameters_files/Accel_<machine>) and the backend
 
 ALLOW is the ratchet: (path, kind, count, owner). A file may have at most `count` findings of that kind; a count that
 is now too high must be lowered (reported too), an entry that matches nothing is reported. The list may only shrink:
-spec #2 is done when it is empty or each entry left has a reason steering accepted.
+luisthremer/ALF#2 is done when it is empty or each entry left has an accepted reason.
 Usage: check_vendor_names.py [repo-root]. Prints the findings and exits 1 if there is one.
 """
 import collections
@@ -58,12 +58,12 @@ MACRO = re.compile(r"\b(ALF_LA_\w+|ALF_HIP\w*|ALF_CUDA\w*|ALF_SYCL\w*|ALF_ONEMKL
 USE = re.compile(r"^\s*use\s*(?:,\s*\w+\s*)?(?:::)?\s*(\w+)", re.I)
 
 # (path, kind, count, owner): each entry is a step of luisthremer/ALF#35 "Device kernels into the backends" unless the
-# owner says otherwise.
+# entry says otherwise.
 NEW = "luisthremer/ALF#35"
 PGI = ("compiler work-around: nvfortran rejects ALLOCATE of PROTECTED module arrays in submodules (seen with "
        "nvfortran 26.11, commit 06544936)")
 ALLOW = [
-    # compiler work-arounds of the host code (not vendor code of a device path); steering accepted them on #35
+    # compiler work-arounds of the host code (not vendor code of a device path); accepted on luisthremer/ALF#35
     ("Prog/model/Hamiltonian_main_mod.F90", "switch __PGI", 1, PGI),
     ("Prog/model/Hamiltonian_main_mod.F90", "switch __NVCOMPILER", 1, PGI),
     ("Prog/montecarlo/stabilisation/udv_state_mod.F90", "switch __INTEL_COMPILER_BUILD_DATE", 1,

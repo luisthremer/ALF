@@ -212,7 +212,13 @@ GPU_CASES = [
      r".*host-assisted\s+la_zpotrf \(CGR\)\s+[^\n]*gpu_stab_bgs_cgr = \.true\..*Host variants: 0"),
     ("coverage-qr-bgs-off", ACCEL, '&ACCEL\n/\n', "run",
      r"(?s)DEVICE COVERAGE(?:(?!la_zpotrf).)*Host variants: 0"),
-    ("coverage-strict-gpu-disable", ACCEL,'&ACCEL\ncoverage_strict = .true.\ngpu_disable = .true.\n/\n', "stop",
+    # gpu_vxb_host (#56): a stable setting, a list of models; Hubbard (Start) has no vertex blocks, so naming it is a no-op, said
+    # in the info file; naming another model leaves the chain on the device
+    ("vxb-host-no-effect", ACCEL, '&ACCEL\ncoverage_strict = .true.\ngpu_vxb_host = "Hubbard"\n/\n', "run",
+     r'(?s)gpu_vxb_host\s*= "Hubbard"\s+\(file\).*gpu_vxb_host = "Hubbard" has no effect.*DEVICE COVERAGE.*Host variants: 0'),
+    ("vxb-host-other-model", ACCEL, '&ACCEL\ngpu_vxb_host = "tV, Kondo"\n/\n', "run",
+     r'(?s)gpu_vxb_host = "tV, Kondo" does not name Hubbard'),
+    ("coverage-strict-gpu-disable", ACCEL, '&ACCEL\ncoverage_strict = .true.\ngpu_disable = .true.\n/\n', "stop",
      r"(?s)coverage_strict = \.true\., but this run would use host variants.*HOST VARIANT\s+every step and observable\s+disabled by gpu_disable"),
 ]
 # GPU builds with the host QR (STABLOG, STAB3): host-assisted on every backend (ADR 0011), listed, strict does not stop

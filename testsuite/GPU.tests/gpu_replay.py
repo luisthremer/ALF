@@ -11,7 +11,7 @@ is one sweep):
            gets "site forced own weight" per decision
   null     host run, Nwrap halved, replaying the same decisions: the round-off floor of the case (tolerance rule)
 Verdict: confout_* byte-identical (discrete fields: same decisions, same configuration; continuous fields: tolerance rule), every
-other output file equal to the GPU tolerance rule (gpu_e2e.tolerance_rule, docs/ai/phase2/GPU_TOLERANCE_RULE.md), sweep by sweep
+other output file equal to the GPU tolerance rule (gpu_e2e.tolerance_rule, docs/gpu-tolerance-rule.md), sweep by sweep
 (the first sweep of a *_scal file outside the rule is printed), all recorded decisions consumed.  Printed, not decisive: decisions
 the backend would have taken otherwise ("flips") and the largest scaled difference of its weights.
 Expectations: ok (GPU path ACTIVE), refused (GPU path INACTIVE by design: the replay must be byte-identical), fault (an injected
@@ -79,6 +79,16 @@ CASES = [
     ("kondo-standard", KONDO, {}, "ok"),
     ("kondo-auto", dict(KONDO, Sequential_scheme='"auto"'), {}, "ok"),             # device vertex blocks (decision on the device)
     ("fault-kondo-auto", dict(KONDO, Sequential_scheme='"auto"'), dict(FAULT, ALF_GPU_VXB_M="8"), "fault"),
+    # gpu_vxb_host (#56): the vertex chain on a host core; negative controls: wrong update, block factors not uploaded
+    ("kondo-vxb-host", dict(KONDO, Sequential_scheme='"auto"'), dict(ALF_GPU_VXB_HOST='"Kondo"', ALF_GPU_VXB_M="8"), "ok"),
+    ("tV-vxb-host", dict(TV, Sequential_scheme='"auto"'), dict(ALF_GPU_VXB_HOST='"tV"', ALF_GPU_VXB_M="8"), "ok"),
+    ("fault-kondo-vxb-host", dict(KONDO, Sequential_scheme='"auto"'), dict(FAULT, ALF_GPU_VXB_HOST='"Kondo"', ALF_GPU_VXB_M="8"), "fault"),
+    ("stale-tV-vxb-host", dict(TV, Sequential_scheme='"auto"'),
+     dict(ALF_GPU_VXB_HOST='"tV"', ALF_GPU_VXB_M="8", ALF_SYNC_SKIP="vertex-block host chain: block factors"), "stale"),
+    ("stale-fields-tV-vxb-host", dict(TV, Sequential_scheme='"auto"'),          # the device fields miss the accepted flips
+     dict(ALF_GPU_VXB_HOST='"tV"', ALF_GPU_VXB_M="8", ALF_SYNC_SKIP="vertex-block host chain: fields"), "stale"),
+    ("stale-wrap-tV-vxb-host", dict(TV, Sequential_scheme='"auto"'),            # the host chain reads old wrap matrices
+     dict(ALF_GPU_VXB_HOST='"tV"', ALF_GPU_VXB_M="8", ALF_SYNC_SKIP="vertex-block host chain: wrap matrices"), "stale"),
     ("tV-delayed-N4", dict(TV, **DLY), {}, "ok"),
     ("sp-submatrix-N4", dict(SP, **SUB), {}, "ok"),
     ("sp-auto", dict(SP, Sequential_scheme='"auto"'), {}, "ok"),       # ADR 0010: device vertex blocks (slice-local bare action)
@@ -124,7 +134,7 @@ def prepare(d, start, edits, groups):
         t = os.path.join(d, "Temp_%d" % k)
         os.makedirs(t)
         shutil.copy(os.path.join(d, "parameters"), t)
-        # replicas: ham_U = 4 - 0.5 k (as docs/ai/phase2/p26_runs/tempering)
+        # replicas: ham_U = 4 - 0.5 k (as testsuite/GPU.tests/tempering_cases.py)
         p = os.path.join(t, "parameters")
         txt = re.sub(r"(?mi)^(ham_U\s*=\s*)[^\s!]+", r"\g<1>%.1fd0" % (4.0 - 0.5 * k), open(p).read())
         open(p, "w").write(txt)

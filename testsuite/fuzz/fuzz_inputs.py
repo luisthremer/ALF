@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""P2.8 input fuzzing and size probes for ALF (docs/ai/phase2/ROADMAP.md, P2.8.1 and P2.8.3).
+"""Input fuzzing and size probes for ALF (results: KNOWN_ISSUES.md, "Input fuzzing and size probes").
 
 Each case starts from Scripts_and_Parameters_files/Start (small 4x4 Hubbard run), changes one input
 (parameters, seeds, confin_0, confin_0.h5, data.h5) and runs ALF.out with a time and memory limit.

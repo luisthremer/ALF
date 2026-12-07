@@ -69,7 +69,7 @@ module lowrank_unit_harness
    type(Operator), allocatable :: Op_V(:,:)
    logical :: model_published = .false.
 
-   ! Tolerances (see CLAUDE.md "Tolerances"): TOL_UNIT for the well-conditioned cases,
+   ! Tolerances: TOL_UNIT for the well-conditioned cases,
    ! TOL_ILL for mz_illcond and bonds_illcond (cond(1+A) ~ 1e8, errors scale ~ cond * eps).
    real(dp), parameter :: TOL_UNIT = 1.0d-10
    real(dp), parameter :: TOL_ILL  = 1.0d-8
