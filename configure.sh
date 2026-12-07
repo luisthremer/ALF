@@ -774,6 +774,10 @@ case "$GPU_TARGET" in
     ALF_LIB="${ALF_LIB} -mp=gpu -gpu=${ALF_GPU_CC:-cc80} -cudalib=cublas,cusolver -cuda -lstdc++"   # -cuda -lstdc++: CUDA runtime and C++ ABI of the native vertex-block kernel (P2.13)
     export ALF_LIB
     export ALF_GPU="nvidia"
+    # KNOWN_ISSUES G12: nvfortran -fast contracts (FMA) the host scalar arithmetic of the program (ratio, accept, wrap control flow);
+    # that moved the A30 e2e precision ratio of sp12-precision to 4.17 (limit 2.0); without contraction it is ~1.05. Only the
+    # program sources (Prog/) are built with -Mnofma, only under GPU=nvidia; libraries and other compilers are unchanged
+    ALF_FLAGS_PROG="${ALF_FLAGS_PROG} -Mnofma"
     printf "\nGPU target: ${GREEN}nvidia${NC} (nvfortran, OpenMP offload %s, cuBLAS/cuSOLVER)\n" "${ALF_GPU_CC:-cc80}"
   ;;
   amd)
