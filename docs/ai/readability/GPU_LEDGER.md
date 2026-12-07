@@ -157,4 +157,3 @@ output file (12:30:15), 572679 from its first output directory (13:11:06) to the
 | 2026-12-06 | - | MI210 (`ssh amd`) | - | - | #44 review v2 at 17ded61f: AMDGPU noMPI GPU=amd compiles (lib, program); not run |
 
 #44 total so far: 5.82 GPU-h (of which 0.71 for the cancelled 572789 / 572790); SuperMUC total 26.26 + 5.82 = 32.08 of 1000.
-| 2026-12-07 | (no Slurm, nohup) | A30 (`ssh nividia`) | 0.1 (about 10 min, two runs) | - | #52 at bc6db29c + worktree changes, optimised REPLAY build (PGI noMPI GPU=nvidia REPLAY, cc80, no DEBUG): replay PASSED (30 cases OK, debug-key cases skipped; mz-standard 2.73e-9 vs tol 8e-8; `--update-bytes` not needed, CUDA records unchanged); planted `fault_upd = .true.` in gpu_update_mod: mz-standard FAILED (scaled 9.41e-2, 1 flip), kondo-standard FAILED (1.66e-4 vs 2.5e-10) |

@@ -77,7 +77,7 @@ RED = r"\x1b\[1;31m"
 DEBUG_CASES = [
     ("debug-in-production", "prod", DEBUG, '&DEBUG\nreplay = "record"\n/\n', {}, "stop", "all",
      r"Debug_file.*not a debug build"),
-    # replay build (configure.sh REPLAY, macro ALF_REPLAY, ticket #52): reads the debug namelist, but only its key replay
+    # replay build (configure.sh REPLAY, macro ALF_REPLAY_BUILD, ticket #52): reads the debug namelist, but only its key replay
     ("replay-build-takes-replay", "replay", DEBUG, '&DEBUG\nreplay = "record"\n/\n', {}, "run", "info",
      r"(?s)REPLAY BUILD.*Debug namelist\s*: debug.*replay\s*= record"),
     ("replay-build-refuses-other-key", "replay", DEBUG, '&DEBUG\ngpu_fault = "upd"\n/\n', {}, "stop", "all",

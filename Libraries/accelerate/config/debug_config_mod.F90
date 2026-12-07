@@ -102,10 +102,10 @@ contains
 #endif
   end Function Debug_build
 
-  !> .true. in a replay build (configure.sh ... REPLAY, macro ALF_REPLAY) that is not a debug build: the debug namelist is read,
+  !> .true. in a replay build (configure.sh ... REPLAY, macro ALF_REPLAY_BUILD) that is not a debug build: the debug namelist is read,
   !> but only its key replay is accepted (ticket luisthremer/ALF#52).
   Logical Function Replay_build_only()
-#if defined(ALF_REPLAY) && !defined(ALF_DEBUG)
+#if defined(ALF_REPLAY_BUILD) && !defined(ALF_DEBUG)
     Replay_build_only = .true.
 #else
     Replay_build_only = .false.
@@ -114,15 +114,15 @@ contains
 
   !> a debug namelist can be read: debug build or replay build
   Logical Function reads_namelist()
-#if defined(ALF_DEBUG) || defined(ALF_REPLAY)
+#if defined(ALF_DEBUG) || defined(ALF_REPLAY_BUILD)
     reads_namelist = .true.
 #else
     reads_namelist = .false.
 #endif
   end Function reads_namelist
 
-  !> @brief Reads the whole debug namelist \p path into \p text. A build without ALF_DEBUG stops here: a debug namelist
-  !> is an error there. Stops the run if the file cannot be read.
+  !> @brief Reads the whole debug namelist \p path into \p text. A build with neither ALF_DEBUG nor ALF_REPLAY_BUILD stops here:
+  !> a debug namelist is an error there. Stops the run if the file cannot be read.
   Subroutine Debug_read_file(path, text)
     Character (len=*), intent(in) :: path
     Character (len=:), allocatable, intent(out) :: text
@@ -269,7 +269,7 @@ contains
     Call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
   end Subroutine check_env_row
 
-  !> .true. and the value if the setting \p name (a key of the namelist) is set; never in a build without ALF_DEBUG.
+  !> .true. and the value if the setting \p name (a key of the namelist) is set; never in a build with neither ALF_DEBUG nor ALF_REPLAY_BUILD (a replay build holds only `replay`).
   Logical Function Debug_get(name, val)
     Character (len=*), intent(in)  :: name
     Character (len=*), intent(out) :: val
@@ -335,7 +335,7 @@ contains
 
   ! ---------------------------------------------------------------- helpers
 
-  !> a build without ALF_DEBUG never takes a debug namelist
+  !> a build with neither ALF_DEBUG nor ALF_REPLAY_BUILD never takes a debug namelist
   Subroutine refuse_in_production(path)
     Character (len=*), intent(in) :: path
     If (reads_namelist()) Return

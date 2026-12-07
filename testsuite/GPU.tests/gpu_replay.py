@@ -311,6 +311,8 @@ def main():
     ap.add_argument("--generic-kernels", action="store_true", help="debug key generic_kernels = .true. in every run")
     ap.add_argument("--update-bytes", action="store_true", help="write the measured bytes per sweep into " + BYTES_RECORD)
     a = ap.parse_args()
+    if a.replay_build and not a.debug_build and a.generic_kernels:
+        ap.error("--generic-kernels sets the debug key generic_kernels: it needs a debug build (--debug-build), not --replay-build")
     if not (a.debug_build or a.replay_build):
         print("skipped: the replay switch is in the debug namelist, which only a debug or replay build (configure.sh DEBUG / REPLAY) reads")
         return 0
