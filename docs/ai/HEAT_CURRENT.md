@@ -311,6 +311,23 @@ The gfortran build on melmac is 2 to 4 times slower per sweep than the nvfortran
 machines and their BLAS libraries differ, this was not investigated. A30 against the nvfortran CPU build on its own
 host: slower at 64 sites, equal at 128, 3.7 times faster at 256 and 12 times faster at 512 sites.
 
+**GPU=intel, SuperMUC-NG Phase 2 (Intel Max 1550, one tile per run), ifx 2025.3, `configure.sh SUPERMUCNG2 noMPI
+GPU=intel` with `ALF_INTEL_AOT=pvc`; run with `OMP_TARGET_OFFLOAD=MANDATORY ZE_FLAT_DEVICE_HIERARCHY=FLAT
+ZE_AFFINITY_MASK=<tile>`.** Source: commit 22910333 (code of 7ba89961). Same model, 2 bins. `dev` = device path, `cpu` =
+the same source built without GPU, one core. All 16 runs at the same time on one node (Slurm job 573251). A device run
+needs 47 s before the first sweep (measured with a run of 2 sweeps on 8x8); `dev` s/sweep = (wall - 47 s)/sweeps, so
+approximate; `cpu` s/sweep = wall/sweeps.
+
+| Lattice (sites) | sweeps | `dev` s/sweep, `.T.` / `.F.` | `cpu` s/sweep, `.T.` / `.F.` | wall `dev`, `.T.` / `.F.` |
+|---|---|---|---|---|
+| 8x8 (64) | 400 | 0.089 / 0.089 | 0.053 / 0.049 | 83.0 s / 83.0 s |
+| 16x8 (128) | 200 | 0.17 / 0.17 | 0.283 / 0.262 | 81.7 s / 81.4 s |
+| 16x16 (256) | 60 | 0.48 / 0.46 | 2.03 / 1.93 | 75.9 s / 75.2 s |
+| 32x16 (512) | 16 | 1.7 / 1.7 | 15.3 / 15.0 | 74.6 s / 74.8 s |
+
+The observable costs nothing measurable on the device. One tile against one core: slower at 64 sites, 1.7 times
+faster at 128, about 9 times faster at 512 sites.
+
 ## 6. Not verified, guessed, or failed
 
 - **Charge channel (`Mz = .F.`) against SuperLattice**: only marginal agreement ($\chi^2$/dof 1.3–1.9), see 4.4.
@@ -387,6 +404,7 @@ of `docs/ai/heat_current/` are on that branch only) plus this section. Unit test
 | CPU build vs branch `heat-current`, same seeds | `Mz = .T.`: `HeatJ_scal`, `HeatJJ_scal` bitwise identical; `Mz = .F.`: 5e-15 (`Ener_scal` differs by the same amount) |
 | `GPU=host` (device path on the host, gfortran, Mac) vs CPU, same seeds: 4x4 charge; 4x4 `Mz` with diagonal pairs; 6x6 pi-flux `Mz` with `Symm` and checkerboard | info: "GPU observables: DEVICE ... tau-resolved T", "GPU tau pass: ACTIVE"; `HeatJJ_scal` max difference 2.6e-14, 1.4e-13, 2.9e-12; `HeatJ_scal` <= 3.3e-14 |
 | **NVIDIA A30** (`ssh nividia`, nvhpc 26.11, `configure.sh PGI noMPI GPU=nvidia`, `ALF_GPU_CC=cc80`, `OMP_TARGET_OFFLOAD=MANDATORY`) vs a `GPU=none` build of the same source with the same compiler, same seeds | confout identical in all four cases; `HeatJJ_scal` max difference: 4x4 charge 8.2e-14, 4x4 `Mz` diagonal pairs 6.1e-13, 6x6 pi-flux `Symm` 1.5e-12, 8x8 pi-flux U=10 7.9e-10 (values up to 85; `Ener_scal` 2e-11, Precision Green mean 2.8e-12); info lines as for `GPU=host` |
+| **Intel Max 1550** (SuperMUC-NG Phase 2, `GPU=intel`, build and run as in section 5.1) vs the build without GPU of the same source, same seeds, pi-flux U=10 `Mz = .T.`, 2 bins | info line "GPU observables (step 1e): DEVICE (N_FL 2, Symm F, ..." in all runs; `HeatJJ_scal` max difference: 8x8 3.5e-10 (values up to 75), 16x8 5.6e-9 (150), 16x16 9.5e-9 (325), 32x16 5.4e-8 (625); `HeatJ_scal` <= 1.1e-10; `Ener_scal` <= 6.1e-10 |
 | ctest GNU noMPI (Mac) | 156/156 (both commits) |
 | ctest GNU MPI (Mac, MPICH) | 146/146 (commit 2), with `70-heat-current` |
 | ctest GNU noMPI `GPU=host` (Mac) | 204/204, with `heat-kernel` and `70-heat-current` |
@@ -402,7 +420,8 @@ script `~/heatcur-gpu/gpucase.sh NAME L BETA DTAU U NPHI MZ DIAG NSWEEP [SYMM CH
 - Tempering, PP, HDF5 and DEBUG builds: not built. MPI: built and unit-tested only, no MPI run with `Heat_current`.
 - **Device timing**: section 5.1; the GPU was shared, so the numbers are the fastest of 3 to 6 repeats and good to a
   few per cent only.
-- GPU=intel and GPU=amd: not built. The kernel is plain OpenMP target code (complex reductions, declare-target
+- GPU=intel: built and compared with the CPU build on SuperMUC-NG Phase 2 (8.2); no ctest there, charge channel
+  (`Mz = .F.`) not run there. GPU=amd: not built. The kernel is plain OpenMP target code (complex reductions, declare-target
   functions with small local arrays), which KNOWN_ISSUES R2 calls unreliable on GPU=amd.
 - No case with `Heat_current` in `gpu_e2e.py`, in the replay test or in `sync_bytes.json`; the negative control
   `ALF_GPU_FAULT=obs` was not run for the new step (the factor is applied in `eng_tscal`).
