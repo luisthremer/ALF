@@ -680,8 +680,9 @@ def part_build(a):
            "%s && cmake --build testsuite/tests -j%d && ctest --test-dir testsuite/tests --output-on-failure %s"
            % (setup, shlex.quote(d), a.config, exact, a.cmake_args, a.jobs, a.ctest_args))
     if ok:
-        with GpuLock(GPU_LOCK):
-            p = subprocess.run(["bash", "-c", cmd], capture_output=True, text=True)
+        with GpuLock(GPU_LOCK):   # a shared GPU: the tests start one ALF run at a time (compare_schemes.py)
+            env = dict(os.environ, ALF_TEST_JOBS="1") if GPU_LOCK else None
+            p = subprocess.run(["bash", "-c", cmd], capture_output=True, text=True, env=env)
     else:
         p = None
     log = (p.stdout + p.stderr) if p else "no build"
