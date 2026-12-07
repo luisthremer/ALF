@@ -6,7 +6,8 @@ ALF_FLAGS_MODULES, so the comparison does not depend on how -ffast-math contract
 One short run per variant of the local update (standard, delayed, submatrix, auto) on Start (Hubbard), plus Kondo
 (complex phase) with standard and delayed. Every output file must be byte-identical; in the info files lines with
 times, git data and the timed N_delay are ignored, and so is the DEVICE COVERAGE box (accel_coverage_mod, ADR 0011): the
-lines from its own first line (dashes, "DEVICE COVERAGE", dashes) to its own closing line (dashes only). The box is an
+lines from its own first line (dashes, "DEVICE COVERAGE", dashes) to its own closing line (dashes only); a first line
+without a closing line is no box, nothing after it is dropped. The box is an
 account of the build, not a result; a reference commit without it and a head with it must not differ because of it.
 
 Usage: strict_s1.py --ref <commit> [--head <commit>] [--work <dir>] [--jobs N] [--allow-change]
@@ -102,16 +103,20 @@ BOX_END = re.compile(r"^\s*-+\s*$")
 
 
 def info_lines(p):
-    """The lines of an info file that must be identical: no VARY lines, no DEVICE COVERAGE box (start line to closing line)."""
-    out, in_box = [], False
+    """The lines of an info file that must be identical: no VARY lines, no DEVICE COVERAGE box (start line to closing line).
+    A box start without a closing line is not a box: the lines from it to the end of the file are kept, so the compare shows DIFF."""
+    out, box, in_box = [], [], False
     for l in open(p, errors="replace"):
         if in_box:
+            box.append(l)
             in_box = not BOX_END.match(l)
+            if not in_box:
+                box = []
         elif BOX_START.match(l):
-            in_box = True
+            in_box, box = True, [l]
         elif not VARY.search(l):
             out.append(l)
-    return out
+    return out + [l for l in box if not VARY.search(l)]
 
 
 def differ(a, b):
