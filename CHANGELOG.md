@@ -1,5 +1,12 @@
 # Log of backward compatibility changes and critical bugs
 
+### 2026-12-07 `configure.sh ... REPLAY`: replay with optimised binaries
+Branch `cm/dev/warp-replay` (spec luisthremer/ALF#49, ticket #52)
+
+A build configured with `REPLAY` (macro `-DALF_REPLAY`) reads the debug namelist for its key `replay` only, so that a device run of
+an optimised binary can replay the accept/reject decisions of a host run. Any other key stops the run. `DEBUG` builds include it;
+a build with neither still stops on a `Debug_file`. Results of every build are unchanged (checked bitwise on the Start case).
+
 ### 2026-12-06 Debug keys renamed: `hip_omp_kernels` is `generic_kernels`, `sycl_count` is `queue_count`
 Branch `cm/dev/readability-35` (spec luisthremer/ALF#2, ticket #35)
 

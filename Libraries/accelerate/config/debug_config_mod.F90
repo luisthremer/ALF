@@ -43,7 +43,7 @@ module debug_config_mod
   Implicit none
   private
 
-  public :: Debug_build, Debug_read_file, Debug_load, Debug_check_env, Debug_get, Debug_is, Debug_declare_env
+  public :: Debug_build, Replay_build_only, Debug_read_file, Debug_load, Debug_check_env, Debug_get, Debug_is, Debug_declare_env
   public :: Debug_write_info, Debug_banner
 
   Integer, parameter :: NLEN = 24, MAXE = 32, NKEY = 14
@@ -101,6 +101,25 @@ contains
     Debug_build = .false.
 #endif
   end Function Debug_build
+
+  !> .true. in a replay build (configure.sh ... REPLAY, macro ALF_REPLAY) that is not a debug build: the debug namelist is read,
+  !> but only its key replay is accepted (ticket luisthremer/ALF#52).
+  Logical Function Replay_build_only()
+#if defined(ALF_REPLAY) && !defined(ALF_DEBUG)
+    Replay_build_only = .true.
+#else
+    Replay_build_only = .false.
+#endif
+  end Function Replay_build_only
+
+  !> a debug namelist can be read: debug build or replay build
+  Logical Function reads_namelist()
+#if defined(ALF_DEBUG) || defined(ALF_REPLAY)
+    reads_namelist = .true.
+#else
+    reads_namelist = .false.
+#endif
+  end Function reads_namelist
 
   !> @brief Reads the whole debug namelist \p path into \p text. A build without ALF_DEBUG stops here: a debug namelist
   !> is an error there. Stops the run if the file cannot be read.
@@ -175,6 +194,8 @@ contains
              If (ent_name(j) == ent_name(n_ent)) Call fail_file(ln, trim(ent_name(n_ent))//' is set twice (line '// &
                   & trim(itoa(ent_line(j)))//')')
           Enddo
+          If (Replay_build_only() .and. trim(key_name(k)) /= 'replay') Call fail_file(ln, trim(key_name(k))// &
+               & ' is a debug setting: this REPLAY build reads only replay from the debug namelist (configure with DEBUG for the rest)')
           Call check_value(k, ln)
        Case default
           Call fail_file(ln, 'text after the closing /')
@@ -275,6 +296,20 @@ contains
   Subroutine Debug_write_info(unit)
     Integer, intent(in) :: unit
     Integer :: i
+    If (Replay_build_only()) then
+       Write(unit,'(A)') ' ------------------------------ REPLAY BUILD --------------------------'
+       Write(unit,'(A)') ' Production build that reads the key replay of the debug namelist (record/replay of decisions).'
+       If (len_trim(file_name) == 0) then
+          Write(unit,'(A)') ' Debug namelist       : none'
+       Else
+          Write(unit,'(A)') ' Debug namelist       : '//trim(file_name)
+       Endif
+       Do i = 1, n_ent
+          Write(unit,'(A)') ' '//ent_name(i)//' = '//trim(ent_value(i))
+       Enddo
+       Write(unit,'(A)') ' ----------------------------------------------------------------------'
+       Return
+    Endif
     If (.not. Debug_build()) Return
     Write(unit,'(A)') ' ------------------------------ DEBUG BUILD ---------------------------'
     Write(unit,'(A)') ' This is a debug build: debug switches can act. Not for production runs.'
@@ -303,9 +338,9 @@ contains
   !> a build without ALF_DEBUG never takes a debug namelist
   Subroutine refuse_in_production(path)
     Character (len=*), intent(in) :: path
-    If (Debug_build()) Return
+    If (reads_namelist()) Return
     Write(error_unit,'(A)') ' Error: Debug_file = '//trim(path)//' in &VAR_QMC, but this is not a debug build: a debug '// &
-         & 'namelist is never ignored. Remove Debug_file, or configure with DEBUG (source configure.sh ... DEBUG).'
+         & 'namelist is never ignored. Remove Debug_file, or configure with DEBUG (source configure.sh ... DEBUG; REPLAY for the key replay only).'
     Call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
   end Subroutine refuse_in_production
 

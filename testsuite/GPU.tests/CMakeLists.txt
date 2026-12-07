@@ -502,6 +502,8 @@ else()
     endif()
     if("${FLAG_LIST}" MATCHES "-DALF_DEBUG")
       list(APPEND gpu_replay_args --debug-build)   # the replay switch is in the debug namelist
+    elseif("${FLAG_LIST}" MATCHES "-DALF_REPLAY")
+      list(APPEND gpu_replay_args --replay-build)  # production build with the replay switch only (ticket #52)
     endif()
     add_test(NAME gpu-replay COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gpu_replay.py ${gpu_replay_args})
     set_tests_properties(gpu-replay PROPERTIES TIMEOUT 1800)

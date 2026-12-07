@@ -9,7 +9,7 @@ The debug namelist (ticket luisthremer/ALF#17) has its own cases: a debug build 
 terminal and the info file and reads the namelist named by Debug_file; a non-debug build stops on a Debug_file; the old
 environment switches that moved into the namelist stop the run in every build.
 
-Usage: accel_startup.py ALF_DIR ALF_EXE WORK_DIR [--mpiexec "mpiexec -n 1"] [--only CASE,CASE] [--debug-build]
+Usage: accel_startup.py ALF_DIR ALF_EXE WORK_DIR [--mpiexec "mpiexec -n 1"] [--only CASE,CASE] [--debug-build | --replay-build]
 Prints one line per case and "FAILED: <n>" at the end; exit status 1 if a case failed.
 """
 import argparse
@@ -77,6 +77,14 @@ RED = r"\x1b\[1;31m"
 DEBUG_CASES = [
     ("debug-in-production", "prod", DEBUG, '&DEBUG\nreplay = "record"\n/\n', {}, "stop", "all",
      r"Debug_file.*not a debug build"),
+    # replay build (configure.sh REPLAY, macro ALF_REPLAY, ticket #52): reads the debug namelist, but only its key replay
+    ("replay-build-takes-replay", "replay", DEBUG, '&DEBUG\nreplay = "record"\n/\n', {}, "run", "info",
+     r"(?s)REPLAY BUILD.*Debug namelist\s*: debug.*replay\s*= record"),
+    ("replay-build-refuses-other-key", "replay", DEBUG, '&DEBUG\ngpu_fault = "upd"\n/\n', {}, "stop", "all",
+     r"gpu_fault is a debug setting: this REPLAY build reads only replay"),
+    ("replay-build-bad-value", "replay", DEBUG, '&DEBUG\nreplay = bogus\n/\n', {}, "stop", "all",
+     r"replay = bogus is invalid \(record or replay\)"),
+    ("replay-build-no-banner", "replay", None, None, {}, "run", "stdout", r"(?s)\A(?!.*1;31m).*GPU build"),
     ("production-quiet", "prod", None, None, {}, "run", "all", r"(?s)\A(?!.*DEBUG BUILD).*GPU INFO"),
     ("debug-banner-terminal", "debug", None, None, {}, "run", "stdout", RED + r".*DEBUG BUILD"),
     ("debug-banner-info", "debug", None, None, {}, "run", "info", r"DEBUG BUILD"),
@@ -247,9 +255,11 @@ def main():
     ap.add_argument("--mpiexec", default="")
     ap.add_argument("--only", default="")
     ap.add_argument("--debug-build", action="store_true", help="the binary is a debug build (configure.sh DEBUG)")
+    ap.add_argument("--replay-build", action="store_true", help="the binary is a replay build (configure.sh REPLAY, no DEBUG)")
     ap.add_argument("--gpu-build", action="store_true", help="the binary has the GPU code path (configure.sh GPU=...)")
     a = ap.parse_args()
     only = set(a.only.split(",")) if a.only else None
+    kind = "debug" if a.debug_build else "replay" if a.replay_build else "prod"
     # every machine file next to the job scripts must pass the start-up checks
     machine = [("machine-" + os.path.basename(f)[len("Accel_"):], ACCEL, open(f).read(), "run",
                 r"(?s)GPU INFO.*Sequential_scheme\s*= \w+\s+\(file\)")
@@ -259,7 +269,7 @@ def main():
     alf, exe, mpi = os.path.abspath(a.alf), os.path.abspath(a.exe), shlex.split(a.mpiexec)
     failed = sum(not run_case(alf, exe, a.work, mpi, c) for c in cases)
     for name, build, extra, dtext, env, expect, where, regex in DEBUG_CASES:
-        if (only is not None and name not in only) or build == ("prod" if a.debug_build else "debug"):
+        if (only is not None and name not in only) or build not in ("any", kind):
             continue
         failed += not run_case(alf, exe, a.work, mpi, (name, extra, None, expect, regex), dtext, env, where)
     print("FAILED: %d" % failed)
