@@ -157,4 +157,9 @@ output file (12:30:15), 572679 from its first output directory (13:11:06) to the
 | 2026-12-06 | - | MI210 (`ssh amd`) | - | - | #44 review v2 at 17ded61f: AMDGPU noMPI GPU=amd compiles (lib, program); not run |
 
 #44 total so far: 5.82 GPU-h (of which 0.71 for the cancelled 572789 / 572790); SuperMUC total 26.26 + 5.82 = 32.08 of 1000.
-| 2026-12-07 | (no Slurm, nohup) | A30 (`ssh nividia`) | 0.3 | - | #53 a30gate, PRODUCTION build (PGI noMPI GPU=nvidia cc80), under `~/alf-gpu/gpu.lock`: base bc6db29c sp12-precision 4.17 FAILED; with `-Mnofma` on Prog/ 1.05 OK, full gpu_e2e.py 65 OK 0 FAILED; planted defect 3.45e4 FAILED. Host speed (gpu_disable run of sp12-precision, 12 runs interleaved, machine load ~11 from other users): median CPU time base 12.13 s, fix 12.73 s (+5 %, spread 8.5-13 s) |
+
+### Ticket #53 (A30 precision gate meaningful again)
+
+| date | job id | machine | node-h | GPU-h | purpose |
+|---|---|---|---|---|---|
+| 2026-12-07 | (no Slurm, nohup, `~/alf-gpu/gpu.lock`) | A30 (`ssh nividia`) | 0.8 | - | #53, PRODUCTION builds (PGI noMPI GPU=nvidia cc80, nvhpc 26.11). Base bc6db29c: `gpu_e2e.py --only sp12-precision` 3.5e-11 / 8.5e-12 = 4.17 FAILED. Clean checkout (`git archive`) of code commit aebc17df (`-Mnofma` on Prog/), box load 1.1: 1.6e-11 / 1.5e-11 = 1.05 PASSED; full gpu_e2e.py of the same code 65 OK, 0 FAILED. Planted defect `xv * (1 + eps)` in `Gpu_local_ratio` (line 751 of gpu_update_mod.F90), same build: eps 1e-13 5.28, 1e-12 35.9, 1e-11 346, 1e-10 3.45e3, 1e-9 3.45e4, all FAILED. Device code: cuobjdump SASS of ALF.out base vs fix: DFMA 22412 -> 1632, DMUL 17146 -> 36001, DADD 14128 -> 34525 (FFMA 53 both): `-Mnofma` also removes FMA from the offload kernels compiled from Prog/. GPU path (active run of sp12-precision, Nwrap 10, 5 interleaved runs, load 1-2): wall median base 18.06 s, fix 17.96 s (spread 17.9-18.3 / 17.8-18.0), no loss. Host path (gpu_disable, 12 runs, load ~11 from other users): median CPU 12.13 s base, 12.73 s fix (+5 %), inconclusive |
