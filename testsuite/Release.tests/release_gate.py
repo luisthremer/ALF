@@ -88,9 +88,10 @@ SOURCE_PLANTS = {
                        "ratio(1) = 1.1d0 * Ratiotot * prev(1)", 1)],
 }
 # the coupling a hidden shift changes, per model (namelist the model reads, key)
-COUPLING = {"Hubbard": "VAR_Hubbard:ham_U", "Hubbard_Plain_Vanilla": "VAR_Hubbard_Plain_Vanilla:ham_U",
-            "Kondo": "VAR_Kondo:ham_JK", "tV": "VAR_tV:ham_V", "Spin_Peierls": "VAR_Spin_Peierls:ham_Jx",
-            "Z2_Matter": "VAR_Z2_Matter:Ham_K", "LRC": "VAR_LRC:ham_U"}
+COUPLING = {"Hubbard": ("VAR_Hubbard:ham_U",), "Hubbard_Plain_Vanilla": ("VAR_Hubbard_Plain_Vanilla:ham_U",),
+            "Kondo": ("VAR_Kondo:ham_JK",), "tV": ("VAR_tV:ham_V",),
+            "Spin_Peierls": ("VAR_Spin_Peierls:ham_Jx", "VAR_Spin_Peierls:Ham_Jy"),   # J = (Jx, Jy): both components
+            "Z2_Matter": ("VAR_Z2_Matter:Ham_K",), "LRC": ("VAR_LRC:ham_U",)}
 SHIFT = 1.1
 
 # development-process files (spec #49 cleanup: agent notes, ledgers, state files, tickets, manager tools, harness
@@ -109,9 +110,12 @@ COVERAGE_PARAMS = {"L1": "4", "L2": "4", "Beta": "1.d0", "NSweep": "1", "NBin": 
 ACCEL = '&ACCEL\nSequential_scheme = "auto"\ncoverage_strict = .true.\n/\n'
 # sign-free set-ups for the statistics (the Start values of tV and LRC have a sign problem: mean sign 0.02 and 0.34)
 # LRC: long autocorrelation, rare large bins: more sweeps per bin. Spin_Peierls: the Start phonon frequency 0.25 gives
-# drifts over thousands of sweeps (null pairs p < 1e-3), Ham_omega0 = 1 mixes (null calibration, PR of #59)
+# drifts over thousands of sweeps (null pairs p < 1e-3), Ham_omega0 = 1 mixes (null calibration, PR of #59).
+# Spin_Peierls and Z2_Matter: at 40 x 44 sweeps the coupling x 1.1 was not seen (p 0.59 on the Max 1550; 0.001-0.034 on
+# the CPU), so more statistics: with these the CPU plant pairs give p <= 4e-6 (Spin_Peierls) and <= 3.5e-7 (Z2_Matter)
 STATS_EDITS = {"tV": {"N_SUN": "2", "ham_V": "1.d0"}, "LRC": {"ham_chem": "0.d0", "NSweep": "200", "NBin": "84"},
-               "Spin_Peierls": {"VAR_Spin_Peierls:Ham_omega0": "1.0"}}
+               "Spin_Peierls": {"VAR_Spin_Peierls:Ham_omega0": "1.0", "NSweep": "100", "NBin": "484"},
+               "Z2_Matter": {"NSweep": "100", "NBin": "164"}}
 ENERGY_FILE = {"Spin_Peierls": "Pot_scal", "Z2_Matter": "Flux_scal"}   # models without Ener_scal: their energy term
 DENSITY_FILE = {"Spin_Peierls": "Dimer_eq"}   # a spin model: no density, its bond (dimer) correlation instead
 ED_OUT_OF_SCOPE = ("Projector", "Continuous", "Langevin", "HMC", "Global_moves", "Global_MALA_moves", "Global_tau_moves")
@@ -749,9 +753,9 @@ def part_measure(a):
         nominal["NBin"] = str(a.nbin)
     edits = dict(nominal) if a.cpu else dict(nominal, Accel_file='"accel"')   # the CPU build has no device settings
     if a.plant == "shift-coupling":
-        k = COUPLING[a.model]
         text = set_params(open(os.path.join(a.src, "Scripts_and_Parameters_files", "Start", "parameters")).read(), nominal)
-        edits[k] = "%rd0" % (get_param(text, k) * SHIFT)
+        for k in COUPLING[a.model]:
+            edits[k] = "%rd0" % (get_param(text, k) * SHIFT)
     seeds = prepare(a.src, d, edits, None if a.cpu else ACCEL, "start" if a.plant == "stale-seeds" else "fresh")
     rc, info, sec = run_alf(a.exe, d, a.mpiexec, a.timeout)
     kind, line = backend(info)

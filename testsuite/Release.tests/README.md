@@ -32,6 +32,8 @@ of the gate script therefore needs the planted-defect runs again.
   both runs must agree to 1e-10 relative. Quantities that are linear combinations of others (density and spin correlation
   of an SU(2) model) are dropped from T² (pivoted Cholesky of the correlation matrix) and listed. T² uses the F
   correction for the estimated covariance; per-quantity z values are reported.
+- Statistics per model: 40 sweeps x 44 bins, more where the planted coupling shift was not seen otherwise (LRC,
+  Spin_Peierls, Z2_Matter: `STATS_EDITS`). The coupling of Spin_Peierls is J = (Jx, Jy); the plant shifts both.
 - A failed statistical check is investigated, never re-run until green.
 - Null calibration (two CPU runs with fresh seeds, gate settings): see the PR of #59 for the p-values.
 
