@@ -2590,7 +2590,7 @@ Contains
     Implicit none
     !$omp declare target
     Real (Kind=Kind(0.d0)), intent(in) :: x
-    bits_exponent = int(iand(shiftr(transfer(x, 0_int64), 52), int(z'7FF', int64))) - 1022
+    bits_exponent = int(ibits(transfer(x, 0_int64), 52, 11)) - 1022   ! F90 ibits/ishft: PGI 24.9 has no shiftr/shiftl
   end function bits_exponent
 
   ! 2^e for -1022 <= e <= 1023 (a normal power of two) from the bit pattern; device-safe
@@ -2598,7 +2598,7 @@ Contains
     Implicit none
     !$omp declare target
     Integer, intent(in) :: e
-    bits_pow2 = transfer(shiftl(int(e + 1023, int64), 52), 0.d0)
+    bits_pow2 = transfer(ishft(int(e + 1023, int64), 52), 0.d0)
   end function bits_pow2
 
 #if defined(STABLOG)
