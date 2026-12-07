@@ -50,11 +50,17 @@ LRC = {"ham_name": '"LRC"', "Model": '"LRC"', "Langevin": ".T.", "Delta_t_Langev
 MALA = {"Continuous": ".T.", "Global_MALA_moves": ".T.", "Sequential": ".F.", "Ltau": "0"}
 GLOB = {"Global_moves": ".T.", "N_Global": "6", "ham_U": "1.d0"}   # small U: global moves are accepted (fault-sync-glob needs them)
 FAULT = {"ALF_GPU_DEBUG": "1", "ALF_GPU_FAULT": "upd"}
+QRBGS = {"ALF_GPU_STAB_BGS": "1", "ALF_GPU_STAB_BGS_CGR": "1", "ALF_GPU_STAB_BGS_NB": "4"}
 STALE = {"ALF_SYNC_SKIP": "field, after an accepted update"}   # the device copy of the field misses every accepted flip
 BYTES_RECORD = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sync_bytes.json")
 # label, parameter edits, env of the replay run, expectation
 CASES = [
     ("mz-standard", {}, {}, "ok"),
+    # QR without the vendor routine (#55, experimental, off by default): decompose and CGR, several panels (nb 4 of N 16)
+    ("mz-qrbgs-nb4", {}, QRBGS, "ok"),
+    ("su2-qrbgs", {"Mz": ".F."}, dict(QRBGS, ALF_GPU_STAB_BGS_NB="128"), "ok"),
+    ("kondo-qrbgs-nb8", KONDO, dict(QRBGS, ALF_GPU_STAB_BGS_NB="8"), "ok"),
+    ("fault-upd-qrbgs", {}, dict(FAULT, **QRBGS), "fault"),
     ("fault-upd", {}, FAULT, "fault"),                     # negative control: wrong device update
     ("abort-short", {}, {}, "abort"),                      # negative control: record file cut in half
     ("stale-field", {}, STALE, "stale"),                   # negative control: one synchronisation point skipped (G14, #21)
@@ -256,6 +262,11 @@ def run_case(a, label, edits, env, expect, groups, record=None):
         info = open(os.path.join(sp, "info"), errors="replace").read()
         if expect in ("ok", "fault", "stale") and e2e.ACTIVE_TEXT not in info:
             bad.append("%s: GPU path not ACTIVE in the replay run" % os.path.basename(sp))
+        if "ALF_GPU_STAB_BGS" in env:          # the QR settings (#55) must really have run in the replay
+            for kind in ("decompose gpu_stab_bgs", "CGR gpu_stab_bgs_cgr"):
+                m = re.search(r"GPU %s: calls (\d+)" % kind, info)
+                if not m or m.group(1) == "0":
+                    bad.append("%s: no '%s' calls in the replay run" % (os.path.basename(sp), kind))
         if expect == "refused" and "INACTIVE" not in info:
             bad.append("%s: GPU path not INACTIVE in the replay run" % os.path.basename(sp))
         gp = e2e.green_precision(sr)
