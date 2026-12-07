@@ -1023,17 +1023,19 @@ Contains
     enddo
   end subroutine k_rowscale_s
 
-  ! B(1:m,1:nc) = A(1:m,1:nc)
+  ! B(1:m,1:nc) = A(1:m,1:nc).  The dummies have exactly the extent the copy touches (ld*(nc-1)+m), not ld*nc: B may be an
+  ! interior block such as U(c0+1,c0+1), and a declared extent past the touched elements would map memory beyond the end of
+  ! the device array (the CUDA runtime then lost the mapping of the next array: A30, #55)
   Subroutine k_copy2d(m, nc, A, lda, B, ldb)
     Implicit none
     Integer, intent(in) :: m, nc, lda, ldb
-    Complex (Kind=Kind(0.d0)), intent(in) :: A(lda,nc)
-    Complex (Kind=Kind(0.d0)), intent(inout) :: B(ldb,nc)
+    Complex (Kind=Kind(0.d0)), intent(in) :: A(lda*(nc-1)+m)
+    Complex (Kind=Kind(0.d0)), intent(inout) :: B(ldb*(nc-1)+m)
     Integer :: i, j
     !$omp target teams distribute parallel do collapse(2)
     do j = 1, nc
        do i = 1, m
-          B(i,j) = A(i,j)
+          B(i+(j-1)*ldb) = A(i+(j-1)*lda)
        enddo
     enddo
   end subroutine k_copy2d
