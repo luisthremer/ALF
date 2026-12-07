@@ -3,7 +3,7 @@
 The models (cannot move: the build scripts name this folder).
 
 - `LRC_mod.F90`: Long-range Coulomb helper.
-- `Heat_current_mod.F90`: Heat current operator and its Wick decomposition (`Heat_current_eq`, `Heat_current_tau`; used by the Hubbard model with `Heat_current = .T.`; `docs/ai/HEAT_CURRENT.md`); test `70-heat-current`.
+- `Heat_current_mod.F90`: Heat current operator and its Wick decomposition (`Heat_current_eq`, `Heat_current_tau`; used by the Hubbard model with `Heat_current = .T.`; `docs/ai/HEAT_CURRENT.md`); device forms through `Predefined_Obs_device` (equal time: Wick terms; time displaced: kernel `k_heat` of `gpu_measure_mod`); tests `70-heat-current`, `GPU.tests/71-heat-kernel`.
 - `Hamiltonian_##NAME##_smod.F90`: Template for a new model.
 - `Hamiltonian_Hubbard_smod.F90`: Hubbard model.
 - `Hamiltonian_Hubbard_Plain_Vanilla_smod.F90`: Hubbard model, plain version.

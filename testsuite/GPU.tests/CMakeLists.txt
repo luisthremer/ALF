@@ -428,6 +428,14 @@ else()
   add_test(NAME kernel-table COMMAND 56-kernel-table)
   set_tests_properties(kernel-table PROPERTIES PASS_REGULAR_EXPRESSION "kernel table test PASSED")
 
+  # every GPU build: device kernel of the heat current correlation (k_heat) against the host formula Heat_current_tau
+  add_executable(71-heat-kernel 71-heat-kernel.F90)
+  target_compile_options(71-heat-kernel PRIVATE ${FLAG_LIST})
+  target_include_directories(71-heat-kernel PRIVATE "${PROG_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+  target_link_libraries(71-heat-kernel gpu_test_debug ${prog_objects} ${LIB_LIST})
+  add_test(NAME heat-kernel COMMAND 71-heat-kernel)
+  set_tests_properties(heat-kernel PROPERTIES PASS_REGULAR_EXPRESSION "heat kernel test PASSED")
+
   # GPU=amd only: device path of linalg_mod against the host path (own HIP QR and hipSOLVER), mixed presence must stop
   if("${FLAG_LIST}" MATCHES "-DALF_LA_HIP")
     add_executable(55-linalg-hip 55-linalg-hip.F90)

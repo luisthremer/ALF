@@ -45,7 +45,8 @@
 !>    step of the plan instead of computing: scalar formulas as sparse Wick terms sum_k c_k E1_k E2_k (E = GRC(i,j,f) =
 !>    delta_ij - G(j,i,f), GR(i,j,f) = G(i,j,f), or 1), local observables as such terms per lattice element, correlations as
 !>    their predefined kind with the index tables of List and the lattice. A helper without a device form records a host
-!>    step; a plan with one of them is measured on the host.
+!>    step; a plan with one of them is measured on the host. A time-displaced scalar (Obs_dev_tscal, in ObserT) records
+!>    its predefined kind and its tables as terms.
 !>  * OBS_RUN: the device variant calls ham%Obser / ham%ObserT on device-resident Green functions. Each helper takes the
 !>    next step of the plan and hands it to the engine (procedure pointers below) with its run-time inputs (the Green
 !>    functions, ZS, ZP). The steps must come in the recorded order (a model's measurement sequence is fixed).
@@ -62,14 +63,16 @@ module Predefined_Obs_device
   public :: Predefined_Obs_set_helpers_only, Predefined_Obs_host_formula
   public :: Obs_dev_record_begin, Obs_dev_record_end, Obs_dev_run_begin, Obs_dev_run_end, Obs_dev_install, Obs_dev_reset
   public :: Obs_dev_scal, Obs_dev_vec, Obs_dev_term, Obs_dev_const, Obs_dev_target, Obs_dev_grc, Obs_dev_host_only
-  public :: Obs_dev_corr, Obs_dev_tcorr, Obs_dev_dimer
-  public :: obs_dev_scal_if, obs_dev_vec_if, obs_dev_corr_if, obs_dev_tcorr_if
+  public :: Obs_dev_corr, Obs_dev_tcorr, Obs_dev_dimer, Obs_dev_tscal, Obs_dev_step_size
+  public :: obs_dev_scal_if, obs_dev_vec_if, obs_dev_corr_if, obs_dev_tcorr_if, obs_dev_tscal_if
 
   !> evaluation modes
   integer, parameter, public :: OBS_HOST = 0, OBS_RECORD = 1, OBS_RUN = 2
   !> step kinds
   integer, parameter, public :: OBS_STEP_GRC = 1, OBS_STEP_SCAL = 2, OBS_STEP_VEC = 3, OBS_STEP_CORR = 4, &
-       &                        OBS_STEP_TCORR = 5, OBS_STEP_DIMER = 6, OBS_STEP_HOST = 7
+       &                        OBS_STEP_TCORR = 5, OBS_STEP_DIMER = 6, OBS_STEP_HOST = 7, OBS_STEP_TSCAL = 8
+  !> time-displaced scalar kinds: the heat current correlation (Heat_current_mod)
+  integer, parameter, public :: OBS_TSCAL_HEAT = 1
   !> correlation kinds (the predefined lattice observables)
   integer, parameter, public :: OBS_GREEN = 1, OBS_SPINSUN = 2, OBS_DEN = 3, OBS_SPINMZ = 4
   !> matrix element of a Wick term: GRC(i,j,f) = delta_ij - G(j,i,f), GR(i,j,f) = G(i,j,f), none (factor 1)
@@ -134,12 +137,19 @@ module Predefined_Obs_device
        integer, intent(in) :: k, nt, nd, nfl
        complex(kind=kind(0.d0)), intent(in) :: GT0(nd, nd, nfl), G0T(nd, nd, nfl), G00(nd, nd, nfl), GTT(nd, nd, nfl), ZW
      end subroutine obs_dev_tcorr_if
+     !> time-displaced scalar step k (kind obs_steps(k)%sub): Z from the four Green functions of one displacement
+     subroutine obs_dev_tscal_if(k, GT0, G0T, G00, GTT, nd, nfl, Z)
+       integer, intent(in) :: k, nd, nfl
+       complex(kind=kind(0.d0)), intent(in) :: GT0(nd, nd, nfl), G0T(nd, nd, nfl), G00(nd, nd, nfl), GTT(nd, nd, nfl)
+       complex(kind=kind(0.d0)), intent(out) :: Z
+     end subroutine obs_dev_tscal_if
   end interface
 
   procedure(obs_dev_scal_if), pointer :: dev_scal => null()
   procedure(obs_dev_vec_if), pointer :: dev_vec => null()
   procedure(obs_dev_corr_if), pointer :: dev_corr => null()
   procedure(obs_dev_tcorr_if), pointer :: dev_tcorr => null()
+  procedure(obs_dev_tscal_if), pointer :: dev_tscal => null()
 
 contains
 
@@ -160,13 +170,17 @@ contains
     if (obs_mode == OBS_RECORD) call Obs_dev_host_only(what)
   end subroutine Predefined_Obs_host_formula
 
-!> @brief Installs the device engine (device variant of the slot measure).
-  subroutine Obs_dev_install(scal, vec, corr, tcorr)
+!> @brief Installs the device engine (device variant of the slot measure). Without \p tscal a plan with a
+!> time-displaced scalar step must not run on the device.
+  subroutine Obs_dev_install(scal, vec, corr, tcorr, tscal)
     procedure(obs_dev_scal_if) :: scal
     procedure(obs_dev_vec_if) :: vec
     procedure(obs_dev_corr_if) :: corr
     procedure(obs_dev_tcorr_if) :: tcorr
+    procedure(obs_dev_tscal_if), optional :: tscal
     dev_scal => scal; dev_vec => vec; dev_corr => corr; dev_tcorr => tcorr
+    dev_tscal => null()
+    if (present(tscal)) dev_tscal => tscal
   end subroutine Obs_dev_install
 
 !> @brief Drops the plans and the engine (end of a run, tests).
@@ -180,7 +194,7 @@ contains
     if (allocated(obs_ti)) deallocate(obs_ti)
     if (allocated(obs_refs)) deallocate(obs_refs)
     if (allocated(obs_imj)) deallocate(obs_imj)
-    dev_scal => null(); dev_vec => null(); dev_corr => null(); dev_tcorr => null()
+    dev_scal => null(); dev_vec => null(); dev_corr => null(); dev_tcorr => null(); dev_tscal => null()
   end subroutine Obs_dev_reset
 
 !> @brief Starts recording plan \p p (OBS_PLAN_EQ, OBS_PLAN_TAU): the next helper calls append its steps.
@@ -324,6 +338,36 @@ contains
        Obs_dev_vec = .false.
     endif
   end function Obs_dev_vec
+
+!--------------------------------------------------------------------
+!> @brief Time-displaced scalar helper \p what of kind \p knd (OBS_TSCAL_*), called in ObserT. RUN: Z from the device,
+!> returns .true. RECORD: opens the step, Z = 0, returns .false.; the helper then records its tables as terms
+!> (Obs_dev_term) and their sizes (Obs_dev_step_size).
+!--------------------------------------------------------------------
+  logical function Obs_dev_tscal(knd, what, GT0, G0T, G00, GTT, Z)
+    integer, intent(in) :: knd
+    character(len=*), intent(in) :: what
+    complex(kind=kind(0.d0)), intent(in), contiguous :: GT0(:,:,:), G0T(:,:,:), G00(:,:,:), GTT(:,:,:)
+    complex(kind=kind(0.d0)), intent(out) :: Z
+    integer :: k
+    if (obs_mode == OBS_RUN) then
+       k = next_step(OBS_STEP_TSCAL, what)
+       if (.not. associated(dev_tscal)) call sequence_error(what//' has no device engine')
+       call dev_tscal(k, GT0, G0T, G00, GTT, size(GT0, 1), size(GT0, 3), Z)
+       Obs_dev_tscal = .true.
+    else
+       k = new_step(OBS_STEP_TSCAL, what)
+       obs_steps(k)%sub = knd; obs_steps(k)%nfl = size(GT0, 3); obs_steps(k)%ndim = size(GT0, 1)
+       Z = (0.d0, 0.d0)
+       Obs_dev_tscal = .false.
+    endif
+  end function Obs_dev_tscal
+
+!> @brief RECORD: the terms of the open step are two tables, the first \p n terms and the next \p norb terms.
+  subroutine Obs_dev_step_size(n, norb)
+    integer, intent(in) :: n, norb
+    obs_steps(obs_nstep)%n = n; obs_steps(obs_nstep)%norb = norb
+  end subroutine Obs_dev_step_size
 
 !> @brief RECORD: the next terms belong to element (I, nt, no) of the local observable Obs.
   subroutine Obs_dev_target(Obs, I, nt, no)

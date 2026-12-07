@@ -54,14 +54,15 @@
 !> see docs/ai/HEAT_CURRENT.md. The cost per time slice is O(N_M Ndim + N_B Ndim + N_B^2), with N_M = O(Ndim)
 !> non-zero elements of M and N_B = O(Ndim) bonds.
 !> The module knows no model and no lattice: the caller provides T, the pairs and U.
-!> Device modes (Predefined_Obs_device): Heat_current_eq is a scalar helper, it records its Wick terms and runs on the
-!> device. Heat_current_tau has no device form: the model calls Predefined_Obs_host_formula before it, and a device
-!> variant of the slot measure then measures the time displaced observables of the model on the host.
+!> Device modes (Predefined_Obs_device): Heat_current_eq is a scalar helper, it records its Wick terms. Heat_current_tau
+!> is a time-displaced scalar helper of kind OBS_TSCAL_HEAT: it records M and the bonds as two tables of terms, and the
+!> device variant of the slot measure evaluates the same formula on the device (kernel k_heat of gpu_measure_mod).
 !
 !--------------------------------------------------------------------
     Module Heat_current_mod
 
-      Use Predefined_Obs_device, only: obs_mode, OBS_HOST, OBS_GRC, Obs_dev_scal, Obs_dev_term
+      Use Predefined_Obs_device, only: obs_mode, OBS_HOST, OBS_GRC, OBS_TSCAL_HEAT, Obs_dev_scal, Obs_dev_term, &
+           &                           Obs_dev_tscal, Obs_dev_step_size
       Implicit none
       Private
       Public :: Heat_current_type, Heat_current_setup, Heat_current_clear, Heat_current_eq, Heat_current_tau
@@ -278,7 +279,7 @@
         Implicit none
 
         Type (Heat_current_type), Intent(INOUT) :: this
-        Complex (Kind=Kind(0.d0)), Intent(IN)   :: GT0(:,:,:), G0T(:,:,:), G00(:,:,:), GTT(:,:,:)
+        Complex (Kind=Kind(0.d0)), Intent(IN), contiguous :: GT0(:,:,:), G0T(:,:,:), G00(:,:,:), GTT(:,:,:)
 
         ! One-point functions of bond p and spin nf: X(1,p,nf) = <B>_0, X(2,p,nf) = <N>_0, X(3,p,nf) = <B>_tau, X(4,p,nf) = <N>_tau
         ! Connected parts with O = c^dagger M c:  X(5,p,nf) = c(O(tau),B), X(6,p,nf) = c(O(tau),N), X(7,p,nf) = c(B(tau),O),
@@ -289,6 +290,20 @@
 
         Ndim = this%Ndim
         N_FL = Size(GT0,3)
+        If ( obs_mode /= OBS_HOST ) then
+           ! RUN: Z from the device. RECORD: the tables of the device kernel, M (N_M terms) and the bonds (N_B terms)
+           If ( .not. Obs_dev_tscal(OBS_TSCAL_HEAT, 'heat current correlation', GT0, G0T, G00, GTT, Z) ) then
+              Do n = 1,this%N_M
+                 Call Obs_dev_term(this%M_V(n), this%M_I(n), this%M_J(n), 1, OBS_GRC)
+              Enddo
+              Do n = 1,this%N_B
+                 Call Obs_dev_term(this%B_G(n), this%B_S(1,n), this%B_S(2,n), 1, OBS_GRC)
+              Enddo
+              Call Obs_dev_step_size(this%N_M, this%N_B)
+           endif
+           Heat_current_tau = Z
+           return
+        endif
 
         Do nf = 1,N_FL
            ! <O>_0, <O>_tau, W1 = M GT0, W2 = M G0T

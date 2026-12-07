@@ -941,8 +941,6 @@
           endif
 
           If (Heat_current) then
-             ! no device form: a device variant of the slot measure measures the time displaced observables on the host
-             Call Predefined_Obs_host_formula('heat current correlation')
              If ( NT == 0 ) then
                 Obs_scal(6)%N         =  Obs_scal(6)%N + 1
                 Obs_scal(6)%Ave_sign  =  Obs_scal(6)%Ave_sign + Real(ZS,kind(0.d0))

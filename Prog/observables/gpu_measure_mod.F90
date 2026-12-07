@@ -48,7 +48,7 @@
 !>    ham%ObserT run in RUN mode on the device arrays. Scalars come back as device reductions (one complex number per
 !>    helper call); correlations and local observables accumulate on the device; gpu_measure_flush (hook Device_obs_flush,
 !>    named synchronisation point 'observables, end of bin') adds them into the host observables before Pr_obs.
-!> Kernels: generic Wick-term sums; the correlation sums of the predefined Green, SpinSUN, Den, SpinMz (one gather per output
+!> Kernels: generic Wick-term sums; the heat current correlation (time-displaced scalar, k_heat); the correlation sums of the predefined Green, SpinSUN, Den, SpinMz (one gather per output
 !> element, partner table o_jc of Latt%imj, index table of List); the dimer of N_FL = 1, N_SUN = 2; the backend's own
 !> kernel for the correlations (kernel table kn_corr, accel_kernels_mod) when the layout fits. Summation order differs from the
 !> host at the 1e-13 level.
@@ -83,13 +83,14 @@ Use measure_mod, only: Measure_eq_host, Measure_tau_host
        &                           OBS_PLAN_TAU, OBS_STEP_GRC, OBS_STEP_SCAL, OBS_STEP_VEC, OBS_STEP_CORR, OBS_STEP_TCORR, &
        &                           OBS_STEP_DIMER, OBS_STEP_HOST, OBS_GREEN, OBS_SPINSUN, OBS_DEN, OBS_SPINMZ, OBS_GRC, &
        &                           OBS_GR, Obs_dev_record_begin, Obs_dev_record_end, Obs_dev_run_begin, Obs_dev_run_end, &
-       &                           Obs_dev_install, Obs_dev_reset
+       &                           Obs_dev_install, Obs_dev_reset, OBS_STEP_TSCAL, OBS_TSCAL_HEAT
   Use Observables, only: Obser_Vec, Obser_Latt, Obser_Latt_local
   Implicit none
   Private
   Public :: Obs_declare_settings, gpu_measure_setup, gpu_measure_flush, gpu_measure_finalize, gpu_measure_eq_dev, &
        &    gpu_measure_tau_dev, gpu_measure_g_dev, gpu_measure_g00_same, Measure_eq_dev, Measure_tau_dev, gpu_ft_latt
   Public :: k_corr                                   ! test hook (testsuite/GPU.tests/56-kernel-table)
+  Public :: k_heat                                   ! test hook (testsuite/GPU.tests/71-heat-kernel)
 
   Logical, Save :: m_eq = .false., m_tau = .false.   ! the eq / tau plan runs on the device
   Logical, Save :: m_dev = .false., m_tdev = .false. ! device pools allocated
@@ -201,7 +202,7 @@ Contains
        if (eq_ok) then
           m_eq = .true.
           m_tau = tau_ok
-          call Obs_dev_install(eng_scal, eng_vec, eng_corr, eng_tcorr)
+          call Obs_dev_install(eng_scal, eng_vec, eng_corr, eng_tcorr, eng_tscal)
        endif
     endif
     if (m_eq) then
@@ -265,6 +266,10 @@ Contains
          case (OBS_STEP_SCAL, OBS_STEP_VEC)
             if (p /= OBS_PLAN_EQ) then
                reason = 'scalar or local helper in ObserT: '//trim(s%what); return
+            endif
+         case (OBS_STEP_TSCAL)
+            if (p /= OBS_PLAN_TAU .or. s%sub /= OBS_TSCAL_HEAT) then
+               reason = 'time-displaced scalar helper without a kernel: '//trim(s%what); return
             endif
          case (OBS_STEP_CORR, OBS_STEP_TCORR)
             if (.not. s%inv_full .or. .not. s%same_latt .or. s%n /= size(obs_imj,1)) then
@@ -676,6 +681,150 @@ Contains
     end associate
   End Subroutine eng_tcorr
 
+  !> time-displaced scalar step k: one complex number per helper call (the reduction)
+  Subroutine eng_tscal(k, GT0, G0T, G00, GTT, nd, nfl, Z)
+    Integer, intent(in) :: k, nd, nfl
+    Complex (Kind=Kind(0.d0)), intent(in) :: GT0(nd, nd, nfl), G0T(nd, nd, nfl), G00(nd, nd, nfl), GTT(nd, nd, nfl)
+    Complex (Kind=Kind(0.d0)), intent(out) :: Z
+    call k_heat(obs_steps(k)%t0, obs_steps(k)%n, obs_steps(k)%norb, nd, nfl, GT0, G0T, G00, GTT, Z)
+    Z = Z*m_ff
+  End Subroutine eng_tscal
+
+!--------------------------------------------------------------------
+!> @brief Heat current correlation <J(tau) J(0)> of one configuration: Heat_current_tau of Heat_current_mod (the same
+!> formula, without its work arrays).
+!> @details Tables: terms t0..t0+nm-1 are the matrix M of the bilinear part (M(i,j) = ob_tc(t), i, j = ob_te(1:2,t)), the
+!> next nb terms the bonds (a, b = ob_te(1:2,t), g = ob_tc(t)). nfl = 1: the two spin species share the Green functions.
+!> Cost O(nm^2 + nb nm + nb^2).
+!--------------------------------------------------------------------
+  Subroutine k_heat(t0, nm, nb, nd, nfl, GT0, G0T, G00, GTT, Z)
+    Integer, intent(in) :: t0, nm, nb, nd, nfl
+    Complex (Kind=Kind(0.d0)), intent(in) :: GT0(nd,nd,nfl), G0T(nd,nd,nfl), G00(nd,nd,nfl), GTT(nd,nd,nfl)
+    Complex (Kind=Kind(0.d0)), intent(out) :: Z
+    Complex (Kind=Kind(0.d0)) :: s0, sT, sc, s, O0(2), OT(2)
+    Real (Kind=Kind(0.d0)) :: o0r1, o0i1, o0r2, o0i2, otr1, oti1, otr2, oti2
+    Integer :: t, u, n, m, nf
+
+    Z = (0.d0, 0.d0)
+    do nf = 1, nfl
+       ! <O>_0, <O>_tau and the connected part - Tr(M GT0 M G0T) of O = c^dagger M c
+       s0 = (0.d0, 0.d0); sT = (0.d0, 0.d0)
+       !$omp target teams distribute parallel do reduction(+:s0,sT)
+       do t = t0, t0 + nm - 1
+          s0 = s0 + ob_tc(t)*elem(ob_te(1,t), ob_te(2,t), nf, OBS_GRC, nd, nfl, G00)
+          sT = sT + ob_tc(t)*elem(ob_te(1,t), ob_te(2,t), nf, OBS_GRC, nd, nfl, GTT)
+       enddo
+       sc = (0.d0, 0.d0)
+       !$omp target teams distribute parallel do collapse(2) reduction(+:sc)
+       do t = t0, t0 + nm - 1
+          do u = t0, t0 + nm - 1
+             sc = sc - ob_tc(t)*ob_tc(u)*GT0(ob_te(2,t), ob_te(1,u), nf)*G0T(ob_te(2,u), ob_te(1,t), nf)
+          enddo
+       enddo
+       O0(nf) = s0; OT(nf) = sT
+       Z = Z + sc
+    enddo
+    if (nfl == 1) then
+       O0(2) = O0(1); OT(2) = OT(1); Z = 2.d0*Z
+    endif
+    Z = Z + (OT(1) + OT(2))*(O0(1) + O0(2))
+    ! (no complex scalar enters the target regions, see k_corr)
+    o0r1 = real(O0(1)); o0i1 = aimag(O0(1)); o0r2 = real(O0(2)); o0i2 = aimag(O0(2))
+    otr1 = real(OT(1)); oti1 = aimag(OT(1)); otr2 = real(OT(2)); oti2 = aimag(OT(2))
+    s = (0.d0, 0.d0)
+    !$omp target teams distribute parallel do reduction(+:s)
+    do n = t0 + nm, t0 + nm + nb - 1
+       s = s + heat_bond(n, t0, nm, nd, nfl, GT0, G0T, G00, GTT, ob_te, ob_tc, o0r1, o0i1, o0r2, o0i2, otr1, oti1, otr2, oti2)
+    enddo
+    Z = Z + s
+    s = (0.d0, 0.d0)
+    !$omp target teams distribute parallel do collapse(2) reduction(+:s)
+    do m = t0 + nm, t0 + nm + nb - 1
+       do n = t0 + nm, t0 + nm + nb - 1
+          s = s + heat_pair(n, m, nd, nfl, GT0, G0T, G00, GTT, ob_te, ob_tc)
+       enddo
+    enddo
+    Z = Z + s
+  End Subroutine k_heat
+
+  !> <J_2(tau) J_4(0)> + <J_4(tau) J_2(0)> of bond tb (term index); X as in Heat_current_tau
+  Complex (Kind=Kind(0.d0)) Function heat_bond(tb, t0, nm, nd, nfl, GT0, G0T, G00, GTT, te, tc, &
+       &                                        o0r1, o0i1, o0r2, o0i2, otr1, oti1, otr2, oti2)
+    !$omp declare target
+    Integer, intent(in) :: tb, t0, nm, nd, nfl, te(8,*)
+    Complex (Kind=Kind(0.d0)), intent(in) :: GT0(nd,nd,nfl), G0T(nd,nd,nfl), G00(nd,nd,nfl), GTT(nd,nd,nfl), tc(*)
+    Real (Kind=Kind(0.d0)), intent(in) :: o0r1, o0i1, o0r2, o0i2, otr1, oti1, otr2, oti2
+    Complex (Kind=Kind(0.d0)) :: x(8,2), g, gc, w, O0(2), OT(2), r11, r12, r21, r22, s11, s12, s21, s22
+    Integer :: a, b, f, nf, nr, t, i, j
+    a = te(1,tb); b = te(2,tb); g = tc(tb); gc = conjg(g)
+    O0(1) = cmplx(o0r1, o0i1, kind(0.d0)); O0(2) = cmplx(o0r2, o0i2, kind(0.d0))
+    OT(1) = cmplx(otr1, oti1, kind(0.d0)); OT(2) = cmplx(otr2, oti2, kind(0.d0))
+    do f = 1, nfl
+       x(1,f) = g*elem(a, b, f, OBS_GRC, nd, nfl, G00) + gc*elem(b, a, f, OBS_GRC, nd, nfl, G00)
+       x(2,f) = elem(a, a, f, OBS_GRC, nd, nfl, G00) + elem(b, b, f, OBS_GRC, nd, nfl, G00) - (1.d0, 0.d0)
+       x(3,f) = g*elem(a, b, f, OBS_GRC, nd, nfl, GTT) + gc*elem(b, a, f, OBS_GRC, nd, nfl, GTT)
+       x(4,f) = elem(a, a, f, OBS_GRC, nd, nfl, GTT) + elem(b, b, f, OBS_GRC, nd, nfl, GTT) - (1.d0, 0.d0)
+       ! R = G0T M GT0 and S = GT0 M G0T on the two sites of the bond
+       r11 = (0.d0, 0.d0); r12 = (0.d0, 0.d0); r21 = (0.d0, 0.d0); r22 = (0.d0, 0.d0)
+       s11 = (0.d0, 0.d0); s12 = (0.d0, 0.d0); s21 = (0.d0, 0.d0); s22 = (0.d0, 0.d0)
+       do t = t0, t0 + nm - 1
+          i = te(1,t); j = te(2,t); w = tc(t)
+          r11 = r11 + G0T(a,i,f)*w*GT0(j,a,f); r12 = r12 + G0T(a,i,f)*w*GT0(j,b,f)
+          r21 = r21 + G0T(b,i,f)*w*GT0(j,a,f); r22 = r22 + G0T(b,i,f)*w*GT0(j,b,f)
+          s11 = s11 + GT0(a,i,f)*w*G0T(j,a,f); s12 = s12 + GT0(a,i,f)*w*G0T(j,b,f)
+          s21 = s21 + GT0(b,i,f)*w*G0T(j,a,f); s22 = s22 + GT0(b,i,f)*w*G0T(j,b,f)
+       enddo
+       x(5,f) = -(g*r21 + gc*r12); x(6,f) = -(r11 + r22)
+       x(7,f) = -(g*s21 + gc*s12); x(8,f) = -(s11 + s22)
+    enddo
+    if (nfl == 1) x(:,2) = x(:,1)
+    heat_bond = (0.d0, 0.d0)
+    do nf = 1, 2                      ! nf: spin of B, nr: spin of N
+       nr = 3 - nf
+       heat_bond = heat_bond + (OT(nf)*x(1,nf) + x(5,nf))*x(2,nr) + x(1,nf)*(OT(nr)*x(2,nr) + x(6,nr)) &
+            &                + (x(3,nf)*O0(nf) + x(7,nf))*x(4,nr) + x(3,nf)*(x(4,nr)*O0(nr) + x(8,nr))
+    enddo
+  End Function heat_bond
+
+  !> <J_4(tau) J_4(0)> of the bonds tn (at tau) and tm (at 0) (term indices); C as in Heat_current_tau
+  Complex (Kind=Kind(0.d0)) Function heat_pair(tn, tm, nd, nfl, GT0, G0T, G00, GTT, te, tc)
+    !$omp declare target
+    Integer, intent(in) :: tn, tm, nd, nfl, te(8,*)
+    Complex (Kind=Kind(0.d0)), intent(in) :: GT0(nd,nd,nfl), G0T(nd,nd,nfl), G00(nd,nd,nfl), GTT(nd,nd,nfl), tc(*)
+    Complex (Kind=Kind(0.d0)) :: g, gc, g2, g2c, b0(2), n0(2), bt(2), nt(2), c(4,2), P(2,2), Q(2,2), QP(2,2), QYP(2,2)
+    Integer :: sa(2), sb(2), f, nf, nr, mu, nu, m1
+    sa(1) = te(1,tn); sa(2) = te(2,tn); g = tc(tn); gc = conjg(g)
+    sb(1) = te(1,tm); sb(2) = te(2,tm); g2 = tc(tm); g2c = conjg(g2)
+    do f = 1, nfl
+       b0(f) = g2*elem(sb(1), sb(2), f, OBS_GRC, nd, nfl, G00) + g2c*elem(sb(2), sb(1), f, OBS_GRC, nd, nfl, G00)
+       n0(f) = elem(sb(1), sb(1), f, OBS_GRC, nd, nfl, G00) + elem(sb(2), sb(2), f, OBS_GRC, nd, nfl, G00) - (1.d0, 0.d0)
+       bt(f) = g*elem(sa(1), sa(2), f, OBS_GRC, nd, nfl, GTT) + gc*elem(sa(2), sa(1), f, OBS_GRC, nd, nfl, GTT)
+       nt(f) = elem(sa(1), sa(1), f, OBS_GRC, nd, nfl, GTT) + elem(sa(2), sa(2), f, OBS_GRC, nd, nfl, GTT) - (1.d0, 0.d0)
+       do m1 = 1, 2
+          do mu = 1, 2
+             P(m1,mu) = G0T(sb(m1), sa(mu), f)
+             Q(mu,m1) = GT0(sa(mu), sb(m1), f)
+          enddo
+       enddo
+       do nu = 1, 2
+          do mu = 1, 2
+             QP (mu,nu) = Q(mu,1)*P(1,nu) + Q(mu,2)*P(2,nu)
+             QYP(mu,nu) = g2*Q(mu,1)*P(2,nu) + g2c*Q(mu,2)*P(1,nu)
+          enddo
+       enddo
+       c(1,f) = -(g*QYP(2,1) + gc*QYP(1,2)); c(2,f) = -(QP(1,1) + QP(2,2))
+       c(3,f) = -(g*QP(2,1) + gc*QP(1,2));   c(4,f) = -(QYP(1,1) + QYP(2,2))
+    enddo
+    if (nfl == 1) then
+       b0(2) = b0(1); n0(2) = n0(1); bt(2) = bt(1); nt(2) = nt(1); c(:,2) = c(:,1)
+    endif
+    heat_pair = (0.d0, 0.d0)
+    do nf = 1, 2
+       nr = 3 - nf
+       heat_pair = heat_pair + (bt(nf)*b0(nf) + c(1,nf))*(nt(nr)*n0(nr) + c(2,nr)) &
+            &                + (bt(nf)*n0(nf) + c(3,nf))*(nt(nr)*b0(nr) + c(4,nr))
+    enddo
+  End Function heat_pair
 
   !> equal-time correlators of kind kind_k into acc(:,:,:,:,k..)
   Subroutine k_corr(k, kind_k, N, Norb, NFL, ns, sq3, wr, wi, nd, Gm, inv, vend)
