@@ -131,6 +131,7 @@
       Use Fields_mod
       Use Predefined_Hoppings
       Use LRC_Mod
+      Use Heat_current_mod, only: Heat_current_type, Heat_current_setup, Heat_current_eq, Heat_current_tau
       Use Natural_Constants, only: Eps_small
 
       Implicit none
@@ -185,6 +186,8 @@
       real(Kind=Kind(0.d0)) :: ham_h0     = 0.d0     ! Pinning field strength. Local magnetic field on site i=0, orbital=1
       logical               :: Mz         = .true.   ! When true, sets the M_z-Hubbard model: Nf=2, demands that N_sun is even, HS field couples to the z-component of magnetization; otherwise, HS field couples to the density
       logical               :: Continuous = .false.  ! Uses (T: continuous; F: discrete) HS transformation
+      logical               :: Heat_current      = .false.  ! Measures the heat current J_x (scalar HeatJ) and <J_x(tau) J_x(0)> (scalar HeatJJ, needs Ltau=1). Requires Lattice_type=Square, N_SUN=2, ham_h0=0
+      logical               :: Heat_current_diag = .false.  ! Adds the pairs (i+a_1+a_2,i) and (i+a_1-a_2,i) to J_x (full energy current of the square lattice). Default: pairs (i+a_1,i) and (i+2a_1,i) only
       !#PARAMETERS END#
 
       Type (Lattice),       target :: Latt
@@ -192,6 +195,8 @@
       Type (Hopping_Matrix_type), Allocatable :: Hopping_Matrix(:)
       Integer, allocatable :: List(:,:), Invlist(:,:)  ! For orbital structure of Unit cell
       INTEGER :: nf_calc, nf_reconst
+      Type (Heat_current_type) :: Heat_J               ! Heat current operator, set if Heat_current = .true.
+      Integer :: N_obs_scal_eq = 4                     ! Scalar observables measured in Obser; HeatJJ, measured in ObserT, comes after them
 
     contains
       
@@ -269,6 +274,9 @@
           ! Setup the interaction.
           call Ham_V
 
+          ! Setup the heat current operator
+          if (Heat_current) Call Ham_Heat_current
+
           ! Setup the trival wave function, in case of a projector approach
           if (Projector) Call Ham_Trial()
 
@@ -324,6 +332,11 @@
                Write(unit_info,*) 'Ham_tperp     : ', Ham_tperp
              endif
              Write(unit_info,*) 'Ham_chem      : ', Ham_chem
+             if (Heat_current) then
+                Write(unit_info,*) 'Heat current  : pairs (i+a_1,i), weight 1, and (i+2a_1,i), weight 2'
+                if (Heat_current_diag) Write(unit_info,*) 'Heat current  : pairs (i+a_1+a_2,i) and (i+a_1-a_2,i), weight 1'
+                Write(unit_info,*) 'Heat current  : # non-zero elements of M, # bonds: ', Heat_J%N_M, Heat_J%N_B
+             endif
              if (Projector) then
                 Do nf = 1,N_FL
                    Write(unit_info,*) 'Degen of right trial wave function: ', WF_R(nf)%Degen
@@ -540,6 +553,88 @@
 
         end Subroutine Ham_V
 
+!--------------------------------------------------------------------
+!> @author
+!> ALF Collaboration
+!>
+!> @brief
+!> Sets the heat current operator
+!> @details
+!> \f$ \hat J_x = i \sum_i ( [h_{i+a_1}, h_i] + 2 [h_{i+2a_1}, h_i] ) \f$ with the local energy density
+!> \f$ h_i = \frac{1}{2} \sum_{j,\sigma} ( T_{ij} c^\dagger_{i\sigma} c_{j\sigma} + h.c. ) + U (n_{i\uparrow}-1/2)(n_{i\downarrow}-1/2) \f$.
+!> This is the operator of the user defined heat current of the SuperLattice code. With Heat_current_diag the pairs
+!> \f$ [h_{i+a_1 \pm a_2}, h_i] \f$ are added, which do not vanish on the square lattice without flux.
+!> See module Heat_current_mod and docs/ai/HEAT_CURRENT.md.
+!--------------------------------------------------------------------
+        Subroutine Ham_Heat_current
+
+          Implicit none
+
+          Complex (Kind=Kind(0.d0)), allocatable :: T(:,:)
+          Integer, allocatable                   :: Pairs(:,:)
+          Real (Kind=Kind(0.d0)), allocatable    :: W(:)
+          Complex (Kind=Kind(0.d0)) :: Z
+          Integer :: I, J, I1, J1, Ix, no_I, no_J, n_1, n_2, Nb, nc
+
+          ! Two spin species with spin-diagonal Green functions: N_FL = 1 with N_SUN = 2 (HS field couples to the density)
+          ! or N_FL = 2 with N_SUN = 1 (Mz = .T., HS field couples to S_z; N_SUN was divided by two in Ham_Set).
+          If ( str_to_upper(Lattice_type) /= "SQUARE" .or. Latt_unit%Norb /= 1 .or. N_FL*N_SUN /= 2 &
+               &  .or. abs(ham_h0) >= Eps_small ) then
+             Write(error_unit,*) 'Ham_Heat_current: the heat current requires Lattice_type=Square, N_SUN=2 (two spin species)'
+             Write(error_unit,*) 'and ham_h0=0'
+             CALL Terminate_on_error(ERROR_HAMILTONIAN,__FILE__,__LINE__)
+          endif
+          If ( .not. associated(Hopping_Matrix(1)%T) ) then
+             Write(error_unit,*) 'Ham_Heat_current: the heat current requires a non-zero hopping'
+             CALL Terminate_on_error(ERROR_HAMILTONIAN,__FILE__,__LINE__)
+          endif
+
+          ! Hopping matrix, as in Predefined_Hoppings_Compute_Kin
+          Allocate ( T(Ndim,Ndim) )
+          T = cmplx(0.d0,0.d0,kind(0.d0))
+          Do I = 1, Latt%N
+             Do Nb = 1, Hopping_Matrix(1)%N_bonds
+                no_I = Hopping_Matrix(1)%list(Nb,1)
+                no_J = Hopping_Matrix(1)%list(Nb,2)
+                n_1  = Hopping_Matrix(1)%list(Nb,3)
+                n_2  = Hopping_Matrix(1)%list(Nb,4)
+                J    = Latt%nnlist(I,n_1,n_2)
+                Z    = Hopping_Matrix(1)%T(Nb)*Generic_hopping(I,no_I, n_1, n_2, no_J, Hopping_Matrix(1)%N_Phi, &
+                     &       Hopping_Matrix(1)%Phi_X, Hopping_Matrix(1)%Phi_Y, Hopping_Matrix(1)%Bulk, Latt, Latt_Unit)
+                I1   = Invlist(I,no_I)
+                J1   = Invlist(J,no_J)
+                T(I1,J1) = T(I1,J1) + Z
+                T(J1,I1) = T(J1,I1) + conjg(Z)
+             Enddo
+             Do no_I = 1, Latt_Unit%Norb
+                I1   = Invlist(I,no_I)
+                T(I1,I1) = T(I1,I1) + Hopping_Matrix(1)%T_Loc(no_I)
+             Enddo
+          Enddo
+
+          ! Pairs (a,b) = (i + shift, i) with weight = component of the shift along a_1
+          Allocate ( Pairs(2,4*Latt%N), W(4*Latt%N) )
+          nc = 0
+          Do I = 1, Latt%N
+             Ix = Latt%nnlist(I,1,0)
+             nc = nc + 1
+             Pairs(1,nc) = Invlist(Ix,1);  Pairs(2,nc) = Invlist(I,1);  W(nc) = 1.d0
+             nc = nc + 1
+             Pairs(1,nc) = Invlist(Latt%nnlist(Ix,1,0),1);  Pairs(2,nc) = Invlist(I,1);  W(nc) = 2.d0
+             If (Heat_current_diag) then
+                nc = nc + 1
+                Pairs(1,nc) = Invlist(Latt%nnlist(Ix,0, 1),1);  Pairs(2,nc) = Invlist(I,1);  W(nc) = 1.d0
+                nc = nc + 1
+                Pairs(1,nc) = Invlist(Latt%nnlist(Ix,0,-1),1);  Pairs(2,nc) = Invlist(I,1);  W(nc) = 1.d0
+             endif
+          Enddo
+
+          Call Heat_current_setup(Heat_J, T, Pairs(:,1:nc), W(1:nc), Ham_U)
+
+          Deallocate ( T, Pairs, W )
+
+        end Subroutine Ham_Heat_current
+
 
 !--------------------------------------------------------------------
 !> @author
@@ -561,7 +656,13 @@
 
 
           ! Scalar observables
-          Allocate ( Obs_scal(4) )
+          N_obs_scal_eq = 4
+          If (Heat_current) N_obs_scal_eq = 5
+          If (Heat_current .and. Ltau == 1) then
+             Allocate ( Obs_scal(N_obs_scal_eq + 1) )
+          else
+             Allocate ( Obs_scal(N_obs_scal_eq) )
+          endif
           Do I = 1,Size(Obs_scal,1)
              select case (I)
              case (1)
@@ -572,6 +673,12 @@
                 N = 1;   Filename = "Part"
              case (4)
                 N = 1;   Filename = "Ener"
+             case (5)
+                ! <J_x>
+                N = 1;   Filename = "HeatJ"
+             case (6)
+                ! <J_x(tau) J_x(0)>, tau = 0, dtau, ..., measured in ObserT
+                N = Ltrot+1-2*Thtrot;   Filename = "HeatJJ"
              case default
                 Write(6,*) ' Error in Alloc_obs '
              end select
@@ -724,10 +831,11 @@
           ! GRC(i,j,nf) = < c^{dagger}_{i,nf } c_{j,nf } >
 
           ! Compute scalar observables.
-          Do I = 1,Size(Obs_scal,1)
+          Do I = 1,N_obs_scal_eq
              Obs_scal(I)%N         =  Obs_scal(I)%N + 1
              Obs_scal(I)%Ave_sign  =  Obs_scal(I)%Ave_sign + Real(ZS,kind(0.d0))
           Enddo
+          If (Heat_current)  Obs_scal(5)%Obs_vec(1)  =  Obs_scal(5)%Obs_vec(1) + Heat_current_eq(Heat_J, GR) * ZP*ZS
 
 
           Zkin = cmplx(0.d0, 0.d0, kind(0.D0))
@@ -830,6 +938,17 @@
              Call Predefined_Obs_tau_Green_measure  ( Latt, Latt_unit, List, NT, GT0,G0T,G00,GTT,  N_SUN, ZS, ZP, Obs_tau(1) )
              Call Predefined_Obs_tau_SpinSUN_measure( Latt, Latt_unit, List, NT, GT0,G0T,G00,GTT,  N_SUN, ZS, ZP, Obs_tau(2) )
              Call Predefined_Obs_tau_Den_measure    ( Latt, Latt_unit, List, NT, GT0,G0T,G00,GTT,  N_SUN, ZS, ZP, Obs_tau(3) )
+          endif
+
+          If (Heat_current) then
+             ! no device form: a device variant of the slot measure measures the time displaced observables on the host
+             Call Predefined_Obs_host_formula('heat current correlation')
+             If ( NT == 0 ) then
+                Obs_scal(6)%N         =  Obs_scal(6)%N + 1
+                Obs_scal(6)%Ave_sign  =  Obs_scal(6)%Ave_sign + Real(ZS,kind(0.d0))
+             endif
+             Obs_scal(6)%Obs_vec(NT+1) = Obs_scal(6)%Obs_vec(NT+1) + &
+                  &  Heat_current_tau(Heat_J, GT0, G0T, G00, GTT) * ZP*ZS
           endif
 
         end Subroutine OBSERT

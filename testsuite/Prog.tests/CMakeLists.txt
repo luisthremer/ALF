@@ -366,6 +366,21 @@ else()
       ENVIRONMENT "OMP_NUM_THREADS=1" TIMEOUT 60)
   endforeach()
 
+  # Heat current of the Hubbard model (Heat_current_mod): reference numbers, free fermions, recorded device terms
+  add_executable(70-heat-current 70-heat-current.F90)
+  target_compile_options(70-heat-current PRIVATE ${FLAG_LIST})
+  target_include_directories(70-heat-current PRIVATE "${PROG_DIR}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+  target_link_libraries(70-heat-current ${prog_objects} ${LIB_LIST})
+  if("${FLAG_LIST}" MATCHES "-DMPI")
+    add_test(NAME 70-heat-current
+      COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 1 ${MPIEXEC_PREFLAGS}
+        $<TARGET_FILE:70-heat-current> ${MPIEXEC_POSTFLAGS})
+  else()
+    add_test(NAME 70-heat-current COMMAND 70-heat-current)
+  endif()
+  set_tests_properties(70-heat-current PROPERTIES PASS_REGULAR_EXPRESSION "success" TIMEOUT 60)
+
   # Ticket #24 of spec ALF#2: stabilisation dispatcher (Nwrap change between sweeps, scheme vs build layout (S4),
   # precision guard after every scheme)
   add_executable(69-stab-dispatch 69-stab-dispatch.F90)
