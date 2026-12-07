@@ -30,6 +30,9 @@ Possible STABs are:
  * LOG (increases accessible scales, e.g. in beta or interaction strength by solving NaN issues)
 Further optional arguments: 
   Devel: Compile with additional flags for development and debugging
+  REPLAY: production build that reads the debug namelist for its key replay only (-DALF_REPLAY_BUILD): a device run can take the
+         accept/reject decisions of a host run (record/replay) with optimised binaries. No banner, every other debug key is refused.
+         DEBUG includes it.
   DEBUG: debug build (-DALF_DEBUG): reads the debug namelist (Debug_file in &VAR_QMC: fault injection, self-tests, traces,
          profiling) and announces itself with a red banner. Not for production; without DEBUG a debug namelist is an error.
   HDF5: Compile with HDF5
@@ -246,6 +249,7 @@ NO_INTERACTIVE=""
 NO_FALLBACK=""
 GPU_TARGET="none"
 DEBUG_BUILD=""
+REPLAY_BUILD=""
 
 while [ "$#" -gt "0" ]; do
   ARG="$(echo "$1" | tr '[:lower:]' '[:upper:]')"
@@ -277,6 +281,9 @@ while [ "$#" -gt "0" ]; do
     ;;
     DEBUG)
       DEBUG_BUILD="1"
+    ;;
+    REPLAY)
+      REPLAY_BUILD="1"
     ;;
     NO-INTERACTIVE)
       NO_INTERACTIVE="1"
@@ -718,9 +725,15 @@ if [ "${HDF5_ENABLED}" = "1" ]; then
 fi
 # Debug build: the debug namelist is read (Libraries/accelerate/config/debug_config_mod.F90); every library and Prog file sees the macro
 if [ "${DEBUG_BUILD}" = "1" ]; then
-  ALF_FLAGS_MODULES="${ALF_FLAGS_MODULES} -DALF_DEBUG"
-  ALF_FLAGS_PROG="${ALF_FLAGS_PROG} -DALF_DEBUG"
+  ALF_FLAGS_MODULES="${ALF_FLAGS_MODULES} -DALF_DEBUG -DALF_REPLAY_BUILD"
+  ALF_FLAGS_PROG="${ALF_FLAGS_PROG} -DALF_DEBUG -DALF_REPLAY_BUILD"
   printf "\nDebug build: ${RED}DEBUG BUILD${NC} (-DALF_DEBUG), reads the debug namelist; not for production\n"
+fi
+# Replay build (without DEBUG): the debug namelist is read for the key replay only
+if [ "${REPLAY_BUILD}" = "1" ] && [ "${DEBUG_BUILD}" != "1" ]; then
+  ALF_FLAGS_MODULES="${ALF_FLAGS_MODULES} -DALF_REPLAY_BUILD"
+  ALF_FLAGS_PROG="${ALF_FLAGS_PROG} -DALF_REPLAY_BUILD"
+  printf "\nReplay build: ${RED}REPLAY BUILD${NC} (-DALF_REPLAY_BUILD), reads the key replay of the debug namelist\n"
 fi
 # GPU target (GPU=none: nothing is changed; GPU=host: GPU code path on the host, no offload flags)
 case "$GPU_TARGET" in

@@ -155,5 +155,6 @@ output file (12:30:15), 572679 from its first output directory (13:11:06) to the
 | 2026-12-06 | (no Slurm, nohup) | A30 (`ssh nividia`) | 0.06 (224 s, after the R&D night GPU process had ended) | - | #44 review v2 at 17ded61f, DEBUG build: replay PASSED, no CUDA byte record changed; gpu_e2e kondo-standard, kondo-sun4, sp-standard, sp-sun4, sp-fl2, fault-obs-kondo PASSED |
 | 2026-12-06 | - | MI210 (`ssh amd`) | - | - | #44 at e7ae1ca6: AMDGPU noMPI GPU=amd compiles (lib, program); not run |
 | 2026-12-06 | - | MI210 (`ssh amd`) | - | - | #44 review v2 at 17ded61f: AMDGPU noMPI GPU=amd compiles (lib, program); not run |
+| 2026-12-07 | (no Slurm, nohup) | A30 (`ssh nividia`) | 0.1 (about 10 min, two builds, two runs) | - | #52 at a84f9479 (the A30 tree is `git archive a84f9479`, sha256 39512732...), optimised REPLAY build (PGI noMPI GPU=nvidia REPLAY, cc80, no DEBUG): replay PASSED (30 cases OK, debug-key cases skipped; mz-standard 2.73e-9 vs tol 8e-8; CUDA byte records unchanged). Planted `fault_upd = .true.` in gpu_update_mod (the first build, macro then named ALF_REPLAY): mz-standard FAILED (scaled 9.41e-2, 1 flip), kondo-standard FAILED (1.66e-4 vs 2.5e-10) |
 
 #44 total so far: 5.82 GPU-h (of which 0.71 for the cancelled 572789 / 572790); SuperMUC total 26.26 + 5.82 = 32.08 of 1000.

@@ -301,6 +301,26 @@ jobs:
           cmake --build testsuite/tests -j2
           ctest --test-dir testsuite/tests --output-on-failure
 
+  # Replay build (configure.sh REPLAY, ticket #52): production build that reads only the key replay of the debug namelist. Start-up
+  # tests (the other debug keys are refused) and the replay test without the debug-only cases.
+  replay_build:
+    name: Replay build (GNU serial, GPU=host REPLAY)
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/alf-qmc/alf-container/alf-requirements/trixie
+    steps:
+      - uses: actions/checkout@v6
+      - name: Build and test
+        shell: bash
+        env:
+          OMP_NUM_THREADS: '1'
+        run: |
+          . ./configure.sh GNU noMPI GPU=host REPLAY
+          make -j2 all
+          cmake -S testsuite -B testsuite/tests
+          cmake --build testsuite/tests -j2
+          ctest --test-dir testsuite/tests --output-on-failure -R "accel-startup|gpu-replay"
+
   # GPU path with tempering (TEMPERING without PARALLEL_PARAMS, replica exchange; P2.6): 2 replicas on 2 ranks, GPU path vs
   # gpu_disable = .true. (acceleration file) with the same seeds (docs/ai/phase2/p26_runs/tempering), plus the negative control (stale fields: must fail);
   # then the replay test with tempering (gpu_replay.py TEMPER_CASES)

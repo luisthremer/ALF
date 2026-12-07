@@ -39,6 +39,9 @@ Verified 2026-11-25 by reading files; "unverified" marks anything not run.
 - `DEBUG` (ticket #17): debug build, macro `-DALF_DEBUG` for `Libraries/Modules` and `Prog` (`make clean` when switching). It reads the debug
   namelist named by `Debug_file` in `&VAR_QMC` (fault injection, self-tests, traces, profiling, replay) and prints a red DEBUG BUILD banner
   in the terminal and the info file; every other build stops on a `Debug_file`. Run time results are identical to the build without it.
+- `REPLAY` (ticket #52): production build with macro `-DALF_REPLAY_BUILD` (`DEBUG` includes it). It reads the debug namelist for its key `replay` only
+  (record/replay of the Metropolis decisions, `replay_mod`); any other key stops the run; no red banner (info file says REPLAY BUILD).
+  A build with neither `DEBUG` nor `REPLAY` refuses the replay setting (any `Debug_file`).
   Tests that need it (GPU fault controls, self-tests, CGR phase comparison, replay) run only in a debug build (CI job `debug_build`).
 - `Devel`: GNU adds `-Wconversion -fcheck=all -g -fbacktrace -fmax-errors=10 -pedantic -Werror -Wno-error=cpp`.
 - `ALF_FLAGS_EXT`: extra flags appended everywhere (export before sourcing).
