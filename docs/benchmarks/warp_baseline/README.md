@@ -7,6 +7,12 @@ All numbers: **Nwrap 10, median of 3 or more runs**, seconds per sweep of one wa
 Commits: timings on **73167d6f** (integration tip `cm/dev/coverage-integrate` when the work started, production builds without DEBUG);
 slot shares on **f6ed335a** (73167d6f + the slot timers of this ticket, DEBUG build: the timers are read only in DEBUG builds).
 e4d728c4 only routes the same timer calls of the sweep loop through `device_path_mod` (layer rule), so the slot builds measure the same code.
+The PR is merged with the integration tip 29ea7a6b, which is newer than 73167d6f. Between the two, Prog/ changed only in coverage
+bookkeeping: `gpu_upd_coverage` (gpu_update_mod) and `note_unmeasured` / `unmeasured` (gpu_measure_mod). They run once per run, in
+`Device_setup` (device_path_mod) and in the recording run of `gpu_measure_setup`, before the first sweep. Both timing methods leave the
+start-up out. The vertex-block decision (`gpu_vxb_on`) is now taken in that setup instead of at the first update, but it is the same
+one-time decision with the same result (CHANGELOG 2026-12-07). The configure.sh change (`-Mnofma`, GPU=nvidia only) does not touch the Max
+builds; on the A30 it leaves the device path unchanged (section 6). So no cell of the tables is affected; none was re-run at 29ea7a6b.
 
 ## 1. Cells
 
@@ -23,8 +29,19 @@ Ltau 0 or 1. Parameter files: `gen_cell.py` (template = `Scripts_and_Parameters_
 | z2: Z2_Matter | 8, 12, 16 | couplings of the template |
 | lrc: LRC | 8, 12, 16 | U 4, alpha 0.1, chem 0 |
 
-`auto` chose SUBMATRIX for hub, pv, lrc and DELAYED for tv, kondo, sp, z2 (info file). The R&D night at d75c61c5 recorded STANDARD
-(vertex-block path) for tV and Kondo: the scheme choice changed since then.
+Scheme on the GPU path, from the info file: SUBMATRIX for hub, pv and lrc. STANDARD for tv, kondo, sp and z2 ("AUTO -> STANDARD (GPU rule:
+non-diagonal vertices in the sequential range)"), with the device vertex-block kernel. The info file first prints the host choice
+"AUTO -> DELAYED" and then the GPU line. The scheme column of `results/max_timing.txt` (and the first version of this README) shows only
+that first line. The R&D runs at d75c61c5 (Max job 572748, A30 night runs) have the same two lines, so **the scheme did not change**
+between the R&D runs and these. What did change, from the info files of both runs:
+
+| cell | machine | d75c61c5 (R&D) | 73167d6f (here) |
+|---|---|---|---|
+| K1152 / kondo_24 | Max | observables DEVICE, vertex blocks | same |
+| K1152 / kondo_24 | A30 | observables **HOST** ("a formula of Obser reads G outside the helpers"), vertex blocks | observables DEVICE, vertex blocks |
+| S576 / sp_24 | Max | observables DEVICE, **per-vertex** update (no vertex blocks) | observables DEVICE, vertex blocks |
+| S576 / sp_24 | A30 | observables **HOST**, **per-vertex** update | observables DEVICE, vertex blocks |
+| T1024, H* | both | as here | - |
 
 ## 2. Timing table
 
@@ -33,8 +50,12 @@ one process x 3 threads per tile, 8 cells at a time on the 8 tiles of the node, 
 s/sweep = (end of bin 4 - end of bin 1) / (3 NSweep) from the write times of data.h5 (steady state, start-up excluded).
 
 A30: production build of 73167d6f (nvfortran 26.11, PGI MPI HDF5 GPU=nvidia cc80, one rank), every run under the GPU lock
-(`flock ~/alf-gpu/gpu.lock`), s/sweep = (T(n) - T(lo)) / (n - lo) from "CPU Time" of two runs, 3 repetitions (5 for the cells marked *,
-whose first three had a disturbed repetition; the A30 is shared; the spread then includes the disturbed one).
+(`flock ~/alf-gpu/gpu.lock`), s/sweep = (T(n) - T(lo)) / (n - lo) from "CPU Time" of two runs, 3 repetitions; the median of these 3 is the result of the
+planned method. **Post hoc:** for six cells one of the three repetitions looked disturbed (the A30 is shared), and after seeing that
+I ran 2 more repetitions of exactly those cells (`extra.sh`). That choice was made after the data, so the table gives both values,
+median of 3 (planned) and median of 5 (post hoc, spread over all 5). It matters for one cell only: hub_32 Ltau 1 is 3.372 s (median of
+3) or 3.180 s (median of 5), i.e. +6.4 % or +0.4 % against the earlier 3.169 s (section 4). No further runs were made to settle it.
+`results/a30_timing.txt` holds both (lines `#5`). The A30 / Max column uses the median of 3.
 The A30 builds have no `-Mnofma` (PR 65 was merged into the integration branch after these runs): section 6 shows it does not change
 the device path.
 
@@ -49,18 +70,18 @@ are in `docs/benchmarks/sng2/` (results.csv at 9ed9918c; "hubp" there is the pro
 
 | cell | Ltau | Max 1550 s/sweep (spread) | A30 s/sweep (spread) | CPU, one core s/sweep (procs, job) | A30 / Max |
 |---|---|---|---|---|---|
-| hub_16 | 0 | 0.3004 (2 %) | 0.3075 (19 %) * | - | 1.02 |
+| hub_16 | 0 | 0.3004 (2 %) | 0.3075 (19 %); post hoc 5 reps: 0.3075 (19 %) | - | 1.02 |
 | hub_16 | 1 | 0.6429 (2 %) | 0.4615 (0 %) | - | 0.72 |
 | hub_24 | 0 | 0.9227 (2 %) | 0.7461 (3 %) | - | 0.81 |
-| hub_24 | 1 | 2.0898 (4 %) | 1.1792 (16 %) * | - | 0.56 |
+| hub_24 | 1 | 2.0898 (4 %) | 1.1775 (15 %); post hoc 5 reps: 1.1792 (16 %) | - | 0.56 |
 | hub_32 | 0 | 2.5466 (1 %) | 1.8498 (1 %) | - | 0.73 |
-| hub_32 | 1 | 5.6210 (2 %) | 3.1802 (100 %) * | - | 0.57 |
-| pv_16 | 0 | 0.1619 (5 %) | 0.1997 (97 %) * | 1.5494 (4, 573060) | 1.23 |
-| pv_16 | 1 | 0.3418 (3 %) | 0.2971 (41 %) * | 2.9519 (4, 573060) | 0.87 |
+| hub_32 | 1 | 5.6210 (2 %) | 3.3718 (94 %); post hoc 5 reps: 3.1802 (100 %) | - | 0.60 |
+| pv_16 | 0 | 0.1619 (5 %) | 0.2000 (96 %); post hoc 5 reps: 0.1997 (97 %) | 1.5494 (4, 573060) | 1.24 |
+| pv_16 | 1 | 0.3418 (3 %) | 0.2967 (41 %); post hoc 5 reps: 0.2971 (41 %) | 2.9519 (4, 573060) | 0.87 |
 | pv_24 | 0 | 0.5635 (0 %) | 0.5108 (0 %) | 11.3185 (4, 573060) | 0.91 |
 | pv_24 | 1 | 1.2591 (2 %) | 0.8620 (0 %) | 20.7515 (4, 573060) | 0.68 |
 | pv_32 | 0 | 1.5588 (2 %) | 1.3264 (0 %) | 46.9406 (4, 573060) | 0.85 |
-| pv_32 | 1 | 3.5351 (23 %) | 2.4925 (18 %) * | 98.3769 (4, 573060) | 0.71 |
+| pv_32 | 1 | 3.5351 (23 %) | 2.4819 (18 %); post hoc 5 reps: 2.4925 (18 %) | 98.3769 (4, 573060) | 0.70 |
 | tv_16 | 0 | 1.9596 (2 %) | 0.9399 (0 %) | - | 0.48 |
 | tv_16 | 1 | 2.1877 (1 %) | 1.0472 (0 %) | - | 0.48 |
 | tv_24 | 0 | 4.6733 (1 %) | 2.3247 (0 %) | - | 0.50 |
@@ -145,24 +166,29 @@ Earlier: R&D night 2026-12-06 at **d75c61c5** (Max job 572748, `.readability-not
 | Hubbard | Max | hub_32 Ltau 1 (H1024tau) | 5.744 | 5.621 | -2.1 % |
 | Hubbard | A30 | hub_16 Ltau 0 (H256) | 0.3033 | 0.3075 | **+1.4 % (slower)** |
 | Hubbard | A30 | hub_32 Ltau 0 (H1024) | 1.8353 | 1.8498 | **+0.8 % (slower)** |
-| Hubbard | A30 | hub_32 Ltau 1 (H1024tau) | 3.1689 | 3.1802 | **+0.4 % (slower)** |
+| Hubbard | A30 | hub_32 Ltau 1 (H1024tau) | 3.1689 | 3.3718 (median of 3) / 3.1802 (post hoc median of 5) | **+6.4 % / +0.4 % (slower)** |
 | tV | Max | tv_32 Ltau 0 (T1024) | 9.434 | 9.0915 | -3.6 % |
 | tV | A30 | tv_32 Ltau 0 (T1024) | 5.1577 | 5.1633 | **+0.1 % (slower)** |
 | Kondo | Max | kondo_24 Ltau 0 (K1152) | 3.584 | 3.6022 | **+0.5 % (slower)** |
-| Kondo | A30 | kondo_24 Ltau 0 (K1152) | 10.266 | 2.0028 | -80 % (#44, re-measured) |
-| Spin_Peierls | Max | sp_24 Ltau 0 (S576) | 19.151 | 3.3247 | -83 % (#44, re-measured) |
-| Spin_Peierls | A30 | sp_24 Ltau 0 (S576) | 26.663 | 2.0810 | -92 % (#44, re-measured) |
+| Kondo | A30 | kondo_24 Ltau 0 (K1152) | 10.266 | 2.0028 | -80 % (observables HOST → DEVICE, #44; re-measured) |
+| Spin_Peierls | Max | sp_24 Ltau 0 (S576) | 19.151 | 3.3247 | -83 % (per-vertex → vertex blocks, #39; re-measured) |
+| Spin_Peierls | A30 | sp_24 Ltau 0 (S576) | 26.663 | 2.0810 | -92 % (vertex blocks #39 and DEVICE observables #44; re-measured) |
 | Plain_Vanilla, Z2_Matter, LRC | both | all | - | section 2 | no earlier number |
 
 One line per model:
-- **Hubbard**: Max 1.8-2.7 % faster; A30 0.4-1.4 % slower, inside the spread of the earlier runs (H256 8.9 %) and of these (hub_16 19 % with
-  one outlier; without it 1 %). Not a real slowdown as far as these runs can tell.
-- **tV**: Max 3.6 % faster; A30 0.1 % slower (noise).
-- **Kondo**: Max 0.5 % slower, inside the spread of the earlier runs (4.9 %); A30 5 times faster (#44: device measurement, re-measured cell).
-- **Spin_Peierls**: 6 to 13 times faster on both (#44, re-measured cell).
+- **Hubbard**: Max 1.8-2.7 % faster. A30 slower: H256 +1.4 % and H1024 +0.8 %, inside the spread of the earlier runs (H256 8.9 %).
+  H1024tau is +6.4 % with the planned median of 3, which holds one disturbed repetition (6.33 s). It is +0.4 % with the median of 5, but
+  the 2 extra repetitions were decided after seeing that run (section 2). These runs cannot settle whether H1024tau got slower on the A30.
+- **tV**: Max 3.6 % faster; A30 0.1 % slower (noise). Same effective scheme as the R&D runs (STANDARD with vertex blocks, section 1).
+- **Kondo**: Max 0.5 % slower, inside the spread of the earlier runs (4.9 %). The Max did not move because nothing on its path changed: the
+  observables were already on the device at d75c61c5, and the update (STANDARD, vertex blocks) is the same. The measure slot is 5.4 % of
+  the sweep then and 5 % now. The A30 is 5 times faster: the same update path, but the observables moved from HOST (G copied to the host
+  at every measured slice) to DEVICE with #44. That is the only difference the two info files show.
+- **Spin_Peierls**: 6 times faster on the Max (per-vertex update → vertex blocks, #39) and 13 times faster on the A30 (that and DEVICE
+  observables, #44). These runs do not separate the two A30 causes.
 - **Plain_Vanilla, Z2_Matter, LRC**: first measurement; no comparison.
 
-## 5. Timers off cost nothing measurable
+## 5. Cost of the timers when off
 
 The timers are off unless `gpu_uprof = "1"` is in the debug namelist of a DEBUG build; off, each timed piece costs one integer test.
 Host (Mac, GNU, OMP 1, Start parameters, median of 5 or more, quiet machine), e4d728c4 against 73167d6f:
@@ -170,6 +196,32 @@ Host (Mac, GNU, OMP 1, Start parameters, median of 5 or more, quiet machine), e4
 - noMPI production build, three batches: 1.016 (reference first), 1.005 (new first), ABBA 10 each 1.013; fastest run of each equal
   (4.606 s). So at most about 1 %, within the 2 % of the rule; reported as measured.
 - Max: the R&D night measured the same timers on (DEBUG build) at 2.624 s against 2.614 s off for H1024 (< 1 %).
+
+GPU builds: **not measured with and without the calls on a device**. The timing builds (73167d6f) do not contain the new calls, and the
+slot builds have them switched on. The argument instead is the number of calls:
+- Every timer call with the timers off (`st_tic`, `st_toc`, `up_tic`, `up_sync_toc`) returns after at most two integer tests (`state < 0`,
+  `state /= 1`). It reads no clock and does not synchronise the device.
+- The new calls of this PR: the slot timers of the sweep and stabilisation, and the three tau-part timers of gpu_tau_mod (in
+  `tau_slice` 8 timed calls per time slice and flavour, 4 hopping and 4 operator segments, each in an `up_tic` / `up_sync_toc` pair;
+  plus one pair around `dev_cgr22`). In the gpu-slot-timers case (4x4, Ltrot 20,
+  N_FL 2, Ltau 1, Nwrap 5) the counts per sweep are 185 slot starts and 328 tau-part starts. With the matching stops that is about 1000
+  calls per sweep, i.e. about 50 per time slice.
+- At Ltrot 40 that is about 2000 calls per sweep. At 10 ns per call (a call into another module plus the tests; generous) that is
+  0.02 ms per sweep, about 0.01 % of the fastest GPU cell (pv_16 Ltau 0, 0.16 s/sweep).
+So the cost is below anything these timings can resolve (their spreads are 1 % or more). This is an estimate, not a measurement.
+
+## 5a. Limits of this baseline
+
+- **Slot timers**: they time rank 0 only (the info file is written by the info root, `info_line` of gpu_state_mod). With several MPI
+  ranks the other ranks are not reported. The test `gpu-slot-timers` runs in noMPI DEBUG builds only (CMakeLists of GPU.tests).
+- **CPU reference**: one core per process on a busy node. The same cell differs by up to 1.7 times with the number of processes on the
+  node (z2_8 Ltau 0: 0.332 s with 96 processes, 0.199 s with 20), i.e. ±40 %. So the GPU / CPU ratios (Z2, LRC) give the order of
+  magnitude only.
+- **Spin_Peierls tau pass**: the three tau-part timers (hopping, operator segments, CGR2_2) cover only part of it: at most 23 % of the
+  tau pass on the Max (sp_12) and 5 % on the A30. The rest (the wrap inside the pass, its precision checks, the time-displaced
+  measurement) is not split.
+- **Z2 tau shares**: measured at L 8, 12 and 16. The ticket asked for sizes up to L 20; L 20 was not run.
+- **Repetitions**: the A30 extra repetitions were decided after the data (section 2).
 
 ## 6. Host time with and without -Mnofma on the A30 (KNOWN_ISSUES G12)
 
