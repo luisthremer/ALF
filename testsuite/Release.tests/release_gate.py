@@ -109,8 +109,9 @@ STATS_PARAMS = {"L1": "4", "L2": "4", "Beta": "2.d0", "Dtau": "0.1d0", "Nwrap": 
 COVERAGE_PARAMS = {"L1": "4", "L2": "4", "Beta": "1.d0", "NSweep": "1", "NBin": "1", "Accel_file": '"accel"'}
 ACCEL = '&ACCEL\nSequential_scheme = "auto"\ncoverage_strict = .true.\n/\n'
 # sign-free set-ups for the statistics (the Start values of tV and LRC have a sign problem: mean sign 0.02 and 0.34)
-# LRC: small proposals (Percent_change), long autocorrelation: more sweeps per bin
-STATS_EDITS = {"tV": {"N_SUN": "2", "ham_V": "1.d0"}, "LRC": {"ham_chem": "0.d0", "NSweep": "200", "NBin": "84"}}
+# LRC and Spin_Peierls: long autocorrelation and rare large bins (null calibration, README): more sweeps per bin
+STATS_EDITS = {"tV": {"N_SUN": "2", "ham_V": "1.d0"}, "LRC": {"ham_chem": "0.d0", "NSweep": "200", "NBin": "84"},
+               "Spin_Peierls": {"NSweep": "200", "NBin": "84"}}
 ENERGY_FILE = {"Spin_Peierls": "Pot_scal", "Z2_Matter": "Flux_scal"}   # models without Ener_scal: their energy term
 DENSITY_FILE = {"Spin_Peierls": "Dimer_eq"}   # a spin model: no density, its bond (dimer) correlation instead
 ED_OUT_OF_SCOPE = ("Projector", "Continuous", "Langevin", "HMC", "Global_moves", "Global_MALA_moves", "Global_tau_moves")
@@ -213,6 +214,21 @@ def _solve(a, b):
     return [m[i][n] / m[i][i] for i in range(n)]
 
 
+def independent(c, idx, tol=1e-6):
+    """the quantities of idx whose variance is not explained by the ones before them (pivoted Cholesky of the
+    correlation matrix, residual fraction > tol): (kept, dropped)"""
+    keep, dropped, L = [], [], {}
+    for i in idx:
+        r = {j: c[i][j] / math.sqrt(c[i][i] * c[j][j]) for j in idx}
+        v = r[i] - sum(L[k][i] ** 2 for k in keep)
+        if v <= tol:
+            dropped.append(i)
+            continue
+        L[i] = {j: (r[j] - sum(L[k][i] * L[k][j] for k in keep)) / math.sqrt(v) for j in idx}
+        keep.append(i)
+    return keep, dropped
+
+
 def compare_means(a, b):
     """two measurements {names, mean, cov, nbins}: per quantity z, Hotelling T2 over the quantities with variance, its
     p-value (F-corrected for the estimated covariance), and the decision p >= P3SIGMA; a quantity with no variance in
@@ -232,6 +248,9 @@ def compare_means(a, b):
         else:
             keep.append(i)
             out.append((n, d[i] / math.sqrt(c[i][i])))
+    keep, dropped = independent(c, keep)
+    out = [(n, z) if i not in dropped else (n + " (linearly dependent on the others, not in T2)", z)
+           for i, (n, z) in enumerate(out)]
     p_dim = len(keep)
     nu = a["nbins"] + b["nbins"] - 2
     t2, p = 0.0, 1.0
@@ -241,6 +260,8 @@ def compare_means(a, b):
         cs = [[c[i][j] for j in keep] for i in keep]
         ds = [d[i] for i in keep]
         t2 = sum(x * y for x, y in zip(ds, _solve(cs, ds)))
+        if t2 < 0:
+            return {"passed": False, "why": "covariance not positive (T2 %.3g)" % t2, "p": 0.0, "z": out}
         f = (nu - p_dim + 1.0) / (nu * p_dim) * t2
         p = 1.0 - f_cdf(f, p_dim, nu - p_dim + 1)
     passed = not bad and p >= P3SIGMA
@@ -603,7 +624,7 @@ def part_pack(a):
     open(os.path.join(tmp, "GATE_COMMIT"), "w").write(sha + "\n")
     tar = a.out[:-3] if a.out.endswith(".gz") else a.out
     subprocess.run(["git", "archive", "-o", tar, "HEAD"], check=True)
-    subprocess.run(["tar", "-rf", tar, "-C", tmp, "GATE_COMMIT"], check=True)
+    subprocess.run(["tar", "-rf", tar, "-C", tmp, "GATE_COMMIT"], check=True, env=dict(os.environ, COPYFILE_DISABLE="1"))
     if tar != a.out:
         subprocess.run(["gzip", "-f", tar], check=True)
     shutil.rmtree(tmp)
@@ -637,6 +658,8 @@ def part_build(a):
     d = os.path.abspath(os.path.join(a.work, "build-" + a.label + ("-planted-" + a.plant if a.plant else "")))
     shutil.rmtree(d, ignore_errors=True)
     shutil.copytree(a.src, d, symlinks=True)
+    if a.plant and PLANTS[a.plant][0] == "stats" and a.plant not in SOURCE_PLANTS:
+        raise SystemExit("plant %s is not a source patch" % a.plant)
     apply_source_plant(d, a.plant)
     setup = a.setup + " && " if a.setup else ""
     t0 = time.time()
@@ -934,7 +957,7 @@ def main():
         if getattr(a, "exe", None):
             a.exe = os.path.abspath(a.exe)
         os.makedirs(a.work, exist_ok=True)
-    if getattr(a, "plant", None) and PLANTS[a.plant][0] not in {"build": ("build", "ctest"), "measure": ("stats",), "compare": ("stats",)}.get(
+    if getattr(a, "plant", None) and PLANTS[a.plant][0] not in {"build": ("build", "ctest", "stats"), "measure": ("stats",), "compare": ("stats",)}.get(
             a.part, (a.part,)):
         raise SystemExit("plant %s belongs to the check %s" % (a.plant, PLANTS[a.plant][0]))
     {"pack": part_pack, "build": part_build, "coverage": part_coverage, "measure": part_measure, "compare": part_compare,

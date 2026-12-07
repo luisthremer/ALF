@@ -52,6 +52,15 @@ a0 = {"names": ["E", "n"], "mean": [1.0, 0.5], "cov": [[0.01, 0.0], [0.0, 0.0]],
 check("compare: exact quantity equal passes", g.compare_means(a0, dict(a0))["passed"])
 check("compare: exact quantity off fails", not g.compare_means(a0, dict(a0, mean=[1.0, 0.5 + 1e-6]))["passed"])
 
+# two quantities that are the same number up to a factor (density and spin correlation of an SU(2) model): the second
+# is dropped from T2, the comparison still sees a shift of the first; a singular covariance never passes by default
+a2 = {"names": ["E", "n", "s"], "mean": [1.0, 0.5, 1.0], "cov": [[0.01, 0, 0], [0, 0.0004, 0.0008], [0, 0.0008, 0.0016]],
+      "nbins": 20}
+c = g.compare_means(a2, dict(a2))
+check("compare: dependent quantity dropped", c["passed"] and c["dof"] == 2, str(c["z"]))
+c = g.compare_means(a2, dict(a2, mean=[1.0, 0.5 + 5 * 0.0283, 1.0 + 10 * 0.0283]))
+check("compare: shift in a dependent pair fails", not c["passed"], "p=%g" % c["p"])
+
 # yaml subset of test_specs.yaml: anchors, aliases, merge keys, lists of mappings
 text = """t1:
   envs: &e
