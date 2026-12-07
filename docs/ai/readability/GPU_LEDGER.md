@@ -205,6 +205,9 @@ output file (12:30:15), 572679 from its first output directory (13:11:06) to the
 | 2026-12-07 | (no Slurm, nohup, `~/alf-gpu/gpu.lock` + `~/rd-night-2026-12-06/gpu.lock`) | A30 (`ssh nividia`) | 0.4 | - | #55 at 106b6388, DEBUG plain text: replay and e2e bgs FAILED in multi-panel cases (k_copy2d map overrun, fixed in a2df24cc); timing release build: H1024 off 1.846 / bgs 2.224 / both 2.616 |
 | 2026-12-07 | (no Slurm, nohup, both locks) | A30 (`ssh nividia`) | 0.4 | - | #55 at a2df24cc: replay PASSED (41 OK, new qrbgs cases OK, planted fault seen), e2e bgs PASSED (18); timing release build REPS 3: H1024 off 1.845 / bgs 2.225 / both 2.621, H256 off 0.305 / bgs 0.354 / both 0.398 s/sweep |
 | 2026-12-07 | (no Slurm, nohup, both locks) | A30 (`ssh nividia`) | 0.1 | - | #55 at eed998d0 (merged tip ddc7566d, -Mnofma): replay PASSED (41 OK), e2e bgs PASSED (18) |
+| 2026-12-07 | 573273 | SuperMUC-NG Ph2, partition test, 1 node (3 tiles used) | 0.02 (85 s) | 0.09 | #55 v2 at 8b4ad8a5 (release HDF5 build rel3), H576 1x3 Nwrap 10, one run each: Precision Green max / Phase max off 4.2e-12 / 1.40e-12, bgs 4.4e-12 / 1.46e-12, both 3.4e-12 / 1.60e-12; acceptance identical, 0 Householder retries |
 | 2026-12-07 | - | MI210 (`ssh amd`) | - | - | #55 at a2df24cc: AMDGPU noMPI GPU=amd compiles (lib, program); not run |
+| 2026-12-07 | (no Slurm, nohup, both locks) | A30 (`ssh nividia`) | 0.1 | - | #55 at 5bdd516b (merged tip 29ea7a6b): replay PASSED, e2e bgs PASSED (14:10-14:15) |
+| 2026-12-07 | (no Slurm, nohup, both locks) | A30 (`ssh nividia`) | 0.2 | - | #55 v2 at 8b4ad8a5: replay PASSED (41 OK), e2e bgs PASSED (18), 14:23-14:28; Precision Green/Phase off / bgs / both, H1024 and H256, ONCE=1, re-run 15:05-15:14 (the first run 14:34-14:46 overlapped the foreign GPU jobs of 14:33-14:59 and is not used; its numbers were identical) |
 
-#55 total: 1.26 GPU-h (0.24 + 1.02; the A30 rows are not counted).
+#55 total: 1.35 GPU-h (0.24 + 1.02 + 0.09; the A30 rows are not counted).
