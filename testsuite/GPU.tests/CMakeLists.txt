@@ -98,6 +98,8 @@ else()
         list(APPEND accel_env "gpu_${accel_key}=${CMAKE_MATCH_2}" "allow_experimental=.true.")
       elseif(item STREQUAL "ALF_GPU_HOPD=1")
         list(APPEND accel_env "gpu_hopd=.true." "allow_experimental=.true.")
+      elseif(item STREQUAL "ALF_GPU_MEAS_SYMM_FACT=1")
+        list(APPEND accel_env "gpu_meas_symm_fact=.true.")
       elseif(item STREQUAL "ALF_GPU_VXB=0")
         list(APPEND accel_env "gpu_vxb=.false." "allow_experimental=.true.")
       elseif(item STREQUAL "ALF_GPU_DISABLE=1")
@@ -388,6 +390,14 @@ else()
   foreach(obs_case sq1 sq1s sq2 sq2s sq2h bil1 bil2 kondo kondo4 kondo6 kondo8 tv lrc sp sp4 sp2f spnan spgarb kondoheap spheap sq2hheap pv pvneg pvnr pvf z2)
     gpu_obs_test(gpu-obs-${obs_case} "" "gpu-obs test passed: eq ${obs_case}" eq ${obs_case})
   endforeach()
+  # gpu_meas_symm_fact (ticket #57): the Symm half step of the device measurement by the group kernels; every case with Symm
+  # against the host variant with the setting on, and the coverage row of the Symm step (on: group kernels; off: dense products;
+  # Symm = .F.: no row). z2 is left out: Z2_Matter does not read Symm from VAR_Model_Generic, so it measures with Symm = .F.
+  foreach(obs_case sq1s sq2s sq2h bil2 kondo tv lrc sp sp2f pv pvneg)
+    gpu_obs_test(gpu-obs-msf-${obs_case} "ALF_GPU_MEAS_SYMM_FACT=1" "gpu-obs test passed: eq ${obs_case}" eq ${obs_case} fact)
+  endforeach()
+  gpu_obs_test(gpu-obs-msf-off-sq2s "" "gpu-obs test passed: eq sq2s" eq sq2s dense)
+  gpu_obs_test(gpu-obs-msf-nosymm-sq2 "ALF_GPU_MEAS_SYMM_FACT=1" "gpu-obs test passed: eq sq2" eq sq2 none)
   # rules of the device plan: a helper call the device variant cannot run must go to the host variant with a reason
   foreach(obs_rule wcorr-tau weights-parity weights-gsign)
     gpu_obs_test(gpu-obs-plan-${obs_rule} "" "gpu-obs test passed: plan ${obs_rule}" plan ${obs_rule})
