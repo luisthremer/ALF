@@ -650,8 +650,8 @@ def parse_ctest(log):
     st = {}
     for m in re.finditer(r"Test\s+#\d+:\s+(\S+)\s+\.*\s*(\*{0,3}\w[\w ]*?)\s+[\d.]+ sec", log):
         st[m.group(1)] = m.group(2).strip("* ").strip()
-    summ = re.search(r"(\d+)% tests passed, (\d+) tests? failed out of (\d+)", log)
-    return st, summ
+    m = re.search(r"(\d+)% tests passed(?:, (\d+) tests? failed)? out of (\d+)", log)
+    return st, (m.group(0), int(m.group(2) or 0), int(m.group(3))) if m else None
 
 
 def part_build(a):
@@ -690,10 +690,10 @@ def part_build(a):
     st, summ = parse_ctest(log)
     bad = sorted(n for n, s in st.items() if s != "Passed")
     missing = [n for n in EXACT_TESTS if st.get(n) != "Passed"]
-    passed = bool(p) and p.returncode == 0 and summ is not None and summ.group(2) == "0" and not bad and not missing \
-        and int(summ.group(3)) == len(st)
+    passed = bool(p) and p.returncode == 0 and summ is not None and summ[1] == 0 and not bad and not missing \
+        and summ[2] == len(st)
     summary = "%s; %d tests, not passed: %s; exact tests missing or not passed: %s" % (
-        summ.group(0) if summ else "no ctest summary", len(st), ", ".join(bad[:8]) or "none", ", ".join(missing) or "none")
+        summ[0] if summ else "no ctest summary", len(st), ", ".join(bad[:8]) or "none", ", ".join(missing) or "none")
     write_result(a, "ctest", a.label, commit, passed, summary, bad + missing, time.time() - t0, config=a.config)
 
 

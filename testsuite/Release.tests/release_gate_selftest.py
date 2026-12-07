@@ -61,6 +61,18 @@ check("compare: dependent quantity dropped", c["passed"] and c["dof"] == 2, str(
 c = g.compare_means(a2, dict(a2, mean=[1.0, 0.5 + 5 * 0.0283, 1.0 + 10 * 0.0283]))
 check("compare: shift in a dependent pair fails", not c["passed"], "p=%g" % c["p"])
 
+# ctest output: both summary forms of ctest (all passed / some failed)
+log_ok = """  1/2 Test   #1: exact-enum-vs-qmc ................   Passed    0.31 sec
+  2/2 Test   #2: gpu-obs-eq ..........................***Failed    1.20 sec
+
+100% tests passed out of 2
+"""
+st, summ = g.parse_ctest(log_ok)
+check("ctest: statuses", st == {"exact-enum-vs-qmc": "Passed", "gpu-obs-eq": "Failed"}, str(st))
+check("ctest: summary 'out of'", summ is not None and summ[1:] == (0, 2), str(summ))
+st, summ = g.parse_ctest("50% tests passed, 1 tests failed out of 2\n")
+check("ctest: summary with failures", summ is not None and summ[1:] == (1, 2), str(summ))
+
 # yaml subset of test_specs.yaml: anchors, aliases, merge keys, lists of mappings
 text = """t1:
   envs: &e
