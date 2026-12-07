@@ -87,7 +87,7 @@
 !> with the LU phase at every CGR; the number of comparisons and the largest difference are written to the info file at the end, a
 !> difference above 1e-8 stops the run).  The self-test runs in mode 2 whatever the default is.
 !>
-!> Environment (debug runs): ALF_GPU_FAULT_STAB=perm|phase|nan|det injects a fault (negative controls of the self-test; det: sign of
+!> Environment (debug runs): ALF_GPU_FAULT_STAB=perm|phase|nan|det|reject injects a fault (negative controls of the self-test; det: sign of
 !> the tracked phase flipped, seen by mode 2).
 !--------------------------------------------------------------------
 #ifdef ALF_GPU
@@ -287,14 +287,19 @@ Contains
     endif
     if (bgs_on) then
        write(line,'(A,I0,A,ES8.1,A)') 'GPU decompose: gpu_stab_bgs (EXPERIMENTAL) ON: pre-pivot + BCGS2 with scaled CholeskyQR2 ' // &
-            & 'panels, nb = ', lw, ', Cholesky on the host, det(Q) by LU; Householder fallback (Cholesky failure or ' // &
+            & 'panels, nb = ', lw, ', Cholesky on the host, det(Q) by LU; Householder retry (Cholesky failure or ' // &
             & '||Q^H Q - I||_max > ', BGS_ORTH_TOL, ')'
        call info_line(line)
+       ! the panel Cholesky is plain LAPACK on the host (ADR 0011: an optional host switch, named in the report)
+       call Coverage_add('stab_scheme', 'la_zpotrf (decompose)', COV_ASSISTED, 'panel Cholesky of the QR on the host ' // &
+            & '(Gram D->H, ZPOTRF, factor H->D): gpu_stab_bgs = .true.')
     endif
     if (bgs_cgr_on) then
+       call Coverage_add('stab_scheme', 'la_zpotrf (CGR)', COV_ASSISTED, 'panel Cholesky of the QR on the host ' // &
+            & '(Gram D->H, ZPOTRF, factor H->D): gpu_stab_bgs_cgr = .true.')
        write(line,'(A,I0,A,ES8.1,A)') 'GPU CGR: gpu_stab_bgs_cgr (EXPERIMENTAL) ON: QR of T by pre-pivot + BCGS2 (scaled ' // &
             & 'CholeskyQR2 panels, nb = ', lw, ', Cholesky on the host), Q applied by ZGEMM, det(Q) by LU; Householder ' // &
-            & 'fallback (Cholesky failure or ||Q^H Q - I||_max > ', BGS_ORTH_TOL, ')'
+            & 'retry (Cholesky failure or ||Q^H Q - I||_max > ', BGS_ORTH_TOL, ')'
        call info_line(line)
     endif
     do nfe = 1, s_nfe
@@ -335,14 +340,14 @@ Contains
     endif
     if (bgs_on) then
        write(line,'(A,I0,A,I0,A,I0,A,I0,A,I0,A,ES9.2,A,ES9.2)') 'GPU decompose gpu_stab_bgs: calls ', bgs_calls(1), &
-            & ', Householder fallbacks ', bgs_fb_chol(1) + bgs_fb_orth(1) + bgs_fb_nan(1), ' (Cholesky ', bgs_fb_chol(1), &
+            & ', Householder retries ', bgs_fb_chol(1) + bgs_fb_orth(1) + bgs_fb_nan(1), ' (Cholesky ', bgs_fb_chol(1), &
             & ', orthogonality ', bgs_fb_orth(1), ', non-finite ', bgs_fb_nan(1), '), max ||Q^H Q - I|| accepted ', &
             & bgs_orth_ok(1), ', rejected ', bgs_orth_bad(1)
        call info_line(line)
     endif
     if (bgs_cgr_on) then
        write(line,'(A,I0,A,I0,A,I0,A,I0,A,I0,A,ES9.2,A,ES9.2)') 'GPU CGR gpu_stab_bgs_cgr: calls ', bgs_calls(2), &
-            & ', Householder fallbacks ', bgs_fb_chol(2) + bgs_fb_orth(2) + bgs_fb_nan(2), ' (Cholesky ', bgs_fb_chol(2), &
+            & ', Householder retries ', bgs_fb_chol(2) + bgs_fb_orth(2) + bgs_fb_nan(2), ' (Cholesky ', bgs_fb_chol(2), &
             & ', orthogonality ', bgs_fb_orth(2), ', non-finite ', bgs_fb_nan(2), '), max ||Q^H Q - I|| accepted ', &
             & bgs_orth_ok(2), ', rejected ', bgs_orth_bad(2)
        call info_line(line)
@@ -772,7 +777,7 @@ Contains
 !> Gram G = Y^H Y by ZGEMM, G = Rc^H Rc by ZPOTRF on the host, Y = Y Rc^-1, T = Rc S T); A_p = Q1 R12 + Y T holds after every
 !> step.  On entry U holds the matrix (columns already scaled by D).  .true.: Q = Q, U = R (upper triangle, real positive
 !> diagonal, zeros below), st_ipvt = the pivots (host and device), st_c(4) = det(Q)/|det Q| from the LU of Q (k_det_phase).
-!> .false. (Householder fallback, counted): a non-finite column norm (U untouched), a failed or non-finite Cholesky, or
+!> .false. (Householder retry, counted): a non-finite column norm (U untouched), a failed or non-finite Cholesky, or
 !> ||Q^H Q - I||_max above BGS_ORTH_TOL (U restored from Bk).  Arrays (device, n x n, distinct): Q the explicit Q, Bk the copy
 !> of the input, W work (Q^H Q, then the LU of Q).  k: counters, 1 decompose (Q = sC, Bk = sA, W = sB), 2 CGR.
 !> Transfers per call: n norms D->H and the n pivots H->D, per panel 2 x (nb^2 x 16 B each way) for the host Cholesky,
@@ -802,7 +807,7 @@ Contains
     call la_qrpp_order(n, st_nrm, st_ipvt)
     ! H->D: the n pivots (valid on host and device)
     call Sync_to_device_i('decompose bgs, pivot order', n, st_ipvt(1))
-    call k_copy_c(n*n, U, Bk)                             ! input kept for the fallback
+    call k_copy_c(n*n, U, Bk)                             ! input kept for the Householder retry
     call k_perm_cols(n, U, n, st_ipvt, Q, n)             ! Q(:,j) = U(:,ipvt(j))
     call k_zero_c(n*n, U)                                 ! R accumulates here
     call bt_mark(k, 1)
@@ -1575,8 +1580,8 @@ Contains
 !> @param[in] use_bgs .true.: the BCGS2 decompose, .false.: Householder
 !> @param[inout] U, D, V the state to decompose on input, the new state on output
 !> @param[out] cs st_c(1:8) after the call (1: Phase, 2: 1/Phase, 6: det(U_new) as tracked, 4: det(Q) phase of the BCGS2 path)
-!> @param[out] used .true. if the BCGS2 result was used (no Householder fallback)
-!> @param[in] reject optional, .true.: the orthogonality guard rejects the BCGS2 result (forces the Householder fallback)
+!> @param[out] used .true. if the BCGS2 result was used (no Householder retry)
+!> @param[in] reject optional, .true.: the orthogonality guard rejects the BCGS2 result (forces the Householder retry)
 !--------------------------------------------------------------------
   Subroutine gpu_stab_bgs_check(side, use_bgs, U, D, V, cs, used, reject)
     Implicit none
@@ -2630,7 +2635,7 @@ Contains
 !====================================================================
 !--------------------------------------------------------------------
 !> @brief
-!> Debug hook of Setup_gpu: arms the fault of ALF_GPU_FAULT_STAB (perm|phase|nan|det) and runs the self-test when
+!> Debug hook of Setup_gpu: arms the fault of ALF_GPU_FAULT_STAB (perm|phase|nan|det|reject) and runs the self-test when
 !> ALF_GPU_SELFTEST=3.  The self-test leaves the device slots dirty: afterwards they are reset to the identity states.
 !--------------------------------------------------------------------
   Subroutine gpu_stab_hook()
@@ -2644,6 +2649,7 @@ Contains
        case ('phase'); fault = 2
        case ('nan');   fault = 3
        case ('det');   fault = 4
+       case ('reject'); bgs_force_reject = .true.   ! the guard of the QR settings rejects every Q: forced Householder retry
        end select
     endif
     if (gpu_env_is('ALF_GPU_SELFTEST', '3')) then

@@ -367,7 +367,7 @@ else()
   # Every test names its mode (ALF_GPU_CGR_LU), so the results do not depend on the default of the build.
   gpu_stab_test(gpu-stab-refdet "" "gpu-stab test passed: refdet" refdet)
   gpu_stab_test(gpu-stab-refdet-3200 "" "gpu-stab test passed: refdet3200" refdet3200)
-  # experimental decompose gpu_stab_bgs (BCGS2 + CholeskyQR2, Householder fallback; default and LOG-free layouts only): the phase
+  # experimental decompose gpu_stab_bgs (BCGS2 + CholeskyQR2, Householder retry; default and LOG-free layouts only): the phase
   # convention against the Householder path on one state (panel widths 4 and 5 of N = 16: several panels, a short last one), and the
   # self-test (decompose chains, CGR, tracked det(U) against the LU phase) with the variant on
   if(NOT "${FLAG_LIST}" MATCHES "-DSTABLOG|-DSTAB3")

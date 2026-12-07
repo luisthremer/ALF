@@ -24,8 +24,8 @@
 !                     of k_phase must hold on both paths: cs(1) cs(2) = 1, cs(6) = det(U_new)/|det U_new| (host LU of the returned U),
 !                     cs(6) of BCGS2 = cs(6) of Householder on both sides (ZGEQRF gives a real R diagonal, so the two U_new differ by
 !                     signs of columns that cancel in det(U_new) with the Phase of cs(1)); the represented matrix and
-!                     the scales of the two paths agree, U_new is unitary; BCGS2 was used (no fallback).  Negative control: a
-!                     wrong det (cs(6) times -1) must fail the check.  Forced fallback (the guard rejects, test hook): result
+!                     the scales of the two paths agree, U_new is unitary; BCGS2 was used (no Householder retry).  Negative control: a
+!                     wrong det (cs(6) times -1) must fail the check.  Forced Householder retry (the guard rejects, test hook): result
 !                     bit-identical to the Householder path.  Ill-conditioned input (two columns 1e-14 apart): BCGS2 either
 !                     falls back (bit-identical) or passes the backward checks (represented matrix, unitary U, cs(6) = LU
 !                     phase); its scales are ill-determined for any double-precision QR and are only printed.
@@ -380,7 +380,7 @@ contains
        if (.not. (e_m <= tol .and. e_d <= tol .and. e_u <= tol)) n_fail = n_fail + 1
        if (.not. (e_neg > 1.d0)) n_fail = n_fail + 1
     enddo
-    ! Fallback: the guard is made to reject the BCGS2 result (test hook reject): the input must be restored and the result must be
+    ! Householder retry: the guard is made to reject the BCGS2 result (test hook reject): the input must be restored and the result must be
     ! the Householder result bit for bit, sides R and L.
     do k = 1, 2
        side = merge('R', 'L', k == 1)
@@ -390,8 +390,8 @@ contains
        enddo
        e_m = maxval(abs(U(:,:,2) - U(:,:,1))) + maxval(abs(V(:,:,2) - V(:,:,1))) + maxval(abs(D(:,2) - D(:,1))) &
             & + maxval(abs(cs(:,2) - cs(:,1)))
-       Write(*,'(A,A,A,L1,A,ES10.2)') ' bgs forced fallback side ', side, ': BCGS2 used ', used(2), &
-            & ', max |Householder - fallback result| (U, V, D, cs) ', e_m
+       Write(*,'(A,A,A,L1,A,ES10.2)') ' bgs forced Householder retry side ', side, ': BCGS2 used ', used(2), &
+            & ', max |Householder - retry result| (U, V, D, cs) ', e_m
        if (used(2) .or. .not. (e_m == 0.d0)) n_fail = n_fail + 1
     enddo
     ! Ill-conditioned input: column 2 of U0 = column 1 + 1e-14 x noise, same D (condition ~1e14).  Either BCGS2 falls back (result =

@@ -75,7 +75,7 @@ CASES = [
     ("su2-nwrap7", {"Mz": ".F.", "Nwrap": "7"}, {}, "ok"),
     ("su2-nwrap25", {"Mz": ".F.", "Nwrap": "25"}, {}, "ok"),
     ("su2-nwrap50", {"Mz": ".F.", "Nwrap": "50"}, {}, "ok"),
-    # experimental decompose gpu_stab_bgs (BCGS2 + CholeskyQR2 panels, Householder fallback): the default panel width (one panel at
+    # experimental decompose gpu_stab_bgs (BCGS2 + CholeskyQR2 panels, Householder retry): the default panel width (one panel at
     # N = 16) and narrow panels (several panels, a short last one); check mode compares the tracked det(U) with the LU phase at every CGR
     ("mz-bgs", {}, {"ALF_GPU_STAB_BGS": "1"}, "ok"),
     ("mz-bgs-nb4", {}, {"ALF_GPU_STAB_BGS": "1", "ALF_GPU_STAB_BGS_NB": "4"}, "ok"),
@@ -93,6 +93,9 @@ CASES = [
     ("su2-nwrap25-bgsboth-nb4", {"Mz": ".F.", "Nwrap": "25"}, {"ALF_GPU_STAB_BGS": "1", "ALF_GPU_STAB_BGS_CGR": "1", "ALF_GPU_STAB_BGS_NB": "4"}, "ok"),
     ("mz-bgsboth-nb4-check", {}, {"ALF_GPU_DEBUG": "1", "ALF_GPU_CGR_LU": "2", "ALF_GPU_STAB_BGS": "1", "ALF_GPU_STAB_BGS_CGR": "1", "ALF_GPU_STAB_BGS_NB": "4"}, "ok"),
     ("su2-bgscgr-nb5-check", {"Mz": ".F."}, {"ALF_GPU_DEBUG": "1", "ALF_GPU_CGR_LU": "2", "ALF_GPU_STAB_BGS_CGR": "1", "ALF_GPU_STAB_BGS_NB": "5"}, "ok"),
+    # forced Householder retry (#55): the guard rejects every Q of both kinds (debug fault gpu_fault_stab = reject); RETRY_CASES below
+    ("mz-bgsboth-nb4-retry", {}, {"ALF_GPU_DEBUG": "1", "ALF_GPU_FAULT_STAB": "reject", "ALF_GPU_STAB_BGS": "1", "ALF_GPU_STAB_BGS_CGR": "1", "ALF_GPU_STAB_BGS_NB": "4"}, "ok"),
+    ("su2-bgsboth-nb5-retry", {"Mz": ".F."}, {"ALF_GPU_DEBUG": "1", "ALF_GPU_FAULT_STAB": "reject", "ALF_GPU_STAB_BGS": "1", "ALF_GPU_STAB_BGS_CGR": "1", "ALF_GPU_STAB_BGS_NB": "5"}, "ok"),
     # step 1e: measurement at every slice (LOBS 1..Ltrot = 50), pinning field (local observable on the device), bilayer lattice with
     # U /= U2 (interaction energy weights, H7), Symm and Checkerboard off
     ("mz-lobs-all", {"LOBS_ST": "1", "LOBS_EN": "50"}, {}, "ok"),
@@ -223,6 +226,11 @@ VXB_CASES = ("kondo-auto", "kondo-vxb-m8", "tV-auto", "tV-vxb-m8", "fault-upd-ko
              "fault-upd-kondo-nat", "sp-vxb-nat", "fault-upd-sp-nat")
 VXB_OFF_CASES = ("kondo-vxb-off", "z2-auto-nat")   # vertex blocks switched off: the line below says so, the standard device path runs
 NAT_LINE = {"nat": "GPU vertex blocks (P2.13): native block kernel"}
+# forced Householder retry of the QR settings (#55): a third run "house" with the same device path but the QR settings and the fault
+# removed; every output file of "active" must be byte-identical to it (the retry is the Householder path itself), and the info file of
+# "active" must report as many Householder retries as calls, for the decompose and the CGR.  Independent of the tolerance rule.
+RETRY_CASES = ("mz-bgsboth-nb4-retry", "su2-bgsboth-nb5-retry")
+RETRY_DROP = ("ALF_GPU_FAULT_STAB", "ALF_GPU_STAB_BGS", "ALF_GPU_STAB_BGS_CGR", "ALF_GPU_STAB_BGS_NB")
 PHASE_CASES = ("mz-standard", "su2-standard", "su2-nwrap25", "su2-delayed-N4")
 PHASE_MODES = (("cgr0", "0", "CGR phase: tracked reflector determinants (no LU)"), ("cgr1", "1", "CGR phase: LU (ZGETRF)"),
                ("cgr2", "2", "CGR phase: tracked and LU, compared at every CGR (cgr_phase_check)"))
@@ -443,6 +451,8 @@ def main():
             runs["noobs"] = (a.exe, dict(env, ALF_GPU_DEBUG="1", ALF_GPU_NOOBS="1"))
         if label in HOSTFT_CASES:
             runs["hostft"] = (a.exe, dict(env, ALF_GPU_HOSTFT="1"))
+        if label in RETRY_CASES:
+            runs["house"] = (a.exe, {k: v for k, v in env.items() if k not in RETRY_DROP})
         if a.ref_exe:
             runs["none"] = (a.ref_exe, {})
         if expect in ("ok", "okh", "hostobs", "fault"):
@@ -549,6 +559,20 @@ def main():
         for b in bad_case:
             print("    " + b)
         fail += bool(bad_case)
+        if label in RETRY_CASES:
+            bad_r = []
+            for kind in ("decompose gpu_stab_bgs", "CGR gpu_stab_bgs_cgr"):
+                m = re.search(r"GPU %s: calls (\d+), Householder retries (\d+)" % kind, info)
+                if not m or m.group(1) == "0" or m.group(1) != m.group(2):
+                    bad_r.append("%s: calls and Householder retries not equal and > 0 (%s)" % (kind, m.group(0) if m else "line missing"))
+            for f in files(dirs["house"]):
+                if not os.path.exists(os.path.join(dirs["active"], f)) or not filecmp.cmp(os.path.join(dirs["active"], f),
+                                                                                         os.path.join(dirs["house"], f), shallow=False):
+                    bad_r.append("%s differs from the run without the QR settings" % f)
+            print("%-16s forced Householder retry vs settings off: %s" % (label, "OK (every file byte-identical)" if not bad_r else "FAILED"))
+            for b in bad_r:
+                print("    " + b)
+            fail += bool(bad_r)
         if label in VXB_CASES:
             ok_v = VXB_LINE in info
             if label.startswith("kondo") or "kondo" in label:
