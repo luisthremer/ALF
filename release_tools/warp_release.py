@@ -5,37 +5,45 @@
                                  rewrite process words in KNOWN_ISSUES.md and references to removed files
     warp_release.py check DIR    list every development-process file or reference left; exit code 1 if there is one
 
-DIR is the root of an ALF tree: a `git archive` export, or a worktree on a `release/*` branch (made from the development
-branch; commit the result with `git add -A`). `clean` refuses a git worktree on any other branch, so it cannot delete
-files on a development branch. Both commands are idempotent; `check` after `clean` must print "release check: clean".
+DIR is the root of an ALF tree: a `git archive` export outside any git repository, or the root of a worktree on a
+`release/*` branch with no uncommitted change (made from the development branch; commit the result with `git add -A`).
+`clean` refuses everything else, and refuses when a git call fails (fail closed), so it cannot delete files on a
+development branch. On an export `clean` is idempotent; `check` after `clean` must print "release check: clean".
+
+`check` reports: process files (REMOVE, PROCESS_NAME), references to removed files (also in the form `<branch>:<path>`),
+process words in KNOWN_ISSUES.md and `ai/` (PROCESS_WORD), and in every kept text file private machine names and
+internal paths (PRIVATE) and process words (PROCESS_WORD_ALL), except the upstream files in TREE_EXEMPT.
 
 What is removed (development-process files): the agent notes and phase documents (`docs/ai/`), the agent definitions
 (`docs/agents/`, the development AGENTS.md / CLAUDE.md), the manager tools (`manager_tools/`), the GPU ledger and the
 job wrappers for the developers' machines (`testsuite/GPU.tests/replay_*.sbatch`), correspondence, and this directory.
-Any file whose name looks like a ledger, hand-over, brief, state file or ticket note is removed too (PROCESS_NAME), so a
+Any file whose name looks like a ledger, hand-over, brief, state or status file, manager note, R&D-night note or ticket
+note is removed too (PROCESS_NAME), so a
 new note added on the development branch does not slip through. Kept: code, tests, ADRs, GLOSSARY.md, KNOWN_ISSUES.md,
 machine files and job scripts, the user documentation, and the AI guide `ai/`.
 
 For the next release (Warp 1.1): run `clean` on a fresh copy, then `check`. If `check` names a new file, add it to
 REMOVE (or a pattern to PROCESS_NAME); if it names a process word in KNOWN_ISSUES.md, add a line to KI_REWRITES; if it
-names a reference to a removed file in a source file (Fortran, C), point that comment at a kept file on the development
-branch.
+names a reference to a removed file in a source file (Fortran, C) or a private name or process word in a kept file, fix
+that comment on the development branch (point it at a kept file, or say it neutrally: "decision <date>").
 """
 import os, re, shutil, subprocess, sys
 
-DEV_BRANCH = "Code-modularity-GPU-luis"   # where the removed files stay readable (`git show <branch>:<path>`)
+DEV_BRANCH = "Code-modularity-GPU-luis"   # a reference written as `<branch>:<path>` is a leftover too
 
 # Paths (files or directories) relative to the root that are removed.
 REMOVE = [
     "AGENTS.md", "CLAUDE.md",                      # replaced by the short versions below
     "docs/ai", "docs/agents", "manager_tools", "release_tools",
     "docs/benchmarks/sng2/ANSWER_FAKHER.txt",
+    "docs/benchmarks/warp_baseline",               # timing campaign with harness scripts for our machines (#42)
     "testsuite/GPU.tests/replay_helma.sbatch", "testsuite/GPU.tests/replay_smuc2.sbatch",
     ".claude", ".readability-notes", ".handoff", "bughunt",
 ]
 # File or directory names (anywhere) that mark a development-process file.
 PROCESS_NAME = re.compile(r"(?i)(ledger|handoff|hand-over|grill|brief|state_log|^state\.md$|ticket|^ideas\.md$|"
-                          r"^questions\.md$|\.sbatch$|^report\.md$|_report\.md$|^\.claude$|^agents?$)")
+                          r"^questions\.md$|\.sbatch$|^report\.md$|_report\.md$|^\.claude$|^agents?$|manager|"
+                          r"status|rd[-_ ]?night|steering|session)")
 # Directories that are never scanned (not part of the tree, or build output).
 SKIP_PATHS = {".git", "testsuite/tests", "HDF5"}
 
@@ -54,10 +62,15 @@ Read `AGENTS.md`: it points to the AI guide in `ai/`.
 
 # References to removed files: a path that contains one of these parts.
 REMOVED_REF = re.compile(r"(?P<q>%s:)?(?P<p>(?:\.\./)*(?:[\w.-]+/)*(?:docs/ai|docs/agents|manager_tools|\.readability-notes|"
-                         r"release_tools)(?:/[\w.#-]+)*/?|(?:[\w.-]+/)*(?:replay_helma\.sbatch|replay_smuc2\.sbatch|"
+                         r"release_tools|docs/benchmarks/warp_baseline)(?:/[\w.#-]+)*/?|(?:[\w.-]+/)*(?:replay_helma\.sbatch|replay_smuc2\.sbatch|"
                          r"ANSWER_FAKHER\.txt|GPU_LEDGER\.md))" % re.escape(DEV_BRANCH))
 # Removed documents whose content the AI guide carries; any other reference is qualified with the development branch.
 REF_MAP = {
+    "docs/ai/phase2/GPU_TOLERANCE_RULE.md": "docs/gpu-tolerance-rule.md",
+    "docs/ai/phase2/GPU_SCHEME_RULE.md": "ai/DESIGN.md",
+    "docs/ai/phase2/p25_runs/p25_run.py": "testsuite/GPU.tests/gpu_cases.py",
+    "docs/ai/phase2/p26_runs/tempering/cases_tempering.py": "testsuite/GPU.tests/tempering_cases.py",
+    "docs/ai/phase2/p26_runs/tempering": "testsuite/GPU.tests/tempering_cases.py",
     "docs/ai/readability/notes/slots.md": "ai/DESIGN.md",
     "docs/ai/EXPERIMENT_PROTOCOL.md": "ai/DESIGN.md",
     "docs/ai/DESIGN_PRINCIPLES.md": "ai/DESIGN.md",
@@ -103,6 +116,7 @@ KI_REWRITES = [
     (r"\b[Tt]icket (?:luisthremer/)?ALF#(\d+)", r"issue luisthremer/ALF#\1"),
     (r"\b[Tt]ickets? #(\d+)", r"issue luisthremer/ALF#\1"),
     (r"\b[Ss]pec #(\d+)", r"issue luisthremer/ALF#\1"),
+    (r" Data on melmac: `~/work/lforces_check`, `S_seq_\*` against `A_fix_\*`", ""),
     (r"\bmelmac\b", "the Linux workstation"),
     (r"(?<!phase )(?<![\w.])(P2\.\d+(?:\.\d+)?)", r"phase \1"),
 ]
@@ -111,6 +125,17 @@ PROCESS_WORD = re.compile(r"(?i)\b(owner|owner's|steering|manager|managers|sessi
                           r"tickets?|melmac|nividia|ledger|handoff|worktree|whiteboard|progress page|grill\w*|mandate|"
                           r"spec #\d+|R&D night)\b|(?<!phase )(?<![\w.])P2\.\d")
 WORD_ALLOW = re.compile(r"owner array")   # a technical term (the program unit that owns a device array)
+
+# Every kept text file: private machine and host names, internal paths, and process words. Files of upstream ALF that
+# carry the paths of their authors' machines, and the list of forbidden names in the vendor-name check, are exempt.
+PRIVATE = re.compile(r"(?i)\b(nividia|melmac|alf-gpu)\b|~/work/|/Users/luis\b|/Users/[^/\s]+/(Documents|Library)/|"
+                     r"macbook|side-session|\.readability-notes")
+PROCESS_WORD_ALL = re.compile(r"(?i)\b(steering|subagents?|grill\w*|mandate|whiteboard|R&D night|"
+                              r"owner,? \d{4}-\d\d-\d\d|owner decision|owner's (name|decision)|"
+                              r"accepted by the owner|claude\b(?!\.md))")
+TREE_EXEMPT = re.compile(r"^(CHANGELOG\.md|license\..*|.*\.bib|Documentation/Figures/.*|"
+                         r"Scripts_and_Parameters_files/Start_chain\.c)$")
+TREE_LINE_EXEMPT = {("testsuite/Build.tests/check_vendor_names.py", "melmac")}   # the list of names it forbids
 
 
 def files(root):
@@ -143,13 +168,17 @@ def process_files(root):
     return found
 
 
+NOT_SHIPPED = "development notes (not in this release)"
+
+
 def target(path):
     p = re.sub(r"^(\.\./)+", "", path).rstrip("/")
-    return REF_MAP.get(p, "%s:%s" % (DEV_BRANCH, p))
+    return REF_MAP.get(p, NOT_SHIPPED)
 
 
 def rewrite_refs(text):
-    """Markdown links to removed files become plain text; other references are mapped or qualified with DEV_BRANCH."""
+    """Markdown links to removed files become plain text; a reference to a removed file becomes its in-tree
+    replacement (REF_MAP) or the words NOT_SHIPPED."""
     def link(m):
         label, p = m.group(1), m.group(2)
         t = target(p)
@@ -161,7 +190,7 @@ def rewrite_refs(text):
         p = m.group("p")
         core = p.rstrip(".")                  # a sentence's full stop is not part of the path
         return target(core) + p[len(core):]
-    return REMOVED_REF.sub(ref, text)
+    return REMOVED_REF.sub(ref, text).replace("`%s`" % NOT_SHIPPED, NOT_SHIPPED)
 
 
 def read(path):
@@ -181,8 +210,7 @@ def refs_left(root):
             continue
         for n, line in enumerate(t.splitlines(), 1):
             for m in REMOVED_REF.finditer(line):
-                if not m.group("q"):
-                    out.append("%s:%d: reference to removed %s" % (p, n, m.group("p")))
+                out.append("%s:%d: reference to removed %s" % (p, n, m.group(0)))
     return out
 
 
@@ -202,8 +230,27 @@ def words_left(root):
     return out
 
 
+def tree_left(root):
+    """private names, internal paths and process words in every kept text file"""
+    out = []
+    for p in files(root):
+        if p.endswith("/") or not is_text(p) or TREE_EXEMPT.match(p) or p in ROOT_FILES:
+            continue
+        t = read(os.path.join(root, p))
+        if t is None:
+            continue
+        for n, line in enumerate(t.splitlines(), 1):
+            if any(p == f and w in line for f, w in TREE_LINE_EXEMPT):
+                continue
+            for m in PRIVATE.finditer(line):
+                out.append("%s:%d: private name or path '%s'" % (p, n, m.group(0)))
+            for m in PROCESS_WORD_ALL.finditer(line):
+                out.append("%s:%d: process word '%s'" % (p, n, m.group(0)))
+    return out
+
+
 def check(root):
-    bad = ["process file: " + p for p in process_files(root)] + refs_left(root) + words_left(root)
+    bad = ["process file: " + p for p in process_files(root)] + refs_left(root) + words_left(root) + tree_left(root)
     if not os.path.isfile(os.path.join(root, "ai", "README.md")):
         bad.append("ai/README.md missing (the AI guide)")
     for line in bad:
@@ -212,16 +259,38 @@ def check(root):
     return 1 if bad else 0
 
 
+def git(root, *args):
+    try:
+        return subprocess.run(["git", "-C", root] + list(args), capture_output=True, text=True)
+    except OSError as e:                  # no git: treated like a failing git call
+        return subprocess.CompletedProcess(args, 127, "", str(e))
+
+
 def guard(root):
+    """clean runs only on an export outside any git repository, or on the root of a clean release/* worktree.
+    Anything else, including a failing git call (for example "dubious ownership"), refuses the run."""
     if not os.path.isfile(os.path.join(root, "Prog", "main.F90")):
         sys.exit("error: %s is not the root of an ALF tree" % root)
-    r = subprocess.run(["git", "-C", root, "rev-parse", "--show-toplevel", "--abbrev-ref", "HEAD"],
-                       capture_output=True, text=True)
-    if r.returncode == 0:
-        top, branch = r.stdout.split()
-        if os.path.realpath(top) == os.path.realpath(root) and not branch.startswith("release/"):
-            sys.exit("error: %s is a git worktree on branch %s; clean runs only on a release/* branch or on an export"
-                     % (root, branch))
+    r = git(root, "rev-parse", "--show-toplevel")
+    if r.returncode != 0:
+        if not os.path.lexists(os.path.join(root, ".git")) and "not a git repository" in r.stderr.lower():
+            return                        # an export: nothing of git to protect
+        sys.exit("error: git failed in %s (%s); refusing to clean" % (root, r.stderr.strip() or r.returncode))
+    if os.path.realpath(r.stdout.strip()) != os.path.realpath(root):
+        sys.exit("error: %s lies inside the git tree %s; export it outside any repository" % (root, r.stdout.strip()))
+    b = git(root, "rev-parse", "--abbrev-ref", "HEAD")
+    if b.returncode != 0:
+        sys.exit("error: git failed in %s (%s); refusing to clean" % (root, b.stderr.strip()))
+    branch = b.stdout.strip()
+    if not branch.startswith("release/"):
+        sys.exit("error: %s is a git worktree on branch %s; clean runs only on a release/* branch or on an export"
+                 % (root, branch))
+    st = git(root, "status", "--porcelain")
+    if st.returncode != 0:
+        sys.exit("error: git status failed in %s (%s); refusing to clean" % (root, st.stderr.strip()))
+    if st.stdout.strip():
+        sys.exit("error: %s has uncommitted changes or untracked files; commit or remove them first:\n%s"
+                 % (root, st.stdout.rstrip()))
 
 
 def clean(root):

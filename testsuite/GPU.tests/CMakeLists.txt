@@ -486,7 +486,7 @@ else()
 
   # E: whole ALF.out runs, Hubbard 4x4 (see gpu_e2e.py for the cases): GPU path active against the same binary with
   # ALF_GPU_DISABLE=1 (and, if ALF_GPU_REF_EXE names the ALF.out of a GPU=none build, against that): confout byte-identical,
-  # observables equal to the tolerance rule of docs/ai/phase2/GPU_TOLERANCE_RULE.md (max(1e-11, 100 x PG, 30 x null)); refusal of the timed N_delay; negative control ALF_GPU_FAULT=upd.
+  # observables equal to the tolerance rule of docs/gpu-tolerance-rule.md (max(1e-11, 100 x PG, 30 x null)); refusal of the timed N_delay; negative control ALF_GPU_FAULT=upd.
   find_package(Python3 COMPONENTS Interpreter)
   if(Python3_FOUND)
     set(gpu_e2e_args --exe ${PROG_DIR}/ALF.out --start ${CMAKE_CURRENT_SOURCE_DIR}/../../Scripts_and_Parameters_files/Start

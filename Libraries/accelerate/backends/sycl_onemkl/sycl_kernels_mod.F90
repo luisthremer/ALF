@@ -253,7 +253,7 @@ Contains
        ab_pf = Accel_get_log('sycl_blkpf')
        if (ab_fuse < 2) ab_pf = .false.
     endif
-    ! active values of the Intel switches (owner decision Q4b: written to the info file)
+    ! active values of the Intel switches (decision Q4b: written to the info file)
     write(line,'(A,I0,A,A,I0,A)') 'GPU Intel block path (submatrix): sycl_asyncblk = .true., sycl_blkfuse = ', ab_fuse, trim(fuse_note), &
          & ', sycl_blkpf = ', merge(1, 0, ab_pf), ' (asynchronous SYCL block path)'
   end Function sb_blk_setup

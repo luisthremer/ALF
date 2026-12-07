@@ -2,16 +2,16 @@ name: "Tests"
 
 on:
   push:
-    # owner 2026-11-30: no CI on cm/dev/* (local checks only); owner 2026-12-05 (#3 step 1): except the
+    # decision 2026-11-30: no CI on cm/dev/* (local checks only); decision 2026-12-05 (#3 step 1): except the
     # readability integration branch, where the full matrix runs once per merge
     branches:
       - '**'
       - '!cm/dev/**'
       - 'cm/dev/readability-integrate'
-      # owner 2026-12-07: the full matrix (with macOS) runs once per merge on the integration branches
+      # decision 2026-12-07: the full matrix (with macOS) runs once per merge on the integration branches
       - 'cm/dev/coverage-integrate'
   workflow_dispatch:
-  # owner 2026-12-07: no schedule. GitHub runs a cron every day, merge or not, and only from the default branch
+  # decision 2026-12-07: no schedule. GitHub runs a cron every day, merge or not, and only from the default branch
   # (master, which has none), so the nightly macOS run of 2026-12-05 never ran (KNOWN_ISSUES CI-3)
 
 concurrency:
@@ -59,7 +59,7 @@ jobs:
         # Prog/init, montecarlo, observables, debug (the algorithm and every device variant) and Libraries/accelerate/: no model
         # name in a string, no model module or ham_* parameter, no observable array indexed by a literal; the device variant of
         # measure evaluates the model's plan of Predefined_Obs helper calls (tickets luisthremer/ALF#28, #30). Known
-        # exceptions: ALLOW in the script, each with its owner ticket.
+        # exceptions: ALLOW in the script, each with its tracking issue.
         run: python3 testsuite/Build.tests/check_gpu_model_free.py
       - name: Vendor-specific code stays in the backends
         # Prog/ and Libraries/accelerate/ outside backends/: no vendor, machine or vendor-library name, no technology or
@@ -201,7 +201,7 @@ jobs:
   test_macos:
     name: macOS · ${{ matrix.mode }} · ${{ matrix.devel }} · ${{ matrix.config }}
     runs-on: macos-latest
-    # macOS: by hand, or on a merge to an integration branch or to Code-modularity-GPU-luis (owner 2026-12-07)
+    # macOS: by hand, or on a merge to an integration branch or to Code-modularity-GPU-luis (decision 2026-12-07)
     if: >-
       github.event_name == 'workflow_dispatch' ||
       github.ref == 'refs/heads/cm/dev/coverage-integrate' ||
