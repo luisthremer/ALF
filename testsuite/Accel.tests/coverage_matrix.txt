@@ -1,0 +1,15 @@
+# Expected device coverage of the seven supported models (ticket luisthremer/ALF#41, spec #37, ADR 0011).
+# Read by coverage_matrix.py. One line per model: model | local update | equal-time measurement | time-displaced measurement | reason
+# Run: GPU build (GPU=host in CI), default stabilisation, finite T, sequential updates, Ltau = 1, Sequential_scheme = auto
+# (the setting under which a model with a slice-local bare action gets the vertex-block update).
+# A cell is "device" (the step runs in a device variant with no host share), "host-assisted (<what>)" (device variant with a
+# share on the host, ADR 0011: listed, never stops a strict run) or "host variant (<what>)". "per-vertex" = the device local
+# update without vertex blocks (glossary). Every cell that is not "device" needs a reason that points to spec #37 or the
+# speed spec.
+Hubbard               | host-assisted (accept decision, per-vertex) | device | device | spec #37 decision: the Hubbard accept decision stays on the host per block (submatrix update, diagonal vertices), removed in the speed spec
+Hubbard_Plain_Vanilla | host-assisted (accept decision, per-vertex) | device | device | spec #37 decision: the Hubbard accept decision stays on the host per block (submatrix update, diagonal vertices), removed in the speed spec
+Kondo                 | device                                      | device | device |
+tV                    | device                                      | device | device |
+Spin_Peierls          | device                                      | device | device |
+Z2_Matter             | host-assisted (accept decision, per-vertex) | device | device | spec #37 decision: Z2_Matter and LRC updates are the per-vertex device variant, counted as covered (bare action not slice-local); a faster update is a speed-spec question
+LRC                   | host-assisted (accept decision, per-vertex) | device | device | spec #37 decision: Z2_Matter and LRC updates are the per-vertex device variant, counted as covered (diagonal vertices, submatrix update); a faster update is a speed-spec question
