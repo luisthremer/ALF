@@ -224,6 +224,14 @@ GPU_CASES = [
      r"(?s)HOST VARIANT\s+observable Green \(time-displaced\)\s+the time-displaced pass is on the host: time_displaced = host"),
     ("coverage-strict-hostft-assisted", ACCEL + "\nLtau = 1", '&ACCEL\ncoverage_strict = .true.\ngpu_hostft = .true.\n/\n', "run",
      r"(?s)DEVICE COVERAGE.*host-assisted\s+Fourier transform of tau-resolved observables\s+optional host switch: gpu_hostft = \.true\..*Host variants: 0"),
+    # QR without the vendor routine (#55): the panel Cholesky runs on the host, so each kind is a host-assisted entry that names
+    # its setting; strict does not stop; with the settings off no such entry
+    ("coverage-qr-bgs-assisted", ACCEL, '&ACCEL\nallow_experimental = .true.\ncoverage_strict = .true.\ngpu_stab_bgs = .true.\n'
+     'gpu_stab_bgs_cgr = .true.\n/\n', "run",
+     r"(?s)DEVICE COVERAGE.*host-assisted\s+la_zpotrf \(decompose\)\s+[^\n]*gpu_stab_bgs = \.true\."
+     r".*host-assisted\s+la_zpotrf \(CGR\)\s+[^\n]*gpu_stab_bgs_cgr = \.true\..*Host variants: 0"),
+    ("coverage-qr-bgs-off", ACCEL, '&ACCEL\n/\n', "run",
+     r"(?s)DEVICE COVERAGE(?:(?!la_zpotrf).)*Host variants: 0"),
     # gpu_vxb_host (#56): a stable setting, a list of models; Hubbard (Start) has no vertex blocks, so naming it is a no-op, said
     # in the info file; naming another model leaves the chain on the device
     ("vxb-host-no-effect", ACCEL, '&ACCEL\ncoverage_strict = .true.\ngpu_vxb_host = "Hubbard"\n/\n', "run",
@@ -347,7 +355,8 @@ def main():
     if a.stab_host_qr:
         # STABLOG / STAB3: the host QR of the CGR is a host-assisted entry on every backend; strict-clean is replaced by the
         # same check with the entry listed
-        gpu_cases = [c for c in GPU_CASES if c[0] != "coverage-strict-clean"] + STAB_CASES
+        # (the QR settings of #55 are ignored there: no la_zpotrf entry)
+        gpu_cases = [c for c in GPU_CASES if c[0] not in ("coverage-strict-clean", "coverage-qr-bgs-assisted")] + STAB_CASES
     cases = [c for c in CASES + machine + (gpu_cases if a.gpu_build else CPU_CASES) if only is None or c[0] in only]
     os.makedirs(a.work, exist_ok=True)
     alf, exe, mpi = os.path.abspath(a.alf), os.path.abspath(a.exe), shlex.split(a.mpiexec)
