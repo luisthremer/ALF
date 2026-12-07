@@ -60,6 +60,11 @@ CASES = [
     ("stale-field", {}, STALE, "stale"),                   # negative control: one synchronisation point skipped (G14, #21)
     ("invert-mz", {}, {}, "invert"),                       # the decisions are really forced
     ("su2-standard", {"Mz": ".F."}, {}, "ok"),
+    # ticket #57: Symm of the device measurement by the group kernels (gpu_meas_symm_fact), Ltau 1 (equal time and tau pass)
+    ("mz-msf", {}, {"ALF_GPU_MEAS_SYMM_FACT": "1"}, "ok"),
+    ("su2-msf", {"Mz": ".F."}, {"ALF_GPU_MEAS_SYMM_FACT": "1"}, "ok"),
+    ("kondo-msf", KONDO, {"ALF_GPU_MEAS_SYMM_FACT": "1"}, "ok"),
+    ("tV-msf", dict(TV, Ltau="1"), {"ALF_GPU_MEAS_SYMM_FACT": "1"}, "ok"),
     ("mz-delayed-N4", DLY, {}, "ok"),
     ("mz-submatrix-N4", SUB, {}, "ok"),
     ("fault-upd-submatrix", SUB, FAULT, "fault"),
