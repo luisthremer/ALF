@@ -58,6 +58,9 @@ jobs:
       - name: Every reduction variable of a target construct is mapped tofrom (KNOWN_ISSUES G13)
         # GCC 11 keeps an unmapped reduction scalar firstprivate (OpenMP 4.5): the host never sees the sum (ticket luisthremer/ALF#108).
         run: python3 testsuite/Build.tests/check_target_reduction.py
+      - name: collapse only on a combined target construct (KNOWN_ISSUES QCF3)
+        # ifx runs a collapse(2) loop nested in a target region wrongly when its bounds change inside the region (ticket luisthremer/ALF#110).
+        run: python3 testsuite/Build.tests/check_target_collapse.py
       - name: GPU code names no model and no observable layout
         # Prog/init, montecarlo, observables, debug (the algorithm and every device variant) and Libraries/accelerate/: no model
         # name in a string, no model module or ham_* parameter, no observable array indexed by a literal; the device variant of
