@@ -306,6 +306,24 @@ else()
   add_test(NAME 67-predefined-obs-lattice COMMAND 67-predefined-obs-lattice)
   set_tests_properties(67-predefined-obs-lattice PROPERTIES PASS_REGULAR_EXPRESSION "PASS: Predefined_Obs lattice routines")
 
+  # Ticket #113 (KNOWN_ISSUES PO1): one wrong SpinMz file name stops the run (eq and tau)
+  add_executable(77-spinmz-filename 77-spinmz-filename.F90)
+  target_compile_options(77-spinmz-filename PRIVATE ${FLAG_LIST})
+  target_include_directories(77-spinmz-filename PRIVATE "${PROG_DIR}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+  target_link_libraries(77-spinmz-filename ${prog_objects} ${LIB_LIST})
+  foreach(mode eq tau)
+    if("${FLAG_LIST}" MATCHES "-DMPI")
+      add_test(NAME 77-spinmz-filename-${mode}
+        COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 1 ${MPIEXEC_PREFLAGS}
+          $<TARGET_FILE:77-spinmz-filename> ${MPIEXEC_POSTFLAGS} ${mode})
+    else()
+      add_test(NAME 77-spinmz-filename-${mode} COMMAND 77-spinmz-filename ${mode})
+    endif()
+    set_tests_properties(77-spinmz-filename-${mode} PROPERTIES
+      PASS_REGULAR_EXPRESSION "SpinMz_measure: Wrong filename" FAIL_REGULAR_EXPRESSION "NOT STOPPED")
+  endforeach()
+
   # Ticket #14 of spec ALF#2: entanglement replicas (Renyi entropy, mutual information); with MPI on 2 ranks
   add_executable(68-entanglement 68-entanglement.F90)
   target_compile_options(68-entanglement PRIVATE ${FLAG_LIST})
