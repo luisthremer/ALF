@@ -738,12 +738,16 @@ def ctest_cases(junit, testdir):
 
 
 def seeds_in(wd):
-    """{file: numbers} of the seed files (name 'seeds*') in a test's working directory after the run; {} without"""
+    """{file: seeds} of the seed files (name 'seeds*') in a test's working directory after the run; {} without. A file
+    of up to 8 numbers as the list, a longer one (a seed table for many ranks) as its count, first 8 numbers, sha256"""
     out = {}
     for f in sorted(os.listdir(wd)) if wd and os.path.isdir(wd) else []:
         if f.startswith("seeds") and os.path.isfile(os.path.join(wd, f)):
-            words = open(os.path.join(wd, f), errors="replace").read().split()
-            out[f] = [int(w) for w in words] if all(re.fullmatch(r"[-+]?\d+", w) for w in words) else " ".join(words)[:200]
+            raw = open(os.path.join(wd, f), "rb").read()
+            words = raw.decode(errors="replace").split()
+            nums = [int(w) for w in words] if all(re.fullmatch(r"[-+]?\d+", w) for w in words) else words
+            out[f] = nums if len(nums) <= 8 else {"count": len(nums), "first": nums[:8],
+                                                   "sha256": hashlib.sha256(raw).hexdigest()}
     return out
 
 

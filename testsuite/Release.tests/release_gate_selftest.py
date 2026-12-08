@@ -4,6 +4,7 @@
 Expected values come from independent sources: tabulated F distribution quantiles, the textbook standard error of a mean,
 the yaml text written by hand. No ALF run; the checks of the gate on whole runs are shown with planted defects (README.md).
 Exit status 1 on a failure."""
+import hashlib
 import json
 import math
 import os
@@ -162,6 +163,13 @@ endforeach()
 file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/seeded)
 file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/seeded/seeds "  790789\\n  452938\\n")
 add_test(NAME seeded-test COMMAND ${CMAKE_COMMAND} -E true WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/seeded)
+file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/big)
+set(n "")
+foreach(i RANGE 1 100)
+  string(APPEND n "${i}\\n")
+endforeach()
+file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/big/seeds "${n}")
+add_test(NAME big-seeded-test COMMAND ${CMAKE_COMMAND} -E true WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/big)
 add_test(NAME extra-test COMMAND ${CMAKE_COMMAND} -E %s)
 %s
 """
@@ -196,7 +204,7 @@ with tempfile.TemporaryDirectory() as d:
     p, tests, v = machine(d, fake_tree(d), "--compiler", "GNU", "--mode", "noMPI", "--gpu", "host")
     check("machine: all pass -> exit 0", p.returncode == 0, (p.stdout + p.stderr)[-400:])
     check("machine: verdict file says pass", bool(v) and v["passed"] is True, str(v)[:200])
-    check("machine: one result file per test", len(tests) == len(g.EXACT_TESTS) + 2, str(sorted(tests))[:200])
+    check("machine: one result file per test", len(tests) == len(g.EXACT_TESTS) + 3, str(sorted(tests))[:200])
     t = tests.get("seeded-test", {})
     check("machine: test file has status passed", t.get("status") == "passed", str(t)[:200])
     check("machine: test file has machine, compiler, mode, commit",
@@ -204,6 +212,10 @@ with tempfile.TemporaryDirectory() as d:
                                                                                    "c0ffee1"), str(t)[:300])
     check("machine: test file has the seeds of the test's directory", t.get("seeds") == {"seeds": [790789, 452938]},
           str(t.get("seeds")))
+    big = "".join("%d\n" % i for i in range(1, 101))
+    check("machine: a long seed file: count, first 8 numbers, sha256", tests.get("big-seeded-test", {}).get("seeds") ==
+          {"seeds": {"count": 100, "first": [1, 2, 3, 4, 5, 6, 7, 8],
+                     "sha256": hashlib.sha256(big.encode()).hexdigest()}}, str(tests.get("big-seeded-test", {}).get("seeds")))
     check("machine: verdict has machine, compiler, mode, commit, GPU",
           bool(v) and (v["machine"], v["compiler"], v["mode"], v["commit"], v["gpu"]) ==
           (g.socket.gethostname(), "GNU", "noMPI", "c0ffee1", "host"), str(v)[:300])

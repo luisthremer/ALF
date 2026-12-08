@@ -51,8 +51,9 @@ python3 testsuite/Release.tests/release_gate.py machine --src . --work W --resul
   `MPI`, `Tempering`); `--gpu` is its `GPU=` (default `host`; `none` for a plain CPU build), `--stab` its STAB. The
   label defaults to `compiler-mode[-stab]-gpu<GPU>` in lower case, the build goes to `W/build-<label>`.
 - `R/tests/<test>.json`, one per ctest test: `test`, `status` (`passed`, `failed`, `skipped`, `not run`), `passed`,
-  `seconds`, `seeds` (the `seeds*` files in the test's working directory after the run, as numbers; `{}` if it has
-  none), and `label`, `machine`, `compiler`, `mode`, `stab`, `gpu`, `config`, `commit`, `gate_sha`, `planted`, `date`.
+  `seconds`, `seeds` (the `seeds*` files in the test's working directory after the run: up to 8 numbers as the list, a
+  longer seed table as `count`, `first` 8 numbers and `sha256`; `{}` if it has none),
+  and `label`, `machine`, `compiler`, `mode`, `stab`, `gpu`, `config`, `commit`, `gate_sha`, `planted`, `date`.
 - `R/verdict.json`: `passed`, `summary`, `tests`, `failed`, `skipped`, `not_run`, the build and ctest summaries and the
   same run fields. `R/build-<label>.json` and `R/ctest-<label>.json` are the gate results `report` reads.
 - Exit status 0 only if the build passed, the ctest check of the gate passed (all exact tests present and passed) and
