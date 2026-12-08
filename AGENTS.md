@@ -139,7 +139,7 @@ mkdir -p testsuite/tests && cd testsuite/tests && cmake .. && make -j8 && ctest 
 Repeat with `MPI` (and `Tempering`/`PP` when MPI code changed). A change in the device path also runs `GPU=host` (with
 `OMP_NUM_THREADS=1`; steps in `docs/ai/codemap/build.md` §2 and `docs/ai/readability/DEVICE_GATE_REPLAY.md`).
 The structure checks are scripts in `testsuite/Build.tests/`; run them from the repo root (CI steps of job `report_use_only`): `check_library_layers.py`, `check_accel_settings.py`, `check_env_reads.py`, `check_device_memory.py`,
-`check_target_reduction.py`, `check_gpu_model_free.py`, `check_vendor_names.py` ; `main_calls_only.py`, `platform_blocks.py`, `variant_blocks.py` are ctest tests.
+`check_target_reduction.py`, `check_target_collapse.py`, `check_gpu_model_free.py`, `check_vendor_names.py` ; `main_calls_only.py`, `platform_blocks.py`, `variant_blocks.py` are ctest tests.
 CI job `strict_s1` compares with the parent commit under strict flags; it prints `DIFF info` on a merge commit when the info
 file gained lines (slot additions), which is not a change of numbers. Run the three convention checks of
 `.github/workflows/tests.yml` (job `report_use_only`, `report_save_state`) locally or wait for CI.
