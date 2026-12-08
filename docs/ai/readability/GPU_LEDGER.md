@@ -236,3 +236,20 @@ Data and commands: docs/benchmarks/warp_baseline/README.md.
 | 2026-12-07 | 573401 | SuperMUC-NG Ph2, partition test, 1 node (6-8 tiles) | 0.10 (about 6 min) | 0.39 | #58 v2 at c5302266 (release HDF5 build, GPU=intel): start-up run with Accel_SuperMUC-NG-Phase2 (tV L24, GPU INFO box in the PR), then 4x3 layout (4 processes per tile x 3 threads), Nwrap 10, median of 3 rounds: H1024 QR off 3.845 / on 3.350 (-12.9 %), T1024 vertex chain host off 11.417 / on 8.886 (-22.2 %), K1152 4.886 / 4.268 (-12.6 %) |
 
 #55 total: 1.35 GPU-h (0.24 + 1.02 + 0.09; the A30 rows are not counted).
+
+### Ticket #59 (release gate script)
+
+sacct did not answer; durations from the start/end epochs and file times of the job output; GPU-h = 4 x node-h (whole node booked).
+
+| date | job | machine | GPU-h | node-h | what |
+|---|---|---|---|---|---|
+| 2026-12-07 | 573307 | SuperMUC-NG Ph2, 1 node | 2.00 | 0.50 | #59 trial round: builds, coverage, first device measures |
+| 2026-12-07 | 573325 | SuperMUC-NG Ph2, partition general, 1 node | 2.92 | 0.73 | #59 round 5, cancelled at 18:01 (superseded by round 6) |
+| 2026-12-07 | 573326 | SuperMUC-NG Ph2, 1 node | 3.00 | 0.75 | #59 round 5 ED / plants |
+| 2026-12-07 | 573368 | SuperMUC-NG Ph2, partition general, 1 node (i20r06c06s02) | 16.00 | 4.00 (time limit) | #59 round 6 at a9c4aa85 (gate sha 549e0c658101): max1550 and intel-cpu builds and ctest, coverage, stats of 6 models, mpi / stab3 / log variants, all planted defects, ED plant |
+| 2026-12-07 | 573369 | SuperMUC-NG Ph2, 1 node (i20r04c06s08, 8 tiles MPI) | 22.07 | 5.52 (18:19-23:50) | #59 round 6 test_vs_ed at NBin x 0.125: hubbard_finT_chain delta -6.9e-4, 1.10 sigma, PASSED |
+| 2026-12-07 | 573404 | SuperMUC-NG Ph2, 1 node (i20r01c03s04) | 14.12 | 3.53 (21:59-01:30) | #59 round 6 Z2_Matter nominal + plant (12704 s on one tile), HPV / LRC replica investigation (3 fresh runs each) |
+| 2026-12-07 | (no Slurm, nohup, `flock ~/alf-gpu/gpu.lock`) | A30 (`ssh nividia`) | - | about 1.5 h | #59 rounds 1-5: gate runs 15:48, 15:59-16:09; ctest 2868 s to 17:42, gate5 17:42-18:03 |
+| 2026-12-07 | (no Slurm, nohup, `flock ~/alf-gpu/gpu.lock`) | A30 (`ssh nividia`) | - | about 8.1 h | #59 round 6 at a9c4aa85: ctest 2928.8 s to 19:07, gate6 19:07-23:49 (builds, coverage, stats, variants, plants, ED plant), Z2_Matter 23:49-02:27 (9470 s) |
+
+#59 total: 60.11 GPU-h on SuperMUC (2.00 + 2.92 + 3.00 + 16.00 + 22.07 + 14.12; the A30 rows are not counted). SuperMUC total after #42 was 41.12; #55, #56, #58 add rows without a running total; with #59: 41.12 + 60.11 = 101.23 of 1000 plus the #55 / #56 / #58 rows.
