@@ -292,6 +292,35 @@ with tempfile.TemporaryDirectory() as d:
     check("exact_lib: another ALF_TEST_SEED or another case gives other seeds", s2 != s1 and s1c != s1,
           str((s2, s1c)))
 
+
+def exact_ctests():
+    """{ctest name: script} of the Python tests in Exact.tests/CMakeLists.txt, foreach loops expanded (set / list(APPEND))"""
+    import re
+    txt = open(os.path.join(HERE, "..", "Exact.tests", "CMakeLists.txt")).read()
+    lists = {}
+    for m in re.finditer(r"(?:set|list)\(\s*(?:APPEND\s+)?(\w+)\s+([^)$]*)\)", txt):
+        lists.setdefault(m.group(1), []).extend(m.group(2).split())
+    loops = dict(re.findall(r"foreach\(\s*(\w+)\s+\$\{(\w+)\}\s*\)", txt))
+    out = {}
+    for name, script in re.findall(r"add_test\(\s*NAME\s+(\S+)\s+COMMAND\s+[^)]*?/(\w+\.py)", txt):
+        var = re.search(r"\$\{(\w+)\}", name)
+        for v in (lists.get(loops.get(var.group(1)), []) if var else [None]):
+            out[name.replace("${%s}" % var.group(1), v) if var else name] = script
+    return out
+
+
+# ticket #112: STATISTICAL names exactly the exact tests whose script takes fresh seeds from $ALF_TEST_SEED (the rule's definition:
+# a threshold on Monte Carlo data, rerun with fresh seeds); a statistical test added later without STATISTICAL fails here
+sys.path.insert(0, HERE)
+import pipeline  # noqa: E402
+
+ex = exact_ctests()
+stat = sorted(n for n, s in ex.items() if "ALF_TEST_SEED" in open(os.path.join(HERE, "..", "Exact.tests", s)).read())
+check("STATISTICAL = the exact tests that take $ALF_TEST_SEED", sorted(pipeline.STATISTICAL) == stat,
+      "STATISTICAL %s, scripts %s" % (sorted(pipeline.STATISTICAL), stat))
+check("exact_ctests: parser sees the foreach tests (exact-mala-*)", "exact-mala-global-tau" in ex and
+      "exact-u0-free-fermions" in ex and "exact-u0-free-fermions" not in stat, str(sorted(ex)))
+
 # the real machine gate on a stand-in source tree (as release_gate_selftest.py), committed to a git repository
 sys.path.insert(0, HERE)
 import release_gate as g  # noqa: E402
