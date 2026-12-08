@@ -660,9 +660,11 @@ def decide(results):
             lines.append("| %s | %s | MISSING | | | | |" % (check, label))
             continue
         r = rs[-1]
-        ok = r["passed"] and r.get("gate_sha") == sha
+        host_ed = check == "ed" and not r.get("device")   # ed --allow-host: for trying the part, never for the gate
+        ok = r["passed"] and r.get("gate_sha") == sha and not host_ed
         green &= ok
         verdict = ("pass" if ok else "SKIPPED (the check did not run)" if not r.get("ran", True) else
+                   "FAIL (no device backend, --allow-host)" if host_ed and r["passed"] else
                    "FAIL" if r["passed"] is False else "FAIL (other gate version)")
         lines.append("| %s | %s | %s | %s | %s | %s | %s |" % (check, label, verdict, r["summary"],
                                                                r.get("machine", ""), r.get("job", ""), r.get("seconds", "")))

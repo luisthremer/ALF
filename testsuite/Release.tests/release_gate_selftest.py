@@ -127,7 +127,7 @@ def results():
     out = []
     for kind, label in g.required():
         out.append({"check": kind, "label": label, "commit": "abc", "gate_sha": g.gate_sha(), "planted": None,
-                    "passed": True, "ran": True, "summary": "", "seconds": 1.0, "machine": "m"})
+                    "passed": True, "ran": True, "summary": "", "seconds": 1.0, "machine": "m", "device": kind == "ed"})
     for kind, plant in g.REQUIRED_PLANTS:
         out.append({"check": kind, "label": "x", "commit": "abc", "gate_sha": g.gate_sha(), "planted": plant,
                     "passed": False, "ran": True, "summary": "", "seconds": 1.0, "machine": "m"})
@@ -138,6 +138,8 @@ ok, lines = g.decide(results())
 check("report: complete set is green", ok, "\n".join(l for l in lines if "MISSING" in l or "FAIL" in l)[:300])
 r = results()[1:]
 check("report: a missing required result is red", not g.decide(r)[0])
+r = [dict(x, device=False) if x["check"] == "ed" else x for x in results()]   # ed --allow-host on a host build (#90)
+check("report: an ed result without device backend is red", not g.decide(r)[0])
 r = results()
 r[0]["passed"] = False
 check("report: a failed check is red", not g.decide(r)[0])
