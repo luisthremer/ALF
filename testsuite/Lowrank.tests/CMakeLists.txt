@@ -167,3 +167,8 @@ add_test(NAME upgrade2-dense-planted COMMAND ${UPGRADE2_DENSE_COMMAND} planted
 set_tests_properties(upgrade2-dense PROPERTIES PASS_REGULAR_EXPRESSION "upgrade2-dense: PASS" TIMEOUT 120)
 set_tests_properties(upgrade2-dense-planted PROPERTIES PASS_REGULAR_EXPRESSION "upgrade2-dense planted: defect detected"
   TIMEOUT 120)
+# macOS (Homebrew MPICH, also the CI job test_macos): with the default libfabric provider "sockets" MPI_Finalize of a
+# program linked with -fopenmp can hang (a 6-line MPI_Init / MPI_Finalize program does; KNOWN_ISSUES TU98-1).
+if(APPLE AND LOWRANK_MPIRUN)
+  set_tests_properties(upgrade2-dense upgrade2-dense-planted PROPERTIES ENVIRONMENT "FI_PROVIDER=tcp")
+endif()
