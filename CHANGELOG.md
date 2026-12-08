@@ -1,5 +1,12 @@
 # Log of backward compatibility changes and critical bugs
 
+### 2026-12-08 Spin_Peierls: `Part_scal` is the particle number (was twice it)
+Branch `cm/fix/101-model-weight-tests` (spec luisthremer/ALF#82, ticket #101, KNOWN_ISSUES T101-1)
+
+The Spin_Peierls model counted every fermion twice in `Part_scal` (flavour 1 summed twice, then times N_SUN). The value
+is now N_SUN sum_i <n_i>, half of what earlier versions (and upstream) wrote. The Markov chain and every other
+observable are unchanged.
+
 ### 2026-12-08 Spin_Peierls refuses every N_SUN / N_FL set other than N_SUN = 2, N_FL = 1
 Branch `cm/fix/t44-3-spin-peierls` (spec luisthremer/ALF#82, ticket #84, KNOWN_ISSUES T44-3)
 
