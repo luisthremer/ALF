@@ -162,6 +162,11 @@ _Avoid_: golden file, expected output
 A test in which a host run records its accept/reject decisions from a stored configuration and another backend
 replays them, so both follow the same Markov chain and must agree within the tolerance rule.
 
+**Machine gate**:
+The release gate's command `machine` run on one machine for one compiler and mode: build, full ctest with the exact
+tests, one result file per test, one verdict (`testsuite/Release.tests/README.md`).
+_Avoid_: local CI, second gate
+
 ## Releases
 
 **ALF Warp**:

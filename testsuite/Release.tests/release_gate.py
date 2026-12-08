@@ -9,6 +9,11 @@ commit, and every planted defect of REQUIRED_PLANTS was seen to fail with this v
   build     --src DIR --label L --config "GNU noMPI" [--setup CMD] [--ctest] [--plant P]
             copies DIR to WORK/build-L, sources configure.sh, make lib program; with --ctest also the full ctest with
             the exact tests (ALF_EXACT_TESTS=ON). Results "build" and "ctest".
+  machine   --src DIR --work W --results R --compiler C --mode M [--gpu host] [--stab S] [--jobs 4]
+            machine gate (spec #82): the build part with --ctest for configure.sh "C M [S] NO-INTERACTIVE GPU=..."
+            (ctest -j JOBS), then RESULTS/tests/<test>.json per ctest test (status passed, failed, skipped or not run;
+            machine, compiler, mode, GPU, commit, seed files of the test's directory) and RESULTS/verdict.json.
+            Exit 0 only if the build passed and every test passed (a skip is not a pass). Results "build", "ctest".
   coverage  --exe E --src DIR --label L      each supported model, Ltau 1 and 0, coverage_strict on: a device backend,
             no host variant in the DEVICE COVERAGE box, "Host variants: 0", the run does not stop.
   measure   --exe E --src DIR --label L --model M     one run with fresh seeds; writes means and jackknife covariance
