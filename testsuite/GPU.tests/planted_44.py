@@ -17,23 +17,22 @@ SRC = os.path.join(ROOT, "Prog", "observables", "gpu_measure_mod.F90")
 TESTS = os.path.join(ROOT, "testsuite", "tests")
 X = " = dimer_poly_sun*1.001d0\n"
 # number: (what, old text, new text, cases that must fail)
+# 4, 9, 10 (the N_FL 2 dimer, its background and the SpinSUN N_FL guard) were caught by sp2f only and were removed with
+# T44-3: Spin_Peierls refuses N_FL 2, so no supported model reaches that code; sp4 left 1 and 8, sp2f left 11 and 12
 DEFECTS = {
-    1: ("dimer N_SUN 4 x 1.001", "    case (6)\n       dimer_poly_sun", "       dimer_poly_sun" + X + "    case (6)\n       dimer_poly_sun", ["kondo4", "sp4"]),
+    1: ("dimer N_SUN 4 x 1.001", "    case (6)\n       dimer_poly_sun", "       dimer_poly_sun" + X + "    case (6)\n       dimer_poly_sun", ["kondo4"]),
     2: ("dimer N_SUN 6 x 1.001", "    case (8)\n       dimer_poly_sun", "       dimer_poly_sun" + X + "    case (8)\n       dimer_poly_sun", ["kondo6"]),
     3: ("dimer N_SUN 8 x 1.001", "    end select\n  end function dimer_poly_sun",
         "       dimer_poly_sun" + X + "    end select\n  end function dimer_poly_sun", ["kondo8"]),
-    4: ("dimer N_FL 2 x 1.001", "  end function dimer_poly_fl2", "    dimer_poly_fl2 = dimer_poly_fl2*1.001d0\n  end function dimer_poly_fl2", ["sp2f"]),
     5: ("cotunneling N_SUN 4 x 1.001", "    case (6)\n       cotun_poly_sun",
         "       cotun_poly_sun = cotun_poly_sun*1.001d0\n    case (6)\n       cotun_poly_sun", ["kondo4"]),
     6: ("cotunneling N_SUN 6 x 1.001", "    case (8)\n       cotun_poly_sun",
         "       cotun_poly_sun = cotun_poly_sun*1.001d0\n    case (8)\n       cotun_poly_sun", ["kondo6"]),
     7: ("cotunneling N_SUN 8 x 1.001", "    end select\n  end function cotun_poly_sun",
         "       cotun_poly_sun = cotun_poly_sun*1.001d0\n    end select\n  end function cotun_poly_sun", ["kondo8"]),
-    8: ("dimer background N_FL 1 x 1.001", "       dimer0_any = zn*(0.5d0", "       dimer0_any = 1.001d0*zn*(0.5d0", ["kondo4", "sp4"]),
-    9: ("dimer background N_FL 2 x 1.001", "       dimer0_any = (0.5d0 - Gm(i,i,1))", "       dimer0_any = 1.001d0*(0.5d0 - Gm(i,i,1))", ["sp2f"]),
-    10: ("SpinSUN N_FL guard removed", "      if (s%sub == OBS_SPINSUN .and. nfl /= 1) return", "      !", ["sp2f"]),
-    11: ("equal-time matrix: delta on the diagonal only", "if (c >= a .and. p(a) == p(c))", "if (c > a .and. p(a) == p(c))", ["kondo4", "sp2f"]),
-    12: ("tau matrix entry G1(1,3)", "G1(1,3,f) = - G0T(j,i,f);", "G1(1,3,f) = - G0T(i,j,f);", ["kondo4", "sp2f"]),
+    8: ("dimer background N_FL 1 x 1.001", "       dimer0_any = zn*(0.5d0", "       dimer0_any = 1.001d0*zn*(0.5d0", ["kondo4"]),
+    11: ("equal-time matrix: delta on the diagonal only", "if (c >= a .and. p(a) == p(c))", "if (c > a .and. p(a) == p(c))", ["kondo4"]),
+    12: ("tau matrix entry G1(1,3)", "G1(1,3,f) = - G0T(j,i,f);", "G1(1,3,f) = - G0T(i,j,f);", ["kondo4"]),
     13: ("probe: accumulators not zeroed", "      call ham%Init_obs(get_Ltau())\n", "", ["spgarb"]),
     14: ("probe: bit-pattern comparison, no NaN check",
          "reads_g = any(sa%n /= sb%n) .or. any(sa%s /= sb%s) .or. any(sa%z /= sb%z) &\n"

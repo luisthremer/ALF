@@ -1,6 +1,8 @@
 ! Generic smoke test for the Hamiltonian interface.
-! Usage: 36-Ham-smoke <Hamiltonian name>   (one ctest per entry of
-! Prog/Hamiltonians.list, see CMakeLists.txt).
+! Usage: 36-Ham-smoke <Hamiltonian name> [N_SUN N_FL]   (one ctest per entry
+! of Prog/Hamiltonians.list, see CMakeLists.txt). With N_SUN and N_FL the
+! two are written to VAR_Model_Generic: the parameter-check tests (T44-3)
+! use it to start a model with a set its check must refuse.
 !
 ! Writes a parameters file with empty namelist groups, so the model runs
 ! with its built-in defaults (except for required nonzero Spin_Peierls
@@ -19,7 +21,7 @@ Program Test_Ham_smoke
   Use Hamiltonian_main
   Implicit None
 
-  Character (len=64) :: name
+  Character (len=64) :: name, nsun, nfl
   Integer :: unit_para, n, nf
 #ifdef MPI
   Integer :: ierr
@@ -28,11 +30,17 @@ Program Test_Ham_smoke
 #endif
 
   Call get_command_argument(1, name)
-  Call require(len_trim(name) > 0, 'usage: 36-Ham-smoke <Hamiltonian name>')
+  Call get_command_argument(2, nsun)
+  Call get_command_argument(3, nfl)
+  Call require(len_trim(name) > 0, 'usage: 36-Ham-smoke <Hamiltonian name> [N_SUN N_FL]')
 
   Open(newunit=unit_para, file='parameters', status='replace', action='write')
   Write(unit_para,'(A)') '&VAR_lattice /'
-  Write(unit_para,'(A)') '&VAR_Model_Generic /'
+  if (len_trim(nsun) > 0) then
+     Write(unit_para,'(A)') '&VAR_Model_Generic N_SUN = '//trim(nsun)//', N_FL = '//trim(nfl)//' /'
+  else
+     Write(unit_para,'(A)') '&VAR_Model_Generic /'
+  endif
   if (trim(name) == 'Spin_Peierls') then
      Write(unit_para,'(A)') '&VAR_Spin_Peierls'
      Write(unit_para,'(A)') ' Ham_Lambda=1.0, Ham_Omega0=1.0'
