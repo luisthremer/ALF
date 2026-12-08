@@ -251,5 +251,6 @@ sacct did not answer; durations from the start/end epochs and file times of the 
 | 2026-12-07 | 573404 | SuperMUC-NG Ph2, 1 node (i20r01c03s04) | 14.12 | 3.53 (21:59-01:30) | #59 round 6 Z2_Matter nominal + plant (12704 s on one tile), HPV / LRC replica investigation (3 fresh runs each) |
 | 2026-12-07 | (no Slurm, nohup, `flock ~/alf-gpu/gpu.lock`) | A30 (`ssh nividia`) | - | about 1.5 h | #59 rounds 1-5: gate runs 15:48, 15:59-16:09; ctest 2868 s to 17:42, gate5 17:42-18:03 |
 | 2026-12-07 | (no Slurm, nohup, `flock ~/alf-gpu/gpu.lock`) | A30 (`ssh nividia`) | - | about 8.1 h | #59 round 6 at a9c4aa85: ctest 2928.8 s to 19:07, gate6 19:07-23:49 (builds, coverage, stats, variants, plants, ED plant), Z2_Matter 23:49-02:27 (9470 s) |
+| 2026-12-08 | 574433, 574434, 574435 | SuperMUC-NG Ph2, partition test, 1 node each | about 0.02 (3 jobs of under 30 s each by the job stamps; sacct unavailable) | about 0.07 (booked 3 x 5 min = 1.0) | #110 QCF3 reproducers (ifx 2025.3.0): one-region single/do kernel, dev_potrf with and without collapse, nested collapse variants |
 
 #59 total: 60.11 GPU-h on SuperMUC (2.00 + 2.92 + 3.00 + 16.00 + 22.07 + 14.12; the A30 rows are not counted). SuperMUC total after #42 was 41.12; #55, #56, #58 add rows without a running total; with #59: 41.12 + 60.11 = 101.23 of 1000 plus the #55 / #56 / #58 rows.

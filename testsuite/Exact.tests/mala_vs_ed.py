@@ -8,7 +8,7 @@ The dtau -> 0 ED energy (-2.28979) is 2.2 % away from the dtau = 0.2 value (-2.3
 Limits (Ener_scal, Kin_scal, Pot_scal; first bin dropped; jackknife error sigma):
     |O_QMC - O_ref| <= 4 sigma for each,   and   4 sigma(Ener) <= 0.5 % of |E_ref| (else the run fails as too noisy),
 so a bias of 1 % of |E_ref| is at least 0.5 % >= 4 sigma away from the pass band: it fails (z >= 8 against the reference, z >= 4 beyond the band).
-Measured on the MacBook (GNU, -O3): sigma(Ener) / |E_ref| = 0.08 % (sequential), 0.08 % (global tau), 0.10 % (global); limit 0.125 %.
+Measured on a laptop (Apple M-series, GNU, -O3): sigma(Ener) / |E_ref| = 0.08 % (sequential), 0.08 % (global tau), 0.10 % (global); limit 0.125 %.
 Step sizes: Delta_t = 1.0 (sequential, global tau, acceptance 0.8 and 0.6) and 0.6 (global, acceptance 0.65), Max_Force = 5; tuned for the error
 per CPU second, the defaults (0.1) mix too slowly for the 1 % resolution at reasonable cost.
 Fixed seeds from Start/seeds; fresh ones with $ALF_TEST_SEED (exact_lib.run_alf, the pipeline's statistical rerun).
