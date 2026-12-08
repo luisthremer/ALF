@@ -22,3 +22,6 @@ add_test(NAME gpu-model-free COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURC
 # No vendor, machine or vendor-library name and no technology switch outside the backends; ALF_GPU only in the device-variant
 # modules (ticket luisthremer/ALF#30; the ALLOW list is the checklist of luisthremer/ALF#35)
 add_test(NAME vendor-names COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/vendor_names_test.py)
+# The flags of configure.sh reach the compiler and the linker unchanged; repeated options with an argument (Intel
+# ahead-of-time -Xopenmp-target-backend) stay together (ticket luisthremer/ALF#94, KNOWN_ISSUES T20-1)
+add_test(NAME flag-list COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/flag_list_test.py)
