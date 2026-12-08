@@ -17,7 +17,7 @@ fixed in a batch after each phase merge; **C** cosmetic or theoretical — fixed
 | PO1 | `Predefined_Obs_{eq,tau}_SpinMz_measure`: the file-name check stops only if all three names (`SpinZ`, `SpinXY`, `SpinT`) are wrong (`.and.` where `.or.` is meant), so one wrong name passes silently | C | open (found in ticket #13; behaviour kept on purpose, the refactor must not change it) |
 | HE1 | HMC alone (no Global_moves, no Sequential) on the continuous-field Hubbard model is not ergodic: melmac check 4x4, U = 4, beta = 4, dtau = 0.1, Leapfrog 5, Delta_t 0.1, 6 seeds: energy z = 5.3 against a sequential-update reference, per-seed kinetic energies -20.72 .. -21.07 at +-0.015, one seed aborted "unstable". Known limitation of HMC (determinant zeros split the field space; also upstream). Since `cm/feat/small-bugs-2` a start-up warning (stderr and info file, no stop) when HMC runs without Sequential and without Global_moves. Data on melmac: `~/work/lforces_check`, `S_seq_*` against `A_fix_*` | B until the owner decides | open (warning added; use HMC together with Sequential or Global_moves) |
 | T15-1 | Hubbard on the periodic 2-site chain (`N_leg_ladder`, `L1 = 2`, `L2 = 1`): `Kin_scal` (and so `Ener_scal`) is twice the free-fermion value. At U = 0, beta = 1, mu = 0, t = 1: `Kin_scal` = -1.8485, exact for the hopping matrix of the code (one bond, eigenvalues +-1) -0.9242. The observable sums the bond list over both lattice sites, and for L1 = 2 the bond I -> I + a1 appears twice (I = 1, 2); the hopping matrix has the bond once. Found by the T15 enumeration test (a 2-site chain was the first reference; the test uses a 4-site ring instead). **Upstream: same** (checked 2026-11-30: `Predefined_Hoppings_Compute_Kin`, `Prog/Predefined_Hop_mod.F90:1930-1944` on master 224d0aa1, is identical code; master's Hubbard at L1 = 2, L2 = 1, U = 0, beta = 1, Checkerboard F gives `Kin_scal` = -1.84846863, the same as this line); issue text in `docs/ai/phase2/upstream_issues/small-bugs-2.md`, not filed | C (unphysical size, L = 2 periodic) | open (not fixed, class C) |
-| M8 | Code-modularity not bitwise identical to master (1e-14); global-tau threshold changed | B | open (to investigate with Fakher's history) |
+| M8 | Code-modularity not bitwise identical to master (1e-14); global-tau threshold changed | B | threshold fixed in `cm/fix/107-m8-master-equivalence` (6dccb12b); the 1e-14 differences are rounding, cause found, kept by decision (ticket #107, see detail) |
 | Z9 | Size limits: Ndim^2 in default integers, O(N^2) lattice tables | C | partly fixed in `cm/feat/cbugs-1` (fb71281d: Green function guard, UDV MPI exchange); lattice tables and `N_op*Ltrot` MPI count open, see the entry |
 | MAC1 | macOS: Homebrew reference LAPACK/BLAS 3.12 aborts Kondo 12x12 (G difference 107, Accelerate and OpenBLAS fine) | C | investigated in `cm/feat/cbugs-1`: **not an ALF bug**. Homebrew `lapack` 3.12.1_1 (gfortran 16.2) ZGEQR2 (so ZGEQRF, small-n ZGEQP3) returns a non-unitary Q for a random 4x4 matrix in a stand-alone Fortran program (`docs/ai/phase2/mac1_zgeqr2_repro.f90`, no ALF code): Q^H Q - 1 ~ 0.5 instead of 1e-16, and the library routine differs from the same sequence of its own ZLARFG + ZLARF calls, which are correct. Accelerate and OpenBLAS give 1e-15. Open as an environment problem: use Accelerate (default) or OpenBLAS on the Mac. Cause inside the Homebrew build not analysed (no LAPACK source rebuilt). See `docs/ai/phase2/MAC_ACCELERATE.md` |
 | G4 | `stp/production-mpi-intel-*` tags (Intel production on gpu-port): raw-product LU determinant phase at every CGR | C | open, tags only (production L <= 44); not on the CM line |
@@ -422,6 +422,26 @@ Fix: weight with `Ham_U_vec(no_I)` (host and device).
   differ at <= 1e-14 relative. The phase of the first CGR already differs at 1e-16; root cause not found (persists with
   -fno-fast-math). Also a real change in Phase 6: the global-tau threshold in Wrapgr_mod went from `Zero = 10D-8` (1e-7)
   to `Eps_small` (1e-10), so proposals with T0_Proposal_ratio in (1e-10, 1e-7] are now attempted.
+  **Threshold fixed in `cm/fix/107-m8-master-equivalence` (6dccb12b):** 1e-7 again (`Wrapgr_tau_move_attempted`, test
+  `76-global-tau-threshold` with the expected values of master; it failed before the fix). The shipped models return
+  T0_Proposal_ratio = 1, so their results are bitwise unchanged (Hubbard Mz = .T./.F., LRC with global tau moves, Hubbard
+  with global and global tau moves, against the parent commit, GNU noMPI on the Mac).
+  **The 1e-14 differences: cause found (ticket #107), kept by decision.** Reproduced on the Mac (gfortran 16.2, Accelerate,
+  noMPI, one thread): Hubbard Mz = .F. on 4 x 4 differs from master at 4e-16 of the largest element, configurations
+  identical; Mz = .T. is bitwise identical. Two sources, both rounding, neither a bug:
+  (1) the CGR determinant phase: the default `cgr_phase = tracked` takes det(U) from the Householder reflectors of the
+  UDV decompositions (udv_state_mod, CG-ALF S1) instead of the LU of UR^dagger UL that master computes; equal up to
+  rounding. (2) Code generation: gfortran contracts a*b+c to fused multiply-add (-ffp-contract=fast, not switched off by
+  -fno-fast-math), and the restructured code (moved and rewrapped routines, e.g. Mat_subroutines_mod now in Prog/,
+  la_* wrappers) is contracted at other places than master. In a complex product with zero imaginary parts the fused and
+  the unfused form give the same bits, and a real phase (+-1) has no rounding to lose, so only the models with a complex
+  HS coupling are affected (Hubbard Mz = .F., Kondo, LRC, tV, Spin_Peierls); Hubbard Mz = .T. is bitwise identical.
+  Evidence: with both builds at -ffp-contract=off and the branch run with `cgr_phase = "lu"` (needs `allow_experimental`), Hubbard Mz = .F., Kondo, tV and LRC (with global tau moves) are
+  bitwise identical to master (every output file and the precision lines of info); either change alone is not (checked for Hubbard Mz = .F.).
+  Spin_Peierls then still differs at 2e-16 in Pot_scal and Phi_tau (the observables now go through the Predefined_Obs
+  helpers, another summation order) and by the intended factor 2 in Part_scal (T101-1). Decision: bitwise identity
+  with master is not a contract of this branch line; it would cost the tracked phase (underflow-safe, no LU per CGR)
+  and an FMA-free build. No ctest: it needs a master build. Reproduce with the two builds and `cgr_phase = "lu"` as above.
 
 ### Low
 - **L1.** master only (fixed on Code-modularity): format bug `'("A","I0",...)'` makes error messages crash (unknown

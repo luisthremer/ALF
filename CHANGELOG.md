@@ -1,5 +1,13 @@
 # Log of backward compatibility changes and critical bugs
 
+### 2026-12-08 Global tau moves: proposals with T0_Proposal_ratio <= 1e-7 are skipped again, as on master
+Branch `cm/fix/107-m8-master-equivalence` (spec luisthremer/ALF#82, ticket #107, KNOWN_ISSUES M8)
+
+`Wrapgr_Random_update` skips a global tau proposal whose `T0_Proposal_ratio` is at or below a threshold. Since 1e8333e3
+this threshold was 1e-10 instead of master's 1e-7 (`Zero = 10D-8`), so proposals with a ratio in (1e-10, 1e-7] were
+attempted. It is 1e-7 again. Only a model whose `Global_move_tau` returns such a ratio sees a change; the shipped models
+return 1 (LRC) and their results are unchanged (bitwise on the host).
+
 ### 2026-12-08 Spin_Peierls: `Part_scal` is the particle number (was twice it)
 Branch `cm/fix/101-model-weight-tests` (spec luisthremer/ALF#82, ticket #101, KNOWN_ISSUES T101-1)
 
