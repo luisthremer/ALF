@@ -53,9 +53,9 @@ module accel_config_mod
   private
 
   public :: Accel_declare_slot, Accel_declare_variant, Accel_declare_int
-  public :: Accel_declare_flag, Accel_declare_number, Accel_declare_real
+  public :: Accel_declare_flag, Accel_declare_number, Accel_declare_real, Accel_declare_text
   public :: Accel_read_file, Accel_load, Accel_check
-  public :: Accel_get_str, Accel_get_int, Accel_get_log, Accel_get_real
+  public :: Accel_get_str, Accel_get_int, Accel_get_log, Accel_get_real, Accel_get_text
   public :: Accel_write_info, Accel_slot_rows
   public :: Accel_set_backend_label, Accel_backend_tag, Accel_declare_limit, Accel_limit
 
@@ -63,7 +63,7 @@ module accel_config_mod
 
   Integer, parameter, public :: NLEN = 64, VLEN = 256, MAXS = 64   ! public: the widths of the rows of Accel_slot_rows
   Integer, parameter :: ULEN = 512
-  Integer, parameter :: KIND_SLOT = 1, KIND_INT = 2, KIND_LOG = 3, KIND_REAL = 4
+  Integer, parameter :: KIND_SLOT = 1, KIND_INT = 2, KIND_LOG = 3, KIND_REAL = 4, KIND_TEXT = 5
   Character (len=*), parameter :: ALLOW_KEY = 'allow_experimental'
 
   ! declared settings: slots (KIND_SLOT, value = a variant name) and variant settings (KIND_INT)
@@ -190,6 +190,16 @@ contains
     set_rhi(i) = hi
   end Subroutine Accel_declare_real
 
+  !> @brief Declares the text setting \p name that belongs to no variant (free text, for example a list of names), with its
+  !> default and status. The value is not checked here; the module that reads it checks its content.
+  Subroutine Accel_declare_text(name, default, status)
+    Character (len=*), intent(in) :: name, default
+    Integer,           intent(in) :: status
+    Integer :: i
+    i = free_setting(name, KIND_TEXT, status)
+    set_default(i) = default
+  end Subroutine Accel_declare_text
+
   !> @brief Reads the whole file \p path into \p text; stops the run if it cannot be read.
   Subroutine Accel_read_file(path, text)
     Character (len=*), intent(in) :: path
@@ -214,8 +224,8 @@ contains
   !> earlier file. Stops the run on a syntax error, a name set twice, or no &ACCEL group.
   Subroutine Accel_load(text, source)
     Character (len=*), intent(in) :: text, source
-    Character (len=VLEN) :: line
-    Integer :: p, q, ln, state, eq, j
+    Character (len=VLEN) :: line, msg
+    Integer :: p, q, ln, state, eq, j, n
     file_name = source
     n_ent = 0
     allow_exp = .false.
@@ -233,6 +243,14 @@ contains
           q = p + q - 1
        Endif
        ln = ln + 1
+       n = len_trim(text(p:q-1))
+       If (n > 0) then
+          If (text(p+n-1:p+n-1) == achar(13)) n = n - 1       ! a CRLF line counts without its CR
+       Endif
+       If (n > VLEN) then     ! CR2-1: a longer line would be cut without a message
+          Write(msg,'(A,I0,A)') 'line longer than ', VLEN, ' characters'
+          Call fail_file(ln, msg)
+       Endif
        line = strip_comment(text(p:q-1))
        p = q + 1
        If (len_trim(line) == 0) cycle
@@ -395,6 +413,20 @@ contains
     Endif
   end Function Accel_get_real
 
+  !> @brief The value of the text setting \p name (file, else the declared default; quotes removed).
+  Function Accel_get_text(name) result(val)
+    Character (len=*), intent(in) :: name
+    Character (len=VLEN) :: val
+    Integer :: i, e
+    i = get_index(name, KIND_TEXT)
+    e = find_ent(name)
+    If (e > 0) then
+       val = ent_value(e)
+    Else
+       val = set_default(i)
+    Endif
+  end Function Accel_get_text
+
   !> @brief Writes the GPU INFO box (backend, devices, every acceleration setting with its source) to the open \p unit.
   Subroutine Accel_write_info(unit)
     Integer, intent(in) :: unit
@@ -429,6 +461,7 @@ contains
        Else
           v = set_default(i)
        Endif
+       If (set_kind(i) == KIND_TEXT) v = '"'//trim(v)//'"'
        src = merge('(file)           ', '(untuned default)', e > 0)
        If (set_kind(i) == KIND_SLOT) then
           If (var_status(find_var(set_name(i), v)) == ACCEL_EXPERIMENTAL) src = trim(src)//' experimental'

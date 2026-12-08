@@ -1,0 +1,20 @@
+! Machine file (acceleration file) for an NVIDIA A30, build GPU=nvidia (nvhpc). Copy it into the run directory and name it in
+! &VAR_QMC:
+!     Accel_file = "Accel_A30"
+! Only the update scheme is switched on. The speed settings that pay on the Max 1550 are slower here (Nwrap 10, median of 3,
+! s/sweep), so they stay off (default):
+!   gpu_stab_bgs, gpu_stab_bgs_cgr (QR without the vendor routine, PR 72): Hubbard H1024 1.845 -> 2.621 (+42 %), H256 0.305 -> 0.398 (+31 %).
+!   gpu_vxb_host (vertex chain of tV, Kondo on a host core, PR 73): tV T1024 5.176 -> 7.410 (+43 %), Kondo K1152 2.008 -> 2.551 (+27 %).
+! Sequential_scheme = auto, N_delay = 64: the setting of the measurement cells of PR 71, PR 73 (Hubbard picks submatrix).
+!
+! gpu_meas_symm_fact (Symm half step of the measurement by group kernels, PR 71, Nwrap 10, median of 3, s/sweep):
+!   N = 1024: Ltau 0 1.848 -> 1.727 (-6.5 %), Ltau 1 3.158 -> 2.828 (-10.5 %)
+!   N =  576: Ltau 0 0.743 -> 0.760 (+2.3 %), Ltau 1 1.178 -> 1.218 (+3.4 %)
+!   N =  256: Ltau 0 0.309 -> 0.336 (+8.6 %), Ltau 1 0.458 -> 0.541 (+18.3 %)
+! It pays only from about N = 1024 sites (it is one switch for all sizes), so it is off. To switch it on for large lattices,
+! remove the "!" of the line at the end of the group.
+&ACCEL
+Sequential_scheme = "auto"
+N_delay           = 64
+! gpu_meas_symm_fact = .true.
+/

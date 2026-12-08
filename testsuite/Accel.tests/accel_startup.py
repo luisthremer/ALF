@@ -43,6 +43,26 @@ CASES = [
     ("missing-file", 'Accel_file = "no_such_file"', None, "stop", r"cannot open the acceleration file no_such_file"),
     ("old-key-in-VAR_QMC", 'Sequential_scheme = "delayed"', None, "stop",
      r"(?s)moved from &VAR_QMC to the acceleration file.*cannot read namelist &VAR_QMC"),
+    # CR2-2: the moved-key hint looks only inside &VAR_QMC; a broken &VAR_QMC with N_delay set in another group gets no hint
+    ("no-hint-other-group", "Bogus_key = 1\n@end:&OTHER\nN_delay = 4\n/", None, "stop",
+     r"(?s)\A(?!.*moved from &VAR_QMC).*cannot read namelist &VAR_QMC"),
+    # CR2-1: a line longer than the reader's buffer (256 characters) stops the run, naming the line (a cut comment too)
+    ("long-line", ACCEL, '&ACCEL\nSequential_scheme = "delayed"\nN_delay = 4 ! ' + 'x' * 300 + '\n/\n', "stop", r"line 3: line longer than 256 characters"),
+    ("line-at-limit", ACCEL, '&ACCEL\nSequential_scheme = "delayed"\nN_delay = 4 ! ' + 'x' * 242 + '\n/\n', "run",
+     r"(?s)GPU INFO.*N_delay\s*= 4\s+\(file\)"),
+    ("long-line-value", ACCEL, '&ACCEL\nSequential_scheme = "delayed"\nN_delay = ' + '1' * 300 + '\n/\n', "stop",
+     r"line 3: line longer than 256 characters"),
+    # CRLF files: the CR does not count toward the 256 characters
+    ("crlf-at-limit", ACCEL, '&ACCEL\r\nSequential_scheme = "delayed"\r\nN_delay = 4 ! ' + 'x' * 242 + '\r\n/\r\n', "run",
+     r"(?s)GPU INFO.*N_delay\s*= 4\s+\(file\)"),
+    ("crlf-over-limit", ACCEL, '&ACCEL\r\nSequential_scheme = "delayed"\r\nN_delay = 4 ! ' + 'x' * 243 + '\r\n/\r\n', "stop",
+     r"line 3: line longer than 256 characters"),
+    # CR2-2: the group ends at &End (any case) and at a / closing a value line (extra lines go in reverse order under &VAR_QMC)
+    ("no-hint-after-end", "N_delay = 4\n&End\nBogus_key = 1", None, "stop",
+     r"(?s)\A(?!.*moved from &VAR_QMC).*cannot read namelist &VAR_QMC"),
+    ("no-hint-after-slash", "N_delay = 4\nBogus_key = 1 /", None, "stop",
+     r"(?s)\A(?!.*moved from &VAR_QMC).*cannot read namelist &VAR_QMC"),
+    ("hint-before-end", "&End\nN_delay = 4", None, "stop", r"(?s)moved from &VAR_QMC to the acceleration file.*cannot read namelist &VAR_QMC"),
     ("cgr-lu-experimental", ACCEL, '&ACCEL\ncgr_phase = "lu"\n/\n', "stop",
      r'cgr_phase = lu is experimental; set allow_experimental = \.true\.'),
     ("cgr-lu-allowed", ACCEL, '&ACCEL\nallow_experimental = .true.\ncgr_phase = "lu"\n/\n', "run",
@@ -204,6 +224,20 @@ GPU_CASES = [
      r"(?s)HOST VARIANT\s+observable Green \(time-displaced\)\s+the time-displaced pass is on the host: time_displaced = host"),
     ("coverage-strict-hostft-assisted", ACCEL + "\nLtau = 1", '&ACCEL\ncoverage_strict = .true.\ngpu_hostft = .true.\n/\n', "run",
      r"(?s)DEVICE COVERAGE.*host-assisted\s+Fourier transform of tau-resolved observables\s+optional host switch: gpu_hostft = \.true\..*Host variants: 0"),
+    # QR without the vendor routine (#55): the panel Cholesky runs on the host, so each kind is a host-assisted entry that names
+    # its setting; strict does not stop; with the settings off no such entry
+    ("coverage-qr-bgs-assisted", ACCEL, '&ACCEL\nallow_experimental = .true.\ncoverage_strict = .true.\ngpu_stab_bgs = .true.\n'
+     'gpu_stab_bgs_cgr = .true.\n/\n', "run",
+     r"(?s)DEVICE COVERAGE.*host-assisted\s+la_zpotrf \(decompose\)\s+[^\n]*gpu_stab_bgs = \.true\."
+     r".*host-assisted\s+la_zpotrf \(CGR\)\s+[^\n]*gpu_stab_bgs_cgr = \.true\..*Host variants: 0"),
+    ("coverage-qr-bgs-off", ACCEL, '&ACCEL\n/\n', "run",
+     r"(?s)DEVICE COVERAGE(?:(?!la_zpotrf).)*Host variants: 0"),
+    # gpu_vxb_host (#56): a stable setting, a list of models; Hubbard (Start) has no vertex blocks, so naming it is a no-op, said
+    # in the info file; naming another model leaves the chain on the device
+    ("vxb-host-no-effect", ACCEL, '&ACCEL\ncoverage_strict = .true.\ngpu_vxb_host = "Hubbard"\n/\n', "run",
+     r'(?s)gpu_vxb_host\s*= "Hubbard"\s+\(file\).*gpu_vxb_host = "Hubbard" has no effect.*DEVICE COVERAGE.*Host variants: 0'),
+    ("vxb-host-other-model", ACCEL, '&ACCEL\ngpu_vxb_host = "tV, Kondo"\n/\n', "run",
+     r'(?s)gpu_vxb_host = "tV, Kondo" does not name Hubbard'),
     ("coverage-strict-gpu-disable", ACCEL, '&ACCEL\ncoverage_strict = .true.\ngpu_disable = .true.\n/\n', "stop",
      r"(?s)coverage_strict = \.true\., but this run would use host variants.*HOST VARIANT\s+every step and observable\s+disabled by gpu_disable"),
 ]
@@ -243,6 +277,89 @@ CPU_CASES = [
 
 SHORT = {"NSweep": "2", "NBin": "1", "Ltau": "0"}
 
+DEVICE_PREFIX = ("gpu_", "sycl_", "hip_", "shm_")
+
+
+def file_settings(text):
+    """The (name, value) pairs of the &ACCEL group of an acceleration file text; quotes and ! comments removed."""
+    out, inside = [], False
+    for line in text.splitlines():
+        line = line.split("!")[0].strip()
+        if line.lower().startswith("&accel"):
+            inside = True
+        elif line == "/":
+            inside = False
+        elif inside and "=" in line:
+            k, v = line.split("=", 1)
+            out.append((k.strip(), v.strip().rstrip(",").strip().strip('"')))
+    return out
+
+
+def missing_settings(settings, info):
+    """Settings of a machine file that the GPU INFO box of the info text does not list with their value and source (file)."""
+    return [k for k, v in settings if k.lower() != "allow_experimental" and
+            re.search(r'(?im)^\s*%s\s*=\s*"?%s"?\s+\(file\)' % (re.escape(k), re.escape(v)), info) is None]
+
+
+def info_regex(settings):
+    """Regex for run_case: every setting of the file is listed with its value and (file)."""
+    return "(?s)GPU INFO" + "".join(r'(?=.*\n\s*%s\s*= "?%s"?\s+\(file\))' % (re.escape(k), re.escape(v))
+                                    for k, v in settings if k.lower() != "allow_experimental")
+
+
+def machine_selfcheck():
+    """The checker above must catch a planted defect: an info text with one setting dropped, or with a changed value."""
+    good = '&ACCEL\nSequential_scheme = "auto"\ngpu_vxb_host = "tV, Kondo"\n/\n'
+    st = file_settings(good)
+    info = 'GPU INFO\n  Sequential_scheme = auto  (file)\n  gpu_vxb_host = "tV, Kondo"  (file)\n'
+    cases = [("clean", info, []),
+             ("dropped", info.replace('  gpu_vxb_host = "tV, Kondo"  (file)\n', ""), ["gpu_vxb_host"]),
+             ("value-changed", info.replace("tV, Kondo", "tV"), ["gpu_vxb_host"]),
+             ("untuned-source", info.replace("Sequential_scheme = auto  (file)", "Sequential_scheme = auto  (untuned default)"),
+              ["Sequential_scheme"])]
+    bad = 0
+    for n, text, want in cases:
+        got = missing_settings(st, text)
+        ok = got == want and (not want) == (re.search(info_regex(st), text) is not None)
+        print("%-20s %s" % ("machine-selfcheck-" + n, "ok" if ok else "FAIL (got %s)" % got))
+        bad += not ok
+    return bad
+
+
+def check_machine_contents(alf):
+    """What each machine file must and must not switch on (ticket #58); the numbers are in the file's comments."""
+    d = os.path.join(alf, "Scripts_and_Parameters_files")
+    want = {
+        "Accel_SuperMUC-NG-Phase2": {"allow_experimental": ".true.", "gpu_stab_bgs": ".true.", "gpu_stab_bgs_cgr": ".true.",
+                                     "gpu_vxb_host": "tV, Kondo"},
+        "Accel_A30": {},
+    }
+    off = ("gpu_stab_bgs", "gpu_stab_bgs_cgr", "gpu_vxb_host", "gpu_meas_symm_fact")   # A30: slower or unproven; Symm OFF in both
+    bad = 0
+    for f, exp in want.items():
+        path = os.path.join(d, f)
+        ok, why = os.path.exists(path), "missing file"
+        if ok:
+            text = open(path).read()
+            st = dict(file_settings(text))
+            ok, why = True, ""
+            for k, v in exp.items():
+                if st.get(k) != v:
+                    ok, why = False, "%s should be %s, is %s" % (k, v, st.get(k))
+            if f == "Accel_A30":
+                for k in off:
+                    if k in st:
+                        ok, why = False, "%s must not be set in the A30 file" % k
+            if st.get("gpu_meas_symm_fact", ".false.") != ".false.":
+                ok, why = False, "Symm setting must stay off"
+            if not re.search(r"(?m)^\s*!\s*gpu_meas_symm_fact\s*=\s*\.true\.", text):
+                ok, why = False, "no commented gpu_meas_symm_fact = .true. line"
+            if not re.search(r"Nwrap 10", text):
+                ok, why = False, "no measurement cited (Nwrap 10)"
+        print("%-20s %s" % ("machine-content-" + f[len("Accel_"):], "ok" if ok else "FAIL (%s)" % why))
+        bad += not ok
+    return bad
+
 
 def parameters_text(alf, extra):
     with open(os.path.join(alf, "Scripts_and_Parameters_files", "Start", "parameters")) as f:
@@ -250,13 +367,18 @@ def parameters_text(alf, extra):
     for k, v in SHORT.items():
         text, n = re.subn(r"(?im)^(\s*%s\s*=\s*)[^!\n]*" % k, lambda m: m.group(1) + v + " ", text)
         assert n == 1, k
-    for line in (extra.split("\n") if extra else []):  # "key = value": replaces the key's line, else is added to &VAR_QMC
+    tail = []
+    lines = extra.split("\n") if extra else []
+    for i, line in enumerate(lines):  # "key = value": replaces the key's line, else is added to &VAR_QMC
+        if line.startswith("@end:"):    # "@end:<line>" and every later line of the case go to the end of the file
+            tail = [lines[i][len("@end:"):]] + lines[i + 1:]
+            break
         key = line.split("=")[0].strip()
         text, n = re.subn(r"(?im)^\s*%s\s*=.*$" % key, lambda m: line, text)
         if n == 0:
             text, n = re.subn(r"(?im)^(\s*&VAR_QMC\b.*)$", lambda m: m.group(1) + "\n" + line, text)
         assert n == 1
-    return text
+    return text + "".join(l + "\n" for l in tail)
 
 
 def run_case(alf, exe, work, mpiexec, case, debug_text=None, env=None, where="all"):
@@ -308,19 +430,28 @@ def main():
     a = ap.parse_args()
     only = set(a.only.split(",")) if a.only else None
     kind = "debug" if a.debug_build else "replay" if a.replay_build else "prod"
-    # every machine file next to the job scripts must pass the start-up checks
-    machine = [("machine-" + os.path.basename(f)[len("Accel_"):], ACCEL, open(f).read(), "run",
-                r"(?s)GPU INFO.*Sequential_scheme\s*= \w+\s+\(file\)")
-               for f in sorted(glob.glob(os.path.join(a.alf, "Scripts_and_Parameters_files", "Accel_*")))]
+    # every machine file next to the job scripts must pass the start-up checks, and in a GPU build every setting of the file
+    # must appear in the GPU INFO box with source (file) (ticket #58). A build without GPU stops on the first device setting.
+    machine = []
+    for f in sorted(glob.glob(os.path.join(a.alf, "Scripts_and_Parameters_files", "Accel_*"))):
+        text = open(f).read()
+        name = "machine-" + os.path.basename(f)[len("Accel_"):]
+        dev = [k for k, _ in file_settings(text) if k.lower().startswith(DEVICE_PREFIX)]
+        if a.gpu_build or not dev:
+            machine.append((name, ACCEL, text, "run", info_regex(file_settings(text))))
+        else:
+            machine.append((name, ACCEL, text, "stop", r"unknown setting " + dev[0]))
+    failed_self = machine_selfcheck()
     gpu_cases = GPU_CASES
     if a.stab_host_qr:
         # STABLOG / STAB3: the host QR of the CGR is a host-assisted entry on every backend; strict-clean is replaced by the
         # same check with the entry listed
-        gpu_cases = [c for c in GPU_CASES if c[0] != "coverage-strict-clean"] + STAB_CASES
+        # (the QR settings of #55 are ignored there: no la_zpotrf entry)
+        gpu_cases = [c for c in GPU_CASES if c[0] not in ("coverage-strict-clean", "coverage-qr-bgs-assisted")] + STAB_CASES
     cases = [c for c in CASES + machine + (gpu_cases if a.gpu_build else CPU_CASES) if only is None or c[0] in only]
     os.makedirs(a.work, exist_ok=True)
     alf, exe, mpi = os.path.abspath(a.alf), os.path.abspath(a.exe), shlex.split(a.mpiexec)
-    failed = sum(not run_case(alf, exe, a.work, mpi, c) for c in cases)
+    failed = failed_self + check_machine_contents(a.alf) + sum(not run_case(alf, exe, a.work, mpi, c) for c in cases)
     for name, build, extra, dtext, env, expect, where, regex in DEBUG_CASES:
         if (only is not None and name not in only) or build not in ("any", kind):
             continue

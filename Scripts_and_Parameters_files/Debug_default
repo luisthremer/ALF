@@ -6,7 +6,7 @@
 &DEBUG
 ! gpu_selftest    = 1           ! device self-tests: 1 tables, 2 wrap kernels, 3 stabilisation, 4 tau pass
 ! gpu_fault       = "upd"       ! fault injection (negative controls): hop hopc vexp nan order upd nsig obs temper gtau walker lang
-! gpu_fault_stab  = "perm"      ! perm phase nan det
+! gpu_fault_stab  = "perm"      ! perm phase nan det reject (reject: the QR settings gpu_stab_bgs* always retry by Householder)
 ! gpu_fault_tau   = "perm"      ! perm prop prec blocks
 ! gpu_noupdate    = 1           ! host update in a GPU run (A/B check)
 ! gpu_noobs       = 1           ! host observables in a GPU run (A/B check)

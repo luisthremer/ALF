@@ -21,7 +21,7 @@ N_delay           = 64            ! used by delayed, submatrix, auto: >= 1 fixed
 ```
 
 Ready-made files per machine (machine files) sit next to the job scripts in `Scripts_and_Parameters_files/`
-(`Accel_<machine>`). The run stops at start-up on an unknown name, a value of the wrong type or out of range, a
+(`Accel_<machine>`: `Accel_SuperMUC-NG-Phase2` (Max 1550: QR without the vendor routine, vertex chain of tV and Kondo on a host core), `Accel_A30`, `Accel_Helma`). Each setting in them cites its measurement; the speed settings that were slower on a machine stay off there, and `gpu_meas_symm_fact` is a commented line in both GPU files (ticket #58). The test `accel-startup` reads every machine file and checks that each of its settings is listed with source (file) in the GPU INFO box. The run stops at start-up on an unknown name, a value of the wrong type or out of range, a
 setting the chosen variant does not use, a name set twice, and an experimental variant without
 `allow_experimental = .true.`. Tests: `testsuite/Accel.tests/` (ctest `accel-startup`, `accel-config-*`).
 
@@ -58,7 +58,16 @@ The GPU tuning switches are settings of the acceleration file. Experimental (the
 `gpu_tr`, `gpu_vb`, `gpu_hopd`, `gpu_vxb`, `gpu_vxb_m`, `gpu_vxb_nt`, `gpu_vxb_nat` (0: no native kernel, so no vertex blocks), and the variant `lu` of the slot `cgr_phase`
 (`tracked` is the default, host and device). Not experimental: `gpu_disable` (run the host path), `gpu_hostft`, `gpu_meas_symm_fact` (Symm half step of the device measurement by the
 group kernels instead of two dense products; faster only at large N, ticket #57), `sycl_asyncblk`,
-`sycl_blkfuse`, `sycl_blkpf`, `sycl_obscorr`, `hip_qr`, `hip_async`, `shm_chunk_gb`.
+`sycl_blkfuse`, `sycl_blkpf`, `sycl_obscorr`, `hip_qr`, `hip_async`, `shm_chunk_gb`, `gpu_vxb_host` (below).
+
+`gpu_vxb_host` (ticket #56, text, default empty = off): a list of Hamiltonian names (`ham_name`, separated by commas or
+blanks, any case), for example `gpu_vxb_host = "tV, Kondo"`. For a model it names, and only where the device vertex blocks
+are active (N_FL = 1, `Sequential_scheme = "auto"`), the vertex chain of each block runs on one host core instead of the
+device kernel (same body, `alf_vxb_hostexec.cpp`); the flush GEMMs stay on the device. Like `gpu_hostft` it is an optional
+host switch: the DEVICE COVERAGE box lists it as host-assisted with the setting's value, and `coverage_strict` does not stop
+the run. The info file says when the list does not name the model or the vertex blocks are not active. Per model, because
+it pays off only where measured: Max 1550 tV and Kondo faster, A30 slower (numbers in PR #73). The host object is built
+portable; `VXH_ARCH=-march=native` at build time makes the chain faster on the build host's CPU (see `Libraries/Modules/Makefile`).
 `ALF_UNSTABLE_THRESHOLD` is `Unstable_threshold` in `&VAR_QMC` (default 10), `ALFSB_COUNT` is `queue_count` of the debug namelist
 (was `sycl_count`; `ALF_HIP_KERNELS=0` is `generic_kernels = .true.`, ticket #35).
 Every old variable stops the run with the name of its new place (`Debug_check_env`). The "GPU INFO" box of `ALF.out` lists each
