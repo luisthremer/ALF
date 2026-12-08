@@ -37,6 +37,30 @@ of the gate script therefore needs the planted-defect runs again.
 - A failed statistical check is investigated, never re-run until green.
 - Null calibration (two CPU runs with fresh seeds, gate settings): see the PR of #59 for the p-values.
 
+## Machine gate (spec luisthremer/ALF#82, ticket #86)
+
+One command per machine: build with a chosen compiler and mode, run the full ctest with the exact tests, write one
+result file per test and one verdict. It is the `build --ctest` part of this gate plus the per-test files; there is one
+gate, not two.
+
+```
+python3 testsuite/Release.tests/release_gate.py machine --src . --work W --results R --compiler GNU --mode noMPI [--gpu host] [--stab STAB3] [--jobs 4] [--label L] [--setup CMD]
+```
+
+- `--compiler` and `--mode` are MACHINE and MODE of `configure.sh` (`GNU`, `Intel`, `IntelLLVM`, `PGI`, ...; `noMPI`,
+  `MPI`, `Tempering`); `--gpu` is its `GPU=` (default `host`; `none` for a plain CPU build), `--stab` its STAB. The
+  label defaults to `compiler-mode[-stab]-gpu<GPU>` in lower case, the build goes to `W/build-<label>`.
+- `R/tests/<test>.json`, one per ctest test: `test`, `status` (`passed`, `failed`, `skipped`, `not run`), `passed`,
+  `seconds`, `seeds` (the `seeds*` files in the test's working directory after the run: up to 8 numbers as the list, a
+  longer seed table as `count`, `first` 8 numbers and `sha256`; `{}` if it has none),
+  and `label`, `machine`, `compiler`, `mode`, `stab`, `gpu`, `config`, `commit`, `gate_sha`, `planted`, `date`.
+- `R/verdict.json`: `passed`, `summary`, `tests`, `failed`, `skipped`, `not_run`, the build and ctest summaries and the
+  same run fields. `R/build-<label>.json` and `R/ctest-<label>.json` are the gate results `report` reads.
+- Exit status 0 only if the build passed, the ctest check of the gate passed (all exact tests present and passed) and
+  every test file says `passed`. A skipped or not-run test is listed as such and makes the verdict fail.
+- `R/tests/` is rewritten on every run: one results folder per configuration.
+- The commit is `GATE_COMMIT` of the source tree (written by `pack`) or `git rev-parse HEAD` of `--src`.
+
 ## Running
 
 ```
@@ -61,4 +85,4 @@ patches, `build`), `no-exact` (`build --ctest`), `global-moves` (`coverage`), `h
 build), `shift-coupling` and `stale-seeds` (`measure`), `device-update` (source patch of the device local update,
 `build`, then `measure` with that build), `ed-shift-U` (`ed`), `process-file` (`clean`).
 
-Self-test of the statistics, the spec reader and the decision: `release_gate_selftest.py` (ctest `release-gate-selftest`).
+Self-test of the statistics, the spec reader, the decision and the `machine` command (on a stand-in source tree): `release_gate_selftest.py` (ctest `release-gate-selftest`).

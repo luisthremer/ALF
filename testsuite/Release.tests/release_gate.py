@@ -9,6 +9,11 @@ commit, and every planted defect of REQUIRED_PLANTS was seen to fail with this v
   build     --src DIR --label L --config "GNU noMPI" [--setup CMD] [--ctest] [--plant P]
             copies DIR to WORK/build-L, sources configure.sh, make lib program; with --ctest also the full ctest with
             the exact tests (ALF_EXACT_TESTS=ON). Results "build" and "ctest".
+  machine   --src DIR --work W --results R --compiler C --mode M [--gpu host] [--stab S] [--jobs 4]
+            machine gate (spec #82): the build part with --ctest for configure.sh "C M [S] NO-INTERACTIVE GPU=..."
+            (ctest -j JOBS), then RESULTS/tests/<test>.json per ctest test (status passed, failed, skipped or not run;
+            machine, compiler, mode, GPU, commit, seed files of the test's directory) and RESULTS/verdict.json.
+            Exit 0 only if the build passed and every test passed (a skip is not a pass). Results "build", "ctest".
   coverage  --exe E --src DIR --label L      each supported model, Ltau 1 and 0, coverage_strict on: a device backend,
             no host variant in the DEVICE COVERAGE box, "Host variants: 0", the run does not stop.
   measure   --exe E --src DIR --label L --model M     one run with fresh seeds; writes means and jackknife covariance
@@ -680,11 +685,11 @@ def part_build(a):
     exe = os.path.join(d, "Prog", "ALF.out")
     ok = p.returncode == 0 and os.path.exists(exe)
     tail = (p.stdout + p.stderr).strip().splitlines()[-5:]
-    write_result(a, "build", a.label, commit, ok, "configure.sh %s: %s" % (a.config, "ALF.out built" if ok else
+    rb = write_result(a, "build", a.label, commit, ok, "configure.sh %s: %s" % (a.config, "ALF.out built" if ok else
                                                                            "rc %d, no ALF.out" % p.returncode),
                  tail if not ok else [], time.time() - t0, config=a.config, exe=exe)
     if not a.ctest:
-        return
+        return rb, None
     t0 = time.time()
     exact = "OFF" if a.plant == "no-exact" else "ON"
     cmd = ("%scd %s && source ./configure.sh %s >/dev/null && cmake -S testsuite -B testsuite/tests -DALF_EXACT_TESTS=%s "
@@ -706,7 +711,81 @@ def part_build(a):
         and summ[2] == len(st)
     summary = "%s; %d tests, not passed: %s; exact tests missing or not passed: %s" % (
         summ[0] if summ else "no ctest summary", len(st), ", ".join(bad[:8]) or "none", ", ".join(missing) or "none")
-    write_result(a, "ctest", a.label, commit, passed, summary, bad + missing, time.time() - t0, config=a.config)
+    return rb, write_result(a, "ctest", a.label, commit, passed, summary, bad + missing, time.time() - t0, config=a.config)
+
+
+def ctest_cases(junit, testdir):
+    """[(test name, status, seconds, working directory)] of a ctest run: status passed, failed, skipped or not run, from
+    the JUnit file of the run (ctest --output-junit); every test that ctest lists but the file does not name is not run"""
+    import xml.etree.ElementTree as ET
+    p = subprocess.run(["ctest", "--test-dir", testdir, "--show-only=json-v1"], capture_output=True, text=True)
+    listed = []
+    try:
+        for t in json.loads(p.stdout).get("tests", []):
+            wd = [x["value"] for x in t.get("properties", []) if x.get("name") == "WORKING_DIRECTORY"]
+            listed.append((t["name"], wd[0] if wd else ""))
+    except ValueError:
+        pass
+    run = {}
+    if os.path.exists(junit):
+        for c in ET.parse(junit).getroot().iter("testcase"):
+            st = c.get("status", "")
+            status = ("failed" if st == "fail" or c.find("failure") is not None else
+                      "skipped" if c.find("skipped") is not None or st == "disabled" else
+                      "passed" if st == "run" else "not run")
+            run[c.get("name")] = (status, float(c.get("time") or 0))
+    return [(n, *run.get(n, ("not run", 0.0)), wd) for n, wd in listed]
+
+
+def seeds_in(wd):
+    """{file: seeds} of the seed files (name 'seeds*') in a test's working directory after the run; {} without. A file
+    of up to 8 numbers as the list, a longer one (a seed table for many ranks) as its count, first 8 numbers, sha256"""
+    out = {}
+    for f in sorted(os.listdir(wd)) if wd and os.path.isdir(wd) else []:
+        if f.startswith("seeds") and os.path.isfile(os.path.join(wd, f)):
+            raw = open(os.path.join(wd, f), "rb").read()
+            words = raw.decode(errors="replace").split()
+            nums = [int(w) for w in words] if all(re.fullmatch(r"[-+]?\d+", w) for w in words) else words
+            out[f] = nums if len(nums) <= 8 else {"count": len(nums), "first": nums[:8],
+                                                   "sha256": hashlib.sha256(raw).hexdigest()}
+    return out
+
+
+def part_machine(a):
+    """machine gate (spec #82, ticket #86): build + full ctest with the exact tests, one result file per test, a verdict"""
+    gpu = "" if a.gpu == "none" else " GPU=" + a.gpu
+    a.config = "%s %s%s NO-INTERACTIVE%s" % (a.compiler, a.mode, (" " + a.stab) if a.stab else "", gpu)
+    a.label = a.label or "-".join(x for x in (a.compiler, a.mode, a.stab, "gpu" + a.gpu) if x).lower()
+    junit = os.path.join(a.work, "ctest-%s.xml" % a.label)
+    if os.path.exists(junit):
+        os.remove(junit)
+    a.ctest = True
+    a.ctest_args = "-j%d --output-junit %s %s" % (a.jobs, shlex.quote(junit), a.ctest_args)
+    t0 = time.time()
+    rb, rc = part_build(a)
+    d = os.path.join(a.work, "build-" + a.label + ("-planted-" + a.plant if a.plant else ""))
+    same = {"label": a.label, "machine": socket.gethostname(), "compiler": a.compiler, "mode": a.mode, "stab": a.stab,
+            "gpu": a.gpu, "config": a.config, "commit": rb["commit"], "gate_sha": rb["gate_sha"], "planted": a.plant,
+            "date": time.strftime("%Y-%m-%d %H:%M")}
+    tdir = os.path.join(a.results, "tests")
+    shutil.rmtree(tdir, ignore_errors=True)
+    os.makedirs(tdir)
+    cases = ctest_cases(junit, os.path.join(d, "testsuite", "tests")) if rb["passed"] else []
+    for name, status, sec, wd in cases:
+        json.dump(dict(test=name, status=status, passed=status == "passed", seconds=sec, seeds=seeds_in(wd), **same),
+                  open(os.path.join(tdir, re.sub(r"[^\w.+-]", "_", name) + ".json"), "w"), indent=1)
+    by = {}
+    for name, status, _, _ in cases:
+        by.setdefault(status, []).append(name)
+    passed = bool(rb["passed"] and rc and rc["passed"] and cases and len(by.get("passed", [])) == len(cases))
+    v = dict(check="machine", passed=passed, summary="build %s; ctest: %s" % (
+        "ok" if rb["passed"] else "FAILED", ", ".join("%d %s" % (len(by[k]), k) for k in sorted(by)) or "no tests"),
+        tests=len(cases), failed=by.get("failed", []), skipped=by.get("skipped", []), not_run=by.get("not run", []),
+        build=rb["summary"], ctest=rc["summary"] if rc else "", seconds=round(time.time() - t0, 1), **same)
+    json.dump(v, open(os.path.join(a.results, "verdict.json"), "w"), indent=1)
+    print("VERDICT %s: %s (%s, commit %s) - %s" % (a.label, "PASS" if passed else "FAIL", same["machine"], same["commit"],
+                                                  v["summary"]))
+    sys.exit(0 if passed else 1)
 
 
 def part_coverage(a):
@@ -916,10 +995,11 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="part", required=True)
 
-    def common(p, run=True):
+    def common(p, run=True, label=True):
         p.add_argument("--results", required=True)
         p.add_argument("--plant", default=None, choices=sorted(PLANTS))
-        p.add_argument("--label", required=True)
+        p.add_argument("--label", required=label, default="", help=None if label else
+                       "default: compiler-mode[-stab]-gpu<GPU>, lower case")
         if run:
             p.add_argument("--src", required=True)
             p.add_argument("--work", required=True)
@@ -938,6 +1018,15 @@ def main():
     p.add_argument("--cmake-args", default="")
     p.add_argument("--ctest-args", default="")
     p.add_argument("--jobs", type=int, default=8)
+    p = common(sub.add_parser("machine", help="machine gate: build, full ctest, one result file per test, verdict"), label=False)
+    p.add_argument("--compiler", required=True, help="MACHINE of configure.sh: GNU, Intel, IntelLLVM, PGI, ...")
+    p.add_argument("--mode", required=True, help="MODE of configure.sh: noMPI, MPI, Tempering")
+    p.add_argument("--stab", default="", help="STAB of configure.sh (STAB1, STAB2, STAB3, LOG); default: none")
+    p.add_argument("--gpu", default="host", help="GPU=... of configure.sh (none, host, intel, nvidia, amd); default host")
+    p.add_argument("--setup", default="")
+    p.add_argument("--cmake-args", default="")
+    p.add_argument("--ctest-args", default="")
+    p.add_argument("--jobs", type=int, default=4)
     p = common(sub.add_parser("coverage"))
     p.add_argument("--exe", required=True)
     p = common(sub.add_parser("measure"))
@@ -965,16 +1054,16 @@ def main():
     a = ap.parse_args()
     global GPU_LOCK
     GPU_LOCK = getattr(a, "gpu_lock", "") or None
-    if a.part in ("build", "coverage", "measure", "ed"):
+    if a.part in ("build", "machine", "coverage", "measure", "ed"):
         a.src, a.work = os.path.abspath(a.src), os.path.abspath(a.work)
         if getattr(a, "exe", None):
             a.exe = os.path.abspath(a.exe)
         os.makedirs(a.work, exist_ok=True)
-    if getattr(a, "plant", None) and PLANTS[a.plant][0] not in {"build": ("build", "ctest", "stats"), "measure": ("stats",), "compare": ("stats",)}.get(
+    if getattr(a, "plant", None) and PLANTS[a.plant][0] not in {"build": ("build", "ctest", "stats"), "machine": ("build", "ctest"), "measure": ("stats",), "compare": ("stats",)}.get(
             a.part, (a.part,)):
         raise SystemExit("plant %s belongs to the check %s" % (a.plant, PLANTS[a.plant][0]))
     {"pack": part_pack, "build": part_build, "coverage": part_coverage, "measure": part_measure, "compare": part_compare,
-     "ed": part_ed, "clean": part_clean, "report": part_report}[a.part](a)
+     "ed": part_ed, "clean": part_clean, "report": part_report, "machine": part_machine}[a.part](a)
 
 
 if __name__ == "__main__":
