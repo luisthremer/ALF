@@ -119,6 +119,7 @@
 !>  reals, i.e. fine up to N ~ 20000).
 !--------------------------------------------------------------------
 #ifdef ALF_GPU
+#include "omp_capabilities.inc"
 Module gpu_state_mod
 
   Use omp_lib, only: omp_get_num_devices, omp_set_default_device, omp_get_default_device
@@ -1970,23 +1971,23 @@ Contains
     rs_h = sum(hop_Rval) + sum(real(V_exp))
     if (.not. is_finite(rs_h)) call selftest_fail('non-finite host checksum')
     isum_d = 0; rs_d = 0.d0
-    !$omp target teams distribute parallel do reduction(+:isum_d) map(tofrom: isum_d)
+    !$omp target teams distribute parallel do reduction(+:isum_d) map(tofrom: isum_d) OMP_TARGET_TL
     do i = 1, size(hop_P)
        isum_d = isum_d + hop_P(i)
     enddo
-    !$omp target teams distribute parallel do reduction(+:isum_d) map(tofrom: isum_d)
+    !$omp target teams distribute parallel do reduction(+:isum_d) map(tofrom: isum_d) OMP_TARGET_TL
     do i = 1, size(V_P)
        isum_d = isum_d + V_P(i)
     enddo
-    !$omp target teams distribute parallel do reduction(+:isum_d) map(tofrom: isum_d)
+    !$omp target teams distribute parallel do reduction(+:isum_d) map(tofrom: isum_d) OMP_TARGET_TL
     do i = 1, size(nsigma_t)
        isum_d = isum_d + nsigma_t(i)
     enddo
-    !$omp target teams distribute parallel do reduction(+:rs_d) map(tofrom: rs_d)
+    !$omp target teams distribute parallel do reduction(+:rs_d) map(tofrom: rs_d) OMP_TARGET_TL
     do i = 1, size(hop_Rval)
        rs_d = rs_d + hop_Rval(i)
     enddo
-    !$omp target teams distribute parallel do reduction(+:rs_d) map(tofrom: rs_d)
+    !$omp target teams distribute parallel do reduction(+:rs_d) map(tofrom: rs_d) OMP_TARGET_TL
     do i = 1, size(V_exp)
        rs_d = rs_d + real(V_exp(i))
     enddo

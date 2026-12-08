@@ -58,6 +58,7 @@
 !> Negative control ALF_GPU_FAULT=obs: device scalars and weights times 1 + 1e-3. Debug switch ALF_GPU_NOOBS=1: host variant.
 !--------------------------------------------------------------------
 #ifdef ALF_GPU
+#include "omp_capabilities.inc"
 Module gpu_measure_mod
   Use iso_fortran_env, only: output_unit, error_unit
   Use iso_c_binding, only: c_loc, c_associated, c_ptr
@@ -1020,7 +1021,7 @@ Contains
     Complex (Kind=Kind(0.d0)), intent(out) :: s
     Integer :: t
     s = (0.d0, 0.d0)
-    !$omp target teams distribute parallel do reduction(+:s)
+    !$omp target teams distribute parallel do reduction(+:s) OMP_TARGET_TL
     do t = t0, t1
        s = s + ob_tc(t)*elem(ob_te(1,t), ob_te(2,t), ob_te(3,t), ob_te(4,t), nd, nfl, Gm) &
             &          *elem(ob_te(5,t), ob_te(6,t), ob_te(7,t), ob_te(8,t), nd, nfl, Gm)
@@ -1034,7 +1035,7 @@ Contains
     Complex (Kind=Kind(0.d0)), intent(in) :: Gm(nd,nd,nfl)
     Integer :: g, t, te
     Complex (Kind=Kind(0.d0)) :: s
-    !$omp target teams distribute parallel do private(t, te, s)
+    !$omp target teams distribute parallel do private(t, te, s) OMP_TARGET_TL
     do g = g0, g1
        te = t1
        if (g < g1) te = ob_tg(3,g+1) - 1
@@ -1132,7 +1133,7 @@ Contains
        return
     endif
     if (kind_k == 1) then            ! Green
-       !$omp target teams distribute private(imj,no,no2,s1)
+       !$omp target teams distribute private(imj,no,no2,s1) OMP_TARGET_TL
        do m = 0, N*Norb*Norb - 1
           imj = mod(m,N) + 1; no = mod(m/N,Norb) + 1; no2 = m/(N*Norb) + 1
           s1 = (0.d0, 0.d0)
@@ -1150,7 +1151,7 @@ Contains
           acc(imj,1,no,no2,k) = acc(imj,1,no,no2,k) + s1*cmplx(wr,wi,kind(0.d0))
        enddo
     elseif (kind_k == 2) then        ! SpinSUN (N_FL = 1)
-       !$omp target teams distribute private(imj,no,no2,s1)
+       !$omp target teams distribute private(imj,no,no2,s1) OMP_TARGET_TL
        do m = 0, N*Norb*Norb - 1
           imj = mod(m,N) + 1; no = mod(m/N,Norb) + 1; no2 = m/(N*Norb) + 1
           s1 = (0.d0, 0.d0)
@@ -1164,7 +1165,7 @@ Contains
           acc(imj,1,no,no2,k) = acc(imj,1,no,no2,k) + s1*cmplx(wr,wi,kind(0.d0))
        enddo
     elseif (kind_k == 3) then        ! Den
-       !$omp target teams distribute private(imj,no,no2,s1)
+       !$omp target teams distribute private(imj,no,no2,s1) OMP_TARGET_TL
        do m = 0, N*Norb*Norb - 1
           imj = mod(m,N) + 1; no = mod(m/N,Norb) + 1; no2 = m/(N*Norb) + 1
           s1 = (0.d0, 0.d0)
@@ -1183,7 +1184,7 @@ Contains
           !$omp end parallel do
           acc(imj,1,no,no2,k) = acc(imj,1,no,no2,k) + s1*cmplx(wr,wi,kind(0.d0))
        enddo
-       !$omp target teams distribute private(I,i1,zi,nf,zs0)
+       !$omp target teams distribute private(I,i1,zi,nf,zs0) OMP_TARGET_TL
        do no = 1, Norb
           zs0 = (0.d0, 0.d0)
           !$omp parallel do private(I,i1,zi,nf) reduction(+:zs0)
@@ -1198,7 +1199,7 @@ Contains
           acc0(no,k) = acc0(no,k) + zs0*cmplx(wr,wi,kind(0.d0))
        enddo
     else                             ! SpinMz (N_FL = 2, N_SUN = 1): Obs_eq(k) = SpinZ, k+1 = SpinXY, k+2 = SpinT
-       !$omp target teams distribute private(imj,no,no2,s1,s2,s3)
+       !$omp target teams distribute private(imj,no,no2,s1,s2,s3) OMP_TARGET_TL
        do m = 0, N*Norb*Norb - 1
           imj = mod(m,N) + 1; no = mod(m/N,Norb) + 1; no2 = m/(N*Norb) + 1
           s1 = (0.d0, 0.d0); s2 = (0.d0, 0.d0); s3 = (0.d0, 0.d0)
@@ -1220,7 +1221,7 @@ Contains
           acc(imj,1,no,no2,k+1) = acc(imj,1,no,no2,k+1) + s2*cmplx(wr,wi,kind(0.d0))
           acc(imj,1,no,no2,k+2) = acc(imj,1,no,no2,k+2) + s3*cmplx(wr,wi,kind(0.d0))
        enddo
-       !$omp target teams distribute private(I,i1,zi,zs0)
+       !$omp target teams distribute private(I,i1,zi,zs0) OMP_TARGET_TL
        do no = 1, Norb
           zs0 = (0.d0, 0.d0)
           !$omp parallel do private(I,i1,zi) reduction(+:zs0)
@@ -1256,7 +1257,7 @@ Contains
     it = nt + 1
     ns = dble(NSUN); rn = 1.d0/dble(NFL); sq3 = sqrt(3.d0)
     if (kind_k == 1) then            ! Green: sum_nf GT0 / N_FL
-       !$omp target teams distribute private(imj,no,no2,s1)
+       !$omp target teams distribute private(imj,no,no2,s1) OMP_TARGET_TL
        do m = 0, N*Norb*Norb - 1
           imj = mod(m,N) + 1; no = mod(m/N,Norb) + 1; no2 = m/(N*Norb) + 1
           s1 = (0.d0, 0.d0)
@@ -1273,7 +1274,7 @@ Contains
           tacc(imj,it,no,no2,k) = tacc(imj,it,no,no2,k) + s1*cmplx(wr,wi,kind(0.d0))
        enddo
     elseif (kind_k == 2) then        ! SpinSUN (N_FL = 1): - N_SUN G0T(J1,I1,1) GT0(I1,J1,1)
-       !$omp target teams distribute private(imj,no,no2,s1)
+       !$omp target teams distribute private(imj,no,no2,s1) OMP_TARGET_TL
        do m = 0, N*Norb*Norb - 1
           imj = mod(m,N) + 1; no = mod(m/N,Norb) + 1; no2 = m/(N*Norb) + 1
           s1 = (0.d0, 0.d0)
@@ -1286,7 +1287,7 @@ Contains
           tacc(imj,it,no,no2,k) = tacc(imj,it,no,no2,k) + s1*cmplx(wr,wi,kind(0.d0))
        enddo
     elseif (kind_k == 3) then        ! Den
-       !$omp target teams distribute private(imj,no,no2,s1)
+       !$omp target teams distribute private(imj,no,no2,s1) OMP_TARGET_TL
        do m = 0, N*Norb*Norb - 1
           imj = mod(m,N) + 1; no = mod(m/N,Norb) + 1; no2 = m/(N*Norb) + 1
           s1 = (0.d0, 0.d0)
@@ -1304,7 +1305,7 @@ Contains
           !$omp end parallel do
           tacc(imj,it,no,no2,k) = tacc(imj,it,no,no2,k) + s1*cmplx(wr,wi,kind(0.d0))
        enddo
-       !$omp target teams distribute parallel do private(I,i1,zi,nf,zs0)
+       !$omp target teams distribute parallel do private(I,i1,zi,nf,zs0) OMP_TARGET_TL
        do no = 1, Norb
           zs0 = (0.d0, 0.d0)
           do I = 1, N
@@ -1317,7 +1318,7 @@ Contains
           tacc0(no,k) = tacc0(no,k) + zs0*cmplx(wr,wi,kind(0.d0))
        enddo
     else                             ! SpinMz (N_FL = 2): k = SpinZ, k+1 = SpinXY, k+2 = SpinT
-       !$omp target teams distribute private(imj,no,no2,s1,s2,s3)
+       !$omp target teams distribute private(imj,no,no2,s1,s2,s3) OMP_TARGET_TL
        do m = 0, N*Norb*Norb - 1
           imj = mod(m,N) + 1; no = mod(m/N,Norb) + 1; no2 = m/(N*Norb) + 1
           s1 = (0.d0, 0.d0); s2 = (0.d0, 0.d0); s3 = (0.d0, 0.d0)
@@ -1336,7 +1337,7 @@ Contains
           tacc(imj,it,no,no2,k+1) = tacc(imj,it,no,no2,k+1) + s2*cmplx(wr,wi,kind(0.d0))
           tacc(imj,it,no,no2,k+2) = tacc(imj,it,no,no2,k+2) + s3*cmplx(wr,wi,kind(0.d0))
        enddo
-       !$omp target teams distribute parallel do private(I,i1,zs0)
+       !$omp target teams distribute parallel do private(I,i1,zs0) OMP_TARGET_TL
        do no = 1, Norb
           zs0 = (0.d0, 0.d0)
           do I = 1, N
@@ -1757,7 +1758,7 @@ Contains
     Integer, intent(in) :: bd(N,Nb,2)
     Integer :: m, imj, no, no2, I, J, i1, j1
     Complex (Kind=Kind(0.d0)) :: s1, zs0
-    !$omp target teams distribute private(imj,no,no2,s1)
+    !$omp target teams distribute private(imj,no,no2,s1) OMP_TARGET_TL
     do m = 0, N*Nb*Nb - 1
        imj = mod(m,N) + 1; no = mod(m/N,Nb) + 1; no2 = m/(N*Nb) + 1
        s1 = (0.d0, 0.d0)
@@ -1769,7 +1770,7 @@ Contains
        !$omp end parallel do
        acc(imj,1,no,no2,k) = acc(imj,1,no,no2,k) + s1*cmplx(wr,wi,kind(0.d0))
     enddo
-    !$omp target teams distribute private(I,i1,j1,zs0)
+    !$omp target teams distribute private(I,i1,j1,zs0) OMP_TARGET_TL
     do no = 1, Nb
        zs0 = (0.d0, 0.d0)
        !$omp parallel do private(I,i1,j1) reduction(+:zs0)
@@ -1796,7 +1797,7 @@ Contains
     Real (Kind=Kind(0.d0)) :: ns
     it = nt + 1
     ns = 2.d0
-    !$omp target teams distribute private(imj,no,no2,s1)
+    !$omp target teams distribute private(imj,no,no2,s1) OMP_TARGET_TL
     do m = 0, N*Nb*Nb - 1
        imj = mod(m,N) + 1; no = mod(m/N,Nb) + 1; no2 = m/(N*Nb) + 1
        s1 = (0.d0, 0.d0)
@@ -1813,7 +1814,7 @@ Contains
        tacc(imj,it,no,no2,k) = tacc(imj,it,no,no2,k) + s1*cmplx(wr,wi,kind(0.d0))
     enddo
     if (sub /= OBS_TDIMER) return
-    !$omp target teams distribute private(I,i1,j1,zs0)
+    !$omp target teams distribute private(I,i1,j1,zs0) OMP_TARGET_TL
     do no = 1, Nb
        zs0 = (0.d0, 0.d0)
        !$omp parallel do private(I,i1,j1) reduction(+:zs0)
@@ -1836,7 +1837,7 @@ Contains
     Integer, intent(in) :: bd(N,Nb,2)
     Integer :: m, imj, no, no2, I, J
     Complex (Kind=Kind(0.d0)) :: s1, zs0
-    !$omp target teams distribute private(imj,no,no2,s1)
+    !$omp target teams distribute private(imj,no,no2,s1) OMP_TARGET_TL
     do m = 0, N*Nb*Nb - 1
        imj = mod(m,N) + 1; no = mod(m/N,Nb) + 1; no2 = m/(N*Nb) + 1
        s1 = (0.d0, 0.d0)
@@ -1848,7 +1849,7 @@ Contains
        !$omp end parallel do
        acc(imj,1,no,no2,k) = acc(imj,1,no,no2,k) + s1*cmplx(wr,wi,kind(0.d0))
     enddo
-    !$omp target teams distribute private(I,zs0)
+    !$omp target teams distribute private(I,zs0) OMP_TARGET_TL
     do no = 1, Nb
        zs0 = (0.d0, 0.d0)
        !$omp parallel do private(I) reduction(+:zs0)
@@ -1870,7 +1871,7 @@ Contains
     Integer :: m, imj, no, no2, I, J, it
     Complex (Kind=Kind(0.d0)) :: s1, zs0
     it = nt + 1
-    !$omp target teams distribute private(imj,no,no2,s1)
+    !$omp target teams distribute private(imj,no,no2,s1) OMP_TARGET_TL
     do m = 0, N*Nb*Nb - 1
        imj = mod(m,N) + 1; no = mod(m/N,Nb) + 1; no2 = m/(N*Nb) + 1
        s1 = (0.d0, 0.d0)
@@ -1887,7 +1888,7 @@ Contains
        tacc(imj,it,no,no2,k) = tacc(imj,it,no,no2,k) + s1*cmplx(wr,wi,kind(0.d0))
     enddo
     if (sub /= OBS_TDIMER) return
-    !$omp target teams distribute private(I,zs0)
+    !$omp target teams distribute private(I,zs0) OMP_TARGET_TL
     do no = 1, Nb
        zs0 = (0.d0, 0.d0)
        !$omp parallel do private(I) reduction(+:zs0)
@@ -1931,7 +1932,7 @@ Contains
     Integer :: I
     Complex (Kind=Kind(0.d0)) :: z
     s = (0.d0, 0.d0)
-    !$omp target teams distribute parallel do private(z) reduction(+:s)
+    !$omp target teams distribute parallel do private(z) reduction(+:s) OMP_TARGET_TL
     do I = 1, N
        z = (1.d0, 0.d0) - 2.d0*((1.d0, 0.d0) - Gm(I,I,1))
        s = s + z**nsun*real(ob_w(I), kind(0.d0))
@@ -1964,7 +1965,7 @@ Contains
     Complex (Kind=Kind(0.d0)) :: s1, z, a, b, zs0
     Real (Kind=Kind(0.d0)) :: zr, zim
     if (sub == OBS_GSIGN) then
-       !$omp target teams distribute private(s1)
+       !$omp target teams distribute private(s1) OMP_TARGET_TL
        do imj = 1, N
           s1 = (0.d0, 0.d0)
           !$omp parallel do private(I,J,a) reduction(+:s1)
@@ -1978,7 +1979,7 @@ Contains
        enddo
        return
     endif
-    !$omp target teams distribute private(s1)
+    !$omp target teams distribute private(s1) OMP_TARGET_TL
     do imj = 1, N
        s1 = (0.d0, 0.d0)
        !$omp parallel do private(I,J,a,b,z) reduction(+:s1)
@@ -1998,7 +1999,7 @@ Contains
        acc(imj,1,1,1,k) = acc(imj,1,1,1,k) + s1*cmplx(wr,wi,kind(0.d0))
     enddo
     zs0 = (0.d0, 0.d0)
-    !$omp target teams distribute parallel do private(a) reduction(+:zs0)
+    !$omp target teams distribute parallel do private(a) reduction(+:zs0) OMP_TARGET_TL
     do I = 1, N
        a = (1.d0, 0.d0) - 2.d0*((1.d0, 0.d0) - Gm(I,I,1))
        zs0 = zs0 + a**nsun*real(ob_w(N*N + I), kind(0.d0))
@@ -2030,7 +2031,7 @@ Contains
     Real (Kind=Kind(0.d0)), intent(in) :: X(nx)             ! sign table X(n,n) (ph), else unused
     Integer :: i, j
     Complex (Kind=Kind(0.d0)) :: z
-    !$omp target teams distribute parallel do collapse(2) private(z)
+    !$omp target teams distribute parallel do collapse(2) private(z) OMP_TARGET_TL
     do j = 1, n
        do i = 1, n
           if (ph) then
@@ -2069,7 +2070,7 @@ Contains
     Integer :: i, j
     Complex (Kind=Kind(0.d0)) :: a, b
     Real (Kind=Kind(0.d0)) :: x1
-    !$omp target teams distribute parallel do collapse(2) private(a, b, x1)
+    !$omp target teams distribute parallel do collapse(2) private(a, b, x1) OMP_TARGET_TL
     do j = 1, n
        do i = 1, n
           if (ph) then
