@@ -90,6 +90,10 @@ st, summ = g.parse_ctest(log_wrap)
 check("ctest: wrapped failure line", st.get("54-fuzz-baseline") == "Failed" and st.get("55-fuzz") == "Passed", str(st))
 st, _ = g.parse_ctest("  1/1 Test   #1: gpu-a .......   Passed    0.31 sec\nThe following tests FAILED:\n\t  1 - gpu-a (Timeout)\n")
 check("ctest: FAILED list wins over a Passed status", st.get("gpu-a") == "Failed", str(st))
+# the three ways ctest prints a test that did not run (ctest 3.x/4.x output)
+st, _ = g.parse_ctest("1/3 Test #1: a ....***Skipped   0.01 sec\n2/3 Test #2: b ....***Not Run (Disabled)   0.00 sec\n"
+                      "3/3 Test #3: c ....***Not Run   0.00 sec\n")
+check("ctest: skipped, disabled and not run statuses", st == {"a": "Skipped", "b": "Not Run", "c": "Not Run"}, str(st))
 
 # yaml subset of test_specs.yaml: anchors, aliases, merge keys, lists of mappings
 text = """t1:
@@ -122,10 +126,10 @@ def results():
     out = []
     for kind, label in g.required():
         out.append({"check": kind, "label": label, "commit": "abc", "gate_sha": g.gate_sha(), "planted": None,
-                    "passed": True, "summary": "", "seconds": 1.0, "machine": "m"})
+                    "passed": True, "ran": True, "summary": "", "seconds": 1.0, "machine": "m"})
     for kind, plant in g.REQUIRED_PLANTS:
         out.append({"check": kind, "label": "x", "commit": "abc", "gate_sha": g.gate_sha(), "planted": plant,
-                    "passed": False, "summary": "", "seconds": 1.0, "machine": "m"})
+                    "passed": False, "ran": True, "summary": "", "seconds": 1.0, "machine": "m"})
     return out
 
 
@@ -145,6 +149,16 @@ check("report: a planted defect that passed is red", not g.decide(r)[0])
 r = results()
 r[-1]["gate_sha"] = "other"
 check("report: planted evidence of another gate version is red", not g.decide(r)[0])
+r = results()
+r[-1]["ran"] = False   # e.g. the planted ctest defect whose build failed: the check never ran, so it was not seen failing
+ok, lines = g.decide(r)
+check("report: a planted defect whose check did not run is no evidence", not ok
+      and any(g.REQUIRED_PLANTS[-1][1] in l and "NO (check did not run)" in l for l in lines), str(lines[-3:])[:300])
+r = results()
+r[0].update(passed=False, ran=False)
+ok, lines = g.decide(r)
+check("report: a required check that did not run is shown as SKIPPED, red", not ok
+      and any(l.startswith("| %s | %s | SKIPPED" % (r[0]["check"], r[0]["label"])) for l in lines), str(lines[:8])[:300])
 
 # results round-trip through the files the parts write
 with tempfile.TemporaryDirectory() as d:
@@ -209,12 +223,104 @@ with tempfile.TemporaryDirectory() as d:
     check("machine: a skipped test's file says skipped", tests.get("extra-test", {}).get("status") == "skipped",
           str(tests.get("extra-test"))[:200])
     check("machine: a skipped test is not a pass of the verdict", bool(v) and v["passed"] is False and p.returncode != 0)
+    check("machine: the verdict lists the test as skipped", bool(v) and v["skipped"] == ["extra-test"]
+          and v["failed"] == [], str(v)[:300])
+    cf = os.path.join(d, "results", "ctest-%s.json" % (v["label"] if v else "x"))
+    ct = json.load(open(cf)) if os.path.exists(cf) else {}
+    check("machine: the ctest result lists the test as skipped, not as failed", ct.get("skipped") == ["extra-test"]
+          and ct.get("failed") == [] and "skipped: extra-test" in ct.get("summary", ""), str(ct)[:400])
+    check("machine: the ctest result says the check ran", ct.get("ran") is True, str(ct.get("ran")))
 
 with tempfile.TemporaryDirectory() as d:
     src = fake_tree(d)
     open(os.path.join(src, "Makefile"), "w").write("lib ana program:\n\tfalse\n")
     p, tests, v = machine(d, src, "--compiler", "GNU", "--mode", "noMPI")
     check("machine: a failed build -> verdict fail, nonzero exit", bool(v) and v["passed"] is False and p.returncode != 0)
+
+# ed part: a stand-in ALF (a script that writes Ener_scal at the ED energy, -1.5 +- 0.001 per bin) and two tests in
+# test_specs.yaml. A test left out by --only did not run: it is listed as skipped and the result is no pass (and, as
+# the check did not come to its decision for every test, no planted evidence either)
+ED_SPECS = """t1:
+  ham_name: "Hubbard"
+  ed_energy: -1.5
+  max_sigma: 3
+  max_delta: 0.01
+  sim_dicts:
+    - &p
+      ham_U: 4.0
+      NBin: 10
+      dtau: 0.1
+    - <<: *p
+      dtau: 0.05
+t2:
+  ham_name: "Hubbard"
+  ed_energy: -1.5
+  max_sigma: 3
+  max_delta: 0.01
+  sim_dicts:
+    - *p
+    - <<: *p
+      dtau: 0.05
+"""
+
+
+def ed_tree(root):
+    src = os.path.join(root, "src")
+    os.makedirs(os.path.join(src, "testsuite", "test_vs_ed"))
+    os.makedirs(os.path.join(src, "Scripts_and_Parameters_files", "Start"))
+    open(os.path.join(src, "testsuite", "test_vs_ed", "test_specs.yaml"), "w").write(ED_SPECS)
+    open(os.path.join(src, "Scripts_and_Parameters_files", "Start", "parameters"), "w").write(
+        '&VAR_ham_name\nham_name = "x"\n/\n&VAR_QMC\nDtau = 0.1d0\nNBin = 5\n/\n&VAR_Hubbard\nham_U = 1.d0\n/\n')
+    open(os.path.join(src, "Scripts_and_Parameters_files", "Start", "seeds"), "w").write("1\n2\n")
+    open(os.path.join(src, "GATE_COMMIT"), "w").write("c0ffee1\n")
+    exe = os.path.join(root, "fake_alf.sh")
+    open(exe, "w").write("#!/bin/sh\nfor i in 1 2 3 4 5 6 7 8 9 10; do\n  if [ $((i % 2)) = 0 ]; then e=-1.501; "
+                         "else e=-1.499; fi\n  echo \"  1  $e  1.0\" >> Ener_scal\ndone\n")
+    os.chmod(exe, 0o755)
+    return src, exe
+
+
+def ed(root, *opts):
+    src, exe = ed_tree(root)
+    res = os.path.join(root, "results")
+    p = subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "release_gate.py"), "ed",
+                        "--src", src, "--work", os.path.join(root, "work"), "--results", res, "--exe", exe, "--label", "x",
+                        "--allow-host", *opts], capture_output=True, text=True)
+    r = g.load_results([res]) if os.path.isdir(res) else []
+    return p, r[0] if r else {}
+
+
+with tempfile.TemporaryDirectory() as d:
+    p, r = ed(d)
+    check("ed: both tests at the ED energy pass", r.get("passed") is True and r.get("ran") is True,
+          (str(r.get("summary")) + p.stderr)[-300:])
+with tempfile.TemporaryDirectory() as d:
+    p, r = ed(d, "--only", "t1")
+    check("ed: a test left out by --only is listed as skipped", r.get("skipped") == ["t2"]
+          and "skipped" in r.get("summary", ""), str(r)[:300])
+    check("ed: a test left out by --only makes the result no pass", r.get("passed") is False and r.get("ran") is False,
+          str(r)[:300])
+
+# planted defect skip-test (ticket #87): it patches the CMakeLists.txt that defines its test, so the test runs, passes
+# and ctest reports it skipped; the planted ctest run shows the ctest check fails on a skip
+plant = g.SOURCE_PLANTS.get("skip-test", [(None, None, "", 0)])[0]
+here = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
+target = open(os.path.join(here, plant[0])).read() if plant[0] else ""
+name = (plant[2].split("set_tests_properties(")[1].split()[0]) if "set_tests_properties(" in plant[2] else "?"
+check("plant skip-test: its test is defined in the file it patches", g.PLANTS.get("skip-test", ("",))[0] == "ctest"
+      and "add_test(NAME %s " % name in target and "SKIP_RETURN_CODE 0" in plant[2], "%s %s" % (plant[0], name))
+
+# KNOWN_ISSUES RG5: a run that hits --timeout is a failed run with its reason, not a traceback without a result file
+with tempfile.TemporaryDirectory() as d:
+    src, exe = ed_tree(d)
+    open(exe, "w").write("#!/bin/sh\nsleep 20\n")
+    res = os.path.join(d, "results")
+    p = subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "release_gate.py"), "ed",
+                        "--src", src, "--work", os.path.join(d, "work"), "--results", res, "--exe", exe, "--label", "x",
+                        "--allow-host", "--timeout", "1"], capture_output=True, text=True)
+    r = (g.load_results([res]) or [{}])[0] if os.path.isdir(res) else {}
+    check("run: a timeout gives a failed result, no traceback", "Traceback" not in p.stderr and r.get("passed") is False
+          and r.get("ran") is False and "timeout" in r.get("summary", ""), (str(r)[:200] + p.stderr[-200:]))
 
 print("FAILED: %d" % len(FAILED))
 sys.exit(1 if FAILED else 0)

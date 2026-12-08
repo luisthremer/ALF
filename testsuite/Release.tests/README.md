@@ -19,6 +19,13 @@ All non-planted results must come from one commit (`GATE_COMMIT` written by `pac
 `PLANTS` must have been seen failing its check with the same version of the gate (sha256 of `release_gate.py`). A change
 of the gate script therefore needs the planted-defect runs again.
 
+Skips are skips (ticket #87). Every result file has `ran`: whether the check came to its decision. A check that did not
+run is never a pass: the report shows it as `SKIPPED` and stays red, and a planted defect counts as seen failing only if
+its check ran (a planted `ctest` run whose build failed is no evidence). Not run means: `ctest` without a ctest summary
+(no build), `stats` with a GPU or CPU run that stopped, `ed` with an in-scope test left out by `--only` (listed in
+`skipped`) or a test whose runs did not all finish. The `ctest` result lists its tests by kind: `failed`, `skipped`,
+`not_run`. A run that hits `--timeout` is stopped with rc 124 and fails its check with the reason (KNOWN_ISSUES RG5).
+
 ## Statistics
 
 - Quantities per model: energy (`Ener_scal`; Spin_Peierls `Pot_scal`, Z2_Matter `Flux_scal`), density correlation
@@ -104,7 +111,7 @@ MPI and STAB variants: build with the variant's configure line (label `a30-mpi`,
 `measure --model Hubbard --label a30-mpi --mpiexec "mpiexec -n 2"` and `compare` against the default CPU measurement.
 
 Planted defects (`--plant ID`, the result is marked and counts only as evidence): `syntax` and `cpu-weight` (source
-patches, `build`), `no-exact` (`build --ctest`), `global-moves` (`coverage`), `host-backend` (`coverage` with a GPU=host
+patches, `build`), `no-exact` and `skip-test` (`build --ctest` or `machine`), `global-moves` (`coverage`), `host-backend` (`coverage` with a GPU=host
 build), `shift-coupling` and `stale-seeds` (`measure`), `device-update` (source patch of the device local update,
 `build`, then `measure` with that build), `ed-shift-U` (`ed`), `process-file` (`clean`).
 
