@@ -21,7 +21,15 @@ add_test(NAME exact-enum-vs-qmc
   COMMAND ${PYTHON_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/hubbard_enum_vs_qmc.py ${PROG_DIR}/ALF.out ${START_DIR})
 add_test(NAME exact-enum-control-U
   COMMAND ${PYTHON_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/hubbard_enum_vs_qmc.py ${PROG_DIR}/ALF.out ${START_DIR} --control U)
+# HMC on continuous fields against the Fock-space reference (KNOWN_ISSUES HE1, #106); the reference code checked against the enumeration
+add_test(NAME exact-fock-vs-enum
+  COMMAND ${PYTHON_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/ref_hubbard_fock.py --check)
+add_test(NAME exact-hmc-vs-exact
+  COMMAND ${PYTHON_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/hmc_vs_exact.py ${PROG_DIR}/ALF.out ${START_DIR})
+add_test(NAME exact-hmc-control-U
+  COMMAND ${PYTHON_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/hmc_vs_exact.py ${PROG_DIR}/ALF.out ${START_DIR} --control U)
 set_tests_properties(exact-u0-free-fermions exact-u0-control-mu exact-u0-control-beta exact-enum-vs-qmc exact-enum-control-U
+  exact-fock-vs-enum exact-hmc-vs-exact exact-hmc-control-U
   PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=1" TIMEOUT 300)
 
 # MALA (sequential, global tau, global) against exact diagonalisation at the run's dtau (KNOWN_ISSUES CI-2, ticket #102); the control moves the

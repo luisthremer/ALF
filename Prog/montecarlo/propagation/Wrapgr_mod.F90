@@ -53,7 +53,6 @@ Module Wrapgr_mod
        &                    LOCAL_SLICE_END, LOCAL_SWEEP_END, LOCAL_SLICE_ENTER, LOCAL_G_SAVE, LOCAL_G_RESTORE
   use upgrade_mod, only: Upgrade2
   use Langevin_HMC_mod, only: Calculate_Force
-  Use Natural_Constants, only: Eps_small
 
   Implicit none
 
@@ -63,8 +62,18 @@ Module Wrapgr_mod
   
   !> Privat 
   Complex (Kind=Kind(0.d0)),  private, allocatable ::  GR_ST(:,:,:)
+  !> Wrapgr_Random_update skips a global tau proposal with T0_Proposal_ratio <= TAU_MOVE_T0_MIN.  The value of ALF master
+  !> ("Zero = 10D-8", i.e. 1e-7); it was Eps_small (1e-10) from 1e8333e3 to ticket #107 (KNOWN_ISSUES M8).
+  Real (Kind=Kind(0.d0)), parameter, private :: TAU_MOVE_T0_MIN = 1.d-7
   
 Contains
+
+  !> Whether Wrapgr_Random_update attempts a global tau proposal with this T0_Proposal_ratio.
+  Logical function Wrapgr_tau_move_attempted(T0_Proposal_ratio)
+    Real (Kind=Kind(0.d0)), intent(in) :: T0_Proposal_ratio
+    Wrapgr_tau_move_attempted = T0_Proposal_ratio > TAU_MOVE_T0_MIN
+  end function Wrapgr_tau_move_attempted
+
 !--------------------------------------------------------------------
 !> @author 
 !> ALF-project
@@ -498,7 +507,6 @@ Contains
     Character (Len=64)        :: Mode
     Integer,      allocatable :: Flip_list(:)
     Complex (Kind=Kind(0.d0)), allocatable :: Flip_value(:), Flip_value_st(:)
-    Real    (Kind=Kind(0.d0)), parameter :: Zero = Eps_small
 
     Allocate ( Flip_list(Size(Op_V,1)), Flip_value(Size(Op_V,1)), Flip_value_st(Size(Op_V,1)) )
 
@@ -506,7 +514,7 @@ Contains
        ! New configuration
        Call ham%Global_move_tau(T0_Proposal_ratio, S0_ratio,  Flip_list, Flip_length,Flip_value,ntau )
        !Write(6,*)  "Calling global move",  m, Flip_list(1), nsigma(Flip_list(1),ntau),Flip_value(1)
-       If ( T0_Proposal_ratio  >  Zero )  Then
+       If ( Wrapgr_tau_move_attempted(T0_Proposal_ratio) )  Then
           ! Order the list
           Call wrapgr_sort(Flip_length,Flip_list,Flip_value)
           If ( Flip_length > 1 ) then
