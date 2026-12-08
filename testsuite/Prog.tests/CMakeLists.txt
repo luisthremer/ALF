@@ -376,6 +376,16 @@ else()
       ENVIRONMENT "OMP_NUM_THREADS=1" TIMEOUT 60)
   endforeach()
 
+  # Ticket #107 (KNOWN_ISSUES M8): global tau proposals with T0_Proposal_ratio <= 1e-7 are skipped, as on master
+  add_executable(76-global-tau-threshold 76-global-tau-threshold.F90)
+  target_compile_options(76-global-tau-threshold PRIVATE ${FLAG_LIST})
+  target_include_directories(76-global-tau-threshold PRIVATE "${PROG_DIR}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+  target_link_libraries(76-global-tau-threshold ${prog_objects} ${LIB_LIST})
+  add_test(NAME 76-global-tau-threshold COMMAND 76-global-tau-threshold)   # no MPI call (as 67)
+  set_tests_properties(76-global-tau-threshold PROPERTIES PASS_REGULAR_EXPRESSION "PASS: 76-global-tau-threshold"
+    FAIL_REGULAR_EXPRESSION "FAIL" TIMEOUT 60)
+
   # Terminate_on_error flushes stdout/stderr before MPI_ABORT (KNOWN_ISSUES.md, CI1).
   add_executable(63-terminate-flush 63-terminate-flush.F90)
   target_compile_options(63-terminate-flush PRIVATE ${FLAG_LIST})
