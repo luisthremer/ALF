@@ -9,7 +9,7 @@ has the build, each part writes one result file (JSON), and `report` reads them 
 | check | labels | passes when |
 |---|---|---|
 | `build` | `gnu-cpu`, `intel-cpu`, `max1550`, `a30` | `configure.sh <config>` and `make lib program` succeed, `Prog/ALF.out` exists |
-| `ctest` | the same four | the full ctest with `ALF_EXACT_TESTS=ON`: no test failed or not run, every exact test (free fermions, enumeration, fixed configuration, global move, their controls) present and passed |
+| `ctest` | the same four | the full ctest with `ALF_EXACT_TESTS=ON`: no test failed or not run, every exact test (free fermions, enumeration, fixed configuration, global move, MALA against ED, their controls) present and passed |
 | `coverage` | `max1550`, `a30` | each of the 7 supported models, Ltau 1 and 0, `coverage_strict = .true.`, `Sequential_scheme = "auto"`: exit 0, a device backend in the DEVICE COVERAGE box, no `HOST VARIANT` entry, line `Host variants: 0` |
 | `stats` | `<gpu>/<model>` for the 7 models, `<gpu>-mpi/Hubbard`, `<gpu>-stab3/Hubbard`, `<gpu>-log/Hubbard` | GPU run against a CPU run (GNU build), same parameters, fresh seeds on both sides: Hotelling T² of the four means, p ≥ 0.0027 (two-sided 3 sigma) |
 | `ed` | `max1550`, `a30` | `test_vs_ed` tests in device scope: energy extrapolated in dtau², within `max_delta` and `max_sigma` of exact diagonalisation (criteria of `testsuite/test_vs_ed/analysis.py`) |
