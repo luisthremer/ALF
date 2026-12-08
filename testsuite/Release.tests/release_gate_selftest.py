@@ -8,6 +8,7 @@ import hashlib
 import json
 import math
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -277,6 +278,47 @@ with tempfile.TemporaryDirectory() as d:
           str(v)[:300])
     check("machine: verdict lists the failed device checks", bool(v) and {"device-coverage", "device-stats-Hubbard"}
           <= set(v["failed"]), str(v and v["failed"]))
+
+# remote (ticket #90): ship a packed tree to GPU machines over ssh, run the machine gate there under the machine's GPU
+# lock, fetch the results, remove the remote run folder; the next machine of --try when one refuses (A30 busy -> RTX
+# 4060). Driven with a stand-in ssh that runs the command locally with HOME = <root>/<host>, so every host has its own home.
+with tempfile.TemporaryDirectory() as d:
+    import fcntl
+    import tarfile
+    env = fake_smi(d, [])
+    src = fake_tree(d)
+    here = os.path.dirname(os.path.abspath(__file__))
+    for sub, f in (("Release.tests", "release_gate.py"), ("Accel.tests", "coverage_matrix.py")):   # as in a packed tree
+        os.makedirs(os.path.join(src, "testsuite", sub), exist_ok=True)
+        shutil.copy(os.path.join(here, "..", sub, f), os.path.join(src, "testsuite", sub, f))
+    tar = os.path.join(d, "alf.tar.gz")
+    with tarfile.open(tar, "w:gz") as t:
+        t.add(src, arcname=".")
+    ssh = os.path.join(d, "bin", "ssh")
+    open(ssh, "w").write('#!/bin/sh\nh=$1; shift\nmkdir -p "%s/$h"\nHOME="%s/$h" exec /bin/bash -c "$*"\n' % (d, d))
+    os.chmod(ssh, 0o755)
+    host = {"base": "~/gate", "lock": "~/gpu.lock", "setup": "", "args": ["--compiler", "GNU", "--mode", "noMPI"]}
+    hosts = os.path.join(d, "hosts.json")
+    json.dump({"busy": host, "free": host}, open(hosts, "w"))
+    os.makedirs(os.path.join(d, "busy"))
+    holder = open(os.path.join(d, "busy", "gpu.lock"), "a")
+    fcntl.flock(holder, fcntl.LOCK_EX)    # the A30 is busy
+    res = os.path.join(d, "remote-results")
+    p = subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "release_gate.py"),
+                        "remote", "--tar", tar, "--hosts", hosts, "--try", "busy,free", "--results", res, "--ssh", ssh,
+                        "--poll", "1", "--", "--jobs", "2"], capture_output=True, text=True, env=env, timeout=300)
+    holder.close()
+    rv = json.load(open(os.path.join(res, "remote.json"))) if os.path.exists(os.path.join(res, "remote.json")) else {}
+    check("remote: busy machine refused, next one ran -> exit 0", p.returncode == 0, (p.stdout + p.stderr)[-400:])
+    check("remote: the refusal is recorded with its message", [x.get("host") for x in rv.get("tried", [])] ==
+          ["busy", "free"] and "held" in rv["tried"][0].get("message", ""), str(rv)[:300])
+    vf = os.path.join(res, "free", "results", "verdict.json")
+    check("remote: verdict of the machine that ran fetched", os.path.exists(vf) and json.load(open(vf))["passed"])
+    check("remote: verdict holds the machine's lock", os.path.exists(vf) and json.load(open(vf))["gpu_lock"] ==
+          "~/gpu.lock")
+    left = [h for h in ("busy", "free") if os.path.isdir(os.path.join(d, h, "gate")) and
+            os.listdir(os.path.join(d, h, "gate"))]
+    check("remote: no run folder left on either machine", not left, str(left))
 
 print("FAILED: %d" % len(FAILED))
 sys.exit(1 if FAILED else 0)

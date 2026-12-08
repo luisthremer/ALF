@@ -874,6 +874,79 @@ def device_checks(a, exe):
     return out
 
 
+def rpath(path):
+    """a path for the remote shell: ~/x as "$HOME"/x, everything else quoted"""
+    return '"$HOME"/' + shlex.quote(path[2:]) if path.startswith("~/") else shlex.quote(path)
+
+
+def part_remote(a):
+    """machine gate on another machine over ssh (ticket #90): for each host of --try in turn: copy the packed tree (from
+    `pack`) into a new run folder under the host's base, start the machine gate there detached (nohup) with the host's
+    GPU lock, setup and arguments plus the common ones after --, poll for its exit status, fetch results/ and gate.log
+    into RESULTS/<host>/, remove the run folder. A host that refuses (exit REFUSED: lock held, foreign GPU process) hands
+    over to the next host; the first host that runs decides the exit status. RESULTS/remote.json lists every try."""
+    hosts = json.load(open(a.hosts))
+    ssh = shlex.split(a.ssh)
+    rid = "gate-%s-%d" % (time.strftime("%Y%m%d-%H%M%S"), os.getpid())
+    os.makedirs(a.results, exist_ok=True)
+    tried, rc = [], REFUSED
+
+    def sh(host, cmd, **kw):
+        return subprocess.run(ssh + [host, cmd], capture_output=True, **kw)
+
+    for host in a.try_hosts.split(","):
+        h = hosts[host]
+        rdir = rpath(h["base"].rstrip("/") + "/" + rid)
+        args = ["--gpu-lock", h["lock"]] + (["--setup", h["setup"]] if h.get("setup") else []) + h.get("args", []) \
+            + [x for x in a.machine_args if x != "--"]
+        gate = ("python3 src/testsuite/Release.tests/release_gate.py machine --src src --work work --results results "
+                + " ".join(shlex.quote(x) for x in args))
+        t0, entry = time.time(), {"host": host, "folder": h["base"].rstrip("/") + "/" + rid}
+        try:
+            p = sh(host, "mkdir -p %s && cat > %s/alf.tar.gz" % (rdir, rdir), stdin=open(a.tar, "rb"))
+            if p.returncode:
+                raise RuntimeError("copy failed: %s" % p.stderr.decode(errors="replace").strip()[-300:])
+            start = ("cd %s && mkdir src && tar xzf alf.tar.gz -C src && rm alf.tar.gz && (nohup sh -c %s >/dev/null 2>&1 "
+                     "</dev/null &)" % (rdir, shlex.quote(gate + " > gate.log 2>&1; echo $? > rc")))
+            p = sh(host, start)
+            if p.returncode:
+                raise RuntimeError("start failed: %s" % p.stderr.decode(errors="replace").strip()[-300:])
+            print("%s: machine gate started in %s" % (host, entry["folder"]), flush=True)
+            code = ""
+            while not code:
+                if time.time() - t0 > a.max_hours * 3600:
+                    raise RuntimeError("no exit status after %g h; run folder left in place" % a.max_hours)
+                time.sleep(a.poll)
+                code = sh(host, "cat %s/rc 2>/dev/null" % rdir, text=True).stdout.strip()
+            rc = int(code)
+            out = os.path.join(a.results, host)
+            shutil.rmtree(out, ignore_errors=True)
+            os.makedirs(out)
+            f = sh(host, "cd %s && tar czf - results gate.log 2>/dev/null" % rdir)
+            subprocess.run(["tar", "xzf", "-", "-C", out], input=f.stdout, check=False)
+            log = open(os.path.join(out, "gate.log"), errors="replace").read() if os.path.exists(
+                os.path.join(out, "gate.log")) else ""
+            line = [x for x in log.splitlines() if x.startswith(("VERDICT", "REFUSED"))]
+            entry.update(rc=rc, message=line[-1] if line else log.strip()[-300:])
+        except (RuntimeError, OSError, ValueError, subprocess.SubprocessError) as e:
+            rc = 1
+            entry.update(rc=rc, message="%s: %s" % (type(e).__name__, e))
+            if "left in place" in str(e):
+                entry["cleaned"] = False
+        if entry.get("cleaned") is None:
+            entry["cleaned"] = sh(host, "rm -rf %s" % rdir).returncode == 0
+        entry["seconds"] = round(time.time() - t0, 1)
+        tried.append(entry)
+        print("%s: rc %s - %s (run folder %s)" % (host, entry["rc"], entry["message"],
+                                                  "removed" if entry["cleaned"] else "NOT removed"), flush=True)
+        if entry["rc"] != REFUSED:
+            break
+    json.dump({"tried": tried, "rc": rc, "tar": a.tar}, open(os.path.join(a.results, "remote.json"), "w"), indent=1)
+    if rc == REFUSED:
+        print("REFUSED on every machine of --try (%s)" % a.try_hosts)
+    sys.exit(rc)
+
+
 def part_coverage(a):
     commit = commit_of(a.src)
     t0, bad, n, dev = time.time(), [], 0, True
@@ -1144,6 +1217,16 @@ def main():
     p.add_argument("--allow-host", action="store_true", help="a host build (for trying the part, never for the gate)")
     p = common(sub.add_parser("clean"), run=False)
     p.add_argument("--tree", required=True)
+    p = sub.add_parser("remote", help="machine gate on GPU machines over ssh, next machine when one refuses")
+    p.add_argument("--tar", required=True, help="the packed tree (pack --out)")
+    p.add_argument("--hosts", required=True, help="JSON: host -> {base, lock, setup, args} (machine options of the host)")
+    p.add_argument("--try", dest="try_hosts", required=True, help="hosts in order, comma separated (nividia,maksim)")
+    p.add_argument("--results", required=True)
+    p.add_argument("--ssh", default="timeout 900 ssh -o BatchMode=yes -o ConnectTimeout=30",
+                   help="ssh command (every call under timeout)")
+    p.add_argument("--poll", type=float, default=120, help="seconds between polls of the remote exit status")
+    p.add_argument("--max-hours", type=float, default=12)
+    p.add_argument("machine_args", nargs=argparse.REMAINDER, help="-- then machine options common to all hosts")
     p = sub.add_parser("report")
     p.add_argument("results_in", nargs="+")
     p.add_argument("--out", default="")
@@ -1159,7 +1242,7 @@ def main():
             a.part, (a.part,)):
         raise SystemExit("plant %s belongs to the check %s" % (a.plant, PLANTS[a.plant][0]))
     {"pack": part_pack, "build": part_build, "coverage": part_coverage, "measure": part_measure, "compare": part_compare,
-     "ed": part_ed, "clean": part_clean, "report": part_report, "machine": part_machine}[a.part](a)
+     "ed": part_ed, "clean": part_clean, "report": part_report, "machine": part_machine, "remote": part_remote}[a.part](a)
 
 
 if __name__ == "__main__":
