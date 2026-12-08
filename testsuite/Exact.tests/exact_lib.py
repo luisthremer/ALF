@@ -1,12 +1,20 @@
 """Helpers of the exact-numerics tests (stdlib only): write a parameter file, run ALF.out in a scratch directory, read the bins of a
 scalar observable, jackknife.  The Hubbard model of Prog/Hamiltonians/Hamiltonian_Hubbard_smod.F90 is meant throughout."""
-import math, os, re, shutil, subprocess, sys, tempfile
+import math, os, random, re, shutil, subprocess, sys, tempfile
 
 def run_alf(exe, start, edits, label, keep=False):
-    """Copy the Start parameters and seeds, apply the namelist edits, run exe; returns the run directory (the caller removes it)."""
+    """Copy the Start parameters and seeds, apply the namelist edits, run exe; returns the run directory (the caller removes it).
+    With $ALF_TEST_SEED set (the pipeline's rerun of a statistical failure, ticket #89) the seeds are fresh: as many as in Start,
+    drawn from a generator seeded with ALF_TEST_SEED and the label (reproducible from the seed the pipeline reports)."""
     d = tempfile.mkdtemp(prefix="exact_%s_" % label)
     for f in ("parameters", "seeds"):
         shutil.copy(os.path.join(start, f), d)
+    if os.environ.get("ALF_TEST_SEED"):
+        n = len(open(os.path.join(start, "seeds")).read().split())
+        rng = random.Random("%s:%s" % (os.environ["ALF_TEST_SEED"], label))
+        seeds = [rng.randrange(1, 2 ** 30) for _ in range(n)]
+        open(os.path.join(d, "seeds"), "w").write("\n".join(map(str, seeds)) + "\n")
+        print("%s: fresh seeds from ALF_TEST_SEED=%s: %s" % (label, os.environ["ALF_TEST_SEED"], " ".join(map(str, seeds[:8]))))
     p = os.path.join(d, "parameters")
     t = open(p).read()
     accel = {k: v for k, v in edits.items() if k in ("Sequential_scheme", "N_delay")}   # acceleration file (ADR 0004)

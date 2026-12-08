@@ -11,6 +11,12 @@ file per request; failed/: the run itself broke, e.g. gh or git), runs/<id>/ (re
 claims a request by renaming it; it runs the gate under the lock of the request's GPU (locks/<gpu>.lock, or --lock
 FILE), so two requests for one GPU run one after the other, whatever the number of workers.
 `gh` is $ALF_PIPELINE_GH (default gh), the repository --repo (default luisthremer/ALF).
+
+Failure rule (ticket #89): a run whose only failures are statistical tests (STATISTICAL) is rerun with fresh seeds
+($ALF_TEST_SEED for the testsuite), up to ATTEMPTS runs; every attempt keeps its result files (runs/<id>/attempt-<k>/)
+and is listed in the result block. A pass after a failure gives a PASS block that still lists the failed attempts.
+After ATTEMPTS failed runs an issue with the evidence is opened and the block says FAIL. Any other failure is not
+rerun.
 See README.md, section "Pipeline manager"."""
 import argparse
 import fcntl
@@ -18,6 +24,7 @@ import glob
 import json
 import os
 import re
+import secrets
 import shutil
 import subprocess
 import sys
@@ -31,6 +38,10 @@ import release_gate as g  # noqa: E402
 QUEUE = os.path.expanduser(os.environ.get("ALF_PIPELINE_DIR", "~/.alf-pipeline"))
 GH = os.environ.get("ALF_PIPELINE_GH", "gh")
 DEVICE_GPUS = ("nvidia", "amd", "intel")
+# ctest tests that pass or fail by a statistical threshold on Monte Carlo data (a chance failure is possible); they take
+# fresh seeds from $ALF_TEST_SEED (Exact.tests/exact_lib.py). Every other test is deterministic: its failure is never rerun.
+STATISTICAL = ("exact-enum-vs-qmc", "exact-enum-control-U")
+ATTEMPTS = 4
 BLOCK = re.compile(r"<!-- pipeline-result label=(\S+) commit=(\w+) verdict=(\w+) -->.*?<!-- /pipeline-result -->\n?",
                    re.S)
 
@@ -100,17 +111,72 @@ def export(req, src):
     open(os.path.join(src, "GATE_COMMIT"), "w").write(sha + "\n")
 
 
-def block(req, res, rc, log):
-    """the result block: verdict line, counts, run fields, failed tests, a table of all per-test files"""
+def verdict(res):
     vf = os.path.join(res, "verdict.json")
-    v = json.load(open(vf)) if os.path.exists(vf) else None
+    return json.load(open(vf)) if os.path.exists(vf) else None
+
+
+def passed(req, v, rc):
+    return bool(v and v["passed"] and rc == 0 and v["commit"] == req["commit"])
+
+
+def statistical_only(req, v):
+    """the run failed, and only in statistical tests (build ok, nothing skipped or not run)"""
+    return bool(v and v["commit"] == req["commit"] and v["tests"] and v["failed"] and set(v["failed"]) <= set(STATISTICAL)
+                and not v["skipped"] and not v["not_run"])
+
+
+def seed_text(seed):
+    return "ALF_TEST_SEED=%d (fresh)" % seed if seed else "Start seeds (Scripts_and_Parameters_files/Start/seeds)"
+
+
+def test_seeds(res, names):
+    """{test: seeds field of its result file} of the named tests"""
+    out = {}
+    for n in names:
+        f = os.path.join(res, "tests", re.sub(r"[^\w.+-]", "_", n) + ".json")
+        out[n] = json.load(open(f))["seeds"] if os.path.exists(f) else None
+    return out
+
+
+def ctest_output(log, name):
+    """the --output-on-failure text of one test in a ctest log (from its result line to the next test line)"""
+    out, keep = [], False
+    for line in log.splitlines():
+        if re.match(r"\s*\d+/\d+ Test\s+#\d+: ", line):
+            keep = re.match(r"\s*\d+/\d+ Test\s+#\d+: %s \." % re.escape(name), line) is not None
+        if keep:
+            out.append(line)
+    return "\n".join(out)[-3000:]
+
+
+def attempt_lines(attempts):
+    """one line per attempt: seeds, verdict, failed tests with their seeds, result folder"""
+    out = []
+    for k, at in enumerate(attempts, 1):
+        v = at["verdict"]
+        out.append("- attempt %d: %s: %s - %s; failed: %s; result files `%s`" % (
+            k, seed_text(at["seed"]), "PASS" if at["passed"] else "FAIL", v["summary"] if v else "no verdict file",
+            ", ".join("%s seeds `%s`" % (n, json.dumps(sd)) for n, sd in at["seeds"].items()) or "none", at["dir"]))
+    return out
+
+
+def block(req, res, rc, log, attempts=(), issue=""):
+    """the result block: verdict line, counts, run fields, failed tests, a table of all per-test files; with more than
+    one attempt (failure rule) every attempt, and the issue opened after the last one"""
+    v = verdict(res)
     label = v["label"] if v else "-".join(x for x in (req["compiler"], req["mode"], req["stab"], "gpu" + req["gpu"])
                                           if x).lower()
-    ok = bool(v and v["passed"] and rc == 0 and v["commit"] == req["commit"])
+    ok = passed(req, v, rc) and not issue
     out = ["<!-- pipeline-result label=%s commit=%s verdict=%s -->" % (label, req["commit"], "PASS" if ok else "FAIL"),
            "**Machine gate `%s`** (pipeline request `%s`)" % (label, req["id"]), "",
            "VERDICT %s: %s (%s, commit %s) - %s" % (label, "PASS" if ok else "FAIL", v["machine"] if v else "?",
                                                    req["commit"], v["summary"] if v else "no verdict file, exit %d" % rc)]
+    if issue:
+        out += ["", "**Statistical test failed in %d runs with different seeds: %s. Not merged.**" % (len(attempts), issue)]
+    if len(attempts) > 1:
+        out += ["", "Attempts (failure rule, ticket #89: a statistical failure is rerun with fresh seeds):"]
+        out += attempt_lines(attempts)
     if v:
         out.append("compiler %s, mode %s%s, GPU %s, %s" % (v["compiler"], v["mode"], ", stab " + v["stab"] if v["stab"]
                                                           else "", v["gpu"], v.get("date", "")))
@@ -143,25 +209,87 @@ def put_block(req, label, text):
         os.remove(f.name)
 
 
+def gate_run(req, a, src, d, seed):
+    """one machine gate run on src into d/work, d/results with $ALF_TEST_SEED = seed (0: the tests' own seeds);
+    returns results folder, exit code, gate log, ctest log (both kept in d)"""
+    work, res = os.path.join(d, "work"), os.path.join(d, "results")
+    cmd = [sys.executable, a.gate, "machine", "--src", src, "--work", work, "--results", res, "--compiler",
+           req["compiler"], "--mode", req["mode"], "--gpu", req["gpu"], "--jobs", str(req["jobs"])]
+    cmd += ["--stab", req["stab"]] if req["stab"] else []
+    cmd += ["--setup", req["setup"]] if req["setup"] else []
+    env = {k: v for k, v in os.environ.items() if k != "ALF_TEST_SEED"}
+    if seed:
+        env["ALF_TEST_SEED"] = str(seed)
+    p = subprocess.run(cmd, capture_output=True, text=True, env=env)
+    log = p.stdout + p.stderr
+    open(os.path.join(d, "gate.log"), "w").write(log)
+    ctl = sorted(glob.glob(os.path.join(work, "build-*", "gate_ctest.log")))
+    ctest_log = open(ctl[0], errors="replace").read() if ctl else ""
+    open(os.path.join(d, "gate_ctest.log"), "w").write(ctest_log)
+    if not a.keep:
+        shutil.rmtree(work, ignore_errors=True)
+    return res, p.returncode, log, ctest_log
+
+
+def open_issue(req, label, attempts):
+    """GitHub issue with the evidence of a statistical failure in every attempt; returns its URL"""
+    names = sorted({n for at in attempts for n in at["verdict"]["failed"]})
+    title = "Statistical test %s failed %d runs: PR #%s (%s, commit %s)" % (
+        ", ".join(names), len(attempts), req["pr"], label, req["commit"][:12])
+    text = ["Opened by the pipeline manager (`testsuite/Release.tests/pipeline.py`, failure rule of ticket #89).", "",
+            "PR #%s, branch `%s`, commit %s, configuration `%s` (compiler %s, mode %s%s, GPU %s), request `%s`." % (
+                req["pr"], req["branch"], req["commit"], label, req["compiler"], req["mode"],
+                ", stab " + req["stab"] if req["stab"] else "", req["gpu"], req["id"]), "",
+            "## What was seen", "",
+            "The statistical test(s) %s failed in all %d runs: the first run with the Start seeds, the others with "
+            "fresh seeds. A chance failure of a 3-4 sigma test is rare, so %d in a row point to a real deviation. "
+            "The PR is not merged until this is understood." % (", ".join(names), len(attempts), len(attempts)), "",
+            "## Attempts (seeds, result)", ""] + attempt_lines(attempts)
+    text += ["", "## Evidence (ctest output of the failed tests)", ""]
+    for k, at in enumerate(attempts, 1):
+        for n in at["verdict"]["failed"]:
+            text += ["<details><summary>attempt %d: %s</summary>" % (k, n), "", "```",
+                     ctest_output(at["ctest_log"], n) or "(no ctest output found)", "```", "", "</details>", ""]
+    text += ["The result files and logs of every attempt stay on `%s` in the folders named above." %
+             attempts[-1]["verdict"]["machine"]]
+    with tempfile.NamedTemporaryFile("w", suffix=".md", delete=False) as f:
+        f.write("\n".join(text) + "\n")
+    try:
+        return gh("issue", "create", "-R", req["repo"], "--title", title, "--body-file", f.name).strip().split()[-1]
+    finally:
+        os.remove(f.name)
+
+
 def run_one(path, a):
     req = json.load(open(path))
     d = q("runs", req["id"])
-    src, work, res = (os.path.join(d, x) for x in ("src", "work", "results"))
+    src = os.path.join(d, "src")
     lock = req["lock"] or q("locks", "%s.lock" % req["gpu"])
-    print("run %s: PR #%s at %s, waiting for lock %s" % (req["id"], req["pr"], req["commit"][:12], lock), flush=True)
-    with (g.GpuLock(lock) if req["gpu"] in DEVICE_GPUS else FileLock(lock)):
-        export(req, src)
-        cmd = [sys.executable, a.gate, "machine", "--src", src, "--work", work, "--results", res, "--compiler",
-               req["compiler"], "--mode", req["mode"], "--gpu", req["gpu"], "--jobs", str(req["jobs"])]
-        cmd += ["--stab", req["stab"]] if req["stab"] else []
-        cmd += ["--setup", req["setup"]] if req["setup"] else []
-        p = subprocess.run(cmd, capture_output=True, text=True)
-    log = p.stdout + p.stderr
-    open(os.path.join(d, "gate.log"), "w").write(log)
+    attempts, issue = [], ""
+    for k in range(1, ATTEMPTS + 1):
+        seed = 0 if k == 1 else secrets.randbelow(2 ** 30 - 1) + 1     # first run: the tests' own seeds
+        ad = os.path.join(d, "attempt-%d" % k)
+        os.makedirs(ad, exist_ok=True)
+        print("run %s: PR #%s at %s, attempt %d (%s), waiting for lock %s" % (
+            req["id"], req["pr"], req["commit"][:12], k, seed_text(seed), lock), flush=True)
+        with (g.GpuLock(lock) if req["gpu"] in DEVICE_GPUS else FileLock(lock)):
+            if not os.path.isdir(src):
+                export(req, src)
+            res, rc, log, ctest_log = gate_run(req, a, src, ad, seed)
+        v = verdict(res)
+        ok = passed(req, v, rc)
+        attempts.append(dict(seed=seed, dir=ad, verdict=v, passed=ok, ctest_log=ctest_log,
+                             seeds=test_seeds(res, v["failed"] if v else [])))
+        if ok or not statistical_only(req, v):
+            break
+        print("run %s: attempt %d failed in statistical tests only: %s" % (req["id"], k, ", ".join(v["failed"])),
+              flush=True)
+    else:
+        issue = open_issue(req, v["label"], attempts)
+        print("run %s: %d failed runs, issue %s" % (req["id"], ATTEMPTS, issue), flush=True)
     if not a.keep:
         shutil.rmtree(src, ignore_errors=True)
-        shutil.rmtree(work, ignore_errors=True)
-    label, text = block(req, res, p.returncode, log)
+    label, text = block(req, res, rc, log, attempts, issue)
     put_block(req, label, text)
     os.rename(path, q("done", os.path.basename(path)))
     print(text.splitlines()[3], flush=True)

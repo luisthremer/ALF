@@ -34,7 +34,7 @@ of the gate script therefore needs the planted-defect runs again.
   correction for the estimated covariance; per-quantity z values are reported.
 - Statistics per model: 40 sweeps x 44 bins, more where the planted coupling shift was not seen otherwise (LRC,
   Spin_Peierls, Z2_Matter: `STATS_EDITS`). The coupling of Spin_Peierls is J = (Jx, Jy); the plant shifts both.
-- A failed statistical check is investigated, never re-run until green.
+- A failed statistical check of this report is investigated, never re-run until green. (The pipeline manager's rerun rule for the statistical ctest tests, ticket #89, is a separate rule, see below.)
 - Null calibration (two CPU runs with fresh seeds, gate settings): see the PR of #59 for the p-values.
 
 ## Machine gate (spec luisthremer/ALF#82, ticket #86)
@@ -80,8 +80,16 @@ python3 testsuite/Release.tests/pipeline.py check --pr N     # merge check: exit
   runs one gate at a time. On a shared GPU machine pass `--lock <the machine's GPU lock file>`.
 - `check` refuses a PR without a result block for its head commit, with a block only for another commit, or with a
   failing block. A new push therefore needs a new `submit`.
+- Failure rule (ticket #89): a failed test is investigated and fixed. Only a run whose failures are all statistical
+  tests (`STATISTICAL` in `pipeline.py`: `exact-enum-vs-qmc`, `exact-enum-control-U`; nothing skipped or not run) is
+  rerun, with fresh seeds (`$ALF_TEST_SEED`, read by `Exact.tests/exact_lib.py`; the first run uses the Start seeds),
+  up to 4 runs. Each attempt keeps its folder `runs/<id>/attempt-<k>/` (result files, gate and ctest log), and the
+  result block lists every attempt with its seeds. A pass after a failure gives a PASS block that still lists the
+  failed attempts (look at them). After the fourth failed run the manager opens a GitHub issue (what was seen, seeds,
+  attempts, ctest output of the failed tests) and the block says FAIL with the issue link: `check` refuses the merge.
+  Any other failure is never rerun.
 - Queue folder: `$ALF_PIPELINE_DIR` (default `~/.alf-pipeline`); GitHub CLI: `$ALF_PIPELINE_GH` (default `gh`).
-- Self-test with a stub `gh` and a stub gate, plus one run of the real gate on a stand-in tree: `pipeline_selftest.py`
+- Self-test with a stub `gh` and a stub gate (also a planted statistical failure), plus one run of the real gate on a stand-in tree: `pipeline_selftest.py`
   (ctest `pipeline-selftest`).
 
 ## Running
