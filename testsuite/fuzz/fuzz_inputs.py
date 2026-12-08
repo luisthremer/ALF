@@ -13,10 +13,11 @@ The outcome is classified:
   nan      rc 0, but NaN/Inf in info or an observable file
   runs     rc 0 with finite output
 
-A case expects "stop" (bad input) or "run" (valid input). FAIL = a stop case that crashes, hangs,
+A case expects "stop" (bad input) or "run" (valid input); "stop-nml" is "stop" with gfortran and "stop?" with
+--lenient-namelist (runtimes that accept nonconforming namelist input, KNOWN_ISSUES RG1). FAIL = a stop case that crashes, hangs,
 runs out of memory or runs on; or a run case that does not finish cleanly.
 
-Usage: fuzz_inputs.py ALF_DIR ALF_EXE WORK_DIR [--only CASE,CASE,...] [--hdf5 [--h5fc PATH]] [--timeout S] [--mem-gb G]
+Usage: fuzz_inputs.py ALF_DIR ALF_EXE WORK_DIR [--only CASE,CASE,...] [--hdf5 [--h5fc PATH]] [--timeout S] [--mem-gb G] [--lenient-namelist]
 """
 import argparse
 import math
@@ -190,17 +191,17 @@ TEXT_CASES = [
     ("par_no_VAR_Hubbard", "stop", ptext(lambda t: drop_namelist(t, "VAR_Hubbard"))),
     ("par_no_VAR_ham_name", "stop", ptext(lambda t: drop_namelist(t, "VAR_ham_name"))),
     ("par_truncated_in_QMC", "stop", ptext(lambda t: t[:t.index("NSweep")])),
-    ("par_no_slash_QMC", "stop", ptext(lambda t: re.sub(r"(?s)(&VAR_QMC.*?)\n/", r"\1\n", t, count=1))),
+    ("par_no_slash_QMC", "stop-nml", ptext(lambda t: re.sub(r"(?s)(&VAR_QMC.*?)\n/", r"\1\n", t, count=1))),
     ("par_bom", "stop?", ptext(lambda t: "﻿" + t)),
     # --- parameters: unknown keys, wrong types
     ("par_unknown_key_QMC", "stop", ptext(lambda t: add_to_namelist(t, "VAR_QMC", "Nswep = 3"))),
     ("par_unknown_key_lattice", "stop", ptext(lambda t: add_to_namelist(t, "VAR_lattice", "L3 = 4"))),
     ("par_unknown_key_Hubbard", "stop", ptext(lambda t: add_to_namelist(t, "VAR_Hubbard", "ham_J = 1.0"))),
-    ("par_L1_real", "stop", p(L1="4.5")),
+    ("par_L1_real", "stop-nml", p(L1="4.5")),
     ("par_L1_string", "stop", p(L1='"four"')),
     ("par_L1_huge", "stop", p(L1="99999999999")),
     ("par_Beta_string", "stop", p(Beta="abc")),
-    ("par_Mz_int", "stop", p(Mz="7")),
+    ("par_Mz_int", "stop-nml", p(Mz="7")),
     ("par_NSweep_real", "stop", p(NSweep="1e3")),
     ("par_ham_name_unknown", "stop", p(ham_name='"Hubard"')),
     ("par_ham_name_empty", "stop", p(ham_name='""')),
@@ -355,18 +356,24 @@ H5_CASES = [
 
 # ---------------------------------------------------------------------------------------------
 
+# Linux: RLIMIT_DATA (heap and private writable mappings, Linux >= 4.7), not RLIMIT_AS: the CUDA driver reserves address space
+# far beyond 2 GB, and under RLIMIT_AS = 2 GB a GPU=nvidia ALF.out on the RTX 4060 spun in the kernel before reading its input
+# (KNOWN_ISSUES MG2).  Elsewhere RLIMIT_AS (macOS cannot set it: the memory cases are skipped there).
+MEM_RLIMIT = resource.RLIMIT_DATA if sys.platform.startswith("linux") else resource.RLIMIT_AS
+
+
 def limit(mem_gb):
     def fn():
         b = int(mem_gb * 2**30)
         try:
-            resource.setrlimit(resource.RLIMIT_AS, (b, b))
+            resource.setrlimit(MEM_RLIMIT, (b, b))
         except (ValueError, OSError):
             pass  # macOS: RLIMIT_AS cannot be set; the memory cases are skipped there (MEM_LIMIT)
     return fn
 
 
 def mem_limit_works():
-    probe = "import resource; resource.setrlimit(resource.RLIMIT_AS, (2**31, 2**31))"
+    probe = "import resource; resource.setrlimit(%d, (2**31, 2**31))" % MEM_RLIMIT
     return subprocess.run([sys.executable, "-c", probe], capture_output=True).returncode == 0
 
 
@@ -440,7 +447,11 @@ def classify(d, timeout, mem_gb, exe):
     return "runs", rc, text
 
 
-def verdict(expect, kind):
+def verdict(expect, kind, lenient_namelist=False):
+    if expect == "stop-nml":
+        # nonconforming namelist input (KNOWN_ISSUES RG1): gfortran stops; ifx and nvfortran accept it as an extension
+        # (a group ends at the next "&", 4.5 is read as 4, nvfortran reads 7 as .true.), so there a clean run is fine too
+        expect = "stop?" if lenient_namelist else "stop"
     if expect == "run":
         return "ok" if kind == "runs" else "FAIL"
     if expect == "stop":
@@ -503,6 +514,8 @@ def main():
     ap.add_argument("--only", default="", help="comma-separated case names")
     ap.add_argument("--hdf5", action="store_true", help="ALF_EXE is an HDF5 build: run the HDF5 cases")
     ap.add_argument("--h5fc", default="", help="h5fc of the HDF5 that ALF was built with (default: PATH, then ALF_DIR/HDF5)")
+    ap.add_argument("--lenient-namelist", action="store_true",
+                    help="the Fortran runtime accepts nonconforming namelist input (not gfortran): stop-nml cases may run")
     ap.add_argument("--timeout", type=float, default=60)
     ap.add_argument("--mem-gb", type=float, default=2.0)
     args = ap.parse_args()
@@ -535,7 +548,7 @@ def main():
             shutil.copy(os.path.join(args.alf, "Scripts_and_Parameters_files", "Start", "seeds"), d)
         setup(d, base_text(args.alf), ctx)
         kind, rc, text = classify(d, args.timeout, args.mem_gb, exe)
-        v = verdict(expect, kind)
+        v = verdict(expect, kind, args.lenient_namelist)
         n_fail += v == "FAIL"
         msg = text if kind in ("nan", "frozen") else first_message(text)
         print("%-26s %-6s %-7s rc=%-4s %-4s %s" % (name, expect, kind, rc, v, msg), flush=True)
