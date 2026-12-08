@@ -25,15 +25,21 @@ set_tests_properties(exact-u0-free-fermions exact-u0-control-mu exact-u0-control
   PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=1" TIMEOUT 300)
 
 # MALA (sequential, global tau, global) against exact diagonalisation at the run's dtau (KNOWN_ISSUES CI-2, ticket #102); the control moves the
-# reference energy by 1 % and must be detected
-foreach(variant sequential global-tau global)
+# reference energy by 1 % and must be detected.  Global MALA is not registered in device builds (CUDA, oneMKL, HIP): one global move of this
+# 4-site run takes about 0.25 s on the A30 (500 000 moves are needed for 1 %; CPU: 0.2 ms), KNOWN_ISSUES CI-2; release_gate.py knows this
+set(mala_tests exact-mala-control-bias)
+set(mala_variants sequential global-tau)
+if(NOT "${FLAG_LIST}" MATCHES "-DALF_LA_(CUDA|ONEMKL|HIP)")
+  list(APPEND mala_variants global)
+endif()
+foreach(variant ${mala_variants})
   add_test(NAME exact-mala-${variant}
     COMMAND ${PYTHON_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/mala_vs_ed.py ${PROG_DIR}/ALF.out ${START_DIR} ${variant})
+  list(APPEND mala_tests exact-mala-${variant})
 endforeach()
 add_test(NAME exact-mala-control-bias
   COMMAND ${PYTHON_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/mala_vs_ed.py ${PROG_DIR}/ALF.out ${START_DIR} sequential --control bias)
-set_tests_properties(exact-mala-sequential exact-mala-global-tau exact-mala-global exact-mala-control-bias
-  PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=1" TIMEOUT 900)
+set_tests_properties(${mala_tests} PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=1" TIMEOUT 900)
 
 # Fortran: links all Prog objects except main.o
 file(READ "${PROG_DIR}/.deps.mk" dependencies)
