@@ -21,6 +21,9 @@ Program  test
   Integer :: Ndim = 16, Seed_Vec(1), I, I1, nth
   Complex(Kind =Kind(0.d0)), allocatable :: TMP(:,:),  TMP1(:,:),  TmpR(:,:), TmpL(:,:)
   Real(Kind =Kind(0.d0)) :: Diff
+  ! #92: the reconstruction U D V (V^dagger for side l) must equal the product of the random matrices up to
+  ! rounding. Diff is the largest element error divided by the largest element of the product.
+  Real(Kind =Kind(0.d0)), parameter :: Tol = 1.d-12
 
   allocate (TMP(Ndim,Ndim), TMP1(Ndim,Ndim), TmpL(Ndim,Ndim), TmpR(Ndim,Ndim) )
   call  udvr%alloc(Ndim)
@@ -49,7 +52,12 @@ Program  test
      Call Mmult(Tmp1, Tmp,TmpR)
      TmpR = Tmp1
      Call Check_udv(TmpR, udvr, diff)
+     Diff = Diff/maxval(abs(TmpR))
      Write(6,*) 'Right: ', Diff
+     If (Diff > Tol) then
+        Write(6,*) 'ERROR: UDV (side r) does not reproduce the product, step ', nth
+        Stop 2
+     endif
      
      Call MMULT(Tmp1,Tmp,udvl%U)
      udvl%U = Tmp1
@@ -57,9 +65,15 @@ Program  test
      Call Mmult(Tmp1, Tmp,TmpL)
      TmpL = Tmp1
      Call Check_udv(TmpL, udvl, diff)
+     Diff = Diff/maxval(abs(TmpL))
      Write(6,*) 'Left: ', Diff
+     If (Diff > Tol) then
+        Write(6,*) 'ERROR: UDV (side l) does not reproduce the product, step ', nth
+        Stop 3
+     endif
   Enddo
   !call udvr%print()
+  Write(6,*) 'SUCCESS'
 
 end Program test
 
