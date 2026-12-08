@@ -70,8 +70,8 @@ python3 testsuite/Release.tests/release_gate.py machine --src . --work W --resul
 - MPI modes (ticket #91): `MPI`, `Tempering` and `PP` run the same full ctest with the exact tests. The exact tests start
   ALF under `mpiexec` (CMake `find_package(MPI)`): MPI with one process, Tempering with two processes at the same
   parameters (`mpi_per_parameter_set = 1`, exchange steps of Start on), PP with one process and `Temp_0/parameters`
-  (`Exact.tests/exact_lib.py`). Intel MPI and ifx: `--compiler IntelLLVM --setup "source /opt/intel/oneapi/setvars.sh"`.
-  Only HDF5 builds refuse the exact tests.
+  (`Exact.tests/exact_lib.py`). ifx with Intel MPI: `--compiler IntelLLVM` (`ALF_FC="mpiifort -fc=ifx"`; the testsuite
+  splits it into compiler and flags). Only HDF5 builds refuse the exact tests.
 - Every verdict (`not_local` in `verdict.json`, and the output) lists the pipeline configurations the gate cannot
   reproduce on our machines (`NOT_LOCAL`: classic ifort, PGI 24.9 and 21.3, HDF5 builds); only GitHub builds them.
 
@@ -103,6 +103,10 @@ with the host's `lock`, `setup` and `args` from the hosts file plus the options 
 fetches `results/` and `gate.log` into `R/<host>/` and removes the folder (one checkout and one build per run, nothing
 left behind). A host that refuses (exit 3) hands over to the next one; `R/remote.json` lists every try with its message.
 The hosts file of our machines is `docs/ai/readability/gate_hosts.json`.
+CPU entries (ticket #91) name their machine with `ssh` and have no `lock`: `melmac` (GNU, Open MPI), `melmac-ifx` (ifx,
+Intel MPI), `intel-gnu` (GNU, Open MPI), `intel-ifx` (ifx 2026.2, Intel MPI); the mode goes after `--`, e.g.
+`remote --tar alf.tar.gz --hosts docs/ai/readability/gate_hosts.json --try melmac --results R -- --mode Tempering --jobs 8`
+(melmac: at most 48 cores over all runs, look at the load first).
 
 ## Pipeline manager (ticket #88): submit, check
 

@@ -382,6 +382,19 @@ with tempfile.TemporaryDirectory() as d:
     left = [h for h in ("busy", "free") if os.path.isdir(os.path.join(d, h, "gate")) and
             os.listdir(os.path.join(d, h, "gate"))]
     check("remote: no run folder left on either machine", not left, str(left))
+    # ticket #91: a CPU entry of a machine (several entries per machine: "ssh" names the machine) without a GPU lock, the
+    # mode given after --
+    json.dump({"free-cpu": {"ssh": "free", "base": "~/cpugate", "args": ["--compiler", "GNU", "--gpu", "none"]}},
+              open(hosts, "w"))
+    res = os.path.join(d, "remote-cpu")
+    p = subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "release_gate.py"),
+                        "remote", "--tar", tar, "--hosts", hosts, "--try", "free-cpu", "--results", res, "--ssh", ssh,
+                        "--poll", "1", "--", "--mode", "MPI", "--jobs", "2"], capture_output=True, text=True, env=env,
+                       timeout=300)
+    vf = os.path.join(res, "free-cpu", "results", "verdict.json")
+    v = json.load(open(vf)) if os.path.exists(vf) else {}
+    check("remote: CPU entry runs on its ssh machine, no lock", p.returncode == 0 and v.get("mode") == "MPI"
+          and not v.get("gpu_lock") and os.path.isdir(os.path.join(d, "free", "cpugate")), (p.stdout + p.stderr)[-400:])
 
 # ed part: a stand-in ALF (a script that writes Ener_scal at the ED energy, -1.5 +- 0.001 per bin) and two tests in
 # test_specs.yaml. A test left out by --only did not run: it is listed as skipped and the result is no pass (and, as
