@@ -9,6 +9,25 @@ if(NOT PYTHON_EXECUTABLE)
   message(FATAL_ERROR "Exact tests require Python 3")
 endif()
 enable_testing()
+# MPI builds (ticket #91): ALF.out and the Fortran tests run under mpiexec; exact_lib.py reads ALF_TEST_BUILD and ALF_TEST_MPIEXEC
+# (TEMPERING: two processes at the same parameters, PARALLEL_PARAMS: one process with Temp_0/parameters)
+set(test_env "OMP_NUM_THREADS=1")
+set(launch)
+if("${FLAG_LIST}" MATCHES "-DMPI")
+  find_package(MPI REQUIRED COMPONENTS Fortran)
+  if("${FLAG_LIST}" MATCHES "-DPARALLEL_PARAMS")
+    set(build PARALLEL_PARAMS)
+  elseif("${FLAG_LIST}" MATCHES "-DTEMPERING")
+    set(build TEMPERING)
+  else()
+    set(build MPI)
+  endif()
+  list(APPEND test_env "ALF_TEST_BUILD=${build}" "ALF_TEST_MPIEXEC=${MPIEXEC_EXECUTABLE} ${MPIEXEC_PREFLAGS} ${MPIEXEC_NUMPROC_FLAG}")
+  # no core binding: Open MPI (4: OMPI_, 5: PRTE_) and Intel MPI bind each one-process mpiexec to the same core, so the tests that
+  # ctest -j runs side by side shared one core (melmac: 5-7x slower, exact-hmc-vs-exact past its timeout)
+  list(APPEND test_env "OMPI_MCA_hwloc_base_binding_policy=none" "PRTE_MCA_hwloc_default_binding_policy=none" "I_MPI_PIN=0")
+  set(launch ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 1 ${MPIEXEC_PREFLAGS})
+endif()
 
 # Python: U = 0 free fermions, enumeration references (finite dtau) and atomic limit
 add_test(NAME exact-u0-free-fermions
@@ -30,7 +49,7 @@ add_test(NAME exact-hmc-control-U
   COMMAND ${PYTHON_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/hmc_vs_exact.py ${PROG_DIR}/ALF.out ${START_DIR} --control U)
 set_tests_properties(exact-u0-free-fermions exact-u0-control-mu exact-u0-control-beta exact-enum-vs-qmc exact-enum-control-U
   exact-fock-vs-enum exact-hmc-vs-exact exact-hmc-control-U
-  PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=1" TIMEOUT 300)
+  PROPERTIES ENVIRONMENT "${test_env}" TIMEOUT 300)
 
 # MALA (sequential, global tau, global) against exact diagonalisation at the run's dtau (KNOWN_ISSUES CI-2, ticket #102); the control moves the
 # reference energy by 1 % and must be detected.  Global MALA is not registered in device builds (CUDA, oneMKL, HIP): one global move of this
@@ -47,7 +66,7 @@ foreach(variant ${mala_variants})
 endforeach()
 add_test(NAME exact-mala-control-bias
   COMMAND ${PYTHON_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/mala_vs_ed.py ${PROG_DIR}/ALF.out ${START_DIR} sequential --control bias)
-set_tests_properties(${mala_tests} PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=1" TIMEOUT 900)
+set_tests_properties(${mala_tests} PROPERTIES ENVIRONMENT "${test_env}" TIMEOUT 900)
 
 # Fortran: links all Prog objects except main.o
 file(READ "${PROG_DIR}/.deps.mk" dependencies)
@@ -65,13 +84,13 @@ foreach(prog exact-fixed-config exact-global-move)
   target_include_directories(${prog} PRIVATE "${PROG_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
   target_link_libraries(${prog} ${prog_objects} ${LIB_LIST})
 endforeach()
-file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/fixed-config" "${CMAKE_CURRENT_BINARY_DIR}/global-move" "${CMAKE_CURRENT_BINARY_DIR}/global-move-control")
+file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/fixed-config" "${CMAKE_CURRENT_BINARY_DIR}/global-move/Temp_0" "${CMAKE_CURRENT_BINARY_DIR}/global-move-control/Temp_0")
 configure_file(${START_DIR}/seeds ${CMAKE_CURRENT_BINARY_DIR}/global-move/seeds COPYONLY)
 configure_file(${START_DIR}/seeds ${CMAKE_CURRENT_BINARY_DIR}/global-move-control/seeds COPYONLY)
-add_test(NAME exact-fixed-config COMMAND exact-fixed-config WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/fixed-config")
-add_test(NAME exact-fixed-config-control-field COMMAND exact-fixed-config field WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/fixed-config")
-add_test(NAME exact-fixed-config-control-ratio COMMAND exact-fixed-config ratio WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/fixed-config")
-add_test(NAME exact-global-move COMMAND exact-global-move WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/global-move")
-add_test(NAME exact-global-move-control COMMAND exact-global-move control WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/global-move-control")
+add_test(NAME exact-fixed-config COMMAND ${launch} $<TARGET_FILE:exact-fixed-config> WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/fixed-config")
+add_test(NAME exact-fixed-config-control-field COMMAND ${launch} $<TARGET_FILE:exact-fixed-config> field WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/fixed-config")
+add_test(NAME exact-fixed-config-control-ratio COMMAND ${launch} $<TARGET_FILE:exact-fixed-config> ratio WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/fixed-config")
+add_test(NAME exact-global-move COMMAND ${launch} $<TARGET_FILE:exact-global-move> WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/global-move")
+add_test(NAME exact-global-move-control COMMAND ${launch} $<TARGET_FILE:exact-global-move> control WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/global-move-control")
 set_tests_properties(exact-fixed-config exact-fixed-config-control-field exact-fixed-config-control-ratio exact-global-move exact-global-move-control
-  PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=1" TIMEOUT 120)
+  PROPERTIES ENVIRONMENT "${test_env}" TIMEOUT 120)

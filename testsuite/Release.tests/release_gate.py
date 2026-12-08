@@ -62,6 +62,13 @@ EXACT_TESTS = ("exact-u0-free-fermions", "exact-u0-control-mu", "exact-u0-contro
                "exact-mala-sequential", "exact-mala-global-tau", "exact-mala-global", "exact-mala-control-bias")
 # exact tests that device builds (GPU=nvidia, intel, amd) do not register: global MALA is too slow on the device for its statistics (CI-2)
 HOST_ONLY_EXACT = ("exact-mala-global",)
+# pipeline configurations (.github/workflows/tests.yml, tests-broad.yml) the machine gate cannot reproduce on our machines
+# (ticket #91; checked 2026-12-08): only GitHub builds them. The gate names them in every verdict.
+NOT_LOCAL = ("classic ifort (MACHINE Intel; CI images bookworm-intel-2024.2, bullseye-intel): oneAPI 2025.3 (melmac) and "
+             "2026.2 (intel) have ifx only",
+             "PGI 24.9 (MACHINE PGI; CI image bookworm-pgi-24-09) and PGI 21.3 (bullseye-pgi-21-03): local NVHPC is 25.5 "
+             "(maksim) and 26.11 (nividia)",
+             "HDF5 builds (CI config HDF5): the machine gate has no HDF5 option, the exact tests read the text bin files")
 
 
 def required():
@@ -813,10 +820,13 @@ def part_machine(a):
     v = dict(check="machine", passed=passed, summary="build %s; ctest: %s" % (
         "ok" if rb["passed"] else "FAILED", ", ".join("%d %s" % (len(by[k]), k) for k in sorted(by)) or "no tests"),
         tests=len(cases), failed=by.get("failed", []), skipped=by.get("skipped", []), not_run=by.get("not run", []),
-        build=rb["summary"], ctest=rc["summary"] if rc else "", seconds=round(time.time() - t0, 1), **same)
+        build=rb["summary"], ctest=rc["summary"] if rc else "", seconds=round(time.time() - t0, 1), not_local=list(NOT_LOCAL),
+        **same)
     json.dump(v, open(os.path.join(a.results, "verdict.json"), "w"), indent=1)
     print("VERDICT %s: %s (%s, commit %s) - %s" % (a.label, "PASS" if passed else "FAIL", same["machine"], same["commit"],
                                                   v["summary"]))
+    print("Configurations not reproduced locally (only GitHub builds them):\n" + "".join("  - %s\n" % x for x in NOT_LOCAL),
+          end="")
     sys.exit(0 if passed else 1)
 
 

@@ -208,6 +208,18 @@ with tempfile.TemporaryDirectory() as d:
         if v and os.path.exists(os.path.join(d, "work", "build-" + v["label"], "configured_with")) else ""
     check("machine: configure.sh called with compiler, mode and GPU", configured.split()[:2] == ["GNU", "noMPI"]
           and "GPU=host" in configured.split(), configured)
+    # ticket #91: the gate names the pipeline configurations that only GitHub builds (classic ifort, PGI 24.9), in the verdict
+    # file and in its output, so a green machine gate is not read as covering them
+    nl = (v or {}).get("not_local", [])
+    check("machine: verdict lists the configurations not reproduced locally",
+          any("ifort" in x for x in nl) and any("PGI 24.9" in x for x in nl), str(nl)[:300])
+    check("machine: output lists them", "not reproduced" in p.stdout and "PGI 24.9" in p.stdout, p.stdout[-400:])
+
+for mode in ("MPI", "Tempering", "PP"):   # ticket #91: the MPI modes run the full ctest with the exact tests, as noMPI
+    with tempfile.TemporaryDirectory() as d:
+        p, tests, v = machine(d, fake_tree(d), "--compiler", "GNU", "--mode", mode)
+        check("machine %s: all pass -> exit 0" % mode, p.returncode == 0, (p.stdout + p.stderr)[-400:])
+        check("machine %s: verdict mode" % mode, bool(v) and v["mode"] == mode and v["passed"] is True, str(v)[:200])
 
 with tempfile.TemporaryDirectory() as d:
     p, tests, v = machine(d, fake_tree(d, extra="false"), "--compiler", "GNU", "--mode", "noMPI")

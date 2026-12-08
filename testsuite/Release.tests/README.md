@@ -67,6 +67,13 @@ python3 testsuite/Release.tests/release_gate.py machine --src . --work W --resul
   every test file says `passed`. A skipped or not-run test is listed as such and makes the verdict fail.
 - `R/tests/` is rewritten on every run: one results folder per configuration.
 - The commit is `GATE_COMMIT` of the source tree (written by `pack`) or `git rev-parse HEAD` of `--src`.
+- MPI modes (ticket #91): `MPI`, `Tempering` and `PP` run the same full ctest with the exact tests. The exact tests start
+  ALF under `mpiexec` (CMake `find_package(MPI)`): MPI with one process, Tempering with two processes at the same
+  parameters (`mpi_per_parameter_set = 1`, exchange steps of Start on), PP with one process and `Temp_0/parameters`
+  (`Exact.tests/exact_lib.py`). Intel MPI and ifx: `--compiler IntelLLVM --setup "source /opt/intel/oneapi/setvars.sh"`.
+  Only HDF5 builds refuse the exact tests.
+- Every verdict (`not_local` in `verdict.json`, and the output) lists the pipeline configurations the gate cannot
+  reproduce on our machines (`NOT_LOCAL`: classic ifort, PGI 24.9 and 21.3, HDF5 builds); only GitHub builds them.
 
 ## Pipeline manager (ticket #88): submit, check
 
