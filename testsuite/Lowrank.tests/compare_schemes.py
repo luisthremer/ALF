@@ -341,6 +341,11 @@ def load_scenarios(path):
 # Z2_Matter "Error in field setup", Hubbard_Plain_Vanilla a BLAS argument error). In a TEMPERING build no
 # serial scenario is run at all (see runs_here): the exchange needs two replicas.
 NO_SINGLE_REPLICA = ("Z2_Matter", "Hubbard_Plain_Vanilla")
+def no_sequential_range(pars):
+    """The LRC model with Global_tau_moves sets Nt_sequential_end = 0 (Overide_global_tau_sampling_parameters): no vertex
+    gets a sequential update, every scheme runs the same chain and no low-rank operation happens (found by the low-rank
+    count check, #93)"""
+    return str(pars.get("Model", "")).upper() == "LRC" and bool(pars.get("Global_tau_moves"))
 
 
 def runs_here(sc, build, test_models):
@@ -379,6 +384,10 @@ def main():
     ap.add_argument("--test-models", action="store_true",
                     help="the executable contains the test models of testsuite/Lowrank.tests/models "
                          "(see add_test_models.sh); enables the scenarios that use them")
+    ap.add_argument("--gpu-build", action="store_true",
+                    help="the executable is a GPU build: every run with gpu_disable = .true., so that the low-rank schemes of "
+                         "lowrank_update_mod are compared (the device path takes the standard update for some scheme settings, "
+                         "KNOWN_ISSUES TA3; its low-rank update is compared with the host by gpu_e2e.py)")
     ap.add_argument("--quick", action="store_true",
                     help="only a representative subset: scenarios flagged quick and those needing MPI ranks")
     ap.add_argument("--report", default=None, help="write a markdown table of the results")
@@ -405,6 +414,9 @@ def main():
         pars = sc["pars"]
         if pars.get("Langevin") or pars.get("HMC") or pars.get("Sequential") is False:
             continue  # no sequential updates: nothing to compare
+        if no_sequential_range(pars):
+            plans.append((name, sc, "SKIP  %-34s no sequential range (LRC with Global_tau_moves): nothing to compare" % name))
+            continue
         mode = sc.get("mode", "serial")
         if not runs_here(sc, build, args.test_models):
             if not sc.get("testmodel"):
@@ -430,7 +442,10 @@ def main():
                 text, missing = make_text(template, rep, args.max_bins, n_stage[0])
                 if missing:
                     bad = "keys not in the parameter template: %s" % ", ".join(missing)
-                texts[label].append(with_scheme(text, scheme, nd))
+                text = with_scheme(text, scheme, nd)
+                if args.gpu_build:
+                    text = ACCEL_MARK.sub(lambda m: "! accel: %s; gpu_disable = .true." % m.group(1), text, count=1)
+                texts[label].append(text)
             if bad:
                 break
         plans.append((name, sc, {"mode": mode, "variants": variants, "texts": texts, "bad": bad, "mpi_per": mpi_per,

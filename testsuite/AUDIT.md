@@ -96,7 +96,7 @@ an old GitLab pipeline; not run).
 |---|---|---|---|
 | `36-lowrank-unit`, `-pending`, `-capacity` | real Upgrade2 / wraps against an exactly recomputed Green function; stop messages | REF / RULE | |
 | `slot-local-update` | delayed, submatrix, auto against standard through the slot, control row must differ | SELF | |
-| `lowrank-compare-schemes` (`compare_schemes.py --quick`) | delayed and submatrix against standard, fixed seeds: `confout` byte-identical, observables 1e-8 | SELF | fails when nothing was compared, a combination compared no number, or its info files report no low-rank proposal and accept (`Low-rank update counts` lines, #93); [CT4](../KNOWN_ISSUES.md) |
+| `lowrank-compare-schemes` (`compare_schemes.py --quick`) | delayed and submatrix against standard, fixed seeds: `confout` byte-identical, observables 1e-8 | SELF | fails when nothing was compared, a combination compared no number, or its info files report no low-rank proposal and accept (`Low-rank update counts` lines, #93); GPU builds run it with the device path off (`--gpu-build`: the device took the standard update for some settings, [TA3](../KNOWN_ISSUES.md)); `LRC` with Global_tau_moves has no sequential range and is skipped; [CT4](../KNOWN_ISSUES.md) |
 | `lowrank-compare-schemes-full` | every scenario, 2 bins | SELF | not run: `ALF_LOWRANK_FULL_TESTS` is set nowhere |
 | `52-global-tau-range` | Precision Green < 1e-8 with a partial sequential range, three schemes | RULE | |
 | `62-rank-r-precision` | Precision Green of delayed / submatrix at most 2x standard | SELF | |
