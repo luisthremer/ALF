@@ -124,6 +124,8 @@ OMP_NUM_THREADS=1 ctest --test-dir testsuite/tests -R exact --output-on-failure
   valgrind --leak-check=full --errors-for-leak-kinds=definite,indirect,possible --error-exitcode=1 ../../Prog/ALF.out`.
 
 ### testsuite/ contents
+- `testsuite/AUDIT.md`: per test directory what it compares against, backend, strength (independent reference /
+  self-consistency / rule / cannot fail) and pipeline; checked by ctest `audit-table`.
 - `CMakeLists.txt`: compiler/flags/libs from env (`ALF_FC`, `ALF_FLAGS_PROG`, `ALF_LIB`), fallback
   gfortran defaults. Subdirs: matmod.tests, Prog.tests, Analysis.tests; MALA.tests if `ALF_MALA_TESTS=ON`; Exact.tests if `ALF_EXACT_TESTS=ON`.
   Tests link the `.o` files of the normal make build → build first.
