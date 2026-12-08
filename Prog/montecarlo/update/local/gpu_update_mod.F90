@@ -60,6 +60,7 @@
 !> fault into the device update, ALF_GPU_FAULT=gtau skips the G restore of a rejected multi-flip global tau move (negative controls).
 !--------------------------------------------------------------------
 #ifdef ALF_GPU
+#include "omp_capabilities.inc"
 Module gpu_update_mod
   Use accel_kernels_mod, only: kn_rk_gpp, kn_rk_accept
 
@@ -234,7 +235,7 @@ Contains
     Complex (Kind=Kind(0.d0)), intent(inout) :: G(ld,nd)
     Integer :: j, sp
     Complex (Kind=Kind(0.d0)) :: za, zb
-    !$omp target teams distribute parallel do private(sp, za, zb)
+    !$omp target teams distribute parallel do private(sp, za, zb) OMP_TARGET_TL
     do j = 1, nd
        sp = nint(real(nsigma_d(n,t)))
        za = V_exp(eo + 1 + (dir*sp + nt))
@@ -255,7 +256,7 @@ Contains
     Complex (Kind=Kind(0.d0)), intent(in) :: A(ld,nd)
     Complex (Kind=Kind(0.d0)), intent(inout) :: B(ld,nd)
     Integer :: i, j
-    !$omp target teams distribute parallel do collapse(2)
+    !$omp target teams distribute parallel do collapse(2) OMP_TARGET_TL
     do j = 1, nd
        do i = 1, ld
           B(i,j) = A(i,j)
@@ -270,7 +271,7 @@ Contains
     Complex (Kind=Kind(0.d0)), intent(in) :: G(ld,nd)
     Complex (Kind=Kind(0.d0)), intent(inout) :: x(nd), y(nd)
     Integer :: i
-    !$omp target teams distribute parallel do
+    !$omp target teams distribute parallel do OMP_TARGET_TL
     do i = 1, nd
        x(i) = G(i,p)
        y(i) = - G(p,i)
@@ -289,7 +290,7 @@ Contains
     Complex (Kind=Kind(0.d0)), intent(in) :: x(nd), y(nd)
     Integer :: i, j
     Complex (Kind=Kind(0.d0)) :: tmp, Zg
-    !$omp target teams distribute parallel do collapse(2) private(tmp, Zg)
+    !$omp target teams distribute parallel do collapse(2) private(tmp, Zg) OMP_TARGET_TL
     do j = 1, nd
        do i = 1, nd
           Zg = cmplx(zr, zi, kind(0.d0))
@@ -311,7 +312,7 @@ Contains
        call kn_rk_gpp(G, ld, P, r, buf)
        return
     endif
-    !$omp target teams distribute parallel do collapse(2)
+    !$omp target teams distribute parallel do collapse(2) OMP_TARGET_TL
     do b = 1, r
        do a = 1, r
           buf(a + (b-1)*r) = G(P(a), P(b))
@@ -329,7 +330,7 @@ Contains
     Complex (Kind=Kind(0.d0)), intent(inout) :: C(nd*V_NMAX), T(V_NMAX*nd)
     Integer :: i, a, b
     Complex (Kind=Kind(0.d0)) :: acc, rb
-    !$omp target teams distribute parallel do private(a, b, acc, rb)
+    !$omp target teams distribute parallel do private(a, b, acc, rb) OMP_TARGET_TL
     do i = 1, nd
        do a = 1, r
           acc = G(i, P(1)) * XT(1 + (a-1)*r)
@@ -358,7 +359,7 @@ Contains
     Complex (Kind=Kind(0.d0)), intent(in) :: C(nd*V_NMAX), T(V_NMAX*nd)
     Integer :: i, j, a
     Complex (Kind=Kind(0.d0)) :: acc
-    !$omp target teams distribute parallel do collapse(2) private(a, acc)
+    !$omp target teams distribute parallel do collapse(2) private(a, acc) OMP_TARGET_TL
     do j = 1, nd
        do i = 1, nd
           acc = C(i) * T(1 + (j-1)*r)

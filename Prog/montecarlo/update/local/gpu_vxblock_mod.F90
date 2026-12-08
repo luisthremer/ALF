@@ -65,6 +65,7 @@
 !> The flush GEMMs and the scatter are unchanged (they read K, A, B, Gs from XP).
 !--------------------------------------------------------------------
 #ifdef ALF_GPU
+#include "omp_capabilities.inc"
 Module gpu_vxb_mod
 
   Use iso_fortran_env, only: int64
@@ -629,7 +630,7 @@ Contains
     Integer, intent(in) :: S(mb,nvx)
     Complex (Kind=Kind(0.d0)), intent(inout) :: C(nd,mb,nfl), R(mb,nd,nfl)
     Integer :: fl, a, i, nf
-    !$omp target teams distribute parallel do collapse(3) private(nf)
+    !$omp target teams distribute parallel do collapse(3) private(nf) OMP_TARGET_TL
     do fl = 1, nfl
        do a = 1, m
           do i = 1, nd
@@ -650,7 +651,7 @@ Contains
     Integer, intent(in) :: S(mb,nvx)
     Complex (Kind=Kind(0.d0)), intent(inout) :: C(nd,mb,1), R(mb,nd,1), P(mb,4*mb)
     Integer :: a, i
-    !$omp target teams distribute parallel do collapse(2)
+    !$omp target teams distribute parallel do collapse(2) OMP_TARGET_TL
     do a = 1, m
        do i = 1, nd
           C(i,a,1) = G(i,S(a,b),nf)
@@ -668,7 +669,7 @@ Contains
     Integer, intent(in) :: S(mb,nvx)
     Complex (Kind=Kind(0.d0)), intent(in) :: T(nd,2*mb,nfl), Q(mb,nd,nfl), Gss(mb,mb,nfl)
     Integer :: fl, a, i, nf, c, cs
-    !$omp target teams distribute parallel do collapse(3) private(nf)
+    !$omp target teams distribute parallel do collapse(3) private(nf) OMP_TARGET_TL
     do fl = 1, nfl
        do a = 1, m
           do i = 1, nd
@@ -678,7 +679,7 @@ Contains
           enddo
        enddo
     enddo
-    !$omp target teams distribute parallel do collapse(3) private(nf, c, cs)
+    !$omp target teams distribute parallel do collapse(3) private(nf, c, cs) OMP_TARGET_TL
     do fl = 1, nfl
        do i = 1, nd
           do a = 1, m
@@ -714,7 +715,7 @@ Contains
     Integer, intent(inout) :: WI(3,3,nfl,nvx)
     Integer :: v, k, fl, n, nf, ntype, N1, i, l, sp, eo, po, mt(5), s, mr, mc, sr, sc, cf
     Complex (Kind=Kind(0.d0)) :: f, zk(V_NMAX)
-    !$omp target teams distribute parallel do collapse(3) private(n, nf, ntype, N1, i, l, sp, eo, po, mt, s, mr, mc, sr, sc, cf, f, zk)
+    !$omp target teams distribute parallel do collapse(3) private(n, nf, ntype, N1, i, l, sp, eo, po, mt, s, mr, mc, sr, sc, cf, f, zk) OMP_TARGET_TL
     do v = 1, nv
        do k = 1, 3
           do fl = 1, nfl

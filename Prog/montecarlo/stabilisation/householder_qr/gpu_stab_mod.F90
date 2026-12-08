@@ -91,6 +91,7 @@
 !> the tracked phase flipped, seen by mode 2).
 !--------------------------------------------------------------------
 #ifdef ALF_GPU
+#include "omp_capabilities.inc"
 Module gpu_stab_mod
   Use accel_kernels_mod, only: kn_cgr_phase, kn_colinv, kn_copyz, kn_ct, kn_det_phase, kn_diagabs, kn_divrows, &
        &                       kn_ident, kn_perm, kn_perm_vec, kn_phase, kn_prec, kn_rowdiv, kn_scale_col1, &
@@ -392,7 +393,7 @@ Contains
        call kn_ident(n, ld, U)
        return
     endif
-    !$omp target teams distribute parallel do collapse(2)
+    !$omp target teams distribute parallel do collapse(2) OMP_TARGET_TL
     do j = 1, n
        do i = 1, n
           if (i == j) then
@@ -413,7 +414,7 @@ Contains
        call kn_setd(n, D)
        return
     endif
-    !$omp target teams distribute parallel do
+    !$omp target teams distribute parallel do OMP_TARGET_TL
     do i = 1, n
        D(i) = z1
     enddo
@@ -428,7 +429,7 @@ Contains
        call kn_setl(n, L)
        return
     endif
-    !$omp target teams distribute parallel do
+    !$omp target teams distribute parallel do OMP_TARGET_TL
     do i = 1, n
        L(i) = 0.d0
     enddo
@@ -444,7 +445,7 @@ Contains
        call kn_copyz(nel, a, b)
        return
     endif
-    !$omp target teams distribute parallel do
+    !$omp target teams distribute parallel do OMP_TARGET_TL
     do i = 1, nel
        b(i) = a(i)
     enddo
@@ -456,7 +457,7 @@ Contains
     Real (Kind=Kind(0.d0)), intent(in) :: a(nel)
     Real (Kind=Kind(0.d0)), intent(inout) :: b(nel)
     Integer :: i
-    !$omp target teams distribute parallel do
+    !$omp target teams distribute parallel do OMP_TARGET_TL
     do i = 1, nel
        b(i) = a(i)
     enddo
@@ -963,7 +964,7 @@ Contains
     Real (Kind=Kind(0.d0)), intent(inout) :: nrm(n)
     Integer :: i, j
     Real (Kind=Kind(0.d0)) :: mx, s, v
-    !$omp target teams distribute parallel do private(i, mx, s, v)
+    !$omp target teams distribute parallel do private(i, mx, s, v) OMP_TARGET_TL
     do j = 1, n
        mx = 0.d0
        do i = 1, n
@@ -993,7 +994,7 @@ Contains
     Real (Kind=Kind(0.d0)), intent(inout) :: s(nc)
     Integer :: i, j, e0, e
     Real (Kind=Kind(0.d0)) :: mx, acc, a, b, f
-    !$omp target teams distribute parallel do private(i, e0, e, mx, acc, a, b, f)
+    !$omp target teams distribute parallel do private(i, e0, e, mx, acc, a, b, f) OMP_TARGET_TL
     do j = 1, nc
        mx = 0.d0
        do i = 1, m
@@ -1026,7 +1027,7 @@ Contains
     Complex (Kind=Kind(0.d0)), intent(inout) :: T(ld,m)
     Real (Kind=Kind(0.d0)), intent(in) :: s(m)
     Integer :: i, j
-    !$omp target teams distribute parallel do collapse(2)
+    !$omp target teams distribute parallel do collapse(2) OMP_TARGET_TL
     do j = 1, m
        do i = 1, m
           T(i,j) = T(i,j)*s(i)
@@ -1043,7 +1044,7 @@ Contains
     Complex (Kind=Kind(0.d0)), intent(in) :: A(lda*(nc-1)+m)
     Complex (Kind=Kind(0.d0)), intent(inout) :: B(ldb*(nc-1)+m)
     Integer :: i, j
-    !$omp target teams distribute parallel do collapse(2)
+    !$omp target teams distribute parallel do collapse(2) OMP_TARGET_TL
     do j = 1, nc
        do i = 1, m
           B(i+(j-1)*ldb) = A(i+(j-1)*lda)
@@ -1057,7 +1058,7 @@ Contains
     Integer, intent(in) :: nel
     Complex (Kind=Kind(0.d0)), intent(inout) :: a(nel)
     Integer :: i
-    !$omp target teams distribute parallel do
+    !$omp target teams distribute parallel do OMP_TARGET_TL
     do i = 1, nel
        a(i) = z0
     enddo
@@ -1073,7 +1074,7 @@ Contains
     Real (Kind=Kind(0.d0)) :: xm, d
     Complex (Kind=Kind(0.d0)) :: z
     xm = 0.d0; nn = 0
-    !$omp target teams distribute parallel do collapse(2) reduction(max:xm) reduction(+:nn) private(d, z) map(tofrom: xm, nn)
+    !$omp target teams distribute parallel do collapse(2) reduction(max:xm) reduction(+:nn) private(d, z) map(tofrom: xm, nn) OMP_TARGET_TL
     do j = 1, n
        do i = 1, n
           z = G(i,j)
@@ -1261,7 +1262,7 @@ Contains
              call Sync_to_device('G, before the stabilisation', size(G_d,1)*size(G_d,2), G_d(1,1,nf))
              g_dev_ok(nf) = .true.
           endif
-          !$omp target teams distribute parallel do collapse(2)
+          !$omp target teams distribute parallel do collapse(2) OMP_TARGET_TL
           do j = 1, n
              do i = 1, n
                 st_Gt(i,j) = G_d(i,j,nf)
@@ -1289,7 +1290,7 @@ Contains
     call Control_Check_Phase(phase)
     if (sess) then
        ! the new G becomes the device Green function (device to device)
-       !$omp target teams distribute parallel do collapse(2)
+       !$omp target teams distribute parallel do collapse(2) OMP_TARGET_TL
        do j = 1, n
           do i = 1, n
              G_d(i,j,nf) = st_Gn(i,j)
@@ -1747,7 +1748,7 @@ Contains
     Integer, intent(in) :: nel
     Complex (Kind=Kind(0.d0)), intent(inout) :: d(nel)
     Integer :: i
-    !$omp target teams distribute parallel do
+    !$omp target teams distribute parallel do OMP_TARGET_TL
     do i = 1, nel
        d(i) = cmplx(1.d0, 0.d0, kind(0.d0))
     enddo
@@ -1990,7 +1991,7 @@ Contains
        call kn_scale_cols(n, ld, U, D)
        return
     endif
-    !$omp target teams distribute parallel do collapse(2)
+    !$omp target teams distribute parallel do collapse(2) OMP_TARGET_TL
     do j = 1, n
        do i = 1, n
           U(i,j) = U(i,j)*D(j)
@@ -2009,7 +2010,7 @@ Contains
        call kn_diagabs(n, ld, U, D)
        return
     endif
-    !$omp target teams distribute parallel do
+    !$omp target teams distribute parallel do OMP_TARGET_TL
     do i = 1, n
        D(i) = cmplx(abs(U(i,i)), 0.d0, kind(0.d0))
     enddo
@@ -2027,7 +2028,7 @@ Contains
        call kn_divrows(n, ld, U, D)
        return
     endif
-    !$omp target teams distribute parallel do collapse(2) private(x)
+    !$omp target teams distribute parallel do collapse(2) private(x) OMP_TARGET_TL
     do j = 1, n
        do i = 1, n
           if (j >= i) then
@@ -2079,7 +2080,7 @@ Contains
        call kn_scale_row1(n, ld, U, cs)
        return
     endif
-    !$omp target teams distribute parallel do
+    !$omp target teams distribute parallel do OMP_TARGET_TL
     do j = 1, n
        U(1,j) = cs(2)*U(1,j)
     enddo
@@ -2096,7 +2097,7 @@ Contains
        call kn_scale_col1(n, ld, U, cs)
        return
     endif
-    !$omp target teams distribute parallel do
+    !$omp target teams distribute parallel do OMP_TARGET_TL
     do i = 1, n
        U(i,1) = cs(1)*U(i,1)
     enddo
@@ -2113,7 +2114,7 @@ Contains
        call kn_triu(n, ld, U, ldr, R)
        return
     endif
-    !$omp target teams distribute parallel do collapse(2)
+    !$omp target teams distribute parallel do collapse(2) OMP_TARGET_TL
     do j = 1, n
        do i = 1, n
           if (i <= j) then
@@ -2137,7 +2138,7 @@ Contains
        call kn_perm(0, n, X, ldx, perm, W, ldw)
        return
     endif
-    !$omp target teams distribute parallel do collapse(2)
+    !$omp target teams distribute parallel do collapse(2) OMP_TARGET_TL
     do j = 1, n
        do i = 1, n
           W(i,j) = X(perm(i),j)
@@ -2157,7 +2158,7 @@ Contains
        call kn_perm(1, n, X, ldx, perm, W, ldw)
        return
     endif
-    !$omp target teams distribute parallel do collapse(2)
+    !$omp target teams distribute parallel do collapse(2) OMP_TARGET_TL
     do j = 1, n
        do i = 1, n
           W(i,j) = X(i,perm(j))
@@ -2177,7 +2178,7 @@ Contains
        call kn_perm(2, n, X, ldx, perm, W, ldw)
        return
     endif
-    !$omp target teams distribute parallel do collapse(2)
+    !$omp target teams distribute parallel do collapse(2) OMP_TARGET_TL
     do j = 1, n
        do i = 1, n
           W(perm(i),j) = X(i,j)
@@ -2197,7 +2198,7 @@ Contains
        call kn_perm(3, n, X, ldx, perm, W, ldw)
        return
     endif
-    !$omp target teams distribute parallel do collapse(2)
+    !$omp target teams distribute parallel do collapse(2) OMP_TARGET_TL
     do j = 1, n
        do i = 1, n
           W(i,perm(j)) = X(i,j)
@@ -2218,7 +2219,7 @@ Contains
        call kn_perm_vec(n, L, perm, W)
        return
     endif
-    !$omp target teams distribute parallel do
+    !$omp target teams distribute parallel do OMP_TARGET_TL
     do i = 1, n
        W(i) = L(perm(i))
     enddo
@@ -2236,7 +2237,7 @@ Contains
        call kn_ct(n, A, lda, B, ldb)
        return
     endif
-    !$omp target teams distribute parallel do collapse(2)
+    !$omp target teams distribute parallel do collapse(2) OMP_TARGET_TL
     do j = 1, n
        do i = 1, n
           B(i,j) = conjg(A(j,i))
@@ -2255,7 +2256,7 @@ Contains
        call kn_rowdiv(n, lda, A, D)
        return
     endif
-    !$omp target teams distribute parallel do collapse(2)
+    !$omp target teams distribute parallel do collapse(2) OMP_TARGET_TL
     do j = 1, n
        do i = 1, n
           A(i,j) = A(i,j) / D(i)
@@ -2275,7 +2276,7 @@ Contains
        call kn_colinv(n, lda, A, D)
        return
     endif
-    !$omp target teams distribute parallel do collapse(2) private(sv)
+    !$omp target teams distribute parallel do collapse(2) private(sv) OMP_TARGET_TL
     do j = 1, n
        do i = 1, n
           sv = 1.d0 / real(D(j))
@@ -2296,7 +2297,7 @@ Contains
        call kn_tpup(n, T, R, Dr, Dl)
        return
     endif
-    !$omp target teams distribute parallel do collapse(2)
+    !$omp target teams distribute parallel do collapse(2) OMP_TARGET_TL
     do j = 1, n
        do i = 1, n
           T(i,j) = Dr(i) * T(i,j) * Dl(j)
@@ -2314,7 +2315,7 @@ Contains
     Complex (Kind=Kind(0.d0)), intent(in) :: R(n,n), Dr(n), Dl(n)
     Integer :: i, j
     Complex (Kind=Kind(0.d0)) :: dup, dlj
-    !$omp target teams distribute parallel do collapse(2) private(dup, dlj)
+    !$omp target teams distribute parallel do collapse(2) private(dup, dlj) OMP_TARGET_TL
     do j = 1, n
        do i = 1, n
           if (real(Dr(i)) <= 1.d0) then
@@ -2348,7 +2349,7 @@ Contains
     Complex (Kind=Kind(0.d0)), intent(inout) :: A(lda,n)
     Complex (Kind=Kind(0.d0)), intent(in) :: D(n)
     Integer :: i, j
-    !$omp target teams distribute parallel do collapse(2)
+    !$omp target teams distribute parallel do collapse(2) OMP_TARGET_TL
     do j = 1, n
        do i = 1, n
           if (real(D(i)) > 1.d0) A(i,j) = (1.d0/D(i)) * A(i,j)
@@ -2363,7 +2364,7 @@ Contains
     Complex (Kind=Kind(0.d0)), intent(inout) :: A(lda,n)
     Complex (Kind=Kind(0.d0)), intent(in) :: D(n)
     Integer :: i, j
-    !$omp target teams distribute parallel do collapse(2)
+    !$omp target teams distribute parallel do collapse(2) OMP_TARGET_TL
     do j = 1, n
        do i = 1, n
           if (real(D(j)) > 1.d0) A(i,j) = (1.d0/D(j)) * A(i,j)
@@ -2382,7 +2383,7 @@ Contains
     Integer :: i, j
     Real (Kind=Kind(0.d0)) :: lr_i, ll_j
     Complex (Kind=Kind(0.d0)) :: dup, dlj
-    !$omp target teams distribute parallel do collapse(2) private(lr_i, ll_j, dup, dlj)
+    !$omp target teams distribute parallel do collapse(2) private(lr_i, ll_j, dup, dlj) OMP_TARGET_TL
     do j = 1, n
        do i = 1, n
           lr_i = Lr(i); ll_j = Ll(j)
@@ -2417,7 +2418,7 @@ Contains
     Complex (Kind=Kind(0.d0)), intent(inout) :: A(lda,n)
     Real (Kind=Kind(0.d0)), intent(in) :: L(n)
     Integer :: i, j
-    !$omp target teams distribute parallel do collapse(2)
+    !$omp target teams distribute parallel do collapse(2) OMP_TARGET_TL
     do j = 1, n
        do i = 1, n
           if (L(i) > 0.d0) A(i,j) = cmplx(exp(-L(i)), 0.d0, kind(0.d0)) * A(i,j)
@@ -2432,7 +2433,7 @@ Contains
     Complex (Kind=Kind(0.d0)), intent(inout) :: A(lda,n)
     Real (Kind=Kind(0.d0)), intent(in) :: L(n)
     Integer :: i, j
-    !$omp target teams distribute parallel do collapse(2)
+    !$omp target teams distribute parallel do collapse(2) OMP_TARGET_TL
     do j = 1, n
        do i = 1, n
           if (L(j) > 0.d0) A(i,j) = cmplx(exp(-L(j)), 0.d0, kind(0.d0)) * A(i,j)
@@ -2498,7 +2499,7 @@ Contains
        return
     endif
     nn = 0
-    !$omp target teams distribute parallel do reduction(+:nn) private(a, b) map(tofrom: nn)
+    !$omp target teams distribute parallel do reduction(+:nn) private(a, b) map(tofrom: nn) OMP_TARGET_TL
     do i = 1, n
        a = real(D(i)); b = aimag(D(i))
        if (is_nonfinite(a) .or. is_nonfinite(b)) nn = nn + 1
@@ -2527,7 +2528,7 @@ Contains
     xm = 0.d0; xs = 0.d0; na = 0; nb = 0
     ! the sum has a fixed order: one thread per column sums serially into st_pw(j), then one thread adds the n column
     ! sums in order (max and the integer counts are order independent and stay reductions)
-    !$omp target teams distribute parallel do reduction(max:xm) reduction(+:na, nb) private(i, d, fa, fb, cs) map(tofrom: xm, na, nb)
+    !$omp target teams distribute parallel do reduction(max:xm) reduction(+:na, nb) private(i, d, fa, fb, cs) map(tofrom: xm, na, nb) OMP_TARGET_TL
     do j = 1, n
        cs = 0.d0
        do i = 1, n
@@ -2612,7 +2613,7 @@ Contains
     Integer :: i, j
     Real (Kind=Kind(0.d0)) :: mx, s, v
     ! one thread per column, serial sums (fixed order; a device reduction combines in an unspecified order)
-    !$omp target teams distribute parallel do private(i, mx, s, v)
+    !$omp target teams distribute parallel do private(i, mx, s, v) OMP_TARGET_TL
     do j = 1, n
        mx = 0.d0
        do i = 1, n
@@ -2641,13 +2642,13 @@ Contains
     Real (Kind=Kind(0.d0)), intent(inout) :: L(n)
     Complex (Kind=Kind(0.d0)), intent(in) :: D(n)
     Integer :: i, j
-    !$omp target teams distribute parallel do collapse(2)
+    !$omp target teams distribute parallel do collapse(2) OMP_TARGET_TL
     do j = 1, n
        do i = 1, n
           if (j > i) U(i,j) = U(i,j) * cmplx(exp(L(j)-L(i)), 0.d0, kind(0.d0))
        enddo
     enddo
-    !$omp target teams distribute parallel do
+    !$omp target teams distribute parallel do OMP_TARGET_TL
     do i = 1, n
        L(i) = log(real(D(i))) + L(i)
     enddo
@@ -3064,7 +3065,7 @@ Contains
     call Sync_to_device_i('projector CGR, host LU', np, st_perm(1))
     deallocate(hS, hp)
     ! R = P U_L^dagger (np x n)
-    !$omp target teams distribute parallel do collapse(2)
+    !$omp target teams distribute parallel do collapse(2) OMP_TARGET_TL
     do j = 1, n
        do i = 1, np
           p_R(i,j) = conjg(udw_U(j, st_perm(i), 1, nfe))

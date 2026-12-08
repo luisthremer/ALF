@@ -66,6 +66,7 @@
 !> copy (negative controls, the self-test must fail).
 !--------------------------------------------------------------------
 #ifdef ALF_GPU
+#include "omp_capabilities.inc"
 Module gpu_wrap_mod
   Use accel_kernels_mod, only: kn_cb_left, kn_cb_right, kn_copyz, kn_nd, kn_scatter_rows, kn_vslice_r
 
@@ -325,7 +326,7 @@ Contains
        call kn_copyz(nel, a, b)
        return
     endif
-    !$omp target teams distribute parallel do
+    !$omp target teams distribute parallel do OMP_TARGET_TL
     do i = 1, nel
        b(i) = a(i)
     enddo
@@ -402,7 +403,7 @@ Contains
     Integer, intent(in) :: ld, n
     Complex (Kind=Kind(0.d0)), intent(inout) :: dst(ld,n)
     Integer :: i, j
-    !$omp target teams distribute parallel do collapse(2)
+    !$omp target teams distribute parallel do collapse(2) OMP_TARGET_TL
     do j = 1, n
        do i = 1, ld
           dst(i,j) = (0.d0,0.d0)
@@ -684,7 +685,7 @@ Contains
        return
     endif
     ntile = (ncol + tl - 1) / tl
-    !$omp target teams distribute parallel do collapse(2) private(j1, j2)
+    !$omp target teams distribute parallel do collapse(2) private(j1, j2) OMP_TARGET_TL
     do jt = 1, ntile
        do e = e1, e2
           j1 = (jt-1)*tl + 1
@@ -706,7 +707,7 @@ Contains
     endif
     ntile = (nrow + tl - 1) / tl
     ! thread (e, it) handles the rows it, it+ntile, it+2*ntile, ...: neighbouring threads touch neighbouring rows
-    !$omp target teams distribute parallel do collapse(2)
+    !$omp target teams distribute parallel do collapse(2) OMP_TARGET_TL
     do e = e1, e2
        do it = 1, ntile
           call el_right_d(M, ld, it, nrow, ntile, e, k, hop_meta, hop_P, hop_Rval, hop_Cval)
@@ -797,7 +798,7 @@ Contains
     Complex (Kind=Kind(0.d0)), intent(in) :: M(ld,ncol)
     Complex (Kind=Kind(0.d0)), intent(inout) :: W(ldw,ncol)
     Integer :: j, l
-    !$omp target teams distribute parallel do collapse(2)
+    !$omp target teams distribute parallel do collapse(2) OMP_TARGET_TL
     do j = 1, ncol
        do l = 1, nd
           W(l,j) = M(P(l), j)
@@ -816,7 +817,7 @@ Contains
        call kn_scatter_rows(nd, ncol, P, M, ld, W, ldw)
        return
     endif
-    !$omp target teams distribute parallel do collapse(2)
+    !$omp target teams distribute parallel do collapse(2) OMP_TARGET_TL
     do j = 1, ncol
        do l = 1, nd
           M(P(l), j) = W(l,j)
@@ -832,7 +833,7 @@ Contains
     Complex (Kind=Kind(0.d0)), intent(in) :: M(ld,ncol)
     Complex (Kind=Kind(0.d0)), intent(inout) :: W(ncol,nd)
     Integer :: j, l
-    !$omp target teams distribute parallel do collapse(2)
+    !$omp target teams distribute parallel do collapse(2) OMP_TARGET_TL
     do l = 1, nd
        do j = 1, ncol
           W(j,l) = M(P(l), j)
@@ -848,7 +849,7 @@ Contains
     Complex (Kind=Kind(0.d0)), intent(inout) :: M(ld,ncol)
     Complex (Kind=Kind(0.d0)), intent(in) :: W(ncol,nd)
     Integer :: j, l
-    !$omp target teams distribute parallel do collapse(2)
+    !$omp target teams distribute parallel do collapse(2) OMP_TARGET_TL
     do l = 1, nd
        do j = 1, ncol
           M(P(l), j) = W(j,l)
@@ -864,7 +865,7 @@ Contains
     Complex (Kind=Kind(0.d0)), intent(in) :: M(ld,Ndim)
     Complex (Kind=Kind(0.d0)), intent(inout) :: W(nrow,nd)
     Integer :: i, l
-    !$omp target teams distribute parallel do collapse(2)
+    !$omp target teams distribute parallel do collapse(2) OMP_TARGET_TL
     do l = 1, nd
        do i = 1, nrow
           W(i,l) = M(i, P(l))
@@ -879,7 +880,7 @@ Contains
     Complex (Kind=Kind(0.d0)), intent(inout) :: M(ld,Ndim)
     Complex (Kind=Kind(0.d0)), intent(in) :: W(nrow,nd)
     Integer :: i, l
-    !$omp target teams distribute parallel do collapse(2)
+    !$omp target teams distribute parallel do collapse(2) OMP_TARGET_TL
     do l = 1, nd
        do i = 1, nrow
           M(i, P(l)) = W(i,l)
@@ -915,7 +916,7 @@ Contains
     Complex (Kind=Kind(0.d0)), intent(inout) :: M(ld,ncol)
     Integer :: i, j, sp, r
     Complex (Kind=Kind(0.d0)) :: z
-    !$omp target teams distribute parallel do collapse(2) private(sp, r, z)
+    !$omp target teams distribute parallel do collapse(2) private(sp, r, z) OMP_TARGET_TL
     do j = 1, ncol
        do i = 1, N1
           sp = nint(real(nsigma_d(n,t)))
@@ -952,7 +953,7 @@ Contains
     Complex (Kind=Kind(0.d0)), intent(inout) :: M(ld,Ndim)
     Integer :: i, c, sp, cc
     Complex (Kind=Kind(0.d0)) :: z
-    !$omp target teams distribute parallel do collapse(2) private(sp, cc, z)
+    !$omp target teams distribute parallel do collapse(2) private(sp, cc, z) OMP_TARGET_TL
     do c = 1, N1
        do i = 1, nrow
           sp = sign*nint(real(nsigma_d(n,t)))
@@ -986,7 +987,7 @@ Contains
     Complex (Kind=Kind(0.d0)), intent(inout) :: G(ld,nd)
     Integer :: i, j, sp, r
     Complex (Kind=Kind(0.d0)) :: z
-    !$omp target teams distribute parallel do collapse(2) private(sp, r, z)
+    !$omp target teams distribute parallel do collapse(2) private(sp, r, z) OMP_TARGET_TL
     do j = 1, nd
        do i = 1, N1
           sp = nint(real(nsigma_d(n,t)))
@@ -1003,7 +1004,7 @@ Contains
     Complex (Kind=Kind(0.d0)), intent(inout) :: G(ld,nd)
     Integer :: i, c, sp, cc
     Complex (Kind=Kind(0.d0)) :: z
-    !$omp target teams distribute parallel do collapse(2) private(sp, cc, z)
+    !$omp target teams distribute parallel do collapse(2) private(sp, cc, z) OMP_TARGET_TL
     do c = 1, N1
        do i = 1, nd
           sp = nint(real(nsigma_d(n,t)))
@@ -1170,7 +1171,7 @@ Contains
             & size(V_g,1), V_meta, V_type, V_g, V_E, V_phi4, nsigma_d, V_P, V_M, V_U, V_exp)
        return
     endif
-    !$omp target teams distribute parallel do collapse(2) private(i, l, N1, po, s, mt, z, zk, acc)
+    !$omp target teams distribute parallel do collapse(2) private(i, l, N1, po, s, mt, z, zk, acc) OMP_TARGET_TL
     do j = 1, ncol
        do n = na, nb
           if (.not. (mode <= 3 .and. V_meta(4,n,nf) == 1)) then
@@ -1211,7 +1212,7 @@ Contains
             & size(V_g,1), V_meta, V_type, V_g, V_E, V_phi4, nsigma_d, V_P, V_M, V_U, V_exp)
        return
     endif
-    !$omp target teams distribute parallel do collapse(2) private(i, l, N1, po, s, mt, z, zk, acc)
+    !$omp target teams distribute parallel do collapse(2) private(i, l, N1, po, s, mt, z, zk, acc) OMP_TARGET_TL
     do j = 1, nrow
        do n = na, nb
           if (.not. (mode <= 3 .and. V_meta(4,n,nf) == 1)) then
@@ -1243,7 +1244,7 @@ Contains
     Complex (Kind=Kind(0.d0)), intent(inout) :: M(ld,mc)
     Integer :: j, r, pa, pb, q, p, n, i, sp
     Complex (Kind=Kind(0.d0)) :: x, z
-    !$omp target teams distribute parallel do collapse(2) private(pa, pb, q, p, n, i, sp, x, z)
+    !$omp target teams distribute parallel do collapse(2) private(pa, pb, q, p, n, i, sp, x, z) OMP_TARGET_TL
     do j = 1, nother
        do r = 1, nd
           pa = vr_ptr(r,nf); pb = vr_ptr(r+1,nf) - 1
@@ -1336,7 +1337,7 @@ Contains
     nblk = (ncol + vb - 1) / vb
     ! thread (r, column block): the factors of row r are looked up once per thread when there are at most 4 of them
     ! (always in the models with one operator per site); more: per element, the same products in the same order
-    !$omp target teams distribute parallel do collapse(2) private(j1, j2, j, pa, pb, p, q, n, i, sp, nact, x, z, zq)
+    !$omp target teams distribute parallel do collapse(2) private(j1, j2, j, pa, pb, p, q, n, i, sp, nact, x, z, zq) OMP_TARGET_TL
     do jb = 1, nblk
        do r = 1, nd
           pa = vr_ptr(r,nf); pb = vr_ptr(r+1,nf) - 1
@@ -1416,7 +1417,7 @@ Contains
     Complex (Kind=Kind(0.d0)) :: x, z, zq(4)
 
     nblk = (nrow + vb - 1) / vb
-    !$omp target teams distribute parallel do collapse(2) private(i1, i2, i0, pa, pb, p, q, n, i, sp, nact, x, z, zq)
+    !$omp target teams distribute parallel do collapse(2) private(i1, i2, i0, pa, pb, p, q, n, i, sp, nact, x, z, zq) OMP_TARGET_TL
     do ib = 1, nblk
        do c = 1, nd
           pa = vr_ptr(c,nf); pb = vr_ptr(c+1,nf) - 1
@@ -1499,7 +1500,7 @@ Contains
     Integer, parameter :: big = 1073741824
     Integer :: r, c, pr, pre, pc, pce, ir, ic, nr, nc, n, i, sp, cnt
     Complex (Kind=Kind(0.d0)) :: x, z
-    !$omp target teams distribute parallel do collapse(2) private(pr, pre, pc, pce, ir, ic, nr, nc, n, i, sp, cnt, x, z)
+    !$omp target teams distribute parallel do collapse(2) private(pr, pre, pc, pce, ir, ic, nr, nc, n, i, sp, cnt, x, z) OMP_TARGET_TL
     do c = 1, nd
        do r = 1, nd
           pr = vr_ptr(r,nf); pre = vr_ptr(r+1,nf) - 1
