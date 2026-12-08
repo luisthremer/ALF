@@ -333,6 +333,59 @@ else()
       TIMEOUT 60)
   endforeach()
 
+  # Ticket #99 of spec #82: Propagate_slice, Wrapgr_PlaceGR, WRAPGRUP / WRAPGRDO against a dense reference, with and without
+  # checkerboard; the control cases plant a wrong vertex order, checkerboard order or sign on the dense side and must be detected
+  add_executable(71-wrap-dense 71-wrap-dense.F90)
+  target_compile_options(71-wrap-dense PRIVATE ${FLAG_LIST})
+  target_include_directories(71-wrap-dense PRIVATE "${PROG_DIR}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+  target_link_libraries(71-wrap-dense ${prog_objects} ${LIB_LIST})
+  foreach(case plain checkerboard plain:vorder plain:vsign checkerboard:vorder checkerboard:torder checkerboard:vsign)
+    string(REPLACE ":" ";" case_args "${case}")
+    string(REPLACE ":" "-control-" case_name "${case}")
+    add_test(NAME 71-wrap-dense-${case_name} COMMAND 71-wrap-dense ${case_args})   # no MPI call (as 67)
+    set_tests_properties(71-wrap-dense-${case_name} PROPERTIES PASS_REGULAR_EXPRESSION "PASS: 71-wrap-dense"
+      ENVIRONMENT "OMP_NUM_THREADS=1" TIMEOUT 60)
+  endforeach()
+
+  # Ticket #100 of spec #82: the time-displaced pass TAU_M against the U = 0 closed form (case free) and a dense reference
+  # (fixed fields, with and without checkerboard); the control cases plant a defect on the reference side and must be detected
+  add_executable(74-tau-dense 74-tau-dense.F90)
+  target_compile_options(74-tau-dense PRIVATE ${FLAG_LIST})
+  target_include_directories(74-tau-dense PRIVATE "${PROG_DIR}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+  target_link_libraries(74-tau-dense ${prog_objects} ${LIB_LIST})
+  foreach(case free plain checkerboard free:tsign free:flux plain:vorder plain:vsign checkerboard:torder checkerboard:vsign)
+    string(REPLACE ":" ";" case_args "${case}")
+    string(REPLACE ":" "-control-" case_name "${case}")
+    add_test(NAME 74-tau-dense-${case_name} COMMAND 74-tau-dense ${case_args})   # no MPI call (as 67)
+    set_tests_properties(74-tau-dense-${case_name} PROPERTIES PASS_REGULAR_EXPRESSION "PASS: 74-tau-dense"
+      ENVIRONMENT "OMP_NUM_THREADS=1" TIMEOUT 60)
+  endforeach()
+
+  # Ticket #100 of spec #82: the lattice Fourier transforms (Fourier_R_to_K / Fourier_K_to_R, all variants, phase-table cache)
+  # against a direct sum with an own k grid, and a plane wave against a Kronecker delta; controls plant a defect on the reference
+  add_executable(75-fourier-direct 75-fourier-direct.F90)
+  target_compile_options(75-fourier-direct PRIVATE ${FLAG_LIST})
+  target_include_directories(75-fourier-direct PRIVATE "${PROG_DIR}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+  target_link_libraries(75-fourier-direct ${prog_objects} ${LIB_LIST})
+  foreach(case direct ksign norm)
+    add_test(NAME 75-fourier-direct-${case} COMMAND 75-fourier-direct ${case})   # no MPI call (as 67)
+    set_tests_properties(75-fourier-direct-${case} PROPERTIES PASS_REGULAR_EXPRESSION "PASS: 75-fourier-direct"
+      ENVIRONMENT "OMP_NUM_THREADS=1" TIMEOUT 60)
+  endforeach()
+
+  # Ticket #107 (KNOWN_ISSUES M8): global tau proposals with T0_Proposal_ratio <= 1e-7 are skipped, as on master
+  add_executable(76-global-tau-threshold 76-global-tau-threshold.F90)
+  target_compile_options(76-global-tau-threshold PRIVATE ${FLAG_LIST})
+  target_include_directories(76-global-tau-threshold PRIVATE "${PROG_DIR}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+  target_link_libraries(76-global-tau-threshold ${prog_objects} ${LIB_LIST})
+  add_test(NAME 76-global-tau-threshold COMMAND 76-global-tau-threshold)   # no MPI call (as 67)
+  set_tests_properties(76-global-tau-threshold PROPERTIES PASS_REGULAR_EXPRESSION "PASS: 76-global-tau-threshold"
+    FAIL_REGULAR_EXPRESSION "FAIL" TIMEOUT 60)
+
   # Terminate_on_error flushes stdout/stderr before MPI_ABORT (KNOWN_ISSUES.md, CI1).
   add_executable(63-terminate-flush 63-terminate-flush.F90)
   target_compile_options(63-terminate-flush PRIVATE ${FLAG_LIST})
@@ -425,6 +478,35 @@ else()
     endif()
     set_tests_properties(44-Hubbard-pot-weights-${lattice} PROPERTIES
       ENVIRONMENT "OMP_NUM_THREADS=1" TIMEOUT 60)
+  endforeach()
+
+  # Ticket #101 of spec #82: the weights of the seven models (scalar observables at a fixed Green function, S0 at a fixed
+  # field configuration) against the documented Hamiltonian; <case>-control plants a wrong coupling on the reference side
+  add_executable(72-ham-weights 72-ham-weights.F90)
+  target_compile_options(72-ham-weights PRIVATE ${FLAG_LIST})
+  target_include_directories(72-ham-weights PRIVATE "${PROG_DIR}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+  target_link_libraries(72-ham-weights ${prog_objects} ${LIB_LIST})
+  foreach(case Hubbard Hubbard-mz Hubbard_Plain_Vanilla tV Kondo LRC Spin_Peierls Z2_Matter
+          Hubbard:control Hubbard-mz:control Hubbard_Plain_Vanilla:control tV:control Kondo:control LRC:control
+          Spin_Peierls:control Z2_Matter:control)
+    string(REPLACE ":" ";" case_args "${case}")
+    string(REPLACE ":" "-" case_name "${case}")
+    set(run_dir "${CMAKE_CURRENT_BINARY_DIR}/72-ham-weights.${case_name}")
+    file(MAKE_DIRECTORY "${run_dir}")
+    if("${FLAG_LIST}" MATCHES "-DMPI")
+      add_test(NAME 72-ham-weights-${case_name}
+        COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 1 ${MPIEXEC_PREFLAGS}
+          $<TARGET_FILE:72-ham-weights> ${MPIEXEC_POSTFLAGS} ${case_args}
+        WORKING_DIRECTORY "${run_dir}")
+      # KNOWN_ISSUES TU98-1: MPI_Finalize can hang on macOS with the default libfabric provider
+      set(hw_env "OMP_NUM_THREADS=1;FI_PROVIDER=tcp")
+    else()
+      add_test(NAME 72-ham-weights-${case_name} COMMAND 72-ham-weights ${case_args} WORKING_DIRECTORY "${run_dir}")
+      set(hw_env "OMP_NUM_THREADS=1")
+    endif()
+    set_tests_properties(72-ham-weights-${case_name} PROPERTIES PASS_REGULAR_EXPRESSION "PASS: 72-ham-weights"
+      ENVIRONMENT "${hw_env}" TIMEOUT 120)
   endforeach()
 
   # Ticket #24 of spec ALF#2: stabilisation dispatcher (Nwrap change between sweeps, scheme vs build layout (S4),

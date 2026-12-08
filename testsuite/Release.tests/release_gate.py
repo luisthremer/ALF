@@ -64,7 +64,10 @@ GPU_VARIANTS = ("mpi", "stab3", "log")                    # one MPI run per GPU 
 P3SIGMA = math.erfc(3.0 / math.sqrt(2.0))                 # 0.0027: two-sided probability outside 3 sigma
 EXACT_TESTS = ("exact-u0-free-fermions", "exact-u0-control-mu", "exact-u0-control-beta", "exact-enum-vs-qmc",
                "exact-enum-control-U", "exact-fixed-config", "exact-fixed-config-control-field",
-               "exact-fixed-config-control-ratio", "exact-global-move", "exact-global-move-control")
+               "exact-fixed-config-control-ratio", "exact-global-move", "exact-global-move-control",
+               "exact-mala-sequential", "exact-mala-global-tau", "exact-mala-global", "exact-mala-control-bias")
+# exact tests that device builds (GPU=nvidia, intel, amd) do not register: global MALA is too slow on the device for its statistics (CI-2)
+HOST_ONLY_EXACT = ("exact-mala-global",)
 
 
 def required():
@@ -792,7 +795,8 @@ def part_build(a):
     st, summ = parse_ctest(log)
     bad = sorted(n for n, s in st.items() if s != "Passed")
     kind = {n: CTEST_KIND.get(s, "failed") for n, s in st.items()}
-    missing = [n for n in EXACT_TESTS if st.get(n) != "Passed"]
+    device = re.search(r"GPU=(nvidia|intel|amd)\b", a.config) is not None
+    missing = [n for n in EXACT_TESTS if st.get(n) != "Passed" and not (device and n in HOST_ONLY_EXACT)]
     # the summary, the statuses and the exit code must agree (a status the parser cannot read is a failure)
     passed = bool(p) and p.returncode == 0 and summ is not None and summ[1] == 0 and not bad and not missing \
         and summ[2] == len(st)

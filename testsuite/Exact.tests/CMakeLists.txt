@@ -21,8 +21,33 @@ add_test(NAME exact-enum-vs-qmc
   COMMAND ${PYTHON_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/hubbard_enum_vs_qmc.py ${PROG_DIR}/ALF.out ${START_DIR})
 add_test(NAME exact-enum-control-U
   COMMAND ${PYTHON_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/hubbard_enum_vs_qmc.py ${PROG_DIR}/ALF.out ${START_DIR} --control U)
+# HMC on continuous fields against the Fock-space reference (KNOWN_ISSUES HE1, #106); the reference code checked against the enumeration
+add_test(NAME exact-fock-vs-enum
+  COMMAND ${PYTHON_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/ref_hubbard_fock.py --check)
+add_test(NAME exact-hmc-vs-exact
+  COMMAND ${PYTHON_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/hmc_vs_exact.py ${PROG_DIR}/ALF.out ${START_DIR})
+add_test(NAME exact-hmc-control-U
+  COMMAND ${PYTHON_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/hmc_vs_exact.py ${PROG_DIR}/ALF.out ${START_DIR} --control U)
 set_tests_properties(exact-u0-free-fermions exact-u0-control-mu exact-u0-control-beta exact-enum-vs-qmc exact-enum-control-U
+  exact-fock-vs-enum exact-hmc-vs-exact exact-hmc-control-U
   PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=1" TIMEOUT 300)
+
+# MALA (sequential, global tau, global) against exact diagonalisation at the run's dtau (KNOWN_ISSUES CI-2, ticket #102); the control moves the
+# reference energy by 1 % and must be detected.  Global MALA is not registered in device builds (CUDA, oneMKL, HIP): one global move of this
+# 4-site run takes about 0.25 s on the A30 (500 000 moves are needed for 1 %; CPU: 0.2 ms), KNOWN_ISSUES CI-2; release_gate.py knows this
+set(mala_tests exact-mala-control-bias)
+set(mala_variants sequential global-tau)
+if(NOT "${FLAG_LIST}" MATCHES "-DALF_LA_(CUDA|ONEMKL|HIP)")
+  list(APPEND mala_variants global)
+endif()
+foreach(variant ${mala_variants})
+  add_test(NAME exact-mala-${variant}
+    COMMAND ${PYTHON_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/mala_vs_ed.py ${PROG_DIR}/ALF.out ${START_DIR} ${variant})
+  list(APPEND mala_tests exact-mala-${variant})
+endforeach()
+add_test(NAME exact-mala-control-bias
+  COMMAND ${PYTHON_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/mala_vs_ed.py ${PROG_DIR}/ALF.out ${START_DIR} sequential --control bias)
+set_tests_properties(${mala_tests} PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=1" TIMEOUT 900)
 
 # Fortran: links all Prog objects except main.o
 file(READ "${PROG_DIR}/.deps.mk" dependencies)
