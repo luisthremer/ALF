@@ -88,7 +88,7 @@ python3 testsuite/Release.tests/pipeline.py check --pr N     # merge check: exit
 - `check` refuses a PR without a result block for its head commit, with a block only for another commit, or with a
   failing block. A new push therefore needs a new `submit`.
 - Failure rule (ticket #89): a failed test is investigated and fixed. Only a run whose failures are all statistical
-  tests (`STATISTICAL` in `pipeline.py`: `exact-enum-vs-qmc`, `exact-enum-control-U`; nothing skipped or not run) is
+  tests (`STATISTICAL` in `pipeline.py`: `exact-enum-*`, `exact-hmc-*`, `exact-mala-*`, the Exact.tests that take `$ALF_TEST_SEED`, checked by `pipeline_selftest.py`; nothing skipped or not run) is
   rerun, with fresh seeds (`$ALF_TEST_SEED`, read by `Exact.tests/exact_lib.py`; the first run uses the Start seeds),
   up to 4 runs. Each attempt keeps its folder `runs/<id>/attempt-<k>/` (result files, gate and ctest log), and the
   result block lists every attempt with its seeds. A pass after a failure gives a PASS block that still lists the

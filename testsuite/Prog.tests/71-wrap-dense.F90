@@ -21,6 +21,10 @@
 ! the wrong checkerboard order (checkerboard only) or the wrong sign of the vertex exponent; the program then succeeds only if every
 ! check that depends on the planted part fails by more than 1e3 x its tolerance (a planted defect of order or sign is detected).
 Program Wrap_dense
+#ifdef MPI
+  Use mpi
+  Use Hamiltonian_main, only: Set_Group_Comm
+#endif
   Use Hamiltonian_main, only: Set_model_for_testing, Setup_flavor_map, Clear_Ham_state, nsigma, ham, ham_base
   Use Operator_mod, only: Operator, Op_make, Op_set
   Use Fields_mod, only: Fields_init
@@ -43,6 +47,11 @@ Program Wrap_dense
   Integer :: f(NOP, L), f0(NOP, L), i, j, k, n, nf, t, nchecks, nfail, nchanged
   Logical :: cb
   Character (len=16) :: arg, control
+#ifdef MPI
+  Integer :: ierr
+  Call MPI_Init(ierr)                     ! MPI builds: the code under test asks for the communicator size (#112)
+  Call Set_Group_Comm(MPI_COMM_WORLD)
+#endif
 
   nfail = 0; nchecks = 0
   Call get_command_argument(1, arg)
@@ -231,6 +240,9 @@ Program Wrap_dense
         error stop 1
      endif
   endif
+#ifdef MPI
+  Call MPI_Finalize(ierr)
+#endif
 
 Contains
 
