@@ -36,7 +36,7 @@
 !>
 !> @details
 !> Active when gpu_tau_on (device stabilisation, Ltau = 1, device tau observables, variant chosen; no Projector, no
-!> Langevin/HMC/global MALA, no weight reconstruction). Otherwise every operation hands over to the host variant (tau_m_mod),
+!> Langevin/HMC/global MALA; with Calc_Fl the tau observables reconstruct the other flavours on the device). Otherwise every operation hands over to the host variant (tau_m_mod),
 !> so the host paths of a GPU build (gpu_disable, host sweeps of MALA, device observables off) run the host code bit for bit.
 !>  * begin: G00 = GT0 = GTT = G_d, G0T = -(1 - G) on the device (device_memory_mod GT0_d, G0T_d, GTT_d, G00_d), fresh udvr;
 !>    TAU_M gets pointers to these arrays and hands them to the slot measure (its device variant recognises them).
@@ -63,13 +63,15 @@ Module gpu_tau_mod
 
   Use iso_fortran_env, only: output_unit, error_unit
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
-  Use Hamiltonian_main, only: Ndim, N_FL, N_FL_eff, Ltrot, Calc_Fl_map, Projector, reconstruction_needed
+  Use gpu_uprof_mod, only: up_tic, up_sync_toc, UP_TAU_HOP, UP_TAU_OPV, UP_TAU_CGR
+  Use Hamiltonian_main, only: Ndim, N_FL, N_FL_eff, Ltrot, Calc_Fl_map, Projector
   Use QMC_runtime_var, only: get_Ltau
   Use MyMats, only: COMPARE
   Use UDV_State_mod, only: UDV_State
   Use tau_m_mod, only: Tau_m_begin_host, Tau_m_slice_host, Tau_m_stab_host, Tau_m_end_host
   Use time_displaced_mod, only: tau_check_t, Tau_step_add, Tau_step_on_device
   Use accel_config_mod, only: ACCEL_STABLE
+  Use accel_coverage_mod, only: Coverage_add, COV_DEVICE, COV_HOST, COV_ASSISTED
   Use linalg_mod, only: la_zgemm, la_ztrsm, la_zunmqr, la_zgetrf, la_zgetri, la_zqrpp, la_device_sync
 #if defined(STABLOG) || defined(STAB3)
   Use linalg_mod, only: la_zgeqp3
@@ -88,7 +90,7 @@ Module gpu_tau_mod
 #if defined(STAB3)
   Use gpu_stab_mod, only: k_rowscale_d
 #endif
-  Use gpu_measure_mod, only: gpu_measure_tau_dev, gpu_measure_g00_same
+  Use gpu_measure_mod, only: gpu_measure_tau_dev, gpu_measure_g00_same, gpu_measure_register_tau
   Implicit none
 
   Private
@@ -168,8 +170,8 @@ Contains
        reason = 'device stabilisation inactive'
     elseif (get_Ltau() /= 1) then
        reason = 'Ltau /= 1'
-    elseif (Projector .or. reconstruction_needed) then
-       reason = 'Projector or reconstruction'
+    elseif (Projector) then
+       reason = 'Projector'
     elseif (.not. gpu_measure_tau_dev()) then
        reason = 'device tau observables inactive'
     elseif (.not. Tau_step_on_device()) then
@@ -178,6 +180,8 @@ Contains
     if (len_trim(reason) > 0) then
        call tau_off_refuse(trim(reason))
        if (gpu_active) call info_line('GPU tau pass (step 1e): OFF, reason: '//trim(reason))
+       if (gpu_active .and. get_Ltau() == 1) call Coverage_add('time_displaced', 'tau pass (step 1e)', COV_HOST, trim(reason))
+       if (gpu_active) call gpu_measure_register_tau(trim(reason))
        return
     endif
     t_N = Ndim; t_N2 = 2*Ndim; t_nfe = N_FL_eff
@@ -213,6 +217,13 @@ Contains
     n_pass = 0; n_cgr = 0
     gpu_tau_on = .true.
     gpu_stab_tau_dev = .true.
+#if defined(STABLOG) || defined(STAB3)
+    call Coverage_add('time_displaced', 'tau pass (step 1e)', COV_ASSISTED, 'the pivoted QR of CGR2_2 runs on the host (STABLOG / STAB3)')
+    call Coverage_add('time_displaced', 'la_zgeqp3 (CGR2_2)', COV_ASSISTED, 'host QR with column pivoting (STABLOG / STAB3): D->H, ZGEQP3, H->D')
+#else
+    call Coverage_add('time_displaced', 'tau pass (step 1e)', COV_DEVICE)
+#endif
+    call gpu_measure_register_tau('')
     write(line,'(A,I0,A,I0,A,I0)') 'GPU tau pass (step 1e): ACTIVE (propagation, WRAPUR, CGR2_2, precision check and observables on the device), N = ', &
          & n, ', Nstm = ', walker%NSTM, ', flavours ', t_nfe
 #if defined(STABLOG)
@@ -361,16 +372,31 @@ Contains
     N = t_N
     do nfe = 1, t_nfe
        nf = Calc_Fl_map(nfe)
-       ! PROPR: B_T from the left, then Op_mmultR('n') for n = 1..N_op
+       ! timers (debug, gpu_uprof): hopping (mmthr / mmthl_m1) and operator segments (Vslice) apart; off: one test each
+       call up_tic(UP_TAU_HOP)
        call gpu_mmthr(GT0_d(1,1,nf), N, N, nf, nt1)
+       call up_sync_toc(UP_TAU_HOP)
+       call up_tic(UP_TAU_OPV)
        call gpu_Vslice_R(GT0_d(1,1,nf), N, N, nf, nt1, 'n', .false.)
-       ! PROPRM1: B_T^-1 from the right, then Op_mmultL('n', sign = -1) for n = 1..N_op
+       call up_sync_toc(UP_TAU_OPV)
+       call up_tic(UP_TAU_HOP)
        call gpu_mmthl_m1(G0T_d(1,1,nf), N, N, nf, nt1)
+       call up_sync_toc(UP_TAU_HOP)
+       call up_tic(UP_TAU_OPV)
        call gpu_Vslice_L(G0T_d(1,1,nf), N, N, nf, nt1, 'n', -1, .false.)
+       call up_sync_toc(UP_TAU_OPV)
+       call up_tic(UP_TAU_HOP)
        call gpu_mmthl_m1(GTT_d(1,1,nf), N, N, nf, nt1)
+       call up_sync_toc(UP_TAU_HOP)
+       call up_tic(UP_TAU_OPV)
        call gpu_Vslice_L(GTT_d(1,1,nf), N, N, nf, nt1, 'n', -1, .false.)
+       call up_sync_toc(UP_TAU_OPV)
+       call up_tic(UP_TAU_HOP)
        call gpu_mmthr(GTT_d(1,1,nf), N, N, nf, nt1)
+       call up_sync_toc(UP_TAU_HOP)
+       call up_tic(UP_TAU_OPV)
        call gpu_Vslice_R(GTT_d(1,1,nf), N, N, nf, nt1, 'n', .false.)
+       call up_sync_toc(UP_TAU_OPV)
        if (fault == 2 .and. nt1 == 2) call k_fault_scale(N, GT0_d(1,1,nf))    ! negative control: wrong propagation
     enddo
   end subroutine tau_slice
@@ -390,7 +416,9 @@ Contains
     call k_copy_c(n*n, GTT_d(1,1,nf), t_old(1,1,1))
     call k_copy_c(n*n, GT0_d(1,1,nf), t_old(1,1,2))
     call k_copy_c(n*n, G0T_d(1,1,nf), t_old(1,1,3))
+    call up_tic(UP_TAU_CGR)
     call dev_cgr22(nfe, nst, G00_d(1,1,nf), GT0_d(1,1,nf), GTT_d(1,1,nf), G0T_d(1,1,nf))
+    call up_sync_toc(UP_TAU_CGR)
     n_cgr = n_cgr + 1
     ! the pairs (GR, G00), (HLP4, GTT), (HLP5, GT0), (HLP6, G0T) of the host variant
     call prec_pair(t_GR(1,1,nf), G00_d(1,1,nf), chk(1))

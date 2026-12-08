@@ -175,6 +175,13 @@ else()
     if(line AND NOT line MATCHES "^#")
       string(REGEX MATCH "^[^ \t]+" ham_name "${line}")
       list(APPEND ham_names ${ham_name})
+      # source file of the model (default location as in Hamiltonians.list), read by the probe 70-S0-slice-local
+      string(REGEX MATCH "[ \t]+[^ \t]+$" ham_src "${line}")
+      string(STRIP "${ham_src}" ham_src)
+      if(NOT ham_src)
+        set(ham_src "Hamiltonians/Hamiltonian_${ham_name}_smod.F90")
+      endif()
+      set(ham_src_${ham_name} "${PROG_DIR}/${ham_src}")
     endif()
   endforeach()
   file(READ "${PROG_DIR}/.deps.mk" dependencies)
@@ -205,6 +212,60 @@ else()
     endif()
     set_tests_properties(36-Ham-smoke-${ham_name} PROPERTIES
       ENVIRONMENT "OMP_NUM_THREADS=1" TIMEOUT 60)
+  endforeach()
+  # T44-3: Spin_Peierls has SU(2) symmetry at Ham_h = 0 (its only supported case) and runs with N_FL = 1, N_SUN = 2
+  # only; every other set must be refused at start-up (<N_SUN>:<N_FL>). The valid set must still start.
+  foreach(sp_set 2:1:ok 2:2:refuse 1:1:refuse 4:1:refuse 1:2:refuse)
+    string(REPLACE ":" ";" sp_set_l "${sp_set}")
+    list(GET sp_set_l 0 sp_nsun)
+    list(GET sp_set_l 1 sp_nfl)
+    list(GET sp_set_l 2 sp_expect)
+    set(sp_test 36-Ham-smoke-Spin_Peierls-N${sp_nsun}-F${sp_nfl})
+    set(run_dir "${CMAKE_CURRENT_BINARY_DIR}/${sp_test}")
+    file(MAKE_DIRECTORY "${run_dir}")
+    if("${FLAG_LIST}" MATCHES "-DMPI")
+      add_test(NAME ${sp_test}
+        COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 1 ${MPIEXEC_PREFLAGS}
+          $<TARGET_FILE:36-Ham-smoke> ${MPIEXEC_POSTFLAGS} Spin_Peierls ${sp_nsun} ${sp_nfl}
+        WORKING_DIRECTORY "${run_dir}")
+    else()
+      add_test(NAME ${sp_test} COMMAND 36-Ham-smoke Spin_Peierls ${sp_nsun} ${sp_nfl} WORKING_DIRECTORY "${run_dir}")
+    endif()
+    if(sp_expect STREQUAL "ok")
+      set(sp_regex "PASS: Spin_Peierls .* N_FL=${sp_nfl} N_SUN=${sp_nsun}")
+    else()
+      set(sp_regex "N_FL +has +to +be +equal +to +1")
+    endif()
+    set_tests_properties(${sp_test} PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=1" TIMEOUT 60
+      PASS_REGULAR_EXPRESSION "${sp_regex}")
+  endforeach()
+
+  # Probe of the declaration S0_slice_local against the model's S0 (ADR 0010), one ctest per model.
+  add_executable(70-S0-slice-local 70-S0-slice-local.F90)
+  target_compile_options(70-S0-slice-local PRIVATE ${FLAG_LIST})
+  target_include_directories(70-S0-slice-local PRIVATE "${PROG_DIR}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+  target_link_libraries(70-S0-slice-local ${prog_objects} ${LIB_LIST})
+  foreach(ham_name ${ham_names})
+    # own_S0: the model binds its own S0 (its probe must then see S0 ratios different from 1)
+    set(s0_kind "base_S0")
+    file(STRINGS "${ham_src_${ham_name}}" own_s0 REGEX "^[ \t]*procedure[ \t]*,[ \t]*nopass[ \t]*::[ \t]*S0[ \t]*(=>.*)?$")
+    if(own_s0)
+      set(s0_kind "own_S0")
+    endif()
+    set(run_dir "${CMAKE_CURRENT_BINARY_DIR}/70-S0-slice-local.${ham_name}")
+    file(MAKE_DIRECTORY "${run_dir}")
+    if("${FLAG_LIST}" MATCHES "-DMPI")
+      add_test(NAME 70-S0-slice-local-${ham_name}
+        COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 1 ${MPIEXEC_PREFLAGS}
+          $<TARGET_FILE:70-S0-slice-local> ${MPIEXEC_POSTFLAGS} ${ham_name} ${s0_kind}
+        WORKING_DIRECTORY "${run_dir}")
+    else()
+      add_test(NAME 70-S0-slice-local-${ham_name} COMMAND 70-S0-slice-local ${ham_name} ${s0_kind}
+        WORKING_DIRECTORY "${run_dir}")
+    endif()
+    set_tests_properties(70-S0-slice-local-${ham_name} PROPERTIES
+      ENVIRONMENT "OMP_NUM_THREADS=1" TIMEOUT 120)
   endforeach()
 
   # Unit test for qmc_walker_mod (walker layout, allocation, deallocation).

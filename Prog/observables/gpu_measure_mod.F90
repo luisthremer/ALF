@@ -49,7 +49,8 @@
 !>    helper call); correlations and local observables accumulate on the device; gpu_measure_flush (hook Device_obs_flush,
 !>    named synchronisation point 'observables, end of bin') adds them into the host observables before Pr_obs.
 !> Kernels: generic Wick-term sums; the correlation sums of the predefined Green, SpinSUN, Den, SpinMz (one gather per output
-!> element, partner table o_jc of Latt%imj, index table of List); the dimer of N_FL = 1, N_SUN = 2; the backend's own
+!> element, partner table o_jc of Latt%imj, index table of List); the dimer and cotunneling of N_FL = 1 with N_SUN = 2, 4, 6, 8
+!> and the dimer of N_FL = 2 (the cases of the host formulas); the backend's own
 !> kernel for the correlations (kernel table kn_corr, accel_kernels_mod) when the layout fits. Summation order differs from the
 !> host at the 1e-13 level.
 !> Fourier transform of every tau-resolved lattice observable in Print_bin_Latt: gpu_ft_latt (hook Obs_FT_hook), one ZGEMM
@@ -67,43 +68,55 @@ Module gpu_measure_mod
   Use QMC_runtime_var, only: get_Langevin, get_HMC, get_Global_MALA_moves, get_Ltau
   Use accel_kernels_mod, only: kn_corr, kn_corr_note, kn_tcorr
   Use linalg_mod, only: la_zgemm
+  Use accel_coverage_mod, only: Coverage_add, COV_DEVICE, COV_HOST, COV_ASSISTED
   Use accel_config_mod, only: Accel_declare_flag, Accel_get_log, ACCEL_STABLE, Accel_limit
   Use accelerate_mod, only: Measure_add, Measure_on_device
 Use measure_mod, only: Measure_eq_host, Measure_tau_host
   Use device_memory_mod, only: Dev_map_ft_phase, Dev_map_ft_work, Dev_map_obs, Dev_map_obs_gw, Dev_map_obs_tau, &
        &                       Dev_map_obs_ts, Dev_map_symm, Dev_unmap_ft_phase, Dev_unmap_ft_work, Dev_unmap_obs, &
        &                       Dev_unmap_obs_gw, Dev_unmap_obs_tau, Dev_unmap_obs_ts, Dev_unmap_symm, G_d, GT0_d, &
-       &                       o_jc, ob_ti, ob_te, ob_tc, ob_tg, ob_vacc, acc, acc0, tacc, tacc0, Asy, Bsy, Tmp, Gw, Ts, &
-       &                       ft_P, ft_X, ft_Y, Sync_to_device, Sync_to_host
+       &                       o_jc, ob_ti, ob_te, ob_tc, ob_tg, ob_vacc, ob_tx, ob_w, acc, acc0, tacc, tacc0, Asy, Bsy, &
+       &                       Tmp, Gw, Ts, &
+       &                       ft_P, ft_X, ft_Y, Sync_to_device, Sync_to_device_r, Sync_to_host
   Use gpu_state_mod, only: gpu_active, g_dev_ok, td_symm_active, info_line, gpu_env_is
   Use gpu_stab_mod, only: gpu_stab_on
-  Use gpu_wrap_mod, only: gpu_symm_build
+  Use gpu_wrap_mod, only: gpu_symm_build, gpu_symm_copy
   Use Predefined_Obs_device, only: obs_helpers_only, obs_steps, obs_te, obs_tc, obs_tg, obs_ti, obs_refs, obs_imj, &
        &                           obs_nterm, obs_ntarget, obs_nti, obs_nref, obs_plan_lo, obs_plan_hi, OBS_PLAN_EQ, &
        &                           OBS_PLAN_TAU, OBS_STEP_GRC, OBS_STEP_SCAL, OBS_STEP_VEC, OBS_STEP_CORR, OBS_STEP_TCORR, &
        &                           OBS_STEP_DIMER, OBS_STEP_HOST, OBS_GREEN, OBS_SPINSUN, OBS_DEN, OBS_SPINMZ, OBS_GRC, &
        &                           OBS_GR, Obs_dev_record_begin, Obs_dev_record_end, Obs_dev_run_begin, Obs_dev_run_end, &
-       &                           Obs_dev_install, Obs_dev_reset
+       &                           Obs_dev_install, Obs_dev_reset, OBS_STEP_TBOND, OBS_STEP_WSUM, OBS_STEP_WCORR, &
+       &                           OBS_STEP_RECON, OBS_STEP_TRECON, OBS_TDIMER, OBS_COTUN, OBS_PARITY, OBS_GSIGN, &
+       &                           OBS_RC_COPY, OBS_RC_PH, obs_tx, obs_ntx
   Use Observables, only: Obser_Vec, Obser_Latt, Obser_Latt_local
   Implicit none
   Private
   Public :: Obs_declare_settings, gpu_measure_setup, gpu_measure_flush, gpu_measure_finalize, gpu_measure_eq_dev, &
-       &    gpu_measure_tau_dev, gpu_measure_g_dev, gpu_measure_g00_same, Measure_eq_dev, Measure_tau_dev, gpu_ft_latt
+       &    gpu_measure_tau_dev, gpu_measure_register_tau, gpu_measure_g_dev, gpu_measure_g00_same, Measure_eq_dev, Measure_tau_dev, gpu_ft_latt
   Public :: k_corr                                   ! test hook (testsuite/GPU.tests/56-kernel-table)
+  Public :: gpu_measure_plan_ok                      ! test hook (testsuite/GPU.tests/53-gpu-obs, mode plan)
 
   Logical, Save :: m_eq = .false., m_tau = .false.   ! the eq / tau plan runs on the device
   Logical, Save :: m_dev = .false., m_tdev = .false. ! device pools allocated
   Logical, Save :: m_fault = .false., m_symm = .false., m_g00_same = .false.
   Logical, Save :: symm_built = .false.
+  Logical, Save :: m_msf = .false.                 ! gpu_meas_symm_fact: Symm of the measurement by the group kernels (gpu_symm_copy)
   Integer, Save :: m_N = 0, m_nb = 0, m_Nt = 0, m_neslot = 0, m_ntslot = 0, m_nd = 0, m_nfl = 0
   Integer, Allocatable, Save :: m_eslot(:), m_tslot(:)   ! pool slot of an observable (obs_refs) in acc / tacc, 0 none
   Real (Kind=Kind(0.d0)), Save :: m_ff = 1.d0              ! 1 + 1e-3 with ALF_GPU_FAULT=obs
   Logical, Save :: m_gw = .false.                          ! the current equal-time G is Gw (Symm), else G_d
   Integer, Allocatable, Save :: ft_list(:,:), ft_listk(:,:)
+  ! for the device coverage: observables that read G outside the helpers, helpers without a device form (found while recording)
+  Character (len=200), Save :: m_reason = '', m_treason = ''
+  Character (len=1), Parameter :: KEY_SCAL = '#', KEY_EQ = '~', KEY_TAU = '^', KEY_LOC = '%'   ! kind of an observable in m_own keys
+  Character (len=65), Allocatable, Save :: m_own(:)
+  Character (len=65), Allocatable, Save :: m_unmeas(:)   ! observables that no helper call or code of the model fills (keys as m_own)
+  Character (len=48), Allocatable, Save :: m_hoststep(:)
   Real (Kind=Kind(0.d0)), Save :: ft_vec(8) = 0.d0
   ! saved host observables of the recording (the dry ham%Obser / ham%ObserT must leave no trace)
   Type :: snap_t
-     Integer, Allocatable :: n(:)
+     Integer, Allocatable :: n(:), zi(:)       ! zi(i): first element of z of observable i (zi(n+1) = size(z)+1)
      Real (Kind=Kind(0.d0)), Allocatable :: s(:)
      Complex (Kind=Kind(0.d0)), Allocatable :: z(:)
   end Type snap_t
@@ -118,6 +131,7 @@ Contains
     Implicit none
     Call Measure_add('openmp_offload', Measure_eq_dev, Measure_tau_dev, ACCEL_STABLE, .true.)
     Call Accel_declare_flag('gpu_hostft', .false., ACCEL_STABLE)
+    Call Accel_declare_flag('gpu_meas_symm_fact', .false., ACCEL_STABLE)   ! Symm half step by the group kernels (#57)
   End Subroutine Obs_declare_settings
 
 !> .true. if the equal-time measurement runs on the device (the caller then hands G_d to the slot)
@@ -168,23 +182,25 @@ Contains
     ! Fourier transform of the tau-resolved observables in Print_bin_Latt: device GEMM (any model), unless gpu_hostft
     if (gpu_active .and. .not. Accel_get_log('gpu_hostft')) then
        Obs_FT_hook => gpu_ft_latt
+       call Coverage_add('observables', 'Fourier transform of tau-resolved observables', COV_DEVICE)
        call info_line('GPU Fourier transform of tau-resolved observables: phase-table GEMM through la_zgemm (device BLAS, host BLAS with GPU=host)')
     else
        Obs_FT_hook => null()
        if (gpu_active) call info_line('GPU Fourier transform of tau-resolved observables: HOST (gpu_hostft)')
+       if (gpu_active) call Coverage_add('observables', 'Fourier transform of tau-resolved observables', COV_ASSISTED, &
+            & 'optional host switch: gpu_hostft = .true. in the acceleration file')
     endif
     m_fault = gpu_env_is('ALF_GPU_FAULT', 'obs')
     m_ff = 1.d0
     if (m_fault) m_ff = 1.d0 + 1.d-3
     m_symm = Symm
+    m_msf = Accel_get_log('gpu_meas_symm_fact')
     m_eq = .false.; m_tau = .false.
     reason = ''
     if (.not. Measure_on_device()) then
        reason = 'measure = host (acceleration settings)'
     elseif (.not. obs_helpers_only) then
        reason = 'the model reads G outside the Predefined_Obs helpers (no Predefined_Obs_set_helpers_only)'
-    elseif (reconstruction_needed) then
-       reason = 'Calc_Fl (weight reconstruction)'
     elseif ((get_Langevin() .or. get_HMC() .or. get_Global_MALA_moves()) .and. get_Ltau() == 1) then
        ! the equal-time and time-displaced measurements are made by the host Tau_m on its own host copies
        reason = 'Langevin, HMC or global MALA with Ltau = 1 (measurements in the host Tau_m)'
@@ -201,7 +217,7 @@ Contains
        if (eq_ok) then
           m_eq = .true.
           m_tau = tau_ok
-          call Obs_dev_install(eng_scal, eng_vec, eng_corr, eng_tcorr)
+          call Obs_dev_install(eng_scal, eng_vec, eng_corr, eng_tcorr, eng_wsum, eng_wcorr, eng_recon, eng_trecon)
        endif
     endif
     if (m_eq) then
@@ -210,37 +226,277 @@ Contains
             & obs_plan_hi(OBS_PLAN_EQ) - obs_plan_lo(OBS_PLAN_EQ) + 1, ' helper calls)'
        if (.not. m_tau .and. len_trim(treason) > 0) line = trim(line)//', tau-resolved on the host: '//trim(treason)
        line = trim(line)//trim(kn_corr_note)       ! the backend's correlation kernel, if it has one
+       if (m_symm .and. m_msf) line = trim(line)//', Symm by group kernels (gpu_meas_symm_fact)'
     else
        line = 'GPU observables (step 1e): HOST, reason: '//trim(reason)
     endif
     if (gpu_active) call info_line(trim(line))
+    if (gpu_active) call register_coverage(reason, treason)
   End Subroutine gpu_measure_setup
+
+  !> The device coverage of the observables (accel_coverage_mod): every observable of the model by name, device or host
+  !> with the reason of its plan; a host step of the plan (a helper without a device form) and an observable that reads G
+  !> outside the helpers (own loop) are named.
+  Subroutine register_coverage(reason, treason)
+    Character (len=*), intent(in) :: reason, treason
+    Integer :: i, k
+    Character (len=200) :: why
+    m_reason = reason; m_treason = treason
+    why = reason
+    if (m_eq .and. m_symm) then       ! how the device measurement applies Symm (both are device code)
+       if (m_msf) then
+          call Coverage_add('measure', 'Symm half step: group kernels (gpu_meas_symm_fact = .true.)', COV_DEVICE)
+       else
+          call Coverage_add('measure', 'Symm half step: dense products', COV_DEVICE)
+       endif
+    endif
+    if (allocated(m_hoststep)) then
+       do k = 1, size(m_hoststep)
+          call Coverage_add('measure', 'helper '//trim(m_hoststep(k)), COV_HOST, 'a helper of ham%Obser / ham%ObserT without a device form')
+       enddo
+    endif
+    if (allocated(Obs_scal)) then
+       do i = 1, size(Obs_scal); call put(trim(Obs_scal(i)%File_Vec), KEY_SCAL, '', why); enddo
+    endif
+    if (allocated(Obs_eq)) then
+       do i = 1, size(Obs_eq); call put(trim(Obs_eq(i)%File_Latt), KEY_EQ, '', why); enddo
+    endif
+    if (allocated(Obs_local)) then
+       do i = 1, size(Obs_local); call put(trim(Obs_local(i)%File_Latt), KEY_LOC, '', why); enddo
+    endif
+  End Subroutine register_coverage
+
+  !> The device coverage of the time-displaced observables, called by gpu_tau_setup once the tau pass is decided:
+  !> \p pass_reason is empty if the device tau pass runs, else why it does not (time_displaced = host, projector, ...).
+  Subroutine gpu_measure_register_tau(pass_reason)
+    Character (len=*), intent(in) :: pass_reason
+    Integer :: i
+    Character (len=200) :: why
+    if (get_Ltau() /= 1 .or. .not. allocated(Obs_tau)) return
+    if (.not. m_eq) then
+       why = m_reason
+    elseif (.not. m_tau) then
+       why = m_treason
+       if (len_trim(why) == 0) why = 'the time-displaced plan does not run on the device'
+    elseif (len_trim(pass_reason) > 0) then
+       why = 'the time-displaced pass is on the host: '//trim(pass_reason)
+    else
+       why = ''
+    endif
+    do i = 1, size(Obs_tau); call put(trim(Obs_tau(i)%File_Latt), KEY_TAU, ' (time-displaced)', why); enddo
+  End Subroutine gpu_measure_register_tau
+
+  !> one observable of kind key: device, or host variant with the reason (an observable that reads G outside the helpers
+  !> is named as such; the key is name + kind, since an equal-time and a time-displaced observable may share a file name)
+  Subroutine put(name, key, suffix, why)
+    Character (len=*), intent(in) :: name, key, suffix, why
+    Character (len=96) :: item
+    Logical :: own
+    item = 'observable '//name//suffix
+    own = .false.
+    if (allocated(m_own)) own = any(m_own == name//key)
+    if (own) then
+       call Coverage_add('measure', trim(item), COV_HOST, 'own loop: reads G outside the Predefined_Obs helpers')
+    elseif (len_trim(why) == 0 .and. unmeasured(name//key)) then
+       call Coverage_add('measure', trim(item), COV_HOST, 'not measured: no Predefined_Obs helper call or code of the model fills it')
+    elseif (len_trim(why) == 0) then
+       call Coverage_add('measure', trim(item), COV_DEVICE)
+    else
+       call Coverage_add('measure', trim(item), COV_HOST, trim(why))
+    endif
+  End Subroutine put
+
+  !> Names of the observables whose values differ between two snapshots (the order of snap: Obs_scal, Obs_eq, Obs_tau,
+  !> Obs_local), appended to m_own.
+  Subroutine note_own(sa, sb)
+    Type (snap_t), intent(in) :: sa, sb
+    Character (len=65), Allocatable :: nm(:), tmp(:)
+    Integer :: i, n
+    nm = obs_names()
+    do i = 1, size(nm)
+       ! by value plus the bit-pattern check of reads_g: x /= x is NaN-blind under -ffast-math
+       if (sa%n(i) /= sb%n(i) .or. sa%s(i) /= sb%s(i) .or. nonfinite(sa%s(i)) .or. nonfinite(sb%s(i)) .or. &
+            & any(sa%z(sa%zi(i):sa%zi(i+1)-1) /= sb%z(sb%zi(i):sb%zi(i+1)-1)) .or. &
+            & any(nonfinite(real(sa%z(sa%zi(i):sa%zi(i+1)-1), kind(0.d0)))) .or. &
+            & any(nonfinite(aimag(sa%z(sa%zi(i):sa%zi(i+1)-1)))) .or. &
+            & any(nonfinite(real(sb%z(sb%zi(i):sb%zi(i+1)-1), kind(0.d0)))) .or. &
+            & any(nonfinite(aimag(sb%z(sb%zi(i):sb%zi(i+1)-1))))) then
+          n = size(m_own)
+          allocate(tmp(n+1)); tmp(1:n) = m_own; tmp(n+1) = nm(i)
+          call move_alloc(tmp, m_own)
+       endif
+    enddo
+  End Subroutine note_own
+
+  !> After the recording run of plan p (from Init_obs): the observables of the plan that nothing fills, appended to m_unmeas
+  !> (a helper call that was removed, for example). A lattice or local observable is filled when a recorded step writes it
+  !> (obs_refs) or the run left a value in it (a formula of the fields, which reads no G); a scalar observable, which the
+  !> model fills itself, when the run counted it.
+  Subroutine note_unmeasured(p)
+    Integer, intent(in) :: p
+    Type (snap_t) :: sx
+    Integer :: i, k
+    call snap(sx, .true.)
+    k = 0
+    if (allocated(Obs_scal)) then
+       do i = 1, size(Obs_scal)
+          k = k + 1
+          if (p == OBS_PLAN_EQ .and. sx%n(k) == 0) call add(trim(Obs_scal(i)%File_Vec)//KEY_SCAL)
+       enddo
+    endif
+    if (allocated(Obs_eq)) then
+       do i = 1, size(Obs_eq)
+          k = k + 1
+          if (p == OBS_PLAN_EQ .and. .not. (written(Obs_eq(i)%Obs_Latt) .or. filled(k))) &
+               & call add(trim(Obs_eq(i)%File_Latt)//KEY_EQ)
+       enddo
+    endif
+    if (allocated(Obs_tau)) then
+       do i = 1, size(Obs_tau)
+          k = k + 1
+          if (p == OBS_PLAN_TAU .and. .not. (written(Obs_tau(i)%Obs_Latt) .or. filled(k))) &
+               & call add(trim(Obs_tau(i)%File_Latt)//KEY_TAU)
+       enddo
+    endif
+    if (allocated(Obs_local)) then
+       do i = 1, size(Obs_local)
+          k = k + 1
+          if (p == OBS_PLAN_EQ .and. .not. (written_loc(Obs_local(i)%Obs_Latt) .or. filled(k))) &
+               & call add(trim(Obs_local(i)%File_Latt)//KEY_LOC)
+       enddo
+    endif
+    deallocate(sx%n, sx%s, sx%z, sx%zi)
+  contains
+    Logical Function filled(j)
+      Integer, intent(in) :: j
+      filled = any(sx%z(sx%zi(j):sx%zi(j+1)-1) /= (0.d0, 0.d0))
+    End Function filled
+    Subroutine add(nk)
+      Character (len=*), intent(in) :: nk
+      Character (len=65), Allocatable :: tmp(:)
+      Integer :: n
+      n = size(m_unmeas)
+      allocate(tmp(n+1)); tmp(1:n) = m_unmeas; tmp(n+1) = nk
+      call move_alloc(tmp, m_unmeas)
+    End Subroutine add
+    Logical Function written(x)
+      Complex (Kind=Kind(0.d0)), pointer, intent(in) :: x(:,:,:,:)
+      Integer :: r
+      written = .false.
+      do r = 1, obs_nref
+         if (associated(obs_refs(r)%latt, x)) written = .true.
+      enddo
+    End Function written
+    Logical Function written_loc(x)
+      Complex (Kind=Kind(0.d0)), pointer, intent(in) :: x(:,:,:)
+      Integer :: r
+      written_loc = .false.
+      do r = 1, obs_nref
+         if (associated(obs_refs(r)%loc, x)) written_loc = .true.
+      enddo
+    End Function written_loc
+  End Subroutine note_unmeasured
+
+  Logical Function unmeasured(nk)
+    Character (len=*), intent(in) :: nk
+    unmeasured = .false.
+    if (allocated(m_unmeas)) unmeasured = any(m_unmeas == nk)
+  End Function unmeasured
+
+  !> the names of every host observable in the order of snap
+  Function obs_names() result(nm)
+    Character (len=65), Allocatable :: nm(:)
+    Integer :: i
+    allocate(nm(0))
+    if (allocated(Obs_scal)) then
+       do i = 1, size(Obs_scal); nm = [Character (len=65) :: nm, trim(Obs_scal(i)%File_Vec)//KEY_SCAL]; enddo
+    endif
+    if (allocated(Obs_eq)) then
+       do i = 1, size(Obs_eq); nm = [Character (len=65) :: nm, trim(Obs_eq(i)%File_Latt)//KEY_EQ]; enddo
+    endif
+    if (allocated(Obs_tau)) then
+       do i = 1, size(Obs_tau); nm = [Character (len=65) :: nm, trim(Obs_tau(i)%File_Latt)//KEY_TAU]; enddo
+    endif
+    if (allocated(Obs_local)) then
+       do i = 1, size(Obs_local); nm = [Character (len=65) :: nm, trim(Obs_local(i)%File_Latt)//KEY_LOC]; enddo
+    endif
+  End Function obs_names
+
+  !> the helpers without a device form of the plan just recorded (the plan is reset when it cannot run on the device)
+  Subroutine note_host_steps(p)
+    Integer, intent(in) :: p
+    Character (len=48), Allocatable :: tmp(:)
+    Integer :: k, n
+    do k = obs_plan_lo(p), obs_plan_hi(p)
+       if (obs_steps(k)%knd == OBS_STEP_HOST) then
+          n = size(m_hoststep)
+          allocate(tmp(n+1)); tmp(1:n) = m_hoststep; tmp(n+1) = obs_steps(k)%what
+          call move_alloc(tmp, m_hoststep)
+       endif
+    enddo
+  End Subroutine note_host_steps
 
   !> RECORD runs of ham%Obser and ham%ObserT on dummy data, host observables saved and restored; which plans have kernels
   Subroutine record_plans(eq_ok, tau_ok, reason, treason)
     Logical, intent(out) :: eq_ok, tau_ok
     Character (len=*), intent(inout) :: reason, treason
     Type (snap_t) :: sn
-    Complex (Kind=Kind(0.d0)), allocatable :: Gz(:,:,:)
-    Logical :: lk
+    Complex (Kind=Kind(0.d0)), allocatable :: Gz(:,:,:), Gy(:,:,:)
+    Logical :: lk, eq_g, tau_g, rc_w
     m_nd = size(G_d,1); m_nfl = size(G_d,3)
-    allocate(Gz(m_nd, m_nd, m_nfl))
-    Gz = (0.d0, 0.d0)
+    if (allocated(m_own)) deallocate(m_own)
+    if (allocated(m_hoststep)) deallocate(m_hoststep)
+    if (allocated(m_unmeas)) deallocate(m_unmeas)
+    allocate(m_own(0), m_hoststep(0), m_unmeas(0))
+    allocate(Gz(m_nd, m_nd, m_nfl), Gy(m_nd, m_nd, m_nfl))
+    Gz = (0.d0, 0.d0); Gy = (0.d0, 0.d0)
     call snap(sn, .true.)
+    ! probes (the observables are restored after each): a formula of Obser / ObserT that reads G outside the helpers
+    ! changes the observables differently for two different G; a reconstruction outside the helpers writes G
+    eq_g = reads_g(OBS_PLAN_EQ)
+    tau_g = .false.
+    if (get_Ltau() == 1 .and. allocated(Obs_tau)) tau_g = reads_g(OBS_PLAN_TAU)
+    rc_w = .false.
+    if (reconstruction_needed) rc_w = recon_writes_g()
     call Obs_dev_reset()
+    ! from zero, as in the probes (T44-1): no unset accumulator enters the recording run (snap restores them afterwards)
+    call ham%Init_obs(get_Ltau())
+    ! the sequence of the host variant (measure_mod): Calc_Fl reconstruction, then ham%Obser / ham%ObserT
     call Obs_dev_record_begin(OBS_PLAN_EQ)
+    if (reconstruction_needed) call ham%GR_reconstruction(Gz)
     call ham%Obser(Gz, (1.d0, 0.d0), 1, 1.d0)
     lk = Obs_dev_record_end()
+    call note_host_steps(OBS_PLAN_EQ)
+    call note_unmeasured(OBS_PLAN_EQ)
     eq_ok = plan_ok(OBS_PLAN_EQ, lk, reason)
+    if (eq_ok .and. reconstruction_needed .and. (rc_w .or. .not. has_step(OBS_PLAN_EQ, OBS_STEP_RECON))) then
+       eq_ok = .false.; reason = 'Calc_Fl reconstruction outside the Predefined_Obs helpers'
+    endif
+    if (eq_ok .and. eq_g) then
+       eq_ok = .false.; reason = 'a formula of Obser reads G outside the Predefined_Obs helpers'
+    endif
     tau_ok = .false.
     if (eq_ok .and. get_Ltau() == 1 .and. allocated(Obs_tau)) then
        call Obs_dev_record_begin(OBS_PLAN_TAU)
+       if (reconstruction_needed) then
+          call ham%GR_reconstruction(Gz)
+          call ham%GR_reconstruction(Gz)
+          call ham%GRT_reconstruction(Gz, Gy)
+       endif
        call ham%ObserT(0, Gz, Gz, Gz, Gz, (1.d0, 0.d0), 1.d0)
        lk = Obs_dev_record_end()
+       call note_host_steps(OBS_PLAN_TAU)
+       call note_unmeasured(OBS_PLAN_TAU)
        tau_ok = plan_ok(OBS_PLAN_TAU, lk, treason)
+       if (tau_ok .and. reconstruction_needed .and. (rc_w .or. .not. has_step(OBS_PLAN_TAU, OBS_STEP_TRECON))) then
+          tau_ok = .false.; treason = 'Calc_Fl reconstruction outside the Predefined_Obs helpers'
+       endif
+       if (tau_ok .and. tau_g) then
+          tau_ok = .false.; treason = 'a formula of ObserT reads G outside the Predefined_Obs helpers'
+       endif
     endif
     call snap(sn, .false.)
-    deallocate(Gz)
+    deallocate(Gz, Gy)
     if (eq_ok) then
        m_eq = .true.
        call build_tables(tau_ok)
@@ -249,6 +505,116 @@ Contains
     endif
     if (.not. eq_ok) call Obs_dev_reset()
   End Subroutine record_plans
+
+  !> Probe of plan p (OBS_PLAN_EQ: ham%Obser, OBS_PLAN_TAU: ham%ObserT) in RECORD mode, twice, on two different G: .true. if
+  !> the observables differ (a formula reads G outside the helpers, which add nothing in RECORD mode; formulas of the fields
+  !> only give the same numbers twice). The observables and the plan are reset afterwards.
+  Logical Function reads_g(p)
+    Integer, intent(in) :: p
+    Type (snap_t) :: s0, sa, sb
+    Complex (Kind=Kind(0.d0)), allocatable :: GA(:,:,:), GB(:,:,:)
+    Logical :: lk
+    allocate(GA(m_nd, m_nd, m_nfl), GB(m_nd, m_nd, m_nfl))
+    call probe_g(GA, 1); call probe_g(GB, 2)
+    call snap(s0, .true.)
+    call one_run(GA, sa)
+    call snap(s0, .false.)
+    call snap(s0, .true.)
+    call one_run(GB, sb)
+    call snap(s0, .false.)
+    ! a NaN or Inf in a probe never counts as the same twice (the plan then goes to the host variant); checked by the bit
+    ! pattern, since -ffast-math may drop the NaN case of the compare by value (CI run 47686148435)
+    reads_g = any(sa%n /= sb%n) .or. any(sa%s /= sb%s) .or. any(sa%z /= sb%z) &
+         &  .or. any(nonfinite(sa%s)) .or. any(nonfinite(sb%s)) &
+         &  .or. any(nonfinite(real(sa%z, kind(0.d0)))) .or. any(nonfinite(aimag(sa%z))) &
+         &  .or. any(nonfinite(real(sb%z, kind(0.d0)))) .or. any(nonfinite(aimag(sb%z)))
+    if (reads_g) call note_own(sa, sb)
+    deallocate(sa%n, sa%s, sa%z, sa%zi, sb%n, sb%s, sb%z, sb%zi, GA, GB)
+    call Obs_dev_reset()
+  contains
+    Subroutine one_run(G, sx)
+      Complex (Kind=Kind(0.d0)), intent(inout) :: G(:,:,:)
+      Type (snap_t), intent(inout) :: sx
+      call Obs_dev_reset()
+      ! the accumulators are not set yet at Device_setup (Alloc_obs has run, Init_obs not; KNOWN_ISSUES T44-1): from zero, so
+      ! both probes add to the same finite numbers (snap restores them afterwards)
+      call ham%Init_obs(get_Ltau())
+      call Obs_dev_record_begin(p)
+      if (p == OBS_PLAN_EQ) then
+         call ham%Obser(G, (1.d0, 0.d0), 1, 1.d0)
+      else
+         call ham%ObserT(0, G, G, G, G, (1.d0, 0.d0), 1.d0)
+      endif
+      lk = Obs_dev_record_end()
+      ! negative control ALF_GPU_FAULT=ownloop (debug build): the first scalar observable of the model reads G in a loop of
+      ! its own, as a model that bypasses the helpers would
+      if (p == OBS_PLAN_EQ .and. gpu_env_is('ALF_GPU_FAULT', 'ownloop') .and. allocated(Obs_scal)) &
+           & Obs_scal(1)%Obs_vec(1) = Obs_scal(1)%Obs_vec(1) + G(1,2,1)
+      call snap(sx, .true.)
+    End Subroutine one_run
+  End Function reads_g
+
+  !> .true. for NaN and Inf: the exponent bits all set. Integer arithmetic on the bit pattern, which no floating-point flag
+  !> (-ffast-math, -ffinite-math-only) may fold away, unlike x /= x or ieee_is_nan.
+  Elemental Logical Function nonfinite(x)
+    Real (Kind=Kind(0.d0)), intent(in) :: x
+    Integer, parameter :: i8 = selected_int_kind(18)
+    nonfinite = iand(ishft(transfer(x, 0_i8), -52), int(z'7FF', i8)) == int(z'7FF', i8)
+  End Function nonfinite
+
+  !> Probe of the reconstruction in RECORD mode: .true. if ham%GR_reconstruction or ham%GRT_reconstruction writes G (the
+  !> helpers only record there, so a loop of the model's own did it). The plan is reset afterwards.
+  Logical Function recon_writes_g()
+    Complex (Kind=Kind(0.d0)), allocatable :: GA(:,:,:), GB(:,:,:), GA0(:,:,:), GB0(:,:,:)
+    Logical :: lk
+    allocate(GA(m_nd, m_nd, m_nfl), GB(m_nd, m_nd, m_nfl), GA0(m_nd, m_nd, m_nfl), GB0(m_nd, m_nd, m_nfl))
+    call probe_g(GA0, 1); call probe_g(GB0, 2)
+    GA = GA0; GB = GB0
+    call Obs_dev_reset()
+    call Obs_dev_record_begin(OBS_PLAN_EQ)
+    call ham%GR_reconstruction(GA)
+    lk = Obs_dev_record_end()
+    recon_writes_g = any(GA /= GA0)
+    GA = GA0
+    call Obs_dev_record_begin(OBS_PLAN_TAU)
+    call ham%GRT_reconstruction(GA, GB)
+    lk = Obs_dev_record_end()
+    recon_writes_g = recon_writes_g .or. any(GA /= GA0) .or. any(GB /= GB0)
+    deallocate(GA, GB, GA0, GB0)
+    call Obs_dev_reset()
+  End Function recon_writes_g
+
+  !> a dense G without symmetries for the probes (variant v = 1, 2: two different ones)
+  Subroutine probe_g(G, v)
+    Complex (Kind=Kind(0.d0)), intent(out) :: G(:,:,:)
+    Integer, intent(in) :: v
+    Integer :: i, j, f
+    do f = 1, size(G,3)
+       do j = 1, size(G,2)
+          do i = 1, size(G,1)
+             G(i,j,f) = cmplx(0.3d0*sin(dble(v*i + 3*j + 7*f)), 0.2d0*cos(dble(2*i + v*j + 5*f)), kind(0.d0))
+          enddo
+       enddo
+    enddo
+  End Subroutine probe_g
+
+  !> .true. if plan p has a step of kind knd
+  Logical Function has_step(p, knd)
+    Integer, intent(in) :: p, knd
+    Integer :: k
+    has_step = .false.
+    do k = obs_plan_lo(p), obs_plan_hi(p)
+       if (obs_steps(k)%knd == knd) has_step = .true.
+    enddo
+  End Function has_step
+
+  !> The plan check of plan p (as recorded by Obs_dev_record_begin/_end; no_host = their result), for tests: plan_ok.
+  Logical Function gpu_measure_plan_ok(p, no_host, reason)
+    Integer, intent(in) :: p
+    Logical, intent(in) :: no_host
+    Character (len=*), intent(inout) :: reason
+    gpu_measure_plan_ok = plan_ok(p, no_host, reason)
+  End Function gpu_measure_plan_ok
 
   !> .true. if every step of plan p has a kernel here; else reason
   Logical Function plan_ok(p, no_host, reason)
@@ -273,10 +639,41 @@ Contains
             if (s%sub == OBS_SPINMZ .and. s%nref /= 3) then
                reason = 'SpinMz without its three observables'; return
             endif
-         case (OBS_STEP_DIMER)
+         case (OBS_STEP_DIMER, OBS_STEP_TBOND)
             if (Accel_limit('dimer_corr', reason)) return     ! a backend that cannot run the device dimer step: host variant
-            if (s%nfl /= 1 .or. s%nsun /= 2 .or. .not. s%same_latt .or. s%n /= size(obs_imj,1)) then
-               reason = 'dimer correlation needs N_FL = 1, N_SUN = 2 and the lattice of the other correlations'; return
+            ! the cases of the host formulas (Predefined_Obs_Dimer): N_FL = 1 with N_SUN = 2, 4, 6, 8; the dimer also N_FL = 2
+            ! (cotunneling with N_FL = 2: no model measures it, so no device form)
+            if (.not. ((s%nfl == 1 .and. any(s%nsun == [2, 4, 6, 8])) .or. (s%nfl == 2 .and. s%sub /= OBS_COTUN))) then
+               reason = trim(s%what)//' correlation: no formula for this N_FL and N_SUN'; return
+            endif
+            if (.not. s%same_latt .or. s%n /= size(obs_imj,1)) then
+               reason = trim(s%what)//' correlation needs the lattice of the other correlations'; return
+            endif
+         case (OBS_STEP_WSUM)
+            if (p /= OBS_PLAN_EQ) then
+               reason = 'scalar helper in ObserT: '//trim(s%what); return
+            endif
+            if (s%nw < s%n .or. s%n > s%ndim) then
+               reason = trim(s%what)//': fewer field weights than sites'; return
+            endif
+         case (OBS_STEP_WCORR)
+            ! equal time only: its pool slot (m_eslot), the size of ob_w and the G it reads are those of the equal-time plan
+            if (p /= OBS_PLAN_EQ) then
+               reason = 'weighted correlation helper in ObserT: '//trim(s%what); return
+            endif
+            ! the kernel reads w(I + N(J-1)), w(N^2 + I) (parity) or w(I) (site signs): exactly that many field weights
+            if ((s%sub == OBS_PARITY .and. s%nw /= s%n*s%n + s%n) .or. (s%sub == OBS_GSIGN .and. s%nw /= s%n)) then
+               reason = trim(s%what)//': field weights not of the size of the lattice'; return
+            endif
+            if (.not. s%same_latt .or. s%n /= size(obs_imj,1) .or. s%n > s%ndim) then
+               reason = trim(s%what)//': sites are not the unit cells of the other correlations'; return
+            endif
+         case (OBS_STEP_RECON, OBS_STEP_TRECON)
+            if (s%sub == OBS_RC_PH .and. (s%n < 1 .or. s%n > s%ndim)) then
+               reason = 'reconstruction: sign table larger than the Green function'; return
+            endif
+            if (s%knd == OBS_STEP_RECON .and. s%sub == OBS_RC_PH .and. s%n /= s%ndim) then
+               reason = 'reconstruction: sign table not of the size of the Green function'; return
             endif
          end select
        end associate
@@ -323,7 +720,7 @@ Contains
     m_eslot = 0; m_tslot = 0; m_neslot = 0; m_ntslot = 0; m_nb = 1; m_Nt = 1
     do k = obs_plan_lo(OBS_PLAN_EQ), obs_plan_hi(OBS_PLAN_EQ)
        associate (s => obs_steps(k))
-         if (s%knd == OBS_STEP_CORR .or. s%knd == OBS_STEP_DIMER) then
+         if (s%knd == OBS_STEP_CORR .or. s%knd == OBS_STEP_DIMER .or. s%knd == OBS_STEP_WCORR) then
             m_nb = max(m_nb, s%norb)
             do j = 1, s%nref
                r = s%ref(j)
@@ -337,7 +734,7 @@ Contains
     if (tau_ok) then
        do k = obs_plan_lo(OBS_PLAN_TAU), obs_plan_hi(OBS_PLAN_TAU)
           associate (s => obs_steps(k))
-            if (s%knd == OBS_STEP_TCORR) then
+            if (s%knd == OBS_STEP_TCORR .or. s%knd == OBS_STEP_TBOND) then
                m_nb = max(m_nb, s%norb); m_Nt = max(m_Nt, s%nt)
                do j = 1, s%nref
                   r = s%ref(j)
@@ -362,6 +759,9 @@ Contains
        end associate
     enddo
     allocate(ob_ti(max(obs_nti,1)), ob_te(8,max(obs_nterm,1)), ob_tc(max(obs_nterm,1)), ob_tg(3,max(obs_ntarget,1)))
+    allocate(ob_tx(max(obs_ntx,1)), ob_w(max(maxval(obs_steps(1:max(obs_plan_hi(OBS_PLAN_EQ),1))%nw),1)))
+    ob_tx = 0.d0; ob_w = 0.d0
+    if (obs_ntx > 0) ob_tx(1:obs_ntx) = obs_tx(1:obs_ntx)
     ob_ti = 1; ob_te = 1; ob_tc = (0.d0, 0.d0); ob_tg = 1
     if (obs_nti > 0) ob_ti(1:obs_nti) = obs_ti(1:obs_nti)
     if (obs_nterm > 0) then
@@ -377,13 +777,14 @@ Contains
     Integer :: ni, nz
     ni = 0; nz = 0
     if (save) then
-       allocate(sn%n(cnt_n()), sn%s(cnt_n()), sn%z(cnt_z()))
+       allocate(sn%n(cnt_n()), sn%s(cnt_n()), sn%z(cnt_z()), sn%zi(cnt_n()+1))
     endif
     if (allocated(Obs_scal)) call walk_vec(Obs_scal)
     if (allocated(Obs_eq)) call walk_latt(Obs_eq)
     if (allocated(Obs_tau)) call walk_latt(Obs_tau)
     if (allocated(Obs_local)) call walk_loc(Obs_local)
-    if (.not. save) deallocate(sn%n, sn%s, sn%z)
+    if (save) sn%zi(ni+1) = nz + 1
+    if (.not. save) deallocate(sn%n, sn%s, sn%z, sn%zi)
   contains
     Integer Function cnt_n()
       cnt_n = 0
@@ -413,7 +814,7 @@ Contains
       Real (Kind=Kind(0.d0)), intent(inout) :: s
       ni = ni + 1
       if (save) then
-         sn%n(ni) = n; sn%s(ni) = s
+         sn%n(ni) = n; sn%s(ni) = s; sn%zi(ni) = nz + 1
       else
          n = sn%n(ni); s = sn%s(ni)
       endif
@@ -476,14 +877,20 @@ Contains
           call Dev_map_obs_gw()
        endif
        do nf = 1, nfl
-          call symm_apply(n, G_d(1,1,nf), Gw(1,1,nf), nf)
+          if (m_msf) then
+             call gpu_symm_copy(G_d(1,1,nf), Gw(1,1,nf), n, nf, 1)
+          else
+             call symm_apply(n, G_d(1,1,nf), Gw(1,1,nf), nf)
+          endif
        enddo
        m_gw = .true.
        call Obs_dev_run_begin(OBS_PLAN_EQ)
+       if (reconstruction_needed) call ham%GR_reconstruction(Gw)
        call ham%Obser(Gw, phase(1), ntau, weight)
     else
        m_gw = .false.
        call Obs_dev_run_begin(OBS_PLAN_EQ)
+       if (reconstruction_needed) call ham%GR_reconstruction(G_d)     ! flavours not computed, as the host variant does in G
        call ham%Obser(G_d, phase(1), ntau, weight)
     endif
     call Obs_dev_run_end()
@@ -517,15 +924,32 @@ Contains
           reuse = .false.                        ! a fresh Ts holds no symmetrised G00 yet
        endif
        do nf = 1, nfl
-          call symm_apply(n, GT0(1,1,nf,1), Ts(1,1,nf,1), nf)
-          call symm_apply(n, G0T(1,1,nf,1), Ts(1,1,nf,2), nf)
-          if (.not. reuse) call symm_apply(n, G00(1,1,nf,1), Ts(1,1,nf,3), nf)
-          call symm_apply(n, GTT(1,1,nf,1), Ts(1,1,nf,4), nf)
+          if (m_msf) then                        ! t1 = 1: static hopping (a time-dependent Symm keeps the host variant)
+             call gpu_symm_copy(GT0(1,1,nf,1), Ts(1,1,nf,1), n, nf, 1)
+             call gpu_symm_copy(G0T(1,1,nf,1), Ts(1,1,nf,2), n, nf, 1)
+             if (.not. reuse) call gpu_symm_copy(G00(1,1,nf,1), Ts(1,1,nf,3), n, nf, 1)
+             call gpu_symm_copy(GTT(1,1,nf,1), Ts(1,1,nf,4), n, nf, 1)
+          else
+             call symm_apply(n, GT0(1,1,nf,1), Ts(1,1,nf,1), nf)
+             call symm_apply(n, G0T(1,1,nf,1), Ts(1,1,nf,2), nf)
+             if (.not. reuse) call symm_apply(n, G00(1,1,nf,1), Ts(1,1,nf,3), nf)
+             call symm_apply(n, GTT(1,1,nf,1), Ts(1,1,nf,4), nf)
+          endif
        enddo
        call Obs_dev_run_begin(OBS_PLAN_TAU)
+       if (reconstruction_needed) then         ! idempotent: a reused symmetrised G00 may be reconstructed again
+          call ham%GR_reconstruction(Ts(:,:,:,3))
+          call ham%GR_reconstruction(Ts(:,:,:,4))
+          call ham%GRT_reconstruction(Ts(:,:,:,1), Ts(:,:,:,2))
+       endif
        call ham%ObserT(nt, Ts(:,:,:,1), Ts(:,:,:,2), Ts(:,:,:,3), Ts(:,:,:,4), phase(1), weight)
     else
        call Obs_dev_run_begin(OBS_PLAN_TAU)
+       if (reconstruction_needed) then
+          call ham%GR_reconstruction(G00(:,:,:,1))
+          call ham%GR_reconstruction(GTT(:,:,:,1))
+          call ham%GRT_reconstruction(GT0(:,:,:,1), G0T(:,:,:,1))
+       endif
        call ham%ObserT(nt, GT0(:,:,:,1), G0T(:,:,:,1), G00(:,:,:,1), GTT(:,:,:,1), phase(1), weight)
     endif
     call Obs_dev_run_end()
@@ -653,13 +1077,18 @@ Contains
     Integer, intent(in) :: k, nd, nfl
     Complex (Kind=Kind(0.d0)), intent(in) :: G(nd, nd, nfl), ZW
     Real (Kind=Kind(0.d0)) :: wr, wi
-    wr = real(ZW)*m_ff; wi = aimag(ZW)*m_ff
+    wr = real(ZW)*m_ff*obs_steps(k)%scale; wi = aimag(ZW)*m_ff*obs_steps(k)%scale
     associate (s => obs_steps(k))
       if (s%knd == OBS_STEP_DIMER) then
-         call k_dimer(m_eslot(s%ref(1)), s%n, s%norb, dble(s%nsun), wr, wi, nd, G, ob_ti(s%i0+1))
+         if (nfl == 1 .and. s%nsun == 2) then
+            call k_dimer(m_eslot(s%ref(1)), s%n, s%norb, dble(s%nsun), wr, wi, nd, G, ob_ti(s%i0+1))
+         else
+            call k_dimer_any(m_eslot(s%ref(1)), s%n, s%norb, nfl, s%nsun, wr, wi, nd, G, ob_ti(s%i0+1))
+         endif
          return
       endif
       if (s%sub == OBS_SPINMZ .and. (s%nsun /= 1 .or. nfl /= 2)) return   ! the host routine measures only N_FL 2, N_SUN 1
+      if (s%sub == OBS_SPINSUN .and. nfl /= 1) return                     ! the host routine measures only N_FL 1 (#44)
       ! backend kernels index the pool with the step's orbital count: only if it is the pool's
       call k_corr(m_eslot(s%ref(1)), s%sub, s%n, s%norb, nfl, dble(s%nsun), sqrt(3.d0), wr, wi, nd, G, ob_ti(s%i0+1), &
            &      s%norb == m_nb)
@@ -670,8 +1099,17 @@ Contains
     Integer, intent(in) :: k, nt, nd, nfl
     Complex (Kind=Kind(0.d0)), intent(in) :: GT0(nd, nd, nfl), G0T(nd, nd, nfl), G00(nd, nd, nfl), GTT(nd, nd, nfl), ZW
     Real (Kind=Kind(0.d0)) :: wr, wi
-    wr = real(ZW)*m_ff; wi = aimag(ZW)*m_ff
+    wr = real(ZW)*m_ff*obs_steps(k)%scale; wi = aimag(ZW)*m_ff*obs_steps(k)%scale
     associate (s => obs_steps(k))
+      if (s%knd == OBS_STEP_TBOND) then
+         if (nfl == 1 .and. s%nsun == 2) then
+            call k_tbond(m_tslot(s%ref(1)), s%sub, nt, wr, wi, s%n, s%norb, nd, GT0, G0T, G00, GTT, ob_ti(s%i0+1))
+         else
+            call k_tbond_any(m_tslot(s%ref(1)), s%sub, nt, wr, wi, s%n, s%norb, nfl, s%nsun, nd, GT0, G0T, G00, GTT, &
+                 &           ob_ti(s%i0+1))
+         endif
+         return
+      endif
       call k_tcorr(m_tslot(s%ref(1)), s%sub, nt, wr, wi, s%n, s%norb, nfl, s%nsun, nd, GT0, G0T, G00, GTT, ob_ti(s%i0+1))
     end associate
   End Subroutine eng_tcorr
@@ -930,7 +1368,15 @@ Contains
           endif
        enddo
     enddo
-    dimer_n2 = (1.0 - 2.0*G(1,3)*G(3,1) + G(2,2)*(-2.0 + 4.0*G(1,3)*G(3,1)) - 2.0*G(3,3) -  &
+    dimer_n2 = dimer_poly(G)
+  end function dimer_n2
+
+!> The N_FL = 1, N_SUN = 2 polynomial of Predefined_Obs_dimer_eq and Predefined_Obs_dimer_tau in their 4 x 4 matrix G
+  Complex (Kind=Kind(0.d0)) function dimer_poly(G)
+    Implicit none
+    !$omp declare target
+    Complex (Kind=Kind(0.d0)), intent(in) :: G(4,4)
+    dimer_poly = (1.0 - 2.0*G(1,3)*G(3,1) + G(2,2)*(-2.0 + 4.0*G(1,3)*G(3,1)) - 2.0*G(3,3) -  &
          &  2.0*G(1,4)*G(4,1) + 4.0*G(2,2)*(G(3,3) + G(1,4)*G(4,1)) +                   &
          &  2.0*(2.0*G(1,4)*G(3,3)*G(4,1) - 4.0*G(1,4)*G(2,2)*G(3,3)*G(4,1) -           &
          &  4.0*G(1,4)*G(2,1)*G(4,2) - G(2,4)*G(4,2) +                                  &
@@ -951,7 +1397,356 @@ Contains
          &  2.0*G(2,2)*(1.0 - 8.0*G(3,4)*G(4,3) - 2.0*G(4,4) + G(3,3)*(-2.0+4.0*G(4,4)))+ &
          &  2.0*(4.0*(G(2,4)*G(3,2) + G(3,4))*G(4,3) - 2.0*G(3,3)*G(4,4) +                &
          &  G(2,3)*(G(3,2) + 4.0*G(3,4)*G(4,2) - 2.0*G(3,2)*G(4,4)))))/4.0
-  end function dimer_n2
+  end function dimer_poly
+
+!> Predefined_Obs_dimer_tau(i,m,j,n) for N_FL = 1, N_SUN = 2 on the device (the G of that routine, then dimer_poly)
+  Complex (Kind=Kind(0.d0)) function dimer_tau_n2(i, m, j, n, nd, GT0, G0T, G00, GTT)
+    Implicit none
+    !$omp declare target
+    Integer, intent(in) :: i, m, j, n, nd
+    Complex (Kind=Kind(0.d0)), intent(in) :: GT0(nd,nd,1), G0T(nd,nd,1), G00(nd,nd,1), GTT(nd,nd,1)
+    Complex (Kind=Kind(0.d0)) :: G(4,4), zmi, zjn
+    zmi = (0.d0, 0.d0); if (m == i) zmi = (1.d0, 0.d0)
+    zjn = (0.d0, 0.d0); if (j == n) zjn = (1.d0, 0.d0)
+    G(1,1) = 1.d0 - GTT(i,i,1); G(1,2) = zmi - GTT(m,i,1);  G(1,3) = - G0T(j,i,1);       G(1,4) = - G0T(n,i,1)
+    G(2,1) = - GTT(i,m,1);      G(2,2) = 1.d0 - GTT(m,m,1); G(2,3) = - G0T(j,m,1);       G(2,4) = - G0T(n,m,1)
+    G(3,1) = - GT0(i,j,1);      G(3,2) = - GT0(m,j,1);      G(3,3) = 1.d0 - G00(j,j,1); G(3,4) = zjn - G00(n,j,1)
+    G(4,1) = - GT0(i,n,1);      G(4,2) = - GT0(m,n,1);      G(4,3) = - G00(j,n,1);      G(4,4) = 1.d0 - G00(n,n,1)
+    dimer_tau_n2 = dimer_poly(G)
+  end function dimer_tau_n2
+
+!> Predefined_Obs_Cotunneling(i_c, i_f, j_c, j_f) for N_FL = 1, N_SUN = 2 on the device (the same expression)
+  Complex (Kind=Kind(0.d0)) function cotun_n2(i_c, i_f, j_c, j_f, nd, GT0, G0T, G00, GTT)
+    Implicit none
+    !$omp declare target
+    Integer, intent(in) :: i_c, i_f, j_c, j_f, nd
+    Complex (Kind=Kind(0.d0)), intent(in) :: GT0(nd,nd,1), G0T(nd,nd,1), G00(nd,nd,1), GTT(nd,nd,1)
+    Complex (Kind=Kind(0.d0)) :: G(3,3)
+    G(1,1) = 1.d0 - GTT(i_f,i_f,1); G(1,2) = - G0T(j_c,i_f,1); G(1,3) = - G0T(j_f,i_f,1)
+    G(2,1) = - GTT(i_f,i_c,1);      G(2,2) = - G0T(j_c,i_c,1); G(2,3) = - G0T(j_f,i_c,1)
+    G(3,1) = - GT0(i_f,j_f,1);      G(3,2) = - G00(j_c,j_f,1); G(3,3) = 1.d0 - G00(j_f,j_f,1)
+    cotun_n2 = (32.0*(1.*G(1,1)*G(2,3)*G(3,2) + 1.*G(1,2)*G(2,1)*G(3,3))  + &
+         &    2.0*((-25.*G(1,3)*G(2,2) - 20.*G(1,2)*G(2,3))*G(3,1)  + &
+         &       (-48.*G(1,3)*G(2,1) - 95.*G(1,1)*G(2,3))*G(3,2)    + &
+         &       (-84.*G(1,2)*G(2,1) - 21.5*G(1,1)*G(2,2))*G(3,3))  + &
+         &    8.0*(2*(-4.*G(1,3)*G(2,1) - 10.*G(1,1)*G(2,3))*G(3,2) + &
+         &       (-19.*G(1,2)*G(2,1) - 1.5*G(1,1)*G(2,2))*G(3,3))   + &
+         &    2.0*(9.*(1.*G(1,3)*G(2,2) + 1.*G(1,2)*G(2,3))*G(3,1)  + &
+         &       (9.*G(1,3)*G(2,1) + 21.*G(1,1)*G(2,3))*G(3,2)      + &
+         &       (18.*G(1,2)*G(2,1) + 7.5*G(1,1)*G(2,2))*G(3,3))    + &
+         &    4.0*((5.*G(1,3)*G(2,2) + 4.*G(1,2)*G(2,3))*G(3,1)     + &
+         &       (40.*G(1,3)*G(2,1) + 69.*G(1,1)*G(2,3))*G(3,2)     + &
+         &       (63.*G(1,2)*G(2,1) + 10.*G(1,1)*G(2,2))*G(3,3)))/4.
+  end function cotun_n2
+
+!> #44: the polynomials of Predefined_Obs_dimer_eq / _dimer_tau (one per case; both routines share it) in their 4 x 4
+!> matrix G, N_FL = 1, N_SUN = 4, 6, 8 (N_SUN = 2: dimer_poly). Copied from Predefined_Obs_Dimer_mod; any other N_SUN: 0
+  Complex (Kind=Kind(0.d0)) function dimer_poly_sun(G, nsun)
+    Implicit none
+    !$omp declare target
+    Complex (Kind=Kind(0.d0)), intent(in) :: G(4,4)
+    Integer, intent(in) :: nsun
+       dimer_poly_sun = (0.d0, 0.d0)
+    select case (nsun)
+    case (4)
+       dimer_poly_sun =    +  1.0 - 2.*G(2,2) - G(1,3)*G(3,1) + 2.*G(1,3)*G(2,2)*G(3,1) -  &
+         &   8.*G(1,3)*G(2,1)*G(3,2) - G(2,3)*G(3,2) - 2.*G(3,3) + 4.*G(2,2)*G(3,3) - &
+         &   G(1,4)*G(4,1) + 2.*G(1,4)*G(2,2)*G(4,1) + 16.*G(1,4)*G(2,3)*G(3,2)*G(4,1) -   &
+         &   4.*G(1,3)*G(2,4)*G(3,2)*G(4,1) + 2.*G(1,4)*G(3,3)*G(4,1) -  &
+         &   4.*G(1,4)*G(2,2)*G(3,3)*G(4,1) - 8.*G(1,3)*G(3,4)*G(4,1) +  &
+         &   16.*G(1,3)*G(2,2)*G(3,4)*G(4,1) - 8.*G(1,4)*G(2,1)*G(4,2) - G(2,4)*G(4,2) -  &
+         &   4.*G(1,4)*G(2,3)*G(3,1)*G(4,2) + 16.*G(1,3)*G(2,4)*G(3,1)*G(4,2) + &
+         &   16.*G(1,4)*G(2,1)*G(3,3)*G(4,2) + 2.*G(2,4)*G(3,3)*G(4,2) -   &
+         &   64.*G(1,3)*G(2,1)*G(3,4)*G(4,2) - 8.*G(2,3)*G(3,4)*G(4,2) -  &
+         &   8.*G(1,4)*G(3,1)*G(4,3) + 16.*G(1,4)*G(2,2)*G(3,1)*G(4,3) -  &
+         &   64.*G(1,4)*G(2,1)*G(3,2)*G(4,3) - 8.*G(2,4)*G(3,2)*G(4,3) -   &
+         &   16.*G(3,4)*G(4,3) + 32.*G(2,2)*G(3,4)*G(4,3) +  &
+         &   2.*(-1. + G(2,3)*G(3,2) + G(1,3)*(G(3,1) + 8.*G(2,1)*G(3,2)) + 2.*G(3,3) -  &
+         &   2.*G(2,2)*(-1. + G(1,3)*G(3,1) + 2.*G(3,3)))*G(4,4) -   &
+         &   8.*G(1,2)*(G(2,4)*(G(4,1) - 2.*G(3,3)*G(4,1) + 8.*G(3,1)*G(4,3)) +  &
+         &   G(2,3)*(G(3,1) + 8.*G(3,4)*G(4,1) - 2.*G(3,1)*G(4,4)) +  &
+         &   G(2,1)*(2. - 32.*G(3,4)*G(4,3) - 4.*G(4,4) + G(3,3)*(-4. + 8.*G(4,4)))) +  &
+         &   2.*G(1,1)*(-((-1. + 2.*G(3,3))*(-1. + G(2,4)*G(4,2))) +   &
+         &   8.*(G(2,4)*G(3,2) + 2.*G(3,4))*G(4,3) +   G(2,3)*(8.*G(3,4)*G(4,2) + &
+         &   G(3,2)*(1. - 2.*G(4,4))) + 2.*G(4,4) - 4.*G(3,3)*G(4,4) + G(2,2)* &
+         &   (2. - 32.*G(3,4)*G(4,3) - 4.*G(4,4) +   G(3,3)*(-4. + 8.*G(4,4))))
+    case (6)
+       dimer_poly_sun =   (3*(3 - 2*G(1,3)*G(3,1) + G(2,2)*(-6 + 4*G(1,3)*G(3,1)) -  &
+         &      2*(12*G(1,3)*G(2,1) + G(2,3))*G(3,2) - 6*G(3,3) - 2*G(1,4)*G(4,1) + &
+         &      4*(G(1,4)*(12*G(2,3)*G(3,2) + (1 - 2*G(2,2))*G(3,3)) - &
+         &      2*G(1,3)*(G(2,4)*G(3,2) + 3*(1 - 2*G(2,2))*G(3,4)))*G(4,1) + &
+         &      4*G(2,2)*(3*G(3,3) + G(1,4)*G(4,1)) + &
+         &      2*(-4*G(1,4)*(G(2,3)*G(3,1) + G(2,1)*(3 - 6*G(3,3))) + &
+         &      G(2,4)*(-1 + 24*G(1,3)*G(3,1) + 2*G(3,3)) - &
+         &      12*(12*G(1,3)*G(2,1) + G(2,3))*G(3,4))*G(4,2) - &
+         &      24*(G(2,4)*G(3,2) + G(1,4)* &
+         &      ((1 - 2*G(2,2))*G(3,1) + 12*G(2,1)*G(3,2)) + &
+         &      3*(1 - 2*G(2,2))*G(3,4))*G(4,3) - 6*G(4,4) + &
+         &      4*(G(2,3)*G(3,2) + G(1,3)*(G(3,1) + 12*G(2,1)*G(3,2)) + &
+         &      G(2,2)*(3 - 2*G(1,3)*G(3,1) - 6*G(3,3)) + 3*G(3,3))*G(4,4) - &
+         &      24*G(1,2)*(G(2,4)*(G(4,1) - 2*G(3,3)*G(4,1) + 12*G(3,1)*G(4,3)) + &
+         &      G(2,3)*(G(3,1) + 12*G(3,4)*G(4,1) - 2*G(3,1)*G(4,4)) + &
+         &      3*G(2,1)*(1 - 24*G(3,4)*G(4,3) - 2*G(4,4) + &
+         &      G(3,3)*(-2 + 4*G(4,4)))) +  &
+         &      2*G(1,1)*(-((-1 + 2*G(3,3))*(-3 + 2*G(2,4)*G(4,2))) + &
+         &      24*(G(2,4)*G(3,2) + 3*G(3,4))*G(4,3) + &
+         &      2*G(2,3)*(12*G(3,4)*G(4,2) + G(3,2)*(1 - 2*G(4,4))) + 6*G(4,4) - &
+         &      12*G(3,3)*G(4,4) + 6*G(2,2)*&
+         &      (1 - 24*G(3,4)*G(4,3) - 2*G(4,4) + G(3,3)*(-2 + 4*G(4,4))))))/4.
+    case (8)
+       dimer_poly_sun = 2*(2 - 4*G(2,2) - G(1,3)*G(3,1) + 2*G(1,3)*G(2,2)*G(3,1) - &
+         &    16*G(1,3)*G(2,1)*G(3,2) - G(2,3)*G(3,2) - 4*G(3,3) + 8*G(2,2)*G(3,3) - &
+         &    G(1,4)*G(4,1) + 2*G(1,4)*G(2,2)*G(4,1) + &
+         &    32*G(1,4)*G(2,3)*G(3,2)*G(4,1) - 4*G(1,3)*G(2,4)*G(3,2)*G(4,1) + &
+         &    2*G(1,4)*G(3,3)*G(4,1) - 4*G(1,4)*G(2,2)*G(3,3)*G(4,1) - &
+         &    16*G(1,3)*G(3,4)*G(4,1) + 32*G(1,3)*G(2,2)*G(3,4)*G(4,1) - &
+         &    16*G(1,4)*G(2,1)*G(4,2) - G(2,4)*G(4,2) - &
+         &    4*G(1,4)*G(2,3)*G(3,1)*G(4,2) + 32*G(1,3)*G(2,4)*G(3,1)*G(4,2) + &
+         &    32*G(1,4)*G(2,1)*G(3,3)*G(4,2) + 2*G(2,4)*G(3,3)*G(4,2) - &
+         &    256*G(1,3)*G(2,1)*G(3,4)*G(4,2) - 16*G(2,3)*G(3,4)*G(4,2) - &
+         &    16*G(1,4)*G(3,1)*G(4,3) + 32*G(1,4)*G(2,2)*G(3,1)*G(4,3) - &
+         &    256*G(1,4)*G(2,1)*G(3,2)*G(4,3) - 16*G(2,4)*G(3,2)*G(4,3) - &
+         &    64*G(3,4)*G(4,3) + 128*G(2,2)*G(3,4)*G(4,3) + &
+         &    2*(-2 + G(2,3)*G(3,2) + G(1,3)*(G(3,1) + 16*G(2,1)*G(3,2)) + &
+         &    4*G(3,3) - 2*G(2,2)*(-2 + G(1,3)*G(3,1) + 4*G(3,3)))*G(4,4) - &
+         &    16*G(1,2)*(G(2,4)*(G(4,1) - 2*G(3,3)*G(4,1) + 16*G(3,1)*G(4,3)) + &
+         &    G(2,3)*(G(3,1) + 16*G(3,4)*G(4,1) - 2*G(3,1)*G(4,4)) + &
+         &    4*G(2,1)*(1 - 32*G(3,4)*G(4,3) - 2*G(4,4) + G(3,3)*(-2 + 4*G(4,4)))) + &
+         &    2*G(1,1)*(-((-1 + 2*G(3,3))*(-2 + G(2,4)*G(4,2))) +  &
+         &    16*(G(2,4)*G(3,2) + 4*G(3,4))*G(4,3) + &
+         &    G(2,3)*(16*G(3,4)*G(4,2) + G(3,2)*(1 - 2*G(4,4))) + 4*G(4,4) - &
+         &    8*G(3,3)*G(4,4) + 4*G(2,2)*&
+         &    (1 - 32*G(3,4)*G(4,3) - 2*G(4,4) + G(3,3)*(-2 + 4*G(4,4)))))
+    end select
+  end function dimer_poly_sun
+
+!> #44: the N_FL = 2 polynomial of Predefined_Obs_dimer_eq / _dimer_tau in their matrices G1(4,4,flavour) (the host routines
+!> use it for every N_SUN). Copied from Predefined_Obs_Dimer_mod
+  Complex (Kind=Kind(0.d0)) function dimer_poly_fl2(G1)
+    Implicit none
+    !$omp declare target
+    Complex (Kind=Kind(0.d0)), intent(in) :: G1(4,4,2)
+    dimer_poly_fl2 =      (-(G1(1,2,2)*G1(2,1,1)) - G1(1,2,1)*G1(2,1,2) -   &
+         &    G1(1,2,2)*G1(2,3,1)*G1(3,1,1) - G1(1,2,1)*G1(2,3,2)*G1(3,1,2) -  &
+         &    G1(1,3,1)*G1(2,1,2)*G1(3,2,1) - G1(1,3,2)*G1(2,1,1)*G1(3,2,2) +  &
+         &    G1(1,2,2)*G1(2,1,1)*G1(3,3,1) + G1(1,2,1)*G1(2,1,2)*G1(3,3,1) +  &
+         &    G1(1,2,2)*G1(2,1,1)*G1(3,3,2) + G1(1,2,1)*G1(2,1,2)*G1(3,3,2) -  &
+         &    G1(1,2,2)*G1(2,4,1)*G1(4,1,1) +      2*G1(1,4,2)*G1(2,3,1)*G1(3,2,2)*G1(4,1,1) +  &
+         &    2*G1(1,2,2)*G1(2,4,1)*G1(3,3,1)*G1(4,1,1) -      2*G1(1,2,2)*G1(2,3,1)*G1(3,4,1)*G1(4,1,1) -  &
+         &    ((G1(1,4,1)*(1 - 4*G1(2,3,1)*G1(3,2,1) - 2*G1(3,3,1) +  &
+         &            G1(2,2,1)*(-2 + 4*G1(3,3,1))) +  &
+         &         2*G1(1,3,1)*(2*G1(2,4,1)*G1(3,2,1) +  &
+         &            (1 - 2*G1(2,2,1))*G1(3,4,1)) +  &
+         &         2*G1(1,2,1)*(G1(2,4,1)*(1 - 2*G1(3,3,1)) +  &
+         &            2*G1(2,3,1)*G1(3,4,1)))*G1(4,1,1))/2. -  &
+         &    G1(1,3,1)*G1(3,4,2)*G1(4,1,1) +  &
+         &    2*G1(1,3,1)*G1(2,2,1)*G1(3,4,2)*G1(4,1,1) -  &
+         &    2*G1(1,2,1)*G1(2,3,1)*G1(3,4,2)*G1(4,1,1) -  &
+         &    2*G1(1,2,2)*G1(2,3,1)*G1(3,4,2)*G1(4,1,1) -  &
+         &    G1(1,2,1)*G1(2,4,2)*G1(4,1,2) + &
+         &    2*G1(1,4,1)*G1(2,3,2)*G1(3,2,1)*G1(4,1,2) +  &
+         &    2*G1(1,2,1)*G1(2,4,2)*G1(3,3,2)*G1(4,1,2) -  &
+         &    G1(1,3,2)*G1(3,4,1)*G1(4,1,2) +  &
+         &    2*G1(1,3,2)*G1(2,2,2)*G1(3,4,1)*G1(4,1,2) -  &
+         &    2*G1(1,2,1)*G1(2,3,2)*G1(3,4,1)*G1(4,1,2) -  &
+         &    2*G1(1,2,2)*G1(2,3,2)*G1(3,4,1)*G1(4,1,2) -  &
+         &    2*G1(1,2,1)*G1(2,3,2)*G1(3,4,2)*G1(4,1,2) -  &
+         &    ((G1(1,4,2)*(1 - 4*G1(2,3,2)*G1(3,2,2) - 2*G1(3,3,2) +  &
+         &            G1(2,2,2)*(-2 + 4*G1(3,3,2))) +  &
+         &         2*G1(1,3,2)*(2*G1(2,4,2)*G1(3,2,2) +  &
+         &            (1 - 2*G1(2,2,2))*G1(3,4,2)) +  &
+         &         2*G1(1,2,2)*(G1(2,4,2)*(1 - 2*G1(3,3,2)) +  &
+         &            2*G1(2,3,2)*G1(3,4,2)))*G1(4,1,2))/2. -  &
+         &    G1(1,4,1)*G1(2,1,2)*G1(4,2,1) +  &
+         &    2*G1(1,3,1)*G1(2,4,2)*G1(3,1,2)*G1(4,2,1) +  &
+         &    2*G1(1,4,1)*G1(2,1,2)*G1(3,3,1)*G1(4,2,1) -    2*G1(1,3,1)*G1(2,1,2)*G1(3,4,1)*G1(4,2,1) +  &
+         &    ((G1(2,4,1)*(-1 + 4*G1(1,3,1)*G1(3,1,1) +             G1(1,1,1)*(2 - 4*G1(3,3,1)) + 2*G1(3,3,1)) +  &
+         &         G1(1,4,1)*(-4*G1(2,3,1)*G1(3,1,1) +             G1(2,1,1)*(-2 + 4*G1(3,3,1))) -  &
+         &         2*(2*G1(1,3,1)*G1(2,1,1) + (1 - 2*G1(1,1,1))*G1(2,3,1))* &
+         &          G1(3,4,1))*G1(4,2,1))/2. -     2*G1(1,3,1)*G1(2,1,1)*G1(3,4,2)*G1(4,2,1) - &
+         &    2*G1(1,3,1)*G1(2,1,2)*G1(3,4,2)*G1(4,2,1) -     G1(2,3,1)*G1(3,4,2)*G1(4,2,1) +  &
+         &    2*G1(1,1,1)*G1(2,3,1)*G1(3,4,2)*G1(4,2,1) -     G1(1,4,2)*G1(2,1,1)*G1(4,2,2) +  &
+         &    2*G1(1,3,2)*G1(2,4,1)*G1(3,1,1)*G1(4,2,2) +      2*G1(1,4,2)*G1(2,1,1)*G1(3,3,2)*G1(4,2,2) -  &
+         &    2*G1(1,3,2)*G1(2,1,1)*G1(3,4,1)*G1(4,2,2) -      2*G1(1,3,2)*G1(2,1,2)*G1(3,4,1)*G1(4,2,2) - &
+         &    G1(2,3,2)*G1(3,4,1)*G1(4,2,2) +     2*G1(1,1,2)*G1(2,3,2)*G1(3,4,1)*G1(4,2,2) - &
+         &    2*G1(1,3,2)*G1(2,1,1)*G1(3,4,2)*G1(4,2,2) +     ((G1(2,4,2)*(-1 + 4*G1(1,3,2)*G1(3,1,2) +  &
+         &            G1(1,1,2)*(2 - 4*G1(3,3,2)) + 2*G1(3,3,2)) +           G1(1,4,2)*(-4*G1(2,3,2)*G1(3,1,2) + &
+         &            G1(2,1,2)*(-2 + 4*G1(3,3,2))) -           2*(2*G1(1,3,2)*G1(2,1,2) + (1 - 2*G1(1,1,2))*G1(2,3,2))*&
+         &          G1(3,4,2))*G1(4,2,2))/2. -     2*G1(1,2,2)*G1(2,4,1)*G1(3,1,1)*G1(4,3,1) - &
+         &    G1(1,4,2)*G1(3,1,2)*G1(4,3,1) +     2*G1(1,4,2)*G1(2,2,2)*G1(3,1,2)*G1(4,3,1) - &
+         &    2*G1(1,2,1)*G1(2,4,2)*G1(3,1,2)*G1(4,3,1) -     2*G1(1,2,2)*G1(2,4,2)*G1(3,1,2)*G1(4,3,1) - &
+         &    2*G1(1,4,1)*G1(2,1,2)*G1(3,2,1)*G1(4,3,1) -     2*G1(1,4,2)*G1(2,1,1)*G1(3,2,2)*G1(4,3,1) - &
+         &    2*G1(1,4,2)*G1(2,1,2)*G1(3,2,2)*G1(4,3,1) -     G1(2,4,2)*G1(3,2,2)*G1(4,3,1) + &
+         &    2*G1(1,1,2)*G1(2,4,2)*G1(3,2,2)*G1(4,3,1) +     2*G1(1,2,2)*G1(2,1,1)*G1(3,4,1)*G1(4,3,1) + &
+         &    2*G1(1,2,1)*G1(2,1,2)*G1(3,4,1)*G1(4,3,1) +     ((-1 + 4*G1(1,2,2)*G1(2,1,2) + G1(1,1,2)*(2 - 4*G1(2,2,2)) + &
+         &         2*G1(2,2,2))*G1(3,4,1)*G1(4,3,1))/2. +     ((G1(1,4,1)*((-2 + 4*G1(2,2,1))*G1(3,1,1) - 4*G1(2,1,1)*G1(3,2,1)) + &
+         &         G1(1,2,1)*(-4*G1(2,4,1)*G1(3,1,1) + 4*G1(2,1,1)*G1(3,4,1)) +          (-1 + 2*G1(1,1,1))*(2*G1(2,4,1)*G1(3,2,1) + &
+         &            (1 - 2*G1(2,2,1))*G1(3,4,1)))*G1(4,3,1))/2. -     G1(3,4,2)*G1(4,3,1) + G1(1,1,1)*G1(3,4,2)*G1(4,3,1) + &
+         &    G1(1,1,2)*G1(3,4,2)*G1(4,3,1) +     2*G1(1,2,1)*G1(2,1,1)*G1(3,4,2)*G1(4,3,1) + &
+         &    2*G1(1,2,2)*G1(2,1,1)*G1(3,4,2)*G1(4,3,1) +     2*G1(1,2,1)*G1(2,1,2)*G1(3,4,2)*G1(4,3,1) + &
+         &    2*G1(1,2,2)*G1(2,1,2)*G1(3,4,2)*G1(4,3,1) +     G1(2,2,1)*G1(3,4,2)*G1(4,3,1) - &
+         &    2*G1(1,1,1)*G1(2,2,1)*G1(3,4,2)*G1(4,3,1) +     G1(2,2,2)*G1(3,4,2)*G1(4,3,1) - &
+         &    2*G1(1,1,2)*G1(2,2,2)*G1(3,4,2)*G1(4,3,1) -     G1(1,4,1)*G1(3,1,1)*G1(4,3,2) + &
+         &    2*G1(1,4,1)*G1(2,2,1)*G1(3,1,1)*G1(4,3,2) -     2*G1(1,2,1)*G1(2,4,1)*G1(3,1,1)*G1(4,3,2) - &
+         &    2*G1(1,2,2)*G1(2,4,1)*G1(3,1,1)*G1(4,3,2) -     2*G1(1,2,1)*G1(2,4,2)*G1(3,1,2)*G1(4,3,2) - &
+         &    2*G1(1,4,1)*G1(2,1,1)*G1(3,2,1)*G1(4,3,2) -     2*G1(1,4,1)*G1(2,1,2)*G1(3,2,1)*G1(4,3,2) - &
+         &    G1(2,4,1)*G1(3,2,1)*G1(4,3,2) +     2*G1(1,1,1)*G1(2,4,1)*G1(3,2,1)*G1(4,3,2) - &
+         &    2*G1(1,4,2)*G1(2,1,1)*G1(3,2,2)*G1(4,3,2) - G1(3,4,1)*G1(4,3,2) +   &
+         &  G1(1,1,1)*G1(3,4,1)*G1(4,3,2) + G1(1,1,2)*G1(3,4,1)*G1(4,3,2) +     2*G1(1,2,1)*G1(2,1,1)*G1(3,4,1)*G1(4,3,2) + &
+         &    2*G1(1,2,2)*G1(2,1,1)*G1(3,4,1)*G1(4,3,2) +     2*G1(1,2,1)*G1(2,1,2)*G1(3,4,1)*G1(4,3,2) + &
+         &    2*G1(1,2,2)*G1(2,1,2)*G1(3,4,1)*G1(4,3,2) +     G1(2,2,1)*G1(3,4,1)*G1(4,3,2) - &
+         &    2*G1(1,1,1)*G1(2,2,1)*G1(3,4,1)*G1(4,3,2) +     G1(2,2,2)*G1(3,4,1)*G1(4,3,2) - &
+         &    2*G1(1,1,2)*G1(2,2,2)*G1(3,4,1)*G1(4,3,2) +     2*G1(1,2,2)*G1(2,1,1)*G1(3,4,2)*G1(4,3,2) + &
+         &    2*G1(1,2,1)*G1(2,1,2)*G1(3,4,2)*G1(4,3,2) +     ((-1 + 4*G1(1,2,1)*G1(2,1,1) + G1(1,1,1)*(2 - 4*G1(2,2,1)) + &
+         &         2*G1(2,2,1))*G1(3,4,2)*G1(4,3,2))/2. +     ((G1(1,4,2)*((-2 + 4*G1(2,2,2))*G1(3,1,2) - 4*G1(2,1,2)*G1(3,2,2)) + &
+         &         G1(1,2,2)*(-4*G1(2,4,2)*G1(3,1,2) + 4*G1(2,1,2)*G1(3,4,2)) +          (-1 + 2*G1(1,1,2))*(2*G1(2,4,2)*G1(3,2,2) + &
+         &            (1 - 2*G1(2,2,2))*G1(3,4,2)))*G1(4,3,2))/2. +     2*((G1(1,3,1)*(0.5 - G1(2,2,1)) + G1(1,2,1)*G1(2,3,1))*G1(3,1,1) + &
+         &       ((2*G1(1,3,1)*G1(2,1,1) + (1 - 2*G1(1,1,1))*G1(2,3,1))*G1(3,2,1))/        2. + ((1 - 4*G1(1,2,1)*G1(2,1,1) - 2*G1(2,2,1) + &
+         &            G1(1,1,1)*(-2 + 4*G1(2,2,1)))*(-1 + 2*G1(3,3,1)))/8.)*     (-0.5 + G1(4,4,1)) + G1(1,2,2)*G1(2,1,1)*G1(4,4,1) + &
+         &    G1(1,2,1)*G1(2,1,2)*G1(4,4,1) +     2*G1(1,2,2)*G1(2,3,1)*G1(3,1,1)*G1(4,4,1) + &
+         &    2*G1(1,3,1)*G1(2,1,2)*G1(3,2,1)*G1(4,4,1) -     2*G1(1,2,2)*G1(2,1,1)*G1(3,3,1)*G1(4,4,1) - &
+         &    2*G1(1,2,1)*G1(2,1,2)*G1(3,3,1)*G1(4,4,1) +     ((1 - 4*G1(1,2,2)*G1(2,1,2) - 2*G1(2,2,2) + &
+         &         G1(1,1,2)*(-2 + 4*G1(2,2,2)))*(-1 + 2*G1(3,3,1))*       (-1 + 2*G1(4,4,1)))/8. + &
+         &    2*((G1(1,3,2)*(0.5 - G1(2,2,2)) + G1(1,2,2)*G1(2,3,2))*G1(3,1,2) + &
+         &       ((2*G1(1,3,2)*G1(2,1,2) + (1 - 2*G1(1,1,2))*G1(2,3,2))*G1(3,2,2))/        2. + ((1 - 4*G1(1,2,2)*G1(2,1,2) - 2*G1(2,2,2) + &
+         &            G1(1,1,2)*(-2 + 4*G1(2,2,2)))*(-1 + 2*G1(3,3,2)))/8.)*     (-0.5 + G1(4,4,2)) + G1(1,2,2)*G1(2,1,1)*G1(4,4,2) + &
+         &    G1(1,2,1)*G1(2,1,2)*G1(4,4,2) +     2*G1(1,2,1)*G1(2,3,2)*G1(3,1,2)*G1(4,4,2) + &
+         &    2*G1(1,3,2)*G1(2,1,1)*G1(3,2,2)*G1(4,4,2) -     2*G1(1,2,2)*G1(2,1,1)*G1(3,3,2)*G1(4,4,2) - &
+         &    2*G1(1,2,1)*G1(2,1,2)*G1(3,3,2)*G1(4,4,2) +     ((1 - 4*G1(1,2,1)*G1(2,1,1) - 2*G1(2,2,1) + &
+         &         G1(1,1,1)*(-2 + 4*G1(2,2,1)))*(-1 + 2*G1(3,3,2))*       (-1 + 2*G1(4,4,2)))/8.)/2.
+  end function dimer_poly_fl2
+
+!> #44: the polynomials of Predefined_Obs_Cotunneling in its 3 x 3 matrix G, N_FL = 1, N_SUN = 4, 6, 8 (N_SUN = 2: cotun_n2).
+!> Copied from Predefined_Obs_Dimer_mod; any other N_SUN: 0
+  Complex (Kind=Kind(0.d0)) function cotun_poly_sun(G, nsun)
+    Implicit none
+    !$omp declare target
+    Complex (Kind=Kind(0.d0)), intent(in) :: G(3,3)
+    Integer, intent(in) :: nsun
+       cotun_poly_sun = (0.d0, 0.d0)
+    select case (nsun)
+    case (4)
+       cotun_poly_sun =  (1024.*(1.*G(1,1)*G(2,3)*G(3,2) + 1.*G(1,2)*G(2,1)*G(3,3))   + &
+         &    4.*((-153.*G(1,3)*G(2,2) - 72.*G(1,2)*G(2,3))*G(3,1)    + &
+         &       (-280.*G(1,3)*G(2,1) - 517.*G(1,1)*G(2,3))*G(3,2)    + &
+         &       (-459.*G(1,2)*G(2,1) - 70.5*G(1,1)*G(2,2))*G(3,3))   + &
+         &    64.*(4.*(-8.*G(1,3)*G(2,1) - 14.*G(1,1)*G(2,3))*G(3,2)  + &
+         &       (-54.*G(1,2)*G(2,1) - 1.5*G(1,1)*G(2,2))*G(3,3))     + &
+         &    16.*((17.*G(1,3)*G(2,2) + 8.*G(1,2)*G(2,3))*G(3,1)      + &
+         &       (248.*G(1,3)*G(2,1) + 273.*G(1,1)*G(2,3))*G(3,2)     + &
+         &       (253.*G(1,2)*G(2,1) + 18.*G(1,1)*G(2,2))*G(3,3))     + &
+         &    4.*(25.*(1.*G(1,3)*G(2,2) + 1.*G(1,2)*G(2,3))*G(3,1)    + &
+         &       (25.*G(1,3)*G(2,1) + 65.*G(1,1)*G(2,3))*G(3,2)       + &
+         &       (55.*G(1,2)*G(2,1) + 22.5*G(1,1)*G(2,2))*G(3,3)))/16.
+    case (6)
+       cotun_poly_sun = (7776.*(1.*G(1,1)*G(2,3)*G(3,2) + 1.*G(1,2)*G(2,1)*G(3,3))    + &
+         &    6.*((-481.*G(1,3)*G(2,2) - 156.*G(1,2)*G(2,3))*G(3,1)   + &
+         &       (-840.*G(1,3)*G(2,1) - 1507.*G(1,1)*G(2,3))*G(3,2)   + &
+         &       (-1342.*G(1,2)*G(2,1) - 147.5*G(1,1)*G(2,2))*G(3,3)) + &
+         &    216.*(6*(-12.*G(1,3)*G(2,1) - 18.*G(1,1)*G(2,3))*G(3,2) + &
+         &       (-105.*G(1,2)*G(2,1) - 1.5*G(1,1)*G(2,2))*G(3,3))    + &
+         &    36.*((37.*G(1,3)*G(2,2) + 12.*G(1,2)*G(2,3))*G(3,1)     + &
+         &       (768.*G(1,3)*G(2,1) + 661.*G(1,1)*G(2,3))*G(3,2)     + &
+         &       (619.*G(1,2)*G(2,1) + 26.*G(1,1)*G(2,2))*G(3,3))     + &
+         &    6.*(49.*(1.*G(1,3)*G(2,2) + 1.*G(1,2)*G(2,3))*G(3,1)    + &
+         &       (49.*G(1,3)*G(2,1) + 133.*G(1,1)*G(2,3))*G(3,2)      + &
+         &       (112.*G(1,2)*G(2,1) + 45.5*G(1,1)*G(2,2))*G(3,3)))/36.
+    case (8)
+       cotun_poly_sun = (32768*(1.*G(1,1)*G(2,3)*G(3,2) + 1.*G(1,2)*G(2,1)*G(3,3))    + &
+         &    8*((-1105.*G(1,3)*G(2,2) - 272.*G(1,2)*G(2,3))*G(3,1)   + &
+         &       (-1872.*G(1,3)*G(2,1) - 3305.*G(1,1)*G(2,3))*G(3,2)  + &
+         &       (-2949.*G(1,2)*G(2,1) - 252.5*G(1,1)*G(2,2))*G(3,3)) + &
+         &    512*(8*(-16.*G(1,3)*G(2,1) - 22.*G(1,1)*G(2,3))*G(3,2)  + &
+         &       (-172.*G(1,2)*G(2,1) - 1.5*G(1,1)*G(2,2))*G(3,3))    + &
+         &    64*((65.*G(1,3)*G(2,2) + 16.*G(1,2)*G(2,3))*G(3,1)      + &
+         &       (1744.*G(1,3)*G(2,1) + 1281.*G(1,1)*G(2,3))*G(3,2)   + &
+         &       (1209.*G(1,2)*G(2,1) + 34.*G(1,1)*G(2,2))*G(3,3))    + &
+         &    8*(81.*(1.*G(1,3)*G(2,2) + 1.*G(1,2)*G(2,3))*G(3,1)     + &
+         &       (81.*G(1,3)*G(2,1) + 225.*G(1,1)*G(2,3))*G(3,2)      + &
+         &       (189.*G(1,2)*G(2,1) + 76.5*G(1,1)*G(2,2))*G(3,3)))/64.
+    end select
+  end function cotun_poly_sun
+
+
+!> #44: the matrices of Predefined_Obs_dimer_eq(i,m,j,n) (GRC(a,b) = delta - G(b,a)) and its value, N_FL = 1 with
+!> N_SUN = 4, 6, 8, or N_FL = 2
+  Complex (Kind=Kind(0.d0)) function dimer_any(i, m, j, n, nd, nfl, nsun, Gm)
+    Implicit none
+    !$omp declare target
+    Integer, intent(in) :: i, m, j, n, nd, nfl, nsun
+    Complex (Kind=Kind(0.d0)), intent(in) :: Gm(nd,nd,nfl)
+    Complex (Kind=Kind(0.d0)) :: G1(4,4,2)
+    Integer :: p(4), a, c, f
+    p(1) = i; p(2) = m; p(3) = j; p(4) = n
+    do f = 1, min(nfl, 2)
+       do a = 1, 4
+          do c = 1, 4
+             G1(a,c,f) = - Gm(p(c),p(a),f)               ! c >= a: grc(p(a),p(c)); c < a: -gr(p(c),p(a))
+             if (c >= a .and. p(a) == p(c)) G1(a,c,f) = G1(a,c,f) + 1.d0
+          enddo
+       enddo
+    enddo
+    if (nfl == 1) then
+       dimer_any = dimer_poly_sun(G1(:,:,1), nsun)
+    else
+       dimer_any = dimer_poly_fl2(G1)
+    endif
+  end function dimer_any
+
+!> #44: Predefined_Obs_dimer_tau(i,m,j,n), N_FL = 1 with N_SUN = 4, 6, 8, or N_FL = 2 (the matrices of that routine)
+  Complex (Kind=Kind(0.d0)) function dimer_tau_any(i, m, j, n, nd, nfl, nsun, GT0, G0T, G00, GTT)
+    Implicit none
+    !$omp declare target
+    Integer, intent(in) :: i, m, j, n, nd, nfl, nsun
+    Complex (Kind=Kind(0.d0)), intent(in) :: GT0(nd,nd,nfl), G0T(nd,nd,nfl), G00(nd,nd,nfl), GTT(nd,nd,nfl)
+    Complex (Kind=Kind(0.d0)) :: G1(4,4,2), zmi, zjn
+    Integer :: f
+    zmi = (0.d0, 0.d0); if (m == i) zmi = (1.d0, 0.d0)
+    zjn = (0.d0, 0.d0); if (j == n) zjn = (1.d0, 0.d0)
+    do f = 1, min(nfl, 2)
+       G1(1,1,f) = 1.d0 - GTT(i,i,f); G1(1,2,f) = zmi - GTT(m,i,f);  G1(1,3,f) = - G0T(j,i,f);       G1(1,4,f) = - G0T(n,i,f)
+       G1(2,1,f) = - GTT(i,m,f);      G1(2,2,f) = 1.d0 - GTT(m,m,f); G1(2,3,f) = - G0T(j,m,f);       G1(2,4,f) = - G0T(n,m,f)
+       G1(3,1,f) = - GT0(i,j,f);      G1(3,2,f) = - GT0(m,j,f);      G1(3,3,f) = 1.d0 - G00(j,j,f); G1(3,4,f) = zjn - G00(n,j,f)
+       G1(4,1,f) = - GT0(i,n,f);      G1(4,2,f) = - GT0(m,n,f);      G1(4,3,f) = - G00(j,n,f);      G1(4,4,f) = 1.d0 - G00(n,n,f)
+    enddo
+    if (nfl == 1) then
+       dimer_tau_any = dimer_poly_sun(G1(:,:,1), nsun)
+    else
+       dimer_tau_any = dimer_poly_fl2(G1)
+    endif
+  end function dimer_tau_any
+
+!> #44: Predefined_Obs_Cotunneling(i_c, i_f, j_c, j_f), N_FL = 1 with N_SUN = 4, 6, 8 (the matrix of that routine; N_FL = 2 has no
+!> device form: plan_ok)
+  Complex (Kind=Kind(0.d0)) function cotun_any(i_c, i_f, j_c, j_f, nd, nsun, GT0, G0T, G00, GTT)
+    Implicit none
+    !$omp declare target
+    Integer, intent(in) :: i_c, i_f, j_c, j_f, nd, nsun
+    Complex (Kind=Kind(0.d0)), intent(in) :: GT0(nd,nd,1), G0T(nd,nd,1), G00(nd,nd,1), GTT(nd,nd,1)
+    Complex (Kind=Kind(0.d0)) :: G(3,3)
+    G(1,1) = 1.d0 - GTT(i_f,i_f,1); G(1,2) = - G0T(j_c,i_f,1); G(1,3) = - G0T(j_f,i_f,1)
+    G(2,1) = - GTT(i_f,i_c,1);      G(2,2) = - G0T(j_c,i_c,1); G(2,3) = - G0T(j_f,i_c,1)
+    G(3,1) = - GT0(i_f,j_f,1);      G(3,2) = - G00(j_c,j_f,1); G(3,3) = 1.d0 - G00(j_f,j_f,1)
+    cotun_any = cotun_poly_sun(G, nsun)
+  end function cotun_any
+
+!> #44: Predefined_Obs_dimer0_eq(i, m) of G, N_FL = 1 (any N_SUN) or N_FL = 2
+  Complex (Kind=Kind(0.d0)) function dimer0_any(i, m, nd, nfl, ns, Gm)
+    Implicit none
+    !$omp declare target
+    Integer, intent(in) :: i, m, nd, nfl
+    Real (Kind=Kind(0.d0)), intent(in) :: ns
+    Complex (Kind=Kind(0.d0)), intent(in) :: Gm(nd,nd,nfl)
+    Complex (Kind=Kind(0.d0)) :: zk, zn
+    zk = (0.d0, 0.d0); if (i == m) zk = (1.d0, 0.d0)
+    zn = cmplx(ns, 0.d0, kind(0.d0))
+    if (nfl == 1) then
+       dimer0_any = zn*(0.5d0 - Gm(i,i,1))*(0.5d0 - Gm(m,m,1)) + zn*zn*(zk - Gm(m,i,1))*Gm(i,m,1)
+    else
+       dimer0_any = (0.5d0 - Gm(i,i,1))*(0.5d0 - Gm(m,m,1)) + (0.5d0 - Gm(i,i,2))*(0.5d0 - Gm(m,m,2)) + &
+            &       (2.d0*zk - Gm(m,i,1) - Gm(m,i,2))*(Gm(i,m,1) + Gm(i,m,2))
+    endif
+  end function dimer0_any
 
   !> dimer correlation of the bonds bd(I,nb,1:2) (N_FL = 1, N_SUN = 2) into acc(:,1,:,:,k), acc0(:,k)
   Subroutine k_dimer(k, N, Nb, ns, wr, wi, nd, Gm, bd)
@@ -988,6 +1783,309 @@ Contains
     enddo
   End Subroutine k_dimer
 
+  !> time-displaced bond correlation (dimer or cotunneling, N_FL = 1, N_SUN = 2) of the bonds bd(I,nb,1:2) at slice nt into
+  !> tacc(:,nt+1,:,:,k); the dimer also its background (Predefined_Obs_dimer0_eq of GTT) into tacc0(:,k)
+  Subroutine k_tbond(k, sub, nt, wr, wi, N, Nb, nd, GT0, G0T, G00, GTT, bd)
+    Implicit none
+    Integer, intent(in) :: k, sub, nt, N, Nb, nd
+    Real (Kind=Kind(0.d0)), intent(in) :: wr, wi
+    Complex (Kind=Kind(0.d0)), intent(in) :: GT0(nd,nd,1), G0T(nd,nd,1), G00(nd,nd,1), GTT(nd,nd,1)
+    Integer, intent(in) :: bd(N,Nb,2)
+    Integer :: m, imj, no, no2, I, J, i1, j1, it
+    Complex (Kind=Kind(0.d0)) :: s1, zs0
+    Real (Kind=Kind(0.d0)) :: ns
+    it = nt + 1
+    ns = 2.d0
+    !$omp target teams distribute private(imj,no,no2,s1)
+    do m = 0, N*Nb*Nb - 1
+       imj = mod(m,N) + 1; no = mod(m/N,Nb) + 1; no2 = m/(N*Nb) + 1
+       s1 = (0.d0, 0.d0)
+       !$omp parallel do private(I,J) reduction(+:s1)
+       do I = 1, N
+          J = o_jc(I,imj)
+          if (sub == OBS_TDIMER) then
+             s1 = s1 + dimer_tau_n2(bd(I,no,1), bd(I,no,2), bd(J,no2,1), bd(J,no2,2), nd, GT0, G0T, G00, GTT)
+          else
+             s1 = s1 + cotun_n2(bd(I,no,1), bd(I,no,2), bd(J,no2,1), bd(J,no2,2), nd, GT0, G0T, G00, GTT)
+          endif
+       enddo
+       !$omp end parallel do
+       tacc(imj,it,no,no2,k) = tacc(imj,it,no,no2,k) + s1*cmplx(wr,wi,kind(0.d0))
+    enddo
+    if (sub /= OBS_TDIMER) return
+    !$omp target teams distribute private(I,i1,j1,zs0)
+    do no = 1, Nb
+       zs0 = (0.d0, 0.d0)
+       !$omp parallel do private(I,i1,j1) reduction(+:zs0)
+       do I = 1, N
+          i1 = bd(I,no,1); j1 = bd(I,no,2)
+          ! Predefined_Obs_dimer0_eq of GTT, N_FL = 1, I /= M
+          zs0 = zs0 + ns*((0.5d0 - GTT(i1,i1,1))*(0.5d0 - GTT(j1,j1,1))) + (ns*ns)*((0.d0,0.d0) - GTT(j1,i1,1))*GTT(i1,j1,1)
+       enddo
+       !$omp end parallel do
+       tacc0(no,k) = tacc0(no,k) + zs0*cmplx(wr,wi,kind(0.d0))
+    enddo
+  End Subroutine k_tbond
+
+  !> #44: k_dimer for N_FL = 1 with N_SUN = 4, 6, 8, or N_FL = 2 (dimer_any, dimer0_any)
+  Subroutine k_dimer_any(k, N, Nb, nfl, nsun, wr, wi, nd, Gm, bd)
+    Implicit none
+    Integer, intent(in) :: k, N, Nb, nfl, nsun, nd
+    Real (Kind=Kind(0.d0)), intent(in) :: wr, wi
+    Complex (Kind=Kind(0.d0)), intent(in) :: Gm(nd,nd,nfl)
+    Integer, intent(in) :: bd(N,Nb,2)
+    Integer :: m, imj, no, no2, I, J
+    Complex (Kind=Kind(0.d0)) :: s1, zs0
+    !$omp target teams distribute private(imj,no,no2,s1)
+    do m = 0, N*Nb*Nb - 1
+       imj = mod(m,N) + 1; no = mod(m/N,Nb) + 1; no2 = m/(N*Nb) + 1
+       s1 = (0.d0, 0.d0)
+       !$omp parallel do private(I,J) reduction(+:s1)
+       do I = 1, N
+          J = o_jc(I,imj)
+          s1 = s1 + dimer_any(bd(I,no,1), bd(I,no,2), bd(J,no2,1), bd(J,no2,2), nd, nfl, nsun, Gm)
+       enddo
+       !$omp end parallel do
+       acc(imj,1,no,no2,k) = acc(imj,1,no,no2,k) + s1*cmplx(wr,wi,kind(0.d0))
+    enddo
+    !$omp target teams distribute private(I,zs0)
+    do no = 1, Nb
+       zs0 = (0.d0, 0.d0)
+       !$omp parallel do private(I) reduction(+:zs0)
+       do I = 1, N
+          zs0 = zs0 + dimer0_any(bd(I,no,1), bd(I,no,2), nd, nfl, dble(nsun), Gm)
+       enddo
+       !$omp end parallel do
+       acc0(no,k) = acc0(no,k) + zs0*cmplx(wr,wi,kind(0.d0))
+    enddo
+  End Subroutine k_dimer_any
+
+  !> #44: k_tbond for N_FL = 1 with N_SUN = 4, 6, 8, or N_FL = 2 (dimer only) (dimer_tau_any, cotun_any, dimer0_any of GTT)
+  Subroutine k_tbond_any(k, sub, nt, wr, wi, N, Nb, nfl, nsun, nd, GT0, G0T, G00, GTT, bd)
+    Implicit none
+    Integer, intent(in) :: k, sub, nt, N, Nb, nfl, nsun, nd
+    Real (Kind=Kind(0.d0)), intent(in) :: wr, wi
+    Complex (Kind=Kind(0.d0)), intent(in) :: GT0(nd,nd,nfl), G0T(nd,nd,nfl), G00(nd,nd,nfl), GTT(nd,nd,nfl)
+    Integer, intent(in) :: bd(N,Nb,2)
+    Integer :: m, imj, no, no2, I, J, it
+    Complex (Kind=Kind(0.d0)) :: s1, zs0
+    it = nt + 1
+    !$omp target teams distribute private(imj,no,no2,s1)
+    do m = 0, N*Nb*Nb - 1
+       imj = mod(m,N) + 1; no = mod(m/N,Nb) + 1; no2 = m/(N*Nb) + 1
+       s1 = (0.d0, 0.d0)
+       !$omp parallel do private(I,J) reduction(+:s1)
+       do I = 1, N
+          J = o_jc(I,imj)
+          if (sub == OBS_TDIMER) then
+             s1 = s1 + dimer_tau_any(bd(I,no,1), bd(I,no,2), bd(J,no2,1), bd(J,no2,2), nd, nfl, nsun, GT0, G0T, G00, GTT)
+          else
+             s1 = s1 + cotun_any(bd(I,no,1), bd(I,no,2), bd(J,no2,1), bd(J,no2,2), nd, nsun, GT0, G0T, G00, GTT)
+          endif
+       enddo
+       !$omp end parallel do
+       tacc(imj,it,no,no2,k) = tacc(imj,it,no,no2,k) + s1*cmplx(wr,wi,kind(0.d0))
+    enddo
+    if (sub /= OBS_TDIMER) return
+    !$omp target teams distribute private(I,zs0)
+    do no = 1, Nb
+       zs0 = (0.d0, 0.d0)
+       !$omp parallel do private(I) reduction(+:zs0)
+       do I = 1, N
+          zs0 = zs0 + dimer0_any(bd(I,no,1), bd(I,no,2), nd, nfl, dble(nsun), GTT)
+       enddo
+       !$omp end parallel do
+       tacc0(no,k) = tacc0(no,k) + zs0*cmplx(wr,wi,kind(0.d0))
+    enddo
+  End Subroutine k_tbond_any
+
+  !> the run-time weights of a step to the device (ob_w(1:nw)), per measurement
+  Subroutine put_weights(w, nw)
+    Integer, intent(in) :: nw
+    Real (Kind=Kind(0.d0)), intent(in) :: w(nw)
+    ob_w(1:nw) = w
+    ! H->D: weights of the bosonic fields of this slice (N or N^2 + N reals)
+    call Sync_to_device_r('field weights of the measurement', nw, ob_w)
+  End Subroutine put_weights
+
+  Subroutine eng_wsum(k, w, nw, Z)
+    Integer, intent(in) :: k, nw
+    Real (Kind=Kind(0.d0)), intent(in) :: w(nw)
+    Complex (Kind=Kind(0.d0)), intent(out) :: Z
+    Complex (Kind=Kind(0.d0)) :: s
+    call put_weights(w, nw)
+    if (m_gw) then
+       call k_wsum(obs_steps(k)%n, obs_steps(k)%nsun, m_nd, m_nfl, Gw, s)
+    else
+       call k_wsum(obs_steps(k)%n, obs_steps(k)%nsun, m_nd, m_nfl, G_d, s)
+    endif
+    ! D->H: one complex number per helper call (the reduction)
+    Z = s*m_ff
+  End Subroutine eng_wsum
+
+  !> s = sum_i (1 - 2 GRC(i,i,1))^nsun w(i), i = 1..N (Predefined_Obs_parity_sum)
+  Subroutine k_wsum(N, nsun, nd, nfl, Gm, s)
+    Integer, intent(in) :: N, nsun, nd, nfl
+    Complex (Kind=Kind(0.d0)), intent(in) :: Gm(nd,nd,nfl)
+    Complex (Kind=Kind(0.d0)), intent(out) :: s
+    Integer :: I
+    Complex (Kind=Kind(0.d0)) :: z
+    s = (0.d0, 0.d0)
+    !$omp target teams distribute parallel do private(z) reduction(+:s)
+    do I = 1, N
+       z = (1.d0, 0.d0) - 2.d0*((1.d0, 0.d0) - Gm(I,I,1))
+       s = s + z**nsun*real(ob_w(I), kind(0.d0))
+    enddo
+  End Subroutine k_wsum
+
+  Subroutine eng_wcorr(k, ZW, w, nw)
+    Integer, intent(in) :: k, nw
+    Complex (Kind=Kind(0.d0)), intent(in) :: ZW
+    Real (Kind=Kind(0.d0)), intent(in) :: w(nw)
+    Real (Kind=Kind(0.d0)) :: wr, wi
+    wr = real(ZW)*m_ff; wi = aimag(ZW)*m_ff
+    call put_weights(w, nw)
+    associate (s => obs_steps(k))
+      if (m_gw) then
+         call k_wcorr(m_eslot(s%ref(1)), s%sub, s%n, s%nsun, wr, wi, m_nd, m_nfl, Gw)
+      else
+         call k_wcorr(m_eslot(s%ref(1)), s%sub, s%n, s%nsun, wr, wi, m_nd, m_nfl, G_d)
+      endif
+    end associate
+  End Subroutine eng_wcorr
+
+  !> correlations with field weights on the sites 1..N (= G indices): OBS_PARITY (ob_w = facc(N,N), fac(N);
+  !> Predefined_Obs_eq_parity_measure), OBS_GSIGN (ob_w = site signs; Predefined_Obs_eq_Green_sign_measure)
+  Subroutine k_wcorr(k, sub, N, nsun, wr, wi, nd, nfl, Gm)
+    Integer, intent(in) :: k, sub, N, nsun, nd, nfl
+    Real (Kind=Kind(0.d0)), intent(in) :: wr, wi
+    Complex (Kind=Kind(0.d0)), intent(in) :: Gm(nd,nd,nfl)
+    Integer :: imj, I, J
+    Complex (Kind=Kind(0.d0)) :: s1, z, a, b, zs0
+    Real (Kind=Kind(0.d0)) :: zr, zim
+    if (sub == OBS_GSIGN) then
+       !$omp target teams distribute private(s1)
+       do imj = 1, N
+          s1 = (0.d0, 0.d0)
+          !$omp parallel do private(I,J,a) reduction(+:s1)
+          do I = 1, N
+             J = o_jc(I,imj)
+             a = -Gm(J,I,1); if (I == J) a = a + (1.d0, 0.d0)            ! GRC(I,J,1)
+             s1 = s1 + dble(nsun)*(real(ob_w(I), kind(0.d0))*real(ob_w(J), kind(0.d0)))*a
+          enddo
+          !$omp end parallel do
+          acc(imj,1,1,1,k) = acc(imj,1,1,1,k) + s1*cmplx(wr,wi,kind(0.d0))
+       enddo
+       return
+    endif
+    !$omp target teams distribute private(s1)
+    do imj = 1, N
+       s1 = (0.d0, 0.d0)
+       !$omp parallel do private(I,J,a,b,z) reduction(+:s1)
+       do I = 1, N
+          J = o_jc(I,imj)
+          if (I == J) then
+             z = (1.d0, 0.d0)
+          else
+             a = (1.d0, 0.d0) - 2.d0*((1.d0, 0.d0) - Gm(I,I,1))
+             b = (1.d0, 0.d0) - 2.d0*((1.d0, 0.d0) - Gm(J,J,1))
+             z = a*b + 4.d0*((-Gm(J,I,1))*Gm(I,J,1))                    ! 4 GRC(I,J,1) GR(I,J,1), I /= J
+             z = z**nsun*real(ob_w(I + N*(J-1)), kind(0.d0))
+          endif
+          s1 = s1 + z
+       enddo
+       !$omp end parallel do
+       acc(imj,1,1,1,k) = acc(imj,1,1,1,k) + s1*cmplx(wr,wi,kind(0.d0))
+    enddo
+    zs0 = (0.d0, 0.d0)
+    !$omp target teams distribute parallel do private(a) reduction(+:zs0)
+    do I = 1, N
+       a = (1.d0, 0.d0) - 2.d0*((1.d0, 0.d0) - Gm(I,I,1))
+       zs0 = zs0 + a**nsun*real(ob_w(N*N + I), kind(0.d0))
+    enddo
+    ! the background term (real and imaginary part as reals: no complex scalar enters a target region)
+    zr = real(zs0, kind(0.d0)); zim = aimag(zs0)
+    !$omp target
+    acc0(1,k) = acc0(1,k) + cmplx(zr,zim,kind(0.d0))*cmplx(wr,wi,kind(0.d0))
+    !$omp end target
+  End Subroutine k_wcorr
+
+  Subroutine eng_recon(k, G, nd, nfl)
+    Integer, intent(in) :: k, nd, nfl
+    Complex (Kind=Kind(0.d0)), intent(inout) :: G(nd, nd, nfl)
+    associate (s => obs_steps(k))
+      if (s%sub == OBS_RC_PH) then
+         call k_recon(.true., s%conj, s%nfr, s%nfc, s%n, nd, nfl, G, s%n*s%n, ob_tx(s%x0+1))
+      else
+         call k_recon(.false., s%conj, s%nfr, s%nfc, nd, nd, nfl, G, 1, ob_tx(1))
+      endif
+    end associate
+  End Subroutine eng_recon
+
+  !> flavour nfr of G from nfc on i, j = 1..n: ph: delta_ij - X(i,j) op(G(j,i,nfc)), else op(G(i,j,nfc)); op = conjg if cj
+  Subroutine k_recon(ph, cj, nfr, nfc, n, nd, nfl, Gm, nx, X)
+    Logical, intent(in) :: ph, cj
+    Integer, intent(in) :: nfr, nfc, n, nd, nfl, nx
+    Complex (Kind=Kind(0.d0)), intent(inout) :: Gm(nd,nd,nfl)
+    Real (Kind=Kind(0.d0)), intent(in) :: X(nx)             ! sign table X(n,n) (ph), else unused
+    Integer :: i, j
+    Complex (Kind=Kind(0.d0)) :: z
+    !$omp target teams distribute parallel do collapse(2) private(z)
+    do j = 1, n
+       do i = 1, n
+          if (ph) then
+             z = Gm(j,i,nfc)
+             if (cj) z = conjg(z)
+             z = -real(X(i + n*(j-1)), kind(0.d0))*z
+             if (i == j) z = z + (1.d0, 0.d0)
+          else
+             z = Gm(i,j,nfc)
+             if (cj) z = conjg(z)
+          endif
+          Gm(i,j,nfr) = z
+       enddo
+    enddo
+  End Subroutine k_recon
+
+  Subroutine eng_trecon(k, GT0, G0T, nd, nfl)
+    Integer, intent(in) :: k, nd, nfl
+    Complex (Kind=Kind(0.d0)), intent(inout) :: GT0(nd, nd, nfl), G0T(nd, nd, nfl)
+    associate (s => obs_steps(k))
+      if (s%sub == OBS_RC_PH) then
+         call k_trecon(.true., s%conj, s%nfr, s%nfc, s%n, nd, nfl, GT0, G0T, s%n*s%n, ob_tx(s%x0+1))
+      else
+         call k_trecon(.false., s%conj, s%nfr, s%nfc, nd, nd, nfl, GT0, G0T, 1, ob_tx(1))
+      endif
+    end associate
+  End Subroutine eng_trecon
+
+  !> GT0, G0T of flavour nfr from nfc on i, j = 1..n: ph: G0T_r(i,j) = -X(i,j) op(GT0_c(j,i)), GT0_r(i,j) = -X(i,j) op(G0T_c(j,i));
+  !> else GT0_r = op(GT0_c), G0T_r = op(G0T_c)
+  Subroutine k_trecon(ph, cj, nfr, nfc, n, nd, nfl, GT0, G0T, nx, X)
+    Logical, intent(in) :: ph, cj
+    Integer, intent(in) :: nfr, nfc, n, nd, nfl, nx
+    Complex (Kind=Kind(0.d0)), intent(inout) :: GT0(nd,nd,nfl), G0T(nd,nd,nfl)
+    Real (Kind=Kind(0.d0)), intent(in) :: X(nx)             ! sign table X(n,n) (ph), else unused
+    Integer :: i, j
+    Complex (Kind=Kind(0.d0)) :: a, b
+    Real (Kind=Kind(0.d0)) :: x1
+    !$omp target teams distribute parallel do collapse(2) private(a, b, x1)
+    do j = 1, n
+       do i = 1, n
+          if (ph) then
+             a = GT0(j,i,nfc); b = G0T(j,i,nfc); x1 = -real(X(i + n*(j-1)), kind(0.d0))
+          else
+             a = G0T(i,j,nfc); b = GT0(i,j,nfc); x1 = 1.d0
+          endif
+          if (cj) then
+             a = conjg(a); b = conjg(b)
+          endif
+          G0T(i,j,nfr) = x1*a
+          GT0(i,j,nfr) = x1*b
+       enddo
+    enddo
+  End Subroutine k_trecon
+
 !--------------------------------------------------------------------
 !> @brief Named synchronisation point 'observables, end of bin' (hook Device_obs_flush, before Pr_obs): adds the device
 !> accumulators into the host observables of the plan and zeroes them.
@@ -1005,7 +2103,7 @@ Contains
           pl => obs_refs(r)%latt; pl0 => obs_refs(r)%latt0
           nt = size(pl,2); n3 = size(pl,3); n4 = size(pl,4)
           pl = pl + tacc(:,1:nt,1:n3,1:n4,m_tslot(r))
-          pl0 = pl0 + tacc0(1:size(pl0),m_tslot(r))
+          if (obs_refs(r)%with_latt0) pl0 = pl0 + tacc0(1:size(pl0),m_tslot(r))
        enddo
        tacc = (0.d0, 0.d0); tacc0 = (0.d0, 0.d0)
        ! H->D: zero the device accumulators again
@@ -1021,7 +2119,7 @@ Contains
        pl => obs_refs(r)%latt; pl0 => obs_refs(r)%latt0
        n3 = size(pl,3); n4 = size(pl,4)
        pl = pl + acc(:,:,1:n3,1:n4,m_eslot(r))
-       pl0 = pl0 + acc0(1:size(pl0),m_eslot(r))
+       if (obs_refs(r)%with_latt0) pl0 = pl0 + acc0(1:size(pl0),m_eslot(r))
     enddo
     do g = 1, obs_ntarget
        plc => obs_refs(obs_tg(1,g))%loc
@@ -1069,7 +2167,7 @@ Contains
        m_dev = .false.
     endif
     if (allocated(o_jc)) deallocate(o_jc)
-    if (allocated(ob_ti)) deallocate(ob_ti, ob_te, ob_tc, ob_tg)
+    if (allocated(ob_ti)) deallocate(ob_ti, ob_te, ob_tc, ob_tg, ob_tx, ob_w)
     if (allocated(m_eslot)) deallocate(m_eslot, m_tslot)
     m_eq = .false.; m_tau = .false.
     call Obs_dev_reset()

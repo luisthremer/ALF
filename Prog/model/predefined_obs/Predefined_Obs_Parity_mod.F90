@@ -36,13 +36,14 @@
 !> @brief
 !> Site parity (1 - 2 n_i)^N_SUN of a one-orbital lattice (flavour 1, sites i = 1..Latt%N) times factors of bosonic
 !> fields, and the Green function times a sign per site (ticket luisthremer/ALF#28: the loops of the Z2_Matter model).
-!> The field factors are computed by the model. Host only (powers of N_SUN): a device plan with them is measured on the
-!> host. The model counts the measurement.
+!> The field factors are computed by the model. Device form: the factors are handed to the device per measurement
+!> (Predefined_Obs_device steps WSUM, WCORR); in device mode GRC is not formed and the device reads its own G.
+!> The model counts the measurement.
 !--------------------------------------------------------------------
 module Predefined_Obs_Parity
   use Observables, only: Obser_Latt
   use Lattices_v3, only: Lattice
-  use Predefined_Obs_device, only: obs_mode, OBS_RECORD, Obs_dev_host_only
+  use Predefined_Obs_device, only: obs_mode, OBS_HOST, Obs_dev_wsum, Obs_dev_wcorr, OBS_PARITY, OBS_GSIGN
   implicit none
   private
   public :: Predefined_Obs_parity_sum, Predefined_Obs_eq_parity_measure, Predefined_Obs_eq_Green_sign_measure
@@ -60,8 +61,9 @@ contains
     complex(kind=kind(0.d0)) :: Z1
     integer :: I
 
-    if (obs_mode == OBS_RECORD) then
-       call Obs_dev_host_only('site parity')
+    if (obs_mode /= OBS_HOST) then
+       ! device form: the sum on the device (RUN), one complex number back
+       if (Obs_dev_wsum('site parity', Latt, N_SUN, GRC, fac, Z1)) Z = Z + Z1*ZP*ZS
        return
     endif
           do I  = 1, Latt%N
@@ -83,8 +85,13 @@ contains
     complex(kind=kind(0.d0)) :: Z1
     integer :: I, J, imj
 
-    if (obs_mode == OBS_RECORD) then
-       call Obs_dev_host_only('site parity correlation')
+    if (obs_mode /= OBS_HOST) then
+       ! device form: weights facc (N x N) then fac (N), uploaded per measurement; other sizes: no device form
+       if (size(facc,1) == Latt%N .and. size(facc,2) == Latt%N .and. size(fac) == Latt%N) then
+          call Obs_dev_wcorr(OBS_PARITY, Latt, N_SUN, ZS, ZP, GR, [reshape(facc, [size(facc)]), fac], Obs)
+       else
+          call Obs_dev_wcorr(OBS_PARITY, Latt, N_SUN, ZS, ZP, GR, [0.d0], Obs, w_ok=.false.)
+       endif
        return
     endif
           Do I = 1,Latt%N
@@ -118,8 +125,12 @@ contains
     complex(kind=kind(0.d0)) :: Z, Z1
     integer :: I1, J1, imj
 
-    if (obs_mode == OBS_RECORD) then
-       call Obs_dev_host_only('Green function with site signs')
+    if (obs_mode /= OBS_HOST) then
+       if (size(isign) == Latt%N) then
+          call Obs_dev_wcorr(OBS_GSIGN, Latt, N_SUN, ZS, ZP, GRC, real(isign, kind(0.d0)), Obs)
+       else
+          call Obs_dev_wcorr(OBS_GSIGN, Latt, N_SUN, ZS, ZP, GRC, [0.d0], Obs, w_ok=.false.)
+       endif
        return
     endif
              Z =  cmplx(dble(N_SUN), 0.d0, kind(0.D0))

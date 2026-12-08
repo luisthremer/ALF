@@ -360,8 +360,9 @@ def main():
     ap.add_argument("--quick", action="store_true",
                     help="only a representative subset: scenarios flagged quick and those needing MPI ranks")
     ap.add_argument("--report", default=None, help="write a markdown table of the results")
-    ap.add_argument("--jobs", type=int, default=0,
-                    help="runs at the same time (0 = automatic: cores, halved for MPI builds)")
+    ap.add_argument("--jobs", type=int, default=int(os.environ.get("ALF_TEST_JOBS", "0")),
+                    help="runs at the same time (0 = automatic: cores, halved for MPI builds); default from ALF_TEST_JOBS "
+                         "(a GPU shared with others: 1)")
     args = ap.parse_args()
 
     build = args.build

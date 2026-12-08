@@ -48,6 +48,7 @@ module accel_backend_mod
   use linalg_onemkl_mod, only: om_zgemm, om_zgemm_cr, om_ztrsm, om_zgeqrf, om_zunmqr, om_zgetrf, om_zgetri, om_zqrpp, &
        &                       om_finalize
   use accel_config_mod, only: Accel_set_backend_label, Accel_declare_limit
+  use accel_coverage_mod, only: Coverage_declare_assisted
   use debug_config_mod, only: Debug_declare_env
   use accel_kernels_mod, only: accel_kernels_t, Kernels_install, Kernels_get
   use sycl_kernels_mod, only: Sycl_declare_settings, Sycl_start, sb_vxb_init
@@ -74,6 +75,7 @@ contains
     call la_set_device(t)
     call Accel_set_backend_label('SYCL/oneMKL (OpenMP offload)', 'ONEMKL')
     call Accel_declare_limit('device_required', 'no OpenMP offload device found')
+    call Coverage_declare_assisted('stab_scheme', 'la_zqrpp', 'pre-pivot: column norms on the device, norm test and ordering on the host (norms D->H, ipvt H->D), QR on the device')
     ! T12 B1: device state per walker (gpu_walker_store/load) is checked on GPU=host and nvidia only
     call Accel_declare_limit('walkers', &
          & 'Error: N_walkers > 1 is not supported (yet) in GPU=amd/intel builds: only GPU=host and nvidia are checked.')

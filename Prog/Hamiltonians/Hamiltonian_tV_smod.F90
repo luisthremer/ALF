@@ -275,6 +275,8 @@
              endif
              Close(unit_info)
           Endif
+          ! ADR 0010: no S0 of its own (S0_base = 1)
+          S0_slice_local = .true.
         end Subroutine Ham_Set
 
 !--------------------------------------------------------------------

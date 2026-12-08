@@ -50,7 +50,7 @@
 !> variant does, as the code before the slot did). One slot key (measure) chooses the variant of both entries.
 !> Variants offer themselves with Measure_add (Setup_accel, before Accel_declare_slots); the dispatcher (Accel_dispatch)
 !> points Measure_eq and Measure_tau at the variant named measure in the acceleration file. A slot call is one
-!> indirect call. How to add a slot: .readability-notes/slots.md, copied to docs/ai/readability/notes/.
+!> indirect call. How to add a slot: ai/DESIGN.md (Adding a variant).
 !--------------------------------------------------------------------
 module slot_measure_mod
   use accel_slot_mod, only: accel_variants_t, ACCEL_MAX_VARIANTS

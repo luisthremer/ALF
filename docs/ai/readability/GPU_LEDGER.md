@@ -92,3 +92,164 @@ For 572436 (sacct unreachable) likewise (00:59:41 to 01:07:57).
 For 572456 (sacct unreachable) likewise (01:25:36 to 01:33:38).
 For 572479 (sacct hung) the time is from the job's first file (05:21:06) to the last write of its output file (05:31:12).
 For 572463 (sacct unreachable) the time is from the first file the job wrote (about 02:30) to the last write of its output file (02:38:49).
+
+Final (2026-12-06, spec #2 closed): SuperMUC total 16.11 GPU-h of 1000. No job running or queued on SuperMUC, the A30 or locally at close.
+
+### After spec #2: device speed check, tag spec2-done vs pre-implementation (rows added 2026-12-06 by the manager)
+
+| date | job id | machine | node-h | GPU-h | purpose |
+|---|---|---|---|---|---|
+| 2026-12-06 | 572499 | SuperMUC-NG Ph2, 1 node (one tile used) | 0.04 | 0.15 | speed check tag `luis/spec2-done-2026-12-06` vs `luis/pre-implementation-2026-12-05`, production builds, defaults vs defaults (build and first cells) |
+| 2026-12-06 | 572500 | SuperMUC-NG Ph2, 1 node (one tile used) | 0.51 | 2.05 | same speed check, timing cells: NEW/OLD 0.998-1.003 (Hubbard L 24, Kondo L 16, Ltau 0/1). Data: `/dss/dsshome1/0C/di38zuw/speedcheck_2026-12-06/` |
+
+Numbers from `SPEED_PHASE_GRILL_DRAFT.md`, last section (node-h = GPU-h / 4). SuperMUC total after these rows: 16.11 + 2.20 = 18.31 GPU-h of 1000.
+
+## Spec #37 (coverage phase)
+
+| date | job id | machine | node-h | GPU-h | purpose |
+|---|---|---|---|---|---|
+| 2026-12-06 | 572651 | SuperMUC-NG Ph2, partition test, 1 node (one tile used) | 0.07 (about 4 min) | 0.27 | #38 at 3f115146, DEBUG build (GPU=intel AOT pvc): gpu_e2e.py retargeted cases (pv-*, kondo-*, sp-*, z2-propose-s0, `--debug-build`): PASSED, confout byte-identical in every case. The replay part only printed "skipped" (the job script lacked `--debug-build`; rerun as 572679) |
+| 2026-12-06 | 572653 | SuperMUC-NG Ph2, partition test, 1 node (one tile used) | 0.45 (26 min 43 s) | 1.78 | #38 device time per sweep, production builds of c64c3cba (OLD) and 3f115146 (NEW), Ltau 1, Beta 4, NSweep 2, NBin 5, order OLD/NEW then NEW/OLD: pv16 4.73/4.76 vs 3.73/3.75 s/sweep, kondo12 6.36/6.39 vs 5.94/5.97, sp12 wall 100.8/100.8 vs 98.4/99.9 s, z2_12 16.34/16.28 vs 19.51/19.43 (slower: KNOWN_ISSUES T38-1) |
+| 2026-12-06 | 572673 | SuperMUC-NG Ph2, partition test, 1 node (one tile used) | 0.15 (9 min 16 s) | 0.62 | #38 Z2_Matter 12x12 slot profile, production build of ae305d54: Ltau 1 default 19.48 s/sweep, `measure = host` 16.40, `time_displaced = host` 16.10; Ltau 0 default 16.20, `measure = host` 16.12: the device tau pass is the extra time, not the observables (T38-1) |
+| 2026-12-06 | 572679 | SuperMUC-NG Ph2, partition test, 1 node (one tile used) | 0.06 (about 3.5 min) | 0.24 | #38 at ae305d54, DEBUG build: replay (S2) 22 cases; 19 OK, 3 FAILED only on the byte record (kondo-standard, kondo-auto, sp-submatrix-N4: tau accumulators flushed per bin, now on the device; records updated in 242421bd), new records z2-ltau1, pv-negU; gpu_e2e.py retargeted cases PASSED |
+| 2026-12-06 | (no Slurm, nohup) | A30 (`ssh nividia`) | 0.06 (228 s) | - | #38 at 3f115146, DEBUG build (PGI noMPI GPU=nvidia cc80): replay and gpu_e2e.py retargeted cases: e2e PASSED; replay failed only on byte records (+3 bytes per sweep from an empty sign-table copy, Z2 field weights as complex: both fixed in ae305d54) |
+| 2026-12-06 | (no Slurm, nohup) | A30 (`ssh nividia`) | 0.11 (386 s) | - | #38 at ae305d54, DEBUG build: replay failed only on the byte records of kondo-standard, kondo-auto, sp-submatrix-N4 (as 572679); gpu_e2e.py retargeted cases PASSED. Then `--update-bytes` run (CUDA records in 242421bd): PASSED |
+| 2026-12-06 | (no Slurm, nohup) | A30 (`ssh nividia`) | 0.6 (short runs) | - | #38 Z2_Matter slot profile, DEBUG build of ae305d54, Ltau 1, device tau pass vs `time_displaced = host` (s/sweep): L12 9.74 vs 8.30, L16 17.6 vs 16.0, L20 29.9 vs 27.5, L24 45.1 vs 43.3, L28 64.5 vs 68.6 (device faster from L28 on); L12 Ltau 0: 8.25 vs `measure = host` 8.14 (T38-1) |
+| 2026-12-06 | (no Slurm, nohup) | MI210 (`ssh amd`) | 0.01 | - | #38 at 3f115146 (AMDGPU noMPI GPU=amd): lib and program build. Compile only |
+
+SuperMUC total of spec #37 rows above (#38): 0.27 + 1.78 + 0.62 + 0.24 = 2.91 GPU-h. sacct printed nothing for these jobs; 572653 and
+572673 times are from the job's own start/end stamps, 572651 from the start squeue showed (about 12:26) to the last write of its
+output file (12:30:15), 572679 from its first output directory (13:11:06) to the last write of its output file (13:14:36).
+
+### Ticket #39 (vertex blocks by declared property)
+
+| date | job id | machine | node-h | GPU-h | purpose |
+|---|---|---|---|---|---|
+| 2026-12-06 | 572646 | SuperMUC-NG Ph2, partition test, 1 node (one tile used) | 0.25 (14 min 45 s) | 0.98 | #39 at 57e1d43f, DEBUG build: replay (seam S2) PASSED, all cases incl. new sp-auto (vertex blocks ACTIVE), fault-sp-auto (rejected), z2-auto (vertex blocks OFF, per-vertex); then Spin_Peierls 8x8 statistics run (production build, vertex blocks): Pot_scal -0.59 sigma against the host run |
+| 2026-12-06 | 572647 | SuperMUC-NG Ph2, partition test, 1 node (one tile used) | 0.29 (17 min 13 s) | 1.15 | #39 timing c64c3cba vs 57e1d43f, production builds: Spin_Peierls L 24 Ltau 0, 38.6 -> 22.2 s/sweep (sp24_lt1 lost: comma in --export split the cell list) |
+| 2026-12-06 | 572648 | SuperMUC-NG Ph2, partition test, 1 node (one tile used) | 0.08 (4 min 36 s) | 0.31 | #39 timing: Kondo L 16 Ltau 0, 7.08 -> 6.98 s/sweep, all output files byte-identical (tV lost: same --export comma) |
+| 2026-12-06 | 572656 | SuperMUC-NG Ph2, partition test, 1 node (one tile used) | 0.36 (21 min 51 s) | 1.46 | #39 timing: Spin_Peierls L 24 Ltau 1, 47.8 -> 31.3 s/sweep |
+| 2026-12-06 | 572657 | SuperMUC-NG Ph2, partition test, 1 node (one tile used) | 0.12 (7 min 5 s) | 0.47 | #39 timing: tV L 16 Ltau 0, 11.58 -> 11.61 s/sweep, all output files byte-identical |
+| 2026-12-06 | (no Slurm, nohup) | A30 (`ssh nividia`) | 0.08 (4.7 min) | - | #39 at 57e1d43f (PGI noMPI GPU=nvidia cc80 DEBUG): replay PASSED (sp-auto vertex blocks ACTIVE, z2-auto OFF), ctest 70-S0-slice-local 7/7 |
+| 2026-12-06 | - | MI210 (`ssh amd`) | - | - | #39 at 57e1d43f: AMDGPU noMPI GPU=amd compiles (lib, program); not run |
+| 2026-12-06 | 572714 | SuperMUC-NG Ph2, partition test, 1 node (one tile used) | 0.17 (607 s) | 0.67 | #39 after merging #38 (99b872cd), DEBUG build: replay (S2) 34 cases PASSED (sp-auto ACTIVE 3.63e-11 vs tol 7.6e-10, fault-sp-auto rejected, z2-auto OFF); `--update-bytes`: ONEMKL sp-auto 542829, z2-auto 484283 |
+| 2026-12-06 | (no Slurm, nohup) | A30 (`ssh nividia`) | 0.03 (122 s) | - | #39 at 99b872cd, DEBUG build: replay PASSED (sp-auto 5.13e-11 vs tol 9.9e-10); `--update-bytes`: CUDA sp-auto 554975, z2-auto 478042 |
+| 2026-12-06 | - | MI210 (`ssh amd`) | - | - | #39 at 99b872cd: AMDGPU noMPI GPU=amd compiles (lib, program); not run |
+| 2026-12-06 | (no Slurm, nohup) | A30 (`ssh nividia`) | 0.08 (302 s, two DEBUG builds and runs) | - | #39 review of PR 46, at badb7a1e: unforced same-seed gpu_e2e `sp-vxb-nat` (device vertex blocks vs host run) PASSED, confout byte-identical, Pot scaled 4.96e-12 vs tol 1e-9; with the S0 factor dropped from the block body (alf_vxb_body.h:221, planted) FAILED (confout differs, Pot scaled 1.09) |
+| 2026-12-06 | 572777 | SuperMUC-NG Ph2, partition test, 1 node (one tile used) | 0.38 (22 min 33 s) | 1.50 | #40 gate at b83ec672 (device coverage box, coverage_strict): PRODUCTION build GPU=intel AOT pvc: accel_startup --gpu-build 63 ok / 2 FAIL (unknown-name, walker-group-gpu-off; both identical on the parent 7dfa0130, job 572788; coverage-* cases all ok); Start run rc 0, DEVICE COVERAGE box printed; gpu_e2e 60 OK / 2 FAILED (sp-delayed-N4, sp-submatrix-N4: info lacks the observables DEVICE / tau pass ACTIVE line, SP model on this build; identical numbers on the parent), confout byte-identical in every case, largest scaled diff 0.18 of tolerance; DEBUG build replay (S2) 34 cases PASSED |
+| 2026-12-06 | 572788 | SuperMUC-NG Ph2, partition test, 1 node (one tile used) | 0.01 (48 s) | 0.05 | #40 gate baseline: parent 7dfa0130 production build: accel_startup unknown-name and walker-group-gpu-off FAIL, gpu_e2e sp-delayed-N4 and sp-submatrix-N4 FAILED with the same numbers as b83ec672 (572777): the four failures exist before #40 |
+| 2026-12-06 | 572897 | SuperMUC-NG Ph2, partition test, 1 node (one tile used) | 0.36 (21 min 45 s) | 1.45 | #40 v2 gate at ac2553f7 (merge of PR 47; later bf93e5bd changes only a debug-only fault line): PRODUCTION build: accel_startup --gpu-build 67 ok / 2 FAIL (unknown-name, walker-group-gpu-off, identical on the parent 550e3830, job 572920); Start run rc 0 with DEVICE COVERAGE box; gpu_e2e 65 OK / 0 failed; DEBUG build replay (S2) 37 OK PASSED |
+| 2026-12-06 | 572920 | SuperMUC-NG Ph2, partition test, 1 node (one tile used) | 0.00 (5 s) | 0.00 | #40 v2 baseline: parent 550e3830 production build, unknown-name and walker-group-gpu-off: FAILED 2 (same as ac2553f7) |
+| 2026-12-06 | (no Slurm, flock) | A30 (`ssh nividia`) | 0.19 (594 s gate + about 1 min parent case) | - | #40 v2 gate at ac2553f7: accel_startup --gpu-build 69 ok / 0 failed; Start run rc 0 with DEVICE COVERAGE box; gpu_e2e 64 OK / 1 FAILED (sp12-precision, known G12, same numbers on the parent 550e3830); DEBUG replay 37 OK PASSED. A first start overlapped an R&D night process for under a minute and was stopped (own processes only), then rerun after a free-GPU check |
+| 2026-12-06 | (no Slurm, nohup) | A30 (`ssh nividia`) | 0.20 (about 12 min, production + DEBUG builds, runs, baseline) | - | #40 gate at b83ec672 (PGI noMPI GPU=nvidia cc80): accel_startup --gpu-build 65 ok / 0 failed (coverage-* ok); Start run rc 0 with DEVICE COVERAGE box; gpu_e2e production 60 OK, 26 skipped (need debug build), FAILED: sp12-precision (known G12, ratio 4.17 as on the parent 7dfa0130) and timed-N-1 once (timing-dependent automatic N_delay: 1 of 3 reruns of the parent fails the same way, 3 of 3 reruns of b83ec672 pass); confout byte-identical in every case; DEBUG build replay (S2) 34 cases PASSED |
+| 2026-12-07 | 572924 | SuperMUC-NG Ph2, partition test, 1 node (one tile used) | 0.46 (1657 s) | 1.84 | #40 v3 gate at 7bec1444 (production + DEBUG): accel_startup prod 67 ok / 2 FAILED, dbg 81 ok / 2 FAILED (unknown-name, walker-group-gpu-off: same on the parent, 572920); Start run rc 0 with the DEVICE COVERAGE box; gpu_e2e 65 OK; replay (S2) PASSED 37 OK |
+| 2026-12-07 | 572929 | SuperMUC-NG Ph2, partition test, 1 node (one tile used) | 0.50 (1794 s) | 2.00 | #40 v3 gate at a5998430 (production, DEBUG, STAB3): accel_startup prod 68 ok / 2 FAILED, dbg 82 ok / 2 FAILED, STAB3 `--stab-host-qr` 69 ok / 2 FAILED (the same two cases, as on the parent); Start run rc 0 with the box; gpu_e2e 65 OK; replay PASSED 37 OK |
+| 2026-12-07 | (no Slurm, flock) | A30 (`ssh nividia`) | 0.19 (683 s) | - | #40 v3 gate at 7bec1444: accel_startup prod 69 ok, dbg 83 ok, STAB3 69 ok / 1 FAILED (`coverage-report-gpu`: expected Host variants 0, host ZGEQP3 was still a host variant; fixed at a5998430); Start run rc 0; gpu_e2e 64 OK / 1 FAILED (`sp12-precision`, G12, same on the parent); replay PASSED 37 OK |
+| 2026-12-07 | (no Slurm, flock) | A30 (`ssh nividia`) | 0.19 (689 s) | - | #40 v3 gate at a5998430: accel_startup prod 70 ok, dbg 84 ok, STAB3 71 ok, 0 failed; Start run rc 0; gpu_e2e 64 OK / 1 FAILED (`sp12-precision`, G12, same on the parent); replay PASSED 37 OK. Never overlapped the R&D night process |
+
+#39 total: 5.04 GPU-h (SuperMUC total 16.11 + 2.20 (572499/572500, above) + 2.91 (#38, above) + 5.04 = 26.26 of 1000).
+
+### Ticket #44 (dimer and cotunnelling for every N_SUN / N_FL)
+
+| date | job id | machine | node-h | GPU-h | purpose |
+|---|---|---|---|---|---|
+| 2026-12-06 | 572778 | SuperMUC-NG Ph2, partition test, 1 node (one tile used) | 0.22 (799 s) | 0.89 | #44 at e7ae1ca6, DEBUG build: replay (S2) PASSED, new cases kondo-sun6 / sp-sun4 / sp-fl2 OK (`--update-bytes`: only these three ONEMKL records new); gpu_e2e kondo-standard, kondo-sun4, fault-obs-kondo OK, sp-standard / sp-sun4 / sp-fl2 FAILED (plan HOST: probe saw NaN fields, T44-1) |
+| 2026-12-06 | 572779 | SuperMUC-NG Ph2, partition test, 1 node (one tile used) | 0.36 (1311 s) | 1.46 | #44 timing, production builds 7dfa0130 vs e7ae1ca6, Ltau 1: Kondo 12 N_SUN 2 5.96 / 5.64 -> 5.98 / 5.93 s/sweep; Spin_Peierls 12 wall 99.7 / 100.0 -> 99.7 / 100.4 s; Kondo 12 N_SUN 4 (old: observables on the host) 14.75 / 14.83 -> 16.21 / 16.22 |
+| 2026-12-06 | 572786 | SuperMUC-NG Ph2, partition test, 1 node (one tile used) | 0.01 (52 s) | 0.06 | #44 diagnosis: gpu_e2e sp-standard with a DEBUG build of 7dfa0130 fails the same way (pre-existing); a diagnostic copy prints the differing probe entries: NaN / denormal values identical in both probes (phonon correlation) |
+| 2026-12-06 | 572789 | SuperMUC-NG Ph2, partition test, 1 node (one tile used) | 0.01 (39 s) | 0.04 | #44 timing job cancelled (runner wrote no accel file); resubmitted as 572791 |
+| 2026-12-06 | 572790 | SuperMUC-NG Ph2, partition test, 1 node (one tile used) | 0.17 (about 10 min, cancelled) | 0.67 | #44 duplicate of 572791 (an ssh timeout hid the sbatch); cancelled, results not used |
+| 2026-12-06 | 572791 | SuperMUC-NG Ph2, partition test, 1 node (one tile used) | 0.36 (1281 s) | 1.42 | #44 timing, production builds: Kondo 12 N_SUN 2 Ltau 1 two more pairs 5.97 / 5.95 -> 5.96 / 5.98 s/sweep; Kondo 12 N_SUN 4 Ltau 1: new 16.29, new with `time_displaced = host` 14.61, old 14.82; Ltau 0: 13.98 / 13.94 -> 13.69 / 13.69 |
+| 2026-12-06 | 572793 | SuperMUC-NG Ph2, partition test, 1 node (one tile used) | 0.06 (208 s) | 0.23 | #44 at b33beaf5 (bitwise plan probe), DEBUG build: gpu_e2e kondo-standard, kondo-sun4, fault-obs-kondo, sp-standard, sp-delayed-N4, sp-submatrix-N4, sp-sun4, sp-fl2 PASSED (observables DEVICE, tau ACTIVE) |
+| 2026-12-06 | 572810 | SuperMUC-NG Ph2, partition test, 1 node (one tile used) | 0.26 (944 s) | 1.05 | #44 review v2 at 17ded61f, DEBUG build: replay (S2) PASSED, no byte record changed; gpu_e2e kondo-standard / delayed-N4 / submatrix-N4 / auto / sun4, fault-obs-kondo, sp-standard / delayed-N4 / submatrix-N4 / sun4 / fl2, pv-*, z2-propose-s0 PASSED |
+| 2026-12-06 | (no Slurm, nohup) | A30 (`ssh nividia`) | 0.06 (225 s, after the R&D night GPU process had ended) | - | #44 at e7ae1ca6, DEBUG build: replay PASSED (kondo-sun6, sp-sun4, sp-fl2 OK; `--update-bytes`: only these three CUDA records new); gpu_e2e kondo-standard, kondo-sun4, sp-standard, sp-sun4, sp-fl2, fault-obs-kondo PASSED |
+| 2026-12-06 | (no Slurm, nohup) | A30 (`ssh nividia`) | 0.06 (224 s, after the R&D night GPU process had ended) | - | #44 review v2 at 17ded61f, DEBUG build: replay PASSED, no CUDA byte record changed; gpu_e2e kondo-standard, kondo-sun4, sp-standard, sp-sun4, sp-fl2, fault-obs-kondo PASSED |
+| 2026-12-06 | - | MI210 (`ssh amd`) | - | - | #44 at e7ae1ca6: AMDGPU noMPI GPU=amd compiles (lib, program); not run |
+| 2026-12-06 | - | MI210 (`ssh amd`) | - | - | #44 review v2 at 17ded61f: AMDGPU noMPI GPU=amd compiles (lib, program); not run |
+| 2026-12-07 | (no Slurm, nohup) | A30 (`ssh nividia`) | 0.1 (about 10 min, two builds, two runs) | - | #52 at a84f9479 (the A30 tree is `git archive a84f9479`, sha256 39512732...), optimised REPLAY build (PGI noMPI GPU=nvidia REPLAY, cc80, no DEBUG): replay PASSED (30 cases OK, debug-key cases skipped; mz-standard 2.73e-9 vs tol 8e-8; CUDA byte records unchanged). Planted `fault_upd = .true.` in gpu_update_mod (the first build, macro then named ALF_REPLAY): mz-standard FAILED (scaled 9.41e-2, 1 flip), kondo-standard FAILED (1.66e-4 vs 2.5e-10) |
+
+#44 total so far: 5.82 GPU-h (of which 0.71 for the cancelled 572789 / 572790); SuperMUC total 26.26 + 5.82 = 32.08 of 1000.
+
+
+#40 total: 6.84 GPU-h (1.50 + 0.05 + 1.45 + 0.00 + 1.84 + 2.00; GPU-h = 4 x node-h as in the rows above; the A30 rows are not counted); SuperMUC total 32.08 + 6.84 = 38.92 of 1000.
+
+### Ticket #54 (investigate CT4 and T23-1)
+
+| date | job | machine | GPU-h | node-h | what |
+|---|---|---|---|---|---|
+| 2026-12-07 | (no Slurm, nohup, `flock ~/alf-gpu/gpu.lock`) | A30 (`ssh nividia`) | 0.01 (about 30 s) | - | #54 at f5e3a89e, PGI noMPI GPU=nvidia cc80 DEBUG, ctest slot-local-device (test 62 with the restored wrong-wrap control): base (bc6db29c gpu_lowrank_mod) submatrix-down CONTROL `Exception: SegFault` (T23-1), submatrix-up CONTROL G err 6.7e+01; fix 6/6 passed, submatrix CONTROL G err = standard's (up 7.785e-2, down 2.672e-1) |
+| 2026-12-07 | (no Slurm, nohup, `flock ~/alf-gpu/gpu.lock`) | A30 (`ssh nividia`) | 0.10 (about 6 min) | - | #54 replay (S2) `gpu_replay.py --debug-build`, fix and base DEBUG builds: both PASSED 37/37, decision lines identical; 14 of 4318 output files differ in the last bits, none in a submatrix case (all standard / delayed / Langevin / projector cases, which do not reach the change: A30 run-to-run rounding) |
+| 2026-12-07 | (no Slurm, nohup, `flock ~/alf-gpu/gpu.lock`) | A30 (`ssh nividia`) | 0.02 (7 runs of about 9 s, plus lock waits) | - | #54 speed, production builds base (bc6db29c gpu_lowrank_mod) vs fix (f5e3a89e): Hubbard mz 12x12, submatrix N_delay 8, Nwrap 10, Ltau 0, 20 sweeps, ALF CPU Time base 8.829 / 8.803 / 8.817 / 9.068 s, fix 8.885 / 8.762 / 8.783 s, medians 8.817 / 8.783 s (ratio 0.996); confout byte-identical |
+
+### Ticket #53 (A30 precision gate meaningful again)
+
+| date | job id | machine | node-h | GPU-h | purpose |
+|---|---|---|---|---|---|
+| 2026-12-07 | (no Slurm, nohup, `~/alf-gpu/gpu.lock`) | A30 (`ssh nividia`) | 0.8 | - | #53, PRODUCTION builds (PGI noMPI GPU=nvidia cc80, nvhpc 26.11). Base bc6db29c: `gpu_e2e.py --only sp12-precision` 3.5e-11 / 8.5e-12 = 4.17 FAILED. Clean checkout (`git archive`) of code commit aebc17df (`-Mnofma` on Prog/), box load 1.1: 1.6e-11 / 1.5e-11 = 1.05 PASSED; full gpu_e2e.py of the same code 65 OK, 0 FAILED. Planted defect `xv * (1 + eps)` in `Gpu_local_ratio` (line 751 of gpu_update_mod.F90), same build: eps 1e-13 5.28, 1e-12 35.9, 1e-11 346, 1e-10 3.45e3, 1e-9 3.45e4, all FAILED. Device code: cuobjdump SASS of ALF.out base vs fix: DFMA 22412 -> 1632, DMUL 17146 -> 36001, DADD 14128 -> 34525 (FFMA 53 both): `-Mnofma` also removes FMA from the offload kernels compiled from Prog/. GPU path (active run of sp12-precision, Nwrap 10, 5 interleaved runs, load 1-2): wall median base 18.06 s, fix 17.96 s (spread 17.9-18.3 / 17.8-18.0), no loss. Host path (gpu_disable, 12 runs, load ~11 from other users): median CPU 12.13 s base, 12.73 s fix (+5 %), inconclusive |
+
+### Ticket #41 (coverage matrix test)
+
+| date | job | machine | GPU-h | node-h | what |
+|---|---|---|---|---|---|
+| 2026-12-07 | (no Slurm, nohup, `flock ~/alf-gpu/gpu.lock`) | A30 (`ssh nividia`) | 0.12 (about 7 min) | - | #41 replay (S2) `gpu_replay.py --debug-build`, PGI noMPI GPU=nvidia cc80 DEBUG, base 73167d6f vs head 9b5789ed: both PASSED 37/37; bytes per sweep lower in 8 CUDA cases (vertex-block tables and low-rank site slots now copied at set-up, set-up + sweeps unchanged), `sync_bytes.json` updated |
+| 2026-12-07 | (no Slurm, nohup, `flock ~/alf-gpu/gpu.lock`) | A30 (`ssh nividia`) | 0.01 | - | #41 `coverage_matrix.py` with the DEBUG builds: base FAILED 7 (no local-update form in the report), head FAILED 1 (tV: Start values V = 4, N_SUN = 1 numerically unstable, also with `gpu_disable`: Precision Green mean 0.47); with the tV values of gpu_e2e (V = -1, no bilayer terms) head 7/7 ok (CUDA backend; Kondo, tV, Spin_Peierls on vertex blocks) |
+| 2026-12-07 | (no Slurm, nohup, `flock ~/alf-gpu/gpu.lock`) | A30 (`ssh nividia`) | 0.01 (6 runs of about 5 s, plus lock waits) | - | #41 speed, production builds base 73167d6f vs head 9b5789ed: Kondo Bilayer_square 12x12, auto (vertex blocks), Nwrap 10, Ltau 1, Beta 4, 10 sweeps, ALF CPU Time base 4.712 / 4.558 / 4.555 s, head 4.565 / 4.574 / 4.576 s, medians 4.558 / 4.574 s (ratio 1.004); confout byte-identical |
+| 2026-12-07 | (no Slurm, nohup, `flock ~/alf-gpu/gpu.lock`) | A30 (`ssh nividia`) | 0.01 (14 runs, 9.3 s) | - | #41 v2 `coverage_matrix.py` (Ltau 1 and Ltau 0, f9b368d8) with the head DEBUG build (Fortran unchanged since 9b5789ed): 14/14 ok, FAILED 0 |
+
+### Ticket #42 (baseline timing of every supported model)
+
+Durations from the start/end epochs the batch script writes (sacct did not answer), rounded up to the full minute; GPU-h = 4 x node-h.
+Data and commands: docs/benchmarks/warp_baseline/README.md.
+
+| date | job | machine | GPU-h | node-h | what |
+|---|---|---|---|---|---|
+| 2026-12-07 | 573054 | SuperMUC-NG Ph2, partition test, 1 node | 0.00 | 0 | #42 probe runs: cancelled in the queue, never ran (sized from the A30 probe instead) |
+| 2026-12-07 | 573060 | SuperMUC-NG Ph2, partition test, 1 node (i20r06c05s08), CPU only | 0.40 | 0.10 (5 min 59 s) | #42 CPU reference, build `cpu` = 73167d6f IntelLLVM noMPI HDF5 without GPU: pv, sp, z2, lrc at three sizes, Ltau 0/1, 4 processes per cell, 96 on the node; 19 of 24 cells timed (5 too short for the burst timing, rerun in 573219) |
+| 2026-12-07 | 573077 | SuperMUC-NG Ph2, partition test, 1 node (i20r06c05s08), 8 tiles | 1.13 | 0.28 (16 min 35 s) | #42 timing, production build `base` = 73167d6f GPU=intel AOT pvc HDF5: 42 cells (7 models x 3 sizes x Ltau 0/1), 3 repetitions each, Nwrap 10 |
+| 2026-12-07 | 573078 | SuperMUC-NG Ph2, partition test, 1 node (i20r06c05s08), 8 tiles | 0.60 | 0.15 (8 min 49 s) | #42 slot shares, DEBUG build of f6ed335a with `gpu_uprof = "1"`: 42 cells; rounds 13-14 planted delay (2 ms in decompose, build `slots_sleep`): decompose +0.030 to +0.036 s/sweep (expected +0.032), other slots within 0.003 |
+| 2026-12-07 | 573219 | SuperMUC-NG Ph2, partition test, 1 node (i20r06c03s04), CPU only | 0.07 | 0.02 (11 s script) | #42 CPU reference rerun: z2_8 Ltau 0/1, lrc_8 Ltau 0/1, lrc_12 Ltau 0, NSweep 10, 20 processes on the node |
+| 2026-12-07 | (no Slurm, nohup, `flock ~/alf-gpu/gpu.lock`) | A30 (`ssh nividia`) | - | about 4 h | #42 A30: production build 73167d6f (PGI MPI HDF5 GPU=nvidia cc80), DEBUG build f6ed335a, nofma build (73167d6f + configure hunk of aebc17df); probe (ended 10:27), timing of 42 cells x 3 (10:28-12:48), slot shares (12:48-13:12), -Mnofma host/device comparison 5 x 2 x 4 runs (13:12-13:46), 2 extra repetitions of 6 disturbed cells (14:03-14:18) |
+
+#42 total: 2.20 GPU-h (0 + 0.40 + 1.13 + 0.60 + 0.07), within the 35 GPU-h of the ticket; SuperMUC total 38.92 + 2.20 = 41.12 of 1000.
+| 2026-12-07 | 573072, 573073, 573082 | SuperMUC-NG Ph2, partition test | 0 | 0 | #56: cancelled while pending (never ran): 573072 had no DEBUG binary yet, 573073 / 573082 replaced after the fix f3a30dda |
+| 2026-12-07 | 573098 | SuperMUC-NG Ph2, partition test, 1 node (one tile used) | 0.27 (968 s) | 1.08 | #56 gate at f3a30dda, DEBUG build: replay (S2) PASSED 41 OK (37 + kondo-vxb-host, tV-vxb-host, fault-kondo-vxb-host, stale-tV-vxb-host: stale block factors rejected, scaled 23.6 vs tol 1.4e-11); gpu_e2e `--only vxb` all cases OK incl. the host-assisted coverage row (the one FAILED line is kondo-auto-vxb0 whose reference case the filter leaves out); accel_startup 83 ok / 2 FAILED (unknown-name, walker-group-gpu-off: same as on the parent, rows 572924 / 572929) |
+| 2026-12-07 | 573099 | SuperMUC-NG Ph2, partition test, 1 node (8 tiles) | 0.15 (550 s) | 0.61 | #56 timing at f3a30dda (rel) and 73167d6f (base), HDF5, Nwrap 10, harness of the R&D night: 1x3 T1024 off 9.136 / on 6.098 / base 9.184 s/sweep, K1152 off 3.732 / on 2.903 / base 3.637 (medians of 3); 4x3 tile-s per walker-sweep T1024 2.860 -> 2.085, K1152 1.214 -> 1.020 (medians of 12); off = base bitwise, off vs on same configurations |
+| 2026-12-07 | (no Slurm, nohup, `flock ~/alf-gpu/gpu.lock`) | A30 (`ssh nividia`) | 0.6 (replay and e2e twice, 12 timing runs, 4 comparison runs) | - | #56: DEBUG replay PASSED 41 OK at ae9a89ce and again at f3a30dda; e2e `--only vxb` at ae9a89ce found the missing coverage row (nvfortran skipped the call, fixed in f3a30dda), at f3a30dda OK; release timing (ae9a89ce, Nwrap 10, difference method, median of 3) T1024 off 5.164 / on 6.947 s/sweep (+35 %), K1152 off 2.001 / on 2.371 (+18 %): slower on the A30 as expected; off vs on 2 sweeps: same configuration and acceptance, observables 9.6e-12 (T1024) / 1.8e-14 (K1152) |
+| 2026-12-07 | 573248 | SuperMUC-NG Ph2, partition test, 1 node (one tile used) | 0.30 (1075 s) | 1.19 | #56 v2 gate at 87288c8e, DEBUG build: replay (S2) PASSED 43 OK incl. the new stale controls (stale-fields-tV-vxb-host stopped at G difference 11.42, stale-wrap-tV-vxb-host at 18.17, threshold 10); gpu_e2e `--only 'vxb\|kondo-standard'` PASSED incl. tV-vxb-unlisted (model not in the list: no host chain); accel_startup vxb-host-no-effect and vxb-host-other-model ok, the 2 known parent failures (unknown-name, walker-group-gpu-off) |
+| 2026-12-07 | 573249 | SuperMUC-NG Ph2, partition test, 1 node (6 tiles) | 0.08 (282 s) | 0.31 | #56 v2 timing at 87288c8e, Nwrap 10, 1x3, median of 3: T1024 off 9.265 / on portable 6.692 (-27.8 %) / on `VXH_ARCH=-march=native` 6.262 (-32.4 %) s/sweep; K1152 off 3.746 / portable 3.073 (-18.0 %) / native 2.924 (-21.9 %) |
+| 2026-12-07 | (no Slurm, nohup, lock per run in `run_cell.sh`) | A30 (`ssh nividia`) | 0.9 (v2 replay, e2e, startup; 2 timing series) | - | #56 v2 at 87288c8e: DEBUG replay PASSED (stale-fields and stale-wrap stopped on the G difference), e2e PASSED incl. tV-vxb-unlisted, accel_startup FAILED 0. First timing series (14:34-15:00) invalid: a foreign timing campaign used the A30 at the same time without the lock (T1024 12.7-14.7 s/sweep off). A second series (16:04-16:48, quiet start, off/on order alternating; it first deadlocked for 50 min on a nested lock, my error, then was rerun) gave release, Nwrap 10, difference method, median of 3: T1024 off 5.176 / on 7.410 s/sweep (+43 %), K1152 off 2.008 / on 2.551 (+27 %); host load 1.4-3.7 from other sessions during the runs |
+
+### Ticket #55 (speed setting: QR without the vendor routine, gpu_stab_bgs / gpu_stab_bgs_cgr)
+
+| date | job id | machine | node-h | GPU-h | purpose |
+|---|---|---|---|---|---|
+| 2026-12-07 | 573057, 573058 | SuperMUC-NG Ph2, partition test | 0 | 0 | cancelled while pending (built from 106b6388, before the k_copy2d fix); never ran |
+| 2026-12-07 | 573068 | SuperMUC-NG Ph2, partition test, 1 node (6 tiles used) | 0.06 (219 s) | 0.24 | #55 timing at a2df24cc (release HDF5 build rel2), 1x3, Nwrap 10, off / bgs / both, 3 rounds, tiles rotated: H1024 2.534 / 2.242 / 1.851 s/sweep, H576 0.951 / 0.876 / 0.824; acceptance identical, 0 Householder retries |
+| 2026-12-07 | 573069 | SuperMUC-NG Ph2, partition test, 1 node (one tile used) | 0.26 (920 s) | 1.02 | #55 at a2df24cc, DEBUG plain-text build dbg2: replay (S2) PASSED (57 OK; mz-qrbgs-nb4, su2-qrbgs, kondo-qrbgs-nb8 OK, fault-upd-qrbgs seen; ONEMKL byte records unchanged, new labels have none), gpu_e2e --only bgs PASSED (18 cases, forced Householder retry byte-identical to settings off) |
+| 2026-12-07 | (no Slurm, nohup, `~/alf-gpu/gpu.lock` + `~/rd-night-2026-12-06/gpu.lock`) | A30 (`ssh nividia`) | 0.4 | - | #55 at 106b6388, DEBUG plain text: replay and e2e bgs FAILED in multi-panel cases (k_copy2d map overrun, fixed in a2df24cc); timing release build: H1024 off 1.846 / bgs 2.224 / both 2.616 |
+| 2026-12-07 | (no Slurm, nohup, both locks) | A30 (`ssh nividia`) | 0.4 | - | #55 at a2df24cc: replay PASSED (41 OK, new qrbgs cases OK, planted fault seen), e2e bgs PASSED (18); timing release build REPS 3: H1024 off 1.845 / bgs 2.225 / both 2.621, H256 off 0.305 / bgs 0.354 / both 0.398 s/sweep |
+| 2026-12-07 | (no Slurm, nohup, both locks) | A30 (`ssh nividia`) | 0.1 | - | #55 at eed998d0 (merged tip ddc7566d, -Mnofma): replay PASSED (41 OK), e2e bgs PASSED (18) |
+| 2026-12-07 | 573273 | SuperMUC-NG Ph2, partition test, 1 node (3 tiles used) | 0.02 (85 s) | 0.09 | #55 v2 at 8b4ad8a5 (release HDF5 build rel3), H576 1x3 Nwrap 10, one run each: Precision Green max / Phase max off 4.2e-12 / 1.40e-12, bgs 4.4e-12 / 1.46e-12, both 3.4e-12 / 1.60e-12; acceptance identical, 0 Householder retries |
+| 2026-12-07 | - | MI210 (`ssh amd`) | - | - | #55 at a2df24cc: AMDGPU noMPI GPU=amd compiles (lib, program); not run |
+| 2026-12-07 | (no Slurm, nohup, both locks) | A30 (`ssh nividia`) | 0.1 | - | #55 at 5bdd516b (merged tip 29ea7a6b): replay PASSED, e2e bgs PASSED (14:10-14:15) |
+| 2026-12-07 | (no Slurm, nohup, both locks) | A30 (`ssh nividia`) | 0.2 | - | #55 v2 at 8b4ad8a5: replay PASSED (41 OK), e2e bgs PASSED (18), 14:23-14:28; Precision Green/Phase off / bgs / both, H1024 and H256, ONCE=1, re-run 15:05-15:14 (the first run 14:34-14:46 overlapped the foreign GPU jobs of 14:33-14:59 and is not used; its numbers were identical) |
+| 2026-12-07 | (no Slurm, nohup, both locks; card free before and after) | A30 (`ssh nividia`) | 0.6 | - | #55 v3 at 5d43599c (merged tip 6721d5b1, ibits/ishft for PGI 24.9): replay PASSED (46 OK; mz-qrbgs-nb4 2.24e-9 vs tol 8e-8, su2-qrbgs, kondo-qrbgs-nb8 OK, fault-upd-qrbgs seen), e2e bgs PASSED, 16:10-16:45 |
+| 2026-12-07 | 573401 | SuperMUC-NG Ph2, partition test, 1 node (6-8 tiles) | 0.10 (about 6 min) | 0.39 | #58 v2 at c5302266 (release HDF5 build, GPU=intel): start-up run with Accel_SuperMUC-NG-Phase2 (tV L24, GPU INFO box in the PR), then 4x3 layout (4 processes per tile x 3 threads), Nwrap 10, median of 3 rounds: H1024 QR off 3.845 / on 3.350 (-12.9 %), T1024 vertex chain host off 11.417 / on 8.886 (-22.2 %), K1152 4.886 / 4.268 (-12.6 %) |
+
+#55 total: 1.35 GPU-h (0.24 + 1.02 + 0.09; the A30 rows are not counted).
+
+### Ticket #59 (release gate script)
+
+sacct did not answer; durations from the start/end epochs and file times of the job output; GPU-h = 4 x node-h (whole node booked).
+
+| date | job | machine | GPU-h | node-h | what |
+|---|---|---|---|---|---|
+| 2026-12-07 | 573307 | SuperMUC-NG Ph2, 1 node | 2.00 | 0.50 | #59 trial round: builds, coverage, first device measures |
+| 2026-12-07 | 573325 | SuperMUC-NG Ph2, partition general, 1 node | 2.92 | 0.73 | #59 round 5, cancelled at 18:01 (superseded by round 6) |
+| 2026-12-07 | 573326 | SuperMUC-NG Ph2, 1 node | 3.00 | 0.75 | #59 round 5 ED / plants |
+| 2026-12-07 | 573368 | SuperMUC-NG Ph2, partition general, 1 node (i20r06c06s02) | 16.00 | 4.00 (time limit) | #59 round 6 at a9c4aa85 (gate sha 549e0c658101): max1550 and intel-cpu builds and ctest, coverage, stats of 6 models, mpi / stab3 / log variants, all planted defects, ED plant |
+| 2026-12-07 | 573369 | SuperMUC-NG Ph2, 1 node (i20r04c06s08, 8 tiles MPI) | 22.07 | 5.52 (18:19-23:50) | #59 round 6 test_vs_ed at NBin x 0.125: hubbard_finT_chain delta -6.9e-4, 1.10 sigma, PASSED |
+| 2026-12-07 | 573404 | SuperMUC-NG Ph2, 1 node (i20r01c03s04) | 14.12 | 3.53 (21:59-01:30) | #59 round 6 Z2_Matter nominal + plant (12704 s on one tile), HPV / LRC replica investigation (3 fresh runs each) |
+| 2026-12-07 | (no Slurm, nohup, `flock ~/alf-gpu/gpu.lock`) | A30 (`ssh nividia`) | - | about 1.5 h | #59 rounds 1-5: gate runs 15:48, 15:59-16:09; ctest 2868 s to 17:42, gate5 17:42-18:03 |
+| 2026-12-07 | (no Slurm, nohup, `flock ~/alf-gpu/gpu.lock`) | A30 (`ssh nividia`) | - | about 8.1 h | #59 round 6 at a9c4aa85: ctest 2928.8 s to 19:07, gate6 19:07-23:49 (builds, coverage, stats, variants, plants, ED plant), Z2_Matter 23:49-02:27 (9470 s) |
+
+#59 total: 60.11 GPU-h on SuperMUC (2.00 + 2.92 + 3.00 + 16.00 + 22.07 + 14.12; the A30 rows are not counted). SuperMUC total after #42 was 41.12; #55, #56, #58 add rows without a running total; with #59: 41.12 + 60.11 = 101.23 of 1000 plus the #55 / #56 / #58 rows.

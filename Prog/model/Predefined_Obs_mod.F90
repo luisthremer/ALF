@@ -76,6 +76,7 @@
       Use Predefined_Obs_SpinDen, only: Predefined_Obs_eq_SpinDen_measure, Predefined_Obs_tau_SpinDen_measure
       Use Predefined_Obs_Parity, only: Predefined_Obs_parity_sum, Predefined_Obs_eq_parity_measure, &
            & Predefined_Obs_eq_Green_sign_measure
+      Use Predefined_Obs_Recon, only: Predefined_Obs_reconstruct, Predefined_Obs_reconstruct_tau
       Use Predefined_Obs_device, only: Predefined_Obs_set_helpers_only, Predefined_Obs_host_formula
 
       ! Names that models used to get through `Use Predefined_Obs` (the former module imported them). Kept so that

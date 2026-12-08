@@ -14,7 +14,7 @@ program test_linalg
   complex(dp) :: Cc(n,m), Cd(n,m)
   real(dp), external :: dznrm2
   external :: dgemm, zgemm, zhemm, ztrsm, ztrmm, zgemv, zgeru, zscal, zcopy, zlacpy, &
-       &      zgetrf, zgetrs, zgetri, zgeqrf, zgeqp3, zungqr, zunmqr, &
+       &      zgetrf, zgetrs, zgetri, zpotrf, zgeqrf, zgeqp3, zungqr, zunmqr, &
        &      zlaset, zlapmr, zlapmt, zgesvd, zheev, zgeev
 
   n_fail = 0
@@ -81,6 +81,11 @@ program test_linalg
   call zlacpy('U', n, n, A, n, C1, n)
   call la_zlacpy('U', n, n, A, n, C2, n)
   call check('zlacpy', all(C1 == C2))
+
+  C1 = matmul(conjg(transpose(A)), A); C2 = C1     ! Hermitian positive definite
+  call zpotrf('U', n, C1, n, info1)
+  call la_zpotrf('U', n, C2, n, info2)
+  call check('zpotrf', all(C1 == C2) .and. info1 == info2 .and. info1 == 0)
 
   C1 = A; C2 = A
   call zgetrf(n, n, C1, n, ipiv1, info1)

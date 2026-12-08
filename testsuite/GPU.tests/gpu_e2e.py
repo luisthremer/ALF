@@ -19,7 +19,7 @@ Precision Green line of the info file (mean deviation of the wrapped from the re
 below (observable differences 1e-10 .. 1e-9), 1e-14 for the SU(2) runs (differences 1e-14).  The criterion ties the tolerance to that
 noise floor of the run itself.  (The Precision Green means of 'active' and 'disabled' are printed: with Nwrap >= 25, where the
 wrap is unstable, the device wraps and updates of step 1c give a mean 4 - 6x that of the CPU, already without the device stabilisation.)
-Rule, data (396-cell campaign) and check script: docs/ai/phase2/GPU_TOLERANCE_RULE.md.
+Rule and the 396-case campaign behind it: docs/gpu-tolerance-rule.md.
 Negative control (ALF_GPU_FAULT=upd, a deliberately wrong device
 update): the observables must then differ by more than the tolerance rule's tol of the case (null run included), i.e. the rule rejects it.
 Step 1e (device observables and tau pass): every "ok" case also needs the info lines "GPU observables (step 1e): DEVICE" and
@@ -71,10 +71,36 @@ CASES = [
     ("su2-standard", {"Mz": ".F."}, {}, "ok"),
     ("su2-delayed-N4", {"Mz": ".F.", "Sequential_scheme": '"delayed"', "N_delay": "4"}, {}, "ok"),
     ("mz-ltau0", {"Ltau": "0"}, {}, "ok"),
+    # gpu_meas_symm_fact (#57): Symm of the device measurement by the group kernels (equal time, and the tau pass with Ltau = 1)
+    ("mz-msf", {}, {"ALF_GPU_MEAS_SYMM_FACT": "1"}, "ok"),
+    ("mz-ltau0-msf", {"Ltau": "0"}, {"ALF_GPU_MEAS_SYMM_FACT": "1"}, "ok"),
+    ("su2-msf", {"Mz": ".F."}, {"ALF_GPU_MEAS_SYMM_FACT": "1"}, "ok"),
+    ("mz-checkerboard-F-msf", {"Checkerboard": ".F."}, {"ALF_GPU_MEAS_SYMM_FACT": "1"}, "ok"),
     ("su2-nwrap2", {"Mz": ".F.", "Nwrap": "2"}, {}, "ok"),
     ("su2-nwrap7", {"Mz": ".F.", "Nwrap": "7"}, {}, "ok"),
     ("su2-nwrap25", {"Mz": ".F.", "Nwrap": "25"}, {}, "ok"),
     ("su2-nwrap50", {"Mz": ".F.", "Nwrap": "50"}, {}, "ok"),
+    # experimental decompose gpu_stab_bgs (BCGS2 + CholeskyQR2 panels, Householder retry): the default panel width (one panel at
+    # N = 16) and narrow panels (several panels, a short last one); check mode compares the tracked det(U) with the LU phase at every CGR
+    ("mz-bgs", {}, {"ALF_GPU_STAB_BGS": "1"}, "ok"),
+    ("mz-bgs-nb4", {}, {"ALF_GPU_STAB_BGS": "1", "ALF_GPU_STAB_BGS_NB": "4"}, "ok"),
+    ("mz-submatrix-N4-bgs-nb5", {"Sequential_scheme": '"submatrix"', "N_delay": "4"}, {"ALF_GPU_STAB_BGS": "1", "ALF_GPU_STAB_BGS_NB": "5"}, "ok"),
+    ("su2-bgs-nb5", {"Mz": ".F."}, {"ALF_GPU_STAB_BGS": "1", "ALF_GPU_STAB_BGS_NB": "5"}, "ok"),
+    ("su2-nwrap7-bgs-nb4", {"Mz": ".F.", "Nwrap": "7"}, {"ALF_GPU_STAB_BGS": "1", "ALF_GPU_STAB_BGS_NB": "4"}, "ok"),
+    ("su2-nwrap25-bgs-nb4", {"Mz": ".F.", "Nwrap": "25"}, {"ALF_GPU_STAB_BGS": "1", "ALF_GPU_STAB_BGS_NB": "4"}, "ok"),
+    ("mz-bgs-nb4-check", {}, {"ALF_GPU_DEBUG": "1", "ALF_GPU_CGR_LU": "2", "ALF_GPU_STAB_BGS": "1", "ALF_GPU_STAB_BGS_NB": "4"}, "ok"),
+    ("su2-bgs-nb5-check", {"Mz": ".F."}, {"ALF_GPU_DEBUG": "1", "ALF_GPU_CGR_LU": "2", "ALF_GPU_STAB_BGS": "1", "ALF_GPU_STAB_BGS_NB": "5"}, "ok"),
+    # gpu_stab_bgs_cgr (the same QR for the matrix T of the CGR, Q applied by ZGEMM), alone and with gpu_stab_bgs; check mode also
+    # compares det(Q) by LU with the LU of T at every CGR
+    ("mz-bgscgr", {}, {"ALF_GPU_STAB_BGS_CGR": "1"}, "ok"),
+    ("mz-submatrix-N4-bgscgr-nb5", {"Sequential_scheme": '"submatrix"', "N_delay": "4"}, {"ALF_GPU_STAB_BGS_CGR": "1", "ALF_GPU_STAB_BGS_NB": "5"}, "ok"),
+    ("su2-bgsboth-nb5", {"Mz": ".F."}, {"ALF_GPU_STAB_BGS": "1", "ALF_GPU_STAB_BGS_CGR": "1", "ALF_GPU_STAB_BGS_NB": "5"}, "ok"),
+    ("su2-nwrap25-bgsboth-nb4", {"Mz": ".F.", "Nwrap": "25"}, {"ALF_GPU_STAB_BGS": "1", "ALF_GPU_STAB_BGS_CGR": "1", "ALF_GPU_STAB_BGS_NB": "4"}, "ok"),
+    ("mz-bgsboth-nb4-check", {}, {"ALF_GPU_DEBUG": "1", "ALF_GPU_CGR_LU": "2", "ALF_GPU_STAB_BGS": "1", "ALF_GPU_STAB_BGS_CGR": "1", "ALF_GPU_STAB_BGS_NB": "4"}, "ok"),
+    ("su2-bgscgr-nb5-check", {"Mz": ".F."}, {"ALF_GPU_DEBUG": "1", "ALF_GPU_CGR_LU": "2", "ALF_GPU_STAB_BGS_CGR": "1", "ALF_GPU_STAB_BGS_NB": "5"}, "ok"),
+    # forced Householder retry (#55): the guard rejects every Q of both kinds (debug fault gpu_fault_stab = reject); RETRY_CASES below
+    ("mz-bgsboth-nb4-retry", {}, {"ALF_GPU_DEBUG": "1", "ALF_GPU_FAULT_STAB": "reject", "ALF_GPU_STAB_BGS": "1", "ALF_GPU_STAB_BGS_CGR": "1", "ALF_GPU_STAB_BGS_NB": "4"}, "ok"),
+    ("su2-bgsboth-nb5-retry", {"Mz": ".F."}, {"ALF_GPU_DEBUG": "1", "ALF_GPU_FAULT_STAB": "reject", "ALF_GPU_STAB_BGS": "1", "ALF_GPU_STAB_BGS_CGR": "1", "ALF_GPU_STAB_BGS_NB": "5"}, "ok"),
     # step 1e: measurement at every slice (LOBS 1..Ltrot = 50), pinning field (local observable on the device), bilayer lattice with
     # U /= U2 (interaction energy weights, H7), Symm and Checkerboard off
     ("mz-lobs-all", {"LOBS_ST": "1", "LOBS_EN": "50"}, {}, "ok"),
@@ -100,13 +126,13 @@ CASES = [
     ("fault-stab-det", {}, {"ALF_GPU_DEBUG": "1", "ALF_GPU_CGR_LU": "2", "ALF_GPU_FAULT_STAB": "det"}, "abort"),
     # P2.6.1: non-diagonal (Kondo, tV), rank-2 and type-4 (Spin_Peierls) vertices on the device path, standard / delayed (rank-r
     # delayed path) / submatrix; the self-tests ALF_GPU_SELFTEST=2 (device wrap kernels against Operator_mod) on two of them
-    ("kondo-standard", KONDO, {"ALF_GPU_SELFTEST": "2"}, "okh"),
-    ("kondo-delayed-N4", dict(KONDO, Sequential_scheme='"delayed"', N_delay="4"), {}, "okh"),
-    ("kondo-submatrix-N4", dict(KONDO, Sequential_scheme='"submatrix"', N_delay="4"), {}, "okh"),
+    ("kondo-standard", KONDO, {"ALF_GPU_SELFTEST": "2"}, "ok"),
+    ("kondo-delayed-N4", dict(KONDO, Sequential_scheme='"delayed"', N_delay="4"), {}, "ok"),
+    ("kondo-submatrix-N4", dict(KONDO, Sequential_scheme='"submatrix"', N_delay="4"), {}, "ok"),
     # P2.6.2: Sequential_scheme = "auto" on the device path: Hubbard (diagonal vertices) -> submatrix, Kondo (non-diagonal) -> standard;
     # same configuration as the explicit scheme (AUTO_REF below)
     ("mz-auto-N4", {"Sequential_scheme": '"auto"', "N_delay": "4"}, {}, "ok"),
-    ("kondo-auto", dict(KONDO, Sequential_scheme='"auto"'), {}, "okh"),
+    ("kondo-auto", dict(KONDO, Sequential_scheme='"auto"'), {}, "ok"),
     # P2.11: auto on the device = vertex blocks (whole vertex update on the device, delayed rank-k update per block); blocks of
     # 8 sites (ALF_GPU_VXB_M) so that one slice needs several blocks and flushes
     ("kondo-vxb-m8", dict(KONDO, Sequential_scheme='"auto"'), {"ALF_GPU_DEBUG": "1", "ALF_GPU_VXB_M": "8"}, "okh"),
@@ -119,29 +145,49 @@ CASES = [
     # gpu_vxb_nat = 0 switches the vertex blocks off (the standard device path)
     ("kondo-vxb-nat", dict(KONDO, Sequential_scheme='"auto"'), {"ALF_GPU_DEBUG": "1", "ALF_GPU_VXB_NAT": "1", "ALF_GPU_VXB_M": "8"}, "okh"),
     ("tV-vxb-nat", dict(TV, Sequential_scheme='"auto"'), {"ALF_GPU_DEBUG": "1", "ALF_GPU_VXB_NAT": "1", "ALF_GPU_VXB_M": "8"}, "okh"),
+    # gpu_vxb_host (#56): for the models it names, the vertex chain of every block on one host core, same kernel body; strict
+    # coverage on: the chain is host-assisted (ADR 0011), so the run must not stop; same decisions as the device chain (rounding-level
+    # change of G). tV-vxb-unlisted: the list names another model, so the chain stays on the device
+    ("kondo-vxb-host", dict(KONDO, Sequential_scheme='"auto"'), {"ALF_GPU_DEBUG": "1", "ALF_GPU_VXB_HOST": '"tV, Kondo"', "ALF_GPU_VXB_NAT": "1",
+                                                                 "ALF_GPU_VXB_M": "8", "ALF_COVERAGE_STRICT": "1"}, "okh"),
+    ("tV-vxb-host", dict(TV, Sequential_scheme='"auto"'), {"ALF_GPU_DEBUG": "1", "ALF_GPU_VXB_HOST": '"tv"', "ALF_GPU_VXB_NAT": "1",
+                                                           "ALF_GPU_VXB_M": "8", "ALF_COVERAGE_STRICT": "1"}, "okh"),
+    ("tV-vxb-unlisted", dict(TV, Sequential_scheme='"auto"'), {"ALF_GPU_DEBUG": "1", "ALF_GPU_VXB_HOST": '"Kondo"', "ALF_GPU_VXB_NAT": "1",
+                                                               "ALF_GPU_VXB_M": "8", "ALF_COVERAGE_STRICT": "1"}, "okh"),
     ("kondo-vxb-off", dict(KONDO, Sequential_scheme='"auto"'), {"ALF_GPU_DEBUG": "1", "ALF_GPU_VXB_NAT": "0", "ALF_GPU_VXB_M": "8"}, "okh"),
     ("fault-upd-kondo-nat", dict(KONDO, Sequential_scheme='"auto"'), {"ALF_GPU_DEBUG": "1", "ALF_GPU_FAULT": "upd", "ALF_GPU_VXB_NAT": "1", "ALF_GPU_VXB_M": "8"}, "fault"),
+    # ADR 0010: Spin_Peierls declares its bare action slice-local and takes the vertex blocks; Z2_Matter does not (the dispatcher
+    # says why and keeps the per-vertex device update)
+    ("sp-vxb-nat", dict(SP, Sequential_scheme='"auto"'), {"ALF_GPU_DEBUG": "1", "ALF_GPU_VXB_NAT": "1", "ALF_GPU_VXB_M": "8"}, "okh"),
+    ("fault-upd-sp-nat", dict(SP, Sequential_scheme='"auto"'), {"ALF_GPU_DEBUG": "1", "ALF_GPU_FAULT": "upd", "ALF_GPU_VXB_NAT": "1", "ALF_GPU_VXB_M": "8"}, "fault"),
+    ("z2-auto-nat", dict(Z2, Sequential_scheme='"auto"'), {"ALF_GPU_DEBUG": "1", "ALF_GPU_VXB_NAT": "1", "ALF_GPU_VXB_M": "8"}, "okh"),
     ("tV-standard", TV, {}, "okh"),
+    ("tV-msf", TV, {"ALF_GPU_MEAS_SYMM_FACT": "1"}, "okh"),
     ("tV-delayed-N4", dict(TV, Sequential_scheme='"delayed"', N_delay="4"), {}, "okh"),
     ("tV-submatrix-N4", dict(TV, Sequential_scheme='"submatrix"', N_delay="4"), {}, "okh"),
-    ("sp-standard", SP, {"ALF_GPU_SELFTEST": "2"}, "okh"),
-    ("sp-delayed-N4", dict(SP, Sequential_scheme='"delayed"', N_delay="4"), {}, "okh"),
-    ("sp-submatrix-N4", dict(SP, Sequential_scheme='"submatrix"', N_delay="4"), {}, "okh"),
+    ("sp-standard", SP, {"ALF_GPU_SELFTEST": "2"}, "ok"),
+    ("sp-delayed-N4", dict(SP, Sequential_scheme='"delayed"', N_delay="4"), {}, "ok"),
+    ("sp-submatrix-N4", dict(SP, Sequential_scheme='"submatrix"', N_delay="4"), {}, "ok"),
+    # #44: dimer and cotunneling with N_SUN 4 (Kondo) on the device. Spin_Peierls N_SUN 4 and N_FL 2 (sp-sun4, sp-fl2) were removed
+    # with T44-3: the model refuses both sets
+    ("kondo-sun4", dict(KONDO, N_SUN="4"), {}, "ok"),
     # G10: Spin_Peierls 12x12, standard: the rank-2 accept of the type-4 J vertices in Upgrade2's grouping (device / CPU ~1.1; the
     # Woodbury form G(:,P) W R gave ~30, the same chain)
     ("sp12-precision", dict(SP, L1="12", L2="12", NSweep="4"), {}, "prec"),
     # P2.6 Calc_Fl: Plain_Vanilla reconstructs flavour 1 from flavour 2 (weight, G, GT0/G0T); repulsive U at half filling and attractive
-    # U off half filling (the two Calc_Fl triggers of the model). Device updates and stabilisation, host Obser and TAU_M ("hostobs").
-    ("pv-half-standard", {"ham_name": PV}, {}, "hostobs"),
-    ("pv-half-delayed-N4", {"ham_name": PV, "Sequential_scheme": '"delayed"', "N_delay": "4"}, {}, "hostobs"),
-    ("pv-half-submatrix-N4", {"ham_name": PV, "Sequential_scheme": '"submatrix"', "N_delay": "4"}, {}, "hostobs"),
-    ("pv-negU-standard", {"ham_name": PV, "ham_U": "-4.d0", "ham_chem": "0.5d0"}, {}, "hostobs"),
+    # U off half filling (the two Calc_Fl triggers of the model). Device updates, stabilisation, reconstruction, Obser and tau pass
+    # (#38: reconstruction through Predefined_Obs_reconstruct / _reconstruct_tau).
+    ("pv-half-standard", {"ham_name": PV}, {}, "ok"),
+    ("pv-half-delayed-N4", {"ham_name": PV, "Sequential_scheme": '"delayed"', "N_delay": "4"}, {}, "ok"),
+    ("pv-half-submatrix-N4", {"ham_name": PV, "Sequential_scheme": '"submatrix"', "N_delay": "4"}, {}, "ok"),
+    ("pv-negU-standard", {"ham_name": PV, "ham_U": "-4.d0", "ham_chem": "0.5d0"}, {}, "ok"),
     ("pv-negU-delayed-N4", {"ham_name": PV, "ham_U": "-4.d0", "ham_chem": "0.5d0", "Sequential_scheme": '"delayed"',
-                            "N_delay": "4"}, {}, "hostobs"),
+                            "N_delay": "4"}, {}, "ok"),
     ("pv-negU-submatrix-N4", {"ham_name": PV, "ham_U": "-4.d0", "ham_chem": "0.5d0", "Sequential_scheme": '"submatrix"',
-                              "N_delay": "4"}, {}, "hostobs"),
-    # Calc_Fl with the projector (p26-projector): device CGRP + weight reconstruction of the phase, host Obser and Tau_p
-    ("pv-projector", {"ham_name": PV, "Projector": ".T."}, {}, "hostobs"),
+                              "N_delay": "4"}, {}, "ok"),
+    # Calc_Fl with the projector (p26-projector): device CGRP + weight reconstruction of the phase, reconstruction and Obser on
+    # the device (#38); the time-displaced pass is Tau_p on the host (tau pass OFF, reason: Projector)
+    ("pv-projector", {"ham_name": PV, "Projector": ".T."}, {}, "ok"),
     # projector (P2.6): Hubbard with trial wave functions, Theta = 2 (Thtrot = 20, Ltrot = 60); Ltau = 1 runs the host Tau_p
     # (udvr and G exported at the stabilisation point around Thtrot); Nwrap 25 > Thtrot + 1: Tau_p after the sweep (NST_IN = 0)
     ("proj-mz", PROJ, {"ALF_GPU_SELFTEST": "1"}, "ok"),
@@ -171,7 +217,7 @@ CASES = [
     ("mz-propose-s0", {"Propose_S0": ".T."}, {}, "ok"),
     ("mz-propose-s0-delayed-N4", {"Propose_S0": ".T.", "Sequential_scheme": '"delayed"', "N_delay": "4"}, {}, "ok"),
     ("mz-propose-s0-submatrix-N4", {"Propose_S0": ".T.", "Sequential_scheme": '"submatrix"', "N_delay": "4"}, {}, "ok"),
-    ("z2-propose-s0", dict(Z2, Propose_S0=".T."), {}, "okh"),
+    ("z2-propose-s0", dict(Z2, Propose_S0=".T."), {}, "ok"),
     # ALF_GPU_FAULT=nsig (stale device copy of the field) cannot be seen on the host backend: host and "device" array are the
     # same memory there, so it is not a case here (to be added for the vendor backends, step 2).
 ]
@@ -191,9 +237,18 @@ AUTO_REF = {"mz-auto-N4": ("mz-submatrix-N4", "Sequential scheme: AUTO -> SUBMAT
 # P2.11: auto cases that leave the explicit schemes for the device vertex blocks: label -> line of the info file of the active run
 VXB_LINE = "GPU vertex blocks (P2.11): ACTIVE"
 VXB_CASES = ("kondo-auto", "kondo-vxb-m8", "tV-auto", "tV-vxb-m8", "fault-upd-kondo-vxb", "kondo-vxb-nat", "tV-vxb-nat",
-             "fault-upd-kondo-nat")
-VXB_OFF_CASES = ("kondo-vxb-off",)   # vertex blocks switched off: the line below says so, the standard device path runs
-NAT_LINE = {"nat": "GPU vertex blocks (P2.13): native block kernel"}
+             "fault-upd-kondo-nat", "sp-vxb-nat", "fault-upd-sp-nat", "kondo-vxb-host", "tV-vxb-host", "tV-vxb-unlisted")
+VXB_OFF_CASES = ("kondo-vxb-off", "z2-auto-nat")   # vertex blocks switched off: the line below says so, the standard device path runs
+NAT_LINE = {"nat": "GPU vertex blocks (P2.13): native block kernel", "host": "GPU vertex blocks: vertex chain on a host core (gpu_vxb_host)"}
+# gpu_vxb_host (#56, ADR 0011): the coverage box lists the chain as host-assisted with the setting's name, and no host variant
+VXB_HOST_COVERAGE = re.compile(r"(?s)DEVICE COVERAGE.*host-assisted\s+vertex chain of the vertex blocks\s+optional host switch: "
+                               r"gpu_vxb_host = \"[^\"]*\" names \w+.*Host variants: 0")
+VXB_HOST_UNLISTED = 'gpu_vxb_host = "Kondo" does not name tV: the vertex chain stays on the device'
+# forced Householder retry of the QR settings (#55): a third run "house" with the same device path but the QR settings and the fault
+# removed; every output file of "active" must be byte-identical to it (the retry is the Householder path itself), and the info file of
+# "active" must report as many Householder retries as calls, for the decompose and the CGR.  Independent of the tolerance rule.
+RETRY_CASES = ("mz-bgsboth-nb4-retry", "su2-bgsboth-nb5-retry")
+RETRY_DROP = ("ALF_GPU_FAULT_STAB", "ALF_GPU_STAB_BGS", "ALF_GPU_STAB_BGS_CGR", "ALF_GPU_STAB_BGS_NB")
 PHASE_CASES = ("mz-standard", "su2-standard", "su2-nwrap25", "su2-delayed-N4")
 PHASE_MODES = (("cgr0", "0", "CGR phase: tracked reflector determinants (no LU)"), ("cgr1", "1", "CGR phase: LU (ZGETRF)"),
                ("cgr2", "2", "CGR phase: tracked and LU, compared at every CGR (cgr_phase_check)"))
@@ -206,10 +261,14 @@ ACCEL_KEYS = ("Sequential_scheme", "N_delay")   # keys of the acceleration file 
 # allow_experimental.
 ACCEL_ENV = {"ALF_GPU_DISABLE": ("gpu_disable", {"1": ".true."}, False), "ALF_GPU_HOSTFT": ("gpu_hostft", {"1": ".true."}, False),
              "ALF_GPU_TL": ("gpu_tl", None, True), "ALF_GPU_TR": ("gpu_tr", None, True), "ALF_GPU_VB": ("gpu_vb", None, True),
-             "ALF_GPU_HOPD": ("gpu_hopd", {"1": ".true."}, True), "ALF_GPU_VXB": ("gpu_vxb", {"0": ".false.", "1": ".true."}, True),
+             "ALF_GPU_HOPD": ("gpu_hopd", {"1": ".true."}, True),
+             "ALF_GPU_MEAS_SYMM_FACT": ("gpu_meas_symm_fact", {"1": ".true."}, False), "ALF_GPU_VXB": ("gpu_vxb", {"0": ".false.", "1": ".true."}, True),
              "ALF_GPU_VXB_M": ("gpu_vxb_m", None, True), "ALF_GPU_VXB_NT": ("gpu_vxb_nt", None, True),
-             "ALF_GPU_VXB_NAT": ("gpu_vxb_nat", None, True), "ALF_GPU_CGR_LU": ("cgr_phase", {"0": '"tracked"', "1": '"lu"'}, True),
-             "ALF_CGR_LU": ("cgr_phase", {"0": '"tracked"', "1": '"lu"'}, True)}
+             "ALF_GPU_VXB_NAT": ("gpu_vxb_nat", None, True), "ALF_GPU_VXB_HOST": ("gpu_vxb_host", None, False),
+             "ALF_COVERAGE_STRICT": ("coverage_strict", {"1": ".true."}, False), "ALF_GPU_CGR_LU": ("cgr_phase", {"0": '"tracked"', "1": '"lu"'}, True),
+             "ALF_CGR_LU": ("cgr_phase", {"0": '"tracked"', "1": '"lu"'}, True),
+             "ALF_GPU_STAB_BGS": ("gpu_stab_bgs", {"1": ".true."}, True), "ALF_GPU_STAB_BGS_NB": ("gpu_stab_bgs_nb", None, True),
+             "ALF_GPU_STAB_BGS_CGR": ("gpu_stab_bgs_cgr", {"1": ".true."}, True)}
 
 # Debug switches (ticket #17): the cases below still name them as the old environment variables; run() writes them to the debug
 # namelist <d>/debug (named by Debug_file in parameters), which only a debug build (--debug-build) reads. Other builds skip those cases.
@@ -412,6 +471,8 @@ def main():
             runs["noobs"] = (a.exe, dict(env, ALF_GPU_DEBUG="1", ALF_GPU_NOOBS="1"))
         if label in HOSTFT_CASES:
             runs["hostft"] = (a.exe, dict(env, ALF_GPU_HOSTFT="1"))
+        if label in RETRY_CASES:
+            runs["house"] = (a.exe, {k: v for k, v in env.items() if k not in RETRY_DROP})
         if a.ref_exe:
             runs["none"] = (a.ref_exe, {})
         if expect in ("ok", "okh", "hostobs", "fault"):
@@ -459,7 +520,7 @@ def main():
                     bad_case.append("info of the active run has no 'GPU observables (step 1e): DEVICE' line")
                 want = "GPU tau pass (step 1e): ACTIVE" if tau_on else "GPU tau pass (step 1e): OFF, reason: Ltau /= 1"
                 if proj_tau:
-                    want = "GPU tau pass (step 1e): OFF, reason: Projector or reconstruction"
+                    want = "GPU tau pass (step 1e): OFF, reason: Projector"
                 if want not in info:
                     bad_case.append("info of the active run has no '%s' line" % want)
                 if "local h0 T" in info and "ham_h0" not in edits:
@@ -471,7 +532,7 @@ def main():
                     bad_case.append("D->H count of on-demand G copies is not %s: %s" % (">0 (host Tau_p)" if proj_tau else "0", m.group(0) if m else "line missing"))
             if expect == "hostobs":
                 for want in ("GPU update path: ACTIVE", "GPU observables (step 1e): HOST",
-                             "GPU tau pass (step 1e): OFF, reason: Projector or reconstruction"):
+                             "GPU tau pass (step 1e): OFF, reason: Projector"):
                     if want not in info:
                         bad_case.append("info of the active run has no '%s' line" % want)
         if not os.path.exists(os.path.join(dirs["active"], "confout_0")) and not os.path.exists(os.path.join(dirs["active"], "data.h5")):
@@ -518,6 +579,20 @@ def main():
         for b in bad_case:
             print("    " + b)
         fail += bool(bad_case)
+        if label in RETRY_CASES:
+            bad_r = []
+            for kind in ("decompose gpu_stab_bgs", "CGR gpu_stab_bgs_cgr"):
+                m = re.search(r"GPU %s: calls (\d+), Householder retries (\d+)" % kind, info)
+                if not m or m.group(1) == "0" or m.group(1) != m.group(2):
+                    bad_r.append("%s: calls and Householder retries not equal and > 0 (%s)" % (kind, m.group(0) if m else "line missing"))
+            for f in files(dirs["house"]):
+                if not os.path.exists(os.path.join(dirs["active"], f)) or not filecmp.cmp(os.path.join(dirs["active"], f),
+                                                                                         os.path.join(dirs["house"], f), shallow=False):
+                    bad_r.append("%s differs from the run without the QR settings" % f)
+            print("%-16s forced Householder retry vs settings off: %s" % (label, "OK (every file byte-identical)" if not bad_r else "FAILED"))
+            for b in bad_r:
+                print("    " + b)
+            fail += bool(bad_r)
         if label in VXB_CASES:
             ok_v = VXB_LINE in info
             if label.startswith("kondo") or "kondo" in label:
@@ -532,6 +607,14 @@ def main():
                 ok_v = "GPU vertex blocks (P2.13): OFF" in info
             print("%-16s vertex blocks: %s" % (label, "OK" if ok_v else "FAILED (info has no '%s')" % want_v))
             fail += not ok_v
+            if label.endswith("-host"):
+                ok_c = VXB_HOST_COVERAGE.search(info) is not None
+                print("%-16s coverage: host chain host-assisted (gpu_vxb_host), no host variant: %s" % (label, "OK" if ok_c else "FAILED"))
+                fail += not ok_c
+            if label.endswith("-unlisted"):      # the list names another model: no host chain, no host-assisted chain row
+                ok_c = (VXB_HOST_UNLISTED in info and NAT_LINE["host"] not in info and "vertex chain of the vertex blocks" not in info)
+                print("%-16s gpu_vxb_host names another model: chain on the device: %s" % (label, "OK" if ok_c else "FAILED"))
+                fail += not ok_c
         if label in VXB_OFF_CASES:
             ok_v = "GPU vertex blocks (P2.13): OFF" in info and VXB_LINE not in info
             print("%-16s vertex blocks off: %s" % (label, "OK" if ok_v else "FAILED (info has no 'GPU vertex blocks (P2.13): OFF')"))

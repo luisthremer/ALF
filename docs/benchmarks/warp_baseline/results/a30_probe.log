@@ -1,0 +1,127 @@
+== hub_16 ltau 0
+run dir /home/luis/alf-gpu/work/warp-baseline/base/runs/hub_16_once_n2_probe0_094846_1900651 (rc=0)
+0.7545719 0.3261474609375 2.198277474461653e-13 3.154412929014779e-13 2
+== hub_16 ltau 1
+run dir /home/luis/alf-gpu/work/warp-baseline/base/runs/hub_16_once_n2_probe1_094848_1900727 (rc=0)
+1.1656608 0.3261474609375 2.198277474461653e-13 3.154412929014779e-13 2
+== hub_24 ltau 0
+run dir /home/luis/alf-gpu/work/warp-baseline/base/runs/hub_24_once_n2_probe0_094851_1900900 (rc=0)
+1.630219 0.3235785590277778 4.083191229476641e-12 8.359140969733963e-13 2
+== hub_24 ltau 1
+run dir /home/luis/alf-gpu/work/warp-baseline/base/runs/hub_24_once_n2_probe1_094856_1900957 (rc=0)
+2.570029 0.3235785590277778 4.083191229476641e-12 8.359140969733963e-13 2
+== hub_32 ltau 0
+run dir /home/luis/alf-gpu/work/warp-baseline/base/runs/hub_32_once_n2_probe0_094902_1901066 (rc=0)
+3.921164 0.325848388671875 8.212030576538906e-13 7.503499379887819e-13 2
+== hub_32 ltau 1
+run dir /home/luis/alf-gpu/work/warp-baseline/base/runs/hub_32_once_n2_probe1_094921_1902041 (rc=0)
+6.7899668 0.325848388671875 8.212030576538906e-13 7.503499379887819e-13 2
+== pv_16 ltau 0
+run dir /home/luis/alf-gpu/work/warp-baseline/base/runs/pv_16_once_n2_probe0_094946_1903722 (rc=0)
+0.542382 0.4274169921875 4.90733332303428e-08 0.0 2
+== pv_16 ltau 1
+run dir /home/luis/alf-gpu/work/warp-baseline/base/runs/pv_16_once_n2_probe1_095002_1904300 (rc=0)
+0.7855439 0.4274169921875 4.90733332303428e-08 0.0 2
+== pv_24 ltau 0
+run dir /home/luis/alf-gpu/work/warp-baseline/base/runs/pv_24_once_n2_probe0_095009_1904472 (rc=0)
+1.2034512 0.4204427083333334 7.673923165113505e-07 0.0 2
+== pv_24 ltau 1
+run dir /home/luis/alf-gpu/work/warp-baseline/base/runs/pv_24_once_n2_probe1_095030_1904905 (rc=0)
+1.985641 0.4204427083333334 7.673923165113505e-07 0.0 2
+== pv_32 ltau 0
+run dir /home/luis/alf-gpu/work/warp-baseline/base/runs/pv_32_once_n2_probe0_095042_1905111 (rc=0)
+2.8905198 0.424676513671875 2.221701072002702e-07 0.0 2
+== pv_32 ltau 1
+run dir /home/luis/alf-gpu/work/warp-baseline/base/runs/pv_32_once_n2_probe1_095122_1905505 (rc=0)
+5.3387241 0.424676513671875 2.221701072002702e-07 0.0 2
+== tv_16 ltau 0
+run dir /home/luis/alf-gpu/work/warp-baseline/base/runs/tv_16_once_n2_probe0_095156_1905955 (rc=0)
+1.9713339 0.3752999441964286 9.825567290960002e-12 1.8341188969959725e-12 2
+== tv_16 ltau 1
+run dir /home/luis/alf-gpu/work/warp-baseline/base/runs/tv_16_once_n2_probe1_095215_1906208 (rc=0)
+2.2302799 0.3752999441964286 9.825567290960002e-12 1.8341188969959725e-12 2
+== tv_24 ltau 0
+run dir /home/luis/alf-gpu/work/warp-baseline/base/runs/tv_24_once_n2_probe0_100332_1939194 (rc=0)
+4.700341 0.3748077876984127 9.100496586952722e-11 8.616021989676075e-12 2
+== tv_24 ltau 1
+run dir /home/luis/alf-gpu/work/warp-baseline/base/runs/tv_24_once_n2_probe1_101010_1942884 (rc=0)
+5.3776648 0.3748077876984127 9.100496586952722e-11 8.616021989676075e-12 2
+== tv_32 ltau 0
+run dir /home/luis/alf-gpu/work/warp-baseline/base/runs/tv_32_once_n2_probe0_101423_1947525 (rc=0)
+10.4237349 0.3738124302455357 5.025194885493695e-11 8.409386251652776e-12 2
+== tv_32 ltau 1
+run dir /home/luis/alf-gpu/work/warp-baseline/base/runs/tv_32_once_n2_probe1_101450_1948115 (rc=0)
+12.24142 0.3738124302455357 5.025194885493695e-11 8.409386251652776e-12 2
+== kondo_12 ltau 0
+run dir /home/luis/alf-gpu/work/warp-baseline/base/runs/kondo_12_once_n2_probe0_101534_1948424 (rc=0)
+0.7352641 0.3959852430555555 6.773308137450948e-12 2.0252529681894567e-12 2
+== kondo_12 ltau 1
+run dir /home/luis/alf-gpu/work/warp-baseline/base/runs/kondo_12_once_n2_probe1_101543_1948726 (rc=0)
+0.993263 0.3959852430555555 6.773308137450948e-12 2.0252529681894567e-12 2
+== kondo_16 ltau 0
+run dir /home/luis/alf-gpu/work/warp-baseline/base/runs/kondo_16_once_n2_probe0_101604_1949417 (rc=0)
+1.348161 0.39794921875 2.1701529869373855e-11 2.2204003464877988e-11 2
+== kondo_16 ltau 1
+run dir /home/luis/alf-gpu/work/warp-baseline/base/runs/kondo_16_once_n2_probe1_101614_1949568 (rc=0)
+1.8200851 0.39794921875 2.1701529869373855e-11 2.2204003464877988e-11 2
+== kondo_24 ltau 0
+run dir /home/luis/alf-gpu/work/warp-baseline/base/runs/kondo_24_once_n2_probe0_101636_1949710 (rc=0)
+4.1534061 0.3982476128472222 2.04055889412817e-11 1.697186682122864e-11 2
+== kondo_24 ltau 1
+run dir /home/luis/alf-gpu/work/warp-baseline/base/runs/kondo_24_once_n2_probe1_101653_1949918 (rc=0)
+6.1001868 0.3982476128472222 2.04055889412817e-11 1.697186682122864e-11 2
+== sp_12 ltau 0
+run dir /home/luis/alf-gpu/work/warp-baseline/base/runs/sp_12_once_n2_probe0_101724_1950113 (rc=0)
+0.9297252 0.3125 1.3848303613010782e-09 1.894453267200059e-09 2
+== sp_12 ltau 1
+run dir /home/luis/alf-gpu/work/warp-baseline/base/runs/sp_12_once_n2_probe1_101733_1950237 (rc=0)
+2.1176599 0.3125 1.3848303613010782e-09 1.894453267200059e-09 2
+== sp_16 ltau 0
+run dir /home/luis/alf-gpu/work/warp-baseline/base/runs/sp_16_once_n2_probe0_101813_1950676 (rc=0)
+1.6263061 0.3104085286458333 1.0241318602734149e-07 4.68757392102837e-08 2
+== sp_16 ltau 1
+run dir /home/luis/alf-gpu/work/warp-baseline/base/runs/sp_16_once_n2_probe1_101836_1950806 (rc=0)
+6.071414 0.3104085286458333 1.0241318602734149e-07 4.68757392102837e-08 2
+== sp_24 ltau 0
+run dir /home/luis/alf-gpu/work/warp-baseline/base/runs/sp_24_once_n2_probe0_101918_1951144 (rc=0)
+4.5034001 0.3125795717592593 6.043519751182916e-07 1.312059656251052e-07 2
+== sp_24 ltau 1
+run dir /home/luis/alf-gpu/work/warp-baseline/base/runs/sp_24_once_n2_probe1_101943_1951278 (rc=0)
+23.542072 0.3125795717592593 6.043519751182916e-07 1.312059656251052e-07 2
+== z2_8 ltau 0
+run dir /home/luis/alf-gpu/work/warp-baseline/base/runs/z2_8_once_n2_probe0_102056_1970043 (rc=0)
+7.141227 0.4721060311284047 1.7680301667155618e-13 0.0 2
+== z2_8 ltau 1
+run dir /home/luis/alf-gpu/work/warp-baseline/base/runs/z2_8_once_n2_probe1_102124_1972959 (rc=0)
+8.8147161 0.4721060311284047 1.7680301667155618e-13 0.0 2
+== z2_12 ltau 0
+run dir /home/luis/alf-gpu/work/warp-baseline/base/runs/z2_12_once_n2_probe0_102210_1976898 (rc=0)
+16.442555 0.4719237435008666 2.1681896729408567e-13 0.0 2
+== z2_12 ltau 1
+run dir /home/luis/alf-gpu/work/warp-baseline/base/runs/z2_12_once_n2_probe1_102247_1977597 (rc=0)
+19.6265412 0.4719237435008666 2.1681896729408567e-13 0.0 2
+== z2_16 ltau 0
+run dir /home/luis/alf-gpu/work/warp-baseline/base/runs/z2_16_once_n2_probe0_102344_1978176 (rc=0)
+29.8046811 0.4687378048780488 6.142863995250991e-13 0.0 2
+== z2_16 ltau 1
+run dir /home/luis/alf-gpu/work/warp-baseline/base/runs/z2_16_once_n2_probe1_102435_1979117 (rc=0)
+35.3571692 0.4687378048780488 6.142863995250991e-13 0.0 2
+== lrc_8 ltau 0
+run dir /home/luis/alf-gpu/work/warp-baseline/base/runs/lrc_8_once_n2_probe0_102547_1980540 (rc=0)
+0.9732149 0.9958984375 7.837821281803617e-14 7.210480480298323e-14 2
+== lrc_8 ltau 1
+run dir /home/luis/alf-gpu/work/warp-baseline/base/runs/lrc_8_once_n2_probe1_102609_1980904 (rc=0)
+1.0764909 0.9958984375 7.837821281803617e-14 7.210480480298323e-14 2
+== lrc_12 ltau 0
+run dir /home/luis/alf-gpu/work/warp-baseline/base/runs/lrc_12_once_n2_probe0_102622_1981009 (rc=0)
+2.2699061 0.9957465277777777 1.2537450324688926e-13 1.7580730654867485e-13 2
+== lrc_12 ltau 1
+run dir /home/luis/alf-gpu/work/warp-baseline/base/runs/lrc_12_once_n2_probe1_102629_1981133 (rc=0)
+2.3642969 0.9957465277777777 1.2537450324688926e-13 1.7580730654867485e-13 2
+== lrc_16 ltau 0
+run dir /home/luis/alf-gpu/work/warp-baseline/base/runs/lrc_16_once_n2_probe0_102645_1981297 (rc=0)
+4.2044032 0.9951904296875 1.6549269000318063e-13 3.240897993147175e-13 2
+== lrc_16 ltau 1
+run dir /home/luis/alf-gpu/work/warp-baseline/base/runs/lrc_16_once_n2_probe1_102655_1981491 (rc=0)
+4.153017 0.9951904296875 1.6549269000318063e-13 3.240897993147175e-13 2
+PROBE_DONE

@@ -93,14 +93,15 @@ module device_memory_mod
   Public :: Dev_map_lowrank_gen, Dev_unmap_lowrank_gen, Dev_map_lowrank_fuse
   Public :: vrk, vn, vact, vacc, vpl, vex, vhs, vrw, bv, bS, bsz, ph_d             ! gpu_vxblock_mod
   Public :: Gs, Bm, KA, CT, RT, TC, BR, WM, WI
-  Public :: Dev_map_vxblock, Dev_unmap_vxblock
+  Public :: Dev_map_vxblock, Dev_unmap_vxblock, XP, Dev_map_vxhost, Dev_unmap_vxhost
   Public :: sA, sB, sC, st_Gn, st_Gt, st_tau, st_Dl, st_c, st_r, st_nrm, st_Lt, st_pw   ! gpu_stab_mod
   Public :: st_ipvt, st_perm, st_ipiv, udw_det, udv_det, p_wf, p_S, p_R, wk_c, wk_r
   Public :: Dev_map_stab, Dev_unmap_stab, Dev_map_proj, Dev_unmap_proj, Dev_map_walkers, Dev_unmap_walkers
+  Public :: bg_G, bg_T, bg_T2, bg_W, bg_s, Dev_map_bgs, Dev_unmap_bgs                ! gpu_stab_mod, decompose gpu_stab_bgs
   Public :: G00_d, t_H1, t_H2, t_V1i, t_U2h, t_old, t_GR, t_tau, t_D3, t_Dm1, t_Dm2, t_Rs  ! gpu_tau_mod
   Public :: t_ipvt, t_ipiv, t_work
   Public :: Dev_map_tau, Dev_map_tau_work, Dev_unmap_tau
-  Public :: o_jc, ob_ti, ob_te, ob_tc, ob_tg, ob_vacc, acc, acc0, tacc, tacc0   ! gpu_measure_mod
+  Public :: o_jc, ob_ti, ob_te, ob_tc, ob_tg, ob_vacc, ob_tx, ob_w, acc, acc0, tacc, tacc0   ! gpu_measure_mod
   Public :: Asy, Bsy, Tmp, Gw, Ts, ft_P, ft_X, ft_Y
   Public :: Dev_map_obs, Dev_unmap_obs, Dev_map_obs_tau, Dev_unmap_obs_tau, Dev_map_symm, Dev_unmap_symm
   Public :: Dev_map_obs_gw, Dev_unmap_obs_gw, Dev_map_obs_ts, Dev_unmap_obs_ts
@@ -184,12 +185,17 @@ module device_memory_mod
   Complex (Kind=Kind(0.d0)), Allocatable, Target :: WM(:,:,:,:,:,:)
   Integer, Allocatable, Target :: WI(:,:,:,:)
   Complex (Kind=Kind(0.d0)), Allocatable, Target :: Gs(:,:,:), Bm(:,:,:), KA(:,:,:), CT(:,:,:), RT(:,:,:), TC(:,:,:), BR(:,:,:)
+  Complex (Kind=Kind(0.d0)), Allocatable, Target :: XP(:,:)        ! gpu_vxb_host: packed block buffer (allocated by vxb_alloc)
 
   ! ================= gpu_stab_mod: stabilisation work, determinants, projector, walker slots =================
   Complex (Kind=Kind(0.d0)), Allocatable :: sA(:,:), sB(:,:), sC(:,:), st_Gn(:,:), st_Gt(:,:), st_tau(:), st_Dl(:), st_c(:)
   Complex (Kind=Kind(0.d0)), Allocatable :: udw_det(:,:), udv_det(:,:)
   Real    (Kind=Kind(0.d0)), Allocatable :: st_r(:), st_nrm(:), st_Lt(:), st_pw(:)
   Integer, Allocatable :: st_ipvt(:), st_perm(:), st_ipiv(:)
+  ! experimental decompose gpu_stab_bgs (block Gram-Schmidt): b x b Gram / Cholesky factor, panel triangle and its update,
+  ! N x b projection coefficients, b power-of-two column scales
+  Complex (Kind=Kind(0.d0)), Allocatable :: bg_G(:,:), bg_T(:,:), bg_T2(:,:), bg_W(:,:)
+  Real    (Kind=Kind(0.d0)), Allocatable :: bg_s(:)
   Complex (Kind=Kind(0.d0)), Allocatable :: p_wf(:,:,:,:), p_S(:,:), p_R(:,:)
   Complex (Kind=Kind(0.d0)), Allocatable :: wk_c(:,:)
   Real    (Kind=Kind(0.d0)), Allocatable :: wk_r(:,:)
@@ -203,9 +209,11 @@ module device_memory_mod
 
   ! ================= gpu_measure_mod: observables, Fourier transform =================
   ! plan tables of Predefined_Obs_device: index tables (ob_ti), Wick terms (ob_te, ob_tc), targets of local helpers (ob_tg);
-  ! partner table o_jc of Latt%imj; accumulators: correlations (acc, acc0, tacc, tacc0), local observables (ob_vacc)
+  ! partner table o_jc of Latt%imj; accumulators: correlations (acc, acc0, tacc, tacc0), local observables (ob_vacc);
+  ! sign tables of the reconstruction steps (ob_tx, static), weights of the bosonic fields of a measurement (ob_w, per call)
   Integer, Allocatable :: o_jc(:,:), ob_ti(:), ob_te(:,:), ob_tg(:,:)
   Complex (Kind=Kind(0.d0)), Allocatable :: ob_tc(:), ob_vacc(:)
+  Real (Kind=Kind(0.d0)), Allocatable :: ob_tx(:), ob_w(:)
   Complex (Kind=Kind(0.d0)), Allocatable :: acc(:,:,:,:,:), acc0(:,:), tacc(:,:,:,:,:), tacc0(:,:)
   Complex (Kind=Kind(0.d0)), Allocatable :: Asy(:,:,:), Bsy(:,:,:), Tmp(:,:), Gw(:,:,:), Ts(:,:,:,:)
   Complex (Kind=Kind(0.d0)), Allocatable :: ft_P(:,:), ft_X(:,:), ft_Y(:,:)
@@ -550,6 +558,17 @@ contains
     !$omp target enter data map(alloc: WM, WI)
   end Subroutine Dev_map_vxblock
 
+  !> @brief Packed block buffer XP of the host vertex chain (gpu_vxb_host; allocated and set by vxb_alloc).
+  Subroutine Dev_map_vxhost()
+    !$omp target enter data map(alloc: XP)
+    call Sync_to_device('vertex-block host chain', size(XP), XP)
+  end Subroutine Dev_map_vxhost
+
+  !> @brief Releases XP.
+  Subroutine Dev_unmap_vxhost()
+    !$omp target exit data map(delete: XP)
+  end Subroutine Dev_unmap_vxhost
+
   !> @brief Releases the vertex-block arrays.
   Subroutine Dev_unmap_vxblock()
     !$omp target exit data map(delete: vn, vact, vacc, vpl, vex, vhs, vrw, bv, bS, bsz, ph_d)
@@ -567,6 +586,16 @@ contains
     !$omp target exit data map(delete: sA, sB, sC, st_Gn, st_Gt, st_tau, st_Dl, st_c)
     !$omp target exit data map(delete: st_r, st_nrm, st_Lt, st_pw, st_ipvt, st_perm, st_ipiv, udw_det, udv_det)
   end Subroutine Dev_unmap_stab
+
+  !> @brief Work arrays of the experimental decompose gpu_stab_bgs (gpu_stab_mod), device allocation.
+  Subroutine Dev_map_bgs()
+    !$omp target enter data map(alloc: bg_G, bg_T, bg_T2, bg_W, bg_s)
+  end Subroutine Dev_map_bgs
+
+  !> @brief Releases the gpu_stab_bgs arrays.
+  Subroutine Dev_unmap_bgs()
+    !$omp target exit data map(delete: bg_G, bg_T, bg_T2, bg_W, bg_s)
+  end Subroutine Dev_unmap_bgs
 
   !> @brief Projector: trial wave functions (copied once) and the CGRP work arrays of gpu_stab_mod.
   Subroutine Dev_map_proj()
@@ -609,7 +638,13 @@ contains
   !> @brief Plan tables and zeroed accumulators of gpu_measure_mod, copied once.
   Subroutine Dev_map_obs()
     Character (len=*), parameter :: P = 'observable tables'
-    !$omp target enter data map(alloc: o_jc, ob_ti, ob_te, ob_tc, ob_tg, ob_vacc, acc, acc0)
+    !$omp target enter data map(alloc: o_jc, ob_ti, ob_te, ob_tc, ob_tg, ob_vacc, ob_tx, ob_w, acc, acc0)
+    ! the sign tables only if a reconstruction step has one (all zero: no table; the copy form reads none). ob_tx and ob_w
+    ! are optional for an owner without weighted or reconstruction steps (e.g. the kernel test of k_corr): not allocated,
+    ! nothing is mapped or copied
+    if (allocated(ob_tx)) then
+       if (any(ob_tx /= 0.d0)) call Sync_to_device_r(P, size(ob_tx), ob_tx)
+    endif
     call Sync_to_device_i(P, size(o_jc), o_jc)
     call Sync_to_device_i(P, size(ob_ti), ob_ti)
     call Sync_to_device_i(P, size(ob_te), ob_te)
@@ -622,7 +657,7 @@ contains
 
   !> @brief Releases the plan tables and accumulators.
   Subroutine Dev_unmap_obs()
-    !$omp target exit data map(delete: o_jc, ob_ti, ob_te, ob_tc, ob_tg, ob_vacc, acc, acc0)
+    !$omp target exit data map(delete: o_jc, ob_ti, ob_te, ob_tc, ob_tg, ob_vacc, ob_tx, ob_w, acc, acc0)
   end Subroutine Dev_unmap_obs
 
   !> @brief Zeroed tau accumulators of gpu_measure_mod, copied once.

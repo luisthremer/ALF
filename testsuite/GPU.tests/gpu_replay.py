@@ -11,7 +11,7 @@ is one sweep):
            gets "site forced own weight" per decision
   null     host run, Nwrap halved, replaying the same decisions: the round-off floor of the case (tolerance rule)
 Verdict: confout_* byte-identical (discrete fields: same decisions, same configuration; continuous fields: tolerance rule), every
-other output file equal to the GPU tolerance rule (gpu_e2e.tolerance_rule, docs/ai/phase2/GPU_TOLERANCE_RULE.md), sweep by sweep
+other output file equal to the GPU tolerance rule (gpu_e2e.tolerance_rule, docs/gpu-tolerance-rule.md), sweep by sweep
 (the first sweep of a *_scal file outside the rule is printed), all recorded decisions consumed.  Printed, not decisive: decisions
 the backend would have taken otherwise ("flips") and the largest scaled difference of its weights.
 Expectations: ok (GPU path ACTIVE), refused (GPU path INACTIVE by design: the replay must be byte-identical), fault (an injected
@@ -23,7 +23,7 @@ on the host backend host and device copy are the same memory and the run must st
 Copies (ticket #21): every "ok" case compares the bytes per sweep of the replay run (GPU INFO box "host/device copies") with the
 record BYTES_RECORD for its backend: more bytes fail, fewer are reported (update the record: --update-bytes writes it).
 The switch is `replay` of the debug namelist (ticket #17; the cases below still name it ALF_REPLAY, gpu_e2e.run writes it to
-the debug file): needs a debug build (--debug-build); the harness stops without one.
+the debug file): needs a debug build (--debug-build); the harness stops without one. A replay build (--replay-build, configure.sh REPLAY, #52) reads this key only.
 Usage: gpu_replay.py --exe ALF.out --start Scripts_and_Parameters_files/Start --work DIR [--mpiexec "mpirun -np 1"] [--groups N]
        [--only REGEX] [--generic-kernels]
 --generic-kernels: every run with generic_kernels = .true. (no backend kernel installed: the generic bodies of the device
@@ -50,16 +50,28 @@ LRC = {"ham_name": '"LRC"', "Model": '"LRC"', "Langevin": ".T.", "Delta_t_Langev
 MALA = {"Continuous": ".T.", "Global_MALA_moves": ".T.", "Sequential": ".F.", "Ltau": "0"}
 GLOB = {"Global_moves": ".T.", "N_Global": "6", "ham_U": "1.d0"}   # small U: global moves are accepted (fault-sync-glob needs them)
 FAULT = {"ALF_GPU_DEBUG": "1", "ALF_GPU_FAULT": "upd"}
+QRBGS = {"ALF_GPU_STAB_BGS": "1", "ALF_GPU_STAB_BGS_CGR": "1", "ALF_GPU_STAB_BGS_NB": "4"}
 STALE = {"ALF_SYNC_SKIP": "field, after an accepted update"}   # the device copy of the field misses every accepted flip
 BYTES_RECORD = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sync_bytes.json")
 # label, parameter edits, env of the replay run, expectation
 CASES = [
     ("mz-standard", {}, {}, "ok"),
+    # QR without the vendor routine (#55, experimental, off by default): decompose and CGR, several panels (nb 4 of N 16)
+    ("mz-qrbgs-nb4", {}, QRBGS, "ok"),
+    ("su2-qrbgs", {"Mz": ".F."}, dict(QRBGS, ALF_GPU_STAB_BGS_NB="128"), "ok"),
+    ("kondo-qrbgs-nb8", KONDO, dict(QRBGS, ALF_GPU_STAB_BGS_NB="8"), "ok"),
+    ("fault-upd-qrbgs", {}, dict(FAULT, **QRBGS), "fault"),
     ("fault-upd", {}, FAULT, "fault"),                     # negative control: wrong device update
     ("abort-short", {}, {}, "abort"),                      # negative control: record file cut in half
     ("stale-field", {}, STALE, "stale"),                   # negative control: one synchronisation point skipped (G14, #21)
     ("invert-mz", {}, {}, "invert"),                       # the decisions are really forced
     ("su2-standard", {"Mz": ".F."}, {}, "ok"),
+    # ticket #57: Symm of the device measurement by the group kernels (gpu_meas_symm_fact), Ltau 1 (equal time and tau pass)
+    ("mz-msf", {}, {"ALF_GPU_MEAS_SYMM_FACT": "1"}, "ok"),
+    ("su2-msf", {"Mz": ".F."}, {"ALF_GPU_MEAS_SYMM_FACT": "1"}, "ok"),
+    ("kondo-msf", KONDO, {"ALF_GPU_MEAS_SYMM_FACT": "1"}, "ok"),
+    ("tV-msf", dict(TV, Ltau="1"), {"ALF_GPU_MEAS_SYMM_FACT": "1"}, "ok"),
+    ("mz-checkerboard-F-msf", {"Checkerboard": ".F."}, {"ALF_GPU_MEAS_SYMM_FACT": "1"}, "ok"),   # dense branch inside gpu_symm
     ("mz-delayed-N4", DLY, {}, "ok"),
     ("mz-submatrix-N4", SUB, {}, "ok"),
     ("fault-upd-submatrix", SUB, FAULT, "fault"),
@@ -67,9 +79,27 @@ CASES = [
     ("kondo-standard", KONDO, {}, "ok"),
     ("kondo-auto", dict(KONDO, Sequential_scheme='"auto"'), {}, "ok"),             # device vertex blocks (decision on the device)
     ("fault-kondo-auto", dict(KONDO, Sequential_scheme='"auto"'), dict(FAULT, ALF_GPU_VXB_M="8"), "fault"),
+    # gpu_vxb_host (#56): the vertex chain on a host core; negative controls: wrong update, block factors not uploaded
+    ("kondo-vxb-host", dict(KONDO, Sequential_scheme='"auto"'), dict(ALF_GPU_VXB_HOST='"Kondo"', ALF_GPU_VXB_M="8"), "ok"),
+    ("tV-vxb-host", dict(TV, Sequential_scheme='"auto"'), dict(ALF_GPU_VXB_HOST='"tV"', ALF_GPU_VXB_M="8"), "ok"),
+    ("fault-kondo-vxb-host", dict(KONDO, Sequential_scheme='"auto"'), dict(FAULT, ALF_GPU_VXB_HOST='"Kondo"', ALF_GPU_VXB_M="8"), "fault"),
+    ("stale-tV-vxb-host", dict(TV, Sequential_scheme='"auto"'),
+     dict(ALF_GPU_VXB_HOST='"tV"', ALF_GPU_VXB_M="8", ALF_SYNC_SKIP="vertex-block host chain: block factors"), "stale"),
+    ("stale-fields-tV-vxb-host", dict(TV, Sequential_scheme='"auto"'),          # the device fields miss the accepted flips
+     dict(ALF_GPU_VXB_HOST='"tV"', ALF_GPU_VXB_M="8", ALF_SYNC_SKIP="vertex-block host chain: fields"), "stale"),
+    ("stale-wrap-tV-vxb-host", dict(TV, Sequential_scheme='"auto"'),            # the host chain reads old wrap matrices
+     dict(ALF_GPU_VXB_HOST='"tV"', ALF_GPU_VXB_M="8", ALF_SYNC_SKIP="vertex-block host chain: wrap matrices"), "stale"),
     ("tV-delayed-N4", dict(TV, **DLY), {}, "ok"),
     ("sp-submatrix-N4", dict(SP, **SUB), {}, "ok"),
+    ("sp-auto", dict(SP, Sequential_scheme='"auto"'), {}, "ok"),       # ADR 0010: device vertex blocks (slice-local bare action)
+    ("fault-sp-auto", dict(SP, Sequential_scheme='"auto"'), dict(FAULT, ALF_GPU_VXB_M="8"), "fault"),
+    ("kondo-sun6", dict(KONDO, N_SUN="6"), {}, "ok"),             # #44: dimer and cotunneling, N_SUN 6, on the device
+    # sp-sun4, sp-fl2 (#44) removed with T44-3: Spin_Peierls refuses N_SUN 4 and N_FL 2
     ("z2-standard", Z2, {}, "ok"),
+    # coverage ticket: Z2_Matter tau observables (parity, site signs, device tau pass) and Plain_Vanilla's second Calc_Fl form
+    ("z2-ltau1", dict(Z2, Ltau="1"), {}, "ok"),
+    ("pv-negU", dict(PV, ham_U="-4.d0", ham_chem="0.5d0"), {}, "ok"),
+    ("z2-auto", dict(Z2, Sequential_scheme='"auto"'), {}, "ok"),       # ADR 0010: per-vertex device update (not slice-local)
     ("proj-mz", PROJ, {}, "ok"),
     ("proj-su2-delayed-N4", dict(PROJ, Mz=".F.", **DLY), {}, "ok"),
     ("mz-gtau", GT, {}, "ok"),
@@ -103,7 +133,7 @@ def prepare(d, start, edits, groups):
         t = os.path.join(d, "Temp_%d" % k)
         os.makedirs(t)
         shutil.copy(os.path.join(d, "parameters"), t)
-        # replicas: ham_U = 4 - 0.5 k (as docs/ai/phase2/p26_runs/tempering)
+        # replicas: ham_U = 4 - 0.5 k (as testsuite/GPU.tests/tempering_cases.py)
         p = os.path.join(t, "parameters")
         txt = re.sub(r"(?mi)^(ham_U\s*=\s*)[^\s!]+", r"\g<1>%.1fd0" % (4.0 - 0.5 * k), open(p).read())
         open(p, "w").write(txt)
@@ -247,6 +277,11 @@ def run_case(a, label, edits, env, expect, groups, record=None):
         info = open(os.path.join(sp, "info"), errors="replace").read()
         if expect in ("ok", "fault", "stale") and e2e.ACTIVE_TEXT not in info:
             bad.append("%s: GPU path not ACTIVE in the replay run" % os.path.basename(sp))
+        if "ALF_GPU_STAB_BGS" in env:          # the QR settings (#55) must really have run in the replay
+            for kind in ("decompose gpu_stab_bgs", "CGR gpu_stab_bgs_cgr"):
+                m = re.search(r"GPU %s: calls (\d+)" % kind, info)
+                if not m or m.group(1) == "0":
+                    bad.append("%s: no '%s' calls in the replay run" % (os.path.basename(sp), kind))
         if expect == "refused" and "INACTIVE" not in info:
             bad.append("%s: GPU path not INACTIVE in the replay run" % os.path.basename(sp))
         gp = e2e.green_precision(sr)
@@ -297,11 +332,15 @@ def main():
     ap.add_argument("--groups", type=int, default=0, help="tempering build: replicas Temp_0 .. Temp_<n-1>, runs TEMPER_CASES")
     ap.add_argument("--only", default=None)
     ap.add_argument("--debug-build", action="store_true", help="the binary is a debug build (configure.sh DEBUG)")
+    ap.add_argument("--replay-build", action="store_true", help="the binary is a replay build (configure.sh REPLAY, ticket #52): "
+                    "reads only replay from the debug namelist; the cases that need other debug keys (fault injection, sync_skip) are skipped")
     ap.add_argument("--generic-kernels", action="store_true", help="debug key generic_kernels = .true. in every run")
     ap.add_argument("--update-bytes", action="store_true", help="write the measured bytes per sweep into " + BYTES_RECORD)
     a = ap.parse_args()
-    if not a.debug_build:
-        print("skipped: the replay switch is in the debug namelist, which only a debug build reads")
+    if a.replay_build and not a.debug_build and a.generic_kernels:
+        ap.error("--generic-kernels sets the debug key generic_kernels: it needs a debug build (--debug-build), not --replay-build")
+    if not (a.debug_build or a.replay_build):
+        print("skipped: the replay switch is in the debug namelist, which only a debug or replay build (configure.sh DEBUG / REPLAY) reads")
         return 0
     e2e.DEBUG_BUILD = True
     record = json.load(open(BYTES_RECORD)) if os.path.exists(BYTES_RECORD) else {}
@@ -311,6 +350,9 @@ def main():
     fail = 0
     for label, edits, env, expect in (TEMPER_CASES if a.groups else CASES):
         if a.only and not re.search(a.only, label):
+            continue
+        if a.replay_build and not a.debug_build and any(k in e2e.DEBUG_ENV and k != "ALF_REPLAY" for k in env):
+            print("%-26s skipped: needs a debug build (debug key besides replay)" % label)
             continue
         bad = run_case(a, label, edits, env, expect, a.groups, record)
         for b in bad:

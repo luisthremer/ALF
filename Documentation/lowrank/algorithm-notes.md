@@ -175,7 +175,7 @@ The script lives in `docs/scripts/check_formulas.py`.
 
 ## 7. Comparison with the independent derivation
 
-A subagent re-derived everything from the papers and the ALF source without seeing these notes
+An independent re-derivation started from the papers and the ALF source without seeing these notes
 (`docs/independent-derivation.md`, its own numpy check `docs/scripts/check_updates_independent.py`
 with output `check_updates_independent.txt`: N=6, 3 slices, complex g, ALF-style type-1/2 wraps, compared with the exact inverse).
 
@@ -350,7 +350,7 @@ assertion (partial non-diagonal overlap); delayed Y not transformed → 1.2; cro
 `B^{-T} Y` → 29. `--both-forms` adds the rejected Γ̃^{-1}+Q form (Sec. 12.6; 4 FAIL rows).
 
 ## 14. Comparison with the independent re-derivation (`docs/independent-derivation-rankN.md`)
-A subagent derived Part II from the papers and the ALF source without these notes; its check
+An independent derivation of Part II started from the papers and the ALF source without these notes; its check
 `docs/scripts/check_rankN_independent.py` (N = 10, two slices, up and down, diagonal/non-diagonal, r < N_P, a 4-site
 operator with unsorted P, repeated sites; output `check_rankN_independent.txt`) gives max |G − G_exact| 1.4e-14 and
 ratio error 7.3e-15; its negative controls (R† instead of R^T, no padding, Y not hopped) fail with O(1) errors.

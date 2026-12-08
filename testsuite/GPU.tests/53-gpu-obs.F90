@@ -1,6 +1,7 @@
 ! Test of the slot measure, device variant 'openmp_offload' (gpu_measure_mod) against the host variant 'host' (measure_mod),
 ! seam S3 (ticket luisthremer/ALF#28); registered only when the build has -DALF_GPU.
-! Usage: 53-gpu-obs eq <case> | control 1; one ctest per case (see CMakeLists.txt), every run in its own directory.
+! Usage: 53-gpu-obs eq <case> [symm_row] | control 1 | cover <model> [N_SUN N_FL] | plan <rule>; one ctest per case (see
+! CMakeLists.txt), every run in its own directory.
 !
 ! Random G (and random GT0, G0T, G00, GTT, which are not Green functions: the observables are algebraic in them) go through
 ! Measure_eq / Measure_tau of the slot, once with the host variant (the model's ham%Obser / ham%ObserT on Symm(G), as the
@@ -17,10 +18,43 @@
 !   sq2h   Hubbard       Square 4x4          2    T     0.5     yes (local observable)
 !   bil1   Hubbard       Bilayer_honeycomb   1    F     0       yes (U = 4, U2 = 2)
 !   bil2   Hubbard       Bilayer_honeycomb   2    T     0       yes
-!   kondo  Kondo         Bilayer_square 4x4  1    T     -       no (dimer tau and cotunneling: host helpers)
+!   kondo  Kondo         Bilayer_square 4x4  1    T     -       yes (dimer and cotunneling, equal time and tau)
 !   tv     tV            Square 4x4          1    T     -       yes (N_SUN = 1)
 !   lrc    LRC           Square 4x4          1    T     -       yes
-!   sp     Spin_Peierls  Square 4x4          1    T     -       no (dimer tau: host helper)
+!   sp     Spin_Peierls  Square 4x4          1    T     -       yes (dimer, equal time and tau)
+!   kondo4, kondo6, kondo8   as kondo with N_SUN = 4, 6, 8 (#44)
+!   (sp4, sp2f: Spin_Peierls with N_SUN = 4 and with N_FL = 2 were removed with T44-3: the model refuses both sets)
+!   spgarb as sp, with every observable accumulator NaN while Setup_gpu records and probes the plan (Alloc_obs has run, Init_obs
+!          not: unset memory, as on the Max 1550, KNOWN_ISSUES T44-1): the probe must not read them; the plan stays on the device
+!   spnan  as sp, with every field value NaN while Setup_gpu probes (restored afterwards): a NaN in a probe is never taken as
+!          "the same twice", so the plan must go to the host variant (a formula reading G times a NaN field must not pass)
+!   kondoheap, spheap  as kondo, sp (equal time and time displaced), seam S4, ticket #50: the heap holds NaN before the observables
+!          are allocated, so every accumulator that is not zeroed at allocation starts as NaN (Alloc_obs has run, Init_obs not,
+!          as at Device_setup). Expected, from the specification and not from the code: the arrays are 0 right after
+!          Alloc_obs (bit pattern), and the start-up coverage puts both plans on the device. No measurement compare.
+!   pv     Plain_Vanilla Square 4x4          2    T     -       yes (U > 0 at half filling: particle-hole reconstruction)
+!   pvneg  Plain_Vanilla Square 4x4          2    T     -       yes (U < 0: reconstruction by complex conjugation)
+!   pvnr   Plain_Vanilla Square 4x4          2    F     -       yes (chem /= 0, U > 0: no reconstruction, one-pass SpinDen)
+!   pvf    Plain_Vanilla Square 4x4          2    F     -       yes (U > 0 at half filling, Symm F: reconstruction in place on G)
+!   z2     Z2_Matter     Square 4x4          1    T     -       yes (parity sum and correlation, Green with site signs)
+!
+!   cover <model> [N_SUN N_FL]  coverage check: the model with its built-in defaults (empty namelists, as 36-Ham-smoke;
+!               N_SUN and N_FL in VAR_Model_Generic if given), Ltau = 1,
+!               sequential updates; the equal-time and the time-displaced plan must both run on the device. One ctest per
+!               model of Prog/Hamiltonians.list, so a model that still measures a formula on the host fails here.
+!
+!   plan <rule> rules of the device plan (Z2_Matter set up; one helper call recorded by hand, the plan check must send it to the
+!               host variant with a reason naming the rule): wcorr-tau (a weighted correlation helper in ObserT),
+!               weights-parity (field weights not N x N and N), weights-gsign (fewer site signs than sites).
+!
+!   eq <case> <symm_row>  as eq <case>, and the DEVICE COVERAGE box after Setup_gpu must have the row of the Symm half step of
+!               the measurement that the acceleration setting gpu_meas_symm_fact asks for (ticket #57; spec: with Symm on and the
+!               device measurement on, one device row under the slot measure naming how Symm is applied):
+!               symm_row = fact   'Symm half step: group kernels (gpu_meas_symm_fact = .true.)', no dense row
+!               symm_row = dense  'Symm half step: dense products', no group-kernel row
+!               symm_row = none   no Symm row at all (Symm = .F.)
+!               The cases with gpu_meas_symm_fact = .true. (ctest gpu-obs-msf-*) compare the device variant with the factorised
+!               Symm against the host variant, as every eq case.
 !
 !   control 1   negative control on bil2: the device G + 1e-6; the disagreement must exceed the tolerance by at least 1e3
 !               (ALF_GPU_FAULT=obs is run as an eq case that must fail).
@@ -44,12 +78,20 @@ Program Test_gpu_obs
   Use gpu_measure_mod, only: gpu_measure_eq_dev, gpu_measure_tau_dev, gpu_measure_g_dev, gpu_measure_g00_same, &
        &                     gpu_measure_flush
   Use accelerate_mod, only: Measure_eq, Measure_tau, Measure_pick
+  Use accel_coverage_mod, only: Coverage_write
+  Use gpu_measure_mod, only: gpu_measure_plan_ok
+  Use Predefined_Obs_device, only: Obs_dev_reset, Obs_dev_record_begin, Obs_dev_record_end, OBS_PLAN_EQ, OBS_PLAN_TAU
+  Use Predefined_Obs_Parity, only: Predefined_Obs_eq_parity_measure, Predefined_Obs_eq_Green_sign_measure
+  Use Predefined_Lattices, only: Predefined_Latt
+  Use Lattices_v3, only: Lattice, Unit_cell
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
   Use iso_fortran_env, only: error_unit, int64
+  Use ieee_arithmetic, only: ieee_value, ieee_quiet_nan
+  Use Hamiltonian_main, only: nsigma
   Implicit none
 
   Type (qmc_walker_t) :: walker
-  Character (len=64) :: mode, cname
+  Character (len=64) :: mode, cname, a3, a4, symm_row
   Integer :: n_fail, ncontrol
   Real (Kind=Kind(0.d0)), parameter :: tol = 1.d-12
   Complex (Kind=Kind(0.d0)), Allocatable :: buf(:)
@@ -63,17 +105,25 @@ Program Test_gpu_obs
   Call Set_Group_Comm(MPI_COMM_WORLD)
 #endif
   n_fail = 0
+  symm_row = ''
   seed = 987654321_int64
   Call get_command_argument(1, mode)
   Call get_command_argument(2, cname)
   Select case (trim(mode))
   Case ('eq')
+     Call get_command_argument(3, symm_row)
      Call run_case(trim(cname), 0)
   Case ('control')
      Read(cname,*) ncontrol
      Call run_case('bil2', ncontrol)
+  Case ('cover')
+     Call get_command_argument(3, a3)
+     Call get_command_argument(4, a4)
+     Call cover_model(trim(cname), trim(a3), trim(a4))
+  Case ('plan')
+     Call plan_rule(trim(cname))
   Case default
-     Write(error_unit,*) 'usage: 53-gpu-obs eq <case> | control 1'
+     Write(error_unit,*) 'usage: 53-gpu-obs eq <case> | control 1 | cover <model> [N_SUN N_FL] | plan <rule>'
      Call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
   End Select
   If (n_fail > 0) then
@@ -94,7 +144,10 @@ contains
     Integer, intent(in) :: control
     Integer :: nfl_req, nsun, L1, L2, k, nt
     Integer :: nts(3)
-    Logical :: symm_c, tau_dev, dimer
+    Logical :: symm_c, tau_dev, dimer, nan_fields, nan_obs, heap_nan
+    Integer :: io
+    Complex (Kind=Kind(0.d0)) :: znan
+    Complex (Kind=Kind(0.d0)), Allocatable :: f_save(:,:)
     Real (Kind=Kind(0.d0)) :: h0, w(3)
     Character (len=64) :: lat, model
     Complex (Kind=Kind(0.d0)), Allocatable :: Gh(:,:,:,:), Gs(:,:,:), Z0(:,:,:), Hbuf(:), Dbuf(:)
@@ -107,6 +160,7 @@ contains
     Logical :: ok
 
     model = 'Hubbard'; lat = 'Square'; L1 = 4; L2 = 4; nsun = 2; h0 = 0.d0; tau_dev = .true.; dimer = .false.
+    nan_fields = .false.; nan_obs = .false.; heap_nan = .false.
     Select case (cs)
     Case ('sq1');  nfl_req = 1; symm_c = .false.
     Case ('sq1s'); nfl_req = 1; symm_c = .true.
@@ -115,10 +169,22 @@ contains
     Case ('sq2h'); nfl_req = 2; symm_c = .true.;  h0 = 0.5d0
     Case ('bil1'); lat = 'Bilayer_honeycomb'; L1 = 2; L2 = 2; nfl_req = 1; symm_c = .false.
     Case ('bil2'); lat = 'Bilayer_honeycomb'; L1 = 2; L2 = 2; nfl_req = 2; symm_c = .true.
-    Case ('kondo'); model = 'Kondo'; lat = 'Bilayer_square'; nfl_req = 1; symm_c = .true.; tau_dev = .false.; dimer = .true.
+    Case ('kondo'); model = 'Kondo'; lat = 'Bilayer_square'; nfl_req = 1; symm_c = .true.; dimer = .true.
     Case ('tv');   model = 'tV'; nfl_req = 1; nsun = 1; symm_c = .true.
     Case ('lrc');  model = 'LRC'; nfl_req = 1; symm_c = .true.
-    Case ('sp');   model = 'Spin_Peierls'; nfl_req = 1; symm_c = .true.; tau_dev = .false.; dimer = .true.
+    Case ('sp');   model = 'Spin_Peierls'; nfl_req = 1; symm_c = .true.; dimer = .true.
+    Case ('kondo4', 'kondo6', 'kondo8')
+       model = 'Kondo'; lat = 'Bilayer_square'; nfl_req = 1; symm_c = .true.; dimer = .true.; Read(cs(6:6),*) nsun
+    Case ('kondoheap'); model = 'Kondo'; lat = 'Bilayer_square'; L1 = 16; L2 = 16; nfl_req = 1; symm_c = .true.; dimer = .true.; heap_nan = .true.
+    Case ('sq2hheap'); nfl_req = 2; symm_c = .true.;  h0 = 0.5d0; L1 = 16; L2 = 16; heap_nan = .true.   ! Hubbard: Obs_local
+    Case ('spheap'); model = 'Spin_Peierls'; L1 = 16; L2 = 16; nfl_req = 1; symm_c = .true.; dimer = .true.; heap_nan = .true.
+    Case ('spnan'); model = 'Spin_Peierls'; nfl_req = 1; symm_c = .true.; dimer = .true.; nan_fields = .true.
+    Case ('spgarb'); model = 'Spin_Peierls'; nfl_req = 1; symm_c = .true.; dimer = .true.; nan_obs = .true.
+    Case ('pv');   model = 'Hubbard_Plain_Vanilla'; nfl_req = 2; nsun = 1; symm_c = .true.
+    Case ('pvneg'); model = 'Hubbard_Plain_Vanilla'; nfl_req = 2; nsun = 1; symm_c = .true.; h0 = -1.d0
+    Case ('pvnr'); model = 'Hubbard_Plain_Vanilla'; nfl_req = 2; nsun = 1; symm_c = .false.; h0 = 1.d0
+    Case ('pvf');  model = 'Hubbard_Plain_Vanilla'; nfl_req = 2; nsun = 1; symm_c = .false.
+    Case ('z2');   model = 'Z2_Matter'; nfl_req = 1; symm_c = .true.
     Case default
        Write(error_unit,*) 'unknown case ', cs
        Call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
@@ -136,11 +202,41 @@ contains
     Call set_Ltau(1)
     Call Setup_model(N_op)
     Call Setup_fields(N_op)
+    If (heap_nan) Call poison_heap()
     Call ham%Alloc_obs(1)
+    If (heap_nan) then
+       Call check_allocated_zero()
+    Endif
     Call Setup_update_schemes(N_op, 'info')
     Call Walker_layout(walker, Ltrot, 5)
     Call Walker_alloc(walker)
+    znan = cmplx(ieee_value(1.d0, ieee_quiet_nan), ieee_value(1.d0, ieee_quiet_nan), kind(0.d0))
+    If (nan_fields) then
+       f_save = nsigma%f
+       nsigma%f = znan
+    Endif
+    If (nan_obs) then                  ! unset accumulators (ham%Init_obs runs below, before the measurements)
+       Do io = 1, size(Obs_scal); Obs_scal(io)%Obs_vec = znan; Enddo
+       Do io = 1, size(Obs_eq); Obs_eq(io)%Obs_Latt = znan; Obs_eq(io)%Obs_Latt0 = znan; Enddo
+       If (allocated(Obs_tau)) then
+          Do io = 1, size(Obs_tau); Obs_tau(io)%Obs_Latt = znan; Obs_tau(io)%Obs_Latt0 = znan; Enddo
+       Endif
+    Endif
     Call Setup_gpu(walker, 'info')     ! records the plans of ham%Obser / ham%ObserT and decides device or host
+    If (len_trim(symm_row) > 0) Call check_symm_row(trim(symm_row))
+    If (nan_fields) then
+       nsigma%f = f_save
+       If (gpu_measure_eq_dev()) then
+          Write(error_unit,*) 'NaN fields in the probe: the plan must go to the host variant, it is on the device'
+          n_fail = n_fail + 1
+       Else
+          Write(*,*) 'gpu-obs ', trim(cs), ': plan on the host variant as expected (NaN in the probe)'
+       Endif
+       Call Finalize_gpu()
+       Call Walker_dealloc(walker)
+       Call Clear_Ham_state()
+       Return
+    Endif
     If (.not. gpu_active .or. .not. gpu_stab_on) then
        Write(error_unit,*) 'GPU path or device stabilisation inactive'
        n_fail = n_fail + 1
@@ -255,6 +351,243 @@ contains
     Call Walker_dealloc(walker)
     Call Clear_Ham_state()
   end Subroutine run_case
+
+  !> The Symm row of the DEVICE COVERAGE box (see the header, eq <case> <symm_row>): written to a file, searched line by line.
+  Subroutine check_symm_row(want)
+    Character (len=*), intent(in) :: want
+    Character (len=*), parameter :: FACT = 'Symm half step: group kernels (gpu_meas_symm_fact = .true.)'
+    Character (len=*), parameter :: DENSE = 'Symm half step: dense products'
+    Character (len=300) :: line
+    Integer :: u, ios, n_fact, n_dense, n_any
+    Logical :: ok
+    Open(newunit=u, file='coverage.txt', status='replace', action='readwrite')
+    Call Coverage_write(u, .true.)
+    Rewind(u)
+    n_fact = 0; n_dense = 0; n_any = 0
+    Do
+       Read(u,'(A)', iostat=ios) line
+       If (ios /= 0) exit
+       If (index(line, 'Symm half step') > 0) n_any = n_any + 1
+       If (index(line, 'device') > 0 .and. index(line, FACT) > 0) n_fact = n_fact + 1
+       If (index(line, 'device') > 0 .and. index(line, DENSE) > 0) n_dense = n_dense + 1
+    Enddo
+    Close(u)
+    Select case (want)
+    Case ('fact');  ok = (n_fact == 1 .and. n_any == 1)
+    Case ('dense'); ok = (n_dense == 1 .and. n_any == 1)
+    Case ('none');  ok = (n_any == 0)
+    Case default
+       Write(error_unit,*) 'unknown symm_row ', want
+       Call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
+    End Select
+    Write(*,'(A,A,A,I0,A,I0,A,I0,A,L1)') ' gpu-obs symm row ', want, ': group-kernel rows ', n_fact, ', dense rows ', n_dense, &
+         & ', Symm rows ', n_any, ', ok ', ok
+    If (.not. ok) n_fail = n_fail + 1
+  end Subroutine check_symm_row
+
+  !> Coverage check of one model (see the header): built-in defaults, Ltau = 1; both plans must run on the device.
+  Subroutine cover_model(model, nsun, nfl)
+    Character (len=*), intent(in) :: model, nsun, nfl
+    Integer :: u, i, N_op
+    Open(newunit=u, file='parameters', status='replace', action='write')
+    Write(u,'(A)') '&VAR_lattice /'
+    If (len(nsun) > 0) then                      ! a parameter set other than the defaults (#44)
+       Write(u,'(A)') '&VAR_Model_Generic'
+       Write(u,'(A)') ' N_SUN = '//nsun//', N_FL = '//nfl
+       Write(u,'(A)') '/'
+    else
+       Write(u,'(A)') '&VAR_Model_Generic /'
+    endif
+    If (model == 'Spin_Peierls') then            ! the phonon parameters have no usable default (as 36-Ham-smoke)
+       Write(u,'(A)') '&VAR_Spin_Peierls'
+       Write(u,'(A)') ' Ham_Lambda=1.0, Ham_Omega0=1.0'
+       Write(u,'(A)') '/'
+    else
+       Write(u,'(A)') '&VAR_'//model//' /'
+    endif
+    Close(u)
+    Open(newunit=u, file='seeds', status='replace', action='write')
+    Do i = 1, 12
+       Write(u,'(I10)') 1000003 * i + 17
+    Enddo
+    Close(u)
+    Call set_QMC_runtime_default_var()
+    Call Test_debug_from_env()
+    Call Test_accel_from_env()
+    Call Setup_accel()
+    Call set_ham_name(model)
+    Call set_Nwrap(5)
+    Call set_NSweep(1)
+    Call set_NBin(1)
+    Call set_Ltau(1)
+    Call Setup_model(N_op)
+    Call Setup_fields(N_op)
+    Call ham%Alloc_obs(1)
+    Call Setup_update_schemes(N_op, 'info')
+    Call Walker_layout(walker, Ltrot, 5)
+    Call Walker_alloc(walker)
+    Call Setup_gpu(walker, 'info')
+    If (.not. gpu_active .or. .not. gpu_stab_on) then
+       Write(error_unit,*) 'cover ', model, ': GPU path or device stabilisation inactive'
+       n_fail = n_fail + 1
+    elseif (.not. gpu_measure_eq_dev()) then
+       Write(error_unit,*) 'cover ', model, ': equal-time observables measured on the host (reason: info file, step 1e)'
+       n_fail = n_fail + 1
+    elseif (.not. gpu_measure_tau_dev()) then
+       Write(error_unit,*) 'cover ', model, ': time-displaced observables measured on the host (reason: info file, step 1e)'
+       n_fail = n_fail + 1
+    else
+       Write(*,*) 'gpu-obs cover ', model, ': equal time and time displaced on the device'
+    endif
+    Call Finalize_gpu()
+    Call Walker_dealloc(walker)
+    Call Clear_Ham_state()
+  end Subroutine cover_model
+
+  !> One plan rule (see the header): Z2_Matter set up as the case z2, then one helper call recorded by hand into a fresh
+  !> plan; the plan check must refuse it with a reason that names the rule.
+  Subroutine plan_rule(rule)
+    Character (len=*), intent(in) :: rule
+    Integer :: N_op, p, nd, N
+    Integer, allocatable :: List(:,:), Invlist(:,:), isign(:)
+    Real (Kind=Kind(0.d0)), allocatable :: facc(:,:), fac(:)
+    Complex (Kind=Kind(0.d0)), allocatable :: Gz(:,:,:)
+    Character (len=64) :: lt
+    Character (len=256) :: reason
+    Character (len=16) :: want
+    Type (Lattice) :: Latt
+    Type (Unit_cell) :: Latt_unit
+    Logical :: lk, ok
+    Call write_parameters('Z2_Matter', 'Square', 4, 4, 1, 2, .true., 0.d0)
+    Call set_QMC_runtime_default_var()
+    Call Test_debug_from_env()
+    Call Test_accel_from_env()
+    Call Setup_accel()
+    Call set_ham_name('Z2_Matter')
+    Call set_Nwrap(5)
+    Call set_NSweep(1)
+    Call set_NBin(1)
+    Call set_Ltau(1)
+    Call Setup_model(N_op)
+    Call Setup_fields(N_op)
+    Call ham%Alloc_obs(1)
+    Call Setup_update_schemes(N_op, 'info')
+    Call Walker_layout(walker, Ltrot, 5)
+    Call Walker_alloc(walker)
+    Call Setup_gpu(walker, 'info')
+    lt = 'Square'
+    Call Predefined_Latt(lt, 4, 4, nd, List, Invlist, Latt, Latt_unit)
+    N = Latt%N
+    Allocate(Gz(Ndim, Ndim, N_FL), isign(N), facc(N, N), fac(N))
+    Gz = (0.d0, 0.d0); isign = 1; facc = 1.d0; fac = 1.d0
+    Call Obs_dev_reset()
+    Select case (rule)
+    Case ('wcorr-tau')
+       p = OBS_PLAN_TAU; want = 'ObserT'
+       Call Obs_dev_record_begin(p)
+       Call Predefined_Obs_eq_parity_measure(Latt, Gz, Gz, 2, facc, fac, (1.d0,0.d0), (1.d0,0.d0), Obs_eq(1))
+    Case ('weights-parity')
+       p = OBS_PLAN_EQ; want = 'weights'
+       Deallocate(facc); Allocate(facc(N, N-1)); facc = 1.d0
+       Call Obs_dev_record_begin(p)
+       Call Predefined_Obs_eq_parity_measure(Latt, Gz, Gz, 2, facc, fac, (1.d0,0.d0), (1.d0,0.d0), Obs_eq(1))
+    Case ('weights-gsign')
+       p = OBS_PLAN_EQ; want = 'weights'
+       Deallocate(isign); Allocate(isign(N-1)); isign = 1
+       Call Obs_dev_record_begin(p)
+       Call Predefined_Obs_eq_Green_sign_measure(Latt, Gz, 2, isign, (1.d0,0.d0), (1.d0,0.d0), Obs_eq(1))
+    Case default
+       Write(error_unit,*) 'unknown plan rule ', rule
+       Call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
+    End Select
+    lk = Obs_dev_record_end()
+    reason = ''
+    ok = gpu_measure_plan_ok(p, lk, reason)
+    If (ok) then
+       Write(error_unit,*) 'plan ', rule, ': the plan check accepted the plan'
+       n_fail = n_fail + 1
+    elseif (index(reason, trim(want)) == 0) then
+       Write(error_unit,*) 'plan ', rule, ': refused, but the reason does not name the rule: ', trim(reason)
+       n_fail = n_fail + 1
+    else
+       Write(*,*) 'gpu-obs plan ', rule, ': refused (', trim(reason), ')'
+    endif
+    Call Obs_dev_reset()
+    Call Finalize_gpu()
+    Call Walker_dealloc(walker)
+    Call Clear_Ham_state()
+  end Subroutine plan_rule
+
+  !> Fills the heap with NaN: complex arrays of every size from 1 to 6000 elements (and larger ones up to 2**20) are allocated,
+  !> set to NaN and freed, so a later allocation of a similar size is likely to reuse NaN memory (seam S4, ticket #50).
+  Subroutine poison_heap()
+    Type blk_t
+       Complex (Kind=Kind(0.d0)), Allocatable :: z(:)
+    End Type blk_t
+    Type (blk_t), Allocatable :: held(:)
+    Integer :: i, nh, sz
+    Complex (Kind=Kind(0.d0)) :: znan
+    znan = cmplx(ieee_value(1.d0, ieee_quiet_nan), ieee_value(1.d0, ieee_quiet_nan), kind(0.d0))
+    nh = 6000 + 14
+    Allocate(held(nh))
+    Do i = 1, nh
+       If (i <= 6000) then
+          sz = i
+       Else
+          sz = 6000 * 2**(i - 6000)
+          If (sz > 2**20) sz = 2**20
+       Endif
+       Allocate(held(i)%z(sz))
+       held(i)%z = znan
+    Enddo
+    Deallocate(held)
+  End Subroutine poison_heap
+
+  !> Right after Alloc_obs (no Init_obs yet): every accumulator is 0 in its bit pattern. Expected value from the specification
+  !> (an allocated accumulator holds no measurement). The compare is on the bit pattern: -ffast-math may fold NaN == 0.
+  Subroutine check_allocated_zero()
+    Integer :: io, nbad
+    nbad = 0
+    If (allocated(Obs_scal)) then
+       Do io = 1, size(Obs_scal)
+          nbad = nbad + nonzero_bits(Obs_scal(io)%Obs_vec) + nz_ns(Obs_scal(io)%N, Obs_scal(io)%Ave_Sign)
+       Enddo
+    Endif
+    If (allocated(Obs_eq)) then
+       Do io = 1, size(Obs_eq)
+          nbad = nbad + nonzero_bits(reshape(Obs_eq(io)%Obs_Latt, [size(Obs_eq(io)%Obs_Latt)])) + nonzero_bits(reshape(Obs_eq(io)%Obs_Latt0, [size(Obs_eq(io)%Obs_Latt0)])) &
+               &  + nz_ns(Obs_eq(io)%N, Obs_eq(io)%Ave_Sign)
+       Enddo
+    Endif
+    If (allocated(Obs_tau)) then
+       Do io = 1, size(Obs_tau)
+          nbad = nbad + nonzero_bits(reshape(Obs_tau(io)%Obs_Latt, [size(Obs_tau(io)%Obs_Latt)])) + nonzero_bits(reshape(Obs_tau(io)%Obs_Latt0, [size(Obs_tau(io)%Obs_Latt0)])) &
+               &  + nz_ns(Obs_tau(io)%N, Obs_tau(io)%Ave_Sign)
+       Enddo
+    Endif
+    If (allocated(Obs_local)) then
+       Do io = 1, size(Obs_local)
+          nbad = nbad + nonzero_bits(reshape(Obs_local(io)%Obs_Latt, [size(Obs_local(io)%Obs_Latt)])) &
+               &  + nz_ns(Obs_local(io)%N, Obs_local(io)%Ave_Sign)
+       Enddo
+    Endif
+    If (nbad > 0) then
+       Write(error_unit,*) 'observable arrays not zero at allocation: ', nbad, ' non-zero words (heap was NaN before Alloc_obs)'
+       n_fail = n_fail + 1
+    Endif
+  End Subroutine check_allocated_zero
+
+  Integer Function nz_ns(n, s)
+    Integer, intent(in) :: n
+    Real (Kind=Kind(0.d0)), intent(in) :: s
+    nz_ns = count(transfer(s, [0_int64]) /= 0_int64)
+    If (n /= 0) nz_ns = nz_ns + 1
+  End Function nz_ns
+
+  Integer Function nonzero_bits(x)
+    Complex (Kind=Kind(0.d0)), intent(in) :: x(:)
+    nonzero_bits = count(transfer(x, [0_int64], 2*size(x)) /= 0_int64)
+  End Function nonzero_bits
 
   !> random complex entries in (-0.5, 0.5)
   Subroutine fill_random(A)
@@ -435,6 +768,29 @@ contains
        Write(u,'(A)') 'ham_U = 4.d0'
        Write(u,'(A)') 'ham_alpha = 0.1d0'
        Write(u,'(A)') 'Percent_change = 0.1d0'
+    Case ('Hubbard_Plain_Vanilla')            ! h0 selects the Calc_Fl case: 0 half filling, U > 0; -1 U < 0; 1 chem /= 0
+       Write(u,'(A)') '&VAR_Hubbard_Plain_Vanilla'
+       Write(u,'(A)') 'ham_T = 1.d0'
+       If (h0 < 0.d0) then
+          Write(u,'(A)') 'ham_U = -4.d0'
+          Write(u,'(A)') 'ham_chem = 0.5d0'
+       elseif (h0 > 0.d0) then
+          Write(u,'(A)') 'ham_U = 4.d0'
+          Write(u,'(A)') 'ham_chem = 0.3d0'
+       else
+          Write(u,'(A)') 'ham_U = 4.d0'
+          Write(u,'(A)') 'ham_chem = 0.d0'
+       endif
+       Write(u,'(A)') 'Dtau = 0.1d0'
+       Write(u,'(A)') 'Beta = 2.d0'
+    Case ('Z2_Matter')
+       Write(u,'(A)') '&VAR_Z2_Matter'
+       Write(u,'(A)') 'ham_T = 1.d0'
+       Write(u,'(A)') 'ham_TZ2 = 1.d0'
+       Write(u,'(A)') 'Ham_chem = 0.2d0'
+       Write(u,'(A)') 'Ham_U = 0.5d0'
+       Write(u,'(A)') 'Dtau = 0.1d0'
+       Write(u,'(A)') 'Beta = 2.d0'
     Case ('Spin_Peierls')
        Write(u,'(A)') '&VAR_Spin_Peierls'
        Write(u,'(A)') 'ham_Jx = 1.d0'

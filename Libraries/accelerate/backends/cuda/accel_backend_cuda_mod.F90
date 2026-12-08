@@ -47,6 +47,7 @@ module accel_backend_mod
   use linalg_cuda_mod, only: cu_zgemm, cu_zgemm_cr, cu_ztrsm, cu_zgeqrf, cu_zunmqr, cu_zgetrf, cu_zgetri, &
        &                     cu_qrpp_on_device, cu_colnorms, cu_permute_cols, la_cuda_sync, la_cuda_finalize
   use accel_config_mod, only: Accel_set_backend_label, Accel_declare_limit
+  use accel_coverage_mod, only: Coverage_declare_assisted
   use accel_kernels_mod, only: accel_kernels_t, Kernels_install, Kernels_get
   use iso_c_binding, only: c_ptr, c_null_ptr
   use openacc, only: acc_get_cuda_stream, acc_async_sync
@@ -74,6 +75,7 @@ contains
     call la_set_device(t)
     call Accel_set_backend_label('CUDA (OpenMP offload)', 'CUDA')
     call Accel_declare_limit('device_required', 'no OpenMP offload device found')
+    call Coverage_declare_assisted('stab_scheme', 'la_zqrpp', 'pre-pivot: column norms on the device, norm test and ordering on the host (norms D->H, ipvt H->D), QR on the device')
     k = Kernels_get()
     k%vxb_stream => cu_vxb_stream      ! the native vertex-block kernel runs on the OpenMP runtime's CUDA stream
     call Kernels_install(k)

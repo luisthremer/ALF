@@ -96,8 +96,16 @@ else()
       elseif(item MATCHES "^ALF_GPU_(TL|TR|VB|VXB_M|VXB_NT|VXB_NAT)=(.*)$")
         string(TOLOWER "${CMAKE_MATCH_1}" accel_key)
         list(APPEND accel_env "gpu_${accel_key}=${CMAKE_MATCH_2}" "allow_experimental=.true.")
+      elseif(item STREQUAL "ALF_GPU_STAB_BGS=1")
+        list(APPEND accel_env "gpu_stab_bgs=.true." "allow_experimental=.true.")
+      elseif(item STREQUAL "ALF_GPU_STAB_BGS_CGR=1")
+        list(APPEND accel_env "gpu_stab_bgs_cgr=.true." "allow_experimental=.true.")
+      elseif(item MATCHES "^ALF_GPU_STAB_BGS_NB=(.*)$")
+        list(APPEND accel_env "gpu_stab_bgs_nb=${CMAKE_MATCH_1}" "allow_experimental=.true.")
       elseif(item STREQUAL "ALF_GPU_HOPD=1")
         list(APPEND accel_env "gpu_hopd=.true." "allow_experimental=.true.")
+      elseif(item STREQUAL "ALF_GPU_MEAS_SYMM_FACT=1")
+        list(APPEND accel_env "gpu_meas_symm_fact=.true.")
       elseif(item STREQUAL "ALF_GPU_VXB=0")
         list(APPEND accel_env "gpu_vxb=.false." "allow_experimental=.true.")
       elseif(item STREQUAL "ALF_GPU_DISABLE=1")
@@ -264,6 +272,28 @@ else()
       "slot-local-update-device test passed: submatrix ${dir}" ${dir})
   endforeach()
 
+  # 67: the vertex-block gate refuses sequential MALA by itself (ticket #51, KNOWN_ISSUES T39-1)
+  add_executable(67-vxb-mala-gate 67-vxb-mala-gate.F90)
+  target_compile_options(67-vxb-mala-gate PRIVATE ${FLAG_LIST})
+  target_include_directories(67-vxb-mala-gate PRIVATE "${PROG_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+  target_link_libraries(67-vxb-mala-gate gpu_test_debug ${prog_objects} ${LIB_LIST})
+  function(vxb_gate_test mode)
+    set(env "ALF_TEST_ACCEL=Sequential_scheme=auto,N_delay=0")     # the vertex blocks need the automatic standard path
+    gpu_test_env_convert()
+    set(run_dir "${CMAKE_CURRENT_BINARY_DIR}/vxb-gate-${mode}")
+    file(MAKE_DIRECTORY "${run_dir}")
+    if("${FLAG_LIST}" MATCHES "-DMPI")
+      add_test(NAME vxb-gate-${mode} COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 1 ${MPIEXEC_PREFLAGS}
+        $<TARGET_FILE:67-vxb-mala-gate> ${MPIEXEC_POSTFLAGS} ${mode} WORKING_DIRECTORY "${run_dir}")
+    else()
+      add_test(NAME vxb-gate-${mode} COMMAND 67-vxb-mala-gate ${mode} WORKING_DIRECTORY "${run_dir}")
+    endif()
+    set_tests_properties(vxb-gate-${mode} PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=1;${env}" TIMEOUT 120
+      PASS_REGULAR_EXPRESSION "vxb-mala-gate OK: ${mode}")
+  endfunction()
+  vxb_gate_test(plain)
+  vxb_gate_test(mala)
+
   # S3 of the slots langevin_forces and walker_sync (ticket luisthremer/ALF#29): device variant against the host variant
   add_executable(66-slot-forces 66-slot-forces.F90)
   target_compile_options(66-slot-forces PRIVATE ${FLAG_LIST})
@@ -361,6 +391,30 @@ else()
   # Every test names its mode (ALF_GPU_CGR_LU), so the results do not depend on the default of the build.
   gpu_stab_test(gpu-stab-refdet "" "gpu-stab test passed: refdet" refdet)
   gpu_stab_test(gpu-stab-refdet-3200 "" "gpu-stab test passed: refdet3200" refdet3200)
+  # experimental decompose gpu_stab_bgs (BCGS2 + CholeskyQR2, Householder retry; default and LOG-free layouts only): the phase
+  # convention against the Householder path on one state (panel widths 4 and 5 of N = 16: several panels, a short last one), and the
+  # self-test (decompose chains, CGR, tracked det(U) against the LU phase) with the variant on
+  if(NOT "${FLAG_LIST}" MATCHES "-DSTABLOG|-DSTAB3")
+    gpu_stab_test(gpu-stab-bgs-nb4 "ALF_GPU_STAB_BGS=1;ALF_GPU_STAB_BGS_NB=4" "gpu-stab test passed: bgs" bgs)
+    gpu_stab_test(gpu-stab-bgs-nb5 "ALF_GPU_STAB_BGS=1;ALF_GPU_STAB_BGS_NB=5" "gpu-stab test passed: bgs" bgs)
+    gpu_stab_test(gpu-stab-bgs-nb128 "ALF_GPU_STAB_BGS=1" "gpu-stab test passed: bgs" bgs)
+    gpu_stab_test(gpu-stab-selftest-bgs "ALF_GPU_SELFTEST=3;ALF_GPU_STAB_BGS=1;ALF_GPU_STAB_BGS_NB=5" "GPU stab self-test PASSED" selftest)
+    gpu_stab_test(gpu-stab-selftest-su2-bgs "ALF_GPU_SELFTEST=3;ALF_GPU_STAB_BGS=1;ALF_GPU_STAB_BGS_NB=5" "GPU stab self-test PASSED" selftest-su2)
+    gpu_stab_test(gpu-stab-selftest-su2-lu-bgs "ALF_GPU_SELFTEST=3;ALF_CGR_LU=1;ALF_GPU_STAB_BGS=1;ALF_GPU_STAB_BGS_NB=5" "GPU stab self-test PASSED" selftest-su2)
+    gpu_stab_test(gpu-stab-selftest-bgs-nwrap7 "ALF_GPU_SELFTEST=3;ALF_GPU_STAB_BGS=1;ALF_GPU_STAB_BGS_NB=4" "GPU stab self-test PASSED" selftest 7)
+    foreach(fault perm det)
+      gpu_stab_test(gpu-stab-fault-${fault}-bgs "ALF_GPU_SELFTEST=3;ALF_GPU_FAULT_STAB=${fault};ALF_GPU_STAB_BGS=1;ALF_GPU_STAB_BGS_NB=5" "GPU self-test FAILED" selftest)
+    endforeach()
+    # gpu_stab_bgs_cgr (QR of the CGR matrix T by BCGS2, Q applied by ZGEMM): the self-test compares the device CGR (G and phase,
+    # NVAR 1 and 2) with the host CGR; alone and together with gpu_stab_bgs; negative controls on the CGR path
+    gpu_stab_test(gpu-stab-selftest-bgs-cgr "ALF_GPU_SELFTEST=3;ALF_GPU_STAB_BGS_CGR=1;ALF_GPU_STAB_BGS_NB=5" "GPU stab self-test PASSED" selftest)
+    gpu_stab_test(gpu-stab-selftest-su2-bgs-cgr "ALF_GPU_SELFTEST=3;ALF_GPU_STAB_BGS_CGR=1;ALF_GPU_STAB_BGS=1;ALF_GPU_STAB_BGS_NB=5" "GPU stab self-test PASSED" selftest-su2)
+    gpu_stab_test(gpu-stab-selftest-su2-lu-bgs-cgr "ALF_GPU_SELFTEST=3;ALF_CGR_LU=1;ALF_GPU_STAB_BGS_CGR=1;ALF_GPU_STAB_BGS_NB=4" "GPU stab self-test PASSED" selftest-su2)
+    gpu_stab_test(gpu-stab-selftest-bgs-cgr-nwrap7 "ALF_GPU_SELFTEST=3;ALF_GPU_STAB_BGS_CGR=1;ALF_GPU_STAB_BGS=1;ALF_GPU_STAB_BGS_NB=4" "GPU stab self-test PASSED" selftest 7)
+    foreach(fault perm phase det)
+      gpu_stab_test(gpu-stab-fault-${fault}-bgs-cgr "ALF_GPU_SELFTEST=3;ALF_GPU_FAULT_STAB=${fault};ALF_GPU_STAB_BGS_CGR=1;ALF_GPU_STAB_BGS_NB=5" "GPU self-test FAILED" selftest)
+    endforeach()
+  endif()
   gpu_stab_test(gpu-stab-untracked-tracked "ALF_GPU_DEBUG=1;ALF_GPU_CGR_LU=0" "untracked U in CGR" untracked)
   gpu_stab_test(gpu-stab-untracked-check "ALF_GPU_DEBUG=1;ALF_GPU_CGR_LU=2" "untracked U in CGR" untracked)
   gpu_stab_test(gpu-stab-untracked-lu "ALF_GPU_DEBUG=1;ALF_GPU_CGR_LU=1" "gpu-stab test passed: untracked" untracked)
@@ -385,8 +439,45 @@ else()
     set_tests_properties(${name} PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=1;${env}" TIMEOUT 900
       PASS_REGULAR_EXPRESSION "${regex}")
   endfunction()
-  foreach(obs_case sq1 sq1s sq2 sq2s sq2h bil1 bil2 kondo tv lrc sp)
+  foreach(obs_case sq1 sq1s sq2 sq2s sq2h bil1 bil2 kondo kondo4 kondo6 kondo8 tv lrc sp spnan spgarb kondoheap spheap sq2hheap pv pvneg pvnr pvf z2)
     gpu_obs_test(gpu-obs-${obs_case} "" "gpu-obs test passed: eq ${obs_case}" eq ${obs_case})
+  endforeach()
+  # gpu_meas_symm_fact (ticket #57): the Symm half step of the device measurement by the group kernels; every case with Symm
+  # against the host variant with the setting on, and the coverage row of the Symm step (on: group kernels; off: dense products;
+  # Symm = .F.: no row). z2 is left out: Z2_Matter does not read Symm from VAR_Model_Generic, so it measures with Symm = .F.
+  foreach(obs_case sq1s sq2s sq2h bil2 kondo tv lrc sp pv pvneg)
+    gpu_obs_test(gpu-obs-msf-${obs_case} "ALF_GPU_MEAS_SYMM_FACT=1" "gpu-obs test passed: eq ${obs_case}" eq ${obs_case} fact)
+  endforeach()
+  gpu_obs_test(gpu-obs-msf-off-sq2s "" "gpu-obs test passed: eq sq2s" eq sq2s dense)
+  gpu_obs_test(gpu-obs-msf-nosymm-sq2 "ALF_GPU_MEAS_SYMM_FACT=1" "gpu-obs test passed: eq sq2" eq sq2 none)
+  # rules of the device plan: a helper call the device variant cannot run must go to the host variant with a reason
+  foreach(obs_rule wcorr-tau weights-parity weights-gsign)
+    gpu_obs_test(gpu-obs-plan-${obs_rule} "" "gpu-obs test passed: plan ${obs_rule}" plan ${obs_rule})
+  endforeach()
+  # coverage: every model of Prog/Hamiltonians.list (and Hamiltonians.list.d) with its built-in defaults must measure equal
+  # time and time displaced on the device (cover mode of 53-gpu-obs); a newly registered model is checked automatically
+  file(STRINGS "${PROG_DIR}/Hamiltonians.list" obs_ham_lines)
+  file(GLOB obs_ham_list_d "${PROG_DIR}/Hamiltonians.list.d/*")
+  foreach(list_file ${obs_ham_list_d})
+    file(STRINGS "${list_file}" more_lines)
+    list(APPEND obs_ham_lines ${more_lines})
+  endforeach()
+  foreach(line ${obs_ham_lines})
+    string(STRIP "${line}" line)
+    if(line AND NOT line MATCHES "^#")
+      string(REGEX MATCH "^[^ \t]+" obs_ham "${line}")
+      gpu_obs_test(gpu-obs-cover-${obs_ham} "" "gpu-obs test passed: cover ${obs_ham}" cover ${obs_ham})
+    endif()
+  endforeach()
+  # coverage of the parameter sets beyond the defaults that the parameter checks accept (#44): N_SUN and N_FL of the dimer
+  # and cotunneling formulas (<model>:<N_SUN>:<N_FL>). Spin_Peierls accepts only N_SUN 2, N_FL 1 (T44-3): no set beyond the defaults
+  foreach(obs_set Kondo:4:1 Kondo:6:1 Kondo:8:1)
+    string(REPLACE ":" ";" obs_set_l "${obs_set}")
+    list(GET obs_set_l 0 obs_ham)
+    list(GET obs_set_l 1 obs_nsun)
+    list(GET obs_set_l 2 obs_nfl)
+    gpu_obs_test(gpu-obs-cover-${obs_ham}-N${obs_nsun}-F${obs_nfl} "" "gpu-obs test passed: cover ${obs_ham}" cover ${obs_ham}
+      ${obs_nsun} ${obs_nfl})
   endforeach()
   # negative controls: device G + 1e-6 (must exceed the tolerance by 1e3), and the fault ALF_GPU_FAULT=obs (device scalars and
   # weights x (1 + 1e-3)) must make the comparison fail
@@ -447,7 +538,7 @@ else()
 
   # E: whole ALF.out runs, Hubbard 4x4 (see gpu_e2e.py for the cases): GPU path active against the same binary with
   # ALF_GPU_DISABLE=1 (and, if ALF_GPU_REF_EXE names the ALF.out of a GPU=none build, against that): confout byte-identical,
-  # observables equal to the tolerance rule of docs/ai/phase2/GPU_TOLERANCE_RULE.md (max(1e-11, 100 x PG, 30 x null)); refusal of the timed N_delay; negative control ALF_GPU_FAULT=upd.
+  # observables equal to the tolerance rule of docs/gpu-tolerance-rule.md (max(1e-11, 100 x PG, 30 x null)); refusal of the timed N_delay; negative control ALF_GPU_FAULT=upd.
   find_package(Python3 COMPONENTS Interpreter)
   if(Python3_FOUND)
     set(gpu_e2e_args --exe ${PROG_DIR}/ALF.out --start ${CMAKE_CURRENT_SOURCE_DIR}/../../Scripts_and_Parameters_files/Start
@@ -473,9 +564,17 @@ else()
     endif()
     if("${FLAG_LIST}" MATCHES "-DALF_DEBUG")
       list(APPEND gpu_replay_args --debug-build)   # the replay switch is in the debug namelist
+    elseif("${FLAG_LIST}" MATCHES "-DALF_REPLAY_BUILD")
+      list(APPEND gpu_replay_args --replay-build)  # production build with the replay switch only (ticket #52)
     endif()
     add_test(NAME gpu-replay COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gpu_replay.py ${gpu_replay_args})
     set_tests_properties(gpu-replay PROPERTIES TIMEOUT 1800)
+    # per-slot timers of the sweep (ticket #42, debug namelist gpu_uprof): off by default, call counts of the slots, outputs unchanged
+    if("${FLAG_LIST}" MATCHES "-DALF_DEBUG" AND NOT "${FLAG_LIST}" MATCHES "-DMPI")
+      add_test(NAME gpu-slot-timers COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gpu_slot_timers.py ${PROG_DIR}/ALF.out
+        ${CMAKE_CURRENT_SOURCE_DIR}/../../Scripts_and_Parameters_files/Start)
+      set_tests_properties(gpu-slot-timers PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=1" TIMEOUT 300)
+    endif()
     # L6: confin_0 with a field value 0 stops with the field check (serial builds)
     if(NOT "${FLAG_LIST}" MATCHES "-DMPI")
       add_test(NAME gpu-confin-zero COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gpu_confin_zero.py ${PROG_DIR}/ALF.out
