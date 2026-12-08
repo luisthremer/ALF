@@ -118,7 +118,7 @@ production binaries).
 
 | Tests | Compares against | Strength | Note |
 |---|---|---|---|
-| `50-gpu-state`, `51-gpu-wrap`, `52-gpu-stab`, `54-gpu-tau` (`gpu-*` ctests) | device tables, wraps, stabilisation, tau pass against the host routines; fault controls | SELF | [G13](../KNOWN_ISSUES.md) |
+| `50-gpu-state`, `51-gpu-wrap`, `52-gpu-stab`, `54-gpu-tau` (`gpu-*` ctests) | device tables, wraps, stabilisation, tau pass against the host routines; fault controls | SELF | [G13](../KNOWN_ISSUES.md) (fixed, #108: with GCC 11 these, `53-gpu-obs` and the exact tests failed because target reductions were not mapped back; guarded by Build.tests `target-reduction`) |
 | `58-slot-propagate`, `62-slot-local-update-device`, `63-slot-stab`, `66-slot-forces` | device variant against host variant through the slot (seam S3) | SELF | |
 | `53-gpu-obs` (`gpu-obs-*`) | device measurement against host measurement on random G | SELF | PR #117 removed the Spin_Peierls cases `sp4`, `sp2f` and the sets `Spin_Peierls:4:1`, `:2:2` ([T44-3](../KNOWN_ISSUES.md)) |
 | `planted_44.py` | planted edits of `gpu_measure_mod` must fail `53-gpu-obs` | SELF (mutation) | not run (#97); defects 4, 9, 10 removed with T44-3 |
