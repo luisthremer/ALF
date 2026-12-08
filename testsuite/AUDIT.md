@@ -45,7 +45,7 @@ Backends: CPU (`GPU=none`), GPU=host (the device code on the CPU through the Ope
 | Directory | Compares against | Backend | Strength | Pipeline | KNOWN_ISSUES |
 |---|---|---|---|---|---|
 | `matmod.tests/` | closed-form determinants and inverses, A = UDV reconstruction (Hilbert matrix), `13-linalg`: every `la_*` wrapper bitwise against the direct BLAS/LAPACK call, `14-det-phase`: exact phase of a constructed matrix | CPU (and the host build of every GPU build) | REF | CI (every ctest job), Gate | |
-| `Prog.tests/` | mixed, see the detail table: operator kernels against older implementations kept in the test, start-up refusals, unit tests of modules, golden numbers | CPU, GPU=host | SELF / RULE / REF, four tests NONE | CI, Gate; files 1-8 and 12 not run | [CT1](../KNOWN_ISSUES.md), [BT2](../KNOWN_ISSUES.md), [CI1](../KNOWN_ISSUES.md), [T30-2](../KNOWN_ISSUES.md), [T44-3](../KNOWN_ISSUES.md), [TA1](../KNOWN_ISSUES.md) |
+| `Prog.tests/` | mixed, see the detail table: operator kernels against older implementations kept in the test, start-up refusals, unit tests of modules, golden numbers | CPU, GPU=host | SELF / RULE / REF | CI, Gate; files 1-8 and 12 not run | [CT1](../KNOWN_ISSUES.md), [BT2](../KNOWN_ISSUES.md), [CI1](../KNOWN_ISSUES.md), [T30-2](../KNOWN_ISSUES.md), [T44-3](../KNOWN_ISSUES.md), [TA1](../KNOWN_ISSUES.md) |
 | `Prog.tests/16-UDV/` | old stand-alone Makefile test of `UDV_WRAP` (no CMake, no ctest) | none | NONE | not run | [TA2](../KNOWN_ISSUES.md) |
 | `Prog.tests/18-UDV/` | byte-identical copy of `16-UDV/` | none | NONE | not run | [TA2](../KNOWN_ISSUES.md) |
 | `mat_mod/` | holds only `11-ct/` | none | NONE | not run | [TA2](../KNOWN_ISSUES.md) |
@@ -73,11 +73,12 @@ an old GitLab pipeline; not run).
 | Tests | Compares against | Strength | Note |
 |---|---|---|---|
 | `9-Op-Phase`, `10-Op-mmultL`, `11-Op-mmultR`, `14-Op-Wrapdo`, `21-Op-make`, `22-sl-mat-mults` (file `21-sl-mat-mults.F90`) | the older implementation of the same operator routine, kept in the test (1e-14 .. 1e-12) | SELF | |
-| `13-Op-Wrapup`, `27-Op-mmultL-m1` | as above, but the operator is zero, so the rotation is never exercised | NONE | #92 |
+| `13-Op-Wrapup` | the older implementation kept in the test (`Op_WrapupFFA`), with a non-zero Hermitian operator; max difference / max element <= 1e-12 (measured 2e-16) | SELF | #92: was a zero operator; planted U^T for U^dagger in `Op_Wrapup` fails (old test passed) |
+| `27-Op-mmultL-m1` | dense exp(+-g phi O) of a non-zero Hermitian operator by Taylor series with scaling and squaring (1e-12, measured 9e-15), and the round trip `Op_mmultL(+1)` `Op_mmultL(-1)` = 1 (1e-13 x condition of the exponential) | REF | #92: was a zero operator; planted U e^E U^T and conj(U) e^E U^T in `Op_exp` fail (old test passed both) |
 | `15-cgr`, `23-cgrp`, `16-get-blocks` | older CGR code kept in the test | SELF | |
-| `17-solve-extended-system` | older code, tolerance 10 % (`1E-01`) | SELF, weak | #92 |
-| `18-ul-update-matrices`, `19-ur-update-matrices` | every `STOP` of the comparison is commented out | NONE | [TA1](../KNOWN_ISSUES.md) |
-| `24-udv` | prints the difference of the reconstruction, never stops | NONE | #92 |
+| `17-solve-extended-system` | the older ZGETRS solution kept in the test; max difference / max element <= 1e-10 (measured 6e-16) | SELF | #92: was 10 % per element; planted 1e-6 error fails (old test passed) |
+| `18-ul-update-matrices`, `19-ur-update-matrices` | `decompose` of side l / r: U D V^dagger (U D V) against the input product A D V^dagger (A D V) by ZGEMM, U unitary (both 1e-12 relative to the largest element, measured <= 8e-15); the largest scale against the old routine. Scales far below the largest are checked only through the product | REF (D(1): SELF) | [TA1](../KNOWN_ISSUES.md) fixed (#92): every `STOP` was commented out; planted missing phase rescale of U in `decompose` fails (old test passed) |
+| `24-udv` | U D V (V^dagger) of 10 successive `decompose` calls against the product of the random matrices, max difference / max element <= 1e-12 (measured 1.5e-15) | REF | #92: printed the difference and never stopped; planted missing phase rescale of U in `decompose` fails (old test passed) |
 | `20-qdrp`, `54-qdrp-prepivot`, `49-udv-det-phase` | Q R = A (P), LU phase of Q, \|det U\| = 1 | REF | |
 | `25-assign-UDV-state`, `33-Op-equal`, `37-QMC-runtime-var`, `39-comm-mod`, `40-walker`, `46-alf-exit-*`, `47-trace-updates`, `65-control-finite`, `66-predefined-obs-reexport` | assignment, equality, defaults, exit codes, NaN guard, compile-time names | RULE | |
 | `28` .. `32` `Op-validate*`, `34`/`35`/`53` `Op-V-symm*` | accepted / refused operators (WILL_FAIL for the refusals); `53` also against the old dense implementation | RULE (53: SELF) | |
