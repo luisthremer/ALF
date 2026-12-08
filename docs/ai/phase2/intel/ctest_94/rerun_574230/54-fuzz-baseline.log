@@ -1,0 +1,74 @@
+UpdateCTestConfiguration  from :/dss/dsshome1/0C/di38zuw/t94/fix/testsuite/tests/DartConfiguration.tcl
+UpdateCTestConfiguration  from :/dss/dsshome1/0C/di38zuw/t94/fix/testsuite/tests/DartConfiguration.tcl
+Test project /dss/dsshome1/0C/di38zuw/t94/fix/testsuite/tests
+Constructing a list of tests
+Done constructing a list of tests
+Updating test list for fixtures
+Added 0 tests to meet fixture requirements
+Checking test dependency graph...
+Checking test dependency graph end
+test 230
+    Start 230: 54-fuzz-baseline
+
+230: Test command: /dss/lrzsys/sys/spack/release/22.2.1/opt/x86_64/miniconda3/4.10.3-gcc-3vesgdq/bin/python3.9 "/dss/dsshome1/0C/di38zuw/t94/fix/testsuite/fuzz/fuzz_inputs.py" "/dss/dsshome1/0C/di38zuw/t94/fix/testsuite/fuzz/../.." "/dss/dsshome1/0C/di38zuw/t94/fix/testsuite/fuzz/../../Prog/ALF.out" "/dss/dsshome1/0C/di38zuw/t94/fix/testsuite/tests/fuzz/54-fuzz-baseline" "--only" "ok_base,ok_crlf,ok_tabs,par_missing_file,par_empty_file,par_no_VAR_QMC,par_no_VAR_lattice,par_no_VAR_Model_Generic,par_no_VAR_Hubbard,par_no_VAR_ham_name,par_truncated_in_QMC,par_no_slash_QMC,par_unknown_key_QMC,par_unknown_key_Hubbard,par_L1_real,par_L1_huge,par_Mz_int,par_ham_name_unknown,par_dup_key,par_Beta_nan,par_Dtau_nan,par_Theta_huge_proj,par_Ltau_2,par_N_SUN_neg,par_N_FL_0,par_L1_neg,seeds_missing,seeds_empty,seeds_garbage,seeds_huge,seeds_zero,confin_empty,confin_truncated,confin_garbage,confin_field_0,confin_field_3,confin_field_neg2,cont_ok_restart,cont_field_nan,confin_and_h5,size_L1_1,size_chain_L2_1,size_Ltrot_1,size_Ltrot_2e9"
+230: Working Directory: /dss/dsshome1/0C/di38zuw/t94/fix/testsuite/tests/fuzz
+230: Environment variables: 
+230:  OMP_NUM_THREADS=1
+230: Test timeout computed to be: 900
+230: ok_base                    run    runs    rc=0    ok   
+230: ok_crlf                    run    runs    rc=0    ok   
+230: ok_tabs                    run    runs    rc=0    ok   
+230: par_missing_file           stop   clean   rc=2    ok   main: unable to open <parameters>parameters                                                                29
+230: par_empty_file             stop   clean   rc=1    ok   Error: cannot read namelist &VAR_QMC from file parameters: end-of-file during read, unit 5, file /dss/dsshome1
+230: par_no_VAR_QMC             stop   clean   rc=1    ok   Error: cannot read namelist &VAR_QMC from file parameters: end-of-file during read, unit 5, file /dss/dsshome1
+230: par_no_VAR_lattice         stop   clean   rc=1    ok   Error: cannot read namelist &VAR_lattice from file parameters: end-of-file during read, unit -129, file /dss/d
+230: par_no_VAR_Model_Generic   stop   clean   rc=1    ok   Error: cannot read namelist &VAR_Model_Generic from file parameters: end-of-file during read, unit -129, file 
+230: par_no_VAR_Hubbard         stop   clean   rc=1    ok   Error: cannot read namelist &VAR_Hubbard from file parameters: end-of-file during read, unit -129, file /dss/d
+230: par_no_VAR_ham_name        stop   clean   rc=1    ok   Error: cannot read namelist &VAR_HAM_NAME from file parameters: end-of-file during read, unit 5, file /dss/dss
+230: par_truncated_in_QMC       stop   clean   rc=1    ok   Error: cannot read namelist &VAR_QMC from file parameters: end-of-file during read, unit 5, file /dss/dsshome1
+230: par_no_slash_QMC           stop   runs    rc=0    FAIL 
+230: par_unknown_key_QMC        stop   clean   rc=1    ok   Error: cannot read namelist &VAR_QMC from file parameters: invalid reference to variable in NAMELIST input, un
+230: par_unknown_key_Hubbard    stop   clean   rc=1    ok   Error: cannot read namelist &VAR_Hubbard from file parameters: invalid reference to variable in NAMELIST input
+230: par_L1_real                stop   runs    rc=0    FAIL 
+230: par_L1_huge                stop   clean   rc=1    ok   Error: cannot read namelist &VAR_lattice from file parameters: syntax error in NAMELIST input, unit -129, file
+230: par_Mz_int                 stop   clean   rc=1    ok   Error: cannot read namelist &VAR_Hubbard from file parameters: syntax error in NAMELIST input, unit -129, file
+230: par_ham_name_unknown       stop   clean   rc=6    ok   Hamiltonian Hubard not yet implemented!
+230: par_dup_key                run    runs    rc=0    ok   
+230: par_Beta_nan               stop   clean   rc=1    ok   Error: parameter Beta in &VAR_Model_Generic is NaN or Inf.
+230: par_Dtau_nan               stop   clean   rc=1    ok   Error: parameter Dtau in &VAR_Model_Generic is NaN or Inf.
+230: par_Theta_huge_proj        stop   clean   rc=6    ok   Ham_set error: Theta/Dtau is too large; the number of time slices must be below 5e8.
+230: par_Ltau_2                 stop   clean   rc=1    ok   Error: Ltau = 2 (must be 0 or 1).
+230: par_N_SUN_neg              stop   clean   rc=6    ok   Ham_set error: N_SUN was not set or has invalid value: -1
+230: par_N_FL_0                 stop   clean   rc=6    ok   Error in Hamiltonian setup
+230: par_L1_neg                 stop   clean   rc=1    ok   Generic error
+230: seeds_missing              stop   clean   rc=2    ok   Fields_in: unable to open <seeds>          29
+230: seeds_empty                stop   clean   rc=24   ok   
+230: seeds_garbage              stop   clean   rc=59   ok   forrtl: severe (59): list-directed I/O syntax error, unit 5, file /dss/dsshome1/0C/di38zuw/t94/fix/testsuite/t
+230: seeds_zero                 run    runs    rc=0    ok   
+230: seeds_huge                 stop   clean   rc=64   ok   forrtl: severe (64): input conversion error, unit 5, file /dss/dsshome1/0C/di38zuw/t94/fix/testsuite/tests/fuz
+230: confin_empty               stop   clean   rc=24   ok   
+230: confin_truncated           stop   clean   rc=24   ok   
+230: confin_garbage             stop   clean   rc=64   ok   forrtl: severe (64): input conversion error, unit 10, file /dss/dsshome1/0C/di38zuw/t94/fix/testsuite/tests/fu
+230: confin_field_0             stop   clean   rc=5    ok   Field I=1 nt=1value=(  0.00000E+00,  0.00000E+00) does not fit to type 2
+230: confin_field_3             stop   clean   rc=5    ok   Field I=1 nt=1value=(  3.00000E+00,  0.00000E+00) does not fit to type 2
+230: confin_field_neg2          run    runs    rc=0    ok   
+230: cont_ok_restart            run    runs    rc=0    ok   
+230: cont_field_nan             stop   clean   rc=5    ok   Field I=1 nt=1 is NaN or Inf
+230: confin_and_h5              stop   clean   rc=1    ok   ERROR: Both plain text configuration file confin_0 and HDF5 file confin_0.h5 exists.
+230: size_L1_1                  stop   clean   rc=1    ok   Generic error
+230: size_chain_L2_1            run    runs    rc=0    ok   
+230: size_Ltrot_1               run    runs    rc=0    ok   
+230: size_Ltrot_2e9             stop   clean   rc=6    ok   Ham_set error: Beta/Dtau is too large; the number of time slices must be below 5e8.
+230: FAILED: 2
+1/1 Test #230: 54-fuzz-baseline .................***Failed  Required regular expression not found. Regex=[FAILED: 0
+] 60.24 sec
+
+0% tests passed, 1 tests failed out of 1
+
+Total Test time (real) =  60.48 sec
+
+The following tests FAILED:
+	230 - 54-fuzz-baseline (Failed)
+Errors while running CTest
+Output from these tests are in: /dss/dsshome1/0C/di38zuw/t94/fix/testsuite/tests/Testing/Temporary/LastTest.log
+Use "--rerun-failed --output-on-failure" to re-run the failed cases verbosely.

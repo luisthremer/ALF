@@ -1,0 +1,34 @@
+UpdateCTestConfiguration  from :/dss/dsshome1/0C/di38zuw/t94/fix/testsuite/tests/DartConfiguration.tcl
+UpdateCTestConfiguration  from :/dss/dsshome1/0C/di38zuw/t94/fix/testsuite/tests/DartConfiguration.tcl
+Test project /dss/dsshome1/0C/di38zuw/t94/fix/testsuite/tests
+Constructing a list of tests
+Done constructing a list of tests
+Updating test list for fixtures
+Added 0 tests to meet fixture requirements
+Checking test dependency graph...
+Checking test dependency graph end
+test 138
+    Start 138: walkers-gate
+
+138: Test command: /dss/lrzsys/sys/spack/release/22.2.1/opt/x86_64/miniconda3/4.10.3-gcc-3vesgdq/bin/python3.9 "/dss/dsshome1/0C/di38zuw/t94/fix/testsuite/Lowrank.tests/../walkers/walker_gate.py" "/dss/dsshome1/0C/di38zuw/t94/fix/testsuite/Lowrank.tests/../.." "/dss/dsshome1/0C/di38zuw/t94/fix/testsuite/Lowrank.tests/../../Prog/ALF.out" "/dss/dsshome1/0C/di38zuw/t94/fix/testsuite/tests/Lowrank.tests/walkers_gate_runs" "--scenarios" "Hubbard_N_Leg_Ladder,Hubbard_Bilayer" "--gpu-build"
+138: Working Directory: /dss/dsshome1/0C/di38zuw/t94/fix/testsuite/tests/Lowrank.tests
+138: Test timeout computed to be: 900
+138: Traceback (most recent call last):
+138:   File "/dss/dsshome1/0C/di38zuw/t94/fix/testsuite/Lowrank.tests/../walkers/walker_gate.py", line 179, in <module>
+138:     main()
+138:   File "/dss/dsshome1/0C/di38zuw/t94/fix/testsuite/Lowrank.tests/../walkers/walker_gate.py", line 140, in main
+138:     if filecmp.cmp(os.path.join(W, "confout_1"), os.path.join(base, "S0", "confout_0"), shallow=False):
+138:   File "/dss/lrzsys/sys/spack/release/22.2.1/opt/x86_64/miniconda3/4.10.3-gcc-3vesgdq/lib/python3.9/filecmp.py", line 52, in cmp
+138:     s1 = _sig(os.stat(f1))
+138: FileNotFoundError: [Errno 2] No such file or directory: '/dss/dsshome1/0C/di38zuw/t94/fix/testsuite/tests/Lowrank.tests/walkers_gate_runs/Hubbard_N_Leg_Ladder/W/confout_1'
+1/1 Test #138: walkers-gate .....................***Failed  104.24 sec
+
+0% tests passed, 1 tests failed out of 1
+
+Total Test time (real) = 104.50 sec
+
+The following tests FAILED:
+	138 - walkers-gate (Failed)
+Errors while running CTest
+Output from these tests are in: /dss/dsshome1/0C/di38zuw/t94/fix/testsuite/tests/Testing/Temporary/LastTest.log
+Use "--rerun-failed --output-on-failure" to re-run the failed cases verbosely.

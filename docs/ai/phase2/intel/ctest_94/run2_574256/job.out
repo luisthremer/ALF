@@ -1,0 +1,29 @@
+start 1796754360 i20r01c05s10
+shard 3 rc=0 1796754427
+shard 6 rc=0 1796754442
+shard 2 rc=0 1796754444
+shard 4 rc=8 1796754462
+shard 0 rc=0 1796754594
+shard 7 rc=8 1796754769
+shard 1 rc=0 1796755532
+shard 5 rc=0 1796756381
+ctest end 1796756381
+100% tests passed, 0 tests failed out of 34
+Total Test time (real) = 233.70 sec
+100% tests passed, 0 tests failed out of 34
+Total Test time (real) = 1172.40 sec
+100% tests passed, 0 tests failed out of 34
+Total Test time (real) =  83.51 sec
+100% tests passed, 0 tests failed out of 34
+Total Test time (real) =  67.35 sec
+97% tests passed, 1 tests failed out of 34
+Total Test time (real) = 101.86 sec
+100% tests passed, 0 tests failed out of 34
+Total Test time (real) = 2020.73 sec
+100% tests passed, 0 tests failed out of 33
+Total Test time (real) =  82.20 sec
+97% tests passed, 1 tests failed out of 33
+Total Test time (real) = 409.33 sec
+29/34 Test #229: 54-fuzz-baseline .........................***Failed  Required regular expression not found. Regex=[FAILED: 0
+33/33 Test #264: exact-enum-vs-qmc .........................***Timeout 300.13 sec
+slurmstepd: error: *** JOB 574256 ON i20r01c05s10 CANCELLED AT 2026-12-08T20:25:13 DUE TO TIME LIMIT ***

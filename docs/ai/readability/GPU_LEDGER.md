@@ -253,3 +253,15 @@ sacct did not answer; durations from the start/end epochs and file times of the 
 | 2026-12-07 | (no Slurm, nohup, `flock ~/alf-gpu/gpu.lock`) | A30 (`ssh nividia`) | - | about 8.1 h | #59 round 6 at a9c4aa85: ctest 2928.8 s to 19:07, gate6 19:07-23:49 (builds, coverage, stats, variants, plants, ED plant), Z2_Matter 23:49-02:27 (9470 s) |
 
 #59 total: 60.11 GPU-h on SuperMUC (2.00 + 2.92 + 3.00 + 16.00 + 22.07 + 14.12; the A30 rows are not counted). SuperMUC total after #42 was 41.12; #55, #56, #58 add rows without a running total; with #59: 41.12 + 60.11 = 101.23 of 1000 plus the #55 / #56 / #58 rows.
+
+### Ticket #94 (Max 1550 testsuite build and ctest)
+
+sacct did not answer (connection to the accounting database timed out); durations from the start/end epochs in the job output; GPU-h = 4 x node-h (whole node booked). Builds ran on the login node (no allocation).
+
+| date | job | machine | GPU-h | node-h | what |
+|---|---|---|---|---|---|
+| 2026-12-08 | 574229 | SuperMUC-NG Ph2, partition test, 1 node (i20r01c01s06, 8 tiles) | 2.19 | 0.55 (1970 s) | #94 first full ctest of the AOT build (pvc) at c57f9152, 8 shards one per tile: 265 of 271 passed; failures 13-linalg, 42-...-walkers_gpu, walkers-gate, accel-startup (test bugs, T94-1), 54-fuzz-baseline (RG1), exact-enum-vs-qmc timeout (RG2) |
+| 2026-12-08 | 574230 | SuperMUC-NG Ph2, partition test, 1 node | 0.17 | 0.04 | #94 rerun of the failed tests alone (logs in `ctest_94/rerun_574230/`) |
+| 2026-12-08 | 574256 | SuperMUC-NG Ph2, partition test, 1 node (i20r01c05s10, 8 tiles) | 3.93 | 0.98 (59 min, time limit) | #94 full ctest after the test fixes (d9e76fbf): 268 of 270 passed, failures RG1 and RG2 only (ctest 2021 s); then exact-enum-vs-qmc alone on one tile, not finished after about 1520 s (cut by the time limit) |
+
+#94 total: 6.29 GPU-h (2.19 + 0.17 + 3.93). SuperMUC total: 101.23 (after #59) + the #55 / #56 / #58 rows + 6.29, well below 1000.

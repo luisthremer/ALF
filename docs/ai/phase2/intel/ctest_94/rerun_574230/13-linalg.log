@@ -1,0 +1,35 @@
+UpdateCTestConfiguration  from :/dss/dsshome1/0C/di38zuw/t94/fix/testsuite/tests/DartConfiguration.tcl
+UpdateCTestConfiguration  from :/dss/dsshome1/0C/di38zuw/t94/fix/testsuite/tests/DartConfiguration.tcl
+Test project /dss/dsshome1/0C/di38zuw/t94/fix/testsuite/tests
+Constructing a list of tests
+Done constructing a list of tests
+Updating test list for fixtures
+Added 0 tests to meet fixture requirements
+Checking test dependency graph...
+Checking test dependency graph end
+test 13
+    Start 13: 13-linalg
+
+13: Test command: /dss/dsshome1/0C/di38zuw/t94/fix/testsuite/tests/matmod.tests/13-linalg
+13: Working Directory: /dss/dsshome1/0C/di38zuw/t94/fix/testsuite/tests/matmod.tests
+13: Test timeout computed to be: 1500
+13:  FAIL: device zgemm
+13:  FAIL: device zgemm_cr
+13:  FAIL: device ztrsm
+13:  FAIL: device zgeqrf
+13:  FAIL: device zunmqr
+13:  FAIL: device zgetrf/zgetri
+13:  FAIL: device zqrpp
+13:  linalg_mod test:            7  failure(s)
+13: 1
+1/1 Test #13: 13-linalg ........................***Failed   30.31 sec
+
+0% tests passed, 1 tests failed out of 1
+
+Total Test time (real) =  30.57 sec
+
+The following tests FAILED:
+	 13 - 13-linalg (Failed)
+Errors while running CTest
+Output from these tests are in: /dss/dsshome1/0C/di38zuw/t94/fix/testsuite/tests/Testing/Temporary/LastTest.log
+Use "--rerun-failed --output-on-failure" to re-run the failed cases verbosely.

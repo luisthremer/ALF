@@ -1,0 +1,82 @@
+[HANDLER_OUTPUT] 
+Test project /dss/dsshome1/0C/di38zuw/t94/fix/testsuite/tests
+
+      Start   1: 1-diag-real-matrix
+ 1/34 Test   #1: 1-diag-real-matrix .......................   Passed   28.59 sec
+      Start   9: 9-inv-C1_test2
+ 2/34 Test   #9: 9-inv-C1_test2 ...........................   Passed    0.41 sec
+      Start  17: 11-Op-mmultR
+ 3/34 Test  #17: 11-Op-mmultR .............................   Passed    0.48 sec
+      Start  25: 20-qdrp
+ 4/34 Test  #25: 20-qdrp ..................................   Passed    0.45 sec
+      Start  33: 27-Op-mmultL-m1.F90
+ 5/34 Test  #33: 27-Op-mmultL-m1.F90 ......................   Passed    0.48 sec
+      Start  41: 35-Op-V-symm-fail
+ 6/34 Test  #41: 35-Op-V-symm-fail ........................   Passed    0.51 sec
+      Start  49: 36-Ham-smoke-Z2_Matter
+ 7/34 Test  #49: 36-Ham-smoke-Z2_Matter ...................   Passed    0.41 sec
+      Start  57: 70-S0-slice-local-Hubbard
+ 8/34 Test  #57: 70-S0-slice-local-Hubbard ................   Passed    0.52 sec
+      Start  65: 67-predefined-obs-lattice
+ 9/34 Test  #65: 67-predefined-obs-lattice ................   Passed    0.44 sec
+      Start  73: 64-trotter-slices-warn
+10/34 Test  #73: 64-trotter-slices-warn ...................   Passed    0.42 sec
+      Start  81: 43-prog-checks-fail-nwrap
+11/34 Test  #81: 43-prog-checks-fail-nwrap ................   Passed    0.38 sec
+      Start  89: 69-stab-dispatch-clean
+12/34 Test  #89: 69-stab-dispatch-clean ...................   Passed    0.46 sec
+      Start  97: 42-QMC-runtime-checks-fail-ntseq_start
+13/34 Test  #97: 42-QMC-runtime-checks-fail-ntseq_start ...   Passed    0.54 sec
+      Start 105: 42-QMC-runtime-checks-fail-hmc_sweeps
+14/34 Test #105: 42-QMC-runtime-checks-fail-hmc_sweeps ....   Passed    0.39 sec
+      Start 113: 45-unstable-threshold-bad-abc
+15/34 Test #113: 45-unstable-threshold-bad-abc ............   Passed    0.76 sec
+      Start 121: 50-make-lib-deps
+16/34 Test #121: 50-make-lib-deps .........................   Passed    2.88 sec
+      Start 129: 55-wf-overlap-control
+17/34 Test #129: 55-wf-overlap-control ....................   Passed    0.62 sec
+      Start 137: 62-rank-r-precision
+18/34 Test #137: 62-rank-r-precision ......................   Passed   60.42 sec
+      Start 145: gpu-state-experimental
+19/34 Test #145: gpu-state-experimental ...................   Passed    0.34 sec
+      Start 153: slot-local-device-delayed-up
+20/34 Test #153: slot-local-device-delayed-up .............   Passed    0.74 sec
+      Start 161: slot-forces-refuse
+21/34 Test #161: slot-forces-refuse .......................   Passed    0.96 sec
+      Start 169: gpu-stab-refdet
+22/34 Test #169: gpu-stab-refdet ..........................   Passed    0.67 sec
+      Start 177: gpu-obs-sq1s
+23/34 Test #177: gpu-obs-sq1s .............................   Passed    0.70 sec
+      Start 185: gpu-obs-kondo6
+24/34 Test #185: gpu-obs-kondo6 ...........................   Passed    0.74 sec
+      Start 193: gpu-obs-spheap
+25/34 Test #193: gpu-obs-spheap ...........................   Passed    1.00 sec
+      Start 201: gpu-obs-msf-sq2s
+26/34 Test #201: gpu-obs-msf-sq2s .........................   Passed    0.64 sec
+      Start 209: gpu-obs-msf-pvneg
+27/34 Test #209: gpu-obs-msf-pvneg ........................   Passed    0.87 sec
+      Start 217: gpu-obs-cover-Hubbard_Plain_Vanilla
+28/34 Test #217: gpu-obs-cover-Hubbard_Plain_Vanilla ......   Passed    0.56 sec
+      Start 225: gpu-obs-control-g
+29/34 Test #225: gpu-obs-control-g ........................   Passed    0.71 sec
+      Start 233: 57-fuzz-no-measurements
+30/34 Test #233: 57-fuzz-no-measurements ..................   Passed    5.88 sec
+      Start 241: accel-settings-read
+31/34 Test #241: accel-settings-read ......................   Passed    0.31 sec
+      Start 249: accel-config-allowed
+32/34 Test #249: accel-config-allowed .....................   Passed    0.32 sec
+      Start 257: accel-config-free-defaults
+33/34 Test #257: accel-config-free-defaults ...............   Passed    0.29 sec
+      Start 265: exact-enum-vs-qmc
+34/34 Test #265: exact-enum-vs-qmc ........................***Timeout 300.13 sec
+
+
+97% tests passed, 1 tests failed out of 34
+
+Total Test time (real) = 414.29 sec
+
+The following tests FAILED:
+	265 - exact-enum-vs-qmc (Timeout)
+[ERROR_MESSAGE] 
+Errors while running CTest
+

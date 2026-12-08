@@ -1,0 +1,73 @@
+Test project /dss/dsshome1/0C/di38zuw/t94/fix/testsuite/tests
+      Start   7: 7-inv_C_variable
+ 1/34 Test   #7: 7-inv_C_variable .........................   Passed   28.59 sec
+      Start  15: 9-Op-Phase
+ 2/34 Test  #15: 9-Op-Phase ...............................   Passed    0.40 sec
+      Start  23: 18-ul-update-matrices
+ 3/34 Test  #23: 18-ul-update-matrices ....................   Passed    0.71 sec
+      Start  31: 49-udv-det-phase
+ 4/34 Test  #31: 49-udv-det-phase .........................   Passed   13.99 sec
+      Start  39: 33-Op-equal
+ 5/34 Test  #39: 33-Op-equal ..............................   Passed    0.52 sec
+      Start  47: 36-Ham-smoke-tV
+ 6/34 Test  #47: 36-Ham-smoke-tV ..........................   Passed    0.39 sec
+      Start  55: 36-Ham-smoke-Spin_Peierls-N1-F2
+ 7/34 Test  #55: 36-Ham-smoke-Spin_Peierls-N1-F2 ..........   Passed    0.41 sec
+      Start  63: 40-walker
+ 8/34 Test  #63: 40-walker ................................   Passed    0.41 sec
+      Start  71: 63-terminate-flush
+ 9/34 Test  #71: 63-terminate-flush .......................   Passed    0.47 sec
+      Start  79: 43-prog-checks-fail-fieldnan
+10/34 Test  #79: 43-prog-checks-fail-fieldnan .............   Passed    0.37 sec
+      Start  87: 69-stab-dispatch-abort
+11/34 Test  #87: 69-stab-dispatch-abort ...................   Passed    0.44 sec
+      Start  95: 42-QMC-runtime-checks-fail-lobs_window
+12/34 Test  #95: 42-QMC-runtime-checks-fail-lobs_window ...   Passed    0.35 sec
+      Start 103: 42-QMC-runtime-checks-fail-hmc_dt
+13/34 Test #103: 42-QMC-runtime-checks-fail-hmc_dt ........   Passed    0.41 sec
+      Start 111: 45-unstable-threshold-1.0
+14/34 Test #111: 45-unstable-threshold-1.0 ................   Passed    0.37 sec
+      Start 119: 46-alf-exit-7
+15/34 Test #119: 46-alf-exit-7 ............................   Passed    0.33 sec
+      Start 127: h2-large-beta
+16/34 Test #127: h2-large-beta ............................   Passed    5.07 sec
+      Start 135: lowrank-compare-schemes
+17/34 Test #135: lowrank-compare-schemes ..................   Passed  1895.16 sec
+      Start 143: gpu-state-disable
+18/34 Test #143: gpu-state-disable ........................   Passed    0.65 sec
+      Start 151: slot-propagate-refuse
+19/34 Test #151: slot-propagate-refuse ....................   Passed    0.54 sec
+      Start 159: vxb-gate-mala
+20/34 Test #159: vxb-gate-mala ............................   Passed    0.54 sec
+      Start 167: device-memory-unit
+21/34 Test #167: device-memory-unit .......................   Passed    0.59 sec
+      Start 175: gpu-stab-untracked-lu
+22/34 Test #175: gpu-stab-untracked-lu ....................   Passed    1.46 sec
+      Start 183: gpu-obs-kondo
+23/34 Test #183: gpu-obs-kondo ............................   Passed    0.67 sec
+      Start 191: gpu-obs-spgarb
+24/34 Test #191: gpu-obs-spgarb ...........................   Passed    0.73 sec
+      Start 199: gpu-obs-z2
+25/34 Test #199: gpu-obs-z2 ...............................   Passed    0.62 sec
+      Start 207: gpu-obs-msf-sp
+26/34 Test #207: gpu-obs-msf-sp ...........................   Passed    0.51 sec
+      Start 215: gpu-obs-cover-Kondo
+27/34 Test #215: gpu-obs-cover-Kondo ......................   Passed    0.48 sec
+      Start 223: gpu-obs-cover-Kondo-N6-F1
+28/34 Test #223: gpu-obs-cover-Kondo-N6-F1 ................   Passed    0.60 sec
+      Start 231: 55-fuzz-model-params
+29/34 Test #231: 55-fuzz-model-params .....................   Passed    5.82 sec
+      Start 239: variant-blocks
+30/34 Test #239: variant-blocks ...........................   Passed    0.16 sec
+      Start 247: accel-config-experimental
+31/34 Test #247: accel-config-experimental ................   Passed    0.45 sec
+      Start 255: accel-config-free-allowed
+32/34 Test #255: accel-config-free-allowed ................   Passed    0.32 sec
+      Start 263: exact-u0-control-mu
+33/34 Test #263: exact-u0-control-mu ......................   Passed    6.02 sec
+      Start 271: exact-global-move-control
+34/34 Test #271: exact-global-move-control ................   Passed    0.57 sec
+
+100% tests passed, 0 tests failed out of 34
+
+Total Test time (real) = 1969.28 sec

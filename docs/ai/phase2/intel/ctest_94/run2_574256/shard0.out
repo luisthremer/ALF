@@ -1,0 +1,73 @@
+Test project /dss/dsshome1/0C/di38zuw/t94/fix/testsuite/tests
+      Start   1: 1-diag-real-matrix
+ 1/34 Test   #1: 1-diag-real-matrix .......................   Passed   28.43 sec
+      Start   9: 9-inv-C1_test2
+ 2/34 Test   #9: 9-inv-C1_test2 ...........................   Passed    0.47 sec
+      Start  17: 11-Op-mmultR
+ 3/34 Test  #17: 11-Op-mmultR .............................   Passed    0.67 sec
+      Start  25: 20-qdrp
+ 4/34 Test  #25: 20-qdrp ..................................   Passed    0.57 sec
+      Start  33: 27-Op-mmultL-m1.F90
+ 5/34 Test  #33: 27-Op-mmultL-m1.F90 ......................   Passed    0.72 sec
+      Start  41: 35-Op-V-symm-fail
+ 6/34 Test  #41: 35-Op-V-symm-fail ........................   Passed    0.65 sec
+      Start  49: 36-Ham-smoke-Z2_Matter
+ 7/34 Test  #49: 36-Ham-smoke-Z2_Matter ...................   Passed    0.51 sec
+      Start  57: 70-S0-slice-local-Hubbard
+ 8/34 Test  #57: 70-S0-slice-local-Hubbard ................   Passed    0.49 sec
+      Start  65: 67-predefined-obs-lattice
+ 9/34 Test  #65: 67-predefined-obs-lattice ................   Passed    0.48 sec
+      Start  73: 64-trotter-slices-warn
+10/34 Test  #73: 64-trotter-slices-warn ...................   Passed    0.34 sec
+      Start  81: 43-prog-checks-fail-nwrap
+11/34 Test  #81: 43-prog-checks-fail-nwrap ................   Passed    0.34 sec
+      Start  89: 69-stab-dispatch-clean
+12/34 Test  #89: 69-stab-dispatch-clean ...................   Passed    0.49 sec
+      Start  97: 42-QMC-runtime-checks-fail-ntseq_start
+13/34 Test  #97: 42-QMC-runtime-checks-fail-ntseq_start ...   Passed    0.37 sec
+      Start 105: 42-QMC-runtime-checks-fail-hmc_sweeps
+14/34 Test #105: 42-QMC-runtime-checks-fail-hmc_sweeps ....   Passed    0.36 sec
+      Start 113: 45-unstable-threshold-bad--1
+15/34 Test #113: 45-unstable-threshold-bad--1 .............   Passed    0.51 sec
+      Start 121: 55-make-compiler-two-words
+16/34 Test #121: 55-make-compiler-two-words ...............   Passed    0.05 sec
+      Start 129: 1-maxent-kernel-overflow
+17/34 Test #129: 1-maxent-kernel-overflow .................   Passed    0.51 sec
+      Start 137: walkers-gate
+18/34 Test #137: walkers-gate .............................   Passed    2.98 sec
+      Start 145: gpu-state-debug-in-production
+19/34 Test #145: gpu-state-debug-in-production ............   Passed    0.37 sec
+      Start 153: slot-local-device-submatrix-up
+20/34 Test #153: slot-local-device-submatrix-up ...........   Passed    2.09 sec
+      Start 161: slot-sync-refuse
+21/34 Test #161: slot-sync-refuse .........................   Passed    2.31 sec
+      Start 169: gpu-stab-refdet-3200
+22/34 Test #169: gpu-stab-refdet-3200 .....................   Passed    3.29 sec
+      Start 177: gpu-obs-sq2
+23/34 Test #177: gpu-obs-sq2 ..............................   Passed    2.37 sec
+      Start 185: gpu-obs-kondo8
+24/34 Test #185: gpu-obs-kondo8 ...........................   Passed    0.82 sec
+      Start 193: gpu-obs-sq2hheap
+25/34 Test #193: gpu-obs-sq2hheap .........................   Passed    1.11 sec
+      Start 201: gpu-obs-msf-sq2h
+26/34 Test #201: gpu-obs-msf-sq2h .........................   Passed    0.85 sec
+      Start 209: gpu-obs-msf-off-sq2s
+27/34 Test #209: gpu-obs-msf-off-sq2s .....................   Passed    0.77 sec
+      Start 217: gpu-obs-cover-tV
+28/34 Test #217: gpu-obs-cover-tV .........................   Passed    0.58 sec
+      Start 225: kernel-table
+29/34 Test #225: kernel-table .............................   Passed    2.25 sec
+      Start 233: 60-fuzz-confin-size
+30/34 Test #233: 60-fuzz-confin-size ......................   Passed    6.51 sec
+      Start 241: env-reads
+31/34 Test #241: env-reads ................................   Passed    1.33 sec
+      Start 249: accel-config-defaults
+32/34 Test #249: accel-config-defaults ....................   Passed    0.38 sec
+      Start 257: accel-backend
+33/34 Test #257: accel-backend ............................   Passed    0.62 sec
+      Start 265: exact-enum-control-U
+34/34 Test #265: exact-enum-control-U .....................   Passed  167.31 sec
+
+100% tests passed, 0 tests failed out of 34
+
+Total Test time (real) = 233.70 sec

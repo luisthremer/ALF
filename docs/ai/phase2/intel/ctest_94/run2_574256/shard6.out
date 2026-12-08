@@ -1,0 +1,71 @@
+Test project /dss/dsshome1/0C/di38zuw/t94/fix/testsuite/tests
+      Start   7: 7-inv_C_variable
+ 1/33 Test   #7: 7-inv_C_variable .........................   Passed   28.42 sec
+      Start  15: 9-Op-Phase
+ 2/33 Test  #15: 9-Op-Phase ...............................   Passed    0.42 sec
+      Start  23: 18-ul-update-matrices
+ 3/33 Test  #23: 18-ul-update-matrices ....................   Passed    0.86 sec
+      Start  31: 49-udv-det-phase
+ 4/33 Test  #31: 49-udv-det-phase .........................   Passed   13.64 sec
+      Start  39: 33-Op-equal
+ 5/33 Test  #39: 33-Op-equal ..............................   Passed    0.56 sec
+      Start  47: 36-Ham-smoke-tV
+ 6/33 Test  #47: 36-Ham-smoke-tV ..........................   Passed    0.46 sec
+      Start  55: 36-Ham-smoke-Spin_Peierls-N1-F2
+ 7/33 Test  #55: 36-Ham-smoke-Spin_Peierls-N1-F2 ..........   Passed    0.48 sec
+      Start  63: 40-walker
+ 8/33 Test  #63: 40-walker ................................   Passed    0.43 sec
+      Start  71: 63-terminate-flush
+ 9/33 Test  #71: 63-terminate-flush .......................   Passed    0.45 sec
+      Start  79: 43-prog-checks-fail-fieldnan
+10/33 Test  #79: 43-prog-checks-fail-fieldnan .............   Passed    0.37 sec
+      Start  87: 69-stab-dispatch-abort
+11/33 Test  #87: 69-stab-dispatch-abort ...................   Passed    0.46 sec
+      Start  95: 42-QMC-runtime-checks-fail-lobs_window
+12/33 Test  #95: 42-QMC-runtime-checks-fail-lobs_window ...   Passed    0.33 sec
+      Start 103: 42-QMC-runtime-checks-fail-hmc_dt
+13/33 Test #103: 42-QMC-runtime-checks-fail-hmc_dt ........   Passed    0.36 sec
+      Start 111: 45-unstable-threshold-0.25
+14/33 Test #111: 45-unstable-threshold-0.25 ...............   Passed    0.37 sec
+      Start 119: 47-trace-updates
+15/33 Test #119: 47-trace-updates .........................   Passed    0.50 sec
+      Start 127: 55-wf-overlap
+16/33 Test #127: 55-wf-overlap ............................   Passed    0.56 sec
+      Start 135: 52-global-tau-range
+17/33 Test #135: 52-global-tau-range ......................   Passed   11.89 sec
+      Start 143: gpu-state-env-refused
+18/33 Test #143: gpu-state-env-refused ....................   Passed    0.38 sec
+      Start 151: slot-local-device-standard-up
+19/33 Test #151: slot-local-device-standard-up ............   Passed    0.67 sec
+      Start 159: slot-forces
+20/33 Test #159: slot-forces ..............................   Passed    1.43 sec
+      Start 167: gpu-stab-phase
+21/33 Test #167: gpu-stab-phase ...........................   Passed    0.44 sec
+      Start 175: gpu-obs-sq1
+22/33 Test #175: gpu-obs-sq1 ..............................   Passed    0.81 sec
+      Start 183: gpu-obs-kondo4
+23/33 Test #183: gpu-obs-kondo4 ...........................   Passed    0.80 sec
+      Start 191: gpu-obs-kondoheap
+24/33 Test #191: gpu-obs-kondoheap ........................   Passed    1.26 sec
+      Start 199: gpu-obs-msf-sq1s
+25/33 Test #199: gpu-obs-msf-sq1s .........................   Passed    0.72 sec
+      Start 207: gpu-obs-msf-pv
+26/33 Test #207: gpu-obs-msf-pv ...........................   Passed    0.80 sec
+      Start 215: gpu-obs-cover-Hubbard
+27/33 Test #215: gpu-obs-cover-Hubbard ....................   Passed    0.60 sec
+      Start 223: gpu-obs-cover-Kondo-N8-F1
+28/33 Test #223: gpu-obs-cover-Kondo-N8-F1 ................   Passed    0.62 sec
+      Start 231: 56-fuzz-qmc-params
+29/33 Test #231: 56-fuzz-qmc-params .......................   Passed    6.88 sec
+      Start 239: library-layers
+30/33 Test #239: library-layers ...........................   Passed    0.15 sec
+      Start 247: accel-config-allow-bad
+31/33 Test #247: accel-config-allow-bad ...................   Passed    0.34 sec
+      Start 255: accel-config-default-undeclared
+32/33 Test #255: accel-config-default-undeclared ..........   Passed    0.33 sec
+      Start 263: exact-u0-control-beta
+33/33 Test #263: exact-u0-control-beta ....................   Passed    5.36 sec
+
+100% tests passed, 0 tests failed out of 33
+
+Total Test time (real) =  82.20 sec

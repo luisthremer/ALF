@@ -1,0 +1,75 @@
+[HANDLER_OUTPUT] 
+Test project /dss/dsshome1/0C/di38zuw/t94/fix/testsuite/tests
+
+      Start   2: 2-inv-r0
+ 1/34 Test   #2: 2-inv-r0 ......................................   Passed   28.43 sec
+      Start  10: 10-initd_C
+ 2/34 Test  #10: 10-initd_C ....................................   Passed    0.41 sec
+      Start  18: 13-Op-Wrapup
+ 3/34 Test  #18: 13-Op-Wrapup ..................................   Passed    0.52 sec
+      Start  26: 21-Op-make
+ 4/34 Test  #26: 21-Op-make ....................................   Passed    0.67 sec
+      Start  34: 28-Op-validate
+ 5/34 Test  #34: 28-Op-validate ................................   Passed    0.61 sec
+      Start  42: 53-Op-V-symm-fast
+ 6/34 Test  #42: 53-Op-V-symm-fast .............................   Passed    0.79 sec
+      Start  50: 36-Ham-smoke-Spin_Peierls
+ 7/34 Test  #50: 36-Ham-smoke-Spin_Peierls .....................   Passed    0.50 sec
+      Start  58: 70-S0-slice-local-Hubbard_Plain_Vanilla
+ 8/34 Test  #58: 70-S0-slice-local-Hubbard_Plain_Vanilla .......   Passed    0.49 sec
+      Start  66: 68-entanglement
+ 9/34 Test  #66: 68-entanglement ...............................   Passed    0.43 sec
+      Start  74: 64-trotter-slices-zero
+10/34 Test  #74: 64-trotter-slices-zero ........................   Passed    0.35 sec
+      Start  82: 43-prog-checks-fail-scale
+11/34 Test  #82: 43-prog-checks-fail-scale .....................   Passed    0.36 sec
+      Start  90: 37-QMC-runtime-var
+12/34 Test  #90: 37-QMC-runtime-var ............................   Passed    0.53 sec
+      Start  98: 42-QMC-runtime-checks-fail-ntseq_end
+13/34 Test  #98: 42-QMC-runtime-checks-fail-ntseq_end ..........   Passed    0.38 sec
+      Start 106: 42-QMC-runtime-checks-fail-walkers_langevin
+14/34 Test #106: 42-QMC-runtime-checks-fail-walkers_langevin ...   Passed    0.35 sec
+      Start 114: 45-unstable-threshold-bad-0
+15/34 Test #114: 45-unstable-threshold-bad-0 ...................   Passed    0.59 sec
+      Start 122: 51-precision-green-warning-large
+16/34 Test #122: 51-precision-green-warning-large ..............   Passed    0.54 sec
+      Start 130: 36-lowrank-unit
+17/34 Test #130: 36-lowrank-unit ...............................   Passed    2.58 sec
+      Start 138: cgr-phase-e2e
+18/34 Test #138: cgr-phase-e2e .................................   Passed   16.17 sec
+      Start 146: gpu-state-cgr-lu-refused
+19/34 Test #146: gpu-state-cgr-lu-refused ......................   Passed    0.37 sec
+      Start 154: slot-local-device-standard-down
+20/34 Test #154: slot-local-device-standard-down ...............   Passed    0.67 sec
+      Start 162: slot-stab-su2
+21/34 Test #162: slot-stab-su2 .................................   Passed    1.24 sec
+      Start 170: gpu-stab-bgs-nb4
+22/34 Test #170: gpu-stab-bgs-nb4 ..............................   Passed    1.99 sec
+      Start 178: gpu-obs-sq2s
+23/34 Test #178: gpu-obs-sq2s ..................................   Passed    0.75 sec
+      Start 186: gpu-obs-tv
+24/34 Test #186: gpu-obs-tv ....................................   Passed    0.74 sec
+      Start 194: gpu-obs-pv
+25/34 Test #194: gpu-obs-pv ....................................   Passed    0.82 sec
+      Start 202: gpu-obs-msf-bil2
+26/34 Test #202: gpu-obs-msf-bil2 ..............................   Passed    0.80 sec
+      Start 210: gpu-obs-msf-nosymm-sq2
+27/34 Test #210: gpu-obs-msf-nosymm-sq2 ........................   Passed    0.79 sec
+      Start 218: gpu-obs-cover-LRC
+28/34 Test #218: gpu-obs-cover-LRC .............................   Passed    0.66 sec
+      Start 226: gpu-state-e2e
+29/34 Test #226: gpu-state-e2e .................................   Passed  920.75 sec
+      Start 234: 62-fuzz-param-edges
+30/34 Test #234: 62-fuzz-param-edges ...........................   Passed   51.39 sec
+      Start 242: device-memory
+31/34 Test #242: device-memory .................................   Passed    3.03 sec
+      Start 250: accel-config-free-experimental
+32/34 Test #250: accel-config-free-experimental ................   Passed    0.48 sec
+      Start 258: accel-startup
+33/34 Test #258: accel-startup .................................   Passed  132.75 sec
+      Start 266: exact-fixed-config
+34/34 Test #266: exact-fixed-config ............................   Passed    0.43 sec
+
+100% tests passed, 0 tests failed out of 34
+
+Total Test time (real) = 1172.40 sec

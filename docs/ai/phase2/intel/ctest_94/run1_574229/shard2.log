@@ -1,0 +1,205 @@
+[HANDLER_OUTPUT] 
+Test project /dss/dsshome1/0C/di38zuw/t94/fix/testsuite/tests
+
+      Start   3: 3-inv-R-variable
+ 1/34 Test   #3: 3-inv-R-variable .........................   Passed   28.59 sec
+      Start  11: 11-UDV-C
+ 2/34 Test  #11: 11-UDV-C .................................   Passed    0.53 sec
+      Start  19: 14-Op-Wrapdo
+ 3/34 Test  #19: 14-Op-Wrapdo .............................   Passed    0.52 sec
+      Start  27: 22-sl-mat-mults
+ 4/34 Test  #27: 22-sl-mat-mults ..........................   Passed    0.40 sec
+      Start  35: 29-Op-validate-hermitian-fail
+ 5/34 Test  #35: 29-Op-validate-hermitian-fail ............   Passed    0.39 sec
+      Start  43: 54-qdrp-prepivot
+ 6/34 Test  #43: 54-qdrp-prepivot .........................   Passed    0.52 sec
+      Start  51: 36-Ham-smoke-Spin_Peierls-N2-F1
+ 7/34 Test  #51: 36-Ham-smoke-Spin_Peierls-N2-F1 ..........   Passed    0.44 sec
+      Start  59: 70-S0-slice-local-tV
+ 8/34 Test  #59: 70-S0-slice-local-tV .....................   Passed    0.47 sec
+      Start  67: slot-measure-plain
+ 9/34 Test  #67: slot-measure-plain .......................   Passed    0.58 sec
+      Start  75: 64-trotter-slices-tiny
+10/34 Test  #75: 64-trotter-slices-tiny ...................   Passed    0.36 sec
+      Start  83: 44-Hubbard-pot-weights-Bilayer_square
+11/34 Test  #83: 44-Hubbard-pot-weights-Bilayer_square ....   Passed    0.71 sec
+      Start  91: 38-QMC-runtime-lock-fail
+12/34 Test  #91: 38-QMC-runtime-lock-fail .................   Passed    0.57 sec
+      Start  99: 42-QMC-runtime-checks-fail-ltau
+13/34 Test  #99: 42-QMC-runtime-checks-fail-ltau ..........   Passed    0.40 sec
+      Start 107: 42-QMC-runtime-checks-fail-walkers_gpu
+14/34 Test #107: 42-QMC-runtime-checks-fail-walkers_gpu ...***Failed  Required regular expression not found. Regex=[N_walkers > 1 is not supported \(yet\) in GPU=amd/intel builds
+]  0.45 sec
+ valid values accepted
+ ERROR: invalid value did not terminate
+
+      Start 115: 45-unstable-threshold-bad-0
+15/34 Test #115: 45-unstable-threshold-bad-0 ..............   Passed    0.37 sec
+      Start 123: 51-precision-green-warning-large
+16/34 Test #123: 51-precision-green-warning-large .........   Passed    0.52 sec
+      Start 131: 36-lowrank-unit
+17/34 Test #131: 36-lowrank-unit ..........................   Passed    2.48 sec
+      Start 139: cgr-phase-e2e
+18/34 Test #139: cgr-phase-e2e ............................   Passed   22.84 sec
+      Start 147: gpu-state-cgr-lu-refused
+19/34 Test #147: gpu-state-cgr-lu-refused .................   Passed    0.33 sec
+      Start 155: slot-local-device-standard-down
+20/34 Test #155: slot-local-device-standard-down ..........   Passed    0.57 sec
+      Start 163: slot-stab-su2
+21/34 Test #163: slot-stab-su2 ............................   Passed    1.43 sec
+      Start 171: gpu-stab-bgs-nb4
+22/34 Test #171: gpu-stab-bgs-nb4 .........................   Passed    1.96 sec
+      Start 179: gpu-obs-sq2s
+23/34 Test #179: gpu-obs-sq2s .............................   Passed    0.66 sec
+      Start 187: gpu-obs-tv
+24/34 Test #187: gpu-obs-tv ...............................   Passed    0.72 sec
+      Start 195: gpu-obs-pv
+25/34 Test #195: gpu-obs-pv ...............................   Passed    0.63 sec
+      Start 203: gpu-obs-msf-bil2
+26/34 Test #203: gpu-obs-msf-bil2 .........................   Passed    0.77 sec
+      Start 211: gpu-obs-msf-nosymm-sq2
+27/34 Test #211: gpu-obs-msf-nosymm-sq2 ...................   Passed    0.68 sec
+      Start 219: gpu-obs-cover-LRC
+28/34 Test #219: gpu-obs-cover-LRC ........................   Passed    0.52 sec
+      Start 227: gpu-state-e2e
+29/34 Test #227: gpu-state-e2e ............................   Passed  811.93 sec
+      Start 235: 62-fuzz-param-edges
+30/34 Test #235: 62-fuzz-param-edges ......................   Passed   43.14 sec
+      Start 243: device-memory
+31/34 Test #243: device-memory ............................   Passed    1.81 sec
+      Start 251: accel-config-free-experimental
+32/34 Test #251: accel-config-free-experimental ...........   Passed    0.46 sec
+      Start 259: accel-startup
+33/34 Test #259: accel-startup ............................***Failed  Required regular expression not found. Regex=[FAILED: 0
+]127.76 sec
+machine-selfcheck-clean ok
+machine-selfcheck-dropped ok
+machine-selfcheck-value-changed ok
+machine-selfcheck-untuned-source ok
+machine-content-SuperMUC-NG-Phase2 ok
+machine-content-A30  ok
+unknown-name         FAIL (rc 1, expected stop, message missing)
+  ---- output (last 15 lines) ----
+  ALF Copyright (C) 2016 - 2026 The ALF project contributors
+   This Program comes with ABSOLUTELY NO WARRANTY; for details see license.GPL
+   This is free software, and you are welcome to redistribute it under certain conditions.
+   Error: acceleration file accel, line 2: unknown setting N_dalay (known: allow_experimental, sycl_obscorr, sycl_asyncblk, sycl_blkfuse, sycl_blkpf, Sequential_scheme, N_delay, cgr_phase, gpu_stab_bgs, gpu_stab_bgs_nb, gpu_stab_bgs_cgr, stab_scheme, time_displaced, walker_group_size, gpu_disable, coverage_strict, gpu_tl, gpu_tr, gpu_vb, gpu_hopd, gpu_vxb, gpu_vxb_host, gpu_vxb_m, gpu_vxb_nt, gpu_vxb_nat, gpu_hostft, gpu_meas_symm_fact, langevin_forces, walker_sync, propagate_slice, measure)
+   accel_config_mod.F90 (684):
+   Generic error                                                                                       
+   Terminating program
+  1
+   START TIME: 2026-12-08T19:02:05.204+01:00
+out-of-range         ok
+unused-by-variant    ok
+unknown-variant      ok
+wrong-type           ok
+set-twice            ok
+no-equal-sign        ok
+no-group             ok
+no-end               ok
+missing-file         ok
+old-key-in-VAR_QMC   ok
+no-hint-other-group  ok
+long-line            ok
+line-at-limit        ok
+long-line-value      ok
+crlf-at-limit        ok
+crlf-over-limit      ok
+no-hint-after-end    ok
+no-hint-after-slash  ok
+hint-before-end      ok
+cgr-lu-experimental  ok
+cgr-lu-allowed       ok
+cgr-unknown-variant  ok
+threshold-bad        ok
+threshold-ok         ok
+untuned-defaults     ok
+from-file            ok
+stab-scheme-default  ok
+stab-scheme-file     ok
+stab-scheme-unknown  ok
+walker-group-default ok
+walker-group-not-divisor ok
+machine-A30          ok
+machine-Helma        ok
+machine-SuperMUC-NG-Phase2 ok
+gpu-tl-experimental  ok
+gpu-tl-allowed       ok
+gpu-tl-range         ok
+gpu-vxb-nat-range    ok
+gpu-hostft-stable    ok
+gpu-disable          ok
+propagate-default-gpu ok
+propagate-host-gpu-on ok
+propagate-host-gpu-off ok
+forces-default-gpu   ok
+forces-host-gpu-on   ok
+sync-host-gpu-on     ok
+forces-host-gpu-off  ok
+propagate-noop-experimental ok
+propagate-noop-allowed ok
+measure-default-gpu  ok
+measure-host-gpu-on  ok
+time-displaced-default-gpu ok
+time-displaced-host-gpu ok
+walker-group-gpu-on  ok
+walker-group-gpu-off FAIL (rc 1, expected run, message found)
+  ---- output (last 15 lines) ----
+   gpu_tr               = 2                    (untuned default) experimental
+   gpu_vb               = 8                    (untuned default) experimental
+   gpu_hopd             = .false.              (untuned default) experimental
+   gpu_vxb              = .true.               (untuned default) experimental
+   gpu_vxb_host         = ""                   (untuned default)
+   gpu_vxb_m            = 0                    (untuned default) experimental
+   gpu_vxb_nt           = 0                    (untuned default) experimental
+   gpu_vxb_nat          = -1                   (untuned default) experimental
+   gpu_hostft           = .false.              (untuned default)
+   gpu_meas_symm_fact   = .false.              (untuned default)
+   langevin_forces      = openmp_offload       (untuned default)
+   walker_sync          = openmp_offload       (untuned default)
+   propagate_slice      = openmp_offload       (untuned default)
+   measure              = openmp_offload       (untuned default)
+   ----------------------------------------------------------------------
+coverage-report-gpu  ok
+coverage-gpu-disable-rows ok
+coverage-strict-clean ok
+coverage-host-measure-reported ok
+coverage-strict-host-measure ok
+coverage-global-moves-reported ok
+coverage-strict-global-moves ok
+coverage-strict-time-displaced-host ok
+coverage-strict-hostft-assisted ok
+coverage-qr-bgs-assisted ok
+coverage-qr-bgs-off  ok
+vxb-host-no-effect   ok
+vxb-host-other-model ok
+coverage-strict-gpu-disable ok
+debug-in-production  ok
+production-quiet     ok
+env-replay-moved     ok
+env-fault-moved      ok
+env-gpu-debug-removed ok
+env-count-moved      ok
+env-long-value-moved ok
+env-alf_gpu_disable-moved ok
+env-alf_gpu_tl-moved ok
+env-alf_gpu_vxb_nat-moved ok
+env-alf_cgr_lu-moved ok
+env-alf_gpu_cgr_lu-moved ok
+env-alf_shm_chunk_size_gb-moved ok
+env-alf_unstable_threshold-moved ok
+FAILED: 2
+
+      Start 267: exact-fixed-config
+34/34 Test #267: exact-fixed-config .......................   Passed    0.45 sec
+
+94% tests passed, 2 tests failed out of 34
+
+Total Test time (real) = 1055.16 sec
+
+The following tests FAILED:
+	107 - 42-QMC-runtime-checks-fail-walkers_gpu (Failed)
+	259 - accel-startup (Failed)
+[ERROR_MESSAGE] 
+Errors while running CTest
+

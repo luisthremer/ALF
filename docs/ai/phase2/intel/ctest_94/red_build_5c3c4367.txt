@@ -1,0 +1,19 @@
+# red: base 5c3c4367, configure.sh SUPERMUCNG2 noMPI GPU=intel, ALF_INTEL_AOT=pvc, login node login22, cmake/3.30.0, module intel/2025.3.0 (ifx 2025.3)
+make rc=0
+cmake rc=0
+testsuite build rc=2
+BUILD_DONE
+[  8%] Building Fortran object matmod.tests/CMakeFiles/14-det-phase.dir/14-det-phase.F90.o
+ifx: error #10236: File not found: 'pvc'
+ifx: error #10236: File not found: 'pvc'
+ifx: error #10236: File not found: 'pvc'
+ifx: error #10236: File not found: 'pvc'
+ifx: error #10236: File not found: 'pvc'
+ifx: error #10236: File not found: 'pvc'
+ifx: error #10236: File not found: 'pvc'
+ifx: error #10236: File not found: 'pvc'
+ifx: error #10236: File not found: 'pvc'
+ifx: error #10236: File not found: 'pvc'
+ifx: error #10236: File not found: 'pvc'
+...
+occurrences of File not found pvc: 16

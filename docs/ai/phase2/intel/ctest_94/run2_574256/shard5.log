@@ -1,0 +1,75 @@
+[HANDLER_OUTPUT] 
+Test project /dss/dsshome1/0C/di38zuw/t94/fix/testsuite/tests
+
+      Start   6: 6-inv_C
+ 1/34 Test   #6: 6-inv_C .....................................   Passed   28.43 sec
+      Start  14: 14-det-phase
+ 2/34 Test  #14: 14-det-phase ................................   Passed    0.54 sec
+      Start  22: 17-solve-extended-system
+ 3/34 Test  #22: 17-solve-extended-system ....................   Passed    0.46 sec
+      Start  30: 25-assign-UDV-state
+ 4/34 Test  #30: 25-assign-UDV-state .........................   Passed    0.59 sec
+      Start  38: 32-Op-validate-1x1-fail
+ 5/34 Test  #38: 32-Op-validate-1x1-fail .....................   Passed    0.36 sec
+      Start  46: 36-Ham-smoke-Hubbard_Plain_Vanilla
+ 6/34 Test  #46: 36-Ham-smoke-Hubbard_Plain_Vanilla ..........   Passed    0.68 sec
+      Start  54: 36-Ham-smoke-Spin_Peierls-N4-F1
+ 7/34 Test  #54: 36-Ham-smoke-Spin_Peierls-N4-F1 .............   Passed    0.51 sec
+      Start  62: 70-S0-slice-local-Spin_Peierls
+ 8/34 Test  #62: 70-S0-slice-local-Spin_Peierls ..............   Passed    0.53 sec
+      Start  70: slot-measure-symm-recon
+ 9/34 Test  #70: slot-measure-symm-recon .....................   Passed    0.51 sec
+      Start  78: 43-prog-checks-fail-field0
+10/34 Test  #78: 43-prog-checks-fail-field0 ..................   Passed    0.58 sec
+      Start  86: 69-stab-dispatch-layout
+11/34 Test  #86: 69-stab-dispatch-layout .....................   Passed    0.60 sec
+      Start  94: 42-QMC-runtime-checks-fail-projector
+12/34 Test  #94: 42-QMC-runtime-checks-fail-projector ........   Passed    0.54 sec
+      Start 102: 42-QMC-runtime-checks-fail-langevin_force
+13/34 Test #102: 42-QMC-runtime-checks-fail-langevin_force ...   Passed    0.39 sec
+      Start 110: 45-unstable-threshold-1.0
+14/34 Test #110: 45-unstable-threshold-1.0 ...................   Passed    0.42 sec
+      Start 118: 46-alf-exit-7
+15/34 Test #118: 46-alf-exit-7 ...............................   Passed    0.38 sec
+      Start 126: h2-large-beta
+16/34 Test #126: h2-large-beta ...............................   Passed    8.38 sec
+      Start 134: lowrank-compare-schemes
+17/34 Test #134: lowrank-compare-schemes .....................   Passed  1954.70 sec
+      Start 142: gpu-state-disable
+18/34 Test #142: gpu-state-disable ...........................   Passed    0.68 sec
+      Start 150: slot-propagate-refuse
+19/34 Test #150: slot-propagate-refuse .......................   Passed    0.53 sec
+      Start 158: vxb-gate-mala
+20/34 Test #158: vxb-gate-mala ...............................   Passed    0.70 sec
+      Start 166: device-memory-unit
+21/34 Test #166: device-memory-unit ..........................   Passed    0.57 sec
+      Start 174: gpu-stab-untracked-lu
+22/34 Test #174: gpu-stab-untracked-lu .......................   Passed    1.63 sec
+      Start 182: gpu-obs-kondo
+23/34 Test #182: gpu-obs-kondo ...............................   Passed    0.76 sec
+      Start 190: gpu-obs-spgarb
+24/34 Test #190: gpu-obs-spgarb ..............................   Passed    0.83 sec
+      Start 198: gpu-obs-z2
+25/34 Test #198: gpu-obs-z2 ..................................   Passed    0.76 sec
+      Start 206: gpu-obs-msf-sp
+26/34 Test #206: gpu-obs-msf-sp ..............................   Passed    0.62 sec
+      Start 214: gpu-obs-cover-Kondo
+27/34 Test #214: gpu-obs-cover-Kondo .........................   Passed    0.69 sec
+      Start 222: gpu-obs-cover-Kondo-N6-F1
+28/34 Test #222: gpu-obs-cover-Kondo-N6-F1 ...................   Passed    0.66 sec
+      Start 230: 55-fuzz-model-params
+29/34 Test #230: 55-fuzz-model-params ........................   Passed    6.73 sec
+      Start 238: variant-blocks
+30/34 Test #238: variant-blocks ..............................   Passed    0.08 sec
+      Start 246: accel-config-experimental
+31/34 Test #246: accel-config-experimental ...................   Passed    0.37 sec
+      Start 254: accel-config-free-allowed
+32/34 Test #254: accel-config-free-allowed ...................   Passed    0.31 sec
+      Start 262: exact-u0-control-mu
+33/34 Test #262: exact-u0-control-mu .........................   Passed    5.59 sec
+      Start 270: exact-global-move-control
+34/34 Test #270: exact-global-move-control ...................   Passed    0.54 sec
+
+100% tests passed, 0 tests failed out of 34
+
+Total Test time (real) = 2020.73 sec

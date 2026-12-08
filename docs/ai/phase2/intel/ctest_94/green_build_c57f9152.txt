@@ -1,0 +1,11 @@
+# green: c57f9152, same configure line, login node login22, cmake/3.30.0, module intel/2025.3.0
+make rc=0
+cmake rc=0
+testsuite build rc=0
+occurrences of File not found pvc: 0
+BUILD_DONE
+Built targets: 86
+Fortran flags of 14-det-phase:
+-fiopenmp -fopenmp-targets=spir64_gen -Xopenmp-target-backend -device -Xopenmp-target-backend pvc
+link line of 50-gpu-state:
+-fiopenmp -fopenmp-targets=spir64_gen -Xopenmp-target-backend -device -Xopenmp-target-backend pvc
