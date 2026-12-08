@@ -1074,7 +1074,7 @@ Contains
     Real (Kind=Kind(0.d0)) :: xm, d
     Complex (Kind=Kind(0.d0)) :: z
     xm = 0.d0; nn = 0
-    !$omp target teams distribute parallel do collapse(2) reduction(max:xm) reduction(+:nn) private(d, z) OMP_TARGET_TL
+    !$omp target teams distribute parallel do collapse(2) reduction(max:xm) reduction(+:nn) private(d, z) map(tofrom: xm, nn) OMP_TARGET_TL
     do j = 1, n
        do i = 1, n
           z = G(i,j)
@@ -2499,7 +2499,7 @@ Contains
        return
     endif
     nn = 0
-    !$omp target teams distribute parallel do reduction(+:nn) private(a, b) OMP_TARGET_TL
+    !$omp target teams distribute parallel do reduction(+:nn) private(a, b) map(tofrom: nn) OMP_TARGET_TL
     do i = 1, n
        a = real(D(i)); b = aimag(D(i))
        if (is_nonfinite(a) .or. is_nonfinite(b)) nn = nn + 1
@@ -2528,7 +2528,7 @@ Contains
     xm = 0.d0; xs = 0.d0; na = 0; nb = 0
     ! the sum has a fixed order: one thread per column sums serially into st_pw(j), then one thread adds the n column
     ! sums in order (max and the integer counts are order independent and stay reductions)
-    !$omp target teams distribute parallel do reduction(max:xm) reduction(+:na, nb) private(i, d, fa, fb, cs) OMP_TARGET_TL
+    !$omp target teams distribute parallel do reduction(max:xm) reduction(+:na, nb) private(i, d, fa, fb, cs) map(tofrom: xm, na, nb) OMP_TARGET_TL
     do j = 1, n
        cs = 0.d0
        do i = 1, n

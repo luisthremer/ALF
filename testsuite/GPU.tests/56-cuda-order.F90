@@ -43,7 +43,7 @@ contains
     integer :: ii
     real(8) :: s
     s = 0.d0
-    !$omp target teams distribute parallel do reduction(+: s)
+    !$omp target teams distribute parallel do reduction(+: s) map(tofrom: s)
     do ii = 1, N
        s = s + dble(M(ii,ii))
     enddo
@@ -54,7 +54,7 @@ contains
     integer :: ii, jj
     real(8) :: s
     s = 0.d0
-    !$omp target teams distribute parallel do collapse(2) reduction(+: s)
+    !$omp target teams distribute parallel do collapse(2) reduction(+: s) map(tofrom: s)
     do jj = 1, N
        do ii = 1, N
           s = s + dble(M(ii,jj))

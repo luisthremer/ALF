@@ -11,6 +11,16 @@ not). A GPU=host build now gives every `target teams` region `thread_limit(1)` (
 device path's sums now run in one fixed order, so their last digits may differ from earlier multi-thread GPU=host runs
 and no longer depend on the thread count. GPU=none and the device builds (`GPU=nvidia|intel|amd`) are not changed.
 
+### 2026-12-08 GPU=host with GCC 11: device scalar observables were 0
+Branch `cm/fix/108-g13-host-gcc11-scalars` (spec luisthremer/ALF#82, ticket #108, KNOWN_ISSUES G13)
+
+Six device reductions (`gpu_measure_mod`: scalar observables and the parity sum; `gpu_stab_mod`: three stabilisation
+checks) relied on the OpenMP 5.0 rule that a reduction variable of a combined `target` construct is mapped tofrom. GCC 11
+follows OpenMP 4.5 and keeps it firstprivate, so the host never received the sum: with a GPU=host build by GCC 11 (e.g.
+RHEL 9 system GCC 11.5) every device scalar observable (`Part_scal`, `Ener_scal`, `Kin_scal`, `Pot_scal`, ...) was written
+as 0, and the stabilisation self-checks read zeros. The reductions now map their variable `tofrom` explicitly. Builds by
+GCC 12 and newer, nvfortran and ifx already did this; their results are unchanged (bitwise on the host).
+
 ### 2026-12-08 Global tau moves: proposals with T0_Proposal_ratio <= 1e-7 are skipped again, as on master
 Branch `cm/fix/107-m8-master-equivalence` (spec luisthremer/ALF#82, ticket #107, KNOWN_ISSUES M8)
 

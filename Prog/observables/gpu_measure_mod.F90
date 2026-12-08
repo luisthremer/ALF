@@ -1021,7 +1021,7 @@ Contains
     Complex (Kind=Kind(0.d0)), intent(out) :: s
     Integer :: t
     s = (0.d0, 0.d0)
-    !$omp target teams distribute parallel do reduction(+:s) OMP_TARGET_TL
+    !$omp target teams distribute parallel do reduction(+:s) map(tofrom: s) OMP_TARGET_TL
     do t = t0, t1
        s = s + ob_tc(t)*elem(ob_te(1,t), ob_te(2,t), ob_te(3,t), ob_te(4,t), nd, nfl, Gm) &
             &          *elem(ob_te(5,t), ob_te(6,t), ob_te(7,t), ob_te(8,t), nd, nfl, Gm)
@@ -1932,7 +1932,7 @@ Contains
     Integer :: I
     Complex (Kind=Kind(0.d0)) :: z
     s = (0.d0, 0.d0)
-    !$omp target teams distribute parallel do private(z) reduction(+:s) OMP_TARGET_TL
+    !$omp target teams distribute parallel do private(z) reduction(+:s) map(tofrom: s) OMP_TARGET_TL
     do I = 1, N
        z = (1.d0, 0.d0) - 2.d0*((1.d0, 0.d0) - Gm(I,I,1))
        s = s + z**nsun*real(ob_w(I), kind(0.d0))
@@ -1999,7 +1999,7 @@ Contains
        acc(imj,1,1,1,k) = acc(imj,1,1,1,k) + s1*cmplx(wr,wi,kind(0.d0))
     enddo
     zs0 = (0.d0, 0.d0)
-    !$omp target teams distribute parallel do private(a) reduction(+:zs0) OMP_TARGET_TL
+    !$omp target teams distribute parallel do private(a) reduction(+:zs0) map(tofrom: zs0) OMP_TARGET_TL
     do I = 1, N
        a = (1.d0, 0.d0) - 2.d0*((1.d0, 0.d0) - Gm(I,I,1))
        zs0 = zs0 + a**nsun*real(ob_w(N*N + I), kind(0.d0))
