@@ -113,6 +113,8 @@ STATS_PARAMS = {"L1": "4", "L2": "4", "Beta": "2.d0", "Dtau": "0.1d0", "Nwrap": 
                 "Ltau": "1"}
 COVERAGE_PARAMS = {"L1": "4", "L2": "4", "Beta": "1.d0", "NSweep": "1", "NBin": "1", "Accel_file": '"accel"'}
 ACCEL = '&ACCEL\nSequential_scheme = "auto"\ncoverage_strict = .true.\n/\n'
+ACCEL_HOST = '&ACCEL\ngpu_disable = .true.\n/\n'   # the host path of a GPU build (machine gate: the CPU side of the statistics)
+DEVICE_GPUS = ("nvidia", "intel", "amd")              # GPU= of configure.sh that builds a device backend
 # sign-free set-ups for the statistics (the Start values of tV and LRC have a sign problem: mean sign 0.02 and 0.34)
 # LRC: long autocorrelation, rare large bins: more sweeps per bin. Spin_Peierls: the Start phonon frequency 0.25 gives
 # drifts over thousands of sweeps (null pairs p < 1e-3), Ham_omega0 = 1 mixes (null calibration, PR of #59).
@@ -429,7 +431,7 @@ class GpuLock:
         self.path, self.f = path, None
 
     def __enter__(self):
-        if not self.path:
+        if not self.path or HELD_LOCK:   # the machine gate holds the lock for its whole run
             return self
         import fcntl
         self.f = open(os.path.expanduser(self.path), "a")
@@ -452,6 +454,53 @@ class GpuLock:
 
 
 GPU_LOCK = None   # set from --gpu-lock
+HELD_LOCK = None  # the open lock file while the machine gate holds the lock
+REFUSED = 3       # exit status of a machine run that did not start (GPU lock held, foreign GPU process): try another machine
+
+
+def gpu_processes():
+    """['pid P (program, memory)'] of every compute process on the GPU: nvidia-smi on an NVIDIA machine; elsewhere the
+    processes that have a render node /dev/dri/renderD* open (without root only the processes of this user are visible)"""
+    if shutil.which("nvidia-smi"):
+        p = subprocess.run(["nvidia-smi", "--query-compute-apps=pid,process_name,used_memory", "--format=csv,noheader"],
+                           capture_output=True, text=True)
+        if p.returncode != 0:
+            return ["nvidia-smi failed (rc %d): %s" % (p.returncode, (p.stdout + p.stderr).strip()[:200])]
+        return ["pid %s (%s)" % (l.split(",")[0].strip(), ", ".join(x.strip() for x in l.split(",")[1:]))
+                for l in p.stdout.splitlines() if l.strip()]
+    out = []
+    for pid in os.listdir("/proc") if os.path.isdir("/proc") else []:
+        if not pid.isdigit() or int(pid) == os.getpid():
+            continue
+        try:
+            fds = [os.readlink(os.path.join("/proc", pid, "fd", f)) for f in os.listdir(os.path.join("/proc", pid, "fd"))]
+            if any(f.startswith("/dev/dri/renderD") for f in fds):
+                out.append("pid %s (%s)" % (pid, open(os.path.join("/proc", pid, "cmdline")).read().replace("\0", " ")[:80]))
+        except OSError:
+            continue
+    return out
+
+
+def take_gpu_lock(path, label):
+    """machine gate (ticket #90): the GPU lock without waiting, then no compute process on the GPU; otherwise stop at once
+    with exit status REFUSED and a message naming the cause. The lock stays held until the process ends."""
+    global HELD_LOCK
+    import fcntl
+    f = open(os.path.expanduser(path), "a")
+    why = None
+    try:
+        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        why = "GPU lock %s is held by another run" % path
+    if not why:
+        procs = gpu_processes()
+        if procs:
+            why = "foreign GPU process on the GPU: %s" % "; ".join(procs)
+    if why:
+        f.close()
+        print("REFUSED %s (%s): %s; nothing was built or run" % (label, socket.gethostname(), why), file=sys.stderr)
+        sys.exit(REFUSED)
+    HELD_LOCK = f
 
 
 def run_alf(exe, d, mpiexec, timeout):
@@ -754,8 +803,13 @@ def seeds_in(wd):
 def part_machine(a):
     """machine gate (spec #82, ticket #86): build + full ctest with the exact tests, one result file per test, a verdict"""
     gpu = "" if a.gpu == "none" else " GPU=" + a.gpu
-    a.config = "%s %s%s NO-INTERACTIVE%s" % (a.compiler, a.mode, (" " + a.stab) if a.stab else "", gpu)
+    device = a.gpu in DEVICE_GPUS
+    # a device build reads the replay switch (configure.sh REPLAY), so the ctest gpu-replay runs instead of skipping
+    a.config = "%s %s%s%s NO-INTERACTIVE%s" % (a.compiler, a.mode, (" " + a.stab) if a.stab else "",
+                                              " REPLAY" if device else "", gpu)
     a.label = a.label or "-".join(x for x in (a.compiler, a.mode, a.stab, "gpu" + a.gpu) if x).lower()
+    if a.gpu_lock:
+        take_gpu_lock(a.gpu_lock, a.label)
     junit = os.path.join(a.work, "ctest-%s.xml" % a.label)
     if os.path.exists(junit):
         os.remove(junit)
@@ -765,7 +819,7 @@ def part_machine(a):
     rb, rc = part_build(a)
     d = os.path.join(a.work, "build-" + a.label + ("-planted-" + a.plant if a.plant else ""))
     same = {"label": a.label, "machine": socket.gethostname(), "compiler": a.compiler, "mode": a.mode, "stab": a.stab,
-            "gpu": a.gpu, "config": a.config, "commit": rb["commit"], "gate_sha": rb["gate_sha"], "planted": a.plant,
+            "gpu": a.gpu, "gpu_lock": a.gpu_lock, "config": a.config, "commit": rb["commit"], "gate_sha": rb["gate_sha"], "planted": a.plant,
             "date": time.strftime("%Y-%m-%d %H:%M")}
     tdir = os.path.join(a.results, "tests")
     shutil.rmtree(tdir, ignore_errors=True)
@@ -774,6 +828,11 @@ def part_machine(a):
     for name, status, sec, wd in cases:
         json.dump(dict(test=name, status=status, passed=status == "passed", seconds=sec, seeds=seeds_in(wd), **same),
                   open(os.path.join(tdir, re.sub(r"[^\w.+-]", "_", name) + ".json"), "w"), indent=1)
+    if device and rb["passed"]:
+        for name, ok, sec, summary in device_checks(a, rb["exe"]):
+            cases.append((name, "passed" if ok else "failed", sec, ""))
+            json.dump(dict(test=name, status=cases[-1][1], passed=ok, seconds=sec, seeds={}, summary=summary, **same),
+                      open(os.path.join(tdir, name + ".json"), "w"), indent=1)
     by = {}
     for name, status, _, _ in cases:
         by.setdefault(status, []).append(name)
@@ -786,6 +845,33 @@ def part_machine(a):
     print("VERDICT %s: %s (%s, commit %s) - %s" % (a.label, "PASS" if passed else "FAIL", same["machine"], same["commit"],
                                                   v["summary"]))
     sys.exit(0 if passed else 1)
+
+
+def device_checks(a, exe):
+    """machine gate on a GPU machine (ticket #90): the device checks on the built ALF.out after the ctest, under the GPU
+    lock of the run: coverage (7 models, Ltau 1 and 0) and, per model of --stats-models, the GPU against CPU statistics
+    (device path against the host path, gpu_disable, of the same binary, fresh seeds on both sides). [(name, passed,
+    seconds, summary)]; a check that stops with an error is failed with the error as its summary"""
+    out = []
+    jobs = [("device-coverage", part_coverage, {})]
+    for m in [x for x in a.stats_models.split(",") if x and x != "none"]:
+        jobs.append(("device-stats-" + m, None, {"model": m}))
+    for name, fn, kw in jobs:
+        t0 = time.time()
+        b = argparse.Namespace(**dict(vars(a), exe=exe, plant=None, rebin=4, skip=4, nbin=0, cpu=False, host_path=False,
+                                      **kw))
+        try:
+            if fn:
+                r = fn(b)
+            else:
+                fg = part_measure(b)
+                fh = part_measure(argparse.Namespace(**dict(vars(b), label=a.label + "-hostpath", host_path=True)))
+                r = part_compare(argparse.Namespace(gpu=fg, cpu=fh, results=a.results, plant=None))
+            out.append((name, bool(r["passed"]), round(time.time() - t0, 1), r["summary"]))
+        except Exception as e:   # noqa: BLE001  (a run that stops, times out or leaves no output: the check failed)
+            out.append((name, False, round(time.time() - t0, 1), "%s: %s" % (type(e).__name__, e)))
+            print("%s: FAILED - %s: %s" % (name, type(e).__name__, e))
+    return out
 
 
 def part_coverage(a):
@@ -819,7 +905,7 @@ def part_coverage(a):
                 why.append("line 'Host variants: 0' missing (%s)" % (m.group(0) if m else "none"))
             if why:
                 bad.append("%s Ltau %d: %s" % (model, ltau, "; ".join(why)))
-    write_result(a, "coverage", a.label, commit, not bad, "%d runs (7 models x Ltau 1, 0, coverage_strict), %d with a "
+    return write_result(a, "coverage", a.label, commit, not bad, "%d runs (7 models x Ltau 1, 0, coverage_strict), %d with a "
                  "problem%s" % (n, len(bad), ": " + bad[0] if bad else ""), bad, time.time() - t0, device=dev)
 
 
@@ -830,16 +916,20 @@ def part_measure(a):
     nominal.update(STATS_EDITS.get(a.model, {}))
     if a.nbin:
         nominal["NBin"] = str(a.nbin)
-    edits = dict(nominal) if a.cpu else dict(nominal, Accel_file='"accel"')   # the CPU build has no device settings
+    host_path = getattr(a, "host_path", False)
+    if host_path:
+        a.cpu = True
+    edits = dict(nominal) if a.cpu and not host_path else dict(nominal, Accel_file='"accel"')   # a CPU build has no device settings
     if a.plant == "shift-coupling":
         text = set_params(open(os.path.join(a.src, "Scripts_and_Parameters_files", "Start", "parameters")).read(), nominal)
         for k in COUPLING[a.model]:
             edits[k] = "%rd0" % (get_param(text, k) * SHIFT)
-    seeds = prepare(a.src, d, edits, None if a.cpu else ACCEL, "start" if a.plant == "stale-seeds" else "fresh")
+    seeds = prepare(a.src, d, edits, ACCEL_HOST if host_path else None if a.cpu else ACCEL,
+                    "start" if a.plant == "stale-seeds" else "fresh")
     rc, info, sec = run_alf(a.exe, d, a.mpiexec, a.timeout)
     kind, line = backend(info)
     out = {"label": a.label, "model": a.model, "commit": commit, "gate_sha": gate_sha(), "planted": a.plant, "rc": rc,
-           "backend": line, "device": kind == "device", "cpu": a.cpu, "params": nominal, "seconds": round(sec, 1),
+           "backend": line, "device": kind == "device", "cpu": a.cpu, "host_path": host_path, "params": nominal, "seconds": round(sec, 1),
            "fresh": seeds["seeds_sha"] != seeds["start_seeds_sha"], **seeds, "machine": socket.gethostname(),
            "job": os.environ.get("SLURM_JOB_ID", "")}
     if rc == 0:
@@ -852,6 +942,7 @@ def part_measure(a):
     f = os.path.join(a.results, "measure-%s-%s%s.json.m" % (a.label, a.model, "-planted-" + a.plant if a.plant else ""))
     json.dump(out, open(f, "w"), indent=1)
     print("%s: rc %d, %s, %s" % (f, rc, line or "no device coverage box", "%.1f s" % sec))
+    return f
 
 
 def part_compare(a):
@@ -884,7 +975,9 @@ def part_compare(a):
                                                                  math.sqrt(c["cov"][i][i])))
     summary = "T2 %.2f (dof %s, nu %s), p %.3g; z: %s%s" % (res.get("t2", float("nan")), res.get("dof"), res.get("nu"),
                                                             res["p"], zs, "; " + "; ".join(why) if why else "")
-    write_result(a, "stats", "%s/%s" % (g["label"], g["model"]), g["commit"], passed, summary, rows,
+    if c.get("host_path"):
+        summary += "; CPU side: host path (gpu_disable) of the same binary"
+    return write_result(a, "stats", "%s/%s" % (g["label"], g["model"]), g["commit"], passed, summary, rows,
                  g.get("seconds", 0.0), device=bool(g.get("device")), cpu_label=c["label"], cpu_machine=c.get("machine"),
                  job=g.get("job", ""), machine=g.get("machine", ""))
 
@@ -1027,12 +1120,15 @@ def main():
     p.add_argument("--cmake-args", default="")
     p.add_argument("--ctest-args", default="")
     p.add_argument("--jobs", type=int, default=4)
+    p.add_argument("--stats-models", default="Hubbard", help="device build: models of the GPU against CPU statistics "
+                   "after the ctest, comma separated, 'none' for none (default Hubbard; the 7 of the release gate take hours)")
     p = common(sub.add_parser("coverage"))
     p.add_argument("--exe", required=True)
     p = common(sub.add_parser("measure"))
     p.add_argument("--exe", required=True)
     p.add_argument("--model", required=True, choices=SUPPORTED)
     p.add_argument("--cpu", action="store_true", help="the CPU reference build: no acceleration file")
+    p.add_argument("--host-path", action="store_true", help="CPU side from a GPU build: gpu_disable = .true. (machine gate)")
     p.add_argument("--rebin", type=int, default=4)
     p.add_argument("--skip", type=int, default=4, help="warm-up bins dropped")
     p.add_argument("--nbin", type=int, default=0)

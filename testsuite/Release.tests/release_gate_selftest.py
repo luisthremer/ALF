@@ -180,17 +180,21 @@ def fake_tree(root, extra="true", more=""):
     os.makedirs(os.path.join(src, "testsuite"))
     os.makedirs(os.path.join(src, "Prog"))
     open(os.path.join(src, "configure.sh"), "w").write('echo "$@" > configured_with\n')
-    open(os.path.join(src, "Makefile"), "w").write("lib ana:\n\ttrue\nprogram:\n\ttouch Prog/ALF.out\n")
+    open(os.path.join(src, "Makefile"), "w").write("lib ana:\n\ttrue\nprogram:\n\tprintf '#!/bin/sh\\n' > Prog/ALF.out\n"
+                                                 "\tchmod +x Prog/ALF.out\n")
     open(os.path.join(src, "GATE_COMMIT"), "w").write("c0ffee1\n")
     open(os.path.join(src, "testsuite", "CMakeLists.txt"), "w").write(FAKE_CMAKE % (" ".join(g.EXACT_TESTS), extra, more))
     return src
 
 
-def machine(root, src, *opts):
+def machine(root, src, *opts, env=None):
     res = os.path.join(root, "results")
-    p = subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "release_gate.py"),
-                        "machine", "--src", src, "--work", os.path.join(root, "work"), "--results", res, "--jobs", "2",
-                        *opts], capture_output=True, text=True)
+    cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "release_gate.py"), "machine", "--src",
+           src, "--work", os.path.join(root, "work"), "--results", res, "--jobs", "2", *opts]
+    try:
+        p = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=120)
+    except subprocess.TimeoutExpired as e:   # a gate that waits for the GPU instead of refusing
+        p = subprocess.CompletedProcess(cmd, None, str(e.stdout or ""), "timeout after 120 s: " + str(e.stderr or ""))
     tests = {}
     tdir = os.path.join(res, "tests")
     for f in sorted(os.listdir(tdir)) if os.path.isdir(tdir) else []:
@@ -244,6 +248,65 @@ with tempfile.TemporaryDirectory() as d:
     open(os.path.join(src, "Makefile"), "w").write("lib ana program:\n\tfalse\n")
     p, tests, v = machine(d, src, "--compiler", "GNU", "--mode", "noMPI")
     check("machine: a failed build -> verdict fail, nonzero exit", bool(v) and v["passed"] is False and p.returncode != 0)
+
+# machine gate on a GPU machine (ticket #90): the GPU lock is taken without waiting; a lock held by another run or a
+# compute process on the GPU stops the run before the build, with exit status 3 (REFUSED) and a message naming the cause
+def fake_smi(root, pids):
+    """a stand-in nvidia-smi on PATH that lists the given compute processes (pid, process name, used memory)"""
+    b = os.path.join(root, "bin")
+    os.makedirs(b, exist_ok=True)
+    out = "".join("%d, /home/other/run.out, 812 MiB\\n" % pid for pid in pids)
+    open(os.path.join(b, "nvidia-smi"), "w").write("#!/bin/sh\nprintf '%s'\n" % out)
+    os.chmod(os.path.join(b, "nvidia-smi"), 0o755)
+    return dict(os.environ, PATH=b + os.pathsep + os.environ["PATH"])
+
+
+with tempfile.TemporaryDirectory() as d:
+    import fcntl
+    lock = os.path.join(d, "gpu.lock")
+    holder = open(lock, "a")
+    fcntl.flock(holder, fcntl.LOCK_EX)    # another run holds the lock
+    p, tests, v = machine(d, fake_tree(d), "--compiler", "GNU", "--mode", "noMPI", "--gpu-lock", lock, env=fake_smi(d, []))
+    holder.close()
+    check("machine: a held GPU lock -> exit 3 (refused)", p.returncode == 3, (p.stdout + p.stderr)[-300:])
+    check("machine: a held GPU lock -> message names the lock", "GPU lock" in p.stderr and lock in p.stderr
+          and "held" in p.stderr, p.stderr[-300:])
+    check("machine: a held GPU lock -> no build", not os.path.isdir(os.path.join(d, "work")) or
+          not [x for x in os.listdir(os.path.join(d, "work")) if x.startswith("build-")])
+
+with tempfile.TemporaryDirectory() as d:
+    p, tests, v = machine(d, fake_tree(d), "--compiler", "GNU", "--mode", "noMPI", "--gpu-lock",
+                          os.path.join(d, "gpu.lock"), env=fake_smi(d, [4242]))
+    check("machine: a foreign GPU process -> exit 3 (refused)", p.returncode == 3, (p.stdout + p.stderr)[-300:])
+    check("machine: a foreign GPU process -> message names pid and program",
+          "foreign" in p.stderr and "4242" in p.stderr and "/home/other/run.out" in p.stderr, p.stderr[-300:])
+    check("machine: a foreign GPU process -> no build", v is None and not tests)
+
+with tempfile.TemporaryDirectory() as d:
+    lock = os.path.join(d, "gpu.lock")
+    p, tests, v = machine(d, fake_tree(d), "--compiler", "GNU", "--mode", "noMPI", "--gpu-lock", lock, env=fake_smi(d, []))
+    check("machine: free GPU and lock -> runs and passes", p.returncode == 0 and bool(v) and v["passed"],
+          (p.stdout + p.stderr)[-300:])
+    check("machine: verdict records the lock it held", bool(v) and v.get("gpu_lock") == lock, str(v)[:300])
+
+# a device build (ticket #90): configure.sh gets REPLAY (production build that reads the replay switch, so the ctest
+# gpu-replay runs instead of printing "skipped"), and after the ctest the device checks run on the built ALF.out: coverage
+# of the 7 models and GPU against CPU statistics (device path against the host path of the same binary). The stand-in
+# ALF.out writes nothing, so both device checks must fail and take the verdict with them.
+with tempfile.TemporaryDirectory() as d:
+    p, tests, v = machine(d, fake_tree(d), "--compiler", "PGI", "--mode", "noMPI", "--gpu", "nvidia", "--gpu-lock",
+                          os.path.join(d, "gpu.lock"), "--timeout", "20", env=fake_smi(d, []))
+    lab = v["label"] if v else "x"
+    cf = os.path.join(d, "work", "build-" + lab, "configured_with")
+    configured = open(cf).read() if os.path.exists(cf) else ""
+    check("machine: device build is configured with REPLAY", "REPLAY" in configured.split() and "GPU=nvidia" in
+          configured.split(), configured)
+    check("machine: device checks have their result files", tests.get("device-coverage", {}).get("status") == "failed"
+          and tests.get("device-stats-Hubbard", {}).get("status") == "failed", str(sorted(tests))[:300])
+    check("machine: failed device checks fail the verdict", bool(v) and v["passed"] is False and p.returncode == 1,
+          str(v)[:300])
+    check("machine: verdict lists the failed device checks", bool(v) and {"device-coverage", "device-stats-Hubbard"}
+          <= set(v["failed"]), str(v and v["failed"]))
 
 print("FAILED: %d" % len(FAILED))
 sys.exit(1 if FAILED else 0)
