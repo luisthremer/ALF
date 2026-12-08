@@ -187,7 +187,7 @@ Module gpu_stab_mod
   Logical, Save :: in_selftest = .false.                                      ! inside gpu_stab_selftest
   ! experimental decompose (acceleration file gpu_stab_bgs, panel width gpu_stab_bgs_nb; default path untouched when off):
   ! column-norm pre-pivot, then A(:,ipvt) = Q R by BCGS2 (block Gram-Schmidt, project twice) with scaled CholeskyQR2 panels,
-  ! the b x b Cholesky on the host; det(Q) by LU (option A of rd-night qr_bench.md).  Guard: a failed Cholesky, a non-finite
+  ! the b x b Cholesky on the host; det(Q) by LU (option A of the QR benchmark, #55).  Guard: a failed Cholesky, a non-finite
   ! column norm or ||Q^H Q - I||_max > BGS_ORTH_TOL restores the input and runs the Householder path (counted, info file).
   ! gpu_stab_bgs_cgr (independent flag): the same QR for the matrix T of the CGR, Q applied by ZGEMM instead of ZUNMQR.
   ! Counters and maxima: index 1 decompose, 2 CGR.
@@ -785,7 +785,7 @@ Contains
 !--------------------------------------------------------------------
 !> @brief
 !> Experimental decompose gpu_stab_bgs: column-norm pre-pivot and A(:,ipvt) = Q R by BCGS2 with scaled CholeskyQR2 panels.
-!> @details Port of bgs(b, "PCPC", host Cholesky) of rd-night/qrbench/driver.hpp.  Panels Y of nb columns, left to right; per
+!> @details Port of bgs(b, "PCPC", host Cholesky) of the QR benchmark driver (#55).  Panels Y of nb columns, left to right; per
 !> panel twice: P (W = Q1^H Y, Y = Y - Q1 W, R12 = R12 + W T; Q1 = the finished columns) and C (power-of-two column scaling S,
 !> Gram G = Y^H Y by ZGEMM, G = Rc^H Rc by ZPOTRF on the host, Y = Y Rc^-1, T = Rc S T); A_p = Q1 R12 + Y T holds after every
 !> step.  On entry U holds the matrix (columns already scaled by D).  .true.: Q = Q, U = R (upper triangle, real positive
