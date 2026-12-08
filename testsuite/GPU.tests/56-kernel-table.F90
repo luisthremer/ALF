@@ -2,8 +2,10 @@
 !> S3, every GPU build: the kernel table (accel_kernels_mod) against the generic bodies, on the device.
 !> @details Accel_start fills the table (Backend_start); every kernel tested here runs twice on the same device data, once
 !> with an empty table (the generic OpenMP body of the device variant) and once with the installed table (the backend's
-!> kernel); results must agree to TOL relative (a backend kernel may sum in another order). A build whose backend installs
-!> none of them compares the generic body with itself; the "installed:" line says which entries were tested.
+!> kernel); results must agree to TOL relative (a backend kernel may sum in another order). The "installed:" line says which
+!> entries were tested. A table with none of them installed FAILS (it would compare the generic body with itself, #93):
+!> CMakeLists.txt registers the test only for the backends that install some (oneMKL/SYCL, HIP), so on such a build an
+!> empty table means the backend did not install its kernels.
 !> Kernels: k_phase (cs(1), cs(2) and the S1 det cs(6), sgn +-1, cj T/F, tau from the device QR including tau = 0 entries),
 !> k_det_phase (cs(4) normalised, cs(5) raw, pivot swaps, a zero pivot), k_cgr_phase (nvar 1/2, dev 0/1, bad 1), k_scale_cols,
 !> k_rowdiv, k_colinv, k_tpup (default build), k_perm_rows, k_iperm_cols, k_triu, k_testscale (an Inf entry), and the
@@ -40,8 +42,8 @@ program kernel_table_test
   call Accel_check()
   call Accel_start()               ! the backend fills the kernel table (not with generic_kernels = .true.)
   full = Kernels_get()
-  call show_installed()
   nfail = 0
+  call show_installed()
   do k = 1, 2
      call run_order(ns(k))
   enddo
@@ -201,8 +203,12 @@ contains
     if (associated(full%triu)) line = trim(line)//' triu'
     if (associated(full%testscale)) line = trim(line)//' testscale'
     if (associated(full%corr)) line = trim(line)//' corr'
-    if (len_trim(line) == 0) line = ' none (generic bodies only)'
-    write(*,'(2A)') 'installed:', trim(line)
+    if (len_trim(line) == 0) then
+       write(*,'(A)') 'installed: none (generic bodies only)'
+       call fail('no kernel of this test installed: the generic body would be compared with itself')
+    else
+       write(*,'(2A)') 'installed:', trim(line)
+    endif
   end subroutine show_installed
 
   !> k_corr, all four kinds, generic body against the installed kernel (vend = .true.: the pool layout fits)

@@ -17,6 +17,8 @@ implicit none
         COMPLEX (KIND=KIND(0.D0)) :: alpha, beta
         INTEGER, Dimension(:), Allocatable :: IPVT
         LOGICAL :: FORWRD
+        REAL (KIND=KIND(0.D0)) :: diff
+        REAL (KIND=KIND(0.D0)), PARAMETER :: Tol = 1.D-10
 
         alpha = 1.D0
         beta = 0.D0
@@ -81,19 +83,15 @@ HLPB1 = cmplx(0.d0,0.d0,kind(0.D0))
            ENDDO
            CALL MMULT(HLPo,U3,HLPB1)
 
-    do i = 1,LQ2
-        do j = 1,LQ2
-        if (Abs(HLPo(i, j) - HLPn(i, j)) > MAX(ABS(HLPn(i, j)), ABS(HLPo(i, j))) * 1E-01) then
-        write (*,*) "LQ = ", LQ, " (i,j) = ", i,j
-        write (*,*) HLPo(i, j), HLPn(i, j), HLPo(i, j) - HLPn(i, j)
-!         write (*,*) "===================== old(Fakher)"
-!         write (*,*) testo
-!         write (*,*) "===================== new(LU)"
-!         write (*,*) testn
+    ! #92: was 10 % per element. Now the largest difference relative to the largest element; the measured value
+    ! (GNU, default stabilisation, 2026-12-08: <= 6e-16) is printed. Tolerance 1e-10: room for other stabilisation
+    ! variants and compilers (the input is a Hilbert matrix of size up to 6, condition ~1e7), far below the old 10 %.
+    diff = maxval(abs(HLPo - HLPn))/maxval(abs(HLPo))
+    write (*,*) "LQ = ", LQ, " max |old - new| / max |old| = ", diff
+    if (diff > Tol) then
+        write (*,*) "ERROR: solve_extended_System differs from the ZGETRS reference, tolerance", Tol
         STOP 1
-        endif
-        enddo
-    enddo
+    endif
 deallocate(HLPo, HLPn, UCT, VINV, U3, V3, D3, HLPB1, TMPVEC, V3t, IPVT, testo, testn, WORK, TAU, input)
 enddo
 end Program SOLVEXTENDEDSYSTEM

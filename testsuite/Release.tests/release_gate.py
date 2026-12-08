@@ -29,12 +29,13 @@ commit, and every planted defect of REQUIRED_PLANTS was seen to fail with this v
             3-sigma probability 0.0027. Result "stats".
   ed        --exe E --src DIR --label L      test_vs_ed (testsuite/test_vs_ed/test_specs.yaml) for the tests in device
             scope (finite T, discrete fields, sequential): energy extrapolated in dtau^2 against exact diagonalisation,
-            the criteria of analysis.py (max_delta, max_sigma). Result "ed".
+            the criteria of analysis.py (max_delta, max_sigma); a test left out by --only is a skip (no pass). Result "ed".
   clean     --tree DIR                no development-process file (path patterns and content markers below). Result "clean".
   report    RESULTS... [--out FILE]   the report and the decision; exit status 0 only if green.
 
 Common: --work DIR (scratch), --results DIR (where the result file goes), --mpiexec "mpiexec -n 2", --plant ID (a planted
-defect of PLANTS: the result is marked planted and counts only as evidence that the check fails).
+defect of PLANTS: the result is marked planted and counts only as evidence that the check fails). Every result has
+"ran": a check that did not come to its decision is a skip, never a pass, and no planted evidence (ticket #87).
 Pure Python 3 (no numpy, no yaml): runs on the login and compute nodes of the GPU machines as they are.
 """
 import argparse
@@ -80,6 +81,8 @@ PLANTS = {
     "syntax": ("build", "a line that is not Fortran at the end of Prog/main.F90"),
     "no-exact": ("ctest", "the testsuite configured without ALF_EXACT_TESTS: the exact tests are not run"),
     "cpu-weight": ("ctest", "host update: Metropolis weight x 1.1 (upgrade_mod.F90), wrong Markov chain"),
+    "skip-test": ("ctest", "release-gate-selftest gets SKIP_RETURN_CODE 0: it runs, passes and is reported skipped "
+                  "(a skip is not a pass)"),
     "global-moves": ("coverage", "Global_moves = .T. in the runs: a host variant (global moves on the host)"),
     "host-backend": ("coverage", "a GPU=host build reported as a device build"),
     "shift-coupling": ("stats", "the GPU run uses the model's coupling (COUPLING) x 1.1 while it records the nominal "
@@ -95,6 +98,8 @@ SOURCE_PLANTS = {
     "syntax": [("Prog/main.F90", None, "\nthis line is not Fortran (planted defect)\n", 0)],
     "cpu-weight": [("Prog/montecarlo/update/local/upgrade_mod.F90", "Weight = S0_ratio * T0_proposal_ratio * abs(",
                     "Weight = 1.1d0 * S0_ratio * T0_proposal_ratio * abs(", 1)],
+    "skip-test": [("testsuite/Release.tests/CMakeLists.txt", None,
+                   "\nset_tests_properties(release-gate-selftest PROPERTIES SKIP_RETURN_CODE 0)   # planted defect\n", 0)],
     "device-update": [("Prog/montecarlo/update/local/gpu_update_mod.F90", "ratio(1) = Ratiotot * prev(1)",
                        "ratio(1) = 1.1d0 * Ratiotot * prev(1)", 1)],
 }
@@ -509,14 +514,23 @@ def take_gpu_lock(path, label):
     HELD_LOCK = f
 
 
+RC_TIMEOUT = 124   # rc of a run stopped at --timeout (as timeout(1))
+
+
 def run_alf(exe, d, mpiexec, timeout):
+    """(rc, info, seconds); a run that hits the timeout is stopped and has rc RC_TIMEOUT (KNOWN_ISSUES RG5)"""
     with GpuLock(GPU_LOCK):
         t0 = time.time()
-        p = subprocess.run(shlex.split(mpiexec) + [exe], cwd=d, capture_output=True, text=True, timeout=timeout,
-                           env=run_env())
-    open(os.path.join(d, "run.log"), "w").write(p.stdout + p.stderr)
+        try:
+            p = subprocess.run(shlex.split(mpiexec) + [exe], cwd=d, capture_output=True, text=True, timeout=timeout,
+                               env=run_env())
+            rc, log = p.returncode, p.stdout + p.stderr
+        except subprocess.TimeoutExpired as e:
+            out = [x.decode(errors="replace") if isinstance(x, bytes) else x or "" for x in (e.stdout, e.stderr)]
+            rc, log = RC_TIMEOUT, "".join(out) + "\ntimeout: stopped after %g s\n" % timeout
+    open(os.path.join(d, "run.log"), "w").write(log)
     info = open(os.path.join(d, "info"), errors="replace").read() if os.path.exists(os.path.join(d, "info")) else ""
-    return p.returncode, info, time.time() - t0
+    return rc, info, time.time() - t0
 
 
 def backend(info):
@@ -600,8 +614,11 @@ def commit_of(src):
     return p.stdout.strip() if p.returncode == 0 else "unknown"
 
 
-def write_result(a, check, label, commit, passed, summary, details, seconds, **extra):
+def write_result(a, check, label, commit, passed, summary, details, seconds, ran=True, **extra):
+    """ran: the check came to its decision (False: it did not run, e.g. no build for the ctest; a skip, never a pass,
+    and for a planted defect no evidence)"""
     r = {"check": check, "label": label, "commit": commit, "gate_sha": gate_sha(), "planted": a.plant, "passed": passed,
+         "ran": bool(ran),
          "summary": summary, "details": details, "seconds": round(seconds, 1), "machine": socket.gethostname(),
          "job": os.environ.get("SLURM_JOB_ID", ""), "date": time.strftime("%Y-%m-%d %H:%M"), **extra}
     os.makedirs(a.results, exist_ok=True)
@@ -645,8 +662,9 @@ def decide(results):
         r = rs[-1]
         ok = r["passed"] and r.get("gate_sha") == sha
         green &= ok
-        lines.append("| %s | %s | %s | %s | %s | %s | %s |" % (check, label, "pass" if ok else "FAIL" if r["passed"] is False
-                                                               else "FAIL (other gate version)", r["summary"],
+        verdict = ("pass" if ok else "SKIPPED (the check did not run)" if not r.get("ran", True) else
+                   "FAIL" if r["passed"] is False else "FAIL (other gate version)")
+        lines.append("| %s | %s | %s | %s | %s | %s | %s |" % (check, label, verdict, r["summary"],
                                                                r.get("machine", ""), r.get("job", ""), r.get("seconds", "")))
     extra = [r for r in real if (r["check"], r["label"]) not in required()]
     if extra:
@@ -661,10 +679,12 @@ def decide(results):
     lines.append("|---|---|---|---|")
     for check, pid in REQUIRED_PLANTS:
         rs = [r for r in results if r.get("planted") == pid and r["check"] == check and r.get("gate_sha") == sha]
-        seen = bool(rs) and all(not r["passed"] for r in rs)
+        # evidence: the check ran (a skip is no evidence) and failed, in every planted run
+        seen = bool(rs) and all(not r["passed"] and r.get("ran") for r in rs)
         green &= seen
-        lines.append("| %s | %s: %s | %s | %s |" % (check, pid, PLANTS[pid][1], "yes" if seen else
-                                                    "NO (passed)" if rs else "MISSING", rs[-1]["summary"] if rs else ""))
+        lines.append("| %s | %s: %s | %s | %s |" % (check, pid, PLANTS[pid][1], "yes" if seen else "MISSING" if not rs else
+                                                    "NO (passed)" if any(r["passed"] for r in rs) else
+                                                    "NO (check did not run)", rs[-1]["summary"] if rs else ""))
     gpu = {}
     for r in real:
         if r.get("device"):
@@ -708,12 +728,15 @@ def apply_source_plant(d, pid):
         open(path, "w").write(text)
 
 
+CTEST_KIND = {"Passed": "passed", "Skipped": "skipped", "Disabled": "skipped", "Not Run": "not run"}   # else failed
+
+
 def parse_ctest(log):
     """{test name: status} from the ctest lines 'Test #k: name ....   Passed' / '***Failed ...' / 'Not Run' (the status
     may be followed by a reason that wraps onto the next line), tests in the list 'The following tests FAILED' marked
     failed, and the summary (text, failed, total)"""
     st = {}
-    for m in re.finditer(r"Test\s+#\d+:\s+(\S+)\s+\.*\s*(\*{3}\w+|Passed|Not Run|\w+)", log):
+    for m in re.finditer(r"Test\s+#\d+:\s+(\S+)\s+\.*\s*(\*{3}Not Run|\*{3}\w+|Passed|Not Run|\w+)", log):
         st[m.group(1)] = m.group(2).strip("* ")
     tail = log.split("The following tests FAILED:", 1)
     if len(tail) == 2:
@@ -760,13 +783,18 @@ def part_build(a):
     open(os.path.join(d, "gate_ctest.log"), "w").write(log)
     st, summ = parse_ctest(log)
     bad = sorted(n for n, s in st.items() if s != "Passed")
+    kind = {n: CTEST_KIND.get(s, "failed") for n, s in st.items()}
     missing = [n for n in EXACT_TESTS if st.get(n) != "Passed"]
     # the summary, the statuses and the exit code must agree (a status the parser cannot read is a failure)
     passed = bool(p) and p.returncode == 0 and summ is not None and summ[1] == 0 and not bad and not missing \
         and summ[2] == len(st)
-    summary = "%s; %d tests, not passed: %s; exact tests missing or not passed: %s" % (
-        summ[0] if summ else "no ctest summary", len(st), ", ".join(bad[:8]) or "none", ", ".join(missing) or "none")
-    return rb, write_result(a, "ctest", a.label, commit, passed, summary, bad + missing, time.time() - t0, config=a.config)
+    lists = {k: sorted(n for n in bad if kind[n] == k) for k in ("failed", "skipped", "not run")}
+    summary = "%s; %d tests, %s; exact tests missing or not passed: %s" % (
+        summ[0] if summ else "no ctest summary", len(st), "; ".join("%s: %s" % (k, ", ".join(v[:8]) or "none")
+                                                                    for k, v in lists.items()), ", ".join(missing) or "none")
+    return rb, write_result(a, "ctest", a.label, commit, passed, summary, bad + missing, time.time() - t0,
+                            ran=summ is not None, config=a.config, failed=lists["failed"], skipped=lists["skipped"],
+                            not_run=lists["not run"])
 
 
 def ctest_cases(junit, testdir):
@@ -1047,6 +1075,7 @@ def part_compare(a):
     if res.get("why"):
         why.append(res["why"])
     passed = res["passed"] and not why
+    ran = g["rc"] == 0 and c["rc"] == 0   # both runs finished, so the comparison came to its decision
     zs = ", ".join("%s %s" % (n, "exact" if z is None else "%+.2f" % z) for n, z in res["z"])
     rows = []
     for i, n in enumerate(g.get("names", [])):
@@ -1057,7 +1086,7 @@ def part_compare(a):
     if c.get("host_path"):
         summary += "; CPU side: host path (gpu_disable) of the same binary"
     return write_result(a, "stats", "%s/%s" % (g["label"], g["model"]), g["commit"], passed, summary, rows,
-                 g.get("seconds", 0.0), device=bool(g.get("device")), cpu_label=c["label"], cpu_machine=c.get("machine"),
+                 g.get("seconds", 0.0), ran=ran, device=bool(g.get("device")), cpu_label=c["label"], cpu_machine=c.get("machine"),
                  job=g.get("job", ""), machine=g.get("machine", ""))
 
 
@@ -1077,13 +1106,14 @@ def fit_extrapolate(x, y, dy):
 def part_ed(a):
     commit = commit_of(a.src)
     specs = read_yaml(open(os.path.join(a.src, "testsuite", "test_vs_ed", "test_specs.yaml")).read())
-    t0, lines, ok_all, ran = time.time(), [], True, 0
+    t0, lines, ok_all, ran, skipped, broken = time.time(), [], True, 0, [], 0
     dev = True
     for name, spec in specs.items():
         if not ed_scope(spec):
             lines.append("%s: not in device scope (projector, continuous fields or global moves), not run" % name)
             continue
         if a.only and name not in a.only.split(","):
+            skipped.append(name)   # in scope but not run: a skip, never a pass
             continue
         xs, ys, es = [], [], []
         for i, sd in enumerate(spec["sim_dicts"]):
@@ -1101,7 +1131,8 @@ def part_ed(a):
             dev &= kind == "device"
             if rc != 0:
                 ok_all = False
-                lines.append("%s %d: rc %d" % (name, i + 1, rc))
+                lines.append("%s %d: rc %d%s" % (name, i + 1, rc, " (timeout after %g s)" % a.timeout
+                                                    if rc == RC_TIMEOUT else ""))
                 break
             b = read_scal(os.path.join(d, "Ener_scal"))
             mean, cov = jackknife([[v] for v, _ in b], [s for _, s in b])
@@ -1109,6 +1140,7 @@ def part_ed(a):
             ys.append(mean[0])
             es.append(math.sqrt(cov[0][0]))
         if len(xs) != len(spec["sim_dicts"]):
+            broken += 1
             continue
         ran += 1
         y0, e0 = fit_extrapolate(xs, ys, es)
@@ -1119,12 +1151,16 @@ def part_ed(a):
         lines.append("%s: extrapolated %.6f +- %.6f, ED %.8f, delta %.2e (max %g), %.2f sigma (max %g): %s; points %s"
                      % (name, y0, e0, spec["ed_energy"], delta, spec["max_delta"], sig, spec["max_sigma"],
                         "ok" if ok else "FAILED", ", ".join("dtau %.4f %.5f+-%.5f" % t for t in zip(xs, ys, es))))
-    passed = ok_all and ran > 0 and (dev or a.allow_host)
+    complete = ran > 0 and not skipped and not broken
+    passed = ok_all and complete and (dev or a.allow_host)
     if not dev:
         lines.append("a run without device backend")
-    write_result(a, "ed", a.label, commit, passed, "%d tests in device scope run (NBin x %g); %s" % (
-        ran, a.nbin_scale, " | ".join(l for l in lines if "sigma" in l or "rc" in l or "device" in l)), lines,
-        time.time() - t0, device=dev)
+    if skipped:
+        lines.append("skipped (left out by --only), not run: " + ", ".join(skipped))
+    write_result(a, "ed", a.label, commit, passed, "%d tests in device scope run, %d skipped (NBin x %g); %s" % (
+        ran, len(skipped), a.nbin_scale, " | ".join(l for l in lines if "sigma" in l or "rc" in l or "device" in l
+                                                     or "skipped" in l)), lines,
+        time.time() - t0, ran=complete, device=dev, skipped=skipped)
 
 
 def part_clean(a):

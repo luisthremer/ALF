@@ -16,6 +16,8 @@ agreement are checked for the delayed and the submatrix run against the standard
     (scenarios with the flag force_in_proposal).
  2. TOLERANCE: every number in every other output file (bins, info excluded) agrees within --tol
     relative (max |a - b| / max(|a|, |b|, 1)); the low-rank schemes sum in a different order.
+A combination also fails if no number was compared or its info files report no low-rank proposal and accept (lowrank_counts:
+the standard update would be compared with itself), and the run fails if no combination was compared (#93).
 
 Scenarios may run serial, on 2 MPI ranks, as parallel tempering with 2 replicas, or with one parameter
 file per replica (PARALLEL_PARAMS); which of these a given executable supports is given by --build.
@@ -248,7 +250,7 @@ def compare(dir_a, dir_b):
     configurations are not identical the numbers of confout* are included (MALA scenarios)."""
     worst = 0.0
     conf_same = True
-    n_conf = 0
+    n_conf = n_num = 0
     for root, dirs, files in os.walk(dir_a):
         rel = os.path.relpath(root, dir_a)
         other = os.path.join(dir_b, rel)
@@ -282,11 +284,31 @@ def compare(dir_a, dir_b):
                                                             lineterm="", n=0) if l[:1] in "+-" and l[:3] not in ("+++", "---")]
                     what += "; first differing lines: " + " | ".join(l.strip() for l in diff[:8])
                 return conf_same, worst, what
+            n_num += len(x)
             for u, v in zip(x, y):
                 worst = max(worst, abs(u - v) / max(abs(u), abs(v), 1.0))
     if n_conf == 0:
         return conf_same, worst, "no confout file written"
+    if n_num == 0:
+        return conf_same, worst, "no observable compared (no number in any output file)"
     return conf_same, worst, None
+
+
+LR_COUNTS = re.compile(r"^\s*(?:Low-rank update counts \(host path\)|GPU low-rank update counts): proposals (\d+), accepted (\d+)", re.M)
+
+
+def lowrank_counts(directory):
+    """(proposals, accepted) of the low-rank path summed over the info files under directory (restart stages, replicas): the
+    lines 'Low-rank update counts (host path)' (lowrank_update_mod) and 'GPU low-rank update counts' (gpu_lowrank_mod).
+    (0, 0) if no such line: the low-rank path was not used."""
+    prop = acc = 0
+    for root, _, files in os.walk(directory):
+        if "info" in files:
+            with open(os.path.join(root, "info"), errors="replace") as f:
+                for m in LR_COUNTS.finditer(f.read()):
+                    prop += int(m.group(1))
+                    acc += int(m.group(2))
+    return prop, acc
 
 
 def lowrank_fraction(directory):
@@ -319,6 +341,11 @@ def load_scenarios(path):
 # Z2_Matter "Error in field setup", Hubbard_Plain_Vanilla a BLAS argument error). In a TEMPERING build no
 # serial scenario is run at all (see runs_here): the exchange needs two replicas.
 NO_SINGLE_REPLICA = ("Z2_Matter", "Hubbard_Plain_Vanilla")
+def no_sequential_range(pars):
+    """The LRC model with Global_tau_moves sets Nt_sequential_end = 0 (Overide_global_tau_sampling_parameters): no vertex
+    gets a sequential update, every scheme runs the same chain and no low-rank operation happens (found by the low-rank
+    count check, #93)"""
+    return str(pars.get("Model", "")).upper() == "LRC" and bool(pars.get("Global_tau_moves"))
 
 
 def runs_here(sc, build, test_models):
@@ -357,6 +384,10 @@ def main():
     ap.add_argument("--test-models", action="store_true",
                     help="the executable contains the test models of testsuite/Lowrank.tests/models "
                          "(see add_test_models.sh); enables the scenarios that use them")
+    ap.add_argument("--gpu-build", action="store_true",
+                    help="the executable is a GPU build: every run with gpu_disable = .true., so that the low-rank schemes of "
+                         "lowrank_update_mod are compared (the device path takes the standard update for some scheme settings, "
+                         "KNOWN_ISSUES TA3; its low-rank update is compared with the host by gpu_e2e.py)")
     ap.add_argument("--quick", action="store_true",
                     help="only a representative subset: scenarios flagged quick and those needing MPI ranks")
     ap.add_argument("--report", default=None, help="write a markdown table of the results")
@@ -383,6 +414,9 @@ def main():
         pars = sc["pars"]
         if pars.get("Langevin") or pars.get("HMC") or pars.get("Sequential") is False:
             continue  # no sequential updates: nothing to compare
+        if no_sequential_range(pars):
+            plans.append((name, sc, "SKIP  %-34s no sequential range (LRC with Global_tau_moves): nothing to compare" % name))
+            continue
         mode = sc.get("mode", "serial")
         if not runs_here(sc, build, args.test_models):
             if not sc.get("testmodel"):
@@ -408,7 +442,10 @@ def main():
                 text, missing = make_text(template, rep, args.max_bins, n_stage[0])
                 if missing:
                     bad = "keys not in the parameter template: %s" % ", ".join(missing)
-                texts[label].append(with_scheme(text, scheme, nd))
+                text = with_scheme(text, scheme, nd)
+                if args.gpu_build:
+                    text = ACCEL_MARK.sub(lambda m: "! accel: %s; gpu_disable = .true." % m.group(1), text, count=1)
+                texts[label].append(text)
             if bad:
                 break
         plans.append((name, sc, {"mode": mode, "variants": variants, "texts": texts, "bad": bad, "mpi_per": mpi_per,
@@ -466,6 +503,10 @@ def main():
                 failed += 1
                 continue
             same, d, problem = compare(dirs["standard"], dirs[scheme])
+            if problem is None:
+                prop, acc = lowrank_counts(dirs[scheme])
+                if prop == 0 or acc == 0:   # the standard update compared with itself
+                    problem = "low-rank path not used (%d low-rank proposals, %d accepted)" % (prop, acc)
             strict = not sc.get("force_in_proposal")
             ok = problem is None and d <= args.tol and (same or not strict)
             failed += 0 if ok else 1
@@ -486,6 +527,9 @@ def main():
                         % (name, mode, scheme, "yes" if same else "no", d,
                            "n/a" if frac is None else "%.0f%%" % (100 * frac), "ok" if ok else "FAIL"))
     print("%d scenario/scheme combinations compared, %d failed" % (len(rows), failed))
+    if not rows:
+        print("FAIL  nothing compared (no scenario ran here)")
+        return 1
     return 1 if failed else 0
 
 
