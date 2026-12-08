@@ -18,7 +18,7 @@ Program Wrapup
          End Subroutine
       End Interface
 !
-      Complex (Kind=Kind(0.D0)) :: Zre, Zim
+      Real (Kind=Kind(0.D0)) :: diff, maxdiff = 0.D0
       Complex (Kind=Kind(0.D0)) :: spin
       Complex (Kind=Kind(0.D0)), Dimension (:, :), Allocatable :: VH, &
      & matnew, matold
@@ -41,7 +41,7 @@ Program Wrapup
             Do i = 1, Op%n
                Op%P (i) = i
                Do n = 1, Op%n
-                 Op%O (i, n) = CMPLX (0.d1*dble(n+i), 0.d1*dble(n-i), kind(0.D0))
+                 Op%O (i, n) = CMPLX (1.d-1*dble(n+i), 1.d-1*dble(n-i), kind(0.D0))   ! Hermitian, non-zero (#92)
                End Do
             End Do
 !
@@ -77,25 +77,15 @@ Program Wrapup
             Call Op_Wrapup (matnew, Op, nsigma_single%f(1,1), Ndim, N_Type, 1)
 !
 !
-            Do i = 1, Ndim
-               Do j = 1, Ndim
-                  Zre = real (matnew(i, j)-matold(i, j))
-                  Zim = aimag (matnew(i, j)-matold(i, j))
-                  If (Abs(Zre) > Max(Abs(real(matnew(i, j))), &
-                 & Abs(real(matold(i, j))))*5D-14 .and. abs(Zre) > 1D-15) Then
-                     Write (*,*) "opn: ", opn, "N_type", N_Type
-                     Write (*,*) "ERROR in real part", real (matnew(i, &
-                    & j)), real (matold(i, j))
-                     Stop 2
-                  End If
-                  If (Abs(Zim) > Max(Abs(aimag(matnew(i, j))), &
-                 & Abs(aimag(matold(i, j))))*5D-14 .and. abs(Zim) > 1D-15) Then
-                     Write (*,*) "ERROR in imag part", aimag (matnew(i, &
-                    & j)), aimag (matold(i, j))
-                     Stop 3
-                  End If
-               End Do
-            End Do
+            ! #92: the operator is non-zero, so the rotation is exercised; tolerance relative to the largest element
+            ! (an element that cancels to ~1e-16 cannot be compared relative to itself)
+            diff = maxval(abs(matnew - matold))/maxval(abs(matold))
+            maxdiff = max(maxdiff, diff)
+            If (diff > 1D-12) Then
+               Write (*,*) "opn: ", opn, "N_type", N_Type, "Op%type", nt
+               Write (*,*) "ERROR: Op_Wrapup differs from Op_WrapupFFA, max diff / max", diff
+               Stop 2
+            End If
 !
             Deallocate (VH, matnew, matold)
             call Op_clear(Op, opn)
@@ -104,6 +94,7 @@ Program Wrapup
    Enddo
    Call nsigma_single%clear() 
       
+   write (*,*) "largest max diff / max:", maxdiff, " tolerance 1e-12"
    write (*,*) "SUCCESS"
 End Program Wrapup
 !
