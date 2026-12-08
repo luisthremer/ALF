@@ -128,6 +128,8 @@ def results():
     for kind, label in g.required():
         out.append({"check": kind, "label": label, "commit": "abc", "gate_sha": g.gate_sha(), "planted": None,
                     "passed": True, "ran": True, "summary": "", "seconds": 1.0, "machine": "m", "device": kind == "ed"})
+        if kind == "stats":   # one CPU reference per GPU (its seeds), shared by the variants of that GPU
+            out[-1]["cpu_seeds"] = "cpu-of-" + label.split("/")[0].split("-")[0]
     for kind, plant in g.REQUIRED_PLANTS:
         out.append({"check": kind, "label": "x", "commit": "abc", "gate_sha": g.gate_sha(), "planted": plant,
                     "passed": False, "ran": True, "summary": "", "seconds": 1.0, "machine": "m"})
@@ -162,6 +164,18 @@ r[0].update(passed=False, ran=False)
 ok, lines = g.decide(r)
 check("report: a required check that did not run is shown as SKIPPED, red", not ok
       and any(l.startswith("| %s | %s | SKIPPED" % (r[0]["check"], r[0]["label"])) for l in lines), str(lines[:8])[:300])
+
+# KNOWN_ISSUES RG7 (ticket #96): one CPU reference per GPU. Two GPUs compared with the same CPU measurement (the same
+# seeds) are not independent checks: red, and the report names the shared reference.
+r = results()
+for x in r:
+    if x["check"] == "stats" and x["label"] == "a30/LRC":
+        x["cpu_seeds"] = "cpu-of-max1550"
+ok, lines = g.decide(r)
+check("report: a CPU reference shared by two GPUs is red (RG7)", not ok and any(
+    l.startswith("| stats | a30/LRC | FAIL") and "max1550" in l for l in lines), str([l for l in lines if "LRC" in l])[:300])
+r = [dict(x, cpu_seeds=None) if x["label"] == "max1550/tV" else x for x in results()]
+check("report: a stats result without its CPU reference is red", not g.decide(r)[0])
 
 # results round-trip through the files the parts write
 with tempfile.TemporaryDirectory() as d:
@@ -332,6 +346,29 @@ with tempfile.TemporaryDirectory() as d:
           open(seen).read().strip() == "mark=fromsetup", open(seen).read() if os.path.exists(seen) else "no run")
     check("machine: build and ctest logs in the results folder", all(os.path.exists(os.path.join(d, "results", f))
                                                                     for f in ("gate_build.log", "gate_ctest.log")))
+
+# ticket #96: the CPU side of device-stats is a separate CPU build of the same source (configure.sh without GPU= and
+# without REPLAY, no device code), not the host path of the device binary; the host path is a check of its own
+# (device-hostpath-<model>). The stand-in ALF.out writes the path it was started from and stops (rc 1).
+with tempfile.TemporaryDirectory() as d:
+    src = fake_tree(d)
+    open(os.path.join(src, "Makefile"), "w").write(
+        "lib ana:\n\ttrue\nprogram:\n\tprintf '#!/bin/sh\\necho \"$$0\" > ran_by\\nexit 1\\n' > Prog/ALF.out\n"
+        "\tchmod +x Prog/ALF.out\n")
+    shutil.copytree(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "Scripts_and_Parameters_files",
+                                 "Start"), os.path.join(src, "Scripts_and_Parameters_files", "Start"))
+    p, tests, v = machine(d, src, "--compiler", "PGI", "--mode", "noMPI", "--gpu", "nvidia", "--label", "dev",
+                          "--timeout", "20", env=fake_smi(d, []))
+    cf = os.path.join(d, "work", "build-dev-cpuref", "configured_with")
+    configured = open(cf).read().split() if os.path.exists(cf) else []
+    check("machine: device build gets a CPU reference build", configured[:2] == ["PGI", "noMPI"] and not
+          [x for x in configured if x.startswith("GPU=") or x == "REPLAY"], " ".join(configured) or "no build-dev-cpuref")
+    rb = os.path.join(d, "work", "measure-dev-cpuref-Hubbard", "ran_by")
+    check("machine: CPU side of device-stats runs the CPU reference binary", os.path.exists(rb) and
+          open(rb).read().strip() == os.path.join(d, "work", "build-dev-cpuref", "Prog", "ALF.out"),
+          open(rb).read() if os.path.exists(rb) else "no CPU reference run")
+    check("machine: the host path is a device check of its own", tests.get("device-hostpath-Hubbard", {}).get("status")
+          == "failed" and tests.get("device-stats-Hubbard", {}).get("status") == "failed", str(sorted(tests))[-300:])
 
 # the host path of a GPU build (measure --host-path, gpu_disable) keeps "Backend CUDA" in the DEVICE COVERAGE box; the
 # info line of gpu_state_mod "GPU path (gpu_state): INACTIVE" says the run did not use the device (first RTX 4060 run
