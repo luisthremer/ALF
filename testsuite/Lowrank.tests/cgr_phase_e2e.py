@@ -191,9 +191,13 @@ def main():
             d, rc = fresh(label, CASES[0][1], env, stops=True)
             out = open(os.path.join(d, "stdout"), errors="replace").read()
             ok = rc != 0 and msg in out
-            print("%-16s exit %d: %s" % (label, rc, "stopped as expected" if ok else "NOT stopped"))
-            if not ok:
-                bad.append("%s\n%s" % (label, tail(d)))
+            # Terminate_on_error must not return: a process that goes on after its MPI_Abort reaches a second stop (MPICH 5.0.1
+            # returned from MPI_Abort, #112); "---- stdout.<pid>" separates the processes (own files under mpiexec)
+            twice = [p for p in out.split("\n---- ") if p.count("Terminating program") > 1]
+            print("%-16s exit %d: %s" % (label, rc, ("stopped as expected" if ok else "NOT stopped") +
+                                         (", but a process went on after its stop" if twice else "")))
+            if not ok or twice:
+                bad.append("%s%s\n%s" % (label, " (a process went on after its stop)" if twice else "", tail(d, 40)))
     for b in bad:
         print("FAIL:", b)
     sys.exit(1 if bad else 0)
