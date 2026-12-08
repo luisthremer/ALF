@@ -168,10 +168,9 @@ CASES = [
     ("sp-standard", SP, {"ALF_GPU_SELFTEST": "2"}, "ok"),
     ("sp-delayed-N4", dict(SP, Sequential_scheme='"delayed"', N_delay="4"), {}, "ok"),
     ("sp-submatrix-N4", dict(SP, Sequential_scheme='"submatrix"', N_delay="4"), {}, "ok"),
-    # #44: dimer and cotunneling with N_SUN 4 (Kondo, Spin_Peierls) and the N_FL 2 dimer (Spin_Peierls N_SUN 2, N_FL 2) on the device
+    # #44: dimer and cotunneling with N_SUN 4 (Kondo) on the device. Spin_Peierls N_SUN 4 and N_FL 2 (sp-sun4, sp-fl2) were removed
+    # with T44-3: the model refuses both sets
     ("kondo-sun4", dict(KONDO, N_SUN="4"), {}, "ok"),
-    ("sp-sun4", dict(SP, N_SUN="4"), {}, "ok"),
-    ("sp-fl2", dict(SP, N_FL="2"), {}, "ok"),
     # G10: Spin_Peierls 12x12, standard: the rank-2 accept of the type-4 J vertices in Upgrade2's grouping (device / CPU ~1.1; the
     # Woodbury form G(:,P) W R gave ~30, the same chain)
     ("sp12-precision", dict(SP, L1="12", L2="12", NSweep="4"), {}, "prec"),

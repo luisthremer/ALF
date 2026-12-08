@@ -1,5 +1,13 @@
 # Log of backward compatibility changes and critical bugs
 
+### 2026-12-08 Spin_Peierls refuses every N_SUN / N_FL set other than N_SUN = 2, N_FL = 1
+Branch `cm/fix/t44-3-spin-peierls` (spec luisthremer/ALF#82, ticket #84, KNOWN_ISSUES T44-3)
+
+The parameter check of the Spin_Peierls model joined its conditions with `.and.` where `.or.` is meant, so with SU(2)
+symmetry (`Ham_h = 0`, the only case the model runs) it accepted N_FL = 2 with N_SUN = 2 and N_FL = 1 with N_SUN /= 2, and
+measured a dimer that is not meaningful for these sets. Such a run now stops at start-up with the message of the check.
+Results of the valid set N_SUN = 2, N_FL = 1 are unchanged (bitwise on the host).
+
 ### 2026-12-07 Device coverage names the local-update form and observables that nothing fills
 Branch `cm/dev/warp-covmatrix` (spec luisthremer/ALF#37, ticket #41, ADR 0011)
 

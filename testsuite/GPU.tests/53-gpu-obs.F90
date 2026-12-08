@@ -23,8 +23,7 @@
 !   lrc    LRC           Square 4x4          1    T     -       yes
 !   sp     Spin_Peierls  Square 4x4          1    T     -       yes (dimer, equal time and tau)
 !   kondo4, kondo6, kondo8   as kondo with N_SUN = 4, 6, 8 (#44)
-!   sp4    Spin_Peierls  Square 4x4          1    T     -       yes (N_SUN = 4, #44)
-!   sp2f   Spin_Peierls  Square 4x4          2    T     -       yes (N_SUN = 2, N_FL = 2: the N_FL = 2 dimer formula, #44)
+!   (sp4, sp2f: Spin_Peierls with N_SUN = 4 and with N_FL = 2 were removed with T44-3: the model refuses both sets)
 !   spgarb as sp, with every observable accumulator NaN while Setup_gpu records and probes the plan (Alloc_obs has run, Init_obs
 !          not: unset memory, as on the Max 1550, KNOWN_ISSUES T44-1): the probe must not read them; the plan stays on the device
 !   spnan  as sp, with every field value NaN while Setup_gpu probes (restored afterwards): a NaN in a probe is never taken as
@@ -179,8 +178,6 @@ contains
     Case ('kondoheap'); model = 'Kondo'; lat = 'Bilayer_square'; L1 = 16; L2 = 16; nfl_req = 1; symm_c = .true.; dimer = .true.; heap_nan = .true.
     Case ('sq2hheap'); nfl_req = 2; symm_c = .true.;  h0 = 0.5d0; L1 = 16; L2 = 16; heap_nan = .true.   ! Hubbard: Obs_local
     Case ('spheap'); model = 'Spin_Peierls'; L1 = 16; L2 = 16; nfl_req = 1; symm_c = .true.; dimer = .true.; heap_nan = .true.
-    Case ('sp4');  model = 'Spin_Peierls'; nfl_req = 1; nsun = 4; symm_c = .true.; dimer = .true.
-    Case ('sp2f'); model = 'Spin_Peierls'; nfl_req = 2; nsun = 2; symm_c = .true.; dimer = .true.
     Case ('spnan'); model = 'Spin_Peierls'; nfl_req = 1; symm_c = .true.; dimer = .true.; nan_fields = .true.
     Case ('spgarb'); model = 'Spin_Peierls'; nfl_req = 1; symm_c = .true.; dimer = .true.; nan_obs = .true.
     Case ('pv');   model = 'Hubbard_Plain_Vanilla'; nfl_req = 2; nsun = 1; symm_c = .true.
