@@ -187,7 +187,11 @@ else()
   gpu_state_test(gpu-state-env-refused "RAW:ALF_GPU_TL=8" "ALF_GPU_TL moved to the acceleration file: set gpu_tl there" plain)
   # an experimental setting needs allow_experimental
   gpu_state_test(gpu-state-experimental "ALF_TEST_ACCEL=gpu_tl=8" "gpu_tl is experimental; set allow_experimental" plain)
-  if(NOT alf_debug_build)
+  if(NOT alf_debug_build AND "${FLAG_LIST}" MATCHES "-DALF_REPLAY_BUILD")
+    # a REPLAY build (the machine gate's device builds, #90) reads the debug namelist for replay only: any other key stops
+    gpu_state_test(gpu-state-debug-in-production "ALF_TEST_DEBUG=gpu_fault=upd"
+      "gpu_fault is a debug setting: this REPLAY build reads only replay from the debug namelist" plain)
+  elseif(NOT alf_debug_build)
     gpu_state_test(gpu-state-debug-in-production "ALF_TEST_DEBUG=gpu_fault=upd" "this is not a debug build" plain)
   endif()
   gpu_state_test(gpu-state-fault-value "ALF_GPU_DEBUG=1;ALF_GPU_FAULT=bogus" "GPU fault value invalid: ALF_GPU_FAULT=bogus" plain)

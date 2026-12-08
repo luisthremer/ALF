@@ -75,6 +75,35 @@ python3 testsuite/Release.tests/release_gate.py machine --src . --work W --resul
 - Every verdict (`not_local` in `verdict.json`, and the output) lists the pipeline configurations the gate cannot
   reproduce on our machines (`NOT_LOCAL`: classic ifort, PGI 24.9 and 21.3, HDF5 builds); only GitHub builds them.
 
+### On a GPU machine (ticket #90)
+
+- `--gpu-lock FILE`: the lock shared by everyone using the GPU (`flock FILE` in shell scripts). The machine gate takes
+  it without waiting and holds it for the whole run (build, ctest, device checks). If another run holds it, or a
+  compute process is on the GPU (nvidia-smi; on Intel and AMD the processes with `/dev/dri/renderD*` open, which
+  without root are only this user's), the run stops before the build with exit status 3 and a line
+  `REFUSED <label> (<host>): <cause>; nothing was built or run`.
+- A device build (`--gpu nvidia`, `intel`, `amd`) is configured with `REPLAY` (production build that reads the replay
+  switch), so the ctest `gpu-replay` runs instead of printing "skipped"; `gpu-state-e2e` (end-to-end) and
+  `coverage-matrix` are in the ctest of a GPU build.
+- After the ctest the device checks run on the built ALF.out and get their own test files: `device-coverage` (the
+  `coverage` part: 7 models, Ltau 1 and 0, coverage_strict) and `device-stats-<model>` for each model of
+  `--stats-models` (default `Hubbard`; `none` for none): the `measure` part on the device path and on the host path of
+  the same binary (`gpu_disable = .true.`, `measure --host-path`), fresh seeds on both sides, then `compare`. The CPU
+  side is the host path of the same build, not an independent GNU build (the release gate's `stats` uses a GNU build);
+  the 7 models of the release gate take hours on the A30 (Z2_Matter alone 2.6 h, KNOWN_ISSUES RG9).
+
+```
+python3 testsuite/Release.tests/release_gate.py pack --out alf.tar.gz
+python3 testsuite/Release.tests/release_gate.py remote --tar alf.tar.gz --hosts HOSTS.json --try nividia,maksim --results R -- --jobs 4
+```
+
+`remote` runs the machine gate on another machine over ssh (every call under `timeout`): for each host of `--try` in
+turn it copies the packed tree into a new folder `<base>/gate-<date>-<pid>`, starts the gate there detached (nohup)
+with the host's `lock`, `setup` and `args` from the hosts file plus the options after `--`, polls for the exit status,
+fetches `results/` and `gate.log` into `R/<host>/` and removes the folder (one checkout and one build per run, nothing
+left behind). A host that refuses (exit 3) hands over to the next one; `R/remote.json` lists every try with its message.
+The hosts file of our machines is `docs/ai/readability/gate_hosts.json`.
+
 ## Pipeline manager (ticket #88): submit, check
 
 `pipeline.py` runs the machine gate for a pull request and writes the result into the PR text. A PR is merged only

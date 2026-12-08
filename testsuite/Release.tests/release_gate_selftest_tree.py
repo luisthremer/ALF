@@ -30,7 +30,8 @@ def fake_tree(root, extra="true", more=""):
     os.makedirs(os.path.join(src, "testsuite"))
     os.makedirs(os.path.join(src, "Prog"))
     open(os.path.join(src, "configure.sh"), "w").write('echo "$@" > configured_with\n')
-    open(os.path.join(src, "Makefile"), "w").write("lib ana:\n\ttrue\nprogram:\n\ttouch Prog/ALF.out\n")
+    open(os.path.join(src, "Makefile"), "w").write("lib ana:\n\ttrue\nprogram:\n\tprintf '#!/bin/sh\\n' > Prog/ALF.out\n"
+                                                 "\tchmod +x Prog/ALF.out\n")   # runs and writes nothing
     open(os.path.join(src, "GATE_COMMIT"), "w").write("c0ffee1\n")
     open(os.path.join(src, "testsuite", "CMakeLists.txt"), "w").write(FAKE_CMAKE % (" ".join(g.EXACT_TESTS), extra, more))
     return src
