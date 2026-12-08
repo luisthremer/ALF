@@ -321,6 +321,15 @@ with tempfile.TemporaryDirectory() as d:
     check("machine: build and ctest logs in the results folder", all(os.path.exists(os.path.join(d, "results", f))
                                                                     for f in ("gate_build.log", "gate_ctest.log")))
 
+# the host path of a GPU build (measure --host-path, gpu_disable) keeps "Backend CUDA" in the DEVICE COVERAGE box; the
+# info line of gpu_state_mod "GPU path (gpu_state): INACTIVE" says the run did not use the device (first RTX 4060 run
+# of #90: the host side was taken for a device run and the stats check failed with "the CPU run is not a CPU build run")
+BOX = " ----- DEVICE COVERAGE -----\n Backend CUDA (cuBLAS/cuSOLVER)\n -------------------------------\n"
+check("device run: backend CUDA, GPU path active -> device", g.device_run(BOX + " GPU path (gpu_state): ACTIVE (mirror)\n"))
+check("device run: backend CUDA, GPU path INACTIVE -> not a device run", not g.device_run(
+    BOX + " GPU path (gpu_state): INACTIVE, reason: disabled by gpu_disable = .true.\n"))
+check("device run: Backend HOST -> not a device run", not g.device_run(BOX.replace("CUDA (cuBLAS/cuSOLVER)", "HOST")))
+
 # remote (ticket #90): ship a packed tree to GPU machines over ssh, run the machine gate there under the machine's GPU
 # lock, fetch the results, remove the remote run folder; the next machine of --try when one refuses (A30 busy -> RTX
 # 4060). Driven with a stand-in ssh that runs the command locally with HOME = <root>/<host>, so every host has its own home.

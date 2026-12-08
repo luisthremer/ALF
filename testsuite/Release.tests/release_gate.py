@@ -542,6 +542,12 @@ def backend(info):
     return ("host" if line.startswith("Backend HOST") else "device") if line else None, line
 
 
+def device_run(info):
+    """the run used the device: a device backend in the DEVICE COVERAGE box and the GPU path not INACTIVE (the host
+    path of a GPU build, gpu_disable, keeps its device backend line)"""
+    return backend(info)[0] == "device" and "GPU path (gpu_state): INACTIVE" not in info
+
+
 NUMC = re.compile(r"\(\s*([-+0-9.EeDd]+)\s*,\s*([-+0-9.EeDd]+)\s*\)|([-+]?[0-9.]+(?:[EeDd][-+]?\d+)?)")
 
 
@@ -1044,7 +1050,7 @@ def part_measure(a):
     rc, info, sec = run_alf(a.exe, d, a.mpiexec, a.timeout)
     kind, line = backend(info)
     out = {"label": a.label, "model": a.model, "commit": commit, "gate_sha": gate_sha(), "planted": a.plant, "rc": rc,
-           "backend": line, "device": kind == "device", "cpu": a.cpu, "host_path": host_path, "params": nominal, "seconds": round(sec, 1),
+           "backend": line, "device": device_run(info), "cpu": a.cpu, "host_path": host_path, "params": nominal, "seconds": round(sec, 1),
            "fresh": seeds["seeds_sha"] != seeds["start_seeds_sha"], **seeds, "machine": socket.gethostname(),
            "job": os.environ.get("SLURM_JOB_ID", "")}
     if rc == 0:
@@ -1135,8 +1141,7 @@ def part_ed(a):
             d = os.path.join(a.work, "ed-%s-%s-%d%s" % (a.label, name, i + 1, "-planted-" + a.plant if a.plant else ""))
             prepare(a.src, d, edits, None, "fresh")
             rc, info, _ = run_alf(a.exe, d, a.mpiexec, a.timeout)
-            kind, _ = backend(info)
-            dev &= kind == "device"
+            dev &= device_run(info)
             if rc != 0:
                 ok_all = False
                 lines.append("%s %d: rc %d%s" % (name, i + 1, rc, " (timeout after %g s)" % a.timeout
