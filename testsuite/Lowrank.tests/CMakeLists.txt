@@ -71,8 +71,12 @@ if(Python3_FOUND)
   if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/Hamiltonians/Hamiltonian_Hubbard_Mixed_smod.F90)
     list(APPEND LOWRANK_COMPARE_MPI --test-models)
   endif()
+  set(LOWRANK_COMPARE_GPU "")
+  if("${FLAG_LIST}" MATCHES "-DALF_GPU")
+    set(LOWRANK_COMPARE_GPU --gpu-build)   # host low-rank schemes; the device path is compared by gpu_e2e.py (#93)
+  endif()
   set(LOWRANK_COMPARE_COMMON ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/compare_schemes.py
-      ${LOWRANK_COMPARE_MPI}
+      ${LOWRANK_COMPARE_MPI} ${LOWRANK_COMPARE_GPU}
       --exe ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/ALF.out
       --start ${CMAKE_CURRENT_SOURCE_DIR}/../../Scripts_and_Parameters_files/Start)
   # The quick set takes one bin per run (and, with MPI, only the automatic N_delay): the slow compilers (Intel

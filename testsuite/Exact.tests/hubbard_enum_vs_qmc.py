@@ -8,7 +8,7 @@ HS configurations of a ring of 4 sites (N = 4, L = 2, dtau = 0.5) or of one site
     gamma(+-1) = 1 + sqrt6/3, gamma(+-2) = 1 - sqrt6/3  (HS type 2 of Fields_mod),  T_ii = -mu,  T_ij = -t = -1 on the four bonds of the ring (a ring of 4, not of 2: ALF's periodic chain with L1 = 2 counts the bond twice in Kin, KNOWN_ISSUES T15-1; odd rings are not available),
     <O> = sum_f w O / sum_f w,  G = (1 + B)^-1,  Kin = sum_ij T_ij <c^+_i c_j>,  Pot = U sum_i <n_up,i><n_dn,i> (per configuration),  Part = <N>,  Ener = Kin + Pot.
 Statistics: 400 bins of 100 sweeps, first bin dropped, jackknife error; pass band |QMC - ref| < 4 sigma and sigma < 2 % of max(1,|ref|) (so a huge
-error bar cannot pass).  The seeds are fixed (Start/seeds); a rounding-different build may follow another random stream, the band covers that.
+error bar cannot pass).  The seeds are fixed (Start/seeds), fresh ones with $ALF_TEST_SEED (exact_lib.run_alf, pipeline rerun); a rounding-different build may follow another random stream, the band covers that.
 Cases: ring of 4 sites with hopping (U = 4, mu = 0.3 and U = 2, mu = 0), in the standard, delayed and submatrix update scheme; the atomic limit t = 0 of two
 independent sites (reference = 2 x the one-site enumeration; the atomic formula Z = 1 + 2 exp(beta(U/2+mu)) + exp(2 beta mu) is the dtau -> 0 value of it:
 Part = 1.06120 per site against the finite-dtau 1.06120).

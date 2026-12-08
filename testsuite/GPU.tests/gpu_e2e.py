@@ -271,13 +271,24 @@ ACCEL_ENV = {"ALF_GPU_DISABLE": ("gpu_disable", {"1": ".true."}, False), "ALF_GP
              "ALF_GPU_STAB_BGS_CGR": ("gpu_stab_bgs_cgr", {"1": ".true."}, True)}
 
 # Debug switches (ticket #17): the cases below still name them as the old environment variables; run() writes them to the debug
-# namelist <d>/debug (named by Debug_file in parameters), which only a debug build (--debug-build) reads. Other builds skip those cases.
+# namelist <d>/debug (named by Debug_file in parameters), which only a debug build (--debug-build) reads. Other builds skip those cases
+# (exit code SKIP_CODE) or leave them out (--no-debug-cases).
 DEBUG_BUILD = False
 DEBUG_EXTRA = ""        # lines added to every debug namelist (gpu_replay.py --generic-kernels)
 DEBUG_ENV = {"ALF_REPLAY": "replay", "ALF_CGR_FAULT": "cgr_fault", "ALF_GPU_SELFTEST": "gpu_selftest", "ALF_GPU_FAULT": "gpu_fault",
              "ALF_GPU_FAULT_STAB": "gpu_fault_stab", "ALF_GPU_FAULT_TAU": "gpu_fault_tau", "ALF_GPU_NOUPDATE": "gpu_noupdate",
              "ALF_GPU_NOOBS": "gpu_noobs", "ALF_GPU_VXB_DBG": "gpu_vxb_dbg", "ALF_GPU_UPROF": "gpu_uprof",
              "ALF_SYNC_SKIP": "sync_skip"}
+
+
+SKIP_CODE = 77          # exit code of a run with a skipped case (CMakeLists.txt: SKIP_RETURN_CODE)
+
+
+def is_debug_case(label, env):
+    """True if the case needs a debug build: a debug switch, the host-observables run of NOOBS_CASES, or an AUTO_REF partner that
+    needs one"""
+    return (needs_debug(env) or label in NOOBS_CASES
+            or (label in AUTO_REF and any(needs_debug(e) or l in NOOBS_CASES for l, _, e, _ in CASES if l == AUTO_REF[label][0])))
 
 
 def needs_debug(env):
@@ -454,17 +465,23 @@ def main():
     ap.add_argument("--mpiexec", default="")
     ap.add_argument("--only", default=None, help="run only the cases whose label matches this regular expression")
     ap.add_argument("--debug-build", action="store_true", help="the binary is a debug build (configure.sh DEBUG): runs the debug cases")
+    ap.add_argument("--no-debug-cases", action="store_true", help="leave out the cases that need a debug build (the ctest of "
+                    "a build without DEBUG); without it such a case is a skip and the exit code is SKIP_CODE")
     a = ap.parse_args()
     global DEBUG_BUILD
     DEBUG_BUILD = a.debug_build
-    fail = 0
+    fail = ran = skipped = 0
     for label, edits, env, expect in CASES:
         if a.only and not re.search(a.only, label):
             continue
-        if not DEBUG_BUILD and (needs_debug(env) or label in NOOBS_CASES
-                                or (label in AUTO_REF and any(needs_debug(e) or l in NOOBS_CASES for l, _, e, _ in CASES if l == AUTO_REF[label][0]))):
-            print("%-16s skipped: needs a debug build" % label)
-            continue
+        if is_debug_case(label, env):
+            if a.no_debug_cases:
+                continue
+            if not DEBUG_BUILD:
+                print("%-16s SKIPPED: needs a debug build" % label)
+                skipped += 1
+                continue
+        ran += 1
         dirs = {}
         runs = {"active": (a.exe, env), "disabled": (a.exe, {"ALF_GPU_DISABLE": "1"})}
         if label in NOOBS_CASES and DEBUG_BUILD:
@@ -698,8 +715,20 @@ def main():
             bad_n = compare(dirs["none"], dirs["disabled"], strict=True)[0]
             print("%-16s none   vs disabled: %s" % (label, "byte-identical" if not bad_n else "DIFFER: " + " ".join(bad_n)))
             fail += bool(bad_n)
-    print("PASSED" if not fail else "FAILED")
-    return 1 if fail else 0
+    return verdict(ran, skipped, fail)
+
+
+def verdict(ran, skipped, fail):
+    """Exit code of a harness run: 1 if a case failed or none ran (a run that checked nothing is no pass), else SKIP_CODE if a
+    selected case was skipped (ctest SKIP_RETURN_CODE: reported as a skip, not as a pass), else 0"""
+    if fail or ran == 0:
+        print("FAILED" if fail else "FAILED: no case ran")
+        return 1
+    if skipped:
+        print("SKIPPED: %d case(s) ran and passed, %d skipped" % (ran, skipped))
+        return SKIP_CODE
+    print("PASSED")
+    return 0
 
 
 if __name__ == "__main__":
