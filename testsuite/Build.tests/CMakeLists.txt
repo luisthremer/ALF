@@ -22,3 +22,5 @@ add_test(NAME gpu-model-free COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURC
 # No vendor, machine or vendor-library name and no technology switch outside the backends; ALF_GPU only in the device-variant
 # modules (ticket luisthremer/ALF#30; the ALLOW list is the checklist of luisthremer/ALF#35)
 add_test(NAME vendor-names COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/vendor_names_test.py)
+# Every test directory has a row in testsuite/AUDIT.md, and every row names a directory that exists (luisthremer/ALF#103)
+add_test(NAME audit-table COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/audit_table_test.py)
