@@ -333,6 +333,21 @@ else()
       TIMEOUT 60)
   endforeach()
 
+  # Ticket #99 of spec #82: Propagate_slice, Wrapgr_PlaceGR, WRAPGRUP / WRAPGRDO against a dense reference, with and without
+  # checkerboard; the control cases plant a wrong vertex order, checkerboard order or sign on the dense side and must be detected
+  add_executable(71-wrap-dense 71-wrap-dense.F90)
+  target_compile_options(71-wrap-dense PRIVATE ${FLAG_LIST})
+  target_include_directories(71-wrap-dense PRIVATE "${PROG_DIR}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+  target_link_libraries(71-wrap-dense ${prog_objects} ${LIB_LIST})
+  foreach(case plain checkerboard plain:vorder plain:vsign checkerboard:vorder checkerboard:torder checkerboard:vsign)
+    string(REPLACE ":" ";" case_args "${case}")
+    string(REPLACE ":" "-control-" case_name "${case}")
+    add_test(NAME 71-wrap-dense-${case_name} COMMAND 71-wrap-dense ${case_args})   # no MPI call (as 67)
+    set_tests_properties(71-wrap-dense-${case_name} PROPERTIES PASS_REGULAR_EXPRESSION "PASS: 71-wrap-dense"
+      ENVIRONMENT "OMP_NUM_THREADS=1" TIMEOUT 60)
+  endforeach()
+
   # Terminate_on_error flushes stdout/stderr before MPI_ABORT (KNOWN_ISSUES.md, CI1).
   add_executable(63-terminate-flush 63-terminate-flush.F90)
   target_compile_options(63-terminate-flush PRIVATE ${FLAG_LIST})
