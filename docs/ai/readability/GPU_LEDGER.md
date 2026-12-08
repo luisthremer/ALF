@@ -253,3 +253,13 @@ sacct did not answer; durations from the start/end epochs and file times of the 
 | 2026-12-07 | (no Slurm, nohup, `flock ~/alf-gpu/gpu.lock`) | A30 (`ssh nividia`) | - | about 8.1 h | #59 round 6 at a9c4aa85: ctest 2928.8 s to 19:07, gate6 19:07-23:49 (builds, coverage, stats, variants, plants, ED plant), Z2_Matter 23:49-02:27 (9470 s) |
 
 #59 total: 60.11 GPU-h on SuperMUC (2.00 + 2.92 + 3.00 + 16.00 + 22.07 + 14.12; the A30 rows are not counted). SuperMUC total after #42 was 41.12; #55, #56, #58 add rows without a running total; with #59: 41.12 + 60.11 = 101.23 of 1000 plus the #55 / #56 / #58 rows.
+
+#90 machine gate on the GPU machines (`release_gate.py remote` / `machine --gpu-lock`, every run under the machine's GPU lock, run folder removed afterwards; not SuperMUC, nothing against the 1000 GPU-h budget):
+
+| date | job | machine | GPU-h | node-h | what |
+|---|---|---|---|---|---|
+| 2026-12-08 | (no Slurm, nohup, `~/alf-gpu/gpu.lock`) | A30 (`ssh nividia`) | about 1.2 | - | machine gate at d14fd881 (19:02-20:12): build, ctest 274 (6 not passed), device checks; first version without the --setup environment for the device checks |
+| 2026-12-08 | (no Slurm, nohup, `~/alf-gpu/gpu.lock`) | A30 (`ssh nividia`) | 0.58 (2095 s) | - | machine gate at 5a8edf4a (20:13-20:48): ctest 273, 6 not passed (MG1, MG7, RG1), device-coverage 14/14, device-stats Hubbard p 0.848 |
+| 2026-12-08 | (no Slurm, nohup, `~/alf-gpu-check/gpu.lock`) | RTX 4060 (`ssh maksim`) | about 1.0 (two runs) | - | machine gate at 19276961 and 5a8edf4a: final ctest 273, 11 not passed (MG1, MG2, MG6), device-coverage 14/14, device-stats Hubbard p 0.42 |
+| 2026-12-08 | (no Slurm, nohup, `~/alf-gpu-check/gpu.lock`) | RTX 4060 (`ssh maksim`) | 0.1 (21:13-21:20) | - | planted defects at 5a8edf4a (gate sha 81824e9a36c6), A30 busy with #102: coverage global-moves FAILED 14/14, stats shift-coupling p 4.8e-11, stale-seeds (seeds not fresh), device-update p 3.2e-6: all four seen failing |
+| 2026-12-08 | (no Slurm, nohup, `~/alf-gpu/gpu.lock`) | Arc B580 (`ssh intel`) | about 1.8 (three runs) | - | machine gate at d14fd881, 19276961, 5a8edf4a: final ctest 272, 8 not passed (MG1, MG3, MG4, MG5, RG1), device-coverage 14/14 (ONEMKL), device-stats Hubbard p 0.828 |
