@@ -10,7 +10,7 @@
 !      sums are explicit loops (the code sums them in closed form). Bonds come from the geometry: positions of the orbitals of
 !      the lattice (Predefined_Latt), minimal image, nearest neighbours by distance, interlayer bonds by the z offset.
 !  (2) The bosonic weight S0(n, nt, new) of ham%S0 at a fixed field configuration (LRC, Spin_Peierls, Z2_Matter) against
-!      W(C') / W(C) of the documented bosonic action, evaluated over the whole configuration; fields are identified by their
+!      W(C') / W(C) of the documented bosonic action, evaluated over the whole configuration (compared as logarithms); fields are identified by their
 !      operator in Op_V (sites, |g|), not by the model's field lists.
 ! Conventions of the observables (the reference follows them; they are the documented terms up to one-body parts):
 !  Pot of Hubbard, Plain_Vanilla, LRC is the two-body part at N = 2 (U n_up n_dn, V_ij n_i n_j); Plain_Vanilla's Kin is the
@@ -291,7 +291,7 @@ contains
   Subroutine case_sp()
     Real (Kind=dp) :: jx, jy, lambda, omega0, kk, mm, jb, s_old, s_new
     Complex (Kind=dp) :: pot, phx, phy, new
-    Integer :: i, n, nt, k, nbx
+    Integer :: i, n, nt
     Logical, allocatable :: xb(:)
     jx = 1.1d0; jy = 0.7d0; lambda = 0.4d0*pert; omega0 = 0.6d0
     lat = 'Square'; L1 = 4; L2 = 4
@@ -302,7 +302,6 @@ contains
     Call make_fields()
     ! phonon fields: operators of type 4 on a bond; orientation from the positions of the two sites
     allocate(xb(size(Op_V,1)))
-    nbx = 0
     Do n = 1, size(Op_V,1)
        xb(n) = .false.
        If (Op_V(n,1)%type == 4) xb(n) = abs(pos(Op_V(n,1)%P(1),2) - pos(Op_V(n,1)%P(2),2)) < 1.d-8
@@ -332,15 +331,9 @@ contains
     ! S_phi = sum_{b,tau} dtau [ M/2 ((phi_{tau+1} - phi_tau)/dtau)^2 + k/2 (phi + J_b/(4k))^2 ], k = 1/(2 lambda),
     ! M = k / omega0^2 (Spin_Peierls.tex), periodic in tau
     kk = 1.d0/(2.d0*lambda); mm = kk/omega0**2
-    Do k = 1, 6
-       n = 0
-       Do i = 1 + mod(7*k, size(Op_V,1)), size(Op_V,1)
-          If (Op_V(i,1)%type == 4) then
-             n = i; exit
-          endif
-       Enddo
-       If (n == 0) error stop 'no phonon field'
-       nt = 1 + mod(3*k, Ltrot)
+    Do n = 1, size(Op_V,1)          ! every phonon field (x and y bonds), on varying slices
+       If (Op_V(n,1)%type /= 4) cycle
+       nt = 1 + mod(n, Ltrot)
        jb = merge(jx, jy, xb(n))
        new = cmplx(1.d0, 2.d0*rnd() - 1.d0, dp)
        s_old = phonon_action(n, jb, kk, mm)

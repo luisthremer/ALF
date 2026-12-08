@@ -689,7 +689,7 @@
           
           Zmag = cmplx(0.d0, 0.d0, kind(0.D0))
           ZPot = Predefined_Obs_onsite_pair(GRC, 1, 1)
-          ZRho = Predefined_Obs_density(GRC, fl=[1, 1])
+          ZRho = Predefined_Obs_density(GRC)   ! N_FL = 1: N_SUN times flavour 1 (was flavour 1 twice, KNOWN_ISSUES T101-1)
 Zpot = Zpot 
           ZRho = ZRho*real(N_SUN,kind(0.d0))
           Obs_scal(1)%Obs_vec(1)  =  Obs_scal(1)%Obs_vec(1) + Zpot * ZP*ZS
