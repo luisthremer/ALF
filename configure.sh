@@ -707,6 +707,13 @@ ALF_LIB_ANA="${ALF_LIB}"
 export ALF_DIR
 export ALF_FC="$ALF_FC"
 
+# macOS + MPI: Homebrew MPICH (4.x, 5.0.1) with its default libfabric provider hangs in MPI_Finalize (KNOWN_ISSUES TU98-1);
+# the tcp provider ends normally. A value set by the user is kept (testsuite/Build.tests/macos_mpi_env_test.py).
+if [ "$(uname -s)" = "Darwin" ] && [ "$MPICOMP" = "1" ] && [ -z "${FI_PROVIDER+x}" ]; then
+  export FI_PROVIDER=tcp
+  printf "macOS + MPI: FI_PROVIDER=tcp (MPICH MPI_Finalize hang, KNOWN_ISSUES TU98-1)\n"
+fi
+
 if [ -n "${ALF_FLAGS_EXT+x}" ]; then
   printf "\nAppending additional compiler flag '%s'\n" "${ALF_FLAGS_EXT}"
 fi
