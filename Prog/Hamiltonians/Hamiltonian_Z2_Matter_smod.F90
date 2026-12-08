@@ -1001,6 +1001,9 @@ Integer,  allocatable  :: Isigma(:), Isigmap1(:)
              Enddo
              Obs_scal(3)%Obs_vec(2)  =  Obs_scal(3)%Obs_vec(2) + cmplx(X_ave,0.d0,kind(0.d0)) * ZP*ZS
              
+          else
+             ! Ham_T = 0: tau_x and tau_x_c do not read the matter fields, but they are passed (KNOWN_ISSUES T38-2)
+             Allocate ( Isigma(0), Isigmap1(0) )
           endif
 
           Zrho = Predefined_Obs_density(GRC, n=Latt%N)
@@ -1057,7 +1060,7 @@ Integer,  allocatable  :: Isigma(:), Isigmap1(:)
           Call Predefined_Obs_eq_parity_measure(Latt, GR, GRC, N_SUN, facc, fac, ZS, ZP, Obs_eq(5))
           deallocate (fac, facc)
 
-          If (Abs(Ham_T) > Zero )  Deallocate ( Isigma, Isigmap1)
+          Deallocate ( Isigma, Isigmap1)
  
         end Subroutine Obser
 

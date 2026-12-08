@@ -27,3 +27,4 @@ Prog/.parse_parameters
 .#*
 .DS_Store
 Prog/.alf_gpu_stamp
+!release_tools/test_warp_release.py
