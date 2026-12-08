@@ -20,10 +20,13 @@ commit, and every planted defect of REQUIRED_PLANTS was seen to fail with this v
             scope (finite T, discrete fields, sequential): energy extrapolated in dtau^2 against exact diagonalisation,
             the criteria of analysis.py (max_delta, max_sigma). Result "ed".
   clean     --tree DIR                no development-process file (path patterns and content markers below). Result "clean".
+  investigate --results DIR --attempt ID --note TEXT   the logged investigation of one failed attempt (see report).
   report    RESULTS... [--out FILE]   the report and the decision; exit status 0 only if green.
 
 Common: --work DIR (scratch), --results DIR (where the result file goes), --mpiexec "mpiexec -n 2", --plant ID (a planted
 defect of PLANTS: the result is marked planted and counts only as evidence that the check fails).
+Every result is a new file with a unique name (an attempt); nothing is overwritten. --exe must be Prog/ALF.out of a tree
+the build part made (WORK/build-LABEL with GATE_BUILD.json: label, configure line, commit, plant).
 Pure Python 3 (no numpy, no yaml): runs on the login and compute nodes of the GPU machines as they are.
 """
 import argparse
@@ -76,8 +79,10 @@ PLANTS = {
     "stale-seeds": ("stats", "the GPU run takes the seeds of Scripts_and_Parameters_files/Start instead of fresh ones"),
     "device-update": ("stats", "device local update: acceptance ratio x 1.1 in Gpu_local_ratio (gpu_update_mod.F90), "
                       "wrong Markov chain on the device only"),
+    "nompi-binary": ("stats", "a noMPI binary (build of the mpi label with a noMPI configure line) run with mpiexec "
+                     "under the mpi label"),
     "ed-shift-U": ("ed", "the runs use ham_U x 1.1 while they record the nominal parameters"),
-    "process-file": ("clean", "a ledger file docs/ai/readability/GPU_LEDGER.md added to the tree"),
+    "process-file": ("clean", "a ledger file docs/ai/readability/GPU_LEDGER.md added to the tree"),  # removed-path data
 }
 REQUIRED_PLANTS = tuple((check, pid) for pid, (check, _) in PLANTS.items())
 SOURCE_PLANTS = {
@@ -96,11 +101,11 @@ SHIFT = 1.1
 
 # development-process files (spec #49 cleanup: agent notes, ledgers, state files, tickets, manager tools, harness
 # wrappers for our machines, the GPU ledger, agent definitions); written here from the spec, independent of the cleanup script
-PROCESS_PATHS = (".readability-notes/*", ".claude/*", "docs/ai/readability/*", "docs/ai/phase2/*", "docs/agents/*",
-                 "manager_tools/*", "*GPU_LEDGER*", "*LEDGER*.md", "*STATE.md", "*STATE_LOG*", "*HANDOFF*", "*_BRIEF.md",
-                 "*TICKET*", "*.sbatch", "docs/ai/EXPERIMENT_PROTOCOL.md", "docs/ai/BRANCHING.md")
+PROCESS_PATHS = (".readability-notes/*", ".claude/*", "docs/ai/readability/*", "docs/ai/phase2/*", "docs/agents/*",  # removed-path data
+                 "manager_tools/*", "*GPU_LEDGER*", "*LEDGER*.md", "*STATE.md", "*STATE_LOG*", "*HANDOFF*", "*_BRIEF.md",  # removed-path data
+                 "*TICKET*", "*.sbatch", "docs/ai/EXPERIMENT_PROTOCOL.md", "docs/ai/BRANCHING.md")  # removed-path data
 PROCESS_MARKERS = ("SendMessage", "steering session", "WARP_WORKER_BRIEF", "TICKET_SESSION", "GPU_LEDGER", "rd-night",
-                   "manager_tools", "ListAgents")
+                   "manager_tools", "ListAgents")  # removed-path data
 CLEAN_EXEMPT = ("testsuite/Release.tests/*",)   # the gate names the patterns it looks for
 
 # runs
@@ -118,7 +123,16 @@ STATS_EDITS = {"tV": {"N_SUN": "2", "ham_V": "1.d0"}, "LRC": {"ham_chem": "0.d0"
                "Z2_Matter": {"NSweep": "100", "NBin": "164"}}
 ENERGY_FILE = {"Spin_Peierls": "Pot_scal", "Z2_Matter": "Flux_scal"}   # models without Ener_scal: their energy term
 DENSITY_FILE = {"Spin_Peierls": "Dimer_eq"}   # a spin model: no density, its bond (dimer) correlation instead
-ED_OUT_OF_SCOPE = ("Projector", "Continuous", "Langevin", "HMC", "Global_moves", "Global_MALA_moves", "Global_tau_moves")
+# pre-registered options: a required result made with any other value is refused by the report (statistics cut, tests
+# skipped, host runs). Fixed before the round; a change here changes the gate sha and needs all plants again.
+REGISTERED = {"build": {"cmake_args": "", "ctest_args": ""}, "ctest": {"cmake_args": "", "ctest_args": ""},
+              "stats": {"skip": 4, "rebin": 4, "nbin": 0, "cpu_skip": 4, "cpu_rebin": 4, "cpu_nbin": 0},
+              "ed": {"nbin_scale": 1.0, "only": "", "allow_host": False}}
+# smallest ctest total per build (round 6 of #59: 173 tests on the CPU, 267 with the GPU tests); fewer is refused
+CTEST_MIN = {"gnu-cpu": 173, "intel-cpu": 173, "max1550": 267, "a30": 267}
+# label suffix of a variant -> configure word and the line its binary writes into info
+VARIANT = {"mpi": "MPI", "stab3": "STAB3", "log": "LOG"}
+ED_OUT_OF_SCOPE = ("Projector","Continuous", "Langevin", "HMC", "Global_moves", "Global_MALA_moves", "Global_tau_moves")
 
 
 def gate_sha():
@@ -233,12 +247,18 @@ def independent(c, idx, tol=1e-6):
     return keep, dropped
 
 
+def finite(x):
+    return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)
+
+
 def compare_means(a, b):
     """two measurements {names, mean, cov, nbins}: per quantity z, Hotelling T2 over the quantities with variance, its
     p-value (F-corrected for the estimated covariance), and the decision p >= P3SIGMA; a quantity with no variance in
     either run must agree to 1e-10 relative"""
     if a["names"] != b["names"]:
         return {"passed": False, "why": "different quantities %s / %s" % (a["names"], b["names"]), "p": 0.0, "z": []}
+    if not all(finite(x) for m in (a, b) for x in list(m["mean"]) + [y for row in m["cov"] for y in row]):
+        return {"passed": False, "why": "a mean or covariance is not a finite number", "p": 0.0, "z": []}
     names, out, keep, bad = a["names"], [], [], []
     d = [x - y for x, y in zip(a["mean"], b["mean"])]
     c = [[a["cov"][i][j] + b["cov"][i][j] for j in range(len(d))] for i in range(len(d))]
@@ -268,6 +288,8 @@ def compare_means(a, b):
             return {"passed": False, "why": "covariance not positive (T2 %.3g)" % t2, "p": 0.0, "z": out}
         f = (nu - p_dim + 1.0) / (nu * p_dim) * t2
         p = 1.0 - f_cdf(f, p_dim, nu - p_dim + 1)
+    if not (finite(t2) and finite(p)):
+        return {"passed": False, "why": "T2 %r or p %r not a finite number" % (t2, p), "p": 0.0, "z": out}
     passed = not bad and p >= P3SIGMA
     return {"passed": passed, "why": "; ".join(bad), "t2": t2, "dof": p_dim, "nu": nu, "p": p, "z": out}
 
@@ -346,8 +368,6 @@ def read_yaml(text):
                 out.update({kk: vv for kk, vv in v.items() if kk not in out})
             else:
                 out[k.strip()] = v
-        if isinstance(out, dict):   # keys after the merge win: re-apply them in order
-            pass
         return out, i
 
     v, _ = block(0, lines[0][0])
@@ -468,67 +488,171 @@ def backend(info):
     return ("host" if line.startswith("Backend HOST") else "device") if line else None, line
 
 
-NUMC = re.compile(r"\(\s*([-+0-9.EeDd]+)\s*,\s*([-+0-9.EeDd]+)\s*\)|([-+]?[0-9.]+(?:[EeDd][-+]?\d+)?)")
+class BadData(Exception):
+    """an ALF data file the gate cannot read completely: a token that is not a finite number, a short or long file"""
 
 
-def tokens(text):
-    for m in NUMC.finditer(text):
-        if m.group(3) is not None:
-            yield float(m.group(3).replace("D", "E").replace("d", "e"))
-        else:
-            yield complex(float(m.group(1).replace("D", "E")), float(m.group(2).replace("D", "E")))
+# a data token: a complex pair (re, im) or one number; anything between tokens other than blanks is an error
+TOKEN = re.compile(r"\(\s*([^\s,()]+)\s*,\s*([^\s,()]+)\s*\)|([^\s(),]+)")
 
 
-def read_scal(path):
-    """[(value of the first observable * sign, sign)] per bin"""
+def number(s):
+    x = float(s.replace("D", "E").replace("d", "e"))   # ValueError for '*****', '1.0-100', words
+    if not math.isfinite(x):
+        raise ValueError(s)
+    return x
+
+
+def tokens(text, where=""):
+    """every token of text as float or complex; BadData for NaN, Infinity, overflow stars or any other text"""
+    pos, out = 0, []
+    for m in TOKEN.finditer(text):
+        if text[pos:m.start()].strip():
+            raise BadData("%s: not a number: %r" % (where, text[pos:m.start()].strip()[:40]))
+        pos = m.end()
+        try:
+            out.append(number(m.group(3)) if m.group(3) is not None else complex(number(m.group(1)), number(m.group(2))))
+        except ValueError:
+            raise BadData("%s: not a finite number: %r" % (where, m.group(0)[:40]))
+    if text[pos:].strip():
+        raise BadData("%s: not a number: %r" % (where, text[pos:].strip()[:40]))
+    return out
+
+
+def read_scal(path, nbin):
+    """[(value of the first observable * sign, sign)] per bin; exactly nbin bins"""
     out = []
-    for line in open(path):
-        t = list(tokens(line))
-        if len(t) >= 3:
-            out.append((t[1].real, float(t[-1].real)))
+    for n, line in enumerate(open(path), 1):
+        t = tokens(line, "%s line %d" % (path, n))
+        if not t:
+            continue
+        if len(t) < 3:
+            raise BadData("%s line %d: %d numbers, a bin has at least 3" % (path, n, len(t)))
+        out.append((t[1].real, float(t[-1].real)))
+    if len(out) != nbin:
+        raise BadData("%s: %d bins, NBin is %d" % (path, len(out), nbin))
     return out
 
 
-def read_latt(path, tau):
-    """[(trace over orbitals at k* (largest |kx|+|ky|) [and tau index Ntau//2] * sign, sign)] per bin"""
-    t = list(tokens(open(path).read()))
+def read_latt(path, tau, nbin):
+    """[(trace over orbitals at k* (largest |kx|+|ky|) [and tau index Ntau//2] * sign, sign)] per bin; exactly nbin
+    bins, every number used, the file ends at the end of the last bin"""
+    t = tokens(open(path).read(), path)
     out, i = [], 0
-    while i < len(t):
-        sign, norb, nunit = float(t[i].real), int(t[i + 1].real), int(t[i + 2].real)
-        i += 3
-        ntau = 1
-        if tau:
-            ntau = int(t[i].real)
-            i += 2
-        i += norb
-        best, val = None, None
-        for _ in range(nunit):
-            kx, ky = t[i].real, t[i + 1].real
-            i += 2
-            blk = t[i:i + ntau * norb * norb]
-            i += ntau * norb * norb
-            nt = ntau // 2 if tau else 0
-            v = sum(blk[(nt * norb + o) * norb + o].real for o in range(norb))
-            key = round(abs(kx) + abs(ky), 8)
-            if best is None or key > best:
-                best, val = key, v
-        out.append((val, sign))
+    try:
+        while i < len(t):
+            sign, norb, nunit = float(t[i].real), int(t[i + 1].real), int(t[i + 2].real)
+            i += 3
+            ntau = 1
+            if tau:
+                ntau = int(t[i].real)
+                i += 2
+            i += norb
+            best, val = None, None
+            for _ in range(nunit):
+                kx, ky = t[i].real, t[i + 1].real
+                i += 2
+                blk = t[i:i + ntau * norb * norb]
+                i += ntau * norb * norb
+                nt = ntau // 2 if tau else 0
+                v = sum(blk[(nt * norb + o) * norb + o].real for o in range(norb))
+                key = round(abs(kx) + abs(ky), 8)
+                if best is None or key > best:
+                    best, val = key, v
+            out.append((val, sign))
+    except (IndexError, TypeError):
+        raise BadData("%s: bin %d cut short" % (path, len(out) + 1))
+    if i != len(t):
+        raise BadData("%s: bin %d cut short" % (path, len(out)))
+    if len(out) != nbin:
+        raise BadData("%s: %d bins, NBin is %d" % (path, len(out), nbin))
     return out
 
 
-def quantities(d, model):
+def quantities(d, model, nbin):
     """names and per-bin vectors of the four compared quantities"""
     files = [(ENERGY_FILE.get(model, "Ener_scal"), "scal"), (DENSITY_FILE.get(model, "Den_eq"), "eq"), ("SpinZ_eq", "eq"),
              ("SpinZ_tau", "tau")]
     cols, sgns = [], []
     for f, kind in files:
-        b = read_scal(os.path.join(d, f)) if kind == "scal" else read_latt(os.path.join(d, f), kind == "tau")
+        b = read_scal(os.path.join(d, f), nbin) if kind == "scal" else read_latt(os.path.join(d, f), kind == "tau", nbin)
         cols.append([v for v, _ in b])
         sgns.append([x for _, x in b])
-    if len({len(c) for c in cols}) != 1:
-        raise SystemExit("%s: the files have different numbers of bins" % d)
     names = [f + ("" if k == "scal" else " k*" if k == "eq" else " k*, tau=beta/2") for f, k in files]
     return names, [list(x) for x in zip(*cols)], [list(x) for x in zip(*sgns)]
+
+
+def ranks_of(mpiexec):
+    """processes the launcher starts: 1 without a launcher, the number after -n / -np, None if it cannot be read"""
+    if not mpiexec.strip():
+        return 1
+    m = re.search(r"(?:^|\s)-(?:n|np)\s+(\d+)(?:\s|$)", mpiexec)
+    return int(m.group(1)) if m else None
+
+
+def run_facts(info):
+    """what the binary itself writes into info: MPI processes (1 if the line is missing: a noMPI binary) and the
+    variant defines (STAB3, LOG)"""
+    m = re.search(r"Number of mpi-processes\s*:\s*(\d+)", info)
+    return {"info_ranks": int(m.group(1)) if m else 1,
+            "defines": sorted(set(re.findall(r"(?m)^\s*(STAB3|LOG|STAB2|STAB1) is defined", info)))}
+
+
+def variant_problems(label, mpiexec_ranks, facts):
+    """why a run does not fit its label: an -mpi label needs >= 2 processes, the same number in info as in the
+    launcher; -stab3 / -log need their define in info, other labels none of them"""
+    why, suffix = [], label.rsplit("-", 1)[-1] if "-" in label else ""
+    want = VARIANT.get(suffix)
+    if mpiexec_ranks is None:
+        why.append("number of processes not readable from --mpiexec")
+    elif facts.get("info_ranks") != mpiexec_ranks:
+        why.append("info reports %s MPI processes, the launcher started %s" % (facts.get("info_ranks"), mpiexec_ranks))
+    if want == "MPI" and (mpiexec_ranks or 0) < 2:
+        why.append("label %s needs at least 2 MPI processes" % label)
+    defines = [x for x in facts.get("defines", []) if x in ("STAB3", "LOG")]
+    if defines != ([want] if want in ("STAB3", "LOG") else []):
+        why.append("label %s, info defines %s" % (label, defines or "none"))
+    return why
+
+
+def config_misfit(label, config):
+    """the variant words (MPI, STAB3, LOG) of the configure line that do not fit the label: a variant label needs its
+    word, the other labels none of them"""
+    words, suffix = config.split(), label.rsplit("-", 1)[-1] if "-" in label else ""
+    return [w for w in VARIANT.values() if (w in words) != (VARIANT.get(suffix) == w)]
+
+
+def ed_point(d):
+    """energy and error of one test_vs_ed run folder as analysis.py (py_alf) computes them: n_skip and N_rebin of the
+    run's parameters (&VAR_errors), then the binning analysis of binned(); exactly NBin bins (BadData otherwise)"""
+    par = open(os.path.join(d, "parameters")).read()
+    skip, nreb = int(get_param(par, "VAR_errors:n_skip")), int(get_param(par, "VAR_errors:N_rebin"))
+    b = read_scal(os.path.join(d, "Ener_scal"), int(get_param(par, "NBin")))
+    mean, cov, _ = binned([[v] for v, _ in b][skip:], [[s] for _, s in b][skip:], max(1, nreb))
+    return mean[0], math.sqrt(cov[0][0])
+
+
+def nominal_params(model):
+    p = dict(STATS_PARAMS, **MODEL_EDITS[model])
+    p.update(STATS_EDITS.get(model, {}))
+    return p
+
+
+def exe_build(a, labels=None):
+    """GATE_BUILD.json of the tree the binary comes from; refuses a binary the build part did not make, of another
+    commit, of another label, or a planted build in a run that is not that plant"""
+    tree = os.path.dirname(os.path.dirname(os.path.realpath(a.exe)))
+    f = os.path.join(tree, "GATE_BUILD.json")
+    if not os.path.exists(f):
+        raise SystemExit("--exe %s: not a binary of the build part (no GATE_BUILD.json in %s)" % (a.exe, tree))
+    b = json.load(open(f))
+    if b.get("commit") != commit_of(a.src):
+        raise SystemExit("--exe: binary of commit %s, source of %s" % (b.get("commit"), commit_of(a.src)))
+    if b.get("label") not in (labels or (a.label,)):
+        raise SystemExit("--exe: binary of the build %s, run labelled %s" % (b.get("label"), a.label))
+    if b.get("plant") and b.get("plant") != a.plant:
+        raise SystemExit("--exe: planted build (%s) in a run that is not that plant" % b["plant"])
+    return b
 
 
 # ---------------------------------------------------------------------------------------------------------------- results
@@ -540,13 +664,21 @@ def commit_of(src):
     return p.stdout.strip() if p.returncode == 0 else "unknown"
 
 
+def new_file(folder, stem, ext, record):
+    """write record to a new file stem-<time>-<random>.ext; never overwrites (open mode x). Returns the id (file stem)"""
+    os.makedirs(folder, exist_ok=True)
+    rid = "%s-%s-%s" % (stem, time.strftime("%Y%m%dT%H%M%S"), secrets.token_hex(3))
+    record["id"] = rid
+    with open(os.path.join(folder, rid + ext), "x") as f:
+        json.dump(record, f, indent=1)
+    return rid
+
+
 def write_result(a, check, label, commit, passed, summary, details, seconds, **extra):
     r = {"check": check, "label": label, "commit": commit, "gate_sha": gate_sha(), "planted": a.plant, "passed": passed,
          "summary": summary, "details": details, "seconds": round(seconds, 1), "machine": socket.gethostname(),
-         "job": os.environ.get("SLURM_JOB_ID", ""), "date": time.strftime("%Y-%m-%d %H:%M"), **extra}
-    os.makedirs(a.results, exist_ok=True)
-    name = "%s-%s%s.json" % (check, label.replace("/", "_"), "-planted-" + a.plant if a.plant else "")
-    json.dump(r, open(os.path.join(a.results, name), "w"), indent=1)
+         "job": os.environ.get("SLURM_JOB_ID", ""), "date": time.strftime("%Y-%m-%d %H:%M:%S"), **extra}
+    new_file(a.results, "%s-%s%s" % (check, label.replace("/", "_"), "-planted-" + a.plant if a.plant else ""), ".json", r)
     print("%s %s: %s%s - %s" % (check, label, "PASSED" if passed else "FAILED", " (planted %s)" % a.plant if a.plant else "",
                                 summary))
     return r
@@ -558,14 +690,51 @@ def load_results(paths):
         files = [os.path.join(p, f) for f in sorted(os.listdir(p)) if f.endswith(".json")] if os.path.isdir(p) else [p]
         for f in files:
             r = json.load(open(f))
-            if isinstance(r, dict) and "check" in r and "passed" in r:
+            if isinstance(r, dict) and "check" in r and ("passed" in r or r.get("kind") == "investigation"):
                 out.append(r)
     return out
 
 
+def refused(r):
+    """why a required result does not count although it may say passed: another gate version, options that are not the
+    pre-registered ones, a ctest with fewer tests than listed or expected, statistics with other parameters, a run that
+    does not fit its label (MPI processes, variant defines), a host run"""
+    why = []
+    if r.get("gate_sha") != gate_sha():
+        why.append("other gate version %s" % r.get("gate_sha"))
+    opts = r.get("options")
+    for k, v in REGISTERED.get(r["check"], {}).items():
+        if opts is None or k not in opts:
+            why.append("option %s not recorded" % k)
+        elif opts[k] != v:
+            why.append("option %s = %r (pre-registered %r)" % (k, opts[k], v))
+    if r["check"] == "ctest":
+        total, listed = r.get("total"), r.get("listed")
+        if total is None or listed is None or total != listed:
+            why.append("ctest ran %s of %s listed tests" % (total, listed))
+        if (total or 0) < CTEST_MIN.get(r["label"], 0):
+            why.append("ctest total %s below %d" % (total, CTEST_MIN[r["label"]]))
+    if r["check"] == "stats":
+        model = r["label"].split("/", 1)[1]
+        if model in MODEL_EDITS and r.get("params") != nominal_params(model):
+            why.append("parameters are not the gate's for %s" % model)
+        for side in ("gpu_run", "cpu_run"):
+            run = r.get(side) or {}
+            lab = r["label"].split("/")[0] if side == "gpu_run" else run.get("label", "")
+            why += ["%s: %s" % (side, w) for w in variant_problems(lab, run.get("ranks"), run)]
+    if r["check"] == "ed":
+        why += variant_problems(r["label"] + "-mpi" if (r.get("ranks") or 1) > 1 else r["label"], r.get("ranks"), r)
+    if r["check"] in ("coverage", "stats", "ed") and not r.get("device"):
+        why.append("not a device run")
+    return why
+
+
 def decide(results):
-    """(green, report lines)"""
+    """(green, report lines). Every result file is an attempt; a required label is green when it has a passing attempt
+    and every failed or refused attempt has a logged investigation (part investigate). All attempts are listed."""
     lines, green, sha = [], True, gate_sha()
+    inv = {r.get("attempt"): r for r in results if r.get("kind") == "investigation"}
+    results = [r for r in results if r.get("kind") != "investigation"]
     real = [r for r in results if not r.get("planted")]
     commits = sorted({r["commit"] for r in real})
     lines.append("Commit: %s" % (", ".join(commits) or "none"))
@@ -576,18 +745,40 @@ def decide(results):
     lines.append("")
     lines.append("| check | label | verdict | summary | machine | job | seconds |")
     lines.append("|---|---|---|---|---|---|---|")
+    attempts = []
     for check, label in required():
-        rs = [r for r in real if r["check"] == check and r["label"] == label]
+        rs = sorted((r for r in real if r["check"] == check and r["label"] == label),
+                    key=lambda r: (r.get("date", ""), r.get("id", "")))
         if not rs:
             green = False
             lines.append("| %s | %s | MISSING | | | | |" % (check, label))
             continue
-        r = rs[-1]
-        ok = r["passed"] and r.get("gate_sha") == sha
+        good, open_ = [], []
+        for r in rs:
+            why = refused(r)
+            ok = r["passed"] is True and not why
+            if ok:
+                good.append(r)
+            elif r.get("id") not in inv:
+                open_.append(r)
+            attempts.append((check, label, r, ok, why))
+        ok = bool(good) and not open_
         green &= ok
-        lines.append("| %s | %s | %s | %s | %s | %s | %s |" % (check, label, "pass" if ok else "FAIL" if r["passed"] is False
-                                                               else "FAIL (other gate version)", r["summary"],
-                                                               r.get("machine", ""), r.get("job", ""), r.get("seconds", "")))
+        r = good[-1] if ok else (open_ or rs)[-1]
+        verdict = ("pass" if len(rs) == 1 else "pass (%d attempts, failed ones investigated)" % len(rs)) if ok else \
+            "FAIL" if good or r["passed"] is not True else "FAIL (refused)"
+        lines.append("| %s | %s | %s | %s | %s | %s | %s |" % (check, label, verdict, r["summary"], r.get("machine", ""),
+                                                               r.get("job", ""), r.get("seconds", "")))
+    lines.append("")
+    lines.append("Attempts of the required results (every result file; a failed or refused attempt needs an "
+                 "investigation, a rerun alone does not make it green):")
+    lines.append("")
+    lines.append("| check | label | attempt | date | verdict | refused because | investigation |")
+    lines.append("|---|---|---|---|---|---|---|")
+    for check, label, r, ok, why in attempts:
+        note = inv.get(r.get("id"), {}).get("note", "") if r.get("id") else ""
+        lines.append("| %s | %s | %s | %s | %s | %s | %s |" % (check, label, r.get("id", "(no id)"), r.get("date", ""),
+                                                               "pass" if ok else "FAIL", "; ".join(why), note))
     extra = [r for r in real if (r["check"], r["label"]) not in required()]
     if extra:
         lines.append("")
@@ -669,28 +860,42 @@ def part_build(a):
     d = os.path.abspath(os.path.join(a.work, "build-" + a.label + ("-planted-" + a.plant if a.plant else "")))
     shutil.rmtree(d, ignore_errors=True)
     shutil.copytree(a.src, d, symlinks=True)
-    if a.plant and PLANTS[a.plant][0] == "stats" and a.plant not in SOURCE_PLANTS:
-        raise SystemExit("plant %s is not a source patch" % a.plant)
+    if a.plant and a.plant not in set(SOURCE_PLANTS) | {"no-exact", "host-backend", "nompi-binary"}:
+        raise SystemExit("plant %s is not a plant of the build" % a.plant)
+    config = a.config
+    if a.plant == "nompi-binary":   # the build of an -mpi label made with the noMPI configure line
+        if not a.label.endswith("-mpi") or "MPI" not in config.split():
+            raise SystemExit("plant nompi-binary: an -mpi label with an MPI configure line")
+        config = " ".join("noMPI" if w == "MPI" else w for w in config.split())
+    if a.plant == "host-backend" and "GPU=host" not in config.split():
+        raise SystemExit("plant host-backend: a GPU=host configure line")
     apply_source_plant(d, a.plant)
     setup = a.setup + " && " if a.setup else ""
     t0 = time.time()
-    cmd = "%scd %s && source ./configure.sh %s && make -j%d lib ana program" % (setup, shlex.quote(d), a.config, a.jobs)
+    cmd = "%scd %s && source ./configure.sh %s && make -j%d lib ana program" % (setup, shlex.quote(d), config, a.jobs)
     p = subprocess.run(["bash", "-c", cmd], capture_output=True, text=True)
     open(os.path.join(d, "gate_build.log"), "w").write(p.stdout + p.stderr)
     exe = os.path.join(d, "Prog", "ALF.out")
-    ok = p.returncode == 0 and os.path.exists(exe)
+    json.dump({"label": a.label, "config": config, "commit": commit, "plant": a.plant, "gate_sha": gate_sha()},
+              open(os.path.join(d, "GATE_BUILD.json"), "w"))
+    built = p.returncode == 0 and os.path.exists(exe)
+    misfit = config_misfit(a.label, config)
+    ok = built and not misfit
     tail = (p.stdout + p.stderr).strip().splitlines()[-5:]
-    write_result(a, "build", a.label, commit, ok, "configure.sh %s: %s" % (a.config, "ALF.out built" if ok else
-                                                                           "rc %d, no ALF.out" % p.returncode),
-                 tail if not ok else [], time.time() - t0, config=a.config, exe=exe)
+    opts = {"cmake_args": a.cmake_args, "ctest_args": a.ctest_args}
+    write_result(a, "build", a.label, commit, ok, "configure.sh %s: %s%s" % (
+        config, "ALF.out built" if built else "rc %d, no ALF.out" % p.returncode,
+        "; configure line does not fit the label (%s)" % ", ".join(misfit) if misfit else ""),
+        tail if not built else [], time.time() - t0, config=config, exe=exe, options=opts)
     if not a.ctest:
         return
     t0 = time.time()
     exact = "OFF" if a.plant == "no-exact" else "ON"
     cmd = ("%scd %s && source ./configure.sh %s >/dev/null && cmake -S testsuite -B testsuite/tests -DALF_EXACT_TESTS=%s "
-           "%s && cmake --build testsuite/tests -j%d && ctest --test-dir testsuite/tests --output-on-failure %s"
-           % (setup, shlex.quote(d), a.config, exact, a.cmake_args, a.jobs, a.ctest_args))
-    if ok:
+           "%s && cmake --build testsuite/tests -j%d && { ctest --test-dir testsuite/tests -N | grep 'Total Tests' || true; } && "
+           "ctest --test-dir testsuite/tests --output-on-failure %s"
+           % (setup, shlex.quote(d), config, exact, a.cmake_args, a.jobs, a.ctest_args))
+    if built:
         with GpuLock(GPU_LOCK):   # a shared GPU: the tests start one ALF run at a time (compare_schemes.py)
             env = dict(os.environ, ALF_TEST_JOBS="1") if GPU_LOCK else None
             p = subprocess.run(["bash", "-c", cmd], capture_output=True, text=True, env=env)
@@ -702,15 +907,20 @@ def part_build(a):
     bad = sorted(n for n, s in st.items() if s != "Passed")
     missing = [n for n in EXACT_TESTS if st.get(n) != "Passed"]
     # the summary, the statuses and the exit code must agree (a status the parser cannot read is a failure)
+    m = re.search(r"Total Tests:\s*(\d+)", log)        # ctest -N: every registered test, before any -R / -E
+    listed = int(m.group(1)) if m else None
+    total = summ[2] if summ else None
     passed = bool(p) and p.returncode == 0 and summ is not None and summ[1] == 0 and not bad and not missing \
-        and summ[2] == len(st)
-    summary = "%s; %d tests, not passed: %s; exact tests missing or not passed: %s" % (
-        summ[0] if summ else "no ctest summary", len(st), ", ".join(bad[:8]) or "none", ", ".join(missing) or "none")
-    write_result(a, "ctest", a.label, commit, passed, summary, bad + missing, time.time() - t0, config=a.config)
+        and summ[2] == len(st) and total == listed
+    summary = "%s; %d tests (%s listed), not passed: %s; exact tests missing or not passed: %s" % (
+        summ[0] if summ else "no ctest summary", len(st), listed, ", ".join(bad[:8]) or "none", ", ".join(missing) or "none")
+    write_result(a, "ctest", a.label, commit, passed, summary, bad + missing, time.time() - t0, config=config,
+                 options=opts, total=total, listed=listed)
 
 
 def part_coverage(a):
     commit = commit_of(a.src)
+    build = exe_build(a)
     t0, bad, n, dev = time.time(), [], 0, True
     for model in SUPPORTED:
         for ltau in (1, 0):
@@ -741,14 +951,16 @@ def part_coverage(a):
             if why:
                 bad.append("%s Ltau %d: %s" % (model, ltau, "; ".join(why)))
     write_result(a, "coverage", a.label, commit, not bad, "%d runs (7 models x Ltau 1, 0, coverage_strict), %d with a "
-                 "problem%s" % (n, len(bad), ": " + bad[0] if bad else ""), bad, time.time() - t0, device=dev)
+                 "problem%s" % (n, len(bad), ": " + bad[0] if bad else ""), bad, time.time() - t0, device=dev,
+                 build=build, mpiexec=a.mpiexec)
 
 
 def part_measure(a):
     commit = commit_of(a.src)
-    d = os.path.join(a.work, "measure-%s-%s%s" % (a.label, a.model, "-planted-" + a.plant if a.plant else ""))
-    nominal = dict(STATS_PARAMS, **MODEL_EDITS[a.model])
-    nominal.update(STATS_EDITS.get(a.model, {}))
+    build = exe_build(a)
+    stem = "measure-%s-%s%s" % (a.label, a.model, "-planted-" + a.plant if a.plant else "")
+    d = os.path.join(a.work, stem)
+    nominal = nominal_params(a.model)
     if a.nbin:
         nominal["NBin"] = str(a.nbin)
     edits = dict(nominal) if a.cpu else dict(nominal, Accel_file='"accel"')   # the CPU build has no device settings
@@ -762,17 +974,20 @@ def part_measure(a):
     out = {"label": a.label, "model": a.model, "commit": commit, "gate_sha": gate_sha(), "planted": a.plant, "rc": rc,
            "backend": line, "device": kind == "device", "cpu": a.cpu, "params": nominal, "seconds": round(sec, 1),
            "fresh": seeds["seeds_sha"] != seeds["start_seeds_sha"], **seeds, "machine": socket.gethostname(),
-           "job": os.environ.get("SLURM_JOB_ID", "")}
+           "job": os.environ.get("SLURM_JOB_ID", ""), "build": build, "mpiexec": a.mpiexec, "ranks": ranks_of(a.mpiexec),
+           "options": {"skip": a.skip, "rebin": a.rebin, "nbin": a.nbin}, **run_facts(info)}
     if rc == 0:
-        names, vals, signs = quantities(d, a.model)
-        mean, cov, nb = binned(vals[a.skip:], signs[a.skip:], a.rebin)   # warm-up bins dropped
-        out.update(names=names, mean=mean, cov=cov, nbins=nb)
+        try:
+            names, vals, signs = quantities(d, a.model, int(nominal["NBin"]))
+            mean, cov, nb = binned(vals[a.skip:], signs[a.skip:], a.rebin)   # warm-up bins dropped
+            out.update(names=names, mean=mean, cov=cov, nbins=nb)
+        except BadData as e:
+            out["error"] = [str(e)]
     else:
         out["error"] = open(os.path.join(d, "run.log")).read().strip().splitlines()[-5:]
-    os.makedirs(a.results, exist_ok=True)
-    f = os.path.join(a.results, "measure-%s-%s%s.json.m" % (a.label, a.model, "-planted-" + a.plant if a.plant else ""))
-    json.dump(out, open(f, "w"), indent=1)
-    print("%s: rc %d, %s, %s" % (f, rc, line or "no device coverage box", "%.1f s" % sec))
+    rid = new_file(a.results, stem, ".json.m", out)
+    print("%s/%s.json.m: rc %d, %s, %s%s" % (a.results, rid, rc, line or "no device coverage box", "%.1f s" % sec,
+                                             "; " + out["error"][0] if rc == 0 and "error" in out else ""))
 
 
 def part_compare(a):
@@ -794,20 +1009,29 @@ def part_compare(a):
     for x, n in ((g, "GPU"), (c, "CPU")):
         if x["rc"] != 0:
             why.append("%s run failed rc %d" % (n, x["rc"]))
+        elif x.get("error"):
+            why.append("%s run data failed: %s" % (n, x["error"][0]))
+        why += ["%s run: %s" % (n, w) for w in variant_problems(x["label"], x.get("ranks"), x)]
     res = compare_means(g, c) if not any("failed" in w for w in why) else {"passed": False, "p": 0.0, "z": [], "why": ""}
     if res.get("why"):
         why.append(res["why"])
     passed = res["passed"] and not why
     zs = ", ".join("%s %s" % (n, "exact" if z is None else "%+.2f" % z) for n, z in res["z"])
     rows = []
-    for i, n in enumerate(g.get("names", [])):
+    for i, n in enumerate(g.get("names", []) if "mean" in c else []):
         rows.append("%s: GPU %.10g +- %.3g, CPU %.10g +- %.3g" % (n, g["mean"][i], math.sqrt(g["cov"][i][i]), c["mean"][i],
                                                                  math.sqrt(c["cov"][i][i])))
     summary = "T2 %.2f (dof %s, nu %s), p %.3g; z: %s%s" % (res.get("t2", float("nan")), res.get("dof"), res.get("nu"),
                                                             res["p"], zs, "; " + "; ".join(why) if why else "")
+    run = lambda x: {k: x.get(k) for k in ("id", "label", "machine", "job", "mpiexec", "ranks", "info_ranks", "defines",
+                                           "build", "options", "seeds_sha")}
+    go, co = g.get("options") or {}, c.get("options") or {}
+    opts = {"skip": go.get("skip"), "rebin": go.get("rebin"), "nbin": go.get("nbin"), "cpu_skip": co.get("skip"),
+            "cpu_rebin": co.get("rebin"), "cpu_nbin": co.get("nbin")}
     write_result(a, "stats", "%s/%s" % (g["label"], g["model"]), g["commit"], passed, summary, rows,
                  g.get("seconds", 0.0), device=bool(g.get("device")), cpu_label=c["label"], cpu_machine=c.get("machine"),
-                 job=g.get("job", ""), machine=g.get("machine", ""))
+                 job=g.get("job", ""), machine=g.get("machine", ""), params=g["params"], options=opts, gpu_run=run(g),
+                 cpu_run=run(c))
 
 
 def ed_scope(spec):
@@ -825,6 +1049,8 @@ def fit_extrapolate(x, y, dy):
 
 def part_ed(a):
     commit = commit_of(a.src)
+    build = exe_build(a, (a.label, a.label + "-mpi"))   # the ED runs may use the MPI build of the GPU
+    ranks, facts = ranks_of(a.mpiexec), {}
     specs = read_yaml(open(os.path.join(a.src, "testsuite", "test_vs_ed", "test_specs.yaml")).read())
     t0, lines, ok_all, ran = time.time(), [], True, 0
     dev = True
@@ -848,15 +1074,21 @@ def part_ed(a):
             rc, info, _ = run_alf(a.exe, d, a.mpiexec, a.timeout)
             kind, _ = backend(info)
             dev &= kind == "device"
-            if rc != 0:
+            facts = run_facts(info)
+            vp = variant_problems(build["label"], ranks, facts)
+            if rc != 0 or vp:
                 ok_all = False
-                lines.append("%s %d: rc %d" % (name, i + 1, rc))
+                lines.append("%s %d: rc %d%s" % (name, i + 1, rc, "; " + "; ".join(vp) if vp else ""))
                 break
-            b = read_scal(os.path.join(d, "Ener_scal"))
-            mean, cov = jackknife([[v] for v, _ in b], [s for _, s in b])
+            try:
+                y, e = ed_point(d)
+            except BadData as e:
+                ok_all = False
+                lines.append("%s %d: rc 0 but %s" % (name, i + 1, e))
+                break
             xs.append(float(sd["dtau"]))
-            ys.append(mean[0])
-            es.append(math.sqrt(cov[0][0]))
+            ys.append(y)
+            es.append(e)
         if len(xs) != len(spec["sim_dicts"]):
             continue
         ran += 1
@@ -871,20 +1103,23 @@ def part_ed(a):
     passed = ok_all and ran > 0 and (dev or a.allow_host)
     if not dev:
         lines.append("a run without device backend")
-    write_result(a, "ed", a.label, commit, passed, "%d tests in device scope run (NBin x %g); %s" % (
-        ran, a.nbin_scale, " | ".join(l for l in lines if "sigma" in l or "rc" in l or "device" in l)), lines,
-        time.time() - t0, device=dev)
+    write_result(a, "ed", a.label, commit, passed, "%d tests in device scope run (NBin x %g%s%s); %s" % (
+        ran, a.nbin_scale, ", only " + a.only if a.only else "", ", allow-host" if a.allow_host else "",
+        " | ".join(l for l in lines if "sigma" in l or "rc" in l or "device" in l)), lines,
+        time.time() - t0, device=dev, build=build, mpiexec=a.mpiexec, ranks=ranks, **facts,
+        options={"nbin_scale": a.nbin_scale, "only": a.only, "allow_host": a.allow_host})
 
 
 def part_clean(a):
     commit = commit_of(a.tree)
     t0 = time.time()
     if os.path.exists(os.path.join(a.tree, ".git")):
-        files = subprocess.run(["git", "-C", a.tree, "ls-files"], capture_output=True, text=True, check=True).stdout.split()
+        files = [f for f in subprocess.run(["git", "-C", a.tree, "ls-files", "-z"], capture_output=True, text=True,
+                                           check=True).stdout.split("\0") if f]
     else:
         files = [os.path.relpath(os.path.join(r, f), a.tree) for r, _, fs in os.walk(a.tree) for f in fs]
     if a.plant == "process-file":
-        files.append("docs/ai/readability/GPU_LEDGER.md")
+        files.append("docs/ai/readability/GPU_LEDGER.md")  # removed-path data
     by_path = sorted(f for f in files if any(fnmatch.fnmatch(f, p) for p in PROCESS_PATHS))
     by_text = []
     for f in files:
@@ -901,6 +1136,21 @@ def part_clean(a):
     write_result(a, "clean", a.label, commit, not found, "%d files, %d development-process files by path, %d by content%s"
                  % (len(files), len(by_path), len(by_text), ": " + ", ".join(found[:6]) if found else ""), found,
                  time.time() - t0)
+
+
+def part_investigate(a):
+    """log the investigation of one failed or refused attempt (its id: the result file name without .json). The
+    report lists the note; the label is green again only with a passing attempt besides it."""
+    f = os.path.join(a.results, a.attempt + ".json")
+    if not os.path.exists(f):
+        raise SystemExit("investigate: no attempt %s in %s" % (a.attempt, a.results))
+    r = json.load(open(f))
+    if not a.note.strip():
+        raise SystemExit("investigate: the note says what was found")
+    rec = {"kind": "investigation", "check": r["check"], "label": r["label"], "attempt": a.attempt, "note": a.note,
+           "gate_sha": gate_sha(), "machine": socket.gethostname(), "date": time.strftime("%Y-%m-%d %H:%M:%S")}
+    rid = new_file(a.results, "investigation-" + a.attempt, ".json", rec)
+    print("%s: investigation of %s logged" % (rid, a.attempt))
 
 
 def part_report(a):
@@ -959,6 +1209,10 @@ def main():
     p.add_argument("--allow-host", action="store_true", help="a host build (for trying the part, never for the gate)")
     p = common(sub.add_parser("clean"), run=False)
     p.add_argument("--tree", required=True)
+    p = sub.add_parser("investigate")
+    p.add_argument("--results", required=True)
+    p.add_argument("--attempt", required=True, help="id of the failed attempt (result file name without .json)")
+    p.add_argument("--note", required=True, help="what the investigation found, with the evidence")
     p = sub.add_parser("report")
     p.add_argument("results_in", nargs="+")
     p.add_argument("--out", default="")
@@ -970,11 +1224,12 @@ def main():
         if getattr(a, "exe", None):
             a.exe = os.path.abspath(a.exe)
         os.makedirs(a.work, exist_ok=True)
-    if getattr(a, "plant", None) and PLANTS[a.plant][0] not in {"build": ("build", "ctest", "stats"), "measure": ("stats",), "compare": ("stats",)}.get(
+    if getattr(a, "plant", None) and PLANTS[a.plant][0] not in {"build": ("build", "ctest", "stats", "coverage"),
+                                                                 "measure": ("stats",), "compare": ("stats",)}.get(
             a.part, (a.part,)):
         raise SystemExit("plant %s belongs to the check %s" % (a.plant, PLANTS[a.plant][0]))
     {"pack": part_pack, "build": part_build, "coverage": part_coverage, "measure": part_measure, "compare": part_compare,
-     "ed": part_ed, "clean": part_clean, "report": part_report}[a.part](a)
+     "ed": part_ed, "clean": part_clean, "investigate": part_investigate, "report": part_report}[a.part](a)
 
 
 if __name__ == "__main__":
