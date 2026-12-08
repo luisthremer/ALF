@@ -20,7 +20,11 @@ interleaves the walkers slice by slice, so the decisions, fields and generator s
 byte-identical), the acceptance in info equal at 1e-13; the observable bins differ only in the order in which the
 walkers' measurements are summed: gated at 1e-10 relative, the largest difference is reported.
 
+With --refused-build (GPU=intel and GPU=amd builds, whose backend declares the limit `walkers`) only W runs and must
+stop with REFUSED in its output: the device state per walker is not checked on these backends (T12 B1, ticket #30).
+
 usage: walker_gate.py <repo> <noMPI ALF.out> <workdir> [--mpi-exe ALF.out --mpiexec "mpirun --oversubscribe"] [--gpu-build]
+                      [--refused-build]
 """
 import argparse, filecmp, os, re, shutil, sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../Lowrank.tests"))
@@ -30,6 +34,7 @@ import json  # noqa: E402
 SCENARIOS = ["Hubbard_N_Leg_Ladder", "Hubbard_PAM_1", "Kondo", "LRC", "tV", "Z2_Matter", "Spin_Peierls",
              "Hubbard_Global_moves", "Hubbard_Bilayer"]
 C = 4
+REFUSED = "N_walkers > 1 is not supported (yet) in GPU=amd/intel builds"
 
 
 def with_walkers(text, n):
@@ -95,6 +100,7 @@ def main():
     ap.add_argument("--mpi-exe"); ap.add_argument("--mpiexec", default="mpirun --oversubscribe")
     ap.add_argument("--scenarios", default=",".join(SCENARIOS))
     ap.add_argument("--gpu-build", action="store_true", help="the binary has the GPU code path (configure.sh GPU=...)")
+    ap.add_argument("--refused-build", action="store_true", help="the backend refuses N_walkers > 1 (GPU=intel, amd)")
     a = ap.parse_args()
     start = os.path.join(a.repo, "Scripts_and_Parameters_files/Start")
     template = open(os.path.join(start, "parameters")).read()
@@ -132,6 +138,13 @@ def main():
                 fails.append(what)
 
         W = run("W", with_walkers(text, C), seeds, a.exe)
+        if a.refused_build:
+            out = open(os.path.join(W, "stdout"), errors="replace").read()
+            ok = fails and REFUSED in out
+            print("%-4s %-22s %s" % ("OK" if ok else "FAIL", name, "refused: " + REFUSED if ok else
+                                     "N_walkers = %d not refused with the message (%s)" % (C, " ".join(fails) or "rc=0")))
+            bad += not ok
+            continue
         for c in range(C):
             sd = os.path.join(base, "seed_c%d" % c)
             open(sd, "w").write(seed_lines[C - 1 - c] + "\n")  # chain c reads line C - c

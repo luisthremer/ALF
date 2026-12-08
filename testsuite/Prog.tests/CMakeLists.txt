@@ -506,9 +506,8 @@ set(qmc_check_cases "nsweep|NSweep must be >= 1" "lobs|LOBS_ST > LOBS_EN" "proje
     "langevin_force|Langevin=.True. requires Max_Force" "hmc_dt|HMC=.True. requires Delta_t_Langevin_HMC"
     "hmc_leapfrog|HMC=.True. requires Leapfrog_steps" "hmc_sweeps|HMC=.True. requires N_HMC_sweeps")
 list(APPEND qmc_check_cases "walkers_langevin|N_walkers > 1 is not supported \\(yet\\) with Langevin")
-if("${FLAG_LIST}" MATCHES "-DALF_LA_HIP|-DALF_LA_ONEMKL")
-  list(APPEND qmc_check_cases "walkers_gpu|N_walkers > 1 is not supported \\(yet\\) in GPU=amd/intel builds")
-endif()
+# GPU=amd/intel refuse N_walkers > 1 at the start of the run (gpu_state_setup, limit walkers of the backend, ticket #30),
+# not in QMC_runtime_var: checked by walkers-gate --refused-build (Lowrank.tests, ticket #94)
 foreach(case_msg ${qmc_check_cases})
   string(REPLACE "|" ";" case_msg_list "${case_msg}")
   list(GET case_msg_list 0 case_name)

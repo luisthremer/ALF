@@ -232,6 +232,7 @@ contains
   !> permutations must be equal. Skipped without an offload device.
   subroutine test_device()
     use omp_lib, only: omp_get_num_devices
+    use accelerate_mod, only: Accel_init
     complex(dp) :: Ad(n,n), Bd(n,n), Cdv(n,n), td(n), Ah(n,n), Ch(n,n), th(n), Tr(n,n), Ccv(n,m), Cch(n,m)
     real(dp) :: Brd(n,m)
     integer :: ipd(n), iph(n), infod, infoh, i
@@ -239,6 +240,7 @@ contains
        write(*,*) 'linalg_mod test: device cases skipped (no offload device)'
        return
     endif
+    call Accel_init()   ! the device variants of the la_* (backend install, ticket #19); without it the host path ran
     Ad = A; Bd = H; Cdv = B; Ch = B; Brd = Br; Ccv = (0.d0, 0.d0)
     Tr = A
     do i = 1, n
