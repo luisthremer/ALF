@@ -146,3 +146,24 @@ if(Python3_FOUND)
     set_tests_properties(lowrank-compare-schemes-full PROPERTIES TIMEOUT 7200)
   endif()
 endif()
+
+# Issue #98: Upgrade2 through the slot local_update (standard, delayed, submatrix) against a dense recomputation:
+# ratio, decision input, phase and the updated G; "planted": a ratio off by 1e-6 must be caught.
+add_executable(upgrade2-dense upgrade2-dense.F90)
+target_link_libraries(upgrade2-dense ${LOWRANK_UNIT_PROG_OBJS} ${LOWRANK_UNIT_HAM_OBJS} ${LIB_LIST})
+target_compile_options(upgrade2-dense PRIVATE ${FLAG_LIST})
+target_include_directories(upgrade2-dense PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/
+  ${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules/)
+if(LOWRANK_MPIRUN)
+  set(UPGRADE2_DENSE_COMMAND ${LOWRANK_MPIRUN} -np 1 $<TARGET_FILE:upgrade2-dense>)
+else()
+  set(UPGRADE2_DENSE_COMMAND upgrade2-dense)
+endif()
+file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/run-upgrade2-dense ${CMAKE_CURRENT_BINARY_DIR}/run-upgrade2-dense-planted)
+add_test(NAME upgrade2-dense COMMAND ${UPGRADE2_DENSE_COMMAND}
+  WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/run-upgrade2-dense)
+add_test(NAME upgrade2-dense-planted COMMAND ${UPGRADE2_DENSE_COMMAND} planted
+  WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/run-upgrade2-dense-planted)
+set_tests_properties(upgrade2-dense PROPERTIES PASS_REGULAR_EXPRESSION "upgrade2-dense: PASS" TIMEOUT 120)
+set_tests_properties(upgrade2-dense-planted PROPERTIES PASS_REGULAR_EXPRESSION "upgrade2-dense planted: defect detected"
+  TIMEOUT 120)
