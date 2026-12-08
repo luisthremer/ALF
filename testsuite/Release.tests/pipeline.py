@@ -40,7 +40,10 @@ GH = os.environ.get("ALF_PIPELINE_GH", "gh")
 DEVICE_GPUS = ("nvidia", "amd", "intel")
 # ctest tests that pass or fail by a statistical threshold on Monte Carlo data (a chance failure is possible); they take
 # fresh seeds from $ALF_TEST_SEED (Exact.tests/exact_lib.py). Every other test is deterministic: its failure is never rerun.
-STATISTICAL = ("exact-enum-vs-qmc", "exact-enum-control-U")
+# pipeline_selftest.py checks that this is exactly the set of Exact.tests ctests whose script takes $ALF_TEST_SEED (#112).
+STATISTICAL = ("exact-enum-vs-qmc", "exact-enum-control-U",
+               "exact-hmc-vs-exact", "exact-hmc-control-U",                                  # #106
+               "exact-mala-sequential", "exact-mala-global-tau", "exact-mala-global", "exact-mala-control-bias")  # #102
 ATTEMPTS = 4
 BLOCK = re.compile(r"<!-- pipeline-result label=(\S+) commit=(\w+) verdict=(\w+) -->.*?<!-- /pipeline-result -->\n?",
                    re.S)

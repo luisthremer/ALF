@@ -127,6 +127,8 @@ Module runtime_error_mod
                 flush(error_unit)
                 flush(output_unit)
                 call MPI_ABORT(MPI_COMM_WORLD,error_code,ierr)
+                ! MPI_ABORT may return (MPICH 5.0.1 on macOS does, until the launcher kills the process): never go on
+                error stop error_code
 #endif
               end if
               

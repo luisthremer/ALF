@@ -28,3 +28,5 @@ add_test(NAME gpu-model-free COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURC
 add_test(NAME vendor-names COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/vendor_names_test.py)
 # Every test directory has a row in testsuite/AUDIT.md, and every row names a directory that exists (luisthremer/ALF#103)
 add_test(NAME audit-table COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/audit_table_test.py)
+# configure.sh on macOS: FI_PROVIDER=tcp with MPI (TU98-1), reference BLAS with -ffpe-trap (MAC2); #112
+add_test(NAME macos-env COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/macos_env_test.py)
