@@ -14,7 +14,7 @@ not checked.
 Usage: cgr_phase_e2e.py --exe ALF.out --start Start/ --work DIR [--build serial|mpi|tempering|parallel_params]
                         [--mpiexec "mpirun ..."] [--no-tracked] [--debug-build]
 """
-import argparse, filecmp, os, re, subprocess, sys
+import argparse, filecmp, glob, os, re, subprocess, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -49,13 +49,31 @@ def with_cgr_phase(text, value):
     return "! accel: %s\n%s" % (extra, new)
 
 
-def run(exe, d, env, a):
+def run(exe, d, env, a, stops=False):
+    """exit code of the run in d; its output in d/stdout.  stops: the run is expected to stop (MPI_Abort); under mpiexec every process
+    then writes to its own file stdout.<pid> (appended to stdout afterwards): MPI_Abort can end the launcher's output forwarding before
+    it passes on the stop message the rank flushed, so the message went missing from stdout under load (KNOWN_ISSUES T19-2, CT3, BT2:
+    2 of 200 two-rank runs of invalid-mode lost every message under 10 parallel runs, MPICH 5.0.1 macOS; 0 of 400 with own files)."""
     ranks = 2 if a.build != "serial" else 1
-    cmd = (a.mpiexec.split() + ["-np", str(ranks)] if a.mpiexec else []) + [exe]
+    own = stops and bool(a.mpiexec)
+    prog = ["sh", "-c", 'exec "$0" > "stdout.$$" 2>&1', exe] if own else [exe]
+    cmd = (a.mpiexec.split() + ["-np", str(ranks)] if a.mpiexec else []) + prog
     e = {k: v for k, v in os.environ.items() if not k.startswith(("ALF_CGR_", "ALF_GPU_"))}
     e.update(env, OMP_NUM_THREADS="1")
     with open(os.path.join(d, "stdout"), "w") as out:
-        return subprocess.call(cmd, cwd=d, env=e, stdout=out, stderr=subprocess.STDOUT)
+        rc = subprocess.call(cmd, cwd=d, env=e, stdout=out, stderr=subprocess.STDOUT)
+    if own:
+        with open(os.path.join(d, "stdout"), "a") as out:
+            for f in sorted(glob.glob(os.path.join(d, "stdout.*"))):
+                out.write("---- %s\n" % os.path.basename(f) + open(f, errors="replace").read())
+                os.remove(f)
+    return rc
+
+
+def tail(d, n=20):
+    """the last n lines of the run's stdout (printed with a failure: the output of a flaky failure is kept in the ctest log)"""
+    lines = open(os.path.join(d, "stdout"), errors="replace").read().splitlines()[-n:]
+    return "\n".join("    | " + s for s in lines)
 
 
 def outputs(d):
@@ -81,7 +99,7 @@ def main():
     nrep = 2 if a.build in ("tempering", "parallel_params") else 1
     bad = []
 
-    def fresh(label, pars, mode_env):
+    def fresh(label, pars, mode_env, stops=False):
         d = os.path.join(a.work, label)
         pars = dict(pars)
         scheme = pars.pop("scheme", None)
@@ -108,7 +126,7 @@ def main():
                         sys.exit("no Debug_file in %s" % p)
                     open(p, "w").write(t)
                     open(os.path.join(root, "debug"), "w").write("&DEBUG\n" + "\n".join(debug) + "\n/\n")
-        return d, run(a.exe, d, env, a)
+        return d, run(a.exe, d, env, a, stops)
 
     for name, pars in CASES:
         dirs = {}
@@ -116,7 +134,7 @@ def main():
         for m in modes:
             dirs[m], rc = fresh("%s/mode%s" % (name, m), pars, {"cgr_phase": m})
             if rc:
-                bad.append("%s mode %s: exit %d" % (name, m, rc))
+                bad.append("%s mode %s: exit %d\n%s" % (name, m, rc, tail(dirs[m])))
         if any(b.startswith(name + " ") for b in bad):
             continue
         found = CHECK.findall(open(os.path.join(dirs["2"], "stdout"), errors="replace").read()) if a.debug_build else []
@@ -170,12 +188,12 @@ def main():
                                 ("invalid-mode", {"cgr_phase": "7"}, 'cgr_phase = "7" is not a variant')):
             if label == "fault-det" and not a.debug_build:
                 continue
-            d, rc = fresh(label, CASES[0][1], env)
+            d, rc = fresh(label, CASES[0][1], env, stops=True)
             out = open(os.path.join(d, "stdout"), errors="replace").read()
             ok = rc != 0 and msg in out
             print("%-16s exit %d: %s" % (label, rc, "stopped as expected" if ok else "NOT stopped"))
             if not ok:
-                bad.append(label)
+                bad.append("%s\n%s" % (label, tail(d)))
     for b in bad:
         print("FAIL:", b)
     sys.exit(1 if bad else 0)
