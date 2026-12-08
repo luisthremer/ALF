@@ -864,7 +864,13 @@ def part_machine(a):
     for name, status, sec, wd in cases:
         json.dump(dict(test=name, status=status, passed=status == "passed", seconds=sec, seeds=seeds_in(wd), **same),
                   open(os.path.join(tdir, re.sub(r"[^\w.+-]", "_", name) + ".json"), "w"), indent=1)
+    for f in ("gate_build.log", "gate_ctest.log"):   # kept with the results (a remote run removes the work folder)
+        if os.path.exists(os.path.join(d, f)):
+            shutil.copy(os.path.join(d, f), os.path.join(a.results, f))
     if device and rb["passed"]:
+        if a.setup:   # the device runs need the environment of the build (libraries of ALF.out), as the ctest had it
+            p = subprocess.run(["bash", "-c", a.setup + " >/dev/null 2>&1 && env -0"], capture_output=True, text=True)
+            os.environ.update(kv.split("=", 1) for kv in p.stdout.split("\0") if "=" in kv)
         for name, ok, sec, summary in device_checks(a, rb["exe"]):
             cases.append((name, "passed" if ok else "failed", sec, ""))
             json.dump(dict(test=name, status=cases[-1][1], passed=ok, seconds=sec, seeds={}, summary=summary, **same),
@@ -904,7 +910,7 @@ def device_checks(a, exe):
                 fh = part_measure(argparse.Namespace(**dict(vars(b), label=a.label + "-hostpath", host_path=True)))
                 r = part_compare(argparse.Namespace(gpu=fg, cpu=fh, results=a.results, plant=None))
             out.append((name, bool(r["passed"]), round(time.time() - t0, 1), r["summary"]))
-        except Exception as e:   # noqa: BLE001  (a run that stops, times out or leaves no output: the check failed)
+        except (Exception, SystemExit) as e:   # noqa: BLE001  (a run that stops, times out, leaves no output: failed)
             out.append((name, False, round(time.time() - t0, 1), "%s: %s" % (type(e).__name__, e)))
             print("%s: FAILED - %s: %s" % (name, type(e).__name__, e))
     return out

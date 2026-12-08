@@ -302,6 +302,25 @@ with tempfile.TemporaryDirectory() as d:
     check("machine: verdict lists the failed device checks", bool(v) and {"device-coverage", "device-stats-Hubbard"}
           <= set(v["failed"]), str(v and v["failed"]))
 
+# the device checks run in the environment of --setup, as the build and the ctest do (on intel the oneAPI libraries of
+# ALF.out are found only after `. intel.sh`: without it every device run stopped with rc 127, first A30/B580 run of #90);
+# the build and ctest logs are kept in the results folder (the work folder is removed after a remote run)
+with tempfile.TemporaryDirectory() as d:
+    src = fake_tree(d)
+    open(os.path.join(src, "Makefile"), "w").write(
+        "lib ana:\n\ttrue\nprogram:\n\tprintf '#!/bin/sh\\necho \"mark=$$GATE_MARK\" > seen\\n' > Prog/ALF.out\n"
+        "\tchmod +x Prog/ALF.out\n")
+    shutil.copytree(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "Scripts_and_Parameters_files",
+                                 "Start"), os.path.join(src, "Scripts_and_Parameters_files", "Start"))
+    p, tests, v = machine(d, src, "--compiler", "PGI", "--mode", "noMPI", "--gpu", "nvidia", "--stats-models", "none",
+                          "--setup", "export GATE_MARK=fromsetup", "--timeout", "20", env=fake_smi(d, []))
+    lab = v["label"] if v else "x"
+    seen = os.path.join(d, "work", "coverage-%s-Hubbard-ltau1" % lab, "seen")
+    check("machine: device checks run in the --setup environment", os.path.exists(seen) and
+          open(seen).read().strip() == "mark=fromsetup", open(seen).read() if os.path.exists(seen) else "no run")
+    check("machine: build and ctest logs in the results folder", all(os.path.exists(os.path.join(d, "results", f))
+                                                                    for f in ("gate_build.log", "gate_ctest.log")))
+
 # remote (ticket #90): ship a packed tree to GPU machines over ssh, run the machine gate there under the machine's GPU
 # lock, fetch the results, remove the remote run folder; the next machine of --try when one refuses (A30 busy -> RTX
 # 4060). Driven with a stand-in ssh that runs the command locally with HOME = <root>/<host>, so every host has its own home.
