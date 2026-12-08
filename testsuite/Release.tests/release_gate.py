@@ -68,6 +68,13 @@ EXACT_TESTS = ("exact-u0-free-fermions", "exact-u0-control-mu", "exact-u0-contro
                "exact-mala-sequential", "exact-mala-global-tau", "exact-mala-global", "exact-mala-control-bias")
 # exact tests that device builds (GPU=nvidia, intel, amd) do not register: global MALA is too slow on the device for its statistics (CI-2)
 HOST_ONLY_EXACT = ("exact-mala-global",)
+# pipeline configurations (.github/workflows/tests.yml, tests-broad.yml) the machine gate cannot reproduce on our machines
+# (ticket #91; checked 2026-12-08): only GitHub builds them. The gate names them in every verdict.
+NOT_LOCAL = ("classic ifort (MACHINE Intel; CI images bookworm-intel-2024.2, bullseye-intel): oneAPI 2025.3 (melmac) and "
+             "2026.2 (intel) have ifx only",
+             "PGI 24.9 (MACHINE PGI; CI image bookworm-pgi-24-09) and PGI 21.3 (bullseye-pgi-21-03): local NVHPC is 25.5 "
+             "(maksim) and 26.11 (nividia)",
+             "HDF5 builds (CI config HDF5): the machine gate has no HDF5 option, the exact tests read the text bin files")
 
 
 def required():
@@ -892,10 +899,13 @@ def part_machine(a):
     v = dict(check="machine", passed=passed, summary="build %s; ctest: %s" % (
         "ok" if rb["passed"] else "FAILED", ", ".join("%d %s" % (len(by[k]), k) for k in sorted(by)) or "no tests"),
         tests=len(cases), failed=by.get("failed", []), skipped=by.get("skipped", []), not_run=by.get("not run", []),
-        build=rb["summary"], ctest=rc["summary"] if rc else "", seconds=round(time.time() - t0, 1), **same)
+        build=rb["summary"], ctest=rc["summary"] if rc else "", seconds=round(time.time() - t0, 1), not_local=list(NOT_LOCAL),
+        **same)
     json.dump(v, open(os.path.join(a.results, "verdict.json"), "w"), indent=1)
     print("VERDICT %s: %s (%s, commit %s) - %s" % (a.label, "PASS" if passed else "FAIL", same["machine"], same["commit"],
                                                   v["summary"]))
+    print("Configurations not reproduced locally (only GitHub builds them):\n" + "".join("  - %s\n" % x for x in NOT_LOCAL),
+          end="")
     sys.exit(0 if passed else 1)
 
 
@@ -936,7 +946,9 @@ def part_remote(a):
     `pack`) into a new run folder under the host's base, start the machine gate there detached (nohup) with the host's
     GPU lock, setup and arguments plus the common ones after --, poll for its exit status, fetch results/ and gate.log
     into RESULTS/<host>/, remove the run folder. A host that refuses (exit REFUSED: lock held, foreign GPU process) hands
-    over to the next host; the first host that runs decides the exit status. RESULTS/remote.json lists every try."""
+    over to the next host; the first host that runs decides the exit status. RESULTS/remote.json lists every try.
+    An entry may name its machine with "ssh" (several entries per machine, e.g. its CPU compilers; ticket #91) and may have
+    no "lock" (a CPU build: no GPU lock)."""
     hosts = json.load(open(a.hosts))
     ssh = shlex.split(a.ssh)
     rid = "gate-%s-%d" % (time.strftime("%Y%m%d-%H%M%S"), os.getpid())
@@ -946,14 +958,16 @@ def part_remote(a):
     def sh(host, cmd, **kw):
         return subprocess.run(ssh + [host, cmd], capture_output=True, **kw)
 
-    for host in a.try_hosts.split(","):
-        h = hosts[host]
+    for name in a.try_hosts.split(","):
+        h = hosts[name]
+        host = h.get("ssh", name)
         rdir = rpath(h["base"].rstrip("/") + "/" + rid)
-        args = ["--gpu-lock", h["lock"]] + (["--setup", h["setup"]] if h.get("setup") else []) + h.get("args", []) \
+        args = (["--gpu-lock", h["lock"]] if h.get("lock") else []) + (["--setup", h["setup"]] if h.get("setup") else []) \
+            + h.get("args", []) \
             + [x for x in a.machine_args if x != "--"]
         gate = ("python3 src/testsuite/Release.tests/release_gate.py machine --src src --work work --results results "
                 + " ".join(shlex.quote(x) for x in args))
-        t0, entry = time.time(), {"host": host, "folder": h["base"].rstrip("/") + "/" + rid}
+        t0, entry = time.time(), {"host": name, "folder": h["base"].rstrip("/") + "/" + rid}
         try:
             p = sh(host, "mkdir -p %s && cat > %s/alf.tar.gz" % (rdir, rdir), stdin=open(a.tar, "rb"))
             if p.returncode:
@@ -971,7 +985,7 @@ def part_remote(a):
                 time.sleep(a.poll)
                 code = sh(host, "cat %s/rc 2>/dev/null" % rdir, text=True).stdout.strip()
             rc = int(code)
-            out = os.path.join(a.results, host)
+            out = os.path.join(a.results, name)
             shutil.rmtree(out, ignore_errors=True)
             os.makedirs(out)
             f = sh(host, "cd %s && tar czf - results gate.log 2>/dev/null" % rdir)
@@ -989,7 +1003,7 @@ def part_remote(a):
             entry["cleaned"] = sh(host, "rm -rf %s" % rdir).returncode == 0
         entry["seconds"] = round(time.time() - t0, 1)
         tried.append(entry)
-        print("%s: rc %s - %s (run folder %s)" % (host, entry["rc"], entry["message"],
+        print("%s: rc %s - %s (run folder %s)" % (name, entry["rc"], entry["message"],
                                                   "removed" if entry["cleaned"] else "NOT removed"), flush=True)
         if entry["rc"] != REFUSED:
             break

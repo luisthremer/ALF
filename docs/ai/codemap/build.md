@@ -114,7 +114,7 @@ cmake -S testsuite -B testsuite/tests -DALF_MALA_TESTS=ON && cmake --build tests
 OMP_NUM_THREADS=1 ctest --test-dir testsuite/tests --output-on-failure
 # CI also runs it as "debug": ALF_FLAGS_EXT='-O0 -fno-fast-math -g -fcheck=all -ffpe-trap=invalid,zero,overflow'
 
-# Exact-numerics tests (T15): same restriction (serial, non-HDF5, no TEMPERING); ~15 s optimized, ~35 s debug
+# Exact-numerics tests (T15): non-HDF5 builds; MPI, TEMPERING and PARALLEL_PARAMS run ALF under mpiexec (#91); ~15 s optimized, ~35 s debug
 cmake -S testsuite -B testsuite/tests -DALF_EXACT_TESTS=ON && cmake --build testsuite/tests -j2
 OMP_NUM_THREADS=1 ctest --test-dir testsuite/tests -R exact --output-on-failure
 ```
