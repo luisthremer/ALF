@@ -485,8 +485,10 @@ with tempfile.TemporaryDirectory() as d:
 # orphaned tests in the machine gate (ticket #97): stand-ins of the scripts in the fake tree record how they were called
 def gate_tree(root, planted44_rc=0, stab_rc=0):
     src = fake_tree(root)
-    for f, body in (("testsuite/GPU.tests/planted_44.py", "import sys\nopen('planted44_ran', 'w').write(' '.join(sys.argv[1:]))\n"
-                     "sys.exit(%d)\n" % planted44_rc),
+    # planted_44.py runs make: it needs the environment of configure.sh (ALF_FC; first Mac run of #97 stopped without it)
+    open(os.path.join(src, "configure.sh"), "a").write("export ALF_FC=fakefc\n")
+    for f, body in (("testsuite/GPU.tests/planted_44.py", "import os, sys\nopen('planted44_ran', 'w').write(' '.join(sys.argv[1:]))\n"
+                     "sys.exit(%d if os.environ.get('ALF_FC') == 'fakefc' else 5)\n" % planted44_rc),
                     ("testsuite/Lowrank.tests/compare_stab.py", "import sys\nopen('stab_args', 'w').write(' '.join(sys.argv[1:]))\n"
                      "sys.exit(%d)\n" % stab_rc),
                     ("testsuite/Lowrank.tests/add_test_models.sh", "touch \"$1/test_models_added\"\n")):

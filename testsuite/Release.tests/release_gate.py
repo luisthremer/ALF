@@ -975,8 +975,10 @@ def gate_checks(a, d, exe):
         print("%s: %s - %s" % (name, "PASSED" if ok else "FAILED", out[-1][3]), flush=True)
 
     if a.debug and a.gpu == "host":
-        script("gate-planted-44", [sys.executable, os.path.join(d, "testsuite", "GPU.tests", "planted_44.py"),
-                                   "--jobs", str(a.jobs)], d)
+        # the script rebuilds (make): in the environment of the build, as the ctest has it
+        script("gate-planted-44", ["bash", "-c", "%ssource ./configure.sh %s >/dev/null && %s %s --jobs %d" % (
+            a.setup + " && " if a.setup else "", a.config, shlex.quote(sys.executable),
+            shlex.quote(os.path.join(d, "testsuite", "GPU.tests", "planted_44.py")), a.jobs)], d)
     if a.stab and a.mode == "noMPI":
         ref = argparse.Namespace(**dict(vars(a), label=a.label + "-stabref", ctest=False, plant=None,
                                         config=a.config.replace(" " + a.stab + " ", " ", 1)))
