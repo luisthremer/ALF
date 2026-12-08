@@ -96,7 +96,7 @@ an old GitLab pipeline; not run).
 |---|---|---|---|
 | `36-lowrank-unit`, `-pending`, `-capacity` | real Upgrade2 / wraps against an exactly recomputed Green function; stop messages | REF / RULE | |
 | `slot-local-update` | delayed, submatrix, auto against standard through the slot, control row must differ | SELF | |
-| `lowrank-compare-schemes` (`compare_schemes.py --quick`) | delayed and submatrix against standard, fixed seeds: `confout` byte-identical, observables 1e-8 | SELF | can pass with nothing compared or no low-rank step (#93); [CT4](../KNOWN_ISSUES.md) |
+| `lowrank-compare-schemes` (`compare_schemes.py --quick`) | delayed and submatrix against standard, fixed seeds: `confout` byte-identical, observables 1e-8 | SELF | fails when nothing was compared, a combination compared no number, or its info files report no low-rank proposal and accept (`Low-rank update counts` lines, #93); [CT4](../KNOWN_ISSUES.md) |
 | `lowrank-compare-schemes-full` | every scenario, 2 bins | SELF | not run: `ALF_LOWRANK_FULL_TESTS` is set nowhere |
 | `52-global-tau-range` | Precision Green < 1e-8 with a partial sequential range, three schemes | RULE | |
 | `62-rank-r-precision` | Precision Green of delayed / submatrix at most 2x standard | SELF | |
@@ -116,12 +116,12 @@ production binaries).
 | `53-gpu-obs` (`gpu-obs-*`) | device measurement against host measurement on random G | SELF | PR #117 removed the Spin_Peierls cases `sp4`, `sp2f` and the sets `Spin_Peierls:4:1`, `:2:2` ([T44-3](../KNOWN_ISSUES.md)) |
 | `planted_44.py` | planted edits of `gpu_measure_mod` must fail `53-gpu-obs` | SELF (mutation) | not run (#97); defects 4, 9, 10 removed with T44-3 |
 | `57-gpu-ft` | device Fourier transform against the host transform | SELF | |
-| `56-kernel-table` | installed backend kernels against the generic bodies | SELF; NONE on GPU=host and any build that installs no kernel (generic body against itself) | #93, [T35-1](../KNOWN_ISSUES.md) |
+| `56-kernel-table` | installed backend kernels against the generic bodies | SELF | fails on an empty kernel table; registered only for GPU=intel and GPU=amd (the host and CUDA backends install none of its kernels: built, not registered) (#93); [T35-1](../KNOWN_ISSUES.md) |
 | `59-device-memory`, `67-vxb-mala-gate`, `gpu-confin-zero`, `gpu-slot-timers` | synchronisation counters, gate refusal, field check stop, timers leave outputs unchanged | RULE | |
 | `55-cuda-linalg`, `56-cuda-order` | cuBLAS/cuSOLVER wrappers against host LAPACK; stream order canary | REF | GPU=nvidia noMPI builds only: gate `a30` ctest; CI builds them but runs nothing (#97) |
 | `55-linalg-hip`, `kernel-table-hipsolver` | HIP wrappers against host LAPACK | REF | GPU=amd only: not run (#97) |
-| `gpu_e2e.py` (`gpu-state-e2e`) | whole runs, GPU path against the same binary with the GPU off: `confout` byte-identical, observables within max(1e-11, 100 x PG, 30 x null) | SELF | debug-only cases print "skipped" and pass in other builds (#93); [G7](../KNOWN_ISSUES.md), [G9](../KNOWN_ISSUES.md), [G12](../KNOWN_ISSUES.md), [CT2](../KNOWN_ISSUES.md), [T38-3](../KNOWN_ISSUES.md); PR #117 removed `sp-sun4`, `sp-fl2` |
-| `gpu_replay.py` (`gpu-replay`) | host accept/reject decisions replayed on the GPU path, sweep by sweep; stale-copy controls | SELF | skip reported as pass outside debug builds (#93); [T19-1](../KNOWN_ISSUES.md); PR #117 removed `sp-sun4`, `sp-fl2` |
+| `gpu_e2e.py` (`gpu-state-e2e`) | whole runs, GPU path against the same binary with the GPU off: `confout` byte-identical, observables within max(1e-11, 100 x PG, 30 x null) | SELF | without `DEBUG` the ctest leaves the debug-only cases out (`--no-debug-cases`); a skipped case exits 77 (ctest: skipped), no case run fails (#93); [G7](../KNOWN_ISSUES.md), [G9](../KNOWN_ISSUES.md), [G12](../KNOWN_ISSUES.md), [CT2](../KNOWN_ISSUES.md), [T38-3](../KNOWN_ISSUES.md); PR #117 removed `sp-sun4`, `sp-fl2` |
+| `gpu_replay.py` (`gpu-replay`) | host accept/reject decisions replayed on the GPU path, sweep by sweep; stale-copy controls | SELF | registered only in `DEBUG` and `REPLAY` builds (replay build: `--no-debug-cases`); a skip exits 77 (ctest: skipped), no case run fails (#93); [T19-1](../KNOWN_ISSUES.md); PR #117 removed `sp-sun4`, `sp-fl2` |
 | `gpu_cases.py` + `tempering_cases.py` | tempering with 2 replicas, GPU path against the GPU off | SELF | CI `gpu_host_tempering` only; [T30-3](../KNOWN_ISSUES.md) |
 | the two `.sbatch` files | job wrappers for the replay on two clusters (removed at the release cut) | - | not run (hand jobs) |
 | `sync_bytes.json`, `gpu_test_debug_mod.F90` | data and helper of the tests above | - | |

@@ -16,6 +16,8 @@ agreement are checked for the delayed and the submatrix run against the standard
     (scenarios with the flag force_in_proposal).
  2. TOLERANCE: every number in every other output file (bins, info excluded) agrees within --tol
     relative (max |a - b| / max(|a|, |b|, 1)); the low-rank schemes sum in a different order.
+A combination also fails if no number was compared or its info files report no low-rank proposal and accept (lowrank_counts:
+the standard update would be compared with itself), and the run fails if no combination was compared (#93).
 
 Scenarios may run serial, on 2 MPI ranks, as parallel tempering with 2 replicas, or with one parameter
 file per replica (PARALLEL_PARAMS); which of these a given executable supports is given by --build.
@@ -248,7 +250,7 @@ def compare(dir_a, dir_b):
     configurations are not identical the numbers of confout* are included (MALA scenarios)."""
     worst = 0.0
     conf_same = True
-    n_conf = 0
+    n_conf = n_num = 0
     for root, dirs, files in os.walk(dir_a):
         rel = os.path.relpath(root, dir_a)
         other = os.path.join(dir_b, rel)
@@ -282,11 +284,31 @@ def compare(dir_a, dir_b):
                                                             lineterm="", n=0) if l[:1] in "+-" and l[:3] not in ("+++", "---")]
                     what += "; first differing lines: " + " | ".join(l.strip() for l in diff[:8])
                 return conf_same, worst, what
+            n_num += len(x)
             for u, v in zip(x, y):
                 worst = max(worst, abs(u - v) / max(abs(u), abs(v), 1.0))
     if n_conf == 0:
         return conf_same, worst, "no confout file written"
+    if n_num == 0:
+        return conf_same, worst, "no observable compared (no number in any output file)"
     return conf_same, worst, None
+
+
+LR_COUNTS = re.compile(r"^\s*(?:Low-rank update counts \(host path\)|GPU low-rank update counts): proposals (\d+), accepted (\d+)", re.M)
+
+
+def lowrank_counts(directory):
+    """(proposals, accepted) of the low-rank path summed over the info files under directory (restart stages, replicas): the
+    lines 'Low-rank update counts (host path)' (lowrank_update_mod) and 'GPU low-rank update counts' (gpu_lowrank_mod).
+    (0, 0) if no such line: the low-rank path was not used."""
+    prop = acc = 0
+    for root, _, files in os.walk(directory):
+        if "info" in files:
+            with open(os.path.join(root, "info"), errors="replace") as f:
+                for m in LR_COUNTS.finditer(f.read()):
+                    prop += int(m.group(1))
+                    acc += int(m.group(2))
+    return prop, acc
 
 
 def lowrank_fraction(directory):
@@ -466,6 +488,10 @@ def main():
                 failed += 1
                 continue
             same, d, problem = compare(dirs["standard"], dirs[scheme])
+            if problem is None:
+                prop, acc = lowrank_counts(dirs[scheme])
+                if prop == 0 or acc == 0:   # the standard update compared with itself
+                    problem = "low-rank path not used (%d low-rank proposals, %d accepted)" % (prop, acc)
             strict = not sc.get("force_in_proposal")
             ok = problem is None and d <= args.tol and (same or not strict)
             failed += 0 if ok else 1
@@ -486,6 +512,9 @@ def main():
                         % (name, mode, scheme, "yes" if same else "no", d,
                            "n/a" if frac is None else "%.0f%%" % (100 * frac), "ok" if ok else "FAIL"))
     print("%d scenario/scheme combinations compared, %d failed" % (len(rows), failed))
+    if not rows:
+        print("FAIL  nothing compared (no scenario ran here)")
+        return 1
     return 1 if failed else 0
 
 

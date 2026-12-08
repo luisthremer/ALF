@@ -214,6 +214,8 @@ module Lowrank_update_mod
    Integer (Kind=Kind(0_8)) :: tune_ncalls = 0           ! timed slice calls so far
    Integer (Kind=Kind(0_8)) :: tune_t0 = 0, tune_p0 = 0  ! clock count and n_upgrade_lowrank at the start of the open call
    Integer (Kind=Kind(0_8)) :: n_upgrade_lowrank = 0     ! Lowrank_ratio_slot calls (proposals)
+   Integer (Kind=Kind(0_8)) :: n_lr_accept = 0           ! Lowrank_accept calls (pending low-rank corrections)
+   Integer (Kind=Kind(0_8)) :: n_lr_flush = 0            ! Lowrank_flush calls that applied pending corrections to G
 
    ! ---- cache of the last Lowrank_propose (consumed by Lowrank_accept) ---
    Logical                                :: prop_valid = .false.
@@ -809,7 +811,17 @@ contains
 !--------------------------------------------------------------------
    subroutine Lowrank_finalize()
       Implicit none
+      Character (len=200) :: line
+      Integer :: unit_info
       if (lr_initialised) call Lowrank_assert_flushed("Lowrank_finalize")
+      ! counts of the run (compare_schemes.py checks that the low-rank path was used, #93)
+      if (lr_initialised .and. lr_print_info .and. lr_scheme /= SCHEME_STANDARD) then
+         write(line,'(A,I0,A,I0,A,I0)') 'Low-rank update counts (host path): proposals ', n_upgrade_lowrank, &
+              & ', accepted ', n_lr_accept, ', flushes ', n_lr_flush
+         Open(newunit=unit_info, file=lr_info_file, status="unknown", position="append")
+         write(unit_info,'(A)') trim(line)
+         close(unit_info)
+      endif
       if (allocated(eligible)) deallocate (eligible)
       if (allocated(n_cols))   deallocate (n_cols)
       if (allocated(X))        deallocate (X)
@@ -858,6 +870,8 @@ contains
       tune_nprop     = 0
       tune_ncalls    = 0
       n_upgrade_lowrank = 0
+      n_lr_accept = 0
+      n_lr_flush = 0
       last_accept_cols = 0
       blk_nondiag = .false.
       lr_M = 0; lr_Ndim = 0; lr_N_FL_eff = 0
@@ -1213,6 +1227,7 @@ contains
          Write(error_unit,'(A,I0)') ' Lowrank_accept: vertex not eligible, n_op = ', n_op
          CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
       endif
+      n_lr_accept = n_lr_accept + 1
       if (.not. prop_valid .or. prop_n_op /= n_op .or. prop_nt /= nt .or. prop_Hs /= Hs_new) then
          Write(error_unit,'(A,I0,A,I0)') ' Lowrank_accept: no matching Lowrank_propose for n_op = ', &
               &                          n_op, ', nt = ', nt
@@ -1803,6 +1818,7 @@ contains
       Integer :: nf, nf_eff, j
 
       if (n_pend == 0) return
+      n_lr_flush = n_lr_flush + 1
       Do nf_eff = 1,N_FL_eff
          j = n_cols(nf_eff)
          if (j == 0) cycle

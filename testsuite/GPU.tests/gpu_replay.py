@@ -23,7 +23,7 @@ on the host backend host and device copy are the same memory and the run must st
 Copies (ticket #21): every "ok" case compares the bytes per sweep of the replay run (GPU INFO box "host/device copies") with the
 record BYTES_RECORD for its backend: more bytes fail, fewer are reported (update the record: --update-bytes writes it).
 The switch is `replay` of the debug namelist (ticket #17; the cases below still name it ALF_REPLAY, gpu_e2e.run writes it to
-the debug file): needs a debug build (--debug-build); the harness stops without one. A replay build (--replay-build, configure.sh REPLAY, #52) reads this key only.
+the debug file): needs a debug build (--debug-build); without one the harness stops with exit code 77 (a skip for ctest). A replay build (--replay-build, configure.sh REPLAY, #52) reads this key only.
 Usage: gpu_replay.py --exe ALF.out --start Scripts_and_Parameters_files/Start --work DIR [--mpiexec "mpirun -np 1"] [--groups N]
        [--only REGEX] [--generic-kernels]
 --generic-kernels: every run with generic_kernels = .true. (no backend kernel installed: the generic bodies of the device
@@ -334,26 +334,33 @@ def main():
     ap.add_argument("--debug-build", action="store_true", help="the binary is a debug build (configure.sh DEBUG)")
     ap.add_argument("--replay-build", action="store_true", help="the binary is a replay build (configure.sh REPLAY, ticket #52): "
                     "reads only replay from the debug namelist; the cases that need other debug keys (fault injection, sync_skip) are skipped")
+    ap.add_argument("--no-debug-cases", action="store_true", help="leave out the cases that need debug keys besides replay (the "
+                    "ctest of a replay build); without it such a case is a skip and the exit code is e2e.SKIP_CODE")
     ap.add_argument("--generic-kernels", action="store_true", help="debug key generic_kernels = .true. in every run")
     ap.add_argument("--update-bytes", action="store_true", help="write the measured bytes per sweep into " + BYTES_RECORD)
     a = ap.parse_args()
     if a.replay_build and not a.debug_build and a.generic_kernels:
         ap.error("--generic-kernels sets the debug key generic_kernels: it needs a debug build (--debug-build), not --replay-build")
     if not (a.debug_build or a.replay_build):
-        print("skipped: the replay switch is in the debug namelist, which only a debug or replay build (configure.sh DEBUG / REPLAY) reads")
-        return 0
+        print("SKIPPED: the replay switch is in the debug namelist, which only a debug or replay build (configure.sh DEBUG / REPLAY) reads")
+        return e2e.SKIP_CODE
     e2e.DEBUG_BUILD = True
     record = json.load(open(BYTES_RECORD)) if os.path.exists(BYTES_RECORD) else {}
     if a.generic_kernels:
         e2e.DEBUG_EXTRA = "generic_kernels = .true.\n"
         record = None
-    fail = 0
+    fail = ran = skipped = 0
     for label, edits, env, expect in (TEMPER_CASES if a.groups else CASES):
         if a.only and not re.search(a.only, label):
             continue
-        if a.replay_build and not a.debug_build and any(k in e2e.DEBUG_ENV and k != "ALF_REPLAY" for k in env):
-            print("%-26s skipped: needs a debug build (debug key besides replay)" % label)
-            continue
+        if any(k in e2e.DEBUG_ENV and k != "ALF_REPLAY" for k in env):
+            if a.no_debug_cases:
+                continue
+            if not a.debug_build:
+                print("%-26s SKIPPED: needs a debug build (debug key besides replay)" % label)
+                skipped += 1
+                continue
+        ran += 1
         bad = run_case(a, label, edits, env, expect, a.groups, record)
         for b in bad:
             print("    " + b)
@@ -364,8 +371,7 @@ def main():
             json.dump(record, f, indent=1, sort_keys=True)
             f.write("\n")
         print("bytes per sweep written to " + BYTES_RECORD)
-    print("PASSED" if not fail else "FAILED")
-    return 1 if fail else 0
+    return e2e.verdict(ran, skipped, fail)
 
 
 if __name__ == "__main__":
