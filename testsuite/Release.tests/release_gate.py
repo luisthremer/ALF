@@ -14,6 +14,12 @@ commit, and every planted defect of REQUIRED_PLANTS was seen to fail with this v
             (ctest -j JOBS), then RESULTS/tests/<test>.json per ctest test (status passed, failed, skipped or not run;
             machine, compiler, mode, GPU, commit, seed files of the test's directory) and RESULTS/verdict.json.
             Exit 0 only if the build passed and every test passed (a skip is not a pass). Results "build", "ctest".
+            On a GPU machine (ticket #90): --gpu-lock FILE is taken without waiting; a held lock or a compute process
+            on the GPU stops the run before the build with exit 3 (REFUSED). A device build (--gpu nvidia/intel/amd)
+            gets REPLAY and, after the ctest, the device checks device-coverage and device-stats-<model>
+            (--stats-models, device path against the host path of the same binary) as test files of their own.
+  remote    --tar T --hosts H.json --try h1,h2 --results R -- <machine options>
+            the machine gate on h1 over ssh (copy, run detached, poll, fetch, remove the run folder); h2 if h1 refuses.
   coverage  --exe E --src DIR --label L      each supported model, Ltau 1 and 0, coverage_strict on: a device backend,
             no host variant in the DEVICE COVERAGE box, "Host variants: 0", the run does not stop.
   measure   --exe E --src DIR --label L --model M     one run with fresh seeds; writes means and jackknife covariance
