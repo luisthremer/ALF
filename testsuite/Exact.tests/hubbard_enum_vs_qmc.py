@@ -14,7 +14,7 @@ independent sites (reference = 2 x the one-site enumeration; the atomic formula 
 Part = 1.06120 per site against the finite-dtau 1.06120).
 usage: hubbard_enum_vs_qmc.py <ALF.out> <Start dir> [--control U] [--nbin N]
 --nbin N: N bins instead of 400 (device builds: 100, KNOWN_ISSUES RG2: a sweep of these 4-site runs costs 4 ms on the RTX 4060 and
-about 20 ms on the Arc B580 against 0.1 ms on a CPU core; with 100 bins the error bars double, still far below the 2 % limit).
+16 ms on the Arc B580 against 0.2 ms on a CPU core; with 100 bins the error bars double, still far below the 2 % limit).
 --control U: the QMC is run with U + 0.2 against the reference of U; the test passes only if the deviation is detected (> 4 sigma in some observable); only two cases with 150 bins are run (CI time).
 """
 import math, os, shutil, sys

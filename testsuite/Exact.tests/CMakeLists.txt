@@ -18,7 +18,8 @@ add_test(NAME exact-u0-control-mu
 add_test(NAME exact-u0-control-beta
   COMMAND ${PYTHON_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/u0_free_fermions.py ${PROG_DIR}/ALF.out ${START_DIR} --control beta)
 # Device builds (CUDA, oneMKL, HIP): 100 bins instead of 400 and a longer timeout (KNOWN_ISSUES RG2: these 4-site runs take
-# 4 to 20 ms per sweep on a GPU against 0.1 ms on a CPU core; 400 bins took 806 s on the RTX 4060 alone)
+# 4 ms (RTX 4060) to 16 ms (Arc B580) per sweep against 0.2 ms on a CPU core; 400 bins took 806 s on the RTX 4060 and
+# 3161 s on the B580, each alone)
 set(enum_args)
 set(enum_timeout 300)
 if("${FLAG_LIST}" MATCHES "-DALF_LA_(CUDA|ONEMKL|HIP)")
