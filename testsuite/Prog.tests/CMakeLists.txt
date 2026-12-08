@@ -213,6 +213,32 @@ else()
     set_tests_properties(36-Ham-smoke-${ham_name} PROPERTIES
       ENVIRONMENT "OMP_NUM_THREADS=1" TIMEOUT 60)
   endforeach()
+  # T44-3: Spin_Peierls has SU(2) symmetry at Ham_h = 0 (its only supported case) and runs with N_FL = 1, N_SUN = 2
+  # only; every other set must be refused at start-up (<N_SUN>:<N_FL>). The valid set must still start.
+  foreach(sp_set 2:1:ok 2:2:refuse 1:1:refuse 4:1:refuse 1:2:refuse)
+    string(REPLACE ":" ";" sp_set_l "${sp_set}")
+    list(GET sp_set_l 0 sp_nsun)
+    list(GET sp_set_l 1 sp_nfl)
+    list(GET sp_set_l 2 sp_expect)
+    set(sp_test 36-Ham-smoke-Spin_Peierls-N${sp_nsun}-F${sp_nfl})
+    set(run_dir "${CMAKE_CURRENT_BINARY_DIR}/${sp_test}")
+    file(MAKE_DIRECTORY "${run_dir}")
+    if("${FLAG_LIST}" MATCHES "-DMPI")
+      add_test(NAME ${sp_test}
+        COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 1 ${MPIEXEC_PREFLAGS}
+          $<TARGET_FILE:36-Ham-smoke> ${MPIEXEC_POSTFLAGS} Spin_Peierls ${sp_nsun} ${sp_nfl}
+        WORKING_DIRECTORY "${run_dir}")
+    else()
+      add_test(NAME ${sp_test} COMMAND 36-Ham-smoke Spin_Peierls ${sp_nsun} ${sp_nfl} WORKING_DIRECTORY "${run_dir}")
+    endif()
+    if(sp_expect STREQUAL "ok")
+      set(sp_regex "PASS: Spin_Peierls .* N_FL=${sp_nfl} N_SUN=${sp_nsun}")
+    else()
+      set(sp_regex "N_FL +has +to +be +equal +to +1")
+    endif()
+    set_tests_properties(${sp_test} PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=1" TIMEOUT 60
+      PASS_REGULAR_EXPRESSION "${sp_regex}")
+  endforeach()
 
   # Probe of the declaration S0_slice_local against the model's S0 (ADR 0010), one ctest per model.
   add_executable(70-S0-slice-local 70-S0-slice-local.F90)
