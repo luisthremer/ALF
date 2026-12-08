@@ -9,6 +9,11 @@ commit, and every planted defect of REQUIRED_PLANTS was seen to fail with this v
   build     --src DIR --label L --config "GNU noMPI" [--setup CMD] [--ctest] [--plant P]
             copies DIR to WORK/build-L, sources configure.sh, make lib program; with --ctest also the full ctest with
             the exact tests (ALF_EXACT_TESTS=ON). Results "build" and "ctest".
+  machine   --src DIR --work W --results R --compiler C --mode M [--gpu host] [--stab S] [--jobs 4]
+            machine gate (spec #82): the build part with --ctest for configure.sh "C M [S] NO-INTERACTIVE GPU=..."
+            (ctest -j JOBS), then RESULTS/tests/<test>.json per ctest test (status passed, failed, skipped or not run;
+            machine, compiler, mode, GPU, commit, seed files of the test's directory) and RESULTS/verdict.json.
+            Exit 0 only if the build passed and every test passed (a skip is not a pass). Results "build", "ctest".
   coverage  --exe E --src DIR --label L      each supported model, Ltau 1 and 0, coverage_strict on: a device backend,
             no host variant in the DEVICE COVERAGE box, "Host variants: 0", the run does not stop.
   measure   --exe E --src DIR --label L --model M     one run with fresh seeds; writes means and jackknife covariance
@@ -18,12 +23,13 @@ commit, and every planted defect of REQUIRED_PLANTS was seen to fail with this v
             3-sigma probability 0.0027. Result "stats".
   ed        --exe E --src DIR --label L      test_vs_ed (testsuite/test_vs_ed/test_specs.yaml) for the tests in device
             scope (finite T, discrete fields, sequential): energy extrapolated in dtau^2 against exact diagonalisation,
-            the criteria of analysis.py (max_delta, max_sigma). Result "ed".
+            the criteria of analysis.py (max_delta, max_sigma); a test left out by --only is a skip (no pass). Result "ed".
   clean     --tree DIR                no development-process file (path patterns and content markers below). Result "clean".
   report    RESULTS... [--out FILE]   the report and the decision; exit status 0 only if green.
 
 Common: --work DIR (scratch), --results DIR (where the result file goes), --mpiexec "mpiexec -n 2", --plant ID (a planted
-defect of PLANTS: the result is marked planted and counts only as evidence that the check fails).
+defect of PLANTS: the result is marked planted and counts only as evidence that the check fails). Every result has
+"ran": a check that did not come to its decision is a skip, never a pass, and no planted evidence (ticket #87).
 Pure Python 3 (no numpy, no yaml): runs on the login and compute nodes of the GPU machines as they are.
 """
 import argparse
@@ -69,6 +75,8 @@ PLANTS = {
     "syntax": ("build", "a line that is not Fortran at the end of Prog/main.F90"),
     "no-exact": ("ctest", "the testsuite configured without ALF_EXACT_TESTS: the exact tests are not run"),
     "cpu-weight": ("ctest", "host update: Metropolis weight x 1.1 (upgrade_mod.F90), wrong Markov chain"),
+    "skip-test": ("ctest", "release-gate-selftest gets SKIP_RETURN_CODE 0: it runs, passes and is reported skipped "
+                  "(a skip is not a pass)"),
     "global-moves": ("coverage", "Global_moves = .T. in the runs: a host variant (global moves on the host)"),
     "host-backend": ("coverage", "a GPU=host build reported as a device build"),
     "shift-coupling": ("stats", "the GPU run uses the model's coupling (COUPLING) x 1.1 while it records the nominal "
@@ -84,6 +92,8 @@ SOURCE_PLANTS = {
     "syntax": [("Prog/main.F90", None, "\nthis line is not Fortran (planted defect)\n", 0)],
     "cpu-weight": [("Prog/montecarlo/update/local/upgrade_mod.F90", "Weight = S0_ratio * T0_proposal_ratio * abs(",
                     "Weight = 1.1d0 * S0_ratio * T0_proposal_ratio * abs(", 1)],
+    "skip-test": [("testsuite/Release.tests/CMakeLists.txt", None,
+                   "\nset_tests_properties(release-gate-selftest PROPERTIES SKIP_RETURN_CODE 0)   # planted defect\n", 0)],
     "device-update": [("Prog/montecarlo/update/local/gpu_update_mod.F90", "ratio(1) = Ratiotot * prev(1)",
                        "ratio(1) = 1.1d0 * Ratiotot * prev(1)", 1)],
 }
@@ -449,14 +459,23 @@ class GpuLock:
 GPU_LOCK = None   # set from --gpu-lock
 
 
+RC_TIMEOUT = 124   # rc of a run stopped at --timeout (as timeout(1))
+
+
 def run_alf(exe, d, mpiexec, timeout):
+    """(rc, info, seconds); a run that hits the timeout is stopped and has rc RC_TIMEOUT (KNOWN_ISSUES RG5)"""
     with GpuLock(GPU_LOCK):
         t0 = time.time()
-        p = subprocess.run(shlex.split(mpiexec) + [exe], cwd=d, capture_output=True, text=True, timeout=timeout,
-                           env=run_env())
-    open(os.path.join(d, "run.log"), "w").write(p.stdout + p.stderr)
+        try:
+            p = subprocess.run(shlex.split(mpiexec) + [exe], cwd=d, capture_output=True, text=True, timeout=timeout,
+                               env=run_env())
+            rc, log = p.returncode, p.stdout + p.stderr
+        except subprocess.TimeoutExpired as e:
+            out = [x.decode(errors="replace") if isinstance(x, bytes) else x or "" for x in (e.stdout, e.stderr)]
+            rc, log = RC_TIMEOUT, "".join(out) + "\ntimeout: stopped after %g s\n" % timeout
+    open(os.path.join(d, "run.log"), "w").write(log)
     info = open(os.path.join(d, "info"), errors="replace").read() if os.path.exists(os.path.join(d, "info")) else ""
-    return p.returncode, info, time.time() - t0
+    return rc, info, time.time() - t0
 
 
 def backend(info):
@@ -540,8 +559,11 @@ def commit_of(src):
     return p.stdout.strip() if p.returncode == 0 else "unknown"
 
 
-def write_result(a, check, label, commit, passed, summary, details, seconds, **extra):
+def write_result(a, check, label, commit, passed, summary, details, seconds, ran=True, **extra):
+    """ran: the check came to its decision (False: it did not run, e.g. no build for the ctest; a skip, never a pass,
+    and for a planted defect no evidence)"""
     r = {"check": check, "label": label, "commit": commit, "gate_sha": gate_sha(), "planted": a.plant, "passed": passed,
+         "ran": bool(ran),
          "summary": summary, "details": details, "seconds": round(seconds, 1), "machine": socket.gethostname(),
          "job": os.environ.get("SLURM_JOB_ID", ""), "date": time.strftime("%Y-%m-%d %H:%M"), **extra}
     os.makedirs(a.results, exist_ok=True)
@@ -585,8 +607,9 @@ def decide(results):
         r = rs[-1]
         ok = r["passed"] and r.get("gate_sha") == sha
         green &= ok
-        lines.append("| %s | %s | %s | %s | %s | %s | %s |" % (check, label, "pass" if ok else "FAIL" if r["passed"] is False
-                                                               else "FAIL (other gate version)", r["summary"],
+        verdict = ("pass" if ok else "SKIPPED (the check did not run)" if not r.get("ran", True) else
+                   "FAIL" if r["passed"] is False else "FAIL (other gate version)")
+        lines.append("| %s | %s | %s | %s | %s | %s | %s |" % (check, label, verdict, r["summary"],
                                                                r.get("machine", ""), r.get("job", ""), r.get("seconds", "")))
     extra = [r for r in real if (r["check"], r["label"]) not in required()]
     if extra:
@@ -601,10 +624,12 @@ def decide(results):
     lines.append("|---|---|---|---|")
     for check, pid in REQUIRED_PLANTS:
         rs = [r for r in results if r.get("planted") == pid and r["check"] == check and r.get("gate_sha") == sha]
-        seen = bool(rs) and all(not r["passed"] for r in rs)
+        # evidence: the check ran (a skip is no evidence) and failed, in every planted run
+        seen = bool(rs) and all(not r["passed"] and r.get("ran") for r in rs)
         green &= seen
-        lines.append("| %s | %s: %s | %s | %s |" % (check, pid, PLANTS[pid][1], "yes" if seen else
-                                                    "NO (passed)" if rs else "MISSING", rs[-1]["summary"] if rs else ""))
+        lines.append("| %s | %s: %s | %s | %s |" % (check, pid, PLANTS[pid][1], "yes" if seen else "MISSING" if not rs else
+                                                    "NO (passed)" if any(r["passed"] for r in rs) else
+                                                    "NO (check did not run)", rs[-1]["summary"] if rs else ""))
     gpu = {}
     for r in real:
         if r.get("device"):
@@ -648,12 +673,15 @@ def apply_source_plant(d, pid):
         open(path, "w").write(text)
 
 
+CTEST_KIND = {"Passed": "passed", "Skipped": "skipped", "Disabled": "skipped", "Not Run": "not run"}   # else failed
+
+
 def parse_ctest(log):
     """{test name: status} from the ctest lines 'Test #k: name ....   Passed' / '***Failed ...' / 'Not Run' (the status
     may be followed by a reason that wraps onto the next line), tests in the list 'The following tests FAILED' marked
     failed, and the summary (text, failed, total)"""
     st = {}
-    for m in re.finditer(r"Test\s+#\d+:\s+(\S+)\s+\.*\s*(\*{3}\w+|Passed|Not Run|\w+)", log):
+    for m in re.finditer(r"Test\s+#\d+:\s+(\S+)\s+\.*\s*(\*{3}Not Run|\*{3}\w+|Passed|Not Run|\w+)", log):
         st[m.group(1)] = m.group(2).strip("* ")
     tail = log.split("The following tests FAILED:", 1)
     if len(tail) == 2:
@@ -680,11 +708,11 @@ def part_build(a):
     exe = os.path.join(d, "Prog", "ALF.out")
     ok = p.returncode == 0 and os.path.exists(exe)
     tail = (p.stdout + p.stderr).strip().splitlines()[-5:]
-    write_result(a, "build", a.label, commit, ok, "configure.sh %s: %s" % (a.config, "ALF.out built" if ok else
+    rb = write_result(a, "build", a.label, commit, ok, "configure.sh %s: %s" % (a.config, "ALF.out built" if ok else
                                                                            "rc %d, no ALF.out" % p.returncode),
                  tail if not ok else [], time.time() - t0, config=a.config, exe=exe)
     if not a.ctest:
-        return
+        return rb, None
     t0 = time.time()
     exact = "OFF" if a.plant == "no-exact" else "ON"
     cmd = ("%scd %s && source ./configure.sh %s >/dev/null && cmake -S testsuite -B testsuite/tests -DALF_EXACT_TESTS=%s "
@@ -700,13 +728,92 @@ def part_build(a):
     open(os.path.join(d, "gate_ctest.log"), "w").write(log)
     st, summ = parse_ctest(log)
     bad = sorted(n for n, s in st.items() if s != "Passed")
+    kind = {n: CTEST_KIND.get(s, "failed") for n, s in st.items()}
     missing = [n for n in EXACT_TESTS if st.get(n) != "Passed"]
     # the summary, the statuses and the exit code must agree (a status the parser cannot read is a failure)
     passed = bool(p) and p.returncode == 0 and summ is not None and summ[1] == 0 and not bad and not missing \
         and summ[2] == len(st)
-    summary = "%s; %d tests, not passed: %s; exact tests missing or not passed: %s" % (
-        summ[0] if summ else "no ctest summary", len(st), ", ".join(bad[:8]) or "none", ", ".join(missing) or "none")
-    write_result(a, "ctest", a.label, commit, passed, summary, bad + missing, time.time() - t0, config=a.config)
+    lists = {k: sorted(n for n in bad if kind[n] == k) for k in ("failed", "skipped", "not run")}
+    summary = "%s; %d tests, %s; exact tests missing or not passed: %s" % (
+        summ[0] if summ else "no ctest summary", len(st), "; ".join("%s: %s" % (k, ", ".join(v[:8]) or "none")
+                                                                    for k, v in lists.items()), ", ".join(missing) or "none")
+    return rb, write_result(a, "ctest", a.label, commit, passed, summary, bad + missing, time.time() - t0,
+                            ran=summ is not None, config=a.config, failed=lists["failed"], skipped=lists["skipped"],
+                            not_run=lists["not run"])
+
+
+def ctest_cases(junit, testdir):
+    """[(test name, status, seconds, working directory)] of a ctest run: status passed, failed, skipped or not run, from
+    the JUnit file of the run (ctest --output-junit); every test that ctest lists but the file does not name is not run"""
+    import xml.etree.ElementTree as ET
+    p = subprocess.run(["ctest", "--test-dir", testdir, "--show-only=json-v1"], capture_output=True, text=True)
+    listed = []
+    try:
+        for t in json.loads(p.stdout).get("tests", []):
+            wd = [x["value"] for x in t.get("properties", []) if x.get("name") == "WORKING_DIRECTORY"]
+            listed.append((t["name"], wd[0] if wd else ""))
+    except ValueError:
+        pass
+    run = {}
+    if os.path.exists(junit):
+        for c in ET.parse(junit).getroot().iter("testcase"):
+            st = c.get("status", "")
+            status = ("failed" if st == "fail" or c.find("failure") is not None else
+                      "skipped" if c.find("skipped") is not None or st == "disabled" else
+                      "passed" if st == "run" else "not run")
+            run[c.get("name")] = (status, float(c.get("time") or 0))
+    return [(n, *run.get(n, ("not run", 0.0)), wd) for n, wd in listed]
+
+
+def seeds_in(wd):
+    """{file: seeds} of the seed files (name 'seeds*') in a test's working directory after the run; {} without. A file
+    of up to 8 numbers as the list, a longer one (a seed table for many ranks) as its count, first 8 numbers, sha256"""
+    out = {}
+    for f in sorted(os.listdir(wd)) if wd and os.path.isdir(wd) else []:
+        if f.startswith("seeds") and os.path.isfile(os.path.join(wd, f)):
+            raw = open(os.path.join(wd, f), "rb").read()
+            words = raw.decode(errors="replace").split()
+            nums = [int(w) for w in words] if all(re.fullmatch(r"[-+]?\d+", w) for w in words) else words
+            out[f] = nums if len(nums) <= 8 else {"count": len(nums), "first": nums[:8],
+                                                   "sha256": hashlib.sha256(raw).hexdigest()}
+    return out
+
+
+def part_machine(a):
+    """machine gate (spec #82, ticket #86): build + full ctest with the exact tests, one result file per test, a verdict"""
+    gpu = "" if a.gpu == "none" else " GPU=" + a.gpu
+    a.config = "%s %s%s NO-INTERACTIVE%s" % (a.compiler, a.mode, (" " + a.stab) if a.stab else "", gpu)
+    a.label = a.label or "-".join(x for x in (a.compiler, a.mode, a.stab, "gpu" + a.gpu) if x).lower()
+    junit = os.path.join(a.work, "ctest-%s.xml" % a.label)
+    if os.path.exists(junit):
+        os.remove(junit)
+    a.ctest = True
+    a.ctest_args = "-j%d --output-junit %s %s" % (a.jobs, shlex.quote(junit), a.ctest_args)
+    t0 = time.time()
+    rb, rc = part_build(a)
+    d = os.path.join(a.work, "build-" + a.label + ("-planted-" + a.plant if a.plant else ""))
+    same = {"label": a.label, "machine": socket.gethostname(), "compiler": a.compiler, "mode": a.mode, "stab": a.stab,
+            "gpu": a.gpu, "config": a.config, "commit": rb["commit"], "gate_sha": rb["gate_sha"], "planted": a.plant,
+            "date": time.strftime("%Y-%m-%d %H:%M")}
+    tdir = os.path.join(a.results, "tests")
+    shutil.rmtree(tdir, ignore_errors=True)
+    os.makedirs(tdir)
+    cases = ctest_cases(junit, os.path.join(d, "testsuite", "tests")) if rb["passed"] else []
+    for name, status, sec, wd in cases:
+        json.dump(dict(test=name, status=status, passed=status == "passed", seconds=sec, seeds=seeds_in(wd), **same),
+                  open(os.path.join(tdir, re.sub(r"[^\w.+-]", "_", name) + ".json"), "w"), indent=1)
+    by = {}
+    for name, status, _, _ in cases:
+        by.setdefault(status, []).append(name)
+    passed = bool(rb["passed"] and rc and rc["passed"] and cases and len(by.get("passed", [])) == len(cases))
+    v = dict(check="machine", passed=passed, summary="build %s; ctest: %s" % (
+        "ok" if rb["passed"] else "FAILED", ", ".join("%d %s" % (len(by[k]), k) for k in sorted(by)) or "no tests"),
+        tests=len(cases), failed=by.get("failed", []), skipped=by.get("skipped", []), not_run=by.get("not run", []),
+        build=rb["summary"], ctest=rc["summary"] if rc else "", seconds=round(time.time() - t0, 1), **same)
+    json.dump(v, open(os.path.join(a.results, "verdict.json"), "w"), indent=1)
+    print("VERDICT %s: %s (%s, commit %s) - %s" % (a.label, "PASS" if passed else "FAIL", same["machine"], same["commit"],
+                                                  v["summary"]))
+    sys.exit(0 if passed else 1)
 
 
 def part_coverage(a):
@@ -798,6 +905,7 @@ def part_compare(a):
     if res.get("why"):
         why.append(res["why"])
     passed = res["passed"] and not why
+    ran = g["rc"] == 0 and c["rc"] == 0   # both runs finished, so the comparison came to its decision
     zs = ", ".join("%s %s" % (n, "exact" if z is None else "%+.2f" % z) for n, z in res["z"])
     rows = []
     for i, n in enumerate(g.get("names", [])):
@@ -806,7 +914,7 @@ def part_compare(a):
     summary = "T2 %.2f (dof %s, nu %s), p %.3g; z: %s%s" % (res.get("t2", float("nan")), res.get("dof"), res.get("nu"),
                                                             res["p"], zs, "; " + "; ".join(why) if why else "")
     write_result(a, "stats", "%s/%s" % (g["label"], g["model"]), g["commit"], passed, summary, rows,
-                 g.get("seconds", 0.0), device=bool(g.get("device")), cpu_label=c["label"], cpu_machine=c.get("machine"),
+                 g.get("seconds", 0.0), ran=ran, device=bool(g.get("device")), cpu_label=c["label"], cpu_machine=c.get("machine"),
                  job=g.get("job", ""), machine=g.get("machine", ""))
 
 
@@ -826,13 +934,14 @@ def fit_extrapolate(x, y, dy):
 def part_ed(a):
     commit = commit_of(a.src)
     specs = read_yaml(open(os.path.join(a.src, "testsuite", "test_vs_ed", "test_specs.yaml")).read())
-    t0, lines, ok_all, ran = time.time(), [], True, 0
+    t0, lines, ok_all, ran, skipped, broken = time.time(), [], True, 0, [], 0
     dev = True
     for name, spec in specs.items():
         if not ed_scope(spec):
             lines.append("%s: not in device scope (projector, continuous fields or global moves), not run" % name)
             continue
         if a.only and name not in a.only.split(","):
+            skipped.append(name)   # in scope but not run: a skip, never a pass
             continue
         xs, ys, es = [], [], []
         for i, sd in enumerate(spec["sim_dicts"]):
@@ -850,7 +959,8 @@ def part_ed(a):
             dev &= kind == "device"
             if rc != 0:
                 ok_all = False
-                lines.append("%s %d: rc %d" % (name, i + 1, rc))
+                lines.append("%s %d: rc %d%s" % (name, i + 1, rc, " (timeout after %g s)" % a.timeout
+                                                    if rc == RC_TIMEOUT else ""))
                 break
             b = read_scal(os.path.join(d, "Ener_scal"))
             mean, cov = jackknife([[v] for v, _ in b], [s for _, s in b])
@@ -858,6 +968,7 @@ def part_ed(a):
             ys.append(mean[0])
             es.append(math.sqrt(cov[0][0]))
         if len(xs) != len(spec["sim_dicts"]):
+            broken += 1
             continue
         ran += 1
         y0, e0 = fit_extrapolate(xs, ys, es)
@@ -868,12 +979,16 @@ def part_ed(a):
         lines.append("%s: extrapolated %.6f +- %.6f, ED %.8f, delta %.2e (max %g), %.2f sigma (max %g): %s; points %s"
                      % (name, y0, e0, spec["ed_energy"], delta, spec["max_delta"], sig, spec["max_sigma"],
                         "ok" if ok else "FAILED", ", ".join("dtau %.4f %.5f+-%.5f" % t for t in zip(xs, ys, es))))
-    passed = ok_all and ran > 0 and (dev or a.allow_host)
+    complete = ran > 0 and not skipped and not broken
+    passed = ok_all and complete and (dev or a.allow_host)
     if not dev:
         lines.append("a run without device backend")
-    write_result(a, "ed", a.label, commit, passed, "%d tests in device scope run (NBin x %g); %s" % (
-        ran, a.nbin_scale, " | ".join(l for l in lines if "sigma" in l or "rc" in l or "device" in l)), lines,
-        time.time() - t0, device=dev)
+    if skipped:
+        lines.append("skipped (left out by --only), not run: " + ", ".join(skipped))
+    write_result(a, "ed", a.label, commit, passed, "%d tests in device scope run, %d skipped (NBin x %g); %s" % (
+        ran, len(skipped), a.nbin_scale, " | ".join(l for l in lines if "sigma" in l or "rc" in l or "device" in l
+                                                     or "skipped" in l)), lines,
+        time.time() - t0, ran=complete, device=dev, skipped=skipped)
 
 
 def part_clean(a):
@@ -916,10 +1031,11 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="part", required=True)
 
-    def common(p, run=True):
+    def common(p, run=True, label=True):
         p.add_argument("--results", required=True)
         p.add_argument("--plant", default=None, choices=sorted(PLANTS))
-        p.add_argument("--label", required=True)
+        p.add_argument("--label", required=label, default="", help=None if label else
+                       "default: compiler-mode[-stab]-gpu<GPU>, lower case")
         if run:
             p.add_argument("--src", required=True)
             p.add_argument("--work", required=True)
@@ -938,6 +1054,15 @@ def main():
     p.add_argument("--cmake-args", default="")
     p.add_argument("--ctest-args", default="")
     p.add_argument("--jobs", type=int, default=8)
+    p = common(sub.add_parser("machine", help="machine gate: build, full ctest, one result file per test, verdict"), label=False)
+    p.add_argument("--compiler", required=True, help="MACHINE of configure.sh: GNU, Intel, IntelLLVM, PGI, ...")
+    p.add_argument("--mode", required=True, help="MODE of configure.sh: noMPI, MPI, Tempering")
+    p.add_argument("--stab", default="", help="STAB of configure.sh (STAB1, STAB2, STAB3, LOG); default: none")
+    p.add_argument("--gpu", default="host", help="GPU=... of configure.sh (none, host, intel, nvidia, amd); default host")
+    p.add_argument("--setup", default="")
+    p.add_argument("--cmake-args", default="")
+    p.add_argument("--ctest-args", default="")
+    p.add_argument("--jobs", type=int, default=4)
     p = common(sub.add_parser("coverage"))
     p.add_argument("--exe", required=True)
     p = common(sub.add_parser("measure"))
@@ -965,16 +1090,16 @@ def main():
     a = ap.parse_args()
     global GPU_LOCK
     GPU_LOCK = getattr(a, "gpu_lock", "") or None
-    if a.part in ("build", "coverage", "measure", "ed"):
+    if a.part in ("build", "machine", "coverage", "measure", "ed"):
         a.src, a.work = os.path.abspath(a.src), os.path.abspath(a.work)
         if getattr(a, "exe", None):
             a.exe = os.path.abspath(a.exe)
         os.makedirs(a.work, exist_ok=True)
-    if getattr(a, "plant", None) and PLANTS[a.plant][0] not in {"build": ("build", "ctest", "stats"), "measure": ("stats",), "compare": ("stats",)}.get(
+    if getattr(a, "plant", None) and PLANTS[a.plant][0] not in {"build": ("build", "ctest", "stats"), "machine": ("build", "ctest"), "measure": ("stats",), "compare": ("stats",)}.get(
             a.part, (a.part,)):
         raise SystemExit("plant %s belongs to the check %s" % (a.plant, PLANTS[a.plant][0]))
     {"pack": part_pack, "build": part_build, "coverage": part_coverage, "measure": part_measure, "compare": part_compare,
-     "ed": part_ed, "clean": part_clean, "report": part_report}[a.part](a)
+     "ed": part_ed, "clean": part_clean, "report": part_report, "machine": part_machine}[a.part](a)
 
 
 if __name__ == "__main__":

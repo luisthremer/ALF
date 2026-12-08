@@ -511,13 +511,17 @@ else()
     gpu_tau_test(gpu-tau-fault-${fault} "ALF_GPU_SELFTEST=4;ALF_GPU_FAULT_TAU=${fault}" "GPU self-test FAILED" selftest 5 mz)
   endforeach()
 
-  # S3, every GPU build: each kernel the backend installs in the kernel table against the generic body, same device data
+  # S3: each kernel the backend installs in the kernel table against the generic body, same device data. Built in every GPU
+  # build, registered only for the backends that install kernels of this test (oneMKL/SYCL: corr; HIP: 11). The host and CUDA
+  # backends install none: there the test would compare the generic body with itself, and it fails on an empty table (#93).
   add_executable(56-kernel-table 56-kernel-table.F90)
   target_compile_options(56-kernel-table PRIVATE ${FLAG_LIST})
   target_include_directories(56-kernel-table PRIVATE "${PROG_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
   target_link_libraries(56-kernel-table gpu_test_debug ${prog_objects} ${LIB_LIST})
-  add_test(NAME kernel-table COMMAND 56-kernel-table)
-  set_tests_properties(kernel-table PROPERTIES PASS_REGULAR_EXPRESSION "kernel table test PASSED")
+  if("${FLAG_LIST}" MATCHES "-DALF_LA_ONEMKL" OR "${FLAG_LIST}" MATCHES "-DALF_LA_HIP")
+    add_test(NAME kernel-table COMMAND 56-kernel-table)
+    set_tests_properties(kernel-table PROPERTIES PASS_REGULAR_EXPRESSION "kernel table test PASSED")
+  endif()
 
   # GPU=amd only: device path of linalg_mod against the host path (own HIP QR and hipSOLVER), mixed presence must stop
   if("${FLAG_LIST}" MATCHES "-DALF_LA_HIP")
@@ -551,10 +555,12 @@ else()
       list(APPEND gpu_e2e_args --mpiexec "${mpirun_string}")
     endif()
     if("${FLAG_LIST}" MATCHES "-DALF_DEBUG")
-      list(APPEND gpu_e2e_args --debug-build)    # debug switches (fault injection, self-tests) need a debug build, cases skip without
+      list(APPEND gpu_e2e_args --debug-build)    # debug switches (fault injection, self-tests) need a debug build
+    else()
+      list(APPEND gpu_e2e_args --no-debug-cases) # not registered here (like the debug-only tests above), not "skipped" and passed
     endif()
     add_test(NAME gpu-state-e2e COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gpu_e2e.py ${gpu_e2e_args})
-    set_tests_properties(gpu-state-e2e PROPERTIES TIMEOUT 1200)
+    set_tests_properties(gpu-state-e2e PROPERTIES TIMEOUT 1200 SKIP_RETURN_CODE 77)   # 77: a case was skipped
     # replay test (seam S2, ticket #16): host run records its accept/reject decisions (replay = record in the debug namelist), the GPU path replays
     # them from the same stored configuration and must agree sweep by sweep within the tolerance rule; negative controls inside
     set(gpu_replay_args --exe ${PROG_DIR}/ALF.out --start ${CMAKE_CURRENT_SOURCE_DIR}/../../Scripts_and_Parameters_files/Start
@@ -562,13 +568,17 @@ else()
     if("${FLAG_LIST}" MATCHES "-DMPI")
       list(APPEND gpu_replay_args --mpiexec "${mpirun_string}")
     endif()
+    # registered only where the replay switch is read (debug or replay build); elsewhere it would only skip (#93)
     if("${FLAG_LIST}" MATCHES "-DALF_DEBUG")
       list(APPEND gpu_replay_args --debug-build)   # the replay switch is in the debug namelist
     elseif("${FLAG_LIST}" MATCHES "-DALF_REPLAY_BUILD")
-      list(APPEND gpu_replay_args --replay-build)  # production build with the replay switch only (ticket #52)
+      # production build with the replay switch only (ticket #52): the cases with other debug keys are not registered
+      list(APPEND gpu_replay_args --replay-build --no-debug-cases)
     endif()
-    add_test(NAME gpu-replay COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gpu_replay.py ${gpu_replay_args})
-    set_tests_properties(gpu-replay PROPERTIES TIMEOUT 1800)
+    if("${FLAG_LIST}" MATCHES "-DALF_DEBUG" OR "${FLAG_LIST}" MATCHES "-DALF_REPLAY_BUILD")
+      add_test(NAME gpu-replay COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gpu_replay.py ${gpu_replay_args})
+      set_tests_properties(gpu-replay PROPERTIES TIMEOUT 1800 SKIP_RETURN_CODE 77)   # 77: a case was skipped
+    endif()
     # per-slot timers of the sweep (ticket #42, debug namelist gpu_uprof): off by default, call counts of the slots, outputs unchanged
     if("${FLAG_LIST}" MATCHES "-DALF_DEBUG" AND NOT "${FLAG_LIST}" MATCHES "-DMPI")
       add_test(NAME gpu-slot-timers COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gpu_slot_timers.py ${PROG_DIR}/ALF.out

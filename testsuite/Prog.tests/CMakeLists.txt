@@ -333,6 +333,49 @@ else()
       TIMEOUT 60)
   endforeach()
 
+  # Ticket #99 of spec #82: Propagate_slice, Wrapgr_PlaceGR, WRAPGRUP / WRAPGRDO against a dense reference, with and without
+  # checkerboard; the control cases plant a wrong vertex order, checkerboard order or sign on the dense side and must be detected
+  add_executable(71-wrap-dense 71-wrap-dense.F90)
+  target_compile_options(71-wrap-dense PRIVATE ${FLAG_LIST})
+  target_include_directories(71-wrap-dense PRIVATE "${PROG_DIR}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+  target_link_libraries(71-wrap-dense ${prog_objects} ${LIB_LIST})
+  foreach(case plain checkerboard plain:vorder plain:vsign checkerboard:vorder checkerboard:torder checkerboard:vsign)
+    string(REPLACE ":" ";" case_args "${case}")
+    string(REPLACE ":" "-control-" case_name "${case}")
+    add_test(NAME 71-wrap-dense-${case_name} COMMAND 71-wrap-dense ${case_args})   # no MPI call (as 67)
+    set_tests_properties(71-wrap-dense-${case_name} PROPERTIES PASS_REGULAR_EXPRESSION "PASS: 71-wrap-dense"
+      ENVIRONMENT "OMP_NUM_THREADS=1" TIMEOUT 60)
+  endforeach()
+
+  # Ticket #100 of spec #82: the time-displaced pass TAU_M against the U = 0 closed form (case free) and a dense reference
+  # (fixed fields, with and without checkerboard); the control cases plant a defect on the reference side and must be detected
+  add_executable(74-tau-dense 74-tau-dense.F90)
+  target_compile_options(74-tau-dense PRIVATE ${FLAG_LIST})
+  target_include_directories(74-tau-dense PRIVATE "${PROG_DIR}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+  target_link_libraries(74-tau-dense ${prog_objects} ${LIB_LIST})
+  foreach(case free plain checkerboard free:tsign free:flux plain:vorder plain:vsign checkerboard:torder checkerboard:vsign)
+    string(REPLACE ":" ";" case_args "${case}")
+    string(REPLACE ":" "-control-" case_name "${case}")
+    add_test(NAME 74-tau-dense-${case_name} COMMAND 74-tau-dense ${case_args})   # no MPI call (as 67)
+    set_tests_properties(74-tau-dense-${case_name} PROPERTIES PASS_REGULAR_EXPRESSION "PASS: 74-tau-dense"
+      ENVIRONMENT "OMP_NUM_THREADS=1" TIMEOUT 60)
+  endforeach()
+
+  # Ticket #100 of spec #82: the lattice Fourier transforms (Fourier_R_to_K / Fourier_K_to_R, all variants, phase-table cache)
+  # against a direct sum with an own k grid, and a plane wave against a Kronecker delta; controls plant a defect on the reference
+  add_executable(75-fourier-direct 75-fourier-direct.F90)
+  target_compile_options(75-fourier-direct PRIVATE ${FLAG_LIST})
+  target_include_directories(75-fourier-direct PRIVATE "${PROG_DIR}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+  target_link_libraries(75-fourier-direct ${prog_objects} ${LIB_LIST})
+  foreach(case direct ksign norm)
+    add_test(NAME 75-fourier-direct-${case} COMMAND 75-fourier-direct ${case})   # no MPI call (as 67)
+    set_tests_properties(75-fourier-direct-${case} PROPERTIES PASS_REGULAR_EXPRESSION "PASS: 75-fourier-direct"
+      ENVIRONMENT "OMP_NUM_THREADS=1" TIMEOUT 60)
+  endforeach()
+
   # Terminate_on_error flushes stdout/stderr before MPI_ABORT (KNOWN_ISSUES.md, CI1).
   add_executable(63-terminate-flush 63-terminate-flush.F90)
   target_compile_options(63-terminate-flush PRIVATE ${FLAG_LIST})

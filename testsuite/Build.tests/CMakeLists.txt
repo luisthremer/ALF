@@ -25,3 +25,5 @@ add_test(NAME vendor-names COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_
 # The flags of configure.sh reach the compiler and the linker unchanged; repeated options with an argument (Intel
 # ahead-of-time -Xopenmp-target-backend) stay together (ticket luisthremer/ALF#94, KNOWN_ISSUES T20-1)
 add_test(NAME flag-list COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/flag_list_test.py)
+# Every test directory has a row in testsuite/AUDIT.md, and every row names a directory that exists (luisthremer/ALF#103)
+add_test(NAME audit-table COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/audit_table_test.py)

@@ -19,6 +19,13 @@ All non-planted results must come from one commit (`GATE_COMMIT` written by `pac
 `PLANTS` must have been seen failing its check with the same version of the gate (sha256 of `release_gate.py`). A change
 of the gate script therefore needs the planted-defect runs again.
 
+Skips are skips (ticket #87). Every result file has `ran`: whether the check came to its decision. A check that did not
+run is never a pass: the report shows it as `SKIPPED` and stays red, and a planted defect counts as seen failing only if
+its check ran (a planted `ctest` run whose build failed is no evidence). Not run means: `ctest` without a ctest summary
+(no build), `stats` with a GPU or CPU run that stopped, `ed` with an in-scope test left out by `--only` (listed in
+`skipped`) or a test whose runs did not all finish. The `ctest` result lists its tests by kind: `failed`, `skipped`,
+`not_run`. A run that hits `--timeout` is stopped with rc 124 and fails its check with the reason (KNOWN_ISSUES RG5).
+
 ## Statistics
 
 - Quantities per model: energy (`Ener_scal`; Spin_Peierls `Pot_scal`, Z2_Matter `Flux_scal`), density correlation
@@ -34,8 +41,63 @@ of the gate script therefore needs the planted-defect runs again.
   correction for the estimated covariance; per-quantity z values are reported.
 - Statistics per model: 40 sweeps x 44 bins, more where the planted coupling shift was not seen otherwise (LRC,
   Spin_Peierls, Z2_Matter: `STATS_EDITS`). The coupling of Spin_Peierls is J = (Jx, Jy); the plant shifts both.
-- A failed statistical check is investigated, never re-run until green.
+- A failed statistical check of this report is investigated, never re-run until green. (The pipeline manager's rerun rule for the statistical ctest tests, ticket #89, is a separate rule, see below.)
 - Null calibration (two CPU runs with fresh seeds, gate settings): see the PR of #59 for the p-values.
+
+## Machine gate (spec luisthremer/ALF#82, ticket #86)
+
+One command per machine: build with a chosen compiler and mode, run the full ctest with the exact tests, write one
+result file per test and one verdict. It is the `build --ctest` part of this gate plus the per-test files; there is one
+gate, not two.
+
+```
+python3 testsuite/Release.tests/release_gate.py machine --src . --work W --results R --compiler GNU --mode noMPI [--gpu host] [--stab STAB3] [--jobs 4] [--label L] [--setup CMD]
+```
+
+- `--compiler` and `--mode` are MACHINE and MODE of `configure.sh` (`GNU`, `Intel`, `IntelLLVM`, `PGI`, ...; `noMPI`,
+  `MPI`, `Tempering`); `--gpu` is its `GPU=` (default `host`; `none` for a plain CPU build), `--stab` its STAB. The
+  label defaults to `compiler-mode[-stab]-gpu<GPU>` in lower case, the build goes to `W/build-<label>`.
+- `R/tests/<test>.json`, one per ctest test: `test`, `status` (`passed`, `failed`, `skipped`, `not run`), `passed`,
+  `seconds`, `seeds` (the `seeds*` files in the test's working directory after the run: up to 8 numbers as the list, a
+  longer seed table as `count`, `first` 8 numbers and `sha256`; `{}` if it has none),
+  and `label`, `machine`, `compiler`, `mode`, `stab`, `gpu`, `config`, `commit`, `gate_sha`, `planted`, `date`.
+- `R/verdict.json`: `passed`, `summary`, `tests`, `failed`, `skipped`, `not_run`, the build and ctest summaries and the
+  same run fields. `R/build-<label>.json` and `R/ctest-<label>.json` are the gate results `report` reads.
+- Exit status 0 only if the build passed, the ctest check of the gate passed (all exact tests present and passed) and
+  every test file says `passed`. A skipped or not-run test is listed as such and makes the verdict fail.
+- `R/tests/` is rewritten on every run: one results folder per configuration.
+- The commit is `GATE_COMMIT` of the source tree (written by `pack`) or `git rev-parse HEAD` of `--src`.
+
+## Pipeline manager (ticket #88): submit, check
+
+`pipeline.py` runs the machine gate for a pull request and writes the result into the PR text. A PR is merged only
+when `check` passes.
+
+```
+python3 testsuite/Release.tests/pipeline.py submit --pr N [--compiler GNU --mode noMPI --gpu host --jobs 4]   # queue it
+python3 testsuite/Release.tests/pipeline.py run [--once]     # worker on the machine (owner's side): runs the queue
+python3 testsuite/Release.tests/pipeline.py check --pr N     # merge check: exit 0, or REFUSED and exit 1
+```
+
+- `submit` queues the PR's current head commit (read with `gh`), in a local clone (`--repo-dir`, default `.`).
+- `run` exports that commit (`git archive` + `GATE_COMMIT`), runs `release_gate.py machine` on it under the lock of the
+  request's GPU, and puts one result block per configuration into the PR text (VERDICT line, counts, failed tests, a
+  table of the per-test result files); a new run of the same configuration replaces its block. Two requests for the
+  same GPU run one after the other, also with several workers; `--gpu host` builds share one lock, so the MacBook
+  runs one gate at a time. On a shared GPU machine pass `--lock <the machine's GPU lock file>`.
+- `check` refuses a PR without a result block for its head commit, with a block only for another commit, or with a
+  failing block. A new push therefore needs a new `submit`.
+- Failure rule (ticket #89): a failed test is investigated and fixed. Only a run whose failures are all statistical
+  tests (`STATISTICAL` in `pipeline.py`: `exact-enum-vs-qmc`, `exact-enum-control-U`; nothing skipped or not run) is
+  rerun, with fresh seeds (`$ALF_TEST_SEED`, read by `Exact.tests/exact_lib.py`; the first run uses the Start seeds),
+  up to 4 runs. Each attempt keeps its folder `runs/<id>/attempt-<k>/` (result files, gate and ctest log), and the
+  result block lists every attempt with its seeds. A pass after a failure gives a PASS block that still lists the
+  failed attempts (look at them). After the fourth failed run the manager opens a GitHub issue (what was seen, seeds,
+  attempts, ctest output of the failed tests) and the block says FAIL with the issue link: `check` refuses the merge.
+  Any other failure is never rerun.
+- Queue folder: `$ALF_PIPELINE_DIR` (default `~/.alf-pipeline`); GitHub CLI: `$ALF_PIPELINE_GH` (default `gh`).
+- Self-test with a stub `gh` and a stub gate (also a planted statistical failure), plus one run of the real gate on a stand-in tree: `pipeline_selftest.py`
+  (ctest `pipeline-selftest`).
 
 ## Running
 
@@ -57,8 +119,8 @@ MPI and STAB variants: build with the variant's configure line (label `a30-mpi`,
 `measure --model Hubbard --label a30-mpi --mpiexec "mpiexec -n 2"` and `compare` against the default CPU measurement.
 
 Planted defects (`--plant ID`, the result is marked and counts only as evidence): `syntax` and `cpu-weight` (source
-patches, `build`), `no-exact` (`build --ctest`), `global-moves` (`coverage`), `host-backend` (`coverage` with a GPU=host
+patches, `build`), `no-exact` and `skip-test` (`build --ctest` or `machine`), `global-moves` (`coverage`), `host-backend` (`coverage` with a GPU=host
 build), `shift-coupling` and `stale-seeds` (`measure`), `device-update` (source patch of the device local update,
 `build`, then `measure` with that build), `ed-shift-U` (`ed`), `process-file` (`clean`).
 
-Self-test of the statistics, the spec reader and the decision: `release_gate_selftest.py` (ctest `release-gate-selftest`).
+Self-test of the statistics, the spec reader, the decision and the `machine` command (on a stand-in source tree): `release_gate_selftest.py` (ctest `release-gate-selftest`).
