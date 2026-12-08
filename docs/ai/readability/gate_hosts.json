@@ -1,0 +1,11 @@
+{
+ "nividia": {"base": "~/alf-gpu/gate", "lock": "~/alf-gpu/gpu.lock",
+             "setup": ". ~/alf-gpu/env/nvhpc26_11.sh && export ALF_GPU_CC=cc80",
+             "args": ["--compiler", "PGI", "--mode", "noMPI", "--gpu", "nvidia", "--label", "a30"]},
+ "maksim": {"base": "~/alf-gpu-check/gate", "lock": "~/alf-gpu-check/gpu.lock",
+            "setup": ". ~/alf-gpu-check/env/nvhpc.sh && export ALF_GPU_CC=cc89",
+            "args": ["--compiler", "PGI", "--mode", "noMPI", "--gpu", "nvidia", "--label", "rtx4060"]},
+ "intel": {"base": "~/alf-gpu/gate", "lock": "~/alf-gpu/gpu.lock",
+           "setup": ". ~/alf-gpu/env/intel.sh",
+           "args": ["--compiler", "IntelLLVM", "--mode", "noMPI", "--gpu", "intel", "--label", "b580"]}
+}
