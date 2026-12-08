@@ -61,6 +61,29 @@ python3 testsuite/Release.tests/release_gate.py machine --src . --work W --resul
 - `R/tests/` is rewritten on every run: one results folder per configuration.
 - The commit is `GATE_COMMIT` of the source tree (written by `pack`) or `git rev-parse HEAD` of `--src`.
 
+## Pipeline manager (ticket #88): submit, check
+
+`pipeline.py` runs the machine gate for a pull request and writes the result into the PR text. A PR is merged only
+when `check` passes.
+
+```
+python3 testsuite/Release.tests/pipeline.py submit --pr N [--compiler GNU --mode noMPI --gpu host --jobs 4]   # queue it
+python3 testsuite/Release.tests/pipeline.py run [--once]     # worker on the machine (owner's side): runs the queue
+python3 testsuite/Release.tests/pipeline.py check --pr N     # merge check: exit 0, or REFUSED and exit 1
+```
+
+- `submit` queues the PR's current head commit (read with `gh`), in a local clone (`--repo-dir`, default `.`).
+- `run` exports that commit (`git archive` + `GATE_COMMIT`), runs `release_gate.py machine` on it under the lock of the
+  request's GPU, and puts one result block per configuration into the PR text (VERDICT line, counts, failed tests, a
+  table of the per-test result files); a new run of the same configuration replaces its block. Two requests for the
+  same GPU run one after the other, also with several workers; `--gpu host` builds share one lock, so the MacBook
+  runs one gate at a time. On a shared GPU machine pass `--lock <the machine's GPU lock file>`.
+- `check` refuses a PR without a result block for its head commit, with a block only for another commit, or with a
+  failing block. A new push therefore needs a new `submit`.
+- Queue folder: `$ALF_PIPELINE_DIR` (default `~/.alf-pipeline`); GitHub CLI: `$ALF_PIPELINE_GH` (default `gh`).
+- Self-test with a stub `gh` and a stub gate, plus one run of the real gate on a stand-in tree: `pipeline_selftest.py`
+  (ctest `pipeline-selftest`).
+
 ## Running
 
 ```
