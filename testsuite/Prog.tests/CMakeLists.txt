@@ -442,6 +442,35 @@ else()
       ENVIRONMENT "OMP_NUM_THREADS=1" TIMEOUT 60)
   endforeach()
 
+  # Ticket #101 of spec #82: the weights of the seven models (scalar observables at a fixed Green function, S0 at a fixed
+  # field configuration) against the documented Hamiltonian; <case>-control plants a wrong coupling on the reference side
+  add_executable(72-ham-weights 72-ham-weights.F90)
+  target_compile_options(72-ham-weights PRIVATE ${FLAG_LIST})
+  target_include_directories(72-ham-weights PRIVATE "${PROG_DIR}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+  target_link_libraries(72-ham-weights ${prog_objects} ${LIB_LIST})
+  foreach(case Hubbard Hubbard-mz Hubbard_Plain_Vanilla tV Kondo LRC Spin_Peierls Z2_Matter
+          Hubbard:control Hubbard-mz:control Hubbard_Plain_Vanilla:control tV:control Kondo:control LRC:control
+          Spin_Peierls:control Z2_Matter:control)
+    string(REPLACE ":" ";" case_args "${case}")
+    string(REPLACE ":" "-" case_name "${case}")
+    set(run_dir "${CMAKE_CURRENT_BINARY_DIR}/72-ham-weights.${case_name}")
+    file(MAKE_DIRECTORY "${run_dir}")
+    if("${FLAG_LIST}" MATCHES "-DMPI")
+      add_test(NAME 72-ham-weights-${case_name}
+        COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 1 ${MPIEXEC_PREFLAGS}
+          $<TARGET_FILE:72-ham-weights> ${MPIEXEC_POSTFLAGS} ${case_args}
+        WORKING_DIRECTORY "${run_dir}")
+      # KNOWN_ISSUES TU98-1: MPI_Finalize can hang on macOS with the default libfabric provider
+      set(hw_env "OMP_NUM_THREADS=1;FI_PROVIDER=tcp")
+    else()
+      add_test(NAME 72-ham-weights-${case_name} COMMAND 72-ham-weights ${case_args} WORKING_DIRECTORY "${run_dir}")
+      set(hw_env "OMP_NUM_THREADS=1")
+    endif()
+    set_tests_properties(72-ham-weights-${case_name} PROPERTIES PASS_REGULAR_EXPRESSION "PASS: 72-ham-weights"
+      ENVIRONMENT "${hw_env}" TIMEOUT 120)
+  endforeach()
+
   # Ticket #24 of spec ALF#2: stabilisation dispatcher (Nwrap change between sweeps, scheme vs build layout (S4),
   # precision guard after every scheme)
   add_executable(69-stab-dispatch 69-stab-dispatch.F90)
