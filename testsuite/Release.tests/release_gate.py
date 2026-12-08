@@ -14,6 +14,12 @@ commit, and every planted defect of REQUIRED_PLANTS was seen to fail with this v
             (ctest -j JOBS), then RESULTS/tests/<test>.json per ctest test (status passed, failed, skipped or not run;
             machine, compiler, mode, GPU, commit, seed files of the test's directory) and RESULTS/verdict.json.
             Exit 0 only if the build passed and every test passed (a skip is not a pass). Results "build", "ctest".
+            On a GPU machine (ticket #90): --gpu-lock FILE is taken without waiting; a held lock or a compute process
+            on the GPU stops the run before the build with exit 3 (REFUSED). A device build (--gpu nvidia/intel/amd)
+            gets REPLAY and, after the ctest, the device checks device-coverage and device-stats-<model>
+            (--stats-models, device path against the host path of the same binary) as test files of their own.
+  remote    --tar T --hosts H.json --try h1,h2 --results R -- <machine options>
+            the machine gate on h1 over ssh (copy, run detached, poll, fetch, remove the run folder); h2 if h1 refuses.
   coverage  --exe E --src DIR --label L      each supported model, Ltau 1 and 0, coverage_strict on: a device backend,
             no host variant in the DEVICE COVERAGE box, "Host variants: 0", the run does not stop.
   measure   --exe E --src DIR --label L --model M     one run with fresh seeds; writes means and jackknife covariance
@@ -121,6 +127,8 @@ STATS_PARAMS = {"L1": "4", "L2": "4", "Beta": "2.d0", "Dtau": "0.1d0", "Nwrap": 
                 "Ltau": "1"}
 COVERAGE_PARAMS = {"L1": "4", "L2": "4", "Beta": "1.d0", "NSweep": "1", "NBin": "1", "Accel_file": '"accel"'}
 ACCEL = '&ACCEL\nSequential_scheme = "auto"\ncoverage_strict = .true.\n/\n'
+ACCEL_HOST = '&ACCEL\ngpu_disable = .true.\n/\n'   # the host path of a GPU build (machine gate: the CPU side of the statistics)
+DEVICE_GPUS = ("nvidia", "intel", "amd")              # GPU= of configure.sh that builds a device backend
 # sign-free set-ups for the statistics (the Start values of tV and LRC have a sign problem: mean sign 0.02 and 0.34)
 # LRC: long autocorrelation, rare large bins: more sweeps per bin. Spin_Peierls: the Start phonon frequency 0.25 gives
 # drifts over thousands of sweeps (null pairs p < 1e-3), Ham_omega0 = 1 mixes (null calibration, PR of #59).
@@ -437,7 +445,7 @@ class GpuLock:
         self.path, self.f = path, None
 
     def __enter__(self):
-        if not self.path:
+        if not self.path or HELD_LOCK:   # the machine gate holds the lock for its whole run
             return self
         import fcntl
         self.f = open(os.path.expanduser(self.path), "a")
@@ -460,6 +468,53 @@ class GpuLock:
 
 
 GPU_LOCK = None   # set from --gpu-lock
+HELD_LOCK = None  # the open lock file while the machine gate holds the lock
+REFUSED = 3       # exit status of a machine run that did not start (GPU lock held, foreign GPU process): try another machine
+
+
+def gpu_processes():
+    """['pid P (program, memory)'] of every compute process on the GPU: nvidia-smi on an NVIDIA machine; elsewhere the
+    processes that have a render node /dev/dri/renderD* open (without root only the processes of this user are visible)"""
+    if shutil.which("nvidia-smi"):
+        p = subprocess.run(["nvidia-smi", "--query-compute-apps=pid,process_name,used_memory", "--format=csv,noheader"],
+                           capture_output=True, text=True)
+        if p.returncode != 0:
+            return ["nvidia-smi failed (rc %d): %s" % (p.returncode, (p.stdout + p.stderr).strip()[:200])]
+        return ["pid %s (%s)" % (l.split(",")[0].strip(), ", ".join(x.strip() for x in l.split(",")[1:]))
+                for l in p.stdout.splitlines() if l.strip()]
+    out = []
+    for pid in os.listdir("/proc") if os.path.isdir("/proc") else []:
+        if not pid.isdigit() or int(pid) == os.getpid():
+            continue
+        try:
+            fds = [os.readlink(os.path.join("/proc", pid, "fd", f)) for f in os.listdir(os.path.join("/proc", pid, "fd"))]
+            if any(f.startswith("/dev/dri/renderD") for f in fds):
+                out.append("pid %s (%s)" % (pid, open(os.path.join("/proc", pid, "cmdline")).read().replace("\0", " ")[:80]))
+        except OSError:
+            continue
+    return out
+
+
+def take_gpu_lock(path, label):
+    """machine gate (ticket #90): the GPU lock without waiting, then no compute process on the GPU; otherwise stop at once
+    with exit status REFUSED and a message naming the cause. The lock stays held until the process ends."""
+    global HELD_LOCK
+    import fcntl
+    f = open(os.path.expanduser(path), "a")
+    why = None
+    try:
+        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        why = "GPU lock %s is held by another run" % path
+    if not why:
+        procs = gpu_processes()
+        if procs:
+            why = "foreign GPU process on the GPU: %s" % "; ".join(procs)
+    if why:
+        f.close()
+        print("REFUSED %s (%s): %s; nothing was built or run" % (label, socket.gethostname(), why), file=sys.stderr)
+        sys.exit(REFUSED)
+    HELD_LOCK = f
 
 
 RC_TIMEOUT = 124   # rc of a run stopped at --timeout (as timeout(1))
@@ -488,6 +543,12 @@ def backend(info):
         return None, ""
     line = next((l.strip() for l in m.group(1).splitlines() if l.startswith(" Backend")), "")
     return ("host" if line.startswith("Backend HOST") else "device") if line else None, line
+
+
+def device_run(info):
+    """the run used the device: a device backend in the DEVICE COVERAGE box and the GPU path not INACTIVE (the host
+    path of a GPU build, gpu_disable, keeps its device backend line)"""
+    return backend(info)[0] == "device" and "GPU path (gpu_state): INACTIVE" not in info
 
 
 NUMC = re.compile(r"\(\s*([-+0-9.EeDd]+)\s*,\s*([-+0-9.EeDd]+)\s*\)|([-+]?[0-9.]+(?:[EeDd][-+]?\d+)?)")
@@ -608,9 +669,11 @@ def decide(results):
             lines.append("| %s | %s | MISSING | | | | |" % (check, label))
             continue
         r = rs[-1]
-        ok = r["passed"] and r.get("gate_sha") == sha
+        host_ed = check == "ed" and not r.get("device")   # ed --allow-host: for trying the part, never for the gate
+        ok = r["passed"] and r.get("gate_sha") == sha and not host_ed
         green &= ok
         verdict = ("pass" if ok else "SKIPPED (the check did not run)" if not r.get("ran", True) else
+                   "FAIL (no device backend, --allow-host)" if host_ed and r["passed"] else
                    "FAIL" if r["passed"] is False else "FAIL (other gate version)")
         lines.append("| %s | %s | %s | %s | %s | %s | %s |" % (check, label, verdict, r["summary"],
                                                                r.get("machine", ""), r.get("job", ""), r.get("seconds", "")))
@@ -786,8 +849,13 @@ def seeds_in(wd):
 def part_machine(a):
     """machine gate (spec #82, ticket #86): build + full ctest with the exact tests, one result file per test, a verdict"""
     gpu = "" if a.gpu == "none" else " GPU=" + a.gpu
-    a.config = "%s %s%s NO-INTERACTIVE%s" % (a.compiler, a.mode, (" " + a.stab) if a.stab else "", gpu)
+    device = a.gpu in DEVICE_GPUS
+    # a device build reads the replay switch (configure.sh REPLAY), so the ctest gpu-replay runs instead of skipping
+    a.config = "%s %s%s%s NO-INTERACTIVE%s" % (a.compiler, a.mode, (" " + a.stab) if a.stab else "",
+                                              " REPLAY" if device else "", gpu)
     a.label = a.label or "-".join(x for x in (a.compiler, a.mode, a.stab, "gpu" + a.gpu) if x).lower()
+    if a.gpu_lock:
+        take_gpu_lock(a.gpu_lock, a.label)
     junit = os.path.join(a.work, "ctest-%s.xml" % a.label)
     if os.path.exists(junit):
         os.remove(junit)
@@ -797,7 +865,7 @@ def part_machine(a):
     rb, rc = part_build(a)
     d = os.path.join(a.work, "build-" + a.label + ("-planted-" + a.plant if a.plant else ""))
     same = {"label": a.label, "machine": socket.gethostname(), "compiler": a.compiler, "mode": a.mode, "stab": a.stab,
-            "gpu": a.gpu, "config": a.config, "commit": rb["commit"], "gate_sha": rb["gate_sha"], "planted": a.plant,
+            "gpu": a.gpu, "gpu_lock": a.gpu_lock, "config": a.config, "commit": rb["commit"], "gate_sha": rb["gate_sha"], "planted": a.plant,
             "date": time.strftime("%Y-%m-%d %H:%M")}
     tdir = os.path.join(a.results, "tests")
     shutil.rmtree(tdir, ignore_errors=True)
@@ -806,6 +874,17 @@ def part_machine(a):
     for name, status, sec, wd in cases:
         json.dump(dict(test=name, status=status, passed=status == "passed", seconds=sec, seeds=seeds_in(wd), **same),
                   open(os.path.join(tdir, re.sub(r"[^\w.+-]", "_", name) + ".json"), "w"), indent=1)
+    for f in ("gate_build.log", "gate_ctest.log"):   # kept with the results (a remote run removes the work folder)
+        if os.path.exists(os.path.join(d, f)):
+            shutil.copy(os.path.join(d, f), os.path.join(a.results, f))
+    if device and rb["passed"]:
+        if a.setup:   # the device runs need the environment of the build (libraries of ALF.out), as the ctest had it
+            p = subprocess.run(["bash", "-c", a.setup + " >/dev/null 2>&1 && env -0"], capture_output=True, text=True)
+            os.environ.update(kv.split("=", 1) for kv in p.stdout.split("\0") if "=" in kv)
+        for name, ok, sec, summary in device_checks(a, rb["exe"]):
+            cases.append((name, "passed" if ok else "failed", sec, ""))
+            json.dump(dict(test=name, status=cases[-1][1], passed=ok, seconds=sec, seeds={}, summary=summary, **same),
+                      open(os.path.join(tdir, name + ".json"), "w"), indent=1)
     by = {}
     for name, status, _, _ in cases:
         by.setdefault(status, []).append(name)
@@ -818,6 +897,106 @@ def part_machine(a):
     print("VERDICT %s: %s (%s, commit %s) - %s" % (a.label, "PASS" if passed else "FAIL", same["machine"], same["commit"],
                                                   v["summary"]))
     sys.exit(0 if passed else 1)
+
+
+def device_checks(a, exe):
+    """machine gate on a GPU machine (ticket #90): the device checks on the built ALF.out after the ctest, under the GPU
+    lock of the run: coverage (7 models, Ltau 1 and 0) and, per model of --stats-models, the GPU against CPU statistics
+    (device path against the host path, gpu_disable, of the same binary, fresh seeds on both sides). [(name, passed,
+    seconds, summary)]; a check that stops with an error is failed with the error as its summary"""
+    out = []
+    jobs = [("device-coverage", part_coverage, {})]
+    for m in [x for x in a.stats_models.split(",") if x and x != "none"]:
+        jobs.append(("device-stats-" + m, None, {"model": m}))
+    for name, fn, kw in jobs:
+        t0 = time.time()
+        b = argparse.Namespace(**dict(vars(a), exe=exe, plant=None, rebin=4, skip=4, nbin=0, cpu=False, host_path=False,
+                                      **kw))
+        try:
+            if fn:
+                r = fn(b)
+            else:
+                fg = part_measure(b)
+                fh = part_measure(argparse.Namespace(**dict(vars(b), label=a.label + "-hostpath", host_path=True)))
+                r = part_compare(argparse.Namespace(gpu=fg, cpu=fh, results=a.results, plant=None))
+            out.append((name, bool(r["passed"]), round(time.time() - t0, 1), r["summary"]))
+        except (Exception, SystemExit) as e:   # noqa: BLE001  (a run that stops, times out, leaves no output: failed)
+            out.append((name, False, round(time.time() - t0, 1), "%s: %s" % (type(e).__name__, e)))
+            print("%s: FAILED - %s: %s" % (name, type(e).__name__, e))
+    return out
+
+
+def rpath(path):
+    """a path for the remote shell: ~/x as "$HOME"/x, everything else quoted"""
+    return '"$HOME"/' + shlex.quote(path[2:]) if path.startswith("~/") else shlex.quote(path)
+
+
+def part_remote(a):
+    """machine gate on another machine over ssh (ticket #90): for each host of --try in turn: copy the packed tree (from
+    `pack`) into a new run folder under the host's base, start the machine gate there detached (nohup) with the host's
+    GPU lock, setup and arguments plus the common ones after --, poll for its exit status, fetch results/ and gate.log
+    into RESULTS/<host>/, remove the run folder. A host that refuses (exit REFUSED: lock held, foreign GPU process) hands
+    over to the next host; the first host that runs decides the exit status. RESULTS/remote.json lists every try."""
+    hosts = json.load(open(a.hosts))
+    ssh = shlex.split(a.ssh)
+    rid = "gate-%s-%d" % (time.strftime("%Y%m%d-%H%M%S"), os.getpid())
+    os.makedirs(a.results, exist_ok=True)
+    tried, rc = [], REFUSED
+
+    def sh(host, cmd, **kw):
+        return subprocess.run(ssh + [host, cmd], capture_output=True, **kw)
+
+    for host in a.try_hosts.split(","):
+        h = hosts[host]
+        rdir = rpath(h["base"].rstrip("/") + "/" + rid)
+        args = ["--gpu-lock", h["lock"]] + (["--setup", h["setup"]] if h.get("setup") else []) + h.get("args", []) \
+            + [x for x in a.machine_args if x != "--"]
+        gate = ("python3 src/testsuite/Release.tests/release_gate.py machine --src src --work work --results results "
+                + " ".join(shlex.quote(x) for x in args))
+        t0, entry = time.time(), {"host": host, "folder": h["base"].rstrip("/") + "/" + rid}
+        try:
+            p = sh(host, "mkdir -p %s && cat > %s/alf.tar.gz" % (rdir, rdir), stdin=open(a.tar, "rb"))
+            if p.returncode:
+                raise RuntimeError("copy failed: %s" % p.stderr.decode(errors="replace").strip()[-300:])
+            start = ("cd %s && mkdir src && tar xzf alf.tar.gz -C src && rm alf.tar.gz && (nohup sh -c %s >/dev/null 2>&1 "
+                     "</dev/null &)" % (rdir, shlex.quote(gate + " > gate.log 2>&1; echo $? > rc")))
+            p = sh(host, start)
+            if p.returncode:
+                raise RuntimeError("start failed: %s" % p.stderr.decode(errors="replace").strip()[-300:])
+            print("%s: machine gate started in %s" % (host, entry["folder"]), flush=True)
+            code = ""
+            while not code:
+                if time.time() - t0 > a.max_hours * 3600:
+                    raise RuntimeError("no exit status after %g h; run folder left in place" % a.max_hours)
+                time.sleep(a.poll)
+                code = sh(host, "cat %s/rc 2>/dev/null" % rdir, text=True).stdout.strip()
+            rc = int(code)
+            out = os.path.join(a.results, host)
+            shutil.rmtree(out, ignore_errors=True)
+            os.makedirs(out)
+            f = sh(host, "cd %s && tar czf - results gate.log 2>/dev/null" % rdir)
+            subprocess.run(["tar", "xzf", "-", "-C", out], input=f.stdout, check=False)
+            log = open(os.path.join(out, "gate.log"), errors="replace").read() if os.path.exists(
+                os.path.join(out, "gate.log")) else ""
+            line = [x for x in log.splitlines() if x.startswith(("VERDICT", "REFUSED"))]
+            entry.update(rc=rc, message=line[-1] if line else log.strip()[-300:])
+        except (RuntimeError, OSError, ValueError, subprocess.SubprocessError) as e:
+            rc = 1
+            entry.update(rc=rc, message="%s: %s" % (type(e).__name__, e))
+            if "left in place" in str(e):
+                entry["cleaned"] = False
+        if entry.get("cleaned") is None:
+            entry["cleaned"] = sh(host, "rm -rf %s" % rdir).returncode == 0
+        entry["seconds"] = round(time.time() - t0, 1)
+        tried.append(entry)
+        print("%s: rc %s - %s (run folder %s)" % (host, entry["rc"], entry["message"],
+                                                  "removed" if entry["cleaned"] else "NOT removed"), flush=True)
+        if entry["rc"] != REFUSED:
+            break
+    json.dump({"tried": tried, "rc": rc, "tar": a.tar}, open(os.path.join(a.results, "remote.json"), "w"), indent=1)
+    if rc == REFUSED:
+        print("REFUSED on every machine of --try (%s)" % a.try_hosts)
+    sys.exit(rc)
 
 
 def part_coverage(a):
@@ -851,7 +1030,7 @@ def part_coverage(a):
                 why.append("line 'Host variants: 0' missing (%s)" % (m.group(0) if m else "none"))
             if why:
                 bad.append("%s Ltau %d: %s" % (model, ltau, "; ".join(why)))
-    write_result(a, "coverage", a.label, commit, not bad, "%d runs (7 models x Ltau 1, 0, coverage_strict), %d with a "
+    return write_result(a, "coverage", a.label, commit, not bad, "%d runs (7 models x Ltau 1, 0, coverage_strict), %d with a "
                  "problem%s" % (n, len(bad), ": " + bad[0] if bad else ""), bad, time.time() - t0, device=dev)
 
 
@@ -862,16 +1041,20 @@ def part_measure(a):
     nominal.update(STATS_EDITS.get(a.model, {}))
     if a.nbin:
         nominal["NBin"] = str(a.nbin)
-    edits = dict(nominal) if a.cpu else dict(nominal, Accel_file='"accel"')   # the CPU build has no device settings
+    host_path = getattr(a, "host_path", False)
+    if host_path:
+        a.cpu = True
+    edits = dict(nominal) if a.cpu and not host_path else dict(nominal, Accel_file='"accel"')   # a CPU build has no device settings
     if a.plant == "shift-coupling":
         text = set_params(open(os.path.join(a.src, "Scripts_and_Parameters_files", "Start", "parameters")).read(), nominal)
         for k in COUPLING[a.model]:
             edits[k] = "%rd0" % (get_param(text, k) * SHIFT)
-    seeds = prepare(a.src, d, edits, None if a.cpu else ACCEL, "start" if a.plant == "stale-seeds" else "fresh")
+    seeds = prepare(a.src, d, edits, ACCEL_HOST if host_path else None if a.cpu else ACCEL,
+                    "start" if a.plant == "stale-seeds" else "fresh")
     rc, info, sec = run_alf(a.exe, d, a.mpiexec, a.timeout)
     kind, line = backend(info)
     out = {"label": a.label, "model": a.model, "commit": commit, "gate_sha": gate_sha(), "planted": a.plant, "rc": rc,
-           "backend": line, "device": kind == "device", "cpu": a.cpu, "params": nominal, "seconds": round(sec, 1),
+           "backend": line, "device": device_run(info), "cpu": a.cpu, "host_path": host_path, "params": nominal, "seconds": round(sec, 1),
            "fresh": seeds["seeds_sha"] != seeds["start_seeds_sha"], **seeds, "machine": socket.gethostname(),
            "job": os.environ.get("SLURM_JOB_ID", "")}
     if rc == 0:
@@ -884,6 +1067,7 @@ def part_measure(a):
     f = os.path.join(a.results, "measure-%s-%s%s.json.m" % (a.label, a.model, "-planted-" + a.plant if a.plant else ""))
     json.dump(out, open(f, "w"), indent=1)
     print("%s: rc %d, %s, %s" % (f, rc, line or "no device coverage box", "%.1f s" % sec))
+    return f
 
 
 def part_compare(a):
@@ -917,7 +1101,9 @@ def part_compare(a):
                                                                  math.sqrt(c["cov"][i][i])))
     summary = "T2 %.2f (dof %s, nu %s), p %.3g; z: %s%s" % (res.get("t2", float("nan")), res.get("dof"), res.get("nu"),
                                                             res["p"], zs, "; " + "; ".join(why) if why else "")
-    write_result(a, "stats", "%s/%s" % (g["label"], g["model"]), g["commit"], passed, summary, rows,
+    if c.get("host_path"):
+        summary += "; CPU side: host path (gpu_disable) of the same binary"
+    return write_result(a, "stats", "%s/%s" % (g["label"], g["model"]), g["commit"], passed, summary, rows,
                  g.get("seconds", 0.0), ran=ran, device=bool(g.get("device")), cpu_label=c["label"], cpu_machine=c.get("machine"),
                  job=g.get("job", ""), machine=g.get("machine", ""))
 
@@ -959,8 +1145,7 @@ def part_ed(a):
             d = os.path.join(a.work, "ed-%s-%s-%d%s" % (a.label, name, i + 1, "-planted-" + a.plant if a.plant else ""))
             prepare(a.src, d, edits, None, "fresh")
             rc, info, _ = run_alf(a.exe, d, a.mpiexec, a.timeout)
-            kind, _ = backend(info)
-            dev &= kind == "device"
+            dev &= device_run(info)
             if rc != 0:
                 ok_all = False
                 lines.append("%s %d: rc %d%s" % (name, i + 1, rc, " (timeout after %g s)" % a.timeout
@@ -1067,12 +1252,15 @@ def main():
     p.add_argument("--cmake-args", default="")
     p.add_argument("--ctest-args", default="")
     p.add_argument("--jobs", type=int, default=4)
+    p.add_argument("--stats-models", default="Hubbard", help="device build: models of the GPU against CPU statistics "
+                   "after the ctest, comma separated, 'none' for none (default Hubbard; the 7 of the release gate take hours)")
     p = common(sub.add_parser("coverage"))
     p.add_argument("--exe", required=True)
     p = common(sub.add_parser("measure"))
     p.add_argument("--exe", required=True)
     p.add_argument("--model", required=True, choices=SUPPORTED)
     p.add_argument("--cpu", action="store_true", help="the CPU reference build: no acceleration file")
+    p.add_argument("--host-path", action="store_true", help="CPU side from a GPU build: gpu_disable = .true. (machine gate)")
     p.add_argument("--rebin", type=int, default=4)
     p.add_argument("--skip", type=int, default=4, help="warm-up bins dropped")
     p.add_argument("--nbin", type=int, default=0)
@@ -1088,6 +1276,16 @@ def main():
     p.add_argument("--allow-host", action="store_true", help="a host build (for trying the part, never for the gate)")
     p = common(sub.add_parser("clean"), run=False)
     p.add_argument("--tree", required=True)
+    p = sub.add_parser("remote", help="machine gate on GPU machines over ssh, next machine when one refuses")
+    p.add_argument("--tar", required=True, help="the packed tree (pack --out)")
+    p.add_argument("--hosts", required=True, help="JSON: host -> {base, lock, setup, args} (machine options of the host)")
+    p.add_argument("--try", dest="try_hosts", required=True, help="hosts in order, comma separated (nividia,maksim)")
+    p.add_argument("--results", required=True)
+    p.add_argument("--ssh", default="timeout 900 ssh -o BatchMode=yes -o ConnectTimeout=30",
+                   help="ssh command (every call under timeout)")
+    p.add_argument("--poll", type=float, default=120, help="seconds between polls of the remote exit status")
+    p.add_argument("--max-hours", type=float, default=12)
+    p.add_argument("machine_args", nargs=argparse.REMAINDER, help="-- then machine options common to all hosts")
     p = sub.add_parser("report")
     p.add_argument("results_in", nargs="+")
     p.add_argument("--out", default="")
@@ -1103,7 +1301,7 @@ def main():
             a.part, (a.part,)):
         raise SystemExit("plant %s belongs to the check %s" % (a.plant, PLANTS[a.plant][0]))
     {"pack": part_pack, "build": part_build, "coverage": part_coverage, "measure": part_measure, "compare": part_compare,
-     "ed": part_ed, "clean": part_clean, "report": part_report, "machine": part_machine}[a.part](a)
+     "ed": part_ed, "clean": part_clean, "report": part_report, "machine": part_machine, "remote": part_remote}[a.part](a)
 
 
 if __name__ == "__main__":
