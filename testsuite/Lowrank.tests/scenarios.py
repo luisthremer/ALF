@@ -12,6 +12,10 @@ Each entry maps a name to a dictionary:
     quick     also run with --quick (the MPI builds of the CI)
     force_in_proposal   the field proposal contains the force (MALA), which is computed from the Green
               function: the final configuration is then only required to agree within the tolerance
+    no_lowrank  the run has no vertex of the low-rank update (every sequential update is MALA, or no sequential
+              range): the low-rank schemes must make no proposal and leave the run byte-identical (the scheme
+              setting is inert); without the flag a combination with no low-rank proposal fails (#93). Found by
+              the first gate run of lowrank-compare-schemes-full (#97)
 """
 
 # Hubbard on a 6x2 ladder: the base of the feature scenarios
@@ -154,8 +158,10 @@ SCENARIOS = {
     "Hubbard_Global_tau_MALA_seq": dict(force_in_proposal=True, pars=dict(
         HUB, Continuous=True, Global_tau_MALA_moves=True, Nt_sequential_start=1, Nt_sequential_end=12)),
     "Hubbard_Continuous": dict(pars=dict(HUB, Continuous=True)),
-    "Hubbard_Sequential_MALA": dict(force_in_proposal=True, pars=dict(HUB, Continuous=True, Sequential_MALA=True)),
-    "Hubbard_Global_tau_MALA": dict(force_in_proposal=True, pars=dict(
+    "Hubbard_Sequential_MALA": dict(force_in_proposal=True, no_lowrank=True,
+                                    pars=dict(HUB, Continuous=True, Sequential_MALA=True)),
+    # Global_tau_MALA_moves with the default Nt_sequential range: no sequential update
+    "Hubbard_Global_tau_MALA": dict(force_in_proposal=True, no_lowrank=True, pars=dict(
         HUB, Continuous=True, Global_tau_MALA_moves=True)),
     "Hubbard_Projector": dict(pars=dict(HUB, Projector=True, Theta=4.0)),
 }
