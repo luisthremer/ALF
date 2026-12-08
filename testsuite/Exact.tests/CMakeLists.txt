@@ -24,6 +24,17 @@ add_test(NAME exact-enum-control-U
 set_tests_properties(exact-u0-free-fermions exact-u0-control-mu exact-u0-control-beta exact-enum-vs-qmc exact-enum-control-U
   PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=1" TIMEOUT 300)
 
+# MALA (sequential, global tau, global) against exact diagonalisation at the run's dtau (KNOWN_ISSUES CI-2, ticket #102); the control moves the
+# reference energy by 1 % and must be detected
+foreach(variant sequential global-tau global)
+  add_test(NAME exact-mala-${variant}
+    COMMAND ${PYTHON_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/mala_vs_ed.py ${PROG_DIR}/ALF.out ${START_DIR} ${variant})
+endforeach()
+add_test(NAME exact-mala-control-bias
+  COMMAND ${PYTHON_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/mala_vs_ed.py ${PROG_DIR}/ALF.out ${START_DIR} sequential --control bias)
+set_tests_properties(exact-mala-sequential exact-mala-global-tau exact-mala-global exact-mala-control-bias
+  PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=1" TIMEOUT 900)
+
 # Fortran: links all Prog objects except main.o
 file(READ "${PROG_DIR}/.deps.mk" dependencies)
 string(FIND "${dependencies}" "\n\n" objects_end)

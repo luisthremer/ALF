@@ -58,7 +58,8 @@ GPU_VARIANTS = ("mpi", "stab3", "log")                    # one MPI run per GPU 
 P3SIGMA = math.erfc(3.0 / math.sqrt(2.0))                 # 0.0027: two-sided probability outside 3 sigma
 EXACT_TESTS = ("exact-u0-free-fermions", "exact-u0-control-mu", "exact-u0-control-beta", "exact-enum-vs-qmc",
                "exact-enum-control-U", "exact-fixed-config", "exact-fixed-config-control-field",
-               "exact-fixed-config-control-ratio", "exact-global-move", "exact-global-move-control")
+               "exact-fixed-config-control-ratio", "exact-global-move", "exact-global-move-control",
+               "exact-mala-sequential", "exact-mala-global-tau", "exact-mala-global", "exact-mala-control-bias")
 
 
 def required():
