@@ -11,7 +11,7 @@ spec #49 ALF Warp 1.0) merged into `Code-modularity-GPU-luis`, not cleaned.
 
 What was checked:
 - The full ctest on the host build: GNU noMPI, GNU MPI and the host build of the device code (`GPU=host`), on a
-  MacBook; counts and reruns in the text of pull request #68.
+  laptop; counts and reruns in the text of pull request #68.
 - Real devices by hand only (no GPU in CI, KNOWN_ISSUES CI-1): replay, end-to-end and coverage runs on the A30
   (nvfortran) and the Max 1550 (SuperMUC-NG Phase 2) per ticket, recorded in `docs/ai/readability/GPU_LEDGER.md`;
   release gate round 6 (pull request #78) at a9c4aa85, before the last merges.

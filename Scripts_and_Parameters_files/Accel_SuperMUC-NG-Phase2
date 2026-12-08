@@ -15,7 +15,7 @@
 !   Host-assisted; a model not in the list keeps the device chain.
 !
 ! Not switched on: gpu_meas_symm_fact (Symm half step by group kernels). PR 71 measured it on the A30 only: faster at N = 1024
-!   (-6.5 % Ltau 0, -10.5 % Ltau 1), slower at N <= 576 (+2 to +18 %); no gain seen on the Max in the R&D night. To switch it
+!   (-6.5 % Ltau 0, -10.5 % Ltau 1), slower at N <= 576 (+2 to +18 %); no gain seen on the Max (2026-12-06). To switch it
 !   on, remove the "!" of the line at the end of the group.
 &ACCEL
 allow_experimental = .true.

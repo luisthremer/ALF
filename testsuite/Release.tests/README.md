@@ -83,7 +83,7 @@ python3 testsuite/Release.tests/pipeline.py check --pr N     # merge check: exit
 - `run` exports that commit (`git archive` + `GATE_COMMIT`), runs `release_gate.py machine` on it under the lock of the
   request's GPU, and puts one result block per configuration into the PR text (VERDICT line, counts, failed tests, a
   table of the per-test result files); a new run of the same configuration replaces its block. Two requests for the
-  same GPU run one after the other, also with several workers; `--gpu host` builds share one lock, so the MacBook
+  same GPU run one after the other, also with several workers; `--gpu host` builds share one lock, so a laptop
   runs one gate at a time. On a shared GPU machine pass `--lock <the machine's GPU lock file>`.
 - `check` refuses a PR without a result block for its head commit, with a block only for another commit, or with a
   failing block. A new push therefore needs a new `submit`.
@@ -124,3 +124,7 @@ build), `shift-coupling` and `stale-seeds` (`measure`), `device-update` (source 
 `build`, then `measure` with that build), `ed-shift-U` (`ed`), `process-file` (`clean`).
 
 Self-test of the statistics, the spec reader, the decision and the `machine` command (on a stand-in source tree): `release_gate_selftest.py` (ctest `release-gate-selftest`).
+
+Release cleanup script `release_tools/warp_release.py` (not part of a release export): self-test with planted cases
+`release_tools/test_warp_release.py` (ctest `warp-release-selftest`); before the release cut also run it with `--tree`
+(cleans an export of the tree, then `check` and this gate's `clean` check must pass on it).
