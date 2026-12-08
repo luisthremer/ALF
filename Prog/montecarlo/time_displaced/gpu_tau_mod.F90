@@ -59,6 +59,7 @@
 !> reduction), blocks (wrong block of GT0). S3: gpu_tau_selftest (device variant against the host variant on the same state).
 !--------------------------------------------------------------------
 #ifdef ALF_GPU
+#include "omp_capabilities.inc"
 Module gpu_tau_mod
 
   Use iso_fortran_env, only: output_unit, error_unit
@@ -545,7 +546,7 @@ Contains
     Complex (Kind=Kind(0.d0)), intent(in) :: G00(n,n)
     Complex (Kind=Kind(0.d0)), intent(inout) :: GT0(n,n), GTT(n,n), G0T(n,n)
     Integer :: i, j
-    !$omp target teams distribute parallel do collapse(2)
+    !$omp target teams distribute parallel do collapse(2) OMP_TARGET_TL
     do j = 1, n
        do i = 1, n
           GT0(i,j) = G00(i,j)
@@ -578,7 +579,7 @@ Contains
     Complex (Kind=Kind(0.d0)), intent(inout) :: Dm(n)
     Real (Kind=Kind(0.d0)), intent(inout) :: Rs(n)
     Integer :: i
-    !$omp target teams distribute parallel do
+    !$omp target teams distribute parallel do OMP_TARGET_TL
     do i = 1, n
        if (L(i) <= 0.d0) then
           Dm(i) = cmplx(exp(L(i)), 0.d0, kind(0.d0))
@@ -597,7 +598,7 @@ Contains
     Complex (Kind=Kind(0.d0)), intent(inout) :: A(lda,n)
     Real (Kind=Kind(0.d0)), intent(in) :: Rs(n)
     Integer :: i, j
-    !$omp target teams distribute parallel do collapse(2)
+    !$omp target teams distribute parallel do collapse(2) OMP_TARGET_TL
     do j = 1, n
        do i = 1, n
           A(i,j) = cmplx(Rs(i), 0.d0, kind(0.d0)) * A(i,j)
@@ -614,7 +615,7 @@ Contains
     Complex (Kind=Kind(0.d0)), intent(in) :: D(n)
     Complex (Kind=Kind(0.d0)), intent(inout) :: Dm(n)
     Integer :: i
-    !$omp target teams distribute parallel do
+    !$omp target teams distribute parallel do OMP_TARGET_TL
     do i = 1, n
        if (real(D(i)) <= 1.d0) then
           Dm(i) = D(i)
@@ -633,7 +634,7 @@ Contains
     Complex (Kind=Kind(0.d0)), intent(in) :: V1i(n,n), U2h(n,n), D1m(n), U1(n,n), D2m(n), V2(n,n)
     Complex (Kind=Kind(0.d0)), intent(inout) :: H(2*n,2*n)
     Integer :: i, j
-    !$omp target teams distribute parallel do collapse(2)
+    !$omp target teams distribute parallel do collapse(2) OMP_TARGET_TL
     do j = 1, n
        do i = 1, n
           if (br == 1) then
@@ -660,7 +661,7 @@ Contains
     Complex (Kind=Kind(0.d0)), intent(in) :: V1i(n,n), U2h(n,n)
     Complex (Kind=Kind(0.d0)), intent(inout) :: H(2*n,2*n)
     Integer :: i, j, r
-    !$omp target teams distribute parallel do collapse(2) private(r)
+    !$omp target teams distribute parallel do collapse(2) private(r) OMP_TARGET_TL
     do j = 1, 2*n
        do i = 1, 2*n
           r = ipvt(i)
@@ -690,7 +691,7 @@ Contains
     Complex (Kind=Kind(0.d0)), intent(in) :: D(n)
     Integer :: i, j
     Real (Kind=Kind(0.d0)) :: sv
-    !$omp target teams distribute parallel do collapse(2) private(sv)
+    !$omp target teams distribute parallel do collapse(2) private(sv) OMP_TARGET_TL
     do j = 1, n
        do i = 1, n
           sv = 1.d0 / real(D(i))
@@ -708,7 +709,7 @@ Contains
     Complex (Kind=Kind(0.d0)), intent(in) :: H(2*n,2*n)
     Complex (Kind=Kind(0.d0)), intent(inout) :: G00(n,n), GT0(n,n), GTT(n,n), G0T(n,n)
     Integer :: i, j
-    !$omp target teams distribute parallel do collapse(2)
+    !$omp target teams distribute parallel do collapse(2) OMP_TARGET_TL
     do j = 1, n
        do i = 1, n
           if (br == 1) then

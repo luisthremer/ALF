@@ -8,7 +8,7 @@ backend folder per technology (folders are named after technologies, never after
 |---|---|
 | `accelerate_mod.F90` | the interface module the simulation uses: `Accel_init` (installs the variants of the build's backend, called by `Setup_accel`), `Accel_backend` (technology of the build), the slots (re-exported), `Accel_declare_slots`, `Accel_dispatch` (the dispatcher of the slots) |
 | `accel_kernels_mod.F90` | the kernel table: one abstract interface per replaceable device kernel, the installed table (`kn_<name>`, protected procedure pointers), `Kernels_install` / `Kernels_get` |
-| `omp_capabilities.inc` | capability macros of the OpenMP compilers (`OMP_DEV_ALLOC`), set by `configure.sh` (ADR 0007) |
+| `omp_capabilities.inc` | capability macros of the OpenMP compilers (`OMP_DEV_ALLOC`, `OMP_TARGET_TL`: one thread per target region in GPU=host builds, KNOWN_ISSUES QCF1), set by `configure.sh` (ADR 0007) |
 | `device_memory_mod.F90` | the owner of the device memory: every device array of the device path, its mapping (`Dev_map_*` / `Dev_unmap_*`) and the synchronisation points (`Sync_to_device` / `Sync_to_host`, counted; GPU INFO box "host/device copies") |
 | `slots/` | the slots of the algorithm steps: one module per slot (`slot_<step>_mod.F90`: interface, procedure pointer, variant list), the shared variant list `accel_slot_mod.F90` |
 | `config/` | the acceleration settings: declarations, acceleration file, start-up checks, GPU INFO box (ADR 0004) |

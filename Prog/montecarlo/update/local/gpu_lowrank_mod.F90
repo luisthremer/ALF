@@ -316,7 +316,7 @@ Contains
     Complex (Kind=Kind(0.d0)), intent(inout) :: buf(V_NMAX*V_NMAX)
     Integer :: a, b, k
     Complex (Kind=Kind(0.d0)) :: z
-    !$omp target teams distribute parallel do collapse(2) private(k, z)
+    !$omp target teams distribute parallel do collapse(2) private(k, z) OMP_TARGET_TL
     do b = 1, r
        do a = 1, r
           z = G(P(a), P(b))
@@ -360,7 +360,7 @@ Contains
     Complex (Kind=Kind(0.d0)), intent(inout) :: X(ld,ndl), Y(ld,ndl)
     Integer :: i, a, b, k
     Complex (Kind=Kind(0.d0)) :: c(V_NMAX), rr(V_NMAX), z, zy
-    !$omp target teams distribute parallel do private(a, b, k, c, rr, z, zy)
+    !$omp target teams distribute parallel do private(a, b, k, c, rr, z, zy) OMP_TARGET_TL
     do i = 1, ld
        do b = 1, r
           c(b)  = G(i, P(b))
@@ -408,7 +408,7 @@ Contains
        return
     endif
     nloop = max(nd_, jcnt)
-    !$omp target teams distribute parallel do private(sp, za, zb)
+    !$omp target teams distribute parallel do private(sp, za, zb) OMP_TARGET_TL
     do j = 1, nloop
        sp = nint(real(nsigma_d(n,t)))
        za = V_exp(eo + 1 + (dir*sp + nt))
@@ -460,7 +460,7 @@ Contains
     Complex (Kind=Kind(0.d0)), intent(inout) :: X(ld,jcnt+1), Y(ld,jcnt+1)
     Integer :: i, k
     Complex (Kind=Kind(0.d0)) :: c, rr, z
-    !$omp target teams distribute parallel do private(k, c, rr, z)
+    !$omp target teams distribute parallel do private(k, c, rr, z) OMP_TARGET_TL
     do i = 1, nrow
        z = cmplx(zr, zi, kind(0.d0))
        c  = G(i,p)
@@ -483,7 +483,7 @@ Contains
     Complex (Kind=Kind(0.d0)), intent(in) :: G(ld,ld)
     Complex (Kind=Kind(0.d0)), intent(inout) :: buf(2*nd_+1)
     Integer :: m
-    !$omp target teams distribute parallel do map(OMP_DEV_ALLOC: G, S, buf)
+    !$omp target teams distribute parallel do map(OMP_DEV_ALLOC: G, S, buf) OMP_TARGET_TL
     do m = 0, k
        if (m == 0) then
           buf(1) = G(p,p)
@@ -507,7 +507,7 @@ Contains
        call kn_sub_flush_gather(G, ld, nrow, S, k, nf, C, Qt, slot, ld)
        return
     endif
-    !$omp target teams distribute parallel do collapse(2) map(OMP_DEV_ALLOC: G, S, C, Qt, slot)
+    !$omp target teams distribute parallel do collapse(2) map(OMP_DEV_ALLOC: G, S, C, Qt, slot) OMP_TARGET_TL
     do m = 1, k
        do i = 1, nrow
           C(i,m)  = G(i,S(m))
@@ -612,7 +612,7 @@ Contains
     Complex (Kind=Kind(0.d0)), intent(inout) :: G(ld,ld)
     Integer :: j, sp
     Complex (Kind=Kind(0.d0)) :: za, zb
-    !$omp target teams distribute parallel do private(sp, za, zb)
+    !$omp target teams distribute parallel do private(sp, za, zb) OMP_TARGET_TL
     do j = 1, ld
        sp = nint(real(nsigma_d(n,t)))
        za = V_exp(eo + 1 + (dir*sp + nt))
@@ -807,7 +807,7 @@ Contains
     Integer, intent(inout) :: slot(ld,nfg)
     Integer :: fl, j, nf, r, eo, sl, base, dp, dk, sp
     Complex (Kind=Kind(0.d0)) :: za, zb, gv
-    !$omp target teams distribute parallel do collapse(2) private(nf, r, eo, sl, base, dp, dk, sp, za, zb, gv) &
+    !$omp target teams distribute parallel do collapse(2) private(nf, r, eo, sl, base, dp, dk, sp, za, zb, gv) OMP_TARGET_TL &
     !$omp&   map(OMP_DEV_ALLOC: Gk, gb, slot, nsig, vexp)
     do fl = 1, nfl
        do j = 1, ld
@@ -859,7 +859,7 @@ Contains
     Real (Kind=Kind(0.d0)), intent(in) :: zar, zai, zbr, zbi, zcr, zci, zdr, zdi, dvr, dvi
     Integer :: fl, j, nf, pn, rw, sl, slrw, base, dp, dk
     Complex (Kind=Kind(0.d0)) :: za, zb
-    !$omp target teams distribute parallel do collapse(2) private(nf, pn, rw, sl, slrw, base, dp, dk, za, zb) &
+    !$omp target teams distribute parallel do collapse(2) private(nf, pn, rw, sl, slrw, base, dp, dk, za, zb) OMP_TARGET_TL &
     !$omp&   map(OMP_DEV_ALLOC: Gk, gb, slot, nsig)
     do fl = 1, nfl
        do j = 1, ld
@@ -927,7 +927,7 @@ Contains
     Real (Kind=Kind(0.d0)), intent(in) :: zar, zai, zbr, zbi, zcr, zci, zdr, zdi, dvr, dvi
     Integer :: fl, j, nf, rw, dp, dk
     Complex (Kind=Kind(0.d0)) :: za, zb
-    !$omp target teams distribute parallel do collapse(2) private(nf, rw, dp, dk, za, zb) &
+    !$omp target teams distribute parallel do collapse(2) private(nf, rw, dp, dk, za, zb) OMP_TARGET_TL &
     !$omp&   map(OMP_DEV_ALLOC: Gk, slot, nsig)
     do fl = 1, nfl
        do j = 1, ld
@@ -959,7 +959,7 @@ Contains
     Real (Kind=Kind(0.d0)), intent(in) :: dvr, dvi
     Integer :: fl, j, nf, r, eo, jcn, base, sp, k
     Complex (Kind=Kind(0.d0)) :: za, zb, gv, s, xk, yk
-    !$omp target teams distribute parallel do collapse(2) private(nf, r, eo, jcn, base, sp, k, za, zb, gv, s, xk, yk)
+    !$omp target teams distribute parallel do collapse(2) private(nf, r, eo, jcn, base, sp, k, za, zb, gv, s, xk, yk) OMP_TARGET_TL
     do fl = 1, nfl
        do j = 1, ld
           if (fl == 1) then
@@ -1001,7 +1001,7 @@ Contains
     Real (Kind=Kind(0.d0)), intent(in) :: zar, zai, zbr, zbi, zcr, zci, zdr, zdi, dvr, dvi
     Integer :: fl, j, nf, pn, rw, jcn, base, k
     Complex (Kind=Kind(0.d0)) :: za, zb, s
-    !$omp target teams distribute parallel do collapse(2) private(nf, pn, rw, jcn, base, k, za, zb, s)
+    !$omp target teams distribute parallel do collapse(2) private(nf, pn, rw, jcn, base, k, za, zb, s) OMP_TARGET_TL
     do fl = 1, nfl
        do j = 1, ld
           if (fl == 1) then
@@ -1044,7 +1044,7 @@ Contains
     Real (Kind=Kind(0.d0)), intent(in) :: zar, zai, zbr, zbi, zcr, zci, zdr, zdi, dvr, dvi
     Integer :: fl, j, nf, rw, jcn, k
     Complex (Kind=Kind(0.d0)) :: za, zb
-    !$omp target teams distribute parallel do collapse(2) private(nf, rw, jcn, k, za, zb)
+    !$omp target teams distribute parallel do collapse(2) private(nf, rw, jcn, k, za, zb) OMP_TARGET_TL
     do fl = 1, nfl
        do j = 1, ld
           if (fl == 1) then
@@ -1078,7 +1078,7 @@ Contains
     Real (Kind=Kind(0.d0)), intent(in) :: zar, zai, zbr, zbi
     Integer :: fl, i, k, nf, p, jn, fg
     Complex (Kind=Kind(0.d0)) :: c, rr, z
-    !$omp target teams distribute parallel do collapse(2) private(nf, p, jn, fg, k, c, rr, z)
+    !$omp target teams distribute parallel do collapse(2) private(nf, p, jn, fg, k, c, rr, z) OMP_TARGET_TL
     do fl = 1, nfl
        do i = 1, ld
           if (fl == 1) then
@@ -1352,7 +1352,7 @@ Contains
        call kn_blk_gather(nfl, nfa, nfb, ld, b, nd_, Gk, bsk, gbk)
        return
     endif
-    !$omp target teams distribute parallel do collapse(3) private(nf) map(OMP_DEV_ALLOC: gbk, bsk, Gk)
+    !$omp target teams distribute parallel do collapse(3) private(nf) map(OMP_DEV_ALLOC: gbk, bsk, Gk) OMP_TARGET_TL
     do fl = 1, nfl
        do c = 1, b
           do a = 1, b
@@ -1381,7 +1381,7 @@ Contains
        call kn_blk_scale(nfl, nfa, nfb, ld, b, nd_, ldc, Gk, bsk, cbk)
        return
     endif
-    !$omp target teams distribute parallel do collapse(3) private(nf, sa, c, cj, v) map(OMP_DEV_ALLOC: Gk, bsk, cbk)
+    !$omp target teams distribute parallel do collapse(3) private(nf, sa, c, cj, v) map(OMP_DEV_ALLOC: Gk, bsk, cbk) OMP_TARGET_TL
     do fl = 1, nfl
        do a = 1, b
           do j = 1, ld

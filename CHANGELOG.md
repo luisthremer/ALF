@@ -1,5 +1,16 @@
 # Log of backward compatibility changes and critical bugs
 
+### 2026-12-08 GPU=host: target regions run with one thread (no more hang on macOS)
+Branch `cm/fix/109-qcf1-omp-deadlock` (spec luisthremer/ALF#82, ticket #109, KNOWN_ISSUES QCF1)
+
+On macOS, a GPU=host `ALF.out` with more than one OpenMP thread (`OMP_NUM_THREADS=2`, or unset: libgomp then uses one
+thread per core) hung at random in a libgomp team barrier: the host fallback of a target region that opens a parallel
+region with two or more threads hangs after some thousand such regions (a 16-line program shows it; Linux libgomp does
+not). A GPU=host build now gives every `target teams` region `thread_limit(1)` (`OMP_TARGET_TL`, set by
+`configure.sh GPU=host`). With `OMP_NUM_THREADS=1` results are unchanged (bitwise on the host); with more threads the
+device path's sums now run in one fixed order, so their last digits may differ from earlier multi-thread GPU=host runs
+and no longer depend on the thread count. GPU=none and the device builds (`GPU=nvidia|intel|amd`) are not changed.
+
 ### 2026-12-08 GPU=host with GCC 11: device scalar observables were 0
 Branch `cm/fix/108-g13-host-gcc11-scalars` (spec luisthremer/ALF#82, ticket #108, KNOWN_ISSUES G13)
 

@@ -739,7 +739,8 @@ fi
 case "$GPU_TARGET" in
   host)
     ALF_FLAGS_MODULES="${ALF_FLAGS_MODULES} -DALF_GPU"
-    ALF_FLAGS_PROG="${ALF_FLAGS_PROG} -DALF_GPU"
+    # ALF_OMP_SERIAL_TARGET: target regions with one thread (omp_capabilities.inc; macOS libgomp hang, KNOWN_ISSUES QCF1)
+    ALF_FLAGS_PROG="${ALF_FLAGS_PROG} -DALF_GPU -DALF_OMP_SERIAL_TARGET"
     export ALF_GPU="host"
     printf "\nGPU target: ${GREEN}host${NC} (-DALF_GPU, host backend, no offload)\n"
   ;;

@@ -31,6 +31,7 @@
 !> change G(P_n,P_n) of an earlier one: the sequential result of the CPU loop, bit for bit in the force inputs.
 !--------------------------------------------------------------------
 #ifdef ALF_GPU
+#include "omp_capabilities.inc"
 Module gpu_langevin_mod
 
   Use iso_fortran_env, only: int64
@@ -215,7 +216,7 @@ Contains
     Complex (Kind=Kind(0.d0)), intent(in) :: G(ld,Ndim)
     Integer :: n, i, j, nsz, po, oo
     Complex (Kind=Kind(0.d0)) :: z, z1
-    !$omp target teams distribute parallel do private(i, j, nsz, po, oo, z, z1)
+    !$omp target teams distribute parallel do private(i, j, nsz, po, oo, z, z1) OMP_TARGET_TL
     do n = n1, n2
        if (V_type(n) == 3) then
           nsz = V_meta(1,n,nf); po = V_meta(2,n,nf); oo = lg_ooff(n,nf)
@@ -238,7 +239,7 @@ Contains
     Integer, intent(in) :: nt, nsun
     Integer :: n, nf
     Complex (Kind=Kind(0.d0)) :: f
-    !$omp target teams distribute parallel do private(nf, f)
+    !$omp target teams distribute parallel do private(nf, f) OMP_TARGET_TL
     do n = 1, lg_nop
        f = cmplx(0.d0,0.d0,kind(0.d0))
        if (V_type(n) == 3) then
