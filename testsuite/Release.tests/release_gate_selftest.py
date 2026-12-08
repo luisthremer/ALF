@@ -7,6 +7,7 @@ Exit status 1 on a failure."""
 import json
 import math
 import os
+import subprocess
 import sys
 import tempfile
 
@@ -149,6 +150,88 @@ with tempfile.TemporaryDirectory() as d:
     for i, x in enumerate(results()):
         json.dump(x, open(os.path.join(d, "%03d.json" % i), "w"))
     check("report: from result files", g.decide(g.load_results([d]))[0])
+
+# machine gate (ticket #86): the `machine` command on a stand-in source tree (a configure.sh and Makefile that only make
+# Prog/ALF.out, a testsuite of trivial ctest tests), driven through its command line as a machine would run it
+FAKE_CMAKE = """cmake_minimum_required(VERSION 3.16)
+project(fake NONE)
+enable_testing()
+foreach(t %s)
+  add_test(NAME ${t} COMMAND ${CMAKE_COMMAND} -E true)
+endforeach()
+file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/seeded)
+file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/seeded/seeds "  790789\\n  452938\\n")
+add_test(NAME seeded-test COMMAND ${CMAKE_COMMAND} -E true WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/seeded)
+add_test(NAME extra-test COMMAND ${CMAKE_COMMAND} -E %s)
+%s
+"""
+
+
+def fake_tree(root, extra="true", more=""):
+    src = os.path.join(root, "src")
+    os.makedirs(os.path.join(src, "testsuite"))
+    os.makedirs(os.path.join(src, "Prog"))
+    open(os.path.join(src, "configure.sh"), "w").write('echo "$@" > configured_with\n')
+    open(os.path.join(src, "Makefile"), "w").write("lib ana:\n\ttrue\nprogram:\n\ttouch Prog/ALF.out\n")
+    open(os.path.join(src, "GATE_COMMIT"), "w").write("c0ffee1\n")
+    open(os.path.join(src, "testsuite", "CMakeLists.txt"), "w").write(FAKE_CMAKE % (" ".join(g.EXACT_TESTS), extra, more))
+    return src
+
+
+def machine(root, src, *opts):
+    res = os.path.join(root, "results")
+    p = subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "release_gate.py"),
+                        "machine", "--src", src, "--work", os.path.join(root, "work"), "--results", res, "--jobs", "2",
+                        *opts], capture_output=True, text=True)
+    tests = {}
+    tdir = os.path.join(res, "tests")
+    for f in sorted(os.listdir(tdir)) if os.path.isdir(tdir) else []:
+        r = json.load(open(os.path.join(tdir, f)))
+        tests[r["test"]] = r
+    verdict = os.path.join(res, "verdict.json")
+    return p, tests, json.load(open(verdict)) if os.path.exists(verdict) else None
+
+
+with tempfile.TemporaryDirectory() as d:
+    p, tests, v = machine(d, fake_tree(d), "--compiler", "GNU", "--mode", "noMPI", "--gpu", "host")
+    check("machine: all pass -> exit 0", p.returncode == 0, (p.stdout + p.stderr)[-400:])
+    check("machine: verdict file says pass", bool(v) and v["passed"] is True, str(v)[:200])
+    check("machine: one result file per test", len(tests) == len(g.EXACT_TESTS) + 2, str(sorted(tests))[:200])
+    t = tests.get("seeded-test", {})
+    check("machine: test file has status passed", t.get("status") == "passed", str(t)[:200])
+    check("machine: test file has machine, compiler, mode, commit",
+          (t.get("machine"), t.get("compiler"), t.get("mode"), t.get("commit")) == (g.socket.gethostname(), "GNU", "noMPI",
+                                                                                   "c0ffee1"), str(t)[:300])
+    check("machine: test file has the seeds of the test's directory", t.get("seeds") == {"seeds": [790789, 452938]},
+          str(t.get("seeds")))
+    check("machine: verdict has machine, compiler, mode, commit, GPU",
+          bool(v) and (v["machine"], v["compiler"], v["mode"], v["commit"], v["gpu"]) ==
+          (g.socket.gethostname(), "GNU", "noMPI", "c0ffee1", "host"), str(v)[:300])
+    configured = open(os.path.join(d, "work", "build-" + v["label"] if v else "x", "configured_with")).read() \
+        if v and os.path.exists(os.path.join(d, "work", "build-" + v["label"], "configured_with")) else ""
+    check("machine: configure.sh called with compiler, mode and GPU", configured.split()[:2] == ["GNU", "noMPI"]
+          and "GPU=host" in configured.split(), configured)
+
+with tempfile.TemporaryDirectory() as d:
+    p, tests, v = machine(d, fake_tree(d, extra="false"), "--compiler", "GNU", "--mode", "noMPI")
+    check("machine: a failing test -> nonzero exit", p.returncode != 0)
+    check("machine: a failing test -> verdict fail", bool(v) and v["passed"] is False, str(v)[:200])
+    check("machine: the failing test's file says failed", tests.get("extra-test", {}).get("status") == "failed",
+          str(tests.get("extra-test"))[:200])
+    check("machine: a passing test's file says passed", tests.get("seeded-test", {}).get("status") == "passed")
+
+with tempfile.TemporaryDirectory() as d:
+    p, tests, v = machine(d, fake_tree(d, more="set_tests_properties(extra-test PROPERTIES SKIP_RETURN_CODE 0)"),
+                          "--compiler", "GNU", "--mode", "noMPI")
+    check("machine: a skipped test's file says skipped", tests.get("extra-test", {}).get("status") == "skipped",
+          str(tests.get("extra-test"))[:200])
+    check("machine: a skipped test is not a pass of the verdict", bool(v) and v["passed"] is False and p.returncode != 0)
+
+with tempfile.TemporaryDirectory() as d:
+    src = fake_tree(d)
+    open(os.path.join(src, "Makefile"), "w").write("lib ana program:\n\tfalse\n")
+    p, tests, v = machine(d, src, "--compiler", "GNU", "--mode", "noMPI")
+    check("machine: a failed build -> verdict fail, nonzero exit", bool(v) and v["passed"] is False and p.returncode != 0)
 
 print("FAILED: %d" % len(FAILED))
 sys.exit(1 if FAILED else 0)
