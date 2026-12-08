@@ -17,8 +17,16 @@ add_test(NAME exact-u0-control-mu
   COMMAND ${PYTHON_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/u0_free_fermions.py ${PROG_DIR}/ALF.out ${START_DIR} --control mu)
 add_test(NAME exact-u0-control-beta
   COMMAND ${PYTHON_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/u0_free_fermions.py ${PROG_DIR}/ALF.out ${START_DIR} --control beta)
+# Device builds (CUDA, oneMKL, HIP): 100 bins instead of 400 and a longer timeout (KNOWN_ISSUES RG2: these 4-site runs take
+# 4 to 20 ms per sweep on a GPU against 0.1 ms on a CPU core; 400 bins took 806 s on the RTX 4060 alone)
+set(enum_args)
+set(enum_timeout 300)
+if("${FLAG_LIST}" MATCHES "-DALF_LA_(CUDA|ONEMKL|HIP)")
+  set(enum_args --nbin 100)
+  set(enum_timeout 2400)
+endif()
 add_test(NAME exact-enum-vs-qmc
-  COMMAND ${PYTHON_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/hubbard_enum_vs_qmc.py ${PROG_DIR}/ALF.out ${START_DIR})
+  COMMAND ${PYTHON_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/hubbard_enum_vs_qmc.py ${PROG_DIR}/ALF.out ${START_DIR} ${enum_args})
 add_test(NAME exact-enum-control-U
   COMMAND ${PYTHON_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/hubbard_enum_vs_qmc.py ${PROG_DIR}/ALF.out ${START_DIR} --control U)
 # HMC on continuous fields against the Fock-space reference (KNOWN_ISSUES HE1, #106); the reference code checked against the enumeration
@@ -28,9 +36,10 @@ add_test(NAME exact-hmc-vs-exact
   COMMAND ${PYTHON_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/hmc_vs_exact.py ${PROG_DIR}/ALF.out ${START_DIR})
 add_test(NAME exact-hmc-control-U
   COMMAND ${PYTHON_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/hmc_vs_exact.py ${PROG_DIR}/ALF.out ${START_DIR} --control U)
-set_tests_properties(exact-u0-free-fermions exact-u0-control-mu exact-u0-control-beta exact-enum-vs-qmc exact-enum-control-U
+set_tests_properties(exact-u0-free-fermions exact-u0-control-mu exact-u0-control-beta
   exact-fock-vs-enum exact-hmc-vs-exact exact-hmc-control-U
   PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=1" TIMEOUT 300)
+set_tests_properties(exact-enum-vs-qmc exact-enum-control-U PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=1" TIMEOUT ${enum_timeout})
 
 # MALA (sequential, global tau, global) against exact diagonalisation at the run's dtau (KNOWN_ISSUES CI-2, ticket #102); the control moves the
 # reference energy by 1 % and must be detected.  Global MALA is not registered in device builds (CUDA, oneMKL, HIP): one global move of this
