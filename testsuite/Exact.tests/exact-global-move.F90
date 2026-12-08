@@ -12,6 +12,7 @@ Program Exact_global_move
   Use Fields_mod, only: Fields, Fields_init
   Use Set_random, only: Set_Random_number_Generator
   Use iso_fortran_env, only: error_unit
+  Use program_variant_mod, only: Tempering_folder
   Implicit none
 
   Integer, parameter :: dp = Kind(0.d0)
@@ -31,7 +32,8 @@ Program Exact_global_move
   If (trim(arg) == 'control') control = 1
   If (trim(arg) == 'discrete') discrete = .true.
 
-  Open(newunit=unit_para, file='parameters', status='replace', action='write')
+  ! tempering builds read the parameters of set 0 from Temp_0/ (the folder is made by CMakeLists.txt)
+  Open(newunit=unit_para, file=Tempering_folder(0)//'parameters', status='replace', action='write')
   Write(unit_para, '(A)') '&VAR_lattice'
   Write(unit_para, '(A)') ' Lattice_type = "Square", L1 = 4, L2 = 4'
   Write(unit_para, '(A)') '/'

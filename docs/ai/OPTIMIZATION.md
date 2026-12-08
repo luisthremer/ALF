@@ -110,7 +110,8 @@ the device. 38-43 % of a Hubbard auto sweep is sync wait; expected 20-30 % of th
 **L2.4 Launch once, replay: graphs and fused hopping wraps (G11).** A sweep repeats the same sequence Ltrot times: CUDA Graphs /
 SYCL Graph / persistent kernels; fused hopping wrap per slice; `ALF_GPU_HOPD` default for small N. 57-71k API calls per
 Hubbard sweep, est. 10-15 %. Caveats: oneMKL calls cannot be recorded in a SYCL graph; graphs pay only if reused many times;
-KI QCF4: `ALF_GPU_HOPD=1` may not take effect. Status: open. Sources: [CG I6](phase2/CG_ALF_PLAN.md),
+KI QCF4: `ALF_GPU_HOPD=1` may not take effect. Status: closed in #113, not a bug (with Checkerboard F the dense product is the same
+ZGEMM as the per-group path; with Checkerboard T `gpu_hopd` changes the bits). Sources: [CG I6](phase2/CG_ALF_PLAN.md),
 [RES P6](readability/GPU_DESIGN_PRINCIPLES_RESEARCH.md), PAGE G11, PK-I6, [KI QCF4](../../KNOWN_ISSUES.md).
 
 **L2.5 Asynchronous slots: async/fused/prefetch as a general backend (P2.24).** Slots launch into one in-order queue per walker;
