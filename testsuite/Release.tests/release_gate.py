@@ -18,6 +18,9 @@ commit, and every planted defect of REQUIRED_PLANTS was seen to fail with this v
             on the GPU stops the run before the build with exit 3 (REFUSED). A device build (--gpu nvidia/intel/amd)
             gets REPLAY and, after the ctest, the device checks device-coverage and device-stats-<model>
             (--stats-models, device path against the host path of the same binary) as test files of their own.
+            Tests outside the ctest (ticket #97): --debug (DEBUG build; GPU=host also gate-planted-44), --stab S (noMPI:
+            gate-compare-stab against a default-stabilisation build), --ed (gate-ed: test_vs_ed), --lowrank-full (test
+            models and the ctest lowrank-compare-schemes-full).
   remote    --tar T --hosts H.json --try h1,h2 --results R -- <machine options>
             the machine gate on h1 over ssh (copy, run detached, poll, fetch, remove the run folder); h2 if h1 refuses.
   coverage  --exe E --src DIR --label L      each supported model, Ltau 1 and 0, coverage_strict on: a device backend,
