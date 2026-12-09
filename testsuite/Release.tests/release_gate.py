@@ -19,6 +19,9 @@ commit, and every planted defect of REQUIRED_PLANTS was seen to fail with this v
             gets REPLAY and, after the ctest, the device checks device-coverage, device-stats-<model> (--stats-models,
             device path against a separate CPU build of the same source, ticket #96) and device-hostpath-<model> (against
             the host path of the same binary) as test files of their own.
+            Tests outside the ctest (ticket #97): --debug (DEBUG build; GPU=host also gate-planted-44), --stab S (noMPI:
+            gate-compare-stab against a default-stabilisation build), --ed (gate-ed: test_vs_ed), --lowrank-full (test
+            models and the ctest lowrank-compare-schemes-full).
   remote    --tar T --hosts H.json --try h1,h2 --results R -- <machine options>
             the machine gate on h1 over ssh (copy, run detached, poll, fetch, remove the run folder); h2 if h1 refuses.
   coverage  --exe E --src DIR --label L      each supported model, Ltau 1 and 0, coverage_strict on: a device backend,
@@ -793,6 +796,8 @@ def part_build(a):
     if a.plant and PLANTS[a.plant][0] == "stats" and a.plant not in SOURCE_PLANTS:
         raise SystemExit("plant %s is not a source patch" % a.plant)
     apply_source_plant(d, a.plant)
+    if getattr(a, "lowrank_full", False):   # the test-only Hamiltonians of Lowrank.tests/models (#97)
+        subprocess.run(["bash", os.path.join(d, "testsuite", "Lowrank.tests", "add_test_models.sh"), d], check=True)
     setup = a.setup + " && " if a.setup else ""
     t0 = time.time()
     cmd = "%scd %s && source ./configure.sh %s && make -j%d lib ana program" % (setup, shlex.quote(d), a.config, a.jobs)
@@ -878,9 +883,12 @@ def part_machine(a):
     gpu = "" if a.gpu == "none" else " GPU=" + a.gpu
     device = a.gpu in DEVICE_GPUS
     # a device build reads the replay switch (configure.sh REPLAY), so the ctest gpu-replay runs instead of skipping
-    a.config = "%s %s%s%s NO-INTERACTIVE%s" % (a.compiler, a.mode, (" " + a.stab) if a.stab else "",
-                                              " REPLAY" if device else "", gpu)
-    a.label = a.label or "-".join(x for x in (a.compiler, a.mode, a.stab, "gpu" + a.gpu) if x).lower()
+    a.config = "%s %s%s%s%s NO-INTERACTIVE%s" % (a.compiler, a.mode, (" " + a.stab) if a.stab else "",
+                                                " DEBUG" if a.debug else "", " REPLAY" if device and not a.debug else "", gpu)
+    a.label = a.label or "-".join(x for x in (a.compiler, a.mode, a.stab, "debug" if a.debug else "", "gpu" + a.gpu)
+                                  if x).lower()
+    if a.lowrank_full:
+        a.cmake_args += " -DALF_LOWRANK_FULL_TESTS=ON"
     if a.gpu_lock:
         take_gpu_lock(a.gpu_lock, a.label)
     junit = os.path.join(a.work, "ctest-%s.xml" % a.label)
@@ -914,6 +922,11 @@ def part_machine(a):
             a.compiler, a.mode, (" " + a.stab) if a.stab else "")))
         rr, _ = part_build(ref)
         for name, ok, sec, summary in device_checks(a, rb["exe"], rr["exe"] if rr["passed"] else None):
+            cases.append((name, "passed" if ok else "failed", sec, ""))
+            json.dump(dict(test=name, status=cases[-1][1], passed=ok, seconds=sec, seeds={}, summary=summary, **same),
+                      open(os.path.join(tdir, name + ".json"), "w"), indent=1)
+    if rb["passed"]:
+        for name, ok, sec, summary in gate_checks(a, d, rb["exe"]):
             cases.append((name, "passed" if ok else "failed", sec, ""))
             json.dump(dict(test=name, status=cases[-1][1], passed=ok, seconds=sec, seeds={}, summary=summary, **same),
                       open(os.path.join(tdir, name + ".json"), "w"), indent=1)
@@ -970,6 +983,61 @@ def device_checks(a, exe, ref_exe):
         except (Exception, SystemExit) as e:   # noqa: BLE001  (a run that stops, times out, leaves no output: failed)
             out.append((name, False, round(time.time() - t0, 1), "%s: %s" % (type(e).__name__, e)))
             print("%s: FAILED - %s: %s" % (name, type(e).__name__, e))
+    return out
+
+
+# scenarios of compare_stab.py whose result is not reproducible across stabilisations: an HMC trajectory amplifies the
+# round-off of the force, one accept / reject flips and the chain differs (GNU GPU=host, 2026-12-09: HMC_1 0.34 with LOG,
+# 0.61 with STAB3, 1e-7 with STAB1 / STAB2; every other scenario <= 4e-9). Their physics is checked by exact-hmc-vs-exact.
+STAB_CHAOTIC = ("HMC_1",)
+
+
+def gate_checks(a, d, exe):
+    """the tests that run in no ctest (ticket #97), after the ctest of a machine gate, where the build fits them:
+    gate-planted-44 (--debug GPU=host: planted edits of gpu_measure_mod must fail 53-gpu-obs), gate-compare-stab (--stab,
+    noMPI: the build against a default-stabilisation build of the same tree, same seeds), gate-ed (--ed: test_vs_ed,
+    every test on a CPU build, the device scope on a device build). [(name, passed, seconds, summary)]"""
+    out = []
+
+    def script(name, cmd, cwd):
+        t0 = time.time()
+        try:
+            p = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=a.timeout)
+            log, ok = p.stdout + p.stderr, p.returncode == 0
+        except subprocess.TimeoutExpired:
+            log, ok = "timeout after %g s" % a.timeout, False
+        open(os.path.join(a.results, name + ".log"), "w").write(log)
+        tail = [x for x in log.strip().splitlines() if x.strip()]
+        out.append((name, ok, round(time.time() - t0, 1), (tail[-1] if tail else "no output")[:300]))
+        print("%s: %s - %s" % (name, "PASSED" if ok else "FAILED", out[-1][3]), flush=True)
+
+    if a.debug and a.gpu == "host":
+        # the script rebuilds (make): in the environment of the build, as the ctest has it
+        script("gate-planted-44", ["bash", "-c", "%ssource ./configure.sh %s >/dev/null && %s %s --jobs %d" % (
+            a.setup + " && " if a.setup else "", a.config, shlex.quote(sys.executable),
+            shlex.quote(os.path.join(d, "testsuite", "GPU.tests", "planted_44.py")), a.jobs)], d)
+    if a.stab and a.mode == "noMPI":
+        ref = argparse.Namespace(**dict(vars(a), label=a.label + "-stabref", ctest=False, plant=None,
+                                        config=a.config.replace(" " + a.stab + " ", " ", 1)))
+        rr, _ = part_build(ref)
+        if not rr["passed"]:
+            out.append(("gate-compare-stab", False, rr["seconds"], "default-stabilisation build failed: " + rr["summary"]))
+        else:
+            w = os.path.abspath(os.path.join(a.work, "compare-stab-" + a.label))
+            script("gate-compare-stab", [sys.executable, os.path.join(d, "testsuite", "Lowrank.tests", "compare_stab.py"),
+                                         "--exe-a", os.path.abspath(rr["exe"]), "--exe-b", os.path.abspath(exe),
+                                         "--start", os.path.join(os.path.abspath(d), "Scripts_and_Parameters_files", "Start"),
+                                         "--work", w, "--skip", ",".join(STAB_CHAOTIC)], d)
+    if a.ed:
+        t0 = time.time()
+        b = argparse.Namespace(**dict(vars(a), exe=exe, plant=None, nbin_scale=1.0, only="", allow_host=False,
+                                      scope="device" if a.gpu in DEVICE_GPUS else "cpu",
+                                      jobs=1 if a.gpu in DEVICE_GPUS else a.jobs))
+        try:
+            r = part_ed(b)
+            out.append(("gate-ed", bool(r["passed"]), round(time.time() - t0, 1), r["summary"]))
+        except (Exception, SystemExit) as e:   # noqa: BLE001
+            out.append(("gate-ed", False, round(time.time() - t0, 1), "%s: %s" % (type(e).__name__, e)))
     return out
 
 
@@ -1174,18 +1242,21 @@ def fit_extrapolate(x, y, dy):
 
 
 def part_ed(a):
+    """test_vs_ed: --scope device (default) runs the tests in device scope and needs a device backend (or --allow-host);
+    --scope cpu (a CPU build, ticket #97) runs every test of test_specs.yaml. The runs of all points go --jobs at a time"""
     commit = commit_of(a.src)
     specs = read_yaml(open(os.path.join(a.src, "testsuite", "test_vs_ed", "test_specs.yaml")).read())
+    cpu = getattr(a, "scope", "device") == "cpu"
     t0, lines, ok_all, ran, skipped, broken = time.time(), [], True, 0, [], 0
-    dev = True
+    runs = {}   # test -> [(sim dict, run folder)]
     for name, spec in specs.items():
-        if not ed_scope(spec):
+        if not cpu and not ed_scope(spec):
             lines.append("%s: not in device scope (projector, continuous fields or global moves), not run" % name)
             continue
         if a.only and name not in a.only.split(","):
             skipped.append(name)   # in scope but not run: a skip, never a pass
             continue
-        xs, ys, es = [], [], []
+        runs[name] = []
         for i, sd in enumerate(spec["sim_dicts"]):
             nominal = {"ham_name": fmt(spec["ham_name"])}
             nominal.update({("Beta" if k == "beta" else "Dtau" if k == "dtau" else k): fmt(v) for k, v in sd.items()})
@@ -1196,8 +1267,17 @@ def part_ed(a):
                 edits["ham_U"] = "%rd0" % (float(nominal["ham_U"].replace("d0", "")) * SHIFT)
             d = os.path.join(a.work, "ed-%s-%s-%d%s" % (a.label, name, i + 1, "-planted-" + a.plant if a.plant else ""))
             prepare(a.src, d, edits, None, "fresh")
-            rc, info, _ = run_alf(a.exe, d, a.mpiexec, a.timeout)
-            dev &= device_run(info)
+            runs[name].append((sd, d))
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max(1, getattr(a, "jobs", 1) or 1)) as pool:
+        done = {d: pool.submit(run_alf, a.exe, d, a.mpiexec, a.timeout) for r in runs.values() for _, d in r}
+        done = {d: f.result() for d, f in done.items()}
+    dev = all(device_run(info) for _, info, _ in done.values()) if done else False
+    for name, rs in runs.items():
+        spec = specs[name]
+        xs, ys, es = [], [], []
+        for i, (sd, d) in enumerate(rs):
+            rc = done[d][0]
             if rc != 0:
                 ok_all = False
                 lines.append("%s %d: rc %d%s" % (name, i + 1, rc, " (timeout after %g s)" % a.timeout
@@ -1221,15 +1301,15 @@ def part_ed(a):
                      % (name, y0, e0, spec["ed_energy"], delta, spec["max_delta"], sig, spec["max_sigma"],
                         "ok" if ok else "FAILED", ", ".join("dtau %.4f %.5f+-%.5f" % t for t in zip(xs, ys, es))))
     complete = ran > 0 and not skipped and not broken
-    passed = ok_all and complete and (dev or a.allow_host)
-    if not dev:
+    passed = ok_all and complete and (dev or a.allow_host or cpu)
+    if not dev and not cpu:
         lines.append("a run without device backend")
     if skipped:
         lines.append("skipped (left out by --only), not run: " + ", ".join(skipped))
-    write_result(a, "ed", a.label, commit, passed, "%d tests in device scope run, %d skipped (NBin x %g); %s" % (
-        ran, len(skipped), a.nbin_scale, " | ".join(l for l in lines if "sigma" in l or "rc" in l or "device" in l
-                                                     or "skipped" in l)), lines,
-        time.time() - t0, ran=complete, device=dev, skipped=skipped)
+    return write_result(a, "ed", a.label, commit, passed, "%d tests in %s scope run, %d skipped (NBin x %g); %s" % (
+        ran, "cpu" if cpu else "device", len(skipped), a.nbin_scale, " | ".join(
+            l for l in lines if "sigma" in l or "rc" in l or "device" in l or "skipped" in l)), lines,
+        time.time() - t0, ran=complete, device=dev and not cpu, skipped=skipped, scope="cpu" if cpu else "device")
 
 
 def part_clean(a):
@@ -1304,6 +1384,11 @@ def main():
     p.add_argument("--cmake-args", default="")
     p.add_argument("--ctest-args", default="")
     p.add_argument("--jobs", type=int, default=4)
+    p.add_argument("--debug", action="store_true", help="DEBUG build: the debug-only tests; GPU=host also planted_44.py")
+    p.add_argument("--ed", action="store_true", help="test_vs_ed after the ctest (every test on a CPU build, device scope "
+                   "on a device build; hours)")
+    p.add_argument("--lowrank-full", action="store_true", help="test-only Hamiltonians (add_test_models.sh) and the "
+                   "ctest lowrank-compare-schemes-full")
     p.add_argument("--stats-models", default="Hubbard", help="device build: models of the GPU against CPU statistics "
                    "after the ctest, comma separated, 'none' for none (default Hubbard; the 7 of the release gate take hours)")
     p = common(sub.add_parser("coverage"))
@@ -1326,6 +1411,9 @@ def main():
     p.add_argument("--nbin-scale", type=float, default=1.0)
     p.add_argument("--only", default="")
     p.add_argument("--allow-host", action="store_true", help="a host build (for trying the part, never for the gate)")
+    p.add_argument("--scope", default="device", choices=("device", "cpu"),
+                   help="device: the tests in device scope on a device build; cpu: every test, on a CPU build (#97)")
+    p.add_argument("--jobs", type=int, default=1, help="ALF runs at the same time")
     p = common(sub.add_parser("clean"), run=False)
     p.add_argument("--tree", required=True)
     p = sub.add_parser("remote", help="machine gate on GPU machines over ssh, next machine when one refuses")

@@ -12,7 +12,7 @@ has the build, each part writes one result file (JSON), and `report` reads them 
 | `ctest` | the same four | the full ctest with `ALF_EXACT_TESTS=ON`: no test failed or not run, every exact test (free fermions, enumeration, fixed configuration, global move, MALA against ED, their controls) present and passed |
 | `coverage` | `max1550`, `a30` | each of the 7 supported models, Ltau 1 and 0, `coverage_strict = .true.`, `Sequential_scheme = "auto"`: exit 0, a device backend in the DEVICE COVERAGE box, no `HOST VARIANT` entry, line `Host variants: 0` |
 | `stats` | `<gpu>/<model>` for the 7 models, `<gpu>-mpi/Hubbard`, `<gpu>-stab3/Hubbard`, `<gpu>-log/Hubbard` | GPU run against a CPU run (GNU build), same parameters, fresh seeds on both sides: Hotelling T² of the four means, p ≥ 0.0027 (two-sided 3 sigma) |
-| `ed` | `max1550`, `a30` | `test_vs_ed` tests in device scope: energy extrapolated in dtau², within `max_delta` and `max_sigma` of exact diagonalisation (criteria of `testsuite/test_vs_ed/analysis.py`) |
+| `ed` | `max1550`, `a30` | `test_vs_ed` tests in device scope (`ed --scope device`, the default; `--scope cpu` runs every test on a CPU build, #97): energy extrapolated in dtau², within `max_delta` and `max_sigma` of exact diagonalisation (criteria of `testsuite/test_vs_ed/analysis.py`) |
 | `clean` | `branch` | no development-process file on the branch |
 
 All non-planted results must come from one commit (`GATE_COMMIT` written by `pack`), and every planted defect of
@@ -55,7 +55,7 @@ result file per test and one verdict. It is the `build --ctest` part of this gat
 gate, not two.
 
 ```
-python3 testsuite/Release.tests/release_gate.py machine --src . --work W --results R --compiler GNU --mode noMPI [--gpu host] [--stab STAB3] [--jobs 4] [--label L] [--setup CMD]
+python3 testsuite/Release.tests/release_gate.py machine --src . --work W --results R --compiler GNU --mode noMPI [--gpu host] [--stab STAB3] [--debug] [--ed] [--lowrank-full] [--jobs 4] [--label L] [--setup CMD]
 ```
 
 - `--compiler` and `--mode` are MACHINE and MODE of `configure.sh` (`GNU`, `Intel`, `IntelLLVM`, `PGI`, ...; `noMPI`,
@@ -118,6 +118,35 @@ CPU entries (ticket #91) name their machine with `ssh` and have no `lock`: `melm
 Intel MPI), `intel-gnu` (GNU, Open MPI), `intel-ifx` (ifx 2026.2, Intel MPI); the mode goes after `--`, e.g.
 `remote --tar alf.tar.gz --hosts docs/ai/readability/gate_hosts.json --try melmac --results R -- --mode Tempering --jobs 8`
 (melmac: at most 48 cores over all runs, look at the load first).
+
+### Tests outside the ctest (ticket #97)
+
+Four groups of tests run in no ctest. The machine gate runs them after the ctest when an option asks for them; each
+gets its own test file and counts in the verdict like a ctest test.
+
+| option | test file | what runs | where it fits |
+|---|---|---|---|
+| `--debug` | (the ctest) | DEBUG build (`configure.sh ... DEBUG`, label `...-debug-...`): the debug-only tests (fault injection, self-tests, `ALF_GPU_*` switches) are registered and run, on a device build on the device | every machine; on `nividia`, `maksim`, `intel` the debug-only GPU tests run on the GPU |
+| `--debug --gpu host` | `gate-planted-44` | `GPU.tests/planted_44.py` in the build tree: each planted edit of `gpu_measure_mod.F90` must fail its `53-gpu-obs` case, the clean file must pass them all | GPU=host (the script needs the host build of the device measurement) |
+| `--stab S` (noMPI) | `gate-compare-stab` | a second build of the same tree with the default stabilisation (`make lib program`, folder `build-<label>-stabref`), then `Lowrank.tests/compare_stab.py`: every serial scenario of `test_branch_parameters.json`, same seeds, observables within 1e-8 relative. `HMC_1` is left out (`STAB_CHAOTIC`: an HMC trajectory amplifies round-off, one accept flips the chain; KNOWN_ISSUES T97-1) | serial builds; S = STAB1, STAB2, STAB3, LOG |
+| `--ed` | `gate-ed` | `test_vs_ed` (`ed` part): on a CPU build (`--gpu none` or `host`) every test of `test_specs.yaml` (finite T, projector, the three MALA tests) with `--scope cpu`, the 25 runs `--jobs` at a time; on a device build the device scope, one run at a time | CPU: about 1 h of one core per test, so a machine with cores (`melmac --jobs 24`); devices: does not fit (20 h of one GPU, KNOWN_ISSUES RG3) |
+| `--lowrank-full` | (the ctest) | `Lowrank.tests/add_test_models.sh` on the build tree (test-only Hamiltonians `Hubbard_Mixed`, `LR_Jz_Test`, `LR_Wide_Test`) and `-DALF_LOWRANK_FULL_TESTS=ON`: the ctest `lowrank-compare-schemes-full` (every scenario, also those of the test models; about 30 min) | any machine |
+
+The vendor-library tests `55-cuda-linalg`, `55-cuda-linalg-mixed` and `56-cuda-order` are in the ctest of every
+GPU=nvidia noMPI build (A30, RTX 4060). The HIP tests (`linalg-hip-*`, `kernel-table-hipsolver`) are registered only
+for GPU=amd: AMD is out of scope, they run nowhere.
+
+Gate runs that cover them (one per line; `remote` with `docs/ai/readability/gate_hosts.json`):
+
+```
+machine --compiler GNU --mode noMPI --gpu host --debug --jobs 4                 # MacBook: debug-only tests, planted_44
+machine --compiler GNU --mode noMPI --gpu host --stab STAB3 --jobs 4            # and STAB1, STAB2, LOG: compare_stab
+remote --try melmac --results R -- --mode noMPI --ed --lowrank-full --jobs 24  # ED (CPU scope), full scheme comparison
+remote --try maksim,nividia --results R -- --debug --stats-models none        # debug-only GPU tests on a CUDA device
+remote --try intel --results R -- --debug --stats-models none                 # the same on the B580
+```
+
+`pipeline.py submit --gate-args "--debug"` passes such options to the machine gate of a pull request.
 
 ## Pipeline manager (ticket #88): submit, check
 

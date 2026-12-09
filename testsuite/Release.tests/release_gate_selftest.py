@@ -518,5 +518,87 @@ with tempfile.TemporaryDirectory() as d:
     check("run: a timeout gives a failed result, no traceback", "Traceback" not in p.stderr and r.get("passed") is False
           and r.get("ran") is False and "timeout" in r.get("summary", ""), (str(r)[:200] + p.stderr[-200:]))
 
+
+# orphaned tests in the machine gate (ticket #97): stand-ins of the scripts in the fake tree record how they were called
+def gate_tree(root, planted44_rc=0, stab_rc=0):
+    src = fake_tree(root)
+    # planted_44.py runs make: it needs the environment of configure.sh (ALF_FC; first Mac run of #97 stopped without it)
+    open(os.path.join(src, "configure.sh"), "a").write("export ALF_FC=fakefc\n")
+    for f, body in (("testsuite/GPU.tests/planted_44.py", "import os, sys\nopen('planted44_ran', 'w').write(' '.join(sys.argv[1:]))\n"
+                     "sys.exit(%d if os.environ.get('ALF_FC') == 'fakefc' else 5)\n" % planted44_rc),
+                    ("testsuite/Lowrank.tests/compare_stab.py", "import sys\nopen('stab_args', 'w').write(' '.join(sys.argv[1:]))\n"
+                     "sys.exit(%d)\n" % stab_rc),
+                    ("testsuite/Lowrank.tests/add_test_models.sh", "touch \"$1/test_models_added\"\n")):
+        os.makedirs(os.path.dirname(os.path.join(src, f)), exist_ok=True)
+        open(os.path.join(src, f), "w").write(body)
+    with open(os.path.join(src, "testsuite", "CMakeLists.txt"), "a") as f:
+        f.write("if(ALF_LOWRANK_FULL_TESTS)\n  add_test(NAME lowrank-compare-schemes-full COMMAND ${CMAKE_COMMAND} -E true)\n"
+                "endif()\n")
+    return src
+
+
+with tempfile.TemporaryDirectory() as d:
+    p, tests, v = machine(d, gate_tree(d), "--compiler", "GNU", "--mode", "noMPI", "--gpu", "host", "--debug")
+    lab = v["label"] if v else "x"
+    b = os.path.join(d, "work", "build-" + lab)
+    configured = open(os.path.join(b, "configured_with")).read().split() if os.path.exists(
+        os.path.join(b, "configured_with")) else []
+    check("machine --debug: configure.sh gets DEBUG, label says debug", "DEBUG" in configured and "debug" in lab,
+          "%s %s" % (lab, configured))
+    check("machine --debug GPU=host: planted_44.py runs in the build tree", os.path.exists(os.path.join(b, "planted44_ran")),
+          str(sorted(os.listdir(b)) if os.path.isdir(b) else "")[:300])
+    check("machine --debug GPU=host: gate-planted-44 passed, verdict pass", tests.get("gate-planted-44", {}).get("status") ==
+          "passed" and bool(v) and v["passed"] and p.returncode == 0, (str(tests.get("gate-planted-44")) + p.stdout[-300:]))
+with tempfile.TemporaryDirectory() as d:
+    p, tests, v = machine(d, gate_tree(d, planted44_rc=1), "--compiler", "GNU", "--mode", "noMPI", "--gpu", "host", "--debug")
+    check("machine --debug: a planted defect not caught fails gate-planted-44 and the verdict",
+          tests.get("gate-planted-44", {}).get("status") == "failed" and bool(v) and not v["passed"] and p.returncode == 1,
+          str(tests.get("gate-planted-44"))[:300])
+with tempfile.TemporaryDirectory() as d:
+    p, tests, v = machine(d, gate_tree(d), "--compiler", "GNU", "--mode", "noMPI", "--gpu", "host")
+    check("machine without --debug: no planted_44 run", "gate-planted-44" not in tests, str(sorted(tests))[:300])
+
+with tempfile.TemporaryDirectory() as d:
+    p, tests, v = machine(d, gate_tree(d), "--compiler", "GNU", "--mode", "noMPI", "--gpu", "host", "--stab", "STAB3")
+    lab = v["label"] if v else "x"
+    ref = os.path.join(d, "work", "build-" + lab + "-stabref")
+    configured = open(os.path.join(ref, "configured_with")).read().split() if os.path.exists(
+        os.path.join(ref, "configured_with")) else []
+    check("machine --stab: a default-stabilisation build of the same tree", configured[:2] == ["GNU", "noMPI"]
+          and "STAB3" not in configured and "GPU=host" in configured, str(configured))
+    arg = [open(os.path.join(r, f)).read() for r, _, fs in os.walk(os.path.join(d, "work")) for f in fs if f == "stab_args"]
+    check("machine --stab: compare_stab.py default build against the STAB build", len(arg) == 1 and
+          os.path.join(ref, "Prog", "ALF.out") in arg[0] and os.path.join(d, "work", "build-" + lab, "Prog", "ALF.out") in arg[0],
+          str(arg)[:300])
+    check("machine --stab: gate-compare-stab passed", tests.get("gate-compare-stab", {}).get("status") == "passed"
+          and bool(v) and v["passed"], str(tests.get("gate-compare-stab"))[:300])
+with tempfile.TemporaryDirectory() as d:
+    p, tests, v = machine(d, gate_tree(d, stab_rc=1), "--compiler", "GNU", "--mode", "noMPI", "--stab", "LOG")
+    check("machine --stab: a difference fails gate-compare-stab and the verdict", tests.get("gate-compare-stab", {})
+          .get("status") == "failed" and bool(v) and not v["passed"], str(tests.get("gate-compare-stab"))[:300])
+
+with tempfile.TemporaryDirectory() as d:
+    p, tests, v = machine(d, gate_tree(d), "--compiler", "GNU", "--mode", "noMPI", "--lowrank-full")
+    lab = v["label"] if v else "x"
+    check("machine --lowrank-full: test models added to the build tree", os.path.exists(
+        os.path.join(d, "work", "build-" + lab, "test_models_added")))
+    check("machine --lowrank-full: lowrank-compare-schemes-full is in the ctest", tests.get(
+        "lowrank-compare-schemes-full", {}).get("status") == "passed", str(sorted(tests))[:300])
+
+# ed on a CPU build (--scope cpu, #97): every test of test_specs.yaml, also the projector and continuous-field ones
+with tempfile.TemporaryDirectory() as d:
+    src, exe = ed_tree(d)
+    with open(os.path.join(src, "testsuite", "test_vs_ed", "test_specs.yaml"), "a") as f:
+        f.write("t3:\n  ham_name: \"Hubbard\"\n  ed_energy: -1.5\n  max_sigma: 3\n  max_delta: 0.01\n  sim_dicts:\n"
+                "    - <<: *p\n      Projector: true\n    - <<: *p\n      Projector: true\n      dtau: 0.05\n")
+    open(os.path.join(src, "Scripts_and_Parameters_files", "Start", "parameters"), "a").write("&VAR_X\nProjector = .F.\n/\n")
+    res = os.path.join(d, "results")
+    p = subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "release_gate.py"), "ed",
+                        "--src", src, "--work", os.path.join(d, "work"), "--results", res, "--exe", exe, "--label", "x",
+                        "--scope", "cpu", "--jobs", "3"], capture_output=True, text=True)
+    r = (g.load_results([res]) or [{}])[0] if os.path.isdir(res) else {}
+    check("ed --scope cpu: the projector test runs too, passes", r.get("passed") is True and r.get("ran") is True
+          and "t3: extrapolated" in " ".join(r.get("details", [])), (str(r)[:300] + p.stderr[-300:]))
+
 print("FAILED: %d" % len(FAILED))
 sys.exit(1 if FAILED else 0)
