@@ -1,0 +1,47 @@
+LOCK_TAKEN 1796769287
+FUZZ_RC=1 600 s
+bash: line 5: cd: /home/luis/rg95/probe_nv_base/fuzz/ok_base: No such file or directory
+ONE_RUN 600 s
+ENUM_RC=0 806 s
+ENUMU_RC=0 86 s
+PROBE_DONE
+Traceback (most recent call last):
+  File "/home/luis/rg95/base_nv/testsuite/fuzz/fuzz_inputs.py", line 547, in <module>
+    sys.exit(main())
+             ~~~~^^
+  File "/home/luis/rg95/base_nv/testsuite/fuzz/fuzz_inputs.py", line 512, in main
+    ctx = reference(args.alf, exe, args.work, args, args.hdf5)
+  File "/home/luis/rg95/base_nv/testsuite/fuzz/fuzz_inputs.py", line 478, in reference
+    assert kind == "runs", "reference run %s: %s" % (d, kind)
+           ^^^^^^^^^^^^^^
+AssertionError: reference run /home/luis/rg95/probe_nv_base/fuzz/ref: hang
+ring4_U4_mu03_std      Kin_scal   QMC -3.95968 +- 0.00341  ref -3.96087  z = 0.35
+ring4_U4_mu03_std      Pot_scal   QMC 1.70640 +- 0.00355  ref 1.70383  z = 0.72
+ring4_U4_mu03_std      Part_scal  QMC 4.15089 +- 0.00031  ref 4.15055  z = 1.12
+ring4_U4_mu03_std      Ener_scal  QMC -2.25328 +- 0.00432  ref -2.25704  z = 0.87
+ring4_U4_mu03_delayed  Kin_scal   QMC -3.95968 +- 0.00341  ref -3.96087  z = 0.35
+ring4_U4_mu03_delayed  Pot_scal   QMC 1.70640 +- 0.00355  ref 1.70383  z = 0.72
+ring4_U4_mu03_delayed  Part_scal  QMC 4.15089 +- 0.00031  ref 4.15055  z = 1.12
+ring4_U4_mu03_delayed  Ener_scal  QMC -2.25328 +- 0.00432  ref -2.25704  z = 0.87
+ring4_U4_mu03_submatrix Kin_scal   QMC -3.95968 +- 0.00341  ref -3.96087  z = 0.35
+ring4_U4_mu03_submatrix Pot_scal   QMC 1.70640 +- 0.00355  ref 1.70383  z = 0.72
+ring4_U4_mu03_submatrix Part_scal  QMC 4.15089 +- 0.00031  ref 4.15055  z = 1.12
+ring4_U4_mu03_submatrix Ener_scal  QMC -2.25328 +- 0.00432  ref -2.25704  z = 0.87
+ring4_U2_mu0           Kin_scal   QMC -2.94141 +- 0.00161  ref -2.94179  z = 0.23
+ring4_U2_mu0           Pot_scal   QMC 1.27301 +- 0.00121  ref 1.27218  z = 0.69
+ring4_U2_mu0           Part_scal  QMC 4.00000 +- 0.00000  ref 4.00000  z = 0.00
+ring4_U2_mu0           Ener_scal  QMC -1.66840 +- 0.00174  ref -1.66961  z = 0.70
+atom_U4_mu05           Kin_scal   QMC -1.06081 +- 0.00023  ref -1.06120  z = 1.66
+atom_U4_mu05           Pot_scal   QMC 0.76966 +- 0.00292  ref 0.77452  z = 1.66
+atom_U4_mu05           Part_scal  QMC 2.12163 +- 0.00046  ref 2.12240  z = 1.66
+atom_U4_mu05           Ener_scal  QMC -0.29116 +- 0.00269  ref -0.28667  z = 1.66
+PASS (largest z = 1.66)
+ring4_U4_mu03_std      Kin_scal   QMC -3.93915 +- 0.00516  ref -3.96087  z = 4.21
+ring4_U4_mu03_std      Pot_scal   QMC 1.67753 +- 0.00630  ref 1.70383  z = 4.18
+ring4_U4_mu03_std      Part_scal  QMC 4.14113 +- 0.00054  ref 4.15055  z = 17.52
+ring4_U4_mu03_std      Ener_scal  QMC -2.26163 +- 0.00785  ref -2.25704  z = 0.58
+ring4_U2_mu0           Kin_scal   QMC -2.91953 +- 0.00298  ref -2.94179  z = 7.46
+ring4_U2_mu0           Pot_scal   QMC 1.32062 +- 0.00248  ref 1.27218  z = 19.56
+ring4_U2_mu0           Part_scal  QMC 4.00000 +- 0.00000  ref 4.00000  z = 0.00
+ring4_U2_mu0           Ener_scal  QMC -1.59891 +- 0.00331  ref -1.66961  z = 21.38
+control U: largest z = 21.4 (needs > 4): detected

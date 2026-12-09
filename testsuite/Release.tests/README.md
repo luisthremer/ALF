@@ -35,6 +35,10 @@ its check ran (a planted `ctest` run whose build failed is no evidence). Not run
 - Means are sign-weighted ratios (sum O s / sum s, per file). First 4 bins dropped (warm-up), jackknife over blocks of 4
   bins; the error of each quantity is the largest over block sizes 1, 2, 4, ... with at least 10 blocks, so
   autocorrelation that the block size does not resolve is not hidden.
+- One CPU reference per GPU (KNOWN_ISSUES RG7, ticket #96): every `stats` result names its CPU measurement by its seeds
+  (`cpu_seeds`). The report fails a `stats` result whose CPU measurement is also the reference of another GPU (the GPU of
+  a label is its part before `/` and `-`, so `a30-mpi/Hubbard` may share the reference of `a30/Hubbard`), and one that
+  names none. Run `measure --cpu` once per GPU (labels `gnu-cpu-a30`, `gnu-cpu-max1550`).
 - Comparison: means and covariances only, never bins of one run against bins of another. Quantities without variance in
   both runs must agree to 1e-10 relative. Quantities that are linear combinations of others (density and spin correlation
   of an SU(2) model) are dropped from T² (pivoted Cholesky of the correlation matrix) and listed. T² uses the F
@@ -85,12 +89,19 @@ python3 testsuite/Release.tests/release_gate.py machine --src . --work W --resul
 - A device build (`--gpu nvidia`, `intel`, `amd`) is configured with `REPLAY` (production build that reads the replay
   switch), so the ctest `gpu-replay` runs instead of printing "skipped"; `gpu-state-e2e` (end-to-end) and
   `coverage-matrix` are in the ctest of a GPU build.
+- A device build also gets a CPU reference build (ticket #96): the same source, compiler, mode and STAB, configured
+  without `GPU=` and without `REPLAY` (no device code), in `W/build-<label>-cpuref`, result `build-<label>-cpuref.json`.
+  A planted source patch goes into both builds (the same source).
 - After the ctest the device checks run on the built ALF.out and get their own test files: `device-coverage` (the
-  `coverage` part: 7 models, Ltau 1 and 0, coverage_strict) and `device-stats-<model>` for each model of
-  `--stats-models` (default `Hubbard`; `none` for none): the `measure` part on the device path and on the host path of
-  the same binary (`gpu_disable = .true.`, `measure --host-path`), fresh seeds on both sides, then `compare`. The CPU
-  side is the host path of the same build, not an independent GNU build (the release gate's `stats` uses a GNU build);
-  the 7 models of the release gate take hours on the A30 (Z2_Matter alone 2.6 h, KNOWN_ISSUES RG9).
+  `coverage` part: 7 models, Ltau 1 and 0, coverage_strict) and, for each model of `--stats-models` (default `Hubbard`;
+  `none` for none), one device measurement with fresh seeds compared (`compare`) twice: `device-stats-<model>` against
+  the CPU reference build (`measure --cpu`, label `<label>-cpuref`; result `stats <label>/<model>`) and
+  `device-hostpath-<model>` against the host path of the same binary (`gpu_disable = .true.`, `measure --host-path`;
+  result `stats-hostpath`). The independent reference sees what both paths of the device build share: the planted
+  `gpu-build` (Hubbard U x 1.1 only under `-DALF_GPU`) fails `device-stats-Hubbard` and passes `device-hostpath-Hubbard`.
+  The 7 models of the release gate take hours on the A30 (Z2_Matter alone 2.6 h, KNOWN_ISSUES RG9).
+- Planted source patches of the check `stats` (`device-update`, `gpu-build`) are accepted by `machine --plant`; the
+  `device-stats` result is then marked planted (evidence for the report), the `device-hostpath` result is not.
 
 ```
 python3 testsuite/Release.tests/release_gate.py pack --out alf.tar.gz
@@ -177,20 +188,21 @@ python3 SRC/testsuite/Release.tests/release_gate.py build --src SRC --work W --r
     --config "PGI noMPI GPU=nvidia NO-INTERACTIVE" --setup ". <nvhpc env> && export ALF_GPU_CC=cc80" --ctest --gpu-lock <lock>
 python3 .../release_gate.py coverage --src SRC --work W --results R --label a30 --exe W/build-a30/Prog/ALF.out --gpu-lock <lock>
 python3 .../release_gate.py measure  --src SRC --work W --results R --label a30 --model Hubbard --exe ... --gpu-lock <lock>
-python3 .../release_gate.py measure  --src SRC --work W --results R --label gnu-cpu --model Hubbard --exe ... --cpu
-python3 .../release_gate.py compare  --gpu R/measure-a30-Hubbard.json.m --cpu R/measure-gnu-cpu-Hubbard.json.m --results R
+python3 .../release_gate.py measure  --src SRC --work W --results R --label gnu-cpu-a30 --model Hubbard --exe ... --cpu
+python3 .../release_gate.py compare  --gpu R/measure-a30-Hubbard.json.m --cpu R/measure-gnu-cpu-a30-Hubbard.json.m --results R
 python3 .../release_gate.py ed       --src SRC --work W --results R --label a30 --exe ... --gpu-lock <lock>
 python3 .../release_gate.py clean    --tree <checkout of the release branch> --label branch --results R
 python3 .../release_gate.py report R_all/ --out GATE_REPORT.md
 ```
 
 MPI and STAB variants: build with the variant's configure line (label `a30-mpi`, `a30-stab3`, `a30-log`), then
-`measure --model Hubbard --label a30-mpi --mpiexec "mpiexec -n 2"` and `compare` against the default CPU measurement.
+`measure --model Hubbard --label a30-mpi --mpiexec "mpiexec -n 2"` and `compare` against the CPU measurement of that GPU (`gnu-cpu-a30`).
 
 Planted defects (`--plant ID`, the result is marked and counts only as evidence): `syntax` and `cpu-weight` (source
 patches, `build`), `no-exact` and `skip-test` (`build --ctest` or `machine`), `global-moves` (`coverage`), `host-backend` (`coverage` with a GPU=host
 build), `shift-coupling` and `stale-seeds` (`measure`), `device-update` (source patch of the device local update,
-`build`, then `measure` with that build), `ed-shift-U` (`ed`), `process-file` (`clean`).
+`build`, then `measure` with that build, or `machine`), `gpu-build` (source patch, `machine` on a device machine:
+seen by `device-stats-Hubbard` only), `ed-shift-U` (`ed`), `process-file` (`clean`).
 
 Self-test of the statistics, the spec reader, the decision and the `machine` command (on a stand-in source tree): `release_gate_selftest.py` (ctest `release-gate-selftest`).
 
