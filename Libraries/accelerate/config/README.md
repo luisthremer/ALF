@@ -60,6 +60,14 @@ The GPU tuning switches are settings of the acceleration file. Experimental (the
 group kernels instead of two dense products; faster only at large N, ticket #57), `sycl_asyncblk`,
 `sycl_blkfuse`, `sycl_blkpf`, `sycl_obscorr`, `hip_qr`, `hip_async`, `shm_chunk_gb`, `gpu_vxb_host` (below).
 
+`gpu_fuse_n` (ticket #154, integer, default 32, experimental; 0 = off): for `Ndim <= gpu_fuse_n` the device path runs chains
+of small kernels as one target region each, because a kernel start costs more than the work of a small matrix: the slices
+of a stabilisation interval (`gpu_wrapur_slices` / `gpu_wrapul_slices`), all hopping groups of a product, the hopping of
+`propagate_slice`, the operator wrap and forces of a Langevin slice, the steps of `dev_decompose` and of CGR between the
+library calls, the reset and copy of a UDV slot. Same element operations in the same order (one thread per column / row,
+or one serial region); with gfortran GPU=host the output files are byte-identical to the per-kernel path. A chain is fused
+only where no backend kernel of the kernel table replaces one of its kernels. Not measured on a GPU yet.
+
 `gpu_vxb_host` (ticket #56, text, default empty = off): a list of Hamiltonian names (`ham_name`, separated by commas or
 blanks, any case), for example `gpu_vxb_host = "tV, Kondo"`. For a model it names, and only where the device vertex blocks
 are active (N_FL = 1, `Sequential_scheme = "auto"`), the vertex chain of each block runs on one host core instead of the
