@@ -42,6 +42,7 @@
     Module comm_mod
 #ifdef MPI
       Use mpi
+      Use runtime_error_mod, only: alf_exit
 #endif
       Implicit none
       private
@@ -462,7 +463,7 @@
 #ifdef MPI
         Integer :: ierr
         call MPI_Abort(comm, code, ierr)
-        error stop code   ! MPI_Abort may return (MPICH 5.0.1, #112): never go on
+        call alf_exit(code)   ! MPI_Abort may return (MPICH 5.0.1, #112): never go on
 #endif
       end Subroutine comm_abort
 

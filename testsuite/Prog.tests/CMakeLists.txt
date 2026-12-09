@@ -361,9 +361,17 @@ else()
   foreach(case plain checkerboard plain:vorder plain:vsign checkerboard:vorder checkerboard:torder checkerboard:vsign)
     string(REPLACE ":" ";" case_args "${case}")
     string(REPLACE ":" "-control-" case_name "${case}")
-    add_test(NAME 71-wrap-dense-${case_name} COMMAND 71-wrap-dense ${case_args})   # no MPI call (as 67)
+    if("${FLAG_LIST}" MATCHES "-DMPI")   # MPI builds call MPI_Init (#112): start with mpiexec (an nvhpc Open MPI singleton fails)
+      add_test(NAME 71-wrap-dense-${case_name}
+        COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 1 ${MPIEXEC_PREFLAGS}
+          $<TARGET_FILE:71-wrap-dense> ${MPIEXEC_POSTFLAGS} ${case_args})
+      set(wd_env "OMP_NUM_THREADS=1;FI_PROVIDER=tcp")   # KNOWN_ISSUES TU98-1, as 72-ham-weights
+    else()
+      add_test(NAME 71-wrap-dense-${case_name} COMMAND 71-wrap-dense ${case_args})
+      set(wd_env "OMP_NUM_THREADS=1")
+    endif()
     set_tests_properties(71-wrap-dense-${case_name} PROPERTIES PASS_REGULAR_EXPRESSION "PASS: 71-wrap-dense"
-      ENVIRONMENT "OMP_NUM_THREADS=1" TIMEOUT 60)
+      ENVIRONMENT "${wd_env}" TIMEOUT 60)
   endforeach()
 
   # Ticket #100 of spec #82: the time-displaced pass TAU_M against the U = 0 closed form (case free) and a dense reference

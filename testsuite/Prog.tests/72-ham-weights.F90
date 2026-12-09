@@ -570,6 +570,13 @@ contains
 
   ! ===================================================================== geometry
 
+  ! Euclidean length. Not the norm2 intrinsic: the nvfortran runtime stops with
+  ! "Unsupported type ... for norm2" here (PGI 24.9 in CI, nvhpc 25.5/26.11, KNOWN_ISSUES MG8).
+  Real (Kind=dp) pure function vlen(x)
+    Real (Kind=dp), intent(in) :: x(:)
+    vlen = sqrt(sum(x*x))
+  end function vlen
+
   Function min_image(i, j) result(r)
     Integer, intent(in) :: i, j
     Real (Kind=dp) :: r(3), x(3), best
@@ -579,8 +586,8 @@ contains
        Do n2 = -2, 2
           x = pos(j,:) - pos(i,:)
           x(1:2) = x(1:2) + n1*Lt%L1_p(1:2) + n2*Lt%L2_p(1:2)
-          If (norm2(x) < best - 1.d-10) then
-             best = norm2(x); r = x
+          If (vlen(x) < best - 1.d-10) then
+             best = vlen(x); r = x
           endif
        Enddo
     Enddo
@@ -588,7 +595,7 @@ contains
 
   Real (Kind=dp) function dist(i, j)
     Integer, intent(in) :: i, j
-    dist = norm2(min_image(i, j))
+    dist = vlen(min_image(i, j))
   end function dist
 
   Integer function layer(i)
@@ -602,14 +609,14 @@ contains
     Integer, intent(in) :: i, j
     Real (Kind=dp) :: r(3)
     r = min_image(i, j)
-    is_nn = abs(r(3)) < 1.d-8 .and. abs(norm2(r) - dnn()) < 1.d-8
+    is_nn = abs(r(3)) < 1.d-8 .and. abs(vlen(r) - dnn()) < 1.d-8
   end function is_nn
 
   Logical function is_perp(i, j)
     Integer, intent(in) :: i, j
     Real (Kind=dp) :: r(3)
     r = min_image(i, j)
-    is_perp = norm2(r(1:2)) < 1.d-8 .and. abs(abs(r(3)) - 1.d0) < 1.d-8
+    is_perp = vlen(r(1:2)) < 1.d-8 .and. abs(abs(r(3)) - 1.d0) < 1.d-8
   end function is_perp
 
   Real (Kind=dp) function dnn()
@@ -618,7 +625,7 @@ contains
     dnn = huge(1.d0)
     Do j = 2, Nd
        r = min_image(1, j)
-       If (abs(r(3)) < 1.d-8) dnn = min(dnn, norm2(r))
+       If (abs(r(3)) < 1.d-8) dnn = min(dnn, vlen(r))
     Enddo
   end function dnn
 
@@ -640,7 +647,7 @@ contains
     w = 0.d0; w(1:2) = d1*Lt%a1_p(1:2) + d2*Lt%a2_p(1:2)
     Do j = 1, Nd
        r = min_image(i, j)
-       If (norm2(r - w) < 1.d-8) then
+       If (vlen(r - w) < 1.d-8) then
           site_at = j; return
        endif
     Enddo
