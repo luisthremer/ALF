@@ -1768,6 +1768,7 @@ Contains
        if (nw /= 1) call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)   ! walker groups: ticket #31
        do nf_eff = 1, N_FL_eff
           nf = Calc_Fl_map(nf_eff)
+          if (hop_two(G_d(1,1,nf), n, nf, dir)) cycle
           if (dir > 0) then
              call gpu_mmthr   (G_d(1,1,nf), n, n, nf, t)
              call gpu_mmthl_m1(G_d(1,1,nf), n, n, nf, t)
@@ -1781,6 +1782,7 @@ Contains
     do iw = 1, nw
        do nf_eff = 1, N_FL_eff
           nf = Calc_Fl_map(nf_eff)
+          if (hop_two(G(1,1,nf,iw), n, nf, dir)) cycle
           if (dir > 0) then
              call gpu_mmthr   (G(1,1,nf,iw), n, n, nf, t)
              call gpu_mmthl_m1(G(1,1,nf,iw), n, n, nf, t)
@@ -1791,6 +1793,69 @@ Contains
        enddo
     enddo
   end subroutine gpu_propagate_slice
+
+!> Ticket #154: the hopping of propagate_slice on one flavour of G (n x n) in one serial region for small N: dir = +1
+!> mmthr then mmthl_m1, dir = -1 mmthl then mmthr_m1, with the element bodies of the group kernels in their order.  Returns
+!> .false. (nothing done) when the conditions of the per-group path with fusion are not met (fuse_cols_ok without operators:
+!> no time-dependent or dense element, no Hd, no native kernel, no fault injection).
+  Logical function hop_two(M, n, nf, dir)
+    Implicit none
+    Integer, intent(in) :: n, nf, dir
+    Complex (Kind=Kind(0.d0)), intent(inout) :: M(n,n)
+    Integer :: ga, gb
+    hop_two = .false.
+    if (.not. gpu_fuse_on() .or. td_any .or. hop_big(nf) .or. fault_order .or. gpu_hopd_on()) return
+    if (associated(kn_cb_left) .or. associated(kn_cb_right)) return
+    ga = hop_gstart(nf); gb = hop_gstart(nf+1) - 1
+    if (gb < ga .or. n <= 0) return
+    if (dir > 0) then
+       call k_hop_two(M, n, gb, ga, -1, 1, .true., gb, ga, -1, 2)       ! mmthr (left, desc), mmthl_m1 (right, desc)
+    else
+       call k_hop_two(M, n, ga, gb, 1, 1, .false., ga, gb, 1, 2)        ! mmthl (right, asc), mmthr_m1 (left, asc)
+    endif
+    gpu_n_launch = gpu_n_launch + 1
+    hop_two = .true.
+  end function hop_two
+
+!> Ticket #154: two hopping products on M (n x n) in one serial region: groups f1..l1 (step s1) of matrix k1 from the left
+!> (left1) or right, then groups f2..l2 of matrix k2 from the other side.
+  Subroutine k_hop_two(M, n, f1, l1, s1, k1, left1, f2, l2, s2, k2)
+    Implicit none
+    Integer, intent(in) :: n, f1, l1, s1, k1, f2, l2, s2, k2
+    Logical, intent(in) :: left1
+    Complex (Kind=Kind(0.d0)), intent(inout) :: M(n,n)
+    Integer :: j, g, e, pass
+    Logical :: left
+    !$omp target
+    do pass = 1, 2
+       left = left1
+       if (pass == 2) left = .not. left1
+       do j = 1, n
+          if (pass == 1) then
+             do g = f1, l1, s1
+                do e = hop_gptr(g), hop_gptr(g+1) - 1
+                   if (left) then
+                      call el_left_d(M, n, j, j, e, k1, hop_meta, hop_P, hop_Rval, hop_Cval)
+                   else
+                      call el_right_d(M, n, j, j, 1, e, k1, hop_meta, hop_P, hop_Rval, hop_Cval)
+                   endif
+                enddo
+             enddo
+          else
+             do g = f2, l2, s2
+                do e = hop_gptr(g), hop_gptr(g+1) - 1
+                   if (left) then
+                      call el_left_d(M, n, j, j, e, k2, hop_meta, hop_P, hop_Rval, hop_Cval)
+                   else
+                      call el_right_d(M, n, j, j, 1, e, k2, hop_meta, hop_P, hop_Rval, hop_Cval)
+                   endif
+                enddo
+             enddo
+          endif
+       enddo
+    enddo
+    !$omp end target
+  end subroutine k_hop_two
 
 !> WRAPGRUP without updates: G = B(ntau+1) G B(ntau+1)^-1  (mmthr, mmthl_m1, then Op_Wrapup N_Type 1 for n = 1..N_op)
   Subroutine gpu_wrapgr_up(G, ld, nf, ntau)

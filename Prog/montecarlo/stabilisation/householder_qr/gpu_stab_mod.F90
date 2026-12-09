@@ -1525,6 +1525,21 @@ Contains
     if (.not. s_proj .and. .not. (Control_Is_Finite(real(phase)) .and. Control_Is_Finite(aimag(phase)))) call h2_overflow_stop(nfe)
 #endif
     call Control_Check_Phase(phase)
+    if (sess .and. with_prec .and. fuse_stab() .and. .not. associated(kn_prec)) then
+       ! ticket #154: the new G into G_d and the precision numbers (k_prec) in one region
+       call k_cgr_end(n, st_Gn, G_d(1,1,nf), st_Gt, st_r, st_pw)
+       g_dev_ok(nf) = .true.
+       g_host_ok(nf) = .false.
+       call Sync_to_host_r('precision numbers', 4, st_r(4))
+       xmax = st_r(4); xsum = st_r(5); nna = nint(st_r(6)); nnb = nint(st_r(7))
+       if (present(chk)) then
+          chk%xmax = xmax; chk%xsum = xsum; chk%n_bad_new = nna; chk%n_bad_old = nnb
+       else
+          call Control_PrecisionG_vals(xmax, xsum, nna, nnb, n)
+       endif
+       call st_toc(ST_CGR)
+       return
+    endif
     if (sess) then
        ! the new G becomes the device Green function (device to device)
        !$omp target teams distribute parallel do collapse(2) OMP_TARGET_TL
@@ -1577,6 +1592,19 @@ Contains
     ! RHS = U_R^dagger U_L  (sA),  T = V_R V_L  (sB)
     call la_zgemm('C', 'N', n, n, n, z1, udw_U(1,1,2,nfe), n, udw_U(1,1,1,nfe), n, z0, sA, n)
     call la_zgemm('N', 'N', n, n, n, z1, udw_V(1,1,2,nfe), n, udw_V(1,1,1,nfe), n, z0, sB, n)
+#if !(defined(STABLOG) || defined(STAB3))
+    if (cgr_mode == 0 .and. fuse_stab() .and. .not. associated(kn_tpup)) then
+       ! ticket #154: k_tpup, the tracked phase (k_det_phase_u) and T^dagger (nvar 2) in one region
+       if (.not. (w_det_ok(1,nfe) .and. w_det_ok(2,nfe))) call untracked_fail(nfe)
+       call k_cgr_pre(n, sB, sA, udw_D(1,2,nfe), udw_D(1,1,nfe), udw_det(1,nfe), st_c, merge(1, 0, fault == 4), nvar, sC)
+       if (nvar == 1) then
+          call cgr_solve(nfe, nvar, sB, z1, .true.)
+       else
+          call cgr_solve(nfe, nvar, sC, z1, .true.)
+       endif
+       return
+    endif
+#endif
 #if defined(STABLOG)
     call k_tpup_log(n, sB, sA, udw_L(1,2,nfe), udw_L(1,1,nfe))
 #elif defined(STAB3)
@@ -1671,7 +1699,7 @@ Contains
     Logical, intent(in) :: devph
     Integer :: n, sgn, info
     Complex (Kind=Kind(0.d0)) :: ph1
-    Logical :: bgs
+    Logical :: bgs, fz
 
     n = s_N
     bgs = .false.
@@ -1703,12 +1731,24 @@ Contains
     call fault_perm()
     if (bgs) call k_zero_c(n, st_tau)                     ! no reflectors: det(H_i) = 1 in k_cgr_phase, det(Q) enters below
 #endif
-    call k_diagabs(n, T, n, st_Dl)
-    call k_divrows(n, T, n, st_Dl)
     ph1 = z1
     call Pivot_phase(ph1, st_ipvt, n)
     sgn = nint(real(ph1))
-    call k_cgr_phase(n, T, n, st_tau, st_c, nvar, sgn, merge(1, 0, fault == 2), ph0, merge(1, 0, devph))
+    fz = (.not. bgs) .and. fuse_stab() .and. .not. (associated(kn_cgr_phase) .or. associated(kn_ct))
+    if (fz) then
+       ! ticket #154: k_diagabs, k_divrows, k_cgr_phase and the right-hand side (k_ct / k_copy_c below) in one region
+       if (nvar == 1) then
+          call k_cgr_mid(n, T, st_Dl, st_tau, st_c, nvar, sgn, merge(1, 0, fault == 2), ph0, merge(1, 0, devph), &
+               &         udw_U(1,1,2,nfe), sA)
+       else
+          call k_cgr_mid(n, T, st_Dl, st_tau, st_c, nvar, sgn, merge(1, 0, fault == 2), ph0, merge(1, 0, devph), &
+               &         udw_U(1,1,1,nfe), sA)
+       endif
+    else
+       call k_diagabs(n, T, n, st_Dl)
+       call k_divrows(n, T, n, st_Dl)
+       call k_cgr_phase(n, T, n, st_tau, st_c, nvar, sgn, merge(1, 0, fault == 2), ph0, merge(1, 0, devph))
+    endif
 #if !(defined(STABLOG) || defined(STAB3))
     if (bgs) then
        call k_mul_cgr_det(st_c, nvar)                     ! cs(3) = cs(3) * det(Q) (nvar 1) or conj(det(Q)) (nvar 2)
@@ -1722,7 +1762,7 @@ Contains
     endif
 #endif
     if (nvar == 1) then
-       call k_ct(n, udw_U(1,1,2,nfe), n, sA, n)             ! RHS = U_R^dagger
+       if (.not. fz) call k_ct(n, udw_U(1,1,2,nfe), n, sA, n)   ! RHS = U_R^dagger
 #if defined(STABLOG)
        call k_rowscale_log(n, sA, n, udw_L(1,2,nfe))
 #elif defined(STAB3)
@@ -1739,7 +1779,7 @@ Contains
 #endif
        call la_zgemm('N', 'N', n, n, n, z1, udw_U(1,1,1,nfe), n, sC, n, z0, st_Gn, n)
     else
-       call k_copy_c(n*n, udw_U(1,1,1,nfe), sA)              ! RHS = U_L
+       if (.not. fz) call k_copy_c(n*n, udw_U(1,1,1,nfe), sA)   ! RHS = U_L
 #if defined(STABLOG)
        call k_colscale_log(n, sA, n, udw_L(1,1,nfe))
 #elif defined(STAB3)
@@ -2462,6 +2502,140 @@ Contains
     enddo
   end subroutine k_perm_vec
 #endif
+
+#if !(defined(STABLOG) || defined(STAB3))
+!> Ticket #154 (fuse_stab, default STAB, tracked phase): the part of dev_cgr between the GEMMs and the QR in one serial region:
+!> T = Dr T Dl + R (k_tpup), cs(7) = tracked phase conj(det)/|det|, det = conj(dw(2)) dw(1) (k_det_phase_u; bad = 1 flips it) and,
+!> for nvar = 2, Tc = T^dagger (k_ct).  Same element operations in the same order as the kernels.
+  Subroutine k_cgr_pre(n, T, R, Dr, Dl, dw, cs, bad, nvar, Tc)
+    Implicit none
+    Integer, intent(in) :: n, bad, nvar
+    Complex (Kind=Kind(0.d0)), intent(inout) :: T(n,n), cs(8), Tc(n,n)
+    Complex (Kind=Kind(0.d0)), intent(in) :: R(n,n), Dr(n), Dl(n), dw(2)
+    Integer :: i, j
+    Complex (Kind=Kind(0.d0)) :: det
+    !$omp target
+    do j = 1, n
+       do i = 1, n
+          T(i,j) = Dr(i) * T(i,j) * Dl(j)
+          T(i,j) = T(i,j) + R(i,j)
+       enddo
+    enddo
+    det = conjg(conjg(dw(2))*dw(1))
+    det = det/abs(det)
+    if (bad == 1) det = -det
+    cs(7) = det
+    if (nvar == 2) then
+       do j = 1, n
+          do i = 1, n
+             Tc(i,j) = conjg(T(j,i))
+          enddo
+       enddo
+    endif
+    !$omp end target
+  end subroutine k_cgr_pre
+#endif
+
+!> Ticket #154 (fuse_stab): the part of cgr_solve after the QR in one serial region: Dl = |R_ii| (k_diagabs), R scaled (k_divrows),
+!> cs(3) = the CGR phase (k_cgr_phase, arguments as there) and the right-hand side B = Us^dagger (nvar 1, k_ct of U_R) or Us
+!> (nvar 2, k_copy_c of U_L).
+  Subroutine k_cgr_mid(n, T, Dl, tau, cs, nvar, sgn, bad, ph0, dev, Us, B)
+    Implicit none
+    Integer, intent(in) :: n, nvar, sgn, bad, dev
+    Complex (Kind=Kind(0.d0)), intent(inout) :: T(n,n), Dl(n), cs(8), B(n,n)
+    Complex (Kind=Kind(0.d0)), intent(in) :: tau(n), Us(n,n)
+    Complex (Kind=Kind(0.d0)), intent(in) :: ph0
+    Complex (Kind=Kind(0.d0)) :: ph, z
+    Real (Kind=Kind(0.d0)) :: x
+    Integer :: i, j
+    ! map(to:) of ph0: as k_cgr_phase (KNOWN_ISSUES G5)
+    !$omp target map(to: ph0)
+    do i = 1, n
+       Dl(i) = cmplx(abs(T(i,i)), 0.d0, kind(0.d0))
+    enddo
+    do j = 1, n
+       do i = 1, n
+          if (j >= i) T(i,j) = div_re(T(i,j), Dl(i))
+       enddo
+    enddo
+    if (dev == 1) then
+       ph = cs(7)
+    else
+       ph = ph0
+    endif
+    if (sgn < 0) ph = -ph
+    do i = 1, n
+       z = tau(i)
+       if (nvar == 1) then
+          ph = ph * T(i,i)/abs(T(i,i))
+       else
+          ph = ph * conjg(T(i,i))/abs(T(i,i))
+          z = conjg(z)
+       endif
+       if (z /= cmplx(0.d0, 0.d0, kind(0.d0))) then
+          x = abs(z)
+          z = 1.d0 - 2.d0 * (z/x) * (real(z)/x)
+          ph = ph * z/abs(z)
+       endif
+    enddo
+    if (bad == 1) ph = -ph
+    cs(3) = ph
+    do j = 1, n
+       do i = 1, n
+          if (nvar == 1) then
+             B(i,j) = conjg(Us(j,i))
+          else
+             B(i,j) = Us(i,j)
+          endif
+       enddo
+    enddo
+    !$omp end target
+  end subroutine k_cgr_mid
+
+!> Ticket #154 (fuse_stab): the end of gpu_stab_cgr (lazy, with precision check) in one serial region: Gd = Gn, then the
+!> precision numbers of k_prec (r(4) max |Gn - Gt|, r(5) the sum in k_prec's order: column sums pw(j), added in order,
+!> r(6), r(7) the non-finite entries of Gn, Gt).
+  Subroutine k_cgr_end(n, Gn, Gd, Gt, r, pw)
+    Implicit none
+    Integer, intent(in) :: n
+    Complex (Kind=Kind(0.d0)), intent(in) :: Gn(n,n), Gt(n,n)
+    Complex (Kind=Kind(0.d0)), intent(inout) :: Gd(n,n)
+    Real (Kind=Kind(0.d0)), intent(inout) :: r(16), pw(n)
+    Integer :: i, j, na, nb
+    Real (Kind=Kind(0.d0)) :: xm, xs, d, cs
+    Logical :: fa, fb
+    !$omp target
+    do j = 1, n
+       do i = 1, n
+          Gd(i,j) = Gn(i,j)
+       enddo
+    enddo
+    xm = 0.d0; na = 0; nb = 0
+    do j = 1, n
+       cs = 0.d0
+       do i = 1, n
+          fa = is_nonfinite(real(Gn(i,j))) .or. is_nonfinite(aimag(Gn(i,j)))
+          fb = is_nonfinite(real(Gt(i,j))) .or. is_nonfinite(aimag(Gt(i,j)))
+          if (fa) na = na + 1
+          if (fb) nb = nb + 1
+          if (.not. (fa .or. fb)) then
+             d = abs(Gn(i,j) - Gt(i,j))
+             cs = cs + d
+             xm = max(xm, d)
+          endif
+       enddo
+       pw(j) = cs
+    enddo
+    xs = 0.d0
+    do j = 1, n
+       xs = xs + pw(j)
+    enddo
+    r(5) = xs
+    r(4) = xm
+    r(6) = real(na, kind(0.d0))
+    r(7) = real(nb, kind(0.d0))
+    !$omp end target
+  end subroutine k_cgr_end
 
   ! B(i,j) = conjg(A(j,i))
   Subroutine k_ct(n, A, lda, B, ldb)
