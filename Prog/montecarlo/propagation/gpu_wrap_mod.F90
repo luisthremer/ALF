@@ -94,16 +94,17 @@ Module gpu_wrap_mod
   Private
   Public :: gpu_mmthr, gpu_mmthr_m1, gpu_mmthlc, gpu_mmthl, gpu_mmthl_m1, gpu_symm, gpu_symm_copy, gpu_symm_build, gpu_symm_td
   Public :: gpu_mmthr_d, gpu_mmthl_m1_d, gpu_mmthl_d, gpu_mmthr_m1_d, gpu_hopd_on
-  Public :: gpu_Vop_R, gpu_Vop_L, gpu_Vop_wrap, gpu_Vslice_R, gpu_Vslice_L, gpu_Vwrap_all, k_nd_rows, gpu_nd_wrap_seg, nd_work, nd_factors
+  Public :: gpu_Vop_R, gpu_Vop_L, gpu_Vop_wrap, gpu_Vslice_R, gpu_Vslice_L, gpu_Vwrap_all, k_nd_rows, gpu_nd_wrap_seg, nd_work, nd_factors, nd_rows_d, nd_cols_d
   Public :: gpu_wrapur_slices, gpu_wrapul_slices, gpu_wrapgr_up, gpu_wrapgr_do, gpu_propagate_slice
   Public :: gpu_wrap_hook, gpu_wrap_selftest
-  Public :: gpu_dense_left_mode, gpu_tl, gpu_tr, gpu_vb, gpu_n_launch, gpu_n_lib, Wrap_declare_settings
+  Public :: gpu_dense_left_mode, gpu_tl, gpu_tr, gpu_vb, gpu_n_launch, gpu_n_lib, Wrap_declare_settings, gpu_fuse_n, gpu_fuse_on
 
   Integer, Save :: gpu_dense_left_mode = 0     ! 0 auto (v1 for nd <= 400, else v2), 1 complex copy + ZGEMM, 2 transposes + DGEMM (measured, ticket 204)
   Integer(int64), Save :: gpu_n_launch = 0, gpu_n_lib = 0    ! counters: target-region launches / linalg_mod calls issued here
   Logical, Save :: fault_order = .false.
   Integer, Save :: gpu_tl = 1, gpu_tr = 2   ! columns (left) / rows (right) per thread of the per-group kernels (tuned on the A30)
   Integer, Save :: gpu_vb = 8                 ! columns/rows per thread of the fused Op_V slice kernels
+  Integer, Save :: gpu_fuse_n = 0             ! ticket #154: chains of small kernels run as one target region for Ndim <= gpu_fuse_n
   Complex (Kind=Kind(0.d0)), Parameter :: z1 = (1.d0, 0.d0), z0 = (0.d0, 0.d0)
 
   Integer, parameter :: HOPD_NMAX = 800
@@ -430,7 +431,10 @@ Contains
     else
        first = ga; last = gb; step = 1
     endif
-    if (.not. hop_big(nf)) then
+    if (.not. hop_big(nf) .and. gb > ga .and. gpu_fuse_on() .and. .not. associated(kn_cb_left)) then
+       call k_hop_all(M, ld, ncol, ncol, first, last, step, k, .true.)      ! ticket #154: all groups in one launch
+       gpu_n_launch = gpu_n_launch + 1
+    elseif (.not. hop_big(nf)) then
        do g = first, last, step
           call k_cb_left_g(M, ld, ncol, g, k, gpu_tl)
           gpu_n_launch = gpu_n_launch + 1
@@ -465,7 +469,10 @@ Contains
     else
        first = ga; last = gb; step = 1
     endif
-    if (.not. hop_big(nf)) then
+    if (.not. hop_big(nf) .and. gb > ga .and. gpu_fuse_on() .and. .not. associated(kn_cb_right)) then
+       call k_hop_all(M, ld, Ndim, nrow, first, last, step, k, .false.)     ! ticket #154: all groups in one launch
+       gpu_n_launch = gpu_n_launch + 1
+    elseif (.not. hop_big(nf)) then
        do g = first, last, step
           call k_cb_right_g(M, ld, nrow, g, k, gpu_tr)
           gpu_n_launch = gpu_n_launch + 1
@@ -714,6 +721,30 @@ Contains
        enddo
     enddo
   end subroutine k_cb_right_g
+
+!> Ticket #154 (small N, gpu_fuse_on): the groups first, first+step, .., last of matrix k in one launch, from the left
+!> (left: M <- A M, n = nc = columns of M) or from the right (M <- M A, n = rows, nc = Ndim).  A left product acts on every column on its own
+!> and a right product on every row, so one thread per column / row applies all groups in order with the element bodies of
+!> k_cb_left_g / k_cb_right_g: the result of the per-group launches, bit for bit.
+  Subroutine k_hop_all(M, ld, nc, n, first, last, step, k, left)
+    Implicit none
+    Integer, intent(in) :: ld, nc, n, first, last, step, k
+    Logical, intent(in) :: left
+    Complex (Kind=Kind(0.d0)), intent(inout) :: M(ld,nc)
+    Integer :: j, g, e
+    !$omp target teams distribute parallel do private(g, e) OMP_TARGET_TL
+    do j = 1, n
+       do g = first, last, step
+          do e = hop_gptr(g), hop_gptr(g+1) - 1
+             if (left) then
+                call el_left_d(M, ld, j, j, e, k, hop_meta, hop_P, hop_Rval, hop_Cval)
+             else
+                call el_right_d(M, ld, j, j, 1, e, k, hop_meta, hop_P, hop_Rval, hop_Cval)
+             endif
+          enddo
+       enddo
+    enddo
+  end subroutine k_hop_all
 
 !--------------------------------------------------------------------
 !  Dense elements
@@ -1164,75 +1195,104 @@ Contains
     Implicit none
     Integer, intent(in) :: ld, ncol, nf, t, na, nb, mode, sf, tw
     Complex (Kind=Kind(0.d0)), intent(inout) :: M(ld,ncol)
-    Integer :: j, n, i, l, N1, po, s, mt(5)
-    Complex (Kind=Kind(0.d0)) :: z(V_NMAX), zk(V_NMAX), acc
+    Integer :: j, n, ldm, nop, ldn, ldg
     if (associated(kn_nd)) then
        call kn_nd(.true., M, ld, ncol, nf, t, na, nb, mode, sf, tw, size(V_meta,1), size(V_meta,2), size(nsigma_d,1), &
             & size(V_g,1), V_meta, V_type, V_g, V_E, V_phi4, nsigma_d, V_P, V_M, V_U, V_exp)
        return
     endif
-    !$omp target teams distribute parallel do collapse(2) private(i, l, N1, po, s, mt, z, zk, acc) OMP_TARGET_TL
+    ldm = size(V_meta,1); nop = size(V_meta,2); ldn = size(nsigma_d,1); ldg = size(V_g,1)
+    !$omp target teams distribute parallel do collapse(2) OMP_TARGET_TL
     do j = 1, ncol
        do n = na, nb
-          if (.not. (mode <= 3 .and. V_meta(4,n,nf) == 1)) then
-             N1 = V_meta(1,n,nf); po = V_meta(2,n,nf)
-             mt(1) = N1; mt(2) = V_meta(3,n,nf); mt(3) = V_meta(7,n,nf); mt(4) = V_meta(8,n,nf); mt(5) = V_type(n)
-             call nd_factors(N1, mt(5), V_g(n,nf), V_E(po+1), V_phi4, nsigma_d(n,t), mode, sf, s, zk)
-             do l = 1, N1
-                z(l) = M(V_P(po+l), j)
-             enddo
-             do i = 1, N1
-                if (tw == 0) then
-                   acc = nd_work(mt, mode, s, i, 1, zk, V_M, V_U, V_exp) * z(1)
-                   do l = 2, N1
-                      acc = acc + nd_work(mt, mode, s, i, l, zk, V_M, V_U, V_exp) * z(l)
-                   enddo
-                else
-                   acc = nd_work(mt, mode, s, 1, i, zk, V_M, V_U, V_exp) * z(1)
-                   do l = 2, N1
-                      acc = acc + nd_work(mt, mode, s, l, i, zk, V_M, V_U, V_exp) * z(l)
-                   enddo
-                endif
-                M(V_P(po+i), j) = acc
-             enddo
-          endif
+          call nd_rows_d(M, ld, j, n, nf, t, mode, sf, tw, ldm, nop, ldn, ldg, V_meta, V_type, V_g, V_E, V_phi4, nsigma_d, &
+               & V_P, V_M, V_U, V_exp)
        enddo
     enddo
   end subroutine k_nd_rows
+
+!> Body of k_nd_rows for column j and operator n (device routine; arrays passed explicitly as for el_left_d, ldm, nop, ldn,
+!> ldg = leading sizes of V_meta, nsigma_d, V_g): rows P of M(:,j) <- WORK M(P,j).  Also the operator step of k_wrap_range.
+  Subroutine nd_rows_d(M, ld, j, n, nf, t, mode, sf, tw, ldm, nop, ldn, ldg, Vmeta, Vtype, Vg, VE, ph4, nsig, VP, VM, VU, Vx)
+    Implicit none
+    !$omp declare target
+    Integer, intent(in) :: ld, j, n, nf, t, mode, sf, tw, ldm, nop, ldn, ldg
+    Integer, intent(in) :: Vmeta(ldm,nop,*), Vtype(*), VP(*)
+    Complex (Kind=Kind(0.d0)), intent(in) :: Vg(ldg,*), nsig(ldn,*), VM(*), VU(*), Vx(*)
+    Real (Kind=Kind(0.d0)), intent(in) :: VE(*), ph4(-2:2)
+    Complex (Kind=Kind(0.d0)), intent(inout) :: M(ld,*)
+    Integer :: i, l, N1, po, s, mt(5)
+    Complex (Kind=Kind(0.d0)) :: z(V_NMAX), zk(V_NMAX), acc
+    if (mode <= 3 .and. Vmeta(4,n,nf) == 1) return
+    N1 = Vmeta(1,n,nf); po = Vmeta(2,n,nf)
+    mt(1) = N1; mt(2) = Vmeta(3,n,nf); mt(3) = Vmeta(7,n,nf); mt(4) = Vmeta(8,n,nf); mt(5) = Vtype(n)
+    call nd_factors(N1, mt(5), Vg(n,nf), VE(po+1), ph4, nsig(n,t), mode, sf, s, zk)
+    do l = 1, N1
+       z(l) = M(VP(po+l), j)
+    enddo
+    do i = 1, N1
+       if (tw == 0) then
+          acc = nd_work(mt, mode, s, i, 1, zk, VM, VU, Vx) * z(1)
+          do l = 2, N1
+             acc = acc + nd_work(mt, mode, s, i, l, zk, VM, VU, Vx) * z(l)
+          enddo
+       else
+          acc = nd_work(mt, mode, s, 1, i, zk, VM, VU, Vx) * z(1)
+          do l = 2, N1
+             acc = acc + nd_work(mt, mode, s, l, i, zk, VM, VU, Vx) * z(l)
+          enddo
+       endif
+       M(VP(po+i), j) = acc
+    enddo
+  end subroutine nd_rows_d
 
 !> P2.6.1: columns P of M (rows 1..nrow) <- M(:,P) WORK, as k_nd_rows.  Thread = (operator, row).
   Subroutine k_nd_cols(M, ld, nrow, nf, t, na, nb, mode, sf)
     Implicit none
     Integer, intent(in) :: ld, nrow, nf, t, na, nb, mode, sf
     Complex (Kind=Kind(0.d0)), intent(inout) :: M(ld,Ndim)
-    Integer :: j, n, i, l, N1, po, s, mt(5)
-    Complex (Kind=Kind(0.d0)) :: z(V_NMAX), zk(V_NMAX), acc
+    Integer :: j, n, ldm, nop, ldn, ldg
     if (associated(kn_nd)) then
        call kn_nd(.false., M, ld, nrow, nf, t, na, nb, mode, sf, 0, size(V_meta,1), size(V_meta,2), size(nsigma_d,1), &
             & size(V_g,1), V_meta, V_type, V_g, V_E, V_phi4, nsigma_d, V_P, V_M, V_U, V_exp)
        return
     endif
-    !$omp target teams distribute parallel do collapse(2) private(i, l, N1, po, s, mt, z, zk, acc) OMP_TARGET_TL
+    ldm = size(V_meta,1); nop = size(V_meta,2); ldn = size(nsigma_d,1); ldg = size(V_g,1)
+    !$omp target teams distribute parallel do collapse(2) OMP_TARGET_TL
     do j = 1, nrow
        do n = na, nb
-          if (.not. (mode <= 3 .and. V_meta(4,n,nf) == 1)) then
-             N1 = V_meta(1,n,nf); po = V_meta(2,n,nf)
-             mt(1) = N1; mt(2) = V_meta(3,n,nf); mt(3) = V_meta(7,n,nf); mt(4) = V_meta(8,n,nf); mt(5) = V_type(n)
-             call nd_factors(N1, mt(5), V_g(n,nf), V_E(po+1), V_phi4, nsigma_d(n,t), mode, sf, s, zk)
-             do l = 1, N1
-                z(l) = M(j, V_P(po+l))
-             enddo
-             do i = 1, N1
-                acc = z(1) * nd_work(mt, mode, s, 1, i, zk, V_M, V_U, V_exp)
-                do l = 2, N1
-                   acc = acc + z(l) * nd_work(mt, mode, s, l, i, zk, V_M, V_U, V_exp)
-                enddo
-                M(j, V_P(po+i)) = acc
-             enddo
-          endif
+          call nd_cols_d(M, ld, j, n, nf, t, mode, sf, ldm, nop, ldn, ldg, V_meta, V_type, V_g, V_E, V_phi4, nsigma_d, &
+               & V_P, V_M, V_U, V_exp)
        enddo
     enddo
   end subroutine k_nd_cols
+
+!> Body of k_nd_cols for row j and operator n (device routine, arguments as nd_rows_d): columns P of M(j,:) <- M(j,P) WORK.
+  Subroutine nd_cols_d(M, ld, j, n, nf, t, mode, sf, ldm, nop, ldn, ldg, Vmeta, Vtype, Vg, VE, ph4, nsig, VP, VM, VU, Vx)
+    Implicit none
+    !$omp declare target
+    Integer, intent(in) :: ld, j, n, nf, t, mode, sf, ldm, nop, ldn, ldg
+    Integer, intent(in) :: Vmeta(ldm,nop,*), Vtype(*), VP(*)
+    Complex (Kind=Kind(0.d0)), intent(in) :: Vg(ldg,*), nsig(ldn,*), VM(*), VU(*), Vx(*)
+    Real (Kind=Kind(0.d0)), intent(in) :: VE(*), ph4(-2:2)
+    Complex (Kind=Kind(0.d0)), intent(inout) :: M(ld,*)
+    Integer :: i, l, N1, po, s, mt(5)
+    Complex (Kind=Kind(0.d0)) :: z(V_NMAX), zk(V_NMAX), acc
+    if (mode <= 3 .and. Vmeta(4,n,nf) == 1) return
+    N1 = Vmeta(1,n,nf); po = Vmeta(2,n,nf)
+    mt(1) = N1; mt(2) = Vmeta(3,n,nf); mt(3) = Vmeta(7,n,nf); mt(4) = Vmeta(8,n,nf); mt(5) = Vtype(n)
+    call nd_factors(N1, mt(5), Vg(n,nf), VE(po+1), ph4, nsig(n,t), mode, sf, s, zk)
+    do l = 1, N1
+       z(l) = M(j, VP(po+l))
+    enddo
+    do i = 1, N1
+       acc = z(1) * nd_work(mt, mode, s, 1, i, zk, VM, VU, Vx)
+       do l = 2, N1
+          acc = acc + z(l) * nd_work(mt, mode, s, l, i, zk, VM, VU, Vx)
+       enddo
+       M(j, VP(po+i)) = acc
+    enddo
+  end subroutine nd_cols_d
 
 !> P2.6.1: table operators n1..n2 of flavour nf on the rows (side 1, Op_mmultR) or columns (side 2, Op_mmultL, field sign sg) of M,
 !> per element in operator order (asc or desc), skip flag honoured: the fused kernels restricted to a run of the operator order.
@@ -1557,6 +1617,11 @@ Contains
     Integer, intent(in) :: ld, ncol, nf, ntau, ntau1
     Complex (Kind=Kind(0.d0)), intent(inout) :: U(ld,*)
     Integer :: t
+    if (ntau1 > ntau .and. ncol > 0 .and. fuse_cols_ok(ld, ncol, nf, .true.)) then
+       call k_wrap_range(U, ld, ncol, nf, ntau + 1, ntau1, .true.)
+       gpu_n_launch = gpu_n_launch + 1
+       return
+    endif
     do t = ntau + 1, ntau1
        call gpu_mmthr(U, ld, ncol, nf, t)
        call gpu_Vslice_R(U, ld, ncol, nf, t, 'n', .false.)
@@ -1569,11 +1634,122 @@ Contains
     Integer, intent(in) :: ld, ncol, nf, ntau, ntau1
     Complex (Kind=Kind(0.d0)), intent(inout) :: U(ld,*)
     Integer :: t
+    if (ntau1 > ntau .and. ncol > 0 .and. fuse_cols_ok(ld, ncol, nf, .false.)) then
+       call k_wrap_range(U, ld, ncol, nf, ntau + 1, ntau1, .false.)
+       gpu_n_launch = gpu_n_launch + 1
+       return
+    endif
     do t = ntau1, ntau + 1, -1
        call gpu_Vslice_R(U, ld, ncol, nf, t, 'c', .true.)
        call gpu_mmthlc(U, ld, ncol, nf, t)
     enddo
   end subroutine gpu_wrapul_slices
+
+!> Ticket #154: .true. when the chains of small kernels may run as one target region (Ndim <= gpu_fuse_n of the acceleration
+!> file).  For small N a kernel start costs more than its work; above the limit the per-step kernels keep their parallelism.
+  Logical function gpu_fuse_on()
+    Implicit none
+    gpu_fuse_on = (Ndim <= gpu_fuse_n)
+  end function gpu_fuse_on
+
+!> Ticket #154: k_wrap_range can replace the per-slice kernels of WRAPUR (up) / WRAPUL of flavour nf: small N, hopping by the
+!> group kernels only (no dense element, no time-dependent element, no dense product Hd, no native kernel, no fault
+!> injection), and the operators of the flavour are all table operators or form one segment of non-table operators.
+  Logical function fuse_cols_ok(ld, ncol, nf, up)
+    Implicit none
+    Integer, intent(in) :: ld, ncol, nf
+    Logical, intent(in) :: up
+    fuse_cols_ok = .false.
+    if (.not. gpu_fuse_on() .or. td_any .or. hop_big(nf) .or. fault_order) return
+    if (associated(kn_cb_left) .or. associated(kn_nd) .or. associated(kn_vslice_r)) return
+    if (up .and. ld == Ndim .and. ncol == Ndim .and. gpu_hopd_on()) return
+    if (v_hasnd(nf)) then
+       if (v_sstart(nf+1) - v_sstart(nf) /= 1) return
+       if (v_seg(1,v_sstart(nf)) == 0) return
+    endif
+    fuse_cols_ok = .true.
+  end function fuse_cols_ok
+
+!> Ticket #154: slices ta..tb of WRAPUR (up: per slice B_T then Op_mmultR 'n', n ascending) or WRAPUL (down: slices
+!> descending, per slice Op_mmultR 'c', n descending, then B_T 'c') on U (ld x ncol) in one launch.  A product from the left
+!> acts on every column on its own, so a thread carries its column through all slices, with the element bodies of the
+!> per-step kernels (el_left_d, nd_rows_d, the per-element loop of k_vslice_R) in the same order: the result is the one of
+!> the kernel chain, bit for bit.  Conditions: fuse_cols_ok.
+  Subroutine k_wrap_range(U, ld, ncol, nf, ta, tb, up)
+    Implicit none
+    Integer, intent(in) :: ld, ncol, nf, ta, tb
+    Logical, intent(in) :: up
+    Complex (Kind=Kind(0.d0)), intent(inout) :: U(ld,ncol)
+    Integer :: j, q, t, g, e, ga, gb, gs, gd, r, pa, pb, p, qq, n, i, sp, na, nb, mode, ldm, nop, ldn, ldg, nd
+    Logical :: hasnd, cj, desc
+    Complex (Kind=Kind(0.d0)) :: x, z
+    ga = hop_gstart(nf); gb = hop_gstart(nf+1) - 1
+    hasnd = v_hasnd(nf)
+    na = 1; nb = 0
+    if (hasnd) then
+       na = v_seg(2,v_sstart(nf)); nb = v_seg(3,v_sstart(nf))
+    endif
+    mode = 1; cj = .false.; desc = .false.; gs = -1
+    if (.not. up) then
+       mode = 3; cj = .true.; desc = .true.; gs = 1
+    endif
+    ldm = size(V_meta,1); nop = size(V_meta,2); ldn = size(nsigma_d,1); ldg = size(V_g,1); nd = Ndim
+    !$omp target teams distribute parallel do private(q, t, g, e, gd, r, pa, pb, p, qq, n, i, sp, x, z) OMP_TARGET_TL
+    do j = 1, ncol
+       do q = 0, tb - ta
+          if (up) then
+             t = ta + q
+          else
+             t = tb - q
+          endif
+          if (up) then                                         ! B_T (mmthr): groups descending
+             do gd = 0, gb - ga
+                g = gb - gd
+                do e = hop_gptr(g), hop_gptr(g+1) - 1
+                   call el_left_d(U, ld, j, j, e, 1, hop_meta, hop_P, hop_Rval, hop_Cval)
+                enddo
+             enddo
+          endif
+          if (hasnd) then                                      ! one segment of non-table operators (k_nd_rows)
+             do qq = 0, nb - na
+                n = na + qq
+                if (desc) n = nb - qq
+                call nd_rows_d(U, ld, j, n, nf, t, mode, 1, 0, ldm, nop, ldn, ldg, V_meta, V_type, V_g, V_E, V_phi4, &
+                     & nsigma_d, V_P, V_M, V_U, V_exp)
+             enddo
+          else                                                 ! table operators (k_vslice_R, per element)
+             do r = 1, nd
+                pa = vr_ptr(r,nf); pb = vr_ptr(r+1,nf) - 1
+                if (pb >= pa) then
+                   x = U(r,j)
+                   do qq = 0, pb - pa
+                      if (desc) then
+                         p = pb - qq
+                      else
+                         p = pa + qq
+                      endif
+                      n = vr_ent(1,p); i = vr_ent(2,p)
+                      if (V_meta(4,n,nf) /= 1) then
+                         sp = nint(real(nsigma_d(n,t)))
+                         z = V_exp(V_meta(3,n,nf) + i + (sp+V_type(n))*V_meta(1,n,nf))
+                         if (cj) z = conjg(z)
+                         x = z * x
+                      endif
+                   enddo
+                   U(r,j) = x
+                endif
+             enddo
+          endif
+          if (.not. up) then                                   ! B_T 'c' (mmthlc): groups ascending
+             do g = ga, gb
+                do e = hop_gptr(g), hop_gptr(g+1) - 1
+                   call el_left_d(U, ld, j, j, e, 1, hop_meta, hop_P, hop_Rval, hop_Cval)
+                enddo
+             enddo
+          endif
+       enddo
+    enddo
+  end subroutine k_wrap_range
 
 !> OpenMP offload variant of the slot propagate_slice (slot_propagate_mod): the hopping of slice t on the device copy G_d,
 !> B_T(t) G B_T(t)^-1 (dir = +1) or B_T(t)^-1 G B_T(t) (dir = -1), every walker of the group and computed flavour. Host data
@@ -1665,6 +1841,7 @@ Contains
     Call Accel_declare_number('gpu_tl', 1, 1, huge(0), ACCEL_EXPERIMENTAL)
     Call Accel_declare_number('gpu_tr', 2, 1, huge(0), ACCEL_EXPERIMENTAL)
     Call Accel_declare_number('gpu_vb', 8, 1, huge(0), ACCEL_EXPERIMENTAL)
+    Call Accel_declare_number('gpu_fuse_n', 32, 0, huge(0), ACCEL_EXPERIMENTAL)
     Call Accel_declare_flag('gpu_hopd', .false., ACCEL_EXPERIMENTAL)
   end subroutine Wrap_declare_settings
 
@@ -1683,6 +1860,7 @@ Contains
     gpu_tl = Accel_get_int('gpu_tl')
     gpu_tr = Accel_get_int('gpu_tr')
     gpu_vb = Accel_get_int('gpu_vb')
+    gpu_fuse_n = Accel_get_int('gpu_fuse_n')
     hopd_opt = Accel_get_log('gpu_hopd')
     if (hopd_opt) call info_line('GPU wrap: dense hopping product Hd ON (gpu_hopd; Precision Green worse, KNOWN_ISSUES G2)')
     if (gpu_env_get('ALF_GPU_FAULT', f) .and. gpu_env_is('ALF_GPU_SELFTEST', '2')) call inject_fault(trim(f))
