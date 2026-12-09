@@ -75,8 +75,8 @@
         Complex (Kind=Kind(0.d0)) :: ZXY, ZZ
 
         Call Obs_check_list( 'Predefined_Obs_eq_SpinMz_measure', List, Size(GR,1) )
-        ! Only an error if none of the three names fits (as before this ticket).
-        If ( ObsZ%File_Latt .ne. "SpinZ" .and. ObsXY%File_Latt .ne. "SpinXY" .and.  &
+        ! An error if any of the three names is wrong (KNOWN_ISSUES PO1).
+        If ( ObsZ%File_Latt .ne. "SpinZ" .or. ObsXY%File_Latt .ne. "SpinXY" .or.  &
            & ObsXYZ%File_Latt .ne. "SpinT"  )   then
            Call Obs_file_error( 'Predefined_Obs_eq_SpinMz_measure' )
         endif
@@ -141,8 +141,8 @@
         Complex (Kind=Kind(0.d0)) :: ZZ, ZXY
 
         Call Obs_check_list( 'Predefined_Obs_tau_SpinMz_measure', List, Size(GT0,1) )
-        ! Only an error if none of the three names fits (as before this ticket).
-        If ( ObsZ%File_Latt .ne. "SpinZ" .and. ObsXY%File_Latt .ne. "SpinXY" .and.  &
+        ! An error if any of the three names is wrong (KNOWN_ISSUES PO1).
+        If ( ObsZ%File_Latt .ne. "SpinZ" .or. ObsXY%File_Latt .ne. "SpinXY" .or.  &
            & ObsXYZ%File_Latt .ne. "SpinT"  )   then
            Call Obs_file_error( 'Predefined_Obs_tau_SpinMz_measure' )
         endif

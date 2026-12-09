@@ -18,6 +18,8 @@ add_test(NAME env-reads COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR
 add_test(NAME device-memory COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/device_memory_test.py)
 # Every reduction variable of a target construct is mapped tofrom; GCC 11 kept it firstprivate (ticket luisthremer/ALF#108, KNOWN_ISSUES G13)
 add_test(NAME target-reduction COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/target_reduction_test.py)
+# collapse only on a combined target construct; ifx runs a nested collapse(2) with in-region bounds wrongly (ticket luisthremer/ALF#110, KNOWN_ISSUES QCF3)
+add_test(NAME target-collapse COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/target_collapse_test.py)
 # GPU code names no model and no observable layout: the device variant of measure evaluates the plan of
 # Predefined_Obs helper calls (ticket luisthremer/ALF#28)
 add_test(NAME gpu-model-free COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gpu_model_free_test.py)
@@ -26,3 +28,5 @@ add_test(NAME gpu-model-free COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURC
 add_test(NAME vendor-names COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/vendor_names_test.py)
 # Every test directory has a row in testsuite/AUDIT.md, and every row names a directory that exists (luisthremer/ALF#103)
 add_test(NAME audit-table COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/audit_table_test.py)
+# configure.sh on macOS: FI_PROVIDER=tcp with MPI (TU98-1), reference BLAS with -ffpe-trap (MAC2); #112
+add_test(NAME macos-env COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/macos_env_test.py)

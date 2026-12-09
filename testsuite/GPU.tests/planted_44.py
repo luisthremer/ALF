@@ -3,7 +3,8 @@
 cases named with it must fail, and the clean file must pass them all.
 
 Usage (in a GPU=host DEBUG build: `source configure.sh GNU noMPI GPU=host DEBUG`, `make all`, test tree in testsuite/tests):
-    python3 testsuite/GPU.tests/planted_44.py [--only N,N,...]
+    python3 testsuite/GPU.tests/planted_44.py [--only N,N,...] [--jobs 8]
+The machine gate runs it after the ctest of a GPU=host DEBUG build (release_gate.py machine --debug, test gate-planted-44).
 First the clean file: every case named below must pass, else the script stops (exit 2). Then for every defect: applies it,
 rebuilds (make all, make 53-gpu-obs), runs its cases (ctest -V), prints the result and the largest relative disagreement
 (tolerance 1e-12), restores the file. The file is restored even on error. A case counts as caught only if exactly one test ran
@@ -44,8 +45,11 @@ DEFECTS = {
 }
 
 
+JOBS = 8
+
+
 def build(log):
-    for cmd, cwd in ((["make", "-j8", "all"], ROOT), (["make", "-j8", "53-gpu-obs"], TESTS)):
+    for cmd, cwd in ((["make", "-j%d" % JOBS, "all"], ROOT), (["make", "-j%d" % JOBS, "53-gpu-obs"], TESTS)):
         if subprocess.run(cmd, cwd=cwd, stdout=log, stderr=subprocess.STDOUT).returncode != 0:
             return False
     return True
@@ -71,7 +75,10 @@ def run(case):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--only", default=None)
+    ap.add_argument("--jobs", type=int, default=8, help="make -j")
     a = ap.parse_args()
+    global JOBS
+    JOBS = a.jobs
     only = [int(x) for x in a.only.split(",")] if a.only else sorted(DEFECTS)
     clean = open(SRC).read()
     bad = 0

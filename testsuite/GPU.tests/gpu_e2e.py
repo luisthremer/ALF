@@ -35,7 +35,8 @@ every file byte-identical to the tracked run (the tracked phase is the one used)
 and max |phase(tracked) - phase(LU)|, which must be below 1e-8 (the run aborts above that); tracked against 'disabled' like 'active'.
 Fault ALF_GPU_FAULT_STAB=det in check mode must stop the run.
 Cases: Mz-Hubbard (N_FL = 2) standard / delayed / submatrix with N_delay = 4, Ltau = 0, SU(2) Hubbard (Mz = .F., N_FL = 1) standard /
-delayed, small, odd and large Nwrap (2, 7, 25, 50 of Ltrot = 50), timed N_delay = -1 (refused).  The run of the build is Ltau = 1
+delayed, small, odd and large Nwrap (2, 7, 25, 50 of Ltrot = 50), timed N_delay = -1 (refused; 2 sweeps, so the candidates cycle by slice
+index and the timing never decides: the two runs take the same N_delay at every slice and stay byte-identical, KNOWN_ISSUES CT2).  The run of the build is Ltau = 1
 (time-displaced Green function: udvst exported to the host TAU_M) unless the case sets Ltau = 0.  .h5 files are compared with h5diff
 if it is on the PATH, otherwise skipped with a note."""
 import argparse, filecmp, glob, os, re, shutil, subprocess, sys
@@ -109,7 +110,9 @@ CASES = [
     ("mz-bilayer-honeycomb", {"Lattice_type": '"Bilayer_honeycomb"', "L1": "2", "L2": "2", "ham_U2": "2.d0"}, {}, "ok"),
     ("su2-symm-F", {"Mz": ".F.", "Symm": ".F."}, {}, "ok"),
     ("mz-checkerboard-F", {"Checkerboard": ".F."}, {}, "ok"),
-    ("timed-N-1", {"Sequential_scheme": '"delayed"', "N_delay": "-1"}, {}, "inactive:N_delay = -1"),
+    # CT2 (#112): the timed choice (end of sweep 3) depends on wall time, so two runs of 12 sweeps could pick other N_delay and differ at
+    # round-off (23 of 64 runs under 8 parallel instances); NSweep = 1 x NBin = 2 = 2 sweeps: no decision (checked), the run is deterministic
+    ("timed-N-1", {"Sequential_scheme": '"delayed"', "N_delay": "-1", "NSweep": "1"}, {}, "inactive:N_delay = -1"),
     ("fault-upd", {}, {"ALF_GPU_DEBUG": "1", "ALF_GPU_FAULT": "upd"}, "fault"),
     # G6: the same fault must also hit the delayed and submatrix updates (rank-1 and, for Kondo, rank-r accepts)
     ("fault-upd-delayed", {"Sequential_scheme": '"delayed"', "N_delay": "4"}, {"ALF_GPU_DEBUG": "1", "ALF_GPU_FAULT": "upd"}, "fault"),
@@ -518,6 +521,13 @@ def main():
             if not m or expect[9:] not in m.group(1):
                 bad_case.append("expected INACTIVE with reason containing '%s'" % expect[9:])
             reason = m.group(1).strip() if m else "?"
+            if edits.get("N_delay") == "-1":
+                # the byte-identical comparison holds only while the timing decides nothing (CT2): timed mode on, no decision line
+                for lab in ("active", "disabled"):
+                    t = open(os.path.join(dirs[lab], "info"), errors="replace").read()
+                    if "N_delay = auto+tune" not in t or "Auto N_delay:" in t:
+                        bad_case.append("%s run: timed N_delay must be on and undecided (2 sweeps), info has %s" % (
+                            lab, [l for l in t.splitlines() if "auto+tune" in l or "Auto N_delay:" in l]))
         else:
             reason = ""
             if ACTIVE_TEXT not in info:

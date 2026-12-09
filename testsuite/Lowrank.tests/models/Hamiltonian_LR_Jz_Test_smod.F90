@@ -57,6 +57,8 @@
 
     submodule (Hamiltonian_main) ham_LR_Jz_Test_smod
 
+      Use program_variant_mod, only: Tempering_folder
+
       Use Operator_mod
       Use WaveFunction_mod
       Use Lattices_v3
@@ -79,9 +81,7 @@
         procedure, nopass :: Alloc_obs
         procedure, nopass :: Obser
         procedure, nopass :: ObserT
-#ifdef HDF5
         procedure, nopass :: write_parameters_hdf5
-#endif
       end type ham_LR_Jz_Test
 
       !#PARAMETERS START# VAR_lattice
@@ -119,22 +119,15 @@
 !--------------------------------------------------------------------
       Subroutine Ham_Set
 
-#if defined (MPI) || defined(TEMPERING)
-          Use mpi
-#endif
+          Use comm_mod, only: comm_rank, comm_size, comm_world_rank
           Implicit none
 
           integer                :: unit_info
           Character (len=64)     :: file_info
 
-#ifdef MPI
-          Integer        :: ierr, Isize, Irank, irank_g, isize_g, igroup
-          CALL MPI_COMM_SIZE(MPI_COMM_WORLD,ISIZE,IERR)
-          CALL MPI_COMM_RANK(MPI_COMM_WORLD,IRANK,IERR)
-          call MPI_Comm_rank(Group_Comm, irank_g, ierr)
-          call MPI_Comm_size(Group_Comm, isize_g, ierr)
-          igroup           = irank/isize_g
-#endif
+          Integer        :: irank_g, igroup
+          irank_g = comm_rank(Group_Comm)
+          igroup  = comm_world_rank()/comm_size(Group_Comm)
 
           ! From dynamically generated file "Hamiltonian_LR_Jz_Test_read_write_parameters.F90"
           call read_parameters()
@@ -164,13 +157,8 @@
           ! Setup the interaction.
           call Ham_V
 
-#ifdef MPI
           If (Irank_g == 0) then
-#endif
-             File_info = "info"
-#if defined(TEMPERING)
-             write(File_info,'(A,I0,A)') "Temp_",igroup,"/info"
-#endif
+             File_info = Tempering_folder(igroup)//"info"
 
              Open(newunit=unit_info, file=file_info, status="unknown", position="append")
              Write(unit_info,*) '====================================='
@@ -188,9 +176,7 @@
              Write(unit_info,*) 'Ham_Jz        : ', Ham_Jz
              Write(unit_info,*) 'Ham_chem      : ', Ham_chem
              Close(unit_info)
-#ifdef MPI
           Endif
-#endif
 
         End Subroutine Ham_Set
 

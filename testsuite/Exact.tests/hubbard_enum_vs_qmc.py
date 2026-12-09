@@ -12,7 +12,9 @@ error bar cannot pass).  The seeds are fixed (Start/seeds), fresh ones with $ALF
 Cases: ring of 4 sites with hopping (U = 4, mu = 0.3 and U = 2, mu = 0), in the standard, delayed and submatrix update scheme; the atomic limit t = 0 of two
 independent sites (reference = 2 x the one-site enumeration; the atomic formula Z = 1 + 2 exp(beta(U/2+mu)) + exp(2 beta mu) is the dtau -> 0 value of it:
 Part = 1.06120 per site against the finite-dtau 1.06120).
-usage: hubbard_enum_vs_qmc.py <ALF.out> <Start dir> [--control U]
+usage: hubbard_enum_vs_qmc.py <ALF.out> <Start dir> [--control U] [--nbin N]
+--nbin N: N bins instead of 400 (device builds: 100, KNOWN_ISSUES RG2: a sweep of these 4-site runs costs 4 ms on the RTX 4060 and
+16 ms on the Arc B580 against 0.2 ms on a CPU core; with 100 bins the error bars double, still far below the 2 % limit).
 --control U: the QMC is run with U + 0.2 against the reference of U; the test passes only if the deviation is detected (> 4 sigma in some observable); only two cases with 150 bins are run (CI time).
 """
 import math, os, shutil, sys
@@ -36,12 +38,15 @@ CASES = [("ring4_U4_mu03_std", R4, STD, RING_U4),
 def main():
     exe, start = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2])
     control = sys.argv[sys.argv.index("--control") + 1] if "--control" in sys.argv else None
+    nbin = sys.argv[sys.argv.index("--nbin") + 1] if "--nbin" in sys.argv else None
     maxz = 0.0; failed = False
     cases = CASES if control is None else [CASES[0], CASES[3]]       # the control needs only two cases and fewer bins
     for label, edits, scheme, ref in cases:
         e = dict(edits, **scheme)
         if control is not None:
             e["NBin"] = "150"
+        elif nbin is not None:
+            e["NBin"] = str(int(nbin))
         if control == "U":
             e["ham_U"] = "%.3fd0" % (float(e["ham_U"].replace("d0", "")) + 0.2)
         d = run_alf(exe, start, e, label)

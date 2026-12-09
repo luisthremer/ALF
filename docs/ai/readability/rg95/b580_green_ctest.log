@@ -1,0 +1,205 @@
+UpdateCTestConfiguration  from :/home/luis/rg95/base_b580/testsuite/tests/DartConfiguration.tcl
+Test project /home/luis/rg95/base_b580/testsuite/tests
+Constructing a list of tests
+Done constructing a list of tests
+Updating test list for fixtures
+Added 0 tests to meet fixture requirements
+Checking test dependency graph...
+Checking test dependency graph end
+test 267
+    Start 267: 54-fuzz-baseline
+
+267: Test timeout computed to be: 900
+267: ok_base                    run    runs    rc=0    ok   
+267: ok_crlf                    run    runs    rc=0    ok   
+267: ok_tabs                    run    runs    rc=0    ok   
+267: par_missing_file           stop   clean   rc=2    ok   main: unable to open <parameters>parameters                                                                29
+267: par_empty_file             stop   clean   rc=1    ok   Error: cannot read namelist &VAR_QMC from file parameters: end-of-file during read, unit 5, file /home/luis/rg
+267: par_no_VAR_QMC             stop   clean   rc=1    ok   Error: cannot read namelist &VAR_QMC from file parameters: end-of-file during read, unit 5, file /home/luis/rg
+267: par_no_VAR_lattice         stop   clean   rc=1    ok   Error: cannot read namelist &VAR_lattice from file parameters: end-of-file during read, unit -129, file /home/
+267: par_no_VAR_Model_Generic   stop   clean   rc=1    ok   Error: cannot read namelist &VAR_Model_Generic from file parameters: end-of-file during read, unit -129, file 
+267: par_no_VAR_Hubbard         stop   clean   rc=1    ok   Error: cannot read namelist &VAR_Hubbard from file parameters: end-of-file during read, unit -129, file /home/
+267: par_no_VAR_ham_name        stop   clean   rc=1    ok   Error: cannot read namelist &VAR_HAM_NAME from file parameters: end-of-file during read, unit 5, file /home/lu
+267: par_truncated_in_QMC       stop   clean   rc=1    ok   Error: cannot read namelist &VAR_QMC from file parameters: end-of-file during read, unit 5, file /home/luis/rg
+267: par_no_slash_QMC           stop-nml runs    rc=0    ok   
+267: par_unknown_key_QMC        stop   clean   rc=1    ok   Error: cannot read namelist &VAR_QMC from file parameters: invalid reference to variable in NAMELIST input, un
+267: par_unknown_key_Hubbard    stop   clean   rc=1    ok   Error: cannot read namelist &VAR_Hubbard from file parameters: invalid reference to variable in NAMELIST input
+267: par_L1_real                stop-nml runs    rc=0    ok   
+267: par_L1_huge                stop   clean   rc=1    ok   Error: cannot read namelist &VAR_lattice from file parameters: syntax error in NAMELIST input, unit -129, file
+267: par_Mz_int                 stop-nml clean   rc=1    ok   Error: cannot read namelist &VAR_Hubbard from file parameters: syntax error in NAMELIST input, unit -129, file
+267: par_ham_name_unknown       stop   clean   rc=6    ok   Hamiltonian Hubard not yet implemented!
+267: par_dup_key                run    runs    rc=0    ok   
+267: par_Beta_nan               stop   clean   rc=1    ok   Error: parameter Beta in &VAR_Model_Generic is NaN or Inf.
+267: par_Dtau_nan               stop   clean   rc=1    ok   Error: parameter Dtau in &VAR_Model_Generic is NaN or Inf.
+267: par_Theta_huge_proj        stop   clean   rc=6    ok   Ham_set error: Theta/Dtau is too large; the number of time slices must be below 5e8.
+267: par_Ltau_2                 stop   clean   rc=1    ok   Error: Ltau = 2 (must be 0 or 1).
+267: par_N_SUN_neg              stop   clean   rc=6    ok   Ham_set error: N_SUN was not set or has invalid value: -1
+267: par_N_FL_0                 stop   clean   rc=6    ok   Error in Hamiltonian setup
+267: par_L1_neg                 stop   clean   rc=1    ok   Generic error
+267: seeds_missing              stop   clean   rc=2    ok   Fields_in: unable to open <seeds>          29
+267: seeds_empty                stop   clean   rc=24   ok   
+267: seeds_garbage              stop   clean   rc=59   ok   forrtl: severe (59): list-directed I/O syntax error, unit 5, file /home/luis/rg95/base_b580/testsuite/tests/fu
+267: seeds_zero                 run    runs    rc=0    ok   
+267: seeds_huge                 stop   clean   rc=64   ok   forrtl: severe (64): input conversion error, unit 5, file /home/luis/rg95/base_b580/testsuite/tests/fuzz/54-fu
+267: confin_empty               stop   clean   rc=24   ok   
+267: confin_truncated           stop   clean   rc=24   ok   
+267: confin_garbage             stop   clean   rc=64   ok   forrtl: severe (64): input conversion error, unit 10, file /home/luis/rg95/base_b580/testsuite/tests/fuzz/54-f
+267: confin_field_0             stop   clean   rc=5    ok   Field I=1 nt=1value=(  0.00000E+00,  0.00000E+00) does not fit to type 2
+267: confin_field_3             stop   clean   rc=5    ok   Field I=1 nt=1value=(  3.00000E+00,  0.00000E+00) does not fit to type 2
+267: confin_field_neg2          run    runs    rc=0    ok   
+267: cont_ok_restart            run    runs    rc=0    ok   
+267: cont_field_nan             stop   clean   rc=5    ok   Field I=1 nt=1 is NaN or Inf
+267: confin_and_h5              stop   clean   rc=1    ok   ERROR: Both plain text configuration file confin_0 and HDF5 file confin_0.h5 exists.
+267: size_L1_1                  stop   clean   rc=1    ok   Generic error
+267: size_chain_L2_1            run    runs    rc=0    ok   
+267: size_Ltrot_1               run    runs    rc=0    ok   
+267: size_Ltrot_2e9             stop   clean   rc=6    ok   Ham_set error: Beta/Dtau is too large; the number of time slices must be below 5e8.
+267: FAILED: 0
+1/8 Test #267: 54-fuzz-baseline .................   Passed  160.27 sec
+test 268
+    Start 268: 55-fuzz-model-params
+
+268: Test timeout computed to be: 900
+268: ok_base                    run    runs    rc=0    ok   
+268: par_U_nan                  stop   clean   rc=1    ok   Error: parameter Ham_U in &VAR_Hubbard is NaN or Inf.
+268: par_T_nan                  stop   clean   rc=1    ok   Error: parameter ham_T in &VAR_Hubbard is NaN or Inf.
+268: par_chem_nan               stop   clean   rc=1    ok   Error: parameter Ham_chem in &VAR_Hubbard is NaN or Inf.
+268: par_PhiX_nan               stop   clean   rc=1    ok   Error: parameter Phi_X in &VAR_Model_Generic is NaN or Inf.
+268: par_U2_nan                 stop   clean   rc=1    ok   Error: parameter Ham_U2 in &VAR_Hubbard is NaN or Inf.
+268: FAILED: 0
+2/8 Test #268: 55-fuzz-model-params .............   Passed   31.04 sec
+test 269
+    Start 269: 56-fuzz-qmc-params
+
+269: Test timeout computed to be: 900
+269: ok_base                    run    runs    rc=0    ok   
+269: par_CPU_MAX_nan            stop   clean   rc=1    ok   Error: parameter CPU_MAX in &VAR_QMC is NaN or Inf.
+269: par_Amplitude_inf_cont     stop   clean   rc=1    ok   Error: parameter Amplitude in &VAR_QMC is NaN or Inf.
+269: par_dtLangevin_nan         stop   clean   rc=1    ok   Error: parameter Delta_t_Langevin_HMC in &VAR_QMC is NaN or Inf.
+269: par_MaxForce_inf           stop   clean   rc=1    ok   Error: parameter Max_Force in &VAR_QMC is NaN or Inf.
+269: FAILED: 0
+3/8 Test #269: 56-fuzz-qmc-params ...............   Passed   30.81 sec
+test 270
+    Start 270: 57-fuzz-no-measurements
+
+270: Test timeout computed to be: 900
+270: ok_base                    run    runs    rc=0    ok   
+270: par_NBin_0                 stop   clean   rc=1    ok   Error: NBin = 0 (must be >= 1, or set CPU_MAX).
+270: par_NBin_neg               stop   clean   rc=1    ok   Error: NBin = -1 (must be >= 1, or set CPU_MAX).
+270: par_LOBS_neg               stop   clean   rc=1    ok   Error: measuring interval LOBS_ST..LOBS_EN = -5..-1 has no time slice in 1..10, no measurements.
+270: par_LOBS_beyond            stop   clean   rc=1    ok   Error: measuring interval LOBS_ST..LOBS_EN = 50..60 has no time slice in 1..10, no measurements.
+270: FAILED: 0
+4/8 Test #270: 57-fuzz-no-measurements ..........   Passed   50.25 sec
+test 271
+    Start 271: 60-fuzz-confin-size
+
+271: Test timeout computed to be: 900
+271: ok_base                    run    runs    rc=0    ok   
+271: confin_extra_lines         stop   clean   rc=5    ok   Fields_read_conf: confin_0 has more values than the 16 x 10 fields of this run (another lattice size or Beta?)
+271: confin_from_L6             stop   clean   rc=5    ok   Fields_read_conf: confin_0 has more values than the 16 x 10 fields of this run (another lattice size or Beta?)
+271: confin_from_L2             stop   clean   rc=24   ok   
+271: FAILED: 0
+5/8 Test #271: 60-fuzz-confin-size ..............   Passed   44.99 sec
+test 272
+    Start 272: 62-fuzz-param-edges
+
+272: Test timeout computed to be: 900
+272: edge_Beta_tiny             stop?  clean   rc=6    ok   Warning: Beta  1.000000E-06 is not a multiple of Dtau =  1.000000E-01; the simulation uses 0 slices, i.e.   0.
+272: edge_Beta_zero             stop   clean   rc=6    ok   Ham_set error: Ltrot was not set or has invalid value: 0
+272: edge_Beta_neg              stop   clean   rc=6    ok   Ham_set error: Ltrot was not set or has invalid value: -10
+272: edge_Beta_large            stop?  runs    rc=0    ok   
+272: edge_Dtau_large            stop?  runs    rc=0    ok   
+272: edge_Dtau_gt_Beta          stop?  runs    rc=0    ok   Warning: Beta  1.000000E+00 is not a multiple of Dtau =  2.000000E+00; the simulation uses 1 slices, i.e.   2.
+272: edge_Ltrot_1               run    runs    rc=0    ok   
+272: edge_Ltrot_2_Ltau          stop?  runs    rc=0    ok   
+272: edge_Nwrap_1               run    runs    rc=0    ok   
+272: edge_Nwrap_gt_Ltrot        stop?  runs    rc=0    ok   
+272: edge_Nwrap_0               stop   clean   rc=1    ok   Error: Nwrap must be >= 1 (Nwrap = 0 or missing gives no stabilisation).
+272: edge_Nwrap_neg             stop   clean   rc=1    ok   Error: Nwrap must be >= 1 (Nwrap = 0 or missing gives no stabilisation).
+272: edge_Nwrap_not_divisor     run    runs    rc=0    ok   
+272: edge_U_0                   run    runs    rc=0    ok   Warning: Nt_sequential_end is smaller than Nt_sequential_start
+272: edge_U_neg                 run    runs    rc=0    ok   
+272: edge_U_huge                stop?  clean   rc=3    ok   This calculation is unstable and therefore aborted!!!
+272: edge_T_0                   run    runs    rc=0    ok   
+272: edge_T_neg                 stop?  runs    rc=0    ok   
+272: edge_N_SUN_1               stop?  runs    rc=0    ok   
+272: edge_N_SUN_3               stop?  runs    rc=0    ok   
+272: edge_N_SUN_odd_Mz          stop   clean   rc=6    ok   Error in Hamiltonian setup
+272: edge_N_SUN_4               run    runs    rc=0    ok   
+272: edge_N_FL_2_noMz           stop?  runs    rc=0    ok   
+272: edge_N_FL_3                stop?  clean   rc=6    ok   Error in Hamiltonian setup
+272: edge_Nt_seq_start_neg      stop?  runs    rc=0    ok   
+272: edge_Nt_seq_end_gt_Ltrot   stop?  runs    rc=0    ok   
+272: edge_Nt_seq_start_gt_end   stop?  runs    rc=0    ok   
+272: edge_Nt_seq_partial_global_tau stop?  clean   rc=1    ok   Error: Nt_sequential_start = 0, Nt_sequential_end = 10 must lie in 1..16
+272: edge_N_delay_0_delayed     stop?  runs    rc=0    ok   
+272: edge_N_delay_neg           stop?  clean   rc=1    ok   Error: acceleration file accel, line 3: N_delay = -3 is out of range -1 .. 2147483647
+272: edge_N_delay_1             run    runs    rc=0    ok   
+272: edge_N_delay_huge          stop?  runs    rc=0    ok   
+272: edge_N_delay_huge_submatrix stop?  runs    rc=0    ok   
+272: edge_scheme_unknown        stop   clean   rc=1    ok   Error: acceleration file accel, line 2: Sequential_scheme = "fastest" is not a variant; choose one of: standar
+272: edge_Theta_0_proj          stop?  runs    rc=0    ok   Ham_set warning: Projector is .true. but Thtrot = 0.
+272: edge_Theta_neg_proj        stop   clean   rc=6    ok   Ham_set error: Ltrot was not set or has invalid value: -10
+272: edge_Ltau_proj             stop?  runs    rc=0    ok   
+272: edge_proj_ok               run    runs    rc=0    ok   
+272: edge_Beta_gt_Theta_proj    stop?  runs    rc=0    ok   
+272: edge_NSweep_0              stop?  clean   rc=1    ok   Error: NSweep must be >= 1 (NSweep = 0 or missing means no measurements).
+272: edge_NSweep_neg            stop?  clean   rc=1    ok   Error: NSweep must be >= 1 (NSweep = 0 or missing means no measurements).
+272: edge_Checkerboard_Ltrot_odd run    runs    rc=0    ok   
+272: FAILED: 0
+6/8 Test #272: 62-fuzz-param-edges ..............   Passed  255.84 sec
+test 306
+    Start 306: exact-enum-vs-qmc
+
+306: Test timeout computed to be: 2400
+306: ring4_U4_mu03_std      Kin_scal   QMC -3.94644 +- 0.00753  ref -3.96087  z = 1.92
+306: ring4_U4_mu03_std      Pot_scal   QMC 1.69303 +- 0.00840  ref 1.70383  z = 1.28
+306: ring4_U4_mu03_std      Part_scal  QMC 4.14963 +- 0.00073  ref 4.15055  z = 1.26
+306: ring4_U4_mu03_std      Ener_scal  QMC -2.25340 +- 0.00942  ref -2.25704  z = 0.39
+306: ring4_U4_mu03_delayed  Kin_scal   QMC -3.94644 +- 0.00753  ref -3.96087  z = 1.92
+306: ring4_U4_mu03_delayed  Pot_scal   QMC 1.69303 +- 0.00840  ref 1.70383  z = 1.28
+306: ring4_U4_mu03_delayed  Part_scal  QMC 4.14963 +- 0.00073  ref 4.15055  z = 1.26
+306: ring4_U4_mu03_delayed  Ener_scal  QMC -2.25340 +- 0.00942  ref -2.25704  z = 0.39
+306: ring4_U4_mu03_submatrix Kin_scal   QMC -3.94644 +- 0.00753  ref -3.96087  z = 1.92
+306: ring4_U4_mu03_submatrix Pot_scal   QMC 1.69303 +- 0.00840  ref 1.70383  z = 1.28
+306: ring4_U4_mu03_submatrix Part_scal  QMC 4.14963 +- 0.00073  ref 4.15055  z = 1.26
+306: ring4_U4_mu03_submatrix Ener_scal  QMC -2.25340 +- 0.00942  ref -2.25704  z = 0.39
+306: ring4_U2_mu0           Kin_scal   QMC -2.94526 +- 0.00312  ref -2.94179  z = 1.11
+306: ring4_U2_mu0           Pot_scal   QMC 1.27550 +- 0.00220  ref 1.27218  z = 1.51
+306: ring4_U2_mu0           Part_scal  QMC 4.00000 +- 0.00000  ref 4.00000  z = 0.00
+306: ring4_U2_mu0           Ener_scal  QMC -1.66976 +- 0.00336  ref -1.66961  z = 0.04
+306: atom_U4_mu05           Kin_scal   QMC -1.06144 +- 0.00049  ref -1.06120  z = 0.50
+306: atom_U4_mu05           Pot_scal   QMC 0.77761 +- 0.00618  ref 0.77452  z = 0.50
+306: atom_U4_mu05           Part_scal  QMC 2.12289 +- 0.00098  ref 2.12240  z = 0.50
+306: atom_U4_mu05           Ener_scal  QMC -0.28383 +- 0.00570  ref -0.28667  z = 0.50
+306: PASS (largest z = 1.92)
+7/8 Test #306: exact-enum-vs-qmc ................   Passed  546.62 sec
+test 307
+    Start 307: exact-enum-control-U
+
+307: Test timeout computed to be: 2400
+307: ring4_U4_mu03_std      Kin_scal   QMC -3.93749 +- 0.00573  ref -3.96087  z = 4.08
+307: ring4_U4_mu03_std      Pot_scal   QMC 1.67909 +- 0.00624  ref 1.70383  z = 3.97
+307: ring4_U4_mu03_std      Part_scal  QMC 4.14133 +- 0.00054  ref 4.15055  z = 17.10
+307: ring4_U4_mu03_std      Ener_scal  QMC -2.25840 +- 0.00754  ref -2.25704  z = 0.18
+307: ring4_U2_mu0           Kin_scal   QMC -2.92803 +- 0.00298  ref -2.94179  z = 4.62
+307: ring4_U2_mu0           Pot_scal   QMC 1.33178 +- 0.00245  ref 1.27218  z = 24.36
+307: ring4_U2_mu0           Part_scal  QMC 4.00000 +- 0.00000  ref 4.00000  z = 0.00
+307: ring4_U2_mu0           Ener_scal  QMC -1.59625 +- 0.00343  ref -1.66961  z = 21.37
+307: control U: largest z = 24.4 (needs > 4): detected
+8/8 Test #307: exact-enum-control-U .............   Passed  215.91 sec
+
+The following tests passed:
+	54-fuzz-baseline
+	55-fuzz-model-params
+	56-fuzz-qmc-params
+	57-fuzz-no-measurements
+	60-fuzz-confin-size
+	62-fuzz-param-edges
+	exact-enum-vs-qmc
+	exact-enum-control-U
+
+100% tests passed, 0 tests failed out of 8
+
+Total Test time (real) = 1335.73 sec
+CTEST_RC=0

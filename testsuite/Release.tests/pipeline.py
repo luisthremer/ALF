@@ -2,7 +2,7 @@
 """Pipeline manager v0 (spec luisthremer/ALF#82, ticket #88): submit a pull request, queue it, run the machine gate on
 its head commit, write the result block into the PR text, refuse a merge without a passing block for the head commit.
 
-  submit --pr N [--compiler GNU --mode noMPI --gpu host --stab S --jobs 4 --setup CMD --lock FILE --repo-dir DIR]
+  submit --pr N [--compiler GNU --mode noMPI --gpu host --stab S --gate-args "--debug" --jobs 4 --setup CMD --lock FILE --repo-dir DIR]
   run [--once] [--gate release_gate.py] [--keep]     worker: takes the oldest request, runs it, writes the block
   check --pr N                                       exit 0 only with a passing result block for the PR's head commit
 
@@ -25,6 +25,7 @@ import json
 import os
 import re
 import secrets
+import shlex
 import shutil
 import subprocess
 import sys
@@ -40,7 +41,10 @@ GH = os.environ.get("ALF_PIPELINE_GH", "gh")
 DEVICE_GPUS = ("nvidia", "amd", "intel")
 # ctest tests that pass or fail by a statistical threshold on Monte Carlo data (a chance failure is possible); they take
 # fresh seeds from $ALF_TEST_SEED (Exact.tests/exact_lib.py). Every other test is deterministic: its failure is never rerun.
-STATISTICAL = ("exact-enum-vs-qmc", "exact-enum-control-U")
+# pipeline_selftest.py checks that this is exactly the set of Exact.tests ctests whose script takes $ALF_TEST_SEED (#112).
+STATISTICAL = ("exact-enum-vs-qmc", "exact-enum-control-U",
+               "exact-hmc-vs-exact", "exact-hmc-control-U",                                  # #106
+               "exact-mala-sequential", "exact-mala-global-tau", "exact-mala-global", "exact-mala-control-bias")  # #102
 ATTEMPTS = 4
 BLOCK = re.compile(r"<!-- pipeline-result label=(\S+) commit=(\w+) verdict=(\w+) -->.*?<!-- /pipeline-result -->\n?",
                    re.S)
@@ -65,7 +69,7 @@ def submit(a):
     rid = "%d-pr%s" % (time.time_ns(), a.pr)
     req = dict(id=rid, pr=a.pr, repo=a.repo, repo_dir=os.path.abspath(a.repo_dir), branch=v["headRefName"],
                commit=v["headRefOid"], compiler=a.compiler, mode=a.mode, stab=a.stab, gpu=a.gpu, jobs=a.jobs,
-               setup=a.setup, lock=a.lock, submitted=time.strftime("%Y-%m-%d %H:%M"))
+               setup=a.setup, lock=a.lock, gate_args=a.gate_args, submitted=time.strftime("%Y-%m-%d %H:%M"))
     tmp = q("pending", "." + rid)
     json.dump(req, open(tmp, "w"), indent=1)
     os.rename(tmp, q("pending", rid + ".json"))
@@ -217,6 +221,7 @@ def gate_run(req, a, src, d, seed):
            req["compiler"], "--mode", req["mode"], "--gpu", req["gpu"], "--jobs", str(req["jobs"])]
     cmd += ["--stab", req["stab"]] if req["stab"] else []
     cmd += ["--setup", req["setup"]] if req["setup"] else []
+    cmd += shlex.split(req.get("gate_args", ""))   # further machine options, e.g. --debug, --ed, --lowrank-full (#97)
     env = {k: v for k, v in os.environ.items() if k != "ALF_TEST_SEED"}
     if seed:
         env["ALF_TEST_SEED"] = str(seed)
@@ -336,6 +341,7 @@ def main():
     p.add_argument("--compiler", default="GNU")
     p.add_argument("--mode", default="noMPI")
     p.add_argument("--stab", default="")
+    p.add_argument("--gate-args", default="", help="further options of release_gate.py machine, e.g. \"--debug\" (#97)")
     p.add_argument("--gpu", default="host")
     p.add_argument("--jobs", type=int, default=4)
     p.add_argument("--setup", default="")

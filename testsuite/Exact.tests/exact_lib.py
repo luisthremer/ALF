@@ -30,9 +30,38 @@ def run_alf(exe, start, edits, label, keep=False):
         if n == 0:
             sys.exit("cannot set %s" % k)
     open(p, "w").write(t)
-    r = subprocess.run([exe], cwd=d, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True)
+    return launch(exe, d)
+
+def launch(exe, d):
+    """Run exe in d as the build needs it (ticket #91); the run's output ends up in d.  $ALF_TEST_BUILD (set by
+    CMakeLists.txt from the build flags): serial (default) or MPI: one process in d; TEMPERING: two processes, one parameter set
+    each (mpi_per_parameter_set = 1, the exchange steps of the parameters on: two chains at the same parameters, so the exchange
+    is a valid move and the result is the serial one); PARALLEL_PARAMS: one process.  With tempering the model reads
+    d/Temp_<g>/parameters (copied there with the acceleration file) and writes into d/Temp_<g>; the output of set 0 is moved to d.
+    $ALF_TEST_MPIEXEC: the MPI launcher with its process-count flag."""
+    build = os.environ.get("ALF_TEST_BUILD", "serial")
+    nproc = 1
+    if build in ("TEMPERING", "PARALLEL_PARAMS"):
+        p = os.path.join(d, "parameters")
+        t, n = re.subn(r"(?mi)^(\s*mpi_per_parameter_set\s*=\s*)[^\s!]+", r"\g<1>1", open(p).read())
+        if n != 1:
+            sys.exit("cannot set mpi_per_parameter_set")
+        open(p, "w").write(t)
+        nproc = 2 if build == "TEMPERING" else 1
+        for g in range(nproc):
+            os.mkdir(os.path.join(d, "Temp_%d" % g))
+            for f in ("parameters", "accel"):
+                if os.path.exists(os.path.join(d, f)):
+                    shutil.copy(os.path.join(d, f), os.path.join(d, "Temp_%d" % g))
+    cmd = [exe]
+    if build != "serial":
+        cmd = os.environ.get("ALF_TEST_MPIEXEC", "mpiexec -n").split() + [str(nproc), exe]
+    r = subprocess.run(cmd, cwd=d, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True)
     if r.returncode != 0:
-        print(r.stdout[-2000:]); sys.exit("ALF.out failed in %s (rc %d)" % (d, r.returncode))
+        print(r.stdout[-2000:]); sys.exit("ALF.out failed in %s (rc %d): %s" % (d, r.returncode, " ".join(cmd)))
+    if build in ("TEMPERING", "PARALLEL_PARAMS"):
+        for f in os.listdir(os.path.join(d, "Temp_0")):
+            os.replace(os.path.join(d, "Temp_0", f), os.path.join(d, f))
     return d
 
 def bins(d, name):

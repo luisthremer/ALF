@@ -12,7 +12,7 @@ has the build, each part writes one result file (JSON), and `report` reads them 
 | `ctest` | the same four | the full ctest with `ALF_EXACT_TESTS=ON`: no test failed or not run, every exact test (free fermions, enumeration, fixed configuration, global move, MALA against ED, their controls) present and passed |
 | `coverage` | `max1550`, `a30` | each of the 7 supported models, Ltau 1 and 0, `coverage_strict = .true.`, `Sequential_scheme = "auto"`: exit 0, a device backend in the DEVICE COVERAGE box, no `HOST VARIANT` entry, line `Host variants: 0` |
 | `stats` | `<gpu>/<model>` for the 7 models, `<gpu>-mpi/Hubbard`, `<gpu>-stab3/Hubbard`, `<gpu>-log/Hubbard` | GPU run against a CPU run (GNU build), same parameters, fresh seeds on both sides: Hotelling T² of the four means, p ≥ 0.0027 (two-sided 3 sigma) |
-| `ed` | `max1550`, `a30` | `test_vs_ed` tests in device scope: energy extrapolated in dtau², within `max_delta` and `max_sigma` of exact diagonalisation (criteria of `testsuite/test_vs_ed/analysis.py`) |
+| `ed` | `max1550`, `a30` | `test_vs_ed` tests in device scope (`ed --scope device`, the default; `--scope cpu` runs every test on a CPU build, #97): energy extrapolated in dtau², within `max_delta` and `max_sigma` of exact diagonalisation (criteria of `testsuite/test_vs_ed/analysis.py`) |
 | `clean` | `branch` | no development-process file on the branch |
 
 All non-planted results must come from one commit (`GATE_COMMIT` written by `pack`), and every planted defect of
@@ -35,6 +35,10 @@ its check ran (a planted `ctest` run whose build failed is no evidence). Not run
 - Means are sign-weighted ratios (sum O s / sum s, per file). First 4 bins dropped (warm-up), jackknife over blocks of 4
   bins; the error of each quantity is the largest over block sizes 1, 2, 4, ... with at least 10 blocks, so
   autocorrelation that the block size does not resolve is not hidden.
+- One CPU reference per GPU (KNOWN_ISSUES RG7, ticket #96): every `stats` result names its CPU measurement by its seeds
+  (`cpu_seeds`). The report fails a `stats` result whose CPU measurement is also the reference of another GPU (the GPU of
+  a label is its part before `/` and `-`, so `a30-mpi/Hubbard` may share the reference of `a30/Hubbard`), and one that
+  names none. Run `measure --cpu` once per GPU (labels `gnu-cpu-a30`, `gnu-cpu-max1550`).
 - Comparison: means and covariances only, never bins of one run against bins of another. Quantities without variance in
   both runs must agree to 1e-10 relative. Quantities that are linear combinations of others (density and spin correlation
   of an SU(2) model) are dropped from T² (pivoted Cholesky of the correlation matrix) and listed. T² uses the F
@@ -51,7 +55,7 @@ result file per test and one verdict. It is the `build --ctest` part of this gat
 gate, not two.
 
 ```
-python3 testsuite/Release.tests/release_gate.py machine --src . --work W --results R --compiler GNU --mode noMPI [--gpu host] [--stab STAB3] [--jobs 4] [--label L] [--setup CMD]
+python3 testsuite/Release.tests/release_gate.py machine --src . --work W --results R --compiler GNU --mode noMPI [--gpu host] [--stab STAB3] [--debug] [--ed] [--lowrank-full] [--jobs 4] [--label L] [--setup CMD]
 ```
 
 - `--compiler` and `--mode` are MACHINE and MODE of `configure.sh` (`GNU`, `Intel`, `IntelLLVM`, `PGI`, ...; `noMPI`,
@@ -67,6 +71,13 @@ python3 testsuite/Release.tests/release_gate.py machine --src . --work W --resul
   every test file says `passed`. A skipped or not-run test is listed as such and makes the verdict fail.
 - `R/tests/` is rewritten on every run: one results folder per configuration.
 - The commit is `GATE_COMMIT` of the source tree (written by `pack`) or `git rev-parse HEAD` of `--src`.
+- MPI modes (ticket #91): `MPI`, `Tempering` and `PP` run the same full ctest with the exact tests. The exact tests start
+  ALF under `mpiexec` (CMake `find_package(MPI)`): MPI with one process, Tempering with two processes at the same
+  parameters (`mpi_per_parameter_set = 1`, exchange steps of Start on), PP with one process and `Temp_0/parameters`
+  (`Exact.tests/exact_lib.py`). ifx with Intel MPI: `--compiler IntelLLVM` (`ALF_FC="mpiifort -fc=ifx"`; the testsuite
+  splits it into compiler and flags). Only HDF5 builds refuse the exact tests.
+- Every verdict (`not_local` in `verdict.json`, and the output) lists the pipeline configurations the gate cannot
+  reproduce on our machines (`NOT_LOCAL`: classic ifort, PGI 24.9 and 21.3, HDF5 builds); only GitHub builds them.
 
 ### On a GPU machine (ticket #90)
 
@@ -78,12 +89,19 @@ python3 testsuite/Release.tests/release_gate.py machine --src . --work W --resul
 - A device build (`--gpu nvidia`, `intel`, `amd`) is configured with `REPLAY` (production build that reads the replay
   switch), so the ctest `gpu-replay` runs instead of printing "skipped"; `gpu-state-e2e` (end-to-end) and
   `coverage-matrix` are in the ctest of a GPU build.
+- A device build also gets a CPU reference build (ticket #96): the same source, compiler, mode and STAB, configured
+  without `GPU=` and without `REPLAY` (no device code), in `W/build-<label>-cpuref`, result `build-<label>-cpuref.json`.
+  A planted source patch goes into both builds (the same source).
 - After the ctest the device checks run on the built ALF.out and get their own test files: `device-coverage` (the
-  `coverage` part: 7 models, Ltau 1 and 0, coverage_strict) and `device-stats-<model>` for each model of
-  `--stats-models` (default `Hubbard`; `none` for none): the `measure` part on the device path and on the host path of
-  the same binary (`gpu_disable = .true.`, `measure --host-path`), fresh seeds on both sides, then `compare`. The CPU
-  side is the host path of the same build, not an independent GNU build (the release gate's `stats` uses a GNU build);
-  the 7 models of the release gate take hours on the A30 (Z2_Matter alone 2.6 h, KNOWN_ISSUES RG9).
+  `coverage` part: 7 models, Ltau 1 and 0, coverage_strict) and, for each model of `--stats-models` (default `Hubbard`;
+  `none` for none), one device measurement with fresh seeds compared (`compare`) twice: `device-stats-<model>` against
+  the CPU reference build (`measure --cpu`, label `<label>-cpuref`; result `stats <label>/<model>`) and
+  `device-hostpath-<model>` against the host path of the same binary (`gpu_disable = .true.`, `measure --host-path`;
+  result `stats-hostpath`). The independent reference sees what both paths of the device build share: the planted
+  `gpu-build` (Hubbard U x 1.1 only under `-DALF_GPU`) fails `device-stats-Hubbard` and passes `device-hostpath-Hubbard`.
+  The 7 models of the release gate take hours on the A30 (Z2_Matter alone 2.6 h, KNOWN_ISSUES RG9).
+- Planted source patches of the check `stats` (`device-update`, `gpu-build`) are accepted by `machine --plant`; the
+  `device-stats` result is then marked planted (evidence for the report), the `device-hostpath` result is not.
 
 ```
 python3 testsuite/Release.tests/release_gate.py pack --out alf.tar.gz
@@ -96,6 +114,39 @@ with the host's `lock`, `setup` and `args` from the hosts file plus the options 
 fetches `results/` and `gate.log` into `R/<host>/` and removes the folder (one checkout and one build per run, nothing
 left behind). A host that refuses (exit 3) hands over to the next one; `R/remote.json` lists every try with its message.
 The hosts file of our machines is `docs/ai/readability/gate_hosts.json`.
+CPU entries (ticket #91) name their machine with `ssh` and have no `lock`: `melmac` (GNU, Open MPI), `melmac-ifx` (ifx,
+Intel MPI), `intel-gnu` (GNU, Open MPI), `intel-ifx` (ifx 2026.2, Intel MPI); the mode goes after `--`, e.g.
+`remote --tar alf.tar.gz --hosts docs/ai/readability/gate_hosts.json --try melmac --results R -- --mode Tempering --jobs 8`
+(melmac: at most 48 cores over all runs, look at the load first).
+
+### Tests outside the ctest (ticket #97)
+
+Four groups of tests run in no ctest. The machine gate runs them after the ctest when an option asks for them; each
+gets its own test file and counts in the verdict like a ctest test.
+
+| option | test file | what runs | where it fits |
+|---|---|---|---|
+| `--debug` | (the ctest) | DEBUG build (`configure.sh ... DEBUG`, label `...-debug-...`): the debug-only tests (fault injection, self-tests, `ALF_GPU_*` switches) are registered and run, on a device build on the device | every machine; on `nividia`, `maksim`, `intel` the debug-only GPU tests run on the GPU |
+| `--debug --gpu host` | `gate-planted-44` | `GPU.tests/planted_44.py` in the build tree: each planted edit of `gpu_measure_mod.F90` must fail its `53-gpu-obs` case, the clean file must pass them all | GPU=host (the script needs the host build of the device measurement) |
+| `--stab S` (noMPI) | `gate-compare-stab` | a second build of the same tree with the default stabilisation (`make lib program`, folder `build-<label>-stabref`), then `Lowrank.tests/compare_stab.py`: every serial scenario of `test_branch_parameters.json`, same seeds, observables within 1e-8 relative. `HMC_1` is left out (`STAB_CHAOTIC`: an HMC trajectory amplifies round-off, one accept flips the chain; KNOWN_ISSUES T97-1) | serial builds; S = STAB1, STAB2, STAB3, LOG |
+| `--ed` | `gate-ed` | `test_vs_ed` (`ed` part): on a CPU build (`--gpu none` or `host`) every test of `test_specs.yaml` (finite T, projector, the three MALA tests) with `--scope cpu`, the 25 runs `--jobs` at a time; on a device build the device scope, one run at a time | CPU: about 1 h of one core per test, so a machine with cores (`melmac --jobs 24`); devices: does not fit (20 h of one GPU, KNOWN_ISSUES RG3) |
+| `--lowrank-full` | (the ctest) | `Lowrank.tests/add_test_models.sh` on the build tree (test-only Hamiltonians `Hubbard_Mixed`, `LR_Jz_Test`, `LR_Wide_Test`) and `-DALF_LOWRANK_FULL_TESTS=ON`: the ctest `lowrank-compare-schemes-full` (every scenario, also those of the test models; about 30 min) | any machine |
+
+The vendor-library tests `55-cuda-linalg`, `55-cuda-linalg-mixed` and `56-cuda-order` are in the ctest of every
+GPU=nvidia noMPI build (A30, RTX 4060). The HIP tests (`linalg-hip-*`, `kernel-table-hipsolver`) are registered only
+for GPU=amd: AMD is out of scope, they run nowhere.
+
+Gate runs that cover them (one per line; `remote` with `docs/ai/readability/gate_hosts.json`):
+
+```
+machine --compiler GNU --mode noMPI --gpu host --debug --jobs 4                 # MacBook: debug-only tests, planted_44
+machine --compiler GNU --mode noMPI --gpu host --stab STAB3 --jobs 4            # and STAB1, STAB2, LOG: compare_stab
+remote --try melmac --results R -- --mode noMPI --ed --lowrank-full --jobs 24  # ED (CPU scope), full scheme comparison
+remote --try maksim,nividia --results R -- --debug --stats-models none        # debug-only GPU tests on a CUDA device
+remote --try intel --results R -- --debug --stats-models none                 # the same on the B580
+```
+
+`pipeline.py submit --gate-args "--debug"` passes such options to the machine gate of a pull request.
 
 ## Pipeline manager (ticket #88): submit, check
 
@@ -112,12 +163,12 @@ python3 testsuite/Release.tests/pipeline.py check --pr N     # merge check: exit
 - `run` exports that commit (`git archive` + `GATE_COMMIT`), runs `release_gate.py machine` on it under the lock of the
   request's GPU, and puts one result block per configuration into the PR text (VERDICT line, counts, failed tests, a
   table of the per-test result files); a new run of the same configuration replaces its block. Two requests for the
-  same GPU run one after the other, also with several workers; `--gpu host` builds share one lock, so the MacBook
+  same GPU run one after the other, also with several workers; `--gpu host` builds share one lock, so a laptop
   runs one gate at a time. On a shared GPU machine pass `--lock <the machine's GPU lock file>`.
 - `check` refuses a PR without a result block for its head commit, with a block only for another commit, or with a
   failing block. A new push therefore needs a new `submit`.
 - Failure rule (ticket #89): a failed test is investigated and fixed. Only a run whose failures are all statistical
-  tests (`STATISTICAL` in `pipeline.py`: `exact-enum-vs-qmc`, `exact-enum-control-U`; nothing skipped or not run) is
+  tests (`STATISTICAL` in `pipeline.py`: `exact-enum-*`, `exact-hmc-*`, `exact-mala-*`, the Exact.tests that take `$ALF_TEST_SEED`, checked by `pipeline_selftest.py`; nothing skipped or not run) is
   rerun, with fresh seeds (`$ALF_TEST_SEED`, read by `Exact.tests/exact_lib.py`; the first run uses the Start seeds),
   up to 4 runs. Each attempt keeps its folder `runs/<id>/attempt-<k>/` (result files, gate and ctest log), and the
   result block lists every attempt with its seeds. A pass after a failure gives a PASS block that still lists the
@@ -137,19 +188,24 @@ python3 SRC/testsuite/Release.tests/release_gate.py build --src SRC --work W --r
     --config "PGI noMPI GPU=nvidia NO-INTERACTIVE" --setup ". <nvhpc env> && export ALF_GPU_CC=cc80" --ctest --gpu-lock <lock>
 python3 .../release_gate.py coverage --src SRC --work W --results R --label a30 --exe W/build-a30/Prog/ALF.out --gpu-lock <lock>
 python3 .../release_gate.py measure  --src SRC --work W --results R --label a30 --model Hubbard --exe ... --gpu-lock <lock>
-python3 .../release_gate.py measure  --src SRC --work W --results R --label gnu-cpu --model Hubbard --exe ... --cpu
-python3 .../release_gate.py compare  --gpu R/measure-a30-Hubbard.json.m --cpu R/measure-gnu-cpu-Hubbard.json.m --results R
+python3 .../release_gate.py measure  --src SRC --work W --results R --label gnu-cpu-a30 --model Hubbard --exe ... --cpu
+python3 .../release_gate.py compare  --gpu R/measure-a30-Hubbard.json.m --cpu R/measure-gnu-cpu-a30-Hubbard.json.m --results R
 python3 .../release_gate.py ed       --src SRC --work W --results R --label a30 --exe ... --gpu-lock <lock>
 python3 .../release_gate.py clean    --tree <checkout of the release branch> --label branch --results R
 python3 .../release_gate.py report R_all/ --out GATE_REPORT.md
 ```
 
 MPI and STAB variants: build with the variant's configure line (label `a30-mpi`, `a30-stab3`, `a30-log`), then
-`measure --model Hubbard --label a30-mpi --mpiexec "mpiexec -n 2"` and `compare` against the default CPU measurement.
+`measure --model Hubbard --label a30-mpi --mpiexec "mpiexec -n 2"` and `compare` against the CPU measurement of that GPU (`gnu-cpu-a30`).
 
 Planted defects (`--plant ID`, the result is marked and counts only as evidence): `syntax` and `cpu-weight` (source
 patches, `build`), `no-exact` and `skip-test` (`build --ctest` or `machine`), `global-moves` (`coverage`), `host-backend` (`coverage` with a GPU=host
 build), `shift-coupling` and `stale-seeds` (`measure`), `device-update` (source patch of the device local update,
-`build`, then `measure` with that build), `ed-shift-U` (`ed`), `process-file` (`clean`).
+`build`, then `measure` with that build, or `machine`), `gpu-build` (source patch, `machine` on a device machine:
+seen by `device-stats-Hubbard` only), `ed-shift-U` (`ed`), `process-file` (`clean`).
 
 Self-test of the statistics, the spec reader, the decision and the `machine` command (on a stand-in source tree): `release_gate_selftest.py` (ctest `release-gate-selftest`).
+
+Release cleanup script `release_tools/warp_release.py` (not part of a release export): self-test with planted cases
+`release_tools/test_warp_release.py` (ctest `warp-release-selftest`); before the release cut also run it with `--tree`
+(cleans an export of the tree, then `check` and this gate's `clean` check must pass on it).
