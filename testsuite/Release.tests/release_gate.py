@@ -16,8 +16,9 @@ commit, and every planted defect of REQUIRED_PLANTS was seen to fail with this v
             Exit 0 only if the build passed and every test passed (a skip is not a pass). Results "build", "ctest".
             On a GPU machine (ticket #90): --gpu-lock FILE is taken without waiting; a held lock or a compute process
             on the GPU stops the run before the build with exit 3 (REFUSED). A device build (--gpu nvidia/intel/amd)
-            gets REPLAY and, after the ctest, the device checks device-coverage and device-stats-<model>
-            (--stats-models, device path against the host path of the same binary) as test files of their own.
+            gets REPLAY and, after the ctest, the device checks device-coverage, device-stats-<model> (--stats-models,
+            device path against a separate CPU build of the same source, ticket #96) and device-hostpath-<model> (against
+            the host path of the same binary) as test files of their own.
   remote    --tar T --hosts H.json --try h1,h2 --results R -- <machine options>
             the machine gate on h1 over ssh (copy, run detached, poll, fetch, remove the run folder); h2 if h1 refuses.
   coverage  --exe E --src DIR --label L      each supported model, Ltau 1 and 0, coverage_strict on: a device backend,
@@ -100,6 +101,9 @@ PLANTS = {
     "stale-seeds": ("stats", "the GPU run takes the seeds of Scripts_and_Parameters_files/Start instead of fresh ones"),
     "device-update": ("stats", "device local update: acceptance ratio x 1.1 in Gpu_local_ratio (gpu_update_mod.F90), "
                       "wrong Markov chain on the device only"),
+    "gpu-build": ("stats", "Hubbard interaction x 1.1 under -DALF_GPU (Ham_V): wrong in both paths of a device build "
+                  "(device path and host path agree), right in a CPU build; seen only against the separate CPU build "
+                  "(machine gate device-stats-Hubbard, ticket #96)"),
     "ed-shift-U": ("ed", "the runs use ham_U x 1.1 while they record the nominal parameters"),
     "process-file": ("clean", "a ledger file docs/ai/readability/GPU_LEDGER.md added to the tree"),
 }
@@ -112,6 +116,9 @@ SOURCE_PLANTS = {
                    "\nset_tests_properties(release-gate-selftest PROPERTIES SKIP_RETURN_CODE 0)   # planted defect\n", 0)],
     "device-update": [("Prog/montecarlo/update/local/gpu_update_mod.F90", "ratio(1) = Ratiotot * prev(1)",
                        "ratio(1) = 1.1d0 * Ratiotot * prev(1)", 1)],
+    "gpu-build": [("Prog/Hamiltonians/Hamiltonian_Hubbard_smod.F90", "Ham_U_vec = Ham_U_vec/real(N_SUN,kind(0.d0))",
+                   "Ham_U_vec = Ham_U_vec/real(N_SUN,kind(0.d0))\n#ifdef ALF_GPU\n             Ham_U_vec = 1.1d0 * Ham_U_vec"
+                   "   ! planted defect\n#endif", 1)],
 }
 # the coupling a hidden shift changes, per model (namelist the model reads, key)
 COUPLING = {"Hubbard": ("VAR_Hubbard:ham_U",), "Hubbard_Plain_Vanilla": ("VAR_Hubbard_Plain_Vanilla:ham_U",),
@@ -667,6 +674,13 @@ def decide(results):
         lines.append("FAIL: the results must come from exactly one known commit")
     lines.append("Gate version (sha256 of release_gate.py): %s" % sha)
     lines.append("")
+    # KNOWN_ISSUES RG7 (ticket #96): one CPU reference per GPU. The GPU of a stats label is its part before "/" and "-"
+    # (a30-mpi/Hubbard: a30; the variants of a GPU may share its reference); a CPU measurement (its seeds) used by two GPUs
+    # or a result that does not name its CPU measurement fails
+    gpus_of = {}
+    for r in real:
+        if r["check"] == "stats" and r.get("cpu_seeds"):
+            gpus_of.setdefault((r["label"].split("/")[-1], r["cpu_seeds"]), set()).add(r["label"].split("/")[0].split("-")[0])
     lines.append("| check | label | verdict | summary | machine | job | seconds |")
     lines.append("|---|---|---|---|---|---|---|")
     for check, label in required():
@@ -677,9 +691,15 @@ def decide(results):
             continue
         r = rs[-1]
         host_ed = check == "ed" and not r.get("device")   # ed --allow-host: for trying the part, never for the gate
-        ok = r["passed"] and r.get("gate_sha") == sha and not host_ed
+        shared = ""
+        if check == "stats":
+            gpu = label.split("/")[0].split("-")[0]
+            others = sorted(gpus_of.get((label.split("/")[-1], r.get("cpu_seeds")), set()) - {gpu})
+            shared = ("FAIL (no CPU reference named)" if not r.get("cpu_seeds") else
+                      "FAIL (CPU reference shared with %s, RG7)" % ", ".join(others) if others else "")
+        ok = r["passed"] and r.get("gate_sha") == sha and not host_ed and not shared
         green &= ok
-        verdict = ("pass" if ok else "SKIPPED (the check did not run)" if not r.get("ran", True) else
+        verdict = ("pass" if ok else shared if shared and r["passed"] else "SKIPPED (the check did not run)" if not r.get("ran", True) else
                    "FAIL (no device backend, --allow-host)" if host_ed and r["passed"] else
                    "FAIL" if r["passed"] is False else "FAIL (other gate version)")
         lines.append("| %s | %s | %s | %s | %s | %s | %s |" % (check, label, verdict, r["summary"],
@@ -888,7 +908,12 @@ def part_machine(a):
         if a.setup:   # the device runs need the environment of the build (libraries of ALF.out), as the ctest had it
             p = subprocess.run(["bash", "-c", a.setup + " >/dev/null 2>&1 && env -0"], capture_output=True, text=True)
             os.environ.update(kv.split("=", 1) for kv in p.stdout.split("\0") if "=" in kv)
-        for name, ok, sec, summary in device_checks(a, rb["exe"]):
+        # ticket #96: the CPU reference of the statistics is a separate CPU build of the same source (no GPU=, no
+        # REPLAY: no device code), with the same compiler, mode and STAB (and the same planted source patch, if any)
+        ref = argparse.Namespace(**dict(vars(a), label=a.label + "-cpuref", ctest=False, config="%s %s%s NO-INTERACTIVE" % (
+            a.compiler, a.mode, (" " + a.stab) if a.stab else "")))
+        rr, _ = part_build(ref)
+        for name, ok, sec, summary in device_checks(a, rb["exe"], rr["exe"] if rr["passed"] else None):
             cases.append((name, "passed" if ok else "failed", sec, ""))
             json.dump(dict(test=name, status=cases[-1][1], passed=ok, seconds=sec, seeds={}, summary=summary, **same),
                       open(os.path.join(tdir, name + ".json"), "w"), indent=1)
@@ -909,26 +934,38 @@ def part_machine(a):
     sys.exit(0 if passed else 1)
 
 
-def device_checks(a, exe):
-    """machine gate on a GPU machine (ticket #90): the device checks on the built ALF.out after the ctest, under the GPU
-    lock of the run: coverage (7 models, Ltau 1 and 0) and, per model of --stats-models, the GPU against CPU statistics
-    (device path against the host path, gpu_disable, of the same binary, fresh seeds on both sides). [(name, passed,
-    seconds, summary)]; a check that stops with an error is failed with the error as its summary"""
+def device_checks(a, exe, ref_exe):
+    """machine gate on a GPU machine (tickets #90, #96): the device checks on the built ALF.out after the ctest, under the
+    GPU lock of the run: coverage (7 models, Ltau 1 and 0) and, per model of --stats-models, the GPU against CPU
+    statistics, fresh seeds on both sides: device-stats-<model> against the separate CPU build ref_exe (None: that build
+    failed), device-hostpath-<model> against the host path (gpu_disable) of the same binary. [(name, passed, seconds,
+    summary)]; a check that stops with an error is failed with the error as its summary. A planted source patch (a.plant,
+    check stats) marks the device-stats results as planted evidence."""
     out = []
     jobs = [("device-coverage", part_coverage, {})]
     for m in [x for x in a.stats_models.split(",") if x and x != "none"]:
-        jobs.append(("device-stats-" + m, None, {"model": m}))
+        jobs += [("device-stats-" + m, "cpuref", {"model": m}), ("device-hostpath-" + m, "hostpath", {"model": m})]
+    fg = {}
     for name, fn, kw in jobs:
         t0 = time.time()
         b = argparse.Namespace(**dict(vars(a), exe=exe, plant=None, rebin=4, skip=4, nbin=0, cpu=False, host_path=False,
                                       **kw))
         try:
-            if fn:
+            if callable(fn):
                 r = fn(b)
             else:
-                fg = part_measure(b)
-                fh = part_measure(argparse.Namespace(**dict(vars(b), label=a.label + "-hostpath", host_path=True)))
-                r = part_compare(argparse.Namespace(gpu=fg, cpu=fh, results=a.results, plant=None))
+                if b.model not in fg:   # one device measurement per model, compared with both CPU sides
+                    fg[b.model] = part_measure(b)
+                if fn == "cpuref":
+                    if not ref_exe:
+                        raise RuntimeError("the CPU reference build failed (build-%s-cpuref.json)" % a.label)
+                    fc = part_measure(argparse.Namespace(**dict(vars(b), exe=ref_exe, label=a.label + "-cpuref", cpu=True)))
+                    plant = a.plant if a.plant and PLANTS[a.plant][0] == "stats" else None
+                    r = part_compare(argparse.Namespace(gpu=fg[b.model], cpu=fc, results=a.results, plant=plant))
+                else:
+                    fh = part_measure(argparse.Namespace(**dict(vars(b), label=a.label + "-hostpath", host_path=True)))
+                    r = part_compare(argparse.Namespace(gpu=fg[b.model], cpu=fh, results=a.results, plant=None,
+                                                        check="stats-hostpath"))
             out.append((name, bool(r["passed"]), round(time.time() - t0, 1), r["summary"]))
         except (Exception, SystemExit) as e:   # noqa: BLE001  (a run that stops, times out, leaves no output: failed)
             out.append((name, False, round(time.time() - t0, 1), "%s: %s" % (type(e).__name__, e)))
@@ -1117,8 +1154,9 @@ def part_compare(a):
                                                             res["p"], zs, "; " + "; ".join(why) if why else "")
     if c.get("host_path"):
         summary += "; CPU side: host path (gpu_disable) of the same binary"
-    return write_result(a, "stats", "%s/%s" % (g["label"], g["model"]), g["commit"], passed, summary, rows,
-                 g.get("seconds", 0.0), ran=ran, device=bool(g.get("device")), cpu_label=c["label"], cpu_machine=c.get("machine"),
+    return write_result(a, getattr(a, "check", "stats"), "%s/%s" % (g["label"], g["model"]), g["commit"], passed, summary,
+                 rows, g.get("seconds", 0.0), ran=ran, device=bool(g.get("device")), cpu_label=c["label"],
+                 cpu_machine=c.get("machine"), cpu_seeds=c.get("seeds_sha"),
                  job=g.get("job", ""), machine=g.get("machine", ""))
 
 
@@ -1311,7 +1349,7 @@ def main():
         if getattr(a, "exe", None):
             a.exe = os.path.abspath(a.exe)
         os.makedirs(a.work, exist_ok=True)
-    if getattr(a, "plant", None) and PLANTS[a.plant][0] not in {"build": ("build", "ctest", "stats"), "machine": ("build", "ctest"), "measure": ("stats",), "compare": ("stats",)}.get(
+    if getattr(a, "plant", None) and PLANTS[a.plant][0] not in {"build": ("build", "ctest", "stats"), "machine": ("build", "ctest", "stats"), "measure": ("stats",), "compare": ("stats",)}.get(
             a.part, (a.part,)):
         raise SystemExit("plant %s belongs to the check %s" % (a.plant, PLANTS[a.plant][0]))
     {"pack": part_pack, "build": part_build, "coverage": part_coverage, "measure": part_measure, "compare": part_compare,
