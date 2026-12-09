@@ -1,0 +1,32 @@
+LOCK_TAKEN 1796769823
+FUZZ_RC=1 71 s
+ONE_RUN 10 s
+ENUM_RC=0 3161 s
+ENUMU_RC=0 216 s
+PROBE_DONE
+ok_base                    run    runs    rc=0    ok   
+par_no_slash_QMC           stop   runs    rc=0    FAIL 
+par_L1_real                stop   runs    rc=0    FAIL 
+par_Mz_int                 stop   clean   rc=1    ok   Error: cannot read namelist &VAR_Hubbard from file parameters: syntax error in NAMELIST input, unit -129, file
+FAILED: 2
+ring4_U4_mu03_std      Kin_scal   QMC -3.96216 +- 0.00372  ref -3.96087  z = 0.35
+ring4_U4_mu03_std      Pot_scal   QMC 1.70553 +- 0.00373  ref 1.70383  z = 0.46
+ring4_U4_mu03_std      Part_scal  QMC 4.15059 +- 0.00032  ref 4.15055  z = 0.14
+ring4_U4_mu03_std      Ener_scal  QMC -2.25663 +- 0.00449  ref -2.25704  z = 0.09
+ring4_U4_mu03_delayed  Kin_scal   QMC -3.96216 +- 0.00372  ref -3.96087  z = 0.35
+ring4_U4_mu03_delayed  Pot_scal   QMC 1.70553 +- 0.00373  ref 1.70383  z = 0.46
+ring4_U4_mu03_delayed  Part_scal  QMC 4.15059 +- 0.00032  ref 4.15055  z = 0.14
+ring4_U4_mu03_delayed  Ener_scal  QMC -2.25663 +- 0.00449  ref -2.25704  z = 0.09
+ring4_U4_mu03_submatrix Kin_scal   QMC -3.96216 +- 0.00372  ref -3.96087  z = 0.35
+ring4_U4_mu03_submatrix Pot_scal   QMC 1.70553 +- 0.00373  ref 1.70383  z = 0.46
+ring4_U4_mu03_submatrix Part_scal  QMC 4.15059 +- 0.00032  ref 4.15055  z = 0.14
+ring4_U4_mu03_submatrix Ener_scal  QMC -2.25663 +- 0.00449  ref -2.25704  z = 0.09
+ring4_U2_mu0           Kin_scal   QMC -2.94324 +- 0.00160  ref -2.94179  z = 0.90
+ring4_U2_mu0           Pot_scal   QMC 1.27097 +- 0.00118  ref 1.27218  z = 1.03
+ring4_U2_mu0           Part_scal  QMC 4.00000 +- 0.00000  ref 4.00000  z = 0.00
+ring4_U2_mu0           Ener_scal  QMC -1.67227 +- 0.00176  ref -1.66961  z = 1.51
+atom_U4_mu05           Kin_scal   QMC -1.06146 +- 0.00022  ref -1.06120  z = 1.19
+atom_U4_mu05           Pot_scal   QMC 0.77780 +- 0.00275  ref 0.77452  z = 1.19
+atom_U4_mu05           Part_scal  QMC 2.12292 +- 0.00043  ref 2.12240  z = 1.19
+atom_U4_mu05           Ener_scal  QMC -0.28366 +- 0.00253  ref -0.28667  z = 1.19
+PASS (largest z = 1.51)

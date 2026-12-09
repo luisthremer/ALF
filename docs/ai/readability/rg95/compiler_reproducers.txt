@@ -1,0 +1,51 @@
+# nml_reproducer.f90 (inputs written by run_reproducer.sh: noslash = &VAR_QMC without '/', l1real = L1 = 4.5, mzint = Mz = 7)
+## MacBook, gfortran
+GNU Fortran (Homebrew GCC 16.2.0) 16.2.0
+Copyright (C) 2026 Free Software Foundation, Inc.
+== noslash
+ VAR_QMC ierr        5010           3   1.0000000000000000      namelist not terminated with / or &end
+ VAR_lattice ierr           0           4 
+ VAR_Hubbard ierr           0 T 
+== l1real
+ VAR_QMC ierr           0           3   1.0000000000000000      
+ VAR_lattice ierr        5010          -1 Cannot match namelist object name .5&var_qmcnsweep
+ VAR_Hubbard ierr           0 T 
+== mzint
+ VAR_QMC ierr           0           3   1.0000000000000000      
+ VAR_lattice ierr           0           4 
+ VAR_Hubbard ierr        5010 F Bad repeat count in item 1 of list input
+## intel, ifx
+ifx (IFX) 2026.2.1 20261118
+Copyright (C) 1985-2026 Intel Corporation. All rights reserved.
+== noslash
+ VAR_QMC ierr           0           3   1.00000000000000      
+ VAR_lattice ierr           0           4 
+ VAR_Hubbard ierr           0 T 
+== l1real
+ VAR_QMC ierr           0           3   1.00000000000000      
+ VAR_lattice ierr           0           4 
+ VAR_Hubbard ierr           0 T 
+== mzint
+ VAR_QMC ierr           0           3   1.00000000000000      
+ VAR_lattice ierr           0           4 
+ VAR_Hubbard ierr          17 F 
+ syntax error in NAMELIST input, unit 5, file /home/luis/rg95/mzint.par, line 10
+ , position 0
+## maksim, nvfortran
+
+nvfortran 25.5-0 64-bit target on x86-64 Linux -tp haswell 
+== noslash
+ VAR_QMC ierr            0            3    1.000000000000000      
+ VAR_lattice ierr            0            4 
+ VAR_Hubbard ierr            0  T 
+== l1real
+ VAR_QMC ierr            0            3    1.000000000000000      
+ VAR_lattice ierr            0            4 
+ VAR_Hubbard ierr            0  T 
+== mzint
+ VAR_QMC ierr            0            3    1.000000000000000      
+ VAR_lattice ierr            0            4 
+ VAR_Hubbard ierr            0  T 
+# huge_reproducer.f90 (list-directed read of 99999999999 into a default integer)
+## maksim, nvfortran 25.5
+ ierr            0 value   1215752191 

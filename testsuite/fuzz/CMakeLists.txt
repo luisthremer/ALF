@@ -6,6 +6,11 @@ find_package(Python3 COMPONENTS Interpreter)
 if(Python3_FOUND AND NOT "${FLAG_LIST}" MATCHES "-D(MPI|TEMPERING|PARALLEL_PARAMS)")
   set(FUZZ_COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/fuzz_inputs.py
       ${CMAKE_CURRENT_SOURCE_DIR}/../.. ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/ALF.out)
+  # ifx and nvfortran accept some nonconforming input that gfortran rejects (KNOWN_ISSUES RG1): the stop-strict cases
+  # may run there.  Other compilers keep the strict expectation until checked.
+  if(CMAKE_Fortran_COMPILER_ID MATCHES "^(Intel|IntelLLVM|NVHPC|PGI)$")
+    list(APPEND FUZZ_COMMAND --lenient-io)
+  endif()
   if("${FLAG_LIST}" MATCHES "-DHDF5")
     set(FUZZ_HDF5 TRUE)
     # h5fc of the HDF5 the build links (configure.sh: -L<HDF5_DIR>/lib), for h5mut.f90
