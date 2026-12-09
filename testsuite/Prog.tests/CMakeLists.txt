@@ -306,6 +306,24 @@ else()
   add_test(NAME 67-predefined-obs-lattice COMMAND 67-predefined-obs-lattice)
   set_tests_properties(67-predefined-obs-lattice PROPERTIES PASS_REGULAR_EXPRESSION "PASS: Predefined_Obs lattice routines")
 
+  # Ticket #113 (KNOWN_ISSUES PO1): one wrong SpinMz file name stops the run (eq and tau)
+  add_executable(77-spinmz-filename 77-spinmz-filename.F90)
+  target_compile_options(77-spinmz-filename PRIVATE ${FLAG_LIST})
+  target_include_directories(77-spinmz-filename PRIVATE "${PROG_DIR}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+  target_link_libraries(77-spinmz-filename ${prog_objects} ${LIB_LIST})
+  foreach(mode eq tau)
+    if("${FLAG_LIST}" MATCHES "-DMPI")
+      add_test(NAME 77-spinmz-filename-${mode}
+        COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 1 ${MPIEXEC_PREFLAGS}
+          $<TARGET_FILE:77-spinmz-filename> ${MPIEXEC_POSTFLAGS} ${mode})
+    else()
+      add_test(NAME 77-spinmz-filename-${mode} COMMAND 77-spinmz-filename ${mode})
+    endif()
+    set_tests_properties(77-spinmz-filename-${mode} PROPERTIES
+      PASS_REGULAR_EXPRESSION "SpinMz_measure: Wrong filename" FAIL_REGULAR_EXPRESSION "NOT STOPPED")
+  endforeach()
+
   # Ticket #14 of spec ALF#2: entanglement replicas (Renyi entropy, mutual information); with MPI on 2 ranks
   add_executable(68-entanglement 68-entanglement.F90)
   target_compile_options(68-entanglement PRIVATE ${FLAG_LIST})
@@ -375,6 +393,16 @@ else()
     set_tests_properties(75-fourier-direct-${case} PROPERTIES PASS_REGULAR_EXPRESSION "PASS: 75-fourier-direct"
       ENVIRONMENT "OMP_NUM_THREADS=1" TIMEOUT 60)
   endforeach()
+
+  # Ticket #107 (KNOWN_ISSUES M8): global tau proposals with T0_Proposal_ratio <= 1e-7 are skipped, as on master
+  add_executable(76-global-tau-threshold 76-global-tau-threshold.F90)
+  target_compile_options(76-global-tau-threshold PRIVATE ${FLAG_LIST})
+  target_include_directories(76-global-tau-threshold PRIVATE "${PROG_DIR}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+  target_link_libraries(76-global-tau-threshold ${prog_objects} ${LIB_LIST})
+  add_test(NAME 76-global-tau-threshold COMMAND 76-global-tau-threshold)   # no MPI call (as 67)
+  set_tests_properties(76-global-tau-threshold PROPERTIES PASS_REGULAR_EXPRESSION "PASS: 76-global-tau-threshold"
+    FAIL_REGULAR_EXPRESSION "FAIL" TIMEOUT 60)
 
   # Terminate_on_error flushes stdout/stderr before MPI_ABORT (KNOWN_ISSUES.md, CI1).
   add_executable(63-terminate-flush 63-terminate-flush.F90)
@@ -468,6 +496,35 @@ else()
     endif()
     set_tests_properties(44-Hubbard-pot-weights-${lattice} PROPERTIES
       ENVIRONMENT "OMP_NUM_THREADS=1" TIMEOUT 60)
+  endforeach()
+
+  # Ticket #101 of spec #82: the weights of the seven models (scalar observables at a fixed Green function, S0 at a fixed
+  # field configuration) against the documented Hamiltonian; <case>-control plants a wrong coupling on the reference side
+  add_executable(72-ham-weights 72-ham-weights.F90)
+  target_compile_options(72-ham-weights PRIVATE ${FLAG_LIST})
+  target_include_directories(72-ham-weights PRIVATE "${PROG_DIR}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+  target_link_libraries(72-ham-weights ${prog_objects} ${LIB_LIST})
+  foreach(case Hubbard Hubbard-mz Hubbard_Plain_Vanilla tV Kondo LRC Spin_Peierls Z2_Matter
+          Hubbard:control Hubbard-mz:control Hubbard_Plain_Vanilla:control tV:control Kondo:control LRC:control
+          Spin_Peierls:control Z2_Matter:control)
+    string(REPLACE ":" ";" case_args "${case}")
+    string(REPLACE ":" "-" case_name "${case}")
+    set(run_dir "${CMAKE_CURRENT_BINARY_DIR}/72-ham-weights.${case_name}")
+    file(MAKE_DIRECTORY "${run_dir}")
+    if("${FLAG_LIST}" MATCHES "-DMPI")
+      add_test(NAME 72-ham-weights-${case_name}
+        COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 1 ${MPIEXEC_PREFLAGS}
+          $<TARGET_FILE:72-ham-weights> ${MPIEXEC_POSTFLAGS} ${case_args}
+        WORKING_DIRECTORY "${run_dir}")
+      # KNOWN_ISSUES TU98-1: MPI_Finalize can hang on macOS with the default libfabric provider
+      set(hw_env "OMP_NUM_THREADS=1;FI_PROVIDER=tcp")
+    else()
+      add_test(NAME 72-ham-weights-${case_name} COMMAND 72-ham-weights ${case_args} WORKING_DIRECTORY "${run_dir}")
+      set(hw_env "OMP_NUM_THREADS=1")
+    endif()
+    set_tests_properties(72-ham-weights-${case_name} PROPERTIES PASS_REGULAR_EXPRESSION "PASS: 72-ham-weights"
+      ENVIRONMENT "${hw_env}" TIMEOUT 120)
   endforeach()
 
   # Ticket #24 of spec ALF#2: stabilisation dispatcher (Nwrap change between sweeps, scheme vs build layout (S4),

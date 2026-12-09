@@ -505,9 +505,12 @@ def main():
             same, d, problem = compare(dirs["standard"], dirs[scheme])
             if problem is None:
                 prop, acc = lowrank_counts(dirs[scheme])
-                if prop == 0 or acc == 0:   # the standard update compared with itself
+                if sc.get("no_lowrank"):   # no vertex of the low-rank update: the scheme setting must change nothing
+                    if prop:
+                        problem = "%d low-rank proposals in a run without low-rank update" % prop
+                elif prop == 0 or acc == 0:   # the standard update compared with itself
                     problem = "low-rank path not used (%d low-rank proposals, %d accepted)" % (prop, acc)
-            strict = not sc.get("force_in_proposal")
+            strict = not sc.get("force_in_proposal") or sc.get("no_lowrank")
             ok = problem is None and d <= args.tol and (same or not strict)
             failed += 0 if ok else 1
             rows.append((name, mode, scheme, same, d, frac, ok, problem))

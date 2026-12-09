@@ -8,6 +8,7 @@ import hashlib
 import json
 import math
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -126,7 +127,9 @@ def results():
     out = []
     for kind, label in g.required():
         out.append({"check": kind, "label": label, "commit": "abc", "gate_sha": g.gate_sha(), "planted": None,
-                    "passed": True, "ran": True, "summary": "", "seconds": 1.0, "machine": "m"})
+                    "passed": True, "ran": True, "summary": "", "seconds": 1.0, "machine": "m", "device": kind == "ed"})
+        if kind == "stats":   # one CPU reference per GPU (its seeds), shared by the variants of that GPU
+            out[-1]["cpu_seeds"] = "cpu-of-" + label.split("/")[0].split("-")[0]
     for kind, plant in g.REQUIRED_PLANTS:
         out.append({"check": kind, "label": "x", "commit": "abc", "gate_sha": g.gate_sha(), "planted": plant,
                     "passed": False, "ran": True, "summary": "", "seconds": 1.0, "machine": "m"})
@@ -137,6 +140,8 @@ ok, lines = g.decide(results())
 check("report: complete set is green", ok, "\n".join(l for l in lines if "MISSING" in l or "FAIL" in l)[:300])
 r = results()[1:]
 check("report: a missing required result is red", not g.decide(r)[0])
+r = [dict(x, device=False) if x["check"] == "ed" else x for x in results()]   # ed --allow-host on a host build (#90)
+check("report: an ed result without device backend is red", not g.decide(r)[0])
 r = results()
 r[0]["passed"] = False
 check("report: a failed check is red", not g.decide(r)[0])
@@ -160,6 +165,18 @@ ok, lines = g.decide(r)
 check("report: a required check that did not run is shown as SKIPPED, red", not ok
       and any(l.startswith("| %s | %s | SKIPPED" % (r[0]["check"], r[0]["label"])) for l in lines), str(lines[:8])[:300])
 
+# KNOWN_ISSUES RG7 (ticket #96): one CPU reference per GPU. Two GPUs compared with the same CPU measurement (the same
+# seeds) are not independent checks: red, and the report names the shared reference.
+r = results()
+for x in r:
+    if x["check"] == "stats" and x["label"] == "a30/LRC":
+        x["cpu_seeds"] = "cpu-of-max1550"
+ok, lines = g.decide(r)
+check("report: a CPU reference shared by two GPUs is red (RG7)", not ok and any(
+    l.startswith("| stats | a30/LRC | FAIL") and "max1550" in l for l in lines), str([l for l in lines if "LRC" in l])[:300])
+r = [dict(x, cpu_seeds=None) if x["label"] == "max1550/tV" else x for x in results()]
+check("report: a stats result without its CPU reference is red", not g.decide(r)[0])
+
 # results round-trip through the files the parts write
 with tempfile.TemporaryDirectory() as d:
     for i, x in enumerate(results()):
@@ -171,11 +188,14 @@ with tempfile.TemporaryDirectory() as d:
 from release_gate_selftest_tree import fake_tree  # noqa: E402
 
 
-def machine(root, src, *opts):
+def machine(root, src, *opts, env=None):
     res = os.path.join(root, "results")
-    p = subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "release_gate.py"),
-                        "machine", "--src", src, "--work", os.path.join(root, "work"), "--results", res, "--jobs", "2",
-                        *opts], capture_output=True, text=True)
+    cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "release_gate.py"), "machine", "--src",
+           src, "--work", os.path.join(root, "work"), "--results", res, "--jobs", "2", *opts]
+    try:
+        p = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=120)
+    except subprocess.TimeoutExpired as e:   # a gate that waits for the GPU instead of refusing
+        p = subprocess.CompletedProcess(cmd, None, str(e.stdout or ""), "timeout after 120 s: " + str(e.stderr or ""))
     tests = {}
     tdir = os.path.join(res, "tests")
     for f in sorted(os.listdir(tdir)) if os.path.isdir(tdir) else []:
@@ -208,6 +228,18 @@ with tempfile.TemporaryDirectory() as d:
         if v and os.path.exists(os.path.join(d, "work", "build-" + v["label"], "configured_with")) else ""
     check("machine: configure.sh called with compiler, mode and GPU", configured.split()[:2] == ["GNU", "noMPI"]
           and "GPU=host" in configured.split(), configured)
+    # ticket #91: the gate names the pipeline configurations that only GitHub builds (classic ifort, PGI 24.9), in the verdict
+    # file and in its output, so a green machine gate is not read as covering them
+    nl = (v or {}).get("not_local", [])
+    check("machine: verdict lists the configurations not reproduced locally",
+          any("ifort" in x for x in nl) and any("PGI 24.9" in x for x in nl), str(nl)[:300])
+    check("machine: output lists them", "not reproduced" in p.stdout and "PGI 24.9" in p.stdout, p.stdout[-400:])
+
+for mode in ("MPI", "Tempering", "PP"):   # ticket #91: the MPI modes run the full ctest with the exact tests, as noMPI
+    with tempfile.TemporaryDirectory() as d:
+        p, tests, v = machine(d, fake_tree(d), "--compiler", "GNU", "--mode", mode)
+        check("machine %s: all pass -> exit 0" % mode, p.returncode == 0, (p.stdout + p.stderr)[-400:])
+        check("machine %s: verdict mode" % mode, bool(v) and v["mode"] == mode and v["passed"] is True, str(v)[:200])
 
 with tempfile.TemporaryDirectory() as d:
     p, tests, v = machine(d, fake_tree(d, extra="false"), "--compiler", "GNU", "--mode", "noMPI")
@@ -236,6 +268,170 @@ with tempfile.TemporaryDirectory() as d:
     open(os.path.join(src, "Makefile"), "w").write("lib ana program:\n\tfalse\n")
     p, tests, v = machine(d, src, "--compiler", "GNU", "--mode", "noMPI")
     check("machine: a failed build -> verdict fail, nonzero exit", bool(v) and v["passed"] is False and p.returncode != 0)
+
+# machine gate on a GPU machine (ticket #90): the GPU lock is taken without waiting; a lock held by another run or a
+# compute process on the GPU stops the run before the build, with exit status 3 (REFUSED) and a message naming the cause
+def fake_smi(root, pids):
+    """a stand-in nvidia-smi on PATH that lists the given compute processes (pid, process name, used memory)"""
+    b = os.path.join(root, "bin")
+    os.makedirs(b, exist_ok=True)
+    out = "".join("%d, /home/other/run.out, 812 MiB\\n" % pid for pid in pids)
+    open(os.path.join(b, "nvidia-smi"), "w").write("#!/bin/sh\nprintf '%s'\n" % out)
+    os.chmod(os.path.join(b, "nvidia-smi"), 0o755)
+    return dict(os.environ, PATH=b + os.pathsep + os.environ["PATH"])
+
+
+with tempfile.TemporaryDirectory() as d:
+    import fcntl
+    lock = os.path.join(d, "gpu.lock")
+    holder = open(lock, "a")
+    fcntl.flock(holder, fcntl.LOCK_EX)    # another run holds the lock
+    p, tests, v = machine(d, fake_tree(d), "--compiler", "GNU", "--mode", "noMPI", "--gpu-lock", lock, env=fake_smi(d, []))
+    holder.close()
+    check("machine: a held GPU lock -> exit 3 (refused)", p.returncode == 3, (p.stdout + p.stderr)[-300:])
+    check("machine: a held GPU lock -> message names the lock", "GPU lock" in p.stderr and lock in p.stderr
+          and "held" in p.stderr, p.stderr[-300:])
+    check("machine: a held GPU lock -> no build", not os.path.isdir(os.path.join(d, "work")) or
+          not [x for x in os.listdir(os.path.join(d, "work")) if x.startswith("build-")])
+
+with tempfile.TemporaryDirectory() as d:
+    p, tests, v = machine(d, fake_tree(d), "--compiler", "GNU", "--mode", "noMPI", "--gpu-lock",
+                          os.path.join(d, "gpu.lock"), env=fake_smi(d, [4242]))
+    check("machine: a foreign GPU process -> exit 3 (refused)", p.returncode == 3, (p.stdout + p.stderr)[-300:])
+    check("machine: a foreign GPU process -> message names pid and program",
+          "foreign" in p.stderr and "4242" in p.stderr and "/home/other/run.out" in p.stderr, p.stderr[-300:])
+    check("machine: a foreign GPU process -> no build", v is None and not tests)
+
+with tempfile.TemporaryDirectory() as d:
+    lock = os.path.join(d, "gpu.lock")
+    p, tests, v = machine(d, fake_tree(d), "--compiler", "GNU", "--mode", "noMPI", "--gpu-lock", lock, env=fake_smi(d, []))
+    check("machine: free GPU and lock -> runs and passes", p.returncode == 0 and bool(v) and v["passed"],
+          (p.stdout + p.stderr)[-300:])
+    check("machine: verdict records the lock it held", bool(v) and v.get("gpu_lock") == lock, str(v)[:300])
+
+# a device build (ticket #90): configure.sh gets REPLAY (production build that reads the replay switch, so the ctest
+# gpu-replay runs instead of printing "skipped"), and after the ctest the device checks run on the built ALF.out: coverage
+# of the 7 models and GPU against CPU statistics (device path against the host path of the same binary). The stand-in
+# ALF.out writes nothing, so both device checks must fail and take the verdict with them.
+with tempfile.TemporaryDirectory() as d:
+    p, tests, v = machine(d, fake_tree(d), "--compiler", "PGI", "--mode", "noMPI", "--gpu", "nvidia", "--gpu-lock",
+                          os.path.join(d, "gpu.lock"), "--timeout", "20", env=fake_smi(d, []))
+    lab = v["label"] if v else "x"
+    cf = os.path.join(d, "work", "build-" + lab, "configured_with")
+    configured = open(cf).read() if os.path.exists(cf) else ""
+    check("machine: device build is configured with REPLAY", "REPLAY" in configured.split() and "GPU=nvidia" in
+          configured.split(), configured)
+    check("machine: device checks have their result files", tests.get("device-coverage", {}).get("status") == "failed"
+          and tests.get("device-stats-Hubbard", {}).get("status") == "failed", str(sorted(tests))[:300])
+    check("machine: failed device checks fail the verdict", bool(v) and v["passed"] is False and p.returncode == 1,
+          str(v)[:300])
+    check("machine: verdict lists the failed device checks", bool(v) and {"device-coverage", "device-stats-Hubbard"}
+          <= set(v["failed"]), str(v and v["failed"]))
+
+# the device checks run in the environment of --setup, as the build and the ctest do (on intel the oneAPI libraries of
+# ALF.out are found only after `. intel.sh`: without it every device run stopped with rc 127, first A30/B580 run of #90);
+# the build and ctest logs are kept in the results folder (the work folder is removed after a remote run)
+with tempfile.TemporaryDirectory() as d:
+    src = fake_tree(d)
+    open(os.path.join(src, "Makefile"), "w").write(
+        "lib ana:\n\ttrue\nprogram:\n\tprintf '#!/bin/sh\\necho \"mark=$$GATE_MARK\" > seen\\n' > Prog/ALF.out\n"
+        "\tchmod +x Prog/ALF.out\n")
+    shutil.copytree(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "Scripts_and_Parameters_files",
+                                 "Start"), os.path.join(src, "Scripts_and_Parameters_files", "Start"))
+    p, tests, v = machine(d, src, "--compiler", "PGI", "--mode", "noMPI", "--gpu", "nvidia", "--stats-models", "none",
+                          "--setup", "export GATE_MARK=fromsetup", "--timeout", "20", env=fake_smi(d, []))
+    lab = v["label"] if v else "x"
+    seen = os.path.join(d, "work", "coverage-%s-Hubbard-ltau1" % lab, "seen")
+    check("machine: device checks run in the --setup environment", os.path.exists(seen) and
+          open(seen).read().strip() == "mark=fromsetup", open(seen).read() if os.path.exists(seen) else "no run")
+    check("machine: build and ctest logs in the results folder", all(os.path.exists(os.path.join(d, "results", f))
+                                                                    for f in ("gate_build.log", "gate_ctest.log")))
+
+# ticket #96: the CPU side of device-stats is a separate CPU build of the same source (configure.sh without GPU= and
+# without REPLAY, no device code), not the host path of the device binary; the host path is a check of its own
+# (device-hostpath-<model>). The stand-in ALF.out writes the path it was started from and stops (rc 1).
+with tempfile.TemporaryDirectory() as d:
+    src = fake_tree(d)
+    open(os.path.join(src, "Makefile"), "w").write(
+        "lib ana:\n\ttrue\nprogram:\n\tprintf '#!/bin/sh\\necho \"$$0\" > ran_by\\nexit 1\\n' > Prog/ALF.out\n"
+        "\tchmod +x Prog/ALF.out\n")
+    shutil.copytree(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "Scripts_and_Parameters_files",
+                                 "Start"), os.path.join(src, "Scripts_and_Parameters_files", "Start"))
+    p, tests, v = machine(d, src, "--compiler", "PGI", "--mode", "noMPI", "--gpu", "nvidia", "--label", "dev",
+                          "--timeout", "20", env=fake_smi(d, []))
+    cf = os.path.join(d, "work", "build-dev-cpuref", "configured_with")
+    configured = open(cf).read().split() if os.path.exists(cf) else []
+    check("machine: device build gets a CPU reference build", configured[:2] == ["PGI", "noMPI"] and not
+          [x for x in configured if x.startswith("GPU=") or x == "REPLAY"], " ".join(configured) or "no build-dev-cpuref")
+    rb = os.path.join(d, "work", "measure-dev-cpuref-Hubbard", "ran_by")
+    check("machine: CPU side of device-stats runs the CPU reference binary", os.path.exists(rb) and
+          open(rb).read().strip() == os.path.join(d, "work", "build-dev-cpuref", "Prog", "ALF.out"),
+          open(rb).read() if os.path.exists(rb) else "no CPU reference run")
+    check("machine: the host path is a device check of its own", tests.get("device-hostpath-Hubbard", {}).get("status")
+          == "failed" and tests.get("device-stats-Hubbard", {}).get("status") == "failed", str(sorted(tests))[-300:])
+
+# the host path of a GPU build (measure --host-path, gpu_disable) keeps "Backend CUDA" in the DEVICE COVERAGE box; the
+# info line of gpu_state_mod "GPU path (gpu_state): INACTIVE" says the run did not use the device (first RTX 4060 run
+# of #90: the host side was taken for a device run and the stats check failed with "the CPU run is not a CPU build run")
+BOX = " ----- DEVICE COVERAGE -----\n Backend CUDA (cuBLAS/cuSOLVER)\n -------------------------------\n"
+check("device run: backend CUDA, GPU path active -> device", g.device_run(BOX + " GPU path (gpu_state): ACTIVE (mirror)\n"))
+check("device run: backend CUDA, GPU path INACTIVE -> not a device run", not g.device_run(
+    BOX + " GPU path (gpu_state): INACTIVE, reason: disabled by gpu_disable = .true.\n"))
+check("device run: Backend HOST -> not a device run", not g.device_run(BOX.replace("CUDA (cuBLAS/cuSOLVER)", "HOST")))
+
+# remote (ticket #90): ship a packed tree to GPU machines over ssh, run the machine gate there under the machine's GPU
+# lock, fetch the results, remove the remote run folder; the next machine of --try when one refuses (A30 busy -> RTX
+# 4060). Driven with a stand-in ssh that runs the command locally with HOME = <root>/<host>, so every host has its own home.
+with tempfile.TemporaryDirectory() as d:
+    import fcntl
+    import tarfile
+    env = fake_smi(d, [])
+    src = fake_tree(d)
+    here = os.path.dirname(os.path.abspath(__file__))
+    for sub, f in (("Release.tests", "release_gate.py"), ("Accel.tests", "coverage_matrix.py")):   # as in a packed tree
+        os.makedirs(os.path.join(src, "testsuite", sub), exist_ok=True)
+        shutil.copy(os.path.join(here, "..", sub, f), os.path.join(src, "testsuite", sub, f))
+    tar = os.path.join(d, "alf.tar.gz")
+    with tarfile.open(tar, "w:gz") as t:
+        t.add(src, arcname=".")
+    ssh = os.path.join(d, "bin", "ssh")
+    open(ssh, "w").write('#!/bin/sh\nh=$1; shift\nmkdir -p "%s/$h"\nHOME="%s/$h" exec /bin/bash -c "$*"\n' % (d, d))
+    os.chmod(ssh, 0o755)
+    host = {"base": "~/gate", "lock": "~/gpu.lock", "setup": "", "args": ["--compiler", "GNU", "--mode", "noMPI"]}
+    hosts = os.path.join(d, "hosts.json")
+    json.dump({"busy": host, "free": host}, open(hosts, "w"))
+    os.makedirs(os.path.join(d, "busy"))
+    holder = open(os.path.join(d, "busy", "gpu.lock"), "a")
+    fcntl.flock(holder, fcntl.LOCK_EX)    # the A30 is busy
+    res = os.path.join(d, "remote-results")
+    p = subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "release_gate.py"),
+                        "remote", "--tar", tar, "--hosts", hosts, "--try", "busy,free", "--results", res, "--ssh", ssh,
+                        "--poll", "1", "--", "--jobs", "2"], capture_output=True, text=True, env=env, timeout=300)
+    holder.close()
+    rv = json.load(open(os.path.join(res, "remote.json"))) if os.path.exists(os.path.join(res, "remote.json")) else {}
+    check("remote: busy machine refused, next one ran -> exit 0", p.returncode == 0, (p.stdout + p.stderr)[-400:])
+    check("remote: the refusal is recorded with its message", [x.get("host") for x in rv.get("tried", [])] ==
+          ["busy", "free"] and "held" in rv["tried"][0].get("message", ""), str(rv)[:300])
+    vf = os.path.join(res, "free", "results", "verdict.json")
+    check("remote: verdict of the machine that ran fetched", os.path.exists(vf) and json.load(open(vf))["passed"])
+    check("remote: verdict holds the machine's lock", os.path.exists(vf) and json.load(open(vf))["gpu_lock"] ==
+          "~/gpu.lock")
+    left = [h for h in ("busy", "free") if os.path.isdir(os.path.join(d, h, "gate")) and
+            os.listdir(os.path.join(d, h, "gate"))]
+    check("remote: no run folder left on either machine", not left, str(left))
+    # ticket #91: a CPU entry of a machine (several entries per machine: "ssh" names the machine) without a GPU lock, the
+    # mode given after --
+    json.dump({"free-cpu": {"ssh": "free", "base": "~/cpugate", "args": ["--compiler", "GNU", "--gpu", "none"]}},
+              open(hosts, "w"))
+    res = os.path.join(d, "remote-cpu")
+    p = subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "release_gate.py"),
+                        "remote", "--tar", tar, "--hosts", hosts, "--try", "free-cpu", "--results", res, "--ssh", ssh,
+                        "--poll", "1", "--", "--mode", "MPI", "--jobs", "2"], capture_output=True, text=True, env=env,
+                       timeout=300)
+    vf = os.path.join(res, "free-cpu", "results", "verdict.json")
+    v = json.load(open(vf)) if os.path.exists(vf) else {}
+    check("remote: CPU entry runs on its ssh machine, no lock", p.returncode == 0 and v.get("mode") == "MPI"
+          and not v.get("gpu_lock") and os.path.isdir(os.path.join(d, "free", "cpugate")), (p.stdout + p.stderr)[-400:])
 
 # ed part: a stand-in ALF (a script that writes Ener_scal at the ED energy, -1.5 +- 0.001 per bin) and two tests in
 # test_specs.yaml. A test left out by --only did not run: it is listed as skipped and the result is no pass (and, as
@@ -321,6 +517,88 @@ with tempfile.TemporaryDirectory() as d:
     r = (g.load_results([res]) or [{}])[0] if os.path.isdir(res) else {}
     check("run: a timeout gives a failed result, no traceback", "Traceback" not in p.stderr and r.get("passed") is False
           and r.get("ran") is False and "timeout" in r.get("summary", ""), (str(r)[:200] + p.stderr[-200:]))
+
+
+# orphaned tests in the machine gate (ticket #97): stand-ins of the scripts in the fake tree record how they were called
+def gate_tree(root, planted44_rc=0, stab_rc=0):
+    src = fake_tree(root)
+    # planted_44.py runs make: it needs the environment of configure.sh (ALF_FC; first Mac run of #97 stopped without it)
+    open(os.path.join(src, "configure.sh"), "a").write("export ALF_FC=fakefc\n")
+    for f, body in (("testsuite/GPU.tests/planted_44.py", "import os, sys\nopen('planted44_ran', 'w').write(' '.join(sys.argv[1:]))\n"
+                     "sys.exit(%d if os.environ.get('ALF_FC') == 'fakefc' else 5)\n" % planted44_rc),
+                    ("testsuite/Lowrank.tests/compare_stab.py", "import sys\nopen('stab_args', 'w').write(' '.join(sys.argv[1:]))\n"
+                     "sys.exit(%d)\n" % stab_rc),
+                    ("testsuite/Lowrank.tests/add_test_models.sh", "touch \"$1/test_models_added\"\n")):
+        os.makedirs(os.path.dirname(os.path.join(src, f)), exist_ok=True)
+        open(os.path.join(src, f), "w").write(body)
+    with open(os.path.join(src, "testsuite", "CMakeLists.txt"), "a") as f:
+        f.write("if(ALF_LOWRANK_FULL_TESTS)\n  add_test(NAME lowrank-compare-schemes-full COMMAND ${CMAKE_COMMAND} -E true)\n"
+                "endif()\n")
+    return src
+
+
+with tempfile.TemporaryDirectory() as d:
+    p, tests, v = machine(d, gate_tree(d), "--compiler", "GNU", "--mode", "noMPI", "--gpu", "host", "--debug")
+    lab = v["label"] if v else "x"
+    b = os.path.join(d, "work", "build-" + lab)
+    configured = open(os.path.join(b, "configured_with")).read().split() if os.path.exists(
+        os.path.join(b, "configured_with")) else []
+    check("machine --debug: configure.sh gets DEBUG, label says debug", "DEBUG" in configured and "debug" in lab,
+          "%s %s" % (lab, configured))
+    check("machine --debug GPU=host: planted_44.py runs in the build tree", os.path.exists(os.path.join(b, "planted44_ran")),
+          str(sorted(os.listdir(b)) if os.path.isdir(b) else "")[:300])
+    check("machine --debug GPU=host: gate-planted-44 passed, verdict pass", tests.get("gate-planted-44", {}).get("status") ==
+          "passed" and bool(v) and v["passed"] and p.returncode == 0, (str(tests.get("gate-planted-44")) + p.stdout[-300:]))
+with tempfile.TemporaryDirectory() as d:
+    p, tests, v = machine(d, gate_tree(d, planted44_rc=1), "--compiler", "GNU", "--mode", "noMPI", "--gpu", "host", "--debug")
+    check("machine --debug: a planted defect not caught fails gate-planted-44 and the verdict",
+          tests.get("gate-planted-44", {}).get("status") == "failed" and bool(v) and not v["passed"] and p.returncode == 1,
+          str(tests.get("gate-planted-44"))[:300])
+with tempfile.TemporaryDirectory() as d:
+    p, tests, v = machine(d, gate_tree(d), "--compiler", "GNU", "--mode", "noMPI", "--gpu", "host")
+    check("machine without --debug: no planted_44 run", "gate-planted-44" not in tests, str(sorted(tests))[:300])
+
+with tempfile.TemporaryDirectory() as d:
+    p, tests, v = machine(d, gate_tree(d), "--compiler", "GNU", "--mode", "noMPI", "--gpu", "host", "--stab", "STAB3")
+    lab = v["label"] if v else "x"
+    ref = os.path.join(d, "work", "build-" + lab + "-stabref")
+    configured = open(os.path.join(ref, "configured_with")).read().split() if os.path.exists(
+        os.path.join(ref, "configured_with")) else []
+    check("machine --stab: a default-stabilisation build of the same tree", configured[:2] == ["GNU", "noMPI"]
+          and "STAB3" not in configured and "GPU=host" in configured, str(configured))
+    arg = [open(os.path.join(r, f)).read() for r, _, fs in os.walk(os.path.join(d, "work")) for f in fs if f == "stab_args"]
+    check("machine --stab: compare_stab.py default build against the STAB build", len(arg) == 1 and
+          os.path.join(ref, "Prog", "ALF.out") in arg[0] and os.path.join(d, "work", "build-" + lab, "Prog", "ALF.out") in arg[0],
+          str(arg)[:300])
+    check("machine --stab: gate-compare-stab passed", tests.get("gate-compare-stab", {}).get("status") == "passed"
+          and bool(v) and v["passed"], str(tests.get("gate-compare-stab"))[:300])
+with tempfile.TemporaryDirectory() as d:
+    p, tests, v = machine(d, gate_tree(d, stab_rc=1), "--compiler", "GNU", "--mode", "noMPI", "--stab", "LOG")
+    check("machine --stab: a difference fails gate-compare-stab and the verdict", tests.get("gate-compare-stab", {})
+          .get("status") == "failed" and bool(v) and not v["passed"], str(tests.get("gate-compare-stab"))[:300])
+
+with tempfile.TemporaryDirectory() as d:
+    p, tests, v = machine(d, gate_tree(d), "--compiler", "GNU", "--mode", "noMPI", "--lowrank-full")
+    lab = v["label"] if v else "x"
+    check("machine --lowrank-full: test models added to the build tree", os.path.exists(
+        os.path.join(d, "work", "build-" + lab, "test_models_added")))
+    check("machine --lowrank-full: lowrank-compare-schemes-full is in the ctest", tests.get(
+        "lowrank-compare-schemes-full", {}).get("status") == "passed", str(sorted(tests))[:300])
+
+# ed on a CPU build (--scope cpu, #97): every test of test_specs.yaml, also the projector and continuous-field ones
+with tempfile.TemporaryDirectory() as d:
+    src, exe = ed_tree(d)
+    with open(os.path.join(src, "testsuite", "test_vs_ed", "test_specs.yaml"), "a") as f:
+        f.write("t3:\n  ham_name: \"Hubbard\"\n  ed_energy: -1.5\n  max_sigma: 3\n  max_delta: 0.01\n  sim_dicts:\n"
+                "    - <<: *p\n      Projector: true\n    - <<: *p\n      Projector: true\n      dtau: 0.05\n")
+    open(os.path.join(src, "Scripts_and_Parameters_files", "Start", "parameters"), "a").write("&VAR_X\nProjector = .F.\n/\n")
+    res = os.path.join(d, "results")
+    p = subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "release_gate.py"), "ed",
+                        "--src", src, "--work", os.path.join(d, "work"), "--results", res, "--exe", exe, "--label", "x",
+                        "--scope", "cpu", "--jobs", "3"], capture_output=True, text=True)
+    r = (g.load_results([res]) or [{}])[0] if os.path.isdir(res) else {}
+    check("ed --scope cpu: the projector test runs too, passes", r.get("passed") is True and r.get("ran") is True
+          and "t3: extrapolated" in " ".join(r.get("details", [])), (str(r)[:300] + p.stderr[-300:]))
 
 print("FAILED: %d" % len(FAILED))
 sys.exit(1 if FAILED else 0)

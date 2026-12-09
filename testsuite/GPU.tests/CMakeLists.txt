@@ -187,7 +187,11 @@ else()
   gpu_state_test(gpu-state-env-refused "RAW:ALF_GPU_TL=8" "ALF_GPU_TL moved to the acceleration file: set gpu_tl there" plain)
   # an experimental setting needs allow_experimental
   gpu_state_test(gpu-state-experimental "ALF_TEST_ACCEL=gpu_tl=8" "gpu_tl is experimental; set allow_experimental" plain)
-  if(NOT alf_debug_build)
+  if(NOT alf_debug_build AND "${FLAG_LIST}" MATCHES "-DALF_REPLAY_BUILD")
+    # a REPLAY build (the machine gate's device builds, #90) reads the debug namelist for replay only: any other key stops
+    gpu_state_test(gpu-state-debug-in-production "ALF_TEST_DEBUG=gpu_fault=upd"
+      "gpu_fault is a debug setting: this REPLAY build reads only replay from the debug namelist" plain)
+  elseif(NOT alf_debug_build)
     gpu_state_test(gpu-state-debug-in-production "ALF_TEST_DEBUG=gpu_fault=upd" "this is not a debug build" plain)
   endif()
   gpu_state_test(gpu-state-fault-value "ALF_GPU_DEBUG=1;ALF_GPU_FAULT=bogus" "GPU fault value invalid: ALF_GPU_FAULT=bogus" plain)
@@ -590,6 +594,12 @@ else()
       add_test(NAME gpu-confin-zero COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gpu_confin_zero.py ${PROG_DIR}/ALF.out
         ${CMAKE_CURRENT_SOURCE_DIR}/../../Scripts_and_Parameters_files/Start)
       set_tests_properties(gpu-confin-zero PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=1" TIMEOUT 300)
+    endif()
+    # QCF1: GPU=host runs with OMP_NUM_THREADS=2 and unset must end and match the one-thread run (macOS libgomp hang)
+    if(NOT "${FLAG_LIST}" MATCHES "-DMPI" AND NOT "${FLAG_LIST}" MATCHES "-DALF_LA_(CUDA|ONEMKL|HIP)")
+      add_test(NAME gpu-omp-threads COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gpu_threads.py ${PROG_DIR}/ALF.out
+        ${CMAKE_CURRENT_SOURCE_DIR}/../../Scripts_and_Parameters_files/Start)
+      set_tests_properties(gpu-omp-threads PROPERTIES TIMEOUT 900 PASS_REGULAR_EXPRESSION "PASS:")
     endif()
   endif()
   # CUDA backend of linalg_mod (GPU=nvidia, needs the GPU): device wrappers vs host (55) and the stream-order canary (56)

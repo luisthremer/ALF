@@ -447,7 +447,16 @@ case $MACHINE in
     # macOS: make the BLAS/LAPACK choice explicit (other platforms are untouched).
     # ALF_MAC_BLAS = accelerate (default, Apple vecLib, uses AMX) | openblas | reference
     if [ "$(uname -s)" = "Darwin" ]; then
-      case "${ALF_MAC_BLAS:-accelerate}" in
+      # MAC2: with -ffpe-trap every run stops with SIGILL inside Accelerate and inside OpenBLAS (their kernels raise FP exceptions);
+      # the reference BLAS runs. Default to it then; an explicit ALF_MAC_BLAS is kept (testsuite/Build.tests/macos_env_test.py).
+      mac_blas_default=accelerate
+      case "${ALF_FLAGS_EXT:-}" in
+        *-ffpe-trap*) mac_blas_default=reference ;;
+      esac
+      if [ -z "${ALF_MAC_BLAS:-}" ] && [ "$mac_blas_default" = reference ]; then
+        printf "macOS: -ffpe-trap in ALF_FLAGS_EXT: reference BLAS/LAPACK (Accelerate and OpenBLAS trap inside, KNOWN_ISSUES MAC2)\n"
+      fi
+      case "${ALF_MAC_BLAS:-$mac_blas_default}" in
         accelerate)
           # one token: the CMake test suite splits ALF_LIB at blanks and would turn a bare "Accelerate" into -lAccelerate
           LIB_BLAS_LAPACK="-Wl,-framework,Accelerate -fopenmp"
@@ -465,7 +474,7 @@ case $MACHINE in
           return 1
         ;;
       esac
-      printf "macOS: BLAS/LAPACK = %s\n" "${ALF_MAC_BLAS:-accelerate}"
+      printf "macOS: BLAS/LAPACK = %s\n" "${ALF_MAC_BLAS:-$mac_blas_default}"
     fi
     if [ "${HDF5_ENABLED}" = "1" ]; then
       set_hdf5_flags gcc gfortran g++ || return 1
@@ -707,6 +716,13 @@ ALF_LIB_ANA="${ALF_LIB}"
 export ALF_DIR
 export ALF_FC="$ALF_FC"
 
+# macOS + MPI: Homebrew MPICH (4.x, 5.0.1) with its default libfabric provider hangs in MPI_Finalize (KNOWN_ISSUES TU98-1);
+# the tcp provider ends normally. A value set by the user is kept (testsuite/Build.tests/macos_env_test.py).
+if [ "$(uname -s)" = "Darwin" ] && [ "$MPICOMP" = "1" ] && [ -z "${FI_PROVIDER+x}" ]; then
+  export FI_PROVIDER=tcp
+  printf "macOS + MPI: FI_PROVIDER=tcp (MPICH MPI_Finalize hang, KNOWN_ISSUES TU98-1)\n"
+fi
+
 if [ -n "${ALF_FLAGS_EXT+x}" ]; then
   printf "\nAppending additional compiler flag '%s'\n" "${ALF_FLAGS_EXT}"
 fi
@@ -739,7 +755,8 @@ fi
 case "$GPU_TARGET" in
   host)
     ALF_FLAGS_MODULES="${ALF_FLAGS_MODULES} -DALF_GPU"
-    ALF_FLAGS_PROG="${ALF_FLAGS_PROG} -DALF_GPU"
+    # ALF_OMP_SERIAL_TARGET: target regions with one thread (omp_capabilities.inc; macOS libgomp hang, KNOWN_ISSUES QCF1)
+    ALF_FLAGS_PROG="${ALF_FLAGS_PROG} -DALF_GPU -DALF_OMP_SERIAL_TARGET"
     export ALF_GPU="host"
     printf "\nGPU target: ${GREEN}host${NC} (-DALF_GPU, host backend, no offload)\n"
   ;;

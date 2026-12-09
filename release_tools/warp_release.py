@@ -22,7 +22,8 @@ note is removed too (PROCESS_NAME), so a
 new note added on the development branch does not slip through. Kept: code, tests, ADRs, GLOSSARY.md, KNOWN_ISSUES.md,
 machine files and job scripts, the user documentation, and the AI guide `ai/`.
 
-Planted cases (each leftover and each refused guard case): `test_warp_release.py`.
+Planted cases (each leftover and each refused guard case): `test_warp_release.py` (ctest `warp-release-selftest`);
+`test_warp_release.py --tree` also cleans an export of this tree and runs the release gate's `clean` check on it.
 
 For the next release (Warp 1.1): run `clean` on a fresh copy, then `check`. If `check` names a new file, add it to
 REMOVE (or a pattern to PROCESS_NAME); if it names a process word in KNOWN_ISSUES.md, add a line to KI_REWRITES; if it
@@ -107,6 +108,8 @@ KI_REWRITES = [
     (r"\bmanager\b", "maintainers"),
     (r"\bby steering\b", "by the maintainers"),
     (r"\bsteering (\d{4}-\d\d-\d\d)", r"maintainers \1"),
+    (r"\(owner, ", "(maintainers, "),
+    (r"\bowner wants\b", "the maintainers want"),
     (r"\bthe owner's\b", "the maintainers'"),
     (r"\bowner's\b", "maintainers'"),
     (r"\bthe owner\b", "the maintainers"),
@@ -115,6 +118,9 @@ KI_REWRITES = [
     (r"\bowner goal\b", "goal"),
     (r"\bowner(?= \d{4}-\d\d-\d\d|, \d{4}-\d\d-\d\d)", "maintainers"),
     (r"\bR&D night\b", "2026-12-06 R&D run"),
+    (r"\brd-night\b", "2026-12-06 R&D run"),
+    (r"\bthe MacBook\b", "a laptop"),
+    (r"\bMacBook\b", "laptop"),
     (r"\b[Tt]icket (?:luisthremer/)?ALF#(\d+)", r"issue luisthremer/ALF#\1"),
     (r"\b[Tt]ickets? #(\d+)", r"issue luisthremer/ALF#\1"),
     (r"\b[Ss]pec #(\d+)", r"issue luisthremer/ALF#\1"),
@@ -132,7 +138,7 @@ WORD_ALLOW = re.compile(r"owner array")   # a technical term (the program unit t
 # carry the paths of their authors' machines, and the list of forbidden names in the vendor-name check, are exempt.
 PRIVATE = re.compile(r"(?i)\b(nividia|melmac|alf-gpu)\b|~/work/|/Users/luis\b|/Users/[^/\s]+/(Documents|Library)/|"
                      r"macbook|side-session|\.readability-notes")
-PROCESS_WORD_ALL = re.compile(r"(?i)\b(steering|subagents?|grill\w*|mandate|whiteboard|R&D night|"
+PROCESS_WORD_ALL = re.compile(r"(?i)\b(steering|subagents?|grill\w*|mandate|whiteboard|R&D night|rd-night|"
                               r"owner,? \d{4}-\d\d-\d\d|owner decision|owner's (name|decision)|"
                               r"accepted by the owner|claude\b(?!\.md))")
 TREE_EXEMPT = re.compile(r"^(CHANGELOG\.md|license\..*|.*\.bib|Documentation/Figures/.*|"
@@ -140,9 +146,9 @@ TREE_EXEMPT = re.compile(r"^(CHANGELOG\.md|license\..*|.*\.bib|Documentation/Fig
 TREE_LINE_EXEMPT = {("testsuite/Build.tests/check_vendor_names.py", "melmac"),   # the lists of names they forbid
                     ("testsuite/Release.tests/release_gate.py", "PROCESS_PATHS = ("),
                     ("testsuite/Release.tests/release_gate.py", "PROCESS_MARKERS = (")}
-# files that name removed paths as data (the release gate's list of process paths and its planted ledger file): their
-# references are neither rewritten nor leftovers
-REF_DATA = {"testsuite/Release.tests/release_gate.py"}
+# files that name removed paths as data (the release gate's list of process paths and its planted ledger file; the ctest
+# entry of this script's self-test, guarded by EXISTS): their references are neither rewritten nor leftovers
+REF_DATA = {"testsuite/Release.tests/release_gate.py", "testsuite/Release.tests/CMakeLists.txt"}
 
 
 def files(root):

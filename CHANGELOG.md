@@ -1,5 +1,41 @@
 # Log of backward compatibility changes and critical bugs
 
+### 2026-12-08 GPU=host: target regions run with one thread (no more hang on macOS)
+Branch `cm/fix/109-qcf1-omp-deadlock` (spec luisthremer/ALF#82, ticket #109, KNOWN_ISSUES QCF1)
+
+On macOS, a GPU=host `ALF.out` with more than one OpenMP thread (`OMP_NUM_THREADS=2`, or unset: libgomp then uses one
+thread per core) hung at random in a libgomp team barrier: the host fallback of a target region that opens a parallel
+region with two or more threads hangs after some thousand such regions (a 16-line program shows it; Linux libgomp does
+not). A GPU=host build now gives every `target teams` region `thread_limit(1)` (`OMP_TARGET_TL`, set by
+`configure.sh GPU=host`). With `OMP_NUM_THREADS=1` results are unchanged (bitwise on the host); with more threads the
+device path's sums now run in one fixed order, so their last digits may differ from earlier multi-thread GPU=host runs
+and no longer depend on the thread count. GPU=none and the device builds (`GPU=nvidia|intel|amd`) are not changed.
+
+### 2026-12-08 GPU=host with GCC 11: device scalar observables were 0
+Branch `cm/fix/108-g13-host-gcc11-scalars` (spec luisthremer/ALF#82, ticket #108, KNOWN_ISSUES G13)
+
+Six device reductions (`gpu_measure_mod`: scalar observables and the parity sum; `gpu_stab_mod`: three stabilisation
+checks) relied on the OpenMP 5.0 rule that a reduction variable of a combined `target` construct is mapped tofrom. GCC 11
+follows OpenMP 4.5 and keeps it firstprivate, so the host never received the sum: with a GPU=host build by GCC 11 (e.g.
+RHEL 9 system GCC 11.5) every device scalar observable (`Part_scal`, `Ener_scal`, `Kin_scal`, `Pot_scal`, ...) was written
+as 0, and the stabilisation self-checks read zeros. The reductions now map their variable `tofrom` explicitly. Builds by
+GCC 12 and newer, nvfortran and ifx already did this; their results are unchanged (bitwise on the host).
+
+### 2026-12-08 Global tau moves: proposals with T0_Proposal_ratio <= 1e-7 are skipped again, as on master
+Branch `cm/fix/107-m8-master-equivalence` (spec luisthremer/ALF#82, ticket #107, KNOWN_ISSUES M8)
+
+`Wrapgr_Random_update` skips a global tau proposal whose `T0_Proposal_ratio` is at or below a threshold. Since 1e8333e3
+this threshold was 1e-10 instead of master's 1e-7 (`Zero = 10D-8`), so proposals with a ratio in (1e-10, 1e-7] were
+attempted. It is 1e-7 again. Only a model whose `Global_move_tau` returns such a ratio sees a change; the shipped models
+return 1 (LRC) and their results are unchanged (bitwise on the host).
+
+### 2026-12-08 Spin_Peierls: `Part_scal` is the particle number (was twice it)
+Branch `cm/fix/101-model-weight-tests` (spec luisthremer/ALF#82, ticket #101, KNOWN_ISSUES T101-1)
+
+The Spin_Peierls model counted every fermion twice in `Part_scal` (flavour 1 summed twice, then times N_SUN). The value
+is now N_SUN sum_i <n_i>, half of what earlier versions (and upstream) wrote. The Markov chain and every other
+observable are unchanged.
+
 ### 2026-12-08 Spin_Peierls refuses every N_SUN / N_FL set other than N_SUN = 2, N_FL = 1
 Branch `cm/fix/t44-3-spin-peierls` (spec luisthremer/ALF#82, ticket #84, KNOWN_ISSUES T44-3)
 

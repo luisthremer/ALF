@@ -1,0 +1,12 @@
+nolimit rc=0 0 s
+ Setting N_FL = 2 since this is mandatory for Mz-Hubbard model
+
+limit2g rc=124 300 s
+
+limit8g rc=0 1 s
+ Setting N_FL = 2 since this is mandatory for Mz-Hubbard model
+
+limit32g rc=0 0 s
+ Setting N_FL = 2 since this is mandatory for Mz-Hubbard model
+
+AS_DONE
