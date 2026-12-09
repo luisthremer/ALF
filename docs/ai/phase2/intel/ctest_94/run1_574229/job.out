@@ -1,0 +1,32 @@
+start 1796751997 i20r01c01s06
+shard 4 rc=8 1796752069
+shard 7 rc=0 1796752079
+shard 3 rc=0 1796752085
+shard 5 rc=8 1796752094
+shard 1 rc=8 1796752302
+shard 0 rc=8 1796752412
+shard 2 rc=8 1796753053
+shard 6 rc=0 1796753967
+end 1796753967
+97% tests passed, 1 tests failed out of 34
+Total Test time (real) = 414.29 sec
+97% tests passed, 1 tests failed out of 34
+Total Test time (real) = 304.77 sec
+94% tests passed, 2 tests failed out of 34
+Total Test time (real) = 1055.16 sec
+100% tests passed, 0 tests failed out of 34
+Total Test time (real) =  87.15 sec
+97% tests passed, 1 tests failed out of 34
+Total Test time (real) =  71.16 sec
+97% tests passed, 1 tests failed out of 34
+Total Test time (real) =  96.33 sec
+100% tests passed, 0 tests failed out of 34
+Total Test time (real) = 1969.28 sec
+100% tests passed, 0 tests failed out of 33
+Total Test time (real) =  81.74 sec
+34/34 Test #265: exact-enum-vs-qmc ........................***Timeout 300.13 sec
+18/34 Test #138: walkers-gate ..................................***Failed   74.60 sec
+14/34 Test #107: 42-QMC-runtime-checks-fail-walkers_gpu ...***Failed  Required regular expression not found. Regex=[N_walkers > 1 is not supported \(yet\) in GPU=amd/intel builds
+33/34 Test #259: accel-startup ............................***Failed  Required regular expression not found. Regex=[FAILED: 0
+ 2/34 Test  #13: 13-linalg ................................***Failed    0.73 sec
+29/34 Test #230: 54-fuzz-baseline ............................***Failed  Required regular expression not found. Regex=[FAILED: 0

@@ -1,0 +1,91 @@
+[HANDLER_OUTPUT] 
+Test project /dss/dsshome1/0C/di38zuw/t94/fix/testsuite/tests
+
+      Start   5: 5-inv-R1
+ 1/34 Test   #5: 5-inv-R1 .................................   Passed   28.59 sec
+      Start  13: 13-linalg
+ 2/34 Test  #13: 13-linalg ................................***Failed    0.73 sec
+ FAIL: device zgemm
+ FAIL: device zgemm_cr
+ FAIL: device ztrsm
+ FAIL: device zgeqrf
+ FAIL: device zunmqr
+ FAIL: device zgetrf/zgetri
+ FAIL: device zqrpp
+ linalg_mod test:            7  failure(s)
+1
+
+      Start  21: 16-get-blocks
+ 3/34 Test  #21: 16-get-blocks ............................   Passed    0.36 sec
+      Start  29: 24-udv
+ 4/34 Test  #29: 24-udv ...................................   Passed    0.44 sec
+      Start  37: 31-Op-validate-projector-fail
+ 5/34 Test  #37: 31-Op-validate-projector-fail ............   Passed    0.55 sec
+      Start  45: 36-Ham-smoke-Hubbard
+ 6/34 Test  #45: 36-Ham-smoke-Hubbard .....................   Passed    0.49 sec
+      Start  53: 36-Ham-smoke-Spin_Peierls-N1-F1
+ 7/34 Test  #53: 36-Ham-smoke-Spin_Peierls-N1-F1 ..........   Passed    0.46 sec
+      Start  61: 70-S0-slice-local-Z2_Matter
+ 8/34 Test  #61: 70-S0-slice-local-Z2_Matter ..............   Passed    0.47 sec
+      Start  69: slot-measure-recon
+ 9/34 Test  #69: slot-measure-recon .......................   Passed    0.47 sec
+      Start  77: 64-trotter-slices-big
+10/34 Test  #77: 64-trotter-slices-big ....................   Passed    0.37 sec
+      Start  85: 69-stab-dispatch-nwrap
+11/34 Test  #85: 69-stab-dispatch-nwrap ...................   Passed    0.58 sec
+      Start  93: 42-QMC-runtime-checks-fail-lobs
+12/34 Test  #93: 42-QMC-runtime-checks-fail-lobs ..........   Passed    0.59 sec
+      Start 101: 42-QMC-runtime-checks-fail-langevin_dt
+13/34 Test #101: 42-QMC-runtime-checks-fail-langevin_dt ...   Passed    0.41 sec
+      Start 109: 39-comm-mod
+14/34 Test #109: 39-comm-mod ..............................   Passed    0.46 sec
+      Start 117: 46-alf-exit-1
+15/34 Test #117: 46-alf-exit-1 ............................   Passed    0.37 sec
+      Start 125: 65-control-finite
+16/34 Test #125: 65-control-finite ........................   Passed    0.50 sec
+      Start 133: 36-lowrank-unit-capacity
+17/34 Test #133: 36-lowrank-unit-capacity .................   Passed    0.57 sec
+      Start 141: gpu-state-roundtrip
+18/34 Test #141: gpu-state-roundtrip ......................   Passed    2.95 sec
+      Start 149: slot-propagate
+19/34 Test #149: slot-propagate ...........................   Passed    2.09 sec
+      Start 157: slot-local-device-submatrix-down
+20/34 Test #157: slot-local-device-submatrix-down .........   Passed    6.02 sec
+      Start 165: slot-stab-disabled
+21/34 Test #165: slot-stab-disabled .......................   Passed    2.37 sec
+      Start 173: gpu-stab-bgs-nb128
+22/34 Test #173: gpu-stab-bgs-nb128 .......................   Passed    2.57 sec
+      Start 181: gpu-obs-bil1
+23/34 Test #181: gpu-obs-bil1 .............................   Passed    1.51 sec
+      Start 189: gpu-obs-sp
+24/34 Test #189: gpu-obs-sp ...............................   Passed    0.74 sec
+      Start 197: gpu-obs-pvnr
+25/34 Test #197: gpu-obs-pvnr .............................   Passed    0.70 sec
+      Start 205: gpu-obs-msf-tv
+26/34 Test #205: gpu-obs-msf-tv ...........................   Passed    0.67 sec
+      Start 213: gpu-obs-plan-weights-parity
+27/34 Test #213: gpu-obs-plan-weights-parity ..............   Passed    0.52 sec
+      Start 221: gpu-obs-cover-Spin_Peierls
+28/34 Test #221: gpu-obs-cover-Spin_Peierls ...............   Passed    0.49 sec
+      Start 229: gpu-confin-zero
+29/34 Test #229: gpu-confin-zero ..........................   Passed   12.02 sec
+      Start 237: main-calls-only
+30/34 Test #237: main-calls-only ..........................   Passed    0.05 sec
+      Start 245: vendor-names
+31/34 Test #245: vendor-names .............................   Passed    0.62 sec
+      Start 253: accel-config-free-range
+32/34 Test #253: accel-config-free-range ..................   Passed    0.33 sec
+      Start 261: release-gate-selftest
+33/34 Test #261: release-gate-selftest ....................   Passed    0.36 sec
+      Start 269: exact-fixed-config-control-ratio
+34/34 Test #269: exact-fixed-config-control-ratio .........   Passed    0.62 sec
+
+97% tests passed, 1 tests failed out of 34
+
+Total Test time (real) =  71.16 sec
+
+The following tests FAILED:
+	 13 - 13-linalg (Failed)
+[ERROR_MESSAGE] 
+Errors while running CTest
+

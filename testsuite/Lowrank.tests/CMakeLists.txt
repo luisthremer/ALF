@@ -117,6 +117,9 @@ if(Python3_FOUND)
     if("${FLAG_LIST}" MATCHES "-DALF_GPU")
       set(WALKER_GATE_GPU --gpu-build)   # walker groups (#31) run with the device path off
     endif()
+    if("${FLAG_LIST}" MATCHES "-DALF_LA_HIP|-DALF_LA_ONEMKL")
+      set(WALKER_GATE_GPU --refused-build)   # the backend refuses N_walkers > 1 (limit walkers, ticket #30)
+    endif()
     add_test(NAME walkers-gate
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../walkers/walker_gate.py
                      ${CMAKE_CURRENT_SOURCE_DIR}/../.. ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/ALF.out

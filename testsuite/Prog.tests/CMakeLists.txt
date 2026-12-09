@@ -606,9 +606,8 @@ set(qmc_check_cases "nsweep|NSweep must be >= 1" "lobs|LOBS_ST > LOBS_EN" "proje
     "langevin_force|Langevin=.True. requires Max_Force" "hmc_dt|HMC=.True. requires Delta_t_Langevin_HMC"
     "hmc_leapfrog|HMC=.True. requires Leapfrog_steps" "hmc_sweeps|HMC=.True. requires N_HMC_sweeps")
 list(APPEND qmc_check_cases "walkers_langevin|N_walkers > 1 is not supported \\(yet\\) with Langevin")
-if("${FLAG_LIST}" MATCHES "-DALF_LA_HIP|-DALF_LA_ONEMKL")
-  list(APPEND qmc_check_cases "walkers_gpu|N_walkers > 1 is not supported \\(yet\\) in GPU=amd/intel builds")
-endif()
+# GPU=amd/intel refuse N_walkers > 1 at the start of the run (gpu_state_setup, limit walkers of the backend, ticket #30),
+# not in QMC_runtime_var: checked by walkers-gate --refused-build (Lowrank.tests, ticket #94)
 foreach(case_msg ${qmc_check_cases})
   string(REPLACE "|" ";" case_msg_list "${case_msg}")
   list(GET case_msg_list 0 case_name)
@@ -705,10 +704,12 @@ set_tests_properties(47-trace-updates PROPERTIES PASS_REGULAR_EXPRESSION "PASS: 
 
 # Prog/Makefile (KNOWN_ISSUES.md, MK): a changed .mod file of Libraries/Modules must rebuild the Prog objects.
 # make -n -W pretends that runtime_error_mod.mod was just rewritten and prints the commands it would run.
+# make -n still runs $(shell) and remakes the included .deps.mk: ALF_GPU of the configure step keeps them as built (a
+# ctest without configure.sh in its environment rewrote .alf_gpu_stamp and .deps.mk without the GPU sources, ticket #94).
 find_program(ALF_MAKE NAMES make gmake)
 if(ALF_MAKE)
   add_test(NAME 50-make-lib-deps
-    COMMAND ${ALF_MAKE} -n -W ../Libraries/Modules/runtime_error_mod.mod ALF.out
+    COMMAND ${CMAKE_COMMAND} -E env "ALF_GPU=$ENV{ALF_GPU}" ${ALF_MAKE} -n -W ../Libraries/Modules/runtime_error_mod.mod ALF.out
     WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog)
   set_tests_properties(50-make-lib-deps PROPERTIES PASS_REGULAR_EXPRESSION "-o [A-Za-z0-9_/]+\\.o " TIMEOUT 60)
   # Top Makefile (KNOWN_ISSUES.md, MK1): ALF_FC with two words (like "mpiifort -fc=ifx") must pass test_compiler_set.

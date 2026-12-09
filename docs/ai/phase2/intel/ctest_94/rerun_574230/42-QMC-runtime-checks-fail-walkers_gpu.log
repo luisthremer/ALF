@@ -1,0 +1,29 @@
+UpdateCTestConfiguration  from :/dss/dsshome1/0C/di38zuw/t94/fix/testsuite/tests/DartConfiguration.tcl
+UpdateCTestConfiguration  from :/dss/dsshome1/0C/di38zuw/t94/fix/testsuite/tests/DartConfiguration.tcl
+Test project /dss/dsshome1/0C/di38zuw/t94/fix/testsuite/tests
+Constructing a list of tests
+Done constructing a list of tests
+Updating test list for fixtures
+Added 0 tests to meet fixture requirements
+Checking test dependency graph...
+Checking test dependency graph end
+test 107
+    Start 107: 42-QMC-runtime-checks-fail-walkers_gpu
+
+107: Test command: /dss/dsshome1/0C/di38zuw/t94/fix/testsuite/tests/Prog.tests/42-QMC-runtime-checks-fail "walkers_gpu"
+107: Working Directory: /dss/dsshome1/0C/di38zuw/t94/fix/testsuite/tests/Prog.tests
+107: Test timeout computed to be: 60
+107:  valid values accepted
+107:  ERROR: invalid value did not terminate
+1/1 Test #107: 42-QMC-runtime-checks-fail-walkers_gpu ...***Failed  Required regular expression not found. Regex=[N_walkers > 1 is not supported \(yet\) in GPU=amd/intel builds
+] 29.98 sec
+
+0% tests passed, 1 tests failed out of 1
+
+Total Test time (real) =  30.23 sec
+
+The following tests FAILED:
+	107 - 42-QMC-runtime-checks-fail-walkers_gpu (Failed)
+Errors while running CTest
+Output from these tests are in: /dss/dsshome1/0C/di38zuw/t94/fix/testsuite/tests/Testing/Temporary/LastTest.log
+Use "--rerun-failed --output-on-failure" to re-run the failed cases verbosely.

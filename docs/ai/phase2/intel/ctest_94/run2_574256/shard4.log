@@ -1,0 +1,128 @@
+[HANDLER_OUTPUT] 
+Test project /dss/dsshome1/0C/di38zuw/t94/fix/testsuite/tests
+
+      Start   5: 5-inv-R1
+ 1/34 Test   #5: 5-inv-R1 .................................   Passed   28.43 sec
+      Start  13: 13-linalg
+ 2/34 Test  #13: 13-linalg ................................   Passed   10.93 sec
+      Start  21: 16-get-blocks
+ 3/34 Test  #21: 16-get-blocks ............................   Passed    0.37 sec
+      Start  29: 24-udv
+ 4/34 Test  #29: 24-udv ...................................   Passed    0.47 sec
+      Start  37: 31-Op-validate-projector-fail
+ 5/34 Test  #37: 31-Op-validate-projector-fail ............   Passed    0.53 sec
+      Start  45: 36-Ham-smoke-Hubbard
+ 6/34 Test  #45: 36-Ham-smoke-Hubbard .....................   Passed    0.47 sec
+      Start  53: 36-Ham-smoke-Spin_Peierls-N1-F1
+ 7/34 Test  #53: 36-Ham-smoke-Spin_Peierls-N1-F1 ..........   Passed    0.48 sec
+      Start  61: 70-S0-slice-local-Z2_Matter
+ 8/34 Test  #61: 70-S0-slice-local-Z2_Matter ..............   Passed    0.44 sec
+      Start  69: slot-measure-recon
+ 9/34 Test  #69: slot-measure-recon .......................   Passed    0.38 sec
+      Start  77: 64-trotter-slices-big
+10/34 Test  #77: 64-trotter-slices-big ....................   Passed    0.34 sec
+      Start  85: 69-stab-dispatch-nwrap
+11/34 Test  #85: 69-stab-dispatch-nwrap ...................   Passed    0.40 sec
+      Start  93: 42-QMC-runtime-checks-fail-lobs
+12/34 Test  #93: 42-QMC-runtime-checks-fail-lobs ..........   Passed    0.35 sec
+      Start 101: 42-QMC-runtime-checks-fail-langevin_dt
+13/34 Test #101: 42-QMC-runtime-checks-fail-langevin_dt ...   Passed    0.35 sec
+      Start 109: 45-unstable-threshold-default
+14/34 Test #109: 45-unstable-threshold-default ............   Passed    0.34 sec
+      Start 117: 46-alf-exit-2
+15/34 Test #117: 46-alf-exit-2 ............................   Passed    0.38 sec
+      Start 125: 66-predefined-obs-reexport
+16/34 Test #125: 66-predefined-obs-reexport ...............   Passed    0.40 sec
+      Start 133: slot-local-update
+17/34 Test #133: slot-local-update ........................   Passed    0.55 sec
+      Start 141: gpu-state-refusals
+18/34 Test #141: gpu-state-refusals .......................   Passed    0.59 sec
+      Start 149: slot-propagate-dense
+19/34 Test #149: slot-propagate-dense .....................   Passed    0.83 sec
+      Start 157: vxb-gate-plain
+20/34 Test #157: vxb-gate-plain ...........................   Passed    2.21 sec
+      Start 165: slot-stab-nwrap
+21/34 Test #165: slot-stab-nwrap ..........................   Passed    1.50 sec
+      Start 173: gpu-stab-untracked-tracked
+22/34 Test #173: gpu-stab-untracked-tracked ...............   Passed    0.89 sec
+      Start 181: gpu-obs-bil2
+23/34 Test #181: gpu-obs-bil2 .............................   Passed    0.76 sec
+      Start 189: gpu-obs-spnan
+24/34 Test #189: gpu-obs-spnan ............................   Passed    0.59 sec
+      Start 197: gpu-obs-pvf
+25/34 Test #197: gpu-obs-pvf ..............................   Passed    0.78 sec
+      Start 205: gpu-obs-msf-lrc
+26/34 Test #205: gpu-obs-msf-lrc ..........................   Passed    0.80 sec
+      Start 213: gpu-obs-plan-weights-gsign
+27/34 Test #213: gpu-obs-plan-weights-gsign ...............   Passed    0.62 sec
+      Start 221: gpu-obs-cover-Kondo-N4-F1
+28/34 Test #221: gpu-obs-cover-Kondo-N4-F1 ................   Passed    0.60 sec
+      Start 229: 54-fuzz-baseline
+29/34 Test #229: 54-fuzz-baseline .........................***Failed  Required regular expression not found. Regex=[FAILED: 0
+] 30.38 sec
+ok_base                    run    runs    rc=0    ok   
+ok_crlf                    run    runs    rc=0    ok   
+ok_tabs                    run    runs    rc=0    ok   
+par_missing_file           stop   clean   rc=2    ok   main: unable to open <parameters>parameters                                                                29
+par_empty_file             stop   clean   rc=1    ok   Error: cannot read namelist &VAR_QMC from file parameters: end-of-file during read, unit 5, file /dss/dsshome1
+par_no_VAR_QMC             stop   clean   rc=1    ok   Error: cannot read namelist &VAR_QMC from file parameters: end-of-file during read, unit 5, file /dss/dsshome1
+par_no_VAR_lattice         stop   clean   rc=1    ok   Error: cannot read namelist &VAR_lattice from file parameters: end-of-file during read, unit -129, file /dss/d
+par_no_VAR_Model_Generic   stop   clean   rc=1    ok   Error: cannot read namelist &VAR_Model_Generic from file parameters: end-of-file during read, unit -129, file 
+par_no_VAR_Hubbard         stop   clean   rc=1    ok   Error: cannot read namelist &VAR_Hubbard from file parameters: end-of-file during read, unit -129, file /dss/d
+par_no_VAR_ham_name        stop   clean   rc=1    ok   Error: cannot read namelist &VAR_HAM_NAME from file parameters: end-of-file during read, unit 5, file /dss/dss
+par_truncated_in_QMC       stop   clean   rc=1    ok   Error: cannot read namelist &VAR_QMC from file parameters: end-of-file during read, unit 5, file /dss/dsshome1
+par_no_slash_QMC           stop   runs    rc=0    FAIL 
+par_unknown_key_QMC        stop   clean   rc=1    ok   Error: cannot read namelist &VAR_QMC from file parameters: invalid reference to variable in NAMELIST input, un
+par_unknown_key_Hubbard    stop   clean   rc=1    ok   Error: cannot read namelist &VAR_Hubbard from file parameters: invalid reference to variable in NAMELIST input
+par_L1_real                stop   runs    rc=0    FAIL 
+par_L1_huge                stop   clean   rc=1    ok   Error: cannot read namelist &VAR_lattice from file parameters: syntax error in NAMELIST input, unit -129, file
+par_Mz_int                 stop   clean   rc=1    ok   Error: cannot read namelist &VAR_Hubbard from file parameters: syntax error in NAMELIST input, unit -129, file
+par_ham_name_unknown       stop   clean   rc=6    ok   Hamiltonian Hubard not yet implemented!
+par_dup_key                run    runs    rc=0    ok   
+par_Beta_nan               stop   clean   rc=1    ok   Error: parameter Beta in &VAR_Model_Generic is NaN or Inf.
+par_Dtau_nan               stop   clean   rc=1    ok   Error: parameter Dtau in &VAR_Model_Generic is NaN or Inf.
+par_Theta_huge_proj        stop   clean   rc=6    ok   Ham_set error: Theta/Dtau is too large; the number of time slices must be below 5e8.
+par_Ltau_2                 stop   clean   rc=1    ok   Error: Ltau = 2 (must be 0 or 1).
+par_N_SUN_neg              stop   clean   rc=6    ok   Ham_set error: N_SUN was not set or has invalid value: -1
+par_N_FL_0                 stop   clean   rc=6    ok   Error in Hamiltonian setup
+par_L1_neg                 stop   clean   rc=1    ok   Generic error
+seeds_missing              stop   clean   rc=2    ok   Fields_in: unable to open <seeds>          29
+seeds_empty                stop   clean   rc=24   ok   
+seeds_garbage              stop   clean   rc=59   ok   forrtl: severe (59): list-directed I/O syntax error, unit 5, file /dss/dsshome1/0C/di38zuw/t94/fix/testsuite/t
+seeds_zero                 run    runs    rc=0    ok   
+seeds_huge                 stop   clean   rc=64   ok   forrtl: severe (64): input conversion error, unit 5, file /dss/dsshome1/0C/di38zuw/t94/fix/testsuite/tests/fuz
+confin_empty               stop   clean   rc=24   ok   
+confin_truncated           stop   clean   rc=24   ok   
+confin_garbage             stop   clean   rc=64   ok   forrtl: severe (64): input conversion error, unit 10, file /dss/dsshome1/0C/di38zuw/t94/fix/testsuite/tests/fu
+confin_field_0             stop   clean   rc=5    ok   Field I=1 nt=1value=(  0.00000E+00,  0.00000E+00) does not fit to type 2
+confin_field_3             stop   clean   rc=5    ok   Field I=1 nt=1value=(  3.00000E+00,  0.00000E+00) does not fit to type 2
+confin_field_neg2          run    runs    rc=0    ok   
+cont_ok_restart            run    runs    rc=0    ok   
+cont_field_nan             stop   clean   rc=5    ok   Field I=1 nt=1 is NaN or Inf
+confin_and_h5              stop   clean   rc=1    ok   ERROR: Both plain text configuration file confin_0 and HDF5 file confin_0.h5 exists.
+size_L1_1                  stop   clean   rc=1    ok   Generic error
+size_chain_L2_1            run    runs    rc=0    ok   
+size_Ltrot_1               run    runs    rc=0    ok   
+size_Ltrot_2e9             stop   clean   rc=6    ok   Ham_set error: Beta/Dtau is too large; the number of time slices must be below 5e8.
+FAILED: 2
+
+      Start 237: platform-blocks
+30/34 Test #237: platform-blocks ..........................   Passed    0.25 sec
+      Start 245: flag-list
+31/34 Test #245: flag-list ................................   Passed    8.27 sec
+      Start 253: accel-config-free-real-range
+32/34 Test #253: accel-config-free-real-range .............   Passed    0.33 sec
+      Start 261: exact-u0-free-fermions
+33/34 Test #261: exact-u0-free-fermions ...................   Passed    6.12 sec
+      Start 269: exact-global-move
+34/34 Test #269: exact-global-move ........................   Passed    0.69 sec
+
+97% tests passed, 1 tests failed out of 34
+
+Total Test time (real) = 101.86 sec
+
+The following tests FAILED:
+	229 - 54-fuzz-baseline (Failed)
+[ERROR_MESSAGE] 
+Errors while running CTest
+

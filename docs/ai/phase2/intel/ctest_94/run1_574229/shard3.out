@@ -1,0 +1,73 @@
+Test project /dss/dsshome1/0C/di38zuw/t94/fix/testsuite/tests
+      Start   4: 4-inv-R-variable-1
+ 1/34 Test   #4: 4-inv-R-variable-1 .........................   Passed   28.59 sec
+      Start  12: 12-UDV-R
+ 2/34 Test  #12: 12-UDV-R ...................................   Passed    0.57 sec
+      Start  20: 15-cgr
+ 3/34 Test  #20: 15-cgr .....................................   Passed    0.50 sec
+      Start  28: 23-cgrp
+ 4/34 Test  #28: 23-cgrp ....................................   Passed    0.46 sec
+      Start  36: 30-Op-validate-type-fail
+ 5/34 Test  #36: 30-Op-validate-type-fail ...................   Passed    0.59 sec
+      Start  44: 36-Ham-smoke-Kondo
+ 6/34 Test  #44: 36-Ham-smoke-Kondo .........................   Passed    0.50 sec
+      Start  52: 36-Ham-smoke-Spin_Peierls-N2-F2
+ 7/34 Test  #52: 36-Ham-smoke-Spin_Peierls-N2-F2 ............   Passed    0.43 sec
+      Start  60: 70-S0-slice-local-LRC
+ 8/34 Test  #60: 70-S0-slice-local-LRC ......................   Passed    0.42 sec
+      Start  68: slot-measure-symm
+ 9/34 Test  #68: slot-measure-symm ..........................   Passed    0.50 sec
+      Start  76: 64-trotter-slices-theta
+10/34 Test  #76: 64-trotter-slices-theta ....................   Passed    0.37 sec
+      Start  84: 44-Hubbard-pot-weights-Bilayer_honeycomb
+11/34 Test  #84: 44-Hubbard-pot-weights-Bilayer_honeycomb ...   Passed    0.63 sec
+      Start  92: 42-QMC-runtime-checks-fail-nsweep
+12/34 Test  #92: 42-QMC-runtime-checks-fail-nsweep ..........   Passed    0.54 sec
+      Start 100: 42-QMC-runtime-checks-fail-amplitude
+13/34 Test #100: 42-QMC-runtime-checks-fail-amplitude .......   Passed    0.39 sec
+      Start 108: 42-QMC-runtime-checks-fail-namelist
+14/34 Test #108: 42-QMC-runtime-checks-fail-namelist ........   Passed    0.47 sec
+      Start 116: 46-alf-exit-0
+15/34 Test #116: 46-alf-exit-0 ..............................   Passed    0.38 sec
+      Start 124: 51-precision-green-warning-small
+16/34 Test #124: 51-precision-green-warning-small ...........   Passed    0.49 sec
+      Start 132: 36-lowrank-unit-pending
+17/34 Test #132: 36-lowrank-unit-pending ....................   Passed    0.54 sec
+      Start 140: gpu-ft
+18/34 Test #140: gpu-ft .....................................   Passed   11.10 sec
+      Start 148: gpu-state-cgr-lu-value
+19/34 Test #148: gpu-state-cgr-lu-value .....................   Passed    0.34 sec
+      Start 156: slot-local-device-delayed-down
+20/34 Test #156: slot-local-device-delayed-down .............   Passed    0.77 sec
+      Start 164: slot-stab-mz
+21/34 Test #164: slot-stab-mz ...............................   Passed    1.96 sec
+      Start 172: gpu-stab-bgs-nb5
+22/34 Test #172: gpu-stab-bgs-nb5 ...........................   Passed    1.98 sec
+      Start 180: gpu-obs-sq2h
+23/34 Test #180: gpu-obs-sq2h ...............................   Passed    1.39 sec
+      Start 188: gpu-obs-lrc
+24/34 Test #188: gpu-obs-lrc ................................   Passed    0.75 sec
+      Start 196: gpu-obs-pvneg
+25/34 Test #196: gpu-obs-pvneg ..............................   Passed    0.69 sec
+      Start 204: gpu-obs-msf-kondo
+26/34 Test #204: gpu-obs-msf-kondo ..........................   Passed    0.64 sec
+      Start 212: gpu-obs-plan-wcorr-tau
+27/34 Test #212: gpu-obs-plan-wcorr-tau .....................   Passed    0.52 sec
+      Start 220: gpu-obs-cover-Z2_Matter
+28/34 Test #220: gpu-obs-cover-Z2_Matter ....................   Passed    0.53 sec
+      Start 228: gpu-replay
+29/34 Test #228: gpu-replay .................................   Passed    0.10 sec
+      Start 236: gen-deps-subfolders
+30/34 Test #236: gen-deps-subfolders ........................   Passed    0.22 sec
+      Start 244: gpu-model-free
+31/34 Test #244: gpu-model-free .............................   Passed    0.93 sec
+      Start 252: accel-config-free-flag-bad
+32/34 Test #252: accel-config-free-flag-bad .................   Passed    0.40 sec
+      Start 260: coverage-matrix
+33/34 Test #260: coverage-matrix ............................   Passed   27.87 sec
+      Start 268: exact-fixed-config-control-field
+34/34 Test #268: exact-fixed-config-control-field ...........   Passed    0.44 sec
+
+100% tests passed, 0 tests failed out of 34
+
+Total Test time (real) =  87.15 sec
