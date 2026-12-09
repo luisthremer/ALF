@@ -118,7 +118,8 @@ an old GitLab pipeline; not run).
 
 Debug-only modes (self-tests, fault injection, `ALF_GPU_*` switches of the debug namelist) are not registered in a build
 without `DEBUG`. They run in the CI job `debug_build` (GPU=host) and, on the devices, in the machine gate with `--debug`
-(#97).
+(#97; first runs 2026-12-09: the 51 debug-only tests pass on the RTX 4060 except `gpu-replay` (MG6) and all 51 on the
+Arc B580; the other failures of those runs are the known rows of the production device builds; A30 not yet run).
 
 | Tests | Compares against | Strength | Note |
 |---|---|---|---|
