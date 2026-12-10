@@ -62,7 +62,7 @@ set_tests_properties(exact-u0-free-fermions exact-u0-control-mu exact-u0-control
 # 47-75 s on CPU (exact-hmc-control-U 78-118 s against 10-15 s); on the A30 past 300 s as well (KNOWN_ISSUES MG11)
 set(hmc_timeout 300)
 if("${FLAG_LIST}" MATCHES "-DALF_GPU")
-  set(hmc_timeout 900)
+  set(hmc_timeout 3000)
 endif()
 set_tests_properties(exact-hmc-vs-exact exact-hmc-control-U PROPERTIES ENVIRONMENT "${test_env}" TIMEOUT ${hmc_timeout})
 set_tests_properties(exact-enum-vs-qmc exact-enum-control-U PROPERTIES ENVIRONMENT "${test_env}" TIMEOUT ${enum_timeout})
