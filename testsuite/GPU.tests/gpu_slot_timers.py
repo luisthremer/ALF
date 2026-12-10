@@ -50,6 +50,7 @@ root = tempfile.mkdtemp(prefix="gpu_slot_timers_")
 bad = []
 try:
     info_a = run(os.path.join(root, "off"), False)
+    info_a2 = run(os.path.join(root, "off2"), False)  # second run without timers: tells nondeterminism from a timer effect
     info_b = run(os.path.join(root, "on"), True)
     if SLOT.search(info_a) or UPD.search(info_a):
         bad.append("timers off by default: the info file of the run without gpu_uprof has timer lines")
@@ -63,11 +64,17 @@ try:
     for name in TAU_PARTS:
         if not upd.get(name):
             bad.append("tau pass part '%s' not reported" % name)
-    for f in sorted(os.listdir(os.path.join(root, "off"))):
-        if f in ("info", "debug") or os.path.isdir(os.path.join(root, "off", f)):
-            continue
-        if not filecmp.cmp(os.path.join(root, "off", f), os.path.join(root, "on", f), shallow=False):
-            bad.append("output file %s differs between timers off and on" % f)
+    def diffs(x, y):
+        out = []
+        for f in sorted(os.listdir(os.path.join(root, x))):
+            if f in ("info", "debug") or os.path.isdir(os.path.join(root, x, f)):
+                continue
+            if not filecmp.cmp(os.path.join(root, x, f), os.path.join(root, y, f), shallow=False):
+                la, lb = open(os.path.join(root, x, f)).read().splitlines(), open(os.path.join(root, y, f)).read().splitlines()
+                first = [(i + 1, p, q) for i, (p, q) in enumerate(zip(la, lb)) if p != q][:3]
+                out.append("output file %s differs between %s and %s: %s" % (f, x, y, first))
+        return out
+    bad += diffs("off", "off2") + diffs("off", "on")
     if bad:
         print("\n".join("FAIL: " + b for b in bad))
         sys.exit(1)
