@@ -588,7 +588,12 @@ contains
 
   Real (Kind=dp) function dist(i, j)
     Integer, intent(in) :: i, j
-    dist = norm2(min_image(i, j))
+    Real (Kind=dp) :: r(3)
+    ! Not norm2(min_image(i, j)): nvfortran gets a wrong descriptor for an array-valued function result passed straight in as
+    ! an argument (nvhpc 25.5, found with gdb: a bad read inside the callee; the same call died with "Unsupported type ...
+    ! for norm2" on nvhpc 25.5/26.11 and PGI 24.9). A variable is fine. KNOWN_ISSUES MG8.
+    r = min_image(i, j)
+    dist = norm2(r)
   end function dist
 
   Integer function layer(i)

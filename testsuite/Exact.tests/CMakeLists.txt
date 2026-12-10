@@ -56,9 +56,15 @@ add_test(NAME exact-hmc-vs-exact
   COMMAND ${PYTHON_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/hmc_vs_exact.py ${PROG_DIR}/ALF.out ${START_DIR})
 add_test(NAME exact-hmc-control-U
   COMMAND ${PYTHON_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/hmc_vs_exact.py ${PROG_DIR}/ALF.out ${START_DIR} --control U)
-set_tests_properties(exact-u0-free-fermions exact-u0-control-mu exact-u0-control-beta
-  exact-fock-vs-enum exact-hmc-vs-exact exact-hmc-control-U
+set_tests_properties(exact-u0-free-fermions exact-u0-control-mu exact-u0-control-beta exact-fock-vs-enum
   PROPERTIES ENVIRONMENT "${test_env}" TIMEOUT 300)
+# GPU builds (GPU=host included) run HMC about 7x slower than the CPU build: CI GNU serial GPU=host 300 s timeout against
+# 47-75 s on CPU (exact-hmc-control-U 78-118 s against 10-15 s); on the A30 past 300 s as well (KNOWN_ISSUES MG11)
+set(hmc_timeout 300)
+if("${FLAG_LIST}" MATCHES "-DALF_GPU")
+  set(hmc_timeout 900)
+endif()
+set_tests_properties(exact-hmc-vs-exact exact-hmc-control-U PROPERTIES ENVIRONMENT "${test_env}" TIMEOUT ${hmc_timeout})
 set_tests_properties(exact-enum-vs-qmc exact-enum-control-U PROPERTIES ENVIRONMENT "${test_env}" TIMEOUT ${enum_timeout})
 
 # MALA (sequential, global tau, global) against exact diagonalisation at the run's dtau (KNOWN_ISSUES CI-2, ticket #102); the control moves the
