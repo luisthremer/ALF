@@ -1,5 +1,26 @@
 # Log of backward compatibility changes and critical bugs
 
+### 2026-12-09 `warp-1.0-alpha1.1`: what changed since alpha1
+Branch `cm/doc/alpha-1-1-changelog` (spec luisthremer/ALF#82)
+
+Summary of the fixes merged into `Code-modularity-GPU-luis` since `warp-1.0-alpha1`; the entries below give the details of
+those that change results or behaviour. Still an alpha: release gate not green, AMD untested, not for production.
+
+Changes of results or behaviour (details below):
+- Spin_Peierls `Part_scal` is the particle number, half of what alpha1 wrote (class A bug T101-1); Spin_Peierls refuses
+  every `N_SUN` / `N_FL` other than `N_SUN = 2`, `N_FL = 1` (T44-3).
+- Global tau moves with `T0_Proposal_ratio <= 1e-7` are skipped again, as on master (M8).
+- `GPU=host`: target regions run with one thread (no more macOS hang, QCF1); device scalar observables are no longer 0
+  with GCC 11 (G13).
+
+Tests and gate (no effect on results): unit tests can fail now and skipped tests never count as passed; failure rule for
+statistical tests; tests of wrap routines, Upgrade2, TAU_M, Fourier, MALA (global MALA stays off on the device, T37-1)
+and the weights of 7 models against dense or exact references; `testsuite/AUDIT.md` with its `audit-table` check;
+machine gate (`release_gate.py machine`), pipeline manager, gate runs on A30, RTX 4060, B580, melmac, intel; Max 1550
+testsuite build and ctest (T94-1); orphaned tests in the gate; independent CPU build as reference for device checks.
+Known device failures are listed in `KNOWN_ISSUES.md` (MG1-MG13, RG14, RG15, T97-1, CT4, TA3, HE1); they are criteria for
+the beta (#114).
+
 ### 2026-12-08 GPU=host: target regions run with one thread (no more hang on macOS)
 Branch `cm/fix/109-qcf1-omp-deadlock` (spec luisthremer/ALF#82, ticket #109, KNOWN_ISSUES QCF1)
 
