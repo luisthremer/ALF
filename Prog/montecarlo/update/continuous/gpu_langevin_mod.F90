@@ -42,9 +42,10 @@ Module gpu_langevin_mod
   Use QMC_runtime_var, only: get_Ltau
   Use UDV_State_mod, only: UDV_State
   Use device_memory_mod, only: Dev_map_langevin, Dev_unmap_langevin, G_d, nsigma_d, V_meta, V_type, V_g, V_P, lg_O, lg_ooff, &
-       &                       lg_alpha, lg_Z, lg_F, Sync_to_device, Sync_to_host
+       &                       lg_alpha, lg_Z, lg_F, Sync_to_device, Sync_to_host, V_E, V_phi4, V_M, V_U, V_exp
   Use gpu_state_mod, only: g_dev_ok, g_host_ok, v_sstart, v_seg, v_hasnd, info_line, gpu_env_is, gpu_active
-  Use gpu_wrap_mod, only: gpu_Vop_wrap, gpu_nd_wrap_seg
+  Use gpu_wrap_mod, only: gpu_Vop_wrap, gpu_nd_wrap_seg, gpu_fuse_on, nd_rows_d, nd_cols_d, gpu_n_launch
+  Use accel_kernels_mod, only: kn_nd
   Use accelerate_mod, only: Propagate_slice, Measure_eq
   Use gpu_stab_mod, only: gpu_stab_wrapur, gpu_stab_wrapul, gpu_stab_store_l, gpu_stab_reset_l, gpu_stab_reset_r, &
        &                  gpu_stab_reset_st, gpu_stab_cgr, gpu_stab_load_l, gpu_stab_get_st, gpu_stab_on, &
@@ -259,6 +260,16 @@ Contains
     Integer, intent(in) :: nt1
     Integer :: nf_eff, nf, k, n
     call Propagate_slice(G_d, Ndim, N_FL, 1, nt1, +1)    ! the hopping through the slot, on G_d
+    if (lg_fuse_ok()) then                                ! ticket #154: one target region per flavour
+       do nf_eff = 1, N_FL_eff
+          nf = Calc_Fl_map(nf_eff)
+          k = v_sstart(nf)
+          call k_lg_wrap_seg(G_d(1,1,nf), Ndim, nf, nt1, v_seg(2,k), v_seg(3,k), .not. all(V_meta(6,v_seg(2,k):v_seg(3,k),nf) == 1), &
+               &             N_SUN, nf_eff == N_FL_eff)
+          gpu_n_launch = gpu_n_launch + 1
+       enddo
+       return
+    endif
     do nf_eff = 1, N_FL_eff
        nf = Calc_Fl_map(nf_eff)
        if (.not. v_hasnd(nf)) then
@@ -281,6 +292,89 @@ Contains
     enddo
     call k_force_f(nt1, N_SUN)
   end subroutine lg_wrap_forces
+
+!> Ticket #154: the operator part of lg_wrap_forces may run as k_lg_wrap_seg: small N (gpu_fuse_on), no native nd kernel,
+!> and the operators of every computed flavour form one segment of non-table operators.
+  Logical function lg_fuse_ok()
+    Implicit none
+    Integer :: nf_eff, nf
+    lg_fuse_ok = .false.
+    if (.not. gpu_fuse_on() .or. associated(kn_nd)) return
+    do nf_eff = 1, N_FL_eff
+       nf = Calc_Fl_map(nf_eff)
+       if (.not. v_hasnd(nf)) return
+       if (v_sstart(nf+1) - v_sstart(nf) /= 1) return
+       if (v_seg(1,v_sstart(nf)) == 0) return
+    enddo
+    lg_fuse_ok = .true.
+  end function lg_fuse_ok
+
+!> Ticket #154: for one segment n1..n2 of flavour nf at slice nt, in one serial target region (small N): Op_Wrapup N_Type 1
+!> (columns G(:,P) U D(-), then rows D(+) U^H G(P,:)), N_Type 2 if ty2 (rows U G(P,:), columns G(:,P) U^H), the force
+!> inputs Z (k_force_z) and, for the last flavour (last), the forces F of the slice (k_force_f).  The bodies and their order
+!> are those of gpu_nd_wrap_seg, k_force_z and k_force_f, so the forces are the same bit for bit.
+  Subroutine k_lg_wrap_seg(G, ld, nf, nt, n1, n2, ty2, nsun, last)
+    Implicit none
+    Integer, intent(in) :: ld, nf, nt, n1, n2, nsun
+    Logical, intent(in) :: ty2, last
+    Complex (Kind=Kind(0.d0)), intent(inout) :: G(ld,Ndim)
+    Integer :: j, n, i, nsz, po, oo, ldm, nop, ldn, ldg, nfl, nd, nopf
+    Complex (Kind=Kind(0.d0)) :: z, z1, f
+    ldm = size(V_meta,1); nop = size(V_meta,2); ldn = size(nsigma_d,1); ldg = size(V_g,1); nfl = N_FL; nd = Ndim; nopf = lg_nop
+    !$omp target
+    do j = 1, nd
+       do n = n1, n2
+          call nd_cols_d(G, ld, j, n, nf, nt, 4, -1, ldm, nop, ldn, ldg, V_meta, V_type, V_g, V_E, V_phi4, nsigma_d, &
+               & V_P, V_M, V_U, V_exp)
+       enddo
+    enddo
+    do j = 1, nd
+       do n = n1, n2
+          call nd_rows_d(G, ld, j, n, nf, nt, 5, 1, 0, ldm, nop, ldn, ldg, V_meta, V_type, V_g, V_E, V_phi4, nsigma_d, &
+               & V_P, V_M, V_U, V_exp)
+       enddo
+    enddo
+    if (ty2) then
+       do j = 1, nd
+          do n = n1, n2
+             call nd_rows_d(G, ld, j, n, nf, nt, 6, 1, 0, ldm, nop, ldn, ldg, V_meta, V_type, V_g, V_E, V_phi4, nsigma_d, &
+                  & V_P, V_M, V_U, V_exp)
+          enddo
+       enddo
+       do j = 1, nd
+          do n = n1, n2
+             call nd_cols_d(G, ld, j, n, nf, nt, 7, 1, ldm, nop, ldn, ldg, V_meta, V_type, V_g, V_E, V_phi4, nsigma_d, &
+                  & V_P, V_M, V_U, V_exp)
+          enddo
+       enddo
+    endif
+    do n = n1, n2
+       if (V_type(n) == 3) then
+          nsz = V_meta(1,n,nf); po = V_meta(2,n,nf); oo = lg_ooff(n,nf)
+          z = cmplx(0.d0,0.d0,kind(0.d0))
+          do i = 1, nsz
+             do j = 1, nsz
+                z1 = cmplx(0.d0,0.d0,kind(0.d0))
+                if (i == j) z1 = cmplx(1.d0,0.d0,kind(0.d0))
+                z = z + lg_O(oo + i + (j-1)*nsz) * (z1 - G(V_P(po+j), V_P(po+i)))
+             enddo
+          enddo
+          lg_Z(n,nf) = z + lg_alpha(n,nf)
+       endif
+    enddo
+    if (last) then
+       do n = 1, nopf
+          f = cmplx(0.d0,0.d0,kind(0.d0))
+          if (V_type(n) == 3) then
+             do j = 1, nfl
+                f = f - V_g(n,j) * lg_Z(n,j) * cmplx(real(nsun,kind(0.d0)), 0.d0, kind(0.d0))
+             enddo
+          endif
+          lg_F(n,nt) = f
+       enddo
+    endif
+    !$omp end target
+  end subroutine k_lg_wrap_seg
 
 !--------------------------------------------------------------------
 !> Langevin_HMC_Forces on the device.  On input G (host GR or G_d) on slice 0 and the device storage full of left propagations.
