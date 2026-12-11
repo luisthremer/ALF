@@ -99,7 +99,8 @@ its check ran (a planted `ctest` run whose build failed is no evidence). Not run
 - `ed` error of one run (`ed_point`): `n_skip` and `N_rebin` of the run's `&VAR_errors`, then the binning analysis of
   `binned()` (the largest error over the block size `N_rebin` and the block sizes 1, 2, 4, ... that leave at least 10
   blocks). This is not exactly `testsuite/test_vs_ed/analysis.py`: py_alf skips and rebins the same way but then takes
-  a plain jackknife, so with Start's `n_skip = 1`, `N_rebin = 1` its error is close to the plain jackknife. The binning analysis gives the larger error on autocorrelated bins (self-test: 2x).
+  a plain jackknife, so with Start's `n_skip = 1`, `N_rebin = 1` its error is close to the plain jackknife. The binning analysis gives the larger error on autocorrelated bins (self-test: 2x). This method is kept for now; one
+  method for all statistical tests is chosen in luisthremer/ALF#203.
 
 ## Machine gate (spec luisthremer/ALF#82, ticket #86)
 
