@@ -61,10 +61,19 @@ set_tests_properties(exact-u0-free-fermions exact-u0-control-mu exact-u0-control
 # GPU builds (GPU=host included) run HMC about 7x slower than the CPU build: CI GNU serial GPU=host 300 s timeout against
 # 47-75 s on CPU (exact-hmc-control-U 78-118 s against 10-15 s); on the A30 past 300 s as well (KNOWN_ISSUES MG11)
 set(hmc_timeout 300)
+set(hmc_control_timeout 300)
 if("${FLAG_LIST}" MATCHES "-DALF_GPU")
   set(hmc_timeout 900)
+  set(hmc_control_timeout 900)
 endif()
-set_tests_properties(exact-hmc-vs-exact exact-hmc-control-U PROPERTIES ENVIRONMENT "${test_env}" TIMEOUT ${hmc_timeout})
+# Device builds (#196): A30 measured ~2 s/bin (cases 1, 2: 600 bins) and ~10 s/bin (case 3: 300 bins), so
+# exact-hmc-vs-exact needs ~90 min; fewer sweeps break the 2% error rule (commit 7df6dc74). Give it the time.
+if("${FLAG_LIST}" MATCHES "-DALF_LA_(CUDA|ONEMKL|HIP)")
+  set(hmc_timeout 7200)
+  set(hmc_control_timeout 2400)
+endif()
+set_tests_properties(exact-hmc-vs-exact PROPERTIES ENVIRONMENT "${test_env}" TIMEOUT ${hmc_timeout})
+set_tests_properties(exact-hmc-control-U PROPERTIES ENVIRONMENT "${test_env}" TIMEOUT ${hmc_control_timeout})
 set_tests_properties(exact-enum-vs-qmc exact-enum-control-U PROPERTIES ENVIRONMENT "${test_env}" TIMEOUT ${enum_timeout})
 
 # MALA (sequential, global tau, global) against exact diagonalisation at the run's dtau (KNOWN_ISSUES CI-2, ticket #102); the control moves the
