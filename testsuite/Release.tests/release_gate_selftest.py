@@ -25,6 +25,14 @@ def check(name, ok, what=""):
         FAILED.append(name)
 
 
+def safe(f):
+    """f() or False if it raises (a function the gate under test does not have)"""
+    try:
+        return f()
+    except Exception:   # noqa: BLE001
+        return False
+
+
 # F distribution: 95 % quantile of F(4, 35) is 2.641, 99 % quantile of F(2, 10) is 7.559 (standard tables)
 check("F cdf at the 95 % quantile of F(4,35)", abs(g.f_cdf(2.641, 4, 35) - 0.95) < 1e-3, "%.5f" % g.f_cdf(2.641, 4, 35))
 check("F cdf at the 99 % quantile of F(2,10)", abs(g.f_cdf(7.559, 2, 10) - 0.99) < 1e-3, "%.5f" % g.f_cdf(7.559, 2, 10))
@@ -63,6 +71,113 @@ c = g.compare_means(a2, dict(a2))
 check("compare: dependent quantity dropped", c["passed"] and c["dof"] == 2, str(c["z"]))
 c = g.compare_means(a2, dict(a2, mean=[1.0, 0.5 + 5 * 0.0283, 1.0 + 10 * 0.0283]))
 check("compare: shift in a dependent pair fails", not c["passed"], "p=%g" % c["p"])
+
+# NaN / Inf never pass the statistics check; a token that is not a number, or a wrong number of bins, makes a data file
+# unreadable (BadData): the gate must not read a NaN bin as 0.0 or drop it (review of PR 78, items 1 and 2)
+nan, inf = float("nan"), float("inf")
+fa = {"names": ["E", "n"], "mean": [1.0, 0.5], "cov": [[0.01, 0.0], [0.0, 0.0004]], "nbins": 40}
+check("compare: NaN mean in one run fails", not g.compare_means(fa, dict(fa, mean=[nan, 0.5]))["passed"])
+check("compare: NaN mean in both runs fails", not g.compare_means(dict(fa, mean=[nan, 0.5]), dict(fa, mean=[nan, 0.5]))["passed"])
+check("compare: NaN covariance fails", not g.compare_means(fa, dict(fa, cov=[[nan, 0.0], [0.0, 0.0004]]))["passed"])
+check("compare: Inf covariance fails", not g.compare_means(fa, dict(fa, cov=[[inf, 0.0], [0.0, 0.0004]]))["passed"])
+check("compare: finite equal means still pass", g.compare_means(fa, dict(fa))["passed"])
+SCAL = "         2 (-0.11284068486088575E+002, 0.00000000000000000E+000)  0.10000000000000000E+001\n"
+
+
+def bad_data(f, *args):
+    try:
+        f(*args)
+        return False
+    except g.BadData:
+        return True
+
+
+with tempfile.TemporaryDirectory() as td:
+    def scal(lines):
+        p = os.path.join(td, "Ener_scal")
+        open(p, "w").write("".join(lines))
+        return p
+    check("data: scal file read", len(g.read_scal(scal([SCAL] * 3), 3)) == 3 and
+          abs(g.read_scal(scal([SCAL]), 1)[0][0] + 11.284068486088575) < 1e-12)
+    for tok, what in (("NaN", "NaN"), ("Infinity", "Infinity"), ("-Infinity", "-Infinity"), ("******************", "stars"),
+                      ("0.1-100", "exponent without E")):
+        check("data: %s in a bin fails" % what,
+              bad_data(g.read_scal, scal([SCAL, SCAL.replace("-0.11284068486088575E+002", tok)]), 2))
+    check("data: NaN sign fails", bad_data(g.read_scal, scal([SCAL.replace("0.10000000000000000E+001", "NaN")]), 1))
+    check("data: fewer bins than NBin fails", bad_data(g.read_scal, scal([SCAL] * 3), 4))
+    check("data: more bins than NBin fails", bad_data(g.read_scal, scal([SCAL] * 5), 4))
+
+    # lattice files: norb 1, 2 unit cells; eq: sign norb nunit, background, (kx ky value) per cell; tau adds ntau dtau
+    def latt_bin(v, tau):
+        head = " 1.0 1 2" + (" 2 0.1" if tau else "") + "\n(0.5, 0.0)\n"
+        cells = ""
+        for kx, ky, x in ((0.0, 0.0, 9.0), (3.14159, 3.14159, v)):
+            cells += " %r %r\n" % (kx, ky) + "".join("(%r, 0.0)\n" % y for y in ([x, x + 1] if tau else [x]))
+        return head + cells
+
+    def latt(bins):
+        p = os.path.join(td, "L")
+        open(p, "w").write("".join(bins))
+        return p
+    check("data: eq lattice read at k*", [v for v, _ in g.read_latt(latt([latt_bin(2.0, 0), latt_bin(3.0, 0)]), False, 2)]
+          == [2.0, 3.0])
+    check("data: tau lattice read at k*, tau = beta/2", [v for v, _ in g.read_latt(latt([latt_bin(2.0, 1)]), True, 1)] == [3.0])
+    check("data: NaN in a lattice bin fails",
+          bad_data(g.read_latt, latt([latt_bin(2.0, 0), latt_bin(2.0, 0).replace("(2.0,", "(NaN,")]), False, 2))
+    check("data: cut lattice file fails", bad_data(g.read_latt, latt([latt_bin(2.0, 0), latt_bin(2.0, 0)[:-12]]), False, 2))
+    check("data: lattice bins != NBin fails", bad_data(g.read_latt, latt([latt_bin(2.0, 0)] * 2), False, 3))
+
+    # compare with a readable GPU run and an unreadable CPU run (BadData recorded by measure): a failed stats result
+    # with the reason, not a KeyError without a result file (review of PR 193)
+    run = {"label": "a30", "model": "Hubbard", "commit": "abc", "planted": None, "rc": 0, "backend": "Backend CUDA",
+           "params": {"NBin": "44"}, "fresh": True, "start_seeds_sha": "s0", "seconds": 1.0, "machine": "m"}
+    json.dump(dict(run, device=True, cpu=False, seeds_sha="s1", names=["E"], mean=[1.0], cov=[[0.01]], nbins=40),
+              open(os.path.join(td, "g.json.m"), "w"))
+    json.dump(dict(run, label="gnu-cpu-a30", device=False, cpu=True, seeds_sha="s2", error=["Ener_scal: not a finite "
+                                                                                            "number: 'NaN'"]),
+              open(os.path.join(td, "c.json.m"), "w"))
+    try:
+        r = g.part_compare(g.argparse.Namespace(gpu=os.path.join(td, "g.json.m"), cpu=os.path.join(td, "c.json.m"),
+                                                plant=None, results=os.path.join(td, "res")))
+        why = "" if r["passed"] is False and "not readable" in r["summary"] else str(r)[:200]
+    except Exception as e:   # noqa: BLE001
+        why = "%s: %s" % (type(e).__name__, e)
+    check("compare: unreadable CPU data gives a failed result", not why, why)
+
+
+# review of PR 78, item 6: the ED error of a run is the binning-analysis error with n_skip / N_rebin of the run's
+# &VAR_errors, not a plain jackknife of the raw bins. Bins in runs of 8 equal values (autocorrelation 8): the plain
+# jackknife is too small
+with tempfile.TemporaryDirectory() as td:
+    vals = [((k // 8) % 2) * 2.0 - 1.0 + 0.01 * k for k in range(64)]
+
+    def ed_run(nbin, skip, nreb, errors=True, bins=vals):
+        open(os.path.join(td, "parameters"), "w").write("&VAR_QMC\nNBin = %d\n/\n" % nbin + (
+            "&VAR_errors\nn_skip = %d\nN_rebin = %d\n/\n" % (skip, nreb) if errors else ""))
+        open(os.path.join(td, "Ener_scal"), "w").write("".join("  2 (%r, 0.0) 1.0\n" % v for v in bins))
+        return safe(lambda: g.ed_point(td))
+
+    y, e = ed_run(64, 0, 1) or (None, 0.0)
+    _, cplain = g.jackknife([[v] for v in vals], [1.0] * 64)
+    _, cbin, _ = g.binned([[v] for v in vals], [[1.0]] * 64, 1)
+    check("ed: error = binned() with the run's n_skip / N_rebin", abs(e - math.sqrt(cbin[0][0])) < 1e-15, "%g" % e)
+    check("ed: binned error > 2 x plain jackknife of autocorrelated bins", e > 2 * math.sqrt(cplain[0][0]),
+          "%g vs %g" % (e, math.sqrt(cplain[0][0])))
+    y8 = (ed_run(64, 8, 1) or (None,))[0]
+    check("ed: n_skip drops the first bins", y8 is not None and abs(y8 - sum(vals[8:]) / 56) < 1e-12, str(y8))
+    # runs of 16 equal values: blocks of 16 (4 blocks, beyond the block sizes binned() tries itself) see more of it
+    v16 = [((k // 16) % 2) * 2.0 - 1.0 for k in range(64)]
+    e1, e16 = [(ed_run(64, 0, k, bins=v16) or (0, 0.0))[1] for k in (1, 16)]
+    _, c16, _ = g.binned([[v] for v in v16], [[1.0]] * 64, 16)
+    check("ed: N_rebin is the block size", abs(e16 - math.sqrt(c16[0][0])) < 1e-15 and e16 > e1 * 1.2,
+          "%g (N_rebin 1: %g)" % (e16, e1))
+
+    def ed_bad(*args, **kw):
+        ed_run(*args, **kw)
+        return bad_data(g.ed_point, td) if hasattr(g, "ed_point") else False
+    check("ed: bins != NBin fails", ed_bad(65, 0, 1))
+    check("ed: parameters without &VAR_errors fail", ed_bad(64, 0, 1, errors=False))
+    check("ed: n_skip leaving fewer than 2 blocks fails", ed_bad(64, 63, 1))
 
 # ctest output: both summary forms of ctest (all passed / some failed)
 log_ok = """  1/2 Test   #1: exact-enum-vs-qmc ................   Passed    0.31 sec
@@ -123,6 +238,35 @@ check("yaml: flow mapping", y["t1"]["envs"] == {"A": {"x": 1}}, str(y["t1"]["env
 
 # report: the decision. A complete set of passing results with every planted defect seen failing is green; one missing,
 # one failed, a second commit or a planted defect that passed makes it red.
+# the pre-registered options and parameters as the README states them (literal here, so that this file also runs on a
+# gate without them and each case below shows its own failure there)
+REG = {"build": {"cmake_args": "", "ctest_args": ""}, "ctest": {"cmake_args": "", "ctest_args": ""},
+       "stats": {"skip": 4, "rebin": 4, "nbin": 0, "cpu_skip": 4, "cpu_rebin": 4, "cpu_nbin": 0},
+       "ed": {"nbin_scale": 1.0, "only": "", "allow_host": False, "scope": "device"}}
+
+
+def nominal(model):
+    p = dict(g.STATS_PARAMS, **g.MODEL_EDITS[model])
+    p.update(g.STATS_EDITS.get(model, {}))
+    return p
+
+
+def built(label):
+    """GATE_BUILD.json of the build part for a label (configure line with the variant's word)"""
+    v = label.rsplit("-", 1)[-1] if "-" in label and not label.startswith(("gnu-cpu", "intel-cpu")) else ""
+    return {"label": label, "commit": "abc", "plant": None, "config": "PGI %s%s GPU=nvidia" % (
+        "MPI" if v == "mpi" else "noMPI", {"stab3": " STAB3", "log": " LOG"}.get(v, ""))
+        if not label.startswith(("gnu-cpu", "intel-cpu")) else "GNU noMPI"}
+
+
+def launched(label):
+    """the run facts of a run that fits its label: processes started and in info, STAB3/LOG defines"""
+    v = label.rsplit("-", 1)[-1]
+    n = 2 if v == "mpi" else 1
+    return {"label": label, "build": built(label), "ranks": n, "info_ranks": n,
+            "defines": {"stab3": ["STAB3"], "log": ["LOG"]}.get(v, [])}
+
+
 def results():
     out = []
     for kind, label in g.required():
@@ -130,6 +274,14 @@ def results():
                     "passed": True, "ran": True, "summary": "", "seconds": 1.0, "machine": "m", "device": kind == "ed"})
         if kind == "stats":   # one CPU reference per GPU (its seeds), shared by the variants of that GPU
             out[-1]["cpu_seeds"] = "cpu-of-" + label.split("/")[0].split("-")[0]
+            out[-1].update(device=True, params=nominal(label.split("/")[1]), gpu_run=launched(label.split("/")[0]),
+                           cpu_run=dict(launched("gnu-cpu"), label="gnu-cpu-" + label.split("-")[0].split("/")[0]))
+        if kind in ("coverage", "ed"):
+            out[-1].update({k: v for k, v in launched(label).items() if k != "label"}, device=True)
+        if kind in REG:
+            out[-1]["options"] = dict(REG[kind])
+        if kind == "ctest":
+            out[-1].update(total=400, listed=400)
     for kind, plant in g.REQUIRED_PLANTS:
         out.append({"check": kind, "label": "x", "commit": "abc", "gate_sha": g.gate_sha(), "planted": plant,
                     "passed": False, "ran": True, "summary": "", "seconds": 1.0, "machine": "m"})
@@ -176,6 +328,197 @@ check("report: a CPU reference shared by two GPUs is red (RG7)", not ok and any(
     l.startswith("| stats | a30/LRC | FAIL") and "max1550" in l for l in lines), str([l for l in lines if "LRC" in l])[:300])
 r = [dict(x, cpu_seeds=None) if x["label"] == "max1550/tV" else x for x in results()]
 check("report: a stats result without its CPU reference is red", not g.decide(r)[0])
+
+
+
+def find(rs, kind, label):
+    return next(r for r in rs if r["check"] == kind and r["label"] == label and not r.get("planted"))
+
+
+
+# review of PR 78, item 3: every result is an attempt. A failed attempt followed by a passing rerun is red; a logged
+# investigation of the failed attempt makes it green; investigated failures without a passing attempt stay red; every
+# attempt and every note is listed. A check that did not run (SKIPPED, ticket #87) is an attempt like a failed one.
+def before(rs, first, kind, label):
+    """rs with the attempt first put before the result of (kind, label): a rerun is the later file"""
+    i = rs.index(find(rs, kind, label))
+    return rs[:i] + [first] + rs[i:]
+
+
+def decided(rs):
+    """(green, lines) or (None, []) if the gate under test cannot read the results"""
+    return safe(lambda: g.decide(rs)) or (None, [])
+
+
+r = results()
+failed = dict(find(r, "stats", "a30/LRC"), passed=False, id="stats-a30_LRC-first", date="2026-12-08 09:00:00")
+find(r, "stats", "a30/LRC").update(id="stats-a30_LRC-second", date="2026-12-08 10:00:00")
+r = before(r, failed, "stats", "a30/LRC")
+ok, lines = decided(r)
+check("report: failed attempt + passing rerun is red", ok is False, str([l for l in lines if "a30/LRC" in l][:1])[:200])
+check("report: every attempt listed", "stats-a30_LRC-first" in "\n".join(lines) and
+      "stats-a30_LRC-second" in "\n".join(lines))
+note = {"kind": "investigation", "check": "stats", "label": "a30/LRC", "attempt": "stats-a30_LRC-first",
+        "note": "3 replicas p 0.6 0.4 0.5"}
+ok, lines = decided(r + [note])
+check("report: investigated failed attempt + passing rerun is green", ok is True,
+      str([l for l in lines if "FAIL" in l or "MISSING" in l][:2])[:300])
+check("report: investigation note listed", "3 replicas p 0.6 0.4 0.5" in "\n".join(lines))
+r = [x for x in results() if not (x["check"] == "stats" and x["label"] == "a30/LRC")] + [failed, note]
+check("report: investigated failure without a passing attempt is red", decided(r)[0] is False)
+r = results()
+r = before(r, dict(find(r, "ctest", "a30"), passed=False, ran=False, id="ctest-a30-skipped", date="2026-12-08 09:00:00"),
+           "ctest", "a30")
+check("report: a skipped attempt + passing rerun is red", decided(r)[0] is False)
+r.append({"kind": "investigation", "check": "ctest", "label": "a30", "attempt": "ctest-a30-skipped",
+          "note": "no build: disk full on the node"})
+check("report: an investigated skipped attempt + passing rerun is green", decided(r)[0] is True)
+
+class Args:
+    def __init__(self, **kw):
+        self.__dict__.update(kw)
+
+
+# clean check in a git tree (PR #116 nit): file names come from `git ls-files -z`; a name with a space was split in
+# two and its content never read, a name git quotes (non-ASCII) was never found
+with tempfile.TemporaryDirectory() as tree, tempfile.TemporaryDirectory() as d:
+    for rel, text in (("notes/a b.md", "see SendMessage\n"), ("n\u00e4he.md", "ListAgents\n"), ("ok.md", "fine\n")):
+        os.makedirs(os.path.dirname(os.path.join(tree, rel)) or tree, exist_ok=True)
+        open(os.path.join(tree, rel), "w", encoding="utf-8").write(text)
+    gi = ["git", "-C", tree, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"]
+    subprocess.run(["git", "init", "-q", tree], check=True)
+    subprocess.run(gi + ["add", "-A"], check=True)
+    subprocess.run(gi + ["commit", "-q", "-m", "x"], check=True)
+    safe(lambda: g.part_clean(Args(tree=tree, results=d, label="branch", plant=None)))
+    rc = (g.load_results([d]) or [{}])[0]
+    found = " ".join(rc.get("details") or [])   # details: the files found
+    check("clean: a file name with a space is read (git ls-files -z)", rc.get("passed") is False and
+          "notes/a b.md (SendMessage)" in found, found[-160:])
+    check("clean: a non-ASCII file name is read", "n\u00e4he.md (ListAgents)" in found, found[-160:])
+
+with tempfile.TemporaryDirectory() as d:
+    a = Args(results=d, plant=None)
+    g.write_result(a, "clean", "branch", "abc", False, "first", [], 1.0)
+    first = open(os.path.join(d, "clean-branch.json")).read() if os.path.exists(os.path.join(d, "clean-branch.json")) else ""
+    g.write_result(a, "clean", "branch", "abc", True, "second", [], 1.0)
+    rs = g.load_results([d])
+    check("results: a second attempt is a new file, nothing overwritten", len(rs) == 2 and
+          len({x.get("id") for x in rs}) == 2 and None not in {x.get("id") for x in rs} and
+          open(os.path.join(d, "clean-branch.json")).read() == first, str([(x.get("id"), x["summary"]) for x in rs]))
+    # the whole report from files: the failed clean attempt keeps it red until its investigation is logged (command line)
+    for i, x in enumerate(results()):
+        if x["check"] != "clean" or x.get("planted"):
+            json.dump(x, open(os.path.join(d, "%03d.json" % i), "w"))
+    check("report from files: failed attempt + rerun is red", decided(g.load_results([d]))[0] is False)
+    gate = os.path.join(os.path.dirname(os.path.abspath(__file__)), "release_gate.py")
+    fid = next((x.get("id") for x in rs if x["passed"] is False), None) or "none"   # none: the gate overwrote it
+    p1 = subprocess.run([sys.executable, gate, "investigate", "--results", d, "--attempt", "no-such-attempt", "--note", "x"],
+                        capture_output=True, text=True)
+    p2 = subprocess.run([sys.executable, gate, "investigate", "--results", d, "--attempt", fid, "--note", " "],
+                        capture_output=True, text=True)
+    check("investigate: unknown attempt or empty note refused", p1.returncode != 0 and p2.returncode != 0 and
+          "no attempt no-such-attempt" in p1.stderr and "the note says" in p2.stderr and
+          not [x for x in g.load_results([d]) if x.get("kind") == "investigation"], (p1.stderr + p2.stderr)[-200:])
+    p3 = subprocess.run([sys.executable, gate, "investigate", "--results", d, "--attempt", fid, "--note",
+                         "the branch had a ledger file; removed in the commit under test"], capture_output=True, text=True)
+    ok, lines = decided(g.load_results([d]))
+    check("investigate: logged from the command line, report green", p3.returncode == 0 and ok,
+          (p3.stderr[-200:] + str([l for l in lines if "clean" in l])[:200]))
+# review of PR 78, item 4: options that cut statistics or skip tests, a ctest with fewer tests than it lists or than its
+# build has, and other parameters are refused: the result may say passed, the report is red and names the reason
+for kind, label, change, what in (
+        ("ctest", "intel-cpu", {"options": {"cmake_args": "", "ctest_args": "-E 54-fuzz"}}, "ctest -E"),
+        ("build", "a30", {"options": {"cmake_args": "-DX=1", "ctest_args": ""}}, "cmake args"),
+        ("ctest", "a30", {"total": 399}, "ctest ran fewer than listed"),
+        ("ctest", "a30", {"total": 200, "listed": 200}, "ctest below the count of its build"),
+        ("ctest", "gnu-cpu", {"total": None, "listed": None}, "ctest counts not recorded"),
+        ("stats", "a30/LRC", {"options": dict(REG["stats"], nbin=10)}, "measure --nbin"),
+        ("stats", "a30/LRC", {"options": dict(REG["stats"], skip=0)}, "measure --skip"),
+        ("stats", "a30/LRC", {"options": dict(REG["stats"], cpu_rebin=1)}, "CPU --rebin"),
+        ("stats", "a30/LRC", {"params": dict(nominal("LRC"), NBin="20")}, "other parameters"),
+        ("ed", "a30", {"options": dict(REG["ed"], nbin_scale=0.125)}, "ed --nbin-scale"),
+        ("ed", "a30", {"options": dict(REG["ed"], only="t1")}, "ed --only"),
+        ("ed", "a30", {"options": dict(REG["ed"], scope="cpu")}, "ed --scope cpu"),
+        ("ed", "max1550", {"options": None}, "options not recorded")):
+    r = results()
+    find(r, kind, label).update(change)
+    ok, lines = g.decide(r)
+    check("report: refused: %s" % what, not ok and any(l.startswith("| %s | %s | FAIL (refused" % (kind, label))
+                                                       for l in lines), str([l for l in lines if label in l][:2])[:300])
+
+
+# review of PR 78, item 5: the binary is the claimed build and the run fits its label. The launcher's processes (-n /
+# -np) against "Number of mpi-processes" in info; STAB3 / LOG defines against the label; the machine gate's own labels
+# (compiler-mode-stab-gpu) are not release labels and are not checked against a label
+info_mpi = " Number of mpi-processes :             2\n"
+check("ranks: launcher", safe(lambda: (g.ranks_of(""), g.ranks_of("mpirun -n 2"), g.ranks_of("mpiexec -np 8 wrap.sh"),
+                                       g.ranks_of("srun")) == (1, 2, 8, None)))
+check("info: MPI processes and defines", safe(lambda: g.run_facts(info_mpi + " STAB3 is defined \n") ==
+                                              {"info_ranks": 2, "defines": ["STAB3"]} and g.run_facts("")["info_ranks"] == 1))
+check("variant: MPI binary under an mpi label fits", safe(lambda: g.variant_problems("a30-mpi", 2, g.run_facts(info_mpi))
+                                                          == []))
+check("variant: noMPI binary under an mpi label does not", safe(lambda: g.variant_problems("a30-mpi", 2, g.run_facts(""))))
+check("variant: mpi label with one process does not", safe(lambda: g.variant_problems("a30-mpi", 1, g.run_facts(""))))
+check("variant: stab3 label needs STAB3", safe(lambda: g.variant_problems("a30-stab3", 1, g.run_facts("")) and
+                                           not g.variant_problems("a30-stab3", 1, g.run_facts(" STAB3 is defined\n"))))
+check("variant: plain label with LOG does not fit", safe(lambda: g.variant_problems("a30/Hubbard", 1,
+                                                                                    g.run_facts(" LOG is defined\n"))))
+check("variant: machine gate label not checked against a label", safe(lambda: g.variant_problems(
+    "gnu-mpi-stab3-gpunvidia", 1, g.run_facts(" STAB3 is defined\n")) == [] and g.config_misfit(
+    "gnu-nompi-stab3-gpuhost-stabref", "GNU noMPI NO-INTERACTIVE GPU=host") == []))
+check("configure: fits label", safe(lambda: g.config_misfit("a30-mpi", "PGI MPI GPU=nvidia") == [] and
+                                    g.config_misfit("a30", "PGI noMPI GPU=nvidia") == []))
+check("configure: noMPI line under the mpi label", safe(lambda: g.config_misfit("a30-mpi", "PGI noMPI GPU=nvidia") == ["MPI"]))
+check("configure: STAB3 line under the plain label", safe(lambda: g.config_misfit("a30", "PGI noMPI STAB3") == ["STAB3"]))
+check("plant nompi-binary is a stats plant", g.PLANTS.get("nompi-binary", ("",))[0] == "stats")
+
+# the report refuses a required result whose binary is not the claimed build or whose runs do not fit the label
+for kind, label, change, what in (
+        ("stats", "a30-mpi/Hubbard", {"gpu_run": dict(launched("a30-mpi"), info_ranks=1)},
+         "stats of a noMPI binary under the mpi label"),
+        ("stats", "max1550-stab3/Hubbard", {"gpu_run": dict(launched("max1550-stab3"), defines=[])},
+         "stats under the stab3 label without STAB3"),
+        ("stats", "a30/Hubbard", {"gpu_run": dict(launched("a30"), build=None)}, "stats of a loose binary"),
+        ("stats", "a30/Hubbard", {"gpu_run": dict(launched("a30"), build=dict(built("a30"), commit="old"))},
+         "stats of a binary of another commit"),
+        ("stats", "a30/Hubbard", {"gpu_run": dict(launched("a30"), build=dict(built("a30"), plant="device-update"))},
+         "stats of a planted build"),
+        ("stats", "a30/Hubbard", {"gpu_run": dict(launched("a30"), build=built("max1550"))},
+         "stats of the binary of another label"),
+        ("stats", "a30/Hubbard", {"cpu_run": dict(launched("a30"), label="a30-hostpath")},
+         "stats with a GPU binary as CPU side"),
+        ("ed", "max1550", {"ranks": 8, "info_ranks": 1}, "ed with 8 launched, 1 in info"),
+        ("ed", "a30", {"build": built("a30-mpi"), "ranks": 1}, "ed with the mpi build on one process"),
+        ("coverage", "a30", {"build": None}, "coverage of a loose binary"),
+        ("build", "a30", {"config": "PGI MPI GPU=nvidia"}, "build: configure line does not fit")):
+    r = results()
+    find(r, kind, label).update(change)
+    ok, lines = g.decide(r)
+    check("report: refused: %s" % what, not ok and any(l.startswith("| %s | %s | FAIL (refused" % (kind, label))
+                                                       for l in lines), str([l for l in lines if label in l][:2])[:300])
+r = results()
+find(r, "ed", "a30").update(build=built("a30-mpi"), ranks=2, info_ranks=2)
+check("report: ed with the mpi build of its GPU on 2 processes counts", g.decide(r)[0])
+
+# compare: the planted nompi-binary (a noMPI binary started with mpirun -n 2 under the mpi label) fails the stats
+# check, and the check ran (evidence for the report)
+with tempfile.TemporaryDirectory() as td:
+    run = {"model": "Hubbard", "commit": "abc", "rc": 0, "backend": "Backend CUDA", "params": {"NBin": "44"}, "fresh": True,
+           "start_seeds_sha": "s0", "seconds": 1.0, "machine": "m", "names": ["E"], "mean": [1.0], "cov": [[0.01]],
+           "nbins": 40}
+    json.dump(dict(run, label="a30-mpi", planted="nompi-binary", device=True, cpu=False, seeds_sha="s1", mpiexec="mpirun -n 2",
+                   ranks=2, info_ranks=1, defines=[]), open(os.path.join(td, "g.json.m"), "w"))
+    json.dump(dict(run, label="gnu-cpu-a30", planted=None, device=False, cpu=True, seeds_sha="s2", mpiexec="", ranks=1,
+                   info_ranks=1, defines=[]), open(os.path.join(td, "c.json.m"), "w"))
+    r = g.part_compare(g.argparse.Namespace(gpu=os.path.join(td, "g.json.m"), cpu=os.path.join(td, "c.json.m"),
+                                            plant=None, results=os.path.join(td, "res")))
+    check("compare: noMPI binary under the mpi label fails, the check ran", r["passed"] is False and r["ran"] is True
+          and "launcher started 2" in r["summary"], r["summary"][-200:])
+    json.dump(dict(run, label="a30-mpi", planted=None, device=True, cpu=False, seeds_sha="s1", mpiexec="mpirun -n 2",
+                   ranks=2, info_ranks=2, defines=[]), open(os.path.join(td, "g.json.m"), "w"))
+    r = g.part_compare(g.argparse.Namespace(gpu=os.path.join(td, "g.json.m"), cpu=os.path.join(td, "c.json.m"),
+                                            plant=None, results=os.path.join(td, "res")))
+    check("compare: MPI binary under the mpi label passes", r["passed"] is True, r["summary"][-200:])
 
 # results round-trip through the files the parts write
 with tempfile.TemporaryDirectory() as d:
@@ -262,6 +605,19 @@ with tempfile.TemporaryDirectory() as d:
     check("machine: the ctest result lists the test as skipped, not as failed", ct.get("skipped") == ["extra-test"]
           and ct.get("failed") == [] and "skipped: extra-test" in ct.get("summary", ""), str(ct)[:400])
     check("machine: the ctest result says the check ran", ct.get("ran") is True, str(ct.get("ran")))
+
+# item 4: the ctest result records the user's options (not the machine gate's own -j and junit file) and how many tests
+# ctest lists (ctest -N) against how many ran
+for extra, want in (((), ""), (("--ctest-args", "-E extra-test"), "-E extra-test")):
+    with tempfile.TemporaryDirectory() as d:
+        p, tests, v = machine(d, fake_tree(d), "--compiler", "GNU", "--mode", "noMPI", *extra)
+        cf = os.path.join(d, "results", "ctest-%s.json" % (v["label"] if v else "x"))
+        ct = json.load(open(cf)) if os.path.exists(cf) else {}
+        n = len(g.EXACT_TESTS) + 3
+        check("machine: ctest result records options %r" % (want or "none"), ct.get("options") ==
+              {"cmake_args": "", "ctest_args": want}, str(ct.get("options")))
+        check("machine: ctest result records listed %d, ran %d" % (n, n - len(extra) // 2),
+              (ct.get("listed"), ct.get("total")) == (n, n - len(extra) // 2), str((ct.get("listed"), ct.get("total"))))
 
 with tempfile.TemporaryDirectory() as d:
     src = fake_tree(d)
@@ -466,7 +822,8 @@ def ed_tree(root):
     os.makedirs(os.path.join(src, "Scripts_and_Parameters_files", "Start"))
     open(os.path.join(src, "testsuite", "test_vs_ed", "test_specs.yaml"), "w").write(ED_SPECS)
     open(os.path.join(src, "Scripts_and_Parameters_files", "Start", "parameters"), "w").write(
-        '&VAR_ham_name\nham_name = "x"\n/\n&VAR_QMC\nDtau = 0.1d0\nNBin = 5\n/\n&VAR_Hubbard\nham_U = 1.d0\n/\n')
+        '&VAR_ham_name\nham_name = "x"\n/\n&VAR_QMC\nDtau = 0.1d0\nNBin = 5\n/\n&VAR_Hubbard\nham_U = 1.d0\n/\n'
+        '&VAR_errors\nn_skip = 0\nN_rebin = 1\n/\n')   # the ED error reads n_skip / N_rebin (item 6)
     open(os.path.join(src, "Scripts_and_Parameters_files", "Start", "seeds"), "w").write("1\n2\n")
     open(os.path.join(src, "GATE_COMMIT"), "w").write("c0ffee1\n")
     exe = os.path.join(root, "fake_alf.sh")
@@ -496,6 +853,32 @@ with tempfile.TemporaryDirectory() as d:
           and "skipped" in r.get("summary", ""), str(r)[:300])
     check("ed: a test left out by --only makes the result no pass", r.get("passed") is False and r.get("ran") is False,
           str(r)[:300])
+
+# item 5: the build part writes GATE_BUILD.json (label, configure line, commit, plant) into its tree; the runs record it
+# (build_of) or None for a binary the build part did not make. Plant nompi-binary: the mpi label built with noMPI
+with tempfile.TemporaryDirectory() as d:
+    src = fake_tree(d)
+    gate = os.path.join(os.path.dirname(os.path.abspath(__file__)), "release_gate.py")
+    for label, config, plant in (("a30", "PGI noMPI GPU=nvidia", None), ("a30-mpi", "PGI MPI GPU=nvidia", "nompi-binary")):
+        subprocess.run([sys.executable, gate, "build", "--src", src, "--work", os.path.join(d, "work"), "--results",
+                        os.path.join(d, "results"), "--label", label, "--config", config, "--jobs", "1"]
+                       + (["--plant", plant] if plant else []), capture_output=True, text=True)
+    tree = os.path.join(d, "work", "build-a30")
+    b = safe(lambda: g.build_of(os.path.join(tree, "Prog", "ALF.out")))
+    check("build: GATE_BUILD.json names label, configure line, commit", bool(b) and (b["label"], b["config"], b["commit"],
+                                                                                    b["plant"]) ==
+          ("a30", "PGI noMPI GPU=nvidia", "c0ffee1", None), str(b))
+    check("build: a loose binary has no build record", safe(lambda: g.build_of(os.path.join(d, "src", "Prog", "x"))
+                                                           is None))
+    pf = os.path.join(d, "work", "build-a30-mpi-planted-nompi-binary", "configured_with")
+    pb = safe(lambda: g.build_of(os.path.join(os.path.dirname(pf), "Prog", "ALF.out")))
+    check("build: plant nompi-binary configures noMPI under the mpi label", os.path.exists(pf) and
+          open(pf).read().split()[:2] == ["PGI", "noMPI"] and bool(pb) and pb["plant"] == "nompi-binary",
+          open(pf).read() if os.path.exists(pf) else "no planted build")
+with tempfile.TemporaryDirectory() as d:
+    p, r = ed(d)
+    check("ed: the result records the binary (none: loose), processes and info", "build" in r and r["build"] is None
+          and (r.get("ranks"), r.get("info_ranks")) == (1, 1), str({k: r.get(k) for k in ("build", "ranks", "info_ranks")}))
 
 # planted defect skip-test (ticket #87): it patches the CMakeLists.txt that defines its test, so the test runs, passes
 # and ctest reports it skipped; the planted ctest run shows the ctest check fails on a skip
