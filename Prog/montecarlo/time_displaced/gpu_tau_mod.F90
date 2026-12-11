@@ -213,6 +213,10 @@ Contains
        case ('prop');   fault = 2
        case ('prec');   fault = 3
        case ('blocks'); fault = 4
+       case default
+          ! gpu_env_check refuses this at start; a direct caller (self-test) must not run unarmed
+          write(error_unit,'(A)') 'GPU fault value invalid: ALF_GPU_FAULT_TAU='//trim(f)
+          call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
        end select
     endif
     n_pass = 0; n_cgr = 0

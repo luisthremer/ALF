@@ -67,6 +67,7 @@
 module device_memory_mod
   Use iso_fortran_env, only: int64
   Use debug_config_mod, only: Debug_get
+  Use config_text_mod, only: CFG_VLEN
   Implicit none
   Private
 
@@ -121,7 +122,7 @@ module device_memory_mod
   Integer :: sp_dir(SP_MAX)
   Integer(int64) :: sp_calls(SP_MAX, 2), sp_bytes(SP_MAX, 2)
   Logical :: skip_read = .false.
-  Character (len=SP_LEN) :: skip_name = ''
+  Character (len=CFG_VLEN) :: skip_name = ''      ! the full setting value: a longer one never matches a point (SP_LEN)
   Integer(int64) :: n_skipped = 0
 
   ! ================= model mirror and walker state (filled and documented by Prog/montecarlo/gpu_state_mod.F90) =================
@@ -259,7 +260,7 @@ contains
   Logical Function count_point(name, dir, n, nb)
     Character (len=*), intent(in) :: name
     Integer, intent(in) :: dir, n, nb
-    Character (len=64) :: v
+    Character (len=CFG_VLEN) :: v
     If (.not. skip_read) then
        skip_read = .true.
        If (Debug_get('sync_skip', v)) skip_name = v

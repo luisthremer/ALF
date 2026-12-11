@@ -68,7 +68,9 @@ contains
       use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
       use comm_mod, only: comm_world_rank, comm_world_size
       use debug_config_mod, only: Debug_get
-      character(len=64) :: v, suffix
+      use config_text_mod, only: CFG_VLEN
+      character(len=CFG_VLEN) :: v
+      character(len=64) :: suffix
       integer :: st
 
       suffix = ''

@@ -1084,6 +1084,7 @@ Contains
          if (nfl == 1 .and. s%nsun == 2) then
             call k_dimer(m_eslot(s%ref(1)), s%n, s%norb, dble(s%nsun), wr, wi, nd, G, ob_ti(s%i0+1))
          else
+            if (nfl == 1) call check_nsun(s%nsun)
             call k_dimer_any(m_eslot(s%ref(1)), s%n, s%norb, nfl, s%nsun, wr, wi, nd, G, ob_ti(s%i0+1))
          endif
          return
@@ -1096,6 +1097,16 @@ Contains
     end associate
   End Subroutine eng_corr
 
+  !> The device formulas dimer_poly_sun / cotun_poly_sun exist for N_SUN = 4, 6, 8 (N_SUN = 2 has its own kernels). plan_ok admits
+  !> nothing else; if a later change lets another value through, stop here instead of measuring a wrong value.
+  Subroutine check_nsun(nsun)
+    Integer, intent(in) :: nsun
+    If (nsun /= 4 .and. nsun /= 6 .and. nsun /= 8) then
+       Write(error_unit,'(A,I0)') 'gpu_measure: no device dimer / cotunnelling formula for N_SUN = ', nsun
+       Call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
+    Endif
+  End Subroutine check_nsun
+
   Subroutine eng_tcorr(k, nt, GT0, G0T, G00, GTT, nd, nfl, ZW)
     Integer, intent(in) :: k, nt, nd, nfl
     Complex (Kind=Kind(0.d0)), intent(in) :: GT0(nd, nd, nfl), G0T(nd, nd, nfl), G00(nd, nd, nfl), GTT(nd, nd, nfl), ZW
@@ -1106,6 +1117,7 @@ Contains
          if (nfl == 1 .and. s%nsun == 2) then
             call k_tbond(m_tslot(s%ref(1)), s%sub, nt, wr, wi, s%n, s%norb, nd, GT0, G0T, G00, GTT, ob_ti(s%i0+1))
          else
+            if (nfl == 1) call check_nsun(s%nsun)
             call k_tbond_any(m_tslot(s%ref(1)), s%sub, nt, wr, wi, s%n, s%norb, nfl, s%nsun, nd, GT0, G0T, G00, GTT, &
                  &           ob_ti(s%i0+1))
          endif
@@ -1518,6 +1530,9 @@ Contains
          &    G(2,3)*(16*G(3,4)*G(4,2) + G(3,2)*(1 - 2*G(4,4))) + 4*G(4,4) - &
          &    8*G(3,3)*G(4,4) + 4*G(2,2)*&
          &    (1 - 32*G(3,4)*G(4,3) - 2*G(4,4) + G(3,3)*(-2 + 4*G(4,4)))))
+    case default
+       ! device code cannot stop the run: a NaN is unmistakable; eng_corr / eng_tcorr stop the run on the host first
+       dimer_poly_sun = transfer(int(z'7FF8000000000000', kind(1_8)), 0.d0)
     end select
   end function dimer_poly_sun
 
@@ -1665,6 +1680,9 @@ Contains
          &    8*(81.*(1.*G(1,3)*G(2,2) + 1.*G(1,2)*G(2,3))*G(3,1)     + &
          &       (81.*G(1,3)*G(2,1) + 225.*G(1,1)*G(2,3))*G(3,2)      + &
          &       (189.*G(1,2)*G(2,1) + 76.5*G(1,1)*G(2,2))*G(3,3)))/64.
+    case default
+       ! device code cannot stop the run: a NaN is unmistakable; eng_corr / eng_tcorr stop the run on the host first
+       cotun_poly_sun = transfer(int(z'7FF8000000000000', kind(1_8)), 0.d0)
     end select
   end function cotun_poly_sun
 
