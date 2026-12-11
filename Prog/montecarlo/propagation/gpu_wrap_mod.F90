@@ -2042,7 +2042,8 @@ Contains
     Implicit none
     Integer(int64), intent(inout) :: s
     Real (Kind=Kind(0.d0)), intent(in) :: tol
-    Integer :: nf, t, tt(3), it, op, j, ntest, nbad, t2
+    Integer :: nf, t, tt(3), it, op, j, ntest, nbad, t2, nfc
+    Logical :: ctl_ok
     Real (Kind=Kind(0.d0)) :: dmax(5), dsy, d, dctl
     Complex (Kind=Kind(0.d0)), allocatable :: A0(:,:), A1(:,:), S0(:,:,:), S1(:,:,:)
     Character (len=10), parameter :: opname(5) = (/ 'mmthr     ', 'mmthr_m1  ', 'mmthl     ', 'mmthlc    ', 'mmthl_m1  ' /)
@@ -2092,31 +2093,42 @@ Contains
     enddo
     ! negative control: the device at a slice where nothing is active against the host at an active slice must differ clearly
     dctl = 0.d0
+    tt = 0; nfc = 0
     do t = 2, Ltrot - 1
-       if (all(td_grp(t,:,:,1) == 0)) then
+       if (all(td_grp(t,:,:,:) == 0)) then
           tt(1) = t; exit
        endif
     enddo
     do t = 1, Ltrot
-       if (any(td_grp(t,1,:,1) > 0)) then
-          tt(2) = t; exit
-       endif
+       do nf = 1, N_FL
+          if (any(td_grp(t,1,:,nf) > 0)) then
+             tt(2) = t; nfc = nf; exit
+          endif
+       enddo
+       if (nfc > 0) exit
     enddo
-    call rand_mat(A0, s)
-    A1 = A0
-    st_t = tt(2); call cpu_hop(1, 1, A1)
-    Dt = A0
-    call Sync_to_device('self-test', size(Dt), Dt)
-    st_t = tt(1); call dev_hop(1, 1, Dt, Ndim, Ndim)
-    call Sync_to_host('self-test', size(Dt), Dt)
-    dctl = frob_rel(Dt, A1)
+    ctl_ok = (tt(1) > 0 .and. tt(2) > 0)
+    if (ctl_ok) then
+       call rand_mat(A0, s)
+       A1 = A0
+       st_t = tt(2); call cpu_hop(1, nfc, A1)
+       Dt = A0
+       call Sync_to_device('self-test', size(Dt), Dt)
+       st_t = tt(1); call dev_hop(1, nfc, Dt, Ndim, Ndim)
+       call Sync_to_host('self-test', size(Dt), Dt)
+       dctl = frob_rel(Dt, A1)
+    endif
     st_t = 1
     call Dev_unmap_test()
     deallocate(A0, A1, S0, S1)
     nbad = 0
-    write(line,'(A,ES10.3,A)') 'GPU wrap self-test time-dependent hopping negative control (device at an inactive slice vs host at an active one): diff ', dctl, ' (must exceed tol)'
-    call say(line)
-    if (.not. dctl > 10.d0*tol) call selftest_fail('time-dependent hopping: the self-test is blind to the slice')
+    if (ctl_ok) then
+       write(line,'(A,ES10.3,A)') 'GPU wrap self-test time-dependent hopping negative control (device at an inactive slice vs host at an active one): diff ', dctl, ' (must exceed tol)'
+       call say(line)
+       if (.not. dctl > 10.d0*tol) call selftest_fail('time-dependent hopping: the self-test is blind to the slice')
+    else
+       call say('GPU wrap self-test time-dependent hopping negative control SKIPPED (no slice without active elements, or no active propagation element)')
+    endif
     do op = 1, 5
        write(line,'(A,A,A,ES10.3,A,ES8.1)') 'GPU wrap self-test time-dependent hopping ', opname(op), ': max rel Frobenius diff ', dmax(op), ' (tol ', tol
        call say(line)
