@@ -52,19 +52,36 @@ add_test(NAME exact-enum-control-U
 # HMC on continuous fields against the Fock-space reference (KNOWN_ISSUES HE1, #106); the reference code checked against the enumeration
 add_test(NAME exact-fock-vs-enum
   COMMAND ${PYTHON_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/ref_hubbard_fock.py --check)
+# Device builds (CUDA, oneMKL, HIP), #196: REDUCED PRECISION FOR NOW (owner decision 2026-12-11; follow-up issue restores it).
+# On the A30 a sweep takes 0.04 s (0.2 s at beta = 5): 50 sweeps x 600/600/300 bins took ~5500 s. With 5 sweeps (~510 s) the error bars
+# widen ~3x, so the error limit goes from 2 % to 10 %; the control runs 10 sweeps (~230 s) and needs z > 3 instead of 4.
+set(hmc_args)
+set(hmc_control_args)
+if("${FLAG_LIST}" MATCHES "-DALF_LA_(CUDA|ONEMKL|HIP)")
+  set(hmc_args --nsweep 5 --err-frac 0.10)
+  set(hmc_control_args --nsweep 10 --zcontrol 3)
+endif()
 add_test(NAME exact-hmc-vs-exact
-  COMMAND ${PYTHON_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/hmc_vs_exact.py ${PROG_DIR}/ALF.out ${START_DIR})
+  COMMAND ${PYTHON_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/hmc_vs_exact.py ${PROG_DIR}/ALF.out ${START_DIR} ${hmc_args})
 add_test(NAME exact-hmc-control-U
-  COMMAND ${PYTHON_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/hmc_vs_exact.py ${PROG_DIR}/ALF.out ${START_DIR} --control U)
+  COMMAND ${PYTHON_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/hmc_vs_exact.py ${PROG_DIR}/ALF.out ${START_DIR} --control U ${hmc_control_args})
 set_tests_properties(exact-u0-free-fermions exact-u0-control-mu exact-u0-control-beta exact-fock-vs-enum
   PROPERTIES ENVIRONMENT "${test_env}" TIMEOUT 300)
 # GPU builds (GPU=host included) run HMC about 7x slower than the CPU build: CI GNU serial GPU=host 300 s timeout against
 # 47-75 s on CPU (exact-hmc-control-U 78-118 s against 10-15 s); on the A30 past 300 s as well (KNOWN_ISSUES MG11)
 set(hmc_timeout 300)
+set(hmc_control_timeout 300)
 if("${FLAG_LIST}" MATCHES "-DALF_GPU")
   set(hmc_timeout 900)
+  set(hmc_control_timeout 900)
 endif()
-set_tests_properties(exact-hmc-vs-exact exact-hmc-control-U PROPERTIES ENVIRONMENT "${test_env}" TIMEOUT ${hmc_timeout})
+# Device builds (#196): reduced workload above, ~510 s and ~230 s on the A30; margin for slower devices (B580)
+if("${FLAG_LIST}" MATCHES "-DALF_LA_(CUDA|ONEMKL|HIP)")
+  set(hmc_timeout 1800)
+  set(hmc_control_timeout 900)
+endif()
+set_tests_properties(exact-hmc-vs-exact PROPERTIES ENVIRONMENT "${test_env}" TIMEOUT ${hmc_timeout})
+set_tests_properties(exact-hmc-control-U PROPERTIES ENVIRONMENT "${test_env}" TIMEOUT ${hmc_control_timeout})
 set_tests_properties(exact-enum-vs-qmc exact-enum-control-U PROPERTIES ENVIRONMENT "${test_env}" TIMEOUT ${enum_timeout})
 
 # MALA (sequential, global tau, global) against exact diagonalisation at the run's dtau (KNOWN_ISSUES CI-2, ticket #102); the control moves the
