@@ -431,6 +431,7 @@ Contains
 !> res2 = G(p,p) - X(p,1:jcnt) . Y(p,1:jcnt)   (one thread, result to the host)
   Subroutine k_dly_gpp(G, X, Y, ld, jcnt, p, res)
     Implicit none
+    Integer :: ser_i
     Integer, intent(in) :: ld, jcnt, p
     Complex (Kind=Kind(0.d0)), intent(in) :: G(ld,ld), X(ld,jcnt), Y(ld,jcnt)
     Real (Kind=Kind(0.d0)), intent(inout) :: res(2)
@@ -440,14 +441,15 @@ Contains
        call kn_dly_gpp(G, X, Y, ld, jcnt, p, res)
        return
     endif
-    !$omp target private(s)
+    !$omp target teams distribute parallel do num_teams(1) thread_limit(1) private(s)
+    do ser_i = 1, 1
     s = G(p,p)
     do k = 1, jcnt
        s = s - X(p,k) * Y(p,k)
     enddo
     res(1) = real(s, kind(0.d0))
     res(2) = aimag(s)
-    !$omp end target
+    enddo
   end subroutine k_dly_gpp
 
 !> delayed accept: column j1 = jcnt+1 of X and Y.  c = G(:,p) - X Y(p,:)^T, r = G(p,:) - X(p,:) Y^T,

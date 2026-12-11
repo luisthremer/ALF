@@ -1958,6 +1958,7 @@ Contains
   !> correlations with field weights on the sites 1..N (= G indices): OBS_PARITY (ob_w = facc(N,N), fac(N);
   !> Predefined_Obs_eq_parity_measure), OBS_GSIGN (ob_w = site signs; Predefined_Obs_eq_Green_sign_measure)
   Subroutine k_wcorr(k, sub, N, nsun, wr, wi, nd, nfl, Gm)
+    Integer :: ser_i
     Integer, intent(in) :: k, sub, N, nsun, nd, nfl
     Real (Kind=Kind(0.d0)), intent(in) :: wr, wi
     Complex (Kind=Kind(0.d0)), intent(in) :: Gm(nd,nd,nfl)
@@ -2006,9 +2007,10 @@ Contains
     enddo
     ! the background term (real and imaginary part as reals: no complex scalar enters a target region)
     zr = real(zs0, kind(0.d0)); zim = aimag(zs0)
-    !$omp target
+    !$omp target teams distribute parallel do num_teams(1) thread_limit(1)
+    do ser_i = 1, 1
     acc0(1,k) = acc0(1,k) + cmplx(zr,zim,kind(0.d0))*cmplx(wr,wi,kind(0.d0))
-    !$omp end target
+    enddo
   End Subroutine k_wcorr
 
   Subroutine eng_recon(k, G, nd, nfl)

@@ -563,11 +563,13 @@ Contains
   ! fault injection: A(1,1) *= 1 + 1e-6
   Subroutine k_fault_scale(n, A)
     Implicit none
+    Integer :: ser_i
     Integer, intent(in) :: n
     Complex (Kind=Kind(0.d0)), intent(inout) :: A(n,n)
-    !$omp target
+    !$omp target teams distribute parallel do num_teams(1) thread_limit(1)
+    do ser_i = 1, 1
     A(1,1) = A(1,1) * (1.d0 + 1.d-6)
-    !$omp end target
+    enddo
   end subroutine k_fault_scale
 
 #if defined(STABLOG)
