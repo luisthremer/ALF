@@ -381,6 +381,9 @@ else()
   foreach(fault perm phase nan det)
     gpu_stab_test(gpu-stab-fault-${fault} "ALF_GPU_SELFTEST=3;ALF_GPU_FAULT_STAB=${fault}" "GPU self-test FAILED" selftest)
   endforeach()
+  # an unknown fault value and a non-integer Nwrap end the run (#170, #171)
+  gpu_stab_test(gpu-stab-fault-value "ALF_GPU_SELFTEST=3;ALF_GPU_FAULT_STAB=typo" "GPU fault value invalid: ALF_GPU_FAULT_STAB=typo" selftest)
+  gpu_stab_test(gpu-stab-nwrap-bad "ALF_GPU_SELFTEST=3" "Nwrap is not an integer: x" selftest x)
   # projector (Projector = .T.): decompose of the Ndim x N_part states and CGRP on the device against the host; wrong pivot sign and
   # flipped CGRP phase must fail
   gpu_stab_test(gpu-stab-selftest-proj "ALF_GPU_SELFTEST=3" "GPU stab self-test PASSED" selftest-proj)
@@ -514,6 +517,10 @@ else()
   foreach(fault perm prop prec blocks)
     gpu_tau_test(gpu-tau-fault-${fault} "ALF_GPU_SELFTEST=4;ALF_GPU_FAULT_TAU=${fault}" "GPU self-test FAILED" selftest 5 mz)
   endforeach()
+
+  # an unknown fault value and a non-integer Nwrap end the run (#170, #171)
+  gpu_tau_test(gpu-tau-fault-value "ALF_GPU_SELFTEST=4;ALF_GPU_FAULT_TAU=typo" "GPU fault value invalid: ALF_GPU_FAULT_TAU=typo" selftest 5 mz)
+  gpu_tau_test(gpu-tau-nwrap-bad "ALF_GPU_SELFTEST=4" "Nwrap is not an integer: x" selftest x mz)
 
   # S3: each kernel the backend installs in the kernel table against the generic body, same device data. Built in every GPU
   # build, registered only for the backends that install kernels of this test (oneMKL/SYCL: corr; HIP: 11). The host and CUDA

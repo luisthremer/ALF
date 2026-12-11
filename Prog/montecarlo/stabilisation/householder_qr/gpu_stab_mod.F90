@@ -3135,6 +3135,10 @@ Contains
        case ('nan');   fault = 3
        case ('det');   fault = 4
        case ('reject'); bgs_force_reject = .true.   ! the guard of the QR settings rejects every Q: forced Householder retry
+       case default
+          ! gpu_env_check refuses this at start; a direct caller (self-test) must not run unarmed
+          write(error_unit,'(A)') 'GPU fault value invalid: ALF_GPU_FAULT_STAB='//trim(f)
+          call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
        end select
     endif
     if (gpu_env_is('ALF_GPU_SELFTEST', '3')) then

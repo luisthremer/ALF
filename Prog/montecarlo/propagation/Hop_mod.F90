@@ -56,6 +56,7 @@
       use iso_fortran_env, only: output_unit, error_unit
       Use accelerate_mod, only: Propagate_slice_add
       Use accel_config_mod, only: ACCEL_STABLE, ACCEL_EXPERIMENTAL
+      Implicit none
 
       ! Private variables
       Type(DynamicMatrixArray), private, allocatable :: ExpOpT_vec(:) ! for now we have for simplicity for each flavour a vector

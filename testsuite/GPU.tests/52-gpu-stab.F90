@@ -66,6 +66,7 @@ Program Test_gpu_stab
   Call Set_Group_Comm(MPI_COMM_WORLD)
 #endif
   n_fail = 0
+  ios = 0
   Call get_command_argument(1, mode)
   Call get_command_argument(2, arg)
 
@@ -73,6 +74,10 @@ Program Test_gpu_stab
   Case ('selftest', 'selftest-proj', 'selftest-su2')
      nwrap_arg = 5
      If (len_trim(arg) > 0) Read(arg,*,iostat=ios) nwrap_arg
+     If (len_trim(arg) > 0 .and. ios /= 0) then
+        Write(error_unit,*) 'usage: 52-gpu-stab <selftest|selftest-proj|selftest-su2> [Nwrap]; Nwrap is not an integer: ', trim(arg)
+        Call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
+     Endif
      Call setup_model_for_run(nwrap_arg, N_op, trim(mode) == 'selftest-proj', trim(mode) == 'selftest-su2')
      Call Walker_layout(walker, Ltrot, nwrap_arg)
      Call Walker_alloc(walker)
