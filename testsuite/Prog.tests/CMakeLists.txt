@@ -239,6 +239,32 @@ else()
     set_tests_properties(78-global-nfeff-${case} PROPERTIES PASS_REGULAR_EXPRESSION "PASS: 78-global-nfeff"
       ENVIRONMENT "OMP_NUM_THREADS=1" TIMEOUT 60)
   endforeach()
+  # Issue #179: Fields_out writes confout_r through confout_r.tmp and a rename; no .tmp is left, a restart reads the file; the control
+  # changes one field after the read and must be detected
+  add_executable(80-confout-atomic 80-confout-atomic.F90)
+  target_compile_options(80-confout-atomic PRIVATE ${FLAG_LIST})
+  target_include_directories(80-confout-atomic PRIVATE "${PROG_DIR}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+  target_link_libraries(80-confout-atomic ${prog_objects} ${LIB_LIST})
+  foreach(case nominal control)
+    set(run_dir "${CMAKE_CURRENT_BINARY_DIR}/80-confout-atomic.${case}")
+    file(MAKE_DIRECTORY "${run_dir}/Temp_0")
+    if(case STREQUAL "control")
+      set(case_args control)
+    else()
+      set(case_args)
+    endif()
+    if("${FLAG_LIST}" MATCHES "-DMPI")
+      add_test(NAME 80-confout-atomic-${case}
+        COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 1 ${MPIEXEC_PREFLAGS}
+          $<TARGET_FILE:80-confout-atomic> ${MPIEXEC_POSTFLAGS} ${case_args}
+        WORKING_DIRECTORY "${run_dir}")
+    else()
+      add_test(NAME 80-confout-atomic-${case} COMMAND 80-confout-atomic ${case_args} WORKING_DIRECTORY "${run_dir}")
+    endif()
+    set_tests_properties(80-confout-atomic-${case} PROPERTIES PASS_REGULAR_EXPRESSION "PASS: 80-confout-atomic"
+      ENVIRONMENT "OMP_NUM_THREADS=1" TIMEOUT 60)
+  endforeach()
   # T44-3: Spin_Peierls has SU(2) symmetry at Ham_h = 0 (its only supported case) and runs with N_FL = 1, N_SUN = 2
   # only; every other set must be refused at start-up (<N_SUN>:<N_FL>). The valid set must still start.
   foreach(sp_set 2:1:ok 2:2:refuse 1:1:refuse 4:1:refuse 1:2:refuse)

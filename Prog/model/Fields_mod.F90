@@ -64,6 +64,7 @@
        Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC, ERROR_FIELDS, ERROR_FILE_NOT_FOUND, Is_finite
        Use Random_Wrap, only: RANSET, RANGET, NRANF, GET_SEED_LEN, RANF_WRAP
        use iso_fortran_env, only: output_unit, error_unit
+       use iso_c_binding, only: c_char, c_int, c_null_char
        Implicit none
 
        Public Fields
@@ -71,6 +72,16 @@
        Public Chain_seed
 
        Private
+
+       Interface
+          ! libc rename(2): atomically replaces the target on POSIX file systems
+          Function c_rename(old, new) Bind(C, name="rename") Result(rc)
+            Import :: c_char, c_int
+            Character (kind=c_char), Intent(in) :: old(*), new(*)
+            Integer (c_int) :: rc
+          End Function c_rename
+       End Interface
+
        Real (Kind=Kind(0.d0))  :: Phi_st(-2:2,2),  Gama_st(-2:2,2)
        Real (Kind=Kind(0.d0))  :: FLIP_st(-2:2,3)
        Real (Kind=Kind(0.d0))  :: Amplitude
@@ -743,6 +754,7 @@
 
             INTEGER             :: K, I, NT
             INTEGER,ALLOCATABLE :: SEED_VEC(:)
+            CHARACTER (LEN=72)  :: tmpname
 
             CALL GET_SEED_LEN(K)
             ALLOCATE(SEED_VEC(K))
@@ -754,7 +766,10 @@
                return
             endif
 
-            OPEN (UNIT = 10, FILE=filename, STATUS='UNKNOWN', ACTION='WRITE')
+            ! Write to <filename>.tmp and rename it over <filename> after CLOSE: a kill during the write
+            ! leaves the previous configuration intact (issue #179).
+            tmpname = trim(filename)//".tmp"
+            OPEN (UNIT = 10, FILE=trim(tmpname), STATUS='UNKNOWN', ACTION='WRITE')
             WRITE(10,*) SEED_VEC
             DO NT = 1,size(this%f,2)
                DO I = 1,size(this%f,1)
@@ -776,6 +791,10 @@
                ENDDO
             endif
             CLOSE(10)
+            if (c_rename(trim(tmpname)//c_null_char, trim(filename)//c_null_char) /= 0) then
+               write(error_unit,*) "Fields_write_conf: cannot rename ", trim(tmpname), " to ", trim(filename)
+               CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+            endif
             DEALLOCATE(SEED_VEC)
             END SUBROUTINE Fields_write_conf
      end Module Fields_Mod
