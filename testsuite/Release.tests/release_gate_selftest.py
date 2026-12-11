@@ -292,6 +292,86 @@ def find(rs, kind, label):
     return next(r for r in rs if r["check"] == kind and r["label"] == label and not r.get("planted"))
 
 
+
+# review of PR 78, item 3: every result is an attempt. A failed attempt followed by a passing rerun is red; a logged
+# investigation of the failed attempt makes it green; investigated failures without a passing attempt stay red; every
+# attempt and every note is listed. A check that did not run (SKIPPED, ticket #87) is an attempt like a failed one.
+def safe(f):
+    """f() or False if it raises (a function the gate under test does not have)"""
+    try:
+        return f()
+    except Exception:   # noqa: BLE001
+        return False
+
+
+def before(rs, first, kind, label):
+    """rs with the attempt first put before the result of (kind, label): a rerun is the later file"""
+    i = rs.index(find(rs, kind, label))
+    return rs[:i] + [first] + rs[i:]
+
+
+def decided(rs):
+    """(green, lines) or (None, []) if the gate under test cannot read the results"""
+    return safe(lambda: g.decide(rs)) or (None, [])
+
+
+r = results()
+failed = dict(find(r, "stats", "a30/LRC"), passed=False, id="stats-a30_LRC-first", date="2026-12-08 09:00:00")
+find(r, "stats", "a30/LRC").update(id="stats-a30_LRC-second", date="2026-12-08 10:00:00")
+r = before(r, failed, "stats", "a30/LRC")
+ok, lines = decided(r)
+check("report: failed attempt + passing rerun is red", ok is False, str([l for l in lines if "a30/LRC" in l][:1])[:200])
+check("report: every attempt listed", "stats-a30_LRC-first" in "\n".join(lines) and
+      "stats-a30_LRC-second" in "\n".join(lines))
+note = {"kind": "investigation", "check": "stats", "label": "a30/LRC", "attempt": "stats-a30_LRC-first",
+        "note": "3 replicas p 0.6 0.4 0.5"}
+ok, lines = decided(r + [note])
+check("report: investigated failed attempt + passing rerun is green", ok is True,
+      str([l for l in lines if "FAIL" in l or "MISSING" in l][:2])[:300])
+check("report: investigation note listed", "3 replicas p 0.6 0.4 0.5" in "\n".join(lines))
+r = [x for x in results() if not (x["check"] == "stats" and x["label"] == "a30/LRC")] + [failed, note]
+check("report: investigated failure without a passing attempt is red", decided(r)[0] is False)
+r = results()
+r = before(r, dict(find(r, "ctest", "a30"), passed=False, ran=False, id="ctest-a30-skipped", date="2026-12-08 09:00:00"),
+           "ctest", "a30")
+check("report: a skipped attempt + passing rerun is red", decided(r)[0] is False)
+r.append({"kind": "investigation", "check": "ctest", "label": "a30", "attempt": "ctest-a30-skipped",
+          "note": "no build: disk full on the node"})
+check("report: an investigated skipped attempt + passing rerun is green", decided(r)[0] is True)
+
+class Args:
+    def __init__(self, **kw):
+        self.__dict__.update(kw)
+
+
+with tempfile.TemporaryDirectory() as d:
+    a = Args(results=d, plant=None)
+    g.write_result(a, "clean", "branch", "abc", False, "first", [], 1.0)
+    first = open(os.path.join(d, "clean-branch.json")).read() if os.path.exists(os.path.join(d, "clean-branch.json")) else ""
+    g.write_result(a, "clean", "branch", "abc", True, "second", [], 1.0)
+    rs = g.load_results([d])
+    check("results: a second attempt is a new file, nothing overwritten", len(rs) == 2 and
+          len({x.get("id") for x in rs}) == 2 and None not in {x.get("id") for x in rs} and
+          open(os.path.join(d, "clean-branch.json")).read() == first, str([(x.get("id"), x["summary"]) for x in rs]))
+    # the whole report from files: the failed clean attempt keeps it red until its investigation is logged (command line)
+    for i, x in enumerate(results()):
+        if x["check"] != "clean" or x.get("planted"):
+            json.dump(x, open(os.path.join(d, "%03d.json" % i), "w"))
+    check("report from files: failed attempt + rerun is red", decided(g.load_results([d]))[0] is False)
+    gate = os.path.join(os.path.dirname(os.path.abspath(__file__)), "release_gate.py")
+    fid = next((x.get("id") for x in rs if x["passed"] is False), None) or "none"   # none: the gate overwrote it
+    p1 = subprocess.run([sys.executable, gate, "investigate", "--results", d, "--attempt", "no-such-attempt", "--note", "x"],
+                        capture_output=True, text=True)
+    p2 = subprocess.run([sys.executable, gate, "investigate", "--results", d, "--attempt", fid, "--note", " "],
+                        capture_output=True, text=True)
+    check("investigate: unknown attempt or empty note refused", p1.returncode != 0 and p2.returncode != 0 and
+          "no attempt no-such-attempt" in p1.stderr and "the note says" in p2.stderr and
+          not [x for x in g.load_results([d]) if x.get("kind") == "investigation"], (p1.stderr + p2.stderr)[-200:])
+    p3 = subprocess.run([sys.executable, gate, "investigate", "--results", d, "--attempt", fid, "--note",
+                         "the branch had a ledger file; removed in the commit under test"], capture_output=True, text=True)
+    ok, lines = decided(g.load_results([d]))
+    check("investigate: logged from the command line, report green", p3.returncode == 0 and ok,
+          (p3.stderr[-200:] + str([l for l in lines if "clean" in l])[:200]))
 # review of PR 78, item 4: options that cut statistics or skip tests, a ctest with fewer tests than it lists or than its
 # build has, and other parameters are refused: the result may say passed, the report is red and names the reason
 for kind, label, change, what in (
@@ -313,14 +393,6 @@ for kind, label, change, what in (
     ok, lines = g.decide(r)
     check("report: refused: %s" % what, not ok and any(l.startswith("| %s | %s | FAIL (refused" % (kind, label))
                                                        for l in lines), str([l for l in lines if label in l][:2])[:300])
-
-
-def safe(f):
-    """f() or False if it raises (a function the gate under test does not have)"""
-    try:
-        return f()
-    except Exception:   # noqa: BLE001
-        return False
 
 
 # review of PR 78, item 5: the binary is the claimed build and the run fits its label. The launcher's processes (-n /

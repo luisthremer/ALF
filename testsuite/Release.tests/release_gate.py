@@ -35,11 +35,15 @@ commit, and every planted defect of REQUIRED_PLANTS was seen to fail with this v
             scope (finite T, discrete fields, sequential): energy extrapolated in dtau^2 against exact diagonalisation,
             the criteria of analysis.py (max_delta, max_sigma); a test left out by --only is a skip (no pass). Result "ed".
   clean     --tree DIR                no development-process file (path patterns and content markers below). Result "clean".
+  investigate --results DIR --attempt ID --note TEXT   the logged investigation of one attempt that failed, was refused
+            or did not run (see report).
   report    RESULTS... [--out FILE]   the report and the decision; exit status 0 only if green.
 
 Common: --work DIR (scratch), --results DIR (where the result file goes), --mpiexec "mpiexec -n 2", --plant ID (a planted
 defect of PLANTS: the result is marked planted and counts only as evidence that the check fails). Every result has
 "ran": a check that did not come to its decision is a skip, never a pass, and no planted evidence (ticket #87).
+Every result is a new file (an attempt, with an "id"); nothing is overwritten. A failed, refused or skipped attempt keeps
+its label red until its investigation is logged (investigate), also when a later attempt passes.
 Pure Python 3 (no numpy, no yaml): runs on the login and compute nodes of the GPU machines as they are.
 """
 import argparse
@@ -783,16 +787,30 @@ def commit_of(src):
     return p.stdout.strip() if p.returncode == 0 else "unknown"
 
 
+def new_file(folder, stem, ext, record):
+    """write record to a new file, never over an existing one (open mode x; review of PR 78, item 3): record["id"] is
+    stem-<YYYYmmddTHHMMSS>-<6 hex>; the file is stem+ext if that name is free (the first attempt), else id+ext. Returns
+    the path"""
+    os.makedirs(folder, exist_ok=True)
+    record["id"] = "%s-%s-%s" % (stem, time.strftime("%Y%m%dT%H%M%S"), secrets.token_hex(3))
+    for name in (stem + ext, record["id"] + ext):
+        try:
+            with open(os.path.join(folder, name), "x") as f:
+                json.dump(record, f, indent=1)
+            return os.path.join(folder, name)
+        except FileExistsError:
+            continue
+    raise SystemExit("%s: %s exists" % (folder, record["id"] + ext))
+
+
 def write_result(a, check, label, commit, passed, summary, details, seconds, ran=True, **extra):
     """ran: the check came to its decision (False: it did not run, e.g. no build for the ctest; a skip, never a pass,
     and for a planted defect no evidence)"""
     r = {"check": check, "label": label, "commit": commit, "gate_sha": gate_sha(), "planted": a.plant, "passed": passed,
          "ran": bool(ran),
          "summary": summary, "details": details, "seconds": round(seconds, 1), "machine": socket.gethostname(),
-         "job": os.environ.get("SLURM_JOB_ID", ""), "date": time.strftime("%Y-%m-%d %H:%M"), **extra}
-    os.makedirs(a.results, exist_ok=True)
-    name = "%s-%s%s.json" % (check, label.replace("/", "_"), "-planted-" + a.plant if a.plant else "")
-    json.dump(r, open(os.path.join(a.results, name), "w"), indent=1)
+         "job": os.environ.get("SLURM_JOB_ID", ""), "date": time.strftime("%Y-%m-%d %H:%M:%S"), **extra}
+    new_file(a.results, "%s-%s%s" % (check, label.replace("/", "_"), "-planted-" + a.plant if a.plant else ""), ".json", r)
     print("%s %s: %s%s - %s" % (check, label, "PASSED" if passed else "FAILED", " (planted %s)" % a.plant if a.plant else "",
                                 summary))
     return r
@@ -804,7 +822,7 @@ def load_results(paths):
         files = [os.path.join(p, f) for f in sorted(os.listdir(p)) if f.endswith(".json")] if os.path.isdir(p) else [p]
         for f in files:
             r = json.load(open(f))
-            if isinstance(r, dict) and "check" in r and "passed" in r:
+            if isinstance(r, dict) and "check" in r and ("passed" in r or r.get("kind") == "investigation"):
                 out.append(r)
     return out
 
@@ -859,8 +877,15 @@ def refused(r):
 
 
 def decide(results):
-    """(green, report lines)"""
+    """(green, report lines). Every result file is an attempt (review of PR 78, item 3): a required label is green only
+    with a passing attempt and a logged investigation (part investigate) of every attempt that failed, was refused or
+    did not run; a rerun alone never turns red into green. Every attempt is listed."""
     lines, green, sha = [], True, gate_sha()
+    inv = {}
+    for r in results:
+        if r.get("kind") == "investigation":
+            inv.setdefault(r.get("attempt"), r)
+    results = [r for r in results if r.get("kind") != "investigation"]
     real = [r for r in results if not r.get("planted")]
     commits = sorted({r["commit"] for r in real})
     lines.append("Commit: %s" % (", ".join(commits) or "none"))
@@ -878,13 +903,11 @@ def decide(results):
             gpus_of.setdefault((r["label"].split("/")[-1], r["cpu_seeds"]), set()).add(r["label"].split("/")[0].split("-")[0])
     lines.append("| check | label | verdict | summary | machine | job | seconds |")
     lines.append("|---|---|---|---|---|---|---|")
-    for check, label in required():
-        rs = [r for r in real if r["check"] == check and r["label"] == label]
-        if not rs:
-            green = False
-            lines.append("| %s | %s | MISSING | | | | |" % (check, label))
-            continue
-        r = rs[-1]
+    attempts = []
+
+    def judge(r):
+        """(counts, verdict) of one attempt of a required result"""
+        check, label = r["check"], r["label"]
         host_ed = check == "ed" and not r.get("device")   # ed --allow-host: for trying the part, never for the gate
         shared = ""
         if check == "stats":
@@ -893,14 +916,46 @@ def decide(results):
             shared = ("FAIL (no CPU reference named)" if not r.get("cpu_seeds") else
                       "FAIL (CPU reference shared with %s, RG7)" % ", ".join(others) if others else "")
         why = refused(r)
-        ok = r["passed"] and r.get("gate_sha") == sha and not host_ed and not shared and not why
+        ok = r["passed"] is True and r.get("gate_sha") == sha and not host_ed and not shared and not why
+        return ok, ("pass" if ok else shared if shared and r["passed"] else "SKIPPED (the check did not run)" if not r.get("ran", True) else
+                    "FAIL (no device backend, --allow-host)" if host_ed and r["passed"] else
+                    "FAIL" if r["passed"] is False else "FAIL (other gate version)" if r.get("gate_sha") != sha else
+                    "FAIL (refused: %s)" % "; ".join(why))
+
+    for check, label in required():
+        rs = sorted((r for r in real if r["check"] == check and r["label"] == label),
+                    key=lambda r: (r.get("date", ""), r.get("id", "")))
+        if not rs:
+            green = False
+            lines.append("| %s | %s | MISSING | | | | |" % (check, label))
+            continue
+        good, open_ = [], []
+        for r in rs:
+            ok, verdict = judge(r)
+            (good if ok else open_ if not r.get("id") or r["id"] not in inv else []).append(r)
+            attempts.append((check, label, r, verdict))
+        ok = bool(good) and not open_
         green &= ok
-        verdict = ("pass" if ok else shared if shared and r["passed"] else "SKIPPED (the check did not run)" if not r.get("ran", True) else
-                   "FAIL (no device backend, --allow-host)" if host_ed and r["passed"] else
-                   "FAIL" if r["passed"] is False else "FAIL (other gate version)" if r.get("gate_sha") != sha else
-                   "FAIL (refused: %s)" % "; ".join(why))
+        r = good[-1] if ok else (open_ or rs)[-1]   # the passing attempt, else the latest one not investigated
+        verdict = judge(r)[1]
+        if ok and len(rs) > 1:
+            verdict = "pass (%d attempts, the others investigated)" % len(rs)
+        elif not ok and good:
+            verdict += " (a later attempt passed; this one is not investigated)"
+        elif not ok and not open_:
+            verdict += " (investigated; no attempt passed)"
         lines.append("| %s | %s | %s | %s | %s | %s | %s |" % (check, label, verdict, r["summary"],
                                                                r.get("machine", ""), r.get("job", ""), r.get("seconds", "")))
+    lines.append("")
+    lines.append("Attempts of the required results (every result file; an attempt that failed, was refused or did not run "
+                 "needs an investigation, a rerun alone does not make it green):")
+    lines.append("")
+    lines.append("| check | label | attempt | date | verdict | investigation |")
+    lines.append("|---|---|---|---|---|---|")
+    for check, label, r, verdict in attempts:
+        note = inv.get(r.get("id"), {}).get("note", "") if r.get("id") else ""
+        lines.append("| %s | %s | %s | %s | %s | %s |" % (check, label, r.get("id", "(no id)"), r.get("date", ""), verdict,
+                                                          note.replace("|", "/").replace("\n", " ")))
     extra = [r for r in real if (r["check"], r["label"]) not in required()]
     if extra:
         lines.append("")
@@ -1393,9 +1448,8 @@ def part_measure(a):
             out["error"] = [str(e)]
     else:
         out["error"] = open(os.path.join(d, "run.log")).read().strip().splitlines()[-5:]
-    os.makedirs(a.results, exist_ok=True)
-    f = os.path.join(a.results, "measure-%s-%s%s.json.m" % (a.label, a.model, "-planted-" + a.plant if a.plant else ""))
-    json.dump(out, open(f, "w"), indent=1)
+    f = new_file(a.results, "measure-%s-%s%s" % (a.label, a.model, "-planted-" + a.plant if a.plant else ""), ".json.m",
+                 out)
     print("%s: rc %d, %s, %s" % (f, rc, line or "no device coverage box", "%.1f s" % sec))
     return f
 
@@ -1578,6 +1632,22 @@ def part_clean(a):
                  time.time() - t0)
 
 
+def part_investigate(a):
+    """log the investigation of one attempt that failed, was refused or did not run (its id: the "id" of the result,
+    listed in the report). The report lists the note; the label is green again only with a passing attempt besides it"""
+    rs = [r for r in load_results([a.results]) if r.get("id") == a.attempt and r.get("kind") != "investigation"]
+    if not rs:
+        raise SystemExit("investigate: no attempt %s in %s" % (a.attempt, a.results))
+    if not a.note.strip():
+        raise SystemExit("investigate: the note says what was found, with the evidence")
+    rec = {"kind": "investigation", "check": rs[0]["check"], "label": rs[0]["label"], "attempt": a.attempt,
+           "note": a.note, "gate_sha": gate_sha(), "machine": socket.gethostname(),
+           "date": time.strftime("%Y-%m-%d %H:%M:%S")}
+    f = new_file(a.results, "investigation-" + a.attempt, ".json", rec)
+    print("%s: investigation of %s logged" % (f, a.attempt))
+    return rec
+
+
 def part_report(a):
     green, lines = decide(load_results(a.results_in))
     text = "# Release gate report, ALF Warp\n\n" + "\n".join(lines) + "\n"
@@ -1665,6 +1735,10 @@ def main():
     p.add_argument("--poll", type=float, default=120, help="seconds between polls of the remote exit status")
     p.add_argument("--max-hours", type=float, default=12)
     p.add_argument("machine_args", nargs=argparse.REMAINDER, help="-- then machine options common to all hosts")
+    p = sub.add_parser("investigate", help="log the investigation of a failed, refused or skipped attempt")
+    p.add_argument("--results", required=True)
+    p.add_argument("--attempt", required=True, help="id of the attempt (its result's \"id\", listed in the report)")
+    p.add_argument("--note", required=True, help="what the investigation found, with the evidence")
     p = sub.add_parser("report")
     p.add_argument("results_in", nargs="+")
     p.add_argument("--out", default="")
@@ -1680,7 +1754,8 @@ def main():
             a.part, (a.part,)):
         raise SystemExit("plant %s belongs to the check %s" % (a.plant, PLANTS[a.plant][0]))
     {"pack": part_pack, "build": part_build, "coverage": part_coverage, "measure": part_measure, "compare": part_compare,
-     "ed": part_ed, "clean": part_clean, "report": part_report, "machine": part_machine, "remote": part_remote}[a.part](a)
+     "ed": part_ed, "clean": part_clean, "investigate": part_investigate, "report": part_report, "machine": part_machine,
+     "remote": part_remote}[a.part](a)
 
 
 if __name__ == "__main__":
