@@ -176,6 +176,8 @@ else()
   endforeach()
   # B: bitwise round trip walker -> mirror -> walker (GR, udvst, udvl, udvr; D or L as the build has it)
   gpu_state_test(gpu-state-roundtrip "" "" roundtrip)
+  # B2: the same with the projector layout (N_part columns, no V): put followed by get must keep shapes and data (#222, #165)
+  gpu_state_test(gpu-state-roundtrip-proj "" "" roundtrip_proj)
   # C: refusals, one per runtime-detectable unsupported option
   gpu_state_test(gpu-state-refusals "" "" refusals)
   # D: gpu_disable, refusal of the old environment variables
