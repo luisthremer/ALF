@@ -125,6 +125,21 @@ jobs:
               | sort | uniq -c | sort -rn | awk '{print "| " $1 " | " $2 " |"}'
           } | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
 
+  lint_fortitude:
+    name: Fortitude lint (new code only, tier 1 of CODING_CONVENTIONS.md)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Install pinned Fortitude
+        run: pip install fortitude-lint==0.10.1
+      - name: Fail only on hits that the change adds (legacy hits never fail; tickets luisthremer/ALF#218, #228)
+        run: release_tools/lint_new_code.sh
+
   report_save_state:
     name: Report SAVE state (fails on implicit SAVE)
     runs-on: ubuntu-slim
