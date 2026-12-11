@@ -344,12 +344,12 @@
                 I = Field_list_inv(nc,1)
                 do nf = 1,N_FL
                    Call OP_Make( Op_V(nc,nf),1)
-                   Op_V(nc,nf)%P(1)   = I1
+                   Op_V(nc,nf)%P(1)   = I
                    Op_V(nc,nf)%O(1,1) = cmplx(1.d0,0.d0, kind(0.D0))
                    Op_V(nc,nf)%g      = cmplx(0.d0,0.d0, kind(0.D0))
                    Op_V(nc,nf)%alpha  = cmplx(0.d0,0.d0, kind(0.D0))
                    Op_V(nc,nf)%type   = 1
-                   Call Op_set( Op_V(nc,1) )
+                   Call Op_set( Op_V(nc,nf) )
                 enddo
              end select
           end Do
@@ -662,11 +662,15 @@
              nc_h_m = 0
              Do I = 1,Latt%N
                 n1   = Field_list(I,1,1)
-                n1_m = Field_list(I,1,2)
                 n2   = Field_list(Latt%nnlist(I,1,0),2,1)
                 n3   = Field_list(Latt%nnlist(I,0,1),1,1)
                 n4   = Field_list(I,2,1)
-                n4_m = Field_list(I,2,2)
+                n1_m = 0
+                n4_m = 0
+                If (Abs(Ham_T) > Zero) then   ! matter fields exist only for Ham_T /= 0
+                   n1_m = Field_list(I,1,2)
+                   n4_m = Field_list(I,2,2)
+                endif
                 do nt = 1,Ltrot
                    nt1 = nt +1
                    if (nt == Ltrot) nt1 = 1
@@ -695,14 +699,17 @@
                    nc_F = nc_F + nsigma%i    (n1,nt)*nsigma%i    (n2,nt)*nsigma%i    (n3,nt)*nsigma%i    (n4,nt)  &
                         &      - nsigma_old%i(n1,nt)*nsigma_old%i(n2,nt)*nsigma_old%i(n3,nt)*nsigma_old%i(n4,nt)
 
-                   nc_J = nc_J + nsigma%i(n1,nt)*nsigma%i(n1_m,nt) + &
-                        &        nsigma%i(n4,nt)*nsigma%i(n4_m,nt) - &
-                        &        nsigma_old%i(n1,nt)*nsigma_old%i(n1_m,nt) - &
-                        &        nsigma_old%i(n4,nt)*nsigma_old%i(n4_m,nt)
+                   If (Abs(Ham_T) > Zero) then
+                      nc_J = nc_J + nsigma%i(n1,nt)*nsigma%i(n1_m,nt) + &
+                           &        nsigma%i(n4,nt)*nsigma%i(n4_m,nt) - &
+                           &        nsigma_old%i(n1,nt)*nsigma_old%i(n1_m,nt) - &
+                           &        nsigma_old%i(n4,nt)*nsigma_old%i(n4_m,nt)
+                   endif
 
                 enddo
              enddo
-             exp_delta_S0 = ( sinh(Dtau*Ham_h)**nc_h_m ) * (cosh(Dtau*Ham_h)**nc_h_p) * &
+             ! tau^x weights of the gauge links use Ham_g (Ham_h is the matter sigma^x term; matter fields are not changed by global moves)
+             exp_delta_S0 = ( sinh(Dtau*Ham_g)**nc_h_m ) * (cosh(Dtau*Ham_g)**nc_h_p) * &
                   &            exp( -Dtau*(Ham_K*real(nc_F,kind(0.d0)) + Ham_J*real(nc_J,kind(0.d0))))
              Get_Delta_S0_global = log(exp_delta_S0) ! This can be done better
           endif
@@ -1430,7 +1437,7 @@ Integer,  allocatable  :: Isigma(:), Isigmap1(:)
                          &      DW_Ising_Matter( nsigma%i(Field_list(I4,2,2),nt) * nsigma%i(Field_list(I4,2,1),nt) ) * &
                          &      DW_Ising_Matter( nsigma%i(Field_list(J ,1,2),nt) * nsigma%i(Field_list(J ,1,1),nt) ) * &
                          &      DW_Ising_Matter( nsigma%i(Field_list(J ,2,2),nt) * nsigma%i(Field_list(J ,2,1),nt) ) * &
-                         &      DW_Ising_Matter( nsigma%i(Field_list(J4,2,2),nt) * nsigma%i(Field_list(J4,2,1),nt) )
+                         &      DW_Ising_Matter( nsigma%i(Field_list(J3,1,2),nt) * nsigma%i(Field_list(J3,1,1),nt) )
                  else
                     X  =   X *  DW_Ising_Matter( nsigma%i(Field_list(I ,1,2),nt) * nsigma%i(Field_list(I ,1,1),nt) ) * &
                          &      DW_Ising_Matter( nsigma%i(Field_list(I ,2,2),nt) * nsigma%i(Field_list(I ,2,1),nt) ) * &
@@ -1695,7 +1702,7 @@ Integer,  allocatable  :: Isigma(:), Isigmap1(:)
                       &      DW_Ising_Matter( nsigma%i(Field_list(I4,2,2),nt) * nsigma%i(Field_list(I4,2,1),nt) ) * &
                       &      DW_Ising_Matter( nsigma%i(Field_list(J ,1,2),nt) * nsigma%i(Field_list(J ,1,1),nt) ) * &
                       &      DW_Ising_Matter( nsigma%i(Field_list(J ,2,2),nt) * nsigma%i(Field_list(J ,2,1),nt) ) * &
-                      &      DW_Ising_Matter( nsigma%i(Field_list(J4,2,2),nt) * nsigma%i(Field_list(J4,2,1),nt) )
+                      &      DW_Ising_Matter( nsigma%i(Field_list(J3,1,2),nt) * nsigma%i(Field_list(J3,1,1),nt) )
               else
                  X  =   X *  DW_Ising_Matter( nsigma%i(Field_list(I ,1,2),nt) * nsigma%i(Field_list(I ,1,1),nt) ) * &
                       &      DW_Ising_Matter( nsigma%i(Field_list(I ,2,2),nt) * nsigma%i(Field_list(I ,2,1),nt) ) * &
