@@ -1864,7 +1864,6 @@ Contains
   !> #44: k_tbond for N_FL = 1 with N_SUN = 4, 6, 8, or N_FL = 2 (dimer only) (dimer_tau_any, cotun_any, dimer0_any of GTT)
   Subroutine k_tbond_any(k, sub, nt, wr, wi, N, Nb, nfl, nsun, nd, GT0, G0T, G00, GTT, bd)
     Implicit none
-    Integer :: ser_i
     Integer, intent(in) :: k, sub, nt, N, Nb, nfl, nsun, nd
     Real (Kind=Kind(0.d0)), intent(in) :: wr, wi
     Complex (Kind=Kind(0.d0)), intent(in) :: GT0(nd,nd,nfl), G0T(nd,nd,nfl), G00(nd,nd,nfl), GTT(nd,nd,nfl)
@@ -1959,6 +1958,7 @@ Contains
   !> correlations with field weights on the sites 1..N (= G indices): OBS_PARITY (ob_w = facc(N,N), fac(N);
   !> Predefined_Obs_eq_parity_measure), OBS_GSIGN (ob_w = site signs; Predefined_Obs_eq_Green_sign_measure)
   Subroutine k_wcorr(k, sub, N, nsun, wr, wi, nd, nfl, Gm)
+    Integer :: ser_i
     Integer, intent(in) :: k, sub, N, nsun, nd, nfl
     Real (Kind=Kind(0.d0)), intent(in) :: wr, wi
     Complex (Kind=Kind(0.d0)), intent(in) :: Gm(nd,nd,nfl)
