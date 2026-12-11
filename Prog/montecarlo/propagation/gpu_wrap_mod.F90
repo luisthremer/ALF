@@ -1821,17 +1821,17 @@ Contains
 !> (left1) or right, then groups f2..l2 of matrix k2 from the other side.
   Subroutine k_hop_two(M, n, f1, l1, s1, k1, left1, f2, l2, s2, k2)
     Implicit none
-    Integer :: ser_i
     Integer, intent(in) :: n, f1, l1, s1, k1, f2, l2, s2, k2
     Logical, intent(in) :: left1
     Complex (Kind=Kind(0.d0)), intent(inout) :: M(n,n)
     Integer :: j, g, e, pass
     Logical :: left
-    !$omp target teams distribute parallel do num_teams(1) thread_limit(1)
-    do ser_i = 1, 1
+    !$omp target teams num_teams(1) thread_limit(128)
+    !$omp parallel private(pass, left, j, g, e)
     do pass = 1, 2
        left = left1
        if (pass == 2) left = .not. left1
+       !$omp do
        do j = 1, n
           if (pass == 1) then
              do g = f1, l1, s1
@@ -1856,7 +1856,8 @@ Contains
           endif
        enddo
     enddo
-    enddo
+    !$omp end parallel
+    !$omp end target teams
   end subroutine k_hop_two
 
 !> WRAPGRUP without updates: G = B(ntau+1) G B(ntau+1)^-1  (mmthr, mmthl_m1, then Op_Wrapup N_Type 1 for n = 1..N_op)
