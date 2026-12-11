@@ -17,7 +17,7 @@ program check_libs
   endif
 
   call ZHEEV( 'V', 'U', N, A, LDA, W, WORK, LWORK, RWORK, INFO )
-  if ( .not. (abs(W(1)+1d0) < 1d-10 .and. abs(W(1)+1d0) < 1d-10) ) then
+  if ( .not. (abs(W(1)+1d0) < 1d-10 .and. abs(W(2)-1d0) < 1d-10) ) then
     write(error_unit, *) "Problem with LAPACK"
     error stop
   endif
