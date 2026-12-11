@@ -210,7 +210,7 @@ Module Global_mod
               Phase_array = cmplx(1.d0,0.d0,kind=kind(0.d0))
               Do nf_eff = 1,N_Fl_eff
                  nf=Calc_FL_map(nf_eff)
-                 Phase_array(nf) = Phase_det_new(nf)
+                 Phase_array(nf) = Phase_det_new(nf_eff)
                  Call Op_phase(Phase_array(nf),OP_V,Nsigma,nf)
               Enddo
               if (reconstruction_needed) call ham%weight_reconstruction(Phase_array)
@@ -360,7 +360,7 @@ Module Global_mod
         Do nf_eff = 1,N_FL_eff
            nf=Calc_Fl_map(nf_eff)
            !Z = Z*Phase_Det_new(nf)/Phase_Det_old(nf)
-           Ratio_1_array(nf_eff) = Ratio_1_array(nf) *  Phase_Det_new(nf_eff)/Phase_Det_old(nf_eff)
+           Ratio_1_array(nf) = Ratio_1_array(nf) *  Phase_Det_new(nf_eff)/Phase_Det_old(nf_eff)
            !Z = Z**N_SUN
            Ratio_1_array(nf) = Ratio_1_array(nf)**N_SUN
         enddo
@@ -507,13 +507,13 @@ Module Global_mod
            Allocate (TP(N_part,N_part), ipiv(N_part))
            do nf_eff=1,N_FL_eff
               nf=Calc_Fl_map(nf_eff)
-              N_part=udvst(1,nf)%N_part
+              N_part=udvst(1,nf_eff)%N_part
               do i=1,NSTM-1
                  do n=1,N_part
 #if !defined(STABLOG)
-                    Det_Vec(n,nf_eff)=Det_Vec(n,nf_eff)+log(dble(udvst(i,nf)%D(n)))
+                    Det_Vec(n,nf_eff)=Det_Vec(n,nf_eff)+log(dble(udvst(i,nf_eff)%D(n)))
 #else
-                    Det_Vec(n,nf_eff)=Det_Vec(n,nf_eff)+udvst(i,nf)%L(n)
+                    Det_Vec(n,nf_eff)=Det_Vec(n,nf_eff)+udvst(i,nf_eff)%L(n)
 #endif
                  enddo
               enddo
@@ -538,7 +538,7 @@ Module Global_mod
                  Z =  Z * TP(J,J)
               enddo
               Phase_det(nf_eff) = Z/abs(Z)
-              Det_vec(1,nf) = Det_vec(1,nf)+log(abs(Z))
+              Det_vec(1,nf_eff) = Det_vec(1,nf_eff)+log(abs(Z))
            enddo
            Deallocate(TP,ipiv)
            return
