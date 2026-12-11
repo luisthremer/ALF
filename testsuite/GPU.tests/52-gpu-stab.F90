@@ -75,7 +75,8 @@ Program Test_gpu_stab
      nwrap_arg = 5
      If (len_trim(arg) > 0) Read(arg,*,iostat=ios) nwrap_arg
      If (len_trim(arg) > 0 .and. ios /= 0) then
-        Write(error_unit,*) 'usage: 52-gpu-stab <selftest|selftest-proj|selftest-su2> [Nwrap]; Nwrap is not an integer: ', trim(arg)
+        Write(error_unit,'(A)') 'usage: 52-gpu-stab <selftest|selftest-proj|selftest-su2> [Nwrap]; Nwrap is not an integer: ' // &
+             trim(arg)  ! (A): no line wrap (nvfortran)
         Call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
      Endif
      Call setup_model_for_run(nwrap_arg, N_op, trim(mode) == 'selftest-proj', trim(mode) == 'selftest-su2')

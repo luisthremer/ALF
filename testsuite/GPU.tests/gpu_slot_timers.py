@@ -31,7 +31,7 @@ RTOL, ATOL = 1e-10, 1e-12  # last-digit noise is ~1e-15 relative; a real timer s
 
 def num(t):
     try:
-        return float(t.replace("D", "E").replace("d", "e"))
+        return float(t.strip("(),").replace("D", "E").replace("d", "e"))  # complex values are written as (re, im)
     except ValueError:
         return None
 
