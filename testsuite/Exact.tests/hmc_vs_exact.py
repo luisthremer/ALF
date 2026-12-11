@@ -13,7 +13,9 @@ Cases:
 Statistics: the bins after the first tenth are rebinned into 20 blocks (the HMC autocorrelation is long; bin-level errors are too small,
 which is how HE1's first check overstated its z), jackknife over the blocks; pass band |QMC - ref| < 4 sigma and sigma < 2 % of
 max(1, |ref|).  Fixed seeds (Start/seeds); fresh ones with $ALF_TEST_SEED (exact_lib.run_alf, pipeline rerun).
-usage: hmc_vs_exact.py <ALF.out> <Start dir> [--control U]
+usage: hmc_vs_exact.py <ALF.out> <Start dir> [--control U] [--nsweep N]
+--nsweep N: N sweeps per bin in every case instead of 50 (device builds, #196: the A30 needs 0.04 s/sweep, 0.2 s/sweep at beta = 5; the number of
+bins, hence the 20 blocks and the jackknife, stay as they are; the error bars widen by sqrt(50/N), the 4 sigma criterion is unchanged).
 --control U: hmc_alone_mu0 runs with U + 0.6 against the reference of U; passes only if the deviation is detected (> 4 sigma).
 """
 import os, shutil, sys
@@ -41,9 +43,12 @@ def main():
     exe, start = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2])
     control = sys.argv[sys.argv.index("--control") + 1] if "--control" in sys.argv else None
     cases = CASES if control is None else CASES[:1]
+    nsweep = sys.argv[sys.argv.index("--nsweep") + 1] if "--nsweep" in sys.argv else None
     maxz = 0.0; failed = False
     for label, edits, refname in cases:
         e = dict(edits)
+        if nsweep:
+            e["NSweep"] = nsweep
         if control == "U":
             e["ham_U"] = "%.3fd0" % (float(e["ham_U"].replace("d0", "")) + 0.6)
         d = run_alf(exe, start, e, label)
