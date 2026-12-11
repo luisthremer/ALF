@@ -38,7 +38,7 @@ module debug_config_mod
 
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC, ERROR_FILE_NOT_FOUND
   Use iso_fortran_env, only: error_unit
-  Use config_text_mod, only: lower, strip_comment, unquote, CFG_VLEN
+  Use config_text_mod, only: lower, CFG_VLEN, CFG_OK, CFG_CANNOT_OPEN, CFG_CANNOT_READ, cfg_read_file, cfg_next_line, cfg_entry_value
 
   Implicit none
   private
@@ -126,18 +126,13 @@ contains
   Subroutine Debug_read_file(path, text)
     Character (len=*), intent(in) :: path
     Character (len=:), allocatable, intent(out) :: text
-    Integer :: u, ios, n
+    Integer :: status
     Call refuse_in_production(path)
-    Open(newunit=u, file=path, access='stream', form='unformatted', action='read', status='old', iostat=ios)
-    If (ios /= 0) then
+    Call cfg_read_file(path, text, status)
+    If (status == CFG_CANNOT_OPEN) then
        Write(error_unit,'(A)') ' Error: cannot open the debug namelist '//trim(path)//' (named by Debug_file in &VAR_QMC)'
        Call Terminate_on_error(ERROR_FILE_NOT_FOUND, __FILE__, __LINE__)
-    Endif
-    Inquire(unit=u, size=n)
-    allocate(character(len=max(n,0)) :: text)
-    If (n > 0) Read(u, iostat=ios) text
-    Close(u)
-    If (ios /= 0) then
+    Else If (status == CFG_CANNOT_READ) then
        Write(error_unit,'(A)') ' Error: cannot read the debug namelist '//trim(path)
        Call Terminate_on_error(ERROR_FILE_NOT_FOUND, __FILE__, __LINE__)
     Endif
@@ -148,7 +143,8 @@ contains
   Subroutine Debug_load(text, source)
     Character (len=*), intent(in) :: text, source
     Character (len=CFG_VLEN) :: line, v
-    Integer :: p, q, ln, state, eq, j, k
+    Integer :: p, ln, state, eq, j, k
+    Logical :: too_long
     file_name = source
     n_ent = 0
     If (len_trim(source) == 0) Return
@@ -157,15 +153,8 @@ contains
     p = 1
     ln = 0
     Do while (p <= len(text))
-       q = index(text(p:), new_line('a'))
-       If (q == 0) then
-          q = len(text) + 1
-       Else
-          q = p + q - 1
-       Endif
-       ln = ln + 1
-       line = strip_comment(text(p:q-1))
-       p = q + 1
+       Call cfg_next_line(text, p, ln, line, too_long)
+       If (too_long) Call fail_file(ln, 'line longer than '//trim(itoa(CFG_VLEN))//' characters')     ! CR2-1
        If (len_trim(line) == 0) cycle
        Select case (state)
        Case (0)
@@ -181,12 +170,7 @@ contains
           If (n_ent == MAXE) Call fail_file(ln, 'too many settings')
           n_ent = n_ent + 1
           ent_name(n_ent) = lower(adjustl(line(1:eq-1)))
-          v = adjustl(line(eq+1:))
-          j = len_trim(v)
-          If (j > 0) then
-             If (v(j:j) == ',') v(j:j) = ' '
-          Endif
-          ent_value(n_ent) = unquote(v)
+          ent_value(n_ent) = cfg_entry_value(line, eq)
           ent_line(n_ent) = ln
           k = find_key(ent_name(n_ent))
           If (k == 0) Call fail_file(ln, 'unknown setting '//trim(ent_name(n_ent))//' (known: '//trim(known_names())//')')

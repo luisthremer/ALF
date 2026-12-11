@@ -44,7 +44,7 @@ module accel_config_mod
 
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC, ERROR_FILE_NOT_FOUND
   Use iso_fortran_env, only: error_unit
-  Use config_text_mod, only: lower, strip_comment, unquote
+  Use config_text_mod, only: lower, CFG_OK, CFG_CANNOT_OPEN, CFG_CANNOT_READ, cfg_read_file, cfg_next_line, cfg_entry_value
 #ifdef ALF_GPU
   Use omp_lib, only: omp_get_num_devices, omp_get_default_device
 #endif
@@ -204,17 +204,12 @@ contains
   Subroutine Accel_read_file(path, text)
     Character (len=*), intent(in) :: path
     Character (len=:), allocatable, intent(out) :: text
-    Integer :: u, ios, n
-    Open(newunit=u, file=path, access='stream', form='unformatted', action='read', status='old', iostat=ios)
-    If (ios /= 0) then
+    Integer :: status
+    Call cfg_read_file(path, text, status)
+    If (status == CFG_CANNOT_OPEN) then
        Write(error_unit,'(A)') ' Error: cannot open the acceleration file '//trim(path)//' (named by Accel_file in &VAR_QMC)'
        Call Terminate_on_error(ERROR_FILE_NOT_FOUND, __FILE__, __LINE__)
-    Endif
-    Inquire(unit=u, size=n)
-    allocate(character(len=max(n,0)) :: text)
-    If (n > 0) Read(u, iostat=ios) text
-    Close(u)
-    If (ios /= 0) then
+    Else If (status == CFG_CANNOT_READ) then
        Write(error_unit,'(A)') ' Error: cannot read the acceleration file '//trim(path)
        Call Terminate_on_error(ERROR_FILE_NOT_FOUND, __FILE__, __LINE__)
     Endif
@@ -225,7 +220,8 @@ contains
   Subroutine Accel_load(text, source)
     Character (len=*), intent(in) :: text, source
     Character (len=VLEN) :: line, msg
-    Integer :: p, q, ln, state, eq, j, n
+    Integer :: p, ln, state, eq, j
+    Logical :: too_long
     file_name = source
     n_ent = 0
     allow_exp = .false.
@@ -236,23 +232,11 @@ contains
     p = 1
     ln = 0
     Do while (p <= len(text))
-       q = index(text(p:), new_line('a'))
-       If (q == 0) then
-          q = len(text) + 1
-       Else
-          q = p + q - 1
-       Endif
-       ln = ln + 1
-       n = len_trim(text(p:q-1))
-       If (n > 0) then
-          If (text(p+n-1:p+n-1) == achar(13)) n = n - 1       ! a CRLF line counts without its CR
-       Endif
-       If (n > VLEN) then     ! CR2-1: a longer line would be cut without a message
+       Call cfg_next_line(text, p, ln, line, too_long)
+       If (too_long) then     ! CR2-1: a longer line would be cut without a message
           Write(msg,'(A,I0,A)') 'line longer than ', VLEN, ' characters'
           Call fail_file(ln, msg)
        Endif
-       line = strip_comment(text(p:q-1))
-       p = q + 1
        If (len_trim(line) == 0) cycle
        Select case (state)
        Case (0)
@@ -268,12 +252,7 @@ contains
           If (n_ent == MAXS) Call fail_file(ln, 'too many settings')
           n_ent = n_ent + 1
           ent_name(n_ent) = adjustl(line(1:eq-1))
-          ent_value(n_ent) = adjustl(line(eq+1:))
-          j = len_trim(ent_value(n_ent))
-          If (j > 0) then
-             If (ent_value(n_ent)(j:j) == ',') ent_value(n_ent)(j:j) = ' '
-          Endif
-          ent_value(n_ent) = unquote(ent_value(n_ent))
+          ent_value(n_ent) = cfg_entry_value(line, eq)
           ent_line(n_ent) = ln
           Do j = 1, n_ent - 1
              If (lower(ent_name(j)) == lower(ent_name(n_ent))) then

@@ -132,6 +132,11 @@ DEBUG_CASES = [
      r"debug namelist debug, line 2: unknown setting gpu_fualt \(known: .*gpu_fault"),
     ("debug-bad-value", "debug", DEBUG, '&DEBUG\nreplay = bogus\n/\n', {}, "stop", "all",
      r"replay = bogus is invalid \(record or replay\)"),
+    # CR2-1 for the debug namelist (ticket #181): both files share one reader, a line over 256 characters stops the run
+    ("debug-long-line", "debug", DEBUG, '&DEBUG\nreplay = "record" ! ' + 'x' * 300 + '\n/\n', {}, "stop", "all",
+     r"debug namelist debug, line 2: line longer than 256 characters"),
+    ("debug-line-at-limit", "debug", DEBUG, '&DEBUG\nreplay = "record" ! ' + 'x' * 236 + '\n/\n', {}, "run", "info",
+     r"(?s)DEBUG BUILD.*replay\s*= record"),
     ("debug-no-group", "debug", DEBUG, 'replay = record\n', {}, "stop", "all", r"must start with &DEBUG"),
     ("debug-missing-file", "debug", 'Debug_file = "no_such_file"', None, {}, "stop", "all",
      r"cannot open the debug namelist no_such_file"),
