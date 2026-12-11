@@ -87,7 +87,19 @@ its check ran (a planted `ctest` run whose build failed is no evidence). Not run
 - Statistics per model: 40 sweeps x 44 bins, more where the planted coupling shift was not seen otherwise (LRC,
   Spin_Peierls, Z2_Matter: `STATS_EDITS`). The coupling of Spin_Peierls is J = (Jx, Jy); the plant shifts both.
 - A failed statistical check of this report is investigated, never re-run until green (see "After a red"). (The pipeline manager's rerun rule for the statistical ctest tests, ticket #89, is a separate rule, see below.)
-- Null calibration (two CPU runs with fresh seeds, gate settings): see the PR of #59 for the p-values.
+- False alarms: each comparison passes a correct build with probability 1 - 0.0027. The report has 20 comparisons
+  (7 models and 3 variants on 2 GPUs), so a correct release is red by chance with probability
+  1 - (1 - 0.0027)^20 = 5.3 % (5.8 % with the two `ed` checks at 3 sigma). Such a red is investigated like any other.
+  For LRC the rate is higher: its SpinZ error bars are too small (KNOWN_ISSUES RG17).
+- The settings were chosen after looking at data: `Ham_omega0 = 1` for Spin_Peierls and the larger NSweep / NBin of
+  Spin_Peierls and Z2_Matter (`STATS_EDITS`) were chosen after the planted-shift runs and the null calibration, on CPU
+  runs only (no GPU data), so that the plant is seen (CPU plant pairs p <= 4e-6 and <= 3.5e-7) and null pairs pass.
+- Null calibration (two CPU runs with fresh seeds, gate settings): 42 pairs, smallest p 0.0146, none below 0.0027
+  (PR of #59).
+- `ed` error of one run (`ed_point`): `n_skip` and `N_rebin` of the run's `&VAR_errors`, then the binning analysis of
+  `binned()` (the largest error over the block size `N_rebin` and the block sizes 1, 2, 4, ... that leave at least 10
+  blocks). This is not exactly `testsuite/test_vs_ed/analysis.py`: py_alf skips and rebins the same way but then takes
+  a plain jackknife, so with Start's `n_skip = 1`, `N_rebin = 1` its error is close to the plain jackknife. The binning analysis gives the larger error on autocorrelated bins (self-test: 2x).
 
 ## Machine gate (spec luisthremer/ALF#82, ticket #86)
 
@@ -266,6 +278,6 @@ Release cleanup script `release_tools/warp_release.py` (not part of a release ex
   overflow stars `****`, `0.1-100`, text), for a bin that is cut short, and when the number of bins is not `NBin` of the
   run. A run whose data file is unreadable has no statistics and fails the comparison; in the `ed` part it fails the test.
   Before 2026-12-11 such a token was dropped without notice and the next column was read as the value.
-- Self-test cases: `compare: NaN ...`, `data: ...` in `release_gate_selftest.py`. The open item of the same review (the
-  ED error: `binned()` with the run's `n_skip` / `N_rebin` instead of a plain jackknife): KNOWN_ISSUES RG16.
+- Self-test cases: `compare: NaN ...`, `data: ...` and `ed: ...` in `release_gate_selftest.py`. The ED error (`ed_point`,
+  see "Statistics") is the same review (KNOWN_ISSUES RG16).
 
