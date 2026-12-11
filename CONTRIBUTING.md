@@ -3,6 +3,7 @@ This document serves to describe the processes that outline our interaction with
 
 ## Contributing
 We gladly accept patches for bugfixes, portability enhancements or new features! Remember to check our [README](README.md) and [ROADMAP](ROADMAP.md).
+Fortran code follows [CODING_CONVENTIONS](CODING_CONVENTIONS.md); CI enforces only the tier-1 subset, on new code only.
 
 ## Becoming a Core Developer
 Someone who is already a core developer needs to create a public issue on our gitlab
