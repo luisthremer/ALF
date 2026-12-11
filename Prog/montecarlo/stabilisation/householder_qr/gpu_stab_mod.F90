@@ -1350,7 +1350,6 @@ Contains
 !> k_perm_cols side L), k_triu (R into sA) and k_ident (sC).  Same element operations in the same order as the kernels.
   Subroutine k_dec_mid(n, U, V, D, sgn, rside, cs, tau, ipvt, R, W, Q)
     Implicit none
-    Integer :: ser_i
     Integer, intent(in) :: n, sgn
     Logical, intent(in) :: rside
     Integer, intent(in) :: ipvt(n)
@@ -1358,16 +1357,19 @@ Contains
     Complex (Kind=Kind(0.d0)), intent(in) :: V(n,n), tau(n)
     Integer :: i, j
     Complex (Kind=Kind(0.d0)) :: ph, dq
-    !$omp target teams distribute parallel do num_teams(1) thread_limit(1)
-    do ser_i = 1, 1
+    !$omp target teams num_teams(1) thread_limit(128)
+    !$omp parallel private(i, j)
+    !$omp do
     do i = 1, n
        D(i) = cmplx(abs(U(i,i)), 0.d0, kind(0.d0))
     enddo
+    !$omp do
     do j = 1, n
        do i = 1, n
           if (j >= i) U(i,j) = div_re(U(i,j), D(i))
        enddo
     enddo
+    !$omp single
     ph = cmplx(1.d0, 0.d0, kind(0.d0))
     dq = cmplx(1.d0, 0.d0, kind(0.d0))
     do i = 1, n
@@ -1379,9 +1381,12 @@ Contains
     cs(1) = ph
     cs(2) = cmplx(1.d0, 0.d0, kind(0.d0)) / ph
     cs(6) = dq*ph
+    !$omp end single
+    !$omp do
     do j = 1, n
        U(1,j) = cs(2)*U(1,j)
     enddo
+    !$omp do
     do j = 1, n
        do i = 1, n
           if (rside) then
@@ -1391,6 +1396,7 @@ Contains
           endif
        enddo
     enddo
+    !$omp do
     do j = 1, n
        do i = 1, n
           if (i <= j) then
@@ -1405,7 +1411,8 @@ Contains
           endif
        enddo
     enddo
-    enddo
+    !$omp end parallel
+    !$omp end target teams
   end subroutine k_dec_mid
 
 !> Ticket #154: the tail of dev_decompose and decompose_slot in one serial target region: U = Q (k_copy_c), first column of
@@ -2565,7 +2572,6 @@ Contains
 !> (nvar 2, k_copy_c of U_L).
   Subroutine k_cgr_mid(n, T, Dl, tau, cs, nvar, sgn, bad, ph0, dev, Us, B)
     Implicit none
-    Integer :: ser_i
     Integer, intent(in) :: n, nvar, sgn, bad, dev
     Complex (Kind=Kind(0.d0)), intent(inout) :: T(n,n), Dl(n), cs(8), B(n,n)
     Complex (Kind=Kind(0.d0)), intent(in) :: tau(n), Us(n,n)
@@ -2575,16 +2581,19 @@ Contains
     Integer :: i, j
     ! ph0 enters as two reals (no complex scalar in a target region, KNOWN_ISSUES G5; no map(to:) copy per launch)
     ph0r = real(ph0, kind(0.d0)); ph0i = aimag(ph0)
-    !$omp target teams distribute parallel do num_teams(1) thread_limit(1)
-    do ser_i = 1, 1
+    !$omp target teams num_teams(1) thread_limit(128)
+    !$omp parallel private(i, j, z, x)
+    !$omp do
     do i = 1, n
        Dl(i) = cmplx(abs(T(i,i)), 0.d0, kind(0.d0))
     enddo
+    !$omp do
     do j = 1, n
        do i = 1, n
           if (j >= i) T(i,j) = div_re(T(i,j), Dl(i))
        enddo
     enddo
+    !$omp single
     if (dev == 1) then
        ph = cs(7)
     else
@@ -2607,6 +2616,8 @@ Contains
     enddo
     if (bad == 1) ph = -ph
     cs(3) = ph
+    !$omp end single
+    !$omp do
     do j = 1, n
        do i = 1, n
           if (nvar == 1) then
@@ -2616,7 +2627,8 @@ Contains
           endif
        enddo
     enddo
-    enddo
+    !$omp end parallel
+    !$omp end target teams
   end subroutine k_cgr_mid
 
 !> Ticket #154 (fuse_stab): the end of gpu_stab_cgr (lazy, with precision check) in one serial region: Gd = Gn, then the

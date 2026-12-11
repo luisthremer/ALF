@@ -309,27 +309,28 @@ Contains
     lg_fuse_ok = .true.
   end function lg_fuse_ok
 
-!> Ticket #154: for one segment n1..n2 of flavour nf at slice nt, in one serial target region (small N): Op_Wrapup N_Type 1
+!> Ticket #154: for one segment n1..n2 of flavour nf at slice nt, in one single-team target region (small N): Op_Wrapup N_Type 1
 !> (columns G(:,P) U D(-), then rows D(+) U^H G(P,:)), N_Type 2 if ty2 (rows U G(P,:), columns G(:,P) U^H), the force
 !> inputs Z (k_force_z) and, for the last flavour (last), the forces F of the slice (k_force_f).  The bodies and their order
 !> are those of gpu_nd_wrap_seg, k_force_z and k_force_f, so the forces are the same bit for bit.
   Subroutine k_lg_wrap_seg(G, ld, nf, nt, n1, n2, ty2, nsun, last)
     Implicit none
-    Integer :: ser_i
     Integer, intent(in) :: ld, nf, nt, n1, n2, nsun
     Logical, intent(in) :: ty2, last
     Complex (Kind=Kind(0.d0)), intent(inout) :: G(ld,Ndim)
     Integer :: j, n, i, nsz, po, oo, ldm, nop, ldn, ldg, nfl, nd, nopf
     Complex (Kind=Kind(0.d0)) :: z, z1, f
     ldm = size(V_meta,1); nop = size(V_meta,2); ldn = size(nsigma_d,1); ldg = size(V_g,1); nfl = N_FL; nd = Ndim; nopf = lg_nop
-    !$omp target teams distribute parallel do num_teams(1) thread_limit(1)
-    do ser_i = 1, 1
+    !$omp target teams num_teams(1) thread_limit(128)
+    !$omp parallel private(j, n, i, nsz, po, oo, z, z1, f)
+    !$omp do
     do j = 1, nd
        do n = n1, n2
           call nd_cols_d(G, ld, j, n, nf, nt, 4, -1, ldm, nop, ldn, ldg, V_meta, V_type, V_g, V_E, V_phi4, nsigma_d, &
                & V_P, V_M, V_U, V_exp)
        enddo
     enddo
+    !$omp do
     do j = 1, nd
        do n = n1, n2
           call nd_rows_d(G, ld, j, n, nf, nt, 5, 1, 0, ldm, nop, ldn, ldg, V_meta, V_type, V_g, V_E, V_phi4, nsigma_d, &
@@ -337,12 +338,14 @@ Contains
        enddo
     enddo
     if (ty2) then
+       !$omp do
        do j = 1, nd
           do n = n1, n2
              call nd_rows_d(G, ld, j, n, nf, nt, 6, 1, 0, ldm, nop, ldn, ldg, V_meta, V_type, V_g, V_E, V_phi4, nsigma_d, &
                   & V_P, V_M, V_U, V_exp)
           enddo
        enddo
+       !$omp do
        do j = 1, nd
           do n = n1, n2
              call nd_cols_d(G, ld, j, n, nf, nt, 7, 1, ldm, nop, ldn, ldg, V_meta, V_type, V_g, V_E, V_phi4, nsigma_d, &
@@ -350,6 +353,7 @@ Contains
           enddo
        enddo
     endif
+    !$omp do
     do n = n1, n2
        if (V_type(n) == 3) then
           nsz = V_meta(1,n,nf); po = V_meta(2,n,nf); oo = lg_ooff(n,nf)
@@ -365,6 +369,7 @@ Contains
        endif
     enddo
     if (last) then
+       !$omp do
        do n = 1, nopf
           f = cmplx(0.d0,0.d0,kind(0.d0))
           if (V_type(n) == 3) then
@@ -375,7 +380,8 @@ Contains
           lg_F(n,nt) = f
        enddo
     endif
-    enddo
+    !$omp end parallel
+    !$omp end target teams
   end subroutine k_lg_wrap_seg
 
 !--------------------------------------------------------------------
