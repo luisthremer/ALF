@@ -107,6 +107,14 @@ Rounds: 1 = classes 1 and 2 (nothing or only docs/data not in the tip), 2 = clas
 
 Not copied: `KNOWN_ISSUES.md` and `AGENTS.md` (living files of the tip; older versions only in the tags), files under `*/sessions/*`, and reports whose path the tip already has: `docs/ai/phase2/intel/RESULTS.md` (older version in `archive/backup/gpu-intel-pre-final`), `docs/ai/phase2/CG_ALF_PLAN.md` and `docs/ai/phase2/ROADMAP.md` (older versions in `archive/backup/p2-14-cpu-submatrix-local-2026-12-04`).
 
+## Archived 2026-12-11 (local cleanup, issue #209), 3 tags
+
+| Branch | Tag | Full commit | What it was |
+|---|---|---|---|
+| `luis/onsager` (local only) | `archive/luis/onsager` | `5394707cefc68b53b853b5e37db57f347c1cbcb4` | Uncommitted Hubbard current-current observables, committed and archived |
+| `rd/night-flush` (local only) | `archive/rd/night-flush` | `b5faf9893d482243eb3fb9cdd5e721bce71f7380` | Uncommitted GPU flush debug changes |
+| `cm/fix/t44-3-spin-peierls-draft` | `archive/cm/fix/t44-3-spin-peierls-draft` | `31f254b08286b2dda0219365fe29f5f05cadc1b4` | Superseded draft of T44-3; the fix is `91dd9dd825fe20159bc6e5012249fd62143d0ebe` on origin branch `cm/fix/t44-3-spin-peierls` |
+
 ## Deleted 2026-12-11 without tag (already in the tip)
 
 These 18 remote branches were ancestors of the tip or had all their changes in the tip under other hashes (checked just before deletion; no open PR used them). Local branches with the same names were not touched. Restore: `git push origin <commit>:refs/heads/<name>`.
