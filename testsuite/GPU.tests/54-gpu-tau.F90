@@ -35,6 +35,7 @@ Program Test_gpu_tau
   Call Set_Group_Comm(MPI_COMM_WORLD)
 #endif
   Call get_command_argument(1, mode)
+  ios = 0
   Call get_command_argument(2, arg)
   Call get_command_argument(3, model)
   If (trim(mode) /= 'selftest') then
@@ -43,6 +44,10 @@ Program Test_gpu_tau
   Endif
   nwrap = 5
   If (len_trim(arg) > 0) Read(arg,*,iostat=ios) nwrap
+  If (len_trim(arg) > 0 .and. ios /= 0) then
+     Write(error_unit,*) 'usage: 54-gpu-tau selftest <Nwrap> <mz|su2>; Nwrap is not an integer: ', trim(arg)
+     Call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
+  Endif
   Open(newunit=u, file='parameters', status='replace', action='write')
   Write(u,'(A)') '&VAR_lattice'
   Write(u,'(A)') 'L1 = 4'

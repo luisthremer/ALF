@@ -48,6 +48,7 @@
        Use io_adapter_mod, only: hdf5_enabled, io_hdf5_bin_latt, io_hdf5_bin_latt_local, io_hdf5_bin_vec
        Use Lattices_v3, only: Unit_cell, Lattice
        use iso_fortran_env, only: output_unit, error_unit
+       Implicit none
 
        !> Text bins (<name>, <name>_info files): the format without HDF5, or always with -DOBS_LEGACY
 #if defined OBS_LEGACY
