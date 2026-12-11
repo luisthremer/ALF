@@ -208,6 +208,22 @@ def nominal(model):
     return p
 
 
+def built(label):
+    """GATE_BUILD.json of the build part for a label (configure line with the variant's word)"""
+    v = label.rsplit("-", 1)[-1] if "-" in label and not label.startswith(("gnu-cpu", "intel-cpu")) else ""
+    return {"label": label, "commit": "abc", "plant": None, "config": "PGI %s%s GPU=nvidia" % (
+        "MPI" if v == "mpi" else "noMPI", {"stab3": " STAB3", "log": " LOG"}.get(v, ""))
+        if not label.startswith(("gnu-cpu", "intel-cpu")) else "GNU noMPI"}
+
+
+def launched(label):
+    """the run facts of a run that fits its label: processes started and in info, STAB3/LOG defines"""
+    v = label.rsplit("-", 1)[-1]
+    n = 2 if v == "mpi" else 1
+    return {"label": label, "build": built(label), "ranks": n, "info_ranks": n,
+            "defines": {"stab3": ["STAB3"], "log": ["LOG"]}.get(v, [])}
+
+
 def results():
     out = []
     for kind, label in g.required():
@@ -215,7 +231,10 @@ def results():
                     "passed": True, "ran": True, "summary": "", "seconds": 1.0, "machine": "m", "device": kind == "ed"})
         if kind == "stats":   # one CPU reference per GPU (its seeds), shared by the variants of that GPU
             out[-1]["cpu_seeds"] = "cpu-of-" + label.split("/")[0].split("-")[0]
-            out[-1].update(device=True, params=nominal(label.split("/")[1]))
+            out[-1].update(device=True, params=nominal(label.split("/")[1]), gpu_run=launched(label.split("/")[0]),
+                           cpu_run=dict(launched("gnu-cpu"), label="gnu-cpu-" + label.split("-")[0].split("/")[0]))
+        if kind in ("coverage", "ed"):
+            out[-1].update({k: v for k, v in launched(label).items() if k != "label"}, device=True)
         if kind in REG:
             out[-1]["options"] = dict(REG[kind])
         if kind == "ctest":
@@ -294,6 +313,88 @@ for kind, label, change, what in (
     ok, lines = g.decide(r)
     check("report: refused: %s" % what, not ok and any(l.startswith("| %s | %s | FAIL (refused" % (kind, label))
                                                        for l in lines), str([l for l in lines if label in l][:2])[:300])
+
+
+def safe(f):
+    """f() or False if it raises (a function the gate under test does not have)"""
+    try:
+        return f()
+    except Exception:   # noqa: BLE001
+        return False
+
+
+# review of PR 78, item 5: the binary is the claimed build and the run fits its label. The launcher's processes (-n /
+# -np) against "Number of mpi-processes" in info; STAB3 / LOG defines against the label; the machine gate's own labels
+# (compiler-mode-stab-gpu) are not release labels and are not checked against a label
+info_mpi = " Number of mpi-processes :             2\n"
+check("ranks: launcher", safe(lambda: (g.ranks_of(""), g.ranks_of("mpirun -n 2"), g.ranks_of("mpiexec -np 8 wrap.sh"),
+                                       g.ranks_of("srun")) == (1, 2, 8, None)))
+check("info: MPI processes and defines", safe(lambda: g.run_facts(info_mpi + " STAB3 is defined \n") ==
+                                              {"info_ranks": 2, "defines": ["STAB3"]} and g.run_facts("")["info_ranks"] == 1))
+check("variant: MPI binary under an mpi label fits", safe(lambda: g.variant_problems("a30-mpi", 2, g.run_facts(info_mpi))
+                                                          == []))
+check("variant: noMPI binary under an mpi label does not", safe(lambda: g.variant_problems("a30-mpi", 2, g.run_facts(""))))
+check("variant: mpi label with one process does not", safe(lambda: g.variant_problems("a30-mpi", 1, g.run_facts(""))))
+check("variant: stab3 label needs STAB3", safe(lambda: g.variant_problems("a30-stab3", 1, g.run_facts("")) and
+                                           not g.variant_problems("a30-stab3", 1, g.run_facts(" STAB3 is defined\n"))))
+check("variant: plain label with LOG does not fit", safe(lambda: g.variant_problems("a30/Hubbard", 1,
+                                                                                    g.run_facts(" LOG is defined\n"))))
+check("variant: machine gate label not checked against a label", safe(lambda: g.variant_problems(
+    "gnu-mpi-stab3-gpunvidia", 1, g.run_facts(" STAB3 is defined\n")) == [] and g.config_misfit(
+    "gnu-nompi-stab3-gpuhost-stabref", "GNU noMPI NO-INTERACTIVE GPU=host") == []))
+check("configure: fits label", safe(lambda: g.config_misfit("a30-mpi", "PGI MPI GPU=nvidia") == [] and
+                                    g.config_misfit("a30", "PGI noMPI GPU=nvidia") == []))
+check("configure: noMPI line under the mpi label", safe(lambda: g.config_misfit("a30-mpi", "PGI noMPI GPU=nvidia") == ["MPI"]))
+check("configure: STAB3 line under the plain label", safe(lambda: g.config_misfit("a30", "PGI noMPI STAB3") == ["STAB3"]))
+check("plant nompi-binary is a stats plant", g.PLANTS.get("nompi-binary", ("",))[0] == "stats")
+
+# the report refuses a required result whose binary is not the claimed build or whose runs do not fit the label
+for kind, label, change, what in (
+        ("stats", "a30-mpi/Hubbard", {"gpu_run": dict(launched("a30-mpi"), info_ranks=1)},
+         "stats of a noMPI binary under the mpi label"),
+        ("stats", "max1550-stab3/Hubbard", {"gpu_run": dict(launched("max1550-stab3"), defines=[])},
+         "stats under the stab3 label without STAB3"),
+        ("stats", "a30/Hubbard", {"gpu_run": dict(launched("a30"), build=None)}, "stats of a loose binary"),
+        ("stats", "a30/Hubbard", {"gpu_run": dict(launched("a30"), build=dict(built("a30"), commit="old"))},
+         "stats of a binary of another commit"),
+        ("stats", "a30/Hubbard", {"gpu_run": dict(launched("a30"), build=dict(built("a30"), plant="device-update"))},
+         "stats of a planted build"),
+        ("stats", "a30/Hubbard", {"gpu_run": dict(launched("a30"), build=built("max1550"))},
+         "stats of the binary of another label"),
+        ("stats", "a30/Hubbard", {"cpu_run": dict(launched("a30"), label="a30-hostpath")},
+         "stats with a GPU binary as CPU side"),
+        ("ed", "max1550", {"ranks": 8, "info_ranks": 1}, "ed with 8 launched, 1 in info"),
+        ("ed", "a30", {"build": built("a30-mpi"), "ranks": 1}, "ed with the mpi build on one process"),
+        ("coverage", "a30", {"build": None}, "coverage of a loose binary"),
+        ("build", "a30", {"config": "PGI MPI GPU=nvidia"}, "build: configure line does not fit")):
+    r = results()
+    find(r, kind, label).update(change)
+    ok, lines = g.decide(r)
+    check("report: refused: %s" % what, not ok and any(l.startswith("| %s | %s | FAIL (refused" % (kind, label))
+                                                       for l in lines), str([l for l in lines if label in l][:2])[:300])
+r = results()
+find(r, "ed", "a30").update(build=built("a30-mpi"), ranks=2, info_ranks=2)
+check("report: ed with the mpi build of its GPU on 2 processes counts", g.decide(r)[0])
+
+# compare: the planted nompi-binary (a noMPI binary started with mpirun -n 2 under the mpi label) fails the stats
+# check, and the check ran (evidence for the report)
+with tempfile.TemporaryDirectory() as td:
+    run = {"model": "Hubbard", "commit": "abc", "rc": 0, "backend": "Backend CUDA", "params": {"NBin": "44"}, "fresh": True,
+           "start_seeds_sha": "s0", "seconds": 1.0, "machine": "m", "names": ["E"], "mean": [1.0], "cov": [[0.01]],
+           "nbins": 40}
+    json.dump(dict(run, label="a30-mpi", planted="nompi-binary", device=True, cpu=False, seeds_sha="s1", mpiexec="mpirun -n 2",
+                   ranks=2, info_ranks=1, defines=[]), open(os.path.join(td, "g.json.m"), "w"))
+    json.dump(dict(run, label="gnu-cpu-a30", planted=None, device=False, cpu=True, seeds_sha="s2", mpiexec="", ranks=1,
+                   info_ranks=1, defines=[]), open(os.path.join(td, "c.json.m"), "w"))
+    r = g.part_compare(g.argparse.Namespace(gpu=os.path.join(td, "g.json.m"), cpu=os.path.join(td, "c.json.m"),
+                                            plant=None, results=os.path.join(td, "res")))
+    check("compare: noMPI binary under the mpi label fails, the check ran", r["passed"] is False and r["ran"] is True
+          and "launcher started 2" in r["summary"], r["summary"][-200:])
+    json.dump(dict(run, label="a30-mpi", planted=None, device=True, cpu=False, seeds_sha="s1", mpiexec="mpirun -n 2",
+                   ranks=2, info_ranks=2, defines=[]), open(os.path.join(td, "g.json.m"), "w"))
+    r = g.part_compare(g.argparse.Namespace(gpu=os.path.join(td, "g.json.m"), cpu=os.path.join(td, "c.json.m"),
+                                            plant=None, results=os.path.join(td, "res")))
+    check("compare: MPI binary under the mpi label passes", r["passed"] is True, r["summary"][-200:])
 
 # results round-trip through the files the parts write
 with tempfile.TemporaryDirectory() as d:
@@ -627,6 +728,32 @@ with tempfile.TemporaryDirectory() as d:
           and "skipped" in r.get("summary", ""), str(r)[:300])
     check("ed: a test left out by --only makes the result no pass", r.get("passed") is False and r.get("ran") is False,
           str(r)[:300])
+
+# item 5: the build part writes GATE_BUILD.json (label, configure line, commit, plant) into its tree; the runs record it
+# (build_of) or None for a binary the build part did not make. Plant nompi-binary: the mpi label built with noMPI
+with tempfile.TemporaryDirectory() as d:
+    src = fake_tree(d)
+    gate = os.path.join(os.path.dirname(os.path.abspath(__file__)), "release_gate.py")
+    for label, config, plant in (("a30", "PGI noMPI GPU=nvidia", None), ("a30-mpi", "PGI MPI GPU=nvidia", "nompi-binary")):
+        subprocess.run([sys.executable, gate, "build", "--src", src, "--work", os.path.join(d, "work"), "--results",
+                        os.path.join(d, "results"), "--label", label, "--config", config, "--jobs", "1"]
+                       + (["--plant", plant] if plant else []), capture_output=True, text=True)
+    tree = os.path.join(d, "work", "build-a30")
+    b = safe(lambda: g.build_of(os.path.join(tree, "Prog", "ALF.out")))
+    check("build: GATE_BUILD.json names label, configure line, commit", bool(b) and (b["label"], b["config"], b["commit"],
+                                                                                    b["plant"]) ==
+          ("a30", "PGI noMPI GPU=nvidia", "c0ffee1", None), str(b))
+    check("build: a loose binary has no build record", safe(lambda: g.build_of(os.path.join(d, "src", "Prog", "x"))
+                                                           is None))
+    pf = os.path.join(d, "work", "build-a30-mpi-planted-nompi-binary", "configured_with")
+    pb = safe(lambda: g.build_of(os.path.join(os.path.dirname(pf), "Prog", "ALF.out")))
+    check("build: plant nompi-binary configures noMPI under the mpi label", os.path.exists(pf) and
+          open(pf).read().split()[:2] == ["PGI", "noMPI"] and bool(pb) and pb["plant"] == "nompi-binary",
+          open(pf).read() if os.path.exists(pf) else "no planted build")
+with tempfile.TemporaryDirectory() as d:
+    p, r = ed(d)
+    check("ed: the result records the binary (none: loose), processes and info", "build" in r and r["build"] is None
+          and (r.get("ranks"), r.get("info_ranks")) == (1, 1), str({k: r.get(k) for k in ("build", "ranks", "info_ranks")}))
 
 # planted defect skip-test (ticket #87): it patches the CMakeLists.txt that defines its test, so the test runs, passes
 # and ctest reports it skipped; the planted ctest run shows the ctest check fails on a skip

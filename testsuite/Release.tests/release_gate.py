@@ -107,6 +107,8 @@ PLANTS = {
     "gpu-build": ("stats", "Hubbard interaction x 1.1 under -DALF_GPU (Ham_V): wrong in both paths of a device build "
                   "(device path and host path agree), right in a CPU build; seen only against the separate CPU build "
                   "(machine gate device-stats-Hubbard, ticket #96)"),
+    "nompi-binary": ("stats", "a noMPI binary (build of the mpi label with a noMPI configure line) run with mpiexec "
+                     "under the mpi label"),
     "ed-shift-U": ("ed", "the runs use ham_U x 1.1 while they record the nominal parameters"),
     "process-file": ("clean", "a ledger file docs/ai/readability/GPU_LEDGER.md added to the tree"),
 }
@@ -165,6 +167,9 @@ REGISTERED = {"build": {"cmake_args": "", "ctest_args": ""}, "ctest": {"cmake_ar
 # smallest ctest total per build (round 6 of #59: 173 tests on the CPU, 267 with the GPU tests); fewer is refused.
 # 2026-12-11: GNU noMPI on the MacBook lists 232, the A30 (DEBUG) 373-376
 CTEST_MIN = {"gnu-cpu": 173, "intel-cpu": 173, "max1550": 267, "a30": 267}
+# label suffix of a GPU variant -> configure word and the define its binary writes into info (item 5)
+VARIANT = {"mpi": "MPI", "stab3": "STAB3", "log": "LOG"}
+CPU_BUILDS = tuple(b for b in BUILDS if b not in GPUS)
 ED_OUT_OF_SCOPE = ("Projector", "Continuous", "Langevin", "HMC", "Global_moves", "Global_MALA_moves", "Global_tau_moves")
 
 
@@ -689,6 +694,87 @@ def quantities(d, model, nbin):
 
 
 # ---------------------------------------------------------------------------------------------------------------- results
+# ---------------------------------------------------------------------------------------------------------------- binary and label
+def release_variant(label):
+    """what a label of the release gate stands for: "" (a plain GPU build, a CPU build or a CPU measurement such as
+    gnu-cpu-a30), "MPI", "STAB3" or "LOG" (<gpu>-mpi, -stab3, -log); None for a label the report does not require
+    (machine gate labels such as gnu-mpi-stab3-gpunvidia, -cpuref, -hostpath): those runs are not checked against it"""
+    lab = label.split("/")[0]
+    if lab in BUILDS or any(lab.startswith(b + "-") for b in CPU_BUILDS):
+        return ""
+    gpu, _, v = lab.partition("-")
+    return VARIANT[v] if gpu in GPUS and v in VARIANT else None
+
+
+def ranks_of(mpiexec):
+    """processes the launcher starts: 1 without a launcher, the number after -n / -np, None if it cannot be read"""
+    if not mpiexec.strip():
+        return 1
+    m = re.search(r"(?:^|\s)-(?:n|np)\s+(\d+)(?:\s|$)", mpiexec)
+    return int(m.group(1)) if m else None
+
+
+def run_facts(info):
+    """what the binary itself writes into info: MPI processes (1 if the line is missing: a noMPI binary) and the
+    stabilisation defines"""
+    m = re.search(r"Number of mpi-processes\s*:\s*(\d+)", info)
+    return {"info_ranks": int(m.group(1)) if m else 1,
+            "defines": sorted(set(re.findall(r"(?m)^\s*(STAB3|LOG|STAB2|STAB1) is defined", info)))}
+
+
+def variant_problems(label, ranks, facts):
+    """why a run does not fit its release label: the processes in info differ from those the launcher started, an -mpi
+    label with fewer than 2, -stab3 / -log without their define in info, other labels with one; [] for a label the
+    report does not require (release_variant None)"""
+    want = release_variant(label)
+    if want is None:
+        return []
+    why = []
+    if ranks is None:
+        why.append("number of processes not readable from --mpiexec")
+    elif facts.get("info_ranks") != ranks:
+        why.append("info reports %s MPI processes, the launcher started %s" % (facts.get("info_ranks"), ranks))
+    if want == "MPI" and (ranks or 0) < 2:
+        why.append("label %s needs at least 2 MPI processes" % label.split("/")[0])
+    defines = [x for x in facts.get("defines") or [] if x in ("STAB3", "LOG")]
+    if defines != ([want] if want in ("STAB3", "LOG") else []):
+        why.append("label %s, info defines %s" % (label.split("/")[0], defines or "none"))
+    return why
+
+
+def config_misfit(label, config):
+    """the variant words (MPI, STAB3, LOG) of a configure line that do not fit a release label: a variant label needs
+    its word, the other labels none of them; [] for a label the report does not require"""
+    want, words = release_variant(label), (config or "").split()
+    return [] if want is None else [w for w in VARIANT.values() if (w in words) != (want == w)]
+
+
+def build_of(exe):
+    """GATE_BUILD.json of the build-part tree a binary comes from (WORK/build-LABEL/Prog/ALF.out), None for a binary
+    the build part did not make"""
+    f = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(exe))), "GATE_BUILD.json")
+    return json.load(open(f)) if os.path.exists(f) else None
+
+
+def build_problems(build, labels, commit):
+    """why the binary of a required result is not the claimed build: not made by the build part, another commit,
+    another label (one of labels), a planted build, a configure line that does not fit its label"""
+    if not build:
+        return ["binary not made by the build part (no GATE_BUILD.json)"]
+    why = []
+    if build.get("commit") != commit:
+        why.append("binary of commit %s" % build.get("commit"))
+    if build.get("label") not in labels:
+        why.append("binary of the build %s, expected %s" % (build.get("label"), " or ".join(labels)))
+    if build.get("plant"):
+        why.append("planted build (%s)" % build["plant"])
+    misfit = config_misfit(build.get("label", ""), build.get("config"))
+    if misfit:
+        why.append("configure line %r does not fit the label %s (%s)" % (build.get("config"), build.get("label"),
+                                                                        ", ".join(misfit)))
+    return why
+
+
 def commit_of(src):
     f = os.path.join(src, "GATE_COMMIT")
     if os.path.exists(f):
@@ -726,7 +812,8 @@ def load_results(paths):
 def refused(r):
     """why a required result does not count although it may say passed: options that are not the pre-registered ones
     (REGISTERED; not recorded counts as different), a ctest that ran fewer tests than it listed (ctest -N) or than its
-    build has (CTEST_MIN), statistics with other parameters than the gate's for the model (review of PR 78, item 4)"""
+    build has (CTEST_MIN), statistics with other parameters than the gate's for the model (review of PR 78, item 4); a
+    binary that is not the claimed build, runs that do not fit the label, a host run (item 5)"""
     why = []
     opts = r.get("options")
     for k, v in REGISTERED.get(r["check"], {}).items():
@@ -744,6 +831,30 @@ def refused(r):
         model = r["label"].split("/", 1)[-1]
         if model in MODEL_EDITS and r.get("params") != nominal_params(model):
             why.append("parameters are not the gate's for %s" % model)
+    # item 5: the binary is the claimed build (GATE_BUILD.json of a build-part tree: label, commit, no plant, a configure
+    # line that fits the label) and the runs fit the label (processes started = processes in info, STAB3/LOG defines)
+    commit = r.get("commit")
+    if r["check"] in ("build", "ctest"):
+        misfit = config_misfit(r["label"], r.get("config"))
+        if misfit:
+            why.append("configure line %r does not fit the label (%s)" % (r.get("config"), ", ".join(misfit)))
+    if r["check"] == "coverage":
+        why += build_problems(r.get("build"), (r["label"],), commit)
+    if r["check"] == "stats":
+        gl, gr, cr = r["label"].split("/")[0], r.get("gpu_run") or {}, r.get("cpu_run") or {}
+        cl = cr.get("label") or ""
+        cpu_builds = tuple(b for b in CPU_BUILDS if cl == b or cl.startswith(b + "-")) or CPU_BUILDS
+        why += ["GPU side: " + w for w in build_problems(gr.get("build"), (gl,), commit) +
+                variant_problems(gl, gr.get("ranks"), gr)]
+        why += ["CPU side: " + w for w in build_problems(cr.get("build"), cpu_builds, commit) +
+                variant_problems(cl, cr.get("ranks"), cr)]
+    if r["check"] == "ed":   # the ED runs of a GPU may use its -mpi build
+        labels = (r["label"], r["label"] + "-mpi")
+        bl = (r.get("build") or {}).get("label")
+        why += build_problems(r.get("build"), labels, commit)
+        why += variant_problems(bl if bl in labels else r["label"], r.get("ranks"), r)
+    if r["check"] in ("coverage", "stats") and not r.get("device"):
+        why.append("not a device run")
     return why
 
 
@@ -876,8 +987,12 @@ def part_build(a):
     d = os.path.abspath(os.path.join(a.work, "build-" + a.label + ("-planted-" + a.plant if a.plant else "")))
     shutil.rmtree(d, ignore_errors=True)
     shutil.copytree(a.src, d, symlinks=True)
-    if a.plant and PLANTS[a.plant][0] == "stats" and a.plant not in SOURCE_PLANTS:
+    if a.plant and PLANTS[a.plant][0] == "stats" and a.plant not in SOURCE_PLANTS and a.plant != "nompi-binary":
         raise SystemExit("plant %s is not a source patch" % a.plant)
+    if a.plant == "nompi-binary":   # the build of an -mpi label made with the noMPI configure line
+        if release_variant(a.label) != "MPI" or "MPI" not in a.config.split():
+            raise SystemExit("plant nompi-binary: an -mpi label of a GPU with an MPI configure line")
+        a.config = " ".join("noMPI" if w == "MPI" else w for w in a.config.split())
     apply_source_plant(d, a.plant)
     if getattr(a, "lowrank_full", False):   # the test-only Hamiltonians of Lowrank.tests/models (#97)
         subprocess.run(["bash", os.path.join(d, "testsuite", "Lowrank.tests", "add_test_models.sh"), d], check=True)
@@ -888,6 +1003,9 @@ def part_build(a):
     open(os.path.join(d, "gate_build.log"), "w").write(p.stdout + p.stderr)
     exe = os.path.join(d, "Prog", "ALF.out")
     ok = p.returncode == 0 and os.path.exists(exe)
+    # what this tree is: the runs record it (build_of) and the report checks it against their label (item 5)
+    json.dump({"label": a.label, "config": a.config, "commit": commit, "plant": a.plant, "gate_sha": gate_sha()},
+              open(os.path.join(d, "GATE_BUILD.json"), "w"))
     tail = (p.stdout + p.stderr).strip().splitlines()[-5:]
     # the user's options (the machine gate adds its own -j and junit file to the ctest args: not recorded)
     opts = getattr(a, "gate_options", None) or {"cmake_args": a.cmake_args, "ctest_args": a.ctest_args}
@@ -1239,7 +1357,8 @@ def part_coverage(a):
             if why:
                 bad.append("%s Ltau %d: %s" % (model, ltau, "; ".join(why)))
     return write_result(a, "coverage", a.label, commit, not bad, "%d runs (7 models x Ltau 1, 0, coverage_strict), %d with a "
-                 "problem%s" % (n, len(bad), ": " + bad[0] if bad else ""), bad, time.time() - t0, device=dev)
+                 "problem%s" % (n, len(bad), ": " + bad[0] if bad else ""), bad, time.time() - t0, device=dev,
+                 build=build_of(a.exe), mpiexec=a.mpiexec, ranks=ranks_of(a.mpiexec))
 
 
 def part_measure(a):
@@ -1263,7 +1382,8 @@ def part_measure(a):
     out = {"label": a.label, "model": a.model, "commit": commit, "gate_sha": gate_sha(), "planted": a.plant, "rc": rc,
            "backend": line, "device": device_run(info), "cpu": a.cpu, "host_path": host_path, "params": nominal, "seconds": round(sec, 1),
            "fresh": seeds["seeds_sha"] != seeds["start_seeds_sha"], **seeds, "machine": socket.gethostname(),
-           "job": os.environ.get("SLURM_JOB_ID", ""), "options": {"skip": a.skip, "rebin": a.rebin, "nbin": a.nbin}}
+           "job": os.environ.get("SLURM_JOB_ID", ""), "options": {"skip": a.skip, "rebin": a.rebin, "nbin": a.nbin},
+           "build": build_of(a.exe), "mpiexec": a.mpiexec, "ranks": ranks_of(a.mpiexec), **run_facts(info)}
     if rc == 0:
         try:
             names, vals, signs = quantities(d, a.model, int(nominal["NBin"]))
@@ -1301,6 +1421,8 @@ def part_compare(a):
             why.append("%s run failed rc %d" % (n, x["rc"]))
         elif "mean" not in x:
             why.append("%s run failed: data not readable: %s" % (n, "; ".join(x.get("error", ["no statistics"]))))
+        # a run that does not fit its release label (a noMPI binary under an -mpi label, a missing STAB3/LOG define)
+        why += ["%s run: %s" % (n, w) for w in variant_problems(x["label"], x.get("ranks"), x)]
     res = compare_means(g, c) if not any("failed" in w for w in why) else {"passed": False, "p": 0.0, "z": [], "why": ""}
     if res.get("why"):
         why.append(res["why"])
@@ -1316,12 +1438,15 @@ def part_compare(a):
     if c.get("host_path"):
         summary += "; CPU side: host path (gpu_disable) of the same binary"
     go, co = g.get("options") or {}, c.get("options") or {}   # a measurement without options: recorded as None
+    run = lambda x: {k: x.get(k) for k in ("label", "machine", "job", "mpiexec", "ranks", "info_ranks", "defines",
+                                           "build", "seeds_sha")}   # noqa: E731
     opts = {"skip": go.get("skip"), "rebin": go.get("rebin"), "nbin": go.get("nbin"), "cpu_skip": co.get("skip"),
             "cpu_rebin": co.get("rebin"), "cpu_nbin": co.get("nbin")}
     return write_result(a, getattr(a, "check", "stats"), "%s/%s" % (g["label"], g["model"]), g["commit"], passed, summary,
                  rows, g.get("seconds", 0.0), ran=ran, device=bool(g.get("device")), cpu_label=c["label"],
                  cpu_machine=c.get("machine"), cpu_seeds=c.get("seeds_sha"),
-                 job=g.get("job", ""), machine=g.get("machine", ""), params=g["params"], options=opts)
+                 job=g.get("job", ""), machine=g.get("machine", ""), params=g["params"], options=opts, gpu_run=run(g),
+                 cpu_run=run(c))
 
 
 def ed_scope(spec):
@@ -1341,6 +1466,7 @@ def part_ed(a):
     """test_vs_ed: --scope device (default) runs the tests in device scope and needs a device backend (or --allow-host);
     --scope cpu (a CPU build, ticket #97) runs every test of test_specs.yaml. The runs of all points go --jobs at a time"""
     commit = commit_of(a.src)
+    build, ranks = build_of(a.exe), ranks_of(a.mpiexec)
     specs = read_yaml(open(os.path.join(a.src, "testsuite", "test_vs_ed", "test_specs.yaml")).read())
     cpu = getattr(a, "scope", "device") == "cpu"
     t0, lines, ok_all, ran, skipped, broken = time.time(), [], True, 0, [], 0
@@ -1369,6 +1495,15 @@ def part_ed(a):
         done = {d: pool.submit(run_alf, a.exe, d, a.mpiexec, a.timeout) for r in runs.values() for _, d in r}
         done = {d: f.result() for d, f in done.items()}
     dev = all(device_run(info) for _, info, _ in done.values()) if done else False
+    # what the binary wrote into info, over the runs that finished (item 5); runs that disagree are recorded as such
+    fs = [run_facts(info) for rc, info, _ in done.values() if rc == 0]
+    facts = fs[0] if fs and all(f == fs[0] for f in fs) else {"info_ranks": "differ" if fs else None,
+                                                              "defines": ["differ"] if fs else []}
+    if release_variant(a.label) is not None:   # the ED runs of a GPU may use its -mpi build
+        vp = variant_problems((build or {}).get("label") or a.label, ranks, facts)
+        if vp:
+            ok_all = False
+            lines.append("runs do not fit the label: " + "; ".join(vp))
     for name, rs in runs.items():
         spec = specs[name]
         xs, ys, es = [], [], []
@@ -1409,10 +1544,11 @@ def part_ed(a):
         lines.append("skipped (left out by --only), not run: " + ", ".join(skipped))
     return write_result(a, "ed", a.label, commit, passed, "%d tests in %s scope run, %d skipped (NBin x %g); %s" % (
         ran, "cpu" if cpu else "device", len(skipped), a.nbin_scale, " | ".join(
-            l for l in lines if "sigma" in l or "rc" in l or "device" in l or "skipped" in l)), lines,
+            l for l in lines if "sigma" in l or "rc" in l or "device" in l or "skipped" in l or "fit the label" in l)),
+        lines,
         time.time() - t0, ran=complete, device=dev and not cpu, skipped=skipped, scope="cpu" if cpu else "device",
         options={"nbin_scale": a.nbin_scale, "only": a.only, "allow_host": a.allow_host,
-                 "scope": "cpu" if cpu else "device"})
+                 "scope": "cpu" if cpu else "device"}, build=build, mpiexec=a.mpiexec, ranks=ranks, **facts)
 
 
 def part_clean(a):
