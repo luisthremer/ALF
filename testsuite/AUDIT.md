@@ -22,14 +22,13 @@ Strength (of the check, not of the code):
 Pipelines:
 
 - **CI**: `.github/workflows/tests.yml` on push. Jobs: `test_linux` (GNU, PGI 24.9, Intel 2024.2, IntelLLVM x noMPI,
-  MPI, TEMPERING, PARALLEL_PARAMS, always HDF5 + Devel; full ctest, but the `alf_test` action skips ctest for
-  `mpiifort -fc=ifx`), `test_macos` (GNU, same modes; only on pushes to the integration branches and `Code-modularity-GPU-luis`, and by hand),
+  MPI, TEMPERING, PARALLEL_PARAMS, always HDF5 + Devel; full ctest, also for
+  `mpiifort -fc=ifx` since 2026-12-11), `test_macos` (GNU, same modes; on every push, since 2026-12-11),
   `mala_regressions` (GNU noMPI, no HDF5, `ALF_MALA_TESTS=ON`), `gpu_host` (GNU noMPI `GPU=host`, {default, LOG, STAB3}
   x {optimized, debug}), `debug_build` (`GPU=host DEBUG`), `replay_build` (`GPU=host REPLAY`, only `accel-startup` and
   `gpu-replay`), `gpu_host_tempering`, `exact_numerics` (`ctest -R exact`, 6 builds), `strict_s1`, the lint job
   `report_use_only`, and build-only jobs `gpu_intel_compile` and `gpu_nvidia_build` (the latter builds the testsuite but
-  runs nothing). Until the release candidate merge commits carry `[skip ci]` ([CI-4](../KNOWN_ISSUES.md)); CI still runs on
-  pushes of other branches. CI has no GPU ([CI-1](../KNOWN_ISSUES.md)).
+  runs nothing). Merge commits ran without CI from 2026-12-08 to 2026-12-11 ([CI-4](../KNOWN_ISSUES.md), ended). CI runs on every push of every branch. CI has no GPU ([CI-1](../KNOWN_ISSUES.md)).
 - **Gate**: the release gate `Release.tests/release_gate.py`, run by hand on the machines: full ctest with
   `ALF_EXACT_TESTS=ON` on `gnu-cpu`, `intel-cpu`, `max1550` (GPU=intel) and `a30` (GPU=nvidia, noMPI); `test_vs_ed` in
   device scope; GPU-against-CPU statistics. Last round (6): RED. The machine gate (`release_gate.py machine`, spec #82)
