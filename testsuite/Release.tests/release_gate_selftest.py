@@ -119,6 +119,23 @@ with tempfile.TemporaryDirectory() as td:
     check("data: cut lattice file fails", bad_data(g.read_latt, latt([latt_bin(2.0, 0), latt_bin(2.0, 0)[:-12]]), False, 2))
     check("data: lattice bins != NBin fails", bad_data(g.read_latt, latt([latt_bin(2.0, 0)] * 2), False, 3))
 
+    # compare with a readable GPU run and an unreadable CPU run (BadData recorded by measure): a failed stats result
+    # with the reason, not a KeyError without a result file (review of PR 193)
+    run = {"label": "a30", "model": "Hubbard", "commit": "abc", "planted": None, "rc": 0, "backend": "Backend CUDA",
+           "params": {"NBin": "44"}, "fresh": True, "start_seeds_sha": "s0", "seconds": 1.0, "machine": "m"}
+    json.dump(dict(run, device=True, cpu=False, seeds_sha="s1", names=["E"], mean=[1.0], cov=[[0.01]], nbins=40),
+              open(os.path.join(td, "g.json.m"), "w"))
+    json.dump(dict(run, label="gnu-cpu-a30", device=False, cpu=True, seeds_sha="s2", error=["Ener_scal: not a finite "
+                                                                                            "number: 'NaN'"]),
+              open(os.path.join(td, "c.json.m"), "w"))
+    try:
+        r = g.part_compare(g.argparse.Namespace(gpu=os.path.join(td, "g.json.m"), cpu=os.path.join(td, "c.json.m"),
+                                                plant=None, results=os.path.join(td, "res")))
+        why = "" if r["passed"] is False and "not readable" in r["summary"] else str(r)[:200]
+    except Exception as e:   # noqa: BLE001
+        why = "%s: %s" % (type(e).__name__, e)
+    check("compare: unreadable CPU data gives a failed result", not why, why)
+
 # ctest output: both summary forms of ctest (all passed / some failed)
 log_ok = """  1/2 Test   #1: exact-enum-vs-qmc ................   Passed    0.31 sec
   2/2 Test   #2: gpu-obs-eq ..........................***Failed    1.20 sec

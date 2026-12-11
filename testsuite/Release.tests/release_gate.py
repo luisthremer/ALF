@@ -1261,7 +1261,7 @@ def part_compare(a):
     ran = g["rc"] == 0 and c["rc"] == 0   # both runs finished, so the comparison came to its decision
     zs = ", ".join("%s %s" % (n, "exact" if z is None else "%+.2f" % z) for n, z in res["z"])
     rows = []
-    for i, n in enumerate(g.get("names", [])):
+    for i, n in enumerate(g.get("names", []) if "mean" in c else []):   # no rows when a side has no statistics
         rows.append("%s: GPU %.10g +- %.3g, CPU %.10g +- %.3g" % (n, g["mean"][i], math.sqrt(g["cov"][i][i]), c["mean"][i],
                                                                  math.sqrt(c["cov"][i][i])))
     summary = "T2 %.2f (dof %s, nu %s), p %.3g; z: %s%s" % (res.get("t2", float("nan")), res.get("dof"), res.get("nu"),
