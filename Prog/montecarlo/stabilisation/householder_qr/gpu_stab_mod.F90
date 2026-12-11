@@ -2571,10 +2571,11 @@ Contains
     Complex (Kind=Kind(0.d0)), intent(in) :: tau(n), Us(n,n)
     Complex (Kind=Kind(0.d0)), intent(in) :: ph0
     Complex (Kind=Kind(0.d0)) :: ph, z
-    Real (Kind=Kind(0.d0)) :: x
+    Real (Kind=Kind(0.d0)) :: x, ph0r, ph0i
     Integer :: i, j
-    ! map(to:) of ph0: as k_cgr_phase (KNOWN_ISSUES G5)
-    !$omp target teams distribute parallel do num_teams(1) thread_limit(1) map(to: ph0)
+    ! ph0 enters as two reals (no complex scalar in a target region, KNOWN_ISSUES G5; no map(to:) copy per launch)
+    ph0r = real(ph0, kind(0.d0)); ph0i = aimag(ph0)
+    !$omp target teams distribute parallel do num_teams(1) thread_limit(1)
     do ser_i = 1, 1
     do i = 1, n
        Dl(i) = cmplx(abs(T(i,i)), 0.d0, kind(0.d0))
@@ -2587,7 +2588,7 @@ Contains
     if (dev == 1) then
        ph = cs(7)
     else
-       ph = ph0
+       ph = cmplx(ph0r, ph0i, kind(0.d0))
     endif
     if (sgn < 0) ph = -ph
     do i = 1, n
@@ -2892,20 +2893,21 @@ Contains
     Complex (Kind=Kind(0.d0)), intent(inout) :: cs(8)
     Complex (Kind=Kind(0.d0)), intent(in) :: ph0
     Complex (Kind=Kind(0.d0)) :: ph, z
-    Real (Kind=Kind(0.d0)) :: x
+    Real (Kind=Kind(0.d0)) :: x, ph0r, ph0i
     Integer :: i
     if (associated(kn_cgr_phase)) then
        call kn_cgr_phase(n, ld, T, tau, cs, nvar, sgn, bad, ph0, dev)
        return
     endif
     ! map(to:): nvfortran 25.7 drops the imaginary part of an implicitly firstprivate complex scalar in a serial target region
-    ! (KNOWN_ISSUES G5)
-    !$omp target teams distribute parallel do num_teams(1) thread_limit(1) map(to: ph0)
+    ! (KNOWN_ISSUES G5); ph0 enters as two reals
+    ph0r = real(ph0, kind(0.d0)); ph0i = aimag(ph0)
+    !$omp target teams distribute parallel do num_teams(1) thread_limit(1)
     do ser_i = 1, 1
     if (dev == 1) then
        ph = cs(7)
     else
-       ph = ph0
+       ph = cmplx(ph0r, ph0i, kind(0.d0))
     endif
     if (sgn < 0) ph = -ph
     do i = 1, n
