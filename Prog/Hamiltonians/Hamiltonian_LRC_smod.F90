@@ -230,7 +230,7 @@
           call read_parameters()
           
           if (Model .ne. 'LRC') then
-            WRITE(error_unit,*) 'Wrong Hamiltonian',ierr
+            WRITE(error_unit,*) 'Wrong Hamiltonian'
             CALL Terminate_on_error(ERROR_HAMILTONIAN,__FILE__,__LINE__)
           endif
 
