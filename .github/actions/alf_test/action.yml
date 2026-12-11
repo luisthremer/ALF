@@ -77,7 +77,6 @@ runs:
         . ./configure.sh $ARGS
         mkdir -p "$ALF_DIR/testsuite/tests"
         cd "$ALF_DIR/testsuite/tests"
-        if echo "$ALF_FC" | grep -q "mpiifort -fc=ifx"; then exit 0; fi
         cmake ..
         cmake --build . --target all --config Release
         ctest -VV -O log.txt
