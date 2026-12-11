@@ -70,7 +70,7 @@ real arithmetic needs `Mz = .T.` (or the particle-hole map, experiment 4).
 
 ## 2. Shifted CholeskyQR3, device Cholesky, device pivot
 Branch `production-QCF-pinning-cholqr3` (commits 203a83bc device pivot sort, 30cd9655 device blocked Cholesky `ALFRD_DEVPOTRF=1`,
-0e9b67e6 shifted CholeskyQR3 `ALFRD_CHOLQR=3`, c986cd15 timers `ALFRD_PROF=1`, 63df52fb, report 758face3 `docs/ai/phase2/CHOLQR3_RD.md`).
+0e9b67e6 shifted CholeskyQR3 `ALFRD_CHOLQR=3`, c986cd15 timers `ALFRD_PROF=1`, 63df52fb, report 758face3 `docs/archive/reports/production-QCF-pinning-cholqr3/docs/ai/phase2/CHOLQR3_RD.md`).
 Configurations identical to the QR path at L = 8/16 (Mac and GPU, h5diff), 0 Cholesky failures.
 
 L = 28, s/sweep/chain (Precision Green max), 6 sweeps from a random start (not thermalised); Nwrap 10-40 ran under the old bundle
@@ -94,7 +94,7 @@ write `confout_0.h5` (compare with `h5diff -q`, not `cmp`); a benchmark inside t
 
 ## 3. Mixed-precision wraps
 Branch `production-QCF-pinning-mixedprec` (9c42e460 `ALFRD_PROF` timers + `ALFRD_MIXED` emulation, 8ccac6b0 rd_tools, report
-dc904274 `docs/ai/phase2/MIXED_PRECISION_RD.md`). `ALFRD_MIXED` bit mask (0 = unchanged): bit 1 UDV propagation of the
+dc904274 `docs/archive/reports/production-QCF-pinning-mixedprec/docs/ai/phase2/MIXED_PRECISION_RD.md`). `ALFRD_MIXED` bit mask (0 = unchanged): bit 1 UDV propagation of the
 stabilisation interval, bit 2 hopping wraps of G, both with complex FP32 storage, emulated by rounding every hopping/Op_V kernel
 output of `gpu_wrap_mod` to complex FP32 (bitwise what FP32 storage + FP64 arithmetic stores). QR/CGR, G in the updates, ratios
 and observables stay FP64.
@@ -120,8 +120,8 @@ flavour per measured slice (only FP32-safe large part, ~1-2 % gain). Open: `ALF_
 `hopd_left` branch yet gives bit-identical results and no hopG time change, Mac and Max 1550; not understood.
 
 ## 4. Particle-hole map: attractive U, real fields, 1 flavour
-Idea: `manager_tools/IDEAS.md` (2026-12-01), `docs/ai/rd_ideas/PH_MAP_REAL_8X.md` on `production-QCF-pinning` 25da99f1 (local).
-Branch `production-QCF-pinning-phmap` (f833c9b2 code, 26f2c7cb report `docs/ai/phase2/PH_MAP_RD.md`, scripts `docs/ai/phase2/ph_map/`).
+Idea: `manager_tools/IDEAS.md` (2026-12-01), `docs/archive/reports/production-QCF-pinning/docs/ai/rd_ideas/PH_MAP_REAL_8X.md` on `production-QCF-pinning` 25da99f1 (local).
+Branch `production-QCF-pinning-phmap` (f833c9b2 code, 26f2c7cb report `docs/archive/reports/production-QCF-pinning-phmap/docs/ai/phase2/PH_MAP_RD.md`, scripts `docs/ai/phase2/ph_map/`).
 Built: c_{i,dn} -> (-1)^i c^dag_{i,dn}; repulsive pi-flux model (U > 0, N_FL = 2, Mz = F) runs as ham_U = -U, N_FL = 1, N_SUN = 2,
 real HS fields, weight det^2; pin -> -h0 n_0 for both species; SpinZ_local(tau) measures n_up + n_dn' - 1 on host and device.
 Guards: N_SUN = 2, chem = 0, even square lattice, real hopping. Real arithmetic (step 6) not built.
@@ -138,7 +138,7 @@ L = 28 beta 28 Nwrap 3/4/5: 3.4e-6 / 1.8e-5 / 2.1e-4; original Nwrap 10 2.2e-10;
 smaller. Nothing for production.
 
 ## 5. Adaptive Nwrap with hysteresis control
-Branch `production-QCF-pinning-adaptnwrap` (470944ec code, ebf56351 report `docs/ai/phase2/ADAPTIVE_NWRAP_RD.md`, traces
+Branch `production-QCF-pinning-adaptnwrap` (470944ec code, ebf56351 report `docs/archive/reports/production-QCF-pinning-adaptnwrap/docs/ai/phase2/ADAPTIVE_NWRAP_RD.md`, traces
 `docs/ai/phase2/adaptnwrap_runs/`). New `Prog/nwrap_adapt_mod.F90`, off by default (`Nwrap_adapt = .F.`). Feedback: largest
 Precision Green of one sweep (all stabilisations, flavours, walkers of the process). At the start of the next sweep, step
 s = max(1, Nwrap/8): PG > hard (1e-8) -> ban that Nwrap, Nwrap -= 2s; PG > high -> -s; PG < low for k_up sweeps -> +s; else keep.
@@ -163,7 +163,7 @@ Open (owner): thresholds (3e-11 / 3e-10 untested), a long thermalised run with t
 hard event. Test chains on a tile shared seeds; tail statistics need independent seeds.
 
 ## 6. Walker batching on the GPU line (T12 / I1)
-Branch `production-QCF-pinning-walker` (78db7d73, c13afbb3, 10116675, 759f34f5; report `docs/ai/phase2/WALKER_BATCHING_RD.md`;
+Branch `production-QCF-pinning-walker` (78db7d73, c13afbb3, 10116675, 759f34f5; report `docs/archive/reports/production-QCF-pinning-walker/docs/ai/phase2/WALKER_BATCHING_RD.md`;
 bench scripts `docs/ai/phase2/walker/`; an empty stray `docs/ai/phase2/walker/bench.py` is in the last commit).
 Changed: `jakob_gate.py` (new identity gate), `walker_gate.py` fixed (template set N_walkers = 1 after the gate's line, so the gate ran
 one walker), per-bin "Bin wall time" in `main.F90`, host wall timers of the device update path, Intel guard for N_walkers > 1 removed.
@@ -182,7 +182,7 @@ bench failed at Level Zero init). N = 8 on the Intel device not run.
 
 ## 7. Checkerboard hopping with Jakob's pin + Trotter check
 Branch `production-QCF-pinning-hopcb` (057ad28c code: checkerboard hopping with the pin as the last time-dependent element;
-`ham_pin_dense = .T.` restores the dense path; report 6a02f9c3 `docs/ai/phase2/HOP_CHECKERBOARD_RD.md`).
+`ham_pin_dense = .T.` restores the dense path; report 6a02f9c3 `docs/archive/reports/production-QCF-pinning-hopcb/docs/ai/phase2/HOP_CHECKERBOARD_RD.md`).
 GPU vs CPU path, same seed: identical configurations, chi to 3e-13.
 
 Trotter error at U = 0, (chi_cb - chi_dense) / chi_dense for dtau 0.1 / 0.05 / 0.025: L = 4 -2.7e-4 / -7.6e-5 / -2.1e-5; L = 8
@@ -200,7 +200,7 @@ Keep dense for chi_m production; checkerboard only if the owner accepts a dtau e
 ## 8. Exact hopping exponential by FFT (magnetic Bloch basis)
 Branch `production-QCF-pinning-hopfft` (90ff03f8 feature `ALFRD_HOPFFT=1`, new `Prog/gpu_hopfft_mod.F90`, hooks in `gpu_wrap_mod`
 dense_left/right and `gpu_obs` symm_apply; d7fe6a00 cherry-pick of the parallel `Op_exp` 06a8b3e8; b457ad83 bench switch
-`ALFRD_HOPFFT_BENCH=1`; report dbc38216 `docs/ai/phase2/HOP_FFT_RD.md`).
+`ALFRD_HOPFFT_BENCH=1`; report dbc38216 `docs/archive/reports/production-QCF-pinning-hopfft/docs/ai/phase2/HOP_FFT_RD.md`).
 Derivation: sites I-1 = a + L b (a = y fast); pi flux in Landau gauge: x bonds carry (-1)^y, y bonds 1, boundary phases 1 for
 even L, so T commutes with translations (2 along y, 1 along x). exp(-dtau T) = F^H D F, F = DFT over magnetic cells, D = 2x2
 blocks, computed at set-up from the STORED dense matrices (mat, invmat, both half steps); periods found automatically.

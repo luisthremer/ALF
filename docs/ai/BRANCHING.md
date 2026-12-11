@@ -30,6 +30,8 @@ checked out and no open pull request uses it as head.
 Every other branch (R&D, production, backups, anything without an archive tag) is deleted only after
 the owner says yes for that branch.
 
+Branches archived from 2026-12-11 on: index and copied reports in `docs/archive/README.md`.
+
 Rows before 2026-12-05 list a dev tag and a canvas tag from the old two-branch rule.
 Rows from 2026-12-05 on have one tag per branch and are in the table "Archive since 2026-12-05" further down.
 
