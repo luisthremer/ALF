@@ -125,7 +125,7 @@ Module gpu_state_mod
   Use omp_lib, only: omp_get_num_devices, omp_set_default_device, omp_get_default_device
   Use linalg_mod, only: la_device_finalize
   Use iso_fortran_env, only: output_unit, error_unit, int64
-  Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
+  Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC, Is_finite
   Use Natural_Constants, only: Eps_machine
   Use Operator_mod, only: Operator, Op_mmultL, Op_mmultR, Op_Wrapup, Op_Wrapdo, Op_get_E_exp, Op_exp
   Use Fields_mod, only: Fields
@@ -160,7 +160,7 @@ Module gpu_state_mod
   Public :: gpu_state_setup, gpu_state_finalize, gpu_supported, gpu_active, gpu_reason, gpu_scratch_lwork
   Public :: hop_gstart, hop_big, g_ngroups
   Public :: td_grp, td_n, td_any, td_symm_active
-  Public :: rnd, rand_mat, rel_diff, is_finite, finite_c, selftest_fail, info_line, same_bits_c, same_bits
+  Public :: rnd, rand_mat, rel_diff, finite_c, selftest_fail, info_line, say, n_nonfinite_r, n_nonfinite_c, same_bits_c, same_bits
   Public :: v_sstart, v_seg, v_hasnd, v_nd
   Public :: gpu_is_g_d, gpu_is_mirror, gpu_set_mirror
   Public :: g_dev_ok, g_host_ok
@@ -370,6 +370,14 @@ Contains
     Integer, intent(in) :: Ndim
     gpu_scratch_lwork = 64*Ndim + 64
   end function gpu_scratch_lwork
+
+  !> info_line plus a line on standard output (self-tests)
+  Subroutine say(line)
+    Implicit none
+    Character (len=*), intent(in) :: line
+    call info_line(line)
+    write(output_unit,'(1X,A)') trim(line)
+  end subroutine say
 
 !--------------------------------------------------------------------
 !> @brief
@@ -1519,14 +1527,6 @@ Contains
        enddo
     enddo
   end subroutine rand_mat
-
-  !> @brief
-  !> NaN/Inf test on the bit pattern (exponent all ones); immune to fast-math options of the compilers
-  Logical function is_finite(x)
-    Implicit none
-    Real (Kind=Kind(0.d0)), intent(in) :: x
-    is_finite = ( iand(ishft(transfer(x, 0_int64), -52), 2047_int64) /= 2047_int64 )
-  end function is_finite
 
 !> @brief
 !> .true. if real and imaginary part of z are finite (bit test).

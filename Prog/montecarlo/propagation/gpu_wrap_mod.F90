@@ -71,7 +71,7 @@ Module gpu_wrap_mod
   Use accel_kernels_mod, only: kn_cb_left, kn_cb_right, kn_copyz, kn_nd, kn_scatter_rows, kn_vslice_r
 
   Use iso_fortran_env, only: output_unit, error_unit, int64
-  Use runtime_error_mod, only: error_generic, terminate_on_error
+  Use runtime_error_mod, only: error_generic, terminate_on_error, Is_finite
   Use Natural_Constants, only: Eps_machine
   Use Operator_mod, only: op_mmultl, op_mmultr, op_wrapdo, op_wrapup, operator
   Use Hamiltonian_main, only: ltrot, n_fl, ndim, nsigma, op_v, n_fl_eff, calc_fl_map
@@ -86,14 +86,14 @@ Module gpu_wrap_mod
        &                       hop_cval, hop_gptr, hop_meta, hop_p, hop_rval, hop_start, nsigma_d, scr_c, v_exp, v_meta, v_p, &
        &                       v_type, vr_ent, vr_ptr, v_u, v_m, v_e, v_g, v_phi4, v_nmax, Hd, Sync_to_device, Sync_to_host, &
        &                       Sync_to_device_r, Sync_to_device_i
-  Use gpu_state_mod, only: finite_c, gpu_is_g_d, gpu_is_mirror, gpu_env_get, gpu_env_is, hop_big, hop_gstart, info_line, is_finite, rand_mat, &
+  Use gpu_state_mod, only: finite_c, gpu_is_g_d, gpu_is_mirror, gpu_env_get, gpu_env_is, hop_big, hop_gstart, info_line, say, n_nonfinite_r, n_nonfinite_c, rand_mat, &
        &                        rnd, selftest_fail, td_any, td_grp, td_n, v_sstart, v_seg, v_hasnd, v_nd
 
   Implicit none
 
   Private
-  Public :: gpu_mmthr, gpu_mmthr_m1, gpu_mmthlc, gpu_mmthl, gpu_mmthl_m1, gpu_symm, gpu_symm_copy, gpu_symm_build, gpu_symm_td
-  Public :: gpu_mmthr_d, gpu_mmthl_m1_d, gpu_mmthl_d, gpu_mmthr_m1_d, gpu_hopd_on
+  Public :: gpu_mmthr, gpu_mmthr_m1, gpu_mmthlc, gpu_mmthl, gpu_mmthl_m1, gpu_symm, gpu_symm_copy, gpu_symm_build
+  Public :: gpu_hopd_on
   Public :: gpu_Vop_R, gpu_Vop_L, gpu_Vop_wrap, gpu_Vslice_R, gpu_Vslice_L, gpu_Vwrap_all, k_nd_rows, gpu_nd_wrap_seg, nd_work, nd_factors, nd_rows_d, nd_cols_d, hop_two_d, hop_fwd_fuse_ok
   Public :: gpu_wrapur_slices, gpu_wrapul_slices, gpu_wrapgr_up, gpu_wrapgr_do, gpu_propagate_slice
   Public :: gpu_wrap_hook, gpu_wrap_selftest
@@ -333,30 +333,6 @@ Contains
     enddo
   end subroutine k_cpy_n
 
-  Subroutine gpu_mmthr_d(M, nf)
-    Implicit none
-    Complex (Kind=Kind(0.d0)), intent(inout) :: M(Ndim,*)
-    Integer, intent(in) :: nf
-    call hopd_left(M, nf, 1)
-  end subroutine gpu_mmthr_d
-  Subroutine gpu_mmthl_m1_d(M, nf)
-    Implicit none
-    Complex (Kind=Kind(0.d0)), intent(inout) :: M(Ndim,*)
-    Integer, intent(in) :: nf
-    call hopd_right(M, nf, 2)
-  end subroutine gpu_mmthl_m1_d
-  Subroutine gpu_mmthl_d(M, nf)
-    Implicit none
-    Complex (Kind=Kind(0.d0)), intent(inout) :: M(Ndim,*)
-    Integer, intent(in) :: nf
-    call hopd_right(M, nf, 3)
-  end subroutine gpu_mmthl_d
-  Subroutine gpu_mmthr_m1_d(M, nf)
-    Implicit none
-    Complex (Kind=Kind(0.d0)), intent(inout) :: M(Ndim,*)
-    Integer, intent(in) :: nf
-    call hopd_left(M, nf, 4)
-  end subroutine gpu_mmthr_m1_d
 
 !> Symm(M) = A M B for every n x n matrix M: A (left factors) and B (right factors) are the sequences of gpu_symm applied to the
 !> identity (the lefts and rights commute).  STATIC elements only: the time-dependent ones depend on the slice and are applied to the
@@ -2024,13 +2000,6 @@ Contains
     endif
   end subroutine acc_max
 
-  Subroutine say(line)
-    Implicit none
-    Character (len=*), intent(in) :: line
-    call info_line(line)
-    write(output_unit,'(1X,A)') trim(line)
-  end subroutine say
-
   Integer function test_ncolp()
     Implicit none
     test_ncolp = max(1, Ndim/2 + 1)      ! stand-in for N_part (finite-T runs have N_part = Ndim, projector runs less)
@@ -2292,28 +2261,6 @@ Contains
   end subroutine gpu_wrap_selftest
 
 !--------------------------------------------------------------------
-  Integer function n_nonfinite_r(n, x)
-    Implicit none
-    Integer, intent(in) :: n
-    Real (Kind=Kind(0.d0)), intent(in) :: x(n)
-    Integer :: i
-    n_nonfinite_r = 0
-    do i = 1, n
-       if (.not. is_finite(x(i))) n_nonfinite_r = n_nonfinite_r + 1
-    enddo
-  end function n_nonfinite_r
-
-  Integer function n_nonfinite_c(n, x)
-    Implicit none
-    Integer, intent(in) :: n
-    Complex (Kind=Kind(0.d0)), intent(in) :: x(n)
-    Integer :: i
-    n_nonfinite_c = 0
-    do i = 1, n
-       if (.not. finite_c(x(i))) n_nonfinite_c = n_nonfinite_c + 1
-    enddo
-  end function n_nonfinite_c
-
 !--------------------------------------------------------------------
 !> Groups, launches per B_T and nd histogram per flavour (and the measured launch count of one mmthr call).
   Subroutine report_structure()

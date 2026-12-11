@@ -87,7 +87,6 @@
            procedure  ::    Wrap_Forces => Wrapgrup_Forces
            procedure  ::    Update      => Langevin_HMC_update
            procedure  ::    set_L_Forces         => Langevin_HMC_set_L_Forces
-           procedure  ::    set_det_OLD          => Langevin_HMC_set_det_old
            procedure  ::    get_Update_scheme    => Langevin_HMC_get_Update_scheme
            procedure  ::    set_Update_scheme    => Langevin_HMC_set_Update_scheme
            procedure  ::    get_Delta_t_running  => Langevin_HMC_get_Delta_t_running
@@ -1075,24 +1074,6 @@
         Logical, intent(in) :: L_Forces
         this%L_Forces = L_Forces
       end Subroutine Langevin_HMC_set_L_Forces
-
-!--------------------------------------------------------------------
-!> @author
-!> ALF Collaboration
-!>
-!> @brief
-!>       sets old determinat
-!--------------------------------------------------------------------
-      Subroutine Langevin_HMC_set_det_old(this, Det_vec, Phase_Det)
-        Implicit none
-        
-        class (Langevin_HMC_type) :: this
-        Real    (Kind=Kind(0.d0)), allocatable  :: Det_vec(:,:)
-        Complex (Kind=Kind(0.d0)), allocatable  :: Phase_Det(:)
-
-        this%Det_vec_old = Det_vec
-        this%Phase_Det_old = Phase_Det
-      end Subroutine Langevin_HMC_set_det_old
 
 !--------------------------------------------------------------------
 !> @author

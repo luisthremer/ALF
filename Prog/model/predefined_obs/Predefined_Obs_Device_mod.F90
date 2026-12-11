@@ -59,7 +59,7 @@ module Predefined_Obs_device
   use iso_fortran_env, only: error_unit
   implicit none
   private
-  public :: Predefined_Obs_set_helpers_only, Predefined_Obs_host_formula
+  public :: Predefined_Obs_set_helpers_only
   public :: Obs_dev_record_begin, Obs_dev_record_end, Obs_dev_run_begin, Obs_dev_run_end, Obs_dev_install, Obs_dev_reset
   public :: Obs_dev_scal, Obs_dev_vec, Obs_dev_term, Obs_dev_const, Obs_dev_target, Obs_dev_grc, Obs_dev_host_only
   public :: Obs_dev_corr, Obs_dev_tcorr, Obs_dev_dimer
@@ -194,15 +194,6 @@ contains
   subroutine Predefined_Obs_set_helpers_only()
     obs_helpers_only = .true.
   end subroutine Predefined_Obs_set_helpers_only
-
-!--------------------------------------------------------------------
-!> @brief Named synchronisation point of a model: the formula \p what that follows reads the Green functions on the host
-!> (it has no general helper). A plan with one is measured on the host, \p what is the reason given.
-!--------------------------------------------------------------------
-  subroutine Predefined_Obs_host_formula(what)
-    character(len=*), intent(in) :: what
-    if (obs_mode == OBS_RECORD) call Obs_dev_host_only(what)
-  end subroutine Predefined_Obs_host_formula
 
 !> @brief Installs the device engine (device variant of the slot measure).
   subroutine Obs_dev_install(scal, vec, corr, tcorr, wsum, wcorr, recon, trecon)

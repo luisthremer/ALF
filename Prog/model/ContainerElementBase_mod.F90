@@ -45,7 +45,6 @@ module ContainerElementBase_mod
     procedure(rmultinvinterface), deferred :: rmultinv
     procedure(lmultinvinterface), deferred :: lmultinv
     procedure(adjointactioninterface), deferred :: adjointaction
-    procedure(dump), deferred :: dump
     procedure(dealloc), deferred :: dealloc
     end type ContainerElementBase
 
@@ -104,16 +103,6 @@ module ContainerElementBase_mod
          Integer, intent(in) :: t
       end subroutine
 
-    !--------------------------------------------------------------------
-    !> @brief 
-    !> This dumps the content to the screen.
-    !
-    !> @param[in] this
-    !--------------------------------------------------------------------
-      subroutine dump(this)
-         import ContainerElementBase
-         class(ContainerElementBase), intent(in) :: this
-      end subroutine
       
     !--------------------------------------------------------------------
     !> @brief 

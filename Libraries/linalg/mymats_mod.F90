@@ -961,8 +961,7 @@
         !You now want to UDV TMP.
         INFO = 0
 
-        ! Query optimal work space. Old style NAG routines use the previously allocated work array
-#if !defined(OLDNAG)
+        ! Query optimal work space.
 #if defined(QRREF)
         CALL ZGEQRF_REF(LQ, NE, TMP, LQ, TAU, WORK, -1, INFO)
 #else
@@ -971,14 +970,11 @@
         LWORK = INT(DBLE(WORK(1)))
         DEALLOCATE(WORK)
         ALLOCATE(WORK(LWORK))
-#endif
 
 #if defined(QRREF)
         CALL ZGEQRF_REF(LQ, NE, TMP, LQ, TAU, WORK, LWORK, INFO)
-#elif !defined(OLDNAG)
-        CALL la_zgeqrf(LQ, NE, TMP, LQ, TAU, WORK, LWORK, INFO)
 #else
-        CALL F01RCF(LQ,NE,TMP,LQ,TAU,INFO)
+        CALL la_zgeqrf(LQ, NE, TMP, LQ, TAU, WORK, LWORK, INFO)
 #endif
         CALL la_zlacpy('U', NE, NE, TMP, LQ, V, Size(V,1))
 
@@ -992,11 +988,8 @@
 ! We assume that ZUNGQR and ZGEQRF can work on the same work array.
 #if defined(QRREF)
         CALL ZUNGQR_REF(LQ, NE, NE, TMP, LQ, TAU, WORK, LWORK, INFO)
-#elif !defined(OLDNAG)
-        CALL la_zungqr(LQ, NE, NE, TMP, LQ, TAU, WORK, LWORK, INFO)
 #else
-        CALL F01REF('Separate', LQ,NE, NE, TMP, &
-            & LQ, TAU, WORK, INFO)
+        CALL la_zungqr(LQ, NE, NE, TMP, LQ, TAU, WORK, LWORK, INFO)
 #endif
         CALL la_zlacpy('A', LQ, NE, TMP, LQ, U, Size(U,1))
         DEALLOCATE(TAU, TMP, WORK)
@@ -1074,8 +1067,7 @@
         !You now want to UDV TMP. Nag routines.
         INFO = 0
 
-        ! Query optimal work space. Old style NAG routines use the previously allocated work array
-#if !defined(OLDNAG)
+        ! Query optimal work space.
 #if defined(QRREF)
         CALL ZGEQRF_REF(LQ, NE, TMP, LQ, TAU, WORK, -1, INFO)
 #else
@@ -1084,13 +1076,10 @@
         LWORK = INT(DBLE(WORK(1)))
         DEALLOCATE(WORK)
         ALLOCATE(WORK(LWORK))
-#endif
 #if defined(QRREF)
         CALL ZGEQRF_REF(LQ, NE, TMP, LQ, TAU, WORK, LWORK, INFO)
-#elif !defined(OLDNAG)
-        CALL la_zgeqrf(LQ, NE, TMP, LQ, TAU, WORK, LWORK, INFO)
 #else
-        CALL F01RCF(LQ,NE,TMP,LQ,TAU,INFO)
+        CALL la_zgeqrf(LQ, NE, TMP, LQ, TAU, WORK, LWORK, INFO)
 #endif
         call la_zlacpy('U', NE, NE, TMP, LQ, V, LDV)
         DETV = 1.D0
@@ -1102,11 +1091,8 @@
 ! We assume that ZUNGQR and ZGEQRF can work on the same work array.
 #if defined(QRREF)
         CALL ZUNGQR_REF(LQ, NE, NE, TMP, LQ, TAU, WORK, LWORK, INFO)
-#elif !defined(OLDNAG)
-        CALL la_zungqr(LQ, NE, NE, TMP, LQ, TAU, WORK, LWORK, INFO)
 #else
-        CALL F01REF('Separate', LQ,NE, NE, TMP, &
-            & LQ, TAU, WORK, INFO)
+        CALL la_zungqr(LQ, NE, NE, TMP, LQ, TAU, WORK, LWORK, INFO)
 #endif
         call la_zlacpy('A', LQ, NE, TMP, LQ, U, LDU)
         DEALLOCATE(WORK, TAU, TMP)
