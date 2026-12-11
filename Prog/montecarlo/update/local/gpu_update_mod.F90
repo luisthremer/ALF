@@ -633,6 +633,14 @@ Contains
     if (lr) lr = gpu_lr_site_ok(n_op)
     lrf = lr .and. gpu_lr_fast()
     lrg = (.not. lr) .and. (.not. glob_std) .and. gpu_lr_gen_ok(n_op)    ! P2.6.1: delayed general vertex (G = G0 - X Y^T kept)
+    if (lrg) then
+       ! the delayed general decision needs every computed flavour general (rank > 1 or N > 1); a rank-1 N = 1 vertex
+       ! (e.g. continuous HS, type > 2) reads / writes raw G_d, which must be current: flush (issue #224)
+       do nf_eff = 1, N_FL_eff
+          nf = Calc_Fl_map(nf_eff)
+          if (.not. (Op_V(n_op,nf)%N_non_zero > 1 .or. (Op_V(n_op,nf)%N_non_zero == 1 .and. Op_V(n_op,nf)%N > 1))) lrg = .false.
+       enddo
+    endif
     if (.not. (lr .or. lrg)) call gpu_lr_flush_all(2)   ! standard update of this site: G_d must be current
     if (.not. nsigma_new_made) then
        Call nsigma_new%make(1,1)
