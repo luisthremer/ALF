@@ -1333,7 +1333,7 @@ Contains
   Subroutine gpu_get_udv(walker)
     Implicit none
     Type (qmc_walker_t), intent(inout) :: walker
-    Integer :: nfe, n
+    Integer :: nfe, n, nc
     Call need_active('gpu_get_udv')
     Call check_udv_layout(walker)
     ! Device -> host: the CPU path (storage exchange, Tau_m, ...) reads the stacks of the walker.
@@ -1349,25 +1349,27 @@ Contains
     call Sync_to_host('UDV stacks, download to the walker', size(udw_D), udw_D)
 #endif
     do nfe = 1, g_NFLeff
+       ! same layout as gpu_put_udv: nc columns of U (N_part in the projector code), V only where the walker has one
+       nc = size(walker%udvl(nfe)%U, 2)
        do n = 1, g_NSTM
-          walker%udvst(n,nfe)%U = udv_U(:,:,n,nfe)
-          walker%udvst(n,nfe)%V = udv_V(:,:,n,nfe)
+          walker%udvst(n,nfe)%U = udv_U(:,1:nc,n,nfe)
+          if (allocated(walker%udvst(n,nfe)%V)) walker%udvst(n,nfe)%V = udv_V(:,:,n,nfe)
 #if defined(STABLOG)
-          walker%udvst(n,nfe)%L = udv_L(:,n,nfe)
+          walker%udvst(n,nfe)%L = udv_L(1:nc,n,nfe)
 #else
-          walker%udvst(n,nfe)%D = udv_D(:,n,nfe)
+          walker%udvst(n,nfe)%D = udv_D(1:nc,n,nfe)
 #endif
        enddo
-       walker%udvl(nfe)%U = udw_U(:,:,1,nfe)
-       walker%udvl(nfe)%V = udw_V(:,:,1,nfe)
-       walker%udvr(nfe)%U = udw_U(:,:,2,nfe)
-       walker%udvr(nfe)%V = udw_V(:,:,2,nfe)
+       walker%udvl(nfe)%U = udw_U(:,1:nc,1,nfe)
+       if (allocated(walker%udvl(nfe)%V)) walker%udvl(nfe)%V = udw_V(:,:,1,nfe)
+       walker%udvr(nfe)%U = udw_U(:,1:nc,2,nfe)
+       if (allocated(walker%udvr(nfe)%V)) walker%udvr(nfe)%V = udw_V(:,:,2,nfe)
 #if defined(STABLOG)
-       walker%udvl(nfe)%L = udw_L(:,1,nfe)
-       walker%udvr(nfe)%L = udw_L(:,2,nfe)
+       walker%udvl(nfe)%L = udw_L(1:nc,1,nfe)
+       walker%udvr(nfe)%L = udw_L(1:nc,2,nfe)
 #else
-       walker%udvl(nfe)%D = udw_D(:,1,nfe)
-       walker%udvr(nfe)%D = udw_D(:,2,nfe)
+       walker%udvl(nfe)%D = udw_D(1:nc,1,nfe)
+       walker%udvr(nfe)%D = udw_D(1:nc,2,nfe)
 #endif
     enddo
   End Subroutine gpu_get_udv

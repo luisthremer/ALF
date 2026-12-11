@@ -6,6 +6,7 @@
 !                     self-test (flat hopping and Op_V tables against Hop_mod_* and Op_mmultL/R/Wrapup/Wrapdo, walker
 !                     pack/unpack, device kernel).  'dense': Checkerboard = .F. (one 16 x 16 hopping element).
 !   roundtrip         bitwise round trip walker -> mirror -> walker of GR, udvst, udvl and udvr (D, or L with STABLOG)
+!   roundtrip_proj    the same with the projector layout: U with N_part = Ndim/2 columns, D or L of length N_part, no V
 !   inactive <text>   the set-up must leave the GPU path inactive, with a reason that contains <text>
 !   refusals          gpu_supported refuses each runtime-detectable unsupported option, with the right reason
 !   plain             set-up only (used for the cases where the set-up has to stop the run)
@@ -68,6 +69,15 @@ Program Test_gpu_state
      Call Setup_gpu(walker, 'info')
      Call check(gpu_active, 'mirror active')
      Call test_roundtrip()
+     Call Finalize_gpu()
+     Call Walker_dealloc(walker)
+  Case ('roundtrip_proj')
+     Call setup_model_for_run(.true., N_op, .true.)
+     Call Walker_layout(walker, Ltrot, get_Nwrap())
+     Call Walker_alloc(walker)
+     Call Setup_gpu(walker, 'info')
+     Call check(gpu_active, 'mirror active')
+     Call test_roundtrip(Ndim/2)
      Call Finalize_gpu()
      Call Walker_dealloc(walker)
   Case ('inactive')
@@ -211,7 +221,7 @@ contains
     Integer(int64), intent(inout) :: s
     Integer :: i
     Call rand_mat(u%U, s)
-    Call rand_mat(u%V, s)
+    If (allocated(u%V)) Call rand_mat(u%V, s)
 #if defined(STABLOG)
     Do i = 1, size(u%L)
        u%L(i) = rnd(s)
@@ -228,7 +238,12 @@ contains
     Type (UDV_State), intent(in) :: a, b
     n_diff = 0
     If (.not. same_bits_c(size(a%U), a%U, b%U)) n_diff = n_diff + 1
-    If (.not. same_bits_c(size(a%V), a%V, b%V)) n_diff = n_diff + 1
+    If (allocated(a%V) .neqv. allocated(b%V)) then
+       n_diff = n_diff + 1
+    elseif (allocated(a%V)) then
+       If (.not. same_bits_c(size(a%V), a%V, b%V)) n_diff = n_diff + 1
+    endif
+    If (any(shape(a%U) /= shape(b%U))) n_diff = n_diff + 1
 #if defined(STABLOG)
     If (.not. same_bits(size(a%L), a%L, b%L)) n_diff = n_diff + 1
 #else
@@ -237,17 +252,33 @@ contains
   end Function n_diff
 
   !> walker -> mirror -> walker, bit for bit.  The reference walker has the same shapes as the real one.
-  Subroutine test_roundtrip()
+  !> n_part > 0: projector layout (U with n_part columns, D/L of length n_part, V not allocated); 0: finite temperature.
+  Subroutine test_roundtrip(n_part)
+    Integer, intent(in), optional :: n_part
     Type (qmc_walker_t) :: ref
-    Integer :: nf, nfe, n, nbad_g, nbad_udv
+    Integer :: nf, nfe, n, nbad_g, nbad_udv, np
+    np = 0
+    If (present(n_part)) np = n_part
     Allocate(ref%GR(Ndim,Ndim,N_FL), ref%udvl(N_FL_eff), ref%udvr(N_FL_eff), ref%udvst(walker%NSTM,N_FL_eff))
     ref%NSTM = walker%NSTM
     Do nfe = 1, N_FL_eff
-       Call ref%udvl(nfe)%alloc(Ndim)
-       Call ref%udvr(nfe)%alloc(Ndim)
-       Do n = 1, walker%NSTM
-          Call ref%udvst(n,nfe)%alloc(Ndim)
-       Enddo
+       If (np > 0) then
+          ! the walker becomes a projector walker too (same shapes as Walker_alloc gives with Projector = .T.)
+          Call walker%udvl(nfe)%dealloc; Call walker%udvl(nfe)%alloc(Ndim, np)
+          Call walker%udvr(nfe)%dealloc; Call walker%udvr(nfe)%alloc(Ndim, np)
+          Call ref%udvl(nfe)%alloc(Ndim, np)
+          Call ref%udvr(nfe)%alloc(Ndim, np)
+          Do n = 1, walker%NSTM
+             Call walker%udvst(n,nfe)%dealloc; Call walker%udvst(n,nfe)%alloc(Ndim, np)
+             Call ref%udvst(n,nfe)%alloc(Ndim, np)
+          Enddo
+       else
+          Call ref%udvl(nfe)%alloc(Ndim)
+          Call ref%udvr(nfe)%alloc(Ndim)
+          Do n = 1, walker%NSTM
+             Call ref%udvst(n,nfe)%alloc(Ndim)
+          Enddo
+       endif
     Enddo
     Call fill(ref, 20251126_int64)
     Call fill(walker, 20251126_int64)
@@ -267,7 +298,7 @@ contains
        nbad_udv = nbad_udv + n_diff(walker%udvl(nfe), ref%udvl(nfe)) + n_diff(walker%udvr(nfe), ref%udvr(nfe))
     Enddo
     Call check(nbad_g == 0, 'GR round trip is bitwise')
-    Call check(nbad_udv == 0, 'udvst, udvl, udvr round trip is bitwise')
+    Call check(nbad_udv == 0, 'udvst, udvl, udvr round trip is bitwise (shapes and V allocation unchanged)')
     Write(*,'(A,I0,A,I0,A,I0,A,I0)') ' round trip: Ndim ', Ndim, ', N_FL_eff ', N_FL_eff, ', NSTM ', walker%NSTM, &
          & ', mismatching arrays: GR ', nbad_g
     Write(*,'(A,I0)') ' round trip: mismatching UDV arrays ', nbad_udv
