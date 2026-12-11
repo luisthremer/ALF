@@ -667,3 +667,12 @@ if(NOT "${FLAG_LIST}" MATCHES "-D(MPI|TEMPERING)")
   add_test(NAME 55-wf-overlap-control COMMAND 55-wf-overlap control)
   set_tests_properties(55-wf-overlap 55-wf-overlap-control PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=1" TIMEOUT 300)
 endif()
+
+# T44-3 (KNOWN_ISSUES.md, #84): Spin_Peierls with SU(2) symmetry runs only with N_FL = 1, N_SUN = 2; every other combination
+# stops at start-up. Serial, non-HDF5 builds without STAB1/STAB2/STAB3 only (as h2-large-beta: the plain ALF.out).
+if(PYTHON_EXECUTABLE_H2 AND NOT "${FLAG_LIST}" MATCHES "-D(MPI|TEMPERING|PARALLEL_PARAMS|HDF5|STAB1|STAB2|STAB3)")
+  add_test(NAME spin-peierls-param-check COMMAND ${PYTHON_EXECUTABLE_H2} ${CMAKE_CURRENT_SOURCE_DIR}/spin_peierls_param_check.py
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/ALF.out ${CMAKE_CURRENT_SOURCE_DIR}/../../Scripts_and_Parameters_files/Start)
+  set_tests_properties(spin-peierls-param-check PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=1" TIMEOUT 300
+    PASS_REGULAR_EXPRESSION "PASS: Spin_Peierls parameter check")
+endif()

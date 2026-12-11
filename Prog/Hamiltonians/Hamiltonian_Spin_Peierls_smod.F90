@@ -284,13 +284,13 @@
           endif
           
           If  ( Ham_h <=  Eps_small )  SU2_Symm = .true.
-          If (SU2_Symm   .and. N_FL  .ne. 1 .and.  N_SUN .ne. 2 )  then  
+          If (SU2_Symm   .and. (N_FL  .ne. 1 .or.  N_SUN .ne. 2) )  then  
              write(error_unit,*)   " SU(2)  symmetry is present    "
              write(error_unit,*)   " N_FL   has  to be  equal  to 1 "
              write(error_unit,*)   " N_SUN  has  to be  equal  to 2 "
              CALL Terminate_on_error(ERROR_HAMILTONIAN,__FILE__,__LINE__)
           endif
-          If (.not. SU2_Symm   .and. N_FL  .ne. 2 .and.  N_SUN .ne. 1 )  then  
+          If (.not. SU2_Symm   .and. (N_FL  .ne. 2 .or.  N_SUN .ne. 1) )  then  
              write(error_unit,*)   " SU(2)  symmetry is not  present    "
              write(error_unit,*)   " N_FL   has  to be  equal  to 2 "
              write(error_unit,*)   " N_SUN  has  to be  equal  to 1 "
