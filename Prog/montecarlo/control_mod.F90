@@ -96,6 +96,16 @@ module Control
     
     Contains
 
+    !> num/den, or 0 if den <= 0 (no accepted move on this rank: avoids 0/0 = NaN in the info file).
+    Pure Function Control_mean_per_move(num, den) result(res)
+      Implicit none
+      Real    (Kind=Kind(0.d0)), intent(in) :: num
+      Integer (Kind=Kind(0.d0)), intent(in) :: den
+      Real    (Kind=Kind(0.d0)) :: res
+      res = 0.d0
+      if (den > 0) res = num / dble(den)
+    end Function Control_mean_per_move
+
 !--------------------------------------------------------------------
 !> @brief
 !> Sets the abort threshold of Control_PrecisionG (Unstable_threshold of &VAR_QMC; default 10).
@@ -699,7 +709,7 @@ module Control
         IF (NC_Glob_up    > 0 )  then
           ACC_Glob    = dble(ACC_Glob_up)/dble(NC_Glob_up)
           size_clust_Glob     = size_clust_Glob_up     / dble( NC_Glob_up)
-          size_clust_Glob_ACC = size_clust_Glob_ACC_up / dble(ACC_Glob_up)
+          size_clust_Glob_ACC = Control_mean_per_move(size_clust_Glob_ACC_up, ACC_Glob_up)
         endif
         ACC_HMC = 0.d0
         IF (NC_HMC_up    > 0 )  then

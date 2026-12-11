@@ -412,6 +412,16 @@ else()
   set_tests_properties(76-global-tau-threshold PROPERTIES PASS_REGULAR_EXPRESSION "PASS: 76-global-tau-threshold"
     FAIL_REGULAR_EXPRESSION "FAIL" TIMEOUT 60)
 
+  # #175 (Obs_Latt0 normalisation overflow), #186 (NaN cluster size)
+  add_executable(78-numerics-guards 78-numerics-guards.F90)
+  target_compile_options(78-numerics-guards PRIVATE ${FLAG_LIST})
+  target_include_directories(78-numerics-guards PRIVATE "${PROG_DIR}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+  target_link_libraries(78-numerics-guards ${prog_objects} ${LIB_LIST})
+  add_test(NAME 78-numerics-guards COMMAND 78-numerics-guards)   # no MPI call (as 67)
+  set_tests_properties(78-numerics-guards PROPERTIES PASS_REGULAR_EXPRESSION "PASS: 78-numerics-guards"
+    FAIL_REGULAR_EXPRESSION "FAIL" TIMEOUT 60)
+
   # Terminate_on_error flushes stdout/stderr before MPI_ABORT (KNOWN_ISSUES.md, CI1).
   add_executable(63-terminate-flush 63-terminate-flush.F90)
   target_compile_options(63-terminate-flush PRIVATE ${FLAG_LIST})
