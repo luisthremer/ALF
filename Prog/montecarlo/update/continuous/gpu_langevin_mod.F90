@@ -315,13 +315,15 @@ Contains
 !> are those of gpu_nd_wrap_seg, k_force_z and k_force_f, so the forces are the same bit for bit.
   Subroutine k_lg_wrap_seg(G, ld, nf, nt, n1, n2, ty2, nsun, last)
     Implicit none
+    Integer :: ser_i
     Integer, intent(in) :: ld, nf, nt, n1, n2, nsun
     Logical, intent(in) :: ty2, last
     Complex (Kind=Kind(0.d0)), intent(inout) :: G(ld,Ndim)
     Integer :: j, n, i, nsz, po, oo, ldm, nop, ldn, ldg, nfl, nd, nopf
     Complex (Kind=Kind(0.d0)) :: z, z1, f
     ldm = size(V_meta,1); nop = size(V_meta,2); ldn = size(nsigma_d,1); ldg = size(V_g,1); nfl = N_FL; nd = Ndim; nopf = lg_nop
-    !$omp target
+    !$omp target teams distribute parallel do num_teams(1) thread_limit(1)
+    do ser_i = 1, 1
     do j = 1, nd
        do n = n1, n2
           call nd_cols_d(G, ld, j, n, nf, nt, 4, -1, ldm, nop, ldn, ldg, V_meta, V_type, V_g, V_E, V_phi4, nsigma_d, &
@@ -373,7 +375,7 @@ Contains
           lg_F(n,nt) = f
        enddo
     endif
-    !$omp end target
+    enddo
   end subroutine k_lg_wrap_seg
 
 !--------------------------------------------------------------------

@@ -455,6 +455,7 @@ Contains
 !> k_ident, k_set_one, k_setD / k_setL).
   Subroutine k_udv_reset(n, U, V, det, S)
     Implicit none
+    Integer :: ser_i
     Integer, intent(in) :: n
     Complex (Kind=Kind(0.d0)), intent(inout) :: U(n,n), V(n,n), det(1)
 #if defined(STABLOG)
@@ -463,7 +464,8 @@ Contains
     Complex (Kind=Kind(0.d0)), intent(inout) :: S(n)
 #endif
     Integer :: i, j
-    !$omp target
+    !$omp target teams distribute parallel do num_teams(1) thread_limit(1)
+    do ser_i = 1, 1
     do j = 1, n
        do i = 1, n
           if (i == j) then
@@ -481,12 +483,13 @@ Contains
        S(i) = z1
 #endif
     enddo
-    !$omp end target
+    enddo
   end subroutine k_udv_reset
 
 !> Ticket #154 (fuse_stab): one UDV slot copied to another (U, V, det, D or L) in one serial region (four k_copy_c / k_copy_r).
   Subroutine k_udv_copy(n, Ua, Va, da, Sa, Ub, Vb, db, Sb)
     Implicit none
+    Integer :: ser_i
     Integer, intent(in) :: n
     Complex (Kind=Kind(0.d0)), intent(in) :: Ua(n,n), Va(n,n), da(1)
     Complex (Kind=Kind(0.d0)), intent(inout) :: Ub(n,n), Vb(n,n), db(1)
@@ -498,7 +501,8 @@ Contains
     Complex (Kind=Kind(0.d0)), intent(inout) :: Sb(n)
 #endif
     Integer :: i, j
-    !$omp target
+    !$omp target teams distribute parallel do num_teams(1) thread_limit(1)
+    do ser_i = 1, 1
     do j = 1, n
        do i = 1, n
           Ub(i,j) = Ua(i,j); Vb(i,j) = Va(i,j)
@@ -508,7 +512,7 @@ Contains
     do i = 1, n
        Sb(i) = Sa(i)
     enddo
-    !$omp end target
+    enddo
   end subroutine k_udv_copy
 
   Subroutine k_copy_r(nel, a, b)
@@ -1194,6 +1198,7 @@ Contains
   ! gpu_stab_bgs guard: r(8) = max_ij |G(i,j) - delta_ij| over the finite entries, r(9) = number of NaN or Inf entries of G
   Subroutine k_orth(n, G, ld, r)
     Implicit none
+    Integer :: ser_i
     Integer, intent(in) :: n, ld
     Complex (Kind=Kind(0.d0)), intent(in) :: G(ld,n)
     Real (Kind=Kind(0.d0)), intent(inout) :: r(16)
@@ -1214,34 +1219,39 @@ Contains
           endif
        enddo
     enddo
-    !$omp target
+    !$omp target teams distribute parallel do num_teams(1) thread_limit(1)
+    do ser_i = 1, 1
     r(8) = xm
     r(9) = real(nn, kind(0.d0))
-    !$omp end target
+    enddo
   end subroutine k_orth
 
   ! gpu_stab_bgs_cgr: cs(3) = cs(3) * cs(4) (nvar 1) or cs(3) * conj(cs(4)) (nvar 2): the CGR phase with det(Q) from the LU
   ! (k_cgr_phase ran with tau = 0; for nvar 2 the QR is of T^dagger, conjugated as in k_cgr_phase)
   Subroutine k_mul_cgr_det(cs, nvar)
     Implicit none
+    Integer :: ser_i
     Complex (Kind=Kind(0.d0)), intent(inout) :: cs(8)
     Integer, intent(in) :: nvar
-    !$omp target
+    !$omp target teams distribute parallel do num_teams(1) thread_limit(1)
+    do ser_i = 1, 1
     if (nvar == 1) then
        cs(3) = cs(3)*cs(4)
     else
        cs(3) = cs(3)*conjg(cs(4))
     endif
-    !$omp end target
+    enddo
   end subroutine k_mul_cgr_det
 
   ! gpu_stab_bgs: cs(6) = cs(6) * cs(4) (det(U_new) = det(Q) * Phase; k_phase ran with tau = 0, cs(4) = det(Q)/|det Q| by LU)
   Subroutine k_mul_det(cs)
     Implicit none
+    Integer :: ser_i
     Complex (Kind=Kind(0.d0)), intent(inout) :: cs(8)
-    !$omp target
+    !$omp target teams distribute parallel do num_teams(1) thread_limit(1)
+    do ser_i = 1, 1
     cs(6) = cs(6)*cs(4)
-    !$omp end target
+    enddo
   end subroutine k_mul_det
 
   !> Stops the run after a failed LAPACK call of the stabilisation
@@ -1340,6 +1350,7 @@ Contains
 !> k_perm_cols side L), k_triu (R into sA) and k_ident (sC).  Same element operations in the same order as the kernels.
   Subroutine k_dec_mid(n, U, V, D, sgn, rside, cs, tau, ipvt, R, W, Q)
     Implicit none
+    Integer :: ser_i
     Integer, intent(in) :: n, sgn
     Logical, intent(in) :: rside
     Integer, intent(in) :: ipvt(n)
@@ -1347,7 +1358,8 @@ Contains
     Complex (Kind=Kind(0.d0)), intent(in) :: V(n,n), tau(n)
     Integer :: i, j
     Complex (Kind=Kind(0.d0)) :: ph, dq
-    !$omp target
+    !$omp target teams distribute parallel do num_teams(1) thread_limit(1)
+    do ser_i = 1, 1
     do i = 1, n
        D(i) = cmplx(abs(U(i,i)), 0.d0, kind(0.d0))
     enddo
@@ -1393,7 +1405,7 @@ Contains
           endif
        enddo
     enddo
-    !$omp end target
+    enddo
   end subroutine k_dec_mid
 
 !> Ticket #154: the tail of dev_decompose and decompose_slot in one serial target region: U = Q (k_copy_c), first column of
@@ -1401,13 +1413,15 @@ Contains
 !> control) and det(U) = cs(6) of the slot.
   Subroutine k_dec_tail(n, Q, U, cs, D, det, r, flt)
     Implicit none
+    Integer :: ser_i
     Integer, intent(in) :: n, flt
     Complex (Kind=Kind(0.d0)), intent(in) :: Q(n,n), cs(8), D(n)
     Complex (Kind=Kind(0.d0)), intent(inout) :: U(n,n), det(1)
     Real (Kind=Kind(0.d0)), intent(inout) :: r(16)
     Integer :: i, j, nn
     Real (Kind=Kind(0.d0)) :: a, b
-    !$omp target
+    !$omp target teams distribute parallel do num_teams(1) thread_limit(1)
+    do ser_i = 1, 1
     do j = 1, n
        do i = 1, n
           U(i,j) = Q(i,j)
@@ -1426,7 +1440,7 @@ Contains
     r(2) = real(D(1))
     r(3) = real(D(n))
     det(1) = cs(6)
-    !$omp end target
+    enddo
   end subroutine k_dec_tail
 
 !====================================================================
@@ -1940,6 +1954,7 @@ Contains
 !--------------------------------------------------------------------
   Subroutine k_det_phase(n, A, lda, ipiv, cs)
     Implicit none
+    Integer :: ser_i
     Integer, intent(in) :: n, lda
     Complex (Kind=Kind(0.d0)), intent(in) :: A(lda,n)
     Integer, intent(in) :: ipiv(n)
@@ -1952,7 +1967,8 @@ Contains
        call kn_det_phase(n, lda, A, ipiv, cs)
        return
     endif
-    !$omp target
+    !$omp target teams distribute parallel do num_teams(1) thread_limit(1)
+    do ser_i = 1, 1
     raw = cmplx(1.d0, 0.d0, kind(0.d0))
     p = cmplx(1.d0, 0.d0, kind(0.d0))
     sg = 1
@@ -1974,7 +1990,7 @@ Contains
     if (zero) p = cmplx(0.d0, 0.d0, kind(0.d0))
     cs(4) = p
     cs(5) = raw
-    !$omp end target
+    enddo
   end subroutine k_det_phase
 
 !--------------------------------------------------------------------
@@ -2035,13 +2051,15 @@ Contains
   !> The raw product of the R_ii is never formed (it under/overflows for large N).  A zero R_ii gives d = 0.  Serial loop on the device.
   Subroutine k_det_qr(n, A, lda, tau, d)
     Implicit none
+    Integer :: ser_i
     Integer, intent(in) :: n, lda
     Complex (Kind=Kind(0.d0)), intent(in) :: A(lda,n), tau(n)
     Complex (Kind=Kind(0.d0)), intent(inout) :: d(1:1)
     Complex (Kind=Kind(0.d0)) :: p
     Real (Kind=Kind(0.d0)) :: amod
     Integer :: i
-    !$omp target
+    !$omp target teams distribute parallel do num_teams(1) thread_limit(1)
+    do ser_i = 1, 1
     p = cmplx(1.d0, 0.d0, kind(0.d0))
     do i = 1, n
        amod = abs(A(i,i))
@@ -2052,23 +2070,25 @@ Contains
        endif
     enddo
     d(1) = p
-    !$omp end target
+    enddo
   end subroutine k_det_qr
 
   !> cs(7) = conj(det)/|det| with det = det(U_R^dagger U_L) = conj(dR) dL, the tracked dets dw(1) = U_L, dw(2) = U_R (one tracked CGR
   !> phase, no LU).  bad = 1: fault injection (ALF_GPU_FAULT_STAB=det, the sign of the phase is flipped).
   Subroutine k_det_phase_u(dw, cs, bad)
     Implicit none
+    Integer :: ser_i
     Complex (Kind=Kind(0.d0)), intent(in) :: dw(2)
     Complex (Kind=Kind(0.d0)), intent(inout) :: cs(8)
     Integer, intent(in) :: bad
     Complex (Kind=Kind(0.d0)) :: det
-    !$omp target
+    !$omp target teams distribute parallel do num_teams(1) thread_limit(1)
+    do ser_i = 1, 1
     det = conjg(conjg(dw(2))*dw(1))
     det = det/abs(det)
     if (bad == 1) det = -det
     cs(7) = det
-    !$omp end target
+    enddo
   end subroutine k_det_phase_u
 
 !--------------------------------------------------------------------
@@ -2321,6 +2341,7 @@ Contains
   ! cs(6) = det(U_new) = prod_i det(H_i) * cs(1): U_new = Q diag(Phase,1,..,1) with Q = H_1 ... H_n (tau = the QR reflector scalars)
   Subroutine k_phase(n, U, ld, sgn, cj, cs, tau)
     Implicit none
+    Integer :: ser_i
     Integer, intent(in) :: n, ld, sgn
     Logical, intent(in) :: cj
     Complex (Kind=Kind(0.d0)), intent(in) :: U(ld,n), tau(n)
@@ -2331,7 +2352,8 @@ Contains
        call kn_phase(n, ld, U, sgn, cj, tau, cs)
        return
     endif
-    !$omp target
+    !$omp target teams distribute parallel do num_teams(1) thread_limit(1)
+    do ser_i = 1, 1
     ph = cmplx(1.d0, 0.d0, kind(0.d0))
     dq = cmplx(1.d0, 0.d0, kind(0.d0))
     do i = 1, n
@@ -2343,7 +2365,7 @@ Contains
     cs(1) = ph
     cs(2) = cmplx(1.d0, 0.d0, kind(0.d0)) / ph
     cs(6) = dq*ph
-    !$omp end target
+    enddo
   end subroutine k_phase
 
   ! U(1,j) = cs(2) * U(1,j)   (ZSCAL of the first row of R with 1/Phase)
@@ -2509,12 +2531,14 @@ Contains
 !> for nvar = 2, Tc = T^dagger (k_ct).  Same element operations in the same order as the kernels.
   Subroutine k_cgr_pre(n, T, R, Dr, Dl, dw, cs, bad, nvar, Tc)
     Implicit none
+    Integer :: ser_i
     Integer, intent(in) :: n, bad, nvar
     Complex (Kind=Kind(0.d0)), intent(inout) :: T(n,n), cs(8), Tc(n,n)
     Complex (Kind=Kind(0.d0)), intent(in) :: R(n,n), Dr(n), Dl(n), dw(2)
     Integer :: i, j
     Complex (Kind=Kind(0.d0)) :: det
-    !$omp target
+    !$omp target teams distribute parallel do num_teams(1) thread_limit(1)
+    do ser_i = 1, 1
     do j = 1, n
        do i = 1, n
           T(i,j) = Dr(i) * T(i,j) * Dl(j)
@@ -2532,7 +2556,7 @@ Contains
           enddo
        enddo
     endif
-    !$omp end target
+    enddo
   end subroutine k_cgr_pre
 #endif
 
@@ -2541,6 +2565,7 @@ Contains
 !> (nvar 2, k_copy_c of U_L).
   Subroutine k_cgr_mid(n, T, Dl, tau, cs, nvar, sgn, bad, ph0, dev, Us, B)
     Implicit none
+    Integer :: ser_i
     Integer, intent(in) :: n, nvar, sgn, bad, dev
     Complex (Kind=Kind(0.d0)), intent(inout) :: T(n,n), Dl(n), cs(8), B(n,n)
     Complex (Kind=Kind(0.d0)), intent(in) :: tau(n), Us(n,n)
@@ -2549,7 +2574,8 @@ Contains
     Real (Kind=Kind(0.d0)) :: x
     Integer :: i, j
     ! map(to:) of ph0: as k_cgr_phase (KNOWN_ISSUES G5)
-    !$omp target map(to: ph0)
+    !$omp target teams distribute parallel do num_teams(1) thread_limit(1) map(to: ph0)
+    do ser_i = 1, 1
     do i = 1, n
        Dl(i) = cmplx(abs(T(i,i)), 0.d0, kind(0.d0))
     enddo
@@ -2589,7 +2615,7 @@ Contains
           endif
        enddo
     enddo
-    !$omp end target
+    enddo
   end subroutine k_cgr_mid
 
 !> Ticket #154 (fuse_stab): the end of gpu_stab_cgr (lazy, with precision check) in one serial region: Gd = Gn, then the
@@ -2597,6 +2623,7 @@ Contains
 !> r(6), r(7) the non-finite entries of Gn, Gt).
   Subroutine k_cgr_end(n, Gn, Gd, Gt, r, pw)
     Implicit none
+    Integer :: ser_i
     Integer, intent(in) :: n
     Complex (Kind=Kind(0.d0)), intent(in) :: Gn(n,n), Gt(n,n)
     Complex (Kind=Kind(0.d0)), intent(inout) :: Gd(n,n)
@@ -2604,7 +2631,8 @@ Contains
     Integer :: i, j, na, nb
     Real (Kind=Kind(0.d0)) :: xm, xs, d, cs
     Logical :: fa, fb
-    !$omp target
+    !$omp target teams distribute parallel do num_teams(1) thread_limit(1)
+    do ser_i = 1, 1
     do j = 1, n
        do i = 1, n
           Gd(i,j) = Gn(i,j)
@@ -2634,7 +2662,7 @@ Contains
     r(4) = xm
     r(6) = real(na, kind(0.d0))
     r(7) = real(nb, kind(0.d0))
-    !$omp end target
+    enddo
   end subroutine k_cgr_end
 
   ! B(i,j) = conjg(A(j,i))
@@ -2858,6 +2886,7 @@ Contains
   ! bad = 1: fault injection (phase sign flipped)
   Subroutine k_cgr_phase(n, T, ld, tau, cs, nvar, sgn, bad, ph0, dev)
     Implicit none
+    Integer :: ser_i
     Integer, intent(in) :: n, ld, nvar, sgn, bad, dev
     Complex (Kind=Kind(0.d0)), intent(in) :: T(ld,n), tau(n)
     Complex (Kind=Kind(0.d0)), intent(inout) :: cs(8)
@@ -2871,7 +2900,8 @@ Contains
     endif
     ! map(to:): nvfortran 25.7 drops the imaginary part of an implicitly firstprivate complex scalar in a serial target region
     ! (KNOWN_ISSUES G5)
-    !$omp target map(to: ph0)
+    !$omp target teams distribute parallel do num_teams(1) thread_limit(1) map(to: ph0)
+    do ser_i = 1, 1
     if (dev == 1) then
        ph = cs(7)
     else
@@ -2894,12 +2924,13 @@ Contains
     enddo
     if (bad == 1) ph = -ph
     cs(3) = ph
-    !$omp end target
+    enddo
   end subroutine k_cgr_phase
 
   ! scale test: r(1) = number of NaN or Inf scales, r(2) = Re D(1), r(3) = Re D(n)
   Subroutine k_testscale(n, D, r)
     Implicit none
+    Integer :: ser_i
     Integer, intent(in) :: n
     Complex (Kind=Kind(0.d0)), intent(in) :: D(n)
     Real (Kind=Kind(0.d0)), intent(inout) :: r(16)
@@ -2916,16 +2947,18 @@ Contains
        if (is_nonfinite(a) .or. is_nonfinite(b)) nn = nn + 1
     enddo
     if (fault == 3) nn = nn + 1                             ! negative control (ALF_GPU_FAULT_STAB=nan)
-    !$omp target
+    !$omp target teams distribute parallel do num_teams(1) thread_limit(1)
+    do ser_i = 1, 1
     r(1) = real(nn, kind(0.d0))
     r(2) = real(D(1))
     r(3) = real(D(n))
-    !$omp end target
+    enddo
   end subroutine k_testscale
 
   ! precision check: r(4) = max |A-B|, r(5) = sum |A-B|, r(6)/r(7) = number of NaN or Inf entries in A / B (not in max/sum)
   Subroutine k_prec(n, A, B, r)
     Implicit none
+    Integer :: ser_i
     Integer, intent(in) :: n
     Complex (Kind=Kind(0.d0)), intent(in) :: A(n,n), B(n,n)
     Real (Kind=Kind(0.d0)), intent(inout) :: r(16)
@@ -2955,18 +2988,20 @@ Contains
        enddo
        st_pw(j) = cs
     enddo
-    !$omp target
+    !$omp target teams distribute parallel do num_teams(1) thread_limit(1)
+    do ser_i = 1, 1
     xs = 0.d0
     do j = 1, n
        xs = xs + st_pw(j)
     enddo
     r(5) = xs
-    !$omp end target
-    !$omp target
+    enddo
+    !$omp target teams distribute parallel do num_teams(1) thread_limit(1)
+    do ser_i = 1, 1
     r(4) = xm
     r(6) = real(na, kind(0.d0))
     r(7) = real(nb, kind(0.d0))
-    !$omp end target
+    enddo
   end subroutine k_prec
 
   ! true for NaN and +-Inf (bit test on the exponent; comparisons are folded away under -ffast-math)
