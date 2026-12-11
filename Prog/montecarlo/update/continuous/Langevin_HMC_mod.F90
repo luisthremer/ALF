@@ -708,7 +708,7 @@
            Phase_array=1.0d0
            Do nf_eff = 1,N_Fl_eff
               nf=Calc_Fl_map(nf_eff)
-              Phase_array(nf) = Phase_det_new(nf)
+              Phase_array(nf) = Phase_det_new(nf_eff)
               Call Op_phase(Phase_array(nf),OP_V,Nsigma,nf)
            Enddo
            if (reconstruction_needed) call ham%weight_reconstruction(Phase_array)

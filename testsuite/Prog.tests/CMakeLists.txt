@@ -213,6 +213,32 @@ else()
     set_tests_properties(36-Ham-smoke-${ham_name} PROPERTIES
       ENVIRONMENT "OMP_NUM_THREADS=1" TIMEOUT 60)
   endforeach()
+  # Issues #223 / #178: Compute_Ratio_Global with flavour reduction (Plain_Vanilla at half filling: N_FL = 2, N_FL_eff = 1); the control moves
+  # the expected value and must be detected
+  add_executable(78-global-nfeff 78-global-nfeff.F90)
+  target_compile_options(78-global-nfeff PRIVATE ${FLAG_LIST})
+  target_include_directories(78-global-nfeff PRIVATE "${PROG_DIR}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+  target_link_libraries(78-global-nfeff ${prog_objects} ${LIB_LIST})
+  foreach(case nominal control)
+    set(run_dir "${CMAKE_CURRENT_BINARY_DIR}/78-global-nfeff.${case}")
+    file(MAKE_DIRECTORY "${run_dir}/Temp_0")
+    if(case STREQUAL "control")
+      set(case_args control)
+    else()
+      set(case_args)
+    endif()
+    if("${FLAG_LIST}" MATCHES "-DMPI")
+      add_test(NAME 78-global-nfeff-${case}
+        COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 1 ${MPIEXEC_PREFLAGS}
+          $<TARGET_FILE:78-global-nfeff> ${MPIEXEC_POSTFLAGS} ${case_args}
+        WORKING_DIRECTORY "${run_dir}")
+    else()
+      add_test(NAME 78-global-nfeff-${case} COMMAND 78-global-nfeff ${case_args} WORKING_DIRECTORY "${run_dir}")
+    endif()
+    set_tests_properties(78-global-nfeff-${case} PROPERTIES PASS_REGULAR_EXPRESSION "PASS: 78-global-nfeff"
+      ENVIRONMENT "OMP_NUM_THREADS=1" TIMEOUT 60)
+  endforeach()
   # T44-3: Spin_Peierls has SU(2) symmetry at Ham_h = 0 (its only supported case) and runs with N_FL = 1, N_SUN = 2
   # only; every other set must be refused at start-up (<N_SUN>:<N_FL>). The valid set must still start.
   foreach(sp_set 2:1:ok 2:2:refuse 1:1:refuse 4:1:refuse 1:2:refuse)
