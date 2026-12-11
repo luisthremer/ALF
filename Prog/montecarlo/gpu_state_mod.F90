@@ -1747,39 +1747,46 @@ Contains
     if (nbad /= 0) call selftest_fail('non-finite value in the mirror')
 
     ! ---- hopping: flat arrays vs Hop_mod routines ----
-    do nf = 1, N_FL
-       do op = 1, 5
-          call rand_mat(M0, s)
-          M1 = M0
-          select case (op)
-          case (1); call Hop_mod_mmthr   (M1, nf, 1)
-          case (2); call Hop_mod_mmthr_m1(M1, nf, 1)
-          case (3); call Hop_mod_mmthl   (M1, nf, 1)
-          case (4); call Hop_mod_mmthlc  (M1, nf, 1)
-          case (5); call Hop_mod_mmthl_m1(M1, nf, 1)
-          end select
-          M2 = M0; call flat_apply(nf, op, M2, 1); dloop(op) = max(dloop(op), rel_diff(M2, M1))
-          M2 = M0; call flat_apply(nf, op, M2, 2); dlib(op)  = max(dlib(op),  rel_diff(M2, M1))
-       enddo
-    enddo
-    ! Symm: Out = e^{-dtau T/2} In e^{dtau T/2} for the calculated flavours
-    allocate(In3(Ndim,Ndim,N_FL), Out3(Ndim,Ndim,N_FL))
-    do nf = 1, N_FL
-       call rand_mat(M0, s); In3(:,:,nf) = M0
-    enddo
-    call Hop_mod_Symm(Out3, In3, 1)
-    do nfe = 1, N_FL_eff
-       nf = Calc_Fl_map(nfe)
-       M2 = In3(:,:,nf); call flat_apply(nf, 6, M2, 1); dloop(6) = max(dloop(6), rel_diff(M2, Out3(:,:,nf)))
-       M2 = In3(:,:,nf); call flat_apply(nf, 6, M2, 2); dlib(6)  = max(dlib(6),  rel_diff(M2, Out3(:,:,nf)))
-    enddo
-    deallocate(In3, Out3)
-    do op = 1, 6
-       write(line,'(A,A,A,ES10.3,A,ES10.3,A,ES8.1)') 'GPU self-test hopping ', opname(op), ' max rel diff: own loops ', &
-            & dloop(op), ', same library routine ', dlib(op), ' (tol ', tol
+    ! the flat per-flavour ranges hold the static elements only; Hop_mod applies the active time-dependent ones too, so the
+    ! comparison would fail falsely. The device path with time-dependent hopping is covered by td_selftest (gpu_wrap_mod).
+    if (td_any) then
+       write(line,'(A)') 'GPU self-test hopping comparison SKIPPED: time-dependent hopping (see wrap self-test)'
        call info_line(line); write(output_unit,'(1X,A)') trim(line)
-       if (.not. (dloop(op) <= tol .and. dlib(op) <= tol)) call selftest_fail('hopping '//trim(opname(op)))
-    enddo
+    else
+       do nf = 1, N_FL
+          do op = 1, 5
+             call rand_mat(M0, s)
+             M1 = M0
+             select case (op)
+             case (1); call Hop_mod_mmthr   (M1, nf, 1)
+             case (2); call Hop_mod_mmthr_m1(M1, nf, 1)
+             case (3); call Hop_mod_mmthl   (M1, nf, 1)
+             case (4); call Hop_mod_mmthlc  (M1, nf, 1)
+             case (5); call Hop_mod_mmthl_m1(M1, nf, 1)
+             end select
+             M2 = M0; call flat_apply(nf, op, M2, 1); dloop(op) = max(dloop(op), rel_diff(M2, M1))
+             M2 = M0; call flat_apply(nf, op, M2, 2); dlib(op)  = max(dlib(op),  rel_diff(M2, M1))
+          enddo
+       enddo
+       ! Symm: Out = e^{-dtau T/2} In e^{dtau T/2} for the calculated flavours
+       allocate(In3(Ndim,Ndim,N_FL), Out3(Ndim,Ndim,N_FL))
+       do nf = 1, N_FL
+          call rand_mat(M0, s); In3(:,:,nf) = M0
+       enddo
+       call Hop_mod_Symm(Out3, In3, 1)
+       do nfe = 1, N_FL_eff
+          nf = Calc_Fl_map(nfe)
+          M2 = In3(:,:,nf); call flat_apply(nf, 6, M2, 1); dloop(6) = max(dloop(6), rel_diff(M2, Out3(:,:,nf)))
+          M2 = In3(:,:,nf); call flat_apply(nf, 6, M2, 2); dlib(6)  = max(dlib(6),  rel_diff(M2, Out3(:,:,nf)))
+       enddo
+       deallocate(In3, Out3)
+       do op = 1, 6
+          write(line,'(A,A,A,ES10.3,A,ES10.3,A,ES8.1)') 'GPU self-test hopping ', opname(op), ' max rel diff: own loops ', &
+               & dloop(op), ', same library routine ', dlib(op), ' (tol ', tol
+          call info_line(line); write(output_unit,'(1X,A)') trim(line)
+          if (.not. (dloop(op) <= tol .and. dlib(op) <= tol)) call selftest_fail('hopping '//trim(opname(op)))
+       enddo
+    endif
 
     ! ---- Op_V: flat table vs Op_mmultL/R ----
     dv = 0.d0; nsp = 0

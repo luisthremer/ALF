@@ -91,7 +91,7 @@ module device_memory_mod
   Public :: X_d, Y_d, gbuf, res2, S_d, M_d, slot_d, M_pk, bsd, bS_d, gbd, cbuf, bsd2, pk_d   ! gpu_lowrank_mod
   Public :: gp_d, gb_d, gw_d, gt_d
   Public :: Dev_map_lowrank, Dev_unmap_lowrank, Dev_map_lowrank_blk, Dev_unmap_lowrank_blk
-  Public :: Dev_map_lowrank_gen, Dev_unmap_lowrank_gen, Dev_map_lowrank_fuse
+  Public :: Dev_map_lowrank_gen, Dev_unmap_lowrank_gen, Dev_map_lowrank_fuse, Dev_unmap_lowrank_fuse
   Public :: vrk, vn, vact, vacc, vpl, vex, vhs, vrw, bv, bS, bsz, ph_d             ! gpu_vxblock_mod
   Public :: Gs, Bm, KA, CT, RT, TC, BR, WM, WI
   Public :: Dev_map_vxblock, Dev_unmap_vxblock, XP, Dev_map_vxhost, Dev_unmap_vxhost
@@ -526,6 +526,12 @@ contains
     !$omp target enter data map(alloc: pk_d)
     !$omp target enter data map(alloc: bsd2)
   end Subroutine Dev_map_lowrank_fuse
+
+  !> @brief Releases the fused-block buffers.
+  Subroutine Dev_unmap_lowrank_fuse()
+    !$omp target exit data map(delete: pk_d)
+    !$omp target exit data map(delete: bsd2)
+  end Subroutine Dev_unmap_lowrank_fuse
 
   !> @brief General vertices of the delayed update (fixed size), copied once.
   Subroutine Dev_map_lowrank_gen()

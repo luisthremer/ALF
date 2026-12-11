@@ -78,7 +78,7 @@ Module gpu_lowrank_mod
   Use linalg_mod, only: la_zgemm
   Use gpu_uprof_mod, only: up_tic, up_toc, UP_SB_BEGIN, UP_SB_END, UP_SB_FLUSH
   Use device_memory_mod, only: Dev_map_lowrank, Dev_map_lowrank_fuse, Dev_map_lowrank_blk, Dev_map_lowrank_gen, &
-       &                       Dev_unmap_lowrank, Dev_unmap_lowrank_blk, Dev_unmap_lowrank_gen, g_d, nsigma_d, scr_c, v_exp, &
+       &                       Dev_unmap_lowrank_fuse, Dev_unmap_lowrank, Dev_unmap_lowrank_blk, Dev_unmap_lowrank_gen, g_d, nsigma_d, scr_c, v_exp, &
        &                       v_meta, v_type, v_nmax, X_d, Y_d, gbuf, res2, S_d, M_d, slot_d, M_pk, gbd, cbuf, bsd, bS_d, &
        &                       bsd2, pk_d, gp_d, gb_d, gw_d, gt_d, Sync_to_device, Sync_to_host, Sync_to_host_r, &
        &                       Sync_to_device_i
@@ -213,6 +213,10 @@ Contains
             & ', fused steps ', n_fused, ', blocks ', n_blocks, ', flushes ', n_flush(3), ' (capacity ', n_flush(1), ', forced ', n_flush(2)
        call info_line(trim(line)//')')
        call Dev_unmap_lowrank(mode == LR_DELAYED)
+       if (allocated(pk_d)) then          ! sycl_blkfuse buffers (mapped by the SYCL backend)
+          call Dev_unmap_lowrank_fuse()
+          deallocate( pk_d, bsd2 )
+       endif
        if (allocated(Gb)) then
           call Dev_unmap_lowrank_blk()
           deallocate( Gb, bidx, bs_h, zab_h, bsd, bS_d, gbd, cbuf )
