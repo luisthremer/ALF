@@ -114,7 +114,7 @@ PLANTS = {
     "nompi-binary": ("stats", "a noMPI binary (build of the mpi label with a noMPI configure line) run with mpiexec "
                      "under the mpi label"),
     "ed-shift-U": ("ed", "the runs use ham_U x 1.1 while they record the nominal parameters"),
-    "process-file": ("clean", "a ledger file docs/ai/readability/GPU_LEDGER.md added to the tree"),
+    "process-file": ("clean", "a ledger file docs/ai/readability/GPU_LEDGER.md added to the tree"),  # removed-path data
 }
 REQUIRED_PLANTS = tuple((check, pid) for pid, (check, _) in PLANTS.items())
 SOURCE_PLANTS = {
@@ -138,11 +138,11 @@ SHIFT = 1.1
 
 # development-process files (spec #49 cleanup: agent notes, ledgers, state files, tickets, manager tools, harness
 # wrappers for our machines, the GPU ledger, agent definitions); written here from the spec, independent of the cleanup script
-PROCESS_PATHS = (".readability-notes/*", ".claude/*", "docs/ai/readability/*", "docs/ai/phase2/*", "docs/agents/*",
-                 "manager_tools/*", "*GPU_LEDGER*", "*LEDGER*.md", "*STATE.md", "*STATE_LOG*", "*HANDOFF*", "*_BRIEF.md",
-                 "*TICKET*", "*.sbatch", "docs/ai/EXPERIMENT_PROTOCOL.md", "docs/ai/BRANCHING.md")
+PROCESS_PATHS = (".readability-notes/*", ".claude/*", "docs/ai/readability/*", "docs/ai/phase2/*", "docs/agents/*",  # removed-path data
+                 "manager_tools/*", "*GPU_LEDGER*", "*LEDGER*.md", "*STATE.md", "*STATE_LOG*", "*HANDOFF*", "*_BRIEF.md",  # removed-path data
+                 "*TICKET*", "*.sbatch", "docs/ai/EXPERIMENT_PROTOCOL.md", "docs/ai/BRANCHING.md")  # removed-path data
 PROCESS_MARKERS = ("SendMessage", "steering session", "WARP_WORKER_BRIEF", "TICKET_SESSION", "GPU_LEDGER", "rd-night",
-                   "manager_tools", "ListAgents")
+                   "manager_tools", "ListAgents")  # removed-path data
 CLEAN_EXEMPT = ("testsuite/Release.tests/*",)   # the gate names the patterns it looks for
 
 # runs
@@ -169,7 +169,7 @@ REGISTERED = {"build": {"cmake_args": "", "ctest_args": ""}, "ctest": {"cmake_ar
               "stats": {"skip": 4, "rebin": 4, "nbin": 0, "cpu_skip": 4, "cpu_rebin": 4, "cpu_nbin": 0},
               "ed": {"nbin_scale": 1.0, "only": "", "allow_host": False, "scope": "device"}}
 # smallest ctest total per build (round 6 of #59: 173 tests on the CPU, 267 with the GPU tests); fewer is refused.
-# 2026-12-11: GNU noMPI on the MacBook lists 232, the A30 (DEBUG) 373-376
+# 2026-12-11: GNU noMPI on macOS lists 232, the A30 (DEBUG) 373-376
 CTEST_MIN = {"gnu-cpu": 173, "intel-cpu": 173, "max1550": 267, "a30": 267}
 # label suffix of a GPU variant -> configure word and the define its binary writes into info (item 5)
 VARIANT = {"mpi": "MPI", "stab3": "STAB3", "log": "LOG"}
@@ -410,8 +410,6 @@ def read_yaml(text):
                 out.update({kk: vv for kk, vv in v.items() if kk not in out})
             else:
                 out[k.strip()] = v
-        if isinstance(out, dict):   # keys after the merge win: re-apply them in order
-            pass
         return out, i
 
     v, _ = block(0, lines[0][0])
@@ -1625,11 +1623,12 @@ def part_clean(a):
     commit = commit_of(a.tree)
     t0 = time.time()
     if os.path.exists(os.path.join(a.tree, ".git")):
-        files = subprocess.run(["git", "-C", a.tree, "ls-files"], capture_output=True, text=True, check=True).stdout.split()
+        files = [f for f in subprocess.run(["git", "-C", a.tree, "ls-files", "-z"], capture_output=True, text=True,
+                                           check=True).stdout.split("\0") if f]
     else:
         files = [os.path.relpath(os.path.join(r, f), a.tree) for r, _, fs in os.walk(a.tree) for f in fs]
     if a.plant == "process-file":
-        files.append("docs/ai/readability/GPU_LEDGER.md")
+        files.append("docs/ai/readability/GPU_LEDGER.md")  # removed-path data
     by_path = sorted(f for f in files if any(fnmatch.fnmatch(f, p) for p in PROCESS_PATHS))
     by_text = []
     for f in files:

@@ -25,7 +25,7 @@ What the report refuses even when a result says passed (review of PR 78, items 4
   (e.g. `-E 54-fuzz`; the machine gate's own `-j` and JUnit file are not recorded), `measure --skip/--rebin/--nbin` on
   either side, `ed --nbin-scale/--only/--allow-host/--scope`; an option that is not recorded counts as different;
 - a ctest that ran fewer tests than `ctest -N` lists (recorded as `listed` and `total`) or fewer than `CTEST_MIN` of its
-  build (173 CPU, 267 GPU; 2026-12-11: 232 for GNU noMPI on the MacBook, 373-376 on the A30);
+  build (173 CPU, 267 GPU; 2026-12-11: 232 for GNU noMPI on macOS, 373-376 on the A30);
 - statistics with other parameters than the gate's for the model (`nominal_params`);
 - a binary that is not the claimed build: `build` writes `GATE_BUILD.json` (label, configure line, commit, plant) into
   its tree, and `coverage`, `measure` and `ed` record it with their result. Refused: no `GATE_BUILD.json` (a binary the

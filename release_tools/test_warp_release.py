@@ -91,6 +91,24 @@ def planted_cases(tmp):
     rc, out = run("check", t)
     check("check names the development AGENTS.md", rc == 1 and "process file: AGENTS.md (development version)" in out)
 
+    # 2b. REF_DATA (PR #116 nit): only the lines marked "# removed-path data" may name removed paths; an unmarked line
+    # in the same file is a leftover, and clean rewrites it while it keeps the marked line
+    t = os.path.join(tmp, "ref-data")
+    clean_tree(t)
+    write(t, "testsuite/Release.tests/release_gate.py", 'P = ("docs/ai/readability/*",)  # removed-path data\n'
+          '# see docs/ai/phase2/ROADMAP.md\n')
+    rc, out = run("check", t)
+    check("check: an unmarked line of a REF_DATA file is a leftover", rc == 1 and
+          "release_gate.py:2: reference to removed docs/ai" in out and "release_gate.py:1:" not in out, out.strip()[-160:])
+    t = os.path.join(tmp, "ref-data-clean")
+    clean_tree(t)
+    cm = 'if(EXISTS "x/release_tools/t.py")  # removed-path data\n# notes in docs/ai/phase2/ROADMAP.md\n'
+    write(t, "testsuite/Release.tests/CMakeLists.txt", cm)
+    run("clean", t)
+    cm2 = open(os.path.join(t, "testsuite/Release.tests/CMakeLists.txt")).read()
+    check("clean: a REF_DATA file keeps the marked line, rewrites the rest", cm2.splitlines()[0] == cm.splitlines()[0]
+          and "docs/ai" not in cm2.splitlines()[1], cm2.strip())
+
     # 3. clean turns a development tree (an export, outside git) into release form
     t = os.path.join(tmp, "dev")
     clean_tree(t)

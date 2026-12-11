@@ -379,6 +379,23 @@ class Args:
         self.__dict__.update(kw)
 
 
+# clean check in a git tree (PR #116 nit): file names come from `git ls-files -z`; a name with a space was split in
+# two and its content never read, a name git quotes (non-ASCII) was never found
+with tempfile.TemporaryDirectory() as tree, tempfile.TemporaryDirectory() as d:
+    for rel, text in (("notes/a b.md", "see SendMessage\n"), ("n\u00e4he.md", "ListAgents\n"), ("ok.md", "fine\n")):
+        os.makedirs(os.path.dirname(os.path.join(tree, rel)) or tree, exist_ok=True)
+        open(os.path.join(tree, rel), "w", encoding="utf-8").write(text)
+    gi = ["git", "-C", tree, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"]
+    subprocess.run(["git", "init", "-q", tree], check=True)
+    subprocess.run(gi + ["add", "-A"], check=True)
+    subprocess.run(gi + ["commit", "-q", "-m", "x"], check=True)
+    safe(lambda: g.part_clean(Args(tree=tree, results=d, label="branch", plant=None)))
+    rc = (g.load_results([d]) or [{}])[0]
+    found = " ".join(rc.get("details") or [])   # details: the files found
+    check("clean: a file name with a space is read (git ls-files -z)", rc.get("passed") is False and
+          "notes/a b.md (SendMessage)" in found, found[-160:])
+    check("clean: a non-ASCII file name is read", "n\u00e4he.md (ListAgents)" in found, found[-160:])
+
 with tempfile.TemporaryDirectory() as d:
     a = Args(results=d, plant=None)
     g.write_result(a, "clean", "branch", "abc", False, "first", [], 1.0)
