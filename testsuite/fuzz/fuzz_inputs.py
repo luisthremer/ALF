@@ -8,7 +8,7 @@ The outcome is classified:
   clean    stopped with rc != 0 and ALF's own message (Terminate_on_error / error text)
   rtstop   stopped by a Fortran runtime error that names the problem (gfortran message)
   crash    signal or "Program received signal" (segfault, FPE, abort)
-  oom      hit the memory limit
+  oom      hit the memory limit (macOS: killed by the runner's watchdog; accepted for the size probes)
   hang     hit the time limit
   nan      rc 0, but NaN/Inf in info or an observable file
   runs     rc 0 with finite output
@@ -28,6 +28,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import time
 
 BASE = {"L1": 4, "L2": 4, "Beta": 1.0, "NSweep": 3, "NBin": 2, "Nwrap": 5, "Ltau": 0}
 ACCEL_KEYS = ("Sequential_scheme", "N_delay")   # written to the acceleration file (ADR 0004)
@@ -358,7 +359,7 @@ H5_CASES = [
 
 # Linux: RLIMIT_DATA (heap and private writable mappings, Linux >= 4.7), not RLIMIT_AS: the CUDA driver reserves address space
 # far beyond 2 GB, and under RLIMIT_AS = 2 GB a GPU=nvidia ALF.out on the RTX 4060 spun in the kernel before reading its input
-# (KNOWN_ISSUES MG2).  Elsewhere RLIMIT_AS (macOS cannot set it: the memory cases are skipped there).
+# (KNOWN_ISSUES MG2).  Elsewhere RLIMIT_AS; macOS cannot set it and uses the watchdog in run() (WATCHDOG).
 MEM_RLIMIT = resource.RLIMIT_DATA if sys.platform.startswith("linux") else resource.RLIMIT_AS
 
 
@@ -368,11 +369,22 @@ def limit(mem_gb):
         try:
             resource.setrlimit(MEM_RLIMIT, (b, b))
         except (ValueError, OSError):
-            pass  # macOS: RLIMIT_AS cannot be set; the memory cases are skipped there (MEM_LIMIT)
+            pass  # macOS: RLIMIT_AS cannot be set; run() polls the resident size instead (WATCHDOG)
     return fn
 
 
+WATCHDOG = sys.platform == "darwin"  # macOS refuses setrlimit(RLIMIT_AS/DATA): poll the resident size of the process group instead
+
+
+def group_rss_gb(pgid):
+    out = subprocess.run(["ps", "-axo", "pgid=,rss="], capture_output=True, text=True).stdout
+    kb = sum(int(r[1]) for r in (l.split() for l in out.splitlines()) if len(r) == 2 and r[0] == str(pgid))
+    return kb / 2**20
+
+
 def mem_limit_works():
+    if WATCHDOG:
+        return True
     probe = "import resource; resource.setrlimit(%d, (2**31, 2**31))" % MEM_RLIMIT
     return subprocess.run([sys.executable, "-c", probe], capture_output=True).returncode == 0
 
@@ -385,12 +397,19 @@ def run(exe, d, timeout, mem_gb):
     with open(os.path.join(d, "stdout"), "w") as so, open(os.path.join(d, "stderr"), "w") as se:
         proc = subprocess.Popen([exe], cwd=d, stdout=so, stderr=se, env=env, preexec_fn=limit(mem_gb),
                                 start_new_session=True)
-        try:
-            rc = proc.wait(timeout=timeout)
-        except subprocess.TimeoutExpired:
-            os.killpg(proc.pid, signal.SIGKILL)
-            proc.wait()
-            return "hang", None
+        t_end = time.time() + timeout
+        while True:
+            try:
+                rc = proc.wait(timeout=0.1 if WATCHDOG else max(0.0, t_end - time.time()))
+                break
+            except subprocess.TimeoutExpired:
+                over = WATCHDOG and group_rss_gb(proc.pid) > mem_gb
+                if over or time.time() >= t_end:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                    proc.wait()
+                    if over:
+                        so.write("memory limit: killed by the runner watchdog (resident size > %g GB)\n" % mem_gb)
+                    return ("oom", None) if over else ("hang", None)
     return None, rc
 
 
@@ -429,6 +448,8 @@ def classify(d, timeout, mem_gb, exe):
     text = err + out
     if kind == "hang":
         return "hang", None, text
+    if kind == "oom":
+        return "oom", None, text
     if re.search(r"Error allocating \d+ bytes", text) and rc not in (None, 0) and rc > 0:
         return "memstop", rc, text  # gfortran stops with file, line and size: a clean stop
     if re.search(r"(?i)memory limit|cannot allocate|allocation would exceed|Out of memory|std::bad_alloc", text):
@@ -549,7 +570,8 @@ def main():
             shutil.copy(os.path.join(args.alf, "Scripts_and_Parameters_files", "Start", "seeds"), d)
         setup(d, base_text(args.alf), ctx)
         kind, rc, text = classify(d, args.timeout, args.mem_gb, exe)
-        v = verdict(expect, kind, args.lenient_io)
+        # macOS: the watchdog kill at the limit is the expected end of a size probe (Linux: the allocation fails inside ALF)
+        v = "ok" if (WATCHDOG and name in MEM_CASES and kind == "oom") else verdict(expect, kind, args.lenient_io)
         n_fail += v == "FAIL"
         msg = text if kind in ("nan", "frozen") else first_message(text)
         print("%-26s %-6s %-7s rc=%-4s %-4s %s" % (name, expect, kind, rc, v, msg), flush=True)
