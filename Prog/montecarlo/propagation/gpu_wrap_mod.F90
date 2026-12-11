@@ -94,7 +94,7 @@ Module gpu_wrap_mod
   Private
   Public :: gpu_mmthr, gpu_mmthr_m1, gpu_mmthlc, gpu_mmthl, gpu_mmthl_m1, gpu_symm, gpu_symm_copy, gpu_symm_build, gpu_symm_td
   Public :: gpu_mmthr_d, gpu_mmthl_m1_d, gpu_mmthl_d, gpu_mmthr_m1_d, gpu_hopd_on
-  Public :: gpu_Vop_R, gpu_Vop_L, gpu_Vop_wrap, gpu_Vslice_R, gpu_Vslice_L, gpu_Vwrap_all, k_nd_rows, gpu_nd_wrap_seg, nd_work, nd_factors, nd_rows_d, nd_cols_d
+  Public :: gpu_Vop_R, gpu_Vop_L, gpu_Vop_wrap, gpu_Vslice_R, gpu_Vslice_L, gpu_Vwrap_all, k_nd_rows, gpu_nd_wrap_seg, nd_work, nd_factors, nd_rows_d, nd_cols_d, hop_two_d, hop_fwd_fuse_ok
   Public :: gpu_wrapur_slices, gpu_wrapul_slices, gpu_wrapgr_up, gpu_wrapgr_do, gpu_propagate_slice
   Public :: gpu_wrap_hook, gpu_wrap_selftest
   Public :: gpu_dense_left_mode, gpu_tl, gpu_tr, gpu_vb, gpu_n_launch, gpu_n_lib, Wrap_declare_settings, gpu_fuse_n, gpu_fuse_on
@@ -1825,39 +1825,67 @@ Contains
     Integer, intent(in) :: n, f1, l1, s1, k1, f2, l2, s2, k2
     Logical, intent(in) :: left1
     Complex (Kind=Kind(0.d0)), intent(inout) :: M(n,n)
-    Integer :: j, g, e, pass
-    Logical :: left
     !$omp target teams distribute parallel do num_teams(1) thread_limit(1)
     do ser_i = 1, 1
+    call hop_two_d(M, n, f1, l1, s1, k1, left1, f2, l2, s2, k2, hop_gptr, hop_meta, hop_P, hop_Rval, hop_Cval)
+    enddo
+  end subroutine k_hop_two
+
+!> Ticket #206: the body of k_hop_two as a device routine, so that the Langevin slice kernel (k_lg_wrap_seg) can run the
+!> hopping and the operators of a slice in one launch.  Same loops, same order.
+  Subroutine hop_two_d(M, n, f1, l1, s1, k1, left1, f2, l2, s2, k2, hgptr, hmeta, hP, hR, hC)
+    Implicit none
+    !$omp declare target
+    Integer, intent(in) :: n, f1, l1, s1, k1, f2, l2, s2, k2
+    Logical, intent(in) :: left1
+    Integer, intent(in) :: hgptr(*), hmeta(4,*), hP(*)
+    Real    (Kind=Kind(0.d0)), intent(in) :: hR(*)
+    Complex (Kind=Kind(0.d0)), intent(in) :: hC(*)
+    Complex (Kind=Kind(0.d0)), intent(inout) :: M(n,*)
+    Integer :: j, g, e, pass
+    Logical :: left
     do pass = 1, 2
        left = left1
        if (pass == 2) left = .not. left1
        do j = 1, n
           if (pass == 1) then
              do g = f1, l1, s1
-                do e = hop_gptr(g), hop_gptr(g+1) - 1
+                do e = hgptr(g), hgptr(g+1) - 1
                    if (left) then
-                      call el_left_d(M, n, j, j, e, k1, hop_meta, hop_P, hop_Rval, hop_Cval)
+                      call el_left_d(M, n, j, j, e, k1, hmeta, hP, hR, hC)
                    else
-                      call el_right_d(M, n, j, j, 1, e, k1, hop_meta, hop_P, hop_Rval, hop_Cval)
+                      call el_right_d(M, n, j, j, 1, e, k1, hmeta, hP, hR, hC)
                    endif
                 enddo
              enddo
           else
              do g = f2, l2, s2
-                do e = hop_gptr(g), hop_gptr(g+1) - 1
+                do e = hgptr(g), hgptr(g+1) - 1
                    if (left) then
-                      call el_left_d(M, n, j, j, e, k2, hop_meta, hop_P, hop_Rval, hop_Cval)
+                      call el_left_d(M, n, j, j, e, k2, hmeta, hP, hR, hC)
                    else
-                      call el_right_d(M, n, j, j, 1, e, k2, hop_meta, hop_P, hop_Rval, hop_Cval)
+                      call el_right_d(M, n, j, j, 1, e, k2, hmeta, hP, hR, hC)
                    endif
                 enddo
              enddo
           endif
        enddo
     enddo
-    enddo
-  end subroutine k_hop_two
+  end subroutine hop_two_d
+
+!> Ticket #206: .true. when hop_two would run the forward hopping (dir = +1) of flavour nf as one region; ga, gb are its groups
+!> (the descending range of mmthr and mmthl_m1 is gb..ga).  The caller (lg_wrap_forces) runs it inside k_lg_wrap_seg.
+  Logical function hop_fwd_fuse_ok(nf, ga, gb)
+    Implicit none
+    Integer, intent(in) :: nf
+    Integer, intent(out) :: ga, gb
+    hop_fwd_fuse_ok = .false.
+    ga = hop_gstart(nf); gb = hop_gstart(nf+1) - 1
+    if (.not. gpu_fuse_on() .or. td_any .or. hop_big(nf) .or. fault_order .or. gpu_hopd_on()) return
+    if (associated(kn_cb_left) .or. associated(kn_cb_right)) return
+    if (gb < ga .or. Ndim <= 0) return
+    hop_fwd_fuse_ok = .true.
+  end function hop_fwd_fuse_ok
 
 !> WRAPGRUP without updates: G = B(ntau+1) G B(ntau+1)^-1  (mmthr, mmthl_m1, then Op_Wrapup N_Type 1 for n = 1..N_op)
   Subroutine gpu_wrapgr_up(G, ld, nf, ntau)

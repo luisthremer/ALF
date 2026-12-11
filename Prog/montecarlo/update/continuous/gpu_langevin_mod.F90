@@ -42,9 +42,11 @@ Module gpu_langevin_mod
   Use QMC_runtime_var, only: get_Ltau
   Use UDV_State_mod, only: UDV_State
   Use device_memory_mod, only: Dev_map_langevin, Dev_unmap_langevin, G_d, nsigma_d, V_meta, V_type, V_g, V_P, lg_O, lg_ooff, &
-       &                       lg_alpha, lg_Z, lg_F, Sync_to_device, Sync_to_host, V_E, V_phi4, V_M, V_U, V_exp
-  Use gpu_state_mod, only: g_dev_ok, g_host_ok, v_sstart, v_seg, v_hasnd, info_line, gpu_env_is, gpu_active
-  Use gpu_wrap_mod, only: gpu_Vop_wrap, gpu_nd_wrap_seg, gpu_fuse_on, nd_rows_d, nd_cols_d, gpu_n_launch
+       &                       lg_alpha, lg_Z, lg_F, Sync_to_device, Sync_to_host, V_E, V_phi4, V_M, V_U, V_exp, &
+       &                       hop_cval, hop_gptr, hop_meta, hop_p, hop_rval
+  Use gpu_state_mod, only: gpu_is_g_d, g_dev_ok, g_host_ok, v_sstart, v_seg, v_hasnd, info_line, gpu_env_is, gpu_active
+  Use gpu_wrap_mod, only: gpu_Vop_wrap, gpu_nd_wrap_seg, gpu_fuse_on, nd_rows_d, nd_cols_d, gpu_n_launch, &
+       &                     hop_two_d, hop_fwd_fuse_ok
   Use accel_kernels_mod, only: kn_nd
   Use accelerate_mod, only: Propagate_slice, Measure_eq
   Use gpu_stab_mod, only: gpu_stab_wrapur, gpu_stab_wrapul, gpu_stab_store_l, gpu_stab_reset_l, gpu_stab_reset_r, &
@@ -258,14 +260,29 @@ Contains
   Subroutine lg_wrap_forces(nt1)
     Implicit none
     Integer, intent(in) :: nt1
-    Integer :: nf_eff, nf, k, n
+    Integer :: nf_eff, nf, k, n, ga, gb
+    Logical :: ok
+    if (lg_fuse_ok()) then                                ! ticket #154: one target region per flavour
+       if (lg_hop_fuse_ok()) then                         ! ticket #206: the hopping of the slot too, in the same region
+          do nf_eff = 1, N_FL_eff
+             nf = Calc_Fl_map(nf_eff)
+             k = v_sstart(nf)
+             ok = hop_fwd_fuse_ok(nf, ga, gb)
+             if (.not. ok) call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+             call k_lg_wrap_seg(G_d(1,1,nf), Ndim, nf, nt1, v_seg(2,k), v_seg(3,k), &
+                  &             .not. all(V_meta(6,v_seg(2,k):v_seg(3,k),nf) == 1), N_SUN, nf_eff == N_FL_eff, .true., ga, gb)
+             gpu_n_launch = gpu_n_launch + 1
+          enddo
+          return
+       endif
+    endif
     call Propagate_slice(G_d, Ndim, N_FL, 1, nt1, +1)    ! the hopping through the slot, on G_d
     if (lg_fuse_ok()) then                                ! ticket #154: one target region per flavour
        do nf_eff = 1, N_FL_eff
           nf = Calc_Fl_map(nf_eff)
           k = v_sstart(nf)
           call k_lg_wrap_seg(G_d(1,1,nf), Ndim, nf, nt1, v_seg(2,k), v_seg(3,k), .not. all(V_meta(6,v_seg(2,k):v_seg(3,k),nf) == 1), &
-               &             N_SUN, nf_eff == N_FL_eff)
+               &             N_SUN, nf_eff == N_FL_eff, .false., 1, 0)
           gpu_n_launch = gpu_n_launch + 1
        enddo
        return
@@ -293,6 +310,19 @@ Contains
     call k_force_f(nt1, N_SUN)
   end subroutine lg_wrap_forces
 
+!> Ticket #206: the hopping of every computed flavour may run inside k_lg_wrap_seg (the conditions of hop_two, on G_d)
+  Logical function lg_hop_fuse_ok()
+    Implicit none
+    Integer :: nf_eff, nf, ga, gb
+    lg_hop_fuse_ok = .false.
+    if (.not. gpu_is_g_d(G_d)) return
+    do nf_eff = 1, N_FL_eff
+       nf = Calc_Fl_map(nf_eff)
+       if (.not. hop_fwd_fuse_ok(nf, ga, gb)) return
+    enddo
+    lg_hop_fuse_ok = .true.
+  end function lg_hop_fuse_ok
+
 !> Ticket #154: the operator part of lg_wrap_forces may run as k_lg_wrap_seg: small N (gpu_fuse_on), no native nd kernel,
 !> and the operators of every computed flavour form one segment of non-table operators.
   Logical function lg_fuse_ok()
@@ -312,18 +342,21 @@ Contains
 !> Ticket #154: for one segment n1..n2 of flavour nf at slice nt, in one serial target region (small N): Op_Wrapup N_Type 1
 !> (columns G(:,P) U D(-), then rows D(+) U^H G(P,:)), N_Type 2 if ty2 (rows U G(P,:), columns G(:,P) U^H), the force
 !> inputs Z (k_force_z) and, for the last flavour (last), the forces F of the slice (k_force_f).  The bodies and their order
-!> are those of gpu_nd_wrap_seg, k_force_z and k_force_f, so the forces are the same bit for bit.
-  Subroutine k_lg_wrap_seg(G, ld, nf, nt, n1, n2, ty2, nsun, last)
+!> are those of gpu_nd_wrap_seg, k_force_z and k_force_f, so the forces are the same bit for bit.  Ticket #206: with dohop
+!> the forward hopping of the slot (hop_two: mmthr, mmthl_m1 over groups hgb..hga) runs first in the same region.
+  Subroutine k_lg_wrap_seg(G, ld, nf, nt, n1, n2, ty2, nsun, last, dohop, hga, hgb)
     Implicit none
     Integer :: ser_i
-    Integer, intent(in) :: ld, nf, nt, n1, n2, nsun
-    Logical, intent(in) :: ty2, last
+    Integer, intent(in) :: ld, nf, nt, n1, n2, nsun, hga, hgb
+    Logical, intent(in) :: ty2, last, dohop
     Complex (Kind=Kind(0.d0)), intent(inout) :: G(ld,Ndim)
     Integer :: j, n, i, nsz, po, oo, ldm, nop, ldn, ldg, nfl, nd, nopf
     Complex (Kind=Kind(0.d0)) :: z, z1, f
     ldm = size(V_meta,1); nop = size(V_meta,2); ldn = size(nsigma_d,1); ldg = size(V_g,1); nfl = N_FL; nd = Ndim; nopf = lg_nop
     !$omp target teams distribute parallel do num_teams(1) thread_limit(1)
     do ser_i = 1, 1
+    if (dohop) call hop_two_d(G, nd, hgb, hga, -1, 1, .true., hgb, hga, -1, 2, &       ! #206: mmthr, mmthl_m1 of the slot
+         &                    hop_gptr, hop_meta, hop_P, hop_Rval, hop_Cval)
     do j = 1, nd
        do n = n1, n2
           call nd_cols_d(G, ld, j, n, nf, nt, 4, -1, ldm, nop, ldn, ldg, V_meta, V_type, V_g, V_E, V_phi4, nsigma_d, &
