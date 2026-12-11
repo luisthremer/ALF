@@ -19,6 +19,47 @@ All non-planted results must come from one commit (`GATE_COMMIT` written by `pac
 `PLANTS` must have been seen failing its check with the same version of the gate (sha256 of `release_gate.py`). A change
 of the gate script therefore needs the planted-defect runs again.
 
+What the report refuses even when a result says passed (review of PR 78, items 4 and 5; `refused()`, shown as
+`FAIL (refused: <reasons>)`):
+- options that are not the pre-registered ones (`REGISTERED`): `--cmake-args` and `--ctest-args` of `build`/`machine`
+  (e.g. `-E 54-fuzz`; the machine gate's own `-j` and JUnit file are not recorded), `measure --skip/--rebin/--nbin` on
+  either side, `ed --nbin-scale/--only/--allow-host/--scope`; an option that is not recorded counts as different;
+- a ctest that ran fewer tests than `ctest -N` lists (recorded as `listed` and `total`) or fewer than `CTEST_MIN` of its
+  build (173 CPU, 267 GPU; 2026-12-11: 232 for GNU noMPI on the MacBook, 373-376 on the A30);
+- statistics with other parameters than the gate's for the model (`nominal_params`);
+- a binary that is not the claimed build: `build` writes `GATE_BUILD.json` (label, configure line, commit, plant) into
+  its tree, and `coverage`, `measure` and `ed` record it with their result. Refused: no `GATE_BUILD.json` (a binary the
+  build part did not make), another commit, another label (stats: the GPU side its label, the CPU side `gnu-cpu` or
+  `intel-cpu`, of which the measurement label is the build label or starts with it, as `gnu-cpu-a30`; `ed`: `<gpu>` or
+  `<gpu>-mpi`), a planted build, a configure line that does not fit the label (an `-mpi` label needs `MPI`, `-stab3`
+  `STAB3`, `-log` `LOG`, the other labels none of them; also for `build`/`ctest`);
+- runs that do not fit the label: every run records `--mpiexec`, the processes it starts (`-n`/`-np`) and what the
+  binary writes into `info` (`Number of mpi-processes`, `STAB3 is defined`, `LOG is defined`); the two must agree, an
+  `-mpi` label needs at least 2 processes, `-stab3`/`-log` their define, the other labels none. `compare` and `ed`
+  also fail such a run (so the plant `nompi-binary` is seen failing);
+- `coverage` and `stats` that are not device runs (`ed`: `FAIL (no device backend, --allow-host)` as before).
+
+Only the labels the report requires are checked against a label. The machine gate's own labels
+(`gnu-mpi-stab3-gpunvidia`, `-cpuref`, `-hostpath`, `-stabref`) are not, and its verdict is decided as before.
+
+## After a red
+
+Every result is a new file (an attempt, review of PR 78, item 3): it is written with open mode `x`, never over an
+existing file, and has an `id` (`<check>-<label>-<YYYYmmddTHHMMSS>-<6 hex>`). The first attempt keeps the name
+`<check>-<label>.json`, later ones are `<id>.json`; measurements likewise (`.json.m`). The report lists every attempt of
+every required label (id, date, verdict, investigation). An attempt that failed, was refused, did not run (`SKIPPED`)
+or shares its CPU reference (RG7) keeps its label red, also when a later attempt passes, until its investigation is
+logged:
+
+```
+python3 testsuite/Release.tests/release_gate.py investigate --results R --attempt <id> --note "<what was found, with the evidence>"
+```
+
+The label is green again only with an investigation for each such attempt and a passing attempt (fresh seeds). A
+statistical failure is investigated (replicas, the CPU reference, the bins), never re-run until green; the note and
+every attempt stay in the report for the reviewer. Results of another gate version are refused attempts too: after a
+change of the gate start a new results folder.
+
 Skips are skips (ticket #87). Every result file has `ran`: whether the check came to its decision. A check that did not
 run is never a pass: the report shows it as `SKIPPED` and stays red, and a planted defect counts as seen failing only if
 its check ran (a planted `ctest` run whose build failed is no evidence). Not run means: `ctest` without a ctest summary
@@ -45,7 +86,7 @@ its check ran (a planted `ctest` run whose build failed is no evidence). Not run
   correction for the estimated covariance; per-quantity z values are reported.
 - Statistics per model: 40 sweeps x 44 bins, more where the planted coupling shift was not seen otherwise (LRC,
   Spin_Peierls, Z2_Matter: `STATS_EDITS`). The coupling of Spin_Peierls is J = (Jx, Jy); the plant shifts both.
-- A failed statistical check of this report is investigated, never re-run until green. (The pipeline manager's rerun rule for the statistical ctest tests, ticket #89, is a separate rule, see below.)
+- A failed statistical check of this report is investigated, never re-run until green (see "After a red"). (The pipeline manager's rerun rule for the statistical ctest tests, ticket #89, is a separate rule, see below.)
 - Null calibration (two CPU runs with fresh seeds, gate settings): see the PR of #59 for the p-values.
 
 ## Machine gate (spec luisthremer/ALF#82, ticket #86)
@@ -190,10 +231,15 @@ python3 .../release_gate.py coverage --src SRC --work W --results R --label a30 
 python3 .../release_gate.py measure  --src SRC --work W --results R --label a30 --model Hubbard --exe ... --gpu-lock <lock>
 python3 .../release_gate.py measure  --src SRC --work W --results R --label gnu-cpu-a30 --model Hubbard --exe ... --cpu
 python3 .../release_gate.py compare  --gpu R/measure-a30-Hubbard.json.m --cpu R/measure-gnu-cpu-a30-Hubbard.json.m --results R
+# (a rerun of measure writes R/<id>.json.m: compare the files of the same attempt)
 python3 .../release_gate.py ed       --src SRC --work W --results R --label a30 --exe ... --gpu-lock <lock>
 python3 .../release_gate.py clean    --tree <checkout of the release branch> --label branch --results R
+python3 .../release_gate.py investigate --results R --attempt <id of a failed attempt> --note "..."
 python3 .../release_gate.py report R_all/ --out GATE_REPORT.md
 ```
+
+`--exe` must be `Prog/ALF.out` of a tree the `build` part made (`W/build-<label>`), else the report refuses the result.
+The CPU measurements use the `gnu-cpu` build (`--exe W/build-gnu-cpu/Prog/ALF.out --label gnu-cpu-a30`).
 
 MPI and STAB variants: build with the variant's configure line (label `a30-mpi`, `a30-stab3`, `a30-log`), then
 `measure --model Hubbard --label a30-mpi --mpiexec "mpiexec -n 2"` and `compare` against the CPU measurement of that GPU (`gnu-cpu-a30`).
@@ -202,7 +248,10 @@ Planted defects (`--plant ID`, the result is marked and counts only as evidence)
 patches, `build`), `no-exact` and `skip-test` (`build --ctest` or `machine`), `global-moves` (`coverage`), `host-backend` (`coverage` with a GPU=host
 build), `shift-coupling` and `stale-seeds` (`measure`), `device-update` (source patch of the device local update,
 `build`, then `measure` with that build, or `machine`), `gpu-build` (source patch, `machine` on a device machine:
-seen by `device-stats-Hubbard` only), `ed-shift-U` (`ed`), `process-file` (`clean`).
+seen by `device-stats-Hubbard` only), `nompi-binary` (`build --label <gpu>-mpi --config "<the MPI line>" --plant
+nompi-binary`: the gate builds it noMPI; then `measure --label <gpu>-mpi --mpiexec "mpirun -n 2" --plant nompi-binary`
+with that build and `compare`: "info reports 1 MPI processes, the launcher started 2"), `ed-shift-U` (`ed`),
+`process-file` (`clean`).
 
 Self-test of the statistics, the spec reader, the decision and the `machine` command (on a stand-in source tree): `release_gate_selftest.py` (ctest `release-gate-selftest`).
 
@@ -217,6 +266,6 @@ Release cleanup script `release_tools/warp_release.py` (not part of a release ex
   overflow stars `****`, `0.1-100`, text), for a bin that is cut short, and when the number of bins is not `NBin` of the
   run. A run whose data file is unreadable has no statistics and fails the comparison; in the `ed` part it fails the test.
   Before 2026-12-11 such a token was dropped without notice and the next column was read as the value.
-- Self-test cases: `compare: NaN ...`, `data: ...` in `release_gate_selftest.py`. Open items of the same review (attempt
-  records, registered options, binary check, ED error): KNOWN_ISSUES RG16.
+- Self-test cases: `compare: NaN ...`, `data: ...` in `release_gate_selftest.py`. The open item of the same review (the
+  ED error: `binned()` with the run's `n_skip` / `N_rebin` instead of a plain jackknife): KNOWN_ISSUES RG16.
 
