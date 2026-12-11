@@ -25,6 +25,14 @@ def check(name, ok, what=""):
         FAILED.append(name)
 
 
+def safe(f):
+    """f() or False if it raises (a function the gate under test does not have)"""
+    try:
+        return f()
+    except Exception:   # noqa: BLE001
+        return False
+
+
 # F distribution: 95 % quantile of F(4, 35) is 2.641, 99 % quantile of F(2, 10) is 7.559 (standard tables)
 check("F cdf at the 95 % quantile of F(4,35)", abs(g.f_cdf(2.641, 4, 35) - 0.95) < 1e-3, "%.5f" % g.f_cdf(2.641, 4, 35))
 check("F cdf at the 99 % quantile of F(2,10)", abs(g.f_cdf(7.559, 2, 10) - 0.99) < 1e-3, "%.5f" % g.f_cdf(7.559, 2, 10))
@@ -135,6 +143,41 @@ with tempfile.TemporaryDirectory() as td:
     except Exception as e:   # noqa: BLE001
         why = "%s: %s" % (type(e).__name__, e)
     check("compare: unreadable CPU data gives a failed result", not why, why)
+
+
+# review of PR 78, item 6: the ED error of a run is the binning-analysis error with n_skip / N_rebin of the run's
+# &VAR_errors, not a plain jackknife of the raw bins. Bins in runs of 8 equal values (autocorrelation 8): the plain
+# jackknife is too small
+with tempfile.TemporaryDirectory() as td:
+    vals = [((k // 8) % 2) * 2.0 - 1.0 + 0.01 * k for k in range(64)]
+
+    def ed_run(nbin, skip, nreb, errors=True, bins=vals):
+        open(os.path.join(td, "parameters"), "w").write("&VAR_QMC\nNBin = %d\n/\n" % nbin + (
+            "&VAR_errors\nn_skip = %d\nN_rebin = %d\n/\n" % (skip, nreb) if errors else ""))
+        open(os.path.join(td, "Ener_scal"), "w").write("".join("  2 (%r, 0.0) 1.0\n" % v for v in bins))
+        return safe(lambda: g.ed_point(td))
+
+    y, e = ed_run(64, 0, 1) or (None, 0.0)
+    _, cplain = g.jackknife([[v] for v in vals], [1.0] * 64)
+    _, cbin, _ = g.binned([[v] for v in vals], [[1.0]] * 64, 1)
+    check("ed: error = binned() with the run's n_skip / N_rebin", abs(e - math.sqrt(cbin[0][0])) < 1e-15, "%g" % e)
+    check("ed: binned error > 2 x plain jackknife of autocorrelated bins", e > 2 * math.sqrt(cplain[0][0]),
+          "%g vs %g" % (e, math.sqrt(cplain[0][0])))
+    y8 = (ed_run(64, 8, 1) or (None,))[0]
+    check("ed: n_skip drops the first bins", y8 is not None and abs(y8 - sum(vals[8:]) / 56) < 1e-12, str(y8))
+    # runs of 16 equal values: blocks of 16 (4 blocks, beyond the block sizes binned() tries itself) see more of it
+    v16 = [((k // 16) % 2) * 2.0 - 1.0 for k in range(64)]
+    e1, e16 = [(ed_run(64, 0, k, bins=v16) or (0, 0.0))[1] for k in (1, 16)]
+    _, c16, _ = g.binned([[v] for v in v16], [[1.0]] * 64, 16)
+    check("ed: N_rebin is the block size", abs(e16 - math.sqrt(c16[0][0])) < 1e-15 and e16 > e1 * 1.2,
+          "%g (N_rebin 1: %g)" % (e16, e1))
+
+    def ed_bad(*args, **kw):
+        ed_run(*args, **kw)
+        return bad_data(g.ed_point, td) if hasattr(g, "ed_point") else False
+    check("ed: bins != NBin fails", ed_bad(65, 0, 1))
+    check("ed: parameters without &VAR_errors fail", ed_bad(64, 0, 1, errors=False))
+    check("ed: n_skip leaving fewer than 2 blocks fails", ed_bad(64, 63, 1))
 
 # ctest output: both summary forms of ctest (all passed / some failed)
 log_ok = """  1/2 Test   #1: exact-enum-vs-qmc ................   Passed    0.31 sec
@@ -296,14 +339,6 @@ def find(rs, kind, label):
 # review of PR 78, item 3: every result is an attempt. A failed attempt followed by a passing rerun is red; a logged
 # investigation of the failed attempt makes it green; investigated failures without a passing attempt stay red; every
 # attempt and every note is listed. A check that did not run (SKIPPED, ticket #87) is an attempt like a failed one.
-def safe(f):
-    """f() or False if it raises (a function the gate under test does not have)"""
-    try:
-        return f()
-    except Exception:   # noqa: BLE001
-        return False
-
-
 def before(rs, first, kind, label):
     """rs with the attempt first put before the result of (kind, label): a rerun is the later file"""
     i = rs.index(find(rs, kind, label))
@@ -770,7 +805,8 @@ def ed_tree(root):
     os.makedirs(os.path.join(src, "Scripts_and_Parameters_files", "Start"))
     open(os.path.join(src, "testsuite", "test_vs_ed", "test_specs.yaml"), "w").write(ED_SPECS)
     open(os.path.join(src, "Scripts_and_Parameters_files", "Start", "parameters"), "w").write(
-        '&VAR_ham_name\nham_name = "x"\n/\n&VAR_QMC\nDtau = 0.1d0\nNBin = 5\n/\n&VAR_Hubbard\nham_U = 1.d0\n/\n')
+        '&VAR_ham_name\nham_name = "x"\n/\n&VAR_QMC\nDtau = 0.1d0\nNBin = 5\n/\n&VAR_Hubbard\nham_U = 1.d0\n/\n'
+        '&VAR_errors\nn_skip = 0\nN_rebin = 1\n/\n')   # the ED error reads n_skip / N_rebin (item 6)
     open(os.path.join(src, "Scripts_and_Parameters_files", "Start", "seeds"), "w").write("1\n2\n")
     open(os.path.join(src, "GATE_COMMIT"), "w").write("c0ffee1\n")
     exe = os.path.join(root, "fake_alf.sh")

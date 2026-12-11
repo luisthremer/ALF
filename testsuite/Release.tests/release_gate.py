@@ -682,6 +682,23 @@ def nominal_params(model):
     return p
 
 
+def ed_point(d):
+    """energy and error of one test_vs_ed run folder (review of PR 78, item 6): n_skip and N_rebin of the run's
+    parameters (&VAR_errors, as testsuite/test_vs_ed/analysis.py through py_alf), then the binning analysis of binned()
+    (the largest error over block sizes 1, 2, 4, ... with at least 10 blocks; py_alf takes a plain jackknife of the
+    rebinned bins here). Exactly NBin bins and readable &VAR_errors, else BadData"""
+    par = open(os.path.join(d, "parameters")).read()
+    try:
+        skip, nreb = int(get_param(par, "VAR_errors:n_skip")), int(get_param(par, "VAR_errors:N_rebin"))
+    except (AttributeError, ValueError):   # no &VAR_errors block or key, or not a number
+        raise BadData("%s/parameters: no n_skip / N_rebin in &VAR_errors" % d)
+    b = read_scal(os.path.join(d, "Ener_scal"), int(get_param(par, "NBin")))
+    if len(b) - skip < 2 * max(1, nreb):
+        raise BadData("%s: %d bins, n_skip %d and N_rebin %d leave fewer than 2 blocks" % (d, len(b), skip, nreb))
+    mean, cov, _ = binned([[v] for v, _ in b][skip:], [[s] for _, s in b][skip:], max(1, nreb))
+    return mean[0], math.sqrt(cov[0][0])
+
+
 def quantities(d, model, nbin):
     """names and per-bin vectors of the four compared quantities"""
     files = [(ENERGY_FILE.get(model, "Ener_scal"), "scal"), (DENSITY_FILE.get(model, "Den_eq"), "eq"), ("SpinZ_eq", "eq"),
@@ -1569,15 +1586,14 @@ def part_ed(a):
                                                     if rc == RC_TIMEOUT else ""))
                 break
             try:
-                b = read_scal(os.path.join(d, "Ener_scal"), int(get_param(open(os.path.join(d, "parameters")).read(), "NBin")))
+                y, e = ed_point(d)
             except BadData as e:
                 ok_all = False
                 lines.append("%s %d: rc 0 but %s" % (name, i + 1, e))
                 break
-            mean, cov = jackknife([[v] for v, _ in b], [s for _, s in b])
             xs.append(float(sd["dtau"]))
-            ys.append(mean[0])
-            es.append(math.sqrt(cov[0][0]))
+            ys.append(y)
+            es.append(e)
         if len(xs) != len(spec["sim_dicts"]):
             broken += 1
             continue
