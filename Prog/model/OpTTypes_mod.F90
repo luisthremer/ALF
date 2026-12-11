@@ -61,7 +61,6 @@ module OpTTypes_mod
         procedure :: rmultinv => RealExpOpT_rmultinv ! right multiplication with Op_T inverse
         procedure :: lmultinv => RealExpOpT_lmultinv
         procedure :: adjointaction => RealExpOpT_adjointaction
-        procedure :: dump => RealExpOpT_dump ! dump matrices for debugging to screen
     end type RealExpOpT
 
     !--------------------------------------------------------------------
@@ -85,7 +84,6 @@ module OpTTypes_mod
         procedure :: rmultinv => CmplxExpOpT_rmultinv ! right multiplication with Op_T inverse
         procedure :: lmultinv => CmplxExpOpT_lmultinv
         procedure :: adjointaction => CmplxExpOpT_adjointaction
-        procedure :: dump => CmplxExpOpT_dump ! dump matrices for debugging to screen
     end type CmplxExpOpT
 
 contains
@@ -301,32 +299,6 @@ contains
         If ( dble(this%g*conjg(this%g)) > this%Zero ) then
             call ZSLHEMM('L', 'U', this%Ndim_hop, n1, n2, this%invmat, this%P, arg)
         Endif
-    end subroutine
-
-    subroutine CmplxExpOpT_dump(this)
-        class(CmplxExpOpT), intent(in) :: this
-        integer :: i,j
-
-        do i = 1, size(this%mat, 1)
-            write (*,*) (dble(this%mat(i,j)), j = 1,size(this%mat,2) )
-        enddo
-        write (*,*) "---------------"
-        do i = 1, size(this%mat, 1)
-            write (*,*) (dble(this%invmat(i,j)), j = 1,size(this%mat,2) )
-        enddo
-    end subroutine
-
-    subroutine RealExpOpT_dump(this)
-        class(RealExpOpT), intent(in) :: this
-        integer :: i,j
-
-        do i = 1, size(this%mat, 1)
-            write (*,*) (dble(this%mat(i,j)), j = 1,size(this%mat,2) )
-        enddo
-        write (*,*) "---------------"
-        do i = 1, size(this%mat, 1)
-            write (*,*) (dble(this%invmat(i,j)), j = 1,size(this%mat,2) )
-        enddo
     end subroutine
 
     subroutine CmplxExpOpT_dealloc(this)

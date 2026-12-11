@@ -53,7 +53,6 @@ module DynamicMatrixArray_mod
         procedure :: dealloc => DynamicMatrixArray_dealloc
         procedure :: pushback => DynamicMatrixArray_pushback
         procedure :: at => DynamicMatrixArray_at
-        procedure :: back => DynamicMatrixArray_back
         procedure :: length => DynamicMatrixArray_length
         ! FIXME: do we need insert?
     end type DynamicMatrixArray
@@ -142,23 +141,6 @@ function DynamicMatrixArray_at(this, pos) result(itm)
     integer, intent(in) :: pos
     class(ContainerElementBase), pointer :: itm
     itm => this%data(pos)%dat
-end function
-
-!--------------------------------------------------------------------
-!> @author
-!> The ALF Project contributors
-!
-!> @brief
-!> returns the pointer to the last element
-!>
-!> @param[inout] this the vector.
-!> @return itm the element at the end of the vector.
-!
-!--------------------------------------------------------------------
-function DynamicMatrixArray_back(this) result(itm)
-    class(DynamicMatrixArray), intent(in) :: this
-    class(ContainerElementBase), pointer :: itm
-    itm => this%data(this%tail)%dat
 end function
 
 !--------------------------------------------------------------------

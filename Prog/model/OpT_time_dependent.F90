@@ -65,7 +65,6 @@ module OpT_time_dependent_mod
         procedure :: rmultinv => OpT_time_dependent_rmultinv ! right multiplication with Op_T inverse
         procedure :: lmultinv => OpT_time_dependent_lmultinv
         procedure :: adjointaction => OpT_time_dependent_adjointaction
-        procedure :: dump => OpT_time_dependent_dump ! dump matrices for debugging to screen
     end type OpT_time_dependent
 
 contains
@@ -257,24 +256,6 @@ contains
 
     end subroutine
 
-    subroutine OpT_time_dependent_dump(this)
-        class(OpT_time_dependent), intent(in) :: this
-        integer :: i, j
-
-        do i = 1, size(this%U, 1)
-            write (*,*) (dble(this%U(i,j)), j = 1,size(this%U,2) )
-        enddo
-        write (*,*) "------E--------"
-        do i = 1, size(this%E, 1)
-            write (*,*) this%E(i)
-        enddo
-
-        write (*,*) "------g_t--------"
-        do i = 1, size(this%g_t, 1)
-            write (*,*) this%g_t(i)
-        enddo
-
-    end subroutine
     
     subroutine OpT_time_dependent_dealloc(this)
         class(OpT_time_dependent), intent(inout) :: this

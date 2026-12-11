@@ -839,39 +839,5 @@ Contains
   
 !----------------------------------------------------------------------------
   
-  Subroutine Wrapgr_Test(Gr,ntau)
-    
-    ! Arguments 
-    COMPLEX (Kind=Kind(0.d0)), Dimension(:,:,:), INTENT(INOUT), allocatable :: GR
-    Integer :: ntau
-    
-    ! Local 
-    Integer :: m, m1, N_size, nf, nf_eff, nth
-    Real (Kind=kind(0.d0)) :: Xmean, Xmax
-
-    !Input is the Green function on time slice tau 
-    N_size = size(OP_V,1)
-    GR_ST = GR
-    m = N_Size
-    m1 = 0
-    DO nth = 1,10
-       call Wrapgr_PlaceGR(GR,m,m1,ntau)        
-       Write(6,*) m, m1
-       m = m1
-       m1 =  nranf(N_Size)-1
-    enddo
-    call Wrapgr_PlaceGR(GR,m,N_Size,ntau)        
-    Write(6,*) m, N_size
-    
-    Xmax = 0.d0
-    Do nf_eff = 1,N_FL_eff
-       nf=Calc_Fl_map(nf_eff)
-       Call COMPARE(GR_st(:,:,nf),GR(:,:,nf),XMAX,XMEAN)
-    Enddo
-    Write(6,*)  'Compare Global_tau_mod_Test ', Xmax
-    Deallocate ( GR_ST )
-    
-    
-  End Subroutine Wrapgr_Test
 
 end Module Wrapgr_mod

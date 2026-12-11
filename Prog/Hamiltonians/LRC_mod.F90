@@ -462,18 +462,6 @@
 !> ALF-project
 !
 !> @brief
-!> Deallocates private arrays
-!--------------------------------------------------------------------
-      Subroutine LRC_Clear
-
-        Deallocate (V_int, U_int, E_int, V_int_m1, A_tmp )
-
-      End Subroutine LRC_Clear
-!--------------------------------------------------------------------
-!> @author
-!> ALF-project
-!
-!> @brief
 !> Draws new fields for the long range Coulomb repulsion.
 !>
 !> @details

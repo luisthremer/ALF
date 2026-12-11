@@ -100,7 +100,7 @@ Module gpu_stab_mod
 
   Use iso_fortran_env, only: output_unit, error_unit, int64
   Use gpu_uprof_mod, only: st_tic, st_toc, ST_PROP, ST_DEC, ST_EXCH, ST_CGR
-  Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
+  Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC, Is_finite
   Use Hamiltonian_main, only: Ndim, N_FL, N_FL_eff, Calc_Fl_map, Nsigma, Op_V, Projector, WF_L, WF_R
   Use QDRP_mod, only: Pivot_phase
   Use Control, only: Control_PrecisionG_vals, Control_Check_Phase, Control_Is_Finite
@@ -128,7 +128,7 @@ Module gpu_stab_mod
        &                       Sync_to_device_r, Sync_to_host_r, Sync_to_device_i, bg_G, bg_T, bg_T2, bg_W, bg_s, &
        &                       Dev_map_bgs, Dev_unmap_bgs
   Use gpu_state_mod, only: gpu_put_udv, gpu_get_udv, gpu_active, g_dev_ok, g_host_ok, info_line, gpu_env_get, gpu_env_is, &
-       &                        selftest_fail, rnd, rel_diff, finite_c, is_finite
+       &                        selftest_fail, rnd, rel_diff, finite_c, say
   Use gpu_update_mod, only: gpu_upd_enabled, gpu_g_host, gpu_g_host_wrote
   Use gpu_lowrank_mod, only: gpu_lr_pending
   Use gpu_wrap_mod, only: gpu_wrapur_slices, gpu_wrapul_slices, gpu_fuse_on
@@ -3155,13 +3155,6 @@ Contains
        enddo
     endif
   end subroutine gpu_stab_hook
-
-  Subroutine say(line)
-    Implicit none
-    Character (len=*), intent(in) :: line
-    call info_line(line)
-    write(output_unit,'(1X,A)') trim(line)
-  end subroutine say
 
   ! download / upload the state of a device slot to / from a host UDV_State object (self-test only)
   Subroutine dl_state(slot, nfe, ust)

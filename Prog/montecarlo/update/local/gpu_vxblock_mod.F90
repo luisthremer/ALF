@@ -81,6 +81,7 @@ Module gpu_vxb_mod
   Use accel_config_mod, only: Accel_declare_flag, Accel_declare_number, Accel_get_int, Accel_get_log, ACCEL_EXPERIMENTAL, &
        &                      ACCEL_STABLE, Accel_declare_text, Accel_get_text
   Use QMC_runtime_var, only: get_ham_name
+  Use config_text_mod, only: lower
   Use accel_coverage_mod, only: Coverage_add, COV_ASSISTED
   Use device_memory_mod, only: Dev_map_vxblock, Dev_unmap_vxblock, g_d, nsigma_d, V_E, V_exp, V_g, V_M, V_meta, V_NMAX, V_P, &
        &                       V_phi4, V_type, V_U, vrk, vn, vact, vacc, vpl, vex, vhs, vrw, bv, bS, bsz, ph_d, Gs, Bm, &
@@ -292,16 +293,6 @@ Contains
        if (lower(list(i:j)) == me) host_chain_named = .true.
        i = j + 1
     enddo
-  contains
-    function lower(s) result(l)
-      Character (len=*), intent(in) :: s
-      Character (len=len(s)) :: l
-      Integer :: k
-      l = s
-      do k = 1, len(s)
-         if (s(k:k) >= 'A' .and. s(k:k) <= 'Z') l(k:k) = achar(iachar(s(k:k)) + 32)
-      enddo
-    end function lower
   end function host_chain_named
 
 !--------------------------------------------------------------------
