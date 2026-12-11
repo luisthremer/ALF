@@ -146,9 +146,11 @@ TREE_EXEMPT = re.compile(r"^(CHANGELOG\.md|license\..*|.*\.bib|Documentation/Fig
 TREE_LINE_EXEMPT = {("testsuite/Build.tests/check_vendor_names.py", "melmac"),   # the lists of names they forbid
                     ("testsuite/Release.tests/release_gate.py", "PROCESS_PATHS = ("),
                     ("testsuite/Release.tests/release_gate.py", "PROCESS_MARKERS = (")}
-# files that name removed paths as data (the release gate's list of process paths and its planted ledger file; the ctest
-# entry of this script's self-test, guarded by EXISTS): their references are neither rewritten nor leftovers
-REF_DATA = {"testsuite/Release.tests/release_gate.py", "testsuite/Release.tests/CMakeLists.txt"}
+# lines that name removed paths as data (the release gate's list of process paths and its planted ledger file; the ctest
+# entry of this script's self-test, guarded by EXISTS): file -> the comment that marks each such line; only the marked
+# lines are neither rewritten nor leftovers
+REF_DATA = {"testsuite/Release.tests/release_gate.py": "# removed-path data",
+            "testsuite/Release.tests/CMakeLists.txt": "# removed-path data"}
 
 
 def files(root):
@@ -216,12 +218,14 @@ def read(path):
 def refs_left(root):
     out = []
     for p in files(root):
-        if p.endswith("/") or not is_text(p) or p in REF_DATA:
+        if p.endswith("/") or not is_text(p):
             continue
         t = read(os.path.join(root, p))
         if t is None:
             continue
         for n, line in enumerate(t.splitlines(), 1):
+            if p in REF_DATA and REF_DATA[p] in line:
+                continue
             for m in REMOVED_REF.finditer(line):
                 out.append("%s:%d: reference to removed %s" % (p, n, m.group(0)))
     return out
@@ -328,12 +332,13 @@ def clean(root):
         t = re.sub(pat, rep, t)
     open(ki, "w").write(t)
     for p in files(root):
-        if p.endswith("/") or not is_text(p) or p.lower().endswith(SOURCE_EXT) or p in REF_DATA:
+        if p.endswith("/") or not is_text(p) or p.lower().endswith(SOURCE_EXT):
             continue
         q = os.path.join(root, p)
         t = read(q)
         if t is not None:
-            n = rewrite_refs(t)
+            n = rewrite_refs(t) if p not in REF_DATA else "".join(
+                x if REF_DATA[p] in x else rewrite_refs(x) for x in t.splitlines(keepends=True))
             if n != t:
                 open(q, "w").write(n)
     return check(root)
