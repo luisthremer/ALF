@@ -195,6 +195,19 @@ check("yaml: flow mapping", y["t1"]["envs"] == {"A": {"x": 1}}, str(y["t1"]["env
 
 # report: the decision. A complete set of passing results with every planted defect seen failing is green; one missing,
 # one failed, a second commit or a planted defect that passed makes it red.
+# the pre-registered options and parameters as the README states them (literal here, so that this file also runs on a
+# gate without them and each case below shows its own failure there)
+REG = {"build": {"cmake_args": "", "ctest_args": ""}, "ctest": {"cmake_args": "", "ctest_args": ""},
+       "stats": {"skip": 4, "rebin": 4, "nbin": 0, "cpu_skip": 4, "cpu_rebin": 4, "cpu_nbin": 0},
+       "ed": {"nbin_scale": 1.0, "only": "", "allow_host": False, "scope": "device"}}
+
+
+def nominal(model):
+    p = dict(g.STATS_PARAMS, **g.MODEL_EDITS[model])
+    p.update(g.STATS_EDITS.get(model, {}))
+    return p
+
+
 def results():
     out = []
     for kind, label in g.required():
@@ -202,6 +215,11 @@ def results():
                     "passed": True, "ran": True, "summary": "", "seconds": 1.0, "machine": "m", "device": kind == "ed"})
         if kind == "stats":   # one CPU reference per GPU (its seeds), shared by the variants of that GPU
             out[-1]["cpu_seeds"] = "cpu-of-" + label.split("/")[0].split("-")[0]
+            out[-1].update(device=True, params=nominal(label.split("/")[1]))
+        if kind in REG:
+            out[-1]["options"] = dict(REG[kind])
+        if kind == "ctest":
+            out[-1].update(total=400, listed=400)
     for kind, plant in g.REQUIRED_PLANTS:
         out.append({"check": kind, "label": "x", "commit": "abc", "gate_sha": g.gate_sha(), "planted": plant,
                     "passed": False, "ran": True, "summary": "", "seconds": 1.0, "machine": "m"})
@@ -248,6 +266,34 @@ check("report: a CPU reference shared by two GPUs is red (RG7)", not ok and any(
     l.startswith("| stats | a30/LRC | FAIL") and "max1550" in l for l in lines), str([l for l in lines if "LRC" in l])[:300])
 r = [dict(x, cpu_seeds=None) if x["label"] == "max1550/tV" else x for x in results()]
 check("report: a stats result without its CPU reference is red", not g.decide(r)[0])
+
+
+
+def find(rs, kind, label):
+    return next(r for r in rs if r["check"] == kind and r["label"] == label and not r.get("planted"))
+
+
+# review of PR 78, item 4: options that cut statistics or skip tests, a ctest with fewer tests than it lists or than its
+# build has, and other parameters are refused: the result may say passed, the report is red and names the reason
+for kind, label, change, what in (
+        ("ctest", "intel-cpu", {"options": {"cmake_args": "", "ctest_args": "-E 54-fuzz"}}, "ctest -E"),
+        ("build", "a30", {"options": {"cmake_args": "-DX=1", "ctest_args": ""}}, "cmake args"),
+        ("ctest", "a30", {"total": 399}, "ctest ran fewer than listed"),
+        ("ctest", "a30", {"total": 200, "listed": 200}, "ctest below the count of its build"),
+        ("ctest", "gnu-cpu", {"total": None, "listed": None}, "ctest counts not recorded"),
+        ("stats", "a30/LRC", {"options": dict(REG["stats"], nbin=10)}, "measure --nbin"),
+        ("stats", "a30/LRC", {"options": dict(REG["stats"], skip=0)}, "measure --skip"),
+        ("stats", "a30/LRC", {"options": dict(REG["stats"], cpu_rebin=1)}, "CPU --rebin"),
+        ("stats", "a30/LRC", {"params": dict(nominal("LRC"), NBin="20")}, "other parameters"),
+        ("ed", "a30", {"options": dict(REG["ed"], nbin_scale=0.125)}, "ed --nbin-scale"),
+        ("ed", "a30", {"options": dict(REG["ed"], only="t1")}, "ed --only"),
+        ("ed", "a30", {"options": dict(REG["ed"], scope="cpu")}, "ed --scope cpu"),
+        ("ed", "max1550", {"options": None}, "options not recorded")):
+    r = results()
+    find(r, kind, label).update(change)
+    ok, lines = g.decide(r)
+    check("report: refused: %s" % what, not ok and any(l.startswith("| %s | %s | FAIL (refused" % (kind, label))
+                                                       for l in lines), str([l for l in lines if label in l][:2])[:300])
 
 # results round-trip through the files the parts write
 with tempfile.TemporaryDirectory() as d:
@@ -334,6 +380,19 @@ with tempfile.TemporaryDirectory() as d:
     check("machine: the ctest result lists the test as skipped, not as failed", ct.get("skipped") == ["extra-test"]
           and ct.get("failed") == [] and "skipped: extra-test" in ct.get("summary", ""), str(ct)[:400])
     check("machine: the ctest result says the check ran", ct.get("ran") is True, str(ct.get("ran")))
+
+# item 4: the ctest result records the user's options (not the machine gate's own -j and junit file) and how many tests
+# ctest lists (ctest -N) against how many ran
+for extra, want in (((), ""), (("--ctest-args", "-E extra-test"), "-E extra-test")):
+    with tempfile.TemporaryDirectory() as d:
+        p, tests, v = machine(d, fake_tree(d), "--compiler", "GNU", "--mode", "noMPI", *extra)
+        cf = os.path.join(d, "results", "ctest-%s.json" % (v["label"] if v else "x"))
+        ct = json.load(open(cf)) if os.path.exists(cf) else {}
+        n = len(g.EXACT_TESTS) + 3
+        check("machine: ctest result records options %r" % (want or "none"), ct.get("options") ==
+              {"cmake_args": "", "ctest_args": want}, str(ct.get("options")))
+        check("machine: ctest result records listed %d, ran %d" % (n, n - len(extra) // 2),
+              (ct.get("listed"), ct.get("total")) == (n, n - len(extra) // 2), str((ct.get("listed"), ct.get("total"))))
 
 with tempfile.TemporaryDirectory() as d:
     src = fake_tree(d)

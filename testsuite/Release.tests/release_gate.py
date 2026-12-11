@@ -156,6 +156,15 @@ STATS_EDITS = {"tV": {"N_SUN": "2", "ham_V": "1.d0"}, "LRC": {"ham_chem": "0.d0"
                "Z2_Matter": {"NSweep": "100", "NBin": "164"}}
 ENERGY_FILE = {"Spin_Peierls": "Pot_scal", "Z2_Matter": "Flux_scal"}   # models without Ener_scal: their energy term
 DENSITY_FILE = {"Spin_Peierls": "Dimer_eq"}   # a spin model: no density, its bond (dimer) correlation instead
+# pre-registered options (review of PR 78, item 4): the report refuses a required result made with any other value
+# (statistics cut, tests skipped, a host scope). Fixed before the round; a change here changes the gate sha and needs
+# all plants again. build/ctest: the user's --cmake-args / --ctest-args (not the machine gate's own -j and junit file)
+REGISTERED = {"build": {"cmake_args": "", "ctest_args": ""}, "ctest": {"cmake_args": "", "ctest_args": ""},
+              "stats": {"skip": 4, "rebin": 4, "nbin": 0, "cpu_skip": 4, "cpu_rebin": 4, "cpu_nbin": 0},
+              "ed": {"nbin_scale": 1.0, "only": "", "allow_host": False, "scope": "device"}}
+# smallest ctest total per build (round 6 of #59: 173 tests on the CPU, 267 with the GPU tests); fewer is refused.
+# 2026-12-11: GNU noMPI on the MacBook lists 232, the A30 (DEBUG) 373-376
+CTEST_MIN = {"gnu-cpu": 173, "intel-cpu": 173, "max1550": 267, "a30": 267}
 ED_OUT_OF_SCOPE = ("Projector", "Continuous", "Langevin", "HMC", "Global_moves", "Global_MALA_moves", "Global_tau_moves")
 
 
@@ -657,6 +666,13 @@ def read_latt(path, tau, nbin):
     return out
 
 
+def nominal_params(model):
+    """the parameters of the statistics runs of a model (the report refuses a stats result with others)"""
+    p = dict(STATS_PARAMS, **MODEL_EDITS[model])
+    p.update(STATS_EDITS.get(model, {}))
+    return p
+
+
 def quantities(d, model, nbin):
     """names and per-bin vectors of the four compared quantities"""
     files = [(ENERGY_FILE.get(model, "Ener_scal"), "scal"), (DENSITY_FILE.get(model, "Den_eq"), "eq"), ("SpinZ_eq", "eq"),
@@ -707,6 +723,30 @@ def load_results(paths):
     return out
 
 
+def refused(r):
+    """why a required result does not count although it may say passed: options that are not the pre-registered ones
+    (REGISTERED; not recorded counts as different), a ctest that ran fewer tests than it listed (ctest -N) or than its
+    build has (CTEST_MIN), statistics with other parameters than the gate's for the model (review of PR 78, item 4)"""
+    why = []
+    opts = r.get("options")
+    for k, v in REGISTERED.get(r["check"], {}).items():
+        if not isinstance(opts, dict) or k not in opts:
+            why.append("option %s not recorded" % k)
+        elif opts[k] != v:
+            why.append("option %s = %r (pre-registered %r)" % (k, opts[k], v))
+    if r["check"] == "ctest":
+        total, listed = r.get("total"), r.get("listed")
+        if total is None or listed is None or total != listed:
+            why.append("ctest ran %s of %s listed tests" % (total, listed))
+        if (total or 0) < CTEST_MIN.get(r["label"], 0):
+            why.append("ctest total %s below %d" % (total, CTEST_MIN[r["label"]]))
+    if r["check"] == "stats":
+        model = r["label"].split("/", 1)[-1]
+        if model in MODEL_EDITS and r.get("params") != nominal_params(model):
+            why.append("parameters are not the gate's for %s" % model)
+    return why
+
+
 def decide(results):
     """(green, report lines)"""
     lines, green, sha = [], True, gate_sha()
@@ -741,11 +781,13 @@ def decide(results):
             others = sorted(gpus_of.get((label.split("/")[-1], r.get("cpu_seeds")), set()) - {gpu})
             shared = ("FAIL (no CPU reference named)" if not r.get("cpu_seeds") else
                       "FAIL (CPU reference shared with %s, RG7)" % ", ".join(others) if others else "")
-        ok = r["passed"] and r.get("gate_sha") == sha and not host_ed and not shared
+        why = refused(r)
+        ok = r["passed"] and r.get("gate_sha") == sha and not host_ed and not shared and not why
         green &= ok
         verdict = ("pass" if ok else shared if shared and r["passed"] else "SKIPPED (the check did not run)" if not r.get("ran", True) else
                    "FAIL (no device backend, --allow-host)" if host_ed and r["passed"] else
-                   "FAIL" if r["passed"] is False else "FAIL (other gate version)")
+                   "FAIL" if r["passed"] is False else "FAIL (other gate version)" if r.get("gate_sha") != sha else
+                   "FAIL (refused: %s)" % "; ".join(why))
         lines.append("| %s | %s | %s | %s | %s | %s | %s |" % (check, label, verdict, r["summary"],
                                                                r.get("machine", ""), r.get("job", ""), r.get("seconds", "")))
     extra = [r for r in real if (r["check"], r["label"]) not in required()]
@@ -847,15 +889,18 @@ def part_build(a):
     exe = os.path.join(d, "Prog", "ALF.out")
     ok = p.returncode == 0 and os.path.exists(exe)
     tail = (p.stdout + p.stderr).strip().splitlines()[-5:]
+    # the user's options (the machine gate adds its own -j and junit file to the ctest args: not recorded)
+    opts = getattr(a, "gate_options", None) or {"cmake_args": a.cmake_args, "ctest_args": a.ctest_args}
     rb = write_result(a, "build", a.label, commit, ok, "configure.sh %s: %s" % (a.config, "ALF.out built" if ok else
                                                                            "rc %d, no ALF.out" % p.returncode),
-                 tail if not ok else [], time.time() - t0, config=a.config, exe=exe)
+                 tail if not ok else [], time.time() - t0, config=a.config, exe=exe, options=opts)
     if not a.ctest:
         return rb, None
     t0 = time.time()
     exact = "OFF" if a.plant == "no-exact" else "ON"
     cmd = ("%scd %s && source ./configure.sh %s >/dev/null && cmake -S testsuite -B testsuite/tests -DALF_EXACT_TESTS=%s "
-           "%s && cmake --build testsuite/tests -j%d && ctest --test-dir testsuite/tests --output-on-failure %s"
+           "%s && cmake --build testsuite/tests -j%d && { ctest --test-dir testsuite/tests -N | grep 'Total Tests' || true; } "
+           "&& ctest --test-dir testsuite/tests --output-on-failure %s"
            % (setup, shlex.quote(d), a.config, exact, a.cmake_args, a.jobs, a.ctest_args))
     if ok:
         with GpuLock(GPU_LOCK):   # a shared GPU: the tests start one ALF run at a time (compare_schemes.py)
@@ -874,12 +919,14 @@ def part_build(a):
     passed = bool(p) and p.returncode == 0 and summ is not None and summ[1] == 0 and not bad and not missing \
         and summ[2] == len(st)
     lists = {k: sorted(n for n in bad if kind[n] == k) for k in ("failed", "skipped", "not run")}
-    summary = "%s; %d tests, %s; exact tests missing or not passed: %s" % (
-        summ[0] if summ else "no ctest summary", len(st), "; ".join("%s: %s" % (k, ", ".join(v[:8]) or "none")
+    m = re.search(r"Total Tests:\s*(\d+)", log)        # ctest -N: every registered test, before any -R / -E
+    listed, total = int(m.group(1)) if m else None, summ[2] if summ else None
+    summary = "%s; %d tests (%s listed), %s; exact tests missing or not passed: %s" % (
+        summ[0] if summ else "no ctest summary", len(st), listed, "; ".join("%s: %s" % (k, ", ".join(v[:8]) or "none")
                                                                     for k, v in lists.items()), ", ".join(missing) or "none")
     return rb, write_result(a, "ctest", a.label, commit, passed, summary, bad + missing, time.time() - t0,
                             ran=summ is not None, config=a.config, failed=lists["failed"], skipped=lists["skipped"],
-                            not_run=lists["not run"])
+                            not_run=lists["not run"], options=opts, total=total, listed=listed)
 
 
 def ctest_cases(junit, testdir):
@@ -928,6 +975,7 @@ def part_machine(a):
                                                 " DEBUG" if a.debug else "", " REPLAY" if device and not a.debug else "", gpu)
     a.label = a.label or "-".join(x for x in (a.compiler, a.mode, a.stab, "debug" if a.debug else "", "gpu" + a.gpu)
                                   if x).lower()
+    a.gate_options = {"cmake_args": a.cmake_args, "ctest_args": a.ctest_args}   # recorded in the results (REGISTERED)
     if a.lowrank_full:
         a.cmake_args += " -DALF_LOWRANK_FULL_TESTS=ON"
     if a.gpu_lock:
@@ -1197,8 +1245,7 @@ def part_coverage(a):
 def part_measure(a):
     commit = commit_of(a.src)
     d = os.path.join(a.work, "measure-%s-%s%s" % (a.label, a.model, "-planted-" + a.plant if a.plant else ""))
-    nominal = dict(STATS_PARAMS, **MODEL_EDITS[a.model])
-    nominal.update(STATS_EDITS.get(a.model, {}))
+    nominal = nominal_params(a.model)
     if a.nbin:
         nominal["NBin"] = str(a.nbin)
     host_path = getattr(a, "host_path", False)
@@ -1216,7 +1263,7 @@ def part_measure(a):
     out = {"label": a.label, "model": a.model, "commit": commit, "gate_sha": gate_sha(), "planted": a.plant, "rc": rc,
            "backend": line, "device": device_run(info), "cpu": a.cpu, "host_path": host_path, "params": nominal, "seconds": round(sec, 1),
            "fresh": seeds["seeds_sha"] != seeds["start_seeds_sha"], **seeds, "machine": socket.gethostname(),
-           "job": os.environ.get("SLURM_JOB_ID", "")}
+           "job": os.environ.get("SLURM_JOB_ID", ""), "options": {"skip": a.skip, "rebin": a.rebin, "nbin": a.nbin}}
     if rc == 0:
         try:
             names, vals, signs = quantities(d, a.model, int(nominal["NBin"]))
@@ -1268,10 +1315,13 @@ def part_compare(a):
                                                             res["p"], zs, "; " + "; ".join(why) if why else "")
     if c.get("host_path"):
         summary += "; CPU side: host path (gpu_disable) of the same binary"
+    go, co = g.get("options") or {}, c.get("options") or {}   # a measurement without options: recorded as None
+    opts = {"skip": go.get("skip"), "rebin": go.get("rebin"), "nbin": go.get("nbin"), "cpu_skip": co.get("skip"),
+            "cpu_rebin": co.get("rebin"), "cpu_nbin": co.get("nbin")}
     return write_result(a, getattr(a, "check", "stats"), "%s/%s" % (g["label"], g["model"]), g["commit"], passed, summary,
                  rows, g.get("seconds", 0.0), ran=ran, device=bool(g.get("device")), cpu_label=c["label"],
                  cpu_machine=c.get("machine"), cpu_seeds=c.get("seeds_sha"),
-                 job=g.get("job", ""), machine=g.get("machine", ""))
+                 job=g.get("job", ""), machine=g.get("machine", ""), params=g["params"], options=opts)
 
 
 def ed_scope(spec):
@@ -1360,7 +1410,9 @@ def part_ed(a):
     return write_result(a, "ed", a.label, commit, passed, "%d tests in %s scope run, %d skipped (NBin x %g); %s" % (
         ran, "cpu" if cpu else "device", len(skipped), a.nbin_scale, " | ".join(
             l for l in lines if "sigma" in l or "rc" in l or "device" in l or "skipped" in l)), lines,
-        time.time() - t0, ran=complete, device=dev and not cpu, skipped=skipped, scope="cpu" if cpu else "device")
+        time.time() - t0, ran=complete, device=dev and not cpu, skipped=skipped, scope="cpu" if cpu else "device",
+        options={"nbin_scale": a.nbin_scale, "only": a.only, "allow_host": a.allow_host,
+                 "scope": "cpu" if cpu else "device"})
 
 
 def part_clean(a):
