@@ -295,6 +295,7 @@ Contains
        call ab_check(alfsb_copy(ab_ph, ab_pGb, 16_c_int64_t*nd*nd*2), 'copy gbd')
        call Sync_count('backend, block path', SYNC_D2H, 16_int64*nd*nd*2)
        ab_pending = .true.
+       call ab_drain()          ! the D2H copy is async: wait before the host reads gbh
     endif
     do fl = 1, nfl
        gb(1:b,1:b,fl) = gbh(1:b,1:b,fl)

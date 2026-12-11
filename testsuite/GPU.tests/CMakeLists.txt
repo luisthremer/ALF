@@ -274,6 +274,12 @@ else()
       "slot-local-update-device test passed: delayed ${dir}" ${dir})
     slot_local_device_test(slot-local-device-submatrix-${dir} "ALF_TEST_ACCEL=Sequential_scheme=submatrix,N_delay=4"
       "slot-local-update-device test passed: submatrix ${dir}" ${dir})
+    if("${FLAG_LIST}" MATCHES "-DALF_LA_ONEMKL")
+      # SYCL unfused block path (sycl_blkfuse=0): the host must wait for the async D2H copy of G0(B,B) (issue #224)
+      slot_local_device_test(slot-local-device-submatrix-blkfuse0-${dir}
+        "ALF_TEST_ACCEL=Sequential_scheme=submatrix,N_delay=4,sycl_asyncblk=.true.,sycl_blkfuse=0"
+        "slot-local-update-device test passed: submatrix ${dir}" ${dir})
+    endif()
   endforeach()
 
   # 67: the vertex-block gate refuses sequential MALA by itself (ticket #51, KNOWN_ISSUES T39-1)
