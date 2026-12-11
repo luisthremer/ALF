@@ -8,7 +8,9 @@ Run B: same parameters and seeds with gpu_uprof = "1": the info file has one lin
          wrap+update (Wrap_slice, excl.)   2 x Ltrot per sweep (every slice once up, once down)
          tau_m pass (all inside)           1 per sweep (Ltau = 1, finite temperature)
        and the time-displaced pass reports its three parts (hopping, operator segments, CGR2_2) as update timers.
-A and B: every output file byte-identical (the timers only read the clock and synchronise the device).
+A and B: every output file equal up to rounding (the timers only read the clock and synchronise the device). Device sums are not
+       bitwise reproducible (reduction order: two runs without timers differ in the last 1-2 digits, issue #162), so numbers are
+       compared token by token with |a-b| <= RTOL*max(|a|,|b|) + ATOL; all non-numeric text must be identical.
 Planted defect (shown once, see docs/benchmarks/warp_baseline/README.md): a delay in one slot appears in that slot only.
 usage: gpu_slot_timers.py <ALF.out> <Start dir>"""
 import filecmp, os, re, shutil, subprocess, sys, tempfile
@@ -22,6 +24,39 @@ EXPECT = {"sweep total (Sweep_up/down)": 2 * SWEEPS, "wrap+update (Wrap_slice, e
 TAU_PARTS = ["tau hopping (mmthr/l)", "tau op segments Vslice", "tau CGR2_2 (dev_cgr22)"]
 SLOT = re.compile(r"GPU slot timer:\s*(.*?)\s+total s\s+(\S+) calls (\d+)")
 UPD = re.compile(r"GPU update timer:\s*(.*?)\s+total s\s+(\S+) calls (\d+)")
+
+
+RTOL, ATOL = 1e-10, 1e-12  # last-digit noise is ~1e-15 relative; a real timer side effect changes values far more
+
+
+def num(t):
+    try:
+        return float(t.replace("D", "E").replace("d", "e"))
+    except ValueError:
+        return None
+
+
+def same_file(a, b):
+    """Files equal up to rounding of numbers; returns '' if equal, else a description of the first difference."""
+    if filecmp.cmp(a, b, shallow=False):
+        return ""
+    try:
+        la, lb = open(a).read().splitlines(), open(b).read().splitlines()
+    except UnicodeDecodeError:
+        return "binary files differ"
+    if len(la) != len(lb):
+        return "line count %d vs %d" % (len(la), len(lb))
+    for i, (x, y) in enumerate(zip(la, lb), 1):
+        tx, ty = x.split(), y.split()
+        if len(tx) != len(ty):
+            return "line %d: token count differs" % i
+        for u, v in zip(tx, ty):
+            if u == v:
+                continue
+            fu, fv = num(u), num(v)
+            if fu is None or fv is None or abs(fu - fv) > RTOL * max(abs(fu), abs(fv)) + ATOL:
+                return "line %d: %s vs %s" % (i, u, v)
+    return ""
 
 
 def run(d, uprof):
@@ -66,11 +101,12 @@ try:
     for f in sorted(os.listdir(os.path.join(root, "off"))):
         if f in ("info", "debug") or os.path.isdir(os.path.join(root, "off", f)):
             continue
-        if not filecmp.cmp(os.path.join(root, "off", f), os.path.join(root, "on", f), shallow=False):
-            bad.append("output file %s differs between timers off and on" % f)
+        diff = same_file(os.path.join(root, "off", f), os.path.join(root, "on", f))
+        if diff:
+            bad.append("output file %s differs between timers off and on beyond rounding (%s)" % (f, diff))
     if bad:
         print("\n".join("FAIL: " + b for b in bad))
         sys.exit(1)
-    print("PASS: slot timers off by default, call counts as expected, outputs byte-identical")
+    print("PASS: slot timers off by default, call counts as expected, outputs equal up to rounding")
 finally:
     shutil.rmtree(root, ignore_errors=True)
