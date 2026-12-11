@@ -19,8 +19,10 @@ feature branch and merged from there. There is no separate clean canvas branch a
 
 ```bash
 git tag -a archive/cm/<feature> <branch> -m "<what was done; merged into <target> as <merge sha>; results in <path>>"
-git push fork archive/cm/<feature>
+git push origin archive/cm/<feature>
 ```
+`origin` is the owner's fork `luisthremer/ALF` (itself a fork of `ALF-QMC/ALF`). There is no remote named `fork`; the rule said
+`git push fork` until 2026-12-11. Nothing is pushed to `ALF-QMC/ALF` by this rule.
 Add a row to the table below. Then delete the branch, on the fork and locally (standing yes of the owner,
 2026-11-26), but only when it is merged, its archive tag is on the fork and points at its tip, no worktree has it
 checked out and no open pull request uses it as head.
@@ -29,6 +31,7 @@ Every other branch (R&D, production, backups, anything without an archive tag) i
 the owner says yes for that branch.
 
 Rows before 2026-12-05 list a dev tag and a canvas tag from the old two-branch rule.
+Rows from 2026-12-05 on have one tag per branch and are in the table "Archive since 2026-12-05" further down.
 
 ## Archive
 
@@ -88,6 +91,78 @@ Rows before 2026-12-05 list a dev tag and a canvas tag from the old two-branch r
 | t12-walker-gpu-b | Code-modularity-GPU | `ef03adaf` (2026-11-29) | `archive/cm/t12-walker-gpu-b/dev` | `archive/cm/t12-walker-gpu-b/feat` | T12 part B: B0 batched ZGEMM bitwise on H100, B1 device state per walker (N_walkers > 1 on host/nvidia); B2 not done; CI 46216379761 |
 | p26-g10-probe | — (deleted, Q18) | — | `archive/cm/p26-g10-probe/dev` | — | G10 probe branch, kept only as tag |
 
+## Archive since 2026-12-05
+
+One tag per branch, `archive/cm/<feature>`, annotated, on `origin`. The table below has the 51 branches archived on
+2026-12-11 (28 in the first round, 23 in the second); all were merged and had no worktree with changes and no open pull
+request. For each one the tag sits exactly on the old branch tip, the tip is contained in `Code-modularity-GPU-luis`
+(`50f9d7cd`), and the branch name was deleted on `origin`. Target is the branch it was merged into; the `warp-*` and
+`coverage-*` rows went into the integration branch `cm/dev/coverage-integrate`, which is merged and still kept (it is the
+base of open pull request #116).
+
+To bring one back: `git push origin 'archive/cm/<feature>^{commit}':refs/heads/<branch>`.
+
+| Feature | Target | Merge | Tag | What it did |
+|---|---|---|---|---|
+| coverage-dimer | cm/dev/coverage-integrate | `550e3830` (2026-12-06) | `archive/cm/coverage-dimer` | #44: dimer and cotunnelling on the device for every N_SUN / N_FL (PR #47) |
+| coverage-obs | cm/dev/coverage-integrate | `d75c61c5` (2026-12-06) | `archive/cm/coverage-obs` | #38: device measurement for every supported model (PR #43) |
+| coverage-s0-local | cm/dev/coverage-integrate | `89c5dab3` (2026-12-06) | `archive/cm/coverage-s0-local` | Vertex-block update chosen by the declared slice-local bare action (ADR 0010) (PR #46) |
+| coverage-report | cm/dev/coverage-integrate | `358a1a77` (2026-12-07) | `archive/cm/coverage-report` | Device coverage report at start-up and coverage_strict (#40) (PR #48) |
+| warp-baseline | cm/dev/coverage-integrate | `7d81ad86` (2026-12-07) | `archive/cm/warp-baseline` | #42: per-slot timers and baseline timing of every supported model (PR #74) |
+| warp-cleanup | cm/dev/coverage-integrate | `9ff799e3` (2026-12-07) | `archive/cm/warp-cleanup` | #60: release cleanup script and compact AI guide ai/ (PR #75) |
+| warp-covmatrix | cm/dev/coverage-integrate | `29ea7a6b` (2026-12-07) | `archive/cm/warp-covmatrix` | Coverage matrix test over the supported models (#41) (PR #70) |
+| warp-hostchain | cm/dev/coverage-integrate | `77b780ce` (2026-12-07) | `archive/cm/warp-hostchain` | #56: speed setting gpu_vxb_host, vertex chain on a host core (default off, host-assisted in the coverage) (PR #73) |
+| warp-investigate | cm/dev/coverage-integrate | `56e28a81` (2026-12-07) | `archive/cm/warp-investigate` | #54: T23-1 fixed (submatrix block bookkeeping), CT4 not reproduced (evidence) (PR #67) |
+| warp-machfiles | cm/dev/coverage-integrate | `a9a5645d` (2026-12-07) | `archive/cm/warp-machfiles` | Machine files for the Max 1550 and the A30 (#58) (PR #77) |
+| warp-obszero | cm/dev/coverage-integrate | `0f51df09` (2026-12-07) | `archive/cm/warp-obszero` | Observable arrays zeroed at allocation (#50) (PR #66) |
+| warp-qr | cm/dev/coverage-integrate | `bd893487` (2026-12-07) | `archive/cm/warp-qr` | Speed setting: QR without the vendor routine, gpu_stab_bgs / gpu_stab_bgs_cgr (#55) (PR #72) |
+| warp-replay | cm/dev/coverage-integrate | `d3ca5119` (2026-12-07) | `archive/cm/warp-replay` | Replay with production binaries (REPLAY build switch) (PR #64) |
+| warp-small | cm/dev/coverage-integrate | `112513fe` (2026-12-07) | `archive/cm/warp-small` | Small fixes: MALA guard, long acceleration-file lines, spurious hint (#51) (PR #76) |
+| warp-symm | cm/dev/coverage-integrate | `7aea40e5` (2026-12-07) | `archive/cm/warp-symm` | Speed setting gpu_meas_symm_fact: factorised Symm step in the device measurement (#57) (PR #71) |
+| 100-tdgf-fourier-tests | Code-modularity-GPU-luis | `e1d48408` (2026-12-08) | `archive/cm/100-tdgf-fourier-tests` | Core tests: time-displaced Green functions and Fourier transforms (#100) (PR #130) |
+| 101-model-weight-tests | Code-modularity-GPU-luis | `b1dc9746` (2026-12-08) | `archive/cm/101-model-weight-tests` | Weight tests of the seven models against the documented Hamiltonian; Spin_Peierls Part fix (#101) (PR #131) |
+| 102-mala-vs-ed | Code-modularity-GPU-luis | `2d7b391d` (2026-12-08) | `archive/cm/102-mala-vs-ed` | MALA physics check against exact diagonalisation (#102, CI-2) (PR #132) |
+| 103-testsuite-audit | Code-modularity-GPU-luis | `0d38c7bc` (2026-12-08) | `archive/cm/103-testsuite-audit` | testsuite: audit table of every test directory (#103) (PR #119) |
+| 106-hmc-ergodicity | Code-modularity-GPU-luis | `7f8e066a` (2026-12-08) | `archive/cm/106-hmc-ergodicity` | HE1: confirm the cause (det_up walls), HMC-vs-exact test on continuous fields (#106) (PR #135) |
+| 107-m8-master-equivalence | Code-modularity-GPU-luis | `bffcf1ae` (2026-12-08) | `archive/cm/107-m8-master-equivalence` | Fix M8: global tau threshold as on master; 1e-14 master differences explained (#107) (PR #134) |
+| 108-g13-host-gcc11-scalars | Code-modularity-GPU-luis | `5245ab86` (2026-12-08) | `archive/cm/108-g13-host-gcc11-scalars` | Fix G13: map target reduction variables tofrom (GCC 11 device scalars were 0) (PR #136) |
+| 109-qcf1-omp-deadlock | Code-modularity-GPU-luis | `db4c2aa2` (2026-12-08) | `archive/cm/109-qcf1-omp-deadlock` | Fix QCF1: GPU=host target regions with one thread (macOS libgomp hang) (#109) (PR #137) |
+| 110-qcf3-omp-barriers | Code-modularity-GPU-luis | `392d8860` (2026-12-08) | `archive/cm/110-qcf3-omp-barriers` | QCF3: cause is a nested collapse(2) in target regions, not barriers; check target-collapse (#110) (PR #139) |
+| 111-add-ignored-selftest | Code-modularity-GPU-luis | `4a1d6fe2` (2026-12-08) | `archive/cm/111-add-ignored-selftest` | Add the RG8 release self-test that .gitignore hid (#111) (PR #143) |
+| 111-gate-release-tooling | Code-modularity-GPU-luis | `ec9f32b0` (2026-12-08) | `archive/cm/111-gate-release-tooling` | Release tooling: warp_release self-test, process words out of kept files (RG5 confirmed, RG6, RG8; #111) (PR #140) |
+| 112-flaky-macos | Code-modularity-GPU-luis | `7d4cd981` (2026-12-08) | `archive/cm/112-flaky-macos` | Class C batch: flaky tests and the macOS environment (#112) (PR #138) |
+| 113-class-c-batch | Code-modularity-GPU-luis | `900f2669` (2026-12-08) | `archive/cm/113-class-c-batch` | Class C batch #113: PO1 and T38-2 fixed, QCF4 understood, decisions for the other rows (PR #141) |
+| 86-machine-gate-v0 | Code-modularity-GPU-luis | `4f3aeddd` (2026-12-08) | `archive/cm/86-machine-gate-v0` | Machine gate v0: release_gate.py machine (build, full ctest, one result file per test, verdict) (#86) (PR #120) |
+| 87-gate-skips-planted | Code-modularity-GPU-luis | `dc2262fe` (2026-12-08) | `archive/cm/87-gate-skips-planted` | Machine gate: skips are skips, planted runs for this gate version (#87) (PR #127) |
+| 88-pipeline-manager | Code-modularity-GPU-luis | `9d85f12a` (2026-12-08) | `archive/cm/88-pipeline-manager` | Pipeline manager v0: submit, queue, GPU lock, result block, merge check (#88) (PR #121) |
+| 89-pipeline-stat-failure-rule | Code-modularity-GPU-luis | `c1ac9b9c` (2026-12-08) | `archive/cm/89-pipeline-stat-failure-rule` | Pipeline manager: failure rule for statistical tests (#89) (PR #124) |
+| 90-machine-gate-gpu | Code-modularity-GPU-luis | `7d7bf907` (2026-12-08) | `archive/cm/90-machine-gate-gpu` | Machine gate on the GPU machines: GPU lock refusal, device checks, remote runs (#90) (PR #142) |
+| 91-machine-gate-mpi | Code-modularity-GPU-luis | `b5bbcd6c` (2026-12-08) | `archive/cm/91-machine-gate-mpi` | Machine gate for MPI, Tempering, PP and ifx (#91) (PR #144) |
+| 92-unit-tests-can-fail | Code-modularity-GPU-luis | `57c59c9b` (2026-12-08) | `archive/cm/92-unit-tests-can-fail` | Unit tests 13, 17, 18, 19, 24, 27 can fail on a wrong result (#92, TA1) (PR #123) |
+| 93-skips-vacuous-tests | Code-modularity-GPU-luis | `5c49134b` (2026-12-08) | `archive/cm/93-skips-vacuous-tests` | Tests that cannot fail, part 2: skips and vacuous device tests (#93) (PR #125) |
+| 98-upgrade2-core-tests | Code-modularity-GPU-luis | `0deb112e` (2026-12-08) | `archive/cm/98-upgrade2-core-tests` | Core tests: Upgrade2 against a dense recomputation (standard, delayed, submatrix) (#98) (PR #129) |
+| 99-wrap-tests | Code-modularity-GPU-luis | `d72162a3` (2026-12-08) | `archive/cm/99-wrap-tests` | Core tests: wrap routines against a dense reference (#99) (PR #128) |
+| alpha1-note | cm/dev/coverage-integrate | `83bc9869` (2026-12-08) | `archive/cm/alpha1-note` | Alpha note and KNOWN_ISSUES CI-4 for warp-1.0-alpha1 (#85) (PR #118) |
+| known-issues-59 | cm/dev/coverage-integrate | `3655149c` (2026-12-08) | `archive/cm/known-issues-59` | KNOWN_ISSUES: findings of release gate round 6 (RG1-RG9, #59) (PR #83) |
+| 94-max1550-testsuite | Code-modularity-GPU-luis | `c8cd52af` (2026-12-09) | `archive/cm/94-max1550-testsuite` | Max 1550 testsuite build and ctest (#94, T20-1, T94-1) (PR #133) |
+| 95-96-97-a30-recheck | Code-modularity-GPU-luis | `717b8785` (2026-12-09) | `archive/cm/95-96-97-a30-recheck` | A30 recheck at 0ca07bc9: KNOWN_ISSUES MG10-MG13, ledger (#95 #96 #97) (PR #149) |
+| 95-rg1-rg2-device-failures | Code-modularity-GPU-luis | `d51121ea` (2026-12-09) | `archive/cm/95-rg1-rg2-device-failures` | Fix RG1/RG2 (and MG2): fuzz expectations for lenient runtimes, RLIMIT_DATA, device-sized exact-enum tests (#95) (PR #145) |
+| 96-device-independent-ref | Code-modularity-GPU-luis | `98c0b76c` (2026-12-09) | `archive/cm/96-device-independent-ref` | Release gate: separate CPU reference build for the device path, one CPU reference per GPU (#96, RG7) (PR #147) |
+| 97-orphaned-tests-gate | Code-modularity-GPU-luis | `54b97d87` (2026-12-09) | `archive/cm/97-orphaned-tests-gate` | Orphaned tests in the machine gate (#97) (PR #146) |
+| 154-merge-kernels | Code-modularity-GPU-luis | `2d1d3075` (2026-12-10) | `archive/cm/154-merge-kernels` | gpu: merge small device kernels into one target region for small N (#154) (PR #155) |
+| 96-97-a30-jobs1 | Code-modularity-GPU-luis | `ae8105a4` (2026-12-10) | `archive/cm/96-97-a30-jobs1` | A30 gate at tip 2d1d3075 with --jobs 1: known issues MG1/MG10-MG14, ledger (#95 #96 #97) (PR #159) |
+| a30-open-items | Code-modularity-GPU-luis | `50f9d7cd` (2026-12-10) | `archive/cm/a30-open-items` | KNOWN_ISSUES: MG11 alone-run result, issue #162 (PR #163) |
+| alpha-1-1-changelog | Code-modularity-GPU-luis | `146ef1db` (2026-12-10) | `archive/cm/alpha-1-1-changelog` | CHANGELOG: warp-1.0-alpha1.1 (PR #150) |
+| mg14-correction | Code-modularity-GPU-luis | `3397d146` (2026-12-10) | `archive/cm/mg14-correction` | docs: correct KNOWN_ISSUES MG14 (gpu-slot-timers not caused by #155) (PR #161) |
+| tip-ci | Code-modularity-GPU-luis | `5adf3040` (2026-12-10) | `archive/cm/tip-ci` | Fix GitHub Tests failures on the tip (STOP lint, PGI norm2, 71-wrap-dense mpiexec, HMC timeout) (PR #153) |
+
+Notes on this table:
+- Six tags (`coverage-dimer`, `coverage-obs`, `warp-baseline`, `warp-cleanup`, `warp-hostchain`, `warp-investigate`)
+  were created with a message that starts with `#`, which git dropped: the tags have no message. The rows above
+  carry the text from the pull request.
+- 49 older tagged features (tags made before 2026-12-11) have no row in either table yet.
+  `git tag -l 'archive/cm/*' -n1` lists every archive tag with its message; 50 of the older ones are lightweight (no message).
+
 ## Docs merged from `rd/` branches (no archive tags)
 
 | Branch | Target | Merge | What it did |
@@ -95,3 +170,41 @@ Rows before 2026-12-05 list a dev tag and a canvas tag from the old two-branch r
 | `rd/cgalf-t4` | Code-modularity-GPU | `d8a769eb` (2026-11-26) | CG-ALF T4: review of the Intel production guards (docs only, `[skip ci]`) |
 | `rd/cgalf-t5` | Code-modularity-GPU | `826dd301` (2026-11-26) | CG-ALF T5: tracked-phase check, 62 cases, max abs(tracked - LU) 8.1e-15 (docs only, `[skip ci]`) |
 | `rd/lowrank-cross-slice` | — (not merged) | — | kept on owner decision Q13; same commit as `gpu-port` `078d806b` |
+
+## BACKUP tags (handle later)
+
+On 2026-12-11, 22 local branches held commits that were in no branch on `origin` and in no tag. They were not merged,
+not reviewed, and the owner did not decide about them. To make sure nothing is lost if the Mac fails, each got one
+annotated tag `BACKUP/<branch name>` on its tip, pushed to `origin`. The local branches are untouched.
+
+This is a safety copy, not an archive. **Still to do (owner decision per branch):** keep as a branch, give it a proper
+name (`archive/rd/<name>` or `archive/cm/<feature>`) after review, or drop it. Do not delete a `BACKUP/*` tag before that
+decision. Branches sharing a tip (`rd/night-cgrlu2` and `rd/night-all-lu`, `rd/night-all` and `rd/night-all2`,
+`rd/night-flush` and `rd/night-chain`, `luis/onsager` and `heat-current`) have separate tags on the same commit.
+
+| Branch | Tip | Commits only here | Tag |
+|---|---|---|---|
+| `rd/night-cgrlu2` | `df1729b8` | 19 | `BACKUP/rd/night-cgrlu2` |
+| `rd/night-all-lu` | `df1729b8` | 19 | `BACKUP/rd/night-all-lu` |
+| `rd/night-flush2` | `932a5181` | 17 | `BACKUP/rd/night-flush2` |
+| `rd/night-all2` | `11d3bdc2` | 16 | `BACKUP/rd/night-all2` |
+| `rd/night-all` | `11d3bdc2` | 16 | `BACKUP/rd/night-all` |
+| `rd/night-tau` | `cae00d99` | 15 | `BACKUP/rd/night-tau` |
+| `rd/night-flush` | `d701ac7a` | 14 | `BACKUP/rd/night-flush` |
+| `rd/night-chain` | `d701ac7a` | 14 | `BACKUP/rd/night-chain` |
+| `rd/night-cgrlu` | `273584f8` | 13 | `BACKUP/rd/night-cgrlu` |
+| `rd/night-qr` | `4c51f3fa` | 9 | `BACKUP/rd/night-qr` |
+| `rd/night-consts` | `e44b0075` | 8 | `BACKUP/rd/night-consts` |
+| `rd/night-vxhost` | `ea25c1cf` | 5 | `BACKUP/rd/night-vxhost` |
+| `Code-modularity-GPU-luis-heat-current` | `f4fac369` | 5 | `BACKUP/Code-modularity-GPU-luis-heat-current` |
+| `rd/night-launch` | `a381f931` | 4 | `BACKUP/rd/night-launch` |
+| `rd/night-tune` | `ee06a303` | 2 | `BACKUP/rd/night-tune` |
+| `rd/night-meas` | `e262634a` | 2 | `BACKUP/rd/night-meas` |
+| `luis/onsager` | `b2cce9e5` | 2 | `BACKUP/luis/onsager` |
+| `heat-current` | `b2cce9e5` | 2 | `BACKUP/heat-current` |
+| `rd/night-vxskip` | `ea757e42` | 1 | `BACKUP/rd/night-vxskip` |
+| `cm/fix/mg14-slot-timers` | `6e386cd8` | 1 | `BACKUP/cm/fix/mg14-slot-timers` |
+| `cm/fix/mg11-hmc-a30-size` | `2b2c62fb` | 1 | `BACKUP/cm/fix/mg11-hmc-a30-size` |
+| `cm/dev/readability-8-prototype` | `9eb2be92` | 1 | `BACKUP/cm/dev/readability-8-prototype` |
+
+To bring one back: `git branch <branch> BACKUP/<branch>` (or from `origin`: `git fetch origin 'refs/tags/BACKUP/*:refs/tags/BACKUP/*'` first).
