@@ -1456,6 +1456,7 @@ Contains
 !> matrix G, N_FL = 1, N_SUN = 4, 6, 8 (N_SUN = 2: dimer_poly). Copied from Predefined_Obs_Dimer_mod; any other N_SUN: 0
   Complex (Kind=Kind(0.d0)) function dimer_poly_sun(G, nsun)
     Implicit none
+    Integer (Kind=Kind(1_8)) :: nan_bits
     !$omp declare target
     Complex (Kind=Kind(0.d0)), intent(in) :: G(4,4)
     Integer, intent(in) :: nsun
@@ -1532,7 +1533,8 @@ Contains
          &    (1 - 32*G(3,4)*G(4,3) - 2*G(4,4) + G(3,3)*(-2 + 4*G(4,4)))))
     case default
        ! device code cannot stop the run: a NaN is unmistakable; eng_corr / eng_tcorr stop the run on the host first
-       dimer_poly_sun = transfer(int(z'7FF8000000000000', kind(1_8)), 0.d0)
+       nan_bits = int(z'7FF8000000000000', kind(1_8))
+       dimer_poly_sun = cmplx(transfer(nan_bits, 0.d0), 0.d0, kind(0.d0))
     end select
   end function dimer_poly_sun
 
@@ -1636,6 +1638,7 @@ Contains
 !> Copied from Predefined_Obs_Dimer_mod; any other N_SUN: 0
   Complex (Kind=Kind(0.d0)) function cotun_poly_sun(G, nsun)
     Implicit none
+    Integer (Kind=Kind(1_8)) :: nan_bits
     !$omp declare target
     Complex (Kind=Kind(0.d0)), intent(in) :: G(3,3)
     Integer, intent(in) :: nsun
@@ -1682,7 +1685,8 @@ Contains
          &       (189.*G(1,2)*G(2,1) + 76.5*G(1,1)*G(2,2))*G(3,3)))/64.
     case default
        ! device code cannot stop the run: a NaN is unmistakable; eng_corr / eng_tcorr stop the run on the host first
-       cotun_poly_sun = transfer(int(z'7FF8000000000000', kind(1_8)), 0.d0)
+       nan_bits = int(z'7FF8000000000000', kind(1_8))
+       cotun_poly_sun = cmplx(transfer(nan_bits, 0.d0), 0.d0, kind(0.d0))
     end select
   end function cotun_poly_sun
 
