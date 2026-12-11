@@ -52,10 +52,16 @@ add_test(NAME exact-enum-control-U
 # HMC on continuous fields against the Fock-space reference (KNOWN_ISSUES HE1, #106); the reference code checked against the enumeration
 add_test(NAME exact-fock-vs-enum
   COMMAND ${PYTHON_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/ref_hubbard_fock.py --check)
+# Device builds (CUDA, oneMKL, HIP): 5 sweeps per bin instead of 50, same bins (KNOWN_ISSUES MG11, #196). On the A30 a sweep takes 0.04 s
+# (0.2 s at beta = 5, global moves): 50 x 600 + 50 x 600 + 50 x 300 bins took ~5500 s against 900 s; 5 sweeps take ~540 s.
+set(hmc_args)
+if("${FLAG_LIST}" MATCHES "-DALF_LA_(CUDA|ONEMKL|HIP)")
+  set(hmc_args --nsweep 5)
+endif()
 add_test(NAME exact-hmc-vs-exact
-  COMMAND ${PYTHON_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/hmc_vs_exact.py ${PROG_DIR}/ALF.out ${START_DIR})
+  COMMAND ${PYTHON_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/hmc_vs_exact.py ${PROG_DIR}/ALF.out ${START_DIR} ${hmc_args})
 add_test(NAME exact-hmc-control-U
-  COMMAND ${PYTHON_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/hmc_vs_exact.py ${PROG_DIR}/ALF.out ${START_DIR} --control U)
+  COMMAND ${PYTHON_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/hmc_vs_exact.py ${PROG_DIR}/ALF.out ${START_DIR} --control U ${hmc_args})
 set_tests_properties(exact-u0-free-fermions exact-u0-control-mu exact-u0-control-beta exact-fock-vs-enum
   PROPERTIES ENVIRONMENT "${test_env}" TIMEOUT 300)
 # GPU builds (GPU=host included) run HMC about 7x slower than the CPU build: CI GNU serial GPU=host 300 s timeout against
