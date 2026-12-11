@@ -5,14 +5,13 @@
 Prog/montecarlo/tempering/program_variant_mod.F90 (constants `tempering_enabled`, `parallel_params_enabled` and the
 folder name `Tempering_folder`) and tempering_mod.F90 (exchange step, VAR_TEMP, set-up checks, info lines) are the only
 files with a preprocessor block on these switches; everything else asks the constants. Predefined_Hop_mod is the one
-exception: the spec leaves the predefined hopping modules untouched. Hamiltonians/Not_supported is not built.
+exception: the spec leaves the predefined hopping modules untouched.
 """
 import os
 import re
 import unittest
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "Prog")
-EXCLUDED = os.sep + os.path.join("Hamiltonians", "Not_supported") + os.sep
 MODULES = {os.path.join("montecarlo", "tempering", name) for name in ("tempering_mod.F90", "program_variant_mod.F90")}
 # Spec #2: the predefined hopping modules stay untouched.
 EXEMPT = {os.path.join("model", "Predefined_Hop_mod.F90")}
@@ -22,8 +21,6 @@ SWITCH = re.compile(r"^\s*#\s*(if|ifdef|ifndef|elif)\b.*\b(TEMPERING|PARALLEL_PA
 def files_with_block():
     found = set()
     for folder, _, names in os.walk(ROOT):
-        if EXCLUDED in folder + os.sep:
-            continue
         for name in names:
             path = os.path.join(folder, name)
             rel = os.path.relpath(path, ROOT)

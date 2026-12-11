@@ -2,7 +2,7 @@
 """Vendor-specific code stays in the backends (ticket luisthremer/ALF#30, spec #2 stories 32 and 35, design principles 7
 and 14, ADR 0002 and 0007).
 
-Scanned: Prog/ (without Hamiltonians/Not_supported, which is not built) and Libraries/accelerate/ without backends/
+Scanned: Prog/ and Libraries/accelerate/ without backends/
 (Fortran, C, C++, CUDA, HIP sources). Code only: comments are skipped, string literals are scanned.
 Findings, counted per file and kind:
   word <w>     a vendor, machine, vendor library or vendor compiler name as a word or a part of an identifier
@@ -24,7 +24,6 @@ import os
 import re
 import sys
 
-PROG_EXCLUDED = "Prog/Hamiltonians/Not_supported/"
 FOLDERS = ("Prog", "Libraries/accelerate")
 SKIP_FOLDER = "Libraries/accelerate/backends/"
 VENDOR_BACKENDS = ("cuda", "hip", "sycl_onemkl")
@@ -98,7 +97,7 @@ def source_files(root):
         for d, _, files in os.walk(os.path.join(root, folder)):
             for n in sorted(files):
                 rel = os.path.relpath(os.path.join(d, n), root).replace(os.sep, "/")
-                if rel.startswith(SKIP_FOLDER) or rel.startswith(PROG_EXCLUDED):
+                if rel.startswith(SKIP_FOLDER):
                     continue
                 if n.lower().endswith(SUFFIX):
                     yield rel

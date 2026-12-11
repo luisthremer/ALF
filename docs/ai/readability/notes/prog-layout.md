@@ -2,7 +2,7 @@
 
 Every file moved with `git mv`, none renamed. Objects/.mod/ALF.out stay flat in `Prog/`. Each folder has a README
 (one line per file). `main.F90`, `Makefile`, `gen_deps.py`, `parse_ham*.py`, `Hamiltonians.list*`, `Git_config.sh`,
-`Doxyfile`, `Start_Doxygen`, `Wick1.nb` stay in `Prog/`. `Prog/Hamiltonians/` stays (build scripts name it).
+(`Doxyfile`, `Start_Doxygen`, `Wick1.nb` stayed in `Prog/` then; deleted later, #182/#183.) `Prog/Hamiltonians/` stays (build scripts name it).
 
 - init/: qmc_setup_mod, QMC_runtime_var_mod, Set_random_mod, default_parameters_generic.py
 - montecarlo/: qmc_driver_mod, qmc_walker_mod, control_mod (borderline: used by sweep, update, stabilisation, tau, global, main -> shared level)

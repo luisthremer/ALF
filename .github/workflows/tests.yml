@@ -27,7 +27,7 @@ jobs:
           set -euo pipefail
           ! grep -irn -e "^\s*error\s*stop" -e "^\s*stop" --include="*.F90" \
             --exclude-dir=Analysis --exclude-dir=HDF5 --exclude-dir=testsuite \
-            --exclude-dir=Not_supported --exclude="runtime_error_mod.F90" || {
+            --exclude="runtime_error_mod.F90" || {
             echo "STOP/ERROR STOP found."; exit 1;
           }
 
@@ -109,12 +109,12 @@ jobs:
       - name: Count USE statements without ONLY in Prog/
         # Report only: this job never fails. See refactoring step 0.14.
         run: |
-          files=$(git ls-files -- 'Prog/*.F90' ':(exclude,glob)Prog/**/Not_supported/**')
+          files=$(git ls-files -- 'Prog/*.F90')
           uses=$(grep -i -E '^\s*use[ ,]' $files || true)
           total=$(printf '%s\n' "$uses" | grep -c . || true)
           bare=$(printf '%s\n' "$uses" | grep -v -i -E 'only\s*:' | grep -c . || true)
           {
-            echo "### USE statements in Prog/ (tracked *.F90, excluding Not_supported)"
+            echo "### USE statements in Prog/ (tracked *.F90)"
             echo ""
             echo "- total: $total"
             echo "- without \`only:\`: $bare"
@@ -153,8 +153,7 @@ jobs:
         #   local_implicit local initialised in its declaration (implicit SAVE)
         #   module_save    explicit SAVE at module level (redundant; global state)
         run: |
-          files=$(git ls-files -- 'Prog/*.F90' 'Libraries/*.F90' \
-                  ':(exclude,glob)Prog/**/Not_supported/**')
+          files=$(git ls-files -- 'Prog/*.F90' 'Libraries/*.F90')
           awk '
             FNR == 1 { depth = 0 }
             {
@@ -171,7 +170,7 @@ jobs:
                   l ~ /::[^=]*=[^>]/ && l !~ /parameter/) printf "local_implicit\t%s:%d\n", FILENAME, FNR
             }' $files > save_scan.txt
           {
-            echo "### SAVE state in Prog/ and Libraries/ (tracked *.F90, excluding Not_supported)"
+            echo "### SAVE state in Prog/ and Libraries/ (tracked *.F90)"
             echo ""
             for c in local_save local_implicit module_save; do
               echo "- $c: $(grep -c "^$c" save_scan.txt || true)"

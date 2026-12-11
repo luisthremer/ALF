@@ -78,8 +78,6 @@ Call order of setup (`qmc_setup_mod.F90:103-156`, `Setup_model`): `Fields_init(A
 | `Hamiltonian_Z2_Matter_smod.F90` | 1756 | Global_move_tau, Hamiltonian_set_nsigma, Overide_..., Get_Delta_S0_global, S0 | VAR_lattice, VAR_Z2_Matter |
 | `Hamiltonian_tV_smod.F90` | 778 | — | ..., VAR_tV |
 | `LRC_mod.F90` | 555 | module (not submodule) for long-range Coulomb: `LRC_Set_VIJ`, `LRC_draw_field`, `LRC_Print`, `LRC_Clear` | — |
-| `Bid_N2*.F90, Bid_N3, Bid_N4` | ~20 | generated formula snippets (Doxygen-excluded, `Prog/Doxyfile:828`) | — |
-| `Not_supported/` | — | 8 old models, not in the build | — |
 
 Hubbard as reference (`Hamiltonian_Hubbard_smod.F90`):
 - :136-154 `type, extends(ham_base) :: ham_Hubbard` with the overrides; :155-187 three `#PARAMETERS` blocks; :190-194 submodule-private state (`Latt`, `Latt_unit`, `Hopping_Matrix(:)`, `List`, `Invlist`).

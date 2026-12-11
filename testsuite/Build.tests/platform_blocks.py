@@ -4,14 +4,13 @@
 Platform switches (MPI, HDF5) live only in the library adapters (Libraries/Modules/comm_mod.F90,
 mpi_shared_mem_mod_v2.F90, io_adapter_mod.F90). Prog/ calls them and has no `#if` on MPI or HDF5, no `use mpi`,
 `use hdf5`, `use h5lt`, `use alf_hdf5` and no MPI_ call or h5*_f call of its own. Program variants (TEMPERING,
-PARALLEL_PARAMS) and numerical variants (STAB*, ...) are not checked here. Hamiltonians/Not_supported is not built.
+PARALLEL_PARAMS) and numerical variants (STAB*, ...) are not checked here.
 """
 import os
 import re
 import unittest
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "Prog")
-EXCLUDED = os.sep + os.path.join("Hamiltonians", "Not_supported") + os.sep
 SOURCE = (".F90", ".f90", ".h", ".py")
 SWITCH = re.compile(r"^\s*#\s*(if|ifdef|ifndef|elif)\b.*\b(MPI|HDF5)\b")
 LIBRARY_USE = re.compile(r"^\s*use\s+(mpi|hdf5|h5lt|alf_hdf5)\b", re.IGNORECASE)
@@ -20,8 +19,6 @@ LIBRARY_CALL = re.compile(r"\bMPI_(?!shared_memory)[A-Za-z_]+\s*\(|\bh5[a-z0-9_]
 
 def sources():
     for folder, _, names in os.walk(ROOT):
-        if EXCLUDED in folder + os.sep:
-            continue
         for name in names:
             if name.endswith(SOURCE):
                 yield os.path.join(folder, name)

@@ -34,7 +34,6 @@ main.F90
 ## Not covered here
 
 - `Analysis/` (`jackknife/`, `maxent/`, `scripts/`; binaries `ana.out` etc. stay in `Analysis/`; see `Analysis/README.md`) — read its sources when needed.
-- `Prog/Hamiltonians/Not_supported/` — not built.
 - Vendor kernel sources (CUDA, HIP, SYCL) — listed per backend in `Libraries/accelerate/backends/*/README.md`; their call interfaces are in [`codemap/accelerate.md`](codemap/accelerate.md).
 
 ## How to refresh
