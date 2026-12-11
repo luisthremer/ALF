@@ -11,5 +11,3 @@ The models (cannot move: the build scripts name this folder).
 - `Hamiltonian_Spin_Peierls_smod.F90`: Spin-Peierls model.
 - `Hamiltonian_tV_smod.F90`: t-V model.
 - `Hamiltonian_Z2_Matter_smod.F90`: Z2 gauge theory with matter.
-- `Bid_N2_0.F90, Bid_N2.F90, Bid_N3.F90, Bid_N4.F90`: Not compiled: formula fragments, not used by the build.
-- `Not_supported/`: Models that no longer build.

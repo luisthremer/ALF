@@ -14,12 +14,7 @@ line-length = 132
 
 # not valid or not compiled Fortran
 exclude = [
-  "Prog/Hamiltonians/Not_supported",
   "Prog/Hamiltonians/Hamiltonian_##NAME##_smod.F90",
-  "Prog/Hamiltonians/Bid_N2.F90",
-  "Prog/Hamiltonians/Bid_N2_0.F90",
-  "Prog/Hamiltonians/Bid_N3.F90",
-  "Prog/Hamiltonians/Bid_N4.F90",
 ]
 
 [check.per-file-ignores]

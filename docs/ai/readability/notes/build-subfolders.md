@@ -47,7 +47,7 @@ file moves. Sources given with a folder (`Hamiltonians/...`) are used as-is. Tes
 `testsuite/Build.tests/gen_deps_subfolders.py` (ctest `gen-deps-subfolders`).
 
 **Name clash rule:** a copied-instead-of-moved file, or two files with the same name anywhere in the tree
-(`Prog/` incl. `Hamiltonians/Not_supported/`, or `Libraries/`), stops the build. Use `git mv`.
+(`Prog/` or `Libraries/`), stops the build. Use `git mv`.
 
 ## Test suite (CMake)
 
@@ -60,11 +60,11 @@ from `Prog/.deps.mk` (Exact, MALA, GPU, Prog e2e), globs `Prog/*.o`, and uses `-
 - Convention checks select files with `git ls-files -- 'Prog/*.F90' 'Libraries/*.F90'`; in git pathspecs `*`
   also matches `/`, so sub-folders are included. `Libraries/Modules/*.F90` was widened to `Libraries/*.F90`.
 - Exclusions are folder-independent globs: `:(exclude,glob)Prog/**/Hamiltonians/**`,
-  `Prog/**/Not_supported/**`, `Prog/**/Operator_mod.F90`, `Prog/**/matTypes_mod.F90`; the BLAS check adds
+  `Prog/**/Operator_mod.F90`, `Prog/**/matTypes_mod.F90`; the BLAS check adds
   `Libraries/**/Mat_subroutines_mod.F90` and `Libraries/**/mymats_mod.F90` (if #6 moves Mat_subroutines into
   `Prog/model/`, the `Prog/*.F90` set covers it). File sets checked identical to before for today's tree.
 - STOP lint is `grep -r` over the repo: already recursive. Doxygen (`doxygen/Doxyfile`) is `RECURSIVE = YES`.
-  (`Prog/Doxyfile` is a legacy local file with `RECURSIVE = NO`; not used by CI.)
+  (The legacy `Prog/Doxyfile` was deleted, #183.)
 - Hard paths still in CI: only `Prog/ALF.out` (binary stays).
 
 ## Local check hints (Mac)

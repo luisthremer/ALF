@@ -207,12 +207,12 @@ the generated GitLab pipeline.
 
 | Workflow / job | Trigger | What it does / enforces |
 |---|---|---|
-| tests.yml `lint_stopcommands` | every push, dispatch | fails on `stop`/`error stop` at line start in `*.F90` (excl. Analysis, HDF5, testsuite, Not_supported, runtime_error_mod.F90) |
+| tests.yml `lint_stopcommands` | every push, dispatch | fails on `stop`/`error stop` at line start in `*.F90` (excl. Analysis, HDF5, testsuite, runtime_error_mod.F90) |
 | tests.yml `report_use_only` step 1 | push | **fails** on `USE` without `ONLY:` in `Prog/*.F90`, excl. `Prog/Hamiltonians/*`, `Prog/model/matTypes_mod.F90`; allowed bare: `mpi`, `hdf5`, `h5lt`, `alf_hdf5` (since 1.34 `af6be0f1`) |
 | tests.yml `report_use_only` step 2 | push | **fails** on direct `call z(gemm|hemm|trsm|trmm|gemv|geru|scal|copy|lacpy|getrf|getrs|getri|geqrf|geqp3|ungqr|unmqr)(` in `Prog/*.F90` + `Libraries/Modules/Mat_subroutines_mod.F90`, excl. Hamiltonians, `Operator_mod.F90`, `matTypes_mod.F90` (since 6G.C10 `618674ac`) |
 | tests.yml `report_use_only` step 3 | push | report only: count of bare USE in Prog/ (step 0.14) |
 | tests.yml `report_use_only` structure checks | push | **fail** (scripts in `testsuite/Build.tests/`, ADRs 0002-0004, 0007): `check_library_layers.py` (library direction, vendor files only in backends), `check_accel_settings.py` (a declared setting is read), `check_env_reads.py` (environment read only in `accelerate/config`), `check_device_memory.py` (copies only through `device_memory_mod`), `check_gpu_model_free.py` (no model name in GPU code), `check_vendor_names.py` (no vendor/machine name, technology switch or `ALF_GPU` outside the backends and `DEVICE_MODULES`; ALLOW list may only shrink, owner #35) |
-| tests.yml `report_save_state` | push | awk scan of `Prog/*.F90` + `Libraries/Modules/*.F90` (excl. Not_supported, **incl. Hamiltonians**): reports `local_save`, `module_save`; **fails** on `local_implicit` (local initialised in declaration, non-PARAMETER) (since 2.13 `bc88e1a3`) |
+| tests.yml `report_save_state` | push | awk scan of `Prog/*.F90` + `Libraries/Modules/*.F90` (**incl. Hamiltonians**): reports `local_save`, `module_save`; **fails** on `local_implicit` (local initialised in declaration, non-PARAMETER) (since 2.13 `bc88e1a3`) |
 | tests.yml `test_linux` | push | matrix {trixie GNU, bookworm-pgi-24-09 PGI, bookworm-intel-2024.2 INTEL, bookworm-intel INTELLLVM} × {noMPI, MPI, TEMPERING, PARALLEL_PARAMS}, always `Devel HDF5`; action `alf_test` |
 | tests.yml `test_macos` | push | macos-latest, GNU × 4 modes, `Devel HDF5`; brew mpich + gcc |
 | tests.yml `mala_regressions` | push | trixie, GNU noMPI, `optimized` and `debug` builds, `-DALF_MALA_TESTS=ON`, ctest |
@@ -278,8 +278,8 @@ Facts to know:
 12. New core source file → add to `SRCS` in `Prog/Makefile` (or `Libraries/Modules/Makefile`; library sources go into a role folder, see `Libraries/README.md`); deps are automatic.
 13. Interfaces of existing routines, Hamiltonians, input and output stay unchanged; CHANGELOG only for
     user-visible/backward-incompatible changes (PR #657: "the CHANGELOG, because nothing changes for users").
-14. Exempt directories: `Prog/Hamiltonians/` (USE/BLAS rules), `Prog/Hamiltonians/Not_supported/`
-    (all scans), `Prog/model/matTypes_mod.F90` (not compiled), `Prog/model/Operator_mod.F90` (BLAS rule).
+14. Exempt directories: `Prog/Hamiltonians/` (USE/BLAS rules),
+    `Prog/model/matTypes_mod.F90` (not compiled), `Prog/model/Operator_mod.F90` (BLAS rule).
 
 ## 5. Documentation, CHANGELOG, CONTRIBUTING
 
