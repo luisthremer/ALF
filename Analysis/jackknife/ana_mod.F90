@@ -54,6 +54,41 @@
 
    contains
 
+   !--------------------------------------------------------------------
+   !> Trapezoid integral over [0,beta] in units of dtau of one imaginary-time correlation function c(1:Lt),
+   !> Lt = Ltrot+1. With PartHole, c(tau) = c(beta-tau): only the first half is summed and doubled. For odd Ltrot
+   !> the middle interval (Lt_eff,Lt_eff+1) maps onto itself and is counted once. Lt_eff as in ana_tau.
+   !--------------------------------------------------------------------
+   Pure Function Tau_integral(c, Lt_eff, PartHole) result(res)
+      Implicit none
+      Complex (Kind=Kind(0.d0)), intent(in) :: c(:)
+      Integer, intent(in) :: Lt_eff
+      Logical, intent(in) :: PartHole
+      Complex (Kind=Kind(0.d0)) :: res
+      Integer :: nt, Lt
+      Lt  = size(c)
+      res = cmplx(0.d0,0.d0,kind(0.d0))
+      Do nt = 1,Lt_eff -1
+         res = res + cmplx(0.5d0,0.d0,Kind(0.d0)) * ( c(nt) + c(nt+1) )
+      enddo
+      if (PartHole) then
+         res = res * cmplx(2.d0,0.d0,Kind(0.d0))
+         if (mod(Lt,2) == 0) res = res + cmplx(0.5d0,0.d0,Kind(0.d0)) * ( c(Lt_eff) + c(Lt_eff+1) )
+      endif
+   end Function Tau_integral
+
+   !--------------------------------------------------------------------
+   !> Stops the analysis for N_skip < 0 (would read the garbage bin 0) or N_rebin < 1.
+   !--------------------------------------------------------------------
+   Subroutine Check_skip_rebin(N_skip, N_rebin)
+      Implicit none
+      Integer, intent(in) :: N_skip, N_rebin
+      if (N_skip < 0 .or. N_rebin < 1) then
+         Write(error_unit,*) "Error: N_skip must be >= 0 and N_rebin >= 1 in &VAR_errors."
+         error stop 1
+      endif
+   end Subroutine Check_skip_rebin
+
    Subroutine read_vec(file, sgn, bins, analysis_mode)
 !--------------------------------------------------------------------
 !> @author
@@ -1090,6 +1125,7 @@ Subroutine read_latt_hdf5(filename, name, sgn, bins, bins0, Latt, Latt_unit, dta
 
       Write(6, '(A22, I0)') "# of bins: ", Nbins
       nbins = Nbins - n_skip
+      Call Check_skip_rebin(N_skip, N_rebin)
       Write(6, '(A22, I0)') "Effective # of bins: ", Nbins/N_rebin
       if(Nbins/N_rebin < 2) then
          Write(error_unit,*) "Effective # of bins smaller than 2. Analysis impossible!"
@@ -1236,8 +1272,7 @@ Subroutine read_latt_hdf5(filename, name, sgn, bins, bins0, Latt, Latt_unit, dta
       Allocate(V_help_suscep(1,Norb,Norb,Nbins) )
       Allocate(Xmean(1), Xcov(1,1), Xmean_st(Latt%N), Xerr_st(Latt%N) ) 
       Weights=cmplx(1.d0,0.d0,kind(0.d0))
-      Z = Latt%N*(Lt_eff -1)
-      if (PartHole) Z = Z*cmplx(2.d0,0.d0,Kind(0.d0))
+      Z = Latt%N*(Lt-1)   ! number of dtau intervals in [0,beta] (Lt = Ltrot+1), also for odd Ltrot and PartHole
       Z=sqrt(Z)
       do nb = 1, nbins
          do no = 1,Norb
@@ -1249,18 +1284,12 @@ Subroutine read_latt_hdf5(filename, name, sgn, bins, bins0, Latt, Latt_unit, dta
       do n = 1,Latt%N
          V_help_suscep =   cmplx(0.d0,0.d0,Kind(0.d0))
          do nb = 1, nbins
-            Z = cmplx(0.d0,0.d0,kind(0.d0))
-            Do nt = 1,Lt_eff -1
-               do no = 1,Latt_unit%Norb
-                  do no1 = 1,Latt_unit%Norb
-                     Z = Z + cmplx(0.5d0,0.d0,Kind(0.d0)) * ( bins_raw(n,nt,no,no1,nb+n_skip) + bins_raw(n,nt+1,no,no1,nb+n_skip) )
-                     V_help_suscep(1,no,no1,nb) =  V_help_suscep(1,no,no1,nb) +  &
-                          &  cmplx(0.5d0,0.d0,Kind(0.d0)) * ( bins_raw(n,nt,no,no1,nb+n_skip) + bins_raw(n,nt+1,no,no1,nb+n_skip) ) 
-                  enddo
+            do no = 1,Latt_unit%Norb
+               do no1 = 1,Latt_unit%Norb
+                  V_help_suscep(1,no,no1,nb) = Tau_integral(bins_raw(n,:,no,no1,nb+n_skip), Lt_eff, PartHole)
                enddo
             enddo
          enddo
-         if (PartHole)  V_help_suscep   =  V_help_suscep * cmplx(2.d0,0.d0,Kind(0.d0))
          L_back  = .false. 
          if ( sqrt(Xk_p(1,n)**2 + Xk_p(2,n)**2) < Eps_convergence .and. N_Back == 1 )  L_back  = .true. 
          call COV(V_help_suscep, phase, Xcov, Xmean, background, L_back, N_rebin, Weights  )
@@ -1356,6 +1385,7 @@ Subroutine ana_local(name, sgn, bins_raw, Latt, Latt_unit)
    Nbins = size(bins_raw,4)
    Write(6, '(A22, I0)') "# of bins: ", Nbins
    Nbins  = Nbins - n_skip
+   Call Check_skip_rebin(N_skip, N_rebin)
    Write(6, '(A22, I0)') "Effective # of bins: ", Nbins/N_rebin
    N_auto=min(N_auto,Nbins/3)
    if(Nbins/N_rebin < 2) then
@@ -1472,6 +1502,7 @@ Subroutine ana_local(name, sgn, bins_raw, Latt, Latt_unit)
 
       Write(6, '(A22, I0)') "# of bins: ", Nbins
       Nbins  = Nbins - n_skip
+      Call Check_skip_rebin(N_skip, N_rebin)
       Write(6, '(A22, I0)') "Effective # of bins: ", Nbins/N_rebin
       N_auto=min(N_auto,Nbins/3)
       if(Nbins/N_rebin < 2) then
@@ -1758,6 +1789,7 @@ Subroutine ana_local(name, sgn, bins_raw, Latt, Latt_unit)
       
       Write(6, '(A22, I0)') "# of bins: ", Nbins
       Nbins_eff  = Nbins - n_skip
+      Call Check_skip_rebin(N_skip, N_rebin)
       Write(6, '(A22, I0)') "Effective # of bins: ", Nbins_eff/N_rebin
       N_auto=min(N_auto,Nbins_eff/3)
       if(Nbins_eff/N_rebin < 2) then
@@ -1795,7 +1827,7 @@ Subroutine ana_local(name, sgn, bins_raw, Latt, Latt_unit)
       if(N_auto>0) then
          ALLOCATE(AutoCorr(N_auto))
          DO IOBS = 1,NOBS
-            write(File_out,'(A,A,I1.1)') trim(name), '_Auto_', iobs
+            write(File_out,'(A,A,I0)') trim(name), '_Auto_', iobs
             write(*,*) File_out
             OPEN (UNIT=21, FILE=File_out, STATUS='unknown')
             WRITE(21,*)

@@ -86,6 +86,7 @@ Module runtime_error_mod
               
 #if defined(MPI)
               Integer             :: ierr
+              Logical             :: mpi_is_init
 #endif
               Character(len=100)  :: error_message
               
@@ -126,7 +127,9 @@ Module runtime_error_mod
                 ! the caller wrote to stdout) first, or a pipe/file reader may never see them.
                 flush(error_unit)
                 flush(output_unit)
-                call MPI_ABORT(MPI_COMM_WORLD,error_code,ierr)
+                ! Before MPI_Init (unit tests, early input errors) MPI_ABORT is disallowed: plain stop then.
+                call MPI_INITIALIZED(mpi_is_init,ierr)
+                if (mpi_is_init) call MPI_ABORT(MPI_COMM_WORLD,error_code,ierr)
                 ! MPI_ABORT may return (MPICH 5.0.1 on macOS does, until the launcher kills the process): never go on
                 error stop error_code
 #endif

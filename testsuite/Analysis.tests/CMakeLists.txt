@@ -3,13 +3,22 @@ Project(Analysis.tests C Fortran)
 
 add_executable(1-maxent-kernel-overflow 1-maxent-kernel-overflow.F90)
 
-set(analysistests 1-maxent-kernel-overflow)
+add_executable(2-tau-integral 2-tau-integral.F90)
+add_executable(3-skip-rebin-fail 3-skip-rebin-fail.F90)
+set(ana_objs ${CMAKE_CURRENT_SOURCE_DIR}/../../Analysis/ana_mod.o ${CMAKE_CURRENT_SOURCE_DIR}/../../Analysis/errors_mod.o
+  ${CMAKE_CURRENT_SOURCE_DIR}/../../Analysis/Predefined_Latt_mod.o)
+
+set(analysistests 1-maxent-kernel-overflow 2-tau-integral 3-skip-rebin-fail)
 
 foreach(iter ${analysistests})
   foreach(iflag ${FLAG_LIST})
     target_compile_options(${iter} PRIVATE ${iflag})
   endforeach(iflag)
-  target_link_libraries(${iter} ${CMAKE_CURRENT_SOURCE_DIR}/../../Analysis/maxent_wrapper_mod.o)
+  if(${iter} STREQUAL "1-maxent-kernel-overflow")
+    target_link_libraries(${iter} ${CMAKE_CURRENT_SOURCE_DIR}/../../Analysis/maxent_wrapper_mod.o)
+  else()
+    target_link_libraries(${iter} ${ana_objs})
+  endif()
   target_link_libraries(${iter} ${LIB_LIST})
   target_include_directories(${iter} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../Analysis/)
   target_include_directories(${iter} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules/)
@@ -17,3 +26,7 @@ endforeach(iter)
 
 enable_testing()
 add_test(1-maxent-kernel-overflow 1-maxent-kernel-overflow)
+add_test(2-tau-integral 2-tau-integral)
+set_tests_properties(2-tau-integral PROPERTIES PASS_REGULAR_EXPRESSION "PASS: 2-tau-integral" FAIL_REGULAR_EXPRESSION "FAIL" TIMEOUT 60)
+add_test(3-skip-rebin-fail 3-skip-rebin-fail)
+set_tests_properties(3-skip-rebin-fail PROPERTIES WILL_FAIL TRUE FAIL_REGULAR_EXPRESSION "not stopped" TIMEOUT 60)

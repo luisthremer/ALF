@@ -140,6 +140,14 @@
 
        Contains
 
+       !> Normalisation of Obs_Latt0: N*Ns*Ntau in double precision (the 32-bit integer product overflows for large bins).
+       Pure Function Obs_Latt0_norm(N, Ns, Ntau) result(res)
+          Implicit none
+          Integer, intent(in) :: N, Ns, Ntau
+          Real (Kind=Kind(0.d0)) :: res
+          res = dble(N)*dble(Ns)*dble(Ntau)
+       end Function Obs_Latt0_norm
+
       Subroutine Obser_Latt_local_make(Obs, Nt, Filename, Latt, Latt_unit, Channel, dtau)
 !--------------------------------------------------------------------
 !> @author
@@ -422,7 +430,7 @@
            filename = File_h5
            Allocate (Tmp(Ns, Ntau, Obs%Latt_unit%Norb, Obs%Latt_unit%Norb))
            Obs%Obs_Latt  = Obs%Obs_Latt /dble(Obs%N   )
-           Obs%Obs_Latt0 = Obs%Obs_Latt0/dble(Obs%N*Ns*Ntau)
+           Obs%Obs_Latt0 = Obs%Obs_Latt0/Obs_Latt0_norm(Obs%N,Ns,Ntau)
            Obs%Ave_sign  = Obs%Ave_Sign /dble(Obs%N   )
 
            ! Average over the ranks of the group (no-op without MPI)
