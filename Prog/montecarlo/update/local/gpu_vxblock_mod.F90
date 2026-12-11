@@ -90,7 +90,7 @@ Module gpu_vxb_mod
   Use iso_c_binding, only: c_ptr, c_int, c_loc, c_null_ptr
   Use alf_vxb_mod, only: alf_vxb_maxm, alf_vxb_block_c, alf_vxb_block_host, alf_vxb_block_host_fast
   Use accel_kernels_mod, only: kn_vxb_init, kn_vxb_stream
-  Use gpu_uprof_mod, only: up_tic, up_toc, up_sync_toc, UP_VX_HOST, UP_VX_WMATS, UP_VX_GATHER, UP_VX_VERT, &
+  Use gpu_uprof_mod, only: up_tic, up_toc, up_sync_toc, UP_VX_HOST, UP_VX_WMATS, UP_VX_GATHER, UP_VX_VERT, UP_F_G1, UP_F_G2, UP_F_G3, UP_F_SC1, UP_F_SC2, UP_F_D2H, UP_F_H2D, &
        & UP_VX_BLKEND, UP_VX_GEMM, UP_VX_SCATTER, UP_VX_RES
 
   Implicit none
@@ -440,9 +440,9 @@ Contains
     call up_tic(UP_VX_GATHER)
     call k_gather_hx(G_d, size(G_d,1), size(G_d,3), Ndim, m, b, nf, MB, nvmax, bS, CT, RT, XP)
     call up_sync_toc(UP_VX_GATHER)
-    call up_tic(UP_VX_BLKEND)
+    call up_tic(UP_VX_BLKEND); call up_tic(UP_F_D2H)
     call Sync_to_host('vertex-block host chain', MB*m, XP(1,1))
-    call up_toc(UP_VX_BLKEND)
+    call up_toc(UP_F_D2H); call up_toc(UP_VX_BLKEND)
     call up_tic(UP_VX_VERT)
     G0h(:,1:m) = XP(:,1:m)
     v1 = bv(1,b); v2 = bv(2,b)
@@ -459,14 +459,18 @@ Contains
        call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
     endif
     call up_toc(UP_VX_VERT)
-    call up_tic(UP_VX_BLKEND)
+    call up_tic(UP_VX_BLKEND); call up_tic(UP_F_H2D)
     call Sync_to_device('vertex-block host chain', 4*MB*m, XP(1,1))
-    call up_sync_toc(UP_VX_BLKEND)
+    call up_sync_toc(UP_F_H2D); call up_toc(UP_VX_BLKEND)
     call up_tic(UP_VX_GEMM)
     ! TC = C [K | A];  G += (C K) Rr;  BR = B Rr  (as vxb_block, K | A, B from XP)
+    call up_tic(UP_F_G1)
     call la_zgemm('N', 'N', Ndim, 2*m, m, cone, CT(1,1,1), Ndim, XP(1,1), MB, czero, TC(1,1,1), Ndim)
+    call up_sync_toc(UP_F_G1); call up_tic(UP_F_G2)
     call la_zgemm('N', 'N', Ndim, Ndim, m, cone, TC(1,1,1), Ndim, RT(1,1,1), MB, cone, G_d(1,1,nf), size(G_d,1))
+    call up_sync_toc(UP_F_G2); call up_tic(UP_F_G3)
     call la_zgemm('N', 'N', m, Ndim, m, cone, XP(1,2*m+1), MB, RT(1,1,1), MB, czero, BR(1,1,1), MB)
+    call up_sync_toc(UP_F_G3)
     call up_sync_toc(UP_VX_GEMM)
     call up_tic(UP_VX_SCATTER)
     call k_scatter(G_d, size(G_d,1), size(G_d,3), Ndim, m, b, 1, nf, nf, MB, nvmax, bS, TC, BR, XP(1,3*m+1))
@@ -603,6 +607,7 @@ Contains
     Integer, intent(in) :: S(mb,nvx)
     Complex (Kind=Kind(0.d0)), intent(in) :: T(nd,2*mb,nfl), Q(mb,nd,nfl), Gss(mb,mb,nfl)
     Integer :: fl, a, i, nf, c, cs
+    call up_tic(UP_F_SC1)
     !$omp target teams distribute parallel do collapse(3) private(nf)
     do fl = 1, nfl
        do a = 1, m
@@ -613,6 +618,7 @@ Contains
           enddo
        enddo
     enddo
+    call up_sync_toc(UP_F_SC1); call up_tic(UP_F_SC2)
     !$omp target teams distribute parallel do collapse(3) private(nf, c, cs)
     do fl = 1, nfl
        do i = 1, nd
@@ -631,6 +637,7 @@ Contains
           enddo
        enddo
     enddo
+    call up_sync_toc(UP_F_SC2)
   end subroutine k_scatter
 
 

@@ -32,11 +32,13 @@ Module gpu_uprof_mod
   Public :: up_on, up_tic, up_toc, up_sync_toc, up_report
   Integer, Parameter, Public :: UP_HOP = 1, UP_SEQ = 2, UP_VX_HOST = 3, UP_VX_WMATS = 4, UP_VX_GATHER = 5, &
        & UP_VX_VERT = 6, UP_VX_BLKEND = 7, UP_VX_GEMM = 8, UP_VX_SCATTER = 9, UP_VX_RES = 10, UP_SB_BEGIN = 11, &
-       & UP_SB_END = 12, UP_SB_FLUSH = 13, UP_SB_GPP = 14, UP_NT = 14
+       & UP_SB_END = 12, UP_SB_FLUSH = 13, UP_SB_GPP = 14, UP_F_G1 = 15, UP_F_G2 = 16, UP_F_G3 = 17, UP_F_SC1 = 18, &
+       & UP_F_SC2 = 19, UP_F_D2H = 20, UP_F_H2D = 21, UP_NT = 21
   Character (len=24), Parameter :: up_name(UP_NT) = [ Character(len=24) :: 'hopping+place wraps', 'sequential updates', &
        & 'vxb host proposals', 'vxb k_wmats', 'vxb k_gather', 'vxb k_vertices', 'vxb k_blkend', 'vxb flush GEMMs', &
        & 'vxb k_scatter', 'vxb results D->H', 'sub blk_begin (gather)', 'sub blk_end (submit)', 'sub slice-end flush', &
-       & '(unused)' ]
+       & '(unused)', 'F gemm1 TC=C[K|A]', 'F gemm2 G+=TC Rr', 'F gemm3 BR=B Rr', 'F scatter cols', 'F scatter rows', &
+       & 'F copy D->H G0(S,S)', 'F copy H->D packed' ]
   Integer, Save :: state = -1
   Real (Kind=Kind(0.d0)), Save :: t0(UP_NT) = 0.d0, tsum(UP_NT) = 0.d0
   Integer (Kind=8), Save :: ncall(UP_NT) = 0
