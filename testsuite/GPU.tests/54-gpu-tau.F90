@@ -45,7 +45,7 @@ Program Test_gpu_tau
   nwrap = 5
   If (len_trim(arg) > 0) Read(arg,*,iostat=ios) nwrap
   If (len_trim(arg) > 0 .and. ios /= 0) then
-     Write(error_unit,*) 'usage: 54-gpu-tau selftest <Nwrap> <mz|su2>; Nwrap is not an integer: ', trim(arg)
+     Write(error_unit,'(A)') 'usage: 54-gpu-tau selftest <Nwrap> <mz|su2>; Nwrap is not an integer: ' // trim(arg)  ! (A): no line wrap (nvfortran)
      Call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
   Endif
   Open(newunit=u, file='parameters', status='replace', action='write')
