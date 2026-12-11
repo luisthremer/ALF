@@ -64,6 +64,61 @@ check("compare: dependent quantity dropped", c["passed"] and c["dof"] == 2, str(
 c = g.compare_means(a2, dict(a2, mean=[1.0, 0.5 + 5 * 0.0283, 1.0 + 10 * 0.0283]))
 check("compare: shift in a dependent pair fails", not c["passed"], "p=%g" % c["p"])
 
+# NaN / Inf never pass the statistics check; a token that is not a number, or a wrong number of bins, makes a data file
+# unreadable (BadData): the gate must not read a NaN bin as 0.0 or drop it (review of PR 78, items 1 and 2)
+nan, inf = float("nan"), float("inf")
+fa = {"names": ["E", "n"], "mean": [1.0, 0.5], "cov": [[0.01, 0.0], [0.0, 0.0004]], "nbins": 40}
+check("compare: NaN mean in one run fails", not g.compare_means(fa, dict(fa, mean=[nan, 0.5]))["passed"])
+check("compare: NaN mean in both runs fails", not g.compare_means(dict(fa, mean=[nan, 0.5]), dict(fa, mean=[nan, 0.5]))["passed"])
+check("compare: NaN covariance fails", not g.compare_means(fa, dict(fa, cov=[[nan, 0.0], [0.0, 0.0004]]))["passed"])
+check("compare: Inf covariance fails", not g.compare_means(fa, dict(fa, cov=[[inf, 0.0], [0.0, 0.0004]]))["passed"])
+check("compare: finite equal means still pass", g.compare_means(fa, dict(fa))["passed"])
+SCAL = "         2 (-0.11284068486088575E+002, 0.00000000000000000E+000)  0.10000000000000000E+001\n"
+
+
+def bad_data(f, *args):
+    try:
+        f(*args)
+        return False
+    except g.BadData:
+        return True
+
+
+with tempfile.TemporaryDirectory() as td:
+    def scal(lines):
+        p = os.path.join(td, "Ener_scal")
+        open(p, "w").write("".join(lines))
+        return p
+    check("data: scal file read", len(g.read_scal(scal([SCAL] * 3), 3)) == 3 and
+          abs(g.read_scal(scal([SCAL]), 1)[0][0] + 11.284068486088575) < 1e-12)
+    for tok, what in (("NaN", "NaN"), ("Infinity", "Infinity"), ("-Infinity", "-Infinity"), ("******************", "stars"),
+                      ("0.1-100", "exponent without E")):
+        check("data: %s in a bin fails" % what,
+              bad_data(g.read_scal, scal([SCAL, SCAL.replace("-0.11284068486088575E+002", tok)]), 2))
+    check("data: NaN sign fails", bad_data(g.read_scal, scal([SCAL.replace("0.10000000000000000E+001", "NaN")]), 1))
+    check("data: fewer bins than NBin fails", bad_data(g.read_scal, scal([SCAL] * 3), 4))
+    check("data: more bins than NBin fails", bad_data(g.read_scal, scal([SCAL] * 5), 4))
+
+    # lattice files: norb 1, 2 unit cells; eq: sign norb nunit, background, (kx ky value) per cell; tau adds ntau dtau
+    def latt_bin(v, tau):
+        head = " 1.0 1 2" + (" 2 0.1" if tau else "") + "\n(0.5, 0.0)\n"
+        cells = ""
+        for kx, ky, x in ((0.0, 0.0, 9.0), (3.14159, 3.14159, v)):
+            cells += " %r %r\n" % (kx, ky) + "".join("(%r, 0.0)\n" % y for y in ([x, x + 1] if tau else [x]))
+        return head + cells
+
+    def latt(bins):
+        p = os.path.join(td, "L")
+        open(p, "w").write("".join(bins))
+        return p
+    check("data: eq lattice read at k*", [v for v, _ in g.read_latt(latt([latt_bin(2.0, 0), latt_bin(3.0, 0)]), False, 2)]
+          == [2.0, 3.0])
+    check("data: tau lattice read at k*, tau = beta/2", [v for v, _ in g.read_latt(latt([latt_bin(2.0, 1)]), True, 1)] == [3.0])
+    check("data: NaN in a lattice bin fails",
+          bad_data(g.read_latt, latt([latt_bin(2.0, 0), latt_bin(2.0, 0).replace("(2.0,", "(NaN,")]), False, 2))
+    check("data: cut lattice file fails", bad_data(g.read_latt, latt([latt_bin(2.0, 0), latt_bin(2.0, 0)[:-12]]), False, 2))
+    check("data: lattice bins != NBin fails", bad_data(g.read_latt, latt([latt_bin(2.0, 0)] * 2), False, 3))
+
 # ctest output: both summary forms of ctest (all passed / some failed)
 log_ok = """  1/2 Test   #1: exact-enum-vs-qmc ................   Passed    0.31 sec
   2/2 Test   #2: gpu-obs-eq ..........................***Failed    1.20 sec

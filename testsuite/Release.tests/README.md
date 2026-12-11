@@ -209,3 +209,14 @@ Self-test of the statistics, the spec reader, the decision and the `machine` com
 Release cleanup script `release_tools/warp_release.py` (not part of a release export): self-test with planted cases
 `release_tools/test_warp_release.py` (ctest `warp-release-selftest`); before the release cut also run it with `--tree`
 (cleans an export of the tree, then `check` and this gate's `clean` check must pass on it).
+
+## Finite numbers and strict data files
+
+- `compare_means` fails when a mean, a covariance, T2 or p is not a finite number (NaN or Inf never pass).
+- The data readers (`read_scal`, `read_latt`) raise `BadData` for any token that is not a finite number (NaN, Infinity,
+  overflow stars `****`, `0.1-100`, text), for a bin that is cut short, and when the number of bins is not `NBin` of the
+  run. A run whose data file is unreadable has no statistics and fails the comparison; in the `ed` part it fails the test.
+  Before 2026-12-11 such a token was dropped without notice and the next column was read as the value.
+- Self-test cases: `compare: NaN ...`, `data: ...` in `release_gate_selftest.py`. Open items of the same review (attempt
+  records, registered options, binary check, ED error): KNOWN_ISSUES RG16.
+

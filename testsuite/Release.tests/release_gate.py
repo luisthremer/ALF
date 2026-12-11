@@ -271,12 +271,18 @@ def independent(c, idx, tol=1e-6):
     return keep, dropped
 
 
+def finite(x):
+    return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)
+
+
 def compare_means(a, b):
     """two measurements {names, mean, cov, nbins}: per quantity z, Hotelling T2 over the quantities with variance, its
     p-value (F-corrected for the estimated covariance), and the decision p >= P3SIGMA; a quantity with no variance in
     either run must agree to 1e-10 relative"""
     if a["names"] != b["names"]:
         return {"passed": False, "why": "different quantities %s / %s" % (a["names"], b["names"]), "p": 0.0, "z": []}
+    if not all(finite(x) for m in (a, b) for x in list(m["mean"]) + [y for row in m["cov"] for y in row]):
+        return {"passed": False, "why": "a mean or covariance is not a finite number", "p": 0.0, "z": []}
     names, out, keep, bad = a["names"], [], [], []
     d = [x - y for x, y in zip(a["mean"], b["mean"])]
     c = [[a["cov"][i][j] + b["cov"][i][j] for j in range(len(d))] for i in range(len(d))]
@@ -306,6 +312,8 @@ def compare_means(a, b):
             return {"passed": False, "why": "covariance not positive (T2 %.3g)" % t2, "p": 0.0, "z": out}
         f = (nu - p_dim + 1.0) / (nu * p_dim) * t2
         p = 1.0 - f_cdf(f, p_dim, nu - p_dim + 1)
+    if not (finite(t2) and finite(p)):
+        return {"passed": False, "why": "T2 %r or p %r not a finite number" % (t2, p), "p": 0.0, "z": out}
     passed = not bad and p >= P3SIGMA
     return {"passed": passed, "why": "; ".join(bad), "t2": t2, "dof": p_dim, "nu": nu, "p": p, "z": out}
 
@@ -568,61 +576,94 @@ def device_run(info):
     return backend(info)[0] == "device" and "GPU path (gpu_state): INACTIVE" not in info
 
 
-NUMC = re.compile(r"\(\s*([-+0-9.EeDd]+)\s*,\s*([-+0-9.EeDd]+)\s*\)|([-+]?[0-9.]+(?:[EeDd][-+]?\d+)?)")
+class BadData(Exception):
+    """an ALF data file the gate cannot read completely: a token that is not a finite number, a short or long file"""
 
 
-def tokens(text):
-    for m in NUMC.finditer(text):
-        if m.group(3) is not None:
-            yield float(m.group(3).replace("D", "E").replace("d", "e"))
-        else:
-            yield complex(float(m.group(1).replace("D", "E")), float(m.group(2).replace("D", "E")))
+# a data token: a complex pair (re, im) or one number; anything between tokens other than blanks is an error
+TOKEN = re.compile(r"\(\s*([^\s,()]+)\s*,\s*([^\s,()]+)\s*\)|([^\s(),]+)")
 
 
-def read_scal(path):
-    """[(value of the first observable * sign, sign)] per bin"""
+def number(s):
+    x = float(s.replace("D", "E").replace("d", "e"))   # ValueError for '*****', '1.0-100', words
+    if not math.isfinite(x):
+        raise ValueError(s)
+    return x
+
+
+def tokens(text, where=""):
+    """every token of text as float or complex; BadData for NaN, Infinity, overflow stars or any other text"""
+    pos, out = 0, []
+    for m in TOKEN.finditer(text):
+        if text[pos:m.start()].strip():
+            raise BadData("%s: not a number: %r" % (where, text[pos:m.start()].strip()[:40]))
+        pos = m.end()
+        try:
+            out.append(number(m.group(3)) if m.group(3) is not None else complex(number(m.group(1)), number(m.group(2))))
+        except ValueError:
+            raise BadData("%s: not a finite number: %r" % (where, m.group(0)[:40]))
+    if text[pos:].strip():
+        raise BadData("%s: not a number: %r" % (where, text[pos:].strip()[:40]))
+    return out
+
+
+def read_scal(path, nbin):
+    """[(value of the first observable * sign, sign)] per bin; exactly nbin bins"""
     out = []
-    for line in open(path):
-        t = list(tokens(line))
-        if len(t) >= 3:
-            out.append((t[1].real, float(t[-1].real)))
+    for n, line in enumerate(open(path), 1):
+        t = tokens(line, "%s line %d" % (path, n))
+        if not t:
+            continue
+        if len(t) < 3:
+            raise BadData("%s line %d: %d numbers, a bin has at least 3" % (path, n, len(t)))
+        out.append((t[1].real, float(t[-1].real)))
+    if len(out) != nbin:
+        raise BadData("%s: %d bins, NBin is %d" % (path, len(out), nbin))
     return out
 
 
-def read_latt(path, tau):
-    """[(trace over orbitals at k* (largest |kx|+|ky|) [and tau index Ntau//2] * sign, sign)] per bin"""
-    t = list(tokens(open(path).read()))
+def read_latt(path, tau, nbin):
+    """[(trace over orbitals at k* (largest |kx|+|ky|) [and tau index Ntau//2] * sign, sign)] per bin; exactly nbin
+    bins, every number used, the file ends at the end of the last bin"""
+    t = tokens(open(path).read(), path)
     out, i = [], 0
-    while i < len(t):
-        sign, norb, nunit = float(t[i].real), int(t[i + 1].real), int(t[i + 2].real)
-        i += 3
-        ntau = 1
-        if tau:
-            ntau = int(t[i].real)
-            i += 2
-        i += norb
-        best, val = None, None
-        for _ in range(nunit):
-            kx, ky = t[i].real, t[i + 1].real
-            i += 2
-            blk = t[i:i + ntau * norb * norb]
-            i += ntau * norb * norb
-            nt = ntau // 2 if tau else 0
-            v = sum(blk[(nt * norb + o) * norb + o].real for o in range(norb))
-            key = round(abs(kx) + abs(ky), 8)
-            if best is None or key > best:
-                best, val = key, v
-        out.append((val, sign))
+    try:
+        while i < len(t):
+            sign, norb, nunit = float(t[i].real), int(t[i + 1].real), int(t[i + 2].real)
+            i += 3
+            ntau = 1
+            if tau:
+                ntau = int(t[i].real)
+                i += 2
+            i += norb
+            best, val = None, None
+            for _ in range(nunit):
+                kx, ky = t[i].real, t[i + 1].real
+                i += 2
+                blk = t[i:i + ntau * norb * norb]
+                i += ntau * norb * norb
+                nt = ntau // 2 if tau else 0
+                v = sum(blk[(nt * norb + o) * norb + o].real for o in range(norb))
+                key = round(abs(kx) + abs(ky), 8)
+                if best is None or key > best:
+                    best, val = key, v
+            out.append((val, sign))
+    except (IndexError, TypeError):
+        raise BadData("%s: bin %d cut short" % (path, len(out) + 1))
+    if i != len(t):
+        raise BadData("%s: bin %d cut short" % (path, len(out)))
+    if len(out) != nbin:
+        raise BadData("%s: %d bins, NBin is %d" % (path, len(out), nbin))
     return out
 
 
-def quantities(d, model):
+def quantities(d, model, nbin):
     """names and per-bin vectors of the four compared quantities"""
     files = [(ENERGY_FILE.get(model, "Ener_scal"), "scal"), (DENSITY_FILE.get(model, "Den_eq"), "eq"), ("SpinZ_eq", "eq"),
              ("SpinZ_tau", "tau")]
     cols, sgns = [], []
     for f, kind in files:
-        b = read_scal(os.path.join(d, f)) if kind == "scal" else read_latt(os.path.join(d, f), kind == "tau")
+        b = read_scal(os.path.join(d, f), nbin) if kind == "scal" else read_latt(os.path.join(d, f), kind == "tau", nbin)
         cols.append([v for v, _ in b])
         sgns.append([x for _, x in b])
     if len({len(c) for c in cols}) != 1:
@@ -1177,9 +1218,12 @@ def part_measure(a):
            "fresh": seeds["seeds_sha"] != seeds["start_seeds_sha"], **seeds, "machine": socket.gethostname(),
            "job": os.environ.get("SLURM_JOB_ID", "")}
     if rc == 0:
-        names, vals, signs = quantities(d, a.model)
-        mean, cov, nb = binned(vals[a.skip:], signs[a.skip:], a.rebin)   # warm-up bins dropped
-        out.update(names=names, mean=mean, cov=cov, nbins=nb)
+        try:
+            names, vals, signs = quantities(d, a.model, int(nominal["NBin"]))
+            mean, cov, nb = binned(vals[a.skip:], signs[a.skip:], a.rebin)   # warm-up bins dropped
+            out.update(names=names, mean=mean, cov=cov, nbins=nb)
+        except BadData as e:   # a data file the gate cannot read completely: the run has no statistics
+            out["error"] = [str(e)]
     else:
         out["error"] = open(os.path.join(d, "run.log")).read().strip().splitlines()[-5:]
     os.makedirs(a.results, exist_ok=True)
@@ -1208,6 +1252,8 @@ def part_compare(a):
     for x, n in ((g, "GPU"), (c, "CPU")):
         if x["rc"] != 0:
             why.append("%s run failed rc %d" % (n, x["rc"]))
+        elif "mean" not in x:
+            why.append("%s run failed: data not readable: %s" % (n, "; ".join(x.get("error", ["no statistics"]))))
     res = compare_means(g, c) if not any("failed" in w for w in why) else {"passed": False, "p": 0.0, "z": [], "why": ""}
     if res.get("why"):
         why.append(res["why"])
@@ -1283,7 +1329,12 @@ def part_ed(a):
                 lines.append("%s %d: rc %d%s" % (name, i + 1, rc, " (timeout after %g s)" % a.timeout
                                                     if rc == RC_TIMEOUT else ""))
                 break
-            b = read_scal(os.path.join(d, "Ener_scal"))
+            try:
+                b = read_scal(os.path.join(d, "Ener_scal"), int(get_param(open(os.path.join(d, "parameters")).read(), "NBin")))
+            except BadData as e:
+                ok_all = False
+                lines.append("%s %d: rc 0 but %s" % (name, i + 1, e))
+                break
             mean, cov = jackknife([[v] for v, _ in b], [s for _, s in b])
             xs.append(float(sd["dtau"]))
             ys.append(mean[0])
