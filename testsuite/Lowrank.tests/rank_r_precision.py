@@ -14,6 +14,7 @@ import argparse
 import os
 import re
 import sys
+from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from compare_schemes import SCHEMES, execute, make_text, prepare, with_scheme  # noqa: E402
@@ -41,15 +42,20 @@ def main():
     assert not missing, missing
     mean = {}
     bad = 0
-    for scheme in SCHEMES:
+
+    def run(scheme):
         d = os.path.join(args.work, scheme)
         prepare(d, [with_scheme(text, scheme, 0 if scheme == "standard" else N_DELAY)],
                 os.path.join(args.start, "seeds"), 1, "serial")
-        rc = execute(args.exe, d, args.mpiexec, 1)
-        mean[scheme] = precision_mean(d)
-        if rc != 0:
-            print("FAIL %-10s rc=%s" % (scheme, rc))
-            bad += 1
+        return scheme, execute(args.exe, d, args.mpiexec, 1), d
+
+    # the three runs have their own directories: run them at the same time (ticket #194, Intel run-time checks)
+    with ThreadPoolExecutor(max_workers=len(SCHEMES)) as pool:
+        for scheme, rc, d in pool.map(run, SCHEMES):
+            mean[scheme] = precision_mean(d)
+            if rc != 0:
+                print("FAIL %-10s rc=%s" % (scheme, rc))
+                bad += 1
     for scheme in SCHEMES:
         ratio = mean[scheme] / mean["standard"] if mean["standard"] > 0 else float("inf")
         ok = ratio <= RATIO
