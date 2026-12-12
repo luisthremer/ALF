@@ -87,7 +87,8 @@ Module gpu_vxb_mod
        &                       V_phi4, V_type, V_U, vrk, vn, vact, vacc, vpl, vex, vhs, vrw, bv, bS, bsz, ph_d, Gs, Bm, &
        &                       KA, CT, RT, TC, BR, WM, WI, XP, Dev_map_vxhost, Dev_unmap_vxhost, Sync_to_device, &
        &                       Sync_to_host, Sync_to_device_r, Sync_to_device_i, Sync_to_host_i
-  Use gpu_state_mod, only: gpu_env_get, gpu_env_is, info_line, upd_cnt
+  Use gpu_state_mod, only: info_line, upd_cnt
+  Use debug_config_mod, only: Debug_get, Debug_is
   Use QMC_runtime_var, only: get_Sequential_MALA
   Use gpu_wrap_mod, only: nd_factors, nd_work
   Use omp_lib, only: omp_get_thread_num, omp_get_num_threads
@@ -177,7 +178,7 @@ Contains
        if (ok) then
           if (Accel_get_int('gpu_vxb_m') > 0) MB = Accel_get_int('gpu_vxb_m')     ! 0: the default above
           if (Accel_get_int('gpu_vxb_nt') > 0) NTH = Accel_get_int('gpu_vxb_nt')
-          if (gpu_env_get('ALF_GPU_VXB_DBG', dv)) then   ! debug namelist gpu_vxb_dbg, timing experiments only: 1 no wraps, 2 no decision, 4 no accept
+          if (Debug_get('gpu_vxb_dbg', dv)) then   ! debug namelist gpu_vxb_dbg, timing experiments only: 1 no wraps, 2 no decision, 4 no accept
              read(dv, *, iostat=ios) iv
              if (ios == 0 .and. iv >= 1) DBG = iv
           endif
@@ -186,7 +187,7 @@ Contains
           ! a requested block too large for shared memory, or more K elements per thread than registers: smaller blocks
           if (MB > nat_maxm) MB = max(8, 8*(nat_maxm/8))
           if (MB*MB > 16*NTH) NTH = min(1024, 16*((MB*MB + 15)/16))
-          fault_upd = gpu_env_is('ALF_GPU_FAULT', 'upd')
+          fault_upd = Debug_is('gpu_fault', 'upd')
           call vxb_alloc()
           vstate = 1
           write(line,'(A,I0,A,I0,A)') 'GPU vertex blocks (P2.11): ACTIVE (whole vertex update on the device, delayed rank-k ' // &

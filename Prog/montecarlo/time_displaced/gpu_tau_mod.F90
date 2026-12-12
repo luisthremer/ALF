@@ -82,7 +82,8 @@ Module gpu_tau_mod
        &                       udv_L, udw_U, udw_V, udw_D, udw_L, G00_d, t_H1, t_H2, t_V1i, t_U2h, t_old, t_GR, t_tau, t_D3, &
        &                       t_Dm1, t_Dm2, t_Rs, t_ipvt, t_ipiv, t_work, Sync_to_device, Sync_to_host, Sync_to_host_r, &
        &                       Sync_to_device_i
-  Use gpu_state_mod, only: gpu_active, g_dev_ok, info_line, gpu_env_get, gpu_env_is, rel_diff, selftest_fail
+  Use gpu_state_mod, only: gpu_active, g_dev_ok, info_line, rel_diff, selftest_fail
+  Use debug_config_mod, only: Debug_get, Debug_is
   Use gpu_wrap_mod, only: gpu_mmthr, gpu_mmthl_m1, gpu_Vslice_R, gpu_Vslice_L
   Use gpu_update_mod, only: gpu_set_host_sweep, gpu_g_host, gpu_g_host_wrote
   Use gpu_stab_mod, only: gpu_temper_pre, gpu_temper_post
@@ -207,7 +208,7 @@ Contains
     t_lw = max(lw, 1)
     allocate(t_work(t_lw))
     call Dev_map_tau_work()
-    if (gpu_env_get('ALF_GPU_FAULT_TAU', f)) then
+    if (Debug_get('gpu_fault_tau', f)) then
        select case (trim(f))
        case ('perm');   fault = 1
        case ('prop');   fault = 2
@@ -247,9 +248,9 @@ Contains
     Implicit none
     Character (len=*), intent(in) :: reason
     Character (len=256) :: v
-    if (gpu_env_is('ALF_GPU_SELFTEST', '4')) &
+    if (Debug_is('gpu_selftest', '4')) &
          & call tau_off_fail('GPU tau pass (step 1e): OFF ('//reason//'), but ALF_GPU_SELFTEST=4 is set: the tau self-test cannot run (refused)')
-    if (gpu_env_get('ALF_GPU_FAULT_TAU', v)) &
+    if (Debug_get('gpu_fault_tau', v)) &
          & call tau_off_fail('GPU tau pass (step 1e): OFF ('//reason//'), but ALF_GPU_FAULT_TAU is set: it would act on nothing (refused)')
   end subroutine tau_off_refuse
 

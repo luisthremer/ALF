@@ -166,7 +166,7 @@ Module gpu_state_mod
   Public :: g_dev_ok, g_host_ok
   Public :: upd_cnt
   ! the debug switches of the device path (debug namelist, ticket #17): the other GPU files only call these
-  Public :: gpu_env_get, gpu_env_is, gpu_env_check
+  Public :: gpu_env_check
 
   Logical :: gpu_active = .false.
   Character (len=256) :: gpu_reason = 'gpu_state_setup not called'
@@ -253,45 +253,6 @@ Contains
     End Function addr
   End Function gpu_is_g_d
 
-  !> Key in the debug namelist of a debug switch (ticket #17); the switches are named by their former variable.
-  Function debug_key(name) result(key)
-    Implicit none
-    Character (len=*), intent(in) :: name
-    Character (len=16) :: key
-    Select case (trim(name))
-    Case ('ALF_GPU_SELFTEST');   key = 'gpu_selftest'
-    Case ('ALF_GPU_FAULT');      key = 'gpu_fault'
-    Case ('ALF_GPU_FAULT_STAB'); key = 'gpu_fault_stab'
-    Case ('ALF_GPU_FAULT_TAU');  key = 'gpu_fault_tau'
-    Case ('ALF_GPU_NOUPDATE');   key = 'gpu_noupdate'
-    Case ('ALF_GPU_NOOBS');      key = 'gpu_noobs'
-    Case ('ALF_GPU_VXB_DBG');    key = 'gpu_vxb_dbg'
-    Case ('ALF_GPU_UPROF');      key = 'gpu_uprof'
-    Case default;                key = ''
-    End select
-  End Function debug_key
-
-  !> .true. and the value if the debug switch \p name (its former ALF_GPU_* name) is set in the debug namelist (debug build).
-  Logical Function gpu_env_get(name, val)
-    Implicit none
-    Character (len=*), intent(in)  :: name
-    Character (len=*), intent(out) :: val
-    Character (len=16) :: key
-    gpu_env_get = .false.
-    val = ''
-    key = debug_key(name)
-    If (len_trim(key) > 0) gpu_env_get = Debug_get(key, val)
-  End Function gpu_env_get
-
-  !> variable is set and equals val
-  Logical Function gpu_env_is(name, val)
-    Implicit none
-    Character (len=*), intent(in) :: name, val
-    Character (len=256) :: e
-    gpu_env_is = gpu_env_get(name, e)
-    If (gpu_env_is) gpu_env_is = (trim(e) == val)
-  End Function gpu_env_is
-
   !> setup line: info file and stdout, root rank only (every rank still runs the check)
   Subroutine env_say(text)
     Implicit none
@@ -330,7 +291,7 @@ Contains
     if (Debug_is('generic_kernels', '.true.')) Call env_say('GPU WARNING: generic_kernels = .true.: the generic OpenMP kernels '// &
          & 'run instead of the backend''s own (debug only)')
     ! fault values: an unknown or unparsable value is an error in every run
-    If (gpu_env_get('ALF_GPU_FAULT', v)) then
+    If (Debug_get('gpu_fault', v)) then
        Select case (trim(v))
        Case ('hop', 'hopc', 'vexp', 'nan', 'order', 'upd', 'nsig', 'obs', 'temper', 'gtau', 'walker', 'lang', 'ownloop', 'mala-seq', 'mala-tau', 'hmc')
        Case default
@@ -338,7 +299,7 @@ Contains
        End Select
        Call env_say('GPU fault armed: ALF_GPU_FAULT='//trim(v))
     Endif
-    If (gpu_env_get('ALF_GPU_FAULT_STAB', v)) then
+    If (Debug_get('gpu_fault_stab', v)) then
        ok = .false.
        Select case (trim(v))
        Case ('perm', 'phase', 'nan', 'det', 'reject'); ok = .true.
@@ -349,7 +310,7 @@ Contains
        Call env_say('GPU fault armed: ALF_GPU_FAULT_STAB='//trim(v))
     Endif
     ! gpu_tau_mod: perm|prop|prec|blocks
-    If (gpu_env_get('ALF_GPU_FAULT_TAU', v)) then
+    If (Debug_get('gpu_fault_tau', v)) then
        ok = .false.
        Select case (trim(v))
        Case ('perm', 'prop', 'prec', 'blocks'); ok = .true.
@@ -562,7 +523,7 @@ Contains
        gpu_active = .false.
        call info_line('GPU path (gpu_state): INACTIVE, reason: '//trim(reason))
        call Coverage_add('device path', 'every step and observable', COV_HOST, trim(reason))
-       if (gpu_env_get('ALF_GPU_SELFTEST', env) .and. trim(env) /= '0') then
+       if (Debug_get('gpu_selftest', env) .and. trim(env) /= '0') then
           write(error_unit,'(A)') ' ALF_GPU_SELFTEST is set but the GPU path is inactive: '//trim(reason)
           call info_line('GPU self-test requested but GPU path inactive: '//trim(reason))
           call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
@@ -616,7 +577,7 @@ Contains
     call info_line(line)
     if (info_root) write(output_unit,'(A,F10.4,A)') ' GPU mirror setup time (incl. host->device copies): ', tsetup, ' s'
 
-    ok = gpu_env_get('ALF_GPU_SELFTEST', env)
+    ok = Debug_get('gpu_selftest', env)
     if (ok) ok = (trim(env) /= '0')
     ! ALF_GPU_SELFTEST=1 (any value except empty/0): self-test, then the run continues.  Negative controls, which must
     ! fail with a nonzero exit: =fault (hop_Rval(1) *= 1+1e-9), =fault_c (hop_Cval(1) += 1e-9), =fault_v (V_exp(1) *=
