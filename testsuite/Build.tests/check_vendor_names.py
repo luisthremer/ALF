@@ -26,6 +26,8 @@ import sys
 
 FOLDERS = ("Prog", "Libraries/accelerate")
 SKIP_FOLDER = "Libraries/accelerate/backends/"
+# Generated at build time from the branch name (git.h, git_status.h, .gitignore): not source, a branch name may hold a vendor word
+GENERATED = ("Prog/git.h", "Prog/git_status.h")
 VENDOR_BACKENDS = ("cuda", "hip", "sycl_onemkl")
 SUFFIX = (".f90", ".f", ".c", ".cpp", ".h", ".hpp", ".cu", ".cuh", ".hip")
 
@@ -97,7 +99,7 @@ def source_files(root):
         for d, _, files in os.walk(os.path.join(root, folder)):
             for n in sorted(files):
                 rel = os.path.relpath(os.path.join(d, n), root).replace(os.sep, "/")
-                if rel.startswith(SKIP_FOLDER):
+                if rel.startswith(SKIP_FOLDER) or rel in GENERATED:
                     continue
                 if n.lower().endswith(SUFFIX):
                     yield rel
