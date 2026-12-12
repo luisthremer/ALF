@@ -49,7 +49,7 @@
       Use hdf5
       Use h5lt
       Use alf_hdf5, only: write_attribute, test_attribute, init_dset, append_dat, write_latt, write_comment
-      Use iso_c_binding, only: C_PTR, C_LOC
+      Use iso_c_binding, only: C_PTR, C_LOC, c_char, c_int, c_null_char
 #endif
       Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC, ERROR_FIELDS
       Use Lattices_v3, only: Lattice, Unit_cell
@@ -60,6 +60,17 @@
       public :: io_hdf5_bin_latt, io_hdf5_bin_latt_local, io_hdf5_bin_vec
       public :: io_conf_read_h5, io_conf_write_h5
       public :: io_params_open, io_params_namelist, io_params_attr, io_params_close
+
+#if defined(HDF5)
+      Interface
+         ! libc rename(2): atomically replaces the target on POSIX file systems
+         Function c_rename(old, new) Bind(C, name="rename") Result(rc)
+           Import :: c_char, c_int
+           Character (kind=c_char), Intent(in) :: old(*), new(*)
+           Integer (c_int) :: rc
+         End Function c_rename
+      End Interface
+#endif
 
 #if defined(HDF5)
       Logical, parameter :: hdf5_enabled = .true.
@@ -449,7 +460,9 @@
 #if defined(HDF5)
         INTEGER             :: K, hdferr, rank
         INTEGER(HSIZE_T), allocatable :: dims(:)
-        Logical             :: file_exists
+        Character (len=:), allocatable :: tmpname
+        Logical             :: tmp_exists
+        Integer             :: tmp_unit
         INTEGER(HID_T)      :: file_id, crp_list, space_id, dset_id
         Character (len=64)  :: dset_name
         Complex (Kind=Kind(0.d0)), allocatable, target :: f_tmp(:,:)
@@ -457,9 +470,17 @@
 
         K = size(seed_vec)
 
-        inquire (file=filename, exist=file_exists)
-        IF (.not. file_exists) THEN
-            CALL h5fcreate_f(filename, H5F_ACC_TRUNC_F, file_id, hdferr)
+        ! Always write a complete new file <filename>.tmp, close it and rename it over <filename>: a kill during the
+        ! write leaves the previous configuration intact (issue #179). Layout and dataset names are unchanged.
+        tmpname = trim(filename)//".tmp"
+        ! a stale .tmp of a killed run is removed first (it may not be a valid HDF5 file)
+        inquire (file=tmpname, exist=tmp_exists)
+        if (tmp_exists) then
+           open (newunit=tmp_unit, file=tmpname, status='old')
+           close (tmp_unit, status='delete')
+        endif
+        IF (.true.) THEN
+            CALL h5fcreate_f(tmpname, H5F_ACC_TRUNC_F, file_id, hdferr)
 
             !Create and write dataset for random seed
             dset_name = "seed"
@@ -501,35 +522,14 @@
             endif
             call write_restart_cache_h5()
             CALL h5fclose_f(file_id, hdferr)
-        else
-            !open file
-            CALL h5fopen_f (filename, H5F_ACC_RDWR_F, file_id, hdferr)
-
-            !open and write random seed dataset
-            dset_name = "seed"
-            CALL h5dopen_f(file_id, dset_name, dset_id, hdferr)
-            allocate( dims(1) )
-            dims(1) = K
-            CALL H5dwrite_f(dset_id, H5T_NATIVE_INTEGER, seed_vec, dims, hdferr)
-            deallocate( dims )
-            CALL h5dclose_f(dset_id,   hdferr)
-
-
-            if (SIZE(f) > 0) then
-              !open and write configuration dataset
-              dset_name = "configuration"
-              CALL h5dopen_f(file_id, dset_name, dset_id, hdferr)
-              allocate(f_tmp(SIZE(f,1), SIZE(f,2)))
-              f_tmp(:,:) = f(:,:)
-              dat_ptr = C_LOC(f_tmp(1,1))
-              CALL H5dwrite_f(dset_id, H5T_NATIVE_DOUBLE, dat_ptr, hdferr)
-              !Close objects
-              deallocate(f_tmp)
-              CALL h5dclose_f(dset_id,   hdferr)
+            if (hdferr /= 0) then
+               write(error_unit,*) "io_conf_write_h5: cannot write ", tmpname
+               CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
             endif
-
-            call write_restart_cache_h5()
-            CALL h5fclose_f(file_id, hdferr)
+        ENDIF
+        if (c_rename(tmpname//c_null_char, trim(filename)//c_null_char) /= 0) then
+           write(error_unit,*) "io_conf_write_h5: cannot rename ", tmpname, " to ", trim(filename)
+           CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
         endif
       contains
         ! Dataset "restart_cache" (extra state of Langevin/HMC runs, see Fields%restart_cache); replaced if it exists.
