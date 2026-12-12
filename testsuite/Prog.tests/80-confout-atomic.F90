@@ -18,8 +18,9 @@ Program Confout_atomic
   Character (len=64) :: arg
   Character (len=:), allocatable :: out, tmp, in
   Logical :: control, ex
-  Integer :: n, nt, u, ios, nvals, nseed
-  Real (Kind=dp) :: x
+  Integer :: n, nt, u, nvals, nseed, fsize
+  Character (len=:), allocatable :: buf
+  Logical :: intok
 #ifdef MPI
   Integer :: ierr
   Call MPI_Init(ierr)
@@ -50,13 +51,20 @@ Program Confout_atomic
   If (ex) then; Write(error_unit,*) 'confout_0.tmp left behind'; error stop 1; endif
   ! Count the values, not the lines: how a compiler wraps the list-directed seed line is not specified (nvfortran wraps it).
   Call get_seed_len(nseed)
-  Open(newunit=u, file=out, status='old', action='read'); nvals = 0
-  Do
-     Read(u, *, iostat=ios) x
-     If (ios /= 0) exit
-     nvals = nvals + 1
-  Enddo
+  ! (a list-directed Read advances a whole record per call, so the tokens are counted in the characters of the file)
+  Open(newunit=u, file=out, status='old', action='read', access='stream', form='unformatted'); nvals = 0
+  Inquire(unit=u, size=fsize)
+  Allocate(character(len=fsize) :: buf)
+  Read(u) buf
   Close(u)
+  intok = .false.
+  Do n = 1, fsize
+     If (buf(n:n) == ' ' .or. buf(n:n) == achar(10) .or. buf(n:n) == achar(13) .or. buf(n:n) == achar(9)) then
+        intok = .false.
+     elseif (.not. intok) then
+        intok = .true.; nvals = nvals + 1
+     endif
+  Enddo
   If (nvals /= nseed + 3*4) then; Write(error_unit,*) 'confout_0 has ', nvals, ' values, expected ', nseed + 3*4; error stop 1; endif
 
   ! (2) restart from it
