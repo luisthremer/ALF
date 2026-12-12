@@ -8,10 +8,8 @@
   (QMC_runtime_var_mod, read/broadcast like `Accel_file`; non-debug build stops in `Debug_read_file`).
 - New debug switch: add the key to `key_name/key_kind/key_allowed` (and, if it replaces an env variable, `env_name/env_key/env_acts`) in
   debug_config_mod, a line to `Scripts_and_Parameters_files/Debug_default`.
-- GPU code: `gpu_env_get/is/int` in gpu_state_mod still serve the A-class env switches; the D switches are redirected to the namelist
-  inside `gpu_env_get` (`debug_key`), so the call sites did not change. The A-class env switches (TL, TR, VB, HOPD, VXB*, HOSTFT, CGR_LU 0/1)
-  are refused by a non-debug build (message "GPU debug env refused"), accepted by a debug build - #18 moves them to the acceleration file;
-  then `gpu_env_*` can go.
+- GPU code: the call sites use `Debug_get/Debug_is` with the namelist key directly (`gpu_env_get/is`, `debug_key` are gone, #185). The legacy
+  env-name table in debug_config_mod stays as the migration guard (a set `ALF_GPU_*` variable stops the run).
 - Harnesses: the cases still name the old env variables; `gpu_e2e.run` (and `p25_run.run`) write them into `<dir>/debug` (and every Temp_*),
   `prepare` adds `Debug_file = "debug"` in a debug build (`--debug-build`), so `parameters` are identical across the runs of a case.
   Cases that need debug skip in other builds. Unit tests 50-54: env `ALF_TEST_DEBUG=key=value,...` -> `gpu_test_debug_mod.F90`; CMake macro

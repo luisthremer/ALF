@@ -86,8 +86,9 @@ Module gpu_wrap_mod
        &                       hop_cval, hop_gptr, hop_meta, hop_p, hop_rval, hop_start, nsigma_d, scr_c, v_exp, v_meta, v_p, &
        &                       v_type, vr_ent, vr_ptr, v_u, v_m, v_e, v_g, v_phi4, v_nmax, Hd, Sync_to_device, Sync_to_host, &
        &                       Sync_to_device_r, Sync_to_device_i
-  Use gpu_state_mod, only: finite_c, gpu_is_g_d, gpu_is_mirror, gpu_env_get, gpu_env_is, hop_big, hop_gstart, info_line, say, n_nonfinite_r, n_nonfinite_c, rand_mat, &
+  Use gpu_state_mod, only: finite_c, gpu_is_g_d, gpu_is_mirror, hop_big, hop_gstart, info_line, say, n_nonfinite_r, n_nonfinite_c, rand_mat, &
        &                        rnd, selftest_fail, td_any, td_grp, td_n, v_sstart, v_seg, v_hasnd, v_nd
+  Use debug_config_mod, only: Debug_get, Debug_is
 
   Implicit none
 
@@ -1934,8 +1935,8 @@ Contains
     gpu_fuse_n = Accel_get_int('gpu_fuse_n')
     hopd_opt = Accel_get_log('gpu_hopd')
     if (hopd_opt) call info_line('GPU wrap: dense hopping product Hd ON (gpu_hopd; Precision Green worse, KNOWN_ISSUES G2)')
-    if (gpu_env_get('ALF_GPU_FAULT', f) .and. gpu_env_is('ALF_GPU_SELFTEST', '2')) call inject_fault(trim(f))
-    if (gpu_env_is('ALF_GPU_SELFTEST', '2')) then
+    if (Debug_get('gpu_fault', f) .and. Debug_is('gpu_selftest', '2')) call inject_fault(trim(f))
+    if (Debug_is('gpu_selftest', '2')) then
        call gpu_wrap_selftest()
     endif
   end subroutine gpu_wrap_hook

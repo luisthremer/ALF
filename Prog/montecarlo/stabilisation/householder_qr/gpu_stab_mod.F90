@@ -117,7 +117,7 @@ Module gpu_stab_mod
   Use QMC_runtime_var, only: get_Ltau
   Use accel_config_mod, only: Accel_get_str, Accel_get_log, Accel_get_int
   Use accel_coverage_mod, only: Coverage_add, COV_ASSISTED
-  Use debug_config_mod, only: Debug_is
+  Use debug_config_mod, only: Debug_get, Debug_is
   Use qmc_walker_mod, only: qmc_walker_t, Walker_stack_on_device
   Use stabilisation_mod, only: g_check_t
   Use UDV_State_mod, only: UDV_State
@@ -127,7 +127,7 @@ Module gpu_stab_mod
        &                       st_ipiv, udw_det, udv_det, p_wf, p_S, p_R, wk_c, wk_r, Sync_to_device, Sync_to_host, &
        &                       Sync_to_device_r, Sync_to_host_r, Sync_to_device_i, bg_G, bg_T, bg_T2, bg_W, bg_s, &
        &                       Dev_map_bgs, Dev_unmap_bgs
-  Use gpu_state_mod, only: gpu_put_udv, gpu_get_udv, gpu_active, g_dev_ok, g_host_ok, info_line, gpu_env_get, gpu_env_is, &
+  Use gpu_state_mod, only: gpu_put_udv, gpu_get_udv, gpu_active, g_dev_ok, g_host_ok, info_line, &
        &                        selftest_fail, rnd, rel_diff, finite_c, say
   Use gpu_update_mod, only: gpu_upd_enabled, gpu_g_host, gpu_g_host_wrote
   Use gpu_lowrank_mod, only: gpu_lr_pending
@@ -2154,7 +2154,7 @@ Contains
     Implicit none
     Type (qmc_walker_t), intent(in) :: walker
     if (.not. gpu_active) return
-    if (.not. gpu_env_is('ALF_GPU_FAULT', 'temper')) then
+    if (.not. Debug_is('gpu_fault', 'temper')) then
        nsigma_d = nsigma%f
        call Sync_to_device('fields, after host code', size(nsigma_d), nsigma_d)
     endif
@@ -2186,7 +2186,7 @@ Contains
     Implicit none
     Integer, intent(in) :: iw, nw
     if (.not. gpu_active .or. nw == 1) return
-    if (gpu_env_is('ALF_GPU_FAULT', 'walker')) return     ! negative control: the next walker runs on the state of the last one
+    if (Debug_is('gpu_fault', 'walker')) return     ! negative control: the next walker runs on the state of the last one
     call walker_xfer(iw, nw, .false.)
   end subroutine gpu_walker_load
 
@@ -3126,7 +3126,7 @@ Contains
     Character (len=64) :: f
     Integer :: st, ib
     if (.not. gpu_stab_on) return
-    if (gpu_env_get('ALF_GPU_FAULT_STAB', f)) then
+    if (Debug_get('gpu_fault_stab', f)) then
        select case (trim(f))
        case ('perm');  fault = 1
        case ('phase'); fault = 2
@@ -3139,7 +3139,7 @@ Contains
           call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
        end select
     endif
-    if (gpu_env_is('ALF_GPU_SELFTEST', '3')) then
+    if (Debug_is('gpu_selftest', '3')) then
        if (s_proj) then
           call gpu_stab_selftest_proj()
        else

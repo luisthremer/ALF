@@ -75,7 +75,8 @@ Module gpu_update_mod
   Use device_memory_mod, only: Dev_map_gstore, Dev_map_rank, Dev_unmap_gstore, Dev_unmap_rank, g_d, nsigma_d, scr_vec, v_exp, &
        &                       v_meta, v_type, v_nmax, rk_g, rk_w, rk_c, rk_t, rk_p, G_st_d, Sync_to_device, Sync_to_host, &
        &                       Sync_to_device_i
-  Use gpu_state_mod, only: g_dev_ok, g_host_ok, gpu_active, gpu_env_is, gpu_is_g_d, gpu_set_mirror, info_line, upd_cnt, v_nd
+  Use gpu_state_mod, only: g_dev_ok, g_host_ok, gpu_active, gpu_is_g_d, gpu_set_mirror, info_line, upd_cnt, v_nd
+  Use debug_config_mod, only: Debug_is
   Use MyMats, only: Det
   Use gpu_wrap_mod, only: gpu_Vop_wrap
   Use accelerate_mod, only: Local_update_add, LOCAL_SLICE_BEGIN, LOCAL_SLICE_END, LOCAL_SWEEP_END, LOCAL_SLICE_ENTER, &
@@ -126,14 +127,14 @@ Contains
     if (.not. checked) then
        enabled = gpu_active
        if (enabled) then
-          if (gpu_env_is('ALF_GPU_NOUPDATE', '1')) then
+          if (Debug_is('gpu_noupdate', '1')) then
              enabled = .false.
              call info_line('GPU update path: DISABLED by ALF_GPU_NOUPDATE=1, host WRAPGRUP/DO')
           else
              call info_line('GPU update path: ACTIVE (device wraps and local updates, host decision; G stays on the device)')
-             fault_upd  = gpu_env_is('ALF_GPU_FAULT', 'upd')
-             fault_nsig = gpu_env_is('ALF_GPU_FAULT', 'nsig')
-             fault_gtau = gpu_env_is('ALF_GPU_FAULT', 'gtau')
+             fault_upd  = Debug_is('gpu_fault', 'upd')
+             fault_nsig = Debug_is('gpu_fault', 'nsig')
+             fault_gtau = Debug_is('gpu_fault', 'gtau')
           endif
        endif
        checked = .true.

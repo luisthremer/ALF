@@ -79,7 +79,8 @@ Use measure_mod, only: Measure_eq_host, Measure_tau_host
        &                       o_jc, ob_ti, ob_te, ob_tc, ob_tg, ob_vacc, ob_tx, ob_w, acc, acc0, tacc, tacc0, Asy, Bsy, &
        &                       Tmp, Gw, Ts, &
        &                       ft_P, ft_X, ft_Y, Sync_to_device, Sync_to_device_r, Sync_to_host
-  Use gpu_state_mod, only: gpu_active, g_dev_ok, td_symm_active, info_line, gpu_env_is
+  Use gpu_state_mod, only: gpu_active, g_dev_ok, td_symm_active, info_line
+  Use debug_config_mod, only: Debug_is
   Use gpu_stab_mod, only: gpu_stab_on
   Use gpu_wrap_mod, only: gpu_symm_build, gpu_symm_copy
   Use Predefined_Obs_device, only: obs_helpers_only, obs_steps, obs_te, obs_tc, obs_tg, obs_ti, obs_refs, obs_imj, &
@@ -191,7 +192,7 @@ Contains
        if (gpu_active) call Coverage_add('observables', 'Fourier transform of tau-resolved observables', COV_ASSISTED, &
             & 'optional host switch: gpu_hostft = .true. in the acceleration file')
     endif
-    m_fault = gpu_env_is('ALF_GPU_FAULT', 'obs')
+    m_fault = Debug_is('gpu_fault', 'obs')
     m_ff = 1.d0
     if (m_fault) m_ff = 1.d0 + 1.d-3
     m_symm = Symm
@@ -205,7 +206,7 @@ Contains
     elseif ((get_Langevin() .or. get_HMC() .or. get_Global_MALA_moves()) .and. get_Ltau() == 1) then
        ! the equal-time and time-displaced measurements are made by the host Tau_m on its own host copies
        reason = 'Langevin, HMC or global MALA with Ltau = 1 (measurements in the host Tau_m)'
-    elseif (gpu_env_is('ALF_GPU_NOOBS', '1')) then
+    elseif (Debug_is('gpu_noobs', '1')) then
        reason = 'ALF_GPU_NOOBS=1 (debug)'
     elseif (.not. gpu_active .or. .not. gpu_stab_on) then
        reason = 'device stabilisation inactive'
@@ -549,7 +550,7 @@ Contains
       lk = Obs_dev_record_end()
       ! negative control ALF_GPU_FAULT=ownloop (debug build): the first scalar observable of the model reads G in a loop of
       ! its own, as a model that bypasses the helpers would
-      if (p == OBS_PLAN_EQ .and. gpu_env_is('ALF_GPU_FAULT', 'ownloop') .and. allocated(Obs_scal)) &
+      if (p == OBS_PLAN_EQ .and. Debug_is('gpu_fault', 'ownloop') .and. allocated(Obs_scal)) &
            & Obs_scal(1)%Obs_vec(1) = Obs_scal(1)%Obs_vec(1) + G(1,2,1)
       call snap(sx, .true.)
     End Subroutine one_run

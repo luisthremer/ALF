@@ -44,7 +44,8 @@ Module gpu_langevin_mod
   Use device_memory_mod, only: Dev_map_langevin, Dev_unmap_langevin, G_d, nsigma_d, V_meta, V_type, V_g, V_P, lg_O, lg_ooff, &
        &                       lg_alpha, lg_Z, lg_F, Sync_to_device, Sync_to_host, V_E, V_phi4, V_M, V_U, V_exp, &
        &                       hop_cval, hop_gptr, hop_meta, hop_p, hop_rval
-  Use gpu_state_mod, only: gpu_is_g_d, g_dev_ok, g_host_ok, v_sstart, v_seg, v_hasnd, info_line, gpu_env_is, gpu_active
+  Use gpu_state_mod, only: gpu_is_g_d, g_dev_ok, g_host_ok, v_sstart, v_seg, v_hasnd, info_line, gpu_active
+  Use debug_config_mod, only: Debug_is
   Use gpu_wrap_mod, only: gpu_Vop_wrap, gpu_nd_wrap_seg, gpu_fuse_on, nd_rows_d, nd_cols_d, gpu_n_launch, &
        &                     hop_two_d, hop_fwd_fuse_ok
   Use accel_kernels_mod, only: kn_nd
@@ -504,7 +505,7 @@ Contains
     call lg_setup()
     lg_nreset = lg_nreset + 1
     ! ALF_GPU_FAULT=lang (negative control of Langevin, HMC and global MALA): the device keeps the old fields
-    if (.not. gpu_env_is('ALF_GPU_FAULT', 'lang')) then
+    if (.not. Debug_is('gpu_fault', 'lang')) then
        nsigma_d = nsigma%f
        call Sync_to_device('fields, after the Langevin step', size(nsigma_d), nsigma_d)
     endif

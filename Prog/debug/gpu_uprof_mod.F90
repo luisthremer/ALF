@@ -29,7 +29,8 @@
 Module gpu_uprof_mod
   Use omp_lib, only: omp_get_wtime
   Use linalg_mod, only: la_device_sync
-  Use gpu_state_mod, only: gpu_env_is, info_line
+  Use gpu_state_mod, only: info_line
+  Use debug_config_mod, only: Debug_is
   Implicit none
   Private
   Public :: up_on, up_tic, up_toc, up_sync_toc, up_report, st_tic, st_toc
@@ -60,7 +61,7 @@ Contains
     Implicit none
     if (state < 0) then
        state = 0
-       if (gpu_env_is('ALF_GPU_UPROF', '1')) state = 1
+       if (Debug_is('gpu_uprof', '1')) state = 1
        if (state == 1) call info_line('GPU slot and update timers (gpu_uprof = 1): ON, device synchronised at the end of every timed piece')
     endif
     up_on = (state == 1)
