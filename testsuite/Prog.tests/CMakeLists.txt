@@ -908,3 +908,24 @@ if(NOT "${FLAG_LIST}" MATCHES "-D(MPI|TEMPERING)")
   add_test(NAME 55-wf-overlap-control COMMAND 55-wf-overlap control)
   set_tests_properties(55-wf-overlap 55-wf-overlap-control PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=1" TIMEOUT 300)
 endif()
+
+# #176: restart of a TEMPERING / PARALLEL_PARAMS run with confin_0 in some parameter-set folders only (a newly added Temp_<n>/) stops with a
+# message instead of hanging in comm_recv (two MPI processes = two parameter sets; the script has the controls and the hang limit).
+if("${FLAG_LIST}" MATCHES "-DTEMPERING" AND NOT "${FLAG_LIST}" MATCHES "-DHDF5")
+  find_program(PYTHON_EXECUTABLE_176 NAMES python3)
+  find_program(MPIEXEC_176 NAMES mpiexec mpirun)
+  if(PYTHON_EXECUTABLE_176 AND MPIEXEC_176)
+    set(mpiexec_176 ${MPIEXEC_176})
+    execute_process(COMMAND ${MPIEXEC_176} --version OUTPUT_VARIABLE mpi_version_176 ERROR_QUIET)
+    if("${mpi_version_176}" MATCHES "Open MPI|OpenRTE")
+      list(APPEND mpiexec_176 --allow-run-as-root --oversubscribe)
+    endif()
+    list(APPEND mpiexec_176 -n)
+    string(REPLACE ";" " " mpiexec_176_string "${mpiexec_176}")
+    add_test(NAME restart-mixed-folders COMMAND ${PYTHON_EXECUTABLE_176} ${CMAKE_CURRENT_SOURCE_DIR}/restart_mixed_folders.py
+      ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/ALF.out ${CMAKE_CURRENT_SOURCE_DIR}/../../Scripts_and_Parameters_files/Start_Tempering
+      "${mpiexec_176_string}")
+    set_tests_properties(restart-mixed-folders PROPERTIES PASS_REGULAR_EXPRESSION "PASS: restart with confin_0" TIMEOUT 600
+      ENVIRONMENT "OMP_NUM_THREADS=1;OMPI_MCA_hwloc_base_binding_policy=none;PRTE_MCA_hwloc_default_binding_policy=none;I_MPI_PIN=0")
+  endif()
+endif()

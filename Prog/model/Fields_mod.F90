@@ -59,7 +59,8 @@
        
        Use program_variant_mod, only: Tempering_folder
        
-       Use comm_mod, only: comm_world_rank, comm_world_size, comm_rank, comm_size, comm_send, comm_recv
+       Use comm_mod, only: comm_world, comm_world_rank, comm_world_size, comm_rank, comm_size, comm_send, comm_recv, &
+            &                  comm_allreduce_sum_i4
        Use io_adapter_mod, only: hdf5_enabled, io_hdf5_open, io_conf_read_h5, io_conf_write_h5
        Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC, ERROR_FIELDS, ERROR_FILE_NOT_FOUND, Is_finite
        Use Random_Wrap, only: RANSET, RANGET, NRANF, GET_SEED_LEN, RANF_WRAP
@@ -385,7 +386,7 @@
         Integer               , INTENT(IN   ), Optional :: chain, n_chains
 
         ! LOCAL
-        Integer                 :: IERR, SEED_IN, I, ISIZE, IRANK, irank_g, igroup
+        Integer                 :: IERR, SEED_IN, I, ISIZE, IRANK, irank_g, igroup, n_have, my_have
         Integer, DIMENSION(:), ALLOCATABLE :: SEED_VEC
         Logical ::   LCONF, LCONF_H5, LNEW
         Character (LEN=64) :: FILE_TG, FILE_seeds, FILE_info, File1, FILE_TG_H5, File1_h5
@@ -413,6 +414,27 @@
                write(error_unit,*) "   Delete one of them to remove ambiguity, program aborted!"
                CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
             ENDIF
+            ! Rank 0 sends the seeds of the ranks that start fresh (below): all ranks must agree on whether the run starts
+            ! fresh, else the receivers wait for ever (ticket #176: parameter set added to a restarted run).
+            if (.not. present(chain)) then
+               my_have = 0
+               if (LCONF .or. LCONF_H5) my_have = 1
+               CALL comm_allreduce_sum_i4(my_have, n_have, comm_world())
+               if (n_have /= 0 .and. n_have /= ISIZE) then
+                  if (IRANK == 0) then
+                     write(error_unit,*) "ERROR: the configuration file confin_0 exists in some parameter-set folders but not in others."
+                     write(error_unit,*) "   Either every folder has confin_0 (restart) or none has (fresh start), program aborted!"
+                  endif
+                  if (irank_g == 0) then
+                     if (LCONF .or. LCONF_H5) then
+                        write(error_unit,*) "   folder '"//Tempering_folder(igroup)//"' has confin_0"
+                     else
+                        write(error_unit,*) "   folder '"//Tempering_folder(igroup)//"' has NO confin_0"
+                     endif
+                  endif
+                  CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+               endif
+            endif
             LNEW = .false.
             IF (hdf5_enabled) THEN
                CALL io_hdf5_open()
