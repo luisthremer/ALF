@@ -31,7 +31,7 @@ Usage:
     compare_schemes.py --exe <ALF>/Prog/ALF.out
                        --start <ALF>/Scripts_and_Parameters_files/Start
                        [--build serial|mpi|tempering|parallel_params] [--mpiexec "mpirun ..."]
-                       [--work DIR] [--only NAME ...] [--max-bins N] [--tol T] [--quick]
+                       [--work DIR] [--only NAME ...] [--max-bins N] [--max-sweeps N] [--tol T] [--quick]
                        [--n-delay 0 3 -1 ...] [--test-models] [--report FILE]
 """
 import argparse
@@ -107,7 +107,7 @@ def fortran_value(value):
     return repr(value)
 
 
-def make_text(template, pars, max_bins=None, nbin=None):
+def make_text(template, pars, max_bins=None, nbin=None, max_sweeps=None):
     """Template parameter file with the assignments of `pars`; the second result lists unknown keys.
     The entry "nml" of `pars` (namelist name -> assignments) is appended as further namelists: the
     parameters of a model that has no namelist in the template."""
@@ -123,6 +123,8 @@ def make_text(template, pars, max_bins=None, nbin=None):
                 value = min(value, max_bins)
             if nbin is not None:
                 value = nbin
+        if key.lower() == "nsweep" and max_sweeps is not None:
+            value = min(value, max_sweeps)
         text, n = set_parameter(text, key, value)
         if n == 0:
             missing.append(key)
@@ -374,6 +376,9 @@ def main():
     ap.add_argument("--work", default="lowrank_runs")
     ap.add_argument("--only", nargs="*")
     ap.add_argument("--max-bins", type=int, default=None)
+    ap.add_argument("--max-sweeps", type=int, default=None,
+                    help="cap Nsweep of every scenario (a sweep runs the same code as the next one; "
+                         "the checks compare the chains, not statistics)")
     ap.add_argument("--tol", type=float, default=1e-8)
     ap.add_argument("--build", default="serial", choices=("serial",) + MPI_BUILDS,
                     help="switches the executable was built with (default: serial)")
@@ -439,7 +444,7 @@ def main():
         for label, (scheme, nd) in variants.items():
             texts[label] = []
             for rep in replicas:
-                text, missing = make_text(template, rep, args.max_bins, n_stage[0])
+                text, missing = make_text(template, rep, args.max_bins, n_stage[0], args.max_sweeps)
                 if missing:
                     bad = "keys not in the parameter template: %s" % ", ".join(missing)
                 text = with_scheme(text, scheme, nd)

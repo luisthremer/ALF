@@ -79,9 +79,9 @@ if(Python3_FOUND)
       ${LOWRANK_COMPARE_MPI} ${LOWRANK_COMPARE_GPU}
       --exe ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/ALF.out
       --start ${CMAKE_CURRENT_SOURCE_DIR}/../../Scripts_and_Parameters_files/Start)
-  # The quick set takes one bin per run (and, with MPI, only the automatic N_delay): the slow compilers (Intel
-  # with run-time checks) need an hour otherwise. The full set below keeps 2 bins and N_delay = 0 and 3.
-  set(LOWRANK_QUICK_OPTIONS --quick --max-bins 1)
+  # The quick set takes one bin of at most 8 sweeps per run (and, with MPI, only the automatic N_delay): the slow
+  # compilers (Intel with run-time checks) need an hour otherwise (ticket #194). The full set below keeps 2 bins and N_delay = 0 and 3.
+  set(LOWRANK_QUICK_OPTIONS --quick --max-bins 1 --max-sweeps 8)
   if(LOWRANK_MPIRUN)
     list(APPEND LOWRANK_QUICK_OPTIONS --n-delay 0)
   endif()
