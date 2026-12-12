@@ -335,6 +335,7 @@ module cgr2_2_mod
         Complex  (Kind=Kind(0.d0)) :: Z
         Complex(Kind = Kind(0.D0)), allocatable, Dimension(:, :) :: MYU2, HLPB1, HLPB2, V1INV
         Integer :: LQ2, I, J, LWORK
+        Logical :: d1_larger
         
         COMPLEX (Kind=Kind(0.d0)), allocatable, Dimension(:) :: TAU, WORK
         INTEGER, Dimension(:), Allocatable :: IPVT
@@ -393,10 +394,11 @@ module cgr2_2_mod
         D2m=udv2%D
 #endif
 #if defined(STABLOG)
-        If (udv1%L(1) >  udv2%L(1) ) Then
-#else 
-        If (dble(udv1%D(1)) >  dble(udv2%D(1)) ) Then
+        d1_larger = udv1%L(1) >  udv2%L(1)
+#else
+        d1_larger = dble(udv1%D(1)) >  dble(udv2%D(1))
 #endif
+        If (d1_larger) Then
            !Write(6,*) "D1(1) >  D2(1)", dble(D1(1)), dble(D2(1))
            call la_zlacpy('A',LQ,LQ,V1INV ,LQ,HLPB2,LQ2)
            call la_zlacpy('A',LQ,LQ,MYU2  ,LQ,HLPB2(1+LQ,1+LQ),LQ2)
