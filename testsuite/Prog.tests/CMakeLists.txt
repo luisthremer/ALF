@@ -240,7 +240,8 @@ else()
       ENVIRONMENT "OMP_NUM_THREADS=1" TIMEOUT 60)
   endforeach()
   # Issue #179: Fields_out writes confout_r through confout_r.tmp and a rename; no .tmp is left, a restart reads the file; the control
-  # changes one field after the read and must be detected
+  # changes one field after the read and must be detected. Text builds only: HDF5 builds write confout_r.h5 (test 81 below)
+  if(NOT "${FLAG_LIST}" MATCHES "-DHDF5")
   add_executable(80-confout-atomic 80-confout-atomic.F90)
   target_compile_options(80-confout-atomic PRIVATE ${FLAG_LIST})
   target_include_directories(80-confout-atomic PRIVATE "${PROG_DIR}"
@@ -265,6 +266,7 @@ else()
     set_tests_properties(80-confout-atomic-${case} PROPERTIES PASS_REGULAR_EXPRESSION "PASS: 80-confout-atomic"
       ENVIRONMENT "OMP_NUM_THREADS=1" TIMEOUT 60)
   endforeach()
+  endif()
   # Issue #179, HDF5 path: io_conf_write_h5 writes <file>.tmp and renames it over <file>; HDF5 builds only (control: must detect a change)
   if("${FLAG_LIST}" MATCHES "-DHDF5")
     add_executable(81-confout-h5-atomic 81-confout-h5-atomic.F90)
