@@ -10,7 +10,7 @@ Program Confout_h5_atomic
   Integer, parameter :: dp = Kind(0.d0)
   Integer :: s(4), s2(4), i, u, ierr
   Complex (dp) :: f(3,5), g(3,5)
-  Real (dp) :: rc(6)
+  Real (dp) :: rc(6), fr(3,5)
   Real (dp), allocatable :: rc2(:)
   Logical :: ex, control
   Character (len=64) :: arg, fn
@@ -19,7 +19,7 @@ Program Confout_h5_atomic
   Call h5open_f(ierr)
   fn = "confout_0"
   Do i = 1, 4; s(i) = i; Enddo
-  Call random_number(f%re); f%im = 0
+  Call random_number(fr); f = cmplx(fr, 0.d0, dp)   ! no f%re actual argument: nvfortran 24.9 rejects it
   Call random_number(rc)
   Call io_conf_write_h5(fn, s, f, rc)
   Open(newunit=u, file=trim(fn)//".tmp", status='replace'); Write(u,*) 'stale'; Close(u)
