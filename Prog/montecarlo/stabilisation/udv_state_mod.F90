@@ -421,9 +421,6 @@ CONTAINS
 #if __INTEL_COMPILER_BUILD_DATE == 20190206 || __INTEL_COMPILER_BUILD_DATE == 20190416 || __INTEL_COMPILER_BUILD_DATE == 20190815
      ! Handle bug in ifort 19.3, 19.4 and 19.5, that breaks ASSIGNMENT(=), IMPURE is an Intel keyword.
      IMPURE ELEMENTAL SUBROUTINE assign_UDV_state(this, src)
-#else
-     SUBROUTINE assign_UDV_state(this, src)
-#endif
        IMPLICIT NONE
        CLASS(UDV_State), INTENT(INOUT) :: this
        CLASS(UDV_State), INTENT(IN) :: src
@@ -450,6 +447,35 @@ CONTAINS
        this%L = src%L
 #endif
      END SUBROUTINE assign_UDV_state
+#else
+     SUBROUTINE assign_UDV_state(this, src)
+       IMPLICIT NONE
+       CLASS(UDV_State), INTENT(INOUT) :: this
+       CLASS(UDV_State), INTENT(IN) :: src
+
+       IF(this%ndim .ne. src%ndim .or. this%n_part .ne. src%n_part) call this%dealloc
+       this%ndim = src%ndim
+       this%n_part = src%n_part
+       this%side = src%side
+       this%det_U = src%det_U
+       this%det_ok = src%det_ok
+
+       IF(.not. ALLOCATED(this%U)) ALLOCATE(this%U(this%ndim, this%n_part))
+       IF(.not. ALLOCATED(this%V) .and. ALLOCATED(src%V)) ALLOCATE(this%V(this%n_part, this%n_part))
+       ASSOCIATE(ndim => src%ndim)
+         CALL la_zlacpy('A', ndim, this%n_part, src%U, ndim, this%U, ndim)
+         if (ALLOCATED(src%V)) CALL la_zlacpy('A', this%n_part, this%n_part, src%V, &
+              & this%n_part, this%V, this%n_part)
+       END ASSOCIATE
+#if !defined(STABLOG)
+       IF(.not. ALLOCATED(this%D)) ALLOCATE(this%D(this%n_part))
+       this%D = src%D
+#else
+       IF(.not. ALLOCATED(this%L)) ALLOCATE(this%L(this%n_part))
+       this%L = src%L
+#endif
+     END SUBROUTINE assign_UDV_state
+#endif
 
 !--------------------------------------------------------------------
 !> @author

@@ -791,13 +791,11 @@ Contains
 !> decompose_UDV_state on the device.  U, V: N x N device arrays; S: D (default, complex) or L (STABLOG, real).
 !> On input U holds B * U_old (propagated), D/L and V the previous factors; side R: A = U D V, side L: A = U D V^dagger.
 !--------------------------------------------------------------------
-#if defined(STABLOG)
   Subroutine dev_decompose(side, U, V, S, tail)
     Implicit none
+#if defined(STABLOG)
     Real (Kind=Kind(0.d0)), intent(inout) :: S(s_N)
 #else
-  Subroutine dev_decompose(side, U, V, S, tail)
-    Implicit none
     Complex (Kind=Kind(0.d0)), intent(inout) :: S(s_N)
 #endif
     Character (len=1), intent(in) :: side
