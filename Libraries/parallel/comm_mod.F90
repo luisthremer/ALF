@@ -90,7 +90,7 @@
          module procedure recv_r8, recv_i4, recv_c16_1d, recv_l
       end interface comm_recv
 
-      public :: comm_reduce_mean, comm_reduce_mean_array, comm_alltoall, comm_allreduce_prod
+      public :: comm_reduce_mean, comm_reduce_mean_array, comm_alltoall, comm_allreduce_prod, comm_allreduce_sum_i4
 
       !> MPI_SUM to rank 0, then division by the number of processes in comm.
       !> The result is only meaningful on rank 0.
@@ -505,5 +505,18 @@
         xout = xin
 #endif
       end Subroutine comm_allreduce_prod
+
+      !> MPI_SUM of an integer over comm, result on every process (xout = xin without MPI).
+      Subroutine comm_allreduce_sum_i4(xin, xout, comm)
+        Integer, intent(in)  :: xin
+        Integer, intent(out) :: xout
+        Integer, intent(in)  :: comm
+#ifdef MPI
+        Integer :: ierr
+        call MPI_Allreduce(xin, xout, 1, MPI_INTEGER, MPI_SUM, comm, ierr)
+#else
+        xout = xin
+#endif
+      end Subroutine comm_allreduce_sum_i4
 
     end Module comm_mod
