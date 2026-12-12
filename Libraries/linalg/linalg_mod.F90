@@ -257,26 +257,75 @@ contains
     call zgeqrf(m, n, a, lda, tau, work, lwork, info)
   end subroutine la_zqrpp
 
-  !> Pivot order of la_zqrpp: ipvt(1:n) sorts the column norms nrm(1:n) descending, stable (equal norms keep their
-  !> order; insertion sort). Shared by the host path and the device variants that compute the norms on the device.
+  !> Orders finite column norms descending, keeping the original column order for ties.
+  !> The stable merge sort uses insertion sort for small ranges.
   subroutine la_qrpp_order(n, nrm, ipvt)
     integer, intent(in) :: n
     real(kind=kind(0.d0)), intent(in) :: nrm(*)
     integer, intent(out) :: ipvt(*)
-    integer :: i, j, kk
+    integer, parameter :: insertion_limit = 32
+    integer :: j
     do j = 1, n
        ipvt(j) = j
     enddo
-    do i = 2, n
-       kk = ipvt(i)
-       j = i - 1
-       do while (j >= 1)
-          if (nrm(ipvt(j)) >= nrm(kk)) exit
-          ipvt(j+1) = ipvt(j)
-          j = j - 1
+    if (n <= insertion_limit) then
+       call insert_range(1, n)
+    else if (.not. all(nrm(1:n-1) >= nrm(2:n))) then
+       block
+         integer, allocatable :: left_run(:)
+         allocate(left_run(n/2 + mod(n, 2)))
+         call merge_sort(1, n, left_run)
+       end block
+    endif
+
+  contains
+
+    subroutine insert_range(first, last)
+      integer, intent(in) :: first, last
+      integer :: i, j, pivot
+      do i = first + 1, last
+         pivot = ipvt(i)
+         j = i - 1
+         do while (j >= first)
+            if (nrm(ipvt(j)) >= nrm(pivot)) exit
+            ipvt(j+1) = ipvt(j)
+            j = j - 1
+         enddo
+         ipvt(j+1) = pivot
        enddo
-       ipvt(j+1) = kk
-    enddo
+    end subroutine insert_range
+
+    recursive subroutine merge_sort(first, last, left_run)
+      integer, intent(in) :: first, last
+      integer, intent(inout) :: left_run(:)
+      integer :: middle, left_size, left, right, dest
+      if (last - first < insertion_limit) then
+         call insert_range(first, last)
+         return
+      endif
+      middle = first + (last - first)/2
+      call merge_sort(first, middle, left_run)
+      call merge_sort(middle+1, last, left_run)
+      if (nrm(ipvt(middle)) >= nrm(ipvt(middle+1))) return
+
+      ! Copy the left run only. The destination precedes every unread entry of the right run.
+      left_size = middle - first + 1
+      left_run(1:left_size) = ipvt(first:middle)
+      left = 1
+      right = middle + 1
+      dest = first
+      do while (left <= left_size .and. right <= last)
+         if (nrm(left_run(left)) >= nrm(ipvt(right))) then
+            ipvt(dest) = left_run(left)
+            left = left + 1
+         else
+            ipvt(dest) = ipvt(right)
+            right = right + 1
+         endif
+         dest = dest + 1
+      enddo
+      ipvt(dest:dest+(left_size-left)) = left_run(left:left_size)
+    end subroutine merge_sort
   end subroutine la_qrpp_order
 
   !> C = alpha op(A) op(B) + beta C (BLAS 3)

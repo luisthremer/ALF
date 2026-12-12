@@ -38,6 +38,7 @@ program test_linalg
   call check('dznrm2', la_dznrm2(n, A(1,3), 1) == dznrm2(n, A(1,3), 1) .and. la_dznrm2(m, A(2,1), n) == dznrm2(m, A(2,1), n))
 
   call test_zqrpp()
+  call test_qrpp_order()
 #if defined(ALF_LA_ONEMKL)
   call test_device()
 #endif
@@ -225,6 +226,30 @@ contains
     call la_zqrpp(n, n, A0, n, ip, t2, work2, -1, info2)
     call check('zqrpp query', work2(1) == wq(1) .and. info2 == 0 .and. info3 == 0)
   end subroutine test_zqrpp
+
+  subroutine test_qrpp_order()
+    integer, parameter :: ncols = 97
+    real(dp) :: norms(ncols)
+    integer :: order(ncols), expected(ncols), i, key, j
+
+    ! Repeated keys straddle the merge boundaries, including the uneven final range.
+    do i = 1, ncols
+       norms(i) = real(mod(i, 7), dp)
+    enddo
+    j = 0
+    do key = 6, 0, -1
+       do i = 1, ncols
+          if (mod(i, 7) /= key) cycle
+          j = j + 1
+          expected(j) = i
+       enddo
+    enddo
+    call la_qrpp_order(ncols, norms, order)
+    call check('qrpp merged ranges preserve tie order', all(order == expected))
+    norms = norms(expected)
+    call la_qrpp_order(ncols, norms, order)
+    call check('qrpp already ordered norms', all(order == [(i, i=1,ncols)]))
+  end subroutine test_qrpp_order
 
 #if defined(ALF_LA_ONEMKL)
   !> GPU=intel: the device path (presence dispatch) of the wrappers used by the gpu_* modules, on mapped copies, against

@@ -46,8 +46,8 @@ include "mkl_blas_omp_offload.f90"
 !>    sycl::queue of the OpenMP runtime (OpenMP interop, prefer_type("sycl"), set up at the first device call). The
 !>    shim waits for every call, so info is returned to the caller at once. lwork = -1 queries stay on the host (rule 1):
 !>    the device calls ignore the caller's work array and use the module scratch dws (oneMKL scratchpad size).
-!>  - zqrpp: column norms on the device (fixed summation order), host NaN test and the stable insertion sort of the
-!>    host branch, ipvt H->D (valid on host and device afterwards), device column permutation, device zgeqrf.
+!>  - zqrpp: column norms on the device (fixed summation order), host NaN test and stable pivot sort, ipvt H->D
+!>    (valid on host and device afterwards), device column permutation, device zgeqrf.
 !>  - zgeqp3 has no device path (the callers bracket it with synchronisation points of device_memory_mod).
 !> Ported from fork/gpu-port alf_la_om_mod (Libraries/Modules/alf_la_mod.F90 :125-978) without its info slots and test
 !> hooks.
@@ -58,6 +58,7 @@ module linalg_onemkl_mod
   use omp_lib, only: omp_get_default_device, omp_get_num_devices, omp_target_is_present, omp_interop_kind, &
        & omp_interop_none, omp_ifr_sycl
   use onemkl_blas_omp_offload_lp64, only: zgemm, dgemm, ztrsm
+  use linalg_mod, only: la_qrpp_order
   use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
   use device_memory_mod, only: Sync_to_host_r, Sync_to_device_i, Sync_count, SYNC_H2D
   use iso_fortran_env, only: error_unit, int64
@@ -588,7 +589,7 @@ contains
     integer, target, intent(inout) :: ipvt(*)
     integer, intent(out) :: info
     type(c_ptr) :: p1(3), pn(3)
-    integer :: i, j, kk
+    integer :: j
     om_zqrpp = .false.
     call zends(a, ext2(m, n, lda), p1(1), pn(1))
     call zends(tau, n, p1(2), pn(2))
@@ -606,20 +607,7 @@ contains
         return
       end if
     end do
-    ! stable descending insertion sort of the column norms (as the host branch of la_zqrpp)
-    do j = 1, n
-      ipvt(j) = j
-    end do
-    do i = 2, n
-      kk = ipvt(i)
-      j = i - 1
-      do while (j >= 1)
-        if (dnrm(ipvt(j)) >= dnrm(kk)) exit
-        ipvt(j+1) = ipvt(j)
-        j = j - 1
-      end do
-      ipvt(j+1) = kk
-    end do
+    call la_qrpp_order(n, dnrm, ipvt)
     ! H->D: the n-entry permutation
     call upd_to_i(n, ipvt)
     call k_permute_cols(m, n, a, lda, ipvt, dscr)
