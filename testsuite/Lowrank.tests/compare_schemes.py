@@ -203,7 +203,10 @@ def h5_text(path):
     if exe is None:
         return None
     try:
-        res = subprocess.run([exe, path], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=True)
+        # h5dump prints doubles with "%g" (6 significant digits) by default: two values that differ by 1e-10 then
+        # often round to neighbouring 6-digit numbers and look 1e-7 apart (#259, Spin_Peierls). -m sets the format
+        # of floating point numbers: 17 digits give the stored doubles back exactly.
+        res = subprocess.run([exe, "-m", "%.17g", path], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=True)
     except (OSError, subprocess.CalledProcessError):
         return None
     return strip_h5_metadata(res.stdout.decode(errors="replace"))
