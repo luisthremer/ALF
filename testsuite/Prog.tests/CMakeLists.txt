@@ -512,6 +512,28 @@ else()
   set_tests_properties(63-terminate-flush PROPERTIES
     PASS_REGULAR_EXPRESSION "MARKER-STDOUT-BEFORE-ABORT" TIMEOUT 60)
 
+  # Ticket #180: an array larger than shm_chunk_gb stops the run with a message naming shm_chunk_gb (2 MPI ranks, tiny
+  # chunk); the case "fit" must still work. Shared memory exists only in MPI builds.
+  if("${FLAG_LIST}" MATCHES "-DMPI")
+    add_executable(79-shm-chunk-bounds 79-shm-chunk-bounds.F90)
+    target_compile_options(79-shm-chunk-bounds PRIVATE ${FLAG_LIST})
+    target_include_directories(79-shm-chunk-bounds PRIVATE "${PROG_DIR}"
+      "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+    target_link_libraries(79-shm-chunk-bounds ${prog_objects} ${LIB_LIST})
+    foreach(case fit real1d real2d real3d real4d cmplx1d cmplx2d cmplx3d cmplx4d)
+      add_test(NAME 79-shm-chunk-bounds-${case}
+        COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 2 ${MPIEXEC_PREFLAGS}
+          $<TARGET_FILE:79-shm-chunk-bounds> ${MPIEXEC_POSTFLAGS} ${case})
+      if(case STREQUAL "fit")
+        set_tests_properties(79-shm-chunk-bounds-fit PROPERTIES PASS_REGULAR_EXPRESSION "PASS: fit" TIMEOUT 60)
+      else()
+        set_tests_properties(79-shm-chunk-bounds-${case} PROPERTIES
+          PASS_REGULAR_EXPRESSION "does not fit into one shared memory chunk of shm_chunk_gb = +1\\.00E-04 GB"
+          FAIL_REGULAR_EXPRESSION "NOT STOPPED" TIMEOUT 60)
+      endif()
+    endforeach()
+  endif()
+
   # Ham_Trotter_slices / Ham_Trotter_warn (KNOWN_ISSUES.md, Z12, Z13): range check before the nint, warning if
   # Beta or Theta is not a multiple of Dtau. Cases ok/warn must run through, the others must stop.
   add_executable(64-trotter-slices 64-trotter-slices.F90)

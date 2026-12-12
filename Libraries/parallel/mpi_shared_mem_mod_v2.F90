@@ -123,6 +123,44 @@ module mpi_shared_memory
       end subroutine mpi_shared_memory_init
 
       !--------------------------------------------------------------------
+      !> @brief
+      !> internal helper: stops the run if an array of nelem elements is larger than one shared memory
+      !> chunk (shm_chunk_gb). Without it the array would be mapped past the end of the window (ticket #180).
+      !> Same size formula as allocate_shm_chunk_*, so it also works before the first chunk exists.
+      !--------------------------------------------------------------------
+#ifdef MPI
+      subroutine check_array_fits_chunk_real(nelem)
+        Implicit none
+        integer(kind=8), intent(in) :: nelem
+        real(Kind=Kind(0.d0)) :: dummy_real_dp
+        integer(kind=8) :: capacity
+        capacity = nint(chunk_size_gb*1024.d0*1024.d0*1024.d0/dble(C_SIZEOF(dummy_real_dp)),8)
+        call report_array_too_large(nelem, capacity, int(C_SIZEOF(dummy_real_dp),8))
+      end subroutine check_array_fits_chunk_real
+
+      subroutine check_array_fits_chunk_cmplx(nelem)
+        Implicit none
+        integer(kind=8), intent(in) :: nelem
+        complex(Kind=Kind(0.d0)) :: dummy_cmplx_dp
+        integer(kind=8) :: capacity
+        capacity = nint(chunk_size_gb*1024.d0*1024.d0*1024.d0/dble(C_SIZEOF(dummy_cmplx_dp)),8)
+        call report_array_too_large(nelem, capacity, int(C_SIZEOF(dummy_cmplx_dp),8))
+      end subroutine check_array_fits_chunk_cmplx
+
+
+      subroutine report_array_too_large(nelem, capacity, elem_bytes)
+        Implicit none
+        integer(kind=8), intent(in) :: nelem, capacity, elem_bytes
+        if (nelem > capacity) then
+            WRITE(error_unit,'(A,I0,A,ES8.2,A,ES8.2,A)') 'mpi_shared_memory: an array of ', nelem, ' elements (', &
+                & dble(nelem)*dble(elem_bytes)/1024.d0**3, ' GB) does not fit into one shared memory chunk of shm_chunk_gb = ', &
+                & chunk_size_gb, ' GB. Increase shm_chunk_gb in the acceleration file (or set it to 0 to switch shared memory off).'
+            Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+        endif
+      end subroutine report_array_too_large
+#endif
+
+      !--------------------------------------------------------------------
       !> @brief 
       !> internal helper routine that allocates chunks of shared MPI memory that can be carved out and distributed
       !
@@ -196,6 +234,9 @@ module mpi_shared_memory
         integer, intent(in)  :: arrayshape(1)
         
 #ifdef MPI
+        ! an array larger than one chunk cannot be carved out of any chunk: stop (ticket #180)
+        call check_array_fits_chunk_real(PRODUCT(int(arrayshape,8)))
+
         ! allocate a new chunk if the remaining space is not enough
         ! this routine takes no efford to retain accessability to the leftover, unused chunk
         ! but all mpi_windows are kept such that we can still properly deallocate them
@@ -239,6 +280,9 @@ module mpi_shared_memory
         integer, intent(in)  :: arrayshape(2)
         
 #ifdef MPI
+        ! an array larger than one chunk cannot be carved out of any chunk: stop (ticket #180)
+        call check_array_fits_chunk_real(PRODUCT(int(arrayshape,8)))
+
         ! allocate a new chunk if the remaining space is not enough
         ! this routine takes no efford to retain accessability to the leftover, unused chunk
         ! but all mpi_windows are kept such that we can still properly deallocate them
@@ -282,6 +326,9 @@ module mpi_shared_memory
         integer, intent(in)  :: arrayshape(3)
         
 #ifdef MPI
+        ! an array larger than one chunk cannot be carved out of any chunk: stop (ticket #180)
+        call check_array_fits_chunk_real(PRODUCT(int(arrayshape,8)))
+
         ! allocate a new chunk if the remaining space is not enough
         ! this routine takes no efford to retain accessability to the leftover, unused chunk
         ! but all mpi_windows are kept such that we can still properly deallocate them
@@ -326,6 +373,9 @@ module mpi_shared_memory
         integer, intent(in)  :: arrayshape(4)
      
 #ifdef MPI
+        ! an array larger than one chunk cannot be carved out of any chunk: stop (ticket #180)
+        call check_array_fits_chunk_real(PRODUCT(int(arrayshape,8)))
+
         ! allocate a new chunk if the remaining space is not enough
         ! this routine takes no efford to retain accessability to the leftover, unused chunk
         ! but all mpi_windows are kept such that we can still properly deallocate them
@@ -430,6 +480,9 @@ module mpi_shared_memory
         integer, intent(in)  :: arrayshape(1)
         
 #ifdef MPI
+        ! an array larger than one chunk cannot be carved out of any chunk: stop (ticket #180)
+        call check_array_fits_chunk_cmplx(PRODUCT(int(arrayshape,8)))
+
         ! allocate a new chunk if the remaining space is not enough
         ! this routine takes no efford to retain accessability to the leftover, unused chunk
         ! but all mpi_windows are kept such that we can still properly deallocate them
@@ -473,6 +526,9 @@ module mpi_shared_memory
         integer, intent(in)  :: arrayshape(2)
                 
 #ifdef MPI
+        ! an array larger than one chunk cannot be carved out of any chunk: stop (ticket #180)
+        call check_array_fits_chunk_cmplx(PRODUCT(int(arrayshape,8)))
+
         ! allocate a new chunk if the remaining space is not enough
         ! this routine takes no efford to retain accessability to the leftover, unused chunk
         ! but all mpi_windows are kept such that we can still properly deallocate them
@@ -517,6 +573,9 @@ module mpi_shared_memory
         integer, intent(in)  :: arrayshape(3)
                 
 #ifdef MPI
+        ! an array larger than one chunk cannot be carved out of any chunk: stop (ticket #180)
+        call check_array_fits_chunk_cmplx(PRODUCT(int(arrayshape,8)))
+
         ! allocate a new chunk if the remaining space is not enough
         ! this routine takes no efford to retain accessability to the leftover, unused chunk
         ! but all mpi_windows are kept such that we can still properly deallocate them
@@ -562,6 +621,9 @@ module mpi_shared_memory
        
                 
 #ifdef MPI
+        ! an array larger than one chunk cannot be carved out of any chunk: stop (ticket #180)
+        call check_array_fits_chunk_cmplx(PRODUCT(int(arrayshape,8)))
+
         ! allocate a new chunk if the remaining space is not enough
         ! this routine takes no efford to retain accessability to the leftover, unused chunk
         ! but all mpi_windows are kept such that we can still properly deallocate them
