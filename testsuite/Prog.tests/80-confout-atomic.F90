@@ -10,6 +10,7 @@ Program Confout_atomic
   Use Fields_mod, only: Fields
   Use comm_mod, only: comm_world
   Use program_variant_mod, only: Tempering_folder
+  Use Random_Wrap, only: get_seed_len
   Use iso_fortran_env, only: error_unit
   Implicit none
   Integer, parameter :: dp = Kind(0.d0)
@@ -17,8 +18,9 @@ Program Confout_atomic
   Character (len=64) :: arg
   Character (len=:), allocatable :: out, tmp, in
   Logical :: control, ex
-  Integer :: n, nt, u, ios, nlines
-  Character (len=256) :: line
+  Integer :: n, nt, u, nvals, nseed, fsize
+  Character (len=:), allocatable :: buf
+  Logical :: intok
 #ifdef MPI
   Integer :: ierr
   Call MPI_Init(ierr)
@@ -47,14 +49,23 @@ Program Confout_atomic
   If (.not. ex) then; Write(error_unit,*) 'confout_0 missing'; error stop 1; endif
   Inquire(file=tmp, exist=ex)
   If (ex) then; Write(error_unit,*) 'confout_0.tmp left behind'; error stop 1; endif
-  Open(newunit=u, file=out, status='old', action='read'); nlines = 0
-  Do
-     Read(u, '(A)', iostat=ios) line
-     If (ios /= 0) exit
-     nlines = nlines + 1
-  Enddo
+  ! Count the values, not the lines: how a compiler wraps the list-directed seed line is not specified (nvfortran wraps it).
+  Call get_seed_len(nseed)
+  ! (a list-directed Read advances a whole record per call, so the tokens are counted in the characters of the file)
+  Open(newunit=u, file=out, status='old', action='read', access='stream', form='unformatted'); nvals = 0
+  Inquire(unit=u, size=fsize)
+  Allocate(character(len=fsize) :: buf)
+  Read(u) buf
   Close(u)
-  If (nlines /= 1 + 3*4) then; Write(error_unit,*) 'confout_0 has ', nlines, ' lines'; error stop 1; endif
+  intok = .false.
+  Do n = 1, fsize
+     If (buf(n:n) == ' ' .or. buf(n:n) == achar(10) .or. buf(n:n) == achar(13) .or. buf(n:n) == achar(9)) then
+        intok = .false.
+     elseif (.not. intok) then
+        intok = .true.; nvals = nvals + 1
+     endif
+  Enddo
+  If (nvals /= nseed + 3*4) then; Write(error_unit,*) 'confout_0 has ', nvals, ' values, expected ', nseed + 3*4; error stop 1; endif
 
   ! (2) restart from it
   Call execute_command_line("mv " // out // " " // in, wait=.true.)
