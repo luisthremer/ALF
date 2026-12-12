@@ -70,6 +70,7 @@ Module gpu_langevin_mod
 
   Logical, Save :: lg_ready = .false.
   Integer, Save :: lg_nop = 0
+  Integer, Parameter :: LG_NFMAX = 8        ! most computed flavours of the fused slice kernel (tab by firstprivate)
   Integer(int64), Save :: lg_npass = 0, lg_nreset = 0
 
 Contains
@@ -260,33 +261,29 @@ Contains
   Subroutine lg_wrap_forces(nt1)
     Implicit none
     Integer, intent(in) :: nt1
-    Integer :: nf_eff, nf, k, n, ga, gb
-    Logical :: ok
-    if (lg_fuse_ok()) then                                ! ticket #154: one target region per flavour
-       if (lg_hop_fuse_ok()) then                         ! ticket #206: the hopping of the slot too, in the same region
-          do nf_eff = 1, N_FL_eff
-             nf = Calc_Fl_map(nf_eff)
-             k = v_sstart(nf)
-             ok = hop_fwd_fuse_ok(nf, ga, gb)
-             if (.not. ok) call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
-             call k_lg_wrap_seg(G_d(1,1,nf), Ndim, nf, nt1, v_seg(2,k), v_seg(3,k), &
-                  &             .not. all(V_meta(6,v_seg(2,k):v_seg(3,k),nf) == 1), N_SUN, nf_eff == N_FL_eff, .true., ga, gb)
-             gpu_n_launch = gpu_n_launch + 1
-          enddo
-          return
-       endif
-    endif
-    call Propagate_slice(G_d, Ndim, N_FL, 1, nt1, +1)    ! the hopping through the slot, on G_d
-    if (lg_fuse_ok()) then                                ! ticket #154: one target region per flavour
+    Integer :: nf_eff, nf, k, n, ga, gb, tab(6,LG_NFMAX)
+    Logical :: ok, dohop
+    if (lg_fuse_ok()) then                                ! ticket #154: one target region; #206: all flavours, hopping too
+       dohop = lg_hop_fuse_ok()
+       if (.not. dohop) call Propagate_slice(G_d, Ndim, N_FL, 1, nt1, +1)    ! the hopping through the slot, on G_d
+       tab = 0
        do nf_eff = 1, N_FL_eff
           nf = Calc_Fl_map(nf_eff)
           k = v_sstart(nf)
-          call k_lg_wrap_seg(G_d(1,1,nf), Ndim, nf, nt1, v_seg(2,k), v_seg(3,k), .not. all(V_meta(6,v_seg(2,k):v_seg(3,k),nf) == 1), &
-               &             N_SUN, nf_eff == N_FL_eff, .false., 1, 0)
-          gpu_n_launch = gpu_n_launch + 1
+          ga = 1; gb = 0
+          if (dohop) then
+             ok = hop_fwd_fuse_ok(nf, ga, gb)
+             if (.not. ok) call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+          endif
+          tab(1,nf_eff) = nf; tab(2,nf_eff) = v_seg(2,k); tab(3,nf_eff) = v_seg(3,k)
+          if (.not. all(V_meta(6,v_seg(2,k):v_seg(3,k),nf) == 1)) tab(4,nf_eff) = 1
+          tab(5,nf_eff) = ga; tab(6,nf_eff) = gb
        enddo
+       call k_lg_wrap_all(G_d(1,1,1), Ndim, N_FL, nt1, N_FL_eff, tab, N_SUN, dohop)
+       gpu_n_launch = gpu_n_launch + 1
        return
     endif
+    call Propagate_slice(G_d, Ndim, N_FL, 1, nt1, +1)    ! the hopping through the slot, on G_d
     do nf_eff = 1, N_FL_eff
        nf = Calc_Fl_map(nf_eff)
        if (.not. v_hasnd(nf)) then
@@ -329,7 +326,7 @@ Contains
     Implicit none
     Integer :: nf_eff, nf
     lg_fuse_ok = .false.
-    if (.not. gpu_fuse_on() .or. associated(kn_nd)) return
+    if (.not. gpu_fuse_on() .or. associated(kn_nd) .or. N_FL_eff > LG_NFMAX) return
     do nf_eff = 1, N_FL_eff
        nf = Calc_Fl_map(nf_eff)
        if (.not. v_hasnd(nf)) return
@@ -339,46 +336,51 @@ Contains
     lg_fuse_ok = .true.
   end function lg_fuse_ok
 
-!> Ticket #154: for one segment n1..n2 of flavour nf at slice nt, in one serial target region (small N): Op_Wrapup N_Type 1
-!> (columns G(:,P) U D(-), then rows D(+) U^H G(P,:)), N_Type 2 if ty2 (rows U G(P,:), columns G(:,P) U^H), the force
-!> inputs Z (k_force_z) and, for the last flavour (last), the forces F of the slice (k_force_f).  The bodies and their order
-!> are those of gpu_nd_wrap_seg, k_force_z and k_force_f, so the forces are the same bit for bit.  Ticket #206: with dohop
-!> the forward hopping of the slot (hop_two: mmthr, mmthl_m1 over groups hgb..hga) runs first in the same region.
-  Subroutine k_lg_wrap_seg(G, ld, nf, nt, n1, n2, ty2, nsun, last, dohop, hga, hgb)
+!> Ticket #154: for one segment n1..n2 of every computed flavour (tab(1:6,i) = nf, n1, n2, ty2 (0/1), hop groups ga, gb), at
+!> slice nt, in one serial target region (small N): Op_Wrapup N_Type 1 (columns G(:,P) U D(-), then rows D(+) U^H G(P,:)),
+!> N_Type 2 if ty2 (rows U G(P,:), columns G(:,P) U^H), the force inputs Z (k_force_z) and, after the last flavour, the
+!> forces F of the slice (k_force_f).  The bodies and their order are those of gpu_nd_wrap_seg, k_force_z and k_force_f, so
+!> the forces are the same bit for bit.  Ticket #206: with dohop the forward hopping of the slot (hop_two: mmthr, mmthl_m1
+!> over groups gb..ga) runs first for each flavour; tab goes to the device by firstprivate (no map, no extra launch).
+  Subroutine k_lg_wrap_all(G, ld, nflt, nt, nfe, tab, nsun, dohop)
     Implicit none
     Integer :: ser_i
-    Integer, intent(in) :: ld, nf, nt, n1, n2, nsun, hga, hgb
-    Logical, intent(in) :: ty2, last, dohop
-    Complex (Kind=Kind(0.d0)), intent(inout) :: G(ld,Ndim)
+    Integer, intent(in) :: ld, nflt, nt, nfe, nsun, tab(6,LG_NFMAX)
+    Logical, intent(in) :: dohop
+    Complex (Kind=Kind(0.d0)), intent(inout) :: G(ld,Ndim,nflt)
+    Integer :: ff, nf, n1, n2, hga, hgb
+    Logical :: ty2
     Integer :: j, n, i, nsz, po, oo, ldm, nop, ldn, ldg, nfl, nd, nopf
     Complex (Kind=Kind(0.d0)) :: z, z1, f
     ldm = size(V_meta,1); nop = size(V_meta,2); ldn = size(nsigma_d,1); ldg = size(V_g,1); nfl = N_FL; nd = Ndim; nopf = lg_nop
-    !$omp target teams distribute parallel do num_teams(1) thread_limit(1)
+    !$omp target teams distribute parallel do num_teams(1) thread_limit(1) firstprivate(tab)
     do ser_i = 1, 1
-    if (dohop) call hop_two_d(G, nd, hgb, hga, -1, 1, .true., hgb, hga, -1, 2, &       ! #206: mmthr, mmthl_m1 of the slot
+    do ff = 1, nfe
+    nf = tab(1,ff); n1 = tab(2,ff); n2 = tab(3,ff); ty2 = tab(4,ff) == 1; hga = tab(5,ff); hgb = tab(6,ff)
+    if (dohop) call hop_two_d(G(1,1,nf), nd, hgb, hga, -1, 1, .true., hgb, hga, -1, 2, &       ! #206: mmthr, mmthl_m1 of the slot
          &                    hop_gptr, hop_meta, hop_P, hop_Rval, hop_Cval)
     do j = 1, nd
        do n = n1, n2
-          call nd_cols_d(G, ld, j, n, nf, nt, 4, -1, ldm, nop, ldn, ldg, V_meta, V_type, V_g, V_E, V_phi4, nsigma_d, &
+          call nd_cols_d(G(1,1,nf), ld, j, n, nf, nt, 4, -1, ldm, nop, ldn, ldg, V_meta, V_type, V_g, V_E, V_phi4, nsigma_d, &
                & V_P, V_M, V_U, V_exp)
        enddo
     enddo
     do j = 1, nd
        do n = n1, n2
-          call nd_rows_d(G, ld, j, n, nf, nt, 5, 1, 0, ldm, nop, ldn, ldg, V_meta, V_type, V_g, V_E, V_phi4, nsigma_d, &
+          call nd_rows_d(G(1,1,nf), ld, j, n, nf, nt, 5, 1, 0, ldm, nop, ldn, ldg, V_meta, V_type, V_g, V_E, V_phi4, nsigma_d, &
                & V_P, V_M, V_U, V_exp)
        enddo
     enddo
     if (ty2) then
        do j = 1, nd
           do n = n1, n2
-             call nd_rows_d(G, ld, j, n, nf, nt, 6, 1, 0, ldm, nop, ldn, ldg, V_meta, V_type, V_g, V_E, V_phi4, nsigma_d, &
+             call nd_rows_d(G(1,1,nf), ld, j, n, nf, nt, 6, 1, 0, ldm, nop, ldn, ldg, V_meta, V_type, V_g, V_E, V_phi4, nsigma_d, &
                   & V_P, V_M, V_U, V_exp)
           enddo
        enddo
        do j = 1, nd
           do n = n1, n2
-             call nd_cols_d(G, ld, j, n, nf, nt, 7, 1, ldm, nop, ldn, ldg, V_meta, V_type, V_g, V_E, V_phi4, nsigma_d, &
+             call nd_cols_d(G(1,1,nf), ld, j, n, nf, nt, 7, 1, ldm, nop, ldn, ldg, V_meta, V_type, V_g, V_E, V_phi4, nsigma_d, &
                   & V_P, V_M, V_U, V_exp)
           enddo
        enddo
@@ -391,13 +393,14 @@ Contains
              do j = 1, nsz
                 z1 = cmplx(0.d0,0.d0,kind(0.d0))
                 if (i == j) z1 = cmplx(1.d0,0.d0,kind(0.d0))
-                z = z + lg_O(oo + i + (j-1)*nsz) * (z1 - G(V_P(po+j), V_P(po+i)))
+                z = z + lg_O(oo + i + (j-1)*nsz) * (z1 - G(V_P(po+j), V_P(po+i), nf))
              enddo
           enddo
           lg_Z(n,nf) = z + lg_alpha(n,nf)
        endif
     enddo
-    if (last) then
+    enddo
+    ! the forces of the slice, after the last flavour
        do n = 1, nopf
           f = cmplx(0.d0,0.d0,kind(0.d0))
           if (V_type(n) == 3) then
@@ -407,9 +410,8 @@ Contains
           endif
           lg_F(n,nt) = f
        enddo
-    endif
     enddo
-  end subroutine k_lg_wrap_seg
+  end subroutine k_lg_wrap_all
 
 !--------------------------------------------------------------------
 !> Langevin_HMC_Forces on the device.  On input G (host GR or G_d) on slice 0 and the device storage full of left propagations.
