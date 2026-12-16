@@ -25,8 +25,8 @@ of one GPU node over one CPU node.
 **L3.1 Acceleration profile: one place for all tuning.** Every acceleration parameter, including the update variant
 (standard/delayed/submatrix) and N_delay, goes into one optional F90 namelist; precedence parameters > profile > default;
 a "GPU INFO" box in the info file lists each parameter and its source. Unknown name, set but unused by the chosen variant,
-unused anywhere, or out of range: error at start-up. Status: built (the acceleration file, `Accel_file` in `&VAR_QMC`, ADR 0004; the box in the info file is the
-"GPU INFO" box); no environment variable is read any more (CI `check_env_reads.py`).
+unused anywhere, or out of range: error at start-up. Status: built as the acceleration file (`Accel_file` in `&VAR_QMC`, ADR 0004; the box in the info file is the "GPU INFO"
+box). What it does today is described in `docs/ai/codemap/accelerate.md`, not here.
 Sources: [GN Q17, Q18, Q28, facts "where vendor and tuning live"](readability/GRILL_NOTES.md).
 
 **L3.2 Tuner `alf_tune` (strategy debatable later).** Owner 2026-12-05: conditional search space (categorical choice first,

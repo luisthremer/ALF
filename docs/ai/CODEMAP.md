@@ -14,8 +14,9 @@ bins; `Analysis/` turns bins into means and errors.
 
 **ALF Warp** is the GPU release of ALF: the same algorithm, with every algorithm step behind a slot whose variant can run
 on a GPU. For the seven supported models (Hubbard, Hubbard_Plain_Vanilla, Kondo, tV, Spin_Peierls, Z2_Matter, LRC), at
-finite temperature with sequential updates and Ltau 0 or 1, every algorithm step and observable runs on the device. The
-projector code, Langevin/HMC, global updates and tempering run partly on the host (see `KNOWN_ISSUES.md`).
+finite temperature with sequential updates and Ltau 0 or 1, the algorithm steps and observables run on the device; what
+does not on a given backend is listed in the DEVICE COVERAGE box of the info file (ADR 0011). The projector code,
+Langevin/HMC, global updates and tempering run partly on the host (see `docs/KNOWN_ISSUES.md`).
 
 ## Map of the folders
 

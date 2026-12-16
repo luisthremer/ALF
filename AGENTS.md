@@ -9,9 +9,10 @@ your task needs, not all of them.
 ## Never
 
 - Never push to `ALF-QMC/ALF` (upstream). Check `git remote get-url --push <remote>` before a push.
-- Never merge the integration branch into another branch; work branches off it and merges back into it.
-- Never delete or move a file that also exists on upstream `master` (`git cat-file -e origin/master:<path>`) without the
-  maintainer's OK for that file.
+- Never merge the integration branch into another line of development. A work branch starts from it, may merge its
+  tip in to stay current, and merges back into it.
+- Never delete or move a file that also exists on `master` of `ALF-QMC/ALF` without the maintainer's OK for that file
+  (the fork's `master` mirrors it: `git cat-file -e <fork remote>/master:<path>`).
 - Never edit a decision record in `docs/adr/`; a changed decision is a new record. Never delete a row of
   `docs/KNOWN_ISSUES.md`.
 - Never add a documentation file or a status file. Put the text into an existing file (list in
@@ -34,12 +35,13 @@ your task needs, not all of them.
 
 ## Before you change anything
 
+- New to the code: read `docs/ai/CODEMAP.md` and part 1 of `docs/ai/DESIGN.md` once.
 - Find the file through the README of its folder (`Prog/`, `Libraries/`: one line per file); `grep -rn "subroutine <Name>"`
   finds a routine.
 - Read the decision record that covers the area and the `KNOWN_ISSUES` rows that name it.
 - Use the glossary words: "host variant", not "fallback" or "CPU path"; "walker", not "chain"; "slot" and "variant".
-- Work test-first. Expected values come from an independent source (exact result, analytic limit, the host variant),
-  never from the code under test.
+- Work test-first: write the test and see it fail before the change. Expected values come from an independent source
+  (exact result, analytic limit, the host variant), never from the code under test.
 - Work that outlives one session lives in an issue and a branch, with a handoff comment (`docs/ai/WORKFLOW.md`).
 
 ## Where things go (short; full table in `docs/ai/WHERE.md`)

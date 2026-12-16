@@ -11,7 +11,7 @@ is checkable in review or CI. The reasons and the rejected options are in the de
 
 1. **The algorithm exists once, in `Prog/`** (ADR 0001). `Prog/main.F90` shows the whole bin and sweep loop and only
    calls (ADR 0008). Each algorithm step (propagate a slice, local update, stabilise, time-displaced step, measure, ...)
-   reaches the hardware through a **slot**: one procedure pointer per step, filled at start-up by the dispatcher with one
+   reaches the hardware through a **slot**: one procedure pointer per operation of the step, filled at start-up by the dispatcher with one
    of the step's **variants**. A fused kernel may fuse work only inside one slot.
 2. **Backends are named after technologies**, not vendors or machines (ADR 0002): `Libraries/accelerate/backends/`
    `host`, `cuda`, `hip`, `sycl_onemkl`, plus the generic OpenMP offload code. One build compiles one backend. Vendor,
@@ -30,8 +30,8 @@ Dependency direction: `common <- linalg <- accelerate <- Prog`, and `Analysis <-
 
 - Files keep their historical names; they are grouped by role into folders, each with a one-line-per-file README (ADR 0006).
 - `#if` is confined by class (ADR 0007): platform switches (MPI, HDF5, GPU technology) only in `Libraries/` adapters;
-  program variants (TEMPERING, PARALLEL_PARAMS, the device path `ALF_GPU`) only in their one module (`device_path_mod.F90`
-  for the device path); numerical variants (STAB1/2/3, STABLOG) where they were; compiler capabilities as macros in
+  program variants (TEMPERING, PARALLEL_PARAMS) only in their one module; the device path `ALF_GPU` only in
+  `device_path_mod.F90` and the device modules (list `DEVICE_MODULES` in `check_vendor_names.py`); numerical variants (STAB1/2/3, STABLOG) where they were; compiler capabilities as macros in
   `Libraries/accelerate/omp_capabilities.inc`. None in `main.F90`.
 - Algorithm steps take a **walker group**; a single walker is a group of one (ADR 0005). Data that may differ per walker
   is reached through the walker.
@@ -144,7 +144,7 @@ The rule numbers are fixed: other files cite them ("rule 13"). A new rule gets t
 20. Each variant declares its own settings next to its code. Unknown names, values out of range and settings the
     chosen variant does not use stop the run; a setting no variant reads fails CI.
     ([0004](../adr/0004-speed-settings-only-in-acceleration-file.md))
-21. No environment variable is read outside `accelerate/config/` (CI check). Debug switches live in the debug namelist, read only by a debug build, which says so in red.
+21. No environment variable is read outside `accelerate/config/` (CI check). Debug switches live in the debug namelist, read only by a debug build, which says so in red (a `REPLAY` build reads its key `replay` only).
     ([0004](../adr/0004-speed-settings-only-in-acceleration-file.md))
 22. The info file shows the device and every acceleration setting with its source (file or untuned default).
 

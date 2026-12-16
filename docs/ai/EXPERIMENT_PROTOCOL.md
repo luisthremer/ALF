@@ -65,7 +65,7 @@ the kernel.
 ## 4. Test against the host in the whole run (seam S2, replay)
 
 Only for variants that touch device data or decisions; a host-only variant like `noop` is not a replay case.
-- Build with `DEBUG` (the replay switch is in the debug namelist; other builds skip the cases):
+- Build with `DEBUG` or `REPLAY` (the replay switch is in the debug namelist; other builds do not register the cases):
   `source configure.sh GNU noMPI GPU=host DEBUG NO-INTERACTIVE` (or the real device), then `ctest -R gpu-replay`.
 - The harness is `testsuite/GPU.tests/gpu_replay.py`: warm host run, record (host), replay (GPU path), null. Add a case to
   `CASES` and to `ACCEL_ENV` in `gpu_e2e.py` a key for the variant (old-style environment name -> acceleration-file key;
@@ -82,7 +82,7 @@ Only for variants that touch device data or decisions; a host-only variant like 
   the parameters file is identical (`Accel_file` names the acceleration file). Compare the `CPU Time` line of the `info` file
   and the sweep count, at the sizes of the machine's benchmark (`docs/benchmarks/`), more than one size, at least 3
   repetitions, thermalised start (`confin`) so every run does the same work. Report speed-up with its spread.
-- Per-slot timers do not exist (the timing macro was removed at P2.4); end-to-end time per sweep is the number that counts
+- Per-slot timers exist only in a `DEBUG` build (debug namelist `gpu_uprof`, ctest `gpu-slot-timers`); end-to-end time per sweep is the number that counts
   (`OPTIMIZATION.md` L3.2). A kernel micro-benchmark alone is not evidence.
 - Check `Precision Green` in the info file did not get worse (rule 19: the how must not break the what).
 - Existing timing script as a model: `docs/ai/phase2/cpu_s1_timing.py`.
