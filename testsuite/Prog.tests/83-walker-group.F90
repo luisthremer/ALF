@@ -168,6 +168,9 @@ Program Test_walker_group
      error stop 1
   end select
 
+#ifdef MPI
+  Call MPI_Finalize(ierr)
+#endif
   If (nfail == 0) then
      Write(*,'(A)') 'walker-group test passed: '//trim(arg)
   else
@@ -344,8 +347,7 @@ contains
          & all(fref(:, :, 2) - f0(:, :, 2) == fref(:, :, 3) - f0(:, :, 3))) &
          & Call fail('slice control: all walkers took the same decisions')
     If (any(nflip == 0)) Call fail('slice control: a walker accepted nothing')
-    Write(*,'(A,3(1X,I0),A)') 'slice: sweep up and down, 3 walkers; fields changed per walker:', nflip, &
-         & ' of 24; G, phase, fields and random number state bit for bit'
+    Write(*,'(A,3(1X,I0),A)') 'slice: sweep up and down, 3 walkers; fields changed per walker:', nflip, ' of 24'
   End Subroutine case_slice
 
 End Program Test_walker_group
