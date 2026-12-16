@@ -67,6 +67,7 @@
 module slot_local_update_mod
   use accel_slot_mod, only: accel_variants_t, ACCEL_MAX_VARIANTS
   use accel_config_mod, only: Accel_declare_slot, Accel_get_str
+  use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
   implicit none
   private
   public :: local_wrap_if, local_ratio_if, local_accept_if, local_flush_if
@@ -175,10 +176,13 @@ contains
   end subroutine pass_none
 
   !> @brief LOCAL_G_SAVE / LOCAL_G_RESTORE of the host variants: G is copied to / from a module array (any other
-  !> point does nothing).
+  !> point does nothing). One buffer and no walker mask: the restore puts back the whole array, so a group of one only
+  !> (a call with nw /= 1 at these two points stops, KNOWN_ISSUES RA1).
   subroutine Local_gstore_host(G, n, nfl, nw, point)
     integer, intent(in) :: n, nfl, nw, point
     complex(kind=kind(0.d0)), intent(inout) :: G(n, n, nfl, nw)
+    if ((point == LOCAL_G_SAVE .or. point == LOCAL_G_RESTORE) .and. nw /= 1) &
+         & call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
     if (point == LOCAL_G_SAVE) then
        if (allocated(gstore)) then
           if (any(shape(gstore) /= shape(G))) deallocate(gstore)

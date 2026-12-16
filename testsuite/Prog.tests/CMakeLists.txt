@@ -425,6 +425,22 @@ else()
       TIMEOUT 60)
   endforeach()
 
+  # Ticket #320 (KNOWN_ISSUES RA1): host variants that serve one walker stop a call with a walker group of two themselves
+  add_executable(82-slot-group-guards 82-slot-group-guards.F90)
+  target_compile_options(82-slot-group-guards PRIVATE ${FLAG_LIST})
+  target_include_directories(82-slot-group-guards PRIVATE "${PROG_DIR}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+  target_link_libraries(82-slot-group-guards ${prog_objects} ${LIB_LIST})
+  foreach(case lowrank-wrap:lowrank_update_mod lowrank-ratio:lowrank_update_mod lowrank-accept:lowrank_update_mod
+               lowrank-flush:lowrank_update_mod gstore:slot_local_update_mod measure-eq:measure_mod measure-tau:measure_mod)
+    string(REPLACE ":" ";" case_args "${case}")
+    list(GET case_args 0 case_name)
+    list(GET case_args 1 case_file)
+    add_test(NAME slot-group-guard-${case_name} COMMAND 82-slot-group-guards ${case_name})   # no MPI call (as 69)
+    set_tests_properties(slot-group-guard-${case_name} PROPERTIES PASS_REGULAR_EXPRESSION "${case_file}\\.F90 \\("
+      FAIL_REGULAR_EXPRESSION "NOT STOPPED" TIMEOUT 60)
+  endforeach()
+
   # Ticket #99 of spec #82: Propagate_slice, Wrapgr_PlaceGR, WRAPGRUP / WRAPGRDO against a dense reference, with and without
   # checkerboard; the control cases plant a wrong vertex order, checkerboard order or sign on the dense side and must be detected
   add_executable(71-wrap-dense 71-wrap-dense.F90)

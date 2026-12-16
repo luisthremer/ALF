@@ -51,6 +51,7 @@ module measure_mod
   Use Hop_mod, only: Hop_mod_Symm
   Use accelerate_mod, only: Measure_add
   Use accel_config_mod, only: ACCEL_STABLE
+  Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
   Implicit none
   private
   public :: Measure_declare_settings, Measure_eq_host, Measure_tau_host
@@ -74,6 +75,8 @@ contains
     Real (Kind=Kind(0.d0)), intent(in) :: weight
     Integer :: w
 
+    ! the model's measurement reads the fields of the active walker (nsigma), which this routine cannot set: a group of one
+    if (nw /= 1) call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)   ! KNOWN_ISSUES RA1
     Do w = 1, nw
        If (Symm) then
           Call work(Ge, n, nfl, 1)
@@ -98,6 +101,7 @@ contains
     Real (Kind=Kind(0.d0)), intent(in) :: weight
     Integer :: w, te
 
+    if (nw /= 1) call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)   ! as Measure_eq_host (KNOWN_ISSUES RA1)
     te = t0
     If (te == 0) te = Ltrot          ! end slice of G0T and GT0 (see the module header)
     Do w = 1, nw

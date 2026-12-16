@@ -6,7 +6,7 @@
 !   symm         Symm = .T. (a static and a time-dependent hopping element: the slices of the half steps matter)
 !   recon        Symm = .F., flavour 2 reconstructed from flavour 1 (in place, as before)
 !   symm-recon   Symm = .T. and reconstruction
-! Equal time: a group of two walkers (own G and phase each), slices 0 and 4. Time displaced: the TAU_M convention
+! Equal time: two walkers (own G and phase each; one slot call per walker, the host variant takes a group of one), slices 0 and 4. Time displaced: the TAU_M convention
 ! (reference slice 0, written as Ltrot at the ends of G0T and GT0) and the TAU_P convention (reference slice t0 = 2), nt = 0 and
 ! 3 (nt = 3 with the equal-time measurement on GTT of the Langevin/HMC pass, with_eq).
 ! Control (Symm cases): the same reference with the two ends of GT0 swapped must differ (the test sees the slices).
@@ -127,7 +127,7 @@ Program Test_slot_measure
   ph = [cmplx(0.8d0, 0.6d0, dp), cmplx(-1.d0, 0.d0, dp)]
   w = 0.37d0
 
-  ! ---- equal time: a group of two walkers, slices 0 and 4
+  ! ---- equal time: two walkers, slices 0 and 4
   nts = [0, 4]
   Do it = 1, 2
      Call random_G(G(:,:,:,1), 1 + it); Call random_G(G(:,:,:,2), 7 + it)
@@ -144,7 +144,9 @@ Program Test_slot_measure
         endif
      Enddo
      Call keep_ref()
-     Call Measure_eq(G, N, NFL, 2, ph, nts(it), w)
+     Do k = 1, 2                                   ! the host variant takes a group of one (KNOWN_ISSUES RA1)
+        Call Measure_eq(G(:,:,:,k), N, NFL, 1, ph(k:k), nts(it), w)
+     Enddo
      Call compare('equal time')
      If (any(G /= Gref)) Call fail('equal time: G after the measurement')
   Enddo
@@ -167,7 +169,10 @@ Program Test_slot_measure
            Call tau_reference(T4ref(:,:,:,k,:), conv, lab, t, ph(k), .false., lab > 0)
         Enddo
         Call keep_ref()
-        Call Measure_tau(T4(:,:,:,:,1), T4(:,:,:,:,2), T4(:,:,:,:,3), T4(:,:,:,:,4), N, NFL, 2, ph, lab, t, t0, w, lab > 0)
+        Do k = 1, 2
+           Call Measure_tau(T4(:,:,:,k,1), T4(:,:,:,k,2), T4(:,:,:,k,3), T4(:,:,:,k,4), N, NFL, 1, ph(k:k), lab, t, t0, w, &
+                &           lab > 0)
+        Enddo
         Call compare('time displaced')
         If (any(T4 /= T4ref)) Call fail('time displaced: matrices after the measurement')
         ! control: with Symm, the two ends of GT0 swapped give a different measurement

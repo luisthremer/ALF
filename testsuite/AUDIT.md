@@ -97,6 +97,7 @@ an old GitLab pipeline; not run).
 | `55-wf-overlap` | <Psi_L\|Psi_R> = 1 after normalisation, with control | REF | |
 | `26-Test-Polymorphic-Fortran`, `67-predefined-obs-lattice`, `68-entanglement` | golden numbers written by the code before a refactor | SELF | |
 | `69-slot-measure-*`, `69-stab-dispatch-*`, `70-S0-slice-local-*` | the slot or dispatcher against the code before it, bit for bit; the S0 declaration against the model's `S0` | SELF | [T30-2](../docs/KNOWN_ISSUES.md) |
+| `slot-group-guard-*` (file `82-slot-group-guards.F90`) | the rule that a host variant serving one walker stops a slot call with a walker group of two itself (the four operations of the low-rank variants, the rollback buffer `LOCAL_G_SAVE`, the host variant of the slot measure): passes only on the file name of the guard in the error message | RULE | [RA1](../docs/KNOWN_ISSUES.md) |
 | `50-make-lib-deps`, `55-make-compiler-two-words` | `make -n` output (only with `ALF_MAKE`) | RULE | |
 | files `1`-`4`, `6`-`8`, `12-get-matrix-blocks` | commented out in CMake | NONE | not run, [TA2](../docs/KNOWN_ISSUES.md) |
 
