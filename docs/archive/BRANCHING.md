@@ -1,45 +1,8 @@
-# Branching rule: feature branch, merge
+# Branch archive until 2026-12 (record)
 
-**Rule (owner, 2026-11-25; canvas branch removed by the owner on 2026-12-05).** Every change is written on one
-feature branch and merged from there. There is no separate clean canvas branch any more.
-
-- **Feature branch** `cm/feat/<feature>` (CI runs on its pushes) or, for work checked only locally,
-  `cm/dev/<feature>` (no CI). Several branches per feature are fine (`cm/dev/<feature>-<part>`); larger efforts
-  use an integration branch (`cm/dev/<feature>-integrate`) that collects them.
-- Commit as you go; each commit does one thing and says so (see "Commits" in `AGENTS.md`).
-
-## Before the merge
-
-- [ ] The tip builds and the checks of "Checks before you say done" in `AGENTS.md` pass.
-- [ ] Fork CI is green on the last commit that changed code (for `cm/feat/*`), or the local checks are recorded.
-- [ ] One more test of the feature itself (e.g. a run or the scheme comparison).
-- [ ] Merge with `git merge --no-ff <branch>` into the target; message `Merge <branch>: <one line>`.
-
-## After the merge
-
-GitHub deletes the head branch of a merged PR by itself (repository setting `delete_branch_on_merge`, on since
-2026-12-11). Nothing more to do: no tag, no manual delete, no table row. The commits stay reachable through
-`refs/pull/<N>/head`. `gh pr merge --delete-branch` is not needed.
-
-A merge done by hand (`git merge --no-ff`, no PR) is the exception: delete the branch yourself afterwards, only when
-it is merged, no worktree has it checked out and no open pull request uses it as head.
-
-## Branches without a merged PR: archive tag
-
-A branch that goes away **without** a merged PR (R&D, backups, abandoned work) gets an annotated tag on its tip first:
-
-```bash
-git tag -a archive/<branch> <branch> -m "<what it was; why it goes away; results in <path>>"
-git push origin archive/<branch>
-```
-`origin` is the owner's fork `luisthremer/ALF` (itself a fork of `ALF-QMC/ALF`). Nothing is pushed to `ALF-QMC/ALF`.
-The tag message is the record; do not add a table row. Other branches (R&D, production, backups) are deleted only after
-the owner says yes for that branch.
-
-Branches archived from 2026-12-11 on: index in `docs/archive/README.md`.
-
-Rows before 2026-12-05 list a dev tag and a canvas tag from the old two-branch rule; rows from 2026-12-05 on have one
-tag per branch (table "Archive since 2026-12-05" further down). These old tables stay as they are.
+The branching rule that stood here is now in [`docs/ai/WORKFLOW.md`](../ai/WORKFLOW.md), section 6. The tables below are
+the record of merged and archived branches from the time when each got a table row; they are not continued. Branches
+archived from 2026-12-11 on: index in [`README.md`](README.md). The section "BACKUP tags (handle later)" is still open.
 
 ## Archive
 

@@ -6,7 +6,7 @@
 
 **Project website: https://alf.physik.uni-wuerzburg.de/.**
 
--> Interested contributors please check our [CONTRIBUTING.md](CONTRIBUTING.md) guidelines.
+-> Interested contributors please check our [CONTRIBUTING.md](.github/CONTRIBUTING.md) guidelines.
 
 ## Description
 

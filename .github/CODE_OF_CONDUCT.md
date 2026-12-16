@@ -2,7 +2,7 @@
 
 ## Contact
 
-ALF Collaboration: [email](alf@physik.uni-wuerzburg.de), [Discord](https://discord.gg/VppWWEPMHa)
+ALF Collaboration: [email](mailto:alf@physik.uni-wuerzburg.de), [Discord](https://discord.gg/VppWWEPMHa)
 
 ## Purpose
 

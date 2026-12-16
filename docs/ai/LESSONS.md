@@ -1,8 +1,8 @@
 # Lessons: mistakes we made and the rule that prevents each one
 
 Owner (2026-12-02): "we at least should learn from our mistakes, so note down the mistakes and that we don't repeat them
-in the future." Every AI session reads this file before it plans work (rule in `AGENTS.md`, Working mode). The manager adds
-a row when a mistake is found; rows are never deleted. Each lesson has: what happened, what it cost, the rule now.
+in the future." This file is a record: rows are never deleted, and a row is added when a mistake is found. The rules that apply
+today are in `AGENTS.md` and [`WORKFLOW.md`](WORKFLOW.md); where a lesson names an older rule, those two files win. Each lesson has: what happened, what it cost, the rule now.
 
 ## L1. A scope limit for one step became a permanent gap (decision D3)
 

@@ -15,8 +15,21 @@ Branch `cm/dev/root-cleanup` (root cleanup; HDF5 and license files: separate ent
 | `release_tools/` (`warp_release.py` and its self-test, ctest `warp-release-selftest`) | removed: the release is cleaned up by hand |
 | `CLAUDE.md` | `.claude/CLAUDE.md` (imports `AGENTS.md`); its "Agent skills" section moved into `AGENTS.md`; new `.codex/config.toml`, `.agents/` (prompts, overview) |
 | `CITATION` | removed: section "Citing ALF" in `README.md` and `CITATION.cff` (now also with the journal of the 2.0 paper and the ALF 1.0 paper) |
+| `ai/` (three files) | removed: `ai/DESIGN.md` and `docs/ai/DESIGN_PRINCIPLES.md` are one file `docs/ai/DESIGN.md`; the repository map is in `docs/ai/CODEMAP.md`; the rules are in `AGENTS.md` |
+| `GLOSSARY.md`, `KNOWN_ISSUES.md`, `CODING_CONVENTIONS.md` | `docs/` |
+| `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md` | `.github/` (GitHub shows them from there) |
+| `docs/ai/BRANCHING.md`, `docs/ai/TOOLS.md` | rules now in `docs/ai/WORKFLOW.md` (new) and `docs/ai/CODEMAP.md`; the branch archive tables are `docs/archive/BRANCHING.md` |
+| (none) | new `docs/ai/WHERE.md` (the full "what goes where" table, out of `AGENTS.md`), `testsuite/Build.tests/check_ai_docs.py` (fixed list of documentation files, CI workflow "Docs check") |
+| (none) | new `.fortlsrc`: configuration of the Fortran language server `fortls` (go-to-definition, references, hover in VS Code's Modern Fortran extension and other editors) |
 
 Scripts that call any of the old paths must be changed (except the program links, which still work).
+
+`.fortlsrc` indexes `Prog/`, `Libraries/`, `Analysis/` and `testsuite/` with the `#if` blocks of the default build
+(`GNU noMPI`; add e.g. `"MPI": ""` to `pp_defs` to browse the MPI branches). It leaves out the files that define a
+module a second time (the `cuda`, `hip` and `sycl_onemkl` backends of `accel_backend_mod`, the `UDV_wrap_mod` copies in
+`testsuite/Prog.tests/16-UDV` and `18-UDV`), so a jump goes to the code of the default build. A new file that defines
+an existing module again needs a line in its `excl_paths`. Editors find it when the repository root is opened as the
+workspace; it does not change the build.
 
 ### 2026-12-16 Start-up text shows the year of the last commit; license header check for new files
 Branch `cm/dev/root-cleanup` (root cleanup; luisthremer/ALF#311, #312)

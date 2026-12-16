@@ -140,7 +140,7 @@ SHIFT = 1.1
 # wrappers for our machines, the GPU ledger, agent definitions); written here from the spec, independent of the cleanup script
 PROCESS_PATHS = (".readability-notes/*", "docs/ai/readability/*", "docs/ai/phase2/*", "docs/agents/*",  # removed-path data
                  "manager_tools/*", "*GPU_LEDGER*", "*LEDGER*.md", "*STATE.md", "*STATE_LOG*", "*HANDOFF*", "*_BRIEF.md",  # removed-path data
-                 "*TICKET*", "*.sbatch", "docs/ai/EXPERIMENT_PROTOCOL.md", "docs/ai/BRANCHING.md")  # removed-path data
+                 "*TICKET*", "*.sbatch", "docs/ai/EXPERIMENT_PROTOCOL.md", "docs/archive/BRANCHING.md")  # removed-path data
 PROCESS_MARKERS = ("SendMessage", "steering session", "WARP_WORKER_BRIEF", "TICKET_SESSION", "GPU_LEDGER", "rd-night",
                    "manager_tools", "ListAgents")  # removed-path data
 CLEAN_EXEMPT = ("testsuite/Release.tests/*",)   # the gate names the patterns it looks for

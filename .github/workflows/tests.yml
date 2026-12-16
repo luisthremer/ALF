@@ -7,6 +7,16 @@ on:
     # 2026-12-07 (macOS only on merges) are gone; so is the [skip ci] exception CI-4 (KNOWN_ISSUES)
     branches:
       - '**'
+    # A push that changes only documentation does not start this workflow (about an hour); "Docs check" runs on every
+    # push instead. This replaces the [skip ci] tag in commit subjects. Markdown under testsuite/ is not listed: tests
+    # read it.
+    paths-ignore:
+      - 'docs/**'
+      - '*.md'
+      - '.agents/**'
+      - '.claude/**'
+      - '.codex/**'
+      - '.github/*.md'
   workflow_dispatch:
   # decision 2026-12-07: no schedule. GitHub runs a cron every day, merge or not, and only from the default branch
   # (master, which has none), so the nightly macOS run of 2026-12-05 never ran (KNOWN_ISSUES CI-3)

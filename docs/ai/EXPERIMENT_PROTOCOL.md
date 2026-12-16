@@ -1,13 +1,13 @@
 # Experiment protocol: adding a variant to a slot
 
-For an agent that wants to try a speed-up on its own (spec #2, story 67; [`DESIGN_PRINCIPLES.md`](DESIGN_PRINCIPLES.md)
+For an agent that wants to try a speed-up on its own (spec #2, story 67; [`DESIGN.md`](DESIGN.md), part 2,
 rules 13, 18, 19, 20, 23). A variant is a new implementation of one algorithm step behind an existing slot. The algorithm
 does not change. Anything that changes the algorithm (slot boundaries, schemes, batching) is level L1 in
 [`OPTIMIZATION.md`](OPTIMIZATION.md): write it there, do not start it here. A change that only needs another value of an
 existing setting is level L3: no code, go to step 5.
 
-Status in this file: written from what exists at tickets #15-#20 (2026-12-05). Slots other than `propagate_slice` are not
-built yet; their tickets (#21 and later) may change the files named here.
+The example uses the slot `propagate_slice`. The other slots (`Libraries/accelerate/slots/`, the stabilisation slot,
+`walker_sync`) follow the same pattern; `docs/ai/codemap/accelerate.md` lists them with their variants.
 
 ## The example, and the order of work
 
@@ -33,7 +33,7 @@ the kernel.
 - A device variant works on device-resident `G` and hands host data to the host variant (residency rule, `docs/ai/readability/notes/slots.md`,
   section "Variants"); a host variant while the GPU path is on stops at start-up (`gpu_wrap_hook`).
 - A variant that takes or moves an accept/reject decision calls `Replay_decision`/`Replay_force` at the same point in the
-  random-number order (`Prog/replay_mod.F90`), else the replay stops with "decisions out of sync".
+  random-number order (`Prog/debug/replay_mod.F90`), else the replay stops with "decisions out of sync".
 - A short README line for the variant in the README of its folder (`Prog/montecarlo/propagation/README.md` for `noop`,
   `Libraries/accelerate/backends/<technology>/` for a backend-native one): what it does, status experimental, which test
   covers it. Library files also go into `SRCS` of `Libraries/Modules/Makefile`, program files into `Prog/Makefile`

@@ -1,7 +1,11 @@
-# Design of ALF Warp
+# ALF design: overview and rules
 
-The choices behind the code, in short. Each has a decision record in [`docs/adr/`](../docs/adr/) with the reasons and the
-options that were rejected (`ADR nnnn` below). Words as in [`GLOSSARY.md`](../GLOSSARY.md).
+Part 1 explains the choices behind the code, in short. Part 2 is the list of rules every change must follow; each rule
+is checkable in review or CI. The reasons and the rejected options are in the decision records in [`docs/adr/`](../adr/)
+(`ADR nnnn` below). Words are used as defined in [`GLOSSARY.md`](../GLOSSARY.md). Ideas for later live in
+[`OPTIMIZATION.md`](OPTIMIZATION.md).
+
+# Part 1: overview
 
 ## Three layers
 
@@ -69,21 +73,82 @@ Dependency direction: `common <- linalg <- accelerate <- Prog`, and `Analysis <-
   statistical comparison of device and host runs (means within errors, never bin by bin).
 - Every check is shown to fail on a planted defect (fault injection through the debug namelist, `gpu_fault = ...`).
 
-## Adding a variant (trying a speed-up)
+## Adding a variant or a slot
 
-1. Write the procedure with the slot's interface (`Libraries/accelerate/slots/slot_<step>_mod.F90`) next to the code it
-   replaces, and offer it with `<Step>_add(name, proc, ACCEL_EXPERIMENTAL, on_device)` in that module's
-   `*_declare_settings` routine. Its settings: `Accel_declare_int/flag/number(...)` with literal names, next to it.
-2. Test it against the host variant through the slot (copy `testsuite/GPU.tests/58-slot-propagate.F90`), with a control
-   that must fail. Never widen a tolerance to make a variant pass.
-3. Start-up cases in `testsuite/Accel.tests/accel_startup.py`: selecting it without `allow_experimental = .true.` stops.
-4. A variant that touches device data or accept/reject decisions gets a replay case (and calls `Replay_decision` /
-   `Replay_force` at the same point of the random-number order).
-5. Measure (median of several runs, `Nwrap` 10); a variant becomes `ACCEL_STABLE` only after its tests pass and the
-   measurement shows a gain. A machine file switches it on where it is faster.
+A variant (trying a speed-up) is added by the steps of [`EXPERIMENT_PROTOCOL.md`](EXPERIMENT_PROTOCOL.md): declare it
+next to the code it replaces with status `ACCEL_EXPERIMENTAL`, test it against the host variant through the slot with a
+control that must fail, add the start-up cases and, if it touches device data or accept/reject decisions, a replay case;
+measure; it becomes `ACCEL_STABLE` only after its tests pass and the measurement shows a gain.
 
 The worked example is `noop`, an experimental variant of `propagate_slice` in `Prog/montecarlo/propagation/Hop_mod.F90`
 that calls the host variant, with its cases in `58-slot-propagate.F90` and `accel_startup.py`.
 
 A new slot: copy `slot_propagate_mod.F90`, add it to `Libraries/Modules/Makefile`, the READMEs and the declare/dispatch
 lists of `accelerate_mod`; the default variant is the first one offered `on_device` in a device build, else the first.
+
+# Part 2: the rules
+
+The rule numbers are fixed: other files cite them ("rule 13"). A new rule gets the next number.
+
+## Rules: Correctness
+
+1. Every change keeps the host path bitwise identical. ([0009](../adr/0009-correctness-host-bitwise-devices-replay.md))
+2. Every other backend meets `docs/ai/phase2/GPU_TOLERANCE_RULE.md`, shown by the replay test for each model and
+   simulation type. ([0009](../adr/0009-correctness-host-bitwise-devices-replay.md))
+3. Input files, output files and the Hamiltonian interfaces do not change, except where a decision record says so
+   (the acceleration file, [0004](../adr/0004-speed-settings-only-in-acceleration-file.md)).
+4. No measurable speed loss on the existing benchmarks.
+
+## Rules: Structure
+
+5. Files keep their names; they are grouped into folders by role, and each folder has a README with one line per
+   file. ([0006](../adr/0006-group-files-do-not-rename.md))
+6. `main.F90` contains the init call, the full bin and sweep loop with a comment per section, and the finalize call;
+   nothing else. ([0008](../adr/0008-main-loop-stays-visible.md))
+7. `#if` only in the module its class allows: platform switches in `Libraries/` adapters, program variants in their
+   own module, numerical variants unchanged for now. None in `main.F90` or new code.
+   ([0007](../adr/0007-preprocessor-switch-classes.md))
+8. One file per independent unit (for example one predefined observable per file); a thin module re-exports them so
+   callers do not change.
+9. Dependency direction: common <- linalg <- accelerate <- Prog; Analysis <- linalg. Nothing in `linalg/` or
+   `Analysis/` uses `accelerate/`. ([0003](../adr/0003-linalg-below-accelerate.md))
+
+## Rules: No duplicate code
+
+10. An algorithm's control flow exists exactly once, in `Prog/`. ([0001](../adr/0001-algorithm-written-once-behind-slots.md))
+11. Code shared by several routines goes into one helper (for example `Predefined_Obs_helper_mod`), not into copies.
+12. A fused kernel exists once per slot; backends wrap it, they do not copy it.
+
+## Rules: Acceleration
+
+13. The algorithm reaches the hardware only through slots, one slot per algorithm step; a variant may fuse only
+    inside its slot. ([0001](../adr/0001-algorithm-written-once-behind-slots.md))
+14. Backends are named after technologies; no vendor or machine name appears outside `accelerate/backends/` and the
+    machine files. ([0002](../adr/0002-backends-by-technology.md))
+15. The algorithm and the GPU code know about a model only what the host engine knows: no model names, no
+    observable layouts. ([0001](../adr/0001-algorithm-written-once-behind-slots.md))
+16. Walker data stays on the device between algorithm steps; every copy happens at a named synchronisation point,
+    and bytes moved per sweep are counted and printed. ([0001](../adr/0001-algorithm-written-once-behind-slots.md))
+17. Algorithm steps take a walker group; a single walker is a group of size one. Model data that may differ per
+    walker is reached through the walker. ([0005](../adr/0005-walker-groups.md))
+18. Every variant passes the same test against the host variant before it can be selected. New variants and schemes
+    live at their final place with status `experimental`, each with a short README, and are selectable only when the
+    acceleration file allows it. Alternatives that look useless stay experimental instead of being deleted.
+
+## Rules: Settings
+
+19. `parameters` (`VAR_QMC`) says *what* is simulated: model, physics, statistics and `Nwrap`. The acceleration file
+    says *how* it is computed: every choice of method or implementation, even one that changes rounding. The
+    precision guard checks that the how does not break the what.
+    ([0004](../adr/0004-speed-settings-only-in-acceleration-file.md))
+20. Each variant declares its own settings next to its code. Unknown names, values out of range and settings the
+    chosen variant does not use stop the run; a setting no variant reads fails CI.
+    ([0004](../adr/0004-speed-settings-only-in-acceleration-file.md))
+21. No environment variable is read outside `accelerate/config/` (CI check). Debug switches live in the debug namelist, read only by a debug build, which says so in red.
+    ([0004](../adr/0004-speed-settings-only-in-acceleration-file.md))
+22. The info file shows the device and every acceleration setting with its source (file or untuned default).
+
+## Rules: Optimisation
+
+23. A speed-up goes to the lowest level that solves it: tuning, then a new variant, then algorithm research. New
+    ideas are added to [`OPTIMIZATION.md`](OPTIMIZATION.md), not lost in chat.
