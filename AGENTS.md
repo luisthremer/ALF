@@ -143,3 +143,57 @@ The structure checks are scripts in `testsuite/Build.tests/`; run them from the 
 CI job `strict_s1` compares with the parent commit under strict flags; it prints `DIFF info` on a merge commit when the info
 file gained lines (slot additions), which is not a change of numbers. Run the three convention checks of
 `.github/workflows/tests.yml` (job `report_use_only`, `report_save_state`) locally or wait for CI.
+
+## Automated pull-request review (Codex)
+
+This section applies to review-only tasks. It supplements the rules above; it is not permission to modify code,
+merge, file issues upstream, or change the project's status files. Report findings on the PR for the owner/manager
+to triage under the existing A/B/C rules. Do not copy unverified findings into `KNOWN_ISSUES.md`.
+
+- Review the diff against the actual PR base, including affected callers, variants and tests. Read
+  [`KNOWN_ISSUES.md`](KNOWN_ISSUES.md) and the relevant ADR before reporting a finding. Report only a concrete
+  issue introduced, exposed or made worse by the change; do not re-report an unchanged known issue. A finding
+  should identify the changed lines, affected model/build/settings, failure mechanism and user-visible consequence.
+  Prefer a small reproducible case or an independent derivation when feasible. Distinguish evidence from conjecture.
+- **Scientific correctness comes first.** Trace the acceptance ratio, determinant magnitude and complex phase,
+  proposal probabilities, field/RNG state (including reject/restore paths), equilibration and measurement counts,
+  observable signs/normalisation and effective-flavour reconstruction. Check finite-temperature and projector
+  paths where applicable, equal-time and time-displaced measurements, and mixed local/global/MALA/HMC updates.
+  Look for silent bias, stale caches, missing flushes, skipped or duplicate measurements and invalid restarts.
+- **Numerical stability and equivalence:** check stabilized Green functions, determinant phases, UDV/QR scales,
+  `Nwrap` boundaries, singular/ill-conditioned matrices, NaN/Inf guards, overflow/underflow and complex conjugation
+  or matrix-product order. Do not flag harmless rounding that meets the agreed rule. Apply
+  [ADR 0009](docs/adr/0009-correctness-host-bitwise-devices-replay.md): pure moves/renames keep the host production
+  path bitwise identical; refactors merging duplicated arithmetic use the documented strict S1, identical
+  production decisions and production round-off bound. A deliberate physics/bug fix must explain expected changes
+  and preserve unaffected paths. For devices use the
+  [GPU tolerance rule](docs/ai/phase2/GPU_TOLERANCE_RULE.md) and replay of the host decisions, not guessed
+  tolerances or bitwise demands across unlike backends. Do not accept looser thresholds, removed negative
+  controls or the tested GPU's own error as a way to make a regression pass.
+- **CPU/GPU and parallel correctness:** follow the slot, backend and adapter boundaries above; check validity
+  of host/device state before reads, map/unmap and async completion, stream/queue ordering, reductions,
+  ownership/lifetime of work buffers, per-walker state and independent RNG streams, rank/group indexing and
+  collective agreement, error/cleanup paths and race/deadlock risks. Consider `GPU=none`, `GPU=host` and affected
+  real backends, serial/MPI/TEMPERING/PARALLEL_PARAMS, and relevant STAB/LOG builds; do not claim device execution
+  from a host-fallback or compile-only test. Review unsupported combinations and coverage accounting against
+  [ADR 0011](docs/adr/0011-device-coverage-report-and-strict-setting.md): distinguish host variants from
+  host-assisted steps; do not silently bypass a capability refusal.
+- **Interfaces, input/output and performance:** preserve Hamiltonian interfaces, namelist defaults, existing
+  acceleration/debug configuration boundaries, file formats, restart compatibility, bin provenance and
+  MPI-safe failure handling. Review array extents, integer kinds/counts and allocation errors. Flag a concrete
+  increase in work, host/device transfers, synchronization or allocations in a hot loop when it materially
+  affects supported runs; do not demand a speculative optimisation or trade correctness for speed.
+- **Verification:** use [testsuite/AUDIT.md](testsuite/AUDIT.md) to distinguish independent reference (REF),
+  self-consistency (SELF), rule (RULE) and ineffective (NONE) tests; agreement between two paths can hide a shared
+  physics error. Relevant evidence may include S1 (`strict_s1.py`), `testsuite/Exact.tests/`, MALA measurement and
+  restart regressions, GPU replay/unit tests and affected MPI/HDF5/analysis checks. A regression test should fail
+  for the demonstrated bug before the fix, and pass afterward; do not ask for a broad test solely on principle.
+  Never claim tests ran, bitwise identity, real-device coverage or statistical significance without evidence.
+- **Security:** also follow [the threat model](docs/security/threat-model.md) for untrusted input/configuration,
+  filesystem and restart boundaries, debug/replay restrictions, resource bounds, and CI/dependency changes.
+  Distinguish intentional scientific inputs and reproducible simulation seeds from security credentials.
+- Prioritise wrong results in supported production paths, hidden numerical failures, data loss, security
+  vulnerabilities and reproducible crashes/hangs over cosmetic issues. Give one actionable finding per root
+  cause, label the severity/affected configuration and suggest the smallest useful validation or fix direction.
+  Do not report formatting, stylistic preferences, or theoretical edge cases without a demonstrated impact.
+  If there are no actionable findings, say so; note material limits of the review without implying approval.
