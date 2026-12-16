@@ -1294,7 +1294,8 @@ Subroutine read_latt_hdf5(filename, name, sgn, bins, bins0, Latt, Latt_unit, dta
          if ( sqrt(Xk_p(1,n)**2 + Xk_p(2,n)**2) < Eps_convergence .and. N_Back == 1 )  L_back  = .true. 
          call COV(V_help_suscep, phase, Xcov, Xmean, background, L_back, N_rebin, Weights  )
          Xmean_st(n) = Xmean(1)*dtau
-         Xerr_st(n)  =  Sqrt(Xcov(1,1))*dtau
+         ! COV returns cov(Re) + i*cov(Im): error of each part separately (#315, KNOWN_ISSUES AN2)
+         Xerr_st(n)  =  cmplx(sqrt(dble(Xcov(1,1))), sqrt(aimag(Xcov(1,1))), kind(0.d0))*dtau
       enddo
       write(File_out,'(A,"_tauJK")') trim(name_obs)
       Open (Unit=33,File=File_out ,status="unknown")

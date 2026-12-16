@@ -1,5 +1,13 @@
 # Log of backward compatibility changes and critical bugs
 
+### 2026-12-16 Critical bug: error bars of the susceptibilities in `*_tauJK` (analysis)
+Branch `cm/dev/known-issues-an2` (luisthremer/ALF#315, KNOWN_ISSUES AN2)
+
+`ana.out` (`ana_tau` in `Analysis/jackknife/ana_mod.F90`) wrote wrong error bars in the files `<observable>_tauJK`
+(columns 4 and 6, errors of the real and imaginary part of the susceptibility): it took the complex square root of
+`var(Re) + i var(Im)` instead of `sqrt(var(Re))` and `sqrt(var(Im))`. The means (columns 3 and 5) and all other
+output files were right and do not change. Rerun the analysis to get correct error bars for older `*_tauJK` files.
+
 ### 2026-12-16 Root cleanup: files and folders moved out of the repository root
 Branch `cm/dev/root-cleanup` (root cleanup; HDF5 and license files: separate entries below)
 
