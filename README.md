@@ -183,7 +183,7 @@ cat Ener_scalJ
 
 **testsuite** An automatic test suite for various parts of the code
 
-**build** Not tracked: `make` puts the programs into `build/bin/` (`Prog/ALF.out` and `Analysis/*.out` are links to them).
+**build** Not tracked: everything `make` produces. Programs in `build/bin/` (`Prog/ALF.out` and `Analysis/*.out` are links to them), archives in `build/lib/`, objects in `build/obj/`, module files in `build/mod/`, generated sources in `build/gen/`. `make clean` removes it.
 
 **config** Small test programs that `configure.sh` compiles while it sets up the build.
 

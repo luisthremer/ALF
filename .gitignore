@@ -1,3 +1,5 @@
+# make writes its output to build/ (issue #304); these patterns stay for the program links (*.out), the manual
+# lattices_*.so targets of Libraries/Modules/Makefile and trees built before build/ (the next make removes those files)
 *.o
 *.so
 *.mod
@@ -5,10 +7,6 @@
 *.modmic
 *.out
 *.a
-Prog/git.h
-Prog/git_status.h
-Prog/Hamiltonians_case.h
-Prog/Hamiltonians_interface.h
 Test_*
 Analysis/cov_tau_ph.F90
 /Libraries/HDF5/*/
@@ -18,16 +16,11 @@ Analysis/cov_tau_ph.F90
 environment
 __pycache__/
 testsuite/tests/
-.deps.mk
-.deps.mk.tmp
-Prog/.echo_compile_mods
-Prog/.parse_parameters
 # Editor backup / lock files and macOS metadata
 *~
 \#*#
 .#*
 .DS_Store
-Prog/.alf_gpu_stamp
 # Claude Code: personal settings stay local
 .claude/settings.local.json
 .scratch/

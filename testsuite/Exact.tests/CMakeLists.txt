@@ -1,6 +1,6 @@
 # T15: exact-numerics tests (ALF_EXACT_TESTS, serial non-HDF5 build; see testsuite/CMakeLists.txt).
 # Python tests (stdlib only) run the plain ALF.out of the build against references that are hard-coded in the test files; the Fortran tests link
-# the Prog objects like 44-Hubbard-pot-weights (object list from Prog/.deps.mk).  Every test has a negative control (a test that must detect a
+# the Prog objects like 44-Hubbard-pot-weights (ALF_PROG_OBJECTS of testsuite/CMakeLists.txt).  Every test has a negative control (a test that must detect a
 # wrong reference or a wrong configuration).
 set(PROG_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../Prog")
 set(START_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../Scripts_and_Parameters_files/Start")

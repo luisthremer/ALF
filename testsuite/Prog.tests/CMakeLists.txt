@@ -152,7 +152,7 @@ add_test(54-qdrp-prepivot 54-qdrp-prepivot)
 # default parameters, one ctest per model in Prog/Hamiltonians.list (and
 # Prog/Hamiltonians.list.d/*), so newly registered models are covered
 # automatically. The executable links all Prog objects except main.o (object
-# list from Prog/.deps.mk, as in MALA.tests). Each model runs in its own
+# list ALF_PROG_OBJECTS, as in MALA.tests). Each model runs in its own
 # directory because Ham_set reads ./parameters and writes ./info. With
 # TEMPERING the parameters are read from Temp_<n>/, so the test is only
 # built without it.
@@ -808,7 +808,7 @@ target_link_libraries(47-trace-updates "${ALF_PROG_OBJ_DIR}/Trace_updates_mod.o"
 add_test(NAME 47-trace-updates COMMAND 47-trace-updates WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
 set_tests_properties(47-trace-updates PROPERTIES PASS_REGULAR_EXPRESSION "PASS: trace" TIMEOUT 60)
 
-# Prog/Makefile (KNOWN_ISSUES.md, MK): a changed .mod file of Libraries/Modules must rebuild the Prog objects.
+# Prog/Makefile (KNOWN_ISSUES.md, MK): a changed .mod file of the Libraries (ALF_LIB_MOD_DIR) must rebuild the Prog objects.
 # make -n -W pretends that runtime_error_mod.mod was just rewritten and prints the commands it would run.
 # make -n still runs $(shell) and remakes the included .deps.mk: ALF_GPU of the configure step keeps them as built (a
 # ctest without configure.sh in its environment rewrote .alf_gpu_stamp and .deps.mk without the GPU sources, ticket #94).
