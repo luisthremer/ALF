@@ -2,7 +2,7 @@
 This document serves to describe the processes that outline our interaction with the community in general and contributors in particular. All participants must comply with our [CODE_OF_CONDUCT](CODE_OF_CONDUCT.md).
 
 ## Contributing
-We gladly accept patches for bugfixes, portability enhancements or new features! Remember to check our [README](README.md) and [ROADMAP](ROADMAP.md).
+We gladly accept patches for bugfixes, portability enhancements or new features! Remember to check our [README](README.md) and [ROADMAP](docs/archive/ROADMAP.md) (archived).
 Fortran code follows [CODING_CONVENTIONS](CODING_CONVENTIONS.md); CI enforces only the tier-1 subset, on new code only.
 
 ## Becoming a Core Developer

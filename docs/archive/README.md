@@ -2,6 +2,10 @@
 
 Why: on 2026-12-11 the fork `luisthremer/ALF` was cleaned up (issue #200). Every archived branch kept all its commits in an annotated tag `archive/<branch>` on the exact tip. This file says which tag holds what, with the full commit hash and the commit date, so that one can trace what was when. Reports that were only on those branches are copied under `docs/archive/reports/<branch>/<original path>` (read-only records, first line says where each copy comes from). Data, scripts, code and PDFs stay only in the tags.
 
+## Archived files (not branches)
+
+- `ROADMAP.md`, `BRAINSTORMING.md`: the upstream release roadmap and idea list, moved here from the repository root on 2026-12-16 (root cleanup). The current plan is `docs/ai/phase2/ROADMAP.md`.
+
 ## How to read an archived branch
 
 ```bash
