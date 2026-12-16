@@ -93,29 +93,33 @@ def text_lines(path):
             yield n, line
 
 
+def not_allowed(f):
+    """Why the file f (path relative to the repository root, with /) may not exist; '' if it may (rule 1)."""
+    if f == "ai" or f.startswith("ai/"):
+        return "the folder ai/ was merged into AGENTS.md and docs/ai/; do not bring it back"
+    if not f.lower().endswith(MARKDOWN):
+        return ""
+    if f in DOCS or f.startswith(RECORD_TREES) or f.startswith(PROMPTS_DIR + "/"):
+        return ""
+    if f.startswith(SKILLS_DIR + "/"):
+        parts = f.split("/")
+        if len(parts) >= 4 and (parts[3] == "SKILL.md" or parts[3] == "references"):
+            return ""
+        return f"under {SKILLS_DIR}/ only <skill>/SKILL.md and <skill>/references/ are allowed"
+    if os.path.basename(f) == "README.md" and "/" in f and not f.startswith("docs/"):
+        return ""
+    return "not on the list DOCS of check_ai_docs.py (put the text into an existing file)"
+
+
 def main():
     root = sys.argv[1] if len(sys.argv) > 1 else "."
     bad = []
     files = [f for f in all_files(root) if not f.startswith(SKIP_TREES)]
 
     for f in sorted(files):
-        if f == "ai" or f.startswith("ai/"):
-            bad.append(f"{f}: the folder ai/ was merged into AGENTS.md and docs/ai/; do not bring it back")
-            continue
-        if not f.lower().endswith(MARKDOWN):
-            continue
-        if f in DOCS or f.startswith(RECORD_TREES):
-            continue
-        if f.startswith(SKILLS_DIR + "/"):
-            parts = f.split("/")
-            if not (len(parts) >= 4 and (parts[3] == "SKILL.md" or parts[3] == "references")):
-                bad.append(f"{f}: under {SKILLS_DIR}/ only <skill>/SKILL.md and <skill>/references/ are allowed")
-            continue
-        if os.path.basename(f) == "README.md" and "/" in f and not f.startswith("docs/"):
-            continue
-        if f.startswith(PROMPTS_DIR + "/"):
-            continue
-        bad.append(f"{f}: not on the list DOCS of check_ai_docs.py (put the text into an existing file)")
+        why = not_allowed(f)
+        if why:
+            bad.append(f"{f}: {why}")
     for f in DOCS:
         if not os.path.isfile(os.path.join(root, f)):
             bad.append(f"{f}: on the list DOCS but missing")

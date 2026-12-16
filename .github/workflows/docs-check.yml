@@ -19,3 +19,5 @@ jobs:
       - uses: actions/checkout@v6
       - name: check_ai_docs.py (fix a failure by putting the text into an existing file)
         run: python3 testsuite/Build.tests/check_ai_docs.py .
+      - name: agent_guard.py selftest (the hook of the AI tools)
+        run: python3 tools/hooks/agent_guard.py --selftest

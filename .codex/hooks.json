@@ -1,0 +1,18 @@
+{
+  "description": "ALF: refuse a new Markdown file outside the fixed list and a push to ALF-QMC/ALF (tools/hooks/agent_guard.py). Review and trust it once with /hooks.",
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "^(Bash|apply_patch)$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$(git rev-parse --show-toplevel)/tools/hooks/agent_guard.py\"",
+            "timeout": 20,
+            "statusMessage": "ALF guard"
+          }
+        ]
+      }
+    ]
+  }
+}

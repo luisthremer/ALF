@@ -1,0 +1,50 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(source configure.sh *)",
+      "Bash(make *)",
+      "Bash(cmake *)",
+      "Bash(ctest *)",
+      "Bash(python3 testsuite/Build.tests/check_*)",
+      "Bash(python3 tools/hooks/agent_guard.py --selftest)",
+      "Bash(tools/lint_new_code.sh*)",
+      "Bash(tools/alf-run.sh *)",
+      "Bash(tools/alf-wait.sh *)",
+      "Bash(git status*)",
+      "Bash(git log *)",
+      "Bash(git diff *)",
+      "Bash(git show *)",
+      "Bash(git branch --show-current)",
+      "Bash(git remote -v)",
+      "Bash(git remote get-url *)",
+      "Bash(git cat-file -e *)",
+      "Bash(git ls-files*)",
+      "Bash(git worktree list)",
+      "Bash(gh issue view *)",
+      "Bash(gh issue list *)",
+      "Bash(gh pr view *)",
+      "Bash(gh pr list *)",
+      "Bash(gh pr checks *)",
+      "Bash(gh run list *)",
+      "Bash(gh run view *)"
+    ],
+    "deny": [
+      "Bash(git push *ALF-QMC/ALF*)",
+      "Bash(git push upstream*)"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Write|Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/tools/hooks/agent_guard.py\"",
+            "timeout": 20
+          }
+        ]
+      }
+    ]
+  }
+}

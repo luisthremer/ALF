@@ -10,6 +10,8 @@ add_test(NAME platform-blocks COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOUR
 add_test(NAME variant-blocks COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/variant_blocks.py)
 # Fixed list of documentation files for developers and AI agents, links, size of AGENTS.md (luisthremer/ALF#318)
 add_test(NAME ai-docs COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/check_ai_docs.py ${CMAKE_CURRENT_SOURCE_DIR}/../..)
+# The hook of the AI tools refuses what it should and nothing else (luisthremer/ALF#314)
+add_test(NAME agent-guard-selftest COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../../tools/hooks/agent_guard.py --selftest)
 # Library dependency direction: common <- linalg <- accelerate (ticket luisthremer/ALF#6)
 add_test(NAME library-layers COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/library_layers_test.py)
 # Every declared acceleration setting is read by some variant (ticket luisthremer/ALF#15, ADR 0004)
