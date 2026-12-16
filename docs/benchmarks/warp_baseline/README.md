@@ -268,3 +268,5 @@ harness_a30/probe.sh; harness_a30/baseline.sh time; harness_a30/baseline.sh slot
 python3 harness_a30/slot_a30.py logs/slots.log
 ```
 Results: `results/` (jsonl of the Max jobs with every burst, per-process s/sweep, acceptance, Precision Green; A30 logs).
+
+Raw data (`results/*.jsonl`, `results/*.log`, `results/*_timing.txt`, `harness_max/timing_all.txt`, `harness_max/slots_job.txt`): tag `archive/docs-raw-results`, path `docs/benchmarks/warp_baseline/`.

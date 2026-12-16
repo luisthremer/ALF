@@ -1,7 +1,7 @@
 # GPU Development Phase 2 — roadmap
 
 Source: the owner's brief [`OWNER_BRIEF.md`](OWNER_BRIEF.md) (2026-11-25). Every phase ends with a
-merge that follows [`../BRANCHING.md`](../BRANCHING.md) (dev branch → clean canvas branch →
+merge that follows [`../BRANCHING.md`](../../archive/BRANCHING.md) (dev branch → clean canvas branch →
 merge, CI green, archive tags). Every line of code follows the Code-modularity rules in
 [`../../../AGENTS.md`](../../../AGENTS.md).
 
@@ -30,7 +30,7 @@ interrupt, entry first, warn production users, own small dev/canvas fix, merge, 
 merge; **C** (cosmetic/theoretical) -> entry only, fixed when the code is touched anyway.
 At most one interruption at a time and at most two unmerged feature branches (current step + one A fix);
 unsure between A and B -> ask the owner, treat as B meanwhile. Full text: `AGENTS.md`, Working mode.
-Status page and idea inbox: the owner's progress page and `docs/ai/manager/IDEAS.md` (until
+Status page and idea inbox: the owner's progress page and `docs/archive/manager/IDEAS.md` (until
 2026-11-26 the private repo `luisthremer/alf-ops`), see `AGENTS.md`.
 
 ## P2.0 — Sync (done 2026-11-25)
@@ -73,10 +73,10 @@ Feature name `lowrank`. Source: fork `master_ai_cpu` (`8b18b95c`, LOWRANK in hoo
 The CPU line takes later CPU-only work; the GPU line merges the CPU line regularly
 (`Code-modularity-CPU` → `-GPU`, never the other way round).
 
-## P2.4 — GPU port onto Code-modularity-GPU (done 2026-11-28 except the Intel/SuperMUC checks listed in the plan; plan: [`P2_4_GPU_PLAN.md`](P2_4_GPU_PLAN.md))
+## P2.4 — GPU port onto Code-modularity-GPU (done 2026-11-28 except the Intel/SuperMUC checks listed in the plan; plan: [`P2_4_GPU_PLAN.md`](../../archive/reports/phase2/P2_4_GPU_PLAN.md))
 Existing GPU work to bring over (fork, state 2026-11-25):
 - `gpu-port` — general GPU code, backends `GPU=nvidia|intel|amd`, macros `ALF_LA_CUDA`,
-  `ALF_LA_ONEMKL`, `ALF_LA_HIP`; docs in `docs/gpu/` (README, FEATURES, NOT_IMPLEMENTED,
+  `ALF_LA_ONEMKL`, `ALF_LA_HIP`; docs in `docs/gpu/` (tag `archive/gpu-port-unified`: README, FEATURES, NOT_IMPLEMENTED,
   BUILD, MACHINES, BRANCHING).
 - `gpu-port-unified` (+ `-tests`, `-maxent`) — point-defect model on top of it.
 - `gpu-delayed-submatrix-defect-production*` (`-mpi`, `-mpi-amd`, `-mpi-pp`, `-mpi-pp-opt`,
@@ -89,7 +89,7 @@ Sub-phases, each a dev/canvas pair under `cm/dev/gpu-*`:
    `gpu-nvidia` (A30, H100/Helma), `gpu-intel` (Max 1550/SuperMUC-NG Phase 2, B580),
    `gpu-amd` (MI210). Sub-branches allowed per independent part.
 3. **Integrate** the vendor branches on `cm/dev/gpu-integrate`; all three builds + CPU CI green;
-   GPU vs `GPU=none` trajectory checks per machine (tolerances from `docs/gpu/`).
+   GPU vs `GPU=none` trajectory checks per machine (tolerances: `docs/gpu-tolerance-rule.md`).
 4. **Consolidate**: canvas `cm/feat/gpu` with one task per commit, tree equal to the integrate
    tip, tested on every GPU machine, merge into `Code-modularity-GPU`, archive all branches.
 
@@ -116,7 +116,7 @@ Table in `docs/ai/phase2/GPU_FEATURES.md`: every ALF feature (models, observable
 time-displaced, global moves, Global_tau, Langevin/HMC/MALA, tempering, PARALLEL_PARAMS,
 projector/trial wave function, STAB1/2/3/LOG, HDF5, symmetric Trotter, N_SUN, complex phases,
 time-dependent hopping, …) × {works on GPU, does not work, untested} per vendor, each entry with
-the test or run that shows it. Start from `docs/gpu/FEATURES.md` and `NOT_IMPLEMENTED.md`.
+the test or run that shows it. Start from `docs/gpu/FEATURES.md` and `NOT_IMPLEMENTED.md` (tag `archive/gpu-port-unified`, path `docs/gpu/`).
 
 ## P2.6 — Port the missing features (open)
 One dev/canvas pair per independent feature (`cm/dev/gpu-feat-<name>`), sub-branches for

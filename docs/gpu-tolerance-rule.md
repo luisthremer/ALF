@@ -35,7 +35,7 @@ A campaign of 396 cases (H100, MI210 and `GPU=host`; Hubbard with Mz and SU(2), 
 delayed and submatrix updates with `N_delay` 16; L = 4 to 32) showed no clean law in the system size, but the round-off
 floor of the host run of a case follows the device-host difference. The earlier rule, $\max(10^{-11}, 100\,\overline{PG})$
 with per-case floors, failed 65 of the 396 cases (worst by a factor 20). With this rule 384 pass and 12 lie above it (worst
-by a factor 2.6), in five groups listed as G9 in `KNOWN_ISSUES.md`: there the device is 43 to 216 times above the host
+by a factor 2.6), in five groups listed as G9 in `KNOWN_ISSUES.md` (H100 hub-su2 L24 scalar, 3 schemes; H100 kondo L8 scalar, 3 schemes; H100 Spin_Peierls L12 scalar submatrix 16; melmac `GPU=host` kondo L8 scalar, delayed 16 and submatrix 16; MI210 hub-mz L32 equal-time, 3 schemes): there the device is 43 to 216 times above the host
 null, caused by the pre-pivoted device QR. They are reported, not hidden by a wider constant.
 
 In the CI set (4x4, 6x6 and 12x12, 40 numeric cases) every case passes; the tolerance ranges from $10^{-11}$ (SU(2), tV,
@@ -43,3 +43,6 @@ small Kondo) over $1.6\cdot10^{-8}$ (Mz) to $2\cdot10^{-7}$ (projector) and $2\c
 unstable case `su2-nwrap50` (Precision Green $2\cdot10^{-5}$). For Mz cases the rule is wider than the earlier one
 ($1.6\cdot10^{-8}$ against $4.4\cdot10^{-9}$ at 4x4) because $30\,\mathrm{null}$ exceeds $100\,\overline{PG}$ there; it still
 rejects every injected fault.
+
+Data: campaign `sim-campaign` 828c3cbd, tables `campaign/tol/*.tsv` and the check script `tol_rule_check.py` (tag `archive/docs-raw-results`, path `docs/ai/phase2/campaign/`); the campaign README is `docs/archive/reports/phase2/campaign/README.md`.
+Earlier text of this rule (P2.4 step 3, same content): `docs/archive/reports/phase2/GPU_TOLERANCE_RULE.md`.

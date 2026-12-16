@@ -3,4 +3,5 @@
 # Codex reads the shared instructions for all AI agents from AGENTS.md in the repository root by itself; do not copy
 # them here. Prompts for agents, reviews and other tasks: .agents/prompts/. Overview of the AI set-up: .agents/README.md.
 #
-# AGENTS.md must stay below the size Codex loads (project_doc_max_bytes, default 32 KiB; AGENTS.md is about 19 KB).
+# AGENTS.md must stay below the size Codex loads (project_doc_max_bytes, default 32 KiB); the docs check limits it to
+# 8 KiB. Skills: .agents/skills/. Hooks: .codex/hooks.json (review and trust them once with /hooks in Codex).

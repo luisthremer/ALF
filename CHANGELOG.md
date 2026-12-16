@@ -1,5 +1,15 @@
 # Log of backward compatibility changes and critical bugs
 
+### 2026-12-16 Critical bug: error bars in `*_tauJK` and `*_eq_eJK` (analysis)
+Branch `cm/dev/known-issues-an2` (luisthremer/ALF#315, KNOWN_ISSUES AN2)
+
+`ana.out` (`ana_tau` in `Analysis/jackknife/ana_mod.F90`) wrote wrong error bars in the files `<observable>_tauJK`
+(columns 4 and 6, errors of the real and imaginary part of the susceptibility): it took the complex square root of
+`var(Re) + i var(Im)` instead of `sqrt(var(Re))` and `sqrt(var(Im))`. The same error was in `ana_eq` with
+`Extended_Zone = .true.` (files `<observable>_eq_eJK`, columns 4 and 6). The means (columns 3 and 5) and all other
+output files were right and do not change. Rerun the analysis to get correct error bars for older `*_tauJK` and
+`*_eq_eJK` files.
+
 ### 2026-12-16 Root cleanup: files and folders moved out of the repository root
 Branch `cm/dev/root-cleanup` (root cleanup; HDF5 and license files: separate entries below)
 
@@ -10,11 +20,16 @@ Branch `cm/dev/root-cleanup` (root cleanup; HDF5 and license files: separate ent
 | `Prog/ALF.out`, `Analysis/*.out` (programs) | built into `build/bin/` (not tracked); `Prog/ALF.out` and `Analysis/<name>.out` are links to them, so old paths still work |
 | `Mathematica/` | `tools/Mathematica/` |
 | `doxygen/Doxyfile` | `tools/doxygen/Doxyfile`; output in `build/doxygen/html` (was `doxygen/html`) |
-| `manager_tools/` | removed: the owner's `IDEAS.md` and `QUESTIONS.md` are in `docs/ai/manager/`; the network-graph tool and `sync.sh` are gone |
+| `manager_tools/` | removed: the owner's `IDEAS.md` and `QUESTIONS.md` are in `docs/archive/manager/`; the network-graph tool and `sync.sh` are gone |
 | `files_for_arxiv2.sh`, `release_tools/lint_new_code.sh` | `tools/` |
 | `release_tools/` (`warp_release.py` and its self-test, ctest `warp-release-selftest`) | removed: the release is cleaned up by hand |
 | `CLAUDE.md` | `.claude/CLAUDE.md` (imports `AGENTS.md`); its "Agent skills" section moved into `AGENTS.md`; new `.codex/config.toml`, `.agents/` (prompts, overview) |
 | `CITATION` | removed: section "Citing ALF" in `README.md` and `CITATION.cff` (now also with the journal of the 2.0 paper and the ALF 1.0 paper) |
+| `ai/` (three files) | removed: `ai/DESIGN.md` and `docs/ai/DESIGN_PRINCIPLES.md` are one file `docs/ai/DESIGN.md`; the repository map is in `docs/ai/CODEMAP.md`; the rules are in `AGENTS.md` |
+| `GLOSSARY.md`, `KNOWN_ISSUES.md`, `CODING_CONVENTIONS.md` | `docs/` |
+| `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md` | `.github/` (GitHub shows them from there) |
+| `docs/ai/BRANCHING.md`, `docs/ai/TOOLS.md` | rules now in `docs/ai/WORKFLOW.md` (new) and `docs/ai/CODEMAP.md`; the branch archive tables are `docs/archive/BRANCHING.md` |
+| (none) | new `docs/ai/WHERE.md` (the full "what goes where" table, out of `AGENTS.md`), `testsuite/Build.tests/check_ai_docs.py` (fixed list of documentation files, CI workflow "Docs check") |
 | (none) | new `.fortlsrc`: configuration of the Fortran language server `fortls` (go-to-definition, references, hover in VS Code's Modern Fortran extension and other editors) |
 
 Scripts that call any of the old paths must be changed (except the program links, which still work).

@@ -1,0 +1,23 @@
+name: "Docs check"
+
+# Runs on every push, also on a push that changes only documentation (which does not start "Tests").
+on:
+  push:
+    branches:
+      - '**'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ai_docs:
+    name: Fixed list of documentation files, links, size of AGENTS.md
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: check_ai_docs.py (fix a failure by putting the text into an existing file)
+        run: python3 testsuite/Build.tests/check_ai_docs.py .
+      - name: agent_guard.py selftest (the hook of the AI tools)
+        run: python3 tools/hooks/agent_guard.py --selftest

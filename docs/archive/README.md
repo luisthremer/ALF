@@ -151,3 +151,25 @@ These 18 remote branches were ancestors of the tip or had all their changes in t
 - `INTEL_BATCHED.md`: tag `prod/2026-11-15-smuc-L36-intel-batched`, commit `d1060305b7926c506c1b3a21afe6bf9dde30414c`.
 - Space-time defect analysis and the Max_SAC bootstrap (`Analysis/ana_localtau_mod.F90`, not in the tip): tag `stp/max-sac-bootstrapping`, commit `efb4cc8a0e42de0c7e84c4af2e3e39e9df59afe9` (identical to `archive/PP-Upgrades_and_Max-Sac-Bootstrapping`).
 - `BACKUP/*` tags (local backups of worktrees): see `docs/ai/BRANCHING.md`.
+
+## Raw data and one-off scripts removed from `docs/` (issue #81, #187, 2026-12-16)
+
+Annotated tag `archive/docs-raw-results` holds the whole `docs/` tree as it was before the raw data was removed (local tag until the owner agrees to push it). Restore a file with `git show archive/docs-raw-results:<path>`. Removed from the tree, all under `docs/`:
+
+- `ai/phase2/campaign/tol/` and `campaign/tol_rule*.py` (tolerance campaign data and its checker); the rule text keeps the numbers
+- `ai/phase2/p25_runs/` and `p26_runs/` (all `*.tsv`, `*.txt`, `*.py`, `*.sh`: the GPU feature harness and its results), `ai/phase2/t5/`
+- `ai/phase2/intel/ctest_94/` (ctest logs of jobs 574229, 574256, 574230)
+- `ai/phase2/cgalf_t6_raw.txt`, `mac_blas_bench.py`, `mac1_zgeqr2_repro.f90`, `p2_11/parameters_kondo_L16_ltau0.txt`
+- `ai/readability/rg95/*.log`, `*_probe.txt`, `*_rlimit_as.txt` (release-gate round logs)
+- `benchmarks/sng1/*.csv`, `benchmarks/sng2/results.csv`, `benchmarks/warp_baseline/results/` (`*.log`, `*.jsonl`, `*_timing.txt`), `harness_max/timing_all.txt`, `harness_max/slots_job.txt`
+
+The result tables and READMEs next to them stay and quote the numbers.
+
+## Finished reports and process notes moved to `docs/archive/reports/` (issue #81, 2026-12-16)
+
+Read-only records of finished tasks, moved with their folder layout under `docs/archive/reports/phase2/` (from `docs/ai/phase2/`) and `docs/archive/reports/readability/` (from `docs/ai/readability/`). Their own links were not rewritten, so some point to places that no longer exist; use `git log --follow` or the tag.
+
+- phase2: `P2_4_GPU_PLAN`, `P2_4_step2_amd_verification`, `P2_11_HANDOFF`, `P2_11_REPORT`, `P2_13_PLAN`, `P2_13_REPORT`, `T1_stab_results`, `T4_production_guards`, `T5_tracked_phase`, `T12_WALKER_GPU`, `TAU1_SPEED`, `CPU_QR_PREPIVOT`, `CPU_S1_tracked_phase`, `MAC_ACCELERATE`, `MAC_METAL_NOTE`, `RD_2026-12-01_RESULTS`, `GPU_TOLERANCE_RULE` (older copy of `docs/gpu-tolerance-rule.md`), `intel/RESULTS`, `nvidia/RESULTS`, `p25_runs/PHYSICS_CHECK_GLOBAL_MOVE`, `p26_runs/README`, `p26_runs/tempering/README`, `p2_11/KONDO_GPU_ANALYSIS`, `campaign/README`.
+- readability (spec #2 and its ticket notes): `SPEC`, `GRILL_NOTES`, `GPU_DESIGN_PRINCIPLES_RESEARCH`, `CI_TICKET`, `ENV_INVENTORY`, `notes/{IMPLEMENTER_BRIEF,SLOT_TICKET_BRIEF,STATE,STATE_LOG_2026-12-05,TICKET_SESSION,main-program,build-subfolders,lib-layout,prog-layout,observables}`.
+- `manager/`: the former owner inbox (`IDEAS`, `QUESTIONS`, `README`).
+- `benchmarks/sng2/ANSWER_FAKHER.txt` (mail answer, a summary of `docs/benchmarks/sng2/README.md`): `docs/archive/reports/benchmarks/sng2/`.
