@@ -46,7 +46,9 @@ jobs:
       - name: Install doxygen and graphviz
         run: sudo apt-get update && sudo apt-get install -y doxygen graphviz
       - name: Run Doxygen
-        run: doxygen tools/doxygen/Doxyfile
+        run: |
+          mkdir -p build/doxygen
+          doxygen tools/doxygen/Doxyfile
       - name: Upload Doxygen HTML artifact
         uses: actions/upload-artifact@v4
         with:

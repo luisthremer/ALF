@@ -84,6 +84,7 @@ You can find [here](https://alf.physik.uni-wuerzburg.de/doxygen/) Doxygen format
 To build it yourself (needs `doxygen` and `graphviz`), run from the ALF root directory:
 
 ```bash
+mkdir -p build/doxygen
 doxygen tools/doxygen/Doxyfile     # configuration in tools/doxygen/, output in build/doxygen/html/index.html
 ```
 
