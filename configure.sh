@@ -716,7 +716,7 @@ check_python || return 1
 PROGRAMMCONFIGURATION="$STABCONFIGURATION $PROGRAMMCONFIGURATION"
 
 Libs="$ALF_DIR/Libraries"
-ALF_INC="-I${Libs}/Modules -I${Libs}/accelerate"   # accelerate: omp_capabilities.inc (ticket #35)
+ALF_INC="-I${ALF_DIR}/build/mod/lib -I${Libs}/accelerate"   # .mod files of Libraries (issue #304); accelerate: omp_capabilities.inc (ticket #35)
 # build output (issue #304): archives and shared libraries of Libraries/ in build/lib/
 ALF_LIBDIR="$ALF_DIR/build/lib"
 ALF_LIB="${ALF_LIBDIR}/modules_90.a ${LIB_BLAS_LAPACK} ${ALF_LIBDIR}/libqrref.a"

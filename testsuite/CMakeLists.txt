@@ -30,7 +30,7 @@ endif()
 get_filename_component(ALF_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/.." ABSOLUTE)
 set(ALF_PROG_OBJ_DIR "${ALF_ROOT}/build/obj/prog")
 set(ALF_PROG_MOD_DIR "${ALF_ROOT}/build/mod/prog")
-set(ALF_LIB_MOD_DIR "${ALF_ROOT}/Libraries/Modules")
+set(ALF_LIB_MOD_DIR "${ALF_ROOT}/build/mod/lib")
 set(ALF_ANA_OBJ_DIR "${ALF_ROOT}/build/obj/analysis")
 set(ALF_ANA_MOD_DIR "${ALF_ROOT}/build/mod/analysis")
 # ALF_PROG_OBJECTS: every Prog object except main.o, from the object list (OBJS) of the dependency file that Prog/Makefile

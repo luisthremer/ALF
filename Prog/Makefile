@@ -38,7 +38,7 @@ BUILD := ../build
 OBJDIR := $(BUILD)/obj/prog
 MODDIR := $(BUILD)/mod/prog
 GENDIR := $(BUILD)/gen
-LIBMODDIR := ../Libraries/Modules
+LIBMODDIR := $(BUILD)/mod/lib
 MODFLAGS = $(ALF_MODDIR_FLAG) $(MODDIR) -I$(MODDIR) -I$(GENDIR)
 # parse_ham.py imports parse_ham_mod.py: no __pycache__ in Prog/
 PARSE_HAM := PYTHONDONTWRITEBYTECODE=1 ./parse_ham.py
