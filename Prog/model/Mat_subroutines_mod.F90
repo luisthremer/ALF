@@ -995,7 +995,9 @@ subroutine ZDSLSYMM(side, uplo, N, M1, M2, A, P, Mat)
         COMPLEX (KIND=KIND(0.D0)), INTENT(INOUT), DIMENSION(M1,M2) :: Mat
         INTEGER                  , INTENT(IN)   , DIMENSION(N)   :: P
 
-        REAL (KIND=KIND(0.D0)), DIMENSION(:,:), ALLOCATABLE :: WORK
+        ! the matrix A of the small cases (2 <= N <= 8), filled to the full matrix; of fixed size, so that a call
+        ! allocates nothing: the checkerboard decomposition calls this routine per bond and multiplication (#331)
+        REAL (KIND=KIND(0.D0)) :: WORK(8,8)
         REAL (KIND=KIND(0.D0)), DIMENSION(:), ALLOCATABLE :: RWORK ! required for the ZLACRM calls
         COMPLEX (KIND=KIND(0.D0)), DIMENSION(:,:), ALLOCATABLE :: WORK2, WORKCMPLX
         Complex (Kind = Kind(0.D0)) :: alpha, beta, Z(8)
@@ -1037,8 +1039,7 @@ subroutine ZDSLSYMM(side, uplo, N, M1, M2, A, P, Mat)
               DIMLIST(NUMBLOCKS)=L
           ENDIF
         ELSEIF(N>1) THEN
-          ALLOCATE(WORK(N,N))
-          CALL DLACPY(uplo, N, N, A(1,1), N, WORK(1,1), N)
+          CALL DLACPY(uplo, N, N, A(1,1), N, WORK(1,1), 8)
           ! Fill the rest of WORK (thereby ignoring uplo)
           IF(uplo=='U' .or. uplo=='u') THEN
             DO L=1,N
@@ -1090,7 +1091,6 @@ subroutine ZDSLSYMM(side, uplo, N, M1, M2, A, P, Mat)
               Mat(P(1),I)=WORK(1,1)*Z(1)+WORK(1,2)*Z(2)
               Mat(P(2),I)=WORK(2,1)*Z(1)+WORK(2,2)*Z(2)
             ENDDO
-            DEALLOCATE(WORK)
           CASE (3)
             ! perform inplace matmult
 !             L=M2/2
@@ -1116,7 +1116,6 @@ subroutine ZDSLSYMM(side, uplo, N, M1, M2, A, P, Mat)
               Mat(P(2),I)=WORK(2,1)*Z(1)+WORK(2,2)*Z(2)+WORK(2,3)*Z(3)
               Mat(P(3),I)=WORK(3,1)*Z(1)+WORK(3,2)*Z(2)+WORK(3,3)*Z(3)
             ENDDO
-            DEALLOCATE(WORK)
           CASE (4)
             ! perform inplace matmult
             DO I=1,M2
@@ -1129,7 +1128,6 @@ subroutine ZDSLSYMM(side, uplo, N, M1, M2, A, P, Mat)
               Mat(P(3),I)=WORK(3,1)*Z(1)+WORK(3,2)*Z(2)+WORK(3,3)*Z(3)+WORK(3,4)*Z(4)
               Mat(P(4),I)=WORK(4,1)*Z(1)+WORK(4,2)*Z(2)+WORK(4,3)*Z(3)+WORK(4,4)*Z(4)
             ENDDO
-            DEALLOCATE(WORK)
           CASE (5)
             ! perform inplace matmult
             DO I=1,M2
@@ -1144,7 +1142,6 @@ subroutine ZDSLSYMM(side, uplo, N, M1, M2, A, P, Mat)
               Mat(P(4),I)=WORK(4,1)*Z(1)+WORK(4,2)*Z(2)+WORK(4,3)*Z(3)+WORK(4,4)*Z(4)+WORK(4,5)*Z(5)
               Mat(P(5),I)=WORK(5,1)*Z(1)+WORK(5,2)*Z(2)+WORK(5,3)*Z(3)+WORK(5,4)*Z(4)+WORK(5,5)*Z(5)
             ENDDO
-            DEALLOCATE(WORK)
           CASE (6)
             ! perform inplace matmult
             DO I=1,M2
@@ -1167,7 +1164,6 @@ subroutine ZDSLSYMM(side, uplo, N, M1, M2, A, P, Mat)
               Mat(P(6),I)=WORK(6,1)*Z(1)+WORK(6,2)*Z(2)+WORK(6,3)*Z(3)&
                 &+WORK(6,4)*Z(4)+WORK(6,5)*Z(5)+WORK(6,6)*Z(6)
             ENDDO
-            DEALLOCATE(WORK)
           CASE (7)
             ! perform inplace matmult
             DO I=1,M2
@@ -1193,7 +1189,6 @@ subroutine ZDSLSYMM(side, uplo, N, M1, M2, A, P, Mat)
               Mat(P(7),I)=WORK(7,1)*Z(1)+WORK(7,2)*Z(2)+WORK(7,3)*Z(3)&
                 &+WORK(7,4)*Z(4)+WORK(7,5)*Z(5)+WORK(7,6)*Z(6)+WORK(7,7)*Z(7)
             ENDDO
-            DEALLOCATE(WORK)
           CASE (8)
             ! perform inplace matmult
             DO I=1,M2
@@ -1222,7 +1217,6 @@ subroutine ZDSLSYMM(side, uplo, N, M1, M2, A, P, Mat)
               Mat(P(8),I)=WORK(8,1)*Z(1)+WORK(8,2)*Z(2)+WORK(8,3)*Z(3)+WORK(8,4)*Z(4)&
                 &+WORK(8,5)*Z(5)+WORK(8,6)*Z(6)+WORK(8,7)*Z(7)+WORK(8,8)*Z(8)
             ENDDO
-            DEALLOCATE(WORK)
           CASE DEFAULT
             ! allocate memory and copy blocks of Mat to work
             ALLOCATE(WORKCMPLX(N,M2))
@@ -1270,7 +1264,6 @@ subroutine ZDSLSYMM(side, uplo, N, M1, M2, A, P, Mat)
               Mat(I,P(1))=WORK(1,1)*Z(1)+WORK(2,1)*Z(2)
               Mat(I,P(2))=WORK(1,2)*Z(1)+WORK(2,2)*Z(2)
             ENDDO
-            DEALLOCATE(WORK)
           CASE (3)
             ! perform inplace matmult
             DO I=1,M1
@@ -1281,7 +1274,6 @@ subroutine ZDSLSYMM(side, uplo, N, M1, M2, A, P, Mat)
               Mat(I,P(2))=WORK(1,2)*Z(1)+WORK(2,2)*Z(2)+WORK(3,2)*Z(3)
               Mat(I,P(3))=WORK(1,3)*Z(1)+WORK(2,3)*Z(2)+WORK(3,3)*Z(3)
             ENDDO
-            DEALLOCATE(WORK)
           CASE (4)
             ! perform inplace matmult
             DO I=1,M1
@@ -1294,7 +1286,6 @@ subroutine ZDSLSYMM(side, uplo, N, M1, M2, A, P, Mat)
               Mat(I,P(3))=WORK(1,3)*Z(1)+WORK(2,3)*Z(2)+WORK(3,3)*Z(3)+WORK(4,3)*Z(4)
               Mat(I,P(4))=WORK(1,4)*Z(1)+WORK(2,4)*Z(2)+WORK(3,4)*Z(3)+WORK(4,4)*Z(4)
             ENDDO
-            DEALLOCATE(WORK)
           CASE (5)
             ! perform inplace matmult
             DO I=1,M1
@@ -1309,7 +1300,6 @@ subroutine ZDSLSYMM(side, uplo, N, M1, M2, A, P, Mat)
               Mat(I,P(4))=WORK(1,4)*Z(1)+WORK(2,4)*Z(2)+WORK(3,4)*Z(3)+WORK(4,4)*Z(4)+WORK(5,4)*Z(5)
               Mat(I,P(5))=WORK(1,5)*Z(1)+WORK(2,5)*Z(2)+WORK(3,5)*Z(3)+WORK(4,5)*Z(4)+WORK(5,5)*Z(5)
             ENDDO
-            DEALLOCATE(WORK)
           CASE (6)
             ! perform inplace matmult
             DO I=1,M1
@@ -1332,7 +1322,6 @@ subroutine ZDSLSYMM(side, uplo, N, M1, M2, A, P, Mat)
               Mat(I,P(6))=WORK(1,6)*Z(1)+WORK(2,6)*Z(2)+WORK(3,6)*Z(3)&
                 &+WORK(4,6)*Z(4)+WORK(5,6)*Z(5)+WORK(6,6)*Z(6)
             ENDDO
-            DEALLOCATE(WORK)
           CASE (7)
             ! perform inplace matmult
             DO I=1,M1
@@ -1358,7 +1347,6 @@ subroutine ZDSLSYMM(side, uplo, N, M1, M2, A, P, Mat)
               Mat(I,P(7))=WORK(1,7)*Z(1)+WORK(2,7)*Z(2)+WORK(3,7)*Z(3)&
                 &+WORK(4,7)*Z(4)+WORK(5,7)*Z(5)+WORK(6,7)*Z(6)+WORK(7,7)*Z(7)
             ENDDO
-            DEALLOCATE(WORK)
           CASE (8)
             ! perform inplace matmult
             DO I=1,M1
@@ -1387,7 +1375,6 @@ subroutine ZDSLSYMM(side, uplo, N, M1, M2, A, P, Mat)
               Mat(I,P(8))=WORK(1,8)*Z(1)+WORK(2,8)*Z(2)+WORK(3,8)*Z(3)+WORK(4,8)*Z(4)&
                 &+WORK(5,8)*Z(5)+WORK(6,8)*Z(6)+WORK(7,8)*Z(7)+WORK(8,8)*Z(8)
             ENDDO
-            DEALLOCATE(WORK)
           CASE DEFAULT
             ! allocate memory and copy blocks of Mat to work
             ALLOCATE(WORKCMPLX(M1,N))
