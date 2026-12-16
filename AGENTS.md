@@ -1,156 +1,98 @@
-# AGENTS.md — rules for AI agents working on ALF (branch `Code-modularity` and its children)
+# AGENTS.md: rules for working on ALF
 
-Read this file first. It says what goes where and how to work. Details are linked, so you do not
-need to read the whole code base.
+The one instruction file for AI agents (Codex reads it directly, Claude Code through `.claude/CLAUDE.md`) and a short
+guide for people. It holds current rules only: no status, no history. Details are in the linked files; read the one
+your task needs, not all of them.
 
-**Supported AI agents:** Claude Code and Codex. This file is the one set of instructions for both (Codex reads it
-directly, Claude Code through `.claude/CLAUDE.md`); prompts are in `.agents/prompts/`; overview in
-[`.agents/README.md`](.agents/README.md).
+**Integration branch:** `Code-modularity-GPU-luis` on the fork `luisthremer/ALF`.
 
-> **Rule for branch `Code-modularity-GPU-luis` (owner, 2026-12-05):** this branch is **never merged into any other
-> branch** (`Code-modularity`, `-CPU`, `-GPU` or any other) until the owner explicitly says so. Ticket branches may
-> branch off it and merge back into it; nothing leaves it. It carries the readability project: spec
-> luisthremer/ALF#2, tickets #4–#33, design in `GLOSSARY.md`, `docs/adr/`, `docs/ai/DESIGN_PRINCIPLES.md`.
+## Never
+
+- Never push to `ALF-QMC/ALF` (upstream). Check `git remote get-url --push <remote>` before a push.
+- Never merge the integration branch into another branch; work branches off it and merges back into it.
+- Never delete or move a file that also exists on upstream `master` (`git cat-file -e origin/master:<path>`) without the
+  maintainer's OK for that file.
+- Never edit a decision record in `docs/adr/`; a changed decision is a new record. Never delete a row of
+  `docs/KNOWN_ISSUES.md`.
+- Never add a documentation file or a status file. Put the text into an existing file (list in
+  `testsuite/Build.tests/check_ai_docs.py`, checked by CI); replace an outdated rule instead of adding one next to it.
+
+## Read what you need
 
 | You need | Read |
 |---|---|
-| What the current phase is, what the owner wants | [`docs/ai/phase2/OWNER_BRIEF.md`](docs/ai/phase2/OWNER_BRIEF.md), [`docs/ai/phase2/ROADMAP.md`](docs/ai/phase2/ROADMAP.md) |
-| Which module does what, call graph, where data lives | [`docs/ai/CODEMAP.md`](docs/ai/CODEMAP.md) |
-| How to branch, commit and merge | [`docs/ai/BRANCHING.md`](docs/ai/BRANCHING.md) |
-| Slots, device variants, backends, device memory (the accelerate layer) | [`docs/ai/codemap/accelerate.md`](docs/ai/codemap/accelerate.md) |
-| Build commands, tests, CI jobs | [`docs/ai/codemap/build.md`](docs/ai/codemap/build.md) |
-| Tools that help you navigate the code | [`docs/ai/TOOLS.md`](docs/ai/TOOLS.md) |
-| Known bugs and their status | [`KNOWN_ISSUES.md`](KNOWN_ISSUES.md) — read before working on stabilisation, CGR or large N |
-| Why the code looks like this | origin ALF-QMC/ALF PRs #656 (Phases 0–5) and #657 (Phase 6): `gh pr view 656 -R ALF-QMC/ALF` |
+| How work is organised: issues, handoff, long jobs, several agents, branches, commits, bug classes | [`docs/ai/WORKFLOW.md`](docs/ai/WORKFLOW.md) |
+| The full table of what goes where | [`docs/ai/WHERE.md`](docs/ai/WHERE.md) |
+| The design and its rules; why the code looks like this | [`docs/ai/DESIGN.md`](docs/ai/DESIGN.md), [`docs/adr/`](docs/adr/) |
+| What ALF is, the folders, which module does what, call graph | [`docs/ai/CODEMAP.md`](docs/ai/CODEMAP.md) |
+| Slots, device variants, backends, device memory | [`docs/ai/codemap/accelerate.md`](docs/ai/codemap/accelerate.md) |
+| Build options, tests, CI jobs, the "bitwise identical" check | [`docs/ai/codemap/build.md`](docs/ai/codemap/build.md) |
+| The words (use them as defined) | [`docs/GLOSSARY.md`](docs/GLOSSARY.md) |
+| Known bugs and limits: read before stabilisation, the Green function, large systems, the device path | [`docs/KNOWN_ISSUES.md`](docs/KNOWN_ISSUES.md) |
+| Style of new Fortran code | [`docs/CODING_CONVENTIONS.md`](docs/CODING_CONVENTIONS.md) |
+| Trying a speed-up (a new slot variant); ideas for speed | [`docs/ai/EXPERIMENT_PROTOCOL.md`](docs/ai/EXPERIMENT_PROTOCOL.md), [`docs/ai/OPTIMIZATION.md`](docs/ai/OPTIMIZATION.md) |
 
-## Working mode
+## Before you change anything
 
-- **Planning:** ponytail off. **Coding:** use the `ponytail` skill; a subagent that writes code
-  uses it at level `lite` (owner rule, 2026-11-25).
-- Every change that goes into `Code-modularity` is written on a feature branch and merged from there
-  ([`docs/ai/BRANCHING.md`](docs/ai/BRANCHING.md)); there is no canvas branch (owner, 2026-12-05). Never commit
-  work-in-progress to `Code-modularity`.
-- Never push to origin (ALF-QMC/ALF). The working remote is the fork (`luisthremer/ALF`).
-- **CI usage** (owner, 2026-11-30; most wall-clock time was CI queueing):
-  - CI (`Tests`, docs) runs on pushes to `cm/feat/*` and the three lines only, not on `cm/dev/*`.
-  - Run the checks of "Checks before you say done" locally (melmac) before you push; push a feature branch when a step is
-    finished, not every intermediate commit (each push cancels and restarts a ~60 min run).
-  - Commits that change only docs, results or job scripts (no `Prog/`, `Libraries/`, `Analysis/`, `testsuite/`,
-    build files or workflows) carry `[skip ci]` in the subject. Merge gate: green CI on the last commit that changed
-    code, and the manager checks that every later commit is docs/results only.
-- **KNOWN_ISSUES.md is a record** (owner, 2026-11-30): never delete a row or a section. A fixed issue keeps its row
-  with status `fixed in <feature> (<commit>)`; the Index lists open rows first, fixed rows below; a detail section
-  gets "(fixed in …)" in its heading.
-- **Upstream** (owner, 2026-11-30): for every bug, check whether it is also on ALF-QMC/ALF `master`. If yes, the
-  manager files an issue there (AI-authored note first: written by Claude, not reviewed by the account owner); workers
-  only draft the text. Never push to origin.
-- **Reporting to the manager** (owner, 2026-12-01, to save usage): send the manager exactly one message at the end
-  of a task with SendMessage: "ready <task no.>", "partial <task no.>" or "blocked: <why>". Put the details (results,
-  timings, tests run and not run, review verdict, CI run id) in `docs/ai/phase2/<task>_REPORT.md` on your branch and
-  name the commit in the message. No interim status messages; ask the owner directly in your session for decisions.
-- Report what you ran and what you did not run. "Bitwise identical" is claimed only after the
-  check in [`docs/ai/codemap/build.md`](docs/ai/codemap/build.md) §2 (or the script it names).
-- **Bugs found along the way** (owner rule, 2026-11-26): classify every bug at once and record it in
-  [`KNOWN_ISSUES.md`](KNOWN_ISSUES.md) with class and status (open / fixed in <merge>) before anything else.
-  - **A** — silently wrong results in the code path being worked on or in a configuration used in production
-    (the run ends normally but the numbers are wrong, or a guard that hides such failures): interrupt the current
-    step, write the entry, warn the production users (the session or card that runs production) at once, fix it as
-    its own small feature branch, merge, return to the step.
-  - **B** — a real bug outside the current code path (wrong results or crashes elsewhere, hangs, wrong measurements
-    of features nobody uses now): entry + one line on the whiteboard card; fixed in one batch feature after each
-    phase merge.
-  - **C** — cosmetic or theoretical (messages, limits far beyond any size we run, small inefficiencies): entry
-    only; fixed when that code is touched anyway.
-  - Limits: one interruption at a time (an A found during an A fix comes next, no stack); at most two unmerged
-    feature branches (the current step plus one A fix); unsure between A and B -> ask the owner, treat it as B
-    meanwhile.
-    While CI runs on a feature branch, the next one may already be prepared (owner, 2026-11-26); merges stay one
-    after another.
-- **Status and ideas** (owner rule, 2026-11-26) live in [`docs/ai/manager/`](docs/ai/manager/) (`IDEAS.md`,
-  `QUESTIONS.md`; public, owner's OK 2026-11-26; until then the private repo `luisthremer/alf-ops`). Commit them
-  directly (they are not code: no feature branch) with `[skip ci]` in the subject:
-  - The owner's progress page https://claude.ai/artifact/PmMk2VMb8iUzXtnEYUcHc3 is the only status page and the one list of all ideas, plans,
-    tasks and bugs (owner, 2026-11-29; replaces the old `STATUS.md` and `.handoff/REGISTER.md`). Only the manager
-    writes it. Decisions that block the work are also sent through the calendar-invite channel.
-  - `docs/ai/manager/IDEAS.md` is the owner's inbox: read it at the start of a session, after every merge or finished
-    step, and at least every two hours of work (e.g. while waiting for CI) (owner, 2026-11-26: "make sure the inbox
-    is checked from time to time");
-    triage each new line (fits a phase or CG-ALF idea -> add it there with a link; new research question -> own entry
-    with what would decide it; unclear -> question under "Waiting for you"), then append "-> taken: <where> (<date>)".
-    Never edit or delete the owner's lines. Ideas sent in the chat go there too unless the owner writes "urgent".
+- Find the file through the README of its folder (`Prog/`, `Libraries/`: one line per file); `grep -rn "subroutine <Name>"`
+  finds a routine.
+- Read the decision record that covers the area and the `KNOWN_ISSUES` rows that name it.
+- Use the glossary words: "host variant", not "fallback" or "CPU path"; "walker", not "chain"; "slot" and "variant".
+- Work test-first. Expected values come from an independent source (exact result, analytic limit, the host variant),
+  never from the code under test.
+- Work that outlives one session lives in an issue and a branch, with a handoff comment (`docs/ai/WORKFLOW.md`).
 
-## What goes where
+## Where things go (short; full table in `docs/ai/WHERE.md`)
 
-| Kind of code | Place | Rule |
-|---|---|---|
-| Orchestration of a run | `Prog/main.F90` | Bin, sweep and walker loops with every algorithm call (ADR 0008). Calls only: no logic, no new state, no `#if` (guarded calls go through the one-line wrappers of `Prog/montecarlo/qmc_hooks_mod.F90`). |
-| Start and end of a run | `Prog/init/qmc_init_mod.F90` | `QMC_init`, `QMC_finalize`: MPI, RUNNING lock, parameter-set groups, info file names, the set-up calls in order; all clean-up. |
-| One-time setup, info file | `Prog/init/qmc_setup_mod.F90` | `Setup_model`, `Setup_fields`, `Setup_update_schemes`, `Write_info_*`. |
-| Per-walker state (G, UDV stacks, phase) | `Prog/montecarlo/qmc_walker_mod.F90` (`qmc_walker_t`) | Large arrays are allocated once per run in `Walker_alloc`, not per call. Every algorithm step takes a walker group (`walker_group_size` in the acceleration file, default 1; a single walker is a group of one) and loops over it with `Walker_select`/`Walker_release`. With `N_walkers > 1`, `Walker_activate`/`Walker_deactivate` swap the walker's fields (`nsigma%f`) and RNG state in and out; new per-chain module state must be added there (engine.md §5). |
-| Sweeps | `Prog/montecarlo/sweep/qmc_sweep_mod.F90` | `Sweep_up`, `Sweep_down`. |
-| Langevin / HMC / global MALA steps | `Prog/montecarlo/qmc_driver_mod.F90` | |
-| Propagation of G through a slice, local updates | `Prog/montecarlo/propagation/Wrapgr_mod.F90` (`WRAPGRUP`, `WRAPGRDO`) | Local update: `Upgrade2` (`upgrade_mod`, the decision, once) through the slot local_update (`Local_wrap`/`_ratio`/`_accept`/`_flush`, key `Sequential_scheme`): variant standard in `upgrade_mod`, delayed/submatrix/auto in `lowrank_update_mod`. |
-| Stabilisation point | `Stabilise` in `Prog/montecarlo/stabilisation/stabilisation_mod.F90` (dispatcher and slot) | The scheme (`stab_scheme` in the acceleration file, one sub-folder each, today `householder_qr/`) offers variants with `Stab_variant_add`; the precision guard runs in the dispatcher after every variant. A scheme names the STAB storage layouts it supports; a mismatch stops the run. |
-| Run-time parameters (`&VAR_QMC`, `&VAR_TEMP`) | `Prog/init/QMC_runtime_var_mod.F90` | Declaration, namelist, default, broadcast, `get_`/`set_` pair, `public`; also `Prog/init/default_parameters_generic.py`. Settings are locked after `check_update_schemes_compatibility`. What is simulated only (ADR 0004). |
-| Acceleration settings (how a run is computed: update scheme, `N_delay`, later every variant choice) | `Libraries/accelerate/config/accel_config_mod.F90`, file named by `Accel_file` in `&VAR_QMC` | Declare next to the variant's code (`Accel_declare_*`, called from `Setup_accel`), read with `Accel_get_*`; never a new `&VAR_QMC` key or environment variable for a speed setting. CI: `check_accel_settings.py`; tests `testsuite/Accel.tests/`. Machine files `Scripts_and_Parameters_files/Accel_<machine>`. |
-| Debug switches (fault injection, self-tests, traces, profiling, replay) | `Libraries/accelerate/config/debug_config_mod.F90`, file named by `Debug_file` in `&VAR_QMC`, debug build only (`configure.sh ... DEBUG`) | Add the name to its tables and to `Scripts_and_Parameters_files/Debug_default`; read with `Debug_get/Debug_is`; never an environment variable. A debug build says so in red; any other build stops on a `Debug_file`. Tests that need it are skipped in other builds; CI job `debug_build`. |
-| Model state (`Ndim`, `N_FL`, `Op_V`, `Op_T`, `WF_*`, …) | `Prog/model/Hamiltonian_main_mod.F90` | `PUBLIC, PROTECTED`: only Hamiltonian submodules write it. Tests use `Set_model_for_testing` + `Setup_flavor_map`. |
-| Program variant for `ALF_GPU` (device set-up, device variants offered, walkers in and out of the device) | `Prog/montecarlo/device_path_mod.F90` | The one program-variant module for the device path (ADR 0007); the other device modules (`gpu_*_mod`, `*_device_mod`) are whole-file device code, the same for every GPU build (no technology switch: kernel table, capability macros, `Accel_limit`). It stops on `walker_group_size > 1` (`Device_setup`). `ALF_GPU` is tested nowhere else in `Prog/` (CI `check_vendor_names.py`, list `DEVICE_MODULES`); `main.F90` reaches it through `qmc_hooks_mod.F90`. There is no `Prog/gpu` folder: a device variant sits next to the host code of its slot (see each README). |
-| Synchronisation of host and device around a host-only step | slot `walker_sync`, `Prog/montecarlo/slot_walker_sync_mod.F90` | Ops `Walker_to_host`/`Walker_to_device`, the host sweep (`host_sweep`) and the points before a host reader of G (`sync_g`, `SYNC_G_*`); host variant = no copies. A new host-only step calls these ops, never a copy of its own. |
-| Vendor code (CUDA, HIP, SYCL, oneMKL kernels, vendor libraries) | `Libraries/accelerate/backends/<technology>/` | Vendor, machine or library names, technology/compiler `#if` and `use` of a vendor module only there. CI `testsuite/Build.tests/check_vendor_names.py`: the ALLOW list (three compiler work-arounds, each with reason and version) may only shrink, never grow. A backend's own form of a device kernel goes into the kernel table (`Libraries/accelerate/accel_kernels_mod.F90`, `Backend_start`; `Libraries/accelerate/README.md`), a compiler capability into `Libraries/accelerate/omp_capabilities.inc`, a backend limit into `Accel_declare_limit`; never an `#if` on the technology in `Prog/`. GPU code names no model (`check_gpu_model_free.py`). |
-| A new slot variant (trying a speed-up) | In the module of the code it wraps, status `ACCEL_EXPERIMENTAL` | Follow [`docs/ai/EXPERIMENT_PROTOCOL.md`](docs/ai/EXPERIMENT_PROTOCOL.md): declaration, test against the host (S3, S4, replay S2), measurement, machine file, failed attempt into `docs/ai/OPTIMIZATION.md`. |
-| A model | `Prog/Hamiltonians/Hamiltonian_<Name>_smod.F90` + `Prog/Hamiltonians.list` | Copy `Hamiltonian_##NAME##_smod.F90`. See [`codemap/model.md`](docs/ai/codemap/model.md) §2. |
-| MPI communication | `Libraries/parallel/comm_mod.F90` (shared memory: `mpi_shared_mem_mod_v2.F90`) | Use `is_root`, `comm_rank/size`, `comm_reduce_*`, `comm_bcast`, `comm_send/recv`, `mpi_enabled`; add an overload there if a type is missing. No `#if` on MPI, no `use mpi`, no `MPI_` call in `Prog/` (ctest `platform-blocks`; the tempering exchange step in `Global_mod` is the exception until #11). |
-| HDF5 | `Libraries/io/io_adapter_mod.F90` | Observable bins, field configuration, model parameters: every HDF5 call is made here (no-op without HDF5); callers branch on `hdf5_enabled`. No `#if` on HDF5, no `use hdf5` in `Prog/`. |
-| BLAS / LAPACK | `Libraries/linalg/linalg_mod.F90` (`la_z*`) | No direct `call zgemm(...)` in `Prog/` (CI fails). Add a wrapper there if one is missing. Its device variant goes into the backend's `Libraries/accelerate/backends/<technology>/accel_backend_<technology>_mod.F90` (installed by `Accel_init`), never as an `#if` in `linalg/` (CI fails). |
-| Device arrays and host/device copies (GPU path) | `Libraries/accelerate/device_memory_mod.F90` | Declare the array there with a `Dev_map_<group>` / `Dev_unmap_<group>` pair; copy only with `Sync_to_device` / `Sync_to_host` (`_r`, `_i`) and a name that says why; never `!$omp target update` / `target enter/exit data` in `Prog/` (KNOWN_ISSUES G14). CI: `check_device_memory.py`; replay test: bytes per sweep must not grow beyond `testsuite/GPU.tests/sync_bytes.json`. |
-| Errors | `runtime_error_mod`: `Terminate_on_error(ERROR_*, __FILE__, __LINE__)` | No `STOP` / `ERROR STOP` (CI fails). |
-| A new core source file | The role folder under `Prog/` (`init`, `montecarlo/...`, `model`, `observables`, `debug`; each has a README with one line per file) + the bare file name in `SRCS` of `Prog/Makefile` | Dependencies are generated by `gen_deps.py`; file names stay unique across the tree; `Prog/Hamiltonians/` stays where it is. Add the README line. |
-| A new library source file | `Libraries/<role>/` (`common`, `parallel`, `io`, `lattice`, `linalg`, `accelerate/config`, `accelerate/backends/<technology>`) + `SRCS` in `Libraries/Modules/Makefile` | Direction `common <- linalg <- accelerate`; vendor files only under `accelerate/backends/`; one README line per file (`Libraries/README.md`). CI: `check_library_layers.py`. |
-| Unit tests | `testsuite/<Area>.tests/`, registered in `testsuite/CMakeLists.txt` | Every new routine with logic gets a test; tests must build in all STAB/LOG and MPI variants. |
-| User-visible changes | `CHANGELOG.md` | Only backward-incompatible changes and critical bugs. |
-| Algorithms | `Documentation/*.tex` | `sampling.tex` Alg. 1 names the file of each QMC step. |
+| Kind of code | Place |
+|---|---|
+| The Monte Carlo loop | `Prog/main.F90`: calls only, no logic, no new state, no `#if` (guarded calls go through `Prog/montecarlo/qmc_hooks_mod.F90`) |
+| A run-time parameter (what is simulated) | `Prog/init/QMC_runtime_var_mod.F90` and `Prog/init/default_parameters_generic.py` |
+| A speed setting (how it is computed) | declared next to its variant (`Accel_declare_*`), read with `Accel_get_*`; never a `&VAR_QMC` key or an environment variable |
+| A debug switch | `Libraries/accelerate/config/debug_config_mod.F90` and `Scripts_and_Parameters_files/Debug_default` |
+| A model | `Prog/Hamiltonians/Hamiltonian_<Name>_smod.F90` and a line in `Prog/Hamiltonians.list`; model state is written only by Hamiltonian submodules |
+| A device variant | next to the host code of its slot; vendor code only in `Libraries/accelerate/backends/<technology>/` |
+| Device arrays and copies | `Libraries/accelerate/device_memory_mod.F90`; never `!$omp target update` or `enter/exit data` in `Prog/` |
+| BLAS/LAPACK, MPI, HDF5 | `linalg_mod` (`la_z*`), `comm_mod`, `io_adapter_mod`; add a wrapper there if one is missing |
+| A new source file | the role folder, the file name in `SRCS` of `Prog/Makefile` or `Libraries/Modules/Makefile`, one line in the folder's README |
+| A test | `testsuite/<Area>.tests/`, registered in its CMake file; it builds in every STAB, LOG and MPI variant |
+| A user-visible, incompatible change or a critical bug | `CHANGELOG.md` |
 
-## Code rules (all checked by CI or by review)
+## Code rules (checked by CI or review)
 
-1. Every `USE` in `Prog/` (outside `Prog/Hamiltonians/`) has an `ONLY:` list. Exceptions: `mpi`,
-   `hdf5`, `h5lt`, `alf_hdf5`.
-2. No implicit `SAVE`: never initialise a local variable in its declaration. Use `parameter` or an
-   assignment.
-3. No `STOP`; use `Terminate_on_error`.
-4. BLAS/LAPACK only through `linalg_mod`; MPI only through `comm_mod`; HDF5 only through `io_adapter_mod`.
-5. Do not change the interfaces of existing routines, the Hamiltonians, the input files or the
-   output unless that is the task. A refactor must leave results bitwise identical; a new feature
-   must leave the default path bitwise identical.
-6. Keep the style of the file you edit (Fortran 2008, free form, `Kind=Kind(0.d0)`, `Implicit none`).
-7. Doxygen header on every new module and public routine (`!> @brief`, `!> @details`).
-
-## Commits
-
-- One task per commit. Subject: `<area>: <new state>`, no period (e.g.
-  `lowrank: delayed scheme behind Sequential_scheme`). Inside a numbered plan: `<step>: <area>: …`.
-- Body: what moved where, why, why results can or cannot change, which test covers it, and what
-  was left alone. End with the verification line ("Bitwise identical to Code-modularity." or the
-  measured agreement) and the `Co-Authored-By` trailer.
+1. Every `USE` in `Prog/` outside `Prog/Hamiltonians/` has an `ONLY:` list (exceptions: `mpi`, `hdf5`, `h5lt`, `alf_hdf5`).
+2. No implicit `SAVE`: never initialise a local variable in its declaration.
+3. No `STOP` or `ERROR STOP`: `Terminate_on_error(ERROR_*, __FILE__, __LINE__)`.
+4. BLAS/LAPACK only through `linalg_mod`, MPI only through `comm_mod`, HDF5 only through `io_adapter_mod`.
+5. No vendor, machine or model name in general code; `#if` only in the module its class allows (ADR 0007), none in
+   `main.F90`.
+6. Do not change interfaces of existing routines, the Hamiltonians, input files or output unless that is the task. A
+   refactor leaves results bitwise identical; a new feature leaves the default path bitwise identical.
+7. Keep the style of the file you edit (Fortran 2008, free form, `Implicit none`, `Kind=Kind(0.d0)`); new code follows
+   `docs/CODING_CONVENTIONS.md`.
+8. A Doxygen header (`!> @brief`, `!> @details`) and the licence header (`tools/license_header.py add <file>`) on every
+   new module; a Doxygen header on every new public routine.
 
 ## Checks before you say "done"
 
 ```bash
 source configure.sh GNU noMPI NO-INTERACTIVE && make -j8 all
-mkdir -p testsuite/tests && cd testsuite/tests && cmake .. && make -j8 && ctest -j6
+mkdir -p testsuite/tests && cd testsuite/tests && cmake .. && make -j8 && ctest -j6      # same shell as configure.sh
 ```
-Repeat with `MPI` (and `Tempering`/`PP` when MPI code changed). A change in the device path also runs `GPU=host` (with
-`OMP_NUM_THREADS=1`; steps in `docs/ai/codemap/build.md` §2 and `docs/ai/readability/DEVICE_GATE_REPLAY.md`).
-The structure checks are scripts in `testsuite/Build.tests/`; run them from the repo root (CI steps of job `report_use_only`): `check_library_layers.py`, `check_accel_settings.py`, `check_env_reads.py`, `check_device_memory.py`,
-`check_target_reduction.py`, `check_target_collapse.py`, `check_gpu_model_free.py`, `check_vendor_names.py` ; `main_calls_only.py`, `platform_blocks.py`, `variant_blocks.py` are ctest tests.
-CI job `strict_s1` compares with the parent commit under strict flags; it prints `DIFF info` on a merge commit when the info
-file gained lines (slot additions), which is not a change of numbers. Run the three convention checks of
-`.github/workflows/tests.yml` (job `report_use_only`, `report_save_state`) locally or wait for CI.
+
+- Repeat with `MPI` (and `Tempering`, `PP` when MPI code changed), with `STAB3` and `LOG` when stabilisation changed, and
+  with `GPU=host` (`OMP_NUM_THREADS=1`) when the device path changed. A `DEBUG` build runs the fault and replay tests.
+  `make clean` when you switch options.
+- From the repository root: `tools/lint_new_code.sh`, and `python3 testsuite/Build.tests/check_<name>.py .` for
+  `ai_docs`, `library_layers`, `accel_settings`, `env_reads`, `device_memory`, `target_reduction`, `target_collapse`,
+  `gpu_model_free`, `vendor_names`.
+- A host change: output bit for bit the same as before (procedure in `docs/ai/codemap/build.md` §2). A device change:
+  the variant against the host variant, and the replay test on a real device.
+- Report what you ran, with numbers, and what you did not run. A failed statistical check is investigated, not re-run
+  until it passes.
 
 ## Agent skills
 
-- **Issue tracker:** issues live in GitHub Issues on luisthremer/ALF, managed with the `gh` CLI. See
-  `docs/agents/issue-tracker.md`.
-- **Triage labels:** the five default labels (needs-triage, needs-info, ready-for-agent, ready-for-human, wontfix). See
-  `docs/agents/triage-labels.md`.
-- **Domain docs:** single-context: root `GLOSSARY.md` + `docs/adr/`. See `docs/agents/domain.md`.
+- The set-up of both tools, the shared skills and the prompts: [`.agents/README.md`](.agents/README.md).
+- Issue tracker: GitHub Issues on `luisthremer/ALF` with `gh` (`docs/agents/issue-tracker.md`); triage labels
+  (`docs/agents/triage-labels.md`); domain documents are `docs/GLOSSARY.md` and `docs/adr/` (`docs/agents/domain.md`).

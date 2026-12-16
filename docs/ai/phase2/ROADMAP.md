@@ -1,7 +1,7 @@
 # GPU Development Phase 2 — roadmap
 
 Source: the owner's brief [`OWNER_BRIEF.md`](OWNER_BRIEF.md) (2026-11-25). Every phase ends with a
-merge that follows [`../BRANCHING.md`](../BRANCHING.md) (dev branch → clean canvas branch →
+merge that follows [`../BRANCHING.md`](../../archive/BRANCHING.md) (dev branch → clean canvas branch →
 merge, CI green, archive tags). Every line of code follows the Code-modularity rules in
 [`../../../AGENTS.md`](../../../AGENTS.md).
 

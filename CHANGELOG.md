@@ -15,6 +15,11 @@ Branch `cm/dev/root-cleanup` (root cleanup; HDF5 and license files: separate ent
 | `release_tools/` (`warp_release.py` and its self-test, ctest `warp-release-selftest`) | removed: the release is cleaned up by hand |
 | `CLAUDE.md` | `.claude/CLAUDE.md` (imports `AGENTS.md`); its "Agent skills" section moved into `AGENTS.md`; new `.codex/config.toml`, `.agents/` (prompts, overview) |
 | `CITATION` | removed: section "Citing ALF" in `README.md` and `CITATION.cff` (now also with the journal of the 2.0 paper and the ALF 1.0 paper) |
+| `ai/` (three files) | removed: `ai/DESIGN.md` and `docs/ai/DESIGN_PRINCIPLES.md` are one file `docs/ai/DESIGN.md`; the repository map is in `docs/ai/CODEMAP.md`; the rules are in `AGENTS.md` |
+| `GLOSSARY.md`, `KNOWN_ISSUES.md`, `CODING_CONVENTIONS.md` | `docs/` |
+| `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md` | `.github/` (GitHub shows them from there) |
+| `docs/ai/BRANCHING.md`, `docs/ai/TOOLS.md` | rules now in `docs/ai/WORKFLOW.md` (new) and `docs/ai/CODEMAP.md`; the branch archive tables are `docs/archive/BRANCHING.md` |
+| (none) | new `docs/ai/WHERE.md` (the full "what goes where" table, out of `AGENTS.md`), `testsuite/Build.tests/check_ai_docs.py` (fixed list of documentation files, CI workflow "Docs check") |
 | (none) | new `.fortlsrc`: configuration of the Fortran language server `fortls` (go-to-definition, references, hover in VS Code's Modern Fortran extension and other editors) |
 
 Scripts that call any of the old paths must be changed (except the program links, which still work).

@@ -4,7 +4,7 @@ The one list of optimisation ideas, merged 2026-12-05 from:
 [GRILL_NOTES.md](readability/GRILL_NOTES.md) (GN),
 [GPU_DESIGN_PRINCIPLES_RESEARCH.md](readability/GPU_DESIGN_PRINCIPLES_RESEARCH.md) (RES),
 [CG_ALF_PLAN.md](phase2/CG_ALF_PLAN.md) (CG), [ROADMAP.md](phase2/ROADMAP.md) (RM), [LEVERAGES.md](LEVERAGES.md) (LEV),
-[docs/ai/manager/IDEAS.md](manager/IDEAS.md) (IDEAS), [KNOWN_ISSUES.md](../../KNOWN_ISSUES.md) (KI, performance items
+[docs/ai/manager/IDEAS.md](manager/IDEAS.md) (IDEAS), [KNOWN_ISSUES.md](../KNOWN_ISSUES.md) (KI, performance items
 only), and the owner's progress page (PAGE, <https://claude.ai/artifact/PmMk2VMb8iUzXtnEYUcHc3>; read through its
 database, Kanban cards up to 2026-12-03; cards are cited by their key). From now on new optimisation ideas go here
 (GN Q41).
@@ -25,8 +25,8 @@ of one GPU node over one CPU node.
 **L3.1 Acceleration profile: one place for all tuning.** Every acceleration parameter, including the update variant
 (standard/delayed/submatrix) and N_delay, goes into one optional F90 namelist; precedence parameters > profile > default;
 a "GPU INFO" box in the info file lists each parameter and its source. Unknown name, set but unused by the chosen variant,
-unused anywhere, or out of range: error at start-up. Today the knobs sit in the parameters file, ~25 env variables and
-hard-coded constants. Status: settled design, not built.
+unused anywhere, or out of range: error at start-up. Status: built (the acceleration file, `Accel_file` in `&VAR_QMC`, ADR 0004; the box in the info file is the
+"GPU INFO" box); no environment variable is read any more (CI `check_env_reads.py`).
 Sources: [GN Q17, Q18, Q28, facts "where vendor and tuning live"](readability/GRILL_NOTES.md).
 
 **L3.2 Tuner `alf_tune` (strategy debatable later).** Owner 2026-12-05: conditional search space (categorical choice first,
@@ -112,7 +112,7 @@ SYCL Graph / persistent kernels; fused hopping wrap per slice; `ALF_GPU_HOPD` de
 Hubbard sweep, est. 10-15 %. Caveats: oneMKL calls cannot be recorded in a SYCL graph; graphs pay only if reused many times;
 KI QCF4: `ALF_GPU_HOPD=1` may not take effect. Status: closed in #113, not a bug (with Checkerboard F the dense product is the same
 ZGEMM as the per-group path; with Checkerboard T `gpu_hopd` changes the bits). Sources: [CG I6](phase2/CG_ALF_PLAN.md),
-[RES P6](readability/GPU_DESIGN_PRINCIPLES_RESEARCH.md), PAGE G11, PK-I6, [KI QCF4](../../KNOWN_ISSUES.md).
+[RES P6](readability/GPU_DESIGN_PRINCIPLES_RESEARCH.md), PAGE G11, PK-I6, [KI QCF4](../KNOWN_ISSUES.md).
 
 **L2.5 Asynchronous slots: async/fused/prefetch as a general backend (P2.24).** Slots launch into one in-order queue per walker;
 the host waits only at decisions (OpenMP/SYCL/oneMKL share it via `interop`; check whether Intel orders OpenMP target regions
@@ -175,7 +175,7 @@ per application L = 56 13.6 -> 2.1 ms; per sweep 1.15-1.3x; bitwise identical co
 
 **L2.16 OpenMP over columns in `Op_exp` (start-up).** A large dense non-diagonal operator (Jakob's pin) took ~13 min at every
 start at L = 56; now ~20 s, bit-identical. Also upstream. Status: measured, on an R&D branch, not on the lines yet. Sources:
-[LEV 18](LEVERAGES.md), [KI QCF2](../../KNOWN_ISSUES.md).
+[LEV 18](LEVERAGES.md), [KI QCF2](../KNOWN_ISSUES.md).
 
 **L2.17 Device observables with the one-slice pin.** Device `SpinZ_localtau` and the time-dependent Symm half step remove
 188.5 s/sweep of host observables at L = 28. Status: measured, not merged. Sources: [LEV 17](LEVERAGES.md),
@@ -244,7 +244,7 @@ costly. Status: open. Sources: [GN Q31](readability/GRILL_NOTES.md),
 H100 (T1): decompose -16 % (L = 24) / -26 % (L = 32) at the same Precision Green, but only 1-3 % of a sweep. Must come after scale
 separation (it squares the condition number). R&D on the Max 1550: CholeskyQR2 (`ALFRD_CHOLQR=1`) and shifted CholeskyQR3 with an
 own device Cholesky (oneMKL potrf is host-assisted). Status: measured, parked (PK-I11); R&D running. Sources:
-[CG I11](phase2/CG_ALF_PLAN.md), [LEV 5](LEVERAGES.md), [IDEAS 2026-11-26, 2026-12-01](manager/IDEAS.md), [KI QCF3](../../KNOWN_ISSUES.md), PAGE T1, PK-I11.
+[CG I11](phase2/CG_ALF_PLAN.md), [LEV 5](LEVERAGES.md), [IDEAS 2026-11-26, 2026-12-01](manager/IDEAS.md), [KI QCF3](../KNOWN_ISSUES.md), PAGE T1, PK-I11.
 
 **L1.8 Randomized column-pivoted QR (RandLAPACK).** Pivots from a small random sketch, then an unpivoted blocked QR: QRCP quality at
 about plain QR cost; may remove the G7 sensitivity. First a library check (license, interface, GPU; benchmarks arXiv:2507.00976),
@@ -280,7 +280,7 @@ Risks: Mz = .T.-type decoupling (judge by error per GPU second), maybe smaller N
   12x12 4.5 -> 2.7 s (1.7x). Done. [LEV 2](LEVERAGES.md), [RM P2.2](phase2/ROADMAP.md).
 - **Determinant phase without LU (S1)**: H100 L = 32 -12.6 %; CPU 1-5 %; Max 1550 L = 24 -5 %; tracked = LU within 8.1e-15 on 62 cases.
   Done. [LEV 3](LEVERAGES.md), [CG E4](phase2/CG_ALF_PLAN.md#7-results), PAGE T5.
-- **Fast `Op_V_is_symmetric`** (T3): hours at large N -> < 1 s. Done. [LEV 1](LEVERAGES.md), [KI P1](../../KNOWN_ISSUES.md).
+- **Fast `Op_V_is_symmetric`** (T3): hours at large N -> < 1 s. Done. [LEV 1](LEVERAGES.md), [KI P1](../KNOWN_ISSUES.md).
 - **`Lowrank_cross_slice`** (T6): sound, but not faster on the CPU (on/off 1.015 at L = 16); not ported to the GPU. Rejected.
   [CG T6](phase2/CG_ALF_PLAN.md#7-results), PAGE DR-T6.
 - **QR_PREPIVOT v2/v3 on the CPU**: study flags only, no speed gain. Done. [RM CPU queue 6](phase2/ROADMAP.md), PAGE 6.
