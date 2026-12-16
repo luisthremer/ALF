@@ -184,7 +184,7 @@ module upgrade_mod
         toggle = .false.
         ranf_val = ranf_wrap()
         if (replay_mode /= 0) call Replay_decision(REPLAY_LOCAL, Weight, ranf_val)
-        if ( Weight > ranf_val )  Then
+        if ( Weight < ranf_val )  Then
            toggle = .true.
            If ( str_to_upper(mode) == "FINAL"  )  Phase = Phase * Ratiotot/sqrt(Ratiotot*conjg(Ratiotot))
            ! Update G and flip the field (the variant of the slot)
