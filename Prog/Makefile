@@ -71,9 +71,7 @@ DEPSGEN := ./gen_deps.py
 HAM_LIST_D := $(wildcard Hamiltonians.list.d/*)
 # the sources of the registered models
 HAM_SRCS := $(shell $(PARSE_HAM) --print_src_list)
-# a model outside Prog/ (registered with a path that is absolute or starts with ..): make finds its source through
-# VPATH, its object is $(OBJDIR)/<file name>.o (gen_deps.py)
-VPATH += $(sort $(dir $(filter ../% /%,$(HAM_SRCS))))
+# gen_deps.py emits a per-file vpath for each external model with a flat object name.
 
 all: program
 
@@ -115,7 +113,9 @@ endif
 $(OBJS): $(wildcard $(LIBMODDIR)/*.mod)
 $(BINDIR)/ALF.out: $(wildcard $(BUILD)/lib/modules_90.a $(BUILD)/lib/libqrref.a)
 
-OHAM := $(addprefix $(OBJDIR)/,$(shell $(PARSE_HAM) --print_obj_list 2>/dev/null))
+# gen_deps.py builds OBJS from SRCS and HAM_SRCS. Keep its exact model object paths,
+# including the flat names for absolute and parent-relative sources.
+OHAM := $(filter-out $(addprefix $(OBJDIR)/,$(SRCS:.F90=.o)),$(OBJS))
 
 $(OBJDIR)/Hamiltonian_main_mod.o: $(GENDIR)/Hamiltonians_interface.h $(GENDIR)/Hamiltonians_case.h
 

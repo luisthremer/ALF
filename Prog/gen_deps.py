@@ -17,7 +17,8 @@ so a source can sit in any sub-folder. The emitted object names stay as given (f
 the source through VPATH. A name that is found twice, or not at all, is an error.
 
 With --objdir <dir> every object name gets the prefix "<dir>/" (e.g. "--objdir '$(OBJDIR)'": the Makefile
-sets the folder of the objects, issue #304); without it the names are as given.
+sets the folder of the objects, issue #304). External sources get a flat object name and a per-file vpath
+ahead of VPATH. Without --objdir the names are as given.
 
 Notes:
 - Ignores "module procedure", "end module", and "submodule" statements.
@@ -154,13 +155,15 @@ def main(argv: List[str]) -> int:
         print("Usage: gen_deps.py [--search <dir>] [--objdir <dir>] <file1.F90> [file2.F90 ...]", file=sys.stderr)
         return 1
 
+    def external(src: str) -> bool:
+        return os.path.isabs(src) or os.path.normpath(src).startswith("..")
+
     def obj(src: str) -> str:
         if not objdir:
             return to_obj(src)
-        # a source outside the tree (a model registered with a path that is absolute or starts with ..) gets its object
-        # in the object folder itself: joined as it is, the path would leave the folder
-        inside = not os.path.isabs(src) and not os.path.normpath(src).startswith("..")
-        return objdir.rstrip("/") + "/" + (to_obj(src) if inside else os.path.basename(to_obj(src)))
+        # An external path would take the object outside objdir.
+        return objdir.rstrip("/") + "/" + to_obj(os.path.basename(src) if external(src) else src)
+
     # Accept both .F90 and .o paths; normalize to .F90 for scanning
     srcs = list(dict.fromkeys(to_src(a) for a in args))
     paths = find_sources(srcs, root) if root else {}
@@ -172,6 +175,17 @@ def main(argv: List[str]) -> int:
 
     # OBJS: object files corresponding to the given sources
     objs = [obj(s) for s in srcs]
+    if objdir:
+        owners = {}
+        for src, target in zip(srcs, objs):
+            if target in owners:
+                print(f"gen_deps.py: {owners[target]} and {src} both produce {target}", file=sys.stderr)
+                return 1
+            owners[target] = src
+            if external(src):
+                # Search this folder before general VPATH for this file only. A bundled model
+                # with the same basename must not replace the registered source.
+                print(f"vpath {os.path.basename(src)} {os.path.dirname(src)}")
     print(fmt_make_var("OBJS", objs))
     print()
 
