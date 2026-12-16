@@ -1,0 +1,6 @@
+# Codex project settings for ALF (read by Codex only when the project is trusted).
+#
+# Codex reads the shared instructions for all AI agents from AGENTS.md in the repository root by itself; do not copy
+# them here. Prompts for agents, reviews and other tasks: .agents/prompts/. Overview of the AI set-up: .agents/README.md.
+#
+# AGENTS.md must stay below the size Codex loads (project_doc_max_bytes, default 32 KiB; AGENTS.md is about 19 KB).

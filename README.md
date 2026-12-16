@@ -191,6 +191,8 @@ cat Ener_scalJ
 
 **LICENSES**, **LICENSE** The license texts (see LICENSE below).
 
+**AGENTS.md**, **.agents**, **.claude**, **.codex** Instructions and prompts for the supported AI coding agents, Claude Code and Codex (see `.agents/README.md`).
+
 
 ## TESTING
 

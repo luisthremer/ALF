@@ -3,6 +3,10 @@
 Read this file first. It says what goes where and how to work. Details are linked, so you do not
 need to read the whole code base.
 
+**Supported AI agents:** Claude Code and Codex. This file is the one set of instructions for both (Codex reads it
+directly, Claude Code through `.claude/CLAUDE.md`); prompts are in `.agents/prompts/`; overview in
+[`.agents/README.md`](.agents/README.md).
+
 > **Rule for branch `Code-modularity-GPU-luis` (owner, 2026-12-05):** this branch is **never merged into any other
 > branch** (`Code-modularity`, `-CPU`, `-GPU` or any other) until the owner explicitly says so. Ticket branches may
 > branch off it and merge back into it; nothing leaves it. It carries the readability project: spec
@@ -142,3 +146,11 @@ The structure checks are scripts in `testsuite/Build.tests/`; run them from the 
 CI job `strict_s1` compares with the parent commit under strict flags; it prints `DIFF info` on a merge commit when the info
 file gained lines (slot additions), which is not a change of numbers. Run the three convention checks of
 `.github/workflows/tests.yml` (job `report_use_only`, `report_save_state`) locally or wait for CI.
+
+## Agent skills
+
+- **Issue tracker:** issues live in GitHub Issues on luisthremer/ALF, managed with the `gh` CLI. See
+  `docs/agents/issue-tracker.md`.
+- **Triage labels:** the five default labels (needs-triage, needs-info, ready-for-agent, ready-for-human, wontfix). See
+  `docs/agents/triage-labels.md`.
+- **Domain docs:** single-context: root `GLOSSARY.md` + `docs/adr/`. See `docs/agents/domain.md`.

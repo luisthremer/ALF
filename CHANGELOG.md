@@ -13,6 +13,7 @@ Branch `cm/dev/root-cleanup` (root cleanup; HDF5 and license files: separate ent
 | `manager_tools/` | removed: the owner's `IDEAS.md` and `QUESTIONS.md` are in `docs/ai/manager/`; the network-graph tool and `sync.sh` are gone |
 | `files_for_arxiv2.sh`, `release_tools/lint_new_code.sh` | `tools/` |
 | `release_tools/` (`warp_release.py` and its self-test, ctest `warp-release-selftest`) | removed: the release is cleaned up by hand |
+| `CLAUDE.md` | `.claude/CLAUDE.md` (imports `AGENTS.md`); its "Agent skills" section moved into `AGENTS.md`; new `.codex/config.toml`, `.agents/` (prompts, overview) |
 | `CITATION` | removed: section "Citing ALF" in `README.md` and `CITATION.cff` (now also with the journal of the 2.0 paper and the ALF 1.0 paper) |
 
 Scripts that call any of the old paths must be changed (except the program links, which still work).

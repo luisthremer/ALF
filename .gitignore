@@ -29,3 +29,5 @@ Prog/.parse_parameters
 .DS_Store
 Prog/.alf_gpu_stamp
 fortitude.toml
+# Claude Code: personal settings stay local
+.claude/settings.local.json

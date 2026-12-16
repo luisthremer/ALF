@@ -5,6 +5,10 @@ This document serves to describe the processes that outline our interaction with
 We gladly accept patches for bugfixes, portability enhancements or new features! Remember to check our [README](README.md) and [ROADMAP](docs/archive/ROADMAP.md) (archived).
 Fortran code follows [CODING_CONVENTIONS](CODING_CONVENTIONS.md); CI enforces only the tier-1 subset, on new code only.
 
+## AI coding agents
+Claude Code and Codex are supported explicitly. Both follow the same instructions in [AGENTS.md](AGENTS.md); the set-up
+(`.claude/`, `.codex/`, prompts in `.agents/prompts/`) is described in [.agents/README.md](.agents/README.md).
+
 ## Becoming a Core Developer
 Someone who is already a core developer needs to create a public issue on our gitlab
 that describes who you are and why you can contribute to the ALF Project in the long run.

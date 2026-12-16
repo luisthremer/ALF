@@ -38,7 +38,7 @@ Fork `Code-modularity` = origin `Code-modularity_Phase6` (`af22b976`), a fast-fo
 `Code-modularity`. Fork `master` = origin `master`.
 
 ## P2.1 — Knowledge files for AI sessions (done 2026-11-25, merge `c771d98a`)
-`AGENTS.md`, `CLAUDE.md`, `docs/ai/CODEMAP.md`, `docs/ai/BRANCHING.md`, this folder.
+`AGENTS.md`, `.claude/CLAUDE.md`, `docs/ai/CODEMAP.md`, `docs/ai/BRANCHING.md`, this folder.
 Feature name `ai-docs`. Done when merged into `Code-modularity` via `cm/feat/ai-docs`.
 
 ## P2.2 — Delayed and submatrix updates, native (done: merged 2026-11-25, `2bb0258a`; step 2 "fastest" merged 2026-11-26, `eaf94e27`)
