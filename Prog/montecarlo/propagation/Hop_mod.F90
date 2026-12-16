@@ -62,6 +62,20 @@
       Type(DynamicMatrixArray), private, allocatable :: ExpOpT_vec(:) ! for now we have for simplicity for each flavour a vector
       Integer, private, save ::  Ncheck
 
+      !> The bonds of one flavour as flat tables, for the multiplications with all bonds in one call (Hop_fused_setup).
+      Type, private :: Fused_bonds
+         Logical :: fused                              !< every element of the flavour is a real two-site bond: the tables are used
+         Integer :: nb                                 !< number of bonds that are applied (g*g > Zero), in the order of ExpOpT_vec
+         Integer, allocatable :: P(:,:)                !< (2, nb) the two sites of a bond
+         Real (Kind=Kind(0.d0)), allocatable :: W(:,:,:), Winv(:,:,:)   !< (2, 2, nb) the array WORK of ZDSLSYMM for mat, invmat
+         Real (Kind=Kind(0.d0)), allocatable :: Whalf(:,:,:), Winvhalf(:,:,:)   !< the same for mat_1D2, invmat_1D2
+         Integer :: nblk                               !< number of blocks: runs of consecutive bonds that share no site
+         Integer, allocatable :: blo(:), bhi(:)        !< (nblk) first and last bond of a block
+      end type Fused_bonds
+      Type(Fused_bonds), private, allocatable :: Fused(:)   ! one per flavour, set by Hop_mod_init
+
+      Private :: Hop_fused_setup, Hop_fused_left, Hop_fused_right, Hop_fused_symm
+
       Contains
 
 !--------------------------------------------------------------------
@@ -131,14 +145,267 @@
 
           allocate(ExpOpT_vec(N_FL))
 
+          allocate(Fused(N_FL))
           do nf = 1,N_FL
              call ExpOpT_vec(nf)%init()
              do nc = 1,Ncheck
                 call OpT_postprocess(ExpOpT_vec(nf), Op_T(nc, nf))
              enddo
+             call Hop_fused_setup(Fused(nf), ExpOpT_vec(nf), Ncheck)
           enddo
 
         end subroutine Hop_mod_init
+
+!--------------------------------------------------------------------
+!> @brief
+!> Builds the flat tables of the bonds of one flavour for the multiplications with all bonds in one call.
+!> @details
+!> A checkerboard hopping is a long list of two-site bonds. One call per bond (RealExpOpT_lmult and the others, each a
+!> call of ZDSLSYMM) pays for every bond a type-bound call, an allocation and the copy of the 2 x 2 matrix; and a
+!> multiplication from the left runs for every bond through two rows of a matrix that is stored by columns. If every
+!> element of the flavour is a RealExpOpT on two sites, Hop_mod_mmthr, _mmthr_m1, _mmthl, _mmthl_m1 and _mmthlc
+!> therefore use these tables: the sites and, for mat and invmat, the array WORK exactly as ZDSLSYMM('.', 'U', 2, ...)
+!> forms it (the upper triangle, WORK(2,1) = WORK(1,2)), of the bonds that the element routines apply
+!> (g*g > Zero), in the order of ExpOpT_vec. The result is bit for bit that of the calls per bond: the same expression
+!> for every matrix element, the bonds in the same order (test 84-hop-checkerboard). One limit: a compiler that fuses
+!> a*b + c*d into a multiply-add chooses per routine which product it fuses; such a build can differ from the calls per
+!> bond in the last bit (docs/adr/0009-correctness-host-bitwise-devices-replay.md, amendment).
+!> Hop_mod_Symm uses the tables of mat_1D2 and invmat_1D2 and the blocks (Hop_fused_symm).
+!> Every other flavour (an element that is complex, time dependent or not on two sites, or a bond whose two sites are
+!> the same) keeps the calls per element.
+!> @param[out] tab  the tables; tab%fused = .false. if the flavour keeps the calls per element
+!> @param[in]  vec  the elements of the flavour
+!> @param[in]  n    number of elements
+!--------------------------------------------------------------------
+        subroutine Hop_fused_setup(tab, vec, n)
+          Implicit none
+          Type(Fused_bonds), intent(out) :: tab
+          Type(DynamicMatrixArray), intent(in) :: vec
+          Integer, intent(in) :: n
+
+          Integer :: nc, pass, nb
+          Integer, allocatable :: block_of(:)
+          class(ContainerElementBase), pointer :: dummy
+
+          tab%fused = .true.
+          tab%nb = 0
+          tab%nblk = 0
+          do pass = 1, 2          ! 1: all real two-site bonds? how many are applied?  2: fill the tables
+             If (pass == 2) then
+                allocate(tab%P(2, tab%nb), tab%W(2, 2, tab%nb), tab%Winv(2, 2, tab%nb))
+                allocate(tab%Whalf(2, 2, tab%nb), tab%Winvhalf(2, 2, tab%nb))
+                tab%nb = 0
+             endif
+             do nc = 1, n
+                dummy => vec%at(nc)
+                select type (dummy)
+                type is (RealExpOpT)
+                   If (dummy%Ndim_hop /= 2) then
+                      tab%fused = .false.
+                   elseif (dummy%P(1) == dummy%P(2)) then
+                      tab%fused = .false.
+                   elseif ( dummy%g*dummy%g > dummy%Zero ) then
+                      tab%nb = tab%nb + 1
+                      If (pass == 2) then
+                         tab%P(:, tab%nb) = dummy%P
+                         tab%W   (1, 1, tab%nb) = dummy%mat(1, 1)
+                         tab%W   (1, 2, tab%nb) = dummy%mat(1, 2)
+                         tab%W   (2, 1, tab%nb) = dummy%mat(1, 2)
+                         tab%W   (2, 2, tab%nb) = dummy%mat(2, 2)
+                         tab%Winv(1, 1, tab%nb) = dummy%invmat(1, 1)
+                         tab%Winv(1, 2, tab%nb) = dummy%invmat(1, 2)
+                         tab%Winv(2, 1, tab%nb) = dummy%invmat(1, 2)
+                         tab%Winv(2, 2, tab%nb) = dummy%invmat(2, 2)
+                         tab%Whalf   (1, 1, tab%nb) = dummy%mat_1D2(1, 1)
+                         tab%Whalf   (1, 2, tab%nb) = dummy%mat_1D2(1, 2)
+                         tab%Whalf   (2, 1, tab%nb) = dummy%mat_1D2(1, 2)
+                         tab%Whalf   (2, 2, tab%nb) = dummy%mat_1D2(2, 2)
+                         tab%Winvhalf(1, 1, tab%nb) = dummy%invmat_1D2(1, 1)
+                         tab%Winvhalf(1, 2, tab%nb) = dummy%invmat_1D2(1, 2)
+                         tab%Winvhalf(2, 1, tab%nb) = dummy%invmat_1D2(1, 2)
+                         tab%Winvhalf(2, 2, tab%nb) = dummy%invmat_1D2(2, 2)
+                      endif
+                   endif
+                class default
+                   tab%fused = .false.
+                end select
+             enddo
+             If (.not. tab%fused) then
+                tab%nb = 0
+                return
+             endif
+          enddo
+
+          ! The blocks: a bond opens a new block if one of its sites is already on a bond of the current block.
+          allocate(tab%blo(tab%nb), tab%bhi(tab%nb))
+          If (tab%nb == 0) return
+          allocate(block_of(maxval(tab%P)))
+          block_of = 0
+          do nb = 1, tab%nb
+             If (tab%nblk == 0 .or. block_of(tab%P(1, nb)) == tab%nblk .or. block_of(tab%P(2, nb)) == tab%nblk) then
+                tab%nblk = tab%nblk + 1
+                tab%blo(tab%nblk) = nb
+             endif
+             tab%bhi(tab%nblk) = nb
+             block_of(tab%P(:, nb)) = tab%nblk
+          enddo
+          deallocate(block_of)
+        end subroutine Hop_fused_setup
+
+!--------------------------------------------------------------------
+!> @brief
+!> Mat = B Mat for the bonds n0, n0+nstep, ..., n1 of the tables (the first one is applied first), all in one call.
+!> @details
+!> The columns of Mat are the outer loop: a bond changes only the two elements Mat(P(1,n),I), Mat(P(2,n),I) of column I,
+!> so every element sees the same bonds in the same order as with one call of ZDSLSYMM('L', ...) per bond, and the
+!> statements are those of its case N = 2. A column stays in the cache while all bonds run over it. Two columns are
+!> taken per pass over the bonds (they share the look-up of the sites and of the 2 x 2 matrix: measured a tenth less time
+!> than one column per pass); they do not touch each other.
+!> @param[inout] Mat  M1 x M2
+!> @param[in] nb, P, W  the tables of Hop_fused_setup (W for mat, Winv for invmat)
+!--------------------------------------------------------------------
+        Subroutine Hop_fused_left(Mat, M1, M2, nb, P, W, n0, n1, nstep)
+          Implicit none
+          Integer, intent(in) :: M1, M2, nb, n0, n1, nstep
+          Complex (Kind=Kind(0.d0)), intent(inout) :: Mat(M1, M2)
+          Integer, intent(in) :: P(2, nb)
+          Real (Kind=Kind(0.d0)), intent(in) :: W(2, 2, nb)
+
+          Complex (Kind=Kind(0.d0)) :: Z(4)
+          Integer :: I, n, P1, P2
+
+          Do I = 1, M2 - 1, 2
+             Do n = n0, n1, nstep
+                P1 = P(1,n)
+                P2 = P(2,n)
+                Z(1) = Mat(P1, I)
+                Z(2) = Mat(P2, I)
+                Z(3) = Mat(P1, I+1)
+                Z(4) = Mat(P2, I+1)
+                Mat(P1, I)   = W(1,1,n)*Z(1) + W(1,2,n)*Z(2)
+                Mat(P2, I)   = W(2,1,n)*Z(1) + W(2,2,n)*Z(2)
+                Mat(P1, I+1) = W(1,1,n)*Z(3) + W(1,2,n)*Z(4)
+                Mat(P2, I+1) = W(2,1,n)*Z(3) + W(2,2,n)*Z(4)
+             Enddo
+          Enddo
+          If (Mod(M2, 2) == 1) then       ! the last column of an odd number
+             Do n = n0, n1, nstep
+                Z(1) = Mat(P(1,n), M2)
+                Z(2) = Mat(P(2,n), M2)
+                Mat(P(1,n), M2) = W(1,1,n)*Z(1) + W(1,2,n)*Z(2)
+                Mat(P(2,n), M2) = W(2,1,n)*Z(1) + W(2,2,n)*Z(2)
+             Enddo
+          endif
+        end Subroutine Hop_fused_left
+
+!--------------------------------------------------------------------
+!> @brief
+!> Mat = Mat B for the bonds n0, n0+nstep, ..., n1 of the tables (the first one is applied first), all in one call.
+!> @details
+!> Bond after bond the two columns of its sites, with the statements of the case N = 2 of ZDSLSYMM('R', ...).
+!> @param[inout] Mat  M1 x M2
+!> @param[in] nb, P, W  the tables of Hop_fused_setup (W for mat, Winv for invmat)
+!--------------------------------------------------------------------
+        Subroutine Hop_fused_right(Mat, M1, M2, nb, P, W, n0, n1, nstep)
+          Implicit none
+          Integer, intent(in) :: M1, M2, nb, n0, n1, nstep
+          Complex (Kind=Kind(0.d0)), intent(inout) :: Mat(M1, M2)
+          Integer, intent(in) :: P(2, nb)
+          Real (Kind=Kind(0.d0)), intent(in) :: W(2, 2, nb)
+
+          Complex (Kind=Kind(0.d0)) :: Z(2)
+          Integer :: I, n
+
+          Do n = n0, n1, nstep
+             Do I = 1, M1
+                Z(1) = Mat(I, P(1,n))
+                Z(2) = Mat(I, P(2,n))
+                Mat(I, P(1,n)) = W(1,1,n)*Z(1) + W(2,1,n)*Z(2)
+                Mat(I, P(2,n)) = W(1,2,n)*Z(1) + W(2,2,n)*Z(2)
+             Enddo
+          Enddo
+        end Subroutine Hop_fused_right
+
+!--------------------------------------------------------------------
+!> @brief
+!> Mat = B_1 ... B_nb Mat C_nb ... C_1: for the bonds nb, ..., 1 the half step from the left (WL), then the inverse half step
+!> from the right (WR), as Hop_mod_Symm does with one call of adjointaction per bond; all bonds in one call.
+!> @details
+!> The left and the right multiplication alternate per bond, and they do not commute bit for bit, so the bonds cannot be
+!> taken column by column as in Hop_fused_left. But the bonds of a block share no site (Hop_fused_setup; for a
+!> checkerboard a block is a family). Within a block the right multiplication of bond m changes only the two columns of its
+!> sites, and no other right multiplication of the block touches them. The left multiplications act on every column by
+!> itself. So within a block every column sees the same steps in the same order if it is taken alone: the two columns of
+!> bond m get the left multiplications of the bonds hi..m of the block, then the right multiplication of bond m (the
+!> statements of ZDSLSYMM('R', ...), N = 2), then the left multiplications of the bonds m-1..lo; a column that is on no bond
+!> of the block gets the left multiplications hi..lo. The statements of the left multiplication are those of
+!> ZDSLSYMM('L', ...), N = 2. Bit for bit the result of the calls per bond (test 84-hop-checkerboard), with the columns
+!> in the cache while the bonds run over them.
+!> @param[inout] Mat  M1 x M2
+!> @param[in] nb, P  the bonds (Hop_fused_setup);  WL, WR  the tables of mat_1D2 and invmat_1D2
+!> @param[in] nblk, blo, bhi  the blocks
+!--------------------------------------------------------------------
+        Subroutine Hop_fused_symm(Mat, M1, M2, nb, P, WL, WR, nblk, blo, bhi)
+          Implicit none
+          Integer, intent(in) :: M1, M2, nb, nblk
+          Complex (Kind=Kind(0.d0)), intent(inout) :: Mat(M1, M2)
+          Integer, intent(in) :: P(2, nb), blo(nblk), bhi(nblk)
+          Real (Kind=Kind(0.d0)), intent(in) :: WL(2, 2, nb), WR(2, 2, nb)
+
+          Complex (Kind=Kind(0.d0)) :: Z(4)
+          Integer :: I, n, m, k, lo, hi, C1, C2, P1, P2, pass, k0, k1
+          Integer :: block_of(M2)     ! the block that last had a bond on this column
+
+          block_of = 0
+          Do n = nblk, 1, -1
+             lo = blo(n)
+             hi = bhi(n)
+             Do m = hi, lo, -1
+                C1 = P(1,m)
+                C2 = P(2,m)
+                block_of(C1) = n
+                block_of(C2) = n
+                Do pass = 1, 2
+                   If (pass == 1) then       ! the left multiplications before the right multiplication of bond m
+                      k0 = hi
+                      k1 = m
+                   else                      ! and those after it
+                      k0 = m - 1
+                      k1 = lo
+                   endif
+                   Do k = k0, k1, -1
+                      P1 = P(1,k)
+                      P2 = P(2,k)
+                      Z(1) = Mat(P1, C1)
+                      Z(2) = Mat(P2, C1)
+                      Z(3) = Mat(P1, C2)
+                      Z(4) = Mat(P2, C2)
+                      Mat(P1, C1) = WL(1,1,k)*Z(1) + WL(1,2,k)*Z(2)
+                      Mat(P2, C1) = WL(2,1,k)*Z(1) + WL(2,2,k)*Z(2)
+                      Mat(P1, C2) = WL(1,1,k)*Z(3) + WL(1,2,k)*Z(4)
+                      Mat(P2, C2) = WL(2,1,k)*Z(3) + WL(2,2,k)*Z(4)
+                   Enddo
+                   If (pass == 1) then
+                      Do I = 1, M1
+                         Z(1) = Mat(I, C1)
+                         Z(2) = Mat(I, C2)
+                         Mat(I, C1) = WR(1,1,m)*Z(1) + WR(2,1,m)*Z(2)
+                         Mat(I, C2) = WR(1,2,m)*Z(1) + WR(2,2,m)*Z(2)
+                      Enddo
+                   endif
+                Enddo
+             Enddo
+             Do I = 1, M2                    ! the columns that are on no bond of the block
+                If (block_of(I) == n) cycle
+                Do k = hi, lo, -1
+                   Z(1) = Mat(P(1,k), I)
+                   Z(2) = Mat(P(2,k), I)
+                   Mat(P(1,k), I) = WL(1,1,k)*Z(1) + WL(1,2,k)*Z(2)
+                   Mat(P(2,k), I) = WL(2,1,k)*Z(1) + WL(2,2,k)*Z(2)
+                Enddo
+             Enddo
+          Enddo
+        end Subroutine Hop_fused_symm
 
 !--------------------------------------------------------------------
 
@@ -155,6 +422,10 @@
           Integer :: nc
           class(ContainerElementBase), pointer :: dummy
 
+          If (Fused(nf)%fused) then
+             Call Hop_fused_left(In, size(In,1), size(In,2), Fused(nf)%nb, Fused(nf)%P, Fused(nf)%W, Fused(nf)%nb, 1, -1)
+             return
+          endif
           do nc =  Ncheck,1,-1
             dummy => ExpOpT_vec(nf)%at(nc)
             call dummy%lmult(In, t)
@@ -175,6 +446,10 @@
           Integer :: nc
           class(ContainerElementBase), pointer :: dummy
 
+          If (Fused(nf)%fused) then
+             Call Hop_fused_left(In, size(In,1), size(In,2), Fused(nf)%nb, Fused(nf)%P, Fused(nf)%Winv, 1, Fused(nf)%nb, 1)
+             return
+          endif
           do nc =  1,Ncheck
             dummy => ExpOpT_vec(nf)%at(nc)
             call dummy%lmultinv(In, t)
@@ -198,6 +473,10 @@
           Integer :: nc
           class(ContainerElementBase), pointer :: dummy
 
+          If (Fused(nf)%fused) then
+             Call Hop_fused_right(In, size(In,1), size(In,2), Fused(nf)%nb, Fused(nf)%P, Fused(nf)%W, 1, Fused(nf)%nb, 1)
+             return
+          endif
           do nc = 1, Ncheck
             dummy => ExpOpT_vec(nf)%at(nc)
             call dummy%rmult(In, t)
@@ -221,6 +500,10 @@
           Integer :: nc
           class(ContainerElementBase), pointer :: dummy
 
+          If (Fused(nf)%fused) then
+             Call Hop_fused_left(In, size(In,1), size(In,2), Fused(nf)%nb, Fused(nf)%P, Fused(nf)%W, 1, Fused(nf)%nb, 1)
+             return
+          endif
           do nc =  1, Ncheck
             dummy => ExpOpT_vec(nf)%at(nc)
             call dummy%lmult(In, t)
@@ -244,6 +527,10 @@
           Integer :: nc
           class(ContainerElementBase), pointer :: dummy
 
+          If (Fused(nf)%fused) then
+             Call Hop_fused_right(In, size(In,1), size(In,2), Fused(nf)%nb, Fused(nf)%P, Fused(nf)%Winv, Fused(nf)%nb, 1, -1)
+             return
+          endif
           do nc =  Ncheck,1,-1
             dummy => ExpOpT_vec(nf)%at(nc)
             call dummy%rmultinv(In, t)
@@ -335,6 +622,11 @@
           Out = In
           Do nf_eff = 1, N_FL_eff !size(In,3)
              nf=Calc_Fl_map(nf_eff)
+             If (Fused(nf)%fused) then
+                Call Hop_fused_symm(Out(:, :, nf), size(Out,1), size(Out,2), Fused(nf)%nb, Fused(nf)%P, Fused(nf)%Whalf, &
+                     &              Fused(nf)%Winvhalf, Fused(nf)%nblk, Fused(nf)%blo, Fused(nf)%bhi)
+                cycle
+             endif
              do nc =  Ncheck,1,-1
                 dummy => ExpOpT_vec(nf)%at(nc)
                 call dummy%adjointaction(Out(:, :, nf), t1,t2)
