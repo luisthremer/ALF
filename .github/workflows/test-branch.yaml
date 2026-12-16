@@ -94,7 +94,7 @@ jobs:
         uses: actions/cache@v5
         with:
           key: macos-HDF5-${{ steps.mac_toolchain.outputs.gcc_version }}
-          path: HDF5/*/
+          path: Libraries/HDF5/*/
 
       - name: Run ALF test vs main branch on macOS
         run: alf_test_branch

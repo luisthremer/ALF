@@ -37,7 +37,7 @@ runs:
       uses: actions/cache@v5
       with:
         key: macos-HDF5-${{ steps.mac_toolchain.outputs.gcc_version }}
-        path: HDF5/*/
+        path: Libraries/HDF5/*/
 
     - name: Build & Test
       shell: bash

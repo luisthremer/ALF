@@ -28,7 +28,7 @@ Verified 2026-11-25 by reading files; "unverified" marks anything not run.
   separates scales), `LOG` → `-DSTABLOG` (log storage of scales). `-DQRREF` exists only as a
   commented line.
 - `HDF5`: adds `-DHDF5 -DHDF5_ZLIB`; self-builds HDF5 1.14.6 into `HDF5/<compiler_version>/`
-  via `HDF5/install_hdf5.sh` (asks unless `NO-INTERACTIVE`); override location with `ALF_HDF5_DIR`.
+  via `Libraries/HDF5/install_hdf5.sh` into `Libraries/HDF5/<compiler>/` (asks unless `NO-INTERACTIVE`); override location with `ALF_HDF5_DIR`.
   Never uses a system HDF5.
 - Debug macro `ALF_TRACE_UPDATES` (not set by configure.sh): after `source configure.sh ...` run
   `export ALF_FLAGS_PROG="$ALF_FLAGS_PROG -DALF_TRACE_UPDATES"`, `make clean`, `make`. Every Metropolis decision of

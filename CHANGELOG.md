@@ -1,5 +1,14 @@
 # Log of backward compatibility changes and critical bugs
 
+### 2026-12-16 Local HDF5 moved from `HDF5/` to `Libraries/HDF5/`
+Branch `cm/dev/root-cleanup` (root cleanup)
+
+`configure.sh ... HDF5` installs and uses the local HDF5 library only in `Libraries/HDF5/<compiler>/` now. An HDF5
+built earlier in `HDF5/<compiler>/` is no longer used: delete the old `HDF5/` folder; the next
+`. ./configure.sh ... HDF5` downloads and builds HDF5 again in the new place (about 5 minutes). Moving the old folder
+with `mv` does not work: HDF5 keeps its absolute install path in `h5fc`. A custom location set with `ALF_HDF5_DIR` is not
+affected. While an old `HDF5/` exists, `configure.sh ... HDF5` prints a one-line note saying so.
+
 ### 2026-12-09 `warp-1.0-alpha1.1`: what changed since alpha1
 Branch `cm/doc/alpha-1-1-changelog` (spec luisthremer/ALF#82)
 
