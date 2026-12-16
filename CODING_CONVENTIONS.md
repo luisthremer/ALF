@@ -27,7 +27,7 @@ Upstream ALF-QMC code is not reformatted: in an old file keep that file's style.
 Too many arguments / too complex routines are design hints only.
 
 ## What CI enforces
-Only a subset of tier 1, with Fortitude 0.10.1 (pinned), configured in `fortitude.toml`:
+Only a subset of tier 1, with Fortitude 0.10.1 (pinned), configured in `tools/fortitude.toml`:
 `E001` (syntax error), `C001` (implicit typing), `C101` (pointer without `=> null()`), `C181` (unchecked `stat`),
 `C011` (`select case` without `case default`), `C061` (missing `intent`).
 The job `lint_fortitude` in `.github/workflows/tests.yml` runs `tools/lint_new_code.sh`: for every changed or
