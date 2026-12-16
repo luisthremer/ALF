@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Fortitude on new code only (luisthremer/ALF#218, #228).
-# Usage: release_tools/lint_new_code.sh [BASE_REF]
+# Usage: tools/lint_new_code.sh [BASE_REF]
 # Lints every changed/added *.F90|*.f90 under Prog/ and Libraries/ at HEAD and at BASE (same relative path, so the
 # excludes and per-file-ignores of fortitude.toml apply). Fails (exit 1) only if a file has MORE hits of a rule at
 # HEAD than at BASE. Legacy hits never fail. BASE default: merge-base of HEAD and origin/Code-modularity-GPU-luis.
