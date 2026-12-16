@@ -119,7 +119,8 @@ LEGACY := legacy_out
 .PHONY: legacy_out
 legacy_out:
 	@echo "Removing build output of the old layout from Libraries/Modules/"
-	rm -f $(LEGACY_OUT)
+	find . -maxdepth 1 -type f \( -name '*.o' -o -name '*.mod' -o -name '*.smod' -o -name .deps.mk -o -name modules_90.a \
+		-o -name libfakeintel.so -o -name libalfsb.so \) -exec rm -f {} +
 endif
 
 $(LIB): $(DEPSFILE) $(OBJS) $(SHIMOBJ) $(HIPOBJS) $(NVOBJS) $(HXOBJ) | $(LIBDIR)

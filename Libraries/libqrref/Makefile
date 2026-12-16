@@ -16,7 +16,7 @@ ifneq ($(strip $(LEGACY_OUT)),)
 LEGACY := legacy_out
 .PHONY: legacy_out
 legacy_out:
-	rm -f $(LEGACY_OUT)
+	find . -maxdepth 1 -type f \( -name '*.o' -o -name libqrref.a \) -exec rm -f {} +
 endif
 
 $(LIBDIR) $(OBJDIR):
@@ -30,4 +30,5 @@ $(OBJDIR)/%.o: %.f | $(OBJDIR) $(LEGACY)
 
 clean: 
 	rm -rf ../../build/obj/lib/qrref
-	rm -f $(LIB) libqrref.a $(LEGACY_OUT)
+	rm -f $(LIB)
+	find . -maxdepth 1 -type f \( -name '*.o' -o -name libqrref.a \) -exec rm -f {} +

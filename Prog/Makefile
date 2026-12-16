@@ -47,8 +47,14 @@ PARSE_HAM := PYTHONDONTWRITEBYTECODE=1 ./parse_ham.py
 # the one in build/mod, and the preprocessor a read_write_parameters file next to its model before the one in
 # build/gen, so they are removed before the first compile (the build writes none of them into Prog/; they are never
 # tracked). A recipe, not $(shell): make -n removes nothing.
+# Only files with these names, in Prog/ and Prog/Hamiltonians/ themselves, and removed by find (a file name with a
+# blank cannot make it remove another file).
 LEGACY_OUT := $(wildcard *.o *.mod *.smod Hamiltonians/*.o .deps.mk .alf_gpu_stamp .echo_compile_mods .parse_parameters \
 	git.h git_status.h Hamiltonians_interface.h Hamiltonians_case.h Hamiltonians/Hamiltonian_*_read_write_parameters.F90)
+LEGACY_RM = find . -maxdepth 1 -type f \( -name '*.o' -o -name '*.mod' -o -name '*.smod' -o -name .deps.mk \
+	-o -name .alf_gpu_stamp -o -name .echo_compile_mods -o -name .parse_parameters -o -name git.h -o -name git_status.h \
+	-o -name Hamiltonians_interface.h -o -name Hamiltonians_case.h \) -exec rm -f {} + ; \
+	find Hamiltonians -maxdepth 1 -type f \( -name '*.o' -o -name 'Hamiltonian_*_read_write_parameters.F90' \) -exec rm -f {} +
 
 # Stamp file holding the value of ALF_GPU: a change (none <-> host) regenerates $(DEPSFILE) and rebuilds all Prog
 # objects (the macro -DALF_GPU alters them), so a tree can be switched without 'make clean'.
@@ -63,6 +69,11 @@ VPATH := $(shell find . -type d ! -path '*/.*')
 DEPSFILE := $(OBJDIR)/.deps.mk
 DEPSGEN := ./gen_deps.py
 HAM_LIST_D := $(wildcard Hamiltonians.list.d/*)
+# the sources of the registered models
+HAM_SRCS := $(shell $(PARSE_HAM) --print_src_list)
+# a model outside Prog/ (registered with a path that is absolute or starts with ..): make finds its source through
+# VPATH, its object is $(OBJDIR)/<file name>.o (gen_deps.py)
+VPATH += $(sort $(dir $(filter ../% /%,$(HAM_SRCS))))
 
 all: program
 
@@ -71,7 +82,7 @@ LEGACY := legacy_out
 .PHONY: legacy_out
 legacy_out:
 	@echo "Removing build output of the old layout from Prog/"
-	rm -f $(LEGACY_OUT)
+	$(LEGACY_RM)
 endif
 
 # OBJS and MODS are auto-generated into $(DEPSFILE) by gen_deps.py (objects named $(OBJDIR)/<source>.o)
@@ -119,7 +130,10 @@ $(OBJDIR)/qmc_init_mod.o: $(GENDIR)/git.h
 $(GENDIR)/git.h: $(wildcard ../.git/HEAD ../.git/index) $(SRCS) | $(GENDIR)
 	./Git_config.sh $(GENDIR)
 
-$(GENDIR)/.parse_parameters: Hamiltonians.list $(HAM_LIST_D) parse_ham.py parse_ham_mod.py | $(GENDIR)
+# The readers are made from the parameter blocks of the model sources: a changed model makes them again (without
+# $(HAM_SRCS) here a changed default would be compiled with the old reader). After the old layout is cleaned: both
+# remove a reader left next to its model.
+$(GENDIR)/.parse_parameters: Hamiltonians.list $(HAM_LIST_D) parse_ham.py parse_ham_mod.py $(HAM_SRCS) | $(GENDIR) $(LEGACY)
 	@echo "Parsing Hamiltonian parameters"
 	$(PARSE_HAM) --create_read_write_par --out_dir $(GENDIR)
 	@touch $@
@@ -134,14 +148,16 @@ $(GENDIR)/Hamiltonians_case.h: Hamiltonians.list $(HAM_LIST_D) | $(GENDIR)
 # before any .o file under parallel make (-j N), so the banner appears first.
 # Because it is order-only, Make never timestamps .echo_compile_mods against
 # the .o files, so it never triggers recompilation. mkdir: the models have a sub-folder.
-$(OBJDIR)/%.o: %.F90 $(ALF_GPU_STAMP) | $(OBJDIR)/.echo_compile_mods $(MODDIR) $(LEGACY)
+# $(GENDIR) too: it is an include folder of every compile, and a strict build (Devel: -Werror) stops on an include
+# folder that does not exist yet.
+$(OBJDIR)/%.o: %.F90 $(ALF_GPU_STAMP) | $(OBJDIR)/.echo_compile_mods $(MODDIR) $(GENDIR) $(LEGACY)
 	@mkdir -p $(@D)
 	$(ALF_FC) -c $(ALF_FLAGS_PROG) $(MODFLAGS) -o $@ $<
 
 # Generate dependency file that maps object files to the object(s) providing
 # the Fortran modules they USE. This enables correct parallel builds.
-$(DEPSFILE): $(ALF_GPU_STAMP) $(SRCS) $(DEPSGEN) Hamiltonians.list $(HAM_LIST_D) $(shell $(PARSE_HAM) --print_src_list)
-	python3 $(DEPSGEN) --search . --objdir '$$(OBJDIR)' $(SRCS) $(shell $(PARSE_HAM) --print_src_list) > $@.tmp && mv $@.tmp $@
+$(DEPSFILE): $(ALF_GPU_STAMP) $(SRCS) $(DEPSGEN) Hamiltonians.list $(HAM_LIST_D) $(HAM_SRCS)
+	python3 $(DEPSGEN) --search . --objdir '$$(OBJDIR)' $(SRCS) $(HAM_SRCS) > $@.tmp && mv $@.tmp $@
 
 tidy:
 	rm -rf ../build/obj/prog ../build/mod/prog ../build/gen

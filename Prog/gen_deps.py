@@ -155,7 +155,12 @@ def main(argv: List[str]) -> int:
         return 1
 
     def obj(src: str) -> str:
-        return objdir.rstrip("/") + "/" + to_obj(src) if objdir else to_obj(src)
+        if not objdir:
+            return to_obj(src)
+        # a source outside the tree (a model registered with a path that is absolute or starts with ..) gets its object
+        # in the object folder itself: joined as it is, the path would leave the folder
+        inside = not os.path.isabs(src) and not os.path.normpath(src).startswith("..")
+        return objdir.rstrip("/") + "/" + (to_obj(src) if inside else os.path.basename(to_obj(src)))
     # Accept both .F90 and .o paths; normalize to .F90 for scanning
     srcs = list(dict.fromkeys(to_src(a) for a in args))
     paths = find_sources(srcs, root) if root else {}

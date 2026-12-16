@@ -105,8 +105,10 @@ if __name__ == '__main__':
             if args.out_dir is not None:
                 # a file left next to the model by an older build would be included instead of the new one
                 # (the preprocessor looks in the folder of the including file first)
-                if os.path.exists(filename):
+                try:
                     os.remove(filename)
+                except FileNotFoundError:   # none there, or the Makefile removed it at the same moment
+                    pass
                 filename = os.path.join(args.out_dir, os.path.basename(filename))
             print('filenames:', ham_file, filename)
             create_read_write_par(filename, parameters, ham_name)

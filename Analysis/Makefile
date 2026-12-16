@@ -53,7 +53,7 @@ LEGACY := legacy_out
 .PHONY: legacy_out
 legacy_out:
 	@echo "Removing build output of the old layout from Analysis/"
-	rm -f $(LEGACY_OUT)
+	find . -maxdepth 1 -type f \( -name '*.o' -o -name '*.mod' -o -name .deps.mk \) -exec rm -f {} +
 endif
 
 # OBJS and MODS are auto-generated into $(DEPSFILE) by gen_deps.py
