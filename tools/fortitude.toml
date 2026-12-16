@@ -1,4 +1,4 @@
-# Fortitude lint config (tickets luisthremer/ALF#218, #228). Only tier 1 of CODING_CONVENTIONS.md.
+# Fortitude lint config (tickets luisthremer/ALF#218, #228). Rules 1-5 of docs/CODING_CONVENTIONS.md.
 # CI runs it on changed files only and fails only on NEW hits versus the base (tools/lint_new_code.sh, which passes
 # this file with --config and runs from the repository root: the paths below are relative to the root).
 [check]

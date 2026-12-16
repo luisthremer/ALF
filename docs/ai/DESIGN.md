@@ -106,7 +106,7 @@ The rule numbers are fixed: other files cite them ("rule 13"). A new rule gets t
 6. `main.F90` contains the init call, the full bin and sweep loop with a comment per section, and the finalize call;
    nothing else. ([0008](../adr/0008-main-loop-stays-visible.md))
 7. `#if` only in the module its class allows: platform switches in `Libraries/` adapters, program variants in their
-   own module, numerical variants unchanged for now. None in `main.F90` or new code.
+   own module, numerical variants unchanged for now. None in `main.F90`; in new code only in the module its class allows.
    ([0007](../adr/0007-preprocessor-switch-classes.md))
 8. One file per independent unit (for example one predefined observable per file); a thin module re-exports them so
    callers do not change.

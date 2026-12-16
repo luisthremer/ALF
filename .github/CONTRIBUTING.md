@@ -3,7 +3,7 @@ This document serves to describe the processes that outline our interaction with
 
 ## Contributing
 We gladly accept patches for bugfixes, portability enhancements or new features! Remember to check our [README](../README.md) and [ROADMAP](../docs/archive/ROADMAP.md) (archived).
-Fortran code follows [CODING_CONVENTIONS](../docs/CODING_CONVENTIONS.md); CI enforces only the tier-1 subset, on new code only.
+Fortran code follows [CODING_CONVENTIONS](../docs/CODING_CONVENTIONS.md); CI checks the rules that name a CI job there; the Fortitude lint fails only on new hits.
 
 ## AI coding agents
 Claude Code and Codex are supported explicitly. Both follow the same instructions in [AGENTS.md](../AGENTS.md); the set-up
