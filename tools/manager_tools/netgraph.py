@@ -4,9 +4,9 @@
   netgraph.py build  [--repo PATH] [--out DIR] [--hide-remote NAME ...] [--only PATTERN ...]
   netgraph.py watch  [same options]                                     rebuild whenever a ref changes
 
-The page (DIR/index.html, default manager_tools/out/) re-reads its data every 2 s, so a
+The page (DIR/index.html, default tools/manager_tools/out/) re-reads its data every 2 s, so a
 browser tab stays current as long as `watch` runs. Defaults for --hide-remote and --only
-can be set in netgraph.json next to this script ({"hide_remotes": [...], "only": [...], "row_tags": [...], "show_unnamed": false}). Use ./manager_tools/netgraph.sh to start both.
+can be set in netgraph.json next to this script ({"hide_remotes": [...], "only": [...], "row_tags": [...], "show_unnamed": false}). Use ./tools/manager_tools/netgraph.sh to start both.
 """
 import argparse, fnmatch, json, os, subprocess, sys, time, hashlib
 

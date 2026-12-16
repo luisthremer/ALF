@@ -30,12 +30,12 @@ Too many arguments / too complex routines are design hints only.
 Only a subset of tier 1, with Fortitude 0.10.1 (pinned), configured in `fortitude.toml`:
 `E001` (syntax error), `C001` (implicit typing), `C101` (pointer without `=> null()`), `C181` (unchecked `stat`),
 `C011` (`select case` without `case default`), `C061` (missing `intent`).
-The job `lint_fortitude` in `.github/workflows/tests.yml` runs `release_tools/lint_new_code.sh`: for every changed or
+The job `lint_fortitude` in `.github/workflows/tests.yml` runs `tools/lint_new_code.sh`: for every changed or
 added `*.F90` under `Prog/` and `Libraries/` it counts hits per rule at HEAD and at the merge-base with
 `origin/Code-modularity-GPU-luis`, and fails only if HEAD has more hits than the base. Legacy hits never fail.
 Style rules and tiers 2 and 3 are not enforced.
 
-Run it locally (`pip install fortitude-lint==0.10.1`): `release_tools/lint_new_code.sh [BASE_REF]`. Without Fortitude it
+Run it locally (`pip install fortitude-lint==0.10.1`): `tools/lint_new_code.sh [BASE_REF]`. Without Fortitude it
 prints a message and exits 0.
 
 Known gap: Fortitude cannot parse a bare `Operator` in `use ..., only: Operator` and some cpp-split statements, so

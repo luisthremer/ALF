@@ -56,7 +56,7 @@ is t_min(L) = sum over kernel classes of max(F_k / P_k, bytes_k / BW).
 
 Model-agnostic rule: every idea is a property of ALF's matrices (real/complex, dense/checkerboard), never of one Hamiltonian.
 
-## 3a. Tasks from the owner's idea inbox (`manager_tools/IDEAS.md`, formerly alf-ops)
+## 3a. Tasks from the owner's idea inbox (`tools/manager_tools/IDEAS.md`, formerly alf-ops)
 
 | # | Task | What decides it | Links |
 |---|---|---|---|

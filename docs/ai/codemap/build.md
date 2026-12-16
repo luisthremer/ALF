@@ -227,7 +227,7 @@ the generated GitLab pipeline.
 | tests-broad.yml | manual dispatch | 9 images (bullseye/bookworm/trixie/bullseye-openblas GNU, 2 PGI, 2 INTEL, INTELLLVM) + macOS × 4 modes × {Devel,""} × {HDF5,""} |
 | test-branch.yaml | manual dispatch | alf_test_branch vs master, 8 container images + macOS, `--mpi --n_mpi 4 --devel`; uploads `test.txt` |
 | test-vs-ed.yaml | manual dispatch | prepare matrix → simulate (Linux containers + macOS) → analyze; uploads `results.png`, `results.json` |
-| doc.yml | every push, dispatch | `latexmk -pdf doc.tex` in container `aergus/latex`; doxygen `doxygen/Doxyfile`; deploys Pages only on master |
+| doc.yml | every push, dispatch | `latexmk -pdf doc.tex` in container `aergus/latex`; doxygen `tools/doxygen/Doxyfile`; deploys Pages only on master |
 | mirror.yml | push to main, master, `ALF-**`, tags | force-push to GitLab mirror (only in repo ALF-QMC/ALF) via mirror-template.yml |
 
 Composite action `.github/actions/alf_test/action.yml` (args = configure.sh args):
@@ -292,7 +292,7 @@ Facts to know:
   (+Kondo_SUN, LRC, Z2_Matter, Spin_Peierls); maxent; conclusion; appendices wick, performance, license.
   MALA is in updating/sampling/files.tex; protected model state/flavour map in implementation.tex.
   Build: `cd Documentation && latexmk -pdf doc.tex` (CI does this on every push).
-- Doxygen: `doxygen doxygen/Doxyfile` → `doxygen/html`.
+- Doxygen: `doxygen tools/doxygen/Doxyfile` → `build/doxygen/html`.
 - `CHANGELOG.md` = "Log of backward compatibility changes and critical bugs", newest first. Entry:
   `### YYYY-MM-DD <title>`, then `Author: ... <br>` and links (GitHub PR/issue, GitLab MR) or `Branch ...`,
   then what breaks and a numbered list of what to change (with Fortran snippets), optional

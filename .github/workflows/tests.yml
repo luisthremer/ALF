@@ -138,7 +138,7 @@ jobs:
       - name: Install pinned Fortitude
         run: pip install fortitude-lint==0.10.1
       - name: Fail only on hits that the change adds (legacy hits never fail; tickets luisthremer/ALF#218, #228)
-        run: release_tools/lint_new_code.sh
+        run: tools/lint_new_code.sh
 
   license_headers:
     name: License header on every new source file (Prog/, Libraries/, Analysis/)

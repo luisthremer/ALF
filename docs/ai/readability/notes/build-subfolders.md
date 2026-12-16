@@ -63,7 +63,7 @@ from `Prog/.deps.mk` (Exact, MALA, GPU, Prog e2e), globs `Prog/*.o`, and uses `-
   `Prog/**/Operator_mod.F90`, `Prog/**/matTypes_mod.F90`; the BLAS check adds
   `Libraries/**/Mat_subroutines_mod.F90` and `Libraries/**/mymats_mod.F90` (if #6 moves Mat_subroutines into
   `Prog/model/`, the `Prog/*.F90` set covers it). File sets checked identical to before for today's tree.
-- STOP lint is `grep -r` over the repo: already recursive. Doxygen (`doxygen/Doxyfile`) is `RECURSIVE = YES`.
+- STOP lint is `grep -r` over the repo: already recursive. Doxygen (`tools/doxygen/Doxyfile`) is `RECURSIVE = YES`.
   (The legacy `Prog/Doxyfile` was deleted, #183.)
 - Hard paths still in CI: only `Prog/ALF.out` (binary stays).
 
