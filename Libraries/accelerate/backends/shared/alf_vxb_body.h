@@ -1,4 +1,4 @@
-// Copyright (C) 2026 The ALF project. GPL v3 (see the Fortran sources).
+// Copyright (C) 2026 The ALF project. GPL v3 or later (see the Fortran sources).
 //
 // P2.13: the vertex loop of one device vertex block (gpu_vxblock_mod, P2.11) as a native kernel body, shared by the CUDA
 // (alf_vxb_cuda.cu) and SYCL (alf_vxb_sycl.cpp) backends.  Backend-neutral: the caller supplies the thread index, the

@@ -1,5 +1,16 @@
 # Log of backward compatibility changes and critical bugs
 
+### 2026-12-16 Start-up text shows the year of the last commit; license header check for new files
+Branch `cm/dev/root-cleanup` (root cleanup; luisthremer/ALF#311, #312)
+
+- The copyright years in the file headers are unchanged.
+- The start-up text of `ALF.out` reads `ALF Copyright (C) 2016 - <year>`, where `<year>` is the year of the last commit,
+  written into `Prog/git.h` by `Prog/Git_config.sh` at build time (without git: the current year).
+- GPL headers said "along with Foobar" in 62 files (template placeholder): now "along with ALF". Seven GPU backend files
+  said "GPL v3": now "GPL v3 or later", like the rest of ALF.
+- New source files under `Prog/`, `Libraries/`, `Analysis/` must carry the ALF header: CI job `license_headers`
+  (`tools/license_header.py check`); `tools/license_header.py add <file>` writes it.
+
 ### 2026-12-16 License files renamed (`LICENSE`, `LICENSES/`)
 Branch `cm/dev/root-cleanup` (root cleanup; luisthremer/ALF#311)
 

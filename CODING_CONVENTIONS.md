@@ -40,3 +40,11 @@ prints a message and exits 0.
 
 Known gap: Fortitude cannot parse a bare `Operator` in `use ..., only: Operator` and some cpp-split statements, so
 about 15 files are only partly checked (a syntax error hides all other hits of that file; a new syntax error counts as a new E001 hit).
+
+## File headers
+Every new source file under `Prog/`, `Libraries/`, `Analysis/` starts with the ALF copyright and GPL notice
+(Fortran: the full notice of `Prog/main.F90`; other languages: one line), with the year the file was written:
+`Copyright (C) <year> The ALF project`. Existing headers keep their years. `tools/license_header.py add <file>` writes the
+header; CI (`license_headers`) checks new files. Third-party code keeps its own notice (LAPACK in
+`Libraries/linalg/qrref/`, see `LICENSES/`).
+

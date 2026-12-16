@@ -8,8 +8,10 @@ then
     echo "#define GIT_COMMIT_HASH \"$(git log -1 --format=%h)\"" >> git.h
   fi
   echo "#define GIT_BRANCH \"$(git rev-parse --abbrev-ref HEAD)\"" >> git.h
+  # year of the last commit, for the copyright line of the start-up text (always current, same commit = same year)
+  echo "#define ALF_YEAR \"$(git log -1 --format=%cd --date=format:%Y)\"" >> git.h
   git status | sed 's|"|""|g' | sed 's|^|write(50,*) "|' | sed 's|$|"|' > git_status.h
 else
-  echo "" > git.h
+  echo "#define ALF_YEAR \"$(date +%Y)\"" > git.h
   echo "" > git_status.h
 fi

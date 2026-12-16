@@ -1,4 +1,4 @@
-// Copyright (C) 2026 The ALF project. GPL v3 (see the Fortran sources).
+// Copyright (C) 2026 The ALF project. GPL v3 or later (see the Fortran sources).
 // gpu_vxb_host (acceleration-file setting, default off, #56): the vertex chain of one vertex block on ONE host thread, for every GPU backend.
 // The body is alf_vxb_body.h unchanged (the code of the CUDA / SYCL / HIP kernels): one thread, the barriers are no-ops, K in
 // memory (as the host reference backend alf_vxb_host.cpp).  The caller (gpu_vxblock_mod, vxb_block_host) has copied the block

@@ -41,6 +41,8 @@
 !> The program-variant checks and names are in tempering_mod; the GPU switches of the old main program live here now
 !> and move to the GPU adapter in the final form (ADR 0007).
 !--------------------------------------------------------------------
+! git.h defines ALF_YEAR (year of the last commit) for the copyright line of the start-up text
+#include "git.h"
 module qmc_init_mod
 
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC, ERROR_RUNNING_FILE_FOUND
@@ -147,7 +149,7 @@ contains
   Subroutine Claim_run_directory()
     Logical :: run_file_exists
     If (.not. is_root(comm_world())) return
-    write (*,*) "ALF Copyright (C) 2016 - 2026 The ALF project contributors"
+    write (*,*) "ALF Copyright (C) 2016 - " // ALF_YEAR // " The ALF project contributors"
     write (*,*) "This Program comes with ABSOLUTELY NO WARRANTY; for details see LICENSE"
     write (*,*) "This is free software, and you are welcome to redistribute it under certain conditions."
     inquire (file='RUNNING', exist=run_file_exists)
