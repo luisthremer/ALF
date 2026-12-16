@@ -76,7 +76,7 @@ The CPU line takes later CPU-only work; the GPU line merges the CPU line regular
 ## P2.4 — GPU port onto Code-modularity-GPU (done 2026-11-28 except the Intel/SuperMUC checks listed in the plan; plan: [`P2_4_GPU_PLAN.md`](../../archive/reports/phase2/P2_4_GPU_PLAN.md))
 Existing GPU work to bring over (fork, state 2026-11-25):
 - `gpu-port` — general GPU code, backends `GPU=nvidia|intel|amd`, macros `ALF_LA_CUDA`,
-  `ALF_LA_ONEMKL`, `ALF_LA_HIP`; docs in `docs/gpu/` (README, FEATURES, NOT_IMPLEMENTED,
+  `ALF_LA_ONEMKL`, `ALF_LA_HIP`; docs in `docs/gpu/` (tag `archive/gpu-port-unified`: README, FEATURES, NOT_IMPLEMENTED,
   BUILD, MACHINES, BRANCHING).
 - `gpu-port-unified` (+ `-tests`, `-maxent`) — point-defect model on top of it.
 - `gpu-delayed-submatrix-defect-production*` (`-mpi`, `-mpi-amd`, `-mpi-pp`, `-mpi-pp-opt`,
@@ -89,7 +89,7 @@ Sub-phases, each a dev/canvas pair under `cm/dev/gpu-*`:
    `gpu-nvidia` (A30, H100/Helma), `gpu-intel` (Max 1550/SuperMUC-NG Phase 2, B580),
    `gpu-amd` (MI210). Sub-branches allowed per independent part.
 3. **Integrate** the vendor branches on `cm/dev/gpu-integrate`; all three builds + CPU CI green;
-   GPU vs `GPU=none` trajectory checks per machine (tolerances from `docs/gpu/`).
+   GPU vs `GPU=none` trajectory checks per machine (tolerances: `docs/gpu-tolerance-rule.md`).
 4. **Consolidate**: canvas `cm/feat/gpu` with one task per commit, tree equal to the integrate
    tip, tested on every GPU machine, merge into `Code-modularity-GPU`, archive all branches.
 
@@ -116,7 +116,7 @@ Table in `docs/ai/phase2/GPU_FEATURES.md`: every ALF feature (models, observable
 time-displaced, global moves, Global_tau, Langevin/HMC/MALA, tempering, PARALLEL_PARAMS,
 projector/trial wave function, STAB1/2/3/LOG, HDF5, symmetric Trotter, N_SUN, complex phases,
 time-dependent hopping, …) × {works on GPU, does not work, untested} per vendor, each entry with
-the test or run that shows it. Start from `docs/gpu/FEATURES.md` and `NOT_IMPLEMENTED.md`.
+the test or run that shows it. Start from `docs/gpu/FEATURES.md` and `NOT_IMPLEMENTED.md` (tag `archive/gpu-port-unified`, path `docs/gpu/`).
 
 ## P2.6 — Port the missing features (open)
 One dev/canvas pair per independent feature (`cm/dev/gpu-feat-<name>`), sub-branches for

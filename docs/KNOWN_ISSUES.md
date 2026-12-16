@@ -229,7 +229,7 @@ fixed in a batch after each phase merge; **C** cosmetic or theoretical — fixed
 - **Since cpu-s1 (CG-ALF S1 on the CPU line):** the default `CGR` (default, STAB3, LOG builds) takes the phase from
   the det(U) tracked by the UDV states (Householder reflectors of the QR, modulus 1) and calls no LU, so `DET_C`
   is not on this path any more; `ALF_CGR_LU=1` restores the LU above, `ALF_CGR_LU=2` compares both.
-- **See:** branch `fix/det-phase-underflow` (GPU line), `docs/gpu/KNOWN_ISSUE_DET_PHASE_UNDERFLOW.md`.
+- **See:** branch `fix/det-phase-underflow` (GPU line), (tag `archive/fix/det-phase-underflow`, path `docs/gpu/KNOWN_ISSUE_DET_PHASE_UNDERFLOW.md`).
 
 ## Build: Prog objects do not depend on the modules of Libraries/Modules
 
@@ -568,8 +568,8 @@ AddressSanitizer/UBSan on Code-modularity for all models (no report), FPE traps 
 - **Status:** fixed on branch `fix/det-phase-underflow`, commits `0b3ffba4` (fix) and `c4baba2f` (docs) (2026-11-25): every
   factor normalised, plus `Control_Check_Phase` after every device CGR and a NaN test in
   `Control_PrecisionP`. Verified on one H100 (L = 48 to 96); HIP, Intel and Ltau = 1 not rerun.
-  Details: `docs/gpu/KNOWN_ISSUE_DET_PHASE_UNDERFLOW.md` on that branch; check script
-  `docs/gpu/scripts/helma/check_large_N_phase.sh`.
+  Details: tag `archive/fix/det-phase-underflow`, path `docs/gpu/KNOWN_ISSUE_DET_PHASE_UNDERFLOW.md`; check script
+  same tag, path `docs/gpu/scripts/helma/check_large_N_phase.sh`.
 - **Status on the CM line:** fixed with feature `gpu-stab` (step 1d): the GPU=host stabilisation takes the phase from the LU
   at every CGR; `k_det_phase` returns the normalised and the raw product and the host selects by the rule of `LU_PHASE_SAFE`
   (bitwise the same rule, tested in `52-gpu-stab phase` at n = 3200 with the raw product underflowing); `Control_Check_Phase`

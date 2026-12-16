@@ -64,8 +64,7 @@ Verified 2026-11-25 by reading files; "unverified" marks anything not run.
   of `gpu_*_mod` inside `#if defined(ALF_LA_HIP)`), `alf_hip_qr.hip.cpp` (own QR, m <= 2304), `alf_la_hip_shim.cpp`.
   Settings: `hip_qr = .false.` in the acceleration file (hipSOLVER QR only), `hip_omp_kernels = .true.` in the debug namelist (the OpenMP kernels instead of the HIP ones;
   debug build only, warned in the info file; R2), `hip_async = .false.` in the acceleration file (synchronise after every HIP call; both declared by the HIP backend's `Backend_install`). Recommended: `GCN_NUM_THREADS=4`,
-  `OMP_TARGET_OFFLOAD=MANDATORY`, and gpu-port's patched libgomp GCN plugin (`docs/gpu/platforms/amd_mi210/*.patch` on
-  `fork/gpu-port`: pooled launches, presync hook for the deferred synchronisation; without it every HIP call synchronises).
+  `OMP_TARGET_OFFLOAD=MANDATORY`, and gpu-port's patched libgomp GCN plugin (tag `archive/gpu-port-unified`, path `docs/gpu/platforms/amd_mi210/*.patch`: pooled launches, presync hook for the deferred synchronisation; without it every HIP call synchronises).
   Device tests: `testsuite/GPU.tests/55-linalg-hip` (wrappers vs host), `56-hipk-stab` (HIP vs OpenMP stab kernels),
   registered only for `-DALF_LA_HIP`. CI does not build GPU=amd (no ROCm/amdgcn there): check on the MI210 (`ssh amd`).
   Known: KNOWN_ISSUES R1 (rocSOLVER zgeqrf NaN, guarded), R2 (open; the CGR-phase LU of `cgr_phase = "lu"` in the

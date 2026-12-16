@@ -151,7 +151,7 @@ Open nit: `G_st_d` (Ndim^2 N_FL, 16 B) is allocated lazily and never freed. Glob
 ## 3. History: the table of 2026-11-26 (GPU=host on b0effdbd, gpu-port doc columns)
 
 Kept as it was, for the prose of the cells and the copied gpu-port doc columns (NVIDIA / Intel / AMD "doc" columns: copied from `fork/gpu-port:docs/gpu/{FEATURES,NOT_IMPLEMENTED,VERIFICATION}.md`
-and `docs/gpu/platforms/*`, state 2026-11-13, *not re-checked*; `works*` = the doc says the code path exists, no run on that vendor documented). The "New line, GPU=host (run)" column here
+and `docs/gpu/platforms/*` (all: tag `archive/gpu-port-unified`, path `docs/gpu/`), state 2026-11-13, *not re-checked*; `works*` = the doc says the code path exists, no run on that vendor documented). The "New line, GPU=host (run)" column here
 is the evidence of b0effdbd (107 runs, `p25_runs/results_b0effdbd.tsv`) and the P2.6 additions written into it; **section 1 supersedes it with runs on the current tip**.
 Some cells below still say "vendor columns do not exist yet" or give single-backend statements; read them as history.
 
