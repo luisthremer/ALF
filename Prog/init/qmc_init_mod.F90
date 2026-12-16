@@ -59,7 +59,7 @@ module qmc_init_mod
   Use lowrank_update_mod, only: Lowrank_finalize
   Use entanglement_mod, only: Init_Entanglement_replicas
   Use iso_fortran_env, only: error_unit
-  Use Langevin_HMC_mod, only: Langevin_HMC, Metropolis_Langevin
+  Use Langevin_HMC_mod, only: Langevin_HMC, Metropolis_Langevin, Langevin_read_steps, Langevin_write_steps
   Use qmc_setup_mod, only: Init_hdf5_file, Setup_model, Setup_walker_fields, Setup_update_schemes, Write_info_parameters, &
        &                   Write_info_start, Write_info_end, Setup_accel
   Use device_path_mod, only: Device_finalize
@@ -112,6 +112,7 @@ contains
        Call Walker_layout(walkers(iw), Ltrot, get_Nwrap())
     Enddo
     Call Setup_update_schemes(N_op, file_info)
+    If (size(walkers) > 1) Call Langevin_read_steps(walkers%step)
     Call Write_info_parameters(file_info, walkers(1)%NSTM, N_op, chunk_size_gb)
 
   end Subroutine QMC_init
@@ -123,6 +124,7 @@ contains
     Integer :: iw
 
     Call Device_finalize()
+    If (size(walkers) > 1) Call Langevin_write_steps(walkers%step)
     Do iw = 1, size(walkers)
        Call Walker_dealloc(walkers(iw))
     Enddo

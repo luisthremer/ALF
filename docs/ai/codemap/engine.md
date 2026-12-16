@@ -500,8 +500,17 @@ GR ← B_T(ntau)^{-1} GR B_T(ntau)                         (slot Propagate_slice
   once: `n_walkers_alloc`), `Wrapgr_mod` `GR_ST`, low-rank pending state (flushed at every slice end; `Walker_deactivate`
   asserts it), `Control` statistics (sums over walkers like the MPI reduction), observable accumulators (one bin per
   process averages over its walkers; format unchanged; walkers are independent chains, so error bars stay valid).
-- Refused for N_walkers > 1 (`check_update_schemes_compatibility`): Langevin, HMC, MALA (their cached forces are not per
-  walker yet) and tempering builds. GPU builds: refused until device state is per walker (T12 PART B).
+- Continuous updates with several walkers run in serial host builds with plain-text I/O. MPI, GPU and HDF5 builds
+  refuse this combination. Tempering builds still refuse several walkers for every update.
+  `Walker_activate` and `Walker_deactivate` move the fermionic forces, validity flag, determinant vectors and phases
+  for `Langevin_HMC` and `Metropolis_Langevin` separately. The Langevin running step follows the walker too.
+  HMC draws new momenta per trajectory. MALA proposal steps and rejection snapshots are local. The bare force
+  `Forces_0` is scratch. The saved counters in `Control` only collect statistics. `rang_wrap` draws two uniforms
+  from the active generator and retains no spare variate.
+  Each `confout_<c>` uses the single-walker cache format and validity rules. For Langevin, keep
+  `Langevin_time_steps` with the restart files. Its lines follow walker order starting with `confout_0`.
+- `walkers-continuous` compares configurations at group widths 1, 2 and 4 against separate runs, also after
+  restart. Its test driver writes the single-sweep bins separately for each walker before pooling.
 - Gate: `testsuite/walkers/walker_gate.py` (N walkers = N separate runs and = N MPI ranks, confout byte-identical; restart;
   groups of 2 and 4 = independent walkers, confout byte-identical, observables within 1e-10);
   unit test `40-walker` (swap round trip).

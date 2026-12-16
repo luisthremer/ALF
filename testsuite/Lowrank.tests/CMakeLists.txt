@@ -126,6 +126,19 @@ if(Python3_FOUND)
                      ${CMAKE_CURRENT_BINARY_DIR}/walkers_gate_runs --scenarios Hubbard_N_Leg_Ladder,Hubbard_Bilayer
                      ${WALKER_GATE_GPU})
     set_tests_properties(walkers-gate PROPERTIES TIMEOUT 900)
+    if(NOT "${FLAG_LIST}" MATCHES "-DALF_GPU")
+      add_executable(continuous-bins ../walkers/continuous_bins.F90)
+      target_link_libraries(continuous-bins ${LOWRANK_UNIT_PROG_OBJS} ${LOWRANK_UNIT_HAM_OBJS} ${LIB_LIST})
+      target_compile_options(continuous-bins PRIVATE ${FLAG_LIST})
+      target_include_directories(continuous-bins PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/
+                                 ${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules/)
+      add_test(NAME walkers-continuous
+               COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../walkers/continuous_gate.py
+                       ${CMAKE_CURRENT_SOURCE_DIR}/../../Scripts_and_Parameters_files/Start
+                       ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/ALF.out $<TARGET_FILE:continuous-bins>
+                       ${CMAKE_CURRENT_BINARY_DIR}/walkers_continuous_runs)
+      set_tests_properties(walkers-continuous PROPERTIES TIMEOUT 180)
+    endif()
   endif()
   # CGR determinant phase: tracked det(U) against the LU, ALF_CGR_LU = 0/1, the debug-namelist comparison and fault det (cgr_phase_e2e.py).
   # STAB1/STAB2 keep their own LU in CGR: there mode 2 must compare nothing.

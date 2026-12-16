@@ -79,7 +79,10 @@ Program Test_QMC_runtime_checks_fail
   Case ("hmc_leapfrog")
      Call set_Leapfrog_steps(0)
      Call check_Langevin_HMC_variables()
-  Case ("walkers_langevin")   ! Langevin forces are not per walker
+  Case ("walkers_zero")
+     Call set_N_walkers(0)
+     Call check_update_schemes_compatibility()
+  Case ("walkers_langevin")   ! MPI and tempering builds
      Call set_HMC(.false.);  Call set_Langevin(.true.);  Call set_N_walkers(2)
      Call check_update_schemes_compatibility()
   Case ("hmc_sweeps")
