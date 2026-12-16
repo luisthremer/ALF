@@ -18,7 +18,9 @@ Control: W confout_1 must differ from S_0 (the comparison sees which chain is wh
 G_g against W (the same chains advanced as independent walkers, group size 1): every step takes the group and
 interleaves the walkers slice by slice, so the decisions, fields and generator states must be the same (confout
 byte-identical), the acceptance in info equal at 1e-13; the observable bins differ only in the order in which the
-walkers' measurements are summed: gated at 1e-10 relative, the largest difference is reported.
+walkers' measurements are summed. Keep the 1e-10 relative check on plain numbers. Also compare both components
+of complex output (CX17), scaled by max(1, |x|, |y|) as in compare_schemes, at 1e-10.
+The short Ltau=0 case restarts groups of two as one group of four and checks both measurement counts.
 One slot call per group (luisthremer/ALF#327): the info file of G_g says whether the wrap step (hopping and local
 updates of a slice) hands the group to the slots in one call or loops over the walkers, and counts the slices done in
 one call. Gated: the scenarios of ONE_CALL (Hubbard vertices, diagonal with a discrete field, plain vertex loop) say
@@ -32,7 +34,7 @@ stop with REFUSED in its output: the device state per walker is not checked on t
 usage: walker_gate.py <repo> <noMPI ALF.out> <workdir> [--mpi-exe ALF.out --mpiexec "mpirun --oversubscribe"] [--gpu-build]
                       [--refused-build]
 """
-import argparse, filecmp, os, re, shutil, sys
+import argparse, filecmp, math, os, re, shutil, sys, tempfile
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../Lowrank.tests"))
 from compare_schemes import make_text, prepare, execute, restart_files, set_parameter, with_scheme, ACCEL_MARK  # noqa: E402
 import json  # noqa: E402
@@ -58,7 +60,15 @@ def with_walkers(text, n):
 def with_group(text, g, gpu):
     """walker_group_size = g in the acceleration file (added to the accel comment line of with_scheme, or a new one).
     A GPU build runs the group with the device path off (the device path runs groups of one walker)."""
-    setting = "walker_group_size = %d" % g + ("; gpu_disable = .true." if gpu else "")
+    setting = "walker_group_size = %d" % g
+    if gpu:
+        # Disabling the device alone leaves the single-walker device wrappers selected.
+        setting += '; gpu_disable = .true.; propagate_slice = "host"; measure = "host"; walker_sync = "host"'
+        m = ACCEL_MARK.search(text)
+        if m and 'Sequential_scheme' in m.group(1):
+            text = re.sub(r'(Sequential_scheme = "[a-z]+)"', r'\1_host"', text, count=1)
+        else:
+            setting += '; Sequential_scheme = "standard_host"'
     m = ACCEL_MARK.search(text)
     if m:
         return text[:m.end()] + "; " + setting + text[m.end():]
@@ -95,27 +105,76 @@ def close(a, b, tol=1e-13):
 
 
 def numbers(path):
-    out = []
-    for l in open(path, errors="replace"):
-        for t in l.split():
-            try:
-                out.append(float(t.replace("D", "E")))
-            except ValueError:
-                pass
-    return out
+    """Plain values and the real and imaginary parts of ALF's (real,imag) output."""
+    with open(path) as src:
+        text = src.read().replace("D", "E").replace("d", "e")
+    pairs = re.findall(r"\(([^()]+)\)", text)
+    components = []
+    for pair in pairs:
+        real, imag = pair.split(",")
+        components.extend((float(real), float(imag)))
+    plain = [float(t) for t in re.sub(r"\([^()]+\)", " ", text).split()]
+    return plain, components
 
 
 def max_rel(a_dir, b_dir):
+    def outputs(directory):
+        return {f for f in os.listdir(directory) if re.search(r"_(scal|eq|tau)$", f)}
+
+    files = outputs(a_dir)
+    if not files or files != outputs(b_dir):
+        return float("inf")
     worst = 0.0
-    for f in os.listdir(a_dir):
-        if not re.search(r"_(scal|eq|tau)$", f):
-            continue
+    for f in files:
         a, b = numbers(os.path.join(a_dir, f)), numbers(os.path.join(b_dir, f))
-        if len(a) != len(b):
-            return float("inf")
-        for x, y in zip(a, b):
-            worst = max(worst, abs(x - y) / max(abs(x), abs(y), 1e-300) if x != y else 0.0)
+        for left, right, floor in zip(a, b, (1e-300, 1.0)):
+            if len(left) != len(right):
+                return float("inf")
+            for x, y in zip(left, right):
+                if not math.isfinite(x) or not math.isfinite(y):
+                    return float("inf")
+                worst = max(worst, abs(x - y) / max(abs(x), abs(y), floor))
     return worst
+
+
+def check_comparison():
+    # CX17: a change to either component of a complex bin must be visible to this gate.
+    with tempfile.TemporaryDirectory() as left, tempfile.TemporaryDirectory() as right:
+        for directory in (left, right):
+            with open(os.path.join(directory, "Ener_scal"), "w") as out:
+                out.write("2 ( 1.0D+00, 2.0D+00) 1.0\n")
+        if max_rel(left, right) != 0:
+            raise RuntimeError("identical complex bins differ")
+        for value in ("( 9.0D+00, 2.0D+00)", "( 1.0D+00, 9.0D+00)", "( 1.0D+00, NaN)"):
+            with open(os.path.join(right, "Ener_scal"), "w") as out:
+                out.write("2 " + value + " 1.0\n")
+            if max_rel(left, right) <= 1e-10:
+                raise RuntimeError("missed a changed complex bin: " + value)
+
+
+def check_group_restart(template, run, seeds, gpu, exe, same, fails):
+    # Square Hubbard, 20 slices, two sweeps. Measure 1..20 on the way up and 19..1 on the way down.
+    for key, value in (("L1", 4), ("L2", 4), ("Beta", 2.0), ("NSweep", 2), ("NBin", 1), ("Ltau", 0)):
+        template, n = set_parameter(template, key, value)
+        if not n:
+            raise ValueError("missing " + key)
+    text = with_walkers(template, C)
+    ref = grouped = None
+    for g in (2, C):
+        ref = run("restart_ref%d" % g, with_group(text, 1, gpu), seeds, exe, restart_from=ref)
+        grouped = run("restart_group%d" % g, with_group(text, g, gpu), seeds, exe, restart_from=grouped)
+        for c in range(C):
+            name = "confout_%d" % c
+            same(os.path.join(ref, name), os.path.join(grouped, name), "restart G%d c%d" % (g, c))
+        info = os.path.join(grouped, "info")
+        if group_report(info) != ("one slot call per group", 80 * (C // g)):
+            fails.append("restart G%d wrap count" % g)
+        with open(info) as src:
+            count = re.search(r"equal-time measurements in one slot call per group: *(\d+)", src.read())
+        if not count or int(count[1]) != 78 * (C // g):
+            fails.append("restart G%d measurement count" % g)
+        if max_rel(ref, grouped) > 1e-10:
+            fails.append("restart G%d observables" % g)
 
 
 def main():
@@ -126,6 +185,7 @@ def main():
     ap.add_argument("--gpu-build", action="store_true", help="the binary has the GPU code path (configure.sh GPU=...)")
     ap.add_argument("--refused-build", action="store_true", help="the backend refuses N_walkers > 1 (GPU=intel, amd)")
     a = ap.parse_args()
+    check_comparison()
     start = os.path.join(a.repo, "Scripts_and_Parameters_files/Start")
     template = open(os.path.join(start, "parameters")).read()
     seed_lines = open(os.path.join(start, "seeds")).read().split()[:C]
@@ -185,6 +245,8 @@ def main():
             T1 = run("T1_%d" % c, one, sd, a.exe)
             T2 = run("T2_%d" % c, one, sd, a.exe, restart_from=T1)
             same(os.path.join(R2, "confout_%d" % c), os.path.join(T2, "confout_0"), "restart c%d" % c)
+        if name == "Hubbard_N_Leg_Ladder":
+            check_group_restart(template, run, seeds, a.gpu_build, a.exe, same, fails)
         # walker groups: the same four chains advanced in groups of 2 and 4
         rel = 0.0
         counts = {}

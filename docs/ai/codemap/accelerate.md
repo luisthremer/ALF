@@ -9,14 +9,17 @@ Walker groups (#31, done): every algorithm step takes a walker group (`walker_gr
 default 1). The slot interfaces of `Libraries/accelerate/slots/` already carry a trailing walker dimension `nw`; the
 Prog-type slots (`stab_scheme`, `time_displaced`, `langevin_forces`, `walker_sync`) take one walker. The walker loop of
 each step sits in one place (`qmc_sweep_mod`, `qmc_driver_mod`, `qmc_hooks_mod`) and calls the slot with one walker at a
-time (nw = 1). One slot call per group (#327): a variant that serves a group in one call says so where it is offered
+time (nw = 1) unless a step supports batching. One slot call per group (#327): a variant that serves a group in one call says so where it is offered
 (`takes_group = .true.` in `Propagate_slice_add`, `Local_update_add`; today the host variants `host` of `propagate_slice`
 and `standard` of `local_update`); the wrap step of a group of several walkers (`Wrap_slice` in `qmc_sweep_mod`) then
 makes one call per slot and group (`Wrapgr_group`), if `Sweep_group_plan` allows it (both variants take a group, plain
 vertex loop, vertices diagonal with a discrete field, no replay); else it keeps the loop. The info file says which
 (`walker_group_size > 1` only) and counts the slices done in one call. A group of one always runs the code of a single
-walker. No setting: the variant decides (a run with `propagate_slice = noop` keeps the loop). The host variants keep
-the arithmetic per walker (same bytes as the loop). The device path runs groups of one walker
+walker. A run with `propagate_slice = noop` keeps the wrap loop. Equal-time measurement separately takes a
+group when the `measure` variant supports groups and `walker_sync` keeps G on the host. For grouped host calls in a
+`GPU=host` build set `gpu_disable = .true.`, `propagate_slice = "host"`, `Sequential_scheme = "standard_host"`,
+`measure = "host"` and `walker_sync = "host"` in the acceleration file. Disabling the device alone leaves the
+single-walker wrappers selected. The device path runs groups of one walker
 (`walker_group_size > 1` stops in `Device_setup`). Device kernels of one technology sit in
 `Libraries/accelerate/backends/` and reach the device variants through the kernel table (#35, section 5).
 

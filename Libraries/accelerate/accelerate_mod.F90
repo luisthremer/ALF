@@ -53,7 +53,8 @@ module accelerate_mod
   use debug_config_mod, only: Debug_is
   use slot_propagate_mod, only: Propagate_slice, Propagate_slice_add, Propagate_slice_declare, Propagate_slice_pick, &
        &                        Propagate_slice_on_device, Propagate_slice_takes_group
-  use slot_measure_mod, only: Measure_eq, Measure_tau, Measure_add, Measure_declare, Measure_pick, Measure_on_device
+  use slot_measure_mod, only: Measure_eq, Measure_tau, Measure_add, Measure_declare, Measure_pick, Measure_on_device, &
+       &                      Measure_takes_group
   use slot_local_update_mod, only: Local_wrap, Local_ratio, Local_accept, Local_flush, Local_update_add, &
        &                           Local_update_declare, Local_update_pick, Local_update_on_device, &
        &                           Local_update_takes_group, &
@@ -63,7 +64,7 @@ module accelerate_mod
   private
   public :: Accel_init, Accel_start, Accel_backend, Accel_declare_slots, Accel_dispatch
   public :: Propagate_slice, Propagate_slice_add, Propagate_slice_pick, Propagate_slice_on_device, Propagate_slice_takes_group
-  public :: Local_update_takes_group
+  public :: Local_update_takes_group, Measure_takes_group
   public :: Measure_eq, Measure_tau, Measure_add, Measure_pick, Measure_on_device
   public :: Local_wrap, Local_ratio, Local_accept, Local_flush, Local_update_add, Local_update_declare, &
        &    Local_update_pick, Local_update_on_device, LOCAL_FLUSH_NOW, LOCAL_SLICE_BEGIN, LOCAL_SLICE_END, LOCAL_SWEEP_END, &

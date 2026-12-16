@@ -45,13 +45,16 @@
 !> of G0T and GT0, as TAU_M always did (the same slice; a time-dependent hopping maps 0 to its last slice).
 !> This is the sequence the sweeps, TAU_M, TAU_P and the Langevin force pass wrote out before the slot existed, so the
 !> results are bitwise the same. The work arrays are allocated at the first measurement with Symm.
+!> Walker groups (luisthremer/ALF#327): the model's measurement reads the fields of the active walker (nsigma). With
+!> nw > 1 the routines make walker w the active one around its measurement (Group_select: its fields and random number
+!> state, which the step has lent to group_fields_mod); a call with nw > 1 and no group lent stops there.
 !--------------------------------------------------------------------
 module measure_mod
   Use Hamiltonian_main, only: ham, Symm, reconstruction_needed, Ltrot
   Use Hop_mod, only: Hop_mod_Symm
   Use accelerate_mod, only: Measure_add
   Use accel_config_mod, only: ACCEL_STABLE
-  Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
+  Use group_fields_mod, only: Group_need, Group_select, Group_release
   Implicit none
   private
   public :: Measure_declare_settings, Measure_eq_host, Measure_tau_host
@@ -64,7 +67,7 @@ contains
 !> @brief Offers the host variant of measure (called by Setup_accel; tests without Setup_accel call it and
 !> Measure_pick('host')).
   Subroutine Measure_declare_settings()
-    Call Measure_add('host', Measure_eq_host, Measure_tau_host, ACCEL_STABLE, .false.)
+    Call Measure_add('host', Measure_eq_host, Measure_tau_host, ACCEL_STABLE, .false., takes_group=.true.)
   end Subroutine Measure_declare_settings
 
 !> @brief Equal-time measurements of nw walkers on slice ntau (interface measure_eq_if).
@@ -75,9 +78,11 @@ contains
     Real (Kind=Kind(0.d0)), intent(in) :: weight
     Integer :: w
 
-    ! the model's measurement reads the fields of the active walker (nsigma), which this routine cannot set: a group of one
-    if (nw /= 1) call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)   ! KNOWN_ISSUES RA1
+    ! the model's measurement reads the fields of the active walker (nsigma): for a group, walker w is made the active
+    ! one around its measurement (its fields and random number state, lent to group_fields_mod; else the call stops)
+    if (nw > 1) call Group_need(nw)
     Do w = 1, nw
+       if (nw > 1) call Group_select(w)
        If (Symm) then
           Call work(Ge, n, nfl, 1)
           Call Hop_mod_Symm(Ge(:,:,:,1), G(:,:,:,w), ntau)
@@ -87,6 +92,7 @@ contains
           If (reconstruction_needed) Call ham%GR_reconstruction(G(:,:,:,w))
           Call ham%Obser(G(:,:,:,w), phase(w), ntau, weight)
        endif
+       if (nw > 1) call Group_release(w)
     Enddo
   end Subroutine Measure_eq_host
 
@@ -101,10 +107,11 @@ contains
     Real (Kind=Kind(0.d0)), intent(in) :: weight
     Integer :: w, te
 
-    if (nw /= 1) call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)   ! as Measure_eq_host (KNOWN_ISSUES RA1)
+    if (nw > 1) call Group_need(nw)   ! as Measure_eq_host: walker w is the active one around its measurement
     te = t0
     If (te == 0) te = Ltrot          ! end slice of G0T and GT0 (see the module header)
     Do w = 1, nw
+       if (nw > 1) call Group_select(w)
        If (Symm) then
           Call work(St, n, nfl, 4)
           If (nt == 0) then
@@ -134,6 +141,7 @@ contains
           Call ham%ObserT(nt, GT0(:,:,:,w), G0T(:,:,:,w), G00(:,:,:,w), GTT(:,:,:,w), phase(w), weight)
           If (with_eq) Call ham%Obser(GTT(:,:,:,w), phase(w), t, weight)
        endif
+       if (nw > 1) call Group_release(w)
     Enddo
   end Subroutine Measure_tau_host
 

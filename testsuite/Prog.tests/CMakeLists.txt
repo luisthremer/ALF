@@ -432,7 +432,8 @@ else()
     "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
   target_link_libraries(82-slot-group-guards ${prog_objects} ${LIB_LIST})
   foreach(case lowrank-wrap:lowrank_update_mod lowrank-ratio:lowrank_update_mod lowrank-accept:lowrank_update_mod
-               lowrank-flush:lowrank_update_mod gstore:slot_local_update_mod measure-eq:measure_mod measure-tau:measure_mod)
+               lowrank-flush:lowrank_update_mod gstore:slot_local_update_mod measure-eq:group_fields_mod
+               measure-tau:group_fields_mod)   # measure: the host variant takes a group whose fields are lent (#327); none is
     string(REPLACE ":" ";" case_args "${case}")
     list(GET case_args 0 case_name)
     list(GET case_args 1 case_file)

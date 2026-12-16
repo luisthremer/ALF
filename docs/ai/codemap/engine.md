@@ -488,10 +488,14 @@ GR ← B_T(ntau)^{-1} GR B_T(ntau)                         (slot Propagate_slice
   per vertex: `Local_wrap` for the group, the proposal and both random numbers per walker from its own stream,
   `Upgrade_group` = one `Local_ratio`, the decisions of `Upgrade2`, one `Local_accept`). The host variant `standard`
   runs `Std_ratio` / `Std_accept` per walker with that walker's fields active and its own Delta. Every other case keeps
-  the loop over the walkers (`WRAPGRUP` / `WRAPGRDO` per walker); a group of one always does. Chains, decisions and
-  output are byte-identical to the loop (tests `walker-group-*`, `walkers-gate`). `Wrapgr_group` is a second text of
+  the loop over the walkers (`WRAPGRUP` / `WRAPGRDO` per walker); a group of one always does. The tests `walker-group-*` and
+  `walkers-gate` check per-walker state and final configurations. Changing the group size can change rounding
+  when accumulating observables. `Wrapgr_group` is a second text of
   the plain vertex loop of `WRAPGRUP` / `WRAPGRDO` (kept apart so that the single-walker code compiles to the same
   bytes, KNOWN_ISSUES T22-1).
+- `Measure_slice` gathers G and phases for the host variant of `measure` when `walker_sync` keeps G on the host.
+  Each walker lends its fields and generator state for the call. The variant selects them around the model's
+  measurement and the sweep copies reconstructed flavours back. The time-displaced step still runs per walker.
 - Per chain and swapped: `nsigma%f`, RNG state (`nsigma%t`, `%flip_protocol` come from `Op_V`, same for all chains). Shared on purpose: kernel work arrays (`cgr1`, `tau_m/p`, allocated
   once: `n_walkers_alloc`), `Wrapgr_mod` `GR_ST`, low-rank pending state (flushed at every slice end; `Walker_deactivate`
   asserts it), `Control` statistics (sums over walkers like the MPI reduction), observable accumulators (one bin per

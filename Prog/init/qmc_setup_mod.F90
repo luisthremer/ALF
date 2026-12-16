@@ -90,7 +90,7 @@ Module qmc_setup_mod
   Use mpi_shared_memory, only: use_mpi_shm
   Use comm_mod, only: is_root, comm_size, comm_rank, comm_world, mpi_enabled
   Use qmc_walker_mod, only: qmc_walker_t, Walker_deactivate, Walker_declare_settings, Walker_group_check, Walker_group_size
-  Use qmc_sweep_mod, only: Sweep_group_write_info, Sweep_group_slices
+  Use qmc_sweep_mod, only: Sweep_group_write_info, Sweep_group_slices, Sweep_group_measurements
   Use iso8601_datetime_mod, only: iso8601_datetime
   Use iso_fortran_env, only: output_unit, error_unit
   Use device_path_mod, only: Device_declare_local_update, Device_declare_stab, Device_declare_tau, Device_declare_other
@@ -540,8 +540,11 @@ Module qmc_setup_mod
             Write(50,*)' Effective number of bins   : ', Nbin_eff
          endif
          ! the proof that the grouped calls happened (0 if the wrap step looped over the walkers); this process only
-         If (Walker_group_size() > 1) &
-              &  Write(50,'(A,I0)') ' Walker groups, slices done in one slot call per group: ', Sweep_group_slices()
+         If (Walker_group_size() > 1) then
+            Write(50,'(A,I0)') ' Walker groups, slices done in one slot call per group: ', Sweep_group_slices()
+            Write(50,'(A,I0)') ' Walker groups, equal-time measurements in one slot call per group: ', &
+                 &  Sweep_group_measurements()
+         endif
          write(50,*)'FIN TIME: ' // iso8601_datetime()
          Close(50)
       endif

@@ -58,7 +58,7 @@ module slot_measure_mod
   implicit none
   private
   public :: measure_eq_if, measure_tau_if, Measure_eq, Measure_tau, Measure_add, Measure_declare, Measure_pick, &
-       &    Measure_on_device
+       &    Measure_on_device, Measure_takes_group
 
   abstract interface
      !> Equal-time measurements of nw walkers (G: n x n, nfl flavours each) on slice ntau.
@@ -96,14 +96,15 @@ contains
 
   !> @brief Offers variant \p name with its two entries, status ACCEL_STABLE or ACCEL_EXPERIMENTAL, \p on_device = .true.
   !> if it works on device-resident Green functions.
-  subroutine Measure_add(name, eq, tau, status, on_device)
+  subroutine Measure_add(name, eq, tau, status, on_device, takes_group)
     character(len=*), intent(in) :: name
     procedure(measure_eq_if) :: eq
     procedure(measure_tau_if) :: tau
     integer, intent(in) :: status
     logical, intent(in) :: on_device
+    logical, intent(in), optional :: takes_group   ! .true.: serves a walker group (nw > 1) in one call (default .false.)
     integer :: i
-    i = variants%add('measure', name, status, on_device)
+    i = variants%add('measure', name, status, on_device, takes_group)
     procs(i)%eq => eq
     procs(i)%tau => tau
   end subroutine Measure_add
@@ -133,5 +134,10 @@ contains
     Measure_on_device = .false.
     if (variants%chosen > 0) Measure_on_device = variants%on_device(variants%chosen)
   end function Measure_on_device
+
+  !> @brief .true. if the chosen variant serves a walker group (nw > 1) in one call.
+  logical function Measure_takes_group()
+    Measure_takes_group = variants%takes_group_chosen()
+  end function Measure_takes_group
 
 end module slot_measure_mod
