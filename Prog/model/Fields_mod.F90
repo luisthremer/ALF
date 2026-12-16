@@ -70,6 +70,7 @@
 
        Public Fields
        Public Fields_init
+       Public Field_Phi, Field_Gama
        Public Chain_seed
 
        Private
@@ -127,22 +128,42 @@
         Class (Fields) :: this
         Integer, INTENT(IN) ::  n_op, n_tau
 
+        Fields_Phi = Field_Phi(this%t(n_op), this%f(n_op,n_tau))
+      end function Fields_Phi
 
-        select case (this%t(n_op))
+!-------------------------------------------------------------------
+!> @author
+!> ALF-project
+!
+!> @brief
+!> Returns Phi of one field value f of type t (1: Ising, 2: four-valued, 3: continuous, 4: four-valued with an
+!> amplitude in the imaginary part), without a Fields object.
+!> @details
+!> The routines that need Phi of a proposed or a given field value once per call (the wrap of a vertex, the ratio
+!> of a local move) use this function: building a Fields object of one field for it costs three allocations per
+!> call (issue #331).
+!-------------------------------------------------------------------
+      Complex (Kind=Kind(0.d0)) function  Field_Phi(t, f)
+
+        Implicit none
+        Integer,                   INTENT(IN) :: t
+        Complex (Kind=Kind(0.d0)), INTENT(IN) :: f
+
+        select case (t)
         case(1)
-           Fields_Phi = cmplx(Phi_st(Nint(real(this%f(n_op,n_tau))),1), 0.d0,kind(0.d0))
+           Field_Phi = cmplx(Phi_st(Nint(real(f)),1), 0.d0,kind(0.d0))
         case(2)
-           Fields_Phi = cmplx(Phi_st(Nint(real(this%f(n_op,n_tau))),2), 0.d0,kind(0.d0))
+           Field_Phi = cmplx(Phi_st(Nint(real(f)),2), 0.d0,kind(0.d0))
         case(3)
-           Fields_Phi = cmplx(real(this%f(n_op,n_tau),kind(0.d0))     , 0.d0,kind(0.d0))
+           Field_Phi = cmplx(real(f,kind(0.d0))     , 0.d0,kind(0.d0))
         case(4)
-           Fields_Phi = cmplx(Phi_st(Nint(real(this%f(n_op,n_tau))),2),0.d0,kind(0.d0)) * &
-                &       sqrt(cmplx( 1.d0 +  aimag(this%f(n_op,n_tau)), 0.d0,kind(0.d0)) )
+           Field_Phi = cmplx(Phi_st(Nint(real(f)),2),0.d0,kind(0.d0)) * &
+                &       sqrt(cmplx( 1.d0 +  aimag(f), 0.d0,kind(0.d0)) )
         case default
            Write(error_unit,*) 'Error in Fields_Phi'
            CALL Terminate_on_error(ERROR_FIELDS,__FILE__,__LINE__)
         end select
-      end function Fields_Phi
+      end function Field_Phi
 
 !-------------------------------------------------------------------
 !> @author
@@ -158,21 +179,37 @@
         Class (Fields) :: this
         Integer, INTENT(IN) ::  n_op, n_tau
 
-        select case (this%t(n_op))
+        Fields_Gama = Field_Gama(this%t(n_op), this%f(n_op,n_tau))
+      end function Fields_Gama
+
+!-------------------------------------------------------------------
+!> @author
+!> ALF-project
+!
+!> @brief
+!> Returns Gamma of one field value f of type t, without a Fields object (see Field_Phi).
+!-------------------------------------------------------------------
+      Real (Kind=Kind(0.d0)) function Field_Gama(t, f)
+
+        Implicit none
+        Integer,                   INTENT(IN) :: t
+        Complex (Kind=Kind(0.d0)), INTENT(IN) :: f
+
+        select case (t)
         case(1)
-           Fields_GAMA = 1.d0
+           Field_GAMA = 1.d0
         case(2)
-           Fields_GAMA = GAMA_st(Nint(Real(this%f(n_op,n_tau))),2)
+           Field_GAMA = GAMA_st(Nint(Real(f)),2)
         case(3)
-           Fields_GAMA = 1.d0
+           Field_GAMA = 1.d0
         case(4)
-           Fields_GAMA = GAMA_st(Nint(Real(this%f(n_op,n_tau))),2)
+           Field_GAMA = GAMA_st(Nint(Real(f)),2)
         case default
            Write(error_unit,*) 'Error in Fields_GAMA'
            CALL Terminate_on_error(ERROR_FIELDS,__FILE__,__LINE__)
         end select
 
-      end function Fields_Gama
+      end function Field_Gama
 
 !-------------------------------------------------------------------
 !> @author
