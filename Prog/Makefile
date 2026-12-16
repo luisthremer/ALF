@@ -30,33 +30,60 @@ SRCS += gpu_state_mod.F90 gpu_uprof_mod.F90 gpu_wrap_mod.F90 gpu_lowrank_mod.F90
 SRCS += householder_qr_device_mod.F90
 endif
 
+# Build output (issue #304): objects go to build/obj/prog/ (the models to build/obj/prog/Hamiltonians/), .mod and
+# .smod files to build/mod/prog/, the generated sources and headers (git.h, git_status.h, Hamiltonians_*.h,
+# Hamiltonian_<Name>_read_write_parameters.F90) to build/gen/. The build writes nothing into Prog/ except the link
+# ALF.out. ALF_MODDIR_FLAG (configure.sh) is the module-folder flag of the compiler (-J, -module).
+BUILD := ../build
+OBJDIR := $(BUILD)/obj/prog
+MODDIR := $(BUILD)/mod/prog
+GENDIR := $(BUILD)/gen
+LIBMODDIR := ../Libraries/Modules
+MODFLAGS = $(ALF_MODDIR_FLAG) $(MODDIR) -I$(MODDIR) -I$(GENDIR)
+# parse_ham.py imports parse_ham_mod.py: no __pycache__ in Prog/
+PARSE_HAM := PYTHONDONTWRITEBYTECODE=1 ./parse_ham.py
+
+# Build output that a build from before build/ left in Prog/: a compiler reads a .mod file of the current folder before
+# the one in build/mod, and the preprocessor a read_write_parameters file next to its model before the one in
+# build/gen, so they are removed before the first compile (the build writes none of them into Prog/; they are never
+# tracked). A recipe, not $(shell): make -n removes nothing.
+LEGACY_OUT := $(wildcard *.o *.mod *.smod Hamiltonians/*.o .deps.mk .alf_gpu_stamp .echo_compile_mods .parse_parameters \
+	git.h git_status.h Hamiltonians_interface.h Hamiltonians_case.h Hamiltonians/Hamiltonian_*_read_write_parameters.F90)
+
 # Stamp file holding the value of ALF_GPU: a change (none <-> host) regenerates $(DEPSFILE) and rebuilds all Prog
 # objects (the macro -DALF_GPU alters them), so a tree can be switched without 'make clean'.
-ALF_GPU_STAMP := .alf_gpu_stamp
-ALF_GPU_STAMP_UPD := $(shell echo '$(strip $(ALF_GPU))' | cmp -s - $(ALF_GPU_STAMP) 2>/dev/null || echo '$(strip $(ALF_GPU))' > $(ALF_GPU_STAMP))
+ALF_GPU_STAMP := $(OBJDIR)/.alf_gpu_stamp
+ALF_GPU_STAMP_UPD := $(shell mkdir -p $(OBJDIR); echo '$(strip $(ALF_GPU))' | cmp -s - $(ALF_GPU_STAMP) 2>/dev/null || echo '$(strip $(ALF_GPU))' > $(ALF_GPU_STAMP))
 
 # Sources may sit in any sub-folder: SRCS names them without the folder, make finds them through VPATH,
-# gen_deps.py --search finds them too (and stops on a name found twice). Objects and .mod files stay here.
-# -I. in the compile rule: a source in a sub-folder still includes the generated git.h, Hamiltonians_*.h here.
+# gen_deps.py --search finds them too (and stops on a name found twice).
 VPATH := $(shell find . -type d ! -path '*/.*')
 
 # Dependency helper variables
-DEPSFILE := .deps.mk
+DEPSFILE := $(OBJDIR)/.deps.mk
 DEPSGEN := ./gen_deps.py
 HAM_LIST_D := $(wildcard Hamiltonians.list.d/*)
 
 all: program
 
-# OBJS and MODS are auto-generated into $(DEPSFILE) by gen_deps.py
+ifneq ($(strip $(LEGACY_OUT)),)
+LEGACY := legacy_out
+.PHONY: legacy_out
+legacy_out:
+	@echo "Removing build output of the old layout from Prog/"
+	rm -f $(LEGACY_OUT)
+endif
+
+# OBJS and MODS are auto-generated into $(DEPSFILE) by gen_deps.py (objects named $(OBJDIR)/<source>.o)
 -include $(DEPSFILE)
 
 program: ALF.out
 
 # The program is linked into build/bin/ (not tracked); Prog/ALF.out is a relative symbolic link to it, so every old
 # path keeps working. A link is resolved by the file system, so it works from any shell or program.
-BINDIR := ../build/bin
+BINDIR := $(BUILD)/bin
 
-$(BINDIR):
+$(BINDIR) $(MODDIR) $(GENDIR):
 	mkdir -p $@
 
 $(BINDIR)/ALF.out: $(DEPSFILE) $(OBJS) | $(BINDIR)
@@ -71,54 +98,53 @@ ifneq ($(shell [ -f ALF.out ] && [ ! -L ALF.out ] && echo real),)
 .PHONY: ALF.out
 endif
 
-# Libraries (KNOWN_ISSUES.md, MK): every object is rebuilt when a .mod file of Libraries/Modules changes
+# Libraries (KNOWN_ISSUES.md, MK): every object is rebuilt when a .mod file of the Libraries changes
 # (gfortran rewrites a .mod only when the module interface changes), and ALF.out is relinked when an
 # archive changes. The lists are empty when the libraries are not built yet.
-$(OBJS): $(wildcard ../Libraries/Modules/*.mod)
-$(BINDIR)/ALF.out: $(wildcard ../build/lib/modules_90.a ../build/lib/libqrref.a)
+$(OBJS): $(wildcard $(LIBMODDIR)/*.mod)
+$(BINDIR)/ALF.out: $(wildcard $(BUILD)/lib/modules_90.a $(BUILD)/lib/libqrref.a)
 
-OHAM := $(shell ./parse_ham.py --print_obj_list 2>/dev/null)
+OHAM := $(addprefix $(OBJDIR)/,$(shell $(PARSE_HAM) --print_obj_list 2>/dev/null))
 
-Hamiltonian_main_mod.o: Hamiltonians_interface.h Hamiltonians_case.h
+$(OBJDIR)/Hamiltonian_main_mod.o: $(GENDIR)/Hamiltonians_interface.h $(GENDIR)/Hamiltonians_case.h
 
-$(OHAM): .parse_parameters Hamiltonian_main_mod.o
+$(OHAM): $(GENDIR)/.parse_parameters $(OBJDIR)/Hamiltonian_main_mod.o
 
-qmc_setup_mod.o: git.h
-qmc_init_mod.o: git.h
+$(OBJDIR)/qmc_setup_mod.o: $(GENDIR)/git.h
+$(OBJDIR)/qmc_init_mod.o: $(GENDIR)/git.h
 
-# Regenerate git.h whenever the commit hash, branch, or dirty state changes.
+# Regenerate git.h (and git_status.h) whenever the commit hash, branch, or dirty state changes.
 # .git/HEAD changes on branch switch; .git/index changes on commit/stage.
 # $(SRCS) catches unstaged modifications that flip the -dirty suffix.
-git.h: $(wildcard ../.git/HEAD ../.git/index) $(SRCS)
-	./Git_config.sh
+$(GENDIR)/git.h: $(wildcard ../.git/HEAD ../.git/index) $(SRCS) | $(GENDIR)
+	./Git_config.sh $(GENDIR)
 
-.parse_parameters: Hamiltonians.list $(HAM_LIST_D) parse_ham.py parse_ham_mod.py
+$(GENDIR)/.parse_parameters: Hamiltonians.list $(HAM_LIST_D) parse_ham.py parse_ham_mod.py | $(GENDIR)
 	@echo "Parsing Hamiltonian parameters"
-	./parse_ham.py --create_read_write_par
+	$(PARSE_HAM) --create_read_write_par --out_dir $(GENDIR)
 	@touch $@
 
-Hamiltonians_interface.h: Hamiltonians.list $(HAM_LIST_D)
-	./parse_ham.py --create_hamiltonians_interface
+$(GENDIR)/Hamiltonians_interface.h: Hamiltonians.list $(HAM_LIST_D) | $(GENDIR)
+	$(PARSE_HAM) --create_hamiltonians_interface --out_dir $(GENDIR)
 
-Hamiltonians_case.h: Hamiltonians.list $(HAM_LIST_D)
-	./parse_ham.py --create_hamiltonians_case
+$(GENDIR)/Hamiltonians_case.h: Hamiltonians.list $(HAM_LIST_D) | $(GENDIR)
+	$(PARSE_HAM) --create_hamiltonians_case --out_dir $(GENDIR)
 
 # The order-only prerequisite (after |) guarantees .echo_compile_mods is built
 # before any .o file under parallel make (-j N), so the banner appears first.
 # Because it is order-only, Make never timestamps .echo_compile_mods against
-# the .o files, so it never triggers recompilation.
-%.o: %.F90 $(ALF_GPU_STAMP) | .echo_compile_mods
-	$(ALF_FC) -c $(ALF_FLAGS_PROG) -I. -o $@ $<
+# the .o files, so it never triggers recompilation. mkdir: the models have a sub-folder.
+$(OBJDIR)/%.o: %.F90 $(ALF_GPU_STAMP) | $(OBJDIR)/.echo_compile_mods $(MODDIR) $(LEGACY)
+	@mkdir -p $(@D)
+	$(ALF_FC) -c $(ALF_FLAGS_PROG) $(MODFLAGS) -o $@ $<
 
 # Generate dependency file that maps object files to the object(s) providing
 # the Fortran modules they USE. This enables correct parallel builds.
-$(DEPSFILE): $(ALF_GPU_STAMP) $(SRCS) $(DEPSGEN) Hamiltonians.list $(HAM_LIST_D) $(shell ./parse_ham.py --print_src_list)
-	python3 $(DEPSGEN) --search . $(SRCS) $(shell ./parse_ham.py --print_src_list) > $@.tmp && mv $@.tmp $@
+$(DEPSFILE): $(ALF_GPU_STAMP) $(SRCS) $(DEPSGEN) Hamiltonians.list $(HAM_LIST_D) $(shell $(PARSE_HAM) --print_src_list)
+	python3 $(DEPSGEN) --search . --objdir '$$(OBJDIR)' $(SRCS) $(shell $(PARSE_HAM) --print_src_list) > $@.tmp && mv $@.tmp $@
 
-tidy: $(DEPSFILE)
-	rm -f $(OBJS) $(OHAM) $(MODS) hamiltonian*.mod hamiltonian*.smod $(DEPSFILE) .echo_compile_mods $(ALF_GPU_STAMP)
-	rm -f gpu_state_mod.o gpu_state_mod.mod gpu_uprof_mod.o gpu_uprof_mod.mod gpu_wrap_mod.o gpu_wrap_mod.mod gpu_lowrank_mod.o gpu_lowrank_mod.mod gpu_vxblock_mod.o gpu_vxb_mod.mod gpu_update_mod.o gpu_update_mod.mod gpu_stab_mod.o gpu_stab_mod.mod gpu_measure_mod.o gpu_measure_mod.mod gpu_tau_mod.o gpu_tau_mod.mod gpu_langevin_mod.o gpu_langevin_mod.mod householder_qr_device_mod.o householder_qr_device_mod.mod
-	rm -f git.h .parse_parameters Hamiltonians_interface.h Hamiltonians_case.h Hamiltonians/Hamiltonian_*_read_write_parameters.F90
+tidy:
+	rm -rf ../build/obj/prog ../build/mod/prog ../build/gen
 
 clean: tidy
 	rm -f "ALF.out" "$(BINDIR)/ALF.out"
@@ -126,6 +152,6 @@ clean: tidy
 # Stamp file: printed once when the dependency file is (re-)generated, then
 # touched so Make can track whether the echo has already fired.  Deleted by
 # tidy/clean so the banner reappears on the next fresh build.
-.echo_compile_mods: $(DEPSFILE)
+$(OBJDIR)/.echo_compile_mods: $(DEPSFILE)
 	@echo "Compiling program modules"
 	@touch $@

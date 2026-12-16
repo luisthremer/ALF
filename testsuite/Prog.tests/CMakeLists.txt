@@ -819,7 +819,7 @@ if(ALF_MAKE)
   add_test(NAME 50-make-lib-deps
     COMMAND ${CMAKE_COMMAND} -E env "ALF_GPU=$ENV{ALF_GPU}" ${ALF_MAKE} -n -W ${alf_lib_mod_rel} ALF.out
     WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog)
-  set_tests_properties(50-make-lib-deps PROPERTIES PASS_REGULAR_EXPRESSION "-o [A-Za-z0-9_/]+\\.o " TIMEOUT 60)
+  set_tests_properties(50-make-lib-deps PROPERTIES PASS_REGULAR_EXPRESSION "-o [A-Za-z0-9_./]+\\.o " TIMEOUT 60)
   # Top Makefile (KNOWN_ISSUES.md, MK1): ALF_FC with two words (like "mpiifort -fc=ifx") must pass test_compiler_set.
   add_test(NAME 55-make-compiler-two-words
     COMMAND ${CMAKE_COMMAND} -E env "ALF_FC=${CMAKE_COMMAND} -E" ${ALF_MAKE} test_compiler_set
