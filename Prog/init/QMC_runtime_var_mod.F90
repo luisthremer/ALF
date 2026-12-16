@@ -36,7 +36,7 @@ Module QMC_runtime_var
         Use Natural_Constants, only: Eps_small
 
         Use program_variant_mod, only: tempering_enabled, parallel_params_enabled, Tempering_folder
-        Use comm_mod, only: comm_bcast, comm_world, comm_world_rank, comm_world_size, comm_rank, comm_size
+        Use comm_mod, only: mpi_enabled, comm_bcast, comm_world, comm_world_rank, comm_world_size, comm_rank, comm_size
 
         Implicit none
 
@@ -104,7 +104,7 @@ Module QMC_runtime_var
     public :: set_QMC_runtime_default_var
     public :: set_default_values_measuring_interval
     public :: check_langevin_schemes_and_variables
-    public :: check_update_schemes_compatibility
+    public :: check_update_schemes_compatibility, continuous_walkers
     public :: check_MALA_variables
     public :: check_Langevin_HMC_variables
     public :: check_projector_Ltau
@@ -392,7 +392,13 @@ Module QMC_runtime_var
 
         end subroutine check_langevin_schemes_and_variables
        
-        ! Raise warnings for update schemes
+        !> @brief Check whether this run needs multi-walker continuous updates.
+        !> @details Includes the two MALA variants inside the sequential sweep.
+        logical function continuous_walkers()
+            continuous_walkers = N_walkers > 1 .and. (Langevin .or. HMC .or. Global_MALA_moves .or. &
+                 &                                   Sequential_MALA .or. Global_tau_MALA_moves)
+        end function continuous_walkers
+
         subroutine check_update_schemes_compatibility()
 
             implicit none 
@@ -419,19 +425,17 @@ Module QMC_runtime_var
                 write(output_unit,*) "Global_moves are all .False. in the parameter file."
             endif
 
-            ! Walkers swap only fields and RNG state (qmc_walker_mod); the cached forces of
-            ! Langevin/HMC/MALA and the tempering exchange are not per walker yet.
             if ( N_walkers < 1 ) then
                 write(error_unit,*) "Error: N_walkers must be >= 1, got ", N_walkers
                 CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
             endif
             if ( N_walkers > 1 ) then
-                if ( Langevin .or. HMC .or. Global_MALA_moves .or. Sequential_MALA .or. Global_tau_MALA_moves ) then
-                    write(error_unit,*) "Error: N_walkers > 1 is not supported (yet) with Langevin, HMC or MALA updates."
-                    CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
-                endif
                 if (tempering_enabled) then
                    write(error_unit,*) "Error: N_walkers > 1 is not supported (yet) in tempering builds."
+                   CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+                endif
+                if (mpi_enabled .and. continuous_walkers()) then
+                   write(error_unit,*) "Error: N_walkers > 1 with Langevin, HMC or MALA requires a noMPI build."
                    CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
                 endif
                 ! device builds: the backends that support walker groups are checked in gpu_state_setup

@@ -35,7 +35,8 @@
 
       Module Langevin_HMC_mod
         
-        Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
+        Use QMC_runtime_var, only: get_N_walkers
+        Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC, Is_finite
         Use Hamiltonian_main, only: ham, Ndim, N_FL, N_FL_eff, N_SUN, Calc_Fl_map, Ltrot, Op_V, nsigma, &
              &                      Projector, WF_L, WF_R, Group_Comm, reconstruction_needed, &
              &                      leap_frog_bulk
@@ -62,6 +63,8 @@
              &         Langevin_HMC_cache_pack, Langevin_HMC_cache_restore, Langevin_declare_settings, &
              &         Forces_pass_host, Forces_reset_host
         
+        Public :: Langevin_load, Langevin_store, Langevin_read_steps, Langevin_write_steps
+
         enum, bind(c)
            enumerator :: Scheme_none = 0       !  No global moves
            enumerator :: Scheme_Langevin = 1   !  Global moves with Langevin 
@@ -380,6 +383,97 @@
       Subroutine Langevin_declare_settings()
         Call Forces_add('host', Forces_pass_host, Forces_reset_host, Forces_host_on_device, ACCEL_STABLE, .false.)
       end Subroutine Langevin_declare_settings
+
+!> @brief Store the active update cache in its walker.
+!> @details Bare forces are scratch. The model fills Forces_0 before each use.
+!> Only Langevin changes the running step. Global MALA uses local proposal steps.
+      Subroutine Langevin_store(obj, forces, det, phase_det, valid, step)
+        Type(Langevin_HMC_type), intent(inout) :: obj
+        Complex(Kind=Kind(0.d0)), allocatable, intent(inout) :: forces(:,:), phase_det(:)
+        Real(Kind=Kind(0.d0)), allocatable, intent(inout) :: det(:,:)
+        Logical, intent(inout) :: valid
+        Real(Kind=Kind(0.d0)), optional, intent(inout) :: step
+
+        If (.not. allocated(obj%Forces)) return
+        valid = obj%L_Forces
+        If (present(step)) step = obj%Delta_t_running
+        Call move_alloc(obj%Forces, forces)
+        Call move_alloc(obj%Det_vec_old, det)
+        Call move_alloc(obj%Phase_Det_old, phase_det)
+      end Subroutine Langevin_store
+
+!> @brief Activate the walker's force and determinant cache.
+!> @details The first walker uses the setup allocation. Each other walker
+!> starts with invalid forces and gets its own storage on first activation.
+      Subroutine Langevin_load(obj, forces, det, phase_det, valid, step)
+        Type(Langevin_HMC_type), intent(inout) :: obj
+        Complex(Kind=Kind(0.d0)), allocatable, intent(inout) :: forces(:,:), phase_det(:)
+        Real(Kind=Kind(0.d0)), allocatable, intent(inout) :: det(:,:)
+        Logical, intent(in) :: valid
+        Real(Kind=Kind(0.d0)), optional, intent(in) :: step
+
+        If (.not. allocated(obj%Forces_0)) return
+        If (present(step)) obj%Delta_t_running = step
+        If (allocated(forces)) then
+           obj%L_Forces = valid
+           Call move_alloc(forces, obj%Forces)
+           Call move_alloc(det, obj%Det_vec_old)
+           Call move_alloc(phase_det, obj%Phase_Det_old)
+        Else
+           obj%L_Forces = .false.
+           If (allocated(obj%Forces)) return
+           Allocate(obj%Forces(size(nsigma%t),Ltrot))
+           If (obj%scheme /= Scheme_Langevin) then
+              Allocate(obj%Det_vec_old(Ndim,N_FL), obj%Phase_Det_old(N_FL))
+              obj%Det_vec_old = 0.d0
+              obj%Phase_Det_old = (0.d0,0.d0)
+           Endif
+        Endif
+      end Subroutine Langevin_load
+
+!> @brief Initialise the running step for each serial walker.
+!> @details One record per walker, in confout order. HMC keeps unit weight.
+      Subroutine Langevin_read_steps(steps)
+        Real(Kind=Kind(0.d0)), intent(out) :: steps(:)
+        Integer :: iw, unit, ios
+        Logical :: exists
+        Character(len=256) :: message
+
+        steps = 1.d0
+        If (Langevin_HMC%scheme /= Scheme_Langevin) return
+        steps = Langevin_HMC%Delta_t_Langevin_HMC
+        Inquire(file="Langevin_time_steps", exist=exists)
+        If (.not. exists) return
+        Open(newunit=unit, file="Langevin_time_steps", status="old", action="read")
+        Do iw = 1, size(steps)
+           steps(iw) = 0.d0
+           Read(unit,*,iostat=ios,iomsg=message) steps(iw)
+           If (ios /= 0) then
+              Write(error_unit,*) "Langevin_time_steps: expected one step per walker, failed at ", iw, ": ", trim(message)
+              Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+           Endif
+           If (.not. Is_finite(steps(iw))) steps(iw) = 0.d0
+           If (steps(iw) <= 0.d0) then
+              Write(error_unit,*) "Langevin_time_steps: expected a finite positive step for walker ", iw
+              Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+           Endif
+        Enddo
+        Close(unit)
+      end Subroutine Langevin_read_steps
+
+!> @brief Save the last adaptive step of each serial walker.
+!> @details The next equal-time force pass weights its measurements by this step.
+      Subroutine Langevin_write_steps(steps)
+        Real(Kind=Kind(0.d0)), intent(in) :: steps(:)
+        Integer :: iw, unit
+
+        If (Langevin_HMC%scheme /= Scheme_Langevin) return
+        Open(newunit=unit, file="Langevin_time_steps", status="replace", action="write")
+        Do iw = 1, size(steps)
+           Write(unit,*) steps(iw)
+        Enddo
+        Close(unit)
+      end Subroutine Langevin_write_steps
 
 !--------------------------------------------------------------------
 !> @brief
@@ -926,10 +1020,11 @@
         IRANK = comm_world_rank()
         
 
+        ! Only the shared field types are present between walker activations.
+        Nr = size(nsigma%t)
+        Nt = Ltrot
         If (Langevin) then 
            !  Check that all  fields are of type 3
-           Nr = size(nsigma%f,1)
-           Nt = size(nsigma%f,2)
            Do i = 1, Nr
               if ( nsigma%t(i) /= 3 ) then
                  WRITE(error_unit,*) 'For the Langevin runs, all fields have to be of type 3'
@@ -944,7 +1039,7 @@
            this%L_Forces             = .False.
 
            inquire (file="Langevin_time_steps",exist=lexist)
-           if (lexist) then
+           if (lexist .and. get_N_walkers() == 1) then
               IF (IRANK == 0) THEN
                  OPEN(UNIT=10,FILE="Langevin_time_steps",STATUS='OLD',ACTION='READ',IOSTAT=IERR)
                  Read(10,*) this%Delta_t_running
@@ -963,8 +1058,6 @@
         elseif (HMC) then
            !  Check that all  fields are of type 3
            !  Check: Shouldn't have to be all type 3 --should be able to update discrete sequentially
-           Nr = size(nsigma%f,1)
-           Nt = size(nsigma%f,2)
            Do i = 1, Nr
               if ( nsigma%t(i) /= 3 ) then
                  WRITE(error_unit,*) 'For the current HMC runs, all fields have to be of type 3'
@@ -984,8 +1077,6 @@
          !   WRITE(error_unit,*) 'HMC  step is not yet implemented'
          !   CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
         elseif (MALA) then
-           Nr = size(nsigma%f,1)
-           Nt = size(nsigma%f,2)
            Do i = 1, Nr
               if ( nsigma%t(i) /= 3 ) then
                  write(output_unit,*)
@@ -1032,6 +1123,12 @@
         INTEGER                :: ISIZE, IRANK
         ISIZE = comm_world_size()
         IRANK = comm_world_rank()
+
+        ! With several walkers the caches are released with their walkers.
+        If (get_N_walkers() > 1) then
+           If (allocated(this%Forces_0)) deallocate(this%Forces_0)
+           Return
+        Endif
 
         select case (this%scheme) !(trim(this%Update_scheme))
         case(Scheme_Langevin) !("Langevin")

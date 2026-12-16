@@ -62,7 +62,7 @@ Module qmc_setup_mod
        &                     get_N_Global_tau, get_N_Global_tau_MALA, get_N_HMC_sweeps, get_NBin, &
        &                     get_NSweep, get_Nt_sequential_end, get_Nt_sequential_start, get_Nwrap, &
        &                     get_Propose_S0, get_sequential, get_Sequential_MALA, &
-       &                     get_N_walkers, &
+       &                     get_N_walkers, continuous_walkers, &
        &                     set_default_global_tau_sampling, &
        &                     set_default_values_measuring_interval, set_N_Global_tau, &
        &                     set_N_Global_tau_MALA, set_Nt_sequential_end, set_Nt_sequential_start
@@ -122,6 +122,10 @@ Module qmc_setup_mod
       Call Hop_declare_settings()
       Call Measure_declare_settings()
       Call Device_declare_local_update(host_suffix)   ! device variants of local_update first (plain names, the default); host ones as <name>_host
+      If (continuous_walkers() .and. (len_trim(host_suffix) /= 0 .or. hdf5_enabled)) then
+         Write(error_unit,*) "Error: N_walkers > 1 with Langevin, HMC or MALA requires GPU=none and plain-text I/O."
+         Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+      Endif
       Call Lowrank_declare_settings(trim(host_suffix))
       Call Cgr_declare_settings()
       Call Householder_qr_declare_settings()   ! stabilisation schemes, then the dispatcher's stab_scheme
@@ -268,11 +272,10 @@ Module qmc_setup_mod
             ! types and flip protocols are the same for every chain; Setup_fields makes them anew
             If (iw > 1) deallocate(nsigma%t, nsigma%flip_protocol)
             Call Setup_fields(N_op, walkers(iw)%chain, comm_size(Group_Comm)*N_w)
+            Call move_alloc(nsigma%restart_cache, walkers(iw)%restart_cache)
          endif
          Call Walker_deactivate(walkers(iw))
       Enddo
-      ! The Langevin/HMC restart cache (KNOWN_ISSUES L4) is for a single walker only
-      If (N_w > 1 .and. allocated(nsigma%restart_cache)) deallocate(nsigma%restart_cache)
     end Subroutine Setup_walker_fields
 
 
@@ -331,7 +334,7 @@ Module qmc_setup_mod
       else
          Call Metropolis_Langevin%set_Update_scheme(.False., .False., get_Global_MALA_moves() )
       endif 
-      ! Forces stored with the configuration (KNOWN_ISSUES L4); only for a single walker, others recompute them
+      ! A single walker is always active. Walker_activate restores each cache in multi-walker runs.
       If (allocated(nsigma%restart_cache)) Call Langevin_HMC_cache_restore(nsigma%restart_cache, get_Ltau())
       Call check_MALA_variables()
       Call check_update_schemes_compatibility()

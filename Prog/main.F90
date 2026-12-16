@@ -195,10 +195,10 @@ Program Main
      Call ham%Pr_obs(get_Ltau())
      Call Tempering_print()
 
-     ! Configurations for a restart (with the Langevin/HMC forces for a single walker, KNOWN_ISSUES L4)
+     ! Configurations for a restart (with the Langevin/HMC forces for each walker, KNOWN_ISSUES L4)
      Do iw = 1, size(walkers)
         Call Walker_activate(walkers(iw))
-        If (size(walkers) == 1) Call Langevin_HMC_cache_pack(nsigma%restart_cache, &
+        Call Langevin_HMC_cache_pack(nsigma%restart_cache, &
              &   .not. (get_sequential() .or. get_Global_moves() .or. get_Global_tau_moves() .or. get_Global_MALA_moves()), get_Ltau())
         Call nsigma%out(Group_Comm, walkers(iw)%chain)
         Call Walker_deactivate(walkers(iw))

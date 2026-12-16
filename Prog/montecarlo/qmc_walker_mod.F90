@@ -61,7 +61,8 @@ Module qmc_walker_mod
   !> chain but live outside the walker (nsigma%t and %flip_protocol come from
   !> Op_V and are the same for all chains). Walker_activate moves
   !> them from the walker into nsigma and the generator, Walker_deactivate
-  !> moves them back (move_alloc, no copy). Walkers run one after another;
+  !> moves them back (move_alloc, no copy). The Langevin/HMC and global
+  !> MALA caches move with the fields. Walkers run one after another;
   !> all other module state is scratch, statistics or model data.
   !> With N_walkers = 1 both routines do nothing.
   !>
@@ -84,6 +85,7 @@ Module qmc_walker_mod
   Use wrapul_mod, only: WRAPUL
   Use cgr1_mod, only: CGR, CGR_work_alloc, CGR_work_dealloc
   Use QMC_runtime_var, only: get_Ltau, get_N_walkers
+  Use Langevin_HMC_mod, only: Langevin_HMC, Metropolis_Langevin, Langevin_load, Langevin_store, Langevin_HMC_cache_restore
   Use lowrank_update_mod, only: Lowrank_assert_flushed
   Use group_fields_mod, only: Group_begin, Group_lend, Group_return, Group_end
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
@@ -112,6 +114,12 @@ Module qmc_walker_mod
      Integer                                                  :: chain
      Complex (Kind=Kind(0.d0)), Dimension(:,:),   Allocatable :: f
      Integer,                   Dimension(:),     Allocatable :: rng
+     ! Cached forces, determinant and running step of the two independent updates.
+     Complex(Kind=Kind(0.d0)), allocatable :: forces(:,:), phase_det(:), mala_forces(:,:), mala_phase_det(:)
+     Real(Kind=Kind(0.d0)), allocatable :: det(:,:), mala_det(:,:)
+     Logical :: forces_valid, mala_valid
+     Real(Kind=Kind(0.d0)) :: step
+     Real(Kind=Kind(0.d0)), allocatable :: restart_cache(:)
   end Type qmc_walker_t
 
   ! Walkers allocated so far: the kernel work arrays exist once per process
@@ -232,6 +240,13 @@ Module qmc_walker_mod
 
       If (get_N_walkers() == 1) return
       Call move_alloc(walker%f, nsigma%f)
+      Call Langevin_load(Langevin_HMC, walker%forces, walker%det, walker%phase_det, walker%forces_valid, walker%step)
+      Call Langevin_load(Metropolis_Langevin, walker%mala_forces, walker%mala_det, walker%mala_phase_det, walker%mala_valid)
+      ! The first activation follows update setup. Restore only this walker's restart block.
+      If (allocated(walker%restart_cache)) then
+         Call Langevin_HMC_cache_restore(walker%restart_cache, get_Ltau())
+         Deallocate(walker%restart_cache)
+      Endif
       ! RANDOM_SEED directly, not Ranset: Ranset reseeds when the first state word is 0
       Call random_seed(put=walker%rng)
     end Subroutine Walker_activate
@@ -249,6 +264,8 @@ Module qmc_walker_mod
       If (get_N_walkers() == 1) return
       Call Lowrank_assert_flushed("Walker_deactivate")
       Call move_alloc(nsigma%f, walker%f)
+      Call Langevin_store(Langevin_HMC, walker%forces, walker%det, walker%phase_det, walker%forces_valid, walker%step)
+      Call Langevin_store(Metropolis_Langevin, walker%mala_forces, walker%mala_det, walker%mala_phase_det, walker%mala_valid)
       If (.not. allocated(walker%rng)) then
          Call random_seed(size=k)
          allocate(walker%rng(k))
