@@ -93,7 +93,7 @@ The rule numbers are fixed: other files cite them ("rule 13"). A new rule gets t
 ## Rules: Correctness
 
 1. Every change keeps the host path bitwise identical. ([0009](../adr/0009-correctness-host-bitwise-devices-replay.md))
-2. Every other backend meets `docs/ai/phase2/GPU_TOLERANCE_RULE.md`, shown by the replay test for each model and
+2. Every other backend meets `docs/gpu-tolerance-rule.md`, shown by the replay test for each model and
    simulation type. ([0009](../adr/0009-correctness-host-bitwise-devices-replay.md))
 3. Input files, output files and the Hamiltonian interfaces do not change, except where a decision record says so
    (the acceleration file, [0004](../adr/0004-speed-settings-only-in-acceleration-file.md)).

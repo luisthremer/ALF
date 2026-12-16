@@ -37,4 +37,4 @@
   S1 round).
 
 ## Inventory
-`docs/ai/readability/ENV_INVENTORY.md`: every env read with target P/A/D/X; the four open ones classified.
+`docs/archive/reports/readability/ENV_INVENTORY.md`: every env read with target P/A/D/X; the four open ones classified.

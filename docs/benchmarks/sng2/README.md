@@ -79,3 +79,5 @@ Hubbard grant set: N_Phi=L^2/2, U=5.25, beta=4, Dtau=0.1, Nwrap=10, N_delay=64 (
 - Kondo and tV: the GPU node is slower than a CPU node up to about L=28 (Kondo) and L=32 (tV); best measured 0.56x (Kondo L=28), 0.42x (tV L=40; Kondo Ltau=1 L=28 0.42x). The trend rises with L (tV 0.03, 0.08, 0.27, 0.42 for L=16, 24, 32, 40), but a crossover above 1 is not reached in the measured range. On the GPU these models run the standard update (one vertex at a time, about 250k blocking launches and copies per sweep at L=16 on an A30, P2.11), not the submatrix path of Hubbard; the CPU node runs the delayed scheme. So this is GPU standard against CPU delayed. A blocked update for their rank-2 vertices is open work (P2.11).
 - Not measured: Kondo GPU at L>=32 and tV Ltau=1 GPU at L=40 (not run); CPU runs for Kondo at L>=32. Do not quote values there.
 - Open: Ltau=0 on this build is 15-25% slower than the grant ALF GPU numbers; cause unknown.
+
+Raw data (`results.csv`): tag `archive/docs-raw-results`, path `docs/benchmarks/sng2/results.csv`.

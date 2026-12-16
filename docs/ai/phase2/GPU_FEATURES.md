@@ -19,12 +19,12 @@ A GPU cell that says *refused* where CPU says *works* is a feature that falls ba
 
 ## How the evidence was made
 
-Every backend ran the same harness (`p25_runs/`): one script per machine, `run_backend.sh build|run <repo> <work> <MACHINE> <GPU>` (builds the variants of `build_variants.sh`
+Every backend ran the same harness (`p25_runs/`; the harness, the TSVs and the other `p25_runs/`, `p26_runs/`, `campaign/` files named below are only in tag `archive/docs-raw-results`, under `docs/ai/phase2/`): one script per machine, `run_backend.sh build|run <repo> <work> <MACHINE> <GPU>` (builds the variants of `build_variants.sh`
 first, then the main binary; `run` calls `run_all.sh` and `run_p26.sh`). The CPU column is `run_cpu.sh` (the `--cpu` mode of `p25_run.py`: one run per case on a GPU=none build,
 `works` = rc 0). `OMP_TARGET_OFFLOAD=MANDATORY OMP_NUM_THREADS=1`.
 Each case (cases in `cases_*.py`, P2.6 cases in `p26_runs/`): Hubbard 4x4 (some 6x6, 8x8, 12x12; 2-20 sweeps) from `Scripts_and_Parameters_files/Start/parameters` with a few edits, same seeds,
 run twice by the same binary: GPU path and `ALF_GPU_DISABLE=1`.
-- *works*: `confout` byte-identical, every other output file equal to max(1e-11, 100 x Precision Green mean of the CPU run, 30 x null of the case) (rule of `GPU_TOLERANCE_RULE.md`,
+- *works*: `confout` byte-identical, every other output file equal to max(1e-11, 100 x Precision Green mean of the CPU run, 30 x null of the case) (rule of `docs/gpu-tolerance-rule.md`,
   `testsuite/GPU.tests/gpu_e2e.py`). Continuous-field cases (Langevin, `P25_CONFOUT_NUMERIC=1`) apply the rule to `confout` too.
 - *refused*: info INACTIVE with the quoted reason and every file byte-identical to the CPU run.
 - Builds: serial, LOG, STAB1/2/3, QRREF, MPI (np 2), TEMPERING (np 2, 2 groups), PARALLEL_PARAMS (np 2, 2 groups), HDF5, per machine.
@@ -122,7 +122,7 @@ Evidence (melmac, gfortran, GPU=host, `OMP_NUM_THREADS=1`, Hubbard from `Scripts
 | Precision Green mean, Mz L = 16, Start seed (GPU / CPU) | default 8.4e-11 / 6.2e-11; STAB3 1.7e-10 / 6.5e-11; STAB3 with the pre-pivoted QR in CGR 8.7e-10 / 6.5e-11 |
 | **CUDA, Helma H100** (nvhpc 25.7, STAB3 GPU=nvidia build of cb921d86, preempt job 1468768, ~0.5 GPU-h in all) | ctest 147/147; GPU vs `ALF_GPU_DISABLE=1`: confout identical and observables within the rule at Mz L = 8 (2.7e-10, tol 2.3e-9), with submatrix, SU(2) L = 8, Mz L = 16 (1.7e-9, tol 4.2e-9); Precision Green GPU/CPU at L = 8 over 8 seeds 1.39 |
 | STAB3 GPU vs CPU, `confout` | byte-identical in every case (4x4 e2e set, L = 8 Mz / SU(2) / submatrix, L = 16, L = 8 Beta = 20 U = 8) |
-| STAB3 GPU vs CPU, observables (rule of `gpu_e2e.py` before P2.4 step 3: max(1e-11, 100 x Precision Green mean of the CPU run); now `GPU_TOLERANCE_RULE.md`) | within the rule: 4x4 e2e set, SU(2) L = 8 (5e-13), Mz L = 16 (1.9e-10, tol 6.5e-9), Beta = 20 U = 8 (3.1e-4, tol 4.3e-4); **just above it** on the Start seed at Mz L = 8, also with submatrix: SpinXY_eq 7.5e-9 against 6.5e-9 (default build, same seed: 3.9e-9), because the GPU run's Precision Green there is 3.3x the CPU one |
+| STAB3 GPU vs CPU, observables (rule of `gpu_e2e.py` before P2.4 step 3: max(1e-11, 100 x Precision Green mean of the CPU run); now `docs/gpu-tolerance-rule.md`) | within the rule: 4x4 e2e set, SU(2) L = 8 (5e-13), Mz L = 16 (1.9e-10, tol 6.5e-9), Beta = 20 U = 8 (3.1e-4, tol 4.3e-4); **just above it** on the Start seed at Mz L = 8, also with submatrix: SpinXY_eq 7.5e-9 against 6.5e-9 (default build, same seed: 3.9e-9), because the GPU run's Precision Green there is 3.3x the CPU one |
 
 ## P2.6 global: global tau moves and Propose_S0 (2026-11-28)
 
@@ -151,7 +151,7 @@ Open nit: `G_st_d` (Ndim^2 N_FL, 16 B) is allocated lazily and never freed. Glob
 ## 3. History: the table of 2026-11-26 (GPU=host on b0effdbd, gpu-port doc columns)
 
 Kept as it was, for the prose of the cells and the copied gpu-port doc columns (NVIDIA / Intel / AMD "doc" columns: copied from `fork/gpu-port:docs/gpu/{FEATURES,NOT_IMPLEMENTED,VERIFICATION}.md`
-and `docs/gpu/platforms/*`, state 2026-11-13, *not re-checked*; `works*` = the doc says the code path exists, no run on that vendor documented). The "New line, GPU=host (run)" column here
+and `docs/gpu/platforms/*` (all: tag `archive/gpu-port-unified`, path `docs/gpu/`), state 2026-11-13, *not re-checked*; `works*` = the doc says the code path exists, no run on that vendor documented). The "New line, GPU=host (run)" column here
 is the evidence of b0effdbd (107 runs, `p25_runs/results_b0effdbd.tsv`) and the P2.6 additions written into it; **section 1 supersedes it with runs on the current tip**.
 Some cells below still say "vendor columns do not exist yet" or give single-backend statements; read them as history.
 
@@ -174,7 +174,7 @@ Backends of gpu-port: NVIDIA = nvfortran OpenMP offload + cuBLAS/cuSOLVER; Intel
 | Rank > 1 vertices (`N_non_zero` > 1) | refused | refused | refused | **works** (P2.6.1): r x r block D->H, Upgrade2's ratio on the host, accept G <- G - G(:,P) W R on the device; delayed: r new columns of X, Y per accept | `p26_runs/` (Kondo, tV, Spin_Peierls: r = 2) |
 | Field type differs between flavours | refused | refused | refused | untested (no stock model produces it) | code only |
 | Time-dependent coupling of `Op_V` (`g_t`) | refused | refused | refused | untested (no model with `g_t` on this line) | code only |
-| `Calc_Fl` / weight reconstruction | refused | refused | refused | **works** (Plain_Vanilla, row above; device observables stay refused with Calc_Fl, the host measures); GPU=amd works (`gpu-amd-calcfl`) | ctest `gpu-state-e2e` `pv-*` |
+| `Calc_Fl` / weight reconstruction | refused | refused | refused | **works** (Plain_Vanilla, row above; device observables for the `Calc_Fl` reconstruction since 8488890f, `Predefined_Obs_Recon_mod.F90`); GPU=amd works (`gpu-amd-calcfl`) | ctest `gpu-state-e2e` `pv-*` |
 | **Hopping, Trotter** | | | | | |
 | Checkerboard hopping | works | works | works | **works** (default) | all Hubbard runs; ctest `gpu-wrap-selftest` |
 | Dense hopping | works | works | works | **works** (`Checkerboard = F`) | `[serial/hub-checkerboard-F]`; ctest `gpu-state-tables-dense`, `gpu-wrap-selftest-dense` |

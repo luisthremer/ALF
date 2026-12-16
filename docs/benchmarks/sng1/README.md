@@ -72,4 +72,6 @@ Reading: per core a Phase 1 core (Skylake) is 1.2-2.1x slower per sweep than a P
 Charged: about 5-6 node-hours (5 nodes x 7+8+19+20 min + 3 x 10 min + failed jobs, under 1 node-h), well below the 20 node-hour cap. The test QOS limits me to 5 nodes in total and 3 submitted jobs, so the cases ran one job after another. The accounting database was unreachable (`sacctmgr`/`sacct` time out), so charged hours are estimated from the log timestamps (`logs/`).
 
 ## Files
-`results.csv` (raw Phase 1), `phase2_results_beta4.csv` (Phase 2 reference), `make_table.py` -> `table.md`, `jobs/` (build and run scripts as used), `logs/` (job logs, first-wave failures included).
+`make_table.py` -> `table.md`, `jobs/` (build and run scripts as used), `logs/` (job logs, first-wave failures included).
+
+Raw data (`results.csv`, `phase2_results_beta4.csv`): tag `archive/docs-raw-results`, path `docs/benchmarks/sng1/`.
