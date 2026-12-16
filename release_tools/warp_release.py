@@ -141,7 +141,7 @@ PRIVATE = re.compile(r"(?i)\b(nividia|melmac|alf-gpu)\b|~/work/|/Users/luis\b|/U
 PROCESS_WORD_ALL = re.compile(r"(?i)\b(steering|subagents?|grill\w*|mandate|whiteboard|R&D night|rd-night|"
                               r"owner,? \d{4}-\d\d-\d\d|owner decision|owner's (name|decision)|"
                               r"accepted by the owner|claude\b(?!\.md))")
-TREE_EXEMPT = re.compile(r"^(CHANGELOG\.md|license\..*|.*\.bib|Documentation/Figures/.*|"
+TREE_EXEMPT = re.compile(r"^(CHANGELOG\.md|LICENSE|LICENSES/.*|license\..*|.*\.bib|Documentation/Figures/.*|"
                          r"Scripts_and_Parameters_files/Start_chain\.c)$")
 TREE_LINE_EXEMPT = {("testsuite/Build.tests/check_vendor_names.py", "melmac"),   # the lists of names they forbid
                     ("testsuite/Release.tests/release_gate.py", "PROCESS_PATHS = ("),

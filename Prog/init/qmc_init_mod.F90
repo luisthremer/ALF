@@ -148,7 +148,7 @@ contains
     Logical :: run_file_exists
     If (.not. is_root(comm_world())) return
     write (*,*) "ALF Copyright (C) 2016 - 2026 The ALF project contributors"
-    write (*,*) "This Program comes with ABSOLUTELY NO WARRANTY; for details see license.GPL"
+    write (*,*) "This Program comes with ABSOLUTELY NO WARRANTY; for details see LICENSE"
     write (*,*) "This is free software, and you are welcome to redistribute it under certain conditions."
     inquire (file='RUNNING', exist=run_file_exists)
     if (run_file_exists) then

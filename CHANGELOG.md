@@ -1,5 +1,22 @@
 # Log of backward compatibility changes and critical bugs
 
+### 2026-12-16 License files renamed (`LICENSE`, `LICENSES/`)
+Branch `cm/dev/root-cleanup` (root cleanup; luisthremer/ALF#311)
+
+The license texts follow the REUSE layout now; their content is unchanged:
+
+| Old | New |
+|---|---|
+| `license.gpl` | `LICENSE` (GitHub now detects GPL-3.0; before it showed "Other") |
+| `license.additional` | `LICENSES/LicenseRef-ALF-additional-terms.txt` |
+| `license.lapack` | `LICENSES/BSD-3-Clause-Open-MPI.txt` (SPDX name of LAPACK's license) |
+| `Documentation/license.CCBYSA` | `LICENSES/CC-BY-SA-4.0.txt` |
+
+The start-up text of `ALF.out` says "for details see LICENSE" (was the non-existent `license.GPL`). `CITATION.cff` gives the
+license as `GPL-3.0-or-later` (was the deprecated `GPL-3.0+`). README.md, Documentation/license.tex (also: LAPACK
+version 3.7.0, was 3.6.1) and the header comments of the documentation name the new files. Scripts that copy or check
+the old file names must be changed.
+
 ### 2026-12-16 Local HDF5 moved from `HDF5/` to `Libraries/HDF5/`
 Branch `cm/dev/root-cleanup` (root cleanup)
 
