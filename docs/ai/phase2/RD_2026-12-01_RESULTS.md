@@ -120,7 +120,7 @@ flavour per measured slice (only FP32-safe large part, ~1-2 % gain). Open: `ALF_
 `hopd_left` branch yet gives bit-identical results and no hopG time change, Mac and Max 1550; not understood.
 
 ## 4. Particle-hole map: attractive U, real fields, 1 flavour
-Idea: `docs/ai/manager/IDEAS.md` (2026-12-01), `docs/archive/reports/production-QCF-pinning/docs/ai/rd_ideas/PH_MAP_REAL_8X.md` on `production-QCF-pinning` 25da99f1 (local).
+Idea: `docs/archive/manager/IDEAS.md` (2026-12-01), `docs/archive/reports/production-QCF-pinning/docs/ai/rd_ideas/PH_MAP_REAL_8X.md` on `production-QCF-pinning` 25da99f1 (local).
 Branch `production-QCF-pinning-phmap` (f833c9b2 code, 26f2c7cb report `docs/archive/reports/production-QCF-pinning-phmap/docs/ai/phase2/PH_MAP_RD.md`, scripts `docs/ai/phase2/ph_map/`).
 Built: c_{i,dn} -> (-1)^i c^dag_{i,dn}; repulsive pi-flux model (U > 0, N_FL = 2, Mz = F) runs as ham_U = -U, N_FL = 1, N_SUN = 2,
 real HS fields, weight det^2; pin -> -h0 n_0 for both species; SpinZ_local(tau) measures n_up + n_dn' - 1 on host and device.

@@ -1,4 +1,4 @@
-# docs/ai/manager — the owner's files
+# docs/archive/manager — the owner inbox (archived 2026-12-16; no longer part of the workflow)
 
 | File | What |
 |---|---|

@@ -10,7 +10,7 @@ Branch `cm/dev/root-cleanup` (root cleanup; HDF5 and license files: separate ent
 | `Prog/ALF.out`, `Analysis/*.out` (programs) | built into `build/bin/` (not tracked); `Prog/ALF.out` and `Analysis/<name>.out` are links to them, so old paths still work |
 | `Mathematica/` | `tools/Mathematica/` |
 | `doxygen/Doxyfile` | `tools/doxygen/Doxyfile`; output in `build/doxygen/html` (was `doxygen/html`) |
-| `manager_tools/` | removed: the owner's `IDEAS.md` and `QUESTIONS.md` are in `docs/ai/manager/`; the network-graph tool and `sync.sh` are gone |
+| `manager_tools/` | removed: the owner's `IDEAS.md` and `QUESTIONS.md` are in `docs/archive/manager/`; the network-graph tool and `sync.sh` are gone |
 | `files_for_arxiv2.sh`, `release_tools/lint_new_code.sh` | `tools/` |
 | `release_tools/` (`warp_release.py` and its self-test, ctest `warp-release-selftest`) | removed: the release is cleaned up by hand |
 | `CLAUDE.md` | `.claude/CLAUDE.md` (imports `AGENTS.md`); its "Agent skills" section moved into `AGENTS.md`; new `.codex/config.toml`, `.agents/` (prompts, overview) |
