@@ -42,7 +42,7 @@ a row when a mistake is found; rows are never deleted. Each lesson has: what hap
   `[skip ci]` as "parameter files only". `walker_gate.py` builds its input from that template, so the gate ran one walker and
   failed. No CI ran on `-CPU`/`-GPU` until the Kondo merge found it.
 - **Cost.** Both lines broken for a day; a false alarm on the Kondo merge; an extra fix and CI round.
-- **Rule.** `[skip ci]` only when every changed file is under `docs/`, `tools/manager_tools/`, or is a `*.md` outside `Prog/`,
+- **Rule.** `[skip ci]` only when every changed file is under `docs/`, or is a `*.md` outside `Prog/`,
   `Libraries/`, `Analysis/`, `testsuite/`, `Scripts_and_Parameters_files/`. Anything else, including parameter templates,
   scripts and job files that tests read, needs a CI run. Never `[skip ci]` on the last commit of a push that changed code.
 

@@ -20,7 +20,7 @@ Short form on the progress page ("Needs you"). Answer there or in the chat with 
 - **Priorities:** GPU feature parity with the CPU "is the most important part"; fixing all bugs "is the second most important".
 - **T4 production guards:** "Move to CG ALF" -> now CG-ALF tasks T4.1-T4.6.
 - **Bookkeeping:** "Consolidate everything to the old artifact and remove the stale files." -> register moved onto the
-  progress page; `tools/manager_tools/STATUS.md` removed.
+  progress page; the old `STATUS.md` removed.
 
 ## Decided (interview 2026-11-26; record with your exact words in the session notes)
 

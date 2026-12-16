@@ -62,14 +62,13 @@ need to read the whole code base.
     meanwhile.
     While CI runs on a feature branch, the next one may already be prepared (owner, 2026-11-26); merges stay one
     after another.
-- **Status and ideas** (owner rule, 2026-11-26) live in `tools/manager_tools/` on `Code-modularity`, `Code-modularity-CPU`
-  and `Code-modularity-GPU` of the fork, the same on all three (public, owner's OK 2026-11-26; until then the private
-  repo `luisthremer/alf-ops`). Commit them directly (they are not code: no feature branch) with `[skip ci]` in the
-  subject on any of the three, then run `./tools/manager_tools/sync.sh` to copy the folder to the other two:
+- **Status and ideas** (owner rule, 2026-11-26) live in [`docs/ai/manager/`](docs/ai/manager/) (`IDEAS.md`,
+  `QUESTIONS.md`; public, owner's OK 2026-11-26; until then the private repo `luisthremer/alf-ops`). Commit them
+  directly (they are not code: no feature branch) with `[skip ci]` in the subject:
   - The owner's progress page https://claude.ai/artifact/PmMk2VMb8iUzXtnEYUcHc3 is the only status page and the one list of all ideas, plans,
-    tasks and bugs (owner, 2026-11-29; replaces `tools/manager_tools/STATUS.md` and `.handoff/REGISTER.md`). Only the manager
+    tasks and bugs (owner, 2026-11-29; replaces the old `STATUS.md` and `.handoff/REGISTER.md`). Only the manager
     writes it. Decisions that block the work are also sent through the calendar-invite channel.
-  - `tools/manager_tools/IDEAS.md` is the owner's inbox: read it at the start of a session, after every merge or finished
+  - `docs/ai/manager/IDEAS.md` is the owner's inbox: read it at the start of a session, after every merge or finished
     step, and at least every two hours of work (e.g. while waiting for CI) (owner, 2026-11-26: "make sure the inbox
     is checked from time to time");
     triage each new line (fits a phase or CG-ALF idea -> add it there with a link; new research question -> own entry

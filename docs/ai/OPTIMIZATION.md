@@ -4,7 +4,7 @@ The one list of optimisation ideas, merged 2026-12-05 from:
 [GRILL_NOTES.md](readability/GRILL_NOTES.md) (GN),
 [GPU_DESIGN_PRINCIPLES_RESEARCH.md](readability/GPU_DESIGN_PRINCIPLES_RESEARCH.md) (RES),
 [CG_ALF_PLAN.md](phase2/CG_ALF_PLAN.md) (CG), [ROADMAP.md](phase2/ROADMAP.md) (RM), [LEVERAGES.md](LEVERAGES.md) (LEV),
-[tools/manager_tools/IDEAS.md](../../tools/manager_tools/IDEAS.md) (IDEAS), [KNOWN_ISSUES.md](../../KNOWN_ISSUES.md) (KI, performance items
+[docs/ai/manager/IDEAS.md](manager/IDEAS.md) (IDEAS), [KNOWN_ISSUES.md](../../KNOWN_ISSUES.md) (KI, performance items
 only), and the owner's progress page (PAGE, <https://claude.ai/artifact/PmMk2VMb8iUzXtnEYUcHc3>; read through its
 database, Kanban cards up to 2026-12-03; cards are cited by their key). From now on new optimisation ideas go here
 (GN Q41).
@@ -41,19 +41,19 @@ own optimum first. Status: open. Sources: [GN Q17, Q25, Q29](readability/GRILL_N
 or the switch says otherwise (ALFSH_QRNB/BLKFUSE/BLKPF/ASYNCBLK, ALF_GPU_TL/TR/VB, processes per tile, threads). Scan N_delay,
 submatrix size, Nwrap and walkers per tile together (coordinate descent at L = 24, 40, 56). T10: only if the gain beats the
 selection cost. T11: warn or fail when the device is not in the tuned table (design note). Status: open / parked.
-Sources: [IDEAS 2026-11-27 (two lines)](../../tools/manager_tools/IDEAS.md),
-[CG T10, T11](phase2/CG_ALF_PLAN.md#3a-tasks-from-the-owners-idea-inbox-toolsmanager_toolsideasmd-formerly-alf-ops), PAGE T10, T11, PK-T11.
+Sources: [IDEAS 2026-11-27 (two lines)](manager/IDEAS.md),
+[CG T10, T11](phase2/CG_ALF_PLAN.md#3a-tasks-from-the-owners-idea-inbox-docsaimanagerideasmd-formerly-alf-ops), PAGE T10, T11, PK-T11.
 
 **L3.4 Nwrap per model and size.** H100 Hubbard: Nwrap 10 -> 20 gives -20 % per sweep; thermalised Precision Green max
 4.0e-11 (L = 24), 5.2e-10 (L = 32); Nwrap 30 only 2x margin; Nwrap 40 breaks 1e-8 at L = 32. Max 1550 L = 28: Nwrap 20 +
 N_delay 64 gives 21.4 s/sweep/chain against 29.2 (base); L = 40 usable Nwrap ~15-20. Status: measured; re-check at L >= 40 and
-other models open. Sources: [LEV 4, 14](LEVERAGES.md), PAGE T1, SP-NW, [IDEAS 2026-12-01](../../tools/manager_tools/IDEAS.md).
+other models open. Sources: [LEV 4, 14](LEVERAGES.md), PAGE T1, SP-NW, [IDEAS 2026-12-01](manager/IDEAS.md).
 
 **L3.5 N_delay / flush block size per machine.** E1 (H100 cuBLAS alone): rank-k flush at k = 32 runs at 10-17 TFLOP/s,
 k = 128 doubles it. But the full CUDA build gains nothing (L = 32 beta = 32: N_delay 64/128/256/512 -> 15.0/16.8/34/128 s per
 sweep). Max 1550: N_delay 64/128 alone no gain, 64 helps with Nwrap 20. Submatrix block size per machine is open too.
 Status: measured, sources disagree; parked (PK-I7, PK-SUB). Sources: [CG I7, E1](phase2/CG_ALF_PLAN.md#7-results),
-[IDEAS 2026-11-28, 2026-12-01](../../tools/manager_tools/IDEAS.md), [RM P2.2 (c)](phase2/ROADMAP.md), [LEV 14](LEVERAGES.md).
+[IDEAS 2026-11-28, 2026-12-01](manager/IDEAS.md), [RM P2.2 (c)](phase2/ROADMAP.md), [LEV 14](LEVERAGES.md).
 
 **L3.6 Update scheme per model: do not trust the defaults.** Owner: try every scheme, tune each to its own optimum, then
 compare. The GPU `auto` rule (P2.6.2) picks submatrix or standard; P2.11 found GPU Kondo/tV running standard while the CPU ran
@@ -62,7 +62,7 @@ delayed. Status: open. Sources: [GN Q17](readability/GRILL_NOTES.md), [RM P2.6.2
 **L3.7 Process layout and core pinning.** H100: 8 chains under MPS give 1.18 sweeps/s per GPU (~4x one chain); 2 walkers
 without MPS are 4.5x slower. Max 1550 L = 28: 4 processes per tile (`ZEX_NUMBER_OF_CCS=4`) 2.95x over 1 process. Exclusive
 pinning (`PINMODE=excl`) 1.35-1.73x, w4t3 best; open: L = 32/40, Hubbard, make excl the job-script default (owner OK).
-Status: measured, partly open. Sources: [LEV 7, 15](LEVERAGES.md), [IDEAS 2026-11-28](../../tools/manager_tools/IDEAS.md), PAGE P2.21.
+Status: measured, partly open. Sources: [LEV 7, 15](LEVERAGES.md), [IDEAS 2026-11-28](manager/IDEAS.md), PAGE P2.21.
 
 **L3.8 Stacks on the Max 1550.** One MPI rank per stack against implicit scaling, as a machine-profile entry. Implicit
 scaling adds ~3 µs launch latency and needs ~262,144 work-items to fill both stacks [unverified snippet]. Status: open.
@@ -70,7 +70,7 @@ Sources: [RES P6, §4 Q7](readability/GPU_DESIGN_PRINCIPLES_RESEARCH.md).
 
 **L3.9 Idle host time on the Max 1550.** L = 36-40: GPU utilisation 59-72 % but EU array active only 12-43 %. Try more host
 threads, hyperthreads (224 logical cores), fewer syncs. Measured at L = 28: 6 threads = 3 threads, 1 thread 39.5 s/sweep.
-Status: parked ("do not launch yet"). Sources: [IDEAS 2026-11-27, 2026-12-01](../../tools/manager_tools/IDEAS.md), PAGE PK-INT-i.
+Status: parked ("do not launch yet"). Sources: [IDEAS 2026-11-27, 2026-12-01](manager/IDEAS.md), PAGE PK-INT-i.
 
 **L3.10 Ltau = 1 measurement budget.** An Ltau = 1 sweep costs ~3x Ltau = 0 (A30 L = 56). Measure time-displaced observables
 only every n-th sweep (LT2, cost / n); fewer tau points via LOBS_ST/LOBS_EN (LT3); switch off unused tau observables, each
@@ -78,7 +78,7 @@ $O($N^2$)$ per slice (LT4). Status: open. Sources: PAGE LT2, LT3, LT4.
 
 **L3.11 Mac BLAS.** OpenBLAS is 10-20 % faster than Accelerate on the M1 Pro (Hubbard 16x16: 2.9 vs 3.2 s/sweep); results
 change at round-off; GitHub macOS runners have no OpenBLAS. Status: measured, postponed (T13). Sources:
-[CG T13](phase2/CG_ALF_PLAN.md#3a-tasks-from-the-owners-idea-inbox-toolsmanager_toolsideasmd-formerly-alf-ops), PAGE 7, T13.
+[CG T13](phase2/CG_ALF_PLAN.md#3a-tasks-from-the-owners-idea-inbox-docsaimanagerideasmd-formerly-alf-ops), PAGE 7, T13.
 
 **L3.12 Profiling and benchmark list (feeds every level).** Fixed benchmark list + tuning script with a correctness gate (T9);
 compile-time timing flag (T8, parked after Timers_mod removal); profile H100, Max 1550, MI210 and rank the bottlenecks,
@@ -95,7 +95,7 @@ host-assisted (`geqrf_wy_lookahead_hybrid`, 60 % of host cycles in MKL host kern
 port of the hand-written SYCL Householder QR of `stp/...-team-combined` (-team-sycqr). The grilling also proposed the QUEST pre-pivot
 and a longer stab interval checked against GPU_TOLERANCE_RULE. Status: open (host part confirmed). Sources:
 [RES P3, §4 Q3](readability/GPU_DESIGN_PRINCIPLES_RESEARCH.md), [GN Q9](readability/GRILL_NOTES.md),
-[LEV 15](LEVERAGES.md), [IDEAS 2026-12-01](../../tools/manager_tools/IDEAS.md).
+[LEV 15](LEVERAGES.md), [IDEAS 2026-12-01](manager/IDEAS.md).
 
 **L2.2 Device pivoted QR for STAB3/STABLOG and CGR2_2 (G5).** Remove the host QR copies ($32N^2$ per CGR, $128N^2$ per CGR2_2,
 plus serial host $O($N^3$)$): device pre-pivoted QR with graded fallback, Householder QR with pivoting, or shifted CholeskyQR3.
@@ -148,22 +148,22 @@ file (GN Q33, settled). Status: open (PK-I9 parked). Sources: [CG I9](phase2/CG_
 **L2.10 Submatrix updates: make them work as hoped.** They turn local updates into GEMMs. GPU: P2.13 done (see last section).
 CPU: submatrix for rank-2 vertices (Kondo 12x12 today: standard 4.5, delayed 2.7, submatrix 3.8 s) in work (P2.14). Open:
 rank > N_P_LIM, block size per machine, block state on the device (G10, low value alone). Status: open. Sources:
-[GN round 6 point 6](readability/GRILL_NOTES.md), [IDEAS 2026-12-01](../../tools/manager_tools/IDEAS.md),
+[GN round 6 point 6](readability/GRILL_NOTES.md), [IDEAS 2026-12-01](manager/IDEAS.md),
 [RM P2.2](phase2/ROADMAP.md), PAGE P2.14, PK-SUB, G10.
 
 **L2.11 Mixed precision per slot.** FP32/TF32 between stabilisations, FP64 for stabilisation and measurements. E1: no gain for
 GEMMs on the H100 (FP64 runs on tensor cores), only memory-bound kernels and memory size. R&D on the Max 1550: FP32 wraps
 (`ALFRD_MIXED=1`). Must pass GPU_TOLERANCE_RULE; not for stabilisation without a study. Status: parked (PK-I4), R&D running.
-Sources: [CG I4, E1](phase2/CG_ALF_PLAN.md), [RES P8](readability/GPU_DESIGN_PRINCIPLES_RESEARCH.md), [IDEAS 2026-12-01](../../tools/manager_tools/IDEAS.md), PAGE PK-I4.
+Sources: [CG I4, E1](phase2/CG_ALF_PLAN.md), [RES P8](readability/GPU_DESIGN_PRINCIPLES_RESEARCH.md), [IDEAS 2026-12-01](manager/IDEAS.md), PAGE PK-I4.
 
 **L2.12 Real arithmetic and a numbers module.** Real hopping + real HS coupling allow real G: ~2-4x fewer FLOPs, half the memory
 for every $N^3$ kernel; DGEMM is as fast per flop as ZGEMM from $N \sim 1000$. Kinds chosen at compile time (start from `precdef` and
 Florian Goth's work). With Mz = .F. the HS vertex factors are complex: real only with Mz = .T. Status: parked (PK-I2, PK-I3).
-Sources: [CG I2, I3, E1](phase2/CG_ALF_PLAN.md), [IDEAS 2026-12-01](../../tools/manager_tools/IDEAS.md), [RM P2.9.4](phase2/ROADMAP.md).
+Sources: [CG I2, I3, E1](phase2/CG_ALF_PLAN.md), [IDEAS 2026-12-01](manager/IDEAS.md), [RM P2.9.4](phase2/ROADMAP.md).
 
 **L2.13 Measurements as batched GEMMs.** Equal-time observables as GEMMs over all sites, skip unused outputs (5-17 % of the time);
 also batched time-displaced measurements; fuse or batch the obs kernels over walkers (untested). Status: parked (PK-I8).
-Sources: [CG I8](phase2/CG_ALF_PLAN.md), [IDEAS 2026-11-28](../../tools/manager_tools/IDEAS.md), PAGE CG-I8, PK-I8.
+Sources: [CG I8](phase2/CG_ALF_PLAN.md), [IDEAS 2026-11-28](manager/IDEAS.md), PAGE CG-I8, PK-I8.
 
 **L2.14 Ltau = 1: pipelined tau pass on a snapshot (LT1).** Run the tau pass of sweep k on a snapshot (fields + UDV stack) while
 sweep k+1 updates the live copy; valid because measurements never feed back. Cost: one extra UDV stack per rank (~3.3 GB at
@@ -179,7 +179,7 @@ start at L = 56; now ~20 s, bit-identical. Also upstream. Status: measured, on a
 
 **L2.17 Device observables with the one-slice pin.** Device `SpinZ_localtau` and the time-dependent Symm half step remove
 188.5 s/sweep of host observables at L = 28. Status: measured, not merged. Sources: [LEV 17](LEVERAGES.md),
-[IDEAS 2026-12-01](../../tools/manager_tools/IDEAS.md).
+[IDEAS 2026-12-01](manager/IDEAS.md).
 
 **L2.18 Shared 5.50 s per-bin floor (P2.22).** Kondo and tV Ltau = 0 at L = 24 both show exactly 5.50 s bin spacing: a shared
 fixed cost (host side, per-bin sync, I/O, MPI?). Profile one bin and remove it. Level may change once the cause is known.
@@ -187,7 +187,7 @@ Status: open. Sources: PAGE P2.22.
 
 **L2.19 GEMM shapes that keep the 32x32 tile.** A30 L = 56: tensor-core GEMM at 32x16 tiles gives 3.2 TFLOP/s, 32x32 would give
 5.6. At L = 24 about half of kernel time is latency-bound small kernels (geqr2 21 %, occupancy 6 %). Status: open (untested).
-Sources: [IDEAS 2026-11-28](../../tools/manager_tools/IDEAS.md).
+Sources: [IDEAS 2026-11-28](manager/IDEAS.md).
 
 **L2.20 CUDA start-up ~70 s slower than gpu-port at L = 32.** Not investigated. Status: open. Sources: PAGE SP-CUDA-s.
 
@@ -223,7 +223,7 @@ measured). Note: PAGE's "B2/B3" (stream per walker / batched wraps) is not FI's 
 
 **L1.3 Throughput after warm-up.** Split a thermalised chain into many independent chains (needs walker batching); check
 autocorrelation. Related: a public store of thermalised start configurations per model and L (talk with Fakher first).
-Status: open / parked (PK-I10). Sources: [CG I10](phase2/CG_ALF_PLAN.md), [IDEAS 2026-11-27](../../tools/manager_tools/IDEAS.md), PAGE CG-I10, PK-I10.
+Status: open / parked (PK-I10). Sources: [CG I10](phase2/CG_ALF_PLAN.md), [IDEAS 2026-11-27](manager/IDEAS.md), PAGE CG-I10, PK-I10.
 
 **L1.4 Slot boundaries and fusion across slots.** Settled: slot = one algorithmic step (library for $O($N^3$)$, fused kernels for
 $O($N^2$)$ glue). If fusing two slots pays off, the slot boundary was wrong: merge them into a coarser slot. Slot boundaries are a
@@ -244,33 +244,33 @@ costly. Status: open. Sources: [GN Q31](readability/GRILL_NOTES.md),
 H100 (T1): decompose -16 % (L = 24) / -26 % (L = 32) at the same Precision Green, but only 1-3 % of a sweep. Must come after scale
 separation (it squares the condition number). R&D on the Max 1550: CholeskyQR2 (`ALFRD_CHOLQR=1`) and shifted CholeskyQR3 with an
 own device Cholesky (oneMKL potrf is host-assisted). Status: measured, parked (PK-I11); R&D running. Sources:
-[CG I11](phase2/CG_ALF_PLAN.md), [LEV 5](LEVERAGES.md), [IDEAS 2026-11-26, 2026-12-01](../../tools/manager_tools/IDEAS.md), [KI QCF3](../../KNOWN_ISSUES.md), PAGE T1, PK-I11.
+[CG I11](phase2/CG_ALF_PLAN.md), [LEV 5](LEVERAGES.md), [IDEAS 2026-11-26, 2026-12-01](manager/IDEAS.md), [KI QCF3](../../KNOWN_ISSUES.md), PAGE T1, PK-I11.
 
 **L1.8 Randomized column-pivoted QR (RandLAPACK).** Pivots from a small random sketch, then an unpivoted blocked QR: QRCP quality at
 about plain QR cost; may remove the G7 sensitivity. First a library check (license, interface, GPU; benchmarks arXiv:2507.00976),
 then a CPU prototype vs ZGEQP3 and QR_PREPIVOT v1-v3. Must keep the Householder reflectors (det(U) tracking, S1) and not depend
-on the RNG. Status: parked (PK-I14). Sources: [CG I14](phase2/CG_ALF_PLAN.md), [IDEAS 2026-11-27](../../tools/manager_tools/IDEAS.md), PAGE CG-I14, PK-I14.
+on the RNG. Status: parked (PK-I14). Sources: [CG I14](phase2/CG_ALF_PLAN.md), [IDEAS 2026-11-27](manager/IDEAS.md), PAGE CG-I14, PK-I14.
 
 **L1.9 Automatic Nwrap ("thermostat").** VAR_QMC gets a target Green precision; Nwrap adapts until it is met; Precision Green stays a
 check; the info file shows the Nwrap reached per bin. The stack must not assume a fixed Nwrap; Nwrap may change at run time only if
 that does not slow the code (Q42). R&D controller (two-point, hysteresis, `Nwrap_adapt`, off by default): L = 28 -15 % (defaults),
 -29 % (relaxed, 3 hard events recovered); L = 40 61.8 vs 77.6 s. Status: measured, not merged (thresholds: owner; long thermalised
 run open). Sources: [GN round 6, Q42](readability/GRILL_NOTES.md), [CG I5](phase2/CG_ALF_PLAN.md),
-[LEV 16](LEVERAGES.md), [IDEAS 2026-12-01](../../tools/manager_tools/IDEAS.md), PAGE CG-I5, PK-I5.
+[LEV 16](LEVERAGES.md), [IDEAS 2026-12-01](manager/IDEAS.md), PAGE CG-I5, PK-I5.
 
 **L1.10 Time-first sweep.** Owner: run the local updates through imaginary time first; moving between slices is then a wrap, i.e.
 GEMM work, which may suit the GPU (not the CPU). Prototype: FLOPs and time per sweep against space-first; compare autocorrelation
-times. Status: parked (prototype needed). Sources: [CG I12](phase2/CG_ALF_PLAN.md), [IDEAS 2026-11-26](../../tools/manager_tools/IDEAS.md), PAGE PK-I12.
+times. Status: parked (prototype needed). Sources: [CG I12](phase2/CG_ALF_PLAN.md), [IDEAS 2026-11-26](manager/IDEAS.md), PAGE PK-I12.
 
 **L1.11 Optimised random path in space-time.** Visit (site, time) vertices in a random or optimised order; stabilisation points still
 in order. Decided by autocorrelation time per wall-clock second. Status: parked. Sources: [CG I13](phase2/CG_ALF_PLAN.md),
-[IDEAS 2026-11-26](../../tools/manager_tools/IDEAS.md), PAGE PK-I13.
+[IDEAS 2026-11-26](manager/IDEAS.md), PAGE PK-I13.
 
 **L1.12 Particle-hole map: attractive U, real fields, one flavour.** Maps Jakob's repulsive pi-flux Hubbard with pin exactly onto the
 attractive model (N_FL = 1, N_SUN = 2, real HS coupling): ~2x (one flavour) times up to ~4x (real arithmetic), "up to ~8x". Owner rule:
 no ALF-wide real conversion; production path only, other features refused at start-up; kinds chosen at compile time (`-DALF_REAL`).
 Risks: Mz = .T.-type decoupling (judge by error per GPU second), maybe smaller Nwrap. Status: open (R&D branch). Sources:
-[IDEAS 2026-12-01](../../tools/manager_tools/IDEAS.md).
+[IDEAS 2026-12-01](manager/IDEAS.md).
 
 ---
 
@@ -299,8 +299,8 @@ Risks: Mz = .T.-type decoupling (judge by error per GPU second), maybe smaller N
   reverted. tV Ltau0 GPU/CPU node now 0.30/0.90/2.78/3.65 at L = 16/24/32/40. PAGE G19, G18.
 - **AMD backend and HIP kernels**: MI210 up to 4.1x (group product), 2.5-4.5x (P2.6 operators). Merged (row 9) / in review (rows 10-11). [LEV 9-11](LEVERAGES.md).
 - **Intel batched switches** (`ALFSH_OBSCORR/BLKFUSE/BLKPF`): Max 1550 L = 24 4.55 -> 3.75 s/sweep; on by default. Done.
-  [LEV 6](LEVERAGES.md), [IDEAS 2026-12-01](../../tools/manager_tools/IDEAS.md).
-- **Padding the leading dimension** (CUDA): no gain; odd ld costs 10 %. Measured. [IDEAS 2026-11-28](../../tools/manager_tools/IDEAS.md).
+  [LEV 6](LEVERAGES.md), [IDEAS 2026-12-01](manager/IDEAS.md).
+- **Padding the leading dimension** (CUDA): no gain; odd ld costs 10 %. Measured. [IDEAS 2026-11-28](manager/IDEAS.md).
 - **Mixed submatrix/delayed block**: gain <= a few %, numerically delicate. Parked. [RM P2.2](phase2/ROADMAP.md), PAGE PK-MSD.
 - **Metal backend for Apple GPUs**: dropped (no FP64). PAGE DR-MTL.
 - **Local update through the slot `local_update`** (ticket #22, one shared Upgrade2, variants via procedure pointers):
@@ -309,4 +309,4 @@ Risks: Mz = .T.-type decoupling (judge by error per GPU second), maybe smaller N
   (`Lowrank_*_slot` wrappers, eligibility test per call); accepted up to +2 % by the steering session 2026-12-05. Next step if
   wanted: one eligibility test per vertex instead of one per operation. Measured.
 - **Timing rule**: never time text-output builds (per-bin text output costs minutes on GPFS); use HDF5. Measured.
-  [IDEAS 2026-12-01](../../tools/manager_tools/IDEAS.md).
+  [IDEAS 2026-12-01](manager/IDEAS.md).

@@ -3,7 +3,7 @@
 Owner (2026-12-03): "Note down all important ideas/findings somewhere." This is that place. One entry per finding or idea:
 date, what was found (with the number and where it was measured), where the evidence is, and what follows (card / rule).
 The manager adds entries at every report; workers may append. Entries are not deleted; when one is overtaken, add a line below it.
-Owner ideas from the chat also go to `tools/manager_tools/IDEAS.md` (owner inbox).
+Owner ideas from the chat also go to `docs/ai/manager/IDEAS.md` (owner inbox).
 
 Speeds are GPU node (4x Max 1550, SuperMUC-NG Phase 2) / CPU node (2x Xeon 8480), beta 4, unless said otherwise.
 

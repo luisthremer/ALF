@@ -42,14 +42,14 @@ Columns: ported? y/n/partly. Value for HPC production: H/M/L. Cost: S (<1 day), 
 ## Proposed features, in priority order (each a later dev/canvas feature, nothing implemented)
 
 1. **`prod-restart-kit`** (#8, #9, #11, #12, #13, #18): `recover.sh` + `restart_test.sh` + `cmp_h5dump.py` + Slurm template under
-   `Prog/..`-free place (`tools/production/` or `tools/manager_tools/`), plus a short doc section with the HDF5 locking pitfall and the duplicate-bin rule.
+   `Prog/..`-free place (`tools/production/`), plus a short doc section with the HDF5 locking pitfall and the duplicate-bin rule.
    Acceptance: `restart_test.sh` reports PASS on one CPU machine (melmac or Helma) and one GPU machine. Machine-specific module lines become variables.
    No Fortran change, so no bitwise check needed. Value is high on every preempt queue and costs no performance.
 2. **`prod-retry-on-unstable`** (#7, #2, #16 `MANDATORY` part): the retry loop around `mpiexec`, with `ALF_UNSTABLE_THRESHOLD` default 1e-4 and
    `OMP_TARGET_OFFLOAD=MANDATORY` in the template. Depends on #1 (needs `recover.sh`). Caution: a retry hides a systematic instability,
    so log every retry in `segments.log` and stop at `MAX_UNSTABLE_RETRIES`; a threshold of 1e-4 must be validated per model (U, L) before it is a default.
 3. **`prod-snapshots`** (#10): rolling snapshots as an opt-in (`SNAP_INTERVAL`), after #1 has run once in production. Disk cost 4 x `data.h5` per set: check the quota first.
-4. **`prod-ledger-seeds`** (#17, #19): `ledger.sh` and a generic `check_seeds.py` in `tools/manager_tools/` or `tools/`.
+4. **`prod-ledger-seeds`** (#17, #19): `ledger.sh` and a generic `check_seeds.py` in `tools/`.
 5. **Design requirements for step 2 vendor backends** (#15, #16): per-call `info` check with routine name, device-presence checks, `MANDATORY`
    offload, no silent host fallback. Send to gpu-nvidia, gpu-amd, gpu-intel as a checklist; each backend note says how it meets them.
 
