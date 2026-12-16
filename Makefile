@@ -43,6 +43,11 @@ test_compiler_set:
 	  printf " Please source configure.sh before compilation.\033[0m\n\n"; \
 	  exit 1; \
 	fi
+	@if [ -z "${ALF_MODDIR_FLAG}" ]; then \
+	  printf "\n\033[0;31m Environment variable ALF_MODDIR_FLAG not set (build output in build/, issue #304).\n"; \
+	  printf " Please source configure.sh again before compilation.\033[0m\n\n"; \
+	  exit 1; \
+	fi
 	@set -- ${ALF_FC}; if ! command -v "$$1" > /dev/null; then \
 	  printf "\n\033[0;31m Compiler '${ALF_FC}' does not exist.\n"; \
 	  printf " Please install or choose other in configure.sh.\033[0m\n"; \

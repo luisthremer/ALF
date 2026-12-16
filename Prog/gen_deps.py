@@ -16,6 +16,9 @@ Sources named without a folder are looked up below the directory given with --se
 so a source can sit in any sub-folder. The emitted object names stay as given (flat), so the Makefile finds
 the source through VPATH. A name that is found twice, or not at all, is an error.
 
+With --objdir <dir> every object name gets the prefix "<dir>/" (e.g. "--objdir '$(OBJDIR)'": the Makefile
+sets the folder of the objects, issue #304); without it the names are as given.
+
 Notes:
 - Ignores "module procedure", "end module", and "submodule" statements.
 - Basic handling of line continuations with '&'.
@@ -140,11 +143,19 @@ def find_sources(srcs: List[str], root: str) -> Dict[str, str]:
 def main(argv: List[str]) -> int:
     args = argv[1:]
     root = None
-    if args[:1] == ["--search"]:
-        root, args = args[1], args[2:]
+    objdir = None
+    while args[:1] in (["--search"], ["--objdir"]) and len(args) > 1:
+        if args[0] == "--search":
+            root = args[1]
+        else:
+            objdir = args[1]
+        args = args[2:]
     if not args:
-        print("Usage: gen_deps.py [--search <dir>] <file1.F90> [file2.F90 ...]", file=sys.stderr)
+        print("Usage: gen_deps.py [--search <dir>] [--objdir <dir>] <file1.F90> [file2.F90 ...]", file=sys.stderr)
         return 1
+
+    def obj(src: str) -> str:
+        return objdir.rstrip("/") + "/" + to_obj(src) if objdir else to_obj(src)
     # Accept both .F90 and .o paths; normalize to .F90 for scanning
     srcs = list(dict.fromkeys(to_src(a) for a in args))
     paths = find_sources(srcs, root) if root else {}
@@ -155,7 +166,7 @@ def main(argv: List[str]) -> int:
     uses_by_src = {name[p]: u for p, u in uses_by_src.items()}
 
     # OBJS: object files corresponding to the given sources
-    objs = [to_obj(s) for s in srcs]
+    objs = [obj(s) for s in srcs]
     print(fmt_make_var("OBJS", objs))
     print()
 
@@ -176,7 +187,7 @@ def main(argv: List[str]) -> int:
             for prov_src in provs:
                 if prov_src == src:
                     continue
-                dep = (to_obj(src), to_obj(prov_src))
+                dep = (obj(src), obj(prov_src))
                 if dep not in emitted:
                     print(f"{dep[0]}: {dep[1]}")
                     emitted.add(dep)

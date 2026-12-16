@@ -435,6 +435,7 @@ case $MACHINE in
     fi
     F90OPTFLAGS="$GNUOPTFLAGS"
     F90USEFULFLAGS="$GNUUSEFULFLAGS"
+    ALF_MODDIR_FLAG="-J"           # gfortran: -J <dir> writes the .mod files to <dir>
     ALF_FC="$GNUCOMPILER"
     LIB_BLAS_LAPACK="-llapack -lblas -fopenmp"
     if [ "${HDF5_ENABLED}" = "1" ]; then
@@ -446,6 +447,7 @@ case $MACHINE in
   GNU)
     F90OPTFLAGS="$GNUOPTFLAGS"
     F90USEFULFLAGS="$GNUUSEFULFLAGS"
+    ALF_MODDIR_FLAG="-J"           # gfortran: -J <dir> writes the .mod files to <dir>
     ALF_FC="$GNUCOMPILER"
     LIB_BLAS_LAPACK="-llapack -lblas -fopenmp"
     # macOS: make the BLAS/LAPACK choice explicit (other platforms are untouched).
@@ -489,6 +491,7 @@ case $MACHINE in
   INTEL)
     F90OPTFLAGS="$INTELOPTFLAGS"
     F90USEFULFLAGS="$INTELUSEFULFLAGS"
+    ALF_MODDIR_FLAG="-module"      # ifort/ifx: -module <dir> writes the .mod files to <dir>
     ALF_FC="$INTELCOMPILER"
     find_mkl_flag || return 1
     LIB_BLAS_LAPACK="${INTELMKL}"
@@ -503,6 +506,7 @@ case $MACHINE in
   INTELLLVM|INTELX)
     F90OPTFLAGS="$INTELLLVMOPTFLAGS"
     F90USEFULFLAGS="$INTELLLVMUSEFULFLAGS"
+    ALF_MODDIR_FLAG="-module"      # ifort/ifx: -module <dir> writes the .mod files to <dir>
     ALF_FC="$INTELLLVMCOMPILER"
     INTELMKL="-qmkl"
     LIB_BLAS_LAPACK="${INTELMKL}"
@@ -517,6 +521,7 @@ case $MACHINE in
   PGI)
     F90OPTFLAGS="$PGIOPTFLAGS"
     F90USEFULFLAGS="$PGIUSEFULFLAGS"
+    ALF_MODDIR_FLAG="-module"      # nvfortran: -module <dir> writes the .mod files to <dir>
     if [ "$MPICOMP" -eq "0" ]; then
       ALF_FC="pgfortran"
     else
@@ -540,6 +545,7 @@ case $MACHINE in
 
     F90OPTFLAGS="$INTELOPTFLAGS"
     F90USEFULFLAGS="$INTELUSEFULFLAGS"
+    ALF_MODDIR_FLAG="-module"      # ifort/ifx: -module <dir> writes the .mod files to <dir>
     ALF_FC="mpiifort"
     LIB_BLAS_LAPACK="$MKL_LIB"
     LIB_HDF5="$HDF5_F90_SHLIB $HDF5_SHLIB"
@@ -555,6 +561,7 @@ case $MACHINE in
     # no -static: the LRZ libraries (and the offload runtime of GPU=intel) are shared
     F90OPTFLAGS="$(echo " ${INTELLLVMOPTFLAGS} " | sed -e 's/ -static / /g' -e 's/^ //' -e 's/ $//')"
     F90USEFULFLAGS="$INTELLLVMUSEFULFLAGS"
+    ALF_MODDIR_FLAG="-module"      # ifort/ifx: -module <dir> writes the .mod files to <dir>
     ALF_FC="$INTELLLVMCOMPILER"
     LIB_BLAS_LAPACK="-qmkl"
     if [ "${HDF5_ENABLED}" = "1" ]; then
@@ -574,6 +581,7 @@ case $MACHINE in
 
     F90OPTFLAGS="$INTELOPTFLAGS"
     F90USEFULFLAGS="$INTELUSEFULFLAGS"
+    ALF_MODDIR_FLAG="-module"      # ifort/ifx: -module <dir> writes the .mod files to <dir>
     ALF_FC="mpiifort"
     find_mkl_flag || return 1
     LIB_BLAS_LAPACK="${INTELMKL}"
@@ -589,6 +597,7 @@ case $MACHINE in
 
     F90OPTFLAGS="$INTELOPTFLAGS"
     F90USEFULFLAGS="$INTELUSEFULFLAGS"
+    ALF_MODDIR_FLAG="-module"      # ifort/ifx: -module <dir> writes the .mod files to <dir>
     ALF_FC="$INTELCOMPILER"
     find_mkl_flag || return 1
     LIB_BLAS_LAPACK="${INTELMKL}"
@@ -607,6 +616,7 @@ case $MACHINE in
 
     F90OPTFLAGS="$INTELLLVMOPTFLAGS"
     F90USEFULFLAGS="$INTELLLVMUSEFULFLAGS"
+    ALF_MODDIR_FLAG="-module"      # ifort/ifx: -module <dir> writes the .mod files to <dir>
     ALF_FC="$INTELLLVMCOMPILER"
     find_mkl_flag || return 1
     LIB_BLAS_LAPACK="${INTELMKL}"
@@ -627,6 +637,7 @@ case $MACHINE in
 
     F90OPTFLAGS="$INTELLLVMOPTFLAGS"
     F90USEFULFLAGS="$INTELLLVMUSEFULFLAGS"
+    ALF_MODDIR_FLAG="-module"      # ifort/ifx: -module <dir> writes the .mod files to <dir>
     ALF_FC="$INTELLLVMCOMPILER"
     find_mkl_flag || return 1
     LIB_BLAS_LAPACK="${INTELMKL}"
@@ -649,6 +660,7 @@ case $MACHINE in
     export ALF_GPU_CC="${ALF_GPU_CC:-cc90,cuda12.6}"
     F90OPTFLAGS="$PGIOPTFLAGS"
     F90USEFULFLAGS="$PGIUSEFULFLAGS"
+    ALF_MODDIR_FLAG="-module"      # nvfortran: -module <dir> writes the .mod files to <dir>
     ALF_FC="${ALF_FC:-mpifort}"
     LIB_BLAS_LAPACK="-llapack -lblas"
     if [ "${HDF5_ENABLED}" = "1" ]; then
@@ -674,6 +686,7 @@ case $MACHINE in
     PROGRAMMCONFIGURATION=""
     F90OPTFLAGS="-cpp -O3 -ffree-line-length-none -ffast-math"
     F90USEFULFLAGS=""
+    ALF_MODDIR_FLAG="-J"           # gfortran: -J <dir> writes the .mod files to <dir>
 
     ALF_FC="gfortran"
     LIB_BLAS_LAPACK="-llapack -lblas"
@@ -827,6 +840,7 @@ case "$GPU_TARGET" in
   ;;
 esac
 export ALF_LIB_ANA
+export ALF_MODDIR_FLAG
 export ALF_FLAGS_QRREF
 export ALF_FLAGS_MODULES
 export ALF_FLAGS_ANA
