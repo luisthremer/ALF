@@ -769,9 +769,15 @@ def config_misfit(label, config):
 
 
 def build_of(exe):
-    """GATE_BUILD.json of the build-part tree a binary comes from (WORK/build-LABEL/Prog/ALF.out), None for a binary
-    the build part did not make"""
-    f = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(exe))), "GATE_BUILD.json")
+    """GATE_BUILD.json of the build-part tree a binary comes from, None for a binary the build part did not make. The
+    program is WORK/build-LABEL/build/bin/ALF.out and WORK/build-LABEL/Prog/ALF.out is a link to it (a tree without
+    build/bin/ has the program itself in Prog/): the tree is three folders above the program in build/bin/, two above
+    one in Prog/"""
+    real = os.path.realpath(exe)
+    up = os.path.dirname(os.path.dirname(real))
+    if (os.path.basename(up), os.path.basename(os.path.dirname(real))) == ("build", "bin"):
+        up = os.path.dirname(up)
+    f = os.path.join(up, "GATE_BUILD.json")
     return json.load(open(f)) if os.path.exists(f) else None
 
 

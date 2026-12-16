@@ -38,6 +38,10 @@ class LibraryLayers(unittest.TestCase):
         write(self.root, "Libraries/HDF5/GCC_version_15.1.0/include/H5public.h", "/* installed header */\n")
         self.assertEqual(chk.violations(self.root), [])
 
+    def test_a_folder_that_only_starts_with_hdf5_is_checked(self):
+        write(self.root, "Libraries/HDF5_extra/x.cu", "/* vendor source */\n")
+        self.assertEqual(len(chk.violations(self.root)), 1)
+
     def test_header_elsewhere_in_libraries_fails(self):
         write(self.root, "Libraries/linalg/vendor.h", "/* header */\n")
         self.assertEqual(len(chk.violations(self.root)), 1)

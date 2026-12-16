@@ -16,7 +16,8 @@ Rules:
      whose old links are history; fenced code blocks are skipped).
   4. In the files of PATH_CHECKED, a back-ticked path that starts with a tracked top-level folder exists (paths with a
      placeholder such as <Name> or * are skipped; names listed in ABSENT_ON_PURPOSE too).
-  5. AGENTS.md is at most MAX_AGENTS_BYTES bytes and has exactly one line "**Integration branch:**".
+  5. AGENTS.md is at most MAX_AGENTS_BYTES bytes up to its last section "## Code Review Rules" (the rules every
+     session loads) and MAX_AGENTS_TOTAL bytes in all, and has exactly one line "**Integration branch:**".
 Usage: check_ai_docs.py [repo-root]. Prints the violations and exits 1 if there is one. Works without git (a tree
 from `git archive`): then it walks the folder.
 """
@@ -36,6 +37,7 @@ DOCS = (
     "docs/ai/EXPERIMENT_PROTOCOL.md", "docs/ai/OPTIMIZATION.md", "docs/ai/LESSONS.md", "docs/ai/LEVERAGES.md",
     "docs/ai/codemap/engine.md", "docs/ai/codemap/accelerate.md", "docs/ai/codemap/model.md", "docs/ai/codemap/build.md",
     "docs/agents/issue-tracker.md", "docs/agents/triage-labels.md", "docs/agents/domain.md",
+    "docs/security/threat-model.md",
     "testsuite/AUDIT.md",
 )
 # Trees where Markdown is free: history and records, the user documentation, licence texts. Do not add a tree for
@@ -57,7 +59,9 @@ TOP = ("Prog/", "Libraries/", "Analysis/", "testsuite/", "tools/", "docs/", "Scr
 # Named in the text because they do not exist (or are not tracked).
 ABSENT_ON_PURPOSE = ("Prog/gpu", "testsuite/tests", ".scratch/", ".scratch/HANDOFF.md", ".agents/local.toml",
                      ".claude/settings.local.json")
-MAX_AGENTS_BYTES = 8192
+MAX_AGENTS_BYTES = 8192          # the rules every session loads: AGENTS.md up to REVIEW_HEADING
+MAX_AGENTS_TOTAL = 16384         # the whole file, with the review rules
+REVIEW_HEADING = "## Code Review Rules"   # the heading the Codex pull-request review reads; keep it last
 
 # [text](target), [text](<target>), [text](target "title"); the anchor is dropped
 LINK = re.compile(r"\]\(\s*<?([^)\s>#]+)>?(?:#[^)\s>]*)?>?(?:\s+(?:\"[^\"]*\"|'[^']*'))?\s*\)")
@@ -67,9 +71,10 @@ TICK = re.compile(r"`([^`\s]+)`")
 def all_files(root):
     """Tracked and untracked-but-not-ignored files; without git, every file of the folder."""
     try:
-        out = subprocess.run(["git", "-C", root, "ls-files", "--cached", "--others", "--exclude-standard"],
-                             capture_output=True, text=True, check=True).stdout
-        files = [f for f in out.split("\n") if f and os.path.lexists(os.path.join(root, f))]
+        # -z: the names as they are (without it git quotes a name with a non-ASCII letter, and the file is not seen)
+        out = subprocess.run(["git", "-C", root, "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+                             capture_output=True, check=True).stdout.decode("utf-8", errors="surrogateescape")
+        files = [f for f in out.split("\0") if f and os.path.lexists(os.path.join(root, f))]
         if files:
             return files
     except (OSError, subprocess.CalledProcessError):
@@ -111,8 +116,8 @@ def not_allowed(f):
     return "not on the list DOCS of check_ai_docs.py (put the text into an existing file)"
 
 
-def main():
-    root = sys.argv[1] if len(sys.argv) > 1 else "."
+def violations(root):
+    """every broken rule of the tree at root, one line each"""
     bad = []
     files = [f for f in all_files(root) if not f.startswith(SKIP_TREES)]
 
@@ -152,13 +157,24 @@ def main():
 
     agents = os.path.join(root, "AGENTS.md")
     if os.path.isfile(agents):
-        size = os.path.getsize(agents)
-        if size > MAX_AGENTS_BYTES:
-            bad.append(f"AGENTS.md: {size} bytes, limit {MAX_AGENTS_BYTES} (move detail into a linked file)")
+        raw = open(agents, "rb").read()
+        cut = raw.find(REVIEW_HEADING.encode())
+        head = len(raw) if cut < 0 else cut
+        if head > MAX_AGENTS_BYTES:
+            bad.append(f"AGENTS.md: {head} bytes before '{REVIEW_HEADING}', limit {MAX_AGENTS_BYTES} "
+                       "(move detail into a linked file)")
+        if len(raw) > MAX_AGENTS_TOTAL:
+            bad.append(f"AGENTS.md: {len(raw)} bytes, limit {MAX_AGENTS_TOTAL} with the review rules")
+        if cut >= 0 and b"\n## " in raw[cut + 4:]:
+            bad.append(f"AGENTS.md: '{REVIEW_HEADING}' must be the last section")
         lines = [x for x in open(agents, encoding="utf-8").read().split("\n") if x.startswith("**Integration branch:**")]
         if len(lines) != 1:
             bad.append(f"AGENTS.md: {len(lines)} lines start with '**Integration branch:**', exactly one is needed")
+    return bad
 
+
+def main():
+    bad = violations(sys.argv[1] if len(sys.argv) > 1 else ".")
     for b in bad:
         print(b)
     print(f"check_ai_docs: {len(DOCS)} listed files, {len(bad)} violation(s)")

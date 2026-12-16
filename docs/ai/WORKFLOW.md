@@ -77,8 +77,9 @@ For anything that may run longer than about 10 minutes (simulation, full test ru
   branch may merge the tip of the integration branch in to stay current.
 - Before a merge:
   - the checks of `AGENTS.md` pass on the tip, plus one more test of the feature itself (a run, a comparison);
-  - the workflow "Tests" is green on the last commit that changed anything but Markdown, every later commit changes
-    Markdown only, and "Docs check" is green on the tip (a push of Markdown alone does not start "Tests");
+  - the workflow "Tests" is green on the last commit that started it, and "Docs check" is green on the tip. A push
+    starts "Tests" unless every changed file is Markdown on the `paths-ignore` list of `.github/workflows/tests.yml`
+    (Markdown under `testsuite/` is not on it: tests read it);
   - someone who did not write the change reviewed it (section 4).
 - Merges happen one after another. At most two unmerged branches per person or manager.
 - After a merged pull request GitHub deletes the branch. After a merge by hand, delete the branch yourself, and only
@@ -86,7 +87,7 @@ For anything that may run longer than about 10 minutes (simulation, full test ru
 - A branch that goes away without a merged pull request (research, backup, abandoned work) gets an annotated tag first,
   pushed to the fork: `git tag -a archive/<branch> <branch> -m "<what it was, why it goes, where the results are>"`.
   Such a branch is deleted only after the maintainer said yes for that branch.
-- Never push to `ALF-QMC/ALF`. Check with `git remote get-url --push <remote>` before a push; the name `origin` says
+- Never push to `ALF-QMC/ALF`. Check with `git remote get-url --push --all <remote>` before a push; the name `origin` says
   nothing.
 
 ## 7. Commits

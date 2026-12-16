@@ -1,0 +1,14 @@
+Compiling Libraries
+cd Libraries && /Library/Developer/CommandLineTools/usr/bin/make
+(cd Modules;  make )
+make[2]: Nothing to be done for `lib'.
+(cd libqrref; make )
+ar -r libqrref.a zgeqr2.o zgeqrf.o zlarf.o zlarfb.o zlarfg.o zlarft.o zung2r.o zungqr.o  zlapmr.o
+Compiling Program
+Compiling Analysis
+cd Prog && /Library/Developer/CommandLineTools/usr/bin/make program
+cd Analysis && /Library/Developer/CommandLineTools/usr/bin/make
+make[1]: Nothing to be done for `all'.
+Link program
+gfortran -o "../build/bin/ALF.out" Hamiltonians/LRC_mod.o control_mod.o Fields_mod.o Operator_mod.o WaveFunction_mod.o observables_mod.o ContainerElementBase_mod.o DynamicMatrixArray_mod.o OpTTypes_mod.o OpT_time_dependent.o Hamiltonian_main_mod.o QDRP_decompose_mod.o udv_state_mod.o Hop_mod.o UDV_WRAP_mod.o Predefined_Int_mod.o Predefined_Obs_Common_mod.o Predefined_Obs_Green_mod.o Predefined_Obs_SpinSUN_mod.o Predefined_Obs_SpinMz_mod.o Predefined_Obs_Den_mod.o Predefined_Obs_Int_mod.o entanglement_mod.o Predefined_Obs_Entanglement_mod.o Predefined_Obs_Dimer_mod.o Predefined_Obs_mod.o Predefined_Latt_mod.o Predefined_Hop_mod.o Predefined_Trial_mod.o wrapul_mod.o cgr1_mod.o wrapur_mod.o cgr2_2_mod.o upgrade_mod.o Set_random_mod.o Global_mod.o Langevin_HMC_mod.o lowrank_update_mod.o Trace_updates_mod.o replay_mod.o Wrapgr_mod.o tau_m_mod.o tau_p_mod.o QMC_runtime_var_mod.o qmc_walker_mod.o qmc_sweep_mod.o qmc_driver_mod.o qmc_setup_mod.o qmc_hooks_mod.o program_variant_mod.o tempering_mod.o qmc_init_mod.o main.o Mat_subroutines_mod.o measure_mod.o Predefined_Obs_Device_mod.o Predefined_Obs_Scal_mod.o Predefined_Obs_Dimer_lattice_mod.o Predefined_Obs_SpinDen_mod.o Predefined_Obs_Parity_mod.o Predefined_Obs_Recon_mod.o stabilisation_mod.o householder_qr_mod.o time_displaced_mod.o slot_forces_mod.o slot_walker_sync_mod.o device_path_mod.o Hamiltonians/Hamiltonian_Kondo_smod.o Hamiltonians/Hamiltonian_Hubbard_smod.o Hamiltonians/Hamiltonian_Hubbard_Plain_Vanilla_smod.o Hamiltonians/Hamiltonian_tV_smod.o Hamiltonians/Hamiltonian_LRC_smod.o Hamiltonians/Hamiltonian_Z2_Matter_smod.o Hamiltonians/Hamiltonian_Spin_Peierls_smod.o /Users/luis/ALF-cleanup/ai-docs/Libraries/Modules/modules_90.a -Wl,-framework,Accelerate -fopenmp /Users/luis/ALF-cleanup/ai-docs/Libraries/libqrref/libqrref.a
+ln -sf "../build/bin/ALF.out" ALF.out

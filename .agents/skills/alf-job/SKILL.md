@@ -13,7 +13,7 @@ no repeated status calls. Waiting happens in the shell, in one command.
 1. **Time box with a unit** (`45m`, `2h`; default `30m`). It must stop the job on the machine that runs it: for a
    remote command a `timeout` on the remote side, for a batch job the scheduler's time limit.
 2. **Start it** with `tools/alf-run.sh <issue> <box> <workdir> -- <command and arguments>`. It starts the job detached,
-   writes `log` and, at the end, `rc` (the exit code; 124 = the time box was hit) into a run folder under `.scratch/`
+   writes `log` and, at the end, `rc` (the exit code; 124 = the time box was hit, 137 = it had to be killed) into a run folder under `.scratch/`
    of the main checkout (or `$ALF_WORK`), adds a line to the notes of the issue there and prints the hand-back line.
 3. **Check once**, after about a minute, with one command: the log shows no error and, for a remote run, the run
    folder exists there. A run that died at once is fixed and started again, not handed on.
@@ -30,9 +30,9 @@ Start ONE background call and end your turn; its end wakes you:
 | Exit | Meaning | Then |
 |---|---|---|
 | 0 | finished, ok | read the result, go on |
-| 1 | finished with a failure, or the runner is gone | look at `rc` and `log` before anything is built on it |
+| 1 | finished with a failure, or the local runner is gone without `rc` | look at `rc` and `log` before anything is built on it |
 | 2 | still running when the wait ended | re-arm the same call, up to the time box plus 10 minutes |
-| 3 | unknown (e.g. the machine did not answer three times) | one look by hand, then re-arm once or record it |
+| 3 | unknown (the machine did not answer three times, or a remote run shows no `rc`, no process and no file change) | one look by hand, then re-arm once or record it |
 | 4 | wrong usage | fix the call |
 
 No `rc` after the time box means unknown, not failed: ask the scheduler or the machine.

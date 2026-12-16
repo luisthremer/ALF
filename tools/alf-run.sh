@@ -27,12 +27,13 @@ job=$(mktemp -d "$parent/alf-$issue-XXXXXX") || exit 4
 name=${job##*/}
 cmd=$(printf '%q ' "$@")
 
+# At the end of the box the job gets TERM, and KILL 30 seconds later if it is still there (rc 124, or 137 after KILL).
 if command -v timeout >/dev/null; then
   timer=timeout
-  set -- timeout "$box" "$@"
+  set -- timeout -k 30 "$box" "$@"
 elif command -v gtimeout >/dev/null; then
   timer=gtimeout
-  set -- gtimeout "$box" "$@"
+  set -- gtimeout -k 30 "$box" "$@"
 else
   # Give the command its own process group so a shell's children stop too.
   timer=python3
@@ -61,29 +62,35 @@ cd -- "$dir" || exit 4
 # Pass arguments unchanged through the detached shell. Publish only a complete rc.
 # shellcheck disable=SC2016
 wrapper='
-  # Claim the log exactly once, even if a slow screen starts after nohup.
+  # Claim the log exactly once, even if a slow screen starts after nohup. The one that has the log says who it is
+  # (file runner): the other one exits and is not the runner.
   set -C
   exec > "$0/log" 2>&1 || exit 1
+  id=$1
+  shift
+  [ "$id" = pid ] && id=pid:$$
+  echo "$id" > "$0/runner.tmp" && mv "$0/runner.tmp" "$0/runner"
   "$@"
   echo "$?" > "$0/rc.tmp" && mv "$0/rc.tmp" "$0/rc"
 '
 start=$(date '+%Y-%m-%d %H:%M:%S %z')
-runner=$name
-if command -v screen >/dev/null && screen -dmS "$name" bash -uc "$wrapper" "$job" "$@"; then
+if command -v screen >/dev/null && screen -dmS "$name" bash -uc "$wrapper" "$job" "$name" "$@"; then
   # Some screen versions detach successfully even when the session cannot start.
   sleep 1
 fi
 if [[ ! -e $job/log ]]; then
-  start=$(date '+%Y-%m-%d %H:%M:%S %z')
-  nohup bash -uc "$wrapper" "$job" "$@" </dev/null >/dev/null 2>&1 &
-  pid=$!
-  echo "$pid" > "$job/pid"
-  runner=pid:$pid
-  sleep 1
+  nohup bash -uc "$wrapper" "$job" pid "$@" </dev/null >/dev/null 2>&1 &
 fi
-if [[ ! -e $job/log ]]; then
-  echo "$runner did not start" >&2
+# The runner is the one that got the log; it writes its name (screen session or pid:<pid>) right after.
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+  [[ -s $job/runner ]] && break
+  sleep 1
+done
+if [[ ! -s $job/runner ]]; then
+  echo "job did not start (no $job/runner)" >&2
   exit 1
 fi
+runner=$(head -n 1 "$job/runner")
+[[ $runner == pid:* ]] && echo "${runner#pid:}" > "$job/pid"
 echo "- $start started $name ($runner), box $box ($timer), cmd: ${cmd% }" >> "$parent/NOTES.md"
 printf 'WAITING local %q %q %s\n' "$job/rc" "$job/log" "$runner"

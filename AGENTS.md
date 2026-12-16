@@ -8,7 +8,7 @@ your task needs, not all of them.
 
 ## Never
 
-- Never push to `ALF-QMC/ALF` (upstream). Check `git remote get-url --push <remote>` before a push.
+- Never push to `ALF-QMC/ALF` (upstream). Check `git remote get-url --push --all <remote>` before a push.
 - Never merge the integration branch into another line of development. A work branch starts from it, may merge its
   tip in to stay current, and merges back into it.
 - Never delete or move a file that also exists on `master` of `ALF-QMC/ALF` without the maintainer's OK for that file
@@ -30,7 +30,7 @@ your task needs, not all of them.
 | Build options, tests, CI jobs, the "bitwise identical" check | [`docs/ai/codemap/build.md`](docs/ai/codemap/build.md) |
 | The words (use them as defined) | [`docs/GLOSSARY.md`](docs/GLOSSARY.md) |
 | Known bugs and limits: read before stabilisation, the Green function, large systems, the device path | [`docs/KNOWN_ISSUES.md`](docs/KNOWN_ISSUES.md) |
-| Style of new Fortran code | [`docs/CODING_CONVENTIONS.md`](docs/CODING_CONVENTIONS.md) |
+| How code is written (every rule with its check) | [`docs/CODING_CONVENTIONS.md`](docs/CODING_CONVENTIONS.md) |
 | Trying a speed-up (a new slot variant); ideas for speed | [`docs/ai/EXPERIMENT_PROTOCOL.md`](docs/ai/EXPERIMENT_PROTOCOL.md), [`docs/ai/OPTIMIZATION.md`](docs/ai/OPTIMIZATION.md) |
 
 ## Before you change anything
@@ -98,3 +98,57 @@ mkdir -p testsuite/tests && cd testsuite/tests && cmake .. && make -j8 && ctest 
 - The set-up of both tools, the shared skills and the prompts: [`.agents/README.md`](.agents/README.md).
 - Issue tracker: GitHub Issues on `luisthremer/ALF` with `gh` (`docs/agents/issue-tracker.md`); triage labels
   (`docs/agents/triage-labels.md`); domain documents are `docs/GLOSSARY.md` and `docs/adr/` (`docs/agents/domain.md`).
+
+## Code Review Rules
+
+For the automated pull-request review (Codex) and every other review-only task. It supplements the rules above; it is not permission to modify code,
+merge, file issues upstream, or change the project's status files. Report findings on the PR for the owner/manager
+to triage under the existing A/B/C rules. Do not copy unverified findings into `docs/KNOWN_ISSUES.md`.
+
+- Review the diff against the actual PR base, including affected callers, variants and tests. Read
+  [`docs/KNOWN_ISSUES.md`](docs/KNOWN_ISSUES.md) and the relevant ADR before reporting a finding. Report only a concrete
+  issue introduced, exposed or made worse by the change; do not re-report an unchanged known issue. A finding
+  should identify the changed lines, affected model/build/settings, failure mechanism and user-visible consequence.
+  Prefer a small reproducible case or an independent derivation when feasible. Distinguish evidence from conjecture.
+- **Scientific correctness comes first.** Trace the acceptance ratio, determinant magnitude and complex phase,
+  proposal probabilities, field/RNG state (including reject/restore paths), equilibration and measurement counts,
+  observable signs/normalisation and effective-flavour reconstruction. Check finite-temperature and projector
+  paths where applicable, equal-time and time-displaced measurements, and mixed local/global/MALA/HMC updates.
+  Look for silent bias, stale caches, missing flushes, skipped or duplicate measurements and invalid restarts.
+- **Numerical stability and equivalence:** check stabilized Green functions, determinant phases, UDV/QR scales,
+  `Nwrap` boundaries, singular/ill-conditioned matrices, NaN/Inf guards, overflow/underflow and complex conjugation
+  or matrix-product order. Do not flag harmless rounding that meets the agreed rule. Apply
+  [ADR 0009](docs/adr/0009-correctness-host-bitwise-devices-replay.md): pure moves/renames keep the host production
+  path bitwise identical; refactors merging duplicated arithmetic use the documented strict S1, identical
+  production decisions and production round-off bound. A deliberate physics/bug fix must explain expected changes
+  and preserve unaffected paths. For devices use the
+  [GPU tolerance rule](docs/gpu-tolerance-rule.md) and replay of the host decisions, not guessed
+  tolerances or bitwise demands across unlike backends. Do not accept looser thresholds, removed negative
+  controls or the tested GPU's own error as a way to make a regression pass.
+- **CPU/GPU and parallel correctness:** follow the slot, backend and adapter boundaries above; check validity
+  of host/device state before reads, map/unmap and async completion, stream/queue ordering, reductions,
+  ownership/lifetime of work buffers, per-walker state and independent RNG streams, rank/group indexing and
+  collective agreement, error/cleanup paths and race/deadlock risks. Consider `GPU=none`, `GPU=host` and affected
+  real backends, serial/MPI/TEMPERING/PARALLEL_PARAMS, and relevant STAB/LOG builds; do not claim device execution
+  from a host-fallback or compile-only test. Review unsupported combinations and coverage accounting against
+  [ADR 0011](docs/adr/0011-device-coverage-report-and-strict-setting.md): distinguish host variants from
+  host-assisted steps; do not silently bypass a capability refusal.
+- **Interfaces, input/output and performance:** preserve Hamiltonian interfaces, namelist defaults, existing
+  acceleration/debug configuration boundaries, file formats, restart compatibility, bin provenance and
+  MPI-safe failure handling. Review array extents, integer kinds/counts and allocation errors. Flag a concrete
+  increase in work, host/device transfers, synchronization or allocations in a hot loop when it materially
+  affects supported runs; do not demand a speculative optimisation or trade correctness for speed.
+- **Verification:** use [testsuite/AUDIT.md](testsuite/AUDIT.md) to distinguish independent reference (REF),
+  self-consistency (SELF), rule (RULE) and ineffective (NONE) tests; agreement between two paths can hide a shared
+  physics error. Relevant evidence may include S1 (`strict_s1.py`), `testsuite/Exact.tests/`, MALA measurement and
+  restart regressions, GPU replay/unit tests and affected MPI/HDF5/analysis checks. A regression test should fail
+  for the demonstrated bug before the fix, and pass afterward; do not ask for a broad test solely on principle.
+  Never claim tests ran, bitwise identity, real-device coverage or statistical significance without evidence.
+- **Security:** also follow [the threat model](docs/security/threat-model.md) for untrusted input/configuration,
+  filesystem and restart boundaries, debug/replay restrictions, resource bounds, and CI/dependency changes.
+  Distinguish intentional scientific inputs and reproducible simulation seeds from security credentials.
+- Prioritise wrong results in supported production paths, hidden numerical failures, data loss, security
+  vulnerabilities and reproducible crashes/hangs over cosmetic issues. Give one actionable finding per root
+  cause, label the severity/affected configuration and suggest the smallest useful validation or fix direction.
+  Do not report formatting, stylistic preferences, or theoretical edge cases without a demonstrated impact.
+  If there are no actionable findings, say so; note material limits of the review without implying approval.
