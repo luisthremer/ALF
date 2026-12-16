@@ -490,9 +490,9 @@ GR ← B_T(ntau)^{-1} GR B_T(ntau)                         (slot Propagate_slice
   runs `Std_ratio` / `Std_accept` per walker with that walker's fields active and its own Delta. Every other case keeps
   the loop over the walkers (`WRAPGRUP` / `WRAPGRDO` per walker); a group of one always does. The tests `walker-group-*` and
   `walkers-gate` check per-walker state and final configurations. Changing the group size can change rounding
-  when accumulating observables. `Wrapgr_group` is a second text of
-  the plain vertex loop of `WRAPGRUP` / `WRAPGRDO` (kept apart so that the single-walker code compiles to the same
-  bytes, KNOWN_ISSUES T22-1).
+  when accumulating observables. `Wrapgr_pass` runs the plain vertex loop for both directions and all group sizes.
+  `Upgrade2` and `Upgrade_group` call the same `Final_decide` for the weight, replay, decision and phase.
+  The trace records vertices in execution order, so comparisons across group sizes must align each walker's records.
 - `Measure_slice` gathers G and phases for the host variant of `measure` when `walker_sync` keeps G on the host.
   Each walker lends its fields and generator state for the call. The variant selects them around the model's
   measurement and the sweep copies reconstructed flavours back. The time-displaced step still runs per walker.

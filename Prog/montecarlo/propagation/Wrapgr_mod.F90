@@ -59,6 +59,8 @@ Module Wrapgr_mod
 
   Implicit none
 
+  private :: Wrapgr_pass
+
   INTERFACE wrapgr_sort
     MODULE PROCEDURE  wrapgr_sort_value, wrapgr_sort_langevin
   END INTERFACE
@@ -141,9 +143,9 @@ Contains
     ! G is at m = 0; the sequential range starts at m = Nt_sequential_start - 1 (KNOWN_ISSUES.md, H5)
     if (Nt_sequential_end >= Nt_sequential_start) Call Wrapgr_PlaceGR(GR, 0, Nt_sequential_start-1, ntau1)
     call Local_flush(GR, Ndim, N_FL, 1, LOCAL_SLICE_BEGIN)
-    ! a variant that does the whole vertex loop of the slice itself (device vertex blocks) reports pass_done
+    ! Only a pass with S0 proposals or sequential MALA can need the specialised loop below.
     Phase1(1) = PHASE
-    call Local_pass(GR, Ndim, N_FL, 1, ntau1, Nt_sequential_start, Nt_sequential_end, +1, Phase1, Propose_S0, pass_done)
+    call Wrapgr_pass(GR, 1, ntau1, Nt_sequential_start, Nt_sequential_end, +1, Phase1, Propose_S0, Sequential_MALA, pass_done)
     PHASE = Phase1(1)
     Do n = Nt_sequential_start,Nt_sequential_end
        if (pass_done) exit
@@ -304,7 +306,7 @@ Contains
 !> order of the single-walker code, which draws the last one inside Upgrade2 after a ratio that draws nothing), then
 !> Upgrade_group (one Local_ratio, the decisions, one Local_accept), then Local_wrap.
 !> The fields and random number states of the group must be lent to group_fields_mod (Walker_group_lend).
-!> A group of one walker goes through WRAPGRUP / WRAPGRDO (bitwise identical host path, ADR 0009).
+!> A single walker uses its already active fields, as in WRAPGRUP / WRAPGRDO.
 !> @param [inout] GR(Ndim,Ndim,N_FL,nw)  Green functions of the group on slice NTAU (m = 0 for dir = +1, m = N_op for -1)
 !> @param [inout] PHASE(nw)  phases of the group
 !--------------------------------------------------------------------
@@ -314,59 +316,23 @@ Contains
     COMPLEX (Kind=Kind(0.d0)), INTENT(INOUT) :: GR(Ndim,Ndim,N_FL,nw)
     COMPLEX (Kind=Kind(0.d0)), INTENT(INOUT) :: PHASE(nw)
 
-    Integer :: n, n_first, n_last, nt, w
-    Complex (Kind=Kind(0.d0)) :: HS_Field(nw), HS_New(nw)
-    Real    (Kind=Kind(0.d0)) :: S0_ratio(nw), T0_Proposal_ratio(nw), ranf_val(nw), T0_draw
-    Logical :: Acc(nw), pass_done
+    Integer :: nt
+    Logical :: pass_done
 
-    If (nw < 2) call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)   ! a group of one: WRAPGRUP / WRAPGRDO
+    If (nw < 1) call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
     call Group_need(nw)
     If (dir == +1) then
        ! Wrap up, upgrade ntau1 with B^{1}(tau1); the vertices in the order 1 .. N_op
        nt = NTAU + 1
-       n_first = 1; n_last = Size(Op_V,1)
        call Local_flush(GR, Ndim, N_FL, nw, LOCAL_SLICE_ENTER)
        Call Propagate_slice(GR, Ndim, N_FL, nw, nt, +1)
     else
        ! Upgrade ntau, the vertices in the order N_op .. 1, then wrap down
        nt = NTAU
-       n_first = Size(Op_V,1); n_last = 1
        call Local_flush(GR, Ndim, N_FL, nw, LOCAL_SLICE_ENTER)
     endif
     call Local_flush(GR, Ndim, N_FL, nw, LOCAL_SLICE_BEGIN)
-    call Local_pass(GR, Ndim, N_FL, nw, nt, min(n_first, n_last), max(n_first, n_last), dir, PHASE, .false., pass_done)
-    T0_Proposal_ratio = 1.D0
-    Do n = n_first, n_last, dir
-       if (pass_done) exit
-       Do w = 1, nw
-          HS_Field(w) = Group_field(w, n, nt)
-       Enddo
-       If (dir == +1) then
-          Call Local_wrap(GR, Ndim, N_FL, nw, n, nt, HS_Field, 1, +1, .false.)
-       else
-          Call Local_wrap(GR, Ndim, N_FL, nw, n, nt, HS_Field, 2, -1, .false.)
-       endif
-       ! The proposal of every walker, from its own fields and random numbers. T0_proposal = 1.5 (no Propose_S0):
-       ! the proposal is always made, its random number is drawn and not used, as in WRAPGRUP / WRAPGRDO.
-       Do w = 1, nw
-          Call Group_select(w)
-          HS_New(w)   = nsigma%flip(n, nt)
-          S0_ratio(w) = ham%S0(n, nt, HS_New(w))
-          T0_draw     = ranf_wrap()
-          ranf_val(w) = ranf_wrap()
-          Call Group_release(w)
-       Enddo
-       Call Upgrade_group(GR, nw, n, nt, PHASE, HS_New, S0_ratio, T0_Proposal_ratio, ranf_val, Acc)
-       If (dir == +1) then
-          Call Local_wrap(GR, Ndim, N_FL, nw, n, nt, HS_Field, 2, +1, .false.)
-       else
-          ! The spin has changed after the upgrade!
-          Do w = 1, nw
-             HS_Field(w) = Group_field(w, n, nt)
-          Enddo
-          Call Local_wrap(GR, Ndim, N_FL, nw, n, nt, HS_Field, 1, -1, .false.)
-       endif
-    Enddo
+    call Wrapgr_pass(GR, nw, nt, 1, Size(Op_V,1), dir, PHASE, .false., .false., pass_done)
     If (dir == +1) then
        call Local_flush(GR, Ndim, N_FL, nw, LOCAL_SLICE_END)
     else
@@ -380,6 +346,65 @@ Contains
     endif
 
   END SUBROUTINE Wrapgr_group
+
+  !> @brief Run the slot pass or the plain sequential vertex loop, for one walker or a group.
+  !> @details The scalar callers position G around partial ranges and global moves. Only they
+  !> handle proposals according to S0 and sequential MALA when the slot leaves the pass to ALF.
+  Subroutine Wrapgr_pass(GR, nw, nt, lo, hi, dir, PHASE, Propose_S0, Sequential_MALA, pass_done)
+    Integer, intent(in) :: nw, nt, lo, hi, dir
+    Complex (Kind=Kind(0.d0)), intent(inout) :: GR(Ndim,Ndim,N_FL,nw), PHASE(nw)
+    Logical, intent(in) :: Propose_S0, Sequential_MALA
+    Logical, intent(out) :: pass_done
+    Integer :: n, n_first, n_last, w
+    Complex (Kind=Kind(0.d0)) :: HS_Field(nw), HS_New(nw), prev
+    Real (Kind=Kind(0.d0)) :: S0_ratio(nw), T0_Proposal_ratio(nw), ranf_val(nw), T0_draw
+    Logical :: Acc(nw)
+    Character (Len=64), parameter :: mode = "Final"
+
+    Call Local_pass(GR, Ndim, N_FL, nw, nt, lo, hi, dir, PHASE, Propose_S0, pass_done)
+    If (pass_done .or. Propose_S0 .or. Sequential_MALA) return
+    n_first = merge(lo, hi, dir == +1)
+    n_last = merge(hi, lo, dir == +1)
+    T0_Proposal_ratio = 1.D0
+    Do n = n_first, n_last, dir
+       Do w = 1, nw
+          HS_Field(w) = Group_field(w, n, nt)
+       Enddo
+       If (dir == +1) then
+          Call Local_wrap(GR, Ndim, N_FL, nw, n, nt, HS_Field, 1, +1, .false.)
+       else
+          Call Local_wrap(GR, Ndim, N_FL, nw, n, nt, HS_Field, 2, -1, .false.)
+       endif
+       ! The proposal of every walker, from its own fields and random numbers. T0_proposal = 1.5 (no Propose_S0):
+       ! the proposal is always made, its random number is drawn and not used, as in WRAPGRUP / WRAPGRDO.
+       Do w = 1, nw
+          If (nw > 1) Call Group_select(w)
+          HS_New(w)   = nsigma%flip(n, nt)
+          S0_ratio(w) = ham%S0(n, nt, HS_New(w))
+          T0_draw     = ranf_wrap()
+          If (nw > 1) then
+             ranf_val(w) = ranf_wrap()
+             Call Group_release(w)
+          endif
+       Enddo
+       If (nw == 1) then
+          prev = cmplx(1.d0, 0.d0, kind(0.d0))
+          Call Upgrade2(GR(:,:,:,1), n, nt, PHASE(1), HS_New(1), prev, S0_ratio(1), T0_Proposal_ratio(1), Acc(1), mode, .false.)
+       else
+          Call Upgrade_group(GR, nw, n, nt, PHASE, HS_New, S0_ratio, T0_Proposal_ratio, ranf_val, Acc)
+       endif
+       If (dir == +1) then
+          Call Local_wrap(GR, Ndim, N_FL, nw, n, nt, HS_Field, 2, +1, .false.)
+       else
+          ! The spin has changed after the upgrade!
+          Do w = 1, nw
+             HS_Field(w) = Group_field(w, n, nt)
+          Enddo
+          Call Local_wrap(GR, Ndim, N_FL, nw, n, nt, HS_Field, 1, -1, .false.)
+       endif
+    Enddo
+    pass_done = .true.
+  End Subroutine Wrapgr_pass
 
 
 !--------------------------------------------------------------------    
@@ -446,7 +471,7 @@ Contains
 
     call Local_flush(GR, Ndim, N_FL, 1, LOCAL_SLICE_BEGIN)
     Phase1(1) = PHASE
-    call Local_pass(GR, Ndim, N_FL, 1, ntau, Nt_sequential_start, Nt_sequential_end, -1, Phase1, Propose_S0, pass_done)
+    call Wrapgr_pass(GR, 1, ntau, Nt_sequential_start, Nt_sequential_end, -1, Phase1, Propose_S0, Sequential_MALA, pass_done)
     PHASE = Phase1(1)
     Do n =  Nt_sequential_end, Nt_sequential_start, -1
        if (pass_done) exit

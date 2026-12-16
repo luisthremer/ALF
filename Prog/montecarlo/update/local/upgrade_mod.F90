@@ -178,22 +178,21 @@ module upgrade_mod
         Call Local_ratio(GR, Ndim, N_FL, 1, N_op, NT, hs, prev, ratio, expl)
         Ratiotot = ratio(1)
 
-        If      ( str_to_upper(mode) == "FINAL"       ) Then
-           Weight = S0_ratio * T0_proposal_ratio * abs(  real(Phase * Ratiotot, kind=Kind(0.d0))/real(Phase,kind=Kind(0.d0)) )
-        elseif  ( str_to_upper(mode) == "INTERMEDIATE" ) Then
+        If (str_to_upper(mode) == "FINAL") Then
+           ranf_val = ranf_wrap()
+           Call Final_decide(Phase, Ratiotot, S0_ratio, T0_proposal_ratio, ranf_val, Weight, toggle)
+        elseif (str_to_upper(mode) == "INTERMEDIATE") Then
            Weight = 1.5D0
            Prev_Ratiotot = Ratiotot
+           ranf_val = ranf_wrap()
+           if (replay_mode /= 0) call Replay_decision(REPLAY_LOCAL, Weight, ranf_val)
+           toggle = Weight > ranf_val
         else
            Write(error_unit,*) 'Error in upgrade2'
            CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
         endif
 
-        toggle = .false.
-        ranf_val = ranf_wrap()
-        if (replay_mode /= 0) call Replay_decision(REPLAY_LOCAL, Weight, ranf_val)
-        if ( Weight > ranf_val )  Then
-           toggle = .true.
-           If ( str_to_upper(mode) == "FINAL"  )  Phase = Phase * Ratiotot/sqrt(Ratiotot*conjg(Ratiotot))
+        if (toggle) then
            ! Update G and flip the field (the variant of the slot)
            acc(1) = .true.
            Call Local_accept(GR, Ndim, N_FL, 1, N_op, NT, hs, acc, expl)
@@ -239,18 +238,19 @@ module upgrade_mod
         Logical                  , INTENT(OUT)   :: toggle(nw)
 
         Complex (Kind=Kind(0.d0)) :: prev(nw), ratio(nw)
-        Real    (Kind=Kind(0.d0)) :: Weight(nw)
+        Real    (Kind=Kind(0.d0)) :: Weight(nw), draw(nw)
         Integer :: w
 
         prev = cmplx(1.d0, 0.d0, kind(0.d0))
         Call Local_ratio(G, Ndim, N_FL, nw, N_op, NT, Hs_new, prev, ratio, .false.)
+        draw = ranf_val
         Do w = 1, nw
-           Call Group_decide(Phase(w), ratio(w), S0_ratio(w), T0_proposal_ratio(w), ranf_val(w), Weight(w), toggle(w))
+           Call Final_decide(Phase(w), ratio(w), S0_ratio(w), T0_proposal_ratio(w), draw(w), Weight(w), toggle(w))
         Enddo
         Call Local_accept(G, Ndim, N_FL, nw, N_op, NT, Hs_new, toggle, .false.)
         Do w = 1, nw
 #ifdef ALF_TRACE_UPDATES
-           Call Trace_update_write(nt, n_op, ratio(w), Weight(w), ranf_val(w), toggle(w))
+           Call Trace_update_write(nt, n_op, ratio(w), Weight(w), draw(w), toggle(w))
 #endif
            Call Control_upgrade(toggle(w))
            Call Control_upgrade_eff(toggle(w))
@@ -259,20 +259,23 @@ module upgrade_mod
 
 !> The decision of Upgrade2 (mode Final) for one walker, the same statements: the weight, the comparison with the
 !> random number, the phase of an accepted move.
-      Subroutine Group_decide(Phase, Ratiotot, S0_ratio, T0_proposal_ratio, ranf_val, Weight, toggle)
+      Subroutine Final_decide(Phase, Ratiotot, S0_ratio, T0_proposal_ratio, ranf_val, Weight, toggle)
+        Use replay_mod, only: replay_mode, Replay_decision, REPLAY_LOCAL
         Implicit none
         Complex (Kind=Kind(0.d0)), INTENT(INOUT) :: Phase
         Complex (Kind=Kind(0.d0)), INTENT(IN)    :: Ratiotot
-        Real    (Kind=Kind(0.d0)), INTENT(IN)    :: S0_ratio, T0_proposal_ratio, ranf_val
+        Real    (Kind=Kind(0.d0)), INTENT(IN)    :: S0_ratio, T0_proposal_ratio
+        Real    (Kind=Kind(0.d0)), INTENT(INOUT) :: ranf_val
         Real    (Kind=Kind(0.d0)), INTENT(OUT)   :: Weight
         Logical                  , INTENT(OUT)   :: toggle
         Weight = S0_ratio * T0_proposal_ratio * abs(  real(Phase * Ratiotot, kind=Kind(0.d0))/real(Phase,kind=Kind(0.d0)) )
+        if (replay_mode /= 0) call Replay_decision(REPLAY_LOCAL, Weight, ranf_val)
         toggle = .false.
         if ( Weight > ranf_val )  Then
            toggle = .true.
            Phase = Phase * Ratiotot/sqrt(Ratiotot*conjg(Ratiotot))
         endif
-      End Subroutine Group_decide
+      End Subroutine Final_decide
 
 !--------------------------------------------------------------------
 !> @brief

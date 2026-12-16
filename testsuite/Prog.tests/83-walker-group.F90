@@ -306,6 +306,20 @@ contains
        Call random_seed(get=rngref(:, v))
        nflip(v) = count(fref(:, :, v) /= f0(:, :, v))
     Enddo
+    ! A group of one uses the active fields and RNG without lending a group.
+    nsigma%f = f0(:, :, 1)
+    Call random_seed(put=rng0(:, 1))
+    Gg = G0
+    phg = ph0
+    Do t = 1, L
+       Call Wrapgr_group(Gg(:, :, :, 1:1), 1, t - 1, phg(1:1), +1)
+    Enddo
+    Do t = L, 1, -1
+       Call Wrapgr_group(Gg(:, :, :, 1:1), 1, t, phg(1:1), -1)
+    Enddo
+    Call random_seed(get=rg(:, 1))
+    If (any(Gg(:, :, :, 1) /= Gref(:, :, :, 1)) .or. phg(1) /= phref(1) .or. &
+         & any(nsigma%f /= fref(:, :, 1)) .or. any(rg(:, 1) /= rngref(:, 1))) Call fail('slice: group of one')
     ! the group: one call per slice
     Gg = G0
     phg = ph0
