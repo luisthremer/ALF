@@ -49,7 +49,7 @@ Further optional arguments:
                but instead return with value 1
 To hand an additional flag to the compiler, export it in the varible ALF_FLAGS_EXT prior to sourcing this script.
 
-ALF usually self-compiles HDF5 and stores the library in subdirectories of ALF/HDF5.
+ALF usually self-compiles HDF5 and stores the library in subdirectories of ALF/Libraries/HDF5.
 This behavior can be changed by setting the environment variable ALF_HDF5_DIR.
 
 For more details check the documentation.\n"
@@ -71,7 +71,7 @@ set_hdf5_flags()
 {
   CC="$1" FC="$2" CXX="$3"
   
-  $FC -o "$tmpdir/get_compiler_version.out" get_compiler_version.F90
+  $FC -o "$tmpdir/get_compiler_version.out" "$ALF_DIR/config/get_compiler_version.F90"
   compiler_vers=$("$tmpdir/get_compiler_version.out" | sed 's/[ ,()]/_/g')
   
   H5_major=1
@@ -82,11 +82,15 @@ set_hdf5_flags()
     printf "\nUsing custom HDF5 directory '%s'\n" "${ALF_HDF5_DIR}"
     HDF5_DIR="${ALF_HDF5_DIR}/${compiler_vers}"
   else
-    HDF5_DIR="$ALF_DIR/HDF5/${compiler_vers}"
+    HDF5_DIR="$ALF_DIR/Libraries/HDF5/${compiler_vers}"
+    # HDF5 moved from HDF5/ to Libraries/HDF5/ (2026-12, CHANGELOG); an old HDF5/ is not used any more
+    if [ -d "$ALF_DIR/HDF5" ]; then
+      printf "${RED}Note: HDF5 now lives in Libraries/HDF5/. The old folder HDF5/ is no longer used; delete it with: rm -rf '%s/HDF5'${NC}\n" "$ALF_DIR"
+    fi
   fi
   if [ ! -d "$HDF5_DIR" ]; then
     printf "\nHDF5 is not yet installed for compiler '%s'.\n" "$compiler_vers"
-    printf "ALF does never use global HDF5 libraries, but installs it locally in subfolders of '%s/HDF5'.\n" "$ALF_DIR"
+    printf "ALF does never use global HDF5 libraries, but installs it locally in subfolders of '%s/Libraries/HDF5'.\n" "$ALF_DIR"
     if [ "$NO_INTERACTIVE" = "" ]; then
       printf "Do you want download and install it now locally in the ALF folder? (Y/n):"
       read -r yn
@@ -96,7 +100,7 @@ set_hdf5_flags()
     case "$yn" in
       y|Y|"")
         printf "${GREEN}Downloading and installing HDF5 in %s.${NC}\n" "$HDF5_DIR"
-        CC="$CC" FC="$FC" CXX="$CXX" HDF5_DIR="$HDF5_DIR" "$ALF_DIR/HDF5/install_hdf5.sh" ${H5_major} ${H5_minor} ${H5_patch} "${H5_suff}" || return 1
+        CC="$CC" FC="$FC" CXX="$CXX" HDF5_DIR="$HDF5_DIR" "$ALF_DIR/Libraries/HDF5/install_hdf5.sh" ${H5_major} ${H5_minor} ${H5_patch} "${H5_suff}" || return 1
       ;;
       *) 
         printf "Skipping installation of HDF5.\n"
@@ -122,7 +126,7 @@ check_libs()
     FC="$1" LIBS="$2"
     FC0="$(echo "$FC" | cut -f1 -d' ')"
     if command -v "$FC0" > /dev/null; then       # Compiler binary found
-        if sh -c "$FC check_libs.f90 $LIBS -o $tmpdir/check_libs.out"; then  # Compiling with $LIBS is successful
+        if sh -c "$FC \"$ALF_DIR/config/check_libs.f90\" $LIBS -o $tmpdir/check_libs.out"; then  # Compiling with $LIBS is successful
             "$tmpdir/check_libs.out" || (
               printf "${RED}\n==== Error: Execution of test program using compiler <%s> ====${NC}\n" "$FC" 1>&2
               printf "${RED}==== and linear algebra libraries <%s> not successful. ====${NC}\n\n" "$LIBS" 1>&2

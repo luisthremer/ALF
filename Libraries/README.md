@@ -9,6 +9,7 @@ Dependency direction: `common` <- `linalg` <- `accelerate` <- simulation (`Prog/
 | `common/` | runtime errors, precision kinds, random wrapper, constants |
 | `parallel/` | MPI wrapper, shared memory, OpenMP thread check |
 | `io/` | HDF5, file helpers, date and time |
+| `HDF5/` | `install_hdf5.sh`: downloads and builds the HDF5 library for `configure.sh ... HDF5`, one sub-folder per compiler (not tracked) |
 | `lattice/` | lattice generation and its C interface |
 | `linalg/` | `la_*` interface with host implementation, matrix type, small linear-algebra wrappers, reference QR |
 | `accelerate/` | the interface module `accelerate_mod` and dispatchers (`Accel_init`, `Accel_dispatch`); `slots/`: one module per algorithm step the hardware is reached through; `device_memory_mod`: the owner of the device memory and its counted synchronisation points; `config/`: acceleration settings, the acceleration file, the debug namelist and their start-up checks; `backends/<technology>/`: the backends, the only place for vendor files |

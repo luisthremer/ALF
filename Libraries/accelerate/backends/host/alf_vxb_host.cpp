@@ -1,4 +1,4 @@
-// Copyright (C) 2026 The ALF project. GPL v3 (see the Fortran sources).
+// Copyright (C) 2026 The ALF project. GPL v3 or later (see the Fortran sources).
 // P2.13: host reference backend of the native vertex-block kernel (algorithm: alf_vxb_body.h) for GPU=host builds: one thread,
 // the barriers are no-ops, so every phase completes before the next.  Opt-in (ALF_GPU_DEBUG=1 ALF_GPU_VXB_NAT=1); it checks the
 // algorithm and the index arithmetic of the CUDA / SYCL backends on any machine (gpu_e2e case kondo-vxb-nat).

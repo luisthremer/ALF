@@ -1,0 +1,25 @@
+# Fortitude lint config (tickets luisthremer/ALF#218, #228). Rules 1-5 of docs/CODING_CONVENTIONS.md.
+# CI runs it on changed files only and fails only on NEW hits versus the base (tools/lint_new_code.sh, which passes
+# this file with --config and runs from the repository root: the paths below are relative to the root).
+[check]
+select = [
+  "E001",   # syntax-error
+  "C001",   # implicit-typing
+  "C101",   # missing-default-pointer-initalisation
+  "C181",   # unchecked-stat
+  "C011",   # missing-default-case
+  "C061",   # missing-intent
+]
+preview = false
+line-length = 132
+
+# not valid or not compiled Fortran
+exclude = [
+  "Prog/Hamiltonians/Hamiltonian_##NAME##_smod.F90",
+]
+
+[check.per-file-ignores]
+# C interfaces to GPU kernels: intent deliberately omitted
+"Libraries/accelerate/backends/**" = ["C061"]
+"Libraries/accelerate/accel_kernels_mod.F90" = ["C061"]
+"Prog/montecarlo/update/local/gpu_vxblock_mod.F90" = ["C061"]

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 The ALF project. GPL v3 (see the Fortran sources).
+// Copyright (C) 2026 The ALF project. GPL v3 or later (see the Fortran sources).
 // HIP backend of the device vertex-block kernel (algorithm: alf_vxb_body.h, shared with the host, CUDA and SYCL backends;
 // ticket #23). One work-group per vertex block, the block state in dynamic shared memory (LDS), __syncthreads barriers.
 // Launched on stream 0 like the other HIP kernels of this backend; the work is marked pending by alf_hip_fin() and

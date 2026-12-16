@@ -6,7 +6,8 @@ lattice, linalg and itself). Rules:
   1. nothing in Libraries/linalg/ or Analysis/ uses a module defined in Libraries/accelerate/; Analysis/ also uses none
      of Libraries/parallel/ or Prog/ (listed exceptions below);
   2. nothing in Libraries/common/ uses a module defined in Libraries/linalg/ or Libraries/accelerate/;
-  3. vendor sources (.cu, .c, .cpp, .h) sit only under Libraries/accelerate/backends/<technology>/;
+  3. vendor sources (.cu, .c, .cpp, .h) sit only under Libraries/accelerate/backends/<technology>/ (Libraries/HDF5/ is
+     skipped: it holds the local HDF5 installation of configure.sh, third-party build output, not ALF source);
   4. Libraries/linalg/ has no GPU preprocessor switch (ALF_GPU, ALF_LA_*): the device variants of la_* are installed at
      run time by the accelerate layer (ticket #19), so linalg and Analysis build and link without a GPU SDK.
 Usage: check_library_layers.py [repo-root]. Prints the violations and exits 1 if there is one.
@@ -80,7 +81,7 @@ def violations(root, allow=ALLOW):
     lib = os.path.join(root, "Libraries")
     for d, _, names in os.walk(lib):
         rel_d = os.path.relpath(d, root)
-        if rel_d.startswith("Libraries/accelerate/backends/"):
+        if rel_d.startswith("Libraries/accelerate/backends/") or (rel_d + "/").startswith("Libraries/HDF5/"):
             continue
         for n in sorted(names):
             if n.lower().endswith(VENDOR_EXT):

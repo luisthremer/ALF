@@ -1,4 +1,4 @@
-// Copyright (C) 2026 The ALF project. GPL v3 (see the Fortran sources).
+// Copyright (C) 2026 The ALF project. GPL v3 or later (see the Fortran sources).
 // P2.13: CUDA backend of the device vertex-block kernel (algorithm: alf_vxb_body.h).  One thread block per vertex block,
 // the block state in dynamic shared memory, __syncthreads barriers.  Launched on the stream of the synchronous OpenMP target
 // regions (the caller passes acc_get_cuda_stream(acc_async_sync)), so it is ordered with the OpenMP kernels and cuBLAS.

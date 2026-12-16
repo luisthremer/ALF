@@ -6,7 +6,7 @@
 
 **Project website: https://alf.physik.uni-wuerzburg.de/.**
 
--> Interested contributors please check our [CONTRIBUTING.md](CONTRIBUTING.md) guidelines.
+-> Interested contributors please check our [CONTRIBUTING.md](.github/CONTRIBUTING.md) guidelines.
 
 ## Description
 
@@ -81,6 +81,12 @@ For ease of use, [pyALF](https://github.com/ALF-QMC/pyALF) provides a Python int
 
 You can find [here](https://alf.physik.uni-wuerzburg.de/doxygen/) Doxygen formatted documentation. (Work in progress)
 
+To build it yourself (needs `doxygen` and `graphviz`), run from the ALF root directory:
+
+```bash
+doxygen tools/doxygen/Doxyfile     # configuration in tools/doxygen/, output in build/doxygen/html/index.html
+```
+
 ## Installation
 
 * Please check the latest [documentation](https://alf.physik.uni-wuerzburg.de/doc.pdf) for more details and Sec. 6.1, "Quick Start", to try ALF out straight away.
@@ -143,7 +149,7 @@ Alternatively, one could use [this Docker image](https://hub.docker.com/r/alfcol
   * `seeds` containing seeds for the random number generator
   * `parameters` containing the simulation parameters
   See the example directory [Scripts_and_Parameters_files/Start/](Scripts_and_Parameters_files/Start/).
-4. **Run ALF.out** created during the compilation in folder [Prog/](Prog/). Be sure that you current working directory is the one that contains `seeds` and `parameters`.
+4. **Run ALF.out** created during the compilation in folder `build/bin/` (also reachable as `Prog/ALF.out`, a link to it; the analysis programs likewise in `build/bin/` and `Analysis/`). Be sure that you current working directory is the one that contains `seeds` and `parameters`.
 
 ## Quick start
 
@@ -177,6 +183,16 @@ cat Ener_scalJ
 
 **testsuite** An automatic test suite for various parts of the code
 
+**build** Not tracked: `make` puts the programs into `build/bin/` (`Prog/ALF.out` and `Analysis/*.out` are links to them).
+
+**config** Small test programs that `configure.sh` compiles while it sets up the build.
+
+**tools** Helpers that are not part of the program: Mathematica notebooks, the Doxygen configuration, lint and license-header scripts.
+
+**LICENSES**, **LICENSE** The license texts (see LICENSE below).
+
+**AGENTS.md**, **.agents**, **.claude**, **.codex** Instructions and prompts for the supported AI coding agents, Claude Code and Codex (see `.agents/README.md`).
+
 
 ## TESTING
 
@@ -197,11 +213,26 @@ make test
 ```
 
 
+## CITING ALF ##
+If you use ALF, please mention in your acknowledgments:
+
+> The quantum Monte Carlo simulations were performed with the ALF package, available at https://alf.physik.uni-wuerzburg.de.
+
+and cite the reference paper:
+
+> ALF Collaboration, F. F. Assaad, M. Bercx, F. Goth, A. Götz, J. S. Hofmann, E. Huffman, Z. Liu, F. Parisen Toldin, J. S. E. Portela, J. Schwab,
+> *The ALF (Algorithms for Lattice Fermions) project release 2.0. Documentation for the auxiliary-field quantum Monte Carlo code*,
+> SciPost Phys. Codebases 1 (2022), [doi:10.21468/SciPostPhysCodeb.1](https://doi.org/10.21468/SciPostPhysCodeb.1).
+
+The machine-readable form, with BibTeX export ("Cite this repository" on GitHub), is [`CITATION.cff`](CITATION.cff).
+If you still use ALF 1.0, cite M. Bercx, F. Goth, J. S. Hofmann, F. F. Assaad, SciPost Phys. 3, 013 (2017),
+[doi:10.21468/SciPostPhys.3.2.013](https://doi.org/10.21468/SciPostPhys.3.2.013) (also listed in `CITATION.cff`).
+
 ## LICENSE ##
 The various works that make up the ALF project are placed under licenses that put a strong emphasis on the attribution of the original authors and the sharing of the contained knowledge.
 To that end we have placed the ALF source code under the GPL version 3 license and took the liberty as per GPLv3 section 7 to include additional terms that deal with the attribution
-of the original authors (see license.GPL and license.additional).
-The Documentation of the ALF project by the ALF contributors is licensed under a Creative Commons Attribution-ShareAlike 4.0 International License (see Documentation/license.CCBYSA). Note that we link against parts of lapack, which is licensed under a BSD license (see license.lapack).
+of the original authors (see `LICENSE` and `LICENSES/LicenseRef-ALF-additional-terms.txt`).
+The Documentation of the ALF project by the ALF contributors is licensed under a Creative Commons Attribution-ShareAlike 4.0 International License (see `LICENSES/CC-BY-SA-4.0.txt`). Note that we link against parts of lapack, which is licensed under a BSD license (see `LICENSES/BSD-3-Clause-Open-MPI.txt`).
 
 ## KNOWN ISSUES ##
 

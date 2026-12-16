@@ -1,6 +1,6 @@
 # Update scheme per model and machine (P2.6.2)
 
-Data: campaign `rd/sim-campaign` 828c3cbd, `docs/ai/phase2/campaign/bench/fastest_scheme.md` (wall time per run in s; std = standard, dly16 = delayed N_delay 16, sub16 = submatrix N_delay 16).
+Data: campaign `rd/sim-campaign` 828c3cbd, [`campaign/bench/fastest_scheme.md`](../../archive/reports/cm/dev/p262-scheme/docs/ai/phase2/campaign/bench/fastest_scheme.md) (wall time per run in s; std = standard, dly16 = delayed N_delay 16, sub16 = submatrix N_delay 16).
 
 | machine | model | L | std | dly16 | sub16 |
 |---|---|---|---|---|---|

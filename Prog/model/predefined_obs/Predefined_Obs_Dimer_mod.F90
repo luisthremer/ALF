@@ -178,8 +178,8 @@
         Integer ::  ns
         
         
-        !Wick decomp is carried out with Mathematica. See  notebooks:  $ALF/Mathematica/Dimer-Dimer_SU2_NFL_2.nb
-        ! and $ALF/Mathematica/Dimer-Dimer_SUN_NFL_1.nb 
+        !Wick decomp is carried out with Mathematica. See  notebooks:  $ALF/tools/Mathematica/Dimer-Dimer_SU2_NFL_2.nb
+        ! and $ALF/tools/Mathematica/Dimer-Dimer_SUN_NFL_1.nb 
         Z_res = cmplx(0.d0,0.d0,Kind(0.d0))
 
         If (N_FL == 1) then
@@ -410,8 +410,8 @@
         Integer ::  ns
         
         
-        !Wick decomp is carried out with Mathematica. See  notebooks:  $ALF/Mathematica/Dimer-Dimer_SU2_NFL_2.nb
-        ! and $ALF/Mathematica/Dimer-Dimer_SUN_NFL_1.nb 
+        !Wick decomp is carried out with Mathematica. See  notebooks:  $ALF/tools/Mathematica/Dimer-Dimer_SU2_NFL_2.nb
+        ! and $ALF/tools/Mathematica/Dimer-Dimer_SUN_NFL_1.nb 
         Z_res = cmplx(0.d0,0.d0,Kind(0.d0))
 
         Zmi = 0.d0

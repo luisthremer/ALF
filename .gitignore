@@ -10,10 +10,11 @@ Prog/git_status.h
 Prog/Hamiltonians_case.h
 Prog/Hamiltonians_interface.h
 Test_*
-ALF_Doxygen_*
-Doxygen_Docu/*
 Analysis/cov_tau_ph.F90
-HDF5/
+/Libraries/HDF5/*/
+# old location of the local HDF5 (before 2026-12), no longer used: ignore it completely
+/HDF5/
+/build/
 environment
 __pycache__/
 testsuite/tests/
@@ -27,4 +28,6 @@ Prog/.parse_parameters
 .#*
 .DS_Store
 Prog/.alf_gpu_stamp
-!release_tools/test_warp_release.py
+# Claude Code: personal settings stay local
+.claude/settings.local.json
+.scratch/

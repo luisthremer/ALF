@@ -9,7 +9,7 @@ Verified 2026-11-25 by reading files; "unverified" marks anything not run.
 ### Environment (checked on a Mac, 2026-11-25)
 - gfortran 16.2.0 (Homebrew GCC), `mpifort`/`mpiexec` = MPICH (Hydra 5.0.1), cmake 4.4.3, python3.
 - BLAS/LAPACK: `-llapack -lblas` (macOS system libs). `configure.sh` compiles and runs
-  `check_libs.f90` and fails if they don't link/run.
+  `config/check_libs.f90` and fails if they don't link/run.
 - `. ./configure.sh GNU MPI NO-INTERACTIVE` returned 0 here (ALF_FC=mpifort).
 - Set `TMPDIR` to a writable dir if /tmp is restricted (configure.sh uses `mktemp -d`).
 - pyALF (needed for `alf_test_branch`, `compare_dirs.py`, test_vs_ed) is not on PATH by default; install it in its own environment.
@@ -28,7 +28,7 @@ Verified 2026-11-25 by reading files; "unverified" marks anything not run.
   separates scales), `LOG` → `-DSTABLOG` (log storage of scales). `-DQRREF` exists only as a
   commented line.
 - `HDF5`: adds `-DHDF5 -DHDF5_ZLIB`; self-builds HDF5 1.14.6 into `HDF5/<compiler_version>/`
-  via `HDF5/install_hdf5.sh` (asks unless `NO-INTERACTIVE`); override location with `ALF_HDF5_DIR`.
+  via `Libraries/HDF5/install_hdf5.sh` into `Libraries/HDF5/<compiler>/` (asks unless `NO-INTERACTIVE`); override location with `ALF_HDF5_DIR`.
   Never uses a system HDF5.
 - Debug macro `ALF_TRACE_UPDATES` (not set by configure.sh): after `source configure.sh ...` run
   `export ALF_FLAGS_PROG="$ALF_FLAGS_PROG -DALF_TRACE_UPDATES"`, `make clean`, `make`. Every Metropolis decision of
@@ -46,8 +46,8 @@ Verified 2026-11-25 by reading files; "unverified" marks anything not run.
 - `Devel`: GNU adds `-Wconversion -fcheck=all -g -fbacktrace -fmax-errors=10 -pedantic -Werror -Wno-error=cpp`.
 - `ALF_FLAGS_EXT`: extra flags appended everywhere (export before sourcing).
 - GNU opt flags: `-cpp -O3 -ffree-line-length-none -ffast-math -fopenmp`; `-std=f2008` for Prog/Analysis.
-- `configure.sh ... GPU=none|host` (GPU line `Code-modularity-GPU`, P2.4 step 1a): `GPU=host` builds the OpenMP device path (the device variants of the slots, `codemap/accelerate.md`) running on the host; `GPU=none` (default) gives the CPU code unchanged. Vendor backends (`GPU=nvidia|intel|amd`) come with P2.4 step 2, see docs/ai/phase2/P2_4_GPU_PLAN.md.
-- GPU e2e tolerance (CI job `gpu_host`, ctest `gpu-state-e2e`, P2.4 step 3): one rule `max(1e-11, 100 x Precision Green mean, 30 x null)` with null = a CPU-only pair of the same case (Nwrap halved), run inside `gpu_e2e.py`; no per-case floors. Details and the 396-cell evidence: docs/ai/phase2/GPU_TOLERANCE_RULE.md.
+- `configure.sh ... GPU=none|host` (GPU line `Code-modularity-GPU`, P2.4 step 1a): `GPU=host` builds the OpenMP device path (the device variants of the slots, `codemap/accelerate.md`) running on the host; `GPU=none` (default) gives the CPU code unchanged. `GPU=intel` (OpenMP offload + SYCL/oneMKL), `GPU=nvidia` (OpenMP offload + CUDA libraries) and `GPU=amd` (HIP; see below) build for real devices. Run `GPU=host` tests with `OMP_NUM_THREADS=1`.
+- GPU e2e tolerance (CI job `gpu_host`, ctest `gpu-state-e2e`, P2.4 step 3): one rule `max(1e-11, 100 x Precision Green mean, 30 x null)` with null = a CPU-only pair of the same case (Nwrap halved), run inside `gpu_e2e.py`; no per-case floors. Details and the 396-cell evidence: docs/gpu-tolerance-rule.md.
 - Backend hooks (P2.4 step 3): common GPU code calls only `la_device_sync()` / `la_device_finalize()` of `linalg_mod` (CUDA: stream wait + cuSOLVER info check / handles freed; oneMKL: queue and scratch freed; HIP, host, none: no-op); no `ALF_LA_*` conditional around a sync or finalize in the device modules.
 - Backend of the build (ticket #19): `Libraries/Modules/Makefile` compiles one `accel_backend_<technology>_mod.F90` (host for
   `GPU=none|host`, cuda, sycl_onemkl, hip); `Accel_init` (`accelerate_mod`, called by `Setup_accel`) installs its device
@@ -64,8 +64,7 @@ Verified 2026-11-25 by reading files; "unverified" marks anything not run.
   of `gpu_*_mod` inside `#if defined(ALF_LA_HIP)`), `alf_hip_qr.hip.cpp` (own QR, m <= 2304), `alf_la_hip_shim.cpp`.
   Settings: `hip_qr = .false.` in the acceleration file (hipSOLVER QR only), `hip_omp_kernels = .true.` in the debug namelist (the OpenMP kernels instead of the HIP ones;
   debug build only, warned in the info file; R2), `hip_async = .false.` in the acceleration file (synchronise after every HIP call; both declared by the HIP backend's `Backend_install`). Recommended: `GCN_NUM_THREADS=4`,
-  `OMP_TARGET_OFFLOAD=MANDATORY`, and gpu-port's patched libgomp GCN plugin (`docs/gpu/platforms/amd_mi210/*.patch` on
-  `fork/gpu-port`: pooled launches, presync hook for the deferred synchronisation; without it every HIP call synchronises).
+  `OMP_TARGET_OFFLOAD=MANDATORY`, and gpu-port's patched libgomp GCN plugin (tag `archive/gpu-port-unified`, path `docs/gpu/platforms/amd_mi210/*.patch`: pooled launches, presync hook for the deferred synchronisation; without it every HIP call synchronises).
   Device tests: `testsuite/GPU.tests/55-linalg-hip` (wrappers vs host), `56-hipk-stab` (HIP vs OpenMP stab kernels),
   registered only for `-DALF_LA_HIP`. CI does not build GPU=amd (no ROCm/amdgcn there): check on the MI210 (`ssh amd`).
   Known: KNOWN_ISSUES R1 (rocSOLVER zgeqrf NaN, guarded), R2 (open; the CGR-phase LU of `cgr_phase = "lu"` in the
@@ -76,7 +75,8 @@ Verified 2026-11-25 by reading files; "unverified" marks anything not run.
 
 ### Makefiles
 - Top `Makefile`: `all` = `lib ana program`; `lib` → `Libraries/` (Modules → `modules_90.a`,
-  libqrref → `libqrref.a`); `ana` → `Analysis/` (`ana.out`, `ana_hdf5.out`); `program` → `Prog/ALF.out`.
+  libqrref → `libqrref.a`); `ana` → `build/bin/` (`ana.out`, `ana_hdf5.out`, …); `program` → `build/bin/ALF.out`. `build/` is not tracked; `Prog/ALF.out` and
+  `Analysis/<name>.out` are relative symbolic links to the programs there, so the old paths keep working.
   Clean: `clean`=`cleanall`, `cleanprog`, `cleanlib`, `cleanana`, `tidy`.
 - `Prog/Makefile`: `SRCS` is the single list of core sources (add new modules there, in any order).
   `Prog/gen_deps.py` scans `module`/`use` statements and writes `.deps.mk` (OBJS, MODS, `x.o: y.o`
@@ -226,7 +226,7 @@ the generated GitLab pipeline.
 | tests-broad.yml | manual dispatch | 9 images (bullseye/bookworm/trixie/bullseye-openblas GNU, 2 PGI, 2 INTEL, INTELLLVM) + macOS × 4 modes × {Devel,""} × {HDF5,""} |
 | test-branch.yaml | manual dispatch | alf_test_branch vs master, 8 container images + macOS, `--mpi --n_mpi 4 --devel`; uploads `test.txt` |
 | test-vs-ed.yaml | manual dispatch | prepare matrix → simulate (Linux containers + macOS) → analyze; uploads `results.png`, `results.json` |
-| doc.yml | every push, dispatch | `latexmk -pdf doc.tex` in container `aergus/latex`; doxygen `doxygen/Doxyfile`; deploys Pages only on master |
+| doc.yml | every push, dispatch | `latexmk -pdf doc.tex` in container `aergus/latex`; doxygen `tools/doxygen/Doxyfile`; deploys Pages only on master |
 | mirror.yml | push to main, master, `ALF-**`, tags | force-push to GitLab mirror (only in repo ALF-QMC/ALF) via mirror-template.yml |
 
 Composite action `.github/actions/alf_test/action.yml` (args = configure.sh args):
@@ -291,7 +291,7 @@ Facts to know:
   (+Kondo_SUN, LRC, Z2_Matter, Spin_Peierls); maxent; conclusion; appendices wick, performance, license.
   MALA is in updating/sampling/files.tex; protected model state/flavour map in implementation.tex.
   Build: `cd Documentation && latexmk -pdf doc.tex` (CI does this on every push).
-- Doxygen: `doxygen doxygen/Doxyfile` → `doxygen/html`.
+- Doxygen: `doxygen tools/doxygen/Doxyfile` → `build/doxygen/html`.
 - `CHANGELOG.md` = "Log of backward compatibility changes and critical bugs", newest first. Entry:
   `### YYYY-MM-DD <title>`, then `Author: ... <br>` and links (GitHub PR/issue, GitLab MR) or `Branch ...`,
   then what breaks and a numbered list of what to change (with Fortran snippets), optional

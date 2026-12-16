@@ -11,7 +11,7 @@
 !     GNU General Public License for more details.
 !
 !     You should have received a copy of the GNU General Public License
-!     along with Foobar.  If not, see http://www.gnu.org/licenses/.
+!     along with ALF.  If not, see http://www.gnu.org/licenses/.
 !
 !     Under Section 7 of GPL version 3 we require you to fulfill the following additional terms:
 !
@@ -44,7 +44,7 @@
 !> passed where it lives (the walker's GR on the host, the device copy on the device) and is not copied.
 !> Variants offer themselves with Propagate_slice_add (Setup_accel, before Accel_declare_slots); the dispatcher
 !> (Accel_dispatch) points Propagate_slice at the variant named propagate_slice in the acceleration file.
-!> A slot call is one indirect call. How to add a slot: ai/DESIGN.md (Adding a variant).
+!> A slot call is one indirect call. How to add a slot: docs/ai/DESIGN.md (Adding a variant or a slot).
 !--------------------------------------------------------------------
 module slot_propagate_mod
   use accel_slot_mod, only: accel_variants_t, ACCEL_MAX_VARIANTS

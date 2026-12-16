@@ -1,4 +1,4 @@
-// Copyright (C) 2026 The ALF project. GPL v3 (see the Fortran sources).
+// Copyright (C) 2026 The ALF project. GPL v3 or later (see the Fortran sources).
 // P2.13: SYCL backend of the device vertex-block kernel (algorithm: alf_vxb_body.h).  One work-group per vertex block, the
 // block state in local memory (SLM), group barriers.  Submitted to the in-order sycl::queue of the OpenMP runtime (handed over
 // by om_get_queue) and waited for, so the OpenMP kernels before and after it see a finished block.  Part of libalfsb.so.

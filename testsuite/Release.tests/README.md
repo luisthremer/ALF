@@ -268,10 +268,6 @@ with that build and `compare`: "info reports 1 MPI processes, the launcher start
 
 Self-test of the statistics, the spec reader, the decision and the `machine` command (on a stand-in source tree): `release_gate_selftest.py` (ctest `release-gate-selftest`).
 
-Release cleanup script `release_tools/warp_release.py` (not part of a release export): self-test with planted cases
-`release_tools/test_warp_release.py` (ctest `warp-release-selftest`); before the release cut also run it with `--tree`
-(cleans an export of the tree, then `check` and this gate's `clean` check must pass on it).
-
 ## Finite numbers and strict data files
 
 - `compare_means` fails when a mean, a covariance, T2 or p is not a finite number (NaN or Inf never pass).

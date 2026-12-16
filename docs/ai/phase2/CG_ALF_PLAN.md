@@ -9,11 +9,11 @@ throughput, new stabilisation and update algorithms; always model-agnostic, ALF 
 
 | Fact | Source |
 |---|---|
-| H100, one chain, L = 24 / 32 (beta = L, submatrix, Nwrap 10): 3.51 / 9.82 s per sweep | `docs/gpu/platforms/helma_h100.md` |
+| H100, one chain, L = 24 / 32 (beta = L, submatrix, Nwrap 10): 3.51 / 9.82 s per sweep | tag `archive/gpu-port-unified`, path `docs/gpu/platforms/helma_h100.md` |
 | H100, 8 chains under MPS, L = 24: 6.80 s per sweep per chain = 1.18 sweeps/s per GPU | same |
-| One chain per GPU is latency-bound (A30 L = 32: 44 % of kernel time in ~32 000 small flush GEMMs; 65 % of host API time in stream synchronisation) | `docs/gpu/SPEEDUPS.md` |
+| One chain per GPU is latency-bound (A30 L = 32: 44 % of kernel time in ~32 000 small flush GEMMs; 65 % of host API time in stream synchronisation) | tag `archive/gpu-port-unified`, path `docs/gpu/SPEEDUPS.md` |
 | Production (many chains under MPS) is throughput-bound: a kernel runs 99.97 % of the time — "busy" is not "efficient" | same |
-| CPU profile (upstream): stabilisation 26-55 %, local updates 13-35 %, B products 6-42 % (dense hopping), measurements 5-17 % | `docs/gpu/PROFILE.md` |
+| CPU profile (upstream): stabilisation 26-55 %, local updates 13-35 %, B products 6-42 % (dense hopping), measurements 5-17 % | tag `archive/gpu-port-unified`, path `docs/gpu/PROFILE.md` |
 | Production model: Hubbard, `N_FL = 2`, `Mz = .F.`, flux N_Phi = L^2/2, checkerboard: complex hopping and complex HS coupling | `/jakob_params` |
 
 ## 1. The metric
@@ -56,7 +56,7 @@ is t_min(L) = sum over kernel classes of max(F_k / P_k, bytes_k / BW).
 
 Model-agnostic rule: every idea is a property of ALF's matrices (real/complex, dense/checkerboard), never of one Hamiltonian.
 
-## 3a. Tasks from the owner's idea inbox (`manager_tools/IDEAS.md`, formerly alf-ops)
+## 3a. Tasks from the owner's idea inbox (`docs/archive/manager/IDEAS.md`, formerly alf-ops)
 
 | # | Task | What decides it | Links |
 |---|---|---|---|
@@ -223,7 +223,7 @@ I7), and there it trades against carrying error over more wraps.
 
 **CPU timing (Mac, gfortran -O3, 1 thread per run, `gpu-port` 078d806b built on `rd/cgalf-t6`).** Hubbard Mz, checkerboard,
 U = 4, Beta = 4, Dtau = 0.1 (40 slices), N_delay = 32, same seed (all schemes run the identical trajectory: acceptance
-equal to all digits), 2 repetitions, s per sweep (mean; range in brackets). Raw: `docs/ai/phase2/cgalf_t6_raw.txt`
+equal to all digits), 2 repetitions, s per sweep (mean; range in brackets). Raw: (tag `archive/docs-raw-results`, path `docs/ai/phase2/cgalf_t6_raw.txt`)
 (columns as `testsuite/lowrank/bench.sh`). L = 8/12 ran 3 jobs in parallel at load ~12 (noisy, ranges up to 12 %); L = 16
 ran 2 in parallel at load ~5.
 

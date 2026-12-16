@@ -183,12 +183,12 @@ def restart_files(directory):
 
 
 def find_h5dump():
-    """h5dump from the PATH or from the HDF5 installation ALF was built with (ALF_HDF5_DIR, or HDF5/ of the
+    """h5dump from the PATH or from the HDF5 installation ALF was built with (ALF_HDF5_DIR, or Libraries/HDF5/ of the
     source tree, one subdirectory per compiler)."""
     found = shutil.which("h5dump")
     if found:
         return found
-    roots = [os.environ.get("ALF_HDF5_DIR", ""), os.path.join(HERE, "..", "..", "HDF5")]
+    roots = [os.environ.get("ALF_HDF5_DIR", ""), os.path.join(HERE, "..", "..", "Libraries", "HDF5")]
     for root in roots:
         for pattern in ("*/bin/h5dump", "bin/h5dump", "*/*/bin/h5dump"):
             hits = sorted(glob.glob(os.path.join(root, pattern))) if root else []

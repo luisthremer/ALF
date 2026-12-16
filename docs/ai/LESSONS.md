@@ -1,8 +1,8 @@
 # Lessons: mistakes we made and the rule that prevents each one
 
 Owner (2026-12-02): "we at least should learn from our mistakes, so note down the mistakes and that we don't repeat them
-in the future." Every AI session reads this file before it plans work (rule in `AGENTS.md`, Working mode). The manager adds
-a row when a mistake is found; rows are never deleted. Each lesson has: what happened, what it cost, the rule now.
+in the future." This file is a record: rows are never deleted, and a row is added when a mistake is found. The rules that apply
+today are in `AGENTS.md` and [`WORKFLOW.md`](WORKFLOW.md); where a lesson names an older rule, those two files win. Each lesson has: what happened, what it cost, the rule now.
 
 ## L1. A scope limit for one step became a permanent gap (decision D3)
 
@@ -42,7 +42,7 @@ a row when a mistake is found; rows are never deleted. Each lesson has: what hap
   `[skip ci]` as "parameter files only". `walker_gate.py` builds its input from that template, so the gate ran one walker and
   failed. No CI ran on `-CPU`/`-GPU` until the Kondo merge found it.
 - **Cost.** Both lines broken for a day; a false alarm on the Kondo merge; an extra fix and CI round.
-- **Rule.** `[skip ci]` only when every changed file is under `docs/`, `manager_tools/`, or is a `*.md` outside `Prog/`,
+- **Rule.** `[skip ci]` only when every changed file is under `docs/`, or is a `*.md` outside `Prog/`,
   `Libraries/`, `Analysis/`, `testsuite/`, `Scripts_and_Parameters_files/`. Anything else, including parameter templates,
   scripts and job files that tests read, needs a CI run. Never `[skip ci]` on the last commit of a push that changed code.
 

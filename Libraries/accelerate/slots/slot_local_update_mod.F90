@@ -11,7 +11,7 @@
 !     GNU General Public License for more details.
 !
 !     You should have received a copy of the GNU General Public License
-!     along with Foobar.  If not, see http://www.gnu.org/licenses/.
+!     along with ALF.  If not, see http://www.gnu.org/licenses/.
 !
 !     Under Section 7 of GPL version 3 we require you to fulfill the following additional terms:
 !
@@ -62,7 +62,7 @@
 !> explicit_g = .true.: G must stay the explicit Green function for this vertex (global tau moves, MALA vertices, the
 !> placement Wrapgr_PlaceGR); a variant that keeps updates pending flushes first and takes the standard update.
 !> Variants: standard (host, upgrade_mod), delayed, submatrix, auto (host, lowrank_update_mod), offered by
-!> Lowrank_declare_settings. A slot call is one indirect call. How to add a slot: ai/DESIGN.md (Adding a variant).
+!> Lowrank_declare_settings. A slot call is one indirect call. How to add a slot: docs/ai/DESIGN.md (Adding a variant or a slot).
 !--------------------------------------------------------------------
 module slot_local_update_mod
   use accel_slot_mod, only: accel_variants_t, ACCEL_MAX_VARIANTS

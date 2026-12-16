@@ -1,13 +1,13 @@
 # Experiment protocol: adding a variant to a slot
 
-For an agent that wants to try a speed-up on its own (spec #2, story 67; [`DESIGN_PRINCIPLES.md`](DESIGN_PRINCIPLES.md)
+For an agent that wants to try a speed-up on its own (spec #2, story 67; [`DESIGN.md`](DESIGN.md), part 2,
 rules 13, 18, 19, 20, 23). A variant is a new implementation of one algorithm step behind an existing slot. The algorithm
 does not change. Anything that changes the algorithm (slot boundaries, schemes, batching) is level L1 in
 [`OPTIMIZATION.md`](OPTIMIZATION.md): write it there, do not start it here. A change that only needs another value of an
 existing setting is level L3: no code, go to step 5.
 
-Status in this file: written from what exists at tickets #15-#20 (2026-12-05). Slots other than `propagate_slice` are not
-built yet; their tickets (#21 and later) may change the files named here.
+The example uses the slot `propagate_slice`. The other slots (`Libraries/accelerate/slots/`, the stabilisation slot,
+`walker_sync`) follow the same pattern; `docs/ai/codemap/accelerate.md` lists them with their variants.
 
 ## The example, and the order of work
 
@@ -33,7 +33,7 @@ the kernel.
 - A device variant works on device-resident `G` and hands host data to the host variant (residency rule, `docs/ai/readability/notes/slots.md`,
   section "Variants"); a host variant while the GPU path is on stops at start-up (`gpu_wrap_hook`).
 - A variant that takes or moves an accept/reject decision calls `Replay_decision`/`Replay_force` at the same point in the
-  random-number order (`Prog/replay_mod.F90`), else the replay stops with "decisions out of sync".
+  random-number order (`Prog/debug/replay_mod.F90`), else the replay stops with "decisions out of sync".
 - A short README line for the variant in the README of its folder (`Prog/montecarlo/propagation/README.md` for `noop`,
   `Libraries/accelerate/backends/<technology>/` for a backend-native one): what it does, status experimental, which test
   covers it. Library files also go into `SRCS` of `Libraries/Modules/Makefile`, program files into `Prog/Makefile`
@@ -48,7 +48,7 @@ the kernel.
   test must be able to fail (the existing control: the opposite direction is detected; "another slice" is not a valid
   control for a hopping that does not depend on the slice).
 - Do not weaken the tolerance. If the variant needs a looser one, that is a finding for the owner
-  (`docs/ai/phase2/GPU_TOLERANCE_RULE.md`), not a test edit.
+  (`docs/gpu-tolerance-rule.md`), not a test edit.
 - Run: `ctest -R slot-propagate --output-on-failure` in a GPU build (`GPU=host` is enough for host-side code; a real device
   for device kernels, see "Devices").
 
@@ -65,7 +65,7 @@ the kernel.
 ## 4. Test against the host in the whole run (seam S2, replay)
 
 Only for variants that touch device data or decisions; a host-only variant like `noop` is not a replay case.
-- Build with `DEBUG` (the replay switch is in the debug namelist; other builds skip the cases):
+- Build with `DEBUG` or `REPLAY` (the replay switch is in the debug namelist; other builds do not register the cases):
   `source configure.sh GNU noMPI GPU=host DEBUG NO-INTERACTIVE` (or the real device), then `ctest -R gpu-replay`.
 - The harness is `testsuite/GPU.tests/gpu_replay.py`: warm host run, record (host), replay (GPU path), null. Add a case to
   `CASES` and to `ACCEL_ENV` in `gpu_e2e.py` a key for the variant (old-style environment name -> acceleration-file key;
@@ -82,7 +82,7 @@ Only for variants that touch device data or decisions; a host-only variant like 
   the parameters file is identical (`Accel_file` names the acceleration file). Compare the `CPU Time` line of the `info` file
   and the sweep count, at the sizes of the machine's benchmark (`docs/benchmarks/`), more than one size, at least 3
   repetitions, thermalised start (`confin`) so every run does the same work. Report speed-up with its spread.
-- Per-slot timers do not exist (the timing macro was removed at P2.4); end-to-end time per sweep is the number that counts
+- Per-slot timers exist only in a `DEBUG` build (debug namelist `gpu_uprof`, ctest `gpu-slot-timers`); end-to-end time per sweep is the number that counts
   (`OPTIMIZATION.md` L3.2). A kernel micro-benchmark alone is not evidence.
 - Check `Precision Green` in the info file did not get worse (rule 19: the how must not break the what).
 - Existing timing script as a model: `docs/ai/phase2/cpu_s1_timing.py`.

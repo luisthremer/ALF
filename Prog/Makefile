@@ -52,15 +52,30 @@ all: program
 
 program: ALF.out
 
-ALF.out: $(DEPSFILE) $(OBJS)
+# The program is linked into build/bin/ (not tracked); Prog/ALF.out is a relative symbolic link to it, so every old
+# path keeps working. A link is resolved by the file system, so it works from any shell or program.
+BINDIR := ../build/bin
+
+$(BINDIR):
+	mkdir -p $@
+
+$(BINDIR)/ALF.out: $(DEPSFILE) $(OBJS) | $(BINDIR)
 	@echo "Link program"
-	$(ALF_FC) -o "ALF.out" $(OBJS) $(ALF_LIB)
+	$(ALF_FC) -o "$@" $(OBJS) $(ALF_LIB)
+
+ALF.out: $(BINDIR)/ALF.out
+	ln -sf "$(BINDIR)/ALF.out" ALF.out
+
+# A real file Prog/ALF.out (a build from before build/bin) is always replaced by the link, even when it is newer.
+ifneq ($(shell [ -f ALF.out ] && [ ! -L ALF.out ] && echo real),)
+.PHONY: ALF.out
+endif
 
 # Libraries (KNOWN_ISSUES.md, MK): every object is rebuilt when a .mod file of Libraries/Modules changes
 # (gfortran rewrites a .mod only when the module interface changes), and ALF.out is relinked when an
 # archive changes. The lists are empty when the libraries are not built yet.
 $(OBJS): $(wildcard ../Libraries/Modules/*.mod)
-ALF.out: $(wildcard ../Libraries/Modules/modules_90.a ../Libraries/libqrref/libqrref.a)
+$(BINDIR)/ALF.out: $(wildcard ../Libraries/Modules/modules_90.a ../Libraries/libqrref/libqrref.a)
 
 OHAM := $(shell ./parse_ham.py --print_obj_list 2>/dev/null)
 
@@ -69,6 +84,7 @@ Hamiltonian_main_mod.o: Hamiltonians_interface.h Hamiltonians_case.h
 $(OHAM): .parse_parameters Hamiltonian_main_mod.o
 
 qmc_setup_mod.o: git.h
+qmc_init_mod.o: git.h
 
 # Regenerate git.h whenever the commit hash, branch, or dirty state changes.
 # .git/HEAD changes on branch switch; .git/index changes on commit/stage.
@@ -105,7 +121,7 @@ tidy: $(DEPSFILE)
 	rm -f git.h .parse_parameters Hamiltonians_interface.h Hamiltonians_case.h Hamiltonians/Hamiltonian_*_read_write_parameters.F90
 
 clean: tidy
-	rm -f "ALF.out"
+	rm -f "ALF.out" "$(BINDIR)/ALF.out"
 
 # Stamp file: printed once when the dependency file is (re-)generated, then
 # touched so Make can track whether the echo has already fired.  Deleted by

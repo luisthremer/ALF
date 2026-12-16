@@ -11,7 +11,7 @@
 !     GNU General Public License for more details.
 !
 !     You should have received a copy of the GNU General Public License
-!     along with Foobar.  If not, see http://www.gnu.org/licenses/.
+!     along with ALF.  If not, see http://www.gnu.org/licenses/.
 !
 !     Under Section 7 of GPL version 3 we require you to fulfill the following additional terms:
 !
@@ -50,7 +50,7 @@
 !> variant does, as the code before the slot did). One slot key (measure) chooses the variant of both entries.
 !> Variants offer themselves with Measure_add (Setup_accel, before Accel_declare_slots); the dispatcher (Accel_dispatch)
 !> points Measure_eq and Measure_tau at the variant named measure in the acceleration file. A slot call is one
-!> indirect call. How to add a slot: ai/DESIGN.md (Adding a variant).
+!> indirect call. How to add a slot: docs/ai/DESIGN.md (Adding a variant or a slot).
 !--------------------------------------------------------------------
 module slot_measure_mod
   use accel_slot_mod, only: accel_variants_t, ACCEL_MAX_VARIANTS

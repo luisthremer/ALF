@@ -1,5 +1,83 @@
 # Log of backward compatibility changes and critical bugs
 
+### 2026-12-16 Critical bug: error bars in `*_tauJK` and `*_eq_eJK` (analysis)
+Branch `cm/dev/known-issues-an2` (luisthremer/ALF#315, KNOWN_ISSUES AN2)
+
+`ana.out` (`ana_tau` in `Analysis/jackknife/ana_mod.F90`) wrote wrong error bars in the files `<observable>_tauJK`
+(columns 4 and 6, errors of the real and imaginary part of the susceptibility): it took the complex square root of
+`var(Re) + i var(Im)` instead of `sqrt(var(Re))` and `sqrt(var(Im))`. The same error was in `ana_eq` with
+`Extended_Zone = .true.` (files `<observable>_eq_eJK`, columns 4 and 6). The means (columns 3 and 5) and all other
+output files were right and do not change. Rerun the analysis to get correct error bars for older `*_tauJK` and
+`*_eq_eJK` files.
+
+### 2026-12-16 Root cleanup: files and folders moved out of the repository root
+Branch `cm/dev/root-cleanup` (root cleanup; HDF5 and license files: separate entries below)
+
+| Old | New |
+|---|---|
+| `ROADMAP.md`, `BRAINSTORMING.md` | `docs/archive/` (upstream roadmap, archived) |
+| `check_libs.f90`, `get_compiler_version.F90` | `config/` (compiled by `configure.sh`) |
+| `Prog/ALF.out`, `Analysis/*.out` (programs) | built into `build/bin/` (not tracked); `Prog/ALF.out` and `Analysis/<name>.out` are links to them, so old paths still work |
+| `Mathematica/` | `tools/Mathematica/` |
+| `doxygen/Doxyfile` | `tools/doxygen/Doxyfile`; output in `build/doxygen/html` (was `doxygen/html`) |
+| `manager_tools/` | removed: the owner's `IDEAS.md` and `QUESTIONS.md` are in `docs/archive/manager/`; the network-graph tool and `sync.sh` are gone |
+| `files_for_arxiv2.sh`, `release_tools/lint_new_code.sh` | `tools/` |
+| `release_tools/` (`warp_release.py` and its self-test, ctest `warp-release-selftest`) | removed: the release is cleaned up by hand |
+| `CLAUDE.md` | `.claude/CLAUDE.md` (imports `AGENTS.md`); its "Agent skills" section moved into `AGENTS.md`; new `.codex/config.toml`, `.agents/` (prompts, overview) |
+| `CITATION` | removed: section "Citing ALF" in `README.md` and `CITATION.cff` (now also with the journal of the 2.0 paper and the ALF 1.0 paper) |
+| `ai/` (three files) | removed: `ai/DESIGN.md` and `docs/ai/DESIGN_PRINCIPLES.md` are one file `docs/ai/DESIGN.md`; the repository map is in `docs/ai/CODEMAP.md`; the rules are in `AGENTS.md` |
+| `GLOSSARY.md`, `KNOWN_ISSUES.md`, `CODING_CONVENTIONS.md` | `docs/` |
+| `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md` | `.github/` (GitHub shows them from there) |
+| `docs/ai/BRANCHING.md`, `docs/ai/TOOLS.md` | rules now in `docs/ai/WORKFLOW.md` (new) and `docs/ai/CODEMAP.md`; the branch archive tables are `docs/archive/BRANCHING.md` |
+| (none) | new `docs/ai/WHERE.md` (the full "what goes where" table, out of `AGENTS.md`), `testsuite/Build.tests/check_ai_docs.py` (fixed list of documentation files, CI workflow "Docs check") |
+| (none) | new `.fortlsrc`: configuration of the Fortran language server `fortls` (go-to-definition, references, hover in VS Code's Modern Fortran extension and other editors) |
+
+Scripts that call any of the old paths must be changed (except the program links, which still work).
+
+`.fortlsrc` indexes `Prog/`, `Libraries/`, `Analysis/` and `testsuite/` with the `#if` blocks of the default build
+(`GNU noMPI`; add e.g. `"MPI": ""` to `pp_defs` to browse the MPI branches). It leaves out the files that define a
+module a second time (the `cuda`, `hip` and `sycl_onemkl` backends of `accel_backend_mod`, the `UDV_wrap_mod` copies in
+`testsuite/Prog.tests/16-UDV` and `18-UDV`), so a jump goes to the code of the default build. A new file that defines
+an existing module again needs a line in its `excl_paths`. Editors find it when the repository root is opened as the
+workspace; it does not change the build.
+
+### 2026-12-16 Start-up text shows the year of the last commit; license header check for new files
+Branch `cm/dev/root-cleanup` (root cleanup; luisthremer/ALF#311, #312)
+
+- The copyright years in the file headers are unchanged.
+- The start-up text of `ALF.out` reads `ALF Copyright (C) 2016 - <year>`, where `<year>` is the year of the last commit,
+  written into `Prog/git.h` by `Prog/Git_config.sh` at build time (without git: the current year).
+- GPL headers said "along with Foobar" in 62 files (template placeholder): now "along with ALF". Seven GPU backend files
+  said "GPL v3": now "GPL v3 or later", like the rest of ALF.
+- New source files under `Prog/`, `Libraries/`, `Analysis/` must carry the ALF header: CI job `license_headers`
+  (`tools/license_header.py check`); `tools/license_header.py add <file>` writes it.
+
+### 2026-12-16 License files renamed (`LICENSE`, `LICENSES/`)
+Branch `cm/dev/root-cleanup` (root cleanup; luisthremer/ALF#311)
+
+The license texts follow the REUSE layout now; their content is unchanged:
+
+| Old | New |
+|---|---|
+| `license.gpl` | `LICENSE` (GitHub now detects GPL-3.0; before it showed "Other") |
+| `license.additional` | `LICENSES/LicenseRef-ALF-additional-terms.txt` |
+| `license.lapack` | `LICENSES/BSD-3-Clause-Open-MPI.txt` (SPDX name of LAPACK's license) |
+| `Documentation/license.CCBYSA` | `LICENSES/CC-BY-SA-4.0.txt` |
+
+The start-up text of `ALF.out` says "for details see LICENSE" (was the non-existent `license.GPL`). `CITATION.cff` gives the
+license as `GPL-3.0-or-later` (was the deprecated `GPL-3.0+`). README.md, Documentation/license.tex (also: LAPACK
+version 3.7.0, was 3.6.1) and the header comments of the documentation name the new files. Scripts that copy or check
+the old file names must be changed.
+
+### 2026-12-16 Local HDF5 moved from `HDF5/` to `Libraries/HDF5/`
+Branch `cm/dev/root-cleanup` (root cleanup)
+
+`configure.sh ... HDF5` installs and uses the local HDF5 library only in `Libraries/HDF5/<compiler>/` now. An HDF5
+built earlier in `HDF5/<compiler>/` is no longer used: delete the old `HDF5/` folder; the next
+`. ./configure.sh ... HDF5` downloads and builds HDF5 again in the new place (about 5 minutes). Moving the old folder
+with `mv` does not work: HDF5 keeps its absolute install path in `h5fc`. A custom location set with `ALF_HDF5_DIR` is not
+affected. While an old `HDF5/` exists, `configure.sh ... HDF5` prints a one-line note saying so.
+
 ### 2026-12-09 `warp-1.0-alpha1.1`: what changed since alpha1
 Branch `cm/doc/alpha-1-1-changelog` (spec luisthremer/ALF#82)
 

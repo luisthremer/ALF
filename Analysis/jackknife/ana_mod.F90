@@ -11,7 +11,7 @@
 !     GNU General Public License for more details.
 !
 !     You should have received a copy of the GNU General Public License
-!     along with Foobar.  If not, see http://www.gnu.org/licenses/.
+!     along with ALF.  If not, see http://www.gnu.org/licenses/.
 !
 !     Under Section 7 of GPL version 3 we require you to fulfill the following additional terms:
 !
@@ -1294,7 +1294,8 @@ Subroutine read_latt_hdf5(filename, name, sgn, bins, bins0, Latt, Latt_unit, dta
          if ( sqrt(Xk_p(1,n)**2 + Xk_p(2,n)**2) < Eps_convergence .and. N_Back == 1 )  L_back  = .true. 
          call COV(V_help_suscep, phase, Xcov, Xmean, background, L_back, N_rebin, Weights  )
          Xmean_st(n) = Xmean(1)*dtau
-         Xerr_st(n)  =  Sqrt(Xcov(1,1))*dtau
+         ! COV returns cov(Re) + i*cov(Im): error of each part separately (#315, KNOWN_ISSUES AN2)
+         Xerr_st(n)  =  cmplx(sqrt(dble(Xcov(1,1))), sqrt(aimag(Xcov(1,1))), kind(0.d0))*dtau
       enddo
       write(File_out,'(A,"_tauJK")') trim(name_obs)
       Open (Unit=33,File=File_out ,status="unknown")
@@ -1587,7 +1588,8 @@ Subroutine ana_local(name, sgn, bins_raw, Latt, Latt_unit)
                      enddo
                   enddo
                   call COV(bins_help, phase_R, Xcov, Xmean_v, background, L_back, N_rebin, weights )
-                  Xerr =  sqrt(xcov(1,1))
+                  ! COV returns cov(Re) + i*cov(Im): error of each part separately (#315, KNOWN_ISSUES AN2)
+                  Xerr =  cmplx(sqrt(dble(xcov(1,1))), sqrt(aimag(xcov(1,1))), kind(0.d0))
                   Write(33, "(6(E26.17E3))") &
                        &  Xk_Extended_p(1), Xk_Extended_p(2), dble(XMean_v(1)), dble(XErr), aimag(XMean_v(1)), aimag(XERR)
 

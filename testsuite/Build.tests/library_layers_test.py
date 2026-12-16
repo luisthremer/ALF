@@ -34,6 +34,18 @@ class LibraryLayers(unittest.TestCase):
         write(self.root, "Libraries/linalg/la_mod.F90", "module la_mod\n  use err_mod, only: e\nend module la_mod\n")
         self.assertEqual(chk.violations(self.root), [])
 
+    def test_hdf5_installation_is_not_vendor_source(self):
+        write(self.root, "Libraries/HDF5/GCC_version_15.1.0/include/H5public.h", "/* installed header */\n")
+        self.assertEqual(chk.violations(self.root), [])
+
+    def test_a_folder_that_only_starts_with_hdf5_is_checked(self):
+        write(self.root, "Libraries/HDF5_extra/x.cu", "/* vendor source */\n")
+        self.assertEqual(len(chk.violations(self.root)), 1)
+
+    def test_header_elsewhere_in_libraries_fails(self):
+        write(self.root, "Libraries/linalg/vendor.h", "/* header */\n")
+        self.assertEqual(len(chk.violations(self.root)), 1)
+
     def test_linalg_using_accelerate_fails(self):
         write(self.root, "Libraries/linalg/la_mod.F90", "module la_mod\n  USE Vendor_mod, only: v\nend module la_mod\n")
         v = chk.violations(self.root)
