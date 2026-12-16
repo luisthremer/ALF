@@ -1,0 +1,25 @@
+{
+  "source_dirs": ["Prog/**", "Libraries/**", "Analysis/**", "testsuite/**"],
+  "incl_suffixes": [".inc"],
+  "include_dirs": ["Libraries/accelerate"],
+  "excl_paths": [
+    "build/**",
+    "testsuite/tests/**",
+    "Libraries/HDF5/**",
+    "Analysis/Old_Stuff/**",
+    "Libraries/accelerate/backends/cuda/**",
+    "Libraries/accelerate/backends/hip/**",
+    "Libraries/accelerate/backends/sycl_onemkl/**",
+    "testsuite/Prog.tests/16-UDV/**",
+    "testsuite/Prog.tests/18-UDV/**"
+  ],
+  "excl_suffixes": [".o", ".mod", ".smod"],
+  "pp_suffixes": [".F90", ".F"],
+  "pp_defs": {},
+  "lowercase_intrinsics": false,
+  "hover_signature": true,
+  "use_signature_help": true,
+  "variable_hover": true,
+  "max_line_length": -1,
+  "max_comment_line_length": -1
+}
