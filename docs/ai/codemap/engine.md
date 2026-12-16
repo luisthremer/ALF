@@ -480,6 +480,22 @@ GR ← B_T(ntau)^{-1} GR B_T(ntau)                         (slot Propagate_slice
   (confout byte-identical), the observable sums differ only in summation order. Per-walker model data is reached through
   the walker by this activation (fields, RNG today; W2 adds the couplings there). Refused: `walker_group_size > 1` on an
   active device path (`Device_setup`).
+- One slot call per group (#327): `Wrap_slice` hands a group of several walkers to the slots `propagate_slice` and
+  `local_update` in one call each when `Sweep_group_plan` allows (variants that take a group, `Wrapgr_group_supported`:
+  no `Propose_S0`, no MALA, no global tau moves, full sequential range, vertices diagonal with a field of type 1 or 2;
+  no replay). `Wrap_slice_group` gathers G and the phases of the group into one array each, lends the walkers' fields
+  and random number states to `group_fields_mod` (`Walker_group_lend/_return`) and calls `Wrapgr_group` (hopping, then
+  per vertex: `Local_wrap` for the group, the proposal and both random numbers per walker from its own stream,
+  `Upgrade_group` = one `Local_ratio`, the decisions of `Upgrade2`, one `Local_accept`). The host variant `standard`
+  runs `Std_ratio` / `Std_accept` per walker with that walker's fields active and its own Delta. Every other case keeps
+  the loop over the walkers (`WRAPGRUP` / `WRAPGRDO` per walker); a group of one always does. The tests `walker-group-*` and
+  `walkers-gate` check per-walker state and final configurations. Changing the group size can change rounding
+  when accumulating observables. `Wrapgr_pass` runs the plain vertex loop for both directions and all group sizes.
+  `Upgrade2` and `Upgrade_group` call the same `Final_decide` for the weight, replay, decision and phase.
+  The trace records vertices in execution order, so comparisons across group sizes must align each walker's records.
+- `Measure_slice` gathers G and phases for the host variant of `measure` when `walker_sync` keeps G on the host.
+  Each walker lends its fields and generator state for the call. The variant selects them around the model's
+  measurement and the sweep copies reconstructed flavours back. The time-displaced step still runs per walker.
 - Per chain and swapped: `nsigma%f`, RNG state (`nsigma%t`, `%flip_protocol` come from `Op_V`, same for all chains). Shared on purpose: kernel work arrays (`cgr1`, `tau_m/p`, allocated
   once: `n_walkers_alloc`), `Wrapgr_mod` `GR_ST`, low-rank pending state (flushed at every slice end; `Walker_deactivate`
   asserts it), `Control` statistics (sums over walkers like the MPI reduction), observable accumulators (one bin per

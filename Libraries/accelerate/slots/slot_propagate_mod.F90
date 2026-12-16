@@ -41,7 +41,9 @@
 !>   dir = +1:  G(:,:,nf,w) <- B_T(t) G B_T(t)^-1   (WRAPGRUP, the Langevin force pass)
 !>   dir = -1:  G(:,:,nf,w) <- B_T(t)^-1 G B_T(t)   (WRAPGRDO)
 !> with B_T(t) = exp(-Dtau H_T(t)) the hopping of slice t. A single walker is a group of size one (nw = 1); G is
-!> passed where it lives (the walker's GR on the host, the device copy on the device) and is not copied.
+!> passed where it lives (the walker's GR on the host, the device copy on the device) and is not copied. A variant
+!> that serves nw > 1 walkers in one call says so in Propagate_slice_add (takes_group); the step asks
+!> Propagate_slice_takes_group and keeps its loop over the walkers for every other variant.
 !> Variants offer themselves with Propagate_slice_add (Setup_accel, before Accel_declare_slots); the dispatcher
 !> (Accel_dispatch) points Propagate_slice at the variant named propagate_slice in the acceleration file.
 !> A slot call is one indirect call. How to add a slot: docs/ai/DESIGN.md (Adding a variant or a slot).
@@ -52,7 +54,7 @@ module slot_propagate_mod
   implicit none
   private
   public :: propagate_slice_if, Propagate_slice, Propagate_slice_add, Propagate_slice_declare, Propagate_slice_pick, &
-       &    Propagate_slice_on_device
+       &    Propagate_slice_on_device, Propagate_slice_takes_group
 
   abstract interface
      !> G of nw walkers (n x n, nfl flavours each) through the hopping of slice t, direction dir = +1 or -1.
@@ -75,14 +77,15 @@ module slot_propagate_mod
 contains
 
   !> @brief Offers variant \p name: \p proc, status ACCEL_STABLE or ACCEL_EXPERIMENTAL, \p on_device = .true. if it works
-  !> on device-resident G.
-  subroutine Propagate_slice_add(name, proc, status, on_device)
+  !> on device-resident G, \p takes_group = .true. if it serves a walker group (nw > 1) in one call (default .false.).
+  subroutine Propagate_slice_add(name, proc, status, on_device, takes_group)
     character(len=*), intent(in) :: name
     procedure(propagate_slice_if) :: proc
     integer, intent(in) :: status
     logical, intent(in) :: on_device
+    logical, intent(in), optional :: takes_group
     integer :: i
-    i = variants%add('propagate_slice', name, status, on_device)
+    i = variants%add('propagate_slice', name, status, on_device, takes_group)
     procs(i)%p => proc
   end subroutine Propagate_slice_add
 
@@ -110,5 +113,10 @@ contains
     Propagate_slice_on_device = .false.
     if (variants%chosen > 0) Propagate_slice_on_device = variants%on_device(variants%chosen)
   end function Propagate_slice_on_device
+
+  !> @brief .true. if the chosen variant serves a walker group (nw > 1) in one call.
+  logical function Propagate_slice_takes_group()
+    Propagate_slice_takes_group = variants%takes_group_chosen()
+  end function Propagate_slice_takes_group
 
 end module slot_propagate_mod

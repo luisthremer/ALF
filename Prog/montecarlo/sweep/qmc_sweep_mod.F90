@@ -50,16 +50,25 @@ Module qmc_sweep_mod
   !> The measurement calls (slot Measure_eq, Tau_m, Tau_p) are the points where a
   !> device variant may hold the Green function on the device: before each host reader of walker%GR the sweep
   !> calls the synchronisation point Walker_sync_g of the slot walker_sync (the host variant does nothing).
+  !> One slot call per group (luisthremer/ALF#327): for a group of several walkers Wrap_slice hands the whole group to
+  !> the slots propagate_slice and local_update in one call each (Wrapgr_group), if the chosen variants of both slots
+  !> take a group and the update settings are the plain case (Sweep_group_plan gives the decision and, if it is the
+  !> loop, the reason; the info file prints it for walker_group_size > 1). Measure_slice does the same for the slot
+  !> measure (Sweep_group_measure_plan). Every other case, and every group of one walker, runs the loop over the
+  !> walkers below, unchanged.
   !--------------------------------------------------------------------
 
-  Use qmc_walker_mod, only: qmc_walker_t, Walker_select, Walker_release
+  Use qmc_walker_mod, only: qmc_walker_t, Walker_select, Walker_release, Walker_group_lend, Walker_group_return
   Use stabilisation_mod, only: Stab_begin, Stabilise
   Use Hamiltonian_main, only: ham, Ltrot, Thtrot, Projector, Ndim, N_FL
-  Use Wrapgr_mod, only: WRAPGRUP, WRAPGRDO
+  Use Wrapgr_mod, only: WRAPGRUP, WRAPGRDO, Wrapgr_group, Wrapgr_group_supported
   Use Tau_m_mod, only: Tau_m
   Use Tau_p_mod, only: Tau_p
-  Use accelerate_mod, only: Measure_eq
-  Use slot_walker_sync_mod, only: Walker_sync_g, SYNC_G_MEASURE, SYNC_G_TAU_P_STAB, SYNC_G_TAU_P_END, SYNC_G_TAU_M
+  Use accelerate_mod, only: Measure_eq, Propagate_slice_takes_group, Local_update_takes_group, Measure_takes_group
+  Use accel_config_mod, only: Accel_get_str
+  Use replay_mod, only: Replay_on
+  Use slot_walker_sync_mod, only: Walker_sync_g, SYNC_G_MEASURE, SYNC_G_TAU_P_STAB, SYNC_G_TAU_P_END, SYNC_G_TAU_M, &
+       &                          Walker_sync_on_device
   Use device_memory_mod, only: G_d
   Use device_path_mod, only: Slot_timer_start, Slot_timer_stop, ST_SWEEP, ST_BEGIN, ST_WRAP, ST_STAB, ST_SYNCG, ST_MEAS, &
        &                     ST_TAUM, ST_TAUP
@@ -72,9 +81,92 @@ Module qmc_sweep_mod
   Implicit none
   private
 
-  public :: Sweep_up, Sweep_down
+  public :: Sweep_up, Sweep_down, Sweep_group_plan, Sweep_group_measure_plan, Sweep_group_write_info, &
+       &    Sweep_group_slices, Sweep_group_measurements
+
+  ! Work arrays of a step that hands a group to a slot in one call: G and the phases of the group in one array each
+  Complex (Kind=Kind(0.d0)), allocatable, save :: G_group(:,:,:,:), Phase_group(:)
+  ! The decision of Sweep_group_plan for the wrap step (0: not taken yet, 1: one slot call per group, 2: the loop)
+  Integer, save :: wrap_plan = 0, meas_plan = 0   ! the same for the equal-time measurement (Sweep_group_measure_plan)
+  ! Slices of walker groups done in one slot call per group (wrap step; equal-time measurement), for the info file
+  ! and the tests
+  Integer (Kind=Kind(0_8)), save :: n_wrap_group = 0, n_meas_group = 0
 
   contains
+
+    !--------------------------------------------------------------------
+    !> @brief
+    !> Whether the wrap step (hopping and local updates of a slice) of a group of several walkers is one slot call per
+    !> group (\p one_call) or the loop over the walkers, and in the second case why (\p reason).
+    !> @details
+    !> One call needs: the chosen variants of the slots propagate_slice and local_update take a group (declared where
+    !> the variants are offered), the plain vertex loop (Wrapgr_group_supported) and no replay of decisions (the replay
+    !> file is ordered walker by walker). Valid after Setup_accel and the set-up of the update schemes.
+    !--------------------------------------------------------------------
+    Subroutine Sweep_group_plan(one_call, reason)
+      Logical,           intent(out) :: one_call
+      Character (len=*), intent(out) :: reason
+      reason = ''
+      If (.not. Propagate_slice_takes_group()) then
+         reason = 'propagate_slice = '//trim(Accel_get_str('propagate_slice'))//' serves one walker per call'
+      elseif (.not. Local_update_takes_group()) then
+         reason = 'Sequential_scheme = '//trim(Accel_get_str('Sequential_scheme'))//' serves one walker per call'
+      elseif (Replay_on()) then
+         reason = 'record or replay of decisions'
+      elseif (.not. Wrapgr_group_supported(get_Propose_S0(), get_Nt_sequential_start(), get_Nt_sequential_end(), &
+           &   get_N_Global_tau(), get_Sequential_MALA(), get_N_Global_tau_MALA(), reason)) then
+         continue
+      endif
+      one_call = (len_trim(reason) == 0)
+    end Subroutine Sweep_group_plan
+
+    !--------------------------------------------------------------------
+    !> @brief
+    !> The same decision for the equal-time measurement of a slice (slot measure): one call per group needs a chosen
+    !> variant of measure that takes a group and a variant of walker_sync that keeps G on the host (the synchronisation
+    !> point serves one walker).
+    !--------------------------------------------------------------------
+    Subroutine Sweep_group_measure_plan(one_call, reason)
+      Logical,           intent(out) :: one_call
+      Character (len=*), intent(out) :: reason
+      reason = ''
+      If (.not. Measure_takes_group()) then
+         reason = 'measure = '//trim(Accel_get_str('measure'))//' serves one walker per call'
+      elseif (Walker_sync_on_device()) then
+         reason = 'walker_sync = '//trim(Accel_get_str('walker_sync'))//' serves one walker per call'
+      endif
+      one_call = (len_trim(reason) == 0)
+    end Subroutine Sweep_group_measure_plan
+
+    !> @brief The lines of the info file that say how the wrap step and the equal-time measurement treat a walker group
+    !> (written for walker_group_size > 1 only, by the caller).
+    Subroutine Sweep_group_write_info(unit)
+      Integer, intent(in) :: unit
+      Logical :: one_call
+      Character (len=128) :: reason
+      Call Sweep_group_plan(one_call, reason)
+      If (one_call) then
+         Write(unit,'(A)') ' Walker groups, wrap and local update: one slot call per group'
+      else
+         Write(unit,'(A)') ' Walker groups, wrap and local update: loop over the walkers ('//trim(reason)//')'
+      endif
+      Call Sweep_group_measure_plan(one_call, reason)
+      If (one_call) then
+         Write(unit,'(A)') ' Walker groups, equal-time measurement: one slot call per group'
+      else
+         Write(unit,'(A)') ' Walker groups, equal-time measurement: loop over the walkers ('//trim(reason)//')'
+      endif
+    end Subroutine Sweep_group_write_info
+
+    !> @brief Number of slices of walker groups this process did in one slot call per group (wrap step) so far.
+    Integer (Kind=Kind(0_8)) function Sweep_group_slices()
+      Sweep_group_slices = n_wrap_group
+    end function Sweep_group_slices
+
+    !> @brief Number of equal-time measurements of walker groups this process did in one slot call per group so far.
+    Integer (Kind=Kind(0_8)) function Sweep_group_measurements()
+      Sweep_group_measurements = n_meas_group
+    end function Sweep_group_measurements
 
     !--------------------------------------------------------------------
     !> @brief
@@ -164,11 +256,24 @@ Module qmc_sweep_mod
     end Subroutine Stab_begin_group
 
     !> @brief One time slice of the group, dir = +1 up from slice ntau (WRAPGRUP) or -1 down from slice ntau
-    !> (WRAPGRDO): propagation of G and the local updates.
+    !> (WRAPGRDO): propagation of G and the local updates. A group of several walkers: one slot call per group
+    !> (Wrap_slice_group) if Sweep_group_plan says so, else the loop over the walkers.
     Subroutine Wrap_slice(group, ntau, dir)
       Type (qmc_walker_t), intent(inout) :: group(:)
       Integer,             intent(in)    :: ntau, dir
       Integer :: iw
+      Logical :: one_call
+      Character (len=128) :: reason
+      If (size(group) > 1) then
+         If (wrap_plan == 0) then
+            Call Sweep_group_plan(one_call, reason)
+            wrap_plan = merge(1, 2, one_call)
+         endif
+         If (wrap_plan == 1) then
+            Call Wrap_slice_group(group, ntau, dir)
+            return
+         endif
+      endif
       Do iw = 1, size(group)
          Call Walker_select(group, iw)
          Call Slot_timer_start(ST_WRAP)
@@ -188,6 +293,43 @@ Module qmc_sweep_mod
       Enddo
     end Subroutine Wrap_slice
 
+    !> @brief The slice of Wrap_slice for a group of several walkers in one slot call per group: G and the phases of the
+    !> group are gathered into one array each, the walkers lend their fields and random number states to the step
+    !> (Walker_group_lend), Wrapgr_group does the slice, and everything goes back to the walkers.
+    Subroutine Wrap_slice_group(group, ntau, dir)
+      Type (qmc_walker_t), intent(inout) :: group(:)
+      Integer,             intent(in)    :: ntau, dir
+      Integer :: iw, nw
+      nw = size(group)
+      Call Slot_timer_start(ST_WRAP)
+      Call Group_gather(group)
+      Call Walker_group_lend(group)
+      Call Wrapgr_group(G_group, nw, ntau, Phase_group, dir)
+      Call Walker_group_return(group)
+      Do iw = 1, nw
+         group(iw)%GR    = G_group(:,:,:,iw)
+         group(iw)%PHASE = Phase_group(iw)
+      Enddo
+      n_wrap_group = n_wrap_group + 1
+      Call Slot_timer_stop(ST_WRAP)
+    end Subroutine Wrap_slice_group
+
+    !> @brief G and the phases of the walkers of the group into the work arrays G_group, Phase_group (one array each: the
+    !> form a slot call with nw > 1 takes).
+    Subroutine Group_gather(group)
+      Type (qmc_walker_t), intent(in) :: group(:)
+      Integer :: iw, nw
+      nw = size(group)
+      If (allocated(G_group)) then
+         If (size(G_group,4) /= nw) deallocate(G_group, Phase_group)
+      endif
+      If (.not. allocated(G_group)) allocate(G_group(Ndim,Ndim,N_FL,nw), Phase_group(nw))
+      Do iw = 1, nw
+         G_group(:,:,:,iw) = group(iw)%GR
+         Phase_group(iw)   = group(iw)%PHASE
+      Enddo
+    end Subroutine Group_gather
+
     !> @brief Stabilisation at slice Stab_nt(nst) (Stabilise: slot, precision guard, phase) for every walker of the group.
     Subroutine Stabilise_group(group, nst, dir)
       Type (qmc_walker_t), intent(inout) :: group(:)
@@ -203,14 +345,37 @@ Module qmc_sweep_mod
     end Subroutine Stabilise_group
 
     !> @brief Equal-time measurement on slice ntau1 (slot measure: Symm, reconstruction, ham%Obser) of every walker of
-    !> the group, each passed as a group of one: the observables read the active walker's fields.
+    !> the group. A group of several walkers: one slot call for the group (the walkers lend their fields, which the
+    !> observables read, to the step; the variant makes each walker the active one around its measurement) if
+    !> Sweep_group_measure_plan says so; else, and for a group of one, each walker is passed as a group of one.
     Subroutine Measure_slice(group, ntau1)
       Type (qmc_walker_t), intent(inout) :: group(:)
       Integer,             intent(in)    :: ntau1
-      Integer :: iw
+      Integer :: iw, nw
       Real (Kind=Kind(0.d0)) :: Mc_step_weight
-      Logical :: on_dev
+      Logical :: on_dev, one_call
+      Character (len=128) :: reason
       Mc_step_weight = 1.d0
+      nw = size(group)
+      If (nw > 1) then
+         If (meas_plan == 0) then
+            Call Sweep_group_measure_plan(one_call, reason)
+            meas_plan = merge(1, 2, one_call)
+         endif
+         If (meas_plan == 1) then
+            Call Slot_timer_start(ST_MEAS)
+            Call Group_gather(group)
+            Call Walker_group_lend(group)
+            Call Measure_eq(G_group, Ndim, N_FL, nw, Phase_group, Ntau1, Mc_step_weight)
+            Call Walker_group_return(group)
+            Do iw = 1, nw                 ! the variant may reconstruct flavours in G (as with one walker)
+               group(iw)%GR = G_group(:,:,:,iw)
+            Enddo
+            n_meas_group = n_meas_group + 1
+            Call Slot_timer_stop(ST_MEAS)
+            return
+         endif
+      endif
       Do iw = 1, size(group)
          Call Walker_select(group, iw)
          ! synchronisation point (slot walker_sync): G current where the measurement reads it

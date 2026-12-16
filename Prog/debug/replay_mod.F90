@@ -51,7 +51,7 @@
 module replay_mod
    implicit none
    private
-   public :: replay_mode, Replay_decision, Replay_force
+   public :: replay_mode, Replay_decision, Replay_force, Replay_on
    public :: REPLAY_LOCAL, REPLAY_MALA_SEQ, REPLAY_MALA_GTAU, REPLAY_TEMPER, REPLAY_GLOBAL, REPLAY_HMC
 
    integer, parameter :: REPLAY_LOCAL = 1, REPLAY_MALA_SEQ = 2, REPLAY_MALA_GTAU = 3, REPLAY_TEMPER = 4, &
@@ -94,6 +94,12 @@ contains
          call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
       end select
    end subroutine Replay_init
+
+   !> .true. if the run records or replays decisions (reads the setting if that has not happened yet).
+   logical function Replay_on()
+      if (replay_mode < 0) call Replay_init()
+      Replay_on = (replay_mode /= 0)
+   end function Replay_on
 
    !> Next recorded decision (replay mode); stops the run if the file ends or names another site.
    logical function next_toggle(site)

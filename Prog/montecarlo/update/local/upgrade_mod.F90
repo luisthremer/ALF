@@ -44,14 +44,19 @@
 !> Upgrade2: ratio = Local_ratio, the weight of the mode (Final / Intermediate), one random number, the replay hook,
 !> the decision, the phase, Local_accept. Every variant of the slot (standard, delayed, submatrix, later the device
 !> ones) shares this control flow; a variant only computes the ratio and applies the accepted update.
+!> Walker groups (luisthremer/ALF#327): Upgrade_group is the same Metropolis step for a walker group (mode Final, one
+!> Local_ratio and one Local_accept call with nw = size of the group); a group of one goes through Upgrade2. The host
+!> variant standard takes a group: per walker it runs the routines of the single walker (Op_Wrapup / Op_Wrapdo, Std_ratio,
+!> Std_accept) with that walker's fields made active (group_fields_mod) and its own Delta.
 !--------------------------------------------------------------------
 module upgrade_mod
   Use linalg_mod, only: la_zgemm, la_zgemv, la_zgeru, la_zscal, la_zcopy, la_zlaset
    use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
    use accelerate_mod, only: Local_ratio, Local_accept, Local_gstore_host
+   use group_fields_mod, only: Group_need, Group_fields_select, Group_fields_release
    implicit none
    private
-   public :: Upgrade2
+   public :: Upgrade2, Upgrade_group
    public :: Upgrade_wrap_host, Upgrade_ratio_host, Upgrade_accept_host, Upgrade_flush_host
 
    !> Delta(m, nf_eff) = exp(Z1 E_m) - 1 of the last Upgrade_ratio_host, used by Upgrade_accept_host
@@ -60,6 +65,8 @@ module upgrade_mod
    !> the size of the vertex changes: an allocation per proposal and five per accepted move cost a large part of the
    !> time of small systems (issue #331). Their contents are not used across calls.
    Complex (Kind=Kind(0.d0)), allocatable :: std_Mat(:,:), std_u(:,:), std_v(:,:), std_y_v(:,:), std_xp_v(:,:), std_x_v(:,:)
+   !> The same per walker of a group (nw > 1): grp_Delta(:,:,w) is the Delta of walker w's last ratio
+   Complex (Kind=Kind(0.d0)), allocatable :: grp_Delta(:,:,:)
 
    contains
 
@@ -175,22 +182,21 @@ module upgrade_mod
         Call Local_ratio(GR, Ndim, N_FL, 1, N_op, NT, hs, prev, ratio, expl)
         Ratiotot = ratio(1)
 
-        If      ( str_to_upper(mode) == "FINAL"       ) Then
-           Weight = S0_ratio * T0_proposal_ratio * abs(  real(Phase * Ratiotot, kind=Kind(0.d0))/real(Phase,kind=Kind(0.d0)) )
-        elseif  ( str_to_upper(mode) == "INTERMEDIATE" ) Then
+        If (str_to_upper(mode) == "FINAL") Then
+           ranf_val = ranf_wrap()
+           Call Final_decide(Phase, Ratiotot, S0_ratio, T0_proposal_ratio, ranf_val, Weight, toggle)
+        elseif (str_to_upper(mode) == "INTERMEDIATE") Then
            Weight = 1.5D0
            Prev_Ratiotot = Ratiotot
+           ranf_val = ranf_wrap()
+           if (replay_mode /= 0) call Replay_decision(REPLAY_LOCAL, Weight, ranf_val)
+           toggle = Weight > ranf_val
         else
            Write(error_unit,*) 'Error in upgrade2'
            CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
         endif
 
-        toggle = .false.
-        ranf_val = ranf_wrap()
-        if (replay_mode /= 0) call Replay_decision(REPLAY_LOCAL, Weight, ranf_val)
-        if ( Weight > ranf_val )  Then
-           toggle = .true.
-           If ( str_to_upper(mode) == "FINAL"  )  Phase = Phase * Ratiotot/sqrt(Ratiotot*conjg(Ratiotot))
+        if (toggle) then
            ! Update G and flip the field (the variant of the slot)
            acc(1) = .true.
            Call Local_accept(GR, Ndim, N_FL, 1, N_op, NT, hs, acc, expl)
@@ -208,8 +214,78 @@ module upgrade_mod
 
 !--------------------------------------------------------------------
 !> @brief
+!> The Metropolis step of Upgrade2 (mode Final) for a walker group: the proposal nsigma(N_op,NT) -> Hs_new(w) of
+!> every walker w of the group, with one Local_ratio and one Local_accept call for the group.
+!> @details
+!> Per walker the arithmetic and the decision are those of Upgrade2: Weight = S0_ratio * T0_proposal_ratio *
+!> |Re(Phase Ratio) / Re(Phase)|, accepted if Weight > ranf_val(w), then the phase and the accounting. The random
+!> numbers ranf_val(w) come from the caller, drawn from each walker's own stream (the vertex loop of Wrapgr_group
+!> draws them where Upgrade2 draws its own: Local_ratio draws none). G may keep the update pending (explicit_g =
+!> .false.). The group's fields must be lent to group_fields_mod (the variant reaches them there).
+!> @param [inout] G(Ndim,Ndim,N_FL,nw)  Green functions of the group
+!> @param [inout] Phase(nw)  updated for the walkers that accept
+!> @param [in] Hs_new(nw), S0_ratio(nw), T0_proposal_ratio(nw), ranf_val(nw)  per walker, as the arguments of Upgrade2
+!> @param [out] toggle(nw)  .true. where the move was accepted
+!--------------------------------------------------------------------
+      Subroutine Upgrade_group(G, nw, N_op, NT, Phase, Hs_new, S0_ratio, T0_proposal_ratio, ranf_val, toggle)
+        Use Hamiltonian_main, only: Ndim, N_FL
+        Use Control, only: Control_upgrade, Control_upgrade_eff
+#ifdef ALF_TRACE_UPDATES
+        Use Trace_updates_mod, only: Trace_update_write
+#endif
+        Implicit none
+        Integer                  , INTENT(IN)    :: nw, N_op, Nt
+        Complex (Kind=Kind(0.d0)), INTENT(INOUT) :: G(Ndim,Ndim,N_FL,nw)
+        Complex (Kind=Kind(0.d0)), INTENT(INOUT) :: Phase(nw)
+        Complex (Kind=Kind(0.d0)), INTENT(IN)    :: Hs_new(nw)
+        Real    (Kind=Kind(0.d0)), INTENT(IN)    :: S0_ratio(nw), T0_proposal_ratio(nw), ranf_val(nw)
+        Logical                  , INTENT(OUT)   :: toggle(nw)
+
+        Complex (Kind=Kind(0.d0)) :: prev(nw), ratio(nw)
+        Real    (Kind=Kind(0.d0)) :: Weight(nw), draw(nw)
+        Integer :: w
+
+        prev = cmplx(1.d0, 0.d0, kind(0.d0))
+        Call Local_ratio(G, Ndim, N_FL, nw, N_op, NT, Hs_new, prev, ratio, .false.)
+        draw = ranf_val
+        Do w = 1, nw
+           Call Final_decide(Phase(w), ratio(w), S0_ratio(w), T0_proposal_ratio(w), draw(w), Weight(w), toggle(w))
+        Enddo
+        Call Local_accept(G, Ndim, N_FL, nw, N_op, NT, Hs_new, toggle, .false.)
+        Do w = 1, nw
+#ifdef ALF_TRACE_UPDATES
+           Call Trace_update_write(nt, n_op, ratio(w), Weight(w), draw(w), toggle(w))
+#endif
+           Call Control_upgrade(toggle(w))
+           Call Control_upgrade_eff(toggle(w))
+        Enddo
+      End Subroutine Upgrade_group
+
+!> The decision of Upgrade2 (mode Final) for one walker, the same statements: the weight, the comparison with the
+!> random number, the phase of an accepted move.
+      Subroutine Final_decide(Phase, Ratiotot, S0_ratio, T0_proposal_ratio, ranf_val, Weight, toggle)
+        Use replay_mod, only: replay_mode, Replay_decision, REPLAY_LOCAL
+        Implicit none
+        Complex (Kind=Kind(0.d0)), INTENT(INOUT) :: Phase
+        Complex (Kind=Kind(0.d0)), INTENT(IN)    :: Ratiotot
+        Real    (Kind=Kind(0.d0)), INTENT(IN)    :: S0_ratio, T0_proposal_ratio
+        Real    (Kind=Kind(0.d0)), INTENT(INOUT) :: ranf_val
+        Real    (Kind=Kind(0.d0)), INTENT(OUT)   :: Weight
+        Logical                  , INTENT(OUT)   :: toggle
+        Weight = S0_ratio * T0_proposal_ratio * abs(  real(Phase * Ratiotot, kind=Kind(0.d0))/real(Phase,kind=Kind(0.d0)) )
+        if (replay_mode /= 0) call Replay_decision(REPLAY_LOCAL, Weight, ranf_val)
+        toggle = .false.
+        if ( Weight > ranf_val )  Then
+           toggle = .true.
+           Phase = Phase * Ratiotot/sqrt(Ratiotot*conjg(Ratiotot))
+        endif
+      End Subroutine Final_decide
+
+!--------------------------------------------------------------------
+!> @brief
 !> Host variant "standard" of the slot local_update, operation wrap: Op_Wrapup (dir = +1) / Op_Wrapdo (dir = -1)
-!> with N_Type wkind of vertex n_op at slice nt, every computed flavour, field(1). A walker group of one.
+!> with N_Type wkind of vertex n_op at slice nt, every computed flavour, walker w with field(w) (the wrap reads no
+!> other walker data, so a group needs nothing lent).
 !--------------------------------------------------------------------
       Subroutine Upgrade_wrap_host(G, n, nfl, nw, n_op, nt, field, wkind, dir, explicit_g)
         Use Hamiltonian_main, only: N_FL_eff, Calc_Fl_map, Op_V
@@ -219,15 +295,16 @@ module upgrade_mod
         Complex (Kind=Kind(0.d0)), intent(inout) :: G(n, n, nfl, nw)
         Complex (Kind=Kind(0.d0)), intent(in) :: field(nw)
         Logical, intent(in) :: explicit_g
-        Integer :: nf, nf_eff
-        if (nw /= 1) call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)   ! walker groups: ticket #31
-        do nf_eff = 1, N_FL_eff
-           nf = Calc_Fl_map(nf_eff)
-           if (dir > 0) then
-              Call Op_Wrapup(G(:,:,nf,1), Op_V(n_op,nf), field(1), n, wkind, nt)
-           else
-              Call Op_Wrapdo(G(:,:,nf,1), Op_V(n_op,nf), field(1), n, wkind, nt)
-           endif
+        Integer :: nf, nf_eff, w
+        do w = 1, nw
+           do nf_eff = 1, N_FL_eff
+              nf = Calc_Fl_map(nf_eff)
+              if (dir > 0) then
+                 Call Op_Wrapup(G(:,:,nf,w), Op_V(n_op,nf), field(w), n, wkind, nt)
+              else
+                 Call Op_Wrapdo(G(:,:,nf,w), Op_V(n_op,nf), field(w), n, wkind, nt)
+              endif
+           enddo
         enddo
       end Subroutine Upgrade_wrap_host
 
@@ -236,6 +313,8 @@ module upgrade_mod
 !> Host variant "standard", operation ratio: the fermion weight ratio of the proposal nsigma%f(n_op,nt) -> hs_new(1)
 !> from the r x r block G(P,P) (r = N_non_zero) of every computed flavour, N_SUN power and Gama ratio included, times
 !> prev(1) (in Std_ratio, next to the Gama factor, as in the former Upgrade2: same bits under -ffast-math). Keeps Delta = exp(Z1 E) - 1 for Upgrade_accept_host.
+!> A walker group (nw > 1): the same per walker w, with the fields of walker w active (they must be lent to
+!> group_fields_mod, else the call stops) and Delta kept per walker.
 !--------------------------------------------------------------------
       Subroutine Upgrade_ratio_host(G, n, nfl, nw, n_op, nt, hs_new, prev, ratio, explicit_g)
         Implicit none
@@ -244,8 +323,26 @@ module upgrade_mod
         Complex (Kind=Kind(0.d0)), intent(in) :: hs_new(nw), prev(nw)
         Complex (Kind=Kind(0.d0)), intent(out) :: ratio(nw)
         Logical, intent(in) :: explicit_g
-        if (nw /= 1) call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)   ! walker groups: ticket #31
-        call Std_ratio(G(:,:,:,1), n_op, nt, hs_new(1), prev(1), ratio(1))
+        Integer :: w
+        if (nw == 1) then
+           call Std_ratio(G(:,:,:,1), n_op, nt, hs_new(1), prev(1), ratio(1))
+           return
+        endif
+        ! a walker group: Std_ratio per walker with that walker's fields active; its Delta is kept per walker
+        call Group_need(nw)
+        do w = 1, nw
+           call Group_fields_select(w)
+           call Std_ratio(G(:,:,:,w), n_op, nt, hs_new(w), prev(w), ratio(w))
+           call Group_fields_release(w)
+           if (allocated(std_Delta)) then
+              if (allocated(grp_Delta)) then
+                 if (size(grp_Delta,1) /= size(std_Delta,1) .or. size(grp_Delta,2) /= size(std_Delta,2) .or. &
+                      & size(grp_Delta,3) /= nw) deallocate(grp_Delta)
+              endif
+              if (.not. allocated(grp_Delta)) allocate(grp_Delta(size(std_Delta,1), size(std_Delta,2), nw))
+              grp_Delta(:,:,w) = std_Delta
+           endif
+        enddo
       end Subroutine Upgrade_ratio_host
 
 !> Upgrade2's former ratio code on one walker's G (GR(Ndim,Ndim,N_FL)).
@@ -331,7 +428,7 @@ module upgrade_mod
 !> @brief
 !> Host variant "standard", operation accept: the rank-r update G <- G - (G(:,P) X)(Tri^T R) of every computed
 !> flavour with the Delta of the last Upgrade_ratio_host (Upgrade2's recursion for x_v, y_v), then the field
-!> nsigma%f(n_op,nt) = hs_new(1).
+!> nsigma%f(n_op,nt) = hs_new(1). A walker group (nw > 1): for every walker w with acc(w), with its Delta and field.
 !--------------------------------------------------------------------
       Subroutine Upgrade_accept_host(G, n, nfl, nw, n_op, nt, hs_new, acc, explicit_g)
         Implicit none
@@ -339,8 +436,23 @@ module upgrade_mod
         Complex (Kind=Kind(0.d0)), intent(inout) :: G(n, n, nfl, nw)
         Complex (Kind=Kind(0.d0)), intent(in) :: hs_new(nw)
         Logical, intent(in) :: acc(nw), explicit_g
-        if (nw /= 1) call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)   ! walker groups: ticket #31
-        if (acc(1)) call Std_accept(G(:,:,:,1), n_op, nt, hs_new(1))
+        Integer :: w
+        if (nw == 1) then
+           if (acc(1)) call Std_accept(G(:,:,:,1), n_op, nt, hs_new(1))
+           return
+        endif
+        ! a walker group: every accepting walker gets its own Delta (of its last ratio) and its own field
+        call Group_need(nw)
+        do w = 1, nw
+           if (.not. acc(w)) cycle
+           if (allocated(std_Delta)) then
+              if (.not. allocated(grp_Delta)) call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)   ! accept without ratio
+              std_Delta = grp_Delta(:,:,w)
+           endif
+           call Group_fields_select(w)
+           call Std_accept(G(:,:,:,w), n_op, nt, hs_new(w))
+           call Group_fields_release(w)
+        enddo
       end Subroutine Upgrade_accept_host
 
 !> Upgrade2's former accept code on one walker's G (GR(Ndim,Ndim,N_FL)).

@@ -35,10 +35,9 @@
 !> @brief
 !> Debug trace of the Metropolis decisions of the sequential local update.
 !> @details
-!> The module is compiled in every build, but Trace_update_write is only called from
-!> Upgrade2 (mode "Final", every variant of the slot local_update) under #ifdef ALF_TRACE_UPDATES, so the default
-!> build is unchanged. With the macro, two runs that differ only in Sequential_scheme can be
-!> compared decision by decision (diff of the two trace files).
+!> Upgrade2 (mode "Final") and Upgrade_group call Trace_update_write only under ALF_TRACE_UPDATES.
+!> A group writes one record per walker at each vertex. To compare traces across group sizes,
+!> align the records by sweep, walker and vertex before comparing decisions.
 !> Each call appends one line to trace_updates.txt in the working directory:
 !>   nt  n_op  Re(R)  Im(R)  Weight  ranf  toggle        (ES24.16 for the reals, toggle as 0/1)
 !> where R = Ratiotot is the full fermion ratio as used for the decision.

@@ -61,17 +61,20 @@
 !>        the whole vertex loop of a slice in one go (device vertex blocks); a variant without it reports done = .false.
 !> explicit_g = .true.: G must stay the explicit Green function for this vertex (global tau moves, MALA vertices, the
 !> placement Wrapgr_PlaceGR); a variant that keeps updates pending flushes first and takes the standard update.
+!> A variant whose operations serve nw > 1 walkers in one call says so in Local_update_add (takes_group; today the
+!> host variant standard); the vertex loop of a group (Wrapgr_group) is used only then (Local_update_takes_group).
 !> Variants: standard (host, upgrade_mod), delayed, submatrix, auto (host, lowrank_update_mod), offered by
 !> Lowrank_declare_settings. A slot call is one indirect call. How to add a slot: docs/ai/DESIGN.md (Adding a variant or a slot).
 !--------------------------------------------------------------------
 module slot_local_update_mod
   use accel_slot_mod, only: accel_variants_t, ACCEL_MAX_VARIANTS
   use accel_config_mod, only: Accel_declare_slot, Accel_get_str
+  use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
   implicit none
   private
   public :: local_wrap_if, local_ratio_if, local_accept_if, local_flush_if
   public :: Local_wrap, Local_ratio, Local_accept, Local_flush, Local_pass, Local_gstore_host
-  public :: Local_update_add, Local_update_declare, Local_update_pick, Local_update_on_device
+  public :: Local_update_add, Local_update_declare, Local_update_pick, Local_update_on_device, Local_update_takes_group
 
   !> points of Local_flush
   integer, parameter, public :: LOCAL_FLUSH_NOW = 0, LOCAL_SLICE_BEGIN = 1, LOCAL_SLICE_END = 2, LOCAL_SWEEP_END = 3
@@ -141,8 +144,9 @@ module slot_local_update_mod
 contains
 
   !> @brief Offers variant \p name with its four operations, status ACCEL_STABLE or ACCEL_EXPERIMENTAL, \p on_device =
-  !> .true. if it works on device-resident G.
-  subroutine Local_update_add(name, wrap, ratio, accept, flush, status, on_device, pass)
+  !> .true. if it works on device-resident G, \p takes_group = .true. if its operations serve a walker group (nw > 1) in
+  !> one call (default .false.).
+  subroutine Local_update_add(name, wrap, ratio, accept, flush, status, on_device, pass, takes_group)
     character(len=*), intent(in) :: name
     procedure(local_wrap_if) :: wrap
     procedure(local_ratio_if) :: ratio
@@ -151,8 +155,9 @@ contains
     integer, intent(in) :: status
     logical, intent(in) :: on_device
     procedure(local_pass_if), optional :: pass
+    logical, intent(in), optional :: takes_group
     integer :: i
-    i = variants%add('Sequential_scheme', name, status, on_device)
+    i = variants%add('Sequential_scheme', name, status, on_device, takes_group)
     procs(i)%wrap   => wrap
     procs(i)%ratio  => ratio
     procs(i)%accept => accept
@@ -175,10 +180,13 @@ contains
   end subroutine pass_none
 
   !> @brief LOCAL_G_SAVE / LOCAL_G_RESTORE of the host variants: G is copied to / from a module array (any other
-  !> point does nothing).
+  !> point does nothing). One buffer and no walker mask: the restore puts back the whole array, so a group of one only
+  !> (a call with nw /= 1 at these two points stops, KNOWN_ISSUES RA1).
   subroutine Local_gstore_host(G, n, nfl, nw, point)
     integer, intent(in) :: n, nfl, nw, point
     complex(kind=kind(0.d0)), intent(inout) :: G(n, n, nfl, nw)
+    if ((point == LOCAL_G_SAVE .or. point == LOCAL_G_RESTORE) .and. nw /= 1) &
+         & call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
     if (point == LOCAL_G_SAVE) then
        if (allocated(gstore)) then
           if (any(shape(gstore) /= shape(G))) deallocate(gstore)
@@ -219,5 +227,10 @@ contains
     Local_update_on_device = .false.
     if (variants%chosen > 0) Local_update_on_device = variants%on_device(variants%chosen)
   end function Local_update_on_device
+
+  !> @brief .true. if the operations of the chosen variant serve a walker group (nw > 1) in one call.
+  logical function Local_update_takes_group()
+    Local_update_takes_group = variants%takes_group_chosen()
+  end function Local_update_takes_group
 
 end module slot_local_update_mod
