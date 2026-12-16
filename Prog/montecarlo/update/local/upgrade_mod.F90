@@ -56,6 +56,10 @@ module upgrade_mod
 
    !> Delta(m, nf_eff) = exp(Z1 E_m) - 1 of the last Upgrade_ratio_host, used by Upgrade_accept_host
    Complex (Kind=Kind(0.d0)), allocatable :: std_Delta(:,:)
+   !> Work arrays of Std_ratio (std_Mat) and Std_accept (the others), kept between the calls and allocated again only when
+   !> the size of the vertex changes: an allocation per proposal and five per accepted move cost a large part of the
+   !> time of small systems (issue #331). Their contents are not used across calls.
+   Complex (Kind=Kind(0.d0)), allocatable :: std_Mat(:,:), std_u(:,:), std_v(:,:), std_y_v(:,:), std_xp_v(:,:), std_x_v(:,:)
 
    contains
 
@@ -247,7 +251,7 @@ module upgrade_mod
 !> Upgrade2's former ratio code on one walker's G (GR(Ndim,Ndim,N_FL)).
       Subroutine Std_ratio(GR, n_op, nt, Hs_new, Prev_Ratiotot, Ratiotot)
         Use Hamiltonian_main, only: ham, Ndim, N_FL, N_FL_eff, N_SUN, Op_V, nsigma, Calc_Fl_map, reconstruction_needed
-        Use Fields_mod, only: Fields
+        Use Fields_mod, only: Field_Phi, Field_Gama
         Use MyMats, only: Det
         Implicit none
         Complex (Kind=Kind(0.d0)), INTENT(IN)  :: GR(Ndim,Ndim, N_FL)
@@ -255,13 +259,10 @@ module upgrade_mod
         Complex (Kind=Kind(0.d0)), INTENT(IN)  :: Hs_new, Prev_Ratiotot
         Complex (Kind=Kind(0.d0)), INTENT(OUT) :: Ratiotot
 
-        Type   (Fields)   ::  nsigma_new
         Complex (Kind=Kind(0.d0)) :: Ratio_fl(N_FL), Z1
-        Integer ::  i, m, nf, nf_eff, Op_dim, op_dim_nf
+        Integer ::  i, m, nf, nf_eff, Op_dim, op_dim_nf, t_new
         Complex (Kind=Kind(0.d0)) :: Z, D_Mat, myexp, s1, s2, g_loc
-        Complex (Kind=Kind(0.d0)), Dimension(:, :), Allocatable :: Mat
 
-        Call nsigma_new%make(1,1)
 
         op_dim=Op_V(n_op,Calc_FL_map(1))%N_non_zero
         Do nf_eff = 2,N_FL_eff
@@ -270,7 +271,10 @@ module upgrade_mod
         Enddo
 
         if (op_dim > 0) then
-           Allocate ( Mat(Op_dim,Op_Dim) )
+           if (allocated(std_Mat)) then
+              if (size(std_Mat,1) /= op_dim) deallocate(std_Mat)
+           endif
+           if (.not. allocated(std_Mat)) Allocate ( std_Mat(Op_dim,Op_Dim) )
            if (allocated(std_Delta)) then
               if (size(std_Delta,1) < op_dim .or. size(std_Delta,2) < N_FL_eff) deallocate(std_Delta)
            endif
@@ -279,37 +283,36 @@ module upgrade_mod
 
         ! Compute the ratio
         nf = 1
-        nsigma_new%f(1,1)  = Hs_new
-        nsigma_new%t(1)    = Op_V(n_op,nf)%Type
+        t_new = Op_V(n_op,nf)%Type   ! the type of the proposed field: Phi and Gama of Hs_new without a Fields object
         Do nf_eff = 1,N_FL_eff
            nf=Calc_Fl_map(nf_eff)
            g_loc = Op_V(n_op,nf)%g
            if (op_v(n_op,nf)%get_g_t_alloc()) g_loc = Op_V(n_op,nf)%g_t(nt)
-           Z1 = g_loc * ( nsigma_new%Phi(1,1) -  nsigma%Phi(n_op,nt) )
+           Z1 = g_loc * ( Field_Phi(t_new,Hs_new) -  nsigma%Phi(n_op,nt) )
            op_dim_nf = Op_V(n_op,nf)%N_non_zero
            Do m = 1,op_dim_nf
               myexp = exp( Z1* Op_V(n_op,nf)%E(m) )
               Z = myexp - 1.d0
               std_Delta(m,nf_eff) = Z
               do i = 1,op_dim_nf
-                 Mat(i,m) = - Z * GR( Op_V(n_op,nf)%P(i), Op_V(n_op,nf)%P(m),nf )
+                 std_Mat(i,m) = - Z * GR( Op_V(n_op,nf)%P(i), Op_V(n_op,nf)%P(m),nf )
               Enddo
-              Mat(m,m) = myexp + Mat(m,m)
+              std_Mat(m,m) = myexp + std_Mat(m,m)
            Enddo
            If (op_dim_nf == 0 ) then
               D_mat = 1.0d0
            elseIf (op_dim_nf == 1 ) then
-              D_mat = Mat(1,1)
+              D_mat = std_Mat(1,1)
            elseif (op_dim_nf == 2 ) then
-              s1 = Mat(1,1)*Mat(2,2)
-              s2 = Mat(2,1)*Mat(1,2)
+              s1 = std_Mat(1,1)*std_Mat(2,2)
+              s2 = std_Mat(2,1)*std_Mat(1,2)
               If (Abs(s1) > Abs(s2)) then
                 D_mat = s1*(1.D0 - s2/s1)
               else
                 D_mat = s2*(s1/s2 - 1.D0)
               Endif
            else
-              D_mat = Det(Mat,op_dim_nf)
+              D_mat = Det(std_Mat,op_dim_nf)
            endif
            Ratio_fl(nf) =  D_Mat * exp( Z1*Op_V(n_op,nf)%alpha )
         Enddo
@@ -319,11 +322,9 @@ module upgrade_mod
 
         Ratiotot = Product(Ratio_fl)
         nf = 1
-        Ratiotot = (Ratiotot**dble(N_SUN)) * nsigma_new%Gama(1,1)/nsigma%Gama(n_op,nt)
+        Ratiotot = (Ratiotot**dble(N_SUN)) * Field_Gama(t_new,Hs_new)/nsigma%Gama(n_op,nt)
         Ratiotot = Ratiotot * Prev_Ratiotot
 
-        if (op_dim > 0) deallocate ( Mat )
-        Call nsigma_new%clear()
       end Subroutine Std_ratio
 
 !--------------------------------------------------------------------
@@ -352,9 +353,6 @@ module upgrade_mod
 
         Integer ::  i, k, m, nf, nf_eff, Op_dim, op_dim_nf
         Complex (Kind=Kind(0.d0)) :: Z, alpha, beta
-        Complex (Kind=Kind(0.d0)), Dimension(:, :), Allocatable :: u, v
-        Complex (Kind=Kind(0.d0)), Dimension(:, :), Allocatable :: y_v, xp_v
-        Complex (Kind=Kind(0.d0)), Dimension(:, :), Allocatable :: x_v
         Complex (Kind=Kind(0.D0)), Dimension(:, :), Allocatable :: Zarr, grarr
         Complex (Kind=Kind(0.D0)), Dimension(:), Allocatable :: sxv, syu
 
@@ -365,10 +363,17 @@ module upgrade_mod
            if (op_dim<Op_V(n_op,nf)%N_non_zero) op_dim=Op_V(n_op,nf)%N_non_zero
         Enddo
         if (op_dim > 0) then
-           Allocate ( u(Ndim,Op_dim), v(Ndim,Op_dim) )
-           Allocate ( y_v(Ndim,Op_dim), xp_v(Ndim,Op_dim), x_v(Ndim,Op_dim) )
+           if (allocated(std_u)) then
+              if (size(std_u,1) /= Ndim .or. size(std_u,2) /= Op_dim) deallocate ( std_u, std_v, std_y_v, std_xp_v, std_x_v )
+           endif
+           if (.not. allocated(std_u)) then
+              Allocate ( std_u(Ndim,Op_dim), std_v(Ndim,Op_dim) )
+              Allocate ( std_y_v(Ndim,Op_dim), std_xp_v(Ndim,Op_dim), std_x_v(Ndim,Op_dim) )
+           endif
         endif
 
+        if (op_dim > 0) then
+        associate (u => std_u, v => std_v, y_v => std_y_v, xp_v => std_xp_v, x_v => std_x_v)
         Do nf_eff = 1,N_FL_eff
            nf=Calc_Fl_map(nf_eff)
            ! Setup u(i,k), v(k,i)
@@ -426,11 +431,12 @@ module upgrade_mod
              ENDIF
            endif
         enddo
+        end associate
+        endif
 
         ! Flip the spin
         nsigma%f(n_op,nt) = Hs_new
 
-        if (op_dim > 0) deallocate ( u, v, y_v, xp_v, x_v )
       end Subroutine Std_accept
 
 !--------------------------------------------------------------------
