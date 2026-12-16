@@ -464,6 +464,22 @@ else()
   set_tests_properties(walker-group-stop PROPERTIES PASS_REGULAR_EXPRESSION "group_fields_mod\\.F90 \\("
     FAIL_REGULAR_EXPRESSION "NOT STOPPED")
 
+  # Checkerboard hopping: the multiplications of Hop_mod (Hop_mod_mmthr, _mmthr_m1, _mmthl, _mmthl_m1, _mmthlc, Hop_mod_Symm,
+  # Propagate_slice_host) bit for bit against the elements applied one by one with explicit 2 x 2 arithmetic; flavours whose
+  # elements are all real two-site bonds (one call for all bonds) and flavours with another element (one call per element).
+  # The controls turn the order of the elements or apply the skipped ones on the reference side: every check must see it
+  add_executable(84-hop-checkerboard 84-hop-checkerboard.F90)
+  target_compile_options(84-hop-checkerboard PRIVATE ${FLAG_LIST})
+  target_include_directories(84-hop-checkerboard PRIVATE "${PROG_DIR}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+  target_link_libraries(84-hop-checkerboard ${prog_objects} ${LIB_LIST})
+  foreach(case plain order skip)
+    add_test(NAME 84-hop-checkerboard-${case} COMMAND 84-hop-checkerboard ${case})   # no MPI call (as 74)
+    set_tests_properties(84-hop-checkerboard-${case} PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=1" TIMEOUT 60)
+  endforeach()
+  set_tests_properties(84-hop-checkerboard-plain PROPERTIES PASS_REGULAR_EXPRESSION "PASS: 84-hop-checkerboard")
+  set_tests_properties(84-hop-checkerboard-order 84-hop-checkerboard-skip PROPERTIES WILL_FAIL TRUE)
+
   # Ticket #99 of spec #82: Propagate_slice, Wrapgr_PlaceGR, WRAPGRUP / WRAPGRDO against a dense reference, with and without
   # checkerboard; the control cases plant a wrong vertex order, checkerboard order or sign on the dense side and must be detected
   add_executable(71-wrap-dense 71-wrap-dense.F90)
