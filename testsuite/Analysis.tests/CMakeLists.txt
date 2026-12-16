@@ -7,8 +7,8 @@ add_executable(2-tau-integral 2-tau-integral.F90)
 add_executable(3-skip-rebin-fail 3-skip-rebin-fail.F90)
 add_executable(4-tau-suscep-errors 4-tau-suscep-errors.F90)
 add_executable(5-eq-ezone-errors 5-eq-ezone-errors.F90)
-set(ana_objs ${CMAKE_CURRENT_SOURCE_DIR}/../../Analysis/ana_mod.o ${CMAKE_CURRENT_SOURCE_DIR}/../../Analysis/errors_mod.o
-  ${CMAKE_CURRENT_SOURCE_DIR}/../../Analysis/Predefined_Latt_mod.o)
+set(ana_objs ${ALF_ANA_OBJ_DIR}/ana_mod.o ${ALF_ANA_OBJ_DIR}/errors_mod.o
+  ${ALF_ANA_OBJ_DIR}/Predefined_Latt_mod.o)
 
 set(analysistests 1-maxent-kernel-overflow 2-tau-integral 3-skip-rebin-fail 4-tau-suscep-errors 5-eq-ezone-errors)
 
@@ -17,13 +17,13 @@ foreach(iter ${analysistests})
     target_compile_options(${iter} PRIVATE ${iflag})
   endforeach(iflag)
   if(${iter} STREQUAL "1-maxent-kernel-overflow")
-    target_link_libraries(${iter} ${CMAKE_CURRENT_SOURCE_DIR}/../../Analysis/maxent_wrapper_mod.o)
+    target_link_libraries(${iter} ${ALF_ANA_OBJ_DIR}/maxent_wrapper_mod.o)
   else()
     target_link_libraries(${iter} ${ana_objs})
   endif()
   target_link_libraries(${iter} ${LIB_LIST})
-  target_include_directories(${iter} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../Analysis/)
-  target_include_directories(${iter} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules/)
+  target_include_directories(${iter} PRIVATE ${ALF_ANA_MOD_DIR})
+  target_include_directories(${iter} PRIVATE ${ALF_LIB_MOD_DIR})
 endforeach(iter)
 
 enable_testing()

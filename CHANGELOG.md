@@ -18,6 +18,7 @@ Branch `cm/dev/root-cleanup` (root cleanup; HDF5 and license files: separate ent
 | `ROADMAP.md`, `BRAINSTORMING.md` | `docs/archive/` (upstream roadmap, archived) |
 | `check_libs.f90`, `get_compiler_version.F90` | `config/` (compiled by `configure.sh`) |
 | `Prog/ALF.out`, `Analysis/*.out` (programs) | built into `build/bin/` (not tracked); `Prog/ALF.out` and `Analysis/<name>.out` are links to them, so old paths still work |
+| objects, `.mod` files, archives and generated headers in `Prog/`, `Analysis/`, `Libraries/Modules/`, `Libraries/libqrref/` | `build/obj/`, `build/mod/`, `build/lib/` (`modules_90.a`, `libqrref.a`, `libfakeintel.so`), `build/gen/` (luisthremer/ALF#304); source `configure.sh` again before `make` (new `ALF_MODDIR_FLAG`, `ALF_INC`, `ALF_LIB`); the first `make` removes the old ones: every `*.o`, `*.mod`, `*.smod` file, the old archives and the generated headers and parameter readers in these four folders and `Prog/Hamiltonians/` (keep no file of your own with such a name there). A changed parameter block of a model now reaches its reader with the next `make` |
 | `Mathematica/` | `tools/Mathematica/` |
 | `doxygen/Doxyfile` | `tools/doxygen/Doxyfile`; output in `build/doxygen/html` (was `doxygen/html`) |
 | `manager_tools/` | removed: the owner's `IDEAS.md` and `QUESTIONS.md` are in `docs/archive/manager/`; the network-graph tool and `sync.sh` are gone |

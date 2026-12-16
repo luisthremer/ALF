@@ -22,7 +22,7 @@ foreach(iter ${matmodtests})
     target_compile_options(${iter} PRIVATE ${iflag})
  endforeach(iflag)
  target_link_libraries(${iter} ${LIB_LIST})
- target_include_directories(${iter} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules/)
+ target_include_directories(${iter} PRIVATE ${ALF_LIB_MOD_DIR})
 endforeach(iter)
 
 enable_testing()

@@ -49,6 +49,12 @@ if __name__ == '__main__':
              '"Hamiltonians.list.d" and write '
              'Subroutines read_parameters() and write_parameters_hdf5().'
         )
+    parser.add_argument(
+        '--out_dir', default=None,
+        help='Folder of the generated files (the Makefile: build/gen). Without it, '
+             'the two headers are written to the current folder and each '
+             '"Hamiltonian_<name>_read_write_parameters.F90" next to its model.'
+        )
     args = parser.parse_args()
 
     if args.test_file is not None:
@@ -76,7 +82,7 @@ if __name__ == '__main__':
                 end subroutine Ham_Alloc_{ham_name}
             '''
         hamiltonians_interface_str = f'''{hamiltonians_interface_str}\nend interface'''
-        with open('Hamiltonians_interface.h', 'w', encoding='UTF-8') as f:
+        with open(os.path.join(args.out_dir or '.', 'Hamiltonians_interface.h'), 'w', encoding='UTF-8') as f:
             f.write(hamiltonians_interface_str)
 
     if args.create_hamiltonians_case:
@@ -85,7 +91,7 @@ if __name__ == '__main__':
             hamiltonians_case_str = f'''{hamiltonians_case_str}
                 Case ('{ham_name.upper()}')
                     call Ham_Alloc_{ham_name}'''
-        with open('Hamiltonians_case.h', 'w', encoding='UTF-8') as f:
+        with open(os.path.join(args.out_dir or '.', 'Hamiltonians_case.h'), 'w', encoding='UTF-8') as f:
             f.write(hamiltonians_case_str)
 
     if args.create_read_write_par:
@@ -96,5 +102,13 @@ if __name__ == '__main__':
                 os.path.dirname(ham_file),
                 'Hamiltonian_{}_read_write_parameters.F90'.format(ham_name)
                 )
+            if args.out_dir is not None:
+                # a file left next to the model by an older build would be included instead of the new one
+                # (the preprocessor looks in the folder of the including file first)
+                try:
+                    os.remove(filename)
+                except FileNotFoundError:   # none there, or the Makefile removed it at the same moment
+                    pass
+                filename = os.path.join(args.out_dir, os.path.basename(filename))
             print('filenames:', ham_file, filename)
             create_read_write_par(filename, parameters, ham_name)

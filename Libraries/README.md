@@ -13,8 +13,8 @@ Dependency direction: `common` <- `linalg` <- `accelerate` <- simulation (`Prog/
 | `lattice/` | lattice generation and its C interface |
 | `linalg/` | `la_*` interface with host implementation, matrix type, small linear-algebra wrappers, reference QR |
 | `accelerate/` | the interface module `accelerate_mod` and dispatchers (`Accel_init`, `Accel_dispatch`); `slots/`: one module per algorithm step the hardware is reached through; `device_memory_mod`: the owner of the device memory and its counted synchronisation points; `config/`: acceleration settings, the acceleration file, the debug namelist and their start-up checks; `backends/<technology>/`: the backends, the only place for vendor files |
-| `Modules/` | the build: `Makefile`, `modules_90.a`, `.mod` files, `libalfsb.so`, `libfakeintel.so` |
-| `libqrref/` | the build of `libqrref.a` (sources are in `linalg/qrref/`) |
+| `Modules/` | the `Makefile` of `modules_90.a`, `libalfsb.so`, `libfakeintel.so` (written to `build/lib/`; objects to `build/obj/lib/`, `.mod` files to `build/mod/lib/`) |
+| `libqrref/` | the `Makefile` of `libqrref.a` (sources are in `linalg/qrref/`; written to `build/lib/`) |
 
-The build finds a source in any sub-folder (file names are unique; objects, `.mod` files and archives stay flat in
-`Modules/` and `libqrref/`). Not here: `Mat_subroutines_mod.F90` (operator matrix routines) is in `Prog/model/`.
+The build finds a source in any sub-folder (file names are unique). Objects, `.mod` files and archives go to `build/`,
+nothing into `Libraries/`. Not here: `Mat_subroutines_mod.F90` (operator matrix routines) is in `Prog/model/`.

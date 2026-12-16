@@ -20,10 +20,35 @@ endif()
 if(DEFINED ENV{ALF_LIB})
   alf_flag_list(LIB_LIST "$ENV{ALF_LIB}" LINK)
 else()
-  set(LIB_LIST ${CMAKE_CURRENT_SOURCE_DIR}/../Libraries/Modules/modules_90.a -llapack -lblas ${CMAKE_CURRENT_SOURCE_DIR}/../Libraries/libqrref/libqrref.a)
+  set(LIB_LIST ${CMAKE_CURRENT_SOURCE_DIR}/../build/lib/modules_90.a -llapack -lblas ${CMAKE_CURRENT_SOURCE_DIR}/../build/lib/libqrref.a)
 endif()
 #message(${FLAG_LIST})
 #message(${LIB_LIST})
+
+# Build output of the Makefiles (issue #304): where the tests find the objects and module files of Prog/, Libraries/ and
+# Analysis/. Every test names these variables, never the folders themselves.
+get_filename_component(ALF_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/.." ABSOLUTE)
+set(ALF_PROG_OBJ_DIR "${ALF_ROOT}/build/obj/prog")
+set(ALF_PROG_MOD_DIR "${ALF_ROOT}/build/mod/prog")
+set(ALF_LIB_MOD_DIR "${ALF_ROOT}/build/mod/lib")
+set(ALF_ANA_OBJ_DIR "${ALF_ROOT}/build/obj/analysis")
+set(ALF_ANA_MOD_DIR "${ALF_ROOT}/build/mod/analysis")
+# ALF_PROG_OBJECTS: every Prog object except main.o, from the object list (OBJS) of the dependency file that Prog/Makefile
+# generates, so registered Hamiltonians and the GPU sources are included. Empty before `make all`.
+set(ALF_PROG_DEPS_FILE "${ALF_PROG_OBJ_DIR}/.deps.mk")
+set(ALF_PROG_OBJECTS)
+if(EXISTS "${ALF_PROG_DEPS_FILE}")
+  file(READ "${ALF_PROG_DEPS_FILE}" alf_deps)
+  # object names may carry the make variable of the object folder
+  string(REPLACE "$(OBJDIR)/" "" alf_deps "${alf_deps}")
+  string(FIND "${alf_deps}" "\n\n" alf_objects_end)
+  string(SUBSTRING "${alf_deps}" 0 ${alf_objects_end} alf_object_list)
+  string(REGEX MATCHALL "[A-Za-z0-9_./+-]+\\.o" alf_objects "${alf_object_list}")
+  list(REMOVE_ITEM alf_objects main.o)
+  foreach(alf_object ${alf_objects})
+    list(APPEND ALF_PROG_OBJECTS "${ALF_PROG_OBJ_DIR}/${alf_object}")
+  endforeach()
+endif()
 
 Project(matmod.tests C Fortran)
 

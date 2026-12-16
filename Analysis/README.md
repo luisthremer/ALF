@@ -5,7 +5,8 @@ Post-processing programs and their modules (ticket #7 of spec #2). Depends only 
 module `Predefined_Latt_mod.F90` of `Prog/model/`, which the `Makefile` compiles itself). No GPU code is needed: the
 programs build with a non-GPU configure line.
 
-Sources sit in sub-folders; the `Makefile` finds them through `VPATH`. Objects and `.mod` files stay in this folder. The programs
+Sources sit in sub-folders; the `Makefile` finds them through `VPATH`. Objects go to `build/obj/analysis/`, `.mod` files to
+`build/mod/analysis/` (nothing of the build is written here except the program links). The programs
 (`ana.out`, `cov_*.out`, `Max_SAC.out`, ...) are linked into `build/bin/`; each `Analysis/<name>.out` is a symbolic link to it, so job
 scripts, tests, pyALF and the documentation are unchanged.
 

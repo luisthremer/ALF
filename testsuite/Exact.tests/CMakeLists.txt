@@ -1,6 +1,6 @@
 # T15: exact-numerics tests (ALF_EXACT_TESTS, serial non-HDF5 build; see testsuite/CMakeLists.txt).
 # Python tests (stdlib only) run the plain ALF.out of the build against references that are hard-coded in the test files; the Fortran tests link
-# the Prog objects like 44-Hubbard-pot-weights (object list from Prog/.deps.mk).  Every test has a negative control (a test that must detect a
+# the Prog objects like 44-Hubbard-pot-weights (ALF_PROG_OBJECTS of testsuite/CMakeLists.txt).  Every test has a negative control (a test that must detect a
 # wrong reference or a wrong configuration).
 set(PROG_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../Prog")
 set(START_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../Scripts_and_Parameters_files/Start")
@@ -102,19 +102,11 @@ add_test(NAME exact-mala-control-bias
 set_tests_properties(${mala_tests} PROPERTIES ENVIRONMENT "${test_env}" TIMEOUT 900)
 
 # Fortran: links all Prog objects except main.o
-file(READ "${PROG_DIR}/.deps.mk" dependencies)
-string(FIND "${dependencies}" "\n\n" objects_end)
-string(SUBSTRING "${dependencies}" 0 ${objects_end} object_list)
-string(REGEX MATCHALL "[A-Za-z0-9_./+-]+\\.o" objects "${object_list}")
-list(REMOVE_ITEM objects main.o)
-set(prog_objects)
-foreach(object ${objects})
-  list(APPEND prog_objects "${PROG_DIR}/${object}")
-endforeach()
+set(prog_objects ${ALF_PROG_OBJECTS})   # all Prog objects except main.o (testsuite/CMakeLists.txt)
 foreach(prog exact-fixed-config exact-global-move exact-z2-matter-s0)
   add_executable(${prog} ${prog}.F90)
   target_compile_options(${prog} PRIVATE ${FLAG_LIST})
-  target_include_directories(${prog} PRIVATE "${PROG_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+  target_include_directories(${prog} PRIVATE ${ALF_PROG_MOD_DIR} ${ALF_LIB_MOD_DIR})
   target_link_libraries(${prog} ${prog_objects} ${LIB_LIST})
 endforeach()
 file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/fixed-config" "${CMAKE_CURRENT_BINARY_DIR}/global-move/Temp_0" "${CMAKE_CURRENT_BINARY_DIR}/global-move-control/Temp_0")

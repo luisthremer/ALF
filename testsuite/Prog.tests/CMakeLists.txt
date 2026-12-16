@@ -50,36 +50,36 @@ set(progtests ${operatorparts} ${cgr1tests} ${cgr2_1tests} ${cgr2_2tests} ${udvs
 
 
 foreach(iter ${operatorparts})
-target_link_libraries(${iter} ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/Operator_mod.o ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/Mat_subroutines_mod.o ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/Fields_mod.o ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/program_variant_mod.o)
+target_link_libraries(${iter} ${ALF_PROG_OBJ_DIR}/Operator_mod.o ${ALF_PROG_OBJ_DIR}/Mat_subroutines_mod.o ${ALF_PROG_OBJ_DIR}/Fields_mod.o ${ALF_PROG_OBJ_DIR}/program_variant_mod.o)
 endforeach(iter)
 
 foreach(iter ${cgr2_2tests})
-target_link_libraries(${iter} ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/control_mod.o ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/program_variant_mod.o)
-target_link_libraries(${iter} ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/cgr2_2_mod.o)
-target_link_libraries(${iter} ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/UDV_WRAP_mod.o)
-target_link_libraries(${iter} ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/QDRP_decompose_mod.o)
-target_link_libraries(${iter} ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/udv_state_mod.o)
+target_link_libraries(${iter} ${ALF_PROG_OBJ_DIR}/control_mod.o ${ALF_PROG_OBJ_DIR}/program_variant_mod.o)
+target_link_libraries(${iter} ${ALF_PROG_OBJ_DIR}/cgr2_2_mod.o)
+target_link_libraries(${iter} ${ALF_PROG_OBJ_DIR}/UDV_WRAP_mod.o)
+target_link_libraries(${iter} ${ALF_PROG_OBJ_DIR}/QDRP_decompose_mod.o)
+target_link_libraries(${iter} ${ALF_PROG_OBJ_DIR}/udv_state_mod.o)
 endforeach(iter)
 
 #foreach(iter ${cgr2_1tests})
-#target_link_libraries(${iter} ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/cgr2_1.o)
-#target_link_libraries(${iter} ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/UDV_WRAP.o)
-#target_link_libraries(${iter} ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/cgr1.o)
+#target_link_libraries(${iter} ${ALF_PROG_OBJ_DIR}/cgr2_1.o)
+#target_link_libraries(${iter} ${ALF_PROG_OBJ_DIR}/UDV_WRAP.o)
+#target_link_libraries(${iter} ${ALF_PROG_OBJ_DIR}/cgr1.o)
 #endforeach(iter)
 
 foreach(iter ${cgr1tests})
-target_link_libraries(${iter} ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/cgr1_mod.o)
-target_link_libraries(${iter} ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/control_mod.o ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/program_variant_mod.o)
-target_link_libraries(${iter} ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/UDV_WRAP_mod.o)
-target_link_libraries(${iter} ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/QDRP_decompose_mod.o)
-target_link_libraries(${iter} ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/udv_state_mod.o)
+target_link_libraries(${iter} ${ALF_PROG_OBJ_DIR}/cgr1_mod.o)
+target_link_libraries(${iter} ${ALF_PROG_OBJ_DIR}/control_mod.o ${ALF_PROG_OBJ_DIR}/program_variant_mod.o)
+target_link_libraries(${iter} ${ALF_PROG_OBJ_DIR}/UDV_WRAP_mod.o)
+target_link_libraries(${iter} ${ALF_PROG_OBJ_DIR}/QDRP_decompose_mod.o)
+target_link_libraries(${iter} ${ALF_PROG_OBJ_DIR}/udv_state_mod.o)
 endforeach(iter)
 
 foreach(iter ${udvstatetests})
-target_link_libraries(${iter} ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/control_mod.o ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/program_variant_mod.o)
-target_link_libraries(${iter} ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/UDV_WRAP_mod.o)
-target_link_libraries(${iter} ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/udv_state_mod.o)
-target_link_libraries(${iter} ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/QDRP_decompose_mod.o)
+target_link_libraries(${iter} ${ALF_PROG_OBJ_DIR}/control_mod.o ${ALF_PROG_OBJ_DIR}/program_variant_mod.o)
+target_link_libraries(${iter} ${ALF_PROG_OBJ_DIR}/UDV_WRAP_mod.o)
+target_link_libraries(${iter} ${ALF_PROG_OBJ_DIR}/udv_state_mod.o)
+target_link_libraries(${iter} ${ALF_PROG_OBJ_DIR}/QDRP_decompose_mod.o)
 endforeach(iter)
 
 
@@ -87,14 +87,14 @@ foreach(iter ${progtests})
   foreach(iflag ${FLAG_LIST})
     target_compile_options(${iter} PRIVATE ${iflag})
   endforeach(iflag)
-  target_include_directories(${iter} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/)
-  target_include_directories(${iter} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules/)
+  target_include_directories(${iter} PRIVATE ${ALF_PROG_MOD_DIR})
+  target_include_directories(${iter} PRIVATE ${ALF_LIB_MOD_DIR})
   target_link_libraries(${iter} ${LIB_LIST})
 endforeach(iter)
 
 
-target_include_directories(26-Test-Polymorphic-Fortran PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/)
-target_link_libraries(26-Test-Polymorphic-Fortran ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/OpTTypes_mod.o ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/DynamicMatrixArray_mod.o ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/ContainerElementBase_mod.o)
+target_include_directories(26-Test-Polymorphic-Fortran PRIVATE ${ALF_PROG_MOD_DIR})
+target_link_libraries(26-Test-Polymorphic-Fortran ${ALF_PROG_OBJ_DIR}/OpTTypes_mod.o ${ALF_PROG_OBJ_DIR}/DynamicMatrixArray_mod.o ${ALF_PROG_OBJ_DIR}/ContainerElementBase_mod.o)
 foreach(iflag ${FLAG_LIST})
   target_compile_options(26-Test-Polymorphic-Fortran PRIVATE ${iflag})
 endforeach(iflag)
@@ -152,7 +152,7 @@ add_test(54-qdrp-prepivot 54-qdrp-prepivot)
 # default parameters, one ctest per model in Prog/Hamiltonians.list (and
 # Prog/Hamiltonians.list.d/*), so newly registered models are covered
 # automatically. The executable links all Prog objects except main.o (object
-# list from Prog/.deps.mk, as in MALA.tests). Each model runs in its own
+# list ALF_PROG_OBJECTS, as in MALA.tests). Each model runs in its own
 # directory because Ham_set reads ./parameters and writes ./info. With
 # TEMPERING the parameters are read from Temp_<n>/, so the test is only
 # built without it.
@@ -184,19 +184,11 @@ else()
       set(ham_src_${ham_name} "${PROG_DIR}/${ham_src}")
     endif()
   endforeach()
-  file(READ "${PROG_DIR}/.deps.mk" dependencies)
-  string(FIND "${dependencies}" "\n\n" objects_end)
-  string(SUBSTRING "${dependencies}" 0 ${objects_end} object_list)
-  string(REGEX MATCHALL "[A-Za-z0-9_./+-]+\\.o" objects "${object_list}")
-  list(REMOVE_ITEM objects main.o)
-  set(prog_objects)
-  foreach(object ${objects})
-    list(APPEND prog_objects "${PROG_DIR}/${object}")
-  endforeach()
+  set(prog_objects ${ALF_PROG_OBJECTS})   # all Prog objects except main.o (testsuite/CMakeLists.txt)
   add_executable(36-Ham-smoke 36-Ham-smoke.F90)
   target_compile_options(36-Ham-smoke PRIVATE ${FLAG_LIST})
-  target_include_directories(36-Ham-smoke PRIVATE "${PROG_DIR}"
-    "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+  target_include_directories(36-Ham-smoke PRIVATE ${ALF_PROG_MOD_DIR}
+    ${ALF_LIB_MOD_DIR})
   target_link_libraries(36-Ham-smoke ${prog_objects} ${LIB_LIST})
   foreach(ham_name ${ham_names})
     set(run_dir "${CMAKE_CURRENT_BINARY_DIR}/36-Ham-smoke.${ham_name}")
@@ -217,8 +209,8 @@ else()
   # the expected value and must be detected
   add_executable(78-global-nfeff 78-global-nfeff.F90)
   target_compile_options(78-global-nfeff PRIVATE ${FLAG_LIST})
-  target_include_directories(78-global-nfeff PRIVATE "${PROG_DIR}"
-    "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+  target_include_directories(78-global-nfeff PRIVATE ${ALF_PROG_MOD_DIR}
+    ${ALF_LIB_MOD_DIR})
   target_link_libraries(78-global-nfeff ${prog_objects} ${LIB_LIST})
   foreach(case nominal control)
     set(run_dir "${CMAKE_CURRENT_BINARY_DIR}/78-global-nfeff.${case}")
@@ -244,8 +236,8 @@ else()
   if(NOT "${FLAG_LIST}" MATCHES "-DHDF5")
   add_executable(80-confout-atomic 80-confout-atomic.F90)
   target_compile_options(80-confout-atomic PRIVATE ${FLAG_LIST})
-  target_include_directories(80-confout-atomic PRIVATE "${PROG_DIR}"
-    "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+  target_include_directories(80-confout-atomic PRIVATE ${ALF_PROG_MOD_DIR}
+    ${ALF_LIB_MOD_DIR})
   target_link_libraries(80-confout-atomic ${prog_objects} ${LIB_LIST})
   foreach(case nominal control)
     set(run_dir "${CMAKE_CURRENT_BINARY_DIR}/80-confout-atomic.${case}")
@@ -271,8 +263,8 @@ else()
   if("${FLAG_LIST}" MATCHES "-DHDF5")
     add_executable(81-confout-h5-atomic 81-confout-h5-atomic.F90)
     target_compile_options(81-confout-h5-atomic PRIVATE ${FLAG_LIST})
-    target_include_directories(81-confout-h5-atomic PRIVATE "${PROG_DIR}"
-      "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+    target_include_directories(81-confout-h5-atomic PRIVATE ${ALF_PROG_MOD_DIR}
+      ${ALF_LIB_MOD_DIR})
     target_link_libraries(81-confout-h5-atomic ${prog_objects} ${LIB_LIST})
     foreach(case nominal control)
       set(run_dir "${CMAKE_CURRENT_BINARY_DIR}/81-confout-h5-atomic.${case}")
@@ -317,8 +309,8 @@ else()
   # Probe of the declaration S0_slice_local against the model's S0 (ADR 0010), one ctest per model.
   add_executable(70-S0-slice-local 70-S0-slice-local.F90)
   target_compile_options(70-S0-slice-local PRIVATE ${FLAG_LIST})
-  target_include_directories(70-S0-slice-local PRIVATE "${PROG_DIR}"
-    "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+  target_include_directories(70-S0-slice-local PRIVATE ${ALF_PROG_MOD_DIR}
+    ${ALF_LIB_MOD_DIR})
   target_link_libraries(70-S0-slice-local ${prog_objects} ${LIB_LIST})
   foreach(ham_name ${ham_names})
     # own_S0: the model binds its own S0 (its probe must then see S0 ratios different from 1)
@@ -345,8 +337,8 @@ else()
   # Unit test for qmc_walker_mod (walker layout, allocation, deallocation).
   add_executable(40-walker 40-walker.F90)
   target_compile_options(40-walker PRIVATE ${FLAG_LIST})
-  target_include_directories(40-walker PRIVATE "${PROG_DIR}"
-    "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+  target_include_directories(40-walker PRIVATE ${ALF_PROG_MOD_DIR}
+    ${ALF_LIB_MOD_DIR})
   target_link_libraries(40-walker ${prog_objects} ${LIB_LIST})
   if("${FLAG_LIST}" MATCHES "-DMPI")
     add_test(NAME 40-walker
@@ -358,8 +350,8 @@ else()
   # Control_Check_Phase must abort on a NaN phase (KNOWN_ISSUES.md, determinant phase underflow).
   add_executable(41-check-phase-fail 41-check-phase-fail.F90)
   target_compile_options(41-check-phase-fail PRIVATE ${FLAG_LIST})
-  target_include_directories(41-check-phase-fail PRIVATE "${PROG_DIR}"
-    "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+  target_include_directories(41-check-phase-fail PRIVATE ${ALF_PROG_MOD_DIR}
+    ${ALF_LIB_MOD_DIR})
   target_link_libraries(41-check-phase-fail ${prog_objects} ${LIB_LIST})
   if("${FLAG_LIST}" MATCHES "-DMPI")
     add_test(NAME 41-check-phase-fail
@@ -374,8 +366,8 @@ else()
   # Ticket #13 of spec ALF#2: the eight lattice routines of Predefined_Obs keep their values and sign counting
   add_executable(67-predefined-obs-lattice 67-predefined-obs-lattice.F90)
   target_compile_options(67-predefined-obs-lattice PRIVATE ${FLAG_LIST})
-  target_include_directories(67-predefined-obs-lattice PRIVATE "${PROG_DIR}"
-    "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+  target_include_directories(67-predefined-obs-lattice PRIVATE ${ALF_PROG_MOD_DIR}
+    ${ALF_LIB_MOD_DIR})
   target_link_libraries(67-predefined-obs-lattice ${prog_objects} ${LIB_LIST})
   add_test(NAME 67-predefined-obs-lattice COMMAND 67-predefined-obs-lattice)
   set_tests_properties(67-predefined-obs-lattice PROPERTIES PASS_REGULAR_EXPRESSION "PASS: Predefined_Obs lattice routines")
@@ -383,8 +375,8 @@ else()
   # Ticket #113 (KNOWN_ISSUES PO1): one wrong SpinMz file name stops the run (eq and tau)
   add_executable(77-spinmz-filename 77-spinmz-filename.F90)
   target_compile_options(77-spinmz-filename PRIVATE ${FLAG_LIST})
-  target_include_directories(77-spinmz-filename PRIVATE "${PROG_DIR}"
-    "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+  target_include_directories(77-spinmz-filename PRIVATE ${ALF_PROG_MOD_DIR}
+    ${ALF_LIB_MOD_DIR})
   target_link_libraries(77-spinmz-filename ${prog_objects} ${LIB_LIST})
   foreach(mode eq tau)
     if("${FLAG_LIST}" MATCHES "-DMPI")
@@ -401,8 +393,8 @@ else()
   # Ticket #14 of spec ALF#2: entanglement replicas (Renyi entropy, mutual information); with MPI on 2 ranks
   add_executable(68-entanglement 68-entanglement.F90)
   target_compile_options(68-entanglement PRIVATE ${FLAG_LIST})
-  target_include_directories(68-entanglement PRIVATE "${PROG_DIR}"
-    "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+  target_include_directories(68-entanglement PRIVATE ${ALF_PROG_MOD_DIR}
+    ${ALF_LIB_MOD_DIR})
   target_link_libraries(68-entanglement ${prog_objects} ${LIB_LIST})
   if("${FLAG_LIST}" MATCHES "-DMPI")
     add_test(NAME 68-entanglement
@@ -416,8 +408,8 @@ else()
   # Ticket #27 of spec ALF#2: seam S3 of the slot measure (host variant through the slot = the code before the slot)
   add_executable(69-slot-measure 69-slot-measure.F90)
   target_compile_options(69-slot-measure PRIVATE ${FLAG_LIST})
-  target_include_directories(69-slot-measure PRIVATE "${PROG_DIR}"
-    "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+  target_include_directories(69-slot-measure PRIVATE ${ALF_PROG_MOD_DIR}
+    ${ALF_LIB_MOD_DIR})
   target_link_libraries(69-slot-measure ${prog_objects} ${LIB_LIST})
   foreach(case plain symm recon symm-recon)
     add_test(NAME slot-measure-${case} COMMAND 69-slot-measure ${case})   # no MPI call (as 67)
@@ -468,8 +460,8 @@ else()
   # checkerboard; the control cases plant a wrong vertex order, checkerboard order or sign on the dense side and must be detected
   add_executable(71-wrap-dense 71-wrap-dense.F90)
   target_compile_options(71-wrap-dense PRIVATE ${FLAG_LIST})
-  target_include_directories(71-wrap-dense PRIVATE "${PROG_DIR}"
-    "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+  target_include_directories(71-wrap-dense PRIVATE ${ALF_PROG_MOD_DIR}
+    ${ALF_LIB_MOD_DIR})
   target_link_libraries(71-wrap-dense ${prog_objects} ${LIB_LIST})
   foreach(case plain checkerboard plain:vorder plain:vsign checkerboard:vorder checkerboard:torder checkerboard:vsign)
     string(REPLACE ":" ";" case_args "${case}")
@@ -491,8 +483,8 @@ else()
   # (fixed fields, with and without checkerboard); the control cases plant a defect on the reference side and must be detected
   add_executable(74-tau-dense 74-tau-dense.F90)
   target_compile_options(74-tau-dense PRIVATE ${FLAG_LIST})
-  target_include_directories(74-tau-dense PRIVATE "${PROG_DIR}"
-    "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+  target_include_directories(74-tau-dense PRIVATE ${ALF_PROG_MOD_DIR}
+    ${ALF_LIB_MOD_DIR})
   target_link_libraries(74-tau-dense ${prog_objects} ${LIB_LIST})
   foreach(case free plain checkerboard free:tsign free:flux plain:vorder plain:vsign checkerboard:torder checkerboard:vsign)
     string(REPLACE ":" ";" case_args "${case}")
@@ -506,8 +498,8 @@ else()
   # against a direct sum with an own k grid, and a plane wave against a Kronecker delta; controls plant a defect on the reference
   add_executable(75-fourier-direct 75-fourier-direct.F90)
   target_compile_options(75-fourier-direct PRIVATE ${FLAG_LIST})
-  target_include_directories(75-fourier-direct PRIVATE "${PROG_DIR}"
-    "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+  target_include_directories(75-fourier-direct PRIVATE ${ALF_PROG_MOD_DIR}
+    ${ALF_LIB_MOD_DIR})
   target_link_libraries(75-fourier-direct ${prog_objects} ${LIB_LIST})
   foreach(case direct ksign norm)
     add_test(NAME 75-fourier-direct-${case} COMMAND 75-fourier-direct ${case})   # no MPI call (as 67)
@@ -518,8 +510,8 @@ else()
   # Ticket #107 (KNOWN_ISSUES M8): global tau proposals with T0_Proposal_ratio <= 1e-7 are skipped, as on master
   add_executable(76-global-tau-threshold 76-global-tau-threshold.F90)
   target_compile_options(76-global-tau-threshold PRIVATE ${FLAG_LIST})
-  target_include_directories(76-global-tau-threshold PRIVATE "${PROG_DIR}"
-    "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+  target_include_directories(76-global-tau-threshold PRIVATE ${ALF_PROG_MOD_DIR}
+    ${ALF_LIB_MOD_DIR})
   target_link_libraries(76-global-tau-threshold ${prog_objects} ${LIB_LIST})
   add_test(NAME 76-global-tau-threshold COMMAND 76-global-tau-threshold)   # no MPI call (as 67)
   set_tests_properties(76-global-tau-threshold PROPERTIES PASS_REGULAR_EXPRESSION "PASS: 76-global-tau-threshold"
@@ -528,8 +520,8 @@ else()
   # #175 (Obs_Latt0 normalisation overflow), #186 (NaN cluster size)
   add_executable(78-numerics-guards 78-numerics-guards.F90)
   target_compile_options(78-numerics-guards PRIVATE ${FLAG_LIST})
-  target_include_directories(78-numerics-guards PRIVATE "${PROG_DIR}"
-    "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+  target_include_directories(78-numerics-guards PRIVATE ${ALF_PROG_MOD_DIR}
+    ${ALF_LIB_MOD_DIR})
   target_link_libraries(78-numerics-guards ${prog_objects} ${LIB_LIST})
   add_test(NAME 78-numerics-guards COMMAND 78-numerics-guards)   # no MPI call (as 67)
   set_tests_properties(78-numerics-guards PROPERTIES PASS_REGULAR_EXPRESSION "PASS: 78-numerics-guards"
@@ -538,8 +530,8 @@ else()
   # Terminate_on_error flushes stdout/stderr before MPI_ABORT (KNOWN_ISSUES.md, CI1).
   add_executable(63-terminate-flush 63-terminate-flush.F90)
   target_compile_options(63-terminate-flush PRIVATE ${FLAG_LIST})
-  target_include_directories(63-terminate-flush PRIVATE "${PROG_DIR}"
-    "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+  target_include_directories(63-terminate-flush PRIVATE ${ALF_PROG_MOD_DIR}
+    ${ALF_LIB_MOD_DIR})
   target_link_libraries(63-terminate-flush ${prog_objects} ${LIB_LIST})
   if("${FLAG_LIST}" MATCHES "-DMPI")
     add_test(NAME 63-terminate-flush
@@ -556,8 +548,8 @@ else()
   if("${FLAG_LIST}" MATCHES "-DMPI")
     add_executable(79-shm-chunk-bounds 79-shm-chunk-bounds.F90)
     target_compile_options(79-shm-chunk-bounds PRIVATE ${FLAG_LIST})
-    target_include_directories(79-shm-chunk-bounds PRIVATE "${PROG_DIR}"
-      "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+    target_include_directories(79-shm-chunk-bounds PRIVATE ${ALF_PROG_MOD_DIR}
+      ${ALF_LIB_MOD_DIR})
     target_link_libraries(79-shm-chunk-bounds ${prog_objects} ${LIB_LIST})
     foreach(case fit real1d real2d real3d real4d cmplx1d cmplx2d cmplx3d cmplx4d)
       add_test(NAME 79-shm-chunk-bounds-${case}
@@ -577,8 +569,8 @@ else()
   # Beta or Theta is not a multiple of Dtau. Cases ok/warn must run through, the others must stop.
   add_executable(64-trotter-slices 64-trotter-slices.F90)
   target_compile_options(64-trotter-slices PRIVATE ${FLAG_LIST})
-  target_include_directories(64-trotter-slices PRIVATE "${PROG_DIR}"
-    "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+  target_include_directories(64-trotter-slices PRIVATE ${ALF_PROG_MOD_DIR}
+    ${ALF_LIB_MOD_DIR})
   target_link_libraries(64-trotter-slices ${prog_objects} ${LIB_LIST})
   foreach(case_msg "ok|slices = +50" "warn|Warning: Beta.*not a multiple of Dtau"
       "zero|Dtau must be > 0 and finite" "tiny|Beta/Dtau is too large" "theta|Theta/Dtau is too large" "big|Beta/Dtau is too large")
@@ -602,8 +594,8 @@ else()
   # Start-up checks outside QMC_runtime_var (KNOWN_ISSUES.md H4, M1, M3): each case must stop with its message.
   add_executable(43-prog-checks-fail 43-prog-checks-fail.F90)
   target_compile_options(43-prog-checks-fail PRIVATE ${FLAG_LIST})
-  target_include_directories(43-prog-checks-fail PRIVATE "${PROG_DIR}"
-    "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+  target_include_directories(43-prog-checks-fail PRIVATE ${ALF_PROG_MOD_DIR}
+    ${ALF_LIB_MOD_DIR})
   target_link_libraries(43-prog-checks-fail ${prog_objects} ${LIB_LIST})
   foreach(case_msg "field0|does not fit to type" "fieldnan|is NaN or Inf" "ltrot|Dtau must be > 0"
       "nwrap|Nwrap must be >= 1" "scale|Likely cause: extreme parameters")
@@ -632,8 +624,8 @@ else()
   # Pot_scal weights of the Hubbard bilayer lattices (KNOWN_ISSUES.md H7)
   add_executable(44-Hubbard-pot-weights 44-Hubbard-pot-weights.F90)
   target_compile_options(44-Hubbard-pot-weights PRIVATE ${FLAG_LIST})
-  target_include_directories(44-Hubbard-pot-weights PRIVATE "${PROG_DIR}"
-    "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+  target_include_directories(44-Hubbard-pot-weights PRIVATE ${ALF_PROG_MOD_DIR}
+    ${ALF_LIB_MOD_DIR})
   target_link_libraries(44-Hubbard-pot-weights ${prog_objects} ${LIB_LIST})
   foreach(lattice Bilayer_square Bilayer_honeycomb)
     set(run_dir "${CMAKE_CURRENT_BINARY_DIR}/44-Hubbard-pot-weights.${lattice}")
@@ -655,8 +647,8 @@ else()
   # field configuration) against the documented Hamiltonian; <case>-control plants a wrong coupling on the reference side
   add_executable(72-ham-weights 72-ham-weights.F90)
   target_compile_options(72-ham-weights PRIVATE ${FLAG_LIST})
-  target_include_directories(72-ham-weights PRIVATE "${PROG_DIR}"
-    "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+  target_include_directories(72-ham-weights PRIVATE ${ALF_PROG_MOD_DIR}
+    ${ALF_LIB_MOD_DIR})
   target_link_libraries(72-ham-weights ${prog_objects} ${LIB_LIST})
   foreach(case Hubbard Hubbard-mz Hubbard_Plain_Vanilla tV Kondo LRC Spin_Peierls Z2_Matter
           Hubbard:control Hubbard-mz:control Hubbard_Plain_Vanilla:control tV:control Kondo:control LRC:control
@@ -684,8 +676,8 @@ else()
   # precision guard after every scheme)
   add_executable(69-stab-dispatch 69-stab-dispatch.F90)
   target_compile_options(69-stab-dispatch PRIVATE ${FLAG_LIST})
-  target_include_directories(69-stab-dispatch PRIVATE "${PROG_DIR}"
-    "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+  target_include_directories(69-stab-dispatch PRIVATE ${ALF_PROG_MOD_DIR}
+    ${ALF_LIB_MOD_DIR})
   target_link_libraries(69-stab-dispatch ${prog_objects} ${LIB_LIST})
   foreach(case_msg "nwrap|PASS: stab-dispatch nwrap" "layout|does not support the stabilisation storage of this build"
       "abort|is exceeding the threshold" "warn|Warning: Precision Green Max" "clean|PASS: stab-dispatch clean")
@@ -717,10 +709,10 @@ if("${FLAG_LIST}" MATCHES "-DMPI")
 endif()
 add_executable(37-QMC-runtime-var 37-QMC-runtime-var.F90)
 target_compile_options(37-QMC-runtime-var PRIVATE ${FLAG_LIST})
-target_include_directories(37-QMC-runtime-var PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../Prog"
-  "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+target_include_directories(37-QMC-runtime-var PRIVATE ${ALF_PROG_MOD_DIR}
+  ${ALF_LIB_MOD_DIR})
 target_link_libraries(37-QMC-runtime-var
-  "${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/QMC_runtime_var_mod.o" "${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/program_variant_mod.o" ${LIB_LIST})
+  "${ALF_PROG_OBJ_DIR}/QMC_runtime_var_mod.o" "${ALF_PROG_OBJ_DIR}/program_variant_mod.o" ${LIB_LIST})
 if("${FLAG_LIST}" MATCHES "-DMPI")
   add_test(NAME 37-QMC-runtime-var
     COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 1 ${MPIEXEC_PREFLAGS}
@@ -732,10 +724,10 @@ endif()
 # A setter after the lock must terminate the program.
 add_executable(38-QMC-runtime-lock-fail 38-QMC-runtime-lock-fail.F90)
 target_compile_options(38-QMC-runtime-lock-fail PRIVATE ${FLAG_LIST})
-target_include_directories(38-QMC-runtime-lock-fail PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../Prog"
-  "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+target_include_directories(38-QMC-runtime-lock-fail PRIVATE ${ALF_PROG_MOD_DIR}
+  ${ALF_LIB_MOD_DIR})
 target_link_libraries(38-QMC-runtime-lock-fail
-  "${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/QMC_runtime_var_mod.o" "${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/program_variant_mod.o" ${LIB_LIST})
+  "${ALF_PROG_OBJ_DIR}/QMC_runtime_var_mod.o" "${ALF_PROG_OBJ_DIR}/program_variant_mod.o" ${LIB_LIST})
 if("${FLAG_LIST}" MATCHES "-DMPI")
   add_test(NAME 38-QMC-runtime-lock-fail
     COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 1 ${MPIEXEC_PREFLAGS}
@@ -748,10 +740,10 @@ set_tests_properties(38-QMC-runtime-lock-fail PROPERTIES WILL_FAIL TRUE TIMEOUT 
 # Start-up checks in QMC_runtime_var (KNOWN_ISSUES.md H3, M2, M4, M5): each case must stop with its message.
 add_executable(42-QMC-runtime-checks-fail 42-QMC-runtime-checks-fail.F90)
 target_compile_options(42-QMC-runtime-checks-fail PRIVATE ${FLAG_LIST})
-target_include_directories(42-QMC-runtime-checks-fail PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../Prog"
-  "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+target_include_directories(42-QMC-runtime-checks-fail PRIVATE ${ALF_PROG_MOD_DIR}
+  ${ALF_LIB_MOD_DIR})
 target_link_libraries(42-QMC-runtime-checks-fail
-  "${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/QMC_runtime_var_mod.o" "${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/program_variant_mod.o" ${LIB_LIST})
+  "${ALF_PROG_OBJ_DIR}/QMC_runtime_var_mod.o" "${ALF_PROG_OBJ_DIR}/program_variant_mod.o" ${LIB_LIST})
 set(qmc_check_cases "nsweep|NSweep must be >= 1" "lobs|LOBS_ST > LOBS_EN" "projector|does not support Ltau = 1"
     "lobs_window|has no time slice in 1..10" "nbin|NBin = 0 \\(must be >= 1"
     "ntseq_start|Nt_sequential_start" "ntseq_end|Nt_sequential_end" "ltau|Ltau = 2 \\(must be 0 or 1\\)"
@@ -796,7 +788,7 @@ endif()
 # Unit test for the communication layer comm_mod (Libraries/Modules).
 add_executable(39-comm-mod 39-comm-mod.F90)
 target_compile_options(39-comm-mod PRIVATE ${FLAG_LIST})
-target_include_directories(39-comm-mod PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+target_include_directories(39-comm-mod PRIVATE ${ALF_LIB_MOD_DIR})
 target_link_libraries(39-comm-mod ${LIB_LIST})
 if("${FLAG_LIST}" MATCHES "-DMPI")
   add_test(NAME 39-comm-mod
@@ -810,9 +802,9 @@ endif()
 # aborts with 0.25; a non-positive or unparsable value ends the program with exit status 2 (alf_exit).
 add_executable(45-unstable-threshold 45-unstable-threshold.F90)
 target_compile_options(45-unstable-threshold PRIVATE ${FLAG_LIST})
-target_include_directories(45-unstable-threshold PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../Prog"
-  "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
-target_link_libraries(45-unstable-threshold "${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/control_mod.o" "${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/program_variant_mod.o" ${LIB_LIST})
+target_include_directories(45-unstable-threshold PRIVATE ${ALF_PROG_MOD_DIR}
+  ${ALF_LIB_MOD_DIR})
+target_link_libraries(45-unstable-threshold "${ALF_PROG_OBJ_DIR}/control_mod.o" "${ALF_PROG_OBJ_DIR}/program_variant_mod.o" ${LIB_LIST})
 add_test(45-unstable-threshold-default 45-unstable-threshold)
 set_tests_properties(45-unstable-threshold-default PROPERTIES ENVIRONMENT "ALF_TEST_THRESHOLD="
   PASS_REGULAR_EXPRESSION "PASS: deviation")
@@ -837,7 +829,7 @@ endforeach()
 # alf_exit (runtime_error_mod): exit status 0 / 1 / 2, and 1 for any other code.
 add_executable(46-alf-exit 46-alf-exit.F90)
 target_compile_options(46-alf-exit PRIVATE ${FLAG_LIST})
-target_include_directories(46-alf-exit PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+target_include_directories(46-alf-exit PRIVATE ${ALF_LIB_MOD_DIR})
 target_link_libraries(46-alf-exit ${LIB_LIST})
 foreach(pair "0;0" "1;1" "2;2" "7;1")
   list(GET pair 0 code)
@@ -850,24 +842,26 @@ endforeach()
 # Trace_updates_mod: the trace line format of the ALF_TRACE_UPDATES debug build.
 add_executable(47-trace-updates 47-trace-updates.F90)
 target_compile_options(47-trace-updates PRIVATE ${FLAG_LIST})
-target_include_directories(47-trace-updates PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../Prog")
-target_link_libraries(47-trace-updates "${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/Trace_updates_mod.o" ${LIB_LIST})
+target_include_directories(47-trace-updates PRIVATE ${ALF_PROG_MOD_DIR})
+target_link_libraries(47-trace-updates "${ALF_PROG_OBJ_DIR}/Trace_updates_mod.o" ${LIB_LIST})
 add_test(NAME 47-trace-updates COMMAND 47-trace-updates WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
 set_tests_properties(47-trace-updates PROPERTIES PASS_REGULAR_EXPRESSION "PASS: trace" TIMEOUT 60)
 
-# Prog/Makefile (KNOWN_ISSUES.md, MK): a changed .mod file of Libraries/Modules must rebuild the Prog objects.
+# Prog/Makefile (KNOWN_ISSUES.md, MK): a changed .mod file of the Libraries (ALF_LIB_MOD_DIR) must rebuild the Prog objects.
 # make -n -W pretends that runtime_error_mod.mod was just rewritten and prints the commands it would run.
 # make -n still runs $(shell) and remakes the included .deps.mk: ALF_GPU of the configure step keeps them as built (a
 # ctest without configure.sh in its environment rewrote .alf_gpu_stamp and .deps.mk without the GPU sources, ticket #94).
 find_program(ALF_MAKE NAMES make gmake)
 if(ALF_MAKE)
+  # the .mod file named as Prog/Makefile names it (relative to Prog/)
+  file(RELATIVE_PATH alf_lib_mod_rel "${ALF_ROOT}/Prog" "${ALF_LIB_MOD_DIR}/runtime_error_mod.mod")
   add_test(NAME 50-make-lib-deps
-    COMMAND ${CMAKE_COMMAND} -E env "ALF_GPU=$ENV{ALF_GPU}" ${ALF_MAKE} -n -W ../Libraries/Modules/runtime_error_mod.mod ALF.out
+    COMMAND ${CMAKE_COMMAND} -E env "ALF_GPU=$ENV{ALF_GPU}" ${ALF_MAKE} -n -W ${alf_lib_mod_rel} ALF.out
     WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog)
-  set_tests_properties(50-make-lib-deps PROPERTIES PASS_REGULAR_EXPRESSION "-o [A-Za-z0-9_/]+\\.o " TIMEOUT 60)
+  set_tests_properties(50-make-lib-deps PROPERTIES PASS_REGULAR_EXPRESSION "-o [A-Za-z0-9_./]+\\.o " TIMEOUT 60)
   # Top Makefile (KNOWN_ISSUES.md, MK1): ALF_FC with two words (like "mpiifort -fc=ifx") must pass test_compiler_set.
   add_test(NAME 55-make-compiler-two-words
-    COMMAND ${CMAKE_COMMAND} -E env "ALF_FC=${CMAKE_COMMAND} -E" ${ALF_MAKE} test_compiler_set
+    COMMAND ${CMAKE_COMMAND} -E env "ALF_FC=${CMAKE_COMMAND} -E" ALF_MODDIR_FLAG=-J ${ALF_MAKE} test_compiler_set
     WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/../..)
   # (the unquoted test of the old Makefile did not fail: it only printed "[: ...: binary operator expected")
   set_tests_properties(55-make-compiler-two-words PROPERTIES TIMEOUT 60
@@ -879,9 +873,9 @@ if(NOT "${FLAG_LIST}" MATCHES "-DTEMPERING")
   # (with TEMPERING Control_Print writes Temp_<igroup>/info, a directory a unit test does not have)
   add_executable(51-precision-green-warning 51-precision-green-warning.F90)
   target_compile_options(51-precision-green-warning PRIVATE ${FLAG_LIST})
-  target_include_directories(51-precision-green-warning PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../Prog"
-    "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
-  target_link_libraries(51-precision-green-warning "${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/control_mod.o" "${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/program_variant_mod.o" ${LIB_LIST})
+  target_include_directories(51-precision-green-warning PRIVATE ${ALF_PROG_MOD_DIR}
+    ${ALF_LIB_MOD_DIR})
+  target_link_libraries(51-precision-green-warning "${ALF_PROG_OBJ_DIR}/control_mod.o" "${ALF_PROG_OBJ_DIR}/program_variant_mod.o" ${LIB_LIST})
   foreach(case large small)
     file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/51-${case})
     if("${FLAG_LIST}" MATCHES "-DMPI")
@@ -903,9 +897,9 @@ endif()
 # Z9: NaN/Inf guard over Ndim x Ndim without the product Ndim*Ndim
 add_executable(65-control-finite 65-control-finite.F90)
 target_compile_options(65-control-finite PRIVATE ${FLAG_LIST})
-target_include_directories(65-control-finite PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../Prog"
-  "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
-target_link_libraries(65-control-finite "${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/control_mod.o" "${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/program_variant_mod.o" ${LIB_LIST})
+target_include_directories(65-control-finite PRIVATE ${ALF_PROG_MOD_DIR}
+  ${ALF_LIB_MOD_DIR})
+target_link_libraries(65-control-finite "${ALF_PROG_OBJ_DIR}/control_mod.o" "${ALF_PROG_OBJ_DIR}/program_variant_mod.o" ${LIB_LIST})
 if("${FLAG_LIST}" MATCHES "-DMPI")
   add_test(NAME 65-control-finite
     COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 1 ${MPIEXEC_PREFLAGS}
@@ -917,8 +911,8 @@ endif()
 # Story 15 (spec ALF#2): `Use Predefined_Obs` keeps re-exporting what external models relied on
 add_executable(66-predefined-obs-reexport 66-predefined-obs-reexport.F90)
 target_compile_options(66-predefined-obs-reexport PRIVATE ${FLAG_LIST})
-target_include_directories(66-predefined-obs-reexport PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../Prog"
-  "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+target_include_directories(66-predefined-obs-reexport PRIVATE ${ALF_PROG_MOD_DIR}
+  ${ALF_LIB_MOD_DIR})
 target_link_libraries(66-predefined-obs-reexport ${LIB_LIST})
 add_test(NAME 66-predefined-obs-reexport COMMAND 66-predefined-obs-reexport)
 set_tests_properties(66-predefined-obs-reexport PROPERTIES PASS_REGULAR_EXPRESSION "PASS: Predefined_Obs re-exports")
@@ -941,8 +935,8 @@ endif()
 if(NOT "${FLAG_LIST}" MATCHES "-D(MPI|TEMPERING)")
   add_executable(55-wf-overlap 55-wf-overlap.F90)
   target_compile_options(55-wf-overlap PRIVATE ${FLAG_LIST})
-  target_include_directories(55-wf-overlap PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../Prog" "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
-  target_link_libraries(55-wf-overlap "${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/WaveFunction_mod.o" ${LIB_LIST})
+  target_include_directories(55-wf-overlap PRIVATE ${ALF_PROG_MOD_DIR} ${ALF_LIB_MOD_DIR})
+  target_link_libraries(55-wf-overlap "${ALF_PROG_OBJ_DIR}/WaveFunction_mod.o" ${LIB_LIST})
   add_test(NAME 55-wf-overlap COMMAND 55-wf-overlap)
   add_test(NAME 55-wf-overlap-control COMMAND 55-wf-overlap control)
   set_tests_properties(55-wf-overlap 55-wf-overlap-control PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=1" TIMEOUT 300)

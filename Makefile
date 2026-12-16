@@ -16,6 +16,8 @@ program: lib
 .PHONY : clean cleanall cleanprog cleanlib cleanana tidy tidyprog tidyana help
 clean: cleanall
 cleanall: cleanprog cleanlib cleanana
+	@# build/ (issue #304): the folders the sub-makes emptied; rmdir removes only empty ones (build/doxygen stays)
+	-@rmdir build/obj/lib build/obj build/mod build/lib build/bin build 2>/dev/null; true
 tidy: cleanlib tidyana tidyprog
 cleanprog:
 	@echo "Cleaning up Prog/"
@@ -41,6 +43,11 @@ test_compiler_set:
 	@if [ -z "${ALF_FC}" ]; then \
 	  printf "\n\033[0;31m Environment variable ALF_FC not set.\n"; \
 	  printf " Please source configure.sh before compilation.\033[0m\n\n"; \
+	  exit 1; \
+	fi
+	@if [ -z "${ALF_MODDIR_FLAG}" ]; then \
+	  printf "\n\033[0;31m Environment variable ALF_MODDIR_FLAG not set (build output in build/, issue #304).\n"; \
+	  printf " Please source configure.sh again before compilation.\033[0m\n\n"; \
 	  exit 1; \
 	fi
 	@set -- ${ALF_FC}; if ! command -v "$$1" > /dev/null; then \
