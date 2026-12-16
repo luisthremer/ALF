@@ -275,8 +275,9 @@ contains
       integer :: i
       sfx = ''
       if (present(host_suffix)) sfx = host_suffix
+      ! standard takes a walker group (upgrade_mod); the low-rank variants serve one walker (their state exists once)
       call Local_update_add('standard'//trim(sfx), Upgrade_wrap_host, Upgrade_ratio_host, Upgrade_accept_host, &
-           &                Upgrade_flush_host, ACCEL_STABLE, .false.)
+           &                Upgrade_flush_host, ACCEL_STABLE, .false., takes_group=.true.)
       call Local_update_add('delayed'//trim(sfx), Lowrank_wrap_slot, Lowrank_ratio_slot, Lowrank_accept_slot, &
            &                Lowrank_flush_slot, ACCEL_STABLE, .false.)
       call Local_update_add('submatrix'//trim(sfx), Lowrank_wrap_slot, Lowrank_ratio_slot, Lowrank_accept_slot, &
@@ -1419,7 +1420,9 @@ contains
 !> @brief
 !> Variants delayed, submatrix and auto of the slot local_update, operation wrap: the wrap of vertex n_op (host
 !> Op_Wrapup / Op_Wrapdo, Upgrade_wrap_host) and Lowrank_wrap_hook for the pending state. A vertex that is not
-!> eligible or must see the explicit G (explicit_g) is flushed first and gets no hook. A walker group of one.
+!> eligible or must see the explicit G (explicit_g) is flushed first and gets no hook. A walker group of one: the
+!> pending state (X, Y / S, M) and the proposal cache exist once per process, so the four operations of these variants
+!> stop a call with nw /= 1 (KNOWN_ISSUES RA1); the sweep keeps its loop over the walkers for them.
 !--------------------------------------------------------------------
    subroutine Lowrank_wrap_slot(G, n, nfl, nw, n_op, nt, field, wkind, dir, explicit_g)
       Implicit none
@@ -1428,6 +1431,7 @@ contains
       Complex (Kind=Kind(0.d0)), Intent(In) :: field(nw)
       Logical, Intent(In) :: explicit_g
       Logical :: lr
+      if (nw /= 1) call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)   ! one pending state and one proposal cache per process: #320
       lr = (.not. explicit_g) .and. Lowrank_eligible(n_op)
       if (.not. lr) call Lowrank_flush(G(:,:,:,1))
       call Upgrade_wrap_host(G, n, nfl, nw, n_op, nt, field, wkind, dir, explicit_g)
@@ -1446,6 +1450,7 @@ contains
       Complex (Kind=Kind(0.d0)), Intent(In) :: hs_new(nw), prev(nw)
       Complex (Kind=Kind(0.d0)), Intent(Out) :: ratio(nw)
       Logical, Intent(In) :: explicit_g
+      if (nw /= 1) call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)   ! one pending state and one proposal cache per process: #320
       if (explicit_g .or. .not. Lowrank_eligible(n_op)) then
          call Upgrade_ratio_host(G, n, nfl, nw, n_op, nt, hs_new, prev, ratio, explicit_g)
          return
@@ -1466,6 +1471,7 @@ contains
       Complex (Kind=Kind(0.d0)), Intent(InOut) :: G(n, n, nfl, nw)
       Complex (Kind=Kind(0.d0)), Intent(In) :: hs_new(nw)
       Logical, Intent(In) :: acc(nw), explicit_g
+      if (nw /= 1) call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)   ! one pending state and one proposal cache per process: #320
       if (explicit_g .or. .not. Lowrank_eligible(n_op)) then
          call Upgrade_accept_host(G, n, nfl, nw, n_op, nt, hs_new, acc, explicit_g)
          return
@@ -1483,6 +1489,7 @@ contains
       Implicit none
       Integer, Intent(In) :: n, nfl, nw, point
       Complex (Kind=Kind(0.d0)), Intent(InOut) :: G(n, n, nfl, nw)
+      if (nw /= 1) call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)   ! one pending state and one proposal cache per process: #320
       select case (point)
       case (LOCAL_SLICE_BEGIN)
          call Lowrank_tune_slice_begin()

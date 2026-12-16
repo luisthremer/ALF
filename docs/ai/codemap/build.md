@@ -291,7 +291,7 @@ Facts to know:
   (+Kondo_SUN, LRC, Z2_Matter, Spin_Peierls); maxent; conclusion; appendices wick, performance, license.
   MALA is in updating/sampling/files.tex; protected model state/flavour map in implementation.tex.
   Build: `cd Documentation && latexmk -pdf doc.tex` (CI does this on every push).
-- Doxygen: `doxygen tools/doxygen/Doxyfile` → `build/doxygen/html`.
+- Run `mkdir -p build/doxygen && doxygen tools/doxygen/Doxyfile` to generate HTML in `build/doxygen/html`.
 - `CHANGELOG.md` = "Log of backward compatibility changes and critical bugs", newest first. Entry:
   `### YYYY-MM-DD <title>`, then `Author: ... <br>` and links (GitHub PR/issue, GitLab MR) or `Branch ...`,
   then what breaks and a numbered list of what to change (with Fortran snippets), optional

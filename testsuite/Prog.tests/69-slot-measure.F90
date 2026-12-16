@@ -6,7 +6,10 @@
 !   symm         Symm = .T. (a static and a time-dependent hopping element: the slices of the half steps matter)
 !   recon        Symm = .F., flavour 2 reconstructed from flavour 1 (in place, as before)
 !   symm-recon   Symm = .T. and reconstruction
-! Equal time: a group of two walkers (own G and phase each), slices 0 and 4. Time displaced: the TAU_M convention
+! Equal time: a group of two walkers (own G, phase and fields each) in one slot call, slices 0 and 4. The model's
+! measurement reads the fields of the active walker (the fixture logs nsigma%f(1,1)): the host variant must make the
+! fields of walker w active for the measurement of walker w (the group's fields are lent to group_fields_mod,
+! luisthremer/ALF#327); a mixed-up walker changes the logged field. Time displaced: the TAU_M convention
 ! (reference slice 0, written as Ltrot at the ends of G0T and GT0) and the TAU_P convention (reference slice t0 = 2), nt = 0 and
 ! 3 (nt = 3 with the equal-time measurement on GTT of the Langevin/HMC pass, with_eq).
 ! Control (Symm cases): the same reference with the two ends of GT0 swapped must differ (the test sees the slices).
@@ -17,6 +20,7 @@ Module slot_measure_fixture
   Complex (dp), allocatable :: logm(:,:,:,:,:)          ! (Ndim, Ndim, N_FL, 4 matrices, call)
   Complex (dp) :: logph(MAXLOG)
   Real (dp)    :: logw(MAXLOG)
+  Complex (dp) :: logf(MAXLOG)                           ! the field nsigma%f(1,1) the model saw (the active walker's)
   Integer      :: lognt(MAXLOG), logkind(MAXLOG), nlog = 0
   Type, extends(ham_base) :: fixture_ham
    contains
@@ -32,6 +36,8 @@ contains
     Real (dp), intent(in) :: w
     nlog = nlog + 1
     logkind(nlog) = kind_; lognt(nlog) = nt; logph(nlog) = ph; logw(nlog) = w
+    logf(nlog) = (0.d0, 0.d0)
+    If (allocated(nsigma%f)) logf(nlog) = nsigma%f(1,1)
   End Subroutine add_log
 
   Subroutine log_eq(GR, Phase, Ntau, Mc_step_weight)
@@ -70,6 +76,7 @@ Program Test_slot_measure
   Use Hop_mod, only: Hop_mod_init, Hop_mod_Symm
   Use measure_mod, only: Measure_declare_settings
   Use accelerate_mod, only: Measure_eq, Measure_tau, Measure_pick
+  Use group_fields_mod, only: Group_begin, Group_lend, Group_return, Group_end
   Implicit none
   Integer, parameter :: N = 4, NFL = 2, LT = 6
   Character (len=16) :: mode
@@ -77,7 +84,9 @@ Program Test_slot_measure
   Type (Operator), allocatable :: opt(:,:), opv(:,:)
   Complex (dp), allocatable :: G(:,:,:,:), Gref(:,:,:,:), Gt(:,:,:), T4(:,:,:,:,:), T4ref(:,:,:,:,:), X(:,:,:,:)
   Complex (dp), allocatable :: refm(:,:,:,:,:)
-  Complex (dp) :: ph(2), refph(MAXLOG)
+  Complex (dp) :: ph(2), refph(MAXLOG), reff(MAXLOG), fw(1,LT,2)
+  Complex (dp), allocatable :: f1(:,:), f2(:,:), park(:,:)
+  Integer, allocatable :: r1(:), r2(:)
   Real (dp) :: refw(MAXLOG), w
   Integer :: refnt(MAXLOG), refkind(MAXLOG), nref, n_fail, nf, i, j, k, it, conv, nts(2), ts(2), t, t0, lab
   Logical, allocatable :: calc(:)
@@ -126,6 +135,12 @@ Program Test_slot_measure
   allocate(G(N,N,NFL,2), Gref(N,N,NFL,2), Gt(N,N,NFL), T4(N,N,NFL,2,4), T4ref(N,N,NFL,2,4), X(N,N,NFL,4))
   ph = [cmplx(0.8d0, 0.6d0, dp), cmplx(-1.d0, 0.d0, dp)]
   w = 0.37d0
+  ! the fields of the two walkers (one vertex-free model: the fields only mark the walker), and a random number state each
+  Call nsigma%make(1, LT)
+  fw(1,:,1) = (1.5d0, 0.d0); fw(1,:,2) = (-2.5d0, 0.d0)
+  Call random_seed(size=k)
+  allocate(r1(k), r2(k))
+  Call random_seed(get=r1); r2 = r1
 
   ! ---- equal time: a group of two walkers, slices 0 and 4
   nts = [0, 4]
@@ -134,6 +149,7 @@ Program Test_slot_measure
      Gref = G
      nlog = 0
      Do k = 1, 2                                   ! the code before the slot (qmc_sweep_mod, one walker)
+        nsigma%f = fw(:,:,k)                       ! walker k is the active walker
         If (Symm) then
            Call Hop_mod_Symm(Gt, Gref(:,:,:,k), nts(it))
            If (reconstruction_needed) Call ham%GR_reconstruction(Gt)
@@ -144,7 +160,9 @@ Program Test_slot_measure
         endif
      Enddo
      Call keep_ref()
+     Call lend()
      Call Measure_eq(G, N, NFL, 2, ph, nts(it), w)
+     Call take_back()
      Call compare('equal time')
      If (any(G /= Gref)) Call fail('equal time: G after the measurement')
   Enddo
@@ -164,16 +182,20 @@ Program Test_slot_measure
         T4ref = T4
         nlog = 0
         Do k = 1, 2
+           nsigma%f = fw(:,:,k)
            Call tau_reference(T4ref(:,:,:,k,:), conv, lab, t, ph(k), .false., lab > 0)
         Enddo
         Call keep_ref()
+        Call lend()
         Call Measure_tau(T4(:,:,:,:,1), T4(:,:,:,:,2), T4(:,:,:,:,3), T4(:,:,:,:,4), N, NFL, 2, ph, lab, t, t0, w, lab > 0)
+        Call take_back()
         Call compare('time displaced')
         If (any(T4 /= T4ref)) Call fail('time displaced: matrices after the measurement')
         ! control: with Symm, the two ends of GT0 swapped give a different measurement
         If (Symm .and. lab > 0) then
            nlog = 0
            X = T4ref(:,:,:,1,:)
+           nsigma%f = fw(:,:,1)
            Call tau_reference(X, conv, lab, t, ph(1), .true., .false.)
            If (all(logm(:,:,:,:,1) == refm(:,:,:,:,1))) Call fail('control: swapped slices not told apart')
         Endif
@@ -235,8 +257,37 @@ contains
     endif
   End Subroutine tau_reference
 
+  ! The group of the two walkers: their fields and random number states go to group_fields_mod (as Walker_group_lend
+  ! does in a run; nsigma%f is parked like the fields of an inactive walker) ...
+  Subroutine lend()
+    Call move_alloc(nsigma%f, park)
+    allocate(f1(1,LT), f2(1,LT))
+    f1 = fw(:,:,1); f2 = fw(:,:,2)
+    Call Group_begin(2)
+    Call Group_lend(1, f1, r1)
+    Call Group_lend(2, f2, r2)
+  End Subroutine lend
+
+  ! ... and come back unchanged
+  Subroutine take_back()
+    Call Group_return(1, f1, r1)
+    Call Group_return(2, f2, r2)
+    Call Group_end()
+    If (any(f1 /= fw(:,:,1)) .or. any(f2 /= fw(:,:,2))) Call fail('fields of the group after the measurement')
+    deallocate(f1, f2)
+    Call move_alloc(park, nsigma%f)
+  End Subroutine take_back
+
   Subroutine keep_ref()
     nref = nlog
+    ! With both ObserT and Obser, each walker contributes two consecutive entries.
+    If (nref /= 2 .and. nref /= 4) then
+       Call fail('control: unexpected reference count')
+    else
+       If (fw(1,1,1) == fw(1,1,2) .or. any(logf(1:nref/2) /= fw(1,1,1)) .or. &
+            & any(logf(nref/2+1:nref) /= fw(1,1,2))) Call fail('control: fields of the walkers')
+    endif
+    reff(1:nref) = logf(1:nref)
     refm(:,:,:,:,1:nref) = logm(:,:,:,:,1:nref)
     refph = logph; refw = logw; refnt = lognt; refkind = logkind
     nlog = 0
@@ -251,6 +302,7 @@ contains
     If (any(logm(:,:,:,:,1:nlog) /= refm(:,:,:,:,1:nlog))) Call fail(what//': Green functions handed to the model')
     If (any(logph(1:nlog) /= refph(1:nlog)) .or. any(logw(1:nlog) /= refw(1:nlog))) Call fail(what//': phase or weight')
     If (any(lognt(1:nlog) /= refnt(1:nlog)) .or. any(logkind(1:nlog) /= refkind(1:nlog))) Call fail(what//': slice or kind')
+    If (any(logf(1:nlog) /= reff(1:nlog))) Call fail(what//': fields of the active walker (walkers mixed up)')
   End Subroutine compare
 
   Subroutine random_G(A, seed)
