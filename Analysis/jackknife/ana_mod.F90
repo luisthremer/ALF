@@ -1588,7 +1588,8 @@ Subroutine ana_local(name, sgn, bins_raw, Latt, Latt_unit)
                      enddo
                   enddo
                   call COV(bins_help, phase_R, Xcov, Xmean_v, background, L_back, N_rebin, weights )
-                  Xerr =  sqrt(xcov(1,1))
+                  ! COV returns cov(Re) + i*cov(Im): error of each part separately (#315, KNOWN_ISSUES AN2)
+                  Xerr =  cmplx(sqrt(dble(xcov(1,1))), sqrt(aimag(xcov(1,1))), kind(0.d0))
                   Write(33, "(6(E26.17E3))") &
                        &  Xk_Extended_p(1), Xk_Extended_p(2), dble(XMean_v(1)), dble(XErr), aimag(XMean_v(1)), aimag(XERR)
 

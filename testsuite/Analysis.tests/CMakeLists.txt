@@ -6,10 +6,11 @@ add_executable(1-maxent-kernel-overflow 1-maxent-kernel-overflow.F90)
 add_executable(2-tau-integral 2-tau-integral.F90)
 add_executable(3-skip-rebin-fail 3-skip-rebin-fail.F90)
 add_executable(4-tau-suscep-errors 4-tau-suscep-errors.F90)
+add_executable(5-eq-ezone-errors 5-eq-ezone-errors.F90)
 set(ana_objs ${CMAKE_CURRENT_SOURCE_DIR}/../../Analysis/ana_mod.o ${CMAKE_CURRENT_SOURCE_DIR}/../../Analysis/errors_mod.o
   ${CMAKE_CURRENT_SOURCE_DIR}/../../Analysis/Predefined_Latt_mod.o)
 
-set(analysistests 1-maxent-kernel-overflow 2-tau-integral 3-skip-rebin-fail 4-tau-suscep-errors)
+set(analysistests 1-maxent-kernel-overflow 2-tau-integral 3-skip-rebin-fail 4-tau-suscep-errors 5-eq-ezone-errors)
 
 foreach(iter ${analysistests})
   foreach(iflag ${FLAG_LIST})
@@ -35,3 +36,7 @@ set_tests_properties(3-skip-rebin-fail PROPERTIES WILL_FAIL TRUE FAIL_REGULAR_EX
 file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/4-tau-suscep-errors.run)
 add_test(NAME 4-tau-suscep-errors COMMAND 4-tau-suscep-errors WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/4-tau-suscep-errors.run)
 set_tests_properties(4-tau-suscep-errors PROPERTIES PASS_REGULAR_EXPRESSION "PASS: 4-tau-suscep-errors" FAIL_REGULAR_EXPRESSION "FAIL" TIMEOUT 60)
+# 5-eq-ezone-errors writes parameters, tez_eq_eJK and more: own working directory
+file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/5-eq-ezone-errors.run)
+add_test(NAME 5-eq-ezone-errors COMMAND 5-eq-ezone-errors WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/5-eq-ezone-errors.run)
+set_tests_properties(5-eq-ezone-errors PROPERTIES PASS_REGULAR_EXPRESSION "PASS: 5-eq-ezone-errors" FAIL_REGULAR_EXPRESSION "FAIL" TIMEOUT 60)
