@@ -7,6 +7,7 @@ Program tau_suscep_errors_test
   Use ana_mod,     only: ana_tau
   Use Lattices_v3, only: Unit_cell, Lattice, Make_lattice
   Implicit none
+  Integer, parameter :: i8 = selected_int_kind(18)
   Integer, parameter :: Nbins = 12, Lt = 3
   Real (Kind=Kind(0.d0)), parameter :: dtau = 0.25d0, tol = 1.d-10
   Character (len=64) :: name_obs
@@ -49,6 +50,13 @@ Program tau_suscep_errors_test
   Call ana_tau(name_obs, sgn, Bins_raw, Bins0_raw, Latt, Latt_unit, dtau, 'T0')
 
   nfail = 0
+  ! control of the check itself: a NaN and an Inf made from their bit patterns must be seen, 1 must not
+  if (.not. all(nonfinite([transfer(ior(ishft(int(z'7FF', i8), 52), ishft(1_i8, 51)), 1.d0), &
+       &                    transfer(ishft(int(z'7FF', i8), 52), 1.d0)])) &
+       & .or. any(nonfinite([1.d0, -1.d300, 0.d0]))) then
+     write(*,*) 'FAIL: 4-tau-suscep-errors (the NaN check does not work with these compiler flags)'
+     stop 1
+  endif
   open(unit=21, file='tsus_tauJK', status='old', action='read')
   do n = 1, Latt%N
      read(21,*,iostat=ierr) cols
@@ -75,7 +83,8 @@ Program tau_suscep_errors_test
         eim = eim + (jim - mim)**2
      enddo
      ref = [mre*dtau, sqrt(ere)*dtau, mim*dtau, sqrt(eim)*dtau]
-     if (any(abs(cols(3:6) - ref) > tol*max(abs(ref), 1.d-12))) then
+     ! a NaN or Inf never passes: x > y is false for a NaN, so the values are checked by their bits first
+     if (any(nonfinite(cols(3:6))) .or. any(abs(cols(3:6) - ref) > tol*max(abs(ref), 1.d-12))) then
         nfail = nfail + 1
         write(*,'(A,I2)') 'mismatch at k index ', n
         write(*,'(A,4ES24.15)') '  got      (Re, dRe, Im, dIm): ', cols(3:6)
@@ -89,4 +98,11 @@ Program tau_suscep_errors_test
      stop 1
   endif
   write(*,*) 'PASS: 4-tau-suscep-errors'
+contains
+  !> .true. for NaN and Inf: all exponent bits set. Integer arithmetic on the bit pattern, which -ffast-math cannot fold
+  !> away (unlike x /= x).
+  elemental logical function nonfinite(x)
+    real (Kind=Kind(0.d0)), intent(in) :: x
+    nonfinite = iand(ishft(transfer(x, 0_i8), -52), int(z'7FF', i8)) == int(z'7FF', i8)
+  end function nonfinite
 End Program tau_suscep_errors_test

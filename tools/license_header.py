@@ -102,6 +102,13 @@ def check(base):
     except subprocess.CalledProcessError:
         print("license_header: base %s not found (fetch it, or pass another base)" % base)
         return 1
+    head = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
+    if mb == head:
+        # HEAD is on the base branch itself (a push to it): compare with the first parent, as tools/lint_new_code.sh does,
+        # so that the files this commit or merge adds are checked and not an empty difference
+        parent = subprocess.run(["git", "rev-parse", "--verify", "--quiet", "HEAD~1"], capture_output=True, text=True)
+        if parent.returncode == 0:
+            mb = parent.stdout.strip()
     added = subprocess.run(["git", "diff", "--diff-filter=A", "--name-only", mb, "HEAD"],
                            capture_output=True, text=True, check=True).stdout.split()
     bad = [p for p in added
