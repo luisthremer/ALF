@@ -19,7 +19,7 @@ A GPU cell that says *refused* where CPU says *works* is a feature that falls ba
 
 ## How the evidence was made
 
-Every backend ran the same harness (`p25_runs/`): one script per machine, `run_backend.sh build|run <repo> <work> <MACHINE> <GPU>` (builds the variants of `build_variants.sh`
+Every backend ran the same harness (`p25_runs/`; the harness, the TSVs and the other `p25_runs/`, `p26_runs/`, `campaign/` files named below are only in tag `archive/docs-raw-results`, under `docs/ai/phase2/`): one script per machine, `run_backend.sh build|run <repo> <work> <MACHINE> <GPU>` (builds the variants of `build_variants.sh`
 first, then the main binary; `run` calls `run_all.sh` and `run_p26.sh`). The CPU column is `run_cpu.sh` (the `--cpu` mode of `p25_run.py`: one run per case on a GPU=none build,
 `works` = rc 0). `OMP_TARGET_OFFLOAD=MANDATORY OMP_NUM_THREADS=1`.
 Each case (cases in `cases_*.py`, P2.6 cases in `p26_runs/`): Hubbard 4x4 (some 6x6, 8x8, 12x12; 2-20 sweeps) from `Scripts_and_Parameters_files/Start/parameters` with a few edits, same seeds,

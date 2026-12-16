@@ -223,7 +223,7 @@ I7), and there it trades against carrying error over more wraps.
 
 **CPU timing (Mac, gfortran -O3, 1 thread per run, `gpu-port` 078d806b built on `rd/cgalf-t6`).** Hubbard Mz, checkerboard,
 U = 4, Beta = 4, Dtau = 0.1 (40 slices), N_delay = 32, same seed (all schemes run the identical trajectory: acceptance
-equal to all digits), 2 repetitions, s per sweep (mean; range in brackets). Raw: `docs/ai/phase2/cgalf_t6_raw.txt`
+equal to all digits), 2 repetitions, s per sweep (mean; range in brackets). Raw: (tag `archive/docs-raw-results`, path `docs/ai/phase2/cgalf_t6_raw.txt`)
 (columns as `testsuite/lowrank/bench.sh`). L = 8/12 ran 3 jobs in parallel at load ~12 (noisy, ranges up to 12 %); L = 16
 ran 2 in parallel at load ~5.
 
