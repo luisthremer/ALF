@@ -3,6 +3,9 @@
 ALF supports two AI coding agents explicitly: **Claude Code** (Anthropic) and **Codex** (OpenAI). Both read the same
 instructions, so a change is made in one place only.
 
+**Status:** the set-up is not finished: the folders exist, but settings, prompts and skills are still to do
+(luisthremer/ALF#314).
+
 | Path | What | Read by |
 |---|---|---|
 | `AGENTS.md` (root) | the shared instructions: what goes where, code rules, branches and commits, checks before "done", agent skills | Codex directly; Claude Code through the import in `.claude/CLAUDE.md` |
