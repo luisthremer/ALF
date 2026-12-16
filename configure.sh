@@ -704,7 +704,9 @@ PROGRAMMCONFIGURATION="$STABCONFIGURATION $PROGRAMMCONFIGURATION"
 
 Libs="$ALF_DIR/Libraries"
 ALF_INC="-I${Libs}/Modules -I${Libs}/accelerate"   # accelerate: omp_capabilities.inc (ticket #35)
-ALF_LIB="${Libs}/Modules/modules_90.a ${LIB_BLAS_LAPACK} ${Libs}/libqrref/libqrref.a"
+# build output (issue #304): archives and shared libraries of Libraries/ in build/lib/
+ALF_LIBDIR="$ALF_DIR/build/lib"
+ALF_LIB="${ALF_LIBDIR}/modules_90.a ${LIB_BLAS_LAPACK} ${ALF_LIBDIR}/libqrref.a"
 if [ "${HDF5_ENABLED}" = "1" ]; then
   echo; echo "HDF5 enabled"
   ALF_INC="${ALF_INC} ${INC_HDF5}"
@@ -779,7 +781,7 @@ case "$GPU_TARGET" in
     ALF_FLAGS_ANA="$(echo "${ALF_FLAGS_ANA} " | sed -e 's/ -static / /g' -e 's/ $//') ${_alf_omp} -DALF_GPU -DALF_LA_ONEMKL"
     # -qmkl next to the offload flags links every oneMKL SYCL library: the analysis takes the CPU MKL explicitly
     ALF_LIB_ANA="$(echo " ${ALF_LIB_ANA} " | sed -e "s| -qmkl[=a-z]* | -L${MKLROOT}/lib -lmkl_intel_lp64 -lmkl_intel_thread -lmkl_core |g") ${_alf_omp}"
-    ALF_LIB="${ALF_LIB} ${_alf_omp} -qmkl -lmkl_sycl_blas -lmkl_sycl_lapack -lsycl -lstdc++ -ldl -L${ALF_DIR}/Libraries/Modules -lalfsb -Wl,-rpath,${ALF_DIR}/Libraries/Modules"
+    ALF_LIB="${ALF_LIB} ${_alf_omp} -qmkl -lmkl_sycl_blas -lmkl_sycl_lapack -lsycl -lstdc++ -ldl -L${ALF_LIBDIR} -lalfsb -Wl,-rpath,${ALF_LIBDIR}"
     export ALF_LIB
     export ALF_GPU="intel"
     printf "\nGPU target: ${GREEN}intel${NC} (ifx, OpenMP offload %s, oneMKL)\n" "${ALF_INTEL_AOT:-spir64 JIT}"

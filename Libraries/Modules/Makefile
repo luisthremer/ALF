@@ -1,6 +1,8 @@
 .PHONY : lib clean
 
-LIB=modules_90.a
+# Build output (issue #304): the archive and the shared libraries go to build/lib/ (not tracked)
+LIBDIR := ../../build/lib
+LIB = $(LIBDIR)/modules_90.a
 
 SRCS = accel_config_mod.F90 \
 	accel_coverage_mod.F90 \
@@ -40,7 +42,7 @@ SRCS += linalg_onemkl_mod.F90 alfsb_mod.F90 alf_vxb_mod.F90 sycl_kernels_mod.F90
 HXOBJ = alf_vxb_hostexec.o
 ACCEL_BACKEND = accel_backend_sycl_onemkl_mod.F90
 SHIMOBJ = linalg_sycl_shim.o
-BLKLIB = libalfsb.so
+BLKLIB = $(LIBDIR)/libalfsb.so
 endif
 
 # GPU=host: host reference backend of the native vertex-block kernel (P2.13)
@@ -93,12 +95,15 @@ SRCINC := $(addprefix -I,$(SRCDIRS))
 DEPSFILE := .deps.mk
 DEPSGEN := ../../Prog/gen_deps.py
 
-lib: $(LIB) libfakeintel.so $(BLKLIB)
+lib: $(LIB) $(LIBDIR)/libfakeintel.so $(BLKLIB)
+
+$(LIBDIR):
+	mkdir -p $@
 
 # OBJS and MODS are auto-generated into $(DEPSFILE) by gen_deps.py
 -include $(DEPSFILE)
 
-$(LIB): $(DEPSFILE) $(OBJS) $(SHIMOBJ) $(HIPOBJS) $(NVOBJS) $(HXOBJ)
+$(LIB): $(DEPSFILE) $(OBJS) $(SHIMOBJ) $(HIPOBJS) $(NVOBJS) $(HXOBJ) | $(LIBDIR)
 	ar -r $(LIB) $(OBJS) $(SHIMOBJ) $(HIPOBJS) $(NVOBJS) $(HXOBJ)
 
 alf_vxb_none.o: alf_vxb_none.c
@@ -145,14 +150,14 @@ lattices_armv8.4-a.so: ../common/runtime_error_mod.F90 ../lattice/lattices_inter
 %.o: %.F90
 	$(ALF_FC) -c $(ALF_FLAGS_MODULES) -o $@ $<
 
-libfakeintel.so: fakeintel.c
+$(LIBDIR)/libfakeintel.so: fakeintel.c | $(LIBDIR)
 	@for cc in gcc clang icc icx cc; do \
 		if command -v $$cc > /dev/null 2>&1; then \
-			$$cc -shared -fPIC -o libfakeintel.so $<; \
+			$$cc -shared -fPIC -o $@ $<; \
 			break; \
 		fi; \
 	done; \
-	if [ ! -f libfakeintel.so ]; then \
+	if [ ! -f $@ ]; then \
 		echo "No C compiler found, libfakeintel.so not created." 1>&2; \
 	fi
 
@@ -161,14 +166,16 @@ linalg_sycl_shim.o: linalg_sycl_shim.cpp
 
 # SYCL kernels of the asynchronous block path (gpu_lowrank_mod): a shared library, because the device code of user SYCL kernels is
 # registered with the SYCL runtime only when the sycl driver links it (an ifx-linked object gives "No kernel named ... was found")
-libalfsb.so: linalg_sycl_blk.cpp alf_vxb_sycl.cpp alf_vxb_body.h
+$(LIBDIR)/libalfsb.so: linalg_sycl_blk.cpp alf_vxb_sycl.cpp alf_vxb_body.h | $(LIBDIR)
 	icpx -fsycl -fPIC -shared -O2 -std=c++17 $(ALF_SYCL_FLAGS) $(SRCINC) -I$(MKLROOT)/include $(filter %.cpp,$^) -o $@ -qmkl -lmkl_sycl_blas
 
 $(DEPSFILE): $(SRCS) $(DEPSGEN)
 	python3 $(DEPSGEN) --search .. $(SRCS) > $@.tmp && mv $@.tmp $@
 
 clean: $(DEPSFILE)
-	rm -f $(OBJS) $(MODS) $(LIB) $(DEPSFILE) libfakeintel.so linalg_sycl_shim.o alf_la_hip_shim.o alf_hip_kernels.o alf_hip_qr.o alf_vxb_hip.o libalfsb.so alf_vxb_cuda.o alf_vxb_host.o alf_vxb_none.o alf_vxb_hostexec.o
+	rm -f $(OBJS) $(MODS) $(LIB) $(DEPSFILE) $(LIBDIR)/libfakeintel.so linalg_sycl_shim.o alf_la_hip_shim.o alf_hip_kernels.o alf_hip_qr.o alf_vxb_hip.o $(LIBDIR)/libalfsb.so alf_vxb_cuda.o alf_vxb_host.o alf_vxb_none.o alf_vxb_hostexec.o
+	# archive and libraries of a build from before build/lib
+	rm -f modules_90.a libfakeintel.so libalfsb.so
 
 #unused modules: natural_constants
 #unused, except for in Prog/FFA_Orginals/: precdef

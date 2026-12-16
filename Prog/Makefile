@@ -75,7 +75,7 @@ endif
 # (gfortran rewrites a .mod only when the module interface changes), and ALF.out is relinked when an
 # archive changes. The lists are empty when the libraries are not built yet.
 $(OBJS): $(wildcard ../Libraries/Modules/*.mod)
-$(BINDIR)/ALF.out: $(wildcard ../Libraries/Modules/modules_90.a ../Libraries/libqrref/libqrref.a)
+$(BINDIR)/ALF.out: $(wildcard ../build/lib/modules_90.a ../build/lib/libqrref.a)
 
 OHAM := $(shell ./parse_ham.py --print_obj_list 2>/dev/null)
 
