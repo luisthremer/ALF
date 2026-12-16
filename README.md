@@ -177,6 +177,14 @@ cat Ener_scalJ
 
 **testsuite** An automatic test suite for various parts of the code
 
+**build** Not tracked: `make` puts the programs into `build/bin/` (`Prog/ALF.out` and `Analysis/*.out` are links to them).
+
+**config** Small test programs that `configure.sh` compiles while it sets up the build.
+
+**tools** Helpers that are not part of the program: Mathematica notebooks, the Doxygen configuration, lint and license-header scripts.
+
+**LICENSES**, **LICENSE** The license texts (see LICENSE below).
+
 
 ## TESTING
 
@@ -196,6 +204,21 @@ make
 make test
 ```
 
+
+## CITING ALF ##
+If you use ALF, please mention in your acknowledgments:
+
+> The quantum Monte Carlo simulations were performed with the ALF package, available at https://alf.physik.uni-wuerzburg.de.
+
+and cite the reference paper:
+
+> ALF Collaboration, F. F. Assaad, M. Bercx, F. Goth, A. Götz, J. S. Hofmann, E. Huffman, Z. Liu, F. Parisen Toldin, J. S. E. Portela, J. Schwab,
+> *The ALF (Algorithms for Lattice Fermions) project release 2.0. Documentation for the auxiliary-field quantum Monte Carlo code*,
+> SciPost Phys. Codebases 1 (2022), [doi:10.21468/SciPostPhysCodeb.1](https://doi.org/10.21468/SciPostPhysCodeb.1).
+
+The machine-readable form, with BibTeX export ("Cite this repository" on GitHub), is [`CITATION.cff`](CITATION.cff).
+If you still use ALF 1.0, cite M. Bercx, F. Goth, J. S. Hofmann, F. F. Assaad, SciPost Phys. 3, 013 (2017),
+[doi:10.21468/SciPostPhys.3.2.013](https://doi.org/10.21468/SciPostPhys.3.2.013) (also listed in `CITATION.cff`).
 
 ## LICENSE ##
 The various works that make up the ALF project are placed under licenses that put a strong emphasis on the attribution of the original authors and the sharing of the contained knowledge.

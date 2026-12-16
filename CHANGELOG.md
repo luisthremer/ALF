@@ -1,5 +1,21 @@
 # Log of backward compatibility changes and critical bugs
 
+### 2026-12-16 Root cleanup: files and folders moved out of the repository root
+Branch `cm/dev/root-cleanup` (root cleanup; HDF5 and license files: separate entries below)
+
+| Old | New |
+|---|---|
+| `ROADMAP.md`, `BRAINSTORMING.md` | `docs/archive/` (upstream roadmap, archived) |
+| `check_libs.f90`, `get_compiler_version.F90` | `config/` (compiled by `configure.sh`) |
+| `Prog/ALF.out`, `Analysis/*.out` (programs) | built into `build/bin/` (not tracked); `Prog/ALF.out` and `Analysis/<name>.out` are links to them, so old paths still work |
+| `Mathematica/` | `tools/Mathematica/` |
+| `doxygen/Doxyfile` | `tools/doxygen/Doxyfile`; output in `build/doxygen/html` (was `doxygen/html`) |
+| `manager_tools/` | `tools/manager_tools/` |
+| `files_for_arxiv2.sh`, `release_tools/lint_new_code.sh` | `tools/` |
+| `CITATION` | removed: section "Citing ALF" in `README.md` and `CITATION.cff` (now also with the journal of the 2.0 paper and the ALF 1.0 paper) |
+
+Scripts that call any of the old paths must be changed (except the program links, which still work).
+
 ### 2026-12-16 Start-up text shows the year of the last commit; license header check for new files
 Branch `cm/dev/root-cleanup` (root cleanup; luisthremer/ALF#311, #312)
 

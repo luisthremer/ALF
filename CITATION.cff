@@ -56,11 +56,31 @@ preferred-citation:
     - family-names: Schwab
       given-names: Jonas
   title: "The ALF (Algorithms for Lattice Fermions) project release 2.0. Documentation for the auxiliary-field quantum Monte Carlo code"
+  journal: "SciPost Physics Codebases"
   doi: "10.21468/SciPostPhysCodeb.1"
   url: "https://scipost.org/10.21468/SciPostPhysCodeb.1"
   year: "2022"
   license: "CC-BY-SA-4.0"
   type: article
+references:
+  - type: article
+    title: "The ALF (Algorithms for Lattice Fermions) project release 1.0. Documentation for the auxiliary field quantum Monte Carlo code"
+    authors:
+      - family-names: Bercx
+        given-names: Martin
+      - family-names: Goth
+        given-names: Florian
+      - family-names: Hofmann
+        given-names: "Johannes S."
+      - family-names: Assaad
+        given-names: "Fakher F."
+    journal: "SciPost Physics"
+    volume: 3
+    issue: 2
+    start: "013"
+    year: 2017
+    doi: "10.21468/SciPostPhys.3.2.013"
+    url: "https://scipost.org/10.21468/SciPostPhys.3.2.013"
 title: "ALF"
 date-released: 2020-12-22
 keywords:
