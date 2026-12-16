@@ -81,6 +81,12 @@ For ease of use, [pyALF](https://github.com/ALF-QMC/pyALF) provides a Python int
 
 You can find [here](https://alf.physik.uni-wuerzburg.de/doxygen/) Doxygen formatted documentation. (Work in progress)
 
+To build it yourself (needs `doxygen` and `graphviz`), run from the ALF root directory:
+
+```bash
+doxygen tools/doxygen/Doxyfile     # configuration in tools/doxygen/, output in build/doxygen/html/index.html
+```
+
 ## Installation
 
 * Please check the latest [documentation](https://alf.physik.uni-wuerzburg.de/doc.pdf) for more details and Sec. 6.1, "Quick Start", to try ALF out straight away.
