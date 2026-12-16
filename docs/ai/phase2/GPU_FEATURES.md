@@ -174,7 +174,7 @@ Backends of gpu-port: NVIDIA = nvfortran OpenMP offload + cuBLAS/cuSOLVER; Intel
 | Rank > 1 vertices (`N_non_zero` > 1) | refused | refused | refused | **works** (P2.6.1): r x r block D->H, Upgrade2's ratio on the host, accept G <- G - G(:,P) W R on the device; delayed: r new columns of X, Y per accept | `p26_runs/` (Kondo, tV, Spin_Peierls: r = 2) |
 | Field type differs between flavours | refused | refused | refused | untested (no stock model produces it) | code only |
 | Time-dependent coupling of `Op_V` (`g_t`) | refused | refused | refused | untested (no model with `g_t` on this line) | code only |
-| `Calc_Fl` / weight reconstruction | refused | refused | refused | **works** (Plain_Vanilla, row above; device observables stay refused with Calc_Fl, the host measures); GPU=amd works (`gpu-amd-calcfl`) | ctest `gpu-state-e2e` `pv-*` |
+| `Calc_Fl` / weight reconstruction | refused | refused | refused | **works** (Plain_Vanilla, row above; device observables for the `Calc_Fl` reconstruction since 8488890f, `Predefined_Obs_Recon_mod.F90`); GPU=amd works (`gpu-amd-calcfl`) | ctest `gpu-state-e2e` `pv-*` |
 | **Hopping, Trotter** | | | | | |
 | Checkerboard hopping | works | works | works | **works** (default) | all Hubbard runs; ctest `gpu-wrap-selftest` |
 | Dense hopping | works | works | works | **works** (`Checkerboard = F`) | `[serial/hub-checkerboard-F]`; ctest `gpu-state-tables-dense`, `gpu-wrap-selftest-dense` |

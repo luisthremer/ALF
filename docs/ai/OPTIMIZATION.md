@@ -130,9 +130,9 @@ replay on the device; both variants kept, switch in the debug namelist. Owner 2 
 [LEV 21](LEVERAGES.md), PAGE P2.17, G17, G19.
 
 **L2.7 Device residency: remaining host paths (P2.17).** Owner: "WE NEED TO SPEED UP THE CODE, but in a general way!"
-Inventory of every host<->device transfer (running). Left: observables of Z2_Matter, Plain_Vanilla, Calc_Fl GR reconstruction
-(G15); projector tau pass (G16); Langevin/HMC/MALA with Ltau = 1 (G17); `gpu_supported` refusals (G8); Global_moves copy and
-HMC/MALA host storage rebuild per sweep (T18). A host fallback costs ~10x, silently (E3). Status: open. Sources: PAGE P2.17,
+Inventory of every host<->device transfer (running). Left: observables of Z2_Matter; projector tau pass (G16); Langevin/HMC/MALA with Ltau = 1 (G17); `gpu_supported` refusals (G8); Global_moves copy and
+HMC/MALA host storage rebuild per sweep (T18). A host fallback costs ~10x, silently (E3). Done since 8488890f (`Predefined_Obs_Recon_mod.F90`): device observables for Plain_Vanilla and the `Calc_Fl` reconstruction (G15).
+P2.20 profile (tag `archive/cm/dev/p2-20-vertex-speed`, `P2_20_REPORT.md`): Spin_Peierls L24 Ltau = 1 on the vertex-block kernel is 3.0-4.4x faster than before but still 0.45x of a CPU node; its sweep is ~59 % tau pass and ~25 % update, so the update alone caps it at ~0.6x. Open cards: G19b (kernel limits: rank up to 8, N up to 8, N_FL > 1; no stock model needs it today) and G19c (models with slice-coupled S0, Z2_Matter and LRC: the up-front proposal is invalid, needs S0 on the device or per-block host round trips). Status: open. Sources: PAGE P2.17,
 G8, G15, G16, G17, [CG E3, T18](phase2/CG_ALF_PLAN.md).
 
 **L2.8 Out-of-core UDV stack.** For large Ndim the stack (about $L_{trot}/N_{wrap} \times$ a few $N_{dim}^2$ complex) dominates memory. Keep it
@@ -146,7 +146,7 @@ file (GN Q33, settled). Status: open (PK-I9 parked). Sources: [CG I9](phase2/CG_
 [GN Q33](../archive/reports/readability/GRILL_NOTES.md), PAGE CG-I9, PK-I9.
 
 **L2.10 Submatrix updates: make them work as hoped.** They turn local updates into GEMMs. GPU: P2.13 done (see last section).
-CPU: submatrix for rank-2 vertices (Kondo 12x12 today: standard 4.5, delayed 2.7, submatrix 3.8 s) in work (P2.14). Open:
+CPU: submatrix for rank-2 vertices (Kondo 12x12: standard 4.5, delayed 2.7, submatrix 3.8 s): P2.14 is finished (tag `archive/backup/p2-14-cpu-submatrix-local-2026-12-04`, `P2_14_REPORT.md`): submatrix beats delayed by at most 1-2 % for Kondo/tV (no site repeats in a block). Owner decision still open: a timed `N_delay` default (-1, tag `archive/p214-cpu-base`; clean SNG2 gain Kondo -5 %, tV -12 % per sweep) or keep 0 (`lowrank_update_mod.F90`). Open:
 rank > N_P_LIM, block size per machine, block state on the device (G10, low value alone). Status: open. Sources:
 [GN round 6 point 6](../archive/reports/readability/GRILL_NOTES.md), [IDEAS 2026-12-01](../archive/manager/IDEAS.md),
 [RM P2.2](phase2/ROADMAP.md), PAGE P2.14, PK-SUB, G10.
