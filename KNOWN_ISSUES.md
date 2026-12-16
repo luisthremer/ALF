@@ -12,6 +12,7 @@ fixed in a batch after each phase merge; **C** cosmetic or theoretical — fixed
 
 | ID | Issue | Class | Status |
 |---|---|---|---|
+| LIC1 | Upstream master (ALF-QMC/ALF) needs to update its licenses: GitHub shows "Other" instead of GPL-3.0; wrong file names `license.GPL`/`license.BSD` in README, license.tex and the start-up text; LAPACK named 3.6.1 (files are 3.7.0); `Libraries/io/iso8601_datetime_mod.F90` copied from a CC BY 4.0 site without attribution; unused REVTeX/SciPost template files of unclear license; 29 "along with Foobar" headers; header-less source files; no HDF5/MKL notices for binaries | C | open; fork issue luisthremer/ALF#311, upstream not yet informed (manager files it, see detail) |
 | AN1 | Analysis modules with no user (found in ticket ALF#7 by searching every `use` in `Prog/`, `Analysis/`, `Libraries/`, `testsuite/`): `Analysis/maxent/fourier_mod.F90` (`Fourier`), `histograms_mod.F90` (`Histograms`), `histograms_v2_mod.F90` (`Histograms_v2`) and `log_mesh_mod.F90` (`Log_Mesh`, used only by `Histograms_v2`). Kept, not deleted; the analysis Makefile still compiles them (`OBJS_UNUSED`) so they do not rot | C (dead code) | open (decision to delete is the owner's); **decision #113:** kept, not deleted. The four modules still compile (`OBJS_UNUSED`), cost nothing at run time, and deleting public analysis code needs a maintainers' decision (users outside this fork may call them) |
 | M7 | Phase update overflow for extreme R | C | open (from code reading); **decision #113:** not fixed. The guarded form R/abs(R) changes the last bits of the phase in every run (abs uses a scaled hypot), against the bitwise rule for a theoretical case: a single-flip ratio |R| > 1.3e154 or < 1.5e-162 has never been seen (the row is from code reading, not reproduced). Fix with the next change that touches the phase update anyway |
 | PO1 | `Predefined_Obs_{eq,tau}_SpinMz_measure`: the file-name check stops only if all three names (`SpinZ`, `SpinXY`, `SpinT`) are wrong (`.and.` where `.or.` is meant), so one wrong name passes silently | C | fixed in cm/fix/113-class-c-batch (a07d3aab): `.or.`; test 77-spinmz-filename-{eq,tau} (red on the old code); every caller passes the three right names. **Upstream: same** (master `Prog/Predefined_Obs_mod.F90:155,480`, checked 2026-12-08; upstream issue not filed yet). Before: open (found in ticket #13; behaviour kept on purpose, the refactor must not change it) |
@@ -756,3 +757,24 @@ AddressSanitizer/UBSan on Code-modularity for all models (no report), FPE traps 
 ## PO1. SpinMz observables: file-name check uses `.and.` (2026-12-05; class C; fixed in cm/fix/113-class-c-batch (a07d3aab))
 
 Seen in ticket #13 (shared prologue of the lattice routines, `Prog/model/predefined_obs/`). `Predefined_Obs_eq_SpinMz_measure` and `Predefined_Obs_tau_SpinMz_measure` call `Terminate_on_error` only if `ObsZ%File_Latt /= "SpinZ" .and. ObsXY%File_Latt /= "SpinXY" .and. ObsXYZ%File_Latt /= "SpinT"`. A model that passes one wrong name is not stopped; the guard is weaker than intended, results are not affected. Kept as it is in #13 (bitwise-identical refactor); fix: `.or.` once a model with other names is ruled out (grep the models for `Predefined_Obs_*_SpinMz_measure` first). **Fixed in #113:** `.or.`; the grep found only callers with the three right names (Hubbard, the lowrank test model Hubbard_Mixed, the Not_supported examples, test 67); test 77-spinmz-filename-{eq,tau} failed on the old code and passes now.
+
+## LIC1. Upstream master needs to update its licenses (2026-12-16; class C; open)
+
+Found by a license audit of `cm/dev/root-cleanup` against `master` (= upstream ALF-QMC/ALF master); full list with paths in
+luisthremer/ALF#311. On upstream master (the fork fixes them in the root cleanup and #311):
+
+- GitHub detects no license ("Other", `NOASSERTION`): it takes `license.additional` as the license file. Fix: the GPL text
+  as `LICENSE` in the root.
+- Wrong file names: `license.GPL` (README.md, Documentation/license.tex, start-up text of ALF.out), `license.BSD`
+  (license.tex); the files are `license.gpl` and `license.lapack`. `CITATION.cff` uses the deprecated `GPL-3.0+`.
+- Documentation/license.tex names LAPACK 3.6.1; the LAPACK routines in `Libraries/libqrref/` are 3.7.0.
+- `Libraries/Modules/iso8601_datetime_mod.F90` (fork: `Libraries/io/`) is "taken from"
+  cyber.dabamos.de (CC BY 4.0 per the site) without author, license or ALF header.
+- `Documentation/prXsty.bst` (REVTeX 3.1, restrictions in a README that is not shipped) and the SciPost template files
+  (`SciPostPhysCodeb_Template.tex/.pdf`, `SciPost_Example_BiBTeX_File.bib`) are unused and carry no license.
+- 29 GPL headers say "along with Foobar"; 116 of 193 source files have no license header.
+- Binaries: HDF5 is linked statically (its BSD notice must ship with binaries); Intel builds link MKL statically, which
+  GPL v3 does not clearly allow (no linking exception). Matters only if binaries are distributed.
+
+Not a results problem. Upstream issue: to be drafted for the manager (AGENTS.md "Upstream": workers only draft the text).
+
