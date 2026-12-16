@@ -82,7 +82,7 @@ Module gpu_wrap_mod
   Use linalg_mod, only: la_zgemm, la_zgemm_cr
   Use accel_config_mod, only: Accel_declare_flag, Accel_declare_number, Accel_get_int, Accel_get_log, ACCEL_EXPERIMENTAL, &
        & ACCEL_STABLE
-  Use device_memory_mod, only: Dev_map_hopd, Dev_map_test, Dev_unmap_test, Dt => dev_test, g_d, hop_ac, hop_at, hop_aux, &
+  Use device_memory_mod, only: wg_g, Dev_map_hopd, Dev_map_test, Dev_unmap_test, Dt => dev_test, g_d, hop_ac, hop_at, hop_aux, &
        &                       hop_cval, hop_gptr, hop_meta, hop_p, hop_rval, hop_start, nsigma_d, scr_c, v_exp, v_meta, v_p, &
        &                       v_type, vr_ent, vr_ptr, v_u, v_m, v_e, v_g, v_phi4, v_nmax, Hd, Sync_to_device, Sync_to_host, &
        &                       Sync_to_device_r, Sync_to_device_i
@@ -95,6 +95,7 @@ Module gpu_wrap_mod
   Private
   Public :: gpu_mmthr, gpu_mmthr_m1, gpu_mmthlc, gpu_mmthl, gpu_mmthl_m1, gpu_symm, gpu_symm_copy, gpu_symm_build
   Public :: gpu_hopd_on
+  Integer(int64), public, protected :: group_hop_launches = 0
   Public :: gpu_Vop_R, gpu_Vop_L, gpu_Vop_wrap, gpu_Vslice_R, gpu_Vslice_L, gpu_Vwrap_all, k_nd_rows, gpu_nd_wrap_seg, nd_work, nd_factors, nd_rows_d, nd_cols_d, hop_two_d, hop_fwd_fuse_ok
   Public :: gpu_wrapur_slices, gpu_wrapul_slices, gpu_wrapgr_up, gpu_wrapgr_do, gpu_propagate_slice
   Public :: gpu_wrap_hook, gpu_wrap_selftest
@@ -1771,6 +1772,37 @@ Contains
     enddo
   end subroutine gpu_propagate_slice
 
+  !> @brief Both hopping products of each flavour of each walker in one target region.
+  !> @details LOCAL_SLICE_ENTER stages G in wg_g. Reuse hop_two_d with the same order as hop_two.
+  Subroutine gpu_group_hop(G, n, nfl, nw, t, dir)
+    Integer, intent(in) :: n, nfl, nw, t, dir
+    Complex (Kind=Kind(0.d0)), intent(inout) :: G(n,n,nfl,nw)
+    Integer :: iw, f, ga(2), gb(2)
+    If (nw < 2 .or. nfl > 2 .or. .not. allocated(wg_g)) Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+    If (any(shape(wg_g) /= shape(G))) Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+    ga(1:nfl) = hop_gstart(1:nfl)
+    gb(1:nfl) = hop_gstart(2:nfl+1) - 1
+    !$omp target teams distribute parallel do collapse(2) firstprivate(ga,gb) OMP_TARGET_TL
+    Do iw = 1, nw
+       Do f = 1, nfl
+          If (gb(f) < ga(f)) cycle
+          If (dir > 0) then
+             Call hop_two_d(wg_g(1,1,f,iw), n, gb(f), ga(f), -1, 1, .true., gb(f), ga(f), -1, 2, &
+                  & hop_gptr, hop_meta, hop_P, hop_Rval, hop_Cval)
+          else
+             Call hop_two_d(wg_g(1,1,f,iw), n, ga(f), gb(f), 1, 1, .false., ga(f), gb(f), 1, 2, &
+                  & hop_gptr, hop_meta, hop_P, hop_Rval, hop_Cval)
+          endif
+       Enddo
+    Enddo
+    If (dir < 0) then
+       Call Sync_to_host('walker group, down hopping', size(wg_g), wg_g)
+       G = wg_g
+    endif
+    group_hop_launches = group_hop_launches + 1
+    gpu_n_launch = gpu_n_launch + 1
+  End Subroutine gpu_group_hop
+
 !> Ticket #154: the hopping of propagate_slice on one flavour of G (n x n) in one serial region for small N: dir = +1
 !> mmthr then mmthl_m1, dir = -1 mmthl then mmthr_m1, with the element bodies of the group kernels in their order.  Returns
 !> .false. (nothing done) when the conditions of the per-group path with fusion are not met (fuse_cols_ok without operators:
@@ -1910,6 +1942,7 @@ Contains
   Subroutine Wrap_declare_settings()
     Implicit none
     Call Propagate_slice_add('openmp_offload', gpu_propagate_slice, ACCEL_STABLE, .true.)
+    Call Propagate_slice_add('group_device', gpu_group_hop, ACCEL_EXPERIMENTAL, .true., takes_group=.true.)
     Call Accel_declare_number('gpu_tl', 1, 1, huge(0), ACCEL_EXPERIMENTAL)
     Call Accel_declare_number('gpu_tr', 2, 1, huge(0), ACCEL_EXPERIMENTAL)
     Call Accel_declare_number('gpu_vb', 8, 1, huge(0), ACCEL_EXPERIMENTAL)

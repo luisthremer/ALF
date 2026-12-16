@@ -71,14 +71,14 @@ contains
   end Subroutine Device_upload
 
   !> @brief A sweep of the walker group walkers(first:last) begins (one sweep per walker, counted by the synchronisation
-  !> points); makes the group's device state current (the device path runs groups of one walker, device_path_mod).
+  !> points); larger groups switch device stacks around each per-walker step in qmc_sweep_mod.
   Subroutine Device_load(walkers, first, last)
     Type (qmc_walker_t), intent(inout) :: walkers(:)
     Integer, intent(in) :: first, last
     Integer :: iw
     Do iw = first, last
        Call Sync_sweep()
-       Call Device_walker_load(iw, size(walkers))
+       If (first == last) Call Device_walker_load(iw, size(walkers))
     Enddo
   end Subroutine Device_load
 
@@ -88,7 +88,7 @@ contains
     Integer, intent(in) :: first, last
     Integer :: iw
     Do iw = first, last
-       Call Device_walker_store(iw, size(walkers))
+       If (first == last) Call Device_walker_store(iw, size(walkers))
     Enddo
   end Subroutine Device_store
 
