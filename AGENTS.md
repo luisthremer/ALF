@@ -30,7 +30,7 @@ your task needs, not all of them.
 | Build options, tests, CI jobs, the "bitwise identical" check | [`docs/ai/codemap/build.md`](docs/ai/codemap/build.md) |
 | The words (use them as defined) | [`docs/GLOSSARY.md`](docs/GLOSSARY.md) |
 | Known bugs and limits: read before stabilisation, the Green function, large systems, the device path | [`docs/KNOWN_ISSUES.md`](docs/KNOWN_ISSUES.md) |
-| Style of new Fortran code | [`docs/CODING_CONVENTIONS.md`](docs/CODING_CONVENTIONS.md) |
+| How code is written (every rule with its check) | [`docs/CODING_CONVENTIONS.md`](docs/CODING_CONVENTIONS.md) |
 | Trying a speed-up (a new slot variant); ideas for speed | [`docs/ai/EXPERIMENT_PROTOCOL.md`](docs/ai/EXPERIMENT_PROTOCOL.md), [`docs/ai/OPTIMIZATION.md`](docs/ai/OPTIMIZATION.md) |
 
 ## Before you change anything
