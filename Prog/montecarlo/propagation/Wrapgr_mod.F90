@@ -51,8 +51,11 @@ Module Wrapgr_mod
   Use replay_mod, only: replay_mode, Replay_decision, REPLAY_MALA_SEQ, REPLAY_MALA_GTAU
   Use accelerate_mod, only: Propagate_slice, Local_wrap, Local_flush, Local_pass, LOCAL_FLUSH_NOW, LOCAL_SLICE_BEGIN, &
        &                    LOCAL_SLICE_END, LOCAL_SWEEP_END, LOCAL_SLICE_ENTER, LOCAL_G_SAVE, LOCAL_G_RESTORE
-  use upgrade_mod, only: Upgrade2
+  use upgrade_mod, only: Upgrade2, Upgrade_group
   use Langevin_HMC_mod, only: Calculate_Force
+  use group_fields_mod, only: Group_need, Group_field, Group_fields_select, Group_fields_release, Group_select, &
+       &                      Group_release
+  use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
 
   Implicit none
 
@@ -241,6 +244,142 @@ Contains
     Call Wrapgr_PlaceGR(GR,m, Size(OP_V,1), ntau1)
 
   END SUBROUTINE WRAPGRUP
+
+
+!--------------------------------------------------------------------
+!> @author
+!> ALF-project
+!
+!> @brief
+!> Whether Wrapgr_group can do the slice of a walker group with these settings; if not, \p reason says why in a few
+!> words (for the info file) and the sweep keeps its loop over the walkers (WRAPGRUP / WRAPGRDO per walker).
+!> @details
+!> Wrapgr_group is the plain vertex loop: every vertex of the slice in the sequential range, single flips of a
+!> discrete field, no proposal according to S0, no MALA vertex, no global tau move. The vertices must be diagonal
+!> with a field of type 1 or 2: the class the group form is tested for (a property of Op_V, as for
+!> Sequential_scheme = auto).
+!--------------------------------------------------------------------
+  Logical function Wrapgr_group_supported(Propose_S0, Nt_sequential_start, Nt_sequential_end, N_Global_tau, &
+       &                                  Sequential_MALA, N_Global_tau_MALA, reason)
+    Implicit none
+    LOGICAL, INTENT(IN) :: Propose_S0, Sequential_MALA
+    INTEGER, INTENT(IN) :: Nt_sequential_start, Nt_sequential_end, N_Global_tau, N_Global_tau_MALA
+    Character (len=*), INTENT(OUT) :: reason
+    Integer :: n, nf_eff, nf
+
+    reason = ''
+    If (Propose_S0) then
+       reason = 'Propose_S0'
+    elseif (Sequential_MALA) then
+       reason = 'sequential MALA'
+    elseif (N_Global_tau > 0 .or. N_Global_tau_MALA > 0) then
+       reason = 'global tau moves'
+    elseif (Nt_sequential_start /= 1 .or. Nt_sequential_end /= Size(Op_V,1)) then
+       reason = 'the sequential range is not every vertex of a slice'
+    else
+       Do n = 1, Size(Op_V,1)
+          Do nf_eff = 1, N_FL_eff
+             nf = Calc_Fl_map(nf_eff)
+             If (.not. Op_V(n,nf)%diag .or. (Op_V(n,nf)%type /= 1 .and. Op_V(n,nf)%type /= 2)) &
+                  & reason = 'a vertex that is not diagonal with a discrete field (type 1 or 2)'
+          Enddo
+       Enddo
+    endif
+    Wrapgr_group_supported = (len_trim(reason) == 0)
+  end function Wrapgr_group_supported
+
+!--------------------------------------------------------------------
+!> @author
+!> ALF-project
+!
+!> @brief
+!> One time slice of a walker group in one go: the hopping and the vertex loop of WRAPGRUP (dir = +1: from slice NTAU
+!> to NTAU + 1, updating the fields of slice NTAU + 1) or of WRAPGRDO (dir = -1: updating the fields of slice NTAU,
+!> then to NTAU - 1), with every slot called once for the group (nw = size of the group).
+!> @details
+!> The plain case of WRAPGRUP / WRAPGRDO (see Wrapgr_group_supported; the caller checks it): the same calls in the
+!> same order per walker, but the vertex is the outer loop and the walkers are inside the slot calls. Per vertex:
+!> Local_wrap for the group, then per walker the proposal with that walker's fields and random number state
+!> (Group_select: the flip, ham%S0, the random number of the proposal and the one of the Metropolis decision, in the
+!> order of the single-walker code, which draws the last one inside Upgrade2 after a ratio that draws nothing), then
+!> Upgrade_group (one Local_ratio, the decisions, one Local_accept), then Local_wrap.
+!> The fields and random number states of the group must be lent to group_fields_mod (Walker_group_lend).
+!> A group of one walker goes through WRAPGRUP / WRAPGRDO (bitwise identical host path, ADR 0009).
+!> @param [inout] GR(Ndim,Ndim,N_FL,nw)  Green functions of the group on slice NTAU (m = 0 for dir = +1, m = N_op for -1)
+!> @param [inout] PHASE(nw)  phases of the group
+!--------------------------------------------------------------------
+  SUBROUTINE Wrapgr_group(GR, nw, NTAU, PHASE, dir)
+    Implicit none
+    INTEGER, INTENT(IN) :: nw, NTAU, dir
+    COMPLEX (Kind=Kind(0.d0)), INTENT(INOUT) :: GR(Ndim,Ndim,N_FL,nw)
+    COMPLEX (Kind=Kind(0.d0)), INTENT(INOUT) :: PHASE(nw)
+
+    Integer :: n, n_first, n_last, nt, w
+    Complex (Kind=Kind(0.d0)) :: HS_Field(nw), HS_New(nw)
+    Real    (Kind=Kind(0.d0)) :: S0_ratio(nw), T0_Proposal_ratio(nw), ranf_val(nw), T0_draw
+    Logical :: Acc(nw), pass_done
+
+    If (nw < 2) call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)   ! a group of one: WRAPGRUP / WRAPGRDO
+    call Group_need(nw)
+    If (dir == +1) then
+       ! Wrap up, upgrade ntau1 with B^{1}(tau1); the vertices in the order 1 .. N_op
+       nt = NTAU + 1
+       n_first = 1; n_last = Size(Op_V,1)
+       call Local_flush(GR, Ndim, N_FL, nw, LOCAL_SLICE_ENTER)
+       Call Propagate_slice(GR, Ndim, N_FL, nw, nt, +1)
+    else
+       ! Upgrade ntau, the vertices in the order N_op .. 1, then wrap down
+       nt = NTAU
+       n_first = Size(Op_V,1); n_last = 1
+       call Local_flush(GR, Ndim, N_FL, nw, LOCAL_SLICE_ENTER)
+    endif
+    call Local_flush(GR, Ndim, N_FL, nw, LOCAL_SLICE_BEGIN)
+    call Local_pass(GR, Ndim, N_FL, nw, nt, min(n_first, n_last), max(n_first, n_last), dir, PHASE, .false., pass_done)
+    T0_Proposal_ratio = 1.D0
+    Do n = n_first, n_last, dir
+       if (pass_done) exit
+       Do w = 1, nw
+          HS_Field(w) = Group_field(w, n, nt)
+       Enddo
+       If (dir == +1) then
+          Call Local_wrap(GR, Ndim, N_FL, nw, n, nt, HS_Field, 1, +1, .false.)
+       else
+          Call Local_wrap(GR, Ndim, N_FL, nw, n, nt, HS_Field, 2, -1, .false.)
+       endif
+       ! The proposal of every walker, from its own fields and random numbers. T0_proposal = 1.5 (no Propose_S0):
+       ! the proposal is always made, its random number is drawn and not used, as in WRAPGRUP / WRAPGRDO.
+       Do w = 1, nw
+          Call Group_select(w)
+          HS_New(w)   = nsigma%flip(n, nt)
+          S0_ratio(w) = ham%S0(n, nt, HS_New(w))
+          T0_draw     = ranf_wrap()
+          ranf_val(w) = ranf_wrap()
+          Call Group_release(w)
+       Enddo
+       Call Upgrade_group(GR, nw, n, nt, PHASE, HS_New, S0_ratio, T0_Proposal_ratio, ranf_val, Acc)
+       If (dir == +1) then
+          Call Local_wrap(GR, Ndim, N_FL, nw, n, nt, HS_Field, 2, +1, .false.)
+       else
+          ! The spin has changed after the upgrade!
+          Do w = 1, nw
+             HS_Field(w) = Group_field(w, n, nt)
+          Enddo
+          Call Local_wrap(GR, Ndim, N_FL, nw, n, nt, HS_Field, 1, -1, .false.)
+       endif
+    Enddo
+    If (dir == +1) then
+       call Local_flush(GR, Ndim, N_FL, nw, LOCAL_SLICE_END)
+    else
+       ! NTAU = 1 ends a sweep (up sweep NTAU = 0..Ltrot-1, down sweep Ltrot..1)
+       if (NTAU == 1) then
+          call Local_flush(GR, Ndim, N_FL, nw, LOCAL_SWEEP_END)
+       else
+          call Local_flush(GR, Ndim, N_FL, nw, LOCAL_SLICE_END)
+       endif
+       Call Propagate_slice(GR, Ndim, N_FL, nw, nt, -1)
+    endif
+
+  END SUBROUTINE Wrapgr_group
 
 
 !--------------------------------------------------------------------    

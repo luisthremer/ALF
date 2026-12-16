@@ -480,6 +480,18 @@ GR ← B_T(ntau)^{-1} GR B_T(ntau)                         (slot Propagate_slice
   (confout byte-identical), the observable sums differ only in summation order. Per-walker model data is reached through
   the walker by this activation (fields, RNG today; W2 adds the couplings there). Refused: `walker_group_size > 1` on an
   active device path (`Device_setup`).
+- One slot call per group (#327): `Wrap_slice` hands a group of several walkers to the slots `propagate_slice` and
+  `local_update` in one call each when `Sweep_group_plan` allows (variants that take a group, `Wrapgr_group_supported`:
+  no `Propose_S0`, no MALA, no global tau moves, full sequential range, vertices diagonal with a field of type 1 or 2;
+  no replay). `Wrap_slice_group` gathers G and the phases of the group into one array each, lends the walkers' fields
+  and random number states to `group_fields_mod` (`Walker_group_lend/_return`) and calls `Wrapgr_group` (hopping, then
+  per vertex: `Local_wrap` for the group, the proposal and both random numbers per walker from its own stream,
+  `Upgrade_group` = one `Local_ratio`, the decisions of `Upgrade2`, one `Local_accept`). The host variant `standard`
+  runs `Std_ratio` / `Std_accept` per walker with that walker's fields active and its own Delta. Every other case keeps
+  the loop over the walkers (`WRAPGRUP` / `WRAPGRDO` per walker); a group of one always does. Chains, decisions and
+  output are byte-identical to the loop (tests `walker-group-*`, `walkers-gate`). `Wrapgr_group` is a second text of
+  the plain vertex loop of `WRAPGRUP` / `WRAPGRDO` (kept apart so that the single-walker code compiles to the same
+  bytes, KNOWN_ISSUES T22-1).
 - Per chain and swapped: `nsigma%f`, RNG state (`nsigma%t`, `%flip_protocol` come from `Op_V`, same for all chains). Shared on purpose: kernel work arrays (`cgr1`, `tau_m/p`, allocated
   once: `n_walkers_alloc`), `Wrapgr_mod` `GR_ST`, low-rank pending state (flushed at every slice end; `Walker_deactivate`
   asserts it), `Control` statistics (sums over walkers like the MPI reduction), observable accumulators (one bin per

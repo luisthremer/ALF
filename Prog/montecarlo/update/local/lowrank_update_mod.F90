@@ -275,8 +275,9 @@ contains
       integer :: i
       sfx = ''
       if (present(host_suffix)) sfx = host_suffix
+      ! standard takes a walker group (upgrade_mod); the low-rank variants serve one walker (their state exists once)
       call Local_update_add('standard'//trim(sfx), Upgrade_wrap_host, Upgrade_ratio_host, Upgrade_accept_host, &
-           &                Upgrade_flush_host, ACCEL_STABLE, .false.)
+           &                Upgrade_flush_host, ACCEL_STABLE, .false., takes_group=.true.)
       call Local_update_add('delayed'//trim(sfx), Lowrank_wrap_slot, Lowrank_ratio_slot, Lowrank_accept_slot, &
            &                Lowrank_flush_slot, ACCEL_STABLE, .false.)
       call Local_update_add('submatrix'//trim(sfx), Lowrank_wrap_slot, Lowrank_ratio_slot, Lowrank_accept_slot, &

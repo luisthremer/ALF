@@ -89,7 +89,8 @@ Module qmc_setup_mod
   Use Natural_Constants, only: Eps_small
   Use mpi_shared_memory, only: use_mpi_shm
   Use comm_mod, only: is_root, comm_size, comm_rank, comm_world, mpi_enabled
-  Use qmc_walker_mod, only: qmc_walker_t, Walker_deactivate, Walker_declare_settings, Walker_group_check
+  Use qmc_walker_mod, only: qmc_walker_t, Walker_deactivate, Walker_declare_settings, Walker_group_check, Walker_group_size
+  Use qmc_sweep_mod, only: Sweep_group_write_info, Sweep_group_slices
   Use iso8601_datetime_mod, only: iso8601_datetime
   Use iso_fortran_env, only: output_unit, error_unit
   Use device_path_mod, only: Device_declare_local_update, Device_declare_stab, Device_declare_tau, Device_declare_other
@@ -392,6 +393,8 @@ Module qmc_setup_mod
          Write(50,*) 'Nstm                                : ', NSTM
          If (get_N_walkers() > 1) &
               &  Write(50,*) 'Walkers (chains) per process        : ', get_N_walkers()
+         ! groups of several walkers: one slot call per group or the loop over the walkers, with the reason (#327)
+         If (Walker_group_size() > 1) Call Sweep_group_write_info(50)
          Write(50,*) 'Ltau                                : ', get_Ltau()
          Write(50,*) '# of interacting Ops per time slice : ', Size(OP_V,1)
          If ( get_Propose_S0() ) &
@@ -536,6 +539,9 @@ Module qmc_setup_mod
          if ( abs(get_CPU_MAX()) > Eps_small ) then
             Write(50,*)' Effective number of bins   : ', Nbin_eff
          endif
+         ! the proof that the grouped calls happened (0 if the wrap step looped over the walkers); this process only
+         If (Walker_group_size() > 1) &
+              &  Write(50,'(A,I0)') ' Walker groups, slices done in one slot call per group: ', Sweep_group_slices()
          write(50,*)'FIN TIME: ' // iso8601_datetime()
          Close(50)
       endif

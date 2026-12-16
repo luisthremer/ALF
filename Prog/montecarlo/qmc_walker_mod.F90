@@ -72,6 +72,8 @@ Module qmc_walker_mod
   !> (Walker_select / Walker_release), so the per-walker model data (today the fields and the random number state;
   !> with W2 also the couplings) is reached through the walker. W1: the walkers of a group share the model, the
   !> parameters and the storage layout Stab_nt.
+  !> A step that hands the whole group to a slot in one call (luisthremer/ALF#327) lends the fields and random number
+  !> states of its walkers to group_fields_mod for the time of the step (Walker_group_lend / Walker_group_return).
   !--------------------------------------------------------------------
 
   Use iso_fortran_env, only: error_unit
@@ -83,6 +85,7 @@ Module qmc_walker_mod
   Use cgr1_mod, only: CGR, CGR_work_alloc, CGR_work_dealloc
   Use QMC_runtime_var, only: get_Ltau, get_N_walkers
   Use lowrank_update_mod, only: Lowrank_assert_flushed
+  Use group_fields_mod, only: Group_begin, Group_lend, Group_return, Group_end
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
   Use accel_config_mod, only: Accel_declare_number, Accel_get_int, ACCEL_STABLE
   Use Tau_m_mod, only: Tau_m_work_alloc, Tau_m_work_dealloc
@@ -120,7 +123,8 @@ Module qmc_walker_mod
   public :: Walker_layout, Walker_alloc, Walker_dealloc, Walker_init_stack, Walker_init_GR, &
        &    Walker_set_nwrap, Reset_udv, Walker_activate, Walker_deactivate, Walker_stack_on_device
   public :: Walker_declare_settings, Walker_group_check, Walker_group_size, Walker_group_count, Walker_group_first, &
-       &    Walker_group_last, Walker_group_enter, Walker_group_leave, Walker_select, Walker_release
+       &    Walker_group_last, Walker_group_enter, Walker_group_leave, Walker_select, Walker_release, &
+       &    Walker_group_lend, Walker_group_return
 
   contains
 
@@ -435,5 +439,28 @@ Module qmc_walker_mod
       Integer,             intent(in)    :: iw
       If (size(group) > 1) Call Walker_deactivate(group(iw))
     end Subroutine Walker_release
+
+    !> @brief Start of a step that hands a group of several walkers to a slot in one call: the fields and random number
+    !> states of the (inactive) walkers are lent to group_fields_mod, where the vertex loop and the host variants reach
+    !> them per walker (no copy). No low-rank update may be pending (as Walker_deactivate).
+    Subroutine Walker_group_lend(group)
+      Type (qmc_walker_t), intent(inout) :: group(:)
+      Integer :: iw
+      Call Lowrank_assert_flushed("Walker_group_lend")
+      Call Group_begin(size(group))
+      Do iw = 1, size(group)
+         Call Group_lend(iw, group(iw)%f, group(iw)%rng)
+      Enddo
+    end Subroutine Walker_group_lend
+
+    !> @brief End of such a step: the walkers get their fields and random number states back.
+    Subroutine Walker_group_return(group)
+      Type (qmc_walker_t), intent(inout) :: group(:)
+      Integer :: iw
+      Do iw = 1, size(group)
+         Call Group_return(iw, group(iw)%f, group(iw)%rng)
+      Enddo
+      Call Group_end()
+    end Subroutine Walker_group_return
 
 end Module qmc_walker_mod

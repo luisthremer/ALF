@@ -9,7 +9,14 @@ Walker groups (#31, done): every algorithm step takes a walker group (`walker_gr
 default 1). The slot interfaces of `Libraries/accelerate/slots/` already carry a trailing walker dimension `nw`; the
 Prog-type slots (`stab_scheme`, `time_displaced`, `langevin_forces`, `walker_sync`) take one walker. The walker loop of
 each step sits in one place (`qmc_sweep_mod`, `qmc_driver_mod`, `qmc_hooks_mod`) and calls the slot with one walker at a
-time (nw = 1); a batched variant replaces that loop by one call. The device path runs groups of one walker
+time (nw = 1). One slot call per group (#327): a variant that serves a group in one call says so where it is offered
+(`takes_group = .true.` in `Propagate_slice_add`, `Local_update_add`; today the host variants `host` of `propagate_slice`
+and `standard` of `local_update`); the wrap step of a group of several walkers (`Wrap_slice` in `qmc_sweep_mod`) then
+makes one call per slot and group (`Wrapgr_group`), if `Sweep_group_plan` allows it (both variants take a group, plain
+vertex loop, vertices diagonal with a discrete field, no replay); else it keeps the loop. The info file says which
+(`walker_group_size > 1` only) and counts the slices done in one call. A group of one always runs the code of a single
+walker. No setting: the variant decides (a run with `propagate_slice = noop` keeps the loop). The host variants keep
+the arithmetic per walker (same bytes as the loop). The device path runs groups of one walker
 (`walker_group_size > 1` stops in `Device_setup`). Device kernels of one technology sit in
 `Libraries/accelerate/backends/` and reach the device variants through the kernel table (#35, section 5).
 
@@ -34,9 +41,11 @@ else host).
 ## 2. Slots (one row per slot; acceleration file key in the first column)
 
 Every slot is called from an algorithm step that takes a walker group; the step loops over the group's walkers
-(`Walker_select`/`Walker_release`) and calls the slot per walker. Slots in `Libraries/accelerate/slots/` take the group
-as a trailing array dimension (`nw`, today 1); the Prog-type slots take one walker (group dimension: later, with a
-batched variant).
+(`Walker_select`/`Walker_release`) and calls the slot per walker, or hands the group to the slot in one call where the
+chosen variant takes a group (#327, section 1; then the walkers' fields and random number states are lent to
+`group_fields_mod` for the step instead of being activated one by one). Slots in `Libraries/accelerate/slots/` take the
+group as a trailing array dimension (`nw`); a variant that serves one walker stops a call with `nw > 1` itself (RA1).
+The Prog-type slots take one walker (group dimension: later, with a batched variant).
 
 | Slot | Module | Host variant | Device variant (GPU builds) |
 |---|---|---|---|

@@ -42,6 +42,9 @@
 !> offered variant; find returns the index of a variant by name and records it as the chosen one. The slot's default
 !> (default_name) is the first variant offered that works on the device, else the first one: a GPU build runs its
 !> device variant untuned, a host build the host variant.
+!> Walker groups (luisthremer/ALF#327): a variant that serves a whole walker group in one call (nw > 1) says so when it
+!> offers itself (takes_group = .true.); the algorithm step makes one call per group only if the chosen variant of
+!> every slot it uses takes a group (takes_group_chosen), and keeps its loop over the walkers otherwise.
 !--------------------------------------------------------------------
 module accel_slot_mod
   use accel_config_mod, only: Accel_declare_variant
@@ -59,7 +62,9 @@ module accel_slot_mod
      character(len=VNAME) :: name(ACCEL_MAX_VARIANTS) = ''
      integer :: status(ACCEL_MAX_VARIANTS) = 0
      logical :: on_device(ACCEL_MAX_VARIANTS) = .false.
+     logical :: takes_group(ACCEL_MAX_VARIANTS) = .false.
    contains
+     procedure :: takes_group_chosen => variants_takes_group
      procedure :: add => variants_add
      procedure :: declare => variants_declare
      procedure :: default_name => variants_default
@@ -69,12 +74,14 @@ module accel_slot_mod
 contains
 
   !> @brief Offers variant \p name of \p slot (status, works on the device or not) and returns its index; a name offered
-  !> twice keeps its first index.
-  integer function variants_add(this, slot, name, status, on_device) result(i)
+  !> twice keeps its first index. \p takes_group = .true.: the variant serves a walker group (nw > 1) in one call
+  !> (default .false.: one walker per call).
+  integer function variants_add(this, slot, name, status, on_device, takes_group) result(i)
     class(accel_variants_t), intent(inout) :: this
     character(len=*), intent(in) :: slot, name
     integer, intent(in) :: status
     logical, intent(in) :: on_device
+    logical, intent(in), optional :: takes_group
     do i = 1, this%n
        if (this%name(i) == name) return
     enddo
@@ -87,7 +94,15 @@ contains
     this%name(i) = name
     this%status(i) = status
     this%on_device(i) = on_device
+    if (present(takes_group)) this%takes_group(i) = takes_group
   end function variants_add
+
+  !> @brief .true. if the chosen variant serves a walker group in one call (.false. before a variant is chosen).
+  logical function variants_takes_group(this)
+    class(accel_variants_t), intent(in) :: this
+    variants_takes_group = .false.
+    if (this%chosen > 0) variants_takes_group = this%takes_group(this%chosen)
+  end function variants_takes_group
 
   !> @brief Declares every offered variant of \p slot to the acceleration settings (after Accel_declare_slot).
   subroutine variants_declare(this, slot)

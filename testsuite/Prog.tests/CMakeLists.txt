@@ -441,6 +441,28 @@ else()
       FAIL_REGULAR_EXPRESSION "NOT STOPPED" TIMEOUT 60)
   endforeach()
 
+  # luisthremer/ALF#327: one slot call per walker group. The host variant standard and Wrapgr_group with nw > 1 against the
+  # single-walker code (the slot with nw = 1, WRAPGRUP / WRAPGRDO), bit for bit; "stop": a group that is not lent stops
+  add_executable(83-walker-group 83-walker-group.F90)
+  target_compile_options(83-walker-group PRIVATE ${FLAG_LIST})
+  target_include_directories(83-walker-group PRIVATE "${PROG_DIR}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+  target_link_libraries(83-walker-group ${prog_objects} ${LIB_LIST})
+  foreach(case ops slice stop)
+    if("${FLAG_LIST}" MATCHES "-DMPI")   # MPI builds call MPI_Init: start with mpiexec (as 71-wrap-dense)
+      add_test(NAME walker-group-${case}
+        COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 1 ${MPIEXEC_PREFLAGS}
+          $<TARGET_FILE:83-walker-group> ${MPIEXEC_POSTFLAGS} ${case})
+      set(wg_env "OMP_NUM_THREADS=1;FI_PROVIDER=tcp")
+    else()
+      add_test(NAME walker-group-${case} COMMAND 83-walker-group ${case})
+      set(wg_env "OMP_NUM_THREADS=1")
+    endif()
+    set_tests_properties(walker-group-${case} PROPERTIES ENVIRONMENT "${wg_env}" TIMEOUT 60)
+  endforeach()
+  set_tests_properties(walker-group-stop PROPERTIES PASS_REGULAR_EXPRESSION "group_fields_mod\\.F90 \\("
+    FAIL_REGULAR_EXPRESSION "NOT STOPPED")
+
   # Ticket #99 of spec #82: Propagate_slice, Wrapgr_PlaceGR, WRAPGRUP / WRAPGRDO against a dense reference, with and without
   # checkerboard; the control cases plant a wrong vertex order, checkerboard order or sign on the dense side and must be detected
   add_executable(71-wrap-dense 71-wrap-dense.F90)
