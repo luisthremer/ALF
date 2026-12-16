@@ -164,3 +164,11 @@ Annotated tag `archive/docs-raw-results` holds the whole `docs/` tree as it was 
 - `benchmarks/sng1/*.csv`, `benchmarks/sng2/results.csv`, `benchmarks/warp_baseline/results/` (`*.log`, `*.jsonl`, `*_timing.txt`), `harness_max/timing_all.txt`, `harness_max/slots_job.txt`
 
 The result tables and READMEs next to them stay and quote the numbers.
+
+## Finished reports and process notes moved to `docs/archive/reports/` (issue #81, 2026-12-16)
+
+Read-only records of finished tasks, moved with their folder layout under `docs/archive/reports/phase2/` (from `docs/ai/phase2/`) and `docs/archive/reports/readability/` (from `docs/ai/readability/`). Their own links were not rewritten, so some point to places that no longer exist; use `git log --follow` or the tag.
+
+- phase2: `P2_4_GPU_PLAN`, `P2_4_step2_amd_verification`, `P2_11_HANDOFF`, `P2_11_REPORT`, `P2_13_PLAN`, `P2_13_REPORT`, `T1_stab_results`, `T4_production_guards`, `T5_tracked_phase`, `T12_WALKER_GPU`, `TAU1_SPEED`, `CPU_QR_PREPIVOT`, `CPU_S1_tracked_phase`, `MAC_ACCELERATE`, `MAC_METAL_NOTE`, `RD_2026-12-01_RESULTS`, `GPU_TOLERANCE_RULE` (older copy of `docs/gpu-tolerance-rule.md`), `intel/RESULTS`, `nvidia/RESULTS`, `p25_runs/PHYSICS_CHECK_GLOBAL_MOVE`, `p26_runs/README`, `p26_runs/tempering/README`, `p2_11/KONDO_GPU_ANALYSIS`, `campaign/README`.
+- readability (spec #2 and its ticket notes): `SPEC`, `GRILL_NOTES`, `GPU_DESIGN_PRINCIPLES_RESEARCH`, `CI_TICKET`, `ENV_INVENTORY`, `notes/{IMPLEMENTER_BRIEF,SLOT_TICKET_BRIEF,STATE,STATE_LOG_2026-12-05,TICKET_SESSION,main-program,build-subfolders,lib-layout,prog-layout,observables}`.
+- `manager/`: the former owner inbox (`IDEAS`, `QUESTIONS`, `README`).

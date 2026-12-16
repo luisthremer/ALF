@@ -1,8 +1,8 @@
 # Optimisation ideas for ALF on the GPU
 
 The one list of optimisation ideas, merged 2026-12-05 from:
-[GRILL_NOTES.md](readability/GRILL_NOTES.md) (GN),
-[GPU_DESIGN_PRINCIPLES_RESEARCH.md](readability/GPU_DESIGN_PRINCIPLES_RESEARCH.md) (RES),
+[GRILL_NOTES.md](../archive/reports/readability/GRILL_NOTES.md) (GN),
+[GPU_DESIGN_PRINCIPLES_RESEARCH.md](../archive/reports/readability/GPU_DESIGN_PRINCIPLES_RESEARCH.md) (RES),
 [CG_ALF_PLAN.md](phase2/CG_ALF_PLAN.md) (CG), [ROADMAP.md](phase2/ROADMAP.md) (RM), [LEVERAGES.md](LEVERAGES.md) (LEV),
 [docs/archive/manager/IDEAS.md](../archive/manager/IDEAS.md) (IDEAS), [KNOWN_ISSUES.md](../KNOWN_ISSUES.md) (KI, performance items
 only), and the owner's progress page (PAGE, <https://claude.ai/artifact/PmMk2VMb8iUzXtnEYUcHc3>; read through its
@@ -27,15 +27,15 @@ of one GPU node over one CPU node.
 a "GPU INFO" box in the info file lists each parameter and its source. Unknown name, set but unused by the chosen variant,
 unused anywhere, or out of range: error at start-up. Status: built (the acceleration file, `Accel_file` in `&VAR_QMC`, ADR 0004; the box in the info file is the
 "GPU INFO" box); no environment variable is read any more (CI `check_env_reads.py`).
-Sources: [GN Q17, Q18, Q28, facts "where vendor and tuning live"](readability/GRILL_NOTES.md).
+Sources: [GN Q17, Q18, Q28, facts "where vendor and tuning live"](../archive/reports/readability/GRILL_NOTES.md).
 
 **L3.2 Tuner `alf_tune` (strategy debatable later).** Owner 2026-12-05: conditional search space (categorical choice first,
 then its own parameters; compare optimum against optimum); full search on small/medium sizes; scaling-law model per variant
 (Extra-P style) for large sizes; memory computed, not learned (hard limit on walkers); short check of the top 3 at the target
 size; ML (decision trees, GPTune-style transfer) only if the scaling laws fail. Results keyed by machine, backend, Ndim, N_FL,
 scheme, code version. Tune end to end (time per sweep); the tuning order changes the result, so each variant is tuned to its
-own optimum first. Status: open. Sources: [GN Q17, Q25, Q29](readability/GRILL_NOTES.md),
-[RES §3](readability/GPU_DESIGN_PRINCIPLES_RESEARCH.md#3-choosing-variants-and-tuning-parameters), PAGE PK-T9/T10.
+own optimum first. Status: open. Sources: [GN Q17, Q25, Q29](../archive/reports/readability/GRILL_NOTES.md),
+[RES §3](../archive/reports/readability/GPU_DESIGN_PRINCIPLES_RESEARCH.md#3-choosing-variants-and-tuning-parameters), PAGE PK-T9/T10.
 
 **L3.3 Start-up auto-tune and untuned hardware.** Owner: a few trial sweeps at start-up, keep the fastest setting, bit-identical
 or the switch says otherwise (ALFSH_QRNB/BLKFUSE/BLKPF/ASYNCBLK, ALF_GPU_TL/TR/VB, processes per tile, threads). Scan N_delay,
@@ -57,7 +57,7 @@ Status: measured, sources disagree; parked (PK-I7, PK-SUB). Sources: [CG I7, E1]
 
 **L3.6 Update scheme per model: do not trust the defaults.** Owner: try every scheme, tune each to its own optimum, then
 compare. The GPU `auto` rule (P2.6.2) picks submatrix or standard; P2.11 found GPU Kondo/tV running standard while the CPU ran
-delayed. Status: open. Sources: [GN Q17](readability/GRILL_NOTES.md), [RM P2.6.2](phase2/ROADMAP.md), PAGE P2.11.
+delayed. Status: open. Sources: [GN Q17](../archive/reports/readability/GRILL_NOTES.md), [RM P2.6.2](phase2/ROADMAP.md), PAGE P2.11.
 
 **L3.7 Process layout and core pinning.** H100: 8 chains under MPS give 1.18 sweeps/s per GPU (~4x one chain); 2 walkers
 without MPS are 4.5x slower. Max 1550 L = 28: 4 processes per tile (`ZEX_NUMBER_OF_CCS=4`) 2.95x over 1 process. Exclusive
@@ -66,7 +66,7 @@ Status: measured, partly open. Sources: [LEV 7, 15](LEVERAGES.md), [IDEAS 2026-1
 
 **L3.8 Stacks on the Max 1550.** One MPI rank per stack against implicit scaling, as a machine-profile entry. Implicit
 scaling adds ~3 µs launch latency and needs ~262,144 work-items to fill both stacks [unverified snippet]. Status: open.
-Sources: [RES P6, §4 Q7](readability/GPU_DESIGN_PRINCIPLES_RESEARCH.md).
+Sources: [RES P6, §4 Q7](../archive/reports/readability/GPU_DESIGN_PRINCIPLES_RESEARCH.md).
 
 **L3.9 Idle host time on the Max 1550.** L = 36-40: GPU utilisation 59-72 % but EU array active only 12-43 %. Try more host
 threads, hyperthreads (224 logical cores), fewer syncs. Measured at L = 28: 6 threads = 3 threads, 1 thread 39.5 s/sweep.
@@ -84,7 +84,7 @@ change at round-off; GitHub macOS runners have no OpenBLAS. Status: measured, po
 compile-time timing flag (T8, parked after Timers_mod removal); profile H100, Max 1550, MI210 and rank the bottlenecks,
 before/after table and a LEVERAGES row per fix (T2, T18); metric = efficiency per kernel class against the roofline (E0-E3).
 Owner Q36: optimisation and profiling must not be forgotten. Status: open. Sources: [CG §1, §2, T2, T8, T9, T18](phase2/CG_ALF_PLAN.md),
-[GN Q36](readability/GRILL_NOTES.md), PAGE T2, SP-T2, SP-REP, PK-T8.
+[GN Q36](../archive/reports/readability/GRILL_NOTES.md), PAGE T2, SP-T2, SP-REP, PK-T8.
 
 ---
 
@@ -94,7 +94,7 @@ Owner Q36: optimisation and profiling must not be forgotten. Status: open. Sourc
 host-assisted (`geqrf_wy_lookahead_hybrid`, 60 % of host cycles in MKL host kernels). Variant: GPU-only (batched) QR, e.g. a
 port of the hand-written SYCL Householder QR of `stp/...-team-combined` (-team-sycqr). The grilling also proposed the QUEST pre-pivot
 and a longer stab interval checked against docs/gpu-tolerance-rule.md. Status: open (host part confirmed). Sources:
-[RES P3, §4 Q3](readability/GPU_DESIGN_PRINCIPLES_RESEARCH.md), [GN Q9](readability/GRILL_NOTES.md),
+[RES P3, §4 Q3](../archive/reports/readability/GPU_DESIGN_PRINCIPLES_RESEARCH.md), [GN Q9](../archive/reports/readability/GRILL_NOTES.md),
 [LEV 15](LEVERAGES.md), [IDEAS 2026-12-01](../archive/manager/IDEAS.md).
 
 **L2.2 Device pivoted QR for STAB3/STABLOG and CGR2_2 (G5).** Remove the host QR copies ($32N^2$ per CGR, $128N^2$ per CGR2_2,
@@ -112,7 +112,7 @@ SYCL Graph / persistent kernels; fused hopping wrap per slice; `ALF_GPU_HOPD` de
 Hubbard sweep, est. 10-15 %. Caveats: oneMKL calls cannot be recorded in a SYCL graph; graphs pay only if reused many times;
 KI QCF4: `ALF_GPU_HOPD=1` may not take effect. Status: closed in #113, not a bug (with Checkerboard F the dense product is the same
 ZGEMM as the per-group path; with Checkerboard T `gpu_hopd` changes the bits). Sources: [CG I6](phase2/CG_ALF_PLAN.md),
-[RES P6](readability/GPU_DESIGN_PRINCIPLES_RESEARCH.md), PAGE G11, PK-I6, [KI QCF4](../KNOWN_ISSUES.md).
+[RES P6](../archive/reports/readability/GPU_DESIGN_PRINCIPLES_RESEARCH.md), PAGE G11, PK-I6, [KI QCF4](../KNOWN_ISSUES.md).
 
 **L2.5 Asynchronous slots: async/fused/prefetch as a general backend (P2.24).** Slots launch into one in-order queue per walker;
 the host waits only at decisions (OpenMP/SYCL/oneMKL share it via `interop`; check whether Intel orders OpenMP target regions
@@ -121,12 +121,12 @@ tau pass, every model; Intel tricks on CUDA/AMD = T7). P2.24 absorbs G4 and G11.
 SYCL backend as kernel-table entries `blk_setup/begin/end/drain/report` (`sycl_kernels_mod.F90`): provisional, moved as is,
 with their old arguments; this item replaces them by a general interface (the program runs correctly with all `blk_*`
 empty: the generic block path). Status: open. Sources:
-[RES P7, §4 Q6](readability/GPU_DESIGN_PRINCIPLES_RESEARCH.md), [CG T7](phase2/CG_ALF_PLAN.md), PAGE P2.24, PK-T7.
+[RES P7, §4 Q6](../archive/reports/readability/GPU_DESIGN_PRINCIPLES_RESEARCH.md), [CG T7](phase2/CG_ALF_PLAN.md), PAGE P2.24, PK-T7.
 
 **L2.6 Accept/reject on the device.** Saves one sync per vertex (~10-50 µs each, matters at small Ndim). Needs the RNG and a
 replay on the device; both variants kept, switch in the debug namelist. Owner 2 Dec: device RNG by default + CPU-RNG switch
 (G17, G19). The P2.13 vertex-block kernel already decides in every thread. Status: open, partly done. Sources:
-[GN Q35](readability/GRILL_NOTES.md), [RES §4 Q5](readability/GPU_DESIGN_PRINCIPLES_RESEARCH.md),
+[GN Q35](../archive/reports/readability/GRILL_NOTES.md), [RES §4 Q5](../archive/reports/readability/GPU_DESIGN_PRINCIPLES_RESEARCH.md),
 [LEV 21](LEVERAGES.md), PAGE P2.17, G17, G19.
 
 **L2.7 Device residency: remaining host paths (P2.17).** Owner: "WE NEED TO SPEED UP THE CODE, but in a general way!"
@@ -137,24 +137,24 @@ G8, G15, G16, G17, [CG E3, T18](phase2/CG_ALF_PLAN.md).
 
 **L2.8 Out-of-core UDV stack.** For large Ndim the stack (about $L_{trot}/N_{wrap} \times$ a few $N_{dim}^2$ complex) dominates memory. Keep it
 in host memory and stream blocks to the GPU, overlapping the $O($N^2$)$ transfer with the $O($N^3$)$ QR; lets larger systems fit.
-Stabilisation variant "stack on host". Status: open. Sources: [GN round 6](readability/GRILL_NOTES.md),
+Stabilisation variant "stack on host". Status: open. Sources: [GN round 6](../archive/reports/readability/GRILL_NOTES.md),
 [RM P2.9.7](phase2/ROADMAP.md).
 
 **L2.9 Reduce memory per walker.** Audit what each walker stores on the device (G, UDV stack $N_{stm} \times 3 N^2$); recompute instead
 of store; FP32 storage of the stack. Goal: L = 64+ with many chains. Count bytes at run time if cheap and print them in the info
 file (GN Q33, settled). Status: open (PK-I9 parked). Sources: [CG I9](phase2/CG_ALF_PLAN.md),
-[GN Q33](readability/GRILL_NOTES.md), PAGE CG-I9, PK-I9.
+[GN Q33](../archive/reports/readability/GRILL_NOTES.md), PAGE CG-I9, PK-I9.
 
 **L2.10 Submatrix updates: make them work as hoped.** They turn local updates into GEMMs. GPU: P2.13 done (see last section).
 CPU: submatrix for rank-2 vertices (Kondo 12x12 today: standard 4.5, delayed 2.7, submatrix 3.8 s) in work (P2.14). Open:
 rank > N_P_LIM, block size per machine, block state on the device (G10, low value alone). Status: open. Sources:
-[GN round 6 point 6](readability/GRILL_NOTES.md), [IDEAS 2026-12-01](../archive/manager/IDEAS.md),
+[GN round 6 point 6](../archive/reports/readability/GRILL_NOTES.md), [IDEAS 2026-12-01](../archive/manager/IDEAS.md),
 [RM P2.2](phase2/ROADMAP.md), PAGE P2.14, PK-SUB, G10.
 
 **L2.11 Mixed precision per slot.** FP32/TF32 between stabilisations, FP64 for stabilisation and measurements. E1: no gain for
 GEMMs on the H100 (FP64 runs on tensor cores), only memory-bound kernels and memory size. R&D on the Max 1550: FP32 wraps
 (`ALFRD_MIXED=1`). Must pass docs/gpu-tolerance-rule.md; not for stabilisation without a study. Status: parked (PK-I4), R&D running.
-Sources: [CG I4, E1](phase2/CG_ALF_PLAN.md), [RES P8](readability/GPU_DESIGN_PRINCIPLES_RESEARCH.md), [IDEAS 2026-12-01](../archive/manager/IDEAS.md), PAGE PK-I4.
+Sources: [CG I4, E1](phase2/CG_ALF_PLAN.md), [RES P8](../archive/reports/readability/GPU_DESIGN_PRINCIPLES_RESEARCH.md), [IDEAS 2026-12-01](../archive/manager/IDEAS.md), PAGE PK-I4.
 
 **L2.12 Real arithmetic and a numbers module.** Real hopping + real HS coupling allow real G: ~2-4x fewer FLOPs, half the memory
 for every $N^3$ kernel; DGEMM is as fast per flop as ZGEMM from $N \sim 1000$. Kinds chosen at compile time (start from `precdef` and
@@ -209,10 +209,10 @@ ratio/accept and wrap arithmetic on NVIDIA; cost to be measured. Status: input f
 (Op_V/Op_T/fields per walker, reached through the walker); first implementation B1. Different sizes or models run as separate
 PARALLEL_PARAMS MPI groups, each with its own acceleration profile and batch size (e.g. L = 32 x4 walkers + L = 76 x1). B3
 dropped. N_walkers = 1 switches batching off. Batch dimension options: flavours, vertex blocks, walkers; decide before the main
-loop is frozen. Status: open. Sources: [GN Q34 (rounds 6-8)](readability/GRILL_NOTES.md),
-[RES P5, §4 Q4](readability/GPU_DESIGN_PRINCIPLES_RESEARCH.md).
+loop is frozen. Status: open. Sources: [GN Q34 (rounds 6-8)](../archive/reports/readability/GRILL_NOTES.md),
+[RES P5, §4 Q4](../archive/reports/readability/GPU_DESIGN_PRINCIPLES_RESEARCH.md).
 
-**L1.13 Tempering inside a walker group.** Replicas with different couplings could share one walker group (W2), so the exchange happens inside the process instead of over MPI (owner, 2026-12-05). Exchange must be its own algorithm step. If the temperature differs, $L_{trot}$ differs: owner requirement: walkers with fewer time slices must never wait for walkers with more (otherwise the group runs at the speed of its longest walker and the short ones idle). Options: group only walkers with equal $L_{trot}$, or let each walker advance through its own slices asynchronously and synchronise only at the exchange. Status: open. Sources: [GN Q50](readability/GRILL_NOTES.md).
+**L1.13 Tempering inside a walker group.** Replicas with different couplings could share one walker group (W2), so the exchange happens inside the process instead of over MPI (owner, 2026-12-05). Exchange must be its own algorithm step. If the temperature differs, $L_{trot}$ differs: owner requirement: walkers with fewer time slices must never wait for walkers with more (otherwise the group runs at the speed of its longest walker and the short ones idle). Options: group only walkers with equal $L_{trot}$, or let each walker advance through its own slices asynchronously and synchronise only at the exchange. Status: open. Sources: [GN Q50](../archive/reports/readability/GRILL_NOTES.md).
 
 **L1.2 Walker batching: evidence and state.** Walker finished (T12 B0+B1) but serial: 0.35 vs MPS 1.66 sweeps/s. E1: batched
 ZGEMM N = 576 44.5 -> 58 TFLOP/s. P2.16 tV prototype: yes, but only with 16-32 walkers per tile (Max 1550 5.8/4.6/2.8/1.7x at
@@ -227,17 +227,17 @@ Status: open / parked (PK-I10). Sources: [CG I10](phase2/CG_ALF_PLAN.md), [IDEAS
 
 **L1.4 Slot boundaries and fusion across slots.** Settled: slot = one algorithmic step (library for $O($N^3$)$, fused kernels for
 $O($N^2$)$ glue). If fusing two slots pays off, the slot boundary was wrong: merge them into a coarser slot. Slot boundaries are a
-measured result and get revisited. Open: how do we know what is best? Status: open. Sources: [GN Q32](readability/GRILL_NOTES.md), [RES P4, §4 Q1](readability/GPU_DESIGN_PRINCIPLES_RESEARCH.md).
+measured result and get revisited. Open: how do we know what is best? Status: open. Sources: [GN Q32](../archive/reports/readability/GRILL_NOTES.md), [RES P4, §4 Q1](../archive/reports/readability/GPU_DESIGN_PRINCIPLES_RESEARCH.md).
 
 **L1.5 Residency contract and bytes per sweep.** One owner of device memory; each variant declares its host copies; a CI check
 that fails when bytes moved per sweep grow; run Intel tests with `OMP_TARGET_OFFLOAD=MANDATORY` (a missing `dispatch` drops
-silently to the CPU). Status: open (design). Sources: [RES P1, P2, P9, §4 Q2](readability/GPU_DESIGN_PRINCIPLES_RESEARCH.md),
-[GN Q33](readability/GRILL_NOTES.md).
+silently to the CPU). Status: open (design). Sources: [RES P1, P2, P9, §4 Q2](../archive/reports/readability/GPU_DESIGN_PRINCIPLES_RESEARCH.md),
+[GN Q33](../archive/reports/readability/GRILL_NOTES.md).
 
 **L1.6 Revisit the stabilisation scheme.** Owner: Householder QR vs CholeskyQR2 / CholeskyQR3 / others, one sub-folder per scheme
 under `stabilisation/`. QR panels are 39 % of H100 kernel time (E2); stabilisation 25-55 % of CPU time. T1 survey: best GPU
 candidates are pre-pivoted unpivoted QR, CholeskyQR2 after scale separation, adaptive Nwrap on top; also TSQR/CAQR; SVD too
-costly. Status: open. Sources: [GN Q31](readability/GRILL_NOTES.md),
+costly. Status: open. Sources: [GN Q31](../archive/reports/readability/GRILL_NOTES.md),
 [CG T1, E2](phase2/CG_ALF_PLAN.md#t1--stabilisation-literature-survey-2026-11-26-desk-survey-nothing-measured-yet), [RM P2.9.5](phase2/ROADMAP.md).
 
 **L1.7 CholeskyQR2 / shifted CholeskyQR3.** Owner: "Work on the Cholesky again! We probably have to increase n_wrap."
@@ -255,7 +255,7 @@ on the RNG. Status: parked (PK-I14). Sources: [CG I14](phase2/CG_ALF_PLAN.md), [
 check; the info file shows the Nwrap reached per bin. The stack must not assume a fixed Nwrap; Nwrap may change at run time only if
 that does not slow the code (Q42). R&D controller (two-point, hysteresis, `Nwrap_adapt`, off by default): L = 28 -15 % (defaults),
 -29 % (relaxed, 3 hard events recovered); L = 40 61.8 vs 77.6 s. Status: measured, not merged (thresholds: owner; long thermalised
-run open). Sources: [GN round 6, Q42](readability/GRILL_NOTES.md), [CG I5](phase2/CG_ALF_PLAN.md),
+run open). Sources: [GN round 6, Q42](../archive/reports/readability/GRILL_NOTES.md), [CG I5](phase2/CG_ALF_PLAN.md),
 [LEV 16](LEVERAGES.md), [IDEAS 2026-12-01](../archive/manager/IDEAS.md), PAGE CG-I5, PK-I5.
 
 **L1.10 Time-first sweep.** Owner: run the local updates through imaginary time first; moving between slices is then a wrap, i.e.
