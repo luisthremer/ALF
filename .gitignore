@@ -14,6 +14,7 @@ ALF_Doxygen_*
 Doxygen_Docu/*
 Analysis/cov_tau_ph.F90
 HDF5/
+/build/
 environment
 __pycache__/
 testsuite/tests/

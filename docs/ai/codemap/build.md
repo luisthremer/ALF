@@ -9,7 +9,7 @@ Verified 2026-11-25 by reading files; "unverified" marks anything not run.
 ### Environment (checked on a Mac, 2026-11-25)
 - gfortran 16.2.0 (Homebrew GCC), `mpifort`/`mpiexec` = MPICH (Hydra 5.0.1), cmake 4.4.3, python3.
 - BLAS/LAPACK: `-llapack -lblas` (macOS system libs). `configure.sh` compiles and runs
-  `check_libs.f90` and fails if they don't link/run.
+  `config/check_libs.f90` and fails if they don't link/run.
 - `. ./configure.sh GNU MPI NO-INTERACTIVE` returned 0 here (ALF_FC=mpifort).
 - Set `TMPDIR` to a writable dir if /tmp is restricted (configure.sh uses `mktemp -d`).
 - pyALF (needed for `alf_test_branch`, `compare_dirs.py`, test_vs_ed) is not on PATH by default; install it in its own environment.
@@ -76,7 +76,8 @@ Verified 2026-11-25 by reading files; "unverified" marks anything not run.
 
 ### Makefiles
 - Top `Makefile`: `all` = `lib ana program`; `lib` → `Libraries/` (Modules → `modules_90.a`,
-  libqrref → `libqrref.a`); `ana` → `Analysis/` (`ana.out`, `ana_hdf5.out`); `program` → `Prog/ALF.out`.
+  libqrref → `libqrref.a`); `ana` → `build/bin/` (`ana.out`, `ana_hdf5.out`, …); `program` → `build/bin/ALF.out`. `build/` is not tracked; `Prog/ALF.out` and
+  `Analysis/<name>.out` are relative symbolic links to the programs there, so the old paths keep working.
   Clean: `clean`=`cleanall`, `cleanprog`, `cleanlib`, `cleanana`, `tidy`.
 - `Prog/Makefile`: `SRCS` is the single list of core sources (add new modules there, in any order).
   `Prog/gen_deps.py` scans `module`/`use` statements and writes `.deps.mk` (OBJS, MODS, `x.o: y.o`

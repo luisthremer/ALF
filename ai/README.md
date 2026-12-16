@@ -47,7 +47,7 @@ Every folder under `Prog/` and `Libraries/` has a README with one line per file:
 
 ```bash
 source configure.sh GNU noMPI NO-INTERACTIVE      # MACHINE [MPI|noMPI|Tempering|PP] [STAB1|STAB2|STAB3|LOG] [HDF5] [GPU=...] [DEBUG|REPLAY]
-make -j8 all                                       # binary Prog/ALF.out, analysis programs in Analysis/
+make -j8 all                                       # programs in build/bin/; Prog/ALF.out and Analysis/*.out link there
 cmake -S testsuite -B testsuite/tests && cmake --build testsuite/tests -j8
 ctest --test-dir testsuite/tests -j6 --output-on-failure
 ```

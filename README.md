@@ -143,7 +143,7 @@ Alternatively, one could use [this Docker image](https://hub.docker.com/r/alfcol
   * `seeds` containing seeds for the random number generator
   * `parameters` containing the simulation parameters
   See the example directory [Scripts_and_Parameters_files/Start/](Scripts_and_Parameters_files/Start/).
-4. **Run ALF.out** created during the compilation in folder [Prog/](Prog/). Be sure that you current working directory is the one that contains `seeds` and `parameters`.
+4. **Run ALF.out** created during the compilation in folder `build/bin/` (also reachable as `Prog/ALF.out`, a link to it; the analysis programs likewise in `build/bin/` and `Analysis/`). Be sure that you current working directory is the one that contains `seeds` and `parameters`.
 
 ## Quick start
 

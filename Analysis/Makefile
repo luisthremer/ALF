@@ -1,7 +1,8 @@
 .PHONY : all tidy clean
 
-# Sources sit in jackknife/ and maxent/; they are named here without the folder (found through VPATH). Objects, .mod
-# files and the binaries stay in Analysis/.
+# Sources sit in jackknife/ and maxent/; they are named here without the folder (found through VPATH). Objects and .mod
+# files stay in Analysis/. The programs are linked into build/bin/; Analysis/<name>.out is a relative symbolic link to
+# it, so every old path keeps working.
 SRCS = Max_SAC.F90 \
 	ana.F90 \
 	ana_hdf5.F90 \
@@ -54,8 +55,19 @@ Predefined_Latt_mod.o: Predefined_Latt_mod.F90
 
 # ALF_LIB_ANA (configure.sh): the libraries without any GPU SDK; the analysis uses no accelerate code
 ALF_LIB_ANA ?= $(ALF_LIB)
-%.out: $(OBJS1) %.o
+BINDIR := ../build/bin
+
+$(BINDIR):
+	mkdir -p $@
+
+$(addprefix $(BINDIR)/,$(BINS) $(BINS_H5)): $(BINDIR)/%.out: $(OBJS1) %.o | $(BINDIR)
 	$(ALF_FC) -o $@ $^ $(ALF_LIB_ANA)
+
+$(BINS) $(BINS_H5): %.out: $(BINDIR)/%.out
+	ln -sf "$(BINDIR)/$@" $@
+
+# A real file Analysis/<name>.out (a build from before build/bin) is always replaced by the link, even when it is newer.
+.PHONY: $(shell for f in $(BINS) $(BINS_H5); do [ -f $$f ] && [ ! -L $$f ] && echo $$f; done)
 
 $(DEPSFILE): $(SRCS) $(DEPSGEN)
 	python3 $(DEPSGEN) --search . $(SRCS) > $(DEPSFILE).tmp && mv $(DEPSFILE).tmp $(DEPSFILE)
@@ -64,4 +76,4 @@ tidy: $(DEPSFILE)
 	rm -f $(OBJS) cov_tau_ph.o $(MODS) $(DEPSFILE) Predefined_Latt_mod.o predefined_lattices.mod
 
 clean: tidy
-	rm -f $(BINS) $(BINS_H5)
+	rm -f $(BINS) $(BINS_H5) $(addprefix $(BINDIR)/,$(BINS) $(BINS_H5))
