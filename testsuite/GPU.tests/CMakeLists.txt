@@ -601,7 +601,7 @@ else()
     # per-slot timers of the sweep (ticket #42, debug namelist gpu_uprof): off by default, call counts of the slots, outputs unchanged
     if("${FLAG_LIST}" MATCHES "-DALF_DEBUG" AND NOT "${FLAG_LIST}" MATCHES "-DMPI")
       # Text bins and independent walker streams. Respect backends with the walkers limit.
-      if(NOT "${FLAG_LIST}" MATCHES "-D(HDF5|ALF_LA_HIP|ALF_LA_ONEMKL)")
+      if(NOT "${FLAG_LIST}" MATCHES "-D(HDF5|ALF_LA_HIP)")
         add_test(NAME gpu-walker-group COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gpu_group.py
           ${PROG_DIR}/ALF.out ${CMAKE_CURRENT_SOURCE_DIR}/../../Scripts_and_Parameters_files/Start)
         set_tests_properties(gpu-walker-group PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=1" TIMEOUT 300)

@@ -28,7 +28,7 @@ one call. Gated: the scenarios of ONE_CALL (Hubbard vertices, diagonal with a di
 scenario says "loop over the walkers" and counts 0. So the confout comparison of G_g against W is, for ONE_CALL, the
 comparison of the grouped calls against the single-walker code, and a scenario cannot change sides unnoticed.
 
-With --refused-build (GPU=intel and GPU=amd builds, whose backend declares the limit `walkers`) only W runs and must
+With --refused-build (GPU=amd builds, whose backend declares the limit `walkers`) only W runs and must
 stop with REFUSED in its output: the device state per walker is not checked on these backends (T12 B1, ticket #30).
 
 usage: walker_gate.py <repo> <noMPI ALF.out> <workdir> [--mpi-exe ALF.out --mpiexec "mpirun --oversubscribe"] [--gpu-build]
@@ -48,7 +48,7 @@ C = 4
 ONE_CALL = ["Hubbard_N_Leg_Ladder", "Hubbard_PAM_1"]
 GROUP_LINE = "Walker groups, wrap and local update: "
 GROUP_COUNT = "Walker groups, slices done in one slot call per group: "
-REFUSED = "N_walkers > 1 is not supported (yet) in GPU=amd/intel builds"
+REFUSED = "N_walkers > 1 is not supported (yet) in GPU=amd builds"
 
 
 def with_walkers(text, n):
@@ -183,7 +183,7 @@ def main():
     ap.add_argument("--mpi-exe"); ap.add_argument("--mpiexec", default="mpirun --oversubscribe")
     ap.add_argument("--scenarios", default=",".join(SCENARIOS))
     ap.add_argument("--gpu-build", action="store_true", help="the binary has the GPU code path (configure.sh GPU=...)")
-    ap.add_argument("--refused-build", action="store_true", help="the backend refuses N_walkers > 1 (GPU=intel, amd)")
+    ap.add_argument("--refused-build", action="store_true", help="the backend refuses N_walkers > 1 (GPU=amd)")
     a = ap.parse_args()
     check_comparison()
     start = os.path.join(a.repo, "Scripts_and_Parameters_files/Start")
