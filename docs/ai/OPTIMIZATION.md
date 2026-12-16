@@ -93,7 +93,7 @@ Owner Q36: optimisation and profiling must not be forgotten. Status: open. Sourc
 **L2.1 GPU-only QR on Intel.** oneMKL `?geqrf` is hybrid (partly host, synchronous). Measured at L = 28: `zgeqrf` is
 host-assisted (`geqrf_wy_lookahead_hybrid`, 60 % of host cycles in MKL host kernels). Variant: GPU-only (batched) QR, e.g. a
 port of the hand-written SYCL Householder QR of `stp/...-team-combined` (-team-sycqr). The grilling also proposed the QUEST pre-pivot
-and a longer stab interval checked against GPU_TOLERANCE_RULE. Status: open (host part confirmed). Sources:
+and a longer stab interval checked against docs/gpu-tolerance-rule.md. Status: open (host part confirmed). Sources:
 [RES P3, §4 Q3](readability/GPU_DESIGN_PRINCIPLES_RESEARCH.md), [GN Q9](readability/GRILL_NOTES.md),
 [LEV 15](LEVERAGES.md), [IDEAS 2026-12-01](../archive/manager/IDEAS.md).
 
@@ -153,7 +153,7 @@ rank > N_P_LIM, block size per machine, block state on the device (G10, low valu
 
 **L2.11 Mixed precision per slot.** FP32/TF32 between stabilisations, FP64 for stabilisation and measurements. E1: no gain for
 GEMMs on the H100 (FP64 runs on tensor cores), only memory-bound kernels and memory size. R&D on the Max 1550: FP32 wraps
-(`ALFRD_MIXED=1`). Must pass GPU_TOLERANCE_RULE; not for stabilisation without a study. Status: parked (PK-I4), R&D running.
+(`ALFRD_MIXED=1`). Must pass docs/gpu-tolerance-rule.md; not for stabilisation without a study. Status: parked (PK-I4), R&D running.
 Sources: [CG I4, E1](phase2/CG_ALF_PLAN.md), [RES P8](readability/GPU_DESIGN_PRINCIPLES_RESEARCH.md), [IDEAS 2026-12-01](../archive/manager/IDEAS.md), PAGE PK-I4.
 
 **L2.12 Real arithmetic and a numbers module.** Real hopping + real HS coupling allow real G: ~2-4x fewer FLOPs, half the memory

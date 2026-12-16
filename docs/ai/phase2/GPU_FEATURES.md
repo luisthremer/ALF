@@ -24,7 +24,7 @@ first, then the main binary; `run` calls `run_all.sh` and `run_p26.sh`). The CPU
 `works` = rc 0). `OMP_TARGET_OFFLOAD=MANDATORY OMP_NUM_THREADS=1`.
 Each case (cases in `cases_*.py`, P2.6 cases in `p26_runs/`): Hubbard 4x4 (some 6x6, 8x8, 12x12; 2-20 sweeps) from `Scripts_and_Parameters_files/Start/parameters` with a few edits, same seeds,
 run twice by the same binary: GPU path and `ALF_GPU_DISABLE=1`.
-- *works*: `confout` byte-identical, every other output file equal to max(1e-11, 100 x Precision Green mean of the CPU run, 30 x null of the case) (rule of `GPU_TOLERANCE_RULE.md`,
+- *works*: `confout` byte-identical, every other output file equal to max(1e-11, 100 x Precision Green mean of the CPU run, 30 x null of the case) (rule of `docs/gpu-tolerance-rule.md`,
   `testsuite/GPU.tests/gpu_e2e.py`). Continuous-field cases (Langevin, `P25_CONFOUT_NUMERIC=1`) apply the rule to `confout` too.
 - *refused*: info INACTIVE with the quoted reason and every file byte-identical to the CPU run.
 - Builds: serial, LOG, STAB1/2/3, QRREF, MPI (np 2), TEMPERING (np 2, 2 groups), PARALLEL_PARAMS (np 2, 2 groups), HDF5, per machine.
@@ -122,7 +122,7 @@ Evidence (melmac, gfortran, GPU=host, `OMP_NUM_THREADS=1`, Hubbard from `Scripts
 | Precision Green mean, Mz L = 16, Start seed (GPU / CPU) | default 8.4e-11 / 6.2e-11; STAB3 1.7e-10 / 6.5e-11; STAB3 with the pre-pivoted QR in CGR 8.7e-10 / 6.5e-11 |
 | **CUDA, Helma H100** (nvhpc 25.7, STAB3 GPU=nvidia build of cb921d86, preempt job 1468768, ~0.5 GPU-h in all) | ctest 147/147; GPU vs `ALF_GPU_DISABLE=1`: confout identical and observables within the rule at Mz L = 8 (2.7e-10, tol 2.3e-9), with submatrix, SU(2) L = 8, Mz L = 16 (1.7e-9, tol 4.2e-9); Precision Green GPU/CPU at L = 8 over 8 seeds 1.39 |
 | STAB3 GPU vs CPU, `confout` | byte-identical in every case (4x4 e2e set, L = 8 Mz / SU(2) / submatrix, L = 16, L = 8 Beta = 20 U = 8) |
-| STAB3 GPU vs CPU, observables (rule of `gpu_e2e.py` before P2.4 step 3: max(1e-11, 100 x Precision Green mean of the CPU run); now `GPU_TOLERANCE_RULE.md`) | within the rule: 4x4 e2e set, SU(2) L = 8 (5e-13), Mz L = 16 (1.9e-10, tol 6.5e-9), Beta = 20 U = 8 (3.1e-4, tol 4.3e-4); **just above it** on the Start seed at Mz L = 8, also with submatrix: SpinXY_eq 7.5e-9 against 6.5e-9 (default build, same seed: 3.9e-9), because the GPU run's Precision Green there is 3.3x the CPU one |
+| STAB3 GPU vs CPU, observables (rule of `gpu_e2e.py` before P2.4 step 3: max(1e-11, 100 x Precision Green mean of the CPU run); now `docs/gpu-tolerance-rule.md`) | within the rule: 4x4 e2e set, SU(2) L = 8 (5e-13), Mz L = 16 (1.9e-10, tol 6.5e-9), Beta = 20 U = 8 (3.1e-4, tol 4.3e-4); **just above it** on the Start seed at Mz L = 8, also with submatrix: SpinXY_eq 7.5e-9 against 6.5e-9 (default build, same seed: 3.9e-9), because the GPU run's Precision Green there is 3.3x the CPU one |
 
 ## P2.6 global: global tau moves and Propose_S0 (2026-11-28)
 

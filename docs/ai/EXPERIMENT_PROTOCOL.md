@@ -48,7 +48,7 @@ the kernel.
   test must be able to fail (the existing control: the opposite direction is detected; "another slice" is not a valid
   control for a hopping that does not depend on the slice).
 - Do not weaken the tolerance. If the variant needs a looser one, that is a finding for the owner
-  (`docs/ai/phase2/GPU_TOLERANCE_RULE.md`), not a test edit.
+  (`docs/gpu-tolerance-rule.md`), not a test edit.
 - Run: `ctest -R slot-propagate --output-on-failure` in a GPU build (`GPU=host` is enough for host-side code; a real device
   for device kernels, see "Devices").
 

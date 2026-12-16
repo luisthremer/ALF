@@ -69,3 +69,5 @@ Hubbard Mz, delayed N_delay 32 (L = 24) / 64 (L = 32), single chain, difference 
 H100: the delayed-update kernels (3 per vertex) are 75 % of kernel time and about 3.3 launches and 5 host syncs per vertex (L24: 576 sites x 50 slices = 28 800 vertex updates per sweep); the GPU is idle 70-75 % (launch/sync bound). The MI210 uses far fewer sync calls
 (HIP) but its three delayed kernels take 97 % of the time (OpenMP-offload kernels, `gpu_lowrank_mod`): the same code that is 94x slower than submatrix (section 2). Not comparable one to one with E2 of `CG_ALF_PLAN.md`
 (that used other inputs and the earlier build; E2's QR share of 39 % does not appear here with delayed N_delay 32: QR is 7-10 %). Standard and submatrix profiles were not taken.
+
+Raw data and scripts of this campaign (`tol/*.tsv`, `tol_rule.py`, `tol_rule_check.py`): tag `archive/docs-raw-results`, path `docs/ai/phase2/campaign/`.
