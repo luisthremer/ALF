@@ -30,3 +30,4 @@ Prog/.parse_parameters
 Prog/.alf_gpu_stamp
 # Claude Code: personal settings stay local
 .claude/settings.local.json
+.scratch/

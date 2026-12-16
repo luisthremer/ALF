@@ -8,6 +8,7 @@ instructions, so a change is made in one place only.
 | `AGENTS.md` (root) | the shared instructions: what never to do, what to read, where things go, code rules, checks before "done" | Codex directly; Claude Code through the import in `.claude/CLAUDE.md` |
 | `.claude/CLAUDE.md` | `@../AGENTS.md` plus what is specific to Claude Code | Claude Code |
 | `.codex/config.toml` | project settings that are specific to Codex | Codex (trusted projects only) |
+| `.agents/skills/` | the shared skills: `alf-start` (start or continue from the issue and its handoff), `alf-handoff` (write the handoff), `alf-job` (long jobs with `tools/alf-run.sh` and `tools/alf-wait.sh`, no polling, hand-back lines) | Codex directly; Claude Code through the links in `.claude/skills/` (one copy only) |
 | `.agents/prompts/` | prompts for agents, reviews and other recurring tasks, one file each, usable with both agents | by hand, or referenced from `AGENTS.md` |
 | `docs/agents/` | configuration of the agent skills (issue tracker, triage labels, domain docs) | both, through `AGENTS.md` |
 | `docs/ai/` | the linked files: `WORKFLOW.md` (issues, handoff, long jobs, several agents), `WHERE.md`, `DESIGN.md`, `CODEMAP.md` and `codemap/` | both, through `AGENTS.md` |
