@@ -535,7 +535,7 @@ def main():
     ap.add_argument("work")
     ap.add_argument("--only", default="", help="comma-separated case names")
     ap.add_argument("--hdf5", action="store_true", help="ALF_EXE is an HDF5 build: run the HDF5 cases")
-    ap.add_argument("--h5fc", default="", help="h5fc of the HDF5 that ALF was built with (default: PATH, then ALF_DIR/HDF5)")
+    ap.add_argument("--h5fc", default="", help="h5fc of the HDF5 that ALF was built with (default: PATH, then ALF_DIR/Libraries/HDF5)")
     ap.add_argument("--lenient-io", action="store_true",
                     help="the Fortran runtime accepts nonconforming input (ifx, nvfortran): stop-strict cases may run")
     ap.add_argument("--timeout", type=float, default=60)
@@ -546,8 +546,11 @@ def main():
     os.makedirs(args.work, exist_ok=True)
     ctx = reference(args.alf, exe, args.work, args, args.hdf5)
     if args.hdf5:
-        h5fc = args.h5fc or shutil.which("h5fc") or \
-            [os.path.join(r, "h5fc") for r, _, f in os.walk(os.path.abspath(os.path.join(args.alf, "HDF5"))) if "h5fc" in f][0]
+        h5fc = args.h5fc or shutil.which("h5fc") or next(
+            (os.path.join(r, "h5fc") for r, _, f in os.walk(os.path.abspath(os.path.join(args.alf, "Libraries", "HDF5")))
+             if "h5fc" in f), "")
+        if not h5fc:
+            sys.exit("fuzz_inputs: no h5fc found (not on PATH, none under ALF_DIR/Libraries/HDF5): give --h5fc")
         ctx["h5mut"] = os.path.join(args.work, "h5mut")
         subprocess.run([h5fc, "-o", ctx["h5mut"], os.path.join(os.path.dirname(os.path.abspath(__file__)), "h5mut.f90")],
                        check=True, cwd=args.work)

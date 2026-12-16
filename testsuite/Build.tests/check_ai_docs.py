@@ -71,9 +71,10 @@ TICK = re.compile(r"`([^`\s]+)`")
 def all_files(root):
     """Tracked and untracked-but-not-ignored files; without git, every file of the folder."""
     try:
-        out = subprocess.run(["git", "-C", root, "ls-files", "--cached", "--others", "--exclude-standard"],
-                             capture_output=True, text=True, check=True).stdout
-        files = [f for f in out.split("\n") if f and os.path.lexists(os.path.join(root, f))]
+        # -z: the names as they are (without it git quotes a name with a non-ASCII letter, and the file is not seen)
+        out = subprocess.run(["git", "-C", root, "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+                             capture_output=True, check=True).stdout.decode("utf-8", errors="surrogateescape")
+        files = [f for f in out.split("\0") if f and os.path.lexists(os.path.join(root, f))]
         if files:
             return files
     except (OSError, subprocess.CalledProcessError):
@@ -115,8 +116,8 @@ def not_allowed(f):
     return "not on the list DOCS of check_ai_docs.py (put the text into an existing file)"
 
 
-def main():
-    root = sys.argv[1] if len(sys.argv) > 1 else "."
+def violations(root):
+    """every broken rule of the tree at root, one line each"""
     bad = []
     files = [f for f in all_files(root) if not f.startswith(SKIP_TREES)]
 
@@ -169,7 +170,11 @@ def main():
         lines = [x for x in open(agents, encoding="utf-8").read().split("\n") if x.startswith("**Integration branch:**")]
         if len(lines) != 1:
             bad.append(f"AGENTS.md: {len(lines)} lines start with '**Integration branch:**', exactly one is needed")
+    return bad
 
+
+def main():
+    bad = violations(sys.argv[1] if len(sys.argv) > 1 else ".")
     for b in bad:
         print(b)
     print(f"check_ai_docs: {len(DOCS)} listed files, {len(bad)} violation(s)")

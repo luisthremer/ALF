@@ -8,7 +8,6 @@
       "Bash(python3 testsuite/Build.tests/check_*)",
       "Bash(python3 tools/hooks/agent_guard.py --selftest)",
       "Bash(tools/lint_new_code.sh*)",
-      "Bash(tools/alf-run.sh *)",
       "Bash(tools/alf-wait.sh *)",
       "Bash(git status*)",
       "Bash(git log *)",

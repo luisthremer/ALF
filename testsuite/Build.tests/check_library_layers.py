@@ -81,7 +81,7 @@ def violations(root, allow=ALLOW):
     lib = os.path.join(root, "Libraries")
     for d, _, names in os.walk(lib):
         rel_d = os.path.relpath(d, root)
-        if rel_d.startswith(("Libraries/accelerate/backends/", "Libraries/HDF5")):
+        if rel_d.startswith("Libraries/accelerate/backends/") or (rel_d + "/").startswith("Libraries/HDF5/"):
             continue
         for n in sorted(names):
             if n.lower().endswith(VENDOR_EXT):

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 #  Copyright (C) 2026 The ALF project. GPL v3 or later; see LICENSE and LICENSES/LicenseRef-ALF-additional-terms.txt.
-# Manager only. Exit 0 passed, 1 failed or runner gone, 2 wait expired,
-# 3 unknown, 4 usage. INTERVAL sets the seconds between checks.
+# Manager only. Exit 0 passed, 1 failed (rc not 0, or the local runner is gone without rc), 2 wait expired,
+# 3 unknown (also: a remote job with no rc, no process and no file change), 4 usage.
+# INTERVAL sets the seconds between checks.
 set -u
 
 usage() {
@@ -86,7 +87,7 @@ pr)
       cut -c1-200 <<< "$ok"
       exit 0
     fi
-    failed=$(grep -E "$fail_re" <<< "$out" | grep -m 1 -F "$want")
+    failed=$(grep -E "$fail_re" <<< "$out" | grep -m 1 -E "^[A-Z]+: PR #$n, head $want[0-9a-f]*:")
     if [[ -n $failed ]]; then
       echo "FAILED pr $n head ${want:0:7}"
       cut -c1-200 <<< "$failed"
@@ -122,7 +123,7 @@ remote)
     elif [ ! -d "$dir" ]; then echo NODIR
     elif pgrep -f -- "${dir##*/}" >/dev/null; then echo RUNNING
     elif [ -n "$(find "$dir" -mmin -15 2>/dev/null | head -n 1)" ]; then echo RUNNING
-    else echo DEAD
+    else echo SILENT
     fi'
   fails=0
   dead=0
@@ -139,11 +140,12 @@ remote)
         NODIR)
           echo "UNKNOWN remote $host $dir (folder missing: wrong path, or run fetched and removed)"
           exit 3 ;;
-        DEAD*)
+        SILENT*)
+          # Not a failure: a job that computes for a long time without writing looks the same. Ask the scheduler.
           dead=$((dead + 1))
           if (( dead >= 2 )); then
-            echo "DEAD remote $host $dir (no rc, no process, no file change 15 min)"
-            exit 1
+            echo "UNKNOWN remote $host $dir (no rc, no process with the folder name, no file change 15 min: stopped or silent)"
+            exit 3
           fi ;;
         *) dead=0 ;;
       esac

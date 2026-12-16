@@ -8,7 +8,7 @@ your task needs, not all of them.
 
 ## Never
 
-- Never push to `ALF-QMC/ALF` (upstream). Check `git remote get-url --push <remote>` before a push.
+- Never push to `ALF-QMC/ALF` (upstream). Check `git remote get-url --push --all <remote>` before a push.
 - Never merge the integration branch into another line of development. A work branch starts from it, may merge its
   tip in to stay current, and merges back into it.
 - Never delete or move a file that also exists on `master` of `ALF-QMC/ALF` without the maintainer's OK for that file

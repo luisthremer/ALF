@@ -870,6 +870,18 @@ with tempfile.TemporaryDirectory() as d:
           ("a30", "PGI noMPI GPU=nvidia", "c0ffee1", None), str(b))
     check("build: a loose binary has no build record", safe(lambda: g.build_of(os.path.join(d, "src", "Prog", "x"))
                                                            is None))
+    # the layout of the real Makefile: the program is built into build/bin/ and Prog/ALF.out is a link to it
+    os.makedirs(os.path.join(tree, "build", "bin"))
+    os.rename(os.path.join(tree, "Prog", "ALF.out"), os.path.join(tree, "build", "bin", "ALF.out"))
+    os.symlink(os.path.join("..", "build", "bin", "ALF.out"), os.path.join(tree, "Prog", "ALF.out"))
+    for how, exe in (("the link Prog/ALF.out", os.path.join(tree, "Prog", "ALF.out")),
+                     ("build/bin/ALF.out", os.path.join(tree, "build", "bin", "ALF.out"))):
+        bl = safe(lambda: g.build_of(exe))
+        check("build: the record is found through %s" % how, bool(bl) and not isinstance(bl, Exception)
+              and bl.get("label") == "a30", str(bl))
+    os.makedirs(os.path.join(d, "loose", "build", "bin"))
+    check("build: a loose binary in some build/bin has no build record",
+          safe(lambda: g.build_of(os.path.join(d, "loose", "build", "bin", "ALF.out")) is None))
     pf = os.path.join(d, "work", "build-a30-mpi-planted-nompi-binary", "configured_with")
     pb = safe(lambda: g.build_of(os.path.join(os.path.dirname(pf), "Prog", "ALF.out")))
     check("build: plant nompi-binary configures noMPI under the mpi label", os.path.exists(pf) and
