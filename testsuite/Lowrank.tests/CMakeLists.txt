@@ -4,15 +4,15 @@
 # Lowrank_update_mod kernels against an exactly recomputed Green function, so it links every Prog object
 # except main.o (Prog/*.o) plus the Hamiltonian submodules.
 add_executable(36-lowrank-unit 36-lowrank-unit.F90)
-file(GLOB LOWRANK_UNIT_PROG_OBJS ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/*.o)
+file(GLOB LOWRANK_UNIT_PROG_OBJS ${ALF_PROG_OBJ_DIR}/*.o)
 list(FILTER LOWRANK_UNIT_PROG_OBJS EXCLUDE REGEX ".*/main\\.o$")
-file(GLOB LOWRANK_UNIT_HAM_OBJS ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/Hamiltonians/*.o)
+file(GLOB LOWRANK_UNIT_HAM_OBJS ${ALF_PROG_OBJ_DIR}/Hamiltonians/*.o)
 target_link_libraries(36-lowrank-unit ${LOWRANK_UNIT_PROG_OBJS} ${LOWRANK_UNIT_HAM_OBJS} ${LIB_LIST})
 foreach(iflag ${FLAG_LIST})
   target_compile_options(36-lowrank-unit PRIVATE ${iflag})
 endforeach(iflag)
-target_include_directories(36-lowrank-unit PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/)
-target_include_directories(36-lowrank-unit PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules/)
+target_include_directories(36-lowrank-unit PRIVATE ${ALF_PROG_MOD_DIR})
+target_include_directories(36-lowrank-unit PRIVATE ${ALF_LIB_MOD_DIR})
 enable_testing()
 
 # MPI builds must be started through the MPI launcher (a bare singleton start needs the daemon of the MPI
@@ -155,8 +155,8 @@ endif()
 add_executable(upgrade2-dense upgrade2-dense.F90)
 target_link_libraries(upgrade2-dense ${LOWRANK_UNIT_PROG_OBJS} ${LOWRANK_UNIT_HAM_OBJS} ${LIB_LIST})
 target_compile_options(upgrade2-dense PRIVATE ${FLAG_LIST})
-target_include_directories(upgrade2-dense PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/
-  ${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules/)
+target_include_directories(upgrade2-dense PRIVATE ${ALF_PROG_MOD_DIR}
+  ${ALF_LIB_MOD_DIR})
 if(LOWRANK_MPIRUN)
   set(UPGRADE2_DENSE_COMMAND ${LOWRANK_MPIRUN} -np 1 $<TARGET_FILE:upgrade2-dense>)
 else()
