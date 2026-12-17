@@ -1773,28 +1773,63 @@ Contains
   end subroutine gpu_propagate_slice
 
   !> @brief Both hopping products of each flavour of each walker in one target region.
-  !> @details LOCAL_SLICE_ENTER stages G in wg_g. Reuse hop_two_d with the same order as hop_two.
+  !> @details LOCAL_SLICE_ENTER stages G in wg_g. Keep the hop_two_d product and element order.
   Subroutine gpu_group_hop(G, n, nfl, nw, t, dir)
     Integer, intent(in) :: n, nfl, nw, t, dir
     Complex (Kind=Kind(0.d0)), intent(inout) :: G(n,n,nfl,nw)
-    Integer :: iw, f, ga(2), gb(2)
+    Integer :: iw, f, ga(2), gb(2), first, last, step, pass, j, ig, e
+    Logical :: left
     If (nw < 2 .or. nfl > 2 .or. .not. allocated(wg_g)) Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
     If (any(shape(wg_g) /= shape(G))) Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
     ga(1:nfl) = hop_gstart(1:nfl)
     gb(1:nfl) = hop_gstart(2:nfl+1) - 1
-    !$omp target teams distribute parallel do collapse(2) firstprivate(ga,gb) OMP_TARGET_TL
-    Do iw = 1, nw
-       Do f = 1, nfl
-          If (gb(f) < ga(f)) cycle
-          If (dir > 0) then
-             Call hop_two_d(wg_g(1,1,f,iw), n, gb(f), ga(f), -1, 1, .true., gb(f), ga(f), -1, 2, &
-                  & hop_gptr, hop_meta, hop_P, hop_Rval, hop_Cval)
-          else
-             Call hop_two_d(wg_g(1,1,f,iw), n, ga(f), gb(f), 1, 1, .false., ga(f), gb(f), 1, 2, &
-                  & hop_gptr, hop_meta, hop_P, hop_Rval, hop_Cval)
-          endif
+    If (OMP_TARGET_SERIAL) then
+       ! Keep the original serial launch for bitwise reproducibility on the host.
+       !$omp target teams distribute parallel do collapse(2) firstprivate(ga,gb) OMP_TARGET_TL
+       Do iw = 1, nw
+          Do f = 1, nfl
+             If (gb(f) < ga(f)) cycle
+             If (dir > 0) then
+                Call hop_two_d(wg_g(1,1,f,iw), n, gb(f), ga(f), -1, 1, .true., gb(f), ga(f), -1, 2, &
+                     & hop_gptr, hop_meta, hop_P, hop_Rval, hop_Cval)
+             else
+                Call hop_two_d(wg_g(1,1,f,iw), n, ga(f), gb(f), 1, 1, .false., ga(f), gb(f), 1, 2, &
+                     & hop_gptr, hop_meta, hop_P, hop_Rval, hop_Cval)
+             endif
+          Enddo
        Enddo
-    Enddo
+    else
+       ! One team per walker and flavour. Columns are independent for a left product,
+       ! rows for a right product. Synchronise once before switching sides.
+       !$omp target teams distribute collapse(2) num_teams(nw*nfl) firstprivate(ga,gb) OMP_TARGET_TL
+       Do iw = 1, nw
+          Do f = 1, nfl
+             If (gb(f) < ga(f)) cycle
+             !$omp parallel private(first,last,step,pass,left,j,ig,e)
+             first = merge(gb(f), ga(f), dir > 0)
+             last = merge(ga(f), gb(f), dir > 0)
+             step = merge(-1, 1, dir > 0)
+             Do pass = 1, 2
+                left = (dir > 0) .eqv. (pass == 1)
+                !$omp do schedule(static)
+                Do j = 1, n
+                   Do ig = first, last, step
+                      Do e = hop_gptr(ig), hop_gptr(ig+1) - 1
+                         If (left) then
+                            Call el_left_d(wg_g(1,1,f,iw), n, j, j, e, pass, hop_meta, hop_P, hop_Rval, hop_Cval)
+                         else
+                            Call el_right_d(wg_g(1,1,f,iw), n, j, j, 1, e, pass, hop_meta, hop_P, hop_Rval, hop_Cval)
+                         endif
+                      Enddo
+                   Enddo
+                Enddo
+                !$omp end do
+             Enddo
+             !$omp end parallel
+          Enddo
+       Enddo
+       !$omp end target teams distribute
+    endif
     If (dir < 0) then
        Call Sync_to_host('walker group, down hopping', size(wg_g), wg_g)
        G = wg_g
