@@ -190,11 +190,7 @@ Contains
     call Sync_to_device('group phases', nwalk, wg_phase)
     call Sync_to_device('group factors', size(wg_factor), wg_factor)
     call Sync_to_device_r('group proposals', size(wg_draw), wg_draw)
-    !$omp target teams distribute parallel do OMP_TARGET_TL
-    do w = 1, nwalk
-       call group_vertices(dim, nf, ns, n2, lo, hi, dir, V_meta, V_P, wg_g(1,1,1,w), wg_phase(w), &
-            & wg_factor(1,1,1,w), wg_draw(1,1,w), wg_row(1,w), wg_col(1,w))
-    enddo
+    call group_vertices(dim, nf, ns, lo, hi, dir, nwalk)
     group_local_launches = group_local_launches + 1
     upd_cnt(4) = upd_cnt(4) + 1
     call Sync_to_host('group phases', nwalk, wg_phase)
@@ -217,65 +213,94 @@ Contains
     enddo
   End Subroutine gpu_group_pass
 
-  ! One worker owns a walker. Vertices are ordered within a walker, never between walkers.
-  Subroutine group_vertices(dim, nf, ns, nv, lo, hi, dir, meta, sites, G, phase, factor, draw, row, col)
+  ! One team advances a walker in vertex order. Keep the parallel region and
+  ! all team barriers together in this launch. The scratch vectors belong to w.
+  Subroutine group_vertices(dim, nf, ns, lo, hi, dir, nwalk)
     Implicit none
-    !$omp declare target
-    Integer, intent(in) :: dim, nf, ns, nv, lo, hi, dir, meta(8,nv,nf), sites(*)
-    Complex (Kind=Kind(0.d0)), intent(in) :: factor(6,nf,nv)
-    Complex (Kind=Kind(0.d0)), intent(inout) :: G(dim,dim,nf), phase, row(dim), col(dim)
-    Real (Kind=Kind(0.d0)), intent(inout) :: draw(6,nv)
+    Integer, intent(in) :: dim, nf, ns, lo, hi, dir, nwalk
     Complex (Kind=Kind(0.d0)) :: ratio, delta, x
-    Integer :: n, f, i, j, p, k
+    Integer :: w, lane, stride, n, f, i, j, p, k
+    Integer :: first_i, first_j, column_stride
     Logical :: take
-    do n = lo, hi, dir
-       ratio = 1.d0
-       do f = 1, nf
-          p = sites(meta(2,n,f)+1)
+
+    !$omp target teams distribute num_teams(nwalk) OMP_TARGET_TL
+    do w = 1, nwalk
+       !$omp parallel private(lane,stride,n,f,i,j,p,k,first_i,first_j,column_stride,ratio,delta,x,take)
+       lane = omp_get_thread_num()
+       stride = omp_get_num_threads()
+       ! Adjacent threads update adjacent rows. If there are more threads than
+       ! rows, the threads assigned to the same row split its columns cyclically.
+       ! Their count can differ by one when dim does not divide the team size.
+       first_i = mod(lane,dim) + 1
+       first_j = lane/dim + 1
+       column_stride = 1 + (stride-first_i)/dim
+       do n = lo, hi, dir
+          ! The same thread owns both multiplications at the intersection (p,p).
           if (dir > 0) then
-             do j = 1, dim
-                G(p,j,f) = factor(1,f,n)*G(p,j,f)
-             enddo
-             do i = 1, dim
-                G(i,p,f) = factor(2,f,n)*G(i,p,f)
-             enddo
-          endif
-          delta = factor(5,f,n) - 1.d0
-          ratio = ratio * ((factor(5,f,n) - delta*G(p,p,f))*factor(6,f,n))
-       enddo
-       ratio = ratio**ns * draw(1,n) / draw(2,n)
-       draw(6,n) = draw(3,n)*abs(real(phase*ratio,kind(0.d0))/real(phase,kind(0.d0)))
-       take = draw(6,n) > draw(4,n)
-       if (draw(5,n) >= 0.d0) take = draw(5,n) > 0.d0
-       draw(5,n) = merge(1.d0,0.d0,take)
-       if (take) phase = phase*ratio/sqrt(ratio*conjg(ratio))
-       do f = 1, nf
-          p = sites(meta(2,n,f)+1)
-          if (take) then
-             delta = factor(5,f,n) - 1.d0
-             x = delta/(1.d0+(1.d0-G(p,p,f))*delta)
-             do i = 1, dim
-                row(i) = -G(p,i,f)
-                col(i) = G(i,p,f)*x
-             enddo
-             row(p) = 1.d0 + row(p)
-             do j = 1, dim
-                do i = 1, dim
-                   G(i,j,f) = G(i,j,f) - col(i)*row(j)
+             do f = 1, nf
+                p = V_P(V_meta(2,n,f)+1)
+                do i = lane+1, dim, stride
+                   wg_g(p,i,f,w) = wg_factor(1,f,n,w)*wg_g(p,i,f,w)
+                   wg_g(i,p,f,w) = wg_factor(2,f,n,w)*wg_g(i,p,f,w)
                 enddo
+             enddo
+             !$omp barrier
+          endif
+
+          ! Only the primary thread reads the forced decision and writes the
+          ! phase and replay record. Preserve the flavour product order.
+          if (lane == 0) then
+             ratio = 1.d0
+             do f = 1, nf
+                p = V_P(V_meta(2,n,f)+1)
+                delta = wg_factor(5,f,n,w) - 1.d0
+                ratio = ratio * ((wg_factor(5,f,n,w) - delta*wg_g(p,p,f,w))*wg_factor(6,f,n,w))
+             enddo
+             ratio = ratio**ns * wg_draw(1,n,w) / wg_draw(2,n,w)
+             wg_draw(6,n,w) = wg_draw(3,n,w)*abs(real(wg_phase(w)*ratio,kind(0.d0))/real(wg_phase(w),kind(0.d0)))
+             take = wg_draw(6,n,w) > wg_draw(4,n,w)
+             if (wg_draw(5,n,w) >= 0.d0) take = wg_draw(5,n,w) > 0.d0
+             wg_draw(5,n,w) = merge(1.d0,0.d0,take)
+             if (take) wg_phase(w) = wg_phase(w)*ratio/sqrt(ratio*conjg(ratio))
+          endif
+          !$omp barrier
+          take = wg_draw(5,n,w) > 0.d0
+          if (take) then
+             do f = 1, nf
+                p = V_P(V_meta(2,n,f)+1)
+                delta = wg_factor(5,f,n,w) - 1.d0
+                x = delta/(1.d0+(1.d0-wg_g(p,p,f,w))*delta)
+                do i = lane+1, dim, stride
+                   wg_row(i,w) = -wg_g(p,i,f,w)
+                   wg_col(i,w) = wg_g(i,p,f,w)*x
+                   if (i == p) wg_row(i,w) = 1.d0 + wg_row(i,w)
+                enddo
+                ! Finish the snapshot before changing G, and all reads of the
+                ! snapshot before the next flavour or vertex reuses it.
+                !$omp barrier
+                do j = first_j, dim, column_stride
+                   do i = first_i, dim, stride
+                      wg_g(i,j,f,w) = wg_g(i,j,f,w) - wg_col(i,w)*wg_row(j,w)
+                   enddo
+                enddo
+                !$omp barrier
              enddo
           endif
           if (dir < 0) then
              k = merge(3,1,take)
-             do j = 1, dim
-                G(p,j,f) = factor(k+1,f,n)*G(p,j,f)
+             do f = 1, nf
+                p = V_P(V_meta(2,n,f)+1)
+                do i = lane+1, dim, stride
+                   wg_g(p,i,f,w) = wg_factor(k+1,f,n,w)*wg_g(p,i,f,w)
+                   wg_g(i,p,f,w) = wg_factor(k,f,n,w)*wg_g(i,p,f,w)
+                enddo
              enddo
-             do i = 1, dim
-                G(i,p,f) = factor(k,f,n)*G(i,p,f)
-             enddo
+             !$omp barrier
           endif
        enddo
+       !$omp end parallel
     enddo
+    !$omp end target teams distribute
   End Subroutine group_vertices
 
 !--------------------------------------------------------------------
