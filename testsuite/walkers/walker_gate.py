@@ -287,17 +287,62 @@ def reference_matrix(a):
         print(f"PASS RULE {name}: {reason}")
 
 
+def mixed_restore(a):
+    """Check the actual width-one save/restore across mixed local and global updates."""
+    from pathlib import Path
+    import walker_reference as ref
+
+    work = Path(a.work)
+    work.mkdir(parents=True, exist_ok=True)
+    template = (Path(a.repo) / "Scripts_and_Parameters_files/Start/parameters").read_text()
+    case = ref.CASES["mixed"]
+    exe = str(Path(a.exe).resolve())
+
+    def run(label, seeds, omit=False):
+        directory = work / label
+        edits = dict(ref.COMMON, **case.edits)
+        edits.update(NBin=2, N_walkers=len(seeds), Debug_file="debug" if omit else "")
+        text, missing = make_text(template, edits)
+        ref.require(not missing, f"{label}: missing parameters {missing}")
+        # Keep the device variant active. Only the group width is one.
+        text = with_group(with_scheme(text, case.scheme, 3), 1, False)
+        seed_file = work / "seeds"
+        seed_file.write_text("".join(f"{seed}\n" for seed in reversed(seeds)))
+        prepare(directory, [text], seed_file, 1, "serial")
+        if omit:
+            (directory / "debug").write_text('&DEBUG\ngpu_fault = "walker"\n/\n')
+        rc = execute(exe, directory, None, 1)
+        info = (directory / "info").read_text()
+        ref.require(info.count("GPU path (gpu_state): ACTIVE") == 1, f"{label}: missing active device path")
+        ref.require(bool(re.search(r"gpu_fault\s*=\s*[\"']?walker", info)) == omit, f"{label}: wrong fault")
+        initial = tuple(map(int, re.findall(r"No initial configuration, Seed_in\s+(\d+)", info)))
+        ref.require(initial == seeds, f"{label}: wrong initial seeds {initial}")
+        ref.check_info(info, rc, case, len(seeds), 1, 2, False)
+        return ref.read_states(directory, len(seeds), case)
+
+    seeds = ref.SEEDS_BY_ID
+    expected = [run(f"single{i}", (seed,))[0] for i, seed in enumerate(seeds)]
+    ref.match_states(run("mixed", seeds), expected)
+    corrupted = run("omit-restore", seeds, omit=True)
+    changed = [i for i, (got, want) in enumerate(zip(corrupted, expected)) if got != want]
+    ref.require(changed, "omitting the restore escaped the mixed walker comparison")
+    print("PASS mixed restore, omitted loads changed walker IDs", changed)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("repo"); ap.add_argument("exe"); ap.add_argument("work")
     ap.add_argument("--mpi-exe"); ap.add_argument("--mpiexec", default="mpirun --oversubscribe")
     ap.add_argument("--scenarios")
     ap.add_argument("--baseline-exe", help="clean pinned production build for --a1")
+    ap.add_argument("--mixed-restore", action="store_true", help="exercise the skipped walker load in a DEBUG device build")
     ap.add_argument("--a1", action="store_true", help="run the fixed reference matrix for #342")
     ap.add_argument("--gpu-build", action="store_true", help="the binary has the GPU code path (configure.sh GPU=...)")
     ap.add_argument("--refused-build", action="store_true", help="the backend refuses N_walkers > 1 (GPU=intel, amd)")
     a = ap.parse_args()
     check_comparison()
+    if a.mixed_restore:
+        return mixed_restore(a)
     if a.baseline_exe and not a.a1:
         ap.error("--baseline-exe requires --a1")
     if a.a1:

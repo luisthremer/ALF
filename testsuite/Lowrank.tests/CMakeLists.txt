@@ -130,6 +130,15 @@ if(Python3_FOUND)
     if(NOT "${FLAG_LIST}" MATCHES "-DALF_LA_(CUDA|HIP|ONEMKL)")
       set(walkers_dir ${CMAKE_CURRENT_SOURCE_DIR}/../walkers)
       set(prog_dir ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog)
+      # Width-one device execution with four live walkers. A real skipped
+      # device restore must fail the comparison to independent checkpoints.
+      if("${FLAG_LIST}" MATCHES "-DALF_GPU" AND "${FLAG_LIST}" MATCHES "-DALF_DEBUG")
+        add_test(NAME walkers-mixed-restore
+                 COMMAND ${Python3_EXECUTABLE} ${walkers_dir}/walker_gate.py
+                         ${CMAKE_CURRENT_SOURCE_DIR}/../.. ${prog_dir}/ALF.out
+                         ${CMAKE_CURRENT_BINARY_DIR}/walkers_mixed_restore --mixed-restore)
+        set_tests_properties(walkers-mixed-restore PROPERTIES TIMEOUT 300 ENVIRONMENT "OMP_NUM_THREADS=1")
+      endif()
       add_test(NAME walkers-controls COMMAND ${Python3_EXECUTABLE} ${walkers_dir}/walker_controls.py)
       add_test(NAME walkers-probe-controls COMMAND ${Python3_EXECUTABLE} ${walkers_dir}/probe_controls.py)
       add_test(NAME walkers-references
