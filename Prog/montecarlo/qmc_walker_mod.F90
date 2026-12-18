@@ -87,7 +87,9 @@ Module qmc_walker_mod
   Type, public :: Group_workspace
      Complex (Kind=Kind(0.d0)), allocatable :: green(:,:,:,:), phase(:)
      Type(field_view_t), allocatable :: views(:)
-     Logical, private :: active = .false.
+     ! active reserves this leader's buffers. member protects every walker
+     ! until its views are nullified, including members without buffers.
+     Logical, private :: active = .false., member = .false.
    contains
      procedure :: prepare => Group_prepare
      procedure :: dealloc => Group_dealloc
@@ -202,10 +204,10 @@ Module qmc_walker_mod
       Type (qmc_walker_t), intent(inout) :: walker
       Integer :: nf_eff, n
 
+      Call walker%batch%dealloc()
       Call walker%device%dealloc()
       Call walker%measure%dealloc()
       Call walker%cgr%dealloc()
-      Call walker%batch%dealloc()
       Call walker%tau%dealloc()
       DO nf_eff = 1, N_FL_eff
          CALL walker%udvl(nf_eff)%dealloc
@@ -408,7 +410,7 @@ Module qmc_walker_mod
       Integer :: status
       Character(len=256) :: message
 
-      If (this%active) Call Group_error("Group workspace in use")
+      If (this%member) Call Group_error("Group workspace in use")
       If (min(n,nfl,nw)<1) Call Group_error("Invalid group shape")
       If (int(n,int64)>huge(0_int64)/n/nfl/nw/16) Call Group_error("Group matrix extent overflow")
       If (allocated(this%green)) then
@@ -422,7 +424,7 @@ Module qmc_walker_mod
     !> @brief Release the group's storage only after the slot has returned.
     Subroutine Group_dealloc(this)
       Class(Group_workspace), intent(inout) :: this
-      If (this%active) Call Group_error("Group workspace in use")
+      If (this%member) Call Group_error("Group workspace in use")
       If (allocated(this%green)) Deallocate(this%green, this%phase, this%views)
     end Subroutine Group_dealloc
 
@@ -438,12 +440,16 @@ Module qmc_walker_mod
     Subroutine Walker_gather(group)
       Type(qmc_walker_t), target, intent(inout) :: group(:)
       Integer :: iw
+      If (size(group)==0) Call Group_error("Empty group")
+      Do iw=1,size(group)
+         If (group(iw)%batch%member) Call Group_error("Group workspace in use")
+      Enddo
       Associate (work => group(1)%batch)
-         If (work%active) Call Group_error("Group workspace in use")
          If (.not.allocated(work%green)) Call Group_error("Missing group workspace")
          If (any(shape(work%green)/=[Ndim,Ndim,N_FL,size(group)])) Call Group_error("Wrong group shape")
          work%active = .true.
          Do iw=1,size(group)
+            group(iw)%batch%member=.true.
             work%green(:,:,:,iw) = group(iw)%GR
             work%phase(iw) = group(iw)%Phase
             work%views(iw)%sigma => group(iw)%sigma
@@ -457,15 +463,21 @@ Module qmc_walker_mod
       Type(qmc_walker_t), target, intent(inout) :: group(:)
       Logical, intent(in) :: updated
       Integer :: iw
+      If (size(group)==0) Call Group_error("Empty group")
       Associate (work => group(1)%batch)
          If (.not.work%active) Call Group_error("Group workspace is idle")
+         If (.not.allocated(work%views)) Call Group_error("Missing group workspace")
          If (size(work%views)/=size(group)) Call Group_error("Changed group width")
          Do iw=1,size(group)
+            If (.not.group(iw)%batch%member) Call Group_error("Inactive group member")
             If (.not.associated(work%views(iw)%sigma,group(iw)%sigma) .or. &
                  & .not.associated(work%views(iw)%rng,group(iw)%rng)) Call Group_error("Changed group order")
+         Enddo
+         Do iw=1,size(group)
             Nullify(work%views(iw)%sigma,work%views(iw)%rng)
             group(iw)%GR(:,:,:) = work%green(:,:,:,iw)
             If (updated) group(iw)%Phase = work%phase(iw)
+            group(iw)%batch%member=.false.
          Enddo
          work%active = .false.
       End associate
