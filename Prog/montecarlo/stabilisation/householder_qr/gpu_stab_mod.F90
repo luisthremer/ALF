@@ -127,7 +127,7 @@ Module gpu_stab_mod
        &                       st_ipiv, udw_det, udv_det, p_wf, p_S, p_R, wk_c, wk_r, Sync_to_device, Sync_to_host, &
        &                       Sync_to_device_r, Sync_to_host_r, Sync_to_device_i, bg_G, bg_T, bg_T2, bg_W, bg_s, &
        &                       Dev_map_bgs, Dev_unmap_bgs
-  Use device_memory_mod, only: G_mirror_t, Dev_require_free_slot
+  Use device_memory_mod, only: Device_workspace, Dev_require_free_slot
   Use gpu_state_mod, only: gpu_put_udv, gpu_get_udv, gpu_active, info_line, &
        &                        selftest_fail, rnd, rel_diff, finite_c, say
   Use gpu_update_mod, only: gpu_upd_enabled, gpu_g_host, gpu_g_host_wrote
@@ -137,7 +137,7 @@ Module gpu_stab_mod
   Implicit none
 
   Private
-  Public :: gpu_stab_on, gpu_stab_setup, gpu_stab_finalize
+  Public :: gpu_stab_on, gpu_stab_setup, gpu_stab_finalize, gpu_stab_prepare, gpu_stab_require
   Public :: gpu_stab_wrapur, gpu_stab_wrapul, gpu_stab_exchange, gpu_stab_store_l, gpu_stab_cgr
   Public :: gpu_stab_reset_l, gpu_stab_reset_r, gpu_stab_reset_st, gpu_stab_put_udv, gpu_stab_untrack, gpu_stab_export_r
   Public :: gpu_temper_pre, gpu_temper_post
@@ -166,17 +166,6 @@ Module gpu_stab_mod
   Integer, Save :: s_npm = 0                                ! max N_part (projector)
   Complex (Kind=Kind(0.d0)), Parameter :: z1 = (1.d0, 0.d0), z0 = (0.d0, 0.d0)
 
-  ! ---- own device buffers (allocated once in gpu_stab_setup) ----
-                                                                                ! 6 det(U) of the new U (k_phase), 7 tracked CGR determinant phase
-  ! det tracking: det(U)/|det U| of every device slot U (udw: 1 udvl, 2 udvr; udv: udvst(nst)); the flag says that the value is valid
-  Logical, Allocatable, Save :: w_det_ok(:,:), st_det_ok(:,:)                    ! host flags
-  ! T12 B1: chain state of the walkers that are not active (gpu_walker_store / gpu_walker_load; N_walkers > 1 only).
-  ! Device copies, not move_alloc: a mapped allocatable keeps its device address, the cached device pointers stay valid.
-  Logical, Allocatable, Save :: wk_wd(:,:,:), wk_sd(:,:,:)
-  Complex (Kind=Kind(0.d0)), Allocatable, Save :: st_work(:)                   ! LAPACK work space (queried once)
-#if defined(STABLOG) || defined(STAB3)
-  Real    (Kind=Kind(0.d0)), Allocatable, Save :: st_rw(:)                     ! RWORK of ZGEQP3
-#endif
   Logical, Save :: warn_once = .true.
   Integer, Save :: fault = 0                                                  ! 1 perm, 2 phase, 3 nan, 4 det (negative controls)
   ! source of the CGR determinant phase: 0 tracked det(U) (no LU), 1 LU of the RHS, 2 both (check: tracked used, compared with the LU).
@@ -206,8 +195,7 @@ Module gpu_stab_mod
   Real (Kind=Kind(0.d0)), Parameter :: BGS_ORTH_TOL = 1.d-12
   Logical, Save :: bgs_force_reject = .false.             ! test hook (gpu_stab_bgs_check): the guard rejects every Q
   Integer, Save :: bgs_passes = 2                         ! test hook (gpu_stab_bgs_check): CholQR passes per panel (1 = planted defect)
-  ! host copy of the panel Gram matrix for the host Cholesky (nb x nb, on the heap: gpu_stab_bgs_nb may be up to 4096 = 256 MB)
-  Complex (Kind=Kind(0.d0)), Allocatable, Save :: bg_hc(:,:)
+
 
 Contains
 
@@ -250,8 +238,7 @@ Contains
     if (s_proj) call proj_setup()
     allocate(sA(n,n), sB(n,n), sC(n,n), st_Gn(n,n), st_Gt(n,n), st_tau(n), st_Dl(n), st_c(8), st_r(16), st_nrm(n), st_Lt(n), st_pw(n))
     allocate(st_ipvt(n), st_perm(n), st_ipiv(n))
-    allocate(udw_det(2,s_nfe), udv_det(s_nstm,s_nfe), w_det_ok(2,s_nfe), st_det_ok(s_nstm,s_nfe))
-    w_det_ok = .false.; st_det_ok = .false.
+    allocate(udw_det(2,s_nfe), udv_det(s_nstm,s_nfe))
     st_ipvt = 1; st_perm = 1; st_ipiv = 1
     ! device allocation once, no transfer; the first use of each buffer is a device write
     call Dev_map_stab()
@@ -265,14 +252,13 @@ Contains
     call la_zunmqr('R', 'N', n, n, n, sA, n, st_tau, sB, n, wq, -1, info)
     lw = max(lw, int(real(wq(1))))
 #if defined(STABLOG) || defined(STAB3)
-    allocate(st_rw(2*n))
-    call la_zgeqp3(n, n, sA, n, st_ipvt, st_tau, wq, -1, st_rw, info)
+    call prepare_pivot(walker%device)
+    call la_zgeqp3(n, n, sA, n, st_ipvt, st_tau, wq, -1, walker%device%st_rw, info)
     lw = max(lw, int(real(wq(1))))
     ! plain LAPACK on the host for every backend (no device QRCP): D->H of T, H->D of the factors, tau and the permutation
     call Coverage_add('stab_scheme', 'la_zgeqp3 (CGR)', COV_ASSISTED, 'host QR with column pivoting in the CGR (STABLOG / STAB3): D->H, ZGEQP3, H->D')
 #endif
     s_lw = max(lw, 1)
-    allocate(st_work(s_lw))
 #if defined(STABLOG) || defined(STAB3)
     if (bgs_on) call info_line('GPU decompose: gpu_stab_bgs ignored (STABLOG and STAB3 builds keep the Householder decompose)')
     if (bgs_cgr_on) call info_line('GPU CGR: gpu_stab_bgs_cgr ignored (STABLOG and STAB3 builds keep the host ZGEQP3 in CGR)')
@@ -288,7 +274,7 @@ Contains
     endif
     if (bgs_on .or. bgs_cgr_on) then
        lw = min(Accel_get_int('gpu_stab_bgs_nb'), n)
-       allocate(bg_G(lw,lw), bg_T(lw,lw), bg_T2(lw,lw), bg_W(n,lw), bg_s(lw), bg_hc(lw,lw))
+       allocate(bg_G(lw,lw), bg_T(lw,lw), bg_T2(lw,lw), bg_W(n,lw), bg_s(lw))
        call Dev_map_bgs()
     endif
     if (bgs_on) then
@@ -308,13 +294,13 @@ Contains
             & 'retry (Cholesky failure or ||Q^H Q - I||_max > ', BGS_ORTH_TOL, ')'
        call info_line(line)
     endif
+    call gpu_stab_prepare(walker%device)
     do nfe = 1, s_nfe
-       call gpu_stab_reset_l(nfe)
-       call gpu_stab_reset_r(nfe)
-       call gpu_stab_reset_st(s_nstm, nfe)
+       call gpu_stab_reset_l(walker%device, nfe)
+       call gpu_stab_reset_r(walker%device, nfe)
+       call gpu_stab_reset_st(walker%device, s_nstm, nfe)
     enddo
     gpu_stab_on = .true.
-    walker%device%stack_on_device = .true.
     write(line,'(A,I0,A,I0)') 'GPU stabilization (step 1d): ACTIVE (decompose, CGR and precision check on the device), N = ', n, &
          & ', Nstm = ', s_nstm
 #if defined(STABLOG)
@@ -331,6 +317,54 @@ Contains
     end select
     call info_line(line)
   end subroutine gpu_stab_setup
+
+  !> @brief Check the exclusive slot before reading or writing device UDV data.
+  Subroutine gpu_stab_require(device)
+    Type(Device_workspace), intent(in) :: device
+    if (.not.device%g%bound() .or. .not.device%stack_on_device .or. device%host_sweep) then
+       write(error_unit,'(A)') 'Inactive device stabilisation workspace'
+       call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+    endif
+  end subroutine gpu_stab_require
+
+#if defined(STABLOG) || defined(STAB3)
+  ! The first walker's buffer is also needed by the workspace query.
+  Subroutine prepare_pivot(device)
+    Type(Device_workspace), intent(inout) :: device
+    Integer :: ierr
+    if (allocated(device%st_rw)) return
+    allocate(device%st_rw(2*s_N),stat=ierr)
+    if (ierr/=0) call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+  end subroutine prepare_pivot
+#endif
+
+  !> @brief Prepare host workspace and determinant validity before the first sweep.
+  !> @details Actual device determinants travel with U in the mapped walker
+  !> slots. Their validity belongs to the walker even while it is parked.
+  Subroutine gpu_stab_prepare(device)
+    Type(Device_workspace), intent(inout) :: device
+    Integer :: ierr, nb
+    Character(len=256) :: message
+    if (device%stack_on_device) then
+       call gpu_stab_require(device)
+       return
+    endif
+#if defined(STABLOG) || defined(STAB3)
+    call prepare_pivot(device)
+#endif
+    allocate(device%st_work(s_lw),device%w_det_ok(2,s_nfe),device%st_det_ok(s_nstm,s_nfe),stat=ierr,errmsg=message)
+    if (ierr==0 .and. (bgs_on .or. bgs_cgr_on)) then
+       nb=size(bg_G,1)
+       allocate(device%bg_hc(nb,nb),stat=ierr,errmsg=message)
+    endif
+    if (ierr/=0) then
+       write(error_unit,'(A)') trim(message)
+       call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+    endif
+    device%w_det_ok=.false.
+    device%st_det_ok=.false.
+    device%stack_on_device=.true.
+  end subroutine gpu_stab_prepare
 
 !--------------------------------------------------------------------
 !> @brief Releases the buffers of gpu_stab_setup.
@@ -366,14 +400,11 @@ Contains
     if (bt_on .and. (bgs_on .or. bgs_cgr_on)) call bt_report()
     if (bgs_on .or. bgs_cgr_on) then
        call Dev_unmap_bgs()
-       deallocate(bg_G, bg_T, bg_T2, bg_W, bg_s, bg_hc)
+       deallocate(bg_G, bg_T, bg_T2, bg_W, bg_s)
     endif
     call Dev_unmap_stab()
-    deallocate(sA, sB, sC, st_Gn, st_Gt, st_tau, st_Dl, st_c, st_r, st_nrm, st_Lt, st_pw, st_ipvt, st_perm, st_ipiv, st_work, s_nt)
-    deallocate(udw_det, udv_det, w_det_ok, st_det_ok, s_nc)
-#if defined(STABLOG) || defined(STAB3)
-    deallocate(st_rw)
-#endif
+    deallocate(sA, sB, sC, st_Gn, st_Gt, st_tau, st_Dl, st_c, st_r, st_nrm, st_Lt, st_pw, st_ipvt, st_perm, st_ipiv, s_nt)
+    deallocate(udw_det, udv_det, s_nc)
     if (s_proj) then
        call Dev_unmap_proj()
        deallocate(p_wf, p_S, p_R)
@@ -528,8 +559,9 @@ Contains
   end subroutine k_copy_r
 
   !> U = V = 1, D = 1 / L = 0 for slot of udw (1 = udvl, 2 = udvr)
-  Subroutine reset_w(slot, nfe)
+  Subroutine reset_w(device, slot, nfe)
     Implicit none
+    Type(Device_workspace), intent(inout) :: device
     Integer, intent(in) :: slot, nfe
     if (s_proj) then                                      ! projector: U = WF_L%P (slot 1) or WF_R%P (slot 2)
        call k_copy_c(s_N*s_nc(nfe), p_wf(1,1,slot,nfe), udw_U(1,1,slot,nfe)); return
@@ -540,11 +572,11 @@ Contains
 #else
        call k_udv_reset(s_N, udw_U(1,1,slot,nfe), udw_V(1,1,slot,nfe), udw_det(slot,nfe), udw_D(1,slot,nfe))
 #endif
-       w_det_ok(slot,nfe) = .true.; return
+       device%w_det_ok(slot,nfe) = .true.; return
     endif
     call k_ident(s_N, udw_U(1,1,slot,nfe), s_N)
     call k_ident(s_N, udw_V(1,1,slot,nfe), s_N)
-    call k_set_one(1, udw_det(slot,nfe)); w_det_ok(slot,nfe) = .true.     ! det(1) = 1
+    call k_set_one(1, udw_det(slot,nfe)); device%w_det_ok(slot,nfe) = .true.     ! det(1) = 1
 #if defined(STABLOG)
     call k_setL(s_N, udw_L(1,slot,nfe))
 #else
@@ -553,22 +585,25 @@ Contains
   end subroutine reset_w
 
 !> @brief udvl of flavour nfe = identity state (device)
-  Subroutine gpu_stab_reset_l(nfe)
+  Subroutine gpu_stab_reset_l(device, nfe)
     Implicit none
+    Type(Device_workspace), intent(inout) :: device
     Integer, intent(in) :: nfe
-    call reset_w(1, nfe)
+    call reset_w(device, 1, nfe)
   end subroutine gpu_stab_reset_l
 
 !> @brief udvr of flavour nfe = identity state (device)
-  Subroutine gpu_stab_reset_r(nfe)
+  Subroutine gpu_stab_reset_r(device, nfe)
     Implicit none
+    Type(Device_workspace), intent(inout) :: device
     Integer, intent(in) :: nfe
-    call reset_w(2, nfe)
+    call reset_w(device, 2, nfe)
   end subroutine gpu_stab_reset_r
 
 !> @brief udvst(nst, nfe) = identity state (device)
-  Subroutine gpu_stab_reset_st(nst, nfe)
+  Subroutine gpu_stab_reset_st(device, nst, nfe)
     Implicit none
+    Type(Device_workspace), intent(inout) :: device
     Integer, intent(in) :: nst, nfe
     if (s_proj) then                                      ! projector: left state at Ltrot = WF_L%P
        call k_copy_c(s_N*s_nc(nfe), p_wf(1,1,1,nfe), udv_U(1,1,nst,nfe)); return
@@ -579,11 +614,11 @@ Contains
 #else
        call k_udv_reset(s_N, udv_U(1,1,nst,nfe), udv_V(1,1,nst,nfe), udv_det(nst,nfe), udv_D(1,nst,nfe))
 #endif
-       st_det_ok(nst,nfe) = .true.; return
+       device%st_det_ok(nst,nfe) = .true.; return
     endif
     call k_ident(s_N, udv_U(1,1,nst,nfe), s_N)
     call k_ident(s_N, udv_V(1,1,nst,nfe), s_N)
-    call k_set_one(1, udv_det(nst,nfe)); st_det_ok(nst,nfe) = .true.      ! det(1) = 1
+    call k_set_one(1, udv_det(nst,nfe)); device%st_det_ok(nst,nfe) = .true.      ! det(1) = 1
 #if defined(STABLOG)
     call k_setL(s_N, udv_L(1,nst,nfe))
 #else
@@ -592,8 +627,9 @@ Contains
   end subroutine gpu_stab_reset_st
 
   !> dst = src slot copies: wslot (1/2) -> udvst(nst)
-  Subroutine copy_w_to_st(wslot, nfe, nst)
+  Subroutine copy_w_to_st(device, wslot, nfe, nst)
     Implicit none
+    Type(Device_workspace), intent(inout) :: device
     Integer, intent(in) :: wslot, nfe, nst
     if (fuse_stab()) then                                 ! ticket #154: one region
 #if defined(STABLOG)
@@ -603,11 +639,11 @@ Contains
        call k_udv_copy(s_N, udw_U(1,1,wslot,nfe), udw_V(1,1,wslot,nfe), udw_det(wslot,nfe), udw_D(1,wslot,nfe), &
             &          udv_U(1,1,nst,nfe), udv_V(1,1,nst,nfe), udv_det(nst,nfe), udv_D(1,nst,nfe))
 #endif
-       st_det_ok(nst,nfe) = w_det_ok(wslot,nfe); return
+       device%st_det_ok(nst,nfe) = device%w_det_ok(wslot,nfe); return
     endif
     call k_copy_c(s_N*s_N, udw_U(1,1,wslot,nfe), udv_U(1,1,nst,nfe))
     call k_copy_c(s_N*s_N, udw_V(1,1,wslot,nfe), udv_V(1,1,nst,nfe))
-    call k_copy_c(1, udw_det(wslot,nfe), udv_det(nst,nfe)); st_det_ok(nst,nfe) = w_det_ok(wslot,nfe)
+    call k_copy_c(1, udw_det(wslot,nfe), udv_det(nst,nfe)); device%st_det_ok(nst,nfe) = device%w_det_ok(wslot,nfe)
 #if defined(STABLOG)
     call k_copy_r(s_N, udw_L(1,wslot,nfe), udv_L(1,nst,nfe))
 #else
@@ -616,8 +652,9 @@ Contains
   end subroutine copy_w_to_st
 
   !> udvst(nst) -> wslot (1/2)
-  Subroutine copy_st_to_w(nst, nfe, wslot)
+  Subroutine copy_st_to_w(device, nst, nfe, wslot)
     Implicit none
+    Type(Device_workspace), intent(inout) :: device
     Integer, intent(in) :: wslot, nfe, nst
     if (fuse_stab()) then                                 ! ticket #154: one region
 #if defined(STABLOG)
@@ -627,11 +664,11 @@ Contains
        call k_udv_copy(s_N, udv_U(1,1,nst,nfe), udv_V(1,1,nst,nfe), udv_det(nst,nfe), udv_D(1,nst,nfe), &
             &          udw_U(1,1,wslot,nfe), udw_V(1,1,wslot,nfe), udw_det(wslot,nfe), udw_D(1,wslot,nfe))
 #endif
-       w_det_ok(wslot,nfe) = st_det_ok(nst,nfe); return
+       device%w_det_ok(wslot,nfe) = device%st_det_ok(nst,nfe); return
     endif
     call k_copy_c(s_N*s_N, udv_U(1,1,nst,nfe), udw_U(1,1,wslot,nfe))
     call k_copy_c(s_N*s_N, udv_V(1,1,nst,nfe), udw_V(1,1,wslot,nfe))
-    call k_copy_c(1, udv_det(nst,nfe), udw_det(wslot,nfe)); w_det_ok(wslot,nfe) = st_det_ok(nst,nfe)
+    call k_copy_c(1, udv_det(nst,nfe), udw_det(wslot,nfe)); device%w_det_ok(wslot,nfe) = device%st_det_ok(nst,nfe)
 #if defined(STABLOG)
     call k_copy_r(s_N, udv_L(1,nst,nfe), udw_L(1,wslot,nfe))
 #else
@@ -640,17 +677,20 @@ Contains
   end subroutine copy_st_to_w
 
 !> @brief udvl(nfe) = udvst(nst, nfe), the storage unchanged (device to device; Langevin force pass, as udvl = udvst(NST))
-  Subroutine gpu_stab_load_l(nst, nfe)
+  Subroutine gpu_stab_load_l(device, nst, nfe)
     Implicit none
+    Type(Device_workspace), intent(inout) :: device
     Integer, intent(in) :: nst, nfe
-    call copy_st_to_w(nst, nfe, 1)
+    call copy_st_to_w(device, nst, nfe, 1)
   end subroutine gpu_stab_load_l
 
 !> @brief host object ust = udvst(nst, nfe) (D->H, the device storage unchanged; for host readers of walker%udvst)
-  Subroutine gpu_stab_get_st(nst, nfe, ust)
+  Subroutine gpu_stab_get_st(device, nst, nfe, ust)
     Implicit none
+    Type(Device_workspace), intent(inout) :: device
     Integer, intent(in) :: nst, nfe
     Class (UDV_State), intent(inout) :: ust
+    call gpu_stab_require(device)
     if (s_proj) then
        ! projector (KNOWN_ISSUES PJ1): the host Tau_p reads U of udvst with N_part columns; no V, D unused by CGRP (as gpu_stab_exchange)
        call Sync_to_host('UDV storage slot, read by the host', size(udv_U,1)*(s_nc(nfe)), udv_U(1,1,nst,nfe))
@@ -673,10 +713,11 @@ Contains
   end subroutine gpu_stab_get_st
 
 !> @brief udvst(nst, nfe) = udvl(nfe) (initial pass, device to device)
-  Subroutine gpu_stab_store_l(nst, nfe)
+  Subroutine gpu_stab_store_l(device, nst, nfe)
     Implicit none
+    Type(Device_workspace), intent(inout) :: device
     Integer, intent(in) :: nst, nfe
-    call copy_w_to_st(1, nfe, nst)
+    call copy_w_to_st(device, 1, nfe, nst)
   end subroutine gpu_stab_store_l
 
 !--------------------------------------------------------------------
@@ -690,18 +731,19 @@ Contains
 !> @param[in] fwd direction
 !> @param[inout] ust host object walker%udvst(nst,nfe) (written only in the backward direction with Ltau = 1)
 !--------------------------------------------------------------------
-  Subroutine gpu_stab_exchange(nst, nfe, fwd, ust)
+  Subroutine gpu_stab_exchange(device, nst, nfe, fwd, ust)
     Implicit none
+    Type(Device_workspace), intent(inout) :: device
     Integer, intent(in) :: nst, nfe
     Logical, intent(in) :: fwd
     Class (UDV_State), intent(inout) :: ust
     call st_tic(ST_EXCH)
     if (fwd) then
-       call copy_st_to_w(nst, nfe, 1)
-       call copy_w_to_st(2, nfe, nst)
+       call copy_st_to_w(device, nst, nfe, 1)
+       call copy_w_to_st(device, 2, nfe, nst)
     else
-       call copy_st_to_w(nst, nfe, 2)
-       call copy_w_to_st(1, nfe, nst)
+       call copy_st_to_w(device, nst, nfe, 2)
+       call copy_w_to_st(device, 1, nfe, nst)
        if (get_Ltau() == 1 .and. s_proj) then
           ! projector: Tau_p (host) reads U of udvst (N_part columns; no V, D unused by CGRP)
           call Sync_to_host('UDV storage slot, storage exchange', size(udv_U,1)*(s_nc(nfe)), udv_U(1,1,nst,nfe))
@@ -730,35 +772,38 @@ Contains
 !  WRAPUR / WRAPUL
 !====================================================================
 !> @brief WRAPUR(ntau, ntau1, udvr) for all flavours: slices ntau+1..ntau1 on U of udvr, decompose, scale test.
-  Subroutine gpu_stab_wrapur(ntau, ntau1)
+  Subroutine gpu_stab_wrapur(device, ntau, ntau1)
     Implicit none
+    Type(Device_workspace), intent(inout) :: device
     Integer, intent(in) :: ntau, ntau1
     Integer :: nfe, nf
     call st_tic(ST_PROP)
     do nfe = 1, s_nfe
        nf = Calc_Fl_map(nfe)
        call gpu_wrapur_slices(udw_U(1,1,2,nfe), s_N, s_nc(nfe), nf, ntau, ntau1)
-       call decompose_slot('R', 2, nfe)
+       call decompose_slot(device, 'R', 2, nfe)
     enddo
     call st_toc(ST_PROP)
   end subroutine gpu_stab_wrapur
 
 !> @brief WRAPUL(ntau1, ntau, udvl) for all flavours: slices ntau1..ntau+1 (descending) on U of udvl, decompose, scale test.
-  Subroutine gpu_stab_wrapul(ntau1, ntau)
+  Subroutine gpu_stab_wrapul(device, ntau1, ntau)
     Implicit none
+    Type(Device_workspace), intent(inout) :: device
     Integer, intent(in) :: ntau1, ntau
     Integer :: nfe, nf
     call st_tic(ST_PROP)
     do nfe = 1, s_nfe
        nf = Calc_Fl_map(nfe)
        call gpu_wrapul_slices(udw_U(1,1,1,nfe), s_N, s_nc(nfe), nf, ntau, ntau1)
-       call decompose_slot('L', 1, nfe)
+       call decompose_slot(device, 'L', 1, nfe)
     enddo
     call st_toc(ST_PROP)
   end subroutine gpu_stab_wrapul
 
-  Subroutine decompose_slot(side, slot, nfe)
+  Subroutine decompose_slot(device, side, slot, nfe)
     Implicit none
+    Type(Device_workspace), intent(inout) :: device
     Character (len=1), intent(in) :: side
     Integer, intent(in) :: slot, nfe
 #if !defined(STABLOG)
@@ -766,24 +811,24 @@ Contains
 #endif
     call st_tic(ST_DEC)
     if (s_proj) then
-       call dev_decompose_p(side, s_nc(nfe), udw_U(1,1,slot,nfe)); call st_toc(ST_DEC); return
+       call dev_decompose_p(device, side, s_nc(nfe), udw_U(1,1,slot,nfe)); call st_toc(ST_DEC); return
     endif
 #if defined(STABLOG)
-    call dev_decompose(side, udw_U(1,1,slot,nfe), udw_V(1,1,slot,nfe), udw_L(1,slot,nfe))
+    call dev_decompose(device, side, udw_U(1,1,slot,nfe), udw_V(1,1,slot,nfe), udw_L(1,slot,nfe))
 #else
     tail = .true.
-    call dev_decompose(side, udw_U(1,1,slot,nfe), udw_V(1,1,slot,nfe), udw_D(1,slot,nfe), tail)
+    call dev_decompose(device, side, udw_U(1,1,slot,nfe), udw_V(1,1,slot,nfe), udw_D(1,slot,nfe), tail)
     if (tail) then                                        ! ticket #154: the tail, the scale test and det(U) in one region
        call k_dec_tail(s_N, sC, udw_U(1,1,slot,nfe), st_c, udw_D(1,slot,nfe), udw_det(slot,nfe), st_r, merge(1, 0, fault == 3))
        call testscale_check()
-       w_det_ok(slot,nfe) = .true.
+       device%w_det_ok(slot,nfe) = .true.
        call st_toc(ST_DEC)
        return
     endif
     call dev_testscale(udw_D(1,slot,nfe))
 #endif
     ! det(U) of the new U (k_phase), kept with the slot: U is rebuilt from the reflectors here, so its det is known exactly
-    call k_copy_c(1, st_c(6), udw_det(slot,nfe)); w_det_ok(slot,nfe) = .true.
+    call k_copy_c(1, st_c(6), udw_det(slot,nfe)); device%w_det_ok(slot,nfe) = .true.
     call st_toc(ST_DEC)
   end subroutine decompose_slot
 
@@ -791,8 +836,9 @@ Contains
 !> decompose_UDV_state on the device.  U, V: N x N device arrays; S: D (default, complex) or L (STABLOG, real).
 !> On input U holds B * U_old (propagated), D/L and V the previous factors; side R: A = U D V, side L: A = U D V^dagger.
 !--------------------------------------------------------------------
-  Subroutine dev_decompose(side, U, V, S, tail)
+  Subroutine dev_decompose(device, side, U, V, S, tail)
     Implicit none
+    Type(Device_workspace), intent(inout) :: device
 #if defined(STABLOG)
     Real (Kind=Kind(0.d0)), intent(inout) :: S(s_N)
 #else
@@ -821,10 +867,10 @@ Contains
     ! U(:,i) = U(:,i) * D(i)   (V is allocated for finite T)
     call k_scale_cols(n, U, n, S)
     ! experimental gpu_stab_bgs: sC = Q, U = R (positive diagonal), st_ipvt; .false.: U unchanged, the Householder path below
-    if (bgs_on) bgs = dev_bgs_qr(1, n, U, sC, sA, sB)
+    if (bgs_on) bgs = dev_bgs_qr(device, 1, n, U, sC, sA, sB)
     if (.not. bgs) then
        ! column-norm pre-pivot + unpivoted QR: U holds the reflectors and R, st_ipvt the permutation (ZGEQP3 semantics)
-       call la_zqrpp(n, n, U, n, st_ipvt, st_tau, st_work, s_lw, info)
+       call la_zqrpp(n, n, U, n, st_ipvt, st_tau, device%st_work, s_lw, info)
        if (info /= 0) call lapack_fail('decompose: la_zqrpp (-101: NaN or Inf in the matrix to decompose)', info)
     endif
     call fault_perm()
@@ -839,7 +885,7 @@ Contains
        else
           call la_zgemm('N', 'C', n, n, n, z1, sB, n, sA, n, z0, V, n)
        endif
-       call la_zunmqr('L', 'N', n, n, n, U, n, st_tau, sC, n, st_work, s_lw, info)
+       call la_zunmqr('L', 'N', n, n, n, U, n, st_tau, sC, n, device%st_work, s_lw, info)
        if (info /= 0) call lapack_fail('decompose: zunmqr', info)
        tail = .true.
        return                                             ! U = sC, scale_col1: k_dec_tail of the caller
@@ -868,7 +914,7 @@ Contains
     endif
     call k_perm_vec(n, S, st_perm, st_Lt)                 ! L(i) = L(perm(i))
     call k_copy_r(n, st_Lt, S)
-    call la_zgeqrf(n, n, U, n, st_tau, st_work, s_lw, info)   ! unpivoted QR (CPU: ZGEQP3 with all columns fixed)
+    call la_zgeqrf(n, n, U, n, st_tau, device%st_work, s_lw, info)   ! unpivoted QR (CPU: ZGEQP3 with all columns fixed)
     if (info /= 0) call lapack_fail('decompose: zgeqrf', info)
     call k_diagabs(n, U, n, st_Dl)
     call k_divrows(n, U, n, st_Dl)
@@ -897,7 +943,7 @@ Contains
     ! is better with ZUNMQR on the unit matrix (measured on the GPU line, ticket 206).
     if (.not. bgs) then                                   ! (gpu_stab_bgs: Q is already in sC)
        call k_ident(n, sC, n)
-       call la_zunmqr('L', 'N', n, n, n, U, n, st_tau, sC, n, st_work, s_lw, info)
+       call la_zunmqr('L', 'N', n, n, n, U, n, st_tau, sC, n, device%st_work, s_lw, info)
        if (info /= 0) call lapack_fail('decompose: zunmqr', info)
     endif
     call k_copy_c(n*n, sC, U)
@@ -926,8 +972,9 @@ Contains
 !> 16 B D->H for the orthogonality guard.
 !> @param[in] k 1 decompose, 2 CGR (counters); n order; U(n,n) device matrix
 !--------------------------------------------------------------------
-  Logical Function dev_bgs_qr(k, n, U, Q, Bk, W)
+  Logical Function dev_bgs_qr(device, k, n, U, Q, Bk, W)
     Implicit none
+    Type(Device_workspace), intent(inout) :: device
     Integer, intent(in) :: k, n
     Complex (Kind=Kind(0.d0)), intent(inout) :: U(n,n), Q(n,n), Bk(n,n), W(n,n)
     Integer :: j, p, c0, m, nb, pass, info
@@ -968,7 +1015,7 @@ Contains
           call k_colscale_pow2(n, m, Q(1,c0+1), n, bg_s)
           call la_zgemm('C', 'N', m, m, n, z1, Q(1,c0+1), n, Q(1,c0+1), n, z0, bg_G, nb)
           call bt_mark(k, 2)
-          ok = bgs_chol_host(m, nb)
+          ok = bgs_chol_host(device, m, nb)
           call bt_mark(k, 3)
           if (.not. ok) exit
           call la_ztrsm('R', 'U', 'N', 'N', n, m, z1, bg_G, nb, Q(1,c0+1), n)
@@ -1058,28 +1105,29 @@ Contains
   !> gpu_stab_bgs: Cholesky G = Rc^H Rc of the m x m Gram matrix bg_G (leading dimension ld) on the host (LAPACK ZPOTRF of a
   !> host copy).  On return bg_G holds Rc in its upper triangle and zeros below (so that it can enter a full GEMM).  .false.:
   !> ZPOTRF failed or the factor is not finite.  Transfers: m ld x 16 B each way.
-  Logical Function bgs_chol_host(m, ld)
+  Logical Function bgs_chol_host(device, m, ld)
     Implicit none
+    Type(Device_workspace), intent(inout) :: device
     Integer, intent(in) :: m, ld
     Integer :: i, j, info
     call la_device_sync()                                 ! the Gram ZGEMM has finished before the copy
     ! D->H: the Gram matrix of the panel (host Cholesky)
     call Sync_to_host('decompose bgs, Gram matrix', ld*m, bg_G(1,1))
-    bg_hc(1:m,1:m) = bg_G(1:m,1:m)
-    call la_zpotrf('U', m, bg_hc, size(bg_hc,1), info)
+    device%bg_hc(1:m,1:m) = bg_G(1:m,1:m)
+    call la_zpotrf('U', m, device%bg_hc, size(device%bg_hc,1), info)
     bgs_chol_host = (info == 0)
     if (.not. bgs_chol_host) return
     do j = 1, m
        do i = 1, m
           if (i > j) then
-             bg_hc(i,j) = z0
-          else if (la_not_finite(real(bg_hc(i,j))) .or. la_not_finite(aimag(bg_hc(i,j)))) then
+             device%bg_hc(i,j) = z0
+          else if (la_not_finite(real(device%bg_hc(i,j))) .or. la_not_finite(aimag(device%bg_hc(i,j)))) then
              bgs_chol_host = .false.
           endif
        enddo
     enddo
     if (.not. bgs_chol_host) return
-    bg_G(1:m,1:m) = bg_hc(1:m,1:m)
+    bg_G(1:m,1:m) = device%bg_hc(1:m,1:m)
     ! H->D: the Cholesky factor of the panel
     call Sync_to_device('decompose bgs, Cholesky factor', ld*m, bg_G(1,1))
   end function bgs_chol_host
@@ -1486,28 +1534,28 @@ Contains
 !>   of the wrapped G; if present they are returned and Control_PrecisionG_vals is NOT called (the stabilisation slot judges
 !>   them, stabilisation_mod), if absent the check is judged here (Langevin force pass, tests)
 !--------------------------------------------------------------------
-  Subroutine gpu_stab_cgr(nfe, nf, nvar, G, phase, with_prec, mirror, chk)
+  Subroutine gpu_stab_cgr(device, nfe, nf, nvar, G, phase, with_prec, resident, chk)
     Implicit none
+    Type(Device_workspace), intent(inout) :: device
     Integer, intent(in) :: nfe, nf, nvar
     Complex (Kind=Kind(0.d0)), intent(inout) :: G(Ndim,Ndim,N_FL)
     Complex (Kind=Kind(0.d0)), intent(out) :: phase
     Logical, intent(in) :: with_prec
-    Type(G_mirror_t), intent(inout), optional :: mirror
+    Logical, intent(in) :: resident
     Type (g_check_t), intent(inout), optional :: chk
     Integer :: n, i, j
     Real (Kind=Kind(0.d0)) :: xmax, xsum
     Integer :: nna, nnb
-    Logical :: sess
     Integer :: id
 
     call st_tic(ST_CGR)
     n = s_N
-    sess = present(mirror)
-    if (sess) id=mirror%owner()
+    call gpu_stab_require(device)
+    if (resident) id=device%g%owner()
     if (with_prec) then
-       if (sess) then
-          call mirror%to_device(id,nf,G,'G, before the stabilisation')
-          call mirror%device_read(id,nf)
+       if (resident) then
+          call device%g%to_device(id,nf,G,'G, before the stabilisation')
+          call device%g%device_read(id,nf)
           !$omp target teams distribute parallel do collapse(2) OMP_TARGET_TL
           do j = 1, n
              do i = 1, n
@@ -1523,7 +1571,7 @@ Contains
     if (s_proj) then
        call dev_cgrp(nfe)
     else
-       call dev_cgr(nfe, nvar)
+       call dev_cgr(device, nfe, nvar)
     endif
     call la_device_sync()                          ! (CUDA) cuSOLVER info of this stabilisation, before its results are used
     ! D->H: the phase (16 B)
@@ -1534,10 +1582,10 @@ Contains
     if (.not. s_proj .and. .not. (Control_Is_Finite(real(phase)) .and. Control_Is_Finite(aimag(phase)))) call h2_overflow_stop(nfe)
 #endif
     call Control_Check_Phase(phase)
-    if (sess .and. with_prec .and. fuse_stab() .and. .not. associated(kn_prec)) then
+    if (resident .and. with_prec .and. fuse_stab() .and. .not. associated(kn_prec)) then
        ! ticket #154: the new G into G_d and the precision numbers (k_prec) in one region
        call k_cgr_end(n, st_Gn, G_d(1,1,nf), st_Gt, st_r, st_pw)
-       call mirror%device_wrote(id,nf)
+       call device%g%device_wrote(id,nf)
        call Sync_to_host_r('precision numbers', 4, st_r(4))
        xmax = st_r(4); xsum = st_r(5); nna = nint(st_r(6)); nnb = nint(st_r(7))
        if (present(chk)) then
@@ -1548,7 +1596,7 @@ Contains
        call st_toc(ST_CGR)
        return
     endif
-    if (sess) then
+    if (resident) then
        ! the new G becomes the device Green function (device to device)
        !$omp target teams distribute parallel do collapse(2) OMP_TARGET_TL
        do j = 1, n
@@ -1556,7 +1604,7 @@ Contains
              G_d(i,j,nf) = st_Gn(i,j)
           enddo
        enddo
-       call mirror%device_wrote(id,nf)
+       call device%g%device_wrote(id,nf)
     else
        ! D->H of the new G, 16 N^2 B (self-test path: the host receives G)
        call Sync_to_host('G, after the stabilisation', size(st_Gn), st_Gn)
@@ -1588,8 +1636,9 @@ Contains
   end subroutine dev_prec
 
 !--------------------------------------------------------------------
-  Subroutine dev_cgr(nfe, nvar)
+  Subroutine dev_cgr(device, nfe, nvar)
     Implicit none
+    Type(Device_workspace), intent(inout) :: device
     Integer, intent(in) :: nfe, nvar
     Integer :: n, info
     Complex (Kind=Kind(0.d0)) :: ph0
@@ -1602,12 +1651,12 @@ Contains
 #if !(defined(STABLOG) || defined(STAB3))
     if (cgr_mode == 0 .and. fuse_stab() .and. .not. associated(kn_tpup)) then
        ! ticket #154: k_tpup, the tracked phase (k_det_phase_u) and T^dagger (nvar 2) in one region
-       if (.not. (w_det_ok(1,nfe) .and. w_det_ok(2,nfe))) call untracked_fail(nfe)
+       if (.not. (device%w_det_ok(1,nfe) .and. device%w_det_ok(2,nfe))) call untracked_fail(nfe)
        call k_cgr_pre(n, sB, sA, udw_D(1,2,nfe), udw_D(1,1,nfe), udw_det(1,nfe), st_c, merge(1, 0, fault == 4), nvar, sC)
        if (nvar == 1) then
-          call cgr_solve(nfe, nvar, sB, z1, .true.)
+          call cgr_solve(device, nfe, nvar, sB, z1, .true.)
        else
-          call cgr_solve(nfe, nvar, sC, z1, .true.)
+          call cgr_solve(device, nfe, nvar, sC, z1, .true.)
        endif
        return
     endif
@@ -1625,7 +1674,7 @@ Contains
     use_lu = (cgr_mode /= 0)
     ph0 = z1
     if (use_tr) then
-       if (.not. (w_det_ok(1,nfe) .and. w_det_ok(2,nfe))) call untracked_fail(nfe)
+       if (.not. (device%w_det_ok(1,nfe) .and. device%w_det_ok(2,nfe))) call untracked_fail(nfe)
        call k_det_phase_u(udw_det(1,nfe), st_c, merge(1, 0, fault == 4))
     endif
     if (use_lu) then
@@ -1649,10 +1698,10 @@ Contains
        call check_phase(ph0, st_c(7))
     endif
     if (nvar == 1) then
-       call cgr_solve(nfe, nvar, sB, ph0, use_tr)
+       call cgr_solve(device, nfe, nvar, sB, ph0, use_tr)
     else
        call k_ct(n, sB, n, sC, n)                          ! T = T^dagger
-       call cgr_solve(nfe, nvar, sC, ph0, use_tr)
+       call cgr_solve(device, nfe, nvar, sC, ph0, use_tr)
     endif
   end subroutine dev_cgr
 
@@ -1689,17 +1738,19 @@ Contains
   end subroutine untracked_fail
 
 !> @brief Test hook: marks slot (1 udvl, 2 udvr) of flavour nfe as untracked (the next tracked CGR must stop the run).
-  Subroutine gpu_stab_untrack(slot, nfe)
+  Subroutine gpu_stab_untrack(device, slot, nfe)
     Implicit none
+    Type(Device_workspace), intent(inout) :: device
     Integer, intent(in) :: slot, nfe
-    w_det_ok(slot,nfe) = .false.
+    device%w_det_ok(slot,nfe) = .false.
   end subroutine gpu_stab_untrack
 
 
   !> The part of CGR after the matrix T = TPUP is built: QR, phase, solve.  T is destroyed.  Result in st_Gn, phase st_c(3).
   !> ph0: the LU phase (host), used if devph is .false.; devph: the tracked phase st_c(7) on the device is used instead.
-  Subroutine cgr_solve(nfe, nvar, T, ph0, devph)
+  Subroutine cgr_solve(device, nfe, nvar, T, ph0, devph)
     Implicit none
+    Type(Device_workspace), intent(inout) :: device
     Integer, intent(in) :: nfe, nvar
     Complex (Kind=Kind(0.d0)), intent(inout) :: T(s_N,s_N)
     Complex (Kind=Kind(0.d0)), intent(in) :: ph0
@@ -1715,7 +1766,7 @@ Contains
     ! STABLOG, STAB3: host ZGEQP3 (upstream numerics; for STAB3 the pre-pivoted QR doubled the Precision Green, P2_6_stab_design.md): D->H of T, H->D of the factors, tau, ipvt (unavoidable: no device QRCP, 16 N^2 B each way)
     call Sync_to_host('host QR of the stabilisation', size(T), T)
     st_ipvt = 0
-    call la_zgeqp3(n, n, T, n, st_ipvt, st_tau, st_work, s_lw, st_rw, info)
+    call la_zgeqp3(n, n, T, n, st_ipvt, st_tau, device%st_work, s_lw, device%st_rw, info)
     if (info /= 0) call lapack_fail('CGR: zgeqp3', info)
     call Sync_to_device('host QR of the stabilisation', size(T), T)
     call Sync_to_device('host QR of the stabilisation', size(st_tau), st_tau)
@@ -1726,13 +1777,13 @@ Contains
     ! backup of T in st_Gn (free until the solve), work sA (free until the RHS is formed).  .false.: T unchanged, Householder.
     if (bgs_cgr_on) then
        if (nvar == 1) then                               ! T is sB: Q in sC
-          bgs = dev_bgs_qr(2, n, T, sC, st_Gn, sA)
+          bgs = dev_bgs_qr(device, 2, n, T, sC, st_Gn, sA)
        else                                              ! T is sC: Q in sB
-          bgs = dev_bgs_qr(2, n, T, sB, st_Gn, sA)
+          bgs = dev_bgs_qr(device, 2, n, T, sB, st_Gn, sA)
        endif
     endif
     if (.not. bgs) then
-       call la_zqrpp(n, n, T, n, st_ipvt, st_tau, st_work, s_lw, info)
+       call la_zqrpp(n, n, T, n, st_ipvt, st_tau, device%st_work, s_lw, info)
        if (info /= 0) call lapack_fail('CGR: la_zqrpp (-101: NaN or Inf in the matrix)', info)
     endif
     call fault_perm()
@@ -1775,7 +1826,7 @@ Contains
 #elif defined(STAB3)
        call k_rowscale_d(n, sA, n, udw_D(1,2,nfe))
 #endif
-       call la_zunmqr('L', 'C', n, n, n, T, n, st_tau, sA, n, st_work, s_lw, info)
+       call la_zunmqr('L', 'C', n, n, n, T, n, st_tau, sA, n, device%st_work, s_lw, info)
        call k_rowdiv(n, sA, n, st_Dl)
        call la_ztrsm('L', 'U', 'N', 'N', n, n, z1, T, n, sA, n)
        call k_iperm_rows(n, sA, n, st_ipvt, sC, n)           ! ZLAPMR backward  (sC is free: T is sB)
@@ -1792,7 +1843,7 @@ Contains
 #elif defined(STAB3)
        call k_colscale_d(n, sA, n, udw_D(1,1,nfe))
 #endif
-       call la_zunmqr('R', 'N', n, n, n, T, n, st_tau, sA, n, st_work, s_lw, info)
+       call la_zunmqr('R', 'N', n, n, n, T, n, st_tau, sA, n, device%st_work, s_lw, info)
        call k_colinv(n, sA, n, st_Dl)
        call la_ztrsm('R', 'U', 'C', 'N', n, n, z1, T, n, sA, n)
        call k_iperm_cols(n, sA, n, st_ipvt, sB, n)           ! ZLAPMT backward  (sB is free: T is sC)
@@ -1885,8 +1936,9 @@ Contains
 !> @param[in] passes optional, CholQR passes per panel (default 2; 1 plants a less orthogonal Q for the guard test)
 !> @param[out] orth optional, ||Q^H Q - I||_max measured by the guard (-1 if the guard was not reached)
 !--------------------------------------------------------------------
-  Subroutine gpu_stab_bgs_check(side, use_bgs, U, D, V, cs, used, reject, passes, orth)
+  Subroutine gpu_stab_bgs_check(device, side, use_bgs, U, D, V, cs, used, reject, passes, orth)
     Implicit none
+    Type(Device_workspace), intent(inout) :: device
     Character (len=1), intent(in) :: side
     Logical, intent(in) :: use_bgs
     Complex (Kind=Kind(0.d0)), intent(inout) :: U(:,:), D(:), V(:,:)
@@ -1918,7 +1970,7 @@ Contains
     call Sync_to_device('self-test', n*n, udw_U(1,1,2,1))
     call Sync_to_device('self-test', n*n, udw_V(1,1,2,1))
     call Sync_to_device('self-test', n, udw_D(1,2,1))
-    call dev_decompose(side, udw_U(1,1,2,1), udw_V(1,1,2,1), udw_D(1,2,1))
+    call dev_decompose(device, side, udw_U(1,1,2,1), udw_V(1,1,2,1), udw_D(1,2,1))
     ! self-test: D->H of the result
     call Sync_to_host('self-test', n*n, udw_U(1,1,2,1))
     call Sync_to_host('self-test', n*n, udw_V(1,1,2,1))
@@ -2094,16 +2146,17 @@ Contains
 !--------------------------------------------------------------------
   Subroutine gpu_stab_put_udv(walker)
     Implicit none
-    Type (qmc_walker_t), intent(in) :: walker
+    Type (qmc_walker_t), intent(inout) :: walker
     Integer :: nfe, slot, nst
+    call gpu_stab_require(walker%device)
     call gpu_put_udv(walker)
     if (s_proj) return                                    ! projector: CGRP takes its phase from the LU of S, no det tracking
     do nfe = 1, s_nfe
        do slot = 1, 2
-          call upload_det(udw_U(1,1,slot,nfe), udw_det(slot,nfe))
+          call upload_det(walker%device, udw_U(1,1,slot,nfe), udw_det(slot,nfe))
        enddo
        do nst = 1, s_nstm
-          call upload_det(udv_U(1,1,nst,nfe), udv_det(nst,nfe))
+          call upload_det(walker%device, udv_U(1,1,nst,nfe), udv_det(nst,nfe))
        enddo
     enddo
     ! D->H of the dets of the uploaded slots, to set the flags (once per run)
@@ -2111,10 +2164,10 @@ Contains
     call Sync_to_host('reflector determinants', size(udv_det), udv_det)
     do nfe = 1, s_nfe
        do slot = 1, 2
-          w_det_ok(slot,nfe) = det_valid(udw_det(slot,nfe))
+          walker%device%w_det_ok(slot,nfe) = det_valid(udw_det(slot,nfe))
        enddo
        do nst = 1, s_nstm
-          st_det_ok(nst,nfe) = det_valid(udv_det(nst,nfe))
+          walker%device%st_det_ok(nst,nfe) = det_valid(udv_det(nst,nfe))
        enddo
     enddo
   end subroutine gpu_stab_put_udv
@@ -2134,6 +2187,7 @@ Contains
        write(error_unit,*) 'gpu_temper_pre: pending low-rank update at the tempering exchange'
        call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
     endif
+    call gpu_stab_require(walker%device)
     call gpu_get_udv(walker)
     call gpu_g_host(walker%device%g,walker%GR)
   end subroutine gpu_temper_pre
@@ -2149,6 +2203,7 @@ Contains
     Implicit none
     Type (qmc_walker_t), intent(inout) :: walker
     if (.not. gpu_active) return
+    if (gpu_stab_on) call gpu_stab_require(walker%device)
     if (.not. Debug_is('gpu_fault', 'temper')) then
        nsigma_d = walker%sigma%f
        call Sync_to_device('fields, after host code', size(nsigma_d), nsigma_d)
@@ -2198,7 +2253,6 @@ Contains
     if (.not. allocated(wk_c)) return
     call Dev_unmap_walkers()
     deallocate(wk_c, wk_r)
-    if (allocated(wk_wd)) deallocate(wk_wd, wk_sd)
   end subroutine gpu_walker_finalize
 
   Subroutine walker_xfer(iw, nw, store)
@@ -2220,7 +2274,6 @@ Contains
           call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
        endif
        allocate(wk_c(nc,nw),wk_r(nr,nw),stat=status,errmsg=message)
-       if (status==0 .and. gpu_stab_on) allocate(wk_wd(2,s_nfe,nw),wk_sd(s_nstm,s_nfe,nw),stat=status,errmsg=message)
        if (status/=0) then
           write(error_unit,'(A)') trim(message)
           call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
@@ -2242,11 +2295,6 @@ Contains
     endif
     if (.not. gpu_stab_on) return
     call xc(size(udw_det), udw_det); call xc(size(udv_det), udv_det)
-    if (store) then
-       wk_wd(:,:,iw) = w_det_ok; wk_sd(:,:,iw) = st_det_ok
-    else
-       w_det_ok = wk_wd(:,:,iw); st_det_ok = wk_sd(:,:,iw)
-    endif
   contains
     Subroutine xc(n, a)
       Integer, intent(in) :: n
@@ -2271,13 +2319,14 @@ Contains
   end subroutine walker_xfer
 
   !> det of the uploaded U (n x n, device) into d(1): QR of a copy in sA
-  Subroutine upload_det(U, d)
+  Subroutine upload_det(device, U, d)
     Implicit none
+    Type(Device_workspace), intent(inout) :: device
     Complex (Kind=Kind(0.d0)), intent(in) :: U(s_N,s_N)
     Complex (Kind=Kind(0.d0)), intent(inout) :: d(1:1)
     integer :: info
     call k_copy_c(s_N*s_N, U, sA)
-    call la_zgeqrf(s_N, s_N, sA, s_N, st_tau, st_work, s_lw, info)
+    call la_zgeqrf(s_N, s_N, sA, s_N, st_tau, device%st_work, s_lw, info)
     if (info /= 0) call lapack_fail('upload det: zgeqrf', info)
     call k_det_qr(s_N, sA, s_N, st_tau, d)
   end subroutine upload_det
@@ -3137,9 +3186,10 @@ Contains
 !> Debug hook of Setup_gpu: arms the fault of ALF_GPU_FAULT_STAB (perm|phase|nan|det|reject) and runs the self-test when
 !> ALF_GPU_SELFTEST=3.  The self-test leaves the device slots dirty: afterwards they are reset to the identity states.
 !--------------------------------------------------------------------
-  Subroutine gpu_stab_hook(nsigma)
+  Subroutine gpu_stab_hook(device, nsigma)
     Use Fields_mod, only: Fields
     Implicit none
+    Type(Device_workspace), intent(inout) :: device
     Type(Fields), intent(in) :: nsigma
     Character (len=64) :: f
     Integer :: st, ib
@@ -3161,23 +3211,24 @@ Contains
     if (Debug_is('gpu_selftest', '3')) then
        Call solver%alloc(s_N)
        if (s_proj) then
-          call gpu_stab_selftest_proj(solver, nsigma)
+          call gpu_stab_selftest_proj(device, solver, nsigma)
        else
-          call gpu_stab_selftest(solver, nsigma)
+          call gpu_stab_selftest(device, solver, nsigma)
        endif
        Call solver%dealloc()
        do st = 1, s_nfe
-          call gpu_stab_reset_l(st); call gpu_stab_reset_r(st)
+          call gpu_stab_reset_l(device, st); call gpu_stab_reset_r(device, st)
           do ib = 1, s_nstm
-             call gpu_stab_reset_st(ib, st)
+             call gpu_stab_reset_st(device, ib, st)
           enddo
        enddo
     endif
   end subroutine gpu_stab_hook
 
   ! download / upload the state of a device slot to / from a host UDV_State object (self-test only)
-  Subroutine dl_state(slot, nfe, ust)
+  Subroutine dl_state(device, slot, nfe, ust)
     Implicit none
+    Type(Device_workspace), intent(inout) :: device
     Integer, intent(in) :: slot, nfe
     Class (UDV_State), intent(inout) :: ust
     ! self-test: D->H of the device state, the host oracle starts from it
@@ -3189,7 +3240,7 @@ Contains
     ! with a complex phase (N_SUN = 2: Hubbard SU(2), Kondo, Spin_Peierls), although G agreed.
     call Sync_to_host('self-test', 1, udw_det(slot,nfe))
     ! (so the host CGR phase of the default mode is no independent check of det tracking: the tests ending in -lu use ALF_CGR_LU=1)
-    ust%det_U = udw_det(slot,nfe); ust%det_ok = w_det_ok(slot,nfe)
+    ust%det_U = udw_det(slot,nfe); ust%det_ok = device%w_det_ok(slot,nfe)
 #if defined(STABLOG)
     call Sync_to_host_r('self-test', size(udw_L,1), udw_L(1,slot,nfe))
     ust%L = udw_L(:,slot,nfe)
@@ -3307,9 +3358,10 @@ Contains
 !> in a build whose host decomposition makes the same pivots (STABLOG, or -DQR_PREPIVOT), U, V and the scales one by one.
 !> A failure ends the run with "GPU self-test FAILED".
 !--------------------------------------------------------------------
-  Subroutine gpu_stab_selftest(solver, nsigma)
+  Subroutine gpu_stab_selftest(device, solver, nsigma)
     Use Fields_mod, only: Fields
     Implicit none
+    Type(Device_workspace), intent(inout) :: device
     Type(CGR_workspace), intent(inout) :: solver
     Type(Fields), intent(in) :: nsigma
     Real (Kind=Kind(0.d0)), parameter :: tol = 1.d-10, tolr = 1.d-12
@@ -3345,24 +3397,24 @@ Contains
     do nfe = 1, s_nfe
        call hl(nfe)%init(N, 'l'); call hr(nfe)%init(N, 'r')
        call dl_(nfe)%init(N, 'l'); call dr_(nfe)%init(N, 'r')
-       call gpu_stab_reset_l(nfe); call gpu_stab_reset_r(nfe)
-       call gpu_stab_reset_st(s_nstm, nfe)
+       call gpu_stab_reset_l(device, nfe); call gpu_stab_reset_r(device, nfe)
+       call gpu_stab_reset_st(device, s_nstm, nfe)
     enddo
     ! ---- left chain
     do nst = s_nstm-1, 1, -1
        NT1 = s_nt(nst+1); NT = s_nt(nst)
        do nfe = 1, s_nfe
-          call dl_state(1, nfe, hl(nfe))               ! the host oracle starts from the device input
+          call dl_state(device, 1, nfe, hl(nfe))               ! the host oracle starts from the device input
           ! a non-finite device state fails here: the host decomposition would trap on it (-ffpe-trap, CI debug job)
           if (.not. state_finite(hl(nfe))) call selftest_fail('stab: non-finite scales in the device state (WRAPUL + decompose)')
        enddo
        call WRAPUL(nsigma, NT1, NT, hl)
-       call gpu_stab_wrapul(NT1, NT)
+       call gpu_stab_wrapul(device, NT1, NT)
        do nfe = 1, s_nfe
-          call dl_state(1, nfe, dl_(nfe))              ! device result for the comparison
+          call dl_state(device, 1, nfe, dl_(nfe))              ! device result for the comparison
           call state_diff(dl_(nfe), hl(nfe), dU, dV, dS, dP)
           call mx(mu(1), dU); call mx(mv(1), dV); call mx(ms(1), dS); call mx(mp(1), dP)
-          call gpu_stab_store_l(nst, nfe)
+          call gpu_stab_store_l(device, nst, nfe)
        enddo
        nblk(1) = nblk(1) + 1
     enddo
@@ -3378,12 +3430,12 @@ Contains
     do nst = 1, s_nstm
        NT1 = s_nt(nst-1); NT = s_nt(nst)
        do nfe = 1, s_nfe
-          call dl_state(2, nfe, hr(nfe))
+          call dl_state(device, 2, nfe, hr(nfe))
        enddo
        call WRAPUR(nsigma, NT1, NT, hr)
-       call gpu_stab_wrapur(NT1, NT)
+       call gpu_stab_wrapur(device, NT1, NT)
        do nfe = 1, s_nfe
-          call dl_state(2, nfe, dr_(nfe))
+          call dl_state(device, 2, nfe, dr_(nfe))
           call state_diff(dr_(nfe), hr(nfe), dU, dV, dS, dP)
           call mx(mu(2), dU); call mx(mv(2), dV); call mx(ms(2), dS); call mx(mp(2), dP)
        enddo
@@ -3391,12 +3443,12 @@ Contains
        ! CGR as in the sweep: udvl = udvst(NST), udvst(NST) = udvr (device), then compare with the host CGR on the same states
        do nfe = 1, s_nfe
           nf = Calc_Fl_map(nfe)
-          call gpu_stab_exchange(nst, nfe, .true., hr(nfe))   ! (the host object is only written in the backward direction)
-          call dl_state(1, nfe, hl(nfe))
-          call dl_state(2, nfe, hr(nfe))
+          call gpu_stab_exchange(device, nst, nfe, .true., hr(nfe))   ! (the host object is only written in the backward direction)
+          call dl_state(device, 1, nfe, hl(nfe))
+          call dl_state(device, 2, nfe, hr(nfe))
           do nvar = 1, 2
              call CGR(ph_h, nvar, Gh, hr(nfe), hl(nfe), solver)
-             call gpu_stab_cgr(nfe, nf, nvar, Gd, ph_d, .false.)
+             call gpu_stab_cgr(device, nfe, nf, nvar, Gd, ph_d, .false., .false.)
              d = rel_diff(Gd(:,:,nf), Gh)
              call mx(mg(nvar), d)
              call mx(mph(nvar), abs(ph_d - ph_h))
@@ -3474,8 +3526,9 @@ Contains
 !> @brief Projector decompose of an Ndim x np state (decompose_UDV_state without V): QR, U = Q, column 1 times the phase.
 !> @details Pre-pivoted QR (la_zqrpp; the CPU uses ZGEQP3, or a log-norm sort in STABLOG builds): another pivot order only
 !> changes U by a matrix of positive determinant (Q R P^-1 times the phase of det R P^-1), so CGRP's G and phase are the same.
-  Subroutine dev_decompose_p(side, np, U)
+  Subroutine dev_decompose_p(device, side, np, U)
     Implicit none
+    Type(Device_workspace), intent(inout) :: device
     Character (len=1), intent(in) :: side
     Integer, intent(in) :: np
     Complex (Kind=Kind(0.d0)), intent(inout) :: U(s_N,s_N)
@@ -3483,7 +3536,7 @@ Contains
     Complex (Kind=Kind(0.d0)) :: ph1
 
     n = s_N
-    call la_zqrpp(n, np, U, n, st_ipvt, st_tau, st_work, s_lw, info)
+    call la_zqrpp(n, np, U, n, st_ipvt, st_tau, device%st_work, s_lw, info)
     if (info /= 0) call lapack_fail('decompose (projector): la_zqrpp (-101: NaN or Inf in the matrix to decompose)', info)
     call fault_perm()
     call k_diagabs(np, U, n, st_Dl)
@@ -3493,7 +3546,7 @@ Contains
     sgn = nint(real(ph1))
     call k_phase(np, U, n, sgn, .not. (side == 'R' .or. side == 'r'), st_c, st_tau)
     call k_ident(n, sC, n)
-    call la_zunmqr('L', 'N', n, np, np, U, n, st_tau, sC, n, st_work, s_lw, info)   ! Q (first np columns)
+    call la_zunmqr('L', 'N', n, np, np, U, n, st_tau, sC, n, device%st_work, s_lw, info)   ! Q (first np columns)
     if (info /= 0) call lapack_fail('decompose (projector): zunmqr', info)
     call k_copy_c(n*np, sC, U)
     call k_scale_col1(n, U, n, st_c)                      ! first column of U times the phase
@@ -3558,10 +3611,12 @@ Contains
 
 !> @brief Projector, Ltau = 1: D->H of the device udvr (slot 2) into the host walker%udvr, which the host Tau_p reads.
 !> @param[inout] udvr host objects walker%udvr (U, N_part columns, side)
-  Subroutine gpu_stab_export_r(udvr)
+  Subroutine gpu_stab_export_r(device, udvr)
     Implicit none
+    Type(Device_workspace), intent(inout) :: device
     Class (UDV_State), Dimension(:), intent(inout) :: udvr
     Integer :: nfe
+    call gpu_stab_require(device)
     do nfe = 1, s_nfe
        call Sync_to_host('right UDV state, export to the host', size(udw_U,1)*(s_nc(nfe)), udw_U(1,1,2,nfe))
        udvr(nfe)%U = udw_U(:,1:s_nc(nfe),2,nfe)
@@ -3573,9 +3628,10 @@ Contains
 !> with WRAPUL / WRAPUR + decompose on host and device, CGRP at every stabilisation point: G and phase against the host CGRP
 !> (both are independent of the pivot choice of the decompositions).  ALF_GPU_FAULT_STAB=perm (CGRP row permutation) and phase
 !> must make it fail.
-  Subroutine gpu_stab_selftest_proj(solver, nsigma)
+  Subroutine gpu_stab_selftest_proj(device, solver, nsigma)
     Use Fields_mod, only: Fields
     Implicit none
+    Type(Device_workspace), intent(inout) :: device
     Type(CGR_workspace), intent(inout) :: solver
     Type(Fields), intent(in) :: nsigma
     Real (Kind=Kind(0.d0)), parameter :: tol = 1.d-10
@@ -3598,28 +3654,28 @@ Contains
           call hst(nst,nfe)%alloc(N, s_nc(nfe))
        enddo
        hst(s_nstm,nfe) = hl(nfe)
-       call gpu_stab_reset_l(nfe); call gpu_stab_reset_r(nfe)
-       call gpu_stab_reset_st(s_nstm, nfe)
+       call gpu_stab_reset_l(device, nfe); call gpu_stab_reset_r(device, nfe)
+       call gpu_stab_reset_st(device, s_nstm, nfe)
     enddo
     do nst = s_nstm-1, 1, -1
        NT1 = s_nt(nst+1); NT = s_nt(nst)
        call WRAPUL(nsigma, NT1, NT, hl)
-       call gpu_stab_wrapul(NT1, NT)
+       call gpu_stab_wrapul(device, NT1, NT)
        do nfe = 1, s_nfe
           hst(nst,nfe) = hl(nfe)
-          call gpu_stab_store_l(nst, nfe)
+          call gpu_stab_store_l(device, nst, nfe)
        enddo
     enddo
     mg = 0.d0; mph = 0.d0; nblk = 0
     do nst = 1, s_nstm
        NT1 = s_nt(nst-1); NT = s_nt(nst)
        call WRAPUR(nsigma, NT1, NT, hr)
-       call gpu_stab_wrapur(NT1, NT)
+       call gpu_stab_wrapur(device, NT1, NT)
        do nfe = 1, s_nfe
           nf = Calc_Fl_map(nfe)
-          call gpu_stab_exchange(nst, nfe, .true., hr(nfe))   ! device: udvl = udvst(nst) (host object not written)
+          call gpu_stab_exchange(device, nst, nfe, .true., hr(nfe))   ! device: udvl = udvst(nst) (host object not written)
           call CGRP(ph_h, Gh, hr(nfe), hst(nst,nfe), solver)
-          call gpu_stab_cgr(nfe, nf, 1, Gd, ph_d, .false.)
+          call gpu_stab_cgr(device, nfe, nf, 1, Gd, ph_d, .false., .false.)
           call mx(mg, rel_diff(Gd(:,:,nf), Gh))
           call mx(mph, abs(ph_d - ph_h))
        enddo

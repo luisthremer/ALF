@@ -28,7 +28,7 @@ Program Test_slot_stab
   Use qmc_walker_mod, only: qmc_walker_t, Walker_layout, Walker_alloc, Walker_dealloc, Walker_init_stack, Walker_init_GR, &
        &                    Walker_set_nwrap
   Use gpu_state_mod, only: gpu_active
-  Use gpu_stab_mod, only: gpu_stab_on
+  Use gpu_stab_mod, only: gpu_stab_on, gpu_stab_untrack
   Use gpu_tau_mod, only: gpu_host_sweep
   Use gpu_update_mod, only: gpu_g_host, gpu_g_host_wrote, gpu_g_wrap
   Use device_path_mod, only: Device_walker_store, Device_walker_load
@@ -148,8 +148,12 @@ contains
     Call w%device%g%to_device(0,1,w%GR,'test flavour')
     Call w%device%g%device_wrote(0,1)
     w%GR(:,:,1)=(-9.d0,0.d0)
+    Call gpu_stab_untrack(w%device,1,1)
+    w%device%st_det_ok(1,2)=.false.
     Call Device_walker_store(w,1,2)
     Call Setup_gpu_stack(h)
+    If (w%device%w_det_ok(1,1) .or. w%device%st_det_ok(1,2)) Call fail('lost parked determinant status')
+    If (.not.h%device%w_det_ok(1,1) .or. .not.h%device%st_det_ok(1,2)) Call fail('crossed determinant status')
     If (mode=='parked-stab') then
        ! A parked walker must not reset the other walker's live UDV stack.
        Call Stab_begin(w,+1)
@@ -162,6 +166,7 @@ contains
     Call Device_walker_store(h,2,2)
     If (mode=='crossed') Call Device_walker_load(w,2,2)
     Call Device_walker_load(w,1,2)
+    If (w%device%w_det_ok(1,1) .or. w%device%st_det_ok(1,2)) Call fail('lost restored determinant status')
     If (w%device%g%device_valid(0,2)) Call fail('lost host-only flavour')
     Call gpu_g_host(w%device%g,w%GR)
     If (any(transfer(w%GR,[0_int64])/=first)) Call fail('crossed device or host flavour')

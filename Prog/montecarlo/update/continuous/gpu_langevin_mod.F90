@@ -53,7 +53,7 @@ Module gpu_langevin_mod
   Use accel_kernels_mod, only: kn_nd
   Use accelerate_mod, only: Propagate_slice, Measure_eq
   Use gpu_stab_mod, only: gpu_stab_wrapur, gpu_stab_wrapul, gpu_stab_store_l, gpu_stab_reset_l, gpu_stab_reset_r, &
-       &                  gpu_stab_reset_st, gpu_stab_cgr, gpu_stab_load_l, gpu_stab_get_st, gpu_stab_on, &
+       &                  gpu_stab_reset_st, gpu_stab_cgr, gpu_stab_load_l, gpu_stab_get_st, gpu_stab_on, gpu_stab_require, &
        &                  gpu_temper_pre, gpu_temper_post, gpu_stab_export_r
   Use gpu_tau_mod, only: gpu_host_sweep, gpu_tau_on
   Use gpu_update_mod, only: gpu_g_host, gpu_upd_enabled, gpu_g_wrap
@@ -146,7 +146,7 @@ Contains
        endif
     case (SYNC_G_TAU_P_STAB)
        if (gpu_stab_on) then
-          call gpu_stab_export_r(walker%udvr)
+          call gpu_stab_export_r(walker%device, walker%udvr)
           call gpu_g_host(walker%device%g,walker%GR)
        endif
     case (SYNC_G_TAU_P_END)
@@ -450,12 +450,13 @@ Contains
             &                Calc_Obser_eq, Delta_t_running)
        return
     endif
+    call gpu_stab_require(device)
     call lg_setup()
     lg_npass = lg_npass + 1
     owner=device%g%owner()
     call lg_g_in(device%g,GR)
     do nf_eff = 1, N_FL_eff
-       call gpu_stab_reset_r(nf_eff)
+       call gpu_stab_reset_r(device, nf_eff)
     enddo
     NST = 1
     do NTAU = 0, Ltrot - 1
@@ -466,14 +467,14 @@ Contains
        enddo
        if (NTAU1 == Stab_nt(NST)) then
           NT1 = Stab_nt(NST-1)
-          call gpu_stab_wrapur(NT1, NTAU1)
+          call gpu_stab_wrapur(device, NT1, NTAU1)
           Phase_array = cmplx(1.d0, 0.d0, kind(0.d0))
           do nf_eff = 1, N_FL_eff
              nf = Calc_Fl_map(nf_eff)
-             call gpu_stab_load_l(NST, nf_eff)               ! udvl = udvst(NST), the storage unchanged
+             call gpu_stab_load_l(device, NST, nf_eff)               ! udvl = udvst(NST), the storage unchanged
              NVAR = 1
              if (NTAU1 > Ltrot/2) NVAR = 2
-             call gpu_stab_cgr(nf_eff, nf, NVAR, GR, Z1, .true., device%g)     ! CGR + Control_PrecisionG, G stays on the device
+             call gpu_stab_cgr(device, nf_eff, nf, NVAR, GR, Z1, .true., .true.)     ! CGR + Control_PrecisionG, G stays on the device
              call Op_phase(Z1, Op_V, lanes(1)%sigma, nf)
              Phase_array(nf) = Z1
           enddo
@@ -520,6 +521,7 @@ Contains
        call Forces_reset_host(solver, device, nsigma, Phase, GR, udvr, udvl, Stab_nt, udvst)
        return
     endif
+    call gpu_stab_require(device)
     call lg_setup()
     lg_nreset = lg_nreset + 1
     ! ALF_GPU_FAULT=lang (negative control of Langevin, HMC and global MALA): the device keeps the old fields
@@ -529,23 +531,23 @@ Contains
     endif
     NSTM = size(Stab_nt) - 1
     do nf_eff = 1, N_FL_eff
-       call gpu_stab_reset_l(nf_eff)
-       call gpu_stab_reset_st(NSTM, nf_eff)
+       call gpu_stab_reset_l(device, nf_eff)
+       call gpu_stab_reset_st(device, NSTM, nf_eff)
     enddo
     do NST = NSTM-1, 1, -1
-       call gpu_stab_wrapul(Stab_nt(NST+1), Stab_nt(NST))
+       call gpu_stab_wrapul(device, Stab_nt(NST+1), Stab_nt(NST))
        do nf_eff = 1, N_FL_eff
-          call gpu_stab_store_l(NST, nf_eff)
+          call gpu_stab_store_l(device, NST, nf_eff)
        enddo
     enddo
-    call gpu_stab_wrapul(Stab_nt(1), 0)
+    call gpu_stab_wrapul(device, Stab_nt(1), 0)
     do nf_eff = 1, N_FL_eff
-       call gpu_stab_reset_r(nf_eff)
+       call gpu_stab_reset_r(device, nf_eff)
     enddo
     Phase_array = cmplx(1.d0, 0.d0, kind(0.d0))
     do nf_eff = 1, N_FL_eff
        nf = Calc_Fl_map(nf_eff)
-       call gpu_stab_cgr(nf_eff, nf, 1, GR, Z, .false., device%g)
+       call gpu_stab_cgr(device, nf_eff, nf, 1, GR, Z, .false., .true.)
        call Op_phase(Z, Op_V, nsigma, nf)
        Phase_array(nf) = Z
     enddo
@@ -556,7 +558,7 @@ Contains
        ! Tau_m runs on the host after the update (qmc_driver_mod): it reads walker%udvst and GR
        do NST = 1, NSTM
           do nf_eff = 1, N_FL_eff
-             call gpu_stab_get_st(NST, nf_eff, udvst(NST, nf_eff))
+             call gpu_stab_get_st(device, NST, nf_eff, udvst(NST, nf_eff))
           enddo
        enddo
        call gpu_g_host(device%g,GR)

@@ -156,7 +156,9 @@ module device_memory_mod
   Type, public :: Device_workspace
      Type(G_mirror_t) :: g
      Logical :: stack_on_device=.false., host_sweep=.false., tau_active=.false.
-     Real (Kind=Kind(0.d0)), allocatable :: t_rw(:)
+     Real (Kind=Kind(0.d0)), allocatable :: t_rw(:), st_rw(:)
+     Complex (Kind=Kind(0.d0)), allocatable :: st_work(:), bg_hc(:,:)
+     Logical, allocatable :: w_det_ok(:,:), st_det_ok(:,:)
    contains
      procedure :: require_idle => device_require_idle
      procedure :: dealloc => device_dealloc
@@ -467,6 +469,11 @@ contains
     Call self%require_idle()
     Call self%g%dealloc()
     If (allocated(self%t_rw)) Deallocate(self%t_rw)
+    If (allocated(self%st_rw)) Deallocate(self%st_rw)
+    If (allocated(self%st_work)) Deallocate(self%st_work)
+    If (allocated(self%bg_hc)) Deallocate(self%bg_hc)
+    If (allocated(self%w_det_ok)) Deallocate(self%w_det_ok)
+    If (allocated(self%st_det_ok)) Deallocate(self%st_det_ok)
     self%stack_on_device=.false.
   End Subroutine device_dealloc
 

@@ -69,7 +69,7 @@ module device_path_mod
   Use gpu_vxb_mod, only: Vxb_declare_settings
   Use gpu_update_mod, only: gpu_g_host_wrote, gpu_upd_finalize, Gpu_local_declare_settings, gpu_upd_coverage
   Use householder_qr_device_mod, only: Householder_qr_device_declare_settings
-  Use gpu_stab_mod, only: gpu_stab_on, gpu_stab_setup, gpu_stab_hook, gpu_stab_finalize, gpu_stab_put_udv, &
+  Use gpu_stab_mod, only: gpu_stab_on, gpu_stab_setup, gpu_stab_prepare, gpu_stab_hook, gpu_stab_finalize, gpu_stab_put_udv, &
        &                  gpu_walker_finalize, gpu_walker_store, gpu_walker_load
   Use gpu_measure_mod, only: gpu_measure_setup, gpu_measure_finalize, gpu_measure_flush, Obs_declare_settings
   Use gpu_tau_mod, only: gpu_tau_setup, gpu_tau_on, gpu_tau_prepare, gpu_tau_finalize, Tau_device_declare_settings
@@ -174,7 +174,7 @@ contains
     If (gpu_active) Call gpu_wrap_hook(walker%sigma)
     ! device stabilisation (on iff the device update path is active), then its self-test / fault controls
     Call gpu_stab_setup(walker)
-    Call gpu_stab_hook(walker%sigma)
+    Call gpu_stab_hook(walker%device, walker%sigma)
     ! one info line: device or host observables (the plans of ham%Obser / ham%ObserT recorded here)
     If (gpu_active) Call gpu_measure_setup(walker%sigma)
     ! device tau pass (needs the device stabilisation and the device tau observables): one info line
@@ -230,7 +230,7 @@ contains
     Endif
     If (gpu_tau_on) Call gpu_tau_prepare(walker%device)
     If (gpu_stab_on) then
-       walker%device%stack_on_device = .true.
+       Call gpu_stab_prepare(walker%device)
        ! H->D of udvst, udvl, udvr: built on the host once per run (Walker_init_stack, Walker_init_GR), the sweeps then keep them on the device;
        ! the wrapper also makes the tracked det(U) of every uploaded U (gpu_stab_mod)
        Call gpu_stab_put_udv(walker)

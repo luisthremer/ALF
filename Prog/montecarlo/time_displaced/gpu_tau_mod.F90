@@ -344,7 +344,7 @@ Contains
     endif
     if (.not.device%tau_active .or. .not.device%g%bound()) call tau_off_fail('Inactive device tau workspace')
     call work%require_active()
-    call gpu_stab_wrapur(ntst, nt1)          ! WRAPUR(NTST, NT1, udvr) of TAU_M: device slot udvr, decompose, scale test
+    call gpu_stab_wrapur(device, ntst, nt1)          ! WRAPUR(NTST, NT1, udvr) of TAU_M: device slot udvr, decompose, scale test
     do nfe = 1, t_nfe
        call tau_stab_cgr(device, nfe, nst, chk(:, Calc_Fl_map(nfe)))
     enddo
@@ -361,7 +361,7 @@ Contains
     endif
     if (.not.device%tau_active .or. .not.device%g%bound()) call tau_off_fail('Inactive device tau workspace')
     call work%require_active()
-    call tau_end()
+    call tau_end(device)
     call la_device_sync()                          ! (CUDA) cuSOLVER info of the tau pass
     call work%complete()
     device%tau_active=.false.
@@ -389,15 +389,16 @@ Contains
        endif
        call k_tau_init(t_N, G00_d(1,1,nf), GT0_d(1,1,nf), GTT_d(1,1,nf), G0T_d(1,1,nf))
        call k_copy_c(t_N*t_N, G00_d(1,1,nf), t_GR(1,1,nf))
-       call gpu_stab_reset_r(nfe)         ! fresh udvr (slot 2): the right propagation of TAU_M starts from the unit state
+       call gpu_stab_reset_r(device, nfe)         ! fresh udvr (slot 2): the right propagation of TAU_M starts from the unit state
     enddo
   end subroutine tau_begin
 
-  Subroutine tau_end()
+  Subroutine tau_end(device)
     Implicit none
+    Type(Device_workspace), intent(inout) :: device
     integer :: nfe
     do nfe = 1, t_nfe
-       call gpu_stab_reset_r(nfe)         ! leave slot 2 clean (the sweeps reset it before the next use anyway)
+       call gpu_stab_reset_r(device, nfe)         ! leave slot 2 clean (the sweeps reset it before the next use anyway)
     enddo
   end subroutine tau_end
 
