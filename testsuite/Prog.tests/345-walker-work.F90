@@ -13,7 +13,7 @@ Program check_345
   Use Operator_mod, only: Operator, Op_make, Op_set
   Use QMC_runtime_var, only: set_QMC_runtime_default_var, set_Ltau
   Use qmc_walker_mod, only: qmc_walker_t, Walker_alloc, Walker_layout, Walker_init_stack, Walker_init_GR, &
-       & Walker_dealloc
+       & Walker_dealloc, Walker_gather, Walker_scatter
   Use Control, only: Control_init, Control_Is_Finite
   Use Hop_mod, only: Hop_declare_settings, Hop_mod_init
   Use Lowrank_update_mod, only: Lowrank_declare_settings
@@ -75,6 +75,7 @@ Contains
     Enddo
     Do pass=1,2
      If (pass==2) order=ids(nwalk:1:-1)
+     If (nwalk==2) Call check_group()
      Do dir=1,-1,-2
         Do j=1,nwalk
            id = order(j)
@@ -112,6 +113,25 @@ Contains
           Close(stream(id))
        Endif
     Enddo
+  End subroutine
+
+  Subroutine check_group()
+    Integer :: i
+    Associate (work => w(1)%batch)
+       Call work%prepare(2,nf,size(w))
+       Call Walker_gather(w)
+       If (mode=='group-reuse') Call Walker_gather(w)
+       Do i=1,size(w)
+          If (.not.associated(work%views(i)%sigma,w(i)%sigma)) Call fail('wrong field')
+          If (.not.associated(work%views(i)%rng,w(i)%rng)) Call fail('wrong stream')
+          If (any(work%green(:,:,:,i)/=w(i)%GR)) Call fail('group G')
+          If (work%phase(i)/=w(i)%phase) Call fail('group phase')
+       Enddo
+       Call Walker_scatter(w,.true.)
+       Do i=1,size(w)
+          If (associated(work%views(i)%sigma) .or. associated(work%views(i)%rng)) Call fail('leaked view')
+       Enddo
+    End associate
   End subroutine
 
   Subroutine compare(ref,actual)

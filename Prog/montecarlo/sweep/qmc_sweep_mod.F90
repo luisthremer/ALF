@@ -59,7 +59,7 @@ Module qmc_sweep_mod
   !--------------------------------------------------------------------
 
   Use field_state_mod, only: field_view_t
-  Use qmc_walker_mod, only: qmc_walker_t, Walker_select, Walker_release
+  Use qmc_walker_mod, only: qmc_walker_t, Walker_select, Walker_release, Walker_gather, Walker_scatter
   Use lowrank_update_mod, only: Lowrank_assert_flushed
   Use stabilisation_mod, only: Stab_begin, Stabilise
   Use Hamiltonian_main, only: ham, Ltrot, Thtrot, Projector, Ndim, N_FL
@@ -86,10 +86,6 @@ Module qmc_sweep_mod
   public :: Sweep_up, Sweep_down, Sweep_group_plan, Sweep_group_measure_plan, Sweep_group_write_info, &
        &    Sweep_group_slices, Sweep_group_measurements
 
-  ! Work arrays of a step that hands a group to a slot in one call: G and the phases of the group in one array each
-  Complex (Kind=Kind(0.d0)), allocatable, save :: G_group(:,:,:,:), Phase_group(:)
-  ! The decision of Sweep_group_plan for the wrap step (0: not taken yet, 1: one slot call per group, 2: the loop)
-  Integer, save :: wrap_plan = 0, meas_plan = 0   ! the same for the equal-time measurement (Sweep_group_measure_plan)
   ! Slices of walker groups done in one slot call per group (wrap step; equal-time measurement), for the info file
   ! and the tests
   Integer (Kind=Kind(0_8)), save :: n_wrap_group = 0, n_meas_group = 0
@@ -160,6 +156,19 @@ Module qmc_sweep_mod
       endif
     end Subroutine Sweep_group_write_info
 
+    !> @brief Decide once per sweep and size scratch before the slice loop.
+    Subroutine Prepare_group(group, wrap_batch, measure_batch)
+      Type(qmc_walker_t), intent(inout) :: group(:)
+      Logical, intent(out) :: wrap_batch, measure_batch
+      Character(len=128) :: reason
+      wrap_batch = .false.
+      measure_batch = .false.
+      If (size(group)==1) return
+      Call Sweep_group_plan(wrap_batch,reason)
+      Call Sweep_group_measure_plan(measure_batch,reason)
+      If (wrap_batch .or. measure_batch) Call group(1)%batch%prepare(Ndim,N_FL,size(group))
+    end Subroutine Prepare_group
+
     !> @brief Number of slices of walker groups this process did in one slot call per group (wrap step) so far.
     Integer (Kind=Kind(0_8)) function Sweep_group_slices()
       Sweep_group_slices = n_wrap_group
@@ -179,8 +188,10 @@ Module qmc_sweep_mod
     Subroutine Sweep_up(group)
       Type (qmc_walker_t), target, intent(inout) :: group(:)
       Integer :: NST, NTAU, NTAU1
+      Logical :: wrap_batch, measure_batch
 
       Call Slot_timer_start(ST_SWEEP)
+      Call Prepare_group(group,wrap_batch,measure_batch)
       ! Propagation from 1 to Ltrot
       ! Set the right storage to 1
       Call Stab_begin_group(group, +1)
@@ -188,14 +199,14 @@ Module qmc_sweep_mod
       NST = 1
       DO NTAU = 0, LTROT-1
          NTAU1 = NTAU + 1
-         Call Wrap_slice(group, NTAU, +1)
+         Call Wrap_slice(group, NTAU, +1, wrap_batch)
 
          If (NTAU1 == group(1)%Stab_nt(NST) ) then
             Call Stabilise_group(group, NST, +1)
             NST = NST + 1
          ENDIF
 
-         IF (NTAU1.GE. get_LOBS_ST() .AND. NTAU1.LE. get_LOBS_EN() ) Call Measure_slice(group, NTAU1)
+         IF (NTAU1.GE. get_LOBS_ST() .AND. NTAU1.LE. get_LOBS_EN() ) Call Measure_slice(group, NTAU1, measure_batch)
       ENDDO
       Call Slot_timer_stop(ST_SWEEP)
     end Subroutine Sweep_up
@@ -211,15 +222,17 @@ Module qmc_sweep_mod
     Subroutine Sweep_down(group)
       Type (qmc_walker_t), target, intent(inout) :: group(:)
       Integer :: NST, NTAU, NTAU1
+      Logical :: wrap_batch, measure_batch
 
       Call Slot_timer_start(ST_SWEEP)
+      Call Prepare_group(group,wrap_batch,measure_batch)
       Call Stab_begin_group(group, -1)
 
       NST = group(1)%NSTM-1
       DO NTAU = LTROT,1,-1
          NTAU1 = NTAU - 1
-         Call Wrap_slice(group, NTAU, -1)
-         IF (NTAU1.GE. get_LOBS_ST() .AND. NTAU1.LE. get_LOBS_EN() ) Call Measure_slice(group, NTAU1)
+         Call Wrap_slice(group, NTAU, -1, wrap_batch)
+         IF (NTAU1.GE. get_LOBS_ST() .AND. NTAU1.LE. get_LOBS_EN() ) Call Measure_slice(group, NTAU1, measure_batch)
          IF ( group(1)%Stab_nt(NST) == NTAU1 .AND. NTAU1.NE.0 ) THEN
             Call Stabilise_group(group, NST, -1)
             IF( get_Ltau() == 1 .and. Projector .and. group(1)%Stab_nt(NST)<=THTROT+1 .and. THTROT+1<group(1)%Stab_nt(NST+1) ) &
@@ -260,21 +273,14 @@ Module qmc_sweep_mod
     !> @brief One time slice of the group, dir = +1 up from slice ntau (WRAPGRUP) or -1 down from slice ntau
     !> (WRAPGRDO): propagation of G and the local updates. A group of several walkers: one slot call per group
     !> (Wrap_slice_group) if Sweep_group_plan says so, else the loop over the walkers.
-    Subroutine Wrap_slice(group, ntau, dir)
+    Subroutine Wrap_slice(group, ntau, dir, one_call)
+      Logical, intent(in) :: one_call
       Type (qmc_walker_t), target, intent(inout) :: group(:)
       Integer,             intent(in)    :: ntau, dir
       Integer :: iw
-      Logical :: one_call
-      Character (len=128) :: reason
-      If (size(group) > 1) then
-         If (wrap_plan == 0) then
-            Call Sweep_group_plan(one_call, reason)
-            wrap_plan = merge(1, 2, one_call)
-         endif
-         If (wrap_plan == 1) then
-            Call Wrap_slice_group(group, ntau, dir)
-            return
-         endif
+      If (one_call) then
+         Call Wrap_slice_group(group, ntau, dir)
+         return
       endif
       Do iw = 1, size(group)
          Call Walker_select(group, iw)
@@ -301,37 +307,17 @@ Module qmc_sweep_mod
     Subroutine Wrap_slice_group(group, ntau, dir)
       Type (qmc_walker_t), target, intent(inout) :: group(:)
       Integer,             intent(in)    :: ntau, dir
-      Integer :: iw, nw
-      nw = size(group)
       Call Slot_timer_start(ST_WRAP)
-      Call Group_gather(group)
       Call Lowrank_assert_flushed("before group slot")
-      Call Wrapgr_group([(field_view_t(group(iw)%sigma, group(iw)%rng), iw=1,nw)], &
-                 & G_group, nw, ntau, Phase_group, dir)
+      Call Walker_gather(group)
+      Associate (work => group(1)%batch)
+         Call Wrapgr_group(work%views, work%green, size(group), ntau, work%phase, dir)
+      End associate
       Call Lowrank_assert_flushed("after group slot")
-      Do iw = 1, nw
-         group(iw)%GR    = G_group(:,:,:,iw)
-         group(iw)%PHASE = Phase_group(iw)
-      Enddo
+      Call Walker_scatter(group,.true.)
       n_wrap_group = n_wrap_group + 1
       Call Slot_timer_stop(ST_WRAP)
     end Subroutine Wrap_slice_group
-
-    !> @brief G and the phases of the walkers of the group into the work arrays G_group, Phase_group (one array each: the
-    !> form a slot call with nw > 1 takes).
-    Subroutine Group_gather(group)
-      Type (qmc_walker_t), intent(in) :: group(:)
-      Integer :: iw, nw
-      nw = size(group)
-      If (allocated(G_group)) then
-         If (size(G_group,4) /= nw) deallocate(G_group, Phase_group)
-      endif
-      If (.not. allocated(G_group)) allocate(G_group(Ndim,Ndim,N_FL,nw), Phase_group(nw))
-      Do iw = 1, nw
-         G_group(:,:,:,iw) = group(iw)%GR
-         Phase_group(iw)   = group(iw)%PHASE
-      Enddo
-    end Subroutine Group_gather
 
     !> @brief Stabilisation at slice Stab_nt(nst) (Stabilise: slot, precision guard, phase) for every walker of the group.
     Subroutine Stabilise_group(group, nst, dir)
@@ -348,36 +334,29 @@ Module qmc_sweep_mod
     end Subroutine Stabilise_group
 
     !> @brief Equal-time measurement on slice ntau1 (slot measure: Symm, reconstruction, ham%Obser) of every walker of
-    !> the group. Sweep_group_measure_plan selects either a single call with views in the order of G_group or
+    !> the group. Sweep_group_measure_plan selects either a single call with views in the group order or
     !> one call per walker with a single view.
-    Subroutine Measure_slice(group, ntau1)
+    Subroutine Measure_slice(group, ntau1, one_call)
+      Logical, intent(in) :: one_call
       Type (qmc_walker_t), target, intent(inout) :: group(:)
       Integer,             intent(in)    :: ntau1
       Integer :: iw, nw
       Real (Kind=Kind(0.d0)) :: Mc_step_weight
-      Logical :: on_dev, one_call
-      Character (len=128) :: reason
+      Logical :: on_dev
       Mc_step_weight = 1.d0
       nw = size(group)
-      If (nw > 1) then
-         If (meas_plan == 0) then
-            Call Sweep_group_measure_plan(one_call, reason)
-            meas_plan = merge(1, 2, one_call)
-         endif
-         If (meas_plan == 1) then
-            Call Slot_timer_start(ST_MEAS)
-            Call Group_gather(group)
-            Call Lowrank_assert_flushed("before group slot")
-            Call Measure_eq([(field_view_t(group(iw)%sigma, group(iw)%rng), iw=1,nw)], &
-                 & G_group, Ndim, N_FL, nw, Phase_group, Ntau1, Mc_step_weight)
-            Call Lowrank_assert_flushed("after group slot")
-            Do iw = 1, nw                 ! the variant may reconstruct flavours in G (as with one walker)
-               group(iw)%GR = G_group(:,:,:,iw)
-            Enddo
-            n_meas_group = n_meas_group + 1
-            Call Slot_timer_stop(ST_MEAS)
-            return
-         endif
+      If (one_call) then
+         Call Slot_timer_start(ST_MEAS)
+         Call Lowrank_assert_flushed("before group slot")
+         Call Walker_gather(group)
+         Associate (work => group(1)%batch)
+            Call Measure_eq(work%views, work%green, Ndim, N_FL, nw, work%phase, Ntau1, Mc_step_weight)
+         End associate
+         Call Lowrank_assert_flushed("after group slot")
+         Call Walker_scatter(group,.false.)   ! a measurement may reconstruct flavours in G
+         n_meas_group = n_meas_group + 1
+         Call Slot_timer_stop(ST_MEAS)
+         return
       endif
       Do iw = 1, size(group)
          Call Walker_select(group, iw)
