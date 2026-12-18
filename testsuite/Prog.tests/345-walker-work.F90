@@ -45,6 +45,7 @@ Program check_345
   counts = 0
   worst = 0.d0
   Call setup()
+  Call strided_groups()
   Call run_case([1],.false.)
   Call run_case([2],.false.)
   Call run_case([1,2],mode=='overlap')
@@ -113,6 +114,53 @@ Contains
           Call compare(solo(id),stream(id))
           Close(stream(id))
        Endif
+    Enddo
+  End subroutine
+
+  ! Odd and even strided groups may run together. An overlapping group
+  ! cannot borrow a participating walker through a different leader.
+  Subroutine strided_groups()
+    Type(qmc_walker_t), target :: lane(4)
+    Integer :: i
+    Do i=1,4
+       Call Walker_layout(lane(i),L,interval)
+       Call Walker_alloc(lane(i))
+       lane(i)%GR=cmplx(i,0,dp)
+       lane(i)%Phase=cmplx(0,i,dp)
+    Enddo
+    Call lane(1)%batch%prepare(2,nf,2)
+    Call lane(4)%batch%prepare(2,nf,2)
+    If (mode/='group-scatter') Call lane(3)%batch%prepare(2,nf,2)
+    Call lane(2)%batch%prepare(2,nf,2)
+    Call Walker_gather(lane(1:3:2))
+    If (mode=='group-member') then
+       Call Walker_dealloc(lane(3))
+       Call fail('NOT STOPPED')
+    Else if (mode=='group-overlap') then
+       Call Walker_gather(lane(3:1:-2))
+       lane(3)%batch%green(:,:,:,1)=(13.d0,0.d0)
+       Call Walker_scatter(lane(3:1:-2),.true.)
+       Call Walker_scatter(lane(1:3:2),.true.)
+       Write(error_unit,*) 'nested result after first scatter ',lane(3)%GR(1,1,1)
+       Call fail('NOT STOPPED')
+    Else if (mode=='group-partial') then
+       Call Walker_gather(lane(2:3))
+       Call fail('NOT STOPPED')
+    Else if (mode=='group-scatter') then
+       Call Walker_scatter(lane(3:1:-2),.true.)
+       Call fail('NOT STOPPED')
+    Endif
+    Call Walker_gather(lane(4:2:-2))
+    lane(1)%batch%green(:,:,:,2)=(13.d0,0.d0)
+    lane(4)%batch%green(:,:,:,2)=(12.d0,0.d0)
+    Call Walker_scatter(lane(4:2:-2),.true.)
+    Call Walker_scatter(lane(1:3:2),.true.)
+    Call Walker_gather(lane(3:1:-2))
+    Call Walker_scatter(lane(3:1:-2),.true.)
+    Do i=1,4
+       If (.not.all(finite(lane(i)%GR))) Call fail('nonfinite strided result')
+       If (any(lane(i)%GR/=cmplx(merge(i+10,i,i==2.or.i==3),0,dp))) Call fail('crossed strided groups')
+       Call Walker_dealloc(lane(i))
     Enddo
   End subroutine
 
