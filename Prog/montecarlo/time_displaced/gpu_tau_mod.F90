@@ -35,7 +35,7 @@
 !> TAU_M (tau_m_mod, which holds the control flow) on the device. Compiled only with -DALF_GPU.
 !>
 !> @details
-!> Active when gpu_tau_on (device stabilisation, Ltau = 1, device tau observables, variant chosen; no Projector, no
+!> Active outside a host sweep when gpu_tau_on (device stabilisation, Ltau = 1, device tau observables, variant chosen, no Projector, no
 !> Langevin/HMC/global MALA; with Calc_Fl the tau observables reconstruct the other flavours on the device). Otherwise every operation hands over to the host variant (tau_m_mod),
 !> so the host paths of a GPU build (gpu_disable, host sweeps of MALA, device observables off) run the host code bit for bit.
 !>  * begin: G00 = GT0 = GTT = G_d, G0T = -(1 - G) on the device (device_memory_mod GT0_d, G0T_d, GTT_d, G00_d), fresh udvr;

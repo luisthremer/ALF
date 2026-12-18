@@ -40,9 +40,9 @@ Module qmc_walker_mod
   !> left/right UDV propagations and the storage of UDV states at the
   !> stabilisation time slices.
   !>
-  !> All large per-walker arrays live in this one type, so that their
-  !> allocation (and, in a GPU build, their mapping to the device) happens
-  !> in one place.
+  !> Walker_alloc owns host scratch. The sweep prepares the group leader's
+  !> buffer before the slice loop. The device path owns the mapping and
+  !> passes its per-walker validity through walker%device.
   !>
   !> @details
   !> - GR(Ndim,Ndim,N_FL) holds the equal-time Green function. Test(Ndim,Ndim)

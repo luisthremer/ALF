@@ -44,7 +44,8 @@
 !> counted by the synchronisation points of device_memory_mod).
 !> Walker_host_sweep(walker, on): sweeps whose steps act on the host G (sequential and global-tau MALA) switch the walker
 !> to the host (on) and back (off). Walker_sync_g(walker, point, on_dev): the named synchronisation points of the sweep
-!> before a wrap (SYNC_G_WRAP, supplying G_d to device slots) or reader of G. at SYNC_G_MEASURE on_dev = .true. says that G is current on the device and the
+!> before a wrap (SYNC_G_WRAP, supplying G_d to device slots) or reader of G.
+!> At SYNC_G_MEASURE on_dev = .true. says that G is current on the device and the
 !> measurement takes the device copy (G_d) instead. The host variant does nothing and returns on_dev = .false.
 !> Variants offer themselves with Walker_sync_add from
 !> Setup_accel (host: Walker_sync_declare_settings, here); Walker_sync_declare declares the acceleration key

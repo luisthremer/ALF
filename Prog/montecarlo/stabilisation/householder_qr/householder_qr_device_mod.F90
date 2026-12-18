@@ -40,8 +40,8 @@
 !> @details
 !> The variant is offered in Setup_accel for the storage layouts the device path supports (default, STAB3, LOG; STAB3 not
 !> on HIP) and is then the default variant of the scheme. Whether the device path is active is only known after
-!> Setup_gpu (gpu_stab_on): every call tests it and, if it is off (ALF_GPU_DISABLE, device update off, host sweeps of
-!> MALA / Device_host_sweep), runs the host variant, as propagate_slice does with gpu_is_g_d.
+!> Setup_gpu. Use the host variant when device stabilisation is off or
+!> walker%device%host_sweep is set for a MALA sweep.
 !> Step contract as the host variant (stab_step_if): exchange with the storage, CGR of every computed flavour, the
 !> determinant phase to walker%Phase_array(nf) and the guard numbers to chk(nf); Op_phase, the guard and the phase
 !> product are done by Stabilise (stabilisation_mod) after either variant. G stays on the device (G_d): host readers of

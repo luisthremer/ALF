@@ -89,6 +89,32 @@ CI: `check_vendor_names.py` lists the modules allowed to test `ALF_GPU` (`DEVICE
 is `Sync_to_device` / `Sync_to_host` with a name that says why; bytes per sweep and point are printed in the info file.
 Never `target update` or `target enter/exit data` in `Prog/` (KNOWN_ISSUES G14). Notes: `docs/ai/readability/notes/device-memory.md`.
 
+### Width-one walker ownership
+
+`walker%device%g` is the explicit `G_mirror_t` for one walker's host `GR`. `G_d` is mapped once.
+Host and device validity are recorded separately for each flavour. `Walker_sync_g` selects the wrap
+operand before the vertex loop. A write invalidates the other copy. A host reader uses `gpu_g_host`
+after the real update flush. Its `fetch` checks pending work first and counts each stale computed
+flavour it downloads. A successful synchronous mapped download completes prior G accesses on this
+path. If there is no download, an outstanding reader still requires an explicit wait. A skipped
+download never publishes a valid result. Solver status checks remain at stabilisation and tau end.
+
+`Device_setup_stack` prepares host QR and determinant work for each walker. The device UDV stacks,
+scratch matrices and observable staging buffers are shared because exactly one walker holds the
+mapping. Their addresses stay fixed. For multiple walkers, `gpu_walker_store` first checks the
+completed host sweep or tau pass and the empty low-rank state. It completes G work and copies
+the values to that walker's `wk_c` and `wk_r` slots before parking the mirror. The per-flavour
+validity, including determinant validity, stays with the walker. `gpu_walker_load` consumes the
+slot's generation once before restoring its values. Retirement invalidates each remaining
+reservation after the last reader. Unmapping with a live reservation is an error.
+
+The explicit workspace carries the temporary MALA host sweep selection. Runtime variant choices,
+the model tables and the recorded device measurement plan remain common to the run. The two
+measurement variants reserve and release the supplied `Measure_workspace` around every call.
+Only the Symm host variant uses its prepared matrices, one for equal time or four for a tau pass.
+The symmetrised G00 cache on the device is valid only between consecutive measurements of
+the same pass without an intervening stabilisation.
+
 ## 5. Backends (`Libraries/accelerate/backends/<technology>/`)
 
 | Folder | `configure.sh` | Content |

@@ -49,7 +49,7 @@
 !>   Local_accept the update of G_d (rank 1 fast path; rank r > 1 or N > 1 in Upgrade2's grouping, rk_xtri), the field value
 !>                on host and device (nsigma_d, Sync_to_device); explicit_g (global tau moves, PlaceGR, MALA vertices) flushes
 !>                the pending low-rank state and does the standard update.
-!>   Local_flush  LOCAL_SLICE_ENTER checks that walker_sync supplied G_d. The slice end flushes the
+!>   Local_flush  LOCAL_SLICE_ENTER validates a device operand supplied by walker_sync. The slice end flushes the
 !>                delayed / submatrix state; LOCAL_G_SAVE / _RESTORE keep and put back G_d for Wrapgr_Random_update.
 !>   Local_pass   the device vertex blocks (gpu_vxblock_mod) do a whole slice with their own proposals and decisions.
 !>

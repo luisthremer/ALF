@@ -1519,9 +1519,9 @@ Contains
 !> @brief
 !> CGR(Phase, NVAR, GRUP, udvr, udvl) of cgr1_mod for the device states of flavour nfe (udvl = slot 1, udvr = slot 2).
 !> @details
-!> With an explicit mirror during the sweep, G is device-authoritative.  The wrapped G for the precision check is G_d(:,:,nf) (device to
+!> During a sweep (resident), G is device-authoritative.  The wrapped G for the precision check is G_d(:,:,nf) (device to
 !> device; uploaded from G once if the device copy is stale), the new G goes to G_d(:,:,nf) and the host G is NOT written
-!> (the host copy is stale; host readers call gpu_g_host).  Otherwise (mirror absent, self-test) G(:,:,nf) on the
+!> (host readers fetch the stale copy through gpu_g_host). In a self-test (resident = .false.) G(:,:,nf) on the
 !> host receives the new Green function and G_d is not touched.
 !> with_prec: the precision check of Control_PrecisionG against the incoming G (the wrapped one), as a device reduction.
 !> The returned phase is checked by Control_Check_Phase.
@@ -1529,7 +1529,8 @@ Contains
 !> @param[inout] G Green function (host)
 !> @param[out] phase phase of the determinant, as CGR
 !> @param[in] with_prec precision check on/off
-!> @param[inout] mirror owner of device-authoritative G during a sweep
+!> @param[inout] device owner of the UDV flags, solver scratch and G mirror
+!> @param[in] resident keep the result in G_d for subsequent device operations
 !> @param[out] chk optional (with_prec): the four numbers of the check, xmax, xsum, number of non-finite entries of the new and
 !>   of the wrapped G; if present they are returned and Control_PrecisionG_vals is NOT called (the stabilisation slot judges
 !>   them, stabilisation_mod), if absent the check is judged here (Langevin force pass, tests)
@@ -2215,10 +2216,10 @@ Contains
 
 !--------------------------------------------------------------------
 !> @brief
-!> T12 B1 (N_walkers > 1): the device chain state of walker iw (G, which copy of G is current, the UDV stacks with their
-!> tracked det(U), nsigma_d) is saved to (store) or restored from (load) slot iw of the wk_* arrays, device to device.
-!> Walkers run one after another, so the device scratch and the low-rank state (empty at a sweep boundary) are shared.
-!> Bitwise: the restored state is the state the walker left, so each chain runs exactly as a separate process would.
+!> For N_walkers > 1, save the device values of G, UDV, determinants and fields
+!> in slot iw. Validity stays with the walker while its slot is parked.
+!> The mapped scratch is reused only after completion and the low-rank flush.
+!> @param[inout] walker owner of the parked or restored device state
 !> @param[in] iw walker index, nw number of walkers in the process
 !--------------------------------------------------------------------
   Subroutine gpu_walker_store(walker, iw, nw)
