@@ -392,6 +392,22 @@ Module QMC_runtime_var
 
         end subroutine check_langevin_schemes_and_variables
        
+        !--------------------------------------------------------------------
+        !> @brief Refuse updates whose cached forces are not per walker.
+        !> @details Walkers swap only fields and RNG state (qmc_walker_mod).
+        !> With multiple walkers no field is active when force setup starts.
+        !--------------------------------------------------------------------
+        subroutine check_walker_updates()
+            implicit none
+
+            if ( N_walkers <= 1 ) return
+            if ( Langevin .or. HMC .or. Global_MALA_moves .or. Sequential_MALA .or. Global_tau_MALA_moves ) then
+                write(error_unit,*) "Error: N_walkers > 1 is not supported (yet) with Langevin, HMC or MALA updates."
+                CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+            endif
+
+        end subroutine check_walker_updates
+
         ! Raise warnings for update schemes
         subroutine check_update_schemes_compatibility()
 
@@ -419,17 +435,13 @@ Module QMC_runtime_var
                 write(output_unit,*) "Global_moves are all .False. in the parameter file."
             endif
 
-            ! Walkers swap only fields and RNG state (qmc_walker_mod); the cached forces of
-            ! Langevin/HMC/MALA and the tempering exchange are not per walker yet.
             if ( N_walkers < 1 ) then
                 write(error_unit,*) "Error: N_walkers must be >= 1, got ", N_walkers
                 CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
             endif
             if ( N_walkers > 1 ) then
-                if ( Langevin .or. HMC .or. Global_MALA_moves .or. Sequential_MALA .or. Global_tau_MALA_moves ) then
-                    write(error_unit,*) "Error: N_walkers > 1 is not supported (yet) with Langevin, HMC or MALA updates."
-                    CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
-                endif
+                call check_walker_updates()
+                ! The tempering exchange is not per walker yet.
                 if (tempering_enabled) then
                    write(error_unit,*) "Error: N_walkers > 1 is not supported (yet) in tempering builds."
                    CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
@@ -592,6 +604,9 @@ Module QMC_runtime_var
                     CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
                 endif
             endif
+
+            ! Refuse before force setup, without locking the settings needed for overrides.
+            call check_walker_updates()
 
         end subroutine check_Langevin_HMC_variables
 
