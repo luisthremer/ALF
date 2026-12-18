@@ -19,7 +19,6 @@ State (all module variables; `PROTECTED_ARRAY` = `, protected` except for PGI/NV
 | `WF_L(:)`, `WF_R(:)` WaveFunction | :208-209 | public, protected | trial wave functions per flavour (projector only) |
 | `Calc_Fl(:)` logical | :210 | public, protected | flavours actually computed (optional, set by model) |
 | `Calc_Fl_map(:)` | :211 | public, protected | indices of computed flavours, size `N_FL_eff` |
-| `nsigma` Fields | :212 | public, **writable** | auxiliary fields `f(n_op, nt)` |
 | `Ndim, N_FL, N_FL_eff, N_SUN, Ltrot, Thtrot` | :213-217 | public, protected | sizes |
 | `Projector, Group_Comm, Symm, reconstruction_needed` | :218-221 | public, protected | flags / MPI group communicator |
 | `leap_frog_bulk` | :222 | public, writable | HMC flag (set .false. in `qmc_setup_mod.F90:109`) |
@@ -43,28 +42,31 @@ Type `ham_base` (:175-202): **no deferred procedures**; all are `nopass` with a 
 |---|---|---|---|
 | `Ham_set` | :273 | terminate ("Ham_set not defined") — must override | `qmc_setup_mod.F90:110` |
 | `Alloc_obs(Ltau)` | :316 | warning only | `QMC_init` (`qmc_init_mod`) |
-| `Obser(GR,Phase,Ntau,Mc_step_weight)` | :541 | warning once | sweep / `Langevin_HMC_mod.F90:180` |
-| `ObserT(NT,GT0,G0T,G00,GTT,Phase,Mc_step_weight)` | :582 | warning once | `tau_m_mod.F90:138` |
+| `Obser(nsigma,dest_scal,dest_local,dest_eq,GR,Phase,Ntau,Mc_step_weight)` | :541 | warning once | sweep / `Langevin_HMC_mod.F90:180` |
+| `ObserT(nsigma,dest_tau,NT,GT0,G0T,G00,GTT,Phase,Mc_step_weight)` | :582 | warning once | `tau_m_mod.F90:138` |
 | `Init_obs(Ltau)` | :650 | init all allocated `Obs_*` | `main.F90:332` |
 | `Pr_obs(Ltau)` | :608 | `Print_bin_*` all allocated `Obs_*` on `Group_Comm` | `main.F90:368` |
-| `S0(n,nt,Hs_new)` | :290 | returns 1; terminates if `Op_V(n,1)%type==1` | `upgrade`, `Delta_S0_global_base` |
-| `Global_move(T0_ratio,nsigma_old,size_clust)` | :348 | terminate | via `Global_move_log_T0` |
-| `Global_move_log_T0(...)` | :387 | log of `Global_move` with safe-range warning | `Global_mod.F90:552` |
-| `Delta_S0_global(nsigma_old)` | :443 | product of `1/S0` over all fields (prints notice once) | `Get_Delta_S0_global_base` |
-| `Get_Delta_S0_global(nsigma_old)` | :496 | `log(Delta_S0_global)` | `Global_mod.F90:269` |
-| `Global_move_tau(...)` | :721 | terminate | `Wrapgr_mod.F90:529` |
-| `Global_MALA_move_tau(Flip_list,Flip_length,ntau)` | :758 | all fields, warning once | `Wrapgr_mod.F90:656` |
-| `Global_MALA_move(Flip_list)` | :803 | `Flip_list=1`, warning once | `Langevin_HMC_mod.F90:622` |
-| `Hamiltonian_set_nsigma(Initial_field)` | :837 | no-op (allocate `Initial_field` to force a start config) | `qmc_setup_mod.F90:180` |
+| `S0(nsigma,n,nt,Hs_new)` | :290 | returns 1; terminates if `Op_V(n,1)%type==1` | `upgrade`, `Delta_S0_global_base` |
+| `Global_move(nsigma,T0_ratio,nsigma_old,size_clust)` | :348 | terminate | via `Global_move_log_T0` |
+| `Global_move_log_T0(nsigma,...)` | :387 | log of `Global_move` with safe-range warning | `Global_mod.F90:552` |
+| `Delta_S0_global(nsigma,nsigma_old)` | :443 | product of `1/S0` over all fields (prints notice once) | `Get_Delta_S0_global_base` |
+| `Get_Delta_S0_global(nsigma,nsigma_old)` | :496 | `log(Delta_S0_global)` | `Global_mod.F90:269` |
+| `Global_move_tau(nsigma,...)` | :721 | terminate | `Wrapgr_mod.F90:529` |
+| `Global_MALA_move_tau(nsigma,Flip_list,Flip_length,ntau)` | :758 | all fields, warning once | `Wrapgr_mod.F90:656` |
+| `Global_MALA_move(nsigma,Flip_list)` | :803 | `Flip_list=1`, warning once | `Langevin_HMC_mod.F90:622` |
+| `Hamiltonian_set_nsigma(nsigma,Initial_field)` | :837 | no-op (allocate `Initial_field` to force a start config) | `qmc_setup_mod.F90:180` |
 | `Overide_global_tau_sampling_parameters(...)` | :862 | no-op | `qmc_setup_mod.F90:212` |
-| `Ham_Langevin_HMC_S0(Forces_0)` | :884 | zero, warning once | Langevin/HMC |
-| `Ham_Langevin_HMC_S0_single(Force_0,n,nt)` | :915 | via full version | `Wrapgr_mod.F90:151` |
-| `Apply_B_HMC(Forces_HMC,ltrans)` | :975 | no-op | `Langevin_HMC_mod.F90:455` |
-| `weight_reconstruction(weight)` | :990 | terminate | `Global_mod.F90:184` (only if `reconstruction_needed`) |
-| `GR_reconstruction(GR)` / `GRT_reconstruction(GT0,G0T)` | :1013 / :1039 | terminate | `Langevin_HMC_mod.F90:179`, `tau_m_mod.F90:136` |
+| `Ham_Langevin_HMC_S0(nsigma,Forces_0)` | :884 | zero, warning once | Langevin/HMC |
+| `Ham_Langevin_HMC_S0_single(nsigma,Force_0,n,nt)` | :915 | via full version | `Wrapgr_mod.F90:151` |
+| `Apply_B_HMC(nsigma,Forces_HMC,ltrans)` | :975 | no-op | `Langevin_HMC_mod.F90:455` |
+| `weight_reconstruction(nsigma,weight)` | :990 | terminate | `Global_mod.F90:184` (only if `reconstruction_needed`) |
+| `GR_reconstruction(nsigma,GR)` / `GRT_reconstruction(nsigma,GT0,G0T)` | :1013 / :1039 | terminate | `Langevin_HMC_mod.F90:179`, `tau_m_mod.F90:136` |
 | `write_parameters_hdf5(filename)` (HDF5 only) | :1050 | no-op | `qmc_setup_mod.F90:459` |
 
-Call order of setup (`qmc_setup_mod.F90:103-156`, `Setup_model`): `Fields_init(Amplitude)` → `Alloc_Ham` → `ham%Ham_set` → `Validate_Ham_Variables` → (if any `.not.Calc_Fl`) `check_compatibility_reconstruct_greens_function` → check `size(g_t)==Ltrot` for every Op with `g_t` → `Setup_flavor_map` → projector WF check → `set_default_values_measuring_interval` → `Hop_mod_init`. Then `Setup_fields` (:163): `nsigma%make(N_op,Ltrot)`, `nsigma%t(n)=Op_V(n,1)%type`, `flip_protocol` from `Op_V(n,1)`, RNG from file `seeds`, `ham%Hamiltonian_set_nsigma`, `nsigma%in(Group_Comm[,Initial_field])`.
+Call order of setup (`qmc_setup_mod.F90:103-156`, `Setup_model`): `Fields_init(Amplitude)` → `Alloc_Ham` → `ham%Ham_set` → `Validate_Ham_Variables` → (if any `.not.Calc_Fl`) `check_compatibility_reconstruct_greens_function` → check `size(g_t)==Ltrot` for every Op with `g_t` → `Setup_flavor_map` → projector WF check → `set_default_values_measuring_interval` → `Hop_mod_init`. `Fields_define_layout` publishes the shared field types and flip protocols from `Op_V(:,1)`.
+`Setup_walker_fields` resolves every local input with `Validate_field_input` before seeding, drawing or installing
+a configuration. Then `Setup_fields` allocates each walker's fields, sets its generator, calls
+`ham%Hamiltonian_set_nsigma(nsigma,Initial_field)` and passes both to `Fields_in`.
 
 ### 1.2 `Prog/Hamiltonians/` (submodules of `Hamiltonian_main`)
 | File | Lines | Overrides beyond Ham_set/Alloc_obs/Obser/ObserT/write_parameters_hdf5 | Namelists |
@@ -170,6 +172,44 @@ Since ticket #6 the sources sit in role folders: `common/` (`runtime_error_mod`,
 ---
 
 ## 2. How to add a new Hamiltonian `Foo`
+
+### Migrating an existing model to walker-owned fields (#343)
+
+Remove imports of `Hamiltonian_main::nsigma`. Use the first dummy `nsigma` on each binding listed with that
+argument in §1.1, even if your implementation ignores it. Pass it on in calls to other bindings.
+Use `Type(Fields), intent(inout)` for `Hamiltonian_set_nsigma`, `Global_move` and `Global_move_log_T0`,
+and `Type(Fields), intent(in)` elsewhere. A move on one time slice returns a list of changes.
+Keep the old configuration argument of a global move separate. Never retain a pointer to a walker's fields.
+
+For example, migrate `Obser(GR,Phase,Ntau,Mc_step_weight)` to the following signature. Keep the existing
+measurement formula and use `dest_scal`, `dest_local` and `dest_eq` wherever it accumulated into
+`Obs_scal`, `Obs_local` and `Obs_eq`. The two executable lines illustrate a count and field read only.
+
+```fortran
+Subroutine Obser(nsigma, dest_scal, dest_local, dest_eq, GR, Phase, Ntau, Mc_step_weight)
+  Implicit none
+  Type(Fields), intent(in) :: nsigma
+  Type(Obser_Vec), allocatable, intent(inout) :: dest_scal(:)
+  Type(Obser_Latt_Local), allocatable, intent(inout) :: dest_local(:)
+  Type(Obser_Latt), allocatable, intent(inout) :: dest_eq(:)
+  Complex(Kind=Kind(0.d0)), intent(in) :: GR(Ndim,Ndim,N_FL), Phase
+  Integer, intent(in) :: Ntau
+  Real(Kind=Kind(0.d0)), intent(in) :: Mc_step_weight
+  Complex(Kind=Kind(0.d0)) :: bond
+  bond = nsigma%f(1,modulo(Ntau-1,Ltrot)+1)
+  dest_scal(1)%N = dest_scal(1)%N + 1
+  ! Continue with the model's existing sign, weight and observable updates.
+End Subroutine Obser
+```
+
+For `ObserT`, prepend `nsigma, dest_tau` and declare `dest_tau` like `dest_eq` above. Use it in place of
+`Obs_tau`. Leave allocation, initialisation and printing in `Alloc_obs`, `Init_obs` and `Pr_obs`.
+The measurement driver currently supplies the same process bins for all walkers. Each measurement
+receives only its own fields and the destination arrays. See `Hamiltonian_Spin_Peierls_smod.F90` for
+a complete example and `85-walker-fields` for a test with identical Green functions and different fields.
+
+### Adding a model
+
 1. Copy `Prog/Hamiltonians/Hamiltonian_##NAME##_smod.F90` → `Prog/Hamiltonians/Hamiltonian_Foo_smod.F90`; replace every `##NAME##` with `Foo` (submodule name `ham_Foo_smod`, type `ham_Foo`, `Ham_Alloc_Foo`, include file name). The `Ham_Alloc_<Name>` spelling must equal the name in the list (the generated interface uses it verbatim).
 2. Add a line `Foo` to `Prog/Hamiltonians.list` (or a file in `Prog/Hamiltonians.list.d/`); add the path as 2nd column only for a non-default location.
 3. Parameters: declare them inside `!#PARAMETERS START# VAR_<block>` … `!#PARAMETERS END#` as `type :: name = default ! comment` (one per line; arrays as `[a,b]`). Reuse `VAR_lattice` and `VAR_Model_Generic`; base variables (`N_SUN`, `N_FL`, `Symm`, `Projector`) are listed as commented declarations `!Integer :: N_FL = 1` so they are read into `Hamiltonian_main` (Hubbard :162-175). Name the model block `VAR_Foo`: the smoke test `testsuite/Prog.tests/36-Ham-smoke.F90` writes only `&VAR_lattice/`, `&VAR_Model_Generic/`, `&VAR_<Name>/` and fails if the model reads any other namelist.
@@ -214,24 +254,34 @@ Represents `g · Phi(field) · (c† P^T O P c + alpha)` with exponent `exp(g Ph
 | `g_t(:)` | cmplx alloc | optional time-dependent coupling, size `Ltrot` (replaces `g` at slice nt) |
 | `alpha` | cmplx | constant shift; enters the weight phase (`Op_phase`) |
 | `type` | int | 0 hopping/no field (`Op_make` default); 1 Ising ±1; 2 discrete HS ±1,±2; 3 continuous real; 4 two fields (Re discrete ±1,±2, Im continuous). Op_set rejects other values |
-| `Flip_protocol` | int | for type 4 (and copied to `nsigma`): 1 flip one of the two at random (default), 2 both, 3 real part, 4 imaginary part |
+| `Flip_protocol` | int | for type 4 (shared by all walkers): 1 flip one of the two at random (default), 2 both, 3 real part, 4 imaginary part |
 | private `M_exp(N,N,·)`, `E_exp(N,-type:type)` | | precomputed `exp(±g Phi O)` for type 1 (3 slices) and 2 (5 slices) only |
 | private `U_alloc, M_exp_alloc, g_t_alloc, win_U, win_M_exp` | | bookkeeping / MPI windows |
 
-### 4.2 `Type Fields` (`Prog/model/Fields_mod.F90:79-99`); global instance `nsigma` in `Hamiltonian_main:212`
+### 4.2 `Type Fields` in `Libraries/common/field_state_mod.F90`, re-exported by `Fields_mod`
 | Component | Meaning |
 |---|---|
 | `f(N_op,Ltrot)` complex | field value per operator n (same index as `Op_V(n,:)`) and slice |
-| `t(N_op)` | field type per operator (= `Op_V(n,1)%type`) |
-| `Flip_protocol(N_op)` | per operator (= `Op_V(n,1)%flip_protocol`) |
-Type-bound:
-- `make(N_op,N_tau)` :236, `clear()` :249, `set()` :588 (random ±1, type 4: random ±1 + i·Amplitude·U(-½,½)).
+| `t(n)` | read-only field type per operator (= `Op_V(n,1)%type`) |
+| `Flip_protocol(n)` | read-only protocol per operator (= `Op_V(n,1)%flip_protocol`) |
+| `restart_cache(:)` real | optional walker-owned force state for restart |
+
+Production calls `make(N_op,N_tau,shared=.true.)`. Standalone operator helpers can use
+`make(N_op,N_tau)` and fill private copies `local_type` and `local_protocol`. A rollback buffer uses
+`make_like(source)` to retain the layout while allocating independent field values.
+
+- `clear()`, `set()` (random ±1, type 4: random ±1 + i·Amplitude·U(-½,½)).
 - `Phi(n,nt)` :112 → complex: type 1 `f`; type 2 `Phi_st(f,2)` = ±sqrt(2(3∓√6)) for |f|=1,2; type 3 `Re f`; type 4 `Phi_st(Re f,2)·sqrt(1+Im f)`.
 - `Gama(n,nt)` :143 → real: 1 for types 1,3; `1±√6/3` for types 2,4.
 - `Flip(n,nt)` :173 → proposed new value: type 1 `-f`; type 2 random other of ±1,±2 (`Flip_st`); type 3 `f + Amplitude·(U-½)`; type 4 by `Flip_protocol`. `Amplitude` = `VAR_QMC` parameter, given to `Fields_init`.
 - `i(n,nt)` :221 → integer `nint(Re f)` (types 1,2 only, else terminate).
-- `in(Group_Comm[,Initial_field])` :337 — reads `confin_<rank>` / `confin_0.h5` (or `Temp_<g>/...`); terminates if both text and h5 exist; otherwise uses `Initial_field` or random `set()` seeded from `seeds`.
-- `out(Group_Comm)` :474 — writes `confout_<rank>` (or `.h5`).
+
+For restart I/O use the free procedures in `Prog/model/Fields_mod.F90`. Replace
+`nsigma%in(Group_Comm,Initial_field)` with `Fields_in(nsigma,Group_Comm,Initial_field)` and
+`nsigma%out(Group_Comm)` with `Fields_out(nsigma,Group_Comm)`. For several walkers,
+pass the logical ID and total walker count on input and the ID and parameter group on output.
+See [engine §5](engine.md#5-several-walkers-per-process-n_walkers-cg-alf-t12) for the legacy mapping.
+
 Weight per vertex: `Gama · exp(g Phi O)`; the sweep (`upgrade_mod.F90:169,205,290`) uses `Phi`, `Gama` and assigns `nsigma%f`.
 
 ---
@@ -249,7 +299,7 @@ Thin layer: the caller passes the communicator; no `#ifdef MPI` in callers; with
 | `comm_reduce_max(x,comm)` | :58 (r8 :159) | MPI_MAX to rank 0 |
 | `comm_bcast(x,comm)` | generic | broadcast from rank 0: scalars and rank-1 arrays of real8, integer, logical, character (ticket #10) |
 | `comm_send(x,dest,tag)`, `comm_recv(x,source,tag)`, `comm_sendrecv_replace(buf,dest,stag,source,rtag)` | generic | point-to-point in MPI_COMM_WORLD (one value / a buffer); never called without MPI |
-| `comm_init()`, `comm_finalize()`, `comm_abort(comm,code)`, `comm_split(comm,color,key)`, `mpi_enabled` | | MPI_INIT/FINALIZE/ABORT/COMM_SPLIT and the compile-time flag (ticket #10) |
+| `comm_init()`, `comm_finalize()`, `comm_barrier(comm)`, `comm_abort(comm,code)`, `comm_split(comm,color,key)`, `mpi_enabled` | | MPI_INIT/FINALIZE/BARRIER/ABORT/COMM_SPLIT and the compile-time flag (ticket #10) |
 | `comm_reduce_mean(x,comm)` | :71 (r8 :181) | sum to rank 0 divided by `comm_size` |
 | `comm_reduce_mean_array(buf,n,comm)` | :196 | same for a complex array of any rank (pass `size`) |
 Users: `observables_mod.F90` (Print_bin_*), `control_mod.F90`, `main.F90`, `qmc_setup_mod.F90`; test `testsuite/Prog.tests/39-comm-mod.F90`.
