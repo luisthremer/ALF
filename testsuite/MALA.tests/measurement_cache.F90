@@ -111,9 +111,10 @@ program test_measurement_cache
   use accelerate_mod, only: Propagate_slice_pick, Measure_pick
   use measure_mod, only: Measure_declare_settings
   use slot_forces_mod, only: Forces_pick
-  use time_displaced_mod, only: Tau_step_pick
+  use time_displaced_mod, only: Tau_step_pick, Tau_workspace
   implicit none
   Type(Fields), target :: trial
+  Type(Tau_workspace) :: tw
   type(Langevin_HMC_type) :: cached, fresh
   class(UDV_State), allocatable :: left(:), right(:), storage(:,:)
   complex(dp), allocatable :: gr(:,:,:), gr_tilde(:,:,:), work(:,:)
@@ -150,7 +151,7 @@ program test_measurement_cache
   call Tau_step_pick('host')
   call Control_init(Group_Comm)
   call CGR_work_alloc(Ndim)   ! CGR work arrays (normally allocated by Walker_alloc)
-  call Tau_m_work_alloc        ! Tau_m work arrays (normally allocated by Walker_alloc)
+  call tw%alloc(Ndim,1,1)        ! Tau_m work arrays (normally allocated by Walker_alloc)
   allocate(left(1),right(1),storage(2,1),stab(0:2),gr(1,1,1),gr_tilde(1,1,1),work(1,1))
   stab=[0,1,2]
   call left(1)%init(Ndim,'l')
@@ -208,7 +209,7 @@ program test_measurement_cache
       call require(measurements-count_before==Ltrot, 'must measure after rejection as well as acceptance')
       call reset_storage()
       count_before=tau_measurements
-      call Tau_m([field_view_t(trial)], storage,gr,phase,2,1,stab,1,Ltrot)
+      call Tau_m(tw, [field_view_t(trial)], storage,gr,phase,2,1,stab,1,Ltrot)
       call require(tau_measurements-count_before==Ltrot+1, 'missing time-displaced observations')
       measurements_allowed=.false.
       call cached%set_L_Forces(scheme==1)

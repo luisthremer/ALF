@@ -74,8 +74,7 @@ Module qmc_walker_mod
   Use Random_Wrap, only: legacy_rng_t, Legacy_resume, Legacy_suspend
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
   Use accel_config_mod, only: Accel_declare_number, Accel_get_int, ACCEL_STABLE
-  Use Tau_m_mod, only: Tau_m_work_alloc, Tau_m_work_dealloc
-  Use Tau_p_mod, only: Tau_p_work_alloc, Tau_p_work_dealloc
+  Use time_displaced_mod, only: Tau_workspace
 
   Implicit none
   private
@@ -97,6 +96,7 @@ Module qmc_walker_mod
      Integer :: parameter_group, logical_id
      Type(Fields) :: sigma
      Type(legacy_rng_t) :: rng
+     Type(Tau_workspace) :: tau
   end Type qmc_walker_t
 
   ! Walkers allocated so far: the kernel work arrays exist once per process
@@ -157,8 +157,6 @@ Module qmc_walker_mod
       ! Work arrays of the numerical kernels: module arrays, allocated once per run
       If (n_walkers_alloc == 0) then
          Call CGR_work_alloc(Ndim)
-         If (get_Ltau() == 1 .and. .not. Projector) Call Tau_m_work_alloc
-         If (get_Ltau() == 1 .and.       Projector) Call Tau_p_work_alloc
       endif
       n_walkers_alloc = n_walkers_alloc + 1
       ALLOCATE(walker%udvl(N_FL_eff), walker%udvr(N_FL_eff), walker%udvst(walker%NSTM, N_FL_eff))
@@ -177,6 +175,13 @@ Module qmc_walker_mod
             CALL walker%udvst(walker%NSTM, nf_eff)%reset('l')
          endif
       enddo
+      If (get_Ltau()==1) then
+         If (Projector) then
+            Call walker%tau%alloc(Ndim,N_FL,N_FL_eff,walker%udvr)
+         Else
+            Call walker%tau%alloc(Ndim,N_FL,N_FL_eff)
+         Endif
+      Endif
     end Subroutine Walker_alloc
 
     !--------------------------------------------------------------------
@@ -187,6 +192,7 @@ Module qmc_walker_mod
       Type (qmc_walker_t), intent(inout) :: walker
       Integer :: nf_eff, n
 
+      Call walker%tau%dealloc()
       DO nf_eff = 1, N_FL_eff
          CALL walker%udvl(nf_eff)%dealloc
          CALL walker%udvr(nf_eff)%dealloc
@@ -200,8 +206,6 @@ Module qmc_walker_mod
       n_walkers_alloc = n_walkers_alloc - 1
       If (n_walkers_alloc == 0) then
          Call CGR_work_dealloc
-         If (get_Ltau() == 1 .and. .not. Projector) Call Tau_m_work_dealloc
-         If (get_Ltau() == 1 .and.       Projector) Call Tau_p_work_dealloc
       endif
     end Subroutine Walker_dealloc
 
@@ -241,7 +245,9 @@ Module qmc_walker_mod
          !Write(6,*)'Hi', NT1,NT, NST
          CALL WRAPUL(walker%sigma, NT1, NT, walker%UDVL)
          Do nf_eff = 1,N_FL_eff
-            walker%UDVST(NST, nf_eff) = walker%UDVL(nf_eff)
+            ! Invoke the defined assignment directly. Generic assignment of these
+            ! class components can produce an invalid temporary on GNU 16.
+            Call walker%UDVST(NST, nf_eff)%assign(walker%UDVL(nf_eff))
          ENDDO
       ENDDO
       NT1 = walker%stab_nt(1)

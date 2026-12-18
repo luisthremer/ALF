@@ -70,7 +70,7 @@ Module gpu_tau_mod
   Use MyMats, only: COMPARE
   Use UDV_State_mod, only: UDV_State
   Use tau_m_mod, only: Tau_m_begin_host, Tau_m_slice_host, Tau_m_stab_host, Tau_m_end_host
-  Use time_displaced_mod, only: tau_check_t, Tau_step_add, Tau_step_on_device
+  Use time_displaced_mod, only: Tau_workspace, tau_check_t, Tau_step_add, Tau_step_on_device
   Use accel_config_mod, only: ACCEL_STABLE
   Use accel_coverage_mod, only: Coverage_add, COV_DEVICE, COV_HOST, COV_ASSISTED
   Use linalg_mod, only: la_zgemm, la_ztrsm, la_zunmqr, la_zgetrf, la_zgetri, la_zqrpp, la_device_sync
@@ -282,14 +282,16 @@ Contains
 !  The operations of the slot (TAU_M holds the control flow); host variant when the device tau path is off
 !====================================================================
 !> @brief begin: G00 = GT0 = GTT = G, G0T = -(1 - G) on the device, fresh udvr; the pointers go to the device arrays.
-  Subroutine Tau_dev_begin(GR, GT0, G0T, G00, GTT)
+  Subroutine Tau_dev_begin(work, GR, GT0, G0T, G00, GTT)
     Implicit none
+    Type(Tau_workspace), target, intent(inout) :: work
     Complex (Kind=Kind(0.d0)), intent(in) :: GR(:,:,:)
     Complex (Kind=Kind(0.d0)), pointer, contiguous, intent(out) :: GT0(:,:,:), G0T(:,:,:), G00(:,:,:), GTT(:,:,:)
     if (.not. gpu_tau_on) then
-       call Tau_m_begin_host(GR, GT0, G0T, G00, GTT)
+       call Tau_m_begin_host(work, GR, GT0, G0T, G00, GTT)
        return
     endif
+    call work%reset(Ndim,N_FL,N_FL_eff,.false.)
     call tau_begin(GR)
     call gpu_measure_g00_same(.false.)             ! G00 is new: the slot measure symmetrises it again
     GT0 => GT0_d
@@ -299,24 +301,27 @@ Contains
   end subroutine Tau_dev_begin
 
 !> @brief slice: PROPR(GT0), PROPRM1(G0T), PROPRM1 + PROPR(GTT) on the device (gtt = .false. is Langevin/HMC: refused on the device).
-  Subroutine Tau_dev_slice(nsigma, nt1, gtt)
+  Subroutine Tau_dev_slice(work, nsigma, nt1, gtt)
     Use Fields_mod, only: Fields
     Implicit none
+    Type(Tau_workspace), target, intent(inout) :: work
     Type(Fields), intent(in) :: nsigma
     Integer, intent(in) :: nt1
     Logical, intent(in) :: gtt
     if (.not. gpu_tau_on) then
-       call Tau_m_slice_host(nsigma, nt1, gtt)
+       call Tau_m_slice_host(work, nsigma, nt1, gtt)
        return
     endif
+    call work%require_active()
     if (.not. gtt) call tau_off_fail('GPU tau pass: GTT propagated by the forces (Langevin/HMC) is not a device case')
     call tau_slice(nt1)
   end subroutine Tau_dev_slice
 
 !> @brief stab: WRAPUR into the device udvr (slot 2), then CGR2_2 and the four precision reductions per computed flavour.
-  Subroutine Tau_dev_stab(nsigma, GR, udvst, nst, ntst, nt1, chk)
+  Subroutine Tau_dev_stab(work, nsigma, GR, udvst, nst, ntst, nt1, chk)
     Use Fields_mod, only: Fields
     Implicit none
+    Type(Tau_workspace), target, intent(inout) :: work
     Type(Fields), intent(in) :: nsigma
     Complex (Kind=Kind(0.d0)), intent(in) :: GR(:,:,:)
     Class (UDV_State), intent(in) :: udvst(:,:)
@@ -324,9 +329,10 @@ Contains
     Type (tau_check_t), intent(out) :: chk(:,:)
     Integer :: nfe
     if (.not. gpu_tau_on) then
-       call Tau_m_stab_host(nsigma, GR, udvst, nst, ntst, nt1, chk)
+       call Tau_m_stab_host(work, nsigma, GR, udvst, nst, ntst, nt1, chk)
        return
     endif
+    call work%require_active()
     call gpu_stab_wrapur(ntst, nt1)          ! WRAPUR(NTST, NT1, udvr) of TAU_M: device slot udvr, decompose, scale test
     do nfe = 1, t_nfe
        call tau_stab_cgr(nfe, nst, chk(:, Calc_Fl_map(nfe)))
@@ -335,14 +341,17 @@ Contains
   end subroutine Tau_dev_stab
 
 !> @brief end: leaves the device udvr clean, waits for the device (cuSOLVER info), counts the pass.
-  Subroutine Tau_dev_end()
+  Subroutine Tau_dev_end(work)
     Implicit none
+    Type(Tau_workspace), target, intent(inout) :: work
     if (.not. gpu_tau_on) then
-       call Tau_m_end_host()
+       call Tau_m_end_host(work)
        return
     endif
+    call work%require_active()
     call tau_end()
     call la_device_sync()                          ! (CUDA) cuSOLVER info of the tau pass
+    call work%complete()
     n_pass = n_pass + 1
   end subroutine Tau_dev_end
 
@@ -760,6 +769,7 @@ Contains
 !--------------------------------------------------------------------
   Subroutine gpu_tau_selftest(walker)
     Implicit none
+    Type(Tau_workspace), target :: host_work
     Type (qmc_walker_t), intent(inout) :: walker
     Real (Kind=Kind(0.d0)), parameter :: tol_g = 1.d-10, tol_p = 1.d-12
     Complex (Kind=Kind(0.d0)), Dimension(:,:,:), Pointer, Contiguous :: hGT0, hG0T, hG00, hGTT, dGT0, dG0T, dG00, dGTT
@@ -773,13 +783,14 @@ Contains
     n = t_N
     worst_g = 0.d0; worst_p = 0.d0
     allocate(dA(n,n), dB(n,n), dold(n,n,3,N_FL))
-    call Tau_m_begin_host(walker%GR, hGT0, hG0T, hG00, hGTT)
-    call Tau_dev_begin(walker%GR, dGT0, dG0T, dG00, dGTT)
+    call host_work%alloc(Ndim,N_FL,N_FL_eff)
+    call Tau_m_begin_host(host_work, walker%GR, hGT0, hG0T, hG00, hGTT)
+    call Tau_dev_begin(walker%tau, walker%GR, dGT0, dG0T, dG00, dGTT)
     NST = 1
     do NT = 0, Ltrot - 1
        NT1 = NT + 1
-       call Tau_m_slice_host(walker%sigma, NT1, .true.)
-       call Tau_dev_slice(walker%sigma, NT1, .true.)
+       call Tau_m_slice_host(host_work, walker%sigma, NT1, .true.)
+       call Tau_dev_slice(walker%tau, walker%sigma, NT1, .true.)
        do nfe = 1, t_nfe
           nf = Calc_Fl_map(nfe)
           ! D->H: device matrices of the slice, for the comparison with the host (self-test only)
@@ -797,8 +808,8 @@ Contains
        enddo
        if (walker%Stab_nt(NST) == NT1) then
           NTST = walker%Stab_nt(NST-1)
-          call Tau_m_stab_host(walker%sigma, walker%GR, walker%udvst, NST, NTST, NT1, hchk)
-          call Tau_dev_stab(walker%sigma, walker%GR, walker%udvst, NST, NTST, NT1, dchk)
+          call Tau_m_stab_host(host_work, walker%sigma, walker%GR, walker%udvst, NST, NTST, NT1, hchk)
+          call Tau_dev_stab(walker%tau, walker%sigma, walker%GR, walker%udvst, NST, NTST, NT1, dchk)
           do nfe = 1, t_nfe
              nf = Calc_Fl_map(nfe)
              ! D->H: device outputs and the inputs of the precision pairs (self-test only)
@@ -835,8 +846,9 @@ Contains
           NST = NST + 1
        endif
     enddo
-    call Tau_m_end_host()
-    call Tau_dev_end()
+    call Tau_m_end_host(host_work)
+    call host_work%dealloc()
+    call Tau_dev_end(walker%tau)
     write(msg,'(A,ES9.2,A,ES9.2,A,ES9.2,A,ES9.2)') 'GPU tau self-test PASSED: largest relative difference of the matrices ', worst_g, &
          & ' (tolerance ', tol_g, '), of the precision reductions ', worst_p
     call say(trim(msg))

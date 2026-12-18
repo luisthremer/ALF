@@ -163,10 +163,10 @@ Module qmc_driver_mod
       IF ( get_Ltau() == 1 ) then
          If (Projector) then 
             NST = 0 
-            Call Tau_p ([field_view_t(walker%sigma)],  walker%udvl, walker%udvr, walker%udvst, walker%GR, walker%PHASE, walker%NSTM, walker%STAB_NT, NST, get_LOBS_ST(), get_LOBS_EN())
+            Call Tau_p (walker%tau, [field_view_t(walker%sigma)],  walker%udvl, walker%udvr, walker%udvst, walker%GR, walker%PHASE, walker%NSTM, walker%STAB_NT, NST, get_LOBS_ST(), get_LOBS_EN())
             call Langevin_HMC%set_L_Forces(.true.)
          else
-            Call Tau_m([field_view_t(walker%sigma)],  walker%udvst, walker%GR, walker%PHASE, walker%NSTM, get_Nwrap(), walker%STAB_NT, get_LOBS_ST(), get_LOBS_EN() )
+            Call Tau_m(walker%tau, [field_view_t(walker%sigma)],  walker%udvst, walker%GR, walker%PHASE, walker%NSTM, get_Nwrap(), walker%STAB_NT, get_LOBS_ST(), get_LOBS_EN() )
             call Langevin_HMC%set_L_Forces(.true.)
          endif
       endif
@@ -204,9 +204,9 @@ Module qmc_driver_mod
          IF ( get_Ltau() == 1 ) then
             If (Projector) then 
                NST = 0 
-               Call Tau_p ([field_view_t(walker%sigma)],  walker%udvl, walker%udvr, walker%udvst, walker%GR, walker%PHASE, walker%NSTM, walker%STAB_NT, NST, get_LOBS_ST(), get_LOBS_EN())
+               Call Tau_p (walker%tau, [field_view_t(walker%sigma)],  walker%udvl, walker%udvr, walker%udvst, walker%GR, walker%PHASE, walker%NSTM, walker%STAB_NT, NST, get_LOBS_ST(), get_LOBS_EN())
             else
-               Call Tau_m([field_view_t(walker%sigma)],  walker%udvst, walker%GR, walker%PHASE, walker%NSTM, get_Nwrap(), walker%STAB_NT, get_LOBS_ST(), get_LOBS_EN() )
+               Call Tau_m(walker%tau, [field_view_t(walker%sigma)],  walker%udvst, walker%GR, walker%PHASE, walker%NSTM, get_Nwrap(), walker%STAB_NT, get_LOBS_ST(), get_LOBS_EN() )
             endif
          else
             Call Langevin_HMC%calc_Forces([field_view_t(walker%sigma)], walker%Phase, walker%GR, walker%GR_Tilde, walker%Test, walker%udvr, walker%udvl, walker%Stab_nt, walker%udvst,&
@@ -258,9 +258,9 @@ Module qmc_driver_mod
             endif
             If (Projector) then
                NST = 0
-               Call Tau_p ([field_view_t(walker%sigma)],  walker%udvl, walker%udvr, walker%udvst, walker%GR, walker%PHASE, walker%NSTM, walker%STAB_NT, NST, get_LOBS_ST(), get_LOBS_EN())
+               Call Tau_p (walker%tau, [field_view_t(walker%sigma)],  walker%udvl, walker%udvr, walker%udvst, walker%GR, walker%PHASE, walker%NSTM, walker%STAB_NT, NST, get_LOBS_ST(), get_LOBS_EN())
             else
-               Call Tau_m([field_view_t(walker%sigma)],  walker%udvst, walker%GR, walker%PHASE, walker%NSTM, get_Nwrap(), walker%STAB_NT, get_LOBS_ST(), get_LOBS_EN() )
+               Call Tau_m(walker%tau, [field_view_t(walker%sigma)],  walker%udvst, walker%GR, walker%PHASE, walker%NSTM, get_Nwrap(), walker%STAB_NT, get_LOBS_ST(), get_LOBS_EN() )
             endif
          else
             Call Metropolis_Langevin%calc_Forces([field_view_t(walker%sigma)], walker%Phase, walker%GR, walker%GR_Tilde, walker%Test, walker%udvr, walker%udvl, walker%Stab_nt, walker%udvst,&
