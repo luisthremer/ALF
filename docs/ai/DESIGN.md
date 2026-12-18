@@ -1,8 +1,8 @@
 # ALF design: overview and rules
 
-Part 1 explains the choices behind the code, in short. Part 2 is the list of rules every change must follow; each rule
-is checkable in review or CI. The reasons and the rejected options are in the decision records in [`docs/adr/`](../adr/)
-(`ADR nnnn` below). Words are used as defined in [`GLOSSARY.md`](../GLOSSARY.md). Ideas for later live in
+Part 1 explains the design. Part 2 lists rules checked in review or CI. See [the decision records](../adr/)
+for the reasoning behind these rules. [Part 3](#part-3-architecture-decisions) links to the walker decisions.
+Terms follow the [glossary](../GLOSSARY.md). Ideas for later live in
 [`OPTIMIZATION.md`](OPTIMIZATION.md).
 
 # Part 1: overview
@@ -152,3 +152,14 @@ The rule numbers are fixed: other files cite them ("rule 13"). A new rule gets t
 
 23. A speed-up goes to the lowest level that solves it: tuning, then a new variant, then algorithm research. New
     ideas are added to [`OPTIMIZATION.md`](OPTIMIZATION.md), not lost in chat.
+
+# Part 3: Architecture decisions
+
+- [0012 · Walker state and measurements](../adr/0012-walker-state-ownership.md)
+- [0013 · Resident device groups](../adr/0013-resident-walker-batching.md)
+- [0014 · Random streams and restarts](../adr/0014-random-stream-continuity.md)
+
+Decisions 0012–0014 define the target of
+[Phase A](https://github.com/luisthremer/ALF/issues/339) and
+[Phase B](https://github.com/luisthremer/ALF/issues/340). The code map describes the implementation.
+The supported combinations remain those declared and checked at setup.
