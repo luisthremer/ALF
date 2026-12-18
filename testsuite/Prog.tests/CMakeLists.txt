@@ -374,6 +374,30 @@ else()
   endforeach()
   set_tests_properties(85-walker-fields-crossed PROPERTIES PASS_REGULAR_EXPRESSION "wrong field at measurement 3")
 
+  # #345: two independent walkers, through both stack orientations and the short final interval.
+  add_executable(345-walker-work 345-walker-work.F90)
+  target_compile_options(345-walker-work PRIVATE ${FLAG_LIST})
+  target_include_directories(345-walker-work PRIVATE "${PROG_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+  target_link_libraries(345-walker-work ${prog_objects} ${LIB_LIST})
+  foreach(mode completed overlap bad-G bad-phase bad-stack bad-tau early-reuse stale teardown)
+    if("${FLAG_LIST}" MATCHES "-DMPI")
+      add_test(NAME 345-walker-work-${mode}
+        COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 1 ${MPIEXEC_PREFLAGS}
+          $<TARGET_FILE:345-walker-work> ${MPIEXEC_POSTFLAGS} ${mode})
+    else()
+      add_test(NAME 345-walker-work-${mode} COMMAND 345-walker-work ${mode})
+    endif()
+    set_tests_properties(345-walker-work-${mode} PROPERTIES TIMEOUT 60
+      ENVIRONMENT "OMP_NUM_THREADS=1;FI_PROVIDER=tcp" FAIL_REGULAR_EXPRESSION "NOT STOPPED")
+  endforeach()
+  set_tests_properties(345-walker-work-early-reuse PROPERTIES PASS_REGULAR_EXPRESSION "Tau workspace: reuse")
+  set_tests_properties(345-walker-work-teardown PROPERTIES PASS_REGULAR_EXPRESSION "Tau workspace: release")
+  set_tests_properties(345-walker-work-stale PROPERTIES PASS_REGULAR_EXPRESSION "Tau workspace: inactive")
+  set_tests_properties(345-walker-work-bad-G PROPERTIES PASS_REGULAR_EXPRESSION "345 rejected G")
+  set_tests_properties(345-walker-work-bad-phase PROPERTIES PASS_REGULAR_EXPRESSION "345 rejected phase")
+  set_tests_properties(345-walker-work-bad-stack PROPERTIES PASS_REGULAR_EXPRESSION "345 rejected wrong stack side")
+  set_tests_properties(345-walker-work-bad-tau PROPERTIES PASS_REGULAR_EXPRESSION "345 rejected G0T")
+
   # Unit test for qmc_walker_mod (walker layout, allocation, deallocation).
   add_executable(40-walker 40-walker.F90)
   target_compile_options(40-walker PRIVATE ${FLAG_LIST})
