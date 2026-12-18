@@ -126,6 +126,30 @@ if(Python3_FOUND)
                      ${CMAKE_CURRENT_BINARY_DIR}/walkers_gate_runs --scenarios Hubbard_N_Leg_Ladder,Hubbard_Bilayer
                      ${WALKER_GATE_GPU})
     set_tests_properties(walkers-gate PROPERTIES TIMEOUT 900)
+    # A1 compares the supported host variants. Device refusals stay in walkers-gate.
+    if(NOT "${FLAG_LIST}" MATCHES "-DALF_LA_(CUDA|HIP|ONEMKL)")
+      set(walkers_dir ${CMAKE_CURRENT_SOURCE_DIR}/../walkers)
+      set(prog_dir ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog)
+      add_test(NAME walkers-controls COMMAND ${Python3_EXECUTABLE} ${walkers_dir}/walker_controls.py)
+      add_test(NAME walkers-probe-controls COMMAND ${Python3_EXECUTABLE} ${walkers_dir}/probe_controls.py)
+      add_test(NAME walkers-references
+               COMMAND ${Python3_EXECUTABLE} ${walkers_dir}/walker_gate.py
+                       ${CMAKE_CURRENT_SOURCE_DIR}/../.. ${prog_dir}/ALF.out
+                       ${CMAKE_CURRENT_BINARY_DIR}/walkers_references --a1 ${WALKER_GATE_GPU})
+      # Recompile only the local update with its existing trace enabled. No replay:
+      # it would force the wrap to loop over walkers even at widths 2 and 4.
+      set(probe_objects ${LOWRANK_UNIT_PROG_OBJS})
+      list(FILTER probe_objects EXCLUDE REGEX ".*/upgrade_mod\\.o$")
+      add_executable(walker-probe ${walkers_dir}/a1_probe.F90
+                     ${prog_dir}/montecarlo/update/local/upgrade_mod.F90)
+      target_compile_options(walker-probe PRIVATE ${FLAG_LIST})
+      target_compile_definitions(walker-probe PRIVATE ALF_TRACE_UPDATES)
+      target_include_directories(walker-probe PRIVATE ${prog_dir} ${prog_dir}/../Libraries/Modules)
+      target_link_libraries(walker-probe ${probe_objects} ${LOWRANK_UNIT_HAM_OBJS} ${LIB_LIST})
+      add_test(NAME walkers-probe COMMAND ${Python3_EXECUTABLE} ${walkers_dir}/a1_probe.py
+               $<TARGET_FILE:walker-probe> ${WALKER_GATE_GPU})
+      set_tests_properties(walkers-references walkers-probe PROPERTIES TIMEOUT 900)
+    endif()
   endif()
   # CGR determinant phase: tracked det(U) against the LU, ALF_CGR_LU = 0/1, the debug-namelist comparison and fault det (cgr_phase_e2e.py).
   # STAB1/STAB2 keep their own LU in CGR: there mode 2 must compare nothing.

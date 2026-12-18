@@ -1,0 +1,130 @@
+!  Copyright (C) 2026 The ALF project
+!
+!     The ALF project is free software: you can redistribute it and/or modify
+!     it under the terms of the GNU General Public License as published by
+!     the Free Software Foundation, either version 3 of the License, or
+!     (at your option) any later version.
+!
+!     The ALF project is distributed in the hope that it will be useful,
+!     but WITHOUT ANY WARRANTY; without even the implied warranty of
+!     MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+!     GNU General Public License for more details.
+!
+!     You should have received a copy of the GNU General Public License
+!     along with ALF.  If not, see http://www.gnu.org/licenses/.
+!
+!     Under Section 7 of GPL version 3 we require you to fulfill the following additional terms:
+!
+!     - It is our hope that this program makes a contribution to the scientific community. Being
+!       part of that community we feel that it is reasonable to require you to give an attribution
+!       back to the original authors if you have benefitted from this program.
+!       Guidelines for a proper citation can be found on the project's homepage
+!       http://alf.physik.uni-wuerzburg.de .
+!
+!     - We require the preservation of the above copyright notice and this license in all original files.
+!
+!     - We prohibit the misrepresentation of the origin of the original source files. To obtain
+!       the original source files please visit the homepage http://alf.physik.uni-wuerzburg.de .
+!
+!     - If you make substantial changes to the program we require you to either consider contributing
+!       to the ALF project or to mark your material in a reasonable way as different from the original version.
+
+!> @brief A1 host probe of natural decisions, phases and unnormalised Hubbard observables.
+!> @details Run the standard production sequential sweep, one sweep per bin.
+!> Reverse a section of the initialised array to permute the actual scheduling
+!> without changing a seed, persistent ID or checkpoint name. Reset the shared
+!> observables per group for inspection. No production output routine is changed.
+Program a1_probe
+  Use QMC_runtime_var, only: get_Ltau
+  Use Hamiltonian_main, only: ham, nsigma, Group_Comm, Obs_scal, Obs_eq, Obs_tau, N_FL_eff
+  Use Control, only: Control_init
+  Use qmc_init_mod, only: QMC_init, QMC_finalize
+  Use qmc_sweep_mod, only: Sweep_up, Sweep_down
+  Use qmc_walker_mod, only: qmc_walker_t, Walker_alloc, Walker_activate, Walker_deactivate, &
+       & Walker_init_stack, Walker_init_GR, Walker_group_enter, Walker_group_leave, Walker_group_size
+  Implicit none
+  Type(qmc_walker_t), allocatable :: walkers(:)
+  Integer :: iw, nbins, ib, width, out, first, last
+  Logical :: reverse
+  Character(*), parameter :: fmt = '(I0,3(1X,ES26.17E3))'
+
+  Call QMC_init(walkers, nbins)
+  Do iw = 1, size(walkers)
+     Call Walker_activate(walkers(iw))
+     Call Walker_alloc(walkers(iw))
+     Call Walker_init_stack(walkers(iw))
+     Call Walker_init_GR(walkers(iw))
+     Call Walker_deactivate(walkers(iw))
+  Enddo
+  Call Control_init(Group_Comm)
+  Inquire(file="reverse", exist=reverse)
+  width = Walker_group_size()
+  Open(newunit=out, file="probe", status="new")
+  Write(out,'(*(I0,1X))') size(walkers), width, N_FL_eff, get_Ltau(), nbins, walkers(1)%Stab_nt
+  Call analytic_samples()
+  Do ib = 1, nbins
+     Do first = 1, size(walkers), width
+        If (reverse) then
+           last = size(walkers) - first + 1
+           Call advance(walkers(last:last-width+1:-1))
+        Else
+           Call advance(walkers(first:first+width-1))
+        Endif
+     Enddo
+  Enddo
+  Close(out)
+  Do iw = 1, size(walkers)
+     Call Walker_activate(walkers(iw))
+     Call nsigma%out(Group_Comm, walkers(iw)%chain)
+     Call Walker_deactivate(walkers(iw))
+  Enddo
+  Call QMC_finalize(walkers, nbins)
+
+Contains
+
+  !> @brief Exercise the actual raw accumulator with exactly representable inputs.
+  !> @details Three positive samples, a negative sign with complex phase and
+  !> an idle walker, followed by a fresh contribution after a bin reset.
+  Subroutine analytic_samples()
+    Use Observables, only: Obser_Vec, Obser_Vec_make
+    Type(Obser_Vec) :: sample
+    Integer :: i
+    Character(len=64) :: name
+
+    name = "test"
+    Call Obser_Vec_make(sample, 1, name)
+    Do i = 1, 3
+       Call sample%measure([(3.d0, 2.d0)], (1.d0, 0.d0))
+    Enddo
+    Write(out,fmt) sample%N, sample%Ave_sign, sample%Obs_vec(1)
+    Call sample%init()
+    Call sample%measure([(1.5d0, -0.5d0)], (-1.d0, 1.d0))
+    Write(out,fmt) sample%N, sample%Ave_sign, sample%Obs_vec(1)
+    Call sample%init()
+    Write(out,fmt) sample%N, sample%Ave_sign, sample%Obs_vec(1)
+    Call sample%measure([(2.d0, -1.d0)])
+    Write(out,fmt) sample%N, sample%Ave_sign, sample%Obs_vec(1)
+    Deallocate(sample%Obs_vec)
+  End Subroutine analytic_samples
+
+  !> @brief One group, with the phase captured at both sweep boundaries.
+  Subroutine advance(group)
+    Type(qmc_walker_t), intent(inout) :: group(:)
+    Integer :: i
+
+    Call ham%Init_obs(get_Ltau())
+    Write(out,'(*(I0,1X))') ib, group%chain
+    Call Walker_group_enter(group)
+    Call Sweep_up(group)
+    Write(out,'(2(ES26.17E3,1X))') group%Phase
+    Call Sweep_down(group)
+    Write(out,'(2(ES26.17E3,1X))') group%Phase
+    Call Walker_group_leave(group)
+    Do i = 1, size(Obs_scal)
+       Write(out,fmt) Obs_scal(i)%N, Obs_scal(i)%Ave_sign, Obs_scal(i)%Obs_vec(1)
+    Enddo
+    ! Also sample a raw real-space element before normalisation and Fourier transform.
+    Write(out,fmt) Obs_eq(1)%N, Obs_eq(1)%Ave_sign, Obs_eq(1)%Obs_Latt(2,1,1,1)
+    If (get_Ltau() == 1) Write(out,fmt) Obs_tau(1)%N, Obs_tau(1)%Ave_sign, Obs_tau(1)%Obs_Latt(2,2,1,1)
+  End Subroutine advance
+End Program a1_probe

@@ -31,8 +31,12 @@ comparison of the grouped calls against the single-walker code, and a scenario c
 With --refused-build (GPU=intel and GPU=amd builds, whose backend declares the limit `walkers`) only W runs and must
 stop with REFUSED in its output: the device state per walker is not checked on these backends (T12 B1, ticket #30).
 
+With --a1, run the frozen production matrix in walker_reference.py (serial text, host variants).
+Supply --baseline-exe from the clean pinned checkout, built with matching compiler and flags,
+to additionally check single-walker production bytes. Otherwise comparisons use the current build only.
+
 usage: walker_gate.py <repo> <noMPI ALF.out> <workdir> [--mpi-exe ALF.out --mpiexec "mpirun --oversubscribe"] [--gpu-build]
-                      [--refused-build]
+                      [--refused-build] [--a1 [--baseline-exe ALF.out]]
 """
 import argparse, filecmp, math, os, re, shutil, sys, tempfile
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../Lowrank.tests"))
@@ -101,7 +105,9 @@ def group_report(path):
 
 
 def close(a, b, tol=1e-13):
-    return len(a) == len(b) and all(abs(x - y) <= tol * max(abs(x), abs(y), 1e-300) for x, y in zip(a, b))
+    return len(a) == len(b) > 0 and all(
+        math.isfinite(x) and math.isfinite(y) and abs(x - y) <= tol * max(abs(x), abs(y), 1e-300)
+        for x, y in zip(a, b))
 
 
 def numbers(path):
@@ -127,6 +133,8 @@ def max_rel(a_dir, b_dir):
     worst = 0.0
     for f in files:
         a, b = numbers(os.path.join(a_dir, f)), numbers(os.path.join(b_dir, f))
+        if not any(a):
+            return float("inf")
         for left, right, floor in zip(a, b, (1e-300, 1.0)):
             if len(left) != len(right):
                 return float("inf")
@@ -177,15 +185,127 @@ def check_group_restart(template, run, seeds, gpu, exe, same, fails):
             fails.append("restart G%d observables" % g)
 
 
+def reference_matrix(a):
+    """Fixed A1 workloads (#342). All comparisons required, with separate restart references."""
+    import hashlib
+    from pathlib import Path
+    import walker_reference as ref
+
+    start = Path(a.repo) / "Scripts_and_Parameters_files/Start"
+    template = (start / "parameters").read_bytes()
+    ref.require(hashlib.sha256(template).hexdigest() == ref.TEMPLATE_SHA256, "A1 template changed from " + ref.BASE)
+    template = template.decode()
+    first_seeds = tuple(map(int, (start / "seeds").read_text().split()[:5]))
+    ref.require(first_seeds == (*reversed(ref.SEEDS_BY_ID), ref.PERTURBED[1]), "A1 seed mapping changed")
+    exe = str(Path(a.exe).resolve())
+    baseline = str(Path(a.baseline_exe).resolve()) if a.baseline_exe else None
+    work = Path(a.work)
+    work.mkdir(parents=True, exist_ok=True)
+    print(f"A1 base {ref.BASE}, ID 0..3 seeds {ref.SEEDS_BY_ID}, widths 1/2/4, two bins")
+
+    def launch(directory, case, seeds, width, bins=2, previous=None, binary=exe):
+        edits = dict(ref.COMMON, **case.edits)
+        edits.update(NBin=bins, N_walkers=len(seeds))
+        text, missing = make_text(template, edits)
+        ref.require(not missing, f"{directory}: missing parameters {missing}")
+        text = with_group(with_scheme(text, case.scheme, 3), width, a.gpu_build)
+        seed_file = work / "seeds"
+        seed_file.write_text("".join(f"{seed}\n" for seed in reversed(seeds)))
+        prepare(directory, [text], seed_file, 1, "serial")
+        if previous is not None:
+            for c in range(len(seeds)):
+                shutil.copyfile(previous / f"confout_{c}", directory / f"confin_{c}")
+        return execute(binary, directory, None, 1)
+
+    def run(label, seeds, width=1, bins=2, previous=None, binary=exe):
+        directory = base / label
+        rc = launch(directory, case, seeds, width, bins, previous, binary)
+        try:
+            info = (directory / "info").read_text() if (directory / "info").exists() else ""
+            rates = ref.check_info(info, rc, case, len(seeds), width, bins, a.gpu_build)
+            if a.gpu_build:  # Production calls Device_setup; the test-only driver does not.
+                marker = "GPU path (gpu_state): INACTIVE, reason: disabled by gpu_disable"
+                ref.require(info.count("GPU path (gpu_state):") == 1 and marker in info, "wrong execution mode")
+            initial = tuple(map(int, re.findall(r"No initial configuration, Seed_in\s+(\d+)", info)))
+            ref.require(initial == (() if previous else seeds), f"seed or restart mismatch: {initial}")
+            return (ref.read_states(directory, len(seeds), case), rates,
+                    ref.read_outputs(directory, case.outputs, bins))
+        except ValueError as exc:
+            raise ValueError(f"{directory}: {exc}") from exc
+
+    def compare(result, singles):
+        states, rates, outputs = result
+        ref.match_states(states, [s[0][0] for s in singles])
+        ref.require(close(rates, ref.pooled([s[1] for s in singles])), "acceptance vs separate runs")
+        return ref.compare_bins(outputs, ref.pool_bins([s[2] for s in singles]))
+
+    ref.require(len(ref.CASES) > 0, "empty reference matrix")
+    seeds = ref.SEEDS_BY_ID
+    for name, case in ref.CASES.items():
+        base = work / name
+        singles = [run(f"S{c}", (seed,)) for c, seed in enumerate(seeds)]
+        if baseline:
+            for c, seed in enumerate(seeds):
+                saved = run(f"base{c}", (seed,), binary=baseline)
+                ref.check_baseline(base / f"base{c}", base / f"S{c}", case.outputs)
+                ref.require(saved[1] == singles[c][1], f"{name} ID {c}: production acceptance changed")
+            print(f"PASS SELF {name}: four single-walker runs byte-identical to {ref.BASE}")
+        results = []
+        groups = [run(f"G{width}", seeds, width) for width in (1, 2, 4)]
+        for group in groups:
+            results.append(compare(group, singles))
+        # Keep the direct W/G agreement check of walkers-gate.
+        for group in groups[1:]:
+            ref.require(close(groups[0][1], group[1]), f"{name}: acceptance differs across widths")
+            ref.compare_bins(group[2], groups[0][2])
+
+        # Changing ID 1 must leave the other three walkers untouched.
+        perturb = run("P1", (ref.PERTURBED[1],))
+        ref.require(perturb[0] != singles[1][0], f"{name}: perturbation had no effect")
+        results.append(compare(run("P4", ref.PERTURBED, 4), [singles[0], perturb, singles[2], singles[3]]))
+
+        # A restart reconstructs G. Compare bins with matching single-walker
+        # restarts, then compare the final field and RNG with uninterrupted G1.
+        for stage, width in enumerate((2, 4)):
+            split = [run(f"R{stage}S{c}", (seed,), 1, 1, base / f"R0S{c}" if stage else None)
+                     for c, seed in enumerate(seeds)]
+            restarted = run(f"R{stage}", seeds, width, 1, base / "R0" if stage else None)
+            results.append(compare(restarted, split))
+        ref.match_states(restarted[0], groups[0][0])
+        print(f"PASS SELF {name}: {len(case.outputs)} files/run, {len(results)} comparisons vs singles, "
+              f"{sum(x[0] for x in results)} numbers, worst {max(x[1] for x in results):.2e}")
+
+    for name, edits, width, reason in [
+        ("width3", {}, 3, "walker_group_size = 3 (acceleration file) must divide N_walkers = 4"),
+        ("hmc", dict(HMC=True, Continuous=True, Sequential=False), 2,
+         "N_walkers > 1 is not supported (yet) with Langevin, HMC or MALA updates."),
+    ]:
+        directory = work / name
+        rc = launch(directory, ref.Case(dict(edits, Ltau=0)), seeds, width)
+        ref.require(rc > 0 and reason in (directory / "stdout").read_text(errors="replace"),
+                    f"{name}: expected explicit refusal, got rc={rc}")
+        print(f"PASS RULE {name}: {reason}")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("repo"); ap.add_argument("exe"); ap.add_argument("work")
     ap.add_argument("--mpi-exe"); ap.add_argument("--mpiexec", default="mpirun --oversubscribe")
-    ap.add_argument("--scenarios", default=",".join(SCENARIOS))
+    ap.add_argument("--scenarios")
+    ap.add_argument("--baseline-exe", help="clean pinned production build for --a1")
+    ap.add_argument("--a1", action="store_true", help="run the fixed reference matrix for #342")
     ap.add_argument("--gpu-build", action="store_true", help="the binary has the GPU code path (configure.sh GPU=...)")
     ap.add_argument("--refused-build", action="store_true", help="the backend refuses N_walkers > 1 (GPU=intel, amd)")
     a = ap.parse_args()
     check_comparison()
+    if a.baseline_exe and not a.a1:
+        ap.error("--baseline-exe requires --a1")
+    if a.a1:
+        if a.scenarios is not None or a.mpi_exe or a.refused_build:
+            ap.error("--a1 requires the full serial text matrix and supported host variants")
+        return reference_matrix(a)
+    if a.scenarios is None:
+        a.scenarios = ",".join(SCENARIOS)
     start = os.path.join(a.repo, "Scripts_and_Parameters_files/Start")
     template = open(os.path.join(start, "parameters")).read()
     seed_lines = open(os.path.join(start, "seeds")).read().split()[:C]
@@ -200,7 +320,7 @@ def main():
         if name == "Hubbard_Bilayer":  # also the low-rank scheme (fixed N_delay: the timed choice is not reproducible)
             text = with_scheme(text, "submatrix", 3)
         if missing:
-            print("SKIP %-22s missing %s" % (name, missing)); continue
+            raise ValueError("%s missing %s" % (name, missing))
         base = os.path.join(a.work, name)
         fails = []
 
