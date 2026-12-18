@@ -85,7 +85,7 @@ contains
     call Coverage_declare_assisted('stab_scheme', 'la_zqrpp', 'pre-pivot: column norms on the device, norm test and ordering on the host (norms D->H, ipvt H->D), QR on the device')
     ! T12 B1: device state per walker (gpu_walker_store/load) is checked on GPU=host and nvidia only
     call Accel_declare_limit('walkers', &
-         & 'Error: N_walkers > 1 is not supported (yet) in GPU=amd/intel builds: only GPU=host and nvidia are checked.')
+         & 'Error: N_walkers > 1 is not supported (yet) in GPU=amd builds: only GPU=host, nvidia and intel are checked.')
     call Accel_declare_limit('stab3', 'STAB3 is not supported on GPU=amd (KNOWN_ISSUES R2, R5: NaN in the tau observables)')
     ! global tau moves on GPU=amd: Mz Hubbard runs abort with "Unstable matrix" (KNOWN_ISSUES R6); Propose_S0 is fine
     call Accel_declare_limit('global_tau', 'global tau moves are not supported on GPU=amd (KNOWN_ISSUES R6)')

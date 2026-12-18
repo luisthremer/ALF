@@ -10,17 +10,28 @@ default 1). The slot interfaces of `Libraries/accelerate/slots/` already carry a
 Prog-type slots (`stab_scheme`, `time_displaced`, `langevin_forces`, `walker_sync`) take one walker. The walker loop of
 each step sits in one place (`qmc_sweep_mod`, `qmc_driver_mod`, `qmc_hooks_mod`) and calls the slot with one walker at a
 time (nw = 1) unless a step supports batching. One slot call per group (#327): a variant that serves a group in one call says so where it is offered
-(`takes_group = .true.` in `Propagate_slice_add`, `Local_update_add`; today the host variants `host` of `propagate_slice`
-and `standard` of `local_update`); the wrap step of a group of several walkers (`Wrap_slice` in `qmc_sweep_mod`) then
+(`takes_group = .true.` in `Propagate_slice_add`, `Local_update_add`; the host variants `host` of `propagate_slice`
+and `standard` of `local_update`, or the pair `group_device`); the wrap step of a group of several walkers (`Wrap_slice` in `qmc_sweep_mod`) then
 makes one call per slot and group (`Wrapgr_group`), if `Sweep_group_plan` allows it (both variants take a group, plain
-vertex loop, vertices diagonal with a discrete field, no replay); else it keeps the loop. The info file says which
+vertex loop, vertices diagonal with a discrete field, no host replay); else it keeps the loop. The info file says which
 (`walker_group_size > 1` only) and counts the slices done in one call. A group of one always runs the code of a single
 walker. A run with `propagate_slice = noop` keeps the wrap loop. Equal-time measurement separately takes a
 group when the `measure` variant supports groups and `walker_sync` keeps G on the host. For grouped host calls in a
 `GPU=host` build set `gpu_disable = .true.`, `propagate_slice = "host"`, `Sequential_scheme = "standard_host"`,
 `measure = "host"` and `walker_sync = "host"` in the acceleration file. Disabling the device alone leaves the
-single-walker wrappers selected. The device path runs groups of one walker
-(`walker_group_size > 1` stops in `Device_setup`). Device kernels of one technology sit in
+single-walker wrappers selected.
+
+For the experimental device group, set `allow_experimental = .true.`, `Sequential_scheme = "group_device"`,
+`propagate_slice = "group_device"` and `walker_group_size = 2` (or another divisor greater than one) in the acceleration
+file. The backend must support several walkers. `Device_setup` checks the pair and the sweep before starting.
+Use finite temperature, `Ltau = 0`, sequential updates only, slice-local S0, one or two computed flavours without
+reconstruction, discrete diagonal rank-one vertices and static hopping blocks of size at most eight.
+Each slice has one hopping launch and one launch for the vertex wraps, ratios, decisions and accepted updates.
+The host supplies proposals and random draws. G returns to the host after each slice. Stabilisation and measurement
+still run per walker. The DEBUG test `gpu-walker-group` interleaves separate host recordings by sweep, group, slice,
+walker and vertex. The group variant reads this order for replay and refuses recording.
+
+Device kernels of one technology sit in
 `Libraries/accelerate/backends/` and reach the device variants through the kernel table (#35, section 5).
 
 ## 1. The pieces

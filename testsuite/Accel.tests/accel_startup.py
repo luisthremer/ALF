@@ -441,7 +441,7 @@ def main():
     ap.add_argument("--replay-build", action="store_true", help="the binary is a replay build (configure.sh REPLAY, no DEBUG)")
     ap.add_argument("--gpu-build", action="store_true", help="the binary has the GPU code path (configure.sh GPU=...)")
     ap.add_argument("--walkers-refused", action="store_true",
-                    help="the backend refuses N_walkers > 1 also with the device path off (GPU=intel, amd; limit walkers)")
+                    help="the backend refuses N_walkers > 1 also with the device path off (GPU=amd; limit walkers)")
     a = ap.parse_args()
     only = set(a.only.split(",")) if a.only else None
     kind = "debug" if a.debug_build else "replay" if a.replay_build else "prod"
@@ -464,7 +464,7 @@ def main():
         # (the QR settings of #55 are ignored there: no la_zpotrf entry)
         gpu_cases = [c for c in GPU_CASES if c[0] not in ("coverage-strict-clean", "coverage-qr-bgs-assisted")] + STAB_CASES
     if a.walkers_refused:
-        gpu_cases = [c if c[0] != "walker-group-gpu-off" else c[:3] + ("stop", r"N_walkers > 1 is not supported \(yet\) in GPU=amd/intel builds")
+        gpu_cases = [c if c[0] != "walker-group-gpu-off" else c[:3] + ("stop", r"N_walkers > 1 is not supported \(yet\) in GPU=amd builds")
                      for c in gpu_cases]
     cases = [c for c in CASES + machine + (gpu_cases if a.gpu_build else CPU_CASES) if only is None or c[0] in only]
     os.makedirs(a.work, exist_ok=True)

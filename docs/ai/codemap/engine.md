@@ -478,12 +478,13 @@ GR ← B_T(ntau)^{-1} GR B_T(ntau)                         (slot Propagate_slice
   then those of the code before groups (host bitwise). In a larger group each step loops over the walkers and activates
   each in turn (`Walker_select/_release`), so the steps interleave the walkers slice by slice; the chains are the same
   (confout byte-identical), the observable sums differ only in summation order. Per-walker model data is reached through
-  the walker by this activation (fields, RNG today; W2 adds the couplings there). Refused: `walker_group_size > 1` on an
-  active device path (`Device_setup`).
+  the walker by this activation (fields, RNG today; W2 adds the couplings there). On an active device path a larger group
+  requires the paired `group_device` variants (see [accelerate](accelerate.md)). `Device_group_enter` restores the
+  walker's fields and invalidates the device copy of G. Only stabilisation loads and saves the private UDV stack.
 - One slot call per group (#327): `Wrap_slice` hands a group of several walkers to the slots `propagate_slice` and
   `local_update` in one call each when `Sweep_group_plan` allows (variants that take a group, `Wrapgr_group_supported`:
   no `Propose_S0`, no MALA, no global tau moves, full sequential range, vertices diagonal with a field of type 1 or 2;
-  no replay). `Wrap_slice_group` gathers G and the phases of the group into one array each, lends the walkers' fields
+  replay only for `group_device`). `Wrap_slice_group` gathers G and the phases of the group into one array each, lends the walkers' fields
   and random number states to `group_fields_mod` (`Walker_group_lend/_return`) and calls `Wrapgr_group` (hopping, then
   per vertex: `Local_wrap` for the group, the proposal and both random numbers per walker from its own stream,
   `Upgrade_group` = one `Local_ratio`, the decisions of `Upgrade2`, one `Local_accept`). The host variant `standard`

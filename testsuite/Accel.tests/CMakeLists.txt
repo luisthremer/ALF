@@ -64,7 +64,7 @@ if(Python3_FOUND AND NOT "${FLAG_LIST}" MATCHES "-DTEMPERING")
   if("${FLAG_LIST}" MATCHES "-DALF_GPU")
     set(ACCEL_GPU_ARG --gpu-build)
   endif()
-  if("${FLAG_LIST}" MATCHES "-DALF_LA_HIP|-DALF_LA_ONEMKL")
+  if("${FLAG_LIST}" MATCHES "-DALF_LA_HIP")
     list(APPEND ACCEL_GPU_ARG --walkers-refused)   # limit walkers of the backend (ticket #30), also with the device path off
   endif()
   set(ACCEL_STAB_ARG "")

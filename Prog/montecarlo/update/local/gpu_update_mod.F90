@@ -72,7 +72,7 @@ Module gpu_update_mod
   Use Random_Wrap, only: ranf_wrap
   Use replay_mod, only: replay_mode, Replay_decision, REPLAY_LOCAL
   Use Natural_Constants, only: Eps_small
-  Use device_memory_mod, only: Dev_map_gstore, Dev_map_rank, Dev_unmap_gstore, Dev_unmap_rank, g_d, nsigma_d, scr_vec, v_exp, &
+  Use device_memory_mod, only: wg_g, Dev_map_gstore, Dev_map_rank, Dev_unmap_gstore, Dev_unmap_rank, g_d, nsigma_d, scr_vec, v_exp, &
        &                       v_meta, v_type, v_nmax, rk_g, rk_w, rk_c, rk_t, rk_p, G_st_d, Sync_to_device, Sync_to_host, &
        &                       Sync_to_device_i
   Use gpu_state_mod, only: g_dev_ok, g_host_ok, gpu_active, gpu_is_g_d, gpu_set_mirror, info_line, upd_cnt, v_nd
@@ -81,7 +81,7 @@ Module gpu_update_mod
   Use gpu_wrap_mod, only: gpu_Vop_wrap
   Use accelerate_mod, only: Local_update_add, LOCAL_SLICE_BEGIN, LOCAL_SLICE_END, LOCAL_SWEEP_END, LOCAL_SLICE_ENTER, &
        &                    LOCAL_G_SAVE, LOCAL_G_RESTORE
-  Use accel_config_mod, only: Accel_get_str, ACCEL_STABLE
+  Use accel_config_mod, only: Accel_get_str, ACCEL_STABLE, ACCEL_EXPERIMENTAL
   Use accel_coverage_mod, only: Coverage_add, COV_ASSISTED, COV_HOST, COV_DEVICE
   Use upgrade_mod, only: Upgrade_wrap_host, Upgrade_ratio_host, Upgrade_accept_host, Upgrade_flush_host
   Use lowrank_update_mod, only: Lowrank_wrap_slot, Lowrank_ratio_slot, Lowrank_accept_slot, Lowrank_flush_slot, Lowrank_scheme_name
@@ -90,7 +90,7 @@ Module gpu_update_mod
        & gpu_lr_defer, gpu_lr_fast, gpu_lr_flush, gpu_lr_flush_all, gpu_lr_gpp, gpu_lr_mode, gpu_lr_site_ok, &
        & gpu_lr_step_down, gpu_lr_step_up, gpu_lr_wrap, gpu_lr_gen_ok, gpu_lr_gen_wrap, gpu_lr_gen_block, gpu_lr_gen_accept
   Use gpu_uprof_mod, only: up_on, up_tic, up_toc, up_sync_toc, up_report, UP_HOP, UP_SEQ
-  Use gpu_vxb_mod, only: gpu_vxb_on, gpu_vxb_pass, gpu_vxb_finalize, gpu_vxb_coverage
+  Use gpu_vxb_mod, only: gpu_group_pass, gpu_vxb_on, gpu_vxb_pass, gpu_vxb_finalize, gpu_vxb_coverage
 
   Implicit none
 
@@ -130,6 +130,8 @@ Contains
           if (Debug_is('gpu_noupdate', '1')) then
              enabled = .false.
              call info_line('GPU update path: DISABLED by ALF_GPU_NOUPDATE=1, host WRAPGRUP/DO')
+          elseif (Accel_get_str('Sequential_scheme') == 'group_device') then
+             call info_line('GPU update path: ACTIVE (grouped wraps, local decisions and hopping)')
           else
              call info_line('GPU update path: ACTIVE (device wraps and local updates, host decision; G stays on the device)')
              fault_upd  = Debug_is('gpu_fault', 'upd')
@@ -149,6 +151,12 @@ Contains
     Implicit none
     if (.not. gpu_active) return
     if (gpu_upd_enabled()) then
+       if (Accel_get_str('Sequential_scheme') == 'group_device') then
+          call Coverage_add('Sequential_scheme', 'local update: walker groups', COV_DEVICE)
+          call Coverage_add('Sequential_scheme', 'proposal and group staging', COV_ASSISTED, 'host proposals and RNG, G to device and back each slice')
+          call Coverage_add('propagate_slice', 'hopping: walker groups', COV_DEVICE)
+          return
+       endif
        if (gpu_vxb_on(.true., gpu_lr_mode())) then
           call Coverage_add('Sequential_scheme', 'local update: vertex blocks', COV_DEVICE)
        else
@@ -510,6 +518,8 @@ Contains
          & .true., Gpu_local_pass)
     call Local_update_add('auto', Gpu_local_wrap, Gpu_local_ratio, Gpu_local_accept, Gpu_local_flush, ACCEL_STABLE, &
          & .true., Gpu_local_pass)
+    call Local_update_add('group_device', Gpu_local_wrap, Gpu_local_ratio, Gpu_local_accept, Gpu_local_flush, &
+         & ACCEL_EXPERIMENTAL, .true., Gpu_local_pass, takes_group=.true.)
   end Subroutine Gpu_local_declare_settings
 
 !> .true. iff the chosen scheme is standard (decided once): the host variant that takes over on host data
@@ -828,6 +838,20 @@ Contains
     Integer, intent(in) :: n, nfl, nw, point
     Complex (Kind=Kind(0.d0)), intent(inout) :: G(n, n, nfl, nw)
     Integer :: i
+    if (nw > 1) then
+       if (.not. allocated(wg_g)) call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+       if (any(shape(wg_g) /= shape(G))) call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+       select case (point)
+       case (LOCAL_SLICE_ENTER)
+          wg_g(:,:,:,:) = G
+          call Sync_to_device('walker group, slice input', size(wg_g), wg_g)
+       case (LOCAL_SLICE_BEGIN, LOCAL_SLICE_END, LOCAL_SWEEP_END)
+          continue
+       case default
+          call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+       end select
+       return
+    endif
     if (point == LOCAL_SLICE_ENTER) then
        if (gpu_upd_enabled()) then
           upd_cnt(10) = upd_cnt(10) + 1
@@ -880,8 +904,16 @@ Contains
     Logical, intent(in) :: propose_s0
     Logical, intent(out) :: done
     done = .false.
+    if (nw > 1) then
+       call gpu_group_pass(n1, n2, nt, dir, phase, nw, propose_s0)
+       if (dir > 0) then
+          call Sync_to_host('walker group, up local pass', size(wg_g), wg_g)
+          G = wg_g
+       endif
+       done = .true.
+       return
+    endif
     if (.not. gpu_is_g_d(G)) return
-    if (nw /= 1) return
     if (.not. gpu_vxb_on(.true., gpu_lr_mode())) return
     call gpu_vxb_pass(n1, n2, nt, dir, phase(1), propose_s0)
     done = .true.

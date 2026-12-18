@@ -70,6 +70,7 @@ Module qmc_sweep_mod
   Use slot_walker_sync_mod, only: Walker_sync_g, SYNC_G_MEASURE, SYNC_G_TAU_P_STAB, SYNC_G_TAU_P_END, SYNC_G_TAU_M, &
        &                          Walker_sync_on_device
   Use device_memory_mod, only: G_d
+  Use device_path_mod, only: Device_group_enter, Device_group_leave
   Use device_path_mod, only: Slot_timer_start, Slot_timer_stop, ST_SWEEP, ST_BEGIN, ST_WRAP, ST_STAB, ST_SYNCG, ST_MEAS, &
        &                     ST_TAUM, ST_TAUP
   Use QMC_runtime_var, only: get_Propose_S0, get_Nt_sequential_start, get_Nt_sequential_end, &
@@ -100,8 +101,8 @@ Module qmc_sweep_mod
     !> group (\p one_call) or the loop over the walkers, and in the second case why (\p reason).
     !> @details
     !> One call needs: the chosen variants of the slots propagate_slice and local_update take a group (declared where
-    !> the variants are offered), the plain vertex loop (Wrapgr_group_supported) and no replay of decisions (the replay
-    !> file is ordered walker by walker). Valid after Setup_accel and the set-up of the update schemes.
+    !> the variants are offered), the plain vertex loop (Wrapgr_group_supported) and, for replay, a variant that consumes
+    !> decisions in group order. Valid after Setup_accel and the set-up of the update schemes.
     !--------------------------------------------------------------------
     Subroutine Sweep_group_plan(one_call, reason)
       Logical,           intent(out) :: one_call
@@ -111,7 +112,7 @@ Module qmc_sweep_mod
          reason = 'propagate_slice = '//trim(Accel_get_str('propagate_slice'))//' serves one walker per call'
       elseif (.not. Local_update_takes_group()) then
          reason = 'Sequential_scheme = '//trim(Accel_get_str('Sequential_scheme'))//' serves one walker per call'
-      elseif (Replay_on()) then
+      elseif (Replay_on() .and. Accel_get_str('Sequential_scheme') /= 'group_device') then
          reason = 'record or replay of decisions'
       elseif (.not. Wrapgr_group_supported(get_Propose_S0(), get_Nt_sequential_start(), get_Nt_sequential_end(), &
            &   get_N_Global_tau(), get_Sequential_MALA(), get_N_Global_tau_MALA(), reason)) then
@@ -248,9 +249,11 @@ Module qmc_sweep_mod
       Integer :: iw
       Do iw = 1, size(group)
          Call Walker_select(group, iw)
+         If (size(group) > 1) Call Device_group_enter(group(iw), with_stack=.true.)
          Call Slot_timer_start(ST_BEGIN)
          Call Stab_begin(group(iw), dir)
          Call Slot_timer_stop(ST_BEGIN)
+         If (size(group) > 1) Call Device_group_leave(group(iw))
          Call Walker_release(group, iw)
       Enddo
     end Subroutine Stab_begin_group
@@ -337,9 +340,11 @@ Module qmc_sweep_mod
       Integer :: iw
       Do iw = 1, size(group)
          Call Walker_select(group, iw)
+         If (size(group) > 1) Call Device_group_enter(group(iw), with_stack=.true.)
          Call Slot_timer_start(ST_STAB)
          Call Stabilise(group(iw), nst, dir)
          Call Slot_timer_stop(ST_STAB)
+         If (size(group) > 1) Call Device_group_leave(group(iw))
          Call Walker_release(group, iw)
       Enddo
     end Subroutine Stabilise_group
@@ -378,6 +383,7 @@ Module qmc_sweep_mod
       endif
       Do iw = 1, size(group)
          Call Walker_select(group, iw)
+         If (size(group) > 1) Call Device_group_enter(group(iw), with_stack=.false.)
          ! synchronisation point (slot walker_sync): G current where the measurement reads it
          Call Slot_timer_start(ST_SYNCG)
          Call Walker_sync_g(group(iw), SYNC_G_MEASURE, on_dev)
