@@ -1,5 +1,5 @@
 ! Test of the device tau pass (P2.4 step 1e), registered only when the build has -DALF_GPU.
-! Usage: 54-gpu-tau selftest <Nwrap> <mz|su2>; one ctest per case, every run in its own directory.
+! Usage: 54-gpu-tau <selftest|busy-stab> <Nwrap> <mz|su2>; one ctest per case, every run in its own directory.
 !
 !   selftest   Hubbard 4x4 (Ltau = 1), Symm and Checkerboard on, beta = 2, Dtau = 0.1: initial stacks and Green function
 !              (Walker_init_stack / Walker_init_GR), handed to the device (Setup_gpu_stack), then gpu_tau_selftest: one pass of
@@ -21,12 +21,15 @@ Program Test_gpu_tau
   Use qmc_walker_mod, only: qmc_walker_t, Walker_layout, Walker_alloc, Walker_dealloc, Walker_init_stack, Walker_init_GR
   Use gpu_state_mod, only: gpu_active
   Use gpu_stab_mod, only: gpu_stab_on
+  Use time_displaced_mod, only: Tau_step_begin
+  Use stabilisation_mod, only: Stab_begin
   Use gpu_tau_mod, only: gpu_tau_on, gpu_tau_setup, gpu_tau_finalize, gpu_tau_selftest
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
   Use iso_fortran_env, only: error_unit
   Implicit none
 
-  Type (qmc_walker_t) :: walker
+  Type (qmc_walker_t), target :: walker
+  Complex (Kind=Kind(0.d0)), pointer, contiguous :: gt0(:,:,:), g0t(:,:,:), g00(:,:,:), gtt(:,:,:)
   Character (len=64) :: mode, arg, model
   Integer :: nwrap, N_op, ios, u, i
 #ifdef MPI
@@ -38,8 +41,8 @@ Program Test_gpu_tau
   ios = 0
   Call get_command_argument(2, arg)
   Call get_command_argument(3, model)
-  If (trim(mode) /= 'selftest') then
-     Write(error_unit,*) 'usage: 54-gpu-tau selftest <Nwrap> <mz|su2>'
+  If (mode /= 'selftest' .and. mode /= 'busy-stab') then
+     Write(error_unit,*) 'usage: 54-gpu-tau selftest|busy-stab <Nwrap> <mz|su2>'
      Call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
   Endif
   nwrap = 5
@@ -110,6 +113,13 @@ Program Test_gpu_tau
   Call Walker_init_stack(walker)
   Call Walker_init_GR(walker)
   Call Setup_gpu_stack(walker)
+  If (mode == 'busy-stab') then
+     ! A sweep cannot reset the right UDV state owned by the active tau pass.
+     Call Tau_step_begin(walker%tau, walker%device, walker%GR, gt0, g0t, g00, gtt)
+     Call Stab_begin(walker, 1)
+     Write(error_unit,*) 'NOT STOPPED: stabilisation during device tau'
+     Call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
+  Endif
   Call gpu_tau_selftest(walker)
   Call gpu_tau_finalize()
   Call Finalize_gpu(walker)

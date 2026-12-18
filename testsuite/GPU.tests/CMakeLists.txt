@@ -284,6 +284,15 @@ else()
     endif()
   endforeach()
 
+  foreach(scheme delayed submatrix)
+    slot_local_device_test(slot-local-device-${scheme}-pending-fetch "ALF_TEST_ACCEL=Sequential_scheme=${scheme},N_delay=4"
+      "G mirror: pending updates" pending-fetch)
+    slot_local_device_test(slot-local-device-${scheme}-pending-store "ALF_TEST_ACCEL=Sequential_scheme=${scheme},N_delay=4"
+      "gpu_walker_store: pending low-rank update" pending-store)
+    set_tests_properties(slot-local-device-${scheme}-pending-fetch slot-local-device-${scheme}-pending-store
+      PROPERTIES FAIL_REGULAR_EXPRESSION "NOT STOPPED")
+  endforeach()
+
   # 67: the vertex-block gate refuses sequential MALA by itself (ticket #51, KNOWN_ISSUES T39-1)
   add_executable(67-vxb-mala-gate 67-vxb-mala-gate.F90)
   target_compile_options(67-vxb-mala-gate PRIVATE ${FLAG_LIST})
@@ -566,6 +575,8 @@ else()
     set_tests_properties(${name} PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=1;${env}" TIMEOUT 900
       PASS_REGULAR_EXPRESSION "${regex}")
   endfunction()
+  gpu_tau_test(gpu-tau-busy-stab "" "Inactive device stabilisation workspace" busy-stab 5 mz)
+  set_tests_properties(gpu-tau-busy-stab PROPERTIES FAIL_REGULAR_EXPRESSION "NOT STOPPED")
   gpu_tau_test(gpu-tau-selftest-mz "ALF_GPU_SELFTEST=4" "GPU tau self-test PASSED" selftest 5 mz)
   gpu_tau_test(gpu-tau-selftest-su2 "ALF_GPU_SELFTEST=4" "GPU tau self-test PASSED" selftest 5 su2)
   gpu_tau_test(gpu-tau-selftest-nwrap7 "ALF_GPU_SELFTEST=4" "GPU tau self-test PASSED" selftest 7 mz)
