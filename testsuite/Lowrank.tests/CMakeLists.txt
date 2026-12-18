@@ -132,7 +132,9 @@ if(Python3_FOUND)
       set(prog_dir ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog)
       # Width-one device execution with four live walkers. A real skipped
       # device restore must fail the comparison to independent checkpoints.
-      if("${FLAG_LIST}" MATCHES "-DALF_GPU" AND "${FLAG_LIST}" MATCHES "-DALF_DEBUG")
+      # STAB1/STAB2 never activate the device path needed for the restore.
+      if("${FLAG_LIST}" MATCHES "-DALF_GPU" AND "${FLAG_LIST}" MATCHES "-DALF_DEBUG" AND
+         NOT "${FLAG_LIST}" MATCHES "-DSTAB[12]")
         add_test(NAME walkers-mixed-restore
                  COMMAND ${Python3_EXECUTABLE} ${walkers_dir}/walker_gate.py
                          ${CMAKE_CURRENT_SOURCE_DIR}/../.. ${prog_dir}/ALF.out
