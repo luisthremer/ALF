@@ -47,7 +47,7 @@
        Use program_variant_mod, only: Tempering_folder
        
        Use comm_mod, only: comm_world, comm_world_rank, comm_world_size, comm_rank, comm_size, comm_send, comm_recv, &
-            &                  comm_allreduce_sum_i4
+            &                  comm_allreduce_sum_i4, comm_barrier
        Use io_adapter_mod, only: hdf5_enabled, io_hdf5_open, io_conf_read_h5, io_conf_write_h5
        Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC, ERROR_FIELDS, ERROR_FILE_NOT_FOUND, Is_finite
        Use Random_Wrap, only: RANSET, RANGET, GET_SEED_LEN
@@ -156,6 +156,10 @@
                     write(error_unit,*) "   folder '"//Tempering_folder(igroup)//"' has NO confin_0"
                  endif
               endif
+              ! Every world rank observed the same mixed count. Let all folder
+              ! diagnostics reach their streams before any rank calls MPI_Abort.
+              flush(error_unit)
+              Call comm_barrier(comm_world())
               CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
            endif
         endif
