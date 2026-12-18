@@ -47,7 +47,7 @@
        Use Langevin_HMC_mod, only: Langevin_HMC
        Use time_displaced_mod, only: Tau_workspace
        Use tau_m_mod, only: PropR, PropRm1
-       use cgr1_mod, only: cgrp
+       use cgr1_mod, only: cgrp, CGR_workspace
        Use MyMats, only: MMULT
        Use files_mod, only: str_to_upper
        use wrapur_mod, only: WRAPUR
@@ -75,10 +75,11 @@
 !>                observables are  measured.      
 !--------------------------------------------------------------------
 
-       SUBROUTINE Tau_p(work, lanes, udvl, udvr, udvst, GR, PHASE, NSTM, STAB_NT, NST_IN, LOBS_ST, LOBS_EN )
+       SUBROUTINE Tau_p(work, solver, lanes, udvl, udvr, udvst, GR, PHASE, NSTM, STAB_NT, NST_IN, LOBS_ST, LOBS_EN )
          Use field_state_mod, only: field_view_t
 
          Implicit none
+         Type(CGR_workspace), intent(inout) :: solver
 
         ! Storage is full with U^{<} (left)  propagations.
 
@@ -129,7 +130,7 @@
               Call Wrapur(lanes(1)%sigma, STAB_NT(NT_ST), STAB_NT(NT_ST+1), work%right)
               do nf_eff=1,N_FL_eff
                  nf=Calc_Fl_map(nf_eff)
-                 CALL CGRP(DetZ, work%GRUP(:,:,nf), work%right(nf_eff), udvst(nt_st + 1,nf_eff))
+                 CALL CGRP(DetZ, work%GRUP(:,:,nf), work%right(nf_eff), udvst(nt_st + 1,nf_eff), solver)
               enddo
               Do nf_eff = 1,N_FL_eff
                  nf=Calc_Fl_map(nf_eff)
@@ -164,7 +165,7 @@
               Call Wrapur(lanes(1)%sigma, STAB_NT(NT_ST), STAB_NT(NT_ST+1), work%right)
               do nf_eff=1,N_FL_eff
                  nf=Calc_Fl_map(nf_eff)
-                 CALL CGRP(DetZ, work%GRUP(:,:,nf), work%right(nf_eff), udvst(nt_st + 1,nf_eff))
+                 CALL CGRP(DetZ, work%GRUP(:,:,nf), work%right(nf_eff), udvst(nt_st + 1,nf_eff), solver)
               enddo
               NT_ST = NT_ST+1
               Do nf_eff = 1,N_FL_eff
@@ -229,7 +230,7 @@
            Call Wrapur(lanes(1)%sigma, STAB_NT(NT_ST), STAB_NT(NT_ST+1), work%right)
            do nf_eff = 1, N_FL_eff
               nf = Calc_Fl_map(nf_eff)
-              CALL CGRP(DetZ, work%GRUP(:,:,nf), work%right(nf_eff), udvst(NT_ST+1, nf_eff))
+              CALL CGRP(DetZ, work%GRUP(:,:,nf), work%right(nf_eff), udvst(NT_ST+1, nf_eff), solver)
            enddo
            NT_ST = NT_ST + 1
            Do nf_eff = 1, N_FL_eff
@@ -246,7 +247,7 @@
                  Call Wrapur(lanes(1)%sigma, STAB_NT(NT_ST), STAB_NT(NT_ST+1), work%right)
                  do nf_eff=1,N_FL_eff
                     nf=Calc_Fl_map(nf_eff)
-                    CALL CGRP(DetZ, work%GRUP(:,:,nf), work%right(nf_eff), udvst(nt_st + 1,nf_eff))
+                    CALL CGRP(DetZ, work%GRUP(:,:,nf), work%right(nf_eff), udvst(nt_st + 1,nf_eff), solver)
                  enddo
                  NT_ST = NT_ST+1
                  Do nf_eff = 1,N_FL_eff

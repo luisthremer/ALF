@@ -45,8 +45,8 @@ Module qmc_walker_mod
   !> in one place.
   !>
   !> @details
-  !> - GR(Ndim,Ndim,N_FL): equal-time Green function; GR_Tilde and Test are
-  !>   work arrays of the same shape (symmetrised G, precision check).
+  !> - GR(Ndim,Ndim,N_FL) holds the equal-time Green function. Test(Ndim,Ndim)
+  !>   holds a single flavour for precision checks.
   !> - Phase, Phase_array(N_FL): total phase and phase per flavour.
   !> - udvl(N_FL_eff), udvr(N_FL_eff): current left and right propagations.
   !> - Storage: udvst(NSTM, N_FL_eff) holds the UDV states at the time slices
@@ -67,7 +67,7 @@ Module qmc_walker_mod
        &                      ham, Op_V, reconstruction_needed
   Use Operator_mod, only: Op_phase
   Use wrapul_mod, only: WRAPUL
-  Use cgr1_mod, only: CGR, CGR_work_alloc, CGR_work_dealloc
+  Use cgr1_mod, only: CGR, CGR_workspace
   Use QMC_runtime_var, only: get_Ltau, get_N_walkers
   Use lowrank_update_mod, only: Lowrank_assert_flushed
   Use Fields_mod, only: Fields
@@ -93,7 +93,7 @@ Module qmc_walker_mod
 
   Type, public :: qmc_walker_t
      ! Green function and work arrays of the same shape
-     Complex (Kind=Kind(0.d0)), Dimension(:,:,:), Allocatable :: GR, GR_Tilde
+     Complex (Kind=Kind(0.d0)), Dimension(:,:,:), Allocatable :: GR
      Complex (Kind=Kind(0.d0)), Dimension(:,:),   Allocatable :: Test
      ! Phase: total and per flavour
      Complex (Kind=Kind(0.d0))                                :: Phase
@@ -109,11 +109,9 @@ Module qmc_walker_mod
      Type(Fields) :: sigma
      Type(legacy_rng_t) :: rng
      Type(Tau_workspace) :: tau
+     Type(CGR_workspace) :: cgr
      Type(Group_workspace) :: batch
   end Type qmc_walker_t
-
-  ! Walkers allocated so far: the kernel work arrays exist once per process
-  Integer :: n_walkers_alloc = 0
 
   !> .true. while the UDV stack lives on the device (set by the device stabilisation, gpu_stab_mod).
   Logical :: Walker_stack_on_device = .false.
@@ -167,12 +165,8 @@ Module qmc_walker_mod
       Integer :: nf, nf_eff, n
 
       allocate(walker%Phase_array(N_FL))
-      Allocate ( walker%Test(Ndim,Ndim), walker%GR(NDIM,NDIM,N_FL), walker%GR_Tilde(NDIM,NDIM,N_FL)  )
-      ! Work arrays of the numerical kernels: module arrays, allocated once per run
-      If (n_walkers_alloc == 0) then
-         Call CGR_work_alloc(Ndim)
-      endif
-      n_walkers_alloc = n_walkers_alloc + 1
+      Allocate ( walker%Test(Ndim,Ndim), walker%GR(NDIM,NDIM,N_FL)  )
+      Call walker%cgr%alloc(Ndim)
       ALLOCATE(walker%udvl(N_FL_eff), walker%udvr(N_FL_eff), walker%udvst(walker%NSTM, N_FL_eff))
       do nf_eff = 1, N_FL_eff
          nf=Calc_Fl_map(nf_eff)
@@ -206,6 +200,7 @@ Module qmc_walker_mod
       Type (qmc_walker_t), intent(inout) :: walker
       Integer :: nf_eff, n
 
+      Call walker%cgr%dealloc()
       Call walker%batch%dealloc()
       Call walker%tau%dealloc()
       DO nf_eff = 1, N_FL_eff
@@ -216,12 +211,8 @@ Module qmc_walker_mod
          ENDDO
       ENDDO
       DEALLOCATE(walker%udvl, walker%udvr, walker%udvst)
-      DEALLOCATE(walker%GR, walker%TEST, walker%Stab_nt,walker%GR_Tilde)
+      DEALLOCATE(walker%GR, walker%TEST, walker%Stab_nt)
       deallocate(walker%Phase_array)
-      n_walkers_alloc = n_walkers_alloc - 1
-      If (n_walkers_alloc == 0) then
-         Call CGR_work_dealloc
-      endif
     end Subroutine Walker_dealloc
 
     !--------------------------------------------------------------------
@@ -283,7 +274,7 @@ Module qmc_walker_mod
       walker%Phase_array = cmplx(1.d0, 0.d0, kind(0.D0))
       do nf_eff = 1,N_Fl_eff
          nf=Calc_Fl_map(nf_eff)
-         CALL CGR(Z, NVAR, walker%GR(:,:,nf), walker%UDVR(nf_eff), walker%UDVL(nf_eff))
+         CALL CGR(Z, NVAR, walker%GR(:,:,nf), walker%UDVR(nf_eff), walker%UDVL(nf_eff), walker%cgr)
          call Op_phase(Z,OP_V,walker%sigma,nf)
          walker%Phase_array(nf)=Z
       Enddo

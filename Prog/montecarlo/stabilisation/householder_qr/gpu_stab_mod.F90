@@ -108,7 +108,7 @@ Module gpu_stab_mod
   Use omp_lib, only: omp_get_wtime
   Use wrapur_mod, only: WRAPUR
   Use wrapul_mod, only: WRAPUL
-  Use cgr1_mod, only: CGR, CGRP
+  Use cgr1_mod, only: CGR, CGRP, CGR_workspace
   Use linalg_mod, only: la_zgemm, la_ztrsm, la_zunmqr, la_zgeqrf, la_zgetrf, la_zqrpp, la_device_sync, la_zpotrf, &
        &                la_not_finite, la_qrpp_order
 #if defined(STABLOG) || defined(STAB3)
@@ -3127,6 +3127,7 @@ Contains
     Type(Fields), intent(in) :: nsigma
     Character (len=64) :: f
     Integer :: st, ib
+    Type(CGR_workspace) :: solver
     if (.not. gpu_stab_on) return
     if (Debug_get('gpu_fault_stab', f)) then
        select case (trim(f))
@@ -3142,11 +3143,13 @@ Contains
        end select
     endif
     if (Debug_is('gpu_selftest', '3')) then
+       Call solver%alloc(s_N)
        if (s_proj) then
-          call gpu_stab_selftest_proj(nsigma)
+          call gpu_stab_selftest_proj(solver, nsigma)
        else
-          call gpu_stab_selftest(nsigma)
+          call gpu_stab_selftest(solver, nsigma)
        endif
+       Call solver%dealloc()
        do st = 1, s_nfe
           call gpu_stab_reset_l(st); call gpu_stab_reset_r(st)
           do ib = 1, s_nstm
@@ -3288,9 +3291,10 @@ Contains
 !> in a build whose host decomposition makes the same pivots (STABLOG, or -DQR_PREPIVOT), U, V and the scales one by one.
 !> A failure ends the run with "GPU self-test FAILED".
 !--------------------------------------------------------------------
-  Subroutine gpu_stab_selftest(nsigma)
+  Subroutine gpu_stab_selftest(solver, nsigma)
     Use Fields_mod, only: Fields
     Implicit none
+    Type(CGR_workspace), intent(inout) :: solver
     Type(Fields), intent(in) :: nsigma
     Real (Kind=Kind(0.d0)), parameter :: tol = 1.d-10, tolr = 1.d-12
     Class (UDV_State), Allocatable :: hl(:), hr(:), dl_(:), dr_(:)
@@ -3375,7 +3379,7 @@ Contains
           call dl_state(1, nfe, hl(nfe))
           call dl_state(2, nfe, hr(nfe))
           do nvar = 1, 2
-             call CGR(ph_h, nvar, Gh, hr(nfe), hl(nfe))
+             call CGR(ph_h, nvar, Gh, hr(nfe), hl(nfe), solver)
              call gpu_stab_cgr(nfe, nf, nvar, Gd, ph_d, .false.)
              d = rel_diff(Gd(:,:,nf), Gh)
              call mx(mg(nvar), d)
@@ -3553,9 +3557,10 @@ Contains
 !> with WRAPUL / WRAPUR + decompose on host and device, CGRP at every stabilisation point: G and phase against the host CGRP
 !> (both are independent of the pivot choice of the decompositions).  ALF_GPU_FAULT_STAB=perm (CGRP row permutation) and phase
 !> must make it fail.
-  Subroutine gpu_stab_selftest_proj(nsigma)
+  Subroutine gpu_stab_selftest_proj(solver, nsigma)
     Use Fields_mod, only: Fields
     Implicit none
+    Type(CGR_workspace), intent(inout) :: solver
     Type(Fields), intent(in) :: nsigma
     Real (Kind=Kind(0.d0)), parameter :: tol = 1.d-10
     Class (UDV_State), Allocatable :: hl(:), hr(:), hst(:,:)
@@ -3597,7 +3602,7 @@ Contains
        do nfe = 1, s_nfe
           nf = Calc_Fl_map(nfe)
           call gpu_stab_exchange(nst, nfe, .true., hr(nfe))   ! device: udvl = udvst(nst) (host object not written)
-          call CGRP(ph_h, Gh, hr(nfe), hst(nst,nfe))
+          call CGRP(ph_h, Gh, hr(nfe), hst(nst,nfe), solver)
           call gpu_stab_cgr(nfe, nf, 1, Gd, ph_d, .false.)
           call mx(mg, rel_diff(Gd(:,:,nf), Gh))
           call mx(mph, abs(ph_d - ph_h))

@@ -41,6 +41,7 @@ Module gpu_langevin_mod
   Use Control, only: Control_PrecisionP
   Use QMC_runtime_var, only: get_Ltau
   Use UDV_State_mod, only: UDV_State
+  Use cgr1_mod, only: CGR_workspace
   Use device_memory_mod, only: Dev_map_langevin, Dev_unmap_langevin, G_d, nsigma_d, V_meta, V_type, V_g, V_P, lg_O, lg_ooff, &
        &                       lg_alpha, lg_Z, lg_F, Sync_to_device, Sync_to_host, V_E, V_phi4, V_M, V_U, V_exp, &
        &                       hop_cval, hop_gptr, hop_meta, hop_p, hop_rval
@@ -418,13 +419,14 @@ Contains
 !> Langevin_HMC_Forces on the device.  On input G (host GR or G_d) on slice 0 and the device storage full of left propagations.
 !> On output the forces in Forces(:,:), Phase updated at the stabilisation points, the equal-time observables measured
 !> (Calc_Obser_eq) with weight Delta_t_running; G_d on slice Ltrot (as the CPU routine leaves GR).
-  Subroutine gpu_lang_forces(lanes, Forces, Phase, GR, GR_Tilde, Test, udvr, udvl, Stab_nt, udvst, LOBS_ST, LOBS_EN, &
+  Subroutine gpu_lang_forces(lanes, Forces, Phase, GR, solver, Test, udvr, udvl, Stab_nt, udvst, LOBS_ST, LOBS_EN, &
        &                     Calc_Obser_eq, Delta_t_running)
     Use field_state_mod, only: field_view_t
     Implicit none
+    Type(CGR_workspace), intent(inout) :: solver
     Type(field_view_t), intent(in) :: lanes(:)
     Complex (Kind=Kind(0.d0)), intent(inout) :: Forces(:,:), Phase
-    Complex (Kind=Kind(0.d0)), intent(inout), allocatable :: GR(:,:,:), GR_Tilde(:,:,:), Test(:,:)
+    Complex (Kind=Kind(0.d0)), intent(inout), allocatable :: GR(:,:,:), Test(:,:)
     Class (UDV_State), intent(inout), allocatable :: udvr(:), udvl(:)
     Integer, intent(in), allocatable :: Stab_nt(:)
     Class (UDV_State), intent(in), allocatable :: udvst(:,:)
@@ -435,7 +437,7 @@ Contains
     Complex (Kind=Kind(0.d0)) :: Z, Z1, Phase_array(N_FL)
 
     if (.not. gpu_stab_on) then       ! host data (GPU path off): the host variant
-       call Forces_pass_host(lanes, Forces, Phase, GR, GR_Tilde, Test, udvr, udvl, Stab_nt, udvst, LOBS_ST, LOBS_EN, &
+       call Forces_pass_host(lanes, Forces, Phase, GR, solver, Test, udvr, udvl, Stab_nt, udvst, LOBS_ST, LOBS_EN, &
             &                Calc_Obser_eq, Delta_t_running)
        return
     endif
@@ -490,9 +492,10 @@ Contains
 !--------------------------------------------------------------------
 !> Langevin_HMC_Reset_storage on the device: storage from Ltrot down to 0 and G on slice 0 with the phase (CGR NVAR = 1, no
 !> precision control, as the CPU routine).  The fields were changed on the host: H->D of nsigma first.
-  Subroutine gpu_lang_reset(nsigma, Phase, GR, udvr, udvl, Stab_nt, udvst)
+  Subroutine gpu_lang_reset(solver, nsigma, Phase, GR, udvr, udvl, Stab_nt, udvst)
     Use Fields_mod, only: Fields
     Implicit none
+    Type(CGR_workspace), intent(inout) :: solver
     Type(Fields), intent(in) :: nsigma
     Complex (Kind=Kind(0.d0)), intent(inout) :: Phase
     Complex (Kind=Kind(0.d0)), intent(inout), allocatable :: GR(:,:,:)
@@ -503,7 +506,7 @@ Contains
     Complex (Kind=Kind(0.d0)) :: Z, Phase_array(N_FL)
 
     if (.not. gpu_stab_on) then       ! host data (GPU path off): the host variant
-       call Forces_reset_host(nsigma, Phase, GR, udvr, udvl, Stab_nt, udvst)
+       call Forces_reset_host(solver, nsigma, Phase, GR, udvr, udvl, Stab_nt, udvst)
        return
     endif
     call lg_setup()

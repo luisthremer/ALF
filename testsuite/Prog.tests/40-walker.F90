@@ -40,7 +40,8 @@ Program Test_walker
 
   Call Walker_alloc(walker)
   Call check(all(shape(walker%GR) == [4, 4, 2]), "shape GR")
-  Call check(all(shape(walker%GR_Tilde) == [4, 4, 2]), "shape GR_Tilde")
+  Call walker%cgr%reset(4)
+  Call walker%cgr%complete()
   Call check(all(shape(walker%Test) == [4, 4]), "shape Test")
   Call check(size(walker%Phase_array) == 2, "size Phase_array")
   Call check(N_FL_eff == 2, "N_FL_eff")

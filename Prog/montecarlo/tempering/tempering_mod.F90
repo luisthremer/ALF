@@ -175,7 +175,7 @@ contains
   Subroutine Tempering_exchange(walker)
     Type (qmc_walker_t), intent(inout) :: walker
 #if defined(TEMPERING) && !defined(PARALLEL_PARAMS)
-    CALL Exchange_Step(walker%sigma, walker%Phase,walker%GR,walker%udvr, walker%udvl,walker%Stab_nt, walker%udvst, &
+    CALL Exchange_Step(walker%cgr, walker%sigma, walker%Phase,walker%GR,walker%udvr, walker%udvl,walker%Stab_nt, walker%udvst, &
          &             get_N_exchange_steps(), get_Tempering_calc_det())
 #endif
   end Subroutine Tempering_exchange
@@ -319,12 +319,13 @@ contains
 !> \endverbatim
 !>
 !--------------------------------------------------------------------
-      Subroutine Exchange_Step(nsigma, Phase,GR, udvr, udvl, Stab_nt, udvst, N_exchange_steps, Tempering_calc_det)
+      Subroutine Exchange_Step(solver, nsigma, Phase,GR, udvr, udvl, Stab_nt, udvst, N_exchange_steps, Tempering_calc_det)
         Use Fields_mod, only: Fields
         Use UDV_State_mod, only: UDV_State
         use wrapul_mod, only: WRAPUL
-        use cgr1_mod, only: CGR
+        use cgr1_mod, only: CGR, CGR_workspace
         Implicit none
+        Type(CGR_workspace), intent(inout) :: solver
 
         !  Arguments
         Type(Fields), intent(inout) :: nsigma
@@ -559,7 +560,7 @@ contains
            Phase_array = cmplx(1.d0,0.d0,kind(0.d0))
            do nf_eff = 1,N_Fl_eff
               nf=Calc_Fl_map(nf_eff)
-              CALL CGR(Z, NVAR, GR(:,:,nf), udvr(nf_eff),  udvl(nf_eff))
+              CALL CGR(Z, NVAR, GR(:,:,nf), udvr(nf_eff),  udvl(nf_eff), solver)
               call Op_phase(Z,OP_V,Nsigma,nf)
               Phase_array(nf)=Z
            Enddo

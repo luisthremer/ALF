@@ -33,7 +33,7 @@ module cgr1_mod
   Use linalg_mod, only: la_zgemm, la_ztrsm, la_zscal, la_zgetrf, la_zgetrs, la_zunmqr, la_zlapmr, la_zlapmt
   implicit none
   private
-  public :: CGR, CGRP, CGR_work_alloc, CGR_work_dealloc, Cgr_declare_settings, Cgr_apply_settings
+  public :: CGR, CGRP, Cgr_declare_settings, Cgr_apply_settings
 
   Integer, parameter :: empty = 0, idle = 1, active = 2
 
@@ -58,20 +58,11 @@ module cgr1_mod
      procedure :: dealloc => CGR_dealloc
   End type CGR_workspace
 
-  ! Temporary entry points for the unmigrated callers of #345.
-  Type(CGR_workspace) :: serial_work
-  interface CGR
-     module procedure CGR_serial, CGR_solve
-  end interface
-  interface CGRP
-     module procedure CGRP_serial, CGRP_solve
-  end interface
-
   ! Source of the determinant phase det(UR^dagger UL) in CGR (default, STAB3 and STABLOG builds; STAB1/STAB2 keep
   ! their own LU, which they also need for G).  Setting cgr_phase of the acceleration file (Cgr_apply_settings; the GPU
   ! path reads the same key): tracked = 0, det(U) of the UDV states (udv_state_mod, det_U: no LU); lu = 1, experimental
   ! (ZGETRF of UR^dagger UL).  2 = both: the tracked phase is used and compared with the LU phase at every CGR, a
-  ! difference above PH_ABORT stops the run, count and maximum are printed by CGR_work_dealloc; debug namelist key
+  ! difference above PH_ABORT stops the run, count and maximum are printed by CGR_dealloc; debug namelist key
   ! cgr_phase_check.  Not set: CGR_PHASE_DEFAULT.
   ! cgr_fault = "det" (debug namelist) flips the sign of the tracked phase (negative control for mode 2).
   ! Default 0 (CG-ALF S1 on the CPU line, one commit: "git revert" of it makes the LU the default again).  Why no LU: the
@@ -206,45 +197,6 @@ module cgr1_mod
         call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
       end subroutine workspace_error
 
-      !> @brief Allocate the run-wide workspace for unmigrated callers.
-      !> @details Temporary adapter until #345 threads the explicit context through the walker.
-      subroutine CGR_work_alloc(N)
-        integer, intent(in) :: N
-        call serial_work%alloc(N)
-      end subroutine CGR_work_alloc
-
-      !> @brief Release the temporary run-wide workspace.
-      !> @details Paired with CGR_work_alloc until the caller migration.
-      subroutine CGR_work_dealloc()
-        call serial_work%dealloc()
-      end subroutine CGR_work_dealloc
-
-      !> @brief Reconstruct G on the existing serial interface.
-      !> @details Only the adapter accesses the run-wide workspace.
-      subroutine CGR_serial(phase, nvar, grup, udvr, udvl)
-        use UDV_State_mod, only: UDV_State
-        class(UDV_State), intent(in) :: udvl, udvr
-        complex(kind=kind(0.d0)), contiguous, intent(inout) :: grup(:,:)
-        complex(kind=kind(0.d0)), intent(inout) :: phase
-        integer, intent(in) :: nvar
-        call CGR_solve(phase, nvar, grup, udvr, udvl, serial_work)
-      end subroutine CGR_serial
-
-      !> @brief Reconstruct projector G on the existing serial interface.
-      !> @details Standalone callers may omit the run-wide allocation.
-      subroutine CGRP_serial(phase, grup, udvr, udvl)
-        use UDV_State_mod, only: UDV_State
-        class(UDV_State), intent(in) :: udvl, udvr
-        complex(kind=kind(0.d0)), contiguous, intent(out) :: grup(:,:)
-        complex(kind=kind(0.d0)), intent(out) :: phase
-        logical :: temporary
-        ! Standalone callers such as 23-cgrp do not call Walker_alloc.
-        temporary = .not. allocated(serial_work%tpup)
-        if (temporary) call serial_work%alloc(udvl%ndim)
-        call CGRP_solve(phase, grup, udvr, udvl, serial_work)
-        if (temporary) call serial_work%dealloc()
-      end subroutine CGRP_serial
-
       !> Check mode: compares the tracked phase zt with the LU phase zl; stops the run above PH_ABORT or if not finite.
       SUBROUTINE CGR_phase_compare(ctx, zt, zl)
         Use iso_fortran_env, only: error_unit
@@ -322,7 +274,7 @@ module cgr1_mod
 !
 !--------------------------------------------------------------------
 
-      SUBROUTINE CGR_solve(PHASE,NVAR, GRUP, udvr, udvl, ctx)
+      SUBROUTINE CGR(PHASE,NVAR, GRUP, udvr, udvl, ctx)
         Use UDV_State_mod, only: UDV_State
 
 #if (defined(STAB2) || defined(STAB1)) && !defined(STABLOG)
@@ -347,7 +299,7 @@ module cgr1_mod
             
         if( .not. allocated(UDVL%V) ) then
           !call projector cgr
-          call CGRP_solve(phase, grup, udvr, udvl, ctx)
+          call CGRP(phase, grup, udvr, udvl, ctx)
           return
         endif
         
@@ -487,7 +439,7 @@ module cgr1_mod
             
         if( .not. allocated(UDVL%V) ) then
           !call projector cgr
-          call CGRP_solve(phase, grup, udvr, udvl, ctx)
+          call CGRP(phase, grup, udvr, udvl, ctx)
           return
         endif
             
@@ -748,7 +700,7 @@ module cgr1_mod
         call Control_Check_Phase(PHASE)
 
         call ctx%complete()
-      END SUBROUTINE CGR_solve
+      END SUBROUTINE CGR
       
 !--------------------------------------------------------------------
 !> @author 
@@ -765,7 +717,7 @@ module cgr1_mod
 !> @param[in] udvl
 !
 !--------------------------------------------------------------------
-      SUBROUTINE CGRP_solve(phase, GRUP, udvr, udvl, ctx)
+      SUBROUTINE CGRP(phase, GRUP, udvr, udvl, ctx)
         Use UDV_State_mod, only: UDV_State
         CLASS(UDV_State), INTENT(IN) :: udvl, udvr
         COMPLEX (Kind=Kind(0.d0)), Dimension(:,:), Contiguous, Intent(OUT) :: GRUP
@@ -777,7 +729,7 @@ module cgr1_mod
         ! including when successive flavours use different particle counts.
         call CGRP_packed(phase, GRUP, udvr, udvl, ctx%tpup, ctx%rhs, ctx%ipvt)
         call ctx%complete()
-      END SUBROUTINE CGRP_solve
+      END SUBROUTINE CGRP
 
       SUBROUTINE CGRP_packed(phase, GRUP, udvr, udvl, sMat, rMat, ipiv)
         Use UDV_State_mod, only: UDV_State

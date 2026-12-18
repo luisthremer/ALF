@@ -61,14 +61,16 @@ module slot_forces_mod
   public :: Forces_pass, Forces_reset, Forces_on_device_now, Forces_add, Forces_declare, Forces_pick, Forces_on_device
 
   abstract interface
-     !> Forces of one walker (see the module header); GR_Tilde is not used.
-     subroutine forces_pass_if(lanes, Forces, Phase, GR, GR_Tilde, Test, udvr, udvl, Stab_nt, udvst, LOBS_ST, LOBS_EN, &
+     !> Forces of one walker (see the module header).
+     subroutine forces_pass_if(lanes, Forces, Phase, GR, solver, Test, udvr, udvl, Stab_nt, udvst, LOBS_ST, LOBS_EN, &
           &                    Calc_Obser_eq, Delta_t_running)
        Use field_state_mod, only: field_view_t
+       Use cgr1_mod, only: CGR_workspace
        import :: UDV_State
+       Type(CGR_workspace), intent(inout) :: solver
        Type(field_view_t), intent(in) :: lanes(:)
        Complex (Kind=Kind(0.d0)), intent(inout) :: Forces(:,:), Phase
-       Complex (Kind=Kind(0.d0)), intent(inout), allocatable :: GR(:,:,:), GR_Tilde(:,:,:), Test(:,:)
+       Complex (Kind=Kind(0.d0)), intent(inout), allocatable :: GR(:,:,:), Test(:,:)
        Class (UDV_State), intent(inout), allocatable :: udvr(:), udvl(:)
        Integer, intent(in), allocatable :: Stab_nt(:)
        Class (UDV_State), intent(in), allocatable :: udvst(:,:)
@@ -77,9 +79,11 @@ module slot_forces_mod
        Real (Kind=Kind(0.d0)), intent(in) :: Delta_t_running
      end subroutine forces_pass_if
      !> Storage and G of one walker on slice 0 for the current fields (see the module header).
-     subroutine forces_reset_if(nsigma, Phase, GR, udvr, udvl, Stab_nt, udvst)
+     subroutine forces_reset_if(solver, nsigma, Phase, GR, udvr, udvl, Stab_nt, udvst)
        Use Fields_mod, only: Fields
+       Use cgr1_mod, only: CGR_workspace
        import :: UDV_State
+       Type(CGR_workspace), intent(inout) :: solver
        Type(Fields), intent(in) :: nsigma
        Complex (Kind=Kind(0.d0)), intent(inout) :: Phase
        Complex (Kind=Kind(0.d0)), intent(inout), allocatable :: GR(:,:,:)

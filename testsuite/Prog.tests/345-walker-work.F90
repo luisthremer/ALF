@@ -75,7 +75,7 @@ Contains
     Enddo
     Do pass=1,2
      If (pass==2) order=ids(nwalk:1:-1)
-     If (nwalk==2) Call check_group()
+     If (nwalk==2) Call check_group(pass)
      Do dir=1,-1,-2
         Do j=1,nwalk
            id = order(j)
@@ -115,9 +115,16 @@ Contains
     Enddo
   End subroutine
 
-  Subroutine check_group()
+  Subroutine check_group(pass)
+    Integer, intent(in) :: pass
     Integer :: i
     Associate (work => w(1)%batch)
+       ! Reserving A must leave B usable. Reconstructing A before its
+       ! reservation completes must fail inside the production call.
+       Call w(1)%cgr%reset(2)
+       If (pass==1) Call Walker_init_GR(w(2))
+       If (mode=='cgr-reuse') Call Walker_init_GR(w(1))
+       Call w(1)%cgr%complete()
        Call work%prepare(2,nf,size(w))
        Call Walker_gather(w)
        If (mode=='group-reuse') Call Walker_gather(w)

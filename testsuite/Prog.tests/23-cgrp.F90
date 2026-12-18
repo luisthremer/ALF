@@ -15,12 +15,14 @@ interface
 end interface
 
         TYPE(UDV_State) :: udvr, udvl
+        Type(CGR_workspace) :: solver
         COMPLEX(Kind=Kind(0.D0)), Dimension(:,:), allocatable :: GRUPnew, GRUPold
         COMPLEX(Kind=Kind(0.D0)), Dimension(:), allocatable :: DL, DR
         COMPLEX(Kind=Kind(0.D0)) :: PHASEnew, Phaseold, Zre, Zim
         INTEGER         :: i, j, N_size, N_part
         
         N_size = 5
+        call solver%alloc(N_size)
         N_part = N_size -2
         CALL udvl%alloc(N_size, N_part)
         CALL udvr%alloc(N_size, N_part)
@@ -46,7 +48,8 @@ end interface
             udvr%U(i,i) = exp(cmplx(0,0.3*i, kind=kind(0.D0)))
         endif
         enddo
-call CGRP(PHASEnew, GRUPnew, udvr, udvl)
+call CGRP(PHASEnew, GRUPnew, udvr, udvl, solver)
+call solver%dealloc()
 ! run old code
 ! write (*,*) GRUPnew
 

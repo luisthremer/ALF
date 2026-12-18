@@ -107,7 +107,7 @@ contains
     Do nf_eff = 1, N_FL_eff
        nf = Calc_Fl_map(nf_eff)
        walker%Test(:,:) = walker%GR(:,:,nf)
-       call CGR(walker%Phase_array(nf), nvar, walker%GR(:,:,nf), walker%udvr(nf_eff), walker%udvl(nf_eff))
+       call CGR(walker%Phase_array(nf), nvar, walker%GR(:,:,nf), walker%udvr(nf_eff), walker%udvl(nf_eff), walker%cgr)
        call Control_G_deviation(walker%GR(:,:,nf), walker%Test, Ndim, chk(nf)%xmax, chk(nf)%xsum, &
             &                   chk(nf)%n_bad_new, chk(nf)%n_bad_old)
     Enddo

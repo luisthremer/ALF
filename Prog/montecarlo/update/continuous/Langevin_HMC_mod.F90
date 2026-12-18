@@ -47,7 +47,7 @@
         Use Operator_mod, only: Op_phase, Op_Wrapup
         use wrapur_mod, only: WRAPUR
         use wrapul_mod, only: WRAPUL
-        use cgr1_mod, only: CGR
+        use cgr1_mod, only: CGR, CGR_workspace
         Use iso_fortran_env, only: output_unit, error_unit
         Use comm_mod, only: comm_world_rank, comm_world_size, comm_send, comm_recv
         Use slot_forces_mod, only: Forces_pass, Forces_reset, Forces_on_device_now, Forces_add
@@ -112,9 +112,10 @@
 !> 
 !--------------------------------------------------------------------
         
-      SUBROUTINE  Langevin_HMC_Forces(this, lanes,  Phase, GR, GR_Tilde, Test, udvr, udvl, Stab_nt, udvst, LOBS_ST, LOBS_EN,Calc_Obser_eq)
+      SUBROUTINE  Langevin_HMC_Forces(this, lanes,  Phase, GR, solver, Test, udvr, udvl, Stab_nt, udvst, LOBS_ST, LOBS_EN,Calc_Obser_eq)
         Use field_state_mod, only: field_view_t
         Implicit none
+        Type(CGR_workspace), intent(inout) :: solver
         
         Type(field_view_t), intent(in) :: lanes(:)
         class (Langevin_HMC_type) :: this
@@ -122,13 +123,13 @@
         CLASS(UDV_State), intent(in), allocatable, dimension(:,:)    :: udvst
         Complex (Kind=Kind(0.d0)), intent(inout)                     :: Phase
         Complex (Kind=Kind(0.d0)), intent(inout), allocatable, dimension(:,:)   :: Test
-        COMPLEX (Kind=Kind(0.d0)), intent(inout), allocatable, dimension(:,:,:) :: GR, GR_Tilde
+        COMPLEX (Kind=Kind(0.d0)), intent(inout), allocatable, dimension(:,:,:) :: GR
         Integer, intent(in),  dimension(:), allocatable :: Stab_nt
         Integer, intent(in) :: LOBS_ST, LOBS_EN
         Logical, intent(in) :: Calc_Obser_eq
 
         ! slot langevin_forces (slot_forces_mod): host variant Forces_pass_host, device variant in gpu_langevin_mod
-        Call Forces_pass(lanes, this%Forces, Phase, GR, GR_Tilde, Test, udvr, udvl, Stab_nt, udvst, LOBS_ST, LOBS_EN, &
+        Call Forces_pass(lanes, this%Forces, Phase, GR, solver, Test, udvr, udvl, Stab_nt, udvst, LOBS_ST, LOBS_EN, &
              &           Calc_Obser_eq, this%Delta_t_running)
 
       end SUBROUTINE Langevin_HMC_Forces
@@ -138,10 +139,11 @@
 !>   Host variant of the slot langevin_forces (Forces_pass): the forces pass of Langevin_HMC_Forces on the host data.
 !>   Forces(:,t) of the continuous fields, Delta_t_running = weight of the equal-time measurements.
 !--------------------------------------------------------------------
-      SUBROUTINE  Forces_pass_host(lanes, Forces, Phase, GR, GR_Tilde, Test, udvr, udvl, Stab_nt, udvst, LOBS_ST, LOBS_EN, &
+      SUBROUTINE  Forces_pass_host(lanes, Forces, Phase, GR, solver, Test, udvr, udvl, Stab_nt, udvst, LOBS_ST, LOBS_EN, &
            &                       Calc_Obser_eq, Delta_t_running)
         Use field_state_mod, only: field_view_t
         Implicit none
+        Type(CGR_workspace), intent(inout) :: solver
         
         Type(field_view_t), intent(in) :: lanes(:)
         Complex (Kind=Kind(0.d0)), intent(inout)                     :: Forces(:,:)
@@ -149,7 +151,7 @@
         CLASS(UDV_State), intent(in), allocatable, dimension(:,:)    :: udvst
         Complex (Kind=Kind(0.d0)), intent(inout)                     :: Phase
         Complex (Kind=Kind(0.d0)), intent(inout), allocatable, dimension(:,:)   :: Test
-        COMPLEX (Kind=Kind(0.d0)), intent(inout), allocatable, dimension(:,:,:) :: GR, GR_Tilde
+        COMPLEX (Kind=Kind(0.d0)), intent(inout), allocatable, dimension(:,:,:) :: GR
         Integer, intent(in),  dimension(:), allocatable :: Stab_nt
         Integer, intent(in) :: LOBS_ST, LOBS_EN
         Logical, intent(in) :: Calc_Obser_eq
@@ -191,7 +193,7 @@
                  NVAR = 1
                  IF (NTAU1 .GT. LTROT/2) NVAR = 2
                  TEST(:,:) = GR(:,:,nf)
-                 CALL CGR(Z1, NVAR, GR(:,:,nf), UDVR(nf_eff), UDVL(nf_eff))
+                 CALL CGR(Z1, NVAR, GR(:,:,nf), UDVR(nf_eff), UDVL(nf_eff), solver)
                  Call Control_PrecisionG(GR(:,:,nf),Test,Ndim)
                  call Op_phase(Z1,OP_V,lanes(1)%sigma,nf)
                  Phase_array(nf)=Z1
@@ -298,9 +300,10 @@
 !>   ledt propagationsm,  the Green function is on time slice 0, and  both  
 !>   udvl, udvr are on time slice 0. 
 !--------------------------------------------------------------------
-      Subroutine Langevin_HMC_Reset_storage(nsigma, Phase, GR, udvr, udvl, Stab_nt, udvst)
+      Subroutine Langevin_HMC_Reset_storage(solver, nsigma, Phase, GR, udvr, udvl, Stab_nt, udvst)
         Use Fields_mod, only: Fields
         Implicit none
+        Type(CGR_workspace), intent(inout) :: solver
         Type(Fields), intent(in) :: nsigma
         CLASS(UDV_State), intent(inout), allocatable, dimension(:  ) :: udvl, udvr
         CLASS(UDV_State), intent(inout), allocatable, dimension(:,:) :: udvst
@@ -308,17 +311,18 @@
         COMPLEX (Kind=Kind(0.d0)), intent(inout), allocatable, dimension(:,:,:) :: GR 
         Integer, intent(in),  dimension(:), allocatable :: Stab_nt
         ! slot langevin_forces (slot_forces_mod): host variant Forces_reset_host, device variant in gpu_langevin_mod
-        Call Forces_reset(nsigma, Phase, GR, udvr, udvl, Stab_nt, udvst)
+        Call Forces_reset(solver, nsigma, Phase, GR, udvr, udvl, Stab_nt, udvst)
       end Subroutine Langevin_HMC_Reset_storage
 
 !--------------------------------------------------------------------
 !> @brief
 !>   Host variant of the slot langevin_forces (Forces_reset): the storage reset of Langevin_HMC_Reset_storage on the host.
 !--------------------------------------------------------------------
-      Subroutine Forces_reset_host(nsigma, Phase, GR, udvr, udvl, Stab_nt, udvst)
+      Subroutine Forces_reset_host(solver, nsigma, Phase, GR, udvr, udvl, Stab_nt, udvst)
         Use Fields_mod, only: Fields
 
         Implicit none
+        Type(CGR_workspace), intent(inout) :: solver
         
         Type(Fields), intent(in) :: nsigma
         CLASS(UDV_State), intent(inout), allocatable, dimension(:  ) :: udvl, udvr
@@ -370,7 +374,7 @@
         Phase_array = cmplx(1.d0, 0.d0, kind(0.D0))
         do nf_eff = 1,N_Fl_eff
            nf=Calc_FL_map(nf_eff)
-           CALL CGR(Z, NVAR, GR(:,:,nf), UDVR(nf_eff), UDVL(nf_eff))
+           CALL CGR(Z, NVAR, GR(:,:,nf), UDVR(nf_eff), UDVL(nf_eff), solver)
            call Op_phase(Z,OP_V,Nsigma,nf)
            Phase_array(nf)=Z
         Enddo
@@ -506,7 +510,7 @@
 !> 
 !--------------------------------------------------------------------
 
-      SUBROUTINE  Langevin_HMC_update(this, lanes, Phase, GR, GR_Tilde, Test, udvr, udvl, Stab_nt, udvst, LOBS_ST, LOBS_EN, LTAU)
+      SUBROUTINE  Langevin_HMC_update(this, lanes, Phase, GR, solver, Test, udvr, udvl, Stab_nt, udvst, LOBS_ST, LOBS_EN, LTAU)
         Use field_state_mod, only: field_view_t
         use Global_mod, only: Compute_Fermion_Det, Compute_Ratio_Global
         use Fields_mod, only: Fields
@@ -514,6 +518,7 @@
         use replay_mod, only: replay_mode, Replay_decision, REPLAY_HMC
 
         Implicit none
+        Type(CGR_workspace), intent(inout) :: solver
         
         Type(field_view_t), intent(in) :: lanes(:)
         class (Langevin_HMC_type) :: this
@@ -521,7 +526,7 @@
         CLASS(UDV_State), intent(inout), allocatable, dimension(:,:) :: udvst
         Complex (Kind=Kind(0.d0)), intent(inout) :: Phase
         Complex (Kind=Kind(0.d0)), intent(inout), allocatable, dimension(:,:)   :: Test
-        COMPLEX (Kind=Kind(0.d0)), intent(inout), allocatable, dimension(:,:,:) :: GR, GR_Tilde
+        COMPLEX (Kind=Kind(0.d0)), intent(inout), allocatable, dimension(:,:,:) :: GR
         Integer, intent(in),  dimension(:), allocatable :: Stab_nt
         Integer, intent(in) :: LOBS_ST, LOBS_EN, LTAU
 
@@ -546,7 +551,7 @@
            Calc_Obser_eq = .True.
            If (LTAU == 1)   Calc_Obser_eq = .false.
            If ( .not. this%L_Forces) &
-                &  Call this%calc_Forces(lanes, Phase, GR, GR_Tilde, Test, udvr, udvl, Stab_nt, udvst,&
+                &  Call this%calc_Forces(lanes, Phase, GR, solver, Test, udvr, udvl, Stab_nt, udvst,&
                 &  LOBS_ST, LOBS_EN, Calc_Obser_eq )
            
            Call Control_Langevin   ( this%Forces,Group_Comm )
@@ -578,7 +583,7 @@
                  enddo
               endif
            enddo
-           Call Langevin_HMC_Reset_storage(lanes(1)%sigma, Phase, GR, udvr, udvl, Stab_nt, udvst)
+           Call Langevin_HMC_Reset_storage(solver, lanes(1)%sigma, Phase, GR, udvr, udvl, Stab_nt, udvst)
            this%L_Forces = .False. 
         case(Scheme_HMC) !("HMC")
            !Calc det[phi] if not stored (used after Leapfrog for acceptance/rejectance step)
@@ -607,7 +612,7 @@
            !Calc Forces phi (del H / del phi) (Calc_Obser_eq always false everywhere)
            Calc_Obser_eq=.False.
            If ( .not. this%L_Forces) then
-              Call this%calc_Forces(lanes, Phase, GR, GR_Tilde, Test, udvr, udvl, Stab_nt, udvst,&
+              Call this%calc_Forces(lanes, Phase, GR, solver, Test, udvr, udvl, Stab_nt, udvst,&
               &  LOBS_ST, LOBS_EN, Calc_Obser_eq )
            endif
            !Draw p and store E_kin_old
@@ -645,7 +650,7 @@
 
                ! reset storage
                if (t_leap == this%Leapfrog_Steps) leap_frog_bulk=.false.
-               Call Langevin_HMC_Reset_storage(lanes(1)%sigma, Phase, GR, udvr, udvl, Stab_nt, udvst)
+               Call Langevin_HMC_Reset_storage(solver, lanes(1)%sigma, Phase, GR, udvr, udvl, Stab_nt, udvst)
                ! if last step
                X=1.0d0
                if (t_leap == this%Leapfrog_Steps) then
@@ -656,7 +661,7 @@
                   X=0.5d0
                endif
                ! calc forces (Calc_Obser_eq false)
-               Call this%calc_Forces(lanes, Phase, GR, GR_Tilde, Test, udvr, udvl, Stab_nt, udvst,&
+               Call this%calc_Forces(lanes, Phase, GR, solver, Test, udvr, udvl, Stab_nt, udvst,&
                                   &  LOBS_ST, LOBS_EN, Calc_Obser_eq )
                !Apply B to Forces from phi
                Call ham%Ham_Langevin_HMC_S0(lanes(1)%sigma,  this%Forces_0)
@@ -682,7 +687,7 @@
                write(2000+this%Leapfrog_Steps-t_leap,*) lanes(1)%sigma%f
 
                ! reset storage
-               Call Langevin_HMC_Reset_storage(lanes(1)%sigma, Phase, GR, udvr, udvl, Stab_nt, udvst)
+               Call Langevin_HMC_Reset_storage(solver, lanes(1)%sigma, Phase, GR, udvr, udvl, Stab_nt, udvst)
                ! if last step
                X=1.0d0
                if (t_leap == this%Leapfrog_Steps) then
@@ -693,7 +698,7 @@
                   X=0.5d0
                endif
                ! calc forces (Calc_Obser_eq false)
-               Call this%calc_Forces(lanes, Phase, GR, GR_Tilde, Test, udvr, udvl, Stab_nt, udvst,&
+               Call this%calc_Forces(lanes, Phase, GR, solver, Test, udvr, udvl, Stab_nt, udvst,&
                                   &  LOBS_ST, LOBS_EN, Calc_Obser_eq )
                !Apply B to Forces from phi
                Call ham%Ham_Langevin_HMC_S0(lanes(1)%sigma,  this%Forces_0)
@@ -754,7 +759,7 @@
 
 
            ! reset storage
-           Call Langevin_HMC_Reset_storage(lanes(1)%sigma, Phase, GR, udvr, udvl, Stab_nt, udvst)
+           Call Langevin_HMC_Reset_storage(solver, lanes(1)%sigma, Phase, GR, udvr, udvl, Stab_nt, udvst)
            !if accepted 
            ! LATER (optimization idea) restore Phase, GR, udvr, udvl and don't reset storage
 
@@ -786,7 +791,7 @@
 
            Calc_Obser_eq = .false.
            If ( .not. this%L_Forces) then
-              Call this%calc_Forces(lanes, Phase, GR, GR_Tilde, Test, udvr, udvl, Stab_nt, udvst,&
+              Call this%calc_Forces(lanes, Phase, GR, solver, Test, udvr, udvl, Stab_nt, udvst,&
               &  LOBS_ST, LOBS_EN, Calc_Obser_eq )
            endif
            Call ham%Ham_Langevin_HMC_S0(lanes(1)%sigma,  this%Forces_0)
@@ -823,9 +828,9 @@
               endif
            enddo
 
-           Call Langevin_HMC_Reset_storage(lanes(1)%sigma, Phase, GR, udvr, udvl, Stab_nt, udvst)
+           Call Langevin_HMC_Reset_storage(solver, lanes(1)%sigma, Phase, GR, udvr, udvl, Stab_nt, udvst)
            Call Compute_Fermion_Det(lanes(1)%sigma, Phase_det_new,Det_Vec_new, udvl, udvst, Stab_nt, storage)
-           Call this%calc_Forces(lanes, Phase, GR, GR_Tilde, Test, udvr, udvl, Stab_nt, udvst,&
+           Call this%calc_Forces(lanes, Phase, GR, solver, Test, udvr, udvl, Stab_nt, udvst,&
                    &  LOBS_ST, LOBS_EN, Calc_Obser_eq )
            Call ham%Ham_Langevin_HMC_S0(lanes(1)%sigma,  this%Forces_0)
            call Control_MALA_Global(this%forces, this%forces_0, flip_list)
@@ -888,7 +893,7 @@
            Call Control_PrecisionP_MALA(Z,Phase)
            Call Control_upgrade_MALA(TOGGLE)
 
-           Call Langevin_HMC_Reset_storage(lanes(1)%sigma, Phase, GR, udvr, udvl, Stab_nt, udvst)
+           Call Langevin_HMC_Reset_storage(solver, lanes(1)%sigma, Phase, GR, udvr, udvl, Stab_nt, udvst)
 
            deallocate ( Phase_Det_new, Det_vec_new )
            deallocate ( Phase_Det_old, Det_vec_old )
