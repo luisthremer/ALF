@@ -393,6 +393,17 @@ Module QMC_runtime_var
         end subroutine check_langevin_schemes_and_variables
        
         !--------------------------------------------------------------------
+        !> @brief Require a walker before allocation and any access to walker 1.
+        subroutine check_walker_count()
+            implicit none
+
+            if ( N_walkers < 1 ) then
+                write(error_unit,*) "Error: N_walkers must be >= 1, got ", N_walkers
+                CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+            endif
+        end subroutine check_walker_count
+
+        !--------------------------------------------------------------------
         !> @brief Refuse updates whose cached forces are not per walker.
         !> @details Each walker owns its fields. Force setup still uses one cache,
         !> which cannot represent the state of several walkers.
@@ -435,10 +446,7 @@ Module QMC_runtime_var
                 write(output_unit,*) "Global_moves are all .False. in the parameter file."
             endif
 
-            if ( N_walkers < 1 ) then
-                write(error_unit,*) "Error: N_walkers must be >= 1, got ", N_walkers
-                CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
-            endif
+            call check_walker_count()
             if ( N_walkers > 1 ) then
                 call check_walker_updates()
                 ! The tempering exchange is not per walker yet.
@@ -1145,6 +1153,7 @@ Module QMC_runtime_var
              n_dtext = len(debug_text)
            Endif
            call broadcast_QMC_runtime_var(MPI_COMM_i)
+           call check_walker_count()
            call comm_bcast(ham_name, MPI_COMM_i)
            call comm_bcast(n_text, MPI_COMM_i)
            If (.not. allocated(accel_text)) allocate(character(len=n_text) :: accel_text)
