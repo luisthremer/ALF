@@ -29,6 +29,7 @@ Program Test_slot_stab
        &                    Walker_set_nwrap
   Use gpu_state_mod, only: gpu_active
   Use gpu_stab_mod, only: gpu_stab_on
+  Use gpu_tau_mod, only: gpu_host_sweep
   Use gpu_update_mod, only: gpu_g_host, gpu_g_host_wrote, gpu_g_wrap
   Use device_path_mod, only: Device_walker_store, Device_walker_load
   Use stabilisation_mod, only: g_check_t, Stab_pick, Stab_begin, Stab_step
@@ -55,8 +56,8 @@ Program Test_slot_stab
 #endif
   n_fail = 0
   Call get_command_argument(1, mode)
-  If (all(trim(mode) /= [Character(len=12) :: 'su2', 'mz', 'disabled', 'nwrap', 'switch', 'crossed'])) then
-     Write(error_unit,*) 'usage: 63-slot-stab su2|mz|disabled|nwrap|switch|crossed'
+  If (all(trim(mode) /= [Character(len=12) :: 'su2', 'mz', 'disabled', 'nwrap', 'switch', 'crossed', 'host-layout', 'host-sweep', 'nested-sweep'])) then
+     Write(error_unit,*) 'usage: 63-slot-stab su2|mz|disabled|nwrap|switch|crossed|host-layout|host-sweep|nested-sweep'
      Call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
   Endif
   bitwise = trim(mode) == 'disabled'
@@ -107,6 +108,18 @@ Program Test_slot_stab
   Endif
 
   If (mode=='switch' .or. mode=='crossed') Call switch_walkers()
+  If (mode=='host-layout') then
+     ! Only w owns the device stack. The host comparison walker can rewrap.
+     Call Walker_set_nwrap(h,Ltrot,3)
+     If (h%Stab_nt(1)/=3) Call fail('host stack layout stayed fixed')
+  Endif
+  If (mode=='host-sweep' .or. mode=='nested-sweep') then
+     Call gpu_host_sweep(w,.true.)
+     If (.not.gpu_stab_on) Call fail('host sweep changed the run configuration')
+     If (mode=='nested-sweep') Call gpu_host_sweep(w,.true.)
+     Call gpu_host_sweep(w,.false.)
+     If (.not.gpu_stab_on) Call fail('host sweep lost device stabilisation')
+  Endif
   Call Finalize_gpu(w)
   Call Walker_dealloc(w)
   Call Walker_dealloc(h)
