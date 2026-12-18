@@ -72,7 +72,7 @@ module device_path_mod
   Use gpu_stab_mod, only: gpu_stab_on, gpu_stab_setup, gpu_stab_hook, gpu_stab_finalize, gpu_stab_put_udv, &
        &                  gpu_walker_finalize, gpu_walker_store, gpu_walker_load
   Use gpu_measure_mod, only: gpu_measure_setup, gpu_measure_finalize, gpu_measure_flush, Obs_declare_settings
-  Use gpu_tau_mod, only: gpu_tau_setup, gpu_tau_finalize, Tau_device_declare_settings
+  Use gpu_tau_mod, only: gpu_tau_setup, gpu_tau_on, gpu_tau_prepare, gpu_tau_finalize, Tau_device_declare_settings
   Use gpu_langevin_mod, only: Lang_declare_settings, gpu_lang_check, gpu_lang_finalize
   Use gpu_uprof_mod, only: st_tic, st_toc, ST_SWEEP, ST_BEGIN, ST_WRAP, ST_STAB, ST_SYNCG, ST_MEAS, ST_TAUM, ST_TAUP
 #endif
@@ -224,16 +224,18 @@ contains
 #ifdef ALF_GPU
     ! fields of the active walker (gpu_state_setup copied those of walker 1; with N_walkers > 1 every walker has its own)
     If (gpu_active) then
-       If (.not.walker%mirror%bound()) Call walker%mirror%acquire(walker%logical_id,walker%GR)
+       If (.not.walker%device%g%bound()) Call walker%device%g%acquire(walker%logical_id,walker%GR)
        nsigma_d = walker%sigma%f
        call Sync_to_device('fields, upload of the walker', size(nsigma_d), nsigma_d)
     Endif
+    If (gpu_tau_on) Call gpu_tau_prepare(walker%device)
     If (gpu_stab_on) then
+       walker%device%stack_on_device = .true.
        ! H->D of udvst, udvl, udvr: built on the host once per run (Walker_init_stack, Walker_init_GR), the sweeps then keep them on the device;
        ! the wrapper also makes the tracked det(U) of every uploaded U (gpu_stab_mod)
        Call gpu_stab_put_udv(walker)
        ! Walker_init_GR wrote the host GR: the device copy is stale
-       Call gpu_g_host_wrote(walker%mirror)
+       Call gpu_g_host_wrote(walker%device%g)
     Endif
     ! the host variants of langevin_forces and walker_sync cannot see device data: stop if one is chosen on an active path
     Call gpu_lang_check()
@@ -251,7 +253,8 @@ contains
 #endif
     Type(qmc_walker_t), intent(inout) :: walker
 #ifdef ALF_GPU
-    If (gpu_active) Call walker%mirror%retire(walker%logical_id,gpu_lr_pending())
+    Call walker%device%require_idle()
+    If (gpu_active) Call walker%device%g%retire(walker%logical_id,gpu_lr_pending())
     Call gpu_lang_finalize()        ! info line with the device force passes, frees the device force buffers
     Call gpu_tau_finalize()
     Call gpu_measure_finalize()
@@ -259,7 +262,7 @@ contains
     Call gpu_upd_finalize()         ! frees G_st_d and the rank-r scratch of gpu_update_mod
     Call gpu_walker_finalize()
     Call gpu_stab_finalize()
-    Call gpu_state_finalize(walker%mirror)
+    Call gpu_state_finalize(walker%device%g)
 #endif
   end Subroutine Device_finalize
 

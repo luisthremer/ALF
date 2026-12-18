@@ -297,9 +297,9 @@ Contains
 
     Associate(v=>view(i))
        If (k==0) then
-          Call Tau_step_begin(w(i)%tau, w(i)%mirror, w(i)%GR,t0,zt,zz,tt)
+          Call Tau_step_begin(w(i)%tau, w(i)%device, w(i)%GR,t0,zt,zz,tt)
           If (mode=='early-reuse') then
-             Call Tau_step_begin(w(i)%tau, w(i)%mirror, w(i)%GR,t0,zt,zz,tt)
+             Call Tau_step_begin(w(i)%tau, w(i)%device, w(i)%GR,t0,zt,zz,tt)
              Call fail('NOT STOPPED')
           Else if (mode=='teardown') then
              Call Walker_dealloc(w(i))
@@ -315,21 +315,21 @@ Contains
                 & Call fail('aliased live tau buffers')
           Endif
        Else
-          Call Tau_step_slice(w(i)%tau, w(i)%sigma,k,.true.)
+          Call Tau_step_slice(w(i)%tau, w(i)%device, w(i)%sigma,k,.true.)
        Endif
        If (both_live() .and. mode=='bad-tau' .and. k==6) v%zt=-v%zt
        Call check_tau(i,k)
        Do b=1,3
           If (cuts(b)/=k) Cycle
-          Call Tau_step_stab(w(i)%tau, w(i)%sigma,w(i)%GR,w(i)%udvst,b,cuts(b-1),k,chk)
+          Call Tau_step_stab(w(i)%tau, w(i)%device, w(i)%sigma,w(i)%GR,w(i)%udvst,b,cuts(b-1),k,chk)
           If (maxval(chk%xmax)>tol) Call fail('large tau residual')
           Call check_tau(i,k)
        Enddo
        If (k==L) then
-          Call Tau_step_end(w(i)%tau)
+          Call Tau_step_end(w(i)%tau, w(i)%device)
           Nullify(v%t0,v%zt,v%zz,v%tt)
           If (mode=='stale') then
-             Call Tau_step_slice(w(i)%tau, w(i)%sigma,1,.true.)
+             Call Tau_step_slice(w(i)%tau, w(i)%device, w(i)%sigma,1,.true.)
              Call fail('NOT STOPPED')
           Endif
        Endif

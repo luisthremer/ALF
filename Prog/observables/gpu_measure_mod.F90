@@ -95,13 +95,13 @@ Use measure_mod, only: Measure_eq_host, Measure_tau_host
   Implicit none
   Private
   Public :: Obs_declare_settings, gpu_measure_setup, gpu_measure_flush, gpu_measure_finalize, gpu_measure_eq_dev, &
-       &    gpu_measure_tau_dev, gpu_measure_register_tau, gpu_measure_g_dev, gpu_measure_g00_same, Measure_eq_dev, Measure_tau_dev, gpu_ft_latt
+       &    gpu_measure_tau_dev, gpu_measure_register_tau, gpu_measure_g_dev, Measure_eq_dev, Measure_tau_dev, gpu_ft_latt
   Public :: k_corr                                   ! test hook (testsuite/GPU.tests/56-kernel-table)
   Public :: gpu_measure_plan_ok                      ! test hook (testsuite/GPU.tests/53-gpu-obs, mode plan)
 
   Logical, Save :: m_eq = .false., m_tau = .false.   ! the eq / tau plan runs on the device
   Logical, Save :: m_dev = .false., m_tdev = .false. ! device pools allocated
-  Logical, Save :: m_fault = .false., m_symm = .false., m_g00_same = .false.
+  Logical, Save :: m_fault = .false., m_symm = .false.
   Logical, Save :: symm_built = .false.
   Logical, Save :: m_msf = .false.                 ! gpu_meas_symm_fact: Symm of the measurement by the group kernels (gpu_symm_copy)
   Integer, Save :: m_N = 0, m_nb = 0, m_Nt = 0, m_neslot = 0, m_ntslot = 0, m_nd = 0, m_nfl = 0
@@ -145,12 +145,6 @@ Contains
   Logical Function gpu_measure_tau_dev()
     gpu_measure_tau_dev = m_tau .and. gpu_stab_on
   End Function gpu_measure_tau_dev
-
-!> The device variant of time_displaced clears it when G00 changes (begin, stab); Measure_tau_dev sets it after each measurement (the symmetrised G00 is then reused)
-  Subroutine gpu_measure_g00_same(same)
-    Logical, intent(in) :: same
-    m_g00_same = same
-  End Subroutine gpu_measure_g00_same
 
 !> H->D of the flavours whose device copy G_d is stale (a host writer ran since the last device update); once, not per slice
   Subroutine gpu_measure_g_dev(mirror,GR)
@@ -939,7 +933,7 @@ Contains
     endif
     if (.not. m_tdev) call alloc_tdev()
     if (m_symm) then
-       reuse = m_g00_same
+       reuse = measure%g00_same
        if (.not. allocated(Ts)) then
           allocate(Ts(n,n,nfl,4))
           call Dev_map_obs_ts()
@@ -975,7 +969,7 @@ Contains
        call ham%ObserT(lanes(1)%sigma, Obs_tau, nt, GT0(:,:,:,1), G0T(:,:,:,1), G00(:,:,:,1), GTT(:,:,:,1), phase(1), weight)
     endif
     call Obs_dev_run_end()
-    m_g00_same = .true.                          ! G00 changes only in the tau variant's begin and stab (they clear the flag)
+    measure%g00_same = m_symm                          ! G00 changes only in the tau variant's begin and stab (they clear the flag)
   End Subroutine Measure_tau_dev
 
 !> out = Symm(inn) = A inn B (A, B built once from the hopping elements); inn and out must be different arrays

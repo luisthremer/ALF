@@ -76,7 +76,7 @@ Program Test_gpu_obs
   Use device_memory_mod, only: G_d, GT0_d, G0T_d, GTT_d, Sync_to_device
   Use gpu_state_mod, only: gpu_active
   Use gpu_stab_mod, only: gpu_stab_on
-  Use gpu_measure_mod, only: gpu_measure_eq_dev, gpu_measure_tau_dev, gpu_measure_g_dev, gpu_measure_g00_same, &
+  Use gpu_measure_mod, only: gpu_measure_eq_dev, gpu_measure_tau_dev, gpu_measure_g_dev, &
        &                     gpu_measure_flush
   Use accelerate_mod, only: Measure_eq, Measure_tau, Measure_pick
   Use accel_coverage_mod, only: Coverage_write
@@ -290,18 +290,18 @@ contains
     Gs = Gh(:,:,:,1)
     If (control == 1) Gs = Gs + 1.d-6*Gh(:,:,:,2)     ! perturbed host G (uploaded)
     walker%GR = Gs
-    Call gpu_measure_g_dev(walker%mirror,walker%GR)
+    Call gpu_measure_g_dev(walker%device%g,walker%GR)
     Call Measure_eq(walker%measure, [field_view_t(walker%sigma)], G_d, Ndim, N_FL, 1, [ph(1)], 1, w(1))
-    Call walker%mirror%complete(walker%logical_id,0)
+    Call walker%device%g%complete(walker%logical_id,0)
     G_d = Gh(:,:,:,2)
     If (control == 1) G_d = G_d + 1.d-6*Gh(:,:,:,1)
     ! H->D: test input, the device copy of G is set by the host
     Call Sync_to_device('test input', size(G_d), G_d)
     Do k=1,N_FL
-       Call walker%mirror%device_wrote(walker%logical_id,k)
+       Call walker%device%g%device_wrote(walker%logical_id,k)
     Enddo
     walker%GR = Z0
-    Call gpu_measure_g_dev(walker%mirror,walker%GR)                         ! G_d is current: nothing is copied
+    Call gpu_measure_g_dev(walker%device%g,walker%GR)                         ! G_d is current: nothing is copied
     Call Measure_eq(walker%measure, [field_view_t(walker%sigma)], G_d, Ndim, N_FL, 1, [ph(2)], 1, w(2))
     Call gpu_measure_flush()
     Call pack_all(Dbuf, nbuf, blk, blabel)
@@ -332,7 +332,7 @@ contains
           Call Sync_to_device('test input', size(G0T_d), G0T_d)
           Call Sync_to_device('test input', size(G_d), G_d)
           Call Sync_to_device('test input', size(GTT_d), GTT_d)
-          Call gpu_measure_g00_same(.false.)
+          walker%measure%g00_same=.false.
           Call Measure_tau(walker%measure, [field_view_t(walker%sigma)], GT0_d, G0T_d, G_d, GTT_d, Ndim, N_FL, 1, [ph(k)], nt, nt, 0, w(k), .false.)
        Enddo
        Call gpu_measure_flush()

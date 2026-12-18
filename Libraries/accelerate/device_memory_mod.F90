@@ -147,6 +147,18 @@ module device_memory_mod
      procedure :: release => g_release
   End type G_mirror_t
 
+  !> @brief Per-walker device state for width-one execution.
+  !> @details The mapping is shared. Its exclusive G lease also covers the
+  !> numeric scratch used from tau begin until the final synchronisation.
+  Type, public :: Device_workspace
+     Type(G_mirror_t) :: g
+     Logical :: stack_on_device=.false., host_sweep=.false., tau_active=.false.
+     Real (Kind=Kind(0.d0)), allocatable :: t_rw(:)
+   contains
+     procedure :: require_idle => device_require_idle
+     procedure :: dealloc => device_dealloc
+  End type Device_workspace
+
   !> Copies of one synchronisation point before the first sweep (set-up) and during the sweeps.
   Integer, Parameter :: SYNC_SETUP = 1, SYNC_RUN = 2
   Integer, Parameter :: H2D = 1, D2H = 2
@@ -439,6 +451,21 @@ contains
   !====================================================================
   ! Residency: device allocation of each group of arrays (the host arrays are allocated and filled by their module first)
   !====================================================================
+
+  !> @brief Require the last host sweep and device tau pass to have completed.
+  Subroutine device_require_idle(self)
+    Class(Device_workspace), intent(in) :: self
+    If (self%host_sweep .or. self%tau_active) Call g_error('walker workspace still in use')
+  End Subroutine device_require_idle
+
+  !> @brief Release the walker scratch after the last use of the mapping.
+  Subroutine device_dealloc(self)
+    Class(Device_workspace), intent(inout) :: self
+    Call self%require_idle()
+    Call self%g%dealloc()
+    If (allocated(self%t_rw)) Deallocate(self%t_rw)
+    self%stack_on_device=.false.
+  End Subroutine device_dealloc
 
   Subroutine g_error(message)
     Character (len=*), intent(in) :: message

@@ -415,7 +415,7 @@ Module qmc_sweep_mod
          Call Walker_select(group, iw)
          Call Slot_timer_start(ST_TAUM)
          Call Walker_sync_g(group(iw), SYNC_G_TAU_M, on_dev)
-         Call TAU_M(group(iw)%tau, group(iw)%mirror, group(iw)%measure, [field_view_t(group(iw)%sigma)],  group(iw)%udvst, group(iw)%GR, group(iw)%PHASE, group(iw)%NSTM, get_Nwrap(), group(iw)%STAB_NT, &
+         Call TAU_M(group(iw)%tau, group(iw)%device, group(iw)%measure, [field_view_t(group(iw)%sigma)],  group(iw)%udvst, group(iw)%GR, group(iw)%PHASE, group(iw)%NSTM, get_Nwrap(), group(iw)%STAB_NT, &
               &      get_LOBS_ST(), get_LOBS_EN() )
          Call Slot_timer_stop(ST_TAUM)
          Call Walker_release(group, iw)

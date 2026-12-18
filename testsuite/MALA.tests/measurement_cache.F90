@@ -109,7 +109,7 @@ program test_measurement_cache
   use Tau_m_mod
   use cgr1_mod, only: CGR_workspace
   use slot_measure_mod, only: Measure_workspace
-  use device_memory_mod, only: G_mirror_t
+  use device_memory_mod, only: Device_workspace
   use accelerate_mod, only: Propagate_slice_pick, Measure_pick
   use measure_mod, only: Measure_declare_settings
   use slot_forces_mod, only: Forces_pick
@@ -119,7 +119,7 @@ program test_measurement_cache
   Type(Tau_workspace) :: tw
   Type(CGR_workspace) :: solver
   Type(Measure_workspace) :: measure
-  Type(G_mirror_t) :: mirror
+  Type(Device_workspace) :: device
   type(Langevin_HMC_type) :: cached, fresh
   class(UDV_State), allocatable :: left(:), right(:), storage(:,:)
   complex(dp), allocatable :: gr(:,:,:), work(:,:)
@@ -185,7 +185,7 @@ program test_measurement_cache
       call Ranget(seed_before)
       measurements_allowed=.false.
       count_before=measurements
-      call cached%update([field_view_t(trial)], phase,gr,solver,mirror,measure,work,right,left,stab,storage,1,Ltrot,1)
+      call cached%update([field_view_t(trial)], phase,gr,solver,device,measure,work,right,left,stab,storage,1,Ltrot,1)
       call require(measurements==count_before, 'update must not measure')
       after=trial%f; cached_phase=phase
       call Ranget(seed_after)
@@ -201,7 +201,7 @@ program test_measurement_cache
       call Ranset(seed_before)
       call reset_storage()
       call fresh%set_L_Forces(.false.)
-      call fresh%update([field_view_t(trial)], phase,gr,solver,mirror,measure,work,right,left,stab,storage,1,Ltrot,1)
+      call fresh%update([field_view_t(trial)], phase,gr,solver,device,measure,work,right,left,stab,storage,1,Ltrot,1)
       call require(maxval(abs(trial%f-after)) < 1.d-10, 'cached and fresh proposals differ')
       call require(abs(phase-cached_phase) < 1.d-10, 'cached and fresh phases differ')
       call Ranget(seed_fresh)
@@ -211,11 +211,11 @@ program test_measurement_cache
       ! test untouched, so a measurement pass cannot hide rejection-cache bugs.
       retained=after
       measurements_allowed=.true.
-      call fresh%calc_Forces([field_view_t(trial)], phase,gr,solver,mirror,measure,work,right,left,stab,storage,1,Ltrot,.true.)
+      call fresh%calc_Forces([field_view_t(trial)], phase,gr,solver,device,measure,work,right,left,stab,storage,1,Ltrot,.true.)
       call require(measurements-count_before==Ltrot, 'must measure after rejection as well as acceptance')
       call reset_storage()
       count_before=tau_measurements
-      call Tau_m(tw, mirror, measure, [field_view_t(trial)], storage,gr,phase,2,1,stab,1,Ltrot)
+      call Tau_m(tw, device, measure, [field_view_t(trial)], storage,gr,phase,2,1,stab,1,Ltrot)
       call require(tau_measurements-count_before==Ltrot+1, 'missing time-displaced observations')
       measurements_allowed=.false.
       call cached%set_L_Forces(scheme==1)
@@ -231,6 +231,6 @@ program test_measurement_cache
   write(*,*) 'Measurement boundary and MALA cache checks passed'
 contains
   subroutine reset_storage()
-    call Langevin_HMC_Reset_storage(solver, mirror, trial, phase,gr,right,left,stab,storage)
+    call Langevin_HMC_Reset_storage(solver, device, trial, phase,gr,right,left,stab,storage)
   end subroutine
 end program

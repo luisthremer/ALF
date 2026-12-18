@@ -72,13 +72,13 @@
 !> The control flow exists once, here; the slot time_displaced computes (host variant below, device variant gpu_tau_mod).
 !> NWRAP is not used (Stab_nt holds the stabilisation points).
 !--------------------------------------------------------------------
-         SUBROUTINE TAU_M(work, mirror, measure, lanes, udvst, GR, PHASE, NSTM, NWRAP, STAB_NT, LOBS_ST, LOBS_EN)
+         SUBROUTINE TAU_M(work, device, measure, lanes, udvst, GR, PHASE, NSTM, NWRAP, STAB_NT, LOBS_ST, LOBS_EN)
            Use field_state_mod, only: field_view_t
            
            Use slot_measure_mod, only: Measure_workspace
-           Use device_memory_mod, only: G_mirror_t
+           Use device_memory_mod, only: Device_workspace
            Implicit none
-           Type(G_mirror_t), intent(inout) :: mirror
+           Type(Device_workspace), intent(inout) :: device
            Type(Measure_workspace), intent(inout) :: measure
            Type(Tau_workspace), target, intent(inout) :: work
      
@@ -103,7 +103,8 @@
                 & .or. str_to_upper(Langevin_HMC%get_Update_scheme()) == "HMC"
 
            !Tau = 0
-           CALL Tau_step_begin(work, mirror, GR, GT0, G0T, G00, GTT)
+           measure%g00_same=.false.
+           CALL Tau_step_begin(work, device, GR, GT0, G0T, G00, GTT)
            NT = 0
            ! slot measure (Symm, reconstruction, ham%OBSERT): G00 and GTT on slice 0
            CALL Measure_tau(measure, lanes, GT0, G0T, G00, GTT, Ndim, N_FL, 1, [PHASE], NT, NT, 0, Mc_step_Weight, .false.)
@@ -113,14 +114,15 @@
               ! Now wrapup:
               NT1 = NT + 1
               ! Langevin/HMC propagate GTT with the forces
-              CALL Tau_step_slice(work, lanes(1)%sigma, NT1, .not. forces)
+              CALL Tau_step_slice(work, device, lanes(1)%sigma, NT1, .not. forces)
               If (forces) Call Langevin_HMC%Wrap_Forces(lanes(1)%sigma, GTT,NT1)
               ! slot measure: time displaced (GTT on slice NT1, G00 on slice 0), with Langevin/HMC also equal time on GTT
               with_eq = forces .and. NT1.ge.LOBS_ST .and. NT1.le.LOBS_EN
               CALL Measure_tau(measure, lanes, GT0, G0T, G00, GTT, Ndim, N_FL, 1, [PHASE], NT1, NT1, 0, Mc_step_weight, with_eq)
               
               IF ( Stab_nt(NST) == NT1 ) THEN
-                 CALL Tau_step_stab(work, lanes(1)%sigma, GR, udvst, NST, Stab_nt(NST-1), NT1, chk)
+                 measure%g00_same=.false.
+                 CALL Tau_step_stab(work, device, lanes(1)%sigma, GR, udvst, NST, Stab_nt(NST-1), NT1, chk)
                  DO nf_eff = 1,N_FL_eff
                     nf=Calc_Fl_map(nf_eff)
                     Do k = 1, 4
@@ -131,16 +133,17 @@
               Endif
            ENDDO
 
-           CALL Tau_step_end(work)
+           CALL Tau_step_end(work, device)
+           measure%g00_same=.false.
          END SUBROUTINE TAU_M
 
 !--------------------------------------------------------------------
 !> @brief Host variant, begin: G00 = GT0 = GTT = G, G0T = -(1 - G) of the computed flavours; fresh right state udvr.
 !--------------------------------------------------------------------
-         SUBROUTINE Tau_m_begin_host(work, mirror, GR, GT0, G0T, G00, GTT)
-           Use device_memory_mod, only: G_mirror_t
+         SUBROUTINE Tau_m_begin_host(work, device, GR, GT0, G0T, G00, GTT)
+           Use device_memory_mod, only: Device_workspace
            Implicit none
-           Type(G_mirror_t), intent(inout) :: mirror
+           Type(Device_workspace), intent(inout) :: device
            Type(Tau_workspace), target, intent(inout) :: work
            Complex (Kind=Kind(0.d0)), intent(in) :: GR(:,:,:)
            Complex (Kind=Kind(0.d0)), pointer, contiguous, intent(out) :: GT0(:,:,:), G0T(:,:,:), G00(:,:,:), GTT(:,:,:)
@@ -171,9 +174,11 @@
          END SUBROUTINE Tau_m_begin_host
 
 !> @brief Host variant, one slice: PROPR(GT0), PROPRM1(G0T) and, if gtt, PROPRM1 + PROPR of GTT.
-         SUBROUTINE Tau_m_slice_host(work, nsigma, nt1, gtt)
+         SUBROUTINE Tau_m_slice_host(work, device, nsigma, nt1, gtt)
+           Use device_memory_mod, only: Device_workspace
            Use Fields_mod, only: Fields
            Implicit none
+           Type(Device_workspace), intent(inout) :: device
            Type(Tau_workspace), target, intent(inout) :: work
            Type(Fields), intent(in) :: nsigma
            Integer, intent(in) :: nt1
@@ -190,9 +195,11 @@
 !--------------------------------------------------------------------
 !> @brief Host variant, stabilisation point: WRAPUR(ntst, nt1, work%right), CGR2_2 per computed flavour, COMPARE of the four pairs.
 !--------------------------------------------------------------------
-         SUBROUTINE Tau_m_stab_host(work, nsigma, GR, udvst, nst, ntst, nt1, chk)
+         SUBROUTINE Tau_m_stab_host(work, device, nsigma, GR, udvst, nst, ntst, nt1, chk)
+           Use device_memory_mod, only: Device_workspace
            Use Fields_mod, only: Fields
            Implicit none
+           Type(Device_workspace), intent(inout) :: device
            Type(Tau_workspace), target, intent(inout) :: work
            Type(Fields), intent(in) :: nsigma
            Complex (Kind=Kind(0.d0)), intent(in) :: GR(:,:,:)
@@ -218,8 +225,10 @@
          END SUBROUTINE Tau_m_stab_host
 
 !> @brief Host variant, end of the pass: invalidates the borrowed matrices.
-         SUBROUTINE Tau_m_end_host(work)
+         SUBROUTINE Tau_m_end_host(work, device)
+           Use device_memory_mod, only: Device_workspace
            Implicit none
+           Type(Device_workspace), intent(inout) :: device
            Type(Tau_workspace), target, intent(inout) :: work
            Call work%complete()
          END SUBROUTINE Tau_m_end_host

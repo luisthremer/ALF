@@ -124,12 +124,12 @@ contains
     Call random_seed(put=rng_state)
     Gc = G0; phase_c = phase0
     walker%GR = Gc
-    Call gpu_g_host_wrote(walker%mirror)
-    Call gpu_g_wrap(walker%mirror,walker%GR)                                    ! Upload Gc from the bound host array
+    Call gpu_g_host_wrote(walker%device%g)
+    Call gpu_g_wrap(walker%device%g,walker%GR)                                    ! Upload Gc from the bound host array
     Call Local_flush([field_view_t(walker%sigma)], G_d, Ndim, N_FL, 1, LOCAL_SLICE_ENTER)
     Call slot_run(G_d, phase_c, dir, tog_c, np_c, control)
     next_c = ranf_wrap()
-    Call gpu_g_host(walker%mirror,walker%GR)
+    Call gpu_g_host(walker%device%g,walker%GR)
     Gc = walker%GR
     gerr = maxval(abs(Gc - Gr)) / maxval(abs(Gr))
     ok = np_c == np_r .and. next_c == next_r .and. gerr <= TOL .and. abs(phase_c - phase_r) <= TOL
@@ -210,8 +210,8 @@ contains
     Call Sync_to_device('test input', size(nsigma_d), nsigma_d)
     Gc = G0
     walker%GR = Gc
-    Call gpu_g_host_wrote(walker%mirror)
-    Call gpu_g_wrap(walker%mirror,walker%GR)
+    Call gpu_g_host_wrote(walker%device%g)
+    Call gpu_g_wrap(walker%device%g,walker%GR)
     Call Local_flush([field_view_t(walker%sigma)], G_d, Ndim, N_FL, 1, LOCAL_SLICE_ENTER)
     Call Local_flush([field_view_t(walker%sigma)], G_d, Ndim, N_FL, 1, LOCAL_G_SAVE)
     hs(1) = walker%sigma%f(1, nt)

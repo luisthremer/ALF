@@ -86,7 +86,7 @@ contains
     Integer, intent(in) :: dir
     Integer :: nf_eff
     call Householder_qr_begin_host(walker, dir)
-    If (.not. gpu_stab_on) return
+    If (.not. gpu_stab_on .or. walker%device%host_sweep) return
     Do nf_eff = 1, N_FL_eff
        If (dir > 0) then
           call gpu_stab_reset_r(nf_eff)
@@ -104,7 +104,7 @@ contains
     Integer :: nt, nf, nf_eff, nvar
     Logical :: sweep_end
 
-    If (.not. gpu_stab_on) then
+    If (.not. gpu_stab_on .or. walker%device%host_sweep) then
        call Householder_qr_step_host(walker, nst, dir, chk)
        return
     endif
@@ -133,7 +133,7 @@ contains
     If (nt > Ltrot/2) nvar = 2
     Do nf_eff = 1, N_FL_eff
        nf = Calc_Fl_map(nf_eff)
-       call gpu_stab_cgr(nf_eff, nf, nvar, walker%GR, walker%Phase_array(nf), .true., walker%mirror, chk(nf))
+       call gpu_stab_cgr(nf_eff, nf, nvar, walker%GR, walker%Phase_array(nf), .true., walker%device%g, chk(nf))
     Enddo
     If (sweep_end) then
        ! udvst(NSTM) = 1 for the next upward sweep (after the CGR, as the host variant)

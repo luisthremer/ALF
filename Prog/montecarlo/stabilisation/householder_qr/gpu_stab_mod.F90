@@ -118,7 +118,7 @@ Module gpu_stab_mod
   Use accel_config_mod, only: Accel_get_str, Accel_get_log, Accel_get_int
   Use accel_coverage_mod, only: Coverage_add, COV_ASSISTED
   Use debug_config_mod, only: Debug_get, Debug_is
-  Use qmc_walker_mod, only: qmc_walker_t, Walker_stack_on_device
+  Use qmc_walker_mod, only: qmc_walker_t
   Use stabilisation_mod, only: g_check_t
   Use UDV_State_mod, only: UDV_State
   Use device_memory_mod, only: Dev_map_proj, Dev_map_stab, Dev_map_walkers, Dev_unmap_proj, Dev_unmap_stab, &
@@ -224,7 +224,7 @@ Contains
 !--------------------------------------------------------------------
   Subroutine gpu_stab_setup(walker)
     Implicit none
-    Type (qmc_walker_t), intent(in) :: walker
+    Type (qmc_walker_t), intent(inout) :: walker
     Integer :: n, nfe, info, lw
     Complex (Kind=Kind(0.d0)) :: wq(1)
     Character (len=256) :: line
@@ -315,7 +315,7 @@ Contains
        call gpu_stab_reset_st(s_nstm, nfe)
     enddo
     gpu_stab_on = .true.
-    Walker_stack_on_device = .true.
+    walker%device%stack_on_device = .true.
     write(line,'(A,I0,A,I0)') 'GPU stabilization (step 1d): ACTIVE (decompose, CGR and precision check on the device), N = ', n, &
          & ', Nstm = ', s_nstm
 #if defined(STABLOG)
@@ -380,7 +380,6 @@ Contains
        deallocate(p_wf, p_S, p_R)
     endif
     gpu_stab_on = .false.
-    Walker_stack_on_device = .false.
   end subroutine gpu_stab_finalize
 
 !====================================================================
@@ -2137,7 +2136,7 @@ Contains
        call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
     endif
     call gpu_get_udv(walker)
-    call gpu_g_host(walker%mirror,walker%GR)
+    call gpu_g_host(walker%device%g,walker%GR)
   end subroutine gpu_temper_pre
 
 !--------------------------------------------------------------------
@@ -2157,7 +2156,7 @@ Contains
     endif
     if (.not. gpu_stab_on) return
     call gpu_stab_put_udv(walker)
-    call gpu_g_host_wrote(walker%mirror)
+    call gpu_g_host_wrote(walker%device%g)
   end subroutine gpu_temper_post
 
 !--------------------------------------------------------------------
@@ -2177,9 +2176,10 @@ Contains
        write(error_unit,*) 'gpu_walker_store: pending low-rank update at the walker switch'
        call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
     endif
-    call walker%mirror%complete(walker%logical_id,gpu_lr_pending())
+    call walker%device%require_idle()
+    call walker%device%g%complete(walker%logical_id,gpu_lr_pending())
     call walker_xfer(iw, nw, .true.)
-    call walker%mirror%park(walker%logical_id,wk_ticket(iw))
+    call walker%device%g%park(walker%logical_id,wk_ticket(iw))
   end subroutine gpu_walker_store
 
   Subroutine gpu_walker_load(walker, iw, nw)
@@ -2189,7 +2189,7 @@ Contains
     if (.not. gpu_active .or. nw == 1) return
     if (.not.allocated(wk_ticket)) call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
     if (iw<1 .or. iw>size(wk_ticket)) call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
-    call walker%mirror%resume(walker%logical_id,walker%GR,wk_ticket(iw))
+    call walker%device%g%resume(walker%logical_id,walker%GR,wk_ticket(iw))
     if (Debug_is('gpu_fault', 'walker')) return     ! negative control: the next walker runs on the state of the last one
     call walker_xfer(iw, nw, .false.)
   end subroutine gpu_walker_load

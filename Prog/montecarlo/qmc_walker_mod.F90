@@ -77,7 +77,7 @@ Module qmc_walker_mod
   Use accel_config_mod, only: Accel_declare_number, Accel_get_int, ACCEL_STABLE
   Use time_displaced_mod, only: Tau_workspace
   Use slot_measure_mod, only: Measure_workspace
-  Use device_memory_mod, only: G_mirror_t
+  Use device_memory_mod, only: Device_workspace
 
   Implicit none
   private
@@ -112,17 +112,14 @@ Module qmc_walker_mod
      Type(legacy_rng_t) :: rng
      Type(Tau_workspace) :: tau
      Type(Measure_workspace) :: measure
-     Type(G_mirror_t) :: mirror
+     Type(Device_workspace) :: device
      Type(CGR_workspace) :: cgr
      Type(Group_workspace) :: batch
   end Type qmc_walker_t
 
-  !> .true. while the UDV stack lives on the device (set by the device stabilisation, gpu_stab_mod).
-  Logical :: Walker_stack_on_device = .false.
-
   public :: Walker_gather, Walker_scatter
   public :: Walker_layout, Walker_alloc, Walker_dealloc, Walker_init_stack, Walker_init_GR, &
-       &    Walker_set_nwrap, Reset_udv, Walker_activate, Walker_deactivate, Walker_stack_on_device
+       &    Walker_set_nwrap, Reset_udv, Walker_activate, Walker_deactivate
   public :: Walker_declare_settings, Walker_group_check, Walker_group_size, Walker_group_count, Walker_group_first, &
        &    Walker_group_last, Walker_group_enter, Walker_group_leave, Walker_select, Walker_release
 
@@ -205,7 +202,7 @@ Module qmc_walker_mod
       Type (qmc_walker_t), intent(inout) :: walker
       Integer :: nf_eff, n
 
-      Call walker%mirror%dealloc()
+      Call walker%device%dealloc()
       Call walker%measure%dealloc()
       Call walker%cgr%dealloc()
       Call walker%batch%dealloc()
@@ -298,7 +295,7 @@ Module qmc_walker_mod
     !> @details
     !> Call it after Sweep_down (G on slice 0, udvr reset) and before Sweep_up; G and the phase stay as they are. The
     !> walker is then bit for bit the walker a run started with this Nwrap would have after Walker_init_stack.
-    !> Host storage only: with a device-resident stack (Walker_stack_on_device) a change of the layout stops the run (the
+    !> Host storage only: with a device-resident stack (walker%device%stack_on_device) a change of the layout stops the run (the
     !> device buffers are sized by NSTM once; no caller changes Nwrap in production yet).
     !--------------------------------------------------------------------
     Subroutine Walker_set_nwrap(walker, Ltrot, Nwrap)
@@ -311,7 +308,7 @@ Module qmc_walker_mod
       If (new%NSTM == walker%NSTM) then
          If (all(new%Stab_nt == walker%Stab_nt)) return
       endif
-      If (Walker_stack_on_device) then
+      If (walker%device%stack_on_device) then
          write(error_unit,*) 'Error: Walker_set_nwrap: the UDV stack lives on the device (device stabilisation), a new Nwrap is not supported there.'
          CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
       endif

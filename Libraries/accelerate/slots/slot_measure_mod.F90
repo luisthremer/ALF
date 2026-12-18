@@ -67,6 +67,7 @@ module slot_measure_mod
   integer, parameter :: empty=0, idle=1, active=2
   type, public :: Measure_workspace
      complex(kind=kind(0.d0)), allocatable :: prepared(:,:,:,:)
+     logical :: g00_same=.false.  ! symmetrised G00 for this tau pass, cleared at every new G00
      integer, private :: state=empty, n=0, nfl=0
    contains
      procedure :: alloc => measure_alloc
@@ -186,6 +187,7 @@ contains
     if (allocated(ctx%prepared)) deallocate(ctx%prepared)
     ctx%n=0
     ctx%nfl=0
+    ctx%g00_same=.false.
     call transition(ctx,active,empty,'release without reservation')
   end subroutine measure_dealloc
 

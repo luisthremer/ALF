@@ -520,7 +520,7 @@ Contains
     nsigma_d = walker%sigma%f
     nsigma_t = Op_V(:,1)%type
     call alloc_buffers()
-    call map_to_device(walker%mirror)
+    call map_to_device(walker%device%g)
     gpu_active = .true.
     call system_clock(c1)
     tsetup = real(c1-c0,kind(0.d0))/real(crate,kind(0.d0))
@@ -571,7 +571,7 @@ Contains
        end select
        call gpu_selftest()
     endif
-    call walker%mirror%acquire(walker%logical_id,walker%GR)
+    call walker%device%g%acquire(walker%logical_id,walker%GR)
   end subroutine gpu_state_setup
 
 !--------------------------------------------------------------------
@@ -1200,8 +1200,8 @@ Contains
     Call need_active('gpu_put_G')
     do nfe = 1, g_NFLeff
        nf = Calc_Fl_map(nfe)
-       Call walker%mirror%host_wrote(walker%logical_id,nf)
-       Call walker%mirror%to_device(walker%logical_id,nf,walker%GR,'G, upload of the walker')
+       Call walker%device%g%host_wrote(walker%logical_id,nf)
+       Call walker%device%g%to_device(walker%logical_id,nf,walker%GR,'G, upload of the walker')
     enddo
   End Subroutine gpu_put_G
 
@@ -1218,7 +1218,7 @@ Contains
     do nfe = 1, g_NFLeff
        nf = Calc_Fl_map(nfe)
        ! The explicit round-trip test poisons the host buffer.
-       Call walker%mirror%to_host(walker%logical_id,nf,walker%GR,'G, download to the walker',force=.true.)
+       Call walker%device%g%to_host(walker%logical_id,nf,walker%GR,'G, download to the walker',force=.true.)
     enddo
   End Subroutine gpu_get_G
 
@@ -1998,12 +1998,12 @@ Contains
     call alloc_scratch_walker(wref)
     call fill_scratch_walker(wref, 4711_int64)
     call fill_scratch_walker(w, 4711_int64)
-    call w%mirror%acquire(w%logical_id,w%GR)
+    call w%device%g%acquire(w%logical_id,w%GR)
     call gpu_put_G(w)
     call gpu_put_udv(w)
     call fill_scratch_walker(w, 99_int64)          ! poison: different bits
     call gpu_get_G(w)
-    call w%mirror%release(w%logical_id)
+    call w%device%g%release(w%logical_id)
     call gpu_get_udv(w)
     do nfe = 1, g_NFLeff
        nf = Calc_Fl_map(nfe)

@@ -20,7 +20,7 @@
 !>
 !> @details
 !> Four operations, chosen together (acceleration key time_displaced):
-!>  * Tau_step_begin(work, mirror, GR, GT0, G0T, G00, GTT): G00 = GT0 = GTT = G, G0T = -(1 - G) of every computed flavour, fresh right
+!>  * Tau_step_begin(work, device, GR, GT0, G0T, G00, GTT): G00 = GT0 = GTT = G, G0T = -(1 - G) of every computed flavour, fresh right
 !>    propagation; the four pointers are set to the variant's arrays (TAU_M hands them to the slot measure, whose device
 !>    variant recognises device arrays by their address).
 !>  * Tau_step_slice(work, nt1, gtt): GT0 = B(nt1) GT0, G0T = G0T B(nt1)^-1 and, if gtt, GTT = B(nt1) GTT B(nt1)^-1
@@ -69,25 +69,29 @@ module time_displaced_mod
   end type tau_check_t
 
   abstract interface
-     subroutine tau_begin_if(work, mirror, GR, GT0, G0T, G00, GTT)
-       Use device_memory_mod, only: G_mirror_t
+     subroutine tau_begin_if(work, device, GR, GT0, G0T, G00, GTT)
+       Use device_memory_mod, only: Device_workspace
        import :: Tau_workspace
-       Type(G_mirror_t), intent(inout) :: mirror
+       Type(Device_workspace), intent(inout) :: device
        Type(Tau_workspace), target, intent(inout) :: work
        Complex (Kind=Kind(0.d0)), intent(in) :: GR(:,:,:)
        Complex (Kind=Kind(0.d0)), pointer, contiguous, intent(out) :: GT0(:,:,:), G0T(:,:,:), G00(:,:,:), GTT(:,:,:)
      end subroutine tau_begin_if
-     subroutine tau_slice_if(work, nsigma, nt1, gtt)
+     subroutine tau_slice_if(work, device, nsigma, nt1, gtt)
+       Use device_memory_mod, only: Device_workspace
        Use Fields_mod, only: Fields
        import :: Tau_workspace
+       Type(Device_workspace), intent(inout) :: device
        Type(Tau_workspace), target, intent(inout) :: work
        Type(Fields), intent(in) :: nsigma
        Integer, intent(in) :: nt1
        Logical, intent(in) :: gtt
      end subroutine tau_slice_if
-     subroutine tau_stab_if(work, nsigma, GR, udvst, nst, ntst, nt1, chk)
+     subroutine tau_stab_if(work, device, nsigma, GR, udvst, nst, ntst, nt1, chk)
+       Use device_memory_mod, only: Device_workspace
        Use Fields_mod, only: Fields
        import :: Tau_workspace, UDV_State, tau_check_t
+       Type(Device_workspace), intent(inout) :: device
        Type(Tau_workspace), target, intent(inout) :: work
        Type(Fields), intent(in) :: nsigma
        Complex (Kind=Kind(0.d0)), intent(in) :: GR(:,:,:)
@@ -95,8 +99,10 @@ module time_displaced_mod
        Integer, intent(in) :: nst, ntst, nt1
        Type (tau_check_t), intent(out) :: chk(:,:)
      end subroutine tau_stab_if
-     subroutine tau_end_if(work)
+     subroutine tau_end_if(work, device)
+       Use device_memory_mod, only: Device_workspace
        import :: Tau_workspace
+       Type(Device_workspace), intent(inout) :: device
        Type(Tau_workspace), target, intent(inout) :: work
      end subroutine tau_end_if
   end interface

@@ -41,7 +41,7 @@ Module gpu_langevin_mod
   Use Control, only: Control_PrecisionP
   Use QMC_runtime_var, only: get_Ltau
   Use UDV_State_mod, only: UDV_State
-  Use device_memory_mod, only: G_mirror_t
+  Use device_memory_mod, only: G_mirror_t, Device_workspace
   Use cgr1_mod, only: CGR_workspace
   Use device_memory_mod, only: Dev_map_langevin, Dev_unmap_langevin, G_d, nsigma_d, V_meta, V_type, V_g, V_P, lg_O, lg_ooff, &
        &                       lg_alpha, lg_Z, lg_F, Sync_to_device, Sync_to_host, V_E, V_phi4, V_M, V_U, V_exp, &
@@ -132,33 +132,35 @@ Contains
     Integer, intent(in) :: point
     Logical, intent(out) :: on_dev
     on_dev = .false.
+    if (walker%device%host_sweep) return
     select case (point)
     case (SYNC_G_WRAP)
        on_dev = gpu_upd_enabled()
-       if (on_dev) call gpu_g_wrap(walker%mirror,walker%GR)
+       if (on_dev) call gpu_g_wrap(walker%device%g,walker%GR)
     case (SYNC_G_MEASURE)
        if (gpu_measure_eq_dev()) then
-          call gpu_measure_g_dev(walker%mirror,walker%GR)
+          call gpu_measure_g_dev(walker%device%g,walker%GR)
           on_dev = .true.
        elseif (gpu_stab_on) then
-          call gpu_g_host(walker%mirror,walker%GR)
+          call gpu_g_host(walker%device%g,walker%GR)
        endif
     case (SYNC_G_TAU_P_STAB)
        if (gpu_stab_on) then
           call gpu_stab_export_r(walker%udvr)
-          call gpu_g_host(walker%mirror,walker%GR)
+          call gpu_g_host(walker%device%g,walker%GR)
        endif
     case (SYNC_G_TAU_P_END)
-       if (gpu_stab_on) call gpu_g_host(walker%mirror,walker%GR)
+       if (gpu_stab_on) call gpu_g_host(walker%device%g,walker%GR)
     case (SYNC_G_TAU_M)
-       if (gpu_stab_on .and. .not. gpu_tau_on) call gpu_g_host(walker%mirror,walker%GR)
+       if (gpu_stab_on .and. .not. gpu_tau_on) call gpu_g_host(walker%device%g,walker%GR)
     end select
   end subroutine gpu_walker_sync_g
 
 !> langevin_forces, device variant: G and the storage are on the device iff the device stabilisation is on.
-  Logical function gpu_lang_now()
+  Logical function gpu_lang_now(device)
     Implicit none
-    gpu_lang_now = gpu_stab_on
+    Type(Device_workspace), intent(in) :: device
+    gpu_lang_now = gpu_stab_on .and. .not.device%host_sweep
   end function gpu_lang_now
 
 !--------------------------------------------------------------------
@@ -423,13 +425,13 @@ Contains
 !> Langevin_HMC_Forces on the device.  On input G (host GR or G_d) on slice 0 and the device storage full of left propagations.
 !> On output the forces in Forces(:,:), Phase updated at the stabilisation points, the equal-time observables measured
 !> (Calc_Obser_eq) with weight Delta_t_running; G_d on slice Ltrot (as the CPU routine leaves GR).
-  Subroutine gpu_lang_forces(lanes, Forces, Phase, GR, solver, mirror, measure, Test, udvr, udvl, Stab_nt, udvst, LOBS_ST, LOBS_EN, &
+  Subroutine gpu_lang_forces(lanes, Forces, Phase, GR, solver, device, measure, Test, udvr, udvl, Stab_nt, udvst, LOBS_ST, LOBS_EN, &
        &                     Calc_Obser_eq, Delta_t_running)
     Use field_state_mod, only: field_view_t
     Use slot_measure_mod, only: Measure_workspace
     Implicit none
     Type(Measure_workspace), intent(inout) :: measure
-    Type(G_mirror_t), intent(inout) :: mirror
+    Type(Device_workspace), intent(inout) :: device
     Type(CGR_workspace), intent(inout) :: solver
     Type(field_view_t), intent(in) :: lanes(:)
     Complex (Kind=Kind(0.d0)), intent(inout) :: Forces(:,:), Phase
@@ -443,15 +445,15 @@ Contains
     Integer :: nf_eff, nf, NST, NTAU, NTAU1, NT1, NVAR, owner
     Complex (Kind=Kind(0.d0)) :: Z, Z1, Phase_array(N_FL)
 
-    if (.not. gpu_stab_on) then       ! host data (GPU path off): the host variant
-       call Forces_pass_host(lanes, Forces, Phase, GR, solver, mirror, measure, Test, udvr, udvl, Stab_nt, udvst, LOBS_ST, LOBS_EN, &
+    if (.not. gpu_stab_on .or. device%host_sweep) then       ! host data (GPU path off): the host variant
+       call Forces_pass_host(lanes, Forces, Phase, GR, solver, device, measure, Test, udvr, udvl, Stab_nt, udvst, LOBS_ST, LOBS_EN, &
             &                Calc_Obser_eq, Delta_t_running)
        return
     endif
     call lg_setup()
     lg_npass = lg_npass + 1
-    owner=mirror%owner()
-    call lg_g_in(mirror,GR)
+    owner=device%g%owner()
+    call lg_g_in(device%g,GR)
     do nf_eff = 1, N_FL_eff
        call gpu_stab_reset_r(nf_eff)
     enddo
@@ -460,7 +462,7 @@ Contains
        NTAU1 = NTAU + 1
        call lg_wrap_forces(NTAU1)
        do nf_eff = 1, N_FL_eff
-          call mirror%device_wrote(owner,Calc_Fl_map(nf_eff))       ! G_d moved on: a host reader must fetch it again
+          call device%g%device_wrote(owner,Calc_Fl_map(nf_eff))       ! G_d moved on: a host reader must fetch it again
        enddo
        if (NTAU1 == Stab_nt(NST)) then
           NT1 = Stab_nt(NST-1)
@@ -471,7 +473,7 @@ Contains
              call gpu_stab_load_l(NST, nf_eff)               ! udvl = udvst(NST), the storage unchanged
              NVAR = 1
              if (NTAU1 > Ltrot/2) NVAR = 2
-             call gpu_stab_cgr(nf_eff, nf, NVAR, GR, Z1, .true., mirror)     ! CGR + Control_PrecisionG, G stays on the device
+             call gpu_stab_cgr(nf_eff, nf, NVAR, GR, Z1, .true., device%g)     ! CGR + Control_PrecisionG, G stays on the device
              call Op_phase(Z1, Op_V, lanes(1)%sigma, nf)
              Phase_array(nf) = Z1
           enddo
@@ -484,10 +486,10 @@ Contains
        endif
        if (NTAU1 >= LOBS_ST .and. NTAU1 <= LOBS_EN .and. Calc_Obser_eq) then
           if (gpu_measure_eq_dev()) then
-             call gpu_measure_g_dev(mirror,GR)
+             call gpu_measure_g_dev(device%g,GR)
              call Measure_eq(measure, lanes, G_d, Ndim, N_FL, 1, [Phase], NTAU1, Delta_t_running)   ! slot measure, device variant on G_d
           else
-             call gpu_g_host(mirror,GR)
+             call gpu_g_host(device%g,GR)
              call Measure_eq(measure, lanes, GR, Ndim, N_FL, 1, [Phase], NTAU1, Delta_t_running)   ! slot measure, host data
           endif
        endif
@@ -500,10 +502,10 @@ Contains
 !--------------------------------------------------------------------
 !> Langevin_HMC_Reset_storage on the device: storage from Ltrot down to 0 and G on slice 0 with the phase (CGR NVAR = 1, no
 !> precision control, as the CPU routine).  The fields were changed on the host: H->D of nsigma first.
-  Subroutine gpu_lang_reset(solver, mirror, nsigma, Phase, GR, udvr, udvl, Stab_nt, udvst)
+  Subroutine gpu_lang_reset(solver, device, nsigma, Phase, GR, udvr, udvl, Stab_nt, udvst)
     Use Fields_mod, only: Fields
     Implicit none
-    Type(G_mirror_t), intent(inout) :: mirror
+    Type(Device_workspace), intent(inout) :: device
     Type(CGR_workspace), intent(inout) :: solver
     Type(Fields), intent(in) :: nsigma
     Complex (Kind=Kind(0.d0)), intent(inout) :: Phase
@@ -514,8 +516,8 @@ Contains
     Integer :: NSTM, nf_eff, nf, NST
     Complex (Kind=Kind(0.d0)) :: Z, Phase_array(N_FL)
 
-    if (.not. gpu_stab_on) then       ! host data (GPU path off): the host variant
-       call Forces_reset_host(solver, mirror, nsigma, Phase, GR, udvr, udvl, Stab_nt, udvst)
+    if (.not. gpu_stab_on .or. device%host_sweep) then       ! host data (GPU path off): the host variant
+       call Forces_reset_host(solver, device, nsigma, Phase, GR, udvr, udvl, Stab_nt, udvst)
        return
     endif
     call lg_setup()
@@ -543,7 +545,7 @@ Contains
     Phase_array = cmplx(1.d0, 0.d0, kind(0.d0))
     do nf_eff = 1, N_FL_eff
        nf = Calc_Fl_map(nf_eff)
-       call gpu_stab_cgr(nf_eff, nf, 1, GR, Z, .false., mirror)
+       call gpu_stab_cgr(nf_eff, nf, 1, GR, Z, .false., device%g)
        call Op_phase(Z, Op_V, nsigma, nf)
        Phase_array(nf) = Z
     enddo
@@ -557,7 +559,7 @@ Contains
              call gpu_stab_get_st(NST, nf_eff, udvst(NST, nf_eff))
           enddo
        enddo
-       call gpu_g_host(mirror,GR)
+       call gpu_g_host(device%g,GR)
     endif
   end subroutine gpu_lang_reset
 
