@@ -542,6 +542,8 @@ else()
   endforeach()
   # negative controls: device G + 1e-6 (must exceed the tolerance by 1e3), and the fault ALF_GPU_FAULT=obs (device scalars and
   # weights x (1 + 1e-3)) must make the comparison fail
+  gpu_obs_test(gpu-obs-busy-eq "" "Measurement workspace: reuse before completion" busy-eq)
+  gpu_obs_test(gpu-obs-busy-tau "" "Measurement workspace: reuse before completion" busy-tau)
   gpu_obs_test(gpu-obs-control-g "" "gpu-obs test passed: control 1" control 1)
   gpu_obs_test(gpu-obs-fault-obs "ALF_GPU_DEBUG=1;ALF_GPU_FAULT=obs" "gpu-obs test FAILED" eq sq2s)
 

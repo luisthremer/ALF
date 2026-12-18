@@ -114,6 +114,8 @@ Program Test_gpu_obs
   Case ('eq')
      Call get_command_argument(3, symm_row)
      Call run_case(trim(cname), 0)
+  Case ('busy-eq','busy-tau')
+     Call run_case('sq2s', 0)
   Case ('control')
      Read(cname,*) ncontrol
      Call run_case('bil2', ncontrol)
@@ -124,7 +126,7 @@ Program Test_gpu_obs
   Case ('plan')
      Call plan_rule(trim(cname))
   Case default
-     Write(error_unit,*) 'usage: 53-gpu-obs eq <case> | control 1 | cover <model> [N_SUN N_FL] | plan <rule>'
+     Write(error_unit,*) 'usage: 53-gpu-obs eq <case> | busy-eq | busy-tau | control 1 | cover <model> [N_SUN N_FL] | plan <rule>'
      Call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
   End Select
   If (n_fail > 0) then
@@ -291,7 +293,9 @@ contains
     If (control == 1) Gs = Gs + 1.d-6*Gh(:,:,:,2)     ! perturbed host G (uploaded)
     walker%GR = Gs
     Call gpu_measure_g_dev(walker%device%g,walker%GR)
+    If (mode=='busy-eq') Call walker%measure%reset(Ndim,N_FL,.true.,.false.)
     Call Measure_eq(walker%measure, [field_view_t(walker%sigma)], G_d, Ndim, N_FL, 1, [ph(1)], 1, w(1))
+    If (mode=='busy-eq') Call walker%measure%complete()
     Call walker%device%g%complete(walker%logical_id,0)
     G_d = Gh(:,:,:,2)
     If (control == 1) G_d = G_d + 1.d-6*Gh(:,:,:,1)
@@ -333,7 +337,9 @@ contains
           Call Sync_to_device('test input', size(G_d), G_d)
           Call Sync_to_device('test input', size(GTT_d), GTT_d)
           walker%measure%g00_same=.false.
+          If (mode=='busy-tau') Call walker%measure%reset(Ndim,N_FL,.true.,.true.)
           Call Measure_tau(walker%measure, [field_view_t(walker%sigma)], GT0_d, G0T_d, G_d, GTT_d, Ndim, N_FL, 1, [ph(k)], nt, nt, 0, w(k), .false.)
+          If (mode=='busy-tau') Call walker%measure%complete()
        Enddo
        Call gpu_measure_flush()
        Call pack_all(Dbuf, nbuf, blk, blabel)
