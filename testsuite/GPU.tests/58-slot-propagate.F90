@@ -92,7 +92,7 @@ Program Test_slot_propagate
      Enddo
   Enddo
 
-  Call Finalize_gpu()
+  Call Finalize_gpu(walker)
   Call Walker_dealloc(walker)
   Call Clear_Ham_state()
   If (n_fail > 0) then

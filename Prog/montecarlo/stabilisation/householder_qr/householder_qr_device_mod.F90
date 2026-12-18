@@ -133,7 +133,7 @@ contains
     If (nt > Ltrot/2) nvar = 2
     Do nf_eff = 1, N_FL_eff
        nf = Calc_Fl_map(nf_eff)
-       call gpu_stab_cgr(nf_eff, nf, nvar, walker%GR, walker%Phase_array(nf), .true., .true., chk(nf))
+       call gpu_stab_cgr(nf_eff, nf, nvar, walker%GR, walker%Phase_array(nf), .true., walker%mirror, chk(nf))
     Enddo
     If (sweep_end) then
        ! udvst(NSTM) = 1 for the next upward sweep (after the CGR, as the host variant)

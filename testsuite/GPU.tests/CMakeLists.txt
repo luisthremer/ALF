@@ -346,6 +346,8 @@ else()
     set_tests_properties(${name} PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=1;${env}" TIMEOUT 300
       PASS_REGULAR_EXPRESSION "${regex}")
   endfunction()
+  slot_stab_test(slot-stab-switch "" "slot-stab test passed: switch" switch)
+  slot_stab_test(slot-stab-crossed "" "G mirror: wrong saved slot" crossed)
   slot_stab_test(slot-stab-su2 "" "slot-stab test passed: su2" su2)
   slot_stab_test(slot-stab-mz "" "slot-stab test passed: mz" mz)
   slot_stab_test(slot-stab-disabled "ALF_GPU_DISABLE=1" "slot-stab test passed: disabled" disabled)

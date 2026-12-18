@@ -77,6 +77,7 @@ Module qmc_walker_mod
   Use accel_config_mod, only: Accel_declare_number, Accel_get_int, ACCEL_STABLE
   Use time_displaced_mod, only: Tau_workspace
   Use slot_measure_mod, only: Measure_workspace
+  Use device_memory_mod, only: G_mirror_t
 
   Implicit none
   private
@@ -106,11 +107,12 @@ Module qmc_walker_mod
      Integer,                   Dimension(:),     Allocatable :: Stab_nt
      Class (UDV_State),         Dimension(:,:),   Allocatable :: udvst
      ! Stable identity within a parameter set. The file suffix is logical_id.
-     Integer :: parameter_group, logical_id
+     Integer :: parameter_group, logical_id=0
      Type(Fields) :: sigma
      Type(legacy_rng_t) :: rng
      Type(Tau_workspace) :: tau
      Type(Measure_workspace) :: measure
+     Type(G_mirror_t) :: mirror
      Type(CGR_workspace) :: cgr
      Type(Group_workspace) :: batch
   end Type qmc_walker_t
@@ -203,6 +205,7 @@ Module qmc_walker_mod
       Type (qmc_walker_t), intent(inout) :: walker
       Integer :: nf_eff, n
 
+      Call walker%mirror%dealloc()
       Call walker%measure%dealloc()
       Call walker%cgr%dealloc()
       Call walker%batch%dealloc()
@@ -402,6 +405,7 @@ Module qmc_walker_mod
 
     !> @brief Allocate one group buffer before entering the slice loop.
     Subroutine Group_prepare(this, n, nfl, nw)
+      Use iso_fortran_env, only: int64
       Class(Group_workspace), intent(inout) :: this
       Integer, intent(in) :: n, nfl, nw
       Integer :: status
@@ -409,6 +413,7 @@ Module qmc_walker_mod
 
       If (this%active) Call Group_error("Group workspace in use")
       If (min(n,nfl,nw)<1) Call Group_error("Invalid group shape")
+      If (int(n,int64)>huge(0_int64)/n/nfl/nw/16) Call Group_error("Group matrix extent overflow")
       If (allocated(this%green)) then
          If (all(shape(this%green)==[n,n,nfl,nw])) return
          Call this%dealloc()

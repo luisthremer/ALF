@@ -127,7 +127,8 @@ Module gpu_stab_mod
        &                       st_ipiv, udw_det, udv_det, p_wf, p_S, p_R, wk_c, wk_r, Sync_to_device, Sync_to_host, &
        &                       Sync_to_device_r, Sync_to_host_r, Sync_to_device_i, bg_G, bg_T, bg_T2, bg_W, bg_s, &
        &                       Dev_map_bgs, Dev_unmap_bgs
-  Use gpu_state_mod, only: gpu_put_udv, gpu_get_udv, gpu_active, g_dev_ok, g_host_ok, info_line, &
+  Use device_memory_mod, only: G_mirror_t
+  Use gpu_state_mod, only: gpu_put_udv, gpu_get_udv, gpu_active, info_line, &
        &                        selftest_fail, rnd, rel_diff, finite_c, say
   Use gpu_update_mod, only: gpu_upd_enabled, gpu_g_host, gpu_g_host_wrote
   Use gpu_lowrank_mod, only: gpu_lr_pending
@@ -171,7 +172,8 @@ Module gpu_stab_mod
   Logical, Allocatable, Save :: w_det_ok(:,:), st_det_ok(:,:)                    ! host flags
   ! T12 B1: chain state of the walkers that are not active (gpu_walker_store / gpu_walker_load; N_walkers > 1 only).
   ! Device copies, not move_alloc: a mapped allocatable keeps its device address, the cached device pointers stay valid.
-  Logical, Allocatable, Save :: wk_gd(:,:), wk_gh(:,:), wk_wd(:,:,:), wk_sd(:,:,:)   ! g_dev_ok, g_host_ok, w_det_ok, st_det_ok per walker
+  Integer(int64), allocatable, save :: wk_ticket(:)
+  Logical, Allocatable, Save :: wk_wd(:,:,:), wk_sd(:,:,:)
   Complex (Kind=Kind(0.d0)), Allocatable, Save :: st_work(:)                   ! LAPACK work space (queried once)
 #if defined(STABLOG) || defined(STAB3)
   Real    (Kind=Kind(0.d0)), Allocatable, Save :: st_rw(:)                     ! RWORK of ZGEQP3
@@ -1471,9 +1473,9 @@ Contains
 !> @brief
 !> CGR(Phase, NVAR, GRUP, udvr, udvl) of cgr1_mod for the device states of flavour nfe (udvl = slot 1, udvr = slot 2).
 !> @details
-!> lazy = .true. (the sweep): G is device-authoritative.  The wrapped G for the precision check is G_d(:,:,nf) (device to
+!> With an explicit mirror during the sweep, G is device-authoritative.  The wrapped G for the precision check is G_d(:,:,nf) (device to
 !> device; uploaded from G once if the device copy is stale), the new G goes to G_d(:,:,nf) and the host G is NOT written
-!> (g_host_ok = .false.; host readers call gpu_g_host).  Otherwise (lazy absent or .false., self-test) G(:,:,nf) on the
+!> (the host copy is stale; host readers call gpu_g_host).  Otherwise (mirror absent, self-test) G(:,:,nf) on the
 !> host receives the new Green function and G_d is not touched.
 !> with_prec: the precision check of Control_PrecisionG against the incoming G (the wrapped one), as a device reduction.
 !> The returned phase is checked by Control_Check_Phase.
@@ -1481,36 +1483,33 @@ Contains
 !> @param[inout] G Green function (host)
 !> @param[out] phase phase of the determinant, as CGR
 !> @param[in] with_prec precision check on/off
-!> @param[in] lazy device-authoritative G
+!> @param[inout] mirror owner of device-authoritative G during a sweep
 !> @param[out] chk optional (with_prec): the four numbers of the check, xmax, xsum, number of non-finite entries of the new and
 !>   of the wrapped G; if present they are returned and Control_PrecisionG_vals is NOT called (the stabilisation slot judges
 !>   them, stabilisation_mod), if absent the check is judged here (Langevin force pass, tests)
 !--------------------------------------------------------------------
-  Subroutine gpu_stab_cgr(nfe, nf, nvar, G, phase, with_prec, lazy, chk)
+  Subroutine gpu_stab_cgr(nfe, nf, nvar, G, phase, with_prec, mirror, chk)
     Implicit none
     Integer, intent(in) :: nfe, nf, nvar
     Complex (Kind=Kind(0.d0)), intent(inout) :: G(Ndim,Ndim,N_FL)
     Complex (Kind=Kind(0.d0)), intent(out) :: phase
     Logical, intent(in) :: with_prec
-    Logical, intent(in), optional :: lazy
+    Type(G_mirror_t), intent(inout), optional :: mirror
     Type (g_check_t), intent(inout), optional :: chk
     Integer :: n, i, j
     Real (Kind=Kind(0.d0)) :: xmax, xsum
     Integer :: nna, nnb
     Logical :: sess
+    Integer :: id
 
     call st_tic(ST_CGR)
     n = s_N
-    sess = .false.
-    if (present(lazy)) sess = lazy
+    sess = present(mirror)
+    if (sess) id=mirror%owner()
     if (with_prec) then
        if (sess) then
-          if (.not. g_dev_ok(nf)) then
-             ! the device copy is stale (host write since): H->D of the wrapped G once (16 N^2 B, unavoidable: host GR is the newer copy)
-             G_d(:,:,nf) = G(:,:,nf)
-             call Sync_to_device('G, before the stabilisation', size(G_d,1)*size(G_d,2), G_d(1,1,nf))
-             g_dev_ok(nf) = .true.
-          endif
+          call mirror%to_device(id,nf,G,'G, before the stabilisation')
+          call mirror%device_read(id,nf)
           !$omp target teams distribute parallel do collapse(2) OMP_TARGET_TL
           do j = 1, n
              do i = 1, n
@@ -1540,8 +1539,7 @@ Contains
     if (sess .and. with_prec .and. fuse_stab() .and. .not. associated(kn_prec)) then
        ! ticket #154: the new G into G_d and the precision numbers (k_prec) in one region
        call k_cgr_end(n, st_Gn, G_d(1,1,nf), st_Gt, st_r, st_pw)
-       g_dev_ok(nf) = .true.
-       g_host_ok(nf) = .false.
+       call mirror%device_wrote(id,nf)
        call Sync_to_host_r('precision numbers', 4, st_r(4))
        xmax = st_r(4); xsum = st_r(5); nna = nint(st_r(6)); nnb = nint(st_r(7))
        if (present(chk)) then
@@ -1560,8 +1558,7 @@ Contains
              G_d(i,j,nf) = st_Gn(i,j)
           enddo
        enddo
-       g_dev_ok(nf) = .true.
-       g_host_ok(nf) = .false.
+       call mirror%device_wrote(id,nf)
     else
        ! D->H of the new G, 16 N^2 B (self-test path: the host receives G)
        call Sync_to_host('G, after the stabilisation', size(st_Gn), st_Gn)
@@ -2140,7 +2137,7 @@ Contains
        call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
     endif
     call gpu_get_udv(walker)
-    call gpu_g_host(walker%GR)
+    call gpu_g_host(walker%mirror,walker%GR)
   end subroutine gpu_temper_pre
 
 !--------------------------------------------------------------------
@@ -2152,7 +2149,7 @@ Contains
 !--------------------------------------------------------------------
   Subroutine gpu_temper_post(walker)
     Implicit none
-    Type (qmc_walker_t), intent(in) :: walker
+    Type (qmc_walker_t), intent(inout) :: walker
     if (.not. gpu_active) return
     if (.not. Debug_is('gpu_fault', 'temper')) then
        nsigma_d = walker%sigma%f
@@ -2160,7 +2157,7 @@ Contains
     endif
     if (.not. gpu_stab_on) return
     call gpu_stab_put_udv(walker)
-    call gpu_g_host_wrote()
+    call gpu_g_host_wrote(walker%mirror)
   end subroutine gpu_temper_post
 
 !--------------------------------------------------------------------
@@ -2171,21 +2168,28 @@ Contains
 !> Bitwise: the restored state is the state the walker left, so each chain runs exactly as a separate process would.
 !> @param[in] iw walker index, nw number of walkers in the process
 !--------------------------------------------------------------------
-  Subroutine gpu_walker_store(iw, nw)
+  Subroutine gpu_walker_store(walker, iw, nw)
     Implicit none
+    Type(qmc_walker_t), intent(inout) :: walker
     Integer, intent(in) :: iw, nw
     if (.not. gpu_active .or. nw == 1) return
     if (gpu_lr_pending() /= 0) then
        write(error_unit,*) 'gpu_walker_store: pending low-rank update at the walker switch'
        call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
     endif
+    call walker%mirror%complete(walker%logical_id,gpu_lr_pending())
     call walker_xfer(iw, nw, .true.)
+    call walker%mirror%park(walker%logical_id,wk_ticket(iw))
   end subroutine gpu_walker_store
 
-  Subroutine gpu_walker_load(iw, nw)
+  Subroutine gpu_walker_load(walker, iw, nw)
     Implicit none
+    Type(qmc_walker_t), intent(inout) :: walker
     Integer, intent(in) :: iw, nw
     if (.not. gpu_active .or. nw == 1) return
+    if (.not.allocated(wk_ticket)) call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+    if (iw<1 .or. iw>size(wk_ticket)) call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+    call walker%mirror%resume(walker%logical_id,walker%GR,wk_ticket(iw))
     if (Debug_is('gpu_fault', 'walker')) return     ! negative control: the next walker runs on the state of the last one
     call walker_xfer(iw, nw, .false.)
   end subroutine gpu_walker_load
@@ -2194,7 +2198,7 @@ Contains
     Implicit none
     if (.not. allocated(wk_c)) return
     call Dev_unmap_walkers()
-    deallocate(wk_c, wk_r, wk_gd, wk_gh)
+    deallocate(wk_c, wk_r, wk_ticket)
     if (allocated(wk_wd)) deallocate(wk_wd, wk_sd)
   end subroutine gpu_walker_finalize
 
@@ -2202,24 +2206,37 @@ Contains
     Implicit none
     Integer, intent(in) :: iw, nw
     Logical, intent(in) :: store
-    Integer :: oc, orr
+    Integer :: oc, orr, status
+    Integer(int64) :: nc, nr
+    Character(len=256) :: message
+    if (iw<1 .or. iw>nw) call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
     if (.not. allocated(wk_c)) then
-       oc = size(G_d) + size(udv_U) + size(udv_V) + size(udv_D) + size(udw_U) + size(udw_V) + size(udw_D) + size(nsigma_d)
-       if (gpu_stab_on) oc = oc + size(udw_det) + size(udv_det)
-       allocate(wk_c(oc, nw), wk_r(size(udv_L) + size(udw_L), nw), wk_gd(size(g_dev_ok), nw), wk_gh(size(g_host_ok), nw))
+       nc = size(G_d,kind=int64) + size(udv_U,kind=int64) + size(udv_V,kind=int64) + size(udv_D,kind=int64) + &
+            & size(udw_U,kind=int64) + size(udw_V,kind=int64) + size(udw_D,kind=int64) + size(nsigma_d,kind=int64)
+       nr = size(udv_L,kind=int64) + size(udw_L,kind=int64)
+       if (gpu_stab_on) nc=nc+size(udw_det,kind=int64)+size(udv_det,kind=int64)
+       ! The k_copy offsets and lengths are default integers.
+       if (max(nc,nr)>huge(0) .or. nc>huge(0_int64)/nw/16 .or. nr>huge(0_int64)/nw/8) then
+          write(error_unit,'(A)') 'Walker slot extent overflow'
+          call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+       endif
+       allocate(wk_c(nc,nw),wk_r(nr,nw),wk_ticket(nw),stat=status,errmsg=message)
+       if (status==0 .and. gpu_stab_on) allocate(wk_wd(2,s_nfe,nw),wk_sd(s_nstm,s_nfe,nw),stat=status,errmsg=message)
+       if (status/=0) then
+          write(error_unit,'(A)') trim(message)
+          call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+       endif
+       wk_ticket=0
        call Dev_map_walkers()
-       if (gpu_stab_on) allocate(wk_wd(2, s_nfe, nw), wk_sd(s_nstm, s_nfe, nw))
     endif
+    if (nw/=size(wk_ticket)) call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
     oc = 0; orr = 0
     call xc(size(G_d), G_d)
     call xc(size(udv_U), udv_U); call xc(size(udv_V), udv_V); call xc(size(udv_D), udv_D)
     call xc(size(udw_U), udw_U); call xc(size(udw_V), udw_V); call xc(size(udw_D), udw_D)
     call xc(size(nsigma_d), nsigma_d)
     call xr(size(udv_L), udv_L); call xr(size(udw_L), udw_L)
-    if (store) then
-       wk_gd(:,iw) = g_dev_ok; wk_gh(:,iw) = g_host_ok
-    else
-       g_dev_ok = wk_gd(:,iw); g_host_ok = wk_gh(:,iw)
+    if (.not.store) then
        ! the host copy of nsigma_d is kept in step with the device one (the low-rank fast path reads it): D->H
        ! (GPU=host shares the memory, so only an offload device sees a stale host copy here)
        call Sync_to_host('fields, walker load', size(nsigma_d), nsigma_d)
@@ -2617,7 +2634,7 @@ Contains
     enddo
   end subroutine k_cgr_mid
 
-!> Ticket #154 (fuse_stab): the end of gpu_stab_cgr (lazy, with precision check) in one serial region: Gd = Gn, then the
+!> Ticket #154 (fuse_stab): the end of gpu_stab_cgr (with mirror and precision check) in one serial region: Gd = Gn, then the
 !> precision numbers of k_prec (r(4) max |Gn - Gt|, r(5) the sum in k_prec's order: column sums pw(j), added in order,
 !> r(6), r(7) the non-finite entries of Gn, Gt).
   Subroutine k_cgr_end(n, Gn, Gd, Gt, r, pw)

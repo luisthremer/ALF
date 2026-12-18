@@ -112,7 +112,7 @@ Program Test_gpu_tau
   Call Setup_gpu_stack(walker)
   Call gpu_tau_selftest(walker)
   Call gpu_tau_finalize()
-  Call Finalize_gpu()
+  Call Finalize_gpu(walker)
   Call Walker_dealloc(walker)
   Call Clear_Ham_state()
 #ifdef MPI

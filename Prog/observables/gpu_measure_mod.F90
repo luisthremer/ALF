@@ -79,7 +79,7 @@ Use measure_mod, only: Measure_eq_host, Measure_tau_host
        &                       o_jc, ob_ti, ob_te, ob_tc, ob_tg, ob_vacc, ob_tx, ob_w, acc, acc0, tacc, tacc0, Asy, Bsy, &
        &                       Tmp, Gw, Ts, &
        &                       ft_P, ft_X, ft_Y, Sync_to_device, Sync_to_device_r, Sync_to_host
-  Use gpu_state_mod, only: gpu_active, g_dev_ok, td_symm_active, info_line
+  Use gpu_state_mod, only: gpu_active, td_symm_active, info_line
   Use debug_config_mod, only: Debug_is
   Use gpu_stab_mod, only: gpu_stab_on
   Use gpu_wrap_mod, only: gpu_symm_build, gpu_symm_copy
@@ -153,15 +153,15 @@ Contains
   End Subroutine gpu_measure_g00_same
 
 !> H->D of the flavours whose device copy G_d is stale (a host writer ran since the last device update); once, not per slice
-  Subroutine gpu_measure_g_dev(GR)
+  Subroutine gpu_measure_g_dev(mirror,GR)
+    Use device_memory_mod, only: G_mirror_t
+    Type(G_mirror_t), intent(inout) :: mirror
     Complex (Kind=Kind(0.d0)), intent(in) :: GR(:,:,:)
-    Integer :: nf
-    do nf = 1, size(GR,3)
-       if (.not. g_dev_ok(nf)) then
-          G_d(:,:,nf) = GR(:,:,nf)
-          call Sync_to_device('G, before the measurement', size(G_d,1)*size(G_d,2), G_d(1,1,nf))
-          g_dev_ok(nf) = .true.
-       endif
+    Integer :: nf,id
+    id=mirror%owner()
+    do nf=1,size(GR,3)
+       call mirror%to_device(id,nf,GR,'G, before the measurement')
+       call mirror%device_read(id,nf)
     enddo
   End Subroutine gpu_measure_g_dev
 

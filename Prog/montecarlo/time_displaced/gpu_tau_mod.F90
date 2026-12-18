@@ -82,7 +82,8 @@ Module gpu_tau_mod
        &                       udv_L, udw_U, udw_V, udw_D, udw_L, G00_d, t_H1, t_H2, t_V1i, t_U2h, t_old, t_GR, t_tau, t_D3, &
        &                       t_Dm1, t_Dm2, t_Rs, t_ipvt, t_ipiv, t_work, Sync_to_device, Sync_to_host, Sync_to_host_r, &
        &                       Sync_to_device_i
-  Use gpu_state_mod, only: gpu_active, g_dev_ok, info_line, rel_diff, selftest_fail
+  Use device_memory_mod, only: G_mirror_t
+  Use gpu_state_mod, only: gpu_active, info_line, rel_diff, selftest_fail
   Use debug_config_mod, only: Debug_get, Debug_is
   Use gpu_wrap_mod, only: gpu_mmthr, gpu_mmthl_m1, gpu_Vslice_R, gpu_Vslice_L
   Use gpu_update_mod, only: gpu_set_host_sweep, gpu_g_host, gpu_g_host_wrote
@@ -138,7 +139,7 @@ Contains
        if (gpu_stab_on) then
           call gpu_temper_pre(walker)
        else
-          call gpu_g_host(walker%GR)
+          call gpu_g_host(walker%mirror,walker%GR)
        endif
        hs_stab = gpu_stab_on; hs_tau = gpu_tau_on
        gpu_stab_on = .false.; gpu_tau_on = .false.
@@ -147,7 +148,7 @@ Contains
        call gpu_set_host_sweep(.false.)
        gpu_stab_on = hs_stab; gpu_tau_on = hs_tau
        call gpu_temper_post(walker)
-       if (.not. gpu_stab_on) call gpu_g_host_wrote()
+       if (.not. gpu_stab_on) call gpu_g_host_wrote(walker%mirror)
     endif
   end subroutine gpu_host_sweep
 
@@ -282,17 +283,18 @@ Contains
 !  The operations of the slot (TAU_M holds the control flow); host variant when the device tau path is off
 !====================================================================
 !> @brief begin: G00 = GT0 = GTT = G, G0T = -(1 - G) on the device, fresh udvr; the pointers go to the device arrays.
-  Subroutine Tau_dev_begin(work, GR, GT0, G0T, G00, GTT)
+  Subroutine Tau_dev_begin(work, mirror, GR, GT0, G0T, G00, GTT)
     Implicit none
+    Type(G_mirror_t), intent(inout) :: mirror
     Type(Tau_workspace), target, intent(inout) :: work
     Complex (Kind=Kind(0.d0)), intent(in) :: GR(:,:,:)
     Complex (Kind=Kind(0.d0)), pointer, contiguous, intent(out) :: GT0(:,:,:), G0T(:,:,:), G00(:,:,:), GTT(:,:,:)
     if (.not. gpu_tau_on) then
-       call Tau_m_begin_host(work, GR, GT0, G0T, G00, GTT)
+       call Tau_m_begin_host(work, mirror, GR, GT0, G0T, G00, GTT)
        return
     endif
     call work%reset(Ndim,N_FL,N_FL_eff,.false.)
-    call tau_begin(GR)
+    call tau_begin(mirror,GR)
     call gpu_measure_g00_same(.false.)             ! G00 is new: the slot measure symmetrises it again
     GT0 => GT0_d
     G0T => G0T_d
@@ -356,16 +358,21 @@ Contains
   end subroutine Tau_dev_end
 
 !> Start of the pass: G00 = GT0 = GTT = G, G0T = -(1 - G) (TAU_M, tau = 0), from G_d on the device.
-  Subroutine tau_begin(GR)
+  Subroutine tau_begin(mirror,GR)
     Implicit none
+    Type(G_mirror_t), intent(inout) :: mirror
+    Integer :: id
     Complex (Kind=Kind(0.d0)), intent(in) :: GR(:,:,:)
     Integer :: nfe, nf
     do nfe = 1, t_nfe
        nf = Calc_Fl_map(nfe)
-       if (g_dev_ok(nf)) then
+       id=mirror%owner()
+       if (mirror%device_valid(id,nf)) then
+          call mirror%device_read(id,nf)
           call k_copy_c(t_N*t_N, G_d(1,1,nf), G00_d(1,1,nf))
        else
           ! H->D: the device copy of G is stale (a host writer ran since the last device update); once per flavour and pass
+          call mirror%host_read(id,nf)
           G00_d(:,:,nf) = GR(:,:,nf)
           call Sync_to_device('G00, start of the tau pass', size(G00_d,1)*size(G00_d,2), G00_d(1,1,nf))
        endif
@@ -784,8 +791,8 @@ Contains
     worst_g = 0.d0; worst_p = 0.d0
     allocate(dA(n,n), dB(n,n), dold(n,n,3,N_FL))
     call host_work%alloc(Ndim,N_FL,N_FL_eff)
-    call Tau_m_begin_host(host_work, walker%GR, hGT0, hG0T, hG00, hGTT)
-    call Tau_dev_begin(walker%tau, walker%GR, dGT0, dG0T, dG00, dGTT)
+    call Tau_m_begin_host(host_work, walker%mirror, walker%GR, hGT0, hG0T, hG00, hGTT)
+    call Tau_dev_begin(walker%tau, walker%mirror, walker%GR, dGT0, dG0T, dG00, dGTT)
     NST = 1
     do NT = 0, Ltrot - 1
        NT1 = NT + 1

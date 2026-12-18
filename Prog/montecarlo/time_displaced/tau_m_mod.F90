@@ -72,11 +72,13 @@
 !> The control flow exists once, here; the slot time_displaced computes (host variant below, device variant gpu_tau_mod).
 !> NWRAP is not used (Stab_nt holds the stabilisation points).
 !--------------------------------------------------------------------
-         SUBROUTINE TAU_M(work, measure, lanes, udvst, GR, PHASE, NSTM, NWRAP, STAB_NT, LOBS_ST, LOBS_EN)
+         SUBROUTINE TAU_M(work, mirror, measure, lanes, udvst, GR, PHASE, NSTM, NWRAP, STAB_NT, LOBS_ST, LOBS_EN)
            Use field_state_mod, only: field_view_t
            
            Use slot_measure_mod, only: Measure_workspace
+           Use device_memory_mod, only: G_mirror_t
            Implicit none
+           Type(G_mirror_t), intent(inout) :: mirror
            Type(Measure_workspace), intent(inout) :: measure
            Type(Tau_workspace), target, intent(inout) :: work
      
@@ -101,7 +103,7 @@
                 & .or. str_to_upper(Langevin_HMC%get_Update_scheme()) == "HMC"
 
            !Tau = 0
-           CALL Tau_step_begin(work, GR, GT0, G0T, G00, GTT)
+           CALL Tau_step_begin(work, mirror, GR, GT0, G0T, G00, GTT)
            NT = 0
            ! slot measure (Symm, reconstruction, ham%OBSERT): G00 and GTT on slice 0
            CALL Measure_tau(measure, lanes, GT0, G0T, G00, GTT, Ndim, N_FL, 1, [PHASE], NT, NT, 0, Mc_step_Weight, .false.)
@@ -135,8 +137,10 @@
 !--------------------------------------------------------------------
 !> @brief Host variant, begin: G00 = GT0 = GTT = G, G0T = -(1 - G) of the computed flavours; fresh right state udvr.
 !--------------------------------------------------------------------
-         SUBROUTINE Tau_m_begin_host(work, GR, GT0, G0T, G00, GTT)
+         SUBROUTINE Tau_m_begin_host(work, mirror, GR, GT0, G0T, G00, GTT)
+           Use device_memory_mod, only: G_mirror_t
            Implicit none
+           Type(G_mirror_t), intent(inout) :: mirror
            Type(Tau_workspace), target, intent(inout) :: work
            Complex (Kind=Kind(0.d0)), intent(in) :: GR(:,:,:)
            Complex (Kind=Kind(0.d0)), pointer, contiguous, intent(out) :: GT0(:,:,:), G0T(:,:,:), G00(:,:,:), GTT(:,:,:)

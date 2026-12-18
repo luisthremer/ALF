@@ -297,9 +297,9 @@ Contains
 
     Associate(v=>view(i))
        If (k==0) then
-          Call Tau_step_begin(w(i)%tau, w(i)%GR,t0,zt,zz,tt)
+          Call Tau_step_begin(w(i)%tau, w(i)%mirror, w(i)%GR,t0,zt,zz,tt)
           If (mode=='early-reuse') then
-             Call Tau_step_begin(w(i)%tau, w(i)%GR,t0,zt,zz,tt)
+             Call Tau_step_begin(w(i)%tau, w(i)%mirror, w(i)%GR,t0,zt,zz,tt)
              Call fail('NOT STOPPED')
           Else if (mode=='teardown') then
              Call Walker_dealloc(w(i))

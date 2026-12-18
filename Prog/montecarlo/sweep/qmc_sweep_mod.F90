@@ -69,7 +69,7 @@ Module qmc_sweep_mod
   Use accelerate_mod, only: Measure_eq, Propagate_slice_takes_group, Local_update_takes_group, Measure_takes_group
   Use accel_config_mod, only: Accel_get_str
   Use replay_mod, only: Replay_on
-  Use slot_walker_sync_mod, only: Walker_sync_g, SYNC_G_MEASURE, SYNC_G_TAU_P_STAB, SYNC_G_TAU_P_END, SYNC_G_TAU_M, &
+  Use slot_walker_sync_mod, only: Walker_sync_g, SYNC_G_WRAP, SYNC_G_MEASURE, SYNC_G_TAU_P_STAB, SYNC_G_TAU_P_END, SYNC_G_TAU_M, &
        &                          Walker_sync_on_device
   Use device_memory_mod, only: G_d
   Use device_path_mod, only: Slot_timer_start, Slot_timer_stop, ST_SWEEP, ST_BEGIN, ST_WRAP, ST_STAB, ST_SYNCG, ST_MEAS, &
@@ -278,6 +278,7 @@ Module qmc_sweep_mod
       Type (qmc_walker_t), target, intent(inout) :: group(:)
       Integer,             intent(in)    :: ntau, dir
       Integer :: iw
+      Logical :: on_dev
       If (one_call) then
          Call Wrap_slice_group(group, ntau, dir)
          return
@@ -285,20 +286,30 @@ Module qmc_sweep_mod
       Do iw = 1, size(group)
          Call Walker_select(group, iw)
          Call Slot_timer_start(ST_WRAP)
+         Call Walker_sync_g(group(iw), SYNC_G_WRAP, on_dev)
+         If (on_dev) then
+            Call Wrap_one(G_d)
+         Else
+            Call Wrap_one(group(iw)%GR)
+         Endif
+         Call Slot_timer_stop(ST_WRAP)
+         Call Walker_release(group, iw)
+      Enddo
+    contains
+      Subroutine Wrap_one(GR)
+         Complex(Kind=Kind(0.d0)), allocatable, intent(inout) :: GR(:,:,:)
          If (dir == +1) then
-            CALL WRAPGRUP([field_view_t(group(iw)%sigma)], group(iw)%GR,NTAU,group(iw)%PHASE,get_Propose_S0(), get_Nt_sequential_start(), get_Nt_sequential_end(), &
+            CALL WRAPGRUP([field_view_t(group(iw)%sigma)], GR,NTAU,group(iw)%PHASE,get_Propose_S0(), get_Nt_sequential_start(), get_Nt_sequential_end(), &
                  &        get_N_Global_tau(), &
                  &        get_Sequential_MALA(), get_Delta_t_MALA_sequential(), get_Max_Force_MALA_sequential(), &
                  &        get_N_Global_tau_MALA(), get_delta_t_MALA_global_tau(), get_Max_Force_MALA_global_tau())
          else
-            CALL WRAPGRDO([field_view_t(group(iw)%sigma)], group(iw)%GR,NTAU, group(iw)%PHASE,get_Propose_S0(),get_Nt_sequential_start(), get_Nt_sequential_end(), &
+            CALL WRAPGRDO([field_view_t(group(iw)%sigma)], GR,NTAU, group(iw)%PHASE,get_Propose_S0(),get_Nt_sequential_start(), get_Nt_sequential_end(), &
                  &        get_N_Global_tau(), &
                  &        get_Sequential_MALA(), get_Delta_t_MALA_sequential(), get_Max_Force_MALA_sequential(), &
                  &        get_N_Global_tau_MALA(), get_delta_t_MALA_global_tau(), get_Max_Force_MALA_global_tau())
          endif
-         Call Slot_timer_stop(ST_WRAP)
-         Call Walker_release(group, iw)
-      Enddo
+      End Subroutine Wrap_one
     end Subroutine Wrap_slice
 
     !> @brief The slice of Wrap_slice for a group of several walkers in one slot call per group: G and the phases of the
@@ -404,7 +415,7 @@ Module qmc_sweep_mod
          Call Walker_select(group, iw)
          Call Slot_timer_start(ST_TAUM)
          Call Walker_sync_g(group(iw), SYNC_G_TAU_M, on_dev)
-         Call TAU_M(group(iw)%tau, group(iw)%measure, [field_view_t(group(iw)%sigma)],  group(iw)%udvst, group(iw)%GR, group(iw)%PHASE, group(iw)%NSTM, get_Nwrap(), group(iw)%STAB_NT, &
+         Call TAU_M(group(iw)%tau, group(iw)%mirror, group(iw)%measure, [field_view_t(group(iw)%sigma)],  group(iw)%udvst, group(iw)%GR, group(iw)%PHASE, group(iw)%NSTM, get_Nwrap(), group(iw)%STAB_NT, &
               &      get_LOBS_ST(), get_LOBS_EN() )
          Call Slot_timer_stop(ST_TAUM)
          Call Walker_release(group, iw)

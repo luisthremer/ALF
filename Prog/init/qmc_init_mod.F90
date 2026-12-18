@@ -122,7 +122,7 @@ contains
     Integer, intent(in) :: NBin_eff
     Integer :: iw
 
-    Call Device_finalize()
+    Call Device_finalize(walkers(1))
     Do iw = 1, size(walkers)
        Call Walker_dealloc(walkers(iw))
     Enddo

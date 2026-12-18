@@ -44,7 +44,7 @@
 !> counted by the synchronisation points of device_memory_mod).
 !> Walker_host_sweep(walker, on): sweeps whose steps act on the host G (sequential and global-tau MALA) switch the walker
 !> to the host (on) and back (off). Walker_sync_g(walker, point, on_dev): the named synchronisation points of the sweep
-!> before a host reader of G (SYNC_G_*); at SYNC_G_MEASURE on_dev = .true. says that G is current on the device and the
+!> before a wrap (SYNC_G_WRAP, supplying G_d to device slots) or reader of G. at SYNC_G_MEASURE on_dev = .true. says that G is current on the device and the
 !> measurement takes the device copy (G_d) instead. The host variant does nothing and returns on_dev = .false.
 !> Variants offer themselves with Walker_sync_add from
 !> Setup_accel (host: Walker_sync_declare_settings, here); Walker_sync_declare declares the acceleration key
@@ -61,11 +61,11 @@ module slot_walker_sync_mod
   public :: walker_host_sweep_if, walker_sync_g_if
   public :: Walker_to_host, Walker_to_device, Walker_host_sweep, Walker_sync_g, Walker_sync_add, Walker_sync_declare, &
        &    Walker_sync_pick, Walker_sync_on_device, Walker_sync_declare_settings
-  public :: SYNC_G_MEASURE, SYNC_G_TAU_P_STAB, SYNC_G_TAU_P_END, SYNC_G_TAU_M
+  public :: SYNC_G_MEASURE, SYNC_G_TAU_P_STAB, SYNC_G_TAU_P_END, SYNC_G_TAU_M, SYNC_G_WRAP
 
   !> Synchronisation points of the sweep (Walker_sync_g): equal-time measurement; projector Tau_p after a stabilisation
   !> (reads udvr and G); projector Tau_p at the end of the downward sweep (reads G); Tau_m (reads G and udvst).
-  Integer, parameter :: SYNC_G_MEASURE = 1, SYNC_G_TAU_P_STAB = 2, SYNC_G_TAU_P_END = 3, SYNC_G_TAU_M = 4
+  Integer, parameter :: SYNC_G_MEASURE = 1, SYNC_G_TAU_P_STAB = 2, SYNC_G_TAU_P_END = 3, SYNC_G_TAU_M = 4, SYNC_G_WRAP = 5
 
   abstract interface
      !> One synchronisation point of the walker (see the module header).

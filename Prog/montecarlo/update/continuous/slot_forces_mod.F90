@@ -62,13 +62,15 @@ module slot_forces_mod
 
   abstract interface
      !> Forces of one walker (see the module header).
-     subroutine forces_pass_if(lanes, Forces, Phase, GR, solver, measure, Test, udvr, udvl, Stab_nt, udvst, LOBS_ST, LOBS_EN, &
+     subroutine forces_pass_if(lanes, Forces, Phase, GR, solver, mirror, measure, Test, udvr, udvl, Stab_nt, udvst, LOBS_ST, LOBS_EN, &
           &                    Calc_Obser_eq, Delta_t_running)
        Use field_state_mod, only: field_view_t
+       Use device_memory_mod, only: G_mirror_t
        Use cgr1_mod, only: CGR_workspace
        Use slot_measure_mod, only: Measure_workspace
        import :: UDV_State
        Type(Measure_workspace), intent(inout) :: measure
+       Type(G_mirror_t), intent(inout) :: mirror
        Type(CGR_workspace), intent(inout) :: solver
        Type(field_view_t), intent(in) :: lanes(:)
        Complex (Kind=Kind(0.d0)), intent(inout) :: Forces(:,:), Phase
@@ -81,10 +83,12 @@ module slot_forces_mod
        Real (Kind=Kind(0.d0)), intent(in) :: Delta_t_running
      end subroutine forces_pass_if
      !> Storage and G of one walker on slice 0 for the current fields (see the module header).
-     subroutine forces_reset_if(solver, nsigma, Phase, GR, udvr, udvl, Stab_nt, udvst)
+     subroutine forces_reset_if(solver, mirror, nsigma, Phase, GR, udvr, udvl, Stab_nt, udvst)
        Use Fields_mod, only: Fields
+       Use device_memory_mod, only: G_mirror_t
        Use cgr1_mod, only: CGR_workspace
        import :: UDV_State
+       Type(G_mirror_t), intent(inout) :: mirror
        Type(CGR_workspace), intent(inout) :: solver
        Type(Fields), intent(in) :: nsigma
        Complex (Kind=Kind(0.d0)), intent(inout) :: Phase

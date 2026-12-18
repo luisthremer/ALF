@@ -61,7 +61,7 @@ Program Test_vxb_mala_gate
      If (.not. found) Call fail('no reason naming sequential MALA in the info file')
      Close(u)
   Endif
-  Call Finalize_gpu()
+  Call Finalize_gpu(walker)
   Call Walker_dealloc(walker)
   Call Clear_Ham_state()
   If (n_fail > 0) then

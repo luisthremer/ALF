@@ -29,7 +29,8 @@ Program Test_slot_stab
        &                    Walker_set_nwrap
   Use gpu_state_mod, only: gpu_active
   Use gpu_stab_mod, only: gpu_stab_on
-  Use gpu_update_mod, only: gpu_g_host
+  Use gpu_update_mod, only: gpu_g_host, gpu_g_host_wrote, gpu_g_wrap
+  Use device_path_mod, only: Device_walker_store, Device_walker_load
   Use stabilisation_mod, only: g_check_t, Stab_pick, Stab_begin, Stab_step
   Use Control, only: control_init
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
@@ -54,13 +55,13 @@ Program Test_slot_stab
 #endif
   n_fail = 0
   Call get_command_argument(1, mode)
-  If (all(trim(mode) /= [Character(len=12) :: 'su2', 'mz', 'disabled', 'nwrap'])) then
-     Write(error_unit,*) 'usage: 63-slot-stab su2|mz|disabled|nwrap'
+  If (all(trim(mode) /= [Character(len=12) :: 'su2', 'mz', 'disabled', 'nwrap', 'switch', 'crossed'])) then
+     Write(error_unit,*) 'usage: 63-slot-stab su2|mz|disabled|nwrap|switch|crossed'
      Call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
   Endif
   bitwise = trim(mode) == 'disabled'
 
-  Call setup_model_for_run(trim(mode) == 'mz', N_op)
+  Call setup_model_for_run(any(trim(mode)==[Character(len=7) :: 'mz','switch','crossed']),N_op)
   Call control_init(group_comm)
   Call Walker_layout(w, Ltrot, get_Nwrap())
   Call Walker_alloc(w)
@@ -105,7 +106,8 @@ Program Test_slot_stab
      If (rel_diff(w%GR, G_first) <= TOL) Call fail('a changed G is not detected')
   Endif
 
-  Call Finalize_gpu()
+  If (mode=='switch' .or. mode=='crossed') Call switch_walkers()
+  Call Finalize_gpu(w)
   Call Walker_dealloc(w)
   Call Walker_dealloc(h)
   Call Clear_Ham_state()
@@ -119,6 +121,36 @@ Program Test_slot_stab
   Write(*,*) 'slot-stab test passed: ', trim(mode)
 
 contains
+
+  !> @brief The real wk_c store and load retain both the device values and
+  !> the per-flavour choice of host or device data. Poison stale host entries.
+  Subroutine switch_walkers()
+    If (N_FL_eff/=2 .or. N_FL/=2) Call fail('expected two computed flavours')
+    h%logical_id=1
+    w%GR(:,:,1)=(1.d0,2.d0)
+    w%GR(:,:,2)=(3.d0,4.d0)
+    Call gpu_g_host_wrote(w%mirror)
+    Call w%mirror%to_device(0,1,w%GR,'test flavour')
+    Call w%mirror%device_wrote(0,1)
+    w%GR(:,:,1)=(-9.d0,0.d0)
+    Call Device_walker_store(w,1,2)
+    Call Setup_gpu_stack(h)
+    h%GR=(-5.d0,6.d0)
+    Call gpu_g_wrap(h%mirror,h%GR)
+    h%GR=(-8.d0,0.d0)
+    Call Device_walker_store(h,2,2)
+    If (mode=='crossed') Call Device_walker_load(w,2,2)
+    Call Device_walker_load(w,1,2)
+    If (w%mirror%device_valid(0,2)) Call fail('lost host-only flavour')
+    Call gpu_g_host(w%mirror,w%GR)
+    If (any(w%GR(:,:,1)/=(1.d0,2.d0))) Call fail('crossed device flavour')
+    If (any(w%GR(:,:,2)/=(3.d0,4.d0))) Call fail('overwrote host flavour')
+    Call Device_walker_store(w,1,2)
+    Call Device_walker_load(h,2,2)
+    Call gpu_g_host(h%mirror,h%GR)
+    If (any(h%GR/=(-5.d0,6.d0))) Call fail('wrong second walker')
+    Call Device_walker_store(h,2,2)
+  End Subroutine switch_walkers
 
   Subroutine both_begin(dir)
     Integer, intent(in) :: dir
@@ -140,7 +172,7 @@ contains
     Call Stab_step(h, nst, dir, ch)
     Call Stab_pick('householder_qr', 'openmp_offload')
     Call Stab_step(w, nst, dir, cw)
-    If (.not. bitwise) Call gpu_g_host(w%GR)
+    If (.not. bitwise) Call gpu_g_host(w%mirror,w%GR)
     Write(lab, '(A,I0,A,I0)') 'nst = ', nst, ' dir = ', dir
     If (bitwise) then
        If (any(w%GR /= h%GR) .or. any(w%Phase_array /= h%Phase_array)) Call fail(trim(lab)//': not the host variant bit for bit')

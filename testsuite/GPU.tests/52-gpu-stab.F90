@@ -90,7 +90,7 @@ Program Test_gpu_stab
         Write(error_unit,*) 'GPU stabilisation inactive'
         n_fail = n_fail + 1
      Endif
-     Call Finalize_gpu()
+     Call Finalize_gpu(walker)
      Call Walker_dealloc(walker)
      Call Clear_Ham_state()
   Case ('phase')
@@ -110,7 +110,7 @@ Program Test_gpu_stab
      Else
         Call bgs_tests()
      Endif
-     Call Finalize_gpu()
+     Call Finalize_gpu(walker)
      Call Walker_dealloc(walker)
      Call Clear_Ham_state()
   Case ('untracked')
@@ -124,7 +124,7 @@ Program Test_gpu_stab
      Else
         Call untracked_cgr()
      Endif
-     Call Finalize_gpu()
+     Call Finalize_gpu(walker)
      Call Walker_dealloc(walker)
      Call Clear_Ham_state()
   Case default
