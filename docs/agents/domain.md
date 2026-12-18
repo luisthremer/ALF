@@ -2,41 +2,13 @@
 
 How the engineering skills should consume this repo's domain documentation when exploring the codebase.
 
-## Before exploring, read these
+Read [the ALF glossary](../GLOSSARY.md) and the decisions that cover the area you are changing.
 
-- **`docs/GLOSSARY.md`** (in ALF the glossary is there, not at the repo root), or
-- **`GLOSSARY-MAP.md`** at the repo root if it exists: it points at one `GLOSSARY.md` per context. Read each one relevant to the topic.
-- **`docs/adr/`**: read ADRs that touch the area you're about to work in. In multi-context repos, also check `src/<context>/docs/adr/` for context-scoped decisions.
+- [ADRs 0001–0011](../adr/) remain in their original files.
+- [ADRs from 0012 onward](../ai/DESIGN.md#part-3-architecture-decisions) are numbered sections in the design guide.
 
-If any of these files don't exist, **proceed silently**. Don't flag their absence; don't suggest creating them upfront. The `/domain-modeling` skill (reached via `/grill-with-docs` and `/improve-codebase-architecture`) creates them lazily when terms or decisions actually get resolved.
-
-## File structure
-
-Single-context repo (most repos):
-
-```
-/
-├── GLOSSARY.md
-├── docs/adr/
-│   ├── 0001-event-sourced-orders.md
-│   └── 0002-postgres-for-write-model.md
-└── src/
-```
-
-Multi-context repo (presence of `GLOSSARY-MAP.md` at the root):
-
-```
-/
-├── GLOSSARY-MAP.md
-├── docs/adr/                          ← system-wide decisions
-└── src/
-    ├── ordering/
-    │   ├── GLOSSARY.md
-    │   └── docs/adr/                  ← context-specific decisions
-    └── billing/
-        ├── GLOSSARY.md
-        └── docs/adr/
-```
+Follow [the workflow](../ai/WORKFLOW.md) when recording a new decision. Accepted decisions in both locations
+are immutable. Keep implementation plans and progress on the issue.
 
 ## Use the glossary's vocabulary
 

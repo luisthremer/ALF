@@ -11,7 +11,7 @@ of either tool, continues from the issue and the branch.
 | The work itself | one branch per issue, `cm/dev/<name>` or `cm/feat/<name>`, in its own worktree | uncommitted files |
 | Where the work stands | the newest issue comment that starts with `Handoff` | the chat |
 | A rule | `AGENTS.md` or one file it links | a new file |
-| A lasting design decision | a new file in `docs/adr/` (existing records are not edited) | a note in a report |
+| A lasting design decision | Append a numbered ADR to [DESIGN.md, Part 3](DESIGN.md#part-3-architecture-decisions). Cite the decision it changes. ADRs 0001–0011 stay in [docs/adr/](../adr/). | Editing accepted records or creating new files |
 | A bug or limit | `docs/KNOWN_ISSUES.md` (a record: rows are never deleted) | only an issue |
 | An idea for speed | `docs/ai/OPTIMIZATION.md` | the chat |
 | Scratch notes, logs, run folders | `.scratch/` (not tracked) | the repository |

@@ -13,8 +13,8 @@ your task needs, not all of them.
   tip in to stay current, and merges back into it.
 - Never delete or move a file that also exists on `master` of `ALF-QMC/ALF` without the maintainer's OK for that file
   (the fork's `master` mirrors it: `git cat-file -e <fork remote>/master:<path>`).
-- Never edit a decision record in `docs/adr/`; a changed decision is a new record. Never delete a row of
-  `docs/KNOWN_ISSUES.md`.
+- Never edit an accepted ADR in `docs/adr/` or Part 3 of `docs/ai/DESIGN.md`. Append a new numbered decision
+  to Part 3 when a decision changes. Never delete a row of `docs/KNOWN_ISSUES.md`.
 - Never add a documentation file or a status file. Put the text into an existing file (list in
   `testsuite/Build.tests/check_ai_docs.py`, checked by CI); replace an outdated rule instead of adding one next to it.
 
@@ -97,7 +97,7 @@ mkdir -p testsuite/tests && cd testsuite/tests && cmake .. && make -j8 && ctest 
 
 - The set-up of both tools, the shared skills and the prompts: [`.agents/README.md`](.agents/README.md).
 - Issue tracker: GitHub Issues on `luisthremer/ALF` with `gh` (`docs/agents/issue-tracker.md`); triage labels
-  (`docs/agents/triage-labels.md`); domain documents are `docs/GLOSSARY.md` and `docs/adr/` (`docs/agents/domain.md`).
+  (`docs/agents/triage-labels.md`). See `docs/agents/domain.md` for the glossary and both ADR locations.
 
 ## Code Review Rules
 
