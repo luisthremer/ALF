@@ -107,7 +107,6 @@ Use measure_mod, only: Measure_eq_host, Measure_tau_host
   Integer, Save :: m_N = 0, m_nb = 0, m_Nt = 0, m_neslot = 0, m_ntslot = 0, m_nd = 0, m_nfl = 0
   Integer, Allocatable, Save :: m_eslot(:), m_tslot(:)   ! pool slot of an observable (obs_refs) in acc / tacc, 0 none
   Real (Kind=Kind(0.d0)), Save :: m_ff = 1.d0              ! 1 + 1e-3 with ALF_GPU_FAULT=obs
-  Logical, Save :: m_gw = .false.                          ! the current equal-time G is Gw (Symm), else G_d
   Integer, Allocatable, Save :: ft_list(:,:), ft_listk(:,:)
   ! for the device coverage: observables that read G outside the helpers, helpers without a device form (found while recording)
   Character (len=200), Save :: m_reason = '', m_treason = ''
@@ -880,6 +879,7 @@ Contains
        call Measure_eq_host(measure, lanes, G, n, nfl, nw, phase, ntau, weight)
        return
     endif
+    call measure%reset(n,nfl,m_symm,.false.)
     if (.not. m_dev) call alloc_dev()
     if (m_symm) then                  ! measure on Symm(G), G_d stays as it is
        if (.not. allocated(Gw)) then
@@ -893,22 +893,21 @@ Contains
              call symm_apply(n, G_d(1,1,nf), Gw(1,1,nf), nf)
           endif
        enddo
-       m_gw = .true.
        call Obs_dev_run_begin(OBS_PLAN_EQ)
        if (reconstruction_needed) call ham%GR_reconstruction(lanes(1)%sigma, Gw)
        call ham%Obser(lanes(1)%sigma, Obs_scal, Obs_local, Obs_eq, Gw, phase(1), ntau, weight)
     else
-       m_gw = .false.
        call Obs_dev_run_begin(OBS_PLAN_EQ)
        if (reconstruction_needed) call ham%GR_reconstruction(lanes(1)%sigma, G_d)     ! flavours not computed, as the host variant does in G
        call ham%Obser(lanes(1)%sigma, Obs_scal, Obs_local, Obs_eq, G_d, phase(1), ntau, weight)
     endif
     call Obs_dev_run_end()
+    call measure%complete()
   End Subroutine Measure_eq_dev
 
 !--------------------------------------------------------------------
 !> @brief Slot entry, time displaced. On the tau-pass arrays GT0_d.. (and the tau plan on the device): Symm on the device
-!> (G00 reused while gpu_measure_g00_same), then ham%ObserT in RUN mode; otherwise the host variant.
+!> (G00 reused while measure%g00_same), then ham%ObserT in RUN mode; otherwise the host variant.
 !--------------------------------------------------------------------
   Subroutine Measure_tau_dev(measure, lanes, GT0, G0T, G00, GTT, n, nfl, nw, phase, nt, t, t0, weight, with_eq)
     Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
@@ -931,6 +930,7 @@ Contains
        call Measure_tau_host(measure, lanes, GT0, G0T, G00, GTT, n, nfl, nw, phase, nt, t, t0, weight, with_eq)
        return
     endif
+    call measure%reset(n,nfl,m_symm,.true.)
     if (.not. m_tdev) call alloc_tdev()
     if (m_symm) then
        reuse = measure%g00_same
@@ -969,7 +969,8 @@ Contains
        call ham%ObserT(lanes(1)%sigma, Obs_tau, nt, GT0(:,:,:,1), G0T(:,:,:,1), G00(:,:,:,1), GTT(:,:,:,1), phase(1), weight)
     endif
     call Obs_dev_run_end()
-    measure%g00_same = m_symm                          ! G00 changes only in the tau variant's begin and stab (they clear the flag)
+    measure%g00_same = m_symm  ! TAU_M invalidates the cache before begin and each stabilisation
+    call measure%complete()
   End Subroutine Measure_tau_dev
 
 !> out = Symm(inn) = A inn B (A, B built once from the hopping elements); inn and out must be different arrays
@@ -1067,7 +1068,7 @@ Contains
     Integer, intent(in) :: k
     Complex (Kind=Kind(0.d0)), intent(out) :: Z
     Complex (Kind=Kind(0.d0)) :: s
-    if (m_gw) then
+    if (m_symm) then
        call k_terms(obs_steps(k)%t0, obs_steps(k)%t1, m_nd, m_nfl, Gw, s)
     else
        call k_terms(obs_steps(k)%t0, obs_steps(k)%t1, m_nd, m_nfl, G_d, s)
@@ -1082,7 +1083,7 @@ Contains
     Real (Kind=Kind(0.d0)) :: wr, wi
     if (obs_steps(k)%g1 < obs_steps(k)%g0) return
     wr = real(ZW)*m_ff; wi = aimag(ZW)*m_ff
-    if (m_gw) then
+    if (m_symm) then
        call k_targets(obs_steps(k)%g0, obs_steps(k)%g1, obs_steps(k)%t1, wr, wi, m_nd, m_nfl, Gw)
     else
        call k_targets(obs_steps(k)%g0, obs_steps(k)%g1, obs_steps(k)%t1, wr, wi, m_nd, m_nfl, G_d)
@@ -1952,7 +1953,7 @@ Contains
     Complex (Kind=Kind(0.d0)), intent(out) :: Z
     Complex (Kind=Kind(0.d0)) :: s
     call put_weights(w, nw)
-    if (m_gw) then
+    if (m_symm) then
        call k_wsum(obs_steps(k)%n, obs_steps(k)%nsun, m_nd, m_nfl, Gw, s)
     else
        call k_wsum(obs_steps(k)%n, obs_steps(k)%nsun, m_nd, m_nfl, G_d, s)
@@ -1984,7 +1985,7 @@ Contains
     wr = real(ZW)*m_ff; wi = aimag(ZW)*m_ff
     call put_weights(w, nw)
     associate (s => obs_steps(k))
-      if (m_gw) then
+      if (m_symm) then
          call k_wcorr(m_eslot(s%ref(1)), s%sub, s%n, s%nsun, wr, wi, m_nd, m_nfl, Gw)
       else
          call k_wcorr(m_eslot(s%ref(1)), s%sub, s%n, s%nsun, wr, wi, m_nd, m_nfl, G_d)
