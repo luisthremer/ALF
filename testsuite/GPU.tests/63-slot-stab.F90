@@ -35,7 +35,7 @@ Program Test_slot_stab
   Use stabilisation_mod, only: g_check_t, Stab_pick, Stab_begin, Stab_step
   Use Control, only: control_init
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
-  Use iso_fortran_env, only: error_unit
+  Use iso_fortran_env, only: error_unit, int64
   Implicit none
 
   Real (Kind=Kind(0.d0)), parameter :: TOL = 1.d-12, TOL_GUARD = 1.d-10
@@ -138,10 +138,12 @@ contains
   !> @brief The real wk_c store and load retain both the device values and
   !> the per-flavour choice of host or device data. Poison stale host entries.
   Subroutine switch_walkers()
+    Integer(int64), allocatable :: first(:),second(:)
     If (N_FL_eff/=2 .or. N_FL/=2) Call fail('expected two computed flavours')
     h%logical_id=1
     w%GR(:,:,1)=(1.d0,2.d0)
     w%GR(:,:,2)=(3.d0,4.d0)
+    first=transfer(w%GR,[0_int64])
     Call gpu_g_host_wrote(w%device%g)
     Call w%device%g%to_device(0,1,w%GR,'test flavour')
     Call w%device%g%device_wrote(0,1)
@@ -149,6 +151,7 @@ contains
     Call Device_walker_store(w,1,2)
     Call Setup_gpu_stack(h)
     h%GR=(-5.d0,6.d0)
+    second=transfer(h%GR,[0_int64])
     Call gpu_g_wrap(h%device%g,h%GR)
     h%GR=(-8.d0,0.d0)
     Call Device_walker_store(h,2,2)
@@ -156,12 +159,11 @@ contains
     Call Device_walker_load(w,1,2)
     If (w%device%g%device_valid(0,2)) Call fail('lost host-only flavour')
     Call gpu_g_host(w%device%g,w%GR)
-    If (any(w%GR(:,:,1)/=(1.d0,2.d0))) Call fail('crossed device flavour')
-    If (any(w%GR(:,:,2)/=(3.d0,4.d0))) Call fail('overwrote host flavour')
+    If (any(transfer(w%GR,[0_int64])/=first)) Call fail('crossed device or host flavour')
     Call Device_walker_store(w,1,2)
     Call Device_walker_load(h,2,2)
     Call gpu_g_host(h%device%g,h%GR)
-    If (any(h%GR/=(-5.d0,6.d0))) Call fail('wrong second walker')
+    If (any(transfer(h%GR,[0_int64])/=second)) Call fail('wrong second walker')
     Call Device_walker_store(h,2,2)
     Call Device_retire(h)
   End Subroutine switch_walkers

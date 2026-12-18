@@ -87,6 +87,7 @@ contains
 End Module slot_measure_fixture
 
 Program Test_slot_measure
+  Use iso_fortran_env, only: int64
   Use field_state_mod, only: field_view_t
   Use Fields_mod, only: Fields
   Use Random_Wrap, only: legacy_rng_t, Legacy_suspend
@@ -100,6 +101,7 @@ Program Test_slot_measure
   Integer, parameter :: N = 4, NFL = 2, LT = 6
   Character (len=16) :: mode
   Type(Measure_workspace) :: scratch, held
+  Integer(int64), allocatable :: saved(:)
   Logical :: symm_in, recon
   Type (Operator), allocatable :: opt(:,:), opv(:,:)
   Complex (dp), allocatable :: G(:,:,:,:), Gref(:,:,:,:), Gt(:,:,:), T4(:,:,:,:,:), T4ref(:,:,:,:,:), X(:,:,:,:)
@@ -156,6 +158,7 @@ Program Test_slot_measure
   Call held%alloc(N,NFL,.true.,.true.)
   Call held%reset(N,NFL,.true.,.true.)
   held%prepared = (-37.d0,19.d0)
+  saved=transfer(held%prepared,[0_int64])
   Call scratch%alloc(N,NFL,Symm,mode/='symm-short')
   If (mode=='symm-release') Call held%dealloc()
   If (mode=='symm-busy') Call scratch%reset(N,NFL,.true.,.true.)
@@ -232,7 +235,7 @@ Program Test_slot_measure
      Enddo
   Enddo
 
-  If (any(held%prepared/=(-37.d0,19.d0))) Call fail('live measurement workspace overwritten')
+  If (any(transfer(held%prepared,[0_int64])/=saved)) Call fail('live measurement workspace overwritten')
   Call held%complete()
   Call held%dealloc()
   Call scratch%dealloc()

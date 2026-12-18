@@ -132,6 +132,7 @@ Contains
        Do i=1,size(w)
           If (.not.associated(work%views(i)%sigma,w(i)%sigma)) Call fail('wrong field')
           If (.not.associated(work%views(i)%rng,w(i)%rng)) Call fail('wrong stream')
+          If (.not.all(finite(work%green(:,:,:,i))) .or. .not.finite(work%phase(i))) Call fail('nonfinite group')
           If (any(work%green(:,:,:,i)/=w(i)%GR)) Call fail('group G')
           If (work%phase(i)/=w(i)%phase) Call fail('group phase')
        Enddo
@@ -240,16 +241,39 @@ Contains
 
   End subroutine
 
+  ! Integer exponent checks remain reliable under fast-math. Check each
+  ! component before ABS, MAXVAL or another reduction can hide a NaN.
+  Impure elemental logical function finite(value)
+    Complex(dp), intent(in) :: value
+    finite=Control_Is_Finite(real(value,dp)) .and. Control_Is_Finite(aimag(value))
+  End function
+
+  Real(dp) function difference(what,got,want)
+    Character(*), intent(in) :: what
+    Complex(dp), intent(in) :: got(:,:),want(:,:)
+    Complex(dp) :: delta(size(got,1),size(got,2))
+    If (.not.all(finite(got)) .or. .not.all(finite(want))) Call fail('nonfinite '//what)
+    delta=got-want
+    If (.not.all(finite(delta))) Call fail('nonfinite '//what)
+    difference=maxval(abs(delta))
+  End function
+
   Subroutine check_green(i,k)
     Integer, intent(in) :: i,k
     Integer :: f
-    Complex(dp) :: ph(nf), z
+    Complex(dp) :: ph(nf), z, delta(nf+1)
     Do f=1,nf
-       Call score(1,'G',i,k,maxval(abs(w(i)%GR(:,:,f)-green(i,f,k))))
+       Call score(1,'G',i,k,difference('G',w(i)%GR(:,:,f),green(i,f,k)))
        z = determinant(unit + product_B(i,f,0,L))
+       If (.not.finite(z)) Call fail('nonfinite phase')
        ph(f) = z/abs(z) * exp(cmplx(0.d0,alpha*aimag(g(f))*sum(field(:,i)),dp))
     Enddo
-    Call score(2,'phase',i,k,max(maxval(abs(w(i)%Phase_array-ph)),abs(w(i)%Phase-product(ph))))
+    If (.not.all(finite(ph)) .or. .not.all(finite(w(i)%Phase_array)) .or. .not.finite(w(i)%Phase)) &
+         & Call fail('nonfinite phase')
+    delta(:nf)=w(i)%Phase_array-ph
+    delta(nf+1)=w(i)%Phase-product(ph)
+    If (.not.all(finite(delta))) Call fail('nonfinite phase')
+    Call score(2,'phase',i,k,maxval(abs(delta)))
     Write(stream(i)) k, w(i)%GR, w(i)%Phase_array, w(i)%Phase
   End subroutine
 
@@ -275,8 +299,10 @@ Contains
     Complex(dp) :: actual(2,2), expected(2,2), ud(2,2), scale(2)
     Integer :: m
     If (index(merge('rR','lL',right),x%side)==0) Call fail('wrong stack side')
+    If (.not.all(finite(x%U)) .or. .not.all(finite(x%V)) .or. .not.finite(x%det_U)) Call fail('nonfinite UDV')
     Do m=1,2
        Call x%getscale(scale(m),m)
+       If (.not.finite(scale(m))) Call fail('nonfinite UDV')
        ud(:,m)=x%U(:,m)*scale(m)
     Enddo
     If (right) then
@@ -286,14 +312,14 @@ Contains
        actual=matmul(ud,transpose(conjg(x%V)))
        expected=transpose(conjg(product_B(i,f,k,L)))
     Endif
-    Call score(3,'UDV',i,k,maxval(abs(actual-expected)))
+    Call score(3,'UDV',i,k,difference('UDV',actual,expected))
     Write(stream(i)) x%side, x%U, scale, x%V, x%det_ok, x%det_U
   End subroutine
 
   Subroutine tau_slice(i,k,check_alias)
     Logical, intent(in) :: check_alias
     Integer, intent(in) :: i,k
-    Integer :: b
+    Integer :: b,f,q
     Type(tau_check_t) :: chk(4,nf)
     Complex(dp), pointer, contiguous :: t0(:,:,:), zt(:,:,:), zz(:,:,:), tt(:,:,:)
 
@@ -327,6 +353,12 @@ Contains
           If (cuts(b)/=k) Cycle
           Call Tau_step_stab(w(i)%tau, w(i)%device, w(i)%sigma,w(i)%GR,w(i)%udvst,b,cuts(b-1),k,chk)
           If (mode=='nan-residual' .and. i==2 .and. k==6) chk(1,1)%xmean=nan
+          Do f=1,nf
+             Do q=1,4
+                If (.not.Control_Is_Finite(chk(q,f)%xmax) .or. .not.Control_Is_Finite(chk(q,f)%xmean)) &
+                     & Call fail('nonfinite tau residual')
+             Enddo
+          Enddo
           If (maxval(chk%xmax)>tol) Call fail('large tau residual')
           Call check_tau(i,k)
        Enddo
@@ -350,10 +382,10 @@ Contains
        g0=green(i,f,0)
        p=product_B(i,f,0,k)
        Associate(v=>view(i))
-          Call score(4,'GT0',i,k,maxval(abs(v%t0(:,:,f)-matmul(p,g0))))
-          Call score(4,'G0T',i,k,maxval(abs(v%zt(:,:,f)-matmul(g0-unit,inverse(p)))))
-          Call score(4,'G00',i,k,maxval(abs(v%zz(:,:,f)-g0)))
-          Call score(4,'GTT',i,k,maxval(abs(v%tt(:,:,f)-green(i,f,k))))
+          Call score(4,'GT0',i,k,difference('GT0',v%t0(:,:,f),matmul(p,g0)))
+          Call score(4,'G0T',i,k,difference('G0T',v%zt(:,:,f),matmul(g0-unit,inverse(p))))
+          Call score(4,'G00',i,k,difference('G00',v%zz(:,:,f),g0))
+          Call score(4,'GTT',i,k,difference('GTT',v%tt(:,:,f),green(i,f,k)))
           Write(stream(i)) k, v%t0(:,:,f), v%zt(:,:,f), v%zz(:,:,f), v%tt(:,:,f)
        End associate
     Enddo

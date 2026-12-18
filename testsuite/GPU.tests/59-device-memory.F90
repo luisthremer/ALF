@@ -183,8 +183,8 @@ Contains
     Call check(.not. copied, 'device write kept the other host flavour current')
     Call mirror%to_host(0, 1, a, down)
     Call mirror%host_read(0, 1)
-    Call check(a(1,2,1) == (11.d0, 2.d0) .and. a(2,1,1) == (1.d0, 3.d0), 'first G round trip')
-    Call check(all(a(:,:,2) == (2.d0, 4.d0)), 'other flavour undisturbed')
+    Call check(same(a(1,2,1),(11.d0, 2.d0)) .and. same(a(2,1,1),(1.d0, 3.d0)), 'first G round trip')
+    Call check(all(same(a(:,:,2),(2.d0, 4.d0))), 'other flavour undisturbed')
 
     a(:,:,2) = (-1.d0, 5.d0)
     Call mirror%host_wrote(0, 2)
@@ -205,7 +205,7 @@ Contains
     Call mirror%device_wrote(1, 1)
     Call mirror%complete(1, 0)
     Call mirror%to_host(1, 1, b, down)
-    Call check(b(2,1,1) == (7.d0, -9.d0) .and. a(1,2,1) == (11.d0, 2.d0), 'second walker used its own G')
+    Call check(same(b(2,1,1),(7.d0, -9.d0)) .and. same(a(1,2,1),(11.d0, 2.d0)), 'second walker used its own G')
     Call check(Sync_bytes(SYNC_RUN, up) == 192 .and. Sync_bytes(SYNC_RUN, down) == 128, 'three G uploads and two downloads')
     Call check(Sync_bytes(SYNC_RUN, '') == 320, 'no extra G copies')
     Call mirror%release(1)
@@ -234,6 +234,12 @@ Contains
     Call la_set_device(la_device_t())
     If (len_trim(mode) > 0) Write(error_unit,'(2A)') 'NOT STOPPED: ', trim(mode)
   End Subroutine test_g_mirror
+
+  ! Bitwise checks for exact sentinels, also under fast-math.
+  Elemental logical function same(value,want)
+    Complex(Kind=Kind(0.d0)), intent(in) :: value,want
+    same=all(transfer(value,[0_int64])==transfer(want,[0_int64]))
+  End function same
 
   Subroutine check(ok, what)
     Logical, intent(in) :: ok

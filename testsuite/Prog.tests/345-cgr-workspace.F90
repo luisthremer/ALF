@@ -130,6 +130,7 @@ contains
   subroutine check_value(value, expected)
     complex(dp), intent(in) :: value, expected
     if (.not. Control_Is_Finite(real(value,dp)) .or. .not. Control_Is_Finite(aimag(value)) .or. &
+         .not. Control_Is_Finite(real(expected,dp)) .or. .not. Control_Is_Finite(aimag(expected)) .or. &
          abs(value-expected) > 1.d-13) then
        write(error_unit,*) 'CGR mismatch', value, expected
        call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
