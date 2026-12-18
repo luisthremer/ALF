@@ -89,6 +89,14 @@ CASES = [
      r"walker_group_size = +3 \(acceleration file\) must divide N_walkers = +2"),
 ]
 
+# Walker setup (ticket #380) must report the capability refusal before force setup reads unallocated fields.
+for _update, _sequential in (("HMC", ".F."), ("Langevin", ".F."), ("Global_MALA_moves", ".F."),
+                             ("Sequential_MALA", ".T."), ("Global_tau_MALA_moves", ".T.")):
+    CASES.append(("walkers-" + _update.lower().replace("_", "-"),
+                  ACCEL + "\nN_walkers = 4\nContinuous = .T.\nSequential = %s\n%s = .T." % (_sequential, _update),
+                  '&ACCEL\nwalker_group_size = 2\n/\n', "stop",
+                  r"Error: N_walkers > 1 is not supported \(yet\) with Langevin, HMC or MALA updates\."))
+
 DEBUG = 'Debug_file = "debug"'
 
 # cases of a GPU build that is a debug build: (name, VAR_QMC line, acceleration file, debug file, "stop"/"run", regex)
