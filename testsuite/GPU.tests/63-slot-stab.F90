@@ -56,13 +56,13 @@ Program Test_slot_stab
 #endif
   n_fail = 0
   Call get_command_argument(1, mode)
-  If (all(trim(mode) /= [Character(len=12) :: 'su2', 'mz', 'disabled', 'nwrap', 'switch', 'crossed', 'host-layout', 'host-sweep', 'nested-sweep'])) then
-     Write(error_unit,*) 'usage: 63-slot-stab su2|mz|disabled|nwrap|switch|crossed|host-layout|host-sweep|nested-sweep'
+  If (all(trim(mode) /= [Character(len=12) :: 'su2', 'mz', 'disabled', 'nwrap', 'switch', 'crossed', 'parked-stab', 'host-layout', 'host-sweep', 'nested-sweep'])) then
+     Write(error_unit,*) 'usage: 63-slot-stab su2|mz|disabled|nwrap|switch|crossed|parked-stab|host-layout|host-sweep|nested-sweep'
      Call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
   Endif
   bitwise = trim(mode) == 'disabled'
 
-  Call setup_model_for_run(any(trim(mode)==[Character(len=7) :: 'mz','switch','crossed']),N_op)
+  Call setup_model_for_run(any(trim(mode)==[Character(len=11) :: 'mz','switch','crossed','parked-stab']),N_op)
   Call control_init(group_comm)
   Call Walker_layout(w, Ltrot, get_Nwrap())
   Call Walker_alloc(w)
@@ -107,7 +107,7 @@ Program Test_slot_stab
      If (rel_diff(w%GR, G_first) <= TOL) Call fail('a changed G is not detected')
   Endif
 
-  If (mode=='switch' .or. mode=='crossed') Call switch_walkers()
+  If (mode=='switch' .or. mode=='crossed' .or. mode=='parked-stab') Call switch_walkers()
   If (mode=='host-layout') then
      ! Only w owns the device stack. The host comparison walker can rewrap.
      Call Walker_set_nwrap(h,Ltrot,3)
@@ -150,6 +150,11 @@ contains
     w%GR(:,:,1)=(-9.d0,0.d0)
     Call Device_walker_store(w,1,2)
     Call Setup_gpu_stack(h)
+    If (mode=='parked-stab') then
+       ! A parked walker must not reset the other walker's live UDV stack.
+       Call Stab_begin(w,+1)
+       Call fail('reset accepted a parked walker')
+    Endif
     h%GR=(-5.d0,6.d0)
     second=transfer(h%GR,[0_int64])
     Call gpu_g_wrap(h%device%g,h%GR)
