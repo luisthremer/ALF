@@ -34,6 +34,8 @@ Program Test_slot_stab
   Use device_path_mod, only: Device_walker_store, Device_walker_load
   Use stabilisation_mod, only: g_check_t, Stab_pick, Stab_begin, Stab_step
   Use Control, only: control_init
+  Use linalg_mod, only: la_device_t, la_set_device
+  Use device_memory_mod, only: Sync_sweep, Sync_bytes, SYNC_RUN
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
   Use iso_fortran_env, only: error_unit, int64
   Implicit none
@@ -42,7 +44,7 @@ Program Test_slot_stab
   Type (qmc_walker_t) :: w, h
   Type (g_check_t) :: cw(2), ch(2)
   Character (len=64) :: mode
-  Integer :: n_fail, N_op, pass, nst, group_comm
+  Integer :: n_fail, N_op, pass, nst, group_comm, n_sync
   Complex (Kind=Kind(0.d0)), allocatable :: G_first(:,:,:)
   Logical :: bitwise
   Real (Kind=Kind(0.d0)) :: d
@@ -56,13 +58,13 @@ Program Test_slot_stab
 #endif
   n_fail = 0
   Call get_command_argument(1, mode)
-  If (all(trim(mode) /= [Character(len=12) :: 'su2', 'mz', 'disabled', 'nwrap', 'switch', 'crossed', 'parked-stab', 'host-layout', 'host-sweep', 'nested-sweep'])) then
-     Write(error_unit,*) 'usage: 63-slot-stab su2|mz|disabled|nwrap|switch|crossed|parked-stab|host-layout|host-sweep|nested-sweep'
+  If (all(trim(mode) /= [Character(len=12) :: 'su2', 'mz', 'disabled', 'nwrap', 'fetch', 'switch', 'crossed', 'parked-stab', 'host-layout', 'host-sweep', 'nested-sweep'])) then
+     Write(error_unit,*) 'usage: 63-slot-stab su2|mz|disabled|nwrap|fetch|switch|crossed|parked-stab|host-layout|host-sweep|nested-sweep'
      Call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
   Endif
   bitwise = trim(mode) == 'disabled'
 
-  Call setup_model_for_run(any(trim(mode)==[Character(len=11) :: 'mz','switch','crossed','parked-stab']),N_op)
+  Call setup_model_for_run(any(trim(mode)==[Character(len=11) :: 'mz','fetch','switch','crossed','parked-stab']),N_op)
   Call control_init(group_comm)
   Call Walker_layout(w, Ltrot, get_Nwrap())
   Call Walker_alloc(w)
@@ -108,6 +110,7 @@ Program Test_slot_stab
   Endif
 
   If (mode=='switch' .or. mode=='crossed' .or. mode=='parked-stab') Call switch_walkers()
+  If (mode=='fetch') Call fetch_check()
   If (mode=='host-layout') then
      ! Only w owns the device stack. The host comparison walker can rewrap.
      Call Walker_set_nwrap(h,Ltrot,3)
@@ -134,6 +137,40 @@ Program Test_slot_stab
   Write(*,*) 'slot-stab test passed: ', trim(mode)
 
 contains
+
+  Subroutine count_sync()
+    n_sync=n_sync+1
+  End Subroutine count_sync
+
+  ! GPU=host has an empty backend table. Count explicit waits around the
+  ! real host reader without replacing any vendor routine.
+  Subroutine fetch_check()
+    Type(la_device_t) :: backend
+    Integer(int64) :: bytes
+    Character(*), parameter :: down='G, after the device update'
+    If (N_FL_eff/=2) Call fail('expected two computed flavours')
+    Call gpu_g_host_wrote(w%device%g)
+    w%GR=(7.d0,9.d0)
+    G_first=w%GR
+    Call gpu_g_wrap(w%device%g,w%GR)
+    w%GR=(0.d0,0.d0)
+    Call Sync_sweep()
+    bytes=Sync_bytes(SYNC_RUN,down)
+    n_sync=0
+    backend%sync=>count_sync
+    Call la_set_device(backend)
+    Call gpu_g_host(w%device%g,w%GR)
+    If (n_sync/=0) Call fail('redundant wait before synchronous download')
+    If (any(transfer(w%GR,[0_int64])/=transfer(G_first,[0_int64]))) Call fail('stale host data')
+    If (Sync_bytes(SYNC_RUN,down)-bytes/=32_int64*Ndim*Ndim) Call fail('wrong G download size')
+    bytes=Sync_bytes(SYNC_RUN,down)
+    Call w%device%g%device_read(w%logical_id,1)
+    Call gpu_g_host(w%device%g,w%GR)
+    Call gpu_g_host(w%device%g,w%GR)
+    If (n_sync/=1) Call fail('expected one wait for an outstanding reader without a copy')
+    If (Sync_bytes(SYNC_RUN,down)/=bytes) Call fail('coherent G downloaded again')
+    Call la_set_device(la_device_t())
+  End Subroutine fetch_check
 
   !> @brief The real wk_c store and load retain both the device values and
   !> the per-flavour choice of host or device data. Poison stale host entries.
