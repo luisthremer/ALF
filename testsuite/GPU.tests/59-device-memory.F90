@@ -111,7 +111,7 @@ Contains
   ! lazy single-flavour transfers and counts as g_in and gpu_g_host.
   Subroutine test_g_mirror()
     Type(G_mirror_t) :: mirror, old, other
-    Integer(kind=kind(0_8)) :: ticket
+    Integer(kind=kind(0_8)) :: ticket, old_ticket
     Type(la_device_t) :: backend
     Complex (Kind=Kind(0.d0)), target :: a(2,2,2), b(2,2,2)
     Character (len=*), parameter :: up = 'G, before the device update', down = 'G, after the device update'
@@ -158,11 +158,16 @@ Contains
     ticket = 0
     If (mode == 'busy') Call other%acquire(1,b)
     Call mirror%park(0,ticket)
+    If (mode == 'copied-ticket' .or. mode == 'copied-retire') then
+       old=mirror
+       old_ticket=ticket
+    Endif
     If (mode == 'parked') Call mirror%device_read(0,1)
     Call other%acquire(1,b)
     If (mode == 'busy-load') Call mirror%resume(0,a,ticket)
     If (mode == 'new-stale') Call other%device_read(1,1)
     Call other%release(1)
+    If (mode == 'unmap-parked') Call Dev_unmap_g(other)
     If (mode == 'wrong-slot') ticket=ticket+1
     Call mirror%resume(0,a,ticket)
     Call check(ticket==0, 'saved G slot consumed')
@@ -204,6 +209,16 @@ Contains
     Call check(Sync_bytes(SYNC_RUN, up) == 192 .and. Sync_bytes(SYNC_RUN, down) == 128, 'three G uploads and two downloads')
     Call check(Sync_bytes(SYNC_RUN, '') == 320, 'no extra G copies')
     Call mirror%release(1)
+    ! A deep copy of A's parked metadata and ticket must no longer work
+    ! after A resumed and B overwrote that physical device allocation.
+    If (mode == 'copied-retire') Call old%retire(0,0)
+    If (mode == 'copied-ticket') then
+       Call old%resume(0,a,old_ticket)
+       Call old%device_read(0,1)
+       Call old%complete(0,0)
+       Call old%to_host(0,1,a,down)
+       Write(error_unit,*) 'NOT STOPPED: stale A(2,1,1) = ',a(2,1,1)
+    Endif
     Call Dev_unmap_g(mirror)
     Deallocate(G_d)
 
