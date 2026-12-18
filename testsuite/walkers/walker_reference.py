@@ -11,7 +11,7 @@ import math
 import re
 from dataclasses import dataclass
 
-BASE = "2e04173b3722695c8e2c853ebbc86ed9326d1599"
+BASE = "9d6dcf8396c1609da1446e80f58bfeb6bc7c4739"
 TEMPLATE_SHA256 = "490098717934277043cd12358b27dfb0dabdf25477051c760ccc727b64d2293d"
 # In this parameter group stable ID c reads line 4-c of Start/seeds, writes
 # confout_c and resumes from confin_c. A separate process uses line 1 and file 0.
