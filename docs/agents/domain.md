@@ -2,13 +2,9 @@
 
 How the engineering skills should consume this repo's domain documentation when exploring the codebase.
 
-Read [the ALF glossary](../GLOSSARY.md) and the decisions that cover the area you are changing.
-
-- [ADRs 0001–0011](../adr/) remain in their original files.
-- [ADRs from 0012 onward](../ai/DESIGN.md#part-3-architecture-decisions) are numbered sections in the design guide.
-
-Follow [the workflow](../ai/WORKFLOW.md) when recording a new decision. Accepted decisions in both locations
-are immutable. Keep implementation plans and progress on the issue.
+Read [the ALF glossary](../GLOSSARY.md) and the [decision records](../adr/) relevant to your change.
+Follow [the workflow](../ai/WORKFLOW.md) when recording a new decision. Existing records are immutable.
+Keep implementation plans and progress on the issue.
 
 ## Use the glossary's vocabulary
 

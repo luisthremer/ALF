@@ -1,7 +1,7 @@
 # What goes where
 
 The full table: for each kind of code, the one place it belongs and the rule that holds there. `AGENTS.md` has the short
-form. See [the glossary](../GLOSSARY.md), [ADRs 0001–0011](../adr/) and [ADRs from 0012](DESIGN.md#part-3-architecture-decisions).
+form. See [the glossary](../GLOSSARY.md), [decision records](../adr/) and [design guide](DESIGN.md).
 A row changes only together with the code or the check it describes.
 
 | Kind of code | Place | Rule |

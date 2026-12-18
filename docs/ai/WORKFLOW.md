@@ -11,7 +11,7 @@ of either tool, continues from the issue and the branch.
 | The work itself | one branch per issue, `cm/dev/<name>` or `cm/feat/<name>`, in its own worktree | uncommitted files |
 | Where the work stands | the newest issue comment that starts with `Handoff` | the chat |
 | A rule | `AGENTS.md` or one file it links | a new file |
-| A lasting design decision | Append a numbered ADR to [DESIGN.md, Part 3](DESIGN.md#part-3-architecture-decisions). Cite the decision it changes. ADRs 0001–0011 stay in [docs/adr/](../adr/). | Editing accepted records or creating new files |
+| A lasting design decision | With explicit approval, add a numbered record in [docs/adr/](../adr/). Cite any decision it changes. | Editing existing records or duplicating them in guides |
 | A bug or limit | `docs/KNOWN_ISSUES.md` (a record: rows are never deleted) | only an issue |
 | An idea for speed | `docs/ai/OPTIMIZATION.md` | the chat |
 | Scratch notes, logs, run folders | `.scratch/` (not tracked) | the repository |
@@ -122,6 +122,6 @@ an AI agent wrote says so in its first line.
 
 ## 9. Changing a rule
 
-A rule is changed where it stands: replace the old text, in the same commit. Do not add a second rule next to it and do
-not add a file. The reason and the date go into the commit message. `testsuite/Build.tests/check_ai_docs.py` holds the
-list of documentation files; a file that is not on it fails CI.
+Update each rule in place and give the reason and date in the commit message. Keep guides and status out of new
+files. For an explicitly approved architecture decision, follow section 1. The documentation check in
+`testsuite/Build.tests/check_ai_docs.py` recognises `docs/adr/` as a record tree.

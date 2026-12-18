@@ -1,7 +1,7 @@
 # ALF design: overview and rules
 
-Part 1 explains the design. Part 2 lists rules checked in review or CI. See [ADRs 0001–0011](../adr/)
-and [Part 3](#part-3-architecture-decisions) for decisions from 0012 onward.
+Part 1 explains the design. Part 2 lists rules checked in review or CI. See [the decision records](../adr/)
+for the reasoning behind these rules. [Part 3](#part-3-architecture-decisions) links to the walker decisions.
 Terms follow the [glossary](../GLOSSARY.md). Ideas for later live in
 [`OPTIMIZATION.md`](OPTIMIZATION.md).
 
@@ -155,70 +155,11 @@ The rule numbers are fixed: other files cite them ("rule 13"). A new rule gets t
 
 # Part 3: Architecture decisions
 
-- [0012 · Walker state and measurements](#adr-0012-each-walker-owns-its-state-and-its-measurements)
-- [0013 · Resident device groups](#adr-0013-extend-the-existing-device-variants-across-resident-walkers)
-- [0014 · Random streams and restarts](#adr-0014-preserve-random-streams-across-scheduling-and-restart)
+- [0012 · Walker state and measurements](../adr/0012-walker-state-ownership.md)
+- [0013 · Resident device groups](../adr/0013-resident-walker-batching.md)
+- [0014 · Random streams and restarts](../adr/0014-random-stream-continuity.md)
 
 Decisions 0012–0014 define the target of
 [Phase A](https://github.com/luisthremer/ALF/issues/339) and
 [Phase B](https://github.com/luisthremer/ALF/issues/340). The code map describes the implementation.
 The supported combinations remain those declared and checked at setup.
-
-## ADR 0012: Each walker owns its state and its measurements
-
-Accepted for Phase A, 2026-12-18. Extends [ADR 0005](../adr/0005-walker-groups.md).
-
-**Context.** Swapping fields into a module variable works only while one walker has exclusive use of the model.
-A thread-local selector still ties a walker's identity to where it runs. A shared accumulator can hide two errors
-that cancel in a pooled bin.
-
-**Decision.** Pass the required state explicitly. A stable walker ID identifies the fields, generator state, Green
-function, determinant phases, UDV stack, pending updates, rollback data, replay position and persistent caches.
-Each walker allocates its own complete set of enabled observables, including signs, weights and counts, for the bin.
-A group can store these in disjoint slices. Shared model data is read-only during parallel work. An execution
-context may reuse temporary storage only after the last operation completes and pending updates have been applied.
-
-**Consequences.** Model routines receive the fields and measurement destination they use. This changes the model
-interface. Optional state costs memory only when enabled. Finish device writes before combining raw contributions
-in stable ID order at bin end. Normalise once through the existing output path. Averaging walker means would give
-the wrong answer for unequal counts. Keep the existing rank reduction and review any change in summation order
-under [ADR 0009](../adr/0009-correctness-host-bitwise-devices-replay.md).
-
-## ADR 0013: Extend the existing device variants across resident walkers
-
-Accepted for Phase A, 2026-12-18. Extends [ADR 0001](../adr/0001-algorithm-written-once-behind-slots.md)
-and [ADR 0011](../adr/0011-device-coverage-report-and-strict-setting.md).
-
-**Context.** One call to a slot can still launch individual kernels for each walker. A separate grouped update
-with a host copy of G at every slice duplicates the algorithm and makes the transfer part of every sweep.
-
-**Decision.** Give the existing device state and numerical operations a walker dimension. Width one preserves
-the single-walker behaviour. For supported groups, keep fields, G, phases, stacks and measurement buffers resident
-through the bin. Propagation, updates, stabilisation and measurements use grouped kernels and suitable batched
-linear algebra through the existing adapters. Keep the order of dependent operations within each walker.
-
-**Consequences.** Budget the actual allocation shapes before starting. Track validity and outstanding operations
-per walker and flavour or an equivalent disjoint range. Count named transfers through `device_memory_mod`.
-Report execution width separately from host assistance. Only actual grouped device work counts as batching.
-A supported loop remains labelled as such. Apply existing refusals and strict coverage semantics. Confirm each
-claimed backend with real offload, replay and transfer evidence. Measure speed separately from correctness.
-
-## ADR 0014: Preserve random streams across scheduling and restart
-
-Accepted for Phase B, 2026-12-18. Extends [ADR 0004](../adr/0004-speed-settings-only-in-acceleration-file.md).
-
-**Context.** Selecting a generator can change the trajectory at fixed seed. A restart needs enough information
-to reproduce the next draw even when the walker moves to a different position in a group.
-
-**Decision.** Phase A isolates the existing Fortran generator behind a compatibility adapter. Phase B adds
-`rng` in the acceleration file because it selects an implementation. Record its effect on reproducibility.
-For fresh runs `auto` initially selects `fortran`. Explicit `philox` uses Philox4x32-10 with a versioned mapping
-from seed input and persistent ID to a disjoint stream. Any later change to `auto` requires a separate decision.
-Continuation restores the recorded generator and state. A conflicting choice fails. Only an explicit configuration
-import in the run input starts a new stream from saved fields and rebuilds dependent state.
-
-**Consequences.** Validate the complete restart inventory before changing any walker. Keep legacy Fortran files
-where the existing mapping and format suffice. Report legacy runtime compatibility limits. Otherwise use versioned
-text or HDF5 with separate format and RNG versions, walker ID, complete state including any partially consumed
-block or saved variate, fields and compatible caches. Reject unknown or damaged records. Never reseed on restore,
-even for a valid leading zero. The format follows the state automatically.
