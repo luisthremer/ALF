@@ -878,7 +878,8 @@ contains
 
    subroutine run_case(case_id, scheme, N_delay, direction, max_ratio_err, max_G_err, std_drift, cross_slice)
       use Fields_mod, only: Fields
-     Type(Fields), target :: trial
+      type(Fields), target :: trial
+      type(field_view_t) :: lane(1)
       integer,          intent(in)  :: case_id, scheme, N_delay
       character(len=*), intent(in)  :: direction
       real(dp),         intent(out) :: max_ratio_err, max_G_err
@@ -915,6 +916,7 @@ contains
          call Ranset([1000 + 17 * case_id])
       endif
       call setup_case(trial, case_id)
+      lane(1)%sigma => trial
       n_proposals = 0; n_accepted = 0; n_repeat_flush = 0; n_skipped = 0
       cond_Q_max = 0.d0; cond_S_max = 0.d0; cond_1pA_last = 0.d0
 
@@ -985,10 +987,10 @@ contains
             R_ref = cmplx(1.d0, 0.d0, dp)
             phase = cmplx(1.d0, 0.d0, dp)
             if (accept) then
-               call Upgrade2([field_view_t(trial)], Gref, n, nt, phase, hs_new, R_ref, 1.d0, 1.d0, toggle, mode)
+               call Upgrade2(lane, Gref, n, nt, phase, hs_new, R_ref, 1.d0, 1.d0, toggle, mode)
             else
                Gtmp = Gref
-               call Upgrade2([field_view_t(trial)], Gtmp, n, nt, phase, hs_new, R_ref, 1.d0, 1.d0, toggle, mode)
+               call Upgrade2(lane, Gtmp, n, nt, phase, hs_new, R_ref, 1.d0, 1.d0, toggle, mode)
             endif
             if (.not. toggle) error stop 'run_case: Upgrade2 Intermediate did not accept'
 
