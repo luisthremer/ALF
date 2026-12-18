@@ -483,6 +483,14 @@ else()
       TIMEOUT 60)
   endforeach()
 
+  foreach(case busy release short)
+    add_test(NAME slot-measure-symm-${case} COMMAND 69-slot-measure symm-${case})
+    set_tests_properties(slot-measure-symm-${case} PROPERTIES TIMEOUT 60)
+  endforeach()
+  set_tests_properties(slot-measure-symm-busy PROPERTIES PASS_REGULAR_EXPRESSION "Measurement workspace: reuse")
+  set_tests_properties(slot-measure-symm-release PROPERTIES PASS_REGULAR_EXPRESSION "Measurement workspace: release")
+  set_tests_properties(slot-measure-symm-short PROPERTIES PASS_REGULAR_EXPRESSION "Measurement workspace: wrong shape")
+
   # Ticket #320 (KNOWN_ISSUES RA1): host variants that serve one walker stop a call with a walker group of two themselves
   add_executable(82-slot-group-guards 82-slot-group-guards.F90)
   target_compile_options(82-slot-group-guards PRIVATE ${FLAG_LIST})

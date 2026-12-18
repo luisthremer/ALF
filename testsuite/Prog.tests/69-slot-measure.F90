@@ -94,10 +94,12 @@ Program Test_slot_measure
   Use Operator_mod, only: Operator, Op_make, Op_set
   Use Hop_mod, only: Hop_mod_init, Hop_mod_Symm
   Use measure_mod, only: Measure_declare_settings
+  Use slot_measure_mod, only: Measure_workspace
   Use accelerate_mod, only: Measure_eq, Measure_tau, Measure_pick
   Implicit none
   Integer, parameter :: N = 4, NFL = 2, LT = 6
   Character (len=16) :: mode
+  Type(Measure_workspace) :: scratch, held
   Logical :: symm_in, recon
   Type (Operator), allocatable :: opt(:,:), opv(:,:)
   Complex (dp), allocatable :: G(:,:,:,:), Gref(:,:,:,:), Gt(:,:,:), T4(:,:,:,:,:), T4ref(:,:,:,:,:), X(:,:,:,:)
@@ -112,8 +114,8 @@ Program Test_slot_measure
 
   n_fail = 0
   Call get_command_argument(1, mode)
-  If (all(trim(mode) /= [Character(len=12) :: 'plain', 'symm', 'recon', 'symm-recon'])) then
-     Write(*,*) 'usage: 69-slot-measure plain|symm|recon|symm-recon'
+  If (all(trim(mode) /= [Character(len=12) :: 'plain', 'symm', 'recon', 'symm-recon', 'symm-busy', 'symm-release', 'symm-short'])) then
+     Write(*,*) 'usage: 69-slot-measure plain|symm|recon|symm-recon|symm-busy|symm-release|symm-short'
      Stop 2
   Endif
   symm_in = (mode(1:4) == 'symm')
@@ -149,6 +151,14 @@ Program Test_slot_measure
   Call Hop_mod_init()
   Call Measure_declare_settings()       ! the host variant of the slot measure (no Setup_accel here)
   Call Measure_pick('host')
+  ! A live four-matrix reservation must survive equal and displaced calls
+  ! on a different workspace, including reused and reconstructed flavours.
+  Call held%alloc(N,NFL,.true.,.true.)
+  Call held%reset(N,NFL,.true.,.true.)
+  held%prepared = (-37.d0,19.d0)
+  Call scratch%alloc(N,NFL,Symm,mode/='symm-short')
+  If (mode=='symm-release') Call held%dealloc()
+  If (mode=='symm-busy') Call scratch%reset(N,NFL,.true.,.true.)
 
   allocate(logm(N,N,NFL,4,MAXLOG), refm(N,N,NFL,4,MAXLOG))
   allocate(G(N,N,NFL,2), Gref(N,N,NFL,2), Gt(N,N,NFL), T4(N,N,NFL,2,4), T4ref(N,N,NFL,2,4), X(N,N,NFL,4))
@@ -182,7 +192,7 @@ Program Test_slot_measure
         endif
      Enddo
      Call keep_ref()
-     Call Measure_eq([(field_view_t(lanes(k),streams(k)),k=1,2)], G, N, NFL, 2, ph, nts(it), w)
+     Call Measure_eq(scratch, [(field_view_t(lanes(k),streams(k)),k=1,2)], G, N, NFL, 2, ph, nts(it), w)
      Call check_fields()
      Call compare('equal time')
      If (any(G /= Gref)) Call fail('equal time: G after the measurement')
@@ -207,7 +217,7 @@ Program Test_slot_measure
            Call tau_reference(T4ref(:,:,:,k,:), conv, lab, t, ph(k), .false., lab > 0)
         Enddo
         Call keep_ref()
-        Call Measure_tau([(field_view_t(lanes(k),streams(k)),k=1,2)], T4(:,:,:,:,1), T4(:,:,:,:,2), T4(:,:,:,:,3), T4(:,:,:,:,4), N, NFL, 2, ph, lab, t, t0, w, lab > 0)
+        Call Measure_tau(scratch, [(field_view_t(lanes(k),streams(k)),k=1,2)], T4(:,:,:,:,1), T4(:,:,:,:,2), T4(:,:,:,:,3), T4(:,:,:,:,4), N, NFL, 2, ph, lab, t, t0, w, lab > 0)
         Call check_fields()
         Call compare('time displaced')
         If (any(T4 /= T4ref)) Call fail('time displaced: matrices after the measurement')
@@ -222,6 +232,10 @@ Program Test_slot_measure
      Enddo
   Enddo
 
+  If (any(held%prepared/=(-37.d0,19.d0))) Call fail('live measurement workspace overwritten')
+  Call held%complete()
+  Call held%dealloc()
+  Call scratch%dealloc()
   If (n_fail == 0) then
      Write(*,'(A)') 'slot-measure test passed: '//trim(mode)
   else
