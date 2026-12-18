@@ -63,7 +63,7 @@ Module qmc_walker_mod
 
   Use iso_fortran_env, only: error_unit
   Use UDV_State_mod, only: UDV_State
-  Use Hamiltonian_main, only: Ndim, N_FL, N_FL_eff, N_SUN, Calc_Fl_map, Projector, WF_L, WF_R, &
+  Use Hamiltonian_main, only: Ndim, N_FL, N_FL_eff, N_SUN, Calc_Fl_map, Projector, WF_L, WF_R, Symm, &
        &                      ham, Op_V, reconstruction_needed
   Use Operator_mod, only: Op_phase
   Use wrapul_mod, only: WRAPUL
@@ -76,6 +76,7 @@ Module qmc_walker_mod
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
   Use accel_config_mod, only: Accel_declare_number, Accel_get_int, ACCEL_STABLE
   Use time_displaced_mod, only: Tau_workspace
+  Use slot_measure_mod, only: Measure_workspace
 
   Implicit none
   private
@@ -109,6 +110,7 @@ Module qmc_walker_mod
      Type(Fields) :: sigma
      Type(legacy_rng_t) :: rng
      Type(Tau_workspace) :: tau
+     Type(Measure_workspace) :: measure
      Type(CGR_workspace) :: cgr
      Type(Group_workspace) :: batch
   end Type qmc_walker_t
@@ -167,6 +169,7 @@ Module qmc_walker_mod
       allocate(walker%Phase_array(N_FL))
       Allocate ( walker%Test(Ndim,Ndim), walker%GR(NDIM,NDIM,N_FL)  )
       Call walker%cgr%alloc(Ndim)
+      Call walker%measure%alloc(Ndim,N_FL,Symm,get_Ltau()==1)
       ALLOCATE(walker%udvl(N_FL_eff), walker%udvr(N_FL_eff), walker%udvst(walker%NSTM, N_FL_eff))
       do nf_eff = 1, N_FL_eff
          nf=Calc_Fl_map(nf_eff)
@@ -200,6 +203,7 @@ Module qmc_walker_mod
       Type (qmc_walker_t), intent(inout) :: walker
       Integer :: nf_eff, n
 
+      Call walker%measure%dealloc()
       Call walker%cgr%dealloc()
       Call walker%batch%dealloc()
       Call walker%tau%dealloc()

@@ -279,7 +279,7 @@ contains
     Call ham%Init_obs(1)
     Do k = 1, 2
        Gs = Gh(:,:,:,k)
-       Call Measure_eq([field_view_t(walker%sigma)], Gs, Ndim, N_FL, 1, [ph(k)], 1, w(k))
+       Call Measure_eq(walker%measure, [field_view_t(walker%sigma)], Gs, Ndim, N_FL, 1, [ph(k)], 1, w(k))
     Enddo
     Allocate(Hbuf(1))
     Call pack_all(Hbuf, nhb, hblk, hlabel)
@@ -291,14 +291,14 @@ contains
     Gs = Gh(:,:,:,1)
     If (control == 1) Gs = Gs + 1.d-6*Gh(:,:,:,2)     ! perturbed host G (uploaded)
     Call gpu_measure_g_dev(Gs)
-    Call Measure_eq([field_view_t(walker%sigma)], G_d, Ndim, N_FL, 1, [ph(1)], 1, w(1))
+    Call Measure_eq(walker%measure, [field_view_t(walker%sigma)], G_d, Ndim, N_FL, 1, [ph(1)], 1, w(1))
     G_d = Gh(:,:,:,2)
     If (control == 1) G_d = G_d + 1.d-6*Gh(:,:,:,1)
     ! H->D: test input, the device copy of G is set by the host
     Call Sync_to_device('test input', size(G_d), G_d)
     g_dev_ok = .true.
     Call gpu_measure_g_dev(Z0)                         ! G_d is current: nothing is copied
-    Call Measure_eq([field_view_t(walker%sigma)], G_d, Ndim, N_FL, 1, [ph(2)], 1, w(2))
+    Call Measure_eq(walker%measure, [field_view_t(walker%sigma)], G_d, Ndim, N_FL, 1, [ph(2)], 1, w(2))
     Call gpu_measure_flush()
     Call pack_all(Dbuf, nbuf, blk, blabel)
     worst = compare(Hbuf, Dbuf, nhb, hblk, hlabel, 'equal time')
@@ -312,7 +312,7 @@ contains
        Do k = 1, 3
           nt = nts(k)
           Call fill_random(GT0); Call fill_random(G0T); Call fill_random(G00); Call fill_random(GTT)
-          Call Measure_tau([field_view_t(walker%sigma)], GT0, G0T, G00, GTT, Ndim, N_FL, 1, [ph(k)], nt, nt, 0, w(k), .false.)
+          Call Measure_tau(walker%measure, [field_view_t(walker%sigma)], GT0, G0T, G00, GTT, Ndim, N_FL, 1, [ph(k)], nt, nt, 0, w(k), .false.)
        Enddo
        Call pack_all(Hbuf, nhb, hblk, hlabel)
        Call Measure_pick('openmp_offload')
@@ -329,7 +329,7 @@ contains
           Call Sync_to_device('test input', size(G_d), G_d)
           Call Sync_to_device('test input', size(GTT_d), GTT_d)
           Call gpu_measure_g00_same(.false.)
-          Call Measure_tau([field_view_t(walker%sigma)], GT0_d, G0T_d, G_d, GTT_d, Ndim, N_FL, 1, [ph(k)], nt, nt, 0, w(k), .false.)
+          Call Measure_tau(walker%measure, [field_view_t(walker%sigma)], GT0_d, G0T_d, G_d, GTT_d, Ndim, N_FL, 1, [ph(k)], nt, nt, 0, w(k), .false.)
        Enddo
        Call gpu_measure_flush()
        Call pack_all(Dbuf, nbuf, blk, blabel)

@@ -50,11 +50,13 @@ Program Test_slot_group_guards
   Use slot_group_guards_fixture
   Use Operator_mod, only: Operator
   Use measure_mod, only: Measure_declare_settings
+  Use slot_measure_mod, only: Measure_workspace
   Use accelerate_mod, only: Measure_eq, Measure_tau, Measure_pick
   Use lowrank_update_mod, only: Lowrank_declare_settings
   Use accelerate_mod, only: Local_update_pick, Local_wrap, Local_ratio, Local_accept, Local_flush, LOCAL_SLICE_ENTER, &
        &                    LOCAL_G_SAVE
   Implicit none
+  Type(Measure_workspace) :: measure
   Type(Fields), allocatable, target :: trial(:)
   Integer, parameter :: dp = kind(0.d0), N = 2, NFL = 1, NW = 2
   Character (len=32) :: mode
@@ -96,11 +98,12 @@ Program Test_slot_group_guards
      Call Setup_flavor_map()
      Call Measure_declare_settings()
      Call Measure_pick('host')
+     Call measure%alloc(N,NFL,.false.,.true.)
      If (trim(mode) == 'measure-eq') then
-        Call Measure_eq([field_view_t(trial(1))], G, N, NFL, NW, hs, 1, 1.d0)
+        Call Measure_eq(measure, [field_view_t(trial(1))], G, N, NFL, NW, hs, 1, 1.d0)
      else
         G2 = G; G3 = G; G4 = G
-        Call Measure_tau([field_view_t(trial(1))], G, G2, G3, G4, N, NFL, NW, hs, 0, 1, 1, 1.d0, .false.)
+        Call Measure_tau(measure, [field_view_t(trial(1))], G, G2, G3, G4, N, NFL, NW, hs, 0, 1, 1, 1.d0, .false.)
      endif
   case default
      Write(*,*) 'usage: 82-slot-group-guards lowrank-wrap|lowrank-ratio|lowrank-accept|lowrank-flush|gstore|measure-eq|measure-tau'

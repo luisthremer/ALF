@@ -54,13 +54,11 @@ module measure_mod
   Use Random_Wrap, only: Legacy_resume, Legacy_suspend
   Use Hop_mod, only: Hop_mod_Symm
   Use accelerate_mod, only: Measure_add
+  Use slot_measure_mod, only: Measure_workspace
   Use accel_config_mod, only: ACCEL_STABLE
   Implicit none
   private
   public :: Measure_declare_settings, Measure_eq_host, Measure_tau_host
-
-  ! work arrays of the Symm case: Symm(G) (equal time), Symm of GT0, G0T, G00, GTT (time displaced)
-  Complex (Kind=Kind(0.d0)), allocatable, save :: Ge(:,:,:,:), St(:,:,:,:)
 
 contains
 
@@ -71,9 +69,10 @@ contains
   end Subroutine Measure_declare_settings
 
 !> @brief Equal-time measurements of nw walkers on slice ntau (interface measure_eq_if).
-  Subroutine Measure_eq_host(lanes, G, n, nfl, nw, phase, ntau, weight)
+  Subroutine Measure_eq_host(measure, lanes, G, n, nfl, nw, phase, ntau, weight)
     Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
     Use field_state_mod, only: field_view_t, Fields_views_valid
+    Type(Measure_workspace), intent(inout) :: measure
     Type(field_view_t), intent(in) :: lanes(:)
     Integer, intent(in) :: n, nfl, nw, ntau
     Complex (Kind=Kind(0.d0)), intent(inout) :: G(n, n, nfl, nw)
@@ -82,26 +81,28 @@ contains
     Integer :: w
 
     If (.not. Fields_views_valid(lanes, nw, need_rng=nw > 1)) Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+    Call measure%reset(n,nfl,Symm,.false.)
     Do w = 1, nw
        If (nw > 1) Call Legacy_resume(lanes(w)%rng)
        If (Symm) then
-          Call work(Ge, n, nfl, 1)
-          Call Hop_mod_Symm(Ge(:,:,:,1), G(:,:,:,w), ntau)
-          If (reconstruction_needed) Call ham%GR_reconstruction(lanes(w)%sigma, Ge(:,:,:,1))
-          Call ham%Obser(lanes(w)%sigma, Obs_scal, Obs_local, Obs_eq, Ge(:,:,:,1), phase(w), ntau, weight)
+          Call Hop_mod_Symm(measure%prepared(:,:,:,1), G(:,:,:,w), ntau)
+          If (reconstruction_needed) Call ham%GR_reconstruction(lanes(w)%sigma, measure%prepared(:,:,:,1))
+          Call ham%Obser(lanes(w)%sigma, Obs_scal, Obs_local, Obs_eq, measure%prepared(:,:,:,1), phase(w), ntau, weight)
        else
           If (reconstruction_needed) Call ham%GR_reconstruction(lanes(w)%sigma, G(:,:,:,w))
           Call ham%Obser(lanes(w)%sigma, Obs_scal, Obs_local, Obs_eq, G(:,:,:,w), phase(w), ntau, weight)
        endif
        If (nw > 1) Call Legacy_suspend(lanes(w)%rng)
     Enddo
+    Call measure%complete()
   end Subroutine Measure_eq_host
 
 !> @brief Time-displaced measurements of nw walkers at displacement nt, GTT on slice t, G00 on slice t0; with_eq: also
 !> ham%Obser on the prepared GTT at slice t (interface measure_tau_if).
-  Subroutine Measure_tau_host(lanes, GT0, G0T, G00, GTT, n, nfl, nw, phase, nt, t, t0, weight, with_eq)
+  Subroutine Measure_tau_host(measure, lanes, GT0, G0T, G00, GTT, n, nfl, nw, phase, nt, t, t0, weight, with_eq)
     Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
     Use field_state_mod, only: field_view_t, Fields_views_valid
+    Type(Measure_workspace), intent(inout) :: measure
     Type(field_view_t), intent(in) :: lanes(:)
     Integer, intent(in) :: n, nfl, nw, nt, t, t0
     Logical, intent(in) :: with_eq
@@ -112,30 +113,30 @@ contains
     Integer :: w, te
 
     If (.not. Fields_views_valid(lanes, nw, need_rng=nw > 1)) Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+    Call measure%reset(n,nfl,Symm,.true.)
     te = t0
     If (te == 0) te = Ltrot          ! end slice of G0T and GT0 (see the module header)
     Do w = 1, nw
        If (nw > 1) Call Legacy_resume(lanes(w)%rng)
        If (Symm) then
-          Call work(St, n, nfl, 4)
           If (nt == 0) then
-             Call Hop_mod_Symm(St(:,:,:,3), G00(:,:,:,w), t)
-             Call Hop_mod_Symm(St(:,:,:,4), GTT(:,:,:,w), t)
-             Call Hop_mod_Symm(St(:,:,:,2), G0T(:,:,:,w), t)
-             Call Hop_mod_Symm(St(:,:,:,1), GT0(:,:,:,w), t)
+             Call Hop_mod_Symm(measure%prepared(:,:,:,3), G00(:,:,:,w), t)
+             Call Hop_mod_Symm(measure%prepared(:,:,:,4), GTT(:,:,:,w), t)
+             Call Hop_mod_Symm(measure%prepared(:,:,:,2), G0T(:,:,:,w), t)
+             Call Hop_mod_Symm(measure%prepared(:,:,:,1), GT0(:,:,:,w), t)
           else
-             Call Hop_mod_Symm(St(:,:,:,3), G00(:,:,:,w), t0)
-             Call Hop_mod_Symm(St(:,:,:,4), GTT(:,:,:,w), t)
-             Call Hop_mod_Symm(St(:,:,:,2), G0T(:,:,:,w), te, t)
-             Call Hop_mod_Symm(St(:,:,:,1), GT0(:,:,:,w), t, te)
+             Call Hop_mod_Symm(measure%prepared(:,:,:,3), G00(:,:,:,w), t0)
+             Call Hop_mod_Symm(measure%prepared(:,:,:,4), GTT(:,:,:,w), t)
+             Call Hop_mod_Symm(measure%prepared(:,:,:,2), G0T(:,:,:,w), te, t)
+             Call Hop_mod_Symm(measure%prepared(:,:,:,1), GT0(:,:,:,w), t, te)
           endif
           If (reconstruction_needed) then
-             Call ham%GR_reconstruction(lanes(w)%sigma, St(:,:,:,3))
-             Call ham%GR_reconstruction(lanes(w)%sigma, St(:,:,:,4))
-             Call ham%GRT_reconstruction(lanes(w)%sigma, St(:,:,:,1), St(:,:,:,2))
+             Call ham%GR_reconstruction(lanes(w)%sigma, measure%prepared(:,:,:,3))
+             Call ham%GR_reconstruction(lanes(w)%sigma, measure%prepared(:,:,:,4))
+             Call ham%GRT_reconstruction(lanes(w)%sigma, measure%prepared(:,:,:,1), measure%prepared(:,:,:,2))
           endif
-          Call ham%ObserT(lanes(w)%sigma, Obs_tau, nt, St(:,:,:,1), St(:,:,:,2), St(:,:,:,3), St(:,:,:,4), phase(w), weight)
-          If (with_eq) Call ham%Obser(lanes(w)%sigma, Obs_scal, Obs_local, Obs_eq, St(:,:,:,4), phase(w), t, weight)
+          Call ham%ObserT(lanes(w)%sigma, Obs_tau, nt, measure%prepared(:,:,:,1), measure%prepared(:,:,:,2), measure%prepared(:,:,:,3), measure%prepared(:,:,:,4), phase(w), weight)
+          If (with_eq) Call ham%Obser(lanes(w)%sigma, Obs_scal, Obs_local, Obs_eq, measure%prepared(:,:,:,4), phase(w), t, weight)
        else
           If (reconstruction_needed) then
              Call ham%GR_reconstruction(lanes(w)%sigma, G00(:,:,:,w))
@@ -147,17 +148,7 @@ contains
        endif
        If (nw > 1) Call Legacy_suspend(lanes(w)%rng)
     Enddo
+    Call measure%complete()
   end Subroutine Measure_tau_host
-
-!> @brief Allocates the work array A(n, n, nfl, k) unless it has that shape already.
-  Subroutine work(A, n, nfl, k)
-    Complex (Kind=Kind(0.d0)), allocatable, intent(inout) :: A(:,:,:,:)
-    Integer, intent(in) :: n, nfl, k
-    If (allocated(A)) then
-       If (size(A,1) == n .and. size(A,3) == nfl .and. size(A,4) == k) return
-       Deallocate(A)
-    endif
-    Allocate(A(n, n, nfl, k))
-  end Subroutine work
 
 end module measure_mod

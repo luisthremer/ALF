@@ -75,10 +75,12 @@
 !>                observables are  measured.      
 !--------------------------------------------------------------------
 
-       SUBROUTINE Tau_p(work, solver, lanes, udvl, udvr, udvst, GR, PHASE, NSTM, STAB_NT, NST_IN, LOBS_ST, LOBS_EN )
+       SUBROUTINE Tau_p(work, solver, measure, lanes, udvl, udvr, udvst, GR, PHASE, NSTM, STAB_NT, NST_IN, LOBS_ST, LOBS_EN )
          Use field_state_mod, only: field_view_t
 
+         Use slot_measure_mod, only: Measure_workspace
          Implicit none
+         Type(Measure_workspace), intent(inout) :: measure
          Type(CGR_workspace), intent(inout) :: solver
 
         ! Storage is full with U^{<} (left)  propagations.
@@ -124,7 +126,7 @@
            If (( str_to_upper(Langevin_HMC%get_Update_scheme()) == "LANGEVIN"  &
               & .or. str_to_upper(Langevin_HMC%get_Update_scheme()) == "HMC" ) &
               .and. NT .ge. LOBS_ST .and. NT .le. LOBS_EN ) then
-              CALL Measure_eq(lanes, work%GTT, Ndim, N_FL, 1, [PHASE], NT, Mc_step_weight)   ! slot measure
+              CALL Measure_eq(measure, lanes, work%GTT, Ndim, N_FL, 1, [PHASE], NT, Mc_step_weight)   ! slot measure
            endif
            IF ( NT .EQ. STAB_NT(NT_ST+1) ) THEN
               Call Wrapur(lanes(1)%sigma, STAB_NT(NT_ST), STAB_NT(NT_ST+1), work%right)
@@ -155,7 +157,7 @@
         work%G0T = work%GRUPB
         NTAU   = 0
         ! slot measure (Symm, reconstruction, ham%OBSERT): G00 and GTT on slice Thtrot+1
-        CALL Measure_tau(lanes, work%GT0, work%G0T, work%G00, work%GTT, Ndim, N_FL, 1, [PHASE], NTAU, Thtrot + 1, Thtrot + 1, Mc_step_Weight, &
+        CALL Measure_tau(measure, lanes, work%GT0, work%G0T, work%G00, work%GTT, Ndim, N_FL, 1, [PHASE], NTAU, Thtrot + 1, Thtrot + 1, Mc_step_Weight, &
              &           .false.)
         NCHECK = 0
         DO NT = THTROT+1, Ltrot-THTROT
@@ -206,7 +208,7 @@
            with_eq = ( str_to_upper(Langevin_HMC%get_Update_scheme()) == "LANGEVIN" &
                 & .or. str_to_upper(Langevin_HMC%get_Update_scheme()) == "HMC" )&
                 &.and. NT1 .ge. LOBS_ST .and. NT1 .le. LOBS_EN
-           Call Measure_tau(lanes, work%GT0, work%G0T, work%G00, work%GTT, Ndim, N_FL, 1, [PHASE], NTAU1, NT1, Thtrot + 1, Mc_step_weight, &
+           Call Measure_tau(measure, lanes, work%GT0, work%G0T, work%G00, work%GTT, Ndim, N_FL, 1, [PHASE], NTAU1, NT1, Thtrot + 1, Mc_step_weight, &
                 &           with_eq)
 
         ENDDO
@@ -260,7 +262,7 @@
               !TODO reconstruction required?
               Call Langevin_HMC%Wrap_Forces(lanes(1)%sigma, work%GTT,NT1)
               If (NT1 .ge. LOBS_ST .and. NT1 .le. LOBS_EN ) &
-                   & CALL Measure_eq(lanes, work%GTT, Ndim, N_FL, 1, [PHASE], NT1, Mc_step_weight)   ! slot measure
+                   & CALL Measure_eq(measure, lanes, work%GTT, Ndim, N_FL, 1, [PHASE], NT1, Mc_step_weight)   ! slot measure
            Enddo
         endif
         

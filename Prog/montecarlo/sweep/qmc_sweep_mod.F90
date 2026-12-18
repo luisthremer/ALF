@@ -350,7 +350,7 @@ Module qmc_sweep_mod
          Call Lowrank_assert_flushed("before group slot")
          Call Walker_gather(group)
          Associate (work => group(1)%batch)
-            Call Measure_eq(work%views, work%green, Ndim, N_FL, nw, work%phase, Ntau1, Mc_step_weight)
+            Call Measure_eq(group(1)%measure, work%views, work%green, Ndim, N_FL, nw, work%phase, Ntau1, Mc_step_weight)
          End associate
          Call Lowrank_assert_flushed("after group slot")
          Call Walker_scatter(group,.false.)   ! a measurement may reconstruct flavours in G
@@ -366,9 +366,9 @@ Module qmc_sweep_mod
          Call Slot_timer_stop(ST_SYNCG)
          Call Slot_timer_start(ST_MEAS)
          If (on_dev) then
-            Call Measure_eq([field_view_t(group(iw)%sigma)], G_d, Ndim, N_FL, 1, [group(iw)%PHASE], Ntau1, Mc_step_weight)
+            Call Measure_eq(group(iw)%measure, [field_view_t(group(iw)%sigma)], G_d, Ndim, N_FL, 1, [group(iw)%PHASE], Ntau1, Mc_step_weight)
          else
-            Call Measure_eq([field_view_t(group(iw)%sigma)], group(iw)%GR, Ndim, N_FL, 1, [group(iw)%PHASE], Ntau1, Mc_step_weight)
+            Call Measure_eq(group(iw)%measure, [field_view_t(group(iw)%sigma)], group(iw)%GR, Ndim, N_FL, 1, [group(iw)%PHASE], Ntau1, Mc_step_weight)
          Endif
          Call Slot_timer_stop(ST_MEAS)
          Call Walker_release(group, iw)
@@ -387,7 +387,7 @@ Module qmc_sweep_mod
          Call Walker_select(group, iw)
          Call Slot_timer_start(ST_TAUP)
          Call Walker_sync_g(group(iw), sync, on_dev)
-         Call tau_p (group(iw)%tau, group(iw)%cgr, [field_view_t(group(iw)%sigma)],  group(iw)%udvl, group(iw)%udvr, group(iw)%udvst, group(iw)%GR, group(iw)%PHASE, group(iw)%NSTM, &
+         Call tau_p (group(iw)%tau, group(iw)%cgr, group(iw)%measure, [field_view_t(group(iw)%sigma)],  group(iw)%udvl, group(iw)%udvr, group(iw)%udvst, group(iw)%GR, group(iw)%PHASE, group(iw)%NSTM, &
               &       group(iw)%STAB_NT, NST,  get_LOBS_ST(), get_LOBS_EN() )
          Call Slot_timer_stop(ST_TAUP)
          Call Walker_release(group, iw)
@@ -404,7 +404,7 @@ Module qmc_sweep_mod
          Call Walker_select(group, iw)
          Call Slot_timer_start(ST_TAUM)
          Call Walker_sync_g(group(iw), SYNC_G_TAU_M, on_dev)
-         Call TAU_M(group(iw)%tau, [field_view_t(group(iw)%sigma)],  group(iw)%udvst, group(iw)%GR, group(iw)%PHASE, group(iw)%NSTM, get_Nwrap(), group(iw)%STAB_NT, &
+         Call TAU_M(group(iw)%tau, group(iw)%measure, [field_view_t(group(iw)%sigma)],  group(iw)%udvst, group(iw)%GR, group(iw)%PHASE, group(iw)%NSTM, get_Nwrap(), group(iw)%STAB_NT, &
               &      get_LOBS_ST(), get_LOBS_EN() )
          Call Slot_timer_stop(ST_TAUM)
          Call Walker_release(group, iw)

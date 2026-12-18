@@ -112,9 +112,11 @@
 !> 
 !--------------------------------------------------------------------
         
-      SUBROUTINE  Langevin_HMC_Forces(this, lanes,  Phase, GR, solver, Test, udvr, udvl, Stab_nt, udvst, LOBS_ST, LOBS_EN,Calc_Obser_eq)
+      SUBROUTINE  Langevin_HMC_Forces(this, lanes,  Phase, GR, solver, measure, Test, udvr, udvl, Stab_nt, udvst, LOBS_ST, LOBS_EN,Calc_Obser_eq)
         Use field_state_mod, only: field_view_t
+        Use slot_measure_mod, only: Measure_workspace
         Implicit none
+        Type(Measure_workspace), intent(inout) :: measure
         Type(CGR_workspace), intent(inout) :: solver
         
         Type(field_view_t), intent(in) :: lanes(:)
@@ -129,7 +131,7 @@
         Logical, intent(in) :: Calc_Obser_eq
 
         ! slot langevin_forces (slot_forces_mod): host variant Forces_pass_host, device variant in gpu_langevin_mod
-        Call Forces_pass(lanes, this%Forces, Phase, GR, solver, Test, udvr, udvl, Stab_nt, udvst, LOBS_ST, LOBS_EN, &
+        Call Forces_pass(lanes, this%Forces, Phase, GR, solver, measure, Test, udvr, udvl, Stab_nt, udvst, LOBS_ST, LOBS_EN, &
              &           Calc_Obser_eq, this%Delta_t_running)
 
       end SUBROUTINE Langevin_HMC_Forces
@@ -139,10 +141,12 @@
 !>   Host variant of the slot langevin_forces (Forces_pass): the forces pass of Langevin_HMC_Forces on the host data.
 !>   Forces(:,t) of the continuous fields, Delta_t_running = weight of the equal-time measurements.
 !--------------------------------------------------------------------
-      SUBROUTINE  Forces_pass_host(lanes, Forces, Phase, GR, solver, Test, udvr, udvl, Stab_nt, udvst, LOBS_ST, LOBS_EN, &
+      SUBROUTINE  Forces_pass_host(lanes, Forces, Phase, GR, solver, measure, Test, udvr, udvl, Stab_nt, udvst, LOBS_ST, LOBS_EN, &
            &                       Calc_Obser_eq, Delta_t_running)
         Use field_state_mod, only: field_view_t
+        Use slot_measure_mod, only: Measure_workspace
         Implicit none
+        Type(Measure_workspace), intent(inout) :: measure
         Type(CGR_workspace), intent(inout) :: solver
         
         Type(field_view_t), intent(in) :: lanes(:)
@@ -208,7 +212,7 @@
            
            IF (NTAU1 .GE. LOBS_ST .AND. NTAU1 .LE. LOBS_EN .and. Calc_Obser_eq ) THEN
               ! slot measure (Symm, reconstruction, ham%Obser), a walker group of one
-              CALL Measure_eq(lanes, GR, Ndim, N_FL, 1, [PHASE], Ntau1, Delta_t_running)
+              CALL Measure_eq(measure, lanes, GR, Ndim, N_FL, 1, [PHASE], Ntau1, Delta_t_running)
            endif
         enddo
 
@@ -510,14 +514,16 @@
 !> 
 !--------------------------------------------------------------------
 
-      SUBROUTINE  Langevin_HMC_update(this, lanes, Phase, GR, solver, Test, udvr, udvl, Stab_nt, udvst, LOBS_ST, LOBS_EN, LTAU)
+      SUBROUTINE  Langevin_HMC_update(this, lanes, Phase, GR, solver, measure, Test, udvr, udvl, Stab_nt, udvst, LOBS_ST, LOBS_EN, LTAU)
         Use field_state_mod, only: field_view_t
         use Global_mod, only: Compute_Fermion_Det, Compute_Ratio_Global
         use Fields_mod, only: Fields
         use Random_Wrap, only: ranf_wrap, rang_wrap
         use replay_mod, only: replay_mode, Replay_decision, REPLAY_HMC
 
+        Use slot_measure_mod, only: Measure_workspace
         Implicit none
+        Type(Measure_workspace), intent(inout) :: measure
         Type(CGR_workspace), intent(inout) :: solver
         
         Type(field_view_t), intent(in) :: lanes(:)
@@ -551,7 +557,7 @@
            Calc_Obser_eq = .True.
            If (LTAU == 1)   Calc_Obser_eq = .false.
            If ( .not. this%L_Forces) &
-                &  Call this%calc_Forces(lanes, Phase, GR, solver, Test, udvr, udvl, Stab_nt, udvst,&
+                &  Call this%calc_Forces(lanes, Phase, GR, solver, measure, Test, udvr, udvl, Stab_nt, udvst,&
                 &  LOBS_ST, LOBS_EN, Calc_Obser_eq )
            
            Call Control_Langevin   ( this%Forces,Group_Comm )
@@ -612,7 +618,7 @@
            !Calc Forces phi (del H / del phi) (Calc_Obser_eq always false everywhere)
            Calc_Obser_eq=.False.
            If ( .not. this%L_Forces) then
-              Call this%calc_Forces(lanes, Phase, GR, solver, Test, udvr, udvl, Stab_nt, udvst,&
+              Call this%calc_Forces(lanes, Phase, GR, solver, measure, Test, udvr, udvl, Stab_nt, udvst,&
               &  LOBS_ST, LOBS_EN, Calc_Obser_eq )
            endif
            !Draw p and store E_kin_old
@@ -661,7 +667,7 @@
                   X=0.5d0
                endif
                ! calc forces (Calc_Obser_eq false)
-               Call this%calc_Forces(lanes, Phase, GR, solver, Test, udvr, udvl, Stab_nt, udvst,&
+               Call this%calc_Forces(lanes, Phase, GR, solver, measure, Test, udvr, udvl, Stab_nt, udvst,&
                                   &  LOBS_ST, LOBS_EN, Calc_Obser_eq )
                !Apply B to Forces from phi
                Call ham%Ham_Langevin_HMC_S0(lanes(1)%sigma,  this%Forces_0)
@@ -698,7 +704,7 @@
                   X=0.5d0
                endif
                ! calc forces (Calc_Obser_eq false)
-               Call this%calc_Forces(lanes, Phase, GR, solver, Test, udvr, udvl, Stab_nt, udvst,&
+               Call this%calc_Forces(lanes, Phase, GR, solver, measure, Test, udvr, udvl, Stab_nt, udvst,&
                                   &  LOBS_ST, LOBS_EN, Calc_Obser_eq )
                !Apply B to Forces from phi
                Call ham%Ham_Langevin_HMC_S0(lanes(1)%sigma,  this%Forces_0)
@@ -791,7 +797,7 @@
 
            Calc_Obser_eq = .false.
            If ( .not. this%L_Forces) then
-              Call this%calc_Forces(lanes, Phase, GR, solver, Test, udvr, udvl, Stab_nt, udvst,&
+              Call this%calc_Forces(lanes, Phase, GR, solver, measure, Test, udvr, udvl, Stab_nt, udvst,&
               &  LOBS_ST, LOBS_EN, Calc_Obser_eq )
            endif
            Call ham%Ham_Langevin_HMC_S0(lanes(1)%sigma,  this%Forces_0)
@@ -830,7 +836,7 @@
 
            Call Langevin_HMC_Reset_storage(solver, lanes(1)%sigma, Phase, GR, udvr, udvl, Stab_nt, udvst)
            Call Compute_Fermion_Det(lanes(1)%sigma, Phase_det_new,Det_Vec_new, udvl, udvst, Stab_nt, storage)
-           Call this%calc_Forces(lanes, Phase, GR, solver, Test, udvr, udvl, Stab_nt, udvst,&
+           Call this%calc_Forces(lanes, Phase, GR, solver, measure, Test, udvr, udvl, Stab_nt, udvst,&
                    &  LOBS_ST, LOBS_EN, Calc_Obser_eq )
            Call ham%Ham_Langevin_HMC_S0(lanes(1)%sigma,  this%Forces_0)
            call Control_MALA_Global(this%forces, this%forces_0, flip_list)

@@ -62,11 +62,13 @@ module slot_forces_mod
 
   abstract interface
      !> Forces of one walker (see the module header).
-     subroutine forces_pass_if(lanes, Forces, Phase, GR, solver, Test, udvr, udvl, Stab_nt, udvst, LOBS_ST, LOBS_EN, &
+     subroutine forces_pass_if(lanes, Forces, Phase, GR, solver, measure, Test, udvr, udvl, Stab_nt, udvst, LOBS_ST, LOBS_EN, &
           &                    Calc_Obser_eq, Delta_t_running)
        Use field_state_mod, only: field_view_t
        Use cgr1_mod, only: CGR_workspace
+       Use slot_measure_mod, only: Measure_workspace
        import :: UDV_State
+       Type(Measure_workspace), intent(inout) :: measure
        Type(CGR_workspace), intent(inout) :: solver
        Type(field_view_t), intent(in) :: lanes(:)
        Complex (Kind=Kind(0.d0)), intent(inout) :: Forces(:,:), Phase

@@ -419,10 +419,12 @@ Contains
 !> Langevin_HMC_Forces on the device.  On input G (host GR or G_d) on slice 0 and the device storage full of left propagations.
 !> On output the forces in Forces(:,:), Phase updated at the stabilisation points, the equal-time observables measured
 !> (Calc_Obser_eq) with weight Delta_t_running; G_d on slice Ltrot (as the CPU routine leaves GR).
-  Subroutine gpu_lang_forces(lanes, Forces, Phase, GR, solver, Test, udvr, udvl, Stab_nt, udvst, LOBS_ST, LOBS_EN, &
+  Subroutine gpu_lang_forces(lanes, Forces, Phase, GR, solver, measure, Test, udvr, udvl, Stab_nt, udvst, LOBS_ST, LOBS_EN, &
        &                     Calc_Obser_eq, Delta_t_running)
     Use field_state_mod, only: field_view_t
+    Use slot_measure_mod, only: Measure_workspace
     Implicit none
+    Type(Measure_workspace), intent(inout) :: measure
     Type(CGR_workspace), intent(inout) :: solver
     Type(field_view_t), intent(in) :: lanes(:)
     Complex (Kind=Kind(0.d0)), intent(inout) :: Forces(:,:), Phase
@@ -437,7 +439,7 @@ Contains
     Complex (Kind=Kind(0.d0)) :: Z, Z1, Phase_array(N_FL)
 
     if (.not. gpu_stab_on) then       ! host data (GPU path off): the host variant
-       call Forces_pass_host(lanes, Forces, Phase, GR, solver, Test, udvr, udvl, Stab_nt, udvst, LOBS_ST, LOBS_EN, &
+       call Forces_pass_host(lanes, Forces, Phase, GR, solver, measure, Test, udvr, udvl, Stab_nt, udvst, LOBS_ST, LOBS_EN, &
             &                Calc_Obser_eq, Delta_t_running)
        return
     endif
@@ -477,10 +479,10 @@ Contains
        if (NTAU1 >= LOBS_ST .and. NTAU1 <= LOBS_EN .and. Calc_Obser_eq) then
           if (gpu_measure_eq_dev()) then
              call gpu_measure_g_dev(GR)
-             call Measure_eq(lanes, G_d, Ndim, N_FL, 1, [Phase], NTAU1, Delta_t_running)   ! slot measure, device variant on G_d
+             call Measure_eq(measure, lanes, G_d, Ndim, N_FL, 1, [Phase], NTAU1, Delta_t_running)   ! slot measure, device variant on G_d
           else
              call gpu_g_host(GR)
-             call Measure_eq(lanes, GR, Ndim, N_FL, 1, [Phase], NTAU1, Delta_t_running)   ! slot measure, host data
+             call Measure_eq(measure, lanes, GR, Ndim, N_FL, 1, [Phase], NTAU1, Delta_t_running)   ! slot measure, host data
           endif
        endif
     enddo

@@ -867,9 +867,11 @@ Contains
 !> @brief Slot entry, equal time. On G_d (and the plan on the device): Symm on the device, then ham%Obser in RUN mode;
 !> otherwise the host variant.
 !--------------------------------------------------------------------
-  Subroutine Measure_eq_dev(lanes, G, n, nfl, nw, phase, ntau, weight)
+  Subroutine Measure_eq_dev(measure, lanes, G, n, nfl, nw, phase, ntau, weight)
     Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
     Use field_state_mod, only: field_view_t, Fields_views_valid
+    Use slot_measure_mod, only: Measure_workspace
+    Type(Measure_workspace), intent(inout) :: measure
     Type(field_view_t), intent(in) :: lanes(:)
     Integer, intent(in) :: n, nfl, nw, ntau
     Complex (Kind=Kind(0.d0)), intent(inout) :: G(n, n, nfl, nw)
@@ -881,7 +883,7 @@ Contains
     on_dev = .false.
     if (allocated(G_d) .and. nw == 1) on_dev = same_addr(G, G_d)
     if (.not. (on_dev .and. gpu_measure_eq_dev())) then
-       call Measure_eq_host(lanes, G, n, nfl, nw, phase, ntau, weight)
+       call Measure_eq_host(measure, lanes, G, n, nfl, nw, phase, ntau, weight)
        return
     endif
     if (.not. m_dev) call alloc_dev()
@@ -914,9 +916,11 @@ Contains
 !> @brief Slot entry, time displaced. On the tau-pass arrays GT0_d.. (and the tau plan on the device): Symm on the device
 !> (G00 reused while gpu_measure_g00_same), then ham%ObserT in RUN mode; otherwise the host variant.
 !--------------------------------------------------------------------
-  Subroutine Measure_tau_dev(lanes, GT0, G0T, G00, GTT, n, nfl, nw, phase, nt, t, t0, weight, with_eq)
+  Subroutine Measure_tau_dev(measure, lanes, GT0, G0T, G00, GTT, n, nfl, nw, phase, nt, t, t0, weight, with_eq)
     Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
     Use field_state_mod, only: field_view_t, Fields_views_valid
+    Use slot_measure_mod, only: Measure_workspace
+    Type(Measure_workspace), intent(inout) :: measure
     Type(field_view_t), intent(in) :: lanes(:)
     Integer, intent(in) :: n, nfl, nw, nt, t, t0
     Logical, intent(in) :: with_eq
@@ -930,7 +934,7 @@ Contains
     on_dev = .false.
     if (allocated(GT0_d) .and. nw == 1 .and. .not. with_eq) on_dev = same_addr(GT0, GT0_d)
     if (.not. (on_dev .and. gpu_measure_tau_dev())) then
-       call Measure_tau_host(lanes, GT0, G0T, G00, GTT, n, nfl, nw, phase, nt, t, t0, weight, with_eq)
+       call Measure_tau_host(measure, lanes, GT0, G0T, G00, GTT, n, nfl, nw, phase, nt, t, t0, weight, with_eq)
        return
     endif
     if (.not. m_tdev) call alloc_tdev()

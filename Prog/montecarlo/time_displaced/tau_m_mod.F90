@@ -72,10 +72,12 @@
 !> The control flow exists once, here; the slot time_displaced computes (host variant below, device variant gpu_tau_mod).
 !> NWRAP is not used (Stab_nt holds the stabilisation points).
 !--------------------------------------------------------------------
-         SUBROUTINE TAU_M(work, lanes, udvst, GR, PHASE, NSTM, NWRAP, STAB_NT, LOBS_ST, LOBS_EN)
+         SUBROUTINE TAU_M(work, measure, lanes, udvst, GR, PHASE, NSTM, NWRAP, STAB_NT, LOBS_ST, LOBS_EN)
            Use field_state_mod, only: field_view_t
            
+           Use slot_measure_mod, only: Measure_workspace
            Implicit none
+           Type(Measure_workspace), intent(inout) :: measure
            Type(Tau_workspace), target, intent(inout) :: work
      
            Type(field_view_t), intent(in) :: lanes(:)
@@ -102,7 +104,7 @@
            CALL Tau_step_begin(work, GR, GT0, G0T, G00, GTT)
            NT = 0
            ! slot measure (Symm, reconstruction, ham%OBSERT): G00 and GTT on slice 0
-           CALL Measure_tau(lanes, GT0, G0T, G00, GTT, Ndim, N_FL, 1, [PHASE], NT, NT, 0, Mc_step_Weight, .false.)
+           CALL Measure_tau(measure, lanes, GT0, G0T, G00, GTT, Ndim, N_FL, 1, [PHASE], NT, NT, 0, Mc_step_Weight, .false.)
 
            NST = 1
            DO NT = 0,LTROT - 1
@@ -113,7 +115,7 @@
               If (forces) Call Langevin_HMC%Wrap_Forces(lanes(1)%sigma, GTT,NT1)
               ! slot measure: time displaced (GTT on slice NT1, G00 on slice 0), with Langevin/HMC also equal time on GTT
               with_eq = forces .and. NT1.ge.LOBS_ST .and. NT1.le.LOBS_EN
-              CALL Measure_tau(lanes, GT0, G0T, G00, GTT, Ndim, N_FL, 1, [PHASE], NT1, NT1, 0, Mc_step_weight, with_eq)
+              CALL Measure_tau(measure, lanes, GT0, G0T, G00, GTT, Ndim, N_FL, 1, [PHASE], NT1, NT1, 0, Mc_step_weight, with_eq)
               
               IF ( Stab_nt(NST) == NT1 ) THEN
                  CALL Tau_step_stab(work, lanes(1)%sigma, GR, udvst, NST, Stab_nt(NST-1), NT1, chk)
