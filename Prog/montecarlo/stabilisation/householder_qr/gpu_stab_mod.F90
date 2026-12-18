@@ -321,7 +321,8 @@ Contains
   !> @brief Check the exclusive slot before reading or writing device UDV data.
   Subroutine gpu_stab_require(device)
     Type(Device_workspace), intent(in) :: device
-    if (.not.device%g%bound() .or. .not.device%stack_on_device .or. device%host_sweep) then
+    ! The time-displaced pass owns the right UDV state until Tau_dev_end.
+    if (.not.device%g%bound() .or. .not.device%stack_on_device .or. device%host_sweep .or. device%tau_active) then
        write(error_unit,'(A)') 'Inactive device stabilisation workspace'
        call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
     endif
