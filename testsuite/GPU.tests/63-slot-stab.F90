@@ -23,7 +23,7 @@ Program Test_slot_stab
   Use QMC_runtime_var, only: set_QMC_runtime_default_var, set_ham_name, set_Nwrap, set_Ltau, get_Nwrap, &
        &                     set_NSweep, set_NBin
   Use qmc_setup_mod, only: Setup_model, Setup_fields, Setup_update_schemes, Setup_accel
-  Use device_path_mod, only: Setup_gpu => Device_setup, Setup_gpu_stack => Device_setup_stack, Finalize_gpu => Device_finalize
+  Use device_path_mod, only: Setup_gpu => Device_setup, Setup_gpu_stack => Device_setup_stack, Finalize_gpu => Device_finalize, Device_retire
   Use gpu_test_debug_mod, only: Test_debug_from_env, Test_accel_from_env
   Use qmc_walker_mod, only: qmc_walker_t, Walker_layout, Walker_alloc, Walker_dealloc, Walker_init_stack, Walker_init_GR, &
        &                    Walker_set_nwrap
@@ -163,6 +163,7 @@ contains
     Call gpu_g_host(h%device%g,h%GR)
     If (any(h%GR/=(-5.d0,6.d0))) Call fail('wrong second walker')
     Call Device_walker_store(h,2,2)
+    Call Device_retire(h)
   End Subroutine switch_walkers
 
   Subroutine both_begin(dir)

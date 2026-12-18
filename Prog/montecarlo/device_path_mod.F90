@@ -80,7 +80,7 @@ module device_path_mod
   Implicit none
   private
   public :: Device_declare_local_update, Device_declare_stab, Device_declare_tau, Device_declare_other
-  public :: Device_setup, Device_setup_stack, Device_finalize, Device_walker_store, Device_walker_load, Device_obs_flush
+  public :: Device_setup, Device_setup_stack, Device_retire, Device_finalize, Device_walker_store, Device_walker_load, Device_obs_flush
   public :: Slot_timer_start, Slot_timer_stop, ST_SWEEP, ST_BEGIN, ST_WRAP, ST_STAB, ST_SYNCG, ST_MEAS, ST_TAUM, ST_TAUP
 #ifndef ALF_GPU
   ! slot timers of the sweep (gpu_uprof_mod, debug namelist gpu_uprof) exist in GPU builds only; here the calls do nothing
@@ -242,12 +242,8 @@ contains
 #endif
   end Subroutine Device_setup_stack
 
-  !--------------------------------------------------------------------
-  !> @brief
-  !> Releases the device state (delayed/submatrix arrays, the stabilisation buffers, then the mirror). Called before
-  !> Walker_dealloc.
-  !--------------------------------------------------------------------
-  Subroutine Device_finalize(walker)
+  !> @brief Invalidate the completed walker after its last checkpoint reader.
+  Subroutine Device_retire(walker)
 #ifdef ALF_GPU
     Use gpu_lowrank_mod, only: gpu_lr_pending
 #endif
@@ -255,6 +251,18 @@ contains
 #ifdef ALF_GPU
     Call walker%device%require_idle()
     If (gpu_active) Call walker%device%g%retire(walker%logical_id,gpu_lr_pending())
+#endif
+  end Subroutine Device_retire
+
+  !--------------------------------------------------------------------
+  !> @brief
+  !> Releases the device state (delayed/submatrix arrays, the stabilisation buffers, then the mirror). Called before
+  !> Walker_dealloc.
+  !--------------------------------------------------------------------
+  Subroutine Device_finalize(walker)
+    Type(qmc_walker_t), intent(inout) :: walker
+#ifdef ALF_GPU
+    Call Device_retire(walker)
     Call gpu_lang_finalize()        ! info line with the device force passes, frees the device force buffers
     Call gpu_tau_finalize()
     Call gpu_measure_finalize()

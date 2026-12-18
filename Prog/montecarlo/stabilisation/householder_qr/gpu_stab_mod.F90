@@ -127,7 +127,7 @@ Module gpu_stab_mod
        &                       st_ipiv, udw_det, udv_det, p_wf, p_S, p_R, wk_c, wk_r, Sync_to_device, Sync_to_host, &
        &                       Sync_to_device_r, Sync_to_host_r, Sync_to_device_i, bg_G, bg_T, bg_T2, bg_W, bg_s, &
        &                       Dev_map_bgs, Dev_unmap_bgs
-  Use device_memory_mod, only: G_mirror_t
+  Use device_memory_mod, only: G_mirror_t, Dev_require_free_slot
   Use gpu_state_mod, only: gpu_put_udv, gpu_get_udv, gpu_active, info_line, &
        &                        selftest_fail, rnd, rel_diff, finite_c, say
   Use gpu_update_mod, only: gpu_upd_enabled, gpu_g_host, gpu_g_host_wrote
@@ -172,7 +172,6 @@ Module gpu_stab_mod
   Logical, Allocatable, Save :: w_det_ok(:,:), st_det_ok(:,:)                    ! host flags
   ! T12 B1: chain state of the walkers that are not active (gpu_walker_store / gpu_walker_load; N_walkers > 1 only).
   ! Device copies, not move_alloc: a mapped allocatable keeps its device address, the cached device pointers stay valid.
-  Integer(int64), allocatable, save :: wk_ticket(:)
   Logical, Allocatable, Save :: wk_wd(:,:,:), wk_sd(:,:,:)
   Complex (Kind=Kind(0.d0)), Allocatable, Save :: st_work(:)                   ! LAPACK work space (queried once)
 #if defined(STABLOG) || defined(STAB3)
@@ -2179,7 +2178,7 @@ Contains
     call walker%device%require_idle()
     call walker%device%g%complete(walker%logical_id,gpu_lr_pending())
     call walker_xfer(iw, nw, .true.)
-    call walker%device%g%park(walker%logical_id,wk_ticket(iw))
+    call walker%device%g%park(walker%logical_id,iw)
   end subroutine gpu_walker_store
 
   Subroutine gpu_walker_load(walker, iw, nw)
@@ -2187,9 +2186,9 @@ Contains
     Type(qmc_walker_t), intent(inout) :: walker
     Integer, intent(in) :: iw, nw
     if (.not. gpu_active .or. nw == 1) return
-    if (.not.allocated(wk_ticket)) call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
-    if (iw<1 .or. iw>size(wk_ticket)) call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
-    call walker%device%g%resume(walker%logical_id,walker%GR,wk_ticket(iw))
+    if (.not.allocated(wk_c)) call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+    if (iw<1 .or. iw>size(wk_c,2)) call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+    call walker%device%g%resume(walker%logical_id,walker%GR,iw)
     if (Debug_is('gpu_fault', 'walker')) return     ! negative control: the next walker runs on the state of the last one
     call walker_xfer(iw, nw, .false.)
   end subroutine gpu_walker_load
@@ -2198,7 +2197,7 @@ Contains
     Implicit none
     if (.not. allocated(wk_c)) return
     call Dev_unmap_walkers()
-    deallocate(wk_c, wk_r, wk_ticket)
+    deallocate(wk_c, wk_r)
     if (allocated(wk_wd)) deallocate(wk_wd, wk_sd)
   end subroutine gpu_walker_finalize
 
@@ -2220,16 +2219,16 @@ Contains
           write(error_unit,'(A)') 'Walker slot extent overflow'
           call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
        endif
-       allocate(wk_c(nc,nw),wk_r(nr,nw),wk_ticket(nw),stat=status,errmsg=message)
+       allocate(wk_c(nc,nw),wk_r(nr,nw),stat=status,errmsg=message)
        if (status==0 .and. gpu_stab_on) allocate(wk_wd(2,s_nfe,nw),wk_sd(s_nstm,s_nfe,nw),stat=status,errmsg=message)
        if (status/=0) then
           write(error_unit,'(A)') trim(message)
           call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
        endif
-       wk_ticket=0
        call Dev_map_walkers()
     endif
-    if (nw/=size(wk_ticket)) call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+    if (nw/=size(wk_c,2)) call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+    if (store) call Dev_require_free_slot(iw)
     oc = 0; orr = 0
     call xc(size(G_d), G_d)
     call xc(size(udv_U), udv_U); call xc(size(udv_V), udv_V); call xc(size(udv_D), udv_D)

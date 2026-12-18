@@ -116,6 +116,9 @@ module device_memory_mod
   ! No walker, host address or validity is selected through module state.
   Logical :: g_mapped = .false., g_busy = .false.
   Integer(int64) :: g_revision = 0, g_epoch = 0
+  ! Each wk_c slot may be consumed only once, even through copied metadata.
+  Integer(int64), allocatable :: g_saved(:)
+  Public :: Dev_require_free_slot
 
   !> @brief Exclusive use of the mapped G_d by one explicitly named walker.
   !> @details Allocate once with Dev_map_g. A host allocation must remain
@@ -123,7 +126,7 @@ module device_memory_mod
   !> never dereferenced. The caller passes the actual GR for each copy.
   Type, public :: G_mirror_t
      private
-     Integer :: walker = -1
+     Integer :: walker = -1, slot = 0
      Integer(int64) :: revision = -1, epoch = -1
      Integer(c_intptr_t) :: host_base = 0
      Logical :: outstanding = .false., parked = .false.
@@ -527,6 +530,7 @@ contains
     Call g_advance(mirror)
     g_epoch = g_revision
     Call g_prepare(mirror)
+    Call g_reserve_slots(1)
     !$omp target enter data map(alloc: G_d)
     g_mapped = .true.
   End Subroutine Dev_map_g
@@ -537,7 +541,9 @@ contains
     Type(G_mirror_t), intent(inout) :: mirror
     If (.not.g_mapped .or. mirror%epoch/=g_epoch) Call g_error('unmatched unmap')
     If (g_busy) Call g_error('still acquired')
+    If (any(g_saved/=0)) Call g_error('parked reservation')
     If (mirror%walker>=0 .or. mirror%revision/=g_revision) Call g_error('inactive context')
+    Deallocate(g_saved)
     Call mirror%dealloc()
     !$omp target exit data map(delete: G_d)
     g_mapped = .false.
@@ -583,36 +589,69 @@ contains
     g_device_valid=self%device_ok(nf)
   End Function g_device_valid
 
+  ! Reserve once at setup. A direct mirror user has a single slot.
+  Subroutine g_reserve_slots(count)
+    Integer, intent(in) :: count
+    Integer :: ierr
+    If (allocated(g_saved)) then
+       If (any(g_saved/=0)) Call g_error('parked reservation')
+       If (count==size(g_saved)) Return
+       Deallocate(g_saved)
+    Endif
+    Allocate(g_saved(count),stat=ierr)
+    If (ierr/=0) Call g_error('cannot allocate saved slots')
+    g_saved=0
+  End Subroutine g_reserve_slots
+
+  !> @brief Reject an occupied slot before the first copy to wk_c.
+  Subroutine Dev_require_free_slot(slot)
+    Integer, intent(in) :: slot
+    If (.not.g_mapped) Call g_error('inactive context')
+    If (slot<1 .or. slot>size(g_saved)) Call g_error('wrong saved slot')
+    If (g_saved(slot)/=0) Call g_error('parked reservation')
+  End Subroutine Dev_require_free_slot
+
+  ! Consume the original reservation on resume or final retirement.
+  Subroutine g_consume(self)
+    Class(G_mirror_t), intent(inout) :: self
+    If (.not.g_mapped .or. self%epoch/=g_epoch) Call g_error('inactive context')
+    If (self%slot<1 .or. self%slot>size(g_saved)) Call g_error('wrong saved slot')
+    If (g_saved(self%slot)/=self%revision) Call g_error('consumed reservation')
+    g_saved(self%slot)=0
+    self%slot=0
+    self%parked=.false.
+  End Subroutine g_consume
+
   !> @brief Release G_d after its completed device-to-device copy to wk_c.
   !> @details Keep the per-flavour validity with the walker. A unique stamp
   !> connects the saved slot to this exact generation of that walker.
-  Subroutine g_park(self,walker,ticket)
+  Subroutine g_park(self,walker,slot)
     Class(G_mirror_t), intent(inout) :: self
     Integer, intent(in) :: walker
-    Integer(int64), intent(inout) :: ticket
+    Integer, intent(in) :: slot
     Call g_check(self,walker)
     If (self%outstanding) Call g_error('incomplete device work')
-    If (ticket/=0) Call g_error('wrong saved slot')
+    Call Dev_require_free_slot(slot)
     Call g_advance(self)
-    ticket=self%revision
+    self%slot=slot
+    g_saved(slot)=self%revision
     self%parked=.true.
     g_busy=.false.
   End Subroutine g_park
 
   !> @brief Claim G_d for a synchronous restoration from a specific wk_c slot.
   !> @details Check ownership before the first copy. No host validity changes.
-  Subroutine g_resume(self,walker,GR,ticket)
+  Subroutine g_resume(self,walker,GR,slot)
     Class(G_mirror_t), intent(inout) :: self
     Integer, intent(in) :: walker
     Complex(Kind=Kind(0.d0)), target, intent(in) :: GR(:,:,:)
-    Integer(int64), intent(inout) :: ticket
+    Integer, intent(in) :: slot
     If (g_busy) Call g_error('still acquired')
     If (.not.g_mapped .or. self%epoch/=g_epoch) Call g_error('inactive context')
-    If (.not.self%parked .or. ticket/=self%revision) Call g_error('wrong saved slot')
+    If (.not.self%parked .or. slot/=self%slot) Call g_error('wrong saved slot')
     If (walker/=self%walker) Call g_error('wrong walker')
     If (g_base(GR)/=self%host_base) Call g_error('different host array')
-    ticket=0
-    self%parked=.false.
+    Call g_consume(self)
     g_busy=.true.
     Call g_advance(self)
   End Subroutine g_resume
@@ -627,7 +666,7 @@ contains
        If (g_busy) Call g_error('still acquired')
        If (self%epoch/=g_epoch .or. self%walker/=walker) Call g_error('wrong walker')
        If (self%outstanding .or. pending/=0) Call g_error('incomplete device work')
-       self%parked=.false.
+       Call g_consume(self)
     Else
        Call self%complete(walker,pending)
        g_busy=.false.
@@ -640,12 +679,13 @@ contains
   End Subroutine g_retire
 
   !> @brief Drop walker metadata after the device mapping has been retired.
-  !> @details Other walkers may still own saved slots until Dev_unmap_g.
+  !> @details Every parked walker must retire before Dev_unmap_g.
   Subroutine g_dealloc(self)
     Class(G_mirror_t), intent(inout) :: self
     If (g_mapped .and. self%epoch==g_epoch .and. self%walker>=0) Call g_error('still acquired')
     If (allocated(self%host_ok)) Deallocate(self%host_ok,self%device_ok)
     self%walker=-1
+    self%slot=0
     self%revision=-1
     self%epoch=-1
     self%host_base=0
@@ -993,11 +1033,13 @@ contains
 
   !> @brief Device slots of the walkers (N_walkers > 1, gpu_stab_mod), device allocation.
   Subroutine Dev_map_walkers()
+    Call g_reserve_slots(size(wk_c,2))
     !$omp target enter data map(alloc: wk_c, wk_r)
   end Subroutine Dev_map_walkers
 
   !> @brief Releases the walker slots.
   Subroutine Dev_unmap_walkers()
+    If (any(g_saved/=0)) Call g_error('parked reservation')
     !$omp target exit data map(delete: wk_c, wk_r)
   end Subroutine Dev_unmap_walkers
 

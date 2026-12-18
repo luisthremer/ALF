@@ -7,7 +7,7 @@
 Program Test_device_memory
   Use device_memory_mod, only: dev_test, Dev_map_test, Dev_unmap_test, Sync_to_device, Sync_to_host, Sync_to_device_r, &
        &                       Sync_to_host_i, Sync_sweep, Sync_reset, Sync_bytes, Sync_skipped, Sync_write_info, SYNC_SETUP, &
-       &                       SYNC_RUN, G_d, Dev_map_g, Dev_unmap_g, G_mirror_t
+       &                       SYNC_RUN, G_d, Dev_map_g, Dev_unmap_g, Dev_require_free_slot, G_mirror_t
 #ifdef ALF_DEBUG
   Use debug_config_mod, only: Debug_load
 #endif
@@ -111,7 +111,7 @@ Contains
   ! lazy single-flavour transfers and counts as g_in and gpu_g_host.
   Subroutine test_g_mirror()
     Type(G_mirror_t) :: mirror, old, other
-    Integer(kind=kind(0_8)) :: ticket, old_ticket
+    Integer :: slot, old_slot
     Type(la_device_t) :: backend
     Complex (Kind=Kind(0.d0)), target :: a(2,2,2), b(2,2,2)
     Character (len=*), parameter :: up = 'G, before the device update', down = 'G, after the device update'
@@ -155,23 +155,23 @@ Contains
     ! Park A with one device-only and one coherent flavour, as wk_c does.
     ! B acquires the same physical storage without writing it in this test.
     ! The production walker test also exercises the actual D2D copies.
-    ticket = 0
+    slot = 1
     If (mode == 'busy') Call other%acquire(1,b)
-    Call mirror%park(0,ticket)
+    Call mirror%park(0,slot)
     If (mode == 'copied-ticket' .or. mode == 'copied-retire') then
        old=mirror
-       old_ticket=ticket
+       old_slot=slot
     Endif
     If (mode == 'parked') Call mirror%device_read(0,1)
     Call other%acquire(1,b)
-    If (mode == 'busy-load') Call mirror%resume(0,a,ticket)
+    If (mode == 'busy-load') Call mirror%resume(0,a,slot)
     If (mode == 'new-stale') Call other%device_read(1,1)
     Call other%release(1)
     If (mode == 'unmap-parked') Call Dev_unmap_g(other)
-    If (mode == 'wrong-slot') ticket=ticket+1
-    Call mirror%resume(0,a,ticket)
-    Call check(ticket==0, 'saved G slot consumed')
-    If (mode == 'stale-load') Call mirror%resume(0,a,ticket)
+    If (mode == 'wrong-slot') slot=slot+1
+    Call mirror%resume(0,a,slot)
+    Call Dev_require_free_slot(slot)
+    If (mode == 'stale-load') Call mirror%resume(0,a,slot)
     If (mode == 'parked-host') Call mirror%host_read(0,1)
     Call mirror%host_read(0,2)
     Call check(mirror%device_valid(0,1) .and. mirror%device_valid(0,2), 'restored flavour validity')
@@ -209,11 +209,11 @@ Contains
     Call check(Sync_bytes(SYNC_RUN, up) == 192 .and. Sync_bytes(SYNC_RUN, down) == 128, 'three G uploads and two downloads')
     Call check(Sync_bytes(SYNC_RUN, '') == 320, 'no extra G copies')
     Call mirror%release(1)
-    ! A deep copy of A's parked metadata and ticket must no longer work
+    ! A deep copy of A's parked metadata and slot number must no longer work
     ! after A resumed and B overwrote that physical device allocation.
     If (mode == 'copied-retire') Call old%retire(0,0)
     If (mode == 'copied-ticket') then
-       Call old%resume(0,a,old_ticket)
+       Call old%resume(0,a,old_slot)
        Call old%device_read(0,1)
        Call old%complete(0,0)
        Call old%to_host(0,1,a,down)
