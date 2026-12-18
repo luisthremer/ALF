@@ -309,9 +309,11 @@ Contains
   Subroutine check_green(i,k)
     Integer, intent(in) :: i,k
     Integer :: f
-    Complex(dp) :: ph(nf), z, delta(nf+1)
+    Complex(dp) :: ph(nf), z, delta(nf+1), expected(2,2)
     Do f=1,nf
-       Call score(1,'G',i,k,difference('G',w(i)%GR(:,:,f),green(i,f,k)))
+       ! Pass named matrices to difference because nvfortran 24.9 reported empty bounds for a reference (T345-7).
+       expected=green(i,f,k)
+       Call score(1,'G',i,k,difference('G',w(i)%GR(:,:,f),expected))
        z = determinant(unit + product_B(i,f,0,L))
        If (.not.finite(z)) Call fail('nonfinite phase')
        ph(f) = z/abs(z) * exp(cmplx(0.d0,alpha*aimag(g(f))*sum(field(:,i)),dp))
@@ -425,15 +427,18 @@ Contains
   Subroutine check_tau(i,k)
     Integer, intent(in) :: i,k
     Integer :: f
-    Complex(dp) :: g0(2,2), p(2,2)
+    Complex(dp) :: g0(2,2), p(2,2), expected(2,2)
     Do f=1,nf
        g0=green(i,f,0)
        p=product_B(i,f,0,k)
        Associate(v=>view(i))
-          Call score(4,'GT0',i,k,difference('GT0',v%t0(:,:,f),matmul(p,g0)))
-          Call score(4,'G0T',i,k,difference('G0T',v%zt(:,:,f),matmul(g0-unit,inverse(p))))
+          expected=matmul(p,g0)
+          Call score(4,'GT0',i,k,difference('GT0',v%t0(:,:,f),expected))
+          expected=matmul(g0-unit,inverse(p))
+          Call score(4,'G0T',i,k,difference('G0T',v%zt(:,:,f),expected))
           Call score(4,'G00',i,k,difference('G00',v%zz(:,:,f),g0))
-          Call score(4,'GTT',i,k,difference('GTT',v%tt(:,:,f),green(i,f,k)))
+          expected=green(i,f,k)
+          Call score(4,'GTT',i,k,difference('GTT',v%tt(:,:,f),expected))
           Write(stream(i)) k, v%t0(:,:,f), v%zt(:,:,f), v%zz(:,:,f), v%tt(:,:,f)
        End associate
     Enddo
