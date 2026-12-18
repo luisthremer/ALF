@@ -4,7 +4,7 @@
 !> Separate runs supply only the stricter byte comparison of the two schedules.
 !> The second pass reverses the order and reuses the completed buffers.
 Program check_345
-  Use iso_fortran_env, only: error_unit, int8
+  Use iso_fortran_env, only: error_unit, int8, int64
   Use field_state_mod, only: field_view_t
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
   Use comm_mod, only: comm_init, comm_finalize, comm_world
@@ -37,7 +37,8 @@ Program check_345
   Type(qmc_walker_t), target :: w(2)
   Character(32) :: mode
   Integer :: stream(2), solo(2), counts(4)
-  Real(dp) :: worst(4)
+  Real(dp) :: worst(4), nan
+  nan = transfer(int(z'7FF8000000000000', int64), 0.d0)
   Call comm_init()
   Call Set_Group_Comm(comm_world())
   Call get_command_argument(1,mode)
@@ -231,6 +232,7 @@ Contains
        If (k/=cuts(b)) Cycle
        Call Stabilise(w(i),b,d)
        If (both_live() .and. mode=='bad-stack' .and. d<0 .and. b==2) w(i)%udvst(3,1)%side='l'
+       If (mode=='nan-phase' .and. i==2 .and. k==6) w(i)%Phase_array(1)=cmplx(0.d0,nan,dp)
        If (both_live() .and. mode=='bad-phase' .and. d>0 .and. b==3) w(i)%Phase=conjg(w(i)%Phase)
        Call check_green(i,k)
        Call check_boundary(i,d,b)
@@ -318,10 +320,13 @@ Contains
           Call Tau_step_slice(w(i)%tau, w(i)%device, w(i)%sigma,k,.true.)
        Endif
        If (both_live() .and. mode=='bad-tau' .and. k==6) v%zt=-v%zt
+       ! A common error in both schedules defeats the byte comparison.
+       If (mode=='nan-tau' .and. i==2 .and. k==6) v%zt(1,1,1)=cmplx(nan,0.d0,dp)
        Call check_tau(i,k)
        Do b=1,3
           If (cuts(b)/=k) Cycle
           Call Tau_step_stab(w(i)%tau, w(i)%device, w(i)%sigma,w(i)%GR,w(i)%udvst,b,cuts(b-1),k,chk)
+          If (mode=='nan-residual' .and. i==2 .and. k==6) chk(1,1)%xmean=nan
           If (maxval(chk%xmax)>tol) Call fail('large tau residual')
           Call check_tau(i,k)
        Enddo

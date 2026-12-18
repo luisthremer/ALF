@@ -379,7 +379,7 @@ else()
   target_compile_options(345-walker-work PRIVATE ${FLAG_LIST})
   target_include_directories(345-walker-work PRIVATE "${PROG_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
   target_link_libraries(345-walker-work ${prog_objects} ${LIB_LIST})
-  foreach(mode completed overlap bad-G bad-phase bad-stack bad-tau early-reuse stale teardown group-reuse cgr-reuse)
+  foreach(mode completed overlap bad-G bad-phase bad-stack bad-tau nan-tau nan-phase nan-residual early-reuse stale teardown group-reuse cgr-reuse)
     if("${FLAG_LIST}" MATCHES "-DMPI")
       add_test(NAME 345-walker-work-${mode}
         COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 1 ${MPIEXEC_PREFLAGS}
@@ -398,6 +398,9 @@ else()
   set_tests_properties(345-walker-work-bad-G PROPERTIES PASS_REGULAR_EXPRESSION "345 rejected G")
   set_tests_properties(345-walker-work-bad-phase PROPERTIES PASS_REGULAR_EXPRESSION "345 rejected phase")
   set_tests_properties(345-walker-work-bad-stack PROPERTIES PASS_REGULAR_EXPRESSION "345 rejected wrong stack side")
+  set_tests_properties(345-walker-work-nan-tau PROPERTIES PASS_REGULAR_EXPRESSION "345 rejected nonfinite G0T")
+  set_tests_properties(345-walker-work-nan-phase PROPERTIES PASS_REGULAR_EXPRESSION "345 rejected nonfinite phase")
+  set_tests_properties(345-walker-work-nan-residual PROPERTIES PASS_REGULAR_EXPRESSION "345 rejected nonfinite tau residual")
   set_tests_properties(345-walker-work-bad-tau PROPERTIES PASS_REGULAR_EXPRESSION "345 rejected G0T")
 
   # Unit test for qmc_walker_mod (walker layout, allocation, deallocation).
