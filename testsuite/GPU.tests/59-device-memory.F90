@@ -110,7 +110,8 @@ Contains
   ! One physical mapping, two distinguishable host Gs. Exercise the same
   ! lazy single-flavour transfers and counts as g_in and gpu_g_host.
   Subroutine test_g_mirror()
-    Type(G_mirror_t) :: mirror, old
+    Type(G_mirror_t) :: mirror, old, other
+    Integer(kind=kind(0_8)) :: ticket
     Type(la_device_t) :: backend
     Complex (Kind=Kind(0.d0)), target :: a(2,2,2), b(2,2,2)
     Character (len=*), parameter :: up = 'G, before the device update', down = 'G, after the device update'
@@ -151,6 +152,24 @@ Contains
     If (mode == 'pending') Call mirror%complete(0, 1)
     Call mirror%complete(0, 0)
     Call check(n_sync == 1, 'one completion for both device accesses')
+    ! Park A with one device-only and one coherent flavour, as wk_c does.
+    ! B acquires the same physical storage without writing it in this test.
+    ! The production walker test also exercises the actual D2D copies.
+    ticket = 0
+    If (mode == 'busy') Call other%acquire(1,b)
+    Call mirror%park(0,ticket)
+    If (mode == 'parked') Call mirror%device_read(0,1)
+    Call other%acquire(1,b)
+    If (mode == 'busy-load') Call mirror%resume(0,a,ticket)
+    If (mode == 'new-stale') Call other%device_read(1,1)
+    Call other%release(1)
+    If (mode == 'wrong-slot') ticket=ticket+1
+    Call mirror%resume(0,a,ticket)
+    Call check(ticket==0, 'saved G slot consumed')
+    If (mode == 'stale-load') Call mirror%resume(0,a,ticket)
+    If (mode == 'parked-host') Call mirror%host_read(0,1)
+    Call mirror%host_read(0,2)
+    Call check(mirror%device_valid(0,1) .and. mirror%device_valid(0,2), 'restored flavour validity')
     If (mode == 'skip-download') Call mirror%to_host(0, 1, a, 'skipped, on purpose')
     If (mode == 'stale-host') Call mirror%host_read(0, 1)
     If (mode == 'discard') Call mirror%release(0)
