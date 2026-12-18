@@ -75,7 +75,8 @@ Module gpu_vxb_mod
        & S0_slice_local
   Use Control, only: Control_upgrade, Control_upgrade_eff
   Use Random_Wrap, only: ranf_wrap
-  Use replay_mod, only: replay_mode, Replay_force, REPLAY_LOCAL
+  Use group_fields_mod, only: Group_select, Group_release, Group_fields_select, Group_fields_release
+  Use replay_mod, only: Replay_group_read, Replay_group_check, replay_mode, Replay_force, REPLAY_LOCAL
   Use linalg_mod, only: la_zgemm
   Use lowrank_update_mod, only: Lowrank_device_auto_std
   Use accel_config_mod, only: Accel_declare_flag, Accel_declare_number, Accel_get_int, Accel_get_log, ACCEL_EXPERIMENTAL, &
@@ -83,6 +84,7 @@ Module gpu_vxb_mod
   Use QMC_runtime_var, only: get_ham_name
   Use config_text_mod, only: lower
   Use accel_coverage_mod, only: Coverage_add, COV_ASSISTED
+  Use device_memory_mod, only: wg_g, wg_phase, wg_factor, wg_draw, wg_row, wg_col, Sync_to_host_r
   Use device_memory_mod, only: Dev_map_vxblock, Dev_unmap_vxblock, g_d, nsigma_d, V_E, V_exp, V_g, V_M, V_meta, V_NMAX, V_P, &
        &                       V_phi4, V_type, V_U, vrk, vn, vact, vacc, vpl, vex, vhs, vrw, bv, bS, bsz, ph_d, Gs, Bm, &
        &                       KA, CT, RT, TC, BR, WM, WI, XP, Dev_map_vxhost, Dev_unmap_vxhost, Sync_to_device, &
@@ -102,6 +104,8 @@ Module gpu_vxb_mod
   Implicit none
 
   Private
+  Public :: gpu_group_pass, group_local_launches
+  Integer(int64), Save :: group_local_launches = 0
   Public :: gpu_vxb_on, gpu_vxb_pass, gpu_vxb_finalize, Vxb_declare_settings, gpu_vxb_coverage, Vxb_refusal
 
   Integer, Parameter :: RMAX = 2                ! largest update rank (N_non_zero) of the block kernel
@@ -134,6 +138,170 @@ Module gpu_vxb_mod
   Complex (Kind=Kind(0.d0)), Allocatable, Save, Target :: G0h(:,:)   ! XP: device_memory_mod
 
 Contains
+
+  !> @brief Stage the independent discrete proposals and run one vertex pass for the group.
+  !> @details S0_slice_local and a single visit to each vertex allow all draws before the launch.
+  !> The fifth entry of draw is -1 for a natural decision and the forced decision on replay.
+  Subroutine gpu_group_pass(n1, n2, nt, dir, phase, nwalk, propose_s0)
+    Integer, intent(in) :: n1, n2, nt, dir, nwalk
+    Complex (Kind=Kind(0.d0)), intent(inout) :: phase(nwalk)
+    Logical, intent(in) :: propose_s0
+    Complex (Kind=Kind(0.d0)) :: proposal(n2,nwalk), z
+    Real (Kind=Kind(0.d0)) :: ignored
+    Integer :: w, n, f, lo, hi, sp, sn, eo, dim, nf, ns
+    Logical :: accepted
+
+    if (propose_s0 .or. n1 /= 1 .or. n2 /= size(wg_draw,2)) call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+    if (.not. fnew_made) then
+       call fnew%make(1,1)
+       fnew_made = .true.
+    endif
+    lo = merge(n1,n2,dir > 0)
+    hi = merge(n2,n1,dir > 0)
+    dim = Ndim
+    nf = N_FL
+    ns = N_SUN
+    do w = 1, nwalk
+       call Group_select(w)
+       do n = lo, hi, dir
+          proposal(n,w) = nsigma%flip(n,nt)
+          wg_draw(3,n,w) = ham%S0(n,nt,proposal(n,w))
+          ignored = ranf_wrap()  ! proposal always made, as in Wrapgr_pass
+          fnew%f(1,1) = proposal(n,w)
+          fnew%t(1) = Op_V(n,1)%Type
+          wg_draw(1,n,w) = fnew%Gama(1,1)
+          wg_draw(2,n,w) = nsigma%Gama(n,nt)
+          wg_draw(4,n,w) = ranf_wrap()
+          wg_draw(5,n,w) = -1.d0
+          wg_draw(6,n,w) = 0.d0
+          if (replay_mode == 2) wg_draw(5,n,w) = Replay_group_read()
+          sp = nint(real(nsigma%f(n,nt),kind(0.d0)))
+          sn = nint(real(proposal(n,w),kind(0.d0)))
+          do f = 1, nf
+             eo = V_meta(3,n,f) + 1 + V_type(n)
+             z = Op_V(n,f)%g*(fnew%Phi(1,1) - nsigma%Phi(n,nt))
+             wg_factor(:,f,n,w) = [V_exp(eo+sp), V_exp(eo-sp), V_exp(eo+sn), V_exp(eo-sn), &
+                  & exp(z*Op_V(n,f)%E(1)), exp(z*Op_V(n,f)%alpha)]
+          enddo
+       enddo
+       call Group_release(w)
+    enddo
+    wg_phase(:) = phase
+    call Sync_to_device('group phases', nwalk, wg_phase)
+    call Sync_to_device('group factors', size(wg_factor), wg_factor)
+    call Sync_to_device_r('group proposals', size(wg_draw), wg_draw)
+    call group_vertices(dim, nf, ns, lo, hi, dir, nwalk)
+    group_local_launches = group_local_launches + 1
+    upd_cnt(4) = upd_cnt(4) + 1
+    call Sync_to_host('group phases', nwalk, wg_phase)
+    call Sync_to_host_r('group decisions', size(wg_draw), wg_draw)
+    phase = wg_phase
+    do w = 1, nwalk
+       call Group_fields_select(w)
+       do n = lo, hi, dir
+          accepted = wg_draw(5,n,w) > 0.d0
+          if (replay_mode == 2) call Replay_group_check(wg_draw(5,n,w),wg_draw(6,n,w),wg_draw(4,n,w))
+          call Control_upgrade(accepted)
+          call Control_upgrade_eff(accepted)
+          upd_cnt(1) = upd_cnt(1) + 1
+          if (accepted) then
+             upd_cnt(2) = upd_cnt(2) + 1
+             nsigma%f(n,nt) = proposal(n,w)
+          endif
+       enddo
+       call Group_fields_release(w)
+    enddo
+  End Subroutine gpu_group_pass
+
+  ! One team advances a walker in vertex order. Keep the parallel region and
+  ! all team barriers together in this launch. The scratch vectors belong to w.
+  Subroutine group_vertices(dim, nf, ns, lo, hi, dir, nwalk)
+    Implicit none
+    Integer, intent(in) :: dim, nf, ns, lo, hi, dir, nwalk
+    Complex (Kind=Kind(0.d0)) :: ratio, delta, x
+    Integer :: w, lane, stride, n, f, i, j, p, k
+    Integer :: first_i, first_j, column_stride
+    Logical :: take
+
+    !$omp target teams distribute num_teams(nwalk) OMP_TARGET_TL
+    do w = 1, nwalk
+       !$omp parallel private(lane,stride,n,f,i,j,p,k,first_i,first_j,column_stride,ratio,delta,x,take)
+       lane = omp_get_thread_num()
+       stride = omp_get_num_threads()
+       ! Adjacent threads update adjacent rows. If there are more threads than
+       ! rows, the threads assigned to the same row split its columns cyclically.
+       ! Their count can differ by one when dim does not divide the team size.
+       first_i = mod(lane,dim) + 1
+       first_j = lane/dim + 1
+       column_stride = 1 + (stride-first_i)/dim
+       do n = lo, hi, dir
+          ! The same thread owns both multiplications at the intersection (p,p).
+          if (dir > 0) then
+             do f = 1, nf
+                p = V_P(V_meta(2,n,f)+1)
+                do i = lane+1, dim, stride
+                   wg_g(p,i,f,w) = wg_factor(1,f,n,w)*wg_g(p,i,f,w)
+                   wg_g(i,p,f,w) = wg_factor(2,f,n,w)*wg_g(i,p,f,w)
+                enddo
+             enddo
+             !$omp barrier
+          endif
+
+          ! Only the primary thread reads the forced decision and writes the
+          ! phase and replay record. Preserve the flavour product order.
+          if (lane == 0) then
+             ratio = 1.d0
+             do f = 1, nf
+                p = V_P(V_meta(2,n,f)+1)
+                delta = wg_factor(5,f,n,w) - 1.d0
+                ratio = ratio * ((wg_factor(5,f,n,w) - delta*wg_g(p,p,f,w))*wg_factor(6,f,n,w))
+             enddo
+             ratio = ratio**ns * wg_draw(1,n,w) / wg_draw(2,n,w)
+             wg_draw(6,n,w) = wg_draw(3,n,w)*abs(real(wg_phase(w)*ratio,kind(0.d0))/real(wg_phase(w),kind(0.d0)))
+             take = wg_draw(6,n,w) > wg_draw(4,n,w)
+             if (wg_draw(5,n,w) >= 0.d0) take = wg_draw(5,n,w) > 0.d0
+             wg_draw(5,n,w) = merge(1.d0,0.d0,take)
+             if (take) wg_phase(w) = wg_phase(w)*ratio/sqrt(ratio*conjg(ratio))
+          endif
+          !$omp barrier
+          take = wg_draw(5,n,w) > 0.d0
+          if (take) then
+             do f = 1, nf
+                p = V_P(V_meta(2,n,f)+1)
+                delta = wg_factor(5,f,n,w) - 1.d0
+                x = delta/(1.d0+(1.d0-wg_g(p,p,f,w))*delta)
+                do i = lane+1, dim, stride
+                   wg_row(i,w) = -wg_g(p,i,f,w)
+                   wg_col(i,w) = wg_g(i,p,f,w)*x
+                   if (i == p) wg_row(i,w) = 1.d0 + wg_row(i,w)
+                enddo
+                ! Finish the snapshot before changing G, and all reads of the
+                ! snapshot before the next flavour or vertex reuses it.
+                !$omp barrier
+                do j = first_j, dim, column_stride
+                   do i = first_i, dim, stride
+                      wg_g(i,j,f,w) = wg_g(i,j,f,w) - wg_col(i,w)*wg_row(j,w)
+                   enddo
+                enddo
+                !$omp barrier
+             enddo
+          endif
+          if (dir < 0) then
+             k = merge(3,1,take)
+             do f = 1, nf
+                p = V_P(V_meta(2,n,f)+1)
+                do i = lane+1, dim, stride
+                   wg_g(p,i,f,w) = wg_factor(k+1,f,n,w)*wg_g(p,i,f,w)
+                   wg_g(i,p,f,w) = wg_factor(k,f,n,w)*wg_g(i,p,f,w)
+                enddo
+             enddo
+             !$omp barrier
+          endif
+       enddo
+       !$omp end parallel
+    enddo
+    !$omp end target teams distribute
+  End Subroutine group_vertices
 
 !--------------------------------------------------------------------
 !> @brief .true. iff the device vertex-block pass replaces the per-vertex loop of WRAPGRUP / WRAPGRDO (decided once).

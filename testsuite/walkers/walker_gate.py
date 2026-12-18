@@ -28,7 +28,7 @@ one call. Gated: the scenarios of ONE_CALL (Hubbard vertices, diagonal with a di
 scenario says "loop over the walkers" and counts 0. So the confout comparison of G_g against W is, for ONE_CALL, the
 comparison of the grouped calls against the single-walker code, and a scenario cannot change sides unnoticed.
 
-With --refused-build (GPU=intel and GPU=amd builds, whose backend declares the limit `walkers`) only W runs and must
+With --refused-build (GPU=amd builds, whose backend declares the limit `walkers`) only W runs and must
 stop with REFUSED in its output: the device state per walker is not checked on these backends (T12 B1, ticket #30).
 
 With --a1, run the frozen production matrix in walker_reference.py (serial text, host variants).
@@ -52,7 +52,7 @@ C = 4
 ONE_CALL = ["Hubbard_N_Leg_Ladder", "Hubbard_PAM_1"]
 GROUP_LINE = "Walker groups, wrap and local update: "
 GROUP_COUNT = "Walker groups, slices done in one slot call per group: "
-REFUSED = "N_walkers > 1 is not supported (yet) in GPU=amd/intel builds"
+REFUSED = "N_walkers > 1 is not supported (yet) in GPU=amd builds"
 
 
 def with_walkers(text, n):
@@ -295,7 +295,7 @@ def main():
     ap.add_argument("--baseline-exe", help="clean pinned production build for --a1")
     ap.add_argument("--a1", action="store_true", help="run the fixed reference matrix for #342")
     ap.add_argument("--gpu-build", action="store_true", help="the binary has the GPU code path (configure.sh GPU=...)")
-    ap.add_argument("--refused-build", action="store_true", help="the backend refuses N_walkers > 1 (GPU=intel, amd)")
+    ap.add_argument("--refused-build", action="store_true", help="the backend refuses N_walkers > 1 (GPU=amd)")
     a = ap.parse_args()
     check_comparison()
     if a.baseline_exe and not a.a1:

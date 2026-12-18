@@ -17,8 +17,11 @@
 !   (KNOWN_ISSUES QCF1); one thread also makes the device path independent of OMP_NUM_THREADS. Then OMP_TARGET_TL is
 !   "thread_limit(1)", else empty. Use: on every directive that starts a target region with teams or parallel inside,
 !   !$omp target teams distribute parallel do OMP_TARGET_TL private(...)
+!   OMP_TARGET_SERIAL selects the original serial kernel when team parallelism would change host rounding.
 #ifdef ALF_OMP_SERIAL_TARGET
 #define OMP_TARGET_TL thread_limit(1)
+#define OMP_TARGET_SERIAL .true.
 #else
 #define OMP_TARGET_TL
+#define OMP_TARGET_SERIAL .false.
 #endif

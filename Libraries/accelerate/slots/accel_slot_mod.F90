@@ -53,7 +53,7 @@ module accel_slot_mod
   implicit none
   private
 
-  integer, parameter, public :: ACCEL_MAX_VARIANTS = 8
+  integer, parameter, public :: ACCEL_MAX_VARIANTS = 12
   integer, parameter :: VNAME = 32
 
   !> The variants offered to one slot and the chosen one.

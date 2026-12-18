@@ -49,7 +49,17 @@ module device_path_mod
   Use qmc_walker_mod, only: qmc_walker_t
 #ifdef ALF_GPU
   Use qmc_walker_mod, only: Walker_group_size
-  Use Hamiltonian_main, only: nsigma
+  Use Hamiltonian_main, only: nsigma, Ndim, N_FL, N_FL_eff, Op_V, Projector, S0_slice_local, reconstruction_needed
+  Use QMC_runtime_var, only: get_N_walkers, get_Propose_S0, get_N_Global_tau, get_N_Global_tau_MALA, get_Ltau, get_sequential, get_Langevin
+  Use Wrapgr_mod, only: Wrapgr_group_supported
+  Use replay_mod, only: Replay_on, replay_mode
+  Use device_memory_mod, only: Dev_group_open, Dev_group_close, wg_g
+  Use gpu_state_mod, only: info_line, hop_big, td_any
+  Use gpu_update_mod, only: gpu_g_host, gpu_upd_enabled
+  Use gpu_measure_mod, only: gpu_measure_eq_dev
+  Use gpu_vxb_mod, only: group_local_launches
+  Use gpu_wrap_mod, only: group_hop_launches
+  Use accel_coverage_mod, only: COV_DEVICE
   Use QMC_runtime_var, only: get_Nt_sequential_end, get_Nt_sequential_start, get_Sequential_MALA, get_Global_tau_MALA_moves, &
        &                     get_Global_moves, get_HMC, get_Global_MALA_moves
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
@@ -80,6 +90,7 @@ module device_path_mod
   Implicit none
   private
   public :: Device_declare_local_update, Device_declare_stab, Device_declare_tau, Device_declare_other
+  public :: Device_group_enter, Device_group_leave
   public :: Device_setup, Device_setup_stack, Device_finalize, Device_walker_store, Device_walker_load, Device_obs_flush
   public :: Slot_timer_start, Slot_timer_stop, ST_SWEEP, ST_BEGIN, ST_WRAP, ST_STAB, ST_SYNCG, ST_MEAS, ST_TAUM, ST_TAUP
 #ifndef ALF_GPU
@@ -156,8 +167,9 @@ contains
     Character (len=*),   intent(in) :: file_info
 #ifdef ALF_GPU
     Call gpu_state_setup(walker, file_info)
-    ! walker groups (ticket #31): the device path keeps the state of one walker; batched device variants come later
-    If (gpu_active .and. Walker_group_size() > 1) then
+    If (Accel_get_str('Sequential_scheme') == 'group_device' .or. Accel_get_str('propagate_slice') == 'group_device') then
+       Call setup_group()
+    elseif (gpu_active .and. Walker_group_size() > 1) then
        Write(error_unit,*) 'walker_group_size > 1 is not supported (yet) on the device path: set walker_group_size = 1 or gpu_disable = .true.'
        Call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
     Endif
@@ -180,6 +192,12 @@ contains
     ! device tau pass (needs the device stabilisation and the device tau observables): one info line
     If (gpu_active) Call gpu_tau_setup(walker)
     ! device coverage (ADR 0011): the steps registered above and by the slots; the strict setting stops a run with a host variant
+    If (allocated(wg_g)) then
+       Call Coverage_add('stab_scheme', 'stabilisation per walker', merge(COV_DEVICE,COV_HOST,gpu_stab_on), &
+            & 'device stabilisation inactive')
+       Call Coverage_add('measure', 'measurement per walker', merge(COV_DEVICE,COV_HOST,gpu_measure_eq_dev()), &
+            & 'device measurement inactive')
+    endif
     Call gpu_upd_coverage()
     Call run_coverage()
     Call Coverage_set_path(gpu_active)
@@ -187,6 +205,60 @@ contains
     Call Coverage_report(file_info, is_root(Group_Comm), .true.)
 #endif
   end Subroutine Device_setup
+
+#ifdef ALF_GPU
+  ! The two group slots share a resident G. Refuse an incomplete pair or a sweep that would bypass either slot.
+  Subroutine setup_group()
+    Integer :: st
+    Logical :: ok
+    Character(len=160) :: reason
+    ok = gpu_active .and. Walker_group_size() > 1 .and. Accel_get_str('Sequential_scheme') == 'group_device' .and. &
+         & Accel_get_str('propagate_slice') == 'group_device'
+    If (ok) ok = gpu_upd_enabled() .and. get_sequential() .and. .not. Projector .and. get_Ltau() == 0 .and. &
+         & .not. (get_Global_moves() .or. get_Global_tau_MALA_moves() .or. get_Global_MALA_moves() .or. get_HMC())
+    If (ok) ok = .not. get_Langevin() .and. .not. (tempering_enabled .and. .not. parallel_params_enabled)
+    If (ok) ok = Wrapgr_group_supported(get_Propose_S0(), get_Nt_sequential_start(), get_Nt_sequential_end(), &
+         & get_N_Global_tau(), get_Sequential_MALA(), get_N_Global_tau_MALA(), reason)
+    If (ok) ok = S0_slice_local .and. .not. reconstruction_needed .and. N_FL == N_FL_eff .and. N_FL <= 2 .and. &
+         & all(Op_V%N == 1) .and. all(Op_V%N_non_zero == 1) .and. .not. td_any .and. .not. any(hop_big)
+    If (ok) then
+       If (Replay_on()) ok = replay_mode == 2
+    endif
+    If (.not. ok) then
+       Write(error_unit,*) 'group_device requires both group slots, an active device, width > 1, discrete rank-one ', &
+            & 'local sweeps, static small hopping blocks, Ltau=0 and no recording'
+       Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+    endif
+    Call Dev_group_open(Ndim, N_FL, size(Op_V,1), Walker_group_size(), st)
+    If (st /= 0) Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+  end Subroutine setup_group
+#endif
+
+  !> @brief Restore one walker for a per-walker step between group calls.
+  !> @details The stack is private to the walker. The preceding group pass owns the latest G and fields.
+  !> Measurements only read G and fields. Leave all stacks in their slots for that step.
+  Subroutine Device_group_enter(walker, with_stack)
+    Type (qmc_walker_t), intent(in) :: walker
+    Logical, intent(in) :: with_stack
+#ifdef ALF_GPU
+    If (.not. allocated(wg_g)) return
+    If (with_stack) Call gpu_walker_load(1 + mod(walker%chain, get_N_walkers()), get_N_walkers())
+    nsigma_d(:,:) = nsigma%f
+    Call Sync_to_device('fields, group walker', size(nsigma_d), nsigma_d)
+    Call gpu_g_host_wrote()
+    ! walker_sync and gpu_stab_cgr upload the new G when needed.
+#endif
+  end Subroutine Device_group_enter
+
+  !> @brief Save the private stack and return the current G to the group.
+  Subroutine Device_group_leave(walker)
+    Type (qmc_walker_t), intent(inout) :: walker
+#ifdef ALF_GPU
+    If (.not. allocated(wg_g)) return
+    Call gpu_g_host(walker%GR)
+    Call gpu_walker_store(1 + mod(walker%chain, get_N_walkers()), get_N_walkers())
+#endif
+  end Subroutine Device_group_leave
 
   !> The parts of a device run that are host code by construction, registered where the run accepts them (device coverage,
   !> ADR 0011): the sweeps of sequential and global-tau MALA (gpu_host_sweep), the global moves, the determinants of HMC and
@@ -246,6 +318,14 @@ contains
   !--------------------------------------------------------------------
   Subroutine Device_finalize()
 #ifdef ALF_GPU
+    Character(len=100) :: line
+    If (allocated(wg_g)) then
+       Write(line,'(A,I0)') 'Grouped local launches: ', group_local_launches
+       Call info_line(trim(line))
+       Write(line,'(A,I0)') 'Grouped hopping launches: ', group_hop_launches
+       Call info_line(trim(line))
+       Call Dev_group_close()
+    endif
     Call gpu_lang_finalize()        ! info line with the device force passes, frees the device force buffers
     Call gpu_tau_finalize()
     Call gpu_measure_finalize()
