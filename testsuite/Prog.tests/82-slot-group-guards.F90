@@ -55,7 +55,7 @@ Program Test_slot_group_guards
   Use accelerate_mod, only: Local_update_pick, Local_wrap, Local_ratio, Local_accept, Local_flush, LOCAL_SLICE_ENTER, &
        &                    LOCAL_G_SAVE
   Implicit none
-  Type(Fields), target :: trial(2)
+  Type(Fields), allocatable, target :: trial(:)
   Integer, parameter :: dp = kind(0.d0), N = 2, NFL = 1, NW = 2
   Character (len=32) :: mode
   Complex (dp) :: G(N,N,NFL,NW), G2(N,N,NFL,NW), G3(N,N,NFL,NW), G4(N,N,NFL,NW), hs(NW), prev(NW), ratio(NW)
@@ -63,6 +63,7 @@ Program Test_slot_group_guards
   Type (Operator), allocatable :: opt(:,:), opv(:,:)
   Logical, allocatable :: calc(:)
 
+  allocate(trial(NW))
   Call get_command_argument(1, mode)
   G = cmplx(0.5d0, 0.d0, dp)
   hs = cmplx(1.d0, 0.d0, dp)

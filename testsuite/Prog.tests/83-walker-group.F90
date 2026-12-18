@@ -40,8 +40,8 @@ Program Test_walker_group
   Real (Kind=dp), parameter :: dtau = 0.2d0, mu = 0.3d0
   Integer, parameter :: bond(2, NB) = Reshape([1, 2, 2, 3, 3, 4, 4, 1], [2, NB])
   Type (Operator), dimension(:,:), allocatable :: Op_T, Op_Vin
-  Type(Fields), target :: wk(NW)
-  Type(legacy_rng_t), target :: streams(NW)
+  Type(Fields), allocatable, target :: wk(:)
+  Type(legacy_rng_t), allocatable, target :: streams(:)
   Complex (Kind=dp) :: Tb(NS, NS, NB, NFL), Ov(NS, NS, NOP)
   Complex (Kind=dp) :: G0(NS, NS, NFL, NW), Gg(NS, NS, NFL, NW), Gref(NS, NS, NFL, NW), ph0(NW), phg(NW), phref(NW)
   Complex (Kind=dp) :: f0(NOP, L, NW), fref(NOP, L, NW)
@@ -122,6 +122,7 @@ Program Test_walker_group
   Call Hop_mod_init
   Allocate(ham_base :: ham)         ! S0 = 1 for type-2 fields
   Call Wrapgr_alloc
+  allocate(wk(NW), streams(NW))
   Call trial%make(NOP, L)
   Do n = 1, NOP
      trial%local_type(n) = 2

@@ -103,8 +103,9 @@ Program Test_slot_measure
   Complex (dp), allocatable :: G(:,:,:,:), Gref(:,:,:,:), Gt(:,:,:), T4(:,:,:,:,:), T4ref(:,:,:,:,:), X(:,:,:,:)
   Complex (dp), allocatable :: refm(:,:,:,:,:)
   Complex (dp) :: ph(2), refph(MAXLOG), reff(MAXLOG), fw(1,LT,2)
-  Type(Fields), target :: reference, lanes(2)
-  Type(legacy_rng_t), target :: streams(2)
+  Type(Fields), target :: reference
+  Type(Fields), allocatable, target :: lanes(:)
+  Type(legacy_rng_t), allocatable, target :: streams(:)
   Real (dp) :: refw(MAXLOG), w
   Integer :: refnt(MAXLOG), refkind(MAXLOG), nref, n_fail, nf, i, j, k, it, conv, nts(2), ts(2), t, t0, lab
   Logical, allocatable :: calc(:)
@@ -154,6 +155,7 @@ Program Test_slot_measure
   ph = [cmplx(0.8d0, 0.6d0, dp), cmplx(-1.d0, 0.d0, dp)]
   w = 0.37d0
   ! the fields of the two walkers (one vertex-free model: the fields only mark the walker), and a random number state each
+  allocate(lanes(2), streams(2))
   Call reference%make(1, LT)
   fw(1,:,1) = (1.5d0, 0.d0); fw(1,:,2) = (-2.5d0, 0.d0)
   Do k = 1, 2
