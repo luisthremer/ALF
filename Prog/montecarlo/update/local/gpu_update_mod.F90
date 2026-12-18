@@ -189,17 +189,11 @@ Contains
   Subroutine gpu_g_host(mirror,GR)
     Type(G_mirror_t), intent(inout) :: mirror
     Complex(Kind=Kind(0.d0)), intent(inout) :: GR(:,:,:)
-    Integer :: nf_eff,nf,id
-    Logical :: copied
+    Integer :: id,copies
     id=mirror%owner()
-    call mirror%complete(id,gpu_lr_pending())
-    do nf_eff=1,N_FL_eff
-       nf=Calc_Fl_map(nf_eff)
-       call mirror%to_host(id,nf,GR,'G, after the device update',copied)
-       if (.not.copied) cycle
-       upd_cnt(8)=upd_cnt(8)+1
-       upd_cnt(9)=upd_cnt(9)+16_int64*Ndim*Ndim
-    enddo
+    call mirror%fetch(id,gpu_lr_pending(),Calc_Fl_map,GR,'G, after the device update',copies)
+    upd_cnt(8)=upd_cnt(8)+copies
+    upd_cnt(9)=upd_cnt(9)+16_int64*Ndim*Ndim*copies
   End Subroutine gpu_g_host
 
   !> @brief Host code replaced all flavours after a host handoff.

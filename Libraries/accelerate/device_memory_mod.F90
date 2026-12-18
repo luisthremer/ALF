@@ -146,6 +146,7 @@ module device_memory_mod
      procedure :: device_wrote => g_device_wrote
      procedure :: to_device => g_to_device
      procedure :: to_host => g_to_host
+     procedure :: fetch => g_fetch
      procedure :: complete => g_complete
      procedure :: release => g_release
   End type G_mirror_t
@@ -776,7 +777,6 @@ contains
     Complex (Kind=Kind(0.d0)), target, intent(inout) :: GR(:,:,:)
     Character (len=*), intent(in) :: name
     Logical, optional, intent(out) :: copied
-    Integer(int64) :: skipped
     Call g_check(self, walker, nf)
     If (g_base(GR) /= self%host_base) Call g_error('different host array')
     needed = .not.self%host_ok(nf)
@@ -784,14 +784,54 @@ contains
     If (present(copied)) copied = needed
     If (.not.needed) Return
     If (self%outstanding) Call g_error('incomplete device work')
+    Call g_download(self,nf,GR,name)
+  End Subroutine g_to_host
+
+  !> @brief Complete the work and fetch the stale flavours for a host reader.
+  !> @details Sync_to_host uses a synchronous mapped update. On this width-one
+  !> mapping it completes preceding G work, including work on other flavours.
+  !> Without a transfer, wait for any outstanding readers explicitly. Solver
+  !> status checks remain at the stabilisation and tau boundaries.
+  Subroutine g_fetch(self,walker,pending_updates,flavours,GR,name,copies)
+    Class(G_mirror_t), intent(inout) :: self
+    Integer, intent(in) :: walker,pending_updates,flavours(:)
+    Complex (Kind=Kind(0.d0)), target, intent(inout) :: GR(:,:,:)
+    Character (len=*), intent(in) :: name
+    Integer, intent(out) :: copies
+    Integer :: i,nf
+    Call g_check(self,walker)
+    If (pending_updates/=0) Call g_error('pending updates')
+    If (g_base(GR)/=self%host_base) Call g_error('different host array')
+    copies=0
+    Do i=1,size(flavours)
+       nf=flavours(i)
+       Call g_check(self,walker,nf)
+       If (self%host_ok(nf)) Cycle
+       Call g_download(self,nf,GR,name)
+       copies=copies+1
+    Enddo
+    If (self%outstanding) Call self%complete(walker,pending_updates)
+  End Subroutine g_fetch
+
+  ! A skipped debug copy neither completes the work nor publishes host data.
+  Subroutine g_download(self,nf,GR,name)
+    Class(G_mirror_t), intent(inout) :: self
+    Integer, intent(in) :: nf
+    Complex (Kind=Kind(0.d0)), intent(inout) :: GR(:,:,:)
+    Character (len=*), intent(in) :: name
+    Integer(int64) :: skipped
     If (.not. self%device_ok(nf)) Call g_error('stale device')
     skipped = n_skipped
     Call Sync_to_host(name, size(G_d,1)*size(G_d,2), G_d(1,1,nf))
-    If (n_skipped /= skipped) Call g_error('skipped G download')
+    If (n_skipped /= skipped) then
+       If (self%outstanding) Call la_device_sync()
+       Call g_error('skipped G download')
+    Endif
+    self%outstanding = .false.
     GR(:,:,nf) = G_d(:,:,nf)
     self%host_ok(nf) = .true.
     Call g_advance(self)
-  End Subroutine g_to_host
+  End Subroutine g_download
 
   !> @brief Finish readers and writers of this mapping at the caller's boundary.
   !> @details The caller must flush delayed or submatrix updates first.

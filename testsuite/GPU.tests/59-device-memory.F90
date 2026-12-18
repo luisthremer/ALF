@@ -111,7 +111,7 @@ Contains
   ! lazy single-flavour transfers and counts as g_in and gpu_g_host.
   Subroutine test_g_mirror()
     Type(G_mirror_t) :: mirror, old, other
-    Integer :: slot, old_slot
+    Integer :: slot, old_slot, copies
     Type(la_device_t) :: backend
     Complex (Kind=Kind(0.d0)), target :: a(2,2,2), b(2,2,2)
     Character (len=*), parameter :: up = 'G, before the device update', down = 'G, after the device update'
@@ -148,6 +148,8 @@ Contains
     !$omp end target
     Call mirror%device_wrote(0, 1)
     If (mode == 'rebind') Call mirror%acquire(1, b)
+    If (mode == 'skip-fetch') Call mirror%fetch(0,0,[1,2],a,'skipped, on purpose',copies)
+    If (mode == 'pending-fetch') Call mirror%fetch(0,1,[1,2],a,down,copies)
     If (mode == 'early-download') Call mirror%to_host(0, 1, a, down)
     If (mode == 'pending') Call mirror%complete(0, 1)
     Call mirror%complete(0, 0)
