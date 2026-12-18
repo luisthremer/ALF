@@ -394,8 +394,8 @@ Module QMC_runtime_var
        
         !--------------------------------------------------------------------
         !> @brief Refuse updates whose cached forces are not per walker.
-        !> @details Walkers swap only fields and RNG state (qmc_walker_mod).
-        !> With multiple walkers no field is active when force setup starts.
+        !> @details Each walker owns its fields. Force setup still uses one cache,
+        !> which cannot represent the state of several walkers.
         !--------------------------------------------------------------------
         subroutine check_walker_updates()
             implicit none

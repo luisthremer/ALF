@@ -11,10 +11,11 @@
 !   refuse   langevin_forces = host (ALF_TEST_ACCEL) with the GPU path active: Setup_gpu_stack must stop the run.
 ! This program should exit successfully (return code 0) in the mode compare.
 Program Test_slot_forces
+  Use field_state_mod, only: field_view_t
 #ifdef MPI
   Use mpi
 #endif
-  Use Hamiltonian_main, only: ham, Clear_Ham_state, Ltrot, nsigma, Group_Comm
+  Use Hamiltonian_main, only: ham, Clear_Ham_state, Ltrot, Group_Comm
 #ifdef MPI
   Use Hamiltonian_main, only: Set_Group_Comm
 #endif
@@ -86,12 +87,13 @@ Program Test_slot_forces
   Call set_NBin(1)
   Call set_Ltau(0)
   Call Setup_model(N_op)
-  Call Setup_fields(N_op)
+  Call Setup_fields(w%sigma, N_op)
   Call ham%Alloc_obs(0)
-  Call Setup_update_schemes(N_op, 'info')
+  Call Setup_update_schemes(w%sigma, N_op, 'info')
   Call Control_init(Group_Comm)
   Call Walker_layout(w, Ltrot, 5)
   Call Walker_alloc(w)
+  wh%sigma = w%sigma
   Call Walker_layout(wh, Ltrot, 5)
   Call Walker_alloc(wh)
   Call Setup_gpu(w, 'info')
@@ -125,14 +127,15 @@ Program Test_slot_forces
   ! new fields (on the host, as the Langevin step does), then the storage reset of both
   Do nt = 1, Ltrot
      Do n = 1, N_op
-        nsigma%f(n, nt) = nsigma%f(n, nt) + cmplx(0.3d0*sin(real(n + 7*nt, kind(0.d0))), 0.d0, kind(0.d0))
+        w%sigma%f(n, nt) = w%sigma%f(n, nt) + cmplx(0.3d0*sin(real(n + 7*nt, kind(0.d0))), 0.d0, kind(0.d0))
      Enddo
   Enddo
   Call Forces_pick('openmp_offload')
-  Call Forces_reset(w%Phase, w%GR, w%udvr, w%udvl, w%Stab_nt, w%udvst)
+  Call Forces_reset(w%sigma, w%Phase, w%GR, w%udvr, w%udvl, w%Stab_nt, w%udvst)
   Call gpu_g_host(w%GR)
   Call Forces_pick('host')
-  Call Forces_reset(wh%Phase, wh%GR, wh%udvr, wh%udvl, wh%Stab_nt, wh%udvst)
+  wh%sigma = w%sigma
+  Call Forces_reset(wh%sigma, wh%Phase, wh%GR, wh%udvr, wh%udvl, wh%Stab_nt, wh%udvst)
   Call close_enough(reshape(w%GR, [size(w%GR)]), reshape(wh%GR, [size(wh%GR)]), 'G after the reset')
   Call close_phase(w%Phase, wh%Phase, 'phase after the reset')
 
@@ -170,10 +173,10 @@ Program Test_slot_forces
 contains
 
   Subroutine pass(x, F)
-    Type (qmc_walker_t), intent(inout) :: x
+    Type (qmc_walker_t), intent(inout), target :: x
     Complex (Kind=Kind(0.d0)), intent(inout) :: F(:,:)
     F = cmplx(0.d0, 0.d0, kind(0.d0))
-    Call Forces_pass(F, x%Phase, x%GR, x%GR_Tilde, x%Test, x%udvr, x%udvl, x%Stab_nt, x%udvst, 1, Ltrot, .false., 1.d0)
+    Call Forces_pass([field_view_t(x%sigma)], F, x%Phase, x%GR, x%GR_Tilde, x%Test, x%udvr, x%udvl, x%Stab_nt, x%udvst, 1, Ltrot, .false., 1.d0)
   end Subroutine pass
 
   Subroutine close_enough(a, b, what)

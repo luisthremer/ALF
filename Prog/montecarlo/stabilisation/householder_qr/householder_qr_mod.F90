@@ -85,20 +85,20 @@ contains
 
     nt = walker%Stab_nt(nst)
     If (dir > 0) then
-       call WRAPUR(walker%Stab_nt(nst-1), nt, walker%udvr)
+       call WRAPUR(walker%sigma, walker%Stab_nt(nst-1), nt, walker%udvr)
        Do nf_eff = 1, N_FL_eff
           walker%udvl(nf_eff) = walker%udvst(nst, nf_eff)      ! left propagation from Ltrot down to nt, from storage
           walker%udvst(nst, nf_eff) = walker%udvr(nf_eff)      ! right propagation from 0 up to nt, into storage
        Enddo
     elseif (nst > 0) then
-       call WRAPUL(walker%Stab_nt(nst+1), nt, walker%udvl)
+       call WRAPUL(walker%sigma, walker%Stab_nt(nst+1), nt, walker%udvl)
        Do nf_eff = 1, N_FL_eff
           walker%udvr(nf_eff) = walker%udvst(nst, nf_eff)      ! right propagation from 0 up to nt, from storage
           walker%udvst(nst, nf_eff) = walker%udvl(nf_eff)      ! left propagation from Ltrot down to nt, into storage
        Enddo
     else
        ! end of the downward sweep: udvl down to slice 0, udvr = 1; udvst(NSTM) = 1 for the next upward sweep
-       call WRAPUL(walker%Stab_nt(1), nt, walker%udvl)
+       call WRAPUL(walker%sigma, walker%Stab_nt(1), nt, walker%udvl)
        call Reset_udv(walker%udvr, 'r')
        call Reset_udv(walker%udvst(walker%NSTM,:), 'l')
     endif

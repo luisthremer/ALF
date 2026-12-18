@@ -457,8 +457,8 @@ else()
     "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
   target_link_libraries(82-slot-group-guards ${prog_objects} ${LIB_LIST})
   foreach(case lowrank-wrap:lowrank_update_mod lowrank-ratio:lowrank_update_mod lowrank-accept:lowrank_update_mod
-               lowrank-flush:lowrank_update_mod gstore:slot_local_update_mod measure-eq:group_fields_mod
-               measure-tau:group_fields_mod)   # measure: the host variant takes a group whose fields are lent (#327); none is
+               lowrank-flush:lowrank_update_mod gstore:slot_local_update_mod measure-eq:measure_mod
+               measure-tau:measure_mod)   # measure: the host variant takes a group whose field count must equal nw
     string(REPLACE ":" ";" case_args "${case}")
     list(GET case_args 0 case_name)
     list(GET case_args 1 case_file)
@@ -468,7 +468,7 @@ else()
   endforeach()
 
   # luisthremer/ALF#327: one slot call per walker group. The host variant standard and Wrapgr_group with nw > 1 against the
-  # single-walker code (the slot with nw = 1, WRAPGRUP / WRAPGRDO), bit for bit; "stop": a group that is not lent stops
+  # single-walker code (the slot with nw = 1, WRAPGRUP / WRAPGRDO), bit for bit; "stop": a field count mismatch stops
   add_executable(83-walker-group 83-walker-group.F90)
   target_compile_options(83-walker-group PRIVATE ${FLAG_LIST})
   target_include_directories(83-walker-group PRIVATE "${PROG_DIR}"
@@ -486,7 +486,7 @@ else()
     endif()
     set_tests_properties(walker-group-${case} PROPERTIES ENVIRONMENT "${wg_env}" TIMEOUT 60)
   endforeach()
-  set_tests_properties(walker-group-stop PROPERTIES PASS_REGULAR_EXPRESSION "group_fields_mod\\.F90 \\("
+  set_tests_properties(walker-group-stop PROPERTIES PASS_REGULAR_EXPRESSION "upgrade_mod\\.F90 \\("
     FAIL_REGULAR_EXPRESSION "NOT STOPPED")
 
   # Ticket #99 of spec #82: Propagate_slice, Wrapgr_PlaceGR, WRAPGRUP / WRAPGRDO against a dense reference, with and without

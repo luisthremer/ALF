@@ -44,7 +44,7 @@ Module qmc_setup_mod
   !--------------------------------------------------------------------
 
   Use Hamiltonian_main, only: ham, Alloc_Ham, Validate_Ham_Variables, Setup_flavor_map, &
-       &                      N_FL, N_FL_eff, Ltrot, Thtrot, Op_T, Op_V, nsigma, WF_L, WF_R, &
+       &                      N_FL, N_FL_eff, Ltrot, Thtrot, Op_T, Op_V, WF_L, WF_R, &
        &                      Calc_Fl, Calc_Fl_map, Projector, Group_Comm, leap_frog_bulk
   Use QMC_runtime_var, only: apply_Langevin_overrides, &
        &                     check_compatibility_reconstruct_greens_function, &
@@ -68,7 +68,8 @@ Module qmc_setup_mod
        &                     set_N_Global_tau_MALA, set_Nt_sequential_end, set_Nt_sequential_start
   Use tempering_mod, only: Tempering_write_info, Tempering_warn_langevin, Tempering_langevin_override
   Use runtime_error_mod, only: Terminate_on_error, ERROR_HAMILTONIAN, ERROR_GENERIC
-  Use Fields_mod, only: Fields_init
+  Use field_state_mod, only: Fields_define_layout
+  Use Fields_mod, only: Fields_in, Fields_init, field_input_t, Validate_field_input
   Use Hop_mod, only: Hop_mod_init, Hop_declare_settings
   Use measure_mod, only: Measure_declare_settings
   Use Wrapgr_mod, only: Wrapgr_alloc
@@ -88,7 +89,7 @@ Module qmc_setup_mod
   Use Langevin_HMC_mod, only: Langevin_HMC, Metropolis_Langevin, Langevin_HMC_cache_restore, Langevin_declare_settings
   Use Natural_Constants, only: Eps_small
   Use mpi_shared_memory, only: use_mpi_shm
-  Use comm_mod, only: is_root, comm_size, comm_rank, comm_world, mpi_enabled
+  Use comm_mod, only: is_root, comm_size, comm_rank, comm_world, mpi_enabled, comm_world_rank
   Use qmc_walker_mod, only: qmc_walker_t, Walker_deactivate, Walker_declare_settings, Walker_group_check, Walker_group_size
   Use qmc_sweep_mod, only: Sweep_group_write_info, Sweep_group_slices, Sweep_group_measurements
   Use iso8601_datetime_mod, only: iso8601_datetime
@@ -209,6 +210,7 @@ Module qmc_setup_mod
 
       ! Kinetic propagators exp(-Dtau T)
       Call Hop_mod_init
+      Call Fields_define_layout(Op_V(:,1)%type, Op_V(:,1)%flip_protocol)
     end Subroutine Setup_model
 
 
@@ -219,29 +221,36 @@ Module qmc_setup_mod
     !> With several walkers per process, chain and n_chains select the seed
     !> line and the confin_ file of the chain (Chain_seed in Fields_mod).
     !--------------------------------------------------------------------
-    Subroutine Setup_fields(N_op, chain, n_chains)
+    Subroutine Setup_fields(nsigma, N_op, chain, n_chains, input)
+      Use Fields_mod, only: Fields
+      Type(Fields), intent(inout) :: nsigma
       Integer, intent(in) :: N_op
       Integer, intent(in), optional :: chain, n_chains
-      Integer :: n, Seed_in
+      Type(field_input_t), intent(in), optional :: input
+      Type(field_input_t) :: source
+      Integer :: id, Seed_in
       Character (len=64) :: file_seeds
       Complex (Kind=Kind(0.d0)), allocatable, dimension(:,:) :: Initial_field
 
-      call nsigma%make(N_op, Ltrot)
-      Do n = 1,N_op
-         nsigma%t(n)              = OP_V(n,1)%type
-         nsigma%flip_protocol(n)  = OP_V(n,1)%flip_protocol
-      Enddo
+      If (present(input)) then
+         source = input
+      else
+         id = comm_rank(Group_Comm)
+         If (present(chain)) id = chain
+         Call Validate_field_input(source, Group_Comm, comm_world_rank()/comm_size(Group_Comm), id, present(chain))
+      endif
+      Call nsigma%make(N_op, Ltrot, shared=.true.)
 
       File_seeds="seeds"
       Call Set_Random_number_Generator(File_seeds,Seed_in,chain,n_chains)
       !Write(6,*) Seed_in
 
-      Call ham%Hamiltonian_set_nsigma(Initial_field)
+      Call ham%Hamiltonian_set_nsigma(nsigma, Initial_field)
       if (allocated(Initial_field)) then
-         Call nsigma%in(Group_Comm,Initial_field,chain=chain,n_chains=n_chains)
+         Call Fields_in(nsigma, Group_Comm,Initial_field,chain=chain,n_chains=n_chains,input=source)
          deallocate(Initial_field)
       else
-         Call nsigma%in(Group_Comm,chain=chain,n_chains=n_chains)
+         Call Fields_in(nsigma, Group_Comm,chain=chain,n_chains=n_chains,input=source)
       endif
     end Subroutine Setup_fields
 
@@ -250,29 +259,33 @@ Module qmc_setup_mod
     !> @brief
     !> Fields and random number generator of every walker of this process.
     !> @details
-    !> Walker iw of group rank r is chain c = r*N_w + iw - 1 of
-    !> C = size*N_w chains; with one walker per process (N_w = 1) this is
-    !> Setup_fields as before and c = r. Every walker leaves deactivated.
-    !--------------------------------------------------------------------
+    !> Group-local IDs keep the legacy configuration numbering. Resolve every
+    !> input before the first model draw. For one walker per process the
+    !> optional seed index stays absent: the world root distributes the seeds.
     Subroutine Setup_walker_fields(walkers, N_op)
       Type (qmc_walker_t), intent(inout) :: walkers(:)
       Integer,             intent(in)    :: N_op
-      Integer :: iw, N_w
+      Type(field_input_t) :: source(size(walkers))
+      Integer :: iw, N_w, parameter_group, first_id
 
       N_w = size(walkers)
+      parameter_group = comm_world_rank()/comm_size(Group_Comm)
+      first_id = comm_rank(Group_Comm)*N_w
       Do iw = 1, N_w
-         walkers(iw)%chain = comm_rank(Group_Comm)*N_w + iw - 1
+         Call Validate_field_input(source(iw), Group_Comm, parameter_group, first_id+iw-1, N_w > 1)
+      Enddo
+      Do iw = 1, N_w
+         walkers(iw)%parameter_group = parameter_group
+         walkers(iw)%logical_id = first_id+iw-1
          If (N_w == 1) then
-            Call Setup_fields(N_op)
+            Call Setup_fields(walkers(iw)%sigma, N_op, input=source(iw))
          else
-            ! types and flip protocols are the same for every chain; Setup_fields makes them anew
-            If (iw > 1) deallocate(nsigma%t, nsigma%flip_protocol)
-            Call Setup_fields(N_op, walkers(iw)%chain, comm_size(Group_Comm)*N_w)
+            Call Setup_fields(walkers(iw)%sigma, N_op, walkers(iw)%logical_id, comm_size(Group_Comm)*N_w, source(iw))
+            ! Several walkers cannot resume a continuous-update cache (L4).
+            If (allocated(walkers(iw)%sigma%restart_cache)) deallocate(walkers(iw)%sigma%restart_cache)
          endif
          Call Walker_deactivate(walkers(iw))
       Enddo
-      ! The Langevin/HMC restart cache (KNOWN_ISSUES L4) is for a single walker only
-      If (N_w > 1 .and. allocated(nsigma%restart_cache)) deallocate(nsigma%restart_cache)
     end Subroutine Setup_walker_fields
 
 
@@ -282,7 +295,9 @@ Module qmc_setup_mod
     !> Wrapgr work arrays), Langevin/HMC and global MALA; checks their
     !> compatibility.
     !--------------------------------------------------------------------
-    Subroutine Setup_update_schemes(N_op, file_info)
+    Subroutine Setup_update_schemes(nsigma, N_op, file_info)
+      Use Fields_mod, only: Fields
+      Type(Fields), intent(in) :: nsigma
       Integer, intent(in) :: N_op
       Character (len=*), intent(in) :: file_info
       Integer :: n
@@ -322,12 +337,12 @@ Module qmc_setup_mod
              call apply_Langevin_overrides()
              Call Tempering_langevin_override()
          endif
-         Call Langevin_HMC%make(get_Langevin(), get_HMC() , get_Global_MALA_moves(), get_Delta_t_Langevin_HMC(), get_Max_Force(), get_Leapfrog_Steps())
+         Call Langevin_HMC%make(nsigma, get_Langevin(), get_HMC() , get_Global_MALA_moves(), get_Delta_t_Langevin_HMC(), get_Max_Force(), get_Leapfrog_Steps())
       else
          Call Langevin_HMC%set_Update_scheme(get_Langevin(), get_HMC(), .false. )
       endif
       if (get_Global_MALA_moves()) then
-         Call Metropolis_Langevin%make(.False., .False., get_Global_MALA_moves(), get_Delta_t_MALA_global(), get_MAX_Force_MALA_global(), get_Leapfrog_Steps())
+         Call Metropolis_Langevin%make(nsigma, .False., .False., get_Global_MALA_moves(), get_Delta_t_MALA_global(), get_MAX_Force_MALA_global(), get_Leapfrog_Steps())
       else
          Call Metropolis_Langevin%set_Update_scheme(.False., .False., get_Global_MALA_moves() )
       endif 
@@ -372,7 +387,9 @@ Module qmc_setup_mod
     !> Writes the run parameters to the info file (group root only).
     !> chunk_size_gb is read only in MPI builds.
     !--------------------------------------------------------------------
-    Subroutine Write_info_parameters(file_info, NSTM, N_op, chunk_size_gb)
+    Subroutine Write_info_parameters(nsigma, file_info, NSTM, N_op, chunk_size_gb)
+      Use Fields_mod, only: Fields
+      Type(Fields), intent(in) :: nsigma
       Character (len=*),       intent(in) :: file_info
       Integer,                 intent(in) :: NSTM, N_op
       Real (Kind=Kind(0.d0)),  intent(in) :: chunk_size_gb

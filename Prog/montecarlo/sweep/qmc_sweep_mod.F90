@@ -58,7 +58,9 @@ Module qmc_sweep_mod
   !> walkers below, unchanged.
   !--------------------------------------------------------------------
 
-  Use qmc_walker_mod, only: qmc_walker_t, Walker_select, Walker_release, Walker_group_lend, Walker_group_return
+  Use field_state_mod, only: field_view_t
+  Use qmc_walker_mod, only: qmc_walker_t, Walker_select, Walker_release
+  Use lowrank_update_mod, only: Lowrank_assert_flushed
   Use stabilisation_mod, only: Stab_begin, Stabilise
   Use Hamiltonian_main, only: ham, Ltrot, Thtrot, Projector, Ndim, N_FL
   Use Wrapgr_mod, only: WRAPGRUP, WRAPGRDO, Wrapgr_group, Wrapgr_group_supported
@@ -175,7 +177,7 @@ Module qmc_sweep_mod
     !> propagation is stored and G is recomputed.
     !--------------------------------------------------------------------
     Subroutine Sweep_up(group)
-      Type (qmc_walker_t), intent(inout) :: group(:)
+      Type (qmc_walker_t), target, intent(inout) :: group(:)
       Integer :: NST, NTAU, NTAU1
 
       Call Slot_timer_start(ST_SWEEP)
@@ -207,7 +209,7 @@ Module qmc_sweep_mod
     !> time-displaced measurements (Tau_m, or Tau_p in the projector code).
     !--------------------------------------------------------------------
     Subroutine Sweep_down(group)
-      Type (qmc_walker_t), intent(inout) :: group(:)
+      Type (qmc_walker_t), target, intent(inout) :: group(:)
       Integer :: NST, NTAU, NTAU1
 
       Call Slot_timer_start(ST_SWEEP)
@@ -243,7 +245,7 @@ Module qmc_sweep_mod
 
     !> @brief Start of a sweep (slot stabilisation, Stab_begin) for every walker of the group.
     Subroutine Stab_begin_group(group, dir)
-      Type (qmc_walker_t), intent(inout) :: group(:)
+      Type (qmc_walker_t), target, intent(inout) :: group(:)
       Integer,             intent(in)    :: dir
       Integer :: iw
       Do iw = 1, size(group)
@@ -259,7 +261,7 @@ Module qmc_sweep_mod
     !> (WRAPGRDO): propagation of G and the local updates. A group of several walkers: one slot call per group
     !> (Wrap_slice_group) if Sweep_group_plan says so, else the loop over the walkers.
     Subroutine Wrap_slice(group, ntau, dir)
-      Type (qmc_walker_t), intent(inout) :: group(:)
+      Type (qmc_walker_t), target, intent(inout) :: group(:)
       Integer,             intent(in)    :: ntau, dir
       Integer :: iw
       Logical :: one_call
@@ -278,12 +280,12 @@ Module qmc_sweep_mod
          Call Walker_select(group, iw)
          Call Slot_timer_start(ST_WRAP)
          If (dir == +1) then
-            CALL WRAPGRUP(group(iw)%GR,NTAU,group(iw)%PHASE,get_Propose_S0(), get_Nt_sequential_start(), get_Nt_sequential_end(), &
+            CALL WRAPGRUP([field_view_t(group(iw)%sigma)], group(iw)%GR,NTAU,group(iw)%PHASE,get_Propose_S0(), get_Nt_sequential_start(), get_Nt_sequential_end(), &
                  &        get_N_Global_tau(), &
                  &        get_Sequential_MALA(), get_Delta_t_MALA_sequential(), get_Max_Force_MALA_sequential(), &
                  &        get_N_Global_tau_MALA(), get_delta_t_MALA_global_tau(), get_Max_Force_MALA_global_tau())
          else
-            CALL WRAPGRDO(group(iw)%GR,NTAU, group(iw)%PHASE,get_Propose_S0(),get_Nt_sequential_start(), get_Nt_sequential_end(), &
+            CALL WRAPGRDO([field_view_t(group(iw)%sigma)], group(iw)%GR,NTAU, group(iw)%PHASE,get_Propose_S0(),get_Nt_sequential_start(), get_Nt_sequential_end(), &
                  &        get_N_Global_tau(), &
                  &        get_Sequential_MALA(), get_Delta_t_MALA_sequential(), get_Max_Force_MALA_sequential(), &
                  &        get_N_Global_tau_MALA(), get_delta_t_MALA_global_tau(), get_Max_Force_MALA_global_tau())
@@ -294,18 +296,19 @@ Module qmc_sweep_mod
     end Subroutine Wrap_slice
 
     !> @brief The slice of Wrap_slice for a group of several walkers in one slot call per group: G and the phases of the
-    !> group are gathered into one array each, the walkers lend their fields and random number states to the step
-    !> (Walker_group_lend), Wrapgr_group does the slice, and everything goes back to the walkers.
+    !> group are gathered into one array each. Wrapgr_group updates each walker's own fields and stream
+    !> through views that exist only for this call. Copy G and the phases back afterwards.
     Subroutine Wrap_slice_group(group, ntau, dir)
-      Type (qmc_walker_t), intent(inout) :: group(:)
+      Type (qmc_walker_t), target, intent(inout) :: group(:)
       Integer,             intent(in)    :: ntau, dir
       Integer :: iw, nw
       nw = size(group)
       Call Slot_timer_start(ST_WRAP)
       Call Group_gather(group)
-      Call Walker_group_lend(group)
-      Call Wrapgr_group(G_group, nw, ntau, Phase_group, dir)
-      Call Walker_group_return(group)
+      Call Lowrank_assert_flushed("before group slot")
+      Call Wrapgr_group([(field_view_t(group(iw)%sigma, group(iw)%rng), iw=1,nw)], &
+                 & G_group, nw, ntau, Phase_group, dir)
+      Call Lowrank_assert_flushed("after group slot")
       Do iw = 1, nw
          group(iw)%GR    = G_group(:,:,:,iw)
          group(iw)%PHASE = Phase_group(iw)
@@ -332,7 +335,7 @@ Module qmc_sweep_mod
 
     !> @brief Stabilisation at slice Stab_nt(nst) (Stabilise: slot, precision guard, phase) for every walker of the group.
     Subroutine Stabilise_group(group, nst, dir)
-      Type (qmc_walker_t), intent(inout) :: group(:)
+      Type (qmc_walker_t), target, intent(inout) :: group(:)
       Integer,             intent(in)    :: nst, dir
       Integer :: iw
       Do iw = 1, size(group)
@@ -345,11 +348,10 @@ Module qmc_sweep_mod
     end Subroutine Stabilise_group
 
     !> @brief Equal-time measurement on slice ntau1 (slot measure: Symm, reconstruction, ham%Obser) of every walker of
-    !> the group. A group of several walkers: one slot call for the group (the walkers lend their fields, which the
-    !> observables read, to the step; the variant makes each walker the active one around its measurement) if
-    !> Sweep_group_measure_plan says so; else, and for a group of one, each walker is passed as a group of one.
+    !> the group. Sweep_group_measure_plan selects either a single call with views in the order of G_group or
+    !> one call per walker with a single view.
     Subroutine Measure_slice(group, ntau1)
-      Type (qmc_walker_t), intent(inout) :: group(:)
+      Type (qmc_walker_t), target, intent(inout) :: group(:)
       Integer,             intent(in)    :: ntau1
       Integer :: iw, nw
       Real (Kind=Kind(0.d0)) :: Mc_step_weight
@@ -365,9 +367,10 @@ Module qmc_sweep_mod
          If (meas_plan == 1) then
             Call Slot_timer_start(ST_MEAS)
             Call Group_gather(group)
-            Call Walker_group_lend(group)
-            Call Measure_eq(G_group, Ndim, N_FL, nw, Phase_group, Ntau1, Mc_step_weight)
-            Call Walker_group_return(group)
+            Call Lowrank_assert_flushed("before group slot")
+            Call Measure_eq([(field_view_t(group(iw)%sigma, group(iw)%rng), iw=1,nw)], &
+                 & G_group, Ndim, N_FL, nw, Phase_group, Ntau1, Mc_step_weight)
+            Call Lowrank_assert_flushed("after group slot")
             Do iw = 1, nw                 ! the variant may reconstruct flavours in G (as with one walker)
                group(iw)%GR = G_group(:,:,:,iw)
             Enddo
@@ -384,9 +387,9 @@ Module qmc_sweep_mod
          Call Slot_timer_stop(ST_SYNCG)
          Call Slot_timer_start(ST_MEAS)
          If (on_dev) then
-            Call Measure_eq(G_d, Ndim, N_FL, 1, [group(iw)%PHASE], Ntau1, Mc_step_weight)
+            Call Measure_eq([field_view_t(group(iw)%sigma)], G_d, Ndim, N_FL, 1, [group(iw)%PHASE], Ntau1, Mc_step_weight)
          else
-            Call Measure_eq(group(iw)%GR, Ndim, N_FL, 1, [group(iw)%PHASE], Ntau1, Mc_step_weight)
+            Call Measure_eq([field_view_t(group(iw)%sigma)], group(iw)%GR, Ndim, N_FL, 1, [group(iw)%PHASE], Ntau1, Mc_step_weight)
          Endif
          Call Slot_timer_stop(ST_MEAS)
          Call Walker_release(group, iw)
@@ -397,7 +400,7 @@ Module qmc_sweep_mod
     !> the synchronisation point sync (SYNC_G_TAU_P_STAB: the host Tau_p reads udvr and GR, udvst came over at the
     !> exchange; SYNC_G_TAU_P_END: it reads GR, udvr was reset on the host).
     Subroutine Tau_p_group(group, nst, sync)
-      Type (qmc_walker_t), intent(inout) :: group(:)
+      Type (qmc_walker_t), target, intent(inout) :: group(:)
       Integer,             intent(in)    :: nst, sync
       Integer :: iw
       Logical :: on_dev
@@ -405,7 +408,7 @@ Module qmc_sweep_mod
          Call Walker_select(group, iw)
          Call Slot_timer_start(ST_TAUP)
          Call Walker_sync_g(group(iw), sync, on_dev)
-         Call tau_p ( group(iw)%udvl, group(iw)%udvr, group(iw)%udvst, group(iw)%GR, group(iw)%PHASE, group(iw)%NSTM, &
+         Call tau_p ([field_view_t(group(iw)%sigma)],  group(iw)%udvl, group(iw)%udvr, group(iw)%udvst, group(iw)%GR, group(iw)%PHASE, group(iw)%NSTM, &
               &       group(iw)%STAB_NT, NST,  get_LOBS_ST(), get_LOBS_EN() )
          Call Slot_timer_stop(ST_TAUP)
          Call Walker_release(group, iw)
@@ -415,14 +418,14 @@ Module qmc_sweep_mod
     !> @brief Finite temperature, Ltau = 1: time-displaced measurements (Tau_m) of every walker of the group, after the
     !> synchronisation point (the host variant of time_displaced reads GR and udvst, exported at the exchange).
     Subroutine Tau_m_group(group)
-      Type (qmc_walker_t), intent(inout) :: group(:)
+      Type (qmc_walker_t), target, intent(inout) :: group(:)
       Integer :: iw
       Logical :: on_dev
       Do iw = 1, size(group)
          Call Walker_select(group, iw)
          Call Slot_timer_start(ST_TAUM)
          Call Walker_sync_g(group(iw), SYNC_G_TAU_M, on_dev)
-         Call TAU_M( group(iw)%udvst, group(iw)%GR, group(iw)%PHASE, group(iw)%NSTM, get_Nwrap(), group(iw)%STAB_NT, &
+         Call TAU_M([field_view_t(group(iw)%sigma)],  group(iw)%udvst, group(iw)%GR, group(iw)%PHASE, group(iw)%NSTM, get_Nwrap(), group(iw)%STAB_NT, &
               &      get_LOBS_ST(), get_LOBS_EN() )
          Call Slot_timer_stop(ST_TAUM)
          Call Walker_release(group, iw)

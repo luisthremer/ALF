@@ -60,6 +60,7 @@
 !               (ALF_GPU_FAULT=obs is run as an eq case that must fail).
 ! This program should exit successfully (return code 0) in the modes that are expected to pass.
 Program Test_gpu_obs
+  Use field_state_mod, only: field_view_t
 #ifdef MPI
   Use mpi
 #endif
@@ -87,10 +88,10 @@ Program Test_gpu_obs
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
   Use iso_fortran_env, only: error_unit, int64
   Use ieee_arithmetic, only: ieee_value, ieee_quiet_nan
-  Use Hamiltonian_main, only: nsigma
+
   Implicit none
 
-  Type (qmc_walker_t) :: walker
+  Type (qmc_walker_t), target :: walker
   Character (len=64) :: mode, cname, a3, a4, symm_row
   Integer :: n_fail, ncontrol
   Real (Kind=Kind(0.d0)), parameter :: tol = 1.d-12
@@ -201,19 +202,19 @@ contains
     Call set_NBin(1)            ! the start-up check of P2.8 needs at least one bin
     Call set_Ltau(1)
     Call Setup_model(N_op)
-    Call Setup_fields(N_op)
+    Call Setup_fields(walker%sigma, N_op)
     If (heap_nan) Call poison_heap()
     Call ham%Alloc_obs(1)
     If (heap_nan) then
        Call check_allocated_zero()
     Endif
-    Call Setup_update_schemes(N_op, 'info')
+    Call Setup_update_schemes(walker%sigma, N_op, 'info')
     Call Walker_layout(walker, Ltrot, 5)
     Call Walker_alloc(walker)
     znan = cmplx(ieee_value(1.d0, ieee_quiet_nan), ieee_value(1.d0, ieee_quiet_nan), kind(0.d0))
     If (nan_fields) then
-       f_save = nsigma%f
-       nsigma%f = znan
+       f_save = walker%sigma%f
+       walker%sigma%f = znan
     Endif
     If (nan_obs) then                  ! unset accumulators (ham%Init_obs runs below, before the measurements)
        Do io = 1, size(Obs_scal); Obs_scal(io)%Obs_vec = znan; Enddo
@@ -225,7 +226,7 @@ contains
     Call Setup_gpu(walker, 'info')     ! records the plans of ham%Obser / ham%ObserT and decides device or host
     If (len_trim(symm_row) > 0) Call check_symm_row(trim(symm_row))
     If (nan_fields) then
-       nsigma%f = f_save
+       walker%sigma%f = f_save
        If (gpu_measure_eq_dev()) then
           Write(error_unit,*) 'NaN fields in the probe: the plan must go to the host variant, it is on the device'
           n_fail = n_fail + 1
@@ -278,7 +279,7 @@ contains
     Call ham%Init_obs(1)
     Do k = 1, 2
        Gs = Gh(:,:,:,k)
-       Call Measure_eq(Gs, Ndim, N_FL, 1, [ph(k)], 1, w(k))
+       Call Measure_eq([field_view_t(walker%sigma)], Gs, Ndim, N_FL, 1, [ph(k)], 1, w(k))
     Enddo
     Allocate(Hbuf(1))
     Call pack_all(Hbuf, nhb, hblk, hlabel)
@@ -290,14 +291,14 @@ contains
     Gs = Gh(:,:,:,1)
     If (control == 1) Gs = Gs + 1.d-6*Gh(:,:,:,2)     ! perturbed host G (uploaded)
     Call gpu_measure_g_dev(Gs)
-    Call Measure_eq(G_d, Ndim, N_FL, 1, [ph(1)], 1, w(1))
+    Call Measure_eq([field_view_t(walker%sigma)], G_d, Ndim, N_FL, 1, [ph(1)], 1, w(1))
     G_d = Gh(:,:,:,2)
     If (control == 1) G_d = G_d + 1.d-6*Gh(:,:,:,1)
     ! H->D: test input, the device copy of G is set by the host
     Call Sync_to_device('test input', size(G_d), G_d)
     g_dev_ok = .true.
     Call gpu_measure_g_dev(Z0)                         ! G_d is current: nothing is copied
-    Call Measure_eq(G_d, Ndim, N_FL, 1, [ph(2)], 1, w(2))
+    Call Measure_eq([field_view_t(walker%sigma)], G_d, Ndim, N_FL, 1, [ph(2)], 1, w(2))
     Call gpu_measure_flush()
     Call pack_all(Dbuf, nbuf, blk, blabel)
     worst = compare(Hbuf, Dbuf, nhb, hblk, hlabel, 'equal time')
@@ -311,7 +312,7 @@ contains
        Do k = 1, 3
           nt = nts(k)
           Call fill_random(GT0); Call fill_random(G0T); Call fill_random(G00); Call fill_random(GTT)
-          Call Measure_tau(GT0, G0T, G00, GTT, Ndim, N_FL, 1, [ph(k)], nt, nt, 0, w(k), .false.)
+          Call Measure_tau([field_view_t(walker%sigma)], GT0, G0T, G00, GTT, Ndim, N_FL, 1, [ph(k)], nt, nt, 0, w(k), .false.)
        Enddo
        Call pack_all(Hbuf, nhb, hblk, hlabel)
        Call Measure_pick('openmp_offload')
@@ -328,7 +329,7 @@ contains
           Call Sync_to_device('test input', size(G_d), G_d)
           Call Sync_to_device('test input', size(GTT_d), GTT_d)
           Call gpu_measure_g00_same(.false.)
-          Call Measure_tau(GT0_d, G0T_d, G_d, GTT_d, Ndim, N_FL, 1, [ph(k)], nt, nt, 0, w(k), .false.)
+          Call Measure_tau([field_view_t(walker%sigma)], GT0_d, G0T_d, G_d, GTT_d, Ndim, N_FL, 1, [ph(k)], nt, nt, 0, w(k), .false.)
        Enddo
        Call gpu_measure_flush()
        Call pack_all(Dbuf, nbuf, blk, blabel)
@@ -421,9 +422,9 @@ contains
     Call set_NBin(1)
     Call set_Ltau(1)
     Call Setup_model(N_op)
-    Call Setup_fields(N_op)
+    Call Setup_fields(walker%sigma, N_op)
     Call ham%Alloc_obs(1)
-    Call Setup_update_schemes(N_op, 'info')
+    Call Setup_update_schemes(walker%sigma, N_op, 'info')
     Call Walker_layout(walker, Ltrot, 5)
     Call Walker_alloc(walker)
     Call Setup_gpu(walker, 'info')
@@ -469,9 +470,9 @@ contains
     Call set_NBin(1)
     Call set_Ltau(1)
     Call Setup_model(N_op)
-    Call Setup_fields(N_op)
+    Call Setup_fields(walker%sigma, N_op)
     Call ham%Alloc_obs(1)
-    Call Setup_update_schemes(N_op, 'info')
+    Call Setup_update_schemes(walker%sigma, N_op, 'info')
     Call Walker_layout(walker, Ltrot, 5)
     Call Walker_alloc(walker)
     Call Setup_gpu(walker, 'info')

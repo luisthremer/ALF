@@ -69,7 +69,7 @@ Module gpu_lowrank_mod
   Use iso_fortran_env, only: output_unit, error_unit, int64
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
   Use Files_mod, only: str_to_upper
-  Use Hamiltonian_main, only: Ndim, N_FL, N_FL_eff, Calc_Fl_map, Op_V, nsigma
+  Use Hamiltonian_main, only: Ndim, N_FL, N_FL_eff, Calc_Fl_map, Op_V
   Use accel_config_mod, only: Accel_get_str, Accel_declare_flag, Accel_declare_number, Accel_get_int, Accel_get_log, ACCEL_STABLE
   Use debug_config_mod, only: Debug_is
   Use lowrank_update_mod, only: Lowrank_current_N_delay, Lowrank_device_auto_std

@@ -68,7 +68,7 @@
 !> \verbatim Type (WaveFunction), dimension(:),   allocatable
 !> Right trial wave function.   For both wave functions the index runs over the flavor index. \endverbatim
 !>
-!> @param [public]  nsigma
+!> @param [in] nsigma (explicit argument, inout for proposals)
 !> \verbatim Type(Fields)
 !> Contains all auxiliary fields in the variable f(:,:). The first index runs through the operator
 !> sequence. The second through the time slices.   \endverbatim
@@ -113,7 +113,7 @@
 !>
 !>
 !> @par Write access
-!> Apart from nsigma, the variables above are PROTECTED in Hamiltonian_main. A Hamiltonian, being a
+!> The model variables above are PROTECTED in Hamiltonian_main. A Hamiltonian, being a
 !> submodule, sets them in Ham_set; the rest of the code can only read them.
 !>
 !> You still have to add some docu for the other private variables in this module.
@@ -336,12 +336,16 @@
 !>  Time slice
 !> \endverbatim
 !-------------------------------------------------------------------
-        subroutine Obser(GR,Phase,Ntau, Mc_step_weight)
+        subroutine Obser(nsigma, dest_scal, dest_local, dest_eq, GR,Phase,Ntau, Mc_step_weight)
 
           Use Predefined_Obs
 
           Implicit none
 
+          Type(Fields), intent(in) :: nsigma
+          Type(Obser_Vec), allocatable, intent(inout) :: dest_scal(:)
+          Type(Obser_Latt_Local), allocatable, intent(inout) :: dest_local(:)
+          Type(Obser_Latt), allocatable, intent(inout) :: dest_eq(:)
           Complex (Kind=Kind(0.d0)), INTENT(IN) :: GR(Ndim,Ndim,N_FL)
           Complex (Kind=Kind(0.d0)), Intent(IN) :: PHASE
           Integer,                   INTENT(IN) :: Ntau
@@ -398,12 +402,14 @@
 !>  Phase
 !> \endverbatim
 !-------------------------------------------------------------------
-        Subroutine ObserT(NT,  GT0,G0T,G00,GTT, PHASE,  Mc_step_weight)
+        Subroutine ObserT(nsigma, dest_tau, NT,  GT0,G0T,G00,GTT, PHASE,  Mc_step_weight)
 
           Use Predefined_Obs
 
           Implicit none
 
+          Type(Fields), intent(in) :: nsigma
+          Type(Obser_Latt), allocatable, intent(inout) :: dest_tau(:)
           Integer         , INTENT(IN) :: NT
           Complex (Kind=Kind(0.d0)), INTENT(IN) :: GT0(Ndim,Ndim,N_FL),G0T(Ndim,Ndim,N_FL),G00(Ndim,Ndim,N_FL),GTT(Ndim,Ndim,N_FL)
           Complex (Kind=Kind(0.d0)), INTENT(IN) :: Phase

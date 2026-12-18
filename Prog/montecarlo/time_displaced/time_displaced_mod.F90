@@ -54,12 +54,16 @@ module time_displaced_mod
        Complex (Kind=Kind(0.d0)), intent(in) :: GR(:,:,:)
        Complex (Kind=Kind(0.d0)), pointer, contiguous, intent(out) :: GT0(:,:,:), G0T(:,:,:), G00(:,:,:), GTT(:,:,:)
      end subroutine tau_begin_if
-     subroutine tau_slice_if(nt1, gtt)
+     subroutine tau_slice_if(nsigma, nt1, gtt)
+       Use Fields_mod, only: Fields
+       Type(Fields), intent(in) :: nsigma
        Integer, intent(in) :: nt1
        Logical, intent(in) :: gtt
      end subroutine tau_slice_if
-     subroutine tau_stab_if(GR, udvst, nst, ntst, nt1, chk)
+     subroutine tau_stab_if(nsigma, GR, udvst, nst, ntst, nt1, chk)
+       Use Fields_mod, only: Fields
        import :: UDV_State, tau_check_t
+       Type(Fields), intent(in) :: nsigma
        Complex (Kind=Kind(0.d0)), intent(in) :: GR(:,:,:)
        Class (UDV_State), intent(in) :: udvst(:,:)
        Integer, intent(in) :: nst, ntst, nt1

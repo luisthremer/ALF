@@ -2,7 +2,7 @@
 ! vertex loop of a group (Wrapgr_group) against the single-walker code, walker by walker and bit for bit.
 ! The reference is the code a group of one runs: the slot called with nw = 1, WRAPGRUP and WRAPGRDO, each walker with
 ! its own Green function, phase, fields (nsigma%f) and random number state. The group gets the same walkers in one
-! call with nw > 1, their fields and random number states lent to group_fields_mod.
+! call with nw > 1, with an explicit view of each walker's fields and stream.
 ! Usage: 83-walker-group <case>, one ctest per case:
 !   ops     Local_wrap, Local_ratio, Local_accept with nw = 2: a diagonal on-site vertex and a bond vertex (rank 2), the
 !           accept masks TF, FT, TT, FF. Compared: ratio, G, the fields of both walkers.
@@ -12,16 +12,18 @@
 !           walker. Compared: G, phase, fields and the random number state of every walker after the sweeps.
 !           Controls: the walkers must not all take the same decisions, and walker 1 of the group must differ from the
 !           reference of walker 2 (the comparison sees which walker is which).
-!   stop    a slot call with nw = 2 whose group is not lent must stop in group_fields_mod (ctest: PASS_REGULAR_EXPRESSION).
+!   stop    a slot call with nw = 2 and a single view must stop in upgrade_mod (ctest: PASS_REGULAR_EXPRESSION).
 ! Model as 71-wrap-dense (4-site ring, N_FL = 2, complex hopping, four bond vertices and two on-site vertices, fields
 ! of type 2); the Green functions are well-conditioned test matrices, not Green functions of the fields: the test
 ! compares two orders of the same arithmetic, not physics.
 Program Test_walker_group
+  Use field_state_mod, only: field_view_t
+  Use Fields_mod, only: Fields
 #ifdef MPI
   Use mpi
   Use Hamiltonian_main, only: Set_Group_Comm
 #endif
-  Use Hamiltonian_main, only: Set_model_for_testing, Setup_flavor_map, nsigma, ham, ham_base
+  Use Hamiltonian_main, only: Set_model_for_testing, Setup_flavor_map, ham, ham_base
   Use Operator_mod, only: Operator, Op_make, Op_set
   Use Fields_mod, only: Fields_init
   Use Hop_mod, only: Hop_mod_init, Hop_declare_settings
@@ -29,24 +31,21 @@ Program Test_walker_group
   Use Lowrank_update_mod, only: Lowrank_declare_settings
   Use accelerate_mod, only: Local_update_pick, Propagate_slice_pick, Local_wrap, Local_ratio, Local_accept, &
        &                    Local_update_takes_group, Propagate_slice_takes_group
-  Use group_fields_mod, only: Group_begin, Group_lend, Group_return, Group_end, Group_size
-  Use Random_Wrap, only: Ranset
+  Use Random_Wrap, only: Ranset, legacy_rng_t
   Use iso_fortran_env, only: error_unit
   Implicit none
+  Type(Fields), target :: trial
 
   Integer, parameter :: dp = Kind(0.d0), NS = 4, NOP = 6, L = 4, NFL = 2, NB = 4, NW = 3
   Real (Kind=dp), parameter :: dtau = 0.2d0, mu = 0.3d0
   Integer, parameter :: bond(2, NB) = Reshape([1, 2, 2, 3, 3, 4, 4, 1], [2, NB])
-  Type :: chain
-     Complex (Kind=dp), allocatable :: f(:,:)
-     Integer, allocatable :: rng(:)
-  end type chain
   Type (Operator), dimension(:,:), allocatable :: Op_T, Op_Vin
-  Type (chain) :: wk(NW)
+  Type(Fields), target :: wk(NW)
+  Type(legacy_rng_t), target :: streams(NW)
   Complex (Kind=dp) :: Tb(NS, NS, NB, NFL), Ov(NS, NS, NOP)
   Complex (Kind=dp) :: G0(NS, NS, NFL, NW), Gg(NS, NS, NFL, NW), Gref(NS, NS, NFL, NW), ph0(NW), phg(NW), phref(NW)
   Complex (Kind=dp) :: f0(NOP, L, NW), fref(NOP, L, NW)
-  Complex (Kind=dp), allocatable :: Gs(:, :, :), park(:,:)
+  Complex (Kind=dp), allocatable :: Gs(:, :, :)
   Integer, allocatable :: rng0(:,:), rngref(:,:)
   Real (Kind=dp) :: gv(NOP, NFL), thop(NB)
   Integer :: i, j, k, n, nf, t, w, nfail, ksize
@@ -123,10 +122,10 @@ Program Test_walker_group
   Call Hop_mod_init
   Allocate(ham_base :: ham)         ! S0 = 1 for type-2 fields
   Call Wrapgr_alloc
-  Call nsigma%make(NOP, L)
+  Call trial%make(NOP, L)
   Do n = 1, NOP
-     nsigma%t(n) = 2
-     nsigma%flip_protocol(n) = 1
+     trial%local_type(n) = 2
+     trial%local_protocol(n) = 1
   Enddo
 
   ! ---- the walkers: Green function, phase, fields and random number state of each
@@ -161,9 +160,9 @@ Program Test_walker_group
   case ('ops');   Call case_ops()
   case ('slice'); Call case_slice()
   case ('stop')
-     ! no group lent: the variant must stop the call (the message names group_fields_mod)
+     ! Only one view for two walkers. The variant must stop before making any change.
      Gg = G0
-     Call Local_ratio(Gg, NS, NFL, 2, 5, 1, [(2.d0, 0.d0), (2.d0, 0.d0)], [(1.d0, 0.d0), (1.d0, 0.d0)], phg(1:2), .false.)
+     Call Local_ratio([field_view_t(trial)], Gg, NS, NFL, 2, 5, 1, [(2.d0, 0.d0), (2.d0, 0.d0)], [(1.d0, 0.d0), (1.d0, 0.d0)], phg(1:2), .false.)
      Write(*,'(A)') 'NOT STOPPED: stop'
      error stop 1
   end select
@@ -186,38 +185,29 @@ contains
     Write(*,'(A)') 'FAIL: '//what
   End Subroutine fail
 
-  ! The fields of the walkers go to the group (and nsigma%f is parked, as for the inactive walkers of a run) ...
-  Subroutine lend(nw_, fin)
+  ! Keep a distinct group for the candidate and a single walker for the reference.
+  Subroutine prepare(nw_, fin)
     Integer, intent(in) :: nw_
     Complex (Kind=dp), intent(in) :: fin(NOP, L, NW)
     Integer :: v
-    Call move_alloc(nsigma%f, park)
-    Call Group_begin(nw_)
     Do v = 1, nw_
-       Allocate(wk(v)%f(NOP, L), wk(v)%rng(ksize))
+       wk(v) = trial
        wk(v)%f = fin(:, :, v)
-       wk(v)%rng = rng0(:, v)
-       Call Group_lend(v, wk(v)%f, wk(v)%rng)
+       streams(v)%words = rng0(:, v)
     Enddo
-  End Subroutine lend
+  End Subroutine prepare
 
-  ! ... and come back: fout and rout get what the step left
-  Subroutine take_back(nw_, fout, rout)
+  Subroutine collect(nw_, fout, rout)
     Integer, intent(in) :: nw_
     Complex (Kind=dp), intent(out) :: fout(NOP, L, NW)
     Integer, intent(out) :: rout(ksize, NW)
     Integer :: v
     fout = (0.d0, 0.d0); rout = 0
     Do v = 1, nw_
-       Call Group_return(v, wk(v)%f, wk(v)%rng)
        fout(:, :, v) = wk(v)%f
-       rout(:, v) = wk(v)%rng
-       Deallocate(wk(v)%f, wk(v)%rng)
+       rout(:, v) = streams(v)%words
     Enddo
-    Call Group_end()
-    If (Group_size() /= 0) Call fail('Group_end leaves a group lent')
-    Call move_alloc(park, nsigma%f)
-  End Subroutine take_back
+  End Subroutine collect
 
   Subroutine case_ops()
     Integer, parameter :: verts(2) = [5, 1]
@@ -238,22 +228,22 @@ contains
           acc = masks(:, im)
           ! reference: the slot with a group of one, walker by walker
           Do v = 1, 2
-             nsigma%f = f0(:, :, v)
+             trial%f = f0(:, :, v)
              Gs = G0(:, :, :, v)
              Call Local_wrap(Gs, NS, NFL, 1, nv, 1, [f0(nv, 1, v)], 1, +1, .false.)
-             Call Local_ratio(Gs, NS, NFL, 1, nv, 1, hs(v:v), prev(v:v), r1, .false.)
+             Call Local_ratio([field_view_t(trial)], Gs, NS, NFL, 1, nv, 1, hs(v:v), prev(v:v), r1, .false.)
              rref(v) = r1(1)
-             Call Local_accept(Gs, NS, NFL, 1, nv, 1, hs(v:v), acc(v:v), .false.)
+             Call Local_accept([field_view_t(trial)], Gs, NS, NFL, 1, nv, 1, hs(v:v), acc(v:v), .false.)
              Gref(:, :, :, v) = Gs
-             fref(:, :, v) = nsigma%f
+             fref(:, :, v) = trial%f
           Enddo
           ! the group
           Gg = G0
-          Call lend(2, f0)
+          Call prepare(2, f0)
           Call Local_wrap(Gg, NS, NFL, 2, nv, 1, f0(nv, 1, 1:2), 1, +1, .false.)
-          Call Local_ratio(Gg, NS, NFL, 2, nv, 1, hs, prev, rg, .false.)
-          Call Local_accept(Gg, NS, NFL, 2, nv, 1, hs, acc, .false.)
-          Call take_back(2, fg, rdummy)
+          Call Local_ratio([field_view_t(wk(1)), field_view_t(wk(2))], Gg, NS, NFL, 2, nv, 1, hs, prev, rg, .false.)
+          Call Local_accept([field_view_t(wk(1)), field_view_t(wk(2))], Gg, NS, NFL, 2, nv, 1, hs, acc, .false.)
+          Call collect(2, fg, rdummy)
           If (any(rg /= rref)) Call fail('ops: ratio of the group')
           If (any(Gg(:, :, :, 1:2) /= Gref(:, :, :, 1:2))) Call fail('ops: G of the group')
           If (any(fg(:, :, 1:2) /= fref(:, :, 1:2))) Call fail('ops: fields of the group')
@@ -263,18 +253,18 @@ contains
           Enddo
        Enddo
        ! control: walker 1 accepted with the Delta of walker 2's ratio must differ from the reference of mask TF
-       nsigma%f = f0(:, :, 1)
+       trial%f = f0(:, :, 1)
        Gs = G0(:, :, :, 1)
        Call Local_wrap(Gs, NS, NFL, 1, nv, 1, [f0(nv, 1, 1)], 1, +1, .false.)
-       Call Local_ratio(Gs, NS, NFL, 1, nv, 1, hs(1:1), prev(1:1), r1, .false.)
+       Call Local_ratio([field_view_t(trial)], Gs, NS, NFL, 1, nv, 1, hs(1:1), prev(1:1), r1, .false.)
        Gref(:, :, :, 1) = Gs
-       Call Local_accept(Gref(:, :, :, 1), NS, NFL, 1, nv, 1, hs(1:1), [.true.], .false.)   ! the right update of walker 1
-       nsigma%f = f0(:, :, 2)
+       Call Local_accept([field_view_t(trial)], Gref(:, :, :, 1), NS, NFL, 1, nv, 1, hs(1:1), [.true.], .false.)   ! the right update of walker 1
+       trial%f = f0(:, :, 2)
        Gx = G0(:, :, :, 2)
        Call Local_wrap(Gx, NS, NFL, 1, nv, 1, [f0(nv, 1, 2)], 1, +1, .false.)
-       Call Local_ratio(Gx, NS, NFL, 1, nv, 1, hs(2:2), prev(2:2), r1, .false.)              ! the cache is walker 2's now
-       nsigma%f = f0(:, :, 1)
-       Call Local_accept(Gs, NS, NFL, 1, nv, 1, hs(1:1), [.true.], .false.)
+       Call Local_ratio([field_view_t(trial)], Gx, NS, NFL, 1, nv, 1, hs(2:2), prev(2:2), r1, .false.)              ! the cache is walker 2's now
+       trial%f = f0(:, :, 1)
+       Call Local_accept([field_view_t(trial)], Gs, NS, NFL, 1, nv, 1, hs(1:1), [.true.], .false.)
        If (all(Gs == Gref(:, :, :, 1))) Call fail('ops control: a shared Delta is not told apart')
     Enddo
     Write(*,'(A)') 'ops: 2 vertices x 4 accept masks, ratio, G and fields of 2 walkers bit for bit; control detected'
@@ -293,47 +283,47 @@ contains
     Integer :: rg(ksize, NW), v, nflip(NW)
     ! reference: every walker alone through WRAPGRUP (slices 1..L) and WRAPGRDO (L..1)
     Do v = 1, NW
-       nsigma%f = f0(:, :, v)
+       trial%f = f0(:, :, v)
        Call random_seed(put=rng0(:, v))
        Gs = G0(:, :, :, v)
        Phase = ph0(v)
        Do t = 1, L
-          Call WRAPGRUP(Gs, t - 1, Phase, .false., 1, NOP, 0, .false., 0.d0, 0.d0, 0, 0.d0, 0.d0)
+          Call WRAPGRUP([field_view_t(trial)], Gs, t - 1, Phase, .false., 1, NOP, 0, .false., 0.d0, 0.d0, 0, 0.d0, 0.d0)
        Enddo
        Do t = L, 1, -1
-          Call WRAPGRDO(Gs, t, Phase, .false., 1, NOP, 0, .false., 0.d0, 0.d0, 0, 0.d0, 0.d0)
+          Call WRAPGRDO([field_view_t(trial)], Gs, t, Phase, .false., 1, NOP, 0, .false., 0.d0, 0.d0, 0, 0.d0, 0.d0)
        Enddo
        Gref(:, :, :, v) = Gs
        phref(v) = Phase
-       fref(:, :, v) = nsigma%f
+       fref(:, :, v) = trial%f
        Call random_seed(get=rngref(:, v))
        nflip(v) = count(fref(:, :, v) /= f0(:, :, v))
     Enddo
-    ! A group of one uses the active fields and RNG without lending a group.
-    nsigma%f = f0(:, :, 1)
+    ! A group of one uses its own fields and the current intrinsic stream.
+    trial%f = f0(:, :, 1)
     Call random_seed(put=rng0(:, 1))
     Gg = G0
     phg = ph0
     Do t = 1, L
-       Call Wrapgr_group(Gg(:, :, :, 1:1), 1, t - 1, phg(1:1), +1)
+       Call Wrapgr_group([field_view_t(trial)], Gg(:, :, :, 1:1), 1, t - 1, phg(1:1), +1)
     Enddo
     Do t = L, 1, -1
-       Call Wrapgr_group(Gg(:, :, :, 1:1), 1, t, phg(1:1), -1)
+       Call Wrapgr_group([field_view_t(trial)], Gg(:, :, :, 1:1), 1, t, phg(1:1), -1)
     Enddo
     Call random_seed(get=rg(:, 1))
     If (any(Gg(:, :, :, 1) /= Gref(:, :, :, 1)) .or. phg(1) /= phref(1) .or. &
-         & any(nsigma%f /= fref(:, :, 1)) .or. any(rg(:, 1) /= rngref(:, 1))) Call fail('slice: group of one')
+         & any(trial%f /= fref(:, :, 1)) .or. any(rg(:, 1) /= rngref(:, 1))) Call fail('slice: group of one')
     ! the group: one call per slice
     Gg = G0
     phg = ph0
-    Call lend(NW, f0)
+    Call prepare(NW, f0)
     Do t = 1, L
-       Call Wrapgr_group(Gg, NW, t - 1, phg, +1)
+       Call Wrapgr_group([(field_view_t(wk(v), streams(v)),v=1,NW)], Gg, NW, t - 1, phg, +1)
     Enddo
     Do t = L, 1, -1
-       Call Wrapgr_group(Gg, NW, t, phg, -1)
+       Call Wrapgr_group([(field_view_t(wk(v), streams(v)),v=1,NW)], Gg, NW, t, phg, -1)
     Enddo
-    Call take_back(NW, fg, rg)
+    Call collect(NW, fg, rg)
     Do v = 1, NW
        If (any(Gg(:, :, :, v) /= Gref(:, :, :, v))) Call fail('slice: G of a walker')
        If (phg(v) /= phref(v)) Call fail('slice: phase of a walker')

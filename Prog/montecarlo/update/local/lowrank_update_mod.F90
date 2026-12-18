@@ -996,14 +996,16 @@ contains
 !>  (Prod_nf R_nf)^N_SUN * Gama(Hs_new)/Gama(old), as Upgrade2 before the mode branch.
 !> \endverbatim
 !--------------------------------------------------------------------
-   subroutine Lowrank_propose(GR, n_op, nt, Hs_new, Ratiotot)
+   subroutine Lowrank_propose(nsigma, GR, n_op, nt, Hs_new, Ratiotot)
+     Use Fields_mod, only: Fields
 
-      Use Hamiltonian_main, only: Op_V, nsigma, ham, Ndim, N_FL, N_FL_eff, Calc_Fl_map, N_SUN, &
+      Use Hamiltonian_main, only: Op_V, ham, Ndim, N_FL, N_FL_eff, Calc_Fl_map, N_SUN, &
            &                      reconstruction_needed
       Use Fields_mod, only: Fields
       Use MyMats, only: Det
       Implicit none
 
+     Type(Fields), intent(in) :: nsigma
       Complex (Kind=Kind(0.d0)), Intent(In)    :: GR(Ndim,Ndim,N_FL)
       Integer,                   Intent(In)    :: n_op, nt
       Complex (Kind=Kind(0.d0)), Intent(In)    :: Hs_new
@@ -1042,7 +1044,7 @@ contains
       ! Same expressions and order as Upgrade2
       nf = 1
       nsigma_new%f(1,1)  = Hs_new
-      nsigma_new%t(1)    = Op_V(n_op,nf)%Type
+      nsigma_new%local_type(1)    = Op_V(n_op,nf)%Type
       Do nf_eff = 1,N_FL_eff
          nf = Calc_Fl_map(nf_eff)
          g_loc = Op_V(n_op,nf)%g
@@ -1103,7 +1105,7 @@ contains
       if (allocated(Matd)) deallocate (Matd)
 
       ! Fill the non-calculated flavours, as Upgrade2
-      if (reconstruction_needed) call ham%weight_reconstruction(Ratio)
+      if (reconstruction_needed) call ham%weight_reconstruction(nsigma, Ratio)
 
       Ratiotot = Product(Ratio)
       nf = 1
@@ -1208,11 +1210,13 @@ contains
 !>  Must be those of the preceding Lowrank_propose.
 !> \endverbatim
 !--------------------------------------------------------------------
-   subroutine Lowrank_accept(GR, n_op, nt, Hs_new)
+   subroutine Lowrank_accept(nsigma, GR, n_op, nt, Hs_new)
+     Use Fields_mod, only: Fields
 
-      Use Hamiltonian_main, only: Op_V, nsigma, Ndim, N_FL, N_FL_eff, Calc_Fl_map
+      Use Hamiltonian_main, only: Op_V, Ndim, N_FL, N_FL_eff, Calc_Fl_map
       Implicit none
 
+     Type(Fields), intent(inout) :: nsigma
       Complex (Kind=Kind(0.d0)), Intent(InOut) :: GR(Ndim,Ndim,N_FL)
       Integer,                   Intent(In)    :: n_op, nt
       Complex (Kind=Kind(0.d0)), Intent(In)    :: Hs_new
@@ -1443,20 +1447,24 @@ contains
 !> Variants delayed, submatrix, auto, operation ratio: Lowrank_propose for an eligible vertex (counted for the timed
 !> automatic N_delay), else the standard ratio (Upgrade_ratio_host; the vertex's wrap has flushed G).
 !--------------------------------------------------------------------
-   subroutine Lowrank_ratio_slot(G, n, nfl, nw, n_op, nt, hs_new, prev, ratio, explicit_g)
+   subroutine Lowrank_ratio_slot(lanes, G, n, nfl, nw, n_op, nt, hs_new, prev, ratio, explicit_g)
+     Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
+     Use field_state_mod, only: field_view_t, Fields_views_valid
       Implicit none
+     Type(field_view_t), intent(in) :: lanes(:)
       Integer, Intent(In) :: n, nfl, nw, n_op, nt
       Complex (Kind=Kind(0.d0)), Intent(InOut) :: G(n, n, nfl, nw)
       Complex (Kind=Kind(0.d0)), Intent(In) :: hs_new(nw), prev(nw)
       Complex (Kind=Kind(0.d0)), Intent(Out) :: ratio(nw)
       Logical, Intent(In) :: explicit_g
+     If (.not. Fields_views_valid(lanes, nw)) Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
       if (nw /= 1) call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)   ! one pending state and one proposal cache per process: #320
       if (explicit_g .or. .not. Lowrank_eligible(n_op)) then
-         call Upgrade_ratio_host(G, n, nfl, nw, n_op, nt, hs_new, prev, ratio, explicit_g)
+         call Upgrade_ratio_host(lanes, G, n, nfl, nw, n_op, nt, hs_new, prev, ratio, explicit_g)
          return
       endif
       n_upgrade_lowrank = n_upgrade_lowrank + 1   ! proposals, for the timed automatic N_delay
-      call Lowrank_propose(G(:,:,:,1), n_op, nt, hs_new(1), ratio(1))
+      call Lowrank_propose(lanes(1)%sigma, G(:,:,:,1), n_op, nt, hs_new(1), ratio(1))
       ratio(1) = ratio(1) * prev(1)               ! prev = 1 here (single flips of WRAPGR): exact
    end subroutine Lowrank_ratio_slot
 
@@ -1465,18 +1473,22 @@ contains
 !> Variants delayed, submatrix, auto, operation accept: Lowrank_accept (pending correction, field, capacity flush)
 !> for an eligible vertex, else the standard rank-r update (Upgrade_accept_host).
 !--------------------------------------------------------------------
-   subroutine Lowrank_accept_slot(G, n, nfl, nw, n_op, nt, hs_new, acc, explicit_g)
+   subroutine Lowrank_accept_slot(lanes, G, n, nfl, nw, n_op, nt, hs_new, acc, explicit_g)
+     Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
+     Use field_state_mod, only: field_view_t, Fields_views_valid
       Implicit none
+     Type(field_view_t), intent(in) :: lanes(:)
       Integer, Intent(In) :: n, nfl, nw, n_op, nt
       Complex (Kind=Kind(0.d0)), Intent(InOut) :: G(n, n, nfl, nw)
       Complex (Kind=Kind(0.d0)), Intent(In) :: hs_new(nw)
       Logical, Intent(In) :: acc(nw), explicit_g
+     If (.not. Fields_views_valid(lanes, nw)) Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
       if (nw /= 1) call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)   ! one pending state and one proposal cache per process: #320
       if (explicit_g .or. .not. Lowrank_eligible(n_op)) then
-         call Upgrade_accept_host(G, n, nfl, nw, n_op, nt, hs_new, acc, explicit_g)
+         call Upgrade_accept_host(lanes, G, n, nfl, nw, n_op, nt, hs_new, acc, explicit_g)
          return
       endif
-      if (acc(1)) call Lowrank_accept(G(:,:,:,1), n_op, nt, hs_new(1))
+      if (acc(1)) call Lowrank_accept(lanes(1)%sigma, G(:,:,:,1), n_op, nt, hs_new(1))
    end subroutine Lowrank_accept_slot
 
 !--------------------------------------------------------------------
@@ -1485,8 +1497,10 @@ contains
 !> timed automatic N_delay (LOCAL_SLICE_BEGIN: Lowrank_tune_slice_begin; LOCAL_SLICE_END / LOCAL_SWEEP_END:
 !> Lowrank_flush, then Lowrank_tune_slice_end).
 !--------------------------------------------------------------------
-   subroutine Lowrank_flush_slot(G, n, nfl, nw, point)
+   subroutine Lowrank_flush_slot(lanes, G, n, nfl, nw, point)
+     Use field_state_mod, only: field_view_t
       Implicit none
+     Type(field_view_t), intent(in) :: lanes(:)
       Integer, Intent(In) :: n, nfl, nw, point
       Complex (Kind=Kind(0.d0)), Intent(InOut) :: G(n, n, nfl, nw)
       if (nw /= 1) call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)   ! one pending state and one proposal cache per process: #320
@@ -1735,7 +1749,7 @@ contains
       Integer,                   Intent(In)    :: n_op, nf, nt
       Complex (Kind=Kind(0.d0)), Intent(Out)   :: phi, g_loc
 
-      nsigma_single%t(1) = Op_V(n_op,nf)%type
+      nsigma_single%local_type(1) = Op_V(n_op,nf)%type
       phi   = nsigma_single%Phi(1,1)
       g_loc = Op_V(n_op,nf)%g
       if (Op_V(n_op,nf)%get_g_t_alloc()) g_loc = Op_V(n_op,nf)%g_t(nt)

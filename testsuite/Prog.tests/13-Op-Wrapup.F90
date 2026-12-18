@@ -60,7 +60,7 @@ Program Wrapup
             case (4) 
                nsigma_single%f(1,1) = cmplx(-1.d0, 0.5d0, kind(0.d0))
             end Select
-            nsigma_single%t(1)   = Op%type 
+            nsigma_single%local_type(1)   = Op%type
 !
             Do i = 1, Ndim
                Do n = 1, Ndim

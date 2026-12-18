@@ -39,10 +39,11 @@ contains
 end Module stab_dispatch_perturbed
 
 Program Test_stab_dispatch
+  Use Fields_mod, only: Fields
 #ifdef MPI
   Use mpi
 #endif
-  Use Hamiltonian_main, only: Set_model_for_testing, Setup_flavor_map, Clear_Ham_state, nsigma, Op_V
+  Use Hamiltonian_main, only: Set_model_for_testing, Setup_flavor_map, Clear_Ham_state, Op_V
   Use Operator_mod, only: Operator, Op_make, Op_set
   Use Fields_mod, only: Fields_init
   Use Predefined_Int, only: Predefined_Int_U_SUN
@@ -59,6 +60,7 @@ Program Test_stab_dispatch
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
   Use iso_fortran_env, only: error_unit
   Implicit none
+  Type(Fields) :: nsigma
 
   Integer, parameter :: dp = Kind(0.d0), NS = 4, L = 12
   Real (Kind=dp), parameter :: dtau = 0.25d0, U = 4.d0, mu = 0.3d0, tt = 1.d0
@@ -102,8 +104,8 @@ Program Test_stab_dispatch
   Call Hop_mod_init
   Call nsigma%make(NS, L)
   Do n = 1, NS
-     nsigma%t(n) = Op_V(n, 1)%type
-     nsigma%flip_protocol(n) = Op_V(n, 1)%flip_protocol
+     nsigma%local_type(n) = Op_V(n, 1)%type
+     nsigma%local_protocol(n) = Op_V(n, 1)%flip_protocol
      Do t = 1, L
         nsigma%f(n, t) = cmplx(real(Merge(-2, 0, Mod(3*n + 5*t, 4) == 0) + Merge(-1, 0, Mod(3*n + 5*t, 4) == 1) &
              &                   + Merge(1, 0, Mod(3*n + 5*t, 4) == 2) + Merge(2, 0, Mod(3*n + 5*t, 4) == 3), dp), 0.d0, dp)
@@ -181,6 +183,7 @@ contains
   Subroutine start(w, nwrap)
     Type (qmc_walker_t), intent(inout) :: w
     Integer, intent(in) :: nwrap
+    w%sigma = nsigma
     Call Walker_layout(w, L, nwrap)
     Call Walker_alloc(w)
     Call Walker_init_stack(w)

@@ -5,6 +5,7 @@
 ! usage: exact-global-move [control]; control: the second move is compared with the first result instead of the start (must then FAIL, detected).
 ! The discrete-field move (Continuous = .F.) is not in this line yet; it is tested in the GPU line by the same program with `discrete`.
 Program Exact_global_move
+  Use Fields_mod, only: Fields
 #ifdef MPI
   Use mpi
 #endif
@@ -14,6 +15,7 @@ Program Exact_global_move
   Use iso_fortran_env, only: error_unit
   Use program_variant_mod, only: Tempering_folder
   Implicit none
+  Type(Fields) :: trial
 
   Integer, parameter :: dp = Kind(0.d0)
   Integer :: unit_para, nop, nt, n, k, n1, n2, pairs, nfail, seed_in, control
@@ -56,31 +58,31 @@ Program Exact_global_move
   Call Setup_flavor_map()
   Call Fields_init(1.d0)
   nop = Size(Op_V, 1)
-  Call nsigma%make(nop, Ltrot)
+  Call trial%make(nop, Ltrot)
   Do n = 1, nop
-     nsigma%t(n) = Op_V(n, 1)%type
-     nsigma%flip_protocol(n) = Op_V(n, 1)%flip_protocol
+     trial%local_type(n) = Op_V(n, 1)%type
+     trial%local_protocol(n) = Op_V(n, 1)%flip_protocol
   Enddo
   file_seeds = 'seeds'
   Call Set_Random_number_Generator(file_seeds, seed_in)
   Do n = 1, nop
      Do nt = 1, Ltrot
         If (discrete) then
-           nsigma%f(n, nt) = cmplx(real(Merge(1, -1, Mod(n + 3*nt, 2) == 0) * (1 + Mod(n*nt, 2)), dp), 0.d0, dp)
+           trial%f(n, nt) = cmplx(real(Merge(1, -1, Mod(n + 3*nt, 2) == 0) * (1 + Mod(n*nt, 2)), dp), 0.d0, dp)
         else
-           nsigma%f(n, nt) = cmplx(sin(0.37d0 * n + 1.1d0 * nt) + 0.01d0 * n, 0.d0, dp)
+           trial%f(n, nt) = cmplx(sin(0.37d0 * n + 1.1d0 * nt) + 0.01d0 * n, 0.d0, dp)
         endif
      Enddo
   Enddo
   Call nsigma_old%make(nop, Ltrot)
-  nsigma_old%t = nsigma%t
+  nsigma_old%local_type = trial%local_type
   Allocate(A(nop, Ltrot), B(nop, Ltrot))
 
   Do k = 1, 800
-     A = nsigma%f
+     A = trial%f
      nsigma_old%f = A
-     Call ham%Global_move(T0, nsigma_old, sc)
-     B = nsigma%f
+     Call ham%Global_move(trial, T0, nsigma_old, sc)
+     B = trial%f
      n1 = changed_row(A, B)
      If (n1 == 0) then
         Write(error_unit, *) 'move ', k, ': no row changed'; nfail = nfail + 1; Cycle
@@ -92,16 +94,16 @@ Program Exact_global_move
         Write(error_unit, *) 'move ', k, ': T0 = ', T0, ' size_clust = ', sc; nfail = nfail + 1
      endif
      nsigma_old%f = B
-     Call ham%Global_move(T0b, nsigma_old, scb)
-     n2 = changed_row(B, nsigma%f)
+     Call ham%Global_move(trial, T0b, nsigma_old, scb)
+     n2 = changed_row(B, trial%f)
      If (n2 == n1) then
         pairs = pairs + 1
         If (control == 0) then
-           If (.not. all(nsigma%f == A)) then
+           If (.not. all(trial%f == A)) then
               Write(error_unit, *) 'pair ', k, ': the second move did not return the start configuration'; nfail = nfail + 1
            endif
         else
-           If (.not. all(nsigma%f == B)) nfail = nfail + 1      ! compared with the wrong configuration: must differ every time
+           If (.not. all(trial%f == B)) nfail = nfail + 1      ! compared with the wrong configuration: must differ every time
         endif
      endif
   Enddo

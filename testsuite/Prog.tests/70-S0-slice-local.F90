@@ -17,6 +17,7 @@
 ! field values or parameters (ADR 0010).
 ! Planted defect (ADR 0010): declare Z2_Matter slice-local in its Ham_set; this program must then fail for Z2_Matter.
 Program Test_S0_slice_local
+  Use Fields_mod, only: Fields
 #ifdef MPI
   Use mpi
 #endif
@@ -24,6 +25,7 @@ Program Test_S0_slice_local
   Use Fields_mod, only: Fields_init
   Use Random_Wrap, only: Ranset
   Implicit None
+  Type(Fields) :: trial
 
   Integer, parameter :: dp = Kind(0.d0)
   Integer, parameter :: N_CONF = 3         ! random field configurations
@@ -72,21 +74,21 @@ Program Test_S0_slice_local
   Call Ranset(seed)
 
   nop = size(Op_V, 1)
-  Call nsigma%make(nop, Ltrot)
+  Call trial%make(nop, Ltrot)
   do n = 1, nop
-     nsigma%t(n)             = Op_V(n,1)%type
-     nsigma%flip_protocol(n) = Op_V(n,1)%flip_protocol
+     trial%local_type(n)             = Op_V(n,1)%type
+     trial%local_protocol(n) = Op_V(n,1)%flip_protocol
   enddo
   allocate(hs(nop), r_up(nop))
   nts = (/ 1, max(1, Ltrot/2), Ltrot /)
   n_pairs = 0; n_coupled = 0; n_nontrivial = 0; d_max = 0.d0; a1 = 0; b1 = 0; nt1 = 0
   do iconf = 1, N_CONF
   ! random fields: start at 1 (a valid value of every field type), then one to three proposals accepted
-  nsigma%f = cmplx(1.d0, 0.d0, dp)
+  trial%f = cmplx(1.d0, 0.d0, dp)
   do nt = 1, Ltrot
      do n = 1, nop
         do k = 1, 1 + mod(n + 7*nt + iconf, 3)
-           nsigma%f(n,nt) = nsigma%flip(n,nt)
+           trial%f(n,nt) = trial%flip(n,nt)
         enddo
      enddo
   enddo
@@ -96,16 +98,16 @@ Program Test_S0_slice_local
         if (nt == nts(it-1)) cycle
      endif
      do b = 1, nop
-        hs(b)   = nsigma%flip(b,nt)           ! depends on field b only (Fields_flip)
-        r_up(b) = ham%S0(b, nt, hs(b))        ! up-front order: all fields of the slice as at the start
+        hs(b)   = trial%flip(b,nt)           ! depends on field b only (Fields_flip)
+        r_up(b) = ham%S0(trial, b, nt, hs(b))        ! up-front order: all fields of the slice as at the start
         if (abs(r_up(b) - 1.d0) > TOL) n_nontrivial = n_nontrivial + 1
      enddo
      do a = 1, nop
-        f_a = nsigma%f(a,nt)
-        nsigma%f(a,nt) = nsigma%flip(a,nt)    ! field a updated first (sequential order)
+        f_a = trial%f(a,nt)
+        trial%f(a,nt) = trial%flip(a,nt)    ! field a updated first (sequential order)
         do b = 1, nop
            if (b == a) cycle
-           r_seq = ham%S0(b, nt, hs(b))
+           r_seq = ham%S0(trial, b, nt, hs(b))
            n_pairs = n_pairs + 1
            d = abs(r_seq - r_up(b)) / max(abs(r_seq), abs(r_up(b)), tiny(1.d0))
            if (d > TOL) then
@@ -115,7 +117,7 @@ Program Test_S0_slice_local
               endif
            endif
         enddo
-        nsigma%f(a,nt) = f_a
+        trial%f(a,nt) = f_a
      enddo
   enddo
   enddo

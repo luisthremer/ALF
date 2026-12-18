@@ -385,12 +385,16 @@
 !>  Time slice
 !> \endverbatim
 !-------------------------------------------------------------------
-        subroutine Obser(GR,Phase,Ntau, Mc_step_weight)
+        subroutine Obser(nsigma, dest_scal, dest_local, dest_eq, GR,Phase,Ntau, Mc_step_weight)
 
           Use Predefined_Obs
 
           Implicit none
 
+          Type(Fields), intent(in) :: nsigma
+          Type(Obser_Vec), allocatable, intent(inout) :: dest_scal(:)
+          Type(Obser_Latt_Local), allocatable, intent(inout) :: dest_local(:)
+          Type(Obser_Latt), allocatable, intent(inout) :: dest_eq(:)
           Complex (Kind=Kind(0.d0)), INTENT(IN) :: GR(Ndim,Ndim,N_FL)
           Complex (Kind=Kind(0.d0)), Intent(IN) :: PHASE
           Integer, INTENT(IN)          :: Ntau
@@ -419,9 +423,9 @@
           ! GRC(i,j,nf) = < c^{dagger}_{i,nf } c_{j,nf } >
 
           ! Compute scalar observables.
-          Do I = 1,Size(Obs_scal,1)
-             Obs_scal(I)%N         =  Obs_scal(I)%N + 1
-             Obs_scal(I)%Ave_sign  =  Obs_scal(I)%Ave_sign + Real(ZS,kind(0.d0))
+          Do I = 1,Size(dest_scal,1)
+             dest_scal(I)%N         =  dest_scal(I)%N + 1
+             dest_scal(I)%Ave_sign  =  dest_scal(I)%Ave_sign + Real(ZS,kind(0.d0))
           Enddo
 
 
@@ -439,7 +443,7 @@
              Enddo
           Endif
           Zkin = Zkin*cmplx(-Ham_T,0.d0,Kind(0.d0))
-          Obs_scal(1)%Obs_vec(1)  =    Obs_scal(1)%Obs_vec(1) + Zkin *ZP* ZS
+          dest_scal(1)%Obs_vec(1)  =    dest_scal(1)%Obs_vec(1) + Zkin *ZP* ZS
 
 
           ZPot = cmplx(0.d0, 0.d0, kind(0.D0))
@@ -458,19 +462,19 @@
                      &   (GRC(I,I,2) - GRC(I,I,1))*(GRC(Iy,Iy,2) - GRC(Iy,Iy,1)) )
              Endif
           Enddo
-          Obs_scal(2)%Obs_vec(1)  =  Obs_scal(2)%Obs_vec(1) + Zpot * ZP*ZS
+          dest_scal(2)%Obs_vec(1)  =  dest_scal(2)%Obs_vec(1) + Zpot * ZP*ZS
 
 
           Zrho = cmplx(0.d0,0.d0, kind(0.D0))
           Do I = 1,Ndim
              Zrho = Zrho + Grc(i,i,1) +  Grc(i,i,2)
           enddo
-          Obs_scal(3)%Obs_vec(1)  =    Obs_scal(3)%Obs_vec(1) + Zrho * ZP*ZS
-          Obs_scal(4)%Obs_vec(1)  =    Obs_scal(4)%Obs_vec(1) + (Zkin + Zpot)*ZP*ZS
+          dest_scal(3)%Obs_vec(1)  =    dest_scal(3)%Obs_vec(1) + Zrho * ZP*ZS
+          dest_scal(4)%Obs_vec(1)  =    dest_scal(4)%Obs_vec(1) + (Zkin + Zpot)*ZP*ZS
 
-          Do I = 1,Size(Obs_eq,1)
-             Obs_eq(I)%N         =  Obs_eq(I)%N + 1
-             Obs_eq(I)%Ave_sign  =  Obs_eq(I)%Ave_sign + Real(ZS,kind(0.d0))
+          Do I = 1,Size(dest_eq,1)
+             dest_eq(I)%N         =  dest_eq(I)%N + 1
+             dest_eq(I)%Ave_sign  =  dest_eq(I)%Ave_sign + Real(ZS,kind(0.d0))
           Enddo
 
           Do I = 1,Latt%N
@@ -483,15 +487,15 @@
                 ZDen = (GRC(I,I,1) + GRC(I,I,2)) * (GRC(J,J,1) + GRC(J,J,2)) + &
                      &  GRC(I,J,1) * GR(I,J,1)   +  GRC(I,J,2) * GR(I,J,2)
                 
-                Obs_eq(1)%Obs_Latt(imj,1,1,1) =  Obs_eq(1)%Obs_Latt(imj,1,1,1) + (GRC(I,J,1) + GRC(I,J,2))*ZP*ZS
-                Obs_eq(2)%Obs_Latt(imj,1,1,1) =  Obs_eq(2)%Obs_Latt(imj,1,1,1) +  ZZ  *ZP*ZS
-                Obs_eq(3)%Obs_Latt(imj,1,1,1) =  Obs_eq(3)%Obs_Latt(imj,1,1,1) +  ZXY *ZP*ZS
-                Obs_eq(4)%Obs_Latt(imj,1,1,1) =  Obs_eq(4)%Obs_Latt(imj,1,1,1) + (2.d0*ZXY + ZZ)*ZP*ZS/3.d0
-                Obs_eq(5)%Obs_Latt(imj,1,1,1) =  Obs_eq(5)%Obs_Latt(imj,1,1,1) +  ZDen * ZP * ZS
+                dest_eq(1)%Obs_Latt(imj,1,1,1) =  dest_eq(1)%Obs_Latt(imj,1,1,1) + (GRC(I,J,1) + GRC(I,J,2))*ZP*ZS
+                dest_eq(2)%Obs_Latt(imj,1,1,1) =  dest_eq(2)%Obs_Latt(imj,1,1,1) +  ZZ  *ZP*ZS
+                dest_eq(3)%Obs_Latt(imj,1,1,1) =  dest_eq(3)%Obs_Latt(imj,1,1,1) +  ZXY *ZP*ZS
+                dest_eq(4)%Obs_Latt(imj,1,1,1) =  dest_eq(4)%Obs_Latt(imj,1,1,1) + (2.d0*ZXY + ZZ)*ZP*ZS/3.d0
+                dest_eq(5)%Obs_Latt(imj,1,1,1) =  dest_eq(5)%Obs_Latt(imj,1,1,1) +  ZDen * ZP * ZS
 
 
              enddo
-             Obs_eq(5)%Obs_Latt0(1) = Obs_eq(5)%Obs_Latt0(1) + (GRC(I,I,1) + GRC(I,I,2)) *  ZP*ZS
+             dest_eq(5)%Obs_Latt0(1) = dest_eq(5)%Obs_Latt0(1) + (GRC(I,I,1) + GRC(I,I,2)) *  ZP*ZS
           enddo
 
           deallocate(GRC)
@@ -520,12 +524,14 @@
 !>  Phase
 !> \endverbatim
 !-------------------------------------------------------------------
-        Subroutine ObserT(NT,  GT0,G0T,G00,GTT, PHASE, Mc_step_weight )
+        Subroutine ObserT(nsigma, dest_tau, NT,  GT0,G0T,G00,GTT, PHASE, Mc_step_weight )
 
           Use Predefined_Obs
 
           Implicit none
 
+          Type(Fields), intent(in) :: nsigma
+          Type(Obser_Latt), allocatable, intent(inout) :: dest_tau(:)
           Integer         , INTENT(IN) :: NT
           Complex (Kind=Kind(0.d0)), INTENT(IN) :: GT0(Ndim,Ndim,N_FL),G0T(Ndim,Ndim,N_FL),G00(Ndim,Ndim,N_FL),GTT(Ndim,Ndim,N_FL)
           Complex (Kind=Kind(0.d0)), INTENT(IN) :: Phase
@@ -540,9 +546,9 @@
           ZS = ZS*Mc_step_weight
 
           If (NT == 0 ) then
-             Do I = 1,Size(Obs_tau,1)
-                Obs_tau(I)%N         =  Obs_tau(I)%N + 1
-                Obs_tau(I)%Ave_sign  =  Obs_tau(I)%Ave_sign + Real(ZS,kind(0.d0))
+             Do I = 1,Size(dest_tau,1)
+                dest_tau(I)%N         =  dest_tau(I)%N + 1
+                dest_tau(I)%Ave_sign  =  dest_tau(I)%Ave_sign + Real(ZS,kind(0.d0))
              Enddo
           Endif
           Do I = 1,Latt%N
@@ -558,15 +564,15 @@
                      &   (cmplx(2.d0,0.d0,kind(0.d0)) -  G00(J,J,1) - G00(J,J,2) )   &
                      &   -G0T(J,I,1) * GT0(I,J,1)  -  G0T(J,I,2) * GT0(I,J,2)
 
-                Obs_tau(1)%Obs_Latt(imj,NT+1,1,1) =  Obs_tau(1)%Obs_Latt(imj,NT+1,1,1) + (GT0(I,J,1) + GT0(I,J,2))*ZP*ZS
-                Obs_tau(2)%Obs_Latt(imj,NT+1,1,1) =  Obs_tau(2)%Obs_Latt(imj,NT+1,1,1) +  ZZ  *ZP*ZS
-                Obs_tau(3)%Obs_Latt(imj,NT+1,1,1) =  Obs_tau(3)%Obs_Latt(imj,NT+1,1,1) +  ZXY *ZP*ZS
-                Obs_tau(4)%Obs_Latt(imj,NT+1,1,1) =  Obs_tau(4)%Obs_Latt(imj,NT+1,1,1) + (2.d0*ZXY + ZZ)*ZP*ZS/3.d0
-                Obs_tau(5)%Obs_Latt(imj,NT+1,1,1) =  Obs_tau(5)%Obs_Latt(imj,NT+1,1,1) +  ZDen * ZP * ZS
+                dest_tau(1)%Obs_Latt(imj,NT+1,1,1) =  dest_tau(1)%Obs_Latt(imj,NT+1,1,1) + (GT0(I,J,1) + GT0(I,J,2))*ZP*ZS
+                dest_tau(2)%Obs_Latt(imj,NT+1,1,1) =  dest_tau(2)%Obs_Latt(imj,NT+1,1,1) +  ZZ  *ZP*ZS
+                dest_tau(3)%Obs_Latt(imj,NT+1,1,1) =  dest_tau(3)%Obs_Latt(imj,NT+1,1,1) +  ZXY *ZP*ZS
+                dest_tau(4)%Obs_Latt(imj,NT+1,1,1) =  dest_tau(4)%Obs_Latt(imj,NT+1,1,1) + (2.d0*ZXY + ZZ)*ZP*ZS/3.d0
+                dest_tau(5)%Obs_Latt(imj,NT+1,1,1) =  dest_tau(5)%Obs_Latt(imj,NT+1,1,1) +  ZDen * ZP * ZS
 
 
              enddo
-             Obs_tau(5)%Obs_Latt0(1) = Obs_tau(5)%Obs_Latt0(1) + &
+             dest_tau(5)%Obs_Latt0(1) = dest_tau(5)%Obs_Latt0(1) + &
                   &                   (cmplx(2.d0,0.d0,kind(0.d0)) -  GTT(I,I,1) - GTT(I,I,2))  *  ZP*ZS
           enddo
 

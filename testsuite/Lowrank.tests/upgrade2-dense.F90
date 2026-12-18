@@ -20,29 +20,34 @@
 !   planted: a test-only variant of the slot (the standard operations, ratio times 1 + 1e-6) replaces the three; the
 !   program succeeds only if both the ratio check and the decision check catch it (negative control).
 module upgrade2_dense_planted
+  Use field_state_mod, only: field_view_t
    use upgrade_mod, only: Upgrade_ratio_host
    implicit none
    private
    public :: planted_ratio
 contains
    !> @brief The ratio of the variant standard with a planted relative error of 1e-6.
-   subroutine planted_ratio(G, n, nfl, nw, n_op, nt, hs_new, prev, ratio, explicit_g)
+   subroutine planted_ratio(lanes, G, n, nfl, nw, n_op, nt, hs_new, prev, ratio, explicit_g)
+     Use field_state_mod, only: field_view_t
+     Type(field_view_t), intent(in) :: lanes(:)
       integer, intent(in) :: n, nfl, nw, n_op, nt
       complex(kind=kind(0.d0)), intent(inout) :: G(n, n, nfl, nw)
       complex(kind=kind(0.d0)), intent(in) :: hs_new(nw), prev(nw)
       complex(kind=kind(0.d0)), intent(out) :: ratio(nw)
       logical, intent(in) :: explicit_g
-      call Upgrade_ratio_host(G, n, nfl, nw, n_op, nt, hs_new, prev, ratio, explicit_g)
+      call Upgrade_ratio_host(lanes, G, n, nfl, nw, n_op, nt, hs_new, prev, ratio, explicit_g)
       ratio = ratio * (1.d0 + 1.d-6)
    end subroutine planted_ratio
 end module upgrade2_dense_planted
 
 program upgrade2_dense
+  Use field_state_mod, only: field_view_t
+  Use Fields_mod, only: Fields
 #ifdef MPI
    use mpi
    use Hamiltonian_main, only: Set_Group_Comm
 #endif
-   use Hamiltonian_main, only: Set_model_for_testing, Setup_flavor_map, Clear_Ham_state, nsigma, Op_V, N_FL, N_SUN
+   use Hamiltonian_main, only: Set_model_for_testing, Setup_flavor_map, Clear_Ham_state, Op_V, N_FL, N_SUN
    use Operator_mod, only: Operator, Op_make, Op_set
    use Fields_mod, only: Fields_init
    use upgrade_mod, only: Upgrade2, Upgrade_wrap_host, Upgrade_accept_host, Upgrade_flush_host
@@ -54,6 +59,7 @@ program upgrade2_dense
    use upgrade2_dense_planted, only: planted_ratio
    use iso_fortran_env, only: error_unit
    implicit none
+   Type(Fields), target :: trial
 
    integer, parameter :: dp = kind(0.d0), NS = 6, NFL = 2, NSUN = 2, L = 2, M = 10, NT = 1
    real(dp), parameter :: TOL_R = 1.d-10, TOL_G = 1.d-10, EPS_DEC = 1.d-8
@@ -111,7 +117,7 @@ program upgrade2_dense
       enddo
    enddo
 
-   call nsigma%clear()
+   call trial%clear()
    call Clear_Ham_state()
    if (.not. planted) then
       if (n_fail > 0) then
@@ -152,7 +158,7 @@ contains
       max_r = 0.d0; max_p = 0.d0
       X = X0
       fd = f0
-      nsigma%f(:, NT) = cmplx(real(f0, dp), 0.d0, dp)
+      trial%f(:, NT) = cmplx(real(f0, dp), 0.d0, dp)
       do nf = 1, NFL
          call inv_det(id_plus(X(:, :, nf)), G(:, :, nf), dum)
       enddo
@@ -160,10 +166,10 @@ contains
       phase_d = phase
       if (variant == 'delayed' .or. variant == 'submatrix') call Lowrank_init(variant, 3)
       call Local_update_pick(variant)
-      call Local_flush(G, NS, NFL, 1, LOCAL_SLICE_BEGIN)
+      call Local_flush([field_view_t(trial)], G, NS, NFL, 1, LOCAL_SLICE_BEGIN)
       do i = 1, M
          n = merge(i, M + 1 - i, dir > 0)
-         hs(1) = nsigma%f(n, NT)
+         hs(1) = trial%f(n, NT)
          if (dir > 0) then
             call Local_wrap(G, NS, NFL, 1, n, NT, hs, 1, +1, .false.)
          else
@@ -191,7 +197,7 @@ contains
          prev = (1.d0, 0.d0)
          if (mode_s == 'Intermediate') then
             plan = .true.
-            call Upgrade2(G, n, NT, phase, hs_new, prev, 1.d0, 1.d0, toggle, md, .false.)
+            call Upgrade2([field_view_t(trial)], G, n, NT, phase, hs_new, prev, 1.d0, 1.d0, toggle, md, .false.)
             err_r = abs(prev - Rd) / abs(Rd)
             max_r = max(max_r, err_r)
             if (.not. (err_r <= TOL_R) .or. .not. toggle) then
@@ -204,7 +210,7 @@ contains
             r = ranf_wrap()
             call random_seed(put=rng_state)
             s0 = r / w * merge(1.d0 + EPS_DEC, 1.d0 - EPS_DEC, plan)
-            call Upgrade2(G, n, NT, phase, hs_new, prev, s0, 1.d0, toggle, md, .false.)
+            call Upgrade2([field_view_t(trial)], G, n, NT, phase, hs_new, prev, s0, 1.d0, toggle, md, .false.)
             if (toggle .neqv. plan) then
                n_fail = n_fail + 1; n_fail_dec = n_fail_dec + 1
             endif
@@ -229,11 +235,11 @@ contains
          if (dir > 0) then
             call Local_wrap(G, NS, NFL, 1, n, NT, hs, 2, +1, .false.)
          else
-            hs(1) = nsigma%f(n, NT)
+            hs(1) = trial%f(n, NT)
             call Local_wrap(G, NS, NFL, 1, n, NT, hs, 1, -1, .false.)
          endif
       enddo
-      call Local_flush(G, NS, NFL, 1, LOCAL_SLICE_END)
+      call Local_flush([field_view_t(trial)], G, NS, NFL, 1, LOCAL_SLICE_END)
       if (variant == 'delayed' .or. variant == 'submatrix') call Lowrank_finalize()
       call Local_update_pick('standard')
       gerr = 0.d0
@@ -241,7 +247,7 @@ contains
          call inv_det(id_plus(X(:, :, nf)), Gd, dum)
          gerr = max(gerr, maxval(abs(G(:, :, nf) - Gd)) / maxval(abs(Gd)))
       enddo
-      ok = gerr <= TOL_G .and. all(nint(real(nsigma%f(:, NT))) == fd)
+      ok = gerr <= TOL_G .and. all(nint(real(trial%f(:, NT))) == fd)
       if (.not. ok) then
          n_fail = n_fail + 1; n_fail_g = n_fail_g + 1
       endif
@@ -297,10 +303,10 @@ contains
       enddo
       call Set_model_for_testing(NS, NFL, NSUN, L, 0, .false., .false., Op_T, Op_Vin)
       call Setup_flavor_map()
-      call nsigma%make(M, L)
+      call trial%make(M, L)
       do n = 1, M
-         nsigma%t(n) = Op_V(n, 1)%type
-         nsigma%flip_protocol(n) = Op_V(n, 1)%flip_protocol
+         trial%local_type(n) = Op_V(n, 1)%type
+         trial%local_protocol(n) = Op_V(n, 1)%flip_protocol
          f0(n) = merge(F2VALS(mod(n, 4) + 1), merge(1, -1, mod(n, 2) == 0), ftype(n) == 2)
       enddo
    end subroutine build_model

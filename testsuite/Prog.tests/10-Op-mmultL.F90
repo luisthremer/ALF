@@ -34,7 +34,7 @@ Program Opmulttest
          Op%N_non_zero = 2
          Op%g          = 0.02D0
          call Op_set(Op)
-         nsigma_single%t(1)   = Op%type
+         nsigma_single%local_type(1)   = Op%type
          Select case(n_type)
          case (1) 
             nsigma_single%f(1,1) = cmplx(real(1,kind=kind(0.d0)), 0.d0, kind(0.d0))

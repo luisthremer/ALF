@@ -43,7 +43,7 @@
 Module Wrapgr_mod
 
 
-  Use Hamiltonian_main, only: ham, Ndim, N_FL, N_FL_eff, Calc_Fl_map, Op_V, nsigma
+  Use Hamiltonian_main, only: ham, Ndim, N_FL, N_FL_eff, Calc_Fl_map, Op_V
   Use MyMats, only: Compare
   Use Control, only: Control_upgrade, Control_upgrade_eff, Control_MALA_sequential, &
        &             Control_MALA_Global_tau
@@ -53,8 +53,6 @@ Module Wrapgr_mod
        &                    LOCAL_SLICE_END, LOCAL_SWEEP_END, LOCAL_SLICE_ENTER, LOCAL_G_SAVE, LOCAL_G_RESTORE
   use upgrade_mod, only: Upgrade2, Upgrade_group
   use Langevin_HMC_mod, only: Calculate_Force
-  use group_fields_mod, only: Group_need, Group_field, Group_fields_select, Group_fields_release, Group_select, &
-       &                      Group_release
   use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
 
   Implicit none
@@ -97,9 +95,10 @@ Contains
   end Subroutine Wrapgr_dealloc
 
 !--------------------------------------------------------------------
-  SUBROUTINE WRAPGRUP(GR,NTAU,PHASE,Propose_S0,Nt_sequential_start, Nt_sequential_end, N_Global_tau, &
+  SUBROUTINE WRAPGRUP(lanes, GR,NTAU,PHASE,Propose_S0,Nt_sequential_start, Nt_sequential_end, N_Global_tau, &
              &        Sequential_MALA, Delta_t_MALA_sequential, Max_Force_MALA_sequential, &
              &        N_Global_tau_MALA, Delta_t_MALA_global_tau, Max_Force_MALA_global_tau)
+    Use field_state_mod, only: field_view_t
 !--------------------------------------------------------------------
 !> @author 
 !> ALF-project
@@ -113,6 +112,7 @@ Contains
     Implicit none
     
     ! Arguments
+    Type(field_view_t), intent(in) :: lanes(:)
     COMPLEX (Kind=Kind(0.d0)), INTENT(INOUT), allocatable ::  GR(:,:,:)
     COMPLEX (Kind=Kind(0.d0)), INTENT(INOUT) ::  PHASE
     INTEGER, INTENT(IN) :: NTAU
@@ -138,43 +138,43 @@ Contains
 
     ! Wrap up, upgrade ntau1.  with B^{1}(tau1): the hopping through the slot (a walker group of one)
     NTAU1 = NTAU + 1
-    call Local_flush(GR, Ndim, N_FL, 1, LOCAL_SLICE_ENTER)
+    call Local_flush(lanes, GR, Ndim, N_FL, 1, LOCAL_SLICE_ENTER)
     Call Propagate_slice(GR, Ndim, N_FL, 1, ntau1, +1)
     ! G is at m = 0; the sequential range starts at m = Nt_sequential_start - 1 (KNOWN_ISSUES.md, H5)
-    if (Nt_sequential_end >= Nt_sequential_start) Call Wrapgr_PlaceGR(GR, 0, Nt_sequential_start-1, ntau1)
-    call Local_flush(GR, Ndim, N_FL, 1, LOCAL_SLICE_BEGIN)
+    if (Nt_sequential_end >= Nt_sequential_start) Call Wrapgr_PlaceGR(lanes(1)%sigma, GR, 0, Nt_sequential_start-1, ntau1)
+    call Local_flush(lanes, GR, Ndim, N_FL, 1, LOCAL_SLICE_BEGIN)
     ! Only a pass with S0 proposals or sequential MALA can need the specialised loop below.
     Phase1(1) = PHASE
-    call Wrapgr_pass(GR, 1, ntau1, Nt_sequential_start, Nt_sequential_end, +1, Phase1, Propose_S0, Sequential_MALA, pass_done)
+    call Wrapgr_pass(lanes, GR, 1, ntau1, Nt_sequential_start, Nt_sequential_end, +1, Phase1, Propose_S0, Sequential_MALA, pass_done)
     PHASE = Phase1(1)
     Do n = Nt_sequential_start,Nt_sequential_end
        if (pass_done) exit
        ! A MALA vertex needs the explicit G (explicit_g of the slot: no pending update)
        L_MALA = Sequential_MALA .and. Op_V(n,1)%type == 3
-       HS_Field(1) =  nsigma%f(n,ntau1)
+       HS_Field(1) =  lanes(1)%sigma%f(n,ntau1)
        Call Local_wrap(GR, Ndim, N_FL, 1, n, ntau1, HS_Field, 1, +1, L_MALA)
        nf = 1
        T0_proposal       = 1.5D0
        T0_Proposal_ratio = 1.D0
        if (L_MALA) then
-          nsigma_st = nsigma%f(n,ntau1)
+          nsigma_st = lanes(1)%sigma%f(n,ntau1)
           phase_st = Phase
           Gr_st = Gr
           Call Local_wrap(Gr_st, Ndim, N_FL, 1, n, ntau1, HS_Field, 2, +1, .true.)
-          force_old = calculate_force(n,ntau1,Gr_st)
-          Call ham%Ham_Langevin_HMC_S0_single( force_0_old,n, ntau1)
+          force_old = calculate_force(lanes(1)%sigma, n,ntau1,Gr_st)
+          Call ham%Ham_Langevin_HMC_S0_single(lanes(1)%sigma,  force_0_old,n, ntau1)
           call Control_MALA_sequential(force_old, force_0_old)
           Xmax = abs(dble(force_old))
           if (abs(force_0_old) > Xmax) Xmax = abs(force_0_old)
           delta_t_running_old = Delta_t_MALA_sequential
           if (Xmax > Max_Force_MALA_sequential) delta_t_running_old = Max_Force_MALA_sequential*Delta_t_MALA_sequential/Xmax
-          HS_New =  nsigma%f(n,ntau1)  -  ( force_0_old +  &
+          HS_New =  lanes(1)%sigma%f(n,ntau1)  -  ( force_0_old +  &
               &  real( Phase*force_old,kind(0.d0)) / Real(Phase,kind(0.d0)) ) * delta_t_running_old + &
               &  sqrt( 2.d0 * delta_t_running_old) * rang_wrap()
        else
-          Hs_New =   nsigma%flip(n,ntau1)
+          Hs_New =   lanes(1)%sigma%flip(n,ntau1)
        Endif
-       S0_ratio          = ham%S0(n,ntau1, Hs_New )
+       S0_ratio          = ham%S0(lanes(1)%sigma, n,ntau1, Hs_New )
        if ( Propose_S0 .and.   Op_V(n,1)%type == 1)   then
           T0_proposal       = 1.d0 - 1.d0/(1.d0+S0_ratio)
           T0_Proposal_ratio = 1.d0/S0_ratio
@@ -187,7 +187,7 @@ Contains
              mode = "Final"
           endif
           Prev_Ratiotot = cmplx(1.d0,0.d0,kind(0.d0))
-          Call Upgrade2(GR,n,ntau1,PHASE,HS_new, Prev_Ratiotot, S0_ratio,T0_Proposal_ratio, Acc, mode, L_MALA )
+          Call Upgrade2(lanes, GR,n,ntau1,PHASE,HS_new, Prev_Ratiotot, S0_ratio,T0_Proposal_ratio, Acc, mode, L_MALA )
        else
           toggle1 = .false.
           Call Control_upgrade_eff(toggle1)
@@ -196,8 +196,8 @@ Contains
 
        if (L_MALA) then
           phase = Phase * Prev_Ratiotot/sqrt(Prev_Ratiotot*conjg(Prev_Ratiotot))
-          Call ham%Ham_Langevin_HMC_S0_single( force_0_new,n,ntau1)
-          force_new = calculate_force(n,ntau1,GR)
+          Call ham%Ham_Langevin_HMC_S0_single(lanes(1)%sigma,  force_0_new,n,ntau1)
+          force_new = calculate_force(lanes(1)%sigma, n,ntau1,GR)
           call Control_MALA_sequential(force_new, force_0_new)
           Xmax = abs(dble(force_new))
           if (abs(force_0_new) > Xmax) Xmax = abs(force_0_new)
@@ -216,7 +216,7 @@ Contains
              acc = .true.
           else
              acc = .false.
-             nsigma%f(n,ntau1) = nsigma_st
+             lanes(1)%sigma%f(n,ntau1) = nsigma_st
              Gr = Gr_st
              phase = phase_st
           endif
@@ -227,7 +227,7 @@ Contains
        endif
     Enddo
     ! G is the full Green function for the Global_tau moves and on return
-    call Local_flush(GR, Ndim, N_FL, 1, LOCAL_SLICE_END)
+    call Local_flush(lanes, GR, Ndim, N_FL, 1, LOCAL_SLICE_END)
 
     if (Nt_sequential_end >= Nt_sequential_start) then 
       m         = Nt_sequential_end
@@ -236,14 +236,14 @@ Contains
     endif
     If ( N_Global_tau > 0 ) then
        !if ( Nt_sequential_start >  Nt_sequential_end ) m = Nt_sequential_start
-       Call Wrapgr_Random_update(GR,m,ntau1, PHASE, N_Global_tau )
+       Call Wrapgr_Random_update(lanes, GR,m,ntau1, PHASE, N_Global_tau )
     Endif
     If ( N_Global_tau_MALA > 0 ) then
        !if ( Nt_sequential_start >  Nt_sequential_end ) m = Nt_sequential_start
-       Call Wrapgr_Langevin_update(GR,m,ntau1, PHASE, N_Global_tau_MALA, Delta_t_MALA_global_tau, Max_Force_MALA_global_tau )
+       Call Wrapgr_Langevin_update(lanes, GR,m,ntau1, PHASE, N_Global_tau_MALA, Delta_t_MALA_global_tau, Max_Force_MALA_global_tau )
     Endif
     ! G leaves at m = Size(OP_V,1), also when no global tau move is done (KNOWN_ISSUES.md, H5)
-    Call Wrapgr_PlaceGR(GR,m, Size(OP_V,1), ntau1)
+    Call Wrapgr_PlaceGR(lanes(1)%sigma, GR,m, Size(OP_V,1), ntau1)
 
   END SUBROUTINE WRAPGRUP
 
@@ -302,16 +302,18 @@ Contains
 !> The plain case of WRAPGRUP / WRAPGRDO (see Wrapgr_group_supported; the caller checks it): the same calls in the
 !> same order per walker, but the vertex is the outer loop and the walkers are inside the slot calls. Per vertex:
 !> Local_wrap for the group, then per walker the proposal with that walker's fields and random number state
-!> (Group_select: the flip, ham%S0, the random number of the proposal and the one of the Metropolis decision, in the
+!> (the flip, ham%S0, the random number of the proposal and the one of the Metropolis decision, in the
 !> order of the single-walker code, which draws the last one inside Upgrade2 after a ratio that draws nothing), then
 !> Upgrade_group (one Local_ratio, the decisions, one Local_accept), then Local_wrap.
-!> The fields and random number states of the group must be lent to group_fields_mod (Walker_group_lend).
-!> A single walker uses its already active fields, as in WRAPGRUP / WRAPGRDO.
+!> The views supply the fields for each lane, plus saved streams for nw > 1.
+!> A single walker uses the current intrinsic stream as in WRAPGRUP / WRAPGRDO.
 !> @param [inout] GR(Ndim,Ndim,N_FL,nw)  Green functions of the group on slice NTAU (m = 0 for dir = +1, m = N_op for -1)
 !> @param [inout] PHASE(nw)  phases of the group
 !--------------------------------------------------------------------
-  SUBROUTINE Wrapgr_group(GR, nw, NTAU, PHASE, dir)
+  SUBROUTINE Wrapgr_group(lanes, GR, nw, NTAU, PHASE, dir)
+    Use field_state_mod, only: field_view_t, Fields_views_valid
     Implicit none
+    Type(field_view_t), intent(in) :: lanes(:)
     INTEGER, INTENT(IN) :: nw, NTAU, dir
     COMPLEX (Kind=Kind(0.d0)), INTENT(INOUT) :: GR(Ndim,Ndim,N_FL,nw)
     COMPLEX (Kind=Kind(0.d0)), INTENT(INOUT) :: PHASE(nw)
@@ -319,28 +321,27 @@ Contains
     Integer :: nt
     Logical :: pass_done
 
-    If (nw < 1) call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
-    call Group_need(nw)
+    If (.not. Fields_views_valid(lanes, nw, need_rng=nw > 1)) call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
     If (dir == +1) then
        ! Wrap up, upgrade ntau1 with B^{1}(tau1); the vertices in the order 1 .. N_op
        nt = NTAU + 1
-       call Local_flush(GR, Ndim, N_FL, nw, LOCAL_SLICE_ENTER)
+       call Local_flush(lanes, GR, Ndim, N_FL, nw, LOCAL_SLICE_ENTER)
        Call Propagate_slice(GR, Ndim, N_FL, nw, nt, +1)
     else
        ! Upgrade ntau, the vertices in the order N_op .. 1, then wrap down
        nt = NTAU
-       call Local_flush(GR, Ndim, N_FL, nw, LOCAL_SLICE_ENTER)
+       call Local_flush(lanes, GR, Ndim, N_FL, nw, LOCAL_SLICE_ENTER)
     endif
-    call Local_flush(GR, Ndim, N_FL, nw, LOCAL_SLICE_BEGIN)
-    call Wrapgr_pass(GR, nw, nt, 1, Size(Op_V,1), dir, PHASE, .false., .false., pass_done)
+    call Local_flush(lanes, GR, Ndim, N_FL, nw, LOCAL_SLICE_BEGIN)
+    call Wrapgr_pass(lanes, GR, nw, nt, 1, Size(Op_V,1), dir, PHASE, .false., .false., pass_done)
     If (dir == +1) then
-       call Local_flush(GR, Ndim, N_FL, nw, LOCAL_SLICE_END)
+       call Local_flush(lanes, GR, Ndim, N_FL, nw, LOCAL_SLICE_END)
     else
        ! NTAU = 1 ends a sweep (up sweep NTAU = 0..Ltrot-1, down sweep Ltrot..1)
        if (NTAU == 1) then
-          call Local_flush(GR, Ndim, N_FL, nw, LOCAL_SWEEP_END)
+          call Local_flush(lanes, GR, Ndim, N_FL, nw, LOCAL_SWEEP_END)
        else
-          call Local_flush(GR, Ndim, N_FL, nw, LOCAL_SLICE_END)
+          call Local_flush(lanes, GR, Ndim, N_FL, nw, LOCAL_SLICE_END)
        endif
        Call Propagate_slice(GR, Ndim, N_FL, nw, nt, -1)
     endif
@@ -350,7 +351,10 @@ Contains
   !> @brief Run the slot pass or the plain sequential vertex loop, for one walker or a group.
   !> @details The scalar callers position G around partial ranges and global moves. Only they
   !> handle proposals according to S0 and sequential MALA when the slot leaves the pass to ALF.
-  Subroutine Wrapgr_pass(GR, nw, nt, lo, hi, dir, PHASE, Propose_S0, Sequential_MALA, pass_done)
+  Subroutine Wrapgr_pass(lanes, GR, nw, nt, lo, hi, dir, PHASE, Propose_S0, Sequential_MALA, pass_done)
+    Use Random_Wrap, only: Legacy_resume, Legacy_suspend
+    Use field_state_mod, only: field_view_t
+    Type(field_view_t), intent(in) :: lanes(:)
     Integer, intent(in) :: nw, nt, lo, hi, dir
     Complex (Kind=Kind(0.d0)), intent(inout) :: GR(Ndim,Ndim,N_FL,nw), PHASE(nw)
     Logical, intent(in) :: Propose_S0, Sequential_MALA
@@ -361,14 +365,14 @@ Contains
     Logical :: Acc(nw)
     Character (Len=64), parameter :: mode = "Final"
 
-    Call Local_pass(GR, Ndim, N_FL, nw, nt, lo, hi, dir, PHASE, Propose_S0, pass_done)
+    Call Local_pass(lanes, GR, Ndim, N_FL, nw, nt, lo, hi, dir, PHASE, Propose_S0, pass_done)
     If (pass_done .or. Propose_S0 .or. Sequential_MALA) return
     n_first = merge(lo, hi, dir == +1)
     n_last = merge(hi, lo, dir == +1)
     T0_Proposal_ratio = 1.D0
     Do n = n_first, n_last, dir
        Do w = 1, nw
-          HS_Field(w) = Group_field(w, n, nt)
+          HS_Field(w) = lanes(w)%sigma%f(n, nt)
        Enddo
        If (dir == +1) then
           Call Local_wrap(GR, Ndim, N_FL, nw, n, nt, HS_Field, 1, +1, .false.)
@@ -378,27 +382,27 @@ Contains
        ! The proposal of every walker, from its own fields and random numbers. T0_proposal = 1.5 (no Propose_S0):
        ! the proposal is always made, its random number is drawn and not used, as in WRAPGRUP / WRAPGRDO.
        Do w = 1, nw
-          If (nw > 1) Call Group_select(w)
-          HS_New(w)   = nsigma%flip(n, nt)
-          S0_ratio(w) = ham%S0(n, nt, HS_New(w))
+          If (nw > 1) Call Legacy_resume(lanes(w)%rng)
+          HS_New(w)   = lanes(w)%sigma%flip(n, nt)
+          S0_ratio(w) = ham%S0(lanes(w)%sigma, n, nt, HS_New(w))
           T0_draw     = ranf_wrap()
           If (nw > 1) then
              ranf_val(w) = ranf_wrap()
-             Call Group_release(w)
+             Call Legacy_suspend(lanes(w)%rng)
           endif
        Enddo
        If (nw == 1) then
           prev = cmplx(1.d0, 0.d0, kind(0.d0))
-          Call Upgrade2(GR(:,:,:,1), n, nt, PHASE(1), HS_New(1), prev, S0_ratio(1), T0_Proposal_ratio(1), Acc(1), mode, .false.)
+          Call Upgrade2(lanes, GR(:,:,:,1), n, nt, PHASE(1), HS_New(1), prev, S0_ratio(1), T0_Proposal_ratio(1), Acc(1), mode, .false.)
        else
-          Call Upgrade_group(GR, nw, n, nt, PHASE, HS_New, S0_ratio, T0_Proposal_ratio, ranf_val, Acc)
+          Call Upgrade_group(lanes, GR, nw, n, nt, PHASE, HS_New, S0_ratio, T0_Proposal_ratio, ranf_val, Acc)
        endif
        If (dir == +1) then
           Call Local_wrap(GR, Ndim, N_FL, nw, n, nt, HS_Field, 2, +1, .false.)
        else
           ! The spin has changed after the upgrade!
           Do w = 1, nw
-             HS_Field(w) = Group_field(w, n, nt)
+             HS_Field(w) = lanes(w)%sigma%f(n, nt)
           Enddo
           Call Local_wrap(GR, Ndim, N_FL, nw, n, nt, HS_Field, 1, -1, .false.)
        endif
@@ -408,9 +412,10 @@ Contains
 
 
 !--------------------------------------------------------------------    
-  SUBROUTINE WRAPGRDO(GR,NTAU,PHASE,Propose_S0,Nt_sequential_start, Nt_sequential_end, N_Global_tau, &
+  SUBROUTINE WRAPGRDO(lanes, GR,NTAU,PHASE,Propose_S0,Nt_sequential_start, Nt_sequential_end, N_Global_tau, &
              &        Sequential_MALA, Delta_t_MALA_sequential, Max_Force_MALA_sequential, &
              &        N_Global_tau_MALA, Delta_t_MALA_global_tau, Max_Force_MALA_global_tau)
+    Use field_state_mod, only: field_view_t
 !--------------------------------------------------------------------
 !> @author 
 !> ALF-project
@@ -426,6 +431,7 @@ Contains
     ! Given GREEN at time NTAU => GREEN at time NTAU - 1,
     ! Upgrade NTAU  [LTROT:1]
     
+    Type(field_view_t), intent(in) :: lanes(:)
     COMPLEX (Kind=Kind(0.d0)), INTENT(INOUT), allocatable :: GR(:,:,:)
     COMPLEX (Kind=Kind(0.d0)), INTENT(INOUT) :: PHASE
     Integer, INTENT(IN) :: NTAU
@@ -449,16 +455,16 @@ Contains
     phase_st  = cmplx(1.d0,0.d0,kind(0.d0))
     nsigma_st = cmplx(0.d0,0.d0,kind(0.d0))
 
-    call Local_flush(GR, Ndim, N_FL, 1, LOCAL_SLICE_ENTER)
+    call Local_flush(lanes, GR, Ndim, N_FL, 1, LOCAL_SLICE_ENTER)
     m         = Size(OP_V,1)
     If ( N_Global_tau > 0 ) then 
        !Write(6,*) 'Call Ran_up ', m,ntau
-       Call Wrapgr_Random_update(GR,m,ntau, PHASE, N_Global_tau )
+       Call Wrapgr_Random_update(lanes, GR,m,ntau, PHASE, N_Global_tau )
     Endif
 
     If ( N_Global_tau_MALA > 0 ) then
        !Write(6,*) 'Call Ran_up ', m,ntau
-       Call Wrapgr_Langevin_update(GR,m,ntau, PHASE, N_Global_tau_MALA, Delta_t_MALA_global_tau, Max_Force_MALA_global_tau )
+       Call Wrapgr_Langevin_update(lanes, GR,m,ntau, PHASE, N_Global_tau_MALA, Delta_t_MALA_global_tau, Max_Force_MALA_global_tau )
     Endif
 
     !HERE
@@ -467,23 +473,23 @@ Contains
     else
        m1 = 0
     endif
-    Call Wrapgr_PlaceGR(GR,m, m1, ntau)
+    Call Wrapgr_PlaceGR(lanes(1)%sigma, GR,m, m1, ntau)
 
-    call Local_flush(GR, Ndim, N_FL, 1, LOCAL_SLICE_BEGIN)
+    call Local_flush(lanes, GR, Ndim, N_FL, 1, LOCAL_SLICE_BEGIN)
     Phase1(1) = PHASE
-    call Wrapgr_pass(GR, 1, ntau, Nt_sequential_start, Nt_sequential_end, -1, Phase1, Propose_S0, Sequential_MALA, pass_done)
+    call Wrapgr_pass(lanes, GR, 1, ntau, Nt_sequential_start, Nt_sequential_end, -1, Phase1, Propose_S0, Sequential_MALA, pass_done)
     PHASE = Phase1(1)
     Do n =  Nt_sequential_end, Nt_sequential_start, -1
        if (pass_done) exit
        ! A MALA vertex needs the explicit G (explicit_g of the slot: no pending update)
        L_MALA = Sequential_MALA .and. Op_V(n,1)%type == 3
        if (L_MALA) then
-          call Local_flush(GR, Ndim, N_FL, 1, LOCAL_FLUSH_NOW)
-          nsigma_st = nsigma%f(n,ntau)
+          call Local_flush(lanes, GR, Ndim, N_FL, 1, LOCAL_FLUSH_NOW)
+          nsigma_st = lanes(1)%sigma%f(n,ntau)
           phase_st = phase
-          force_old = calculate_force(n,ntau,Gr)
+          force_old = calculate_force(lanes(1)%sigma, n,ntau,Gr)
        endif
-       HS_Field(1) = nsigma%f(n,ntau) 
+       HS_Field(1) = lanes(1)%sigma%f(n,ntau)
        Call Local_wrap(GR, Ndim, N_FL, 1, n, ntau, HS_Field, 2, -1, L_MALA)
        !Write(6,*) 'Upgrade : ', ntau,n 
        nf = 1
@@ -491,19 +497,19 @@ Contains
        T0_Proposal_ratio = 1.D0
        if (L_MALA)  then
           Gr_st = Gr
-          Call ham%Ham_Langevin_HMC_S0_single( force_0_old, n,ntau)
+          Call ham%Ham_Langevin_HMC_S0_single(lanes(1)%sigma,  force_0_old, n,ntau)
           call Control_MALA_sequential(force_old, force_0_old)
           Xmax = abs(dble(force_old))
           if (abs(force_0_old) > Xmax) Xmax = abs(force_0_old)
           delta_t_running_old = Delta_t_MALA_sequential
           if (Xmax > Max_Force_MALA_sequential) delta_t_running_old = Max_Force_MALA_sequential*Delta_t_MALA_sequential/Xmax
-          HS_New =  nsigma%f(n,ntau)  -  ( force_0_old +  &
+          HS_New =  lanes(1)%sigma%f(n,ntau)  -  ( force_0_old +  &
             &  real( Phase*force_old,kind(0.d0)) / Real(Phase,kind(0.d0)) ) * delta_t_running_old + &
             &  sqrt( 2.d0 * delta_t_running_old) * rang_wrap()
        else
-          HS_new            = nsigma%flip(n,ntau)
+          HS_new            = lanes(1)%sigma%flip(n,ntau)
        endif
-       S0_ratio          = ham%S0(n,ntau,HS_new)
+       S0_ratio          = ham%S0(lanes(1)%sigma, n,ntau,HS_new)
        if ( Propose_S0 .and.   Op_V(n,1)%type == 1)   then
            T0_proposal       = 1.d0 - 1.d0/(1.d0+S0_ratio)
            T0_Proposal_ratio = 1.d0/S0_ratio
@@ -512,13 +518,13 @@ Contains
           Prev_Ratiotot = cmplx(1.d0,0.d0,kind(0.d0))
           if (L_MALA) then
              mode = "Intermediate"
-             Call Upgrade2(GR,n,ntau,PHASE,HS_new, Prev_Ratiotot, S0_ratio,T0_Proposal_ratio, Acc, mode )
+             Call Upgrade2(lanes, GR,n,ntau,PHASE,HS_new, Prev_Ratiotot, S0_ratio,T0_Proposal_ratio, Acc, mode )
              phase = Phase * Prev_Ratiotot/sqrt(Prev_Ratiotot*conjg(Prev_Ratiotot))
 
              Call Local_wrap(GR, Ndim, N_FL, 1, n, ntau, HS_Field, 2, +1, .true.)
 
-             Call ham%Ham_Langevin_HMC_S0_single( force_0_new,n,ntau)
-             force_new = calculate_force(n,ntau,GR)
+             Call ham%Ham_Langevin_HMC_S0_single(lanes(1)%sigma,  force_0_new,n,ntau)
+             force_new = calculate_force(lanes(1)%sigma, n,ntau,GR)
              call Control_MALA_sequential(force_new, force_0_new)
              Xmax = abs(dble(force_new))
              if (abs(force_0_new) > Xmax) Xmax = abs(force_0_new)
@@ -538,7 +544,7 @@ Contains
                 Call Local_wrap(GR, Ndim, N_FL, 1, n, ntau, HS_Field, 2, -1, .true.)
              else
                 acc = .false.
-                nsigma%f(n,ntau) = nsigma_st
+                lanes(1)%sigma%f(n,ntau) = nsigma_st
                 Gr = Gr_st
                 phase = phase_st
              endif
@@ -548,7 +554,7 @@ Contains
 
           else
              mode = "Final"
-             Call Upgrade2(GR,n,ntau,PHASE,HS_new, Prev_Ratiotot, S0_ratio,T0_Proposal_ratio, Acc, mode, .false. )
+             Call Upgrade2(lanes, GR,n,ntau,PHASE,HS_new, Prev_Ratiotot, S0_ratio,T0_Proposal_ratio, Acc, mode, .false. )
           endif
        else
           toggle1 = .false.
@@ -557,25 +563,26 @@ Contains
      
        !Call Upgrade(GR,n,ntau,PHASE,Op_V(n,1)%N_non_zero) 
        ! The spin has changed after the upgrade!
-       HS_Field(1) = nsigma%f(n,ntau)
+       HS_Field(1) = lanes(1)%sigma%f(n,ntau)
        Call Local_wrap(GR, Ndim, N_FL, 1, n, ntau, HS_Field, 1, -1, L_MALA)
     enddo
     ! G is the full Green function before the hopping propagation and on return.
     ! NTAU = 1 ends a sweep (up sweep NTAU = 0..Ltrot-1, down sweep Ltrot..1)
     if (NTAU == 1) then
-       call Local_flush(GR, Ndim, N_FL, 1, LOCAL_SWEEP_END)
+       call Local_flush(lanes, GR, Ndim, N_FL, 1, LOCAL_SWEEP_END)
     else
-       call Local_flush(GR, Ndim, N_FL, 1, LOCAL_SLICE_END)
+       call Local_flush(lanes, GR, Ndim, N_FL, 1, LOCAL_SLICE_END)
     endif
     ! G is at m = Nt_sequential_start - 1; the hopping propagation needs m = 0 (KNOWN_ISSUES.md, H5)
-    if (Nt_sequential_end >= Nt_sequential_start) Call Wrapgr_PlaceGR(GR, Nt_sequential_start-1, 0, ntau)
+    if (Nt_sequential_end >= Nt_sequential_start) Call Wrapgr_PlaceGR(lanes(1)%sigma, GR, Nt_sequential_start-1, 0, ntau)
     Call Propagate_slice(GR, Ndim, N_FL, 1, ntau, -1)    ! the hopping through the slot (a walker group of one)
 
   end SUBROUTINE WRAPGRDO
   
 
 !--------------------------------------------------------------------
-  Subroutine  Wrapgr_PlaceGR(GR,m,m1,ntau)
+  Subroutine  Wrapgr_PlaceGR(nsigma, GR,m,m1,ntau)
+    Use Fields_mod, only: Fields
 !--------------------------------------------------------------------
 !> @author 
 !> ALF-project
@@ -595,6 +602,7 @@ Contains
     Implicit none
 
     !Arguments
+    Type(Fields), intent(in) :: nsigma
     COMPLEX (Kind=Kind(0.d0)), Dimension(:,:,:), INTENT(INOUT), allocatable :: GR
     Integer, INTENT(IN) :: m,m1, ntau
 
@@ -625,7 +633,8 @@ Contains
 
 
 !--------------------------------------------------------------------
-  Subroutine  Wrapgr_Random_update( GR,m,ntau, PHASE, N_Global_tau )
+  Subroutine  Wrapgr_Random_update(lanes,  GR,m,ntau, PHASE, N_Global_tau )
+    Use field_state_mod, only: field_view_t
 !--------------------------------------------------------------------
 !> @author 
 !> ALF-project
@@ -656,6 +665,7 @@ Contains
     Implicit none
 
     ! Arguments 
+    Type(field_view_t), intent(in) :: lanes(:)
     COMPLEX (Kind=Kind(0.d0)), Dimension(:,:,:), INTENT(INOUT), allocatable :: GR
     Integer,           INTENT(INOUT) :: m
     Integer,           INTENT(IN)    :: ntau, N_Global_tau 
@@ -676,14 +686,14 @@ Contains
 
     Do ng_c = 1,N_Global_tau
        ! New configuration
-       Call ham%Global_move_tau(T0_Proposal_ratio, S0_ratio,  Flip_list, Flip_length,Flip_value,ntau )
+       Call ham%Global_move_tau(lanes(1)%sigma, T0_Proposal_ratio, S0_ratio,  Flip_list, Flip_length,Flip_value,ntau )
        !Write(6,*)  "Calling global move",  m, Flip_list(1), nsigma(Flip_list(1),ntau),Flip_value(1)
        If ( Wrapgr_tau_move_attempted(T0_Proposal_ratio) )  Then
           ! Order the list
           Call wrapgr_sort(Flip_length,Flip_list,Flip_value)
           If ( Flip_length > 1 ) then
              Do Flip_count = 1, Flip_length-1 
-                Flip_value_st(Flip_count)  = nsigma%f( Flip_list(Flip_count), ntau  )
+                Flip_value_st(Flip_count)  = lanes(1)%sigma%f( Flip_list(Flip_count), ntau  )
              Enddo
           endif
           Prev_Ratiotot = cmplx(1.d0,0.d0,kind(0.d0))
@@ -691,23 +701,23 @@ Contains
           do Flip_count = 1,Flip_length
              n = Flip_list(Flip_count)
              !Write(6,*)  "PlaceGR",  m, n-1,ntau
-             Call Wrapgr_PlaceGR(GR,m, n-1, ntau)
+             Call Wrapgr_PlaceGR(lanes(1)%sigma, GR,m, n-1, ntau)
              !Write(6,*)  "Back from PlaceGR",  m, n-1,ntau
-             If ( Flip_count == 1 .and. Flip_length > 1 ) call Local_flush(GR, Ndim, N_FL, 1, LOCAL_G_SAVE)
-             HS_Field(1) = nsigma%f(n,ntau)
+             If ( Flip_count == 1 .and. Flip_length > 1 ) call Local_flush(lanes, GR, Ndim, N_FL, 1, LOCAL_G_SAVE)
+             HS_Field(1) = lanes(1)%sigma%f(n,ntau)
              Call Local_wrap(GR, Ndim, N_FL, 1, n, ntau, HS_Field, 1, +1, .true.)
              nf = 1
              If (Flip_count <  Flip_length)  then 
                 mode = "Intermediate"
                 HS_new = Flip_value(Flip_count)
-                Call Upgrade2(GR,n,ntau,PHASE, HS_new , &
+                Call Upgrade2(lanes, GR,n,ntau,PHASE, HS_new , &
                      &        Prev_Ratiotot, S0_ratio, T0_Proposal_ratio, Acc, mode ) 
                 Call Local_wrap(GR, Ndim, N_FL, 1, n, ntau, HS_Field, 2, +1, .true.)
              else
                 !Write(6,*)  "Call Up mode final", n,ntau
                 mode = "Final"
                 HS_new = Flip_value(Flip_count)
-                Call Upgrade2(GR,n,ntau,PHASE,HS_new, &
+                Call Upgrade2(lanes, GR,n,ntau,PHASE,HS_new, &
                      &        Prev_Ratiotot, S0_ratio, T0_Proposal_ratio, Acc, mode ) 
                 !Write(6,*)  "Back from up mode final", n,ntau
                 !Write(6,*)  "Acceptance", Acc
@@ -718,9 +728,9 @@ Contains
           If ( .not. Acc .and. Flip_length > 1 ) then
              m = Flip_list(1) - 1
              Do Flip_count = 1, Flip_length-1 
-                nsigma%f( Flip_list(Flip_count), ntau  ) = Flip_value_st(Flip_count)
+                lanes(1)%sigma%f( Flip_list(Flip_count), ntau  ) = Flip_value_st(Flip_count)
              Enddo
-             call Local_flush(GR, Ndim, N_FL, 1, LOCAL_G_RESTORE)   ! G back, after the fields (a device variant syncs them with G)
+             call Local_flush(lanes, GR, Ndim, N_FL, 1, LOCAL_G_RESTORE)   ! G back, after the fields (a device variant syncs them with G)
           Endif
           !If (Acc) Call Hamiltonian_Print(Ntau)
        endif
@@ -733,7 +743,8 @@ Contains
 
 
 !--------------------------------------------------------------------
-  Subroutine  Wrapgr_Langevin_update( GR,m,ntau, PHASE, N_Global_tau_MALA, Delta_t_MALA_global_tau, Max_Force )
+  Subroutine  Wrapgr_Langevin_update(lanes,  GR,m,ntau, PHASE, N_Global_tau_MALA, Delta_t_MALA_global_tau, Max_Force )
+    Use field_state_mod, only: field_view_t
 !--------------------------------------------------------------------
 !> @author
 !> ALF-project
@@ -764,6 +775,7 @@ Contains
     Implicit none
 
     ! Arguments
+    Type(field_view_t), intent(in) :: lanes(:)
     COMPLEX (Kind=Kind(0.d0)), Dimension(:,:,:), INTENT(INOUT), allocatable :: GR
     Integer,           INTENT(INOUT) :: m
     Integer,           INTENT(IN)    :: ntau, N_Global_tau_MALA
@@ -791,12 +803,12 @@ Contains
     Do ng_c = 1,N_Global_tau_MALA
        Phase_st = Phase
        ! New configuration
-       Call ham%Global_MALA_move_tau(Flip_list, Flip_length,ntau )
+       Call ham%Global_MALA_move_tau(lanes(1)%sigma, Flip_list, Flip_length,ntau )
        !Write(6,*)  "Calling global move",  m, Flip_list(1), nsigma(Flip_list(1),ntau)
        ! Order the list
        Call wrapgr_sort(Flip_length,Flip_list)
        Do Flip_count = 1, Flip_length
-          Flip_value_st(Flip_count)  = nsigma%f( Flip_list(Flip_count), ntau  )
+          Flip_value_st(Flip_count)  = lanes(1)%sigma%f( Flip_list(Flip_count), ntau  )
        Enddo
        !Write(6,*) "-----", Flip_length
        !Calculate forces with current nsigma
@@ -804,11 +816,11 @@ Contains
        do Flip_count = 1,Flip_length
           n = Flip_list(Flip_count)
           !Write(6,*)  "PlaceGR",  m, n-1,ntau
-          Call Wrapgr_PlaceGR(GR,m, n, ntau)
+          Call Wrapgr_PlaceGR(lanes(1)%sigma, GR,m, n, ntau)
           !Write(6,*)  "Back from PlaceGR",  m, n-1,ntau
           If ( Flip_count == 1 ) GR_st = Gr
-          forces_old(Flip_count)   = calculate_force(n,ntau,GR)
-          call ham%Ham_Langevin_HMC_S0_single (force_0,n,ntau)
+          forces_old(Flip_count)   = calculate_force(lanes(1)%sigma, n,ntau,GR)
+          call ham%Ham_Langevin_HMC_S0_single (lanes(1)%sigma, force_0,n,ntau)
           forces_0_old(Flip_count) = force_0
           X = abs(dble(forces_old(Flip_count)))
           if (X > Xmax) Xmax = X
@@ -823,7 +835,7 @@ Contains
 
        do Flip_count = 1,Flip_length
           n = Flip_list(Flip_count)
-          flip_value(Flip_count) = nsigma%f(n,ntau) - ( forces_0_old(flip_count) +  &
+          flip_value(Flip_count) = lanes(1)%sigma%f(n,ntau) - ( forces_0_old(flip_count) +  &
             &  real( Phase*forces_old(flip_count),kind(0.d0)) / Real(Phase,kind(0.d0)) ) * delta_t_running_old + &
             &  sqrt( 2.d0 * delta_t_running_old) * rang_wrap()
        enddo
@@ -834,15 +846,15 @@ Contains
        do Flip_count = 1,Flip_length
           n = Flip_list(Flip_count)
           !Write(6,*)  "PlaceGR",  m, n-1,ntau
-          Call Wrapgr_PlaceGR(GR,m, n-1, ntau)
+          Call Wrapgr_PlaceGR(lanes(1)%sigma, GR,m, n-1, ntau)
           !Write(6,*)  "Back from PlaceGR",  m, n-1,ntau
-          HS_Field(1) = nsigma%f(n,ntau)
+          HS_Field(1) = lanes(1)%sigma%f(n,ntau)
           Call Local_wrap(GR, Ndim, N_FL, 1, n, ntau, HS_Field, 1, +1, .true.)
           nf = 1
           mode = "Intermediate"
           HS_new = Flip_value(Flip_count)
-          S0_ratio = S0_ratio * ham%S0(n,ntau,hs_new)
-          Call Upgrade2(GR,n,ntau,PHASE, HS_new , &
+          S0_ratio = S0_ratio * ham%S0(lanes(1)%sigma, n,ntau,hs_new)
+          Call Upgrade2(lanes, GR,n,ntau,PHASE, HS_new , &
                 &        Prev_Ratiotot, S0_ratio, T0_Proposal_ratio, Acc, mode )
           Call Local_wrap(GR, Ndim, N_FL, 1, n, ntau, HS_Field, 2, +1, .true.)
            m = n
@@ -854,10 +866,10 @@ Contains
        do Flip_count = 1, Flip_length
           n = Flip_list(Flip_count)
           !Write(6,*)  "PlaceGR",  m, n-1,ntau
-          Call Wrapgr_PlaceGR(GR,m, n, ntau)
+          Call Wrapgr_PlaceGR(lanes(1)%sigma, GR,m, n, ntau)
           !Write(6,*)  "Back from PlaceGR",  m, n-1,ntau
-          forces_new(Flip_count)   = calculate_force(n,ntau,GR)
-          call ham%Ham_Langevin_HMC_S0_single (force_0,n,ntau)
+          forces_new(Flip_count)   = calculate_force(lanes(1)%sigma, n,ntau,GR)
+          call ham%Ham_Langevin_HMC_S0_single (lanes(1)%sigma, force_0,n,ntau)
           forces_0_new(Flip_count) = force_0
           X = abs(dble(forces_new(Flip_count)))
           if (X > Xmax) Xmax = X
@@ -892,7 +904,7 @@ Contains
           phase = phase_st
           m = Flip_list(1)
           Do Flip_count = 1, Flip_length
-             nsigma%f( Flip_list(Flip_count), ntau  ) = Flip_value_st(Flip_count)
+             lanes(1)%sigma%f( Flip_list(Flip_count), ntau  ) = Flip_value_st(Flip_count)
           Enddo
        endif
 

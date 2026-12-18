@@ -29,7 +29,7 @@ Program Testop_PHASE
         Op(nf ,nt)%alpha = cmplx(dble(nf), dble(nt), kind(0.D0))
         Call Op_Set(Op(nf,nt))
         nsigma%f(nf, nt) = real((2*Mod(nf, 2) - 1)*(1 + Mod(nf+nt, 2)),kind(0.d0))
-        nsigma%t(nf    ) = nf 
+        nsigma%local_type(nf    ) = nf
      enddo
   enddo
   Phasenew = 1.D0

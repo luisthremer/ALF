@@ -10,10 +10,11 @@
 ! explicit update, then the restore, must give back the saved G and (with the fields reset by the caller) the old fields on
 ! the device.
 Program Test_slot_local_update_device
+  Use field_state_mod, only: field_view_t
 #ifdef MPI
   Use mpi
 #endif
-  Use Hamiltonian_main, only: Clear_Ham_state, Ltrot, Ndim, N_FL, nsigma
+  Use Hamiltonian_main, only: Clear_Ham_state, Ltrot, Ndim, N_FL
 #ifdef MPI
   Use Hamiltonian_main, only: Set_Group_Comm
 #endif
@@ -36,7 +37,7 @@ Program Test_slot_local_update_device
   Implicit none
   Integer, parameter :: MAX_PROP = 8192
   Real (Kind=Kind(0.d0)), parameter :: TOL = 1.d-10, PROPOSE_PROB = 0.8d0
-  Type (qmc_walker_t) :: walker
+  Type (qmc_walker_t), target :: walker
   Character (len=64) :: mode, scheme
   Integer :: n_fail, N_op, dir, np_r, np_c, k_seed, M_ops, nslices
   Integer, allocatable :: rng_state(:)
@@ -65,13 +66,13 @@ Program Test_slot_local_update_device
   If (.not. gpu_active) Call fail('GPU path inactive')
   If (.not. Local_update_on_device()) Call fail('the chosen variant is not a device variant')
   scheme = Accel_get_str('Sequential_scheme')
-  M_ops = size(nsigma%f, 1)
-  nslices = size(nsigma%f, 2)
+  M_ops = size(walker%sigma%f, 1)
+  nslices = size(walker%sigma%f, 2)
 
   allocate(G0(Ndim,Ndim,N_FL), Gr(Ndim,Ndim,N_FL), Gc(Ndim,Ndim,N_FL))
   Call random_G(G0)
   phase0 = cmplx(cos(0.3d0), sin(0.3d0), kind(0.d0))
-  f_save = nsigma%f
+  f_save = walker%sigma%f
   Call Get_seed_Len(k_seed)
   allocate(rng_state(k_seed))
   Call Ranset([4711])
@@ -79,12 +80,12 @@ Program Test_slot_local_update_device
 
   ! reference: the host variant
   Call Local_update_pick('standard_host')
-  nsigma%f = f_save
+  walker%sigma%f = f_save
   Call random_seed(put=rng_state)
   Gr = G0; phase_r = phase0
   Call slot_run(Gr, phase_r, dir, tog_r, np_r, .false.)
   next_r = ranf_wrap()
-  f_ref = nsigma%f
+  f_ref = walker%sigma%f
 
   ! candidate and its control row
   Call candidate(.false.)
@@ -117,19 +118,19 @@ contains
     Logical, intent(in) :: control
     Logical :: ok
     Call Local_update_pick(trim(scheme))
-    nsigma%f = f_save
-    nsigma_d = nsigma%f
+    walker%sigma%f = f_save
+    nsigma_d = walker%sigma%f
     Call Sync_to_device('test input', size(nsigma_d), nsigma_d)
     Call random_seed(put=rng_state)
     Gc = G0; phase_c = phase0
     Call gpu_g_host_wrote()                                    ! Gc was written on the host: the device copy is stale
-    Call Local_flush(Gc, Ndim, N_FL, 1, LOCAL_SLICE_ENTER)     ! G becomes device-resident, Gc its host mirror
+    Call Local_flush([field_view_t(walker%sigma)], Gc, Ndim, N_FL, 1, LOCAL_SLICE_ENTER)     ! G becomes device-resident, Gc its host mirror
     Call slot_run(Gc, phase_c, dir, tog_c, np_c, control)
     next_c = ranf_wrap()
     Call gpu_g_host(Gc)
     gerr = maxval(abs(Gc - Gr)) / maxval(abs(Gr))
     ok = np_c == np_r .and. next_c == next_r .and. gerr <= TOL .and. abs(phase_c - phase_r) <= TOL
-    If (ok) ok = all(tog_c(1:np_c) .eqv. tog_r(1:np_r)) .and. all(nsigma%f == f_ref)
+    If (ok) ok = all(tog_c(1:np_c) .eqv. tog_r(1:np_r)) .and. all(walker%sigma%f == f_ref)
     Write(*,'(A,A,1X,A,A,I6,A,I6,A,ES10.3,A,ES10.3)') ' ', trim(scheme), trim(mode), merge(' CONTROL', '        ', control), &
          & np_c, ' proposals ', count(tog_c(1:np_c)), ' accepted, G err ', gerr, ' dPhase ', abs(phase_c - phase_r)
     Flush(output_unit)
@@ -139,7 +140,7 @@ contains
        If (.not. ok) Call fail('device variant differs from the host variant')
        ! the device copy of the fields follows the accepted flips (no stale nsigma_d)
        Call Sync_to_host('test output', size(nsigma_d), nsigma_d)     ! (on GPU=host the same memory: nothing to see)
-       If (any(nsigma_d /= nsigma%f)) Call fail('nsigma_d differs from the host field')
+       If (any(nsigma_d /= walker%sigma%f)) Call fail('nsigma_d differs from the host field')
     Endif
   end Subroutine candidate
 
@@ -159,22 +160,22 @@ contains
     Do it = 1, nslices
        nt = it
        If (dir < 0) nt = nslices + 1 - it
-       Call Local_flush(G, Ndim, N_FL, 1, LOCAL_SLICE_BEGIN)
+       Call Local_flush([field_view_t(walker%sigma)], G, Ndim, N_FL, 1, LOCAL_SLICE_BEGIN)
        Do i = 1, M_ops
           n = i
           If (dir < 0) n = M_ops + 1 - i
           d1 = dir
           If (control .and. it == 1 .and. i == 1) d1 = -dir
-          hs(1) = nsigma%f(n, nt)
+          hs(1) = walker%sigma%f(n, nt)
           If (dir > 0) then
              Call Local_wrap(G, Ndim, N_FL, 1, n, nt, hs, 1, d1, .false.)
           else
              Call Local_wrap(G, Ndim, N_FL, 1, n, nt, hs, 2, -1, .false.)
           endif
           If (ranf_wrap() < PROPOSE_PROB) then
-             hs_new = nsigma%flip(n, nt)
+             hs_new = walker%sigma%flip(n, nt)
              prev = cmplx(1.d0, 0.d0, kind(0.d0))
-             Call Upgrade2(G, n, nt, phase, hs_new, prev, 1.d0, 1.d0, acc, m, .false.)
+             Call Upgrade2([field_view_t(walker%sigma)], G, n, nt, phase, hs_new, prev, 1.d0, 1.d0, acc, m, .false.)
              nprop = nprop + 1
              If (nprop > MAX_PROP) Call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
              tog(nprop) = acc
@@ -182,11 +183,11 @@ contains
           If (dir > 0) then
              Call Local_wrap(G, Ndim, N_FL, 1, n, nt, hs, 2, +1, .false.)
           else
-             hs(1) = nsigma%f(n, nt)      ! the field after the update
+             hs(1) = walker%sigma%f(n, nt)      ! the field after the update
              Call Local_wrap(G, Ndim, N_FL, 1, n, nt, hs, 1, d1, .false.)
           endif
        Enddo
-       Call Local_flush(G, Ndim, N_FL, 1, LOCAL_SLICE_END)
+       Call Local_flush([field_view_t(walker%sigma)], G, Ndim, N_FL, 1, LOCAL_SLICE_END)
     Enddo
   end Subroutine slot_run
 
@@ -201,28 +202,28 @@ contains
     m = "Intermediate"
     nt = 2
     Call Local_update_pick(trim(scheme))
-    nsigma%f = f_save
-    nsigma_d = nsigma%f
+    walker%sigma%f = f_save
+    nsigma_d = walker%sigma%f
     Call Sync_to_device('test input', size(nsigma_d), nsigma_d)
     Gc = G0
     Call gpu_g_host_wrote()
-    Call Local_flush(Gc, Ndim, N_FL, 1, LOCAL_SLICE_ENTER)
-    Call Local_flush(Gc, Ndim, N_FL, 1, LOCAL_G_SAVE)
-    hs(1) = nsigma%f(1, nt)
+    Call Local_flush([field_view_t(walker%sigma)], Gc, Ndim, N_FL, 1, LOCAL_SLICE_ENTER)
+    Call Local_flush([field_view_t(walker%sigma)], Gc, Ndim, N_FL, 1, LOCAL_G_SAVE)
+    hs(1) = walker%sigma%f(1, nt)
     Call Local_wrap(Gc, Ndim, N_FL, 1, 1, nt, hs, 1, +1, .true.)
-    hs_new = nsigma%flip(1, nt)
+    hs_new = walker%sigma%flip(1, nt)
     prev = cmplx(1.d0, 0.d0, kind(0.d0)); ph = phase0
-    Call Upgrade2(Gc, 1, nt, ph, hs_new, prev, 1.d0, 1.d0, acc, m, .true.)
+    Call Upgrade2([field_view_t(walker%sigma)], Gc, 1, nt, ph, hs_new, prev, 1.d0, 1.d0, acc, m, .true.)
     Call Local_wrap(Gc, Ndim, N_FL, 1, 1, nt, hs, 2, +1, .true.)
     If (.not. acc) Call fail('save/restore: the intermediate update was not accepted')
     allocate(Gs(Ndim,Ndim,N_FL))
     Call Sync_to_host('test output', size(G_d), G_d)           ! read G_d directly: G stays device-resident for the restore
     Gs = G_d
     If (maxval(abs(Gs - G0)) / maxval(abs(G0)) < 1.d-3) Call fail('save/restore: the explicit update did not change G')
-    nsigma%f = f_save                                           ! the caller resets the fields ...
-    Call Local_flush(Gc, Ndim, N_FL, 1, LOCAL_G_RESTORE)       ! ... and the restore puts G and the device fields back
+    walker%sigma%f = f_save                                           ! the caller resets the fields ...
+    Call Local_flush([field_view_t(walker%sigma)], Gc, Ndim, N_FL, 1, LOCAL_G_RESTORE)       ! ... and the restore puts G and the device fields back
     Call Sync_to_host('test output', size(nsigma_d), nsigma_d)
-    If (any(nsigma_d /= nsigma%f)) Call fail('save/restore: nsigma_d differs from the host field')
+    If (any(nsigma_d /= walker%sigma%f)) Call fail('save/restore: nsigma_d differs from the host field')
     Call Sync_to_host('test output', size(G_d), G_d)
     gerr = maxval(abs(G_d - G0)) / maxval(abs(G0))
     Write(*,'(A,ES10.3)') ' save / restore: G_d after the restore vs the saved G ', gerr
@@ -291,8 +292,8 @@ contains
     Call set_NBin(1)
     Call set_Ltau(1)
     Call Setup_model(N_op)
-    Call Setup_fields(N_op)
-    Call Setup_update_schemes(N_op, 'info')
+    Call Setup_fields(walker%sigma, N_op)
+    Call Setup_update_schemes(walker%sigma, N_op, 'info')
   end Subroutine setup_model_for_run
 
 end Program Test_slot_local_update_device

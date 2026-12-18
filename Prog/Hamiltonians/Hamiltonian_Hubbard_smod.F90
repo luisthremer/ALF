@@ -67,7 +67,7 @@
 !> \verbatim Type (WaveFunction), dimension(:),   allocatable
 !> Right trial wave function.   For both wave functions the index runs over the flavor index. \endverbatim
 !>
-!> @param [public]  nsigma
+!> @param [in] nsigma (explicit argument, inout for proposals)
 !> \verbatim Type(Fields)
 !> Contains all auxiliary fields in the variable f(:,:). The first index runs through the operator
 !> sequence. The second through the time slices.   \endverbatim
@@ -698,12 +698,16 @@
 !>  Time slice
 !> \endverbatim
 !-------------------------------------------------------------------
-        subroutine Obser(GR,Phase,Ntau, Mc_step_weight)
+        subroutine Obser(nsigma, dest_scal, dest_local, dest_eq, GR,Phase,Ntau, Mc_step_weight)
 
           Use Predefined_Obs
 
           Implicit none
 
+          Type(Fields), intent(in) :: nsigma
+          Type(Obser_Vec), allocatable, intent(inout) :: dest_scal(:)
+          Type(Obser_Latt_Local), allocatable, intent(inout) :: dest_local(:)
+          Type(Obser_Latt), allocatable, intent(inout) :: dest_eq(:)
           Complex (Kind=Kind(0.d0)), INTENT(IN) :: GR(Ndim,Ndim,N_FL)
           Complex (Kind=Kind(0.d0)), Intent(IN) :: PHASE
           Integer, INTENT(IN)          :: Ntau
@@ -726,16 +730,16 @@
           ! GRC(i,j,nf) = < c^{dagger}_{i,nf } c_{j,nf } >
 
           ! Compute scalar observables.
-          Do I = 1,Size(Obs_scal,1)
-             Obs_scal(I)%N         =  Obs_scal(I)%N + 1
-             Obs_scal(I)%Ave_sign  =  Obs_scal(I)%Ave_sign + Real(ZS,kind(0.d0))
+          Do I = 1,Size(dest_scal,1)
+             dest_scal(I)%N         =  dest_scal(I)%N + 1
+             dest_scal(I)%Ave_sign  =  dest_scal(I)%Ave_sign + Real(ZS,kind(0.d0))
           Enddo
 
 
           Zkin = cmplx(0.d0, 0.d0, kind(0.D0))
           Call Predefined_Hoppings_Compute_Kin(Hopping_Matrix,List,Invlist, Latt, Latt_unit, GRC, ZKin)
           Zkin = Zkin* dble(N_SUN)
-          Obs_scal(1)%Obs_vec(1)  =    Obs_scal(1)%Obs_vec(1) + Zkin *ZP* ZS
+          dest_scal(1)%Obs_vec(1)  =    dest_scal(1)%Obs_vec(1) + Zkin *ZP* ZS
 
 
           dec = 1
@@ -748,33 +752,33 @@
              enddo
           Endif
           ZPot = Predefined_Obs_onsite_pair(GRC, 1, dec, Latt, Latt_unit, Invlist, w)
-          Obs_scal(2)%Obs_vec(1)=  Obs_scal(2)%Obs_vec(1) + Zpot * ZP*ZS
+          dest_scal(2)%Obs_vec(1)=  dest_scal(2)%Obs_vec(1) + Zpot * ZP*ZS
 
 
           Zrho = Predefined_Obs_density(GRC)
           Zrho = Zrho* dble(N_SUN)
-          Obs_scal(3)%Obs_vec(1)  =    Obs_scal(3)%Obs_vec(1) + Zrho * ZP*ZS
+          dest_scal(3)%Obs_vec(1)  =    dest_scal(3)%Obs_vec(1) + Zrho * ZP*ZS
 
-          Obs_scal(4)%Obs_vec(1)  =    Obs_scal(4)%Obs_vec(1) + (Zkin + Zpot)*ZP*ZS
+          dest_scal(4)%Obs_vec(1)  =    dest_scal(4)%Obs_vec(1) + (Zkin + Zpot)*ZP*ZS
 
           If (abs(ham_h0) >= Eps_small ) then
             ! Compute local observables.
-            Do I = 1,Size(Obs_local,1)
-               Obs_local(I)%N         =  Obs_local(I)%N + 1
-               Obs_local(I)%Ave_sign  =  Obs_local(I)%Ave_sign + Real(ZS,kind(0.d0))
+            Do I = 1,Size(dest_local,1)
+               dest_local(I)%N         =  dest_local(I)%N + 1
+               dest_local(I)%Ave_sign  =  dest_local(I)%Ave_sign + Real(ZS,kind(0.d0))
             Enddo
-            Call Predefined_Obs_local_diff(Latt, Latt_unit, Invlist, GRC, 1, dec, ZS, ZP, Obs_Local(1))
+            Call Predefined_Obs_local_diff(Latt, Latt_unit, Invlist, GRC, 1, dec, ZS, ZP, dest_local(1))
           endif
 
           ! Standard two-point correlations
           If ( N_FL == 2  ) then
-             Call Predefined_Obs_eq_Green_measure  ( Latt, Latt_unit, List,  GR, GRC, N_SUN, ZS, ZP, Obs_eq(1) )
-             Call Predefined_Obs_eq_SpinMz_measure ( Latt, Latt_unit, List,  GR, GRC, N_SUN, ZS, ZP, Obs_eq(2),Obs_eq(3),Obs_eq(4) )
-             Call Predefined_Obs_eq_Den_measure    ( Latt, Latt_unit, List,  GR, GRC, N_SUN, ZS, ZP, Obs_eq(5) )
+             Call Predefined_Obs_eq_Green_measure  ( Latt, Latt_unit, List,  GR, GRC, N_SUN, ZS, ZP, dest_eq(1) )
+             Call Predefined_Obs_eq_SpinMz_measure ( Latt, Latt_unit, List,  GR, GRC, N_SUN, ZS, ZP, dest_eq(2),dest_eq(3),dest_eq(4) )
+             Call Predefined_Obs_eq_Den_measure    ( Latt, Latt_unit, List,  GR, GRC, N_SUN, ZS, ZP, dest_eq(5) )
           else
-             Call Predefined_Obs_eq_Green_measure  ( Latt, Latt_unit, List,  GR, GRC, N_SUN, ZS, ZP, Obs_eq(1) )
-             Call Predefined_Obs_eq_SpinSUN_measure( Latt, Latt_unit, List,  GR, GRC, N_SUN, ZS, ZP, Obs_eq(2) )
-             Call Predefined_Obs_eq_Den_measure    ( Latt, Latt_unit, List,  GR, GRC, N_SUN, ZS, ZP, Obs_eq(3) )
+             Call Predefined_Obs_eq_Green_measure  ( Latt, Latt_unit, List,  GR, GRC, N_SUN, ZS, ZP, dest_eq(1) )
+             Call Predefined_Obs_eq_SpinSUN_measure( Latt, Latt_unit, List,  GR, GRC, N_SUN, ZS, ZP, dest_eq(2) )
+             Call Predefined_Obs_eq_Den_measure    ( Latt, Latt_unit, List,  GR, GRC, N_SUN, ZS, ZP, dest_eq(3) )
           endif
 
           deallocate(GRC)
@@ -803,12 +807,14 @@
 !>  Phase
 !> \endverbatim
 !-------------------------------------------------------------------
-        Subroutine ObserT(NT,  GT0,G0T,G00,GTT, PHASE,  Mc_step_weight)
+        Subroutine ObserT(nsigma, dest_tau, NT,  GT0,G0T,G00,GTT, PHASE,  Mc_step_weight)
 
           Use Predefined_Obs
 
           Implicit none
 
+          Type(Fields), intent(in) :: nsigma
+          Type(Obser_Latt), allocatable, intent(inout) :: dest_tau(:)
           Integer         , INTENT(IN) :: NT
           Complex (Kind=Kind(0.d0)), INTENT(IN) :: GT0(Ndim,Ndim,N_FL),G0T(Ndim,Ndim,N_FL),G00(Ndim,Ndim,N_FL),GTT(Ndim,Ndim,N_FL)
           Complex (Kind=Kind(0.d0)), INTENT(IN) :: Phase
@@ -824,14 +830,14 @@
           ! Standard two-point correlations
 
           If ( N_FL == 2 ) then
-             Call Predefined_Obs_tau_Green_measure  ( Latt, Latt_unit, List, NT, GT0,G0T,G00,GTT,  N_SUN, ZS, ZP, Obs_tau(1) )
-             Call Predefined_Obs_tau_SpinMz_measure ( Latt, Latt_unit, List, NT, GT0,G0T,G00,GTT,  N_SUN, ZS, ZP, Obs_tau(2),&
-                  &                                   Obs_tau(3), Obs_tau(4) )
-             Call Predefined_Obs_tau_Den_measure    ( Latt, Latt_unit, List, NT, GT0,G0T,G00,GTT,  N_SUN, ZS, ZP, Obs_tau(5) )
+             Call Predefined_Obs_tau_Green_measure  ( Latt, Latt_unit, List, NT, GT0,G0T,G00,GTT,  N_SUN, ZS, ZP, dest_tau(1) )
+             Call Predefined_Obs_tau_SpinMz_measure ( Latt, Latt_unit, List, NT, GT0,G0T,G00,GTT,  N_SUN, ZS, ZP, dest_tau(2),&
+                  &                                   dest_tau(3), dest_tau(4) )
+             Call Predefined_Obs_tau_Den_measure    ( Latt, Latt_unit, List, NT, GT0,G0T,G00,GTT,  N_SUN, ZS, ZP, dest_tau(5) )
           Else
-             Call Predefined_Obs_tau_Green_measure  ( Latt, Latt_unit, List, NT, GT0,G0T,G00,GTT,  N_SUN, ZS, ZP, Obs_tau(1) )
-             Call Predefined_Obs_tau_SpinSUN_measure( Latt, Latt_unit, List, NT, GT0,G0T,G00,GTT,  N_SUN, ZS, ZP, Obs_tau(2) )
-             Call Predefined_Obs_tau_Den_measure    ( Latt, Latt_unit, List, NT, GT0,G0T,G00,GTT,  N_SUN, ZS, ZP, Obs_tau(3) )
+             Call Predefined_Obs_tau_Green_measure  ( Latt, Latt_unit, List, NT, GT0,G0T,G00,GTT,  N_SUN, ZS, ZP, dest_tau(1) )
+             Call Predefined_Obs_tau_SpinSUN_measure( Latt, Latt_unit, List, NT, GT0,G0T,G00,GTT,  N_SUN, ZS, ZP, dest_tau(2) )
+             Call Predefined_Obs_tau_Den_measure    ( Latt, Latt_unit, List, NT, GT0,G0T,G00,GTT,  N_SUN, ZS, ZP, dest_tau(3) )
           endif
 
         end Subroutine OBSERT
@@ -847,9 +853,10 @@
 !> a spin flip of Operator n on time slice nt
 !> @details
 !--------------------------------------------------------------------
-      Real (Kind=Kind(0.d0)) function S0(n,nt,Hs_new)
+      Real (Kind=Kind(0.d0)) function S0(nsigma, n,nt,Hs_new)
         Implicit none
         !> Operator index
+        Type(Fields), intent(in) :: nsigma
         Integer, Intent(IN) :: n
         !> Time slice
         Integer, Intent(IN) :: nt
@@ -873,10 +880,11 @@
 !>   Forces_0  = \partial S_0 / \partial s  are calculated and returned to  main program.
 !> 
 !-------------------------------------------------------------------
-        Subroutine Ham_Langevin_HMC_S0(Forces_0)
+        Subroutine Ham_Langevin_HMC_S0(nsigma, Forces_0)
 
           Implicit none
 
+          Type(Fields), intent(in) :: nsigma
           Real (Kind=Kind(0.d0)), Intent(inout), allocatable :: Forces_0(:,:)
           !Local
           Integer :: N, N_op,nt
@@ -903,10 +911,11 @@
 !>   Force_0  = \partial S_0 / \partial s(n,nt)  for a single field.
 !>   Has to be consistent with Ham_Langevin_HMC_S0.
 !-------------------------------------------------------------------
-        Subroutine Ham_Langevin_HMC_S0_single(Force_0,n,nt)
+        Subroutine Ham_Langevin_HMC_S0_single(nsigma, Force_0,n,nt)
 
           Implicit none
 
+          Type(Fields), intent(in) :: nsigma
           Real (Kind=Kind(0.d0)), Intent(out) :: Force_0
           Integer, Intent(in)                 :: n, nt
 
@@ -930,12 +939,13 @@
 !>  Old configuration. The new configuration is stored in nsigma.
 !> \endverbatim
 !-------------------------------------------------------------------
-        Real (Kind=kind(0.d0)) Function Get_Delta_S0_global(Nsigma_old)
+        Real (Kind=kind(0.d0)) Function Get_Delta_S0_global(nsigma, Nsigma_old)
 
         !  This function computes the ratio:  e^{-S0(nsigma)}/e^{-S0(nsigma_old)}
         Implicit none
 
         ! Arguments
+          Type(Fields), intent(in) :: nsigma
         Type (Fields),  INTENT(IN) :: nsigma_old
         real(kind=kind(0.0d0))     :: S0_old, S0_new
         integer                    :: f, t, nfield, ntau
@@ -994,10 +1004,11 @@
    !>  Note that Ndim = size(Op_V,1)
    !> \endverbatim
    !--------------------------------------------------------------------
-   Subroutine Global_move_tau(T0_Proposal_ratio, S0_ratio, &
+   Subroutine Global_move_tau(nsigma, T0_Proposal_ratio, S0_ratio, &
          &                     Flip_list, Flip_length,Flip_value,ntau)
 
       Implicit none
+     Type(Fields), intent(in) :: nsigma
       Real (Kind = Kind(0.d0)),   INTENT(OUT) :: T0_Proposal_ratio,  S0_ratio
       Integer                   , INTENT(OUT) :: Flip_list(:)
       Complex (Kind = Kind(0.d0)),INTENT(OUT) :: Flip_value(:)
@@ -1008,7 +1019,7 @@
       Flip_list(1) = nranf(Size(Op_V,1))
       Flip_value(1) = nsigma%flip(Flip_list(1),ntau)
       T0_Proposal_ratio = 1.d0
-      S0_ratio = S0(Flip_list(1),ntau,Flip_value(1))
+      S0_ratio = S0(nsigma, Flip_list(1),ntau,Flip_value(1))
       
       
    end Subroutine Global_move_tau
@@ -1056,9 +1067,10 @@
 !> \verbatim
 !>  Size of cluster that will be flipped.
 !> \endverbatim
-   Subroutine Global_move(T0_Proposal_ratio, nsigma_old, size_clust)
+   Subroutine Global_move(nsigma, T0_Proposal_ratio, nsigma_old, size_clust)
 
       Implicit none
+     Type(Fields), intent(inout) :: nsigma
       Real (Kind=Kind(0.d0)), intent(out) :: T0_Proposal_ratio, size_clust
       Type (Fields),  Intent(IN)  :: nsigma_old
 
@@ -1103,9 +1115,10 @@
 !>  Note that Ndim = size(Op_V,1)
 !> \endverbatim
 !--------------------------------------------------------------------
-      Subroutine Global_MALA_move(Flip_list)
+      Subroutine Global_MALA_move(nsigma, Flip_list)
 
          Implicit none
+        Type(Fields), intent(in) :: nsigma
          Integer                   , INTENT(OUT) :: Flip_list(:,:)
 
          Logical, save              :: first_call=.True.

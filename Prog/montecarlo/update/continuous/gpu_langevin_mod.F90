@@ -35,7 +35,7 @@
 Module gpu_langevin_mod
 
   Use iso_fortran_env, only: int64
-  Use Hamiltonian_main, only: ham, Ndim, N_FL, N_FL_eff, N_SUN, Calc_Fl_map, Ltrot, Op_V, nsigma, &
+  Use Hamiltonian_main, only: ham, Ndim, N_FL, N_FL_eff, N_SUN, Calc_Fl_map, Ltrot, Op_V, &
        &                      reconstruction_needed
   Use Operator_mod, only: Op_phase
   Use Control, only: Control_PrecisionP
@@ -418,9 +418,11 @@ Contains
 !> Langevin_HMC_Forces on the device.  On input G (host GR or G_d) on slice 0 and the device storage full of left propagations.
 !> On output the forces in Forces(:,:), Phase updated at the stabilisation points, the equal-time observables measured
 !> (Calc_Obser_eq) with weight Delta_t_running; G_d on slice Ltrot (as the CPU routine leaves GR).
-  Subroutine gpu_lang_forces(Forces, Phase, GR, GR_Tilde, Test, udvr, udvl, Stab_nt, udvst, LOBS_ST, LOBS_EN, &
+  Subroutine gpu_lang_forces(lanes, Forces, Phase, GR, GR_Tilde, Test, udvr, udvl, Stab_nt, udvst, LOBS_ST, LOBS_EN, &
        &                     Calc_Obser_eq, Delta_t_running)
+    Use field_state_mod, only: field_view_t
     Implicit none
+    Type(field_view_t), intent(in) :: lanes(:)
     Complex (Kind=Kind(0.d0)), intent(inout) :: Forces(:,:), Phase
     Complex (Kind=Kind(0.d0)), intent(inout), allocatable :: GR(:,:,:), GR_Tilde(:,:,:), Test(:,:)
     Class (UDV_State), intent(inout), allocatable :: udvr(:), udvl(:)
@@ -433,7 +435,7 @@ Contains
     Complex (Kind=Kind(0.d0)) :: Z, Z1, Phase_array(N_FL)
 
     if (.not. gpu_stab_on) then       ! host data (GPU path off): the host variant
-       call Forces_pass_host(Forces, Phase, GR, GR_Tilde, Test, udvr, udvl, Stab_nt, udvst, LOBS_ST, LOBS_EN, &
+       call Forces_pass_host(lanes, Forces, Phase, GR, GR_Tilde, Test, udvr, udvl, Stab_nt, udvst, LOBS_ST, LOBS_EN, &
             &                Calc_Obser_eq, Delta_t_running)
        return
     endif
@@ -460,10 +462,10 @@ Contains
              NVAR = 1
              if (NTAU1 > Ltrot/2) NVAR = 2
              call gpu_stab_cgr(nf_eff, nf, NVAR, GR, Z1, .true., .true.)     ! CGR + Control_PrecisionG, G stays on the device
-             call Op_phase(Z1, Op_V, nsigma, nf)
+             call Op_phase(Z1, Op_V, lanes(1)%sigma, nf)
              Phase_array(nf) = Z1
           enddo
-          if (reconstruction_needed) call ham%weight_reconstruction(Phase_array)
+          if (reconstruction_needed) call ham%weight_reconstruction(lanes(1)%sigma, Phase_array)
           Z = product(Phase_array)
           Z = Z**N_SUN
           call Control_PrecisionP(Z, Phase)
@@ -473,10 +475,10 @@ Contains
        if (NTAU1 >= LOBS_ST .and. NTAU1 <= LOBS_EN .and. Calc_Obser_eq) then
           if (gpu_measure_eq_dev()) then
              call gpu_measure_g_dev(GR)
-             call Measure_eq(G_d, Ndim, N_FL, 1, [Phase], NTAU1, Delta_t_running)   ! slot measure, device variant on G_d
+             call Measure_eq(lanes, G_d, Ndim, N_FL, 1, [Phase], NTAU1, Delta_t_running)   ! slot measure, device variant on G_d
           else
              call gpu_g_host(GR)
-             call Measure_eq(GR, Ndim, N_FL, 1, [Phase], NTAU1, Delta_t_running)   ! slot measure, host data
+             call Measure_eq(lanes, GR, Ndim, N_FL, 1, [Phase], NTAU1, Delta_t_running)   ! slot measure, host data
           endif
        endif
     enddo
@@ -488,8 +490,10 @@ Contains
 !--------------------------------------------------------------------
 !> Langevin_HMC_Reset_storage on the device: storage from Ltrot down to 0 and G on slice 0 with the phase (CGR NVAR = 1, no
 !> precision control, as the CPU routine).  The fields were changed on the host: H->D of nsigma first.
-  Subroutine gpu_lang_reset(Phase, GR, udvr, udvl, Stab_nt, udvst)
+  Subroutine gpu_lang_reset(nsigma, Phase, GR, udvr, udvl, Stab_nt, udvst)
+    Use Fields_mod, only: Fields
     Implicit none
+    Type(Fields), intent(in) :: nsigma
     Complex (Kind=Kind(0.d0)), intent(inout) :: Phase
     Complex (Kind=Kind(0.d0)), intent(inout), allocatable :: GR(:,:,:)
     Class (UDV_State), intent(inout), allocatable :: udvr(:), udvl(:)
@@ -499,7 +503,7 @@ Contains
     Complex (Kind=Kind(0.d0)) :: Z, Phase_array(N_FL)
 
     if (.not. gpu_stab_on) then       ! host data (GPU path off): the host variant
-       call Forces_reset_host(Phase, GR, udvr, udvl, Stab_nt, udvst)
+       call Forces_reset_host(nsigma, Phase, GR, udvr, udvl, Stab_nt, udvst)
        return
     endif
     call lg_setup()
@@ -531,7 +535,7 @@ Contains
        call Op_phase(Z, Op_V, nsigma, nf)
        Phase_array(nf) = Z
     enddo
-    if (reconstruction_needed) call ham%weight_reconstruction(Phase_array)
+    if (reconstruction_needed) call ham%weight_reconstruction(nsigma, Phase_array)
     Phase = product(Phase_array)
     Phase = Phase**N_SUN
     if (get_Ltau() == 1) then

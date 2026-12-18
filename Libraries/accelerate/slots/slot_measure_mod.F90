@@ -62,7 +62,9 @@ module slot_measure_mod
 
   abstract interface
      !> Equal-time measurements of nw walkers (G: n x n, nfl flavours each) on slice ntau.
-     subroutine measure_eq_if(G, n, nfl, nw, phase, ntau, weight)
+     subroutine measure_eq_if(lanes, G, n, nfl, nw, phase, ntau, weight)
+       Use field_state_mod, only: field_view_t
+       Type(field_view_t), intent(in) :: lanes(:)
        integer, intent(in) :: n, nfl, nw, ntau
        complex(kind=kind(0.d0)), intent(inout) :: G(n, n, nfl, nw)
        complex(kind=kind(0.d0)), intent(in) :: phase(nw)
@@ -70,7 +72,9 @@ module slot_measure_mod
      end subroutine measure_eq_if
      !> Time-displaced measurements of nw walkers at displacement nt (GTT on slice t, G00 on slice t0); with_eq: also
      !> the equal-time ones on GTT.
-     subroutine measure_tau_if(GT0, G0T, G00, GTT, n, nfl, nw, phase, nt, t, t0, weight, with_eq)
+     subroutine measure_tau_if(lanes, GT0, G0T, G00, GTT, n, nfl, nw, phase, nt, t, t0, weight, with_eq)
+       Use field_state_mod, only: field_view_t
+       Type(field_view_t), intent(in) :: lanes(:)
        integer, intent(in) :: n, nfl, nw, nt, t, t0
        logical, intent(in) :: with_eq
        complex(kind=kind(0.d0)), intent(inout) :: GT0(n, n, nfl, nw), G0T(n, n, nfl, nw), G00(n, n, nfl, nw), &

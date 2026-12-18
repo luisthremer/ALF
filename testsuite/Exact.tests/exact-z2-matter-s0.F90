@@ -5,6 +5,7 @@
 ! usage: exact-z2-matter-s0 gauge|matter|control.  gauge: Ham_T = 0 (gauge fields only); matter: Ham_T = 1, Ham_h = 0.7 (matter fields are equal in the
 ! two configurations); control: the reference uses Ham_h instead of Ham_g and must therefore be detected as different.
 Program Exact_z2_matter_s0
+  Use Fields_mod, only: Fields
 #ifdef MPI
   Use mpi
 #endif
@@ -14,6 +15,7 @@ Program Exact_z2_matter_s0
   Use iso_fortran_env, only: error_unit
   Use program_variant_mod, only: Tempering_folder
   Implicit none
+  Type(Fields) :: trial
 
   Integer, parameter :: dp = Kind(0.d0), NG = 32
   Real (Kind=dp), parameter :: dtau = 0.1d0, g = 0.8d0, h = 0.7d0
@@ -54,20 +56,20 @@ Program Exact_z2_matter_s0
   Call Setup_flavor_map()
   Call Fields_init(1.d0)
   nop = Size(Op_V, 1)
-  Call nsigma%make(nop, Ltrot)
+  Call trial%make(nop, Ltrot)
   Do n = 1, nop
-     nsigma%t(n) = Op_V(n, 1)%type
-     nsigma%flip_protocol(n) = Op_V(n, 1)%flip_protocol
+     trial%local_type(n) = Op_V(n, 1)%type
+     trial%local_protocol(n) = Op_V(n, 1)%flip_protocol
   Enddo
   file_seeds = 'seeds'
   Call Set_Random_number_Generator(file_seeds, seed_in)
   Call nsigma_old%make(nop, Ltrot)
-  nsigma_old%t = nsigma%t
+  nsigma_old%local_type = trial%local_type
   state = 12345
   Do n = 1, nop
      Do nt = 1, Ltrot
-        nsigma%f(n, nt) = cmplx(rnd(), 0.d0, dp)
-        nsigma_old%f(n, nt) = nsigma%f(n, nt)
+        trial%f(n, nt) = cmplx(rnd(), 0.d0, dp)
+        nsigma_old%f(n, nt) = trial%f(n, nt)
      Enddo
   Enddo
   If (nop < NG) then
@@ -78,8 +80,8 @@ Program Exact_z2_matter_s0
      ! new configuration: the gauge rows are redrawn, the matter rows stay equal to the old ones
      Do n = 1, NG
         Do nt = 1, Ltrot
-           nsigma_old%f(n, nt) = nsigma%f(n, nt)
-           nsigma%f(n, nt) = cmplx(rnd(), 0.d0, dp)
+           nsigma_old%f(n, nt) = trial%f(n, nt)
+           trial%f(n, nt) = cmplx(rnd(), 0.d0, dp)
         Enddo
      Enddo
      ref = 0.d0
@@ -87,12 +89,12 @@ Program Exact_z2_matter_s0
         Do nt = 1, Ltrot
            nt1 = nt + 1
            If (nt == Ltrot) nt1 = 1
-           wnew = merge(cosh(dtau*gref), sinh(dtau*gref), nint(real(nsigma%f(n, nt))) == nint(real(nsigma%f(n, nt1))))
+           wnew = merge(cosh(dtau*gref), sinh(dtau*gref), nint(real(trial%f(n, nt))) == nint(real(trial%f(n, nt1))))
            wold = merge(cosh(dtau*gref), sinh(dtau*gref), nint(real(nsigma_old%f(n, nt))) == nint(real(nsigma_old%f(n, nt1))))
            ref = ref + log(wnew) - log(wold)
         Enddo
      Enddo
-     got = ham%Get_Delta_S0_global(nsigma_old)
+     got = ham%Get_Delta_S0_global(trial, nsigma_old)
      If (.not. (abs(got - ref) < 1.d-10 * max(1.d0, abs(ref)))) nfail = nfail + 1
   Enddo
   If (mode /= 3) then

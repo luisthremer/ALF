@@ -36,42 +36,29 @@
 !> ALF-project
 !>
 !> @brief
-!> Handles Hubbard Stratonovitch fields.
-!>
-!> @details
-!> A general operator has the form: \f$ \gamma_{n,\tau} e^{ \phi_{n,\tau} g \hat{O}_{n,\tau} }  \f$.
-!>
-!> For  type=1 the fields, f, take two  integer values, \f$\pm 1 \f$ and  \f$ \gamma_{n,\tau}(f) = 1,  \phi_{n,\tau}(f) = f \f$
-!>
-!> For  type=2 the fields, f, take four integer values \f$\pm 1, \pm 2 \f$ and
-!>     \f[ \gamma_{n,\tau}(\pm 1)  = 1 + \sqrt{6}/3,
-!>      \gamma_{n,\tau}(\pm 2)  = 1 - \sqrt{6}/3,  \phi_{n,\tau}(\pm 1) = \pm \sqrt{2  ( 3 - \sqrt{6} ) },
-!>       \phi_{n,\tau}(\pm 2) = \pm \sqrt{2  ( 3 + \sqrt{6} ) }  \f]
-!> For  type=3 the fields, f, are real and  \f$ \gamma_{n,\tau}(f)  = 1, \phi_{n,\tau}(f) = f \f$
-!>
-!> For  type=4   is  for  two  HS  fields  per  vertex,  encoded in the  real  and imaginary parts of f.
-!>                Re(f) = \pm 1, pm 2,  and   Im(f) is  real    with    
-!>                 gamma = gamma(Re(f))   and   phi = \sqrt{1 + aimag(f) } eta(real(f))  
+!> Read and write configurations for the specified walker.
+!> @details Field storage and local operations are shared with the slot interfaces.
 !--------------------------------------------------------------------
 
 
      Module Fields_mod
        
+       Use field_state_mod, only: Fields, Fields_init, Field_Phi, Field_Gama
        Use program_variant_mod, only: Tempering_folder
        
        Use comm_mod, only: comm_world, comm_world_rank, comm_world_size, comm_rank, comm_size, comm_send, comm_recv, &
             &                  comm_allreduce_sum_i4
        Use io_adapter_mod, only: hdf5_enabled, io_hdf5_open, io_conf_read_h5, io_conf_write_h5
        Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC, ERROR_FIELDS, ERROR_FILE_NOT_FOUND, Is_finite
-       Use Random_Wrap, only: RANSET, RANGET, NRANF, GET_SEED_LEN, RANF_WRAP
+       Use Random_Wrap, only: RANSET, RANGET, GET_SEED_LEN
        use iso_fortran_env, only: output_unit, error_unit
        use iso_c_binding, only: c_char, c_int, c_null_char
        Implicit none
 
-       Public Fields
+       Public Fields, Fields_in, Fields_out
        Public Fields_init
        Public Field_Phi, Field_Gama
-       Public Chain_seed
+       Public Chain_seed, Validate_field_input, field_input_t
 
        Private
 
@@ -84,203 +71,14 @@
           End Function c_rename
        End Interface
 
-       Real (Kind=Kind(0.d0))  :: Phi_st(-2:2,2),  Gama_st(-2:2,2)
-       Real (Kind=Kind(0.d0))  :: FLIP_st(-2:2,3)
-       Real (Kind=Kind(0.d0))  :: Amplitude
-
-       Type Fields
-          Complex (Kind=Kind(0.d0)), allocatable    :: f(:,:)             ! Field
-          Integer                  , allocatable    :: t(:)               ! Type
-          Integer                  , allocatable    :: Flip_protocol(:)   ! Flip_protocol   Allows  for different  flip  protocols.
-                                                                          ! Used only  for  type  4.
-          Real (Kind=Kind(0.d0)), allocatable     :: restart_cache(:)   ! Optional extra state stored with the configuration
-                                                                          ! (Langevin/HMC forces, KNOWN_ISSUES L4); filled by
-                                                                          ! the caller before out and by in when present in the file.
-        CONTAINS
-          procedure  :: make  => Fields_make
-          procedure  :: clear => Fields_clear
-          procedure  :: set   => Fields_set
-          procedure  :: out   => Fields_out
-          procedure  :: in    => Fields_in
-          procedure  :: i     => Fields_get_i
-          procedure  :: Phi   => Fields_Phi
-          procedure  :: Gama  => Fields_Gama
-          procedure  :: Flip  => Fields_Flip
-          procedure, private  :: read_conf    => Fields_read_conf
-          procedure, private  :: read_conf_h5 => Fields_read_conf_h5
-          procedure, private  :: write_conf   => Fields_write_conf
-       END TYPE Fields
+       Type field_input_t
+          private
+          Character(64) :: FILE_TG, FILE_TG_H5, FILE_info
+          Logical :: LCONF, LCONF_H5
+       End Type field_input_t
 
     Contains
 
-!--------------------------------------------------------------------
-!> @author
-!> ALF-project
-!
-!> @brief
-!> Returns Phi of the field this(n_op,n_tau)
-!>
-!-------------------------------------------------------------------
-
-      Complex (Kind=Kind(0.d0)) function  Fields_Phi(this,n_op,n_tau)
-
-        Implicit none
-        Class (Fields) :: this
-        Integer, INTENT(IN) ::  n_op, n_tau
-
-        Fields_Phi = Field_Phi(this%t(n_op), this%f(n_op,n_tau))
-      end function Fields_Phi
-
-!-------------------------------------------------------------------
-!> @author
-!> ALF-project
-!
-!> @brief
-!> Returns Phi of one field value f of type t (1: Ising, 2: four-valued, 3: continuous, 4: four-valued with an
-!> amplitude in the imaginary part), without a Fields object.
-!> @details
-!> The routines that need Phi of a proposed or a given field value once per call (the wrap of a vertex, the ratio
-!> of a local move) use this function: building a Fields object of one field for it costs three allocations per
-!> call (issue #331).
-!-------------------------------------------------------------------
-      Complex (Kind=Kind(0.d0)) function  Field_Phi(t, f)
-
-        Implicit none
-        Integer,                   INTENT(IN) :: t
-        Complex (Kind=Kind(0.d0)), INTENT(IN) :: f
-
-        select case (t)
-        case(1)
-           Field_Phi = cmplx(Phi_st(Nint(real(f)),1), 0.d0,kind(0.d0))
-        case(2)
-           Field_Phi = cmplx(Phi_st(Nint(real(f)),2), 0.d0,kind(0.d0))
-        case(3)
-           Field_Phi = cmplx(real(f,kind(0.d0))     , 0.d0,kind(0.d0))
-        case(4)
-           Field_Phi = cmplx(Phi_st(Nint(real(f)),2),0.d0,kind(0.d0)) * &
-                &       sqrt(cmplx( 1.d0 +  aimag(f), 0.d0,kind(0.d0)) )
-        case default
-           Write(error_unit,*) 'Error in Fields_Phi'
-           CALL Terminate_on_error(ERROR_FIELDS,__FILE__,__LINE__)
-        end select
-      end function Field_Phi
-
-!-------------------------------------------------------------------
-!> @author
-!> ALF-project
-!
-!> @brief
-!> Returns Gamma of the field this(n_op,n_tau)
-!>
-!-------------------------------------------------------------------
-      Real (Kind=Kind(0.d0)) function Fields_Gama(this,n_op,n_tau)
-
-        Implicit none
-        Class (Fields) :: this
-        Integer, INTENT(IN) ::  n_op, n_tau
-
-        Fields_Gama = Field_Gama(this%t(n_op), this%f(n_op,n_tau))
-      end function Fields_Gama
-
-!-------------------------------------------------------------------
-!> @author
-!> ALF-project
-!
-!> @brief
-!> Returns Gamma of one field value f of type t, without a Fields object (see Field_Phi).
-!-------------------------------------------------------------------
-      Real (Kind=Kind(0.d0)) function Field_Gama(t, f)
-
-        Implicit none
-        Integer,                   INTENT(IN) :: t
-        Complex (Kind=Kind(0.d0)), INTENT(IN) :: f
-
-        select case (t)
-        case(1)
-           Field_GAMA = 1.d0
-        case(2)
-           Field_GAMA = GAMA_st(Nint(Real(f)),2)
-        case(3)
-           Field_GAMA = 1.d0
-        case(4)
-           Field_GAMA = GAMA_st(Nint(Real(f)),2)
-        case default
-           Write(error_unit,*) 'Error in Fields_GAMA'
-           CALL Terminate_on_error(ERROR_FIELDS,__FILE__,__LINE__)
-        end select
-
-      end function Field_Gama
-
-!-------------------------------------------------------------------
-!> @author
-!> ALF-project
-!
-!> @brief
-!> Flips the field this(n_op,n_tau)
-!>
-!-------------------------------------------------------------------
-      Complex (Kind=Kind(0.d0)) function  Fields_flip(this,n_op,n_tau)
-
-        Implicit none
-        Class (Fields)      :: this
-        Integer, INTENT(IN) :: n_op, n_tau
-
-       
-        select case (this%t(n_op))
-        case(1)
-           Fields_flip = - this%f(n_op,n_tau)
-        case (2)
-           Fields_flip =   cmplx(Flip_st( nint(real(this%f(n_op,n_tau))),nranf(3)),  0.d0,  Kind(0.d0) )
-        case (3)
-           Fields_flip =   cmplx(real(this%f(n_op,n_tau)) + Amplitude*( ranf_wrap() - 0.5D0), 0.d0,  Kind(0.d0))
-        case (4)
-           Select case (this%Flip_Protocol(n_op))
-           case(1) ! Flip one of  the  two  fields randomly,  this is the  default
-              If (ranf_wrap() > 0.5D0 )  then 
-                 Fields_flip =   cmplx( Flip_st( nint(real(this%f(n_op,n_tau))),nranf(3))             , &
-                      &                 aimag(this%f(n_op,n_tau)), Kind(0.d0))
-              else
-                 Fields_flip =   cmplx( real(this%f(n_op,n_tau)) , &
-                      &                 aimag(this%f(n_op,n_tau)) +  Amplitude*( ranf_wrap() - 0.5D0) , Kind(0.d0))
-              endif
-           case(2) ! Flip both  fields
-              Fields_flip =   cmplx( Flip_st( nint(real(this%f(n_op,n_tau))),nranf(3))                , &
-                   &                 aimag(this%f(n_op,n_tau)) +  Amplitude*( ranf_wrap() - 0.5D0) , Kind(0.d0))
-              
-           case(3) ! Flip only  the  real  part
-              Fields_flip =   cmplx( Flip_st( nint(real(this%f(n_op,n_tau))),nranf(3))             , &
-                   &                 aimag(this%f(n_op,n_tau)), Kind(0.d0))
-           case(4) ! Flip only  the   impaginary  part
-              Fields_flip =   cmplx( real(this%f(n_op,n_tau)) , &
-                   &                 aimag(this%f(n_op,n_tau)) +  Amplitude*( ranf_wrap() - 0.5D0) , Kind(0.d0))
-           case default
-              Write(error_unit,*) 'No flip protocol provided for  field. '
-              CALL Terminate_on_error(ERROR_FIELDS,__FILE__,__LINE__)
-           end Select
-           
-        case default
-           Write(error_unit,*) 'Error in Fields. '
-           CALL Terminate_on_error(ERROR_FIELDS,__FILE__,__LINE__)
-        end select
-        
-      end function Fields_flip
-      
-!-------------------------------------------------------------------
-
-      Integer function Fields_get_i(this,n_op,n_tau)
-
-        Implicit none
-        Class (Fields) :: this
-        Integer, INTENT(IN) ::  n_op, n_tau
-
-        if ( this%t(n_op) == 1 .or.   this%t(n_op) == 2 ) then
-           Fields_get_i = NINT(Real(this%f(n_op,n_tau)))
-        else
-           Write(error_unit,*) "Error in fields"
-           CALL Terminate_on_error(ERROR_FIELDS,__FILE__,__LINE__)
-        endif
-
-      end function Fields_get_i
 !--------------------------------------------------------------------
 !> @brief
 !> Seed of chain `chain` (0 .. n_chains-1) from the file File_seeds.
@@ -310,75 +108,65 @@
      end function Chain_seed
 
 !-------------------------------------------------------------------
-      Subroutine Fields_make(this,N_OP,N_tau)
-        Implicit none
-        Class (Fields), INTENT(INOUT)  :: this
-        Integer, INTENT(IN)            :: N_OP, N_tau
+      !> @brief Resolve a legacy input without allocating fields, seeding or drawing.
+      !> @details All local inputs are resolved before installing any walker.
+      !> Width one retains the world-wide agreement before the seed distribution.
+      Subroutine Validate_field_input(source, Group_Comm, parameter_group, logical_id, several)
+        Type(field_input_t), intent(out) :: source
+        Integer, intent(in) :: Group_Comm, parameter_group, logical_id
+        Logical, intent(in) :: several
+        Integer :: ISIZE, IRANK, irank_g, igroup, ich, n_have, my_have
+        Character(64) :: File1, File1_h5
 
-        !Write(6,*) "Allocating  fields: ", N_op, N_tau
-        allocate (this%f(N_OP,N_tau), this%t(N_OP), this%Flip_protocol(N_OP) )
+        ! Without MPI: one rank, group 0
+        ISIZE   = comm_world_size()
+        IRANK   = comm_world_rank()
+        irank_g = comm_rank(Group_Comm)
+        igroup = parameter_group
+        ich = logical_id
 
-        
-        this%f = cmplx(0.d0,0.d0,kind(0.d0)) ;  this%t = 0; this%flip_protocol = 1
+        File1 = Tempering_folder(igroup)//"confin_0"
+        write(source%FILE_TG,'(A,I0)') Tempering_folder(igroup)//"confin_",ich
+        source%FILE_info = Tempering_folder(igroup)//"info"
+        write(FILE1_H5,  '(A,A)') trim(FILE1)  , ".h5"
+        write(source%FILE_TG_H5,'(A,A)') trim(source%FILE_TG), ".h5"
 
-      end Subroutine Fields_make
-!-------------------------------------------------------------------
-      Subroutine Fields_clear(this)
-        Implicit none
-        Class (Fields) :: this
+        INQUIRE (FILE=File1, EXIST=source%LCONF)
+        INQUIRE (FILE=File1_h5, EXIST=source%LCONF_H5)
+        IF (source%LCONF .and. source%LCONF_H5) THEN
+           write(error_unit,*) "ERROR: Both plain text configuration file confin_0 and HDF5 file confin_0.h5 exists."
+           write(error_unit,*) "   Delete one of them to remove ambiguity, program aborted!"
+           CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+        ENDIF
+        ! Rank 0 sends the seeds of the ranks that start fresh (below): all ranks must agree on whether the run starts
+        ! fresh, else the receivers wait for ever (ticket #176: parameter set added to a restarted run).
+        if (.not. several) then
+           my_have = 0
+           if (source%LCONF .or. source%LCONF_H5) my_have = 1
+           CALL comm_allreduce_sum_i4(my_have, n_have, comm_world())
+           if (n_have /= 0 .and. n_have /= ISIZE) then
+              if (IRANK == 0) then
+                 write(error_unit,*) "ERROR: the configuration file confin_0 exists in some parameter-set folders but not in others."
+                 write(error_unit,*) "   Either every folder has confin_0 (restart) or none has (fresh start), program aborted!"
+              endif
+              if (irank_g == 0) then
+                 if (source%LCONF .or. source%LCONF_H5) then
+                    write(error_unit,*) "   folder '"//Tempering_folder(igroup)//"' has confin_0"
+                 else
+                    write(error_unit,*) "   folder '"//Tempering_folder(igroup)//"' has NO confin_0"
+                 endif
+              endif
+              CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+           endif
+        endif
+        If (.not. hdf5_enabled .and. source%LCONF_H5) then
+           write(error_unit,*) "ERROR: HDF5 configuration file confin_0.h5 exists, even though program is compiled"
+           write(error_unit,*) "   without HDF5! You cannot mix up HDF5 runs with non-HDF5 runs, program aborted!"
+           Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+        Endif
+      end Subroutine Validate_field_input
 
-        deallocate (this%f, this%t,  this%Flip_protocol )
-        if (allocated(this%restart_cache)) deallocate(this%restart_cache)
-      end Subroutine Fields_clear
 
-!-------------------------------------------------------------------
-
-      Subroutine Fields_init(Amplitude_in)
-
-        Implicit none
-
-        Real  (Kind=Kind(0.d0)), Optional, Intent(IN) :: Amplitude_in
-
-        !Local
-        Integer :: n
-
-        Amplitude = 1.d0
-        If (Present(Amplitude_in)) Amplitude = Amplitude_in
-
-        Phi_st = 0.d0
-        do n = -2,2
-           Phi_st(n,1) = real(n,Kind=Kind(0.d0))
-        enddo
-        Phi_st(-2,2) = - SQRT(2.D0 * ( 3.D0 + SQRT(6.D0) ) )
-        Phi_st(-1,2) = - SQRT(2.D0 * ( 3.D0 - SQRT(6.D0) ) )
-        Phi_st( 1,2) =   SQRT(2.D0 * ( 3.D0 - SQRT(6.D0) ) )
-        Phi_st( 2,2) =   SQRT(2.D0 * ( 3.D0 + SQRT(6.D0) ) )
-
-        Do n = -2,2
-           gama_st(n,1) = 1.d0
-        Enddo
-        GAMA_st(-2,2) = 1.D0 - SQRT(6.D0)/3.D0
-        GAMA_st( 2,2) = 1.D0 - SQRT(6.D0)/3.D0
-        GAMA_st(-1,2) = 1.D0 + SQRT(6.D0)/3.D0
-        GAMA_st( 1,2) = 1.D0 + SQRT(6.D0)/3.D0
-
-        FLIP_st(-2,1) = -1.d0
-        FLIP_st(-2,2) =  1.d0
-        FLIP_st(-2,3) =  2.d0
-
-        FLIP_st(-1,1) =  1.d0
-        FLIP_st(-1,2) =  2.d0
-        FLIP_st(-1,3) = -2.d0
-
-        FLIP_st( 1,1) =  2.d0
-        FLIP_st( 1,2) = -2.d0
-        FLIP_st( 1,3) = -1.d0
-
-        FLIP_st( 2,1) = -2.d0
-        FLIP_st( 2,2) = -1.d0
-        FLIP_st( 2,3) =  1.d0
-
-      end Subroutine Fields_init
 
 
 
@@ -412,9 +200,11 @@
 !> Type Complex
 !> Initial field \endverbatim
 !--------------------------------------------------------------------
-      Subroutine Fields_in(this,Group_Comm,Initial_field,chain,n_chains)
+      Subroutine Fields_in(this,Group_Comm,Initial_field,chain,n_chains,input)
 
         Implicit none
+        Type(field_input_t), Intent(in), optional :: input
+        Type(field_input_t) :: source
 
         Class (Fields)        , INTENT(INOUT) :: this
         Integer               , INTENT(IN   ) :: Group_Comm
@@ -423,75 +213,38 @@
         Integer               , INTENT(IN   ), Optional :: chain, n_chains
 
         ! LOCAL
-        Integer                 :: IERR, SEED_IN, I, ISIZE, IRANK, irank_g, igroup, n_have, my_have
+        Integer                 :: IERR, SEED_IN, I, ISIZE, IRANK, irank_g
         Integer, DIMENSION(:), ALLOCATABLE :: SEED_VEC
-        Logical ::   LCONF, LCONF_H5, LNEW
-        Character (LEN=64) :: FILE_TG, FILE_seeds, FILE_info, File1, FILE_TG_H5, File1_h5
+        Logical ::   LNEW
+        Character (LEN=64) :: FILE_seeds
         Integer :: ich
 
-        ! Without MPI: one rank, group 0
-        ISIZE   = comm_world_size()
-        IRANK   = comm_world_rank()
+        ISIZE = comm_world_size()
+        IRANK = comm_world_rank()
         irank_g = comm_rank(Group_Comm)
-        igroup  = irank/comm_size(Group_Comm)
-        ich = irank_g
-        if (present(chain)) ich = chain
-
-            File1 = Tempering_folder(igroup)//"confin_0"
-            write(FILE_TG,'(A,I0)') Tempering_folder(igroup)//"confin_",ich
-            FILE_info = Tempering_folder(igroup)//"info"
-            FILE_seeds="seeds"
-            write(FILE1_H5,  '(A,A)') trim(FILE1)  , ".h5"
-            write(FILE_TG_H5,'(A,A)') trim(FILE_TG), ".h5"
-
-            INQUIRE (FILE=File1, EXIST=LCONF)
-            INQUIRE (FILE=File1_h5, EXIST=LCONF_H5)
-            IF (LCONF .and. LCONF_H5) THEN
-               write(error_unit,*) "ERROR: Both plain text configuration file confin_0 and HDF5 file confin_0.h5 exists."
-               write(error_unit,*) "   Delete one of them to remove ambiguity, program aborted!"
-               CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
-            ENDIF
-            ! Rank 0 sends the seeds of the ranks that start fresh (below): all ranks must agree on whether the run starts
-            ! fresh, else the receivers wait for ever (ticket #176: parameter set added to a restarted run).
-            if (.not. present(chain)) then
-               my_have = 0
-               if (LCONF .or. LCONF_H5) my_have = 1
-               CALL comm_allreduce_sum_i4(my_have, n_have, comm_world())
-               if (n_have /= 0 .and. n_have /= ISIZE) then
-                  if (IRANK == 0) then
-                     write(error_unit,*) "ERROR: the configuration file confin_0 exists in some parameter-set folders but not in others."
-                     write(error_unit,*) "   Either every folder has confin_0 (restart) or none has (fresh start), program aborted!"
-                  endif
-                  if (irank_g == 0) then
-                     if (LCONF .or. LCONF_H5) then
-                        write(error_unit,*) "   folder '"//Tempering_folder(igroup)//"' has confin_0"
-                     else
-                        write(error_unit,*) "   folder '"//Tempering_folder(igroup)//"' has NO confin_0"
-                     endif
-                  endif
-                  CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
-               endif
-            endif
+        FILE_seeds = "seeds"
+        If (present(input)) then
+           source = input
+        else
+           ich = irank_g
+           If (present(chain)) ich = chain
+           Call Validate_field_input(source, Group_Comm, IRANK/comm_size(Group_Comm), ich, present(chain))
+        endif
             LNEW = .false.
             IF (hdf5_enabled) THEN
                CALL io_hdf5_open()
-               IF (LCONF_H5) THEN
-                  CALL this%read_conf_h5(FILE_TG_H5)
-               elseif (LCONF) THEN
+               IF (source%LCONF_H5) THEN
+                  CALL Fields_read_conf_h5(this, source%FILE_TG_H5)
+               elseif (source%LCONF) THEN
                   write(error_unit,*) "WARNING: READING plain text configuration file confin_0 even though HDF5 support is compiled in."
                   write(error_unit,*) "   This feature is only for switching from plain text to HDF5, please do not mix up both formats!"
-                  CALL this%read_conf(FILE_TG)
+                  CALL Fields_read_conf(this, source%FILE_TG)
                ELSE
                   LNEW = .true.
                ENDIF
             ELSE
-               IF (LCONF_H5) THEN
-                  write(error_unit,*) "ERROR: HDF5 configuration file confin_0.h5 exists, even though program is compiled"
-                  write(error_unit,*) "   without HDF5! You cannot mix up HDF5 runs with non-HDF5 runs, program aborted!"
-                  CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
-               ENDIF
-               IF (LCONF) THEN
-                  CALL this%read_conf(FILE_TG)
+               IF (source%LCONF) THEN
+                  CALL Fields_read_conf(this, source%FILE_TG)
                ELSE
                   LNEW = .true.
                ENDIF
@@ -528,7 +281,7 @@
                   Call  this%set()
                endif
                if (irank_g == 0) then
-                  Open (Unit = 50,file=FILE_info,status="unknown",position="append")
+                  Open (Unit = 50,file=source%FILE_info,status="unknown",position="append")
                   WRITE(50,*) 'No initial configuration, Seed_in', SEED_IN
                   Close(50)
                endif
@@ -556,7 +309,7 @@
 !>
 !--------------------------------------------------------------------
 
-       SUBROUTINE Fields_out(this,Group_Comm,chain)
+       SUBROUTINE Fields_out(this,Group_Comm,chain,parameter_group)
 
          IMPLICIT NONE
 
@@ -566,16 +319,18 @@
 
          ! LOCAL
          CHARACTER (LEN=64) :: FILE_TG
+         Integer, intent(in), optional :: parameter_group
          Integer :: ich, irank_g, igroup
 
          irank_g = comm_rank(Group_Comm)
          igroup  = comm_world_rank()/comm_size(Group_Comm)
+         if (present(parameter_group)) igroup = parameter_group
          ich = irank_g
          if (present(chain)) ich = chain
          write(FILE_TG,'(A,I0)') Tempering_folder(igroup)//"confout_",ich
 
          if (hdf5_enabled) write(FILE_TG,'(A,A)') trim(FILE_TG), ".h5"
-         call this%write_conf(FILE_TG)
+         call Fields_write_conf(this, FILE_TG)
 
        END SUBROUTINE Fields_out
 
@@ -648,45 +403,6 @@
 
        end Subroutine Fields_test
 
-
-!--------------------------------------------------------------------
-       !> @author
-!> ALF-project
-!>
-!> @brief
-!> Sets the field.
-!>
-!> @details
-!>
-!> @param [INOUT] this
-!> \verbatim
-!> Type Fields
-!> On input the size if this%f is used test%t is set.
-!> On output this%f is  initialized to a random configuration \endverbatim
-!--------------------------------------------------------------------
-       Subroutine  Fields_set(this)
-
-         Implicit none
-
-         Class (Fields), INTENT(INOUT) :: this
-
-         Integer :: nt, I, I1
-
-         !Write(6,*) "Fields_set", size(this%f,1), size(this%f,2)
-         Do nt = 1,size(this%f,2)
-            Do I = 1,size(this%f,1)
-               if (this%t(i)  < 4 ) then
-                  this%f(I,nt)  = cmplx(1.d0,0.d0,kind(0.d0))
-                  if ( ranf_wrap() > 0.5D0 ) this%f(I,nt) = cmplx(-1.d0,0.d0,kind(0.d0))
-               else 
-                  I1 = 1
-                  if ( ranf_wrap() > 0.5D0 ) I1 = -1
-                  this%f(I,nt)  = cmplx(dble(I1),  Amplitude*( ranf_wrap() - 0.5D0) ,Kind(0.d0))
-               endif
-            enddo
-         enddo
-
-       end Subroutine Fields_set
 
 !--------------------------------------------------------------------
 !> @author

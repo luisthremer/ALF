@@ -34,7 +34,7 @@
 ! Between slices: flush, compare, then the same dense similarity G <- S G S^{-1} on every G,
 ! S = I + 0.1 R / sqrt(Ndim) (R complex Gaussian). Cases mz_illcond / bonds_illcond use S = I + 0.1 R /
 ! S = I + 0.2 R, which drive cond(1+A) to ~1e8: deliberately hard cases with their own tolerance TOL_ILL.
-! nsigma is global and shared by all engines: every engine call sees the OLD field, and
+! Each engine receives the same initial configuration. Every call sees the OLD field, and
 ! the driver sets the field after the decision.
 !
 ! The standard path's own drift is measured against an exact recomputation (1+A)^{-1},
@@ -44,8 +44,9 @@
 ! (case mz, up, first N_delay, end of slice 1): the harness must then fail.
 
 module lowrank_unit_harness
+  Use field_state_mod, only: field_view_t
 
-   use Hamiltonian_main, only: nsigma, N_FL_eff, Calc_Fl_map, Set_model_for_testing, Setup_flavor_map, &
+   use Hamiltonian_main, only: N_FL_eff, Calc_Fl_map, Set_model_for_testing, Setup_flavor_map, &
         &                      Clear_Ham_state
    use Operator_mod
    use Fields_mod
@@ -245,8 +246,10 @@ contains
       end select
    end function expected_eligible
 
-   ! Returns the full Upgrade2-style ratio. nsigma%f(n_op,nt) holds the OLD field.
-   subroutine cand_propose(Gc, n_op, nt, HS_new, ratio)
+   ! Returns the full Upgrade2-style ratio. trial%f(n_op,nt) holds the OLD field.
+   subroutine cand_propose(trial, Gc, n_op, nt, HS_new, ratio)
+      use Fields_mod, only: Fields
+     Type(Fields), intent(inout), target :: trial
       complex(dp), intent(inout) :: Gc(:,:,:)
       integer,     intent(in)    :: n_op, nt
       complex(dp), intent(in)    :: HS_new
@@ -261,19 +264,21 @@ contains
          ratio = cmplx(1.d0, 0.d0, dp)
          phase = cmplx(1.d0, 0.d0, dp)
          mode  = "Intermediate"
-         call Upgrade2(std_Gwork, n_op, nt, phase, HS_new, ratio, 1.d0, 1.d0, toggle, mode)
+         call Upgrade2([field_view_t(trial)], std_Gwork, n_op, nt, phase, HS_new, ratio, 1.d0, 1.d0, toggle, mode)
          return
       endif
       ! delayed or submatrix. A drop of the pending count = a flush inside Lowrank_propose
       ! (project-1 submatrix only: the site is already in the block; never with SUBMATRIX_RANKN).
       pend_before = Lowrank_pending()
-      call Lowrank_propose(Gc, n_op, nt, HS_new, ratio)
+      call Lowrank_propose(trial, Gc, n_op, nt, HS_new, ratio)
       if (Lowrank_pending() < pend_before) n_repeat_flush = n_repeat_flush + 1
    end subroutine cand_propose
 
    ! Called only for accepted proposals, right after cand_propose.
-   ! nsigma%f(n_op,nt) holds the OLD field.
-   subroutine cand_accept(Gc, n_op, nt, HS_new)
+   ! trial%f(n_op,nt) holds the OLD field.
+   subroutine cand_accept(trial, Gc, n_op, nt, HS_new)
+      use Fields_mod, only: Fields
+     Type(Fields), intent(inout), target :: trial
       complex(dp), intent(inout) :: Gc(:,:,:)
       integer,     intent(in)    :: n_op, nt
       complex(dp), intent(in)    :: HS_new
@@ -281,7 +286,7 @@ contains
       if (.not. cand_lowrank(n_op)) then
          Gc = std_Gwork
       else
-         call Lowrank_accept(Gc, n_op, nt, HS_new)   ! sets nsigma%f(n_op,nt); the driver resets it
+         call Lowrank_accept(trial, Gc, n_op, nt, HS_new)   ! sets trial%f(n_op,nt); the driver resets it
          ! Capacity rule (D5): with the flush before an accept (p > 0 and p + r > N_delay), the pending
          ! rank right after the append never exceeds max(N_delay, r) (r = this vertex's N_non_zero)
          r_last = 0
@@ -307,8 +312,10 @@ contains
 
    ! Upgrade2 (mode Final) through a low-rank variant of the slot local_update: the variant's operations are the same
    ! for delayed, submatrix and auto (Lowrank_init chose the scheme); the standard variant is picked again afterwards.
-   subroutine upgrade_lr(G, n_op, nt, phase, hs_new, toggle)
+   subroutine upgrade_lr(trial, G, n_op, nt, phase, hs_new, toggle)
+      use Fields_mod, only: Fields
       use accelerate_mod, only: Local_update_pick
+     Type(Fields), intent(inout), target :: trial
       complex(dp), intent(inout) :: G(:,:,:), phase
       integer,     intent(in)    :: n_op, nt
       complex(dp), intent(in)    :: hs_new
@@ -318,7 +325,7 @@ contains
       prev = cmplx(1.d0, 0.d0, dp)
       mode = "Final"
       call Local_update_pick('delayed')
-      call Upgrade2(G, n_op, nt, phase, hs_new, prev, 1.d0, 1.d0, toggle, mode, .false.)
+      call Upgrade2([field_view_t(trial)], G, n_op, nt, phase, hs_new, prev, 1.d0, 1.d0, toggle, mode, .false.)
       call Local_update_pick('standard')
    end subroutine upgrade_lr
 
@@ -423,7 +430,9 @@ contains
       model_published = .true.
    end subroutine publish_model
 
-   subroutine clear_case()
+   subroutine clear_case(trial)
+      use Fields_mod, only: Fields
+     Type(Fields), intent(inout), target :: trial
       integer :: n, nf
       if (model_published) then
          call Clear_Ham_state()   ! clears the operators shared with Op_V
@@ -437,7 +446,7 @@ contains
          enddo
          deallocate(Op_V)
       endif
-      if (allocated(nsigma%f)) call nsigma%clear()
+      if (allocated(trial%f)) call trial%clear()
    end subroutine clear_case
 
    subroutine random_permutation(perm)
@@ -457,14 +466,16 @@ contains
       mixed_bond = (case_id == CASE_MIXED .and. mod(n, MIXED_BOND_PERIOD) == 5)
    end function mixed_bond
 
-   subroutine setup_case(case_id)
+   subroutine setup_case(trial, case_id)
+      use Fields_mod, only: Fields
+     Type(Fields), intent(inout), target :: trial
       integer, intent(in) :: case_id
       integer, allocatable :: sites(:), base(:), pairs(:), sites2(:)
       type(Operator) :: Op_tmp
       integer :: n, nf, nt, k, i_mz, i_bond
       real(dp), parameter :: disc(4) = [-2.d0, -1.d0, 1.d0, 2.d0]
 
-      call clear_case()
+      call clear_case(trial)
       if (case_id >= CASE_JZ) then
          call setup_rankn_vertices(case_id)
       else
@@ -560,31 +571,31 @@ contains
       ! Fields per operator type: 1 (Ising) +-1; 2 {+-1, +-2}; 3 continuous real; 4 discrete real part
       ! {+-1, +-2} plus a continuous imaginary part (Spin_Peierls), flip_protocol from the operator (2).
       ! (Op_Wrapup uses E_Exp(nint(real(HS))) for types 1 and 2.)
-      call nsigma%make(M_ops, N_SLICES)
+      call trial%make(M_ops, N_SLICES)
       do n = 1, M_ops
-         nsigma%t(n) = Op_V(n,1)%type
-         nsigma%flip_protocol(n) = Op_V(n,1)%flip_protocol
+         trial%local_type(n) = Op_V(n,1)%type
+         trial%local_protocol(n) = Op_V(n,1)%flip_protocol
       enddo
       do nt = 1, N_SLICES
          do n = 1, M_ops
-            select case (nsigma%t(n))
+            select case (trial%local_type(n))
             case (1)
                if (ranf_wrap() < 0.5d0) then
-                  nsigma%f(n,nt) = cmplx(-1.d0, 0.d0, dp)
+                  trial%f(n,nt) = cmplx(-1.d0, 0.d0, dp)
                else
-                  nsigma%f(n,nt) = cmplx( 1.d0, 0.d0, dp)
+                  trial%f(n,nt) = cmplx( 1.d0, 0.d0, dp)
                endif
             case (2)
                k = 1 + int(4.d0 * ranf_wrap())
                if (k > 4) k = 4
-               nsigma%f(n,nt) = cmplx(disc(k), 0.d0, dp)
+               trial%f(n,nt) = cmplx(disc(k), 0.d0, dp)
             case (4)
                k = 1 + int(4.d0 * ranf_wrap())
                if (k > 4) k = 4
                ! |Im| <= 0.4 initially, one flip (Amplitude 1) moves it by <= 0.5: 1 + Im > 0 (real phi)
-               nsigma%f(n,nt) = cmplx(disc(k), 0.8d0 * ranf_wrap() - 0.4d0, dp)
+               trial%f(n,nt) = cmplx(disc(k), 0.8d0 * ranf_wrap() - 0.4d0, dp)
             case default
-               nsigma%f(n,nt) = cmplx(3.d0 * ranf_wrap() - 1.5d0, 0.d0, dp)
+               trial%f(n,nt) = cmplx(3.d0 * ranf_wrap() - 1.5d0, 0.d0, dp)
             end select
          enddo
       enddo
@@ -795,13 +806,15 @@ contains
    end function diag_rank1
 
    ! A <- e^{dir g phi O} A e^{-dir g phi O}; diagonal rank-1: T = diag(t at p), t = exp(dir * g * phi * E(1))
-   subroutine exact_wrap(A, n_op, nt, dir)
+   subroutine exact_wrap(trial, A, n_op, nt, dir)
+      use Fields_mod, only: Fields
+     Type(Fields), intent(inout), target :: trial
       complex(dp), intent(inout) :: A(:,:,:)
       integer, intent(in) :: n_op, nt, dir
       integer :: nf, p, nb
       complex(dp) :: t, phi, g_loc
       complex(dp), allocatable :: Eb(:,:)
-      phi = nsigma%Phi(n_op, nt)
+      phi = trial%Phi(n_op, nt)
       do nf = 1, N_FL
          g_loc = Op_V(n_op,nf)%g
          if (Op_V(n_op,nf)%get_g_t_alloc()) g_loc = Op_V(n_op,nf)%g_t(nt)
@@ -864,6 +877,8 @@ contains
    end function illcond_case
 
    subroutine run_case(case_id, scheme, N_delay, direction, max_ratio_err, max_G_err, std_drift, cross_slice)
+      use Fields_mod, only: Fields
+     Type(Fields), target :: trial
       integer,          intent(in)  :: case_id, scheme, N_delay
       character(len=*), intent(in)  :: direction
       real(dp),         intent(out) :: max_ratio_err, max_G_err
@@ -899,7 +914,7 @@ contains
       else
          call Ranset([1000 + 17 * case_id])
       endif
-      call setup_case(case_id)
+      call setup_case(trial, case_id)
       n_proposals = 0; n_accepted = 0; n_repeat_flush = 0; n_skipped = 0
       cond_Q_max = 0.d0; cond_S_max = 0.d0; cond_1pA_last = 0.d0
 
@@ -935,14 +950,14 @@ contains
                n = M_ops + 1 - iv
             endif
 
-            hs_old = nsigma%f(n,nt)
+            hs_old = trial%f(n,nt)
             call cand_pre_wrap(Gc, n)
             if (dir == 1) then
                do nf = 1, N_FL
                   call Op_Wrapup(Gref(:,:,nf), Op_V(n,nf), hs_old, Ndim, 1, nt)
                   call Op_Wrapup(Gc(:,:,nf),   Op_V(n,nf), hs_old, Ndim, 1, nt)
                enddo
-               call exact_wrap(Aex, n, nt, +1)
+               call exact_wrap(trial, Aex, n, nt, +1)
                call cand_hook(Gc, n, nt, hs_old, 1, +1)
             else
                do nf = 1, N_FL
@@ -957,7 +972,7 @@ contains
                n_skipped = n_skipped + 1
             else
             ! ---- proposal (drawn once, shared) and fixed decision ----
-            hs_new = nsigma%flip(n,nt)
+            hs_new = trial%flip(n,nt)
             accept = ranf_wrap() < ACCEPT_FRACTION
             n_proposals = n_proposals + 1
             if (accept) n_accepted = n_accepted + 1
@@ -966,35 +981,35 @@ contains
             call random_seed(get=rng_state)
 
             ! ---- reference: Upgrade2 Intermediate on G_ref or a copy ----
-            nsigma%f(n,nt) = hs_old
+            trial%f(n,nt) = hs_old
             R_ref = cmplx(1.d0, 0.d0, dp)
             phase = cmplx(1.d0, 0.d0, dp)
             if (accept) then
-               call Upgrade2(Gref, n, nt, phase, hs_new, R_ref, 1.d0, 1.d0, toggle, mode)
+               call Upgrade2([field_view_t(trial)], Gref, n, nt, phase, hs_new, R_ref, 1.d0, 1.d0, toggle, mode)
             else
                Gtmp = Gref
-               call Upgrade2(Gtmp, n, nt, phase, hs_new, R_ref, 1.d0, 1.d0, toggle, mode)
+               call Upgrade2([field_view_t(trial)], Gtmp, n, nt, phase, hs_new, R_ref, 1.d0, 1.d0, toggle, mode)
             endif
             if (.not. toggle) error stop 'run_case: Upgrade2 Intermediate did not accept'
 
             ! ---- candidate ----
-            nsigma%f(n,nt) = hs_old
-            call cand_propose(Gc, n, nt, hs_new, R_c)
-            nsigma%f(n,nt) = hs_old
+            trial%f(n,nt) = hs_old
+            call cand_propose(trial, Gc, n, nt, hs_new, R_c)
+            trial%f(n,nt) = hs_old
             if (accept) then
-               call cand_accept(Gc, n, nt, hs_new)
-               nsigma%f(n,nt) = hs_old
+               call cand_accept(trial, Gc, n, nt, hs_new)
+               trial%f(n,nt) = hs_old
             endif
             max_ratio_err = max(max_ratio_err, abs(R_c - R_ref) / abs(R_ref))
 
             ! ---- decision ----
             if (accept) then
-               phi_old = nsigma%Phi(n,nt)
-               nsigma%f(n,nt) = hs_new
-               phi_new = nsigma%Phi(n,nt)
+               phi_old = trial%Phi(n,nt)
+               trial%f(n,nt) = hs_new
+               phi_new = trial%Phi(n,nt)
                call exact_flip(Aex, n, nt, phi_old, phi_new)
             else
-               nsigma%f(n,nt) = hs_old
+               trial%f(n,nt) = hs_old
             endif
             call random_seed(put=rng_state)
             endif   ! not skipped
@@ -1006,12 +1021,12 @@ contains
                enddo
                call cand_hook(Gc, n, nt, hs_old, 2, +1)
             else
-               hs_new = nsigma%f(n,nt)       ! post-decision field
+               hs_new = trial%f(n,nt)       ! post-decision field
                do nf = 1, N_FL
                   call Op_Wrapdo(Gref(:,:,nf), Op_V(n,nf), hs_new, Ndim, 1, nt)
                   call Op_Wrapdo(Gc(:,:,nf),   Op_V(n,nf), hs_new, Ndim, 1, nt)
                enddo
-               call exact_wrap(Aex, n, nt, -1)
+               call exact_wrap(trial, Aex, n, nt, -1)
                call cand_hook(Gc, n, nt, hs_new, 1, -1)
             endif
          enddo
@@ -1082,6 +1097,7 @@ end module lowrank_unit_harness
 ! A vertex with support > 8 (bigop: diagonal N = 9) is ineligible for both schemes, and the
 ! delayed scheme reports it with exactly one info line.
 module lowrank_eligibility_section
+  Use field_state_mod, only: field_view_t
    use lowrank_unit_harness, only: dp, clear_case, info_path, SUBMATRIX_RANKN, Op_V, Ndim, N_FL, publish_model
    use Operator_mod
    use Predefined_Int
@@ -1172,6 +1188,8 @@ contains
    end function info_has_line
 
    subroutine run_eligibility_section(n_fail)
+      use Fields_mod, only: Fields
+     Type(Fields), target :: trial
       integer, intent(inout) :: n_fail
       integer :: nf, u, n, c0
       logical :: info_existed, all_elig, sub_ok
@@ -1181,7 +1199,7 @@ contains
            & 'larger than 8; they use the standard update (first: n=2)'
 
       write(6,'(A)') '36-lowrank-unit: eligibility section'
-      call clear_case()
+      call clear_case(trial)
       Ndim = 8; N_FL = 2
 
       ! Vertices: 1, 2 = Mz (diagonal rank-1); 3 = V_SUN bond (non-diagonal rank 2);
@@ -1259,7 +1277,7 @@ contains
 
       ! bigop: Ndim = 12; 1 = Mz, 2 = diagonal N = 9 on sites 1..9, 3 = V_SUN bond, 4 = Mz.
       ! (Its agreement with the reference is checked by the driver, case bigop.)
-      call clear_case()
+      call clear_case(trial)
       Ndim = 12; N_FL = 2
       allocate(Op_V(4, N_FL))
       call Predefined_Int_U_MZ(Op_V(1,1), Op_V(1,2), 1, ELIG_DTAU, ELIG_U)
@@ -1295,7 +1313,7 @@ contains
          open(newunit=u, file=info_path, status='old')
          close(u, status='delete')
       endif
-      call clear_case()
+      call clear_case(trial)
    end subroutine run_eligibility_section
 
 end module lowrank_eligibility_section
@@ -1305,14 +1323,15 @@ end module lowrank_eligibility_section
 ! proposals (case mz, mode "Final", S0_ratio = T0_proposal_ratio = 1, proposals drawn once
 ! beforehand) through Upgrade2 with the standard variant of the slot local_update and with the low-rank one
 ! (delayed and submatrix),
-! each on its own G copy and its own copy of the global nsigma. The proposals hit random
+! each on its own G copy and its own field values. The proposals hit random
 ! vertices, so sites repeat within a block (rank-N submatrix: no flush, one M-form accept formula). Asserted: identical toggle sequence and
 ! fields, |Delta Phase| <= PHASE_TOL, the same next ranf_wrap() value (same RNG consumption),
 ! and G after the final flush (and Lowrank_current_G before it) within TOL_UNIT.
 module lowrank_kernel_equiv_section
+  Use field_state_mod, only: field_view_t
    use lowrank_unit_harness, only: dp, TOL_UNIT, N_SLICES, N_DELAY_LIST, N_NDELAY, CASE_MZ, &
         &                          M_ops, setup_case, random_initial_G, clear_case, upgrade_lr
-   use Hamiltonian_main, only: nsigma, Ndim, N_FL
+   use Hamiltonian_main, only: Ndim, N_FL
    use upgrade_mod
    use Random_Wrap
    use Lowrank_update_mod, only: Lowrank_init, Lowrank_finalize, Lowrank_flush, &
@@ -1325,6 +1344,8 @@ module lowrank_kernel_equiv_section
 contains
 
    subroutine run_kernel_equivalence(n_fail)
+      use Fields_mod, only: Fields
+     Type(Fields), target :: trial
       integer, intent(inout) :: n_fail
 
       complex(dp), allocatable :: G0(:,:,:), Ga(:,:,:), Gb(:,:,:), Aex(:,:,:), Gcur(:,:)
@@ -1352,7 +1373,7 @@ contains
       do isch = 1, size(eq_scheme)
       do id = 1, N_NDELAY
          call Ranset([1000 + 17 * CASE_MZ])
-         call setup_case(CASE_MZ)
+         call setup_case(trial, CASE_MZ)
          allocate(G0(Ndim,Ndim,N_FL), Ga(Ndim,Ndim,N_FL), Gb(Ndim,Ndim,N_FL), Aex(Ndim,Ndim,N_FL), Gcur(Ndim,Ndim))
          do nf = 1, N_FL
             call random_initial_G(G0(:,:,nf), Aex(:,:,nf))
@@ -1361,10 +1382,10 @@ contains
          do k = 1, N_PROP_EQ
             n_eq(k)  = min(M_ops,    1 + int(real(M_ops, dp)    * ranf_wrap()))
             nt_eq(k) = min(N_SLICES, 1 + int(real(N_SLICES, dp) * ranf_wrap()))
-            hs_eq(k) = nsigma%flip(n_eq(k), nt_eq(k))
+            hs_eq(k) = trial%flip(n_eq(k), nt_eq(k))
          enddo
          phase0 = cmplx(cos(0.3d0), sin(0.3d0), dp)
-         f_save = nsigma%f
+         f_save = trial%f
          call random_seed(get=rng_state)
 
          ! ---- pass A: Upgrade2, mode Final ----
@@ -1372,19 +1393,19 @@ contains
          phase_a = phase0
          do k = 1, N_PROP_EQ
             prev = cmplx(1.d0, 0.d0, dp)
-            call Upgrade2(Ga, n_eq(k), nt_eq(k), phase_a, hs_eq(k), prev, 1.d0, 1.d0, tog_a(k), mode)
+            call Upgrade2([field_view_t(trial)], Ga, n_eq(k), nt_eq(k), phase_a, hs_eq(k), prev, 1.d0, 1.d0, tog_a(k), mode)
          enddo
          next_a = ranf_wrap()
-         f_a = nsigma%f
+         f_a = trial%f
 
          ! ---- pass B: Upgrade2 through the low-rank variant, same RNG state and fields ----
-         nsigma%f = f_save
+         trial%f = f_save
          call random_seed(put=rng_state)
          call Lowrank_init(trim(eq_scheme(isch)), N_DELAY_LIST(id))
          Gb = G0
          phase_b = phase0
          do k = 1, N_PROP_EQ
-            call upgrade_lr(Gb, n_eq(k), nt_eq(k), phase_b, hs_eq(k), tog_b(k))
+            call upgrade_lr(trial, Gb, n_eq(k), nt_eq(k), phase_b, hs_eq(k), tog_b(k))
          enddo
          next_b = ranf_wrap()
          n_pend_end = Lowrank_pending()
@@ -1396,9 +1417,9 @@ contains
          enddo
          call Lowrank_flush(Gb)
          gerr = maxval(abs(Gb - Ga)) / gmax
-         same_f = all(nsigma%f == f_a)
+         same_f = all(trial%f == f_a)
          call Lowrank_finalize()
-         nsigma%f = f_save
+         trial%f = f_save
 
          n_acc  = count(tog_a)
          n_mis  = count(tog_a .neqv. tog_b)
@@ -1415,7 +1436,7 @@ contains
          deallocate(G0, Ga, Gb, Aex, Gcur)
       enddo
       enddo
-      call clear_case()
+      call clear_case(trial)
    end subroutine run_kernel_equivalence
 
 end module lowrank_kernel_equiv_section
@@ -1434,11 +1455,12 @@ end module lowrank_kernel_equiv_section
 ! entries (arguments "pending" and "capacity", PASS_REGULAR_EXPRESSION on the error message), see
 ! lowrank_auto_terminate below.
 module lowrank_auto_section
+  Use field_state_mod, only: field_view_t
    use lowrank_unit_harness, only: dp, TOL_UNIT, CASE_MZ, CASE_MIXED, M_ops, setup_case, random_initial_G, &
         &                          clear_case, run_case, cand_set_nd, n_cap_bad, max_pend_cols, info_path, upgrade_lr, &
         &                          H_DELAYED => SCHEME_DELAYED, H_SUBMATRIX => SCHEME_SUBMATRIX
    use lowrank_eligibility_section, only: info_has_line, info_count_line
-   use Hamiltonian_main, only: nsigma, Ndim, N_FL
+   use Hamiltonian_main, only: Ndim, N_FL
    use Lowrank_update_mod, only: Lowrank_init, Lowrank_finalize, Lowrank_static_N_delay, Lowrank_set_N_delay, &
         &                        Lowrank_current_N_delay, Lowrank_tune_slice_begin, Lowrank_tune_slice_end, &
         &                        Lowrank_flush, &
@@ -1541,12 +1563,14 @@ contains
    end function info_count_prefix
 
    ! One "slice" of the timing tests: every vertex of the current case proposed once, then the slice-end flush.
-   subroutine tune_slice(G, phase)
+   subroutine tune_slice(trial, G, phase)
+      use Fields_mod, only: Fields
+     Type(Fields), intent(inout), target :: trial
       complex(dp), intent(inout) :: G(:,:,:), phase
       integer :: n
       logical :: toggle
       do n = 1, M_ops
-         call upgrade_lr(G, n, 1, phase, nsigma%flip(n, 1), toggle)
+         call upgrade_lr(trial, G, n, 1, phase, trial%flip(n, 1), toggle)
       enddo
       call Lowrank_flush(G)
    end subroutine tune_slice
@@ -1557,6 +1581,8 @@ contains
    end function itoa
 
    subroutine run_auto_section(n_fail)
+      use Fields_mod, only: Fields
+     Type(Fields), target :: trial
       integer, intent(inout) :: n_fail
       integer :: is, i, j, got, want, nset, idir, k, n, c_before, nd_cur
       integer :: sch_lr(2), sch_h(2)
@@ -1610,7 +1636,7 @@ contains
       ! ---- auto init on case mz (Ndim = 64, 64 diagonal rank-1 vertices: max_pend = 64, n0 = N0_MZ(is)) ----
       do is = 1, 2
          n0 = N0_MZ(is)
-         call setup_case(CASE_MZ)
+         call setup_case(trial, CASE_MZ)
          call Lowrank_init(trim(sname(is)), 0)
          call auto_check(Lowrank_current_N_delay() == n0, trim(sname(is))//' N_delay = 0 on mz: n0 = '//trim(itoa(n0)), n_fail)
          call auto_check(info_has_line('Sequential scheme: '//trim(sname(is))// &
@@ -1656,7 +1682,7 @@ contains
       enddo
 
       ! ---- K_ND note: submatrix with non-diagonal eligible vertices (case mixed: Ndim = 48, max_pend = 60) ----
-      call setup_case(CASE_MIXED)
+      call setup_case(trial, CASE_MIXED)
       call Lowrank_init('submatrix', 0)
       call Lowrank_finalize()
       call auto_check(info_has_line('Sequential scheme: SUBMATRIX, N_delay = auto (static n0 = 16, Ndim = 48)'// &
@@ -1668,7 +1694,7 @@ contains
            & 'info: delayed auto line without the K_ND note', n_fail)
 
       ! ---- timing state machine (case mz, N_delay = -1: candidates n0/2 n0 2 n0); sweep 1: 2 slices, sweeps 2 and 3: 3 slices ----
-      call setup_case(CASE_MZ)
+      call setup_case(trial, CASE_MZ)
       allocate(G(Ndim, Ndim, N_FL), Aex(Ndim, Ndim, N_FL))
       do is = 1, 2
          n0 = N0_MZ(is)
@@ -1683,7 +1709,7 @@ contains
          do k = 1, 2                                  ! sweep 1: warm-up, N_delay stays n0
             call Lowrank_tune_slice_begin()
             ok = ok .and. Lowrank_current_N_delay() == n0
-            call tune_slice(G, phase)
+            call tune_slice(trial, G, phase)
             call Lowrank_tune_slice_end(k == 2)
          enddo
          call auto_check(ok, trim(sname(is))//' timing: sweep 1 is not timed (N_delay = n0)', n_fail)
@@ -1692,7 +1718,7 @@ contains
                call Lowrank_tune_slice_begin()
                if (j == 2) nd_seen(k) = Lowrank_current_N_delay()
                ok = ok .and. Lowrank_current_N_delay() == cand(k)
-               call tune_slice(G, phase)
+               call tune_slice(trial, G, phase)
                call Lowrank_tune_slice_end(k == 3)    ! the last slice of sweep 3 decides
             enddo
          enddo
@@ -1709,7 +1735,7 @@ contains
          do j = 4, 5                                  ! after the decision: no change, no second decision
             do k = 1, 3
                call Lowrank_tune_slice_begin()
-               call tune_slice(G, phase)
+               call tune_slice(trial, G, phase)
                call Lowrank_tune_slice_end(k == 3)
             enddo
          enddo
@@ -1774,7 +1800,7 @@ contains
       enddo
       call Lowrank_finalize()
       call auto_check(.true., 'timing calls without Lowrank_init / with "standard": no-op', n_fail)
-      call clear_case()
+      call clear_case(trial)
 
    end subroutine run_auto_section
 
@@ -1782,12 +1808,14 @@ contains
    ! with one accepted vertex pending, "capacity" asks for 3 after an N_delay = 0 init of the delayed scheme on case mz (capacity n0 = 2).
    ! Returns only if the call did not terminate (no error message: the test fails).
    subroutine lowrank_auto_terminate(mode)
+      use Fields_mod, only: Fields
       use Lowrank_update_mod, only: Lowrank_propose, Lowrank_accept, Lowrank_pending
+     Type(Fields), target :: trial
       character(len=*), intent(in) :: mode
       complex(dp), allocatable :: G(:,:,:), Aex(:,:,:)
       complex(dp) :: ratio, hs_new
       integer :: nf
-      call setup_case(CASE_MZ)
+      call setup_case(trial, CASE_MZ)
       allocate(G(Ndim, Ndim, N_FL), Aex(Ndim, Ndim, N_FL))
       do nf = 1, N_FL
          call random_initial_G(G(:,:,nf), Aex(:,:,nf))
@@ -1795,9 +1823,9 @@ contains
       call Lowrank_init('delayed', 0)
       select case (mode)
       case ('pending')
-         hs_new = nsigma%flip(1, 1)
-         call Lowrank_propose(G, 1, 1, hs_new, ratio)
-         call Lowrank_accept(G, 1, 1, hs_new)
+         hs_new = trial%flip(1, 1)
+         call Lowrank_propose(trial, G, 1, 1, hs_new, ratio)
+         call Lowrank_accept(trial, G, 1, 1, hs_new)
          if (Lowrank_pending() /= 1) then
             write(6,'(A,I0)') '36-lowrank-unit pending: SETUP FAILED, pending = ', Lowrank_pending()
             return
@@ -1821,15 +1849,16 @@ end module lowrank_auto_section
 ! Seam S3 of the slot local_update (ticket #22; ctest slot-local-update = argument "slot"): every low-rank variant
 ! (delayed, submatrix, auto) against the host variant standard, both through the slot. The driver is the vertex loop
 ! of WRAPGRUP / WRAPGRDO without MALA and S0: the Local_flush slice bracket, Local_wrap N_Type 1 / 2, the proposal
-! nsigma%flip, a draw that skips some vertices, Upgrade2 in mode Final with explicit_g = .false.; N_SLICES slices from
+! trial%flip, a draw that skips some vertices, Upgrade2 in mode Final with explicit_g = .false.; N_SLICES slices from
 ! a random G0 (random_initial_G), up and down. Asserted per row: the same accept / reject sequence and fields, the
 ! same next ranf_wrap() value (same random-number consumption: the replay order), |Delta Phase| <= SLOT_TOL and the
 ! flushed G within SLOT_TOL (relative to max |G|). Control row: the candidate does the N_Type 1 wrap of the first vertex
 ! of the first slice in the wrong direction; that row must differ, else the comparison would not see a wrong variant.
 module lowrank_slot_section
+  Use field_state_mod, only: field_view_t
    use lowrank_unit_harness, only: dp, N_SLICES, M_ops, setup_case, random_initial_G, clear_case, case_name, &
         &                          CASE_MZ, CASE_MIXED, CASE_ASYM, CASE_TV_BOND, CASE_KONDO_J, CASE_SP_TYPE4, CASE_BIGOP
-   use Hamiltonian_main, only: nsigma, Ndim, N_FL
+   use Hamiltonian_main, only: Ndim, N_FL
    use upgrade_mod, only: Upgrade2
    use Random_Wrap
    use Lowrank_update_mod, only: Lowrank_init, Lowrank_finalize
@@ -1850,7 +1879,9 @@ contains
 
    ! The vertex loop over N_SLICES slices through the slot (the picked variant), dir = +1 (WRAPGRUP) or -1 (WRAPGRDO).
    ! control = .true.: the N_Type 1 wrap of the first vertex of the first slice goes the wrong way.
-   subroutine slot_run(G, phase, dir, tog, nprop, control)
+   subroutine slot_run(trial, G, phase, dir, tog, nprop, control)
+      use Fields_mod, only: Fields
+     Type(Fields), intent(inout), target :: trial
       complex(dp), intent(inout) :: G(:,:,:), phase
       integer,     intent(in)    :: dir
       logical,     intent(out)   :: tog(MAX_PROP)
@@ -1865,22 +1896,22 @@ contains
       do it = 1, N_SLICES
          nt = it
          if (dir < 0) nt = N_SLICES + 1 - it
-         call Local_flush(G, Ndim, N_FL, 1, LOCAL_SLICE_BEGIN)
+         call Local_flush([field_view_t(trial)], G, Ndim, N_FL, 1, LOCAL_SLICE_BEGIN)
          do i = 1, M_ops
             n = i
             if (dir < 0) n = M_ops + 1 - i
             d1 = dir
             if (control .and. it == 1 .and. i == 1) d1 = -dir
-            hs(1) = nsigma%f(n, nt)
+            hs(1) = trial%f(n, nt)
             if (dir > 0) then
                call Local_wrap(G, Ndim, N_FL, 1, n, nt, hs, 1, d1, .false.)
             else
                call Local_wrap(G, Ndim, N_FL, 1, n, nt, hs, 2, -1, .false.)
             endif
             if (ranf_wrap() < PROPOSE_PROB) then
-               hs_new = nsigma%flip(n, nt)
+               hs_new = trial%flip(n, nt)
                prev = cmplx(1.d0, 0.d0, dp)
-               call Upgrade2(G, n, nt, phase, hs_new, prev, 1.d0, 1.d0, acc, mode, .false.)
+               call Upgrade2([field_view_t(trial)], G, n, nt, phase, hs_new, prev, 1.d0, 1.d0, acc, mode, .false.)
                nprop = nprop + 1
                if (nprop > MAX_PROP) error stop 'slot_run: MAX_PROP too small'
                tog(nprop) = acc
@@ -1888,15 +1919,17 @@ contains
             if (dir > 0) then
                call Local_wrap(G, Ndim, N_FL, 1, n, nt, hs, 2, +1, .false.)
             else
-               hs(1) = nsigma%f(n, nt)      ! the field after the update
+               hs(1) = trial%f(n, nt)      ! the field after the update
                call Local_wrap(G, Ndim, N_FL, 1, n, nt, hs, 1, d1, .false.)
             endif
          enddo
-         call Local_flush(G, Ndim, N_FL, 1, LOCAL_SLICE_END)
+         call Local_flush([field_view_t(trial)], G, Ndim, N_FL, 1, LOCAL_SLICE_END)
       enddo
    end subroutine slot_run
 
    subroutine run_slot_section(n_fail)
+      use Fields_mod, only: Fields
+     Type(Fields), target :: trial
       integer, intent(inout) :: n_fail
       complex(dp), allocatable :: G0(:,:,:), Gr(:,:,:), Gc(:,:,:), Aex(:,:,:), f_save(:,:), f_ref(:,:)
       integer,     allocatable :: rng_state(:)
@@ -1913,25 +1946,25 @@ contains
       allocate(rng_state(k_seed))
       do ic = 1, size(SLOT_CASES)
          call Ranset([2000 + 31 * SLOT_CASES(ic)])
-         call setup_case(SLOT_CASES(ic))
+         call setup_case(trial, SLOT_CASES(ic))
          allocate(G0(Ndim,Ndim,N_FL), Gr(Ndim,Ndim,N_FL), Gc(Ndim,Ndim,N_FL), Aex(Ndim,Ndim,N_FL))
          do nf = 1, N_FL
             call random_initial_G(G0(:,:,nf), Aex(:,:,nf))
          enddo
          phase0 = cmplx(cos(0.3d0), sin(0.3d0), dp)
-         f_save = nsigma%f
+         f_save = trial%f
          call random_seed(get=rng_state)
          do idir = 1, 2
             dir = 3 - 2 * idir
             ! reference: the variant standard
-            nsigma%f = f_save
+            trial%f = f_save
             call random_seed(put=rng_state)
             call Local_update_pick('standard')
             Gr = G0
             phase_r = phase0
-            call slot_run(Gr, phase_r, dir, tog_r, np_r, .false.)
+            call slot_run(trial, Gr, phase_r, dir, tog_r, np_r, .false.)
             next_r = ranf_wrap()
-            f_ref = nsigma%f
+            f_ref = trial%f
             do iv = 1, size(VARIANTS)
                ! id = 0: the control row (delayed only, N_delay = 3, a wrong wrap)
                do id = 0, size(SLOT_NDELAY)
@@ -1939,20 +1972,20 @@ contains
                   ctrl = (id == 0)
                   nd = 3
                   if (id > 0) nd = SLOT_NDELAY(id)
-                  nsigma%f = f_save
+                  trial%f = f_save
                   call random_seed(put=rng_state)
                   call Lowrank_init(trim(VARIANTS(iv)), nd)
                   call Local_update_pick(trim(VARIANTS(iv)))
                   Gc = G0
                   phase_c = phase0
-                  call slot_run(Gc, phase_c, dir, tog_c, np_c, ctrl)
+                  call slot_run(trial, Gc, phase_c, dir, tog_c, np_c, ctrl)
                   next_c = ranf_wrap()
                   call Lowrank_finalize()
                   call Local_update_pick('standard')
                   gerr = maxval(abs(Gc - Gr)) / maxval(abs(Gr))
                   dphase = abs(phase_c - phase_r)
                   ok = np_c == np_r .and. next_c == next_r .and. gerr <= SLOT_TOL .and. dphase <= SLOT_TOL
-                  if (ok) ok = all(tog_c(1:np_c) .eqv. tog_r(1:np_r)) .and. all(nsigma%f == f_ref)
+                  if (ok) ok = all(tog_c(1:np_c) .eqv. tog_r(1:np_r)) .and. all(trial%f == f_ref)
                   flag = ''
                   if (ctrl) then
                      flag = 'CTRL'
@@ -1966,9 +1999,9 @@ contains
                enddo
             enddo
          enddo
-         nsigma%f = f_save
+         trial%f = f_save
          deallocate(G0, Gr, Gc, Aex)
-         call clear_case()
+         call clear_case(trial)
       enddo
    end subroutine run_slot_section
 
@@ -1976,6 +2009,7 @@ end module lowrank_slot_section
 
 
 program lowrank_unit
+  Use field_state_mod, only: field_view_t
    use lowrank_unit_harness
    use lowrank_eligibility_section, only: run_eligibility_section
    use lowrank_kernel_equiv_section, only: run_kernel_equivalence

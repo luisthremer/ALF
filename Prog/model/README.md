@@ -8,7 +8,7 @@ The physical model and the data types it is made of.
 - `DynamicMatrixArray_mod.F90`: Growable array of polymorphic matrix elements.
 - `ContainerElementBase_mod.F90`: Base type of the elements stored in a DynamicMatrixArray.
 - `OpT_time_dependent.F90`: Hopping operator that depends on time.
-- `Fields_mod.F90`: The auxiliary fields (nsigma): storage, reading and writing.
+- `Fields_mod.F90`: Walker field input validation and restart I/O. Re-exports Fields from Libraries/common/field_state_mod.F90.
 - `WaveFunction_mod.F90`: Trial wave function type.
 - `matTypes_mod.F90`: Matrix types (not compiled).
 - `Predefined_Hop_mod.F90`: Predefined hopping matrices.

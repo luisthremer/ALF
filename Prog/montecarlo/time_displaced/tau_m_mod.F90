@@ -41,7 +41,7 @@
 !
 !--------------------------------------------------------------------
      Module Tau_m_mod
-       Use Hamiltonian_main, only: Ndim, N_FL, N_FL_eff, Calc_Fl_map, Ltrot, Op_V, nsigma, &
+       Use Hamiltonian_main, only: Ndim, N_FL, N_FL_eff, Calc_Fl_map, Ltrot, Op_V, &
             &                      Projector, WF_R
        Use Operator_mod, only: Op_mmultL, Op_mmultR
        Use Control, only: Control_Precision_tau_vals
@@ -92,10 +92,12 @@
 !> The control flow exists once, here; the slot time_displaced computes (host variant below, device variant gpu_tau_mod).
 !> NWRAP is not used (Stab_nt holds the stabilisation points).
 !--------------------------------------------------------------------
-         SUBROUTINE TAU_M(udvst, GR, PHASE, NSTM, NWRAP, STAB_NT, LOBS_ST, LOBS_EN) 
+         SUBROUTINE TAU_M(lanes, udvst, GR, PHASE, NSTM, NWRAP, STAB_NT, LOBS_ST, LOBS_EN)
+           Use field_state_mod, only: field_view_t
            
            Implicit none
      
+           Type(field_view_t), intent(in) :: lanes(:)
            Integer, Intent(In) :: NSTM, NWRAP
            CLASS(UDV_State), Dimension(:,:), ALLOCATABLE, INTENT(IN) :: udvst
            Complex (Kind=Kind(0.d0)), Intent(in) :: GR(NDIM,NDIM,N_FL),  Phase
@@ -119,21 +121,21 @@
            CALL Tau_step_begin(GR, GT0, G0T, G00, GTT)
            NT = 0
            ! slot measure (Symm, reconstruction, ham%OBSERT): G00 and GTT on slice 0
-           CALL Measure_tau(GT0, G0T, G00, GTT, Ndim, N_FL, 1, [PHASE], NT, NT, 0, Mc_step_Weight, .false.)
+           CALL Measure_tau(lanes, GT0, G0T, G00, GTT, Ndim, N_FL, 1, [PHASE], NT, NT, 0, Mc_step_Weight, .false.)
 
            NST = 1
            DO NT = 0,LTROT - 1
               ! Now wrapup:
               NT1 = NT + 1
               ! Langevin/HMC propagate GTT with the forces
-              CALL Tau_step_slice(NT1, .not. forces)
-              If (forces) Call Langevin_HMC%Wrap_Forces(GTT,NT1)
+              CALL Tau_step_slice(lanes(1)%sigma, NT1, .not. forces)
+              If (forces) Call Langevin_HMC%Wrap_Forces(lanes(1)%sigma, GTT,NT1)
               ! slot measure: time displaced (GTT on slice NT1, G00 on slice 0), with Langevin/HMC also equal time on GTT
               with_eq = forces .and. NT1.ge.LOBS_ST .and. NT1.le.LOBS_EN
-              CALL Measure_tau(GT0, G0T, G00, GTT, Ndim, N_FL, 1, [PHASE], NT1, NT1, 0, Mc_step_weight, with_eq)
+              CALL Measure_tau(lanes, GT0, G0T, G00, GTT, Ndim, N_FL, 1, [PHASE], NT1, NT1, 0, Mc_step_weight, with_eq)
               
               IF ( Stab_nt(NST) == NT1 ) THEN
-                 CALL Tau_step_stab(GR, udvst, NST, Stab_nt(NST-1), NT1, chk)
+                 CALL Tau_step_stab(lanes(1)%sigma, GR, udvst, NST, Stab_nt(NST-1), NT1, chk)
                  DO nf_eff = 1,N_FL_eff
                     nf=Calc_Fl_map(nf_eff)
                     Do k = 1, 4
@@ -190,30 +192,34 @@
          END SUBROUTINE Tau_m_begin_host
 
 !> @brief Host variant, one slice: PROPR(GT0), PROPRM1(G0T) and, if gtt, PROPRM1 + PROPR of GTT.
-         SUBROUTINE Tau_m_slice_host(nt1, gtt)
+         SUBROUTINE Tau_m_slice_host(nsigma, nt1, gtt)
+           Use Fields_mod, only: Fields
            Implicit none
+           Type(Fields), intent(in) :: nsigma
            Integer, intent(in) :: nt1
            Logical, intent(in) :: gtt
-           CALL PROPR   (h_GT0,NT1)
-           CALL PROPRM1 (h_G0T,NT1)
+           CALL PROPR   (nsigma, h_GT0,NT1)
+           CALL PROPRM1 (nsigma, h_G0T,NT1)
            If (gtt) then
-              CALL PROPRM1 (h_GTT,NT1)
-              CALL PROPR   (h_GTT,NT1)
+              CALL PROPRM1 (nsigma, h_GTT,NT1)
+              CALL PROPR   (nsigma, h_GTT,NT1)
            endif
          END SUBROUTINE Tau_m_slice_host
 
 !--------------------------------------------------------------------
 !> @brief Host variant, stabilisation point: WRAPUR(ntst, nt1, udvr), CGR2_2 per computed flavour, COMPARE of the four pairs.
 !--------------------------------------------------------------------
-         SUBROUTINE Tau_m_stab_host(GR, udvst, nst, ntst, nt1, chk)
+         SUBROUTINE Tau_m_stab_host(nsigma, GR, udvst, nst, ntst, nt1, chk)
+           Use Fields_mod, only: Fields
            Implicit none
+           Type(Fields), intent(in) :: nsigma
            Complex (Kind=Kind(0.d0)), intent(in) :: GR(:,:,:)
            Class (UDV_State), intent(in) :: udvst(:,:)
            Integer, intent(in) :: nst, ntst, nt1
            Type (tau_check_t), intent(out) :: chk(:,:)
            Integer :: nf, nf_eff
 
-           CALL WRAPUR(NTST, NT1, udvr)
+           CALL WRAPUR(nsigma, NTST, NT1, udvr)
            DO nf_eff = 1,N_FL_eff
               nf=Calc_Fl_map(nf_eff)
               HLP4(:,:) = h_GTT(:,:,nf)
@@ -240,12 +246,14 @@
 
 !--------------------------------------------------------------------
 
-         SUBROUTINE PROPR(AIN,NT) 
+         SUBROUTINE PROPR(nsigma, AIN,NT)
+           Use Fields_mod, only: Fields
 
            ! Ain =       B(NT-1, NT1) 
            ! Aout= Ain = B(NT  , NT1)
 
            Implicit none
+           Type(Fields), intent(in) :: nsigma
            Complex (Kind=Kind(0.D0)), intent(INOUT) :: Ain(Ndim,Ndim,N_FL)
            Integer, INTENT(IN) :: NT
 
@@ -265,7 +273,8 @@
 
 !--------------------------------------------------------------------
 
-         SUBROUTINE PROPRM1(AIN,NT)
+         SUBROUTINE PROPRM1(nsigma, AIN,NT)
+           Use Fields_mod, only: Fields
 
            !Ain = B^{-1}(NT-1, NT1) 
            !Aout= B^{-1}(NT  , NT1)
@@ -273,6 +282,7 @@
            Implicit none
 
            !Arguments 
+           Type(Fields), intent(in) :: nsigma
            Complex (Kind=Kind(0.D0)), intent(Inout) ::  AIN(Ndim, Ndim, N_FL) 
            Integer :: NT
 

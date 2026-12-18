@@ -34,7 +34,8 @@ module wrapur_mod
    implicit none
    contains
  
-     SUBROUTINE WRAPUR(NTAU, NTAU1, UDVR)
+     SUBROUTINE WRAPUR(nsigma, NTAU, NTAU1, UDVR)
+       Use Fields_mod, only: Fields
 
 !--------------------------------------------------------------------
 !> @author 
@@ -54,13 +55,14 @@ module wrapur_mod
         Use Hop_mod, only: Hop_mod_mmthR
         Use UDV_State_mod, only: UDV_State
 #if defined(STAB2) || defined(STAB1)         
-        Use Hamiltonian_main, only: Ndim, N_FL_eff, Calc_Fl_map, Op_V, nsigma
+        Use Hamiltonian_main, only: Ndim, N_FL_eff, Calc_Fl_map, Op_V
         Use UDV_Wrap_mod, only: UDV_WRAP_Pivot
         Use Operator_mod, only: Op_mmultR
         Use MyMats, only: INITD, MMULT
         Implicit None
 
         ! Arguments
+       Type(Fields), intent(in) :: nsigma
         CLASS(UDV_State), intent(inout), allocatable, dimension(:) :: udvr
         Integer,          Intent(IN) :: NTAU1, NTAU
 
@@ -103,9 +105,10 @@ module wrapur_mod
            CALL UDVR(nf_eff)%testscale
         ENDDO
 #else
-        Use Hamiltonian_main, only: N_FL_eff, Calc_Fl_map, Op_V, nsigma
+        Use Hamiltonian_main, only: N_FL_eff, Calc_Fl_map, Op_V
         Use Operator_mod, only: Op_mmultR
         Implicit None
+        Type(Fields), intent(in) :: nsigma
 
         ! Arguments
         CLASS(UDV_State), intent(inout), allocatable, dimension(:) :: udvr

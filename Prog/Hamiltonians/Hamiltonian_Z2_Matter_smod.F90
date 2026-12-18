@@ -422,8 +422,9 @@
 !> a spin flip of Operator n on time slice nt
 !> @details
 !--------------------------------------------------------------------
-        Real (Kind=Kind(0.d0)) function S0(n,nt,Hs_new)
+        Real (Kind=Kind(0.d0)) function S0(nsigma, n,nt,Hs_new)
           Implicit none
+          Type(Fields), intent(in) :: nsigma
           Integer, Intent(IN) :: n,nt
           complex (Kind=Kind(0.d0)), Intent(In) :: Hs_new
 
@@ -518,11 +519,12 @@
 !> The move will be carried out with prbablity  T0 ( sigma -> sigma_new ).   If T0 ( sigma -> sigma_new ) > Ranf
 !> then T0_Proposal_ratio  will be initialized. Otherwise the latter quantity is set to zero.
 !--------------------------------------------------------------------
-        Subroutine Global_move_tau(T0_Proposal_ratio, S0_ratio, &
+        Subroutine Global_move_tau(nsigma, T0_Proposal_ratio, S0_ratio, &
              &                     Flip_list, Flip_length,Flip_value,ntau)
 
 
           Implicit none
+          Type(Fields), intent(in) :: nsigma
           Real (Kind= kind(0.d0)),INTENT(OUT) :: T0_Proposal_ratio, S0_ratio
           Integer                ,INTENT(OUT) :: Flip_list(:)
           Complex (Kind= Kind(0.d0)),INTENT(out) :: Flip_value(:)
@@ -588,17 +590,17 @@
 
           If (Projector) then
              if ( ntau == Ltrot ) then
-                Call Hamiltonian_set_Z2_matter(Isigma2,ntau   )
-                Call Hamiltonian_set_Z2_matter(Isigma3,ntau-1 )
+                Call Hamiltonian_set_Z2_matter(nsigma, Isigma2,ntau   )
+                Call Hamiltonian_set_Z2_matter(nsigma, Isigma3,ntau-1 )
                 S0_Matter = S0_Matter* DW_Matter_tau( Isigma2(I)*Isigma3(I) )
              elseif ( ntau == 1 ) then
-                Call Hamiltonian_set_Z2_matter(Isigma1,ntau + 1)
-                Call Hamiltonian_set_Z2_matter(Isigma2,ntau    )
+                Call Hamiltonian_set_Z2_matter(nsigma, Isigma1,ntau + 1)
+                Call Hamiltonian_set_Z2_matter(nsigma, Isigma2,ntau    )
                 S0_Matter = S0_Matter*DW_Matter_tau ( Isigma1(I)*Isigma2(I) )
              else
-                Call Hamiltonian_set_Z2_matter(Isigma1,ntau +1 )
-                Call Hamiltonian_set_Z2_matter(Isigma2,ntau    )
-                Call Hamiltonian_set_Z2_matter(Isigma3,ntau -1 )
+                Call Hamiltonian_set_Z2_matter(nsigma, Isigma1,ntau +1 )
+                Call Hamiltonian_set_Z2_matter(nsigma, Isigma2,ntau    )
+                Call Hamiltonian_set_Z2_matter(nsigma, Isigma3,ntau -1 )
                 S0_Matter = S0_Matter*DW_Matter_tau ( Isigma1(I)*Isigma2(I) ) * DW_Matter_tau( Isigma2(I)*Isigma3(I) )
              endif
           else
@@ -606,9 +608,9 @@
              if (ntau == Ltrot) ntau_p1 = 1
              ntau_m1 = ntau -1
              if (ntau == 1    ) ntau_m1 = Ltrot
-             Call Hamiltonian_set_Z2_matter(Isigma1,ntau_p1)
-             Call Hamiltonian_set_Z2_matter(Isigma2,ntau   )
-             Call Hamiltonian_set_Z2_matter(Isigma3,ntau_m1)
+             Call Hamiltonian_set_Z2_matter(nsigma, Isigma1,ntau_p1)
+             Call Hamiltonian_set_Z2_matter(nsigma, Isigma2,ntau   )
+             Call Hamiltonian_set_Z2_matter(nsigma, Isigma3,ntau_m1)
              !  Check the dynamics and the ergodicity
              S0_Matter = S0_Matter*DW_Matter_tau ( Isigma1(I)*Isigma2(I) ) * DW_Matter_tau( Isigma2(I)*Isigma3(I) )
           endif
@@ -642,12 +644,13 @@
 !>  Old configuration. The new configuration is stored in nsigma.
 !> \endverbatim
 !-------------------------------------------------------------------
-        Real (Kind=kind(0.d0)) Function Get_Delta_S0_global(Nsigma_old)
+        Real (Kind=kind(0.d0)) Function Get_Delta_S0_global(nsigma, Nsigma_old)
 
           !>  This function computes the ratio:  e^{-S0(nsigma)}/e^{-S0(nsigma_old)}
           Implicit none
 
           !> Arguments
+          Type(Fields), intent(in) :: nsigma
           type (Fields),  Intent(IN)  :: nsigma_old
           !> Local
           Integer :: I,n1,n2,n3,n4,nt,nt1, nc_F, nc_J, nc_h_p, nc_h_m, n1_m, n4_m
@@ -955,10 +958,14 @@
 !>  Time slice
 !> \endverbatim
 !--------------------------------------------------------------------
-        Subroutine Obser(GR,Phase,Ntau, Mc_step_weight)
+        Subroutine Obser(nsigma, dest_scal, dest_local, dest_eq, GR,Phase,Ntau, Mc_step_weight)
 
           Implicit none
 
+          Type(Fields), intent(in) :: nsigma
+          Type(Obser_Vec), allocatable, intent(inout) :: dest_scal(:)
+          Type(Obser_Latt_Local), allocatable, intent(inout) :: dest_local(:)
+          Type(Obser_Latt), allocatable, intent(inout) :: dest_eq(:)
           Complex (Kind=Kind(0.d0)), INTENT(IN) :: GR(Ndim,Ndim,N_FL)
           Complex (Kind=Kind(0.d0)), Intent(IN) :: PHASE
           Integer, INTENT(IN)          :: Ntau
@@ -984,29 +991,29 @@ Integer,  allocatable  :: Isigma(:), Isigmap1(:)
 ! GRC(i,j,nf) = < c^{dagger}_{i,nf } c_{j,nf } >
 
           ! Compute scalar observables.
-          Do I = 1,Size(Obs_scal,1)
-             Obs_scal(I)%N         =  Obs_scal(I)%N + 1
-             Obs_scal(I)%Ave_sign  =  Obs_scal(I)%Ave_sign + Real(ZS,kind(0.d0))
+          Do I = 1,Size(dest_scal,1)
+             dest_scal(I)%N         =  dest_scal(I)%N + 1
+             dest_scal(I)%Ave_sign  =  dest_scal(I)%Ave_sign + Real(ZS,kind(0.d0))
           Enddo
 
           If ( abs(Ham_T) > Zero ) then
              ntau1 = ntau + 1
              If (ntau == Ltrot )  ntau1 = 1
              Allocate ( Isigma(Latt%N), Isigmap1(Latt%N) )
-             Call Hamiltonian_set_Z2_matter(Isigma  ,ntau  )
-             Call Hamiltonian_set_Z2_matter(Isigmap1,ntau1 )
+             Call Hamiltonian_set_Z2_matter(nsigma, Isigma  ,ntau  )
+             Call Hamiltonian_set_Z2_matter(nsigma, Isigmap1,ntau1 )
              
              iFlux_tot = 0
              Do I = 1, Ndim
-                iFlux_tot = iFlux_tot + iFlux(I,Ntau,2)
+                iFlux_tot = iFlux_tot + iFlux(nsigma, I,Ntau,2)
              Enddo
-             Obs_scal(2)%Obs_vec(2)  =   Obs_scal(2)%Obs_vec(2) + cmplx(dble(iFlux_tot),0.d0,kind(0.d0))*ZP*ZS
+             dest_scal(2)%Obs_vec(2)  =   dest_scal(2)%Obs_vec(2) + cmplx(dble(iFlux_tot),0.d0,kind(0.d0))*ZP*ZS
 
              X_ave = 0.d0
              Do I = 1,Latt%N
-                X_ave = X_ave + tau_x(I,ntau, Isigma, Isigmap1)
+                X_ave = X_ave + tau_x(nsigma, I,ntau, Isigma, Isigmap1)
              Enddo
-             Obs_scal(3)%Obs_vec(2)  =  Obs_scal(3)%Obs_vec(2) + cmplx(X_ave,0.d0,kind(0.d0)) * ZP*ZS
+             dest_scal(3)%Obs_vec(2)  =  dest_scal(3)%Obs_vec(2) + cmplx(X_ave,0.d0,kind(0.d0)) * ZP*ZS
              
           else
              ! Ham_T = 0: tau_x and tau_x_c do not read the matter fields, but they are passed (KNOWN_ISSUES T38-2)
@@ -1015,56 +1022,56 @@ Integer,  allocatable  :: Isigma(:), Isigmap1(:)
 
           Zrho = Predefined_Obs_density(GRC, n=Latt%N)
           Zrho = Zrho* dble(N_SUN)
-          Obs_scal(1)%Obs_vec(1)  =    Obs_scal(1)%Obs_vec(1) + Zrho * ZP*ZS
+          dest_scal(1)%Obs_vec(1)  =    dest_scal(1)%Obs_vec(1) + Zrho * ZP*ZS
 
 
           If ( abs(Ham_TZ2) > Zero ) then
              iFlux_tot = 0
              Do I = 1, Ndim
-                iFlux_tot = iFlux_tot + iFlux(I,Ntau,1)
+                iFlux_tot = iFlux_tot + iFlux(nsigma, I,Ntau,1)
              Enddo
-             Obs_scal(2)%Obs_vec(1)  =   Obs_scal(2)%Obs_vec(1) + cmplx(dble(iFlux_tot),0.d0,kind(0.d0))*ZP*ZS
+             dest_scal(2)%Obs_vec(1)  =   dest_scal(2)%Obs_vec(1) + cmplx(dble(iFlux_tot),0.d0,kind(0.d0))*ZP*ZS
              
              X_ave = 0.d0
              Do I = 1,Latt%N
                 do no = 1,2
-                   X_ave = X_ave + sigma_x(i,no,ntau)
+                   X_ave = X_ave + sigma_x(nsigma, i,no,ntau)
                 Enddo
              Enddo
-             Obs_scal(3)%Obs_vec(1)  =  Obs_scal(3)%Obs_vec(1) + cmplx(X_ave,0.d0,kind(0.d0)) * ZP*ZS
+             dest_scal(3)%Obs_vec(1)  =  dest_scal(3)%Obs_vec(1) + cmplx(X_ave,0.d0,kind(0.d0)) * ZP*ZS
 
           Endif
 
           ! Constraint.
           allocate (fac(Latt%N))
           do I  = 1, Latt%N
-             fac(I) = star_sigma_x(I,ntau)*tau_x(I,ntau, Isigma, Isigmap1)
+             fac(I) = star_sigma_x(nsigma, I,ntau)*tau_x(nsigma, I,ntau, Isigma, Isigmap1)
           enddo
-          Call Predefined_Obs_parity_sum(Latt, GRC, N_SUN, fac, ZS, ZP, Obs_scal(4)%Obs_vec(1))
+          Call Predefined_Obs_parity_sum(Latt, GRC, N_SUN, fac, ZS, ZP, dest_scal(4)%Obs_vec(1))
 
 
           ! Green function for electron.
-          Obs_eq(1)%N        = Obs_eq(1)%N + 1
-          Obs_eq(1)%Ave_sign = Obs_eq(1)%Ave_sign + real(ZS,kind(0.d0))
-          If ( abs(Ham_T) > Zero ) Call Predefined_Obs_eq_Green_sign_measure(Latt, GRC, N_SUN, Isigma, ZS, ZP, Obs_eq(1))
+          dest_eq(1)%N        = dest_eq(1)%N + 1
+          dest_eq(1)%Ave_sign = dest_eq(1)%Ave_sign + real(ZS,kind(0.d0))
+          If ( abs(Ham_T) > Zero ) Call Predefined_Obs_eq_Green_sign_measure(Latt, GRC, N_SUN, Isigma, ZS, ZP, dest_eq(1))
 
           ! Compute spin-spin, Green, and den-den correlation functions
-          Call Predefined_Obs_eq_SpinSUN_measure( Latt, Latt_unit, List,  GR, GRC, N_SUN, ZS, ZP, Obs_eq(2) )
-          Call Predefined_Obs_eq_Den_measure    ( Latt, Latt_unit, List,  GR, GRC, N_SUN, ZS, ZP, Obs_eq(3) )
-          Call Predefined_Obs_eq_Green_measure  ( Latt, Latt_unit, List,  GR, GRC, N_SUN, ZS, ZP, Obs_eq(4) )
+          Call Predefined_Obs_eq_SpinSUN_measure( Latt, Latt_unit, List,  GR, GRC, N_SUN, ZS, ZP, dest_eq(2) )
+          Call Predefined_Obs_eq_Den_measure    ( Latt, Latt_unit, List,  GR, GRC, N_SUN, ZS, ZP, dest_eq(3) )
+          Call Predefined_Obs_eq_Green_measure  ( Latt, Latt_unit, List,  GR, GRC, N_SUN, ZS, ZP, dest_eq(4) )
 
           !  Constraint  correlation
-          Obs_eq(5)%N        = Obs_eq(5)%N + 1
-          Obs_eq(5)%Ave_sign = Obs_eq(5)%Ave_sign + real(ZS,kind(0.d0))
+          dest_eq(5)%N        = dest_eq(5)%N + 1
+          dest_eq(5)%Ave_sign = dest_eq(5)%Ave_sign + real(ZS,kind(0.d0))
           allocate (facc(Latt%N,Latt%N))
           Do I = 1,Latt%N
              Do J = 1,Latt%N
                 facc(I,J) = 1.d0
-                if ( i /= j ) facc(I,J) = tau_x_c(I,J,ntau,Isigma, Isigmap1) * star_sigma_x_c(i,j,ntau)
+                if ( i /= j ) facc(I,J) = tau_x_c(nsigma, I,J,ntau,Isigma, Isigmap1) * star_sigma_x_c(nsigma, i,j,ntau)
              Enddo
-             fac(I) = tau_x(I,ntau, Isigma, Isigmap1)*star_sigma_x(i,ntau)
+             fac(I) = tau_x(nsigma, I,ntau, Isigma, Isigmap1)*star_sigma_x(nsigma, i,ntau)
           Enddo
-          Call Predefined_Obs_eq_parity_measure(Latt, GR, GRC, N_SUN, facc, fac, ZS, ZP, Obs_eq(5))
+          Call Predefined_Obs_eq_parity_measure(Latt, GR, GRC, N_SUN, facc, fac, ZS, ZP, dest_eq(5))
           deallocate (fac, facc)
 
           Deallocate ( Isigma, Isigmap1)
@@ -1095,9 +1102,11 @@ Integer,  allocatable  :: Isigma(:), Isigmap1(:)
 !>  Phase
 !> \endverbatim
 !-------------------------------------------------------------------
-        Subroutine ObserT(NT,  GT0,G0T,G00,GTT, PHASE,Mc_step_weight)
+        Subroutine ObserT(nsigma, dest_tau, NT,  GT0,G0T,G00,GTT, PHASE,Mc_step_weight)
           Implicit none
 
+          Type(Fields), intent(in) :: nsigma
+          Type(Obser_Latt), allocatable, intent(inout) :: dest_tau(:)
           Integer         , INTENT(IN) :: NT
           Complex (Kind=Kind(0.d0)), INTENT(IN) :: GT0(Ndim,Ndim,N_FL),G0T(Ndim,Ndim,N_FL),G00(Ndim,Ndim,N_FL),GTT(Ndim,Ndim,N_FL)
           Complex (Kind=Kind(0.d0)), INTENT(IN) :: Phase
@@ -1115,15 +1124,15 @@ Integer,  allocatable  :: Isigma(:), Isigmap1(:)
           ZS = ZS*Mc_step_weight
 
 !!$          If (NT == 0 ) then
-!!$             DO I = 1,Size(Obs_tau,1)
-!!$                Obs_tau(I)%N = Obs_tau(I)%N + 1
-!!$                Obs_tau(I)%Ave_sign = Obs_tau(I)%Ave_sign + Real(ZS,kind(0.d0))
+!!$             DO I = 1,Size(dest_tau,1)
+!!$                dest_tau(I)%N = dest_tau(I)%N + 1
+!!$                dest_tau(I)%Ave_sign = dest_tau(I)%Ave_sign + Real(ZS,kind(0.d0))
 !!$             ENDDO
 !!$          endif
 
-          Call Predefined_Obs_tau_Green_measure  ( Latt, Latt_unit, List, NT, GT0,G0T,G00,GTT,  N_SUN, ZS, ZP, Obs_tau(1) )
-          Call Predefined_Obs_tau_SpinSUN_measure( Latt, Latt_unit, List, NT, GT0,G0T,G00,GTT,  N_SUN, ZS, ZP, Obs_tau(2) )
-          Call Predefined_Obs_tau_Den_measure    ( Latt, Latt_unit, List, NT, GT0,G0T,G00,GTT,  N_SUN, ZS, ZP, Obs_tau(3) )
+          Call Predefined_Obs_tau_Green_measure  ( Latt, Latt_unit, List, NT, GT0,G0T,G00,GTT,  N_SUN, ZS, ZP, dest_tau(1) )
+          Call Predefined_Obs_tau_SpinSUN_measure( Latt, Latt_unit, List, NT, GT0,G0T,G00,GTT,  N_SUN, ZS, ZP, dest_tau(2) )
+          Call Predefined_Obs_tau_Den_measure    ( Latt, Latt_unit, List, NT, GT0,G0T,G00,GTT,  N_SUN, ZS, ZP, dest_tau(3) )
           
         end Subroutine OBSERT
 
@@ -1135,10 +1144,11 @@ Integer,  allocatable  :: Isigma(:), Isigmap1(:)
 !> Returns the flux on a plaquette. I is the left-bottom corner.
 !>
 !--------------------------------------------------------------------
-      Integer Function  iFlux(I,nt,nb_type)
+      Integer Function  iFlux(nsigma, I,nt,nb_type)
 
         Implicit none
 
+        Type(Fields), intent(in) :: nsigma
         Integer, INTENT(IN) :: I,nt, nb_type
 
         ! Local
@@ -1168,12 +1178,13 @@ Integer,  allocatable  :: Isigma(:), Isigmap1(:)
 !>  the initial field
 !> \endverbatim
 !--------------------------------------------------------------------
-      Subroutine  Hamiltonian_set_nsigma(Initial_field)
+      Subroutine  Hamiltonian_set_nsigma(nsigma, Initial_field)
 
         ! The user can set the initial configuration
 
         Implicit none
 
+        Type(Fields), intent(inout) :: nsigma
         Complex (Kind=Kind(0.d0)), allocatable, dimension(:,:), Intent(INOUT) :: Initial_field
 
         ! Local
@@ -1228,7 +1239,7 @@ Integer,  allocatable  :: Isigma(:), Isigmap1(:)
               do nc = 1,size(Initial_field,1)
                  nsigma%f(nc,nt) = Initial_field(nc,nt)
               enddo
-              Call Hamiltonian_set_Z2_matter(Isigma1,nt)
+              Call Hamiltonian_set_Z2_matter(nsigma, Isigma1,nt)
               Do nc = 1,Latt%N
                  if ( Isigma(nc) .ne.  Isigma1(nc)  ) then
                     Write(error_unit,*) 'Error in Hamiltonian_set_Z2_matter'
@@ -1254,13 +1265,14 @@ Integer,  allocatable  :: Isigma(:), Isigmap1(:)
 !>
 !> @details
 !--------------------------------------------------------------------
-      Subroutine  Hamiltonian_set_Z2_matter(Isigma,nt)
+      Subroutine  Hamiltonian_set_Z2_matter(nsigma, Isigma,nt)
 
         ! On input :  Link variables  nsigma(:,nt)
         ! On output:  The Z2_matter fields Isigma on the time slice.
 
         Implicit none
 
+        Type(Fields), intent(in) :: nsigma
         Integer, Intent(IN)                  :: nt
         Integer, allocatable, INTENT(INOUT)  :: Isigma(:)
 
@@ -1322,10 +1334,11 @@ Integer,  allocatable  :: Isigma(:), Isigmap1(:)
 !> @details
 !> \endverbatim
 !--------------------------------------------------------------------
-      Real (Kind=Kind(0.d0)) function tau_x(i,nt, Isigma, Isigmap1)
+      Real (Kind=Kind(0.d0)) function tau_x(nsigma, i,nt, Isigma, Isigmap1)
         
         Implicit none
 
+        Type(Fields), intent(in) :: nsigma
         Integer, Intent(IN) ::  i, nt
         Integer, Intent(IN) :: Isigma(:), Isigmap1(:)
         
@@ -1361,10 +1374,11 @@ Integer,  allocatable  :: Isigma(:), Isigmap1(:)
 !> @details
 !> \endverbatim
 !--------------------------------------------------------------------
-      Real (Kind=Kind(0.d0)) function tau_x_c(i,j,nt, Isigma, Isigmap1)
+      Real (Kind=Kind(0.d0)) function tau_x_c(nsigma, i,j,nt, Isigma, Isigmap1)
         
         Implicit none
 
+        Type(Fields), intent(in) :: nsigma
         Integer, Intent(IN) ::  i,j, nt
         Integer, Intent(IN) :: Isigma(:), Isigmap1(:)
         
@@ -1466,10 +1480,11 @@ Integer,  allocatable  :: Isigma(:), Isigmap1(:)
 !> @details
 !> \endverbatim
 !--------------------------------------------------------------------
-      Real (Kind=Kind(0.d0)) function sigma_x(i,n_orientation,nt)
+      Real (Kind=Kind(0.d0)) function sigma_x(nsigma, i,n_orientation,nt)
         
         Implicit none
 
+        Type(Fields), intent(in) :: nsigma
         Integer, Intent(IN) ::  i, nt, n_orientation
 
         Real ( Kind =Kind(0.d0) ) :: X
@@ -1486,11 +1501,11 @@ Integer,  allocatable  :: Isigma(:), Isigmap1(:)
         If  (Abs(Ham_TZ2) > Zero ) then
            X = X *  DW_Ising_tau( nsigma%i(Field_list(I ,n_orientation,1),nt )*nsigma%i(Field_list(I ,n_orientation,1),nt1) )
            if ( n_orientation == 1 ) then
-              F1 = iFlux(i                  , nt,1)
-              F2 = iFlux(latt%nnlist(i,0,-1), nt,1)
+              F1 = iFlux(nsigma, i                  , nt,1)
+              F2 = iFlux(nsigma, latt%nnlist(i,0,-1), nt,1)
            else
-              F1 = iFlux(i                  , nt,1)
-              F2 = iFlux(latt%nnlist(i,-1,0), nt,1)
+              F1 = iFlux(nsigma, i                  , nt,1)
+              F2 = iFlux(nsigma, latt%nnlist(i,-1,0), nt,1)
            endif
            X  = X * DW_Ising_Flux(F1,F2)
            If (Abs(Ham_T) > Zero )  then
@@ -1513,10 +1528,11 @@ Integer,  allocatable  :: Isigma(:), Isigmap1(:)
 !> @details
 !> \endverbatim
 !--------------------------------------------------------------------
-      Real (Kind=Kind(0.d0)) function star_sigma_x(i,nt)
+      Real (Kind=Kind(0.d0)) function star_sigma_x(nsigma, i,nt)
         
         Implicit none
 
+        Type(Fields), intent(in) :: nsigma
         Integer, Intent(IN) ::  i, nt
 
         Real ( Kind =Kind(0.d0) ) :: X
@@ -1562,10 +1578,11 @@ Integer,  allocatable  :: Isigma(:), Isigmap1(:)
 !> @details
 !> \endverbatim
 !--------------------------------------------------------------------
-      Real (Kind=Kind(0.d0)) function star_sigma_x_c(i,j,nt)
+      Real (Kind=Kind(0.d0)) function star_sigma_x_c(nsigma, i,j,nt)
         
         Implicit none
 
+        Type(Fields), intent(in) :: nsigma
         Integer, Intent(IN) ::  i, j, nt
 
         Integer :: I3, I4, J3,J4,  nt1

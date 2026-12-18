@@ -56,36 +56,22 @@ Module qmc_walker_mod
   !> (WRAPUL, WRAPUR, Global_Updates, Langevin_HMC, Tau_m, Tau_p, ...)
   !> declare their dummy arguments ALLOCATABLE.
   !>
-  !> Several walkers in one process (N_walkers > 1, task T12): the field
-  !> configuration (nsigma%f) and the random number generator state are per
-  !> chain but live outside the walker (nsigma%t and %flip_protocol come from
-  !> Op_V and are the same for all chains). Walker_activate moves
-  !> them from the walker into nsigma and the generator, Walker_deactivate
-  !> moves them back (move_alloc, no copy). Walkers run one after another;
-  !> all other module state is scratch, statistics or model data.
-  !> With N_walkers = 1 both routines do nothing.
-  !>
-  !> Walker groups (ticket #31, ADR 0005, batching level W1): the N_walkers walkers of a process form
-  !> N_walkers/walker_group_size groups of consecutive walkers (walker_group_size from the acceleration file,
-  !> default 1). Every algorithm step takes a group. A group of one walker is activated once around the whole
-  !> sweep (Walker_group_enter / _leave), exactly as before; in a larger group each step activates every walker in turn
-  !> (Walker_select / Walker_release), so the per-walker model data (today the fields and the random number state;
-  !> with W2 also the couplings) is reached through the walker. W1: the walkers of a group share the model, the
-  !> parameters and the storage layout Stab_nt.
-  !> A step that hands the whole group to a slot in one call (luisthremer/ALF#327) lends the fields and random number
-  !> states of its walkers to group_fields_mod for the time of the step (Walker_group_lend / Walker_group_return).
+  !> Each walker owns sigma from initialisation through checkpoint, including
+  !> any restart cache. Only the serial intrinsic RNG needs switching. Group
+  !> calls pass the walkers' fields directly (ADR 0012). A lane is transient.
   !--------------------------------------------------------------------
 
   Use iso_fortran_env, only: error_unit
   Use UDV_State_mod, only: UDV_State
   Use Hamiltonian_main, only: Ndim, N_FL, N_FL_eff, N_SUN, Calc_Fl_map, Projector, WF_L, WF_R, &
-       &                      ham, nsigma, Op_V, reconstruction_needed
+       &                      ham, Op_V, reconstruction_needed
   Use Operator_mod, only: Op_phase
   Use wrapul_mod, only: WRAPUL
   Use cgr1_mod, only: CGR, CGR_work_alloc, CGR_work_dealloc
   Use QMC_runtime_var, only: get_Ltau, get_N_walkers
   Use lowrank_update_mod, only: Lowrank_assert_flushed
-  Use group_fields_mod, only: Group_begin, Group_lend, Group_return, Group_end
+  Use Fields_mod, only: Fields
+  Use Random_Wrap, only: legacy_rng_t, Legacy_resume, Legacy_suspend
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
   Use accel_config_mod, only: Accel_declare_number, Accel_get_int, ACCEL_STABLE
   Use Tau_m_mod, only: Tau_m_work_alloc, Tau_m_work_dealloc
@@ -107,11 +93,10 @@ Module qmc_walker_mod
      Integer                                                  :: NSTM
      Integer,                   Dimension(:),     Allocatable :: Stab_nt
      Class (UDV_State),         Dimension(:,:),   Allocatable :: udvst
-     ! Chain index (seed line, confin_/confout_ number) and, while the walker
-     ! is not active, its fields nsigma%f and random number generator state
-     Integer                                                  :: chain
-     Complex (Kind=Kind(0.d0)), Dimension(:,:),   Allocatable :: f
-     Integer,                   Dimension(:),     Allocatable :: rng
+     ! Stable identity within a parameter set. The file suffix is logical_id.
+     Integer :: parameter_group, logical_id
+     Type(Fields) :: sigma
+     Type(legacy_rng_t) :: rng
   end Type qmc_walker_t
 
   ! Walkers allocated so far: the kernel work arrays exist once per process
@@ -123,8 +108,7 @@ Module qmc_walker_mod
   public :: Walker_layout, Walker_alloc, Walker_dealloc, Walker_init_stack, Walker_init_GR, &
        &    Walker_set_nwrap, Reset_udv, Walker_activate, Walker_deactivate, Walker_stack_on_device
   public :: Walker_declare_settings, Walker_group_check, Walker_group_size, Walker_group_count, Walker_group_first, &
-       &    Walker_group_last, Walker_group_enter, Walker_group_leave, Walker_select, Walker_release, &
-       &    Walker_group_lend, Walker_group_return
+       &    Walker_group_last, Walker_group_enter, Walker_group_leave, Walker_select, Walker_release
 
   contains
 
@@ -223,37 +207,23 @@ Module qmc_walker_mod
 
     !--------------------------------------------------------------------
     !> @brief
-    !> Makes the walker the active chain: its fields go into nsigma%f and its
-    !> random number generator state into the generator. Does nothing with
-    !> N_walkers = 1 (the single walker is always active).
-    !--------------------------------------------------------------------
+    !> Resume the serial intrinsic stream of this walker if switching streams.
     Subroutine Walker_activate(walker)
       Type (qmc_walker_t), intent(inout) :: walker
 
       If (get_N_walkers() == 1) return
-      Call move_alloc(walker%f, nsigma%f)
-      ! RANDOM_SEED directly, not Ranset: Ranset reseeds when the first state word is 0
-      Call random_seed(put=walker%rng)
+      Call Legacy_resume(walker%rng)
     end Subroutine Walker_activate
 
     !--------------------------------------------------------------------
     !> @brief
-    !> Stores the active chain's fields and random number generator state in
-    !> the walker. No low-rank update may be pending (they are flushed at the
-    !> end of every time slice). Does nothing with N_walkers = 1.
-    !--------------------------------------------------------------------
+    !> Save the serial stream. No low-rank update may be pending here.
     Subroutine Walker_deactivate(walker)
       Type (qmc_walker_t), intent(inout) :: walker
-      Integer :: k
 
       If (get_N_walkers() == 1) return
       Call Lowrank_assert_flushed("Walker_deactivate")
-      Call move_alloc(nsigma%f, walker%f)
-      If (.not. allocated(walker%rng)) then
-         Call random_seed(size=k)
-         allocate(walker%rng(k))
-      endif
-      Call random_seed(get=walker%rng)
+      Call Legacy_suspend(walker%rng)
     end Subroutine Walker_deactivate
 
     !--------------------------------------------------------------------
@@ -269,13 +239,13 @@ Module qmc_walker_mod
          NT1 = walker%Stab_nt(NST+1)
          NT  = walker%Stab_nt(NST  )
          !Write(6,*)'Hi', NT1,NT, NST
-         CALL WRAPUL(NT1, NT, walker%UDVL)
+         CALL WRAPUL(walker%sigma, NT1, NT, walker%UDVL)
          Do nf_eff = 1,N_FL_eff
             walker%UDVST(NST, nf_eff) = walker%UDVL(nf_eff)
          ENDDO
       ENDDO
       NT1 = walker%stab_nt(1)
-      CALL WRAPUL(NT1, 0, walker%UDVL)
+      CALL WRAPUL(walker%sigma, NT1, 0, walker%UDVL)
     end Subroutine Walker_init_stack
 
     !--------------------------------------------------------------------
@@ -293,10 +263,10 @@ Module qmc_walker_mod
       do nf_eff = 1,N_Fl_eff
          nf=Calc_Fl_map(nf_eff)
          CALL CGR(Z, NVAR, walker%GR(:,:,nf), walker%UDVR(nf_eff), walker%UDVL(nf_eff))
-         call Op_phase(Z,OP_V,Nsigma,nf)
+         call Op_phase(Z,OP_V,walker%sigma,nf)
          walker%Phase_array(nf)=Z
       Enddo
-      if (reconstruction_needed) call ham%weight_reconstruction(walker%Phase_array)
+      if (reconstruction_needed) call ham%weight_reconstruction(walker%sigma, walker%Phase_array)
       walker%Phase=product(walker%Phase_array)
       walker%Phase=walker%Phase**N_SUN
     end Subroutine Walker_init_GR
@@ -439,28 +409,5 @@ Module qmc_walker_mod
       Integer,             intent(in)    :: iw
       If (size(group) > 1) Call Walker_deactivate(group(iw))
     end Subroutine Walker_release
-
-    !> @brief Start of a step that hands a group of several walkers to a slot in one call: the fields and random number
-    !> states of the (inactive) walkers are lent to group_fields_mod, where the vertex loop and the host variants reach
-    !> them per walker (no copy). No low-rank update may be pending (as Walker_deactivate).
-    Subroutine Walker_group_lend(group)
-      Type (qmc_walker_t), intent(inout) :: group(:)
-      Integer :: iw
-      Call Lowrank_assert_flushed("Walker_group_lend")
-      Call Group_begin(size(group))
-      Do iw = 1, size(group)
-         Call Group_lend(iw, group(iw)%f, group(iw)%rng)
-      Enddo
-    end Subroutine Walker_group_lend
-
-    !> @brief End of such a step: the walkers get their fields and random number states back.
-    Subroutine Walker_group_return(group)
-      Type (qmc_walker_t), intent(inout) :: group(:)
-      Integer :: iw
-      Do iw = 1, size(group)
-         Call Group_return(iw, group(iw)%f, group(iw)%rng)
-      Enddo
-      Call Group_end()
-    end Subroutine Walker_group_return
 
 end Module qmc_walker_mod
