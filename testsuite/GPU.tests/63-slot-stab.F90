@@ -74,6 +74,7 @@ Program Test_slot_stab
   Call Walker_init_stack(w)
   Call Walker_init_GR(w)
   Call Setup_gpu_stack(w)
+  h%sigma = w%sigma
   Call Walker_layout(h, Ltrot, get_Nwrap())
   Call Walker_alloc(h)
   Call Walker_init_stack(h)
@@ -230,8 +231,8 @@ contains
     Call set_NBin(1)
     Call set_Ltau(1)
     Call Setup_model(N_op)
-    Call Setup_fields(N_op)
-    Call Setup_update_schemes(N_op, 'info')
+    Call Setup_fields(w%sigma, N_op)
+    Call Setup_update_schemes(w%sigma, N_op, 'info')
   end Subroutine setup_model_for_run
 
 end Program Test_slot_stab

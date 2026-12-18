@@ -67,7 +67,7 @@
 !> \verbatim Type (WaveFunction), dimension(:),   allocatable
 !> Right trial wave function.   For both wave functions the index runs over the flavor index. \endverbatim
 !>
-!> @param [public]  nsigma
+!> @param [in] nsigma (explicit argument, inout for proposals)
 !> \verbatim Type(Fields)
 !> Contains all auxiliary fields in the variable f(:,:). The first index runs through the operator
 !> sequence. The second through the time slices.   \endverbatim
@@ -578,12 +578,16 @@
 !>  Time slice
 !> \endverbatim
 !-------------------------------------------------------------------
-        subroutine Obser(GR,Phase,Ntau, Mc_step_weight)
+        subroutine Obser(nsigma, dest_scal, dest_local, dest_eq, GR,Phase,Ntau, Mc_step_weight)
 
           Use Predefined_Obs
 
           Implicit none
 
+          Type(Fields), intent(in) :: nsigma
+          Type(Obser_Vec), allocatable, intent(inout) :: dest_scal(:)
+          Type(Obser_Latt_Local), allocatable, intent(inout) :: dest_local(:)
+          Type(Obser_Latt), allocatable, intent(inout) :: dest_eq(:)
           Complex (Kind=Kind(0.d0)), INTENT(IN) :: GR(Ndim,Ndim,N_FL)
           Complex (Kind=Kind(0.d0)), Intent(IN) :: PHASE
           Integer, INTENT(IN)          :: Ntau
@@ -605,9 +609,9 @@
 ! GRC(i,j,nf) = < c^{dagger}_{i,nf } c_{j,nf } >
 
           ! Compute scalar observables.
-          Do I = 1,Size(Obs_scal,1)
-             Obs_scal(I)%N         =  Obs_scal(I)%N + 1
-             Obs_scal(I)%Ave_sign  =  Obs_scal(I)%Ave_sign + Real(ZS,kind(0.d0))
+          Do I = 1,Size(dest_scal,1)
+             dest_scal(I)%N         =  dest_scal(I)%N + 1
+             dest_scal(I)%Ave_sign  =  dest_scal(I)%Ave_sign + Real(ZS,kind(0.d0))
           Enddo
 
 
@@ -616,24 +620,24 @@
           Call Predefined_Obs_bond_sum(Latt, GRC, 1, 0, [1, 2], Zkin)
           If (L2 > 1) Call Predefined_Obs_bond_sum(Latt, GRC, 0, 1, [2, 1], Zkin)
           Zkin = Zkin*cmplx(-Ham_T,0.d0,Kind(0.d0))
-          Obs_scal(1)%Obs_vec(1)  =    Obs_scal(1)%Obs_vec(1) + Zkin *ZP* ZS
+          dest_scal(1)%Obs_vec(1)  =    dest_scal(1)%Obs_vec(1) + Zkin *ZP* ZS
 
 
           ZPot = Predefined_Obs_onsite_pair(GRC, 1, 2)
 Zpot = Zpot*ham_U
-          Obs_scal(2)%Obs_vec(1)  =  Obs_scal(2)%Obs_vec(1) + Zpot * ZP*ZS
+          dest_scal(2)%Obs_vec(1)  =  dest_scal(2)%Obs_vec(1) + Zpot * ZP*ZS
 
 
           Zrho = Predefined_Obs_density(GRC, fl=[1, 2])
-Obs_scal(3)%Obs_vec(1)  =    Obs_scal(3)%Obs_vec(1) + Zrho * ZP*ZS
-          Obs_scal(4)%Obs_vec(1)  =    Obs_scal(4)%Obs_vec(1) + (Zkin + Zpot)*ZP*ZS
+dest_scal(3)%Obs_vec(1)  =    dest_scal(3)%Obs_vec(1) + Zrho * ZP*ZS
+          dest_scal(4)%Obs_vec(1)  =    dest_scal(4)%Obs_vec(1) + (Zkin + Zpot)*ZP*ZS
 
-          Do I = 1,Size(Obs_eq,1)
-             Obs_eq(I)%N         =  Obs_eq(I)%N + 1
-             Obs_eq(I)%Ave_sign  =  Obs_eq(I)%Ave_sign + Real(ZS,kind(0.d0))
+          Do I = 1,Size(dest_eq,1)
+             dest_eq(I)%N         =  dest_eq(I)%N + 1
+             dest_eq(I)%Ave_sign  =  dest_eq(I)%Ave_sign + Real(ZS,kind(0.d0))
           Enddo
 
-          Call Predefined_Obs_eq_SpinDen_measure(Latt, GR, GRC, ZS, ZP, Obs_eq)
+          Call Predefined_Obs_eq_SpinDen_measure(Latt, GR, GRC, ZS, ZP, dest_eq)
 
           deallocate(GRC)
         end Subroutine Obser
@@ -661,12 +665,14 @@ Obs_scal(3)%Obs_vec(1)  =    Obs_scal(3)%Obs_vec(1) + Zrho * ZP*ZS
 !>  Phase
 !> \endverbatim
 !-------------------------------------------------------------------
-        Subroutine ObserT(NT,  GT0,G0T,G00,GTT, PHASE, Mc_step_weight )
+        Subroutine ObserT(nsigma, dest_tau, NT,  GT0,G0T,G00,GTT, PHASE, Mc_step_weight )
 
           Use Predefined_Obs
 
           Implicit none
 
+          Type(Fields), intent(in) :: nsigma
+          Type(Obser_Latt), allocatable, intent(inout) :: dest_tau(:)
           Integer         , INTENT(IN) :: NT
           Complex (Kind=Kind(0.d0)), INTENT(IN) :: GT0(Ndim,Ndim,N_FL),G0T(Ndim,Ndim,N_FL),G00(Ndim,Ndim,N_FL),GTT(Ndim,Ndim,N_FL)
           Complex (Kind=Kind(0.d0)), INTENT(IN) :: Phase
@@ -681,12 +687,12 @@ Obs_scal(3)%Obs_vec(1)  =    Obs_scal(3)%Obs_vec(1) + Zrho * ZP*ZS
           ZS = ZS*Mc_step_weight
 
           If (NT == 0 ) then
-             Do I = 1,Size(Obs_tau,1)
-                Obs_tau(I)%N         =  Obs_tau(I)%N + 1
-                Obs_tau(I)%Ave_sign  =  Obs_tau(I)%Ave_sign + Real(ZS,kind(0.d0))
+             Do I = 1,Size(dest_tau,1)
+                dest_tau(I)%N         =  dest_tau(I)%N + 1
+                dest_tau(I)%Ave_sign  =  dest_tau(I)%Ave_sign + Real(ZS,kind(0.d0))
              Enddo
           Endif
-          Call Predefined_Obs_tau_SpinDen_measure(Latt, NT, GT0, G0T, G00, GTT, ZS, ZP, Obs_tau)
+          Call Predefined_Obs_tau_SpinDen_measure(Latt, NT, GT0, G0T, G00, GTT, ZS, ZP, dest_tau)
 
         end Subroutine OBSERT
 
@@ -696,8 +702,9 @@ Obs_scal(3)%Obs_vec(1)  =    Obs_scal(3)%Obs_vec(1) + Zrho * ZP*ZS
 !> @details
 !> This has to be overloaded in the Hamiltonian submodule.
 !--------------------------------------------------------------------
-      subroutine weight_reconstruction(weight)
+      subroutine weight_reconstruction(nsigma, weight)
          implicit none
+        Type(Fields), intent(in) :: nsigma
          complex (Kind=Kind(0.d0)), Intent(inout) :: weight(:)
 
          weight(nf_reconst) = conjg(Weight(nf_calc))  
@@ -718,11 +725,12 @@ Obs_scal(3)%Obs_vec(1)  =    Obs_scal(3)%Obs_vec(1) + Zrho * ZP*ZS
 !>  Green function: Gr(I,J,nf) = <c_{I,nf } c^{dagger}_{J,nf } > on time slice ntau
 !> \endverbatim
 !-------------------------------------------------------------------
-      subroutine GR_reconstruction(GR)
+      subroutine GR_reconstruction(nsigma, GR)
 
          Use Predefined_Obs, only: Predefined_Obs_reconstruct
          Implicit none
 
+        Type(Fields), intent(in) :: nsigma
          Complex (Kind=Kind(0.d0)), INTENT(INOUT) :: GR(Ndim,Ndim,N_FL)
          Integer :: I,J,imj
          real (kind=kind(0.d0)), allocatable :: X(:,:)
@@ -760,10 +768,11 @@ Obs_scal(3)%Obs_vec(1)  =    Obs_scal(3)%Obs_vec(1) + Zrho * ZP*ZS
 !>  G0T(I,J,nf) = <T c_{I,nf }(0  ) c^{dagger}_{J,nf }(tau)>
 !> \endverbatim
 !-------------------------------------------------------------------
-      Subroutine GRT_reconstruction(GT0, G0T)
+      Subroutine GRT_reconstruction(nsigma, GT0, G0T)
          Use Predefined_Obs, only: Predefined_Obs_reconstruct_tau
          Implicit none
 
+        Type(Fields), intent(in) :: nsigma
          Complex (Kind=Kind(0.d0)), INTENT(INOUT) :: GT0(Ndim,Ndim,N_FL), G0T(Ndim,Ndim,N_FL)
          Integer :: I,J,imj
          real (kind=kind(0.d0)), allocatable :: X(:,:)

@@ -21,6 +21,7 @@
 !   Spin_Peierls | Z2_Matter. control: the reference uses one coupling of the case times 1.01 (a planted weight defect); the program
 !   then succeeds only if every check that depends on that coupling fails and every other check passes.
 Program Ham_weights
+  Use Fields_mod, only: Fields
 #ifdef MPI
   Use mpi
 #endif
@@ -28,6 +29,7 @@ Program Ham_weights
   Use Predefined_Lattices, only: Predefined_Latt
   Use Lattices_v3, only: Lattice, Unit_cell
   Implicit none
+  Type(Fields) :: trial
 
   Integer, parameter :: dp = Kind(0.d0)
   Real (Kind=dp), parameter :: TOL = 1.d-10, PLANT = 1.01d0
@@ -271,19 +273,19 @@ contains
     Enddo
     Do nt = 1, Ltrot
        Do n = 1, size(Op_V,1)
-          nsigma%f(n,nt) = cmplx(2.d0*rnd() - 1.d0, 0.d0, dp)
+          trial%f(n,nt) = cmplx(2.d0*rnd() - 1.d0, 0.d0, dp)
        Enddo
     Enddo
     Do k = 1, 4
        n = 1 + mod(5*k, size(Op_V,1)); nt = 1 + mod(k, Ltrot); new = 2.d0*rnd() - 1.d0
        phi = 0.d0
        Do i = 1, size(Op_V,1)
-          phi(site(i), nt) = real(nsigma%f(i,nt), dp)
+          phi(site(i), nt) = real(trial%f(i,nt), dp)
        Enddo
        x_old = dot_product(phi(:,nt), matmul(Vi, phi(:,nt)))
        phi(site(n), nt) = new
        x_new = dot_product(phi(:,nt), matmul(Vi, phi(:,nt)))
-       Call check('log S0', cmplx(log(ham%S0(n, nt, cmplx(new, 0.d0, dp))), 0.d0, dp), &
+       Call check('log S0', cmplx(log(ham%S0(trial, n, nt, cmplx(new, 0.d0, dp))), 0.d0, dp), &
             &     cmplx(-NS*dtau/4.d0*(x_new - x_old), 0.d0, dp), .true.)
     Enddo
   end Subroutine case_lrc
@@ -306,8 +308,8 @@ contains
        xb(n) = .false.
        If (Op_V(n,1)%type == 4) xb(n) = abs(pos(Op_V(n,1)%P(1),2) - pos(Op_V(n,1)%P(2),2)) < 1.d-8
        Do nt = 1, Ltrot
-          nsigma%f(n,nt) = cmplx(real(1 + mod(n + nt, 2), dp)*merge(1.d0, -1.d0, mod(n, 3) == 0), 0.d0, dp)
-          If (Op_V(n,1)%type == 4) nsigma%f(n,nt) = cmplx(1.d0, 2.d0*rnd() - 1.d0, dp)
+          trial%f(n,nt) = cmplx(real(1 + mod(n + nt, 2), dp)*merge(1.d0, -1.d0, mod(n, 3) == 0), 0.d0, dp)
+          If (Op_V(n,1)%type == 4) trial%f(n,nt) = cmplx(1.d0, 2.d0*rnd() - 1.d0, dp)
        Enddo
     Enddo
     Call measure()
@@ -319,9 +321,9 @@ contains
     Do n = 1, size(Op_V,1)
        If (Op_V(n,1)%type /= 4) cycle
        If (xb(n)) then
-          phx = phx + aimag(nsigma%f(n,NTM))
+          phx = phx + aimag(trial%f(n,NTM))
        else
-          phy = phy + aimag(nsigma%f(n,NTM))
+          phy = phy + aimag(trial%f(n,NTM))
        endif
     Enddo
     Call check('Pot',     obs('Pot', 1),  pot, .false.)
@@ -340,7 +342,7 @@ contains
        Call swap_field(n, nt, new)
        s_new = phonon_action(n, jb, kk, mm)
        Call swap_field(n, nt, new)                      ! back to the old configuration
-       Call check('log S0', cmplx(log(ham%S0(n, nt, new)), 0.d0, dp), cmplx(-(s_new - s_old), 0.d0, dp), .true.)
+       Call check('log S0', cmplx(log(ham%S0(trial, n, nt, new)), 0.d0, dp), cmplx(-(s_new - s_old), 0.d0, dp), .true.)
     Enddo
   end Subroutine case_sp
 
@@ -375,9 +377,9 @@ contains
           tau(i,nt) = merge(1, -1, rnd() < 0.5d0)
        Enddo
        Do n = 1, size(Op_V,1)
-          nsigma%f(n,nt) = (1.d0, 0.d0)
-          If (kind_(n) == 1 .and. rnd() < 0.5d0) nsigma%f(n,nt) = (-1.d0, 0.d0)
-          If (kind_(n) == 2) nsigma%f(n,nt) = cmplx(tau(Op_V(n,1)%P(1),nt)*tau(Op_V(n,1)%P(2),nt), 0, dp)
+          trial%f(n,nt) = (1.d0, 0.d0)
+          If (kind_(n) == 1 .and. rnd() < 0.5d0) trial%f(n,nt) = (-1.d0, 0.d0)
+          If (kind_(n) == 2) trial%f(n,nt) = cmplx(tau(Op_V(n,1)%P(1),nt)*tau(Op_V(n,1)%P(2),nt), 0, dp)
        Enddo
     Enddo
     Call measure()
@@ -402,12 +404,12 @@ contains
        If (n == 0) cycle
        nt = 1 + mod(2*k, Ltrot)
        w_old = gauge_logw(); f_old = flux_sum(nt)
-       nsigma%f(n,nt) = -nsigma%f(n,nt)
+       trial%f(n,nt) = -trial%f(n,nt)
        w_new = gauge_logw(); f_new = flux_sum(nt)
-       nsigma%f(n,nt) = -nsigma%f(n,nt)
+       trial%f(n,nt) = -trial%f(n,nt)
        nplaq = nplaq + 1
        ! the control perturbs K: only flips that change the flux of slice nt depend on it
-       Call check('log S0', cmplx(log(ham%S0(n, nt, -nsigma%f(n,nt))), 0.d0, dp), cmplx(w_new - w_old, 0.d0, dp), &
+       Call check('log S0', cmplx(log(ham%S0(trial, n, nt, -trial%f(n,nt))), 0.d0, dp), cmplx(w_new - w_old, 0.d0, dp), &
             &     f_new /= f_old)
     Enddo
     If (nplaq < 4) error stop 'Z2: too few gauge flips'
@@ -421,12 +423,12 @@ contains
     Do t1 = 1, Ltrot
        Do b = 1, size(Op_V,1)
           If (kind_(b) /= 1) cycle
-          If (nsigma%i(b,t1) == nsigma%i(b, 1 + mod(t1, Ltrot))) then
+          If (trial%i(b,t1) == trial%i(b, 1 + mod(t1, Ltrot))) then
              gauge_logw = gauge_logw + log(cosh(dtau*g))
           else
              gauge_logw = gauge_logw + log(sinh(dtau*g))
           endif
-          gauge_logw = gauge_logw - dtau*jm*nsigma%i(b,t1)*nsigma%i(bond_field(Op_V(b,1)%P(1), Op_V(b,1)%P(2), 2), t1)
+          gauge_logw = gauge_logw - dtau*jm*trial%i(b,t1)*trial%i(bond_field(Op_V(b,1)%P(1), Op_V(b,1)%P(2), 2), t1)
        Enddo
        Do i2 = 1, Nd
           gauge_logw = gauge_logw - dtau*kp*plaquette(i2, t1, 1)
@@ -458,8 +460,8 @@ contains
     Integer, intent(in) :: i, t1, kd
     Integer :: ix, iy, iy_
     ix = site_at(i, 1, 0); iy = site_at(i, 0, 1); iy_ = site_at(i, 1, 1)
-    plaquette = nsigma%i(bond_field(i, ix, kd), t1)*nsigma%i(bond_field(ix, iy_, kd), t1)* &
-         &      nsigma%i(bond_field(iy, iy_, kd), t1)*nsigma%i(bond_field(i, iy, kd), t1)
+    plaquette = trial%i(bond_field(i, ix, kd), t1)*trial%i(bond_field(ix, iy_, kd), t1)* &
+         &      trial%i(bond_field(iy, iy_, kd), t1)*trial%i(bond_field(i, iy, kd), t1)
   end function plaquette
 
   ! ===================================================================== set-up
@@ -526,15 +528,15 @@ contains
 
   Subroutine make_fields()
     Integer :: n
-    Call nsigma%make(size(Op_V,1), Ltrot)
+    Call trial%make(size(Op_V,1), Ltrot)
     Do n = 1, size(Op_V,1)
-       nsigma%t(n) = Op_V(n,1)%type
-       nsigma%flip_protocol(n) = Op_V(n,1)%flip_protocol
+       trial%local_type(n) = Op_V(n,1)%type
+       trial%local_protocol(n) = Op_V(n,1)%flip_protocol
     Enddo
   end Subroutine make_fields
 
   Subroutine measure()
-    Call ham%Obser(GR, (1.d0, 0.d0), NTM, 1.d0)
+    Call ham%Obser(trial, Obs_scal, Obs_local, Obs_eq, GR, (1.d0, 0.d0), NTM, 1.d0)
   end Subroutine measure
 
   Complex (Kind=dp) function obs(name, comp)
@@ -772,7 +774,7 @@ contains
     Real (Kind=dp) :: p0, p1
     phonon_action = 0.d0
     Do t1 = 1, Ltrot
-       p0 = aimag(nsigma%f(n,t1)); p1 = aimag(nsigma%f(n, 1 + mod(t1, Ltrot)))
+       p0 = aimag(trial%f(n,t1)); p1 = aimag(trial%f(n, 1 + mod(t1, Ltrot)))
        phonon_action = phonon_action + dtau*(mm/2.d0*((p1 - p0)/dtau)**2 + kk/2.d0*(p0 + jb/(4.d0*kk))**2)
     Enddo
   end function phonon_action
@@ -781,7 +783,7 @@ contains
     Integer, intent(in) :: n, nt
     Complex (Kind=dp), intent(inout) :: z
     Complex (Kind=dp) :: tmp
-    tmp = nsigma%f(n,nt); nsigma%f(n,nt) = z; z = tmp
+    tmp = trial%f(n,nt); trial%f(n,nt) = z; z = tmp
   end Subroutine swap_field
 
   ! ===================================================================== numerics

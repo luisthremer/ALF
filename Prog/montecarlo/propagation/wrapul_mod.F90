@@ -34,7 +34,8 @@ module wrapul_mod
    implicit none
    contains
       
-      SUBROUTINE WRAPUL(NTAU1, NTAU, UDVL)
+      SUBROUTINE WRAPUL(nsigma, NTAU1, NTAU, UDVL)
+        Use Fields_mod, only: Fields
 
 !--------------------------------------------------------------------
 !> @author 
@@ -56,7 +57,7 @@ module wrapul_mod
 
         Use UDV_State_mod, only: UDV_State
 #if defined(STAB2) ||  defined(STAB1) 
-        Use Hamiltonian_main, only: Ndim, N_FL_eff, Calc_Fl_map, Op_V, nsigma
+        Use Hamiltonian_main, only: Ndim, N_FL_eff, Calc_Fl_map, Op_V
         Use Hop_mod, only: Hop_mod_mmthl
         Use UDV_Wrap_mod, only: UDV_WRAP_Pivot
         Use Operator_mod, only: Op_mmultL
@@ -65,6 +66,7 @@ module wrapul_mod
         Implicit none
 
         ! Arguments
+        Type(Fields), intent(in) :: nsigma
         CLASS(UDV_State), intent(inout), allocatable, dimension(:) :: UDVL
         Integer :: NTAU1, NTAU
 
@@ -112,10 +114,11 @@ module wrapul_mod
         ENDDO
 
 #else
-        Use Hamiltonian_main, only: N_FL_eff, Calc_Fl_map, Op_V, nsigma
+        Use Hamiltonian_main, only: N_FL_eff, Calc_Fl_map, Op_V
         Use Hop_mod, only: Hop_mod_mmthlc
         Use Operator_mod, only: Op_mmultR
         Implicit none
+        Type(Fields), intent(in) :: nsigma
         
         ! Arguments
         CLASS(UDV_State), intent(inout), allocatable, dimension(:) :: UDVL

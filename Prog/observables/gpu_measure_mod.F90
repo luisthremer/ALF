@@ -176,8 +176,10 @@ Contains
 !> @details
 !> Called at the end of Setup_gpu (device stabilisation set up, so gpu_stab_on is final).
 !--------------------------------------------------------------------
-  Subroutine gpu_measure_setup()
+  Subroutine gpu_measure_setup(nsigma)
+    Use Fields_mod, only: Fields
     Implicit none
+    Type(Fields), intent(in) :: nsigma
     Character (len=400) :: line
     Character (len=200) :: reason, treason
     Logical :: eq_ok, tau_ok
@@ -215,7 +217,7 @@ Contains
     endif
     treason = ''
     if (len_trim(reason) == 0) then
-       call record_plans(eq_ok, tau_ok, reason, treason)
+       call record_plans(nsigma, eq_ok, tau_ok, reason, treason)
        if (eq_ok) then
           m_eq = .true.
           m_tau = tau_ok
@@ -439,7 +441,9 @@ Contains
   End Subroutine note_host_steps
 
   !> RECORD runs of ham%Obser and ham%ObserT on dummy data, host observables saved and restored; which plans have kernels
-  Subroutine record_plans(eq_ok, tau_ok, reason, treason)
+  Subroutine record_plans(nsigma, eq_ok, tau_ok, reason, treason)
+    Use Fields_mod, only: Fields
+    Type(Fields), intent(in) :: nsigma
     Logical, intent(out) :: eq_ok, tau_ok
     Character (len=*), intent(inout) :: reason, treason
     Type (snap_t) :: sn
@@ -455,18 +459,18 @@ Contains
     call snap(sn, .true.)
     ! probes (the observables are restored after each): a formula of Obser / ObserT that reads G outside the helpers
     ! changes the observables differently for two different G; a reconstruction outside the helpers writes G
-    eq_g = reads_g(OBS_PLAN_EQ)
+    eq_g = reads_g(nsigma, OBS_PLAN_EQ)
     tau_g = .false.
-    if (get_Ltau() == 1 .and. allocated(Obs_tau)) tau_g = reads_g(OBS_PLAN_TAU)
+    if (get_Ltau() == 1 .and. allocated(Obs_tau)) tau_g = reads_g(nsigma, OBS_PLAN_TAU)
     rc_w = .false.
-    if (reconstruction_needed) rc_w = recon_writes_g()
+    if (reconstruction_needed) rc_w = recon_writes_g(nsigma)
     call Obs_dev_reset()
     ! from zero, as in the probes (T44-1): no unset accumulator enters the recording run (snap restores them afterwards)
     call ham%Init_obs(get_Ltau())
     ! the sequence of the host variant (measure_mod): Calc_Fl reconstruction, then ham%Obser / ham%ObserT
     call Obs_dev_record_begin(OBS_PLAN_EQ)
-    if (reconstruction_needed) call ham%GR_reconstruction(Gz)
-    call ham%Obser(Gz, (1.d0, 0.d0), 1, 1.d0)
+    if (reconstruction_needed) call ham%GR_reconstruction(nsigma, Gz)
+    call ham%Obser(nsigma, Obs_scal, Obs_local, Obs_eq, Gz, (1.d0, 0.d0), 1, 1.d0)
     lk = Obs_dev_record_end()
     call note_host_steps(OBS_PLAN_EQ)
     call note_unmeasured(OBS_PLAN_EQ)
@@ -481,11 +485,11 @@ Contains
     if (eq_ok .and. get_Ltau() == 1 .and. allocated(Obs_tau)) then
        call Obs_dev_record_begin(OBS_PLAN_TAU)
        if (reconstruction_needed) then
-          call ham%GR_reconstruction(Gz)
-          call ham%GR_reconstruction(Gz)
-          call ham%GRT_reconstruction(Gz, Gy)
+          call ham%GR_reconstruction(nsigma, Gz)
+          call ham%GR_reconstruction(nsigma, Gz)
+          call ham%GRT_reconstruction(nsigma, Gz, Gy)
        endif
-       call ham%ObserT(0, Gz, Gz, Gz, Gz, (1.d0, 0.d0), 1.d0)
+       call ham%ObserT(nsigma, Obs_tau, 0, Gz, Gz, Gz, Gz, (1.d0, 0.d0), 1.d0)
        lk = Obs_dev_record_end()
        call note_host_steps(OBS_PLAN_TAU)
        call note_unmeasured(OBS_PLAN_TAU)
@@ -511,7 +515,9 @@ Contains
   !> Probe of plan p (OBS_PLAN_EQ: ham%Obser, OBS_PLAN_TAU: ham%ObserT) in RECORD mode, twice, on two different G: .true. if
   !> the observables differ (a formula reads G outside the helpers, which add nothing in RECORD mode; formulas of the fields
   !> only give the same numbers twice). The observables and the plan are reset afterwards.
-  Logical Function reads_g(p)
+  Logical Function reads_g(nsigma, p)
+    Use Fields_mod, only: Fields
+    Type(Fields), intent(in) :: nsigma
     Integer, intent(in) :: p
     Type (snap_t) :: s0, sa, sb
     Complex (Kind=Kind(0.d0)), allocatable :: GA(:,:,:), GB(:,:,:)
@@ -543,9 +549,9 @@ Contains
       call ham%Init_obs(get_Ltau())
       call Obs_dev_record_begin(p)
       if (p == OBS_PLAN_EQ) then
-         call ham%Obser(G, (1.d0, 0.d0), 1, 1.d0)
+         call ham%Obser(nsigma, Obs_scal, Obs_local, Obs_eq, G, (1.d0, 0.d0), 1, 1.d0)
       else
-         call ham%ObserT(0, G, G, G, G, (1.d0, 0.d0), 1.d0)
+         call ham%ObserT(nsigma, Obs_tau, 0, G, G, G, G, (1.d0, 0.d0), 1.d0)
       endif
       lk = Obs_dev_record_end()
       ! negative control ALF_GPU_FAULT=ownloop (debug build): the first scalar observable of the model reads G in a loop of
@@ -566,7 +572,9 @@ Contains
 
   !> Probe of the reconstruction in RECORD mode: .true. if ham%GR_reconstruction or ham%GRT_reconstruction writes G (the
   !> helpers only record there, so a loop of the model's own did it). The plan is reset afterwards.
-  Logical Function recon_writes_g()
+  Logical Function recon_writes_g(nsigma)
+    Use Fields_mod, only: Fields
+    Type(Fields), intent(in) :: nsigma
     Complex (Kind=Kind(0.d0)), allocatable :: GA(:,:,:), GB(:,:,:), GA0(:,:,:), GB0(:,:,:)
     Logical :: lk
     allocate(GA(m_nd, m_nd, m_nfl), GB(m_nd, m_nd, m_nfl), GA0(m_nd, m_nd, m_nfl), GB0(m_nd, m_nd, m_nfl))
@@ -574,12 +582,12 @@ Contains
     GA = GA0; GB = GB0
     call Obs_dev_reset()
     call Obs_dev_record_begin(OBS_PLAN_EQ)
-    call ham%GR_reconstruction(GA)
+    call ham%GR_reconstruction(nsigma, GA)
     lk = Obs_dev_record_end()
     recon_writes_g = any(GA /= GA0)
     GA = GA0
     call Obs_dev_record_begin(OBS_PLAN_TAU)
-    call ham%GRT_reconstruction(GA, GB)
+    call ham%GRT_reconstruction(nsigma, GA, GB)
     lk = Obs_dev_record_end()
     recon_writes_g = recon_writes_g .or. any(GA /= GA0) .or. any(GB /= GB0)
     deallocate(GA, GB, GA0, GB0)
@@ -859,17 +867,21 @@ Contains
 !> @brief Slot entry, equal time. On G_d (and the plan on the device): Symm on the device, then ham%Obser in RUN mode;
 !> otherwise the host variant.
 !--------------------------------------------------------------------
-  Subroutine Measure_eq_dev(G, n, nfl, nw, phase, ntau, weight)
+  Subroutine Measure_eq_dev(lanes, G, n, nfl, nw, phase, ntau, weight)
+    Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
+    Use field_state_mod, only: field_view_t, Fields_views_valid
+    Type(field_view_t), intent(in) :: lanes(:)
     Integer, intent(in) :: n, nfl, nw, ntau
     Complex (Kind=Kind(0.d0)), intent(inout) :: G(n, n, nfl, nw)
     Complex (Kind=Kind(0.d0)), intent(in) :: phase(nw)
     Real (Kind=Kind(0.d0)), intent(in) :: weight
     Integer :: nf
     Logical :: on_dev
+    If (.not. Fields_views_valid(lanes, nw)) Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
     on_dev = .false.
     if (allocated(G_d) .and. nw == 1) on_dev = same_addr(G, G_d)
     if (.not. (on_dev .and. gpu_measure_eq_dev())) then
-       call Measure_eq_host(G, n, nfl, nw, phase, ntau, weight)
+       call Measure_eq_host(lanes, G, n, nfl, nw, phase, ntau, weight)
        return
     endif
     if (.not. m_dev) call alloc_dev()
@@ -887,13 +899,13 @@ Contains
        enddo
        m_gw = .true.
        call Obs_dev_run_begin(OBS_PLAN_EQ)
-       if (reconstruction_needed) call ham%GR_reconstruction(Gw)
-       call ham%Obser(Gw, phase(1), ntau, weight)
+       if (reconstruction_needed) call ham%GR_reconstruction(lanes(1)%sigma, Gw)
+       call ham%Obser(lanes(1)%sigma, Obs_scal, Obs_local, Obs_eq, Gw, phase(1), ntau, weight)
     else
        m_gw = .false.
        call Obs_dev_run_begin(OBS_PLAN_EQ)
-       if (reconstruction_needed) call ham%GR_reconstruction(G_d)     ! flavours not computed, as the host variant does in G
-       call ham%Obser(G_d, phase(1), ntau, weight)
+       if (reconstruction_needed) call ham%GR_reconstruction(lanes(1)%sigma, G_d)     ! flavours not computed, as the host variant does in G
+       call ham%Obser(lanes(1)%sigma, Obs_scal, Obs_local, Obs_eq, G_d, phase(1), ntau, weight)
     endif
     call Obs_dev_run_end()
   End Subroutine Measure_eq_dev
@@ -902,7 +914,10 @@ Contains
 !> @brief Slot entry, time displaced. On the tau-pass arrays GT0_d.. (and the tau plan on the device): Symm on the device
 !> (G00 reused while gpu_measure_g00_same), then ham%ObserT in RUN mode; otherwise the host variant.
 !--------------------------------------------------------------------
-  Subroutine Measure_tau_dev(GT0, G0T, G00, GTT, n, nfl, nw, phase, nt, t, t0, weight, with_eq)
+  Subroutine Measure_tau_dev(lanes, GT0, G0T, G00, GTT, n, nfl, nw, phase, nt, t, t0, weight, with_eq)
+    Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
+    Use field_state_mod, only: field_view_t, Fields_views_valid
+    Type(field_view_t), intent(in) :: lanes(:)
     Integer, intent(in) :: n, nfl, nw, nt, t, t0
     Logical, intent(in) :: with_eq
     Complex (Kind=Kind(0.d0)), intent(inout) :: GT0(n, n, nfl, nw), G0T(n, n, nfl, nw), G00(n, n, nfl, nw), &
@@ -911,10 +926,11 @@ Contains
     Real (Kind=Kind(0.d0)), intent(in) :: weight
     Integer :: nf
     Logical :: on_dev, reuse
+    If (.not. Fields_views_valid(lanes, nw)) Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
     on_dev = .false.
     if (allocated(GT0_d) .and. nw == 1 .and. .not. with_eq) on_dev = same_addr(GT0, GT0_d)
     if (.not. (on_dev .and. gpu_measure_tau_dev())) then
-       call Measure_tau_host(GT0, G0T, G00, GTT, n, nfl, nw, phase, nt, t, t0, weight, with_eq)
+       call Measure_tau_host(lanes, GT0, G0T, G00, GTT, n, nfl, nw, phase, nt, t, t0, weight, with_eq)
        return
     endif
     if (.not. m_tdev) call alloc_tdev()
@@ -940,19 +956,19 @@ Contains
        enddo
        call Obs_dev_run_begin(OBS_PLAN_TAU)
        if (reconstruction_needed) then         ! idempotent: a reused symmetrised G00 may be reconstructed again
-          call ham%GR_reconstruction(Ts(:,:,:,3))
-          call ham%GR_reconstruction(Ts(:,:,:,4))
-          call ham%GRT_reconstruction(Ts(:,:,:,1), Ts(:,:,:,2))
+          call ham%GR_reconstruction(lanes(1)%sigma, Ts(:,:,:,3))
+          call ham%GR_reconstruction(lanes(1)%sigma, Ts(:,:,:,4))
+          call ham%GRT_reconstruction(lanes(1)%sigma, Ts(:,:,:,1), Ts(:,:,:,2))
        endif
-       call ham%ObserT(nt, Ts(:,:,:,1), Ts(:,:,:,2), Ts(:,:,:,3), Ts(:,:,:,4), phase(1), weight)
+       call ham%ObserT(lanes(1)%sigma, Obs_tau, nt, Ts(:,:,:,1), Ts(:,:,:,2), Ts(:,:,:,3), Ts(:,:,:,4), phase(1), weight)
     else
        call Obs_dev_run_begin(OBS_PLAN_TAU)
        if (reconstruction_needed) then
-          call ham%GR_reconstruction(G00(:,:,:,1))
-          call ham%GR_reconstruction(GTT(:,:,:,1))
-          call ham%GRT_reconstruction(GT0(:,:,:,1), G0T(:,:,:,1))
+          call ham%GR_reconstruction(lanes(1)%sigma, G00(:,:,:,1))
+          call ham%GR_reconstruction(lanes(1)%sigma, GTT(:,:,:,1))
+          call ham%GRT_reconstruction(lanes(1)%sigma, GT0(:,:,:,1), G0T(:,:,:,1))
        endif
-       call ham%ObserT(nt, GT0(:,:,:,1), G0T(:,:,:,1), G00(:,:,:,1), GTT(:,:,:,1), phase(1), weight)
+       call ham%ObserT(lanes(1)%sigma, Obs_tau, nt, GT0(:,:,:,1), G0T(:,:,:,1), G00(:,:,:,1), GTT(:,:,:,1), phase(1), weight)
     endif
     call Obs_dev_run_end()
     m_g00_same = .true.                          ! G00 changes only in the tau variant's begin and stab (they clear the flag)

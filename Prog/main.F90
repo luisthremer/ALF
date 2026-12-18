@@ -109,10 +109,11 @@
 !> \endverbatim
 !--------------------------------------------------------------------
 Program Main
+  Use Fields_mod, only: Fields_out
 
   Use QMC_runtime_var, only: get_cpu_max, get_global_mala_moves, get_global_moves, get_global_tau_moves, get_ltau, &
        &                     get_nbin, get_nsweep, get_sequential
-  Use Hamiltonian_main, only: ham, nsigma, Group_Comm
+  Use Hamiltonian_main, only: ham, Group_Comm
   Use files_mod, only: str_to_upper
   Use Natural_Constants, only: Eps_small
   Use Control, only: Control_init, make_truncation
@@ -198,9 +199,9 @@ Program Main
      ! Configurations for a restart (with the Langevin/HMC forces for a single walker, KNOWN_ISSUES L4)
      Do iw = 1, size(walkers)
         Call Walker_activate(walkers(iw))
-        If (size(walkers) == 1) Call Langevin_HMC_cache_pack(nsigma%restart_cache, &
+        If (size(walkers) == 1) Call Langevin_HMC_cache_pack(walkers(iw)%sigma%restart_cache, &
              &   .not. (get_sequential() .or. get_Global_moves() .or. get_Global_tau_moves() .or. get_Global_MALA_moves()), get_Ltau())
-        Call nsigma%out(Group_Comm, walkers(iw)%chain)
+        Call Fields_out(walkers(iw)%sigma, Group_Comm, walkers(iw)%logical_id, walkers(iw)%parameter_group)
         Call Walker_deactivate(walkers(iw))
      Enddo
 

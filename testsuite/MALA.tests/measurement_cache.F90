@@ -2,6 +2,7 @@
 ! Test callbacks reject all observations inside a trial update. After the decision,
 ! they check the retained fields, Green function and phase, including on rejection.
 module measurement_fixture
+  Use field_state_mod, only: field_view_t
   use Hamiltonian_main
   use Fields_mod
   implicit none
@@ -28,22 +29,34 @@ contains
     endif
   end subroutine
 
-  subroutine bosonic_force(Forces_0)
+  subroutine bosonic_force(nsigma, Forces_0)
+    Use Fields_mod, only: Fields
+    Type(Fields), intent(in) :: nsigma
     real(dp), allocatable, intent(inout) :: Forces_0(:,:)
     Forces_0 = real(nsigma%f,dp)
   end subroutine
 
-  real(dp) function delta_action(nsigma_old)
+  real(dp) function delta_action(nsigma, nsigma_old)
+    Use Fields_mod, only: Fields
+    Type(Fields), intent(in) :: nsigma
     type(Fields), intent(in) :: nsigma_old
     delta_action = 0.5d0 * sum(real(nsigma_old%f,dp)**2 - real(nsigma%f,dp)**2)
   end function
 
-  subroutine select_fields(Flip_list)
+  subroutine select_fields(nsigma, Flip_list)
+    Use Fields_mod, only: Fields
+    Type(Fields), intent(in) :: nsigma
     integer, intent(out) :: Flip_list(:,:)
     Flip_list = 1
   end subroutine
 
-  subroutine observe(GR, Phase, Ntau, Mc_step_weight)
+  subroutine observe(nsigma, dest_scal, dest_local, dest_eq, GR, Phase, Ntau, Mc_step_weight)
+    Use Observables, only: Obser_Vec, Obser_Latt, Obser_Latt_Local
+    Use Fields_mod, only: Fields
+    Type(Fields), intent(in) :: nsigma
+    Type(Obser_Vec), allocatable, intent(inout) :: dest_scal(:)
+    Type(Obser_Latt_Local), allocatable, intent(inout) :: dest_local(:)
+    Type(Obser_Latt), allocatable, intent(inout) :: dest_eq(:)
     complex(dp), intent(in) :: GR(Ndim,Ndim,N_FL), Phase
     integer, intent(in) :: Ntau
     real(dp), intent(in) :: Mc_step_weight
@@ -58,7 +71,11 @@ contains
     measurements = measurements + 1
   end subroutine
 
-  subroutine observe_tau(NT, GT0, G0T, G00, GTT, PHASE, Mc_step_weight)
+  subroutine observe_tau(nsigma, dest_tau, NT, GT0, G0T, G00, GTT, PHASE, Mc_step_weight)
+    Use Observables, only: Obser_Vec, Obser_Latt, Obser_Latt_Local
+    Use Fields_mod, only: Fields
+    Type(Fields), intent(in) :: nsigma
+    Type(Obser_Latt), allocatable, intent(inout) :: dest_tau(:)
     integer, intent(in) :: NT
     complex(dp), intent(in) :: GT0(Ndim,Ndim,N_FL), G0T(Ndim,Ndim,N_FL)
     complex(dp), intent(in) :: G00(Ndim,Ndim,N_FL), GTT(Ndim,Ndim,N_FL), PHASE
@@ -80,6 +97,8 @@ contains
 end module
 
 program test_measurement_cache
+  Use field_state_mod, only: field_view_t
+  Use Fields_mod, only: Fields
   use measurement_fixture
   use Langevin_HMC_mod
   use Hop_mod
@@ -94,6 +113,7 @@ program test_measurement_cache
   use slot_forces_mod, only: Forces_pick
   use time_displaced_mod, only: Tau_step_pick
   implicit none
+  Type(Fields), target :: trial
   type(Langevin_HMC_type) :: cached, fresh
   class(UDV_State), allocatable :: left(:), right(:), storage(:,:)
   complex(dp), allocatable :: gr(:,:,:), gr_tilde(:,:,:), work(:,:)
@@ -117,8 +137,8 @@ program test_measurement_cache
   ! Ndim=1, N_FL=1, N_SUN=1, Ltrot=2, Thtrot=0, no projector, no symmetric decomposition
   call Set_model_for_testing(1, 1, 1, 2, 0, .false., .false., model_Op_T, model_Op_V)
   call Setup_flavor_map()   ! Calc_Fl=[T], N_FL_eff=1, Calc_Fl_map=[1], no reconstruction
-  call nsigma%make(1,Ltrot)
-  nsigma%t=3
+  call trial%make(1,Ltrot)
+  trial%local_type=3
   call Hop_mod_init
   call Hop_declare_settings()          ! the host variant of the slot propagate_slice (no Setup_accel here)
   call Propagate_slice_pick('host')
@@ -147,20 +167,20 @@ program test_measurement_cache
   do scheme=1,2
     ! MALA uses its cache across decisions; HMC is recomputed here because its
     ! production caller refreshes the force after each completed trajectory.
-    call cached%make(.false.,scheme==2,scheme==1,0.8d0,5.d0,2)
-    call fresh%make(.false.,scheme==2,scheme==1,0.8d0,5.d0,2)
+    call cached%make(trial, .false.,scheme==2,scheme==1,0.8d0,5.d0,2)
+    call fresh%make(trial, .false.,scheme==2,scheme==1,0.8d0,5.d0,2)
     call Ranset(seed)
-    nsigma%f=0.2d0
+    trial%f=0.2d0
     accepted=0; rejected=0
     call reset_storage()
     do i=1,200
-      before=nsigma%f
+      before=trial%f
       call Ranget(seed_before)
       measurements_allowed=.false.
       count_before=measurements
-      call cached%update(phase,gr,gr_tilde,work,right,left,stab,storage,1,Ltrot,1)
+      call cached%update([field_view_t(trial)], phase,gr,gr_tilde,work,right,left,stab,storage,1,Ltrot,1)
       call require(measurements==count_before, 'update must not measure')
-      after=nsigma%f; cached_phase=phase
+      after=trial%f; cached_phase=phase
       call Ranget(seed_after)
       if (maxval(abs(after-before)) > 1.d-12) then
         accepted=accepted+1
@@ -170,12 +190,12 @@ program test_measurement_cache
 
       ! Replay the identical proposal, but explicitly recompute the old forces
       ! and determinants. No observation pass is allowed to repair cached first.
-      nsigma%f=before
+      trial%f=before
       call Ranset(seed_before)
       call reset_storage()
       call fresh%set_L_Forces(.false.)
-      call fresh%update(phase,gr,gr_tilde,work,right,left,stab,storage,1,Ltrot,1)
-      call require(maxval(abs(nsigma%f-after)) < 1.d-10, 'cached and fresh proposals differ')
+      call fresh%update([field_view_t(trial)], phase,gr,gr_tilde,work,right,left,stab,storage,1,Ltrot,1)
+      call require(maxval(abs(trial%f-after)) < 1.d-10, 'cached and fresh proposals differ')
       call require(abs(phase-cached_phase) < 1.d-10, 'cached and fresh phases differ')
       call Ranget(seed_fresh)
       call require(all(seed_fresh==seed_after), 'cached and fresh RNG states differ')
@@ -184,11 +204,11 @@ program test_measurement_cache
       ! test untouched, so a measurement pass cannot hide rejection-cache bugs.
       retained=after
       measurements_allowed=.true.
-      call fresh%calc_Forces(phase,gr,gr_tilde,work,right,left,stab,storage,1,Ltrot,.true.)
+      call fresh%calc_Forces([field_view_t(trial)], phase,gr,gr_tilde,work,right,left,stab,storage,1,Ltrot,.true.)
       call require(measurements-count_before==Ltrot, 'must measure after rejection as well as acceptance')
       call reset_storage()
       count_before=tau_measurements
-      call Tau_m(storage,gr,phase,2,1,stab,1,Ltrot)
+      call Tau_m([field_view_t(trial)], storage,gr,phase,2,1,stab,1,Ltrot)
       call require(tau_measurements-count_before==Ltrot+1, 'missing time-displaced observations')
       measurements_allowed=.false.
       call cached%set_L_Forces(scheme==1)
@@ -201,6 +221,6 @@ program test_measurement_cache
   write(*,*) 'Measurement boundary and MALA cache checks passed'
 contains
   subroutine reset_storage()
-    call Langevin_HMC_Reset_storage(phase,gr,right,left,stab,storage)
+    call Langevin_HMC_Reset_storage(trial, phase,gr,right,left,stab,storage)
   end subroutine
 end program

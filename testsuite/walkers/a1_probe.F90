@@ -35,8 +35,9 @@
 !> without changing a seed, persistent ID or checkpoint name. Reset the shared
 !> observables per group for inspection. No production output routine is changed.
 Program a1_probe
+  Use Fields_mod, only: Fields_out
   Use QMC_runtime_var, only: get_Ltau
-  Use Hamiltonian_main, only: ham, nsigma, Group_Comm, Obs_scal, Obs_eq, Obs_tau, N_FL_eff
+  Use Hamiltonian_main, only: ham, Group_Comm, Obs_scal, Obs_eq, Obs_tau, N_FL_eff
   Use Control, only: Control_init
   Use qmc_init_mod, only: QMC_init, QMC_finalize
   Use qmc_sweep_mod, only: Sweep_up, Sweep_down
@@ -75,7 +76,7 @@ Program a1_probe
   Close(out)
   Do iw = 1, size(walkers)
      Call Walker_activate(walkers(iw))
-     Call nsigma%out(Group_Comm, walkers(iw)%chain)
+     Call Fields_out(walkers(iw)%sigma, Group_Comm, walkers(iw)%logical_id, walkers(iw)%parameter_group)
      Call Walker_deactivate(walkers(iw))
   Enddo
   Call QMC_finalize(walkers, nbins)
@@ -113,7 +114,7 @@ Contains
     Integer :: i
 
     Call ham%Init_obs(get_Ltau())
-    Write(out,'(*(I0,1X))') ib, group%chain
+    Write(out,'(*(I0,1X))') ib, group%logical_id
     Call Walker_group_enter(group)
     Call Sweep_up(group)
     Write(out,'(2(ES26.17E3,1X))') group%Phase

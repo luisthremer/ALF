@@ -96,13 +96,15 @@
 !>                observables are  measured.      
 !--------------------------------------------------------------------
 
-       SUBROUTINE Tau_p(udvl, udvr, udvst, GR, PHASE, NSTM, STAB_NT, NST_IN, LOBS_ST, LOBS_EN )
+       SUBROUTINE Tau_p(lanes, udvl, udvr, udvst, GR, PHASE, NSTM, STAB_NT, NST_IN, LOBS_ST, LOBS_EN )
+         Use field_state_mod, only: field_view_t
 
          Implicit none
 
         ! Storage is full with U^{<} (left)  propagations.
 
 
+         Type(field_view_t), intent(in) :: lanes(:)
         Integer, Intent(In) :: NSTM, NST_IN
         CLASS(UDV_State), Dimension(:), ALLOCATABLE, INTENT(IN) :: udvl, udvr
         CLASS(UDV_State), Dimension(:,:), ALLOCATABLE, INTENT(IN) :: udvst
@@ -141,18 +143,18 @@
         do NT = Stab_nt(NT_ST)+1, Thtrot + 1
            If  ( str_to_upper(Langevin_HMC%get_Update_scheme()) == "LANGEVIN" &
               & .or. str_to_upper(Langevin_HMC%get_Update_scheme()) == "HMC" ) then            
-              Call Langevin_HMC%Wrap_Forces(GTTUP,NT)
+              Call Langevin_HMC%Wrap_Forces(lanes(1)%sigma, GTTUP,NT)
            else
-              CALL PROPRM1 (GTTUP,NT)
-              CALL PROPR   (GTTUP,NT)
+              CALL PROPRM1 (lanes(1)%sigma, GTTUP,NT)
+              CALL PROPR   (lanes(1)%sigma, GTTUP,NT)
            endif
            If (( str_to_upper(Langevin_HMC%get_Update_scheme()) == "LANGEVIN"  &
               & .or. str_to_upper(Langevin_HMC%get_Update_scheme()) == "HMC" ) &
               .and. NT .ge. LOBS_ST .and. NT .le. LOBS_EN ) then
-              CALL Measure_eq(GTTUP, Ndim, N_FL, 1, [PHASE], NT, Mc_step_weight)   ! slot measure
+              CALL Measure_eq(lanes, GTTUP, Ndim, N_FL, 1, [PHASE], NT, Mc_step_weight)   ! slot measure
            endif
            IF ( NT .EQ. STAB_NT(NT_ST+1) ) THEN
-              Call Wrapur(STAB_NT(NT_ST), STAB_NT(NT_ST+1), UDVR_local)
+              Call Wrapur(lanes(1)%sigma, STAB_NT(NT_ST), STAB_NT(NT_ST+1), UDVR_local)
               do nf_eff=1,N_FL_eff
                  nf=Calc_Fl_map(nf_eff)
                  CALL CGRP(DetZ, GRUP(:,:,nf), udvr_local(nf_eff), udvst(nt_st + 1,nf_eff))
@@ -180,14 +182,14 @@
         G0TUP = GRUPB
         NTAU   = 0
         ! slot measure (Symm, reconstruction, ham%OBSERT): G00 and GTT on slice Thtrot+1
-        CALL Measure_tau(GT0UP, G0TUP, G00UP, GTTUP, Ndim, N_FL, 1, [PHASE], NTAU, Thtrot + 1, Thtrot + 1, Mc_step_Weight, &
+        CALL Measure_tau(lanes, GT0UP, G0TUP, G00UP, GTTUP, Ndim, N_FL, 1, [PHASE], NTAU, Thtrot + 1, Thtrot + 1, Mc_step_Weight, &
              &           .false.)
         NCHECK = 0
         DO NT = THTROT+1, Ltrot-THTROT
            ! UR is on time slice NT
            NTAU = NT - THTROT -1
            IF ( NT .EQ. STAB_NT(NT_ST+1) .and. NTAU /= 0) THEN
-              Call Wrapur(STAB_NT(NT_ST), STAB_NT(NT_ST+1), UDVR_local)
+              Call Wrapur(lanes(1)%sigma, STAB_NT(NT_ST), STAB_NT(NT_ST+1), UDVR_local)
               do nf_eff=1,N_FL_eff
                  nf=Calc_Fl_map(nf_eff)
                  CALL CGRP(DetZ, GRUP(:,:,nf), udvr_local(nf_eff), udvst(nt_st + 1,nf_eff))
@@ -216,14 +218,14 @@
               enddo
            ENDIF
            NT1 = NT + 1
-           CALL PROPR  (GT0UP,NT1)
-           CALL PROPRM1(G0TUP,NT1)
+           CALL PROPR  (lanes(1)%sigma, GT0UP,NT1)
+           CALL PROPRM1(lanes(1)%sigma, G0TUP,NT1)
            If  ( str_to_upper(Langevin_HMC%get_Update_scheme()) == "LANGEVIN" &
             & .or. str_to_upper(Langevin_HMC%get_Update_scheme()) == "HMC") then
-              Call Langevin_HMC%Wrap_Forces(GTTUP,NT1)
+              Call Langevin_HMC%Wrap_Forces(lanes(1)%sigma, GTTUP,NT1)
            else
-              CALL PROPRM1 (GTTUP,NT1)
-              CALL PROPR   (GTTUP,NT1)
+              CALL PROPRM1 (lanes(1)%sigma, GTTUP,NT1)
+              CALL PROPR   (lanes(1)%sigma, GTTUP,NT1)
            endif
 
            NTAU1 = NTAU + 1
@@ -231,7 +233,7 @@
            with_eq = ( str_to_upper(Langevin_HMC%get_Update_scheme()) == "LANGEVIN" &
                 & .or. str_to_upper(Langevin_HMC%get_Update_scheme()) == "HMC" )&
                 &.and. NT1 .ge. LOBS_ST .and. NT1 .le. LOBS_EN
-           Call Measure_tau(GT0UP, G0TUP, G00UP, GTTUP, Ndim, N_FL, 1, [PHASE], NTAU1, NT1, Thtrot + 1, Mc_step_weight, &
+           Call Measure_tau(lanes, GT0UP, G0TUP, G00UP, GTTUP, Ndim, N_FL, 1, [PHASE], NTAU1, NT1, Thtrot + 1, Mc_step_weight, &
                 &           with_eq)
 
         ENDDO
@@ -249,10 +251,10 @@
              & str_to_upper(Langevin_HMC%get_Update_scheme()) /= "LANGEVIN" .and. &
              & str_to_upper(Langevin_HMC%get_Update_scheme()) /= "HMC" ) Then
            do NT = Ltrot-Thtrot+2, Stab_nt(NT_ST+1)
-              CALL PROPRM1 (GTTUP, NT)
-              CALL PROPR   (GTTUP, NT)
+              CALL PROPRM1 (lanes(1)%sigma, GTTUP, NT)
+              CALL PROPR   (lanes(1)%sigma, GTTUP, NT)
            enddo
-           Call Wrapur(STAB_NT(NT_ST), STAB_NT(NT_ST+1), UDVR_local)
+           Call Wrapur(lanes(1)%sigma, STAB_NT(NT_ST), STAB_NT(NT_ST+1), UDVR_local)
            do nf_eff = 1, N_FL_eff
               nf = Calc_Fl_map(nf_eff)
               CALL CGRP(DetZ, GRUP(:,:,nf), udvr_local(nf_eff), udvst(NT_ST+1, nf_eff))
@@ -269,7 +271,7 @@
            DO NT = Ltrot-THTROT + 1, Ltrot - 1
               ! UR is on time slice NT
               IF ( NT .EQ. STAB_NT(NT_ST+1) ) THEN
-                 Call Wrapur(STAB_NT(NT_ST), STAB_NT(NT_ST+1), UDVR_local)
+                 Call Wrapur(lanes(1)%sigma, STAB_NT(NT_ST), STAB_NT(NT_ST+1), UDVR_local)
                  do nf_eff=1,N_FL_eff
                     nf=Calc_Fl_map(nf_eff)
                     CALL CGRP(DetZ, GRUP(:,:,nf), udvr_local(nf_eff), udvst(nt_st + 1,nf_eff))
@@ -283,9 +285,9 @@
               ENDIF
               NT1 = NT + 1
               !TODO reconstruction required?
-              Call Langevin_HMC%Wrap_Forces(GTTUP,NT1)
+              Call Langevin_HMC%Wrap_Forces(lanes(1)%sigma, GTTUP,NT1)
               If (NT1 .ge. LOBS_ST .and. NT1 .le. LOBS_EN ) &
-                   & CALL Measure_eq(GTTUP, Ndim, N_FL, 1, [PHASE], NT1, Mc_step_weight)   ! slot measure
+                   & CALL Measure_eq(lanes, GTTUP, Ndim, N_FL, 1, [PHASE], NT1, Mc_step_weight)   ! slot measure
            Enddo
         endif
         

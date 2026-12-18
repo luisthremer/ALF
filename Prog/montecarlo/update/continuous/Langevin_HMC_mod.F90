@@ -36,7 +36,7 @@
       Module Langevin_HMC_mod
         
         Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
-        Use Hamiltonian_main, only: ham, Ndim, N_FL, N_FL_eff, N_SUN, Calc_Fl_map, Ltrot, Op_V, nsigma, &
+        Use Hamiltonian_main, only: ham, Ndim, N_FL, N_FL_eff, N_SUN, Calc_Fl_map, Ltrot, Op_V, &
              &                      Projector, WF_L, WF_R, Group_Comm, reconstruction_needed, &
              &                      leap_frog_bulk
         Use UDV_State_mod, only: UDV_State
@@ -112,9 +112,11 @@
 !> 
 !--------------------------------------------------------------------
         
-      SUBROUTINE  Langevin_HMC_Forces(this, Phase, GR, GR_Tilde, Test, udvr, udvl, Stab_nt, udvst, LOBS_ST, LOBS_EN,Calc_Obser_eq)
+      SUBROUTINE  Langevin_HMC_Forces(this, lanes,  Phase, GR, GR_Tilde, Test, udvr, udvl, Stab_nt, udvst, LOBS_ST, LOBS_EN,Calc_Obser_eq)
+        Use field_state_mod, only: field_view_t
         Implicit none
         
+        Type(field_view_t), intent(in) :: lanes(:)
         class (Langevin_HMC_type) :: this
         CLASS(UDV_State), intent(inout), allocatable, dimension(:  ) :: udvl, udvr
         CLASS(UDV_State), intent(in), allocatable, dimension(:,:)    :: udvst
@@ -126,7 +128,7 @@
         Logical, intent(in) :: Calc_Obser_eq
 
         ! slot langevin_forces (slot_forces_mod): host variant Forces_pass_host, device variant in gpu_langevin_mod
-        Call Forces_pass(this%Forces, Phase, GR, GR_Tilde, Test, udvr, udvl, Stab_nt, udvst, LOBS_ST, LOBS_EN, &
+        Call Forces_pass(lanes, this%Forces, Phase, GR, GR_Tilde, Test, udvr, udvl, Stab_nt, udvst, LOBS_ST, LOBS_EN, &
              &           Calc_Obser_eq, this%Delta_t_running)
 
       end SUBROUTINE Langevin_HMC_Forces
@@ -136,10 +138,12 @@
 !>   Host variant of the slot langevin_forces (Forces_pass): the forces pass of Langevin_HMC_Forces on the host data.
 !>   Forces(:,t) of the continuous fields, Delta_t_running = weight of the equal-time measurements.
 !--------------------------------------------------------------------
-      SUBROUTINE  Forces_pass_host(Forces, Phase, GR, GR_Tilde, Test, udvr, udvl, Stab_nt, udvst, LOBS_ST, LOBS_EN, &
+      SUBROUTINE  Forces_pass_host(lanes, Forces, Phase, GR, GR_Tilde, Test, udvr, udvl, Stab_nt, udvst, LOBS_ST, LOBS_EN, &
            &                       Calc_Obser_eq, Delta_t_running)
+        Use field_state_mod, only: field_view_t
         Implicit none
         
+        Type(field_view_t), intent(in) :: lanes(:)
         Complex (Kind=Kind(0.d0)), intent(inout)                     :: Forces(:,:)
         CLASS(UDV_State), intent(inout), allocatable, dimension(:  ) :: udvl, udvr
         CLASS(UDV_State), intent(in), allocatable, dimension(:,:)    :: udvst
@@ -174,11 +178,11 @@
         DO NTAU = 0, LTROT-1
            NTAU1 = NTAU + 1
            
-           Call  wrap_forces_slice(Forces, Gr, ntau1)
+           Call  wrap_forces_slice(lanes(1)%sigma, Forces, Gr, ntau1)
            
            If (NTAU1 == Stab_nt(NST) ) then 
               NT1 = Stab_nt(NST-1)
-              CALL WRAPUR(NT1, NTAU1, udvr)
+              CALL WRAPUR(lanes(1)%sigma, NT1, NTAU1, udvr)
               Phase_array = cmplx(1.d0, 0.d0, kind(0.D0))
               Do nf_eff = 1, N_FL_eff
                  nf=Calc_FL_map(nf_eff)
@@ -189,10 +193,10 @@
                  TEST(:,:) = GR(:,:,nf)
                  CALL CGR(Z1, NVAR, GR(:,:,nf), UDVR(nf_eff), UDVL(nf_eff))
                  Call Control_PrecisionG(GR(:,:,nf),Test,Ndim)
-                 call Op_phase(Z1,OP_V,Nsigma,nf) 
+                 call Op_phase(Z1,OP_V,lanes(1)%sigma,nf)
                  Phase_array(nf)=Z1
               ENDDO
-              if (reconstruction_needed) call ham%weight_reconstruction(Phase_array)
+              if (reconstruction_needed) call ham%weight_reconstruction(lanes(1)%sigma, Phase_array)
               Z=product(Phase_array)
               Z=Z**N_SUN 
               Call Control_PrecisionP(Z,Phase)
@@ -202,7 +206,7 @@
            
            IF (NTAU1 .GE. LOBS_ST .AND. NTAU1 .LE. LOBS_EN .and. Calc_Obser_eq ) THEN
               ! slot measure (Symm, reconstruction, ham%Obser), a walker group of one
-              CALL Measure_eq(GR, Ndim, N_FL, 1, [PHASE], Ntau1, Delta_t_running)
+              CALL Measure_eq(lanes, GR, Ndim, N_FL, 1, [PHASE], Ntau1, Delta_t_running)
            endif
         enddo
 
@@ -219,19 +223,23 @@
 !>   
 !--------------------------------------------------------------------
 
-      Subroutine  Wrapgrup_Forces(this,Gr, NT1)
+      Subroutine  Wrapgrup_Forces(this, nsigma, Gr, NT1)
+        Use Fields_mod, only: Fields
         Implicit none
+        Type(Fields), intent(in) :: nsigma
         class (Langevin_HMC_type) :: this
         Complex (Kind=Kind(0.d0)), intent(inout), dimension(:,:,:) :: Gr
         Integer, intent(in)                                        :: nt1
-        Call wrap_forces_slice(this%Forces, Gr, NT1)
+        Call wrap_forces_slice(nsigma, this%Forces, Gr, NT1)
       end Subroutine Wrapgrup_Forces
 
 !> @brief Wrapgrup_Forces on the forces array \p Forces (host forces pass, Tau_m, Tau_p).
-      Subroutine  wrap_forces_slice(Forces, Gr, NT1)
+      Subroutine  wrap_forces_slice(nsigma, Forces, Gr, NT1)
+        Use Fields_mod, only: Fields
         
         Implicit none
         
+        Type(Fields), intent(in) :: nsigma
         Complex (Kind=Kind(0.d0)), intent(inout), dimension(:,:)   :: Forces
         Complex (Kind=Kind(0.d0)), intent(inout), dimension(:,:,:) :: Gr
         Integer, intent(in)                                        :: nt1
@@ -269,7 +277,7 @@
                  ! We now include alpha here, so far, alpha was not included explicitly and supposed to be part of Forces0
                  Z(nf)  = Z(nf) + Op_V(n,nf)%alpha
               Enddo
-              if (reconstruction_needed) call ham%weight_reconstruction(Z)
+              if (reconstruction_needed) call ham%weight_reconstruction(nsigma, Z)
               Do nf = 1, N_Fl
                  g_loc = Op_V(n,nf)%g
                  if (Op_V(n,nf)%get_g_t_alloc() ) g_loc = Op_V(n,nf)%g_t(nt1)
@@ -290,25 +298,29 @@
 !>   ledt propagationsm,  the Green function is on time slice 0, and  both  
 !>   udvl, udvr are on time slice 0. 
 !--------------------------------------------------------------------
-      Subroutine Langevin_HMC_Reset_storage(Phase, GR, udvr, udvl, Stab_nt, udvst)
+      Subroutine Langevin_HMC_Reset_storage(nsigma, Phase, GR, udvr, udvl, Stab_nt, udvst)
+        Use Fields_mod, only: Fields
         Implicit none
+        Type(Fields), intent(in) :: nsigma
         CLASS(UDV_State), intent(inout), allocatable, dimension(:  ) :: udvl, udvr
         CLASS(UDV_State), intent(inout), allocatable, dimension(:,:) :: udvst
         Complex (Kind=Kind(0.d0)), intent(inout) :: Phase
         COMPLEX (Kind=Kind(0.d0)), intent(inout), allocatable, dimension(:,:,:) :: GR 
         Integer, intent(in),  dimension(:), allocatable :: Stab_nt
         ! slot langevin_forces (slot_forces_mod): host variant Forces_reset_host, device variant in gpu_langevin_mod
-        Call Forces_reset(Phase, GR, udvr, udvl, Stab_nt, udvst)
+        Call Forces_reset(nsigma, Phase, GR, udvr, udvl, Stab_nt, udvst)
       end Subroutine Langevin_HMC_Reset_storage
 
 !--------------------------------------------------------------------
 !> @brief
 !>   Host variant of the slot langevin_forces (Forces_reset): the storage reset of Langevin_HMC_Reset_storage on the host.
 !--------------------------------------------------------------------
-      Subroutine Forces_reset_host(Phase, GR, udvr, udvl, Stab_nt, udvst)
+      Subroutine Forces_reset_host(nsigma, Phase, GR, udvr, udvl, Stab_nt, udvst)
+        Use Fields_mod, only: Fields
 
         Implicit none
         
+        Type(Fields), intent(in) :: nsigma
         CLASS(UDV_State), intent(inout), allocatable, dimension(:  ) :: udvl, udvr
         CLASS(UDV_State), intent(inout), allocatable, dimension(:,:) :: udvst
         Complex (Kind=Kind(0.d0)), intent(inout) :: Phase
@@ -337,13 +349,13 @@
            NT1 = Stab_nt(NST+1)
            NT  = Stab_nt(NST  )
            !Write(6,*)'Hi', NT1,NT, NST
-           CALL WRAPUL(NT1, NT, UDVL)
+           CALL WRAPUL(nsigma, NT1, NT, UDVL)
            Do nf_eff = 1,N_FL_eff
               UDVST(NST, nf_eff) = UDVL(nf_eff)
            ENDDO
         ENDDO
         NT1 = stab_nt(1)
-        CALL WRAPUL(NT1, 0, UDVL)
+        CALL WRAPUL(nsigma, NT1, 0, UDVL)
         
         do nf_eff = 1,N_FL_eff
            nf=Calc_FL_map(nf_eff)
@@ -362,7 +374,7 @@
            call Op_phase(Z,OP_V,Nsigma,nf)
            Phase_array(nf)=Z
         Enddo
-        if (reconstruction_needed) call ham%weight_reconstruction(Phase_array)
+        if (reconstruction_needed) call ham%weight_reconstruction(nsigma, Phase_array)
         Phase=product(Phase_array)
         Phase=Phase**N_SUN
 
@@ -494,7 +506,8 @@
 !> 
 !--------------------------------------------------------------------
 
-      SUBROUTINE  Langevin_HMC_update(this,Phase, GR, GR_Tilde, Test, udvr, udvl, Stab_nt, udvst, LOBS_ST, LOBS_EN, LTAU)
+      SUBROUTINE  Langevin_HMC_update(this, lanes, Phase, GR, GR_Tilde, Test, udvr, udvl, Stab_nt, udvst, LOBS_ST, LOBS_EN, LTAU)
+        Use field_state_mod, only: field_view_t
         use Global_mod, only: Compute_Fermion_Det, Compute_Ratio_Global
         use Fields_mod, only: Fields
         use Random_Wrap, only: ranf_wrap, rang_wrap
@@ -502,6 +515,7 @@
 
         Implicit none
         
+        Type(field_view_t), intent(in) :: lanes(:)
         class (Langevin_HMC_type) :: this
         CLASS(UDV_State), intent(inout), allocatable, dimension(:  ) :: udvl, udvr
         CLASS(UDV_State), intent(inout), allocatable, dimension(:,:) :: udvst
@@ -532,14 +546,14 @@
            Calc_Obser_eq = .True.
            If (LTAU == 1)   Calc_Obser_eq = .false.
            If ( .not. this%L_Forces) &
-                &  Call this%calc_Forces(Phase, GR, GR_Tilde, Test, udvr, udvl, Stab_nt, udvst,&
+                &  Call this%calc_Forces(lanes, Phase, GR, GR_Tilde, Test, udvr, udvl, Stab_nt, udvst,&
                 &  LOBS_ST, LOBS_EN, Calc_Obser_eq )
            
            Call Control_Langevin   ( this%Forces,Group_Comm )
            
-           Call ham%Ham_Langevin_HMC_S0( this%Forces_0)
+           Call ham%Ham_Langevin_HMC_S0(lanes(1)%sigma,  this%Forces_0)
            ! check: should this be going over all the operators?
-           N_op = size(nsigma%f,1)
+           N_op = size(lanes(1)%sigma%f,1)
            !  Determine running time step
            Xmax = 0.d0
            do n = 1,N_op
@@ -558,13 +572,13 @@
            do n = 1,N_op
               if (OP_V(n,1)%type == 3 ) then
                  do nt = 1,Ltrot
-                    nsigma%f(n,nt)   = nsigma%f(n,nt)  -  ( this%Forces_0(n,nt) +  &
+                    lanes(1)%sigma%f(n,nt)   = lanes(1)%sigma%f(n,nt)  -  ( this%Forces_0(n,nt) +  &
                          &  real( Phase*this%Forces(n,nt),kind(0.d0)) / Real(Phase,kind(0.d0)) ) * this%Delta_t_running + &
                          &  sqrt( 2.d0 * this%Delta_t_running) * rang_wrap()
                  enddo
               endif
            enddo
-           Call Langevin_HMC_Reset_storage(Phase, GR, udvr, udvl, Stab_nt, udvst)
+           Call Langevin_HMC_Reset_storage(lanes(1)%sigma, Phase, GR, udvr, udvl, Stab_nt, udvst)
            this%L_Forces = .False. 
         case(Scheme_HMC) !("HMC")
            !Calc det[phi] if not stored (used after Leapfrog for acceptance/rejectance step)
@@ -577,24 +591,23 @@
            ! Compute_Fermion_Det fills only N_FL_eff columns; the rest goes into the restart cache
            Det_vec_new = 0.d0; Phase_Det_new = (0.d0,0.d0); Det_vec_old = 0.d0; Phase_Det_old = (0.d0,0.d0)
            If ( .not. this%L_Forces) then
-             Call Compute_Fermion_Det(Phase_det_old,Det_Vec_old, udvl, udvst, Stab_nt, storage)
+             Call Compute_Fermion_Det(lanes(1)%sigma, Phase_det_old,Det_Vec_old, udvl, udvst, Stab_nt, storage)
            else
              Det_vec_old = this%Det_vec_old
              Phase_det_old = this%Phase_det_old
            endif
 
            !store old phi
-           n1 = size(nsigma%f,1)
-           n2 = size(nsigma%f,2)
-           call nsigma_old%make(n1, n2)
-           nsigma_old%f = nsigma%f
-           nsigma_old%t = nsigma%t
+           n1 = size(lanes(1)%sigma%f,1)
+           n2 = size(lanes(1)%sigma%f,2)
+           Call nsigma_old%make_like(lanes(1)%sigma)
+           nsigma_old%f = lanes(1)%sigma%f
            Phase_old = Phase
 
            !Calc Forces phi (del H / del phi) (Calc_Obser_eq always false everywhere)
            Calc_Obser_eq=.False.
            If ( .not. this%L_Forces) then
-              Call this%calc_Forces(Phase, GR, GR_Tilde, Test, udvr, udvl, Stab_nt, udvst,&
+              Call this%calc_Forces(lanes, Phase, GR, GR_Tilde, Test, udvr, udvl, Stab_nt, udvst,&
               &  LOBS_ST, LOBS_EN, Calc_Obser_eq )
            endif
            !Draw p and store E_kin_old
@@ -608,15 +621,15 @@
            enddo
            
            !Apply B to Forces from phi
-           Call ham%Ham_Langevin_HMC_S0( this%Forces_0)
+           Call ham%Ham_Langevin_HMC_S0(lanes(1)%sigma,  this%Forces_0)
            this%Forces_0 = this%Forces_0 + real( Phase*this%Forces,kind(0.d0)) / Real(Phase,kind(0.d0))
-           call ham%Apply_B_HMC(this%Forces_0 ,.false.)
+           call ham%Apply_B_HMC(lanes(1)%sigma, this%Forces_0 ,.false.)
            
            !Do half step update of p
            p_tilde=p_tilde - 0.5*this%Delta_t_Langevin_HMC*this%Forces_0
 ! #define HMC_invertibility
 #ifdef HMC_invertibility
-           write(1000,*) nsigma%f
+           write(1000,*) lanes(1)%sigma%f
 #endif
 
            leap_frog_bulk=.true.
@@ -624,31 +637,31 @@
            Do t_leap=1,this%Leapfrog_Steps
                ! update phi by delta t
                this%Forces_0 = p_tilde
-               call ham%Apply_B_HMC(this%Forces_0 ,.True.)
-               nsigma%f=nsigma%f + this%Delta_t_Langevin_HMC*this%Forces_0
+               call ham%Apply_B_HMC(lanes(1)%sigma, this%Forces_0 ,.True.)
+               lanes(1)%sigma%f=lanes(1)%sigma%f + this%Delta_t_Langevin_HMC*this%Forces_0
 #ifdef HMC_invertibility
-               write(1000+t_leap,*) nsigma%f
+               write(1000+t_leap,*) lanes(1)%sigma%f
 #endif
 
                ! reset storage
                if (t_leap == this%Leapfrog_Steps) leap_frog_bulk=.false.
-               Call Langevin_HMC_Reset_storage(Phase, GR, udvr, udvl, Stab_nt, udvst)
+               Call Langevin_HMC_Reset_storage(lanes(1)%sigma, Phase, GR, udvr, udvl, Stab_nt, udvst)
                ! if last step
                X=1.0d0
                if (t_leap == this%Leapfrog_Steps) then
                   ! calc det[phi']
-                  Call Compute_Fermion_Det(Phase_det_new,Det_Vec_new, udvl, udvst, Stab_nt, storage)
+                  Call Compute_Fermion_Det(lanes(1)%sigma, Phase_det_new,Det_Vec_new, udvl, udvst, Stab_nt, storage)
                   ! LATER (optimization idea): save Phase, GR, udvr, udvl (move calc det out of the loop)
                   ! reduce delta t by 1/2
                   X=0.5d0
                endif
                ! calc forces (Calc_Obser_eq false)
-               Call this%calc_Forces(Phase, GR, GR_Tilde, Test, udvr, udvl, Stab_nt, udvst,&
+               Call this%calc_Forces(lanes, Phase, GR, GR_Tilde, Test, udvr, udvl, Stab_nt, udvst,&
                                   &  LOBS_ST, LOBS_EN, Calc_Obser_eq )
                !Apply B to Forces from phi
-               Call ham%Ham_Langevin_HMC_S0( this%Forces_0)
+               Call ham%Ham_Langevin_HMC_S0(lanes(1)%sigma,  this%Forces_0)
                this%Forces_0 = this%Forces_0 + real( Phase*this%Forces,kind(0.d0)) / Real(Phase,kind(0.d0))
-               call ham%Apply_B_HMC(this%Forces_0 ,.false.)
+               call ham%Apply_B_HMC(lanes(1)%sigma, this%Forces_0 ,.false.)
 
                ! update p by delta t UNLESS last step, then delta t / 2
                p_tilde=p_tilde - X*this%Delta_t_Langevin_HMC*this%Forces_0
@@ -658,34 +671,34 @@
            p_tilde=-p_tilde
            !Do half step update of p
            p_tilde=p_tilde - 0.5*this%Delta_t_Langevin_HMC*this%Forces_0
-           write(2000+this%Leapfrog_Steps,*) nsigma%f
+           write(2000+this%Leapfrog_Steps,*) lanes(1)%sigma%f
 
            !Start Leapfrog loop (Leapfrog_steps)
            Do t_leap=1,this%Leapfrog_Steps
                ! update phi by delta t
                this%Forces_0 = p_tilde
-               call ham%Apply_B_HMC(this%Forces_0 ,.True.)
-               nsigma%f=nsigma%f + this%Delta_t_Langevin_HMC*this%Forces_0
-               write(2000+this%Leapfrog_Steps-t_leap,*) nsigma%f
+               call ham%Apply_B_HMC(lanes(1)%sigma, this%Forces_0 ,.True.)
+               lanes(1)%sigma%f=lanes(1)%sigma%f + this%Delta_t_Langevin_HMC*this%Forces_0
+               write(2000+this%Leapfrog_Steps-t_leap,*) lanes(1)%sigma%f
 
                ! reset storage
-               Call Langevin_HMC_Reset_storage(Phase, GR, udvr, udvl, Stab_nt, udvst)
+               Call Langevin_HMC_Reset_storage(lanes(1)%sigma, Phase, GR, udvr, udvl, Stab_nt, udvst)
                ! if last step
                X=1.0d0
                if (t_leap == this%Leapfrog_Steps) then
                   ! calc det[phi']
-                  Call Compute_Fermion_Det(Phase_det_new,Det_Vec_new, udvl, udvst, Stab_nt, storage)
+                  Call Compute_Fermion_Det(lanes(1)%sigma, Phase_det_new,Det_Vec_new, udvl, udvst, Stab_nt, storage)
                   ! LATER (optimization idea): save Phase, GR, udvr, udvl (move calc det out of the loop)
                   ! reduce delta t by 1/2
                   X=0.5d0
                endif
                ! calc forces (Calc_Obser_eq false)
-               Call this%calc_Forces(Phase, GR, GR_Tilde, Test, udvr, udvl, Stab_nt, udvst,&
+               Call this%calc_Forces(lanes, Phase, GR, GR_Tilde, Test, udvr, udvl, Stab_nt, udvst,&
                                   &  LOBS_ST, LOBS_EN, Calc_Obser_eq )
                !Apply B to Forces from phi
-               Call ham%Ham_Langevin_HMC_S0( this%Forces_0)
+               Call ham%Ham_Langevin_HMC_S0(lanes(1)%sigma,  this%Forces_0)
                this%Forces_0 = this%Forces_0 + real( Phase*this%Forces,kind(0.d0)) / Real(Phase,kind(0.d0))
-               call ham%Apply_B_HMC(this%Forces_0 ,.false.)
+               call ham%Apply_B_HMC(lanes(1)%sigma, this%Forces_0 ,.false.)
 
                ! update p by delta t UNLESS last step, then delta t / 2
                p_tilde=p_tilde - X*this%Delta_t_Langevin_HMC*this%Forces_0
@@ -700,7 +713,7 @@
               enddo
            enddo
            log_T0_Proposal_ratio= - E_kin_new + E_kin_old 
-           Ratiotot = Compute_Ratio_Global(Phase_Det_old, Phase_Det_new, &
+           Ratiotot = Compute_Ratio_Global(lanes(1)%sigma, Phase_Det_old, Phase_Det_new, &
                 &                          Det_vec_old, Det_vec_new, nsigma_old, log_T0_Proposal_ratio, Ratio)
            Weight = abs(  real( Phase_old * Ratiotot, kind=Kind(0.d0))/real(Phase_old,kind=Kind(0.d0)) )
 
@@ -708,9 +721,9 @@
            Do nf_eff = 1,N_Fl_eff
               nf=Calc_Fl_map(nf_eff)
               Phase_array(nf) = Phase_det_new(nf_eff)
-              Call Op_phase(Phase_array(nf),OP_V,Nsigma,nf)
+              Call Op_phase(Phase_array(nf),OP_V,lanes(1)%sigma,nf)
            Enddo
-           if (reconstruction_needed) call ham%weight_reconstruction(Phase_array)
+           if (reconstruction_needed) call ham%weight_reconstruction(lanes(1)%sigma, Phase_array)
            Phase_new=product(Phase_array)
            Phase_new=Phase_new**N_SUN
 
@@ -728,8 +741,7 @@
               this%Det_vec_old   = Det_vec_old
               this%Phase_Det_old = Phase_det_old
               ! restore phi
-              nsigma%t = nsigma_old%t
-              nsigma%f = nsigma_old%f
+              lanes(1)%sigma%f = nsigma_old%f
               Phase = Phase_old
            endif
 
@@ -737,12 +749,12 @@
            Z = Phase_old * Ratiotot/ABS(Ratiotot)
 
            Call Control_PrecisionP_HMC(Z,Phase_new)
-           cluster_size=dble(size(nsigma%f))
+           cluster_size=dble(size(lanes(1)%sigma%f))
            Call Control_upgrade_HMC(TOGGLE)
 
 
            ! reset storage
-           Call Langevin_HMC_Reset_storage(Phase, GR, udvr, udvl, Stab_nt, udvst)
+           Call Langevin_HMC_Reset_storage(lanes(1)%sigma, Phase, GR, udvr, udvl, Stab_nt, udvst)
            !if accepted 
            ! LATER (optimization idea) restore Phase, GR, udvr, udvl and don't reset storage
 
@@ -750,24 +762,23 @@
 
         case(Scheme_MALA) !("MALA")
 
-           n1 = size(nsigma%f,1)
-           n2 = size(nsigma%f,2)
-           call nsigma_old%make(n1, n2)
-           nsigma_old%f = nsigma%f
-           nsigma_old%t = nsigma%t
+           n1 = size(lanes(1)%sigma%f,1)
+           n2 = size(lanes(1)%sigma%f,2)
+           Call nsigma_old%make_like(lanes(1)%sigma)
+           nsigma_old%f = lanes(1)%sigma%f
            Phase_old    = Phase
 
            Allocate ( Phase_Det_new(N_FL), Det_vec_new(NDIM,N_FL))
            Allocate ( Phase_Det_old(N_FL), Det_vec_old(NDIM,N_FL))
            Det_vec_new = 0.d0; Phase_Det_new = (0.d0,0.d0); Det_vec_old = 0.d0; Phase_Det_old = (0.d0,0.d0)
            Allocate ( Forces_old(n1,n2)  , Forces_0_old(n1,n2) )
-           Allocate ( Flip_list(Size(nsigma%f,1),size(nsigma%f,2)) )
+           Allocate ( Flip_list(Size(lanes(1)%sigma%f,1),size(lanes(1)%sigma%f,2)) )
 
            storage = "Full"
            ! device variant of the slot: host udvl/udvst are stale, rebuild them on the host (see the HMC branch)
            If (Forces_on_device_now()) storage = "Empty"
            If ( .not. this%L_Forces) then
-             Call Compute_Fermion_Det(Phase_det_old,Det_Vec_old, udvl, udvst, Stab_nt, storage)
+             Call Compute_Fermion_Det(lanes(1)%sigma, Phase_det_old,Det_Vec_old, udvl, udvst, Stab_nt, storage)
            else
              Det_vec_old = this%Det_vec_old
              Phase_det_old = this%Phase_det_old
@@ -775,14 +786,14 @@
 
            Calc_Obser_eq = .false.
            If ( .not. this%L_Forces) then
-              Call this%calc_Forces(Phase, GR, GR_Tilde, Test, udvr, udvl, Stab_nt, udvst,&
+              Call this%calc_Forces(lanes, Phase, GR, GR_Tilde, Test, udvr, udvl, Stab_nt, udvst,&
               &  LOBS_ST, LOBS_EN, Calc_Obser_eq )
            endif
-           Call ham%Ham_Langevin_HMC_S0( this%Forces_0)
+           Call ham%Ham_Langevin_HMC_S0(lanes(1)%sigma,  this%Forces_0)
            forces_old   = this%Forces
            forces_0_old = this%Forces_0
            
-           call ham%Global_MALA_move(Flip_list)
+           call ham%Global_MALA_move(lanes(1)%sigma, Flip_list)
 
            call Control_MALA_Global(forces_old, forces_0_old, flip_list)
 
@@ -804,7 +815,7 @@
               if (OP_V(n,1)%type == 3 ) then
                  do nt = 1, n2
                     if ( flip_list(n,nt) == 1 ) then
-                       nsigma%f(n,nt)   = nsigma%f(n,nt)  -  ( this%Forces_0(n,nt) +  &
+                       lanes(1)%sigma%f(n,nt)   = lanes(1)%sigma%f(n,nt)  -  ( this%Forces_0(n,nt) +  &
                             &  real( Phase*this%Forces(n,nt),kind(0.d0)) / Real(Phase,kind(0.d0)) ) * Delta_t_running_old + &
                             &  sqrt( 2.d0 * Delta_t_running_old) * rang_wrap()
                     endif
@@ -812,11 +823,11 @@
               endif
            enddo
 
-           Call Langevin_HMC_Reset_storage(Phase, GR, udvr, udvl, Stab_nt, udvst)
-           Call Compute_Fermion_Det(Phase_det_new,Det_Vec_new, udvl, udvst, Stab_nt, storage)
-           Call this%calc_Forces(Phase, GR, GR_Tilde, Test, udvr, udvl, Stab_nt, udvst,&
+           Call Langevin_HMC_Reset_storage(lanes(1)%sigma, Phase, GR, udvr, udvl, Stab_nt, udvst)
+           Call Compute_Fermion_Det(lanes(1)%sigma, Phase_det_new,Det_Vec_new, udvl, udvst, Stab_nt, storage)
+           Call this%calc_Forces(lanes, Phase, GR, GR_Tilde, Test, udvr, udvl, Stab_nt, udvst,&
                    &  LOBS_ST, LOBS_EN, Calc_Obser_eq )
-           Call ham%Ham_Langevin_HMC_S0( this%Forces_0)
+           Call ham%Ham_Langevin_HMC_S0(lanes(1)%sigma,  this%Forces_0)
            call Control_MALA_Global(this%forces, this%forces_0, flip_list)
 
            Xmax = 0.d0
@@ -841,11 +852,11 @@
                     if ( flip_list(n,nt) == 1 ) then
                        log_T0_Proposal_ratio = log_t0_proposal_ratio  +  & 
                          &  0.5d0 * log(Delta_t_running_old/Delta_t_running_new)  &
-                         & -0.25d0/Delta_t_running_new * (Abs(nsigma_old%f(n,nt) - nsigma%f(n,nt) + &
+                         & -0.25d0/Delta_t_running_new * (Abs(nsigma_old%f(n,nt) - lanes(1)%sigma%f(n,nt) + &
                          & Delta_t_running_new*(this%forces_0(n,nt) +  real( Phase*this%forces(n,nt),kind(0.d0)) &
                          &   / Real(Phase,kind(0.d0))) )**2 )  & 
                          & + 0.25d0/Delta_t_running_old * ( &
-                         & Abs(nsigma%f(n,nt) - nsigma_old%f(n,nt) + Delta_t_running_old*(forces_0_old(n,nt) + &
+                         & Abs(lanes(1)%sigma%f(n,nt) - nsigma_old%f(n,nt) + Delta_t_running_old*(forces_0_old(n,nt) + &
                          & real( phase_old*forces_old(n,nt),kind(0.d0)) / Real(phase_old,kind(0.d0)))  )**2 ) 
                     endif
                  enddo
@@ -853,7 +864,7 @@
            enddo 
            
 
-           Ratiotot = Compute_Ratio_Global(Phase_Det_old, Phase_Det_new, &
+           Ratiotot = Compute_Ratio_Global(lanes(1)%sigma, Phase_Det_old, Phase_Det_new, &
                 &                          Det_vec_old, Det_vec_new, nsigma_old, log_T0_Proposal_ratio, Ratio)
            Weight = abs(  real( Phase_old * Ratiotot, kind=Kind(0.d0))/real(Phase_old,kind=Kind(0.d0)) )
 
@@ -868,8 +879,7 @@
            else
               this%Det_vec_old   = Det_vec_old
               this%Phase_Det_old = Phase_det_old
-              nsigma%t = nsigma_old%t
-              nsigma%f = nsigma_old%f
+              lanes(1)%sigma%f = nsigma_old%f
               this%Forces   = forces_old
               this%Forces_0 = forces_0_old
            endif
@@ -878,7 +888,7 @@
            Call Control_PrecisionP_MALA(Z,Phase)
            Call Control_upgrade_MALA(TOGGLE)
 
-           Call Langevin_HMC_Reset_storage(Phase, GR, udvr, udvl, Stab_nt, udvst)
+           Call Langevin_HMC_Reset_storage(lanes(1)%sigma, Phase, GR, udvr, udvl, Stab_nt, udvst)
 
            deallocate ( Phase_Det_new, Det_vec_new )
            deallocate ( Phase_Det_old, Det_vec_old )
@@ -904,11 +914,13 @@
 !--------------------------------------------------------------------
 
       
-      SUBROUTINE  Langevin_HMC_setup(this,Langevin,HMC, MALA, Delta_t_Langevin_HMC, Max_Force, Leapfrog_steps )
+      SUBROUTINE  Langevin_HMC_setup(this, nsigma, Langevin,HMC, MALA, Delta_t_Langevin_HMC, Max_Force, Leapfrog_steps )
+        Use Fields_mod, only: Fields
 
         Implicit none
 
         
+        Type(Fields), intent(in) :: nsigma
         Integer :: Nr,Nt, I
 
         class (Langevin_HMC_type) :: this
@@ -1146,9 +1158,11 @@
 !> @brief
 !>       Returns Force for a given operator n and time slice ntau
 !--------------------------------------------------------------------
-      function calculate_Force(n,ntau,gr)
+      function calculate_Force(nsigma, n,ntau,gr)
+        Use Fields_mod, only: Fields
         Implicit none
         
+        Type(Fields), intent(in) :: nsigma
         complex(Kind=Kind(0.d0)) :: calculate_Force
         integer, intent(in) :: n, ntau
         Complex (Kind=Kind(0.d0)), intent(in), dimension(:,:,:) :: Gr
@@ -1170,7 +1184,7 @@
               Enddo
               Z(nf)  = Z(nf) + Op_V(n,nf)%alpha
            Enddo
-           if (reconstruction_needed) call ham%weight_reconstruction(Z)
+           if (reconstruction_needed) call ham%weight_reconstruction(nsigma, Z)
            Do nf = 1, N_Fl
               g_loc = Op_V(n,nf)%g
               if (Op_V(n,nf)%get_g_t_alloc() ) g_loc = Op_V(n,nf)%g_t(ntau)

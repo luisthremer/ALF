@@ -129,7 +129,7 @@ Module gpu_state_mod
   Use Natural_Constants, only: Eps_machine
   Use Operator_mod, only: Operator, Op_mmultL, Op_mmultR, Op_Wrapup, Op_Wrapdo, Op_get_E_exp, Op_exp
   Use Fields_mod, only: Fields
-  Use Hamiltonian_main, only: N_FL, N_FL_eff, Ndim, Ltrot, Op_V, nsigma, Calc_Fl_map, Projector, &
+  Use Hamiltonian_main, only: N_FL, N_FL_eff, Ndim, Ltrot, Op_V, Calc_Fl_map, Projector, &
        &                      reconstruction_needed, Group_Comm
   Use QMC_runtime_var, only: get_Langevin, get_HMC, get_Global_moves, get_Global_tau_moves, get_N_Global_tau, &
        &                     get_Propose_S0, get_Sequential_MALA, get_Global_MALA_moves, get_Global_tau_MALA_moves, &
@@ -540,8 +540,8 @@ Contains
     call build_vrows()
     call build_vseg()
     allocate( nsigma_d(g_Nop, g_Ltrot), nsigma_t(g_Nop) )
-    nsigma_d = nsigma%f
-    nsigma_t = nsigma%t
+    nsigma_d = walker%sigma%f
+    nsigma_t = Op_V(:,1)%type
     call alloc_buffers()
     call map_to_device()
     gpu_active = .true.
@@ -1028,7 +1028,7 @@ Contains
        V_type(n) = Op_V(n,1)%type
     enddo
     call fs%make(1,1)
-    fs%t(1) = 2
+    fs%local_type(1) = 2
     V_phi4 = 0.d0
     do k = -2, 2
        if (k == 0) cycle
@@ -1063,7 +1063,7 @@ Contains
           ! M_exp of Op_set: Op_exp(+g Phi(k)) for s = k > 0, Op_exp(-g Phi(k)) for s = -k (Op_exp is deterministic)
           mo = V_meta(8,n,nf)
           allocate(Mt(nsum,nsum))
-          fs%t(1) = nt
+          fs%local_type(1) = nt
           do k = 1, nt
              fs%f(1,1) = cmplx(real(k,kind(0.d0)), 0.d0, kind(0.d0))
              do sg = 1, -1, -2

@@ -7,6 +7,7 @@
 ! gave Ratio(1) = 1 (the phase ratio was written to flavour 1 and then overwritten by the reconstruction).
 ! usage: 78-global-nfeff [control]; control: the expected value is moved to |z|^2 + 1 (must then be detected).
 Program Global_nfeff
+  Use Fields_mod, only: Fields
 #ifdef MPI
   Use mpi
 #endif
@@ -16,6 +17,7 @@ Program Global_nfeff
   Use program_variant_mod, only: Tempering_folder
   Use iso_fortran_env, only: error_unit
   Implicit none
+  Type(Fields) :: trial
 
   Integer, parameter :: dp = Kind(0.d0)
   Integer :: unit_para, nop, nt, n
@@ -56,18 +58,18 @@ Program Global_nfeff
   endif
   Call Fields_init(1.d0)
   nop = Size(Op_V, 1)
-  Call nsigma%make(nop, Ltrot)
+  Call trial%make(nop, Ltrot)
   Call nsigma_old%make(nop, Ltrot)
   Do n = 1, nop
-     nsigma%t(n) = Op_V(n, 1)%type
-     nsigma%flip_protocol(n) = Op_V(n, 1)%flip_protocol
+     trial%local_type(n) = Op_V(n, 1)%type
+     trial%local_protocol(n) = Op_V(n, 1)%flip_protocol
      Do nt = 1, Ltrot
-        nsigma%f(n, nt) = cmplx(Merge(1.d0, -1.d0, Mod(n + nt, 2) == 0), 0.d0, dp)
+        trial%f(n, nt) = cmplx(Merge(1.d0, -1.d0, Mod(n + nt, 2) == 0), 0.d0, dp)
      Enddo
   Enddo
-  nsigma_old%t = nsigma%t
-  nsigma_old%flip_protocol = nsigma%flip_protocol
-  nsigma_old%f = nsigma%f
+  nsigma_old%local_type = trial%local_type
+  nsigma_old%local_protocol = trial%local_protocol
+  nsigma_old%f = trial%f
 
   Allocate(Phase_old(N_FL_eff), Phase_new(N_FL_eff), Det_old(Ndim, N_FL_eff), Det_new(Ndim, N_FL_eff))
   z = 2.d0 * exp(cmplx(0.d0, 0.7d0, dp))
@@ -75,7 +77,7 @@ Program Global_nfeff
   Phase_new = z
   Det_old = 0.3d0
   Det_new = 0.3d0
-  Rtot = Compute_Ratio_Global(Phase_old, Phase_new, Det_old, Det_new, nsigma_old, 0.d0, Ratio)
+  Rtot = Compute_Ratio_Global(trial, Phase_old, Phase_new, Det_old, Det_new, nsigma_old, 0.d0, Ratio)
 
   expect = cmplx(abs(z)**2, 0.d0, dp)
   If (control) expect = expect + 1.d0

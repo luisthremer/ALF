@@ -56,7 +56,7 @@ Program OPWRAPDO
 !
             spin = -1.d0
             nsigma_single%f(1,1) = spin
-            nsigma_single%t(1) = Op%type 
+            nsigma_single%local_type(1) = Op%type
 !
             Do i = 1, Ndim
                Do n = 1, Ndim

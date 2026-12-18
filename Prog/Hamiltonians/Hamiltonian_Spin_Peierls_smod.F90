@@ -68,7 +68,7 @@
 !> \verbatim Type (WaveFunction), dimension(:),   allocatable
 !> Right trial wave function.   For both wave functions the index runs over the flavor index. \endverbatim
 !>
-!> @param [public]  nsigma
+!> @param [in] nsigma (explicit argument, inout for proposals)
 !> \verbatim Type(Fields)
 !> Contains all auxiliary fields in the variable f(:,:). The first index runs through the operator
 !> sequence. The second through the time slices.   \endverbatim
@@ -502,9 +502,10 @@
 !> a spin flip of Operator n on time slice nt
 !> @details
 !--------------------------------------------------------------------
-        Real (Kind=Kind(0.d0)) function S0(n,nt,Hs_new)
+        Real (Kind=Kind(0.d0)) function S0(nsigma, n,nt,Hs_new)
           Implicit none
           !> Operator index
+          Type(Fields), intent(in) :: nsigma
           Integer, Intent(IN) :: n
           !> Time slice
           Integer, Intent(IN) :: nt
@@ -638,12 +639,16 @@
 !>  Time slice
 !> \endverbatim
 !-------------------------------------------------------------------
-        subroutine Obser(GR,Phase,Ntau, Mc_step_weight)
+        subroutine Obser(nsigma, dest_scal, dest_local, dest_eq, GR,Phase,Ntau, Mc_step_weight)
 
           Use Predefined_Obs
 
           Implicit none
 
+          Type(Fields), intent(in) :: nsigma
+          Type(Obser_Vec), allocatable, intent(inout) :: dest_scal(:)
+          Type(Obser_Latt_Local), allocatable, intent(inout) :: dest_local(:)
+          Type(Obser_Latt), allocatable, intent(inout) :: dest_eq(:)
           Complex (Kind=Kind(0.d0)), INTENT(IN) :: GR(Ndim,Ndim,N_FL)
           Complex (Kind=Kind(0.d0)), Intent(IN) :: PHASE
           Integer,                   INTENT(IN) :: Ntau
@@ -665,9 +670,9 @@
 ! GRC(i,j,nf) = < c^{dagger}_{i,nf } c_{j,nf } >
 
           ! Compute scalar observables.
-          Do I = 1,Size(Obs_scal,1)
-             Obs_scal(I)%N         =  Obs_scal(I)%N + 1
-             Obs_scal(I)%Ave_sign  =  Obs_scal(I)%Ave_sign + Real(ZS,kind(0.d0))
+          Do I = 1,Size(dest_scal,1)
+             dest_scal(I)%N         =  dest_scal(I)%N + 1
+             dest_scal(I)%Ave_sign  =  dest_scal(I)%Ave_sign + Real(ZS,kind(0.d0))
           Enddo
 
           Z_phi_x  = cmplx(0.d0, 0.d0, kind(0.D0))
@@ -684,22 +689,22 @@
              enddo
              Z_Phi_y =  Z_Phi_y/dble(Latt%N)
           endif
-          Obs_scal(3)%Obs_vec(1)  =  Obs_scal(3)%Obs_vec(1) + Z_phi_x * ZP*ZS
-          Obs_scal(3)%Obs_vec(2)  =  Obs_scal(3)%Obs_vec(2) + Z_phi_y * ZP*ZS
+          dest_scal(3)%Obs_vec(1)  =  dest_scal(3)%Obs_vec(1) + Z_phi_x * ZP*ZS
+          dest_scal(3)%Obs_vec(2)  =  dest_scal(3)%Obs_vec(2) + Z_phi_y * ZP*ZS
           
           Zmag = cmplx(0.d0, 0.d0, kind(0.D0))
           ZPot = Predefined_Obs_onsite_pair(GRC, 1, 1)
           ZRho = Predefined_Obs_density(GRC)   ! N_FL = 1: N_SUN times flavour 1 (was flavour 1 twice, KNOWN_ISSUES T101-1)
 Zpot = Zpot 
           ZRho = ZRho*real(N_SUN,kind(0.d0))
-          Obs_scal(1)%Obs_vec(1)  =  Obs_scal(1)%Obs_vec(1) + Zpot * ZP*ZS
-          Obs_scal(2)%Obs_vec(1)  =  Obs_scal(2)%Obs_vec(1) + ZRho * ZP*ZS
+          dest_scal(1)%Obs_vec(1)  =  dest_scal(1)%Obs_vec(1) + Zpot * ZP*ZS
+          dest_scal(2)%Obs_vec(1)  =  dest_scal(2)%Obs_vec(1) + ZRho * ZP*ZS
           
-          Call Predefined_Obs_eq_SpinSUN_measure( Latt, Latt_unit, List,  GR, GRC, N_SUN, ZS, ZP, Obs_eq(1) )
+          Call Predefined_Obs_eq_SpinSUN_measure( Latt, Latt_unit, List,  GR, GRC, N_SUN, ZS, ZP, dest_eq(1) )
           !Phonon and  dimer correlations
           Do  I  = 2,3
-             Obs_eq(I)%N        = Obs_eq(I)%N + 1
-             Obs_eq(I)%Ave_sign = Obs_eq(I)%Ave_sign + real(ZS,kind(0.d0))
+             dest_eq(I)%N        = dest_eq(I)%N + 1
+             dest_eq(I)%Ave_sign = dest_eq(I)%Ave_sign + real(ZS,kind(0.d0))
           enddo
           Do I  = 1, Latt%N
              Do  No_I = 1, Latt_phi_unit%Norb
@@ -708,15 +713,15 @@ Zpot = Zpot
                    DO no_J  =  1, Latt_phi_unit%Norb
                       nc1  = listb(J,no_J)
                       imj  = latt%imj(I,J)
-                      Obs_eq(2)%Obs_Latt(imj,1,no_I,no_J) =  Obs_eq(2)%Obs_Latt(imj,1,no_I,no_J) + &
+                      dest_eq(2)%Obs_Latt(imj,1,no_I,no_J) =  dest_eq(2)%Obs_Latt(imj,1,no_I,no_J) + &
                            &    Aimag(nsigma%f(nc,ntau)) * Aimag(nsigma%f(nc1,ntau)) *ZP*ZS
                    Enddo
                 Enddo
-                Obs_eq(2)%Obs_Latt0(no_I) = Obs_eq(2)%Obs_Latt0(no_I)  + Aimag(nsigma%f(nc,ntau)) *ZP*ZS
+                dest_eq(2)%Obs_Latt0(no_I) = dest_eq(2)%Obs_Latt0(no_I)  + Aimag(nsigma%f(nc,ntau)) *ZP*ZS
              Enddo
           Enddo
           Call SP_bonds(bonds)
-          Call Predefined_Obs_eq_Dimer_measure(Latt, bonds, GR, GRC, N_SUN, ZS, ZP, Obs_eq(3))
+          Call Predefined_Obs_eq_Dimer_measure(Latt, bonds, GR, GRC, N_SUN, ZS, ZP, dest_eq(3))
 
         end Subroutine Obser
 
@@ -745,12 +750,14 @@ Zpot = Zpot
 !>  Phase
 !> \endverbatim
 !-------------------------------------------------------------------
-        Subroutine ObserT(NT,  GT0,G0T,G00,GTT, PHASE,  Mc_step_weight)
+        Subroutine ObserT(nsigma, dest_tau, NT,  GT0,G0T,G00,GTT, PHASE,  Mc_step_weight)
 
           Use Predefined_Obs
 
           Implicit none
 
+          Type(Fields), intent(in) :: nsigma
+          Type(Obser_Latt), allocatable, intent(inout) :: dest_tau(:)
           Integer         , INTENT(IN) :: NT
           Complex (Kind=Kind(0.d0)), INTENT(IN) :: GT0(Ndim,Ndim,N_FL),G0T(Ndim,Ndim,N_FL),G00(Ndim,Ndim,N_FL),GTT(Ndim,Ndim,N_FL)
           Complex (Kind=Kind(0.d0)), INTENT(IN) :: Phase
@@ -768,12 +775,12 @@ Real (Kind=Kind(0.d0)) :: X
           ZS = ZS * Mc_step_weight
 
           ! Compute observables
-          Call Predefined_Obs_tau_SpinSUN_measure( Latt, Latt_unit, List, NT, GT0,G0T,G00,GTT,  N_SUN, ZS, ZP, Obs_tau(1) )
+          Call Predefined_Obs_tau_SpinSUN_measure( Latt, Latt_unit, List, NT, GT0,G0T,G00,GTT,  N_SUN, ZS, ZP, dest_tau(1) )
 
           If (NT == 0 ) then
              Do  I  =  2,3 
-                Obs_tau(I)%N        = Obs_tau(I)%N + 1
-                Obs_tau(I)%Ave_sign = Obs_tau(I)%Ave_sign + real(ZS,kind(0.d0))
+                dest_tau(I)%N        = dest_tau(I)%N + 1
+                dest_tau(I)%Ave_sign = dest_tau(I)%Ave_sign + real(ZS,kind(0.d0))
              enddo
           endif
           Do I  = 1, Latt%N
@@ -788,15 +795,15 @@ Real (Kind=Kind(0.d0)) :: X
                          X = X  + Aimag(nsigma%f(nc,nt_st)) * Aimag(nsigma%f(nc1,NPBC_beta(NT+nt_st,Ltrot)))
                       enddo
                       X = X/dble(Ltrot)
-                      Obs_tau(2)%Obs_Latt(imj,NT+1,no_I,no_J) =  Obs_tau(2)%Obs_Latt(imj,NT+1,no_I,no_J) + &
+                      dest_tau(2)%Obs_Latt(imj,NT+1,no_I,no_J) =  dest_tau(2)%Obs_Latt(imj,NT+1,no_I,no_J) + &
                            &     cmplx(X,0.d0,kind(0.d0))*ZP*ZS
                    Enddo
                 Enddo
-                Obs_tau(2)%Obs_Latt0(no_I) = Obs_tau(2)%Obs_Latt0(no_I)  + Aimag(nsigma%f(nc,NPBC_beta(NT+1,Ltrot) )) *ZP*ZS
+                dest_tau(2)%Obs_Latt0(no_I) = dest_tau(2)%Obs_Latt0(no_I)  + Aimag(nsigma%f(nc,NPBC_beta(NT+1,Ltrot) )) *ZP*ZS
              Enddo
           Enddo
           Call SP_bonds(bonds)
-          Call Predefined_Obs_tau_Dimer_measure(Latt, bonds, NT, GT0, G0T, G00, GTT, N_SUN, ZS, ZP, Obs_tau(3))
+          Call Predefined_Obs_tau_Dimer_measure(Latt, bonds, NT, GT0, G0T, G00, GTT, N_SUN, ZS, ZP, dest_tau(3))
 
         end Subroutine OBSERT
 
@@ -840,8 +847,9 @@ Real (Kind=Kind(0.d0)) :: X
 !> @details
 !> This has to be overloaded in the Hamiltonian submodule.
 !--------------------------------------------------------------------
-        subroutine weight_reconstruction(weight)
+        subroutine weight_reconstruction(nsigma, weight)
           implicit none
+          Type(Fields), intent(in) :: nsigma
           complex (Kind=Kind(0.d0)), Intent(inout) :: weight(:)
           
           weight(nf_reconst) = conjg(Weight(nf_calc))  
@@ -860,10 +868,11 @@ Real (Kind=Kind(0.d0)) :: X
 !>  Green function: Gr(I,J,nf) = <c_{I,nf } c^{dagger}_{J,nf } > on time slice ntau
 !> \endverbatim
 !-------------------------------------------------------------------
-        subroutine GR_reconstruction(GR)
+        subroutine GR_reconstruction(nsigma, GR)
 
           Implicit none
 
+          Type(Fields), intent(in) :: nsigma
           Complex (Kind=Kind(0.d0)), INTENT(INOUT) :: GR(Ndim,Ndim,N_FL)
           Integer :: I,J
           real (kind=kind(0.d0)) :: XI,XJ, ZZ
@@ -897,9 +906,10 @@ Real (Kind=Kind(0.d0)) :: X
 !>  G0T(I,J,nf) = <T c_{I,nf }(0  ) c^{dagger}_{J,nf }(tau)>
 !> \endverbatim
 !-------------------------------------------------------------------
-      Subroutine GRT_reconstruction(GT0, G0T)
+      Subroutine GRT_reconstruction(nsigma, GT0, G0T)
         Implicit none
 
+        Type(Fields), intent(in) :: nsigma
         Complex (Kind=Kind(0.d0)), INTENT(INOUT) :: GT0(Ndim,Ndim,N_FL), G0T(Ndim,Ndim,N_FL)
         Integer :: I,J
         real (kind=kind(0.d0)) :: XI,XJ
@@ -930,9 +940,10 @@ Real (Kind=Kind(0.d0)) :: X
 !>  the initial field
 !> \endverbatim
 !--------------------------------------------------------------------
-          Subroutine  Hamiltonian_set_nsigma(Initial_field)
+          Subroutine  Hamiltonian_set_nsigma(nsigma, Initial_field)
              Implicit none
 
+            Type(Fields), intent(inout) :: nsigma
              Complex (Kind=Kind(0.d0)), allocatable, dimension(:,:), Intent(INOUT) :: Initial_field
 
              Integer ::  N_op,  nt,  nc  ,  I, no

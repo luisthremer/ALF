@@ -25,6 +25,7 @@
 !   plain:vorder                      vertices multiplied in the reverse order (all four)
 !   checkerboard:torder               checkerboard bonds in the reverse order (all four)
 Module tau_dense_fixture
+  Use field_state_mod, only: field_view_t
   Use Hamiltonian_main, only: ham_base, Ndim, N_FL
   Implicit none
   Integer, parameter :: dp = Kind(0.d0)
@@ -35,7 +36,11 @@ Module tau_dense_fixture
      procedure, nopass :: ObserT => log_tau
   end type fixture_ham
 contains
-  Subroutine log_tau(NT, GT0, G0T, G00, GTT, PHASE, Mc_step_weight)
+  Subroutine log_tau(nsigma, dest_tau, NT, GT0, G0T, G00, GTT, PHASE, Mc_step_weight)
+    Use Observables, only: Obser_Vec, Obser_Latt, Obser_Latt_Local
+    Use Fields_mod, only: Fields
+    Type(Fields), intent(in) :: nsigma
+    Type(Obser_Latt), allocatable, intent(inout) :: dest_tau(:)
     Integer, intent(in) :: NT
     Complex (dp), intent(in) :: GT0(Ndim,Ndim,N_FL), G0T(Ndim,Ndim,N_FL), G00(Ndim,Ndim,N_FL), GTT(Ndim,Ndim,N_FL), PHASE
     Real (dp), intent(in) :: Mc_step_weight
@@ -46,8 +51,9 @@ contains
 End Module tau_dense_fixture
 
 Program Tau_dense
+  Use field_state_mod, only: field_view_t
   Use tau_dense_fixture
-  Use Hamiltonian_main, only: Set_model_for_testing, Setup_flavor_map, Clear_Ham_state, nsigma, ham, Ltrot
+  Use Hamiltonian_main, only: Set_model_for_testing, Setup_flavor_map, Clear_Ham_state, ham, Ltrot
   Use Operator_mod, only: Operator, Op_make, Op_set
   Use Fields_mod, only: Fields_init
   Use Hop_mod, only: Hop_mod_init, Hop_declare_settings
@@ -72,7 +78,7 @@ Program Tau_dense
   Integer, parameter :: bond(2, NB) = Reshape([1, 2, 2, 3, 3, 4, 4, 1], [2, NB])
 
   Type (Operator), dimension(:,:), allocatable :: Op_T, Op_Vin
-  Type (qmc_walker_t) :: walker
+  Type (qmc_walker_t), target :: walker
   Complex (dp), allocatable :: ref(:, :, :, :, :), Tb(:, :, :, :), Ov(:, :, :), BT(:, :, :)
   Real (dp) :: gv(NOP, 2), thop(NB)
   Integer :: f(NOP, LV), i, j, k, n, nf, t, nfl, ns_, nchecks, nfail, nwrap
@@ -122,7 +128,7 @@ Program Tau_dense
   Call Walker_alloc(walker)
   Call Walker_init_stack(walker)
   Call Walker_init_GR(walker)
-  Call TAU_M(walker%udvst, walker%GR, walker%Phase, walker%NSTM, nwrap, walker%Stab_nt, 1, Ltrot)
+  Call TAU_M([field_view_t(walker%sigma)], walker%udvst, walker%GR, walker%Phase, walker%NSTM, nwrap, walker%Stab_nt, 1, Ltrot)
   If (.not. all(seen)) then
      Write(error_unit, *) 'ObserT not called for every nt = 0..Ltrot'
      error stop 1
@@ -138,7 +144,7 @@ Program Tau_dense
   Enddo
 
   Call Walker_dealloc(walker)
-  If (allocated(nsigma%f)) Call nsigma%clear()
+  If (allocated(walker%sigma%f)) Call walker%sigma%clear()
   Call Clear_Ham_state()
   If (len_trim(control) == 0) then
      If (nfail > 0) then
@@ -176,7 +182,7 @@ Contains
        Call Op_set(Op_T(1, nf))
     Enddo
     Call Set_model_for_testing(NSF, nfl, 1, LF, 0, .false., .false., Op_T, Op_Vin)
-    Call nsigma%make(0, LF)
+    Call walker%sigma%make(0, LF)
   end Subroutine build_free_model
 
   Real (dp) Function theta(nf_)
@@ -274,10 +280,10 @@ Contains
        Enddo
     Enddo
     Call Set_model_for_testing(NS, nfl, 1, LV, 0, .false., .false., Op_T, Op_Vin)
-    Call nsigma%make(NOP, LV)
+    Call walker%sigma%make(NOP, LV)
     Do n = 1, NOP
-       nsigma%t(n) = 2
-       nsigma%flip_protocol(n) = 1
+       walker%sigma%local_type(n) = 2
+       walker%sigma%local_protocol(n) = 1
        Do t = 1, LV
           Select Case (Mod(3*n + 5*t, 4))
           Case (0); f(n, t) = -2
@@ -285,7 +291,7 @@ Contains
           Case (2); f(n, t) = 1
           Case default; f(n, t) = 2
           End Select
-          nsigma%f(n, t) = cmplx(real(f(n, t), dp), 0.d0, dp)
+          walker%sigma%f(n, t) = cmplx(real(f(n, t), dp), 0.d0, dp)
        Enddo
     Enddo
   end Subroutine build_field_model

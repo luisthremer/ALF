@@ -1,5 +1,14 @@
 # Log of backward compatibility changes and critical bugs
 
+### 2026-12-18 Hamiltonian source interface for walker fields (#343)
+
+Custom Hamiltonians must accept the walker's `Fields` argument on field-dependent bindings.
+`Hamiltonian_main` no longer exports a mutable `nsigma`. Measurements also receive their destination
+arrays. Restart helpers are now `Fields_in` and `Fields_out` in `Fields_mod`. See the
+[migration example](docs/ai/codemap/model.md#migrating-an-existing-model-to-walker-owned-fields-343)
+and the Hamiltonian template. Recompile custom models. Input parameters, seed and configuration file
+mapping, restart formats and observable files stay the same.
+
 ### 2026-12-16 Critical bug: error bars in `*_tauJK` and `*_eq_eJK` (analysis)
 Branch `cm/dev/known-issues-an2` (luisthremer/ALF#315, KNOWN_ISSUES AN2)
 

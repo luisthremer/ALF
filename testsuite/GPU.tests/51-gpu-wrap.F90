@@ -116,9 +116,9 @@ contains
     Call set_NBin(1)            ! the start-up check of P2.8 needs at least one bin
     Call set_Ltau(1)
     Call Setup_model(N_op)
-    Call Setup_fields(N_op)
+    Call Setup_fields(walker%sigma, N_op)
     If (lock_schemes) then
-       Call Setup_update_schemes(N_op, 'info')
+       Call Setup_update_schemes(walker%sigma, N_op, 'info')
     else
        Call set_default_global_tau_sampling(N_op)
     endif

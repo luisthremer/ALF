@@ -39,7 +39,30 @@ Module Random_Wrap
 !> Wrappers for random number generator
 !
 !--------------------------------------------------------------------
+   Implicit none
+
+   ! Saved intrinsic state during serial execution of several walkers per process.
+   Type :: legacy_rng_t
+      Integer, allocatable :: words(:)
+   end Type legacy_rng_t
    contains
+
+     !> @brief Resume the exact intrinsic state, including a leading zero.
+     Subroutine Legacy_resume(rng)
+       Type(legacy_rng_t), intent(in) :: rng
+       Call random_seed(put=rng%words)
+     end Subroutine Legacy_resume
+
+     !> @brief Save the next draw position at a serial walker boundary.
+     Subroutine Legacy_suspend(rng)
+       Type(legacy_rng_t), intent(inout) :: rng
+       Integer :: k
+       If (.not. allocated(rng%words)) then
+          Call random_seed(size=k)
+          Allocate(rng%words(k))
+       Endif
+       Call random_seed(get=rng%words)
+     end Subroutine Legacy_suspend
 
      
      Subroutine Get_seed_Len(K)

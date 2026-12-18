@@ -111,8 +111,8 @@ contains
     Do iw = 1, size(walkers)
        Call Walker_layout(walkers(iw), Ltrot, get_Nwrap())
     Enddo
-    Call Setup_update_schemes(N_op, file_info)
-    Call Write_info_parameters(file_info, walkers(1)%NSTM, N_op, chunk_size_gb)
+    Call Setup_update_schemes(walkers(1)%sigma, N_op, file_info)
+    Call Write_info_parameters(walkers(1)%sigma, file_info, walkers(1)%NSTM, N_op, chunk_size_gb)
 
   end Subroutine QMC_init
 

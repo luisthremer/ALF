@@ -47,13 +47,12 @@
 !> Walker groups (luisthremer/ALF#327): Upgrade_group is the same Metropolis step for a walker group (mode Final, one
 !> Local_ratio and one Local_accept call with nw = size of the group); a group of one goes through Upgrade2. The host
 !> variant standard takes a group: per walker it runs the routines of the single walker (Op_Wrapup / Op_Wrapdo, Std_ratio,
-!> Std_accept) with that walker's fields made active (group_fields_mod) and its own Delta.
+!> Std_accept) with that walker's fields and its own Delta.
 !--------------------------------------------------------------------
 module upgrade_mod
   Use linalg_mod, only: la_zgemm, la_zgemv, la_zgeru, la_zscal, la_zcopy, la_zlaset
    use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
    use accelerate_mod, only: Local_ratio, Local_accept, Local_gstore_host
-   use group_fields_mod, only: Group_need, Group_fields_select, Group_fields_release
    implicit none
    private
    public :: Upgrade2, Upgrade_group
@@ -143,7 +142,8 @@ module upgrade_mod
 !> \endverbatim
 !--------------------------------------------------------------------
 
-      Subroutine Upgrade2(GR,N_op,NT,PHASE,Hs_new, Prev_Ratiotot, S0_ratio, T0_proposal_ratio, toggle,  mode, explicit_g)
+      Subroutine Upgrade2(lanes, GR,N_op,NT,PHASE,Hs_new, Prev_Ratiotot, S0_ratio, T0_proposal_ratio, toggle,  mode, explicit_g)
+        Use field_state_mod, only: field_view_t
 !--------------------------------------------------------------------
 
         Use Hamiltonian_main, only: Ndim, N_FL
@@ -157,6 +157,7 @@ module upgrade_mod
         Use replay_mod, only: replay_mode, Replay_decision, REPLAY_LOCAL
         Implicit none
 
+        Type(field_view_t), intent(in) :: lanes(:)
         Complex (Kind=Kind(0.d0)), INTENT(INOUT) :: GR(Ndim,Ndim, N_FL)
         Complex (Kind=Kind(0.d0)), INTENT(INOUT) :: Prev_Ratiotot
         Integer                  , INTENT(IN)    :: N_op, Nt
@@ -179,7 +180,7 @@ module upgrade_mod
         ! Compute the ratio (the variant of the slot; a walker group of one)
         ! ratio(1) = W(C')/W(C) * Prev_Ratiotot (the product with Prev_Ratiotot inside the variant: KNOWN_ISSUES T22-1)
         prev(1) = Prev_Ratiotot
-        Call Local_ratio(GR, Ndim, N_FL, 1, N_op, NT, hs, prev, ratio, expl)
+        Call Local_ratio(lanes, GR, Ndim, N_FL, 1, N_op, NT, hs, prev, ratio, expl)
         Ratiotot = ratio(1)
 
         If (str_to_upper(mode) == "FINAL") Then
@@ -199,7 +200,7 @@ module upgrade_mod
         if (toggle) then
            ! Update G and flip the field (the variant of the slot)
            acc(1) = .true.
-           Call Local_accept(GR, Ndim, N_FL, 1, N_op, NT, hs, acc, expl)
+           Call Local_accept(lanes, GR, Ndim, N_FL, 1, N_op, NT, hs, acc, expl)
         endif
 
 #ifdef ALF_TRACE_UPDATES
@@ -221,19 +222,21 @@ module upgrade_mod
 !> |Re(Phase Ratio) / Re(Phase)|, accepted if Weight > ranf_val(w), then the phase and the accounting. The random
 !> numbers ranf_val(w) come from the caller, drawn from each walker's own stream (the vertex loop of Wrapgr_group
 !> draws them where Upgrade2 draws its own: Local_ratio draws none). G may keep the update pending (explicit_g =
-!> .false.). The group's fields must be lent to group_fields_mod (the variant reaches them there).
+!> .false.). Each lane supplies the fields of the walker being updated.
 !> @param [inout] G(Ndim,Ndim,N_FL,nw)  Green functions of the group
 !> @param [inout] Phase(nw)  updated for the walkers that accept
 !> @param [in] Hs_new(nw), S0_ratio(nw), T0_proposal_ratio(nw), ranf_val(nw)  per walker, as the arguments of Upgrade2
 !> @param [out] toggle(nw)  .true. where the move was accepted
 !--------------------------------------------------------------------
-      Subroutine Upgrade_group(G, nw, N_op, NT, Phase, Hs_new, S0_ratio, T0_proposal_ratio, ranf_val, toggle)
+      Subroutine Upgrade_group(lanes, G, nw, N_op, NT, Phase, Hs_new, S0_ratio, T0_proposal_ratio, ranf_val, toggle)
+        Use field_state_mod, only: field_view_t
         Use Hamiltonian_main, only: Ndim, N_FL
         Use Control, only: Control_upgrade, Control_upgrade_eff
 #ifdef ALF_TRACE_UPDATES
         Use Trace_updates_mod, only: Trace_update_write
 #endif
         Implicit none
+        Type(field_view_t), intent(in) :: lanes(:)
         Integer                  , INTENT(IN)    :: nw, N_op, Nt
         Complex (Kind=Kind(0.d0)), INTENT(INOUT) :: G(Ndim,Ndim,N_FL,nw)
         Complex (Kind=Kind(0.d0)), INTENT(INOUT) :: Phase(nw)
@@ -246,12 +249,12 @@ module upgrade_mod
         Integer :: w
 
         prev = cmplx(1.d0, 0.d0, kind(0.d0))
-        Call Local_ratio(G, Ndim, N_FL, nw, N_op, NT, Hs_new, prev, ratio, .false.)
+        Call Local_ratio(lanes, G, Ndim, N_FL, nw, N_op, NT, Hs_new, prev, ratio, .false.)
         draw = ranf_val
         Do w = 1, nw
            Call Final_decide(Phase(w), ratio(w), S0_ratio(w), T0_proposal_ratio(w), draw(w), Weight(w), toggle(w))
         Enddo
-        Call Local_accept(G, Ndim, N_FL, nw, N_op, NT, Hs_new, toggle, .false.)
+        Call Local_accept(lanes, G, Ndim, N_FL, nw, N_op, NT, Hs_new, toggle, .false.)
         Do w = 1, nw
 #ifdef ALF_TRACE_UPDATES
            Call Trace_update_write(nt, n_op, ratio(w), Weight(w), draw(w), toggle(w))
@@ -313,27 +316,27 @@ module upgrade_mod
 !> Host variant "standard", operation ratio: the fermion weight ratio of the proposal nsigma%f(n_op,nt) -> hs_new(1)
 !> from the r x r block G(P,P) (r = N_non_zero) of every computed flavour, N_SUN power and Gama ratio included, times
 !> prev(1) (in Std_ratio, next to the Gama factor, as in the former Upgrade2: same bits under -ffast-math). Keeps Delta = exp(Z1 E) - 1 for Upgrade_accept_host.
-!> A walker group (nw > 1): the same per walker w, with the fields of walker w active (they must be lent to
-!> group_fields_mod, else the call stops) and Delta kept per walker.
+!> A walker group (nw > 1): the same per walker w, with lane w's fields and Delta kept per walker.
 !--------------------------------------------------------------------
-      Subroutine Upgrade_ratio_host(G, n, nfl, nw, n_op, nt, hs_new, prev, ratio, explicit_g)
+      Subroutine Upgrade_ratio_host(lanes, G, n, nfl, nw, n_op, nt, hs_new, prev, ratio, explicit_g)
+        Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
+        Use field_state_mod, only: field_view_t, Fields_views_valid
         Implicit none
+        Type(field_view_t), intent(in) :: lanes(:)
         Integer, intent(in) :: n, nfl, nw, n_op, nt
         Complex (Kind=Kind(0.d0)), intent(inout) :: G(n, n, nfl, nw)
         Complex (Kind=Kind(0.d0)), intent(in) :: hs_new(nw), prev(nw)
         Complex (Kind=Kind(0.d0)), intent(out) :: ratio(nw)
         Logical, intent(in) :: explicit_g
         Integer :: w
+        If (.not. Fields_views_valid(lanes, nw)) Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
         if (nw == 1) then
-           call Std_ratio(G(:,:,:,1), n_op, nt, hs_new(1), prev(1), ratio(1))
+           call Std_ratio(lanes(1)%sigma, G(:,:,:,1), n_op, nt, hs_new(1), prev(1), ratio(1))
            return
         endif
-        ! a walker group: Std_ratio per walker with that walker's fields active; its Delta is kept per walker
-        call Group_need(nw)
+        ! a walker group: Std_ratio per walker with that walker's fields; its Delta is kept per walker
         do w = 1, nw
-           call Group_fields_select(w)
-           call Std_ratio(G(:,:,:,w), n_op, nt, hs_new(w), prev(w), ratio(w))
-           call Group_fields_release(w)
+           call Std_ratio(lanes(w)%sigma, G(:,:,:,w), n_op, nt, hs_new(w), prev(w), ratio(w))
            if (allocated(std_Delta)) then
               if (allocated(grp_Delta)) then
                  if (size(grp_Delta,1) /= size(std_Delta,1) .or. size(grp_Delta,2) /= size(std_Delta,2) .or. &
@@ -346,11 +349,13 @@ module upgrade_mod
       end Subroutine Upgrade_ratio_host
 
 !> Upgrade2's former ratio code on one walker's G (GR(Ndim,Ndim,N_FL)).
-      Subroutine Std_ratio(GR, n_op, nt, Hs_new, Prev_Ratiotot, Ratiotot)
-        Use Hamiltonian_main, only: ham, Ndim, N_FL, N_FL_eff, N_SUN, Op_V, nsigma, Calc_Fl_map, reconstruction_needed
+      Subroutine Std_ratio(nsigma, GR, n_op, nt, Hs_new, Prev_Ratiotot, Ratiotot)
+        Use Fields_mod, only: Fields
+        Use Hamiltonian_main, only: ham, Ndim, N_FL, N_FL_eff, N_SUN, Op_V, Calc_Fl_map, reconstruction_needed
         Use Fields_mod, only: Field_Phi, Field_Gama
         Use MyMats, only: Det
         Implicit none
+        Type(Fields), intent(in) :: nsigma
         Complex (Kind=Kind(0.d0)), INTENT(IN)  :: GR(Ndim,Ndim, N_FL)
         Integer                  , INTENT(IN)  :: N_op, Nt
         Complex (Kind=Kind(0.d0)), INTENT(IN)  :: Hs_new, Prev_Ratiotot
@@ -415,7 +420,7 @@ module upgrade_mod
         Enddo
 
         !call reconstruct weight subroutine to fill the non-calculated blocks
-        if (reconstruction_needed) call ham%weight_reconstruction(Ratio_fl)
+        if (reconstruction_needed) call ham%weight_reconstruction(nsigma, Ratio_fl)
 
         Ratiotot = Product(Ratio_fl)
         nf = 1
@@ -430,35 +435,38 @@ module upgrade_mod
 !> flavour with the Delta of the last Upgrade_ratio_host (Upgrade2's recursion for x_v, y_v), then the field
 !> nsigma%f(n_op,nt) = hs_new(1). A walker group (nw > 1): for every walker w with acc(w), with its Delta and field.
 !--------------------------------------------------------------------
-      Subroutine Upgrade_accept_host(G, n, nfl, nw, n_op, nt, hs_new, acc, explicit_g)
+      Subroutine Upgrade_accept_host(lanes, G, n, nfl, nw, n_op, nt, hs_new, acc, explicit_g)
+        Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
+        Use field_state_mod, only: field_view_t, Fields_views_valid
         Implicit none
+        Type(field_view_t), intent(in) :: lanes(:)
         Integer, intent(in) :: n, nfl, nw, n_op, nt
         Complex (Kind=Kind(0.d0)), intent(inout) :: G(n, n, nfl, nw)
         Complex (Kind=Kind(0.d0)), intent(in) :: hs_new(nw)
         Logical, intent(in) :: acc(nw), explicit_g
         Integer :: w
+        If (.not. Fields_views_valid(lanes, nw)) Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
         if (nw == 1) then
-           if (acc(1)) call Std_accept(G(:,:,:,1), n_op, nt, hs_new(1))
+           if (acc(1)) call Std_accept(lanes(1)%sigma, G(:,:,:,1), n_op, nt, hs_new(1))
            return
         endif
         ! a walker group: every accepting walker gets its own Delta (of its last ratio) and its own field
-        call Group_need(nw)
         do w = 1, nw
            if (.not. acc(w)) cycle
            if (allocated(std_Delta)) then
               if (.not. allocated(grp_Delta)) call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)   ! accept without ratio
               std_Delta = grp_Delta(:,:,w)
            endif
-           call Group_fields_select(w)
-           call Std_accept(G(:,:,:,w), n_op, nt, hs_new(w))
-           call Group_fields_release(w)
+           call Std_accept(lanes(w)%sigma, G(:,:,:,w), n_op, nt, hs_new(w))
         enddo
       end Subroutine Upgrade_accept_host
 
 !> Upgrade2's former accept code on one walker's G (GR(Ndim,Ndim,N_FL)).
-      Subroutine Std_accept(GR, n_op, nt, Hs_new)
-        Use Hamiltonian_main, only: Ndim, N_FL, N_FL_eff, Op_V, nsigma, Calc_Fl_map
+      Subroutine Std_accept(nsigma, GR, n_op, nt, Hs_new)
+        Use Fields_mod, only: Fields
+        Use Hamiltonian_main, only: Ndim, N_FL, N_FL_eff, Op_V, Calc_Fl_map
         Implicit none
+        Type(Fields), intent(inout) :: nsigma
         Complex (Kind=Kind(0.d0)), INTENT(INOUT) :: GR(Ndim,Ndim, N_FL)
         Integer                  , INTENT(IN)    :: N_op, Nt
         Complex (Kind=Kind(0.d0)), INTENT(IN)    :: Hs_new
@@ -555,8 +563,10 @@ module upgrade_mod
 !> @brief
 !> Host variant "standard", operation flush: nothing is ever pending (LOCAL_G_SAVE / LOCAL_G_RESTORE keep and put back G).
 !--------------------------------------------------------------------
-      Subroutine Upgrade_flush_host(G, n, nfl, nw, point)
+      Subroutine Upgrade_flush_host(lanes, G, n, nfl, nw, point)
+        Use field_state_mod, only: field_view_t
         Implicit none
+        Type(field_view_t), intent(in) :: lanes(:)
         Integer, intent(in) :: n, nfl, nw, point
         Complex (Kind=Kind(0.d0)), intent(inout) :: G(n, n, nfl, nw)
         call Local_gstore_host(G, n, nfl, nw, point)

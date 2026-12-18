@@ -65,7 +65,7 @@
 !> \verbatim Type (WaveFunction), dimension(:),   allocatable
 !> Right trial wave function.   For both wave functions the index runs over the flavor index. \endverbatim
 !>
-!> @param [public]  nsigma
+!> @param [in] nsigma (explicit argument, inout for proposals)
 !> \verbatim Type(Fields)
 !> Contains all auxiliary fields in the variable f(:,:). The first index runs through the operator
 !> sequence. The second through the time slices.   \endverbatim
@@ -641,12 +641,16 @@
 !>  Time slice
 !> \endverbatim
 !-------------------------------------------------------------------
-        subroutine Obser(GR,Phase,Ntau, Mc_step_weight)
+        subroutine Obser(nsigma, dest_scal, dest_local, dest_eq, GR,Phase,Ntau, Mc_step_weight)
 
           Use Predefined_Obs
 
           Implicit none
 
+          Type(Fields), intent(in) :: nsigma
+          Type(Obser_Vec), allocatable, intent(inout) :: dest_scal(:)
+          Type(Obser_Latt_Local), allocatable, intent(inout) :: dest_local(:)
+          Type(Obser_Latt), allocatable, intent(inout) :: dest_eq(:)
           Complex (Kind=Kind(0.d0)), INTENT(IN) :: GR(Ndim,Ndim,N_FL)
           Complex (Kind=Kind(0.d0)), Intent(IN) :: PHASE
           Integer, INTENT(IN)          :: Ntau
@@ -668,16 +672,16 @@
           ! GRC(i,j,nf) = < c^{dagger}_{i,nf } c_{j,nf } >
 
           ! Compute scalar observables.
-          Do I = 1,Size(Obs_scal,1)
-             Obs_scal(I)%N         =  Obs_scal(I)%N + 1
-             Obs_scal(I)%Ave_sign  =  Obs_scal(I)%Ave_sign + Real(ZS,kind(0.d0))
+          Do I = 1,Size(dest_scal,1)
+             dest_scal(I)%N         =  dest_scal(I)%N + 1
+             dest_scal(I)%Ave_sign  =  dest_scal(I)%Ave_sign + Real(ZS,kind(0.d0))
           Enddo
 
 
           Zkin = cmplx(0.d0, 0.d0, kind(0.D0))
           Call Predefined_Hoppings_Compute_Kin(Hopping_Matrix,List,Invlist, Latt, Latt_unit, GRC, ZKin)
           Zkin = Zkin* dble(N_SUN)
-          Obs_scal(1)%Obs_vec(1)  =    Obs_scal(1)%Obs_vec(1) + Zkin *ZP* ZS
+          dest_scal(1)%Obs_vec(1)  =    dest_scal(1)%Obs_vec(1) + Zkin *ZP* ZS
 
 
           ZHubc = Predefined_Obs_onsite_ph(GR, GRC, N_SUN, Latt, Invlist, Latt_unit%Norb/2, 0)
@@ -687,30 +691,30 @@
           ZJ = -Ham_JK*ZJ/2.d0+  Real(Latt%N* Latt_unit%Norb/8,kind(0.d0))*Ham_JK
 
 
-          Obs_scal(2)%Obs_vec(1)  =  Obs_scal(2)%Obs_vec(1) + ( Zhubc + ZJ )*ZP*ZS
+          dest_scal(2)%Obs_vec(1)  =  dest_scal(2)%Obs_vec(1) + ( Zhubc + ZJ )*ZP*ZS
 
 
           Zrho = Predefined_Obs_density(GRC)
           Zrho = Zrho* dble(N_SUN)
-          Obs_scal(3)%Obs_vec(1)  =    Obs_scal(3)%Obs_vec(1) + Zrho * ZP*ZS
-          Obs_scal(4)%Obs_vec(1)  =    Obs_scal(4)%Obs_vec(1) + (Zkin + Zhubc + ZJ )*ZP*ZS
+          dest_scal(3)%Obs_vec(1)  =    dest_scal(3)%Obs_vec(1) + Zrho * ZP*ZS
+          dest_scal(4)%Obs_vec(1)  =    dest_scal(4)%Obs_vec(1) + (Zkin + Zhubc + ZJ )*ZP*ZS
 
 
           ZCon = Predefined_Obs_onsite_ph(GR, GRC, N_SUN, Latt, Invlist, Latt_unit%Norb/2, Latt_unit%Norb/2)
-Obs_scal(5)%Obs_vec(1)  =    Obs_scal(5)%Obs_vec(1) + ZCon*ZP*ZS
+dest_scal(5)%Obs_vec(1)  =    dest_scal(5)%Obs_vec(1) + ZCon*ZP*ZS
 
 
           ! Standard two-point correlations
-          Call Predefined_Obs_eq_Green_measure  ( Latt, Latt_unit, List,  GR, GRC, N_SUN, ZS, ZP, Obs_eq(1) )
-          Call Predefined_Obs_eq_SpinSUN_measure( Latt, Latt_unit, List,  GR, GRC, N_SUN, ZS, ZP, Obs_eq(2) )
-          Call Predefined_Obs_eq_Den_measure    ( Latt, Latt_unit, List,  GR, GRC, N_SUN, ZS, ZP, Obs_eq(3) )
+          Call Predefined_Obs_eq_Green_measure  ( Latt, Latt_unit, List,  GR, GRC, N_SUN, ZS, ZP, dest_eq(1) )
+          Call Predefined_Obs_eq_SpinSUN_measure( Latt, Latt_unit, List,  GR, GRC, N_SUN, ZS, ZP, dest_eq(2) )
+          Call Predefined_Obs_eq_Den_measure    ( Latt, Latt_unit, List,  GR, GRC, N_SUN, ZS, ZP, dest_eq(3) )
 
 
           ! Dimer correlations
-          obs_eq(4)%N        = obs_eq(4)%N + 1
-          obs_eq(4)%Ave_sign = obs_eq(4)%Ave_sign + real(ZS,kind(0.d0))
+          dest_eq(4)%N        = dest_eq(4)%N + 1
+          dest_eq(4)%Ave_sign = dest_eq(4)%Ave_sign + real(ZS,kind(0.d0))
           Call Kondo_bonds(bonds)
-          Call Predefined_Obs_eq_Dimer_measure(Latt, bonds, GR, GRC, N_SUN, ZS, ZP, Obs_eq(4))
+          Call Predefined_Obs_eq_Dimer_measure(Latt, bonds, GR, GRC, N_SUN, ZS, ZP, dest_eq(4))
 
           deallocate(GRC)
         end Subroutine Obser
@@ -738,12 +742,14 @@ Obs_scal(5)%Obs_vec(1)  =    Obs_scal(5)%Obs_vec(1) + ZCon*ZP*ZS
 !>  Phase
 !> \endverbatim
 !-------------------------------------------------------------------
-        Subroutine ObserT(NT,  GT0,G0T,G00,GTT, PHASE,Mc_step_weight)
+        Subroutine ObserT(nsigma, dest_tau, NT,  GT0,G0T,G00,GTT, PHASE,Mc_step_weight)
 
           Use Predefined_Obs
 
           Implicit none
 
+          Type(Fields), intent(in) :: nsigma
+          Type(Obser_Latt), allocatable, intent(inout) :: dest_tau(:)
           Integer         , INTENT(IN) :: NT
           Complex (Kind=Kind(0.d0)), INTENT(IN) :: GT0(Ndim,Ndim,N_FL),G0T(Ndim,Ndim,N_FL),G00(Ndim,Ndim,N_FL),GTT(Ndim,Ndim,N_FL)
           Complex (Kind=Kind(0.d0)), INTENT(IN) :: Phase
@@ -760,20 +766,20 @@ Obs_scal(5)%Obs_vec(1)  =    Obs_scal(5)%Obs_vec(1) + ZCon*ZP*ZS
 
           ! Standard two-point correlations
 
-          Call Predefined_Obs_tau_Green_measure  ( Latt, Latt_unit_c, List_c, NT, GT0,G0T,G00,GTT,  N_SUN, ZS, ZP, Obs_tau(1) )
-          Call Predefined_Obs_tau_SpinSUN_measure( Latt, Latt_unit  , List  , NT, GT0,G0T,G00,GTT,  N_SUN, ZS, ZP, Obs_tau(2) )
-          Call Predefined_Obs_tau_Den_measure    ( Latt, Latt_unit  , List  , NT, GT0,G0T,G00,GTT,  N_SUN, ZS, ZP, Obs_tau(3) )
+          Call Predefined_Obs_tau_Green_measure  ( Latt, Latt_unit_c, List_c, NT, GT0,G0T,G00,GTT,  N_SUN, ZS, ZP, dest_tau(1) )
+          Call Predefined_Obs_tau_SpinSUN_measure( Latt, Latt_unit  , List  , NT, GT0,G0T,G00,GTT,  N_SUN, ZS, ZP, dest_tau(2) )
+          Call Predefined_Obs_tau_Den_measure    ( Latt, Latt_unit  , List  , NT, GT0,G0T,G00,GTT,  N_SUN, ZS, ZP, dest_tau(3) )
 
           ! Greenf correlations
           If (NT == 0 ) then
-             obs_tau(4)%N        = obs_tau(4)%N + 1
-             obs_tau(4)%Ave_sign = obs_tau(4)%Ave_sign + real(ZS,kind(0.d0))
-             obs_tau(5)%N        = obs_tau(5)%N + 1
-             obs_tau(5)%Ave_sign = obs_tau(5)%Ave_sign + real(ZS,kind(0.d0))
+             dest_tau(4)%N        = dest_tau(4)%N + 1
+             dest_tau(4)%Ave_sign = dest_tau(4)%Ave_sign + real(ZS,kind(0.d0))
+             dest_tau(5)%N        = dest_tau(5)%N + 1
+             dest_tau(5)%Ave_sign = dest_tau(5)%Ave_sign + real(ZS,kind(0.d0))
           endif
           Call Kondo_bonds(bonds)
-          Call Predefined_Obs_tau_Cotunneling_measure(Latt, bonds, NT, GT0, G0T, G00, GTT, N_SUN, ZS, ZP, Obs_tau(4))
-          Call Predefined_Obs_tau_Dimer_measure(Latt, bonds, NT, GT0, G0T, G00, GTT, N_SUN, ZS, ZP, Obs_tau(5))
+          Call Predefined_Obs_tau_Cotunneling_measure(Latt, bonds, NT, GT0, G0T, G00, GTT, N_SUN, ZS, ZP, dest_tau(4))
+          Call Predefined_Obs_tau_Dimer_measure(Latt, bonds, NT, GT0, G0T, G00, GTT, N_SUN, ZS, ZP, dest_tau(5))
         end Subroutine OBSERT
 
 !--------------------------------------------------------------------

@@ -12,6 +12,7 @@
 ! at all: lowrank-flush, gstore), never in lowrank_update_mod.F90. The measure cases came back (a model that reads no
 ! field, as here, was measured correctly; one that reads nsigma got the fields of the active walker for every walker).
 Module slot_group_guards_fixture
+  Use field_state_mod, only: field_view_t
   Use Hamiltonian_main
   Implicit none
   Type, extends(ham_base) :: guard_ham
@@ -20,12 +21,22 @@ Module slot_group_guards_fixture
      procedure, nopass :: ObserT => no_tau
   end type guard_ham
 contains
-  Subroutine no_eq(GR, Phase, Ntau, Mc_step_weight)
+  Subroutine no_eq(nsigma, dest_scal, dest_local, dest_eq, GR, Phase, Ntau, Mc_step_weight)
+    Use Observables, only: Obser_Vec, Obser_Latt, Obser_Latt_Local
+    Use Fields_mod, only: Fields
+    Type(Fields), intent(in) :: nsigma
+    Type(Obser_Vec), allocatable, intent(inout) :: dest_scal(:)
+    Type(Obser_Latt_Local), allocatable, intent(inout) :: dest_local(:)
+    Type(Obser_Latt), allocatable, intent(inout) :: dest_eq(:)
     Complex (Kind=Kind(0.d0)), intent(in) :: GR(Ndim,Ndim,N_FL), Phase
     Integer, intent(in) :: Ntau
     Real (Kind=Kind(0.d0)), intent(in) :: Mc_step_weight
   End Subroutine no_eq
-  Subroutine no_tau(NT, GT0, G0T, G00, GTT, PHASE, Mc_step_weight)
+  Subroutine no_tau(nsigma, dest_tau, NT, GT0, G0T, G00, GTT, PHASE, Mc_step_weight)
+    Use Observables, only: Obser_Vec, Obser_Latt, Obser_Latt_Local
+    Use Fields_mod, only: Fields
+    Type(Fields), intent(in) :: nsigma
+    Type(Obser_Latt), allocatable, intent(inout) :: dest_tau(:)
     Integer, intent(in) :: NT
     Complex (Kind=Kind(0.d0)), intent(in) :: GT0(Ndim,Ndim,N_FL), G0T(Ndim,Ndim,N_FL), G00(Ndim,Ndim,N_FL), &
          &                                   GTT(Ndim,Ndim,N_FL), PHASE
@@ -34,6 +45,8 @@ contains
 End Module slot_group_guards_fixture
 
 Program Test_slot_group_guards
+  Use field_state_mod, only: field_view_t
+  Use Fields_mod, only: Fields
   Use slot_group_guards_fixture
   Use Operator_mod, only: Operator
   Use measure_mod, only: Measure_declare_settings
@@ -42,6 +55,7 @@ Program Test_slot_group_guards
   Use accelerate_mod, only: Local_update_pick, Local_wrap, Local_ratio, Local_accept, Local_flush, LOCAL_SLICE_ENTER, &
        &                    LOCAL_G_SAVE
   Implicit none
+  Type(Fields), allocatable, target :: trial(:)
   Integer, parameter :: dp = kind(0.d0), N = 2, NFL = 1, NW = 2
   Character (len=32) :: mode
   Complex (dp) :: G(N,N,NFL,NW), G2(N,N,NFL,NW), G3(N,N,NFL,NW), G4(N,N,NFL,NW), hs(NW), prev(NW), ratio(NW)
@@ -49,6 +63,7 @@ Program Test_slot_group_guards
   Type (Operator), allocatable :: opt(:,:), opv(:,:)
   Logical, allocatable :: calc(:)
 
+  allocate(trial(NW))
   Call get_command_argument(1, mode)
   G = cmplx(0.5d0, 0.d0, dp)
   hs = cmplx(1.d0, 0.d0, dp)
@@ -61,16 +76,16 @@ Program Test_slot_group_guards
      Call Local_wrap(G, N, NFL, NW, 1, 1, hs, 1, +1, .true.)
   case ('lowrank-ratio')
      Call Local_update_pick('delayed')
-     Call Local_ratio(G, N, NFL, NW, 1, 1, hs, prev, ratio, .true.)
+     Call Local_ratio([field_view_t(trial(1)),field_view_t(trial(2))], G, N, NFL, NW, 1, 1, hs, prev, ratio, .true.)
   case ('lowrank-accept')
      Call Local_update_pick('delayed')
-     Call Local_accept(G, N, NFL, NW, 1, 1, hs, acc, .true.)
+     Call Local_accept([field_view_t(trial(1)),field_view_t(trial(2))], G, N, NFL, NW, 1, 1, hs, acc, .true.)
   case ('lowrank-flush')
      Call Local_update_pick('delayed')
-     Call Local_flush(G, N, NFL, NW, LOCAL_SLICE_ENTER)
+     Call Local_flush([field_view_t(trial(1)),field_view_t(trial(2))], G, N, NFL, NW, LOCAL_SLICE_ENTER)
   case ('gstore')
      Call Local_update_pick('standard')
-     Call Local_flush(G, N, NFL, NW, LOCAL_G_SAVE)
+     Call Local_flush([field_view_t(trial(1)),field_view_t(trial(2))], G, N, NFL, NW, LOCAL_G_SAVE)
   case ('measure-eq', 'measure-tau')
      ! a model without hopping and vertices, Symm = .F., every flavour computed: the measurement is ham%Obser(T) only
      Call Set_Group_Comm(0)
@@ -82,10 +97,10 @@ Program Test_slot_group_guards
      Call Measure_declare_settings()
      Call Measure_pick('host')
      If (trim(mode) == 'measure-eq') then
-        Call Measure_eq(G, N, NFL, NW, hs, 1, 1.d0)
+        Call Measure_eq([field_view_t(trial(1))], G, N, NFL, NW, hs, 1, 1.d0)
      else
         G2 = G; G3 = G; G4 = G
-        Call Measure_tau(G, G2, G3, G4, N, NFL, NW, hs, 0, 1, 1, 1.d0, .false.)
+        Call Measure_tau([field_view_t(trial(1))], G, G2, G3, G4, N, NFL, NW, hs, 0, 1, 1, 1.d0, .false.)
      endif
   case default
      Write(*,*) 'usage: 82-slot-group-guards lowrank-wrap|lowrank-ratio|lowrank-accept|lowrank-flush|gstore|measure-eq|measure-tau'

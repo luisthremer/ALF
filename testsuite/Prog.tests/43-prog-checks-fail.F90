@@ -3,7 +3,7 @@
 ! KNOWN_ISSUES.md: H4 (confin field 0), Z4 (NaN field), M1 (Ltrot from Dtau = 0), M3 (Nwrap < 1).
 Program Test_prog_checks_fail
 
-  Use Fields_mod, only: Fields
+  Use Fields_mod, only: Fields, Fields_in, Fields_out
   Use Hamiltonian_main, only: Set_model_for_testing, Validate_Ham_Variables
   Use Operator_mod, only: Operator
   Use UDV_State_mod, only: UDV_State
@@ -36,18 +36,18 @@ Program Test_prog_checks_fail
      write(unit_seeds,*) 1234
      Close(unit_seeds)
      Call nsigma%make(2, 3)
-     nsigma%t = 1
+     nsigma%local_type = 1
      allocate(f0(2,3));  f0 = (0.d0, 0.d0)
-     Call nsigma%in(group_comm, Initial_field=f0)
+     Call Fields_in(nsigma, group_comm, Initial_field=f0)
   Case ("fieldnan") ! a NaN start field must be rejected (passes the type tests, e.g. from confin_0.h5)
      Open(newunit=unit_seeds, file='seeds', status='replace', action='write')
      write(unit_seeds,*) 1234
      Close(unit_seeds)
      Call nsigma%make(2, 3)
-     nsigma%t = 2
+     nsigma%local_type = 2
      allocate(f0(2,3));  f0 = (1.d0, 0.d0)
      f0(2,2) = cmplx(ieee_value(1.d0, ieee_quiet_nan), 0.d0, kind(0.d0))  ! NaN without an FP exception
-     Call nsigma%in(group_comm, Initial_field=f0)
+     Call Fields_in(nsigma, group_comm, Initial_field=f0)
   Case ("ltrot")    ! Dtau = 0 gives Ltrot = nint(Inf) = huge
      allocate(Op_T(0,1), Op_V(0,1))
      Call Set_model_for_testing(4, 1, 1, huge(1), 0, .false., .false., Op_T, Op_V)

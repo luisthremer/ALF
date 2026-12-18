@@ -6,3 +6,4 @@ Code every other library folder may use. Uses nothing from `linalg/` or `acceler
 - `precdef_mod.F90`: precision kinds.
 - `random_wrap_mod.F90`: random number generator wrapper.
 - `natural_constants_mod.F90`: physical and mathematical constants.
+- `field_state_mod.F90`: Auxiliary field storage and operations shared by models and slots.

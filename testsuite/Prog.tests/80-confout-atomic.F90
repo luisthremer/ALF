@@ -7,7 +7,7 @@ Program Confout_atomic
 #ifdef MPI
   Use mpi
 #endif
-  Use Fields_mod, only: Fields
+  Use Fields_mod, only: Fields, Fields_in, Fields_out
   Use comm_mod, only: comm_world
   Use program_variant_mod, only: Tempering_folder
   Use Random_Wrap, only: get_seed_len
@@ -32,7 +32,7 @@ Program Confout_atomic
   in  = Tempering_folder(0) // "confin_0"
 
   Call a%make(3, 4)
-  a%t = [1, 2, 3]
+  a%local_type = [1, 2, 3]
   Do nt = 1, 4
      a%f(1,nt) = cmplx(Merge(1.d0, -1.d0, Mod(nt, 2) == 0), 0.d0, dp)
      a%f(2,nt) = cmplx(Merge(2.d0, -1.d0, Mod(nt, 3) == 0), 0.d0, dp)
@@ -40,9 +40,9 @@ Program Confout_atomic
   Enddo
 
   ! (3) preparation: an old good confout_0 and a truncated stale .tmp
-  Call a%out(comm_world())
+  Call Fields_out(a, comm_world())
   Open(newunit=u, file=tmp, status='replace', action='write'); Write(u, '(A)') '12345 6'; Close(u)
-  Call a%out(comm_world())
+  Call Fields_out(a, comm_world())
 
   ! (1) the file exists, no .tmp is left
   Inquire(file=out, exist=ex)
@@ -70,8 +70,8 @@ Program Confout_atomic
   ! (2) restart from it
   Call execute_command_line("mv " // out // " " // in, wait=.true.)
   Call b%make(3, 4)
-  b%t = a%t
-  Call b%in(comm_world())
+  b%local_type = a%local_type
+  Call Fields_in(b, comm_world())
   If (control) b%f(3,2) = b%f(3,2) + 1.d-3
   Do nt = 1, 4
      Do n = 1, 3

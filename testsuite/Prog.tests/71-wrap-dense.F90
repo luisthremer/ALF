@@ -21,11 +21,13 @@
 ! the wrong checkerboard order (checkerboard only) or the wrong sign of the vertex exponent; the program then succeeds only if every
 ! check that depends on the planted part fails by more than 1e3 x its tolerance (a planted defect of order or sign is detected).
 Program Wrap_dense
+  Use field_state_mod, only: field_view_t
+  Use Fields_mod, only: Fields
 #ifdef MPI
   Use mpi
   Use Hamiltonian_main, only: Set_Group_Comm
 #endif
-  Use Hamiltonian_main, only: Set_model_for_testing, Setup_flavor_map, Clear_Ham_state, nsigma, ham, ham_base
+  Use Hamiltonian_main, only: Set_model_for_testing, Setup_flavor_map, Clear_Ham_state, ham, ham_base
   Use Operator_mod, only: Operator, Op_make, Op_set
   Use Fields_mod, only: Fields_init
   Use Hop_mod, only: Hop_mod_init, Hop_declare_settings
@@ -35,6 +37,7 @@ Program Wrap_dense
   Use Random_Wrap, only: Ranset
   Use iso_fortran_env, only: error_unit
   Implicit none
+  Type(Fields), target :: trial
 
   Integer, parameter :: dp = Kind(0.d0), NS = 4, NOP = 6, L = 4, NFL = 2, NB = 4
   Real (Kind=dp), parameter :: dtau = 0.2d0, mu = 0.3d0
@@ -136,10 +139,10 @@ Program Wrap_dense
   Call Hop_mod_init
   Allocate(ham_base :: ham)         ! S0 = 1 for type-2 fields
   Call Wrapgr_alloc
-  Call nsigma%make(NOP, L)
+  Call trial%make(NOP, L)
   Do n = 1, NOP
-     nsigma%t(n) = 2
-     nsigma%flip_protocol(n) = 1
+     trial%local_type(n) = 2
+     trial%local_protocol(n) = 1
   Enddo
   Do n = 1, NOP
      Do t = 1, L
@@ -149,7 +152,7 @@ Program Wrap_dense
         Case (2); f(n, t) = 1
         Case default; f(n, t) = 2
         End Select
-        nsigma%f(n, t) = cmplx(real(f(n, t), dp), 0.d0, dp)
+        trial%f(n, t) = cmplx(real(f(n, t), dp), 0.d0, dp)
      Enddo
   Enddo
   Call Ranset([4711])
@@ -193,11 +196,11 @@ Program Wrap_dense
   ! (c) one slice without updates (empty sequential range, no global tau moves)
   Phase = (1.d0, 0.d0)
   Call dense_G(t - 1, NOP, G)
-  Call WRAPGRUP(G, t - 1, Phase, .false., 1, 0, 0, .false., 0.d0, 0.d0, 0, 0.d0, 0.d0)
+  Call WRAPGRUP([field_view_t(trial)], G, t - 1, Phase, .false., 1, 0, 0, .false., 0.d0, 0.d0, 0, 0.d0, 0.d0)
   Call dense_G(t, NOP, Gd)
   Call report('(c) WRAPGRUP, no update  G(t-1) -> G(t)', G, Gd, TOL, 'TV')
   Call dense_G(t, NOP, G)
-  Call WRAPGRDO(G, t, Phase, .false., 1, 0, 0, .false., 0.d0, 0.d0, 0, 0.d0, 0.d0)
+  Call WRAPGRDO([field_view_t(trial)], G, t, Phase, .false., 1, 0, 0, .false., 0.d0, 0.d0, 0, 0.d0, 0.d0)
   Call dense_G(t - 1, NOP, Gd)
   Call report('(c) WRAPGRDO, no update  G(t) -> G(t-1)', G, Gd, TOL, 'TV')
 
@@ -205,13 +208,13 @@ Program Wrap_dense
   f0 = f
   Call dense_G(0, NOP, G)
   Do t = 1, L
-     Call WRAPGRUP(G, t - 1, Phase, .false., 1, NOP, 0, .false., 0.d0, 0.d0, 0, 0.d0, 0.d0)
+     Call WRAPGRUP([field_view_t(trial)], G, t - 1, Phase, .false., 1, NOP, 0, .false., 0.d0, 0.d0, 0, 0.d0, 0.d0)
      Call read_fields()
      Call dense_G(t, NOP, Gd)
      Call report('(d) sweep up,   updates: G after WRAPGRUP', G, Gd, TOL_SWEEP, 'TV')
   Enddo
   Do t = L, 1, -1
-     Call WRAPGRDO(G, t, Phase, .false., 1, NOP, 0, .false., 0.d0, 0.d0, 0, 0.d0, 0.d0)
+     Call WRAPGRDO([field_view_t(trial)], G, t, Phase, .false., 1, NOP, 0, .false., 0.d0, 0.d0, 0, 0.d0, 0.d0)
      Call read_fields()
      Call dense_G(t - 1, NOP, Gd)
      Call report('(d) sweep down, updates: G after WRAPGRDO', G, Gd, TOL_SWEEP, 'TV')
@@ -224,7 +227,7 @@ Program Wrap_dense
   endif
 
   Call Wrapgr_dealloc
-  Call nsigma%clear()
+  Call trial%clear()
   Call Clear_Ham_state()
   If (len_trim(control) == 0) then
      If (nfail > 0) then
@@ -250,7 +253,7 @@ Contains
     Integer, intent(in) :: m, m1
     Character (len=*), intent(in) :: label
     Call dense_G(t, m, G)
-    Call Wrapgr_PlaceGR(G, m, m1, t)
+    Call Wrapgr_PlaceGR(trial, G, m, m1, t)
     Call dense_G(t, m1, Gd)
     Call report(label, G, Gd, TOL, 'V')
   end Subroutine place
@@ -259,7 +262,7 @@ Contains
     Integer :: a, b
     Do a = 1, NOP
        Do b = 1, L
-          f(a, b) = nint(real(nsigma%f(a, b)))
+          f(a, b) = nint(real(trial%f(a, b)))
        Enddo
     Enddo
   end Subroutine read_fields

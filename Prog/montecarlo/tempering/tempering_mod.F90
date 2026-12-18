@@ -59,7 +59,7 @@ module tempering_mod
   Use runtime_error_mod, only: ERROR_GLOBAL_UPDATES
   Use QMC_runtime_var, only: get_mpi_per_parameter_set
   Use Global_mod, only: Compute_Fermion_Det, Compute_Ratio_Global
-  Use Hamiltonian_main, only: ham, Ndim, N_FL, N_FL_eff, N_SUN, Calc_Fl_map, Ltrot, Op_V, nsigma, &
+  Use Hamiltonian_main, only: ham, Ndim, N_FL, N_FL_eff, N_SUN, Calc_Fl_map, Ltrot, Op_V, &
        &                      Projector, WF_L, WF_R, Group_Comm, reconstruction_needed
   Use Operator_mod, only: Op_phase
   Use Control, only: Control_upgrade_Temp
@@ -175,7 +175,7 @@ contains
   Subroutine Tempering_exchange(walker)
     Type (qmc_walker_t), intent(inout) :: walker
 #if defined(TEMPERING) && !defined(PARALLEL_PARAMS)
-    CALL Exchange_Step(walker%Phase,walker%GR,walker%udvr, walker%udvl,walker%Stab_nt, walker%udvst, &
+    CALL Exchange_Step(walker%sigma, walker%Phase,walker%GR,walker%udvr, walker%udvl,walker%Stab_nt, walker%udvst, &
          &             get_N_exchange_steps(), get_Tempering_calc_det())
 #endif
   end Subroutine Tempering_exchange
@@ -319,13 +319,15 @@ contains
 !> \endverbatim
 !>
 !--------------------------------------------------------------------
-      Subroutine Exchange_Step(Phase,GR, udvr, udvl, Stab_nt, udvst, N_exchange_steps, Tempering_calc_det)
+      Subroutine Exchange_Step(nsigma, Phase,GR, udvr, udvl, Stab_nt, udvst, N_exchange_steps, Tempering_calc_det)
+        Use Fields_mod, only: Fields
         Use UDV_State_mod, only: UDV_State
         use wrapul_mod, only: WRAPUL
         use cgr1_mod, only: CGR
         Implicit none
 
         !  Arguments
+        Type(Fields), intent(inout) :: nsigma
         COMPLEX (Kind=Kind(0.d0)), INTENT(INOUT)                                :: Phase
         CLASS(UDV_State), intent(inout), allocatable, Dimension(:)              :: udvl, udvr
         COMPLEX (Kind=Kind(0.d0)), Dimension(:,:,:), INTENT(INOUT), allocatable :: GR
@@ -370,7 +372,7 @@ contains
         n1 = size(nsigma%f,1)
         n2 = size(nsigma%f,2)
         NSTM = Size(udvst, 1)
-        call nsigma_old%make(n1, n2)
+        Call nsigma_old%make_like(nsigma)
         if (Tempering_calc_det) then
            Allocate ( Det_vec_old(NDIM,N_FL), Det_vec_new(NDIM,N_FL) )
            Allocate ( Phase_Det_new(N_FL), Phase_Det_old(N_FL) )
@@ -385,20 +387,19 @@ contains
         if (Tempering_calc_det) then
            ! Set old weight.
            storage = "Full"
-           Call Compute_Fermion_Det(Phase_det_old,Det_Vec_old, udvl, udvst, Stab_nt, storage)
+           Call Compute_Fermion_Det(nsigma, Phase_det_old,Det_Vec_old, udvl, udvst, Stab_nt, storage)
            Phase_array=1.0d0
            Do nf_eff = 1,N_Fl_eff
               nf=Calc_Fl_map(nf_eff)
               Phase_array(nf) = Phase_det_old(nf_eff)
               Call Op_phase(Phase_array(nf),OP_V,Nsigma,nf)
            Enddo
-           if (reconstruction_needed) call ham%weight_reconstruction(Phase_array)
+           if (reconstruction_needed) call ham%weight_reconstruction(nsigma, Phase_array)
            Phase_old=product(Phase_array)
            Phase_old=Phase_old**N_SUN
         endif
         !> Store old configuration
         nsigma_old%f = nsigma%f
-        nsigma_old%t = nsigma%t
         nsigma_old_irank = nsigma_irank
         ! Setup the list of masters
         nc = 0
@@ -458,7 +459,7 @@ contains
               !  HERE
               !  Compute ratio on weights one each rank
               storage = "Empty"
-              Call Compute_Fermion_Det(Phase_det_new,Det_Vec_new, udvl, udvst, Stab_nt, storage)
+              Call Compute_Fermion_Det(nsigma, Phase_det_new,Det_Vec_new, udvl, udvst, Stab_nt, storage)
 
               Phase_array = cmplx(1.d0,0.d0,kind=kind(0.d0))
               Do nf_eff = 1,N_Fl_eff
@@ -466,18 +467,18 @@ contains
                  Phase_array(nf) = Phase_det_new(nf_eff)
                  Call Op_phase(Phase_array(nf),OP_V,Nsigma,nf)
               Enddo
-              if (reconstruction_needed) call ham%weight_reconstruction(Phase_array)
+              if (reconstruction_needed) call ham%weight_reconstruction(nsigma, Phase_array)
               Phase_new=product(Phase_array)
               Phase_new=Phase_new**N_SUN
 
               log_T0_Proposal_ratio = 0.d0
-              Ratiotot = Compute_Ratio_Global(Phase_Det_old, Phase_Det_new, &
+              Ratiotot = Compute_Ratio_Global(nsigma, Phase_Det_old, Phase_Det_new, &
                    &            Det_vec_old, Det_vec_new, nsigma_old, log_T0_Proposal_ratio,Ratio)
 
               If (L_Test) Write(6,*) 'Ratio_global: Irank, Partner',Irank,List_partner(Irank), &
                    &                  Ratiotot, Ratio(1)*exp(Ratio(2))
            else
-              delta_S0_log = ham%Get_Delta_S0_global(Nsigma_old)
+              delta_S0_log = ham%Get_Delta_S0_global(nsigma, Nsigma_old)
               Ratio(1) = 1.0d0 !!! @FAKHER @JONAS double check please
               Ratio(2) = delta_S0_log
            endif
@@ -522,11 +523,9 @@ contains
                  Det_vec_old   = Det_vec_new
               endif
               nsigma_old%f       = nsigma%f
-              nsigma_old%t       = nsigma%t
               nsigma_old_irank = nsigma_irank
            else
               nsigma%f       = nsigma_old%f
-              nsigma%t       = nsigma_old%t
               nsigma_irank = nsigma_old_irank
            endif
         enddo
@@ -547,13 +546,13 @@ contains
                  NT1 = Stab_nt(NST+1)
                  NT  = Stab_nt(NST  )
                  !Write(6,*) NT1,NT, NST
-                 CALL WRAPUL(NT1,NT, udvl)
+                 CALL WRAPUL(nsigma, NT1,NT, udvl)
                  Do nf_eff = 1,N_FL_eff
                     udvst(NST, nf_eff) = udvl(nf_eff)
                  ENDDO
               ENDDO
               NT1 = stab_nt(1)
-              CALL WRAPUL(NT1,0, udvl)
+              CALL WRAPUL(nsigma, NT1,0, udvl)
            Endif
            ! Compute the Green functions so as to provide correct starting point for the sequential updates.
            NVAR  = 1
@@ -564,7 +563,7 @@ contains
               call Op_phase(Z,OP_V,Nsigma,nf)
               Phase_array(nf)=Z
            Enddo
-           if (reconstruction_needed) call ham%weight_reconstruction(Phase_array)
+           if (reconstruction_needed) call ham%weight_reconstruction(nsigma, Phase_array)
            Phase=product(Phase_array)
            Phase=Phase**N_SUN
         else

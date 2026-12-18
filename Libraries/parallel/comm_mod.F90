@@ -47,7 +47,7 @@
       Implicit none
       private
       public :: comm_rank, comm_size, is_root
-      public :: comm_world, comm_world_rank, comm_world_size
+      public :: comm_world, comm_world_rank, comm_world_size, comm_barrier
       public :: comm_reduce_sum, comm_reduce_max, comm_bcast
       public :: comm_sendrecv_replace, comm_send, comm_recv, comm_init, comm_finalize, comm_abort, comm_split, mpi_enabled
 
@@ -456,6 +456,16 @@
         call MPI_Finalize(ierr)
 #endif
       end Subroutine comm_finalize
+
+      !> @brief Wait until every process in comm has arrived.
+      !> @details All members must call this routine. A serial call does nothing.
+      Subroutine comm_barrier(comm)
+        Integer, intent(in) :: comm
+#ifdef MPI
+        Integer :: ierr
+        call MPI_Barrier(comm, ierr)
+#endif
+      end Subroutine comm_barrier
 
       !> MPI_ABORT on comm (no-op without MPI).
       Subroutine comm_abort(comm, code)

@@ -4,11 +4,13 @@
 ! the first Norb/2 orbitals carry Ham_U, the others Ham_U2 (as the interaction vertices in Ham_V).
 ! Ham_U = 1, Ham_U2 = 3, 2x2 unit cells: Bilayer_square (Norb 2) 4*(1+3) = 16, Bilayer_honeycomb (Norb 4) 4*(2+6) = 32.
 Program Test_Hubbard_pot_weights
+  Use Fields_mod, only: Fields
 #ifdef MPI
   Use mpi
 #endif
   Use Hamiltonian_main
   Implicit None
+  Type(Fields) :: trial
 
   Character (len=64) :: name
   Integer :: unit_para
@@ -58,7 +60,7 @@ Program Test_Hubbard_pot_weights
 
   allocate(GR(Ndim,Ndim,N_FL))
   GR = (0.d0, 0.d0)
-  Call ham%Obser(GR, (1.d0, 0.d0), 1, 1.d0)
+  Call ham%Obser(trial, Obs_scal, Obs_local, Obs_eq, GR, (1.d0, 0.d0), 1, 1.d0)
   ! Pot_scal is not accessible from outside the model: read it from the legacy text output
   Call ham%Pr_obs(0)
   Open(newunit=unit_para, file='Pot_scal', status='old', action='read')

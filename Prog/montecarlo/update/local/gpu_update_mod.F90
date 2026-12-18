@@ -67,7 +67,7 @@ Module gpu_update_mod
   Use iso_fortran_env, only: output_unit, error_unit, int64
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
   Use Fields_mod, only: fields
-  Use Hamiltonian_main, only: calc_fl_map, ham, n_fl, n_fl_eff, n_sun, ndim, nsigma, op_v, reconstruction_needed
+  Use Hamiltonian_main, only: calc_fl_map, ham, n_fl, n_fl_eff, n_sun, ndim, op_v, reconstruction_needed
   Use Control, only: Control_upgrade, Control_upgrade_eff
   Use Random_Wrap, only: ranf_wrap
   Use replay_mod, only: replay_mode, Replay_decision, REPLAY_LOCAL
@@ -609,8 +609,11 @@ Contains
 !> Operation ratio. Device: the ratio of Upgrade2 for the device-resident G (the code of the former site_update up to the
 !> decision): G(P,P) from the device (one element for rank 1, N = 1, else the r x r block), Op_V%alpha and exp(Z1 E) on the
 !> host. Keeps what Gpu_local_accept needs (Delta, gpp, the block, the path of the vertex).
-  Subroutine Gpu_local_ratio(G, n, nfl, nw, n_op, nt, hs_new, prev, ratio, explicit_g)
+  Subroutine Gpu_local_ratio(lanes, G, n, nfl, nw, n_op, nt, hs_new, prev, ratio, explicit_g)
+    Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
+    Use field_state_mod, only: field_view_t, Fields_views_valid
     Implicit none
+    Type(field_view_t), intent(in) :: lanes(:)
     Integer, intent(in) :: n, nfl, nw, n_op, nt
     Complex (Kind=Kind(0.d0)), intent(inout) :: G(n, n, nfl, nw)
     Complex (Kind=Kind(0.d0)), intent(in) :: hs_new(nw), prev(nw)
@@ -620,11 +623,12 @@ Contains
     Complex (Kind=Kind(0.d0)) :: Ratio_fl(N_FL), Ratiotot, Z1
     Complex (Kind=Kind(0.d0)) :: Z, D_Mat, myexp, g_loc, Mat11, s1, s2, Mat(V_NMAX,V_NMAX)
     Integer :: nf, nf_eff, op_dim_nf, p1, m, k
+    If (.not. Fields_views_valid(lanes, nw)) Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
     if (.not. gpu_is_g_d(G)) then
        if (host_scheme_is_std()) then
-          call Upgrade_ratio_host(G, n, nfl, nw, n_op, nt, hs_new, prev, ratio, explicit_g)
+          call Upgrade_ratio_host(lanes, G, n, nfl, nw, n_op, nt, hs_new, prev, ratio, explicit_g)
        else
-          call Lowrank_ratio_slot(G, n, nfl, nw, n_op, nt, hs_new, prev, ratio, explicit_g)
+          call Lowrank_ratio_slot(lanes, G, n, nfl, nw, n_op, nt, hs_new, prev, ratio, explicit_g)
        endif
        return
     endif
@@ -653,12 +657,12 @@ Contains
     ! Compute the ratio (Upgrade2)
     nf = 1
     nsigma_new%f(1,1)  = hs_new(1)
-    nsigma_new%t(1)    = Op_V(n_op,nf)%Type
+    nsigma_new%local_type(1)    = Op_V(n_op,nf)%Type
     Do nf_eff = 1,N_FL_eff
        nf=Calc_Fl_map(nf_eff)
        g_loc = Op_V(n_op,nf)%g
        if (op_v(n_op,nf)%get_g_t_alloc()) g_loc = Op_V(n_op,nf)%g_t(nt)
-       Z1 = g_loc * ( nsigma_new%Phi(1,1) -  nsigma%Phi(n_op,nt) )
+       Z1 = g_loc * ( nsigma_new%Phi(1,1) -  lanes(1)%sigma%Phi(n_op,nt) )
        op_dim_nf = Op_V(n_op,nf)%N_non_zero
        ! P2.6.1: general vertex (rank > 1 or N > 1): the r x r block, Upgrade2's Mat and determinant branches
        l_gen(nf) = (op_dim_nf > 1 .or. (op_dim_nf == 1 .and. Op_V(n_op,nf)%N > 1))
@@ -715,11 +719,11 @@ Contains
     Enddo
 
     ! Fill the non-calculated flavours, as Upgrade2
-    if (reconstruction_needed) call ham%weight_reconstruction(Ratio_fl)
+    if (reconstruction_needed) call ham%weight_reconstruction(lanes(1)%sigma, Ratio_fl)
 
     Ratiotot = Product(Ratio_fl)
     nf = 1
-    Ratiotot = (Ratiotot**dble(N_SUN)) * nsigma_new%Gama(1,1)/nsigma%Gama(n_op,nt)
+    Ratiotot = (Ratiotot**dble(N_SUN)) * nsigma_new%Gama(1,1)/lanes(1)%sigma%Gama(n_op,nt)
     ratio(1) = Ratiotot * prev(1)
     upd_cnt(1) = upd_cnt(1) + 1
     glob_std = .false.
@@ -727,8 +731,11 @@ Contains
 
 !> Operation accept (the accepted branch of the former site_update): the update of G_d of the proposal of the last
 !> Gpu_local_ratio, then the field on the host and the device copy nsigma_d (one scalar H->D).
-  Subroutine Gpu_local_accept(G, n, nfl, nw, n_op, nt, hs_new, acc, explicit_g)
+  Subroutine Gpu_local_accept(lanes, G, n, nfl, nw, n_op, nt, hs_new, acc, explicit_g)
+    Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
+    Use field_state_mod, only: field_view_t, Fields_views_valid
     Implicit none
+    Type(field_view_t), intent(in) :: lanes(:)
     Integer, intent(in) :: n, nfl, nw, n_op, nt
     Complex (Kind=Kind(0.d0)), intent(inout) :: G(n, n, nfl, nw)
     Complex (Kind=Kind(0.d0)), intent(in) :: hs_new(nw)
@@ -737,11 +744,12 @@ Contains
     Complex (Kind=Kind(0.d0)) :: vii, xv, Zg
     Complex (Kind=Kind(0.d0)) :: Xm(V_NMAX,V_NMAX), Tm(V_NMAX,V_NMAX)
     Integer :: nf, nf_eff, op_dim_nf, p1, r2
+    If (.not. Fields_views_valid(lanes, nw)) Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
     if (.not. gpu_is_g_d(G)) then
        if (host_scheme_is_std()) then
-          call Upgrade_accept_host(G, n, nfl, nw, n_op, nt, hs_new, acc, explicit_g)
+          call Upgrade_accept_host(lanes, G, n, nfl, nw, n_op, nt, hs_new, acc, explicit_g)
        else
-          call Lowrank_accept_slot(G, n, nfl, nw, n_op, nt, hs_new, acc, explicit_g)
+          call Lowrank_accept_slot(lanes, G, n, nfl, nw, n_op, nt, hs_new, acc, explicit_g)
        endif
        return
     endif
@@ -794,8 +802,8 @@ Contains
     enddo
     if (lrf) call gpu_lr_commit()           ! delayed fast path: both flavours' accepts in one launch
     ! Flip the spin: host field, and the device copy that the wrap kernels read
-    nsigma%f(n_op,nt) = hs_new(1)
-    nsigma_d(n_op,nt) = nsigma%f(n_op,nt)
+    lanes(1)%sigma%f(n_op,nt) = hs_new(1)
+    nsigma_d(n_op,nt) = lanes(1)%sigma%f(n_op,nt)
     if (lrf) then
        continue                              ! the device copy is written by the next launch (gpu_lr_defer)
     elseif (.not. fault_nsig) then
@@ -823,11 +831,15 @@ Contains
 !> Operation flush. Device: LOCAL_SLICE_ENTER makes G_d current (g_in), registers the host GR as its mirror and marks the host
 !> copy stale; the slice end flushes the delayed / submatrix state; LOCAL_G_SAVE / _RESTORE keep and put back G_d (device
 !> to device), the restore also re-sends the fields flipped since the save.
-  Subroutine Gpu_local_flush(G, n, nfl, nw, point)
+  Subroutine Gpu_local_flush(lanes, G, n, nfl, nw, point)
+    Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
+    Use field_state_mod, only: field_view_t, Fields_views_valid
     Implicit none
+    Type(field_view_t), intent(in) :: lanes(:)
     Integer, intent(in) :: n, nfl, nw, point
     Complex (Kind=Kind(0.d0)), intent(inout) :: G(n, n, nfl, nw)
     Integer :: i
+    If (.not. Fields_views_valid(lanes, nw)) Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
     if (point == LOCAL_SLICE_ENTER) then
        if (gpu_upd_enabled()) then
           upd_cnt(10) = upd_cnt(10) + 1
@@ -840,9 +852,9 @@ Contains
     endif
     if (.not. gpu_is_g_d(G)) then
        if (host_scheme_is_std()) then
-          call Upgrade_flush_host(G, n, nfl, nw, point)
+          call Upgrade_flush_host(lanes, G, n, nfl, nw, point)
        else
-          call Lowrank_flush_slot(G, n, nfl, nw, point)
+          call Lowrank_flush_slot(lanes, G, n, nfl, nw, point)
        endif
        return
     endif
@@ -859,7 +871,7 @@ Contains
     case (LOCAL_G_RESTORE)
        if (.not. fault_gtau) call g_backup(.false.)
        do i = 1, nflog
-          nsigma_d(flog(1,i), flog(2,i)) = nsigma%f(flog(1,i), flog(2,i))
+          nsigma_d(flog(1,i), flog(2,i)) = lanes(1)%sigma%f(flog(1,i), flog(2,i))
           call Sync_to_device('field, global tau move', 1, nsigma_d(flog(1,i), flog(2,i)))
           upd_cnt(6) = upd_cnt(6) + 1
        enddo
@@ -872,18 +884,22 @@ Contains
 !> Optional operation pass: the device vertex blocks (gpu_vxblock_mod) do the whole vertex loop of the slice, with their own
 !> proposals, decisions (Replay_force) and accounting, in the random-number order of the host loop. done = .false. when
 !> the blocks are not active (or G is host data): the caller runs the per-vertex loop.
-  Subroutine Gpu_local_pass(G, n, nfl, nw, nt, n1, n2, dir, phase, propose_s0, done)
+  Subroutine Gpu_local_pass(lanes, G, n, nfl, nw, nt, n1, n2, dir, phase, propose_s0, done)
+    Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
+    Use field_state_mod, only: field_view_t, Fields_views_valid
     Implicit none
+    Type(field_view_t), intent(in) :: lanes(:)
     Integer, intent(in) :: n, nfl, nw, nt, n1, n2, dir
     Complex (Kind=Kind(0.d0)), intent(inout) :: G(n, n, nfl, nw)
     Complex (Kind=Kind(0.d0)), intent(inout) :: phase(nw)
     Logical, intent(in) :: propose_s0
     Logical, intent(out) :: done
+    If (.not. Fields_views_valid(lanes, nw)) Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
     done = .false.
     if (.not. gpu_is_g_d(G)) return
     if (nw /= 1) return
     if (.not. gpu_vxb_on(.true., gpu_lr_mode())) return
-    call gpu_vxb_pass(n1, n2, nt, dir, phase(1), propose_s0)
+    call gpu_vxb_pass(lanes(1)%sigma, n1, n2, nt, dir, phase(1), propose_s0)
     done = .true.
   end Subroutine Gpu_local_pass
 

@@ -49,7 +49,7 @@ module device_path_mod
   Use qmc_walker_mod, only: qmc_walker_t
 #ifdef ALF_GPU
   Use qmc_walker_mod, only: Walker_group_size
-  Use Hamiltonian_main, only: nsigma
+
   Use QMC_runtime_var, only: get_Nt_sequential_end, get_Nt_sequential_start, get_Sequential_MALA, get_Global_tau_MALA_moves, &
        &                     get_Global_moves, get_HMC, get_Global_MALA_moves
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
@@ -171,12 +171,12 @@ contains
          & Call Lowrank_init(Accel_get_str('Sequential_scheme'), Accel_get_int('N_delay'), get_Nt_sequential_start(), get_Nt_sequential_end(), &
          &                   file_info=file_info, on_device=.true.)
     ! kernel tuning settings and, with gpu_selftest = 2 of the debug namelist, the device wrap self-test
-    If (gpu_active) Call gpu_wrap_hook()
+    If (gpu_active) Call gpu_wrap_hook(walker%sigma)
     ! device stabilisation (on iff the device update path is active), then its self-test / fault controls
     Call gpu_stab_setup(walker)
-    Call gpu_stab_hook()
+    Call gpu_stab_hook(walker%sigma)
     ! one info line: device or host observables (the plans of ham%Obser / ham%ObserT recorded here)
-    If (gpu_active) Call gpu_measure_setup()
+    If (gpu_active) Call gpu_measure_setup(walker%sigma)
     ! device tau pass (needs the device stabilisation and the device tau observables): one info line
     If (gpu_active) Call gpu_tau_setup(walker)
     ! device coverage (ADR 0011): the steps registered above and by the slots; the strict setting stops a run with a host variant
@@ -224,7 +224,7 @@ contains
 #ifdef ALF_GPU
     ! fields of the active walker (gpu_state_setup copied those of walker 1; with N_walkers > 1 every walker has its own)
     If (gpu_active) then
-       nsigma_d = nsigma%f
+       nsigma_d = walker%sigma%f
        call Sync_to_device('fields, upload of the walker', size(nsigma_d), nsigma_d)
     Endif
     If (gpu_stab_on) then

@@ -6,8 +6,9 @@ Program Test_walker
 #ifdef MPI
   Use mpi
 #endif
-  Use Hamiltonian_main, only: Set_model_for_testing, Setup_flavor_map, Clear_Ham_state, N_FL_eff, nsigma
+  Use Hamiltonian_main, only: Set_model_for_testing, Setup_flavor_map, Clear_Ham_state, N_FL_eff
   Use QMC_runtime_var, only: set_N_walkers
+  Use field_state_mod, only: Fields_define_layout, field_view_t, Fields_views_valid
   Use Operator_mod, only: Operator
   Use qmc_walker_mod, only: qmc_walker_t, Walker_layout, Walker_alloc, Walker_dealloc, &
        &                    Walker_activate, Walker_deactivate
@@ -15,7 +16,7 @@ Program Test_walker
   Use iso_fortran_env, only: error_unit
   Implicit none
 
-  Type (qmc_walker_t) :: walker, w1, w2
+  Type (qmc_walker_t), target :: walker, w1, w2
   Integer, allocatable :: seed1(:), seed2(:)
   Real (Kind=Kind(0.d0)) :: x, x_ref(2)
   Integer :: k
@@ -57,7 +58,7 @@ Program Test_walker
   Call check(.not. allocated(walker%GR) .and. .not. allocated(walker%udvst) .and. &
        &     .not. allocated(walker%Stab_nt) .and. .not. allocated(walker%Phase_array), "deallocated")
 
-  ! Swap of fields and random number state between two walkers (N_walkers > 1)
+  ! Switching intrinsic streams leaves both fields and restart caches in their owners.
   Call set_N_walkers(2)
   Call random_seed(size=k)
   allocate(seed1(k), seed2(k))
@@ -67,27 +68,38 @@ Program Test_walker
   Call random_number(x_ref(1))
   Call random_number(x_ref(2))          ! reference: stream 1 without interruption
 
-  Call nsigma%make(2, 3)
-  nsigma%f = cmplx(1.d0, 0.d0, kind(0.d0)); nsigma%t = 1
+  Call Fields_define_layout([1,4], [1,3])
+  Call w1%sigma%make(2, 3, shared=.true.)
+  w1%sigma%f = cmplx(1.d0, 0.d0, kind(0.d0))
+  w1%sigma%restart_cache = [1.d0, 3.d0]
   Call random_seed(put=seed1)
   Call random_number(x)                  ! walker 1 draws its first number
   Call Walker_deactivate(w1)
-  Call check(.not. allocated(nsigma%f) .and. allocated(w1%f) .and. allocated(nsigma%t), "deactivate moves fields")
+  Call check(allocated(w1%sigma%f) .and. .not. allocated(w1%sigma%local_type), "walker retains its fields")
 
-  allocate(nsigma%f(2, 3))
-  nsigma%f = cmplx(-1.d0, 0.d0, kind(0.d0))
+  Call w2%sigma%make_like(w1%sigma)
+  Call check(w2%sigma%t(2) == 4 .and. w1%sigma%flip_protocol(2) == 3, "common layout")
+  Call check(.not. allocated(w2%sigma%local_protocol), "no per-walker layout copy")
+  Call check(.not. Fields_views_valid([field_view_t(w1%sigma),field_view_t(w2%sigma)], 2, .true.), "missing streams")
+  Call check(.not. Fields_views_valid([field_view_t()], 1), "missing fields")
+  w2%sigma%restart_cache = [2.d0, 4.d0]
+  w2%sigma%f = cmplx(-1.d0, 0.d0, kind(0.d0))
   Call random_seed(put=seed2)
   Call random_number(x)                  ! walker 2 uses another stream
   Call Walker_deactivate(w2)
 
   Call Walker_activate(w1)
-  Call check(all(nsigma%f == cmplx(1.d0, 0.d0, kind(0.d0))), "fields of walker 1 back")
+  Call check(all(w1%sigma%f == cmplx(1.d0, 0.d0, kind(0.d0))), "fields of walker 1")
   Call random_number(x)
   Call check(x == x_ref(2), "random stream of walker 1 continues bitwise")
   Call Walker_deactivate(w1)
   Call Walker_activate(w2)
-  Call check(all(nsigma%f == cmplx(-1.d0, 0.d0, kind(0.d0))), "fields of walker 2 back")
-  Call nsigma%clear()
+  Call check(all(w2%sigma%f == cmplx(-1.d0, 0.d0, kind(0.d0))), "fields of walker 2")
+  Call check(all(w1%sigma%restart_cache == [1.d0,3.d0]), "walker 1 cache")
+  Call w1%sigma%clear()
+  Call check(.not. allocated(w1%sigma%restart_cache), "cache released")
+  Call check(all(w2%sigma%restart_cache == [2.d0,4.d0]), "walker 2 cache")
+  Call w2%sigma%clear()
   Call set_N_walkers(1)
 
   Call Clear_Ham_state()

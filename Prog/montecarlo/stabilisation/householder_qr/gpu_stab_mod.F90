@@ -101,7 +101,7 @@ Module gpu_stab_mod
   Use iso_fortran_env, only: output_unit, error_unit, int64
   Use gpu_uprof_mod, only: st_tic, st_toc, ST_PROP, ST_DEC, ST_EXCH, ST_CGR
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC, Is_finite
-  Use Hamiltonian_main, only: Ndim, N_FL, N_FL_eff, Calc_Fl_map, Nsigma, Op_V, Projector, WF_L, WF_R
+  Use Hamiltonian_main, only: Ndim, N_FL, N_FL_eff, Calc_Fl_map, Op_V, Projector, WF_L, WF_R
   Use QDRP_mod, only: Pivot_phase
   Use Control, only: Control_PrecisionG_vals, Control_Check_Phase, Control_Is_Finite
   Use MyMats, only: COMPARE
@@ -2155,7 +2155,7 @@ Contains
     Type (qmc_walker_t), intent(in) :: walker
     if (.not. gpu_active) return
     if (.not. Debug_is('gpu_fault', 'temper')) then
-       nsigma_d = nsigma%f
+       nsigma_d = walker%sigma%f
        call Sync_to_device('fields, after host code', size(nsigma_d), nsigma_d)
     endif
     if (.not. gpu_stab_on) return
@@ -3121,8 +3121,10 @@ Contains
 !> Debug hook of Setup_gpu: arms the fault of ALF_GPU_FAULT_STAB (perm|phase|nan|det|reject) and runs the self-test when
 !> ALF_GPU_SELFTEST=3.  The self-test leaves the device slots dirty: afterwards they are reset to the identity states.
 !--------------------------------------------------------------------
-  Subroutine gpu_stab_hook()
+  Subroutine gpu_stab_hook(nsigma)
+    Use Fields_mod, only: Fields
     Implicit none
+    Type(Fields), intent(in) :: nsigma
     Character (len=64) :: f
     Integer :: st, ib
     if (.not. gpu_stab_on) return
@@ -3141,9 +3143,9 @@ Contains
     endif
     if (Debug_is('gpu_selftest', '3')) then
        if (s_proj) then
-          call gpu_stab_selftest_proj()
+          call gpu_stab_selftest_proj(nsigma)
        else
-          call gpu_stab_selftest()
+          call gpu_stab_selftest(nsigma)
        endif
        do st = 1, s_nfe
           call gpu_stab_reset_l(st); call gpu_stab_reset_r(st)
@@ -3286,8 +3288,10 @@ Contains
 !> in a build whose host decomposition makes the same pivots (STABLOG, or -DQR_PREPIVOT), U, V and the scales one by one.
 !> A failure ends the run with "GPU self-test FAILED".
 !--------------------------------------------------------------------
-  Subroutine gpu_stab_selftest()
+  Subroutine gpu_stab_selftest(nsigma)
+    Use Fields_mod, only: Fields
     Implicit none
+    Type(Fields), intent(in) :: nsigma
     Real (Kind=Kind(0.d0)), parameter :: tol = 1.d-10, tolr = 1.d-12
     Class (UDV_State), Allocatable :: hl(:), hr(:), dl_(:), dr_(:)
     Integer :: nfe, nf, nst, nvar, N
@@ -3332,7 +3336,7 @@ Contains
           ! a non-finite device state fails here: the host decomposition would trap on it (-ffpe-trap, CI debug job)
           if (.not. state_finite(hl(nfe))) call selftest_fail('stab: non-finite scales in the device state (WRAPUL + decompose)')
        enddo
-       call WRAPUL(NT1, NT, hl)
+       call WRAPUL(nsigma, NT1, NT, hl)
        call gpu_stab_wrapul(NT1, NT)
        do nfe = 1, s_nfe
           call dl_state(1, nfe, dl_(nfe))              ! device result for the comparison
@@ -3356,7 +3360,7 @@ Contains
        do nfe = 1, s_nfe
           call dl_state(2, nfe, hr(nfe))
        enddo
-       call WRAPUR(NT1, NT, hr)
+       call WRAPUR(nsigma, NT1, NT, hr)
        call gpu_stab_wrapur(NT1, NT)
        do nfe = 1, s_nfe
           call dl_state(2, nfe, dr_(nfe))
@@ -3549,8 +3553,10 @@ Contains
 !> with WRAPUL / WRAPUR + decompose on host and device, CGRP at every stabilisation point: G and phase against the host CGRP
 !> (both are independent of the pivot choice of the decompositions).  ALF_GPU_FAULT_STAB=perm (CGRP row permutation) and phase
 !> must make it fail.
-  Subroutine gpu_stab_selftest_proj()
+  Subroutine gpu_stab_selftest_proj(nsigma)
+    Use Fields_mod, only: Fields
     Implicit none
+    Type(Fields), intent(in) :: nsigma
     Real (Kind=Kind(0.d0)), parameter :: tol = 1.d-10
     Class (UDV_State), Allocatable :: hl(:), hr(:), hst(:,:)
     Complex (Kind=Kind(0.d0)), Allocatable :: Gh(:,:), Gd(:,:,:)
@@ -3576,7 +3582,7 @@ Contains
     enddo
     do nst = s_nstm-1, 1, -1
        NT1 = s_nt(nst+1); NT = s_nt(nst)
-       call WRAPUL(NT1, NT, hl)
+       call WRAPUL(nsigma, NT1, NT, hl)
        call gpu_stab_wrapul(NT1, NT)
        do nfe = 1, s_nfe
           hst(nst,nfe) = hl(nfe)
@@ -3586,7 +3592,7 @@ Contains
     mg = 0.d0; mph = 0.d0; nblk = 0
     do nst = 1, s_nstm
        NT1 = s_nt(nst-1); NT = s_nt(nst)
-       call WRAPUR(NT1, NT, hr)
+       call WRAPUR(nsigma, NT1, NT, hr)
        call gpu_stab_wrapur(NT1, NT)
        do nfe = 1, s_nfe
           nf = Calc_Fl_map(nfe)

@@ -14,7 +14,7 @@ After every Green-function/weight evaluation the engine calls `ham%weight_recons
 ### main.F90 — `Program Main` (since ALF#9)
 `QMC_init`, initial walker set-up (Walker_alloc/init_stack/init_GR), bin/sweep/walker loops with every algorithm
 call, `QMC_finalize`. No `#if`: the calls that were guarded go through `qmc_hooks_mod`. Owns `walkers(:)`.
-USEs: QMC_runtime_var (getters), Hamiltonian_main (ham, nsigma, Group_Comm), Control, Global_mod,
+USEs: QMC_runtime_var (getters), Hamiltonian_main (ham, Group_Comm), Fields_mod (Fields_out), Control, Global_mod,
 Langevin_HMC_mod, qmc_driver_mod, qmc_sweep_mod, qmc_walker_mod, qmc_init_mod, qmc_hooks_mod.
 
 ### init/qmc_init_mod.F90 — start and end of a run (ALF#9)
@@ -48,9 +48,8 @@ Purpose: one type holding all large per-walker arrays + init/stabilisation helpe
   `Stab_step` (householder_qr host variant `Householder_qr_step_host`: wrap, storage swap, Test=GR, CGR, the four
   numbers of `Control_G_deviation`), then `Control_PrecisionG_vals`, Op_phase, `Control_PrecisionP(Z,Phase)`, Phase=Z.
 - `Reset_udv(udv(:), side)` (258): reset to identity or trial WF (projector).
-- `Walker_activate(walker)` / `Walker_deactivate(walker)` (T12): swap the per-chain state that lives outside the
-  walker (`nsigma%f` by `move_alloc`, RNG state by `random_seed` get/put) in and out; no-ops when
-  `N_walkers = 1`. Components `chain`, `f`, `rng`. See §5.
+- `Walker_activate(walker)` / `Walker_deactivate(walker)` switch only the serial intrinsic stream
+  (`walker%rng`) when several walkers share a process. `walker%sigma` always owns its fields. See §5.
 - Walker groups (#31): `Walker_declare_settings` (`walker_group_size`, acceleration file, default 1), `Walker_group_check`
   (must divide `N_walkers`), `Walker_group_count/_first/_last(ig)` (consecutive walkers), `Walker_group_enter/_leave(group)`
   (a group of one is active for the whole sweep), `Walker_select/_release(group, iw)` (inside a step: activate walker iw
@@ -81,9 +80,10 @@ USEs: Langevin_HMC_mod, Tau_m/Tau_p, QMC_runtime_var, tempering_mod, Global_mod,
 - `Setup_model(N_op)` (103): `Fields_init(Amplitude)`, `Alloc_Ham(ham_name)`, `ham%Ham_set`,
   `Validate_Ham_Variables`, g_t size checks for Op_V/Op_T (116–136), `Setup_flavor_map`,
   projector WF check, `set_default_values_measuring_interval`, `Hop_mod_init`. Returns N_op=size(Op_V,1).
-- `Setup_fields(N_op)` (164): `nsigma%make(N_op,Ltrot)`, sets nsigma%t / flip_protocol from Op_V(n,1),
-  `Set_Random_number_Generator("seeds")`, `ham%Hamiltonian_set_nsigma`, `nsigma%in` (reads confin or random).
-- `Setup_update_schemes(N_op)` (196): global-τ sampling params (default or `ham%Overide_global_tau_sampling_parameters`),
+- `Setup_walker_fields` resolves restart inputs before calling `Setup_fields(nsigma,N_op,...)`
+  per walker. It allocates fields with the model's shared vertex layout, sets the generator, calls
+  `ham%Hamiltonian_set_nsigma` and uses `Fields_in` to install the starting configuration.
+- `Setup_update_schemes(nsigma,N_op,file_info)` global-τ sampling params (default or `ham%Overide_global_tau_sampling_parameters`),
   `Wrapgr_alloc` if N_Global_tau>0 or N_Global_tau_MALA>0 or Sequential_MALA (218–220), Langevin overrides,
   `Langevin_HMC%make` / `Metropolis_Langevin%make`, `check_MALA_variables`,
   `check_update_schemes_compatibility` (locks runtime settings, QMC_runtime_var:312).
@@ -213,7 +213,7 @@ the slot measure, `Prog/observables/measure_mod.F90`);
 State: private `Tempering_acceptance` (Obser_Vec, 62).
 - `Global_Updates(Phase,GR,udvr,udvl,Stab_nt,udvst,N_Global)` (453): precondition/postcondition: storage full of
   left props, G on slice 0. Old weight via `Compute_Fermion_Det(...,"Full")`; N_Global proposals
-  `ham%Global_move_log_T0(log_T0,nsigma_old,size_clust)`; new weight `Compute_Fermion_Det(...,"Empty")` (refills udvst);
+  `ham%Global_move_log_T0(nsigma,log_T0,nsigma_old,size_clust)`; new weight `Compute_Fermion_Det(...,"Empty")` (refills udvst);
   `Compute_Ratio_Global`; accept/restore nsigma; at end rebuilds storage if last move rejected (600–621) and recomputes
   G/Phase with CGR (622–633). Counters: `Control_upgrade_Glob`, `Control_PrecisionP_Glob`.
 - `Compute_Ratio_Global(...)` (675, function): $T_0\,W(\sigma')/W(\sigma)$ = Ratio(1)·exp(Ratio(2)), incl.
@@ -261,7 +261,7 @@ main (main.F90; the set-up lines below up to Write_info_parameters are in QMC_in
 ├─ read_and_broadcast_QMC_var_and_ham_name            main:281  (QMC_runtime_var:917; reads VAR_QMC, VAR_HAM_NAME)
 ├─ qmc_setup_mod:Setup_model(N_op)                    main:284  → ham%Ham_set, Setup_flavor_map, Hop_mod_init
 ├─ apply_CPU_MAX_policy                               main:287
-├─ qmc_setup_mod:Setup_fields(N_op)                   main:289  → nsigma%make/%in, Set_Random_number_Generator
+├─ qmc_setup_mod:Setup_walker_fields                    → Setup_fields, Fields_in
 ├─ Init_hdf5_file (HDF5)                              main:297
 ├─ Control:control_init; ham%Alloc_obs(Ltau)          main:301–302
 ├─ qmc_walker_mod:Walker_layout                       main:304
@@ -280,7 +280,7 @@ main (main.F90; the set-up lines below up to Write_info_parameters are in QMC_in
    │  ├─ [MALA]        qmc_driver:MALA_update          main:358 → Metropolis_Langevin%update (case MALA, ham%Global_MALA_move)
    │  └─ [sequential]  qmc_sweep:Sweep_up; Sweep_down  main:361–365
    ├─ ham%Pr_obs; [TEMPERING] Global_Tempering_Pr     main:368–371
-   ├─ nsigma%out(Group_Comm)   (writes confout)       main:373
+   ├─ Fields_out(walker%sigma, Group_Comm, logical_id, parameter_group)   (writes confout)
    └─ make_truncation (CPU_MAX)                        main:378
 teardown: Walker_dealloc, Wrapgr_dealloc?, Clear_Ham_state, Control_Print, Write_info_end   main:387–406
 ```
@@ -331,7 +331,7 @@ Global_Updates, Langevin/HMC/MALA, Exchange_Step all assume and restore the "G o
 | `Phase`, `Phase_array` | walker (79–80) | Walker_init_GR, Recompute_GR_phase, Upgrade2 (Final+accept, upgrade:227), MALA paths in Wrapgr (188, 339, 720), Global_Updates, Langevin_HMC_* | ham%Obser/OBSERT, Upgrade2 weight, Control_PrecisionP |
 | `udvl`, `udvr` (N_FL_eff) | walker (82) | Reset_udv, WRAPUL/WRAPUR, sweeps (copy from udvst), Compute_Fermion_Det, Reset_storage | CGR, Tau_p |
 | `udvst(NSTM,N_FL_eff)`, `Stab_nt(0:NSTM)`, `NSTM` | walker (84–86) | Walker_layout (Stab_nt), Walker_init_stack, Sweep_up (right props), Sweep_down (left props), Global_Updates/Compute_Fermion_Det("Empty"), Langevin_HMC_Reset_storage, Exchange_Step | sweeps, TAU_M (left), Tau_p (left), Compute_Fermion_Det("Full") |
-| `nsigma` (Type Fields: `f(N_op,Ltrot)` complex field, `t(N_op)` type 1..4, `flip_protocol`; methods Phi, Gama, Flip, in, out) | Hamiltonian_main:212 (public, not protected) | Setup_fields (make/in), Upgrade2 on accept (upgrade:290), MALA rejection restore in Wrapgr (207, 370, 763), Wrapgr_Random_update restore (584), ham%Global_move_tau / Global_MALA_move_tau / Global_move_log_T0 / Global_MALA_move (model code), Global_Updates restore, Langevin/HMC field steps (Langevin_HMC:408), Exchange_Step (MPI swap); written to disk by `nsigma%out` (main:373) | everything that builds B matrices: WRAPUL/WRAPUR, Op_Wrapup/do callers, PROPR/PROPRM1, Op_phase, ham%S0, Compute_Ratio_Global |
+| `walker%sigma` (Type Fields, passed as `nsigma` or via a field view) | `qmc_walker_t` | Setup_fields (make/in), Upgrade2 on accept (upgrade:290), MALA rejection restore in Wrapgr (207, 370, 763), Wrapgr_Random_update restore (584), ham%Global_move_tau / Global_MALA_move_tau / Global_move_log_T0 / Global_MALA_move (model code), Global_Updates restore, Langevin/HMC field steps (Langevin_HMC:408), Exchange_Step (MPI swap); written to disk by `Fields_out` | everything that builds B matrices: WRAPUL/WRAPUR, Op_Wrapup/do callers, PROPR/PROPRM1, Op_phase, ham%S0, Compute_Ratio_Global |
 | `Op_V(N_op,N_FL)` (Type Operator: P, O, U, E, E_Exp, g, g_t, alpha, type, N_non_zero, diag) | Hamiltonian_main:206 (protected except under nvfortran, :141–145) | ham%Ham_set (model) | everywhere: Upgrade2, WRAPGR*, wraps, forces, Op_phase |
 | `Op_T(N_ops,N_FL)` | Hamiltonian_main:207 | ham%Ham_set | Hop_mod_init (kinetic exponentials); engine only checks g_t size (qmc_setup:127) |
 | `WF_L/WF_R(N_FL)` (%P: Ndim×N_part) | Hamiltonian_main:208–209 | ham%Ham_set | Walker_alloc, Reset_udv, Global_mod, Langevin_HMC (projector only) |
@@ -466,42 +466,49 @@ GR ← B_T(ntau)^{-1} GR B_T(ntau)                         (slot Propagate_slice
 ## 5. Several walkers per process (`N_walkers`, CG-ALF T12)
 
 `&VAR_QMC` `N_walkers` (default 1) runs that many independent Markov chains one after another in each process.
-- Chain index $c = r\,N_w + (w-1)$ (r = rank in `Group_Comm`, w = walker); C = ranks × N_w chains. Chain c takes line
-  $C - c$ of `seeds` (`Chain_seed` in `Fields_mod`), the line rank c gets in a C-rank run with one walker, and reads
-  `confin_<c>` / writes `confout_<c>`. With N_w = 1 the old code path runs (`Setup_walker_fields` calls `Setup_fields(N_op)`).
-- main: `Setup_walker_fields`, then per walker activate → `Walker_alloc` / `Walker_init_stack` / `Walker_init_GR` →
-  deactivate; in the sweep loop `DO ig` over the walker groups (ticket #31) with every step called for the group; per bin
-  `nsigma%out(Group_Comm, chain)` per walker.
+- The logical ID is `r*N_walkers + w - 1` for one-based walker `w` on rank `r` of `Group_Comm`.
+  It remains fixed if the walker changes lane in a slot call. The parameter group is a separate namespace
+  (`Temp_<g>/` where applicable). `confin_<id>` and `confout_<id>` use the group-local logical ID.
+- With several walkers the seed line is `comm_size(Group_Comm)*N_walkers - logical_id`.
+  With one walker per process, `Setup_fields` omits both optional seed indices. The legacy distribution
+  uses world size and world rank even when the file suffix is group-local. World-wide agreement on a
+  fresh start or restart is checked before distribution.
+- `Validate_field_input` resolves filenames, ambiguity, restart mode and collective agreement without
+  installing fields or touching the generator. It runs for every local walker before `Setup_fields`.
+  File contents still load at the usual point after seeding and the model's initialisation hook.
+  At bin end `Fields_out` writes each walker's configuration and current stream in the original order.
 - Walker groups (#31, ADR 0005, batching level W1): `walker_group_size` (acceleration file, default 1) must divide
   `N_walkers` (what is simulated: the number of chains); the walkers form `N_walkers/walker_group_size` groups of
   consecutive walkers. A group of one is activated once around its sweep (`Walker_group_enter/_leave`): the calls are
   then those of the code before groups (host bitwise). In a larger group each step loops over the walkers and activates
   each in turn (`Walker_select/_release`), so the steps interleave the walkers slice by slice; the chains are the same
-  (confout byte-identical), the observable sums differ only in summation order. Per-walker model data is reached through
-  the walker by this activation (fields, RNG today; W2 adds the couplings there). Refused: `walker_group_size > 1` on an
+  (confout byte-identical), the observable sums differ only in summation order. Activation selects the random stream.
+  All field reads and writes refer directly to the walker. Refused: `walker_group_size > 1` on an
   active device path (`Device_setup`).
 - One slot call per group (#327): `Wrap_slice` hands a group of several walkers to the slots `propagate_slice` and
   `local_update` in one call each when `Sweep_group_plan` allows (variants that take a group, `Wrapgr_group_supported`:
   no `Propose_S0`, no MALA, no global tau moves, full sequential range, vertices diagonal with a field of type 1 or 2;
-  no replay). `Wrap_slice_group` gathers G and the phases of the group into one array each, lends the walkers' fields
-  and random number states to `group_fields_mod` (`Walker_group_lend/_return`) and calls `Wrapgr_group` (hopping, then
+  no replay). `Wrap_slice_group` gathers G and the phases of the group into one array each, forms a call-scoped
+  `field_view_t` for each corresponding walker and calls `Wrapgr_group` (hopping, then
   per vertex: `Local_wrap` for the group, the proposal and both random numbers per walker from its own stream,
   `Upgrade_group` = one `Local_ratio`, the decisions of `Upgrade2`, one `Local_accept`). The host variant `standard`
-  runs `Std_ratio` / `Std_accept` per walker with that walker's fields active and its own Delta. Every other case keeps
+  runs `Std_ratio` / `Std_accept` per walker with each walker's fields and its own Delta. Every other case keeps
   the loop over the walkers (`WRAPGRUP` / `WRAPGRDO` per walker); a group of one always does. The tests `walker-group-*` and
   `walkers-gate` check per-walker state and final configurations. Changing the group size can change rounding
   when accumulating observables. `Wrapgr_pass` runs the plain vertex loop for both directions and all group sizes.
   `Upgrade2` and `Upgrade_group` call the same `Final_decide` for the weight, replay, decision and phase.
   The trace records vertices in execution order, so comparisons across group sizes must align each walker's records.
 - `Measure_slice` gathers G and phases for the host variant of `measure` when `walker_sync` keeps G on the host.
-  Each walker lends its fields and generator state for the call. The variant selects them around the model's
-  measurement and the sweep copies reconstructed flavours back. The time-displaced step still runs per walker.
-- Per chain and swapped: `nsigma%f`, RNG state (`nsigma%t`, `%flip_protocol` come from `Op_V`, same for all chains). Shared on purpose: kernel work arrays (`cgr1`, `tau_m/p`, allocated
+  The variant pairs each lane with its fields and restores the corresponding intrinsic stream.
+  It passes the fields and destination arrays explicitly to `Obser` and `ObserT`. The sweep copies
+  reconstructed flavours back. The time-displaced step still runs per walker.
+- Each walker owns all mutable field values and its optional restart cache. Read-only vertex types
+  and flip protocols come from a single layout set from `Op_V(:,1)`. The process still shares kernel work arrays (`cgr1`, `tau_m/p`, allocated
   once: `n_walkers_alloc`), `Wrapgr_mod` `GR_ST`, low-rank pending state (flushed at every slice end; `Walker_deactivate`
   asserts it), `Control` statistics (sums over walkers like the MPI reduction), observable accumulators (one bin per
   process averages over its walkers; format unchanged; walkers are independent chains, so error bars stay valid).
 - Refused for N_walkers > 1 (`check_update_schemes_compatibility`): Langevin, HMC, MALA (their cached forces are not per
-  walker yet) and tempering builds. GPU builds: refused until device state is per walker (T12 PART B).
+  walker yet) and tempering builds. Device paths retain their existing restrictions on grouping and supported variants.
 - Gate: `testsuite/walkers/walker_gate.py` (N walkers = N separate runs and = N MPI ranks, confout byte-identical; restart;
   groups of 2 and 4 = independent walkers, confout byte-identical, observables within 1e-10);
-  unit test `40-walker` (swap round trip).
+  unit tests `40-walker` (field, cache and stream isolation) and `85-walker-fields` (reversed measurements).

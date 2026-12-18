@@ -14,10 +14,12 @@
 ! usage: exact-fixed-config [control]   control = field | ratio: the dense side is perturbed (one field changed / a wrong new field); the program then
 ! succeeds only if the checks FAIL by more than 1e3 x the tolerance (negative control).
 Program Exact_fixed_config
+  Use field_state_mod, only: field_view_t
+  Use Fields_mod, only: Fields
 #ifdef MPI
   Use mpi
 #endif
-  Use Hamiltonian_main, only: Set_model_for_testing, Setup_flavor_map, Clear_Ham_state, nsigma, Ndim, N_FL, N_SUN, Op_V, Ltrot
+  Use Hamiltonian_main, only: Set_model_for_testing, Setup_flavor_map, Clear_Ham_state, Ndim, N_FL, N_SUN, Op_V, Ltrot
   Use Operator_mod, only: Operator, Op_make, Op_set, Op_phase
   Use Fields_mod, only: Fields_init
   Use Predefined_Int, only: Predefined_Int_U_SUN
@@ -31,10 +33,11 @@ Program Exact_fixed_config
   Use accelerate_mod, only: Local_update_pick
   Use iso_fortran_env, only: error_unit
   Implicit none
+  Type(Fields), target :: trial
 
   Integer, parameter :: dp = Kind(0.d0), NS = 4, L = 6
   Real (Kind=dp), parameter :: dtau = 0.25d0, U = 4.d0, mu = 0.3d0, tt = 1.d0
-  Type (qmc_walker_t) :: walker
+  Type (qmc_walker_t), target :: walker
   Type (Operator), dimension(:,:), allocatable :: Op_T, Op_Vin
   Integer :: f(NS, L), n, t, i, j, control, nfail, fnew, n_up, t_up
   Complex (Kind=dp) :: Tm(NS, NS), E(NS, NS), Z, Phase, Prev, Wd, Wd2, Sd, Hs
@@ -77,17 +80,17 @@ Program Exact_fixed_config
   Call Set_model_for_testing(NS, 1, 2, L, 0, .false., .false., Op_T, Op_Vin)
   Call Setup_flavor_map()
   Call Hop_mod_init
-  Call nsigma%make(NS, L)
+  Call trial%make(NS, L)
   Do n = 1, NS
-     nsigma%t(n) = Op_V(n, 1)%type
-     nsigma%flip_protocol(n) = Op_V(n, 1)%flip_protocol
+     trial%local_type(n) = Op_V(n, 1)%type
+     trial%local_protocol(n) = Op_V(n, 1)%flip_protocol
   Enddo
   ! fixed fields: values -2, -1, 1, 2 in a pattern that has all of them on every slice and site
   Do n = 1, NS
      Do t = 1, L
         f(n, t) = Merge(-2, 0, Mod(3*n + 5*t, 4) == 0) + Merge(-1, 0, Mod(3*n + 5*t, 4) == 1) + Merge(1, 0, Mod(3*n + 5*t, 4) == 2) &
              &    + Merge(2, 0, Mod(3*n + 5*t, 4) == 3)
-        nsigma%f(n, t) = cmplx(real(f(n, t), dp), 0.d0, dp)
+        trial%f(n, t) = cmplx(real(f(n, t), dp), 0.d0, dp)
      Enddo
   Enddo
   If (control == 1) f(1, 3) = -f(1, 3)          ! the dense side is told another configuration
@@ -99,12 +102,12 @@ Program Exact_fixed_config
   Call Walker_alloc(walker)
   Call walker%udvr(1)%reset('r')
   Do t = 2, L, 2
-     Call WRAPUR(t - 2, t, walker%udvr)
+     Call WRAPUR(trial, t - 2, t, walker%udvr)
   Enddo
   Call walker%udvl(1)%reset('l')
   Gc = (0.d0, 0.d0)
   Call CGR(Z, 1, Gc(:, :, 1), walker%udvr(1), walker%udvl(1))
-  Call Op_phase(Z, Op_V, nsigma, 1)
+  Call Op_phase(Z, Op_V, trial, 1)
   Phase = Z**N_SUN
 
   ! ---- dense: G(0) and W
@@ -117,9 +120,9 @@ Program Exact_fixed_config
 
   ! ---- G(4): right chain to 4, left chain from 6 down to 4
   Call walker%udvr(1)%reset('r')
-  Call WRAPUR(0, 2, walker%udvr); Call WRAPUR(2, 4, walker%udvr)
+  Call WRAPUR(trial, 0, 2, walker%udvr); Call WRAPUR(trial, 2, 4, walker%udvr)
   Call walker%udvl(1)%reset('l')
-  Call WRAPUL(6, 4, walker%udvl)
+  Call WRAPUL(trial, 6, 4, walker%udvl)
   Call CGR(Z, 1, Gc(:, :, 1), walker%udvr(1), walker%udvl(1))
   Call dense_G(f, 4, Gd2)
   dev = maxdiff(Gc(:, :, 1), Gd2)
@@ -132,7 +135,7 @@ Program Exact_fixed_config
   If (Abs(f(n_up, t_up)) == 2) fnew = -f(n_up, t_up) / 2
   Hs = cmplx(real(fnew, dp), 0.d0, dp)
   Prev = (1.d0, 0.d0); Phase = (1.d0, 0.d0); toggle = .false.; mode = 'Intermediate'
-  Call Upgrade2(Gc, n_up, t_up, Phase, Hs, Prev, 1.d0, 1.d0, toggle, mode)
+  Call Upgrade2([field_view_t(trial)], Gc, n_up, t_up, Phase, Hs, Prev, 1.d0, 1.d0, toggle, mode)
   f(n_up, t_up) = fnew
   If (control == 2) f(n_up, t_up) = -fnew         ! wrong new field on the dense side
   Call dense_W(f, Wd2)
@@ -143,7 +146,7 @@ Program Exact_fixed_config
   Call report('(d) G after Upgrade2 vs dense G(4) of the new configuration', dev, 1.d-11)
 
   Call Walker_dealloc(walker)
-  Call nsigma%clear()
+  Call trial%clear()
   Call Clear_Ham_state()
   If (control == 0) then
      If (nfail > 0) then

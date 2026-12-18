@@ -45,8 +45,10 @@ else host).
 
 Every slot is called from an algorithm step that takes a walker group; the step loops over the group's walkers
 (`Walker_select`/`Walker_release`) and calls the slot per walker, or hands the group to the slot in one call where the
-chosen variant takes a group (#327, section 1; then the walkers' fields and random number states are lent to
-`group_fields_mod` for the step instead of being activated one by one). Slots in `Libraries/accelerate/slots/` take the
+chosen variant takes a group (#327, section 1). The local update and measurement slots take call-scoped
+`field_view_t` values, one per lane in the same order as G. Each view points into that walker's fields and,
+for grouped proposals or measurements, its saved stream. Never store these views or their pointers.
+Slots in `Libraries/accelerate/slots/` take the
 group as a trailing array dimension (`nw`); a variant that serves one walker stops a call with `nw > 1` itself (RA1).
 The Prog-type slots take one walker (group dimension: later, with a batched variant).
 

@@ -74,7 +74,7 @@ Module gpu_wrap_mod
   Use runtime_error_mod, only: error_generic, terminate_on_error, Is_finite
   Use Natural_Constants, only: Eps_machine
   Use Operator_mod, only: op_mmultl, op_mmultr, op_wrapdo, op_wrapup, operator
-  Use Hamiltonian_main, only: ltrot, n_fl, ndim, nsigma, op_v, n_fl_eff, calc_fl_map
+  Use Hamiltonian_main, only: ltrot, n_fl, ndim, op_v, n_fl_eff, calc_fl_map
   Use QMC_runtime_var, only: get_nwrap
   Use Hop_mod, only: hop_mod_mmthl, hop_mod_mmthl_m1, hop_mod_mmthlc, hop_mod_mmthr, hop_mod_mmthr_m1, &
        & hop_mod_symm, Propagate_slice_host
@@ -1920,8 +1920,10 @@ Contains
 !> Called from Setup_gpu (qmc_setup_mod) after gpu_state_setup when the GPU path is active: reads the kernel tuning
 !> settings (gpu_tl, gpu_tr, gpu_vb, gpu_hopd of the acceleration file) and runs the self-test if gpu_selftest = 2 of the debug
 !> namelist (the run then continues).
-  Subroutine gpu_wrap_hook()
+  Subroutine gpu_wrap_hook(nsigma)
+    Use Fields_mod, only: Fields
     Implicit none
+    Type(Fields), intent(in) :: nsigma
     Character (len=64) :: f
     ! the device path keeps G on the device; a host variant would read a stale host copy (no synchronisation points yet, #21)
     if (.not. Propagate_slice_on_device()) then
@@ -1937,7 +1939,7 @@ Contains
     if (hopd_opt) call info_line('GPU wrap: dense hopping product Hd ON (gpu_hopd; Precision Green worse, KNOWN_ISSUES G2)')
     if (Debug_get('gpu_fault', f) .and. Debug_is('gpu_selftest', '2')) call inject_fault(trim(f))
     if (Debug_is('gpu_selftest', '2')) then
-       call gpu_wrap_selftest()
+       call gpu_wrap_selftest(nsigma)
     endif
   end subroutine gpu_wrap_hook
 
@@ -2138,8 +2140,10 @@ Contains
     if (nbad > 0) call selftest_fail('time-dependent hopping')
   end subroutine td_selftest
 
-  Subroutine gpu_wrap_selftest()
+  Subroutine gpu_wrap_selftest(nsigma)
+    Use Fields_mod, only: Fields
     Implicit none
+    Type(Fields), intent(in) :: nsigma
     Real (Kind=Kind(0.d0)), parameter :: tol = 1.d-10
     Integer(int64) :: s
     Integer :: nf, op, ic, ish, nrow, ncl, nbad, ncase, nsp, nops, nsyn
@@ -2234,7 +2238,7 @@ Contains
          & .and. dwa(2) <= tol .and. dwo(2) <= tol .and. dskip <= tol)) call selftest_fail('Op_V per operator')
 
     ! ---- fused slice kernels ----
-    call test_slice(s, dsl, dwa(1), dwo(1))
+    call test_slice(nsigma, s, dsl, dwa(1), dwo(1))
     write(line,'(A,ES10.3,A,ES10.3,A,ES10.3,A,ES10.3,A,ES8.1)') 'GPU wrap self-test fused slice: Op_mmultR rows (4 variants) ', &
          & dsl(1), ', Op_mmultL columns (8 variants) ', dsl(2), ', tiny-g skip ', dsl(3), '; slice wraps up/down ', &
          & max(dwa(1),dwo(1)), ' (tol ', tol
@@ -2254,7 +2258,7 @@ Contains
     endif
 
     ! ---- sequences over Nwrap slices ----
-    call test_sequences(s, tol, nw, ncolp)
+    call test_sequences(nsigma, s, tol, nw, ncolp)
 
     write(line,'(A,I0,A,I0)') 'GPU wrap self-test device launches issued ', gpu_n_launch, ', linalg_mod calls ', gpu_n_lib
     call say(line)
@@ -2444,8 +2448,10 @@ Contains
 
 !--------------------------------------------------------------------
 !> Fused slice kernels vs the CPU loops over all operators, for three slices, all flavours, square and non-square shapes.
-  Subroutine test_slice(s, dsl, dwu, dwd)
+  Subroutine test_slice(nsigma, s, dsl, dwu, dwd)
+    Use Fields_mod, only: Fields
     Implicit none
+    Type(Fields), intent(in) :: nsigma
     Integer(int64), intent(inout) :: s
     Real (Kind=Kind(0.d0)), intent(out) :: dsl(4), dwu, dwd
     Integer :: nf, it, t, n, ish, iv, sg, nrow, ncl, ncolp
@@ -2801,8 +2807,10 @@ Contains
 !--------------------------------------------------------------------
 !> wrapur / wrapul / WRAPGR sequences over Nwrap slices (and a longer one over all Ltrot slices), device vs CPU, error
 !> after every slice (growth), round trip up/down.
-  Subroutine test_sequences(s, tol, nw, ncolp)
+  Subroutine test_sequences(nsigma, s, tol, nw, ncolp)
+    Use Fields_mod, only: Fields
     Implicit none
+    Type(Fields), intent(in) :: nsigma
     Integer(int64), intent(inout) :: s
     Real (Kind=Kind(0.d0)), intent(in) :: tol
     Integer, intent(in) :: nw, ncolp
@@ -2830,7 +2838,7 @@ Contains
           Dt = U0
           call Sync_to_device('self-test', size(Dt), Dt)
           do t = 1, Ltrot
-             call cpu_wrapur(U1, nf, t-1, t)
+             call cpu_wrapur(nsigma, U1, nf, t-1, t)
              call gpu_wrapur_slices(Dt, Ndim, ncolp, nf, t-1, t)
              call Sync_to_host('self-test', size(Dt), Dt)   ! self-test: compare after every slice
              U2 = Dt
@@ -2847,7 +2855,7 @@ Contains
           Dt = U0
           call Sync_to_device('self-test', size(Dt), Dt)
           do t = Ltrot, 1, -1
-             call cpu_wrapul(U1, nf, t-1, t)
+             call cpu_wrapul(nsigma, U1, nf, t-1, t)
              call gpu_wrapul_slices(Dt, Ndim, ncolp, nf, t-1, t)
              call Sync_to_host('self-test', size(Dt), Dt)
              U2 = Dt
@@ -2862,7 +2870,7 @@ Contains
           G1 = G0; Dt = G0
           call Sync_to_device('self-test', size(Dt), Dt)
           do t = 1, Ltrot
-             call cpu_wrapgr_up(G1, nf, t-1)
+             call cpu_wrapgr_up(nsigma, G1, nf, t-1)
              call gpu_wrapgr_up(Dt, Ndim, nf, t-1)
              call Sync_to_host('self-test', size(Dt), Dt)
              U2 = Dt
@@ -2872,7 +2880,7 @@ Contains
           G1 = G0; Dt = G0
           call Sync_to_device('self-test', size(Dt), Dt)
           do t = Ltrot, 1, -1
-             call cpu_wrapgr_do(G1, nf, t)
+             call cpu_wrapgr_do(nsigma, G1, nf, t)
              call gpu_wrapgr_do(Dt, Ndim, nf, t)
              call Sync_to_host('self-test', size(Dt), Dt)
              U2 = Dt
@@ -2889,14 +2897,14 @@ Contains
           enddo
           drt = 0.d0; dsens = 0.d0
           do t = 1, nsl
-             call cpu_wrapgr_up(G1, nf, t-1); call cpu_wrapgr_up(Gp, nf, t-1)
+             call cpu_wrapgr_up(nsigma, G1, nf, t-1); call cpu_wrapgr_up(nsigma, Gp, nf, t-1)
              call gpu_wrapgr_up(Dt, Ndim, nf, t-1)
              call Sync_to_host('self-test', size(Dt), Dt)
              U2 = Dt
              drt(t) = frob_rel(U2, G1); dsens(t) = frob_rel(Gp, G1)
           enddo
           do t = nsl, 1, -1
-             call cpu_wrapgr_do(G1, nf, t); call cpu_wrapgr_do(Gp, nf, t)
+             call cpu_wrapgr_do(nsigma, G1, nf, t); call cpu_wrapgr_do(nsigma, Gp, nf, t)
              call gpu_wrapgr_do(Dt, Ndim, nf, t)
              call Sync_to_host('self-test', size(Dt), Dt)
              U2 = Dt
@@ -2959,8 +2967,10 @@ Contains
     line = trim(line)//')'
   end subroutine growth_line
 
-  Subroutine cpu_wrapur(U, nf, ntau, ntau1)
+  Subroutine cpu_wrapur(nsigma, U, nf, ntau, ntau1)
+    Use Fields_mod, only: Fields
     Implicit none
+    Type(Fields), intent(in) :: nsigma
     Complex (Kind=Kind(0.d0)), intent(inout) :: U(:,:)
     Integer, intent(in) :: nf, ntau, ntau1
     Integer :: t, n
@@ -2972,8 +2982,10 @@ Contains
     enddo
   end subroutine cpu_wrapur
 
-  Subroutine cpu_wrapul(U, nf, ntau, ntau1)
+  Subroutine cpu_wrapul(nsigma, U, nf, ntau, ntau1)
+    Use Fields_mod, only: Fields
     Implicit none
+    Type(Fields), intent(in) :: nsigma
     Complex (Kind=Kind(0.d0)), intent(inout) :: U(:,:)
     Integer, intent(in) :: nf, ntau, ntau1
     Integer :: t, n
@@ -2985,8 +2997,10 @@ Contains
     enddo
   end subroutine cpu_wrapul
 
-  Subroutine cpu_wrapgr_up(G, nf, ntau)
+  Subroutine cpu_wrapgr_up(nsigma, G, nf, ntau)
+    Use Fields_mod, only: Fields
     Implicit none
+    Type(Fields), intent(in) :: nsigma
     Complex (Kind=Kind(0.d0)), intent(inout) :: G(:,:)
     Integer, intent(in) :: nf, ntau
     Integer :: n
@@ -2998,8 +3012,10 @@ Contains
     enddo
   end subroutine cpu_wrapgr_up
 
-  Subroutine cpu_wrapgr_do(G, nf, ntau)
+  Subroutine cpu_wrapgr_do(nsigma, G, nf, ntau)
+    Use Fields_mod, only: Fields
     Implicit none
+    Type(Fields), intent(in) :: nsigma
     Complex (Kind=Kind(0.d0)), intent(inout) :: G(:,:)
     Integer, intent(in) :: nf, ntau
     Integer :: n

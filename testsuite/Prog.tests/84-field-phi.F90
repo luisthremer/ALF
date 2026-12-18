@@ -46,7 +46,7 @@ Program Field_phi_test
      Do k = 1, size(vals)
         f = vals(k)
         If (t == 1 .and. abs(real(f)) > 1.5d0) cycle
-        a%t(1) = t
+        a%local_type(1) = t
         a%f(1,1) = f
         phi_ref = a%Phi(1,1)
         If (real(Field_Phi(t, f)) /= real(phi_ref) .or. aimag(Field_Phi(t, f)) /= aimag(phi_ref) .or. &

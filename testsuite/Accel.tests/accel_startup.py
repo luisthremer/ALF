@@ -83,6 +83,9 @@ CASES = [
      r"(?s)GPU INFO.*stab_scheme\s*= householder_qr\s+\(file\)"),
     ("stab-scheme-unknown", ACCEL, '&ACCEL\nstab_scheme = "cholesky_qr2"\n/\n', "stop",
      r'stab_scheme = "cholesky_qr2" is not a variant; choose one of: householder_qr'),
+    # Even at the default group width, reject empty walker arrays before setup uses walker 1.
+    ("walkers-zero", "N_walkers = 0", None, "stop", r"Error: N_walkers must be >= 1, got\s+0\b"),
+    ("walkers-negative", "N_walkers = -1", None, "stop", r"Error: N_walkers must be >= 1, got\s+-1\b"),
     # walker groups (ticket #31): walker_group_size (default 1) must divide N_walkers
     ("walker-group-default", None, None, "run", r"(?s)GPU INFO.*walker_group_size\s*= 1\s+\(untuned default\)"),
     ("walker-group-not-divisor", ACCEL + "\nN_walkers = 2", '&ACCEL\nwalker_group_size = 3\n/\n', "stop",

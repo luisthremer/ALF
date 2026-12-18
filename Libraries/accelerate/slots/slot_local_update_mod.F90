@@ -91,7 +91,9 @@ module slot_local_update_mod
        logical, intent(in) :: explicit_g
      end subroutine local_wrap_if
      !> ratio(w) = W(C')/W(C) * prev(w) of the proposal nsigma(n_op,nt) -> hs_new(w).
-     subroutine local_ratio_if(G, n, nfl, nw, n_op, nt, hs_new, prev, ratio, explicit_g)
+     subroutine local_ratio_if(lanes, G, n, nfl, nw, n_op, nt, hs_new, prev, ratio, explicit_g)
+       Use field_state_mod, only: field_view_t
+       Type(field_view_t), intent(in) :: lanes(:)
        integer, intent(in) :: n, nfl, nw, n_op, nt
        complex(kind=kind(0.d0)), intent(inout) :: G(n, n, nfl, nw)
        complex(kind=kind(0.d0)), intent(in) :: hs_new(nw), prev(nw)
@@ -99,20 +101,26 @@ module slot_local_update_mod
        logical, intent(in) :: explicit_g
      end subroutine local_ratio_if
      !> G and field of vertex n_op take the proposal hs_new(w) where acc(w).
-     subroutine local_accept_if(G, n, nfl, nw, n_op, nt, hs_new, acc, explicit_g)
+     subroutine local_accept_if(lanes, G, n, nfl, nw, n_op, nt, hs_new, acc, explicit_g)
+       Use field_state_mod, only: field_view_t
+       Type(field_view_t), intent(in) :: lanes(:)
        integer, intent(in) :: n, nfl, nw, n_op, nt
        complex(kind=kind(0.d0)), intent(inout) :: G(n, n, nfl, nw)
        complex(kind=kind(0.d0)), intent(in) :: hs_new(nw)
        logical, intent(in) :: acc(nw), explicit_g
      end subroutine local_accept_if
      !> Flush (LOCAL_FLUSH_NOW) or slice bracket (LOCAL_SLICE_BEGIN / _END, LOCAL_SWEEP_END).
-     subroutine local_flush_if(G, n, nfl, nw, point)
+     subroutine local_flush_if(lanes, G, n, nfl, nw, point)
+       Use field_state_mod, only: field_view_t
+       Type(field_view_t), intent(in) :: lanes(:)
        integer, intent(in) :: n, nfl, nw, point
        complex(kind=kind(0.d0)), intent(inout) :: G(n, n, nfl, nw)
      end subroutine local_flush_if
      !> Optional coarser operation (device vertex blocks): the whole vertex loop n1..n2 (step dir) of slice nt, with the
      !> proposal, the decision and the accounting. done = .false. (nothing was done): the caller runs the per-vertex loop.
-     subroutine local_pass_if(G, n, nfl, nw, nt, n1, n2, dir, phase, propose_s0, done)
+     subroutine local_pass_if(lanes, G, n, nfl, nw, nt, n1, n2, dir, phase, propose_s0, done)
+       Use field_state_mod, only: field_view_t
+       Type(field_view_t), intent(in) :: lanes(:)
        integer, intent(in) :: n, nfl, nw, nt, n1, n2, dir
        complex(kind=kind(0.d0)), intent(inout) :: G(n, n, nfl, nw)
        complex(kind=kind(0.d0)), intent(inout) :: phase(nw)
@@ -170,7 +178,9 @@ contains
   end subroutine Local_update_add
 
   !> @brief The pass of a variant without one: nothing done.
-  subroutine pass_none(G, n, nfl, nw, nt, n1, n2, dir, phase, propose_s0, done)
+  subroutine pass_none(lanes, G, n, nfl, nw, nt, n1, n2, dir, phase, propose_s0, done)
+    Use field_state_mod, only: field_view_t
+    Type(field_view_t), intent(in) :: lanes(:)
     integer, intent(in) :: n, nfl, nw, nt, n1, n2, dir
     complex(kind=kind(0.d0)), intent(inout) :: G(n, n, nfl, nw)
     complex(kind=kind(0.d0)), intent(inout) :: phase(nw)

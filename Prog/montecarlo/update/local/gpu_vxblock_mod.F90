@@ -71,7 +71,7 @@ Module gpu_vxb_mod
   Use iso_fortran_env, only: int64
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
   Use Fields_mod, only: Fields
-  Use Hamiltonian_main, only: Calc_Fl_map, ham, N_FL, N_FL_eff, N_SUN, Ndim, nsigma, Op_V, reconstruction_needed, &
+  Use Hamiltonian_main, only: Calc_Fl_map, ham, N_FL, N_FL_eff, N_SUN, Ndim, Op_V, reconstruction_needed, &
        & S0_slice_local
   Use Control, only: Control_upgrade, Control_upgrade_eff
   Use Random_Wrap, only: ranf_wrap
@@ -300,8 +300,10 @@ Contains
 !> @brief The sequential vertices n1..n2 of slice nt (dir = +1: WRAPGRUP order n1 -> n2, N_Type 1 wrap before and N_Type 2
 !> after each update; dir = -1: WRAPGRDO order n2 -> n1, N_Type 2 before and N_Type 1 (final field) after).  G_d must be
 !> current on entry and is current on return.
-  Subroutine gpu_vxb_pass(n1, n2, nt, dir, PHASE, Propose_S0)
+  Subroutine gpu_vxb_pass(nsigma, n1, n2, nt, dir, PHASE, Propose_S0)
+    Use Fields_mod, only: Fields
     Implicit none
+    Type(Fields), intent(inout) :: nsigma
     Integer, intent(in) :: n1, n2, nt, dir
     Complex (Kind=Kind(0.d0)), intent(inout) :: PHASE
     Logical, intent(in) :: Propose_S0
@@ -328,7 +330,7 @@ Contains
        T0_proposal = 1.5D0
        T0_ratio    = 1.D0
        Hs_new      = nsigma%flip(n,nt)
-       S0_ratio    = ham%S0(n,nt,Hs_new)
+       S0_ratio    = ham%S0(nsigma, n,nt,Hs_new)
        if (Propose_S0) then
           if (Op_V(n,1)%type == 1) then
              T0_proposal = 1.d0 - 1.d0/(1.d0+S0_ratio)
@@ -341,7 +343,7 @@ Contains
        if (T0_proposal > ranf_wrap()) then
           vact(v) = 1
           fnew%f(1,1) = Hs_new
-          fnew%t(1)   = Op_V(n,1)%Type
+          fnew%local_type(1)   = Op_V(n,1)%Type
           do fl = 1, nfl
              nf = Calc_Fl_map(fl)
              g_loc = Op_V(n,nf)%g

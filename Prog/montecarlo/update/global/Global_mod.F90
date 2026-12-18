@@ -46,7 +46,7 @@ Module Global_mod
   Use linalg_mod, only: la_zgemm, la_zgetrf
 
       Use runtime_error_mod, only: Terminate_on_error, ERROR_GLOBAL_UPDATES
-      Use Hamiltonian_main, only: ham, Ndim, N_FL, N_FL_eff, N_SUN, Calc_Fl_map, Ltrot, Op_V, nsigma, &
+      Use Hamiltonian_main, only: ham, Ndim, N_FL, N_FL_eff, N_SUN, Calc_Fl_map, Ltrot, Op_V, &
            &                      Projector, WF_L, WF_R, reconstruction_needed, LOG_T0_REJECTED
       Use MyMats, only: DET_C_PHASE, DET_C_LU
       Use Operator_mod, only: Op_phase
@@ -101,7 +101,8 @@ Module Global_mod
 !> \endverbatim
 !>
 !--------------------------------------------------------------------
-      Subroutine Global_Updates(Phase,GR, udvr, udvl, Stab_nt, udvst,N_Global)
+      Subroutine Global_Updates(nsigma, Phase,GR, udvr, udvl, Stab_nt, udvst,N_Global)
+        Use Fields_mod, only: Fields
 
         Use UDV_State_mod, only: UDV_State
         use wrapul_mod, only: WRAPUL
@@ -109,6 +110,7 @@ Module Global_mod
         Implicit none
 
         !  Arguments
+        Type(Fields), intent(inout) :: nsigma
         COMPLEX (Kind=Kind(0.d0)),                                INTENT(INOUT) :: Phase
         CLASS   (UDV_State), DIMENSION(:), ALLOCATABLE,           INTENT(INOUT) :: udvl, udvr
         COMPLEX (Kind=Kind(0.d0)), Dimension(:,:,:),  allocatable,INTENT(INOUT) :: GR
@@ -136,7 +138,7 @@ Module Global_mod
         n1 = size(nsigma%f,1)
         n2 = size(nsigma%f,2)
         NSTM = Size(udvst, 1)
-        call nsigma_old%make(n1, n2)
+        Call nsigma_old%make_like(nsigma)
 
         Allocate ( Det_vec_old(NDIM,N_FL_eff), Det_vec_new(NDIM,N_FL_eff), Det_vec_test(NDIM,N_FL_eff) )
         Allocate ( Phase_Det_new(N_FL_eff), Phase_Det_old(N_FL_eff) )
@@ -144,14 +146,14 @@ Module Global_mod
         L_test = .false.
         ! Set old weight.
         storage = "Full"
-        Call Compute_Fermion_Det(Phase_det_old,Det_Vec_old, udvl, udvst, Stab_nt, storage)
+        Call Compute_Fermion_Det(nsigma, Phase_det_old,Det_Vec_old, udvl, udvst, Stab_nt, storage)
         Phase_array = cmplx(1.d0,0.d0,kind=kind(0.d0))
         Do nf_eff = 1,N_Fl_eff
            nf=Calc_FL_map(nf_eff)
            Phase_array(nf) = Phase_det_old(nf_eff)
            Call Op_phase(Phase_array(nf),OP_V,Nsigma,nf)
         Enddo
-        if (reconstruction_needed) call ham%weight_reconstruction(Phase_array)
+        if (reconstruction_needed) call ham%weight_reconstruction(nsigma, Phase_array)
         Phase_old=product(Phase_array)
         Phase_old=Phase_old**N_SUN
 
@@ -173,7 +175,7 @@ Module Global_mod
               call Op_phase(Z,OP_V,Nsigma,nf)
               Phase_array(nf)=Z
            Enddo
-           if (reconstruction_needed) call ham%weight_reconstruction(Phase_array)
+           if (reconstruction_needed) call ham%weight_reconstruction(nsigma, Phase_array)
            Phase=product(Phase_array)
            Phase=Phase**N_SUN
            Do nf_eff = 1,N_FL_eff
@@ -194,18 +196,16 @@ Module Global_mod
 
         ! Store old configuration
         nsigma_old%f = nsigma%f
-        nsigma_old%t = nsigma%t
         ! Phase_old, Phase_det_old and Det_vec_old  are all set.
         NC = 0
         Do n = 1,N_Global
            ! Draw a new spin configuration. This is provided by the user in the Hamiltonian module
-           ! Note that nsigma is a variable in the module Hamiltonian
-           Call ham%Global_move_log_T0(log_T0_Proposal_ratio,nsigma_old,size_clust)
+           Call ham%Global_move_log_T0(nsigma, log_T0_Proposal_ratio,nsigma_old,size_clust)
            if (log_T0_Proposal_ratio > LOG_T0_REJECTED) then  
               NC = NC + 1
               ! Compute the new Green function
               storage = "Empty"
-              Call Compute_Fermion_Det(Phase_det_new,Det_Vec_new, udvl, udvst, Stab_nt, storage)
+              Call Compute_Fermion_Det(nsigma, Phase_det_new,Det_Vec_new, udvl, udvst, Stab_nt, storage)
 
               Phase_array = cmplx(1.d0,0.d0,kind=kind(0.d0))
               Do nf_eff = 1,N_Fl_eff
@@ -213,11 +213,11 @@ Module Global_mod
                  Phase_array(nf) = Phase_det_new(nf_eff)
                  Call Op_phase(Phase_array(nf),OP_V,Nsigma,nf)
               Enddo
-              if (reconstruction_needed) call ham%weight_reconstruction(Phase_array)
+              if (reconstruction_needed) call ham%weight_reconstruction(nsigma, Phase_array)
               Phase_new=product(Phase_array)
               Phase_new=Phase_new**N_SUN
 
-              Ratiotot = Compute_Ratio_Global(Phase_Det_old, Phase_Det_new, &
+              Ratiotot = Compute_Ratio_Global(nsigma, Phase_Det_old, Phase_Det_new, &
                    &                          Det_vec_old, Det_vec_new, nsigma_old, log_T0_Proposal_ratio, Ratio)
 
               !Write(6,*) 'Ratio_global: ', Ratiotot
@@ -236,16 +236,13 @@ Module Global_mod
                  TOGGLE = .true.
                  Phase_old     = Phase_new
                  Phase_det_old = Phase_det_new
-                 nsigma_old%t    = nsigma%t
                  nsigma_old%f    = nsigma%f
                  Det_vec_old     = Det_vec_new
               else
-                 nsigma%t = nsigma_old%t
                  nsigma%f = nsigma_old%f
               endif
               Call Control_upgrade_Glob(TOGGLE,size_clust)
            else
-              nsigma%t = nsigma_old%t
               nsigma%f = nsigma_old%f
            endif
         Enddo
@@ -264,13 +261,13 @@ Module Global_mod
                  NT1 = Stab_nt(NST+1)
                  NT  = Stab_nt(NST  )
                  !Write(6,*) NT1,NT, NST
-                 CALL WRAPUL(NT1,NT, udvl)
+                 CALL WRAPUL(nsigma, NT1,NT, udvl)
                  Do nf_eff = 1,N_FL_eff
                     udvst(NST, nf_eff) = udvl(nf_eff)
                  ENDDO
               ENDDO
               NT1 = stab_nt(1)
-              CALL WRAPUL(NT1,0, udvl)
+              CALL WRAPUL(nsigma, NT1,0, udvl)
            Endif
            !Compute the Green functions so as to provide correct starting point for the sequential updates.
            NVAR  = 1
@@ -281,7 +278,7 @@ Module Global_mod
               call Op_phase(Z,OP_V,Nsigma,nf)
               Phase_array(nf)=Z
            Enddo
-           if (reconstruction_needed) call ham%weight_reconstruction(Phase_array)
+           if (reconstruction_needed) call ham%weight_reconstruction(nsigma, Phase_array)
            Phase=product(Phase_array)
            Phase=Phase**N_SUN
         endif
@@ -321,17 +318,18 @@ Module Global_mod
 !> \endverbatim
 !> @param[in]  nsigma_old Type(Fields)
 !> \verbatim
-!>  Old configuration. The new configuration is stored in nsigma. nsigma is a globale variable
-!>  contained in the Hamiltonian module.
+!>  Old configuration. The argument nsigma holds the walker's proposed configuration.
 !> \endverbatim
 !--------------------------------------------------------------------
-      Complex (Kind=Kind(0.d0)) Function Compute_Ratio_Global(Phase_Det_old, Phase_Det_new, &
+      Complex (Kind=Kind(0.d0)) Function Compute_Ratio_Global(nsigma, Phase_Det_old, Phase_Det_new, &
            &                    Det_vec_old, Det_vec_new, nsigma_old, log_T0_Proposal_ratio,Ratio)
+        Use Fields_mod, only: Fields
 
 
         Implicit none
 
         ! Arguments
+        Type(Fields), intent(in) :: nsigma
         Complex (Kind=Kind(0.d0)), allocatable, INTENT(IN) :: Phase_Det_old(:), Phase_Det_new(:)
         REAL    (Kind=Kind(0.d0)), allocatable, INTENT(IN) :: Det_vec_old(:,:), Det_vec_new(:,:)
         Real    (Kind=Kind(0.d0)),    INTENT(IN)  :: log_T0_proposal_ratio
@@ -383,14 +381,14 @@ Module Global_mod
            Enddo
         Enddo
         if (reconstruction_needed) then
-            call ham%weight_reconstruction(Ratio_1_array)
-            call ham%weight_reconstruction(Ratio_2_array)
+            call ham%weight_reconstruction(nsigma, Ratio_1_array)
+            call ham%weight_reconstruction(nsigma, Ratio_2_array)
         endif
         Ratio(1)=Ratio(1)*product(Ratio_1_array)
         !Z =  Z * cmplx( ham%Delta_S0_global(Nsigma_old),0.d0,kind(0.d0) )
         !Z =  Z * cmplx( T0_Proposal_ratio, 0.d0,kind(0.d0))
         Ratio(2) = sum(Ratio_2_array)
-        log_delta = ham%Get_Delta_S0_global(Nsigma_old)
+        log_delta = ham%Get_Delta_S0_global(nsigma, Nsigma_old)
         if (log_T0_Proposal_ratio == LOG_T0_REJECTED) then
            ! This if-statement catches 'old' global moves with T0_Proposal_ratio <= 0 like due to double overflow.
            ! In practice, this should never happen once the new Global_move_log_T0 subroutine is overwriten
@@ -445,7 +443,8 @@ Module Global_mod
 !> \endverbatim
 !>
 !--------------------------------------------------------------------
-      Subroutine Compute_Fermion_Det(Phase_det,Det_Vec, udvl, udvst, Stab_nt, storage)
+      Subroutine Compute_Fermion_Det(nsigma, Phase_det,Det_Vec, udvl, udvst, Stab_nt, storage)
+        Use Fields_mod, only: Fields
 !--------------------------------------------------------------------
 
         Use UDV_Wrap_mod, only: UDV_WRAP
@@ -454,6 +453,7 @@ Module Global_mod
 
         Implicit none
 
+        Type(Fields), intent(in) :: nsigma
         REAL    (Kind=Kind(0.d0)), Dimension(:,:), Intent(OUT)  ::  Det_Vec
         Complex (Kind=Kind(0.d0)), Dimension(:)  , Intent(OUT)  ::  Phase_det
         CLASS(UDV_State), DIMENSION(:)  , ALLOCATABLE,  INTENT(INOUT) :: udvl
@@ -491,13 +491,13 @@ Module Global_mod
               NT1 = Stab_nt(NST+1)
               NT  = Stab_nt(NST  )
               !Write(6,*) 'Call wrapul', NT1,NT, udvl(1)%d(1), udvl(1)%N_part, udvl(1)%Ndim
-              CALL WRAPUL(NT1,NT, udvl)
+              CALL WRAPUL(nsigma, NT1,NT, udvl)
               Do nf_eff = 1,N_FL_eff
                  udvst(NST, nf_eff) = udvl(nf_eff)
               ENDDO
            ENDDO
            NT1 = stab_nt(1)
-           CALL WRAPUL(NT1,0, udvl)
+           CALL WRAPUL(nsigma, NT1,0, udvl)
         Endif
 
         if (Projector) then

@@ -21,29 +21,47 @@ def fail(text, out=""):
     print("FAIL: " + text)
     sys.exit(1)
 
-def run(label):
+def run(label, stops=False):
     for g in ("", "Temp_0", "Temp_1"):          # a stopped run leaves its RUNNING lock
         f = os.path.join(d, g, "RUNNING")
         if os.path.exists(f):
             os.remove(f)
+    # T19-2: MPI_Abort can interrupt the launcher's output forwarding. Each
+    # expected stop gets a new directory so no previous message can satisfy it.
+    prog = [exe]
+    if stops:
+        captures = tempfile.mkdtemp(dir=d)
+        prog = ["sh", "-c", 'exec "$0" > "$1/stdout.$$" 2>&1', exe, captures]
     try:
-        r = subprocess.run(mpiexec + ["2", exe], cwd=d, env=dict(os.environ, OMP_NUM_THREADS="1"), stdout=subprocess.PIPE,
+        r = subprocess.run(mpiexec + ["2"] + prog, cwd=d, env=dict(os.environ, OMP_NUM_THREADS="1"), stdout=subprocess.PIPE,
                            stderr=subprocess.STDOUT, universal_newlines=True, timeout=HANG_LIMIT)
     except subprocess.TimeoutExpired as e:
         fail("%s: no end within %d s (hang)" % (label, HANG_LIMIT), (e.stdout or b"").decode() if isinstance(e.stdout, bytes) else (e.stdout or ""))
-    return r.returncode, r.stdout
+    out = r.stdout
+    if stops:
+        for name in sorted(os.listdir(captures)):
+            with open(os.path.join(captures, name), errors="replace") as stream:
+                out += "\n---- " + name + "\n" + stream.read()
+    return r.returncode, out
 
 try:
-    open(os.path.join(d, "parameters"), "w").write(
-        "&VAR_TEMP\nN_exchange_steps = 0\nN_Tempering_frequency = 10\nmpi_per_parameter_set = 1\nTempering_calc_det = .T.\n/\n")
     shutil.copy(os.path.join(start, "seeds"), d)
-    template = open(os.path.join(start, "Temp_0", "parameters")).read()
-    for k, v in {"L1": "4", "L2": "4", "NSweep": "1", "NBin": "2", "mpi_per_parameter_set": "1"}.items():
-        template, n = re.subn(r"(?mi)^(%s\s*=\s*)[^\s!]+" % k, r"\g<1>%s" % v, template)
-        assert n, k
-    for g in (0, 1):
-        os.mkdir(os.path.join(d, "Temp_%d" % g))
-        open(os.path.join(d, "Temp_%d" % g, "parameters"), "w").write(template)
+    # Plain TEMPERING reads the root QMC and model name namelists. PP reads
+    # them in each Temp_<g>. Both builds read VAR_TEMP at the root.
+    for folder in ("", "Temp_0", "Temp_1"):
+        source = "Temp_0" if folder else ""
+        with open(os.path.join(start, source, "parameters")) as stream:
+            template = stream.read()
+        settings = {"L1": "4", "L2": "4", "NSweep": "1", "NBin": "2", "mpi_per_parameter_set": "1"}
+        if not folder:
+            settings.update(N_exchange_steps="0", N_Tempering_frequency="10", Tempering_calc_det=".T.")
+        for k, v in settings.items():
+            template, n = re.subn(r"(?mi)^(%s\s*=\s*)[^\s!]+" % k, r"\g<1>%s" % v, template)
+            assert n, k
+        if folder:
+            os.mkdir(os.path.join(d, folder))
+        with open(os.path.join(d, folder, "parameters"), "w") as stream:
+            stream.write(template)
 
     rc, out = run("fresh start")
     if rc != 0 or not all(os.path.exists(os.path.join(d, "Temp_%d" % g, "confout_0")) for g in (0, 1)):
@@ -64,7 +82,7 @@ try:
 
     for have, other in (((0,), 1), ((1,), 0)):
         set_conf(have)
-        rc, out = run("confin_0 only in Temp_%d" % have[0])
+        rc, out = run("confin_0 only in Temp_%d" % have[0], stops=True)
         if rc == 0 or MSG not in out:
             fail("confin_0 only in Temp_%d: no stop with the message (rc %d)" % (have[0], rc), out)
         if ("Temp_%d/' has confin_0" % have[0]) not in out or ("Temp_%d/' has NO confin_0" % other) not in out:

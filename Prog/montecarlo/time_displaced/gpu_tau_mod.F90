@@ -299,12 +299,14 @@ Contains
   end subroutine Tau_dev_begin
 
 !> @brief slice: PROPR(GT0), PROPRM1(G0T), PROPRM1 + PROPR(GTT) on the device (gtt = .false. is Langevin/HMC: refused on the device).
-  Subroutine Tau_dev_slice(nt1, gtt)
+  Subroutine Tau_dev_slice(nsigma, nt1, gtt)
+    Use Fields_mod, only: Fields
     Implicit none
+    Type(Fields), intent(in) :: nsigma
     Integer, intent(in) :: nt1
     Logical, intent(in) :: gtt
     if (.not. gpu_tau_on) then
-       call Tau_m_slice_host(nt1, gtt)
+       call Tau_m_slice_host(nsigma, nt1, gtt)
        return
     endif
     if (.not. gtt) call tau_off_fail('GPU tau pass: GTT propagated by the forces (Langevin/HMC) is not a device case')
@@ -312,15 +314,17 @@ Contains
   end subroutine Tau_dev_slice
 
 !> @brief stab: WRAPUR into the device udvr (slot 2), then CGR2_2 and the four precision reductions per computed flavour.
-  Subroutine Tau_dev_stab(GR, udvst, nst, ntst, nt1, chk)
+  Subroutine Tau_dev_stab(nsigma, GR, udvst, nst, ntst, nt1, chk)
+    Use Fields_mod, only: Fields
     Implicit none
+    Type(Fields), intent(in) :: nsigma
     Complex (Kind=Kind(0.d0)), intent(in) :: GR(:,:,:)
     Class (UDV_State), intent(in) :: udvst(:,:)
     Integer, intent(in) :: nst, ntst, nt1
     Type (tau_check_t), intent(out) :: chk(:,:)
     Integer :: nfe
     if (.not. gpu_tau_on) then
-       call Tau_m_stab_host(GR, udvst, nst, ntst, nt1, chk)
+       call Tau_m_stab_host(nsigma, GR, udvst, nst, ntst, nt1, chk)
        return
     endif
     call gpu_stab_wrapur(ntst, nt1)          ! WRAPUR(NTST, NT1, udvr) of TAU_M: device slot udvr, decompose, scale test
@@ -774,8 +778,8 @@ Contains
     NST = 1
     do NT = 0, Ltrot - 1
        NT1 = NT + 1
-       call Tau_m_slice_host(NT1, .true.)
-       call Tau_dev_slice(NT1, .true.)
+       call Tau_m_slice_host(walker%sigma, NT1, .true.)
+       call Tau_dev_slice(walker%sigma, NT1, .true.)
        do nfe = 1, t_nfe
           nf = Calc_Fl_map(nfe)
           ! D->H: device matrices of the slice, for the comparison with the host (self-test only)
@@ -793,8 +797,8 @@ Contains
        enddo
        if (walker%Stab_nt(NST) == NT1) then
           NTST = walker%Stab_nt(NST-1)
-          call Tau_m_stab_host(walker%GR, walker%udvst, NST, NTST, NT1, hchk)
-          call Tau_dev_stab(walker%GR, walker%udvst, NST, NTST, NT1, dchk)
+          call Tau_m_stab_host(walker%sigma, walker%GR, walker%udvst, NST, NTST, NT1, hchk)
+          call Tau_dev_stab(walker%sigma, walker%GR, walker%udvst, NST, NTST, NT1, dchk)
           do nfe = 1, t_nfe
              nf = Calc_Fl_map(nfe)
              ! D->H: device outputs and the inputs of the precision pairs (self-test only)

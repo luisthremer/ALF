@@ -54,7 +54,7 @@
 module stabilisation_mod
   Use qmc_walker_mod, only: qmc_walker_t
   Use UDV_State_mod, only: UDV_LAYOUT
-  Use Hamiltonian_main, only: Ndim, N_FL, N_FL_eff, N_SUN, Calc_Fl_map, ham, nsigma, Op_V, reconstruction_needed
+  Use Hamiltonian_main, only: Ndim, N_FL, N_FL_eff, N_SUN, Calc_Fl_map, ham, Op_V, reconstruction_needed
   Use Operator_mod, only: Op_phase
   Use Control, only: Control_PrecisionG_vals, Control_PrecisionP
   Use accel_config_mod, only: Accel_declare_slot, Accel_declare_variant, Accel_get_str
@@ -222,9 +222,9 @@ contains
     Do nf_eff = 1, N_FL_eff
        nf = Calc_Fl_map(nf_eff)
        call Control_PrecisionG_vals(chk(nf)%xmax, chk(nf)%xsum, chk(nf)%n_bad_new, chk(nf)%n_bad_old, Ndim)
-       call Op_phase(walker%Phase_array(nf), Op_V, nsigma, nf)
+       call Op_phase(walker%Phase_array(nf), Op_V, walker%sigma, nf)
     Enddo
-    If (reconstruction_needed) call ham%weight_reconstruction(walker%Phase_array)
+    If (reconstruction_needed) call ham%weight_reconstruction(walker%sigma, walker%Phase_array)
     Z = product(walker%Phase_array)
     Z = Z**N_SUN
     call Control_PrecisionP(Z, walker%Phase)

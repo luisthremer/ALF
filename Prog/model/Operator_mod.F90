@@ -408,7 +408,7 @@ Contains
           Allocate(Op%E_exp(Op%N, -Op%type : Op%type), Op%M_exp(Op%N, Op%N, 3))
        endif
        Op%M_exp_alloc = .true.
-       nsigma_single%t(1) = 1
+       nsigma_single%local_type(1) = 1
        Do I=1,Op%type
           nsigma_single%f(1,1) = real(I,kind=kind(0.d0))
           do n = 1, Op%N
@@ -437,7 +437,7 @@ Contains
           Allocate(Op%E_exp(Op%N, -Op%type : Op%type), Op%M_exp(Op%N, Op%N, 5))
        endif
        Op%M_exp_alloc = .true.
-       nsigma_single%t(1) = 2
+       nsigma_single%local_type(1) = 2
        Do I=1,Op%type  ! Here Op%type = 2    
           nsigma_single%f(1,1) = real(I,kind=kind(0.d0))
           do n = 1, Op%N
