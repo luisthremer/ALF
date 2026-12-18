@@ -51,7 +51,7 @@
 module replay_mod
    implicit none
    private
-   public :: replay_mode, Replay_decision, Replay_force, Replay_on
+   public :: replay_mode, Replay_decision, Replay_force, Replay_on, Replay_group_read, Replay_group_check
    public :: REPLAY_LOCAL, REPLAY_MALA_SEQ, REPLAY_MALA_GTAU, REPLAY_TEMPER, REPLAY_GLOBAL, REPLAY_HMC
 
    integer, parameter :: REPLAY_LOCAL = 1, REPLAY_MALA_SEQ = 2, REPLAY_MALA_GTAU = 3, REPLAY_TEMPER = 4, &
@@ -137,6 +137,17 @@ contains
          r = merge(-huge(0.d0), huge(0.d0), forced)
       endif
    end subroutine Replay_decision
+
+   !> @brief Supply one recorded decision to a device group, retaining the natural draw for comparison.
+   real(kind=kind(0.d0)) function Replay_group_read()
+      Replay_group_read = merge(1.d0, 0.d0, next_toggle(REPLAY_LOCAL))
+   end function Replay_group_read
+
+   !> @brief Compare the natural decision of the group kernel with the decision it replayed.
+   subroutine Replay_group_check(forced, weight, draw)
+      real(kind=kind(0.d0)), intent(in) :: forced, weight, draw
+      write(chk_unit, '(I0,1X,I1,1X,I1,1X,ES24.16)') REPLAY_LOCAL, nint(forced), merge(1,0,weight > draw), weight
+   end subroutine Replay_group_check
 
    !> Decision taken on the device against r (the weight is not on the host): replay only.
    subroutine Replay_force(site, r)

@@ -87,6 +87,7 @@ module device_memory_mod
   Public :: Hd, Dev_map_hopd                                                           ! gpu_wrap_mod
   Public :: dev_test, Dev_map_test, Dev_unmap_test                                     ! self-tests of gpu_wrap_mod
   Public :: rk_g, rk_w, rk_c, rk_t, rk_p, G_st_d                                       ! gpu_update_mod
+  Public :: Dev_group_open, Dev_group_close, wg_g, wg_phase, wg_factor, wg_draw, wg_row, wg_col
   Public :: Dev_map_rank, Dev_unmap_rank, Dev_map_gstore, Dev_unmap_gstore
   Public :: X_d, Y_d, gbuf, res2, S_d, M_d, slot_d, M_pk, bsd, bS_d, gbd, cbuf, bsd2, pk_d   ! gpu_lowrank_mod
   Public :: gp_d, gb_d, gw_d, gt_d
@@ -161,6 +162,9 @@ module device_memory_mod
   Complex (Kind=Kind(0.d0)), Allocatable :: rk_g(:), rk_w(:), rk_c(:), rk_t(:)
   Integer, Allocatable :: rk_p(:)
   Complex (Kind=Kind(0.d0)), Allocatable :: G_st_d(:,:,:)
+  ! One group, held from LOCAL_SLICE_ENTER to the end of the propagation and vertex pass.
+  Complex (Kind=Kind(0.d0)), Allocatable :: wg_g(:,:,:,:), wg_phase(:), wg_factor(:,:,:,:), wg_row(:,:), wg_col(:,:)
+  Real (Kind=Kind(0.d0)), Allocatable :: wg_draw(:,:,:)
 
   ! ================= gpu_lowrank_mod: delayed / submatrix update =================
   Complex (Kind=Kind(0.d0)), Allocatable :: X_d(:,:,:), Y_d(:,:,:)       ! (Ndim, nd, N_FL)
@@ -477,6 +481,27 @@ contains
   Subroutine Dev_unmap_rank()
     !$omp target exit data map(delete: rk_g, rk_w, rk_c, rk_t, rk_p)
   end Subroutine Dev_unmap_rank
+
+  !> @brief Map scratch for the two group variants once, with disjoint storage per walker.
+  !> @details The first dimension of the factor and draw arrays packs six scalars per proposal.
+  Subroutine Dev_group_open(n, nf, nv, nw, st)
+    Integer, intent(in) :: n, nf, nv, nw
+    Integer, intent(out) :: st
+    st = 1
+    If (allocated(wg_g)) Call Dev_group_close()
+    If (int(n,8)*n*nf > huge(0)/nw .or. 6_8*nv*nf > huge(0)/nw) return
+    Allocate(wg_g(n,n,nf,nw), wg_phase(nw), wg_factor(6,nf,nv,nw), wg_draw(6,nv,nw), &
+         & wg_row(n,nw), wg_col(n,nw), stat=st)
+    If (st /= 0) return
+    !$omp target enter data map(alloc: wg_g, wg_phase, wg_factor, wg_draw, wg_row, wg_col)
+  End Subroutine Dev_group_open
+
+  !> @brief Release the walker group workspace after the final sweep.
+  Subroutine Dev_group_close()
+    If (.not. allocated(wg_g)) return
+    !$omp target exit data map(delete: wg_g, wg_phase, wg_factor, wg_draw, wg_row, wg_col)
+    Deallocate(wg_g, wg_phase, wg_factor, wg_draw, wg_row, wg_col)
+  End Subroutine Dev_group_close
 
   !> @brief Copy G_st_d of G for the global tau moves (gpu_update_mod), device allocation.
   Subroutine Dev_map_gstore()

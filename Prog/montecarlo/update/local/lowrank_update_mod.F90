@@ -301,6 +301,7 @@ contains
       character(len=:), allocatable :: name
       integer :: l
       name = trim(adjustl(variant))
+      if (name == 'group_device') name = 'standard'
       l = len(name)
       if (l > 5) then
          if (name(l-4:l) == '_host') name = name(1:l-5)
