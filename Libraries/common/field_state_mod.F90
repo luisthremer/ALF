@@ -99,6 +99,7 @@
        Type, public :: field_view_t
           Type(Fields), pointer :: sigma => null()
           Type(legacy_rng_t), pointer :: rng => null()
+          Integer :: logical_id = -1  ! measurement owner, independent of lane position
        End Type field_view_t
 
     Contains

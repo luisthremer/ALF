@@ -76,6 +76,7 @@
        end type Obser_Vec
 !--------------------------------------------------------------------       
       Type :: Obser_Latt_Local
+         Integer :: owner_slot = 1  ! local index of the destination in the device ranges
 !>  Data structure for
 !>  < O(i,tau)_n >  
 !>  where i is the unit cell, n  the orbital and tau the imaginary time.       
@@ -97,6 +98,7 @@
 
 !--------------------------------------------------------------------
        Type :: Obser_Latt
+         Integer :: owner_slot = 1  ! local index of the destination in the device ranges
 !>  Data structure for
 !>  < O^{dagger}(i,tau)_n O(j,0)_m>  - < O_n> <O_m>
 !>  where it is assumed that translation symmetry as specified by the lattice Latt is present.
@@ -124,6 +126,20 @@
           procedure :: print_bin   => print_bin_latt
        end type Obser_Latt
 
+       ! A set owns all accumulator targets. Never assign one set to another:
+       ! copying the pointer components of the channels would alias the sums.
+       Type :: observable_set
+          Type(Obser_Vec), allocatable :: scal(:)
+          Type(Obser_Latt_Local), allocatable :: local(:)
+          Type(Obser_Latt), allocatable :: eq(:), tau(:)
+       contains
+          procedure :: copy_layout => Set_copy_layout
+          procedure :: reset => Set_reset
+          procedure :: release => Set_release
+       End Type observable_set
+
+       Private :: Set_copy_layout, Set_reset, Set_release, Obs_allocation_error
+
        !> Fourier transform of a tau-resolved lattice observable (Ntau > 1) in Print_bin_Latt, set by the device variant of
        !> the slot measure (gpu_measure_mod) when the device path is active; null otherwise (then the host transform runs).
        !> Y(nk, j) = sum_nr exp(-i k.r) X(nr, j) / Ns for the ns x m matrix X = Obs_Latt(:, :, :, :).
@@ -139,6 +155,126 @@
        Procedure (Obs_FT_hook_t), Pointer :: Obs_FT_hook => null()
 
        Contains
+
+       Subroutine Obs_allocation_error(message)
+          Character(len=*), intent(in) :: message
+          Write(error_unit,'(A)') 'Observable allocation failed: '//trim(message)
+          Call Terminate_on_error(ERROR_HAMILTONIAN,__FILE__,__LINE__)
+       End Subroutine Obs_allocation_error
+
+       !> @brief Reproduce the enabled channels with new, zeroed accumulator targets.
+       !> @details Only lattice geometry is linked. Use the channel constructors
+       !> so optional descriptions and time extents follow the selected model.
+       Subroutine Set_copy_layout(this, scal, local, eq, tau, owner_slot)
+          Class(observable_set), intent(inout) :: this
+          Type(Obser_Vec), allocatable, intent(in) :: scal(:)
+          Type(Obser_Latt_Local), allocatable, intent(in) :: local(:)
+          Type(Obser_Latt), allocatable, intent(in) :: eq(:), tau(:)
+          Integer, optional, intent(in) :: owner_slot
+          Integer :: i, slot, stat
+          Character(len=256) :: message
+
+          slot = 1
+          If (present(owner_slot)) slot = owner_slot
+          If (allocated(scal)) then
+             Allocate(this%scal(size(scal)), stat=stat, errmsg=message)
+             If (stat /= 0) Call Obs_allocation_error(message)
+             Do i = 1, size(scal)
+                Associate (src => scal(i))
+                   If (allocated(src%description)) then
+                      Call Obser_Vec_make(this%scal(i), size(src%Obs_vec), src%File_Vec, src%analysis_mode, src%description)
+                   Else
+                      Call Obser_Vec_make(this%scal(i), size(src%Obs_vec), src%File_Vec, src%analysis_mode)
+                   Endif
+                End associate
+             Enddo
+          Endif
+          If (allocated(local)) then
+             Allocate(this%local(size(local)), stat=stat, errmsg=message)
+             If (stat /= 0) Call Obs_allocation_error(message)
+             Do i = 1, size(local)
+                Associate (src => local(i))
+                   Call Obser_Latt_local_make(this%local(i), size(src%Obs_Latt,2), src%File_Latt, &
+                        & src%Latt, src%Latt_unit, src%Channel, src%dtau)
+                   this%local(i)%owner_slot = slot
+                End associate
+             Enddo
+          Endif
+          If (allocated(eq)) Call Copy_lattice(this%eq, eq)
+          If (allocated(tau)) Call Copy_lattice(this%tau, tau)
+       Contains
+          Subroutine Copy_lattice(dest, source)
+             Type(Obser_Latt), allocatable, intent(out) :: dest(:)
+             Type(Obser_Latt), intent(in) :: source(:)
+             Integer :: j
+             Allocate(dest(size(source)), stat=stat, errmsg=message)
+             If (stat /= 0) Call Obs_allocation_error(message)
+             Do j = 1, size(source)
+                Associate (src => source(j))
+                   Call Obser_Latt_make(dest(j), size(src%Obs_Latt,2), src%File_Latt, &
+                        & src%Latt, src%Latt_unit, src%Channel, src%dtau)
+                   dest(j)%owner_slot = slot
+                End associate
+             Enddo
+          End Subroutine Copy_lattice
+       End Subroutine Set_copy_layout
+
+       !> @brief Reset all raw bins of one owner.
+       !> @details The layout and the targets stay fixed across bins.
+       Subroutine Set_reset(this)
+          Class(observable_set), intent(inout) :: this
+          Integer :: i
+          If (allocated(this%scal)) then
+             Do i = 1, size(this%scal)
+                Call Obser_Vec_Init(this%scal(i))
+             Enddo
+          Endif
+          If (allocated(this%local)) then
+             Do i = 1, size(this%local)
+                Call Obser_Latt_Local_Init(this%local(i))
+             Enddo
+          Endif
+          If (allocated(this%eq)) then
+             Do i = 1, size(this%eq)
+                Call Obser_Latt_Init(this%eq(i))
+             Enddo
+          Endif
+          If (allocated(this%tau)) then
+             Do i = 1, size(this%tau)
+                Call Obser_Latt_Init(this%tau(i))
+             Enddo
+          Endif
+       End Subroutine Set_reset
+
+       !> @brief Release channel targets before deallocating their descriptors.
+       !> @details Model geometry is borrowed and never deallocated here.
+       Subroutine Set_release(this)
+          Class(observable_set), intent(inout) :: this
+          Integer :: i
+          If (allocated(this%scal)) then
+             Do i = 1, size(this%scal)
+                Deallocate(this%scal(i)%Obs_vec)
+             Enddo
+             Deallocate(this%scal)
+          Endif
+          If (allocated(this%local)) then
+             Do i = 1, size(this%local)
+                Deallocate(this%local(i)%Obs_Latt)
+             Enddo
+             Deallocate(this%local)
+          Endif
+          If (allocated(this%eq)) Call Release_lattice(this%eq)
+          If (allocated(this%tau)) Call Release_lattice(this%tau)
+       Contains
+          Subroutine Release_lattice(channels)
+             Type(Obser_Latt), allocatable, intent(inout) :: channels(:)
+             Integer :: j
+             Do j = 1, size(channels)
+                Deallocate(channels(j)%Obs_Latt, channels(j)%Obs_Latt0)
+             Enddo
+             Deallocate(channels)
+          End Subroutine Release_lattice
+       End Subroutine Set_release
 
        !> Normalisation of Obs_Latt0: N*Ns*Ntau in double precision (the 32-bit integer product overflows for large bins).
        Pure Function Obs_Latt0_norm(N, Ns, Ntau) result(res)
@@ -198,11 +334,14 @@
          Type(Unit_cell),   Intent(INOUT), target :: Latt_unit
          Character(len=*),  Intent(IN)         :: Channel
          Real(Kind=Kind(0.d0)),  Intent(IN)    :: dtau
+         Integer :: stat
+         Character(len=256) :: message
          If (Nt > 1) then
             write(error_unit,*) "Nt > 1 not yet implemented for local observables"
             CALL Terminate_on_error(ERROR_HAMILTONIAN,__FILE__,__LINE__)
          endif
-         Allocate (Obs%Obs_Latt(Latt%N, Nt, Latt_unit%Norb))
+         Allocate (Obs%Obs_Latt(Latt%N, Nt, Latt_unit%Norb), stat=stat, errmsg=message)
+         If (stat /= 0) Call Obs_allocation_error(message)
          Obs%Obs_Latt = cmplx(0.d0,0.d0,kind(0.d0))
          Obs%N = 0
          Obs%Ave_Sign = 0.d0
@@ -278,8 +417,12 @@
            Type(Unit_cell),   Intent(INOUT), target :: Latt_unit
            Character(len=*),  Intent(IN)         :: Channel
            Real(Kind=Kind(0.d0)),  Intent(IN)    :: dtau
-           Allocate (Obs%Obs_Latt(Latt%N, Nt, Latt_unit%Norb, Latt_unit%Norb))
-           Allocate (Obs%Obs_Latt0(Latt_unit%Norb))
+           Integer :: stat
+           Character(len=256) :: message
+           Allocate (Obs%Obs_Latt(Latt%N, Nt, Latt_unit%Norb, Latt_unit%Norb), stat=stat, errmsg=message)
+           If (stat /= 0) Call Obs_allocation_error(message)
+           Allocate (Obs%Obs_Latt0(Latt_unit%Norb), stat=stat, errmsg=message)
+           If (stat /= 0) Call Obs_allocation_error(message)
            Obs%Obs_Latt  = cmplx(0.d0,0.d0,kind(0.d0))
            Obs%Obs_Latt0 = cmplx(0.d0,0.d0,kind(0.d0))
            Obs%N = 0
@@ -339,7 +482,10 @@
            Character (len=64), Intent(IN), optional :: analysis_mode
            Character (len=64), Intent(IN), optional :: description(:)
            
-           Allocate (Obs%Obs_vec(N))
+           Integer :: stat
+           Character(len=256) :: message
+           Allocate (Obs%Obs_vec(N), stat=stat, errmsg=message)
+           If (stat /= 0) Call Obs_allocation_error(message)
            Obs%Obs_vec = cmplx(0.d0,0.d0,kind(0.d0))
            Obs%N = 0
            Obs%Ave_Sign = 0.d0
@@ -350,7 +496,8 @@
              Obs%analysis_mode = 'identity'
            endif
            if(present(description)) then
-             allocate(Obs%description(size(description, 1)))
+             allocate(Obs%description(size(description, 1)), stat=stat, errmsg=message)
+             If (stat /= 0) Call Obs_allocation_error(message)
              Obs%description = description
            endif
          end subroutine Obser_Vec_make

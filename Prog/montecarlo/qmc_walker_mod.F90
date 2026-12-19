@@ -63,7 +63,7 @@ Module qmc_walker_mod
 
   Use iso_fortran_env, only: error_unit
   Use UDV_State_mod, only: UDV_State
-  Use Hamiltonian_main, only: Ndim, N_FL, N_FL_eff, N_SUN, Calc_Fl_map, Projector, WF_L, WF_R, Symm, &
+  Use Hamiltonian_main, only: observable_owner, Ndim, N_FL, N_FL_eff, N_SUN, Calc_Fl_map, Projector, WF_L, WF_R, Symm, &
        &                      ham, Op_V, reconstruction_needed
   Use Operator_mod, only: Op_phase
   Use wrapul_mod, only: WRAPUL
@@ -111,6 +111,7 @@ Module qmc_walker_mod
      ! Stable identity within a parameter set. The file suffix is logical_id.
      Integer :: parameter_group, logical_id=0
      Type(Fields) :: sigma
+     Type(observable_owner) :: obs
      Type(legacy_rng_t) :: rng
      Type(Tau_workspace) :: tau
      Type(Measure_workspace) :: measure
@@ -452,6 +453,7 @@ Module qmc_walker_mod
             group(iw)%batch%member=.true.
             work%green(:,:,:,iw) = group(iw)%GR
             work%phase(iw) = group(iw)%Phase
+            work%views(iw)%logical_id = group(iw)%logical_id
             work%views(iw)%sigma => group(iw)%sigma
             work%views(iw)%rng => group(iw)%rng
          Enddo
@@ -470,11 +472,13 @@ Module qmc_walker_mod
          If (size(work%views)/=size(group)) Call Group_error("Changed group width")
          Do iw=1,size(group)
             If (.not.group(iw)%batch%member) Call Group_error("Inactive group member")
-            If (.not.associated(work%views(iw)%sigma,group(iw)%sigma) .or. &
+            If (work%views(iw)%logical_id /= group(iw)%logical_id .or. &
+                 & .not.associated(work%views(iw)%sigma,group(iw)%sigma) .or. &
                  & .not.associated(work%views(iw)%rng,group(iw)%rng)) Call Group_error("Changed group order")
          Enddo
          Do iw=1,size(group)
             Nullify(work%views(iw)%sigma,work%views(iw)%rng)
+            work%views(iw)%logical_id = -1
             group(iw)%GR(:,:,:) = work%green(:,:,:,iw)
             If (updated) group(iw)%Phase = work%phase(iw)
             group(iw)%batch%member=.false.
