@@ -37,7 +37,7 @@
 Program a1_probe
   Use Fields_mod, only: Fields_out
   Use QMC_runtime_var, only: get_Ltau
-  Use Hamiltonian_main, only: ham, Group_Comm, Obs_scal, Obs_eq, Obs_tau, N_FL_eff
+  Use Hamiltonian_main, only: Pool_observables, ham, Group_Comm, Obs_scal, Obs_eq, Obs_tau, N_FL_eff
   Use Control, only: Control_init
   Use qmc_init_mod, only: QMC_init, QMC_finalize
   Use qmc_sweep_mod, only: Sweep_up, Sweep_down
@@ -121,6 +121,7 @@ Contains
     Call Sweep_down(group)
     Write(out,'(2(ES26.17E3,1X))') group%Phase
     Call Walker_group_leave(group)
+    Call Pool_observables()
     Do i = 1, size(Obs_scal)
        Write(out,fmt) Obs_scal(i)%N, Obs_scal(i)%Ave_sign, Obs_scal(i)%Obs_vec(1)
     Enddo

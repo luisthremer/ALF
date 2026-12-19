@@ -153,7 +153,7 @@
 
     Module Hamiltonian_main
       Use runtime_error_mod, only: Terminate_on_error, ERROR_HAMILTONIAN, Is_finite
-      Use comm_mod, only: is_root
+      Use comm_mod, only: is_root, comm_allreduce_sum_i4
       Use files_mod, only: str_to_upper
       Use Operator_mod, only: Operator, Op_V_is_symmetric, Op_clear
       Use WaveFunction_mod, only: WaveFunction, WF_clear
@@ -170,7 +170,7 @@
     public :: Ham_Trotter_slices, Ham_Trotter_warn
     public :: Setup_flavor_map, Clear_Ham_state, Set_Group_Comm, Set_model_for_testing
     public :: Setup_observable_owners, Clear_observable_owners, Observable_owner_bounds, Observable_destination
-    public :: Observable_host_bytes
+    public :: Observable_host_bytes, Pool_observables
     public :: Obs_scal, Obs_eq, Obs_tau, Obs_local   ! read by the device variant of the slot measure (Predefined_Obs helpers)
       
       ! Sentinel value for rejected global moves in log scale
@@ -757,6 +757,84 @@
       Call output%release()
     End Subroutine Clear_observable_owners
 
+    !> @brief Form a rank's raw model bin in stable logical ID order.
+    !> @details All pending device contributions must have been flushed.
+    !> The print routines still perform the only division and rank reduction.
+    !> Leave the single-walker values untouched. Collective validation applies
+    !> to model channels only, independently of tempering acceptance.
+    Subroutine Pool_observables()
+      Integer :: id, bad_ranks
+      Logical :: invalid
+
+      invalid = .false.
+      If (allocated(owner_directory)) then
+         If (size(owner_directory) > 1) then
+            Call Reset_output()
+            Do id = lbound(owner_directory,1), ubound(owner_directory,1)
+               Call Add_owner(owner_directory(id)%data, invalid)
+            Enddo
+         Endif
+      Endif
+      ! Each rank normalises locally before averaging. A rank with no
+      ! samples is undefined even when a different rank has measured.
+      If (allocated(Obs_scal))  invalid = invalid .or. any(Obs_scal%N  <= 0)
+      If (allocated(Obs_local)) invalid = invalid .or. any(Obs_local%N <= 0)
+      If (allocated(Obs_eq))    invalid = invalid .or. any(Obs_eq%N    <= 0)
+      If (allocated(Obs_tau))   invalid = invalid .or. any(Obs_tau%N   <= 0)
+      Call comm_allreduce_sum_i4(merge(1,0,invalid), bad_ranks, Group_Comm)
+      If (bad_ranks > 0) Call Observable_error('empty model channel or invalid measurement count before bin output')
+    End Subroutine Pool_observables
+
+    Subroutine Add_owner(src, invalid)
+      Type(observable_set), intent(in) :: src
+      Logical, intent(inout) :: invalid
+      Integer :: i
+      If (allocated(src%scal)) then
+         Do i = 1, size(src%scal)
+            Associate (out => Obs_scal(i), part => src%scal(i))
+               Call Add_count(out%N, part%N)
+               out%Ave_Sign = out%Ave_Sign + part%Ave_Sign
+               out%Obs_vec = out%Obs_vec + part%Obs_vec
+            End associate
+         Enddo
+      Endif
+      If (allocated(src%local)) then
+         Do i = 1, size(src%local)
+            Associate (out => Obs_local(i), part => src%local(i))
+               Call Add_count(out%N, part%N)
+               out%Ave_Sign = out%Ave_Sign + part%Ave_Sign
+               out%Obs_Latt = out%Obs_Latt + part%Obs_Latt
+            End associate
+         Enddo
+      Endif
+      If (allocated(src%eq)) Call Add_lattice(Obs_eq, src%eq)
+      If (allocated(src%tau)) Call Add_lattice(Obs_tau, src%tau)
+    Contains
+      Subroutine Add_count(total, count)
+        Integer, intent(inout) :: total
+        Integer, intent(in) :: count
+        If (count < 0 .or. count > huge(total)-total) then
+           invalid = .true.
+        Else
+           total = total + count
+        Endif
+      End Subroutine Add_count
+
+      Subroutine Add_lattice(dest, source)
+        Type(Obser_Latt), intent(inout) :: dest(:)
+        Type(Obser_Latt), intent(in) :: source(:)
+        Integer :: j
+        Do j = 1, size(source)
+           Associate (out => dest(j), part => source(j))
+              Call Add_count(out%N, part%N)
+              out%Ave_Sign = out%Ave_Sign + part%Ave_Sign
+              out%Obs_Latt = out%Obs_Latt + part%Obs_Latt
+              out%Obs_Latt0 = out%Obs_Latt0 + part%Obs_Latt0
+           End associate
+        Enddo
+      End Subroutine Add_lattice
+    End Subroutine Add_owner
+
 
     !--------------------------------------------------------------------
     !> @author
@@ -775,6 +853,7 @@
              Integer :: I
     
     
+             Call Pool_observables()
              if ( allocated(Obs_scal) ) then
                Do I = 1,Size(Obs_scal,1)
                   Call Print_bin_Vec(Obs_scal(I), Group_Comm)
@@ -816,10 +895,18 @@
              Integer :: I
     
              If (allocated(owner_directory)) then
-                Do I = lbound(owner_directory,1), ubound(owner_directory,1)
-                   If (associated(owner_directory(I)%data)) Call owner_directory(I)%data%reset()
-                Enddo
+                If (size(owner_directory) > 1) then
+                   Do I = lbound(owner_directory,1), ubound(owner_directory,1)
+                      Call owner_directory(I)%data%reset()
+                   Enddo
+                   Return
+                Endif
              Endif
+             Call Reset_output()
+          End Subroutine Init_obs_base
+
+          Subroutine Reset_output()
+             Integer :: I
              if ( allocated(Obs_scal) ) then
                Do I = 1,Size(Obs_scal,1)
                   Call Obser_vec_Init(Obs_scal(I))
@@ -844,7 +931,7 @@
                Enddo
              Endif
     
-          end Subroutine Init_obs_base
+          End Subroutine Reset_output
 
 
     !--------------------------------------------------------------------
