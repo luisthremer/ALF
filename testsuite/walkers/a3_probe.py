@@ -234,26 +234,61 @@ def hdf5_bins(path, shapes):
             yield name, i+1, sign, bin_part(back) + bin_part(obs)
 
 
+def text_block(lines, name, size, nt, backgrounds, stride):
+    """Distinguish two-real coordinates from the complex rows that follow."""
+    pairs = []
+    for i, line in enumerate(lines):
+        fields = PAIR.sub(" ", line).split()
+        values = PAIR.findall(line)
+        if i == 0 and name.endswith("_scal"):
+            require(len(fields) == 2 and int(fields[0]) == size+1 and len(values) == size,
+                    name + " vector shape")
+            sign = float(fields[-1])
+        elif i == 0:
+            header = [size, NS] + ([nt, .1] if nt > 1 else [])
+            require(not values and list(map(float, fields[1:])) == header, name + " lattice shape")
+            sign = float(fields[0])
+        elif i > backgrounds and (i-1-backgrounds) % stride == 0:
+            require(not values and len(fields) == 2, f"{name} row {i} coordinate shape")
+            require(all(map(math.isfinite, map(float, fields))), f"{name} row {i} nonfinite coordinate")
+        else:
+            require(not fields and len(values) == 1, f"{name} row {i} complex shape")
+        pairs.extend(complex(float(x), float(y)) for x, y in values)
+    require(math.isfinite(sign) and all(math.isfinite(abs(z)) for z in pairs), name + " nonfinite")
+    return sign, pairs
+
+
 def text_bins(directory, shapes):
     for name, size in shapes.items():
-        scalar = name.endswith("_scal")
         local = name.endswith("_local")
         nt = NT if name.endswith("_tau") else 1
-        lines = (directory / name).read_text().splitlines()
-        length = 1 if scalar else 1 + (0 if local else size) + NS*(1 + nt*size**2)
+        backgrounds = 0 if local else size
+        stride = 1 + nt*(size if local else size**2)
+        length = 1 if name.endswith("_scal") else 1 + backgrounds + NS*stride
+        lines = (directory / name).read_text().replace("D", "E").replace("d", "e").splitlines()
         require(len(lines) == 2*length, name + " output record count")
         for ib in BINS:
             block = lines[(ib-1)*length:ib*length]
-            header = PAIR.sub(" ", block[0]).split()
-            if scalar:
-                require(len(header) == 2 and int(header[0]) == size+1, name + " vector shape")
-            else:
-                expected = [size, NS] + ([nt, .1] if nt > 1 else [])
-                require(list(map(float, header[1:])) == expected, name + " lattice shape")
-            pairs = [complex(float(x), float(y)) for line in block for x, y in PAIR.findall(line)]
-            require(len(pairs) == (size if scalar else length-1-NS), name + " complex count")
-            require(all(math.isfinite(abs(z)) for z in pairs), name + " nonfinite")
-            yield name, ib, float(block[0].split()[-1 if scalar else 0]), pairs
+            layout = name, size, nt, backgrounds, stride
+            sign, pairs = text_block(block, *layout)
+            if ib == 1 and name in ("Green_tau", "SpinZ_local"):
+                k = backgrounds + 1
+                bad = block.copy()
+                bad[k], bad[k+1] = bad[k+1], bad[k]
+                must_reject("coordinate shape", text_block, bad, *layout)
+                bad = block.copy()
+                bad[k] = "NaN 0"
+                must_reject("nonfinite coordinate", text_block, bad, *layout)
+            yield name, ib, sign, pairs
+
+
+def must_reject(reason, check, *args):
+    try:
+        check(*args)
+    except ValueError as exc:
+        require(reason in str(exc), f"unexpected {check.__name__} rejection: {exc}")
+        return
+    raise ValueError(f"{check.__name__} missed planted {reason} error")
 
 
 def check_green(values, rows, ranks, ib, hdf5):
@@ -282,12 +317,27 @@ def green_controls(values, rows, ranks, hdf5):
             bad[1], bad[slot] = bad[slot], bad[1]  # swap displacements
         else:
             bad[-1] = complex(float("nan"), 0)
-        try:
-            check_green(bad, rows, ranks, 1, hdf5)
-        except ValueError as exc:
-            require(reason in str(exc), f"unexpected Green_tau rejection: {exc}")
-            continue
-        raise ValueError(f"missed planted Green_tau {reason} error")
+        must_reject(reason, check_green, bad, rows, ranks, 1, hdf5)
+
+
+def check_phi(values, rows, name, ib, hdf5):
+    """Uniform bond fields have Fourier weight only at zero momentum.
+
+    The square 4x4 mesh enumerates (-1,0,1,2) in each direction, so the
+    origin is site 5 (zero based). Each separation receives NS products.
+    The Fourier transform averages over the NS equivalent separations.
+    """
+    nt = NT if name == "Phi_tau" else 1
+    fields = [((x, -x-1), w) for _, x, _, w in rows]
+    expected = [0j] * (NS*nt*4)
+    for i in range(2):
+        for j in range(2):
+            product = NS * sum(v[i]*v[j]*w for v, w in fields) / len(fields)
+            for t in range(nt):
+                # HDF5 stores [j,i,t,k], text stores [k,t,i,j].
+                index = ((2*j+i)*nt+t)*NS+5 if hdf5 else ((5*nt+t)*2+i)*2+j
+                expected[index] = product
+    compare_row((1, 1, expected), (1, 1, values), f"bin {ib} {name} lattice")
 
 
 def check_output(directory, spin, ranks, perturb, hdf5):
@@ -313,6 +363,10 @@ def check_output(directory, spin, ranks, perturb, hdf5):
         if name in ("PhiXY_scal", "Phi_eq", "Phi_tau"):
             phi = [sum((x, -x-1)[j]*w for _, x, _, w in rows) / n for j in range(2)]
             compare_row((n, sign, phi), (n, got_sign, pairs[:2]), f"bin {ib} {name} fields")
+            if name != "PhiXY_scal":
+                check_phi(pairs[2:], rows, name, ib, hdf5)
+                if ib == 1 and not perturb:
+                    must_reject(name + " lattice", check_phi, [0j]*(len(pairs)-2), rows, name, ib, hdf5)
 
 
 def check_order(directory, hdf5):
