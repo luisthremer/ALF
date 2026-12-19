@@ -34,7 +34,7 @@ DEFECTS = {
     8: ("dimer background N_FL 1 x 1.001", "       dimer0_any = zn*(0.5d0", "       dimer0_any = 1.001d0*zn*(0.5d0", ["kondo4"]),
     11: ("equal-time matrix: delta on the diagonal only", "if (c >= a .and. p(a) == p(c))", "if (c > a .and. p(a) == p(c))", ["kondo4"]),
     12: ("tau matrix entry G1(1,3)", "G1(1,3,f) = - G0T(j,i,f);", "G1(1,3,f) = - G0T(i,j,f);", ["kondo4"]),
-    13: ("probe: accumulators not zeroed", "      call ham%Init_obs(get_Ltau())\n", "", ["spgarb"]),
+    13: ("probe: accumulators not zeroed", "      call probe%reset()\n", "", ["spgarb"]),
     14: ("probe: bit-pattern comparison, no NaN check",
          "reads_g = any(sa%n /= sb%n) .or. any(sa%s /= sb%s) .or. any(sa%z /= sb%z) &\n"
          "         &  .or. any(nonfinite(sa%s)) .or. any(nonfinite(sb%s)) &\n"
