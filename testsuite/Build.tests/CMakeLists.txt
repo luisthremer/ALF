@@ -38,3 +38,4 @@ add_test(NAME flag-list COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR
 add_test(NAME audit-table COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/audit_table_test.py)
 # configure.sh on macOS: FI_PROVIDER=tcp with MPI (TU98-1), reference BLAS with -ffpe-trap (MAC2); #112
 add_test(NAME macos-env COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/macos_env_test.py)
+add_test(NAME operator-flags COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/operator_flags_test.py)
