@@ -109,7 +109,7 @@ Use measure_mod, only: Measure_eq_host, Measure_tau_host
   Integer, Save :: m_N = 0, m_nb = 0, m_Nt = 0, m_neslot = 0, m_ntslot = 0, m_nd = 0, m_nfl = 0
   ! Shape of this rank's persistent pools. Slots within one plan are shared
   ! metadata. Each destination supplies its own offset inside the pools.
-  Integer, Save :: m_first = 0, m_owners = 1, m_epool = 0, m_tpool = 0, m_vpool = 0
+  Integer, Save :: m_first = 0, m_owners = 1
   Integer, Allocatable, Save :: m_eslot(:), m_tslot(:)   ! pool slot of an observable (obs_refs) in acc / tacc, 0 none
   Real (Kind=Kind(0.d0)), Save :: m_ff = 1.d0              ! 1 + 1e-3 with ALF_GPU_FAULT=obs
   Integer, Allocatable, Save :: ft_list(:,:), ft_listk(:,:)
@@ -223,9 +223,6 @@ Contains
           m_tau = tau_ok
           call Observable_owner_bounds(m_first, last)
           m_owners = last - m_first + 1
-          m_epool = pool_extent(m_neslot, [m_N, m_nb, m_nb])
-          m_vpool = pool_extent(obs_ntarget, [1])
-          if (m_tau) m_tpool = pool_extent(m_ntslot, [m_N, m_Nt, m_nb, m_nb])
           call Obs_dev_install(eng_scal, eng_vec, eng_corr, eng_tcorr, eng_wsum, eng_wcorr, eng_recon, eng_trecon)
        endif
     endif
@@ -1038,18 +1035,18 @@ Contains
     call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
   End Subroutine pool_error
 
-  !> @brief Bytes in one copy of the deferred observable accumulators.
+  !> @brief Bytes in one copy of the currently allocated deferred observable accumulators.
   !> @details Includes padding, backgrounds and every local walker. The
   !> host mirror and the device each need this amount when all plans run.
   Integer(int64) Function gpu_measure_pool_bytes() result(bytes)
     Integer(int64) :: elements
     elements = 0_int64
-    if (m_eq) elements = (int(m_N,int64)*m_nb*m_nb + m_nb)*m_epool + m_vpool
-    if (m_tau) elements = elements + (int(m_N,int64)*m_Nt*m_nb*m_nb + m_nb)*m_tpool
+    if (m_dev) elements = size(acc,kind=int64) + size(acc0,kind=int64) + size(ob_vacc,kind=int64)
+    if (m_tdev) elements = elements + size(tacc,kind=int64) + size(tacc0,kind=int64)
     bytes = elements*(storage_size((0.d0, 0.d0))/8)
   End Function gpu_measure_pool_bytes
 
-  !> All products were checked at plan setup. Leave immutable table indices unchanged.
+  !> All products were checked before pool allocation. Leave immutable table indices unchanged.
   Integer Function pool_offset(slot, stride) result(offset)
     Integer, intent(in) :: slot, stride
     if (slot < 1 .or. slot > m_owners) then
@@ -1062,8 +1059,10 @@ Contains
   !> equal-time pools (zeroed) and the plan tables, copied once at the first device measurement
   Subroutine alloc_dev()
     Implicit none
-    Integer :: stat
-    allocate(acc(m_N,1,m_nb,m_nb,m_epool), acc0(m_nb,m_epool), ob_vacc(m_vpool), stat=stat)
+    Integer :: stat, epool, vpool
+    epool = pool_extent(m_neslot, [m_N, m_nb, m_nb])
+    vpool = pool_extent(obs_ntarget, [1])
+    allocate(acc(m_N,1,m_nb,m_nb,epool), acc0(m_nb,epool), ob_vacc(vpool), stat=stat)
     if (stat /= 0) call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
     acc = (0.d0, 0.d0); acc0 = (0.d0, 0.d0); ob_vacc = (0.d0, 0.d0)
     call Dev_map_obs()
@@ -1073,9 +1072,12 @@ Contains
   !> time-displaced pools (zeroed), copied once
   Subroutine alloc_tdev()
     Implicit none
-    Integer :: stat
+    Integer :: stat, tpool
+    ! Projector and host tau paths can record an eligible plan without
+    ! ever requesting this pool. Check the bound only on a device call.
+    tpool = pool_extent(m_ntslot, [m_N, m_Nt, m_nb, m_nb])
     if (.not. m_dev) call alloc_dev()
-    allocate(tacc(m_N,m_Nt,m_nb,m_nb,m_tpool), tacc0(m_nb,m_tpool), stat=stat)
+    allocate(tacc(m_N,m_Nt,m_nb,m_nb,tpool), tacc0(m_nb,tpool), stat=stat)
     if (stat /= 0) call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
     tacc = (0.d0, 0.d0); tacc0 = (0.d0, 0.d0)
     call Dev_map_obs_tau()
@@ -2248,14 +2250,14 @@ Contains
     call Sync_to_device('observables, end of bin', size(acc0), acc0)
     call Sync_to_device('observables, end of bin', size(ob_vacc), ob_vacc)
   contains
-    Subroutine flush_tau(tau, offset)
-      Type(Obser_Latt), allocatable, intent(inout) :: tau(:)
+    Subroutine flush_tau(Obs_tau, offset)
+      Type(Obser_Latt), allocatable, intent(inout) :: Obs_tau(:)
       Integer, intent(in) :: offset
       Integer :: r, k, n3, n4, nt
       do r = 1, obs_nref
          if (m_tslot(r) == 0) cycle
          k = offset + m_tslot(r)
-         associate (o => tau(obs_refs(r)%channel))
+         associate (o => Obs_tau(obs_refs(r)%channel))
            nt = size(o%Obs_Latt,2); n3 = size(o%Obs_Latt,3); n4 = size(o%Obs_Latt,4)
            o%Obs_Latt = o%Obs_Latt + tacc(:,1:nt,1:n3,1:n4,k)
            if (obs_refs(r)%with_latt0) o%Obs_Latt0 = o%Obs_Latt0 + tacc0(1:size(o%Obs_Latt0),k)
@@ -2263,15 +2265,15 @@ Contains
       enddo
     End Subroutine flush_tau
 
-    Subroutine flush_eq(eq, local, offset, voffset)
-      Type(Obser_Latt), allocatable, intent(inout) :: eq(:)
-      Type(Obser_Latt_local), allocatable, intent(inout) :: local(:)
+    Subroutine flush_eq(Obs_eq, Obs_local, offset, voffset)
+      Type(Obser_Latt), allocatable, intent(inout) :: Obs_eq(:)
+      Type(Obser_Latt_local), allocatable, intent(inout) :: Obs_local(:)
       Integer, intent(in) :: offset, voffset
       Integer :: r, g, k, n3, n4
       do r = 1, obs_nref
          if (m_eslot(r) == 0) cycle
          k = offset + m_eslot(r)
-         associate (o => eq(obs_refs(r)%channel))
+         associate (o => Obs_eq(obs_refs(r)%channel))
            n3 = size(o%Obs_Latt,3); n4 = size(o%Obs_Latt,4)
            o%Obs_Latt = o%Obs_Latt + acc(:,:,1:n3,1:n4,k)
            if (obs_refs(r)%with_latt0) o%Obs_Latt0 = o%Obs_Latt0 + acc0(1:size(o%Obs_Latt0),k)
@@ -2279,7 +2281,7 @@ Contains
       enddo
       do g = 1, obs_ntarget
          r = obs_tg(1,g)
-         call add_at(local(obs_refs(r)%channel)%Obs_Latt, obs_tg(2,g), ob_vacc(voffset+g))
+         call add_at(Obs_local(obs_refs(r)%channel)%Obs_Latt, obs_tg(2,g), ob_vacc(voffset+g))
       enddo
     End Subroutine flush_eq
 
@@ -2323,7 +2325,7 @@ Contains
     if (allocated(ob_ti)) deallocate(ob_ti, ob_te, ob_tc, ob_tg, ob_tx, ob_w)
     if (allocated(m_eslot)) deallocate(m_eslot, m_tslot)
     m_eq = .false.; m_tau = .false.
-    m_first = 0; m_owners = 1; m_epool = 0; m_tpool = 0; m_vpool = 0
+    m_first = 0; m_owners = 1
     call Obs_dev_reset()
   End Subroutine gpu_measure_finalize
 

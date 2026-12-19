@@ -302,6 +302,7 @@ contains
 
     If (mode == 'probe') then
        Call check_detached_plan()
+       Call check_lazy_pools(.false.)
        Call pack_all(Dbuf, nbuf, blk, blabel)
        Call require_pair(Hbuf, Dbuf, 'probe')
        If (any(Hbuf /= Dbuf)) then
@@ -384,6 +385,7 @@ contains
           Call Measure_tau(walker%measure, [field_view_t(walker%sigma)], GT0, G0T, G00, GTT, Ndim, N_FL, 1, [ph(k)], nt, nt, 0, w(k), .false.)
        Enddo
        Call pack_all(Hbuf, nhb, hblk, hlabel)
+       If (mode == 'probe') Call check_lazy_pools(.true.)
        Call Measure_pick('openmp_offload')
        Call ham%Init_obs(1)
        seed = 555555555_int64                       ! same matrices again: replay the fill
@@ -420,9 +422,25 @@ contains
        If (.not. ok) n_fail = n_fail + 1
     End Select
     Call Finalize_gpu(walker)
+    If (mode == 'probe') Call check_lazy_pools(.false.)
     Call Walker_dealloc(walker)
     Call Clear_Ham_state()
   end Subroutine run_case
+
+  !> The probe uses one sq2h owner. An eligible device plan may still
+  !> execute tau on the host. A dormant plan needs no deferred pool.
+  Subroutine check_lazy_pools(equal_time)
+    Use gpu_measure_mod, only: gpu_measure_pool_bytes
+    Use device_memory_mod, only: acc, tacc
+    Logical, intent(in) :: equal_time
+    Integer(int64) :: expected
+    expected = 0_int64
+    If (equal_time) expected = 16_int64 * (16 + 5*(16+1))
+    If (allocated(tacc) .or. (allocated(acc) .neqv. equal_time) .or. gpu_measure_pool_bytes() /= expected) then
+       Write(error_unit,*) 'inactive observable pool (expected vs counted bytes)', expected, gpu_measure_pool_bytes()
+       n_fail = n_fail+1
+    Endif
+  End Subroutine check_lazy_pools
 
   !> Compare each interleaved destination to its own host-only subsequence.
   !> Each slot call is still width one. The second bin leaves owner 0 idle.
