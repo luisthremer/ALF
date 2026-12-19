@@ -107,6 +107,7 @@ End Module a3_inspector
 !> the idle ID into a pair, with cancelling signs and a second tau-only pass.
 Program a3_probe
   Use iso_fortran_env, only: error_unit
+  Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
   Use a3_inspector, only: inspector, out, dp
   Use qmc_init_mod, only: QMC_init, QMC_finalize
   Use qmc_walker_mod, only: qmc_walker_t, Walker_alloc, Walker_gather, Walker_scatter, &
@@ -156,6 +157,10 @@ Program a3_probe
         first = merge(3,2,reverse)
         last = 5-first
         If (only_id < 0) then
+           ! Resize both singleton workspaces before either walker lends
+           ! views to a pair. The inspection below returns both to width one.
+           Call prepare(first,2)
+           Call prepare(last,2)
            Call visit(first,last,1.d0,with_eq)
            Call visit(last,first,0.5d0,tau_only)
         Else if (only_id == 1 .or. only_id == 2) then
@@ -221,6 +226,24 @@ contains
     If (only_id < 0 .or. only_id == index-1) Call visit(index,index,weight,separate)
   End Subroutine sample
 
+  Subroutine prepare(leader,nw)
+    Integer, intent(in) :: leader, nw
+    Write(error_unit,*) "A3 prepare rank/bin/leader/width", rank, ib, leader, nw
+    Call walkers(leader)%batch%prepare(Ndim,N_FL,nw)
+    Call check_workspace(leader,nw)
+  End Subroutine prepare
+
+  Subroutine check_workspace(leader,nw)
+    Integer, intent(in) :: leader, nw
+    Associate (b => walkers(leader)%batch)
+      If (allocated(b%green) .and. allocated(b%phase) .and. allocated(b%views)) then
+         If (all(shape(b%green) == [Ndim,Ndim,N_FL,nw]) .and. size(b%phase) == nw .and. size(b%views) == nw) return
+      Endif
+    End associate
+    Write(error_unit,*) "A3 wrong workspace extent rank/bin/leader/width", rank, ib, leader, nw
+    Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+  End Subroutine check_workspace
+
   ! Keep the allocated TARGET live from gather through scatter. Pass each
   ! section directly, as in 345-walker-work, including the reversed pair.
   Subroutine visit(leader,tail,weight,mode)
@@ -231,13 +254,14 @@ contains
     Integer :: nw, nt, i_site
 
     nw = abs(tail-leader)+1
-    If (tail < leader) then
-       Call Walker_group_enter(walkers(leader:tail:-1))
+    ! Enter and leave only activate singletons. Give them a contiguous
+    ! range and keep the requested lane order at gather and scatter.
+    Call Walker_group_enter(walkers(min(leader,tail):max(leader,tail)))
+    If (nw == 1) then
+       Call prepare(leader,nw)
     Else
-       Call Walker_group_enter(walkers(leader:tail))
+       Call check_workspace(leader,nw)
     Endif
-    Write(error_unit,*) "A3 prepare rank/bin/leader/tail/mode", rank, ib, leader, tail, mode
-    Call walkers(leader)%batch%prepare(Ndim,N_FL,nw)
     Write(error_unit,*) "A3 gather rank/bin/leader/tail/mode", rank, ib, leader, tail, mode
     If (tail < leader) then
        Call Walker_gather(walkers(leader:tail:-1))
@@ -247,7 +271,7 @@ contains
     Associate (b => walkers(leader)%batch, scratch => walkers(leader)%measure)
       If (nw == 2) Write(out,'(A,2(1X,I0))') 'pair', b%views(1)%logical_id, b%views(2)%logical_id
       ! At nt=0 G0T = GTT - I. Later displacements deliberately differ.
-      Allocate(gt0, g0t, g00, mold=b%green)
+      Allocate(gt0(Ndim,Ndim,N_FL,nw), g0t(Ndim,Ndim,N_FL,nw), g00(Ndim,Ndim,N_FL,nw))
       g00 = b%green
       If (mode == separate) &
            & Call Measure_eq(scratch,b%views,b%green,Ndim,N_FL,nw,b%phase,1,weight)
@@ -266,10 +290,9 @@ contains
     End associate
     If (tail < leader) then
        Call Walker_scatter(walkers(leader:tail:-1),.false.)
-       Call Walker_group_leave(walkers(leader:tail:-1))
     Else
        Call Walker_scatter(walkers(leader:tail),.false.)
-       Call Walker_group_leave(walkers(leader:tail))
     Endif
+    Call Walker_group_leave(walkers(min(leader,tail):max(leader,tail)))
   End Subroutine visit
 End Program a3_probe
