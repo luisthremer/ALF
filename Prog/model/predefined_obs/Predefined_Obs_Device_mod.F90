@@ -138,18 +138,18 @@ module Predefined_Obs_device
        complex(kind=kind(0.d0)), intent(out) :: Z
      end subroutine obs_dev_scal_if
      !> local step k: every target += ZW * (its sum of terms)
-     subroutine obs_dev_vec_if(k, ZW)
-       integer, intent(in) :: k
+     subroutine obs_dev_vec_if(k, slot, ZW)
+       integer, intent(in) :: k, slot
        complex(kind=kind(0.d0)), intent(in) :: ZW
      end subroutine obs_dev_vec_if
      !> equal-time correlation (or dimer) step k on G, weight ZW = ZP ZS
-     subroutine obs_dev_corr_if(k, G, nd, nfl, ZW)
-       integer, intent(in) :: k, nd, nfl
+     subroutine obs_dev_corr_if(k, slot, G, nd, nfl, ZW)
+       integer, intent(in) :: k, slot, nd, nfl
        complex(kind=kind(0.d0)), intent(in) :: G(nd, nd, nfl), ZW
      end subroutine obs_dev_corr_if
      !> time-displaced correlation step k at displacement nt
-     subroutine obs_dev_tcorr_if(k, nt, GT0, G0T, G00, GTT, nd, nfl, ZW)
-       integer, intent(in) :: k, nt, nd, nfl
+     subroutine obs_dev_tcorr_if(k, slot, nt, GT0, G0T, G00, GTT, nd, nfl, ZW)
+       integer, intent(in) :: k, slot, nt, nd, nfl
        complex(kind=kind(0.d0)), intent(in) :: GT0(nd, nd, nfl), G0T(nd, nd, nfl), G00(nd, nd, nfl), GTT(nd, nd, nfl), ZW
      end subroutine obs_dev_tcorr_if
      !> scalar sum step k with run-time weights w(1:nw) (bosonic fields of the slice) on the equal-time G of the
@@ -160,8 +160,8 @@ module Predefined_Obs_device
        complex(kind=kind(0.d0)), intent(out) :: Z
      end subroutine obs_dev_wsum_if
      !> equal-time correlation step k with run-time weights w(1:nw) on the engine's G, weight ZW = ZP ZS
-     subroutine obs_dev_wcorr_if(k, ZW, w, nw)
-       integer, intent(in) :: k, nw
+     subroutine obs_dev_wcorr_if(k, slot, ZW, w, nw)
+       integer, intent(in) :: k, slot, nw
        complex(kind=kind(0.d0)), intent(in) :: ZW
        real(kind=kind(0.d0)), intent(in) :: w(nw)
      end subroutine obs_dev_wcorr_if
@@ -356,13 +356,14 @@ contains
 !> @brief Local helper \p what (elements of local observables). RUN: the device adds ZP ZS times each target's sum,
 !> returns .true. RECORD: opens the step, returns .false.; the helper then records Obs_dev_target and its terms.
 !--------------------------------------------------------------------
-  logical function Obs_dev_vec(what, ZS, ZP)
+  logical function Obs_dev_vec(what, ZS, ZP, slot)
+    integer, intent(in) :: slot
     character(len=*), intent(in) :: what
     complex(kind=kind(0.d0)), intent(in) :: ZS, ZP
     integer :: k
     if (obs_mode == OBS_RUN) then
        k = next_step(OBS_STEP_VEC, what)
-       call dev_vec(k, ZP*ZS)
+       call dev_vec(k, slot, ZP*ZS)
        Obs_dev_vec = .true.
     else
        k = new_step(OBS_STEP_VEC, what)
@@ -429,7 +430,7 @@ contains
     integer :: k
     if (obs_mode == OBS_RUN) then
        k = next_step(OBS_STEP_CORR, corr_name(knd))
-       call dev_corr(k, G, size(G, 1), size(G, 3), ZP*ZS)
+       call dev_corr(k, Obs%owner_slot, G, size(G, 1), size(G, 3), ZP*ZS)
        return
     endif
     k = new_step(OBS_STEP_CORR, corr_name(knd))
@@ -449,7 +450,7 @@ contains
     integer :: k
     if (obs_mode == OBS_RUN) then
        k = next_step(OBS_STEP_TCORR, corr_name(knd))
-       call dev_tcorr(k, NT, GT0, G0T, G00, GTT, size(GT0, 1), size(GT0, 3), ZP*ZS)
+       call dev_tcorr(k, Obs%owner_slot, NT, GT0, G0T, G00, GTT, size(GT0, 1), size(GT0, 3), ZP*ZS)
        return
     endif
     k = new_step(OBS_STEP_TCORR, corr_name(knd))
@@ -479,7 +480,7 @@ contains
     integer :: k, I, nb, e
     if (obs_mode == OBS_RUN) then
        k = next_step(OBS_STEP_DIMER, 'dimer')
-       call dev_corr(k, G, size(G, 1), size(G, 3), ZP*ZS)
+       call dev_corr(k, Obs%owner_slot, G, size(G, 1), size(G, 3), ZP*ZS)
        return
     endif
     k = new_step(OBS_STEP_DIMER, 'dimer')
@@ -515,7 +516,7 @@ contains
     if (knd == OBS_COTUN) nm = 'cotunneling tau'
     if (obs_mode == OBS_RUN) then
        k = next_step(OBS_STEP_TBOND, trim(nm))
-       call dev_tcorr(k, NT, GT0, G0T, G00, GTT, size(GT0, 1), size(GT0, 3), ZP*ZS)
+       call dev_tcorr(k, Obs%owner_slot, NT, GT0, G0T, G00, GTT, size(GT0, 1), size(GT0, 3), ZP*ZS)
        return
     endif
     k = new_step(OBS_STEP_TBOND, trim(nm))
@@ -588,7 +589,7 @@ contains
     if (obs_mode == OBS_RUN) then
        k = next_step(OBS_STEP_WCORR, trim(nm))
        call check_nw(k, size(w))
-       call dev_wcorr(k, ZP*ZS, w, size(w))
+       call dev_wcorr(k, Obs%owner_slot, ZP*ZS, w, size(w))
        return
     endif
     k = new_step(OBS_STEP_WCORR, trim(nm))
