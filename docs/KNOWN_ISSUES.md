@@ -213,7 +213,7 @@ fixed in a batch after each phase merge; **C** cosmetic or theoretical — fixed
 
 ## T344-2 — Conjugation lost in complex rotations (corrected in 0df2f10c)
 
-The compiler can drop `conjg` from a column product in the first rotation step. The ordinary transpose in
+The compiler can drop `conjg` from a column product in rotation step `N_Type=1` (first upward, second downward). The ordinary transpose in
 `ZSLGEMM` then uses the wrong phase. The input eigenvectors and exponential table have separate storage.
 Each call fills a distinct local matrix before the synchronous multiply. No aliasing, expired temporary or
 change to the Fortran formulas is needed to reproduce this error.

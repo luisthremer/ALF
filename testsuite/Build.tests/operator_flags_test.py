@@ -9,6 +9,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 FLAG = "-fno-tree-loop-vectorize"
 COMPILER = """#!/bin/sh
+echo "compiler wrapper starting"
 result=PASS
 for word in "$@"; do
     case "$word" in
@@ -16,7 +17,8 @@ for word in "$@"; do
         -fno-tree-loop-vectorize) [ "$PROBE" != WRONG ] || result=PASS ;;
     esac
 done
-while [ "$1" != -o ]; do shift; done
+while [ "$#" -gt 0 ] && [ "$1" != -o ]; do shift; done
+[ "$#" -ge 2 ] || exit 1
 printf '#!/bin/sh\\necho %s\\n' "$result" > "$2"
 chmod +x "$2"
 """
@@ -31,7 +33,11 @@ class OperatorFlags(unittest.TestCase):
                 path.chmod(0o755)
             env = dict(os.environ, PATH=work + os.pathsep + os.environ["PATH"], PROBE=result,
                        ALF_FLAGS_OPERATOR="stale", ALF_FLAGS_EXT="")
-            command = ('source ./configure.sh GNU "$1" NO-INTERACTIVE >&2 || exit 1\n'
+            command = ('source ./configure.sh GNU "$1" NO-INTERACTIVE >&2 || {\n'
+                       '  make test_compiler_set >&2 && exit 2\n'
+                       '  test -z "$ALF_FLAGS_OPERATOR" || exit 3\n'
+                       '  exit 1\n'
+                       '}\n'
                        'printf "%s\\n" "$ALF_FLAGS_OPERATOR" "$ALF_FLAGS_PROG" "$ALF_FLAGS_MODULES"')
             return subprocess.run(["bash", "-c", command, "probe", mode], cwd=ROOT, env=env,
                                   text=True, capture_output=True)
@@ -52,7 +58,7 @@ class OperatorFlags(unittest.TestCase):
     def test_failed_recheck_or_unknown_result_blocks_build(self):
         for result in ("FAIL", "unknown"):
             with self.subTest(result=result):
-                self.assertNotEqual(self.configure(result).returncode, 0)
+                self.assertEqual(self.configure(result).returncode, 1)
 
 
 if __name__ == "__main__":
