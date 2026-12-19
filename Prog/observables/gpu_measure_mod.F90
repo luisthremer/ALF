@@ -79,7 +79,7 @@ Use measure_mod, only: Measure_eq_host, Measure_tau_host
        &                       o_jc, ob_ti, ob_te, ob_tc, ob_tg, ob_vacc, ob_tx, ob_w, acc, acc0, tacc, tacc0, Asy, Bsy, &
        &                       Tmp, Gw, Ts, &
        &                       ft_P, ft_X, ft_Y, Sync_to_device, Sync_to_device_r, Sync_to_host
-  Use gpu_state_mod, only: gpu_active, g_dev_ok, td_symm_active, info_line
+  Use gpu_state_mod, only: gpu_active, td_symm_active, info_line
   Use debug_config_mod, only: Debug_is
   Use gpu_stab_mod, only: gpu_stab_on
   Use gpu_wrap_mod, only: gpu_symm_build, gpu_symm_copy
@@ -95,19 +95,18 @@ Use measure_mod, only: Measure_eq_host, Measure_tau_host
   Implicit none
   Private
   Public :: Obs_declare_settings, gpu_measure_setup, gpu_measure_flush, gpu_measure_finalize, gpu_measure_eq_dev, &
-       &    gpu_measure_tau_dev, gpu_measure_register_tau, gpu_measure_g_dev, gpu_measure_g00_same, Measure_eq_dev, Measure_tau_dev, gpu_ft_latt
+       &    gpu_measure_tau_dev, gpu_measure_register_tau, gpu_measure_g_dev, Measure_eq_dev, Measure_tau_dev, gpu_ft_latt
   Public :: k_corr                                   ! test hook (testsuite/GPU.tests/56-kernel-table)
   Public :: gpu_measure_plan_ok                      ! test hook (testsuite/GPU.tests/53-gpu-obs, mode plan)
 
   Logical, Save :: m_eq = .false., m_tau = .false.   ! the eq / tau plan runs on the device
   Logical, Save :: m_dev = .false., m_tdev = .false. ! device pools allocated
-  Logical, Save :: m_fault = .false., m_symm = .false., m_g00_same = .false.
+  Logical, Save :: m_fault = .false., m_symm = .false.
   Logical, Save :: symm_built = .false.
   Logical, Save :: m_msf = .false.                 ! gpu_meas_symm_fact: Symm of the measurement by the group kernels (gpu_symm_copy)
   Integer, Save :: m_N = 0, m_nb = 0, m_Nt = 0, m_neslot = 0, m_ntslot = 0, m_nd = 0, m_nfl = 0
   Integer, Allocatable, Save :: m_eslot(:), m_tslot(:)   ! pool slot of an observable (obs_refs) in acc / tacc, 0 none
   Real (Kind=Kind(0.d0)), Save :: m_ff = 1.d0              ! 1 + 1e-3 with ALF_GPU_FAULT=obs
-  Logical, Save :: m_gw = .false.                          ! the current equal-time G is Gw (Symm), else G_d
   Integer, Allocatable, Save :: ft_list(:,:), ft_listk(:,:)
   ! for the device coverage: observables that read G outside the helpers, helpers without a device form (found while recording)
   Character (len=200), Save :: m_reason = '', m_treason = ''
@@ -146,22 +145,16 @@ Contains
     gpu_measure_tau_dev = m_tau .and. gpu_stab_on
   End Function gpu_measure_tau_dev
 
-!> The device variant of time_displaced clears it when G00 changes (begin, stab); Measure_tau_dev sets it after each measurement (the symmetrised G00 is then reused)
-  Subroutine gpu_measure_g00_same(same)
-    Logical, intent(in) :: same
-    m_g00_same = same
-  End Subroutine gpu_measure_g00_same
-
 !> H->D of the flavours whose device copy G_d is stale (a host writer ran since the last device update); once, not per slice
-  Subroutine gpu_measure_g_dev(GR)
+  Subroutine gpu_measure_g_dev(mirror,GR)
+    Use device_memory_mod, only: G_mirror_t
+    Type(G_mirror_t), intent(inout) :: mirror
     Complex (Kind=Kind(0.d0)), intent(in) :: GR(:,:,:)
-    Integer :: nf
-    do nf = 1, size(GR,3)
-       if (.not. g_dev_ok(nf)) then
-          G_d(:,:,nf) = GR(:,:,nf)
-          call Sync_to_device('G, before the measurement', size(G_d,1)*size(G_d,2), G_d(1,1,nf))
-          g_dev_ok(nf) = .true.
-       endif
+    Integer :: nf,id
+    id=mirror%owner()
+    do nf=1,size(GR,3)
+       call mirror%to_device(id,nf,GR,'G, before the measurement')
+       call mirror%device_read(id,nf)
     enddo
   End Subroutine gpu_measure_g_dev
 
@@ -867,9 +860,11 @@ Contains
 !> @brief Slot entry, equal time. On G_d (and the plan on the device): Symm on the device, then ham%Obser in RUN mode;
 !> otherwise the host variant.
 !--------------------------------------------------------------------
-  Subroutine Measure_eq_dev(lanes, G, n, nfl, nw, phase, ntau, weight)
+  Subroutine Measure_eq_dev(measure, lanes, G, n, nfl, nw, phase, ntau, weight)
     Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
     Use field_state_mod, only: field_view_t, Fields_views_valid
+    Use slot_measure_mod, only: Measure_workspace
+    Type(Measure_workspace), intent(inout) :: measure
     Type(field_view_t), intent(in) :: lanes(:)
     Integer, intent(in) :: n, nfl, nw, ntau
     Complex (Kind=Kind(0.d0)), intent(inout) :: G(n, n, nfl, nw)
@@ -881,9 +876,10 @@ Contains
     on_dev = .false.
     if (allocated(G_d) .and. nw == 1) on_dev = same_addr(G, G_d)
     if (.not. (on_dev .and. gpu_measure_eq_dev())) then
-       call Measure_eq_host(lanes, G, n, nfl, nw, phase, ntau, weight)
+       call Measure_eq_host(measure, lanes, G, n, nfl, nw, phase, ntau, weight)
        return
     endif
+    call measure%reset(n,nfl,m_symm,.false.)
     if (.not. m_dev) call alloc_dev()
     if (m_symm) then                  ! measure on Symm(G), G_d stays as it is
        if (.not. allocated(Gw)) then
@@ -897,26 +893,27 @@ Contains
              call symm_apply(n, G_d(1,1,nf), Gw(1,1,nf), nf)
           endif
        enddo
-       m_gw = .true.
        call Obs_dev_run_begin(OBS_PLAN_EQ)
        if (reconstruction_needed) call ham%GR_reconstruction(lanes(1)%sigma, Gw)
        call ham%Obser(lanes(1)%sigma, Obs_scal, Obs_local, Obs_eq, Gw, phase(1), ntau, weight)
     else
-       m_gw = .false.
        call Obs_dev_run_begin(OBS_PLAN_EQ)
        if (reconstruction_needed) call ham%GR_reconstruction(lanes(1)%sigma, G_d)     ! flavours not computed, as the host variant does in G
        call ham%Obser(lanes(1)%sigma, Obs_scal, Obs_local, Obs_eq, G_d, phase(1), ntau, weight)
     endif
     call Obs_dev_run_end()
+    call measure%complete()
   End Subroutine Measure_eq_dev
 
 !--------------------------------------------------------------------
 !> @brief Slot entry, time displaced. On the tau-pass arrays GT0_d.. (and the tau plan on the device): Symm on the device
-!> (G00 reused while gpu_measure_g00_same), then ham%ObserT in RUN mode; otherwise the host variant.
+!> (G00 reused while measure%g00_same), then ham%ObserT in RUN mode; otherwise the host variant.
 !--------------------------------------------------------------------
-  Subroutine Measure_tau_dev(lanes, GT0, G0T, G00, GTT, n, nfl, nw, phase, nt, t, t0, weight, with_eq)
+  Subroutine Measure_tau_dev(measure, lanes, GT0, G0T, G00, GTT, n, nfl, nw, phase, nt, t, t0, weight, with_eq)
     Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
     Use field_state_mod, only: field_view_t, Fields_views_valid
+    Use slot_measure_mod, only: Measure_workspace
+    Type(Measure_workspace), intent(inout) :: measure
     Type(field_view_t), intent(in) :: lanes(:)
     Integer, intent(in) :: n, nfl, nw, nt, t, t0
     Logical, intent(in) :: with_eq
@@ -930,12 +927,13 @@ Contains
     on_dev = .false.
     if (allocated(GT0_d) .and. nw == 1 .and. .not. with_eq) on_dev = same_addr(GT0, GT0_d)
     if (.not. (on_dev .and. gpu_measure_tau_dev())) then
-       call Measure_tau_host(lanes, GT0, G0T, G00, GTT, n, nfl, nw, phase, nt, t, t0, weight, with_eq)
+       call Measure_tau_host(measure, lanes, GT0, G0T, G00, GTT, n, nfl, nw, phase, nt, t, t0, weight, with_eq)
        return
     endif
+    call measure%reset(n,nfl,m_symm,.true.)
     if (.not. m_tdev) call alloc_tdev()
     if (m_symm) then
-       reuse = m_g00_same
+       reuse = measure%g00_same
        if (.not. allocated(Ts)) then
           allocate(Ts(n,n,nfl,4))
           call Dev_map_obs_ts()
@@ -971,7 +969,8 @@ Contains
        call ham%ObserT(lanes(1)%sigma, Obs_tau, nt, GT0(:,:,:,1), G0T(:,:,:,1), G00(:,:,:,1), GTT(:,:,:,1), phase(1), weight)
     endif
     call Obs_dev_run_end()
-    m_g00_same = .true.                          ! G00 changes only in the tau variant's begin and stab (they clear the flag)
+    measure%g00_same = m_symm  ! TAU_M invalidates the cache before begin and each stabilisation
+    call measure%complete()
   End Subroutine Measure_tau_dev
 
 !> out = Symm(inn) = A inn B (A, B built once from the hopping elements); inn and out must be different arrays
@@ -1069,7 +1068,7 @@ Contains
     Integer, intent(in) :: k
     Complex (Kind=Kind(0.d0)), intent(out) :: Z
     Complex (Kind=Kind(0.d0)) :: s
-    if (m_gw) then
+    if (m_symm) then
        call k_terms(obs_steps(k)%t0, obs_steps(k)%t1, m_nd, m_nfl, Gw, s)
     else
        call k_terms(obs_steps(k)%t0, obs_steps(k)%t1, m_nd, m_nfl, G_d, s)
@@ -1084,7 +1083,7 @@ Contains
     Real (Kind=Kind(0.d0)) :: wr, wi
     if (obs_steps(k)%g1 < obs_steps(k)%g0) return
     wr = real(ZW)*m_ff; wi = aimag(ZW)*m_ff
-    if (m_gw) then
+    if (m_symm) then
        call k_targets(obs_steps(k)%g0, obs_steps(k)%g1, obs_steps(k)%t1, wr, wi, m_nd, m_nfl, Gw)
     else
        call k_targets(obs_steps(k)%g0, obs_steps(k)%g1, obs_steps(k)%t1, wr, wi, m_nd, m_nfl, G_d)
@@ -1954,7 +1953,7 @@ Contains
     Complex (Kind=Kind(0.d0)), intent(out) :: Z
     Complex (Kind=Kind(0.d0)) :: s
     call put_weights(w, nw)
-    if (m_gw) then
+    if (m_symm) then
        call k_wsum(obs_steps(k)%n, obs_steps(k)%nsun, m_nd, m_nfl, Gw, s)
     else
        call k_wsum(obs_steps(k)%n, obs_steps(k)%nsun, m_nd, m_nfl, G_d, s)
@@ -1986,7 +1985,7 @@ Contains
     wr = real(ZW)*m_ff; wi = aimag(ZW)*m_ff
     call put_weights(w, nw)
     associate (s => obs_steps(k))
-      if (m_gw) then
+      if (m_symm) then
          call k_wcorr(m_eslot(s%ref(1)), s%sub, s%n, s%nsun, wr, wi, m_nd, m_nfl, Gw)
       else
          call k_wcorr(m_eslot(s%ref(1)), s%sub, s%n, s%nsun, wr, wi, m_nd, m_nfl, G_d)

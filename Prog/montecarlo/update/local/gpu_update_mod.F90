@@ -49,7 +49,7 @@
 !>   Local_accept the update of G_d (rank 1 fast path; rank r > 1 or N > 1 in Upgrade2's grouping, rk_xtri), the field value
 !>                on host and device (nsigma_d, Sync_to_device); explicit_g (global tau moves, PlaceGR, MALA vertices) flushes
 !>                the pending low-rank state and does the standard update.
-!>   Local_flush  LOCAL_SLICE_ENTER makes G_d current and registers the host GR as its mirror; the slice end flushes the
+!>   Local_flush  LOCAL_SLICE_ENTER validates a device operand supplied by walker_sync. The slice end flushes the
 !>                delayed / submatrix state; LOCAL_G_SAVE / _RESTORE keep and put back G_d for Wrapgr_Random_update.
 !>   Local_pass   the device vertex blocks (gpu_vxblock_mod) do a whole slice with their own proposals and decisions.
 !>
@@ -75,7 +75,9 @@ Module gpu_update_mod
   Use device_memory_mod, only: Dev_map_gstore, Dev_map_rank, Dev_unmap_gstore, Dev_unmap_rank, g_d, nsigma_d, scr_vec, v_exp, &
        &                       v_meta, v_type, v_nmax, rk_g, rk_w, rk_c, rk_t, rk_p, G_st_d, Sync_to_device, Sync_to_host, &
        &                       Sync_to_device_i
-  Use gpu_state_mod, only: g_dev_ok, g_host_ok, gpu_active, gpu_is_g_d, gpu_set_mirror, info_line, upd_cnt, v_nd
+  Use device_memory_mod, only: G_mirror_t
+  Use gpu_lowrank_mod, only: gpu_lr_pending
+  Use gpu_state_mod, only: gpu_active, gpu_is_g_d, info_line, upd_cnt, v_nd
   Use debug_config_mod, only: Debug_is
   Use MyMats, only: Det
   Use gpu_wrap_mod, only: gpu_Vop_wrap
@@ -95,7 +97,7 @@ Module gpu_update_mod
   Implicit none
 
   Private
-  Public :: gpu_upd_enabled, gpu_upd_coverage, gpu_set_host_sweep, gpu_g_host, gpu_g_host_wrote, gpu_upd_finalize, Gpu_local_declare_settings
+  Public :: gpu_g_wrap, gpu_upd_enabled, gpu_upd_coverage, gpu_g_host, gpu_g_host_wrote, gpu_upd_finalize, Gpu_local_declare_settings
 
   Logical, Save :: checked = .false., enabled = .false.
   Logical, Save :: fault_upd = .false., fault_nsig = .false.     ! negative controls ALF_GPU_FAULT=upd|nsig (debug runs only)
@@ -114,9 +116,7 @@ Module gpu_update_mod
   ! P2.6 global: .true. while G is moved by gpu_placegr or a global tau move runs: the wraps and the update take the standard
   ! device path (delayed / submatrix state flushed first, as the CPU calls Lowrank_flush before the global tau moves)
   Logical, Save :: glob_std = .false.
-  ! host sweep (gpu_host_sweep in gpu_tau_mod: sequential and global tau MALA): the sweep runs the host WRAPGRUP/DO
-  Logical, Save :: host_sweep = .false.
-  ! P2.6 global: device copy GR_st of Wrapgr_Random_update (moves with Flip_length > 1), allocated at the first such move
+
 
 Contains
 
@@ -139,7 +139,7 @@ Contains
        endif
        checked = .true.
     endif
-    gpu_upd_enabled = enabled .and. .not. host_sweep
+    gpu_upd_enabled = enabled
   end function gpu_upd_enabled
 
 !> Registers the device coverage of the local update (accel_coverage_mod): its form, vertex blocks (the whole vertex update,
@@ -162,68 +162,49 @@ Contains
     endif
   end subroutine gpu_upd_coverage
 
-!> switches the device update path off (.true.) or on again (.false.) for the host sweeps of gpu_host_sweep
-  Subroutine gpu_set_host_sweep(flag)
-    Implicit none
-    Logical, intent(in) :: flag
-    host_sweep = flag
-  end subroutine gpu_set_host_sweep
-
 !====================================================================
 !  Interim copies of G (host GR <-> G_d)
 !====================================================================
-  !> G is device-authoritative during the sweep.  g_in copies the host GR to G_d only for a flavour whose device
-  !> copy is not current (start of the run, after a host write); g_out leaves G_d current and marks the host GR stale.  A host reader
-  !> calls gpu_g_host(GR) first; code that writes the host GR calls gpu_g_host_wrote().
-  Subroutine g_in(GR)
-    Implicit none
-    Complex (Kind=Kind(0.d0)), intent(in) :: GR(:,:,:)
-    Integer :: nf_eff, nf
-    do nf_eff = 1, N_FL_eff
-       nf = Calc_Fl_map(nf_eff)
-       if (g_dev_ok(nf)) cycle
-       G_d(:,:,nf) = GR(:,:,nf)
-       call Sync_to_device('G, before the device update', size(G_d,1)*size(G_d,2), G_d(1,1,nf))
-       g_dev_ok(nf) = .true.
-       upd_cnt(7) = upd_cnt(7) + 1
-       upd_cnt(9) = upd_cnt(9) + 16_int64*Ndim*Ndim
+  !> @brief Upload only stale computed flavours before a device wrap.
+  !> @details The next slot call receives G_d directly. Until the sweep has
+  !> flushed its updates, no host reader may use or replace this walker.
+  Subroutine gpu_g_wrap(mirror,GR)
+    Type(G_mirror_t), intent(inout) :: mirror
+    Complex(Kind=Kind(0.d0)), intent(in) :: GR(:,:,:)
+    Integer :: nf_eff,nf,id
+    Logical :: copied
+    id=mirror%owner()
+    do nf_eff=1,N_FL_eff
+       nf=Calc_Fl_map(nf_eff)
+       call mirror%to_device(id,nf,GR,'G, before the device update',copied)
+       if (copied) then
+          upd_cnt(7)=upd_cnt(7)+1
+          upd_cnt(9)=upd_cnt(9)+16_int64*Ndim*Ndim
+       endif
+       call mirror%device_wrote(id,nf)
     enddo
-  end subroutine g_in
+  End Subroutine gpu_g_wrap
 
-  Subroutine g_out(GR)
-    Implicit none
-    Complex (Kind=Kind(0.d0)), intent(inout) :: GR(:,:,:)
-    Integer :: nf_eff, nf
-    do nf_eff = 1, N_FL_eff
-       nf = Calc_Fl_map(nf_eff)
-       g_host_ok(nf) = .false.
+  !> @brief Fetch stale computed flavours after the real end-of-slice flush.
+  Subroutine gpu_g_host(mirror,GR)
+    Type(G_mirror_t), intent(inout) :: mirror
+    Complex(Kind=Kind(0.d0)), intent(inout) :: GR(:,:,:)
+    Integer :: id,copies
+    id=mirror%owner()
+    call mirror%fetch(id,gpu_lr_pending(),Calc_Fl_map,GR,'G, after the device update',copies)
+    upd_cnt(8)=upd_cnt(8)+copies
+    upd_cnt(9)=upd_cnt(9)+16_int64*Ndim*Ndim*copies
+  End Subroutine gpu_g_host
+
+  !> @brief Host code replaced all flavours after a host handoff.
+  Subroutine gpu_g_host_wrote(mirror)
+    Type(G_mirror_t), intent(inout) :: mirror
+    Integer :: nf,id
+    id=mirror%owner()
+    do nf=1,N_FL
+       call mirror%host_wrote(id,nf)
     enddo
-  end subroutine g_out
-
-  !> D->H of G for every flavour whose host copy is stale (before a host reader of GR)
-  Subroutine gpu_g_host(GR)
-    Implicit none
-    Complex (Kind=Kind(0.d0)), intent(inout) :: GR(:,:,:)
-    Integer :: nf_eff, nf
-    if (.not. allocated(g_host_ok)) return
-    do nf_eff = 1, N_FL_eff
-       nf = Calc_Fl_map(nf_eff)
-       if (g_host_ok(nf)) cycle
-       call Sync_to_host('G, after the device update', size(G_d,1)*size(G_d,2), G_d(1,1,nf))
-       GR(:,:,nf) = G_d(:,:,nf)
-       g_host_ok(nf) = .true.
-       upd_cnt(8) = upd_cnt(8) + 1
-       upd_cnt(9) = upd_cnt(9) + 16_int64*Ndim*Ndim
-    enddo
-  end subroutine gpu_g_host
-
-  !> The host GR was written (host-only code): the device copy is stale
-  Subroutine gpu_g_host_wrote()
-    Implicit none
-    if (.not. allocated(g_dev_ok)) return
-    g_dev_ok = .false.
-    g_host_ok = .true.
-  end subroutine gpu_g_host_wrote
+  End Subroutine gpu_g_host_wrote
 
 !====================================================================
 !  Device kernels
@@ -828,8 +809,8 @@ Contains
     flog(1,nflog) = n_op; flog(2,nflog) = nt
   end Subroutine log_field
 
-!> Operation flush. Device: LOCAL_SLICE_ENTER makes G_d current (g_in), registers the host GR as its mirror and marks the host
-!> copy stale; the slice end flushes the delayed / submatrix state; LOCAL_G_SAVE / _RESTORE keep and put back G_d (device
+!> Operation flush. LOCAL_SLICE_ENTER receives the G_d selected by walker_sync. The slice end flushes the delayed
+!> or submatrix state. LOCAL_G_SAVE / _RESTORE keep and put back G_d (device
 !> to device), the restore also re-sends the fields flipped since the save.
   Subroutine Gpu_local_flush(lanes, G, n, nfl, nw, point)
     Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
@@ -841,11 +822,9 @@ Contains
     Integer :: i
     If (.not. Fields_views_valid(lanes, nw)) Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
     if (point == LOCAL_SLICE_ENTER) then
-       if (gpu_upd_enabled()) then
+       if (gpu_is_g_d(G)) then
           upd_cnt(10) = upd_cnt(10) + 1
-          call g_in(G(:,:,:,1))
-          call gpu_set_mirror(G)
-          call g_out(G(:,:,:,1))      ! the device copy is the current one from here on
+          if (.not.gpu_upd_enabled() .or. nw/=1) Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
           nflog = 0; gsave_on = .false.
        endif
        return

@@ -37,7 +37,7 @@ Program Test_walker_fields
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
   Use iso_fortran_env, only: error_unit
   Use Hamiltonian_main, only: Set_Group_Comm, Alloc_Ham, ham, Validate_Ham_Variables, Setup_flavor_map, &
-       &                      Op_V, Ndim, N_FL, Ltrot, Obs_scal
+       &                      Op_V, Ndim, N_FL, Ltrot, Obs_scal, Symm
   Use Fields_mod, only: Fields_init
   Use Hop_mod, only: Hop_mod_init
   Use qmc_walker_mod, only: qmc_walker_t
@@ -70,6 +70,7 @@ Program Test_walker_fields
   Allocate(G(Ndim,Ndim,N_FL,1))
   Call Fields_define_layout(Op_V(:,1)%type, Op_V(:,1)%flip_protocol)
   Do i = 1, 2
+     Call pair(i)%measure%alloc(Ndim,N_FL,Symm,.false.)
      Call pair(i)%sigma%make(size(Op_V,1), Ltrot, shared=.true.)
      pair(i)%sigma%f = cmplx(1.d0,mean_x(i),dp)
   Enddo
@@ -79,7 +80,7 @@ Program Test_walker_fields
      If (mode == 'crossed' .and. k == 3) j = 3-i
      G = (0.d0,0.d0)
      Call ham%Init_obs(0)
-     Call Measure_eq([field_view_t(pair(j)%sigma)], G, Ndim, N_FL, 1, [(1.d0,0.d0)], 1, 1.d0)
+     Call Measure_eq(pair(j)%measure, [field_view_t(pair(j)%sigma)], G, Ndim, N_FL, 1, [(1.d0,0.d0)], 1, 1.d0)
      If (Obs_scal(3)%N /= 1) then
         Write(error_unit,*) 'wrong count'
         Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
@@ -88,6 +89,9 @@ Program Test_walker_fields
         Write(error_unit,'(A,I0)') 'wrong field at measurement ', k
         Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
      Endif
+  Enddo
+  Do i=1,2
+     Call pair(i)%measure%dealloc()
   Enddo
   Call comm_finalize()
   Write(*,*) 'PASS: reversed walker fields'

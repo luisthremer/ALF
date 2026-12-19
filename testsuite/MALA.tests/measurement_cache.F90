@@ -107,16 +107,22 @@ program test_measurement_cache
   use Random_wrap
   use UDV_State_mod
   use Tau_m_mod
-  use cgr1_mod, only: CGR_work_alloc
+  use cgr1_mod, only: CGR_workspace
+  use slot_measure_mod, only: Measure_workspace
+  use device_memory_mod, only: Device_workspace
   use accelerate_mod, only: Propagate_slice_pick, Measure_pick
   use measure_mod, only: Measure_declare_settings
   use slot_forces_mod, only: Forces_pick
-  use time_displaced_mod, only: Tau_step_pick
+  use time_displaced_mod, only: Tau_step_pick, Tau_workspace
   implicit none
   Type(Fields), target :: trial
+  Type(Tau_workspace) :: tw
+  Type(CGR_workspace) :: solver
+  Type(Measure_workspace) :: measure
+  Type(Device_workspace) :: device
   type(Langevin_HMC_type) :: cached, fresh
   class(UDV_State), allocatable :: left(:), right(:), storage(:,:)
-  complex(dp), allocatable :: gr(:,:,:), gr_tilde(:,:,:), work(:,:)
+  complex(dp), allocatable :: gr(:,:,:), work(:,:)
   complex(dp) :: phase, cached_phase, before(1,2), after(1,2)
   integer, allocatable :: stab(:), seed_before(:), seed_after(:), seed_fresh(:)
   integer :: i, scheme, k, accepted, rejected, count_before
@@ -149,9 +155,10 @@ program test_measurement_cache
   call Tau_m_declare_settings()        ! the host variant of the slot time_displaced
   call Tau_step_pick('host')
   call Control_init(Group_Comm)
-  call CGR_work_alloc(Ndim)   ! CGR work arrays (normally allocated by Walker_alloc)
-  call Tau_m_work_alloc        ! Tau_m work arrays (normally allocated by Walker_alloc)
-  allocate(left(1),right(1),storage(2,1),stab(0:2),gr(1,1,1),gr_tilde(1,1,1),work(1,1))
+  call measure%alloc(Ndim,1,.false.,.true.)
+  call solver%alloc(Ndim)   ! CGR work arrays (normally allocated by Walker_alloc)
+  call tw%alloc(Ndim,1,1)        ! Tau_m work arrays (normally allocated by Walker_alloc)
+  allocate(left(1),right(1),storage(2,1),stab(0:2),gr(1,1,1),work(1,1))
   stab=[0,1,2]
   call left(1)%init(Ndim,'l')
   call right(1)%init(Ndim,'r')
@@ -178,7 +185,7 @@ program test_measurement_cache
       call Ranget(seed_before)
       measurements_allowed=.false.
       count_before=measurements
-      call cached%update([field_view_t(trial)], phase,gr,gr_tilde,work,right,left,stab,storage,1,Ltrot,1)
+      call cached%update([field_view_t(trial)], phase,gr,solver,device,measure,work,right,left,stab,storage,1,Ltrot,1)
       call require(measurements==count_before, 'update must not measure')
       after=trial%f; cached_phase=phase
       call Ranget(seed_after)
@@ -194,7 +201,7 @@ program test_measurement_cache
       call Ranset(seed_before)
       call reset_storage()
       call fresh%set_L_Forces(.false.)
-      call fresh%update([field_view_t(trial)], phase,gr,gr_tilde,work,right,left,stab,storage,1,Ltrot,1)
+      call fresh%update([field_view_t(trial)], phase,gr,solver,device,measure,work,right,left,stab,storage,1,Ltrot,1)
       call require(maxval(abs(trial%f-after)) < 1.d-10, 'cached and fresh proposals differ')
       call require(abs(phase-cached_phase) < 1.d-10, 'cached and fresh phases differ')
       call Ranget(seed_fresh)
@@ -204,11 +211,11 @@ program test_measurement_cache
       ! test untouched, so a measurement pass cannot hide rejection-cache bugs.
       retained=after
       measurements_allowed=.true.
-      call fresh%calc_Forces([field_view_t(trial)], phase,gr,gr_tilde,work,right,left,stab,storage,1,Ltrot,.true.)
+      call fresh%calc_Forces([field_view_t(trial)], phase,gr,solver,device,measure,work,right,left,stab,storage,1,Ltrot,.true.)
       call require(measurements-count_before==Ltrot, 'must measure after rejection as well as acceptance')
       call reset_storage()
       count_before=tau_measurements
-      call Tau_m([field_view_t(trial)], storage,gr,phase,2,1,stab,1,Ltrot)
+      call Tau_m(tw, device, measure, [field_view_t(trial)], storage,gr,phase,2,1,stab,1,Ltrot)
       call require(tau_measurements-count_before==Ltrot+1, 'missing time-displaced observations')
       measurements_allowed=.false.
       call cached%set_L_Forces(scheme==1)
@@ -218,9 +225,12 @@ program test_measurement_cache
     call cached%clean()
     call fresh%clean()
   enddo
+  call measure%dealloc()
+  call solver%dealloc()
+  call tw%dealloc()
   write(*,*) 'Measurement boundary and MALA cache checks passed'
 contains
   subroutine reset_storage()
-    call Langevin_HMC_Reset_storage(trial, phase,gr,right,left,stab,storage)
+    call Langevin_HMC_Reset_storage(solver, device, trial, phase,gr,right,left,stab,storage)
   end subroutine
 end program

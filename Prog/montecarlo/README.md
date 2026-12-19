@@ -7,6 +7,6 @@ The Monte Carlo run. Sub-folders hold one step each; this folder holds what they
 - `qmc_hooks_mod.F90`: One-line `Device_*` wrappers for the calls main.F90 used to guard with `#if` (no `#if` left here).
 - `device_path_mod.F90`: Program variant device path (`ALF_GPU`, ADR 0007): offers the device variants of the slots, sets up and releases the device state, swaps walkers, flushes device observables; does nothing without a device path.
 - `tempering/`: The tempering exchange step and the other TEMPERING / PARALLEL_PARAMS code of the Monte Carlo part (see its README).
-- `qmc_walker_mod.F90`: State of one walker (identity, fields, Green function, UDV stacks, phase), its storage layout (Nwrap, changeable between sweeps), and the walker groups (`walker_group_size`, serial RNG switching).
+- `qmc_walker_mod.F90`: State and workspaces of one walker, its UDV layout, and group gather and scatter with call-scoped views and serial RNG switching.
 - `control_mod.F90`: Run statistics (acceptance, precision of G, phase checks) used by sweep, updates, stabilisation, time-displaced and global moves; hence at this level.
 - `gpu_state_mod.F90`: Device-resident copy of the data of a run (device mirror of the model and walkers, the device path on/off decision). The device arrays are declared, mapped and copied by `Libraries/accelerate/device_memory_mod.F90` (ticket #21).

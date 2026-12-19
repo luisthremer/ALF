@@ -20,16 +20,16 @@
 !>
 !> @details
 !> Four operations, chosen together (acceleration key time_displaced):
-!>  * Tau_step_begin(GR, GT0, G0T, G00, GTT): G00 = GT0 = GTT = G, G0T = -(1 - G) of every computed flavour, fresh right
+!>  * Tau_step_begin(work, device, GR, GT0, G0T, G00, GTT): G00 = GT0 = GTT = G, G0T = -(1 - G) of every computed flavour, fresh right
 !>    propagation; the four pointers are set to the variant's arrays (TAU_M hands them to the slot measure, whose device
 !>    variant recognises device arrays by their address).
-!>  * Tau_step_slice(nt1, gtt): GT0 = B(nt1) GT0, G0T = G0T B(nt1)^-1 and, if gtt, GTT = B(nt1) GTT B(nt1)^-1
+!>  * Tau_step_slice(work, nt1, gtt): GT0 = B(nt1) GT0, G0T = G0T B(nt1)^-1 and, if gtt, GTT = B(nt1) GTT B(nt1)^-1
 !>    (Langevin/HMC propagate GTT with the forces instead).
-!>  * Tau_step_stab(GR, udvst, nst, ntst, nt1, chk): stabilisation point: right propagation from ntst to nt1, CGR2_2 with
+!>  * Tau_step_stab(work, GR, udvst, nst, ntst, nt1, chk): stabilisation point: right propagation from ntst to nt1, CGR2_2 with
 !>    the stored left state udvst(nst, :), and chk(k, nf) = (max, mean) of |old - new| for the pairs k = (GR, G00), (GTT),
 !>    (GT0), (G0T) as Control_Precision_tau compares them (GR = the G that begin received). TAU_M books chk
 !>    (Control_Precision_tau_vals).
-!>  * Tau_step_end(): releases what begin set up.
+!>  * Tau_step_end(work): releases what begin set up.
 !> Host variant: tau_m_mod (host). Device variant: gpu_tau_mod (openmp_offload, GPU builds), on device arrays.
 !> The slot sits in Prog (not Libraries/accelerate/slots): its arguments are UDV_State objects.
 !--------------------------------------------------------------------
@@ -44,32 +44,66 @@ module time_displaced_mod
   public :: Tau_step_add, Tau_step_declare, Tau_step_pick, Tau_step_on_device
   public :: Tau_step_begin, Tau_step_slice, Tau_step_stab, Tau_step_end
 
+  Integer, parameter :: unallocated_work=0, idle=1, active=2
+
+  !> @brief Exclusive storage for one time-displaced pass.
+  !> @details Both schemes use four matrices and a private right propagation.
+  !> Only the selected scheme allocates its other temporaries. The device
+  !> variant still uses the mapped arrays of device_memory_mod.
+  Type, public :: Tau_workspace
+     Integer, private :: state = unallocated_work
+     Class(UDV_State), allocatable :: right(:)
+     Complex(Kind=Kind(0.d0)), allocatable :: GT0(:,:,:), G0T(:,:,:), G00(:,:,:), GTT(:,:,:)
+     Complex(Kind=Kind(0.d0)), allocatable :: temp(:,:), hlp5(:,:), hlp6(:,:), GRUP(:,:,:), GRUPB(:,:,:)
+   contains
+     procedure :: alloc => tau_alloc
+     procedure :: reset => tau_reset
+     procedure :: require_active => tau_require
+     procedure :: complete => tau_complete
+     procedure :: dealloc => tau_dealloc
+  End type Tau_workspace
+
   !> Precision numbers of one pair at a stabilisation point (Control_Precision_tau_vals).
   type :: tau_check_t
      Real (Kind=Kind(0.d0)) :: xmax = 0.d0, xmean = 0.d0
   end type tau_check_t
 
   abstract interface
-     subroutine tau_begin_if(GR, GT0, G0T, G00, GTT)
+     subroutine tau_begin_if(work, device, GR, GT0, G0T, G00, GTT)
+       Use device_memory_mod, only: Device_workspace
+       import :: Tau_workspace
+       Type(Device_workspace), intent(inout) :: device
+       Type(Tau_workspace), target, intent(inout) :: work
        Complex (Kind=Kind(0.d0)), intent(in) :: GR(:,:,:)
        Complex (Kind=Kind(0.d0)), pointer, contiguous, intent(out) :: GT0(:,:,:), G0T(:,:,:), G00(:,:,:), GTT(:,:,:)
      end subroutine tau_begin_if
-     subroutine tau_slice_if(nsigma, nt1, gtt)
+     subroutine tau_slice_if(work, device, nsigma, nt1, gtt)
+       Use device_memory_mod, only: Device_workspace
        Use Fields_mod, only: Fields
+       import :: Tau_workspace
+       Type(Device_workspace), intent(inout) :: device
+       Type(Tau_workspace), target, intent(inout) :: work
        Type(Fields), intent(in) :: nsigma
        Integer, intent(in) :: nt1
        Logical, intent(in) :: gtt
      end subroutine tau_slice_if
-     subroutine tau_stab_if(nsigma, GR, udvst, nst, ntst, nt1, chk)
+     subroutine tau_stab_if(work, device, nsigma, GR, udvst, nst, ntst, nt1, chk)
+       Use device_memory_mod, only: Device_workspace
        Use Fields_mod, only: Fields
-       import :: UDV_State, tau_check_t
+       import :: Tau_workspace, UDV_State, tau_check_t
+       Type(Device_workspace), intent(inout) :: device
+       Type(Tau_workspace), target, intent(inout) :: work
        Type(Fields), intent(in) :: nsigma
        Complex (Kind=Kind(0.d0)), intent(in) :: GR(:,:,:)
        Class (UDV_State), intent(in) :: udvst(:,:)
        Integer, intent(in) :: nst, ntst, nt1
        Type (tau_check_t), intent(out) :: chk(:,:)
      end subroutine tau_stab_if
-     subroutine tau_end_if()
+     subroutine tau_end_if(work, device)
+       Use device_memory_mod, only: Device_workspace
+       import :: Tau_workspace
+       Type(Device_workspace), intent(inout) :: device
+       Type(Tau_workspace), target, intent(inout) :: work
      end subroutine tau_end_if
   end interface
 
@@ -88,6 +122,96 @@ module time_displaced_mod
   type(proc_t), save :: procs(ACCEL_MAX_VARIANTS)
 
 contains
+
+  Subroutine tau_error(why)
+    Use iso_fortran_env, only: error_unit
+    Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
+    Character(*), intent(in) :: why
+    Write(error_unit,'(2A)') 'Tau workspace: ',trim(why)
+    Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+  End Subroutine tau_error
+
+  Subroutine transition(ctx,expected,next,why)
+    Class(Tau_workspace), intent(inout) :: ctx
+    Integer, intent(in) :: expected,next
+    Character(*), intent(in) :: why
+    Integer :: previous
+    !$omp atomic capture seq_cst
+    previous=ctx%state
+    ctx%state=next
+    !$omp end atomic
+    If (previous/=expected) Call tau_error(why)
+  End Subroutine transition
+
+  !> @brief Allocate outside the sweep. Pass the trial states for a projector.
+  !> @details N_part may differ between effective flavours.
+  Subroutine tau_alloc(ctx,n,nfl,nfe,trial)
+    Use iso_fortran_env, only: int64
+    Class(Tau_workspace), intent(inout) :: ctx
+    Integer, intent(in) :: n,nfl,nfe
+    Class(UDV_State), optional, intent(in) :: trial(:)
+    Integer :: f,stat
+    Character(256) :: msg
+    Call transition(ctx,unallocated_work,active,'already allocated')
+    If (min(n,nfl,nfe)<1 .or. nfe>nfl) Call tau_error('invalid dimensions')
+    If (int(n,int64)>huge(0_int64)/n/nfl/16) Call tau_error('matrix extent overflow')
+    Allocate(ctx%GT0(n,n,nfl),ctx%G0T(n,n,nfl),ctx%G00(n,n,nfl),ctx%GTT(n,n,nfl), &
+         & ctx%temp(n,n),ctx%right(nfe),stat=stat,errmsg=msg)
+    If (stat/=0) Call tau_error(msg)
+    If (present(trial)) then
+       If (size(trial)/=nfe) Call tau_error('trial state count')
+       Allocate(ctx%GRUP(n,n,nfl),ctx%GRUPB(n,n,nfl),stat=stat,errmsg=msg)
+    Else
+       Allocate(ctx%hlp5(n,n),ctx%hlp6(n,n),stat=stat,errmsg=msg)
+    Endif
+    If (stat/=0) Call tau_error(msg)
+    Do f=1,nfe
+       If (present(trial)) then
+          Call ctx%right(f)%alloc(n,trial(f)%N_part)
+       Else
+          Call ctx%right(f)%alloc(n)
+       Endif
+    Enddo
+    Call ctx%complete()
+  End Subroutine tau_alloc
+
+  !> @brief Acquire the workspace before writing any pass operand.
+  !> @details The first writers reset the right propagation and computed G flavours.
+  Subroutine tau_reset(ctx,n,nfl,nfe,projector)
+    Class(Tau_workspace), intent(inout) :: ctx
+    Integer, intent(in) :: n,nfl,nfe
+    Logical, intent(in) :: projector
+    Call transition(ctx,idle,active,'reuse before completion or missing allocation')
+    If (any(shape(ctx%GT0)/=[n,n,nfl]) .or. size(ctx%right)/=nfe) Call tau_error('wrong dimensions')
+    If (allocated(ctx%GRUP) .neqv. projector) Call tau_error('wrong scheme')
+  End Subroutine tau_reset
+
+  !> @brief Reject a stale slice or stabilisation call.
+  !> @details The caller retains the exclusive reservation through all slices.
+  Subroutine tau_require(ctx)
+    Class(Tau_workspace), intent(in) :: ctx
+    If (ctx%state/=active) Call tau_error('inactive pass')
+  End Subroutine tau_require
+
+  !> @brief Invalidate the pass after its last reader.
+  !> @details The device variant waits for its backend before this call.
+  Subroutine tau_complete(ctx)
+    Class(Tau_workspace), intent(inout) :: ctx
+    Call transition(ctx,active,idle,'completion outside a pass')
+  End Subroutine tau_complete
+
+  !> @brief Release the storage only after completion.
+  !> @details Disabled time-displaced measurements need no teardown.
+  Subroutine tau_dealloc(ctx)
+    Class(Tau_workspace), intent(inout) :: ctx
+    If (ctx%state==unallocated_work) Return
+    Call transition(ctx,idle,active,'release before completion')
+    Deallocate(ctx%GT0,ctx%G0T,ctx%G00,ctx%GTT,ctx%temp,ctx%right)
+    If (allocated(ctx%GRUP)) Deallocate(ctx%GRUP,ctx%GRUPB)
+    If (allocated(ctx%hlp5)) Deallocate(ctx%hlp5,ctx%hlp6)
+    Call transition(ctx,active,unallocated_work,'release without reservation')
+  End Subroutine tau_dealloc
+
 
   !> @brief Offers variant \p name (its four operations) to the slot.
   subroutine Tau_step_add(name, begin, slice, stab, end, status, on_device)

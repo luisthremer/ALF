@@ -115,10 +115,10 @@ Program Test_slot_forces
 
   ! forces pass: device variant on w, host variant on wh
   Call Forces_pick('openmp_offload')
-  Call check(Forces_on_device_now(), 'device variant: data on the device')
+  Call check(Forces_on_device_now(w%device), 'device variant: data on the device')
   Call pass(w, Fd)
   Call Forces_pick('host')
-  Call check(.not. Forces_on_device_now(), 'host variant: data on the host')
+  Call check(.not. Forces_on_device_now(w%device), 'host variant: data on the host')
   Call pass(wh, Fh)
   Call close_enough(reshape(Fd, [size(Fd)]), reshape(Fh, [size(Fh)]), 'forces')
   Call close_phase(w%Phase, wh%Phase, 'phase after the forces pass')
@@ -131,11 +131,11 @@ Program Test_slot_forces
      Enddo
   Enddo
   Call Forces_pick('openmp_offload')
-  Call Forces_reset(w%sigma, w%Phase, w%GR, w%udvr, w%udvl, w%Stab_nt, w%udvst)
-  Call gpu_g_host(w%GR)
+  Call Forces_reset(w%cgr, w%device, w%sigma, w%Phase, w%GR, w%udvr, w%udvl, w%Stab_nt, w%udvst)
+  Call gpu_g_host(w%device%g,w%GR)
   Call Forces_pick('host')
   wh%sigma = w%sigma
-  Call Forces_reset(wh%sigma, wh%Phase, wh%GR, wh%udvr, wh%udvl, wh%Stab_nt, wh%udvst)
+  Call Forces_reset(wh%cgr, wh%device, wh%sigma, wh%Phase, wh%GR, wh%udvr, wh%udvl, wh%Stab_nt, wh%udvst)
   Call close_enough(reshape(w%GR, [size(w%GR)]), reshape(wh%GR, [size(wh%GR)]), 'G after the reset')
   Call close_phase(w%Phase, wh%Phase, 'phase after the reset')
 
@@ -161,7 +161,7 @@ Program Test_slot_forces
   Call Walker_to_host(w)
   Call close_enough(reshape(w%GR, [size(w%GR)]), reshape(wh%GR, [size(wh%GR)]), 'G after Walker_to_host')
 
-  Call Finalize_gpu()
+  Call Finalize_gpu(w)
   Call Walker_dealloc(w)
   Call Walker_dealloc(wh)
   Call Clear_Ham_state()
@@ -176,7 +176,7 @@ contains
     Type (qmc_walker_t), intent(inout), target :: x
     Complex (Kind=Kind(0.d0)), intent(inout) :: F(:,:)
     F = cmplx(0.d0, 0.d0, kind(0.d0))
-    Call Forces_pass([field_view_t(x%sigma)], F, x%Phase, x%GR, x%GR_Tilde, x%Test, x%udvr, x%udvl, x%Stab_nt, x%udvst, 1, Ltrot, .false., 1.d0)
+    Call Forces_pass([field_view_t(x%sigma)], F, x%Phase, x%GR, x%cgr, x%device, x%measure, x%Test, x%udvr, x%udvl, x%Stab_nt, x%udvst, 1, Ltrot, .false., 1.d0)
   end Subroutine pass
 
   Subroutine close_enough(a, b, what)

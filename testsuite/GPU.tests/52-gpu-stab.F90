@@ -90,7 +90,7 @@ Program Test_gpu_stab
         Write(error_unit,*) 'GPU stabilisation inactive'
         n_fail = n_fail + 1
      Endif
-     Call Finalize_gpu()
+     Call Finalize_gpu(walker)
      Call Walker_dealloc(walker)
      Call Clear_Ham_state()
   Case ('phase')
@@ -110,7 +110,7 @@ Program Test_gpu_stab
      Else
         Call bgs_tests()
      Endif
-     Call Finalize_gpu()
+     Call Finalize_gpu(walker)
      Call Walker_dealloc(walker)
      Call Clear_Ham_state()
   Case ('untracked')
@@ -124,7 +124,7 @@ Program Test_gpu_stab
      Else
         Call untracked_cgr()
      Endif
-     Call Finalize_gpu()
+     Call Finalize_gpu(walker)
      Call Walker_dealloc(walker)
      Call Clear_Ham_state()
   Case default
@@ -361,7 +361,7 @@ contains
        side = merge('R', 'L', k == 1)
        do j = 1, 2                                   ! 1 Householder, 2 BCGS2
           U(:,:,j) = U0; V(:,:,j) = V0; D(:,j) = D0
-          Call gpu_stab_bgs_check(side, j == 2, U(:,:,j), D(:,j), V(:,:,j), cs(:,j), used(j))
+          Call gpu_stab_bgs_check(walker%device, side, j == 2, U(:,:,j), D(:,j), V(:,:,j), cs(:,j), used(j))
           do i = 1, n
              M(:,i,j) = U(:,i,j)*D(i,j)
           enddo
@@ -394,7 +394,7 @@ contains
        side = merge('R', 'L', k == 1)
        do j = 1, 2
           U(:,:,j) = U0; V(:,:,j) = V0; D(:,j) = D0
-          Call gpu_stab_bgs_check(side, j == 2, U(:,:,j), D(:,j), V(:,:,j), cs(:,j), used(j), reject = .true.)
+          Call gpu_stab_bgs_check(walker%device, side, j == 2, U(:,:,j), D(:,j), V(:,:,j), cs(:,j), used(j), reject = .true.)
        enddo
        e_m = maxval(abs(U(:,:,2) - U(:,:,1))) + maxval(abs(V(:,:,2) - V(:,:,1))) + maxval(abs(D(:,2) - D(:,1))) &
             & + maxval(abs(cs(:,2) - cs(:,1)))
@@ -413,15 +413,15 @@ contains
     do k = 1, 2
        side = merge('R', 'L', k == 1)
        U(:,:,1) = U1; V(:,:,1) = V0; D(:,1) = D0
-       Call gpu_stab_bgs_check(side, .false., U(:,:,1), D(:,1), V(:,:,1), cs(:,1), used(1))
+       Call gpu_stab_bgs_check(walker%device, side, .false., U(:,:,1), D(:,1), V(:,:,1), cs(:,1), used(1))
        U(:,:,2) = U1; V(:,:,2) = V0; D(:,2) = D0
-       Call gpu_stab_bgs_check(side, .true., U(:,:,2), D(:,2), V(:,:,2), cs(:,2), used(2), orth = o_ok)
+       Call gpu_stab_bgs_check(walker%device, side, .true., U(:,:,2), D(:,2), V(:,:,2), cs(:,2), used(2), orth = o_ok)
        e_u = maxval(abs(matmul(conjg(transpose(U(:,:,2))), U(:,:,2)) - Id))
        if (.not. (used(2) .and. o_ok >= 0.d0 .and. o_ok <= 1.d-12 .and. e_u <= tol)) n_fail = n_fail + 1
        Write(*,'(A,A,A,L1,A,ES10.2,A,ES10.2)') ' bgs guard side ', side, ': two passes (code) used ', used(2), &
             & ', ||Q^H Q - I||_max', o_ok, ', |U^H U - 1|', e_u
        U(:,:,2) = U1; V(:,:,2) = V0; D(:,2) = D0
-       Call gpu_stab_bgs_check(side, .true., U(:,:,2), D(:,2), V(:,:,2), cs(:,2), used(2), passes = 1, orth = o_bad)
+       Call gpu_stab_bgs_check(walker%device, side, .true., U(:,:,2), D(:,2), V(:,:,2), cs(:,2), used(2), passes = 1, orth = o_bad)
        ! cs(4:5): scratch of the det-phase kernel, read only when the BCGS2 result is used (here left over from the call before)
        e_m = maxval(abs(U(:,:,2) - U(:,:,1))) + maxval(abs(V(:,:,2) - V(:,:,1))) + maxval(abs(D(:,2) - D(:,1))) &
             & + maxval(abs(cs(1:3,2) - cs(1:3,1))) + maxval(abs(cs(6:8,2) - cs(6:8,1)))
@@ -440,7 +440,7 @@ contains
        side = merge('R', 'L', k == 1)
        do j = 1, 2
           U(:,:,j) = U0; V(:,:,j) = V0; D(:,j) = D0
-          Call gpu_stab_bgs_check(side, j == 2, U(:,:,j), D(:,j), V(:,:,j), cs(:,j), used(j))
+          Call gpu_stab_bgs_check(walker%device, side, j == 2, U(:,:,j), D(:,j), V(:,:,j), cs(:,j), used(j))
           do i = 1, n
              M(:,i,j) = U(:,i,j)*D(i,j)
           enddo
@@ -457,10 +457,10 @@ contains
        ! relative 1e-15 perturbation of U0 (e_neg), the sensitivity of the problem itself.
        e_d = maxval(abs(D(:,2) - D(:,1)) / abs(D(:,1)))
        U(:,:,2) = U0*(1.d0 + 1.d-15); V(:,:,2) = V0; D(:,2) = D0
-       Call gpu_stab_bgs_check(side, .false., U(:,:,2), D(:,2), V(:,:,2), cs(:,2), used(2))
+       Call gpu_stab_bgs_check(walker%device, side, .false., U(:,:,2), D(:,2), V(:,:,2), cs(:,2), used(2))
        e_neg = maxval(abs(D(:,2) - D(:,1)) / abs(D(:,1)))
        U(:,:,2) = U0; V(:,:,2) = V0; D(:,2) = D0
-       Call gpu_stab_bgs_check(side, .true., U(:,:,2), D(:,2), V(:,:,2), cs(:,2), used(2))
+       Call gpu_stab_bgs_check(walker%device, side, .true., U(:,:,2), D(:,2), V(:,:,2), cs(:,2), used(2))
        e_u = maxval(abs(matmul(conjg(transpose(U(:,:,2))), U(:,:,2)) - Id))
        e_rs = abs(cs(6,2) - lu_det_phase(U(:,:,2)))
        Write(*,'(A,A,A,L1,A,ES10.2,A,ES10.2,A,ES10.2,A,ES10.2,A,ES10.2,A)') ' bgs ill-conditioned side ', side, ': BCGS2 used ', &
@@ -495,8 +495,8 @@ contains
     Complex (Kind=Kind(0.d0)) :: ph
     Allocate(G(Ndim,Ndim,N_FL))
     G = (0.d0, 0.d0)
-    Call gpu_stab_untrack(1, 1)
-    Call gpu_stab_cgr(1, Calc_Fl_map(1), 1, G, ph, .false.)
+    Call gpu_stab_untrack(walker%device, 1, 1)
+    Call gpu_stab_cgr(walker%device, 1, Calc_Fl_map(1), 1, G, ph, .false., .false.)
     ! reached only in mode 1 (LU phase): the phase is that of the identity states
     If (abs(ph - (1.d0, 0.d0)) > 1.d-12) n_fail = n_fail + 1
     Deallocate(G)

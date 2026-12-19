@@ -391,10 +391,19 @@ Contains
     enddo
   end subroutine k_gen_accept
 
+  !> A wrap, field write or slot update still belongs to the current walker until the next launch.
+  Logical function deferred_work()
+    Implicit none
+    deferred_work = dfr_wrap .or. dfr_n > 0 .or. any(dfr_pk > 0)
+  end function deferred_work
+
+  !> A zero count permits a host read or walker switch. Even a vertex without a proposal can defer a wrap.
   Integer function gpu_lr_pending()
     Implicit none
     gpu_lr_pending = 0
-    if (inited .and. mode /= LR_STD) gpu_lr_pending = maxval(jc)
+    if (.not. inited .or. mode == LR_STD) return
+    gpu_lr_pending = maxval(jc)
+    if (blk_open .or. deferred_work()) gpu_lr_pending = max(1, gpu_lr_pending)
   end function gpu_lr_pending
 
 !====================================================================
@@ -1274,7 +1283,7 @@ Contains
     Implicit none
     Integer :: fl, nf, nfm(2), rw(2), jcv(2), wv
     Real (Kind=Kind(0.d0)) :: z(8)
-    if (.not. (dfr_wrap .or. dfr_n > 0 .or. any(dfr_pk > 0))) return
+    if (.not. deferred_work()) return
     nfm = 0; rw = 1; jcv = 0; z = 0.d0
     wv = 0
     if (dfr_wrap) wv = 1

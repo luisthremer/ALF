@@ -35,7 +35,7 @@
 !> TAU_M (tau_m_mod, which holds the control flow) on the device. Compiled only with -DALF_GPU.
 !>
 !> @details
-!> Active when gpu_tau_on (device stabilisation, Ltau = 1, device tau observables, variant chosen; no Projector, no
+!> Active outside a host sweep when gpu_tau_on (device stabilisation, Ltau = 1, device tau observables, variant chosen, no Projector, no
 !> Langevin/HMC/global MALA; with Calc_Fl the tau observables reconstruct the other flavours on the device). Otherwise every operation hands over to the host variant (tau_m_mod),
 !> so the host paths of a GPU build (gpu_disable, host sweeps of MALA, device observables off) run the host code bit for bit.
 !>  * begin: G00 = GT0 = GTT = G_d, G0T = -(1 - G) on the device (device_memory_mod GT0_d, G0T_d, GTT_d, G00_d), fresh udvr;
@@ -70,7 +70,7 @@ Module gpu_tau_mod
   Use MyMats, only: COMPARE
   Use UDV_State_mod, only: UDV_State
   Use tau_m_mod, only: Tau_m_begin_host, Tau_m_slice_host, Tau_m_stab_host, Tau_m_end_host
-  Use time_displaced_mod, only: tau_check_t, Tau_step_add, Tau_step_on_device
+  Use time_displaced_mod, only: Tau_workspace, tau_check_t, Tau_step_add, Tau_step_on_device
   Use accel_config_mod, only: ACCEL_STABLE
   Use accel_coverage_mod, only: Coverage_add, COV_DEVICE, COV_HOST, COV_ASSISTED
   Use linalg_mod, only: la_zgemm, la_ztrsm, la_zunmqr, la_zgetrf, la_zgetri, la_zqrpp, la_device_sync
@@ -82,31 +82,27 @@ Module gpu_tau_mod
        &                       udv_L, udw_U, udw_V, udw_D, udw_L, G00_d, t_H1, t_H2, t_V1i, t_U2h, t_old, t_GR, t_tau, t_D3, &
        &                       t_Dm1, t_Dm2, t_Rs, t_ipvt, t_ipiv, t_work, Sync_to_device, Sync_to_host, Sync_to_host_r, &
        &                       Sync_to_device_i
-  Use gpu_state_mod, only: gpu_active, g_dev_ok, info_line, rel_diff, selftest_fail
+  Use device_memory_mod, only: Device_workspace
+  Use gpu_state_mod, only: gpu_active, info_line, rel_diff, selftest_fail
   Use debug_config_mod, only: Debug_get, Debug_is
   Use gpu_wrap_mod, only: gpu_mmthr, gpu_mmthl_m1, gpu_Vslice_R, gpu_Vslice_L
-  Use gpu_update_mod, only: gpu_set_host_sweep, gpu_g_host, gpu_g_host_wrote
+  Use gpu_update_mod, only: gpu_g_host, gpu_g_host_wrote
   Use gpu_stab_mod, only: gpu_temper_pre, gpu_temper_post
   Use gpu_stab_mod, only: gpu_stab_on, gpu_stab_tau_dev, gpu_stab_wrapur, gpu_stab_reset_r, dev_prec, k_ident, k_copy_c, k_ct, &
        &                  k_diagabs, k_divrows, say
 #if defined(STAB3)
   Use gpu_stab_mod, only: k_rowscale_d
 #endif
-  Use gpu_measure_mod, only: gpu_measure_tau_dev, gpu_measure_g00_same, gpu_measure_register_tau
+  Use gpu_measure_mod, only: gpu_measure_tau_dev, gpu_measure_register_tau
   Implicit none
 
   Private
-  Public :: gpu_host_sweep, gpu_tau_on, gpu_tau_setup, gpu_tau_finalize, gpu_tau_selftest, Tau_device_declare_settings
+  Public :: gpu_host_sweep, gpu_tau_on, gpu_tau_setup, gpu_tau_prepare, gpu_tau_finalize, gpu_tau_selftest, Tau_device_declare_settings
 
   Logical, Save :: gpu_tau_on = .false.
-  Logical, Save :: hs_stab = .false., hs_tau = .false.      ! gpu_host_sweep: saved device switches
   Integer, Save :: t_N = 0, t_N2 = 0, t_nfe = 0, t_lw = 0
   Complex (Kind=Kind(0.d0)), Parameter :: z1 = (1.d0, 0.d0), z0 = (0.d0, 0.d0)
 
-  ! ---- own device buffers (allocated once in gpu_tau_setup) ----
-#if defined(STABLOG) || defined(STAB3)
-  Real    (Kind=Kind(0.d0)), Allocatable, Save :: t_rw(:)                      ! RWORK of ZGEQP3
-#endif
   Integer, Save :: fault = 0                                                   ! 1 perm, 2 prop, 3 prec, 4 blocks
   Integer, Save :: n_pass = 0, n_cgr = 0
 
@@ -120,12 +116,10 @@ Contains
 
 !--------------------------------------------------------------------
 !> @brief
-!> Host fallback for the updates that act inside the sweep on the host G (sequential MALA, global tau MALA).
-!> @details
-!> on = .true.: the host walker becomes current (as before the tempering exchange), the device stabilisation, the device tau pass
-!> and the device update path are switched off, so Sweep_up / Sweep_down run their host code (device observables are off with
-!> gpu_stab_on, the host Obser measures).  on = .false.: the switches are restored and the fields, stacks and G go back to the
-!> device (gpu_temper_post).  No device speed-up for those sweeps; the results are those of the CPU path.
+!> Use the host variant for the local sweeps of sequential and global tau MALA.
+!> @details Bring this walker to the host before Sweep_up and Sweep_down
+!> and publish its fields, stacks and G afterwards. The chosen variants
+!> stay fixed. Only this walker's slots see the temporary host sweep.
 !> @param[inout] walker the active walker
 !> @param[in] on .true. before the sweeps, .false. after them
 !--------------------------------------------------------------------
@@ -134,20 +128,19 @@ Contains
     Type (qmc_walker_t), intent(inout) :: walker
     Logical, intent(in) :: on
     if (.not. gpu_active) return
+    if (on .eqv. walker%device%host_sweep) call tau_off_fail('Unbalanced host sweep')
+    if (walker%device%tau_active) call tau_off_fail('Host sweep during a device tau pass')
     if (on) then
        if (gpu_stab_on) then
           call gpu_temper_pre(walker)
        else
-          call gpu_g_host(walker%GR)
+          call gpu_g_host(walker%device%g,walker%GR)
        endif
-       hs_stab = gpu_stab_on; hs_tau = gpu_tau_on
-       gpu_stab_on = .false.; gpu_tau_on = .false.
-       call gpu_set_host_sweep(.true.)
+       walker%device%host_sweep = .true.
     else
-       call gpu_set_host_sweep(.false.)
-       gpu_stab_on = hs_stab; gpu_tau_on = hs_tau
+       walker%device%host_sweep = .false.
        call gpu_temper_post(walker)
-       if (.not. gpu_stab_on) call gpu_g_host_wrote()
+       if (.not. gpu_stab_on) call gpu_g_host_wrote(walker%device%g)
     endif
   end subroutine gpu_host_sweep
 
@@ -160,7 +153,7 @@ Contains
 !--------------------------------------------------------------------
   Subroutine gpu_tau_setup(walker)
     Implicit none
-    Type (qmc_walker_t), intent(in) :: walker
+    Type (qmc_walker_t), intent(inout) :: walker
     Integer :: n, n2, lw, info
     Complex (Kind=Kind(0.d0)) :: wq(1)
     Character (len=256) :: line, f
@@ -201,8 +194,8 @@ Contains
     call la_zgetri(n, t_V1i, n, t_ipiv, wq, -1, info)
     lw = max(lw, int(real(wq(1))))
 #if defined(STABLOG) || defined(STAB3)
-    allocate(t_rw(2*n2))
-    call la_zgeqp3(n2, n2, t_H1, n2, t_ipvt, t_tau, wq, -1, t_rw, info)
+    call gpu_tau_prepare(walker%device)
+    call la_zgeqp3(n2, n2, t_H1, n2, t_ipvt, t_tau, wq, -1, walker%device%t_rw, info)
     lw = max(lw, int(real(wq(1))))
 #endif
     t_lw = max(lw, 1)
@@ -242,6 +235,20 @@ Contains
     call info_line(trim(line))
   end subroutine gpu_tau_setup
 
+  !> @brief Reserve the host pivoting scratch before this walker first runs.
+  Subroutine gpu_tau_prepare(device)
+    Type(Device_workspace), intent(inout) :: device
+#if defined(STABLOG) || defined(STAB3)
+    Integer :: ierr
+    if (allocated(device%t_rw)) then
+       if (size(device%t_rw)/=2*t_N2) call tau_off_fail('Wrong tau workspace extent')
+       return
+    endif
+    allocate(device%t_rw(2*t_N2),stat=ierr)
+    if (ierr/=0) call tau_off_fail('Cannot allocate tau pivoting workspace')
+#endif
+  end subroutine gpu_tau_prepare
+
 !> The device tau pass is off: stop with an error if a variable is set that acts only in it (ALF_GPU_FAULT_TAU, ALF_GPU_SELFTEST=4),
 !> else an rc 0 could not tell right from wrong.
   Subroutine tau_off_refuse(reason)
@@ -271,9 +278,6 @@ Contains
     call info_line(trim(line))
     call Dev_unmap_tau()
     deallocate(t_H1, t_H2, t_V1i, t_U2h, t_old, t_GR, t_tau, t_D3, t_Dm1, t_Dm2, t_Rs, t_ipvt, t_ipiv, G00_d, t_work)
-#if defined(STABLOG) || defined(STAB3)
-    deallocate(t_rw)
-#endif
     gpu_tau_on = .false.
     gpu_stab_tau_dev = .false.
   end subroutine gpu_tau_finalize
@@ -282,16 +286,21 @@ Contains
 !  The operations of the slot (TAU_M holds the control flow); host variant when the device tau path is off
 !====================================================================
 !> @brief begin: G00 = GT0 = GTT = G, G0T = -(1 - G) on the device, fresh udvr; the pointers go to the device arrays.
-  Subroutine Tau_dev_begin(GR, GT0, G0T, G00, GTT)
+  Subroutine Tau_dev_begin(work, device, GR, GT0, G0T, G00, GTT)
     Implicit none
+    Type(Device_workspace), intent(inout) :: device
+    Type(Tau_workspace), target, intent(inout) :: work
     Complex (Kind=Kind(0.d0)), intent(in) :: GR(:,:,:)
     Complex (Kind=Kind(0.d0)), pointer, contiguous, intent(out) :: GT0(:,:,:), G0T(:,:,:), G00(:,:,:), GTT(:,:,:)
-    if (.not. gpu_tau_on) then
-       call Tau_m_begin_host(GR, GT0, G0T, G00, GTT)
+    if (.not. gpu_tau_on .or. device%host_sweep) then
+       call Tau_m_begin_host(work, device, GR, GT0, G0T, G00, GTT)
        return
     endif
-    call tau_begin(GR)
-    call gpu_measure_g00_same(.false.)             ! G00 is new: the slot measure symmetrises it again
+    call device%require_idle()
+    if (.not.device%g%bound()) call tau_off_fail('Unbound device tau workspace')
+    call work%reset(Ndim,N_FL,N_FL_eff,.false.)
+    device%tau_active=.true.
+    call tau_begin(device,GR)
     GT0 => GT0_d
     G0T => G0T_d
     G00 => G00_d
@@ -299,78 +308,97 @@ Contains
   end subroutine Tau_dev_begin
 
 !> @brief slice: PROPR(GT0), PROPRM1(G0T), PROPRM1 + PROPR(GTT) on the device (gtt = .false. is Langevin/HMC: refused on the device).
-  Subroutine Tau_dev_slice(nsigma, nt1, gtt)
+  Subroutine Tau_dev_slice(work, device, nsigma, nt1, gtt)
     Use Fields_mod, only: Fields
     Implicit none
+    Type(Device_workspace), intent(inout) :: device
+    Type(Tau_workspace), target, intent(inout) :: work
     Type(Fields), intent(in) :: nsigma
     Integer, intent(in) :: nt1
     Logical, intent(in) :: gtt
-    if (.not. gpu_tau_on) then
-       call Tau_m_slice_host(nsigma, nt1, gtt)
+    if (.not. gpu_tau_on .or. device%host_sweep) then
+       call Tau_m_slice_host(work, device, nsigma, nt1, gtt)
        return
     endif
+    if (.not.device%tau_active .or. .not.device%g%bound()) call tau_off_fail('Inactive device tau workspace')
+    call work%require_active()
     if (.not. gtt) call tau_off_fail('GPU tau pass: GTT propagated by the forces (Langevin/HMC) is not a device case')
     call tau_slice(nt1)
   end subroutine Tau_dev_slice
 
 !> @brief stab: WRAPUR into the device udvr (slot 2), then CGR2_2 and the four precision reductions per computed flavour.
-  Subroutine Tau_dev_stab(nsigma, GR, udvst, nst, ntst, nt1, chk)
+  Subroutine Tau_dev_stab(work, device, nsigma, GR, udvst, nst, ntst, nt1, chk)
     Use Fields_mod, only: Fields
     Implicit none
+    Type(Device_workspace), intent(inout) :: device
+    Type(Tau_workspace), target, intent(inout) :: work
     Type(Fields), intent(in) :: nsigma
     Complex (Kind=Kind(0.d0)), intent(in) :: GR(:,:,:)
     Class (UDV_State), intent(in) :: udvst(:,:)
     Integer, intent(in) :: nst, ntst, nt1
     Type (tau_check_t), intent(out) :: chk(:,:)
     Integer :: nfe
-    if (.not. gpu_tau_on) then
-       call Tau_m_stab_host(nsigma, GR, udvst, nst, ntst, nt1, chk)
+    if (.not. gpu_tau_on .or. device%host_sweep) then
+       call Tau_m_stab_host(work, device, nsigma, GR, udvst, nst, ntst, nt1, chk)
        return
     endif
-    call gpu_stab_wrapur(ntst, nt1)          ! WRAPUR(NTST, NT1, udvr) of TAU_M: device slot udvr, decompose, scale test
+    if (.not.device%tau_active .or. .not.device%g%bound()) call tau_off_fail('Inactive device tau workspace')
+    call work%require_active()
+    call gpu_stab_wrapur(device, ntst, nt1)          ! WRAPUR(NTST, NT1, udvr) of TAU_M: device slot udvr, decompose, scale test
     do nfe = 1, t_nfe
-       call tau_stab_cgr(nfe, nst, chk(:, Calc_Fl_map(nfe)))
+       call tau_stab_cgr(device, nfe, nst, chk(:, Calc_Fl_map(nfe)))
     enddo
-    call gpu_measure_g00_same(.false.)             ! CGR2_2 wrote G00: the slot measure symmetrises it again
   end subroutine Tau_dev_stab
 
 !> @brief end: leaves the device udvr clean, waits for the device (cuSOLVER info), counts the pass.
-  Subroutine Tau_dev_end()
+  Subroutine Tau_dev_end(work, device)
     Implicit none
-    if (.not. gpu_tau_on) then
-       call Tau_m_end_host()
+    Type(Device_workspace), intent(inout) :: device
+    Type(Tau_workspace), target, intent(inout) :: work
+    if (.not. gpu_tau_on .or. device%host_sweep) then
+       call Tau_m_end_host(work, device)
        return
     endif
-    call tau_end()
+    if (.not.device%tau_active .or. .not.device%g%bound()) call tau_off_fail('Inactive device tau workspace')
+    call work%require_active()
+    call tau_end(device)
     call la_device_sync()                          ! (CUDA) cuSOLVER info of the tau pass
+    call work%complete()
+    device%tau_active=.false.
     n_pass = n_pass + 1
   end subroutine Tau_dev_end
 
 !> Start of the pass: G00 = GT0 = GTT = G, G0T = -(1 - G) (TAU_M, tau = 0), from G_d on the device.
-  Subroutine tau_begin(GR)
+  Subroutine tau_begin(device,GR)
     Implicit none
+    Type(Device_workspace), intent(inout) :: device
+    Integer :: id
     Complex (Kind=Kind(0.d0)), intent(in) :: GR(:,:,:)
     Integer :: nfe, nf
     do nfe = 1, t_nfe
        nf = Calc_Fl_map(nfe)
-       if (g_dev_ok(nf)) then
+       id=device%g%owner()
+       if (device%g%device_valid(id,nf)) then
+          call device%g%device_read(id,nf)
           call k_copy_c(t_N*t_N, G_d(1,1,nf), G00_d(1,1,nf))
        else
           ! H->D: the device copy of G is stale (a host writer ran since the last device update); once per flavour and pass
+          call device%g%host_read(id,nf)
           G00_d(:,:,nf) = GR(:,:,nf)
           call Sync_to_device('G00, start of the tau pass', size(G00_d,1)*size(G00_d,2), G00_d(1,1,nf))
        endif
        call k_tau_init(t_N, G00_d(1,1,nf), GT0_d(1,1,nf), GTT_d(1,1,nf), G0T_d(1,1,nf))
        call k_copy_c(t_N*t_N, G00_d(1,1,nf), t_GR(1,1,nf))
-       call gpu_stab_reset_r(nfe)         ! fresh udvr (slot 2): the right propagation of TAU_M starts from the unit state
+       call gpu_stab_reset_r(device, nfe)         ! fresh udvr (slot 2): the right propagation of TAU_M starts from the unit state
     enddo
   end subroutine tau_begin
 
-  Subroutine tau_end()
+  Subroutine tau_end(device)
     Implicit none
+    Type(Device_workspace), intent(inout) :: device
     integer :: nfe
     do nfe = 1, t_nfe
-       call gpu_stab_reset_r(nfe)         ! leave slot 2 clean (the sweeps reset it before the next use anyway)
+       call gpu_stab_reset_r(device, nfe)         ! leave slot 2 clean (the sweeps reset it before the next use anyway)
     enddo
   end subroutine tau_end
 
@@ -414,8 +442,9 @@ Contains
 !====================================================================
 !  Stabilisation point: CGR2_2 and the precision checks (per flavour)
 !====================================================================
-  Subroutine tau_stab_cgr(nfe, nst, chk)
+  Subroutine tau_stab_cgr(device, nfe, nst, chk)
     Implicit none
+    Type(Device_workspace), intent(inout) :: device
     Integer, intent(in) :: nfe, nst
     Type (tau_check_t), intent(out) :: chk(4)
     Integer :: nf, n
@@ -427,7 +456,7 @@ Contains
     call k_copy_c(n*n, GT0_d(1,1,nf), t_old(1,1,2))
     call k_copy_c(n*n, G0T_d(1,1,nf), t_old(1,1,3))
     call up_tic(UP_TAU_CGR)
-    call dev_cgr22(nfe, nst, G00_d(1,1,nf), GT0_d(1,1,nf), GTT_d(1,1,nf), G0T_d(1,1,nf))
+    call dev_cgr22(device, nfe, nst, G00_d(1,1,nf), GT0_d(1,1,nf), GTT_d(1,1,nf), G0T_d(1,1,nf))
     call up_sync_toc(UP_TAU_CGR)
     n_cgr = n_cgr + 1
     ! the pairs (GR, G00), (HLP4, GTT), (HLP5, GT0), (HLP6, G0T) of the host variant
@@ -468,8 +497,9 @@ Contains
 !====================================================================
 !> CGR2_2(GRT0, GR00, GRTT, GR0T, udv2 = udvr (slot 2), udv1 = udvst(nst), LQ) of cgr2_2_mod for flavour nfe.  Outputs: N x N
 !> device arrays.
-  Subroutine dev_cgr22(nfe, nst, G00, GT0, GTT, G0T)
+  Subroutine dev_cgr22(device, nfe, nst, G00, GT0, GTT, G0T)
     Implicit none
+    Type(Device_workspace), intent(inout) :: device
     Integer, intent(in) :: nfe, nst
     Complex (Kind=Kind(0.d0)), intent(inout) :: G00(t_N,t_N), GT0(t_N,t_N), GTT(t_N,t_N), G0T(t_N,t_N)
     Integer :: n, n2, br, info
@@ -521,7 +551,7 @@ Contains
     ! host ZGEQP3: D->H of HLPB1 (16 (2N)^2 B), H->D of the factors, tau and the permutation (unavoidable: no device QRCP)
     call Sync_to_host('CGR2_2 host QR', size(t_H1), t_H1)
     t_ipvt = 0
-    call la_zgeqp3(n2, n2, t_H1, n2, t_ipvt, t_tau, t_work, t_lw, t_rw, info)
+    call la_zgeqp3(n2, n2, t_H1, n2, t_ipvt, t_tau, t_work, t_lw, device%t_rw, info)
     if (info /= 0) call tau_fail('CGR2_2: zgeqp3', info)
     call Sync_to_device('CGR2_2 host QR', size(t_H1), t_H1)
     call Sync_to_device('CGR2_2 host QR', size(t_tau), t_tau)
@@ -760,6 +790,7 @@ Contains
 !--------------------------------------------------------------------
   Subroutine gpu_tau_selftest(walker)
     Implicit none
+    Type(Tau_workspace), target :: host_work
     Type (qmc_walker_t), intent(inout) :: walker
     Real (Kind=Kind(0.d0)), parameter :: tol_g = 1.d-10, tol_p = 1.d-12
     Complex (Kind=Kind(0.d0)), Dimension(:,:,:), Pointer, Contiguous :: hGT0, hG0T, hG00, hGTT, dGT0, dG0T, dG00, dGTT
@@ -773,13 +804,14 @@ Contains
     n = t_N
     worst_g = 0.d0; worst_p = 0.d0
     allocate(dA(n,n), dB(n,n), dold(n,n,3,N_FL))
-    call Tau_m_begin_host(walker%GR, hGT0, hG0T, hG00, hGTT)
-    call Tau_dev_begin(walker%GR, dGT0, dG0T, dG00, dGTT)
+    call host_work%alloc(Ndim,N_FL,N_FL_eff)
+    call Tau_m_begin_host(host_work, walker%device, walker%GR, hGT0, hG0T, hG00, hGTT)
+    call Tau_dev_begin(walker%tau, walker%device, walker%GR, dGT0, dG0T, dG00, dGTT)
     NST = 1
     do NT = 0, Ltrot - 1
        NT1 = NT + 1
-       call Tau_m_slice_host(walker%sigma, NT1, .true.)
-       call Tau_dev_slice(walker%sigma, NT1, .true.)
+       call Tau_m_slice_host(host_work, walker%device, walker%sigma, NT1, .true.)
+       call Tau_dev_slice(walker%tau, walker%device, walker%sigma, NT1, .true.)
        do nfe = 1, t_nfe
           nf = Calc_Fl_map(nfe)
           ! D->H: device matrices of the slice, for the comparison with the host (self-test only)
@@ -797,8 +829,8 @@ Contains
        enddo
        if (walker%Stab_nt(NST) == NT1) then
           NTST = walker%Stab_nt(NST-1)
-          call Tau_m_stab_host(walker%sigma, walker%GR, walker%udvst, NST, NTST, NT1, hchk)
-          call Tau_dev_stab(walker%sigma, walker%GR, walker%udvst, NST, NTST, NT1, dchk)
+          call Tau_m_stab_host(host_work, walker%device, walker%sigma, walker%GR, walker%udvst, NST, NTST, NT1, hchk)
+          call Tau_dev_stab(walker%tau, walker%device, walker%sigma, walker%GR, walker%udvst, NST, NTST, NT1, dchk)
           do nfe = 1, t_nfe
              nf = Calc_Fl_map(nfe)
              ! D->H: device outputs and the inputs of the precision pairs (self-test only)
@@ -835,8 +867,9 @@ Contains
           NST = NST + 1
        endif
     enddo
-    call Tau_m_end_host()
-    call Tau_dev_end()
+    call Tau_m_end_host(host_work, walker%device)
+    call host_work%dealloc()
+    call Tau_dev_end(walker%tau, walker%device)
     write(msg,'(A,ES9.2,A,ES9.2,A,ES9.2,A,ES9.2)') 'GPU tau self-test PASSED: largest relative difference of the matrices ', worst_g, &
          & ' (tolerance ', tol_g, '), of the precision reductions ', worst_p
     call say(trim(msg))

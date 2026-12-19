@@ -1,8 +1,10 @@
 ! Seam S3 of the slot local_update, device variants (ticket luisthremer/ALF#23): the variant of a GPU build (Sequential_scheme
 ! = standard | delayed | submatrix, run on the device copy of G) against the host variant standard_host, through the slot.
-! Usage: 62-slot-local-update-device <up|down>; the scheme comes from ALF_TEST_ACCEL (Sequential_scheme=..., N_delay=...), one
+! Usage: 62-slot-local-update-device <up|down|pending-fetch|pending-store>
+! The scheme comes from ALF_TEST_ACCEL (Sequential_scheme=..., N_delay=...), one
 ! ctest per scheme and direction, each in its own directory. The model is Hubbard on a 4x4 square lattice, beta = 2, Dtau = 0.1.
 !
+! The pending cases interrupt a down sweep before any acceptance, with a wrap deferred or a submatrix block open.
 ! The vertex loop of WRAPGRUP (up) or WRAPGRDO (down) over all slices, random proposals (probability 0.8), the decision of
 ! Upgrade2: the device variant must give the same accept / reject sequence, the same fields, the same next random number,
 ! the same phase and the same flushed G (1e-10 relative; on GPU=host only the summation order differs). Control: one
@@ -21,12 +23,12 @@ Program Test_slot_local_update_device
   Use QMC_runtime_var, only: set_QMC_runtime_default_var, set_ham_name, set_Nwrap, set_Ltau, get_Nwrap, &
        &                     set_NSweep, set_NBin
   Use qmc_setup_mod, only: Setup_model, Setup_fields, Setup_update_schemes, Setup_accel
-  Use device_path_mod, only: Setup_gpu => Device_setup, Finalize_gpu => Device_finalize
+  Use device_path_mod, only: Setup_gpu => Device_setup, Finalize_gpu => Device_finalize, Device_walker_store
   Use gpu_test_debug_mod, only: Test_debug_from_env, Test_accel_from_env
   Use qmc_walker_mod, only: qmc_walker_t, Walker_layout, Walker_alloc, Walker_dealloc
   Use device_memory_mod, only: G_d, nsigma_d, Sync_to_device, Sync_to_host
   Use gpu_state_mod, only: gpu_active
-  Use gpu_update_mod, only: gpu_g_host, gpu_g_host_wrote
+  Use gpu_update_mod, only: gpu_g_host, gpu_g_host_wrote, gpu_g_wrap
   Use upgrade_mod, only: Upgrade2
   Use Random_Wrap, only: ranf_wrap, Ranset, Get_seed_Len
   Use accelerate_mod, only: Local_wrap, Local_flush, Local_update_pick, Local_update_on_device, LOCAL_SLICE_ENTER, &
@@ -52,8 +54,8 @@ Program Test_slot_local_update_device
 #endif
   n_fail = 0
   Call get_command_argument(1, mode)
-  If (all(trim(mode) /= [Character(len=4) :: 'up', 'down'])) then
-     Write(error_unit,*) 'usage: 62-slot-local-update-device up|down'
+  If (all(trim(mode) /= [Character(len=16) :: 'up', 'down', 'pending-fetch', 'pending-store'])) then
+     Write(error_unit,*) 'usage: 62-slot-local-update-device up|down|pending-fetch|pending-store'
      Call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
   Endif
   dir = 1
@@ -78,6 +80,8 @@ Program Test_slot_local_update_device
   Call Ranset([4711])
   Call random_seed(get=rng_state)
 
+  If (mode == 'pending-fetch' .or. mode == 'pending-store') Call interrupt_down()
+
   ! reference: the host variant
   Call Local_update_pick('standard_host')
   walker%sigma%f = f_save
@@ -93,7 +97,7 @@ Program Test_slot_local_update_device
 
   Call save_restore()
 
-  Call Finalize_gpu()
+  Call Finalize_gpu(walker)
   Call Walker_dealloc(walker)
   Call Clear_Ham_state()
   If (n_fail > 0) then
@@ -106,6 +110,26 @@ Program Test_slot_local_update_device
   Write(*,*) 'slot-local-update-device test passed: ', trim(scheme), ' ', trim(mode)
 
 contains
+
+  !> The first down vertex has no proposal. Its wrap still belongs to this walker until flush.
+  Subroutine interrupt_down()
+    Complex (Kind=Kind(0.d0)) :: hs(1)
+    walker%GR = G0
+    Call gpu_g_host_wrote(walker%device%g)
+    Call gpu_g_wrap(walker%device%g,walker%GR)
+    Call Local_flush([field_view_t(walker%sigma)], G_d, Ndim, N_FL, 1, LOCAL_SLICE_ENTER)
+    Call Local_flush([field_view_t(walker%sigma)], G_d, Ndim, N_FL, 1, LOCAL_SLICE_BEGIN)
+    hs(1) = walker%sigma%f(M_ops, nslices)
+    Call Local_wrap(G_d, Ndim, N_FL, 1, M_ops, nslices, hs, 2, -1, .false.)
+    Call Local_wrap(G_d, Ndim, N_FL, 1, M_ops, nslices, hs, 1, -1, .false.)
+    If (mode == 'pending-fetch') then
+       Call gpu_g_host(walker%device%g,walker%GR)
+    else
+       Call Device_walker_store(walker, 1, 2)
+    endif
+    Write(error_unit,*) 'NOT STOPPED: ', trim(mode)
+    Call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
+  end Subroutine interrupt_down
 
   Subroutine fail(msg)
     Character (len=*), intent(in) :: msg
@@ -123,11 +147,14 @@ contains
     Call Sync_to_device('test input', size(nsigma_d), nsigma_d)
     Call random_seed(put=rng_state)
     Gc = G0; phase_c = phase0
-    Call gpu_g_host_wrote()                                    ! Gc was written on the host: the device copy is stale
-    Call Local_flush([field_view_t(walker%sigma)], Gc, Ndim, N_FL, 1, LOCAL_SLICE_ENTER)     ! G becomes device-resident, Gc its host mirror
-    Call slot_run(Gc, phase_c, dir, tog_c, np_c, control)
+    walker%GR = Gc
+    Call gpu_g_host_wrote(walker%device%g)
+    Call gpu_g_wrap(walker%device%g,walker%GR)                                    ! Upload Gc from the bound host array
+    Call Local_flush([field_view_t(walker%sigma)], G_d, Ndim, N_FL, 1, LOCAL_SLICE_ENTER)
+    Call slot_run(G_d, phase_c, dir, tog_c, np_c, control)
     next_c = ranf_wrap()
-    Call gpu_g_host(Gc)
+    Call gpu_g_host(walker%device%g,walker%GR)
+    Gc = walker%GR
     gerr = maxval(abs(Gc - Gr)) / maxval(abs(Gr))
     ok = np_c == np_r .and. next_c == next_r .and. gerr <= TOL .and. abs(phase_c - phase_r) <= TOL
     If (ok) ok = all(tog_c(1:np_c) .eqv. tog_r(1:np_r)) .and. all(walker%sigma%f == f_ref)
@@ -206,22 +233,24 @@ contains
     nsigma_d = walker%sigma%f
     Call Sync_to_device('test input', size(nsigma_d), nsigma_d)
     Gc = G0
-    Call gpu_g_host_wrote()
-    Call Local_flush([field_view_t(walker%sigma)], Gc, Ndim, N_FL, 1, LOCAL_SLICE_ENTER)
-    Call Local_flush([field_view_t(walker%sigma)], Gc, Ndim, N_FL, 1, LOCAL_G_SAVE)
+    walker%GR = Gc
+    Call gpu_g_host_wrote(walker%device%g)
+    Call gpu_g_wrap(walker%device%g,walker%GR)
+    Call Local_flush([field_view_t(walker%sigma)], G_d, Ndim, N_FL, 1, LOCAL_SLICE_ENTER)
+    Call Local_flush([field_view_t(walker%sigma)], G_d, Ndim, N_FL, 1, LOCAL_G_SAVE)
     hs(1) = walker%sigma%f(1, nt)
-    Call Local_wrap(Gc, Ndim, N_FL, 1, 1, nt, hs, 1, +1, .true.)
+    Call Local_wrap(G_d, Ndim, N_FL, 1, 1, nt, hs, 1, +1, .true.)
     hs_new = walker%sigma%flip(1, nt)
     prev = cmplx(1.d0, 0.d0, kind(0.d0)); ph = phase0
-    Call Upgrade2([field_view_t(walker%sigma)], Gc, 1, nt, ph, hs_new, prev, 1.d0, 1.d0, acc, m, .true.)
-    Call Local_wrap(Gc, Ndim, N_FL, 1, 1, nt, hs, 2, +1, .true.)
+    Call Upgrade2([field_view_t(walker%sigma)], G_d, 1, nt, ph, hs_new, prev, 1.d0, 1.d0, acc, m, .true.)
+    Call Local_wrap(G_d, Ndim, N_FL, 1, 1, nt, hs, 2, +1, .true.)
     If (.not. acc) Call fail('save/restore: the intermediate update was not accepted')
     allocate(Gs(Ndim,Ndim,N_FL))
     Call Sync_to_host('test output', size(G_d), G_d)           ! read G_d directly: G stays device-resident for the restore
     Gs = G_d
     If (maxval(abs(Gs - G0)) / maxval(abs(G0)) < 1.d-3) Call fail('save/restore: the explicit update did not change G')
     walker%sigma%f = f_save                                           ! the caller resets the fields ...
-    Call Local_flush([field_view_t(walker%sigma)], Gc, Ndim, N_FL, 1, LOCAL_G_RESTORE)       ! ... and the restore puts G and the device fields back
+    Call Local_flush([field_view_t(walker%sigma)], G_d, Ndim, N_FL, 1, LOCAL_G_RESTORE)       ! ... and the restore puts G and the device fields back
     Call Sync_to_host('test output', size(nsigma_d), nsigma_d)
     If (any(nsigma_d /= walker%sigma%f)) Call fail('save/restore: nsigma_d differs from the host field')
     Call Sync_to_host('test output', size(G_d), G_d)

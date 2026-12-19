@@ -74,9 +74,9 @@ Program Test_gpu_obs
   Use gpu_test_debug_mod, only: Test_debug_from_env, Test_accel_from_env
   Use qmc_walker_mod, only: qmc_walker_t, Walker_layout, Walker_alloc, Walker_dealloc
   Use device_memory_mod, only: G_d, GT0_d, G0T_d, GTT_d, Sync_to_device
-  Use gpu_state_mod, only: gpu_active, g_dev_ok
+  Use gpu_state_mod, only: gpu_active
   Use gpu_stab_mod, only: gpu_stab_on
-  Use gpu_measure_mod, only: gpu_measure_eq_dev, gpu_measure_tau_dev, gpu_measure_g_dev, gpu_measure_g00_same, &
+  Use gpu_measure_mod, only: gpu_measure_eq_dev, gpu_measure_tau_dev, gpu_measure_g_dev, &
        &                     gpu_measure_flush
   Use accelerate_mod, only: Measure_eq, Measure_tau, Measure_pick
   Use accel_coverage_mod, only: Coverage_write
@@ -114,6 +114,8 @@ Program Test_gpu_obs
   Case ('eq')
      Call get_command_argument(3, symm_row)
      Call run_case(trim(cname), 0)
+  Case ('busy-eq','busy-tau')
+     Call run_case('sq2s', 0)
   Case ('control')
      Read(cname,*) ncontrol
      Call run_case('bil2', ncontrol)
@@ -124,7 +126,7 @@ Program Test_gpu_obs
   Case ('plan')
      Call plan_rule(trim(cname))
   Case default
-     Write(error_unit,*) 'usage: 53-gpu-obs eq <case> | control 1 | cover <model> [N_SUN N_FL] | plan <rule>'
+     Write(error_unit,*) 'usage: 53-gpu-obs eq <case> | busy-eq | busy-tau | control 1 | cover <model> [N_SUN N_FL] | plan <rule>'
      Call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
   End Select
   If (n_fail > 0) then
@@ -233,7 +235,7 @@ contains
        Else
           Write(*,*) 'gpu-obs ', trim(cs), ': plan on the host variant as expected (NaN in the probe)'
        Endif
-       Call Finalize_gpu()
+       Call Finalize_gpu(walker)
        Call Walker_dealloc(walker)
        Call Clear_Ham_state()
        Return
@@ -279,7 +281,7 @@ contains
     Call ham%Init_obs(1)
     Do k = 1, 2
        Gs = Gh(:,:,:,k)
-       Call Measure_eq([field_view_t(walker%sigma)], Gs, Ndim, N_FL, 1, [ph(k)], 1, w(k))
+       Call Measure_eq(walker%measure, [field_view_t(walker%sigma)], Gs, Ndim, N_FL, 1, [ph(k)], 1, w(k))
     Enddo
     Allocate(Hbuf(1))
     Call pack_all(Hbuf, nhb, hblk, hlabel)
@@ -287,18 +289,24 @@ contains
     ! ---- equal time, device variant: the first measurement uploads the host G, the second reads the device G only
     Call Measure_pick('openmp_offload')
     Call ham%Init_obs(1)
-    g_dev_ok = .false.
     Gs = Gh(:,:,:,1)
     If (control == 1) Gs = Gs + 1.d-6*Gh(:,:,:,2)     ! perturbed host G (uploaded)
-    Call gpu_measure_g_dev(Gs)
-    Call Measure_eq([field_view_t(walker%sigma)], G_d, Ndim, N_FL, 1, [ph(1)], 1, w(1))
+    walker%GR = Gs
+    Call gpu_measure_g_dev(walker%device%g,walker%GR)
+    If (mode=='busy-eq') Call walker%measure%reset(Ndim,N_FL,.true.,.false.)
+    Call Measure_eq(walker%measure, [field_view_t(walker%sigma)], G_d, Ndim, N_FL, 1, [ph(1)], 1, w(1))
+    If (mode=='busy-eq') Call walker%measure%complete()
+    Call walker%device%g%complete(walker%logical_id,0)
     G_d = Gh(:,:,:,2)
     If (control == 1) G_d = G_d + 1.d-6*Gh(:,:,:,1)
     ! H->D: test input, the device copy of G is set by the host
     Call Sync_to_device('test input', size(G_d), G_d)
-    g_dev_ok = .true.
-    Call gpu_measure_g_dev(Z0)                         ! G_d is current: nothing is copied
-    Call Measure_eq([field_view_t(walker%sigma)], G_d, Ndim, N_FL, 1, [ph(2)], 1, w(2))
+    Do k=1,N_FL
+       Call walker%device%g%device_wrote(walker%logical_id,k)
+    Enddo
+    walker%GR = Z0
+    Call gpu_measure_g_dev(walker%device%g,walker%GR)                         ! G_d is current: nothing is copied
+    Call Measure_eq(walker%measure, [field_view_t(walker%sigma)], G_d, Ndim, N_FL, 1, [ph(2)], 1, w(2))
     Call gpu_measure_flush()
     Call pack_all(Dbuf, nbuf, blk, blabel)
     worst = compare(Hbuf, Dbuf, nhb, hblk, hlabel, 'equal time')
@@ -312,7 +320,7 @@ contains
        Do k = 1, 3
           nt = nts(k)
           Call fill_random(GT0); Call fill_random(G0T); Call fill_random(G00); Call fill_random(GTT)
-          Call Measure_tau([field_view_t(walker%sigma)], GT0, G0T, G00, GTT, Ndim, N_FL, 1, [ph(k)], nt, nt, 0, w(k), .false.)
+          Call Measure_tau(walker%measure, [field_view_t(walker%sigma)], GT0, G0T, G00, GTT, Ndim, N_FL, 1, [ph(k)], nt, nt, 0, w(k), .false.)
        Enddo
        Call pack_all(Hbuf, nhb, hblk, hlabel)
        Call Measure_pick('openmp_offload')
@@ -328,8 +336,10 @@ contains
           Call Sync_to_device('test input', size(G0T_d), G0T_d)
           Call Sync_to_device('test input', size(G_d), G_d)
           Call Sync_to_device('test input', size(GTT_d), GTT_d)
-          Call gpu_measure_g00_same(.false.)
-          Call Measure_tau([field_view_t(walker%sigma)], GT0_d, G0T_d, G_d, GTT_d, Ndim, N_FL, 1, [ph(k)], nt, nt, 0, w(k), .false.)
+          walker%measure%g00_same=.false.
+          If (mode=='busy-tau') Call walker%measure%reset(Ndim,N_FL,.true.,.true.)
+          Call Measure_tau(walker%measure, [field_view_t(walker%sigma)], GT0_d, G0T_d, G_d, GTT_d, Ndim, N_FL, 1, [ph(k)], nt, nt, 0, w(k), .false.)
+          If (mode=='busy-tau') Call walker%measure%complete()
        Enddo
        Call gpu_measure_flush()
        Call pack_all(Dbuf, nbuf, blk, blabel)
@@ -348,7 +358,7 @@ contains
             & 1.d3*tol, ', exceeded ', ok
        If (.not. ok) n_fail = n_fail + 1
     End Select
-    Call Finalize_gpu()
+    Call Finalize_gpu(walker)
     Call Walker_dealloc(walker)
     Call Clear_Ham_state()
   end Subroutine run_case
@@ -440,7 +450,7 @@ contains
     else
        Write(*,*) 'gpu-obs cover ', model, ': equal time and time displaced on the device'
     endif
-    Call Finalize_gpu()
+    Call Finalize_gpu(walker)
     Call Walker_dealloc(walker)
     Call Clear_Ham_state()
   end Subroutine cover_model
@@ -514,7 +524,7 @@ contains
        Write(*,*) 'gpu-obs plan ', rule, ': refused (', trim(reason), ')'
     endif
     Call Obs_dev_reset()
-    Call Finalize_gpu()
+    Call Finalize_gpu(walker)
     Call Walker_dealloc(walker)
     Call Clear_Ham_state()
   end Subroutine plan_rule

@@ -29,17 +29,17 @@ Langevin_HMC_mod, qmc_driver_mod, qmc_sweep_mod, qmc_walker_mod, qmc_init_mod, q
 load/store/host_sweep/obs_flush` (ALF_GPU); empty otherwise. They call `device_path_mod.F90` and the slot `walker_sync`
 (ADR 0007; `accelerate.md` §2-3). Temporary: the tempering ones dissolve into `tempering_mod`/`Global_mod`.
 
-### qmc_walker_mod.F90 — walker state (32–277)
-Purpose: one type holding all large per-walker arrays + init/stabilisation helpers.
-- `Type qmc_walker_t` (74–87): `GR(Ndim,Ndim,N_FL)`, `GR_Tilde` (same shape; symmetrised G),
-  `Test(Ndim,Ndim)` (precision-check copy), `Phase` (complex scalar), `Phase_array(N_FL)`,
-  `udvl(N_FL_eff)`, `udvr(N_FL_eff)` (Class UDV_State), `NSTM`, `Stab_nt(0:NSTM)`,
-  `udvst(NSTM,N_FL_eff)` (storage). All ALLOCATABLE because callees declare allocatable dummies (55–57).
+### qmc_walker_mod.F90 — walker state
+- Each `qmc_walker_t` owns its fields, stream, `GR(Ndim,Ndim,N_FL)`, precision copy `Test(Ndim,Ndim)`,
+  `Phase`, `Phase_array(N_FL)`, `udvl(N_FL_eff)`, `udvr(N_FL_eff)`, `NSTM`, `Stab_nt(0:NSTM)` and
+  `udvst(NSTM,N_FL_eff)`. The scratch contexts `cgr`, `tau`, `measure`, `batch` and `device` have separate lifetimes.
 - `Walker_layout(walker, Ltrot, Nwrap)` (100): NSTM = ceil(Ltrot/Nwrap); Stab_nt(n)=n*Nwrap, Stab_nt(NSTM)=Ltrot.
-- `Walker_alloc(walker)` (125): allocates arrays; calls `CGR_work_alloc(Ndim)`, `Tau_m_work_alloc`
-  (Ltau=1, finite T) or `Tau_p_work_alloc` (Ltau=1, projector); udvl/udvr `%init` (identity or WF_L/WF_R%P);
-  `udvst(NSTM,:)%reset('l')`.
-- `Walker_dealloc(walker)` (157).
+- `Walker_alloc` prepares `walker%cgr` and `walker%measure`. For `Ltau=1` it prepares `walker%tau` for the
+  selected finite-temperature or projector algorithm. It initialises the left and right UDV states and the
+  final left storage entry. The sweep prepares the group leader's `batch` before the slice loop.
+- Reserve work before the first write, complete it after the last reader, and release it with `Walker_dealloc`.
+  Overlapping use, reuse after invalidation and release during a call are errors. Device retirement precedes
+  walker teardown. See [the device lifetime](accelerate.md#4-device-memory-and-synchronisation).
 - `Walker_init_stack(walker)` (181): left propagation Ltrot→0 via WRAPUL, storing udvst(NST,:) for NST=NSTM-1..1.
 - `Walker_init_GR(walker)` (203): CGR (NVAR=1) per flavour + `Op_phase` → Phase_array, Phase = prod^N_SUN.
 - `Walker_set_nwrap(walker, Ltrot, Nwrap)` (#24): between sweeps, rebuilds Stab_nt, udvst and the left storage for a
@@ -54,7 +54,10 @@ Purpose: one type holding all large per-walker arrays + init/stabilisation helpe
   (must divide `N_walkers`), `Walker_group_count/_first/_last(ig)` (consecutive walkers), `Walker_group_enter/_leave(group)`
   (a group of one is active for the whole sweep), `Walker_select/_release(group, iw)` (inside a step: activate walker iw
   of a larger group). See §5.
-USEs: UDV_State_mod, Hamiltonian_main, Operator_mod(Op_phase), wrapul_mod, cgr1_mod, Control, Tau_m/Tau_p_mod.
+- `Walker_gather` reserves **all** members. Only the leader needs the arrays. Keep the enclosing `TARGET`
+  alive through `Walker_scatter`, which verifies lane order, nullifies the field and stream views, copies
+  results back and releases the members. Disjoint groups may be gathered together. Sharing a nonleader
+  between live groups or deallocating a member while a view is bound is invalid.
 
 ### qmc_sweep_mod.F90 — sequential sweeps (32–211)
 - `Sweep_up(group)`: τ = 0→Ltrot; see §2. Equal-time measurement at NTAU1 ∈ [LOBS_ST, LOBS_EN].
@@ -94,12 +97,12 @@ State: `GR_ST(Ndim,Ndim,N_FL)` private module array (64), backup for MALA / mult
 allocated by `Wrapgr_alloc` (74) only when needed (qmc_setup:218), freed by `Wrapgr_dealloc` (79, main:388–390).
 - `WRAPGRUP(...)` (85): G at slice NTAU (m=0) → NTAU+1, updates fields of slice NTAU+1. See §4.
 - `WRAPGRDO(...)` (237): G at slice NTAU (m=N_op), updates fields of NTAU, → NTAU-1. See §4.
-- `Wrapgr_PlaceGR(GR,m,m1,ntau)` (407): moves G inside a slice from "after vertex m" to "after vertex m1"
+- `Wrapgr_PlaceGR(nsigma,GR,m,m1,ntau)` (407): moves G inside a slice from "after vertex m" to "after vertex m1"
   (Op_Wrapup N_type 1+2 forward, Op_Wrapdo 2+1 backward).
-- `Wrapgr_Random_update(GR,m,ntau,PHASE,N_Global_tau)` (477): N_Global_tau moves from
+- `Wrapgr_Random_update(lanes,GR,m,ntau,PHASE,N_Global_tau)` (477): N_Global_tau moves from
   `ham%Global_move_tau(T0_Proposal_ratio,S0_ratio,Flip_list,Flip_length,Flip_value,ntau)`;
   Upgrade2 "Intermediate" for all but last flip, "Final" for last; on rejection with Flip_length>1 restore GR_ST.
-- `Wrapgr_Langevin_update(GR,m,ntau,PHASE,N_Global_tau_MALA,Delta_t,Max_Force)` (598): MALA on a
+- `Wrapgr_Langevin_update(lanes,GR,m,ntau,PHASE,N_Global_tau_MALA,Delta_t,Max_Force)` (598): MALA on a
   `ham%Global_MALA_move_tau` flip list (type-3 fields only); forces via `calculate_Force`; all flips "Intermediate";
   own Metropolis accept (755), Control_upgrade/_eff.
 - `wrapgr_sort` generic (59): `Wrapgr_sort_value` (778), `Wrapgr_sort_langevin` (823, also drops non-type-3).
@@ -144,14 +147,15 @@ Phase source (default, STAB3, STABLOG branch; acceleration key `cgr_phase` (`tra
 cpu-s1 (CG-ALF S1): phase of det(U_R^dagger U_L) = det_U(R) conj(det_U(L)) from the tracked `det_U` of the UDV
 states, no LU; 1 = LU (`DET_C_PHASE` of U_R^dagger U_L, underflow-safe, KNOWN_ISSUES "Determinant phase
 underflow"); 2 = both, compared at every CGR (`CGR_phase_compare`, stop above 1e-8; summary on stdout from
-`CGR_work_dealloc`). The debug switch `cgr_fault = det` (debug build; formerly `ALF_CGR_FAULT`) flips the tracked phase (test). An untracked U (`det_ok` false) stops the
-run. STAB1/STAB2 keep their own LU. The GPU path uses the acceleration key `cgr_phase` (`gpu_stab_mod`; the environment variable `ALF_GPU_CGR_LU` was removed, ticket #18).
-State: private work arrays `TPUP, RHS (N,N), DUP, TAU (N), IPVT, VISITED (N)` (41–43), allocated once by
-`CGR_work_alloc(N)` (48, from Walker_alloc), `CGR_work_dealloc` (54). Used only by the default (QR) branch.
-- `CGR(PHASE,NVAR,GRUP,udvr,udvl)` (59): $G=(1+U_R D_R V_R V_L D_L U_L)^{-1}$ (in ALF's storage convention),
+`CGR_dealloc`). The debug switch `cgr_fault = det` (debug build; formerly `ALF_CGR_FAULT`) flips the tracked phase (test). An untracked U stops the
+run when this phase is required. STAB1/STAB2 keep their own LU. The GPU path uses the acceleration key `cgr_phase` (`gpu_stab_mod`; the environment variable `ALF_GPU_CGR_LU` was removed, ticket #18).
+`CGR_workspace` holds the size-dependent matrices, permutations, pivoting and QR scratch for one
+walker. `CGR` and `CGRP` reserve the supplied context for one solve. The debug phase comparison
+counts and maximum belong to that same context and are printed on release.
+- `CGR(PHASE,NVAR,GRUP,udvr,udvl,ctx)` computes $G=(1+U_R D_R V_R V_L D_L U_L)^{-1}$ (in ALF's storage convention),
   PHASE = phase of det. NVAR=1: large scales in DL; NVAR=2: in DR. Dispatches to CGRP if `.not.allocated(udvl%V)` (projector).
-  Branches: STAB1/2 w/o STABLOG (81–197), default/STAB3/STABLOG (199–478, uses `QDRP_decompose`).
-- `CGRP(phase,GRUP,udvr,udvl)` (495): projector $G = 1 - U_R (U_L^\dagger U_R)^{-1} U_L^\dagger$.
+  STAB1/2 keep their LU. The default, STAB3 and STABLOG branches call `QDRP_factor` with preallocated work.
+- `CGRP(phase,GRUP,udvr,udvl,ctx)` computes the projector result $G = 1 - U_R (U_L^\dagger U_R)^{-1} U_L^\dagger$.
 
 ### cgr2_2_mod.F90 — time-displaced G at a stabilisation slice
 - `CGR2_2(GRT0,GR00,GRTT,GR0T,udv2,udv1,LQ)` (199): from right UDV `udv2` (0→τ) and left `udv1` (β→τ)
@@ -165,6 +169,9 @@ CGR2_2 STAB1/2, `Compute_Fermion_Det` (Global_mod:929).
 ### QDRP_decompose_mod.F90 — `Module QDRP_mod` (40)
 - `QDRP_decompose(Ndim,N_part,Mat,D,IPVT,TAU,WORK,LWORK)` (225): `la_zgeqp3` pivoted QR; D = |R_ii|, R rows scaled;
   allocates WORK (caller deallocates).
+- `QDRP_factor(Ndim,N_part,Mat,D,IPVT,TAU,WORK,LWORK,RWORK)` performs the same factorisation
+  with caller-supplied buffers. `CGR_alloc` queries their size once. The general `QDRP_decompose`
+  interface remains available to callers with call-local work, including CGR2_2.
 - `Pivot_phase(Phase,IPVT,N_size)` (268): sign of permutation.
 - `QDRP_prepivot(...,variant,nb)` (77): test-only pre-pivoted QR (variants 1 static norm sort, 2 two-pass, 3 blocked
   re-ranking), same contract as `QDRP_decompose`; used by the CGR / CGR2_2 QRs only with `-DQR_PREPIVOT[=v]`
@@ -181,17 +188,20 @@ Methods: `alloc(t[,t_part])` (132), `init(t,side[,P])` (169), `dealloc` (295), `
 "Projector" ⇔ `.not. allocated(%V)`.
 
 ### time_displaced_mod.F90 — slot time_displaced (ticket #26)
-Four operations chosen together (key `time_displaced`): `Tau_step_begin(GR, GT0, G0T, G00, GTT)` (G00 = GT0 = GTT = G,
-G0T = -(1-G), fresh udvr; the four pointers go to the variant's arrays), `Tau_step_slice(nt1, gtt)`,
-`Tau_step_stab(GR, udvst, nst, ntst, nt1, chk)` (WRAPUR + CGR2_2 per flavour, `chk(4,N_FL)` = (max, mean) of the four
-Control_Precision_tau pairs), `Tau_step_end()`. `Tau_step_add/declare/pick/on_device`. Host variant: tau_m_mod; device
-variant `openmp_offload`: gpu_tau_mod (hands over to the host variant when `gpu_tau_on` is off). Tests without
-Setup_accel: `call Tau_m_declare_settings(); call Tau_step_pick('host')`.
+The four operations share the supplied `Tau_workspace` and `Device_workspace`. The chosen variant
+controls the arrays returned by `Tau_step_begin(work,device,GR,GT0,G0T,G00,GTT)`. The pointers
+are valid for this pass only. `Tau_step_slice(work,device,nsigma,nt1,gtt)` advances the matrices.
+`Tau_step_stab(work,device,nsigma,GR,udvst,nst,ntst,nt1,chk)` applies WRAPUR and CGR2_2 per
+computed flavour and returns the four maximum and mean residuals. `Tau_step_end(work,device)`
+completes the final reader and releases the reservation. The host variant is in `tau_m_mod`.
+The device variant in `gpu_tau_mod` delegates to it when the device pass is off or this walker
+is in a host sweep. Tests without `Setup_accel` call `Tau_m_declare_settings()` and `Tau_step_pick('host')`.
 
 ### tau_m_mod.F90 — time-displaced measurements, finite T
-State: private work arrays of the host variant `h_GT0,h_G00,h_GTT,h_G0T (Ndim,Ndim,N_FL)` (target), `HLP4/5/6`, `udvr`;
-`Tau_m_work_alloc` / `Tau_m_work_dealloc` from Walker_alloc/dealloc.
-- `TAU_M(udvst,GR,PHASE,NSTM,NWRAP,STAB_NT,LOBS_ST,LOBS_EN)`: the control flow (once): needs G on slice 0 and udvst
+The host variant uses `work%GT0`, `work%G0T`, `work%G00`, `work%GTT`, `work%right` and residual scratch.
+The device variant uses the single mapped set. `TAU_M` invalidates the symmetrised G00 in the measurement
+workspace at begin, at each stabilisation and at end.
+- `TAU_M(work,device,measure,lanes,udvst,GR,PHASE,NSTM,NWRAP,STAB_NT,LOBS_ST,LOBS_EN)` needs G on slice 0 and udvst
   full of LEFT propagations. `Tau_step_begin`; per slice `Tau_step_slice` (GT0 PROPR, G0T PROPRM1, GTT both, or
   `Langevin_HMC%Wrap_Forces` for Langevin/HMC), measures through the slot `Measure_tau` (host: Symm, reconstruction,
   `ham%OBSERT(NT,GT0,G0T,G00,GTT,PHASE,Mc_step_weight)`) for NT=0..Ltrot; at Stab_nt `Tau_step_stab` and
@@ -199,29 +209,28 @@ State: private work arrays of the host variant `h_GT0,h_G00,h_GTT,h_G0T (Ndim,Nd
   For Langevin/HMC also the equal-time measurement on GTT (`Measure_tau(..., with_eq=.true.)`). Mc_step_weight =
   Delta_t_running for Langevin.
 - Host variant `Tau_m_begin_host`, `Tau_m_slice_host`, `Tau_m_stab_host`, `Tau_m_end_host`, offered by `Tau_m_declare_settings`.
-- `PROPR(AIN,NT)`: $A\leftarrow B(NT)A$; `PROPRM1(AIN,NT)`: $A\leftarrow A B^{-1}(NT)$. Public (used by tau_p).
+- `PROPR(nsigma,AIN,NT)` applies $A\leftarrow B(NT)A$ and `PROPRM1(nsigma,AIN,NT)` applies $A\leftarrow A B^{-1}(NT)$. Public (used by tau_p).
 
 ### tau_p_mod.F90 — time-displaced measurements, projector (42–361)
-State: private `GRUPB,GRUP,G00UP,G0TUP,GT0UP,GTTUP (LQ,LQ,N_FL)`, `TEMP` (the symmetrised copies are work arrays of
-the slot measure, `Prog/observables/measure_mod.F90`);
-`Tau_p_work_alloc` (68) / `Tau_p_work_dealloc` (79).
-- `Tau_p(udvl,udvr,udvst,GR,PHASE,NSTM,STAB_NT,NST_IN,LOBS_ST,LOBS_EN)` (104): input G on Stab_nt(NST_IN) ≤ Thtrot+1,
+The projector variant uses the four matrices and right propagation of `walker%tau` together with
+its `GRUP`, `GRUPB` and `temp` buffers. It passes the walker's separate solver to CGRP.
+- `Tau_p(work,solver,measure,lanes,udvl,udvr,udvst,GR,PHASE,NSTM,STAB_NT,NST_IN,LOBS_ST,LOBS_EN)` — input G on Stab_nt(NST_IN) ≤ Thtrot+1,
   storage full of left props for Stab_nt > that. Propagates to Thtrot+1, then measures (`Measure_tau`) for
   τ ∈ [0, Ltrot-2·Thtrot] with CGRP checks at Stab_nt (217–289); NCHECK fallback (300–317); Langevin/HMC tail (319–352).
 
 ### Global_mod.F90 — global (space-time) updates, parallel tempering (45–1044; everything public)
 State: private `Tempering_acceptance` (Obser_Vec, 62).
-- `Global_Updates(Phase,GR,udvr,udvl,Stab_nt,udvst,N_Global)` (453): precondition/postcondition: storage full of
+- `Global_Updates(solver,nsigma,Phase,GR,udvr,udvl,Stab_nt,udvst,N_Global)` starts and ends with storage full of
   left props, G on slice 0. Old weight via `Compute_Fermion_Det(...,"Full")`; N_Global proposals
   `ham%Global_move_log_T0(nsigma,log_T0,nsigma_old,size_clust)`; new weight `Compute_Fermion_Det(...,"Empty")` (refills udvst);
   `Compute_Ratio_Global`; accept/restore nsigma; at end rebuilds storage if last move rejected (600–621) and recomputes
   G/Phase with CGR (622–633). Counters: `Control_upgrade_Glob`, `Control_PrecisionP_Glob`.
 - `Compute_Ratio_Global(...)` (675, function): $T_0\,W(\sigma')/W(\sigma)$ = Ratio(1)·exp(Ratio(2)), incl.
   Gama, $e^{N_{SUN}\, g\,\alpha\,\Delta\phi}$, `ham%Get_Delta_S0_global`.
-- `Compute_Fermion_Det(Phase_det,Det_Vec,udvl,udvst,Stab_nt,storage)` (795): log|det| per flavour as Det_Vec(:,nf_eff)
+- `Compute_Fermion_Det(nsigma,Phase_det,Det_Vec,udvl,udvst,Stab_nt,storage)` returns log|det| per flavour as Det_Vec(:,nf_eff)
   (+phase); storage="Empty" recomputes udvl/udvst from scratch via WRAPUL.
-- `Exchange_Step(Phase,GR,udvr,udvl,Stab_nt,udvst,N_exchange_steps,Tempering_calc_det)` (111, TEMPERING only): replica
-  exchange; swaps nsigma via MPI; on accept recomputes storage/G (or MPI-swaps GR/udv*).
+- `Exchange_Step(solver,nsigma,Phase,GR,udvr,udvl,Stab_nt,udvst,N_exchange_steps,Tempering_calc_det)`
+  swaps fields during tempering. On acceptance it recomputes storage and G or exchanges them via MPI.
 - `Global_Tempering_setup` (994), `_init_obs` (1010), `_obser` (1022), `_Pr` (1038); `npbc_tempering` (function ending :984).
 USEs: Hamiltonian_main, MyMats(DET_C, DET_C_LU), Operator_mod(Op_phase), Control, Observables, Fields_mod, wrapul, cgr1.
 
@@ -230,13 +239,13 @@ USEs: Hamiltonian_main, MyMats(DET_C, DET_C_LU), Operator_mod(Op_phase), Control
   `Update_scheme` (string), `L_Forces` (cached forces valid), `Delta_t_running`, `Delta_t_Langevin_HMC`, `Max_Force`,
   `Leapfrog_Steps`, `Det_vec_old`, `Phase_Det_old`, `Forces(N_op,Ltrot)` (complex), `Forces_0(N_op,Ltrot)` (real).
 - Module instances: `Langevin_HMC` (Langevin or HMC), `Metropolis_Langevin` (global MALA) (95).
-- Methods: `make`=`Langevin_HMC_setup` (742), `clean` (862), `Wrap_Forces`=`Wrapgrup_Forces(this,Gr,NT1)` (201;
+- Methods: `make`=`Langevin_HMC_setup` (742), `clean` (862), `Wrap_Forces`=`Wrapgrup_Forces(this,nsigma,Gr,NT1)` (201;
   propagates G NT→NT1 like WRAPGRUP without updates and stores forces of slice NT1), `Update`=`Langevin_HMC_update`
-  (345; select case scheme), `calc_Forces`=`Langevin_HMC_Forces(this,Phase,GR,GR_Tilde,Test,udvr,udvl,Stab_nt,udvst,
+  selects the scheme. `calc_Forces` calls `Langevin_HMC_Forces(this,lanes,Phase,GR,solver,device,measure,Test,udvr,udvl,Stab_nt,udvst,
   LOBS_ST,LOBS_EN,Calc_Obser_eq)` (114; full up-sweep computing forces, stabilising, optionally measuring),
   `set_L_Forces` (919), `set_det_OLD` (934), `get/set_Update_scheme` (952/970), `get_Delta_t_running` (1001).
-- Public free routines: `Langevin_HMC_Reset_storage(Phase,GR,udvr,udvl,Stab_nt,udvst)` (267; refill storage with left
-  props, G on slice 0), `calculate_Force(n,ntau,gr)` (1016; force of one type-3 vertex; used by Wrapgr_mod MALA).
+- `Langevin_HMC_Reset_storage(solver,device,nsigma,Phase,GR,udvr,udvl,Stab_nt,udvst)` rebuilds left
+  propagations and G at slice 0. `calculate_Force` evaluates one type-3 vertex for MALA.
 USEs: Hamiltonian_main, UDV_State_mod, Control, Hop_mod, Operator_mod, wrapur/wrapul, cgr1; Global_mod (inside update).
 
 ### control_mod.F90 — `module Control` (46–719): statistics & sanity checks
@@ -282,7 +291,7 @@ main (main.F90; the set-up lines below up to Write_info_parameters are in QMC_in
    ├─ ham%Pr_obs; [TEMPERING] Global_Tempering_Pr     main:368–371
    ├─ Fields_out(walker%sigma, Group_Comm, logical_id, parameter_group)   (writes confout)
    └─ make_truncation (CPU_MAX)                        main:378
-teardown: Walker_dealloc, Wrapgr_dealloc?, Clear_Ham_state, Control_Print, Write_info_end   main:387–406
+teardown: Device_retire for additional walkers, Device_finalize for the first, Walker_dealloc, Wrapgr_dealloc?, Clear_Ham_state, Control_Print, Write_info_end   main:387–406
 ```
 
 Sequential sweep detail:
@@ -290,30 +299,32 @@ Sequential sweep detail:
 Sweep_up (qmc_sweep:75)
   Stab_begin(walker,+1)  (host variant: Reset_udv(udvr,'r'))
   DO NTAU=0,Ltrot-1
-    WRAPGRUP(GR,NTAU,PHASE,...)                               qmc_sweep:87
+    Walker_sync_g(walker,SYNC_G_WRAP,on_dev)  (GR below is G_d when on_dev)
+    WRAPGRUP(lanes,GR,NTAU,PHASE,...)
       Propagate_slice(GR,..,ntau1,+1): slot, host variant Hop_mod_mmthr + Hop_mod_mmthl_m1 (kinetic B_T(ntau1) wrap)
       DO n=Nt_sequential_start..end:  Op_Wrapup(N_type=1) → [MALA prop.] → Upgrade2 → Op_Wrapup(N_type=2) [→ MALA accept]
       [N_Global_tau>0]      Wrapgr_Random_update  → ham%Global_move_tau, Wrapgr_PlaceGR, Upgrade2
       [N_Global_tau_MALA>0] Wrapgr_Langevin_update → ham%Global_MALA_move_tau, calculate_Force, Upgrade2
-      Wrapgr_PlaceGR(GR,m,N_op,ntau1)  (bring G to m=N_op)
+      Wrapgr_PlaceGR(nsigma,GR,m,N_op,ntau1)  (bring G to m=N_op)
     IF NTAU1==Stab_nt(NST):  Stabilise(walker,NST,+1): slot step WRAPUR(Stab_nt(NST-1),NTAU1,udvr); udvl←udvst(NST);
                              udvst(NST)←udvr; CGR (NVAR=2 if NTAU1>Ltrot/2); then Control_PrecisionG_vals/P
     IF NTAU1∈[LOBS_ST,LOBS_EN]: Walker_sync_g(walker,SYNC_G_MEASURE,on_dev) (slot walker_sync; host: on_dev=.false.)
-                                 Measure_eq(GR,..,[PHASE],NTAU1,1.0): slot measure, host variant (measure_mod);
-                                 on_dev: Measure_eq(G_d,..) (device variant, gpu_measure_mod)
+                                 Measure_eq(measure,lanes,GR,..,[PHASE],NTAU1,1.0) (host variant, measure_mod)
+                                 on_dev → Measure_eq(measure,lanes,G_d,..) (device variant, gpu_measure_mod)
                                  [Symm: Hop_mod_Symm→work array]; [ham%GR_reconstruction]; ham%Obser
 Sweep_down (qmc_sweep:135)
   Stab_begin(walker,-1)  (host variant: Reset_udv(udvl,'l'))
   DO NTAU=Ltrot,1,-1
-    WRAPGRDO(GR,NTAU,PHASE,...)                               qmc_sweep:145
-      [global-τ moves first at m=N_op] → Wrapgr_PlaceGR(GR,N_op,m1)
+    Walker_sync_g(walker,SYNC_G_WRAP,on_dev)
+    WRAPGRDO(lanes,GR,NTAU,PHASE,...)
+      [global-τ moves first at m=N_op] → Wrapgr_PlaceGR(nsigma,GR,N_op,m1)
       DO n=Nt_sequential_end..start,-1: Op_Wrapdo(N_type=2) → Upgrade2 → Op_Wrapdo(N_type=1, new field)
       Propagate_slice(GR,..,ntau,-1): slot, host variant Hop_mod_mmthl + Hop_mod_mmthr_m1
     IF NTAU1∈[LOBS_ST,LOBS_EN]: Measure_eq(...)     (measurement BEFORE stabilisation on the way down)
     IF Stab_nt(NST)==NTAU1≠0: Stabilise(walker,NST,-1): WRAPUL(Stab_nt(NST+1),NTAU1,udvl); udvr←udvst(NST);
                               udvst(NST)←udvl; CGR; guard. [projector, Ltau=1, Stab_nt(NST)≤Thtrot+1<Stab_nt(NST+1)] Tau_p
   Stabilise(walker,0,-1): WRAPUL(Stab_nt(1),0,udvl); Reset_udv(udvr,'r'); Reset_udv(udvst(NSTM,:),'l'); CGR (NVAR=1); guard
-  [Ltau=1, finite T] TAU_M(udvst,GR,PHASE,NSTM,Nwrap,Stab_nt,LOBS_ST,LOBS_EN) → PROPR/PROPRM1, WRAPUR, CGR2_2, Measure_tau
+  [Ltau=1, finite T] TAU_M(work,device,measure,lanes,udvst,GR,PHASE,NSTM,Nwrap,Stab_nt,LOBS_ST,LOBS_EN) → PROPR/PROPRM1, WRAPUR, CGR2_2, Measure_tau
   [Ltau=1, projector, Stab_nt(1)>Thtrot+1] Tau_p(...,NST_IN=0)
 ```
 Invariant between sweeps: G on slice 0, udvst holds LEFT propagations (β→Stab_nt(n)), udvl on slice 0.
@@ -326,7 +337,7 @@ Global_Updates, Langevin/HMC/MALA, Exchange_Step all assume and restore the "G o
 | Data | Owner / declaration | Written by | Read by |
 |---|---|---|---|
 | `GR(Ndim,Ndim,N_FL)` | walker (qmc_walker:76) | Walker_init_GR, Recompute_GR_phase (CGR), WRAPGRUP/WRAPGRDO (Hop_mod, Op_Wrapup/do, Upgrade2), Wrapgr_PlaceGR, Global_Updates (622–630), Exchange_Step, Langevin_HMC_Forces/Reset_storage/Wrap_Forces, Measure_eq (reconstruction in place without Symm) | Measure_eq (via qmc_sweep), Tau_m/Tau_p (as G00 input), calculate_Force |
-| `GR_Tilde`, `Test` | walker (76–77) | GR_Tilde: no longer written (the slot measure has its own Symm work array; still passed to Langevin_HMC_Forces / gpu_lang_forces); Test: Recompute_GR_phase / Langevin_HMC_Forces | Control_PrecisionG |
+| `Test` | walker | Recompute_GR_phase, Langevin_HMC_Forces | Control_PrecisionG |
 | `GR_ST` | Wrapgr_mod private (64) | WRAPGRUP/DO MALA path (144,316), Wrapgr_Random_update (546), Wrapgr_Langevin_update (671) | rejection restore |
 | `Phase`, `Phase_array` | walker (79–80) | Walker_init_GR, Recompute_GR_phase, Upgrade2 (Final+accept, upgrade:227), MALA paths in Wrapgr (188, 339, 720), Global_Updates, Langevin_HMC_* | ham%Obser/OBSERT, Upgrade2 weight, Control_PrecisionP |
 | `udvl`, `udvr` (N_FL_eff) | walker (82) | Reset_udv, WRAPUL/WRAPUR, sweeps (copy from udvst), Compute_Fermion_Det, Reset_storage | CGR, Tau_p |
@@ -337,7 +348,10 @@ Global_Updates, Langevin/HMC/MALA, Exchange_Step all assume and restore the "G o
 | `WF_L/WF_R(N_FL)` (%P: Ndim×N_part) | Hamiltonian_main:208–209 | ham%Ham_set | Walker_alloc, Reset_udv, Global_mod, Langevin_HMC (projector only) |
 | `Ndim, N_FL, N_FL_eff, N_SUN, Ltrot, Thtrot, Projector, Symm, reconstruction_needed, Calc_Fl_map, Group_Comm` | Hamiltonian_main:210–221 (protected) | Ham_set / Setup_flavor_map / Set_Group_Comm | all |
 | Runtime parameters | `Module QMC_runtime_var` (QMC_runtime_var_mod.F90:32; private vars, `get_*`/`set_*`; namelists VAR_QMC 80, VAR_TEMP 77, VAR_HAM_NAME 89) | read: `read_and_broadcast_QMC_var_and_ham_name` (917); modified by `apply_CPU_MAX_policy` (322, NBin), `set_default_values_measuring_interval`, `set_default_global_tau_sampling` (353), setters in Setup_update_schemes (213–216), `apply_Langevin_overrides` (333), `check_MALA_variables`; frozen by `lock_QMC_runtime_settings` at end of `check_update_schemes_compatibility` (312); later `set_*` abort via `ensure_settings_unlocked` | main, qmc_sweep (all WRAPGR* args), qmc_driver, qmc_setup, qmc_walker (get_Ltau) |
-| Kernel work arrays | cgr1 (TPUP…), tau_m (G00…), tau_p (GRUP…) module privates | *_work_alloc from Walker_alloc | own routine only |
+| Solver and tau scratch | `walker%cgr`, `walker%tau` | CGR, CGRP, TAU_M, Tau_p | current solve or pass |
+| Measurement scratch | `walker%measure` | Symm and reconstruction | model call before completion |
+| Group G, phases and borrowed views | leader's `batch` | Walker_gather and the selected slot | Walker_scatter |
+| Device validity and host QR work | `walker%device` | walker_sync, stabilisation and tau operations | owner of the width-one mapping |
 | Acceptance / precision stats | Control module SAVE vars | Control_* | Control_Print |
 | Langevin/HMC forces | `Langevin_HMC%Forces/Forces_0`, `Metropolis_Langevin%…` | Wrapgrup_Forces, ham%Ham_Langevin_HMC_S0 | update step, tau_m/tau_p via Wrap_Forces |
 
@@ -347,12 +361,13 @@ itself does not USE QMC_runtime_var.
 ---------------------------------------------------------------------------------------------
 ## 4. Hook points for a new local-update scheme (delayed / submatrix updates)
 
-### Signatures (verbatim)
+### Wrap and update arguments
 ```fortran
-! Wrapgr_mod.F90:85
-SUBROUTINE WRAPGRUP(GR,NTAU,PHASE,Propose_S0,Nt_sequential_start, Nt_sequential_end, N_Global_tau, &
+! Wrapgr_mod.F90
+SUBROUTINE WRAPGRUP(lanes,GR,NTAU,PHASE,Propose_S0,Nt_sequential_start, Nt_sequential_end, N_Global_tau, &
            &        Sequential_MALA, Delta_t_MALA_sequential, Max_Force_MALA_sequential, &
            &        N_Global_tau_MALA, Delta_t_MALA_global_tau, Max_Force_MALA_global_tau)
+  Type(field_view_t), intent(in) :: lanes(:)
   COMPLEX (Kind=Kind(0.d0)), INTENT(INOUT), allocatable ::  GR(:,:,:)
   COMPLEX (Kind=Kind(0.d0)), INTENT(INOUT) ::  PHASE
   INTEGER, INTENT(IN) :: NTAU                       ! 0..Ltrot-1; updates slice NTAU1=NTAU+1
@@ -361,13 +376,15 @@ SUBROUTINE WRAPGRUP(GR,NTAU,PHASE,Propose_S0,Nt_sequential_start, Nt_sequential_
   Real    (kind=Kind(0.d0)), intent(in) :: Delta_t_MALA_sequential, Delta_t_MALA_global_tau
   real    (kind=kind(0.d0)), intent(in) :: Max_Force_MALA_sequential, Max_Force_MALA_global_tau
 
-! Wrapgr_mod.F90:237  -- identical argument list; NTAU in Ltrot..1, updates slice NTAU
-SUBROUTINE WRAPGRDO(GR,NTAU,PHASE,Propose_S0,Nt_sequential_start, Nt_sequential_end, N_Global_tau, &
+! Wrapgr_mod.F90, identical arguments, NTAU in Ltrot..1, updates slice NTAU
+SUBROUTINE WRAPGRDO(lanes,GR,NTAU,PHASE,Propose_S0,Nt_sequential_start, Nt_sequential_end, N_Global_tau, &
            &        Sequential_MALA, Delta_t_MALA_sequential, Max_Force_MALA_sequential, &
            &        N_Global_tau_MALA, Delta_t_MALA_global_tau, Max_Force_MALA_global_tau)
 
-! upgrade_mod.F90:106
-Subroutine Upgrade2(GR,N_op,NT,PHASE,Hs_new, Prev_Ratiotot, S0_ratio, T0_proposal_ratio, toggle,  mode)
+! upgrade_mod.F90
+Subroutine Upgrade2(lanes,GR,N_op,NT,PHASE,Hs_new, Prev_Ratiotot, S0_ratio, T0_proposal_ratio, toggle, mode, explicit_g)
+  Type(field_view_t), intent(in) :: lanes(:)
+  Logical, optional, intent(in) :: explicit_g
   Complex (Kind=Kind(0.d0)), INTENT(INOUT) :: GR(Ndim,Ndim, N_FL)   ! explicit shape
   Complex (Kind=Kind(0.d0)), INTENT(INOUT) :: Prev_Ratiotot
   Integer                  , INTENT(IN)    :: N_op, Nt
@@ -377,9 +394,8 @@ Subroutine Upgrade2(GR,N_op,NT,PHASE,Hs_new, Prev_Ratiotot, S0_ratio, T0_proposa
   Character (Len=64)       , INTENT(IN)    :: Mode                   ! "Final" | "Intermediate" (case-insensitive)
   Logical                  , INTENT(INOUT) :: toggle                 ! .true. if accepted
 ```
-Callers: qmc_sweep:87 / :145 only (both pass all 13 args from QMC_runtime_var getters).
-Upgrade2 callers: Wrapgr:176 (UP, both modes), :338 (DO, MALA "Intermediate"), :380 (DO "Final"),
-:557/:568 (Random_update), :711 (Langevin_update).
+`Wrap_slice` in `qmc_sweep_mod` supplies the lane views, the selected G, phase and update parameters.
+`Wrapgr_mod` calls `Upgrade2` for single-walker proposals.
 
 ### What Upgrade2 does (upgrade:106–305), per call
 1. op_dim = max_nf Op_V(N_op,nf)%N_non_zero; allocates Mat(op_dim,op_dim), Delta(op_dim,N_FL_eff), u,v,x_v,y_v,xp_v(Ndim,op_dim).
@@ -410,15 +426,15 @@ DO n = Nt_sequential_start, Nt_sequential_end           (130)
    [L_MALA] phase update, force_new, proposal ratio, own Metropolis; reject ⇒ nsigma,Gr,phase restored (187–215)
 ENDDO
 m = Nt_sequential_end (or 0)                                (218–222)
-[N_Global_tau>0]      Wrapgr_Random_update(GR,m,ntau1,PHASE,N_Global_tau)                          (223–226)
-[N_Global_tau_MALA>0] Wrapgr_Langevin_update(GR,m,ntau1,PHASE,N_Global_tau_MALA,Delta_t,Max_Force) (227–230)
-[either>0]            Wrapgr_PlaceGR(GR,m,Size(OP_V,1),ntau1)                                      (231)
+[N_Global_tau>0]      Wrapgr_Random_update(lanes,GR,m,ntau1,PHASE,N_Global_tau)                          (223–226)
+[N_Global_tau_MALA>0] Wrapgr_Langevin_update(lanes,GR,m,ntau1,PHASE,N_Global_tau_MALA,Delta_t,Max_Force) (227–230)
+[either>0]            Wrapgr_PlaceGR(nsigma,GR,m,Size(OP_V,1),ntau1)                                      (231)
 ```
 WRAPGRDO, slice NTAU (Wrapgr:277–401): ORDER REVERSED — global-τ moves first:
 ```
 m = Size(OP_V,1)
-[N_Global_tau>0] Wrapgr_Random_update(GR,m,ntau,...); [N_Global_tau_MALA>0] Wrapgr_Langevin_update(GR,m,ntau,...)  (278–286)
-m1 = Nt_sequential_end (or 0); [either>0] Wrapgr_PlaceGR(GR,m,m1,ntau)                         (289–294)
+[N_Global_tau>0] Wrapgr_Random_update(lanes,GR,m,ntau,...); [N_Global_tau_MALA>0] Wrapgr_Langevin_update(lanes,GR,m,ntau,...)  (278–286)
+m1 = Nt_sequential_end (or 0); [either>0] Wrapgr_PlaceGR(nsigma,GR,m,m1,ntau)                         (289–294)
 DO n = Nt_sequential_end, Nt_sequential_start, -1                                               (297)
    [L_MALA] nsigma_st, phase_st, force_old = calculate_force(n,ntau,Gr)  (G here is in site basis, after vertex n)
    Op_Wrapdo(Gr(:,:,nf),Op_V(n,nf),HS_Field,Ndim,2,ntau)    ! N_type=2: to eigenbasis of vertex n (309)
@@ -503,12 +519,21 @@ GR ← B_T(ntau)^{-1} GR B_T(ntau)                         (slot Propagate_slice
   It passes the fields and destination arrays explicitly to `Obser` and `ObserT`. The sweep copies
   reconstructed flavours back. The time-displaced step still runs per walker.
 - Each walker owns all mutable field values and its optional restart cache. Read-only vertex types
-  and flip protocols come from a single layout set from `Op_V(:,1)`. The process still shares kernel work arrays (`cgr1`, `tau_m/p`, allocated
-  once: `n_walkers_alloc`), `Wrapgr_mod` `GR_ST`, low-rank pending state (flushed at every slice end; `Walker_deactivate`
-  asserts it), `Control` statistics (sums over walkers like the MPI reduction), observable accumulators (one bin per
-  process averages over its walkers; format unchanged; walkers are independent chains, so error bars stay valid).
+  and flip protocols come from a single layout set from `Op_V(:,1)`. The scratch contexts above can be
+  interleaved at completed boundaries. This does not make the entire algorithm concurrent.
+  `Wrapgr_mod` keeps `GR_ST` and the device variant keeps its rollback buffer for the local proposal.
+  Delayed and submatrix pending state remains shared. Flush it at the existing slice end before the
+  walker switch. `Walker_deactivate` and the device boundary check that there is no pending work.
+  Force caches belong to the continuous update scheme. `Control` statistics and the observable
+  accumulators still combine the walkers in a process. Supplying a measurement workspace does not
+  change destination ownership or the bin format.
 - Refused for N_walkers > 1 (`check_update_schemes_compatibility`): Langevin, HMC, MALA (their cached forces are not per
   walker yet) and tempering builds. Device paths retain their existing restrictions on grouping and supported variants.
 - Gate: `testsuite/walkers/walker_gate.py` (N walkers = N separate runs and = N MPI ranks, confout byte-identical; restart;
   groups of 2 and 4 = independent walkers, confout byte-identical, observables within 1e-10);
   unit tests `40-walker` (field, cache and stream isolation) and `85-walker-fields` (reversed measurements).
+- `345-walker-work` compares a two-site analytic reference and byte traces under two schedules.
+  Its negative controls include overlapping strided groups, live teardown and nonfinite components.
+  `345-cgr-workspace` checks independent solves and reuse. For serial text DEBUG builds with
+  `GPU=host`, `walkers-mixed-restore` compares four mixed-update checkpoints with four independent
+  runs and checks that deliberately skipping the device restore breaks the comparison.

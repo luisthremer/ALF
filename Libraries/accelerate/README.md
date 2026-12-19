@@ -68,6 +68,11 @@ tickets #21-#28. How to add a slot or variant: `docs/ai/readability/notes/slots.
 
 ## Device memory
 
+`Device_workspace` holds a walker's host QR scratch, determinant flags and `G_mirror_t`. The latter
+binds a stable host array to the one width-one mapping and tracks validity by flavour. Use
+`gpu_g_host` at a host reader after the pending update flush. Complete the mapping and park the
+current result before loading the next walker. See [the ownership and copy rules](../../docs/ai/codemap/accelerate.md#width-one-walker-ownership).
+
 Every array the device path keeps on the device is declared in `device_memory_mod.F90` and mapped and unmapped only
 there (`Dev_map_<group>` / `Dev_unmap_<group>`, one pair per group of arrays; the module that fills the host array
 allocates it and calls the map routine). Kernels of the device variants in `Prog/` use the arrays by use association and never map or copy.

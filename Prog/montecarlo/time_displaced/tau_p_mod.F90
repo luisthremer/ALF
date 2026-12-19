@@ -45,37 +45,16 @@
        Use accelerate_mod, only: Measure_eq, Measure_tau
        Use UDV_State_mod, only: UDV_State
        Use Langevin_HMC_mod, only: Langevin_HMC
+       Use time_displaced_mod, only: Tau_workspace
        Use tau_m_mod, only: PropR, PropRm1
-       use cgr1_mod, only: cgrp
+       use cgr1_mod, only: cgrp, CGR_workspace
        Use MyMats, only: MMULT
        Use files_mod, only: str_to_upper
        use wrapur_mod, only: WRAPUR
        Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
        Use iso_fortran_env, only: error_unit
 
-       ! Work arrays of Tau_p. They are allocated once per run by
-       ! Tau_p_work_alloc, called from Walker_alloc when time-displaced
-       ! quantities are measured with the projector, instead of on every call;
-       ! this is where a GPU build maps them to the device.
-       Complex (Kind=Kind(0.d0)), Dimension(:,:,:), Allocatable, private :: GRUPB, GRUP
-       Complex (Kind=Kind(0.d0)), Dimension(:,:,:), Allocatable, private :: G00UP, G0TUP, GT0UP, GTTUP
-       Complex (Kind=Kind(0.d0)), Dimension(:,:),   Allocatable, private :: TEMP
-
      Contains
-
-        !> Allocates the work arrays of Tau_p (the symmetrised copies are work arrays of the slot measure).
-        SUBROUTINE Tau_p_work_alloc
-          Integer :: LQ
-          LQ = Ndim
-          ALLOCATE (  GRUPB(LQ,LQ,N_FL), GRUP(LQ,LQ,N_FL), G00UP(LQ,LQ,N_FL), G0TUP(LQ,LQ,N_FL), &
-               &      GT0UP(LQ,LQ,N_FL),  GTTUP(LQ,LQ,N_FL), TEMP(LQ,LQ) )
-        END SUBROUTINE Tau_p_work_alloc
-
-        !> Releases the work arrays of Tau_p.
-        SUBROUTINE Tau_p_work_dealloc
-          DEALLOCATE (GRUPB, GRUP, G00UP, G0TUP, GT0UP,  GTTUP, TEMP)
-        END SUBROUTINE Tau_p_work_dealloc
-
 
 !--------------------------------------------------------------------
 !> @author
@@ -96,14 +75,18 @@
 !>                observables are  measured.      
 !--------------------------------------------------------------------
 
-       SUBROUTINE Tau_p(lanes, udvl, udvr, udvst, GR, PHASE, NSTM, STAB_NT, NST_IN, LOBS_ST, LOBS_EN )
+       SUBROUTINE Tau_p(work, solver, measure, lanes, udvl, udvr, udvst, GR, PHASE, NSTM, STAB_NT, NST_IN, LOBS_ST, LOBS_EN )
          Use field_state_mod, only: field_view_t
 
+         Use slot_measure_mod, only: Measure_workspace
          Implicit none
+         Type(Measure_workspace), intent(inout) :: measure
+         Type(CGR_workspace), intent(inout) :: solver
 
         ! Storage is full with U^{<} (left)  propagations.
 
 
+         Type(Tau_workspace), intent(inout) :: work
          Type(field_view_t), intent(in) :: lanes(:)
         Integer, Intent(In) :: NSTM, NST_IN
         CLASS(UDV_State), Dimension(:), ALLOCATABLE, INTENT(IN) :: udvl, udvr
@@ -113,9 +96,7 @@
         Integer, Intent(In) :: LOBS_ST, LOBS_EN
         
 !       Local.
-        CLASS(UDV_State), Dimension(:), ALLOCATABLE :: udvr_local
         Complex (Kind=Kind(0.d0)) :: DETZ
-        ! GRUPB, GRUP, G00UP, ..., TEMP: module work arrays, see Tau_p_work_alloc
 
         Integer :: LQ , I, NF, nf_eff, NT1, NT_ST, NT, NTAU, NTAU1, NCHECK
         Real (Kind=Kind(0.d0)) :: Mc_step_weight
@@ -127,105 +108,99 @@
         if ( str_to_upper(Langevin_HMC%get_Update_scheme()) == "LANGEVIN" ) Mc_step_weight =  Langevin_HMC%get_Delta_t_running()
 
         
-        if (.not. allocated(GRUP)) then
-           write(error_unit,*) "Tau_p: work arrays not allocated (call Tau_p_work_alloc)"
-           CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
-        endif
-        ALLOCATE ( udvr_local(N_FL_eff) )
-
-        do nf_eff=1,N_FL_eff
-           call udvr_local(nf_eff)%alloc(ndim,udvr(nf_eff)%N_part)
-           udvr_local(nf_eff)=udvr(nf_eff)
+        Call work%reset(Ndim,N_FL,N_FL_eff,.true.)
+        Do nf_eff=1,N_FL_eff
+           Call work%right(nf_eff)%assign(udvr(nf_eff))
         enddo
 
-        GTTUP = GR ! On time slice Stab_nt(NST_IN)
+        work%GTT = GR ! On time slice Stab_nt(NST_IN)
         NT_ST = NST_IN
         do NT = Stab_nt(NT_ST)+1, Thtrot + 1
            If  ( str_to_upper(Langevin_HMC%get_Update_scheme()) == "LANGEVIN" &
               & .or. str_to_upper(Langevin_HMC%get_Update_scheme()) == "HMC" ) then            
-              Call Langevin_HMC%Wrap_Forces(lanes(1)%sigma, GTTUP,NT)
+              Call Langevin_HMC%Wrap_Forces(lanes(1)%sigma, work%GTT,NT)
            else
-              CALL PROPRM1 (lanes(1)%sigma, GTTUP,NT)
-              CALL PROPR   (lanes(1)%sigma, GTTUP,NT)
+              CALL PROPRM1 (lanes(1)%sigma, work%GTT,NT)
+              CALL PROPR   (lanes(1)%sigma, work%GTT,NT)
            endif
            If (( str_to_upper(Langevin_HMC%get_Update_scheme()) == "LANGEVIN"  &
               & .or. str_to_upper(Langevin_HMC%get_Update_scheme()) == "HMC" ) &
               .and. NT .ge. LOBS_ST .and. NT .le. LOBS_EN ) then
-              CALL Measure_eq(lanes, GTTUP, Ndim, N_FL, 1, [PHASE], NT, Mc_step_weight)   ! slot measure
+              CALL Measure_eq(measure, lanes, work%GTT, Ndim, N_FL, 1, [PHASE], NT, Mc_step_weight)   ! slot measure
            endif
            IF ( NT .EQ. STAB_NT(NT_ST+1) ) THEN
-              Call Wrapur(lanes(1)%sigma, STAB_NT(NT_ST), STAB_NT(NT_ST+1), UDVR_local)
+              Call Wrapur(lanes(1)%sigma, STAB_NT(NT_ST), STAB_NT(NT_ST+1), work%right)
               do nf_eff=1,N_FL_eff
                  nf=Calc_Fl_map(nf_eff)
-                 CALL CGRP(DetZ, GRUP(:,:,nf), udvr_local(nf_eff), udvst(nt_st + 1,nf_eff))
+                 CALL CGRP(DetZ, work%GRUP(:,:,nf), work%right(nf_eff), udvst(nt_st + 1,nf_eff), solver)
               enddo
               Do nf_eff = 1,N_FL_eff
                  nf=Calc_Fl_map(nf_eff)
-                 Call Control_Precision_tau(GTTUP(:,:,nf), GRUP(:,:,nf), Ndim)
+                 Call Control_Precision_tau(work%GTT(:,:,nf), work%GRUP(:,:,nf), Ndim)
               enddo
-              GTTUP = GRUP
+              work%GTT = work%GRUP
               NT_ST = NT_ST+1
            endif
         enddo
 
-        GRUPB = GTTUP
+        work%GRUPB = work%GTT
         do nf_eff=1,N_FL_eff
            nf=Calc_Fl_map(nf_eff)
            do I=1,Ndim
-              GRUPB(I,I,nf)=GRUPB(I,I,nf)-1.d0
+              work%GRUPB(I,I,nf)=work%GRUPB(I,I,nf)-1.d0
            enddo
         enddo
 
-        G00UP = GTTUP
-        !GTTUP = GTTUP
-        GT0UP = GTTUP
-        G0TUP = GRUPB
+        work%G00 = work%GTT
+        !work%GTT = work%GTT
+        work%GT0 = work%GTT
+        work%G0T = work%GRUPB
         NTAU   = 0
         ! slot measure (Symm, reconstruction, ham%OBSERT): G00 and GTT on slice Thtrot+1
-        CALL Measure_tau(lanes, GT0UP, G0TUP, G00UP, GTTUP, Ndim, N_FL, 1, [PHASE], NTAU, Thtrot + 1, Thtrot + 1, Mc_step_Weight, &
+        CALL Measure_tau(measure, lanes, work%GT0, work%G0T, work%G00, work%GTT, Ndim, N_FL, 1, [PHASE], NTAU, Thtrot + 1, Thtrot + 1, Mc_step_Weight, &
              &           .false.)
         NCHECK = 0
         DO NT = THTROT+1, Ltrot-THTROT
            ! UR is on time slice NT
            NTAU = NT - THTROT -1
            IF ( NT .EQ. STAB_NT(NT_ST+1) .and. NTAU /= 0) THEN
-              Call Wrapur(lanes(1)%sigma, STAB_NT(NT_ST), STAB_NT(NT_ST+1), UDVR_local)
+              Call Wrapur(lanes(1)%sigma, STAB_NT(NT_ST), STAB_NT(NT_ST+1), work%right)
               do nf_eff=1,N_FL_eff
                  nf=Calc_Fl_map(nf_eff)
-                 CALL CGRP(DetZ, GRUP(:,:,nf), udvr_local(nf_eff), udvst(nt_st + 1,nf_eff))
+                 CALL CGRP(DetZ, work%GRUP(:,:,nf), work%right(nf_eff), udvst(nt_st + 1,nf_eff), solver)
               enddo
               NT_ST = NT_ST+1
               Do nf_eff = 1,N_FL_eff
                  nf=Calc_Fl_map(nf_eff)
-                 Call Control_Precision_tau(GTTUP(:,:,nf), GRUP(:,:,nf), Ndim)
+                 Call Control_Precision_tau(work%GTT(:,:,nf), work%GRUP(:,:,nf), Ndim)
               enddo
               NCHECK = NCHECK + 1
-              GTTUP = GRUP
+              work%GTT = work%GRUP
 
-              GRUPB = -GRUP
+              work%GRUPB = -work%GRUP
               do nf_eff=1,N_FL_eff
                  nf=Calc_Fl_map(nf_eff)
                  do I=1,Ndim
-                    GRUPB(I,I,nf)=GRUPB(I,I,nf)+1.d0
+                    work%GRUPB(I,I,nf)=work%GRUPB(I,I,nf)+1.d0
                  enddo
               enddo
               do nf_eff=1,N_FL_eff
                  nf=Calc_Fl_map(nf_eff)
-                 CALL MMULT(TEMP,GRUP(:,:,nf),GT0UP(:,:,nf))
-                 GT0UP(:,:,nf) = TEMP
-                 CALL MMULT(TEMP,G0TUP(:,:,nf),GRUPB(:,:,nf))
-                 G0TUP(:,:,nf) = TEMP
+                 CALL MMULT(work%TEMP,work%GRUP(:,:,nf),work%GT0(:,:,nf))
+                 work%GT0(:,:,nf) = work%TEMP
+                 CALL MMULT(work%TEMP,work%G0T(:,:,nf),work%GRUPB(:,:,nf))
+                 work%G0T(:,:,nf) = work%TEMP
               enddo
            ENDIF
            NT1 = NT + 1
-           CALL PROPR  (lanes(1)%sigma, GT0UP,NT1)
-           CALL PROPRM1(lanes(1)%sigma, G0TUP,NT1)
+           CALL PROPR  (lanes(1)%sigma, work%GT0,NT1)
+           CALL PROPRM1(lanes(1)%sigma, work%G0T,NT1)
            If  ( str_to_upper(Langevin_HMC%get_Update_scheme()) == "LANGEVIN" &
             & .or. str_to_upper(Langevin_HMC%get_Update_scheme()) == "HMC") then
-              Call Langevin_HMC%Wrap_Forces(lanes(1)%sigma, GTTUP,NT1)
+              Call Langevin_HMC%Wrap_Forces(lanes(1)%sigma, work%GTT,NT1)
            else
-              CALL PROPRM1 (lanes(1)%sigma, GTTUP,NT1)
-              CALL PROPR   (lanes(1)%sigma, GTTUP,NT1)
+              CALL PROPRM1 (lanes(1)%sigma, work%GTT,NT1)
+              CALL PROPR   (lanes(1)%sigma, work%GTT,NT1)
            endif
 
            NTAU1 = NTAU + 1
@@ -233,36 +208,36 @@
            with_eq = ( str_to_upper(Langevin_HMC%get_Update_scheme()) == "LANGEVIN" &
                 & .or. str_to_upper(Langevin_HMC%get_Update_scheme()) == "HMC" )&
                 &.and. NT1 .ge. LOBS_ST .and. NT1 .le. LOBS_EN
-           Call Measure_tau(lanes, GT0UP, G0TUP, G00UP, GTTUP, Ndim, N_FL, 1, [PHASE], NTAU1, NT1, Thtrot + 1, Mc_step_weight, &
+           Call Measure_tau(measure, lanes, work%GT0, work%G0T, work%G00, work%GTT, Ndim, N_FL, 1, [PHASE], NTAU1, NT1, Thtrot + 1, Mc_step_weight, &
                 &           with_eq)
 
         ENDDO
 
         ! Fallback: if no Stab_nt point lay strictly inside (Thtrot+1, Ltrot-Thtrot),
         ! NCHECK is still 0 and no tau-precision comparison has been made.  In that
-        ! case we propagate GTTUP forward to the next stabilisation point Stab_nt(NT_ST+1)
+        ! case we propagate work%GTT forward to the next stabilisation point Stab_nt(NT_ST+1)
         ! and perform the standard Wrapur + CGRP check there.
         ! For Langevin/HMC the tail loop below already performs this check, so the
         ! fallback is restricted to the standard sequential update path.
-        ! Note: after the measurement loop's last iteration, GTTUP has already been
+        ! Note: after the measurement loop's last iteration, work%GTT has already been
         ! propagated to time slice Ltrot-Thtrot+1, so the propagation here starts at
         ! Ltrot-Thtrot+2.
         If ( NCHECK == 0 .and. &
              & str_to_upper(Langevin_HMC%get_Update_scheme()) /= "LANGEVIN" .and. &
              & str_to_upper(Langevin_HMC%get_Update_scheme()) /= "HMC" ) Then
            do NT = Ltrot-Thtrot+2, Stab_nt(NT_ST+1)
-              CALL PROPRM1 (lanes(1)%sigma, GTTUP, NT)
-              CALL PROPR   (lanes(1)%sigma, GTTUP, NT)
+              CALL PROPRM1 (lanes(1)%sigma, work%GTT, NT)
+              CALL PROPR   (lanes(1)%sigma, work%GTT, NT)
            enddo
-           Call Wrapur(lanes(1)%sigma, STAB_NT(NT_ST), STAB_NT(NT_ST+1), UDVR_local)
+           Call Wrapur(lanes(1)%sigma, STAB_NT(NT_ST), STAB_NT(NT_ST+1), work%right)
            do nf_eff = 1, N_FL_eff
               nf = Calc_Fl_map(nf_eff)
-              CALL CGRP(DetZ, GRUP(:,:,nf), udvr_local(nf_eff), udvst(NT_ST+1, nf_eff))
+              CALL CGRP(DetZ, work%GRUP(:,:,nf), work%right(nf_eff), udvst(NT_ST+1, nf_eff), solver)
            enddo
            NT_ST = NT_ST + 1
            Do nf_eff = 1, N_FL_eff
               nf = Calc_Fl_map(nf_eff)
-              Call Control_Precision_tau(GTTUP(:,:,nf), GRUP(:,:,nf), Ndim)
+              Call Control_Precision_tau(work%GTT(:,:,nf), work%GRUP(:,:,nf), Ndim)
            Enddo
         Endif
 
@@ -271,31 +246,27 @@
            DO NT = Ltrot-THTROT + 1, Ltrot - 1
               ! UR is on time slice NT
               IF ( NT .EQ. STAB_NT(NT_ST+1) ) THEN
-                 Call Wrapur(lanes(1)%sigma, STAB_NT(NT_ST), STAB_NT(NT_ST+1), UDVR_local)
+                 Call Wrapur(lanes(1)%sigma, STAB_NT(NT_ST), STAB_NT(NT_ST+1), work%right)
                  do nf_eff=1,N_FL_eff
                     nf=Calc_Fl_map(nf_eff)
-                    CALL CGRP(DetZ, GRUP(:,:,nf), udvr_local(nf_eff), udvst(nt_st + 1,nf_eff))
+                    CALL CGRP(DetZ, work%GRUP(:,:,nf), work%right(nf_eff), udvst(nt_st + 1,nf_eff), solver)
                  enddo
                  NT_ST = NT_ST+1
                  Do nf_eff = 1,N_FL_eff
                     nf=Calc_Fl_map(nf_eff)
-                    Call Control_Precision_tau(GTTUP(:,:,nf), GRUP(:,:,nf), Ndim)
+                    Call Control_Precision_tau(work%GTT(:,:,nf), work%GRUP(:,:,nf), Ndim)
                  enddo
-                 GTTUP = GRUP
+                 work%GTT = work%GRUP
               ENDIF
               NT1 = NT + 1
               !TODO reconstruction required?
-              Call Langevin_HMC%Wrap_Forces(lanes(1)%sigma, GTTUP,NT1)
+              Call Langevin_HMC%Wrap_Forces(lanes(1)%sigma, work%GTT,NT1)
               If (NT1 .ge. LOBS_ST .and. NT1 .le. LOBS_EN ) &
-                   & CALL Measure_eq(lanes, GTTUP, Ndim, N_FL, 1, [PHASE], NT1, Mc_step_weight)   ! slot measure
+                   & CALL Measure_eq(measure, lanes, work%GTT, Ndim, N_FL, 1, [PHASE], NT1, Mc_step_weight)   ! slot measure
            Enddo
         endif
         
-        Do nf_eff=1,N_FL_eff
-           call udvr_local(nf_eff)%dealloc
-        enddo
-        DEALLOCATE (udvr_local)
-        
+        Call work%complete()
       END SUBROUTINE Tau_p
       
     End Module Tau_p_mod

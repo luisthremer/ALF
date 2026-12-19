@@ -264,8 +264,9 @@ Facts to know:
    `comm_world*`, `comm_reduce_sum/max/mean(_array)`, `comm_bcast`; serial no-ops without MPI).
    Root guards: `if (is_root(Group_Comm))` instead of `#ifdef MPI / Irank_g == 0`. — 5.1–5.13, 6.8 `d7411a7a`.
    (Convention, not CI-checked.)
-7. Walker state in `qmc_walker_t` (`Prog/montecarlo/qmc_walker_mod.F90`); work arrays allocated once per run by
-   `*_work_alloc` called from `Walker_alloc`, not per call. — 6.1a `11e647cb`, 6G.D1–D3 (`6c65e82a`…).
+7. Walker state and reusable workspaces belong to `qmc_walker_t` (`Prog/montecarlo/qmc_walker_mod.F90`).
+   Allocate solver, measurement and tau scratch in `Walker_alloc`. Prepare group buffers before
+   the slice loop and reserve each participating walker until scatter. See [engine ownership](engine.md#3-where-data-lives).
 8. QMC core calls BLAS/LAPACK only through `la_*` wrappers in `Libraries/linalg/linalg_mod.F90`
    (same argument list as the reference routine), with whole arrays, not element addresses. — 6G.A*, 6G.B1
    `d2a3bb64`, 6G.C1–C9, CI since 6G.C10 `618674ac`.

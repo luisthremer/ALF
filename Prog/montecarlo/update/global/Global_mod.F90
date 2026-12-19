@@ -101,13 +101,14 @@ Module Global_mod
 !> \endverbatim
 !>
 !--------------------------------------------------------------------
-      Subroutine Global_Updates(nsigma, Phase,GR, udvr, udvl, Stab_nt, udvst,N_Global)
+      Subroutine Global_Updates(solver, nsigma, Phase,GR, udvr, udvl, Stab_nt, udvst,N_Global)
         Use Fields_mod, only: Fields
 
         Use UDV_State_mod, only: UDV_State
         use wrapul_mod, only: WRAPUL
-        use cgr1_mod, only: CGR
+        use cgr1_mod, only: CGR, CGR_workspace
         Implicit none
+        Type(CGR_workspace), intent(inout) :: solver
 
         !  Arguments
         Type(Fields), intent(inout) :: nsigma
@@ -171,7 +172,7 @@ Module Global_mod
            Phase_array = cmplx(1.d0,0.d0,kind(0.d0))
            do nf_eff = 1,N_Fl_eff
               nf=Calc_Fl_map(nf_eff)
-              CALL CGR(Z, NVAR, GR(:,:,nf), udvr(nf_eff), udvl(nf_eff))
+              CALL CGR(Z, NVAR, GR(:,:,nf), udvr(nf_eff), udvl(nf_eff), solver)
               call Op_phase(Z,OP_V,Nsigma,nf)
               Phase_array(nf)=Z
            Enddo
@@ -274,7 +275,7 @@ Module Global_mod
            Phase_array = cmplx(1.d0,0.d0,kind(0.d0))
            do nf_eff = 1,N_Fl_eff
               nf=Calc_Fl_map(nf_eff)
-              CALL CGR(Z, NVAR, GR(:,:,nf), udvr(nf_eff), udvl(nf_eff))
+              CALL CGR(Z, NVAR, GR(:,:,nf), udvr(nf_eff), udvl(nf_eff), solver)
               call Op_phase(Z,OP_V,Nsigma,nf)
               Phase_array(nf)=Z
            Enddo

@@ -23,24 +23,28 @@ Program Test_slot_stab
   Use QMC_runtime_var, only: set_QMC_runtime_default_var, set_ham_name, set_Nwrap, set_Ltau, get_Nwrap, &
        &                     set_NSweep, set_NBin
   Use qmc_setup_mod, only: Setup_model, Setup_fields, Setup_update_schemes, Setup_accel
-  Use device_path_mod, only: Setup_gpu => Device_setup, Setup_gpu_stack => Device_setup_stack, Finalize_gpu => Device_finalize
+  Use device_path_mod, only: Setup_gpu => Device_setup, Setup_gpu_stack => Device_setup_stack, Finalize_gpu => Device_finalize, Device_retire
   Use gpu_test_debug_mod, only: Test_debug_from_env, Test_accel_from_env
   Use qmc_walker_mod, only: qmc_walker_t, Walker_layout, Walker_alloc, Walker_dealloc, Walker_init_stack, Walker_init_GR, &
        &                    Walker_set_nwrap
   Use gpu_state_mod, only: gpu_active
-  Use gpu_stab_mod, only: gpu_stab_on
-  Use gpu_update_mod, only: gpu_g_host
+  Use gpu_stab_mod, only: gpu_stab_on, gpu_stab_untrack
+  Use gpu_tau_mod, only: gpu_host_sweep
+  Use gpu_update_mod, only: gpu_g_host, gpu_g_host_wrote, gpu_g_wrap
+  Use device_path_mod, only: Device_walker_store, Device_walker_load
   Use stabilisation_mod, only: g_check_t, Stab_pick, Stab_begin, Stab_step
   Use Control, only: control_init
+  Use linalg_mod, only: la_device_t, la_set_device
+  Use device_memory_mod, only: Sync_sweep, Sync_bytes, SYNC_RUN
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
-  Use iso_fortran_env, only: error_unit
+  Use iso_fortran_env, only: error_unit, int64
   Implicit none
 
   Real (Kind=Kind(0.d0)), parameter :: TOL = 1.d-12, TOL_GUARD = 1.d-10
   Type (qmc_walker_t) :: w, h
   Type (g_check_t) :: cw(2), ch(2)
   Character (len=64) :: mode
-  Integer :: n_fail, N_op, pass, nst, group_comm
+  Integer :: n_fail, N_op, pass, nst, group_comm, n_sync
   Complex (Kind=Kind(0.d0)), allocatable :: G_first(:,:,:)
   Logical :: bitwise
   Real (Kind=Kind(0.d0)) :: d
@@ -54,13 +58,13 @@ Program Test_slot_stab
 #endif
   n_fail = 0
   Call get_command_argument(1, mode)
-  If (all(trim(mode) /= [Character(len=12) :: 'su2', 'mz', 'disabled', 'nwrap'])) then
-     Write(error_unit,*) 'usage: 63-slot-stab su2|mz|disabled|nwrap'
+  If (all(trim(mode) /= [Character(len=12) :: 'su2', 'mz', 'disabled', 'nwrap', 'fetch', 'switch', 'crossed', 'parked-stab', 'host-layout', 'host-sweep', 'nested-sweep'])) then
+     Write(error_unit,*) 'usage: 63-slot-stab su2|mz|disabled|nwrap|fetch|switch|crossed|parked-stab|host-layout|host-sweep|nested-sweep'
      Call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
   Endif
   bitwise = trim(mode) == 'disabled'
 
-  Call setup_model_for_run(trim(mode) == 'mz', N_op)
+  Call setup_model_for_run(any(trim(mode)==[Character(len=11) :: 'mz','fetch','switch','crossed','parked-stab']),N_op)
   Call control_init(group_comm)
   Call Walker_layout(w, Ltrot, get_Nwrap())
   Call Walker_alloc(w)
@@ -105,7 +109,21 @@ Program Test_slot_stab
      If (rel_diff(w%GR, G_first) <= TOL) Call fail('a changed G is not detected')
   Endif
 
-  Call Finalize_gpu()
+  If (mode=='switch' .or. mode=='crossed' .or. mode=='parked-stab') Call switch_walkers()
+  If (mode=='fetch') Call fetch_check()
+  If (mode=='host-layout') then
+     ! Only w owns the device stack. The host comparison walker can rewrap.
+     Call Walker_set_nwrap(h,Ltrot,3)
+     If (h%Stab_nt(1)/=3) Call fail('host stack layout stayed fixed')
+  Endif
+  If (mode=='host-sweep' .or. mode=='nested-sweep') then
+     Call gpu_host_sweep(w,.true.)
+     If (.not.gpu_stab_on) Call fail('host sweep changed the run configuration')
+     If (mode=='nested-sweep') Call gpu_host_sweep(w,.true.)
+     Call gpu_host_sweep(w,.false.)
+     If (.not.gpu_stab_on) Call fail('host sweep lost device stabilisation')
+  Endif
+  Call Finalize_gpu(w)
   Call Walker_dealloc(w)
   Call Walker_dealloc(h)
   Call Clear_Ham_state()
@@ -119,6 +137,83 @@ Program Test_slot_stab
   Write(*,*) 'slot-stab test passed: ', trim(mode)
 
 contains
+
+  Subroutine count_sync()
+    n_sync=n_sync+1
+  End Subroutine count_sync
+
+  ! GPU=host has an empty backend table. Count explicit waits around the
+  ! real host reader without replacing any vendor routine.
+  Subroutine fetch_check()
+    Type(la_device_t) :: backend
+    Integer(int64) :: bytes
+    Character(*), parameter :: down='G, after the device update'
+    If (N_FL_eff/=2) Call fail('expected two computed flavours')
+    Call gpu_g_host_wrote(w%device%g)
+    w%GR=(7.d0,9.d0)
+    G_first=w%GR
+    Call gpu_g_wrap(w%device%g,w%GR)
+    w%GR=(0.d0,0.d0)
+    Call Sync_sweep()
+    bytes=Sync_bytes(SYNC_RUN,down)
+    n_sync=0
+    backend%sync=>count_sync
+    Call la_set_device(backend)
+    Call gpu_g_host(w%device%g,w%GR)
+    If (n_sync/=0) Call fail('redundant wait before synchronous download')
+    If (any(transfer(w%GR,[0_int64])/=transfer(G_first,[0_int64]))) Call fail('stale host data')
+    If (Sync_bytes(SYNC_RUN,down)-bytes/=32_int64*Ndim*Ndim) Call fail('wrong G download size')
+    bytes=Sync_bytes(SYNC_RUN,down)
+    Call w%device%g%device_read(w%logical_id,1)
+    Call gpu_g_host(w%device%g,w%GR)
+    Call gpu_g_host(w%device%g,w%GR)
+    If (n_sync/=1) Call fail('expected one wait for an outstanding reader without a copy')
+    If (Sync_bytes(SYNC_RUN,down)/=bytes) Call fail('coherent G downloaded again')
+    Call la_set_device(la_device_t())
+  End Subroutine fetch_check
+
+  !> @brief The real wk_c store and load retain both the device values and
+  !> the per-flavour choice of host or device data. Poison stale host entries.
+  Subroutine switch_walkers()
+    Integer(int64), allocatable :: first(:),second(:)
+    If (N_FL_eff/=2 .or. N_FL/=2) Call fail('expected two computed flavours')
+    h%logical_id=1
+    w%GR(:,:,1)=(1.d0,2.d0)
+    w%GR(:,:,2)=(3.d0,4.d0)
+    first=transfer(w%GR,[0_int64])
+    Call gpu_g_host_wrote(w%device%g)
+    Call w%device%g%to_device(0,1,w%GR,'test flavour')
+    Call w%device%g%device_wrote(0,1)
+    w%GR(:,:,1)=(-9.d0,0.d0)
+    Call gpu_stab_untrack(w%device,1,1)
+    w%device%st_det_ok(1,2)=.false.
+    Call Device_walker_store(w,1,2)
+    Call Setup_gpu_stack(h)
+    If (w%device%w_det_ok(1,1) .or. w%device%st_det_ok(1,2)) Call fail('lost parked determinant status')
+    If (.not.h%device%w_det_ok(1,1) .or. .not.h%device%st_det_ok(1,2)) Call fail('crossed determinant status')
+    If (mode=='parked-stab') then
+       ! A parked walker must not reset the other walker's live UDV stack.
+       Call Stab_begin(w,+1)
+       Call fail('reset accepted a parked walker')
+    Endif
+    h%GR=(-5.d0,6.d0)
+    second=transfer(h%GR,[0_int64])
+    Call gpu_g_wrap(h%device%g,h%GR)
+    h%GR=(-8.d0,0.d0)
+    Call Device_walker_store(h,2,2)
+    If (mode=='crossed') Call Device_walker_load(w,2,2)
+    Call Device_walker_load(w,1,2)
+    If (w%device%w_det_ok(1,1) .or. w%device%st_det_ok(1,2)) Call fail('lost restored determinant status')
+    If (w%device%g%device_valid(0,2)) Call fail('lost host-only flavour')
+    Call gpu_g_host(w%device%g,w%GR)
+    If (any(transfer(w%GR,[0_int64])/=first)) Call fail('crossed device or host flavour')
+    Call Device_walker_store(w,1,2)
+    Call Device_walker_load(h,2,2)
+    Call gpu_g_host(h%device%g,h%GR)
+    If (any(transfer(h%GR,[0_int64])/=second)) Call fail('wrong second walker')
+    Call Device_walker_store(h,2,2)
+    Call Device_retire(h)
+  End Subroutine switch_walkers
 
   Subroutine both_begin(dir)
     Integer, intent(in) :: dir
@@ -140,7 +235,7 @@ contains
     Call Stab_step(h, nst, dir, ch)
     Call Stab_pick('householder_qr', 'openmp_offload')
     Call Stab_step(w, nst, dir, cw)
-    If (.not. bitwise) Call gpu_g_host(w%GR)
+    If (.not. bitwise) Call gpu_g_host(w%device%g,w%GR)
     Write(lab, '(A,I0,A,I0)') 'nst = ', nst, ' dir = ', dir
     If (bitwise) then
        If (any(w%GR /= h%GR) .or. any(w%Phase_array /= h%Phase_array)) Call fail(trim(lab)//': not the host variant bit for bit')

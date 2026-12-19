@@ -40,8 +40,8 @@
 !> @details
 !> The variant is offered in Setup_accel for the storage layouts the device path supports (default, STAB3, LOG; STAB3 not
 !> on HIP) and is then the default variant of the scheme. Whether the device path is active is only known after
-!> Setup_gpu (gpu_stab_on): every call tests it and, if it is off (ALF_GPU_DISABLE, device update off, host sweeps of
-!> MALA / Device_host_sweep), runs the host variant, as propagate_slice does with gpu_is_g_d.
+!> Setup_gpu. Use the host variant when device stabilisation is off or
+!> walker%device%host_sweep is set for a MALA sweep.
 !> Step contract as the host variant (stab_step_if): exchange with the storage, CGR of every computed flavour, the
 !> determinant phase to walker%Phase_array(nf) and the guard numbers to chk(nf); Op_phase, the guard and the phase
 !> product are done by Stabilise (stabilisation_mod) after either variant. G stays on the device (G_d): host readers of
@@ -53,7 +53,7 @@ module householder_qr_device_mod
   Use qmc_walker_mod, only: qmc_walker_t, Reset_udv
   Use Hamiltonian_main, only: N_FL_eff, Calc_Fl_map, Ltrot
   Use householder_qr_mod, only: Householder_qr_begin_host, Householder_qr_step_host
-  Use gpu_stab_mod, only: gpu_stab_on, gpu_stab_wrapur, gpu_stab_wrapul, gpu_stab_exchange, gpu_stab_cgr, &
+  Use gpu_stab_mod, only: gpu_stab_on, gpu_stab_require, gpu_stab_wrapur, gpu_stab_wrapul, gpu_stab_exchange, gpu_stab_cgr, &
        &                  gpu_stab_reset_l, gpu_stab_reset_r, gpu_stab_reset_st
   Implicit none
   private
@@ -85,13 +85,14 @@ contains
     Type (qmc_walker_t), intent(inout) :: walker
     Integer, intent(in) :: dir
     Integer :: nf_eff
+    if (gpu_stab_on .and. .not.walker%device%host_sweep) call gpu_stab_require(walker%device)
     call Householder_qr_begin_host(walker, dir)
-    If (.not. gpu_stab_on) return
+    If (.not. gpu_stab_on .or. walker%device%host_sweep) return
     Do nf_eff = 1, N_FL_eff
        If (dir > 0) then
-          call gpu_stab_reset_r(nf_eff)
+          call gpu_stab_reset_r(walker%device, nf_eff)
        else
-          call gpu_stab_reset_l(nf_eff)
+          call gpu_stab_reset_l(walker%device, nf_eff)
        endif
     Enddo
   end subroutine Householder_qr_begin_device
@@ -104,28 +105,29 @@ contains
     Integer :: nt, nf, nf_eff, nvar
     Logical :: sweep_end
 
-    If (.not. gpu_stab_on) then
+    If (.not. gpu_stab_on .or. walker%device%host_sweep) then
        call Householder_qr_step_host(walker, nst, dir, chk)
        return
     endif
+    call gpu_stab_require(walker%device)
     nt = walker%Stab_nt(nst)
     sweep_end = (dir < 0 .and. nst == 0)
     If (dir > 0) then
-       call gpu_stab_wrapur(walker%Stab_nt(nst-1), nt)
+       call gpu_stab_wrapur(walker%device, walker%Stab_nt(nst-1), nt)
        Do nf_eff = 1, N_FL_eff
-          call gpu_stab_exchange(nst, nf_eff, .true., walker%udvst(nst, nf_eff))
+          call gpu_stab_exchange(walker%device, nst, nf_eff, .true., walker%udvst(nst, nf_eff))
        Enddo
     elseif (.not. sweep_end) then
-       call gpu_stab_wrapul(walker%Stab_nt(nst+1), nt)
+       call gpu_stab_wrapul(walker%device, walker%Stab_nt(nst+1), nt)
        Do nf_eff = 1, N_FL_eff
           ! with Ltau = 1 the new udvst(nst) is also copied to the host object (read by TAU_M)
-          call gpu_stab_exchange(nst, nf_eff, .false., walker%udvst(nst, nf_eff))
+          call gpu_stab_exchange(walker%device, nst, nf_eff, .false., walker%udvst(nst, nf_eff))
        Enddo
     else
        ! end of the downward sweep: udvl down to slice 0, udvr = 1 (device and host)
-       call gpu_stab_wrapul(walker%Stab_nt(1), nt)
+       call gpu_stab_wrapul(walker%device, walker%Stab_nt(1), nt)
        Do nf_eff = 1, N_FL_eff
-          call gpu_stab_reset_r(nf_eff)
+          call gpu_stab_reset_r(walker%device, nf_eff)
        Enddo
        call Reset_udv(walker%udvr, 'r')
     endif
@@ -133,12 +135,12 @@ contains
     If (nt > Ltrot/2) nvar = 2
     Do nf_eff = 1, N_FL_eff
        nf = Calc_Fl_map(nf_eff)
-       call gpu_stab_cgr(nf_eff, nf, nvar, walker%GR, walker%Phase_array(nf), .true., .true., chk(nf))
+       call gpu_stab_cgr(walker%device, nf_eff, nf, nvar, walker%GR, walker%Phase_array(nf), .true., .true., chk(nf))
     Enddo
     If (sweep_end) then
        ! udvst(NSTM) = 1 for the next upward sweep (after the CGR, as the host variant)
        Do nf_eff = 1, N_FL_eff
-          call gpu_stab_reset_st(walker%NSTM, nf_eff)
+          call gpu_stab_reset_st(walker%device, walker%NSTM, nf_eff)
        Enddo
        call Reset_udv(walker%udvst(walker%NSTM,:), 'l')
     endif

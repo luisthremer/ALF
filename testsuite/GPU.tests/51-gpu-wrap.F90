@@ -48,7 +48,7 @@ Program Test_gpu_wrap
         Write(error_unit,*) 'GPU path inactive'
         n_fail = n_fail + 1
      Endif
-     Call Finalize_gpu()
+     Call Finalize_gpu(walker)
      Call Walker_dealloc(walker)
   Case default
      Write(error_unit,*) 'usage: 51-gpu-wrap selftest [dense]'

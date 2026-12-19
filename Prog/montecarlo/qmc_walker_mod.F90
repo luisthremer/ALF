@@ -40,13 +40,13 @@ Module qmc_walker_mod
   !> left/right UDV propagations and the storage of UDV states at the
   !> stabilisation time slices.
   !>
-  !> All large per-walker arrays live in this one type, so that their
-  !> allocation (and, in a GPU build, their mapping to the device) happens
-  !> in one place.
+  !> Walker_alloc owns host scratch. The sweep prepares the group leader's
+  !> buffer before the slice loop. The device path owns the mapping and
+  !> passes its per-walker validity through walker%device.
   !>
   !> @details
-  !> - GR(Ndim,Ndim,N_FL): equal-time Green function; GR_Tilde and Test are
-  !>   work arrays of the same shape (symmetrised G, precision check).
+  !> - GR(Ndim,Ndim,N_FL) holds the equal-time Green function. Test(Ndim,Ndim)
+  !>   holds a single flavour for precision checks.
   !> - Phase, Phase_array(N_FL): total phase and phase per flavour.
   !> - udvl(N_FL_eff), udvr(N_FL_eff): current left and right propagations.
   !> - Storage: udvst(NSTM, N_FL_eff) holds the UDV states at the time slices
@@ -63,26 +63,41 @@ Module qmc_walker_mod
 
   Use iso_fortran_env, only: error_unit
   Use UDV_State_mod, only: UDV_State
-  Use Hamiltonian_main, only: Ndim, N_FL, N_FL_eff, N_SUN, Calc_Fl_map, Projector, WF_L, WF_R, &
+  Use Hamiltonian_main, only: Ndim, N_FL, N_FL_eff, N_SUN, Calc_Fl_map, Projector, WF_L, WF_R, Symm, &
        &                      ham, Op_V, reconstruction_needed
   Use Operator_mod, only: Op_phase
   Use wrapul_mod, only: WRAPUL
-  Use cgr1_mod, only: CGR, CGR_work_alloc, CGR_work_dealloc
+  Use cgr1_mod, only: CGR, CGR_workspace
   Use QMC_runtime_var, only: get_Ltau, get_N_walkers
   Use lowrank_update_mod, only: Lowrank_assert_flushed
   Use Fields_mod, only: Fields
+  Use field_state_mod, only: field_view_t
   Use Random_Wrap, only: legacy_rng_t, Legacy_resume, Legacy_suspend
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
   Use accel_config_mod, only: Accel_declare_number, Accel_get_int, ACCEL_STABLE
-  Use Tau_m_mod, only: Tau_m_work_alloc, Tau_m_work_dealloc
-  Use Tau_p_mod, only: Tau_p_work_alloc, Tau_p_work_dealloc
+  Use time_displaced_mod, only: Tau_workspace
+  Use slot_measure_mod, only: Measure_workspace
+  Use device_memory_mod, only: Device_workspace
 
   Implicit none
   private
 
+  ! The first member lends its buffer to a group call. Other members need no
+  ! allocation. Field and stream pointers are valid only until the scatter.
+  Type, public :: Group_workspace
+     Complex (Kind=Kind(0.d0)), allocatable :: green(:,:,:,:), phase(:)
+     Type(field_view_t), allocatable :: views(:)
+     ! active reserves this leader's buffers. member protects every walker
+     ! until its views are nullified, including members without buffers.
+     Logical, private :: active = .false., member = .false.
+   contains
+     procedure :: prepare => Group_prepare
+     procedure :: dealloc => Group_dealloc
+  End Type Group_workspace
+
   Type, public :: qmc_walker_t
      ! Green function and work arrays of the same shape
-     Complex (Kind=Kind(0.d0)), Dimension(:,:,:), Allocatable :: GR, GR_Tilde
+     Complex (Kind=Kind(0.d0)), Dimension(:,:,:), Allocatable :: GR
      Complex (Kind=Kind(0.d0)), Dimension(:,:),   Allocatable :: Test
      ! Phase: total and per flavour
      Complex (Kind=Kind(0.d0))                                :: Phase
@@ -94,19 +109,19 @@ Module qmc_walker_mod
      Integer,                   Dimension(:),     Allocatable :: Stab_nt
      Class (UDV_State),         Dimension(:,:),   Allocatable :: udvst
      ! Stable identity within a parameter set. The file suffix is logical_id.
-     Integer :: parameter_group, logical_id
+     Integer :: parameter_group, logical_id=0
      Type(Fields) :: sigma
      Type(legacy_rng_t) :: rng
+     Type(Tau_workspace) :: tau
+     Type(Measure_workspace) :: measure
+     Type(Device_workspace) :: device
+     Type(CGR_workspace) :: cgr
+     Type(Group_workspace) :: batch
   end Type qmc_walker_t
 
-  ! Walkers allocated so far: the kernel work arrays exist once per process
-  Integer :: n_walkers_alloc = 0
-
-  !> .true. while the UDV stack lives on the device (set by the device stabilisation, gpu_stab_mod).
-  Logical :: Walker_stack_on_device = .false.
-
+  public :: Walker_gather, Walker_scatter
   public :: Walker_layout, Walker_alloc, Walker_dealloc, Walker_init_stack, Walker_init_GR, &
-       &    Walker_set_nwrap, Reset_udv, Walker_activate, Walker_deactivate, Walker_stack_on_device
+       &    Walker_set_nwrap, Reset_udv, Walker_activate, Walker_deactivate
   public :: Walker_declare_settings, Walker_group_check, Walker_group_size, Walker_group_count, Walker_group_first, &
        &    Walker_group_last, Walker_group_enter, Walker_group_leave, Walker_select, Walker_release
 
@@ -153,14 +168,9 @@ Module qmc_walker_mod
       Integer :: nf, nf_eff, n
 
       allocate(walker%Phase_array(N_FL))
-      Allocate ( walker%Test(Ndim,Ndim), walker%GR(NDIM,NDIM,N_FL), walker%GR_Tilde(NDIM,NDIM,N_FL)  )
-      ! Work arrays of the numerical kernels: module arrays, allocated once per run
-      If (n_walkers_alloc == 0) then
-         Call CGR_work_alloc(Ndim)
-         If (get_Ltau() == 1 .and. .not. Projector) Call Tau_m_work_alloc
-         If (get_Ltau() == 1 .and.       Projector) Call Tau_p_work_alloc
-      endif
-      n_walkers_alloc = n_walkers_alloc + 1
+      Allocate ( walker%Test(Ndim,Ndim), walker%GR(NDIM,NDIM,N_FL)  )
+      Call walker%cgr%alloc(Ndim)
+      Call walker%measure%alloc(Ndim,N_FL,Symm,get_Ltau()==1)
       ALLOCATE(walker%udvl(N_FL_eff), walker%udvr(N_FL_eff), walker%udvst(walker%NSTM, N_FL_eff))
       do nf_eff = 1, N_FL_eff
          nf=Calc_Fl_map(nf_eff)
@@ -177,6 +187,13 @@ Module qmc_walker_mod
             CALL walker%udvst(walker%NSTM, nf_eff)%reset('l')
          endif
       enddo
+      If (get_Ltau()==1) then
+         If (Projector) then
+            Call walker%tau%alloc(Ndim,N_FL,N_FL_eff,walker%udvr)
+         Else
+            Call walker%tau%alloc(Ndim,N_FL,N_FL_eff)
+         Endif
+      Endif
     end Subroutine Walker_alloc
 
     !--------------------------------------------------------------------
@@ -187,6 +204,11 @@ Module qmc_walker_mod
       Type (qmc_walker_t), intent(inout) :: walker
       Integer :: nf_eff, n
 
+      Call walker%batch%dealloc()
+      Call walker%device%dealloc()
+      Call walker%measure%dealloc()
+      Call walker%cgr%dealloc()
+      Call walker%tau%dealloc()
       DO nf_eff = 1, N_FL_eff
          CALL walker%udvl(nf_eff)%dealloc
          CALL walker%udvr(nf_eff)%dealloc
@@ -195,14 +217,8 @@ Module qmc_walker_mod
          ENDDO
       ENDDO
       DEALLOCATE(walker%udvl, walker%udvr, walker%udvst)
-      DEALLOCATE(walker%GR, walker%TEST, walker%Stab_nt,walker%GR_Tilde)
+      DEALLOCATE(walker%GR, walker%TEST, walker%Stab_nt)
       deallocate(walker%Phase_array)
-      n_walkers_alloc = n_walkers_alloc - 1
-      If (n_walkers_alloc == 0) then
-         Call CGR_work_dealloc
-         If (get_Ltau() == 1 .and. .not. Projector) Call Tau_m_work_dealloc
-         If (get_Ltau() == 1 .and.       Projector) Call Tau_p_work_dealloc
-      endif
     end Subroutine Walker_dealloc
 
     !--------------------------------------------------------------------
@@ -241,7 +257,9 @@ Module qmc_walker_mod
          !Write(6,*)'Hi', NT1,NT, NST
          CALL WRAPUL(walker%sigma, NT1, NT, walker%UDVL)
          Do nf_eff = 1,N_FL_eff
-            walker%UDVST(NST, nf_eff) = walker%UDVL(nf_eff)
+            ! Invoke the defined assignment directly. Generic assignment of these
+            ! class components can produce an invalid temporary on GNU 16.
+            Call walker%UDVST(NST, nf_eff)%assign(walker%UDVL(nf_eff))
          ENDDO
       ENDDO
       NT1 = walker%stab_nt(1)
@@ -262,7 +280,7 @@ Module qmc_walker_mod
       walker%Phase_array = cmplx(1.d0, 0.d0, kind(0.D0))
       do nf_eff = 1,N_Fl_eff
          nf=Calc_Fl_map(nf_eff)
-         CALL CGR(Z, NVAR, walker%GR(:,:,nf), walker%UDVR(nf_eff), walker%UDVL(nf_eff))
+         CALL CGR(Z, NVAR, walker%GR(:,:,nf), walker%UDVR(nf_eff), walker%UDVL(nf_eff), walker%cgr)
          call Op_phase(Z,OP_V,walker%sigma,nf)
          walker%Phase_array(nf)=Z
       Enddo
@@ -279,7 +297,7 @@ Module qmc_walker_mod
     !> @details
     !> Call it after Sweep_down (G on slice 0, udvr reset) and before Sweep_up; G and the phase stay as they are. The
     !> walker is then bit for bit the walker a run started with this Nwrap would have after Walker_init_stack.
-    !> Host storage only: with a device-resident stack (Walker_stack_on_device) a change of the layout stops the run (the
+    !> Host storage only: with a device-resident stack (walker%device%stack_on_device) a change of the layout stops the run (the
     !> device buffers are sized by NSTM once; no caller changes Nwrap in production yet).
     !--------------------------------------------------------------------
     Subroutine Walker_set_nwrap(walker, Ltrot, Nwrap)
@@ -292,7 +310,7 @@ Module qmc_walker_mod
       If (new%NSTM == walker%NSTM) then
          If (all(new%Stab_nt == walker%Stab_nt)) return
       endif
-      If (Walker_stack_on_device) then
+      If (walker%device%stack_on_device) then
          write(error_unit,*) 'Error: Walker_set_nwrap: the UDV stack lives on the device (device stabilisation), a new Nwrap is not supported there.'
          CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
       endif
@@ -383,6 +401,87 @@ Module qmc_walker_mod
       Integer, intent(in) :: ig
       Walker_group_last = ig * Walker_group_size()
     end function Walker_group_last
+
+    !> @brief Allocate one group buffer before entering the slice loop.
+    Subroutine Group_prepare(this, n, nfl, nw)
+      Use iso_fortran_env, only: int64
+      Class(Group_workspace), intent(inout) :: this
+      Integer, intent(in) :: n, nfl, nw
+      Integer :: status
+      Character(len=256) :: message
+
+      If (this%member) Call Group_error("Group workspace in use")
+      If (min(n,nfl,nw)<1) Call Group_error("Invalid group shape")
+      If (int(n,int64)>huge(0_int64)/n/nfl/nw/16) Call Group_error("Group matrix extent overflow")
+      If (allocated(this%green)) then
+         If (all(shape(this%green)==[n,n,nfl,nw])) return
+         Call this%dealloc()
+      Endif
+      Allocate(this%green(n,n,nfl,nw), this%phase(nw), this%views(nw), stat=status, errmsg=message)
+      If (status/=0) Call Group_error(message)
+    end Subroutine Group_prepare
+
+    !> @brief Release the group's storage only after the slot has returned.
+    Subroutine Group_dealloc(this)
+      Class(Group_workspace), intent(inout) :: this
+      If (this%member) Call Group_error("Group workspace in use")
+      If (allocated(this%green)) Deallocate(this%green, this%phase, this%views)
+    end Subroutine Group_dealloc
+
+    Subroutine Group_error(message)
+      Character(len=*), intent(in) :: message
+      Write(error_unit,'(A)') trim(message)
+      Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+    end Subroutine Group_error
+
+    !> @brief Gather G and the phases and bind views for one synchronous slot.
+    !> @details The enclosing procedure must keep the group TARGET through
+    !> Walker_scatter, even for a noncontiguous or reversed section.
+    Subroutine Walker_gather(group)
+      Type(qmc_walker_t), target, intent(inout) :: group(:)
+      Integer :: iw
+      If (size(group)==0) Call Group_error("Empty group")
+      Do iw=1,size(group)
+         If (group(iw)%batch%member) Call Group_error("Group workspace in use")
+      Enddo
+      Associate (work => group(1)%batch)
+         If (.not.allocated(work%green)) Call Group_error("Missing group workspace")
+         If (any(shape(work%green)/=[Ndim,Ndim,N_FL,size(group)])) Call Group_error("Wrong group shape")
+         work%active = .true.
+         Do iw=1,size(group)
+            group(iw)%batch%member=.true.
+            work%green(:,:,:,iw) = group(iw)%GR
+            work%phase(iw) = group(iw)%Phase
+            work%views(iw)%sigma => group(iw)%sigma
+            work%views(iw)%rng => group(iw)%rng
+         Enddo
+      End associate
+    end Subroutine Walker_gather
+
+    !> @brief Drop every view and return G and, after an update, the phases.
+    Subroutine Walker_scatter(group, updated)
+      Type(qmc_walker_t), target, intent(inout) :: group(:)
+      Logical, intent(in) :: updated
+      Integer :: iw
+      If (size(group)==0) Call Group_error("Empty group")
+      Associate (work => group(1)%batch)
+         If (.not.work%active) Call Group_error("Group workspace is idle")
+         If (.not.allocated(work%views)) Call Group_error("Missing group workspace")
+         If (size(work%views)/=size(group)) Call Group_error("Changed group width")
+         Do iw=1,size(group)
+            If (.not.group(iw)%batch%member) Call Group_error("Inactive group member")
+            If (.not.associated(work%views(iw)%sigma,group(iw)%sigma) .or. &
+                 & .not.associated(work%views(iw)%rng,group(iw)%rng)) Call Group_error("Changed group order")
+         Enddo
+         Do iw=1,size(group)
+            Nullify(work%views(iw)%sigma,work%views(iw)%rng)
+            group(iw)%GR(:,:,:) = work%green(:,:,:,iw)
+            If (updated) group(iw)%Phase = work%phase(iw)
+            group(iw)%batch%member=.false.
+         Enddo
+         work%active = .false.
+      End associate
+    end Subroutine Walker_scatter
 
     !> @brief Start of a sweep of a group: a group of one walker is activated here for the whole sweep.
     Subroutine Walker_group_enter(group)

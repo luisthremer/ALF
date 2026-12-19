@@ -87,14 +87,14 @@ contains
     If (dir > 0) then
        call WRAPUR(walker%sigma, walker%Stab_nt(nst-1), nt, walker%udvr)
        Do nf_eff = 1, N_FL_eff
-          walker%udvl(nf_eff) = walker%udvst(nst, nf_eff)      ! left propagation from Ltrot down to nt, from storage
-          walker%udvst(nst, nf_eff) = walker%udvr(nf_eff)      ! right propagation from 0 up to nt, into storage
+          Call walker%udvl(nf_eff)%assign(walker%udvst(nst, nf_eff))      ! left propagation from Ltrot down to nt, from storage
+          Call walker%udvst(nst, nf_eff)%assign(walker%udvr(nf_eff))      ! right propagation from 0 up to nt, into storage
        Enddo
     elseif (nst > 0) then
        call WRAPUL(walker%sigma, walker%Stab_nt(nst+1), nt, walker%udvl)
        Do nf_eff = 1, N_FL_eff
-          walker%udvr(nf_eff) = walker%udvst(nst, nf_eff)      ! right propagation from 0 up to nt, from storage
-          walker%udvst(nst, nf_eff) = walker%udvl(nf_eff)      ! left propagation from Ltrot down to nt, into storage
+          Call walker%udvr(nf_eff)%assign(walker%udvst(nst, nf_eff))      ! right propagation from 0 up to nt, from storage
+          Call walker%udvst(nst, nf_eff)%assign(walker%udvl(nf_eff))      ! left propagation from Ltrot down to nt, into storage
        Enddo
     else
        ! end of the downward sweep: udvl down to slice 0, udvr = 1; udvst(NSTM) = 1 for the next upward sweep
@@ -107,7 +107,7 @@ contains
     Do nf_eff = 1, N_FL_eff
        nf = Calc_Fl_map(nf_eff)
        walker%Test(:,:) = walker%GR(:,:,nf)
-       call CGR(walker%Phase_array(nf), nvar, walker%GR(:,:,nf), walker%udvr(nf_eff), walker%udvl(nf_eff))
+       call CGR(walker%Phase_array(nf), nvar, walker%GR(:,:,nf), walker%udvr(nf_eff), walker%udvl(nf_eff), walker%cgr)
        call Control_G_deviation(walker%GR(:,:,nf), walker%Test, Ndim, chk(nf)%xmax, chk(nf)%xsum, &
             &                   chk(nf)%n_bad_new, chk(nf)%n_bad_old)
     Enddo

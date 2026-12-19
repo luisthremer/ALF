@@ -67,7 +67,7 @@ contains
     Type (qmc_walker_t), intent(inout) :: walkers(:)
     Integer, intent(in) :: iw
     Call Device_setup_stack(walkers(iw))
-    Call Device_walker_store(iw, size(walkers))
+    Call Device_walker_store(walkers(iw), iw, size(walkers))
   end Subroutine Device_upload
 
   !> @brief A sweep of the walker group walkers(first:last) begins (one sweep per walker, counted by the synchronisation
@@ -78,7 +78,7 @@ contains
     Integer :: iw
     Do iw = first, last
        Call Sync_sweep()
-       Call Device_walker_load(iw, size(walkers))
+       Call Device_walker_load(walkers(iw), iw, size(walkers))
     Enddo
   end Subroutine Device_load
 
@@ -88,7 +88,7 @@ contains
     Integer, intent(in) :: first, last
     Integer :: iw
     Do iw = first, last
-       Call Device_walker_store(iw, size(walkers))
+       Call Device_walker_store(walkers(iw), iw, size(walkers))
     Enddo
   end Subroutine Device_store
 

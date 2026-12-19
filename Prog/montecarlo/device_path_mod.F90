@@ -69,10 +69,10 @@ module device_path_mod
   Use gpu_vxb_mod, only: Vxb_declare_settings
   Use gpu_update_mod, only: gpu_g_host_wrote, gpu_upd_finalize, Gpu_local_declare_settings, gpu_upd_coverage
   Use householder_qr_device_mod, only: Householder_qr_device_declare_settings
-  Use gpu_stab_mod, only: gpu_stab_on, gpu_stab_setup, gpu_stab_hook, gpu_stab_finalize, gpu_stab_put_udv, &
+  Use gpu_stab_mod, only: gpu_stab_on, gpu_stab_setup, gpu_stab_prepare, gpu_stab_hook, gpu_stab_finalize, gpu_stab_put_udv, &
        &                  gpu_walker_finalize, gpu_walker_store, gpu_walker_load
   Use gpu_measure_mod, only: gpu_measure_setup, gpu_measure_finalize, gpu_measure_flush, Obs_declare_settings
-  Use gpu_tau_mod, only: gpu_tau_setup, gpu_tau_finalize, Tau_device_declare_settings
+  Use gpu_tau_mod, only: gpu_tau_setup, gpu_tau_on, gpu_tau_prepare, gpu_tau_finalize, Tau_device_declare_settings
   Use gpu_langevin_mod, only: Lang_declare_settings, gpu_lang_check, gpu_lang_finalize
   Use gpu_uprof_mod, only: st_tic, st_toc, ST_SWEEP, ST_BEGIN, ST_WRAP, ST_STAB, ST_SYNCG, ST_MEAS, ST_TAUM, ST_TAUP
 #endif
@@ -80,7 +80,7 @@ module device_path_mod
   Implicit none
   private
   public :: Device_declare_local_update, Device_declare_stab, Device_declare_tau, Device_declare_other
-  public :: Device_setup, Device_setup_stack, Device_finalize, Device_walker_store, Device_walker_load, Device_obs_flush
+  public :: Device_setup, Device_setup_stack, Device_retire, Device_finalize, Device_walker_store, Device_walker_load, Device_obs_flush
   public :: Slot_timer_start, Slot_timer_stop, ST_SWEEP, ST_BEGIN, ST_WRAP, ST_STAB, ST_SYNCG, ST_MEAS, ST_TAUM, ST_TAUP
 #ifndef ALF_GPU
   ! slot timers of the sweep (gpu_uprof_mod, debug namelist gpu_uprof) exist in GPU builds only; here the calls do nothing
@@ -152,7 +152,7 @@ contains
   !> runs the self-test and arms the fault controls).
   !--------------------------------------------------------------------
   Subroutine Device_setup(walker, file_info)
-    Type (qmc_walker_t), intent(in) :: walker
+    Type (qmc_walker_t), intent(inout) :: walker
     Character (len=*),   intent(in) :: file_info
 #ifdef ALF_GPU
     Call gpu_state_setup(walker, file_info)
@@ -174,7 +174,7 @@ contains
     If (gpu_active) Call gpu_wrap_hook(walker%sigma)
     ! device stabilisation (on iff the device update path is active), then its self-test / fault controls
     Call gpu_stab_setup(walker)
-    Call gpu_stab_hook(walker%sigma)
+    Call gpu_stab_hook(walker%device, walker%sigma)
     ! one info line: device or host observables (the plans of ham%Obser / ham%ObserT recorded here)
     If (gpu_active) Call gpu_measure_setup(walker%sigma)
     ! device tau pass (needs the device stabilisation and the device tau observables): one info line
@@ -220,32 +220,49 @@ contains
   !> stabilisation. Called once per walker, after Walker_init_GR. Does nothing if the device stabilisation is off.
   !--------------------------------------------------------------------
   Subroutine Device_setup_stack(walker)
-    Type (qmc_walker_t), intent(in) :: walker
+    Type (qmc_walker_t), intent(inout) :: walker
 #ifdef ALF_GPU
     ! fields of the active walker (gpu_state_setup copied those of walker 1; with N_walkers > 1 every walker has its own)
     If (gpu_active) then
+       If (.not.walker%device%g%bound()) Call walker%device%g%acquire(walker%logical_id,walker%GR)
        nsigma_d = walker%sigma%f
        call Sync_to_device('fields, upload of the walker', size(nsigma_d), nsigma_d)
     Endif
+    If (gpu_tau_on) Call gpu_tau_prepare(walker%device)
     If (gpu_stab_on) then
+       Call gpu_stab_prepare(walker%device)
        ! H->D of udvst, udvl, udvr: built on the host once per run (Walker_init_stack, Walker_init_GR), the sweeps then keep them on the device;
        ! the wrapper also makes the tracked det(U) of every uploaded U (gpu_stab_mod)
        Call gpu_stab_put_udv(walker)
        ! Walker_init_GR wrote the host GR: the device copy is stale
-       Call gpu_g_host_wrote()
+       Call gpu_g_host_wrote(walker%device%g)
     Endif
     ! the host variants of langevin_forces and walker_sync cannot see device data: stop if one is chosen on an active path
     Call gpu_lang_check()
 #endif
   end Subroutine Device_setup_stack
 
+  !> @brief Invalidate the completed walker after its last checkpoint reader.
+  Subroutine Device_retire(walker)
+#ifdef ALF_GPU
+    Use gpu_lowrank_mod, only: gpu_lr_pending
+#endif
+    Type(qmc_walker_t), intent(inout) :: walker
+#ifdef ALF_GPU
+    Call walker%device%require_idle()
+    If (gpu_active) Call walker%device%g%retire(walker%logical_id,gpu_lr_pending())
+#endif
+  end Subroutine Device_retire
+
   !--------------------------------------------------------------------
   !> @brief
   !> Releases the device state (delayed/submatrix arrays, the stabilisation buffers, then the mirror). Called before
   !> Walker_dealloc.
   !--------------------------------------------------------------------
-  Subroutine Device_finalize()
+  Subroutine Device_finalize(walker)
+    Type(qmc_walker_t), intent(inout) :: walker
 #ifdef ALF_GPU
+    Call Device_retire(walker)
     Call gpu_lang_finalize()        ! info line with the device force passes, frees the device force buffers
     Call gpu_tau_finalize()
     Call gpu_measure_finalize()
@@ -253,23 +270,25 @@ contains
     Call gpu_upd_finalize()         ! frees G_st_d and the rank-r scratch of gpu_update_mod
     Call gpu_walker_finalize()
     Call gpu_stab_finalize()
-    Call gpu_state_finalize()
+    Call gpu_state_finalize(walker%device%g)
 #endif
   end Subroutine Device_finalize
 
   !> @brief Stores the current device state into the slot of walker iw (of nw walkers).
-  Subroutine Device_walker_store(iw, nw)
+  Subroutine Device_walker_store(walker, iw, nw)
+    Type(qmc_walker_t), intent(inout) :: walker
     Integer, intent(in) :: iw, nw
 #ifdef ALF_GPU
-    Call gpu_walker_store(iw, nw)
+    Call gpu_walker_store(walker, iw, nw)
 #endif
   end Subroutine Device_walker_store
 
   !> @brief Makes the device state of walker iw (of nw walkers) current.
-  Subroutine Device_walker_load(iw, nw)
+  Subroutine Device_walker_load(walker, iw, nw)
+    Type(qmc_walker_t), intent(inout) :: walker
     Integer, intent(in) :: iw, nw
 #ifdef ALF_GPU
-    Call gpu_walker_load(iw, nw)
+    Call gpu_walker_load(walker, iw, nw)
 #endif
   end Subroutine Device_walker_load
 

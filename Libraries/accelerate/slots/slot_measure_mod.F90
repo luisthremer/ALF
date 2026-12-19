@@ -60,10 +60,28 @@ module slot_measure_mod
   public :: measure_eq_if, measure_tau_if, Measure_eq, Measure_tau, Measure_add, Measure_declare, Measure_pick, &
        &    Measure_on_device, Measure_takes_group
 
+  !> @brief Exclusive scratch for one host measurement, including a group.
+  !> @details Equal-time and time-displaced calls do not overlap. The first
+  !> matrix suffices for equal time. The tau pass uses all four until the last
+  !> observer has returned. No field or destination is stored here.
+  integer, parameter :: empty=0, idle=1, active=2
+  type, public :: Measure_workspace
+     complex(kind=kind(0.d0)), allocatable :: prepared(:,:,:,:)
+     logical :: g00_same=.false.  ! symmetrised G00 for this tau pass, cleared at every new G00
+     integer, private :: state=empty, n=0, nfl=0
+   contains
+     procedure :: alloc => measure_alloc
+     procedure :: reset => measure_reset
+     procedure :: complete => measure_complete
+     procedure :: dealloc => measure_dealloc
+  end type Measure_workspace
+
   abstract interface
      !> Equal-time measurements of nw walkers (G: n x n, nfl flavours each) on slice ntau.
-     subroutine measure_eq_if(lanes, G, n, nfl, nw, phase, ntau, weight)
+     subroutine measure_eq_if(measure, lanes, G, n, nfl, nw, phase, ntau, weight)
        Use field_state_mod, only: field_view_t
+       import :: Measure_workspace
+       type(Measure_workspace), intent(inout) :: measure
        Type(field_view_t), intent(in) :: lanes(:)
        integer, intent(in) :: n, nfl, nw, ntau
        complex(kind=kind(0.d0)), intent(inout) :: G(n, n, nfl, nw)
@@ -72,8 +90,10 @@ module slot_measure_mod
      end subroutine measure_eq_if
      !> Time-displaced measurements of nw walkers at displacement nt (GTT on slice t, G00 on slice t0); with_eq: also
      !> the equal-time ones on GTT.
-     subroutine measure_tau_if(lanes, GT0, G0T, G00, GTT, n, nfl, nw, phase, nt, t, t0, weight, with_eq)
+     subroutine measure_tau_if(measure, lanes, GT0, G0T, G00, GTT, n, nfl, nw, phase, nt, t, t0, weight, with_eq)
        Use field_state_mod, only: field_view_t
+       import :: Measure_workspace
+       type(Measure_workspace), intent(inout) :: measure
        Type(field_view_t), intent(in) :: lanes(:)
        integer, intent(in) :: n, nfl, nw, nt, t, t0
        logical, intent(in) :: with_eq
@@ -97,6 +117,79 @@ module slot_measure_mod
   type(proc_t), save :: procs(ACCEL_MAX_VARIANTS)
 
 contains
+
+  subroutine workspace_error(why)
+    use iso_fortran_env, only: error_unit
+    use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
+    character(*), intent(in) :: why
+    write(error_unit,'(2A)') 'Measurement workspace: ',trim(why)
+    call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+  end subroutine workspace_error
+
+  subroutine transition(ctx,expected,next,why)
+    class(Measure_workspace), intent(inout) :: ctx
+    integer, intent(in) :: expected,next
+    character(*), intent(in) :: why
+    integer :: previous
+    !$omp atomic capture seq_cst
+    previous=ctx%state
+    ctx%state=next
+    !$omp end atomic
+    if (previous/=expected) call workspace_error(why)
+  end subroutine transition
+
+  !> @brief Allocate before the sweep, only for a symmetric decomposition.
+  subroutine measure_alloc(ctx,n,nfl,symm,with_tau)
+    use iso_fortran_env, only: int64
+    class(Measure_workspace), intent(inout) :: ctx
+    integer, intent(in) :: n,nfl
+    logical, intent(in) :: symm,with_tau
+    integer :: count,status
+    character(len=256) :: message
+
+    call transition(ctx,empty,active,'already allocated')
+    if (min(n,nfl)<1) call workspace_error('invalid dimensions')
+    if (symm) then
+       count=merge(4,1,with_tau)
+       if (int(n,int64)>huge(0_int64)/n/nfl/count/16) call workspace_error('matrix extent overflow')
+       allocate(ctx%prepared(n,n,nfl,count),stat=status,errmsg=message)
+       if (status/=0) call workspace_error(message)
+    endif
+    ctx%n=n
+    ctx%nfl=nfl
+    call ctx%complete()
+  end subroutine measure_alloc
+
+  !> @brief Reserve the scratch before touching the fields, RNG or observables.
+  !> @details The first writer, Hop_mod_Symm, overwrites each needed matrix.
+  subroutine measure_reset(ctx,n,nfl,symm,tau)
+    class(Measure_workspace), intent(inout) :: ctx
+    integer, intent(in) :: n,nfl
+    logical, intent(in) :: symm,tau
+    call transition(ctx,idle,active,'reuse before completion or missing allocation')
+    if (ctx%n/=n .or. ctx%nfl/=nfl) call workspace_error('wrong shape')
+    if (symm .neqv. allocated(ctx%prepared)) call workspace_error('wrong decomposition')
+    if (symm) then
+       if (size(ctx%prepared,4)<merge(4,1,tau)) call workspace_error('wrong shape for tau')
+    endif
+  end subroutine measure_reset
+
+  !> @brief Invalidate host operands after all synchronous readers have returned.
+  subroutine measure_complete(ctx)
+    class(Measure_workspace), intent(inout) :: ctx
+    call transition(ctx,active,idle,'completion outside a measurement')
+  end subroutine measure_complete
+
+  !> @brief Release an idle buffer before changing the model or walker layout.
+  subroutine measure_dealloc(ctx)
+    class(Measure_workspace), intent(inout) :: ctx
+    call transition(ctx,idle,active,'release before completion')
+    if (allocated(ctx%prepared)) deallocate(ctx%prepared)
+    ctx%n=0
+    ctx%nfl=0
+    ctx%g00_same=.false.
+    call transition(ctx,active,empty,'release without reservation')
+  end subroutine measure_dealloc
 
   !> @brief Offers variant \p name with its two entries, status ACCEL_STABLE or ACCEL_EXPERIMENTAL, \p on_device = .true.
   !> if it works on device-resident Green functions.

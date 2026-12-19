@@ -235,17 +235,30 @@ Contains
       
       Real(Kind=Kind(0.d0)), Dimension(:), Allocatable :: RWORK
       COMPLEX(Kind=Kind(0.d0)) :: WORK_QUERY(1)
-      Integer :: info, i, j
-      Real(Kind=Kind(0.d0)) :: X
-      
+      Integer :: info
+
       ALLOCATE(RWORK(2*Ndim))
       ! Query optimal amount of memory
       call la_zgeqp3(Ndim, N_part, Mat, Ndim, IPVT, TAU, WORK_QUERY, -1, RWORK, INFO)
       LWORK = INT(DBLE(WORK_QUERY(1)))
       ALLOCATE(WORK(LWORK))
+      call QDRP_factor(Ndim, N_part, Mat, D, IPVT, TAU, WORK, LWORK, RWORK)
+    END SUBROUTINE QDRP_decompose
+
+    !> @brief Factor Mat with column pivoting using caller-owned solver scratch.
+    !> @details Same packed result as QDRP_decompose. The caller sizes WORK
+    !> by the ZGEQP3 query and keeps it available for the following ZUNMQR.
+    SUBROUTINE QDRP_factor(Ndim, N_part, Mat, D, IPVT, TAU, WORK, LWORK, RWORK)
+      implicit none
+      integer, intent(in) :: Ndim, N_part, LWORK
+      integer, intent(inout) :: IPVT(:)
+      complex(kind=kind(0.d0)), intent(inout) :: Mat(:,:), D(:), TAU(:), WORK(:)
+      real(kind=kind(0.d0)), intent(inout) :: RWORK(:)
+      integer :: info, i, j
+      real(kind=kind(0.d0)) :: X
+
       ! QR decomposition of Mat with full column pivoting, Mat * P = Q * R
       call la_zgeqp3(Ndim, N_part, Mat, Ndim, IPVT, TAU, WORK, LWORK, RWORK, INFO)
-      DEALLOCATE(RWORK)
       ! separate off D
       do i = 1, N_part
          ! plain diagonal entry
@@ -263,7 +276,7 @@ Contains
             Mat(i, j) = Mat(i, j) / X
          enddo
       enddo
-    END SUBROUTINE QDRP_decompose
+    END SUBROUTINE QDRP_factor
     
     SUBROUTINE Pivot_phase(Phase, IPVT, N_size)
       Implicit none

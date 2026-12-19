@@ -151,7 +151,8 @@ Module gpu_state_mod
        &                       scr_work, scr_r, scr_ipiv, V_NMAX, Sync_to_device, Sync_to_host, &
        &                       Dev_map_state, Dev_unmap_state, Sync_write_info, Sync_to_device_r, Sync_to_host_r, &
        &                       Sync_to_device_i, Sync_to_host_i
-  Use, intrinsic :: iso_c_binding, only: c_ptr, c_loc, c_associated, c_null_ptr
+  Use, intrinsic :: iso_c_binding, only: c_ptr, c_loc, c_associated
+  Use device_memory_mod, only: G_mirror_t
 
   Implicit none
 
@@ -162,8 +163,7 @@ Module gpu_state_mod
   Public :: td_grp, td_n, td_any, td_symm_active
   Public :: rnd, rand_mat, rel_diff, finite_c, selftest_fail, info_line, say, n_nonfinite_r, n_nonfinite_c, same_bits_c, same_bits
   Public :: v_sstart, v_seg, v_hasnd, v_nd
-  Public :: gpu_is_g_d, gpu_is_mirror, gpu_set_mirror
-  Public :: g_dev_ok, g_host_ok
+  Public :: gpu_is_g_d
   Public :: upd_cnt
   ! the debug switches of the device path (debug namelist, ticket #17): the other GPU files only call these
   Public :: gpu_env_check
@@ -193,9 +193,6 @@ Module gpu_state_mod
   Logical,                 Allocatable :: hop_big(:)
 
   ! ---- buffers allocated on the device only (not filled in ticket 203) ----
-  !> ticket 208-1: which copy of G(nf) is current: g_dev_ok(nf) = G_d(:,:,nf) holds the Green function, g_host_ok(nf) = the host GR does
-  !> (at least one is true).  Only the lazy sweep path (gpu_update_mod, gpu_stab_cgr with lazy=.true.) lets them differ.
-  Logical, Allocatable :: g_dev_ok(:), g_host_ok(:)
   Logical :: have_tau = .false.
   ! ticket 205 counters (gpu_update_mod), reported by gpu_state_finalize: 1 site proposals reaching the ratio, 2 accepted,
   ! 3 site-wrap launches, 4 update launches, 5 ratio-block D->H elements, 6 field H->D scalars, 7 interim G H->D copies,
@@ -204,10 +201,6 @@ Module gpu_state_mod
 
   Character (len=256) :: info_file = 'info'
   Logical :: info_root = .true.
-  !> The host Green function GR of the walker that the slots are called with (set by the slot local_update at
-  !> LOCAL_SLICE_ENTER): while the device copy is the current one, a slot call with GR works on G_d.
-  Type (c_ptr), Save :: mirror_addr = c_null_ptr
-
 Contains
 
 !--------------------------------------------------------------------
@@ -221,30 +214,14 @@ Contains
     Call Accel_declare_flag('coverage_strict', .false., ACCEL_STABLE)   ! ADR 0011: stop a device run that has a host variant
   End Subroutine Gpu_declare_settings
 
-  !> Records X (by its first element) as the host mirror of G_d.
-  Subroutine gpu_set_mirror(X)
-    Implicit none
-    Complex (Kind=Kind(0.d0)), Target, intent(in) :: X(*)
-    mirror_addr = c_loc(X(1))
-  End Subroutine gpu_set_mirror
-
-  !> .true. iff X is the registered host mirror of G_d (not G_d itself): a device kernel must then be given G_d.
-  Logical Function gpu_is_mirror(X)
-    Implicit none
-    Complex (Kind=Kind(0.d0)), Target, intent(in) :: X(*)
-    gpu_is_mirror = c_associated(c_loc(X(1)), mirror_addr)
-  End Function gpu_is_mirror
-
-  !> .true. iff X (passed without a copy, by its first element) is G_d, the device-resident Green function, or the host
-  !> mirror of G_d while the host copy is stale (g_host_ok false): the device variants of the slots work on G_d and leave
-  !> host data to the host variant (slot_propagate_mod, slot_local_update_mod).
+  !> @brief Dispatch on the physical device operand only. The walker sync
+  !> slot binds G_d before entering the vertex loop.
   Logical Function gpu_is_g_d(X)
     Implicit none
     Complex (Kind=Kind(0.d0)), Target, intent(in) :: X(*)
     gpu_is_g_d = .false.
     If (allocated(G_d)) then
        gpu_is_g_d = c_associated(c_loc(X(1)), addr(G_d))
-       If (.not. gpu_is_g_d .and. c_associated(c_loc(X(1)), mirror_addr)) gpu_is_g_d = any(.not. g_host_ok)
     Endif
   contains
     Type (c_ptr) Function addr(Y)
@@ -496,7 +473,7 @@ Contains
 !--------------------------------------------------------------------
   Subroutine gpu_state_setup(walker, file_info)
     Implicit none
-    Type (qmc_walker_t), intent(in) :: walker
+    Type (qmc_walker_t), intent(inout) :: walker
     Character (len=*),   intent(in) :: file_info
 
     Integer(int64) :: c0, c1, crate
@@ -543,7 +520,7 @@ Contains
     nsigma_d = walker%sigma%f
     nsigma_t = Op_V(:,1)%type
     call alloc_buffers()
-    call map_to_device()
+    call map_to_device(walker%device%g)
     gpu_active = .true.
     call system_clock(c1)
     tsetup = real(c1-c0,kind(0.d0))/real(crate,kind(0.d0))
@@ -593,9 +570,8 @@ Contains
        case ('nan_v');   V_exp(1) = transfer([9221120237041090560_int64, 0_int64], V_exp(1))   ! (NaN, 0); cmplx() of a constant NaN is refused by gfortran
        end select
        call gpu_selftest()
-       ! the pack/unpack round trip left test data in G_d: neither copy of G is current any more (the host GR is)
-       g_dev_ok = .false.; g_host_ok = .true.
     endif
+    call walker%device%g%acquire(walker%logical_id,walker%GR)
   end subroutine gpu_state_setup
 
 !--------------------------------------------------------------------
@@ -1155,9 +1131,13 @@ Contains
   Subroutine alloc_buffers()
     Implicit none
     Integer :: lw
-    allocate( G_d(g_Ndim,g_Ndim,g_NFL) )
-    allocate( g_dev_ok(g_NFL), g_host_ok(g_NFL) )
-    g_dev_ok = .false.; g_host_ok = .true.
+    Integer :: status
+    Character(len=256) :: message
+    allocate(G_d(g_Ndim,g_Ndim,g_NFL),stat=status,errmsg=message)
+    if (status/=0) then
+       write(error_unit,'(A)') trim(message)
+       call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+    endif
     allocate( udv_U(g_Ndim,g_Ndim,g_NSTM,g_NFLeff), udv_V(g_Ndim,g_Ndim,g_NSTM,g_NFLeff) )
     allocate( udw_U(g_Ndim,g_Ndim,2,g_NFLeff), udw_V(g_Ndim,g_Ndim,2,g_NFLeff) )
 #if defined(STABLOG)
@@ -1173,25 +1153,27 @@ Contains
   end subroutine alloc_buffers
 
 !--------------------------------------------------------------------
-  Subroutine map_to_device()
+  Subroutine map_to_device(mirror)
     Implicit none
+    Type(G_mirror_t), intent(inout) :: mirror
     ! One-time host->device copies of the constant data (unavoidable: the device cannot read the host objects); the buffers
     ! that later steps fill get a device allocation only. The owner of the device memory (device_memory_mod) maps them.
-    call Dev_map_state(have_tau)
+    call Dev_map_state(have_tau,mirror)
   end subroutine map_to_device
 
 !--------------------------------------------------------------------
 !> Frees the device mirror (no-op if the GPU path is inactive).  Called once, before Walker_dealloc.
 !--------------------------------------------------------------------
-  Subroutine gpu_state_finalize()
+  Subroutine gpu_state_finalize(mirror)
     Implicit none
+    Type(G_mirror_t), intent(inout) :: mirror
     if (.not. gpu_active) return
     if (upd_cnt(10) > 0) call report_update_counts()
     call report_sync()
-    call Dev_unmap_state(have_tau)
+    call Dev_unmap_state(have_tau,mirror)
     if (have_tau) deallocate(GT0_d, G0T_d, GTT_d)
     deallocate(scr_c, scr_vec, scr_r, scr_ipiv, scr_work, udv_D, udv_L, udw_D, udw_L)
-    deallocate(G_d, g_dev_ok, g_host_ok, udv_U, udv_V, udw_U, udw_V, nsigma_d, nsigma_t)
+    deallocate(G_d, udv_U, udv_V, udw_U, udw_V, nsigma_d, nsigma_t)
     deallocate(V_U, V_M, V_E, V_g, v_seg, v_sstart, v_hasnd)
     deallocate(V_meta, V_type, V_P, V_exp, hop_start, hop_meta, hop_P, hop_Rval, hop_Cval)
     deallocate(hop_gstart, hop_gptr, hop_big, hop_aux, hop_At, hop_Ac, vr_ptr, vr_ent)
@@ -1208,21 +1190,19 @@ Contains
 !> @brief
 !> Copies the Green function of every computed flavour from the walker into the mirror G_d (host -> device).
 !> @details
-!> Needs an active mirror.  Afterwards both copies are current (g_dev_ok and g_host_ok true for those flavours).
+!> Needs an active mirror. Afterwards both copies of the computed flavours are current.
 !> @param[in] walker walker holding GR(Ndim,Ndim,N_FL)
 !--------------------------------------------------------------------
   Subroutine gpu_put_G(walker)
     Implicit none
-    Type (qmc_walker_t), intent(in) :: walker
+    Type (qmc_walker_t), intent(inout) :: walker
     Integer :: nfe, nf
     Call need_active('gpu_put_G')
     do nfe = 1, g_NFLeff
        nf = Calc_Fl_map(nfe)
-       G_d(:,:,nf) = walker%GR(:,:,nf)
-       g_dev_ok(nf) = .true.
+       Call walker%device%g%host_wrote(walker%logical_id,nf)
+       Call walker%device%g%to_device(walker%logical_id,nf,walker%GR,'G, upload of the walker')
     enddo
-    ! Host -> device: the device kernels of later steps cannot read the walker, so G must be uploaded after a host change.
-    call Sync_to_device('G, upload of the walker', size(G_d), G_d)
   End Subroutine gpu_put_G
 
 !--------------------------------------------------------------------
@@ -1235,12 +1215,10 @@ Contains
     Type (qmc_walker_t), intent(inout) :: walker
     Integer :: nfe, nf
     Call need_active('gpu_get_G')
-    ! Device -> host: the host observables and the CPU path read walker%GR, so G must be downloaded after a device change.
-    call Sync_to_host('G, download to the walker', size(G_d), G_d)
     do nfe = 1, g_NFLeff
        nf = Calc_Fl_map(nfe)
-       walker%GR(:,:,nf) = G_d(:,:,nf)
-       g_host_ok(nf) = .true.
+       ! The explicit round-trip test poisons the host buffer.
+       Call walker%device%g%to_host(walker%logical_id,nf,walker%GR,'G, download to the walker',force=.true.)
     enddo
   End Subroutine gpu_get_G
 
@@ -2020,10 +1998,12 @@ Contains
     call alloc_scratch_walker(wref)
     call fill_scratch_walker(wref, 4711_int64)
     call fill_scratch_walker(w, 4711_int64)
+    call w%device%g%acquire(w%logical_id,w%GR)
     call gpu_put_G(w)
     call gpu_put_udv(w)
     call fill_scratch_walker(w, 99_int64)          ! poison: different bits
     call gpu_get_G(w)
+    call w%device%g%release(w%logical_id)
     call gpu_get_udv(w)
     do nfe = 1, g_NFLeff
        nf = Calc_Fl_map(nfe)

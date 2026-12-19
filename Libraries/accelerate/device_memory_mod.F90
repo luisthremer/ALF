@@ -65,7 +65,10 @@
 !> in the sections below (their kernels are the only users).
 !--------------------------------------------------------------------
 module device_memory_mod
-  Use iso_fortran_env, only: int64
+  Use iso_fortran_env, only: int64, error_unit
+  Use iso_c_binding, only: c_intptr_t, c_loc
+  Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
+  Use linalg_mod, only: la_device_sync
   Use debug_config_mod, only: Debug_get
   Use config_text_mod, only: CFG_VLEN
   Implicit none
@@ -82,7 +85,7 @@ module device_memory_mod
   Public :: V_meta, V_type, V_P, V_exp, V_U, V_M, V_E, V_g, V_phi4, nsigma_d, nsigma_t
   Public :: G_d, udv_U, udv_V, udv_D, udv_L, udw_U, udw_V, udw_D, udw_L, GT0_d, G0T_d, GTT_d
   Public :: scr_c, scr_vec, scr_r, scr_ipiv, scr_work
-  Public :: Dev_map_state, Dev_unmap_state
+  Public :: Dev_map_state, Dev_unmap_state, Dev_map_g, Dev_unmap_g
   ! ---- kernel work arrays ----
   Public :: Hd, Dev_map_hopd                                                           ! gpu_wrap_mod
   Public :: dev_test, Dev_map_test, Dev_unmap_test                                     ! self-tests of gpu_wrap_mod
@@ -108,6 +111,59 @@ module device_memory_mod
   Public :: Dev_map_obs_gw, Dev_unmap_obs_gw, Dev_map_obs_ts, Dev_unmap_obs_ts
   Public :: Dev_map_ft_phase, Dev_unmap_ft_phase, Dev_map_ft_work, Dev_unmap_ft_work
   Public :: lg_O, lg_ooff, lg_alpha, lg_Z, lg_F, Dev_map_langevin, Dev_unmap_langevin  ! gpu_langevin_mod
+
+  ! Width one: only the mapping lifetime belongs to the physical allocation.
+  ! No walker, host address or validity is selected through module state.
+  Logical :: g_mapped = .false., g_busy = .false.
+  Integer(int64) :: g_revision = 0, g_epoch = 0
+  ! Each wk_c slot may be consumed only once, even through copied metadata.
+  Integer(int64), allocatable :: g_saved(:)
+  Public :: Dev_require_free_slot
+
+  !> @brief Exclusive use of the mapped G_d by one explicitly named walker.
+  !> @details Allocate once with Dev_map_g. A host allocation must remain
+  !> contiguous and in place until release. Its address is compared only,
+  !> never dereferenced. The caller passes the actual GR for each copy.
+  Type, public :: G_mirror_t
+     private
+     Integer :: walker = -1, slot = 0
+     Integer(int64) :: revision = -1, epoch = -1
+     Integer(c_intptr_t) :: host_base = 0
+     Logical :: outstanding = .false., parked = .false.
+     Logical, allocatable :: host_ok(:), device_ok(:)
+   contains
+     procedure :: acquire => g_acquire
+     procedure :: owner => g_owner
+     procedure :: bound => g_bound
+     procedure :: device_valid => g_device_valid
+     procedure :: park => g_park
+     procedure :: resume => g_resume
+     procedure :: retire => g_retire
+     procedure :: dealloc => g_dealloc
+     procedure :: host_read => g_host_read
+     procedure :: device_read => g_device_read
+     procedure :: host_wrote => g_host_wrote
+     procedure :: device_wrote => g_device_wrote
+     procedure :: to_device => g_to_device
+     procedure :: to_host => g_to_host
+     procedure :: fetch => g_fetch
+     procedure :: complete => g_complete
+     procedure :: release => g_release
+  End type G_mirror_t
+
+  !> @brief Per-walker device state for width-one execution.
+  !> @details The mapping is shared. Its exclusive G lease also covers the
+  !> numeric scratch used from tau begin until the final synchronisation.
+  Type, public :: Device_workspace
+     Type(G_mirror_t) :: g
+     Logical :: stack_on_device=.false., host_sweep=.false., tau_active=.false.
+     Real (Kind=Kind(0.d0)), allocatable :: t_rw(:), st_rw(:)
+     Complex (Kind=Kind(0.d0)), allocatable :: st_work(:), bg_hc(:,:)
+     Logical, allocatable :: w_det_ok(:,:), st_det_ok(:,:)
+   contains
+     procedure :: require_idle => device_require_idle
+     procedure :: dealloc => device_dealloc
+  End type Device_workspace
 
   !> Copies of one synchronisation point before the first sweep (set-up) and during the sweeps.
   Integer, Parameter :: SYNC_SETUP = 1, SYNC_RUN = 2
@@ -402,8 +458,412 @@ contains
   ! Residency: device allocation of each group of arrays (the host arrays are allocated and filled by their module first)
   !====================================================================
 
+  !> @brief Require the last host sweep and device tau pass to have completed.
+  Subroutine device_require_idle(self)
+    Class(Device_workspace), intent(in) :: self
+    If (self%host_sweep .or. self%tau_active) Call g_error('walker workspace still in use')
+  End Subroutine device_require_idle
+
+  !> @brief Release the walker scratch after the last use of the mapping.
+  Subroutine device_dealloc(self)
+    Class(Device_workspace), intent(inout) :: self
+    Call self%require_idle()
+    Call self%g%dealloc()
+    If (allocated(self%t_rw)) Deallocate(self%t_rw)
+    If (allocated(self%st_rw)) Deallocate(self%st_rw)
+    If (allocated(self%st_work)) Deallocate(self%st_work)
+    If (allocated(self%bg_hc)) Deallocate(self%bg_hc)
+    If (allocated(self%w_det_ok)) Deallocate(self%w_det_ok)
+    If (allocated(self%st_det_ok)) Deallocate(self%st_det_ok)
+    self%stack_on_device=.false.
+  End Subroutine device_dealloc
+
+  Subroutine g_error(message)
+    Character (len=*), intent(in) :: message
+    Write(error_unit,'(2A)') 'G mirror: ', trim(message)
+    Call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
+  End Subroutine g_error
+
+  ! Reject a copy of an old context even if the same walker has acquired G_d again.
+  Subroutine g_advance(mirror)
+    Class(G_mirror_t), intent(inout) :: mirror
+    If (g_revision==huge(g_revision)) Call g_error('revision overflow')
+    g_revision = g_revision + 1
+    mirror%revision = g_revision
+  End Subroutine g_advance
+
+  Subroutine g_check(mirror, walker, nf)
+    Class(G_mirror_t), intent(in) :: mirror
+    Integer, optional, intent(in) :: walker, nf
+    If (.not.g_mapped .or. .not.g_busy .or. mirror%revision/=g_revision .or. &
+         & mirror%epoch/=g_epoch .or. mirror%parked) Call g_error('inactive context')
+    If (present(walker)) then
+       If (walker < 0 .or. walker /= mirror%walker) Call g_error('wrong walker')
+    Endif
+    If (present(nf)) then
+       If (nf < 1 .or. nf > size(mirror%host_ok)) Call g_error('invalid flavour')
+    Endif
+  End Subroutine g_check
+
+  Integer(c_intptr_t) Function g_base(GR)
+    Complex (Kind=Kind(0.d0)), target, intent(in) :: GR(:,:,:)
+    If (.not. is_contiguous(GR) .or. any(shape(GR) /= shape(G_d))) Call g_error('invalid host layout')
+    g_base = transfer(c_loc(GR(1,1,1)), 0_c_intptr_t)
+  End Function g_base
+
+  ! Called once per walker during setup. Other walkers share the same
+  ! mapping, with their own host and device validity for each flavour.
+  Subroutine g_prepare(self)
+    Class(G_mirror_t), intent(inout) :: self
+    Integer :: stat
+    Character(len=256) :: message
+    If (allocated(self%host_ok)) then
+       If (self%epoch/=g_epoch) Call g_error('inactive context')
+       return
+    Endif
+    Allocate(self%host_ok(size(G_d,3)),self%device_ok(size(G_d,3)),stat=stat,errmsg=message)
+    If (stat/=0) Call g_error(message)
+    self%epoch=g_epoch
+    self%host_ok=.false.
+    self%device_ok=.false.
+  End Subroutine g_prepare
+
+  !> @brief Map the one physical G_d allocation of Dev_map_state.
+  Subroutine Dev_map_g(mirror)
+    Type(G_mirror_t), intent(inout) :: mirror
+    If (g_mapped) Call g_error('already mapped')
+    If (.not. allocated(G_d)) Call g_error('missing G allocation')
+    If (any(shape(G_d) <= 0) .or. size(G_d,1) /= size(G_d,2)) Call g_error('invalid G layout')
+    If (size(G_d,1,kind=int64)*size(G_d,2) > huge(0)) Call g_error('G flavour too large for transfer')
+    Call g_advance(mirror)
+    g_epoch = g_revision
+    Call g_prepare(mirror)
+    Call g_reserve_slots(1)
+    !$omp target enter data map(alloc: G_d)
+    g_mapped = .true.
+  End Subroutine Dev_map_g
+
+  !> @brief Tear down G_d after its last user has released it.
+  !> @details As in Dev_unmap_state, the caller still owns the host allocation.
+  Subroutine Dev_unmap_g(mirror)
+    Type(G_mirror_t), intent(inout) :: mirror
+    If (.not.g_mapped .or. mirror%epoch/=g_epoch) Call g_error('unmatched unmap')
+    If (g_busy) Call g_error('still acquired')
+    If (any(g_saved/=0)) Call g_error('parked reservation')
+    If (mirror%walker>=0 .or. mirror%revision/=g_revision) Call g_error('inactive context')
+    Deallocate(g_saved)
+    Call mirror%dealloc()
+    !$omp target exit data map(delete: G_d)
+    g_mapped = .false.
+  End Subroutine Dev_unmap_g
+
+  !> @brief Bind host-authoritative GR. No device data survives a new binding.
+  !> @details New walkers allocate their two small flag arrays at setup.
+  Subroutine g_acquire(self,walker,GR)
+    Class(G_mirror_t), intent(inout) :: self
+    Integer, intent(in) :: walker
+    Complex(Kind=Kind(0.d0)), target, intent(in) :: GR(:,:,:)
+    If (.not.g_mapped) Call g_error('inactive context')
+    If (g_busy .or. self%walker>=0) Call g_error('still acquired')
+    If (walker<0) Call g_error('wrong walker')
+    Call g_prepare(self)
+    self%host_base = g_base(GR)
+    self%walker = walker
+    self%host_ok = .true.
+    self%device_ok = .false.
+    g_busy=.true.
+    Call g_advance(self)
+  End Subroutine g_acquire
+
+  !> @brief Whether this walker holds the physical mapping.
+  Logical Function g_bound(self)
+    Class(G_mirror_t), intent(in) :: self
+    g_bound=self%walker>=0 .and. .not.self%parked
+    If (g_bound) Call g_check(self)
+  End Function g_bound
+
+  !> @brief ID of the owner explicitly supplied to a slot.
+  Integer Function g_owner(self)
+    Class(G_mirror_t), intent(in) :: self
+    Call g_check(self)
+    g_owner=self%walker
+  End Function g_owner
+
+  !> @brief Choose between a device copy of G and direct host upload of G00.
+  Logical Function g_device_valid(self,walker,nf)
+    Class(G_mirror_t), intent(in) :: self
+    Integer, intent(in) :: walker,nf
+    Call g_check(self,walker,nf)
+    g_device_valid=self%device_ok(nf)
+  End Function g_device_valid
+
+  ! Reserve once at setup. A direct mirror user has a single slot.
+  Subroutine g_reserve_slots(count)
+    Integer, intent(in) :: count
+    Integer :: ierr
+    If (allocated(g_saved)) then
+       If (any(g_saved/=0)) Call g_error('parked reservation')
+       If (count==size(g_saved)) Return
+       Deallocate(g_saved)
+    Endif
+    Allocate(g_saved(count),stat=ierr)
+    If (ierr/=0) Call g_error('cannot allocate saved slots')
+    g_saved=0
+  End Subroutine g_reserve_slots
+
+  !> @brief Reject an occupied slot before the first copy to wk_c.
+  Subroutine Dev_require_free_slot(slot)
+    Integer, intent(in) :: slot
+    If (.not.g_mapped) Call g_error('inactive context')
+    If (slot<1 .or. slot>size(g_saved)) Call g_error('wrong saved slot')
+    If (g_saved(slot)/=0) Call g_error('parked reservation')
+  End Subroutine Dev_require_free_slot
+
+  ! Consume the original reservation on resume or final retirement.
+  Subroutine g_consume(self)
+    Class(G_mirror_t), intent(inout) :: self
+    If (.not.g_mapped .or. self%epoch/=g_epoch) Call g_error('inactive context')
+    If (self%slot<1 .or. self%slot>size(g_saved)) Call g_error('wrong saved slot')
+    If (g_saved(self%slot)/=self%revision) Call g_error('consumed reservation')
+    g_saved(self%slot)=0
+    self%slot=0
+    self%parked=.false.
+  End Subroutine g_consume
+
+  !> @brief Release G_d after its completed device-to-device copy to wk_c.
+  !> @details Keep the per-flavour validity with the walker. A unique stamp
+  !> connects the saved slot to this exact generation of that walker.
+  Subroutine g_park(self,walker,slot)
+    Class(G_mirror_t), intent(inout) :: self
+    Integer, intent(in) :: walker
+    Integer, intent(in) :: slot
+    Call g_check(self,walker)
+    If (self%outstanding) Call g_error('incomplete device work')
+    Call Dev_require_free_slot(slot)
+    Call g_advance(self)
+    self%slot=slot
+    g_saved(slot)=self%revision
+    self%parked=.true.
+    g_busy=.false.
+  End Subroutine g_park
+
+  !> @brief Claim G_d for a synchronous restoration from a specific wk_c slot.
+  !> @details Check ownership before the first copy. No host validity changes.
+  Subroutine g_resume(self,walker,GR,slot)
+    Class(G_mirror_t), intent(inout) :: self
+    Integer, intent(in) :: walker
+    Complex(Kind=Kind(0.d0)), target, intent(in) :: GR(:,:,:)
+    Integer, intent(in) :: slot
+    If (g_busy) Call g_error('still acquired')
+    If (.not.g_mapped .or. self%epoch/=g_epoch) Call g_error('inactive context')
+    If (.not.self%parked .or. slot/=self%slot) Call g_error('wrong saved slot')
+    If (walker/=self%walker) Call g_error('wrong walker')
+    If (g_base(GR)/=self%host_base) Call g_error('different host array')
+    Call g_consume(self)
+    g_busy=.true.
+    Call g_advance(self)
+  End Subroutine g_resume
+
+  !> @brief Retire a completed result after its final reader at run teardown.
+  !> @details No further checkpoint or host reader consumes GR. A walker
+  !> switch must use park or release and cannot discard a device-only result.
+  Subroutine g_retire(self,walker,pending)
+    Class(G_mirror_t), intent(inout) :: self
+    Integer, intent(in) :: walker,pending
+    If (self%parked) then
+       If (g_busy) Call g_error('still acquired')
+       If (self%epoch/=g_epoch .or. self%walker/=walker) Call g_error('wrong walker')
+       If (self%outstanding .or. pending/=0) Call g_error('incomplete device work')
+       Call g_consume(self)
+    Else
+       Call self%complete(walker,pending)
+       g_busy=.false.
+    Endif
+    self%walker=-1
+    self%host_base=0
+    self%host_ok=.false.
+    self%device_ok=.false.
+    Call g_advance(self)
+  End Subroutine g_retire
+
+  !> @brief Drop walker metadata after the device mapping has been retired.
+  !> @details Every parked walker must retire before Dev_unmap_g.
+  Subroutine g_dealloc(self)
+    Class(G_mirror_t), intent(inout) :: self
+    If (g_mapped .and. self%epoch==g_epoch .and. self%walker>=0) Call g_error('still acquired')
+    If (allocated(self%host_ok)) Deallocate(self%host_ok,self%device_ok)
+    self%walker=-1
+    self%slot=0
+    self%revision=-1
+    self%epoch=-1
+    self%host_base=0
+    self%outstanding=.false.
+    self%parked=.false.
+  End Subroutine g_dealloc
+
+  !> @brief Check a host read without silently fetching stale data.
+  !> @details Use to_host first when the device may have written this flavour.
+  Subroutine g_host_read(self, walker, nf)
+    Class(G_mirror_t), intent(in) :: self
+    Integer, intent(in) :: walker, nf
+    Call g_check(self, walker, nf)
+    If (.not. self%host_ok(nf)) Call g_error('stale host')
+  End Subroutine g_host_read
+
+  !> @brief Check a device read and retain the mapping for the reader.
+  !> @details One completion covers all readers of the width-one mapping.
+  Subroutine g_device_read(self, walker, nf)
+    Class(G_mirror_t), intent(inout) :: self
+    Integer, intent(in) :: walker, nf
+    Call g_check(self, walker, nf)
+    If (.not. self%device_ok(nf)) Call g_error('stale device')
+    self%outstanding = .true.
+    Call g_advance(self)
+  End Subroutine g_device_read
+
+  !> @brief Invalidate a device flavour after a host replacement.
+  !> @details A read-modify-write must first check or fetch the host G.
+  Subroutine g_host_wrote(self, walker, nf)
+    Class(G_mirror_t), intent(inout) :: self
+    Integer, intent(in) :: walker, nf
+    Call g_check(self, walker, nf)
+    If (self%outstanding) Call g_error('incomplete device work')
+    self%host_ok(nf) = .true.
+    self%device_ok(nf) = .false.
+    Call g_advance(self)
+  End Subroutine g_host_wrote
+
+  !> @brief Record a device replacement, including a freshly stabilised G.
+  !> @details A read-modify-write must first check or fetch the device G.
+  Subroutine g_device_wrote(self, walker, nf)
+    Class(G_mirror_t), intent(inout) :: self
+    Integer, intent(in) :: walker, nf
+    Call g_check(self, walker, nf)
+    self%device_ok(nf) = .true.
+    self%host_ok(nf) = .false.
+    self%outstanding = .true.
+    Call g_advance(self)
+  End Subroutine g_device_wrote
+
+  !> @brief Upload one stale flavour at the caller's named point.
+  !> @details Return whether to increment the local update transfer counters.
+  Subroutine g_to_device(self, walker, nf, GR, name, copied)
+    Class(G_mirror_t), intent(inout) :: self
+    Integer, intent(in) :: walker, nf
+    Complex (Kind=Kind(0.d0)), target, intent(in) :: GR(:,:,:)
+    Character (len=*), intent(in) :: name
+    Logical, optional, intent(out) :: copied
+    Integer(int64) :: skipped
+    Call g_check(self, walker, nf)
+    If (g_base(GR) /= self%host_base) Call g_error('different host array')
+    If (present(copied)) copied = .not. self%device_ok(nf)
+    If (self%device_ok(nf)) Return
+    Call self%host_read(walker, nf)
+    G_d(:,:,nf) = GR(:,:,nf)
+    skipped = n_skipped
+    Call Sync_to_device(name, size(G_d,1)*size(G_d,2), G_d(1,1,nf))
+    If (n_skipped /= skipped) Call g_error('skipped G upload')
+    self%device_ok(nf) = .true.
+    Call g_advance(self)
+  End Subroutine g_to_device
+
+  !> @brief Download one stale flavour at the caller's named point.
+  !> @details Only write GR after the device update and its transfer complete.
+  Subroutine g_to_host(self, walker, nf, GR, name, copied, force)
+    Logical, optional, intent(in) :: force
+    Logical :: needed
+    Class(G_mirror_t), intent(inout) :: self
+    Integer, intent(in) :: walker, nf
+    Complex (Kind=Kind(0.d0)), target, intent(inout) :: GR(:,:,:)
+    Character (len=*), intent(in) :: name
+    Logical, optional, intent(out) :: copied
+    Call g_check(self, walker, nf)
+    If (g_base(GR) /= self%host_base) Call g_error('different host array')
+    needed = .not.self%host_ok(nf)
+    If (present(force)) needed = needed .or. force
+    If (present(copied)) copied = needed
+    If (.not.needed) Return
+    If (self%outstanding) Call g_error('incomplete device work')
+    Call g_download(self,nf,GR,name)
+  End Subroutine g_to_host
+
+  !> @brief Complete the work and fetch the stale flavours for a host reader.
+  !> @details Sync_to_host uses a synchronous mapped update. On this width-one
+  !> mapping it completes preceding G work, including work on other flavours.
+  !> Without a transfer, wait for any outstanding readers explicitly. Solver
+  !> status checks remain at the stabilisation and tau boundaries.
+  Subroutine g_fetch(self,walker,pending_updates,flavours,GR,name,copies)
+    Class(G_mirror_t), intent(inout) :: self
+    Integer, intent(in) :: walker,pending_updates,flavours(:)
+    Complex (Kind=Kind(0.d0)), target, intent(inout) :: GR(:,:,:)
+    Character (len=*), intent(in) :: name
+    Integer, intent(out) :: copies
+    Integer :: i,nf
+    Call g_check(self,walker)
+    If (pending_updates/=0) Call g_error('pending updates')
+    If (g_base(GR)/=self%host_base) Call g_error('different host array')
+    copies=0
+    Do i=1,size(flavours)
+       nf=flavours(i)
+       Call g_check(self,walker,nf)
+       If (self%host_ok(nf)) Cycle
+       Call g_download(self,nf,GR,name)
+       copies=copies+1
+    Enddo
+    If (self%outstanding) Call self%complete(walker,pending_updates)
+  End Subroutine g_fetch
+
+  ! A skipped debug copy neither completes the work nor publishes host data.
+  Subroutine g_download(self,nf,GR,name)
+    Class(G_mirror_t), intent(inout) :: self
+    Integer, intent(in) :: nf
+    Complex (Kind=Kind(0.d0)), intent(inout) :: GR(:,:,:)
+    Character (len=*), intent(in) :: name
+    Integer(int64) :: skipped
+    If (.not. self%device_ok(nf)) Call g_error('stale device')
+    skipped = n_skipped
+    Call Sync_to_host(name, size(G_d,1)*size(G_d,2), G_d(1,1,nf))
+    If (n_skipped /= skipped) then
+       If (self%outstanding) Call la_device_sync()
+       Call g_error('skipped G download')
+    Endif
+    self%outstanding = .false.
+    GR(:,:,nf) = G_d(:,:,nf)
+    self%host_ok(nf) = .true.
+    Call g_advance(self)
+  End Subroutine g_download
+
+  !> @brief Finish readers and writers of this mapping at the caller's boundary.
+  !> @details The caller must flush delayed or submatrix updates first.
+  Subroutine g_complete(self, walker, pending_updates)
+    Class(G_mirror_t), intent(inout) :: self
+    Integer, intent(in) :: walker, pending_updates
+    Call g_check(self, walker)
+    If (pending_updates /= 0) Call g_error('pending updates')
+    If (self%outstanding) Call la_device_sync()
+    self%outstanding = .false.
+    Call g_advance(self)
+  End Subroutine g_complete
+
+  !> @brief Invalidate the binding without losing a device-only result.
+  !> @details No implicit copy or wait when another walker wants the mapping.
+  Subroutine g_release(self, walker)
+    Class(G_mirror_t), intent(inout) :: self
+    Integer, intent(in) :: walker
+    Call g_check(self, walker)
+    If (self%outstanding) Call g_error('incomplete device work')
+    If (.not. all(self%host_ok)) Call g_error('device-only result')
+    g_busy=.false.
+    self%walker = -1
+    self%host_base = 0
+    self%host_ok = .false.
+    self%device_ok = .false.
+    Call g_advance(self)
+  End Subroutine g_release
+
   !> @brief Model mirror (copied once) and walker state (device allocation only) of gpu_state_mod.
-  Subroutine Dev_map_state(have_tau)
+  Subroutine Dev_map_state(have_tau,mirror)
+    Type(G_mirror_t), intent(inout) :: mirror
     Logical, intent(in) :: have_tau
     Character (len=*), parameter :: P = 'model tables (mirror)'
     !$omp target enter data map(alloc: hop_start, hop_meta, hop_P, hop_Rval, hop_Cval)
@@ -422,7 +882,8 @@ contains
     call Sync_to_device_i(P, size(hop_gptr), hop_gptr); call Sync_to_device_i(P, size(hop_aux), hop_aux)
     call Sync_to_device_r(P, size(hop_At), hop_At); call Sync_to_device(P, size(hop_Ac), hop_Ac)
     call Sync_to_device_i(P, size(vr_ptr), vr_ptr); call Sync_to_device_i(P, size(vr_ent), vr_ent)
-    !$omp target enter data map(alloc: G_d, udv_U, udv_V, udw_U, udw_V)
+    Call Dev_map_g(mirror)
+    !$omp target enter data map(alloc: udv_U, udv_V, udw_U, udw_V)
     !$omp target enter data map(alloc: udv_D, udv_L, udw_D, udw_L)
     !$omp target enter data map(alloc: scr_c, scr_vec, scr_r, scr_ipiv, scr_work)
     if (have_tau) then
@@ -431,14 +892,16 @@ contains
   end Subroutine Dev_map_state
 
   !> @brief Releases the device copies of Dev_map_state (the host arrays stay allocated).
-  Subroutine Dev_unmap_state(have_tau)
+  Subroutine Dev_unmap_state(have_tau,mirror)
+    Type(G_mirror_t), intent(inout) :: mirror
     Logical, intent(in) :: have_tau
     if (have_tau) then
        !$omp target exit data map(delete: GT0_d, G0T_d, GTT_d)
     endif
     !$omp target exit data map(delete: scr_c, scr_vec, scr_r, scr_ipiv, scr_work)
     !$omp target exit data map(delete: udv_D, udv_L, udw_D, udw_L)
-    !$omp target exit data map(delete: G_d, udv_U, udv_V, udw_U, udw_V)
+    !$omp target exit data map(delete: udv_U, udv_V, udw_U, udw_V)
+    Call Dev_unmap_g(mirror)
     !$omp target exit data map(delete: hop_gptr, hop_aux, hop_At, hop_Ac, vr_ptr, vr_ent)
     !$omp target exit data map(delete: nsigma_d, nsigma_t)
     !$omp target exit data map(delete: V_meta, V_type, V_P, V_exp)
@@ -617,11 +1080,13 @@ contains
 
   !> @brief Device slots of the walkers (N_walkers > 1, gpu_stab_mod), device allocation.
   Subroutine Dev_map_walkers()
+    Call g_reserve_slots(size(wk_c,2))
     !$omp target enter data map(alloc: wk_c, wk_r)
   end Subroutine Dev_map_walkers
 
   !> @brief Releases the walker slots.
   Subroutine Dev_unmap_walkers()
+    If (any(g_saved/=0)) Call g_error('parked reservation')
     !$omp target exit data map(delete: wk_c, wk_r)
   end Subroutine Dev_unmap_walkers
 

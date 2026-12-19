@@ -106,7 +106,7 @@ Program Exact_fixed_config
   Enddo
   Call walker%udvl(1)%reset('l')
   Gc = (0.d0, 0.d0)
-  Call CGR(Z, 1, Gc(:, :, 1), walker%udvr(1), walker%udvl(1))
+  Call CGR(Z, 1, Gc(:, :, 1), walker%udvr(1), walker%udvl(1), walker%cgr)
   Call Op_phase(Z, Op_V, trial, 1)
   Phase = Z**N_SUN
 
@@ -123,7 +123,7 @@ Program Exact_fixed_config
   Call WRAPUR(trial, 0, 2, walker%udvr); Call WRAPUR(trial, 2, 4, walker%udvr)
   Call walker%udvl(1)%reset('l')
   Call WRAPUL(trial, 6, 4, walker%udvl)
-  Call CGR(Z, 1, Gc(:, :, 1), walker%udvr(1), walker%udvl(1))
+  Call CGR(Z, 1, Gc(:, :, 1), walker%udvr(1), walker%udvl(1), walker%cgr)
   Call dense_G(f, 4, Gd2)
   dev = maxdiff(Gc(:, :, 1), Gd2)
   Call report('(c) G(4) from right and left chains vs dense', dev, 1.d-11)
