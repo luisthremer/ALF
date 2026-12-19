@@ -112,19 +112,21 @@ Program a3_probe
        & Walker_group_enter, Walker_group_leave
   Use Hamiltonian_main, only: ham, ham_base, Group_Comm, Ltrot, Ndim, N_FL, N_SUN
   Use accelerate_mod, only: Measure_eq, Measure_tau
-  Use comm_mod, only: comm_rank
+  Use comm_mod, only: comm_rank, comm_size
   Implicit none
   Type(qmc_walker_t), allocatable, target :: walkers(:)
   Class(ham_base), allocatable :: model
   Integer, parameter :: separate=1, with_eq=2, tau_only=3, inspect=4
   Integer :: nbins, ib, i, rank, first, last, step, only_id
   Character(len=32) :: filename
-  Logical :: reverse, perturb
+  Logical :: reverse, perturb, empty_rank
 
   Call QMC_init(walkers, nbins)
   rank = comm_rank(Group_Comm)
   Write(filename,'(A,I0)') 'raw-', rank
   Open(newunit=out, file=filename, status='new')
+  Inquire(file='empty-rank', exist=empty_rank)
+  empty_rank = empty_rank .and. rank == comm_size(Group_Comm)-1
   Inquire(file='reverse', exist=reverse)
   Inquire(file='perturb', exist=perturb)
   Open(newunit=i, file='selection', status='old')
@@ -163,6 +165,7 @@ Program a3_probe
         Call visit(walkers(i:i),1.d0,inspect)
      Enddo
      Call move_alloc(model,ham)
+     Flush(out)  ! retain the inputs to a collective refusal
      If (only_id < 0) Call ham%Pr_obs(1)
   Enddo
   Close(out)
@@ -223,6 +226,8 @@ contains
       If (mode == separate) &
            & Call Measure_eq(scratch,b%views,b%green,Ndim,N_FL,nw,b%phase,1,weight)
       Do nt = 0, Ltrot
+         ! Leave the enabled tau channels empty on just the last rank.
+         If (mode == separate .and. empty_rank) exit
          gt0 = (nt+1)*b%green
          g0t = b%green
          Do i_site = 1,Ndim

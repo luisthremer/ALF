@@ -49,7 +49,7 @@ def inventory(spin):
     return shapes
 
 
-def read_raw(path, spin, rank):
+def read_raw(path, spin, rank, bins=BINS):
     """Retain the complete complex vectors in Fortran element order."""
     shapes = inventory(spin)
     records = {}
@@ -76,7 +76,7 @@ def read_raw(path, spin, rank):
             require(math.isfinite(float(sign)) and all(math.isfinite(abs(z)) for z in payload),
                     f"{key} {name} nonfinite")
             records[key][name] = int(n), float(sign), payload
-    require(records.keys() == {(ib, NW*rank+i) for ib in BINS for i in IDS}, "owner inventory")
+    require(records.keys() == {(ib, NW*rank+i) for ib in bins for i in IDS}, "owner inventory")
     for key, record in records.items():
         require(record.keys() == shapes.keys() | {"eq_field", "tau_field"}, f"{key} channel inventory")
         del record["eq_field"], record["tau_field"]
@@ -315,23 +315,59 @@ def check_output(directory, spin, ranks, perturb, hdf5):
             compare_row((n, sign, phi), (n, got_sign, pairs[:2]), f"bin {ib} {name} fields")
 
 
+def check_empty(args, directory, ranks, rc):
+    """Refuse an empty model bin before printing its first channel.
+
+    An MPI run with an empty last rank must fail collectively even with
+    samples on root. Tempering acceptance is outside the model inventory.
+    """
+    if args.check == "empty-rank":
+        for rank in range(ranks):
+            records = read_raw(directory / f"raw-{rank}", False, rank, bins=(1,))
+            require(any(record["Part_scal"][0] > 0 for record in records.values()),
+                    f"rank {rank}: expected a measured scalar")
+            has_tau = any(record["Green_tau"][0] > 0 for record in records.values())
+            require(has_tau == (rank < ranks-1), f"rank {rank}: wrong empty-channel setup")
+    files = set(inventory(False))
+    written = {name for name in files if (directory / name).exists()}
+    path = directory / "data.h5"
+    if args.hdf5 and path.exists():
+        dump = subprocess.check_output([find_h5dump(), "-n", path], text=True)
+        written.update(set(re.findall(r"dataset\s+/(\w+)/(?:obser|sign|back)\b", dump)) & files)
+    log = (directory / "stdout").read_text()
+    require(rc != 0 and not written,
+            f"{args.check}: expected refusal before output, got exit {rc}, written {sorted(written)}")
+    require(re.search(r"(?i)(?:no measurements|empty (?:model |observable )?(?:bin|channel|observable)|"
+                      r"(?:zero|no) (?:samples|contributions)|measurement count.*zero)", log),
+            f"missing empty-bin diagnostic: {log[-600:]}")
+
+
 def run(args, spin, only=-1, reverse=False, perturb=False):
     ranks = 2 if args.mpiexec else 1
     options = CASES["fields"].edits if spin else dict(ham_h0=.25, Ltau=1, Mz=True)
     edits = dict(L1=4, L2=4, Beta=.2, Dtau=.1, Nwrap=1, NSweep=1, NBin=2,
                  N_walkers=NW, Symm=spin, **options)
+    empty = args.check in ("empty-rank", "global-only", "no-updates")
+    if empty:
+        edits.update(NBin=1)
+    if args.check in ("global-only", "no-updates"):
+        edits.update(N_walkers=1, Sequential=False, Global_moves=args.check == "global-only", N_Global=1)
     text, missing = make_text((START / "parameters").read_text(), edits)
     require(not missing, f"unknown settings {missing}")
-    text = with_group(with_scheme(text, "standard", 0), 2, args.gpu_build)
+    text = with_group(with_scheme(text, "standard", 0), min(2, edits["N_walkers"]), args.gpu_build)
     with tempfile.TemporaryDirectory() as tmp:
         directory = Path(tmp) / "run"
         prepare(directory, [text], START / "seeds", ranks, "mpi" if args.mpiexec else "serial")
         (directory / "selection").write_text(f"{only}\n")
+        if args.check == "empty-rank":
+            (directory / "empty-rank").touch()
         if reverse:
             (directory / "reverse").touch()
         if perturb:
             (directory / "perturb").touch()
         rc = execute(str(args.exe.resolve()), directory, args.mpiexec, ranks)
+        if empty:
+            return check_empty(args, directory, ranks, rc)
         require(rc == 0, f"exit {rc}: {(directory / 'stdout').read_text()[-800:]}")
         require("FIN TIME:" in (directory / "info").read_text(), "incomplete probe")
         if only == -1:
@@ -351,11 +387,15 @@ def run(args, spin, only=-1, reverse=False, perturb=False):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("exe", type=Path)
-    parser.add_argument("check", choices=["controls", "ownership"])
+    parser.add_argument("check", choices=["controls", "ownership", "empty-rank", "global-only", "no-updates"])
     parser.add_argument("--gpu-build", action="store_true")
     parser.add_argument("--hdf5", action="store_true")
     parser.add_argument("--mpiexec")
     args = parser.parse_args()
+    if args.check not in ("controls", "ownership"):
+        run(args, spin=False)
+        print("PASS: model bin refusal", args.check)
+        return
     errors = []
     for spin in (False, True):
         ref = {}

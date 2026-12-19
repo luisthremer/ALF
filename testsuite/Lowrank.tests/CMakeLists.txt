@@ -125,9 +125,14 @@ if(Python3_FOUND)
     if("${FLAG_LIST}" MATCHES "-DHDF5")
       list(APPEND a3_args --hdf5)
     endif()
-    foreach(check controls ownership)
+    foreach(check controls ownership empty-rank global-only no-updates)
+      if(check STREQUAL "global-only" OR check STREQUAL "no-updates")
+        set(a3_exe ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/ALF.out)
+      else()
+        set(a3_exe $<TARGET_FILE:walker-observables>)
+      endif()
       add_test(NAME walkers-observables-${check}
-               COMMAND ${Python3_EXECUTABLE} ${a3_dir}/a3_probe.py $<TARGET_FILE:walker-observables>
+               COMMAND ${Python3_EXECUTABLE} ${a3_dir}/a3_probe.py ${a3_exe}
                        ${check} ${a3_args})
       set_tests_properties(walkers-observables-${check} PROPERTIES TIMEOUT 180)
       if(APPLE AND LOWRANK_MPIRUN)
