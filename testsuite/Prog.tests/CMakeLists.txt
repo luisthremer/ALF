@@ -931,14 +931,19 @@ set_tests_properties(47-trace-updates PROPERTIES PASS_REGULAR_EXPRESSION "PASS: 
 
 # Prog/Makefile (KNOWN_ISSUES.md, MK): a changed .mod file of Libraries/Modules must rebuild the Prog objects.
 # make -n -W pretends that runtime_error_mod.mod was just rewritten and prints the commands it would run.
-# make -n still runs $(shell) and remakes the included .deps.mk: ALF_GPU of the configure step keeps them as built (a
+# make -n still runs $(shell) and remakes the included .deps.mk: both stamp inputs from configure keep them as built (a
 # ctest without configure.sh in its environment rewrote .alf_gpu_stamp and .deps.mk without the GPU sources, ticket #94).
 find_program(ALF_MAKE NAMES make gmake)
 if(ALF_MAKE)
   add_test(NAME 50-make-lib-deps
-    COMMAND ${CMAKE_COMMAND} -E env "ALF_GPU=$ENV{ALF_GPU}" ${ALF_MAKE} -n -W ../Libraries/Modules/runtime_error_mod.mod ALF.out
+    COMMAND ${CMAKE_COMMAND} -E env "ALF_GPU=$ENV{ALF_GPU}" "ALF_FLAGS_OPERATOR=$ENV{ALF_FLAGS_OPERATOR}"
+      ${ALF_MAKE} -n -W ../Libraries/Modules/runtime_error_mod.mod ALF.out
     WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog)
   set_tests_properties(50-make-lib-deps PROPERTIES PASS_REGULAR_EXPRESSION "-o [A-Za-z0-9_/]+\\.o " TIMEOUT 60)
+  if(NOT "$ENV{ALF_FLAGS_OPERATOR}" STREQUAL "")
+    set_tests_properties(50-make-lib-deps PROPERTIES
+      PASS_REGULAR_EXPRESSION "$ENV{ALF_FLAGS_OPERATOR} -I\\. -o Operator_mod\\.o ")
+  endif()
   # Top Makefile (KNOWN_ISSUES.md, MK1): ALF_FC with two words (like "mpiifort -fc=ifx") must pass test_compiler_set.
   add_test(NAME 55-make-compiler-two-words
     COMMAND ${CMAKE_COMMAND} -E env "ALF_FC=${CMAKE_COMMAND} -E" ${ALF_MAKE} test_compiler_set
