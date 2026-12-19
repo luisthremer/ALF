@@ -315,6 +315,14 @@ def check_output(directory, spin, ranks, perturb, hdf5):
             compare_row((n, sign, phi), (n, got_sign, pairs[:2]), f"bin {ib} {name} fields")
 
 
+def check_order(directory, hdf5):
+    """IDs 0,1,2 add 2**54, -2**54, 1. Reverse traversal loses the unit."""
+    shapes = {"Part_scal": 1}
+    records = hdf5_bins(directory / "data.h5", shapes) if hdf5 else text_bins(directory, shapes)
+    for _, ib, sign, values in records:
+        compare_row((3, 1, [1/3]), (3, sign, values), f"bin {ib} stable ID order")
+
+
 def check_empty(args, directory, ranks, rc):
     """Refuse an empty model bin before printing its first channel.
 
@@ -359,8 +367,8 @@ def run(args, spin, only=-1, reverse=False, perturb=False):
         directory = Path(tmp) / "run"
         prepare(directory, [text], START / "seeds", ranks, "mpi" if args.mpiexec else "serial")
         (directory / "selection").write_text(f"{only}\n")
-        if args.check == "empty-rank":
-            (directory / "empty-rank").touch()
+        if args.check in ("empty-rank", "order"):
+            (directory / args.check).touch()
         if reverse:
             (directory / "reverse").touch()
         if perturb:
@@ -370,6 +378,8 @@ def run(args, spin, only=-1, reverse=False, perturb=False):
             return check_empty(args, directory, ranks, rc)
         require(rc == 0, f"exit {rc}: {(directory / 'stdout').read_text()[-800:]}")
         require("FIN TIME:" in (directory / "info").read_text(), "incomplete probe")
+        if args.check == "order":
+            return check_order(directory, args.hdf5)
         if only == -1:
             check_output(directory, spin, ranks, perturb, args.hdf5)
         result = {}
@@ -387,14 +397,14 @@ def run(args, spin, only=-1, reverse=False, perturb=False):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("exe", type=Path)
-    parser.add_argument("check", choices=["controls", "ownership", "empty-rank", "global-only", "no-updates"])
+    parser.add_argument("check", choices=["controls", "ownership", "order", "empty-rank", "global-only", "no-updates"])
     parser.add_argument("--gpu-build", action="store_true")
     parser.add_argument("--hdf5", action="store_true")
     parser.add_argument("--mpiexec")
     args = parser.parse_args()
     if args.check not in ("controls", "ownership"):
         run(args, spin=False)
-        print("PASS: model bin refusal", args.check)
+        print("PASS:", args.check)
         return
     errors = []
     for spin in (False, True):

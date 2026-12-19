@@ -119,12 +119,13 @@ Program a3_probe
   Integer, parameter :: separate=1, with_eq=2, tau_only=3, inspect=4
   Integer :: nbins, ib, i, rank, first, last, step, only_id
   Character(len=32) :: filename
-  Logical :: reverse, perturb, empty_rank
+  Logical :: reverse, perturb, empty_rank, cancellation
 
   Call QMC_init(walkers, nbins)
   rank = comm_rank(Group_Comm)
   Write(filename,'(A,I0)') 'raw-', rank
   Open(newunit=out, file=filename, status='new')
+  Inquire(file='order', exist=cancellation)
   Inquire(file='empty-rank', exist=empty_rank)
   empty_rank = empty_rank .and. rank == comm_size(Group_Comm)-1
   Inquire(file='reverse', exist=reverse)
@@ -138,7 +139,13 @@ Program a3_probe
   Enddo
   Do ib = 1, nbins
      Call ham%Init_obs(1)
-     If (ib == 1) then
+     If (cancellation) then
+        ! Same three contributions in both bins. Only traversal changes.
+        step = merge(1,-1,ib == 1)
+        Do i = 2-step, 2+step, step
+           Call sample(i,1.d0)
+        Enddo
+     Else if (ib == 1) then
         If (reverse) Call sample(2,0.25d0)
         Call sample(1,0.5d0)
         If (.not.reverse) Call sample(2,0.25d0)
@@ -177,6 +184,7 @@ contains
     Integer, intent(in) :: k
     Complex(dp), parameter :: z(4) = [(2.d0,1.d0),(3.d0,1.d0),(5.d0,-3.d0),(1.d0,-1.d0)]
     Complex(dp), parameter :: p(4) = [(1.d0,1.d0),(-1.d0,1.d0),(1.d0,0.d0),(1.d0,0.d0)]
+    Real(dp), parameter :: charge(4) = [2.d0**54,-2.d0**54,1.d0,0.d0]
     Complex(dp) :: density
     Integer :: site, marker
 
@@ -188,12 +196,16 @@ contains
     Endif
     ! Total particle number = N_SUN * trace(1-G) summed over flavours.
     density = density * (rank+1) / (Ndim*N_SUN)
+    walker%Phase = p(k)/abs(p(k))
+    If (cancellation) then
+       density = cmplx(charge(k)/Ndim,0.d0,dp)
+       walker%Phase = (1.d0,0.d0)
+    Endif
     walker%GR = (0.d0,0.d0)
     Do site = 1,Ndim
        walker%GR(site,site,:) = (1.d0,0.d0)
        walker%GR(site,site,1) = 1.d0-density
     Enddo
-    walker%Phase = p(k)/abs(p(k))
     walker%sigma%f(1,1) = cmplx(walker%logical_id,0,dp)
     ! Spin_Peierls lays out sites, x bonds and y bonds in consecutive blocks.
     If (size(walker%sigma%f,1) == 3*Ndim) then
