@@ -244,6 +244,28 @@ contains
     Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
   End Subroutine check_workspace
 
+  ! Compare with the original owners independently of the section passed to
+  ! gather and scatter. A read-only measurement must preserve each binding.
+  Subroutine check_views(leader,tail,stage)
+    Integer, intent(in) :: leader, tail
+    Character(*), intent(in) :: stage
+    Integer :: lane, owner
+    Logical :: field_ok, rng_ok
+
+    Do lane = 1, abs(tail-leader)+1
+       owner = leader + (lane-1)*sign(1,tail-leader)
+       Associate (v => walkers(leader)%batch%views(lane))
+         field_ok = associated(v%sigma,walkers(owner)%sigma)
+         rng_ok = associated(v%rng,walkers(owner)%rng)
+         If (v%logical_id == walkers(owner)%logical_id .and. field_ok .and. rng_ok) cycle
+         Write(error_unit,'(3A,6(1X,I0),2(1X,L1))') 'A3 mismatch ',stage, &
+              & ' rank/bin/lane/owner/expected_id/actual_id/field_ok/rng_ok', &
+              & rank,ib,lane,owner,walkers(owner)%logical_id,v%logical_id,field_ok,rng_ok
+         Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+       End associate
+    Enddo
+  End Subroutine check_views
+
   ! Keep the allocated TARGET live from gather through scatter. Pass each
   ! section directly, as in 345-walker-work, including the reversed pair.
   Subroutine visit(leader,tail,weight,mode)
@@ -268,6 +290,7 @@ contains
     Else
        Call Walker_gather(walkers(leader:tail))
     Endif
+    Call check_views(leader,tail,'after gather')
     Associate (b => walkers(leader)%batch, scratch => walkers(leader)%measure)
       If (nw == 2) Write(out,'(A,2(1X,I0))') 'pair', b%views(1)%logical_id, b%views(2)%logical_id
       ! At nt=0 G0T = GTT - I. Later displacements deliberately differ.
@@ -288,6 +311,7 @@ contains
          If (mode == inspect) exit
       Enddo
     End associate
+    Call check_views(leader,tail,'before scatter')
     If (tail < leader) then
        Call Walker_scatter(walkers(leader:tail:-1),.false.)
     Else
