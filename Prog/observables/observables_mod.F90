@@ -193,11 +193,9 @@
              Allocate(this%local(size(local)), stat=stat, errmsg=message)
              If (stat /= 0) Call Obs_allocation_error(message)
              Do i = 1, size(local)
-                Associate (src => local(i))
-                   Call Obser_Latt_local_make(this%local(i), size(src%Obs_Latt,2), src%File_Latt, &
-                        & src%Latt, src%Latt_unit, src%Channel, src%dtau)
-                   this%local(i)%owner_slot = slot
-                End associate
+                Call Obser_Latt_local_make(this%local(i), size(local(i)%Obs_Latt,2), local(i)%File_Latt, &
+                     & local(i)%Latt, local(i)%Latt_unit, local(i)%Channel, local(i)%dtau)
+                this%local(i)%owner_slot = slot
              Enddo
           Endif
           If (allocated(eq)) Call Copy_lattice(this%eq, eq)
@@ -210,11 +208,9 @@
              Allocate(dest(size(source)), stat=stat, errmsg=message)
              If (stat /= 0) Call Obs_allocation_error(message)
              Do j = 1, size(source)
-                Associate (src => source(j))
-                   Call Obser_Latt_make(dest(j), size(src%Obs_Latt,2), src%File_Latt, &
-                        & src%Latt, src%Latt_unit, src%Channel, src%dtau)
-                   dest(j)%owner_slot = slot
-                End associate
+                Call Obser_Latt_make(dest(j), size(source(j)%Obs_Latt,2), source(j)%File_Latt, &
+                     & source(j)%Latt, source(j)%Latt_unit, source(j)%Channel, source(j)%dtau)
+                dest(j)%owner_slot = slot
              Enddo
           End Subroutine Copy_lattice
        End Subroutine Set_copy_layout
