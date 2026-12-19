@@ -106,6 +106,7 @@ End Module a3_inspector
 !> @details Bin 1 interleaves unequal singleton contributions. Bin 2 moves
 !> the idle ID into a pair, with cancelling signs and a second tau-only pass.
 Program a3_probe
+  Use iso_fortran_env, only: error_unit
   Use a3_inspector, only: inspector, out, dp
   Use qmc_init_mod, only: QMC_init, QMC_finalize
   Use qmc_walker_mod, only: qmc_walker_t, Walker_alloc, Walker_gather, Walker_scatter, &
@@ -154,13 +155,12 @@ Program a3_probe
      Else
         first = merge(3,2,reverse)
         last = 5-first
-        step = last-first
         If (only_id < 0) then
-           Call visit(walkers(first:last:step),1.d0,with_eq)
-           Call visit(walkers(last:first:-step),0.5d0,tau_only)
+           Call visit(first,last,1.d0,with_eq)
+           Call visit(last,first,0.5d0,tau_only)
         Else if (only_id == 1 .or. only_id == 2) then
-           Call visit(walkers(only_id+1:only_id+1),1.d0,with_eq)
-           Call visit(walkers(only_id+1:only_id+1),0.5d0,tau_only)
+           Call visit(only_id+1,only_id+1,1.d0,with_eq)
+           Call visit(only_id+1,only_id+1,0.5d0,tau_only)
         Endif
      Endif
      ! Read all live destinations through the same slot. The hook writes
@@ -169,13 +169,14 @@ Program a3_probe
      Allocate(inspector :: ham)
      Do i = size(walkers), 1, -1
         Write(out,'(A,I0,1X,I0)') 'owner ', ib, walkers(i)%logical_id
-        Call visit(walkers(i:i),1.d0,inspect)
+        Call visit(i,i,1.d0,inspect)
      Enddo
      Call move_alloc(model,ham)
      Flush(out)  ! retain the inputs to a collective refusal
      If (only_id < 0) Call ham%Pr_obs(1)
   Enddo
   Close(out)
+  Write(error_unit,*) "A3 finalize rank", rank
   Call QMC_finalize(walkers,nbins)
 
 contains
@@ -217,21 +218,34 @@ contains
   Subroutine sample(index,weight)
     Integer, intent(in) :: index
     Real(dp), intent(in) :: weight
-    If (only_id < 0 .or. only_id == index-1) Call visit(walkers(index:index),weight,separate)
+    If (only_id < 0 .or. only_id == index-1) Call visit(index,index,weight,separate)
   End Subroutine sample
 
-  Subroutine visit(group,weight,mode)
-    Type(qmc_walker_t), target, intent(inout) :: group(:)
+  ! Keep the allocated TARGET live from gather through scatter. Pass each
+  ! section directly, as in 345-walker-work, including the reversed pair.
+  Subroutine visit(leader,tail,weight,mode)
+    Integer, intent(in) :: leader, tail
     Real(dp), intent(in) :: weight
     Integer, intent(in) :: mode
     Complex(dp), allocatable :: gt0(:,:,:,:), g0t(:,:,:,:), g00(:,:,:,:)
     Integer :: nw, nt, i_site
 
-    nw = size(group)
-    Call Walker_group_enter(group)
-    Call group(1)%batch%prepare(Ndim,N_FL,nw)
-    Call Walker_gather(group)
-    Associate (b => group(1)%batch, scratch => group(1)%measure)
+    nw = abs(tail-leader)+1
+    If (tail < leader) then
+       Call Walker_group_enter(walkers(leader:tail:-1))
+    Else
+       Call Walker_group_enter(walkers(leader:tail))
+    Endif
+    Write(error_unit,*) "A3 prepare rank/bin/leader/tail/mode", rank, ib, leader, tail, mode
+    Call walkers(leader)%batch%prepare(Ndim,N_FL,nw)
+    Write(error_unit,*) "A3 gather rank/bin/leader/tail/mode", rank, ib, leader, tail, mode
+    If (tail < leader) then
+       Call Walker_gather(walkers(leader:tail:-1))
+    Else
+       Call Walker_gather(walkers(leader:tail))
+    Endif
+    Associate (b => walkers(leader)%batch, scratch => walkers(leader)%measure)
+      If (nw == 2) Write(out,'(A,2(1X,I0))') 'pair', b%views(1)%logical_id, b%views(2)%logical_id
       ! At nt=0 G0T = GTT - I. Later displacements deliberately differ.
       Allocate(gt0, g0t, g00, mold=b%green)
       g00 = b%green
@@ -250,7 +264,12 @@ contains
          If (mode == inspect) exit
       Enddo
     End associate
-    Call Walker_scatter(group,.false.)
-    Call Walker_group_leave(group)
+    If (tail < leader) then
+       Call Walker_scatter(walkers(leader:tail:-1),.false.)
+       Call Walker_group_leave(walkers(leader:tail:-1))
+    Else
+       Call Walker_scatter(walkers(leader:tail),.false.)
+       Call Walker_group_leave(walkers(leader:tail))
+    Endif
   End Subroutine visit
 End Program a3_probe

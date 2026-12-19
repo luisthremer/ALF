@@ -16,7 +16,7 @@ import tempfile
 from a1_probe import check_raw
 from walker_gate import execute, make_text, prepare, with_group, with_scheme
 from walker_reference import CASES, PAIR, require
-from compare_schemes import find_h5dump
+from compare_schemes import find_h5dump, print_run_output
 
 START = Path(__file__).resolve().parents[2] / "Scripts_and_Parameters_files" / "Start"
 NS, NT, NW = 16, 3, 4
@@ -49,13 +49,16 @@ def inventory(spin):
     return shapes
 
 
-def read_raw(path, spin, rank, bins=BINS):
+def read_raw(path, spin, rank, bins=BINS, reverse=None):
     """Retain the complete complex vectors in Fortran element order."""
     shapes = inventory(spin)
     records = {}
+    pairs = []
     for line in path.read_text().splitlines():
         name, *fields = line.split()
-        if name == "owner":
+        if name == "pair":
+            pairs.append(tuple(map(int, fields)))
+        elif name == "owner":
             key = tuple(map(int, fields))
             require(key not in records, f"duplicate owner {key}")
             records[key] = {}
@@ -76,6 +79,10 @@ def read_raw(path, spin, rank, bins=BINS):
             require(math.isfinite(float(sign)) and all(math.isfinite(abs(z)) for z in payload),
                     f"{key} {name} nonfinite")
             records[key][name] = int(n), float(sign), payload
+    # The pooled answer alone cannot prove both lane orders were exercised.
+    first, second = NW*rank+1, NW*rank+2
+    expected = [(first, second), (second, first)] if reverse is not None else []
+    require(pairs == (expected[::-1] if reverse else expected), f"rank {rank} pair order {pairs}, reverse={reverse}")
     require(records.keys() == {(ib, NW*rank+i) for ib in bins for i in IDS}, "owner inventory")
     for key, record in records.items():
         require(record.keys() == shapes.keys() | {"eq_field", "tau_field"}, f"{key} channel inventory")
@@ -430,7 +437,9 @@ def run(args, spin, only=-1, reverse=False, perturb=False):
         rc = execute(str(args.exe.resolve()), directory, args.mpiexec, ranks)
         if empty:
             return check_empty(args, directory, ranks, rc)
-        require(rc == 0, f"exit {rc}: {(directory / 'stdout').read_text()[-800:]}")
+        if rc != 0:
+            print_run_output(directory)
+            raise ValueError(f"exit {rc}, spin={spin}, only={only}, reverse={reverse}, perturb={perturb}")
         require("FIN TIME:" in (directory / "info").read_text(), "incomplete probe")
         if args.check == "order":
             return check_order(directory, args.hdf5)
@@ -438,7 +447,7 @@ def run(args, spin, only=-1, reverse=False, perturb=False):
             check_output(directory, spin, ranks, perturb, args.hdf5)
         result = {}
         for rank in range(ranks):
-            records = read_raw(directory / f"raw-{rank}", spin, rank)
+            records = read_raw(directory / f"raw-{rank}", spin, rank, reverse=reverse if only == -1 else None)
             for (ib, wid), record in records.items():
                 if only == -1:
                     result[ib, wid] = record
