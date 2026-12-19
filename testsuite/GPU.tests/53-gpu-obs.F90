@@ -114,6 +114,8 @@ Program Test_gpu_obs
   Case ('eq')
      Call get_command_argument(3, symm_row)
      Call run_case(trim(cname), 0)
+  Case ('probe')
+     Call run_case('sq2h', 0)
   Case ('busy-eq','busy-tau')
      Call run_case('sq2s', 0)
   Case ('control')
@@ -225,6 +227,16 @@ contains
           Do io = 1, size(Obs_tau); Obs_tau(io)%Obs_Latt = znan; Obs_tau(io)%Obs_Latt0 = znan; Enddo
        Endif
     Endif
+    If (mode == 'probe') then
+       ! A plan may not borrow persistent destinations, even temporarily.
+       Obs_scal(1)%N = 7
+       Obs_scal(1)%Ave_sign = -0.5d0
+       Obs_scal(1)%Obs_vec = (2.d0, -4.d0)
+       Obs_local(1)%Obs_Latt = (1.d0, -3.d0)
+       Obs_eq(1)%Obs_Latt = (-1.d0, 3.d0)
+       Obs_tau(1)%Obs_Latt0 = (-4.d0, 2.d0)
+       Call pack_all(Hbuf, nhb, hblk, hlabel)
+    Endif
     Call Setup_gpu(walker, 'info')     ! records the plans of ham%Obser / ham%ObserT and decides device or host
     If (len_trim(symm_row) > 0) Call check_symm_row(trim(symm_row))
     If (nan_fields) then
@@ -268,6 +280,15 @@ contains
        Return
     Endif
 
+    If (mode == 'probe') then
+       Call check_detached_plan()
+       Call pack_all(Dbuf, nbuf, blk, blabel)
+       If (any(Hbuf /= Dbuf)) then
+          Write(error_unit,*) 'recording changed the sentinel values'
+          n_fail = n_fail + 1
+       Endif
+       Deallocate(Hbuf)
+    Endif
     Allocate(Gh(Ndim,Ndim,N_FL,2), Gs(Ndim,Ndim,N_FL), Z0(Ndim,Ndim,N_FL))
     Z0 = (0.d0, 0.d0)
     Do k = 1, 2
@@ -362,6 +383,20 @@ contains
     Call Walker_dealloc(walker)
     Call Clear_Ham_state()
   end Subroutine run_case
+
+  !> A completed plan must retain only channel indices, with no dangling target.
+  Subroutine check_detached_plan()
+    Use Predefined_Obs_device, only: obs_nref, obs_refs
+    Integer :: r
+    If (obs_nref < 1) n_fail = n_fail + 1
+    Do r = 1, obs_nref
+       If (associated(obs_refs(r)%latt) .or. associated(obs_refs(r)%latt0) .or. associated(obs_refs(r)%loc)) then
+          Write(error_unit,*) 'recorded observable still retains a live pointer', r
+          n_fail = n_fail + 1
+          Return
+       Endif
+    Enddo
+  End Subroutine check_detached_plan
 
   !> The Symm row of the DEVICE COVERAGE box (see the header, eq <case> <symm_row>): written to a file, searched line by line.
   Subroutine check_symm_row(want)
