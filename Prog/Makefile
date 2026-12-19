@@ -33,7 +33,9 @@ endif
 # Stamp file holding the value of ALF_GPU: a change (none <-> host) regenerates $(DEPSFILE) and rebuilds all Prog
 # objects (the macro -DALF_GPU alters them), so a tree can be switched without 'make clean'.
 ALF_GPU_STAMP := .alf_gpu_stamp
-ALF_GPU_STAMP_UPD := $(shell echo '$(strip $(ALF_GPU))' | cmp -s - $(ALF_GPU_STAMP) 2>/dev/null || echo '$(strip $(ALF_GPU))' > $(ALF_GPU_STAMP))
+# Include the T344-2 result so a configuration change cannot reuse an unsafe object.
+ALF_PROG_STAMP_VALUE := $(strip $(ALF_GPU) $(ALF_FLAGS_OPERATOR))
+ALF_GPU_STAMP_UPD := $(shell echo '$(ALF_PROG_STAMP_VALUE)' | cmp -s - $(ALF_GPU_STAMP) 2>/dev/null || echo '$(ALF_PROG_STAMP_VALUE)' > $(ALF_GPU_STAMP))
 
 # Sources may sit in any sub-folder: SRCS names them without the folder, make finds them through VPATH,
 # gen_deps.py --search finds them too (and stops on a name found twice). Objects and .mod files stay here.
@@ -108,7 +110,7 @@ Hamiltonians_case.h: Hamiltonians.list $(HAM_LIST_D)
 # Because it is order-only, Make never timestamps .echo_compile_mods against
 # the .o files, so it never triggers recompilation.
 %.o: %.F90 $(ALF_GPU_STAMP) | .echo_compile_mods
-	$(ALF_FC) -c $(ALF_FLAGS_PROG) -I. -o $@ $<
+	$(ALF_FC) -c $(ALF_FLAGS_PROG) $(if $(filter Operator_mod.o,$@),$(ALF_FLAGS_OPERATOR)) -I. -o $@ $<
 
 # Generate dependency file that maps object files to the object(s) providing
 # the Fortran modules they USE. This enables correct parallel builds.

@@ -16,6 +16,7 @@ add_executable(10-Op-mmultL 10-Op-mmultL.F90)
 add_executable(11-Op-mmultR 11-Op-mmultR.F90)
 add_executable(13-Op-Wrapup 13-Op-Wrapup.F90)
 add_executable(14-Op-Wrapdo 14-Op-Wrapdo.F90)
+add_executable(86-Op-wrap-dense 86-Op-wrap-dense.F90)
 add_executable(15-cgr 15-cgr.F90)
 add_executable(345-cgr-workspace 345-cgr-workspace.F90)
 add_executable(16-get-blocks 16-get-blocks.F90)
@@ -44,6 +45,7 @@ add_executable(84-field-phi 84-field-phi.F90)
 add_executable(54-qdrp-prepivot 54-qdrp-prepivot.F90)
 # set(operatorparts 1-copy-sel-rows 2-copy-sel-columns 3-opmult 4-opmultct 5-FillExpOps 6-opexpmult-1 6-opexpmult-2 7-opexpmultct-1 7-opexpmultct-2 9-Op-Phase 10-Op-mmultL 11-Op-mmultR 13-Op-Wrapup 14-Op-Wrapdo 21-Op-make 22-sl-mat-mults)
 set(operatorparts 9-Op-Phase 84-field-phi 10-Op-mmultL 11-Op-mmultR 13-Op-Wrapup 14-Op-Wrapdo 21-Op-make 22-sl-mat-mults 26-Test-Polymorphic-Fortran 27-Op-mmultL-m1.F90 28-Op-validate 29-Op-validate-hermitian-fail 30-Op-validate-type-fail 31-Op-validate-projector-fail 32-Op-validate-1x1-fail 33-Op-equal 34-Op-V-symm-pass 35-Op-V-symm-fail 53-Op-V-symm-fast)
+list(APPEND operatorparts 86-Op-wrap-dense)
 set(cgr2_2tests 16-get-blocks 17-solve-extended-system)
 #set(cgr2_1tests 8-scalematrix-1 8-scalematrix-2)
 set(cgr1tests 15-cgr 345-cgr-workspace 20-qdrp 23-cgrp 54-qdrp-prepivot)
@@ -118,6 +120,7 @@ add_test(11-Op-mmultR 11-Op-mmultR)
 add_test(13-Op-Wrapup 13-Op-Wrapup)
 #set_tests_properties(13-Op-Wrapup PROPERTIES WILL_FAIL TRUE)
 add_test(14-Op-Wrapdo 14-Op-Wrapdo)
+add_test(86-Op-wrap-dense 86-Op-wrap-dense)
 add_test(15-cgr 15-cgr)
 add_test(345-cgr-workspace 345-cgr-workspace)
 foreach(case reuse release completion already size stale invalid overflow)
@@ -928,14 +931,19 @@ set_tests_properties(47-trace-updates PROPERTIES PASS_REGULAR_EXPRESSION "PASS: 
 
 # Prog/Makefile (KNOWN_ISSUES.md, MK): a changed .mod file of Libraries/Modules must rebuild the Prog objects.
 # make -n -W pretends that runtime_error_mod.mod was just rewritten and prints the commands it would run.
-# make -n still runs $(shell) and remakes the included .deps.mk: ALF_GPU of the configure step keeps them as built (a
+# make -n still runs $(shell) and remakes the included .deps.mk: both stamp inputs from configure keep them as built (a
 # ctest without configure.sh in its environment rewrote .alf_gpu_stamp and .deps.mk without the GPU sources, ticket #94).
 find_program(ALF_MAKE NAMES make gmake)
 if(ALF_MAKE)
   add_test(NAME 50-make-lib-deps
-    COMMAND ${CMAKE_COMMAND} -E env "ALF_GPU=$ENV{ALF_GPU}" ${ALF_MAKE} -n -W ../Libraries/Modules/runtime_error_mod.mod ALF.out
+    COMMAND ${CMAKE_COMMAND} -E env "ALF_GPU=$ENV{ALF_GPU}" "ALF_FLAGS_OPERATOR=$ENV{ALF_FLAGS_OPERATOR}"
+      ${ALF_MAKE} -n -W ../Libraries/Modules/runtime_error_mod.mod ALF.out
     WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog)
   set_tests_properties(50-make-lib-deps PROPERTIES PASS_REGULAR_EXPRESSION "-o [A-Za-z0-9_/]+\\.o " TIMEOUT 60)
+  if(NOT "$ENV{ALF_FLAGS_OPERATOR}" STREQUAL "")
+    set_tests_properties(50-make-lib-deps PROPERTIES
+      PASS_REGULAR_EXPRESSION "$ENV{ALF_FLAGS_OPERATOR} -I\\. -o Operator_mod\\.o ")
+  endif()
   # Top Makefile (KNOWN_ISSUES.md, MK1): ALF_FC with two words (like "mpiifort -fc=ifx") must pass test_compiler_set.
   add_test(NAME 55-make-compiler-two-words
     COMMAND ${CMAKE_COMMAND} -E env "ALF_FC=${CMAKE_COMMAND} -E" ${ALF_MAKE} test_compiler_set

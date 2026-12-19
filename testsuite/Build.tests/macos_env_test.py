@@ -26,7 +26,7 @@ def configure(system, mode, var, **env_set):
         # compilers are faked too (they write a program that runs), and the test is the same on Linux (melmac, ticket #91)
         for fc in ("gfortran", "mpifort"):
             open(os.path.join(d, fc), "w").write('#!/bin/sh\nwhile [ $# -gt 0 ]; do [ "$1" = -o ] && o=$2; shift; done\n'
-                                                 'printf "#!/bin/sh\\n" > "$o"; chmod +x "$o"\n')
+                                                 'printf "#!/bin/sh\\necho PASS\\n" > "$o"; chmod +x "$o"\n')
             os.chmod(os.path.join(d, fc), 0o755)
         env = {k: v for k, v in os.environ.items() if k not in ("FI_PROVIDER", "ALF_MAC_BLAS", "ALF_FLAGS_EXT")}
         env["PATH"] = d + os.pathsep + env["PATH"]

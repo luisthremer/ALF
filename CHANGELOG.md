@@ -1,5 +1,23 @@
 # Log of backward compatibility changes and critical bugs
 
+### 2026-12-19 Incorrect complex operator rotations with optimized GNU Fortran on Arm (#387)
+
+**Check earlier calculations with complex, non-diagonal interactions.** GNU Fortran 14.3.0 on macOS
+arm64 can drop complex conjugation during optimization. This can change the Green function, acceptance
+decisions and measurements. A run can finish and write incorrect data. Examples include Kondo with
+`N_SUN > 2` and nonzero exchange, and interacting tV with complex hopping phases from a twist or flux.
+Both finite-temperature and projector runs can use these rotations. Other compiler builds may be affected.
+
+Rebuild from a clean tree with the same compiler, target and optimization flags. Source `configure.sh`
+again before building. If it reports T344-2, treat prior results from that configuration and those
+interaction paths as suspect. Recompute affected runs from independently trusted initial conditions.
+A saved state or a completed bin may already reflect different acceptance decisions.
+
+The GNU configuration checks an exact complex product. If the check fails, it verifies the result again
+with loop vectorization disabled and applies that option to `Operator_mod.o` alone. Configuration stops
+if it cannot verify the result. Run `ctest -R '86-Op-wrap-dense|71-wrap-dense'` in the built test tree.
+The correction leaves the input, output and restart formats unchanged. [Technical details](docs/KNOWN_ISSUES.md).
+
 ### 2026-12-18 Hamiltonian source interface for walker fields (#343)
 
 Custom Hamiltonians must accept the walker's `Fields` argument on field-dependent bindings.

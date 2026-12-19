@@ -830,6 +830,36 @@ export ALF_FLAGS_MODULES
 export ALF_FLAGS_ANA
 export ALF_FLAGS_PROG
 
+# T344-2: GNU 14.3 on arm64 can lose conjg in a vectorized column product.
+# Keep the probe out of line so the compiler sees a variable trip count. Only
+# Operator_mod.o needs the extra flag, and only after verifying that it works.
+check_operator_product()
+{
+  sh -c 'exec "$ALF_FC" $ALF_FLAGS_PROG -fno-inline "$ALF_DIR/config/check_conjugate.f90" "$@"' \
+    sh "$@" -o "$tmpdir/check_conjugate.out" >&2 && "$tmpdir/check_conjugate.out"
+}
+
+ALF_FLAGS_OPERATOR=""
+if [ "$MACHINE" = GNU ] || [ "$MACHINE" = AMDGPU ] || [ "$ALF_FC" = gfortran ]; then
+  _alf_product=$(check_operator_product) || _alf_product=ERROR
+  if [ "$_alf_product" = WRONG ]; then
+    ALF_FLAGS_OPERATOR="-fno-tree-loop-vectorize"
+    _alf_product=$(check_operator_product "$ALF_FLAGS_OPERATOR") || _alf_product=ERROR
+    if [ "$_alf_product" = PASS ]; then
+      printf 'T344-2: lost complex conjugation. Applying %s to Operator_mod.o only.\n' "$ALF_FLAGS_OPERATOR"
+    fi
+  fi
+  if [ "$_alf_product" != PASS ]; then
+    printf 'T344-2: cannot verify complex conjugation with %s.\n' "$ALF_FC" >&2
+    # A separate make after a failed source must also refuse to compile.
+    unset ALF_FC ALF_FLAGS_OPERATOR _alf_product
+    rm -r "$tmpdir"
+    return 1
+  fi
+  unset _alf_product
+fi
+export ALF_FLAGS_OPERATOR
+
 rm -r "$tmpdir"
 printf "\n${GREEN}Temporary directory %s deleted${NC}\n" "$tmpdir"
 
