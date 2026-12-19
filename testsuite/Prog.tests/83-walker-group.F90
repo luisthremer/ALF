@@ -28,8 +28,8 @@ Program Test_walker_group
   Use Fields_mod, only: Fields_init
   Use Hop_mod, only: Hop_mod_init, Hop_declare_settings
   Use Wrapgr_mod, only: WRAPGRUP, WRAPGRDO, Wrapgr_group, Wrapgr_alloc
-  Use Lowrank_update_mod, only: Lowrank_declare_settings
-  Use accelerate_mod, only: Local_update_pick, Propagate_slice_pick, Local_wrap, Local_ratio, Local_accept, &
+  Use Lowrank_update_mod, only: Lowrank_declare_settings, Lowrank_init, Lowrank_finalize
+  Use accelerate_mod, only: Local_flush, LOCAL_SLICE_END, LOCAL_G_SAVE, LOCAL_G_RESTORE, Local_update_pick, Propagate_slice_pick, Local_wrap, Local_ratio, Local_accept, &
        &                    Local_update_takes_group, Propagate_slice_takes_group
   Use Random_Wrap, only: Ranset, legacy_rng_t
   Use iso_fortran_env, only: error_unit
@@ -58,8 +58,8 @@ Program Test_walker_group
 
   nfail = 0
   Call get_command_argument(1, arg)
-  If (all(trim(arg) /= [Character(len=5) :: 'ops', 'slice', 'stop'])) then
-     Write(error_unit, *) 'usage: 83-walker-group ops|slice|stop'
+  If (all(trim(arg) /= [Character(len=10) :: 'ops', 'slice', 'stop', 'standard', 'delayed', 'submatrix', 'rollback'])) then
+     Write(error_unit, *) 'usage: 83-walker-group ops|slice|stop|standard|delayed|submatrix|rollback'
      error stop 2
   endif
 
@@ -158,6 +158,19 @@ Program Test_walker_group
   Enddo
 
   Select case (trim(arg))
+  case ('standard','delayed','submatrix')
+     Call interleave(trim(arg))
+  case ('rollback')
+     Call prepare(2, f0)
+     Gg = G0
+     Do w = 1, 2
+        Call Local_flush([field_view_t(wk(w))], Gg(:,:,:,w), NS, NFL, 1, LOCAL_G_SAVE)
+        Gg(:,:,:,w) = -Gg(:,:,:,w)
+     Enddo
+     Do w = 1, 2
+        Call Local_flush([field_view_t(wk(w))], Gg(:,:,:,w), NS, NFL, 1, LOCAL_G_RESTORE)
+        If (any(Gg(:,:,:,w) /= G0(:,:,:,w))) Call fail('crossed rollback')
+     Enddo
   case ('ops');   Call case_ops()
   case ('slice'); Call case_slice()
   case ('stop')
@@ -209,6 +222,47 @@ contains
        rout(:, v) = streams(v)%words
     Enddo
   End Subroutine collect
+
+  ! Compare two outstanding proposals with separate standard updates. Walkers
+  ! accept both vertices or only the second, so only one fills the block.
+  Subroutine interleave(scheme)
+    Character(*), intent(in) :: scheme
+    Complex(Kind=dp) :: hs(2), r(2), expected(2), prev(1)
+    Integer :: v, nv
+    Logical :: take(2)
+
+    prev = (1.d0,0.d0)
+    Call prepare(2, f0)
+    Gg = G0
+    Gref = G0
+    fref = f0
+    Call Lowrank_init(scheme, 2, file_info='info-'//scheme)
+    Do nv = 5, 6
+       take = [.true., nv == 6]
+       hs = -f0(nv,1,1:2)
+       Call Local_update_pick('standard')
+       Do v = 1, 2
+          trial%f = fref(:,:,v)
+          Call Local_ratio([field_view_t(trial)], Gref(:,:,:,v), NS,NFL,1,nv,1,hs(v:v),prev,expected(v:v),.false.)
+          Call Local_accept([field_view_t(trial)], Gref(:,:,:,v), NS,NFL,1,nv,1,hs(v:v),take(v:v),.false.)
+          fref(:,:,v) = trial%f
+       Enddo
+       Call Local_update_pick(scheme)
+       Do v = 1, 2
+          Call Local_ratio([field_view_t(wk(v))], Gg(:,:,:,v), NS,NFL,1,nv,1,hs(v:v),prev,r(v:v),.false.)
+       Enddo
+       If (maxval(abs(r-expected)) > 1.d-13) Call fail('crossed ratio')
+       Do v = 1, 2
+          Call Local_accept([field_view_t(wk(v))], Gg(:,:,:,v), NS,NFL,1,nv,1,hs(v:v),take(v:v),.false.)
+          If (any(wk(v)%f /= fref(:,:,v))) Call fail('crossed fields')
+       Enddo
+    Enddo
+    Do v = 2, 1, -1
+       Call Local_flush([field_view_t(wk(v))], Gg(:,:,:,v), NS,NFL,1,LOCAL_SLICE_END)
+       If (maxval(abs(Gg(:,:,:,v)-Gref(:,:,:,v))) > 1.d-13) Call fail('crossed proposal or flush')
+    Enddo
+    Call Lowrank_finalize()
+  End Subroutine interleave
 
   Subroutine case_ops()
     Integer, parameter :: verts(2) = [5, 1]

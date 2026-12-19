@@ -523,7 +523,7 @@ else()
   target_include_directories(83-walker-group PRIVATE "${PROG_DIR}"
     "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
   target_link_libraries(83-walker-group ${prog_objects} ${LIB_LIST})
-  foreach(case ops slice stop)
+  foreach(case ops slice stop standard delayed submatrix rollback)
     if("${FLAG_LIST}" MATCHES "-DMPI")   # MPI builds call MPI_Init: start with mpiexec (as 71-wrap-dense)
       add_test(NAME walker-group-${case}
         COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 1 ${MPIEXEC_PREFLAGS}
