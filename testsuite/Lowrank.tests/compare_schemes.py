@@ -143,15 +143,14 @@ def execute(exe, directory, launcher, ranks):
     return res.returncode
 
 
-def print_tail(directory, n=20):
-    """Last lines of a stopped run's stdout (CI keeps no run directories, so the error message goes to the log)."""
+def print_run_output(directory):
+    """Stream both stdout and stderr, including any restart. MPI cleanup can bury the original error."""
     try:
-        with open(os.path.join(directory, "stdout"), errors="replace") as out:
-            lines = out.read().splitlines()[-n:]
+        with open(os.path.join(directory, "stdout"), encoding="utf-8", errors="replace") as out:
+            for line in out:
+                print("      | " + line.rstrip("\n"))
     except OSError as err:
-        lines = ["(no stdout: %s)" % err]
-    for line in lines:
-        print("      | " + line)
+        print("      | (no stdout: %s)" % err)
 
 
 def prepare(directory, texts, seeds, mpi_per, build):
@@ -498,7 +497,12 @@ def main():
         if rcs["standard"] != 0:
             print("FAIL  %-34s standard run stops with exit code %d (see %s/stdout)"
                   % (name, rcs["standard"], dirs["standard"]))
-            print_tail(dirs["standard"])
+            print_run_output(dirs["standard"])
+            # All variants ran, even though a missing reference prevents every comparison.
+            for scheme, rc in rcs.items():
+                if scheme != "standard" and rc != 0:
+                    print("      %s also stopped with exit code %d" % (scheme, rc))
+                    print_run_output(dirs[scheme])
             failed += 1
             continue
         frac = lowrank_fraction(dirs[next(v for v in variants if v != "standard")])
@@ -507,7 +511,7 @@ def main():
                 continue
             if rcs[scheme] != 0:
                 print("FAIL  %-34s %-14s exit code %d" % (name, scheme, rcs[scheme]))
-                print_tail(dirs[scheme])
+                print_run_output(dirs[scheme])
                 failed += 1
                 continue
             same, d, problem = compare(dirs["standard"], dirs[scheme])

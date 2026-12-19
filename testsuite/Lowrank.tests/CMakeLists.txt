@@ -85,6 +85,8 @@ if(Python3_FOUND)
   if(LOWRANK_MPIRUN)
     list(APPEND LOWRANK_QUICK_OPTIONS --n-delay 0)
   endif()
+  add_test(NAME lowrank-compare-diagnostics
+           COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/compare_schemes_test.py)
   add_test(NAME lowrank-compare-schemes
            COMMAND ${LOWRANK_COMPARE_COMMON} ${LOWRANK_QUICK_OPTIONS} --work ${CMAKE_CURRENT_BINARY_DIR}/compare_schemes_runs)
   # Global_tau_moves with a sequential range that leaves vertices out (KNOWN_ISSUES.md, H5), all three schemes.
