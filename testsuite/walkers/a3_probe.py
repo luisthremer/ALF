@@ -72,7 +72,10 @@ def read_raw(path, spin, rank):
             n, sign, *values = fields
             require(len(values) == 2 * size, f"{key} {name} component count")
             it = map(float, values)
-            records[key][name] = int(n), float(sign), tuple(map(complex, it, it))
+            payload = tuple(map(complex, it, it))
+            require(math.isfinite(float(sign)) and all(math.isfinite(abs(z)) for z in payload),
+                    f"{key} {name} nonfinite")
+            records[key][name] = int(n), float(sign), payload
     require(records.keys() == {(ib, NW*rank+i) for ib in BINS for i in IDS}, "owner inventory")
     for key, record in records.items():
         require(record.keys() == shapes.keys() | {"eq_field", "tau_field"}, f"{key} channel inventory")
@@ -105,6 +108,12 @@ def check_reference(record, spin, rank, ib, local, perturb):
             values = [part]
         elif name == "SpinZ_local":
             values = [part / NS] * NS
+        elif name == "Green_tau":
+            total = NS * sum(w for _, _, _, w in rows) - part/2
+            for t in range(nt):
+                got = sum(actual[2][t*NS:(t+1)*NS])
+                check_raw((n, sign, (t+1)*total), (n, sign, got), f"{label} displacement {t}")
+            continue
         elif name in ("Den_eq", "Den_tau"):
             # sum_i <n_i(t)> for each displacement. Sum over separations
             # to avoid assuming a particular numbering of the lattice sites.
@@ -204,7 +213,10 @@ def hdf5_bins(path, shapes):
         require(dims and tuple(map(int, dims[1].split(","))) == expected[key], key + " HDF5 shape")
         values = re.search(r"DATA\s*\{([^}]*)\}", block)
         numbers = list(map(float, values[1].replace(",", " ").split()))
-        require(all(map(math.isfinite, numbers)), key + " nonfinite")
+        count = 1
+        for extent in expected[key]:
+            count *= extent
+        require(len(numbers) == count and all(map(math.isfinite, numbers)), key + " length or nonfinite")
         if key.endswith("/sign"):
             data[key] = numbers
         else:
@@ -232,10 +244,50 @@ def text_bins(directory, shapes):
         require(len(lines) == 2*length, name + " output record count")
         for ib in BINS:
             block = lines[(ib-1)*length:ib*length]
+            header = PAIR.sub(" ", block[0]).split()
+            if scalar:
+                require(len(header) == 2 and int(header[0]) == size+1, name + " vector shape")
+            else:
+                expected = [size, NS] + ([nt, .1] if nt > 1 else [])
+                require(list(map(float, header[1:])) == expected, name + " lattice shape")
             pairs = [complex(float(x), float(y)) for line in block for x, y in PAIR.findall(line)]
             require(len(pairs) == (size if scalar else length-1-NS), name + " complex count")
             require(all(math.isfinite(abs(z)) for z in pairs), name + " nonfinite")
             yield name, ib, float(block[0].split()[-1 if scalar else 0]), pairs
+
+
+def check_green(values, rows, ranks, ib, hdf5):
+    """The two-flavour average of GT0 is diagonal. Its transform is k independent.
+
+    At displacement t the diagonal is (t+1) * (1 - charge/(2*NS)).
+    Rank r multiplies the input charge by r+1. The raw origin has a
+    further factor NS cancelled by the Fourier normalisation.
+    """
+    factor = sum((1 - z*(ranks+1)/(4*NS))*w for z, _, _, w in rows) / len(rows)
+    expected = [0j]  # zero background
+    for i in range(NS*NT):
+        t = i // NS if hdf5 else i % NT
+        expected.append((t+1)*factor)
+    compare_row((1, 1, expected), (1, 1, values), f"bin {ib} Green_tau")
+
+
+def green_controls(values, rows, ranks, hdf5):
+    """Plant output corruption in the native layout after a successful check."""
+    slot = 1 + (NS if hdf5 else 1)
+    for reason in ("imaginary", "real", "nonfinite"):
+        bad = values.copy()
+        if reason == "imaginary":
+            bad[1] = bad[1].real
+        elif reason == "real":
+            bad[1], bad[slot] = bad[slot], bad[1]  # swap displacements
+        else:
+            bad[-1] = complex(float("nan"), 0)
+        try:
+            check_green(bad, rows, ranks, 1, hdf5)
+        except ValueError as exc:
+            require(reason in str(exc), f"unexpected Green_tau rejection: {exc}")
+            continue
+        raise ValueError(f"missed planted Green_tau {reason} error")
 
 
 def check_output(directory, spin, ranks, perturb, hdf5):
@@ -248,6 +300,10 @@ def check_output(directory, spin, ranks, perturb, hdf5):
         sign = sum(s for _, _, s, _ in rows) / n
         part = sum(z*w for z, _, _, w in rows) / n * (ranks+1)/2
         require(got_sign == sign, f"{name} bin {ib} sign {got_sign} expected {sign}")
+        if name == "Green_tau":
+            check_green(pairs, rows, ranks, ib, hdf5)
+            if ib == 1 and not perturb:
+                green_controls(pairs, rows, ranks, hdf5)
         if name == "Part_scal":
             compare_row((n, sign, [part]), (n, got_sign, pairs), f"bin {ib} Part")
         if name == "SpinZ_local":
