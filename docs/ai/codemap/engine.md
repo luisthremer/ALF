@@ -21,7 +21,7 @@ Langevin_HMC_mod, qmc_driver_mod, qmc_sweep_mod, qmc_walker_mod, qmc_init_mod, q
 - `QMC_init(walkers, NBin_eff)`: MPI_INIT, RUNNING lock (`Claim_run_directory`), tempering checks, group
   communicators, shared memory, entanglement replicas, info file names (`Set_up_groups`), then the set-up calls of
   §2 in order up to `Write_info_parameters`. Module state: `file_info` (protected), `file_git_info`, `chunk_size_gb`, `igroup`.
-- `QMC_finalize(walkers, NBin_eff)`: Device_finalize (device_path_mod), Walker_dealloc, Wrapgr_dealloc, Lowrank_finalize, Clear_Ham_state,
+- `QMC_finalize(walkers, NBin_eff)`: Device_finalize (device_path_mod), Walker_dealloc, Lowrank_finalize, Clear_Ham_state,
   shared memory, Control_Print, Write_info_end, Langevin clean, RUNNING removed, MPI_FINALIZE.
 
 ### montecarlo/qmc_hooks_mod.F90 — no-op wrappers (ALF#9, temporary)
@@ -87,21 +87,21 @@ USEs: Langevin_HMC_mod, Tau_m/Tau_p, QMC_runtime_var, tempering_mod, Global_mod,
   per walker. It allocates fields with the model's shared vertex layout, sets the generator, calls
   `ham%Hamiltonian_set_nsigma` and uses `Fields_in` to install the starting configuration.
 - `Setup_update_schemes(nsigma,N_op,file_info)` global-τ sampling params (default or `ham%Overide_global_tau_sampling_parameters`),
-  `Wrapgr_alloc` if N_Global_tau>0 or N_Global_tau_MALA>0 or Sequential_MALA (218–220), Langevin overrides,
+  Langevin overrides,
   `Langevin_HMC%make` / `Metropolis_Langevin%make`, `check_MALA_variables`,
   `check_update_schemes_compatibility` (locks runtime settings, QMC_runtime_var:312).
 - `Write_info_parameters` (268), `Write_info_start` (401), `Write_info_end` (423), `Init_hdf5_file` (444, HDF5).
 
 ### Wrapgr_mod.F90 — slice propagation of G + local and global-τ updates (43–909)
-State: `GR_ST(Ndim,Ndim,N_FL)` private module array (64), backup for MALA / multi-flip rejection;
-allocated by `Wrapgr_alloc` (74) only when needed (qmc_setup:218), freed by `Wrapgr_dealloc` (79, main:388–390).
+The walker allocates `updates%gr_st` on first use for MALA and frees it in `Walker_dealloc`.
+Multi-flip moves use the local update slot's save, commit and restore operations (§5).
 - `WRAPGRUP(...)` (85): G at slice NTAU (m=0) → NTAU+1, updates fields of slice NTAU+1. See §4.
 - `WRAPGRDO(...)` (237): G at slice NTAU (m=N_op), updates fields of NTAU, → NTAU-1. See §4.
-- `Wrapgr_PlaceGR(nsigma,GR,m,m1,ntau)` (407): moves G inside a slice from "after vertex m" to "after vertex m1"
+- `Wrapgr_PlaceGR(lanes,GR,m,m1,ntau)` (407): moves G inside a slice from "after vertex m" to "after vertex m1"
   (Op_Wrapup N_type 1+2 forward, Op_Wrapdo 2+1 backward).
 - `Wrapgr_Random_update(lanes,GR,m,ntau,PHASE,N_Global_tau)` (477): N_Global_tau moves from
   `ham%Global_move_tau(T0_Proposal_ratio,S0_ratio,Flip_list,Flip_length,Flip_value,ntau)`;
-  Upgrade2 "Intermediate" for all but last flip, "Final" for last; on rejection with Flip_length>1 restore GR_ST.
+  Upgrade2 "Intermediate" for all but last flip, "Final" for last; for Flip_length>1 commit or restore the snapshot after the final decision.
 - `Wrapgr_Langevin_update(lanes,GR,m,ntau,PHASE,N_Global_tau_MALA,Delta_t,Max_Force)` (598): MALA on a
   `ham%Global_MALA_move_tau` flip list (type-3 fields only); forces via `calculate_Force`; all flips "Intermediate";
   own Metropolis accept (755), Control_upgrade/_eff.
@@ -111,24 +111,24 @@ USEs: Hamiltonian_main, Operator_mod(Op_Wrapup/Op_Wrapdo), Control, Random_Wrap,
 Langevin_HMC_mod(Calculate_Force).
 
 ### upgrade_mod.F90 — single-vertex Metropolis update (33–307)
-- `Upgrade2(GR,N_op,NT,PHASE,Hs_new,Prev_Ratiotot,S0_ratio,T0_proposal_ratio,toggle,mode)` (106). See §4.
-No module state (all locals allocated per call, 155–158, 293–296). USEs (inside routine 109–115):
+- `Upgrade2(lanes,GR,N_op,NT,PHASE,Hs_new,Prev_Ratiotot,S0_ratio,T0_proposal_ratio,toggle,mode,explicit_g)`. See §4.
+Each walker reuses its own proposal and work arrays. USEs include
 Hamiltonian_main, Random_wrap, Control, Fields_mod, MyMats(Det), linalg_mod.
 
 ### lowrank_update_mod.F90 — delayed and submatrix sequential update (added after af22b976)
 Selected by `Sequential_scheme` = "standard" (default, nothing allocated) | "delayed" | "submatrix" and
 `N_delay` in the acceleration file (`accel_config_mod`, declared by `Lowrank_declare_settings`). Read the module header ("HOW IT WORKS") first.
 - Pending form: delayed `G = G0 - X Y^T`; submatrix `G = G0 - G0(:,S) M (E_S^T - G0(S,:))`; flushed by one
-  ZGEMM (`Lowrank_flush`) after N_delay accepts, before any non-eligible vertex and at the end of every slice.
+  ZGEMM (`Lowrank_flush`) at the pending rank limit, before any non-eligible vertex and at the end of every slice.
 - `Lowrank_init(scheme, N_delay, Nt_start, Nt_end, file_info)` from `Setup_update_schemes`;
-  `Lowrank_finalize` from main.
+  `Lowrank_finalize` from `QMC_finalize`.
 - Variants delayed, submatrix, auto of the slot local_update (ticket #22; `Lowrank_*_slot`, offered by
   `Lowrank_declare_settings`); WRAPGRUP/WRAPGRDO call the slot, not this module: `Local_wrap` (flush unless
   `Lowrank_eligible(n)` and not explicit_g, then the wrap and `Lowrank_wrap_hook`), Upgrade2's `Local_ratio` /
   `Local_accept` (`Lowrank_propose` / `Lowrank_accept`), `Local_flush` (slice bracket:
   `Lowrank_tune_slice_begin/_end` for the timed N_delay = -1).
-- Module state (private): the pending X, Y / S, M per computed flavour, eligibility, N_delay and timing.
-  For a GPU port this state belongs per walker.
+- The walker allocates `updates%pending` arrays on first use for the selected scheme. Eligibility,
+  layout, N_delay, timing and aggregate counters belong to the run.
 - Rank r >= 2 accepts in Upgrade2's grouping (`Accept_xtri`; submatrix: non-diagonal ones flush and go to G
   directly, `Accept_direct`), KNOWN_ISSUES G11.
 - Tests: `testsuite/Lowrank.tests` (36-lowrank-unit; lowrank-compare-schemes: same configurations as
@@ -274,7 +274,7 @@ main (main.F90; the set-up lines below up to Write_info_parameters are in QMC_in
 ├─ Init_hdf5_file (HDF5)                              main:297
 ├─ Control:control_init; ham%Alloc_obs(Ltau)          main:301–302
 ├─ qmc_walker_mod:Walker_layout                       main:304
-├─ qmc_setup_mod:Setup_update_schemes(N_op)           main:306  → Wrapgr_alloc?, Langevin_HMC%make, lock settings
+├─ qmc_setup_mod:Setup_update_schemes(N_op)           main:306  → Langevin_HMC%make, lock settings
 ├─ Walker_alloc → Walker_init_stack (WRAPUL Ltrot→0) → Walker_init_GR (CGR)   main:311–315
 ├─ Control:control_init (again)                       main:324
 └─ DO NBC=1,NBin                                       main:326
@@ -291,7 +291,7 @@ main (main.F90; the set-up lines below up to Write_info_parameters are in QMC_in
    ├─ ham%Pr_obs; [TEMPERING] Global_Tempering_Pr     main:368–371
    ├─ Fields_out(walker%sigma, Group_Comm, logical_id, parameter_group)   (writes confout)
    └─ make_truncation (CPU_MAX)                        main:378
-teardown: Device_retire for additional walkers, Device_finalize for the first, Walker_dealloc, Wrapgr_dealloc?, Clear_Ham_state, Control_Print, Write_info_end   main:387–406
+teardown: Device_retire for additional walkers, Device_finalize for the first, Walker_dealloc, Clear_Ham_state, Control_Print, Write_info_end   main:387–406
 ```
 
 Sequential sweep detail:
@@ -305,7 +305,7 @@ Sweep_up (qmc_sweep:75)
       DO n=Nt_sequential_start..end:  Op_Wrapup(N_type=1) → [MALA prop.] → Upgrade2 → Op_Wrapup(N_type=2) [→ MALA accept]
       [N_Global_tau>0]      Wrapgr_Random_update  → ham%Global_move_tau, Wrapgr_PlaceGR, Upgrade2
       [N_Global_tau_MALA>0] Wrapgr_Langevin_update → ham%Global_MALA_move_tau, calculate_Force, Upgrade2
-      Wrapgr_PlaceGR(nsigma,GR,m,N_op,ntau1)  (bring G to m=N_op)
+      Wrapgr_PlaceGR(lanes,GR,m,N_op,ntau1)  (bring G to m=N_op)
     IF NTAU1==Stab_nt(NST):  Stabilise(walker,NST,+1): slot step WRAPUR(Stab_nt(NST-1),NTAU1,udvr); udvl←udvst(NST);
                              udvst(NST)←udvr; CGR (NVAR=2 if NTAU1>Ltrot/2); then Control_PrecisionG_vals/P
     IF NTAU1∈[LOBS_ST,LOBS_EN]: Walker_sync_g(walker,SYNC_G_MEASURE,on_dev) (slot walker_sync; host: on_dev=.false.)
@@ -317,7 +317,7 @@ Sweep_down (qmc_sweep:135)
   DO NTAU=Ltrot,1,-1
     Walker_sync_g(walker,SYNC_G_WRAP,on_dev)
     WRAPGRDO(lanes,GR,NTAU,PHASE,...)
-      [global-τ moves first at m=N_op] → Wrapgr_PlaceGR(nsigma,GR,N_op,m1)
+      [global-τ moves first at m=N_op] → Wrapgr_PlaceGR(lanes,GR,N_op,m1)
       DO n=Nt_sequential_end..start,-1: Op_Wrapdo(N_type=2) → Upgrade2 → Op_Wrapdo(N_type=1, new field)
       Propagate_slice(GR,..,ntau,-1): slot, host variant Hop_mod_mmthl + Hop_mod_mmthr_m1
     IF NTAU1∈[LOBS_ST,LOBS_EN]: Measure_eq(...)     (measurement BEFORE stabilisation on the way down)
@@ -428,13 +428,13 @@ ENDDO
 m = Nt_sequential_end (or 0)                                (218–222)
 [N_Global_tau>0]      Wrapgr_Random_update(lanes,GR,m,ntau1,PHASE,N_Global_tau)                          (223–226)
 [N_Global_tau_MALA>0] Wrapgr_Langevin_update(lanes,GR,m,ntau1,PHASE,N_Global_tau_MALA,Delta_t,Max_Force) (227–230)
-[either>0]            Wrapgr_PlaceGR(nsigma,GR,m,Size(OP_V,1),ntau1)                                      (231)
+[either>0]            Wrapgr_PlaceGR(lanes,GR,m,Size(OP_V,1),ntau1)                                      (231)
 ```
 WRAPGRDO, slice NTAU (Wrapgr:277–401): ORDER REVERSED — global-τ moves first:
 ```
 m = Size(OP_V,1)
 [N_Global_tau>0] Wrapgr_Random_update(lanes,GR,m,ntau,...); [N_Global_tau_MALA>0] Wrapgr_Langevin_update(lanes,GR,m,ntau,...)  (278–286)
-m1 = Nt_sequential_end (or 0); [either>0] Wrapgr_PlaceGR(nsigma,GR,m,m1,ntau)                         (289–294)
+m1 = Nt_sequential_end (or 0); [either>0] Wrapgr_PlaceGR(lanes,GR,m,m1,ntau)                         (289–294)
 DO n = Nt_sequential_end, Nt_sequential_start, -1                                               (297)
    [L_MALA] nsigma_st, phase_st, force_old = calculate_force(n,ntau,Gr)  (G here is in site basis, after vertex n)
    Op_Wrapdo(Gr(:,:,nf),Op_V(n,nf),HS_Field,Ndim,2,ntau)    ! N_type=2: to eigenbasis of vertex n (309)
