@@ -46,7 +46,8 @@ else host).
 Every slot is called from an algorithm step that takes a walker group; the step loops over the group's walkers
 (`Walker_select`/`Walker_release`) and calls the slot per walker, or hands the group to the slot in one call where the
 chosen variant takes a group (#327, section 1). The local update and measurement slots take call-scoped
-`field_view_t` values, one per lane in the same order as G. Each view points into that walker's fields and,
+`field_view_t` values, one per lane in the same order as G. Each measurement view carries the walker's
+logical ID for destination lookup. Each view points into that walker's fields and,
 for grouped proposals or measurements, its saved stream. Never store these views or their pointers.
 Slots in `Libraries/accelerate/slots/` take the
 group as a trailing array dimension (`nw`); a variant that serves one walker stops a call with `nw > 1` itself (RA1).
@@ -100,8 +101,7 @@ path. If there is no download, an outstanding reader still requires an explicit 
 download never publishes a valid result. Solver status checks remain at stabilisation and tau end.
 
 `Device_setup_stack` prepares host QR and determinant work for each walker. The device UDV stacks,
-scratch matrices and observable staging buffers are shared because exactly one walker holds the
-mapping. Their addresses stay fixed. For multiple walkers, `gpu_walker_store` first checks the
+scratch matrices and staging matrices are shared while exactly one walker holds the mapping. Their addresses stay fixed. For multiple walkers, `gpu_walker_store` first checks the
 completed host sweep or tau pass and the empty low-rank state. It completes G work and copies
 the values to that walker's `wk_c` and `wk_r` slots before parking the mirror. The per-flavour
 validity, including determinant validity, stays with the walker. `gpu_walker_load` consumes the
@@ -114,6 +114,20 @@ measurement variants reserve and release the supplied `Measure_workspace` around
 Only the Symm host variant uses its prepared matrices, one for equal time or four for a tau pass.
 The symmetrised G00 cache on the device is valid only between consecutive measurements of
 the same pass without an intervening stabilisation.
+
+### Observable recording and bin completion
+
+The measurement plan is recorded with a zeroed disposable set. The plan resolves each borrowed target
+to its channel within the corresponding family and drops the pointer before releasing the set.
+During a width-one call, immediate model contributions and counts go to that walker's host set.
+Deferred correlations, backgrounds and local values occupy disjoint ranges of `acc`, `acc0`, `tacc`,
+`tacc0` and `ob_vacc`. These ranges survive walker switches. Each active pool is checked before
+allocation. `gpu_measure_pool_bytes` counts one copy including padding. Allow for both host and device
+copies plus the shared plan, recording scratch and transform buffers.
+
+At bin end, `gpu_measure_flush` synchronises the mapped pools, adds each range to its owner once
+and returns zeroed buffers to the device. Only then may the model combine the raw contributions
+for output. No change to device group width or backend eligibility follows from this storage layout.
 
 ## 5. Backends (`Libraries/accelerate/backends/<technology>/`)
 

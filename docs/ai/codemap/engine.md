@@ -496,9 +496,8 @@ GR ← B_T(ntau)^{-1} GR B_T(ntau)                         (slot Propagate_slice
 - Walker groups (#31, ADR 0005, batching level W1): `walker_group_size` (acceleration file, default 1) must divide
   `N_walkers` (what is simulated: the number of chains); the walkers form `N_walkers/walker_group_size` groups of
   consecutive walkers. A group of one is activated once around its sweep (`Walker_group_enter/_leave`): the calls are
-  then those of the code before groups (host bitwise). In a larger group each step loops over the walkers and activates
-  each in turn (`Walker_select/_release`), so the steps interleave the walkers slice by slice; the chains are the same
-  (confout byte-identical), the observable sums differ only in summation order. Activation selects the random stream.
+  then those of a single sweep. Larger groups interleave the walkers slice by slice.
+  Activation selects the random stream. The measurement owner stays with its logical ID at every width.
   All field reads and writes refer directly to the walker. Refused: `walker_group_size > 1` on an
   active device path (`Device_setup`).
 - One slot call per group (#327): `Wrap_slice` hands a group of several walkers to the slots `propagate_slice` and
@@ -510,8 +509,8 @@ GR ← B_T(ntau)^{-1} GR B_T(ntau)                         (slot Propagate_slice
   `Upgrade_group` = one `Local_ratio`, the decisions of `Upgrade2`, one `Local_accept`). The host variant `standard`
   runs `Std_ratio` / `Std_accept` per walker with each walker's fields and its own Delta. Every other case keeps
   the loop over the walkers (`WRAPGRUP` / `WRAPGRDO` per walker); a group of one always does. The tests `walker-group-*` and
-  `walkers-gate` check per-walker state and final configurations. Changing the group size can change rounding
-  when accumulating observables. `Wrapgr_pass` runs the plain vertex loop for both directions and all group sizes.
+  `walkers-gate` check per-walker state and final configurations. The order of raw bin additions
+  follows logical ID even if the group order changes. `Wrapgr_pass` runs the plain vertex loop for both directions and all group sizes.
   `Upgrade2` and `Upgrade_group` call the same `Final_decide` for the weight, replay, decision and phase.
   The trace records vertices in execution order, so comparisons across group sizes must align each walker's records.
 - `Measure_slice` gathers G and phases for the host variant of `measure` when `walker_sync` keeps G on the host.
@@ -524,9 +523,20 @@ GR ← B_T(ntau)^{-1} GR B_T(ntau)                         (slot Propagate_slice
   `Wrapgr_mod` keeps `GR_ST` and the device variant keeps its rollback buffer for the local proposal.
   Delayed and submatrix pending state remains shared. Flush it at the existing slice end before the
   walker switch. `Walker_deactivate` and the device boundary check that there is no pending work.
-  Force caches belong to the continuous update scheme. `Control` statistics and the observable
-  accumulators still combine the walkers in a process. Supplying a measurement workspace does not
-  change destination ownership or the bin format.
+  Force caches belong to the continuous update scheme. `Control` statistics still combine the walkers in a process.
+- **Model measurements** ([ADR 0012](../../adr/0012-walker-state-ownership.md)). With one walker on a rank,
+  measurements go directly to the original model arrays. With several, `Setup_observable_owners` gives
+  each `walker%obs` independent enabled scalar, local, equal-time and time-displaced arrays, backgrounds,
+  signs and counts. `Observable_destination` looks up the lane's logical ID within the parameter group.
+  The directory and targets live from setup through device teardown. Only geometry is borrowed by the
+  cloned channels. `Observable_host_bytes` estimates channel storage including the separate output set.
+- `Init_obs` resets each owner's set at bin start. After the [device flush](accelerate.md#4-device-memory-and-synchronisation),
+  `Pool_observables` adds raw weighted contributions, signs and counts in ascending logical ID order.
+  This changes the grouping of additions for multiple walkers, even when the group width is one.
+  A walker can contribute zero. Before any model output, all ranks in `Group_Comm` check for any enabled
+  model channel with a nonpositive local total. Such a bin is refused. A positive count with cancelling
+  signs is valid. The existing printers divide once by the local count, apply the lattice background
+  factors and average ranks as before. Exchange acceptance is a separate diagnostic (T344-1).
 - Refused for N_walkers > 1 (`check_update_schemes_compatibility`): Langevin, HMC, MALA (their cached forces are not per
   walker yet) and tempering builds. Device paths retain their existing restrictions on grouping and supported variants.
 - Gate: `testsuite/walkers/walker_gate.py` (N walkers = N separate runs and = N MPI ranks, confout byte-identical; restart;
