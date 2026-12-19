@@ -403,7 +403,7 @@ Contains
     gpu_lr_pending = 0
     if (.not. inited .or. mode == LR_STD) return
     gpu_lr_pending = maxval(jc)
-    if (blk_open .or. deferred_work()) gpu_lr_pending = max(1, gpu_lr_pending)
+    if (blk_open .or. deferred_work() .or. any(acc_flag /= 0)) gpu_lr_pending = max(1, gpu_lr_pending)
   end function gpu_lr_pending
 
 !====================================================================

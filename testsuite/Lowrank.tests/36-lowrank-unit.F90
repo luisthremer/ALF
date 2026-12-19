@@ -44,7 +44,7 @@
 ! (case mz, up, first N_delay, end of slice 1): the harness must then fail.
 
 module lowrank_unit_harness
-  Use field_state_mod, only: field_view_t
+  Use field_state_mod, only: field_view_t, local_update_t
 
    use Hamiltonian_main, only: N_FL_eff, Calc_Fl_map, Set_model_for_testing, Setup_flavor_map, &
         &                      Clear_Ham_state
@@ -58,6 +58,7 @@ module lowrank_unit_harness
         &                        Lowrank_pending, Lowrank_max_pending_cols, Lowrank_current_G, &
         &                        Lowrank_current_N_delay, Lowrank_set_N_delay
    implicit none
+   Type(local_update_t), target :: work_local
 
    integer, parameter :: dp = kind(0.d0)
 
@@ -209,7 +210,7 @@ contains
       integer,     intent(in)    :: n_op
       select case (cand_scheme)
       case (SCHEME_DELAYED, SCHEME_SUBMATRIX)
-         if (.not. Lowrank_eligible(n_op)) call Lowrank_flush(Gc)
+         if (.not. Lowrank_eligible(n_op)) call Lowrank_flush(work_local%pending, Gc)
       end select
    end subroutine cand_pre_wrap
 
@@ -219,7 +220,7 @@ contains
       complex(dp), intent(inout) :: Gc(:,:,:)
       integer,     intent(in)    :: n_op, nt, kind, dir
       complex(dp), intent(in)    :: HS_field
-      if (cand_lowrank(n_op)) call Lowrank_wrap_hook(n_op, nt, HS_field, kind, dir, Gc)
+      if (cand_lowrank(n_op)) call Lowrank_wrap_hook(work_local%pending, n_op, nt, HS_field, kind, dir, Gc)
    end subroutine cand_hook
 
    ! Expected eligibility of vertex n_op for scheme (see the header)
@@ -264,13 +265,13 @@ contains
          ratio = cmplx(1.d0, 0.d0, dp)
          phase = cmplx(1.d0, 0.d0, dp)
          mode  = "Intermediate"
-         call Upgrade2([field_view_t(trial)], std_Gwork, n_op, nt, phase, HS_new, ratio, 1.d0, 1.d0, toggle, mode)
+         call Upgrade2([field_view_t(trial,updates=work_local)], std_Gwork, n_op, nt, phase, HS_new, ratio, 1.d0, 1.d0, toggle, mode)
          return
       endif
       ! delayed or submatrix. A drop of the pending count = a flush inside Lowrank_propose
       ! (project-1 submatrix only: the site is already in the block; never with SUBMATRIX_RANKN).
       pend_before = Lowrank_pending()
-      call Lowrank_propose(trial, Gc, n_op, nt, HS_new, ratio)
+      call Lowrank_propose(work_local%pending, trial, Gc, n_op, nt, HS_new, ratio)
       if (Lowrank_pending() < pend_before) n_repeat_flush = n_repeat_flush + 1
    end subroutine cand_propose
 
@@ -286,14 +287,14 @@ contains
       if (.not. cand_lowrank(n_op)) then
          Gc = std_Gwork
       else
-         call Lowrank_accept(trial, Gc, n_op, nt, HS_new)   ! sets trial%f(n_op,nt); the driver resets it
+         call Lowrank_accept(work_local%pending, trial, Gc, n_op, nt, HS_new)   ! sets trial%f(n_op,nt); the driver resets it
          ! Capacity rule (D5): with the flush before an accept (p > 0 and p + r > N_delay), the pending
          ! rank right after the append never exceeds max(N_delay, r) (r = this vertex's N_non_zero)
          r_last = 0
          do nf = 1, N_FL
             r_last = max(r_last, Op_V(n_op,nf)%N_non_zero)
          enddo
-         p_after = Lowrank_max_pending_cols()
+         p_after = Lowrank_max_pending_cols(work_local%pending)
          max_pend_cols = max(max_pend_cols, p_after)
          if (p_after > max(cand_N_delay, r_last)) n_cap_bad = n_cap_bad + 1
       endif
@@ -306,7 +307,7 @@ contains
       case (SCHEME_STANDARD)
          ! no-op
       case (SCHEME_DELAYED, SCHEME_SUBMATRIX)
-         call Lowrank_flush(Gc)
+         call Lowrank_flush(work_local%pending, Gc)
       end select
    end subroutine cand_flush
 
@@ -325,7 +326,7 @@ contains
       prev = cmplx(1.d0, 0.d0, dp)
       mode = "Final"
       call Local_update_pick('delayed')
-      call Upgrade2([field_view_t(trial)], G, n_op, nt, phase, hs_new, prev, 1.d0, 1.d0, toggle, mode, .false.)
+      call Upgrade2([field_view_t(trial,updates=work_local)], G, n_op, nt, phase, hs_new, prev, 1.d0, 1.d0, toggle, mode, .false.)
       call Local_update_pick('standard')
    end subroutine upgrade_lr
 
@@ -917,6 +918,7 @@ contains
       endif
       call setup_case(trial, case_id)
       lane(1)%sigma => trial
+      lane(1)%updates => work_local
       n_proposals = 0; n_accepted = 0; n_repeat_flush = 0; n_skipped = 0
       cond_Q_max = 0.d0; cond_S_max = 0.d0; cond_1pA_last = 0.d0
 
@@ -1037,7 +1039,7 @@ contains
          gmax = maxval(abs(Gref))
          if (cand_cross .and. islice < N_SLICES) then
             do nf = 1, N_FL
-               call Lowrank_current_G(Gc, nf, Gtmp(:,:,nf))
+               call Lowrank_current_G(work_local%pending, Gc, nf, Gtmp(:,:,nf))
             enddo
             max_G_err = max(max_G_err, maxval(abs(Gtmp - Gref)) / gmax)
          else
@@ -1099,8 +1101,8 @@ end module lowrank_unit_harness
 ! A vertex with support > 8 (bigop: diagonal N = 9) is ineligible for both schemes, and the
 ! delayed scheme reports it with exactly one info line.
 module lowrank_eligibility_section
-  Use field_state_mod, only: field_view_t
-   use lowrank_unit_harness, only: dp, clear_case, info_path, SUBMATRIX_RANKN, Op_V, Ndim, N_FL, publish_model
+  Use field_state_mod, only: field_view_t, local_update_t
+   use lowrank_unit_harness, only: work_local, dp, clear_case, info_path, SUBMATRIX_RANKN, Op_V, Ndim, N_FL, publish_model
    use Operator_mod
    use Predefined_Int
    use Lowrank_update_mod, only: Lowrank_init, Lowrank_finalize, Lowrank_active, &
@@ -1330,8 +1332,8 @@ end module lowrank_eligibility_section
 ! fields, |Delta Phase| <= PHASE_TOL, the same next ranf_wrap() value (same RNG consumption),
 ! and G after the final flush (and Lowrank_current_G before it) within TOL_UNIT.
 module lowrank_kernel_equiv_section
-  Use field_state_mod, only: field_view_t
-   use lowrank_unit_harness, only: dp, TOL_UNIT, N_SLICES, N_DELAY_LIST, N_NDELAY, CASE_MZ, &
+  Use field_state_mod, only: field_view_t, local_update_t
+   use lowrank_unit_harness, only: work_local, dp, TOL_UNIT, N_SLICES, N_DELAY_LIST, N_NDELAY, CASE_MZ, &
         &                          M_ops, setup_case, random_initial_G, clear_case, upgrade_lr
    use Hamiltonian_main, only: Ndim, N_FL
    use upgrade_mod
@@ -1395,7 +1397,7 @@ contains
          phase_a = phase0
          do k = 1, N_PROP_EQ
             prev = cmplx(1.d0, 0.d0, dp)
-            call Upgrade2([field_view_t(trial)], Ga, n_eq(k), nt_eq(k), phase_a, hs_eq(k), prev, 1.d0, 1.d0, tog_a(k), mode)
+            call Upgrade2([field_view_t(trial,updates=work_local)], Ga, n_eq(k), nt_eq(k), phase_a, hs_eq(k), prev, 1.d0, 1.d0, tog_a(k), mode)
          enddo
          next_a = ranf_wrap()
          f_a = trial%f
@@ -1414,10 +1416,10 @@ contains
          gmax = maxval(abs(Ga))
          gerr_cur = 0.d0
          do nf = 1, N_FL
-            call Lowrank_current_G(Gb, nf, Gcur)
+            call Lowrank_current_G(work_local%pending, Gb, nf, Gcur)
             gerr_cur = max(gerr_cur, maxval(abs(Gcur - Ga(:,:,nf))) / gmax)
          enddo
-         call Lowrank_flush(Gb)
+         call Lowrank_flush(work_local%pending, Gb)
          gerr = maxval(abs(Gb - Ga)) / gmax
          same_f = all(trial%f == f_a)
          call Lowrank_finalize()
@@ -1457,8 +1459,8 @@ end module lowrank_kernel_equiv_section
 ! entries (arguments "pending" and "capacity", PASS_REGULAR_EXPRESSION on the error message), see
 ! lowrank_auto_terminate below.
 module lowrank_auto_section
-  Use field_state_mod, only: field_view_t
-   use lowrank_unit_harness, only: dp, TOL_UNIT, CASE_MZ, CASE_MIXED, M_ops, setup_case, random_initial_G, &
+  Use field_state_mod, only: field_view_t, local_update_t
+   use lowrank_unit_harness, only: work_local, dp, TOL_UNIT, CASE_MZ, CASE_MIXED, M_ops, setup_case, random_initial_G, &
         &                          clear_case, run_case, cand_set_nd, n_cap_bad, max_pend_cols, info_path, upgrade_lr, &
         &                          H_DELAYED => SCHEME_DELAYED, H_SUBMATRIX => SCHEME_SUBMATRIX
    use lowrank_eligibility_section, only: info_has_line, info_count_line
@@ -1574,7 +1576,7 @@ contains
       do n = 1, M_ops
          call upgrade_lr(trial, G, n, 1, phase, trial%flip(n, 1), toggle)
       enddo
-      call Lowrank_flush(G)
+      call Lowrank_flush(work_local%pending, G)
    end subroutine tune_slice
 
    character(len=16) function itoa(i)
@@ -1826,8 +1828,8 @@ contains
       select case (mode)
       case ('pending')
          hs_new = trial%flip(1, 1)
-         call Lowrank_propose(trial, G, 1, 1, hs_new, ratio)
-         call Lowrank_accept(trial, G, 1, 1, hs_new)
+         call Lowrank_propose(work_local%pending, trial, G, 1, 1, hs_new, ratio)
+         call Lowrank_accept(work_local%pending, trial, G, 1, 1, hs_new)
          if (Lowrank_pending() /= 1) then
             write(6,'(A,I0)') '36-lowrank-unit pending: SETUP FAILED, pending = ', Lowrank_pending()
             return
@@ -1857,8 +1859,8 @@ end module lowrank_auto_section
 ! flushed G within SLOT_TOL (relative to max |G|). Control row: the candidate does the N_Type 1 wrap of the first vertex
 ! of the first slice in the wrong direction; that row must differ, else the comparison would not see a wrong variant.
 module lowrank_slot_section
-  Use field_state_mod, only: field_view_t
-   use lowrank_unit_harness, only: dp, N_SLICES, M_ops, setup_case, random_initial_G, clear_case, case_name, &
+  Use field_state_mod, only: field_view_t, local_update_t
+   use lowrank_unit_harness, only: work_local, dp, N_SLICES, M_ops, setup_case, random_initial_G, clear_case, case_name, &
         &                          CASE_MZ, CASE_MIXED, CASE_ASYM, CASE_TV_BOND, CASE_KONDO_J, CASE_SP_TYPE4, CASE_BIGOP
    use Hamiltonian_main, only: Ndim, N_FL
    use upgrade_mod, only: Upgrade2
@@ -1898,7 +1900,7 @@ contains
       do it = 1, N_SLICES
          nt = it
          if (dir < 0) nt = N_SLICES + 1 - it
-         call Local_flush([field_view_t(trial)], G, Ndim, N_FL, 1, LOCAL_SLICE_BEGIN)
+         call Local_flush([field_view_t(trial,updates=work_local)], G, Ndim, N_FL, 1, LOCAL_SLICE_BEGIN)
          do i = 1, M_ops
             n = i
             if (dir < 0) n = M_ops + 1 - i
@@ -1906,26 +1908,26 @@ contains
             if (control .and. it == 1 .and. i == 1) d1 = -dir
             hs(1) = trial%f(n, nt)
             if (dir > 0) then
-               call Local_wrap(G, Ndim, N_FL, 1, n, nt, hs, 1, d1, .false.)
+               Call Local_wrap([field_view_t(trial,updates=work_local)], G, Ndim, N_FL, 1, n, nt, hs, 1, d1, .false.)
             else
-               call Local_wrap(G, Ndim, N_FL, 1, n, nt, hs, 2, -1, .false.)
+               Call Local_wrap([field_view_t(trial,updates=work_local)], G, Ndim, N_FL, 1, n, nt, hs, 2, -1, .false.)
             endif
             if (ranf_wrap() < PROPOSE_PROB) then
                hs_new = trial%flip(n, nt)
                prev = cmplx(1.d0, 0.d0, dp)
-               call Upgrade2([field_view_t(trial)], G, n, nt, phase, hs_new, prev, 1.d0, 1.d0, acc, mode, .false.)
+               call Upgrade2([field_view_t(trial,updates=work_local)], G, n, nt, phase, hs_new, prev, 1.d0, 1.d0, acc, mode, .false.)
                nprop = nprop + 1
                if (nprop > MAX_PROP) error stop 'slot_run: MAX_PROP too small'
                tog(nprop) = acc
             endif
             if (dir > 0) then
-               call Local_wrap(G, Ndim, N_FL, 1, n, nt, hs, 2, +1, .false.)
+               Call Local_wrap([field_view_t(trial,updates=work_local)], G, Ndim, N_FL, 1, n, nt, hs, 2, +1, .false.)
             else
                hs(1) = trial%f(n, nt)      ! the field after the update
-               call Local_wrap(G, Ndim, N_FL, 1, n, nt, hs, 1, d1, .false.)
+               Call Local_wrap([field_view_t(trial,updates=work_local)], G, Ndim, N_FL, 1, n, nt, hs, 1, d1, .false.)
             endif
          enddo
-         call Local_flush([field_view_t(trial)], G, Ndim, N_FL, 1, LOCAL_SLICE_END)
+         call Local_flush([field_view_t(trial,updates=work_local)], G, Ndim, N_FL, 1, LOCAL_SLICE_END)
       enddo
    end subroutine slot_run
 
@@ -2011,7 +2013,7 @@ end module lowrank_slot_section
 
 
 program lowrank_unit
-  Use field_state_mod, only: field_view_t
+  Use field_state_mod, only: field_view_t, local_update_t
    use lowrank_unit_harness
    use lowrank_eligibility_section, only: run_eligibility_section
    use lowrank_kernel_equiv_section, only: run_kernel_equivalence

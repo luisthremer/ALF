@@ -72,7 +72,6 @@ Module qmc_setup_mod
   Use Fields_mod, only: Fields_in, Fields_init, field_input_t, Validate_field_input
   Use Hop_mod, only: Hop_mod_init, Hop_declare_settings
   Use measure_mod, only: Measure_declare_settings
-  Use Wrapgr_mod, only: Wrapgr_alloc
   Use lowrank_update_mod, only: Lowrank_init, Lowrank_declare_settings
   Use accel_coverage_mod, only: Coverage_reset, Coverage_write_host_build
   Use accel_config_mod, only: Accel_check, Accel_get_str, Accel_get_int, Accel_write_info, Accel_declare_real, ACCEL_STABLE
@@ -320,9 +319,6 @@ Module qmc_setup_mod
          call set_N_Global_tau(tmp_N_Global_tau)
          call set_N_Global_tau_MALA(tmp_N_Global_tau_MALA)
          Call check_Nt_sequential_range(N_op)
-      endif
-      If (get_N_Global_tau() > 0 .or. get_N_Global_tau_MALA() > 0 .or. get_Sequential_MALA() ) then
-         Call Wrapgr_alloc
       endif
 
     !   Sequential = .true.

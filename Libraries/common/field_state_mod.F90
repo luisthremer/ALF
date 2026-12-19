@@ -57,7 +57,7 @@
      Module field_state_mod
        Use runtime_error_mod, only: Terminate_on_error, ERROR_FIELDS
        Use Random_Wrap, only: NRANF, RANF_WRAP, legacy_rng_t
-       Use iso_fortran_env, only: error_unit
+       Use iso_fortran_env, only: error_unit, int64
        Implicit none
        Private
        Public Fields, Fields_init, Field_Phi, Field_Gama
@@ -93,6 +93,52 @@
 
        END TYPE Fields
 
+       ! A correction belongs to one Green function across wraps and calls.
+       ! Allocate the selected representation only on its first proposal.
+       Type, public :: lowrank_state_t
+          Integer :: generation = -1
+          Integer              :: n_pend     = 0       ! pending accepted vertices since the last flush
+          Integer, allocatable :: n_cols(:)            ! used columns per computed flavour
+          Integer              :: last_accept_cols = 0 ! maxval(n_cols) right after the last accept (unit tests)
+          Logical                                :: prop_valid = .false.
+          Integer                                :: prop_n_op = 0, prop_nt = 0
+          Complex (Kind=Kind(0.d0))              :: prop_Hs = (0.d0,0.d0)
+          Integer,                   allocatable :: prop_r(:)        ! N_non_zero per computed flavour
+          Complex (Kind=Kind(0.d0)), allocatable :: prop_Delta(:,:)   ! Delta_m = e^{Z1 E_m} - 1, (N_P_LIM, N_FL_eff)
+          Complex (Kind=Kind(0.d0)), allocatable :: prop_Mat(:,:,:)   ! Mat = I + (I - G_PP) Delta, (N_P_LIM, N_P_LIM, N_FL_eff)
+          Complex (Kind=Kind(0.d0)), allocatable :: prop_Gpp(:,:,:)   ! G_PP of the current G, (N_P_LIM, N_P_LIM, N_FL_eff)
+          Complex (Kind=Kind(0.d0)), allocatable :: prop_d(:)         ! det(Mat) as Upgrade2, per computed flavour
+          Complex (Kind=Kind(0.d0)), allocatable :: X(:,:,:), Y(:,:,:)
+          Complex (Kind=Kind(0.d0)), allocatable :: Xg(:,:), Yg(:,:), Tg(:,:), Cd(:,:)
+          Logical            :: blk_nondiag = .false.   ! the current block contains non-diagonal content (accept or hook transform)
+          Integer,                   allocatable :: S(:,:), slot(:,:)
+          Complex (Kind=Kind(0.d0)), allocatable :: Msub(:,:,:)
+          Complex (Kind=Kind(0.d0)), allocatable :: prop_W(:,:,:), prop_GPS(:,:,:)
+          Complex (Kind=Kind(0.d0)), allocatable :: Mc(:,:), Tc(:,:), Aw(:,:), Ak(:,:), Bt(:,:)
+          Complex (Kind=Kind(0.d0)), allocatable :: Tb(:,:)   ! Tri^T b^T (rank r >= 2 accept)
+          Complex (Kind=Kind(0.d0)), allocatable :: Cw(:,:), Rw(:,:), Mw(:,:)  ! flush workspace: G0(:,S), E_S^T-G0(S,:), M Rw
+       End Type lowrank_state_t
+
+       Type, public :: local_update_t
+          Type(lowrank_state_t) :: pending
+          Complex (Kind=Kind(0.d0)), allocatable :: std_Delta(:,:), std_Mat(:,:), std_u(:,:), std_v(:,:)
+          Complex (Kind=Kind(0.d0)), allocatable :: std_y_v(:,:), std_xp_v(:,:), std_x_v(:,:)
+          Complex (Kind=Kind(0.d0)), allocatable :: gstore(:,:,:), gr_st(:,:,:)
+          Logical :: saved = .false., valid = .false.
+          Integer :: vertex = 0, slice = 0
+          Complex (Kind=Kind(0.d0)) :: proposed = (0.d0,0.d0)
+          ! Device proposal and rollback log. Mapped arrays stay in device_memory_mod.
+          Integer(int64) :: device_revision = -1
+          Integer :: device_owner = -1
+          Logical :: vtx_acc = .false.                    ! the update of the current vertex was accepted (deferred wrap of the fast path)
+          Logical :: lr = .false., lrf = .false., lrg = .false.   ! path of the vertex of the last ratio: low-rank, fused, general delayed
+          Complex (Kind=Kind(0.d0)), Allocatable :: l_gb(:,:,:), l_Dl(:,:), l_Delta(:), l_gpp(:)   ! what the accept needs from the ratio
+          Logical, Allocatable :: l_gen(:)
+          Integer, Allocatable :: flog(:,:)                ! fields flipped by explicit updates since LOCAL_G_SAVE
+          Integer :: nflog = 0
+          Logical :: gsave_on = .false.
+       End Type local_update_t
+
        ! A call-scoped view. Construct at the slot boundary from TARGET
        ! dummies. Never store a view or return a pointer to its components.
        ! A serial group also carries its streams for the duration of a call.
@@ -100,6 +146,7 @@
           Type(Fields), pointer :: sigma => null()
           Type(legacy_rng_t), pointer :: rng => null()
           Integer :: logical_id = -1  ! measurement owner, independent of lane position
+          Type(local_update_t), pointer :: updates => null()
        End Type field_view_t
 
     Contains

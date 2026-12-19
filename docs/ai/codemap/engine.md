@@ -338,7 +338,7 @@ Global_Updates, Langevin/HMC/MALA, Exchange_Step all assume and restore the "G o
 |---|---|---|---|
 | `GR(Ndim,Ndim,N_FL)` | walker (qmc_walker:76) | Walker_init_GR, Recompute_GR_phase (CGR), WRAPGRUP/WRAPGRDO (Hop_mod, Op_Wrapup/do, Upgrade2), Wrapgr_PlaceGR, Global_Updates (622–630), Exchange_Step, Langevin_HMC_Forces/Reset_storage/Wrap_Forces, Measure_eq (reconstruction in place without Symm) | Measure_eq (via qmc_sweep), Tau_m/Tau_p (as G00 input), calculate_Force |
 | `Test` | walker | Recompute_GR_phase, Langevin_HMC_Forces | Control_PrecisionG |
-| `GR_ST` | Wrapgr_mod private (64) | WRAPGRUP/DO MALA path (144,316), Wrapgr_Random_update (546), Wrapgr_Langevin_update (671) | rejection restore |
+| `updates%gr_st` | walker | WRAPGRUP/DO MALA and Wrapgr_Langevin_update | rejection restore |
 | `Phase`, `Phase_array` | walker (79–80) | Walker_init_GR, Recompute_GR_phase, Upgrade2 (Final+accept, upgrade:227), MALA paths in Wrapgr (188, 339, 720), Global_Updates, Langevin_HMC_* | ham%Obser/OBSERT, Upgrade2 weight, Control_PrecisionP |
 | `udvl`, `udvr` (N_FL_eff) | walker (82) | Reset_udv, WRAPUL/WRAPUR, sweeps (copy from udvst), Compute_Fermion_Det, Reset_storage | CGR, Tau_p |
 | `udvst(NSTM,N_FL_eff)`, `Stab_nt(0:NSTM)`, `NSTM` | walker (84–86) | Walker_layout (Stab_nt), Walker_init_stack, Sweep_up (right props), Sweep_down (left props), Global_Updates/Compute_Fermion_Det("Empty"), Langevin_HMC_Reset_storage, Exchange_Step | sweeps, TAU_M (left), Tau_p (left), Compute_Fermion_Det("Full") |
@@ -462,7 +462,7 @@ GR ← B_T(ntau)^{-1} GR B_T(ntau)                         (slot Propagate_slice
 - Sequential MALA (type-3 fields) needs exact G immediately (calculate_force on GR, 190/348) and a full G backup
   `Gr_st = Gr` (144/316) ⇒ must flush before force evaluation; or restrict the new scheme to `.not. L_MALA` vertices.
 - Upgrade2 "Intermediate" mode (multi-vertex moves) updates G and nsigma unconditionally and accumulates
-  Prev_Ratiotot; restoration on reject is done by the caller via GR_ST.
+  Prev_Ratiotot. On rejection the caller restores fields before LOCAL_G_RESTORE.
 - Phase: updated inside Upgrade2 only for "Final"+accept (upgrade:227): $\text{Phase} \mathrel{*}= R/|R|$.
 - Bookkeeping to keep: Control_upgrade + Control_upgrade_eff on every Final decision; Control_upgrade_eff(.false.)
   when proposal is skipped (Wrapgr:178–179, 383–384).
@@ -520,9 +520,17 @@ GR ← B_T(ntau)^{-1} GR B_T(ntau)                         (slot Propagate_slice
 - Each walker owns all mutable field values and its optional restart cache. Read-only vertex types
   and flip protocols come from a single layout set from `Op_V(:,1)`. The scratch contexts above can be
   interleaved at completed boundaries. This does not make the entire algorithm concurrent.
-  `Wrapgr_mod` keeps `GR_ST` and the device variant keeps its rollback buffer for the local proposal.
-  Delayed and submatrix pending state remains shared. Flush it at the existing slice end before the
-  walker switch. `Walker_deactivate` and the device boundary check that there is no pending work.
+- `walker%updates` travels with the fields in each local slot view. The ratio saves the proposal
+  until the decision consumes it, including on rejection. Host delayed columns and submatrix sites
+  belong to that walker until capacity, an explicit operation or slice end flushes them.
+  The device variants use the exclusive width-one mapping of G. The slot checks its owner and
+  revision on every device call. Flush deferred writes and pending corrections at slice end,
+  then check before reuse. `Lowrank_assert_flushed` only checks.
+- For a multi-flip move, place G and call `LOCAL_G_SAVE` before the first change. On acceptance
+  `LOCAL_G_COMMIT` discards the snapshot and device field log. On rejection restore the host
+  fields first, then call `LOCAL_G_RESTORE` to restore G and resend changed fields. A new
+  save cannot overwrite a live snapshot. The caller owns phase restoration and keeps all draws
+  consumed. Sequential and global tau MALA use the walker's separate `updates%gr_st`.
   Force caches belong to the continuous update scheme. `Control` statistics still combine the walkers in a process.
 - **Model measurements** ([ADR 0012](../../adr/0012-walker-state-ownership.md)). With one walker on a rank,
   measurements go directly to the original model arrays. With several, `Setup_observable_owners` gives

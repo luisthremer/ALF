@@ -14,7 +14,7 @@
 ! usage: exact-fixed-config [control]   control = field | ratio: the dense side is perturbed (one field changed / a wrong new field); the program then
 ! succeeds only if the checks FAIL by more than 1e3 x the tolerance (negative control).
 Program Exact_fixed_config
-  Use field_state_mod, only: field_view_t
+  Use field_state_mod, only: field_view_t, local_update_t
   Use Fields_mod, only: Fields
 #ifdef MPI
   Use mpi
@@ -34,6 +34,7 @@ Program Exact_fixed_config
   Use iso_fortran_env, only: error_unit
   Implicit none
   Type(Fields), target :: trial
+  Type(local_update_t), target :: work_local
 
   Integer, parameter :: dp = Kind(0.d0), NS = 4, L = 6
   Real (Kind=dp), parameter :: dtau = 0.25d0, U = 4.d0, mu = 0.3d0, tt = 1.d0
@@ -135,7 +136,7 @@ Program Exact_fixed_config
   If (Abs(f(n_up, t_up)) == 2) fnew = -f(n_up, t_up) / 2
   Hs = cmplx(real(fnew, dp), 0.d0, dp)
   Prev = (1.d0, 0.d0); Phase = (1.d0, 0.d0); toggle = .false.; mode = 'Intermediate'
-  Call Upgrade2([field_view_t(trial)], Gc, n_up, t_up, Phase, Hs, Prev, 1.d0, 1.d0, toggle, mode)
+  Call Upgrade2([field_view_t(trial,updates=work_local)], Gc, n_up, t_up, Phase, Hs, Prev, 1.d0, 1.d0, toggle, mode)
   f(n_up, t_up) = fnew
   If (control == 2) f(n_up, t_up) = -fnew         ! wrong new field on the dense side
   Call dense_W(f, Wd2)

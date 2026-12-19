@@ -56,7 +56,6 @@ module qmc_init_mod
   Use Control, only: Control_init, Control_Print, Control_set_threshold
   Use accel_config_mod, only: Accel_get_real
   Use tempering_mod, only: Tempering_setup, Tempering_folder
-  Use Wrapgr_mod, only: Wrapgr_dealloc
   Use lowrank_update_mod, only: Lowrank_finalize
   Use entanglement_mod, only: Init_Entanglement_replicas
   Use iso_fortran_env, only: error_unit
@@ -133,7 +132,6 @@ contains
        Call Walker_dealloc(walkers(iw))
     Enddo
     deallocate(walkers)
-    If (get_N_Global_tau() > 0 .or. get_N_Global_tau_MALA() > 0 .or. get_Sequential_MALA()) Call Wrapgr_dealloc
     Call Lowrank_finalize()
     Call Clear_Ham_state()
     if (mpi_enabled) call deallocate_all_shared_memory

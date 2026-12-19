@@ -516,6 +516,9 @@ else()
       FAIL_REGULAR_EXPRESSION "NOT STOPPED" TIMEOUT 60)
   endforeach()
 
+  set_tests_properties(slot-group-guard-lowrank-wrap slot-group-guard-lowrank-ratio slot-group-guard-lowrank-accept
+    slot-group-guard-lowrank-flush slot-group-guard-gstore PROPERTIES PASS_REGULAR_EXPRESSION "requires one walker")
+
   # luisthremer/ALF#327: one slot call per walker group. The host variant standard and Wrapgr_group with nw > 1 against the
   # single-walker code (the slot with nw = 1, WRAPGRUP / WRAPGRDO), bit for bit; "stop": a field count mismatch stops
   add_executable(83-walker-group 83-walker-group.F90)
@@ -523,7 +526,7 @@ else()
   target_include_directories(83-walker-group PRIVATE "${PROG_DIR}"
     "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
   target_link_libraries(83-walker-group ${prog_objects} ${LIB_LIST})
-  foreach(case ops slice stop standard delayed submatrix rollback)
+  foreach(case ops slice stop standard delayed submatrix rollback unflushed committed)
     if("${FLAG_LIST}" MATCHES "-DMPI")   # MPI builds call MPI_Init: start with mpiexec (as 71-wrap-dense)
       add_test(NAME walker-group-${case}
         COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 1 ${MPIEXEC_PREFLAGS}
@@ -535,6 +538,10 @@ else()
     endif()
     set_tests_properties(walker-group-${case} PROPERTIES ENVIRONMENT "${wg_env}" TIMEOUT 60)
   endforeach()
+  set_tests_properties(walker-group-unflushed PROPERTIES PASS_REGULAR_EXPRESSION "planted omission: 1 accepted vertices pending"
+    FAIL_REGULAR_EXPRESSION "NOT STOPPED")
+  set_tests_properties(walker-group-committed PROPERTIES PASS_REGULAR_EXPRESSION "no live rollback snapshot"
+    FAIL_REGULAR_EXPRESSION "NOT STOPPED")
   set_tests_properties(walker-group-stop PROPERTIES PASS_REGULAR_EXPRESSION "upgrade_mod\\.F90 \\("
     FAIL_REGULAR_EXPRESSION "NOT STOPPED")
 

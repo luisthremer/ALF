@@ -136,7 +136,7 @@ Contains
     select case (point)
     case (SYNC_G_WRAP)
        on_dev = gpu_upd_enabled()
-       if (on_dev) call gpu_g_wrap(walker%device%g,walker%GR)
+       if (on_dev) call gpu_g_wrap(walker%device%g,walker%GR,walker%updates)
     case (SYNC_G_MEASURE)
        if (gpu_measure_eq_dev()) then
           call gpu_measure_g_dev(walker%device%g,walker%GR)

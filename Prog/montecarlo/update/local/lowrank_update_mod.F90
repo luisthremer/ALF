@@ -78,8 +78,8 @@
 !> Routines: Lowrank_init / Lowrank_finalize (allocate / free the state and choose N_delay),
 !> Lowrank_eligible, Lowrank_propose, Lowrank_accept, Lowrank_wrap_hook, Lowrank_flush, the slot operations
 !> Lowrank_*_slot (offered by Lowrank_declare_settings), Lowrank_current_G (read-only G for tests), Lowrank_static_N_delay
-!> (automatic N_delay, N_delay = 0) and Lowrank_set_N_delay with the timing of the candidates (N_delay = -1). Delayed and submatrix share the interface; the module variables below are
-!> grouped into common, delayed and submatrix state.
+!> (automatic N_delay, N_delay = 0) and Lowrank_set_N_delay with the timing of the candidates (N_delay = -1). Delayed and submatrix share the interface.
+!> Each walker owns lowrank_state_t. Only layout, tuning and run-wide counters live here.
 !>
 !> DETAILS
 !>
@@ -155,13 +155,14 @@
 !--------------------------------------------------------------------
 
 module Lowrank_update_mod
+   use field_state_mod, only: lowrank_state_t
    use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
    use linalg_mod, only: la_zgemm, la_zgemv, la_zscal, la_zcopy
    use comm_mod, only: is_root, comm_reduce_sum, comm_bcast
    use iso_fortran_env, only: output_unit, error_unit
    use accel_config_mod, only: Accel_declare_int, ACCEL_STABLE
    use accelerate_mod, only: Local_update_add, Local_update_declare, LOCAL_SLICE_BEGIN, LOCAL_SLICE_END, LOCAL_SWEEP_END, &
-        &                       LOCAL_SLICE_ENTER, LOCAL_G_SAVE, LOCAL_G_RESTORE, Local_gstore_host
+        &                       LOCAL_SLICE_ENTER, LOCAL_G_SAVE, LOCAL_G_RESTORE, LOCAL_G_COMMIT, Local_gstore_host
    use upgrade_mod, only: Upgrade_wrap_host, Upgrade_ratio_host, Upgrade_accept_host, Upgrade_flush_host
    implicit none
    private
@@ -186,11 +187,10 @@ module Lowrank_update_mod
    Integer              :: lr_scheme  = SCHEME_STANDARD
    Integer              :: lr_N_delay = 0
    Integer              :: N_cols_max = 0       ! allocated columns per flavour (capacity, see the header)
-   Integer              :: n_pend     = 0       ! pending accepted vertices since the last flush
+   Integer              :: n_pend     = 0       ! aggregate for the run-wide resize and shutdown guards
    Integer              :: lr_M = 0, lr_Ndim = 0, lr_N_FL_eff = 0  ! sizes at init, checked in Lowrank_propose
    Logical, allocatable :: eligible(:)          ! eligible(n), n = 1..size(Op_V,1)
-   Integer, allocatable :: n_cols(:)            ! used columns per computed flavour
-   Integer              :: last_accept_cols = 0 ! maxval(n_cols) right after the last accept (unit tests)
+   Integer :: generation = 0  ! shared layout version, changed only by Lowrank_init
 
    ! ---- automatic N_delay (module header) ---------------------------------
    Integer, parameter   :: ND_U_DELAYED = 128, ND_U_SUBMATRIX = 256, ND_L = 16  ! submatrix: clamp [ND_L, U] of the static rule (delayed: ND_L_DELAYED, below)
@@ -217,42 +217,11 @@ module Lowrank_update_mod
    Integer (Kind=Kind(0_8)) :: n_lr_accept = 0           ! Lowrank_accept calls (pending low-rank corrections)
    Integer (Kind=Kind(0_8)) :: n_lr_flush = 0            ! Lowrank_flush calls that applied pending corrections to G
 
-   ! ---- cache of the last Lowrank_propose (consumed by Lowrank_accept) ---
-   Logical                                :: prop_valid = .false.
-   Integer                                :: prop_n_op = 0, prop_nt = 0
-   Complex (Kind=Kind(0.d0))              :: prop_Hs
-   Integer,                   allocatable :: prop_r(:)        ! N_non_zero per computed flavour
-   Complex (Kind=Kind(0.d0)), allocatable :: prop_Delta(:,:)   ! Delta_m = e^{Z1 E_m} - 1, (N_P_LIM, N_FL_eff)
-   Complex (Kind=Kind(0.d0)), allocatable :: prop_Mat(:,:,:)   ! Mat = I + (I - G_PP) Delta, (N_P_LIM, N_P_LIM, N_FL_eff)
-   Complex (Kind=Kind(0.d0)), allocatable :: prop_Gpp(:,:,:)   ! G_PP of the current G, (N_P_LIM, N_P_LIM, N_FL_eff)
-   Complex (Kind=Kind(0.d0)), allocatable :: prop_d(:)         ! det(Mat) as Upgrade2, per computed flavour
-
    Complex (Kind=Kind(0.d0)), parameter :: cone  = cmplx( 1.d0, 0.d0, kind(0.d0))
    Complex (Kind=Kind(0.d0)), parameter :: cmone = cmplx(-1.d0, 0.d0, kind(0.d0))
    Complex (Kind=Kind(0.d0)), parameter :: czero = cmplx( 0.d0, 0.d0, kind(0.d0))
 
-   ! ---- delayed ---------------------------------------------------------
-   Complex (Kind=Kind(0.d0)), allocatable :: X(:,:,:), Y(:,:,:)
-   ! workspaces: rows P of X / Y (Xg, Yg) and a product (Tg), (N_P_LIM, N_cols_max); C = G(:,P_a) (Ndim, N_P_LIM)
-   Complex (Kind=Kind(0.d0)), allocatable :: Xg(:,:), Yg(:,:), Tg(:,:), Cd(:,:)
-
-   ! ---- submatrix (M-form) ----------------------------------------------
-   !> Submatrix: cap on the pending sites k of a block that contains non-diagonal content (an accepted
-   !> non-diagonal update or a non-diagonal hook transform of M; accuracy guard, module header)
-   Integer, parameter :: K_ND = 1
-   Logical            :: blk_nondiag = .false.   ! the current block contains non-diagonal content (accept or hook transform)
-   ! S(1:k,nf_eff) pending sites, slot(site,nf_eff) position in S (0 if absent), Msub(1:k,1:k,nf_eff) = M;
-   ! all sized N_cols_max
-   Integer,                   allocatable :: S(:,:), slot(:,:)
-   Complex (Kind=Kind(0.d0)), allocatable :: Msub(:,:,:)
-   ! cache of the last proposal per computed flavour (k at proposal time, r active sites):
-   ! prop_W(1:k,1:r) = M (J - G0(S,P_a)) (so that G(P_a,P_a) = G0(P_a,P_a) - G0(P_a,S) W and, on the
-   ! padded S', a = J - [W; 0]); prop_GPS(1:r,1:k) = G0(P_a,S)
-   Complex (Kind=Kind(0.d0)), allocatable :: prop_W(:,:,:), prop_GPS(:,:,:)
-   ! workspaces: rows / columns of M on P (Xg, Tg as for delayed; Mc, Tc), a (Aw), a K (Ak), b^T (Bt)
-   Complex (Kind=Kind(0.d0)), allocatable :: Mc(:,:), Tc(:,:), Aw(:,:), Ak(:,:), Bt(:,:)
-   Complex (Kind=Kind(0.d0)), allocatable :: Tb(:,:)   ! Tri^T b^T (rank r >= 2 accept)
-   Complex (Kind=Kind(0.d0)), allocatable :: Cw(:,:), Rw(:,:), Mw(:,:)  ! flush workspace: G0(:,S), E_S^T-G0(S,:), M Rw
+   Integer, parameter :: K_ND = 1  ! non-diagonal submatrix accuracy guard
 
 contains
 
@@ -374,6 +343,7 @@ contains
       ! A re-init must not silently drop pending state
       if (lr_initialised) call Lowrank_assert_flushed("Lowrank_init")
       call Lowrank_finalize()
+      generation = generation + 1
       lr_initialised = .true.
       lr_dev_auto_std = .false.
 
@@ -502,39 +472,6 @@ contains
          N_cols_max = int(min(max(int(N_delay_cap,8), int(N_P_LIM,8)), int(M,8)*N_P_LIM))
       case (SCHEME_SUBMATRIX)
          N_cols_max = int(min(max(int(N_delay_cap,8), int(N_P_LIM,8)), int(Ndim,8))) + N_P_LIM
-      end select
-
-      ! Per computed flavour state
-      allocate (n_cols(N_FL_eff))
-      n_cols = 0
-      n_pend = 0
-      allocate (prop_r(N_FL_eff), prop_Delta(N_P_LIM, N_FL_eff), prop_Mat(N_P_LIM, N_P_LIM, N_FL_eff))
-      allocate (prop_d(N_FL_eff), prop_Gpp(N_P_LIM, N_P_LIM, N_FL_eff))
-      prop_Gpp   = czero
-      prop_r     = 0
-      prop_Delta = czero
-      prop_Mat   = czero
-      prop_d     = cone
-      prop_valid = .false.
-      select case (lr_scheme)
-      case (SCHEME_DELAYED)
-         allocate (X(Ndim, N_cols_max, N_FL_eff), Y(Ndim, N_cols_max, N_FL_eff))
-         allocate (Xg(N_P_LIM, N_cols_max), Yg(N_P_LIM, N_cols_max), Tg(N_P_LIM, N_cols_max))
-         allocate (Cd(Ndim, N_P_LIM))
-         X = czero
-         Y = czero
-      case (SCHEME_SUBMATRIX)
-         allocate (S(N_cols_max, N_FL_eff), slot(Ndim, N_FL_eff))
-         allocate (Msub(N_cols_max, N_cols_max, N_FL_eff))
-         allocate (prop_W(N_cols_max, N_P_LIM, N_FL_eff), prop_GPS(N_P_LIM, N_cols_max, N_FL_eff))
-         allocate (Xg(N_P_LIM, N_cols_max), Tg(N_P_LIM, N_cols_max))
-         allocate (Mc(N_cols_max, N_P_LIM), Tc(N_cols_max, N_P_LIM))
-         allocate (Aw(N_cols_max, N_P_LIM), Ak(N_cols_max, N_P_LIM), Bt(N_P_LIM, N_cols_max))
-         allocate (Tb(N_P_LIM, N_cols_max))
-         allocate (Cw(Ndim, N_cols_max), Rw(N_cols_max, Ndim), Mw(N_cols_max, Ndim))
-         S    = 0
-         slot = 0
-         Msub = czero
       end select
 
       ! Report (group rank 0 only)
@@ -824,33 +761,6 @@ contains
          close(unit_info)
       endif
       if (allocated(eligible)) deallocate (eligible)
-      if (allocated(n_cols))   deallocate (n_cols)
-      if (allocated(X))        deallocate (X)
-      if (allocated(Y))        deallocate (Y)
-      if (allocated(Xg))       deallocate (Xg)
-      if (allocated(Yg))       deallocate (Yg)
-      if (allocated(Tg))       deallocate (Tg)
-      if (allocated(Cd))       deallocate (Cd)
-      if (allocated(S))        deallocate (S)
-      if (allocated(slot))     deallocate (slot)
-      if (allocated(Msub))     deallocate (Msub)
-      if (allocated(prop_W))   deallocate (prop_W)
-      if (allocated(prop_GPS)) deallocate (prop_GPS)
-      if (allocated(Mc))       deallocate (Mc)
-      if (allocated(Tc))       deallocate (Tc)
-      if (allocated(Aw))       deallocate (Aw)
-      if (allocated(Ak))       deallocate (Ak)
-      if (allocated(Bt))       deallocate (Bt)
-      if (allocated(Tb))       deallocate (Tb)
-      if (allocated(Cw))       deallocate (Cw)
-      if (allocated(Rw))       deallocate (Rw)
-      if (allocated(Mw))       deallocate (Mw)
-      if (allocated(prop_r))     deallocate (prop_r)
-      if (allocated(prop_Delta)) deallocate (prop_Delta)
-      if (allocated(prop_Mat))   deallocate (prop_Mat)
-      if (allocated(prop_d))     deallocate (prop_d)
-      if (allocated(prop_Gpp))   deallocate (prop_Gpp)
-      prop_valid = .false.
       lr_initialised = .false.
       lr_scheme  = SCHEME_STANDARD
       lr_N_delay = 0
@@ -873,8 +783,6 @@ contains
       n_upgrade_lowrank = 0
       n_lr_accept = 0
       n_lr_flush = 0
-      last_accept_cols = 0
-      blk_nondiag = .false.
       lr_M = 0; lr_Ndim = 0; lr_N_FL_eff = 0
    end subroutine Lowrank_finalize
 
@@ -921,9 +829,10 @@ contains
 !> @brief
 !> Number of accepted vertices pending since the last flush (0 for the standard scheme).
 !--------------------------------------------------------------------
-   integer function Lowrank_pending()
-      Implicit none
+   integer function Lowrank_pending(state)
+      Type(lowrank_state_t), optional, intent(in) :: state
       Lowrank_pending = n_pend
+      if (present(state)) Lowrank_pending = state%n_pend
    end function Lowrank_pending
 
 !--------------------------------------------------------------------
@@ -931,9 +840,9 @@ contains
 !> For the unit tests: the largest pending rank of any computed flavour right after the append of the
 !> last Lowrank_accept, before its capacity flush (never above max(N_delay, r)); 0 before the first accept.
 !--------------------------------------------------------------------
-   integer function Lowrank_max_pending_cols()
-      Implicit none
-      Lowrank_max_pending_cols = last_accept_cols
+   integer function Lowrank_max_pending_cols(state)
+      Type(lowrank_state_t), intent(in) :: state
+      Lowrank_max_pending_cols = state%last_accept_cols
    end function Lowrank_max_pending_cols
 
 !--------------------------------------------------------------------
@@ -945,15 +854,59 @@ contains
 !>  Name of the calling site, written to error_unit.
 !> \endverbatim
 !--------------------------------------------------------------------
-   subroutine Lowrank_assert_flushed(where)
+   subroutine Lowrank_assert_flushed(where, state)
       Implicit none
+      Type(lowrank_state_t), optional, intent(in) :: state
       Character (len=*), Intent(In) :: where
-      if (n_pend > 0) then
-         Write(error_unit,'(A,A,A,I0,A)') ' Lowrank_assert_flushed: ', trim(where), ': ', n_pend, &
+      if (Lowrank_pending(state) > 0) then
+         Write(error_unit,'(A,A,A,I0,A)') ' Lowrank_assert_flushed: ', trim(where), ': ', Lowrank_pending(state), &
               &                            ' accepted vertices pending (G not flushed)'
          CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
       endif
    end subroutine Lowrank_assert_flushed
+
+   ! Each walker allocates its own arrays once per layout, even if a test
+   ! reinitialises the scheme with the same model dimensions.
+   subroutine Prepare_pending(state)
+      Use Hamiltonian_main, only: Ndim, N_FL_eff
+      Type(lowrank_state_t), intent(inout) :: state
+      call Lowrank_assert_flushed("Prepare_pending", state)
+      state = lowrank_state_t()
+      state%generation = generation
+      ! Per computed flavour state
+      allocate (state%n_cols(N_FL_eff))
+      state%n_cols = 0
+      state%n_pend = 0
+      allocate (state%prop_r(N_FL_eff), state%prop_Delta(N_P_LIM, N_FL_eff), state%prop_Mat(N_P_LIM, N_P_LIM, N_FL_eff))
+      allocate (state%prop_d(N_FL_eff), state%prop_Gpp(N_P_LIM, N_P_LIM, N_FL_eff))
+      state%prop_Gpp   = czero
+      state%prop_r     = 0
+      state%prop_Delta = czero
+      state%prop_Mat   = czero
+      state%prop_d     = cone
+      state%prop_valid = .false.
+      select case (lr_scheme)
+      case (SCHEME_DELAYED)
+         allocate (state%X(Ndim, N_cols_max, N_FL_eff), state%Y(Ndim, N_cols_max, N_FL_eff))
+         allocate (state%Xg(N_P_LIM, N_cols_max), state%Yg(N_P_LIM, N_cols_max), state%Tg(N_P_LIM, N_cols_max))
+         allocate (state%Cd(Ndim, N_P_LIM))
+         state%X = czero
+         state%Y = czero
+      case (SCHEME_SUBMATRIX)
+         allocate (state%S(N_cols_max, N_FL_eff), state%slot(Ndim, N_FL_eff))
+         allocate (state%Msub(N_cols_max, N_cols_max, N_FL_eff))
+         allocate (state%prop_W(N_cols_max, N_P_LIM, N_FL_eff), state%prop_GPS(N_P_LIM, N_cols_max, N_FL_eff))
+         allocate (state%Xg(N_P_LIM, N_cols_max), state%Tg(N_P_LIM, N_cols_max))
+         allocate (state%Mc(N_cols_max, N_P_LIM), state%Tc(N_cols_max, N_P_LIM))
+         allocate (state%Aw(N_cols_max, N_P_LIM), state%Ak(N_cols_max, N_P_LIM), state%Bt(N_P_LIM, N_cols_max))
+         allocate (state%Tb(N_P_LIM, N_cols_max))
+         allocate (state%Cw(Ndim, N_cols_max), state%Rw(N_cols_max, Ndim), state%Mw(N_cols_max, Ndim))
+         state%S    = 0
+         state%slot = 0
+         state%Msub = czero
+      end select
+
+   end subroutine Prepare_pending
 
 !--------------------------------------------------------------------
 !> @author
@@ -996,7 +949,7 @@ contains
 !>  (Prod_nf R_nf)^N_SUN * Gama(Hs_new)/Gama(old), as Upgrade2 before the mode branch.
 !> \endverbatim
 !--------------------------------------------------------------------
-   subroutine Lowrank_propose(nsigma, GR, n_op, nt, Hs_new, Ratiotot)
+   subroutine Lowrank_propose(state, nsigma, GR, n_op, nt, Hs_new, Ratiotot)
      Use Fields_mod, only: Fields
 
       Use Hamiltonian_main, only: Op_V, ham, Ndim, N_FL, N_FL_eff, Calc_Fl_map, N_SUN, &
@@ -1004,6 +957,7 @@ contains
       Use Fields_mod, only: Fields
       Use MyMats, only: Det
       Implicit none
+      Type(lowrank_state_t), intent(inout) :: state
 
      Type(Fields), intent(in) :: nsigma
       Complex (Kind=Kind(0.d0)), Intent(In)    :: GR(Ndim,Ndim,N_FL)
@@ -1018,7 +972,7 @@ contains
       Integer                   :: nf, nf_eff, j, m, n, r, op_dim
       Logical                   :: correct_Gpp
 
-      ! The state is sized at Lowrank_init; a change of Op_V, Ndim or N_FL_eff needs a re-init
+      ! The layout is fixed at Lowrank_init; a change of Op_V, Ndim or N_FL_eff needs a re-init
       if (size(Op_V,1) /= lr_M .or. Ndim /= lr_Ndim .or. N_FL_eff /= lr_N_FL_eff) then
          Write(error_unit,'(A,3(1X,I0),A,3(1X,I0))') &
               & ' Lowrank_propose: (size(Op_V,1), Ndim, N_FL_eff) changed since Lowrank_init:', &
@@ -1031,6 +985,7 @@ contains
          CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
       endif
 
+      if (state%generation /= generation) call Prepare_pending(state)
       Call nsigma_new%make(1,1)
 
       ! Workspace of Det (r > 2), sized as Upgrade2's Mat: the largest N_non_zero of the computed flavours
@@ -1051,8 +1006,8 @@ contains
          if (Op_V(n_op,nf)%get_g_t_alloc()) g_loc = Op_V(n_op,nf)%g_t(nt)
          Z1 = g_loc * ( nsigma_new%Phi(1,1) -  nsigma%Phi(n_op,nt) )
          r = Op_V(n_op,nf)%N_non_zero
-         prop_r(nf_eff) = r
-         j = n_cols(nf_eff)
+         state%prop_r(nf_eff) = r
+         j = state%n_cols(nf_eff)
 
          ! G_PP: the r x r block of the current G on the active sites P(1:r)
          select case (lr_scheme)
@@ -1063,32 +1018,32 @@ contains
                do n = 1, r
                   Gb(n,m) = GR(Op_V(n_op,nf)%P(n), Op_V(n_op,nf)%P(m), nf)
                   if (correct_Gpp) Gb(n,m) = Gb(n,m) - &
-                       & sum( X(Op_V(n_op,nf)%P(n),1:j,nf_eff) * Y(Op_V(n_op,nf)%P(m),1:j,nf_eff) )
+                       & sum( state%X(Op_V(n_op,nf)%P(n),1:j,nf_eff) * state%Y(Op_V(n_op,nf)%P(m),1:j,nf_eff) )
                enddo
             enddo
          case (SCHEME_SUBMATRIX)
-            call Submatrix_Gpp(GR, n_op, nf, nf_eff, r, Gb)
+            call Submatrix_Gpp(state, GR, n_op, nf, nf_eff, r, Gb)
          end select
-         prop_Gpp(1:r,1:r,nf_eff) = Gb(1:r,1:r)       ! for the rank r >= 2 accept (Accept_xtri)
+         state%prop_Gpp(1:r,1:r,nf_eff) = Gb(1:r,1:r)       ! for the rank r >= 2 accept (Accept_xtri)
 
          ! Mat = I + (I - G_PP) Delta, Upgrade2's loop
          Do m = 1,r
             myexp = exp( Z1* Op_V(n_op,nf)%E(m) )
             Z = myexp - 1.d0
-            prop_Delta(m,nf_eff) = Z
+            state%prop_Delta(m,nf_eff) = Z
             do n = 1,r
-               prop_Mat(n,m,nf_eff) = - Z * Gb(n,m)
+               state%prop_Mat(n,m,nf_eff) = - Z * Gb(n,m)
             Enddo
-            prop_Mat(m,m,nf_eff) = myexp + prop_Mat(m,m,nf_eff)
+            state%prop_Mat(m,m,nf_eff) = myexp + state%prop_Mat(m,m,nf_eff)
          Enddo
          ! det(Mat), Upgrade2's branches
          If (r == 0 ) then
             D_mat = 1.0d0
          elseIf (r == 1 ) then
-            D_mat = prop_Mat(1,1,nf_eff)
+            D_mat = state%prop_Mat(1,1,nf_eff)
          elseif (r == 2 ) then
-            s1 = prop_Mat(1,1,nf_eff)*prop_Mat(2,2,nf_eff)
-            s2 = prop_Mat(2,1,nf_eff)*prop_Mat(1,2,nf_eff)
+            s1 = state%prop_Mat(1,1,nf_eff)*state%prop_Mat(2,2,nf_eff)
+            s2 = state%prop_Mat(2,1,nf_eff)*state%prop_Mat(1,2,nf_eff)
             If (Abs(s1) > Abs(s2)) then
                D_mat = s1*(1.D0 - s2/s1)
             else
@@ -1096,10 +1051,10 @@ contains
             Endif
          else
             ! Det factorises its argument in place: pass a copy
-            Matd(1:r,1:r) = prop_Mat(1:r,1:r,nf_eff)
+            Matd(1:r,1:r) = state%prop_Mat(1:r,1:r,nf_eff)
             D_mat = Det(Matd,r)
          endif
-         prop_d(nf_eff) = D_mat
+         state%prop_d(nf_eff) = D_mat
          Ratio(nf) =  D_Mat * exp( Z1*Op_V(n_op,nf)%alpha )
       Enddo
       if (allocated(Matd)) deallocate (Matd)
@@ -1113,10 +1068,10 @@ contains
 
       Call nsigma_new%clear()
 
-      prop_valid = .true.
-      prop_n_op  = n_op
-      prop_nt    = nt
-      prop_Hs    = Hs_new
+      state%prop_valid = .true.
+      state%prop_n_op  = n_op
+      state%prop_nt    = nt
+      state%prop_Hs    = Hs_new
 
    end subroutine Lowrank_propose
 
@@ -1128,10 +1083,11 @@ contains
 !> with J = E_S^T E_{P_a} (columns zero for sites not in S). W and G0(P_a,S) are cached in prop_W,
 !> prop_GPS for Lowrank_accept. GR is only read.
 !--------------------------------------------------------------------
-   subroutine Submatrix_Gpp(GR, n_op, nf, nf_eff, r, Gb)
+   subroutine Submatrix_Gpp(state, GR, n_op, nf, nf_eff, r, Gb)
 
       Use Hamiltonian_main, only: Op_V, Ndim, N_FL
       Implicit none
+      Type(lowrank_state_t), intent(inout) :: state
 
       Complex (Kind=Kind(0.d0)), Intent(In)  :: GR(Ndim,Ndim,N_FL)
       Integer,                   Intent(In)  :: n_op, nf, nf_eff, r
@@ -1139,7 +1095,7 @@ contains
 
       Integer :: m, n, i, p, j
 
-      j = n_cols(nf_eff)
+      j = state%n_cols(nf_eff)
       do m = 1, r
          do n = 1, r
             Gb(n,m) = GR(Op_V(n_op,nf)%P(n), Op_V(n_op,nf)%P(m), nf)
@@ -1150,21 +1106,21 @@ contains
       do m = 1, r
          p = Op_V(n_op,nf)%P(m)
          do i = 1, j
-            Rw(i,m) = GR(S(i,nf_eff),p,nf)
+            state%Rw(i,m) = GR(state%S(i,nf_eff),p,nf)
          enddo
          do i = 1, j
-            prop_GPS(m,i,nf_eff) = GR(p,S(i,nf_eff),nf)
+            state%prop_GPS(m,i,nf_eff) = GR(p,state%S(i,nf_eff),nf)
          enddo
       enddo
       ! W = - M G0(S,P_a) + M J   (M J: column slot(P_m) of M, if P_m is pending)
-      call la_zgemm('N', 'N', j, r, j, cmone, Msub(1,1,nf_eff), N_cols_max, Rw, N_cols_max, &
-           &     czero, prop_W(1,1,nf_eff), N_cols_max)
+      call la_zgemm('N', 'N', j, r, j, cmone, state%Msub(1,1,nf_eff), N_cols_max, state%Rw, N_cols_max, &
+           &     czero, state%prop_W(1,1,nf_eff), N_cols_max)
       do m = 1, r
-         i = slot(Op_V(n_op,nf)%P(m), nf_eff)
-         if (i /= 0) prop_W(1:j,m,nf_eff) = prop_W(1:j,m,nf_eff) + Msub(1:j,i,nf_eff)
+         i = state%slot(Op_V(n_op,nf)%P(m), nf_eff)
+         if (i /= 0) state%prop_W(1:j,m,nf_eff) = state%prop_W(1:j,m,nf_eff) + state%Msub(1:j,i,nf_eff)
       enddo
       ! G_PP = G0(P_a,P_a) - G0(P_a,S) W
-      call la_zgemm('N', 'N', r, r, j, cmone, prop_GPS(1,1,nf_eff), N_P_LIM, prop_W(1,1,nf_eff), N_cols_max, &
+      call la_zgemm('N', 'N', r, r, j, cmone, state%prop_GPS(1,1,nf_eff), N_P_LIM, state%prop_W(1,1,nf_eff), N_cols_max, &
            &     cone, Gb, N_P_LIM)
 
    end subroutine Submatrix_Gpp
@@ -1210,11 +1166,12 @@ contains
 !>  Must be those of the preceding Lowrank_propose.
 !> \endverbatim
 !--------------------------------------------------------------------
-   subroutine Lowrank_accept(nsigma, GR, n_op, nt, Hs_new)
+   subroutine Lowrank_accept(state, nsigma, GR, n_op, nt, Hs_new)
      Use Fields_mod, only: Fields
 
       Use Hamiltonian_main, only: Op_V, Ndim, N_FL, N_FL_eff, Calc_Fl_map
       Implicit none
+      Type(lowrank_state_t), intent(inout) :: state
 
      Type(Fields), intent(inout) :: nsigma
       Complex (Kind=Kind(0.d0)), Intent(InOut) :: GR(Ndim,Ndim,N_FL)
@@ -1233,7 +1190,7 @@ contains
          CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
       endif
       n_lr_accept = n_lr_accept + 1
-      if (.not. prop_valid .or. prop_n_op /= n_op .or. prop_nt /= nt .or. prop_Hs /= Hs_new) then
+      if (state%generation /= generation .or. .not. state%prop_valid .or. state%prop_n_op /= n_op .or. state%prop_nt /= nt .or. state%prop_Hs /= Hs_new) then
          Write(error_unit,'(A,I0,A,I0)') ' Lowrank_accept: no matching Lowrank_propose for n_op = ', &
               &                          n_op, ', nt = ', nt
          CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
@@ -1242,13 +1199,13 @@ contains
       ! Pending rank added per computed flavour: delayed r columns, submatrix the active sites not yet
       ! in S; none if every Delta_m of the flavour vanishes
       Do nf_eff = 1,N_FL_eff
-         r_add(nf_eff) = prop_r(nf_eff)
+         r_add(nf_eff) = state%prop_r(nf_eff)
          if (r_add(nf_eff) > 0) then
-            if (all(prop_Delta(1:r_add(nf_eff),nf_eff) == czero)) r_add(nf_eff) = 0
+            if (all(state%prop_Delta(1:r_add(nf_eff),nf_eff) == czero)) r_add(nf_eff) = 0
          endif
          if (lr_scheme == SCHEME_SUBMATRIX .and. r_add(nf_eff) > 0) then
             nf = Calc_Fl_map(nf_eff)
-            r_add(nf_eff) = count(slot(Op_V(n_op,nf)%P(1:prop_r(nf_eff)), nf_eff) == 0)
+            r_add(nf_eff) = count(state%slot(Op_V(n_op,nf)%P(1:state%prop_r(nf_eff)), nf_eff) == 0)
          endif
       Enddo
       ! Capacity: flush first if a flavour with pending rank p > 0 would exceed N_delay (delayed:
@@ -1257,14 +1214,14 @@ contains
       ! nd_here: this accept updates a non-diagonal flavour (computed in every mode, see below)
       nd_here = .false.
       Do nf_eff = 1,N_FL_eff
-         r = prop_r(nf_eff)
+         r = state%prop_r(nf_eff)
          if (r == 0) cycle
-         if (all(prop_Delta(1:r,nf_eff) == czero)) cycle      ! no update in this flavour
+         if (all(state%prop_Delta(1:r,nf_eff) == czero)) cycle      ! no update in this flavour
          if (.not. Op_V(n_op,Calc_Fl_map(nf_eff))%diag) nd_here = .true.
       Enddo
-      call Accept_capacity(nd_here, ncap)
-      if (any(n_cols > 0 .and. n_cols + r_add > ncap)) call Lowrank_flush(GR)
-      if (nd_here .and. lr_scheme == SCHEME_SUBMATRIX) blk_nondiag = .true.
+      call Accept_capacity(state, nd_here, ncap)
+      if (any(state%n_cols > 0 .and. state%n_cols + r_add > ncap)) call Lowrank_flush(state, GR)
+      if (nd_here .and. lr_scheme == SCHEME_SUBMATRIX) state%blk_nondiag = .true.
 
 
       select case (lr_scheme)
@@ -1273,7 +1230,7 @@ contains
             r = r_add(nf_eff)
             if (r == 0) cycle
             nf = Calc_Fl_map(nf_eff)
-            j  = n_cols(nf_eff)
+            j  = state%n_cols(nf_eff)
             if (j + r > N_cols_max) then
                Write(error_unit,'(A,I0)') ' Lowrank_accept: column overflow, N_cols_max = ', N_cols_max
                CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
@@ -1281,124 +1238,125 @@ contains
             if (r == 1) then
                ! Rank 1: project 1's validated Sherman-Morrison sequence, in place (p = P(1), z = Delta/d)
                p = Op_V(n_op,nf)%P(1)
-               z = prop_Delta(1,nf_eff)/prop_d(nf_eff)
+               z = state%prop_Delta(1,nf_eff)/state%prop_d(nf_eff)
                ! X(:,j+1) <- c = G0(:,p) - X(:,1:j) Y(p,1:j)^T
-               call la_zcopy(Ndim, GR(1,p,nf), 1, X(1,j+1,nf_eff), 1)
+               call la_zcopy(Ndim, GR(1,p,nf), 1, state%X(1,j+1,nf_eff), 1)
                ! Y(:,j+1) <- r = G0(p,:)^T - Y(:,1:j) X(p,1:j)^T   (rows: increment Ndim)
-               call la_zcopy(Ndim, GR(p,1,nf), Ndim, Y(1,j+1,nf_eff), 1)
+               call la_zcopy(Ndim, GR(p,1,nf), Ndim, state%Y(1,j+1,nf_eff), 1)
                if (j > 0) then
                   ! (X / Y appear as the matrix and as the output vector: disjoint columns 1:j and j+1)
-                  call la_zgemv('N', Ndim, j, cmone, X(1,1,nf_eff), Ndim, Y(p,1,nf_eff), Ndim, cone, X(1,j+1,nf_eff), 1)
-                  call la_zgemv('N', Ndim, j, cmone, Y(1,1,nf_eff), Ndim, X(p,1,nf_eff), Ndim, cone, Y(1,j+1,nf_eff), 1)
+                  call la_zgemv('N', Ndim, j, cmone, state%X(1,1,nf_eff), Ndim, state%Y(p,1,nf_eff), Ndim, cone, state%X(1,j+1,nf_eff), 1)
+                  call la_zgemv('N', Ndim, j, cmone, state%Y(1,1,nf_eff), Ndim, state%X(p,1,nf_eff), Ndim, cone, state%Y(1,j+1,nf_eff), 1)
                endif
                ! X(:,j+1) = (Delta/d) c,  Y(:,j+1) = e_p - r
-               call la_zscal(Ndim, z, X(1,j+1,nf_eff), 1)
-               Y(:,j+1,nf_eff) = - Y(:,j+1,nf_eff)
-               Y(p,j+1,nf_eff) = Y(p,j+1,nf_eff) + 1.d0
-               n_cols(nf_eff) = j + 1
+               call la_zscal(Ndim, z, state%X(1,j+1,nf_eff), 1)
+               state%Y(:,j+1,nf_eff) = - state%Y(:,j+1,nf_eff)
+               state%Y(p,j+1,nf_eff) = state%Y(p,j+1,nf_eff) + 1.d0
+               state%n_cols(nf_eff) = j + 1
                cycle
             endif
             ! Rank r >= 2. Cd = C = G0(:,P_a),  Y(:,j+m) = - G0(P_m,:)^T
             do m = 1, r
                p = Op_V(n_op,nf)%P(m)
-               call la_zcopy(Ndim, GR(1,p,nf), 1, Cd(1,m), 1)
-               Y(:,j+m,nf_eff) = - GR(p,:,nf)
+               call la_zcopy(Ndim, GR(1,p,nf), 1, state%Cd(1,m), 1)
+               state%Y(:,j+m,nf_eff) = - GR(p,:,nf)
             enddo
             if (j > 0) then
                ! rows P_a of the old columns
                do m = 1, r
                   p = Op_V(n_op,nf)%P(m)
-                  Xg(m,1:j) = X(p,1:j,nf_eff)
-                  Yg(m,1:j) = Y(p,1:j,nf_eff)
+                  state%Xg(m,1:j) = state%X(p,1:j,nf_eff)
+                  state%Yg(m,1:j) = state%Y(p,1:j,nf_eff)
                enddo
                ! C = G0(:,P_a) - X(:,1:j) Y(P_a,1:j)^T,  Y(:,j+1:j+r) = - Rw^T = - G0(P_a,:)^T + Y(:,1:j) X(P_a,1:j)^T
                ! (the second call passes Y as A, columns 1:j, and as C, columns j+1:j+r: disjoint storage, fine
                ! for the external BLAS, which has no explicit interface)
-               call la_zgemm('N', 'T', Ndim, r, j, cmone, X(1,1,nf_eff), Ndim, Yg, N_P_LIM, cone, Cd, Ndim)
-               call la_zgemm('N', 'T', Ndim, r, j, cone,  Y(1,1,nf_eff), Ndim, Xg, N_P_LIM, cone, Y(1,j+1,nf_eff), Ndim)
+               call la_zgemm('N', 'T', Ndim, r, j, cmone, state%X(1,1,nf_eff), Ndim, state%Yg, N_P_LIM, cone, state%Cd, Ndim)
+               call la_zgemm('N', 'T', Ndim, r, j, cone,  state%Y(1,1,nf_eff), Ndim, state%Xg, N_P_LIM, cone, state%Y(1,j+1,nf_eff), Ndim)
             endif
             ! Y(:,j+m) = e_{P_m} - Rw(m,:)^T
             do m = 1, r
                p = Op_V(n_op,nf)%P(m)
-               Y(p,j+m,nf_eff) = Y(p,j+m,nf_eff) + 1.d0
+               state%Y(p,j+m,nf_eff) = state%Y(p,j+m,nf_eff) + 1.d0
             enddo
             ! Upgrade2's grouping (G11, as G10 on the GPU line): G' = G - (C X) (V Tri)^T with X, Tri from
             ! Accept_xtri, not the Woodbury form (C Delta Mat^{-1}) V^T, which loses ~30x precision for the
             ! non-diagonal rank-r vertices of Spin_Peierls. Y(:,j+1:j+r) holds V.
-            call Accept_xtri(r, prop_Gpp(1:r,1:r,nf_eff), prop_Delta(1:r,nf_eff), Xm(1:r,1:r), Tm(1:r,1:r))
+            call Accept_xtri(r, state%prop_Gpp(1:r,1:r,nf_eff), state%prop_Delta(1:r,nf_eff), Xm(1:r,1:r), Tm(1:r,1:r))
             ! X(:,j+1:j+r) = C X
-            call la_zgemm('N', 'N', Ndim, r, r, cone, Cd, Ndim, Xm, N_P_LIM, czero, X(1,j+1,nf_eff), Ndim)
+            call la_zgemm('N', 'N', Ndim, r, r, cone, state%Cd, Ndim, Xm, N_P_LIM, czero, state%X(1,j+1,nf_eff), Ndim)
             ! Y(:,j+1:j+r) = V Tri  (Cd, no longer needed, holds V)
-            Cd(:,1:r) = Y(:,j+1:j+r,nf_eff)
-            call la_zgemm('N', 'N', Ndim, r, r, cone, Cd, Ndim, Tm, N_P_LIM, czero, Y(1,j+1,nf_eff), Ndim)
-            n_cols(nf_eff) = j + r
+            state%Cd(:,1:r) = state%Y(:,j+1:j+r,nf_eff)
+            call la_zgemm('N', 'N', Ndim, r, r, cone, state%Cd, Ndim, Tm, N_P_LIM, czero, state%Y(1,j+1,nf_eff), Ndim)
+            state%n_cols(nf_eff) = j + r
          Enddo
       case (SCHEME_SUBMATRIX)
          ! A non-diagonal rank r >= 2 update loses up to ~25x in Precision Green in the M representation
          ! (G11): flush, then apply it to G directly in Upgrade2's grouping, as the standard update does
          direct = .false.
          Do nf_eff = 1,N_FL_eff
-            r = prop_r(nf_eff)
+            r = state%prop_r(nf_eff)
             if (r < 2) cycle
-            if (all(prop_Delta(1:r,nf_eff) == czero)) cycle
+            if (all(state%prop_Delta(1:r,nf_eff) == czero)) cycle
             if (.not. Op_V(n_op,Calc_Fl_map(nf_eff))%diag) direct(nf_eff) = .true.
          Enddo
-         if (any(direct) .and. any(n_cols > 0)) call Lowrank_flush(GR)
+         if (any(direct) .and. any(state%n_cols > 0)) call Lowrank_flush(state, GR)
          Do nf_eff = 1,N_FL_eff
-            r = prop_r(nf_eff)
+            r = state%prop_r(nf_eff)
             if (r == 0) cycle
-            if (all(prop_Delta(1:r,nf_eff) == czero)) cycle      ! no padding, no change
+            if (all(state%prop_Delta(1:r,nf_eff) == czero)) cycle      ! no padding, no change
             nf = Calc_Fl_map(nf_eff)
             if (direct(nf_eff)) then
-               call Accept_direct(GR(:,:,nf), n_op, nf, r, prop_Delta(1:r,nf_eff))
+               call Accept_direct(GR(:,:,nf), n_op, nf, r, state%prop_Delta(1:r,nf_eff))
                cycle
             endif
-            j  = n_cols(nf_eff)                                   ! k (0 after a capacity flush)
+            j  = state%n_cols(nf_eff)                                   ! k (0 after a capacity flush)
             ! Pad S with the active sites not yet pending: zero rows / columns of M (exact)
             kp = j
             do m = 1, r
                p = Op_V(n_op,nf)%P(m)
-               if (slot(p,nf_eff) == 0) then
-                  call Submatrix_pad(nf_eff, p, kp)
+               if (state%slot(p,nf_eff) == 0) then
+                  call Submatrix_pad(state, nf_eff, p, kp)
                endif
             enddo
             ! a = J - [W; 0] (k' x r),  b^T = J^T + [G0(P_a,S) M, 0] (r x k')
-            Aw(1:kp,1:r) = czero
-            Bt(1:r,1:kp) = czero
+            state%Aw(1:kp,1:r) = czero
+            state%Bt(1:r,1:kp) = czero
             if (j > 0) then
-               Aw(1:j,1:r) = - prop_W(1:j,1:r,nf_eff)
-               call la_zgemm('N', 'N', r, j, j, cone, prop_GPS(1,1,nf_eff), N_P_LIM, Msub(1,1,nf_eff), N_cols_max, &
-                    &     czero, Bt, N_P_LIM)
+               state%Aw(1:j,1:r) = - state%prop_W(1:j,1:r,nf_eff)
+               call la_zgemm('N', 'N', r, j, j, cone, state%prop_GPS(1,1,nf_eff), N_P_LIM, state%Msub(1,1,nf_eff), N_cols_max, &
+                    &     czero, state%Bt, N_P_LIM)
             endif
             do m = 1, r
-               p = slot(Op_V(n_op,nf)%P(m), nf_eff)
-               Aw(p,m) = Aw(p,m) + cone
-               Bt(m,p) = Bt(m,p) + cone
+               p = state%slot(Op_V(n_op,nf)%P(m), nf_eff)
+               state%Aw(p,m) = state%Aw(p,m) + cone
+               state%Bt(m,p) = state%Bt(m,p) + cone
             enddo
             if (r == 1) then
                ! M <- M~ + (a K) b^T with K = Delta/d
-               K(1,1) = prop_Delta(1,nf_eff)/prop_d(nf_eff)
-               call la_zgemm('N', 'N', kp, r, r, cone, Aw, N_cols_max, K, N_P_LIM, czero, Ak, N_cols_max)
-               call la_zgemm('N', 'N', kp, kp, r, cone, Ak, N_cols_max, Bt, N_P_LIM, cone, Msub(1,1,nf_eff), N_cols_max)
+               K(1,1) = state%prop_Delta(1,nf_eff)/state%prop_d(nf_eff)
+               call la_zgemm('N', 'N', kp, r, r, cone, state%Aw, N_cols_max, K, N_P_LIM, czero, state%Ak, N_cols_max)
+               call la_zgemm('N', 'N', kp, kp, r, cone, state%Ak, N_cols_max, state%Bt, N_P_LIM, cone, state%Msub(1,1,nf_eff), N_cols_max)
             else
                ! Upgrade2's grouping (G11): M <- M~ + (a X) (Tri^T b^T) instead of (a Delta Mat^{-1}) b^T
-               call Accept_xtri(r, prop_Gpp(1:r,1:r,nf_eff), prop_Delta(1:r,nf_eff), Xm(1:r,1:r), Tm(1:r,1:r))
-               call la_zgemm('N', 'N', kp, r, r, cone, Aw, N_cols_max, Xm, N_P_LIM, czero, Ak, N_cols_max)
-               call la_zgemm('T', 'N', r, kp, r, cone, Tm, N_P_LIM, Bt, N_P_LIM, czero, Tb, N_P_LIM)
-               call la_zgemm('N', 'N', kp, kp, r, cone, Ak, N_cols_max, Tb, N_P_LIM, cone, Msub(1,1,nf_eff), N_cols_max)
+               call Accept_xtri(r, state%prop_Gpp(1:r,1:r,nf_eff), state%prop_Delta(1:r,nf_eff), Xm(1:r,1:r), Tm(1:r,1:r))
+               call la_zgemm('N', 'N', kp, r, r, cone, state%Aw, N_cols_max, Xm, N_P_LIM, czero, state%Ak, N_cols_max)
+               call la_zgemm('T', 'N', r, kp, r, cone, Tm, N_P_LIM, state%Bt, N_P_LIM, czero, state%Tb, N_P_LIM)
+               call la_zgemm('N', 'N', kp, kp, r, cone, state%Ak, N_cols_max, state%Tb, N_P_LIM, cone, state%Msub(1,1,nf_eff), N_cols_max)
             endif
-            n_cols(nf_eff) = kp
+            state%n_cols(nf_eff) = kp
          Enddo
       end select
-      prop_valid = .false.
+      state%prop_valid = .false.
 
       ! Flip the field
       nsigma%f(n_op,nt) = Hs_new
 
       n_pend = n_pend + 1
-      last_accept_cols = maxval(n_cols)
+      state%n_pend = state%n_pend + 1
+      state%last_accept_cols = maxval(state%n_cols)
       ! Flush when a flavour's pending rank reaches N_delay (delayed: or the capacity)
-      if (maxval(n_cols) >= ncap) call Lowrank_flush(GR)
+      if (maxval(state%n_cols) >= ncap) call Lowrank_flush(state, GR)
 
    end subroutine Lowrank_accept
 
@@ -1408,38 +1366,51 @@ contains
 !> submatrix N_delay, or min(N_delay, K_ND) if this accept (nd_here) or the current block (blk_nondiag)
 !> has non-diagonal content (accuracy guard).
 !--------------------------------------------------------------------
-   subroutine Accept_capacity(nd_here, ncap)
+   subroutine Accept_capacity(state, nd_here, ncap)
       Implicit none
+      Type(lowrank_state_t), intent(inout) :: state
       Logical, Intent(In)  :: nd_here
       Integer, Intent(Out) :: ncap
       if (lr_scheme == SCHEME_SUBMATRIX) then
          ncap = lr_N_delay
-         if (nd_here .or. blk_nondiag) ncap = min(lr_N_delay, K_ND)
+         if (nd_here .or. state%blk_nondiag) ncap = min(lr_N_delay, K_ND)
       else
          ncap = min(lr_N_delay, N_cols_max)
       endif
    end subroutine Accept_capacity
+
+   subroutine Require_single_owner(lanes, nw)
+      Use field_state_mod, only: field_view_t
+      Type(field_view_t), intent(in) :: lanes(:)
+      Integer, intent(in) :: nw
+      if (nw /= 1 .or. size(lanes) /= 1) then
+         write(error_unit,*) 'Low-rank update requires one walker'
+         call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+      endif
+      if (.not.associated(lanes(1)%updates)) call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+   end subroutine Require_single_owner
 
 !--------------------------------------------------------------------
 !> @brief
 !> Variants delayed, submatrix and auto of the slot local_update, operation wrap: the wrap of vertex n_op (host
 !> Op_Wrapup / Op_Wrapdo, Upgrade_wrap_host) and Lowrank_wrap_hook for the pending state. A vertex that is not
 !> eligible or must see the explicit G (explicit_g) is flushed first and gets no hook. A walker group of one: the
-!> pending state (X, Y / S, M) and the proposal cache exist once per process, so the four operations of these variants
-!> stop a call with nw /= 1 (KNOWN_ISSUES RA1); the sweep keeps its loop over the walkers for them.
+!> sweep still visits one owner at a time for these variants (KNOWN_ISSUES RA1).
 !--------------------------------------------------------------------
-   subroutine Lowrank_wrap_slot(G, n, nfl, nw, n_op, nt, field, wkind, dir, explicit_g)
+   subroutine Lowrank_wrap_slot(lanes, G, n, nfl, nw, n_op, nt, field, wkind, dir, explicit_g)
+      Use field_state_mod, only: field_view_t
       Implicit none
+      Type(field_view_t), intent(in) :: lanes(:)
       Integer, Intent(In) :: n, nfl, nw, n_op, nt, wkind, dir
       Complex (Kind=Kind(0.d0)), Intent(InOut) :: G(n, n, nfl, nw)
       Complex (Kind=Kind(0.d0)), Intent(In) :: field(nw)
       Logical, Intent(In) :: explicit_g
       Logical :: lr
-      if (nw /= 1) call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)   ! one pending state and one proposal cache per process: #320
+      call Require_single_owner(lanes, nw)
       lr = (.not. explicit_g) .and. Lowrank_eligible(n_op)
-      if (.not. lr) call Lowrank_flush(G(:,:,:,1))
-      call Upgrade_wrap_host(G, n, nfl, nw, n_op, nt, field, wkind, dir, explicit_g)
-      if (lr) call Lowrank_wrap_hook(n_op, nt, field(1), wkind, dir, G(:,:,:,1))
+      if (.not. lr) call Lowrank_flush(lanes(1)%updates%pending, G(:,:,:,1))
+      call Upgrade_wrap_host(lanes, G, n, nfl, nw, n_op, nt, field, wkind, dir, explicit_g)
+      if (lr) call Lowrank_wrap_hook(lanes(1)%updates%pending, n_op, nt, field(1), wkind, dir, G(:,:,:,1))
    end subroutine Lowrank_wrap_slot
 
 !--------------------------------------------------------------------
@@ -1458,13 +1429,13 @@ contains
       Complex (Kind=Kind(0.d0)), Intent(Out) :: ratio(nw)
       Logical, Intent(In) :: explicit_g
      If (.not. Fields_views_valid(lanes, nw)) Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
-      if (nw /= 1) call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)   ! one pending state and one proposal cache per process: #320
+      call Require_single_owner(lanes, nw)
       if (explicit_g .or. .not. Lowrank_eligible(n_op)) then
          call Upgrade_ratio_host(lanes, G, n, nfl, nw, n_op, nt, hs_new, prev, ratio, explicit_g)
          return
       endif
       n_upgrade_lowrank = n_upgrade_lowrank + 1   ! proposals, for the timed automatic N_delay
-      call Lowrank_propose(lanes(1)%sigma, G(:,:,:,1), n_op, nt, hs_new(1), ratio(1))
+      call Lowrank_propose(lanes(1)%updates%pending, lanes(1)%sigma, G(:,:,:,1), n_op, nt, hs_new(1), ratio(1))
       ratio(1) = ratio(1) * prev(1)               ! prev = 1 here (single flips of WRAPGR): exact
    end subroutine Lowrank_ratio_slot
 
@@ -1483,12 +1454,13 @@ contains
       Complex (Kind=Kind(0.d0)), Intent(In) :: hs_new(nw)
       Logical, Intent(In) :: acc(nw), explicit_g
      If (.not. Fields_views_valid(lanes, nw)) Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
-      if (nw /= 1) call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)   ! one pending state and one proposal cache per process: #320
+      call Require_single_owner(lanes, nw)
       if (explicit_g .or. .not. Lowrank_eligible(n_op)) then
          call Upgrade_accept_host(lanes, G, n, nfl, nw, n_op, nt, hs_new, acc, explicit_g)
          return
       endif
-      if (acc(1)) call Lowrank_accept(lanes(1)%sigma, G(:,:,:,1), n_op, nt, hs_new(1))
+      if (acc(1)) call Lowrank_accept(lanes(1)%updates%pending, lanes(1)%sigma, G(:,:,:,1), n_op, nt, hs_new(1))
+      lanes(1)%updates%pending%prop_valid = .false.
    end subroutine Lowrank_accept_slot
 
 !--------------------------------------------------------------------
@@ -1503,20 +1475,21 @@ contains
      Type(field_view_t), intent(in) :: lanes(:)
       Integer, Intent(In) :: n, nfl, nw, point
       Complex (Kind=Kind(0.d0)), Intent(InOut) :: G(n, n, nfl, nw)
-      if (nw /= 1) call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)   ! one pending state and one proposal cache per process: #320
+      call Require_single_owner(lanes, nw)
       select case (point)
       case (LOCAL_SLICE_BEGIN)
          call Lowrank_tune_slice_begin()
       case (LOCAL_SLICE_END, LOCAL_SWEEP_END)
-         call Lowrank_flush(G(:,:,:,1))
+         call Lowrank_flush(lanes(1)%updates%pending, G(:,:,:,1))
+         call Lowrank_assert_flushed("slice end", lanes(1)%updates%pending)
          call Lowrank_tune_slice_end(point == LOCAL_SWEEP_END)
       case (LOCAL_SLICE_ENTER)
-         continue
-      case (LOCAL_G_SAVE, LOCAL_G_RESTORE)
-         call Lowrank_flush(G(:,:,:,1))
-         call Local_gstore_host(G, n, nfl, nw, point)
+         call Lowrank_assert_flushed("slice entry", lanes(1)%updates%pending)
+      case (LOCAL_G_SAVE, LOCAL_G_RESTORE, LOCAL_G_COMMIT)
+         call Lowrank_flush(lanes(1)%updates%pending, G(:,:,:,1))
+         call Local_gstore_host(lanes, G, n, nfl, nw, point)
       case default
-         call Lowrank_flush(G(:,:,:,1))
+         call Lowrank_flush(lanes(1)%updates%pending, G(:,:,:,1))
       end select
    end subroutine Lowrank_flush_slot
 
@@ -1575,11 +1548,12 @@ contains
 !>  G0 after ALF's wrap. Modified only by the capacity flush of the submatrix scheme.
 !> \endverbatim
 !--------------------------------------------------------------------
-   subroutine Lowrank_wrap_hook(n_op, nt, HS_field, wkind, dir, GR)
+   subroutine Lowrank_wrap_hook(state, n_op, nt, HS_field, wkind, dir, GR)
 
       Use Hamiltonian_main, only: Op_V, Ndim, N_FL, N_FL_eff, Calc_Fl_map
       Use Fields_mod, only: Fields
       Implicit none
+      Type(lowrank_state_t), intent(inout) :: state
 
       Integer,                   Intent(In)    :: n_op, nt, wkind, dir
       Complex (Kind=Kind(0.d0)), Intent(In)    :: HS_field
@@ -1592,8 +1566,8 @@ contains
       Integer                   :: sl(N_P_LIM)
       Logical                   :: need_scale
 
-      prop_valid = .false.
-      if (n_pend == 0) return
+      state%prop_valid = .false.
+      if (state%n_pend == 0) return
       if (wkind /= 1 .and. wkind /= 2) then
          Write(error_unit,'(A,I0)') ' Lowrank_wrap_hook: wkind must be 1 or 2, wkind = ', wkind
          CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
@@ -1606,7 +1580,7 @@ contains
       ! (type 1, or a non-diagonal operator); submatrix: and the vertex touches a pending site.
       need_scale = .false.
       Do nf_eff = 1,N_FL_eff
-         if (n_cols(nf_eff) == 0) cycle
+         if (state%n_cols(nf_eff) == 0) cycle
          nf = Calc_Fl_map(nf_eff)
          select case (lr_scheme)
          case (SCHEME_DELAYED)
@@ -1614,7 +1588,7 @@ contains
          case (SCHEME_SUBMATRIX)
             if (wkind == 2 .and. Op_V(n_op,nf)%diag) cycle
             do i = 1,Op_V(n_op,nf)%N
-               if (slot(Op_V(n_op,nf)%P(i),nf_eff) /= 0) need_scale = .true.
+               if (state%slot(Op_V(n_op,nf)%P(i),nf_eff) /= 0) need_scale = .true.
             enddo
          end select
       Enddo
@@ -1628,7 +1602,7 @@ contains
       select case (lr_scheme)
       case (SCHEME_DELAYED)
          Do nf_eff = 1,N_FL_eff
-            j = n_cols(nf_eff)
+            j = state%n_cols(nf_eff)
             if (j == 0) cycle
             nf = Calc_Fl_map(nf_eff)
             N  = Op_V(n_op,nf)%N
@@ -1638,24 +1612,24 @@ contains
                do i = 1,N
                   q = Op_V(n_op,nf)%P(i)
                   t = exp( real(dir, kind(0.d0)) * g_loc * phi * Op_V(n_op,nf)%E(i) )
-                  X(q,1:j,nf_eff) = X(q,1:j,nf_eff) * t
-                  Y(q,1:j,nf_eff) = Y(q,1:j,nf_eff) / t
+                  state%X(q,1:j,nf_eff) = state%X(q,1:j,nf_eff) * t
+                  state%Y(q,1:j,nf_eff) = state%Y(q,1:j,nf_eff) / t
                enddo
             else
                call Wrap_phi_g(nsigma_single, n_op, nf, nt, phi, g_loc)
                call Wrap_LR(n_op, nf, phi, g_loc, wkind, dir, L, Rt)
                ! X(P,1:j) <- L X(P,1:j),  Y(P,1:j) <- R^T Y(P,1:j)
                do i = 1,N
-                  Xg(i,1:j) = X(Op_V(n_op,nf)%P(i),1:j,nf_eff)
-                  Yg(i,1:j) = Y(Op_V(n_op,nf)%P(i),1:j,nf_eff)
+                  state%Xg(i,1:j) = state%X(Op_V(n_op,nf)%P(i),1:j,nf_eff)
+                  state%Yg(i,1:j) = state%Y(Op_V(n_op,nf)%P(i),1:j,nf_eff)
                enddo
-               call la_zgemm('N', 'N', N, j, N, cone, L, N_P_LIM, Xg, N_P_LIM, czero, Tg, N_P_LIM)
+               call la_zgemm('N', 'N', N, j, N, cone, L, N_P_LIM, state%Xg, N_P_LIM, czero, state%Tg, N_P_LIM)
                do i = 1,N
-                  X(Op_V(n_op,nf)%P(i),1:j,nf_eff) = Tg(i,1:j)
+                  state%X(Op_V(n_op,nf)%P(i),1:j,nf_eff) = state%Tg(i,1:j)
                enddo
-               call la_zgemm('N', 'N', N, j, N, cone, Rt, N_P_LIM, Yg, N_P_LIM, czero, Tg, N_P_LIM)
+               call la_zgemm('N', 'N', N, j, N, cone, Rt, N_P_LIM, state%Yg, N_P_LIM, czero, state%Tg, N_P_LIM)
                do i = 1,N
-                  Y(Op_V(n_op,nf)%P(i),1:j,nf_eff) = Tg(i,1:j)
+                  state%Y(Op_V(n_op,nf)%P(i),1:j,nf_eff) = state%Tg(i,1:j)
                enddo
             endif
          Enddo
@@ -1664,57 +1638,57 @@ contains
          ! M <- L_S M R_S; only if the vertex touches a pending site in some flavour (need_scale)
          Do nf_eff = 1,N_FL_eff
             if (.not. need_scale) exit
-            j = n_cols(nf_eff)
+            j = state%n_cols(nf_eff)
             if (j == 0) cycle
             nf = Calc_Fl_map(nf_eff)
             N  = Op_V(n_op,nf)%N
-            nov = count(slot(Op_V(n_op,nf)%P(1:N), nf_eff) /= 0)
+            nov = count(state%slot(Op_V(n_op,nf)%P(1:N), nf_eff) /= 0)
             if (nov == 0) cycle                                   ! P and S disjoint: nothing to do
             if (Op_V(n_op,nf)%diag) then
                if (wkind == 2) cycle
                call Wrap_phi_g(nsigma_single, n_op, nf, nt, phi, g_loc)
                do i = 1,N
                   q = Op_V(n_op,nf)%P(i)
-                  m = slot(q,nf_eff)
+                  m = state%slot(q,nf_eff)
                   if (m == 0) cycle
                   t = exp( real(dir, kind(0.d0)) * g_loc * phi * Op_V(n_op,nf)%E(i) )
-                  Msub(m,1:j,nf_eff) = Msub(m,1:j,nf_eff) * t
-                  Msub(1:j,m,nf_eff) = Msub(1:j,m,nf_eff) / t
+                  state%Msub(m,1:j,nf_eff) = state%Msub(m,1:j,nf_eff) * t
+                  state%Msub(1:j,m,nf_eff) = state%Msub(1:j,m,nf_eff) / t
                enddo
             else
                ! A non-diagonal transform mixes pending rows/columns: the block counts as non-diagonal for the
                ! accuracy guard K_ND, as after a non-diagonal accept (Task 5 review, minor 1)
-               blk_nondiag = .true.
+               state%blk_nondiag = .true.
                ! Partial overlap with a non-diagonal wrap: pad P \ S first (zeros only, no G0 read)
                if (nov < N) then
                   do i = 1,N
                      q = Op_V(n_op,nf)%P(i)
-                     if (slot(q,nf_eff) == 0) then
-                        call Submatrix_pad(nf_eff, q, j)
+                     if (state%slot(q,nf_eff) == 0) then
+                        call Submatrix_pad(state, nf_eff, q, j)
                      endif
                   enddo
-                  n_cols(nf_eff) = j
+                  state%n_cols(nf_eff) = j
                endif
                do i = 1,N
-                  sl(i) = slot(Op_V(n_op,nf)%P(i),nf_eff)
+                  sl(i) = state%slot(Op_V(n_op,nf)%P(i),nf_eff)
                enddo
                call Wrap_phi_g(nsigma_single, n_op, nf, nt, phi, g_loc)
                call Wrap_LR(n_op, nf, phi, g_loc, wkind, dir, L, Rt)
                ! M(P,1:k) <- L M(P,1:k)
                do i = 1,N
-                  Xg(i,1:j) = Msub(sl(i),1:j,nf_eff)
+                  state%Xg(i,1:j) = state%Msub(sl(i),1:j,nf_eff)
                enddo
-               call la_zgemm('N', 'N', N, j, N, cone, L, N_P_LIM, Xg, N_P_LIM, czero, Tg, N_P_LIM)
+               call la_zgemm('N', 'N', N, j, N, cone, L, N_P_LIM, state%Xg, N_P_LIM, czero, state%Tg, N_P_LIM)
                do i = 1,N
-                  Msub(sl(i),1:j,nf_eff) = Tg(i,1:j)
+                  state%Msub(sl(i),1:j,nf_eff) = state%Tg(i,1:j)
                enddo
                ! M(1:k,P) <- M(1:k,P) R = M(1:k,P) (R^T)^T
                do i = 1,N
-                  Mc(1:j,i) = Msub(1:j,sl(i),nf_eff)
+                  state%Mc(1:j,i) = state%Msub(1:j,sl(i),nf_eff)
                enddo
-               call la_zgemm('N', 'T', j, N, N, cone, Mc, N_cols_max, Rt, N_P_LIM, czero, Tc, N_cols_max)
+               call la_zgemm('N', 'T', j, N, N, cone, state%Mc, N_cols_max, Rt, N_P_LIM, czero, state%Tc, N_cols_max)
                do i = 1,N
-                  Msub(1:j,sl(i),nf_eff) = Tc(1:j,i)
+                  state%Msub(1:j,sl(i),nf_eff) = state%Tc(1:j,i)
                enddo
             endif
          Enddo
@@ -1724,10 +1698,10 @@ contains
 
       ! Submatrix capacity: flush after the padding and transform if a pending rank reached N_delay
       if (lr_scheme == SCHEME_SUBMATRIX) then
-         if (blk_nondiag) then
-            if (maxval(n_cols) >= min(lr_N_delay, K_ND)) call Lowrank_flush(GR)
+         if (state%blk_nondiag) then
+            if (maxval(state%n_cols) >= min(lr_N_delay, K_ND)) call Lowrank_flush(state, GR)
          else
-            if (maxval(n_cols) >= lr_N_delay) call Lowrank_flush(GR)
+            if (maxval(state%n_cols) >= lr_N_delay) call Lowrank_flush(state, GR)
          endif
       endif
 
@@ -1829,36 +1803,39 @@ contains
 !> @param [inout] GR(Ndim,Ndim,N_FL)
 !> Complex
 !--------------------------------------------------------------------
-   subroutine Lowrank_flush(GR)
+   subroutine Lowrank_flush(state, GR)
 
       Use Hamiltonian_main, only: Ndim, N_FL, N_FL_eff, Calc_Fl_map
       Implicit none
+      Type(lowrank_state_t), intent(inout) :: state
 
       Complex (Kind=Kind(0.d0)), Intent(InOut) :: GR(Ndim,Ndim,N_FL)
 
       Integer :: nf, nf_eff, j
 
-      if (n_pend == 0) return
+      state%prop_valid = .false.
+      if (state%n_pend == 0) return
       n_lr_flush = n_lr_flush + 1
       Do nf_eff = 1,N_FL_eff
-         j = n_cols(nf_eff)
+         j = state%n_cols(nf_eff)
          if (j == 0) cycle
          nf = Calc_Fl_map(nf_eff)
          select case (lr_scheme)
          case (SCHEME_DELAYED)
-            call la_zgemm('N', 'T', Ndim, Ndim, j, cmone, X(1,1,nf_eff), Ndim, Y(1,1,nf_eff), Ndim, &
+            call la_zgemm('N', 'T', Ndim, Ndim, j, cmone, state%X(1,1,nf_eff), Ndim, state%Y(1,1,nf_eff), Ndim, &
                  &     cone, GR(1,1,nf), Ndim)
          case (SCHEME_SUBMATRIX)
             ! Cw, Mw from G0 = GR before GR is overwritten
-            call Submatrix_factors(GR, nf, nf_eff)
-            call la_zgemm('N', 'N', Ndim, Ndim, j, cmone, Cw, Ndim, Mw, N_cols_max, cone, GR(1,1,nf), Ndim)
-            slot(S(1:j,nf_eff),nf_eff) = 0
+            call Submatrix_factors(state, GR, nf, nf_eff)
+            call la_zgemm('N', 'N', Ndim, Ndim, j, cmone, state%Cw, Ndim, state%Mw, N_cols_max, cone, GR(1,1,nf), Ndim)
+            state%slot(state%S(1:j,nf_eff),nf_eff) = 0
          end select
       Enddo
-      n_cols = 0
-      blk_nondiag = .false.
-      n_pend     = 0
-      prop_valid = .false.
+      state%n_cols = 0
+      state%blk_nondiag = .false.
+      n_pend = n_pend - state%n_pend
+      state%n_pend     = 0
+      state%prop_valid = .false.
 
    end subroutine Lowrank_flush
 
@@ -1880,10 +1857,11 @@ contains
 !> @param [out] Gcur(Ndim,Ndim)
 !> Complex
 !--------------------------------------------------------------------
-   subroutine Lowrank_current_G(GR, nf, Gcur)
+   subroutine Lowrank_current_G(state, GR, nf, Gcur)
 
       Use Hamiltonian_main, only: Ndim, N_FL, N_FL_eff, Calc_Fl_map
       Implicit none
+      Type(lowrank_state_t), intent(inout) :: state
 
       Complex (Kind=Kind(0.d0)), Intent(In)  :: GR(Ndim,Ndim,N_FL)
       Integer,                   Intent(In)  :: nf
@@ -1892,21 +1870,21 @@ contains
       Integer :: nf_eff, nf_e, j
 
       Gcur = GR(:,:,nf)
-      if (n_pend == 0) return
+      if (state%n_pend == 0) return
       nf_e = 0
       Do nf_eff = 1,N_FL_eff
          if (Calc_Fl_map(nf_eff) == nf) nf_e = nf_eff
       Enddo
       if (nf_e == 0) return
-      j = n_cols(nf_e)
+      j = state%n_cols(nf_e)
       if (j == 0) return
       select case (lr_scheme)
       case (SCHEME_DELAYED)
-         call la_zgemm('N', 'T', Ndim, Ndim, j, cmone, X(1,1,nf_e), Ndim, Y(1,1,nf_e), Ndim, &
+         call la_zgemm('N', 'T', Ndim, Ndim, j, cmone, state%X(1,1,nf_e), Ndim, state%Y(1,1,nf_e), Ndim, &
               &     cone, Gcur, Ndim)
       case (SCHEME_SUBMATRIX)
-         call Submatrix_factors(GR, nf, nf_e)
-         call la_zgemm('N', 'N', Ndim, Ndim, j, cmone, Cw, Ndim, Mw, N_cols_max, cone, Gcur, Ndim)
+         call Submatrix_factors(state, GR, nf, nf_e)
+         call la_zgemm('N', 'N', Ndim, Ndim, j, cmone, state%Cw, Ndim, state%Mw, N_cols_max, cone, Gcur, Ndim)
       end select
 
    end subroutine Lowrank_current_G
@@ -1926,28 +1904,29 @@ contains
 !> flavour nf (computed index nf_eff, k = n_cols(nf_eff) >= 1), so that G = G0 - Cw Mw.
 !> GR is only read.
 !--------------------------------------------------------------------
-   subroutine Submatrix_factors(GR, nf, nf_eff)
+   subroutine Submatrix_factors(state, GR, nf, nf_eff)
 
       Use Hamiltonian_main, only: Ndim, N_FL
       Implicit none
+      Type(lowrank_state_t), intent(inout) :: state
 
       Complex (Kind=Kind(0.d0)), Intent(In) :: GR(Ndim,Ndim,N_FL)
       Integer,                   Intent(In) :: nf, nf_eff
 
       Integer :: k, m, i
 
-      k = n_cols(nf_eff)
+      k = state%n_cols(nf_eff)
       do m = 1, k
-         call la_zcopy(Ndim, GR(1,S(m,nf_eff),nf), 1, Cw(1,m), 1)
+         call la_zcopy(Ndim, GR(1,state%S(m,nf_eff),nf), 1, state%Cw(1,m), 1)
       enddo
       do i = 1, Ndim
-         Rw(1:k,i) = - GR(S(1:k,nf_eff),i,nf)
+         state%Rw(1:k,i) = - GR(state%S(1:k,nf_eff),i,nf)
       enddo
       do m = 1, k
-         Rw(m,S(m,nf_eff)) = Rw(m,S(m,nf_eff)) + cone
+         state%Rw(m,state%S(m,nf_eff)) = state%Rw(m,state%S(m,nf_eff)) + cone
       enddo
-      call la_zgemm('N', 'N', k, Ndim, k, cone, Msub(1,1,nf_eff), N_cols_max, Rw, N_cols_max, &
-           &     czero, Mw, N_cols_max)
+      call la_zgemm('N', 'N', k, Ndim, k, cone, state%Msub(1,1,nf_eff), N_cols_max, state%Rw, N_cols_max, &
+           &     czero, state%Mw, N_cols_max)
 
    end subroutine Submatrix_factors
 
@@ -1958,9 +1937,10 @@ contains
 !> current number of pending sites on entry and k + 1 on return; n_cols is left to the caller.
 !> Terminates on overflow (impossible with the capacity rule, see the module header).
 !--------------------------------------------------------------------
-   subroutine Submatrix_pad(nf_eff, q, k)
+   subroutine Submatrix_pad(state, nf_eff, q, k)
 
       Implicit none
+      Type(lowrank_state_t), intent(inout) :: state
 
       Integer, Intent(In)    :: nf_eff, q
       Integer, Intent(InOut) :: k
@@ -1970,10 +1950,10 @@ contains
          CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
       endif
       k = k + 1
-      S(k,nf_eff)      = q
-      slot(q,nf_eff)   = k
-      Msub(k,1:k,nf_eff) = czero
-      Msub(1:k,k,nf_eff) = czero
+      state%S(k,nf_eff)      = q
+      state%slot(q,nf_eff)   = k
+      state%Msub(k,1:k,nf_eff) = czero
+      state%Msub(1:k,k,nf_eff) = czero
 
    end subroutine Submatrix_pad
 

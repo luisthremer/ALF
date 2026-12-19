@@ -2232,6 +2232,7 @@ Contains
        write(error_unit,*) 'gpu_walker_store: pending low-rank update at the walker switch'
        call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
     endif
+    if (walker%updates%gsave_on .or. walker%updates%valid) call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
     call walker%device%require_idle()
     call walker%device%g%complete(walker%logical_id,gpu_lr_pending())
     call walker_xfer(iw, nw, .true.)

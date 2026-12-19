@@ -18,7 +18,7 @@ Program check_345
   Use Hop_mod, only: Hop_declare_settings, Hop_mod_init
   Use Lowrank_update_mod, only: Lowrank_declare_settings
   Use accelerate_mod, only: Propagate_slice_pick, Local_update_pick
-  Use Wrapgr_mod, only: Wrapgr_alloc, Wrapgr_dealloc, WRAPGRUP, WRAPGRDO
+  Use Wrapgr_mod, only: WRAPGRUP, WRAPGRDO
   Use householder_qr_mod, only: Householder_qr_declare_settings
   Use stabilisation_mod, only: Stab_pick, Stab_begin, Stabilise
   Use UDV_State_mod, only: UDV_State, UDV_LAYOUT
@@ -51,7 +51,6 @@ Program check_345
   Call run_case([1,2],mode=='overlap')
   Close(solo(1))
   Close(solo(2))
-  Call Wrapgr_dealloc()
   Call Clear_Ham_state()
   If (mode/='overlap' .and. mode/='completed') Call fail('NOT STOPPED')
   Write(*,'(3A,4I6,4ES12.3)') '345 passed ',trim(mode)//' ',UDV_LAYOUT,counts,worst
@@ -239,7 +238,6 @@ Contains
     Call Setup_flavor_map()
     Call Hop_mod_init()
     Allocate(ham_base :: ham)
-    Call Wrapgr_alloc()
   End subroutine
 
   Logical function both_live()
@@ -270,9 +268,9 @@ Contains
     Integer :: b
 
     If (d>0) then
-       Call WRAPGRUP([field_view_t(w(i)%sigma)],w(i)%GR,k-1,w(i)%Phase,.false.,1,0,0,.false.,0.d0,0.d0,0,0.d0,0.d0)
+       Call WRAPGRUP([field_view_t(w(i)%sigma,updates=w(i)%updates)],w(i)%GR,k-1,w(i)%Phase,.false.,1,0,0,.false.,0.d0,0.d0,0,0.d0,0.d0)
     Else
-       Call WRAPGRDO([field_view_t(w(i)%sigma)],w(i)%GR,k+1,w(i)%Phase,.false.,1,0,0,.false.,0.d0,0.d0,0,0.d0,0.d0)
+       Call WRAPGRDO([field_view_t(w(i)%sigma,updates=w(i)%updates)],w(i)%GR,k+1,w(i)%Phase,.false.,1,0,0,.false.,0.d0,0.d0,0,0.d0,0.d0)
     Endif
     If (any(w(i)%sigma%f(1,:)/=field(:,i))) Call fail('unexpected field change')
     If (both_live() .and. mode=='bad-G' .and. i==2 .and. k==2) w(i)%GR=w(1)%GR

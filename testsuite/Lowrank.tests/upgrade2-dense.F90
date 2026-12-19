@@ -20,7 +20,7 @@
 !   planted: a test-only variant of the slot (the standard operations, ratio times 1 + 1e-6) replaces the three; the
 !   program succeeds only if both the ratio check and the decision check catch it (negative control).
 module upgrade2_dense_planted
-  Use field_state_mod, only: field_view_t
+  Use field_state_mod, only: field_view_t, local_update_t
    use upgrade_mod, only: Upgrade_ratio_host
    implicit none
    private
@@ -28,7 +28,7 @@ module upgrade2_dense_planted
 contains
    !> @brief The ratio of the variant standard with a planted relative error of 1e-6.
    subroutine planted_ratio(lanes, G, n, nfl, nw, n_op, nt, hs_new, prev, ratio, explicit_g)
-     Use field_state_mod, only: field_view_t
+     Use field_state_mod, only: field_view_t, local_update_t
      Type(field_view_t), intent(in) :: lanes(:)
       integer, intent(in) :: n, nfl, nw, n_op, nt
       complex(kind=kind(0.d0)), intent(inout) :: G(n, n, nfl, nw)
@@ -41,7 +41,7 @@ contains
 end module upgrade2_dense_planted
 
 program upgrade2_dense
-  Use field_state_mod, only: field_view_t
+  Use field_state_mod, only: field_view_t, local_update_t
   Use Fields_mod, only: Fields
 #ifdef MPI
    use mpi
@@ -60,6 +60,7 @@ program upgrade2_dense
    use iso_fortran_env, only: error_unit
    implicit none
    Type(Fields), target :: trial
+  Type(local_update_t), target :: work_local
 
    integer, parameter :: dp = kind(0.d0), NS = 6, NFL = 2, NSUN = 2, L = 2, M = 10, NT = 1
    real(dp), parameter :: TOL_R = 1.d-10, TOL_G = 1.d-10, EPS_DEC = 1.d-8
@@ -166,14 +167,14 @@ contains
       phase_d = phase
       if (variant == 'delayed' .or. variant == 'submatrix') call Lowrank_init(variant, 3)
       call Local_update_pick(variant)
-      call Local_flush([field_view_t(trial)], G, NS, NFL, 1, LOCAL_SLICE_BEGIN)
+      call Local_flush([field_view_t(trial,updates=work_local)], G, NS, NFL, 1, LOCAL_SLICE_BEGIN)
       do i = 1, M
          n = merge(i, M + 1 - i, dir > 0)
          hs(1) = trial%f(n, NT)
          if (dir > 0) then
-            call Local_wrap(G, NS, NFL, 1, n, NT, hs, 1, +1, .false.)
+            Call Local_wrap([field_view_t(trial,updates=work_local)], G, NS, NFL, 1, n, NT, hs, 1, +1, .false.)
          else
-            call Local_wrap(G, NS, NFL, 1, n, NT, hs, 2, -1, .false.)
+            Call Local_wrap([field_view_t(trial,updates=work_local)], G, NS, NFL, 1, n, NT, hs, 2, -1, .false.)
          endif
          k = new_field(ftype(n), fd(n))
          hs_new = cmplx(real(k, dp), 0.d0, dp)
@@ -197,7 +198,7 @@ contains
          prev = (1.d0, 0.d0)
          if (mode_s == 'Intermediate') then
             plan = .true.
-            call Upgrade2([field_view_t(trial)], G, n, NT, phase, hs_new, prev, 1.d0, 1.d0, toggle, md, .false.)
+            call Upgrade2([field_view_t(trial,updates=work_local)], G, n, NT, phase, hs_new, prev, 1.d0, 1.d0, toggle, md, .false.)
             err_r = abs(prev - Rd) / abs(Rd)
             max_r = max(max_r, err_r)
             if (.not. (err_r <= TOL_R) .or. .not. toggle) then
@@ -210,7 +211,7 @@ contains
             r = ranf_wrap()
             call random_seed(put=rng_state)
             s0 = r / w * merge(1.d0 + EPS_DEC, 1.d0 - EPS_DEC, plan)
-            call Upgrade2([field_view_t(trial)], G, n, NT, phase, hs_new, prev, s0, 1.d0, toggle, md, .false.)
+            call Upgrade2([field_view_t(trial,updates=work_local)], G, n, NT, phase, hs_new, prev, s0, 1.d0, toggle, md, .false.)
             if (toggle .neqv. plan) then
                n_fail = n_fail + 1; n_fail_dec = n_fail_dec + 1
             endif
@@ -233,13 +234,13 @@ contains
          enddo
          if (plan) fd(n) = k
          if (dir > 0) then
-            call Local_wrap(G, NS, NFL, 1, n, NT, hs, 2, +1, .false.)
+            Call Local_wrap([field_view_t(trial,updates=work_local)], G, NS, NFL, 1, n, NT, hs, 2, +1, .false.)
          else
             hs(1) = trial%f(n, NT)
-            call Local_wrap(G, NS, NFL, 1, n, NT, hs, 1, -1, .false.)
+            Call Local_wrap([field_view_t(trial,updates=work_local)], G, NS, NFL, 1, n, NT, hs, 1, -1, .false.)
          endif
       enddo
-      call Local_flush([field_view_t(trial)], G, NS, NFL, 1, LOCAL_SLICE_END)
+      call Local_flush([field_view_t(trial,updates=work_local)], G, NS, NFL, 1, LOCAL_SLICE_END)
       if (variant == 'delayed' .or. variant == 'submatrix') call Lowrank_finalize()
       call Local_update_pick('standard')
       gerr = 0.d0
