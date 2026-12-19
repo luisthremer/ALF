@@ -568,6 +568,7 @@ else()
   if(NOT "${FLAG_LIST}" MATCHES "-DALF_LA_(HIP|ONEMKL)")
     gpu_obs_test(gpu-obs-owners "" "gpu-obs test passed: owners" owners)
   endif()
+  gpu_obs_test(gpu-obs-invalid-control "" "gpu-obs invalid comparison: equal time" invalid-control)
   gpu_obs_test(gpu-obs-control-g "" "gpu-obs test passed: control 1" control 1)
   gpu_obs_test(gpu-obs-fault-obs "ALF_GPU_DEBUG=1;ALF_GPU_FAULT=obs" "gpu-obs test FAILED" eq sq2s)
 

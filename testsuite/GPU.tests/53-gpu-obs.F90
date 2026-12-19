@@ -58,6 +58,7 @@
 !
 !   probe       sq2h recording must leave production data intact and retain no pointer into the recording set
 !   owners      two sq2h owners, until flush. Compare every channel to the isolated host subsequence, repeat the flush.
+!   invalid-control  a nonfinite device value must be rejected even by the negative control on bil2
 !   control 1   negative control on bil2: the device G + 1e-6; the disagreement must exceed the tolerance by at least 1e3
 !               (ALF_GPU_FAULT=obs is run as an eq case that must fail).
 ! This program should exit successfully (return code 0) in the modes that are expected to pass.
@@ -120,6 +121,8 @@ Program Test_gpu_obs
      Call run_case('sq2h', 0)
   Case ('busy-eq','busy-tau')
      Call run_case('sq2s', 0)
+  Case ('invalid-control')
+     Call run_case('bil2', 1)
   Case ('control')
      Read(cname,*) ncontrol
      Call run_case('bil2', ncontrol)
@@ -151,6 +154,7 @@ contains
     Character (len=*), intent(in) :: cs
     Integer, intent(in) :: control
     Type(observable_owner) :: owners(2)
+    Complex (Kind=Kind(0.d0)), Allocatable :: saved_owner(:,:)
     Integer :: nfl_req, nsun, L1, L2, k, nt
     Integer :: nts(3)
     Logical :: symm_c, tau_dev, dimer, nan_fields, nan_obs, heap_nan
@@ -219,6 +223,11 @@ contains
        owners(1)%data%eq(1)%N = 9
        owners(2)%data%local(1)%Obs_Latt = (1.d0, 3.d0)
        owners(2)%data%tau(1)%Obs_Latt0 = (-4.d0, 2.d0)
+       Do io = 1, 2
+          Call pack_owner(owners(io), Hbuf)
+          If (io == 1) Allocate(saved_owner(size(Hbuf), 2))
+          saved_owner(:,io) = Hbuf
+       Enddo
     Endif
     If (heap_nan) then
        Call check_allocated_zero()
@@ -294,6 +303,7 @@ contains
     If (mode == 'probe') then
        Call check_detached_plan()
        Call pack_all(Dbuf, nbuf, blk, blabel)
+       Call require_pair(Hbuf, Dbuf, 'probe')
        If (any(Hbuf /= Dbuf)) then
           Write(error_unit,*) 'recording changed the sentinel values'
           n_fail = n_fail + 1
@@ -309,11 +319,14 @@ contains
     w(1) = 1.d0; w(2) = 0.7d0; w(3) = 1.3d0
 
     If (mode == 'owners') then
-       If (owners(1)%data%eq(1)%N /= 9 .or. any(owners(2)%data%local(1)%Obs_Latt /= (1.d0, 3.d0)) .or. &
-            & any(owners(2)%data%tau(1)%Obs_Latt0 /= (-4.d0, 2.d0))) then
-          Write(error_unit,*) 'recording touched a walker destination'
-          n_fail = n_fail+1
-       Endif
+       Do io = 1, 2
+          Call pack_owner(owners(io), Dbuf)
+          Call require_pair(saved_owner(:,io), Dbuf, 'owner sentinel')
+          If (any(saved_owner(:,io) /= Dbuf)) then
+             Write(error_unit,*) 'recording touched a walker destination'
+             n_fail = n_fail+1
+          Endif
+       Enddo
        Call check_owners(owners, ph, w)
        Call Finalize_gpu(walker)
        Call Walker_dealloc(walker)
@@ -355,6 +368,8 @@ contains
     Call Measure_eq(walker%measure, [field_view_t(walker%sigma)], G_d, Ndim, N_FL, 1, [ph(2)], 1, w(2))
     Call gpu_measure_flush()
     Call pack_all(Dbuf, nbuf, blk, blabel)
+    ! Even a deliberate disagreement must consist of valid measurements.
+    If (mode == 'invalid-control') Dbuf(1) = znan
     worst = compare(Hbuf, Dbuf, nhb, hblk, hlabel, 'equal time')
 
     ! ---- time displaced (device: GT0_d, G0T_d, GTT_d of the tau pass, G_d as G00)
@@ -442,6 +457,7 @@ contains
        Enddo
        ! Ensure that the reference is sensitive to a crossed owner or a
        ! lost destination. Each nonempty sample includes all four families.
+       Call require_pair(ref(1)%v, ref(2)%v, 'host reference contrast')
        If (maxval(abs(ref(1)%v-ref(2)%v)) < 1.d3*tol) then
           Write(error_unit,*) 'host reference lacks owner contrast'
           n_fail = n_fail+1
@@ -468,6 +484,7 @@ contains
        Call gpu_measure_flush()
        Do i = 1, 2
           Call pack_owner(owners(i), again)
+          Call require_pair(got(i)%v, again, 'second flush')
           If (any(again /= got(i)%v)) then
              Write(error_unit,*) 'second flush changed owner ', i-1
              n_fail = n_fail+1
@@ -883,6 +900,19 @@ contains
     Call move_alloc(t, buf)
   end Subroutine push
 
+  !> A malformed comparison cannot be scored as a large disagreement.
+  !> Use exponent bits because -ffast-math can suppress floating-point NaN checks.
+  Subroutine require_pair(H, D, what)
+    Complex (Kind=Kind(0.d0)), intent(in) :: H(:), D(:)
+    Character (len=*), intent(in) :: what
+    If (size(H) == 0 .or. size(H) /= size(D) .or. &
+         & any(ibits(transfer(H,[0_int64]),52,11) == 2047) .or. &
+         & any(ibits(transfer(D,[0_int64]),52,11) == 2047)) then
+       Write(error_unit,'(A)') 'gpu-obs invalid comparison: '//trim(what)
+       Call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
+    Endif
+  End Subroutine require_pair
+
   !> largest per-block relative difference max|D-H| / max(max|H|, 1e-3); printed per block
   Real (Kind=Kind(0.d0)) Function compare(H, D, nb, bs, bl, what)
     Complex (Kind=Kind(0.d0)), intent(in) :: H(:), D(:)
@@ -892,23 +922,17 @@ contains
     Integer :: b, a, z
     Real (Kind=Kind(0.d0)) :: dm, hm, r
     compare = 0.d0
-    If (size(H) /= size(D)) then
-       Write(error_unit,*) 'compare: packed sizes differ ', size(H), size(D)
-       compare = huge(1.d0)
-       Return
-    Endif
-    ! Compare by exponent bits to reject Inf and NaN under -ffast-math.
-    If (any(ibits(transfer(H,[0_int64]),52,11) == 2047) .or. &
-         & any(ibits(transfer(D,[0_int64]),52,11) == 2047)) then
-       compare = huge(1.d0)
-       Return
-    Endif
+    Call require_pair(H, D, what)
     Do b = 1, nb
        a = bs(b); z = bs(b+1) - 1
        If (z < a) cycle
        dm = maxval(abs(D(a:z) - H(a:z)))
        hm = maxval(abs(H(a:z)))
        r = dm/max(hm, 1.d-3)
+       If (any(ibits(transfer([dm,hm,r],[0_int64]),52,11) == 2047)) then
+          Write(error_unit,'(A)') 'gpu-obs nonfinite relative error: '//trim(what)
+          Call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
+       Endif
        compare = max(compare, r)
        If (r > 1.d-13 .and. what /= 'crossed') Write(*,'(A,A,A,A,A,ES10.3,A,ES10.3)') ' ', what, ' ', trim(bl(b)), ': max|D-H| ', dm, ', relative ', r
     Enddo
