@@ -32,8 +32,8 @@
 !> @brief A1 host probe of natural decisions, phases and unnormalised Hubbard observables.
 !> @details Run the standard production sequential sweep, one sweep per bin.
 !> Reverse a section of the initialised array to permute the actual scheduling
-!> without changing a seed, persistent ID or checkpoint name. Reset the shared
-!> observables per group for inspection. No production output routine is changed.
+!> without changing a seed, persistent ID or checkpoint name. Inspect raw
+!> contributions through each walker before pooling the same group as in A1.
 Program a1_probe
   Use Fields_mod, only: Fields_out
   Use QMC_runtime_var, only: get_Ltau
@@ -121,12 +121,28 @@ Contains
     Call Sweep_down(group)
     Write(out,'(2(ES26.17E3,1X))') group%Phase
     Call Walker_group_leave(group)
+    If (size(walkers) > 1) then
+       Do i = 1, size(group)
+          Write(out,'(A,I0)') 'owner ',group(i)%logical_id
+          Associate (owner => group(i)%obs%data)
+             Call emit(owner%scal, owner%eq, owner%tau)
+          End associate
+       Enddo
+    Endif
     Call Pool_observables()
-    Do i = 1, size(Obs_scal)
-       Write(out,fmt) Obs_scal(i)%N, Obs_scal(i)%Ave_sign, Obs_scal(i)%Obs_vec(1)
+    Call emit(Obs_scal, Obs_eq, Obs_tau)
+  End Subroutine advance
+
+  Subroutine emit(scal, eq, tau)
+    Use Observables, only: Obser_Vec, Obser_Latt
+    Type(Obser_Vec), allocatable, intent(in) :: scal(:)
+    Type(Obser_Latt), allocatable, intent(in) :: eq(:), tau(:)
+    Integer :: i
+    Do i = 1, size(scal)
+       Write(out,fmt) scal(i)%N, scal(i)%Ave_sign, scal(i)%Obs_vec(1)
     Enddo
     ! Also sample a raw real-space element before normalisation and Fourier transform.
-    Write(out,fmt) Obs_eq(1)%N, Obs_eq(1)%Ave_sign, Obs_eq(1)%Obs_Latt(2,1,1,1)
-    If (get_Ltau() == 1) Write(out,fmt) Obs_tau(1)%N, Obs_tau(1)%Ave_sign, Obs_tau(1)%Obs_Latt(2,2,1,1)
-  End Subroutine advance
+    Write(out,fmt) eq(1)%N, eq(1)%Ave_sign, eq(1)%Obs_Latt(2,1,1,1)
+    If (get_Ltau() == 1) Write(out,fmt) tau(1)%N, tau(1)%Ave_sign, tau(1)%Obs_Latt(2,2,1,1)
+  End Subroutine emit
 End Program a1_probe

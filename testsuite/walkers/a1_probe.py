@@ -63,6 +63,21 @@ def check_schedule(record, ib, ids):
     require(actual == ids, f"swapped or unknown ID in {actual}, expected {ids}")
 
 
+class GroupSums(dict):
+    """Keep the original group records and also inspect each owner before pooling."""
+    def __init__(self):
+        super().__init__()
+        self.owners = {}
+
+
+def check_owners(singles, observed, label):
+    expected = {(ib, wid, name): row for wid, records in singles.items()
+                for (ib, _, name), row in records.items()}
+    require(expected.keys() == observed.keys(), label + " owner inventory")
+    for (ib, wid, name), row in expected.items():
+        check_raw(row, observed[ib, wid, name], f"{label} bin {ib+1} ID {wid} {name}")
+
+
 def read_probe(folder, order, width, mz, tau, bins, gpu):
     # 20 slices, 16 vertices per slice in each direction and 20 + 19
     # equal-time measurements. One time-displaced series starts at tau=0.
@@ -83,7 +98,7 @@ def read_probe(folder, order, width, mz, tau, bins, gpu):
     fields = read_states(folder, len(order), case)
     phases = {}
     histories = {}
-    sums = {}
+    sums = GroupSums()
     sites = [(t, n) for t in range(1, 21) for n in range(1, 17)]
     records = iter(events)
     for ib in range(bins):
@@ -101,7 +116,13 @@ def read_probe(folder, order, width, mz, tau, bins, gpu):
                         event = next(records)
                         require(event[:2] == site, f"out of order {site} vs {event[:2]}")
                         histories.setdefault((ib, wid), []).append(event)
-            for name in ("Kin", "Pot", "Part", "Ener", "Green_eq") + (("Green_tau",) if tau else ()):
+            channels = ("Kin", "Pot", "Part", "Ener", "Green_eq") + (("Green_tau",) if tau else ())
+            if len(order) > 1:
+                for wid in ids:
+                    require(next(lines).split() == ["owner", str(wid)], f"wrong owner, expected ID {wid}")
+                    for name in channels:
+                        sums.owners[ib, wid, name] = raw(next(lines))
+            for name in channels:
                 row = raw(next(lines))
                 require(row[0] == width * (1 if name == "Green_tau" else 39), name + " count")
                 sums[ib, ids, name] = row
@@ -119,8 +140,7 @@ def compare(singles, result, label):
         for (ib, _), events in trace.items():
             compared += len(events)
             check_events(events, histories[ib, wid], f"{label} ID {wid} bin {ib+1}")
-    # The current model owns one writable set. Width one exposes per-ID sums.
-    # Wider calls expose group sums until #344 supplies per-ID destinations.
+    check_owners({wid: run[3] for wid, run in singles.items()}, sums.owners, label)
     for (ib, ids, name), row in sums.items():
         ref = pooled([singles[wid][3][ib, (0,), name] for wid in sorted(ids)])
         check_raw(ref, row, f"{label} bin {ib+1} IDs {ids} {name}")
