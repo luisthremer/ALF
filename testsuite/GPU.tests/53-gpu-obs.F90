@@ -213,7 +213,13 @@ contains
     Call Setup_fields(walker%sigma, N_op)
     If (heap_nan) Call poison_heap()
     Call ham%Alloc_obs(1)
-    If (mode == 'owners') Call Setup_observable_owners(owners, [0,1])
+    If (mode == 'owners') then
+       ! A nonzero starting ID distinguishes the local offset from the ID.
+       Call Setup_observable_owners(owners, [2,3])
+       owners(1)%data%eq(1)%N = 9
+       owners(2)%data%local(1)%Obs_Latt = (1.d0, 3.d0)
+       owners(2)%data%tau(1)%Obs_Latt0 = (-4.d0, 2.d0)
+    Endif
     If (heap_nan) then
        Call check_allocated_zero()
     Endif
@@ -303,6 +309,11 @@ contains
     w(1) = 1.d0; w(2) = 0.7d0; w(3) = 1.3d0
 
     If (mode == 'owners') then
+       If (owners(1)%data%eq(1)%N /= 9 .or. any(owners(2)%data%local(1)%Obs_Latt /= (1.d0, 3.d0)) .or. &
+            & any(owners(2)%data%tau(1)%Obs_Latt0 /= (-4.d0, 2.d0))) then
+          Write(error_unit,*) 'recording touched a walker destination'
+          n_fail = n_fail+1
+       Endif
        Call check_owners(owners, ph, w)
        Call Finalize_gpu(walker)
        Call Walker_dealloc(walker)
@@ -411,6 +422,7 @@ contains
     Type(result) :: ref(2), got(2)
     Complex (Kind=Kind(0.d0)), allocatable :: again(:)
     Integer :: ib, i, j, last, ids(3)
+    Integer(int64) :: before
     Real (Kind=Kind(0.d0)) :: e
 
     Do ib = 1, 2
@@ -439,7 +451,9 @@ contains
        Do j = 1, last
           Call owner_sample(.true., ids(j), j, ph(j), w(j))
        Enddo
+       before = flush_bytes()
        Call gpu_measure_flush()
+       Call check_pool_bytes(flush_bytes()-before)
        Do i = 1, 2
           Call pack_owner(owners(i), got(i)%v)
           e = compare(ref(i)%v, got(i)%v, nblk, blk, blabel, 'raw owner')
@@ -462,6 +476,29 @@ contains
     Enddo
   End Subroutine check_owners
 
+  !> Check actual allocations and named transfers against the sq2h layout.
+  !> Two walkers, 16 local elements, five equal-time and five tau channels,
+  !> each with one background. Every channel here has a single orbital.
+  Subroutine check_pool_bytes(transferred)
+    Use gpu_measure_mod, only: gpu_measure_pool_bytes
+    Use device_memory_mod, only: acc, acc0, tacc, tacc0, ob_vacc
+    Integer(int64), intent(in) :: transferred
+    Integer(int64) :: expected, actual
+    expected = 2_int64 * 16 * (16 + 5*(16+1) + 5*(16*(Ltrot+1)+1))
+    actual = 16_int64 * (size(acc) + size(acc0) + size(tacc) + size(tacc0) + size(ob_vacc))
+    If (gpu_measure_pool_bytes() /= expected .or. actual /= expected .or. transferred /= 2*expected) then
+       Write(error_unit,*) 'pool bytes (expected, estimate, allocated, transferred)', &
+            & expected, gpu_measure_pool_bytes(), actual, transferred
+       n_fail = n_fail+1
+    Endif
+  End Subroutine check_pool_bytes
+
+  Integer(int64) Function flush_bytes()
+    Use device_memory_mod, only: Sync_bytes, SYNC_SETUP
+    ! All calls here precede the first Monte Carlo sweep.
+    flush_bytes = Sync_bytes(SYNC_SETUP, 'observables, end of bin') + Sync_bytes(SYNC_SETUP, 'tau observables, end of bin')
+  End Function flush_bytes
+
   !> The matrices and weights depend only on the sample number, independent
   !> of the execution order. Each sample has an independent tau origin.
   Subroutine owner_sample(device, id, j, phase, weight)
@@ -472,7 +509,7 @@ contains
     Complex (Kind=Kind(0.d0)) :: g(Ndim,Ndim,N_FL), gt0(Ndim,Ndim,N_FL), g0t(Ndim,Ndim,N_FL), gtt(Ndim,Ndim,N_FL)
     Type(field_view_t) :: lane(1)
 
-    lane(1) = field_view_t(walker%sigma, logical_id=id)
+    lane(1) = field_view_t(walker%sigma, logical_id=2+id)
     seed = 88888_int64 + j
     Call fill_random(g)
     If (device) then
