@@ -7,12 +7,16 @@ components of the direct Spin_Peierls field loops. SELF: compare every entry
 (including every background) against runs where only one ID contributes.
 """
 import argparse
+import math
+import re
+import subprocess
 from pathlib import Path
 import tempfile
 
 from a1_probe import check_raw
 from walker_gate import execute, make_text, prepare, with_group, with_scheme
 from walker_reference import CASES, PAIR, require
+from compare_schemes import find_h5dump
 
 START = Path(__file__).resolve().parents[2] / "Scripts_and_Parameters_files" / "Start"
 NS, NT, NW = 16, 3, 4
@@ -102,7 +106,14 @@ def check_reference(record, spin, rank, ib, local, perturb):
         elif name == "SpinZ_local":
             values = [part / NS] * NS
         elif name in ("Den_eq", "Den_tau"):
-            # sum_i <n_i(t)> for each displacement
+            # sum_i <n_i(t)> for each displacement. Sum over separations
+            # to avoid assuming a particular numbering of the lattice sites.
+            # The diagonal contraction at displacement t has a factor t+1.
+            for t in range(nt):
+                charges = [(z*(rank+1), w) for z, _, _, w in rows]
+                density = sum((z*z + (t+1)*z*(1-z/NS))*w for z, w in charges)
+                got = sum(actual[2][t*NS:(t+1)*NS])
+                check_raw((n, sign, density), (n, sign, got), f"{label} displacement {t}")
             check_raw((n, sign, nt*part), (n, sign, actual[2][-1]), label + " background")
             continue
         elif name in ("PhiXY_scal", "Phi_eq", "Phi_tau"):
@@ -168,31 +179,84 @@ def controls(ref, spin):
         rejected({**ref, key: ref[key1]}, f"ID {key[1]}")
 
 
-def check_output(directory, spin, ranks, perturb):
-    """One normalisation per rank. Each rank has the same sample counts."""
-    for name, size in inventory(spin).items():
+def hdf5_bins(path, shapes):
+    """Read the actual doubles and shape of each bin dataset, including sign/back."""
+    exe = find_h5dump()
+    require(exe, "h5dump required to read HDF5 bins")
+    expected = {}
+    for name, m in shapes.items():
+        nt = NT if name.endswith("_tau") else 1
+        expected[name + "/sign"] = (2,)
+        if name.endswith("_scal"):
+            shape = (2, m, 2)
+        elif name.endswith("_local"):
+            shape = (2, m, nt, NS, 2)
+        else:
+            shape = (2, m, m, nt, NS, 2)
+            expected[name + "/back"] = (2, m, 2)
+        expected[name + "/obser"] = shape
+    options = [opt for key in expected for opt in ("-d", "/" + key)]
+    dump = subprocess.check_output([exe, "-y", "-m", "%.17g", *options, path], text=True)
+    data = {}
+    for block in dump.split('DATASET "/')[1:]:
+        key = block.split('"')[0]
+        dims = re.search(r"SIMPLE\s*\{\s*\(([^)]*)\)", block)
+        require(dims and tuple(map(int, dims[1].split(","))) == expected[key], key + " HDF5 shape")
+        values = re.search(r"DATA\s*\{([^}]*)\}", block)
+        numbers = list(map(float, values[1].replace(",", " ").split()))
+        require(all(map(math.isfinite, numbers)), key + " nonfinite")
+        if key.endswith("/sign"):
+            data[key] = numbers
+        else:
+            it = iter(numbers)
+            data[key] = list(map(complex, it, it))
+    require(data.keys() == expected.keys(), "HDF5 dataset inventory")
+    for name in shapes:
+        obs = data[name + "/obser"]
+        back = data.get(name + "/back", [])
+        for i, sign in enumerate(data[name + "/sign"]):
+            def bin_part(values):
+                length = len(values) // 2
+                return values[i*length:(i+1)*length]
+
+            yield name, i+1, sign, bin_part(back) + bin_part(obs)
+
+
+def text_bins(directory, shapes):
+    for name, size in shapes.items():
         scalar = name.endswith("_scal")
         local = name.endswith("_local")
-        tau = name.endswith("_tau")
-        nt = NT if tau else 1
+        nt = NT if name.endswith("_tau") else 1
         lines = (directory / name).read_text().splitlines()
         length = 1 if scalar else 1 + (0 if local else size) + NS*(1 + nt*size**2)
         require(len(lines) == 2*length, name + " output record count")
         for ib in BINS:
             block = lines[(ib-1)*length:ib*length]
-            rows = [r for i in IDS for r in samples(ib, i, perturb, tau)]
-            n = len(rows)
-            sign = sum(s for _, _, s, _ in rows) / n
-            part = sum(z*w for z, _, _, w in rows) / n * (ranks+1)/2
             pairs = [complex(float(x), float(y)) for line in block for x, y in PAIR.findall(line)]
-            got_sign = float(block[0].split()[-1 if scalar else 0])
-            require(got_sign == sign, f"{name} bin {ib} sign {got_sign} expected {sign}")
-            if name == "Part_scal":
-                compare_row((n, sign, [part]), (n, got_sign, pairs), f"bin {ib} Part")
-            if name == "SpinZ_local":
-                compare_row((n, sign, [part / NS]*NS), (n, got_sign, pairs), f"bin {ib} local")
-            if name in ("Den_eq", "Den_tau"):
-                check_raw((n, sign, part / NS), (n, got_sign, pairs[0]), f"bin {ib} {name} background")
+            require(len(pairs) == (size if scalar else length-1-NS), name + " complex count")
+            require(all(math.isfinite(abs(z)) for z in pairs), name + " nonfinite")
+            yield name, ib, float(block[0].split()[-1 if scalar else 0]), pairs
+
+
+def check_output(directory, spin, ranks, perturb, hdf5):
+    """One normalisation per rank. Each rank has the same sample counts."""
+    shapes = inventory(spin)
+    records = hdf5_bins(directory / "data.h5", shapes) if hdf5 else text_bins(directory, shapes)
+    for name, ib, got_sign, pairs in records:
+        rows = [r for i in IDS for r in samples(ib, i, perturb, name.endswith("_tau"))]
+        n = len(rows)
+        sign = sum(s for _, _, s, _ in rows) / n
+        part = sum(z*w for z, _, _, w in rows) / n * (ranks+1)/2
+        require(got_sign == sign, f"{name} bin {ib} sign {got_sign} expected {sign}")
+        if name == "Part_scal":
+            compare_row((n, sign, [part]), (n, got_sign, pairs), f"bin {ib} Part")
+        if name == "SpinZ_local":
+            compare_row((n, sign, [part / NS]*NS), (n, got_sign, pairs), f"bin {ib} local")
+        if name in ("Den_eq", "Den_tau"):
+            check_raw((n, sign, part / NS), (n, got_sign, pairs[0]), f"bin {ib} {name} background")
+        if name in ("PhiXY_scal", "Phi_eq", "Phi_tau"):
+            phi = [sum((x, -x-1)[j]*w for _, x, _, w in rows) / n for j in range(2)]
+            compare_row((n, sign, phi), (n, got_sign, pairs[:2]), f"bin {ib} {name} fields")
 
 
 def run(args, spin, only=-1, reverse=False, perturb=False):
@@ -215,7 +279,7 @@ def run(args, spin, only=-1, reverse=False, perturb=False):
         require(rc == 0, f"exit {rc}: {(directory / 'stdout').read_text()[-800:]}")
         require("FIN TIME:" in (directory / "info").read_text(), "incomplete probe")
         if only == -1:
-            check_output(directory, spin, ranks, perturb)
+            check_output(directory, spin, ranks, perturb, args.hdf5)
         result = {}
         for rank in range(ranks):
             records = read_raw(directory / f"raw-{rank}", spin, rank)
@@ -233,6 +297,7 @@ def main():
     parser.add_argument("exe", type=Path)
     parser.add_argument("check", choices=["controls", "ownership"])
     parser.add_argument("--gpu-build", action="store_true")
+    parser.add_argument("--hdf5", action="store_true")
     parser.add_argument("--mpiexec")
     args = parser.parse_args()
     errors = []

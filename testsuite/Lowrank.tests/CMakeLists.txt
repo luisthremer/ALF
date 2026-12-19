@@ -120,12 +120,19 @@ if(Python3_FOUND)
     ${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules)
   target_link_libraries(walker-observables ${LOWRANK_UNIT_PROG_OBJS} ${LOWRANK_UNIT_HAM_OBJS} ${LIB_LIST})
   if((LOWRANK_BUILD STREQUAL "serial" OR LOWRANK_BUILD STREQUAL "mpi") AND
-     NOT "${FLAG_LIST}" MATCHES "-DALF_LA_(CUDA|HIP|ONEMKL)|-DHDF5")
+     NOT "${FLAG_LIST}" MATCHES "-DALF_LA_(CUDA|HIP|ONEMKL)")
+    set(a3_args ${GLOBAL_TAU_RANGE_MPI} ${LOWRANK_COMPARE_GPU})
+    if("${FLAG_LIST}" MATCHES "-DHDF5")
+      list(APPEND a3_args --hdf5)
+    endif()
     foreach(check controls ownership)
       add_test(NAME walkers-observables-${check}
                COMMAND ${Python3_EXECUTABLE} ${a3_dir}/a3_probe.py $<TARGET_FILE:walker-observables>
-                       ${check} ${GLOBAL_TAU_RANGE_MPI} ${LOWRANK_COMPARE_GPU})
-      set_tests_properties(walkers-observables-${check} PROPERTIES TIMEOUT 120 ENVIRONMENT "FI_PROVIDER=tcp")
+                       ${check} ${a3_args})
+      set_tests_properties(walkers-observables-${check} PROPERTIES TIMEOUT 180)
+      if(APPLE AND LOWRANK_MPIRUN)
+        set_tests_properties(walkers-observables-${check} PROPERTIES ENVIRONMENT "FI_PROVIDER=tcp")
+      endif()
     endforeach()
   endif()
   # T12: 4 walkers in one process = 4 separate runs, chain by chain (confout byte-identical, also after a restart);
