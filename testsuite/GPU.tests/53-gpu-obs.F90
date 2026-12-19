@@ -485,6 +485,9 @@ contains
        Do j = 1, last
           Call owner_sample(.true., ids(j), j, ph(j), w(j))
        Enddo
+       Do i = 1, 2
+          Call check_deferred(owners(i), ref(i)%v, ib == 1 .or. i == 2)
+       Enddo
        before = flush_bytes()
        Call gpu_measure_flush()
        Call check_pool_bytes(flush_bytes()-before)
@@ -511,6 +514,52 @@ contains
     Enddo
   End Subroutine check_owners
 
+  !> For this pinned model, the scalar values and all counters are immediate.
+  !> Every other payload, including the backgrounds, must still be zero.
+  !> Require a nonzero reference for each family on each contributing owner.
+  Subroutine check_deferred(owner, reference, active)
+    Use Hamiltonian_main, only: observable_owner
+    Type(observable_owner), intent(in) :: owner
+    Complex (Kind=Kind(0.d0)), intent(in) :: reference(:)
+    Logical, intent(in) :: active
+    Complex (Kind=Kind(0.d0)), allocatable :: pending(:), expected(:)
+    Integer :: b, a, z
+    Logical :: contrast(4)
+
+    Call pack_owner(owner, pending)
+    Call require_pair(reference, pending, 'before flush')
+    expected = reference
+    contrast = .false.
+    Do b = 1, nblk
+       a = blk(b)+1
+       z = blk(b+1)-1
+       If (reference(a-1) /= pending(a-1)) n_fail = n_fail+1
+       If (maxval(abs(reference(a:z))) > 1.d3*tol) then
+          Select case (blabel(b)(1:2))
+          Case ('sc')
+             contrast(1) = .true.
+          Case ('lo')
+             contrast(2) = .true.
+          Case ('eq')
+             contrast(3) = .true.
+          Case ('ta')
+             contrast(4) = .true.
+          End Select
+       Endif
+       If (blabel(b)(1:2) == 'sc') cycle
+       expected(a:z) = (0.d0, 0.d0)
+       If (any(pending(a:z) /= (0.d0, 0.d0))) then
+          Write(error_unit,*) 'deferred payload was visible before flush: ', trim(blabel(b))
+          n_fail = n_fail+1
+       Endif
+    Enddo
+    If (any(contrast .neqv. active)) then
+       Write(error_unit,*) 'insufficient family contrast: ', contrast
+       n_fail = n_fail+1
+    Endif
+    If (compare(expected, pending, nblk, blk, blabel, 'before flush') > tol) n_fail = n_fail+1
+  End Subroutine check_deferred
+
   !> Check actual allocations and named transfers against the sq2h layout.
   !> Two walkers, 16 local elements, five equal-time and five tau channels,
   !> each with one background. Every channel here has a single orbital.
@@ -520,6 +569,11 @@ contains
     Integer(int64), intent(in) :: transferred
     Integer(int64) :: expected, actual
     expected = 2_int64 * 16 * (16 + 5*(16+1) + 5*(16*(Ltrot+1)+1))
+    If (.not. (allocated(acc) .and. allocated(acc0) .and. allocated(tacc) .and. allocated(tacc0) .and. allocated(ob_vacc))) then
+       Write(error_unit,*) 'missing deferred observable pool'
+       n_fail = n_fail+1
+       Return
+    Endif
     actual = 16_int64 * (size(acc) + size(acc0) + size(tacc) + size(tacc0) + size(ob_vacc))
     If (gpu_measure_pool_bytes() /= expected .or. actual /= expected .or. transferred /= 2*expected) then
        Write(error_unit,*) 'pool bytes (expected, estimate, allocated, transferred)', &
