@@ -59,7 +59,7 @@ module Predefined_Obs_device
   use iso_fortran_env, only: error_unit
   implicit none
   private
-  public :: Predefined_Obs_set_helpers_only
+  public :: Predefined_Obs_set_helpers_only, Obs_dev_resolve_channels
   public :: Obs_dev_record_begin, Obs_dev_record_end, Obs_dev_run_begin, Obs_dev_run_end, Obs_dev_install, Obs_dev_reset
   public :: Obs_dev_scal, Obs_dev_vec, Obs_dev_term, Obs_dev_const, Obs_dev_target, Obs_dev_grc, Obs_dev_host_only
   public :: Obs_dev_corr, Obs_dev_tcorr, Obs_dev_dimer
@@ -86,11 +86,12 @@ module Predefined_Obs_device
   !> plans
   integer, parameter, public :: OBS_PLAN_EQ = 1, OBS_PLAN_TAU = 2
 
-  !> an observable written by device steps (the host arrays, for the flush of the device accumulators)
+  !> A recording reference. After recording only the channel index and background flag survive.
   type, public :: obs_ref_t
      complex(kind=kind(0.d0)), pointer :: latt(:,:,:,:) => null()   !< Obser_Latt%Obs_Latt
      complex(kind=kind(0.d0)), pointer :: latt0(:) => null()        !< Obser_Latt%Obs_Latt0
      complex(kind=kind(0.d0)), pointer :: loc(:,:,:) => null()      !< Obser_Latt_local%Obs_Latt
+     integer :: channel = 0  !< index within the family of the step (local, equal time or tau)
      logical :: with_latt0 = .true.                                  !< .false.: the steps write no background Obs_Latt0
   end type obs_ref_t
 
@@ -137,18 +138,18 @@ module Predefined_Obs_device
        complex(kind=kind(0.d0)), intent(out) :: Z
      end subroutine obs_dev_scal_if
      !> local step k: every target += ZW * (its sum of terms)
-     subroutine obs_dev_vec_if(k, ZW)
-       integer, intent(in) :: k
+     subroutine obs_dev_vec_if(k, slot, ZW)
+       integer, intent(in) :: k, slot
        complex(kind=kind(0.d0)), intent(in) :: ZW
      end subroutine obs_dev_vec_if
      !> equal-time correlation (or dimer) step k on G, weight ZW = ZP ZS
-     subroutine obs_dev_corr_if(k, G, nd, nfl, ZW)
-       integer, intent(in) :: k, nd, nfl
+     subroutine obs_dev_corr_if(k, slot, G, nd, nfl, ZW)
+       integer, intent(in) :: k, slot, nd, nfl
        complex(kind=kind(0.d0)), intent(in) :: G(nd, nd, nfl), ZW
      end subroutine obs_dev_corr_if
      !> time-displaced correlation step k at displacement nt
-     subroutine obs_dev_tcorr_if(k, nt, GT0, G0T, G00, GTT, nd, nfl, ZW)
-       integer, intent(in) :: k, nt, nd, nfl
+     subroutine obs_dev_tcorr_if(k, slot, nt, GT0, G0T, G00, GTT, nd, nfl, ZW)
+       integer, intent(in) :: k, slot, nt, nd, nfl
        complex(kind=kind(0.d0)), intent(in) :: GT0(nd, nd, nfl), G0T(nd, nd, nfl), G00(nd, nd, nfl), GTT(nd, nd, nfl), ZW
      end subroutine obs_dev_tcorr_if
      !> scalar sum step k with run-time weights w(1:nw) (bosonic fields of the slice) on the equal-time G of the
@@ -159,8 +160,8 @@ module Predefined_Obs_device
        complex(kind=kind(0.d0)), intent(out) :: Z
      end subroutine obs_dev_wsum_if
      !> equal-time correlation step k with run-time weights w(1:nw) on the engine's G, weight ZW = ZP ZS
-     subroutine obs_dev_wcorr_if(k, ZW, w, nw)
-       integer, intent(in) :: k, nw
+     subroutine obs_dev_wcorr_if(k, slot, ZW, w, nw)
+       integer, intent(in) :: k, slot, nw
        complex(kind=kind(0.d0)), intent(in) :: ZW
        real(kind=kind(0.d0)), intent(in) :: w(nw)
      end subroutine obs_dev_wcorr_if
@@ -355,13 +356,14 @@ contains
 !> @brief Local helper \p what (elements of local observables). RUN: the device adds ZP ZS times each target's sum,
 !> returns .true. RECORD: opens the step, returns .false.; the helper then records Obs_dev_target and its terms.
 !--------------------------------------------------------------------
-  logical function Obs_dev_vec(what, ZS, ZP)
+  logical function Obs_dev_vec(what, ZS, ZP, slot)
+    integer, intent(in) :: slot
     character(len=*), intent(in) :: what
     complex(kind=kind(0.d0)), intent(in) :: ZS, ZP
     integer :: k
     if (obs_mode == OBS_RUN) then
        k = next_step(OBS_STEP_VEC, what)
-       call dev_vec(k, ZP*ZS)
+       call dev_vec(k, slot, ZP*ZS)
        Obs_dev_vec = .true.
     else
        k = new_step(OBS_STEP_VEC, what)
@@ -428,7 +430,7 @@ contains
     integer :: k
     if (obs_mode == OBS_RUN) then
        k = next_step(OBS_STEP_CORR, corr_name(knd))
-       call dev_corr(k, G, size(G, 1), size(G, 3), ZP*ZS)
+       call dev_corr(k, Obs%owner_slot, G, size(G, 1), size(G, 3), ZP*ZS)
        return
     endif
     k = new_step(OBS_STEP_CORR, corr_name(knd))
@@ -448,7 +450,7 @@ contains
     integer :: k
     if (obs_mode == OBS_RUN) then
        k = next_step(OBS_STEP_TCORR, corr_name(knd))
-       call dev_tcorr(k, NT, GT0, G0T, G00, GTT, size(GT0, 1), size(GT0, 3), ZP*ZS)
+       call dev_tcorr(k, Obs%owner_slot, NT, GT0, G0T, G00, GTT, size(GT0, 1), size(GT0, 3), ZP*ZS)
        return
     endif
     k = new_step(OBS_STEP_TCORR, corr_name(knd))
@@ -478,7 +480,7 @@ contains
     integer :: k, I, nb, e
     if (obs_mode == OBS_RUN) then
        k = next_step(OBS_STEP_DIMER, 'dimer')
-       call dev_corr(k, G, size(G, 1), size(G, 3), ZP*ZS)
+       call dev_corr(k, Obs%owner_slot, G, size(G, 1), size(G, 3), ZP*ZS)
        return
     endif
     k = new_step(OBS_STEP_DIMER, 'dimer')
@@ -514,7 +516,7 @@ contains
     if (knd == OBS_COTUN) nm = 'cotunneling tau'
     if (obs_mode == OBS_RUN) then
        k = next_step(OBS_STEP_TBOND, trim(nm))
-       call dev_tcorr(k, NT, GT0, G0T, G00, GTT, size(GT0, 1), size(GT0, 3), ZP*ZS)
+       call dev_tcorr(k, Obs%owner_slot, NT, GT0, G0T, G00, GTT, size(GT0, 1), size(GT0, 3), ZP*ZS)
        return
     endif
     k = new_step(OBS_STEP_TBOND, trim(nm))
@@ -587,7 +589,7 @@ contains
     if (obs_mode == OBS_RUN) then
        k = next_step(OBS_STEP_WCORR, trim(nm))
        call check_nw(k, size(w))
-       call dev_wcorr(k, ZP*ZS, w, size(w))
+       call dev_wcorr(k, Obs%owner_slot, ZP*ZS, w, size(w))
        return
     endif
     k = new_step(OBS_STEP_WCORR, trim(nm))
@@ -766,6 +768,40 @@ contains
        allocate(t(2*(obs_nti + n))); t(1:obs_nti) = obs_ti(1:obs_nti); call move_alloc(t, obs_ti)
     endif
   end subroutine grow_ti
+
+  !> @brief Convert probe addresses to channel numbers before releasing the probe.
+  !> @details Array identity distinguishes repeated names and repeated references.
+  !> The step determines the family used during flush.
+  subroutine Obs_dev_resolve_channels(probe)
+    use Observables, only: observable_set
+    type(observable_set), intent(in) :: probe
+    integer :: r, i
+    do r = 1, obs_nref
+       associate(ref => obs_refs(r))
+         if (associated(ref%loc)) then
+            do i = 1, size(probe%local)
+               if (associated(ref%loc, probe%local(i)%Obs_Latt)) ref%channel = i
+            enddo
+         else
+            if (allocated(probe%eq)) then
+               do i = 1, size(probe%eq)
+                  if (associated(ref%latt, probe%eq(i)%Obs_Latt)) ref%channel = i
+               enddo
+            endif
+            if (allocated(probe%tau)) then
+               do i = 1, size(probe%tau)
+                  if (associated(ref%latt, probe%tau(i)%Obs_Latt)) ref%channel = i
+               enddo
+            endif
+         endif
+         if (ref%channel == 0) then
+            write(error_unit,*) 'Unresolved channel in the device measurement plan'
+            call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
+         endif
+         nullify(ref%latt, ref%latt0, ref%loc)
+       end associate
+    enddo
+  end subroutine Obs_dev_resolve_channels
 
   !> index of the observable with these host arrays in obs_refs (added if new)
   integer function ref_of(latt, latt0, loc)

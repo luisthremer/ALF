@@ -63,7 +63,7 @@ Module qmc_walker_mod
 
   Use iso_fortran_env, only: error_unit
   Use UDV_State_mod, only: UDV_State
-  Use Hamiltonian_main, only: Ndim, N_FL, N_FL_eff, N_SUN, Calc_Fl_map, Projector, WF_L, WF_R, Symm, &
+  Use Hamiltonian_main, only: observable_owner, Ndim, N_FL, N_FL_eff, N_SUN, Calc_Fl_map, Projector, WF_L, WF_R, Symm, &
        &                      ham, Op_V, reconstruction_needed
   Use Operator_mod, only: Op_phase
   Use wrapul_mod, only: WRAPUL
@@ -111,6 +111,7 @@ Module qmc_walker_mod
      ! Stable identity within a parameter set. The file suffix is logical_id.
      Integer :: parameter_group, logical_id=0
      Type(Fields) :: sigma
+     Type(observable_owner) :: obs
      Type(legacy_rng_t) :: rng
      Type(Tau_workspace) :: tau
      Type(Measure_workspace) :: measure
@@ -435,10 +436,11 @@ Module qmc_walker_mod
     end Subroutine Group_error
 
     !> @brief Gather G and the phases and bind views for one synchronous slot.
-    !> @details The enclosing procedure must keep the group TARGET through
-    !> Walker_scatter, even for a noncontiguous or reversed section.
+    !> @details Keep the same TARGET live through Walker_scatter. A pointer
+    !> dummy requires association with the actual walkers, even in a reversed
+    !> section. INTENT(IN) protects the association, not the walker state.
     Subroutine Walker_gather(group)
-      Type(qmc_walker_t), target, intent(inout) :: group(:)
+      Type(qmc_walker_t), pointer, intent(in) :: group(:)
       Integer :: iw
       If (size(group)==0) Call Group_error("Empty group")
       Do iw=1,size(group)
@@ -452,15 +454,16 @@ Module qmc_walker_mod
             group(iw)%batch%member=.true.
             work%green(:,:,:,iw) = group(iw)%GR
             work%phase(iw) = group(iw)%Phase
-            work%views(iw)%sigma => group(iw)%sigma
-            work%views(iw)%rng => group(iw)%rng
+            work%views(iw)%logical_id = group(iw)%logical_id
+            group(1)%batch%views(iw)%sigma => group(iw)%sigma
+            group(1)%batch%views(iw)%rng => group(iw)%rng
          Enddo
       End associate
     end Subroutine Walker_gather
 
     !> @brief Drop every view and return G and, after an update, the phases.
     Subroutine Walker_scatter(group, updated)
-      Type(qmc_walker_t), target, intent(inout) :: group(:)
+      Type(qmc_walker_t), pointer, intent(in) :: group(:)
       Logical, intent(in) :: updated
       Integer :: iw
       If (size(group)==0) Call Group_error("Empty group")
@@ -470,11 +473,13 @@ Module qmc_walker_mod
          If (size(work%views)/=size(group)) Call Group_error("Changed group width")
          Do iw=1,size(group)
             If (.not.group(iw)%batch%member) Call Group_error("Inactive group member")
-            If (.not.associated(work%views(iw)%sigma,group(iw)%sigma) .or. &
+            If (work%views(iw)%logical_id /= group(iw)%logical_id .or. &
+                 & .not.associated(work%views(iw)%sigma,group(iw)%sigma) .or. &
                  & .not.associated(work%views(iw)%rng,group(iw)%rng)) Call Group_error("Changed group order")
          Enddo
          Do iw=1,size(group)
-            Nullify(work%views(iw)%sigma,work%views(iw)%rng)
+            Nullify(group(1)%batch%views(iw)%sigma,group(1)%batch%views(iw)%rng)
+            work%views(iw)%logical_id = -1
             group(iw)%GR(:,:,:) = work%green(:,:,:,iw)
             If (updated) group(iw)%Phase = work%phase(iw)
             group(iw)%batch%member=.false.

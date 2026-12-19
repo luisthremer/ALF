@@ -38,7 +38,7 @@
 !> only through the Predefined_Obs helpers (it declared so with Predefined_Obs_set_helpers_only), and the helpers hand
 !> each formula to this engine (Predefined_Obs_device). No model and no observable layout is known here.
 !>  * Set-up (gpu_measure_setup, end of Setup_gpu): ham%Obser and ham%ObserT run once on dummy data in RECORD mode (the
-!>    host observables are saved before and restored after); the helpers record the plan: Wick terms of scalar and local
+!>    destinations are a disposable copy of the layout); the helpers record the plan: Wick terms of scalar and local
 !>    formulas, the correlation kind and index table of each predefined correlation, dimer bond tables. The plan runs on
 !>    the device if every step has a kernel here; otherwise the model is measured on the host, and the info line gives
 !>    the reason (a host-only helper names its formula).
@@ -60,11 +60,12 @@
 #ifdef ALF_GPU
 #include "omp_capabilities.inc"
 Module gpu_measure_mod
-  Use iso_fortran_env, only: output_unit, error_unit
+  Use iso_fortran_env, only: output_unit, error_unit, int64
   Use iso_c_binding, only: c_loc, c_associated, c_ptr
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
   Use Lattices_v3, only: Lattice, Iscalar
-  Use Observables, only: Obs_FT_hook
+  Use Observables, only: Obs_FT_hook, observable_set
+  Use Hamiltonian_main, only: Observable_destination, Observable_owner_bounds
   Use Hamiltonian_main, only: ham, Obs_scal, Obs_eq, Obs_tau, Obs_local, reconstruction_needed, Symm
   Use QMC_runtime_var, only: get_Langevin, get_HMC, get_Global_MALA_moves, get_Ltau
   Use accel_kernels_mod, only: kn_corr, kn_corr_note, kn_tcorr
@@ -88,7 +89,7 @@ Use measure_mod, only: Measure_eq_host, Measure_tau_host
        &                           OBS_PLAN_TAU, OBS_STEP_GRC, OBS_STEP_SCAL, OBS_STEP_VEC, OBS_STEP_CORR, OBS_STEP_TCORR, &
        &                           OBS_STEP_DIMER, OBS_STEP_HOST, OBS_GREEN, OBS_SPINSUN, OBS_DEN, OBS_SPINMZ, OBS_GRC, &
        &                           OBS_GR, Obs_dev_record_begin, Obs_dev_record_end, Obs_dev_run_begin, Obs_dev_run_end, &
-       &                           Obs_dev_install, Obs_dev_reset, OBS_STEP_TBOND, OBS_STEP_WSUM, OBS_STEP_WCORR, &
+       &                           Obs_dev_install, Obs_dev_reset, Obs_dev_resolve_channels, OBS_STEP_TBOND, OBS_STEP_WSUM, OBS_STEP_WCORR, &
        &                           OBS_STEP_RECON, OBS_STEP_TRECON, OBS_TDIMER, OBS_COTUN, OBS_PARITY, OBS_GSIGN, &
        &                           OBS_RC_COPY, OBS_RC_PH, obs_tx, obs_ntx
   Use Observables, only: Obser_Vec, Obser_Latt, Obser_Latt_local
@@ -96,6 +97,7 @@ Use measure_mod, only: Measure_eq_host, Measure_tau_host
   Private
   Public :: Obs_declare_settings, gpu_measure_setup, gpu_measure_flush, gpu_measure_finalize, gpu_measure_eq_dev, &
        &    gpu_measure_tau_dev, gpu_measure_register_tau, gpu_measure_g_dev, Measure_eq_dev, Measure_tau_dev, gpu_ft_latt
+  Public :: gpu_measure_pool_bytes
   Public :: k_corr                                   ! test hook (testsuite/GPU.tests/56-kernel-table)
   Public :: gpu_measure_plan_ok                      ! test hook (testsuite/GPU.tests/53-gpu-obs, mode plan)
 
@@ -105,6 +107,9 @@ Use measure_mod, only: Measure_eq_host, Measure_tau_host
   Logical, Save :: symm_built = .false.
   Logical, Save :: m_msf = .false.                 ! gpu_meas_symm_fact: Symm of the measurement by the group kernels (gpu_symm_copy)
   Integer, Save :: m_N = 0, m_nb = 0, m_Nt = 0, m_neslot = 0, m_ntslot = 0, m_nd = 0, m_nfl = 0
+  ! Shape of this rank's persistent pools. Slots within one plan are shared
+  ! metadata. Each destination supplies its own offset inside the pools.
+  Integer, Save :: m_first = 0, m_owners = 1
   Integer, Allocatable, Save :: m_eslot(:), m_tslot(:)   ! pool slot of an observable (obs_refs) in acc / tacc, 0 none
   Real (Kind=Kind(0.d0)), Save :: m_ff = 1.d0              ! 1 + 1e-3 with ALF_GPU_FAULT=obs
   Integer, Allocatable, Save :: ft_list(:,:), ft_listk(:,:)
@@ -115,9 +120,10 @@ Use measure_mod, only: Measure_eq_host, Measure_tau_host
   Character (len=65), Allocatable, Save :: m_unmeas(:)   ! observables that no helper call or code of the model fills (keys as m_own)
   Character (len=48), Allocatable, Save :: m_hoststep(:)
   Real (Kind=Kind(0.d0)), Save :: ft_vec(8) = 0.d0
-  ! saved host observables of the recording (the dry ham%Obser / ham%ObserT must leave no trace)
+  ! Finite-value snapshots of the probe set for coverage and G-dependence tests.
   Type :: snap_t
-     Integer, Allocatable :: n(:), zi(:)       ! zi(i): first element of z of observable i (zi(n+1) = size(z)+1)
+     Integer, Allocatable :: n(:)
+     Integer(int64), Allocatable :: zi(:)       ! zi(i): first element of z of observable i (zi(n+1) = size(z)+1)
      Real (Kind=Kind(0.d0)), Allocatable :: s(:)
      Complex (Kind=Kind(0.d0)), Allocatable :: z(:)
   end Type snap_t
@@ -176,6 +182,7 @@ Contains
     Character (len=400) :: line
     Character (len=200) :: reason, treason
     Logical :: eq_ok, tau_ok
+    Integer :: last
     ! Fourier transform of the tau-resolved observables in Print_bin_Latt: device GEMM (any model), unless gpu_hostft
     if (gpu_active .and. .not. Accel_get_log('gpu_hostft')) then
        Obs_FT_hook => gpu_ft_latt
@@ -214,6 +221,8 @@ Contains
        if (eq_ok) then
           m_eq = .true.
           m_tau = tau_ok
+          call Observable_owner_bounds(m_first, last)
+          m_owners = last - m_first + 1
           call Obs_dev_install(eng_scal, eng_vec, eng_corr, eng_tcorr, eng_wsum, eng_wcorr, eng_recon, eng_trecon)
        endif
     endif
@@ -329,37 +338,38 @@ Contains
   !> (a helper call that was removed, for example). A lattice or local observable is filled when a recorded step writes it
   !> (obs_refs) or the run left a value in it (a formula of the fields, which reads no G); a scalar observable, which the
   !> model fills itself, when the run counted it.
-  Subroutine note_unmeasured(p)
+  Subroutine note_unmeasured(p, probe)
+    Type(observable_set), intent(in) :: probe
     Integer, intent(in) :: p
     Type (snap_t) :: sx
     Integer :: i, k
-    call snap(sx, .true.)
+    call snap(sx, probe)
     k = 0
-    if (allocated(Obs_scal)) then
-       do i = 1, size(Obs_scal)
+    if (allocated(probe%scal)) then
+       do i = 1, size(probe%scal)
           k = k + 1
-          if (p == OBS_PLAN_EQ .and. sx%n(k) == 0) call add(trim(Obs_scal(i)%File_Vec)//KEY_SCAL)
+          if (p == OBS_PLAN_EQ .and. sx%n(k) == 0) call add(trim(probe%scal(i)%File_Vec)//KEY_SCAL)
        enddo
     endif
-    if (allocated(Obs_eq)) then
-       do i = 1, size(Obs_eq)
+    if (allocated(probe%eq)) then
+       do i = 1, size(probe%eq)
           k = k + 1
-          if (p == OBS_PLAN_EQ .and. .not. (written(Obs_eq(i)%Obs_Latt) .or. filled(k))) &
-               & call add(trim(Obs_eq(i)%File_Latt)//KEY_EQ)
+          if (p == OBS_PLAN_EQ .and. .not. (written(probe%eq(i)%Obs_Latt) .or. filled(k))) &
+               & call add(trim(probe%eq(i)%File_Latt)//KEY_EQ)
        enddo
     endif
-    if (allocated(Obs_tau)) then
-       do i = 1, size(Obs_tau)
+    if (allocated(probe%tau)) then
+       do i = 1, size(probe%tau)
           k = k + 1
-          if (p == OBS_PLAN_TAU .and. .not. (written(Obs_tau(i)%Obs_Latt) .or. filled(k))) &
-               & call add(trim(Obs_tau(i)%File_Latt)//KEY_TAU)
+          if (p == OBS_PLAN_TAU .and. .not. (written(probe%tau(i)%Obs_Latt) .or. filled(k))) &
+               & call add(trim(probe%tau(i)%File_Latt)//KEY_TAU)
        enddo
     endif
-    if (allocated(Obs_local)) then
-       do i = 1, size(Obs_local)
+    if (allocated(probe%local)) then
+       do i = 1, size(probe%local)
           k = k + 1
-          if (p == OBS_PLAN_EQ .and. .not. (written_loc(Obs_local(i)%Obs_Latt) .or. filled(k))) &
-               & call add(trim(Obs_local(i)%File_Latt)//KEY_LOC)
+          if (p == OBS_PLAN_EQ .and. .not. (written_loc(probe%local(i)%Obs_Latt) .or. filled(k))) &
+               & call add(trim(probe%local(i)%File_Latt)//KEY_LOC)
        enddo
     endif
     deallocate(sx%n, sx%s, sx%z, sx%zi)
@@ -433,13 +443,13 @@ Contains
     enddo
   End Subroutine note_host_steps
 
-  !> RECORD runs of ham%Obser and ham%ObserT on dummy data, host observables saved and restored; which plans have kernels
+  !> Record the plans on an isolated set whose targets can be released before production.
   Subroutine record_plans(nsigma, eq_ok, tau_ok, reason, treason)
     Use Fields_mod, only: Fields
     Type(Fields), intent(in) :: nsigma
     Logical, intent(out) :: eq_ok, tau_ok
     Character (len=*), intent(inout) :: reason, treason
-    Type (snap_t) :: sn
+    Type(observable_set) :: probe
     Complex (Kind=Kind(0.d0)), allocatable :: Gz(:,:,:), Gy(:,:,:)
     Logical :: lk, eq_g, tau_g, rc_w
     m_nd = size(G_d,1); m_nfl = size(G_d,3)
@@ -449,24 +459,24 @@ Contains
     allocate(m_own(0), m_hoststep(0), m_unmeas(0))
     allocate(Gz(m_nd, m_nd, m_nfl), Gy(m_nd, m_nd, m_nfl))
     Gz = (0.d0, 0.d0); Gy = (0.d0, 0.d0)
-    call snap(sn, .true.)
-    ! probes (the observables are restored after each): a formula of Obser / ObserT that reads G outside the helpers
+    call probe%copy_layout(Obs_scal, Obs_local, Obs_eq, Obs_tau)
+    ! A formula of Obser / ObserT that reads G outside the helpers
     ! changes the observables differently for two different G; a reconstruction outside the helpers writes G
-    eq_g = reads_g(nsigma, OBS_PLAN_EQ)
+    eq_g = reads_g(nsigma, OBS_PLAN_EQ, probe)
     tau_g = .false.
-    if (get_Ltau() == 1 .and. allocated(Obs_tau)) tau_g = reads_g(nsigma, OBS_PLAN_TAU)
+    if (get_Ltau() == 1 .and. allocated(Obs_tau)) tau_g = reads_g(nsigma, OBS_PLAN_TAU, probe)
     rc_w = .false.
     if (reconstruction_needed) rc_w = recon_writes_g(nsigma)
     call Obs_dev_reset()
-    ! from zero, as in the probes (T44-1): no unset accumulator enters the recording run (snap restores them afterwards)
-    call ham%Init_obs(get_Ltau())
+    ! from zero, as in the probes (T44-1): no unset accumulator enters the recording run
+    call probe%reset()
     ! the sequence of the host variant (measure_mod): Calc_Fl reconstruction, then ham%Obser / ham%ObserT
     call Obs_dev_record_begin(OBS_PLAN_EQ)
     if (reconstruction_needed) call ham%GR_reconstruction(nsigma, Gz)
-    call ham%Obser(nsigma, Obs_scal, Obs_local, Obs_eq, Gz, (1.d0, 0.d0), 1, 1.d0)
+    call ham%Obser(nsigma, probe%scal, probe%local, probe%eq, Gz, (1.d0, 0.d0), 1, 1.d0)
     lk = Obs_dev_record_end()
     call note_host_steps(OBS_PLAN_EQ)
-    call note_unmeasured(OBS_PLAN_EQ)
+    call note_unmeasured(OBS_PLAN_EQ, probe)
     eq_ok = plan_ok(OBS_PLAN_EQ, lk, reason)
     if (eq_ok .and. reconstruction_needed .and. (rc_w .or. .not. has_step(OBS_PLAN_EQ, OBS_STEP_RECON))) then
        eq_ok = .false.; reason = 'Calc_Fl reconstruction outside the Predefined_Obs helpers'
@@ -482,10 +492,10 @@ Contains
           call ham%GR_reconstruction(nsigma, Gz)
           call ham%GRT_reconstruction(nsigma, Gz, Gy)
        endif
-       call ham%ObserT(nsigma, Obs_tau, 0, Gz, Gz, Gz, Gz, (1.d0, 0.d0), 1.d0)
+       call ham%ObserT(nsigma, probe%tau, 0, Gz, Gz, Gz, Gz, (1.d0, 0.d0), 1.d0)
        lk = Obs_dev_record_end()
        call note_host_steps(OBS_PLAN_TAU)
-       call note_unmeasured(OBS_PLAN_TAU)
+       call note_unmeasured(OBS_PLAN_TAU, probe)
        tau_ok = plan_ok(OBS_PLAN_TAU, lk, treason)
        if (tau_ok .and. reconstruction_needed .and. (rc_w .or. .not. has_step(OBS_PLAN_TAU, OBS_STEP_TRECON))) then
           tau_ok = .false.; treason = 'Calc_Fl reconstruction outside the Predefined_Obs helpers'
@@ -494,7 +504,6 @@ Contains
           tau_ok = .false.; treason = 'a formula of ObserT reads G outside the Predefined_Obs helpers'
        endif
     endif
-    call snap(sn, .false.)
     deallocate(Gz, Gy)
     if (eq_ok) then
        m_eq = .true.
@@ -502,27 +511,29 @@ Contains
        if (.not. m_eq) reason = 'SpinMz observables shared with another correlation'
        eq_ok = m_eq
     endif
-    if (.not. eq_ok) call Obs_dev_reset()
+    if (eq_ok) then
+       call Obs_dev_resolve_channels(probe)
+    else
+       call Obs_dev_reset()
+    endif
+    call probe%release()
   End Subroutine record_plans
 
   !> Probe of plan p (OBS_PLAN_EQ: ham%Obser, OBS_PLAN_TAU: ham%ObserT) in RECORD mode, twice, on two different G: .true. if
   !> the observables differ (a formula reads G outside the helpers, which add nothing in RECORD mode; formulas of the fields
   !> only give the same numbers twice). The observables and the plan are reset afterwards.
-  Logical Function reads_g(nsigma, p)
+  Logical Function reads_g(nsigma, p, probe)
     Use Fields_mod, only: Fields
     Type(Fields), intent(in) :: nsigma
     Integer, intent(in) :: p
-    Type (snap_t) :: s0, sa, sb
+    Type(observable_set), intent(inout) :: probe
+    Type (snap_t) :: sa, sb
     Complex (Kind=Kind(0.d0)), allocatable :: GA(:,:,:), GB(:,:,:)
     Logical :: lk
     allocate(GA(m_nd, m_nd, m_nfl), GB(m_nd, m_nd, m_nfl))
     call probe_g(GA, 1); call probe_g(GB, 2)
-    call snap(s0, .true.)
     call one_run(GA, sa)
-    call snap(s0, .false.)
-    call snap(s0, .true.)
     call one_run(GB, sb)
-    call snap(s0, .false.)
     ! a NaN or Inf in a probe never counts as the same twice (the plan then goes to the host variant); checked by the bit
     ! pattern, since -ffast-math may drop the NaN case of the compare by value (CI run 47686148435)
     reads_g = any(sa%n /= sb%n) .or. any(sa%s /= sb%s) .or. any(sa%z /= sb%z) &
@@ -538,20 +549,20 @@ Contains
       Type (snap_t), intent(inout) :: sx
       call Obs_dev_reset()
       ! the accumulators are not set yet at Device_setup (Alloc_obs has run, Init_obs not; KNOWN_ISSUES T44-1): from zero, so
-      ! both probes add to the same finite numbers (snap restores them afterwards)
-      call ham%Init_obs(get_Ltau())
+      ! both probes add to the same finite numbers
+      call probe%reset()
       call Obs_dev_record_begin(p)
       if (p == OBS_PLAN_EQ) then
-         call ham%Obser(nsigma, Obs_scal, Obs_local, Obs_eq, G, (1.d0, 0.d0), 1, 1.d0)
+         call ham%Obser(nsigma, probe%scal, probe%local, probe%eq, G, (1.d0, 0.d0), 1, 1.d0)
       else
-         call ham%ObserT(nsigma, Obs_tau, 0, G, G, G, G, (1.d0, 0.d0), 1.d0)
+         call ham%ObserT(nsigma, probe%tau, 0, G, G, G, G, (1.d0, 0.d0), 1.d0)
       endif
       lk = Obs_dev_record_end()
       ! negative control ALF_GPU_FAULT=ownloop (debug build): the first scalar observable of the model reads G in a loop of
       ! its own, as a model that bypasses the helpers would
-      if (p == OBS_PLAN_EQ .and. Debug_is('gpu_fault', 'ownloop') .and. allocated(Obs_scal)) &
-           & Obs_scal(1)%Obs_vec(1) = Obs_scal(1)%Obs_vec(1) + G(1,2,1)
-      call snap(sx, .true.)
+      if (p == OBS_PLAN_EQ .and. Debug_is('gpu_fault', 'ownloop') .and. allocated(probe%scal)) &
+           & probe%scal(1)%Obs_vec(1) = probe%scal(1)%Obs_vec(1) + G(1,2,1)
+      call snap(sx, probe)
     End Subroutine one_run
   End Function reads_g
 
@@ -773,85 +784,76 @@ Contains
     if (obs_ntarget > 0) ob_tg(:,1:obs_ntarget) = obs_tg(:,1:obs_ntarget)
   End Subroutine build_tables
 
-  !> save (.true.) or restore (.false.) the counters and values of every host observable
-  Subroutine snap(sn, save)
+  !> Snapshot only the probe values. A sum of several lattice sizes may exceed the default integer range.
+  Subroutine snap(sn, probe)
     Type (snap_t), intent(inout) :: sn
-    Logical, intent(in) :: save
-    Integer :: ni, nz
+    Type(observable_set), intent(in) :: probe
+    Integer :: ni, stat
+    Integer(int64) :: nz
     ni = 0; nz = 0
-    if (save) then
-       allocate(sn%n(cnt_n()), sn%s(cnt_n()), sn%z(cnt_z()), sn%zi(cnt_n()+1))
-    endif
-    if (allocated(Obs_scal)) call walk_vec(Obs_scal)
-    if (allocated(Obs_eq)) call walk_latt(Obs_eq)
-    if (allocated(Obs_tau)) call walk_latt(Obs_tau)
-    if (allocated(Obs_local)) call walk_loc(Obs_local)
-    if (save) sn%zi(ni+1) = nz + 1
-    if (.not. save) deallocate(sn%n, sn%s, sn%z, sn%zi)
+    allocate(sn%n(cnt_n()), sn%s(cnt_n()), sn%z(cnt_z()), sn%zi(cnt_n()+1), stat=stat)
+    if (stat /= 0) call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+    if (allocated(probe%scal)) call walk_vec(probe%scal)
+    if (allocated(probe%eq)) call walk_latt(probe%eq)
+    if (allocated(probe%tau)) call walk_latt(probe%tau)
+    if (allocated(probe%local)) call walk_loc(probe%local)
+    sn%zi(ni+1) = nz + 1
   contains
     Integer Function cnt_n()
       cnt_n = 0
-      if (allocated(Obs_scal)) cnt_n = cnt_n + size(Obs_scal)
-      if (allocated(Obs_eq)) cnt_n = cnt_n + size(Obs_eq)
-      if (allocated(Obs_tau)) cnt_n = cnt_n + size(Obs_tau)
-      if (allocated(Obs_local)) cnt_n = cnt_n + size(Obs_local)
+      if (allocated(probe%scal)) cnt_n = cnt_n + size(probe%scal)
+      if (allocated(probe%eq)) cnt_n = cnt_n + size(probe%eq)
+      if (allocated(probe%tau)) cnt_n = cnt_n + size(probe%tau)
+      if (allocated(probe%local)) cnt_n = cnt_n + size(probe%local)
     End Function cnt_n
-    Integer Function cnt_z()
+    Integer(int64) Function cnt_z()
       Integer :: i
       cnt_z = 0
-      if (allocated(Obs_scal)) then
-         do i = 1, size(Obs_scal); cnt_z = cnt_z + size(Obs_scal(i)%Obs_vec); enddo
+      if (allocated(probe%scal)) then
+         do i = 1, size(probe%scal); cnt_z = cnt_z + size(probe%scal(i)%Obs_vec,kind=int64); enddo
       endif
-      if (allocated(Obs_eq)) then
-         do i = 1, size(Obs_eq); cnt_z = cnt_z + size(Obs_eq(i)%Obs_Latt) + size(Obs_eq(i)%Obs_Latt0); enddo
+      if (allocated(probe%eq)) then
+         do i = 1, size(probe%eq); cnt_z = cnt_z + size(probe%eq(i)%Obs_Latt,kind=int64) + size(probe%eq(i)%Obs_Latt0,kind=int64); enddo
       endif
-      if (allocated(Obs_tau)) then
-         do i = 1, size(Obs_tau); cnt_z = cnt_z + size(Obs_tau(i)%Obs_Latt) + size(Obs_tau(i)%Obs_Latt0); enddo
+      if (allocated(probe%tau)) then
+         do i = 1, size(probe%tau); cnt_z = cnt_z + size(probe%tau(i)%Obs_Latt,kind=int64) + size(probe%tau(i)%Obs_Latt0,kind=int64); enddo
       endif
-      if (allocated(Obs_local)) then
-         do i = 1, size(Obs_local); cnt_z = cnt_z + size(Obs_local(i)%Obs_Latt); enddo
+      if (allocated(probe%local)) then
+         do i = 1, size(probe%local); cnt_z = cnt_z + size(probe%local(i)%Obs_Latt,kind=int64); enddo
       endif
     End Function cnt_z
     Subroutine one(n, s)
-      Integer, intent(inout) :: n
-      Real (Kind=Kind(0.d0)), intent(inout) :: s
+      Integer, intent(in) :: n
+      Real (Kind=Kind(0.d0)), intent(in) :: s
       ni = ni + 1
-      if (save) then
-         sn%n(ni) = n; sn%s(ni) = s; sn%zi(ni) = nz + 1
-      else
-         n = sn%n(ni); s = sn%s(ni)
-      endif
+      sn%n(ni) = n; sn%s(ni) = s; sn%zi(ni) = nz + 1
     End Subroutine one
     Subroutine arr(x, m)
-      Integer, intent(in) :: m
-      Complex (Kind=Kind(0.d0)), intent(inout) :: x(m)
-      if (save) then
-         sn%z(nz+1:nz+m) = x
-      else
-         x = sn%z(nz+1:nz+m)
-      endif
+      Integer(int64), intent(in) :: m
+      Complex (Kind=Kind(0.d0)), intent(in) :: x(m)
+      sn%z(nz+1:nz+m) = x
       nz = nz + m
     End Subroutine arr
     Subroutine walk_vec(o)
-      Type (Obser_Vec), intent(inout) :: o(:)
+      Type (Obser_Vec), intent(in) :: o(:)
       Integer :: i
       do i = 1, size(o)
-         call one(o(i)%N, o(i)%Ave_sign); call arr(o(i)%Obs_vec, size(o(i)%Obs_vec))
+         call one(o(i)%N, o(i)%Ave_sign); call arr(o(i)%Obs_vec, size(o(i)%Obs_vec,kind=int64))
       enddo
     End Subroutine walk_vec
     Subroutine walk_latt(o)
-      Type (Obser_Latt), intent(inout) :: o(:)
+      Type (Obser_Latt), intent(in) :: o(:)
       Integer :: i
       do i = 1, size(o)
          call one(o(i)%N, o(i)%Ave_sign)
-         call arr(o(i)%Obs_Latt, size(o(i)%Obs_Latt)); call arr(o(i)%Obs_Latt0, size(o(i)%Obs_Latt0))
+         call arr(o(i)%Obs_Latt, size(o(i)%Obs_Latt,kind=int64)); call arr(o(i)%Obs_Latt0, size(o(i)%Obs_Latt0,kind=int64))
       enddo
     End Subroutine walk_latt
     Subroutine walk_loc(o)
-      Type (Obser_Latt_local), intent(inout) :: o(:)
+      Type (Obser_Latt_local), intent(in) :: o(:)
       Integer :: i
       do i = 1, size(o)
-         call one(o(i)%N, o(i)%Ave_sign); call arr(o(i)%Obs_Latt, size(o(i)%Obs_Latt))
+         call one(o(i)%N, o(i)%Ave_sign); call arr(o(i)%Obs_Latt, size(o(i)%Obs_Latt,kind=int64))
       enddo
     End Subroutine walk_loc
   End Subroutine snap
@@ -865,6 +867,7 @@ Contains
     Use field_state_mod, only: field_view_t, Fields_views_valid
     Use slot_measure_mod, only: Measure_workspace
     Type(Measure_workspace), intent(inout) :: measure
+    Type(observable_set), pointer :: dest
     Type(field_view_t), intent(in) :: lanes(:)
     Integer, intent(in) :: n, nfl, nw, ntau
     Complex (Kind=Kind(0.d0)), intent(inout) :: G(n, n, nfl, nw)
@@ -879,6 +882,7 @@ Contains
        call Measure_eq_host(measure, lanes, G, n, nfl, nw, phase, ntau, weight)
        return
     endif
+    dest => Observable_destination(lanes(1)%logical_id)
     call measure%reset(n,nfl,m_symm,.false.)
     if (.not. m_dev) call alloc_dev()
     if (m_symm) then                  ! measure on Symm(G), G_d stays as it is
@@ -895,11 +899,19 @@ Contains
        enddo
        call Obs_dev_run_begin(OBS_PLAN_EQ)
        if (reconstruction_needed) call ham%GR_reconstruction(lanes(1)%sigma, Gw)
-       call ham%Obser(lanes(1)%sigma, Obs_scal, Obs_local, Obs_eq, Gw, phase(1), ntau, weight)
+       if (associated(dest)) then
+          call ham%Obser(lanes(1)%sigma, dest%scal, dest%local, dest%eq, Gw, phase(1), ntau, weight)
+       else
+          call ham%Obser(lanes(1)%sigma, Obs_scal, Obs_local, Obs_eq, Gw, phase(1), ntau, weight)
+       endif
     else
        call Obs_dev_run_begin(OBS_PLAN_EQ)
        if (reconstruction_needed) call ham%GR_reconstruction(lanes(1)%sigma, G_d)     ! flavours not computed, as the host variant does in G
-       call ham%Obser(lanes(1)%sigma, Obs_scal, Obs_local, Obs_eq, G_d, phase(1), ntau, weight)
+       if (associated(dest)) then
+          call ham%Obser(lanes(1)%sigma, dest%scal, dest%local, dest%eq, G_d, phase(1), ntau, weight)
+       else
+          call ham%Obser(lanes(1)%sigma, Obs_scal, Obs_local, Obs_eq, G_d, phase(1), ntau, weight)
+       endif
     endif
     call Obs_dev_run_end()
     call measure%complete()
@@ -914,6 +926,7 @@ Contains
     Use field_state_mod, only: field_view_t, Fields_views_valid
     Use slot_measure_mod, only: Measure_workspace
     Type(Measure_workspace), intent(inout) :: measure
+    Type(observable_set), pointer :: dest
     Type(field_view_t), intent(in) :: lanes(:)
     Integer, intent(in) :: n, nfl, nw, nt, t, t0
     Logical, intent(in) :: with_eq
@@ -930,6 +943,7 @@ Contains
        call Measure_tau_host(measure, lanes, GT0, G0T, G00, GTT, n, nfl, nw, phase, nt, t, t0, weight, with_eq)
        return
     endif
+    dest => Observable_destination(lanes(1)%logical_id)
     call measure%reset(n,nfl,m_symm,.true.)
     if (.not. m_tdev) call alloc_tdev()
     if (m_symm) then
@@ -958,7 +972,11 @@ Contains
           call ham%GR_reconstruction(lanes(1)%sigma, Ts(:,:,:,4))
           call ham%GRT_reconstruction(lanes(1)%sigma, Ts(:,:,:,1), Ts(:,:,:,2))
        endif
-       call ham%ObserT(lanes(1)%sigma, Obs_tau, nt, Ts(:,:,:,1), Ts(:,:,:,2), Ts(:,:,:,3), Ts(:,:,:,4), phase(1), weight)
+       if (associated(dest)) then
+          call ham%ObserT(lanes(1)%sigma, dest%tau, nt, Ts(:,:,:,1), Ts(:,:,:,2), Ts(:,:,:,3), Ts(:,:,:,4), phase(1), weight)
+       else
+          call ham%ObserT(lanes(1)%sigma, Obs_tau, nt, Ts(:,:,:,1), Ts(:,:,:,2), Ts(:,:,:,3), Ts(:,:,:,4), phase(1), weight)
+       endif
     else
        call Obs_dev_run_begin(OBS_PLAN_TAU)
        if (reconstruction_needed) then
@@ -966,7 +984,11 @@ Contains
           call ham%GR_reconstruction(lanes(1)%sigma, GTT(:,:,:,1))
           call ham%GRT_reconstruction(lanes(1)%sigma, GT0(:,:,:,1), G0T(:,:,:,1))
        endif
-       call ham%ObserT(lanes(1)%sigma, Obs_tau, nt, GT0(:,:,:,1), G0T(:,:,:,1), G00(:,:,:,1), GTT(:,:,:,1), phase(1), weight)
+       if (associated(dest)) then
+          call ham%ObserT(lanes(1)%sigma, dest%tau, nt, GT0(:,:,:,1), G0T(:,:,:,1), G00(:,:,:,1), GTT(:,:,:,1), phase(1), weight)
+       else
+          call ham%ObserT(lanes(1)%sigma, Obs_tau, nt, GT0(:,:,:,1), G0T(:,:,:,1), G00(:,:,:,1), GTT(:,:,:,1), phase(1), weight)
+       endif
     endif
     call Obs_dev_run_end()
     measure%g00_same = m_symm  ! TAU_M invalidates the cache before begin and each stabilisation
@@ -993,10 +1015,55 @@ Contains
     call la_zgemm('N', 'N', nd, nd, nd, cone, Tmp, nd, Bsy(1,1,nf), nd, czero, out, nd)
   End Subroutine symm_apply
 
+  !> Check the padded pool size before allocating it or passing the element
+  !> count to Sync_to_device/host, both of which take a default integer.
+  Integer Function pool_extent(stride, dimensions) result(slots)
+    Integer, intent(in) :: stride, dimensions(:)
+    Integer :: i, elements
+
+    if (stride < 0 .or. stride > huge(slots)/m_owners) call pool_error()
+    slots = max(1, stride*m_owners)
+    elements = slots
+    do i = 1, size(dimensions)
+       if (dimensions(i) < 1 .or. dimensions(i) > huge(slots)/elements) call pool_error()
+       elements = elements*dimensions(i)
+    enddo
+  End Function pool_extent
+
+  Subroutine pool_error()
+    write(error_unit,*) 'Device observable pool exceeds the supported element count'
+    call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
+  End Subroutine pool_error
+
+  !> @brief Bytes in one copy of the currently allocated deferred observable accumulators.
+  !> @details Includes padding, backgrounds and every local walker. The
+  !> host mirror and the device each need this amount when all plans run.
+  Integer(int64) Function gpu_measure_pool_bytes() result(bytes)
+    Integer(int64) :: elements
+    elements = 0_int64
+    if (m_dev) elements = size(acc,kind=int64) + size(acc0,kind=int64) + size(ob_vacc,kind=int64)
+    if (m_tdev) elements = elements + size(tacc,kind=int64) + size(tacc0,kind=int64)
+    bytes = elements*(storage_size((0.d0, 0.d0))/8)
+  End Function gpu_measure_pool_bytes
+
+  !> All products were checked before pool allocation. Leave immutable table indices unchanged.
+  Integer Function pool_offset(slot, stride) result(offset)
+    Integer, intent(in) :: slot, stride
+    if (slot < 1 .or. slot > m_owners) then
+       write(error_unit,*) 'Invalid device observable owner', slot
+       call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
+    endif
+    offset = (slot - 1)*stride
+  End Function pool_offset
+
   !> equal-time pools (zeroed) and the plan tables, copied once at the first device measurement
   Subroutine alloc_dev()
     Implicit none
-    allocate(acc(m_N,1,m_nb,m_nb,max(m_neslot,1)), acc0(m_nb,max(m_neslot,1)), ob_vacc(max(obs_ntarget,1)))
+    Integer :: stat, epool, vpool
+    epool = pool_extent(m_neslot, [m_N, m_nb, m_nb])
+    vpool = pool_extent(obs_ntarget, [1])
+    allocate(acc(m_N,1,m_nb,m_nb,epool), acc0(m_nb,epool), ob_vacc(vpool), stat=stat)
+    if (stat /= 0) call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
     acc = (0.d0, 0.d0); acc0 = (0.d0, 0.d0); ob_vacc = (0.d0, 0.d0)
     call Dev_map_obs()
     m_dev = .true.
@@ -1005,8 +1072,13 @@ Contains
   !> time-displaced pools (zeroed), copied once
   Subroutine alloc_tdev()
     Implicit none
+    Integer :: stat, tpool
+    ! Projector and host tau paths can record an eligible plan without
+    ! ever requesting this pool. Check the bound only on a device call.
+    tpool = pool_extent(m_ntslot, [m_N, m_Nt, m_nb, m_nb])
     if (.not. m_dev) call alloc_dev()
-    allocate(tacc(m_N,m_Nt,m_nb,m_nb,max(m_ntslot,1)), tacc0(m_nb,max(m_ntslot,1)))
+    allocate(tacc(m_N,m_Nt,m_nb,m_nb,tpool), tacc0(m_nb,tpool), stat=stat)
+    if (stat /= 0) call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
     tacc = (0.d0, 0.d0); tacc0 = (0.d0, 0.d0)
     call Dev_map_obs_tau()
     m_tdev = .true.
@@ -1044,8 +1116,9 @@ Contains
     enddo
   End Subroutine k_terms
 
-  !> targets g0..g1 (terms from ob_tg(3,g) to the next target's first term - 1, the last to t1): ob_vacc(g) += ZW sum
-  Subroutine k_targets(g0, g1, t1, wr, wi, nd, nfl, Gm)
+  !> targets g0..g1 (terms from ob_tg(3,g) to the next target's first term - 1, the last to t1): ob_vacc(offset+g) += ZW sum
+  Subroutine k_targets(offset, g0, g1, t1, wr, wi, nd, nfl, Gm)
+    Integer, intent(in) :: offset
     Integer, intent(in) :: g0, g1, t1, nd, nfl
     Real (Kind=Kind(0.d0)), intent(in) :: wr, wi
     Complex (Kind=Kind(0.d0)), intent(in) :: Gm(nd,nd,nfl)
@@ -1060,7 +1133,7 @@ Contains
           s = s + ob_tc(t)*elem(ob_te(1,t), ob_te(2,t), ob_te(3,t), ob_te(4,t), nd, nfl, Gm) &
                &          *elem(ob_te(5,t), ob_te(6,t), ob_te(7,t), ob_te(8,t), nd, nfl, Gm)
        enddo
-       ob_vacc(g) = ob_vacc(g) + s*cmplx(wr, wi, kind(0.d0))
+       ob_vacc(offset+g) = ob_vacc(offset+g) + s*cmplx(wr, wi, kind(0.d0))
     enddo
   End Subroutine k_targets
 
@@ -1077,38 +1150,42 @@ Contains
     Z = (obs_steps(k)%c0 + s)*m_ff
   End Subroutine eng_scal
 
-  Subroutine eng_vec(k, ZW)
-    Integer, intent(in) :: k
+  Subroutine eng_vec(k, slot, ZW)
+    Integer, intent(in) :: k, slot
     Complex (Kind=Kind(0.d0)), intent(in) :: ZW
     Real (Kind=Kind(0.d0)) :: wr, wi
+    Integer :: offset
+    offset = pool_offset(slot, obs_ntarget)
     if (obs_steps(k)%g1 < obs_steps(k)%g0) return
     wr = real(ZW)*m_ff; wi = aimag(ZW)*m_ff
     if (m_symm) then
-       call k_targets(obs_steps(k)%g0, obs_steps(k)%g1, obs_steps(k)%t1, wr, wi, m_nd, m_nfl, Gw)
+       call k_targets(offset, obs_steps(k)%g0, obs_steps(k)%g1, obs_steps(k)%t1, wr, wi, m_nd, m_nfl, Gw)
     else
-       call k_targets(obs_steps(k)%g0, obs_steps(k)%g1, obs_steps(k)%t1, wr, wi, m_nd, m_nfl, G_d)
+       call k_targets(offset, obs_steps(k)%g0, obs_steps(k)%g1, obs_steps(k)%t1, wr, wi, m_nd, m_nfl, G_d)
     endif
   End Subroutine eng_vec
 
-  Subroutine eng_corr(k, G, nd, nfl, ZW)
-    Integer, intent(in) :: k, nd, nfl
+  Subroutine eng_corr(k, slot, G, nd, nfl, ZW)
+    Integer, intent(in) :: k, slot, nd, nfl
     Complex (Kind=Kind(0.d0)), intent(in) :: G(nd, nd, nfl), ZW
     Real (Kind=Kind(0.d0)) :: wr, wi
+    Integer :: offset
+    offset = pool_offset(slot, m_neslot)
     wr = real(ZW)*m_ff*obs_steps(k)%scale; wi = aimag(ZW)*m_ff*obs_steps(k)%scale
     associate (s => obs_steps(k))
       if (s%knd == OBS_STEP_DIMER) then
          if (nfl == 1 .and. s%nsun == 2) then
-            call k_dimer(m_eslot(s%ref(1)), s%n, s%norb, dble(s%nsun), wr, wi, nd, G, ob_ti(s%i0+1))
+            call k_dimer(offset+m_eslot(s%ref(1)), s%n, s%norb, dble(s%nsun), wr, wi, nd, G, ob_ti(s%i0+1))
          else
             if (nfl == 1) call check_nsun(s%nsun)
-            call k_dimer_any(m_eslot(s%ref(1)), s%n, s%norb, nfl, s%nsun, wr, wi, nd, G, ob_ti(s%i0+1))
+            call k_dimer_any(offset+m_eslot(s%ref(1)), s%n, s%norb, nfl, s%nsun, wr, wi, nd, G, ob_ti(s%i0+1))
          endif
          return
       endif
       if (s%sub == OBS_SPINMZ .and. (s%nsun /= 1 .or. nfl /= 2)) return   ! the host routine measures only N_FL 2, N_SUN 1
       if (s%sub == OBS_SPINSUN .and. nfl /= 1) return                     ! the host routine measures only N_FL 1 (#44)
       ! backend kernels index the pool with the step's orbital count: only if it is the pool's
-      call k_corr(m_eslot(s%ref(1)), s%sub, s%n, s%norb, nfl, dble(s%nsun), sqrt(3.d0), wr, wi, nd, G, ob_ti(s%i0+1), &
+      call k_corr(offset+m_eslot(s%ref(1)), s%sub, s%n, s%norb, nfl, dble(s%nsun), sqrt(3.d0), wr, wi, nd, G, ob_ti(s%i0+1), &
            &      s%norb == m_nb)
     end associate
   End Subroutine eng_corr
@@ -1123,23 +1200,25 @@ Contains
     Endif
   End Subroutine check_nsun
 
-  Subroutine eng_tcorr(k, nt, GT0, G0T, G00, GTT, nd, nfl, ZW)
-    Integer, intent(in) :: k, nt, nd, nfl
+  Subroutine eng_tcorr(k, slot, nt, GT0, G0T, G00, GTT, nd, nfl, ZW)
+    Integer, intent(in) :: k, slot, nt, nd, nfl
     Complex (Kind=Kind(0.d0)), intent(in) :: GT0(nd, nd, nfl), G0T(nd, nd, nfl), G00(nd, nd, nfl), GTT(nd, nd, nfl), ZW
     Real (Kind=Kind(0.d0)) :: wr, wi
+    Integer :: offset
+    offset = pool_offset(slot, m_ntslot)
     wr = real(ZW)*m_ff*obs_steps(k)%scale; wi = aimag(ZW)*m_ff*obs_steps(k)%scale
     associate (s => obs_steps(k))
       if (s%knd == OBS_STEP_TBOND) then
          if (nfl == 1 .and. s%nsun == 2) then
-            call k_tbond(m_tslot(s%ref(1)), s%sub, nt, wr, wi, s%n, s%norb, nd, GT0, G0T, G00, GTT, ob_ti(s%i0+1))
+            call k_tbond(offset+m_tslot(s%ref(1)), s%sub, nt, wr, wi, s%n, s%norb, nd, GT0, G0T, G00, GTT, ob_ti(s%i0+1))
          else
             if (nfl == 1) call check_nsun(s%nsun)
-            call k_tbond_any(m_tslot(s%ref(1)), s%sub, nt, wr, wi, s%n, s%norb, nfl, s%nsun, nd, GT0, G0T, G00, GTT, &
+            call k_tbond_any(offset+m_tslot(s%ref(1)), s%sub, nt, wr, wi, s%n, s%norb, nfl, s%nsun, nd, GT0, G0T, G00, GTT, &
                  &           ob_ti(s%i0+1))
          endif
          return
       endif
-      call k_tcorr(m_tslot(s%ref(1)), s%sub, nt, wr, wi, s%n, s%norb, nfl, s%nsun, nd, GT0, G0T, G00, GTT, ob_ti(s%i0+1))
+      call k_tcorr(offset+m_tslot(s%ref(1)), s%sub, nt, wr, wi, s%n, s%norb, nfl, s%nsun, nd, GT0, G0T, G00, GTT, ob_ti(s%i0+1))
     end associate
   End Subroutine eng_tcorr
 
@@ -1977,18 +2056,20 @@ Contains
     enddo
   End Subroutine k_wsum
 
-  Subroutine eng_wcorr(k, ZW, w, nw)
-    Integer, intent(in) :: k, nw
+  Subroutine eng_wcorr(k, slot, ZW, w, nw)
+    Integer, intent(in) :: k, slot, nw
     Complex (Kind=Kind(0.d0)), intent(in) :: ZW
     Real (Kind=Kind(0.d0)), intent(in) :: w(nw)
     Real (Kind=Kind(0.d0)) :: wr, wi
+    Integer :: offset
+    offset = pool_offset(slot, m_neslot)
     wr = real(ZW)*m_ff; wi = aimag(ZW)*m_ff
     call put_weights(w, nw)
     associate (s => obs_steps(k))
       if (m_symm) then
-         call k_wcorr(m_eslot(s%ref(1)), s%sub, s%n, s%nsun, wr, wi, m_nd, m_nfl, Gw)
+         call k_wcorr(offset+m_eslot(s%ref(1)), s%sub, s%n, s%nsun, wr, wi, m_nd, m_nfl, Gw)
       else
-         call k_wcorr(m_eslot(s%ref(1)), s%sub, s%n, s%nsun, wr, wi, m_nd, m_nfl, G_d)
+         call k_wcorr(offset+m_eslot(s%ref(1)), s%sub, s%n, s%nsun, wr, wi, m_nd, m_nfl, G_d)
       endif
     end associate
   End Subroutine eng_wcorr
@@ -2133,18 +2214,19 @@ Contains
 !--------------------------------------------------------------------
   Subroutine gpu_measure_flush()
     Implicit none
-    Integer :: r, g, n3, n4, nt
-    ! the host observables through local pointers (obs_refs is protected: its pointers are not changed, their targets are)
-    Complex (Kind=Kind(0.d0)), Pointer :: pl(:,:,:,:), pl0(:), plc(:,:,:)
+    Type(observable_set), pointer :: dest
+    Integer :: slot
+
     if (m_tdev) then
        call Sync_to_host('tau observables, end of bin', size(tacc), tacc)
        call Sync_to_host('tau observables, end of bin', size(tacc0), tacc0)
-       do r = 1, obs_nref
-          if (m_tslot(r) == 0) cycle
-          pl => obs_refs(r)%latt; pl0 => obs_refs(r)%latt0
-          nt = size(pl,2); n3 = size(pl,3); n4 = size(pl,4)
-          pl = pl + tacc(:,1:nt,1:n3,1:n4,m_tslot(r))
-          if (obs_refs(r)%with_latt0) pl0 = pl0 + tacc0(1:size(pl0),m_tslot(r))
+       do slot = 1, m_owners
+          dest => Observable_destination(m_first + (slot-1))
+          if (associated(dest)) then
+             call flush_tau(dest%tau, (slot-1)*m_ntslot)
+          else
+             call flush_tau(Obs_tau, 0)
+          endif
        enddo
        tacc = (0.d0, 0.d0); tacc0 = (0.d0, 0.d0)
        ! H->D: zero the device accumulators again
@@ -2155,22 +2237,54 @@ Contains
     call Sync_to_host('observables, end of bin', size(acc), acc)
     call Sync_to_host('observables, end of bin', size(acc0), acc0)
     call Sync_to_host('observables, end of bin', size(ob_vacc), ob_vacc)
-    do r = 1, obs_nref
-       if (m_eslot(r) == 0) cycle
-       pl => obs_refs(r)%latt; pl0 => obs_refs(r)%latt0
-       n3 = size(pl,3); n4 = size(pl,4)
-       pl = pl + acc(:,:,1:n3,1:n4,m_eslot(r))
-       if (obs_refs(r)%with_latt0) pl0 = pl0 + acc0(1:size(pl0),m_eslot(r))
-    enddo
-    do g = 1, obs_ntarget
-       plc => obs_refs(obs_tg(1,g))%loc
-       call add_at(plc, obs_tg(2,g), ob_vacc(g))
+    do slot = 1, m_owners
+       dest => Observable_destination(m_first + (slot-1))
+       if (associated(dest)) then
+          call flush_eq(dest%eq, dest%local, (slot-1)*m_neslot, (slot-1)*obs_ntarget)
+       else
+          call flush_eq(Obs_eq, Obs_local, 0, 0)
+       endif
     enddo
     acc = (0.d0, 0.d0); acc0 = (0.d0, 0.d0); ob_vacc = (0.d0, 0.d0)
     call Sync_to_device('observables, end of bin', size(acc), acc)
     call Sync_to_device('observables, end of bin', size(acc0), acc0)
     call Sync_to_device('observables, end of bin', size(ob_vacc), ob_vacc)
   contains
+    Subroutine flush_tau(Obs_tau, offset)
+      Type(Obser_Latt), allocatable, intent(inout) :: Obs_tau(:)
+      Integer, intent(in) :: offset
+      Integer :: r, k, n3, n4, nt
+      do r = 1, obs_nref
+         if (m_tslot(r) == 0) cycle
+         k = offset + m_tslot(r)
+         associate (o => Obs_tau(obs_refs(r)%channel))
+           nt = size(o%Obs_Latt,2); n3 = size(o%Obs_Latt,3); n4 = size(o%Obs_Latt,4)
+           o%Obs_Latt = o%Obs_Latt + tacc(:,1:nt,1:n3,1:n4,k)
+           if (obs_refs(r)%with_latt0) o%Obs_Latt0 = o%Obs_Latt0 + tacc0(1:size(o%Obs_Latt0),k)
+         end associate
+      enddo
+    End Subroutine flush_tau
+
+    Subroutine flush_eq(Obs_eq, Obs_local, offset, voffset)
+      Type(Obser_Latt), allocatable, intent(inout) :: Obs_eq(:)
+      Type(Obser_Latt_local), allocatable, intent(inout) :: Obs_local(:)
+      Integer, intent(in) :: offset, voffset
+      Integer :: r, g, k, n3, n4
+      do r = 1, obs_nref
+         if (m_eslot(r) == 0) cycle
+         k = offset + m_eslot(r)
+         associate (o => Obs_eq(obs_refs(r)%channel))
+           n3 = size(o%Obs_Latt,3); n4 = size(o%Obs_Latt,4)
+           o%Obs_Latt = o%Obs_Latt + acc(:,:,1:n3,1:n4,k)
+           if (obs_refs(r)%with_latt0) o%Obs_Latt0 = o%Obs_Latt0 + acc0(1:size(o%Obs_Latt0),k)
+         end associate
+      enddo
+      do g = 1, obs_ntarget
+         r = obs_tg(1,g)
+         call add_at(Obs_local(obs_refs(r)%channel)%Obs_Latt, obs_tg(2,g), ob_vacc(voffset+g))
+      enddo
+    End Subroutine flush_eq
+
     Subroutine add_at(x, e, v)
       Complex (Kind=Kind(0.d0)), intent(inout) :: x(*)
       Integer, intent(in) :: e
@@ -2211,6 +2325,7 @@ Contains
     if (allocated(ob_ti)) deallocate(ob_ti, ob_te, ob_tc, ob_tg, ob_tx, ob_w)
     if (allocated(m_eslot)) deallocate(m_eslot, m_tslot)
     m_eq = .false.; m_tau = .false.
+    m_first = 0; m_owners = 1
     call Obs_dev_reset()
   End Subroutine gpu_measure_finalize
 

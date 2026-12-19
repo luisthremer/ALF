@@ -51,7 +51,8 @@ module qmc_init_mod
        &                     get_n_global_tau, get_n_global_tau_mala, get_nbin, get_nwrap, get_sequential_mala, &
        &                     read_and_broadcast_qmc_var_and_ham_name, set_mpi_per_parameter_set, &
        &                     apply_CPU_MAX_policy, get_N_walkers, get_Unstable_threshold
-  Use Hamiltonian_main, only: ham, Clear_Ham_state, Set_Group_Comm, Ltrot, Group_Comm
+  Use Hamiltonian_main, only: ham, Clear_Ham_state, Set_Group_Comm, Ltrot, Group_Comm, &
+       & Setup_observable_owners, Clear_observable_owners
   Use Control, only: Control_init, Control_Print, Control_set_threshold
   Use accel_config_mod, only: Accel_get_real
   Use tempering_mod, only: Tempering_setup, Tempering_folder
@@ -108,6 +109,7 @@ contains
     Call Control_set_threshold(get_Unstable_threshold())
     Call Control_init(Group_Comm)
     Call ham%Alloc_obs(get_Ltau())
+    Call Setup_observable_owners(walkers%obs, walkers%logical_id)
     Do iw = 1, size(walkers)
        Call Walker_layout(walkers(iw), Ltrot, get_Nwrap())
     Enddo
@@ -126,6 +128,7 @@ contains
        Call Device_retire(walkers(iw))
     Enddo
     Call Device_finalize(walkers(1))
+    Call Clear_observable_owners(walkers%obs)
     Do iw = 1, size(walkers)
        Call Walker_dealloc(walkers(iw))
     Enddo

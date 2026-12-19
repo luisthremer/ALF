@@ -153,15 +153,15 @@
 
     Module Hamiltonian_main
       Use runtime_error_mod, only: Terminate_on_error, ERROR_HAMILTONIAN, Is_finite
-      Use comm_mod, only: is_root
+      Use comm_mod, only: is_root, comm_allreduce_sum_i4
       Use files_mod, only: str_to_upper
       Use Operator_mod, only: Operator, Op_V_is_symmetric, Op_clear
       Use WaveFunction_mod, only: WaveFunction, WF_clear
-      Use Observables, only: Obser_Vec, Obser_Latt, Obser_Latt_Local, &
+      Use Observables, only: observable_set, Obser_Vec, Obser_Latt, Obser_Latt_Local, &
            &                 Obser_Vec_Init, Obser_Latt_Init, Obser_Latt_Local_Init, &
            &                 Print_bin_Vec, Print_bin_Latt, Print_bin_Latt_Local
       Use Fields_mod, only: Fields
-      use iso_fortran_env, only: output_unit, error_unit
+      use iso_fortran_env, only: output_unit, error_unit, int64
       
     Implicit none
     
@@ -169,6 +169,8 @@
     public :: Alloc_Ham, ham_base, ham, LOG_T0_REJECTED, Validate_Ham_Variables
     public :: Ham_Trotter_slices, Ham_Trotter_warn
     public :: Setup_flavor_map, Clear_Ham_state, Set_Group_Comm, Set_model_for_testing
+    public :: Setup_observable_owners, Clear_observable_owners, Observable_owner_bounds, Observable_destination
+    public :: Observable_host_bytes, Pool_observables
     public :: Obs_scal, Obs_eq, Obs_tau, Obs_local   ! read by the device variant of the slot measure (Predefined_Obs helpers)
       
       ! Sentinel value for rejected global moves in log scale
@@ -228,7 +230,14 @@
       Logical      , public        :: leap_frog_bulk
 
 
-      !>    Privat Observables
+      ! For one walker the model allocation is its destination. For several it
+      ! gives the layout and separate, writable output set. The directory
+      ! borrows each walker's pointer from setup until device teardown.
+      Type, public :: observable_owner
+         Type(observable_set), pointer :: data => null()
+      End Type observable_owner
+      Type(observable_owner), allocatable :: owner_directory(:)
+
       Type (Obser_Vec       ), dimension(:), allocatable :: Obs_scal
       Type (Obser_Latt_local), dimension(:), allocatable :: Obs_local
       Type (Obser_Latt      ), dimension(:), allocatable :: Obs_eq
@@ -614,6 +623,218 @@
     
           end Subroutine ObserT_base
 
+    Subroutine Observable_error(message)
+      Character(len=*), intent(in) :: message
+      Write(error_unit,'(A)') 'Model observables: '//trim(message)
+      Call Terminate_on_error(ERROR_HAMILTONIAN,__FILE__,__LINE__)
+    End Subroutine Observable_error
+
+    !> @brief Estimate the host storage of the enabled model bins on this rank.
+    !> @details Includes descriptions, channel descriptors, mutable arrays, and
+    !> a distinct output when pooling. Excludes shared geometry and scratch.
+    Integer(int64) Function Observable_host_bytes(nw) result(bytes)
+      Integer, intent(in) :: nw
+      Integer :: i
+      Integer(int64) :: sets, overhead
+      Type(observable_set) :: layout
+      Type(observable_owner) :: ref
+
+      If (nw < 1) Call Observable_error('invalid walker count')
+      bytes = 0_int64
+      If (allocated(Obs_scal)) then
+         Do i = 1, size(Obs_scal)
+            Associate (v => Obs_scal(i))
+               Call Add_bytes(int(storage_size(v)/8,int64), 1)
+               Call Add_bytes(size(v%Obs_vec,kind=int64), storage_size(v%Obs_vec)/8)
+               If (allocated(v%description)) Call Add_bytes(size(v%description,kind=int64), len(v%description))
+            End associate
+         Enddo
+      Endif
+      If (allocated(Obs_local)) then
+         Do i = 1, size(Obs_local)
+            Associate (v => Obs_local(i))
+               Call Add_bytes(int(storage_size(v)/8 + len(v%Channel),int64), 1)
+               Call Add_bytes(size(v%Obs_Latt,kind=int64), storage_size(v%Obs_Latt)/8)
+            End associate
+         Enddo
+      Endif
+      If (allocated(Obs_eq)) Call Lattice_bytes(Obs_eq)
+      If (allocated(Obs_tau)) Call Lattice_bytes(Obs_tau)
+      sets = int(nw,int64) + merge(1,0,nw > 1)
+      overhead = 2*storage_size(ref)/8
+      If (nw > 1) overhead = overhead + storage_size(layout)/8
+      If (bytes > huge(bytes)/sets) Call Observable_error('bin storage overflow')
+      bytes = bytes*sets
+      Call Add_bytes(int(nw,int64), int(overhead))
+    Contains
+      Subroutine Add_bytes(count, width)
+        Integer(int64), intent(in) :: count
+        Integer, intent(in) :: width
+        If (width == 0) return
+        If (count < 0 .or. count > (huge(bytes)-bytes)/width) Call Observable_error('channel storage overflow')
+        bytes = bytes + count*width
+      End Subroutine Add_bytes
+
+      Subroutine Lattice_bytes(channels)
+        Type(Obser_Latt), intent(in) :: channels(:)
+        Integer :: j
+        Do j = 1, size(channels)
+           Associate (v => channels(j))
+              Call Add_bytes(int(storage_size(v)/8 + len(v%Channel),int64), 1)
+              Call Add_bytes(size(v%Obs_Latt,kind=int64), storage_size(v%Obs_Latt)/8)
+              Call Add_bytes(size(v%Obs_Latt0,kind=int64), storage_size(v%Obs_Latt0)/8)
+           End associate
+        Enddo
+      End Subroutine Lattice_bytes
+    End Function Observable_host_bytes
+
+    !> @brief Allocate one independent set per local walker in logical ID order.
+    !> @details Keep direct access to the original arrays for the single walker.
+    !> The directory is immutable between setup and teardown, including on
+    !> changes of traversal order and group width.
+    Subroutine Setup_observable_owners(owners, ids)
+      Type(observable_owner), intent(inout) :: owners(:)
+      Integer, intent(in) :: ids(:)
+      Integer :: i, nw, stat
+      Character(len=256) :: message
+
+      nw = size(owners)
+      If (allocated(owner_directory) .or. size(ids) /= nw .or. nw < 1) Call Observable_error('invalid setup')
+      If (ids(1) < 0 .or. ids(1) > huge(0)-(nw-1)) Call Observable_error('invalid logical ID range')
+      If (Observable_host_bytes(nw) < 0) Call Observable_error('invalid host storage')
+      Allocate(owner_directory(ids(1):ids(1)+(nw-1)), stat=stat, errmsg=message)
+      If (stat /= 0) Call Observable_error(message)
+      Do i = 1, nw
+         If (ids(i) /= ids(1)+(i-1) .or. associated(owners(i)%data)) Call Observable_error('invalid logical ID')
+         If (nw == 1) return
+         Allocate(owners(i)%data, stat=stat, errmsg=message)
+         If (stat /= 0) Call Observable_error(message)
+         Call owners(i)%data%copy_layout(Obs_scal, Obs_local, Obs_eq, Obs_tau, i)
+         owner_directory(ids(i))%data => owners(i)%data
+      Enddo
+    End Subroutine Setup_observable_owners
+
+    !> @brief Local logical IDs in ascending order for bin-level work.
+    !> @details Standalone slot tests without walker setup use the original set.
+    Subroutine Observable_owner_bounds(first_id, last_id)
+      Integer, intent(out) :: first_id, last_id
+      first_id = 0
+      last_id = 0
+      If (.not. allocated(owner_directory)) return
+      first_id = lbound(owner_directory,1)
+      last_id = ubound(owner_directory,1)
+    End Subroutine Observable_owner_bounds
+
+    !> @brief Resolve a measurement lane's stable ID to its host destination.
+    !> @details A null result denotes direct use of the original model arrays
+    !> for a single walker or an isolated slot fixture.
+    Function Observable_destination(logical_id) result(dest)
+      Integer, intent(in) :: logical_id
+      Type(observable_set), pointer :: dest
+      Nullify(dest)
+      If (.not. allocated(owner_directory)) return
+      If (logical_id < lbound(owner_directory,1) .or. logical_id > ubound(owner_directory,1)) &
+           & Call Observable_error('nonlocal logical ID')
+      dest => owner_directory(logical_id)%data
+    End Function Observable_destination
+
+    !> @brief Release the walker and output sets after device teardown.
+    !> @details Drop all borrowed references before freeing their targets.
+    Subroutine Clear_observable_owners(owners)
+      Type(observable_owner), intent(inout) :: owners(:)
+      Type(observable_set) :: output
+      Integer :: i
+      Deallocate(owner_directory)
+      Do i = 1, size(owners)
+         If (.not.associated(owners(i)%data)) cycle
+         Call owners(i)%data%release()
+         Deallocate(owners(i)%data)
+      Enddo
+      Call move_alloc(Obs_scal,output%scal)
+      Call move_alloc(Obs_local,output%local)
+      Call move_alloc(Obs_eq,output%eq)
+      Call move_alloc(Obs_tau,output%tau)
+      Call output%release()
+    End Subroutine Clear_observable_owners
+
+    !> @brief Form a rank's raw model bin in stable logical ID order.
+    !> @details All pending device contributions must have been flushed.
+    !> The print routines still perform the only division and rank reduction.
+    !> Leave the single-walker values untouched. Collective validation applies
+    !> to model channels only, independently of tempering acceptance.
+    Subroutine Pool_observables()
+      Integer :: id, bad_ranks
+      Logical :: invalid
+
+      invalid = .false.
+      If (allocated(owner_directory)) then
+         If (size(owner_directory) > 1) then
+            Call Reset_output()
+            Do id = lbound(owner_directory,1), ubound(owner_directory,1)
+               Call Add_owner(owner_directory(id)%data, invalid)
+            Enddo
+         Endif
+      Endif
+      ! Each rank normalises locally before averaging. A rank with no
+      ! samples is undefined even when a different rank has measured.
+      If (allocated(Obs_scal))  invalid = invalid .or. any(Obs_scal%N  <= 0)
+      If (allocated(Obs_local)) invalid = invalid .or. any(Obs_local%N <= 0)
+      If (allocated(Obs_eq))    invalid = invalid .or. any(Obs_eq%N    <= 0)
+      If (allocated(Obs_tau))   invalid = invalid .or. any(Obs_tau%N   <= 0)
+      Call comm_allreduce_sum_i4(merge(1,0,invalid), bad_ranks, Group_Comm)
+      If (bad_ranks > 0) Call Observable_error('empty model channel or invalid measurement count before bin output')
+    End Subroutine Pool_observables
+
+    Subroutine Add_owner(src, invalid)
+      Type(observable_set), intent(in) :: src
+      Logical, intent(inout) :: invalid
+      Integer :: i
+      If (allocated(src%scal)) then
+         Do i = 1, size(src%scal)
+            Associate (out => Obs_scal(i), part => src%scal(i))
+               Call Add_count(out%N, part%N)
+               out%Ave_Sign = out%Ave_Sign + part%Ave_Sign
+               out%Obs_vec = out%Obs_vec + part%Obs_vec
+            End associate
+         Enddo
+      Endif
+      If (allocated(src%local)) then
+         Do i = 1, size(src%local)
+            Associate (out => Obs_local(i), part => src%local(i))
+               Call Add_count(out%N, part%N)
+               out%Ave_Sign = out%Ave_Sign + part%Ave_Sign
+               out%Obs_Latt = out%Obs_Latt + part%Obs_Latt
+            End associate
+         Enddo
+      Endif
+      If (allocated(src%eq)) Call Add_lattice(Obs_eq, src%eq)
+      If (allocated(src%tau)) Call Add_lattice(Obs_tau, src%tau)
+    Contains
+      Subroutine Add_count(total, count)
+        Integer, intent(inout) :: total
+        Integer, intent(in) :: count
+        If (count < 0 .or. count > huge(total)-total) then
+           invalid = .true.
+        Else
+           total = total + count
+        Endif
+      End Subroutine Add_count
+
+      Subroutine Add_lattice(dest, source)
+        Type(Obser_Latt), intent(inout) :: dest(:)
+        Type(Obser_Latt), intent(in) :: source(:)
+        Integer :: j
+        Do j = 1, size(source)
+           Associate (out => dest(j), part => source(j))
+              Call Add_count(out%N, part%N)
+              out%Ave_Sign = out%Ave_Sign + part%Ave_Sign
+              out%Obs_Latt = out%Obs_Latt + part%Obs_Latt
+              out%Obs_Latt0 = out%Obs_Latt0 + part%Obs_Latt0
+           End associate
+        Enddo
+      End Subroutine Add_lattice
+    End Subroutine Add_owner
+
 
     !--------------------------------------------------------------------
     !> @author
@@ -632,6 +853,7 @@
              Integer :: I
     
     
+             Call Pool_observables()
              if ( allocated(Obs_scal) ) then
                Do I = 1,Size(Obs_scal,1)
                   Call Print_bin_Vec(Obs_scal(I), Group_Comm)
@@ -672,6 +894,19 @@
              ! Local
              Integer :: I
     
+             If (allocated(owner_directory)) then
+                If (size(owner_directory) > 1) then
+                   Do I = lbound(owner_directory,1), ubound(owner_directory,1)
+                      Call owner_directory(I)%data%reset()
+                   Enddo
+                   Return
+                Endif
+             Endif
+             Call Reset_output()
+          End Subroutine Init_obs_base
+
+          Subroutine Reset_output()
+             Integer :: I
              if ( allocated(Obs_scal) ) then
                Do I = 1,Size(Obs_scal,1)
                   Call Obser_vec_Init(Obs_scal(I))
@@ -696,7 +931,7 @@
                Enddo
              Endif
     
-          end Subroutine Init_obs_base
+          End Subroutine Reset_output
 
 
     !--------------------------------------------------------------------

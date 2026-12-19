@@ -111,6 +111,35 @@ if(Python3_FOUND)
                      --work ${CMAKE_CURRENT_BINARY_DIR}/rank_r_precision_runs)
     set_tests_properties(62-rank-r-precision PROPERTIES PASS_REGULAR_EXPRESSION "PASS: rank-r precision" TIMEOUT 900)
   endif()
+  # A3. The executable links the real slot and Hamiltonian hooks. The raw
+  # inspection takes place before the model prints and normalises its bin.
+  set(a3_dir ${CMAKE_CURRENT_SOURCE_DIR}/../walkers)
+  add_executable(walker-observables ${a3_dir}/a3_probe.F90)
+  target_compile_options(walker-observables PRIVATE ${FLAG_LIST})
+  target_include_directories(walker-observables PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules)
+  target_link_libraries(walker-observables ${LOWRANK_UNIT_PROG_OBJS} ${LOWRANK_UNIT_HAM_OBJS} ${LIB_LIST})
+  if((LOWRANK_BUILD STREQUAL "serial" OR LOWRANK_BUILD STREQUAL "mpi") AND
+     NOT "${FLAG_LIST}" MATCHES "-DALF_LA_(CUDA|HIP|ONEMKL)")
+    set(a3_args ${GLOBAL_TAU_RANGE_MPI} ${LOWRANK_COMPARE_GPU})
+    if("${FLAG_LIST}" MATCHES "-DHDF5")
+      list(APPEND a3_args --hdf5)
+    endif()
+    foreach(check controls ownership order empty-rank global-only no-updates)
+      if(check STREQUAL "global-only" OR check STREQUAL "no-updates")
+        set(a3_exe ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/ALF.out)
+      else()
+        set(a3_exe $<TARGET_FILE:walker-observables>)
+      endif()
+      add_test(NAME walkers-observables-${check}
+               COMMAND ${Python3_EXECUTABLE} ${a3_dir}/a3_probe.py ${a3_exe}
+                       ${check} ${a3_args})
+      set_tests_properties(walkers-observables-${check} PROPERTIES TIMEOUT 180)
+      if(APPLE AND LOWRANK_MPIRUN)
+        set_tests_properties(walkers-observables-${check} PROPERTIES ENVIRONMENT "FI_PROVIDER=tcp")
+      endif()
+    endforeach()
+  endif()
   # T12: 4 walkers in one process = 4 separate runs, chain by chain (confout byte-identical, also after a restart);
   # in GPU builds this checks the device state per walker (gpu_walker_store / gpu_walker_load). Serial builds only, not
   # HDF5 (the gate compares the plain confout_<c> files).

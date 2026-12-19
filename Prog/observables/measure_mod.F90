@@ -50,7 +50,8 @@
 !> resume each intrinsic stream for its measurement and save it afterwards.
 !--------------------------------------------------------------------
 module measure_mod
-  Use Hamiltonian_main, only: ham, Obs_scal, Obs_local, Obs_eq, Obs_tau, Symm, reconstruction_needed, Ltrot
+  Use Observables, only: observable_set
+  Use Hamiltonian_main, only: Observable_destination, ham, Obs_scal, Obs_local, Obs_eq, Obs_tau, Symm, reconstruction_needed, Ltrot
   Use Random_Wrap, only: Legacy_resume, Legacy_suspend
   Use Hop_mod, only: Hop_mod_Symm
   Use accelerate_mod, only: Measure_add
@@ -73,6 +74,7 @@ contains
     Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
     Use field_state_mod, only: field_view_t, Fields_views_valid
     Type(Measure_workspace), intent(inout) :: measure
+    Type(observable_set), pointer :: dest
     Type(field_view_t), intent(in) :: lanes(:)
     Integer, intent(in) :: n, nfl, nw, ntau
     Complex (Kind=Kind(0.d0)), intent(inout) :: G(n, n, nfl, nw)
@@ -83,14 +85,23 @@ contains
     If (.not. Fields_views_valid(lanes, nw, need_rng=nw > 1)) Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
     Call measure%reset(n,nfl,Symm,.false.)
     Do w = 1, nw
+       dest => Observable_destination(lanes(w)%logical_id)
        If (nw > 1) Call Legacy_resume(lanes(w)%rng)
        If (Symm) then
           Call Hop_mod_Symm(measure%prepared(:,:,:,1), G(:,:,:,w), ntau)
           If (reconstruction_needed) Call ham%GR_reconstruction(lanes(w)%sigma, measure%prepared(:,:,:,1))
-          Call ham%Obser(lanes(w)%sigma, Obs_scal, Obs_local, Obs_eq, measure%prepared(:,:,:,1), phase(w), ntau, weight)
+          If (associated(dest)) then
+             Call ham%Obser(lanes(w)%sigma, dest%scal, dest%local, dest%eq, measure%prepared(:,:,:,1), phase(w), ntau, weight)
+          Else
+             Call ham%Obser(lanes(w)%sigma, Obs_scal, Obs_local, Obs_eq, measure%prepared(:,:,:,1), phase(w), ntau, weight)
+          Endif
        else
           If (reconstruction_needed) Call ham%GR_reconstruction(lanes(w)%sigma, G(:,:,:,w))
-          Call ham%Obser(lanes(w)%sigma, Obs_scal, Obs_local, Obs_eq, G(:,:,:,w), phase(w), ntau, weight)
+          If (associated(dest)) then
+             Call ham%Obser(lanes(w)%sigma, dest%scal, dest%local, dest%eq, G(:,:,:,w), phase(w), ntau, weight)
+          Else
+             Call ham%Obser(lanes(w)%sigma, Obs_scal, Obs_local, Obs_eq, G(:,:,:,w), phase(w), ntau, weight)
+          Endif
        endif
        If (nw > 1) Call Legacy_suspend(lanes(w)%rng)
     Enddo
@@ -103,6 +114,7 @@ contains
     Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
     Use field_state_mod, only: field_view_t, Fields_views_valid
     Type(Measure_workspace), intent(inout) :: measure
+    Type(observable_set), pointer :: dest
     Type(field_view_t), intent(in) :: lanes(:)
     Integer, intent(in) :: n, nfl, nw, nt, t, t0
     Logical, intent(in) :: with_eq
@@ -117,6 +129,7 @@ contains
     te = t0
     If (te == 0) te = Ltrot          ! end slice of G0T and GT0 (see the module header)
     Do w = 1, nw
+       dest => Observable_destination(lanes(w)%logical_id)
        If (nw > 1) Call Legacy_resume(lanes(w)%rng)
        If (Symm) then
           If (nt == 0) then
@@ -135,16 +148,36 @@ contains
              Call ham%GR_reconstruction(lanes(w)%sigma, measure%prepared(:,:,:,4))
              Call ham%GRT_reconstruction(lanes(w)%sigma, measure%prepared(:,:,:,1), measure%prepared(:,:,:,2))
           endif
-          Call ham%ObserT(lanes(w)%sigma, Obs_tau, nt, measure%prepared(:,:,:,1), measure%prepared(:,:,:,2), measure%prepared(:,:,:,3), measure%prepared(:,:,:,4), phase(w), weight)
-          If (with_eq) Call ham%Obser(lanes(w)%sigma, Obs_scal, Obs_local, Obs_eq, measure%prepared(:,:,:,4), phase(w), t, weight)
+          If (associated(dest)) then
+             Call ham%ObserT(lanes(w)%sigma, dest%tau, nt, measure%prepared(:,:,:,1), measure%prepared(:,:,:,2), measure%prepared(:,:,:,3), measure%prepared(:,:,:,4), phase(w), weight)
+          Else
+             Call ham%ObserT(lanes(w)%sigma, Obs_tau, nt, measure%prepared(:,:,:,1), measure%prepared(:,:,:,2), measure%prepared(:,:,:,3), measure%prepared(:,:,:,4), phase(w), weight)
+          Endif
+          If (with_eq) then
+             If (associated(dest)) then
+                Call ham%Obser(lanes(w)%sigma, dest%scal, dest%local, dest%eq, measure%prepared(:,:,:,4), phase(w), t, weight)
+             Else
+                Call ham%Obser(lanes(w)%sigma, Obs_scal, Obs_local, Obs_eq, measure%prepared(:,:,:,4), phase(w), t, weight)
+             Endif
+          Endif
        else
           If (reconstruction_needed) then
              Call ham%GR_reconstruction(lanes(w)%sigma, G00(:,:,:,w))
              Call ham%GR_reconstruction(lanes(w)%sigma, GTT(:,:,:,w))
              Call ham%GRT_reconstruction(lanes(w)%sigma, GT0(:,:,:,w), G0T(:,:,:,w))
           endif
-          Call ham%ObserT(lanes(w)%sigma, Obs_tau, nt, GT0(:,:,:,w), G0T(:,:,:,w), G00(:,:,:,w), GTT(:,:,:,w), phase(w), weight)
-          If (with_eq) Call ham%Obser(lanes(w)%sigma, Obs_scal, Obs_local, Obs_eq, GTT(:,:,:,w), phase(w), t, weight)
+          If (associated(dest)) then
+             Call ham%ObserT(lanes(w)%sigma, dest%tau, nt, GT0(:,:,:,w), G0T(:,:,:,w), G00(:,:,:,w), GTT(:,:,:,w), phase(w), weight)
+          Else
+             Call ham%ObserT(lanes(w)%sigma, Obs_tau, nt, GT0(:,:,:,w), G0T(:,:,:,w), G00(:,:,:,w), GTT(:,:,:,w), phase(w), weight)
+          Endif
+          If (with_eq) then
+             If (associated(dest)) then
+                Call ham%Obser(lanes(w)%sigma, dest%scal, dest%local, dest%eq, GTT(:,:,:,w), phase(w), t, weight)
+             Else
+                Call ham%Obser(lanes(w)%sigma, Obs_scal, Obs_local, Obs_eq, GTT(:,:,:,w), phase(w), t, weight)
+             Endif
+          Endif
        endif
        If (nw > 1) Call Legacy_suspend(lanes(w)%rng)
     Enddo

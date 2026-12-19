@@ -406,7 +406,7 @@ contains
     integer :: I, no_I, I1
 
     if (obs_mode /= OBS_HOST) then
-       if (Obs_dev_vec('local difference', ZS, ZP)) return
+       if (Obs_dev_vec('local difference', ZS, ZP, Obs%owner_slot)) return
        Do I = 1, Latt%N
           do no_I = 1, Latt_unit%Norb
              I1 = Invlist(I, no_I)

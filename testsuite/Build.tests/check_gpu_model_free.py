@@ -8,7 +8,7 @@ of the former Prog/gpu sit there since #30) and Libraries/accelerate/ (Fortran, 
 Findings:
   1. a model name in a string literal (Hubbard, Kondo, tV, LRC, Z2_Matter, Spin_Peierls, Hubbard_Plain_Vanilla, any case),
      or a use of a model module (Hamiltonian_<name>_smod / _mod);
-  2. an observable layout: an observable array indexed by a literal (Obs_scal(1), Obs_eq(3), ...), or a string literal that is
+  2. an observable layout: an observable array indexed by a literal (Obs_scal(1), owner%eq(3), ...), or a string literal that is
      the name of an observable file (Green, SpinZ, Ener, ...);
   3. a model parameter (an identifier ham_*; not a type-bound procedure ham%Ham_*, not the run-time key ham_name).
 ALLOW lists the known exceptions (path, text of the line, tracking issue); an entry that no longer matches is reported too.
@@ -25,13 +25,13 @@ OBS_FILES = ("green", "spinz", "spinxy", "spint", "den", "ener", "kin", "pot", "
              "phi", "spinden", "parity")
 STRING = re.compile(r"'([^']*)'|\"([^\"]*)\"")
 MODEL_USE = re.compile(r"\bHamiltonian_(?!main\b|base\b)\w+?_s?mod\b", re.I)
-OBS_INDEX = re.compile(r"\bObs_(scal|eq|tau|local)\s*\(\s*\d", re.I)
+OBS_INDEX = re.compile(r"(?:\bObs_|%\s*)(scal|eq|tau|local)\s*\(\s*\d", re.I)
 HAM_PARAM = re.compile(r"(?<!%)(?<!%\s)\bham_(?!name\b)\w+", re.I)
 
 # (path, text the line contains, owner): known exceptions, each with the issue that removes it
 ALLOW = [
     # debug-only negative control of ticket #40 (ALF_GPU_FAULT=ownloop): imitates a model that reads G in a loop of its own
-    ("Prog/observables/gpu_measure_mod.F90", "Obs_scal(1)%Obs_vec(1) = Obs_scal(1)%Obs_vec(1) + G(1,2,1)", "luisthremer/ALF#40"),
+    ("Prog/observables/gpu_measure_mod.F90", "probe%scal(1)%Obs_vec(1) = probe%scal(1)%Obs_vec(1) + G(1,2,1)", "luisthremer/ALF#40"),
 ]
 
 
