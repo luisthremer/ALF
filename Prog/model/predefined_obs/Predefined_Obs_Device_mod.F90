@@ -59,7 +59,7 @@ module Predefined_Obs_device
   use iso_fortran_env, only: error_unit
   implicit none
   private
-  public :: Predefined_Obs_set_helpers_only
+  public :: Predefined_Obs_set_helpers_only, Obs_dev_resolve_channels
   public :: Obs_dev_record_begin, Obs_dev_record_end, Obs_dev_run_begin, Obs_dev_run_end, Obs_dev_install, Obs_dev_reset
   public :: Obs_dev_scal, Obs_dev_vec, Obs_dev_term, Obs_dev_const, Obs_dev_target, Obs_dev_grc, Obs_dev_host_only
   public :: Obs_dev_corr, Obs_dev_tcorr, Obs_dev_dimer
@@ -86,11 +86,12 @@ module Predefined_Obs_device
   !> plans
   integer, parameter, public :: OBS_PLAN_EQ = 1, OBS_PLAN_TAU = 2
 
-  !> an observable written by device steps (the host arrays, for the flush of the device accumulators)
+  !> A recording reference. After recording only the channel index and background flag survive.
   type, public :: obs_ref_t
      complex(kind=kind(0.d0)), pointer :: latt(:,:,:,:) => null()   !< Obser_Latt%Obs_Latt
      complex(kind=kind(0.d0)), pointer :: latt0(:) => null()        !< Obser_Latt%Obs_Latt0
      complex(kind=kind(0.d0)), pointer :: loc(:,:,:) => null()      !< Obser_Latt_local%Obs_Latt
+     integer :: channel = 0  !< index within the family of the step (local, equal time or tau)
      logical :: with_latt0 = .true.                                  !< .false.: the steps write no background Obs_Latt0
   end type obs_ref_t
 
@@ -766,6 +767,40 @@ contains
        allocate(t(2*(obs_nti + n))); t(1:obs_nti) = obs_ti(1:obs_nti); call move_alloc(t, obs_ti)
     endif
   end subroutine grow_ti
+
+  !> @brief Convert probe addresses to channel numbers before releasing the probe.
+  !> @details Array identity distinguishes repeated names and repeated references.
+  !> The step determines the family used during flush.
+  subroutine Obs_dev_resolve_channels(probe)
+    use Observables, only: observable_set
+    type(observable_set), intent(in) :: probe
+    integer :: r, i
+    do r = 1, obs_nref
+       associate(ref => obs_refs(r))
+         if (associated(ref%loc)) then
+            do i = 1, size(probe%local)
+               if (associated(ref%loc, probe%local(i)%Obs_Latt)) ref%channel = i
+            enddo
+         else
+            if (allocated(probe%eq)) then
+               do i = 1, size(probe%eq)
+                  if (associated(ref%latt, probe%eq(i)%Obs_Latt)) ref%channel = i
+               enddo
+            endif
+            if (allocated(probe%tau)) then
+               do i = 1, size(probe%tau)
+                  if (associated(ref%latt, probe%tau(i)%Obs_Latt)) ref%channel = i
+               enddo
+            endif
+         endif
+         if (ref%channel == 0) then
+            write(error_unit,*) 'Unresolved channel in the device measurement plan'
+            call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
+         endif
+         nullify(ref%latt, ref%latt0, ref%loc)
+       end associate
+    enddo
+  end subroutine Obs_dev_resolve_channels
 
   !> index of the observable with these host arrays in obs_refs (added if new)
   integer function ref_of(latt, latt0, loc)
