@@ -57,7 +57,7 @@ Module Wrapgr_mod
 
   Implicit none
 
-  private :: Wrapgr_pass
+  private :: Wrapgr_pass, Save_mala_green
 
   INTERFACE wrapgr_sort
     MODULE PROCEDURE  wrapgr_sort_value, wrapgr_sort_langevin
@@ -68,6 +68,30 @@ Module Wrapgr_mod
   Real (Kind=Kind(0.d0)), parameter, private :: TAU_MOVE_T0_MIN = 1.d-7
   
 Contains
+
+  !> @brief Save the current walker's G for a sequential or global-tau MALA proposal.
+  !> @details Allocate once on first use. Do not rely on assignment to allocate
+  !> a component reached through the field view (KNOWN_ISSUES T346-1).
+  Subroutine Save_mala_green(lane, G)
+    Use field_state_mod, only: field_view_t
+    Use iso_fortran_env, only: error_unit
+    Type(field_view_t), intent(in) :: lane
+    Complex(Kind=Kind(0.d0)), intent(in) :: G(Ndim,Ndim,N_FL)
+    Integer :: status
+    Character(len=256) :: message
+
+    If (.not.associated(lane%updates)) Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+    Associate (work => lane%updates)
+       If (.not.allocated(work%gr_st)) then
+          Allocate(work%gr_st(Ndim,Ndim,N_FL), stat=status, errmsg=message)
+          If (status /= 0) then
+             Write(error_unit,'(A)') trim(message)
+             Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+          Endif
+       Endif
+       work%gr_st(:,:,:) = G
+    End associate
+  End Subroutine Save_mala_green
 
   !> Whether Wrapgr_Random_update attempts a global tau proposal with this T0_Proposal_ratio.
   Logical function Wrapgr_tau_move_attempted(T0_Proposal_ratio)
@@ -139,7 +163,7 @@ Contains
        if (L_MALA) then
           nsigma_st = lanes(1)%sigma%f(n,ntau1)
           phase_st = Phase
-          lanes(1)%updates%Gr_st = Gr
+          Call Save_mala_green(lanes(1), GR)
           Call Local_wrap(lanes, lanes(1)%updates%Gr_st, Ndim, N_FL, 1, n, ntau1, HS_Field, 2, +1, .true.)
           force_old = calculate_force(lanes(1)%sigma, n,ntau1,lanes(1)%updates%Gr_st)
           Call ham%Ham_Langevin_HMC_S0_single(lanes(1)%sigma,  force_0_old,n, ntau1)
@@ -476,7 +500,7 @@ Contains
        T0_proposal       = 1.5D0
        T0_Proposal_ratio = 1.D0
        if (L_MALA)  then
-          lanes(1)%updates%Gr_st = Gr
+          Call Save_mala_green(lanes(1), GR)
           Call ham%Ham_Langevin_HMC_S0_single(lanes(1)%sigma,  force_0_old, n,ntau)
           call Control_MALA_sequential(force_old, force_0_old)
           Xmax = abs(dble(force_old))
@@ -800,7 +824,7 @@ Contains
           !Write(6,*)  "PlaceGR",  m, n-1,ntau
           Call Wrapgr_PlaceGR(lanes, GR,m, n, ntau)
           !Write(6,*)  "Back from PlaceGR",  m, n-1,ntau
-          If ( Flip_count == 1 ) lanes(1)%updates%GR_st = Gr
+          If ( Flip_count == 1 ) Call Save_mala_green(lanes(1), GR)
           forces_old(Flip_count)   = calculate_force(lanes(1)%sigma, n,ntau,GR)
           call ham%Ham_Langevin_HMC_S0_single (lanes(1)%sigma, force_0,n,ntau)
           forces_0_old(Flip_count) = force_0

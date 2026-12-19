@@ -40,7 +40,7 @@ Program Test_walker_group
   Type(local_update_t), target :: work_local
 
   Integer, parameter :: dp = Kind(0.d0), NS = 4, NOP = 6, L = 4, NFL = 2, NB = 4, NW = 3
-  Type(local_update_t), target :: work_group(NW)
+  Type(local_update_t), allocatable, target :: work_group(:)
   Real (Kind=dp), parameter :: dtau = 0.2d0, mu = 0.3d0
   Integer, parameter :: bond(2, NB) = Reshape([1, 2, 2, 3, 3, 4, 4, 1], [2, NB])
   Type (Operator), dimension(:,:), allocatable :: Op_T, Op_Vin
@@ -125,7 +125,8 @@ Program Test_walker_group
   Call Setup_flavor_map()
   Call Hop_mod_init
   Allocate(ham_base :: ham)         ! S0 = 1 for type-2 fields
-  allocate(wk(NW), streams(NW))
+  ! Allocate all view targets together (checked builds, KNOWN_ISSUES T343-4).
+  allocate(wk(NW), streams(NW), work_group(NW))
   Call trial%make(NOP, L)
   Do n = 1, NOP
      trial%local_type(n) = 2
