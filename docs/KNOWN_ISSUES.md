@@ -209,6 +209,28 @@ fixed in a batch after each phase merge; **C** cosmetic or theoretical — fixed
 | T345-4 | When host G is authoritative, `tau_begin` reads the supplied `GR` after checking the mirror's validity. Substituting a different array in a direct call gave an initial G00 error of 0.01. The finite-temperature callers pass the same walker's workspace and G. The projector uses `Tau_p`. | C (API limit) | open. No supported caller found in #345 that crosses the two owners. |
 | T345-5 | `Measure_eq_dev` identifies the device array by address. A direct call after mirror release can still use that array, and passing another walker's live G can give incorrect observables. The supported callers prepare the matching G immediately before measurement with no intervening release or switch. | C (API limit) | open. Keep the mirror live through measurement. Per-walker observable allocation is tracked in #344. |
 | T345-6 | A fresh `g_acquire` while a reservation is parked assumes a distinct walker ID and distinct host G storage. Direct calls that reuse the parked ID or storage can create conflicting bindings or restore stale G. Setup assigns unique IDs and separate arrays. Subsequent loads use `g_resume` to validate the reservation. | C (API limit) | open. No supported caller found in #345. Revisit binding rules for simultaneous resident walkers in #350. |
+| T344-2 | Wrong Green functions in non-diagonal complex vertex rotations. Optimized GNU Fortran 14.3.0 on macOS arm64 can compute a scalar times a column without conjugating the column. This affects `Op_Wrapup` and `Op_Wrapdo` and can change acceptance decisions. Seven numerical tests fail at `90e2962a`. The new dense test also finds the defect on upstream `224d0aa`. | A | Corrected in `codex/t344-2-complex-rotations` (`0df2f10c`). [#387](https://github.com/luisthremer/ALF/issues/387). [Impact and rebuild instructions](../CHANGELOG.md). The full range of affected compiler builds remains unknown. |
+
+## T344-2 — Conjugation lost in complex rotations (corrected in 0df2f10c)
+
+The compiler can drop `conjg` from a column product in the first rotation step. The ordinary transpose in
+`ZSLGEMM` then uses the wrong phase. The input eigenvectors and exponential table have separate storage.
+Each call fills a distinct local matrix before the synchronous multiply. No aliasing, expired temporary or
+change to the Fortran formulas is needed to reproduce this error.
+
+- On macOS arm64, GNU Fortran 14.3.0 gave the wrong product at `-O2` and `-O3`, including with fast math
+  disabled. The small test failed targeting Armv8.3-A and Armv8.4-A and passed targeting Armv8-A and
+  Armv8.2-A on the same Mac. GNU 12.5 and 16.2 passed there. These comparisons do not establish a version
+  cutoff or certify another architecture. Disabling loop vectorization for the operator object alone
+  restored all seven failing checks. Rewriting the product changed output bits in an unaffected build.
+- The dense reference in `86-Op-wrap-dense` uses a complex Hermitian generator H with H² = I and
+  non-Hermitian exp(zH). Before the correction it failed six of eight comparisons at `90e2962a`.
+  On upstream master `224d0aa`, the same dense checks with the local error-reporting interface adapted
+  failed four comparisons even though the original tests 13 and 14 passed. Which loop is miscompiled
+  depends on surrounding code. Check static and time-dependent couplings and continuous fields.
+- The cached product predates the fork. Its present form occurs in `cfacf4ee` (2018). Source history
+  alone cannot identify a bad binary. Review compiler, target, flags and model parameters for past runs.
+  See [the user warning](../CHANGELOG.md) for examples.
 
 ## Determinant phase underflow for N >~ 3000 (L >~ 54) in CGR / DET_C
 
