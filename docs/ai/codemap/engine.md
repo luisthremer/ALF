@@ -247,6 +247,8 @@ USEs: Hamiltonian_main, MyMats(DET_C, DET_C_LU), Operator_mod(Op_phase), Control
   reconstructs the original final force pass and HMC determinant once, without measurements or
   draws. It retains only the reconstructed data and only after an exact check of the full block.
   A mismatch follows the uncached path. Mixed updates never restore a cache.
+  On device, a resumed continuous run resets the stack through the same forces variant as the
+  previous trajectory. This also applies when the optional cache is absent or invalid.
 - Methods: `make`=`Langevin_HMC_setup` (742), `clean` (862), `Wrap_Forces`=`Wrapgrup_Forces(this,nsigma,Gr,NT1)` (201;
   propagates G NT→NT1 like WRAPGRUP without updates and stores forces of slice NT1), `Update`=`Langevin_HMC_update`
   selects the scheme. `calc_Forces` calls `Langevin_HMC_Forces(this,lanes,Phase,GR,solver,device,measure,Test,udvr,udvl,Stab_nt,udvst,

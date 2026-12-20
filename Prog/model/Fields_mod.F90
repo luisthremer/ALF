@@ -291,6 +291,7 @@
                endif
             ENDIF
             call Fields_test(this)
+            this%from_checkpoint = .not. LNEW
 
        end Subroutine Fields_in
 !--------------------------------------------------------------------

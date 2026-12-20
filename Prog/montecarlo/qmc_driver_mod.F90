@@ -53,6 +53,7 @@ Module qmc_driver_mod
   Use qmc_walker_mod, only: qmc_walker_t, Walker_select, Walker_release
   Use Hamiltonian_main, only: Projector
   Use Langevin_HMC_mod, only: Langevin_HMC_Reset_storage, Langevin_HMC_cache_pack
+  Use slot_forces_mod, only: Forces_on_device_now
   Use Tau_m_mod, only: Tau_m
   Use Tau_p_mod, only: Tau_p
   Use QMC_runtime_var, only: get_LOBS_ST, get_LOBS_EN, get_Ltau, get_Nwrap, &
@@ -79,11 +80,21 @@ Module qmc_driver_mod
       Real(Kind=Kind(0.d0)), allocatable :: rebuilt(:)
       Type(field_view_t) :: lane(1)
 
-      If (.not. allocated(walker%sigma%restart_cache)) return
-      If (get_sequential() .or. get_Global_moves() .or. get_Global_tau_moves() .or. get_Global_MALA_moves()) return
+      Logical :: candidate
+
+      If (.not. walker%sigma%from_checkpoint) return
+      If (.not. (get_Langevin() .or. get_HMC() .or. get_Global_MALA_moves())) return
+      If (get_sequential() .or. get_Global_moves() .or. get_Global_tau_moves()) return
       Associate (w => walker)
-        If (.not. w%Langevin_HMC%restart_candidate(w%sigma%restart_cache, get_Ltau())) return
-        Call w%Langevin_HMC%rebuild_determinant(w%sigma, w%device, w%udvl, w%udvst, w%Stab_nt)
+        candidate = .false.
+        If (allocated(w%sigma%restart_cache) .and. .not. get_Global_MALA_moves()) &
+             & candidate = w%Langevin_HMC%restart_candidate(w%sigma%restart_cache, get_Ltau())
+        If (candidate) Call w%Langevin_HMC%rebuild_determinant(w%sigma, w%device, w%udvl, w%udvst, w%Stab_nt)
+        ! A continuous trajectory resets the stack with its selected forces variant.
+        ! Match that route on resume, including Langevin Ltau=0 with no saved force.
+        If (Forces_on_device_now(w%device)) Call Langevin_HMC_Reset_storage(w%cgr, w%device, w%sigma, &
+             & w%Phase, w%GR, w%udvr, w%udvl, w%Stab_nt, w%udvst)
+        If (.not. candidate) return
         lane(1) = field_view_t(w%sigma,logical_id=w%logical_id)
         If (get_Ltau() == 0) then
            Call w%Langevin_HMC%calc_Forces(lane, w%Phase, w%GR, w%cgr, w%device, w%measure, w%Test, &

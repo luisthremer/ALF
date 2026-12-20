@@ -11,6 +11,9 @@ the loaded fields and current model, taking one extra force pass at restart when
 inconsistent cache data trigger the uncached calculation. An invalid or incomplete
 `Langevin_time_steps` file now stops the run. Supply one finite positive step per rank.
 
+On device, a continuous restart rebuilds the stack with the same variant as the preceding update.
+This removes the last-bit discrepancy seen in split `GPU=host` Langevin runs with `Ltau=0` (#273).
+
 ### 2026-12-19 Incorrect complex operator rotations with optimized GNU Fortran on Arm (#387)
 
 **Check earlier calculations with complex, non-diagonal interactions.** GNU Fortran 14.3.0 on macOS
