@@ -327,6 +327,7 @@ Contains
             & any(nonfinite(aimag(sa%z(sa%zi(i):sa%zi(i+1)-1)))) .or. &
             & any(nonfinite(real(sb%z(sb%zi(i):sb%zi(i+1)-1), kind(0.d0)))) .or. &
             & any(nonfinite(aimag(sb%z(sb%zi(i):sb%zi(i+1)-1))))) then
+          If (any(m_own==nm(i))) cycle
           n = size(m_own)
           allocate(tmp(n+1)); tmp(1:n) = m_own; tmp(n+1) = nm(i)
           call move_alloc(tmp, m_own)
@@ -519,51 +520,88 @@ Contains
     call probe%release()
   End Subroutine record_plans
 
-  !> Probe of plan p (OBS_PLAN_EQ: ham%Obser, OBS_PLAN_TAU: ham%ObserT) in RECORD mode, twice, on two different G: .true. if
-  !> the observables differ (a formula reads G outside the helpers, which add nothing in RECORD mode; formulas of the fields
-  !> only give the same numbers twice). The observables and the plan are reset afterwards.
+  !> @brief Detect model formulas that read G outside the registered helpers.
+  !> @details Record on a private destination. At each of zero and positive
+  !> displacement vary each time argument independently, keeping the others
+  !> distinct and the fields and time fixed. This distinguishes even a formula
+  !> proportional to GT0-G0T, without attributing field-only changes to G.
   Logical Function reads_g(nsigma, p, probe)
     Use Fields_mod, only: Fields
     Type(Fields), intent(in) :: nsigma
     Integer, intent(in) :: p
     Type(observable_set), intent(inout) :: probe
     Type (snap_t) :: sa, sb
-    Complex (Kind=Kind(0.d0)), allocatable :: GA(:,:,:), GB(:,:,:)
+    Complex (Kind=Kind(0.d0)), allocatable :: trial(:,:,:,:)
     Logical :: lk
-    allocate(GA(m_nd, m_nd, m_nfl), GB(m_nd, m_nd, m_nfl))
-    call probe_g(GA, 1); call probe_g(GB, 2)
-    call one_run(GA, sa)
-    call one_run(GB, sb)
-    ! a NaN or Inf in a probe never counts as the same twice (the plan then goes to the host variant); checked by the bit
-    ! pattern, since -ffast-math may drop the NaN case of the compare by value (CI run 47686148435)
-    reads_g = any(sa%n /= sb%n) .or. any(sa%s /= sb%s) .or. any(sa%z /= sb%z) &
-         &  .or. any(nonfinite(sa%s)) .or. any(nonfinite(sb%s)) &
-         &  .or. any(nonfinite(real(sa%z, kind(0.d0)))) .or. any(nonfinite(aimag(sa%z))) &
-         &  .or. any(nonfinite(real(sb%z, kind(0.d0)))) .or. any(nonfinite(aimag(sb%z)))
-    if (reads_g) call note_own(sa, sb)
-    deallocate(sa%n, sa%s, sa%z, sa%zi, sb%n, sb%s, sb%z, sb%zi, GA, GB)
-    call Obs_dev_reset()
+    Integer :: nmat,nt,j,k,stat
+    nmat=merge(1,4,p==OBS_PLAN_EQ)
+    Allocate(trial(m_nd,m_nd,m_nfl,nmat),stat=stat)
+    If (stat/=0) Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+    reads_g=.false.
+    Do j=1,nmat
+       Call probe_g(trial(:,:,:,j),j)
+    Enddo
+    Do nt=0,merge(0,1,p==OBS_PLAN_EQ)
+       Call one_run(sa)
+       Do k=1,nmat
+          Call probe_g(trial(:,:,:,k),k+nmat)
+          Call one_run(sb)
+          ! Never count NaN or Inf as equal, including under -ffast-math.
+          If (any(sa%n /= sb%n) .or. any(sa%s /= sb%s) .or. any(sa%z /= sb%z) &
+               & .or. any(nonfinite(sa%s)) .or. any(nonfinite(sb%s)) &
+               & .or. any(nonfinite(real(sa%z, kind(0.d0)))) .or. any(nonfinite(aimag(sa%z))) &
+               & .or. any(nonfinite(real(sb%z, kind(0.d0)))) .or. any(nonfinite(aimag(sb%z)))) Then
+             reads_g=.true.
+             Call note_own(sa,sb)
+          Endif
+          Call probe_g(trial(:,:,:,k),k)
+       Enddo
+    Enddo
+    Call Obs_dev_reset()
   contains
-    Subroutine one_run(G, sx)
-      Complex (Kind=Kind(0.d0)), intent(inout) :: G(:,:,:)
-      Type (snap_t), intent(inout) :: sx
+    Subroutine one_run(sx)
+      Type (snap_t), intent(out) :: sx
       call Obs_dev_reset()
       ! the accumulators are not set yet at Device_setup (Alloc_obs has run, Init_obs not; KNOWN_ISSUES T44-1): from zero, so
       ! both probes add to the same finite numbers
       call probe%reset()
       call Obs_dev_record_begin(p)
       if (p == OBS_PLAN_EQ) then
-         call ham%Obser(nsigma, probe%scal, probe%local, probe%eq, G, (1.d0, 0.d0), 1, 1.d0)
+         call ham%Obser(nsigma, probe%scal, probe%local, probe%eq, trial(:,:,:,1), (1.d0, 0.d0), 1, 1.d0)
       else
-         call ham%ObserT(nsigma, probe%tau, 0, G, G, G, G, (1.d0, 0.d0), 1.d0)
+         call tau_probe(nt,trial(:,:,:,1),trial(:,:,:,2),trial(:,:,:,3),trial(:,:,:,4))
       endif
       lk = Obs_dev_record_end()
       ! negative control ALF_GPU_FAULT=ownloop (debug build): the first scalar observable of the model reads G in a loop of
       ! its own, as a model that bypasses the helpers would
-      if (p == OBS_PLAN_EQ .and. Debug_is('gpu_fault', 'ownloop') .and. allocated(probe%scal)) &
-           & probe%scal(1)%Obs_vec(1) = probe%scal(1)%Obs_vec(1) + G(1,2,1)
+      Associate(G=>trial(:,:,:,1))
+         if (p == OBS_PLAN_EQ .and. Debug_is('gpu_fault', 'ownloop') .and. allocated(probe%scal)) &
+              & probe%scal(1)%Obs_vec(1) = probe%scal(1)%Obs_vec(1) + G(1,2,1)
+      End Associate
       call snap(sx, probe)
     End Subroutine one_run
+
+    Subroutine tau_probe(nt,GT0,G0T,G00,GTT)
+      Integer, intent(in) :: nt
+      Complex(Kind=Kind(0.d0)), intent(in) :: GT0(:,:,:),G0T(:,:,:),G00(:,:,:),GTT(:,:,:)
+      Complex(Kind=Kind(0.d0)) :: own
+      Integer :: channel
+      Call ham%ObserT(nsigma,probe%tau,nt,GT0,G0T,G00,GTT,(1.d0,0.d0),1.d0)
+      ! Simulate a user formula that vanishes for equal arguments or zero displacement.
+      If (nt==0) return
+      If (Debug_is('gpu_fault','owntau')) Then
+         own=GT0(1,1,1)-G0T(1,1,1)
+      Else If (Debug_is('gpu_fault','owndiag')) Then
+         own=GTT(1,1,1)-G00(1,1,1)
+      Else
+         Return
+      Endif
+      If (size(probe%tau)==0) return
+      channel=lbound(probe%tau,1)
+      Associate(entry=>probe%tau(channel)%Obs_Latt(1,1,1,1))
+         entry=entry+own
+      End Associate
+    End Subroutine
   End Function reads_g
 
   !> .true. for NaN and Inf: the exponent bits all set. Integer arithmetic on the bit pattern, which no floating-point flag

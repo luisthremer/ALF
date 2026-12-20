@@ -119,7 +119,7 @@ Program Test_gpu_obs
      Call run_case(trim(cname), 0)
   Case ('probe','owners')
      Call run_case('sq2h', 0)
-  Case ('busy-eq','busy-tau')
+  Case ('busy-eq','busy-tau','own-tau')
      Call run_case('sq2s', 0)
   Case ('invalid-control')
      Call run_case('bil2', 1)
@@ -258,6 +258,16 @@ contains
        Call pack_all(Hbuf, nhb, hblk, hlabel)
     Endif
     Call Setup_gpu(walker, 'info')     ! records the plans of ham%Obser / ham%ObserT and decides device or host
+    If (mode=='own-tau') Then
+       If (.not.gpu_measure_eq_dev().or.gpu_measure_tau_dev()) Then
+          Write(error_unit,*) 'missed a time-displaced formula outside the helpers'
+          n_fail=n_fail+1
+       Endif
+       Call Finalize_gpu(walker)
+       Call Walker_dealloc(walker)
+       Call Clear_Ham_state()
+       Return
+    Endif
     If (len_trim(symm_row) > 0) Call check_symm_row(trim(symm_row))
     If (nan_fields) then
        walker%sigma%f = f_save
