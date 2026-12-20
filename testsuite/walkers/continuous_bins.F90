@@ -48,7 +48,7 @@ Program continuous_bins
   Implicit none
   Integer, parameter :: nw = 4
   Type(qmc_walker_t), allocatable :: walkers(:)
-  Integer :: iw, nbins, ib, i, unit
+  Integer :: iw, nbins, ib, i, unit, nt
   Logical :: keep, resumed
   Real(Kind=Kind(0.d0)) :: step(nw)
 
@@ -86,6 +86,7 @@ Program continuous_bins
   Call Setup_observable_owners(walkers%obs, walkers%logical_id)
   Call Control_init(Group_Comm)
   keep = .not. (get_Sequential() .or. get_Global_moves() .or. get_Global_tau_moves() .or. get_Global_MALA_moves())
+  Open(newunit=unit, file='counts', status='replace')
   Do ib = 1, nbins
      Do i = 1, nw
         iw = merge(i, nw-i+1, mod(ib,2)==1)
@@ -101,6 +102,13 @@ Program continuous_bins
              Call Sweep_down(group)
           Endif
         End associate
+        ! Observe counts before pooling and normalisation. A doubled
+        ! measurement can leave all normalised averages unchanged.
+        Associate (obs => walkers(iw)%obs%data)
+          nt = 0
+          If (get_Ltau() == 1) nt = obs%tau(1)%N
+          Write(unit,*) ib, walkers(iw)%logical_id, obs%scal(1)%N, nt
+        End associate
         Call ham%Pr_obs(get_Ltau())
         Call Langevin_HMC_cache_pack(walkers(iw)%Langevin_HMC, walkers(iw)%Metropolis_Langevin, &
              & walkers(iw)%sigma%f, walkers(iw)%sigma%restart_cache, keep, get_Ltau())
@@ -108,6 +116,7 @@ Program continuous_bins
         Call Legacy_suspend(walkers(iw)%rng)
      Enddo
   Enddo
+  Close(unit)
   If (get_Langevin()) then
      Open(newunit=unit, file='steps.out', status='replace')
      Do iw = 1, nw

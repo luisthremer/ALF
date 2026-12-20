@@ -20,6 +20,7 @@ CASES = {
     "global": dict(Global_MALA_moves=True, N_Global_MALA_sweeps=2),
     "sequential": dict(Sequential=True, Sequential_MALA=True),
     "tau": dict(Sequential=True, Global_tau_MALA_moves=True),
+    "hmc-mala": dict(HMC=True, N_HMC_sweeps=1, Global_MALA_moves=True, N_Global_MALA_sweeps=3),
     "mixed": dict(HMC=True, Global_MALA_moves=True, Sequential=True,
                   Sequential_MALA=True, Global_tau_MALA_moves=True, Nt_sequential_start=1, Nt_sequential_end=4),
     "hmc-global": dict(HMC=True, Global_moves=True, Leapfrog_steps=2),
@@ -106,6 +107,13 @@ def check_case(start, exe, driver, folder, options, ltau, reference_exe):
             assert "N_walkers > 1 is not supported (yet) with Langevin, HMC or MALA" in (refused / "stdout").read_text()
         d = run(driver, base / "split", text, seed, prev.get("split"))
         prev["split"] = d
+        if options.get("HMC") and options.get("Global_MALA_moves") and not options.get("Sequential"):
+            # HMC and the three MALA decisions each measure 10 equal-time slices.
+            # Only the last decision of each scheme starts a time-displaced pass.
+            counts = [tuple(map(int, row.split())) for row in (d / "counts").read_text().splitlines()]
+            expected = [(i+1, c, 40, 2*ltau) for i in range(BINS)
+                        for c in (range(C) if i % 2 == 0 else reversed(range(C)))]
+            assert counts == expected, (d, counts, expected)
         for c, data in enumerate(reference):
             path = d / f"confout_{c}"
             assert data == path.read_bytes(), path
