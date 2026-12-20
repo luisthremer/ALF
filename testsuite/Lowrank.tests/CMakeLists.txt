@@ -34,6 +34,21 @@ if("${FLAG_LIST}" MATCHES "-D(MPI|TEMPERING|PARALLEL_PARAMS)")
     set(LOWRANK_BUILD parallel_params)
   endif()
 endif()
+# The two checkpoint readers must resume the intrinsic state, including word one equal to zero.
+add_executable(walkers-saved-seed ../walkers/saved_seed.F90)
+target_link_libraries(walkers-saved-seed ${LOWRANK_UNIT_PROG_OBJS} ${LOWRANK_UNIT_HAM_OBJS} ${LIB_LIST})
+target_compile_options(walkers-saved-seed PRIVATE ${FLAG_LIST})
+target_include_directories(walkers-saved-seed PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../Prog"
+  "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/saved-seed/Temp_0")
+if(LOWRANK_MPIRUN)
+  add_test(NAME walkers-saved-seed COMMAND ${LOWRANK_MPIRUN} -np 1 $<TARGET_FILE:walkers-saved-seed>)
+else()
+  add_test(NAME walkers-saved-seed COMMAND walkers-saved-seed)
+endif()
+set_tests_properties(walkers-saved-seed PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/saved-seed"
+  ENVIRONMENT "OMP_NUM_THREADS=1" TIMEOUT 60)
+
 if(LOWRANK_MPIRUN)
   set(LOWRANK_UNIT_COMMAND ${LOWRANK_MPIRUN} -np 1 $<TARGET_FILE:36-lowrank-unit>)
 else()

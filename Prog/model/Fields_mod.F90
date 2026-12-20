@@ -50,7 +50,7 @@
             &                  comm_allreduce_sum_i4, comm_barrier
        Use io_adapter_mod, only: hdf5_enabled, io_hdf5_open, io_conf_read_h5, io_conf_write_h5
        Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC, ERROR_FIELDS, ERROR_FILE_NOT_FOUND, Is_finite
-       Use Random_Wrap, only: RANSET, RANGET, GET_SEED_LEN
+       Use Random_Wrap, only: RANSET, RANGET, GET_SEED_LEN, Legacy_restore
        use iso_fortran_env, only: output_unit, error_unit
        use iso_c_binding, only: c_char, c_int, c_null_char
        Implicit none
@@ -444,7 +444,7 @@
 
             OPEN (UNIT = 10, FILE=filename, STATUS='OLD', ACTION='READ')
             READ(10,*) SEED_VEC
-            CALL RANSET(SEED_VEC)
+            Call Legacy_restore(SEED_VEC)
             DO NT = 1,SIZE(this%f,2)
                DO I = 1,SIZE(this%f,1)
                   IF (this%t(I) == 1 .or.  this%t(I) == 2) then
@@ -504,7 +504,7 @@
             CALL GET_SEED_LEN(K)
             ALLOCATE(SEED_VEC(K))
             CALL io_conf_read_h5(filename, SEED_VEC, this%f, this%restart_cache)
-            CALL RANSET(SEED_VEC)
+            Call Legacy_restore(SEED_VEC)
             DEALLOCATE(SEED_VEC)
         END SUBROUTINE Fields_read_conf_h5
 
