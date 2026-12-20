@@ -128,7 +128,7 @@ Program Tau_dense
   Call Walker_alloc(walker)
   Call Walker_init_stack(walker)
   Call Walker_init_GR(walker)
-  Call TAU_M(walker%tau, walker%Langevin_HMC, walker%device, walker%measure, [field_view_t(walker%sigma)], walker%udvst, walker%GR, walker%Phase, walker%NSTM, nwrap, walker%Stab_nt, 1, Ltrot)
+  Call TAU_M(walker%tau, walker%Langevin_HMC, walker%device, walker%measure, [field_view_t(walker%sigma,report=walker%report)], walker%udvst, walker%GR, walker%Phase, walker%NSTM, nwrap, walker%Stab_nt, 1, Ltrot)
   If (.not. all(seen)) then
      Write(error_unit, *) 'ObserT not called for every nt = 0..Ltrot'
      error stop 1

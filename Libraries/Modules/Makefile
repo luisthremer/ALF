@@ -25,6 +25,7 @@ SRCS = accel_config_mod.F90 \
 	natural_constants_mod.F90 \
 	precdef_mod.F90 \
 	random_wrap_mod.F90 \
+	walker_report_mod.F90 \
 	field_state_mod.F90 \
 	runtime_error_mod.F90 \
 	slot_propagate_mod.F90 \

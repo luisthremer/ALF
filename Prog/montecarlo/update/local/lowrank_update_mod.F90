@@ -155,7 +155,7 @@
 !--------------------------------------------------------------------
 
 module Lowrank_update_mod
-   use field_state_mod, only: lowrank_state_t
+   use field_state_mod, only: lowrank_state_t, update_counts_t
    use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
    use linalg_mod, only: la_zgemm, la_zgemv, la_zscal, la_zcopy
    use comm_mod, only: is_root, comm_reduce_sum, comm_bcast
@@ -212,10 +212,7 @@ module Lowrank_update_mod
    Real (Kind=Kind(0.d0))   :: tune_time(3) = 0.d0       ! wall seconds per candidate
    Integer (Kind=Kind(0_8)) :: tune_nprop(3) = 0         ! Lowrank_ratio_slot proposals per candidate
    Integer (Kind=Kind(0_8)) :: tune_ncalls = 0           ! timed slice calls so far
-   Integer (Kind=Kind(0_8)) :: tune_t0 = 0, tune_p0 = 0  ! clock count and n_upgrade_lowrank at the start of the open call
-   Integer (Kind=Kind(0_8)) :: n_upgrade_lowrank = 0     ! Lowrank_ratio_slot calls (proposals)
-   Integer (Kind=Kind(0_8)) :: n_lr_accept = 0           ! Lowrank_accept calls (pending low-rank corrections)
-   Integer (Kind=Kind(0_8)) :: n_lr_flush = 0            ! Lowrank_flush calls that applied pending corrections to G
+   Integer (Kind=Kind(0_8)) :: tune_t0 = 0  ! start of the open timing call
 
    Complex (Kind=Kind(0.d0)), parameter :: cone  = cmplx( 1.d0, 0.d0, kind(0.d0))
    Complex (Kind=Kind(0.d0)), parameter :: cmone = cmplx(-1.d0, 0.d0, kind(0.d0))
@@ -629,7 +626,6 @@ contains
       tune_ncalls = tune_ncalls + 1
       tune_cur    = int(mod(tune_ncalls - 1_8, int(tune_ncand, 8))) + 1
       call Lowrank_set_N_delay(tune_cand(tune_cur))
-      tune_p0 = n_upgrade_lowrank
       call system_clock(count=tune_t0)
    end subroutine Lowrank_tune_slice_begin
 
@@ -653,7 +649,6 @@ contains
       if (tune_active .and. tune_cur > 0) then
          call system_clock(count=t1, count_rate=rate)
          tune_time(tune_cur)  = tune_time(tune_cur) + real(t1 - tune_t0, kind(0.d0)) / real(rate, kind(0.d0))
-         tune_nprop(tune_cur) = tune_nprop(tune_cur) + (n_upgrade_lowrank - tune_p0)
          tune_cur = 0
       endif
       if (.not. sweep_end) return
@@ -747,15 +742,22 @@ contains
 !> Releases the state and returns to the standard scheme. Safe to call when inactive;
 !> Lowrank_init may be called again afterwards.
 !--------------------------------------------------------------------
-   subroutine Lowrank_finalize()
+   subroutine Lowrank_finalize(counts)
       Implicit none
+      Type(update_counts_t), intent(in), optional :: counts(:)
+      Type(update_counts_t) :: total
       Character (len=200) :: line
       Integer :: unit_info
       if (lr_initialised) call Lowrank_assert_flushed("Lowrank_finalize")
       ! counts of the run (compare_schemes.py checks that the low-rank path was used, #93)
       if (lr_initialised .and. lr_print_info .and. lr_scheme /= SCHEME_STANDARD) then
-         write(line,'(A,I0,A,I0,A,I0)') 'Low-rank update counts (host path): proposals ', n_upgrade_lowrank, &
-              & ', accepted ', n_lr_accept, ', flushes ', n_lr_flush
+         if (present(counts)) then
+            total%proposals = sum(counts%proposals)
+            total%accepted  = sum(counts%accepted)
+            total%flushes   = sum(counts%flushes)
+         endif
+         write(line,'(A,I0,A,I0,A,I0)') 'Low-rank update counts (host path): proposals ', total%proposals, &
+              & ', accepted ', total%accepted, ', flushes ', total%flushes
          Open(newunit=unit_info, file=lr_info_file, status="unknown", position="append")
          write(unit_info,'(A)') trim(line)
          close(unit_info)
@@ -780,9 +782,6 @@ contains
       tune_time      = 0.d0
       tune_nprop     = 0
       tune_ncalls    = 0
-      n_upgrade_lowrank = 0
-      n_lr_accept = 0
-      n_lr_flush = 0
       lr_M = 0; lr_Ndim = 0; lr_N_FL_eff = 0
    end subroutine Lowrank_finalize
 
@@ -1189,7 +1188,7 @@ contains
          Write(error_unit,'(A,I0)') ' Lowrank_accept: vertex not eligible, n_op = ', n_op
          CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
       endif
-      n_lr_accept = n_lr_accept + 1
+      state%counts%accepted = state%counts%accepted + 1
       if (state%generation /= generation .or. .not. state%prop_valid .or. state%prop_n_op /= n_op .or. state%prop_nt /= nt .or. state%prop_Hs /= Hs_new) then
          Write(error_unit,'(A,I0,A,I0)') ' Lowrank_accept: no matching Lowrank_propose for n_op = ', &
               &                          n_op, ', nt = ', nt
@@ -1434,8 +1433,12 @@ contains
          call Upgrade_ratio_host(lanes, G, n, nfl, nw, n_op, nt, hs_new, prev, ratio, explicit_g)
          return
       endif
-      n_upgrade_lowrank = n_upgrade_lowrank + 1   ! proposals, for the timed automatic N_delay
       call Lowrank_propose(lanes(1)%updates%pending, lanes(1)%sigma, G(:,:,:,1), n_op, nt, hs_new(1), ratio(1))
+      associate (counts => lanes(1)%updates%pending%counts)
+         counts%proposals = counts%proposals + 1
+      end associate
+      ! N_delay is a rank setting. Only an open timed slice contributes.
+      if (tune_cur > 0) tune_nprop(tune_cur) = tune_nprop(tune_cur) + 1
       ratio(1) = ratio(1) * prev(1)               ! prev = 1 here (single flips of WRAPGR): exact
    end subroutine Lowrank_ratio_slot
 
@@ -1815,7 +1818,7 @@ contains
 
       state%prop_valid = .false.
       if (state%n_pend == 0) return
-      n_lr_flush = n_lr_flush + 1
+      state%counts%flushes = state%counts%flushes + 1
       Do nf_eff = 1,N_FL_eff
          j = state%n_cols(nf_eff)
          if (j == 0) cycle

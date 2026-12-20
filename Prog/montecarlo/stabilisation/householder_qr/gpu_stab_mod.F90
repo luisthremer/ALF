@@ -1536,7 +1536,8 @@ Contains
 !>   of the wrapped G; if present they are returned and Control_PrecisionG_vals is NOT called (the stabilisation slot judges
 !>   them, stabilisation_mod), if absent the check is judged here (Langevin force pass, tests)
 !--------------------------------------------------------------------
-  Subroutine gpu_stab_cgr(device, nfe, nf, nvar, G, phase, with_prec, resident, chk)
+  Subroutine gpu_stab_cgr(device, nfe, nf, nvar, G, phase, with_prec, resident, chk, stats)
+    Use walker_report_mod, only: control_stats_t
     Implicit none
     Type(Device_workspace), intent(inout) :: device
     Integer, intent(in) :: nfe, nf, nvar
@@ -1545,6 +1546,7 @@ Contains
     Logical, intent(in) :: with_prec
     Logical, intent(in) :: resident
     Type (g_check_t), intent(inout), optional :: chk
+    Type(control_stats_t), optional, intent(inout) :: stats
     Integer :: n, i, j
     Real (Kind=Kind(0.d0)) :: xmax, xsum
     Integer :: nna, nnb
@@ -1593,7 +1595,8 @@ Contains
        if (present(chk)) then
           chk%xmax = xmax; chk%xsum = xsum; chk%n_bad_new = nna; chk%n_bad_old = nnb
        else
-          call Control_PrecisionG_vals(xmax, xsum, nna, nnb, n)
+          If (.not.present(stats)) Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+          call Control_PrecisionG_vals(stats,xmax, xsum, nna, nnb, n)
        endif
        call st_toc(ST_CGR)
        return
@@ -1617,7 +1620,8 @@ Contains
        if (present(chk)) then
           chk%xmax = xmax; chk%xsum = xsum; chk%n_bad_new = nna; chk%n_bad_old = nnb
        else
-          call Control_PrecisionG_vals(xmax, xsum, nna, nnb, n)
+          If (.not.present(stats)) Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+          call Control_PrecisionG_vals(stats,xmax, xsum, nna, nnb, n)
        endif
     endif
     call st_toc(ST_CGR)

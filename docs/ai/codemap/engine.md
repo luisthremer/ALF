@@ -262,16 +262,33 @@ USEs: Hamiltonian_main, MyMats(DET_C, DET_C_LU), Operator_mod(Op_phase), Control
   propagations and G at slice 0. `calculate_Force` evaluates one type-3 vertex for MALA.
 USEs: Hamiltonian_main, UDV_State_mod, Control, Hop_mod, Operator_mod, wrapur/wrapul, cgr1; Global_mod (inside update).
 
-### control_mod.F90 — `module Control` (46–719): statistics & sanity checks
-State: private SAVE counters (53–85): G precision (XMEANG, XMAXG, NCG), tau precision, phase precision
-(normal/Glob/HMC/MALA), acceptance counters NC_up/ACC_up, NC_eff_up/ACC_eff_up, Glob, HMC, Temp, MALA, force stats,
-CPU clock.
-- `control_init(Group_Comm)` (91; called twice: main:301 and main:324), `Control_upgrade(toggle)` (288),
-  `Control_upgrade_eff(toggle)` (295), `_Temp` (302), `_Glob(toggle,size_clust)` (309), `_HMC` (321), `_MALA` (330),
-  `Control_PrecisionG(A,B,Ndim)` (aborts if max|ΔG| > G_thresh or NaN; G_thresh = 10, or `Unstable_threshold` of `&VAR_QMC` > 0 (formerly env `ALF_UNSTABLE_THRESHOLD`, ticket #18)), `Control_Precision_tau` (433),
-  `Control_PrecisionP*(Z,Z1)` (447/456/466/476), `Control_Langevin` (171), `Control_MALA_sequential` (201),
-  `Control_MALA_Global` (221), `Control_MALA_Global_tau` (258), `Control_Print(...)` (487; writes info),
-  `make_truncation(prog_truncation,cpu_max,count_bin_start,count_bin_end,group_comm)` (680; stop if <1.5 bins left).
+### control_mod.F90 and walker_report_mod.F90
+
+- Each walker owns a `walker_report_t`. Its `stats` contains raw sums, maxima and counts for Green
+  functions, phases, acceptance, forces and grouped calls. `Control_init(Group_Comm,walkers%report)`
+  clears statistics before initialisation of the Green functions and again before production. It
+  leaves the replay cursor and trace accounting intact. The rank owns the clock, group information
+  and immutable precision threshold.
+- `Control_upgrade`, `Control_PrecisionG` and the other accumulating routines take `stats` first.
+  `Control_summary` pools raw data in ascending logical ID order before `Control_Print` computes
+  ratios and reduces them over ranks. The lowest ID in each group counts each grouped call once.
+  A collective empty-bin error flushes each rank's diagnostic before the group terminates.
+- Each walker's local update state counts low-rank proposals, accepts and flushes across slices.
+  Device work counts site proposals, changes, low-rank operations, block launches and fused steps
+  separately. A device ratio may read one element per computed flavour. The rank pools the counters
+  at finalisation. Transfer and launch totals belong to the device queue. Automatic delay tuning
+  uses the open timed slice only. Its layout and resize guard still cover the whole rank.
+- `Replay_init` reads the run mode once. A decision is identified by parameter group, logical ID,
+  event kind, consecutive decision ordinal and strictly increasing scalar draw position. A skipped
+  proposal may consume random numbers without producing a decision. A queued acceptance uses its
+  ticket's position even if more draws have been prepared. Record the original uniform and natural
+  comparison before forcing. A device-only comparison keeps the existing unavailable-value markers.
+  Retire the ticket once on either outcome. The stream and report each have one caller at a time.
+- The rank owns file units. The walker produces each event and tracks its last decision and counts
+  of submitted and written rows. The synchronous writers drain before the next submission. At the bin
+  boundary `Flush_diagnostics` completes writes before output. Finalisation checks counts, EOF and
+  close status before the completion marker. A successful process exit is also required. See
+  [build.md](build.md) for filenames. No cursor is added to the checkpoint.
 
 ### Set_random_mod.F90 — `module set_random` (33)
 - `Set_Random_number_Generator(File_seeds,Seed_in,rng,igroup,id,...)` reads the existing seed line and
@@ -531,8 +548,8 @@ GR ← B_T(ntau)^{-1} GR B_T(ntau)                         (slot Propagate_slice
   active device path (`Device_setup`).
 - One slot call per group (#327): `Wrap_slice` hands a group of several walkers to the slots `propagate_slice` and
   `local_update` in one call each when `Sweep_group_plan` allows (variants that take a group, `Wrapgr_group_supported`:
-  no `Propose_S0`, no MALA, no global tau moves, full sequential range, vertices diagonal with a field of type 1 or 2;
-  no replay). `Wrap_slice_group` gathers G and the phases of the group into one array each, forms a call-scoped
+  no `Propose_S0`, no MALA, no global tau moves, full sequential range, vertices diagonal with a field of type 1 or 2).
+  `Wrap_slice_group` gathers G and the phases of the group into one array each, forms a call-scoped
   `field_view_t` for each corresponding walker and calls `Wrapgr_group` (hopping, then
   per vertex: `Local_wrap` for the group, the proposal and both random numbers per walker from its own stream,
   `Upgrade_group` = one `Local_ratio`, the decisions of `Upgrade2`, one `Local_accept`). The host variant `standard`

@@ -194,10 +194,10 @@ Module gpu_state_mod
 
   ! ---- buffers allocated on the device only (not filled in ticket 203) ----
   Logical :: have_tau = .false.
-  ! ticket 205 counters (gpu_update_mod), reported by gpu_state_finalize: 1 site proposals reaching the ratio, 2 accepted,
+  ! Rank-wide launch and transfer counters. Site proposals and accepts are owned by the walker.
   ! 3 site-wrap launches, 4 update launches, 5 ratio-block D->H elements, 6 field H->D scalars, 7 interim G H->D copies,
   ! 8 interim G D->H copies, 9 interim bytes (both directions), 10 WRAPGRUP/DO calls
-  Integer(int64) :: upd_cnt(10) = 0
+  Integer(int64) :: upd_cnt(3:10) = 0
 
   Character (len=256) :: info_file = 'info'
   Logical :: info_root = .true.
@@ -1164,11 +1164,12 @@ Contains
 !--------------------------------------------------------------------
 !> Frees the device mirror (no-op if the GPU path is inactive).  Called once, before Walker_dealloc.
 !--------------------------------------------------------------------
-  Subroutine gpu_state_finalize(mirror)
+  Subroutine gpu_state_finalize(mirror, proposals, accepted)
     Implicit none
+    Integer(int64), intent(in) :: proposals, accepted
     Type(G_mirror_t), intent(inout) :: mirror
     if (.not. gpu_active) return
-    if (upd_cnt(10) > 0) call report_update_counts()
+    if (upd_cnt(10) > 0) call report_update_counts(proposals, accepted)
     call report_sync()
     call Dev_unmap_state(have_tau,mirror)
     if (have_tau) deallocate(GT0_d, G0T_d, GTT_d)
@@ -1344,11 +1345,12 @@ Contains
 
 !--------------------------------------------------------------------
 !> Ticket 205: transfer and launch counts of the device updates (see upd_cnt), per run.
-  Subroutine report_update_counts()
+  Subroutine report_update_counts(proposals, accepted)
     Implicit none
+    Integer(int64), intent(in) :: proposals, accepted
     Character (len=256) :: line
     write(line,'(A,I0,A,I0,A,I0,A,I0,A,I0)') 'GPU update counts: WRAPGRUP/DO calls ', upd_cnt(10), ', site proposals tested ', &
-         & upd_cnt(1), ', accepted ', upd_cnt(2), ', site-wrap launches ', upd_cnt(3), ', update launches ', upd_cnt(4)
+         & proposals, ', accepted ', accepted, ', site-wrap launches ', upd_cnt(3), ', update launches ', upd_cnt(4)
     call info_line(line)
     write(line,'(A,I0,A,I0,A,I0,A,I0,A,I0,A)') 'GPU update transfers: ratio-block D->H elements ', upd_cnt(5), &
          & ', field H->D scalars ', upd_cnt(6), ', on-demand G copies H->D ', upd_cnt(7), ' and D->H ', upd_cnt(8), &

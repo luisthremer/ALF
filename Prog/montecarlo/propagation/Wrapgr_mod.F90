@@ -166,7 +166,7 @@ Contains
           Call Local_wrap(lanes, lanes(1)%updates%Gr_st, Ndim, N_FL, 1, n, ntau1, HS_Field, 2, +1, .true.)
           force_old = calculate_force(lanes(1)%sigma, n,ntau1,lanes(1)%updates%Gr_st)
           Call ham%Ham_Langevin_HMC_S0_single(lanes(1)%sigma,  force_0_old,n, ntau1)
-          call Control_MALA_sequential(force_old, force_0_old)
+          call Control_MALA_sequential(lanes(1)%report%stats, force_old, force_0_old)
           Xmax = abs(dble(force_old))
           if (abs(force_0_old) > Xmax) Xmax = abs(force_0_old)
           delta_t_running_old = Delta_t_MALA_sequential
@@ -193,7 +193,7 @@ Contains
           Call Upgrade2(lanes, GR,n,ntau1,PHASE,HS_new, Prev_Ratiotot, S0_ratio,T0_Proposal_ratio, Acc, mode, L_MALA )
        else
           toggle1 = .false.
-          Call Control_upgrade_eff(toggle1)
+          Call Control_upgrade_eff(lanes(1)%report%stats, toggle1)
        Endif
        Call Local_wrap(lanes, GR, Ndim, N_FL, 1, n, ntau1, HS_Field, 2, +1, L_MALA)
 
@@ -201,7 +201,7 @@ Contains
           phase = Phase * Prev_Ratiotot/sqrt(Prev_Ratiotot*conjg(Prev_Ratiotot))
           Call ham%Ham_Langevin_HMC_S0_single(lanes(1)%sigma,  force_0_new,n,ntau1)
           force_new = calculate_force(lanes(1)%sigma, n,ntau1,GR)
-          call Control_MALA_sequential(force_new, force_0_new)
+          call Control_MALA_sequential(lanes(1)%report%stats, force_new, force_0_new)
           Xmax = abs(dble(force_new))
           if (abs(force_0_new) > Xmax) Xmax = abs(force_0_new)
           Delta_t_running_new = Delta_t_MALA_sequential
@@ -214,7 +214,7 @@ Contains
           weight = S0_ratio * T0_proposal_ratio * abs(  real(Phase_st * Prev_Ratiotot, kind=Kind(0.d0))/real(Phase_st,kind=Kind(0.d0)) )
 
           ranf_val = lanes(1)%rng%uniform()
-          if (replay_mode /= 0) call Replay_decision(REPLAY_MALA_SEQ, weight, ranf_val)
+          if (replay_mode /= 0) call Replay_decision(lanes(1)%report,REPLAY_MALA_SEQ, weight, ranf_val,lanes(1)%rng%position())
           if (weight > ranf_val) then
              acc = .true.
           else
@@ -224,8 +224,8 @@ Contains
              phase = phase_st
           endif
 
-          Call Control_upgrade(acc)
-          Call Control_upgrade_eff(acc)
+          Call Control_upgrade(lanes(1)%report%stats, acc)
+          Call Control_upgrade_eff(lanes(1)%report%stats, acc)
 
        endif
     Enddo
@@ -498,7 +498,7 @@ Contains
        if (L_MALA)  then
           Call Save_mala_green(lanes(1), GR)
           Call ham%Ham_Langevin_HMC_S0_single(lanes(1)%sigma,  force_0_old, n,ntau)
-          call Control_MALA_sequential(force_old, force_0_old)
+          call Control_MALA_sequential(lanes(1)%report%stats, force_old, force_0_old)
           Xmax = abs(dble(force_old))
           if (abs(force_0_old) > Xmax) Xmax = abs(force_0_old)
           delta_t_running_old = Delta_t_MALA_sequential
@@ -525,7 +525,7 @@ Contains
 
              Call ham%Ham_Langevin_HMC_S0_single(lanes(1)%sigma,  force_0_new,n,ntau)
              force_new = calculate_force(lanes(1)%sigma, n,ntau,GR)
-             call Control_MALA_sequential(force_new, force_0_new)
+             call Control_MALA_sequential(lanes(1)%report%stats, force_new, force_0_new)
              Xmax = abs(dble(force_new))
              if (abs(force_0_new) > Xmax) Xmax = abs(force_0_new)
              Delta_t_running_new = Delta_t_MALA_sequential
@@ -538,7 +538,7 @@ Contains
              weight = S0_ratio * T0_proposal_ratio * abs(  real(Phase_st * Prev_Ratiotot, kind=Kind(0.d0))/real(Phase_st,kind=Kind(0.d0)) )
 
              ranf_val = lanes(1)%rng%uniform()
-             if (replay_mode /= 0) call Replay_decision(REPLAY_MALA_SEQ, weight, ranf_val)
+             if (replay_mode /= 0) call Replay_decision(lanes(1)%report,REPLAY_MALA_SEQ, weight, ranf_val,lanes(1)%rng%position())
              if (weight > ranf_val) then
                 acc = .true.
                 Call Local_wrap(lanes, GR, Ndim, N_FL, 1, n, ntau, HS_Field, 2, -1, .true.)
@@ -549,8 +549,8 @@ Contains
                 phase = phase_st
              endif
 
-             Call Control_upgrade(acc)
-             Call Control_upgrade_eff(acc)
+             Call Control_upgrade(lanes(1)%report%stats, acc)
+             Call Control_upgrade_eff(lanes(1)%report%stats, acc)
 
           else
              mode = "Final"
@@ -558,7 +558,7 @@ Contains
           endif
        else
           toggle1 = .false.
-          Call Control_upgrade_eff(toggle1)
+          Call Control_upgrade_eff(lanes(1)%report%stats, toggle1)
        Endif
      
        !Call Upgrade(GR,n,ntau,PHASE,Op_V(n,1)%N_non_zero) 
@@ -833,7 +833,7 @@ Contains
        delta_t_running_old = Delta_t_MALA_global_tau
        If (Xmax > Max_Force) delta_t_running_old = Max_Force*Delta_t_MALA_global_tau/Xmax
 
-       call Control_MALA_Global_tau(Forces_old, forces_0_old, flip_length)
+       call Control_MALA_Global_tau(lanes(1)%report%stats, Forces_old, forces_0_old, flip_length)
 
        do Flip_count = 1,Flip_length
           n = Flip_list(Flip_count)
@@ -882,7 +882,7 @@ Contains
        Delta_t_running_new = Delta_t_MALA_global_tau
        If (Xmax > Max_Force) Delta_t_running_new = Max_Force*Delta_t_MALA_global_tau/Xmax
 
-       call Control_MALA_Global_tau(Forces_new, forces_0_new, flip_length)
+       call Control_MALA_Global_tau(lanes(1)%report%stats, Forces_new, forces_0_new, flip_length)
 
        t0_proposal_ratio = 1.d0
        do Flip_count = 1, Flip_length
@@ -897,7 +897,7 @@ Contains
        weight = S0_ratio * T0_proposal_ratio * abs(  real(Phase_st * Prev_Ratiotot, kind=Kind(0.d0))/real(Phase_st,kind=Kind(0.d0)) )
 
        ranf_val = lanes(1)%rng%uniform()
-       if (replay_mode /= 0) call Replay_decision(REPLAY_MALA_GTAU, weight, ranf_val)
+       if (replay_mode /= 0) call Replay_decision(lanes(1)%report,REPLAY_MALA_GTAU, weight, ranf_val,lanes(1)%rng%position())
        if (weight > ranf_val) then
           acc = .true.
        else
@@ -910,8 +910,8 @@ Contains
           Enddo
        endif
 
-       Call Control_upgrade(acc)
-       Call Control_upgrade_eff(acc)
+       Call Control_upgrade(lanes(1)%report%stats, acc)
+       Call Control_upgrade_eff(lanes(1)%report%stats, acc)
 
     Enddo
     

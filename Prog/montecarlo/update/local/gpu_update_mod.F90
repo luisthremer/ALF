@@ -67,10 +67,8 @@ Module gpu_update_mod
   Use iso_fortran_env, only: output_unit, error_unit, int64
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
   Use Fields_mod, only: Field_Phi, Field_Gama
-  Use field_state_mod, only: local_update_t
+  Use field_state_mod, only: local_update_t, update_counts_t
   Use Hamiltonian_main, only: calc_fl_map, ham, n_fl, n_fl_eff, n_sun, ndim, op_v, reconstruction_needed
-  Use Control, only: Control_upgrade, Control_upgrade_eff
-  Use replay_mod, only: replay_mode, Replay_decision, REPLAY_LOCAL
   Use Natural_Constants, only: Eps_small
   Use device_memory_mod, only: Dev_map_gstore, Dev_map_rank, Dev_unmap_gstore, Dev_unmap_rank, g_d, nsigma_d, scr_vec, v_exp, &
        &                       v_meta, v_type, v_nmax, rk_g, rk_w, rk_c, rk_t, rk_p, G_st_d, Sync_to_device, Sync_to_host, &
@@ -427,8 +425,9 @@ Contains
 
 !> P2.6.1: Op_Wrapup (dir = +1, after the update) / Op_Wrapdo (dir = -1, before it) with N_Type 2 of operator n: nothing for a
 !> diagonal operator; otherwise G must be flushed (delayed / submatrix state) first.
-  Subroutine site_wrap2(nf, n, t, dir, explicit_g)
+  Subroutine site_wrap2(counts, nf, n, t, dir, explicit_g)
     Implicit none
+    Type(update_counts_t), intent(inout) :: counts
     Logical, intent(in) :: explicit_g
     Integer, intent(in) :: nf, n, t, dir
     if (V_meta(6,n,nf) == 1) return
@@ -436,13 +435,14 @@ Contains
        call gpu_lr_gen_wrap(nf, n, t, dir, 2)    ! delayed general vertex: pending X, Y follow the wrap
        return
     endif
-    if (gpu_lr_mode() /= 0) call gpu_lr_flush(nf, 2)
+    if (gpu_lr_mode() /= 0) call gpu_lr_flush(counts, nf, 2)
     call gpu_Vop_wrap(G_d(1,1,nf), Ndim, n, nf, t, dir, 2)
     upd_cnt(3) = upd_cnt(3) + 2
   end subroutine site_wrap2
 
-  Subroutine site_wrap(nf, n, t, dir, explicit_g)
+  Subroutine site_wrap(counts, nf, n, t, dir, explicit_g)
     Implicit none
+    Type(update_counts_t), intent(inout) :: counts
     Logical, intent(in) :: explicit_g
     Integer, intent(in) :: nf, n, t, dir
     if (gpu_lr_mode() /= 0 .and. .not. explicit_g) then
@@ -454,7 +454,7 @@ Contains
           call gpu_lr_gen_wrap(nf, n, t, dir, 1)   ! P2.6.1: delayed general vertex
           return
        endif
-       call gpu_lr_flush(nf, 2)                 ! N > 1 vertex: the general wrap needs a flushed G
+       call gpu_lr_flush(counts, nf, 2)                 ! N > 1 vertex: the general wrap needs a flushed G
     endif
     if (V_meta(1,n,nf) == 1 .and. v_nd(n,nf) == 0) then      ! single-site table operator (type 1, 2)
        call k_site_wrap(G_d(1,1,nf), Ndim, Ndim, n, t, dir, Op_V(n,nf)%P(1), V_meta(3,n,nf), V_type(n))
@@ -527,7 +527,7 @@ Contains
     call check_owner(lanes, nw)
     associate (work => lanes(1)%updates)
        if (explicit_g) then
-          call gpu_lr_flush_all(2)            ! the placement and the global tau moves see the explicit G
+          call gpu_lr_flush_all(work%gpu_counts, 2)            ! the placement and the global tau moves see the explicit G
           fast_lr = .false.; bm = .false.
        else
           fast_lr = gpu_lr_fast()
@@ -537,38 +537,38 @@ Contains
           if (dir > 0) then
              work%vtx_acc = .false.
              if (bm) then
-                call gpu_lr_blk_enter(n_op, get_Nt_sequential_end(), 1, nt, .true.)   ! submatrix block mode: host block, wrap on the host copy
+                call gpu_lr_blk_enter(work%gpu_counts, n_op, get_Nt_sequential_end(), 1, nt, .true.)   ! submatrix block mode: host block, wrap on the host copy
              elseif (fast_lr) then
-                call gpu_lr_step_up(n_op, nt)         ! wrap + gather / G(p,p) of all flavours, one launch (old field)
+                call gpu_lr_step_up(work%gpu_counts, n_op, nt)         ! wrap + gather / G(p,p) of all flavours, one launch (old field)
              else
                 do nf_eff = 1, N_FL_eff
                    nf = Calc_Fl_map(nf_eff)
-                   call site_wrap(nf, n_op, nt, 1, explicit_g)      ! Op_Wrapup, N_Type 1 (reads nsigma_d(n,nt), the old field)
+                   call site_wrap(work%gpu_counts, nf, n_op, nt, 1, explicit_g)      ! Op_Wrapup, N_Type 1 (reads nsigma_d(n,nt), the old field)
                 enddo
              endif
           else
              ! the field has changed after the update: Op_Wrapdo N_Type 1 reads the new nsigma_d(n,nt)
              if (bm) then
-                call gpu_lr_blk_leave(n_op, nt, .true.)    ! host wrap (final field); the block closes after its last vertex
+                call gpu_lr_blk_leave(work%gpu_counts, n_op, nt, .true.)    ! host wrap (final field); the block closes after its last vertex
              elseif (fast_lr) then
                 call gpu_lr_defer(n_op, nt, work%vtx_acc, .true.)   ! the wrap follows in the next launch (or the end-of-slice sync)
              else
                 do nf_eff = 1, N_FL_eff
                    nf = Calc_Fl_map(nf_eff)
-                   call site_wrap(nf, n_op, nt, -1, explicit_g)
+                   call site_wrap(work%gpu_counts, nf, n_op, nt, -1, explicit_g)
                 enddo
              endif
           endif
        else
           if (dir > 0) then
              if (bm) then
-                call gpu_lr_blk_leave(n_op, nt, .false.)
+                call gpu_lr_blk_leave(work%gpu_counts, n_op, nt, .false.)
              elseif (fast_lr) then
                 call gpu_lr_defer(n_op, nt, work%vtx_acc, .false.)
              else
                 do nf_eff = 1, N_FL_eff
                    nf = Calc_Fl_map(nf_eff)
-                   call site_wrap2(nf, n_op, nt, 1, explicit_g)     ! Op_Wrapup N_Type 2 (nothing for a diagonal vertex)
+                   call site_wrap2(work%gpu_counts, nf, n_op, nt, 1, explicit_g)     ! Op_Wrapup N_Type 2 (nothing for a diagonal vertex)
                 enddo
              endif
           else
@@ -576,13 +576,13 @@ Contains
              if (.not. (bm .or. fast_lr)) then
                 do nf_eff = 1, N_FL_eff
                    nf = Calc_Fl_map(nf_eff)
-                   call site_wrap2(nf, n_op, nt, -1, explicit_g)    ! Op_Wrapdo N_Type 2 (nothing for a diagonal vertex)
+                   call site_wrap2(work%gpu_counts, nf, n_op, nt, -1, explicit_g)    ! Op_Wrapdo N_Type 2 (nothing for a diagonal vertex)
                 enddo
              endif
              if (bm) then
-                call gpu_lr_blk_enter(n_op, get_Nt_sequential_start(), -1, nt, .false.)
+                call gpu_lr_blk_enter(work%gpu_counts, n_op, get_Nt_sequential_start(), -1, nt, .false.)
              elseif (fast_lr) then
-                call gpu_lr_step_down(n_op, nt)   ! deferred wrap of the previous vertex + gather / G(p,p), one launch
+                call gpu_lr_step_down(work%gpu_counts, n_op, nt)   ! deferred wrap of the previous vertex + gather / G(p,p), one launch
              endif
           endif
        endif
@@ -629,7 +629,7 @@ Contains
              if (.not. (Op_V(n_op,nf)%N_non_zero > 1 .or. (Op_V(n_op,nf)%N_non_zero == 1 .and. Op_V(n_op,nf)%N > 1))) work%lrg = .false.
           enddo
        endif
-       if (.not. (work%lr .or. work%lrg)) call gpu_lr_flush_all(2)   ! standard update of this site: G_d must be current
+       if (.not. (work%lr .or. work%lrg)) call gpu_lr_flush_all(work%gpu_counts, 2)   ! standard update of this site: G_d must be current
        if (.not. allocated(work%l_gb)) allocate(work%l_gb(V_NMAX,V_NMAX,N_FL), work%l_Dl(V_NMAX,N_FL), work%l_Delta(N_FL), work%l_gpp(N_FL), work%l_gen(N_FL))
        Ratio_fl = cmplx(1.d0,0.d0,kind(0.d0)); work%l_Delta = cmplx(0.d0,0.d0,kind(0.d0)); work%l_gpp = work%l_Delta
 
@@ -646,7 +646,7 @@ Contains
           work%l_gen(nf) = (op_dim_nf > 1 .or. (op_dim_nf == 1 .and. Op_V(n_op,nf)%N > 1))
           if (work%l_gen(nf)) then
              if (work%lrg) then
-                call gpu_lr_gen_block(nf, n_op, op_dim_nf, work%l_gb(1:op_dim_nf,1:op_dim_nf,nf))
+                call gpu_lr_gen_block(work%gpu_counts, nf, n_op, op_dim_nf, work%l_gb(1:op_dim_nf,1:op_dim_nf,nf))
              else
                 call rk_block(nf, n_op, op_dim_nf, work%l_gb(1:op_dim_nf,1:op_dim_nf,nf))
              endif
@@ -680,7 +680,7 @@ Contains
              ! while the decision is on the host, ADR-001 section 5).
              if (work%lr) then
                 ! delayed / submatrix (gpu_lowrank_mod): G(p,p) of G0 + pending update, one device region, one D->H
-                call gpu_lr_gpp(nf, nf_eff, p1, work%l_gpp(nf_eff))
+                call gpu_lr_gpp(work%gpu_counts, nf, nf_eff, p1, work%l_gpp(nf_eff))
              else
                 call Sync_to_host('G diagonal element', 1, G_d(p1,p1,nf))
                 upd_cnt(5) = upd_cnt(5) + 1
@@ -703,7 +703,7 @@ Contains
        nf = 1
        Ratiotot = (Ratiotot**dble(N_SUN)) * Field_Gama(t_new,hs_new(1))/lanes(1)%sigma%Gama(n_op,nt)
        ratio(1) = Ratiotot * prev(1)
-       upd_cnt(1) = upd_cnt(1) + 1
+       work%gpu_counts%site_proposals = work%gpu_counts%site_proposals + 1
        work%valid = .true.
        work%vertex = n_op
        work%slice = nt
@@ -742,7 +742,7 @@ Contains
        work%valid = .false.
        if (.not. acc(1)) return
        work%vtx_acc = .true.
-       upd_cnt(2) = upd_cnt(2) + 1
+       work%gpu_counts%site_accepted = work%gpu_counts%site_accepted + 1
        Do nf_eff = 1,N_FL_eff
           nf=Calc_Fl_map(nf_eff)
           if (work%l_gen(nf)) then
@@ -752,7 +752,7 @@ Contains
                   & Tm(1:op_dim_nf,1:op_dim_nf))
              if (work%lrg) then
                 if (fault_upd) Xm(1:op_dim_nf,1:op_dim_nf) = Xm(1:op_dim_nf,1:op_dim_nf) * (1.d0 + 1.d-6)   ! negative control (G6)
-                call gpu_lr_gen_accept(nf, n_op, op_dim_nf, reshape(Xm(1:op_dim_nf,1:op_dim_nf), (/r2/)), &
+                call gpu_lr_gen_accept(work%gpu_counts, nf, n_op, op_dim_nf, reshape(Xm(1:op_dim_nf,1:op_dim_nf), (/r2/)), &
                      & reshape(Tm(1:op_dim_nf,1:op_dim_nf), (/r2/)))
                 cycle
              endif
@@ -777,7 +777,7 @@ Contains
              Zg  = - xv
              if (work%lr) then
                 if (fault_upd) xv = xv * (1.d0 + 1.d-6)        ! negative control (ALF_GPU_FAULT=upd, G6)
-                call gpu_lr_accept(nf, nf_eff, p1, xv)
+                call gpu_lr_accept(work%gpu_counts, nf, nf_eff, p1, xv)
              else
                 if (fault_upd) Zg = Zg * (1.d0 + 1.d-6)        ! negative control (ALF_GPU_FAULT=upd)
                 call k_upd_prep(G_d(1,1,nf), Ndim, Ndim, p1, scr_vec(1,1), scr_vec(1,2))
@@ -786,7 +786,7 @@ Contains
              endif
           endif
        enddo
-       if (work%lrf) call gpu_lr_commit()           ! delayed fast path: both flavours' accepts in one launch
+       if (work%lrf) call gpu_lr_commit(work%gpu_counts)           ! delayed fast path: both flavours' accepts in one launch
        ! Flip the spin: host field, and the device copy that the wrap kernels read
        lanes(1)%sigma%f(n_op,nt) = hs_new(1)
        nsigma_d(n_op,nt) = lanes(1)%sigma%f(n_op,nt)
@@ -845,7 +845,7 @@ Contains
        case (LOCAL_SLICE_BEGIN)
           call up_tic(UP_SEQ)
        case (LOCAL_SLICE_END, LOCAL_SWEEP_END)
-          call gpu_lr_flush_all(2)         ! delayed / submatrix: G_d must be current at the end of the slice
+          call gpu_lr_flush_all(work%gpu_counts, 2)         ! delayed / submatrix: G_d must be current at the end of the slice
           if (gpu_lr_pending() /= 0) call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
           call up_sync_toc(UP_SEQ)
        case (LOCAL_G_SAVE)
@@ -853,7 +853,7 @@ Contains
              write(error_unit,*) 'nested device rollback'
              call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
           endif
-          call gpu_lr_flush_all(2)
+          call gpu_lr_flush_all(work%gpu_counts, 2)
           call g_backup(.true.)
           work%nflog = 0; work%gsave_on = .true.
        case (LOCAL_G_RESTORE)
@@ -869,7 +869,7 @@ Contains
           if (.not.work%gsave_on) call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
           work%nflog = 0; work%gsave_on = .false.
        case default                        ! LOCAL_FLUSH_NOW
-          call gpu_lr_flush_all(2)
+          call gpu_lr_flush_all(work%gpu_counts, 2)
        end select
     end associate
   end Subroutine Gpu_local_flush
@@ -893,7 +893,8 @@ Contains
     call check_owner(lanes, nw)
     if (.not. gpu_vxb_on(.true., gpu_lr_mode())) return
     If (.not.Fields_views_valid(lanes,nw,.true.)) Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
-    call gpu_vxb_pass(lanes(1)%sigma, lanes(1)%rng, lanes(1)%updates%decisions, n1, n2, nt, dir, phase(1), propose_s0)
+    call gpu_vxb_pass(lanes(1)%sigma, lanes(1)%rng, lanes(1)%report, lanes(1)%updates, &
+         & n1, n2, nt, dir, phase(1), propose_s0)
     done = .true.
   end Subroutine Gpu_local_pass
 

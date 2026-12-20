@@ -53,7 +53,10 @@ module qmc_init_mod
        &                     apply_CPU_MAX_policy, get_N_walkers, get_Unstable_threshold
   Use Hamiltonian_main, only: ham, Clear_Ham_state, Set_Group_Comm, Ltrot, Group_Comm, &
        & Setup_observable_owners, Clear_observable_owners
-  Use Control, only: Control_init, Control_Print, Control_set_threshold
+  Use Control, only: Control_init, Control_Print, Control_set_threshold, Control_summary
+  Use walker_report_mod, only: control_stats_t
+  Use replay_mod, only: Replay_init, Replay_finish
+  Use Trace_updates_mod, only: Trace_init, Trace_finish
   Use accel_config_mod, only: Accel_get_real
   Use tempering_mod, only: Tempering_setup, Tempering_folder
   Use lowrank_update_mod, only: Lowrank_finalize
@@ -105,7 +108,9 @@ contains
     Call Open_data_file()
 
     Call Control_set_threshold(get_Unstable_threshold())
-    Call Control_init(Group_Comm)
+    Call Trace_init(comm_world_rank(),comm_world_size())
+    Call Replay_init(walkers%report,walkers%parameter_group,walkers%logical_id)
+    Call Control_init(Group_Comm,walkers%report)
     Call ham%Alloc_obs(get_Ltau())
     Call Setup_observable_owners(walkers%obs, walkers%logical_id)
     Do iw = 1, size(walkers)
@@ -125,12 +130,17 @@ contains
     Integer, intent(in) :: NBin_eff
     Integer :: iw
     Character(len=64) :: scheme
+    Type(control_stats_t) :: totals
 
     scheme = walkers(1)%Langevin_HMC%get_Update_scheme()
     Do iw = 2, size(walkers)
        Call Device_retire(walkers(iw))
     Enddo
-    Call Device_finalize(walkers(1))
+    Call Device_finalize(walkers(1),walkers(2:)%updates%gpu_counts)
+    Call Replay_finish(walkers%report)
+    Call Trace_finish(walkers%report)
+    Call Control_summary(walkers%report,totals)
+    Call Lowrank_finalize(walkers%updates%pending%counts)
     Call Clear_observable_owners(walkers%obs)
     Do iw = 1, size(walkers)
        Call walkers(iw)%Langevin_HMC%clean()
@@ -138,12 +148,11 @@ contains
        Call Walker_dealloc(walkers(iw))
     Enddo
     deallocate(walkers)
-    Call Lowrank_finalize()
     Call Clear_Ham_state()
     if (mpi_enabled) call deallocate_all_shared_memory
-    Call Control_Print(Group_Comm, scheme, get_Global_MALA_moves(), &
+    Call Control_Print(totals,Group_Comm, scheme, get_Global_MALA_moves(), &
          &              get_Sequential_MALA(), get_Global_tau_MALA_moves())
-    Call Write_info_end(file_info, NBin_eff)
+    Call Write_info_end(file_info, NBin_eff, totals)
     Call Release_run_directory()
     Call comm_finalize()
   end Subroutine QMC_finalize

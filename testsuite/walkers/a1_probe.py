@@ -147,6 +147,34 @@ def compare(singles, result, label):
     return compared
 
 
+def lowrank_work(directory, order, bins):
+    # Width one runs one walker through both sweeps. With 16 distinct
+    # rank-one vertices per slice, N_delay=3 flushes after each triple
+    # and once more for any remainder, independently of the direction.
+    events = read_events((directory / "trace_updates.txt").read_text().splitlines())
+    require(len(events) == bins * len(order) * 640, "missing low-rank decisions")
+    expected = [[wid, 0, 0, 0] for wid in range(len(order))]
+    index = 0
+    for _ in range(bins):
+        for wid in order:
+            for _ in range(40):
+                took = sum(event[-1] for event in events[index:index + 16])
+                expected[wid][1] += 16
+                expected[wid][2] += took
+                expected[wid][3] += (took + 2) // 3
+                index += 16
+    rows = (directory / "work_counts").read_text().splitlines()
+    actual = [list(map(int, row.split())) for row in rows]
+    require(actual == expected, f"wrong low-rank owner counts {actual} vs {expected}")
+    require(len({row[2] for row in expected}) > 1, "indistinguishable low-rank streams")
+    total = [sum(column) for column in zip(*expected)]
+    line = ("Low-rank update counts (host path): proposals %d, accepted %d, flushes %d"
+            % tuple(total[1:]))
+    info = (directory / "info").read_text().splitlines()
+    require([row.strip() for row in info].count(line) == 1, "wrong low-rank report")
+    return actual
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("exe", type=Path)
@@ -158,11 +186,11 @@ def main():
     template = (start / "parameters").read_text()
     seeds = list(reversed(SEEDS_BY_ID))
 
-    def run(width, seed_lines, reverse=False, restart=None, bins=2):
+    def run(width, seed_lines, reverse=False, restart=None, bins=2, scheme="standard"):
         edits = dict(COMMON, NBin=bins, Mz=mz, Ltau=tau, N_walkers=len(seed_lines))
         text, missing = make_text(template, edits)
         require(not missing, f"missing settings {missing}")
-        text = with_group(with_scheme(text, "standard", 0), width, args.gpu_build)
+        text = with_group(with_scheme(text, scheme, 0 if scheme == "standard" else 3), width, args.gpu_build)
         with tempfile.TemporaryDirectory() as tmp:
             directory = Path(tmp) / "run"
             seedfile = Path(tmp) / "seeds"
@@ -178,11 +206,18 @@ def main():
             rc = execute(str(args.exe.resolve()), directory, None, 1)
             require(rc == 0, f"probe exit {rc}: {(directory / 'stdout').read_text()[-800:]}")
             require("FIN TIME:" in (directory / "info").read_text(), "incomplete probe")
+            if scheme != "standard":
+                return lowrank_work(directory, order, bins)
             try:
                 return read_probe(directory, order, width, mz, tau, bins, args.gpu_build, layout)
             except StopIteration as exc:
                 raise ValueError(f"incomplete probe for width {width}, IDs {order}") from exc
 
+    mz, tau = False, 0
+    for scheme in ("delayed", "submatrix"):
+        forward = run(1, seeds, scheme=scheme)
+        require(forward == run(1, seeds, True, scheme=scheme), "schedule changed low-rank counts")
+        print(f"{scheme} owner proposals, accepts and flushes: {forward}")
     for mz in (False, True):
         for tau in (0, 1):
             singles = {i: run(1, [seed]) for i, seed in enumerate(reversed(seeds))}

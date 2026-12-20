@@ -44,6 +44,7 @@
 
 
 module Control
+    Use walker_report_mod, only: walker_report_t, control_stats_t
 
     Use program_variant_mod, only: tempering_enabled, parallel_params_enabled, Tempering_folder
 
@@ -53,47 +54,12 @@ module Control
     use iso_fortran_env, only: output_unit, error_unit
     Implicit none
 
-    real    (Kind=Kind(0.d0)), private, save :: XMEANG, XMAXG, XMAXP,  Xmean_tau, Xmax_tau
+    ! Rank clock, immutable accuracy settings and MPI identity. Run statistics belong to walkers.
     Integer (Kind=Kind(0.d0)), private, save :: count_CPU_start,count_CPU_end,count_rate,count_max
-    Integer          , private, save :: NCG, NCG_tau
-    !> Abort threshold of the G precision check (max |G_wrapped - G_new|). Default 10 (upstream).
-    !> Unstable_threshold in &VAR_QMC (Control_set_threshold) can lower it, so that a
-    !> corrupted G (e.g. faulty hardware) stops the run at once instead of entering the data.
     real    (Kind=Kind(0.d0)), private, save :: G_thresh = 10.d0
-    !> Control_Print warns (info file and stderr) when the largest G deviation of the run is above this value
-    !> (KNOWN_ISSUES.md, M6); the run itself is not changed.
     real    (Kind=Kind(0.d0)), private, parameter :: G_warn = 1.d-3
-    Integer (Kind=Kind(0.d0)) , private, save :: NC_up, ACC_up
-    Integer (Kind=Kind(0.d0)) , private, save :: NC_eff_up, ACC_eff_up
-    Integer (Kind=kind(0.d0)),  private, save :: NC_Glob_up, ACC_Glob_up
-    Integer (Kind=kind(0.d0)),  private, save :: NC_HMC_up, ACC_HMC_up
-    Integer (Kind=kind(0.d0)),  private, save :: NC_Temp_up, ACC_Temp_up
-    Integer (Kind=kind(0.d0)),  private, save :: NC_MALA_up, ACC_MALA_up
-    real    (Kind=Kind(0.d0)),  private, save :: XMAXP_Glob, XMEANP_Glob
-    Integer (Kind=Kind(0.d0)),  private, save :: NC_Phase_GLob
-
-    real    (Kind=Kind(0.d0)),  private, save :: XMAXP_HMC, XMEANP_HMC
-    Integer (Kind=Kind(0.d0)),  private, save :: NC_Phase_HMC
-    real    (Kind=Kind(0.d0)),  private, save :: XMAXP_MALA, XMEANP_MALA
-    Integer (Kind=Kind(0.d0)),  private, save :: NC_Phase_MALA
-
-    
-    real    (Kind=Kind(0.d0)),  private, save :: size_clust_Glob_up, size_clust_Glob_ACC_up
-
-    real    (Kind=Kind(0.d0)),  private, save :: Force_max, Force_mean
-    Integer, private, save  :: Force_Count
-    real    (Kind=Kind(0.d0)),  private, save :: Force_max_MALA_seq , Force_mean_MALA_seq
-    real    (Kind=Kind(0.d0)),  private, save :: Force_0_max_MALA_seq, Force_0_mean_MALA_seq
-    Integer, private, save  :: Force_Count_MALA_seq
-    real    (Kind=Kind(0.d0)),  private, save :: Force_max_MALA_gtau, Force_mean_MALA_gtau
-    real    (Kind=Kind(0.d0)),  private, save :: Force_0_max_MALA_gtau, Force_0_mean_MALA_gtau
-    Integer, private, save  :: Force_Count_MALA_gtau
-    real    (Kind=Kind(0.d0)),  private, save :: Force_max_MALA_global, Force_mean_MALA_global
-    real    (Kind=Kind(0.d0)),  private, save :: Force_0_max_MALA_global, Force_0_mean_MALA_global
-    Integer, private, save  :: Force_Count_MALA_global
     Integer                  ,  private, save :: Irank_g, igroup
 
-    
     Contains
 
     !> num/den, or 0 if den <= 0 (no accepted move on this rank: avoids 0/0 = NaN in the info file).
@@ -124,69 +90,18 @@ module Control
         endif
       end subroutine Control_set_threshold
 
-      subroutine control_init(Group_Comm)
+      !> @brief Start the rank clock and optionally reset the current measurement interval.
+      subroutine control_init(Group_Comm, reports)
         Implicit none
-        Integer       , INTENT(IN)               :: Group_Comm
+        Integer, intent(in) :: Group_Comm
+        Type(walker_report_t), optional, intent(inout) :: reports(:)
+        Integer :: id
 
-        XMEANG     = 0.d0
-        XMEAN_tau  = 0.d0
-        XMAXG      = 0.d0
-        XMAX_tau   = 0.d0
-        XMAXP      = 0.d0
-        XMEANP_Glob= 0.d0
-        XMAXP_Glob = 0.d0
-        XMEANP_HMC = 0.d0
-        XMAXP_HMC  = 0.d0
-        XMEANP_MALA= 0.d0
-        XMAXP_MALA = 0.d0
-
-        
-        NCG          = 0
-        NCG_tau      = 0
-        NC_up        = 0
-        ACC_up       = 0
-        NC_eff_up    = 0
-        ACC_eff_up   = 0
-        NC_Glob_up   = 0
-        ACC_Glob_up  = 0
-        NC_Phase_GLob= 0
-
-        NC_Phase_HMC = 0
-        NC_HMC_up    = 0
-        ACC_HMC_up   = 0
-
-        NC_Phase_MALA= 0
-        NC_MALA_up   = 0
-        ACC_MALA_up  = 0
-        
-        NC_Temp_up   = 0
-        ACC_Temp_up  = 0
-
-        size_clust_Glob_up    = 0.d0
-        size_clust_Glob_ACC_up= 0.d0
-
-        Force_max  = 0.d0
-        Force_mean = 0.d0
-        Force_count = 0
-
-        Force_max_MALA_seq    = 0.d0
-        Force_mean_MALA_seq   = 0.d0
-        Force_0_max_MALA_seq  = 0.d0
-        Force_0_mean_MALA_seq = 0.d0
-        Force_Count_MALA_seq  = 0
-
-        Force_max_MALA_gtau    = 0.d0
-        Force_mean_MALA_gtau   = 0.d0
-        Force_0_max_MALA_gtau  = 0.d0
-        Force_0_mean_MALA_gtau = 0.d0
-        Force_Count_MALA_gtau  = 0
-
-        Force_max_MALA_global    = 0.d0
-        Force_mean_MALA_global   = 0.d0
-        Force_0_max_MALA_global  = 0.d0
-        Force_0_mean_MALA_global = 0.d0
-        Force_Count_MALA_global  = 0
-        
+        If (present(reports)) then
+           Do id=1,size(reports)
+              reports(id)%stats = control_stats_t()
+           Enddo
+        Endif
         irank_g = comm_rank(Group_Comm)
         igroup  = comm_world_rank()/comm_size(Group_Comm)
         
@@ -196,10 +111,11 @@ module Control
 
 !-------------------------------------------------------------
 
-      Subroutine Control_Langevin(Forces, Group_Comm)
+      Subroutine Control_Langevin(stat, Forces, Group_Comm)
 
 
         Implicit none
+        Type(control_stats_t), intent(inout) :: stat
         
         Complex (Kind=Kind(0.d0)), Intent(In)  :: Forces(:,:)
         Integer, Intent(IN) :: Group_Comm
@@ -210,46 +126,48 @@ module Control
         ! Test for not a  number
         n1 =  size(Forces,1)
         n2 =  size(Forces,2)
-        Force_count =  Force_count  + 1
+        stat%Force_count =  stat%Force_count  + 1
 
         X = 0.d0
         do  n = 1,n1
            do nt =1,n2
-              If ( abs( Real(Forces(n,nt),kind(0.d0))) >=  Force_max  ) &
-                   &  Force_max = abs( Real(Forces(n,nt),kind(0.d0)))
+              If ( abs( Real(Forces(n,nt),kind(0.d0))) >=  stat%Force_max  ) &
+                   &  stat%Force_max = abs( Real(Forces(n,nt),kind(0.d0)))
               X  = X + abs( Real(Forces(n,nt),kind(0.d0)) )
            enddo
         enddo
-        Force_mean = Force_mean  +  X/Real(n1*n2,Kind(0.d0)) 
+        stat%Force_mean = stat%Force_mean  +  X/Real(n1*n2,Kind(0.d0))
         
       end Subroutine Control_Langevin
 
 !-------------------------------------------------------------
 
-      Subroutine Control_MALA_sequential(Force, force_0)
+      Subroutine Control_MALA_sequential(stat, Force, force_0)
 
         Implicit none
+        Type(control_stats_t), intent(inout) :: stat
         
         Complex (Kind=Kind(0.d0)), Intent(In)  :: Force
         Real (Kind=Kind(0.d0)), Intent(In)     :: Force_0
         
-        Force_Count_MALA_seq = Force_Count_MALA_seq + 1
+        stat%Force_Count_MALA_seq = stat%Force_Count_MALA_seq + 1
 
-        If ( abs( Real(Force,kind(0.d0))) >=  Force_max_MALA_seq  ) &
-           &  Force_max_MALA_seq = abs( Real(Force,kind(0.d0)))
-        If ( abs( Force_0) >=  Force_0_max_MALA_seq  ) &
-           &  Force_0_max_MALA_seq = abs( Force_0)
-        Force_mean_MALA_seq   = Force_mean_MALA_seq   + abs( Real(Force,kind(0.d0)))
-        Force_0_mean_MALA_seq = Force_0_mean_MALA_seq + abs( Force_0)
+        If ( abs( Real(Force,kind(0.d0))) >=  stat%Force_max_MALA_seq  ) &
+           &  stat%Force_max_MALA_seq = abs( Real(Force,kind(0.d0)))
+        If ( abs( Force_0) >=  stat%Force_0_max_MALA_seq  ) &
+           &  stat%Force_0_max_MALA_seq = abs( Force_0)
+        stat%Force_mean_MALA_seq   = stat%Force_mean_MALA_seq   + abs( Real(Force,kind(0.d0)))
+        stat%Force_0_mean_MALA_seq = stat%Force_0_mean_MALA_seq + abs( Force_0)
         
       end Subroutine Control_MALA_sequential
 
 !-------------------------------------------------------------
 
-      Subroutine Control_MALA_Global(Forces, forces_0, flip_list)
+      Subroutine Control_MALA_Global(stat, Forces, forces_0, flip_list)
 
 
         Implicit none
+        Type(control_stats_t), intent(inout) :: stat
         
         Complex (Kind=Kind(0.d0)), Intent(In)  :: Forces(:,:)
         Real (Kind=Kind(0.d0)), Intent(In)     :: Forces_0(:,:)
@@ -266,27 +184,28 @@ module Control
         do  n = 1,n1
            do nt =1,n2
               if (flip_list(n,nt) == 1) then
-                 Force_Count_MALA_global = Force_Count_MALA_global + 1
-                 If ( abs( Real(Forces(n,nt),kind(0.d0))) >=  Force_max_MALA_global  ) &
-                   &  Force_max_MALA_global = abs( Real(Forces(n,nt),kind(0.d0)))
+                 stat%Force_Count_MALA_global = stat%Force_Count_MALA_global + 1
+                 If ( abs( Real(Forces(n,nt),kind(0.d0))) >=  stat%Force_max_MALA_global  ) &
+                   &  stat%Force_max_MALA_global = abs( Real(Forces(n,nt),kind(0.d0)))
                  X  = X + abs( Real(Forces(n,nt),kind(0.d0)) )
-                 If ( abs( Real(Forces_0(n,nt),kind(0.d0))) >=  Force_0_max_MALA_global  ) &
-                   &  Force_0_max_MALA_global = abs( Real(Forces_0(n,nt),kind(0.d0)))
+                 If ( abs( Real(Forces_0(n,nt),kind(0.d0))) >=  stat%Force_0_max_MALA_global  ) &
+                   &  stat%Force_0_max_MALA_global = abs( Real(Forces_0(n,nt),kind(0.d0)))
                  Y  = Y + abs( Real(Forces_0(n,nt),kind(0.d0)) )
               endif
            enddo
         enddo
-        Force_mean_MALA_global   = Force_mean_MALA_global    +  X
-        Force_0_mean_MALA_global = Force_0_mean_MALA_global  +  Y
+        stat%Force_mean_MALA_global   = stat%Force_mean_MALA_global    +  X
+        stat%Force_0_mean_MALA_global = stat%Force_0_mean_MALA_global  +  Y
         
       end Subroutine Control_MALA_Global
 
 !-------------------------------------------------------------
 
-      Subroutine Control_MALA_Global_tau(Forces, forces_0, flip_length)
+      Subroutine Control_MALA_Global_tau(stat, Forces, forces_0, flip_length)
 
 
         Implicit none
+        Type(control_stats_t), intent(inout) :: stat
         
         Complex (Kind=Kind(0.d0)), Intent(In)  :: Forces(:)
         Real (Kind=Kind(0.d0)), Intent(In)     :: Forces_0(:)
@@ -298,76 +217,83 @@ module Control
         X  = 0.d0
         Y  = 0.d0
         do  n = 1,flip_length
-           Force_Count_MALA_gtau = Force_Count_MALA_gtau + 1
-           If ( abs( Real(Forces(n),kind(0.d0))) >=  Force_max_MALA_gtau  ) &
-             &  Force_max_MALA_gtau = abs( Real(Forces(n),kind(0.d0)))
+           stat%Force_Count_MALA_gtau = stat%Force_Count_MALA_gtau + 1
+           If ( abs( Real(Forces(n),kind(0.d0))) >=  stat%Force_max_MALA_gtau  ) &
+             &  stat%Force_max_MALA_gtau = abs( Real(Forces(n),kind(0.d0)))
            X  = X + abs( Real(Forces(n),kind(0.d0)) )
-           If ( abs( Real(Forces_0(n),kind(0.d0))) >=  Force_0_max_MALA_gtau  ) &
-             &  Force_0_max_MALA_gtau = abs( Real(Forces_0(n),kind(0.d0)))
+           If ( abs( Real(Forces_0(n),kind(0.d0))) >=  stat%Force_0_max_MALA_gtau  ) &
+             &  stat%Force_0_max_MALA_gtau = abs( Real(Forces_0(n),kind(0.d0)))
            Y  = Y + abs( Real(Forces_0(n),kind(0.d0)) )
         enddo
-        Force_mean_MALA_gtau   = Force_mean_MALA_gtau    +  X
-        Force_0_mean_MALA_gtau = Force_0_mean_MALA_gtau  +  Y
+        stat%Force_mean_MALA_gtau   = stat%Force_mean_MALA_gtau    +  X
+        stat%Force_0_mean_MALA_gtau = stat%Force_0_mean_MALA_gtau  +  Y
         
       end Subroutine Control_MALA_Global_tau
 
 !-------------------------------------------------------------
       
-      Subroutine Control_upgrade(toggle)
+      Subroutine Control_upgrade(stat, toggle)
         Implicit none
+        Type(control_stats_t), intent(inout) :: stat
         Logical :: toggle
-        NC_up = NC_up + 1
-        if (toggle) ACC_up = ACC_up + 1
+        stat%NC_up = stat%NC_up + 1
+        if (toggle) stat%ACC_up = stat%ACC_up + 1
       end Subroutine Control_upgrade
 
-      Subroutine Control_upgrade_eff(toggle)
+      Subroutine Control_upgrade_eff(stat, toggle)
         Implicit none
+        Type(control_stats_t), intent(inout) :: stat
         Logical :: toggle
-        NC_eff_up = NC_eff_up + 1
-        if (toggle) ACC_eff_up = ACC_eff_up + 1
+        stat%NC_eff_up = stat%NC_eff_up + 1
+        if (toggle) stat%ACC_eff_up = stat%ACC_eff_up + 1
       end Subroutine Control_upgrade_eff
 
-      Subroutine Control_upgrade_Temp(toggle)
+      Subroutine Control_upgrade_Temp(stat, toggle)
         Implicit none
+        Type(control_stats_t), intent(inout) :: stat
         Logical :: toggle
-        NC_Temp_up  =  NC_Temp_up    +  1
-        if (toggle)  ACC_Temp_up  = ACC_Temp_up + 1
+        stat%NC_Temp_up  =  stat%NC_Temp_up    +  1
+        if (toggle)  stat%ACC_Temp_up  = stat%ACC_Temp_up + 1
       end Subroutine Control_upgrade_Temp
 
-      Subroutine Control_upgrade_Glob(toggle,size_clust)
+      Subroutine Control_upgrade_Glob(stat, toggle,size_clust)
         Implicit none
+        Type(control_stats_t), intent(inout) :: stat
         Logical :: toggle
         Real (Kind=Kind(0.d0)), intent(in) :: size_clust
-        NC_Glob_up = NC_Glob_up + 1
-        size_clust_Glob_up = size_clust_Glob_up + size_clust
+        stat%NC_Glob_up = stat%NC_Glob_up + 1
+        stat%size_clust_Glob_up = stat%size_clust_Glob_up + size_clust
         if (toggle) then
-          ACC_Glob_up = ACC_Glob_up + 1
-          size_clust_Glob_ACC_up = size_clust_Glob_ACC_up + size_clust
+          stat%ACC_Glob_up = stat%ACC_Glob_up + 1
+          stat%size_clust_Glob_ACC_up = stat%size_clust_Glob_ACC_up + size_clust
         endif
       end Subroutine Control_upgrade_Glob
 
-      Subroutine Control_upgrade_HMC(toggle)
+      Subroutine Control_upgrade_HMC(stat, toggle)
         Implicit none
+        Type(control_stats_t), intent(inout) :: stat
         Logical :: toggle
-        NC_HMC_up = NC_HMC_up + 1
+        stat%NC_HMC_up = stat%NC_HMC_up + 1
         if (toggle) then
-           ACC_HMC_up = ACC_HMC_up + 1
+           stat%ACC_HMC_up = stat%ACC_HMC_up + 1
         endif
       end Subroutine Control_upgrade_HMC
 
-      Subroutine Control_upgrade_MALA(toggle)
+      Subroutine Control_upgrade_MALA(stat, toggle)
         Implicit none
+        Type(control_stats_t), intent(inout) :: stat
         Logical :: toggle
-        NC_MALA_up = NC_MALA_up + 1
+        stat%NC_MALA_up = stat%NC_MALA_up + 1
         if (toggle) then
-           ACC_MALA_up = ACC_MALA_up + 1
+           stat%ACC_MALA_up = stat%ACC_MALA_up + 1
         endif
       end Subroutine Control_upgrade_MALA
 
 
-      Subroutine Control_PrecisionG(A,B,Ndim)
+      Subroutine Control_PrecisionG(stat, A,B,Ndim)
         use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC, ERROR_UNSTABLE_MATRIX
         Implicit none
+        Type(control_stats_t), intent(inout) :: stat
 
         Integer :: Ndim
         Complex (Kind=Kind(0.d0)) :: A(Ndim,Ndim), B(Ndim,Ndim)
@@ -405,7 +331,7 @@ module Control
           CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
         endif
 
-        NCG = NCG + 1
+        stat%NCG = stat%NCG + 1
         CALL COMPARE(A, B, XMAX, XMEAN)
         IF (XMAX  >  G_thresh) then
           File1 = Tempering_folder(igroup)//"info"
@@ -413,14 +339,14 @@ module Control
           write(50,*)
           if (mpi_enabled) write(50,*) "Task", Irank_g, "of group", igroup, "reports:"
           write(50,*) XMAX, " is exceeding the threshold of ", G_thresh, " for G difference!"
-          write(50,*) (XmeanG+Xmean)/ncg, " is the average deviation!"
+          write(50,*) (stat%XmeanG+Xmean)/stat%ncg, " is the average deviation!"
           write(50,*) "This calculation is unstable and therefore aborted!!!"
           write(50,*)
           close(50)
           write(error_unit,*)
           if (mpi_enabled) write(error_unit,*) "Task", Irank_g, "of group", igroup, "reports:"
           write(error_unit,*) XMAX, " is exceeding the threshold of ", G_thresh, " for G difference!"
-          write(error_unit,*) (XmeanG+Xmean)/ncg, " is the average deviation!"
+          write(error_unit,*) (stat%XmeanG+Xmean)/stat%ncg, " is the average deviation!"
           write(error_unit,*) "This calculation is unstable and therefore aborted!!!"
           write(error_unit,*) 'Try with smaller Nwrap or dtau.'
           write(error_unit,*)
@@ -428,8 +354,8 @@ module Control
           CALL Terminate_on_error(ERROR_UNSTABLE_MATRIX,__FILE__,__LINE__)
           
         endif
-        IF (XMAX  >  XMAXG) XMAXG = XMAX
-        XMEANG = XMEANG + XMEAN
+        IF (XMAX  >  stat%XMAXG) stat%XMAXG = XMAX
+        stat%XMEANG = stat%XMEANG + XMEAN
       End Subroutine Control_PrecisionG
 
 !--------------------------------------------------------------------
@@ -473,9 +399,10 @@ module Control
 !> threshold (G_thresh: 10 or Unstable_threshold) and NCG / XMAXG / XMEANG bookkeeping as Control_PrecisionG, so the Precision Green lines of the
 !> info file agree between the host and the device path.
 !--------------------------------------------------------------------
-      Subroutine Control_PrecisionG_vals(XMAX, XSUM, NNanA, NNanB, Ndim)
+      Subroutine Control_PrecisionG_vals(stat, XMAX, XSUM, NNanA, NNanB, Ndim)
         use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC, ERROR_UNSTABLE_MATRIX
         Implicit none
+        Type(control_stats_t), intent(inout) :: stat
 
         Real    (Kind=Kind(0.d0)), intent(in) :: XMAX, XSUM
         Integer, intent(in) :: NNanA, NNanB, Ndim
@@ -499,39 +426,40 @@ module Control
           CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
         endif
 
-        NCG = NCG + 1
+        stat%NCG = stat%NCG + 1
         XMEAN = XSUM/(DBLE(Ndim)*DBLE(Ndim))   ! as COMPARE: Ndim*Ndim overflows a default integer for Ndim > 46340
         IF (XMAX  >  G_thresh) then
           Open (Unit=50,file=file1, status="unknown", position="append")
           write(50,*)
           if (mpi_enabled) write(50,*) "Task", Irank_g, "of group", igroup, "reports:"
           write(50,*) XMAX, " is exceeding the threshold of ", G_thresh, " for G difference!"
-          write(50,*) (XmeanG+Xmean)/ncg, " is the average deviation!"
+          write(50,*) (stat%XmeanG+Xmean)/stat%ncg, " is the average deviation!"
           write(50,*) "This calculation is unstable and therefore aborted!!!"
           write(50,*)
           close(50)
           write(error_unit,*)
           if (mpi_enabled) write(error_unit,*) "Task", Irank_g, "of group", igroup, "reports:"
           write(error_unit,*) XMAX, " is exceeding the threshold of ", G_thresh, " for G difference!"
-          write(error_unit,*) (XmeanG+Xmean)/ncg, " is the average deviation!"
+          write(error_unit,*) (stat%XmeanG+Xmean)/stat%ncg, " is the average deviation!"
           write(error_unit,*) "This calculation is unstable and therefore aborted!!!"
           write(error_unit,*) 'Try with smaller Nwrap or dtau.'
           write(error_unit,*)
           CALL Terminate_on_error(ERROR_UNSTABLE_MATRIX,__FILE__,__LINE__)
         endif
-        IF (XMAX  >  XMAXG) XMAXG = XMAX
-        XMEANG = XMEANG + XMEAN
+        IF (XMAX  >  stat%XMAXG) stat%XMAXG = XMAX
+        stat%XMEANG = stat%XMEANG + XMEAN
       End Subroutine Control_PrecisionG_vals
 
-      Subroutine Control_Precision_tau(A,B,Ndim)
+      Subroutine Control_Precision_tau(stat, A,B,Ndim)
         Implicit none
+        Type(control_stats_t), intent(inout) :: stat
 
         Integer :: Ndim
         Complex (Kind=Kind(0.d0)) :: A(Ndim,Ndim), B(Ndim,Ndim)
         Real    (Kind=Kind(0.d0)) :: XMAX, XMEAN
 
         CALL COMPARE(A, B, XMAX, XMEAN)
-        CALL Control_Precision_tau_vals(XMAX, XMEAN)
+        CALL Control_Precision_tau_vals(stat,XMAX, XMEAN)
       End Subroutine Control_Precision_tau
 
 !--------------------------------------------------------------------
@@ -540,14 +468,15 @@ module Control
 !> returns them (a NaN entry makes the mean NaN; no abort). Called by Control_Precision_tau and by TAU_M with the numbers
 !> of the slot time_displaced (host: COMPARE, device: a device reduction).
 !--------------------------------------------------------------------
-      Subroutine Control_Precision_tau_vals(XMAX, XMEAN)
+      Subroutine Control_Precision_tau_vals(stat, XMAX, XMEAN)
         Implicit none
+        Type(control_stats_t), intent(inout) :: stat
 
         Real    (Kind=Kind(0.d0)), intent(in) :: XMAX, XMEAN
 
-        NCG_tau = NCG_tau + 1
-        IF (XMAX  >  XMAX_tau) XMAX_tau = XMAX
-        XMEAN_tau = XMEAN_tau + XMEAN
+        stat%NCG_tau = stat%NCG_tau + 1
+        IF (XMAX  >  stat%XMAX_tau) stat%XMAX_tau = XMAX
+        stat%XMEAN_tau = stat%XMEAN_tau + XMEAN
       End Subroutine Control_Precision_tau_vals
 
 
@@ -640,52 +569,134 @@ module Control
         if ( X <= 0.5d0 .or. X >= 2.d0 ) call Control_Fail_Phase(Z)
       End Subroutine Control_Check_Phase
 
-      Subroutine Control_PrecisionP(Z,Z1)
+      Subroutine Control_PrecisionP(stat, Z,Z1)
         Implicit none
+        Type(control_stats_t), intent(inout) :: stat
         Complex (Kind=Kind(0.D0)), INTENT(IN) :: Z,Z1
         Real    (Kind=Kind(0.D0)) :: X
         ! NaN guard on the bit pattern (comparisons with NaN are false and can be folded away under -ffast-math)
         if ( .not. Control_Is_Finite(dble(Z))  .or. .not. Control_Is_Finite(aimag(Z))  ) call Control_Fail_Phase(Z)
         if ( .not. Control_Is_Finite(dble(Z1)) .or. .not. Control_Is_Finite(aimag(Z1)) ) call Control_Fail_Phase(Z1)
         X = ABS(Z-Z1)
-        if ( X > XMAXP ) XMAXP = X
+        if ( X > stat%XMAXP ) stat%XMAXP = X
       End Subroutine Control_PrecisionP
 
 
-      Subroutine Control_PrecisionP_Glob(Z,Z1)
+      Subroutine Control_PrecisionP_Glob(stat, Z,Z1)
         Implicit none
+        Type(control_stats_t), intent(inout) :: stat
         Complex (Kind=Kind(0.D0)), INTENT(IN) :: Z,Z1
         Real    (Kind=Kind(0.D0)) :: X
         X = ABS(Z-Z1)
-        if ( X > XMAXP_Glob ) XMAXP_Glob = X
-        XMEANP_Glob = XMEANP_Glob + X
-        NC_Phase_GLob = NC_Phase_GLob + 1
+        if ( X > stat%XMAXP_Glob ) stat%XMAXP_Glob = X
+        stat%XMEANP_Glob = stat%XMEANP_Glob + X
+        stat%NC_Phase_GLob = stat%NC_Phase_GLob + 1
       End Subroutine Control_PrecisionP_Glob
 
-      Subroutine Control_PrecisionP_HMC(Z,Z1)
+      Subroutine Control_PrecisionP_HMC(stat, Z,Z1)
         Implicit none
+        Type(control_stats_t), intent(inout) :: stat
         Complex (Kind=Kind(0.D0)), INTENT(IN) :: Z,Z1
         Real    (Kind=Kind(0.D0)) :: X
         X = ABS(Z-Z1)
-        if ( X > XMAXP_HMC ) XMAXP_HMC = X
-        XMEANP_HMC = XMEANP_HMC + X
-        NC_Phase_HMC = NC_Phase_HMC + 1
+        if ( X > stat%XMAXP_HMC ) stat%XMAXP_HMC = X
+        stat%XMEANP_HMC = stat%XMEANP_HMC + X
+        stat%NC_Phase_HMC = stat%NC_Phase_HMC + 1
       End Subroutine Control_PrecisionP_HMC
 
-      Subroutine Control_PrecisionP_MALA(Z,Z1)
+      Subroutine Control_PrecisionP_MALA(stat, Z,Z1)
         Implicit none
+        Type(control_stats_t), intent(inout) :: stat
         Complex (Kind=Kind(0.D0)), INTENT(IN) :: Z,Z1
         Real    (Kind=Kind(0.D0)) :: X
         X = ABS(Z-Z1)
-        if ( X > XMAXP_MALA ) XMAXP_MALA = X
-        XMEANP_MALA = XMEANP_MALA + X
-        NC_Phase_MALA = NC_Phase_MALA + 1
+        if ( X > stat%XMAXP_MALA ) stat%XMAXP_MALA = X
+        stat%XMEANP_MALA = stat%XMEANP_MALA + X
+        stat%NC_Phase_MALA = stat%NC_Phase_MALA + 1
       End Subroutine Control_PrecisionP_MALA
 
 
-      Subroutine Control_Print(Group_Comm, Global_update_scheme, MALA, MALA_seq, MALA_gtau)
+      !> @brief Pool raw diagnostics in logical ID order before the existing rank reductions.
+      !> @details Maxima take the largest value. Counts, sums and group calls are additive.
+      Subroutine Control_summary(reports, totals)
+        Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
+        Implicit none
+        Type(walker_report_t), intent(in) :: reports(:)
+        Type(control_stats_t), intent(out) :: totals
+        Integer :: i, first, slot, order(size(reports))
+
+        If (size(reports)==0) Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+        first = minval(reports%logical_id)
+        order = 0
+        Do i=1,size(reports)
+           If (reports(i)%parameter_group/=reports(1)%parameter_group) Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+           slot = reports(i)%logical_id-first+1
+           If (slot<1 .or. slot>size(order)) Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+           If (order(slot)/=0) Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+           order(slot) = i
+        Enddo
+        totals = reports(order(1))%stats
+        Do i=2,size(reports)
+           Associate (item => reports(order(i))%stats)
+              totals%XMEANG = totals%XMEANG + item%XMEANG
+              totals%XMAXG = max(totals%XMAXG,item%XMAXG)
+              totals%XMAXP = max(totals%XMAXP,item%XMAXP)
+              totals%Xmean_tau = totals%Xmean_tau + item%Xmean_tau
+              totals%Xmax_tau = max(totals%Xmax_tau,item%Xmax_tau)
+              totals%NCG = totals%NCG + item%NCG
+              totals%NCG_tau = totals%NCG_tau + item%NCG_tau
+              totals%NC_up = totals%NC_up + item%NC_up
+              totals%ACC_up = totals%ACC_up + item%ACC_up
+              totals%NC_eff_up = totals%NC_eff_up + item%NC_eff_up
+              totals%ACC_eff_up = totals%ACC_eff_up + item%ACC_eff_up
+              totals%NC_Glob_up = totals%NC_Glob_up + item%NC_Glob_up
+              totals%ACC_Glob_up = totals%ACC_Glob_up + item%ACC_Glob_up
+              totals%NC_HMC_up = totals%NC_HMC_up + item%NC_HMC_up
+              totals%ACC_HMC_up = totals%ACC_HMC_up + item%ACC_HMC_up
+              totals%NC_Temp_up = totals%NC_Temp_up + item%NC_Temp_up
+              totals%ACC_Temp_up = totals%ACC_Temp_up + item%ACC_Temp_up
+              totals%NC_MALA_up = totals%NC_MALA_up + item%NC_MALA_up
+              totals%ACC_MALA_up = totals%ACC_MALA_up + item%ACC_MALA_up
+              totals%XMAXP_Glob = max(totals%XMAXP_Glob,item%XMAXP_Glob)
+              totals%XMEANP_Glob = totals%XMEANP_Glob + item%XMEANP_Glob
+              totals%NC_Phase_GLob = totals%NC_Phase_GLob + item%NC_Phase_GLob
+              totals%XMAXP_HMC = max(totals%XMAXP_HMC,item%XMAXP_HMC)
+              totals%XMEANP_HMC = totals%XMEANP_HMC + item%XMEANP_HMC
+              totals%NC_Phase_HMC = totals%NC_Phase_HMC + item%NC_Phase_HMC
+              totals%XMAXP_MALA = max(totals%XMAXP_MALA,item%XMAXP_MALA)
+              totals%XMEANP_MALA = totals%XMEANP_MALA + item%XMEANP_MALA
+              totals%NC_Phase_MALA = totals%NC_Phase_MALA + item%NC_Phase_MALA
+              totals%size_clust_Glob_up = totals%size_clust_Glob_up + item%size_clust_Glob_up
+              totals%size_clust_Glob_ACC_up = totals%size_clust_Glob_ACC_up + item%size_clust_Glob_ACC_up
+              totals%Force_max = max(totals%Force_max,item%Force_max)
+              totals%Force_mean = totals%Force_mean + item%Force_mean
+              totals%Force_Count = totals%Force_Count + item%Force_Count
+              totals%Force_max_MALA_seq = max(totals%Force_max_MALA_seq,item%Force_max_MALA_seq)
+              totals%Force_mean_MALA_seq = totals%Force_mean_MALA_seq + item%Force_mean_MALA_seq
+              totals%Force_0_max_MALA_seq = max(totals%Force_0_max_MALA_seq,item%Force_0_max_MALA_seq)
+              totals%Force_0_mean_MALA_seq = totals%Force_0_mean_MALA_seq + item%Force_0_mean_MALA_seq
+              totals%Force_Count_MALA_seq = totals%Force_Count_MALA_seq + item%Force_Count_MALA_seq
+              totals%Force_max_MALA_gtau = max(totals%Force_max_MALA_gtau,item%Force_max_MALA_gtau)
+              totals%Force_mean_MALA_gtau = totals%Force_mean_MALA_gtau + item%Force_mean_MALA_gtau
+              totals%Force_0_max_MALA_gtau = max(totals%Force_0_max_MALA_gtau,item%Force_0_max_MALA_gtau)
+              totals%Force_0_mean_MALA_gtau = totals%Force_0_mean_MALA_gtau + item%Force_0_mean_MALA_gtau
+              totals%Force_Count_MALA_gtau = totals%Force_Count_MALA_gtau + item%Force_Count_MALA_gtau
+              totals%Force_max_MALA_global = max(totals%Force_max_MALA_global,item%Force_max_MALA_global)
+              totals%Force_mean_MALA_global = totals%Force_mean_MALA_global + item%Force_mean_MALA_global
+              totals%Force_0_max_MALA_global = max(totals%Force_0_max_MALA_global,item%Force_0_max_MALA_global)
+              totals%Force_0_mean_MALA_global = totals%Force_0_mean_MALA_global + item%Force_0_mean_MALA_global
+              totals%Force_Count_MALA_global = totals%Force_Count_MALA_global + item%Force_Count_MALA_global
+              totals%group_slices = totals%group_slices + item%group_slices
+              totals%group_measurements = totals%group_measurements + item%group_measurements
+           End Associate
+        Enddo
+      End Subroutine Control_summary
+
+      Subroutine Control_Print(totals, Group_Comm, Global_update_scheme, MALA, MALA_seq, MALA_gtau)
         Use comm_mod, only: comm_reduce_mean, comm_reduce_max, comm_reduce_sum, is_root, comm_world_rank, comm_size
         Implicit none
+        Type(control_stats_t), intent(in) :: totals
+        Type(control_stats_t) :: stat
 
         Integer, Intent(IN) :: Group_Comm
         Character (Len = 64), Intent(IN) :: Global_update_scheme
@@ -697,82 +708,83 @@ module Control
         Real (Kind=Kind(0.d0)) :: Acc_MALA
         Integer        :: igroup
 
+        stat = totals
         igroup           = comm_world_rank()/comm_size(Group_Comm)
 
         ACC = 0.d0
-        IF (NC_up > 0 )  ACC = dble(ACC_up)/dble(NC_up)
+        IF (stat%NC_up > 0 )  ACC = dble(stat%ACC_up)/dble(stat%NC_up)
         ACC_eff = 0.d0
-        IF (NC_eff_up > 0 )  ACC_eff = dble(ACC_eff_up)/dble(NC_eff_up)
+        IF (stat%NC_eff_up > 0 )  ACC_eff = dble(stat%ACC_eff_up)/dble(stat%NC_eff_up)
         ACC_Glob = 0.d0
         size_clust_Glob = 0.d0
         size_clust_Glob_ACC = 0.d0
-        IF (NC_Glob_up    > 0 )  then
-          ACC_Glob    = dble(ACC_Glob_up)/dble(NC_Glob_up)
-          size_clust_Glob     = size_clust_Glob_up     / dble( NC_Glob_up)
-          size_clust_Glob_ACC = Control_mean_per_move(size_clust_Glob_ACC_up, ACC_Glob_up)
+        IF (stat%NC_Glob_up    > 0 )  then
+          ACC_Glob    = dble(stat%ACC_Glob_up)/dble(stat%NC_Glob_up)
+          size_clust_Glob     = stat%size_clust_Glob_up     / dble( stat%NC_Glob_up)
+          size_clust_Glob_ACC = Control_mean_per_move(stat%size_clust_Glob_ACC_up, stat%ACC_Glob_up)
         endif
         ACC_HMC = 0.d0
-        IF (NC_HMC_up    > 0 )  then
-           ACC_HMC    = dble(ACC_HMC_up)/dble(NC_HMC_up)
+        IF (stat%NC_HMC_up    > 0 )  then
+           ACC_HMC    = dble(stat%ACC_HMC_up)/dble(stat%NC_HMC_up)
         endif
         ACC_MALA = 0.d0
-        IF (NC_MALA_up    > 0 )  then
-           ACC_MALA    = dble(ACC_MALA_up)/dble(NC_MALA_up)
+        IF (stat%NC_MALA_up    > 0 )  then
+           ACC_MALA    = dble(stat%ACC_MALA_up)/dble(stat%NC_MALA_up)
         endif
 
         
         ACC_TEMP = 0.d0
-        IF (NC_Temp_up    > 0 )  ACC_Temp    = dble(ACC_Temp_up)/dble(NC_Temp_up)
-        IF (NC_Phase_GLob > 0 ) XMEANP_Glob  = XMEANP_Glob/dble(NC_Phase_GLob)
+        IF (stat%NC_Temp_up    > 0 )  ACC_Temp    = dble(stat%ACC_Temp_up)/dble(stat%NC_Temp_up)
+        IF (stat%NC_Phase_GLob > 0 ) stat%XMEANP_Glob  = stat%XMEANP_Glob/dble(stat%NC_Phase_GLob)
 
         call system_clock(count_CPU_end)
         time = (count_CPU_end-count_CPU_start)/dble(count_rate)
         if (count_CPU_end .lt. count_CPU_start) time = (count_max+count_CPU_end-count_CPU_start)/dble(count_rate)
-        If (str_to_upper(Global_update_scheme) == "LANGEVIN") Force_mean =  Force_mean/real(Force_count,kind(0.d0))
-        If (Force_Count_MALA_seq > 0) then
-           Force_mean_MALA_seq   = Force_mean_MALA_seq/real(Force_Count_MALA_seq,kind(0.d0))
-           Force_0_mean_MALA_seq = Force_0_mean_MALA_seq/real(Force_Count_MALA_seq,kind(0.d0))
+        If (str_to_upper(Global_update_scheme) == "LANGEVIN") stat%Force_mean =  stat%Force_mean/real(stat%Force_count,kind(0.d0))
+        If (stat%Force_Count_MALA_seq > 0) then
+           stat%Force_mean_MALA_seq   = stat%Force_mean_MALA_seq/real(stat%Force_Count_MALA_seq,kind(0.d0))
+           stat%Force_0_mean_MALA_seq = stat%Force_0_mean_MALA_seq/real(stat%Force_Count_MALA_seq,kind(0.d0))
         endif
-        If (Force_Count_MALA_gtau > 0) then
-           Force_mean_MALA_gtau   = Force_mean_MALA_gtau/real(Force_Count_MALA_gtau,kind(0.d0))
-           Force_0_mean_MALA_gtau = Force_0_mean_MALA_gtau/real(Force_Count_MALA_gtau,kind(0.d0))
+        If (stat%Force_Count_MALA_gtau > 0) then
+           stat%Force_mean_MALA_gtau   = stat%Force_mean_MALA_gtau/real(stat%Force_Count_MALA_gtau,kind(0.d0))
+           stat%Force_0_mean_MALA_gtau = stat%Force_0_mean_MALA_gtau/real(stat%Force_Count_MALA_gtau,kind(0.d0))
         endif
-        If (Force_Count_MALA_global > 0) then
-           Force_mean_MALA_global   = Force_mean_MALA_global/real(Force_Count_MALA_global,kind(0.d0))
-           Force_0_mean_MALA_global = Force_0_mean_MALA_global/real(Force_Count_MALA_global,kind(0.d0))
+        If (stat%Force_Count_MALA_global > 0) then
+           stat%Force_mean_MALA_global   = stat%Force_mean_MALA_global/real(stat%Force_Count_MALA_global,kind(0.d0))
+           stat%Force_0_mean_MALA_global = stat%Force_0_mean_MALA_global/real(stat%Force_Count_MALA_global,kind(0.d0))
         endif
         
         ! Average/maximum over the ranks of the group (no-ops without MPI)
         If (str_to_upper(Global_update_scheme) == "LANGEVIN")  then
-           Call comm_reduce_mean(Force_mean, Group_Comm)
-           Call comm_reduce_max(Force_max, Group_Comm)
+           Call comm_reduce_mean(stat%Force_mean, Group_Comm)
+           Call comm_reduce_max(stat%Force_max, Group_Comm)
         endif
         ! Collectives are guarded by parameters, which are identical on all ranks.
         If (MALA_seq)  then
-           Call comm_reduce_mean(Force_mean_MALA_seq, Group_Comm)
-           Call comm_reduce_max(Force_max_MALA_seq, Group_Comm)
-           Call comm_reduce_mean(Force_0_mean_MALA_seq, Group_Comm)
-           Call comm_reduce_max(Force_0_max_MALA_seq, Group_Comm)
+           Call comm_reduce_mean(stat%Force_mean_MALA_seq, Group_Comm)
+           Call comm_reduce_max(stat%Force_max_MALA_seq, Group_Comm)
+           Call comm_reduce_mean(stat%Force_0_mean_MALA_seq, Group_Comm)
+           Call comm_reduce_max(stat%Force_0_max_MALA_seq, Group_Comm)
         endif
         If (MALA_gtau)  then
-           Call comm_reduce_mean(Force_mean_MALA_gtau, Group_Comm)
-           Call comm_reduce_max(Force_max_MALA_gtau, Group_Comm)
-           Call comm_reduce_mean(Force_0_mean_MALA_gtau, Group_Comm)
-           Call comm_reduce_max(Force_0_max_MALA_gtau, Group_Comm)
+           Call comm_reduce_mean(stat%Force_mean_MALA_gtau, Group_Comm)
+           Call comm_reduce_max(stat%Force_max_MALA_gtau, Group_Comm)
+           Call comm_reduce_mean(stat%Force_0_mean_MALA_gtau, Group_Comm)
+           Call comm_reduce_max(stat%Force_0_max_MALA_gtau, Group_Comm)
         endif
         If (MALA)  then
-           Call comm_reduce_mean(Force_mean_MALA_global, Group_Comm)
-           Call comm_reduce_max(Force_max_MALA_global, Group_Comm)
-           Call comm_reduce_mean(Force_0_mean_MALA_global, Group_Comm)
-           Call comm_reduce_max(Force_0_max_MALA_global, Group_Comm)
-           Call comm_reduce_sum(XMEANP_MALA, Group_Comm)
-           Call comm_reduce_max(XMAXP_MALA, Group_Comm)
-           Call comm_reduce_sum(NC_Phase_MALA, Group_Comm)
+           Call comm_reduce_mean(stat%Force_mean_MALA_global, Group_Comm)
+           Call comm_reduce_max(stat%Force_max_MALA_global, Group_Comm)
+           Call comm_reduce_mean(stat%Force_0_mean_MALA_global, Group_Comm)
+           Call comm_reduce_max(stat%Force_0_max_MALA_global, Group_Comm)
+           Call comm_reduce_sum(stat%XMEANP_MALA, Group_Comm)
+           Call comm_reduce_max(stat%XMAXP_MALA, Group_Comm)
+           Call comm_reduce_sum(stat%NC_Phase_MALA, Group_Comm)
         endif
         If (str_to_upper(Global_update_scheme) == "HMC")  then
-           Call comm_reduce_sum(XMEANP_HMC, Group_Comm)
-           Call comm_reduce_max(XMAXP_HMC, Group_Comm)
-           Call comm_reduce_sum(NC_Phase_HMC, Group_Comm)
+           Call comm_reduce_sum(stat%XMEANP_HMC, Group_Comm)
+           Call comm_reduce_max(stat%XMAXP_HMC, Group_Comm)
+           Call comm_reduce_sum(stat%NC_Phase_HMC, Group_Comm)
         endif
         Call comm_reduce_mean(ACC, Group_Comm)
         Call comm_reduce_mean(ACC_eff, Group_Comm)
@@ -784,24 +796,24 @@ module Control
         Call comm_reduce_mean(size_clust_Glob, Group_Comm)
         Call comm_reduce_mean(size_clust_Glob_ACC, Group_Comm)
 
-        Call comm_reduce_mean(XMEANG, Group_Comm)
-        Call comm_reduce_mean(XMEAN_tau, Group_Comm)
+        Call comm_reduce_mean(stat%XMEANG, Group_Comm)
+        Call comm_reduce_mean(stat%XMEAN_tau, Group_Comm)
 
-        Call comm_reduce_mean(XMEANP_Glob, Group_Comm)
+        Call comm_reduce_mean(stat%XMEANP_Glob, Group_Comm)
 
         Call comm_reduce_mean(Time, Group_Comm)
 
 
-        Call comm_reduce_max(XMAXG, Group_Comm)
-        Call comm_reduce_max(XMAX_tau, Group_Comm)
+        Call comm_reduce_max(stat%XMAXG, Group_Comm)
+        Call comm_reduce_max(stat%XMAX_tau, Group_Comm)
 
-        Call comm_reduce_max(XMAXP, Group_Comm)
+        Call comm_reduce_max(stat%XMAXP, Group_Comm)
 
-        Call comm_reduce_max(XMAXP_GLOB, Group_Comm)
+        Call comm_reduce_max(stat%XMAXP_GLOB, Group_Comm)
 
-        Call comm_reduce_max(XMAXP_HMC, Group_Comm)
+        Call comm_reduce_max(stat%XMAXP_HMC, Group_Comm)
 
-        Call comm_reduce_max(XMAXP_MALA, Group_Comm)
+        Call comm_reduce_max(stat%XMAXP_MALA, Group_Comm)
 
 
         File1 = Tempering_folder(igroup)//"info"
@@ -811,60 +823,60 @@ module Control
 
            Open (Unit=50,file=file1, status="unknown", position="append")
            Write(50,*) '-------  Acceptance precision and timing  -------'
-           If (NCG > 0 ) then
-              XMEANG = XMEANG/dble(NCG)
-              Write(50,*) ' Precision Green  Mean, Max : ', XMEANG, XMAXG
-              Write(50,*) ' Precision Phase, Max       : ', XMAXP
-              If (XMAXG > G_warn) then
+           If (stat%NCG > 0 ) then
+              stat%XMEANG = stat%XMEANG/dble(stat%NCG)
+              Write(50,*) ' Precision Green  Mean, Max : ', stat%XMEANG, stat%XMAXG
+              Write(50,*) ' Precision Phase, Max       : ', stat%XMAXP
+              If (stat%XMAXG > G_warn) then
                  Write(50,*) ' Warning: Precision Green Max above ', G_warn, &
                       &      ': the results may be unreliable. Try a smaller Nwrap or Dtau.'
-                 Write(error_unit,*) 'Warning: Precision Green Max ', XMAXG, ' above ', G_warn, &
+                 Write(error_unit,*) 'Warning: Precision Green Max ', stat%XMAXG, ' above ', G_warn, &
                       &      ': the results may be unreliable. Try a smaller Nwrap or Dtau.'
               endif
            endif
-           If ( NCG_tau > 0 ) then
-              XMEAN_tau = XMEAN_tau/dble(NCG_tau)
-              Write(50,*) ' Precision tau    Mean, Max : ', XMEAN_tau, XMAX_tau
+           If ( stat%NCG_tau > 0 ) then
+              stat%XMEAN_tau = stat%XMEAN_tau/dble(stat%NCG_tau)
+              Write(50,*) ' Precision tau    Mean, Max : ', stat%XMEAN_tau, stat%XMAX_tau
            endif
-           If ( NC_up > 0 ) then
+           If ( stat%NC_up > 0 ) then
               Write(50,*) ' Acceptance                 : ', ACC
            Endif
-           If ( NC_eff_up > 0 ) then
+           If ( stat%NC_eff_up > 0 ) then
               Write(50,*) ' Effective Acceptance       : ', ACC_eff
            Endif
            If (tempering_enabled) Write(50,*) ' Acceptance Tempering       : ', ACC_Temp
            If (ACC_Glob > 1.D-200 ) then
               Write(50,*) ' Glob Acceptance              : ', ACC_Glob
-              Write(50,*) ' Glob Mean Phase diff         : ', XMEANP_Glob
-              Write(50,*) ' Glob Max  Phase diff         : ', XMAXP_Glob
+              Write(50,*) ' Glob Mean Phase diff         : ', stat%XMEANP_Glob
+              Write(50,*) ' Glob Max  Phase diff         : ', stat%XMAXP_Glob
               Write(50,*) ' Glob Average cluster size         : ', size_clust_Glob
               Write(50,*) ' Glob Average accepted cluster size: ', size_clust_Glob_ACC
            endif
            if (str_to_upper(Global_update_scheme) == "LANGEVIN") &
-                &  Write(50,*) ' Langevin         Mean, Max : ', Force_mean,  Force_max
+                &  Write(50,*) ' Langevin         Mean, Max : ', stat%Force_mean,  stat%Force_max
            
-           if ( NC_Phase_HMC  > 0) Then
+           if ( stat%NC_Phase_HMC  > 0) Then
               Write(50,*) ' HMC Acceptance              : ', ACC_HMC
-              Write(50,*) ' HMC Mean Phase diff          : ', XMEANP_HMC/Real(NC_Phase_HMC,kind=Kind(0.d0))
-              Write(50,*) ' HMC Max  Phase diff          : ', XMAXP_HMC
+              Write(50,*) ' HMC Mean Phase diff          : ', stat%XMEANP_HMC/Real(stat%NC_Phase_HMC,kind=Kind(0.d0))
+              Write(50,*) ' HMC Max  Phase diff          : ', stat%XMAXP_HMC
            Endif
 
-           if (Force_Count_MALA_seq > 0)   Then
-              Write(50,*) ' Sequential MALA Force    Mean, Max : ', Force_mean_MALA_seq,   Force_max_MALA_seq
-              Write(50,*) ' Sequential MALA Force_0  Mean, Max : ', Force_0_mean_MALA_seq, Force_0_max_MALA_seq
+           if (stat%Force_Count_MALA_seq > 0)   Then
+              Write(50,*) ' Sequential MALA Force    Mean, Max : ', stat%Force_mean_MALA_seq,   stat%Force_max_MALA_seq
+              Write(50,*) ' Sequential MALA Force_0  Mean, Max : ', stat%Force_0_mean_MALA_seq, stat%Force_0_max_MALA_seq
            Endif
 
-           if (Force_Count_MALA_gtau > 0)   Then
-              Write(50,*) ' Global tau MALA Force   Mean, Max : ', Force_mean_MALA_gtau,   Force_max_MALA_gtau
-              Write(50,*) ' Global tau MALA Force_0 Mean, Max : ', Force_0_mean_MALA_gtau, Force_0_max_MALA_gtau
+           if (stat%Force_Count_MALA_gtau > 0)   Then
+              Write(50,*) ' Global tau MALA Force   Mean, Max : ', stat%Force_mean_MALA_gtau,   stat%Force_max_MALA_gtau
+              Write(50,*) ' Global tau MALA Force_0 Mean, Max : ', stat%Force_0_mean_MALA_gtau, stat%Force_0_max_MALA_gtau
            Endif
 
-           if (Force_Count_MALA_global > 0)   Then
-              Write(50,*) ' Global MALA Force        Mean, Max : ', Force_mean_MALA_global,    Force_max_MALA_global
-              Write(50,*) ' Global MALA Force_0      Mean, Max : ', Force_0_mean_MALA_global,  Force_0_max_MALA_global
+           if (stat%Force_Count_MALA_global > 0)   Then
+              Write(50,*) ' Global MALA Force        Mean, Max : ', stat%Force_mean_MALA_global,    stat%Force_max_MALA_global
+              Write(50,*) ' Global MALA Force_0      Mean, Max : ', stat%Force_0_mean_MALA_global,  stat%Force_0_max_MALA_global
               Write(50,*) ' Global Acceptance_MALA             : ', ACC_MALA
-              Write(50,*) ' Global Mean Phase diff MALA        : ', XMEANP_MALA/Real(NC_Phase_MALA,kind=Kind(0.d0))
-              Write(50,*) ' Global Max  Phase diff MALA        : ', XMAXP_MALA
+              Write(50,*) ' Global Mean Phase diff MALA        : ', stat%XMEANP_MALA/Real(stat%NC_Phase_MALA,kind=Kind(0.d0))
+              Write(50,*) ' Global Max  Phase diff MALA        : ', stat%XMAXP_MALA
            Endif
            
            Write(50,*) ' CPU Time                   : ', Time

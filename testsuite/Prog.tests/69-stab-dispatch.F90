@@ -159,7 +159,7 @@ Program Test_stab_dispatch
         Call Stabilise(a, n, +1)
      Enddo
      scheme_name = 'None'
-     Call Control_Print(group_comm, scheme_name, .false., .false., .false.)
+     Call Control_Print(a%report%stats, group_comm, scheme_name, .false., .false., .false.)
      Call Walker_dealloc(a)
      Call Walker_dealloc(c)
   Case default

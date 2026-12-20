@@ -65,6 +65,7 @@ module tempering_mod
   Use Control, only: Control_upgrade_Temp
   Use Observables, only: Obser_Vec, Obser_Vec_make, Obser_Vec_Init, Print_bin_Vec
   Use Fields_mod, only: Fields
+  Use walker_report_mod, only: walker_report_t
   Use Random_Wrap, only: legacy_rng_t
   Use replay_mod, only: replay_mode, Replay_decision, REPLAY_TEMPER
   use iso_fortran_env, only: int64
@@ -175,7 +176,7 @@ contains
   Subroutine Tempering_exchange(walker)
     Type (qmc_walker_t), intent(inout) :: walker
 #if defined(TEMPERING) && !defined(PARALLEL_PARAMS)
-    CALL Exchange_Step(walker%cgr, walker%sigma, walker%rng, walker%Phase,walker%GR,walker%udvr, walker%udvl,walker%Stab_nt, walker%udvst, &
+    CALL Exchange_Step(walker%cgr, walker%sigma, walker%rng, walker%report, walker%Phase,walker%GR,walker%udvr, walker%udvl,walker%Stab_nt, walker%udvst, &
          &             get_N_exchange_steps(), get_Tempering_calc_det())
 #endif
   end Subroutine Tempering_exchange
@@ -319,7 +320,7 @@ contains
 !> \endverbatim
 !>
 !--------------------------------------------------------------------
-      Subroutine Exchange_Step(solver, nsigma, rng, Phase,GR, udvr, udvl, Stab_nt, udvst, N_exchange_steps, Tempering_calc_det)
+      Subroutine Exchange_Step(solver, nsigma, rng, report, Phase,GR, udvr, udvl, Stab_nt, udvst, N_exchange_steps, Tempering_calc_det)
         Use Fields_mod, only: Fields
         Use UDV_State_mod, only: UDV_State
         use wrapul_mod, only: WRAPUL
@@ -330,6 +331,7 @@ contains
         !  Arguments
         Type(Fields), intent(inout) :: nsigma
         Type(legacy_rng_t), intent(inout) :: rng
+        Type(walker_report_t), intent(inout) :: report
         COMPLEX (Kind=Kind(0.d0)), INTENT(INOUT)                                :: Phase
         CLASS(UDV_State), intent(inout), allocatable, Dimension(:)              :: udvl, udvr
         COMPLEX (Kind=Kind(0.d0)), Dimension(:,:,:), INTENT(INOUT), allocatable :: GR
@@ -496,7 +498,7 @@ contains
                  Weight= abs(Ratio(1) * Ratio_p(1) * exp( Ratio_p(2) + Ratio(2)  ) )
                  TOGGLE = .false.
                  ranf_val = rng%uniform()
-                 if (replay_mode /= 0) call Replay_decision(REPLAY_TEMPER, Weight, ranf_val)
+                 if (replay_mode /= 0) call Replay_decision(report,REPLAY_TEMPER, Weight, ranf_val,rng%position())
                  if ( Weight > ranf_val )  Toggle =.true.
                  If (L_Test) Write(6,*) 'Master : ', List_Partner(I), I, Weight, Toggle
               endif
@@ -516,7 +518,7 @@ contains
 
            If (L_Test) Write(6,*) 'Final: ',  Irank, List_partner(Irank), toggle
            Call Tempering_obser(Toggle)
-           Call Control_upgrade_Temp  (Toggle)
+           Call Control_upgrade_Temp  (report%stats, Toggle)
            If (toggle)  then
               !     Move has been accepted
               if (Tempering_calc_det) then

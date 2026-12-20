@@ -73,6 +73,7 @@ Module qmc_walker_mod
   Use Fields_mod, only: Fields
   Use field_state_mod, only: field_view_t, local_update_t
   Use Random_Wrap, only: legacy_rng_t
+  Use walker_report_mod, only: walker_report_t
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
   Use accel_config_mod, only: Accel_declare_number, Accel_get_int, ACCEL_STABLE
   Use Langevin_HMC_mod, only: Langevin_HMC_type
@@ -116,6 +117,7 @@ Module qmc_walker_mod
      Type(local_update_t) :: updates
      Type(observable_owner) :: obs
      Type(legacy_rng_t) :: rng
+     Type(walker_report_t) :: report
      Type(Tau_workspace) :: tau
      Type(Measure_workspace) :: measure
      Type(Device_workspace) :: device
@@ -236,6 +238,7 @@ Module qmc_walker_mod
       Type(field_view_t) :: view
       view%sigma => walker%sigma
       view%rng => walker%rng
+      view%report => walker%report
       view%updates => walker%updates
       view%logical_id = walker%logical_id
       view%parameter_group = walker%parameter_group
@@ -492,11 +495,13 @@ Module qmc_walker_mod
                  & work%views(iw)%parameter_group /= group(iw)%parameter_group .or. &
                  & .not.associated(work%views(iw)%updates,group(iw)%updates) .or. &
                  & .not.associated(work%views(iw)%sigma,group(iw)%sigma) .or. &
+                 & .not.associated(work%views(iw)%report,group(iw)%report) .or. &
                  & .not.associated(work%views(iw)%rng,group(iw)%rng)) Call Group_error("Changed group order")
          Enddo
          Do iw=1,size(group)
             Nullify(group(1)%batch%views(iw)%updates)
             Nullify(group(1)%batch%views(iw)%sigma,group(1)%batch%views(iw)%rng)
+            Nullify(group(1)%batch%views(iw)%report)
             work%views(iw)%logical_id = -1
             group(iw)%GR(:,:,:) = work%green(:,:,:,iw)
             If (updated) group(iw)%Phase = work%phase(iw)

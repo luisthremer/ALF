@@ -124,7 +124,7 @@ Program Main
        &                    Walker_group_last, Walker_group_enter, Walker_group_leave
   Use qmc_init_mod, only: QMC_init, QMC_finalize
   Use tempering_mod, only: Tempering_init_obs, Tempering_due, Tempering_print
-  Use qmc_hooks_mod, only: Device_setup, Device_upload, Device_load, Device_store, Device_host_sweep, Device_obs_flush
+  Use qmc_hooks_mod, only: Device_setup, Device_upload, Device_load, Device_store, Device_host_sweep, Device_obs_flush, Flush_diagnostics
 
   Implicit none
 
@@ -149,7 +149,7 @@ Program Main
      Call Walker_deactivate(walkers(iw))
   Enddo
   ! Acceptance and precision statistics start with the first bin
-  Call Control_init(Group_Comm)
+  Call Control_init(Group_Comm,walkers%report)
 
   DO NBC = 1, get_NBin()
      ! New bin: observables to zero (G is on time slice 0)
@@ -193,6 +193,7 @@ Program Main
 
      ! End of bin: normalise and write the bin averages
      Call Device_obs_flush()
+     Call Flush_diagnostics(walkers)
      Call ham%Pr_obs(get_Ltau())
      Call Tempering_print()
 

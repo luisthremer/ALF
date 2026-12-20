@@ -34,6 +34,7 @@ Program Test_walker_group
   Use accelerate_mod, only: Local_flush, LOCAL_SLICE_END, LOCAL_G_SAVE, LOCAL_G_RESTORE, LOCAL_G_COMMIT, LOCAL_FLUSH_NOW, Local_update_pick, Propagate_slice_pick, Local_wrap, Local_ratio, Local_accept, &
        &                    Local_update_takes_group, Propagate_slice_takes_group
   Use Random_Wrap, only: Ranset, legacy_rng_t
+  Use walker_report_mod, only: walker_report_t
   Use iso_fortran_env, only: error_unit
   Implicit none
   Type(Fields), target :: trial
@@ -46,6 +47,7 @@ Program Test_walker_group
   Type (Operator), dimension(:,:), allocatable :: Op_T, Op_Vin
   Type(Fields), allocatable, target :: wk(:)
   Type(legacy_rng_t), allocatable, target :: streams(:)
+  Type(walker_report_t), target :: reports(NW)
   Complex (Kind=dp) :: Tb(NS, NS, NB, NFL), Ov(NS, NS, NOP)
   Complex (Kind=dp) :: G0(NS, NS, NFL, NW), Gg(NS, NS, NFL, NW), Gref(NS, NS, NFL, NW), ph0(NW), phg(NW), phref(NW)
   Complex (Kind=dp) :: f0(NOP, L, NW), fref(NOP, L, NW)
@@ -389,7 +391,7 @@ contains
              If (mod(step,2) == 1) order = [2,1]
              v = outer
              If (pass == 2) v = order(inner)
-             lane(1) = field_view_t(wk(v),streams(v),logical_id=v,updates=work_group(v))
+             lane(1) = field_view_t(wk(v),streams(v),logical_id=v,updates=work_group(v),report=reports(v))
              Gs = Gg(:,:,:,v)
              If (step <= L) then
                 Call WRAPGRUP(lane, Gs, step-1, phg(v), .false., 1, NOP, 0, .false., 0.d0, 0.d0, 0, 0.d0, 0.d0)
@@ -426,10 +428,10 @@ contains
        Gs = G0(:, :, :, v)
        Phase = ph0(v)
        Do t = 1, L
-          Call WRAPGRUP([field_view_t(trial,streams(v),v,updates=work_local)], Gs, t - 1, Phase, .false., 1, NOP, 0, .false., 0.d0, 0.d0, 0, 0.d0, 0.d0)
+          Call WRAPGRUP([field_view_t(trial,streams(v),v,updates=work_local,report=reports(v))], Gs, t - 1, Phase, .false., 1, NOP, 0, .false., 0.d0, 0.d0, 0, 0.d0, 0.d0)
        Enddo
        Do t = L, 1, -1
-          Call WRAPGRDO([field_view_t(trial,streams(v),v,updates=work_local)], Gs, t, Phase, .false., 1, NOP, 0, .false., 0.d0, 0.d0, 0, 0.d0, 0.d0)
+          Call WRAPGRDO([field_view_t(trial,streams(v),v,updates=work_local,report=reports(v))], Gs, t, Phase, .false., 1, NOP, 0, .false., 0.d0, 0.d0, 0, 0.d0, 0.d0)
        Enddo
        Gref(:, :, :, v) = Gs
        phref(v) = Phase
@@ -443,10 +445,10 @@ contains
     Gg = G0
     phg = ph0
     Do t = 1, L
-       Call Wrapgr_group([field_view_t(trial,streams(1),1,updates=work_local)], Gg(:, :, :, 1:1), 1, t - 1, phg(1:1), +1)
+       Call Wrapgr_group([field_view_t(trial,streams(1),1,updates=work_local,report=reports(1))], Gg(:, :, :, 1:1), 1, t - 1, phg(1:1), +1)
     Enddo
     Do t = L, 1, -1
-       Call Wrapgr_group([field_view_t(trial,streams(1),1,updates=work_local)], Gg(:, :, :, 1:1), 1, t, phg(1:1), -1)
+       Call Wrapgr_group([field_view_t(trial,streams(1),1,updates=work_local,report=reports(1))], Gg(:, :, :, 1:1), 1, t, phg(1:1), -1)
     Enddo
     Call streams(1)%export(rg(:,1))
     If (any(Gg(:, :, :, 1) /= Gref(:, :, :, 1)) .or. phg(1) /= phref(1) .or. &
@@ -456,10 +458,10 @@ contains
     phg = ph0
     Call prepare(NW, f0)
     Do t = 1, L
-       Call Wrapgr_group([(field_view_t(wk(v), streams(v),v,updates=work_group(v)),v=1,NW)], Gg, NW, t - 1, phg, +1)
+       Call Wrapgr_group([(field_view_t(wk(v), streams(v),v,updates=work_group(v),report=reports(v)),v=1,NW)], Gg, NW, t - 1, phg, +1)
     Enddo
     Do t = L, 1, -1
-       Call Wrapgr_group([(field_view_t(wk(v), streams(v),v,updates=work_group(v)),v=1,NW)], Gg, NW, t, phg, -1)
+       Call Wrapgr_group([(field_view_t(wk(v), streams(v),v,updates=work_group(v),report=reports(v)),v=1,NW)], Gg, NW, t, phg, -1)
     Enddo
     Call collect(NW, fg, rg)
     Do v = 1, NW

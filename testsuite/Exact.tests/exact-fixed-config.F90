@@ -139,7 +139,7 @@ Program Exact_fixed_config
   Prev = (1.d0, 0.d0); Phase = (1.d0, 0.d0); toggle = .false.; mode = 'Intermediate'
   ! Intermediate mode takes one uniform even though its weight always accepts.
   Call walker%rng%fresh(73,0,0)
-  Call Upgrade2([field_view_t(trial,walker%rng,0,updates=work_local)], Gc, n_up, t_up, Phase, Hs, Prev, 1.d0, 1.d0, toggle, mode)
+  Call Upgrade2([field_view_t(trial,walker%rng,0,updates=work_local,report=walker%report)], Gc, n_up, t_up, Phase, Hs, Prev, 1.d0, 1.d0, toggle, mode)
   If (.not.toggle .or. walker%rng%position()/=1) Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
   f(n_up, t_up) = fnew
   If (control == 2) f(n_up, t_up) = -fnew         ! wrong new field on the dense side

@@ -28,7 +28,8 @@ Usage: gpu_replay.py --exe ALF.out --start Scripts_and_Parameters_files/Start --
        [--only REGEX] [--generic-kernels]
 --generic-kernels: every run with generic_kernels = .true. (no backend kernel installed: the generic bodies of the device
 variants; the bytes per sweep are not compared, ticket #35)."""
-import argparse, filecmp, glob, json, os, re, shutil, sys
+import argparse, filecmp, glob, json, math, os, re, shutil, sys
+from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gpu_e2e as e2e   # prepare, run, numdiff, compare, green_precision, null_edits, null_level, tolerance_rule
@@ -143,6 +144,52 @@ def subdirs(d, groups):
     return [os.path.join(d, "Temp_%d" % k) for k in range(groups)] if groups else [d]
 
 
+def completed(status, folder, groups):
+    """Require normal process exit and a single completion marker from every group."""
+    if status != 0:
+        return False
+    for group in subdirs(folder, groups):
+        info = Path(group) / "info"
+        if not info.is_file() or info.read_text(errors="replace").count("FIN TIME:") != 1:
+            return False
+    return True
+
+
+def check_events(record, replay, device_local=False):
+    """Match complete ordered decisions per rank and walker. Keep natural differences for reporting."""
+    def rows(path):
+        data = path.read_text()
+        if data and not data.endswith("\n"):
+            raise ValueError(f"{path.name}: incomplete last row")
+        return [row.split() for row in data.splitlines()]
+
+    sources = sorted(Path(record).glob("replay_decisions*.txt"))
+    checks = sorted(Path(replay).glob("replay_check*.txt"))
+    if [f.name.replace("replay_decisions", "replay_check", 1) for f in sources] != [f.name for f in checks]:
+        raise ValueError("record and check files have different owners")
+    weights, events = [], []
+    for source, check in zip(sources, checks):
+        expected, actual = rows(source), rows(check)
+        if len(expected) != len(actual):
+            raise ValueError(f"{check.name}: {len(actual)} decisions, expected {len(expected)}")
+        for i, (src, event) in enumerate(zip(expected, actual), 1):
+            where = f"{check.name} decision {i}"
+            if len(src) != 3 or len(event) != 4 or src[:2] != event[:2]:
+                raise ValueError(f"{where}: site or forced decision mismatch")
+            if src[0] not in ("1", "2", "3", "4", "5", "6") or src[1] not in ("0", "1"):
+                raise ValueError(f"{where}: malformed decision")
+            if event[2:] == ["-1", "-1"]:
+                if not device_local or src[0] != "1":
+                    raise ValueError(f"{where}: missing host decision and weight")
+            elif event[2] not in ("0", "1") or float(event[3]) == -1.0:
+                raise ValueError(f"{where}: malformed natural decision")
+            if not (math.isfinite(float(src[2])) and math.isfinite(float(event[3]))):
+                raise ValueError(f"{where}: nonfinite weight")
+            weights.append(float(src[2]))
+            events.append(event)
+    return weights, events
+
+
 def copy_matching(src, dst, pattern, rename=None):
     for f in glob.glob(os.path.join(src, pattern)):
         b = os.path.basename(f)
@@ -211,15 +258,14 @@ def run_case(a, label, edits, env, expect, groups, record=None):
     d = {k: os.path.join(base, k) for k in ("warm", "record", "replay", "null")}
     host = {"ALF_GPU_DISABLE": "1"}
     prepare(d["warm"], a.start, dict(edits, **WARM), groups)
-    if e2e.run(a.exe, d["warm"], host, a.mpiexec) != 0:
+    if not completed(e2e.run(a.exe, d["warm"], host, a.mpiexec), d["warm"], groups):
         return ["warm run failed (see %s/stdout)" % d["warm"]]
     for k in ("record", "replay", "null"):
         prepare(d[k], a.start, e2e.null_edits(edits) if k == "null" else edits, groups)
         for w, s in zip(subdirs(d["warm"], groups), subdirs(d[k], groups)):
             copy_matching(w, s, "confout_*", lambda b: "confin_" + b[len("confout_"):])
-    if e2e.run(a.exe, d["record"], dict(host, ALF_REPLAY="record"), a.mpiexec) != 0:
+    if not completed(e2e.run(a.exe, d["record"], dict(host, ALF_REPLAY="record"), a.mpiexec), d["record"], groups):
         return ["record run failed (see %s/stdout)" % d["record"]]
-    rec = decision_files(d["record"])
     for k in ("replay", "null"):
         copy_matching(d["record"], d[k], "replay_decisions*.txt")
     if expect == "abort":
@@ -237,14 +283,19 @@ def run_case(a, label, edits, env, expect, groups, record=None):
                 s, t, w = x.split()
                 out.append("%s %d %s\n" % (s, 1 - int(t), w))
             open(f, "w").write("".join(out))
-        if e2e.run(a.exe, d["replay"], dict(host, ALF_REPLAY="replay"), a.mpiexec) != 0:
+        if not completed(e2e.run(a.exe, d["replay"], dict(host, ALF_REPLAY="replay"), a.mpiexec), d["replay"], groups):
             return ["inverted replay run failed"]
         ar, ai = acceptance(d["record"]), acceptance(d["replay"])
         ok = ar is not None and ai is not None and abs(ar + ai - 1.0) < 1e-12
         print("%-26s inverted decisions: acceptance record %s + replay %s = 1: %s" % (label, ar, ai, "OK" if ok else "FAILED"))
         return [] if ok else ["inverted decisions were not taken"]
     bad = []
-    if e2e.run(a.exe, d["replay"], dict(env, ALF_REPLAY="replay"), a.mpiexec) != 0:
+    status = e2e.run(a.exe, d["replay"], dict(env, ALF_REPLAY="replay"), a.mpiexec)
+    if status != 0:
+        for folder in subdirs(d["replay"], groups):
+            info = Path(folder) / "info"
+            if info.is_file() and "FIN TIME:" in info.read_text(errors="replace"):
+                return ["replay failed after writing FIN TIME"]
         first = subdirs(d["replay"], groups)[0]
         if expect == "stale" and os.path.exists(os.path.join(first, "info")) and e2e.device_backend(first):
             # the stale device copy can be caught by ALF itself (A30: "Unstable matrix", G difference 78 > 10): rejected
@@ -260,17 +311,24 @@ def run_case(a, label, edits, env, expect, groups, record=None):
             print("%-26s injected fault: the replay run stopped (%s)" % (label, m.group(0).strip()))
             return []
         return ["replay run failed (see %s/stdout)" % d["replay"]]
-    if e2e.run(a.exe, d["null"], dict(host, ALF_REPLAY="replay"), a.mpiexec) != 0:
+    if not completed(status, d["replay"], groups):
+        return ["replay has no unique completion marker"]
+    if not completed(e2e.run(a.exe, d["null"], dict(host, ALF_REPLAY="replay"), a.mpiexec), d["null"], groups):
         return ["null run failed (see %s/stdout)" % d["null"]]
     continuous = any(edits.get(k) == ".T." for k in CONTINUOUS) or "LRC" in edits.get("ham_name", "")
-    if not rec and not continuous:
+    try:
+        # Only the local decision taken inside a vertex block can omit
+        # its natural toggle and weight. The host comparison always has both.
+        blocks = all("GPU vertex blocks (P2.11): ACTIVE" in (Path(folder) / "info").read_text(errors="replace")
+                     for folder in subdirs(d["replay"], groups))
+        recw, chk = check_events(d["record"], d["replay"], device_local=blocks)
+        check_events(d["record"], d["null"])
+    except ValueError as exc:
+        return [str(exc)]
+    nrec = len(recw)
+    if not nrec and not continuous:
         bad.append("record run wrote no decisions")
-    nrec = sum(len(lines(f)) for f in rec)
-    chk = [x.split() for f in sorted(glob.glob(os.path.join(d["replay"], "replay_check*.txt"))) for x in lines(f)]
-    if len(chk) != nrec:
-        bad.append("replay took %d decisions, the record has %d" % (len(chk), nrec))
     flips = sum(1 for c in chk if c[2] != "-1" and c[1] != c[2])
-    recw = [float(x.split()[2]) for f in rec for x in lines(f)]
     wdiff = max([abs(float(c[3]) - w) / max(1.0, abs(w)) for c, w in zip(chk, recw) if float(c[3]) >= 0.0] + [0.0])
     worst, sweep, tol = 0.0, None, 1e-11
     for sr, sp, sn in zip(subdirs(d["record"], groups), subdirs(d["replay"], groups), subdirs(d["null"], groups)):

@@ -474,14 +474,14 @@ Contains
              call gpu_stab_load_l(device, NST, nf_eff)               ! udvl = udvst(NST), the storage unchanged
              NVAR = 1
              if (NTAU1 > Ltrot/2) NVAR = 2
-             call gpu_stab_cgr(device, nf_eff, nf, NVAR, GR, Z1, .true., .true.)     ! CGR + Control_PrecisionG, G stays on the device
+             call gpu_stab_cgr(device, nf_eff, nf, NVAR, GR, Z1, .true., .true., stats=lanes(1)%report%stats)     ! CGR + Control_PrecisionG, G stays on the device
              call Op_phase(Z1, Op_V, lanes(1)%sigma, nf)
              Phase_array(nf) = Z1
           enddo
           if (reconstruction_needed) call ham%weight_reconstruction(lanes(1)%sigma, Phase_array)
           Z = product(Phase_array)
           Z = Z**N_SUN
-          call Control_PrecisionP(Z, Phase)
+          call Control_PrecisionP(lanes(1)%report%stats, Z, Phase)
           Phase = Z
           NST = NST + 1
        endif

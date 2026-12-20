@@ -67,7 +67,6 @@ Module qmc_sweep_mod
   Use Tau_p_mod, only: Tau_p
   Use accelerate_mod, only: Measure_eq, Propagate_slice_takes_group, Local_update_takes_group, Measure_takes_group
   Use accel_config_mod, only: Accel_get_str
-  Use replay_mod, only: Replay_on
   Use slot_walker_sync_mod, only: Walker_sync_g, SYNC_G_WRAP, SYNC_G_MEASURE, SYNC_G_TAU_P_STAB, SYNC_G_TAU_P_END, SYNC_G_TAU_M, &
        &                          Walker_sync_on_device
   Use device_memory_mod, only: G_d
@@ -82,12 +81,7 @@ Module qmc_sweep_mod
   Implicit none
   private
 
-  public :: Sweep_up, Sweep_down, Sweep_group_plan, Sweep_group_measure_plan, Sweep_group_write_info, &
-       &    Sweep_group_slices, Sweep_group_measurements
-
-  ! Slices of walker groups done in one slot call per group (wrap step; equal-time measurement), for the info file
-  ! and the tests
-  Integer (Kind=Kind(0_8)), save :: n_wrap_group = 0, n_meas_group = 0
+  public :: Sweep_up, Sweep_down, Sweep_group_plan, Sweep_group_measure_plan, Sweep_group_write_info
 
   contains
 
@@ -97,8 +91,8 @@ Module qmc_sweep_mod
     !> group (\p one_call) or the loop over the walkers, and in the second case why (\p reason).
     !> @details
     !> One call needs: the chosen variants of the slots propagate_slice and local_update take a group (declared where
-    !> the variants are offered), the plain vertex loop (Wrapgr_group_supported) and no replay of decisions (the replay
-    !> file is ordered walker by walker). Valid after Setup_accel and the set-up of the update schemes.
+    !> the variants are offered) and the plain vertex loop (Wrapgr_group_supported). Each walker has
+    !> its own decision file, so an interleaved group preserves the replay order for every owner.
     !--------------------------------------------------------------------
     Subroutine Sweep_group_plan(one_call, reason)
       Logical,           intent(out) :: one_call
@@ -108,8 +102,6 @@ Module qmc_sweep_mod
          reason = 'propagate_slice = '//trim(Accel_get_str('propagate_slice'))//' serves one walker per call'
       elseif (.not. Local_update_takes_group()) then
          reason = 'Sequential_scheme = '//trim(Accel_get_str('Sequential_scheme'))//' serves one walker per call'
-      elseif (Replay_on()) then
-         reason = 'record or replay of decisions'
       elseif (.not. Wrapgr_group_supported(get_Propose_S0(), get_Nt_sequential_start(), get_Nt_sequential_end(), &
            &   get_N_Global_tau(), get_Sequential_MALA(), get_N_Global_tau_MALA(), reason)) then
          continue
@@ -168,15 +160,20 @@ Module qmc_sweep_mod
       If (wrap_batch .or. measure_batch) Call group(1)%batch%prepare(Ndim,N_FL,size(group))
     end Subroutine Prepare_group
 
-    !> @brief Number of slices of walker groups this process did in one slot call per group (wrap step) so far.
-    Integer (Kind=Kind(0_8)) function Sweep_group_slices()
-      Sweep_group_slices = n_wrap_group
-    end function Sweep_group_slices
-
-    !> @brief Number of equal-time measurements of walker groups this process did in one slot call per group so far.
-    Integer (Kind=Kind(0_8)) function Sweep_group_measurements()
-      Sweep_group_measurements = n_meas_group
-    end function Sweep_group_measurements
+    !> @brief Credit one batched slot call to its smallest logical ID, independent of lane order.
+    Subroutine Count_group_call(group, measurement)
+      Type(qmc_walker_t), intent(inout) :: group(:)
+      Logical, intent(in) :: measurement
+      Integer :: owner
+      owner = minloc(group%logical_id,dim=1)
+      Associate (stat => group(owner)%report%stats)
+         If (measurement) then
+            stat%group_measurements = stat%group_measurements + 1
+         else
+            stat%group_slices = stat%group_slices + 1
+         endif
+      End Associate
+    End Subroutine Count_group_call
 
     !--------------------------------------------------------------------
     !> @brief
@@ -329,7 +326,7 @@ Module qmc_sweep_mod
       End associate
       Call Lowrank_assert_flushed("after group slot")
       Call Walker_scatter(group,.true.)
-      n_wrap_group = n_wrap_group + 1
+      Call Count_group_call(group,.false.)
       Call Slot_timer_stop(ST_WRAP)
     end Subroutine Wrap_slice_group
 
@@ -368,7 +365,7 @@ Module qmc_sweep_mod
          End associate
          Call Lowrank_assert_flushed("after group slot")
          Call Walker_scatter(group,.false.)   ! a measurement may reconstruct flavours in G
-         n_meas_group = n_meas_group + 1
+         Call Count_group_call(group,.true.)
          Call Slot_timer_stop(ST_MEAS)
          return
       endif

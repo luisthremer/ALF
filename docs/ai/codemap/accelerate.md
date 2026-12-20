@@ -13,7 +13,8 @@ time (nw = 1) unless a step supports batching. One slot call per group (#327): a
 (`takes_group = .true.` in `Propagate_slice_add`, `Local_update_add`; today the host variants `host` of `propagate_slice`
 and `standard` of `local_update`); the wrap step of a group of several walkers (`Wrap_slice` in `qmc_sweep_mod`) then
 makes one call per slot and group (`Wrapgr_group`), if `Sweep_group_plan` allows it (both variants take a group, plain
-vertex loop, vertices diagonal with a discrete field, no replay); else it keeps the loop. The info file says which
+vertex loop, vertices diagonal with a discrete field). Otherwise it keeps the loop. Each owner has its own replay
+cursor, so replay can use the same host groups. The info file says which
 (`walker_group_size > 1` only) and counts the slices done in one call. A group of one always runs the code of a single
 walker. A run with `propagate_slice = noop` keeps the wrap loop. Equal-time measurement separately takes a
 group when the `measure` variant supports groups and `walker_sync` keeps G on the host. For grouped host calls in a

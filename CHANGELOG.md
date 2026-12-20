@@ -1,5 +1,12 @@
 # Log of backward compatibility changes and critical bugs
 
+### 2026-12-20 Walker diagnostics and decision replay (#359)
+
+The debug replay reader now rejects malformed, truncated and unconsumed records. Regenerate
+multi-walker records with one file per logical ID. Multi-rank traces now carry the rank in the
+filename. Single-walker decision files, serial trace names, row layouts, checkpoints and bin files
+are unchanged. See [the build guide](docs/ai/codemap/build.md) for the suffixes.
+
 ### 2026-12-20 Random draws in Hamiltonian extensions (#358)
 
 Recompile custom Hamiltonians. In overrides of `Hamiltonian_set_nsigma`, `Global_move`,

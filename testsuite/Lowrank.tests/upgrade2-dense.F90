@@ -57,12 +57,14 @@ program upgrade2_dense
         &                    LOCAL_SLICE_END
    use accel_config_mod, only: ACCEL_EXPERIMENTAL
    use Random_Wrap, only: legacy_rng_t, Get_seed_Len
+   Use walker_report_mod, only: walker_report_t
    use upgrade2_dense_planted, only: planted_ratio
    use iso_fortran_env, only: error_unit
    implicit none
    Type(Fields), target :: trial
   Type(local_update_t), target :: work_local
   Type(legacy_rng_t), target :: test_rng
+  Type(walker_report_t), target :: test_report
 
    integer, parameter :: dp = kind(0.d0), NS = 6, NFL = 2, NSUN = 2, L = 2, M = 10, NT = 1
    real(dp), parameter :: TOL_R = 1.d-10, TOL_G = 1.d-10, EPS_DEC = 1.d-8
@@ -171,14 +173,14 @@ contains
       phase_d = phase
       if (variant == 'delayed' .or. variant == 'submatrix') call Lowrank_init(variant, 3)
       call Local_update_pick(variant)
-      call Local_flush([field_view_t(trial,test_rng,0,updates=work_local)], G, NS, NFL, 1, LOCAL_SLICE_BEGIN)
+      call Local_flush([field_view_t(trial,test_rng,0,updates=work_local,report=test_report)], G, NS, NFL, 1, LOCAL_SLICE_BEGIN)
       do i = 1, M
          n = merge(i, M + 1 - i, dir > 0)
          hs(1) = trial%f(n, NT)
          if (dir > 0) then
-            Call Local_wrap([field_view_t(trial,test_rng,0,updates=work_local)], G, NS, NFL, 1, n, NT, hs, 1, +1, .false.)
+            Call Local_wrap([field_view_t(trial,test_rng,0,updates=work_local,report=test_report)], G, NS, NFL, 1, n, NT, hs, 1, +1, .false.)
          else
-            Call Local_wrap([field_view_t(trial,test_rng,0,updates=work_local)], G, NS, NFL, 1, n, NT, hs, 2, -1, .false.)
+            Call Local_wrap([field_view_t(trial,test_rng,0,updates=work_local,report=test_report)], G, NS, NFL, 1, n, NT, hs, 2, -1, .false.)
          endif
          k = new_field(ftype(n), fd(n))
          hs_new = cmplx(real(k, dp), 0.d0, dp)
@@ -208,7 +210,7 @@ contains
          prev = (1.d0, 0.d0)
          if (mode_s == 'Intermediate') then
             plan = .true.
-            call Upgrade2([field_view_t(trial,test_rng,lane_id,updates=work_local)], G, n, NT, phase, hs_new, prev, 1.d0, 1.d0, toggle, md, .false.)
+            call Upgrade2([field_view_t(trial,test_rng,lane_id,updates=work_local,report=test_report)], G, n, NT, phase, hs_new, prev, 1.d0, 1.d0, toggle, md, .false.)
             err_r = abs(prev - Rd) / abs(Rd)
             max_r = max(max_r, err_r)
             if (.not. (err_r <= TOL_R) .or. .not. toggle) then
@@ -218,7 +220,7 @@ contains
             plan = mod(i, 2) == 1
             w = abs(real(phase * Rd, dp) / real(phase, dp))
             s0 = r / w * merge(1.d0 + EPS_DEC, 1.d0 - EPS_DEC, plan)
-            call Upgrade2([field_view_t(trial,test_rng,lane_id,updates=work_local)], G, n, NT, phase, hs_new, prev, s0, 1.d0, toggle, md, .false.)
+            call Upgrade2([field_view_t(trial,test_rng,lane_id,updates=work_local,report=test_report)], G, n, NT, phase, hs_new, prev, s0, 1.d0, toggle, md, .false.)
             if (toggle .neqv. plan) then
                n_fail = n_fail + 1; n_fail_dec = n_fail_dec + 1
             endif
@@ -246,13 +248,13 @@ contains
          enddo
          if (plan) fd(n) = k
          if (dir > 0) then
-            Call Local_wrap([field_view_t(trial,test_rng,0,updates=work_local)], G, NS, NFL, 1, n, NT, hs, 2, +1, .false.)
+            Call Local_wrap([field_view_t(trial,test_rng,0,updates=work_local,report=test_report)], G, NS, NFL, 1, n, NT, hs, 2, +1, .false.)
          else
             hs(1) = trial%f(n, NT)
-            Call Local_wrap([field_view_t(trial,test_rng,0,updates=work_local)], G, NS, NFL, 1, n, NT, hs, 1, -1, .false.)
+            Call Local_wrap([field_view_t(trial,test_rng,0,updates=work_local,report=test_report)], G, NS, NFL, 1, n, NT, hs, 1, -1, .false.)
          endif
       enddo
-      call Local_flush([field_view_t(trial,test_rng,0,updates=work_local)], G, NS, NFL, 1, LOCAL_SLICE_END)
+      call Local_flush([field_view_t(trial,test_rng,0,updates=work_local,report=test_report)], G, NS, NFL, 1, LOCAL_SLICE_END)
       if (variant == 'delayed' .or. variant == 'submatrix') call Lowrank_finalize()
       call Local_update_pick('standard')
       gerr = 0.d0

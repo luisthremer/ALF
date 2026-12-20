@@ -9,7 +9,9 @@
 !   = abc / -1 / 0   -> not a positive number -> alf_exit(2), exit status 2   (45-unstable-threshold-bad-*)
 Program unstable_threshold_test
   Use Control, only: Control_set_threshold, Control_PrecisionG
+  Use walker_report_mod, only: control_stats_t
   Implicit none
+  Type(control_stats_t) :: stats
   Integer, parameter :: Ndim = 3
   Complex (Kind=Kind(0.d0)) :: A(Ndim,Ndim), B(Ndim,Ndim)
   Character (len=64) :: v
@@ -28,6 +30,6 @@ Program unstable_threshold_test
   enddo
   B = A
   B(2,3) = B(2,3) + cmplx(0.5d0, 0.d0, kind(0.d0))
-  call Control_PrecisionG(A, B, Ndim)
+  call Control_PrecisionG(stats, A, B, Ndim)
   write(*,*) 'PASS: deviation 0.5 below the threshold'
 end Program unstable_threshold_test

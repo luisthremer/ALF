@@ -176,7 +176,7 @@ contains
     Type (qmc_walker_t), intent(inout), target :: x
     Complex (Kind=Kind(0.d0)), intent(inout) :: F(:,:)
     F = cmplx(0.d0, 0.d0, kind(0.d0))
-    Call Forces_pass([field_view_t(x%sigma)], F, x%Phase, x%GR, x%cgr, x%device, x%measure, x%Test, x%udvr, x%udvl, x%Stab_nt, x%udvst, 1, Ltrot, .false., 1.d0)
+    Call Forces_pass([field_view_t(x%sigma,report=x%report)], F, x%Phase, x%GR, x%cgr, x%device, x%measure, x%Test, x%udvr, x%udvl, x%Stab_nt, x%udvst, 1, Ltrot, .false., 1.d0)
   end Subroutine pass
 
   Subroutine close_enough(a, b, what)

@@ -221,13 +221,13 @@ contains
     call Stab_step(walker, nst, dir, chk)
     Do nf_eff = 1, N_FL_eff
        nf = Calc_Fl_map(nf_eff)
-       call Control_PrecisionG_vals(chk(nf)%xmax, chk(nf)%xsum, chk(nf)%n_bad_new, chk(nf)%n_bad_old, Ndim)
+       call Control_PrecisionG_vals(walker%report%stats, chk(nf)%xmax, chk(nf)%xsum, chk(nf)%n_bad_new, chk(nf)%n_bad_old, Ndim)
        call Op_phase(walker%Phase_array(nf), Op_V, walker%sigma, nf)
     Enddo
     If (reconstruction_needed) call ham%weight_reconstruction(walker%sigma, walker%Phase_array)
     Z = product(walker%Phase_array)
     Z = Z**N_SUN
-    call Control_PrecisionP(Z, walker%Phase)
+    call Control_PrecisionP(walker%report%stats, Z, walker%Phase)
     walker%Phase = Z
   end subroutine Stabilise
 

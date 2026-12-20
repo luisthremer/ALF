@@ -8,7 +8,9 @@ Program precision_green_warning_test
 #ifdef MPI
   Use mpi
 #endif
+  Use walker_report_mod, only: control_stats_t
   Implicit none
+  Type(control_stats_t) :: stats
   Integer, parameter :: Ndim = 3
   Complex (Kind=Kind(0.d0)) :: A(Ndim,Ndim), B(Ndim,Ndim)
   Character (len=64) :: scheme
@@ -34,9 +36,9 @@ Program precision_green_warning_test
   else
      B(2,3) = B(2,3) + cmplx(2.d0**(-20), 0.d0, kind(0.d0))
   endif
-  Call Control_PrecisionG(A, B, Ndim)
+  Call Control_PrecisionG(stats, A, B, Ndim)
   scheme = "None"
-  Call Control_Print(Group_Comm, scheme, .false., .false., .false.)
+  Call Control_Print(stats, Group_Comm, scheme, .false., .false., .false.)
   write(*,*) 'PASS: summary written'
 #ifdef MPI
   Call MPI_Finalize(ierr)
