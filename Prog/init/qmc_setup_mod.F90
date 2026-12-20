@@ -293,8 +293,9 @@ Module qmc_setup_mod
     !> Wrapgr work arrays), Langevin/HMC and global MALA; checks their
     !> compatibility.
     !--------------------------------------------------------------------
-    Subroutine Setup_update_schemes(walkers, N_op, file_info)
-      Type(qmc_walker_t), intent(inout) :: walkers(:)
+    Subroutine Setup_update_schemes(nsigma, N_op, file_info)
+      Use Fields_mod, only: Fields
+      Type(Fields), intent(in) :: nsigma
       Integer, intent(in) :: N_op
       Character (len=*), intent(in) :: file_info
       Integer :: n
@@ -332,9 +333,6 @@ Module qmc_setup_mod
              Call Tempering_langevin_override()
          endif
       endif
-      Do n = 1, size(walkers)
-         Call Setup_continuous(walkers(n))
-      Enddo
       Call check_MALA_variables()
       Call check_update_schemes_compatibility()
       !  HE1: HMC alone is not ergodic (KNOWN_ISSUES HE1). Warn on stderr and in the info file, do not stop.
@@ -355,7 +353,7 @@ Module qmc_setup_mod
 
       if ( get_Sequential_MALA() .or. get_Global_tau_MALA_moves() ) then
        Do n = 1,N_op
-        if ( walkers(1)%sigma%t(n) /= 3 ) then
+        if ( nsigma%t(n) /= 3 ) then
            write(output_unit,*)
            WRITE(output_unit,*) 'Warning:    Not all fields are of type 3.'
            WRITE(output_unit,*) 'Fields that are not of type 3 will not be updated with MALA updates.'

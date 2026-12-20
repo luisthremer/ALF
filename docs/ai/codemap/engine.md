@@ -87,9 +87,8 @@ USEs: Langevin_HMC_mod, Tau_m/Tau_p, QMC_runtime_var, tempering_mod, Global_mod,
   per walker. It allocates fields with the model's shared vertex layout, sets the generator, calls
   `ham%Hamiltonian_set_nsigma` and uses `Fields_in` to install the starting configuration.
 - `Setup_update_schemes(nsigma,N_op,file_info)` global-τ sampling params (default or `ham%Overide_global_tau_sampling_parameters`),
-  Langevin overrides,
-  `Langevin_HMC%make` / `Metropolis_Langevin%make`, `check_MALA_variables`,
-  `check_update_schemes_compatibility` (locks runtime settings, QMC_runtime_var:312).
+  Langevin overrides, `check_MALA_variables` and `check_update_schemes_compatibility` (locks runtime settings).
+- `Setup_continuous(walker)` calls `Langevin_HMC%make` and `Metropolis_Langevin%make` for the selected schemes.
 - `Write_info_parameters` (268), `Write_info_start` (401), `Write_info_end` (423), `Init_hdf5_file` (444, HDF5).
 
 ### Wrapgr_mod.F90 — slice propagation of G + local and global-τ updates (43–909)
@@ -284,7 +283,8 @@ main (main.F90; the set-up lines below up to Write_info_parameters are in QMC_in
 ├─ Init_hdf5_file (HDF5)                              main:297
 ├─ Control:control_init; ham%Alloc_obs(Ltau)          main:301–302
 ├─ qmc_walker_mod:Walker_layout                       main:304
-├─ qmc_setup_mod:Setup_update_schemes(walkers,N_op,file_info)           main:306  → Langevin_HMC%make, lock settings
+├─ qmc_setup_mod:Setup_update_schemes(nsigma,N_op,file_info) → lock settings
+├─ qmc_setup_mod:Setup_continuous(walker) → allocate each selected sampler
 ├─ Walker_alloc → Walker_init_stack (WRAPUL Ltrot→0) → Walker_init_GR (CGR)   main:311–315
 ├─ Control:control_init (again)                       main:324
 └─ DO NBC=1,NBin                                       main:326

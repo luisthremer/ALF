@@ -59,7 +59,7 @@ module qmc_init_mod
   Use lowrank_update_mod, only: Lowrank_finalize
   Use entanglement_mod, only: Init_Entanglement_replicas
   Use iso_fortran_env, only: error_unit
-  Use qmc_setup_mod, only: Init_hdf5_file, Setup_model, Setup_walker_fields, Setup_update_schemes, Write_info_parameters, &
+  Use qmc_setup_mod, only: Init_hdf5_file, Setup_model, Setup_walker_fields, Setup_update_schemes, Setup_continuous, Write_info_parameters, &
        &                   Write_info_start, Write_info_end, Setup_accel
   Use device_path_mod, only: Device_retire, Device_finalize
   Use comm_mod, only: is_root, comm_world, comm_world_rank, comm_world_size, comm_size, comm_split, comm_init, comm_finalize, &
@@ -111,7 +111,10 @@ contains
     Do iw = 1, size(walkers)
        Call Walker_layout(walkers(iw), Ltrot, get_Nwrap())
     Enddo
-    Call Setup_update_schemes(walkers, N_op, file_info)
+    Call Setup_update_schemes(walkers(1)%sigma, N_op, file_info)
+    Do iw = 1, size(walkers)
+       Call Setup_continuous(walkers(iw))
+    Enddo
     Call Write_info_parameters(walkers(1)%sigma, file_info, walkers(1)%NSTM, N_op, chunk_size_gb)
 
   end Subroutine QMC_init
