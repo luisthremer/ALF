@@ -251,7 +251,7 @@ Module Random_Wrap
           If (.not.valid) return
           ! Two checked 31-bit components fit without overlap. Ignore the
           ! seed so even different keys cannot mask a duplicate owner.
-          prefixes(i) = shiftl(parameter_groups(i),31) + logical_ids(i)
+          prefixes(i) = ishft(parameter_groups(i),31) + logical_ids(i)
        Enddo
        If (n>1) then
           If (.not.Unique_prefixes(prefixes)) return
@@ -511,7 +511,7 @@ Module Random_Wrap
      Pure Real(Kind=Kind(0.d0)) Function Philox_uniform(words)
        Integer(int64), intent(in) :: words(2)
        Integer(int64) :: j
-       j = shiftl(words(1),20) + shiftr(words(2),12)
+       j = ishft(words(1),20) + ishft(words(2),-12)
        Philox_uniform = dble(2*j+1) * 2.d0**(-53)
      End Function Philox_uniform
 

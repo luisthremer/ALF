@@ -213,7 +213,7 @@ Contains
     Call reject(unique,pairs,[0_int64,1_int64,1_int64,2_int64])
     ! Separate repeated owners by a pair differing in only one byte.
     Do j=0,30,5
-       bad = [0_int64,shiftl(1_int64,j),0_int64,3_int64]
+       bad = [0_int64,ishft(1_int64,j),0_int64,3_int64]
        Call reject(unique,pairs,bad)
        Call reject(unique,bad,pairs)
     Enddo

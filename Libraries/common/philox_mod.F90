@@ -79,8 +79,8 @@ Contains
     Integer(int64), intent(out) :: hi,lo
     Integer(int64) :: product,low_sum
     product = (m-top_bit)*x
-    low_sum = iand(product,mask) + shiftl(iand(x,1_int64),31)
-    hi = shiftr(product,32) + shiftr(x,1) + shiftr(low_sum,32)
+    low_sum = iand(product,mask) + ishft(iand(x,1_int64),31)
+    hi = ishft(product,-32) + ishft(x,-1) + ishft(low_sum,-32)
     lo = iand(low_sum,mask)
   End Subroutine Multiply
 
@@ -188,9 +188,9 @@ Contains
     Words_available = .true.
     If (count<=4-this%cursor%p) return
     last = count-1
-    blocks = shiftr(last,2) + shiftr(iand(last,3_int64)+this%cursor%p,2)
+    blocks = ishft(last,-2) + ishft(iand(last,3_int64)+this%cursor%p,-2)
     low = this%cursor%counter(1) + iand(blocks,mask)
-    Words_available = this%cursor%counter(2)+shiftr(blocks,32)+shiftr(low,32)<=mask
+    Words_available = this%cursor%counter(2)+ishft(blocks,-32)+ishft(low,-32)<=mask
   End Function Words_available
 
   !> @brief Take successive words or refuse without changing output or stream.
