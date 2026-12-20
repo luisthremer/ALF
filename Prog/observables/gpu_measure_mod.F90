@@ -259,6 +259,7 @@ Contains
   !> @details Record against a detached set before asking for device memory.
   !> A group cannot run a helper that would need a host copy of a matrix.
   Subroutine gpu_measure_group_plan(nsigma,s)
+    Use Hamiltonian_main, only: Ndim,N_FL,N_FL_eff,Ltrot
     Use Fields_mod, only: Fields
     Type(Fields), intent(in) :: nsigma
     Type(resident_shape_t), intent(inout) :: s
@@ -266,6 +267,8 @@ Contains
     Logical :: eq_ok,tau_ok
     Integer :: last,k
     If (s%measure_steps/=0.or.m_dev) Call Resident_error('repeated measurement setup')
+    If (s%n/=Ndim.or.s%nfl/=N_FL.or.s%nfe/=N_FL_eff.or.s%ltrot/=Ltrot.or.s%nop/=size(nsigma%f,1).or. &
+         & s%ltrot/=size(nsigma%f,2)) Call Resident_error('wrong measurement dimensions')
     If (.not.Measure_on_device()) Call Resident_error('host measurement variant')
     If (.not.obs_helpers_only.or.Debug_is('gpu_noobs','1')) Call Resident_error('device helpers required')
     If (s%with_tau.neqv.(get_Ltau()==1)) Call Resident_error('inconsistent measurement pass')
@@ -319,7 +322,9 @@ Contains
   Subroutine gpu_measure_group_setup()
     Associate(s=>residence%shape)
       If (.not.gpu_active.or.s%measure_steps<=0.or.m_dev.or..not.m_eq) Call Resident_error('unplanned measurement')
-      If (s%owners/=m_owners.or.s%first_id/=m_first.or.s%measure_steps/=maxval(obs_plan_hi)) &
+      If (s%owners/=m_owners.or.s%first_id/=m_first.or.s%measure_steps/=maxval(obs_plan_hi).or. &
+           & s%n/=m_nd.or.s%nfl/=m_nfl.or.s%sites/=m_N.or.s%bands/=m_nb.or.s%times/=m_Nt.or. &
+           & s%eq_slots/=m_neslot.or.s%tau_slots/=m_ntslot.or.s%local_values/=obs_ntarget.or.(s%with_tau.neqv.m_tau)) &
            & Call Resident_error('mismatched observable pool')
       m_counts=group_measure_stats_t()
       m_flushed_eq=0
@@ -442,6 +447,8 @@ Contains
             Call reconstruct_group(k,n,nfl,nw,Gw)
          Case(OBS_STEP_SCAL)
             Call reduce_group(k,step%t0,step%t1,n,nfl,nw,Gw)
+         Case default
+            Cycle
          End Select
        End Associate
     Enddo
@@ -468,6 +475,8 @@ Contains
             Call corr_kernel(pool_offset(first,m_neslot)+m_eslot(step%ref(1)),step%sub,step%n,step%norb,nfl, &
                  & dble(step%nsun),sqrt(3.d0),0.d0,0.d0,n,Gw,ob_ti(step%i0+1),nw,m_neslot,k)
             m_counts%corr=m_counts%corr+1
+         Case default
+            Cycle
          End Select
        End Associate
     Enddo

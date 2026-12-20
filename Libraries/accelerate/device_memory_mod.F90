@@ -121,6 +121,7 @@ module device_memory_mod
   ! Width one: only the mapping lifetime belongs to the physical allocation.
   ! No walker, host address or validity is selected through module state.
   Logical :: g_mapped = .false., g_busy = .false.
+  Logical :: obs_tables_mapped = .false.
   Integer(int64) :: g_revision = 0, g_epoch = 0
   ! Each wk_c slot may be consumed only once, even through copied metadata.
   Integer(int64), allocatable :: g_saved(:)
@@ -936,6 +937,7 @@ contains
     Type(resident_range_t), intent(inout) :: r(:)
     Integer :: i
     Call Dev_resident_idle()
+    If (obs_tables_mapped) Call Resident_error('measurement tables still mapped')
     If (size(r)/=size(mapped)) Call Resident_error('incomplete teardown')
     Do i=1,size(r)
        Call validate(r(i))
@@ -1690,7 +1692,9 @@ contains
 
   Subroutine map_obs_tables()
     Character (len=*), parameter :: P = 'observable tables'
+    If (obs_tables_mapped) Call Resident_error('repeated observable mapping')
     !$omp target enter data map(alloc: o_jc, ob_ti, ob_te, ob_tc, ob_tg, ob_tx, ob_w)
+    obs_tables_mapped=.true.
     ! the sign tables only if a reconstruction step has one (all zero: no table; the copy form reads none). ob_tx and ob_w
     ! are optional for an owner without weighted or reconstruction steps (e.g. the kernel test of k_corr): not allocated,
     ! nothing is mapped or copied
@@ -1716,7 +1720,10 @@ contains
 
   !> @brief Releases the plan tables and accumulators.
   Subroutine Dev_unmap_obs()
+    If (.not.obs_tables_mapped) Call Resident_error('observable tables not mapped')
+    If (residence%shape%measure_steps>0) Call Dev_resident_idle()
     !$omp target exit data map(delete: o_jc, ob_ti, ob_te, ob_tc, ob_tg, ob_tx, ob_w)
+    obs_tables_mapped=.false.
     If (residence%shape%measure_steps==0) Then
        !$omp target exit data map(delete:ob_vacc,acc,acc0)
     Endif

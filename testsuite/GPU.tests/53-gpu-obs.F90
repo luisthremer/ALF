@@ -118,7 +118,7 @@ Program Test_gpu_obs
      Call get_command_argument(3, symm_row)
      Call run_case(trim(cname), 0)
   Case ('groupeq','groupeq-four','groupeq-cross','groupeq-flush','groupeq-skip','groupeq-dense', &
-       & 'groupeq-dest','groupeq-bin','groupeq-unflushed','groupeq-fixed')
+       & 'groupeq-dest','groupeq-bin','groupeq-unflushed','groupeq-fixed','groupeq-layout','groupeq-dims','groupeq-live')
      Call run_case('sq2s',0)
   Case ('groupeq-local')
      Call run_case('sq2h',0)
@@ -508,7 +508,9 @@ contains
     s%width=width
     s%owners=4
     s%first_id=ids(1)
+    If (mode=='groupeq-dims') s%n=s%n+1
     Call gpu_measure_group_plan(walker%sigma,s)
+    If (mode=='groupeq-layout') s%eq_slots=s%eq_slots-1
     Call gpu_resident_start(s)
     Call gpu_group_hop_init()
     Call gpu_measure_group_setup()
@@ -581,6 +583,7 @@ contains
           If (any(got(blk(1:nblk))/=ref(blk(1:nblk),i))) n_fail=n_fail+1
           If (any(abs(owners(i)%data%eq(1)%Obs_Latt)>0.d0)) n_fail=n_fail+1
        Enddo
+       If (mode=='groupeq-live') Call gpu_resident_finish(ranges)
        If (mode=='groupeq-unflushed') Call gpu_measure_finalize()
        before=flush_bytes()
        Call gpu_measure_flush()
