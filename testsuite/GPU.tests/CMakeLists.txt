@@ -284,8 +284,9 @@ else()
   endfunction()
 
   # A: table self-test (flat tables against Hop_mod_* and Op_*) on Hubbard 4x4, checkerboard and dense hopping
-  gpu_state_test(gpu-state-tables "ALF_GPU_SELFTEST=1" "GPU self-test PASSED" tables)
-  gpu_state_test(gpu-state-tables-dense "ALF_GPU_SELFTEST=1" "GPU self-test PASSED" tables dense)
+  # The driver checks the self-test message in info. A pass regex would mask failures after that message.
+  gpu_state_test(gpu-state-tables "ALF_GPU_SELFTEST=1" "" tables)
+  gpu_state_test(gpu-state-tables-dense "ALF_GPU_SELFTEST=1" "" tables dense)
   # fault controls: a perturbed or NaN table must make the self-test fail
   foreach(fault fault fault_v nan nan_v)
     gpu_state_test(gpu-state-fault-${fault} "ALF_GPU_SELFTEST=${fault}" "GPU self-test FAILED" tables)

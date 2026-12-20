@@ -2,7 +2,7 @@
 ! Usage: 50-gpu-state <mode> [argument]; one ctest per mode (see CMakeLists.txt), every mode in its own directory
 ! because Ham_set and the mirror write ./info.  The model is Hubbard on a 4x4 square lattice, beta = 2, Dtau = 0.1.
 !
-!   tables [dense]    mirror set-up on the model; with ALF_GPU_SELFTEST=1 in the environment the set-up runs the table
+!   tables [dense]    mirror set-up on the model; with gpu_selftest=1 in the debug namelist the set-up runs the table
 !                     self-test (flat hopping and Op_V tables against Hop_mod_* and Op_mmultL/R/Wrapup/Wrapdo, walker
 !                     pack/unpack, device kernel).  'dense': Checkerboard = .F. (one 16 x 16 hopping element).
 !   roundtrip         bitwise round trip walker -> mirror -> walker of GR, udvst, udvl and udvr (D, or L with STABLOG)
@@ -40,7 +40,7 @@ Program Test_gpu_state
 
   Type (qmc_walker_t) :: walker
   Character (len=64) :: mode, arg
-  Integer :: n_fail, N_op
+  Integer :: n_fail, N_op, info_unit
 #ifdef MPI
   Integer :: ierr
   Call MPI_Init(ierr)
@@ -52,6 +52,9 @@ Program Test_gpu_state
 
   Select case (trim(mode))
   Case ('tables')
+     ! A previous run in the same test directory may have left a success message in info.
+     Open(newunit=info_unit, file='info', status='replace', action='write')
+     Close(info_unit)
      Call setup_model_for_run(trim(arg) /= 'dense', N_op, .true.)
      Call Walker_layout(walker, Ltrot, get_Nwrap())
      Call Walker_alloc(walker)
@@ -61,7 +64,7 @@ Program Test_gpu_state
           & 'shared table budget includes field types')
      Call check(info_has('ACTIVE (mirror; wraps, updates and stabilisation on the device path)'), 'info: ACTIVE line')
      Call check(info_has('GPU build: backend'), 'info: backend line')
-     Call check(info_has('GPU debug env reader:'), 'info: env reader line')
+     Call check(info_has('GPU self-test PASSED'), 'info: self-test passed')
      Call Finalize_gpu(walker)
      Call check(.not. gpu_active, 'inactive after finalize')
      Call Walker_dealloc(walker)
