@@ -87,7 +87,7 @@ contains
     Type(resident_shape_t) :: s
     Type(resident_range_t) :: r(4)
     Integer, parameter :: ids(4)=[0,1,2,3], steps(4)=[1,5,6,20]
-    Integer :: f,i,lo,hi,width,first,pass,slot,ns,fe,nf,op,e
+    Integer :: f,i,lo,hi,width,first,pass,slot,ns,fe,nf,op,e,crossed
     Integer(int64) :: before
     Complex(Kind=Kind(0.d0)), allocatable :: ref(:,:,:,:), other(:,:,:), u(:,:,:,:,:)
     Real(Kind=Kind(0.d0)) :: worst
@@ -189,7 +189,9 @@ contains
                 If (.not.(d<=TOL)) Call fail('ordered U propagation')
                 worst=max(worst,d)
              Enddo
-             If (rel_diff(G_d(:,:,f:f+N_FL-1),ref(:,:,:,merge(lo,hi,i==hi)))<=TOL) Call fail('swapped ID')
+             crossed=hi
+             If (i==hi) crossed=lo
+             If (rel_diff(G_d(:,:,f:f+N_FL-1),ref(:,:,:,crossed))<=TOL) Call fail('swapped ID')
              If (i==lo .and. rel_diff(G_d(:,:,f:f+N_FL-1),other)<=TOL) Call fail('direction')
           Enddo
        Enddo
