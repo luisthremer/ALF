@@ -576,7 +576,8 @@ GR ← B_T(ntau)^{-1} GR B_T(ntau)                         (slot Propagate_slice
   fields first, then call `LOCAL_G_RESTORE` to restore G and resend changed fields. A new
   save cannot overwrite a live snapshot. The caller owns phase restoration and keeps all draws
   consumed. Sequential and global tau MALA use the walker's separate `updates%gr_st`.
-  Force caches belong to the continuous update scheme. `Control` statistics still combine the walkers in a process.
+  Each walker's `Langevin_HMC` and `Metropolis_Langevin` instances own their force and determinant caches.
+  `Control` combines the per-walker counters for reporting on the rank.
 - **Model measurements** ([ADR 0012](../../adr/0012-walker-state-ownership.md)). With one walker on a rank,
   measurements go directly to the original model arrays. With several, `Setup_observable_owners` gives
   each `walker%obs` independent enabled scalar, local, equal-time and time-displaced arrays, backgrounds,
