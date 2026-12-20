@@ -117,14 +117,28 @@ else()
     if("${FLAG_LIST}" MATCHES "-DSTAB(LOG|1|2|3)")
       group_stab_test(89-qr-group reject-layout)
     else()
-      set(qr_group_modes normal tau reject-zero reject-nan reject-qr-size reject-bgs)
+      set(qr_group_modes normal tau large reject-zero reject-nan reject-qr-size reject-bgs reject-projector)
       if("${FLAG_LIST}" MATCHES "-DALF_DEBUG")
         list(APPEND qr_group_modes reject-qr-sync)
       endif()
       group_stab_test(89-qr-group ${qr_group_modes})
+      set(stab_group_modes one two four scaled-four two-lu su2-four-tau dense-two-tau single-wrap
+        reject-pack reject-step reject-stale reject-tau reject-swap reject-restore
+        reject-guard reject-nonfinite reject-lane reject-interval-tau reject-incomplete-tau
+        reject-host reject-h2 reject-factor reject-capability)
+      if("${FLAG_LIST}" MATCHES "-DALF_DEBUG")
+        list(APPEND stab_group_modes reject-phase-sync check reject-check)
+      endif()
+      group_stab_test(89-stab-group ${stab_group_modes})
+      set_property(TEST gpu-89-stab-group-two-lu gpu-89-stab-group-reject-factor APPEND PROPERTY ENVIRONMENT
+        "ALF_TEST_ACCEL=allow_experimental=.true.,cgr_phase=lu")
       set_property(TEST gpu-89-qr-group-reject-bgs APPEND PROPERTY ENVIRONMENT
         "ALF_TEST_ACCEL=allow_experimental=.true.,gpu_stab_bgs=.true.")
       if("${FLAG_LIST}" MATCHES "-DALF_DEBUG")
+        set_property(TEST gpu-89-stab-group-check gpu-89-stab-group-reject-check APPEND PROPERTY ENVIRONMENT
+          "ALF_TEST_DEBUG=cgr_phase_check=.true.")
+        set_property(TEST gpu-89-stab-group-reject-phase-sync APPEND PROPERTY ENVIRONMENT
+          "ALF_TEST_DEBUG=sync_skip='resident stabilisation phases'")
         set_property(TEST gpu-89-qr-group-reject-qr-sync APPEND PROPERTY ENVIRONMENT
           "ALF_TEST_DEBUG=sync_skip='resident QR pivot order'")
       endif()

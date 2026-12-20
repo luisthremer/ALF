@@ -48,7 +48,9 @@
 !> walker%GR call gpu_g_host (the measurement, Tau_m and Tau_p points of the sweep).
 !--------------------------------------------------------------------
 module householder_qr_device_mod
-  Use stabilisation_mod, only: g_check_t, Stab_variant_add
+  Use stabilisation_mod, only: g_check_t, Stab_variant_add, Stab_group_add
+  Use UDV_State_mod, only: UDV_LAYOUT
+  Use gpu_stab_group_mod, only: gpu_stab_group_begin, gpu_stab_group_step
   Use accel_config_mod, only: Accel_limit, Accel_declare_flag, Accel_declare_number, ACCEL_EXPERIMENTAL
   Use qmc_walker_mod, only: qmc_walker_t, Reset_udv
   Use Hamiltonian_main, only: N_FL_eff, Calc_Fl_map, Ltrot
@@ -77,6 +79,8 @@ contains
     if (Accel_limit('stab3')) return          ! a backend that cannot run the STAB3 layout on the device
 #endif
     call Stab_variant_add('householder_qr', 'openmp_offload', Householder_qr_begin_device, Householder_qr_step_device, .true.)
+    If (UDV_LAYOUT=='default') Call Stab_group_add('householder_qr','openmp_offload', &
+         & gpu_stab_group_begin,gpu_stab_group_step)
 #endif
   end subroutine Householder_qr_device_declare_settings
 

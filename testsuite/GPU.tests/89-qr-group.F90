@@ -3,6 +3,8 @@
 Program test_group_qr
   Use, intrinsic :: iso_fortran_env, only: int64, error_unit
   Use Control, only: Control_All_Finite_Mat
+  Use Hamiltonian_main, only: Set_model_for_testing
+  Use Operator_mod, only: Operator
   Use comm_mod, only: comm_init, comm_finalize
   Use omp_lib, only: omp_is_initial_device
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
@@ -19,6 +21,7 @@ Program test_group_qr
   Implicit none
   Integer, parameter :: dp=kind(0.d0), nw=4, order=35, ids(nw)=[100,101,102,103]
   Type(resident_shape_t) :: s
+  Type(Operator), allocatable :: op_t(:,:),op_v(:,:)
   Type(resident_plan_t) :: before,after
   Type(resident_range_t) :: owner(nw)
   Character(32) :: mode
@@ -58,6 +61,7 @@ Program test_group_qr
      s%owners=1
      s%with_tau=.true.
   Endif
+  Call Set_model_for_testing(s%n,s%nfl,1,s%ltrot,0,mode=='reject-projector',.false.,op_t,op_v)
   Call Resident_plan(s,before)
   Call gpu_stab_group_plan(s)
   Call Resident_plan(s,after)
@@ -135,6 +139,8 @@ Contains
     Do j=1,n
        mag=10.d0**(-120.d0+240.d0*(j-1)/(n-1))
        input(j,j,2)=mag*cmplx(0.6d0,-0.8d0,dp)
+       ! Finite real diagonals whose squares do not fit a double.
+       If (mode=='large') input(j,j,2)=10.d0**(220.d0-440.d0*(j-1)/(n-1))
        input(j,j,3)=n+1-j
     Enddo
     input(1,1,3)=input(2,2,3)
@@ -158,7 +164,12 @@ Contains
        last=huge(last)
        Do j=1,n
           Call require(count(perm(:,w)==j)==1,'permutation')
-          norm=sqrt(sum(abs(input(:,perm(j,w),w))**2))
+          If (mode=='large' .and. w==2) Then
+             norm=real(input(j,j,w))
+             Call require(perm(j,w)==j .and. abs(real(d(j,w))/norm-1.d0)<1.d-13,'extreme diagonal')
+          Else
+             norm=sqrt(sum(abs(input(:,perm(j,w),w))**2))
+          Endif
           Call require(norm<=last,'descending norms')
           last=norm
           r(1:j,j)=a(1:j,j,w)*d(1:j,w)
@@ -170,8 +181,13 @@ Contains
        err_orth=max(err_orth,maxval(abs(matmul(conjg(transpose(q)),q)-eye)))
        want=matmul(q,r)
        Do j=1,n
-          norm=maxval(abs(input(:,perm(j,w),w)))
-          err=max(err,maxval(abs(want(:,j)-input(:,perm(j,w),w)))/norm)
+          If (mode=='large' .and. w==2) Then
+             norm=real(input(j,j,w))
+             err=max(err,maxval(abs((want(:,j)-input(:,j,w))/norm)))
+          Else
+             norm=maxval(abs(input(:,perm(j,w),w)))
+             err=max(err,maxval(abs(want(:,j)-input(:,perm(j,w),w)))/norm)
+          Endif
        Enddo
     Enddo
     Do p=1,size(side)

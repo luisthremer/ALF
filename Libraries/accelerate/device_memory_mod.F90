@@ -179,16 +179,18 @@ module device_memory_mod
   Complex(Kind=Kind(0.d0)), allocatable, public :: local_ratio_d(:,:), local_command_d(:,:)
   Public :: Dev_resident_factor, Dev_resident_origin, Dev_resident_active, Dev_map_tables, Dev_unmap_tables
   Complex(Kind=Kind(0.d0)), allocatable, public :: group_hop(:,:,:,:,:), hop_work(:,:,:)
+  Public :: Dev_resident_member
   Public :: Dev_resident_map, Dev_resident_publish, Dev_resident_begin, Dev_resident_end
   Public :: Dev_resident_check, Dev_resident_fetch, Dev_resident_unmap, Dev_resident_host_valid
 
-  !> @brief Per-walker device state for width-one execution.
-  !> @details The mapping is shared. Its exclusive G lease also covers the
-  !> numeric scratch used from tau begin until the final synchronisation.
+  !> @brief Per-walker device state.
+  !> @details A walker holds either a width-one G lease or a resident range.
+  !> The latter keeps its own stack boundary and tau interval across visits.
   Type, public :: Device_workspace
      Type(G_mirror_t) :: g
      Type(resident_range_t) :: range
      Logical :: stack_on_device=.false., host_sweep=.false., tau_active=.false.
+     Integer :: stack_front=0, stack_direction=0, tau_interval=0
      Real (Kind=Kind(0.d0)), allocatable :: t_rw(:), st_rw(:)
      Complex (Kind=Kind(0.d0)), allocatable :: st_work(:), bg_hc(:,:)
      Logical, allocatable :: w_det_ok(:,:), st_det_ok(:,:)
@@ -213,7 +215,7 @@ module device_memory_mod
   Character (len=CFG_VLEN) :: skip_name = ''      ! the full setting value: a longer one never matches a point (SP_LEN)
   Integer(int64) :: n_skipped = 0
 
-  ! ================= model mirror and walker state (filled and documented by Prog/montecarlo/gpu_state_mod.F90) ==========    Endif
+  ! ================= model mirror and walker state (filled and documented by Prog/montecarlo/gpu_state_mod.F90) =================
   Integer, Parameter :: V_NMAX = 8         ! largest operator N the device kernels accept (gpu_supported refuses larger)
   Integer,                 Allocatable :: hop_start(:), hop_meta(:,:), hop_P(:)
   Real    (Kind=Kind(0.d0)), Allocatable :: hop_Rval(:)
@@ -241,16 +243,16 @@ module device_memory_mod
   Real    (Kind=Kind(0.d0)), Allocatable :: scr_r(:,:)
   Integer,                 Allocatable :: scr_ipiv(:)
 
-  ! ================= gpu_wrap_mod: dense hopping product (gpu_hopd); self-test buffer ==========    Endif
+  ! ================= gpu_wrap_mod: dense hopping product (gpu_hopd); self-test buffer =================
   Complex (Kind=Kind(0.d0)), Allocatable :: Hd(:,:,:,:)
   Complex (Kind=Kind(0.d0)), Allocatable :: dev_test(:,:)
 
-  ! ================= gpu_update_mod: rank-r update scratch, copy of G of the global tau moves ==========    Endif
+  ! ================= gpu_update_mod: rank-r update scratch, copy of G of the global tau moves =================
   Complex (Kind=Kind(0.d0)), Allocatable :: rk_g(:), rk_w(:), rk_c(:), rk_t(:)
   Integer, Allocatable :: rk_p(:)
   Complex (Kind=Kind(0.d0)), Allocatable :: G_st_d(:,:,:)
 
-  ! ================= gpu_lowrank_mod: delayed / submatrix update ==========    Endif
+  ! ================= gpu_lowrank_mod: delayed / submatrix update =================
   Complex (Kind=Kind(0.d0)), Allocatable :: X_d(:,:,:), Y_d(:,:,:)       ! (Ndim, nd, N_FL)
   Complex (Kind=Kind(0.d0)), Allocatable :: gbuf(:)                      ! (2*nd+1) gather buffer, device + host
   Real    (Kind=Kind(0.d0)), Allocatable :: res2(:)                      ! (2) single-thread result
@@ -265,7 +267,7 @@ module device_memory_mod
   Integer :: gp_d(V_NMAX) = 0                                            ! general vertices: sites, block, W, Tri
   Complex (Kind=Kind(0.d0)) :: gb_d(V_NMAX*V_NMAX), gw_d(V_NMAX*V_NMAX), gt_d(V_NMAX*V_NMAX)
 
-  ! ================= gpu_vxblock_mod: vertex blocks (Target: the native kernels take their addresses) ==========    Endif
+  ! ================= gpu_vxblock_mod: vertex blocks (Target: the native kernels take their addresses) =================
   Integer, Allocatable, Target :: vrk(:), vn(:), vact(:), vacc(:), vpl(:,:,:)
   Complex (Kind=Kind(0.d0)), Allocatable, Target :: vex(:,:,:), vhs(:)
   Real    (Kind=Kind(0.d0)), Allocatable, Target :: vrw(:,:)
@@ -276,7 +278,7 @@ module device_memory_mod
   Complex (Kind=Kind(0.d0)), Allocatable, Target :: Gs(:,:,:), Bm(:,:,:), KA(:,:,:), CT(:,:,:), RT(:,:,:), TC(:,:,:), BR(:,:,:)
   Complex (Kind=Kind(0.d0)), Allocatable, Target :: XP(:,:)        ! gpu_vxb_host: packed block buffer (allocated by vxb_alloc)
 
-  ! ================= gpu_stab_mod: stabilisation work, determinants, projector, walker slots ==========    Endif
+  ! ================= gpu_stab_mod: stabilisation work, determinants, projector, walker slots =================
   Complex (Kind=Kind(0.d0)), Allocatable :: sA(:,:), sB(:,:), sC(:,:), st_Gn(:,:), st_Gt(:,:), st_tau(:), st_Dl(:), st_c(:)
   Complex (Kind=Kind(0.d0)), Allocatable :: udw_det(:,:), udv_det(:,:)
 
@@ -297,14 +299,14 @@ module device_memory_mod
   Complex (Kind=Kind(0.d0)), Allocatable :: wk_c(:,:)
   Real    (Kind=Kind(0.d0)), Allocatable :: wk_r(:,:)
 
-  ! ================= gpu_tau_mod: time-displaced pass ==========    Endif
+  ! ================= gpu_tau_mod: time-displaced pass =================
   Complex (Kind=Kind(0.d0)), Allocatable, Target :: G00_d(:,:,:)
   Complex (Kind=Kind(0.d0)), Allocatable :: t_H1(:,:), t_H2(:,:), t_V1i(:,:), t_U2h(:,:), t_old(:,:,:), t_GR(:,:,:)
   Complex (Kind=Kind(0.d0)), Allocatable :: t_tau(:), t_D3(:), t_Dm1(:), t_Dm2(:), t_work(:)
   Real    (Kind=Kind(0.d0)), Allocatable :: t_Rs(:,:)
   Integer, Allocatable :: t_ipvt(:), t_ipiv(:)
 
-  ! ================= gpu_measure_mod: observables, Fourier transform ==========    Endif
+  ! ================= gpu_measure_mod: observables, Fourier transform =================
   ! plan tables of Predefined_Obs_device: index tables (ob_ti), Wick terms (ob_te, ob_tc), targets of local helpers (ob_tg);
   ! partner table o_jc of Latt%imj; accumulators: correlations (acc, acc0, tacc, tacc0), local observables (ob_vacc);
   ! sign tables of the reconstruction steps (ob_tx, static), weights of the bosonic fields of a measurement (ob_w, per call)
@@ -315,15 +317,15 @@ module device_memory_mod
   Complex (Kind=Kind(0.d0)), Allocatable :: Asy(:,:,:), Bsy(:,:,:), Tmp(:,:), Gw(:,:,:), Ts(:,:,:,:)
   Complex (Kind=Kind(0.d0)), Allocatable :: ft_P(:,:), ft_X(:,:), ft_Y(:,:)
 
-  ! ================= gpu_langevin_mod: Langevin forces ==========    Endif
+  ! ================= gpu_langevin_mod: Langevin forces =================
   Complex (Kind=Kind(0.d0)), Allocatable :: lg_O(:), lg_alpha(:,:), lg_Z(:,:), lg_F(:,:)
   Integer, Allocatable :: lg_ooff(:,:)
 
 contains
 
-  !=============================================================    Endif
+  !====================================================================
   ! Synchronisation points
-  !=============================================================    Endif
+  !====================================================================
 
   !> @brief One sweep of one walker begins (hook Device_load): later copies count as copies of the sweeps.
   Subroutine Sync_sweep()
@@ -505,9 +507,9 @@ contains
     Write(unit,'(A)') ' --------------------------------------------------------------------------'
   end Subroutine Sync_write_info
 
-  !=============================================================    Endif
+  !====================================================================
   ! Residency: device allocation of each group of arrays (the host arrays are allocated and filled by their module first)
-  !=============================================================    Endif
+  !====================================================================
 
   !> @brief Bytes of the immutable model tables, including any padding.
   !> @details Measure the actual flattened model after construction. Mutable
@@ -751,6 +753,23 @@ contains
     mapped(first:first+(width-1))%proposal=opening
   End Subroutine
 
+  !> @brief Verify a member against the physical order of a group operation.
+  !> @details Staging may write only a fresh slot. Its later users must
+  !> hold the current capability of a locked range, even after a re-entry.
+  Subroutine Dev_resident_member(r,position,staging)
+    Type(resident_range_t), intent(in) :: r
+    Integer, intent(in) :: position
+    Logical, intent(in) :: staging
+    If (.not.allocated(mapped)) Call Resident_error('no mapping')
+    If (position<1 .or. position>size(mapped)) Call Resident_error('invalid range')
+    If (staging) Then
+       If (r%stamp/=0 .or. mapped(position)%stamp/=0) Call Resident_error('range already published')
+    Else
+       Call validate(r)
+       If (r%pos/=position .or. .not.mapped(position)%pending) Call Resident_error('inactive member')
+    Endif
+  End Subroutine Dev_resident_member
+
   !> @brief Require the left or right U of the declared flavour and owner.
   !> @details Validate both the physical origin and stride before modifying a factor.
   Subroutine Dev_resident_factor(U,n,gap,width,fe,first,side)
@@ -927,7 +946,7 @@ contains
   !> @brief Require the last host sweep and device tau pass to have completed.
   Subroutine device_require_idle(self)
     Class(Device_workspace), intent(in) :: self
-    If (self%host_sweep .or. self%tau_active) Call g_error('walker workspace still in use')
+    If (self%host_sweep .or. self%tau_active .or. self%stack_direction/=0) Call g_error('walker workspace still in use')
   End Subroutine device_require_idle
 
   !> @brief Release the walker scratch after the last use of the mapping.
@@ -943,6 +962,9 @@ contains
     If (allocated(self%w_det_ok)) Deallocate(self%w_det_ok)
     If (allocated(self%st_det_ok)) Deallocate(self%st_det_ok)
     self%stack_on_device=.false.
+    self%stack_front=0
+    self%stack_direction=0
+    self%tau_interval=0
   End Subroutine device_dealloc
 
   Subroutine g_error(message)

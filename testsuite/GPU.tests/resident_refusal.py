@@ -14,6 +14,24 @@ message = {
     "group-draw": "pending decision",
     "group-continuous": "local operator",
     "group-delayed": "local scheme",
+    "reject-h2": "non-finite CGR, walker=1 flavour=2",
+    "reject-factor": "LU factorisation failed, walker=1 flavour=2",
+    "reject-incomplete-tau": "incomplete tau pass",
+    "reject-capability": "inactive member",
+    "reject-projector": "grouped stabilisation requires finite temperature",
+    "reject-host": "no resident stabilisation variant",
+    "reject-nonfinite": "Green function B contains NaN or Inf",
+    "reject-guard": "is exceeding the threshold",
+    "reject-lane": "wrong stabilisation owner",
+    "reject-interval-tau": "wrong tau interval",
+    "reject-check": "tracked phase differs from LU, walker=1 flavour=2",
+    "reject-pack": "invalid initial UDV, walker=1 flavour=1",
+    "reject-step": "wrong stabilisation interval",
+    "reject-stale": "untracked stack entry, walker=1 flavour=2",
+    "reject-tau": "incomplete sweep before tau",
+    "reject-swap": "stack product mismatch",
+    "reject-restore": "stack product mismatch",
+    "reject-phase-sync": "missing stabilisation transfer",
     "reject-qr-sync": "missing stabilisation transfer",
     "reject-qr-size": "size overflow in array index",
     "reject-bgs": "grouped stabilisation requires Householder QR",
@@ -43,7 +61,10 @@ message = {
 result = subprocess.run([*sys.argv[2:], mode], text=True, stdout=subprocess.PIPE,
                         stderr=subprocess.STDOUT, timeout=90, check=False)
 print(result.stdout)
-if result.returncode == 0 or f"Resident group: {message}" not in result.stdout:
+expected = message if mode in ("reject-guard", "reject-nonfinite") else f"Resident group: {message}"
+if result.returncode == 0 or expected not in result.stdout:
     raise SystemExit(f"expected a controlled refusal for {mode}")
 if mode == "capacity" and not all(s in result.stdout for s in ("width=2", "bytes=", "budget=")):
     raise SystemExit("missing allocation diagnostic")
+if mode == "reject-h2" and not all(s in result.stdout for s in ("largest finite scales", "E+220", "LOG")):
+    raise SystemExit("missing scale diagnostic")
