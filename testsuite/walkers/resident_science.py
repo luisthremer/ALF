@@ -220,7 +220,7 @@ def natural(run):
     ref.match_states(prior.states, host.states)
 
 
-def check_forcing(source, trial, per_owner):
+def check_forcing(source, trial, per_owner, tol):
     weights, events = gpu_replay.check_events(source, trial.path)
     require(len(events) == 4 * per_owner, "missing or extra local events")
     for start in range(0, len(events), per_owner):
@@ -229,6 +229,8 @@ def check_forcing(source, trial, per_owner):
                 "missing local decisions or no accepted/rejected proposals")
     flips = sum(e[1] != e[2] for e in events)
     worst = max(abs(e[3] - w) / max(1., abs(w)) for e, w in zip(events, weights))
+    if tol is not None:
+        require(worst <= tol, f"{trial.path}: unforced weight difference {worst} exceeds {tol}")
     print(f"{trial.path.name} forced={len(events)} natural_flips={flips} weight_scaled={worst:.6g}")
     return flips
 
@@ -248,12 +250,26 @@ def replay(run, case):
         require(record.read_bytes() == (host.path / owner.name).read_bytes(), f"host decisions differ at ID {i}")
         shutil.copyfile(record, owner)
     null = run("replay-null", 1, disabled=True, edits=dict(Nwrap=3), force=source)
-    check_forcing(source, null, per_owner)
+    check_forcing(source, null, per_owner, None)
     tol = tolerance(host, null)
     for width in (1, 2, 4):
         trial = run(f"forced-{width}", width, force=source)
-        check_forcing(source, trial, per_owner)
+        check_forcing(source, trial, per_owner, tol)
         compare(trial, host, tol)
+
+    # A bad ratio can leave the forced trajectory entirely unchanged.
+    # Alter one well-formed comparison weight, keeping both decisions.
+    check = trial.path / "replay_check_walker_1.txt"
+    original = check.read_bytes()
+    rows = original.decode().splitlines()
+    fields = rows[0].split()
+    wrong = 0.25 if gpu_replay.decision_weight(fields[-1]) >= 0.5 else 0.75
+    rows[0] = " ".join([*fields[:3], f"{wrong:.16E}"])
+    try:
+        check.write_text("\n".join(rows) + "\n")
+        expect_failure("changed unforced weight", lambda: check_forcing(source, trial, per_owner, tol))
+    finally:
+        check.write_bytes(original)
 
     # Prove decisions are actually taken and routed by ID. Changing just the
     # last comparison leaves the random stream and the three other owners alone.
@@ -264,7 +280,7 @@ def replay(run, case):
     rows[-1] = f"{site} {1 - int(toggle)} {weight}"
     owner.write_text("\n".join(rows) + "\n")
     flipped = run("flipped", 2, force=source)
-    check_forcing(source, flipped, per_owner)
+    check_forcing(source, flipped, per_owner, tol)
     require([i for i in range(4) if flipped.states[i] != host.states[i]] == [1], "wrong forced owner")
     before, after = host.states[1].splitlines(), flipped.states[1].splitlines()
     require(sum(x != y for x, y in zip(before, after)) == 1 and before[:-case.slices * case.vertices]
