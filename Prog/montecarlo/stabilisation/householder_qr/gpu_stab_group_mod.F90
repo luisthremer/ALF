@@ -602,7 +602,13 @@ Contains
     Do e=e0,e1
        Do j=1,n
           Do i=1,n
-             x=merge(one,zero,i==j)
+             ! Keep complex selections explicit here and in decompose_group.
+             ! Some offload compilers omit the kernel for complex MERGE.
+             If (i==j) Then
+                x=one
+             Else
+                x=zero
+             Endif
              If (top) Then
                 udv_U(i,j,nst,e)=x
                 udv_V(i,j,nst,e)=x
@@ -725,7 +731,11 @@ Contains
              Else
                 gs_b(i,j,w)=V(i,gs_perm(j,w),k)
              Endif
-             gs_c(i,j,w)=merge(gs_a(i,j,w),zero,i<=j)
+             If (i<=j) Then
+                gs_c(i,j,w)=gs_a(i,j,w)
+             Else
+                gs_c(i,j,w)=zero
+             Endif
              If (i==1) Then
                 gs_c(i,j,w)=gs_c(i,j,w)*gs_phase(2,w)
                 udw_D(j,slot,e0+(w-1)*ne)=gs_d(j,w)
@@ -742,7 +752,11 @@ Contains
     Do w=1,nw
        Do j=1,n
           Do i=1,n
-             gs_c(i,j,w)=merge(one,zero,i==j)
+             If (i==j) Then
+                gs_c(i,j,w)=one
+             Else
+                gs_c(i,j,w)=zero
+             Endif
           Enddo
        Enddo
     Enddo
