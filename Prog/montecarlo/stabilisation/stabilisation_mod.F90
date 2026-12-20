@@ -66,6 +66,7 @@ module stabilisation_mod
 
   public :: g_check_t, stab_begin_if, stab_step_if
   public :: Stab_group_add, Stab_resident_begin, Stabilise_resident, Stabilise_finish
+  public :: Stab_resident_tau_reset, Stab_resident_tau_wrap
   public :: Stab_scheme_add, Stab_variant_add, Stab_declare, Stab_pick, Stab_begin, Stab_step, Stabilise
 
   !> Recomputed G against the wrapped G of one flavour, as Control_PrecisionG_vals judges it: max and sum of
@@ -104,6 +105,16 @@ module stabilisation_mod
        Type(qmc_walker_t), intent(inout) :: group(:)
        Integer, intent(in) :: first, nst, dir
      end subroutine group_step_if
+     subroutine group_tau_reset_if(group, first)
+       import :: qmc_walker_t
+       Type(qmc_walker_t), intent(inout) :: group(:)
+       Integer, intent(in) :: first
+     end subroutine
+     subroutine group_tau_wrap_if(group, first, ntau, ntau1)
+       import :: qmc_walker_t
+       Type(qmc_walker_t), intent(inout) :: group(:)
+       Integer, intent(in) :: first, ntau, ntau1
+     end subroutine
   end interface
 
   !> The slot: the chosen variant of the chosen scheme (null until Stab_pick).
@@ -111,6 +122,8 @@ module stabilisation_mod
   procedure(stab_step_if),  pointer, protected :: Stab_step  => null()
   procedure(group_begin_if), pointer, protected :: Stab_resident_begin => null()
   procedure(group_step_if), pointer, protected :: Stabilise_resident => null()
+  procedure(group_tau_reset_if), pointer, protected :: Stab_resident_tau_reset => null()
+  procedure(group_tau_wrap_if), pointer, protected :: Stab_resident_tau_wrap => null()
 
   Integer, parameter :: MAXS = 8, NLEN = 32, LLEN = 128
   ! schemes: name, status, supported storage layouts (blank-separated UDV_LAYOUT values)
@@ -126,6 +139,8 @@ module stabilisation_mod
      procedure(stab_step_if),  pointer, nopass :: step  => null()
      procedure(group_begin_if), pointer, nopass :: group_begin => null()
      procedure(group_step_if), pointer, nopass :: group_step => null()
+     procedure(group_tau_reset_if), pointer, nopass :: tau_reset => null()
+     procedure(group_tau_wrap_if), pointer, nopass :: tau_wrap => null()
   end type variant_t
   Integer :: n_var = 0
   Type (variant_t) :: var(MAXS)
@@ -165,16 +180,24 @@ contains
   end subroutine Stab_variant_add
 
   !> @brief Offer grouped execution on an existing variant.
-  !> @details Picking any other variant also clears these two procedure pointers.
-  subroutine Stab_group_add(scheme, name, begin, step)
+  !> @details The same variant owns the right factor for the tau pass.
+  !> Picking a variant without grouped operations clears these pointers.
+  subroutine Stab_group_add(scheme, name, begin, step, tau_reset, tau_wrap)
     Character (len=*), intent(in) :: scheme, name
     procedure(group_begin_if) :: begin
     procedure(group_step_if) :: step
+    procedure(group_tau_reset_if), optional :: tau_reset
+    procedure(group_tau_wrap_if), optional :: tau_wrap
     Integer :: k
     k = find_variant(scheme, name)
     If (k == 0) call fail('unknown grouped stabilisation variant '//name)
     var(k)%group_begin => begin
     var(k)%group_step => step
+    If (present(tau_reset) .neqv. present(tau_wrap)) call fail('incomplete grouped tau stabilisation')
+    If (present(tau_reset)) then
+       var(k)%tau_reset => tau_reset
+       var(k)%tau_wrap => tau_wrap
+    endif
   end subroutine Stab_group_add
 
   !> @brief Declares stab_scheme with every offered scheme to the acceleration settings (before Accel_check). Default:
@@ -235,6 +258,8 @@ contains
     Stab_step => var(k)%step
     Stab_resident_begin => var(k)%group_begin
     Stabilise_resident => var(k)%group_step
+    Stab_resident_tau_reset => var(k)%tau_reset
+    Stab_resident_tau_wrap => var(k)%tau_wrap
   end subroutine Stab_pick
 
   !> @brief The stabilisation step at slice Stab_nt(nst) (see stab_step_if) with the precision guard and the phase:

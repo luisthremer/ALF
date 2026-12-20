@@ -50,7 +50,7 @@ Module resident_layout_mod
      Integer :: measure_steps=0
      Logical :: with_local=.false.
      Logical :: with_tau=.false., dense=.false.
-     Logical :: with_stab=.false.
+     Logical :: with_stab=.false., with_tau_solver=.false.
      Integer(int64) :: shared_bytes=0, backend_bytes=0, scratch_bytes=0
   End type
 
@@ -168,6 +168,16 @@ Contains
        Call array_bytes(p%work_bytes,[s%width],16,1)
        Call array_bytes(p%work_bytes,[4,s%width],8,1)
        Call array_bytes(p%work_bytes,[s%width],4,1)
+    Endif
+    If (s%with_tau_solver) Then
+       If (.not.s%with_stab .or. .not.s%with_tau) Call Resident_error('incomplete grouped tau storage')
+       ! The extended matrix and right-hand side coexist with the
+       ! Householder work. The three N by N matrices are shared with QR.
+       Call array_bytes(p%work_bytes,[2,s%n,2,s%n,s%width],16,2)
+       Call array_bytes(p%work_bytes,[2,s%n,s%width],16,2)
+       Call array_bytes(p%work_bytes,[2,s%n,s%width],4,1)
+       Call array_bytes(p%work_bytes,[4,s%n,s%width],16,1)
+       Call array_bytes(p%work_bytes,[9,s%width],8,1)
     Endif
     If (s%dense) Then
        Call array_bytes(p%work_bytes,[s%n,s%n,s%width,s%nfl,4],16,1)

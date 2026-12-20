@@ -55,7 +55,19 @@
        use cgr2_2_mod, only: CGR2_2
        Use files_mod, only: str_to_upper
        Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
-       Use iso_fortran_env, only: error_unit
+       Use iso_fortran_env, only: error_unit, int64
+       Use qmc_walker_mod, only: qmc_walker_t
+       Implicit none
+       Private :: qmc_walker_t, int64
+
+       !> @brief Call-scoped access to a locked resident group.
+       !> @details Sample traffic belongs to the measurement slot, separately
+       !> from the numerical work of time_displaced.
+       Type :: tau_resident_t
+          Type(qmc_walker_t), pointer :: group(:)=>null()
+          Integer :: first=0
+          Integer(int64) :: samples=0, measure_bytes=0
+       End Type
 
        Contains
 
@@ -94,10 +106,8 @@
 
            ! Local: the four Green functions are the arrays of the chosen variant
            Complex (Kind=Kind(0.d0)), Dimension(:,:,:), Pointer, Contiguous :: GT0, G0T, G00, GTT
-           Type (tau_check_t) :: chk(4, N_FL)
-           Integer  ::  nf, nf_eff, k, NT, NT1, NST
            Real (Kind=Kind(0.d0))  ::  Mc_step_Weight
-           Logical  ::  with_eq, forces
+           Logical  ::  forces
 
            ! A restart reconstructs only the original wrap sequence, without collecting another bin.
            collect = .true.
@@ -111,37 +121,100 @@
            !Tau = 0
            measure%g00_same=.false.
            CALL Tau_step_begin(work, device, GR, GT0, G0T, G00, GTT)
-           NT = 0
-           ! slot measure (Symm, reconstruction, ham%OBSERT): G00 and GTT on slice 0
-           If (collect) CALL Measure_tau(measure, lanes, GT0, G0T, G00, GTT, Ndim, N_FL, 1, [PHASE], NT, NT, 0, Mc_step_Weight, .false.)
-
-           NST = 1
-           DO NT = 0,LTROT - 1
-              ! Now wrapup:
-              NT1 = NT + 1
-              ! Langevin/HMC propagate GTT with the forces
-              CALL Tau_step_slice(work, device, lanes(1)%sigma, NT1, .not. forces)
-              If (forces) Call Langevin_HMC%Wrap_Forces(lanes(1)%sigma, GTT,NT1)
-              ! slot measure: time displaced (GTT on slice NT1, G00 on slice 0), with Langevin/HMC also equal time on GTT
-              with_eq = forces .and. NT1.ge.LOBS_ST .and. NT1.le.LOBS_EN
-              If (collect) CALL Measure_tau(measure, lanes, GT0, G0T, G00, GTT, Ndim, N_FL, 1, [PHASE], NT1, NT1, 0, Mc_step_weight, with_eq)
-              
-              IF ( Stab_nt(NST) == NT1 ) THEN
-                 measure%g00_same=.false.
-                 CALL Tau_step_stab(work, device, lanes(1)%sigma, GR, udvst, NST, Stab_nt(NST-1), NT1, chk)
-                 DO nf_eff = 1,N_FL_eff
-                    nf=Calc_Fl_map(nf_eff)
-                    Do k = 1, 4
-                       If (collect) Call Control_Precision_tau_vals(lanes(1)%report%stats, chk(k,nf)%xmax, chk(k,nf)%xmean)
-                    Enddo
-                 Enddo
-                 NST = NST + 1
-              Endif
-           ENDDO
-
+           Call Tau_m_samples(measure,lanes,GT0,G0T,G00,GTT,[PHASE],STAB_NT,collect,forces,LOBS_ST,LOBS_EN, &
+                & Mc_step_weight,work,device,Langevin_HMC,GR,udvst)
            CALL Tau_step_end(work, device)
            measure%g00_same=.false.
          END SUBROUTINE TAU_M
+
+!> @brief Sample the four Green functions at displacements zero through Ltrot.
+!> @details Every variant measures before recomputing at a stabilisation slice.
+!> The individual pass may propagate GTT with the forces or rebuild a cache
+!> without measurements. A resident group uses the same schedule and weights.
+         Subroutine Tau_m_samples(measure,lanes,GT0,G0T,G00,GTT,phase,stab_nt,collect,forces,lo,hi,weight, &
+              & work,device,Langevin_HMC,GR,udvst,resident)
+           Use field_state_mod, only: field_view_t
+           Use slot_measure_mod, only: Measure_workspace
+           Use device_memory_mod, only: Device_workspace, Sync_bytes, SYNC_SETUP, SYNC_RUN
+           Use time_displaced_mod, only: Tau_resident_slice,Tau_resident_stab,tau_member_t
+           Use stabilisation_mod, only: Stab_resident_tau_wrap
+           Implicit none
+           Type(Measure_workspace), intent(inout) :: measure
+           Type(field_view_t), intent(in) :: lanes(:)
+           Complex(Kind=Kind(0.d0)), target, contiguous, intent(inout) :: GT0(:,:,:),G0T(:,:,:),G00(:,:,:),GTT(:,:,:)
+           Complex(Kind=Kind(0.d0)), intent(in) :: phase(:)
+           Integer, intent(in) :: stab_nt(0:),lo,hi
+           Logical, intent(in) :: collect,forces
+           Real(Kind=Kind(0.d0)), intent(in) :: weight
+           Type(Tau_workspace), target, optional, intent(inout) :: work
+           Type(Device_workspace), optional, intent(inout) :: device
+           Type(Langevin_HMC_type), optional, intent(inout) :: Langevin_HMC
+           Complex(Kind=Kind(0.d0)), optional, intent(in) :: GR(:,:,:)
+           Class(UDV_State), optional, intent(in) :: udvst(:,:)
+           Type(tau_resident_t), optional, intent(inout) :: resident
+           Type(tau_check_t) :: chk(4,N_FL,size(lanes))
+           Type(tau_member_t) :: members(size(lanes))
+           Integer :: t,nst,nw,iw,nf_eff,nf,k
+           Logical :: with_eq
+           Integer(int64) :: before
+
+           nw=size(lanes)
+           If (nw<1 .or. size(phase)/=nw .or. any(shape(GT0)/=[Ndim,Ndim,N_FL*nw]) .or. &
+                & any(shape(G0T)/=shape(GT0)) .or. any(shape(G00)/=shape(GT0)) .or. any(shape(GTT)/=shape(GT0))) &
+                & Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+           If (present(resident)) Then
+              If (forces .or. .not.associated(resident%group) .or. .not.associated(Tau_resident_slice) .or. &
+                   & .not.associated(Tau_resident_stab) .or. .not.associated(Stab_resident_tau_wrap)) &
+                   & Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+              If (size(resident%group)/=nw) Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+              Do iw=1,nw
+                 members(iw)%device=>resident%group(iw)%device
+              Enddo
+           Else
+              If (nw/=1 .or. .not.present(work) .or. .not.present(device) .or. .not.present(Langevin_HMC) .or. &
+                   & .not.present(GR) .or. .not.present(udvst)) Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+           Endif
+           nst=1
+           Do t=0,Ltrot
+              If (t>0) Then
+                 If (present(resident)) Then
+                    Call Tau_resident_slice(members,resident%first,t,nst-1)
+                 Else
+                    Call Tau_step_slice(work,device,lanes(1)%sigma,t,.not.forces)
+                    If (forces) Call Langevin_HMC%Wrap_Forces(lanes(1)%sigma,GTT,t)
+                 Endif
+              Endif
+              If (collect) Then
+                 with_eq=forces .and. t>0 .and. t>=lo .and. t<=hi
+                 If (present(resident)) before=Sync_bytes(SYNC_SETUP,'')+Sync_bytes(SYNC_RUN,'')
+                 Call Measure_tau(measure,lanes,GT0,G0T,G00,GTT,Ndim,N_FL,nw,phase,t,t,0,weight,with_eq)
+                 If (present(resident)) Then
+                    resident%samples=resident%samples+1
+                    resident%measure_bytes=resident%measure_bytes+(Sync_bytes(SYNC_SETUP,'')+Sync_bytes(SYNC_RUN,'')-before)
+                 Endif
+              Endif
+              If (t==0) Cycle
+              If (stab_nt(nst)/=t) Cycle
+              measure%g00_same=.false.
+              If (present(resident)) Then
+                 Call Stab_resident_tau_wrap(resident%group,resident%first,stab_nt(nst-1),t)
+                 Call Tau_resident_stab(members,resident%first,nst,chk)
+              Else
+                 Call Tau_step_stab(work,device,lanes(1)%sigma,GR,udvst,nst,stab_nt(nst-1),t,chk(:,:,1))
+              Endif
+              If (collect) Then
+                 Do iw=1,nw
+                    Do nf_eff=1,N_FL_eff
+                       nf=Calc_Fl_map(nf_eff)
+                       Do k=1,4
+                          Call Control_Precision_tau_vals(lanes(iw)%report%stats,chk(k,nf,iw)%xmax,chk(k,nf,iw)%xmean)
+                       Enddo
+                    Enddo
+                 Enddo
+              Endif
+              nst=nst+1
+           Enddo
+         End Subroutine Tau_m_samples
 
 !--------------------------------------------------------------------
 !> @brief Host variant, begin: G00 = GT0 = GTT = G, G0T = -(1 - G) of the computed flavours; fresh right state udvr.

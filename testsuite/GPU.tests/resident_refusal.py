@@ -28,6 +28,20 @@ message = {
     "group-draw": "pending decision",
     "group-continuous": "local operator",
     "group-delayed": "local scheme",
+    "reject-tau-schedule": "mismatched tau intervals",
+    "reject-tau-inactive": "inactive tau pass",
+    "reject-tau-scale": "non-finite QR input, walker=1 flavour=2",
+    "reject-tau-fault": "grouped tau fault not supported",
+    "reject-tau-selftest": "grouped tau self-test not supported",
+    "reject-tau-slot": "no resident time-displaced variant",
+    "reject-tau-observer": "no resident tau measurement",
+    "reject-tau-busy": "tau pass already active",
+    "reject-tau-lu": "tau LU factorisation failed, walker=1 flavour=2",
+    "reject-tau-owner": "inactive member",
+    "reject-tau-dropped": "Group tau test: missing or repeated time",
+    "reject-tau-swap": "Group tau test: wrong view",
+    "reject-tau-imag": "Group tau test: dense identity mismatch",
+    "reject-tau-sync": "missing tau precision transfer",
     "reject-h2": "non-finite CGR, walker=1 flavour=2",
     "reject-factor": "LU factorisation failed, walker=1 flavour=2",
     "reject-incomplete-tau": "incomplete tau pass",
@@ -75,7 +89,9 @@ message = {
 result = subprocess.run([*sys.argv[2:], mode], text=True, stdout=subprocess.PIPE,
                         stderr=subprocess.STDOUT, timeout=90, check=False)
 print(result.stdout)
-expected = message if mode in ("reject-guard", "reject-nonfinite") else f"Resident group: {message}"
+expected = f"Resident group: {message}"
+if mode in ("reject-guard", "reject-nonfinite") or message.startswith("Group tau test: "):
+    expected = message
 if result.returncode == 0 or expected not in result.stdout:
     raise SystemExit(f"expected a controlled refusal for {mode}")
 if mode == "capacity" and not all(s in result.stdout for s in ("width=2", "bytes=", "budget=")):

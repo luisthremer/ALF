@@ -98,6 +98,7 @@ Module gpu_wrap_mod
   Public :: gpu_mmthr, gpu_mmthr_m1, gpu_mmthlc, gpu_mmthl, gpu_mmthl_m1, gpu_symm, gpu_symm_copy, gpu_symm_build
   Public :: gpu_wrapur_group, gpu_wrapul_group
   Public :: gpu_group_symm
+  Public :: gpu_tau_slice_group
   Public :: gpu_group_hop_init, gpu_group_products, gpu_group_gemms
   Public :: gpu_hopd_on
   Public :: gpu_Vop_R, gpu_Vop_L, gpu_Vop_wrap, gpu_Vslice_R, gpu_Vslice_L, gpu_Vwrap_all, k_nd_rows, gpu_nd_wrap_seg, nd_work, nd_factors, nd_rows_d, nd_cols_d, hop_two_d, hop_fwd_fuse_ok
@@ -1804,6 +1805,37 @@ Contains
        Call gpu_hop_group(U,n,gap,nw,nf,1,.true.,.false.)
     Enddo
   End Subroutine
+
+  !> @brief Advance all three moving matrices of a locked tau group.
+  !> @details The matrices use the simultaneous width. The diagonal operators
+  !> use the physical field columns starting at first. GTT takes the right
+  !> inverse product before the left forward product, as in TAU_M.
+  Subroutine gpu_tau_slice_group(first,nw,t)
+    Use device_memory_mod, only: GT0_d,G0T_d,GTT_d
+    Integer, intent(in) :: first,nw,t
+    Integer :: fe,nf
+    Call Dev_resident_active(first,nw)
+    If (.not.residence%shape%with_tau_solver .or. t<1 .or. t>Ltrot) Call Resident_error('invalid tau slice')
+    If (Ndim/=residence%shape%n .or. N_FL/=residence%shape%nfl) Call Resident_error('invalid tau dimensions')
+    Do fe=1,N_FL_eff
+       nf=Calc_Fl_map(fe)
+       Call forward(GT0_d(1,1,nf))
+       Call inverse(G0T_d(1,1,nf))
+       Call inverse(GTT_d(1,1,nf))
+       Call forward(GTT_d(1,1,nf))
+    Enddo
+  Contains
+    Subroutine forward(M)
+      Complex(Kind=Kind(0.d0)), intent(inout) :: M(Ndim,Ndim,*)
+      Call gpu_hop_group(M,Ndim,N_FL,nw,nf,1,.true.,.true.)
+      Call gpu_Vslice_group(M,Ndim,N_FL,nw,nf,first,t,'n',1,.false.,.true.)
+    End Subroutine
+    Subroutine inverse(M)
+      Complex(Kind=Kind(0.d0)), intent(inout) :: M(Ndim,Ndim,*)
+      Call gpu_hop_group(M,Ndim,N_FL,nw,nf,2,.false.,.true.)
+      Call gpu_Vslice_group(M,Ndim,N_FL,nw,nf,first,t,'n',-1,.false.,.false.)
+    End Subroutine
+  End Subroutine gpu_tau_slice_group
 
   !> @brief Prepare optional full-size hopping matrices for batched products.
   !> @details The shared flattened table fixes the order of all four matrices.

@@ -130,11 +130,24 @@ else()
         list(APPEND stab_group_modes reject-phase-sync check reject-check)
       endif()
       group_stab_test(89-stab-group ${stab_group_modes})
+      set(tau_group_modes one two four su2-four mixed-four dense-two offset-two single-wrap every-wrap
+        reject-tau-slot reject-tau-observer reject-tau-busy reject-tau-lu reject-tau-owner
+        reject-tau-dropped reject-tau-swap reject-tau-imag reject-tau-schedule reject-tau-inactive reject-tau-scale)
+      if("${FLAG_LIST}" MATCHES "-DALF_DEBUG")
+        list(APPEND tau_group_modes reject-tau-sync reject-tau-fault reject-tau-selftest)
+      endif()
+      group_stab_test(90-tau-group ${tau_group_modes})
       set_property(TEST gpu-89-stab-group-two-lu gpu-89-stab-group-reject-factor APPEND PROPERTY ENVIRONMENT
         "ALF_TEST_ACCEL=allow_experimental=.true.,cgr_phase=lu")
       set_property(TEST gpu-89-qr-group-reject-bgs APPEND PROPERTY ENVIRONMENT
         "ALF_TEST_ACCEL=allow_experimental=.true.,gpu_stab_bgs=.true.")
       if("${FLAG_LIST}" MATCHES "-DALF_DEBUG")
+        set_property(TEST gpu-90-tau-group-reject-tau-selftest APPEND PROPERTY ENVIRONMENT
+          "ALF_TEST_DEBUG=gpu_selftest='4'")
+        set_property(TEST gpu-90-tau-group-reject-tau-fault APPEND PROPERTY ENVIRONMENT
+          "ALF_TEST_DEBUG=gpu_fault_tau='prop'")
+        set_property(TEST gpu-90-tau-group-reject-tau-sync APPEND PROPERTY ENVIRONMENT
+          "ALF_TEST_DEBUG=sync_skip='resident tau precision'")
         set_property(TEST gpu-89-stab-group-check gpu-89-stab-group-reject-check APPEND PROPERTY ENVIRONMENT
           "ALF_TEST_DEBUG=cgr_phase_check=.true.")
         set_property(TEST gpu-89-stab-group-reject-phase-sync APPEND PROPERTY ENVIRONMENT
