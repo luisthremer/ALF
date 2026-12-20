@@ -38,7 +38,7 @@ Program Test_prog_checks_fail
      Call nsigma%make(2, 3)
      nsigma%local_type = 1
      allocate(f0(2,3));  f0 = (0.d0, 0.d0)
-     Call Fields_in(nsigma, group_comm, Initial_field=f0)
+     Call Fields_in(nsigma, group_comm, walker%rng, Initial_field=f0)
   Case ("fieldnan") ! a NaN start field must be rejected (passes the type tests, e.g. from confin_0.h5)
      Open(newunit=unit_seeds, file='seeds', status='replace', action='write')
      write(unit_seeds,*) 1234
@@ -47,7 +47,7 @@ Program Test_prog_checks_fail
      nsigma%local_type = 2
      allocate(f0(2,3));  f0 = (1.d0, 0.d0)
      f0(2,2) = cmplx(ieee_value(1.d0, ieee_quiet_nan), 0.d0, kind(0.d0))  ! NaN without an FP exception
-     Call Fields_in(nsigma, group_comm, Initial_field=f0)
+     Call Fields_in(nsigma, group_comm, walker%rng, Initial_field=f0)
   Case ("ltrot")    ! Dtau = 0 gives Ltrot = nint(Inf) = huge
      allocate(Op_T(0,1), Op_V(0,1))
      Call Set_model_for_testing(4, 1, 1, huge(1), 0, .false., .false., Op_T, Op_V)

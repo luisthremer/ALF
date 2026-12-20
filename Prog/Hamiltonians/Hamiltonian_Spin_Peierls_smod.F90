@@ -124,7 +124,7 @@
       Use WaveFunction_mod
       Use Lattices_v3
       Use MyMats
-      Use Random_Wrap
+      Use Random_Wrap, only: legacy_rng_t
       Use Files_mod
       Use Matrix
       Use Observables
@@ -940,10 +940,11 @@ Real (Kind=Kind(0.d0)) :: X
 !>  the initial field
 !> \endverbatim
 !--------------------------------------------------------------------
-          Subroutine  Hamiltonian_set_nsigma(nsigma, Initial_field)
+          Subroutine  Hamiltonian_set_nsigma(nsigma, rng, Initial_field)
              Implicit none
 
             Type(Fields), intent(inout) :: nsigma
+            Type(legacy_rng_t), intent(inout) :: rng
              Complex (Kind=Kind(0.d0)), allocatable, dimension(:,:), Intent(INOUT) :: Initial_field
 
              Integer ::  N_op,  nt,  nc  ,  I, no
@@ -957,7 +958,7 @@ Real (Kind=Kind(0.d0)) :: X
                 do no  = 1,N_op
                    do nt = 1,Ltrot
                       Initial_field(no,nt)  =  cmplx(1.d0,0.d0,kind(0.d0))
-                      If  (ranf_wrap() > 0.5d0)  Initial_field(no,nt)   =  cmplx(-1.d0,0.d0,kind(0.d0))
+                      If  (rng%uniform() > 0.5d0)  Initial_field(no,nt)   =  cmplx(-1.d0,0.d0,kind(0.d0))
                    enddo
                 enddo
                 

@@ -53,7 +53,7 @@ Module Global_mod
       Use Control, only: Control_upgrade_Glob, Control_PrecisionP_Glob
       Use files_mod, only: str_to_upper
       Use Fields_mod, only: Fields
-      Use Random_Wrap, only: ranf_wrap
+      Use Random_Wrap, only: legacy_rng_t
       Use replay_mod, only: replay_mode, Replay_decision, REPLAY_GLOBAL
       use iso_fortran_env, only: output_unit, error_unit
 
@@ -101,7 +101,7 @@ Module Global_mod
 !> \endverbatim
 !>
 !--------------------------------------------------------------------
-      Subroutine Global_Updates(solver, nsigma, Phase,GR, udvr, udvl, Stab_nt, udvst,N_Global)
+      Subroutine Global_Updates(solver, nsigma, rng, Phase,GR, udvr, udvl, Stab_nt, udvst,N_Global)
         Use Fields_mod, only: Fields
 
         Use UDV_State_mod, only: UDV_State
@@ -112,6 +112,7 @@ Module Global_mod
 
         !  Arguments
         Type(Fields), intent(inout) :: nsigma
+        Type(legacy_rng_t), intent(inout) :: rng
         COMPLEX (Kind=Kind(0.d0)),                                INTENT(INOUT) :: Phase
         CLASS   (UDV_State), DIMENSION(:), ALLOCATABLE,           INTENT(INOUT) :: udvl, udvr
         COMPLEX (Kind=Kind(0.d0)), Dimension(:,:,:),  allocatable,INTENT(INOUT) :: GR
@@ -201,7 +202,7 @@ Module Global_mod
         NC = 0
         Do n = 1,N_Global
            ! Draw a new spin configuration. This is provided by the user in the Hamiltonian module
-           Call ham%Global_move_log_T0(nsigma, log_T0_Proposal_ratio,nsigma_old,size_clust)
+           Call ham%Global_move_log_T0(nsigma, rng, log_T0_Proposal_ratio,nsigma_old,size_clust)
            if (log_T0_Proposal_ratio > LOG_T0_REJECTED) then  
               NC = NC + 1
               ! Compute the new Green function
@@ -231,7 +232,7 @@ Module Global_mod
 
 
               TOGGLE = .false.
-              ranf_val = ranf_wrap()
+              ranf_val = rng%uniform()
               if (replay_mode /= 0) call Replay_decision(REPLAY_GLOBAL, Weight, ranf_val)
               if ( Weight > ranf_val )  Then
                  TOGGLE = .true.

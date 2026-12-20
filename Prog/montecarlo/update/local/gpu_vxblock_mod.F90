@@ -74,7 +74,7 @@ Module gpu_vxb_mod
   Use Hamiltonian_main, only: Calc_Fl_map, ham, N_FL, N_FL_eff, N_SUN, Ndim, Op_V, reconstruction_needed, &
        & S0_slice_local
   Use Control, only: Control_upgrade, Control_upgrade_eff
-  Use Random_Wrap, only: ranf_wrap
+  Use Random_Wrap, only: legacy_rng_t, legacy_draw_t
   Use replay_mod, only: replay_mode, Replay_force, REPLAY_LOCAL
   Use linalg_mod, only: la_zgemm
   Use lowrank_update_mod, only: Lowrank_device_auto_std
@@ -300,10 +300,12 @@ Contains
 !> @brief The sequential vertices n1..n2 of slice nt (dir = +1: WRAPGRUP order n1 -> n2, N_Type 1 wrap before and N_Type 2
 !> after each update; dir = -1: WRAPGRDO order n2 -> n1, N_Type 2 before and N_Type 1 (final field) after).  G_d must be
 !> current on entry and is current on return.
-  Subroutine gpu_vxb_pass(nsigma, n1, n2, nt, dir, PHASE, Propose_S0)
+  Subroutine gpu_vxb_pass(nsigma, rng, decisions, n1, n2, nt, dir, PHASE, Propose_S0)
     Use Fields_mod, only: Fields
     Implicit none
     Type(Fields), intent(inout) :: nsigma
+    Type(legacy_rng_t), intent(inout) :: rng
+    Type(legacy_draw_t), allocatable, intent(inout) :: decisions(:)
     Integer, intent(in) :: n1, n2, nt, dir
     Complex (Kind=Kind(0.d0)), intent(inout) :: PHASE
     Logical, intent(in) :: Propose_S0
@@ -321,6 +323,11 @@ Contains
     n_pass = n_pass + 1
     call up_tic(UP_VX_HOST)
     nv = n2 - n1 + 1
+    If (.not.rng%idle()) Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+    If (allocated(decisions)) then
+       If (size(decisions)<nv) deallocate(decisions)
+    Endif
+    If (.not.allocated(decisions)) allocate(decisions(nv))
     ! ---- host: proposals and random numbers in ALF's order, ratio scalars, blocks ----
     nb = 0; m = 0; ksum = 0
     do v = 1, nv
@@ -329,7 +336,7 @@ Contains
        vn(v) = n
        T0_proposal = 1.5D0
        T0_ratio    = 1.D0
-       Hs_new      = nsigma%flip(n,nt)
+       Hs_new      = nsigma%flip(n,nt,rng)
        S0_ratio    = ham%S0(nsigma, n,nt,Hs_new)
        if (Propose_S0) then
           if (Op_V(n,1)%type == 1) then
@@ -340,7 +347,7 @@ Contains
        vact(v) = 0
        vacc(v) = 0
        vrk(v) = Op_V(n,Calc_Fl_map(1))%N_non_zero
-       if (T0_proposal > ranf_wrap()) then
+       if (T0_proposal > rng%uniform()) then
           vact(v) = 1
           fnew%f(1,1) = Hs_new
           fnew%local_type(1)   = Op_V(n,1)%Type
@@ -358,7 +365,8 @@ Contains
           vrw(2,v) = nsigma%Gama(n,nt)
           vrw(3,v) = S0_ratio
           vrw(4,v) = T0_ratio
-          vrw(5,v) = ranf_wrap()
+          Call rng%prepare(decisions(v))
+          vrw(5,v) = decisions(v)%value()
           if (replay_mode /= 0) call Replay_force(REPLAY_LOCAL, vrw(5,v))
        endif
        ! block partition: the sites of all flavours of vertex n must fit (union with the open block)
@@ -442,6 +450,7 @@ Contains
        n = vn(v)
        tg = (vacc(v) == 1)
        if (vact(v) == 1) then
+          Call rng%consume(decisions(v))
           upd_cnt(1) = upd_cnt(1) + 1
           Call Control_upgrade(tg)
           Call Control_upgrade_eff(tg)

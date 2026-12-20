@@ -39,7 +39,7 @@ Program saved_seed
   Use comm_mod, only: comm_world
   Use program_variant_mod, only: Tempering_folder
   Use io_adapter_mod, only: hdf5_enabled, io_hdf5_open, io_conf_write_h5
-  Use Random_Wrap, only: Ranset, ranf_wrap
+  Use Random_Wrap, only: legacy_rng_t
   Implicit none
   Integer, parameter :: dp = Kind(0.d0)
   Integer :: k, i, u, seed
@@ -47,6 +47,7 @@ Program saved_seed
   Real(dp) :: draws(12), observed(12)
   Logical :: mismatch
   Type(Fields) :: a
+  Type(legacy_rng_t) :: rng
   Character(:), allocatable :: filename
 #ifdef MPI
   Integer :: ierr
@@ -61,13 +62,18 @@ Program saved_seed
   Enddo
   Call random_seed(put=words)
   Call random_seed(get=before)
+  Write(*,*) 'fresh seed words normalized by intrinsic PUT/GET', count(words /= before), 'of', k
   ! Put the intrinsic in a distinguishable state so a missing seed call must fail.
   Call random_number(draws(1))
   Call random_seed(get=actual)
   If (all(actual == before)) Call fail('fresh control did not advance')
-  Call Ranset([0])
-  Call random_seed(get=actual)
+  Call rng%restore(actual,0,0)
+  Call rng%fresh(0,0,0)
+  Call rng%export(actual)
   If (any(actual /= before)) Call fail('fresh zero expansion changed')
+  If (rng%position()/=0) Call fail('seed advanced generator')
+  observed(1) = rng%uniform()
+  If (observed(1)/=draws(1)) Call fail('fresh zero first uniform changed')
   Write(*,*) 'fresh zero expansion OK'
 
   Call a%make(1,2)
@@ -82,6 +88,7 @@ Program saved_seed
      words(1) = seed
      Call random_seed(put=words)
      Call random_seed(get=before)
+     Write(*,*) 'saved seed words normalized by intrinsic PUT/GET', count(words /= before), 'of', k
      Do i=1,size(draws)
         Call random_number(draws(i))
      Enddo
@@ -96,17 +103,17 @@ Program saved_seed
         Close(u)
      Endif
      a%f = (0.d0,0.d0)
-     Call Fields_in(a,comm_world())
+     Call Fields_in(a,comm_world(),rng)
      If (any(real(a%f(1,:),dp) /= [1.d0,-1.d0])) Call fail('fields lost')
-     Call random_seed(get=actual)
+     Call rng%export(actual)
      mismatch = any(actual /= before)
      If (mismatch) then
         Write(error_unit,*) 'state differs before next draw, first word',seed,' mismatches',count(actual /= before)
      Endif
      Do i=1,size(draws)
-        observed(i) = ranf_wrap()
+        observed(i) = rng%uniform()
      Enddo
-     Call random_seed(get=actual)
+     Call rng%export(actual)
      If (mismatch .or. any(actual /= after) .or. any(draws /= observed)) then
         Write(error_unit,*) 'wrong next draws',count(draws /= observed),' wrong state words',count(actual /= after)
         Call fail('checkpoint reseeded')

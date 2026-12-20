@@ -134,11 +134,10 @@ module upgrade_mod
 !--------------------------------------------------------------------
 
       Subroutine Upgrade2(lanes, GR,N_op,NT,PHASE,Hs_new, Prev_Ratiotot, S0_ratio, T0_proposal_ratio, toggle,  mode, explicit_g)
-        Use field_state_mod, only: field_view_t
+        Use field_state_mod, only: field_view_t, Fields_views_valid
 !--------------------------------------------------------------------
 
         Use Hamiltonian_main, only: Ndim, N_FL
-        Use Random_wrap, only: ranf_wrap
         Use Control, only: Control_upgrade, Control_upgrade_eff
         Use files_mod, only: str_to_upper
         use iso_fortran_env, only: error_unit
@@ -163,6 +162,7 @@ module upgrade_mod
         Real    (Kind=Kind(0.d0)) :: Weight, ranf_val
         Logical :: expl, acc(1)
 
+        If (.not.Fields_views_valid(lanes,1,.true.)) Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
         toggle = .false.
         expl = .true.
         if (present(explicit_g)) expl = explicit_g
@@ -175,12 +175,12 @@ module upgrade_mod
         Ratiotot = ratio(1)
 
         If (str_to_upper(mode) == "FINAL") Then
-           ranf_val = ranf_wrap()
+           ranf_val = lanes(1)%rng%uniform()
            Call Final_decide(Phase, Ratiotot, S0_ratio, T0_proposal_ratio, ranf_val, Weight, toggle)
         elseif (str_to_upper(mode) == "INTERMEDIATE") Then
            Weight = 1.5D0
            Prev_Ratiotot = Ratiotot
-           ranf_val = ranf_wrap()
+           ranf_val = lanes(1)%rng%uniform()
            if (replay_mode /= 0) call Replay_decision(REPLAY_LOCAL, Weight, ranf_val)
            toggle = Weight > ranf_val
         else
@@ -214,11 +214,12 @@ module upgrade_mod
 !> .false.). Each lane supplies the fields of the walker being updated.
 !> @param [inout] G(Ndim,Ndim,N_FL,nw)  Green functions of the group
 !> @param [inout] Phase(nw)  updated for the walkers that accept
-!> @param [in] Hs_new(nw), S0_ratio(nw), T0_proposal_ratio(nw), ranf_val(nw)  per walker, as the arguments of Upgrade2
+!> @param [in] Hs_new(nw), S0_ratio(nw), T0_proposal_ratio(nw), decision(nw)  per walker, as the arguments of Upgrade2
 !> @param [out] toggle(nw)  .true. where the move was accepted
 !--------------------------------------------------------------------
-      Subroutine Upgrade_group(lanes, G, nw, N_op, NT, Phase, Hs_new, S0_ratio, T0_proposal_ratio, ranf_val, toggle)
-        Use field_state_mod, only: field_view_t
+      Subroutine Upgrade_group(lanes, G, nw, N_op, NT, Phase, Hs_new, S0_ratio, T0_proposal_ratio, decision, toggle)
+        Use Random_Wrap, only: legacy_draw_t
+        Use field_state_mod, only: field_view_t, Fields_views_valid
         Use Hamiltonian_main, only: Ndim, N_FL
         Use Control, only: Control_upgrade, Control_upgrade_eff
 #ifdef ALF_TRACE_UPDATES
@@ -230,17 +231,22 @@ module upgrade_mod
         Complex (Kind=Kind(0.d0)), INTENT(INOUT) :: G(Ndim,Ndim,N_FL,nw)
         Complex (Kind=Kind(0.d0)), INTENT(INOUT) :: Phase(nw)
         Complex (Kind=Kind(0.d0)), INTENT(IN)    :: Hs_new(nw)
-        Real    (Kind=Kind(0.d0)), INTENT(IN)    :: S0_ratio(nw), T0_proposal_ratio(nw), ranf_val(nw)
+        Real    (Kind=Kind(0.d0)), INTENT(IN)    :: S0_ratio(nw), T0_proposal_ratio(nw)
+        Type(legacy_draw_t), intent(in) :: decision(nw)
         Logical                  , INTENT(OUT)   :: toggle(nw)
 
         Complex (Kind=Kind(0.d0)) :: prev(nw), ratio(nw)
         Real    (Kind=Kind(0.d0)) :: Weight(nw), draw(nw)
         Integer :: w
 
+        If (.not.Fields_views_valid(lanes,nw,.true.)) Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+        Do w=1,nw
+           If (.not.lanes(w)%rng%next(decision(w))) Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+        Enddo
         prev = cmplx(1.d0, 0.d0, kind(0.d0))
         Call Local_ratio(lanes, G, Ndim, N_FL, nw, N_op, NT, Hs_new, prev, ratio, .false.)
-        draw = ranf_val
         Do w = 1, nw
+           Call lanes(w)%rng%consume(decision(w),draw(w))
            Call Final_decide(Phase(w), ratio(w), S0_ratio(w), T0_proposal_ratio(w), draw(w), Weight(w), toggle(w))
         Enddo
         Call Local_accept(lanes, G, Ndim, N_FL, nw, N_op, NT, Hs_new, toggle, .false.)

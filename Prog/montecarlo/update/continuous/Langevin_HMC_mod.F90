@@ -530,7 +530,6 @@
         Use field_state_mod, only: field_view_t
         use Global_mod, only: Compute_Fermion_Det, Compute_Ratio_Global
         use Fields_mod, only: Fields
-        use Random_Wrap, only: ranf_wrap, rang_wrap
         use replay_mod, only: replay_mode, Replay_decision, REPLAY_HMC
 
         Use slot_measure_mod, only: Measure_workspace
@@ -599,7 +598,7 @@
                  do nt = 1,Ltrot
                     lanes(1)%sigma%f(n,nt)   = lanes(1)%sigma%f(n,nt)  -  ( this%Forces_0(n,nt) +  &
                          &  real( Phase*this%Forces(n,nt),kind(0.d0)) / Real(Phase,kind(0.d0)) ) * this%Delta_t_running + &
-                         &  sqrt( 2.d0 * this%Delta_t_running) * rang_wrap()
+                         &  sqrt( 2.d0 * this%Delta_t_running) * lanes(1)%rng%gaussian()
                  enddo
               endif
            enddo
@@ -643,7 +642,7 @@
            E_kin_old=0.0d0
            Do j=1,n2
               do i=1,n1
-                 p_tilde(i,j)=rang_wrap()
+                 p_tilde(i,j)=lanes(1)%rng%gaussian()
                  E_kin_old=E_kin_old + 0.5*p_tilde(i,j)**2
               enddo
            enddo
@@ -754,7 +753,7 @@
            Phase_new=Phase_new**N_SUN
 
            TOGGLE = .false.
-           ranf_val = ranf_wrap()
+           ranf_val = lanes(1)%rng%uniform()
            if (replay_mode /= 0) call Replay_decision(REPLAY_HMC, Weight, ranf_val)
            if ( Weight > ranf_val )  Then
               TOGGLE = .true.
@@ -822,7 +821,7 @@
            forces_old   = this%Forces
            forces_0_old = this%Forces_0
            
-           call ham%Global_MALA_move(lanes(1)%sigma, Flip_list)
+           call ham%Global_MALA_move(lanes(1)%sigma, lanes(1)%rng, Flip_list)
 
            call Control_MALA_Global(forces_old, forces_0_old, flip_list)
 
@@ -846,7 +845,7 @@
                     if ( flip_list(n,nt) == 1 ) then
                        lanes(1)%sigma%f(n,nt)   = lanes(1)%sigma%f(n,nt)  -  ( this%Forces_0(n,nt) +  &
                             &  real( Phase*this%Forces(n,nt),kind(0.d0)) / Real(Phase,kind(0.d0)) ) * Delta_t_running_old + &
-                            &  sqrt( 2.d0 * Delta_t_running_old) * rang_wrap()
+                            &  sqrt( 2.d0 * Delta_t_running_old) * lanes(1)%rng%gaussian()
                     endif
                  enddo
               endif
@@ -899,7 +898,7 @@
 
 
            TOGGLE = .false.
-           ranf_val = ranf_wrap()
+           ranf_val = lanes(1)%rng%uniform()
            if (replay_mode /= 0) call Replay_decision(REPLAY_HMC, Weight, ranf_val)
            if ( Weight > ranf_val )  Then
               TOGGLE = .true.

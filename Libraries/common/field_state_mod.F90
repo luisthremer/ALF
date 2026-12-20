@@ -56,7 +56,7 @@
 
      Module field_state_mod
        Use runtime_error_mod, only: Terminate_on_error, ERROR_FIELDS
-       Use Random_Wrap, only: NRANF, RANF_WRAP, legacy_rng_t
+       Use Random_Wrap, only: legacy_rng_t, legacy_draw_t
        Use iso_fortran_env, only: error_unit, int64
        Implicit none
        Private
@@ -122,6 +122,7 @@
 
        Type, public :: local_update_t
           Type(lowrank_state_t) :: pending
+          Type(legacy_draw_t), allocatable :: decisions(:)  ! deferred vertex-block accepts
           Complex (Kind=Kind(0.d0)), allocatable :: std_Delta(:,:), std_Mat(:,:), std_u(:,:), std_v(:,:)
           Complex (Kind=Kind(0.d0)), allocatable :: std_y_v(:,:), std_xp_v(:,:), std_x_v(:,:)
           Complex (Kind=Kind(0.d0)), allocatable :: gstore(:,:,:), gr_st(:,:,:)
@@ -148,17 +149,18 @@
           Type(legacy_rng_t), pointer :: rng => null()
           Integer :: logical_id = -1  ! measurement owner, independent of lane position
           Type(local_update_t), pointer :: updates => null()
+          Integer :: parameter_group = 0
        End Type field_view_t
 
     Contains
 
-      !> @brief Check the entire view before entering a slot or resuming a stream.
-      !> @details Only grouped proposals and measurements require saved streams.
+      !> @brief Check each view before a slot call or decision.
+      !> @details When a stream is required, verify its owner and reject duplicate identities.
       Logical function Fields_views_valid(lanes, nw, need_rng)
         Type(field_view_t), intent(in) :: lanes(:)
         Integer, intent(in) :: nw
         Logical, intent(in), optional :: need_rng
-        Integer :: w
+        Integer :: w, prior
 
         Fields_views_valid = .false.
         If (nw < 1 .or. size(lanes) /= nw) return
@@ -167,7 +169,11 @@
            If (present(need_rng)) then
               If (need_rng) then
                  If (.not. associated(lanes(w)%rng)) return
-                 If (.not. allocated(lanes(w)%rng%words)) return
+                 If (.not. lanes(w)%rng%owns(lanes(w)%parameter_group,lanes(w)%logical_id)) return
+                 Do prior=1,w-1
+                    If (lanes(prior)%logical_id == lanes(w)%logical_id .and. &
+                         & lanes(prior)%parameter_group == lanes(w)%parameter_group) return
+                 Enddo
               Endif
            Endif
         Enddo
@@ -280,39 +286,43 @@
 !> Flips the field this(n_op,n_tau)
 !>
 !-------------------------------------------------------------------
-      Complex (Kind=Kind(0.d0)) function  Fields_flip(this,n_op,n_tau)
+      Complex (Kind=Kind(0.d0)) function  Fields_flip(this,n_op,n_tau,rng)
 
         Implicit none
         Class (Fields), Intent(in) :: this
         Integer, INTENT(IN) :: n_op, n_tau
 
+        Type(legacy_rng_t), intent(inout) :: rng
+        Integer :: flip
+
         select case (this%t(n_op))
         case(1)
            Fields_flip = - this%f(n_op,n_tau)
         case (2)
-           Fields_flip =   cmplx(Flip_st( nint(real(this%f(n_op,n_tau))),nranf(3)),  0.d0,  Kind(0.d0) )
+           Fields_flip =   cmplx(Flip_st( nint(real(this%f(n_op,n_tau))),rng%choose(3)),  0.d0,  Kind(0.d0) )
         case (3)
-           Fields_flip =   cmplx(real(this%f(n_op,n_tau)) + Amplitude*( ranf_wrap() - 0.5D0), 0.d0,  Kind(0.d0))
+           Fields_flip =   cmplx(real(this%f(n_op,n_tau)) + Amplitude*( rng%uniform() - 0.5D0), 0.d0,  Kind(0.d0))
         case (4)
            Select case (this%Flip_Protocol(n_op))
            case(1) ! Flip one of  the  two  fields randomly,  this is the  default
-              If (ranf_wrap() > 0.5D0 )  then
-                 Fields_flip =   cmplx( Flip_st( nint(real(this%f(n_op,n_tau))),nranf(3))             , &
+              If (rng%uniform() > 0.5D0 )  then
+                 Fields_flip =   cmplx( Flip_st( nint(real(this%f(n_op,n_tau))),rng%choose(3))             , &
                       &                 aimag(this%f(n_op,n_tau)), Kind(0.d0))
               else
                  Fields_flip =   cmplx( real(this%f(n_op,n_tau)) , &
-                      &                 aimag(this%f(n_op,n_tau)) +  Amplitude*( ranf_wrap() - 0.5D0) , Kind(0.d0))
+                      &                 aimag(this%f(n_op,n_tau)) +  Amplitude*( rng%uniform() - 0.5D0) , Kind(0.d0))
               endif
-           case(2) ! Flip both  fields
-              Fields_flip =   cmplx( Flip_st( nint(real(this%f(n_op,n_tau))),nranf(3))                , &
-                   &                 aimag(this%f(n_op,n_tau)) +  Amplitude*( ranf_wrap() - 0.5D0) , Kind(0.d0))
+           case(2) ! Preserve the real-component draw before the imaginary-component draw.
+              flip = rng%choose(3)
+              Fields_flip =   cmplx( Flip_st( nint(real(this%f(n_op,n_tau))),flip)                , &
+                   &                 aimag(this%f(n_op,n_tau)) +  Amplitude*( rng%uniform() - 0.5D0) , Kind(0.d0))
 
            case(3) ! Flip only  the  real  part
-              Fields_flip =   cmplx( Flip_st( nint(real(this%f(n_op,n_tau))),nranf(3))             , &
+              Fields_flip =   cmplx( Flip_st( nint(real(this%f(n_op,n_tau))),rng%choose(3))             , &
                    &                 aimag(this%f(n_op,n_tau)), Kind(0.d0))
            case(4) ! Flip only  the   impaginary  part
               Fields_flip =   cmplx( real(this%f(n_op,n_tau)) , &
-                   &                 aimag(this%f(n_op,n_tau)) +  Amplitude*( ranf_wrap() - 0.5D0) , Kind(0.d0))
+                   &                 aimag(this%f(n_op,n_tau)) +  Amplitude*( rng%uniform() - 0.5D0) , Kind(0.d0))
            case default
               Write(error_unit,*) 'No flip protocol provided for  field. '
               CALL Terminate_on_error(ERROR_FIELDS,__FILE__,__LINE__)
@@ -480,12 +490,13 @@
 !> On input the size if this%f is used test%t is set.
 !> On output this%f is  initialized to a random configuration \endverbatim
 !--------------------------------------------------------------------
-       Subroutine  Fields_set(this)
+       Subroutine  Fields_set(this,rng)
 
          Implicit none
 
          Class (Fields), INTENT(INOUT) :: this
 
+         Type(legacy_rng_t), intent(inout) :: rng
          Integer :: nt, I, I1
 
          !Write(6,*) "Fields_set", size(this%f,1), size(this%f,2)
@@ -493,11 +504,11 @@
             Do I = 1,size(this%f,1)
                if (this%t(i)  < 4 ) then
                   this%f(I,nt)  = cmplx(1.d0,0.d0,kind(0.d0))
-                  if ( ranf_wrap() > 0.5D0 ) this%f(I,nt) = cmplx(-1.d0,0.d0,kind(0.d0))
+                  if ( rng%uniform() > 0.5D0 ) this%f(I,nt) = cmplx(-1.d0,0.d0,kind(0.d0))
                else
                   I1 = 1
-                  if ( ranf_wrap() > 0.5D0 ) I1 = -1
-                  this%f(I,nt)  = cmplx(dble(I1),  Amplitude*( ranf_wrap() - 0.5D0) ,Kind(0.d0))
+                  if ( rng%uniform() > 0.5D0 ) I1 = -1
+                  this%f(I,nt)  = cmplx(dble(I1),  Amplitude*( rng%uniform() - 0.5D0) ,Kind(0.d0))
                endif
             enddo
          enddo

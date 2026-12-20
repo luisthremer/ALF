@@ -58,8 +58,7 @@ Module qmc_sweep_mod
   !> walkers below, unchanged.
   !--------------------------------------------------------------------
 
-  Use field_state_mod, only: field_view_t
-  Use qmc_walker_mod, only: qmc_walker_t, Walker_select, Walker_release, Walker_gather, Walker_scatter
+  Use qmc_walker_mod, only: qmc_walker_t, Walker_view, Walker_select, Walker_release, Walker_gather, Walker_scatter
   Use lowrank_update_mod, only: Lowrank_assert_flushed
   Use stabilisation_mod, only: Stab_begin, Stabilise
   Use Hamiltonian_main, only: ham, Ltrot, Thtrot, Projector, Ndim, N_FL
@@ -303,12 +302,12 @@ Module qmc_sweep_mod
       Subroutine Wrap_one(GR)
          Complex(Kind=Kind(0.d0)), allocatable, intent(inout) :: GR(:,:,:)
          If (dir == +1) then
-            CALL WRAPGRUP([field_view_t(group(iw)%sigma,logical_id=group(iw)%logical_id,updates=group(iw)%updates)], GR,NTAU,group(iw)%PHASE,get_Propose_S0(), get_Nt_sequential_start(), get_Nt_sequential_end(), &
+            CALL WRAPGRUP([Walker_view(group(iw))], GR,NTAU,group(iw)%PHASE,get_Propose_S0(), get_Nt_sequential_start(), get_Nt_sequential_end(), &
                  &        get_N_Global_tau(), &
                  &        get_Sequential_MALA(), get_Delta_t_MALA_sequential(), get_Max_Force_MALA_sequential(), &
                  &        get_N_Global_tau_MALA(), get_delta_t_MALA_global_tau(), get_Max_Force_MALA_global_tau())
          else
-            CALL WRAPGRDO([field_view_t(group(iw)%sigma,logical_id=group(iw)%logical_id,updates=group(iw)%updates)], GR,NTAU, group(iw)%PHASE,get_Propose_S0(),get_Nt_sequential_start(), get_Nt_sequential_end(), &
+            CALL WRAPGRDO([Walker_view(group(iw))], GR,NTAU, group(iw)%PHASE,get_Propose_S0(),get_Nt_sequential_start(), get_Nt_sequential_end(), &
                  &        get_N_Global_tau(), &
                  &        get_Sequential_MALA(), get_Delta_t_MALA_sequential(), get_Max_Force_MALA_sequential(), &
                  &        get_N_Global_tau_MALA(), get_delta_t_MALA_global_tau(), get_Max_Force_MALA_global_tau())
@@ -381,9 +380,9 @@ Module qmc_sweep_mod
          Call Slot_timer_stop(ST_SYNCG)
          Call Slot_timer_start(ST_MEAS)
          If (on_dev) then
-            Call Measure_eq(group(iw)%measure, [field_view_t(group(iw)%sigma,logical_id=group(iw)%logical_id)], G_d, Ndim, N_FL, 1, [group(iw)%PHASE], Ntau1, Mc_step_weight)
+            Call Measure_eq(group(iw)%measure, [Walker_view(group(iw))], G_d, Ndim, N_FL, 1, [group(iw)%PHASE], Ntau1, Mc_step_weight)
          else
-            Call Measure_eq(group(iw)%measure, [field_view_t(group(iw)%sigma,logical_id=group(iw)%logical_id)], group(iw)%GR, Ndim, N_FL, 1, [group(iw)%PHASE], Ntau1, Mc_step_weight)
+            Call Measure_eq(group(iw)%measure, [Walker_view(group(iw))], group(iw)%GR, Ndim, N_FL, 1, [group(iw)%PHASE], Ntau1, Mc_step_weight)
          Endif
          Call Slot_timer_stop(ST_MEAS)
          Call Walker_release(group, iw)
@@ -402,7 +401,7 @@ Module qmc_sweep_mod
          Call Walker_select(group, iw)
          Call Slot_timer_start(ST_TAUP)
          Call Walker_sync_g(group(iw), sync, on_dev)
-         Call tau_p (group(iw)%tau, group(iw)%Langevin_HMC, group(iw)%cgr, group(iw)%measure, [field_view_t(group(iw)%sigma,logical_id=group(iw)%logical_id)],  group(iw)%udvl, group(iw)%udvr, group(iw)%udvst, group(iw)%GR, group(iw)%PHASE, group(iw)%NSTM, &
+         Call tau_p (group(iw)%tau, group(iw)%Langevin_HMC, group(iw)%cgr, group(iw)%measure, [Walker_view(group(iw))],  group(iw)%udvl, group(iw)%udvr, group(iw)%udvst, group(iw)%GR, group(iw)%PHASE, group(iw)%NSTM, &
               &       group(iw)%STAB_NT, NST,  get_LOBS_ST(), get_LOBS_EN() )
          Call Slot_timer_stop(ST_TAUP)
          Call Walker_release(group, iw)
@@ -419,7 +418,7 @@ Module qmc_sweep_mod
          Call Walker_select(group, iw)
          Call Slot_timer_start(ST_TAUM)
          Call Walker_sync_g(group(iw), SYNC_G_TAU_M, on_dev)
-         Call TAU_M(group(iw)%tau, group(iw)%Langevin_HMC, group(iw)%device, group(iw)%measure, [field_view_t(group(iw)%sigma,logical_id=group(iw)%logical_id)],  group(iw)%udvst, group(iw)%GR, group(iw)%PHASE, group(iw)%NSTM, get_Nwrap(), group(iw)%STAB_NT, &
+         Call TAU_M(group(iw)%tau, group(iw)%Langevin_HMC, group(iw)%device, group(iw)%measure, [Walker_view(group(iw))],  group(iw)%udvst, group(iw)%GR, group(iw)%PHASE, group(iw)%NSTM, get_Nwrap(), group(iw)%STAB_NT, &
               &      get_LOBS_ST(), get_LOBS_EN() )
          Call Slot_timer_stop(ST_TAUM)
          Call Walker_release(group, iw)

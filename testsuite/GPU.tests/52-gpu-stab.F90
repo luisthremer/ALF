@@ -197,7 +197,7 @@ contains
     Call set_NBin(1)            ! the start-up check of P2.8 needs at least one bin
     Call set_Ltau(0)
     Call Setup_model(N_op)
-    Call Setup_fields(walker%sigma, N_op)
+    Call Setup_fields(walker%sigma, N_op, walker%rng)
     Call Setup_update_schemes(walker%sigma, N_op, 'info')
   end Subroutine setup_model_for_run
 

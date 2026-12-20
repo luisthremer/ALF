@@ -72,14 +72,45 @@ class WalkerControls(unittest.TestCase):
         case = ref.CASES["mz1"]
         good = "1 -2 3\n" + "1\n" * 320
         path.write_text(good)
-        self.assertEqual(ref.read_states(self.root, 1, case), [good.encode()])
+        self.assertEqual(ref.read_states(self.root, 1, case, ref.SeedLayout((3,), 2**31 - 1)), [good.encode()])
         for broken, error in [(good[:-2], "record count"),
                               (good.replace("1 -2 3", ""), "RNG"),
                               (good[:-2] + "\n", "field"),
                               (good[:-2] + "Inf\n", "nonfinite")]:
             with self.subTest(error=error), self.assertRaisesRegex(ValueError, error):
                 path.write_text(broken)
-                ref.read_states(self.root, 1, case)
+                ref.read_states(self.root, 1, case, ref.SeedLayout((3,), 2**31 - 1))
+
+    def test_seed_records(self):
+        # Independent 34-word, six-record example. A valid field is also a valid integer.
+        path = self.root / "confout_0"
+        case = ref.CASES["mz1"]
+        layout = ref.SeedLayout((6, 6, 6, 6, 6, 4), 2**31 - 1)
+        fields = ["1"] * 320
+        words = ["0", "-2147483648", "2147483647"] + [str(i) for i in range(3, 34)]
+        rows = [" ".join(words[i:i + 6]) for i in range(0, 34, 6)]
+
+        def check(lines):
+            path.write_text("\n".join(lines) + "\n")
+            return ref.read_states(self.root, 1, case, layout)
+
+        self.assertEqual(check(rows + fields), [path.read_bytes()])
+        for name, broken in (
+            ("short", rows[:-1] + ["30 31 32"] + fields),
+            ("long", rows[:-1] + ["30 31 32 33 1"] + fields),
+            ("invalid", rows[:-1] + ["30 31 32 3*2"] + fields),
+            ("overflow", rows[:-1] + ["30 31 32 2147483648"] + fields),
+            ("shift", rows[:-2] + ["24 25 26 27 28", "29 30 31 32 33"] + fields),
+            ("missing field", rows + fields[:-1]),
+            ("extra field", rows + fields + ["2"]),
+            ("field as seed", rows[:-1] + ["30 31 32", "1 1"] + fields[1:]),
+        ):
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "RNG|record count"):
+                check(broken)
+        check(rows + fields)
+        path.rename(self.root / "confout_1")
+        with self.assertRaisesRegex(ValueError, "walker ID"):
+            ref.read_states(self.root, 1, case, layout)
 
     def test_execution(self):
         info = """\

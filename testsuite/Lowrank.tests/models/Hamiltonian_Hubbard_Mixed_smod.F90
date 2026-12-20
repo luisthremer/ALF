@@ -130,7 +130,7 @@
       Use WaveFunction_mod
       Use Lattices_v3
       Use MyMats
-      Use Random_Wrap
+      Use Random_Wrap, only: legacy_rng_t
       Use Files_mod
       Use Matrix
       Use Observables
@@ -1026,11 +1026,12 @@
    !>  Note that Ndim = size(Op_V,1)
    !> \endverbatim
    !--------------------------------------------------------------------
-   Subroutine Global_move_tau(nsigma, T0_Proposal_ratio, S0_ratio, &
+   Subroutine Global_move_tau(nsigma, rng, T0_Proposal_ratio, S0_ratio, &
          &                     Flip_list, Flip_length,Flip_value,ntau)
 
       Implicit none
      Type(Fields), intent(in) :: nsigma
+     Type(legacy_rng_t), intent(inout) :: rng
       Real (Kind = Kind(0.d0)),   INTENT(OUT) :: T0_Proposal_ratio,  S0_ratio
       Integer                   , INTENT(OUT) :: Flip_list(:)
       Complex (Kind = Kind(0.d0)),INTENT(OUT) :: Flip_value(:)
@@ -1038,8 +1039,8 @@
       Integer, INTENT(IN)  :: ntau
       
       Flip_length = 1
-      Flip_list(1) = nranf(Size(Op_V,1))
-      Flip_value(1) = nsigma%flip(Flip_list(1),ntau)
+      Flip_list(1) = rng%choose(Size(Op_V,1))
+      Flip_value(1) = nsigma%flip(Flip_list(1),ntau,rng)
       T0_Proposal_ratio = 1.d0
       S0_ratio = S0(nsigma, Flip_list(1),ntau,Flip_value(1))
       
@@ -1089,10 +1090,11 @@
 !> \verbatim
 !>  Size of cluster that will be flipped.
 !> \endverbatim
-   Subroutine Global_move(nsigma, T0_Proposal_ratio, nsigma_old, size_clust)
+   Subroutine Global_move(nsigma, rng, T0_Proposal_ratio, nsigma_old, size_clust)
 
       Implicit none
      Type(Fields), intent(inout) :: nsigma
+     Type(legacy_rng_t), intent(inout) :: rng
       Real (Kind=Kind(0.d0)), intent(out) :: T0_Proposal_ratio, size_clust
       Type (Fields),  Intent(IN)  :: nsigma_old
 
@@ -1108,7 +1110,7 @@
             first_call = .false.
          endif
          size_clust = Ltrot
-         n  = nranf(Size(Op_V,1))
+         n  = rng%choose(Size(Op_V,1))
          do nt = 1,Ltrot
             nsigma%f(n,nt)   = -nsigma_old%f(n,nt)
          enddo
@@ -1140,10 +1142,11 @@
 !>  Note that Ndim = size(Op_V,1)
 !> \endverbatim
 !--------------------------------------------------------------------
-      Subroutine Global_MALA_move(nsigma, Flip_list)
+      Subroutine Global_MALA_move(nsigma, rng, Flip_list)
 
          Implicit none
         Type(Fields), intent(in) :: nsigma
+        Type(legacy_rng_t), intent(inout) :: rng
          Integer                   , INTENT(OUT) :: Flip_list(:,:)
 
          Logical, save              :: first_call=.True.
@@ -1160,7 +1163,7 @@
 
          
          Flip_list = 0
-         I = nranf(size(OP_V,1))
+         I = rng%choose(size(OP_V,1))
          do nt = 1, Ltrot
             Flip_list(I,nt) = 1
          enddo 

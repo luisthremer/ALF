@@ -65,7 +65,7 @@ module tempering_mod
   Use Control, only: Control_upgrade_Temp
   Use Observables, only: Obser_Vec, Obser_Vec_make, Obser_Vec_Init, Print_bin_Vec
   Use Fields_mod, only: Fields
-  Use Random_Wrap, only: ranf_wrap
+  Use Random_Wrap, only: legacy_rng_t
   Use replay_mod, only: replay_mode, Replay_decision, REPLAY_TEMPER
   use iso_fortran_env, only: int64
 #endif
@@ -175,7 +175,7 @@ contains
   Subroutine Tempering_exchange(walker)
     Type (qmc_walker_t), intent(inout) :: walker
 #if defined(TEMPERING) && !defined(PARALLEL_PARAMS)
-    CALL Exchange_Step(walker%cgr, walker%sigma, walker%Phase,walker%GR,walker%udvr, walker%udvl,walker%Stab_nt, walker%udvst, &
+    CALL Exchange_Step(walker%cgr, walker%sigma, walker%rng, walker%Phase,walker%GR,walker%udvr, walker%udvl,walker%Stab_nt, walker%udvst, &
          &             get_N_exchange_steps(), get_Tempering_calc_det())
 #endif
   end Subroutine Tempering_exchange
@@ -319,7 +319,7 @@ contains
 !> \endverbatim
 !>
 !--------------------------------------------------------------------
-      Subroutine Exchange_Step(solver, nsigma, Phase,GR, udvr, udvl, Stab_nt, udvst, N_exchange_steps, Tempering_calc_det)
+      Subroutine Exchange_Step(solver, nsigma, rng, Phase,GR, udvr, udvl, Stab_nt, udvst, N_exchange_steps, Tempering_calc_det)
         Use Fields_mod, only: Fields
         Use UDV_State_mod, only: UDV_State
         use wrapul_mod, only: WRAPUL
@@ -329,6 +329,7 @@ contains
 
         !  Arguments
         Type(Fields), intent(inout) :: nsigma
+        Type(legacy_rng_t), intent(inout) :: rng
         COMPLEX (Kind=Kind(0.d0)), INTENT(INOUT)                                :: Phase
         CLASS(UDV_State), intent(inout), allocatable, Dimension(:)              :: udvl, udvr
         COMPLEX (Kind=Kind(0.d0)), Dimension(:,:,:), INTENT(INOUT), allocatable :: GR
@@ -422,7 +423,7 @@ contains
            !  Set the partner rank on each core
            If (Irank == 0 ) then
               n_step = isize_g
-              if (  ranf_wrap() > 0.5d0 ) n_step = -isize_g
+              if (  rng%uniform() > 0.5d0 ) n_step = -isize_g
               Do I = 0,Isize-1,2*isize_g
                  do n = 0,isize_g-1
                     List_partner(npbc_tempering(I  + n             ,Isize)) =  npbc_tempering(I + n   + n_step ,Isize)
@@ -494,7 +495,7 @@ contains
                  !Weight = abs(Ratiotot_p*Ratiotot)
                  Weight= abs(Ratio(1) * Ratio_p(1) * exp( Ratio_p(2) + Ratio(2)  ) )
                  TOGGLE = .false.
-                 ranf_val = ranf_wrap()
+                 ranf_val = rng%uniform()
                  if (replay_mode /= 0) call Replay_decision(REPLAY_TEMPER, Weight, ranf_val)
                  if ( Weight > ranf_val )  Toggle =.true.
                  If (L_Test) Write(6,*) 'Master : ', List_Partner(I), I, Weight, Toggle

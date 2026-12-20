@@ -46,14 +46,14 @@ Type `ham_base` (:175-202): **no deferred procedures**; all are `nopass` with a 
 | `Init_obs(Ltau)` | :650 | init all allocated `Obs_*` | `main.F90:332` |
 | `Pr_obs(Ltau)` | :608 | `Print_bin_*` all allocated `Obs_*` on `Group_Comm` | `main.F90:368` |
 | `S0(nsigma,n,nt,Hs_new)` | :290 | returns 1; terminates if `Op_V(n,1)%type==1` | `upgrade`, `Delta_S0_global_base` |
-| `Global_move(nsigma,T0_ratio,nsigma_old,size_clust)` | :348 | terminate | via `Global_move_log_T0` |
-| `Global_move_log_T0(nsigma,...)` | :387 | log of `Global_move` with safe-range warning | `Global_mod.F90:552` |
+| `Global_move(nsigma,rng,T0_ratio,nsigma_old,size_clust)` | :348 | terminate | via `Global_move_log_T0` |
+| `Global_move_log_T0(nsigma,rng,...)` | :387 | log of `Global_move` with safe-range warning | `Global_mod.F90:552` |
 | `Delta_S0_global(nsigma,nsigma_old)` | :443 | product of `1/S0` over all fields (prints notice once) | `Get_Delta_S0_global_base` |
 | `Get_Delta_S0_global(nsigma,nsigma_old)` | :496 | `log(Delta_S0_global)` | `Global_mod.F90:269` |
-| `Global_move_tau(nsigma,...)` | :721 | terminate | `Wrapgr_mod.F90:529` |
+| `Global_move_tau(nsigma,rng,...)` | :721 | terminate | `Wrapgr_mod.F90:529` |
 | `Global_MALA_move_tau(nsigma,Flip_list,Flip_length,ntau)` | :758 | all fields, warning once | `Wrapgr_mod.F90:656` |
-| `Global_MALA_move(nsigma,Flip_list)` | :803 | `Flip_list=1`, warning once | `Langevin_HMC_mod.F90:622` |
-| `Hamiltonian_set_nsigma(nsigma,Initial_field)` | :837 | no-op (allocate `Initial_field` to force a start config) | `qmc_setup_mod.F90:180` |
+| `Global_MALA_move(nsigma,rng,Flip_list)` | :803 | `Flip_list=1`, warning once | `Langevin_HMC_mod.F90:622` |
+| `Hamiltonian_set_nsigma(nsigma,rng,Initial_field)` | :837 | no-op (allocate `Initial_field` to force a start config) | `qmc_setup_mod.F90:180` |
 | `Overide_global_tau_sampling_parameters(...)` | :862 | no-op | `qmc_setup_mod.F90:212` |
 | `Ham_Langevin_HMC_S0(nsigma,Forces_0)` | :884 | zero, warning once | Langevin/HMC |
 | `Ham_Langevin_HMC_S0_single(nsigma,Force_0,n,nt)` | :915 | via full version | `Wrapgr_mod.F90:151` |
@@ -65,7 +65,7 @@ Type `ham_base` (:175-202): **no deferred procedures**; all are `nopass` with a 
 Call order of setup (`qmc_setup_mod.F90:103-156`, `Setup_model`): `Fields_init(Amplitude)` → `Alloc_Ham` → `ham%Ham_set` → `Validate_Ham_Variables` → (if any `.not.Calc_Fl`) `check_compatibility_reconstruct_greens_function` → check `size(g_t)==Ltrot` for every Op with `g_t` → `Setup_flavor_map` → projector WF check → `set_default_values_measuring_interval` → `Hop_mod_init`. `Fields_define_layout` publishes the shared field types and flip protocols from `Op_V(:,1)`.
 `Setup_walker_fields` resolves every local input with `Validate_field_input` before seeding, drawing or installing
 a configuration. Then `Setup_fields` allocates each walker's fields, sets its generator, calls
-`ham%Hamiltonian_set_nsigma(nsigma,Initial_field)` and passes both to `Fields_in`.
+`ham%Hamiltonian_set_nsigma(nsigma,rng,Initial_field)` and passes the same generator to `Fields_in`.
 
 ### 1.2 `Prog/Hamiltonians/` (submodules of `Hamiltonian_main`)
 | File | Lines | Overrides beyond Ham_set/Alloc_obs/Obser/ObserT/write_parameters_hdf5 | Namelists |
@@ -149,7 +149,7 @@ Since ticket #6 the sources sit in role folders: `common/` (`runtime_error_mod`,
 | `mymats_mod.F90` | `MyMats` | generic linear algebra: `MMULT`, `INITD`, `COMPARE`, `DET`(=`DET_C`), `CT`, `INV`, `UDV`, `QR`, `SVD`, `DIAG` (real sym / Hermitian), `DIAG_GEN`, `SECONDS` (:49-85) |
 | `Mat_subroutines_mod.F90` | `mat_subroutines` | small×large products with a sparse operator `P^T A P`: `ZSLGEMM(side,op,N,M1,M2,A,P,Mat)` :51, `ZSLHEMM` :519 (Hermitian A), `ZDSLSYMM` :968 (real symmetric A) |
 | `matrix_mod.F90` | `Matrix` | `Mat_C`, `Mat_R` (pointer `el(:,:)`, `dim`), `Make_Mat`, `Clear_Mat` |
-| `random_wrap_mod.F90` | `Random_Wrap` | Fortran intrinsic RNG wrapper: `Get_seed_Len`, `Ranset(seed_vec)`, `Ranget(seed_vec)`, `ranf_wrap()` U(0,1), `rang_wrap()` N(0,1) (Box-Muller), `nranf(N)` integer in 1..N, `lcg(seed)` |
+| `random_wrap_mod.F90` | `Random_Wrap` | Walker generator `legacy_rng_t`, deferred acceptance `legacy_draw_t`, legacy Analysis routines `Ranset`, `Ranget`, `ranf_wrap`, `rang_wrap` and `nranf` |
 | `lattices_v3_mod.F90` | `Lattices_v3` | `Unit_cell` (`Norb, N_coord, Orb_pos_p`), `Lattice` (`N, Ns, list, invlist, nnlist, listk, invlistk, imj, a1_p, a2_p, b1_p, b2_p, L1_p, L2_p, ...`, :53-68); `Make_lattice(L1_p,L2_p,a1_p,a2_p,Latt[,nnlist_range])` :106, `Clear_Lattice`, `Inv_R(x,Latt)` :541, `Inv_K` :495, `npbc`, `Iscalar`, `Xnorm`, `Fourier_K_to_R`, `Fourier_R_to_K`, `Print_latt` |
 | `lattices_interface_mod.F90` | `lattices_interface` | C interface to lattices for pyALF |
 | `mpi_shared_mem_mod_v2.F90` | `mpi_shared_memory` | node-shared allocations: `mpi_shared_memory_init(comm,chunk_size)` :98, generic `allocate_shared_memory` 1-4D real/cmplx :81, `deallocate_all_shared_memory` :592, flag `use_mpi_shm` :67 |
@@ -269,15 +269,15 @@ Production calls `make(N_op,N_tau,shared=.true.)`. Standalone operator helpers c
 `make(N_op,N_tau)` and fill private copies `local_type` and `local_protocol`. A rollback buffer uses
 `make_like(source)` to retain the layout while allocating independent field values.
 
-- `clear()`, `set()` (random ±1, type 4: random ±1 + i·Amplitude·U(-½,½)).
+- `clear()`, `set(rng)` (random ±1, type 4: random ±1 + i·Amplitude·U(-½,½)).
 - `Phi(n,nt)` :112 → complex: type 1 `f`; type 2 `Phi_st(f,2)` = ±sqrt(2(3∓√6)) for |f|=1,2; type 3 `Re f`; type 4 `Phi_st(Re f,2)·sqrt(1+Im f)`.
 - `Gama(n,nt)` :143 → real: 1 for types 1,3; `1±√6/3` for types 2,4.
-- `Flip(n,nt)` :173 → proposed new value: type 1 `-f`; type 2 random other of ±1,±2 (`Flip_st`); type 3 `f + Amplitude·(U-½)`; type 4 by `Flip_protocol`. `Amplitude` = `VAR_QMC` parameter, given to `Fields_init`.
+- `Flip(n,nt,rng)` :173 → proposed new value: type 1 `-f`; type 2 random other of ±1,±2 (`Flip_st`); type 3 `f + Amplitude·(U-½)`; type 4 by `Flip_protocol`. `Amplitude` = `VAR_QMC` parameter, given to `Fields_init`.
 - `i(n,nt)` :221 → integer `nint(Re f)` (types 1,2 only, else terminate).
 
 For restart I/O use the free procedures in `Prog/model/Fields_mod.F90`. Replace
-`nsigma%in(Group_Comm,Initial_field)` with `Fields_in(nsigma,Group_Comm,Initial_field)` and
-`nsigma%out(Group_Comm)` with `Fields_out(nsigma,Group_Comm)`. For several walkers,
+`nsigma%in(Group_Comm,Initial_field)` with `Fields_in(nsigma,Group_Comm,rng,Initial_field)` and
+`nsigma%out(Group_Comm)` with `Fields_out(nsigma,Group_Comm,rng)`. For several walkers,
 pass the logical ID and total walker count on input and the ID and parameter group on output.
 See [engine §5](engine.md#5-several-walkers-per-process-n_walkers-cg-alf-t12) for the legacy mapping.
 

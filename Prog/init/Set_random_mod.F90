@@ -47,10 +47,10 @@ module set_random
 !
 !--------------------------------------------------------------------
 
-     Subroutine Set_Random_number_Generator(File_seeds,Seed_in,chain,n_chains)
+     Subroutine Set_Random_number_Generator(File_seeds,Seed_in,rng,igroup,id,chain,n_chains)
 
        
-        Use Random_Wrap, only: RANSET
+        Use Random_Wrap, only: legacy_rng_t
         Use comm_mod, only: comm_world_rank, comm_world_size, comm_send, comm_recv
 
         Use iso_fortran_env, only: output_unit, error_unit
@@ -61,14 +61,15 @@ module set_random
         Integer,  Intent(out) :: SEED_IN
         Integer,  Intent(in), Optional :: chain, n_chains   ! several walkers per process: see Chain_seed
         Integer :: IERR, I, ISIZE, IRANK
-        Integer, allocatable :: SEED_VEC(:)
+        Type(legacy_rng_t), intent(inout) :: rng
+        Integer, intent(in) :: igroup, id
 
         ISIZE = comm_world_size()
         IRANK = comm_world_rank()
 
        If (present(chain)) then
           SEED_IN = Chain_seed(File_seeds, chain, n_chains)
-          CALL RANSET([SEED_IN])
+          Call rng%fresh(SEED_IN,igroup,id)
           return
        endif
        ! Rank 0 reads one seed per rank and sends it (without MPI: one rank, no sends)
@@ -87,10 +88,7 @@ module set_random
        ELSE
           CALL comm_recv(SEED_IN, 0, IRANK + 1024)
        ENDIF
-       ALLOCATE (SEED_VEC(1))
-       SEED_VEC(1) = SEED_IN
-       CALL RANSET(SEED_VEC)
-       DEALLOCATE (SEED_VEC)
+       Call rng%fresh(SEED_IN,igroup,id)
 
      end Subroutine Set_Random_number_Generator
 

@@ -47,8 +47,10 @@ contains
     if (force_rejection) delta_action = delta_action - 100.d0
   end function
 
-  subroutine select_fields(nsigma, Flip_list)
+  subroutine select_fields(nsigma, rng, Flip_list)
     Use Fields_mod, only: Fields
+    Use Random_Wrap, only: legacy_rng_t
+    Type(legacy_rng_t), intent(inout) :: rng
     Type(Fields), intent(in) :: nsigma
     integer, intent(out) :: Flip_list(:,:)
     Flip_list = 1
@@ -120,6 +122,7 @@ program test_measurement_cache
   use time_displaced_mod, only: Tau_step_pick, Tau_workspace
   implicit none
   Type(Fields), target :: trial
+  Type(legacy_rng_t), target :: rng
   Type(Tau_workspace) :: tw
   Type(CGR_workspace) :: solver
   Type(Measure_workspace) :: measure
@@ -176,7 +179,7 @@ program test_measurement_cache
     ! production caller refreshes the force after each completed trajectory.
     call cached%make(trial, .false.,scheme==2,scheme==1,0.8d0,5.d0,2)
     call fresh%make(trial, .false.,scheme==2,scheme==1,0.8d0,5.d0,2)
-    call Ranset(seed)
+    call rng%fresh(seed(1),0,0)
     trial%f=0.2d0
     accepted=0; rejected=0
     call reset_storage()
@@ -188,14 +191,14 @@ program test_measurement_cache
       endif
       force_rejection = i==7 .or. i==25
       before=trial%f
-      call Ranget(seed_before)
+      call rng%export(seed_before)
       measurements_allowed=.false.
       count_before=measurements
-      call cached%update([field_view_t(trial)], phase,gr,solver,device,measure,work,right,left,stab,storage,1,Ltrot,1)
+      call cached%update([field_view_t(trial,rng,0)], phase,gr,solver,device,measure,work,right,left,stab,storage,1,Ltrot,1)
       call require(measurements==count_before, 'update must not measure')
       after=trial%f; cached_phase=phase
       if (force_rejection) call require(all(after==before), 'forced rejection must exactly restore the field')
-      call Ranget(seed_after)
+      call rng%export(seed_after)
       call check_decision()
       if (maxval(abs(after-before)) > 1.d-12) then
         accepted=accepted+1
@@ -206,29 +209,29 @@ program test_measurement_cache
       ! Replay the identical proposal, but explicitly recompute the old forces
       ! and determinants. No observation pass is allowed to repair cached first.
       trial%f=before
-      call Ranset(seed_before)
+      call rng%restore(seed_before,0,0)
       call reset_storage()
       call fresh%invalidate()
-      call fresh%update([field_view_t(trial)], phase,gr,solver,device,measure,work,right,left,stab,storage,1,Ltrot,1)
+      call fresh%update([field_view_t(trial,rng,0)], phase,gr,solver,device,measure,work,right,left,stab,storage,1,Ltrot,1)
       call require(maxval(abs(trial%f-after)) < 1.d-10, 'cached and fresh proposals differ')
       call require(abs(phase-cached_phase) < 1.d-10, 'cached and fresh phases differ')
-      call Ranget(seed_fresh)
+      call rng%export(seed_fresh)
       call require(all(seed_fresh==seed_after), 'cached and fresh RNG states differ')
 
       ! Measure only the retained state. Use fresh, leaving the MALA cache under
       ! test untouched, so a measurement pass cannot hide rejection-cache bugs.
       retained=after
       measurements_allowed=.true.
-      call fresh%calc_Forces([field_view_t(trial)], phase,gr,solver,device,measure,work,right,left,stab,storage,1,Ltrot,.true.)
+      call fresh%calc_Forces([field_view_t(trial,rng,0)], phase,gr,solver,device,measure,work,right,left,stab,storage,1,Ltrot,.true.)
       call require(measurements-count_before==Ltrot, 'must measure after rejection as well as acceptance')
       call reset_storage()
       count_before=tau_measurements
-      call Tau_m(tw, no_forces, device, measure, [field_view_t(trial)], storage,gr,phase,2,1,stab,1,Ltrot)
+      call Tau_m(tw, no_forces, device, measure, [field_view_t(trial,rng,0)], storage,gr,phase,2,1,stab,1,Ltrot)
       call require(tau_measurements-count_before==Ltrot+1, 'missing time-displaced observations')
       measurements_allowed=.false.
       if (scheme==2) then
         call require(.not. cached%matches(after), 'last leapfrog force must be invalid after decision')
-        call cached%calc_Forces([field_view_t(trial)], phase,gr,solver,device,measure,work,right,left,stab,storage,1,Ltrot,.false.)
+        call cached%calc_Forces([field_view_t(trial,rng,0)], phase,gr,solver,device,measure,work,right,left,stab,storage,1,Ltrot,.false.)
         call reset_storage()
       endif
       call cached%remember(after,phase)

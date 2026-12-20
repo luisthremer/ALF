@@ -12,6 +12,7 @@ Program Exact_z2_matter_s0
   Use Hamiltonian_main
   Use Fields_mod, only: Fields, Fields_init
   Use Set_random, only: Set_Random_number_Generator
+  Use Random_Wrap, only: legacy_rng_t
   Use iso_fortran_env, only: error_unit
   Use program_variant_mod, only: Tempering_folder
   Implicit none
@@ -19,6 +20,7 @@ Program Exact_z2_matter_s0
 
   Integer, parameter :: dp = Kind(0.d0), NG = 32
   Real (Kind=dp), parameter :: dtau = 0.1d0, g = 0.8d0, h = 0.7d0
+  Type(legacy_rng_t) :: rng
   Integer :: unit_para, nop, n, nt, nt1, k, nfail, seed_in, state, mode
   Type (Fields) :: nsigma_old
   Real (Kind=dp) :: ref, got, wnew, wold, gref
@@ -62,7 +64,7 @@ Program Exact_z2_matter_s0
      trial%local_protocol(n) = Op_V(n, 1)%flip_protocol
   Enddo
   file_seeds = 'seeds'
-  Call Set_Random_number_Generator(file_seeds, seed_in)
+  Call Set_Random_number_Generator(file_seeds, seed_in, rng, 0, 0)
   Call nsigma_old%make(nop, Ltrot)
   nsigma_old%local_type = trial%local_type
   state = 12345

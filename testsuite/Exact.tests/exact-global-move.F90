@@ -12,12 +12,14 @@ Program Exact_global_move
   Use Hamiltonian_main
   Use Fields_mod, only: Fields, Fields_init
   Use Set_random, only: Set_Random_number_Generator
+  Use Random_Wrap, only: legacy_rng_t
   Use iso_fortran_env, only: error_unit
   Use program_variant_mod, only: Tempering_folder
   Implicit none
   Type(Fields) :: trial
 
   Integer, parameter :: dp = Kind(0.d0)
+  Type(legacy_rng_t) :: rng
   Integer :: unit_para, nop, nt, n, k, n1, n2, pairs, nfail, seed_in, control
   Type (Fields) :: nsigma_old
   Complex (Kind=dp), allocatable :: A(:, :), B(:, :)
@@ -64,7 +66,7 @@ Program Exact_global_move
      trial%local_protocol(n) = Op_V(n, 1)%flip_protocol
   Enddo
   file_seeds = 'seeds'
-  Call Set_Random_number_Generator(file_seeds, seed_in)
+  Call Set_Random_number_Generator(file_seeds, seed_in, rng, 0, 0)
   Do n = 1, nop
      Do nt = 1, Ltrot
         If (discrete) then
@@ -81,7 +83,7 @@ Program Exact_global_move
   Do k = 1, 800
      A = trial%f
      nsigma_old%f = A
-     Call ham%Global_move(trial, T0, nsigma_old, sc)
+     Call ham%Global_move(trial, rng, T0, nsigma_old, sc)
      B = trial%f
      n1 = changed_row(A, B)
      If (n1 == 0) then
@@ -94,7 +96,7 @@ Program Exact_global_move
         Write(error_unit, *) 'move ', k, ': T0 = ', T0, ' size_clust = ', sc; nfail = nfail + 1
      endif
      nsigma_old%f = B
-     Call ham%Global_move(trial, T0b, nsigma_old, scb)
+     Call ham%Global_move(trial, rng, T0b, nsigma_old, scb)
      n2 = changed_row(B, trial%f)
      If (n2 == n1) then
         pairs = pairs + 1

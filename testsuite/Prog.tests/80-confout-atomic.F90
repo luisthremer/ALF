@@ -10,11 +10,12 @@ Program Confout_atomic
   Use Fields_mod, only: Fields, Fields_in, Fields_out
   Use comm_mod, only: comm_world
   Use program_variant_mod, only: Tempering_folder
-  Use Random_Wrap, only: get_seed_len
+  Use Random_Wrap, only: get_seed_len, legacy_rng_t
   Use iso_fortran_env, only: error_unit
   Implicit none
   Integer, parameter :: dp = Kind(0.d0)
   Type (Fields) :: a, b
+  Type(legacy_rng_t) :: rng
   Character (len=64) :: arg
   Character (len=:), allocatable :: out, tmp, in
   Logical :: control, ex
@@ -31,6 +32,7 @@ Program Confout_atomic
   tmp = Tempering_folder(0) // "confout_0.tmp"
   in  = Tempering_folder(0) // "confin_0"
 
+  Call rng%fresh(4377,0,0)
   Call a%make(3, 4)
   a%local_type = [1, 2, 3]
   Do nt = 1, 4
@@ -42,9 +44,9 @@ Program Confout_atomic
   Enddo
 
   ! (3) preparation: an old good confout_0 and a truncated stale .tmp
-  Call Fields_out(a, comm_world())
+  Call Fields_out(a, comm_world(),rng)
   Open(newunit=u, file=tmp, status='replace', action='write'); Write(u, '(A)') '12345 6'; Close(u)
-  Call Fields_out(a, comm_world())
+  Call Fields_out(a, comm_world(),rng)
 
   ! (1) the file exists, no .tmp is left
   Inquire(file=out, exist=ex)
@@ -73,7 +75,7 @@ Program Confout_atomic
   Call execute_command_line("mv " // out // " " // in, wait=.true.)
   Call b%make(3, 4)
   b%local_type = a%local_type
-  Call Fields_in(b, comm_world())
+  Call Fields_in(b, comm_world(),rng)
   If (control) b%f(3,2) = b%f(3,2) + 1.d-3
   Do nt = 1, 4
      Do n = 1, 3

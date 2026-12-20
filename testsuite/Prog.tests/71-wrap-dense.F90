@@ -34,11 +34,12 @@ Program Wrap_dense
   Use Wrapgr_mod, only: WRAPGRUP, WRAPGRDO, Wrapgr_PlaceGR
   Use Lowrank_update_mod, only: Lowrank_declare_settings
   Use accelerate_mod, only: Local_update_pick, Propagate_slice, Propagate_slice_pick
-  Use Random_Wrap, only: Ranset
+  Use Random_Wrap, only: legacy_rng_t
   Use iso_fortran_env, only: error_unit
   Implicit none
   Type(Fields), target :: trial
   Type(local_update_t), target :: work_local
+  Type(legacy_rng_t), target :: test_rng
 
   Integer, parameter :: dp = Kind(0.d0), NS = 4, NOP = 6, L = 4, NFL = 2, NB = 4
   Real (Kind=dp), parameter :: dtau = 0.2d0, mu = 0.3d0
@@ -155,7 +156,7 @@ Program Wrap_dense
         trial%f(n, t) = cmplx(real(f(n, t), dp), 0.d0, dp)
      Enddo
   Enddo
-  Call Ranset([4711])
+  Call test_rng%fresh(4711,0,0)
   Allocate(G(NS, NS, NFL), Gd(NS, NS, NFL))
 
   ! ---- dense hopping propagator
@@ -196,11 +197,11 @@ Program Wrap_dense
   ! (c) one slice without updates (empty sequential range, no global tau moves)
   Phase = (1.d0, 0.d0)
   Call dense_G(t - 1, NOP, G)
-  Call WRAPGRUP([field_view_t(trial,updates=work_local)], G, t - 1, Phase, .false., 1, 0, 0, .false., 0.d0, 0.d0, 0, 0.d0, 0.d0)
+  Call WRAPGRUP([field_view_t(trial,test_rng,0,updates=work_local)], G, t - 1, Phase, .false., 1, 0, 0, .false., 0.d0, 0.d0, 0, 0.d0, 0.d0)
   Call dense_G(t, NOP, Gd)
   Call report('(c) WRAPGRUP, no update  G(t-1) -> G(t)', G, Gd, TOL, 'TV')
   Call dense_G(t, NOP, G)
-  Call WRAPGRDO([field_view_t(trial,updates=work_local)], G, t, Phase, .false., 1, 0, 0, .false., 0.d0, 0.d0, 0, 0.d0, 0.d0)
+  Call WRAPGRDO([field_view_t(trial,test_rng,0,updates=work_local)], G, t, Phase, .false., 1, 0, 0, .false., 0.d0, 0.d0, 0, 0.d0, 0.d0)
   Call dense_G(t - 1, NOP, Gd)
   Call report('(c) WRAPGRDO, no update  G(t) -> G(t-1)', G, Gd, TOL, 'TV')
 
@@ -208,13 +209,13 @@ Program Wrap_dense
   f0 = f
   Call dense_G(0, NOP, G)
   Do t = 1, L
-     Call WRAPGRUP([field_view_t(trial,updates=work_local)], G, t - 1, Phase, .false., 1, NOP, 0, .false., 0.d0, 0.d0, 0, 0.d0, 0.d0)
+     Call WRAPGRUP([field_view_t(trial,test_rng,0,updates=work_local)], G, t - 1, Phase, .false., 1, NOP, 0, .false., 0.d0, 0.d0, 0, 0.d0, 0.d0)
      Call read_fields()
      Call dense_G(t, NOP, Gd)
      Call report('(d) sweep up,   updates: G after WRAPGRUP', G, Gd, TOL_SWEEP, 'TV')
   Enddo
   Do t = L, 1, -1
-     Call WRAPGRDO([field_view_t(trial,updates=work_local)], G, t, Phase, .false., 1, NOP, 0, .false., 0.d0, 0.d0, 0, 0.d0, 0.d0)
+     Call WRAPGRDO([field_view_t(trial,test_rng,0,updates=work_local)], G, t, Phase, .false., 1, NOP, 0, .false., 0.d0, 0.d0, 0, 0.d0, 0.d0)
      Call read_fields()
      Call dense_G(t - 1, NOP, Gd)
      Call report('(d) sweep down, updates: G after WRAPGRDO', G, Gd, TOL_SWEEP, 'TV')
@@ -252,7 +253,7 @@ Contains
     Integer, intent(in) :: m, m1
     Character (len=*), intent(in) :: label
     Call dense_G(t, m, G)
-    Call Wrapgr_PlaceGR([field_view_t(trial,updates=work_local)], G, m, m1, t)
+    Call Wrapgr_PlaceGR([field_view_t(trial,test_rng,0,updates=work_local)], G, m, m1, t)
     Call dense_G(t, m1, Gd)
     Call report(label, G, Gd, TOL, 'V')
   end Subroutine place

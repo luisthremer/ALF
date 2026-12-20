@@ -38,7 +38,7 @@
 !> The slot ops (Local_wrap, Local_ratio, Local_accept, Local_flush and the optional Local_pass) are called by the one control
 !> flow of Wrapgr_mod / Upgrade2; there is no second copy of the wrap with updates. When G is host data (the variant was
 !> chosen but the device path is inactive, or the host sweep of a MALA step) each op hands over to the host code
-!> (Upgrade_*_host, Lowrank_*_slot). The device never draws random numbers: ranf_wrap() is drawn by Upgrade2 in ALF's order,
+!> (Upgrade_*_host, Lowrank_*_slot). The device never draws random numbers: Upgrade2 draws from the walker in ALF's order,
 !> so for the same compiler and seeds the trajectory is the CPU one until round-off first changes a decision.
 !>
 !> Per site and flavour (nf), as before the merge:
@@ -70,7 +70,6 @@ Module gpu_update_mod
   Use field_state_mod, only: local_update_t
   Use Hamiltonian_main, only: calc_fl_map, ham, n_fl, n_fl_eff, n_sun, ndim, op_v, reconstruction_needed
   Use Control, only: Control_upgrade, Control_upgrade_eff
-  Use Random_Wrap, only: ranf_wrap
   Use replay_mod, only: replay_mode, Replay_decision, REPLAY_LOCAL
   Use Natural_Constants, only: Eps_small
   Use device_memory_mod, only: Dev_map_gstore, Dev_map_rank, Dev_unmap_gstore, Dev_unmap_rank, g_d, nsigma_d, scr_vec, v_exp, &
@@ -893,7 +892,8 @@ Contains
     if (.not. gpu_is_g_d(G)) return
     call check_owner(lanes, nw)
     if (.not. gpu_vxb_on(.true., gpu_lr_mode())) return
-    call gpu_vxb_pass(lanes(1)%sigma, n1, n2, nt, dir, phase(1), propose_s0)
+    If (.not.Fields_views_valid(lanes,nw,.true.)) Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+    call gpu_vxb_pass(lanes(1)%sigma, lanes(1)%rng, lanes(1)%updates%decisions, n1, n2, nt, dir, phase(1), propose_s0)
     done = .true.
   end Subroutine Gpu_local_pass
 

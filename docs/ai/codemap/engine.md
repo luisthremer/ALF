@@ -48,8 +48,9 @@ load/store/host_sweep/obs_flush` (ALF_GPU); empty otherwise. They call `device_p
   `Stab_step` (householder_qr host variant `Householder_qr_step_host`: wrap, storage swap, Test=GR, CGR, the four
   numbers of `Control_G_deviation`), then `Control_PrecisionG_vals`, Op_phase, `Control_PrecisionP(Z,Phase)`, Phase=Z.
 - `Reset_udv(udv(:), side)` (258): reset to identity or trial WF (projector).
-- `Walker_activate(walker)` / `Walker_deactivate(walker)` switch only the serial intrinsic stream
-  (`walker%rng`) when several walkers share a process. `walker%sigma` always owns its fields. See §5.
+- `Walker_view(walker)` binds the fields, generator and local workspace to the parameter group and
+  logical ID. `Walker_activate` checks ownership and `Walker_deactivate` checks the two pending queues.
+  The caller keeps the target alive until the step ends. See §5.
 - Walker groups (#31): `Walker_declare_settings` (`walker_group_size`, acceleration file, default 1), `Walker_group_check`
   (must divide `N_walkers`), `Walker_group_count/_first/_last(ig)` (consecutive walkers), `Walker_group_enter/_leave(group)`
   (a group of one is active for the whole sweep), `Walker_select/_release(group, iw)` (inside a step: activate walker iw
@@ -273,7 +274,8 @@ CPU clock.
   `make_truncation(prog_truncation,cpu_max,count_bin_start,count_bin_end,group_comm)` (680; stop if <1.5 bins left).
 
 ### Set_random_mod.F90 — `module set_random` (33)
-- `Set_Random_number_Generator(File_seeds,Seed_in)` (48): rank 0 reads `seeds` file, sends one seed per rank, `RANSET`.
+- `Set_Random_number_Generator(File_seeds,Seed_in,rng,igroup,id,...)` reads the existing seed line and
+  starts the walker's generator with `rng%fresh`. The rank and walker mapping is in §5.
 
 ---------------------------------------------------------------------------------------------
 ## 2. Call graph of one run
@@ -418,7 +420,7 @@ Subroutine Upgrade2(lanes,GR,N_op,NT,PHASE,Hs_new, Prev_Ratiotot, S0_ratio, T0_p
    $e^{Z_1\alpha}$. Ratiotot = $(\prod_{nf} \text{Ratio})^{N_{SUN}}\cdot\gamma(\sigma')/\gamma(\sigma)$.
 3. "Final": Ratiotot *= Prev_Ratiotot, Weight = S0_ratio·T0_proposal_ratio·|Re(Phase·Ratiotot)/Re(Phase)|.
    "Intermediate": Prev_Ratiotot *= Ratiotot, Weight = 1.5 (always accepted).
-4. If Weight > ranf_wrap(): Phase updated (Final only), rank-op_dim Sherman–Morrison/Woodbury update of
+4. If Weight > rng%uniform(): Phase updated (Final only), rank-op_dim Sherman–Morrison/Woodbury update of
    GR(:,:,nf) via la_zgemv/la_zgeru/la_zgemm (230–287), `nsigma%f(N_op,NT) = Hs_new` (290).
 5. Final only: Control_upgrade(toggle), Control_upgrade_eff(toggle) (298–301).
 Immediate full Ndim×Ndim update per accepted flip ⇒ this is what a delayed/submatrix scheme replaces.
@@ -480,8 +482,8 @@ GR ← B_T(ntau)^{-1} GR B_T(ntau)                         (slot Propagate_slice
 - Phase: updated inside Upgrade2 only for "Final"+accept (upgrade:227): $\text{Phase} \mathrel{*}= R/|R|$.
 - Bookkeeping to keep: Control_upgrade + Control_upgrade_eff on every Final decision; Control_upgrade_eff(.false.)
   when proposal is skipped (Wrapgr:178–179, 383–384).
-- RNG order: proposal (`nsigma%flip` / `rang_wrap`), then `ranf_wrap` for T0_proposal (168/334), then `ranf_wrap`
-  inside Upgrade2 (225). Changing call order changes the Markov chain (bitwise comparisons with reference runs break).
+- Draw the proposal with `nsigma%flip(n,nt,rng)` or `rng%gaussian()`, then `rng%uniform()` for the
+  proposal gate. Only a proposed vertex draws for acceptance. Rejection retains the draw. See §5.
 - G on entry/exit of WRAPGRUP: exact equal-time G at slice NTAU / NTAU1 in site basis; callers immediately use it for
   stabilisation compare (`Recompute_GR_phase` → `Control_PrecisionG`, abort if >10) and `ham%Obser` ⇒ G must be fully
   up to date when WRAPGRUP/WRAPGRDO return.
@@ -507,11 +509,24 @@ GR ← B_T(ntau)^{-1} GR B_T(ntau)                         (slot Propagate_slice
   installing fields or touching the generator. It runs for every local walker before `Setup_fields`.
   File contents still load at the usual point after seeding and the model's initialisation hook.
   At bin end `Fields_out` writes each walker's configuration and current stream in the original order.
+- `legacy_rng_t` owns the complete intrinsic state. After model initialisation, fresh fields use the same
+  seed line again. A fresh zero expands from 8752143. Both readers stage the saved vector and install it
+  with `restore` after field validation, even if its first word is zero. Installation captures the
+  runtime's own PUT/GET representation without a draw so even an immediate export matches legacy GET.
+  Use the same Fortran runtime for continuation. Only the state words are persistent. The scalar
+  draw position starts at zero on seeding or restoration. One caller owns a stream at a time. A named
+  critical section encloses the intrinsic PUT, draw and GET. Box–Muller draws both uniforms in that section.
+- A scalar acceptance consumes one uniform at the decision. Group and vertex-block code can prepare it
+  earlier, after the proposal gate. Each `legacy_draw_t` identifies the parameter group, logical ID,
+  stream generation, ordinal and scalar position. `prepare` advances the state. `consume` retires the
+  record in order, even after rejection or a forced replay decision. Replay may replace the comparison
+  value only. A skipped proposal has no acceptance event. Finish every pending decision before export,
+  reseeding or leaving the step. The device receives only the comparison values.
 - Walker groups (#31, ADR 0005, batching level W1): `walker_group_size` (acceleration file, default 1) must divide
   `N_walkers` (what is simulated: the number of chains); the walkers form `N_walkers/walker_group_size` groups of
   consecutive walkers. A group of one is activated once around its sweep (`Walker_group_enter/_leave`): the calls are
   then those of a single sweep. Larger groups interleave the walkers slice by slice.
-  Activation selects the random stream. The measurement owner stays with its logical ID at every width.
+  Field, stream and measurement ownership follow the logical ID at every width.
   All field reads and writes refer directly to the walker. Refused: `walker_group_size > 1` on an
   active device path (`Device_setup`).
 - One slot call per group (#327): `Wrap_slice` hands a group of several walkers to the slots `propagate_slice` and
@@ -528,7 +543,7 @@ GR ← B_T(ntau)^{-1} GR B_T(ntau)                         (slot Propagate_slice
   `Upgrade2` and `Upgrade_group` call the same `Final_decide` for the weight, replay, decision and phase.
   The trace records vertices in execution order, so comparisons across group sizes must align each walker's records.
 - `Measure_slice` gathers G and phases for the host variant of `measure` when `walker_sync` keeps G on the host.
-  The variant pairs each lane with its fields and restores the corresponding intrinsic stream.
+  The variant pairs each lane with its fields. Measurement does not switch streams.
   It passes the fields and destination arrays explicitly to `Obser` and `ObserT`. The sweep copies
   reconstructed flavours back. The time-displaced step still runs per walker.
 - Each walker owns all mutable field values and its optional restart cache. Read-only vertex types

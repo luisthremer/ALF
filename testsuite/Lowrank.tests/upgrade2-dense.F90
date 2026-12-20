@@ -12,7 +12,8 @@
 !   W(C')/W(C) = [prod_fl ratio_fl exp(g_fl alpha_fl (phi' - phi))]^N_SUN Gama(phi') / Gama(phi);  rejected: phi' = phi.
 ! Checks per variant, direction and mode, over the 10 vertices of the slice:
 !   Intermediate: the returned ratio against the dense ratio (relative 1e-10), every move accepted;
-!   Final: the decision input. The random number r of the decision is read ahead (RNG state saved and put back) and
+!   Both modes: compare every state word against one direct intrinsic draw after the gate.
+!   Final: the decision input. The reference draw r uses a copy of the pre-decision state, and
 !     S0_ratio = r / w (1 +- 1e-8), w = |Re(Phase R) / Re(Phase)| from the dense R: the code must accept (+) / reject
 !     (-) as planned (alternating); after an accept the phase must be Phase R / |R| (1e-10);
 !   after the slice (Local_flush SLICE_END): G against (1 + X)^-1 (1e-10 relative to max |G|) and the fields.
@@ -55,12 +56,13 @@ program upgrade2_dense
    use accelerate_mod, only: Local_wrap, Local_flush, Local_update_pick, Local_update_add, LOCAL_SLICE_BEGIN, &
         &                    LOCAL_SLICE_END
    use accel_config_mod, only: ACCEL_EXPERIMENTAL
-   use Random_Wrap, only: Ranset, ranf_wrap, Get_seed_Len
+   use Random_Wrap, only: legacy_rng_t, Get_seed_Len
    use upgrade2_dense_planted, only: planted_ratio
    use iso_fortran_env, only: error_unit
    implicit none
    Type(Fields), target :: trial
   Type(local_update_t), target :: work_local
+  Type(legacy_rng_t), target :: test_rng
 
    integer, parameter :: dp = kind(0.d0), NS = 6, NFL = 2, NSUN = 2, L = 2, M = 10, NT = 1
    real(dp), parameter :: TOL_R = 1.d-10, TOL_G = 1.d-10, EPS_DEC = 1.d-8
@@ -68,7 +70,8 @@ program upgrade2_dense
    complex(dp) :: Ofull(NS, NS, M, NFL), gv(M, NFL), av(M, NFL)
    complex(dp) :: X0(NS, NS, NFL), X(NS, NS, NFL), G(NS, NS, NFL), Gd(NS, NS), dum
    integer :: ftype(M), f0(M), fd(M), nf, n, i, iv, idir, imode, k_seed, nvar
-   integer, allocatable :: rng_state(:)
+   integer, allocatable :: rng_state(:), next_state(:)
+   integer :: lane_id
    integer :: n_fail, n_fail_ratio, n_fail_dec, n_fail_g
    character(len=16) :: arg, variants(3)
    character(len=64) :: mode
@@ -95,16 +98,17 @@ program upgrade2_dense
       variants = [character(len=16) :: 'standard', 'delayed', 'submatrix']; nvar = 3
    endif
    call build_model()
-   call Ranset([4711])
+   call test_rng%fresh(4711,0,0)
    do nf = 1, NFL
       do i = 1, NS
          do n = 1, NS
-            X0(n, i, nf) = 0.4d0 * cmplx(ranf_wrap() - 0.5d0, ranf_wrap() - 0.5d0, dp)
+            X0(n, i, nf) = 0.4d0 * cmplx(test_rng%uniform() - 0.5d0, test_rng%uniform() - 0.5d0, dp)
          enddo
       enddo
    enddo
    call Get_seed_Len(k_seed)
-   allocate(rng_state(k_seed))
+   allocate(rng_state(k_seed),next_state(k_seed))
+   lane_id = merge(1,0,trim(arg) == "foreign-stream")
 
    write(6, '(A)') 'upgrade2-dense: Upgrade2 through the slot local_update against a dense recomputation'
    write(6, '(A10,1X,A4,1X,A12,1X,A10,1X,A10,1X,A10,1X,A4)') 'variant', 'dir', 'mode', 'ratio_err', 'phase_err', &
@@ -167,14 +171,14 @@ contains
       phase_d = phase
       if (variant == 'delayed' .or. variant == 'submatrix') call Lowrank_init(variant, 3)
       call Local_update_pick(variant)
-      call Local_flush([field_view_t(trial,updates=work_local)], G, NS, NFL, 1, LOCAL_SLICE_BEGIN)
+      call Local_flush([field_view_t(trial,test_rng,0,updates=work_local)], G, NS, NFL, 1, LOCAL_SLICE_BEGIN)
       do i = 1, M
          n = merge(i, M + 1 - i, dir > 0)
          hs(1) = trial%f(n, NT)
          if (dir > 0) then
-            Call Local_wrap([field_view_t(trial,updates=work_local)], G, NS, NFL, 1, n, NT, hs, 1, +1, .false.)
+            Call Local_wrap([field_view_t(trial,test_rng,0,updates=work_local)], G, NS, NFL, 1, n, NT, hs, 1, +1, .false.)
          else
-            Call Local_wrap([field_view_t(trial,updates=work_local)], G, NS, NFL, 1, n, NT, hs, 2, -1, .false.)
+            Call Local_wrap([field_view_t(trial,test_rng,0,updates=work_local)], G, NS, NFL, 1, n, NT, hs, 2, -1, .false.)
          endif
          k = new_field(ftype(n), fd(n))
          hs_new = cmplx(real(k, dp), 0.d0, dp)
@@ -195,10 +199,16 @@ contains
          enddo
          Rd = Rd**NSUN * gama(ftype(n), k) / gama(ftype(n), fd(n))
          ! code
+         ! Every attempted decision, including a rejected or intermediate
+         ! vertex, consumes exactly one scalar after the proposal gate.
+         call test_rng%export(rng_state)
+         call random_seed(put=rng_state)
+         call random_number(r)
+         call random_seed(get=next_state)
          prev = (1.d0, 0.d0)
          if (mode_s == 'Intermediate') then
             plan = .true.
-            call Upgrade2([field_view_t(trial,updates=work_local)], G, n, NT, phase, hs_new, prev, 1.d0, 1.d0, toggle, md, .false.)
+            call Upgrade2([field_view_t(trial,test_rng,lane_id,updates=work_local)], G, n, NT, phase, hs_new, prev, 1.d0, 1.d0, toggle, md, .false.)
             err_r = abs(prev - Rd) / abs(Rd)
             max_r = max(max_r, err_r)
             if (.not. (err_r <= TOL_R) .or. .not. toggle) then
@@ -207,11 +217,8 @@ contains
          else
             plan = mod(i, 2) == 1
             w = abs(real(phase * Rd, dp) / real(phase, dp))
-            call random_seed(get=rng_state)
-            r = ranf_wrap()
-            call random_seed(put=rng_state)
             s0 = r / w * merge(1.d0 + EPS_DEC, 1.d0 - EPS_DEC, plan)
-            call Upgrade2([field_view_t(trial,updates=work_local)], G, n, NT, phase, hs_new, prev, s0, 1.d0, toggle, md, .false.)
+            call Upgrade2([field_view_t(trial,test_rng,lane_id,updates=work_local)], G, n, NT, phase, hs_new, prev, s0, 1.d0, toggle, md, .false.)
             if (toggle .neqv. plan) then
                n_fail = n_fail + 1; n_fail_dec = n_fail_dec + 1
             endif
@@ -219,6 +226,11 @@ contains
             err_p = abs(phase - phase_d)
             max_p = max(max_p, err_p)
             if (.not. (err_p <= TOL_R)) n_fail = n_fail + 1
+         endif
+         call test_rng%export(rng_state)
+         if (any(rng_state /= next_state)) then
+            write(error_unit,*) 'wrong random state after decision',variant,dir,n,toggle
+            n_fail = n_fail+1
          endif
          ! dense state follows the planned decision
          do nf = 1, NFL
@@ -234,13 +246,13 @@ contains
          enddo
          if (plan) fd(n) = k
          if (dir > 0) then
-            Call Local_wrap([field_view_t(trial,updates=work_local)], G, NS, NFL, 1, n, NT, hs, 2, +1, .false.)
+            Call Local_wrap([field_view_t(trial,test_rng,0,updates=work_local)], G, NS, NFL, 1, n, NT, hs, 2, +1, .false.)
          else
             hs(1) = trial%f(n, NT)
-            Call Local_wrap([field_view_t(trial,updates=work_local)], G, NS, NFL, 1, n, NT, hs, 1, -1, .false.)
+            Call Local_wrap([field_view_t(trial,test_rng,0,updates=work_local)], G, NS, NFL, 1, n, NT, hs, 1, -1, .false.)
          endif
       enddo
-      call Local_flush([field_view_t(trial,updates=work_local)], G, NS, NFL, 1, LOCAL_SLICE_END)
+      call Local_flush([field_view_t(trial,test_rng,0,updates=work_local)], G, NS, NFL, 1, LOCAL_SLICE_END)
       if (variant == 'delayed' .or. variant == 'submatrix') call Lowrank_finalize()
       call Local_update_pick('standard')
       gerr = 0.d0

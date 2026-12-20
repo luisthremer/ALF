@@ -35,6 +35,11 @@ Verified 2026-11-25 by reading files; "unverified" marks anything not run.
   `Upgrade2` (mode Final, every variant of the slot local_update) appends `nt n_op Re(R) Im(R) Weight ranf toggle` to
   `trace_updates.txt` (`Prog/debug/Trace_updates_mod.F90`); diff the files of two runs that differ only in
   `Sequential_scheme`. Without the macro the build is unchanged.
+- `walkers-references` and `walkers-probe` use the independent `walkers-seed-layout` executable
+  from the same CMake build to check the native RNG record widths before reading any fields.
+  For standalone `walker_gate.py --a1`, source the matching `configure.sh` first so the script can
+  compile `testsuite/walkers/seed_layout.F90` with `ALF_FC` (default `gfortran`), or supply the
+  executable with `--seed-probe`. The comparison still uses the original checkpoint bytes.
 - Timing macro `ALF_TIMERS` was removed at P2.4 step 4; the last tree with it is the tag `archive/timers-mod` (CG-ALF T8 rebuilds a compile-time timing flag from it).
 - `DEBUG` (ticket #17): debug build, macro `-DALF_DEBUG` for `Libraries/Modules` and `Prog` (`make clean` when switching). It reads the debug
   namelist named by `Debug_file` in `&VAR_QMC` (fault injection, self-tests, traces, profiling, replay) and prints a red DEBUG BUILD banner

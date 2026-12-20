@@ -220,7 +220,7 @@ contains
     Do v = 1, nw_
        wk(v) = trial
        wk(v)%f = fin(:, :, v)
-       streams(v)%words = rng0(:, v)
+       Call streams(v)%restore(rng0(:,v),0,v)
     Enddo
   End Subroutine prepare
 
@@ -232,7 +232,7 @@ contains
     fout = (0.d0, 0.d0); rout = 0
     Do v = 1, nw_
        fout(:, :, v) = wk(v)%f
-       rout(:, v) = streams(v)%words
+       Call streams(v)%export(rout(:,v))
     Enddo
   End Subroutine collect
 
@@ -373,7 +373,7 @@ contains
   ! at every slice. Keep the stream position across the sweep reversal.
   Subroutine scheduled_sweep(scheme)
     Character(*), intent(in) :: scheme
-    Integer :: pass, outer, inner, v, step, slice, order(2)
+    Integer :: pass, outer, inner, v, step, slice, order(2), rg(ksize,NW)
     Type(field_view_t) :: lane(1)
 
     Call Local_update_pick(scheme)
@@ -389,8 +389,7 @@ contains
              If (mod(step,2) == 1) order = [2,1]
              v = outer
              If (pass == 2) v = order(inner)
-             lane(1) = field_view_t(wk(v),logical_id=v,updates=work_group(v))
-             Call random_seed(put=streams(v)%words)
+             lane(1) = field_view_t(wk(v),streams(v),logical_id=v,updates=work_group(v))
              Gs = Gg(:,:,:,v)
              If (step <= L) then
                 Call WRAPGRUP(lane, Gs, step-1, phg(v), .false., 1, NOP, 0, .false., 0.d0, 0.d0, 0, 0.d0, 0.d0)
@@ -398,7 +397,6 @@ contains
                 slice = 2*L-step+1
                 Call WRAPGRDO(lane, Gs, slice, phg(v), .false., 1, NOP, 0, .false., 0.d0, 0.d0, 0, 0.d0, 0.d0)
              Endif
-             Call random_seed(get=streams(v)%words)
              Gg(:,:,:,v) = Gs
              If (work_group(v)%pending%n_pend /= 0) Call fail('pending after slice')
           Enddo
@@ -410,7 +408,8 @@ contains
        Else
           Do v = 1,2
              If (any(Gg(:,:,:,v) /= Gref(:,:,:,v)) .or. phg(v) /= phref(v)) Call fail('scheduled G or phase')
-             If (any(wk(v)%f /= fref(:,:,v)) .or. any(streams(v)%words /= rngref(:,v))) Call fail('scheduled fields or RNG')
+             Call streams(v)%export(rg(:,v))
+             If (any(wk(v)%f /= fref(:,:,v)) .or. any(rg(:,v) /= rngref(:,v))) Call fail('scheduled fields or RNG')
           Enddo
        Endif
     Enddo
@@ -423,33 +422,33 @@ contains
     ! reference: every walker alone through WRAPGRUP (slices 1..L) and WRAPGRDO (L..1)
     Do v = 1, NW
        trial%f = f0(:, :, v)
-       Call random_seed(put=rng0(:, v))
+       Call streams(v)%restore(rng0(:,v),0,v)
        Gs = G0(:, :, :, v)
        Phase = ph0(v)
        Do t = 1, L
-          Call WRAPGRUP([field_view_t(trial,updates=work_local)], Gs, t - 1, Phase, .false., 1, NOP, 0, .false., 0.d0, 0.d0, 0, 0.d0, 0.d0)
+          Call WRAPGRUP([field_view_t(trial,streams(v),v,updates=work_local)], Gs, t - 1, Phase, .false., 1, NOP, 0, .false., 0.d0, 0.d0, 0, 0.d0, 0.d0)
        Enddo
        Do t = L, 1, -1
-          Call WRAPGRDO([field_view_t(trial,updates=work_local)], Gs, t, Phase, .false., 1, NOP, 0, .false., 0.d0, 0.d0, 0, 0.d0, 0.d0)
+          Call WRAPGRDO([field_view_t(trial,streams(v),v,updates=work_local)], Gs, t, Phase, .false., 1, NOP, 0, .false., 0.d0, 0.d0, 0, 0.d0, 0.d0)
        Enddo
        Gref(:, :, :, v) = Gs
        phref(v) = Phase
        fref(:, :, v) = trial%f
-       Call random_seed(get=rngref(:, v))
+       Call streams(v)%export(rngref(:,v))
        nflip(v) = count(fref(:, :, v) /= f0(:, :, v))
     Enddo
     ! A group of one uses its own fields and the current intrinsic stream.
     trial%f = f0(:, :, 1)
-    Call random_seed(put=rng0(:, 1))
+    Call streams(1)%restore(rng0(:,1),0,1)
     Gg = G0
     phg = ph0
     Do t = 1, L
-       Call Wrapgr_group([field_view_t(trial,updates=work_local)], Gg(:, :, :, 1:1), 1, t - 1, phg(1:1), +1)
+       Call Wrapgr_group([field_view_t(trial,streams(1),1,updates=work_local)], Gg(:, :, :, 1:1), 1, t - 1, phg(1:1), +1)
     Enddo
     Do t = L, 1, -1
-       Call Wrapgr_group([field_view_t(trial,updates=work_local)], Gg(:, :, :, 1:1), 1, t, phg(1:1), -1)
+       Call Wrapgr_group([field_view_t(trial,streams(1),1,updates=work_local)], Gg(:, :, :, 1:1), 1, t, phg(1:1), -1)
     Enddo
-    Call random_seed(get=rg(:, 1))
+    Call streams(1)%export(rg(:,1))
     If (any(Gg(:, :, :, 1) /= Gref(:, :, :, 1)) .or. phg(1) /= phref(1) .or. &
          & any(trial%f /= fref(:, :, 1)) .or. any(rg(:, 1) /= rngref(:, 1))) Call fail('slice: group of one')
     ! the group: one call per slice
@@ -457,10 +456,10 @@ contains
     phg = ph0
     Call prepare(NW, f0)
     Do t = 1, L
-       Call Wrapgr_group([(field_view_t(wk(v), streams(v),updates=work_group(v)),v=1,NW)], Gg, NW, t - 1, phg, +1)
+       Call Wrapgr_group([(field_view_t(wk(v), streams(v),v,updates=work_group(v)),v=1,NW)], Gg, NW, t - 1, phg, +1)
     Enddo
     Do t = L, 1, -1
-       Call Wrapgr_group([(field_view_t(wk(v), streams(v),updates=work_group(v)),v=1,NW)], Gg, NW, t, phg, -1)
+       Call Wrapgr_group([(field_view_t(wk(v), streams(v),v,updates=work_group(v)),v=1,NW)], Gg, NW, t, phg, -1)
     Enddo
     Call collect(NW, fg, rg)
     Do v = 1, NW

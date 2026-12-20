@@ -1,5 +1,14 @@
 # Log of backward compatibility changes and critical bugs
 
+### 2026-12-20 Random draws in Hamiltonian extensions (#358)
+
+Recompile custom Hamiltonians. In overrides of `Hamiltonian_set_nsigma`, `Global_move`,
+`Global_move_log_T0`, `Global_move_tau` and `Global_MALA_move`, add `rng` after `nsigma`.
+Declare `Type(legacy_rng_t), intent(inout) :: rng` from `Random_Wrap`. Use `rng%uniform()`,
+`rng%gaussian()` and `rng%choose(n)` in place of `ranf_wrap()`, `rang_wrap()` and `nranf(n)`.
+Pass this handle to `nsigma%flip(n,nt,rng)` and `nsigma%set(rng)`. Keep conditional draws in
+the original order. Analysis programs can keep their existing generator calls.
+
 ### 2026-12-20 Random stream after a restart (#358)
 
 A text or HDF5 checkpoint with zero as the first word of the saved Fortran random state

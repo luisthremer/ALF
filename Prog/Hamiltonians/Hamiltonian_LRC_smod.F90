@@ -124,7 +124,7 @@
       Use WaveFunction_mod
       Use Lattices_v3
       Use MyMats
-      Use Random_Wrap
+      Use Random_Wrap, only: legacy_rng_t
       Use Files_mod
       Use Matrix
       Use Observables
@@ -756,12 +756,13 @@ dest_scal(2)%Obs_vec(1)  =  dest_scal(2)%Obs_vec(1) + Zpot * ZP*ZS
 !>  Note that Ndim = size(Op_V,1)
 !> \endverbatim
 !--------------------------------------------------------------------
-        Subroutine Global_move_tau(nsigma, T0_Proposal_ratio, S0_ratio, &
+        Subroutine Global_move_tau(nsigma, rng, T0_Proposal_ratio, S0_ratio, &
              &                     Flip_list, Flip_length,Flip_value,ntau)
 
 
           Implicit none
           Type(Fields), intent(in) :: nsigma
+          Type(legacy_rng_t), intent(inout) :: rng
           Real (Kind = Kind(0.d0))   ,INTENT(OUT) :: T0_Proposal_ratio,  S0_ratio
           Integer                    ,INTENT(OUT) :: Flip_list(:)
           Complex (Kind = Kind(0.d0)),INTENT(OUT) :: Flip_value(:)
@@ -779,7 +780,7 @@ dest_scal(2)%Obs_vec(1)  =  dest_scal(2)%Obs_vec(1) + Zpot * ZP*ZS
              V(ns)  = real(nsigma%f(ns,ntau))
           enddo
           !Call LRC_draw_field(Percent_change, Dtau, nsigma%f(:,ntau), Flip_value(:),N_SUN)
-          Call LRC_draw_field(Percent_change, Dtau, V, V1 ,N_SUN)
+          Call LRC_draw_field(Percent_change, Dtau, V, V1 ,N_SUN,rng)
           do ns = 1,n 
              Flip_value(ns)  = cmplx( V1(ns),  0.d0,  Kind(0.d0))
           enddo
