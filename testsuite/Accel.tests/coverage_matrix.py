@@ -45,7 +45,7 @@ ACCEL = '&ACCEL\nSequential_scheme = "auto"\n/\n'
 TD = " (time-displaced)"
 
 
-def read_table(path):
+def read_table(path, host_pivot=False):
     rows = {}
     for line in open(path):
         if not line.strip() or line.lstrip().startswith("#"):
@@ -53,6 +53,10 @@ def read_table(path):
         f = [x.strip() for x in line.split("|")]
         if len(f) != 8:
             sys.exit("%s: expected 8 fields: %s" % (path, line))
+        if host_pivot:
+            # All three offload backends order the columns on the host in
+            # the individual tau solver. Only Ltau=1 calls that solver.
+            f[3] = f[3].replace("host-assisted (", "host-assisted (la_zqrpp, ", 1)
         rows[f[0]] = {1: tuple(f[1:4]), 0: tuple(f[4:7]), "why": f[7]}
     return rows
 
@@ -134,7 +138,8 @@ def cells(blocks, ltau):
             + blocks.get("observables", []))
     eq = cell(eq_e, [] if any(i.startswith("observable") for _, i, _ in eq_e) else ["equal-time observables"])
     has = [n for n, ok in (("tau pass", any(i.startswith("tau pass") for _, i, _ in td_e)),
-                           ("time-displaced observables", any(i.endswith(TD) for _, i, _ in td_e))) if ok]
+                           ("time-displaced observables", any(i.startswith("observable ") and i.endswith(TD)
+                                                               for _, i, _ in td_e))) if ok]
     if ltau == 0 and not has:
         td = "n/a"
     else:
@@ -150,8 +155,9 @@ def main():
     ap.add_argument("--mpiexec", default="")
     ap.add_argument("--table", default=os.path.join(HERE, "coverage_matrix.txt"))
     ap.add_argument("--only", default="")
+    ap.add_argument("--host-pivot", action="store_true", help="expect host pivot ordering in the tau solver")
     a = ap.parse_args()
-    rows = read_table(a.table)
+    rows = read_table(a.table, a.host_pivot)
     errors = ["table: " + e for e in table_errors(rows)] + model_errors(rows)
     for e in errors:
         print(e)
@@ -178,6 +184,14 @@ def main():
                 failed += 1
                 continue
             bad = [(c, w, g) for c, w, g in zip(COLUMNS, rows[model][ltau], cells(blocks, ltau)) if w != g]
+            if ltau:
+                # The host contribution to the weights must never stand in for
+                # a time-displaced observable in the coverage plan.
+                damaged = dict(blocks, measure=[e for e in blocks.get("measure", [])
+                                                 if not (e[1].startswith("observable ") and e[1].endswith(TD))])
+                observed = cells(damaged, ltau)[2]
+                if "missing time-displaced observables" not in observed:
+                    bad.append(("tau control", "missing time-displaced observables", observed))
             print("%-30s %s" % (name, "ok" if not bad else "FAIL"))
             for c, w, g in bad:
                 print("  %-15s expected: %s\n  %-15s got:      %s" % (c, w, "", g))

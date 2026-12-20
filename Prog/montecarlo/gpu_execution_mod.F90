@@ -55,10 +55,11 @@ Module gpu_execution_mod
   Use gpu_vxb_mod, only: vertex_passes=>n_pass, vertex_blocks=>n_blk
   Use gpu_update_mod, only: gpu_individual_ratios, gpu_local_group_plan, gpu_group_ratios, gpu_group_updates, gpu_group_wraps, gpu_upd_enabled
   Use householder_qr_device_mod, only: gpu_individual_steps
+  Use gpu_stab_mod, only: gpu_precision_map_bytes
   Use gpu_stab_group_mod, only: gpu_stab_group_plan, gpu_stab_group_setup, gpu_stab_group_pack, gpu_stab_group_finalize, &
        & group_stab_stats_t, gpu_stab_group_stats
   Use gpu_measure_mod, only: gpu_measure_group_plan, gpu_measure_group_setup, gpu_measure_finalize, &
-       & group_measure_stats_t, gpu_measure_group_stats, gpu_individual_eq, gpu_individual_tau
+       & group_measure_stats_t, gpu_measure_group_stats, gpu_individual_eq, gpu_individual_tau, gpu_scalar_map_bytes
   Use gpu_tau_mod, only: gpu_tau_group_plan, gpu_tau_group_setup, gpu_tau_group_finalize, &
        & group_tau_stats_t, gpu_tau_group_stats, gpu_individual_passes => n_pass
   Implicit none
@@ -68,7 +69,7 @@ Module gpu_execution_mod
   Integer(int64) :: completed=0
   Character(10) :: schedule='inactive'
   Character(7) :: target_name='off'
-  Integer(int64) :: before(6)=0
+  Integer(int64) :: before(6)=0, scalar_before=0, precision_before=0
 
 Contains
 
@@ -154,6 +155,8 @@ Contains
     Character(512) :: line
     completed=0
     before=individual_counts()
+    scalar_before=gpu_scalar_map_bytes
+    precision_before=gpu_precision_map_bytes
     schedule='inactive'
     target_name='off'
     If (residence%shape%with_local) Then
@@ -219,6 +222,11 @@ Contains
     Endif
     Write(line,'(a,4(a,i0))') 'GPU local totals',' proposals=',proposals,' ratios=',ratios, &
          & ' passes=',vertex_passes,' blocks=',vertex_blocks
+    Call info_line(line)
+    ! Logical payload of the two scalar tofrom reductions, per direction.
+    ! These implicit maps are separate from explicit Sync transfers.
+    Write(line,'(a,2(a,i0))') 'GPU mapped reductions',' scalar_bytes=',gpu_scalar_map_bytes-scalar_before, &
+         & ' precision_bytes=',gpu_precision_map_bytes-precision_before
     Call info_line(line)
     Call report_work(calls)
   End Subroutine

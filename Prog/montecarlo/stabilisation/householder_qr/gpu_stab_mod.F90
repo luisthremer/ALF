@@ -138,6 +138,7 @@ Module gpu_stab_mod
 
   Private
   Public :: gpu_column_norm, is_nonfinite, div_re, gpu_scale_guard
+  Integer(int64), public, protected :: gpu_precision_map_bytes=0
   Public :: h2_overflow_stop, PH_ABORT, gpu_tpup_entry
   Public :: gpu_qr_phase, gpu_cgr_factor_phase, gpu_tracked_phase, gpu_lu_products, gpu_column_deviation
   Public :: gpu_stab_on, gpu_stab_setup, gpu_stab_finalize, gpu_stab_prepare, gpu_stab_require
@@ -3178,6 +3179,7 @@ Contains
        enddo
        st_pw(j) = cs
     enddo
+    gpu_precision_map_bytes = gpu_precision_map_bytes + (storage_size(xm)+storage_size(na)+storage_size(nb))/8
     !$omp target teams distribute parallel do num_teams(1) thread_limit(1)
     do ser_i = 1, 1
     xs = 0.d0

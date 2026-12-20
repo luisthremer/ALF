@@ -77,14 +77,26 @@ def verify(text, target, width, case, *, bins=2, sweeps=1, owners=4, window=(1, 
         calls = 0 if disabled else groups * calls
         offload = width if calls and target == "device" else 0
         row = expect(text, f"GPU work {slot}", calls=calls, width=width if calls else 0, offload_width=offload)
+        if slot in ("measure_eq", "measure_tau"):
+            require(row.get("assisted") == ("yes" if calls else "no"), f"incorrect assistance for {slot}")
         if schedule == "individual" and slot == "time_displaced":
             require(row.get("assisted") == ("yes" if target == "device" and tau else "no"),
                     "missing or spurious time-displaced host pivot sort")
         if schedule == "resident":
             require(row.get("assisted") == ("yes" if calls and slot != "propagate_slice" else "no"),
                     f"incorrect assistance for {slot}")
+    # Each Hubbard equal-time sample requests three complex scalar
+    # reductions (kinetic, interaction, density). Groups fetch a pool.
+    scalar_bytes = 16 * 3 * groups * eq if schedule == "individual" else 0
+    # Default individual stabilisation fuses its check. The tau pass
+    # compares G00, GTT, GT0 and G0T separately at each wrap per flavour.
+    precision_bytes = 16 * 4 * nstm * case.flavours * tau * groups if schedule == "individual" else 0
+    expect(text, "GPU mapped reductions", scalar_bytes=scalar_bytes, precision_bytes=precision_bytes)
     if disabled:
         return
+    require(re.search(r"host-assisted\s+model signs and weights\s", text), "missing model bookkeeping")
+    if tau:
+        require(re.search(r"host-assisted\s+model weights \(time-displaced\)", text), "missing time-displaced weights")
     # Explicit standard scheme, no vertex blocks in these runs.
     proposals = count * 2 * n * case.vertices
     expect(text, "GPU local totals", proposals=proposals, ratios=proposals // width, passes=0, blocks=0)
@@ -146,6 +158,10 @@ def check_mutations(text, target, width, case, **kwargs):
         changes += [edit("GPU work measure_eq", "calls", 1), edit("GPU work stabilise", "assisted", "no"),
                     balanced + "\n resident G               to host  0/1  0/4096\n",
                     re.sub(r"(sweeps: to device )\d+", r"\g<1>0", text)]
+    changes.append(edit("GPU mapped reductions", "scalar_bytes", 1))
+    changes.append(edit("GPU mapped reductions", "precision_bytes", 1))
+    changes.append(edit("GPU work measure_eq", "assisted", "no"))
+    changes.append(edit("GPU work measure_tau", "assisted", "no" if case.edits["Ltau"] else "yes"))
     for damaged in changes:
         require(damaged != text, "ineffective mutation")
         try:

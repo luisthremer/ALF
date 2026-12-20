@@ -137,7 +137,11 @@ A grouped call counts once. `width` gives the number of walkers it covers and `o
 is zero for initial-device execution or inactive work. The separate assistance column uses
 the coverage declarations. Host pivot ordering, scalar accumulation, decision work and bin
 output appear in the coverage or copy tables. The copy table separates setup from sweeps
-and counts explicit transfers by reason. Independent traces are needed for runtime copies.
+and counts explicit transfers by reason. `GPU mapped reductions` gives the logical payload
+in each direction of the individual observable and precision scalar reductions after setup.
+These OpenMP maps are separate from the explicit transfers. A compiler can initialise
+a reduction on the device or pass values with the kernel arguments. Use a trace to
+measure actual traffic, including launch arguments and the runtime's own copies.
 Require a clean exit and one `FIN TIME` in addition to the teardown report.
 
 ### Width-one walker ownership

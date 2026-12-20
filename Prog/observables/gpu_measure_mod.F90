@@ -110,7 +110,7 @@ Use measure_mod, only: Measure_eq_host, Measure_tau_host
      Integer(int64) :: scalar_bytes=0, weight_bytes=0, bin_bytes=0
   End type
   Type(group_measure_stats_t) :: m_counts
-  Integer(int64), public, protected :: gpu_individual_eq=0,gpu_individual_tau=0
+  Integer(int64), public, protected :: gpu_individual_eq=0,gpu_individual_tau=0, gpu_scalar_map_bytes=0
   Integer(int64) :: m_flushed_eq,m_flushed_tau
   Public :: k_corr                                   ! test hook (testsuite/GPU.tests/56-kernel-table)
   Public :: gpu_measure_plan_ok                      ! test hook (testsuite/GPU.tests/53-gpu-obs, mode plan)
@@ -337,8 +337,6 @@ Contains
     Call Obs_dev_install(eng_scal,eng_vec,eng_corr,eng_tcorr,eng_wsum,eng_wcorr,eng_recon,eng_trecon)
     Call register_coverage('','')
     If (m_tau) Call gpu_measure_register_tau('')
-    Call Coverage_add('measure','model signs, weights and scalar accumulation',COV_ASSISTED, &
-         & 'host receives reduced scalars and supplies weights for the device group')
     Obs_FT_hook=>null()
     If (m_tau) Call Coverage_add('observables','Fourier transform of tau-resolved observables',COV_ASSISTED, &
          & 'host bin output after pooling in logical ID order')
@@ -580,6 +578,8 @@ Contains
     Character (len=200) :: why
     m_reason = reason; m_treason = treason
     why = reason
+    if (m_eq) call Coverage_add('measure', 'model signs and weights', COV_ASSISTED, &
+         & 'host supplies weights and accumulates reduced scalars in the model')
     if (m_eq .and. m_symm) then       ! how the device measurement applies Symm (both are device code)
        if (residence%shape%measure_steps>0) then
           call Coverage_add('measure', 'Symm half step on resident groups', COV_DEVICE)
@@ -622,6 +622,8 @@ Contains
     else
        why = ''
     endif
+    if (len_trim(why) == 0) call Coverage_add('measure', 'model weights (time-displaced)', COV_ASSISTED, &
+         & 'host supplies weights to the device measurement')
     do i = 1, size(Obs_tau); call put(trim(Obs_tau(i)%File_Latt), KEY_TAU, ' (time-displaced)', why); enddo
   End Subroutine gpu_measure_register_tau
 
@@ -1503,6 +1505,7 @@ Contains
        s = s + ob_tc(t)*elem(ob_te(1,t), ob_te(2,t), ob_te(3,t), ob_te(4,t), nd, nfl, Gm) &
             &          *elem(ob_te(5,t), ob_te(6,t), ob_te(7,t), ob_te(8,t), nd, nfl, Gm)
     enddo
+    gpu_scalar_map_bytes = gpu_scalar_map_bytes + storage_size(s)/8
   End Subroutine k_terms
 
   !> targets g0..g1 (terms from ob_tg(3,g) to the next target's first term - 1, the last to t1): ob_vacc(offset+g) += ZW sum
