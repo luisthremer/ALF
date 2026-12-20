@@ -69,7 +69,8 @@ Module qmc_setup_mod
   Use tempering_mod, only: Tempering_write_info, Tempering_warn_langevin, Tempering_langevin_override
   Use runtime_error_mod, only: Terminate_on_error, ERROR_HAMILTONIAN, ERROR_GENERIC
   Use field_state_mod, only: Fields_define_layout
-  Use Fields_mod, only: Fields_in, Fields_init, field_input_t, Validate_field_input, Stage_field_input
+  Use Fields_mod, only: Fields_in, Fields_init, field_input_t, Validate_field_input, Stage_field_input, Field_input_origin
+  Use rng_selection_mod, only: rng_selection_t, Rng_declare_settings, Rng_startup, Rng_write_info
   Use Hop_mod, only: Hop_mod_init, Hop_declare_settings
   Use measure_mod, only: Measure_declare_settings
   Use lowrank_update_mod, only: Lowrank_init, Lowrank_declare_settings
@@ -88,7 +89,7 @@ Module qmc_setup_mod
   Use Langevin_HMC_mod, only: Langevin_declare_settings
   Use Natural_Constants, only: Eps_small
   Use mpi_shared_memory, only: use_mpi_shm
-  Use comm_mod, only: is_root, comm_size, comm_rank, comm_world, mpi_enabled, comm_world_rank, comm_barrier
+  Use comm_mod, only: is_root, comm_size, comm_rank, comm_world, mpi_enabled, comm_world_rank
   Use qmc_walker_mod, only: qmc_walker_t, Walker_declare_settings, Walker_group_check, Walker_group_size
   Use qmc_sweep_mod, only: Sweep_group_write_info, Sweep_parallel_setup
   Use iso8601_datetime_mod, only: iso8601_datetime
@@ -138,6 +139,7 @@ Module qmc_setup_mod
       Call Forces_declare()
       Call Walker_sync_declare()
       Call Accel_declare_slots()
+      Call Rng_declare_settings()
       Call Accel_check()
       Call Accel_dispatch()
       Call Stab_pick()           ! stops if stab_scheme does not support this build's STAB storage layout
@@ -265,9 +267,12 @@ Module qmc_setup_mod
     !> Group-local IDs keep the legacy configuration numbering. Resolve every
     !> input before the first model draw. For one walker per process the
     !> optional seed index stays absent: the world root distributes the seeds.
-    Subroutine Setup_walker_fields(walkers, N_op)
+    Subroutine Setup_walker_fields(walkers, N_op, selection)
       Type (qmc_walker_t), intent(inout) :: walkers(:)
       Integer,             intent(in)    :: N_op
+      Type(rng_selection_t), intent(out), optional :: selection
+      Type(rng_selection_t) :: decision
+      Logical :: continuation, binary
       Type(field_input_t) :: source(size(walkers))
       Integer :: iw, N_w, parameter_group, first_id
 
@@ -286,9 +291,10 @@ Module qmc_setup_mod
       Do iw = 1, N_w
          Call Stage_field_input(source(iw),N_op,Ltrot)
       Enddo
-      ! A missing or unreadable record on another rank must stop this rank
-      ! before it can enter the seed distribution or draw in a model hook.
-      Call comm_barrier(comm_world())
+      ! The collective selection also waits for every rank to finish validation.
+      Call Field_input_origin(source,continuation,binary)
+      Call Rng_startup(continuation,binary,decision)
+      If (present(selection)) selection = decision
       Do iw = 1, N_w
          walkers(iw)%parameter_group = parameter_group
          walkers(iw)%logical_id = first_id+iw-1
@@ -404,12 +410,13 @@ Module qmc_setup_mod
     !> Writes the run parameters to the info file (group root only).
     !> chunk_size_gb is read only in MPI builds.
     !--------------------------------------------------------------------
-    Subroutine Write_info_parameters(nsigma, file_info, NSTM, N_op, chunk_size_gb)
+    Subroutine Write_info_parameters(nsigma, file_info, NSTM, N_op, chunk_size_gb, selection)
       Use Fields_mod, only: Fields
       Type(Fields), intent(in) :: nsigma
       Character (len=*),       intent(in) :: file_info
       Integer,                 intent(in) :: NSTM, N_op
       Real (Kind=Kind(0.d0)),  intent(in) :: chunk_size_gb
+      Type(rng_selection_t),   intent(in) :: selection
       Integer :: n, n1
       Logical :: Toggle, Toggle1
 
@@ -532,6 +539,7 @@ Module qmc_setup_mod
          Call Tempering_write_info(50)
          Call Debug_write_info(50)
          Call Accel_write_info(50)
+         Call Rng_write_info(50,selection,hdf5_enabled)
          Call Coverage_write_host_build(50)     ! a GPU build writes its coverage at the end of Device_setup
          close(50)
       endif

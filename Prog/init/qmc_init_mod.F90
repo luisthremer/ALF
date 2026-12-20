@@ -62,6 +62,7 @@ module qmc_init_mod
   Use lowrank_update_mod, only: Lowrank_finalize
   Use entanglement_mod, only: Init_Entanglement_replicas
   Use iso_fortran_env, only: error_unit
+  Use rng_selection_mod, only: rng_selection_t
   Use qmc_setup_mod, only: Init_hdf5_file, Setup_model, Setup_walker_fields, Setup_update_schemes, Setup_continuous, Write_info_parameters, &
        &                   Write_info_start, Write_info_end, Setup_accel
   Use device_path_mod, only: Device_finalize_walkers
@@ -87,6 +88,7 @@ contains
     Type (qmc_walker_t), allocatable, intent(out) :: walkers(:)
     Integer, intent(out) :: NBin_eff
     Integer :: N_op, iw
+    Type(rng_selection_t) :: selection
 
     chunk_size_gb = 0.d0
     Call Start_parallel()
@@ -104,7 +106,7 @@ contains
     Call apply_CPU_MAX_policy()
 
     allocate(walkers(get_N_walkers()))
-    Call Setup_walker_fields(walkers, N_op)
+    Call Setup_walker_fields(walkers, N_op, selection)
     Call Open_data_file()
 
     Call Control_set_threshold(get_Unstable_threshold())
@@ -121,7 +123,7 @@ contains
     Do iw = 1, size(walkers)
        Call Setup_continuous(walkers(iw))
     Enddo
-    Call Write_info_parameters(walkers(1)%sigma, file_info, walkers(1)%NSTM, N_op, chunk_size_gb)
+    Call Write_info_parameters(walkers(1)%sigma, file_info, walkers(1)%NSTM, N_op, chunk_size_gb, selection)
 
   end Subroutine QMC_init
 

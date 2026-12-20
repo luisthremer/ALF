@@ -26,14 +26,19 @@ def main():
     command = [*shlex.split(args.mpiexec), str(args.exe.resolve())]
     template = (args.start / "parameters").read_text()
     suffix = ".h5" if args.hdf5 else ""
+    kind = "hdf5" if args.hdf5 else "text"
     failures = []
     passed = []
 
-    def run(name, *, inputs=None, count=1, refuse=None, seeds=True):
+    def run(name, request=None, *, extra="", inputs=None, count=1, refuse=None, seeds=True):
         folder = root / name
         folder.mkdir()
         parameters = template
         edits = dict(NSweep=1, NBin=1, Ltau=0, N_walkers=count)
+        if request is not None or extra:
+            edits["Accel_file"] = '"accel"'
+            setting = "" if request is None else f'rng = "{request}"\n'
+            (folder / "accel").write_text(f"&ACCEL\n{setting}{extra}/\n")
         for field, value in edits.items():
             parameters, n = re.subn(rf"(?im)^[ \t]*{field}[ \t]*=.*$", f"{field} = {value}", parameters)
             require(n == 1, f"{field} escaped the fixture")
@@ -65,6 +70,20 @@ def main():
                 require(all((folder / f).read_bytes() == data for f, data in (inputs or {}).items()), "changed input")
             else:
                 require(process.returncode == 0 and "FIN TIME:" in info, "failed run")
+                source = "file" if request is not None else "untuned default"
+                value = request or "auto"
+                require(len(re.findall(rf'(?m)^ rng + = "{value}" +\({source}\) *$', info)) == 1,
+                        f"missing setting or source {value} {source}")
+                selection = f" RNG requested={value} effective=fortran stream=1 state=1"
+                require(info.splitlines().count(selection) == 1, "wrong generator or version")
+                if inputs:
+                    mode = f" RNG mode=continue input=legacy-{kind} reason=stored generator"
+                else:
+                    reason = "initial policy" if value == "auto" else "explicit request"
+                    mode = f" RNG mode=fresh input=none reason={reason}"
+                require(info.splitlines().count(mode) == 1, "wrong restart provenance")
+                require(" RNG owner=parameter group and logical walker" in info and
+                        "legacy files cannot verify runtime or remapped IDs" in info, "missing limits")
                 require(all((folder / f"confout_{i}{suffix}").is_file() for i in range(count * args.ranks)),
                         "incomplete checkpoint")
             passed.append(name)
@@ -78,10 +97,24 @@ def main():
     with tempfile.TemporaryDirectory(prefix="rng-startup-", dir=".") as scratch:
         root = Path(scratch)
         reference = run("absent")
+        auto = run("auto", "auto")
+        explicit = run("explicit", "fortran")
+        run("unknown", "fortran-extra", refuse="rng must be auto, fortran or philox", seeds=False)
+        run("disabled", "philox", refuse="Philox requires complete checkpoint support", seeds=False)
+        run("experimental", "philox", extra="allow_experimental = .true.\n",
+            refuse="Philox requires complete checkpoint support", seeds=False)
+        run("twice", "auto", extra='rng = "fortran"\n', refuse="is set twice", seeds=False)
+        for key in ("rng_format", "configuration_import"):
+            run(key, extra=f"{key} = 1\n", refuse=f"unknown setting {key}", seeds=False)
         restart = saved(reference)
         require(restart, "missing legacy fixture")
-        run("resume", inputs=restart)
+        base = run("resume", inputs=restart)
+        resumed = run("match", "fortran", inputs=restart)
+        run("conflict", "philox", inputs=restart, refuse="conflicts with the saved RNG", seeds=False)
         run("marker", inputs={f"confin_{i}": b"#ALF_RESTART 2\n" for i in range(args.ranks)}, refuse="invalid legacy seed", seeds=False)
+        if not args.hdf5 and not failures:
+            require(saved(reference) == saved(auto) == saved(explicit), "changed fresh native trajectory")
+            require(saved(base) == saved(resumed), "changed continuation")
         # No missing file may silently turn a subset of a run into a new stream.
         if not args.one_only:
             count = 2 if args.ranks == 1 else 1

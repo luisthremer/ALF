@@ -10,6 +10,20 @@ target_link_libraries(accel-config ${LIB_LIST})
 if("${FLAG_LIST}" MATCHES "-DMPI")
   find_package(MPI REQUIRED COMPONENTS Fortran)
 endif()
+# Validate the policy with synthetic inventories only. The executable never reads a checkpoint.
+add_executable(rng-selection rng_selection.F90)
+target_compile_options(rng-selection PRIVATE ${FLAG_LIST})
+target_include_directories(rng-selection PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../Prog"
+  "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+target_link_libraries(rng-selection "${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/rng_selection_mod.o" ${LIB_LIST})
+if("${FLAG_LIST}" MATCHES "-DMPI")
+  add_test(NAME rng-selection COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 2 ${MPIEXEC_PREFLAGS}
+    $<TARGET_FILE:rng-selection> ${MPIEXEC_POSTFLAGS} 2)
+else()
+  add_test(NAME rng-selection COMMAND rng-selection 1)
+endif()
+set_tests_properties(rng-selection PROPERTIES TIMEOUT 90 ENVIRONMENT "OMP_NUM_THREADS=1")
+
 foreach(case_msg "experimental|test_slot = trial is experimental; set allow_experimental = .true."
     "allow-bad|allow_experimental = yes is not .true. or .false."
     "allowed|test_slot +=  *trial +\\(file\\) experimental.*accel-config allowed: OK"

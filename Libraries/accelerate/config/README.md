@@ -20,6 +20,18 @@ N_delay           = 64            ! used by delayed, submatrix, auto: >= 1 fixed
 /
 ```
 
+Use `rng = "fortran"` in `&ACCEL` to pin the existing generator. Omitting `rng` selects `"auto"`.
+For fresh runs both choices use Fortran on every backend. On continuation the saved generator takes
+precedence and an explicit conflict stops the run before any walker draws. Keep the original `seeds` input
+for model setup. A complete legacy restart restores the stored native words, including a leading zero.
+The files carry no proof of the original runtime or of a changed owner mapping. Use the same runtime
+and preserve the file-to-walker mapping. See the requested setting, effective generator, stream and
+state versions, restart mode, format and reason in `info`.
+
+The only other recognized choice, `rng = "philox"`, is reserved for internal tests. Public runs refuse it
+even with `allow_experimental` because legacy checkpoints cannot store the complete state. A generator
+request cannot import a configuration. There is no format setting. See [ADR 0014](../../../docs/adr/0014-random-stream-continuity.md).
+
 Ready-made files per machine (machine files) sit next to the job scripts in `Scripts_and_Parameters_files/`
 (`Accel_<machine>`: `Accel_SuperMUC-NG-Phase2` (Max 1550: QR without the vendor routine, vertex chain of tV and Kondo on a host core), `Accel_A30`, `Accel_Helma`). Each setting in them cites its measurement; the speed settings that were slower on a machine stay off there, and `gpu_meas_symm_fact` is a commented line in both GPU files (ticket #58). The test `accel-startup` reads every machine file and checks that each of its settings is listed with source (file) in the GPU INFO box. The run stops at start-up on an unknown name, a value of the wrong type or out of range, a
 setting the chosen variant does not use, a name set twice, and an experimental variant without

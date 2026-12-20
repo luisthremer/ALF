@@ -58,7 +58,7 @@
        Public Fields, Fields_in, Fields_out
        Public Fields_init
        Public Field_Phi, Field_Gama
-       Public Chain_seed, Validate_field_input, Stage_field_input, field_input_t
+       Public Chain_seed, Validate_field_input, Stage_field_input, Field_input_origin, field_input_t
 
        Private
 
@@ -205,6 +205,25 @@
         Call Read_checkpoint(source%saved,source%FILE_TG,source%FILE_TG_H5,source%LCONF_H5,source%words)
         Call Fields_test(source%saved)
       End Subroutine Stage_field_input
+
+      !> @brief Summarise the validated inventory without transferring ownership.
+      !> @details All expected records must be staged, or none for a fresh start.
+      Subroutine Field_input_origin(sources, continuation, binary)
+        Type(field_input_t), intent(in) :: sources(:)
+        Logical, intent(out) :: continuation,binary
+        Integer :: iw
+        If (size(sources)==0) Call Terminate_on_error(ERROR_FIELDS,__FILE__,__LINE__)
+        binary = sources(1)%LCONF_H5
+        continuation = sources(1)%LCONF .or. binary
+        Do iw=1,size(sources)
+           If ((allocated(sources(iw)%words) .neqv. continuation) .or. &
+                & (allocated(sources(iw)%saved%f) .neqv. continuation) .or. &
+                & (sources(iw)%LCONF_H5 .neqv. binary)) then
+              Write(error_unit,*) 'ERROR: incomplete restart inventory'
+              Call Terminate_on_error(ERROR_FIELDS,__FILE__,__LINE__)
+           Endif
+        Enddo
+      End Subroutine Field_input_origin
 
       Subroutine Read_checkpoint(sigma, text_file, h5_file, binary, words)
         Type(Fields), intent(inout) :: sigma

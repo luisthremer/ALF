@@ -369,6 +369,15 @@
         CALL h5fopen_f(filename, H5F_ACC_RDONLY_F, file_id, hdferr)
         if (hdferr /= 0) call conf_h5_error("cannot be opened as an HDF5 file")
 
+        ! Never interpret a versioned or ambiguous record as a legacy restart.
+        ! No versioned payload is opened or read by the legacy adapter.
+        Call h5aexists_f(file_id,"restart_version",exists,hdferr)
+        If (hdferr/=0 .or. exists) Call conf_h5_error("unsupported versioned checkpoint metadata")
+        Call h5lexists_f(file_id,"restart_version",exists,hdferr)
+        If (hdferr/=0 .or. exists) Call conf_h5_error("unsupported versioned checkpoint metadata")
+        Call h5lexists_f(file_id,"rng",exists,hdferr)
+        If (hdferr/=0 .or. exists) Call conf_h5_error("unsupported versioned checkpoint metadata")
+
         !Open and read random seed dataset
         dset_name = "seed"
         call dataset_shape(dset_name)

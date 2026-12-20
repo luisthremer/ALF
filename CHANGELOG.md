@@ -1,5 +1,13 @@
 # Log of backward compatibility changes and critical bugs
 
+### 2026-12-20 Random generator selection (#340)
+
+The acceleration file accepts `rng = "auto"` (default) or `rng = "fortran"` for public runs.
+Both keep the existing Fortran generator on every backend. The `info` file now records
+the request, effective generator, stream and state versions, input mode and selection
+reason. Philox remains internal until complete checkpoint support is available.
+Versioned markers in otherwise legacy input are rejected to prevent a false continuation.
+
 ### 2026-12-20 Partial restart inventories (#368)
 
 A missing `confin_0` could start a fresh run even when another expected walker

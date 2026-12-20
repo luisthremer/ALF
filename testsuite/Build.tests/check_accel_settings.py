@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Every declared acceleration setting is read by some code (ticket luisthremer/ALF#15, ADR 0004, design principle 20).
 
-A setting is declared with Accel_declare_slot('<name>', ...), Accel_declare_flag / _number / _real('<name>', ...) or
+A setting is declared with Accel_declare_slot('<name>', ...), Accel_declare_flag / _number / _real / _text('<name>', ...) or
 Accel_declare_int(<slot>, <variant>, '<name>', ...) and read with Accel_get_<type>('<name>'), both in Prog/ or Libraries/ (names case-insensitive). A declared name that no
 Accel_get_* reads is a dead setting.
 Usage: check_accel_settings.py [repo-root]. Prints the dead settings and exits 1 if there is one.
@@ -11,7 +11,7 @@ import re
 import sys
 
 LITERAL = re.compile(r"""['"](\w+)['"]""")
-DECLARE = re.compile(r"\bAccel_declare_(slot|int|flag|number|real)\s*\((.*?)\)", re.I)
+DECLARE = re.compile(r"\bAccel_declare_(slot|int|flag|number|real|text)\s*\((.*?)\)", re.I)
 READ = re.compile(r"""\bAccel_get_\w+\s*\(\s*['"](\w+)['"]""", re.I)
 
 
