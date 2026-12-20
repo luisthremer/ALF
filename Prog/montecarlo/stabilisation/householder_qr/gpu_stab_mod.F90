@@ -1460,6 +1460,8 @@ Contains
           endif
        enddo
     enddo
+    ! Seed Q with the identity before applying the reflectors. A conditional
+    ! store in this fused loop compiled to an all-ones matrix on a device (#357).
     do j = 1, n
        do i = 1, n
           if (i <= j) then
@@ -1467,12 +1469,9 @@ Contains
           else
              R(i,j) = z0
           endif
-          if (i == j) then
-             Q(i,j) = z1
-          else
-             Q(i,j) = z0
-          endif
+          Q(i,j) = z0
        enddo
+       Q(j,j) = z1
     enddo
     enddo
   end subroutine k_dec_mid

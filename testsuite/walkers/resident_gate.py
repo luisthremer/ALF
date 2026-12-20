@@ -104,7 +104,8 @@ def verify(text, target, width, case, *, bins=2, sweeps=1, owners=4, window=(1, 
     nstm = (n + nwrap - 1) // nwrap
     # Up measures 1..n inclusive, down n-1..0. Tau observes the two endpoints.
     eq = sum(window[0] <= t <= window[1] for t in [*range(1, n + 1), *range(n - 1, -1, -1)])
-    ops = dict(propagate_slice=2*n, local_update=2*n*case.vertices, stabilise=2*nstm,
+    hops = 0 if case.edits.get("ham_T") == 0 else 2*n
+    ops = dict(propagate_slice=hops, local_update=2*n*case.vertices, stabilise=2*nstm,
                measure_eq=eq, time_displaced=tau, measure_tau=(n+1)*tau)
     for slot, calls in ops.items():
         calls = 0 if disabled else groups * calls
@@ -127,6 +128,8 @@ def verify(text, target, width, case, *, bins=2, sweeps=1, owners=4, window=(1, 
     if schedule == "individual":
         limits = re.findall(r"(?m)^[ \t]*gpu_fuse_n\s*=\s*(\d+)\b", text)
         require(len(limits) == 1, "missing or repeated fusion limit")
+        if not hops and not case.vertices:
+            require(case.sites <= int(limits[0]), "zero Hamiltonian must exercise fused stabilisation")
         checks = 4 * tau + 2 * (case.sites > int(limits[0]))
         precision_bytes = 16 * checks * nstm * case.flavours * groups
     expect(text, "GPU mapped reductions", scalar_bytes=scalar_bytes, precision_bytes=precision_bytes)

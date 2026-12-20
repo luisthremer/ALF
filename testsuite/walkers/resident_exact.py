@@ -12,13 +12,13 @@ import exact_lib  # noqa: E402
 
 
 def free_check(result, case, offset=0.):
-    # Square 4x4, t=1, no twist, exact hopping. Green_eq counts both
+    # Square 4x4, no twist, exact hopping. Green_eq counts both
     # species. Green_tau is the per-flavour <c(tau) c†(0)> at every k.
     mu = case.edits["ham_chem"] + offset
     beta = case.edits["Beta"]
     nbins = case.edits["NBin"]
     grid = range(4)
-    energies = [-2*(math.cos(k*math.pi/2) + math.cos(q*math.pi/2)) - mu for k in grid for q in grid]
+    energies = [-2*case.edits["ham_T"]*(math.cos(k*math.pi/2) + math.cos(q*math.pi/2)) - mu for k in grid for q in grid]
     filling = [1 / (1 + math.exp(beta * e)) for e in energies]
     kin = 2 * math.fsum(e * f for e, f in zip(energies, filling))
     worst = 0.
@@ -55,18 +55,21 @@ def free_check(result, case, offset=0.):
 
 
 def free_fermions(args, root, layout):
-    for mz, mu in ((True, 0.), (False, 0.3)):
+    # At t=U=mu=0 the propagator is the identity. Exercise the individual
+    # stabilisation with no hopping or field updates to obscure a bad factor.
+    for mz, mu, hopping in ((True, 0., 1.), (False, 0.3, 1.), (True, 0., 0.)):
+        name = f"free-{mz}" if hopping else "zero"
         case = Hubbard(dict(L1=4, L2=4, Beta=2., Dtau=0.1, Nwrap=10, Phi_X=0., NSweep=1, NBin=2, Ltau=1,
-                            Mz=mz, ham_U=0., ham_T=1., ham_chem=mu, Checkerboard=False, Symm=False))
+                            Mz=mz, ham_U=0., ham_T=hopping, ham_chem=mu, Checkerboard=False, Symm=False))
 
         def launch(label, width, **kwargs):
-            return run_case(args, root, layout, case, f"free-{mz}-{label}", width, **kwargs)
+            return run_case(args, root, layout, case, f"{name}-{label}", width, **kwargs)
 
         host = launch("host", 1, disabled=True)
         free_check(host, case)
         null = launch("null", 1, disabled=True, edits=dict(Nwrap=5))
         tol = tolerance(host, null)
-        for width in (1, 2, 4):
+        for width in ((1, 2, 4) if hopping else (1,)):
             trial = launch(width, width)
             compare(trial, host, tol)
             free_check(trial, case)

@@ -1,5 +1,14 @@
 # Log of backward compatibility changes and critical bugs
 
+### 2026-12-20 Individual GPU stabilisation on small matrices (#357)
+
+The fused Householder decomposition in M2 could start the construction of Q with an
+all-ones matrix. At dimension 16 on an RTX 4060 with NVHPC 25.5 this changed
+acceptance probabilities before the stability guard stopped the run. In a replay,
+11 proposals would have taken different decisions without forcing.
+The kernel now initialises Q one column at a time. Check affected runs before using
+their results. The fusion cutoff and the stability checks are unchanged.
+
 ### 2026-12-20 Text restart of type-4 fields (#382)
 
 Some Fortran runtimes rounded the continuous imaginary part of type-4 fields when writing
