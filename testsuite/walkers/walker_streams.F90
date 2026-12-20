@@ -38,16 +38,18 @@ Program walker_streams
   Implicit none
   Integer, parameter :: dp = Kind(0.d0), nw = 4, steps = 96
   Integer, parameter :: seeds(nw) = [0,4513,78521,743], owners(nw) = [0,1,1,0], groups(nw) = [0,0,1,1]
-  Type(legacy_rng_t), target :: rng(nw)
-  Type(legacy_draw_t) :: proposal(nw), next
-  Type(Fields), target :: sigma(nw)
-  Type(field_view_t) :: lanes(nw)
+  Type(legacy_rng_t), allocatable, target :: rng(:)
+  Type(legacy_draw_t), allocatable :: proposal(:)
+  Type(legacy_draw_t) :: next
+  Type(Fields), allocatable, target :: sigma(:)
+  Type(field_view_t), allocatable :: lanes(:)
   Integer, allocatable :: words(:), reference(:,:,:), actual(:)
   Real(dp) :: expected(4,steps,nw), observed(4,nw), a, b, skip
   Integer :: k, w, i, j, t, lane, schedule, accepted, rejected, skipped
   Integer(int64) :: used(nw)
   Logical :: take(steps,nw)
   Call random_seed(size=k)
+  Allocate(rng(nw),sigma(nw),proposal(nw),lanes(nw))
   Allocate(words(k),actual(k),reference(k,steps,nw))
   expected = 0.d0
   Do w=1,nw
@@ -157,30 +159,44 @@ Contains
   End Subroutine fail
   ! Flip both parts in the legacy order. An Ising sign flip consumes nothing.
   Subroutine field_draws()
+    Use iso_fortran_env, only: error_unit
     Integer, parameter :: alternatives(3) = [2,-2,-1]
+    Integer, parameter :: samples = 32
     Integer :: step, choice
+    Integer, allocatable :: field_state(:,:)
+    Integer(int64) :: initial
     Real(dp) :: selector, drift
-    Complex(dp) :: hs
+    Complex(dp) :: hs, expected_field(samples)
     Type(Fields) :: f
     Call Fields_init(1.d0)
     Call f%make(2,1)
     f%local_type = [1,4]
     f%local_protocol(2) = 2
     f%f = (1.d0,0.d0)
+    ! Generate the entire reference before the adapter touches the intrinsic again.
+    Allocate(field_state(k,samples))
     Call rng(1)%export(words)
+    initial = rng(1)%position()
     Call random_seed(put=words)
-    Do step=1,32
+    Do step=1,samples
        Call random_number(selector)
        Call random_number(drift)
-       Call random_seed(get=actual)
+       Call random_seed(get=field_state(:,step))
        choice = max(1,min(3,nint(3*selector+0.5d0)))
+       expected_field(step) = cmplx(real(alternatives(choice),dp),drift-0.5d0,dp)
+    Enddo
+    Do step=1,samples
        hs = f%flip(1,1,rng(1))
        If (hs/=(-1.d0,0.d0)) Call fail('Ising flip')
+       If (rng(1)%position()/=initial+2*(step-1)) Call fail('unexpected Ising draw')
        hs = f%flip(2,1,rng(1))
-       If (hs/=cmplx(real(alternatives(choice),dp),drift-0.5d0,dp)) Call fail('two-component draw order')
        Call rng(1)%export(words)
-       If (any(actual/=words)) Call fail('unexpected field draw')
-       Call random_seed(put=actual)
+       If (rng(1)%position()/=initial+2*step) Call fail('wrong two-component draw count')
+       If (any(field_state(:,step)/=words)) Call fail('unexpected field draw')
+       If (hs/=expected_field(step)) then
+          Write(error_unit,*) 'step',step,' field',hs,' expected',expected_field(step)
+          Call fail('two-component draw order')
+       Endif
     Enddo
   End Subroutine field_draws
 End Program walker_streams
