@@ -2878,12 +2878,15 @@ Contains
     !$omp declare target
     Complex (Kind=Kind(0.d0)), intent(in) :: dr,v,dl,rhs
     Complex (Kind=Kind(0.d0)) :: scaled
-    Real (Kind=Kind(0.d0)) :: m
+    Real (Kind=Kind(0.d0)) :: m,bad
     m = max(abs(real(v)),abs(aimag(v)))
     if (max(real(dr),real(dl),m) < 2.d0**340) then
        t = tpup_entry(dr,v,dl,rhs)
     else
-       t = transfer([int(z'7ff8000000000000',int64),0_int64],t)
+       ! Use a scalar bit transfer. A constant array here can introduce
+       ! an address with no device symbol in the target procedure.
+       bad = transfer(int(z'7ff8000000000000',int64),0.d0)
+       t = cmplx(bad,0.d0,kind=kind(0.d0))
        if (product_overflows(real(dr),m)) return
        scaled = real(dr)*v
        if (product_overflows(real(dl),max(abs(real(scaled)),abs(aimag(scaled))))) return
