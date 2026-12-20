@@ -243,6 +243,10 @@ USEs: Hamiltonian_main, MyMats(DET_C, DET_C_LU), Operator_mod(Op_phase), Control
   integrator settings are fixed at setup. Global and sequential updates, tempering exchanges and
   changes of stabilisation layout invalidate both caches. Proposal snapshots live only within the call.
   A rejected HMC trajectory refreshes the force before reuse. Rejection never rewinds the generator.
+  The legacy L4 block does not identify a Hamiltonian. After stack setup, `Restore_continuous_cache`
+  reconstructs the original final force pass and HMC determinant once, without measurements or
+  draws. It retains only the reconstructed data and only after an exact check of the full block.
+  A mismatch follows the uncached path. Mixed updates never restore a cache.
 - Methods: `make`=`Langevin_HMC_setup` (742), `clean` (862), `Wrap_Forces`=`Wrapgrup_Forces(this,nsigma,Gr,NT1)` (201;
   propagates G NT→NT1 like WRAPGRUP without updates and stores forces of slice NT1), `Update`=`Langevin_HMC_update`
   selects the scheme. `calc_Forces` calls `Langevin_HMC_Forces(this,lanes,Phase,GR,solver,device,measure,Test,udvr,udvl,Stab_nt,udvst,

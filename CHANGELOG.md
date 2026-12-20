@@ -1,5 +1,16 @@
 # Log of backward compatibility changes and critical bugs
 
+### 2026-12-20 HMC and Langevin restart caches (#347, #264)
+
+Check earlier runs that reused a checkpoint after changing the Hamiltonian or editing the fields.
+A stale force can bias the first update. A stale or non-finite determinant can cause repeated HMC
+rejections, even when the run finishes normally. Recompute affected runs from a trusted configuration.
+
+The existing text and HDF5 formats are unchanged. The solver now verifies the optional cache against
+the loaded fields and current model, taking one extra force pass at restart when needed. Missing or
+inconsistent cache data trigger the uncached calculation. An invalid or incomplete
+`Langevin_time_steps` file now stops the run. Supply one finite positive step per rank.
+
 ### 2026-12-19 Incorrect complex operator rotations with optimized GNU Fortran on Arm (#387)
 
 **Check earlier calculations with complex, non-diagonal interactions.** GNU Fortran 14.3.0 on macOS

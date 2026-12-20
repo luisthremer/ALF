@@ -59,7 +59,7 @@
         Private
         
         Public :: Langevin_HMC_type, Langevin_HMC_Reset_storage, calculate_Force, &
-             &         Langevin_HMC_cache_pack, Langevin_HMC_cache_restore, Langevin_declare_settings, &
+             &         Langevin_HMC_cache_pack, Langevin_declare_settings, &
              &         Forces_pass_host, Forces_reset_host
         
         enum, bind(c)
@@ -87,6 +87,8 @@
            procedure  ::    clean       => Langevin_HMC_clear
            procedure  ::    Wrap_Forces => Wrapgrup_Forces
            procedure  ::    Update      => Langevin_HMC_update
+           procedure  ::    restart_candidate    => Langevin_restart_candidate
+           procedure  ::    rebuild_determinant  => Langevin_rebuild_determinant
            procedure  ::    remember             => Langevin_remember
            procedure  ::    invalidate           => Langevin_invalidate
            procedure  ::    matches              => Langevin_matches
@@ -413,8 +415,8 @@
 !>   (Tau_m / Tau_p wrap the forces) differ in the last bits from a fresh computation, so a restart that
 !>   recomputes them is not byte-identical to an uninterrupted run. Pack writes, for the Langevin_HMC and the
 !>   Metropolis_Langevin object that hold forces, [valid flag (1 + Ltau, 0 if not valid), forces (re,im), Det_vec_old, Phase_Det_old (re,im)]
-!>   (zeros if not valid, so that the output is deterministic) into cache; Restore reads it back.
-!>   Restore ignores a cache of another length (other model or settings), which gives the old behaviour.
+!>   (zeros if not valid, so that the output is deterministic) into cache. On restart the driver reconstructs
+!>   this block from the current model before accepting it. No numeric payload from the file is trusted.
 !--------------------------------------------------------------------
       Subroutine Langevin_HMC_cache_pack(Langevin_HMC, Metropolis_Langevin, field, cache, cache_ok, ltau)
         Implicit none
@@ -459,41 +461,37 @@
         end subroutine pack_one
       end Subroutine Langevin_HMC_cache_pack
 
-      Subroutine Langevin_HMC_cache_restore(Langevin_HMC, Metropolis_Langevin, field, cache, ltau)
-        Implicit none
-        Type(Langevin_HMC_type), intent(inout) :: Langevin_HMC, Metropolis_Langevin
-        Complex(Kind=Kind(0.d0)), intent(in) :: field(:,:)
-        Real (Kind=Kind(0.d0)), allocatable, intent(in) :: cache(:)
+      !> @brief Check the shape, Ltau and finite entries of a pure Langevin or HMC checkpoint.
+      !> @details Mixed updates never write valid entries. The old format has no parameter identity.
+      Logical Function Langevin_restart_candidate(this, cache, ltau)
+        Class(Langevin_HMC_type), intent(in) :: this
+        Real(Kind=Kind(0.d0)), intent(in) :: cache(:)
         Integer, intent(in) :: ltau
-        Integer :: n
-        if (.not. allocated(cache)) return
-        if (size(cache) /= total_length(Langevin_HMC, Metropolis_Langevin)) return
-        n = 0
-        call restore_one(Langevin_HMC)
-        call restore_one(Metropolis_Langevin)
-      contains
-        subroutine restore_one(obj)
-          Type (Langevin_HMC_type), intent(inout) :: obj
-          Integer :: m, nr, nt, n_flag
-          if (.not. allocated(obj%Forces)) return
-          n_flag = n + 1
-          nr = size(obj%Forces,1); nt = size(obj%Forces,2); m = nr*nt
-          if (cache(n+1) == 1.d0 + ltau) then
-             obj%Forces = reshape(cmplx(cache(n+2:n+1+m), cache(n+2+m:n+1+2*m), Kind(0.d0)), [nr,nt])
-             Call obj%remember(field)
-          endif
-          n = n + 1 + 2*m
-          if (allocated(obj%Det_vec_old)) then
-             m = size(obj%Det_vec_old)
-             if (cache(n_flag) == 1.d0 + ltau) then
-                obj%Det_vec_old = reshape(cache(n+1:n+m), shape(obj%Det_vec_old))
-                obj%Phase_Det_old = cmplx(cache(n+m+1:n+m+size(obj%Phase_Det_old)), &
-                     &   cache(n+m+size(obj%Phase_Det_old)+1:n+m+2*size(obj%Phase_Det_old)), Kind(0.d0))
-             endif
-             n = n + m + 2*size(obj%Phase_Det_old)
-          endif
-        end subroutine restore_one
-      end Subroutine Langevin_HMC_cache_restore
+
+        Langevin_restart_candidate = .false.
+        If (this%scheme /= Scheme_HMC .and. this%scheme /= Scheme_Langevin) return
+        If (this%scheme == Scheme_Langevin .and. ltau == 0) return
+        If (size(cache) /= cache_length(this)) return
+        If (.not. all(Is_finite(cache))) return
+        Langevin_restart_candidate = cache(1) == 1.d0 + ltau
+      End Function Langevin_restart_candidate
+
+      !> @brief Rebuild the HMC determinant for the retained fields, using the same storage as a proposal.
+      Subroutine Langevin_rebuild_determinant(this, nsigma, device, udvl, udvst, Stab_nt)
+        Use Fields_mod, only: Fields
+        Use Global_mod, only: Compute_Fermion_Det
+        Class(Langevin_HMC_type), intent(inout) :: this
+        Type(Fields), intent(in) :: nsigma
+        Type(Device_workspace), intent(in) :: device
+        Class(UDV_State), allocatable, intent(inout) :: udvl(:), udvst(:,:)
+        Integer, allocatable, intent(in) :: Stab_nt(:)
+        Character(len=64) :: storage
+
+        If (this%scheme /= Scheme_HMC) return
+        storage = "Full"
+        If (Forces_on_device_now(device)) storage = "Empty"
+        Call Compute_Fermion_Det(nsigma, this%Phase_Det_old, this%Det_vec_old, udvl, udvst, Stab_nt, storage)
+      End Subroutine Langevin_rebuild_determinant
 
       ! Only Langevin/HMC runs have a cache (a MALA-only run, where just Metropolis_Langevin exists, writes none)
       Integer function total_length(Langevin_HMC, Metropolis_Langevin)

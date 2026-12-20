@@ -73,7 +73,7 @@ def check_bins(singles, split, ltau):
 
 def check_case(start, exe, driver, folder, options, ltau, reference_exe):
     pars = dict(L1=4, L2=1, Lattice_type="N_leg_ladder", Checkerboard=False,
-                Continuous=True, Beta=1.0, Nwrap=5, Ltau=ltau, Sequential=False,
+                Continuous=True, Beta=1.0, Nwrap=4, Ltau=ltau, Sequential=False,
                 NSweep=1, NBin=BINS)
     pars.update(options)
     text, missing = make_text((start / "parameters").read_text(), pars)

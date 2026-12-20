@@ -85,7 +85,7 @@ Module qmc_setup_mod
   Use accelerate_mod, only: Accel_init, Accel_declare_slots, Accel_dispatch, Local_update_on_device
   Use debug_config_mod, only: Debug_banner, Debug_check_env, Debug_write_info
   Use set_random, only: Set_Random_number_Generator
-  Use Langevin_HMC_mod, only: Langevin_HMC_cache_restore, Langevin_declare_settings
+  Use Langevin_HMC_mod, only: Langevin_declare_settings
   Use Natural_Constants, only: Eps_small
   Use mpi_shared_memory, only: use_mpi_shm
   Use comm_mod, only: is_root, comm_size, comm_rank, comm_world, mpi_enabled, comm_world_rank
@@ -379,8 +379,6 @@ Module qmc_setup_mod
          Call walker%Metropolis_Langevin%make(walker%sigma, .false., .false., .true., &
               & get_Delta_t_MALA_global(), get_MAX_Force_MALA_global(), get_Leapfrog_steps())
       Endif
-      If (allocated(walker%sigma%restart_cache)) Call Langevin_HMC_cache_restore(walker%Langevin_HMC, &
-           & walker%Metropolis_Langevin, walker%sigma%f, walker%sigma%restart_cache, get_Ltau())
     End Subroutine Setup_continuous
 
 

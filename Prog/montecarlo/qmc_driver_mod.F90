@@ -52,11 +52,11 @@ Module qmc_driver_mod
   Use field_state_mod, only: field_view_t
   Use qmc_walker_mod, only: qmc_walker_t, Walker_select, Walker_release
   Use Hamiltonian_main, only: Projector
-  Use Langevin_HMC_mod, only: Langevin_HMC_Reset_storage
+  Use Langevin_HMC_mod, only: Langevin_HMC_Reset_storage, Langevin_HMC_cache_pack
   Use Tau_m_mod, only: Tau_m
   Use Tau_p_mod, only: Tau_p
   Use QMC_runtime_var, only: get_LOBS_ST, get_LOBS_EN, get_Ltau, get_Nwrap, &
-       &                     get_N_HMC_sweeps, get_sequential, get_Global_MALA_moves, &
+       &                     get_N_HMC_sweeps, get_sequential, get_Global_MALA_moves, get_Global_tau_moves, &
        &                     get_N_Global_MALA_sweeps, get_Global_moves, get_HMC, get_Langevin, get_N_Global
   Use tempering_mod, only: Tempering_due, Tempering_exchange
   Use Global_mod, only: Global_Updates
@@ -65,9 +65,42 @@ Module qmc_driver_mod
   Implicit none
   private
 
-  public :: Tempering_step, Global_step, Langevin_update, HMC_update, MALA_update
+  public :: Restore_continuous_cache, Tempering_step, Global_step, Langevin_update, HMC_update, MALA_update
 
   contains
+
+    !> @brief Verify a legacy restart cache against the loaded fields and current Hamiltonian.
+    !> @details L4 stores no model identifier. Reproduce the original final force pass once, with
+    !> no draws or observations, before Control_init resets the setup diagnostics. Only retain the
+    !> freshly computed cache if the complete legacy block agrees. A mismatch follows the normal
+    !> uncached start, including the first proposal's force schedule and measurement count.
+    Subroutine Restore_continuous_cache(walker)
+      Type(qmc_walker_t), target, intent(inout) :: walker
+      Real(Kind=Kind(0.d0)), allocatable :: rebuilt(:)
+      Type(field_view_t) :: lane(1)
+
+      If (.not. allocated(walker%sigma%restart_cache)) return
+      If (get_sequential() .or. get_Global_moves() .or. get_Global_tau_moves() .or. get_Global_MALA_moves()) return
+      Associate (w => walker)
+        If (.not. w%Langevin_HMC%restart_candidate(w%sigma%restart_cache, get_Ltau())) return
+        Call w%Langevin_HMC%rebuild_determinant(w%sigma, w%device, w%udvl, w%udvst, w%Stab_nt)
+        lane(1) = field_view_t(w%sigma,logical_id=w%logical_id)
+        If (get_Ltau() == 0) then
+           Call w%Langevin_HMC%calc_Forces(lane, w%Phase, w%GR, w%cgr, w%device, w%measure, w%Test, &
+                & w%udvr, w%udvl, w%Stab_nt, w%udvst, get_LOBS_ST(), get_LOBS_EN(), .false.)
+           Call Langevin_HMC_Reset_storage(w%cgr, w%device, w%sigma, w%Phase, w%GR, w%udvr, w%udvl, w%Stab_nt, w%udvst)
+        Else if (Projector) then
+           Call Tau_p(w%tau, w%Langevin_HMC, w%cgr, w%measure, lane, w%udvl, w%udvr, w%udvst, w%GR, w%Phase, &
+                & w%NSTM, w%Stab_nt, 0, get_LOBS_ST(), get_LOBS_EN(), cache_only=.true.)
+        Else
+           Call Tau_m(w%tau, w%Langevin_HMC, w%device, w%measure, lane, w%udvst, w%GR, w%Phase, w%NSTM, &
+                & get_Nwrap(), w%Stab_nt, get_LOBS_ST(), get_LOBS_EN(), cache_only=.true.)
+        Endif
+        Call w%Langevin_HMC%remember(w%sigma%f)
+        Call Langevin_HMC_cache_pack(w%Langevin_HMC, w%Metropolis_Langevin, w%sigma%f, rebuilt, .true., get_Ltau())
+        If (any(rebuilt /= w%sigma%restart_cache)) Call w%Langevin_HMC%invalidate()
+      End associate
+    End Subroutine Restore_continuous_cache
 
     !--------------------------------------------------------------------
     !> @brief

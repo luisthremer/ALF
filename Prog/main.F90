@@ -117,7 +117,7 @@ Program Main
   Use Natural_Constants, only: Eps_small
   Use Control, only: Control_init, make_truncation
   Use Langevin_HMC_mod, only: Langevin_HMC_cache_pack
-  Use qmc_driver_mod, only: Tempering_step, Global_step, Langevin_update, HMC_update, MALA_update
+  Use qmc_driver_mod, only: Restore_continuous_cache, Tempering_step, Global_step, Langevin_update, HMC_update, MALA_update
   Use qmc_sweep_mod, only: Sweep_up, Sweep_down
   Use qmc_walker_mod, only: qmc_walker_t, Walker_alloc, Walker_activate, Walker_deactivate, &
        &                    Walker_init_stack, Walker_init_GR, Walker_group_count, Walker_group_first, &
@@ -145,6 +145,7 @@ Program Main
      Call Walker_init_stack(walkers(iw))
      Call Walker_init_GR(walkers(iw))
      Call Device_upload(walkers, iw)
+     Call Restore_continuous_cache(walkers(iw))
      Call Walker_deactivate(walkers(iw))
   Enddo
   ! Acceptance and precision statistics start with the first bin

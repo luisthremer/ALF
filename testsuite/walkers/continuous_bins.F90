@@ -40,7 +40,7 @@ Program continuous_bins
   Use Fields_mod, only: Fields_out
   Use Random_wrap, only: Legacy_resume, Legacy_suspend
   Use Langevin_HMC_mod, only: Langevin_HMC_cache_pack
-  Use qmc_driver_mod, only: Global_step, Langevin_update, HMC_update, MALA_update
+  Use qmc_driver_mod, only: Restore_continuous_cache, Global_step, Langevin_update, HMC_update, MALA_update
   Use qmc_sweep_mod, only: Sweep_up, Sweep_down
   Use qmc_walker_mod, only: qmc_walker_t, Walker_alloc, Walker_layout, Walker_init_stack, Walker_init_GR
   Use qmc_setup_mod, only: Setup_fields, Setup_continuous
@@ -79,6 +79,7 @@ Program continuous_bins
        Call Walker_alloc(w)
        Call Walker_init_stack(w)
        Call Walker_init_GR(w)
+       Call Restore_continuous_cache(w)
      End associate
   Enddo
   Call ham%Alloc_obs(get_Ltau())

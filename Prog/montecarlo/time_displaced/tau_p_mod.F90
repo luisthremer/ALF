@@ -75,7 +75,7 @@
 !>                observables are  measured.      
 !--------------------------------------------------------------------
 
-       SUBROUTINE Tau_p(work, Langevin_HMC, solver, measure, lanes, udvl, udvr, udvst, GR, PHASE, NSTM, STAB_NT, NST_IN, LOBS_ST, LOBS_EN )
+       SUBROUTINE Tau_p(work, Langevin_HMC, solver, measure, lanes, udvl, udvr, udvst, GR, PHASE, NSTM, STAB_NT, NST_IN, LOBS_ST, LOBS_EN, cache_only)
          Use field_state_mod, only: field_view_t
 
          Use slot_measure_mod, only: Measure_workspace
@@ -95,6 +95,8 @@
         Complex (Kind=Kind(0.d0)), Intent(in) :: GR(NDIM,NDIM,N_FL),  Phase
         Integer, Intent(In) :: STAB_NT(0:NSTM)
         Integer, Intent(In) :: LOBS_ST, LOBS_EN
+        Logical, optional, intent(in) :: cache_only
+        Logical :: collect
         
 !       Local.
         Complex (Kind=Kind(0.d0)) :: DETZ
@@ -105,6 +107,9 @@
         
         LQ = ndim
 
+        ! A restart reconstructs only the original wrap sequence, without collecting another bin.
+        collect = .true.
+        If (present(cache_only)) collect = .not. cache_only
         Mc_step_weight = 1.d0
         if ( str_to_upper(Langevin_HMC%get_Update_scheme()) == "LANGEVIN" ) Mc_step_weight =  Langevin_HMC%get_Delta_t_running()
 
@@ -127,7 +132,7 @@
            If (( str_to_upper(Langevin_HMC%get_Update_scheme()) == "LANGEVIN"  &
               & .or. str_to_upper(Langevin_HMC%get_Update_scheme()) == "HMC" ) &
               .and. NT .ge. LOBS_ST .and. NT .le. LOBS_EN ) then
-              CALL Measure_eq(measure, lanes, work%GTT, Ndim, N_FL, 1, [PHASE], NT, Mc_step_weight)   ! slot measure
+              If (collect) CALL Measure_eq(measure, lanes, work%GTT, Ndim, N_FL, 1, [PHASE], NT, Mc_step_weight)   ! slot measure
            endif
            IF ( NT .EQ. STAB_NT(NT_ST+1) ) THEN
               Call Wrapur(lanes(1)%sigma, STAB_NT(NT_ST), STAB_NT(NT_ST+1), work%right)
@@ -137,7 +142,7 @@
               enddo
               Do nf_eff = 1,N_FL_eff
                  nf=Calc_Fl_map(nf_eff)
-                 Call Control_Precision_tau(work%GTT(:,:,nf), work%GRUP(:,:,nf), Ndim)
+                 If (collect) Call Control_Precision_tau(work%GTT(:,:,nf), work%GRUP(:,:,nf), Ndim)
               enddo
               work%GTT = work%GRUP
               NT_ST = NT_ST+1
@@ -158,7 +163,7 @@
         work%G0T = work%GRUPB
         NTAU   = 0
         ! slot measure (Symm, reconstruction, ham%OBSERT): G00 and GTT on slice Thtrot+1
-        CALL Measure_tau(measure, lanes, work%GT0, work%G0T, work%G00, work%GTT, Ndim, N_FL, 1, [PHASE], NTAU, Thtrot + 1, Thtrot + 1, Mc_step_Weight, &
+        If (collect) CALL Measure_tau(measure, lanes, work%GT0, work%G0T, work%G00, work%GTT, Ndim, N_FL, 1, [PHASE], NTAU, Thtrot + 1, Thtrot + 1, Mc_step_Weight, &
              &           .false.)
         NCHECK = 0
         DO NT = THTROT+1, Ltrot-THTROT
@@ -173,7 +178,7 @@
               NT_ST = NT_ST+1
               Do nf_eff = 1,N_FL_eff
                  nf=Calc_Fl_map(nf_eff)
-                 Call Control_Precision_tau(work%GTT(:,:,nf), work%GRUP(:,:,nf), Ndim)
+                 If (collect) Call Control_Precision_tau(work%GTT(:,:,nf), work%GRUP(:,:,nf), Ndim)
               enddo
               NCHECK = NCHECK + 1
               work%GTT = work%GRUP
@@ -209,7 +214,7 @@
            with_eq = ( str_to_upper(Langevin_HMC%get_Update_scheme()) == "LANGEVIN" &
                 & .or. str_to_upper(Langevin_HMC%get_Update_scheme()) == "HMC" )&
                 &.and. NT1 .ge. LOBS_ST .and. NT1 .le. LOBS_EN
-           Call Measure_tau(measure, lanes, work%GT0, work%G0T, work%G00, work%GTT, Ndim, N_FL, 1, [PHASE], NTAU1, NT1, Thtrot + 1, Mc_step_weight, &
+           If (collect) Call Measure_tau(measure, lanes, work%GT0, work%G0T, work%G00, work%GTT, Ndim, N_FL, 1, [PHASE], NTAU1, NT1, Thtrot + 1, Mc_step_weight, &
                 &           with_eq)
 
         ENDDO
@@ -238,7 +243,7 @@
            NT_ST = NT_ST + 1
            Do nf_eff = 1, N_FL_eff
               nf = Calc_Fl_map(nf_eff)
-              Call Control_Precision_tau(work%GTT(:,:,nf), work%GRUP(:,:,nf), Ndim)
+              If (collect) Call Control_Precision_tau(work%GTT(:,:,nf), work%GRUP(:,:,nf), Ndim)
            Enddo
         Endif
 
@@ -255,14 +260,14 @@
                  NT_ST = NT_ST+1
                  Do nf_eff = 1,N_FL_eff
                     nf=Calc_Fl_map(nf_eff)
-                    Call Control_Precision_tau(work%GTT(:,:,nf), work%GRUP(:,:,nf), Ndim)
+                    If (collect) Call Control_Precision_tau(work%GTT(:,:,nf), work%GRUP(:,:,nf), Ndim)
                  enddo
                  work%GTT = work%GRUP
               ENDIF
               NT1 = NT + 1
               !TODO reconstruction required?
               Call Langevin_HMC%Wrap_Forces(lanes(1)%sigma, work%GTT,NT1)
-              If (NT1 .ge. LOBS_ST .and. NT1 .le. LOBS_EN ) &
+              If (collect .and. NT1 .ge. LOBS_ST .and. NT1 .le. LOBS_EN) &
                    & CALL Measure_eq(measure, lanes, work%GTT, Ndim, N_FL, 1, [PHASE], NT1, Mc_step_weight)   ! slot measure
            Enddo
         endif
