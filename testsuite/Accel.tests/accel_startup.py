@@ -216,9 +216,9 @@ GPU_CASES = [
     ("time-displaced-default-gpu", None, None, "run", r"(?s)GPU INFO.*time_displaced\s*= openmp_offload\s+\(untuned default\)"),
     ("time-displaced-host-gpu", ACCEL, '&ACCEL\ntime_displaced = "host"\n/\n', "run",
      r"(?s)GPU INFO.*time_displaced\s*= host\s+\(file\)"),
-    # walker groups (ticket #31): the device path runs groups of one walker; with the path off a group of two runs
+    # walker groups (ticket #31): a group of two needs the resident schedule or the device path off
     ("walker-group-gpu-on", ACCEL + "\nN_walkers = 2", '&ACCEL\nwalker_group_size = 2\n/\n', "stop",
-     r"walker_group_size > 1 is not supported \(yet\) on the device path|N_walkers > 1 is not supported \(yet\) in GPU"),
+     r"walker_group_size > 1 requires experimental gpu_resident or gpu_disable = \.true\.|N_walkers > 1 is not supported \(yet\) in GPU"),
     ("walker-group-gpu-off", ACCEL + "\nN_walkers = 2", '&ACCEL\ngpu_disable = .true.\nwalker_group_size = 2\n/\n', "run",
      r"(?s)GPU INFO.*walker_group_size\s*= 2\s+\(file\)"),
     # device coverage (ticket #40, ADR 0011): the report is in the info file; the strict setting stops a device run that has a host variant
