@@ -64,6 +64,8 @@ Program continuous_bins
   Do iw = 1, nw
      Associate(w => walkers(iw))
        w%logical_id = iw-1
+       w%report%logical_id = iw-1
+       w%report%parameter_group = 0
        w%parameter_group = 0
        Call Setup_fields(w%sigma, size(OP_V,1), w%rng, w%logical_id, nw)
        Call Walker_layout(w, Ltrot, get_Nwrap())
@@ -82,7 +84,7 @@ Program continuous_bins
   Enddo
   Call ham%Alloc_obs(get_Ltau())
   Call Setup_observable_owners(walkers%obs, walkers%logical_id)
-  Call Control_init(Group_Comm)
+  Call Control_init(Group_Comm,walkers%report)
   keep = .not. (get_Sequential() .or. get_Global_moves() .or. get_Global_tau_moves() .or. get_Global_MALA_moves())
   Open(newunit=unit, file='counts', status='replace')
   Do ib = 1, nbins

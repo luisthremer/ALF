@@ -268,9 +268,9 @@ Contains
     Integer :: b
 
     If (d>0) then
-       Call WRAPGRUP([field_view_t(w(i)%sigma,updates=w(i)%updates)],w(i)%GR,k-1,w(i)%Phase,.false.,1,0,0,.false.,0.d0,0.d0,0,0.d0,0.d0)
+       Call WRAPGRUP([field_view_t(w(i)%sigma,updates=w(i)%updates,report=w(i)%report)],w(i)%GR,k-1,w(i)%Phase,.false.,1,0,0,.false.,0.d0,0.d0,0,0.d0,0.d0)
     Else
-       Call WRAPGRDO([field_view_t(w(i)%sigma,updates=w(i)%updates)],w(i)%GR,k+1,w(i)%Phase,.false.,1,0,0,.false.,0.d0,0.d0,0,0.d0,0.d0)
+       Call WRAPGRDO([field_view_t(w(i)%sigma,updates=w(i)%updates,report=w(i)%report)],w(i)%GR,k+1,w(i)%Phase,.false.,1,0,0,.false.,0.d0,0.d0,0,0.d0,0.d0)
     Endif
     If (any(w(i)%sigma%f(1,:)/=field(:,i))) Call fail('unexpected field change')
     If (both_live() .and. mode=='bad-G' .and. i==2 .and. k==2) w(i)%GR=w(1)%GR

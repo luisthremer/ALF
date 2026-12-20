@@ -44,6 +44,24 @@ add_test(NAME walkers-streams COMMAND walkers-streams)
 set_tests_properties(walkers-streams PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=4" TIMEOUT 60)
 
 # The two checkpoint readers must resume the intrinsic state, including word one equal to zero.
+add_executable(walker-events ../walkers/walker_events.F90)
+target_link_libraries(walker-events ${LOWRANK_UNIT_PROG_OBJS} ${LOWRANK_UNIT_HAM_OBJS} ${LIB_LIST})
+target_compile_options(walker-events PRIVATE ${FLAG_LIST})
+target_include_directories(walker-events PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../Prog"
+  "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+set(replay_args)
+if("${FLAG_LIST}" MATCHES "-D(ALF_DEBUG|ALF_REPLAY_BUILD)")
+  list(APPEND replay_args enabled)
+  if(LOWRANK_BUILD STREQUAL "serial")
+    file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/walker-events-run")
+    add_test(NAME walker-events COMMAND walker-events WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/walker-events-run")
+    set_tests_properties(walker-events PROPERTIES TIMEOUT 60)
+  endif()
+endif()
+if("${FLAG_LIST}" MATCHES "-DALF_GPU")
+  list(APPEND replay_args device)
+endif()
+
 add_executable(walkers-saved-seed ../walkers/saved_seed.F90)
 target_link_libraries(walkers-saved-seed ${LOWRANK_UNIT_PROG_OBJS} ${LOWRANK_UNIT_HAM_OBJS} ${LIB_LIST})
 target_compile_options(walkers-saved-seed PRIVATE ${FLAG_LIST})
@@ -93,6 +111,20 @@ add_test(NAME slot-local-update COMMAND ${LOWRANK_UNIT_COMMAND} slot WORKING_DIR
 # only with -DALF_LOWRANK_FULL_TESTS=ON).
 find_package(Python3 COMPONENTS Interpreter)
 if(Python3_FOUND)
+  if(LOWRANK_BUILD STREQUAL "serial" AND NOT "${FLAG_LIST}" MATCHES "-DHDF5")
+    add_test(NAME walker-replay-contract
+             COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../walkers/replay_contract.py
+                     ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/ALF.out
+                     ${CMAKE_CURRENT_SOURCE_DIR}/../../Scripts_and_Parameters_files/Start ${replay_args})
+    set_tests_properties(walker-replay-contract PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=1" TIMEOUT 180)
+  elseif(LOWRANK_BUILD STREQUAL "mpi" AND NOT "${FLAG_LIST}" MATCHES "-DHDF5" AND "enabled" IN_LIST replay_args)
+    add_test(NAME walker-replay-ranks
+             COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../walkers/replay_contract.py
+                     ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/ALF.out
+                     ${CMAKE_CURRENT_SOURCE_DIR}/../../Scripts_and_Parameters_files/Start
+                     ${replay_args} --mpi ${LOWRANK_MPIRUN} -np 2)
+    set_tests_properties(walker-replay-ranks PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=1" PROCESSORS 2 TIMEOUT 180)
+  endif()
   set(LOWRANK_COMPARE_MPI "")
   if(LOWRANK_MPIRUN)
     string(REPLACE ";" " " LOWRANK_MPIRUN_STRING "${LOWRANK_MPIRUN}")
@@ -227,8 +259,7 @@ if(Python3_FOUND)
                COMMAND ${Python3_EXECUTABLE} ${walkers_dir}/walker_gate.py
                        ${CMAKE_CURRENT_SOURCE_DIR}/../.. ${prog_dir}/ALF.out
                        ${CMAKE_CURRENT_BINARY_DIR}/walkers_references --a1 ${WALKER_GATE_GPU} ${seed_probe})
-      # Recompile only the local update with its existing trace enabled. No replay:
-      # it would force the wrap to loop over walkers even at widths 2 and 4.
+      # Recompile the local update to trace natural decisions without forcing them.
       set(probe_objects ${LOWRANK_UNIT_PROG_OBJS})
       list(FILTER probe_objects EXCLUDE REGEX ".*/upgrade_mod\\.o$")
       add_executable(walker-probe ${walkers_dir}/a1_probe.F90
@@ -242,6 +273,12 @@ if(Python3_FOUND)
       target_link_libraries(walker-probe ${probe_objects} ${LOWRANK_UNIT_HAM_OBJS} ${LIB_LIST})
       add_test(NAME walkers-probe COMMAND ${Python3_EXECUTABLE} ${walkers_dir}/a1_probe.py
                $<TARGET_FILE:walker-probe> ${WALKER_GATE_GPU} ${seed_probe})
+      if("enabled" IN_LIST replay_args)
+        add_test(NAME walker-replay-trace COMMAND ${Python3_EXECUTABLE} ${walkers_dir}/replay_contract.py
+                 $<TARGET_FILE:walker-probe> ${CMAKE_CURRENT_SOURCE_DIR}/../../Scripts_and_Parameters_files/Start
+                 ${replay_args} --trace)
+        set_tests_properties(walker-replay-trace PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=1" TIMEOUT 180)
+      endif()
       set_tests_properties(walkers-references walkers-probe PROPERTIES TIMEOUT 900)
     endif()
   endif()

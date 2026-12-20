@@ -163,6 +163,7 @@ module upgrade_mod
         Logical :: expl, acc(1)
 
         If (.not.Fields_views_valid(lanes,1,.true.)) Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+        If (.not.associated(lanes(1)%report)) Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
         toggle = .false.
         expl = .true.
         if (present(explicit_g)) expl = explicit_g
@@ -176,12 +177,12 @@ module upgrade_mod
 
         If (str_to_upper(mode) == "FINAL") Then
            ranf_val = lanes(1)%rng%uniform()
-           Call Final_decide(Phase, Ratiotot, S0_ratio, T0_proposal_ratio, ranf_val, Weight, toggle)
+           Call Final_decide(lanes(1)%report,lanes(1)%rng%position(),Phase, Ratiotot, S0_ratio, T0_proposal_ratio, ranf_val, Weight, toggle)
         elseif (str_to_upper(mode) == "INTERMEDIATE") Then
            Weight = 1.5D0
            Prev_Ratiotot = Ratiotot
            ranf_val = lanes(1)%rng%uniform()
-           if (replay_mode /= 0) call Replay_decision(REPLAY_LOCAL, Weight, ranf_val)
+           if (replay_mode /= 0) call Replay_decision(lanes(1)%report,REPLAY_LOCAL,Weight,ranf_val,lanes(1)%rng%position())
            toggle = Weight > ranf_val
         else
            Write(error_unit,*) 'Error in upgrade2'
@@ -193,11 +194,11 @@ module upgrade_mod
         Call Local_accept(lanes, GR, Ndim, N_FL, 1, N_op, NT, hs, acc, expl)
 
 #ifdef ALF_TRACE_UPDATES
-        If ( str_to_upper(mode) == "FINAL" )  Call Trace_update_write(nt, n_op, Ratiotot, Weight, ranf_val, toggle)
+        If ( str_to_upper(mode) == "FINAL" )  Call Trace_update_write(lanes(1)%report,nt, n_op, Ratiotot, Weight, ranf_val, toggle)
 #endif
         If ( str_to_upper(mode) == "FINAL" )  then
-           Call Control_upgrade(toggle)
-           Call Control_upgrade_eff(toggle)
+           Call Control_upgrade(lanes(1)%report%stats,toggle)
+           Call Control_upgrade_eff(lanes(1)%report%stats,toggle)
         endif
 
       End Subroutine Upgrade2
@@ -241,39 +242,47 @@ module upgrade_mod
 
         If (.not.Fields_views_valid(lanes,nw,.true.)) Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
         Do w=1,nw
+           If (.not.associated(lanes(w)%report)) Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
            If (.not.lanes(w)%rng%next(decision(w))) Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
         Enddo
         prev = cmplx(1.d0, 0.d0, kind(0.d0))
         Call Local_ratio(lanes, G, Ndim, N_FL, nw, N_op, NT, Hs_new, prev, ratio, .false.)
         Do w = 1, nw
            Call lanes(w)%rng%consume(decision(w),draw(w))
-           Call Final_decide(Phase(w), ratio(w), S0_ratio(w), T0_proposal_ratio(w), draw(w), Weight(w), toggle(w))
+           Call Final_decide(lanes(w)%report,decision(w)%offset(),Phase(w), ratio(w), S0_ratio(w), T0_proposal_ratio(w), draw(w), Weight(w), toggle(w))
         Enddo
         Call Local_accept(lanes, G, Ndim, N_FL, nw, N_op, NT, Hs_new, toggle, .false.)
         Do w = 1, nw
 #ifdef ALF_TRACE_UPDATES
-           Call Trace_update_write(nt, n_op, ratio(w), Weight(w), draw(w), toggle(w))
+           Call Trace_update_write(lanes(w)%report,nt, n_op, ratio(w), Weight(w), draw(w), toggle(w))
 #endif
-           Call Control_upgrade(toggle(w))
-           Call Control_upgrade_eff(toggle(w))
+           Call Control_upgrade(lanes(w)%report%stats,toggle(w))
+           Call Control_upgrade_eff(lanes(w)%report%stats,toggle(w))
         Enddo
       End Subroutine Upgrade_group
 
 !> The decision of Upgrade2 (mode Final) for one walker, the same statements: the weight, the comparison with the
 !> random number, the phase of an accepted move.
-      Subroutine Final_decide(Phase, Ratiotot, S0_ratio, T0_proposal_ratio, ranf_val, Weight, toggle)
+      Subroutine Final_decide(report, position, Phase, Ratiotot, S0_ratio, T0_proposal_ratio, ranf_val, Weight, toggle)
+        Use iso_fortran_env, only: int64
+        Use walker_report_mod, only: walker_report_t
         Use replay_mod, only: replay_mode, Replay_decision, REPLAY_LOCAL
         Implicit none
+        Type(walker_report_t), intent(inout) :: report
+        Integer(int64), intent(in) :: position
         Complex (Kind=Kind(0.d0)), INTENT(INOUT) :: Phase
         Complex (Kind=Kind(0.d0)), INTENT(IN)    :: Ratiotot
         Real    (Kind=Kind(0.d0)), INTENT(IN)    :: S0_ratio, T0_proposal_ratio
-        Real    (Kind=Kind(0.d0)), INTENT(INOUT) :: ranf_val
+        Real    (Kind=Kind(0.d0)), INTENT(IN) :: ranf_val
+        Real    (Kind=Kind(0.d0)) :: comparison
         Real    (Kind=Kind(0.d0)), INTENT(OUT)   :: Weight
         Logical                  , INTENT(OUT)   :: toggle
         Weight = S0_ratio * T0_proposal_ratio * abs(  real(Phase * Ratiotot, kind=Kind(0.d0))/real(Phase,kind=Kind(0.d0)) )
-        if (replay_mode /= 0) call Replay_decision(REPLAY_LOCAL, Weight, ranf_val)
+        ! Force only the comparison. The trace retains the actual uniform.
+        comparison = ranf_val
+        if (replay_mode /= 0) call Replay_decision(report, REPLAY_LOCAL, Weight, comparison, position)
         toggle = .false.
-        if ( Weight > ranf_val )  Then
+        if ( Weight > comparison )  Then
            toggle = .true.
            Phase = Phase * Ratiotot/sqrt(Ratiotot*conjg(Ratiotot))
         endif

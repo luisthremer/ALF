@@ -32,129 +32,276 @@
 !       to the ALF project or to mark your material in a reasonable way as different from the original version.
 !
 
-!> @brief
-!> Record and replay of the Metropolis decisions of a run (replay test, seam S2).
-!> @details
-!> Switch: `replay = "record" | "replay"` of the debug namelist (debug build only, ticket #17), read at the first decision.
-!> Unset (and in every production build): replay_mode = 0 and the callers skip this module (one integer test per decision).
-!> Every decision site draws its random number r as before and then, if replay_mode /= 0, calls
-!>   Replay_decision(site, Weight, r)  before the test "Weight > r" (host and device paths with the weight on the host), or
-!>   Replay_force(site, r)             where the test runs on the device (vertex blocks: the weight is not on the host).
-!> record: one line "site toggle weight" per decision to replay_decisions.txt (replay_decisions_<rank>.txt with more than
-!>         one MPI rank); r is not changed.
-!> replay: the next line of that file is read; r becomes -huge (accept) or +huge (reject), so the caller takes the recorded
-!>         decision; "site forced own weight" goes to replay_check[_<rank>].txt (own = -1, weight = -1 for Replay_force).
-!>         A different site or the end of the file stops the run (decisions out of sync).
-!> The random numbers are drawn as without replay, so the stream stays aligned.  Sites: 1 local update (Upgrade2, every
-!> variant of the slot local_update; device site_update and vertex blocks), 2 sequential MALA, 3 global tau MALA, 4 tempering exchange,
-!> 5 global move, 6 HMC / global MALA.
-module replay_mod
-   implicit none
-   private
-   public :: replay_mode, Replay_decision, Replay_force, Replay_on
-   public :: REPLAY_LOCAL, REPLAY_MALA_SEQ, REPLAY_MALA_GTAU, REPLAY_TEMPER, REPLAY_GLOBAL, REPLAY_HMC
+!> @brief Record or force decisions without drawing from the walker a second time.
+!> @details The rank owns units, one pair of files per logical walker when there are
+!> several. The legacy one-walker suffix and columns stay unchanged. A replay event
+!> belongs to the scalar draw that supplied the decision, even in a device queue.
+Module replay_mod
+  Use iso_fortran_env, only: int64, error_unit
+  Use walker_report_mod, only: walker_report_t, decision_event_t, Event_follows, Writes_complete
+  Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC, Is_finite
+  Implicit none
+  Private
+  Public :: replay_mode, Replay_init, Replay_decision, Replay_force, Replay_flush, Replay_finish
+  Public :: REPLAY_LOCAL, REPLAY_MALA_SEQ, REPLAY_MALA_GTAU, REPLAY_TEMPER, REPLAY_GLOBAL, REPLAY_HMC
+  Integer, parameter :: REPLAY_LOCAL = 1, REPLAY_MALA_SEQ = 2, REPLAY_MALA_GTAU = 3, REPLAY_TEMPER = 4, &
+       &                REPLAY_GLOBAL = 5, REPLAY_HMC = 6
 
-   integer, parameter :: REPLAY_LOCAL = 1, REPLAY_MALA_SEQ = 2, REPLAY_MALA_GTAU = 3, REPLAY_TEMPER = 4, &
-        &                REPLAY_GLOBAL = 5, REPLAY_HMC = 6
-   !> -1 not read yet, 0 off, 1 record, 2 replay
-   integer, protected :: replay_mode = -1
-   integer :: dec_unit = -1, chk_unit = -1
+  ! Only setup reads the debug configuration. Decision producers never change it.
+  Integer, protected :: replay_mode = 0
+  Type :: rank_file_t
+     Integer :: parameter_group = -1, logical_id = -1
+     Integer :: decisions = -1, checks = -1
+     Integer(int64) :: rows = 0
+  End Type rank_file_t
+  Type(rank_file_t), allocatable :: files(:)
+  Integer :: first_id
 
-contains
+Contains
 
-   !> Reads `replay` of the debug namelist and opens the files of the mode.
-   subroutine Replay_init()
-      use iso_fortran_env, only: error_unit
-      use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
-      use comm_mod, only: comm_world_rank, comm_world_size
-      use debug_config_mod, only: Debug_get
-      use config_text_mod, only: CFG_VLEN
-      character(len=CFG_VLEN) :: v
-      character(len=64) :: suffix
-      integer :: st
+  Subroutine Replay_error(reason)
+    Character(*), intent(in) :: reason
+    Write(error_unit,'(A)') 'replay: '//trim(reason)
+    Flush(error_unit)
+    Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+  End Subroutine Replay_error
 
-      suffix = ''
-      if (comm_world_size() > 1) write(suffix, '(A,I0)') '_', comm_world_rank()
-      replay_mode = 0
-      if (.not. Debug_get('replay', v)) return     ! debug namelist (debug build only); the value is checked at start-up
-      select case (trim(v))
-      case ('record')
-         replay_mode = 1
-         open(newunit=dec_unit, file='replay_decisions'//trim(suffix)//'.txt', status='replace', action='write')
-      case ('replay')
-         replay_mode = 2
-         open(newunit=dec_unit, file='replay_decisions'//trim(suffix)//'.txt', status='old', action='read', iostat=st)
-         if (st /= 0) then
-            write(error_unit,*) 'replay = replay: no replay_decisions'//trim(suffix)//'.txt in the working directory'
-            call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
-         endif
-         open(newunit=chk_unit, file='replay_check'//trim(suffix)//'.txt', status='replace', action='write')
-      case default
-         write(error_unit,*) 'replay = '//trim(v)//' invalid (record or replay)'
-         call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
-      end select
-   end subroutine Replay_init
+  !> @brief Set up a rank's file ownership and its independent decision cursors.
+  Subroutine Replay_init(reports, groups, ids)
+    Use comm_mod, only: comm_world_rank, comm_world_size
+    Use debug_config_mod, only: Debug_get
+    Use config_text_mod, only: CFG_VLEN
+    Type(walker_report_t), intent(out) :: reports(:)
+    Integer, intent(in) :: groups(:), ids(:)
+    Character(len=CFG_VLEN) :: value
+    Character(len=64) :: suffix, rank
+    Integer :: i, slot, st
+    Logical :: exists
 
-   !> .true. if the run records or replays decisions (reads the setting if that has not happened yet).
-   logical function Replay_on()
-      if (replay_mode < 0) call Replay_init()
-      Replay_on = (replay_mode /= 0)
-   end function Replay_on
+    If (allocated(files)) Call Replay_error('files still active')
+    If (size(reports)==0 .or. size(reports)/=size(ids) .or. size(ids)/=size(groups)) Call Replay_error('invalid owners')
+    If (any(groups/=groups(1)) .or. groups(1)<0 .or. minval(ids)<0) Call Replay_error('invalid identity')
+    reports%parameter_group = groups
+    reports%logical_id = ids
+    replay_mode = 0
+    If (.not.Debug_get('replay',value)) return
+    Select case(trim(value))
+    Case ('record')
+       replay_mode = 1
+    Case ('replay')
+       replay_mode = 2
+    Case default
+       Call Replay_error('expected record or replay')
+    End Select
+    first_id = minval(ids)
+    rank = ''
+    If (comm_world_size()>1) Write(rank,'(A,I0)') '_',comm_world_rank()
+    Allocate(files(size(ids)),stat=st)
+    If (st/=0) Call Replay_error('cannot allocate file directory')
+    Do i=1,size(ids)
+       slot = ids(i)-first_id+1
+       If (slot<1 .or. slot>size(files)) Call Replay_error('missing local identity')
+       Associate (f => files(slot))
+          If (f%logical_id>=0) Call Replay_error('duplicate identity')
+          f%logical_id = ids(i)
+          f%parameter_group = groups(i)
+          suffix = rank
+          If (size(ids)>1) Write(suffix,'(A,A,I0)') trim(rank),'_walker_',ids(i)
+          If (replay_mode==1) then
+             Open(newunit=f%decisions,file='replay_decisions'//trim(suffix)//'.txt',status='replace',action='write',iostat=st)
+             If (st/=0) Call Replay_error('cannot create decision file '//trim(suffix))
+          Else
+             ! A legacy run with no decisions may have no file. The first request will require it.
+             Inquire(file='replay_decisions'//trim(suffix)//'.txt',exist=exists)
+             If (exists) then
+                Open(newunit=f%decisions,file='replay_decisions'//trim(suffix)//'.txt',status='old',action='read',iostat=st)
+                If (st/=0) Call Replay_error('cannot open decision file '//trim(suffix))
+             Endif
+             Open(newunit=f%checks,file='replay_check'//trim(suffix)//'.txt',status='replace',action='write',iostat=st)
+             If (st/=0) Call Replay_error('cannot create check file '//trim(suffix))
+          Endif
+       End Associate
+    Enddo
+  End Subroutine Replay_init
 
-   !> Next recorded decision (replay mode); stops the run if the file ends or names another site.
-   logical function next_toggle(site)
-      use iso_fortran_env, only: error_unit
-      use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
-      integer, intent(in) :: site
-      integer :: s, t, st
-      real(kind=kind(0.d0)) :: w
+  Integer Function File_slot(report)
+    Type(walker_report_t), intent(in) :: report
+    Integer :: slot
+    If (.not.allocated(files)) Call Replay_error('rank files are closed')
+    slot = report%logical_id-first_id+1
+    If (slot<1 .or. slot>size(files)) Call Replay_error('nonlocal decision')
+    If (files(slot)%parameter_group/=report%parameter_group .or. files(slot)%logical_id/=report%logical_id) &
+         & Call Replay_error('wrong owner')
+    If (files(slot)%rows/=report%written) Call Replay_error('wrong decision cursor')
+    File_slot = slot
+  End Function File_slot
 
-      read(dec_unit, *, iostat=st) s, t, w
-      if (st /= 0 .or. s /= site) then
-         if (st /= 0) then
-            write(error_unit,'(A,I0)') 'replay = replay: decisions out of sync, record file ended at a decision of site ', site
-         else
-            write(error_unit,'(A,I0,A,I0)') 'replay = replay: decisions out of sync, record has site ', s, ', run is at site ', site
-         endif
-         call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
-      endif
-      next_toggle = (t == 1)
-   end function next_toggle
+  ! The legacy writer uses ES24.16. List-directed input alone accepts a
+  ! truncated exponent (E+0 instead of E+00) or even a missing exponent.
+  ! With three exponent digits Fortran may omit the E, e.g. 1.0...+100.
+  Pure Logical Function Complete_weight(token)
+    Character(*), intent(in) :: token
+    Character(*), parameter :: digits='0123456789'
+    Integer :: a, e
 
-   !> Decision "Weight > r" taken on the host: record it, or replace r so that the recorded decision is taken.
-   subroutine Replay_decision(site, Weight, r)
-      integer,                   intent(in)    :: site
-      real(kind=kind(0.d0)),     intent(in)    :: Weight
-      real(kind=kind(0.d0)),     intent(inout) :: r
-      logical :: forced
+    Complete_weight=.false.
+    If (len(token)<22) return
+    a=1
+    If (index('+-',token(1:1))>0) a=2
+    If (len(token)/=a+21) return
+    If (index(digits,token(a:a))==0 .or. token(a+1:a+1)/='.') return
+    If (verify(token(a+2:a+17),digits)/=0) return
+    e=a+18
+    If (index('eEdD',token(e:e))>0) e=e+1
+    If (index('+-',token(e:e))==0) return
+    Complete_weight=verify(token(e+1:),digits)==0
+  End Function Complete_weight
 
-      if (replay_mode < 0) call Replay_init()
-      if (replay_mode == 1) then
-         write(dec_unit, '(I0,1X,I1,1X,ES24.16)') site, merge(1, 0, Weight > r), Weight
-      elseif (replay_mode == 2) then
-         forced = next_toggle(site)
-         write(chk_unit, '(I0,1X,I1,1X,I1,1X,ES24.16)') site, merge(1, 0, forced), merge(1, 0, Weight > r), Weight
-         r = merge(-huge(0.d0), huge(0.d0), forced)
-      endif
-   end subroutine Replay_decision
+  ! Read a single bounded physical row. List-directed external READ would borrow
+  ! fields from the next row and accept nulls, repetition, slash or trailing fields.
+  Integer Function Next_toggle(unit,site)
+    Integer, intent(in) :: unit, site
+    Character(len=256) :: line
+    Integer :: st, n, k, nfields, record_site, toggle
+    Real(Kind=Kind(0.d0)) :: weight
+    Logical :: in_field
 
-   !> Decision taken on the device against r (the weight is not on the host): replay only.
-   subroutine Replay_force(site, r)
-      use iso_fortran_env, only: error_unit
-      use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
-      integer,                   intent(in)    :: site
-      real(kind=kind(0.d0)),     intent(inout) :: r
-      logical :: forced
+    If (unit==-1) Call Replay_error('missing replay_decisions file')
+    Read(unit,'(A)',advance='no',iostat=st,size=n) line
+    If (.not.is_iostat_eor(st)) Call Replay_error('decisions out of sync, missing or overlong row')
+    nfields = 0
+    in_field = .false.
+    Do k=1,n
+       If (line(k:k)==achar(9)) line(k:k)=' '
+       If (line(k:k)/=' ' .and. .not.in_field) nfields=nfields+1
+       in_field = line(k:k)/=' '
+    Enddo
+    If (nfields/=3 .or. verify(line(:n),'0123456789.+-eEdD ')/=0) Call Replay_error('invalid decision row')
+    k=index(trim(line(:n)),' ',back=.true.)+1
+    If (.not.Complete_weight(trim(line(k:n)))) Call Replay_error('incomplete recorded weight')
+    Read(line(:n),*,iostat=st) record_site,toggle,weight
+    If (st/=0) Call Replay_error('invalid decision payload')
+    If (record_site/=site) Call Replay_error('decisions out of sync, wrong site')
+    If (toggle/=0 .and. toggle/=1) Call Replay_error('nonbinary decision')
+    If (.not.Is_finite(weight)) Call Replay_error('nonfinite recorded weight')
+    Next_toggle = toggle
+  End Function Next_toggle
 
-      if (replay_mode < 0) call Replay_init()
-      if (replay_mode == 1) then
-         write(error_unit,*) 'replay = record: the decisions are taken on the device here; record on the host (ALF_GPU_DISABLE=1)'
-         call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
-      elseif (replay_mode == 2) then
-         forced = next_toggle(site)
-         write(chk_unit, '(I0,1X,I1,1X,A)') site, merge(1, 0, forced), '-1 -1'
-         r = merge(-huge(0.d0), huge(0.d0), forced)
-      endif
-   end subroutine Replay_force
+  !> @brief Submit one acceptance comparison and preserve its unforced weight and draw.
+  Subroutine Replay_decision(report,site,weight,r,position)
+    Type(walker_report_t), intent(inout) :: report
+    Integer, intent(in) :: site
+    Real(Kind=Kind(0.d0)), intent(in) :: weight
+    Real(Kind=Kind(0.d0)), intent(inout) :: r
+    Integer(int64), intent(in) :: position
+    Call Submit(report,site,r,position,weight)
+  End Subroutine Replay_decision
 
-end module replay_mod
+  !> @brief Force a prepared device comparison whose weight stays on the device.
+  Subroutine Replay_force(report,site,r,position)
+    Type(walker_report_t), intent(inout) :: report
+    Integer, intent(in) :: site
+    Real(Kind=Kind(0.d0)), intent(inout) :: r
+    Integer(int64), intent(in) :: position
+    Call Submit(report,site,r,position)
+  End Subroutine Replay_force
+
+  Subroutine Submit(report,site,r,position,weight)
+    Type(walker_report_t), intent(inout) :: report
+    Integer, intent(in) :: site
+    Real(Kind=Kind(0.d0)), intent(inout) :: r
+    Integer(int64), intent(in) :: position
+    Real(Kind=Kind(0.d0)), optional, intent(in) :: weight
+    Type(decision_event_t) :: event
+
+    If (replay_mode==0) return
+    event%parameter_group = report%parameter_group
+    event%logical_id = report%logical_id
+    event%site = site
+    event%draw = r
+    event%ordinal = report%last%ordinal+1
+    event%position = position
+    If (present(weight)) then
+       event%weight = weight
+       event%natural = merge(1,0,weight>r)
+    Else if (replay_mode==1) then
+       Call Replay_error('decisions are taken on the device here, record on the host')
+    Endif
+    If (.not.Event_follows(report,event)) Call Replay_error('swapped, duplicate or out-of-order decision')
+    Call Transfer_event(report,event)
+    If (replay_mode==2) r=merge(-huge(0.d0),huge(0.d0),event%forced==1)
+    report%last = event
+    report%written = event%ordinal
+  End Subroutine Submit
+
+  ! The rank owns file operations. A caller has exclusive use of its own report.
+  Subroutine Transfer_event(report,event)
+    Type(walker_report_t), intent(in) :: report
+    Type(decision_event_t), intent(inout) :: event
+    Integer :: slot,st
+    slot = File_slot(report)
+    Associate (f => files(slot))
+       If (replay_mode==1) then
+          event%forced = event%natural
+          Write(f%decisions,'(I0,1X,I1,1X,ES24.16)',iostat=st) event%site,event%natural,event%weight
+       Else
+          event%forced = Next_toggle(f%decisions,event%site)
+          If (event%natural<0) then
+             Write(f%checks,'(I0,1X,I1,1X,A)',iostat=st) event%site,event%forced,'-1 -1'
+          Else
+             Write(f%checks,'(I0,1X,I1,1X,I1,1X,ES24.16)',iostat=st) event%site,event%forced,event%natural,event%weight
+          Endif
+       Endif
+       If (st/=0) Call Replay_error('decision write failed')
+       f%rows = f%rows+1
+    End Associate
+  End Subroutine Transfer_event
+
+  !> @brief Flush each writer once at the bin boundary, checking every owner.
+  Subroutine Replay_flush(reports)
+    Type(walker_report_t), intent(in) :: reports(:)
+    Integer :: i,slot,st
+    Logical :: seen(size(reports))
+    If (.not.allocated(files)) return
+    seen=.false.
+    If (size(reports)/=size(files)) Call Replay_error('missing walker at flush')
+    Do i=1,size(reports)
+       If (.not.Writes_complete(reports(i))) Call Replay_error('incomplete write')
+       slot=File_slot(reports(i))
+       If (seen(slot)) Call Replay_error('duplicate walker at flush')
+       seen(slot)=.true.
+       If (replay_mode==1) then
+          Flush(files(slot)%decisions,iostat=st)
+       Else
+          Flush(files(slot)%checks,iostat=st)
+       Endif
+       If (st/=0) Call Replay_error('flush failed')
+    Enddo
+  End Subroutine Replay_flush
+
+  !> @brief Verify complete consumption and close all rank-owned files before reporting success.
+  Subroutine Replay_finish(reports)
+    Type(walker_report_t), intent(in) :: reports(:)
+    Integer :: i, st
+    Character :: unused
+    If (.not.allocated(files)) return
+    Call Replay_flush(reports)
+    Do i=1,size(files)
+       Associate (f => files(i))
+          If (replay_mode==2) then
+             If (f%decisions/=-1) then
+                Read(f%decisions,'(A)',advance='no',iostat=st) unused
+                If (.not.is_iostat_end(st)) Call Replay_error('decisions out of sync, unconsumed row')
+             Endif
+             Close(f%checks,iostat=st)
+             If (st/=0) Call Replay_error('close check file failed')
+          Endif
+          If (f%decisions/=-1) then
+             Close(f%decisions,iostat=st)
+             If (st/=0) Call Replay_error('close decision file failed')
+          Endif
+       End Associate
+    Enddo
+    Deallocate(files)
+  End Subroutine Replay_finish
+End Module replay_mod

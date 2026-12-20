@@ -34,7 +34,19 @@ Verified 2026-11-25 by reading files; "unverified" marks anything not run.
   `export ALF_FLAGS_PROG="$ALF_FLAGS_PROG -DALF_TRACE_UPDATES"`, `make clean`, `make`. Every Metropolis decision of
   `Upgrade2` (mode Final, every variant of the slot local_update) appends `nt n_op Re(R) Im(R) Weight ranf toggle` to
   `trace_updates.txt` (`Prog/debug/Trace_updates_mod.F90`); diff the files of two runs that differ only in
-  `Sequential_scheme`. Without the macro the build is unchanged.
+  `Sequential_scheme`. Multi-rank traces use `trace_updates_<rank>.txt` to avoid concurrent writers.
+  Without the macro the local updates emit no trace.
+- Decision files keep the columns `site toggle weight` in record mode and `site forced natural weight`
+  for replay checks. A device-only comparison uses `-1 -1` for the final two fields. Filenames are
+  `replay_decisions.txt` and `replay_check.txt`. Add `_<world rank>` before the extension for several
+  ranks, then `_walker_<logical ID>` for several local walkers. For example, rank 1 with two local
+  walkers in a single parameter group writes `replay_decisions_1_walker_2.txt` for its first walker.
+  The trace keeps the original uniform even when replay forces a different toggle. Only a
+  vertex-block local decision can omit its natural comparison and weight. The reader requires
+  a complete legacy `ES24.16` weight including the exponent.
+  Match runs by owner, site and ordinal. Keep the original record when checking forced decisions.
+  The three-column format alone cannot identify a substitution by another row of the same kind.
+  Reject an unsuccessful process exit even if the info file already has a completion marker.
 - `walkers-references` and `walkers-probe` use the independent `walkers-seed-layout` executable
   from the same CMake build to check the native RNG record widths before reading any fields.
   For standalone `walker_gate.py --a1`, source the matching `configure.sh` first so the script can

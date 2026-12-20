@@ -32,40 +32,85 @@
 !       to the ALF project or to mark your material in a reasonable way as different from the original version.
 !
 
-!> @brief
-!> Debug trace of the Metropolis decisions of the sequential local update.
-!> @details
-!> Upgrade2 (mode "Final") and Upgrade_group call Trace_update_write only under ALF_TRACE_UPDATES.
-!> A group writes one record per walker at each vertex. To compare traces across group sizes,
-!> align the records by sweep, walker and vertex before comparing decisions.
-!> Each call appends one line to trace_updates.txt in the working directory:
-!>   nt  n_op  Re(R)  Im(R)  Weight  ranf  toggle        (ES24.16 for the reals, toggle as 0/1)
-!> where R = Ratiotot is the full fermion ratio as used for the decision.
-module Trace_updates_mod
-   implicit none
-   private
-   public :: Trace_update_write
+!> @brief Ordered local Metropolis trace with per-walker pending records.
+!> @details ALF_TRACE_UPDATES controls production calls. A single rank writer
+!> appends rows in execution order. Each walker checks its own submission count.
+Module Trace_updates_mod
+  Use iso_fortran_env, only: int64, error_unit
+  Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
+  Use walker_report_mod, only: walker_report_t, trace_event_t, Writes_complete
+  Implicit none
+  Private
+  Public :: Trace_init, Trace_update_write, Trace_flush, Trace_finish
 
-   integer, parameter :: trace_unit = 97
-   logical, save      :: trace_open = .false.
+  Integer :: trace_unit = -1
+  Integer(int64) :: rows = 0
+  Character(len=64) :: filename = 'trace_updates.txt'
 
-contains
+Contains
 
-   subroutine Trace_update_write(nt, n_op, Ratiotot, Weight, ranf_val, toggle)
-      integer,                      intent(in) :: nt, n_op
-      complex (kind=kind(0.d0)),    intent(in) :: Ratiotot
-      real    (kind=kind(0.d0)),    intent(in) :: Weight, ranf_val
-      logical,                      intent(in) :: toggle
-      integer :: itog
+  !> @brief Select one writer per rank while retaining the serial filename.
+  Subroutine Trace_init(rank,nranks)
+    Integer, intent(in) :: rank,nranks
+    If (trace_unit/=-1) Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+    filename='trace_updates.txt'
+    If (nranks>1) Write(filename,'(A,I0,A)') 'trace_updates_',rank,'.txt'
+    rows=0
+  End Subroutine Trace_init
 
-      if ( .not. trace_open ) then
-         open(unit=trace_unit, file="trace_updates.txt", status="unknown", position="append")
-         trace_open = .true.
-      endif
-      itog = 0
-      if ( toggle ) itog = 1
-      write(trace_unit, '(2(I8,1X),4(ES24.16,1X),I2)') nt, n_op, real(Ratiotot, kind(0.d0)), &
-           &  aimag(Ratiotot), Weight, ranf_val, itog
-   end subroutine Trace_update_write
+  !> @brief Stage the actual local decision, then drain that owner's pending row.
+  Subroutine Trace_update_write(report,nt,n_op,Ratiotot,Weight,ranf_val,toggle)
+    Type(walker_report_t), intent(inout) :: report
+    Integer, intent(in) :: nt,n_op
+    Complex(Kind=Kind(0.d0)), intent(in) :: Ratiotot
+    Real(Kind=Kind(0.d0)), intent(in) :: Weight,ranf_val
+    Logical, intent(in) :: toggle
 
-end module Trace_updates_mod
+    If (report%traced/=report%trace_written) Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+    report%trace = trace_event_t(nt,n_op,Ratiotot,Weight,ranf_val,toggle)
+    report%traced = report%traced+1
+    !$omp critical(alf_rank_trace)
+    Call Write_row(report%trace)
+    !$omp end critical(alf_rank_trace)
+    report%trace_written = report%trace_written+1
+  End Subroutine Trace_update_write
+
+  Subroutine Write_row(event)
+    Type(trace_event_t), intent(in) :: event
+    Integer :: st
+    If (trace_unit==-1) then
+       Open(newunit=trace_unit,file=filename,status="unknown",position="append",action="write",iostat=st)
+       If (st/=0) Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+    Endif
+    Write(trace_unit,'(2(I8,1X),4(ES24.16,1X),I2)',iostat=st) event%nt,event%vertex,real(event%ratio,kind(0.d0)), &
+         & aimag(event%ratio),event%weight,event%draw,merge(1,0,event%accepted)
+    If (st/=0) Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+    rows = rows+1
+  End Subroutine Write_row
+
+  !> @brief Flush the rank writer at a completed bin.
+  Subroutine Trace_flush()
+    Integer :: st
+    If (trace_unit==-1) return
+    Flush(trace_unit,iostat=st)
+    If (st/=0) Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+  End Subroutine Trace_flush
+
+  !> @brief Reconcile per-ID trace counts with the rank writer and close its unit.
+  Subroutine Trace_finish(reports)
+    Type(walker_report_t), intent(in) :: reports(:)
+    Integer :: i,st
+    Do i=1,size(reports)
+       If (.not.Writes_complete(reports(i))) Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+    Enddo
+    If (sum(reports%trace_written)/=rows) then
+       Write(error_unit,*) 'Trace row count differs from the walker totals'
+       Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+    Endif
+    If (trace_unit==-1) return
+    Call Trace_flush()
+    Close(trace_unit,iostat=st)
+    If (st/=0) Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+    trace_unit = -1
+  End Subroutine Trace_finish
+End Module Trace_updates_mod

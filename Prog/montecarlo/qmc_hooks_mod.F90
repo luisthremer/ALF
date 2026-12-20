@@ -51,9 +51,18 @@ module qmc_hooks_mod
 
   Implicit none
   private
-  public :: Device_setup, Device_upload, Device_load, Device_store, Device_host_sweep, Device_obs_flush
+  public :: Flush_diagnostics, Device_setup, Device_upload, Device_load, Device_store, Device_host_sweep, Device_obs_flush
 
 contains
+
+  !> @brief Drain rank output and verify each walker before committing a bin.
+  Subroutine Flush_diagnostics(walkers)
+    Use replay_mod, only: Replay_flush
+    Use Trace_updates_mod, only: Trace_flush
+    Type(qmc_walker_t), intent(in) :: walkers(:)
+    Call Replay_flush(walkers%report)
+    Call Trace_flush()
+  End Subroutine Flush_diagnostics
 
   !> @brief Device mirror of the model (first walker) or the reason why the GPU path stays inactive.
   Subroutine Device_setup(walkers, iw)

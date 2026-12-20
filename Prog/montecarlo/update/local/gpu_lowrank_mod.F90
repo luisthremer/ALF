@@ -72,6 +72,7 @@ Module gpu_lowrank_mod
   Use Hamiltonian_main, only: Ndim, N_FL, N_FL_eff, Calc_Fl_map, Op_V
   Use accel_config_mod, only: Accel_get_str, Accel_declare_flag, Accel_declare_number, Accel_get_int, Accel_get_log, ACCEL_STABLE
   Use debug_config_mod, only: Debug_is
+  Use field_state_mod, only: update_counts_t
   Use lowrank_update_mod, only: Lowrank_current_N_delay, Lowrank_device_auto_std
   Use accel_kernels_mod, only: kn_blk_setup, kn_blk_begin, kn_blk_end, kn_blk_drain, kn_blk_report, kn_blk_gather, &
        &                       kn_blk_scale, kn_dly_gpp, kn_dly_wrap, kn_sub_flush_gather
@@ -99,8 +100,6 @@ Module gpu_lowrank_mod
 
   Logical, Save :: inited = .false.
   Integer, Save :: mode = LR_STD, nd = 0, ndim_ = 0, nfl_ = 0
-  Integer, Save :: n_flush(3) = 0       ! flushes: capacity, forced (N>1 vertex or slice end), total
-  Integer(int64), Save :: n_acc = 0, n_prop = 0
 
   ! per flavour (index nf of G_d)
   Integer, Allocatable, Save :: jc(:)                          ! pending columns (delayed) / pending sites k (submatrix)
@@ -117,7 +116,6 @@ Module gpu_lowrank_mod
   Integer, Save :: dfr_pn(2) = 0                                ! gather site of the step per flavour
   Integer, Save :: acc_p(2) = 0, acc_flag(2) = 0                ! delayed: accepts collected for gpu_lr_commit
   Complex (Kind=Kind(0.d0)), Save :: acc_z(2)
-  Integer(int64), Save :: n_fused = 0, n_blocks = 0
   ! block mode (submatrix): host copy of the principal block G0(B,B) per flavour
   Logical, Save :: blk_open = .false.
   Integer, Save :: blk_v1 = 0, blk_dv = 1, blk_b = 0, blk_cnt = 0, blk_a = 0
@@ -200,8 +198,9 @@ Contains
   end subroutine gpu_lr_init
 
 !--------------------------------------------------------------------
-  Subroutine gpu_lr_finalize()
+  Subroutine gpu_lr_finalize(counts)
     Implicit none
+    Type(update_counts_t), intent(in) :: counts
     Character (len=200) :: line
     if (.not. inited) return
     if (blk_ext) then
@@ -209,8 +208,9 @@ Contains
        if (len_trim(line) > 0) call info_line(trim(line))
     endif
     if (mode /= LR_STD) then
-       write(line,'(A,I0,A,I0,A,I0,A,I0,A,I0,A,I0,A,I0)') 'GPU low-rank update counts: proposals ', n_prop, ', accepted ', n_acc, &
-            & ', fused steps ', n_fused, ', blocks ', n_blocks, ', flushes ', n_flush(3), ' (capacity ', n_flush(1), ', forced ', n_flush(2)
+       write(line,'(A,I0,A,I0,A,I0,A,I0,A,I0,A,I0,A,I0)') 'GPU low-rank update counts: proposals ', counts%proposals, ', accepted ', counts%accepted, &
+            & ', fused steps ', counts%fused, ', blocks ', counts%blocks, ', flushes ', counts%flushes, &
+            & ' (capacity ', counts%capacity, ', forced ', counts%forced
        call info_line(trim(line)//')')
        call Dev_unmap_lowrank(mode == LR_DELAYED)
        if (allocated(pk_d)) then          ! sycl_blkfuse buffers (mapped by the SYCL backend)
@@ -298,8 +298,9 @@ Contains
   end subroutine gen_map
 
 !> P2.6.1: gb(a,b) = G(P(a),P(b)) of G = G0 - X Y^T, a, b = 1..r: one kernel, one D->H of r*r elements
-  Subroutine gpu_lr_gen_block(nf, n, r, gb)
+  Subroutine gpu_lr_gen_block(counts, nf, n, r, gb)
     Implicit none
+    Type(update_counts_t), intent(inout) :: counts
     Integer, intent(in) :: nf, n, r
     Complex (Kind=Kind(0.d0)), intent(out) :: gb(r,r)
     call gen_map()
@@ -309,7 +310,7 @@ Contains
     call Sync_to_host('vertex block of G (delayed)', (r*r), gb_d(1))
     gb = reshape(gb_d(1:r*r), (/r, r/))
     upd_cnt(5) = upd_cnt(5) + 1
-    n_prop = n_prop + 1
+    counts%proposals = counts%proposals + 1
   end subroutine gpu_lr_gen_block
 
   Subroutine k_gen_block(G, X, Y, ld, ndl, jcnt, r, P, buf)
@@ -334,12 +335,13 @@ Contains
 
 !> P2.6.1: accept of a general vertex of rank r with the host factors xm, tm (r x r, column-major: X and Tri of rk_xtri,
 !> Upgrade2's grouping, G11): r new columns of X and Y
-  Subroutine gpu_lr_gen_accept(nf, n, r, xm, tm)
+  Subroutine gpu_lr_gen_accept(counts, nf, n, r, xm, tm)
     Implicit none
+    Type(update_counts_t), intent(inout) :: counts
     Integer, intent(in) :: nf, n, r
     Complex (Kind=Kind(0.d0)), intent(in) :: xm(r*r), tm(r*r)
     call gen_map()
-    if (jc(nf) + r > nd) call gpu_lr_flush(nf, 1)
+    if (jc(nf) + r > nd) call gpu_lr_flush(counts, nf, 1)
     gp_d(1:r) = Op_V(n,nf)%P(1:r)
     gw_d(1:r*r) = xm(1:r*r)
     gt_d(1:r*r) = tm(1:r*r)
@@ -348,9 +350,9 @@ Contains
     call Sync_to_device('vertex accept factors (delayed)', (r*r), gt_d(1))
     call k_gen_accept(G_d(1,1,nf), X_d(1,1,nf), Y_d(1,1,nf), Ndim, nd, jc(nf), r, gp_d, gw_d, gt_d)
     jc(nf) = jc(nf) + r
-    n_acc = n_acc + 1
+    counts%accepted = counts%accepted + 1
     upd_cnt(4) = upd_cnt(4) + 1
-    if (jc(nf) >= nd) call gpu_lr_flush(nf, 1)
+    if (jc(nf) >= nd) call gpu_lr_flush(counts, nf, 1)
   end subroutine gpu_lr_gen_accept
 
 !> c(b) = G(i,P(b)), rr(a) = G(P(a),i) of G = G0 - X Y^T (before the new columns); X(i,j+a) = sum_b c(b) W(b,a),
@@ -539,8 +541,9 @@ Contains
 !  Host orchestration
 !====================================================================
   !> Flush the pending update of flavour nf into G_d(:,:,nf)
-  Subroutine gpu_lr_flush(nf, reason)
+  Subroutine gpu_lr_flush(counts, nf, reason)
     Implicit none
+    Type(update_counts_t), intent(inout) :: counts
     Integer, intent(in) :: nf
     Integer, intent(in) :: reason          ! 1 capacity, 2 forced
     Integer :: k, m, b
@@ -550,8 +553,12 @@ Contains
     k = jc(nf)
     if (k == 0) return
     if (fast) call gpu_lr_sync()                    ! deferred wrap / field / slot work first: G0 must be current
-    n_flush(reason) = n_flush(reason) + 1
-    n_flush(3) = n_flush(3) + 1
+    if (reason == 1) then
+       counts%capacity = counts%capacity + 1
+    else
+       counts%forced = counts%forced + 1
+    endif
+    counts%flushes = counts%flushes + 1
     if (mode == LR_DELAYED) then
        call la_zgemm('N', 'T', Ndim, Ndim, k, cmone, X_d(1,1,nf), Ndim, Y_d(1,1,nf), Ndim, cone, G_d(1,1,nf), Ndim)
        upd_cnt(4) = upd_cnt(4) + 1
@@ -576,8 +583,9 @@ Contains
     jc(nf) = 0
   end subroutine gpu_lr_flush
 
-  Subroutine gpu_lr_flush_all(reason)
+  Subroutine gpu_lr_flush_all(counts, reason)
     Implicit none
+    Type(update_counts_t), intent(inout) :: counts
     Integer, intent(in) :: reason
     Integer :: nf_eff
     if (.not. inited .or. mode == LR_STD) return
@@ -585,7 +593,7 @@ Contains
     if (blk_ext) call kn_blk_drain()
     if (fast) call gpu_lr_sync()
     do nf_eff = 1, N_FL_eff
-       call gpu_lr_flush(Calc_Fl_map(nf_eff), reason)
+       call gpu_lr_flush(counts, Calc_Fl_map(nf_eff), reason)
     enddo
     call up_toc(UP_SB_FLUSH)
   end subroutine gpu_lr_flush_all
@@ -643,13 +651,14 @@ Contains
 
 !--------------------------------------------------------------------
 !> G(p,p) of the current (G0 + pending) Green function of flavour nf, for the ratio of a proposal at site p
-  Subroutine gpu_lr_gpp(nf, nf_eff, p, gpp)
+  Subroutine gpu_lr_gpp(counts, nf, nf_eff, p, gpp)
     Implicit none
+    Type(update_counts_t), intent(inout) :: counts
     Integer, intent(in) :: nf, nf_eff, p
     Complex (Kind=Kind(0.d0)), intent(out) :: gpp
     Integer :: k, a, m, i, base
     Complex (Kind=Kind(0.d0)) :: s
-    n_prop = n_prop + 1
+    counts%proposals = counts%proposals + 1
     base = 0
     if (blk_open) then
        call blk_gpp(nf, nf_eff, p, gpp)
@@ -702,25 +711,26 @@ Contains
 
 !--------------------------------------------------------------------
 !> Accept at site p in flavour nf with z = Delta/d.  Must follow gpu_lr_gpp for the same (nf, p).
-  Subroutine gpu_lr_accept(nf, nf_eff, p, z)
+  Subroutine gpu_lr_accept(counts, nf, nf_eff, p, z)
     Implicit none
+    Type(update_counts_t), intent(inout) :: counts
     Integer, intent(in) :: nf, nf_eff, p
     Complex (Kind=Kind(0.d0)), intent(in) :: z
     Integer :: j, k, a, b, i, kp
     Logical :: padded
     Complex (Kind=Kind(0.d0)) :: av(nd+1), bt(nd+1)
-    if (nf_eff == 1) n_acc = n_acc + 1
+    if (nf_eff == 1) counts%accepted = counts%accepted + 1
     if (mode == LR_DELAYED) then
        if (fast) then
           acc_p(nf_eff) = p; acc_z(nf_eff) = z; acc_flag(nf_eff) = 1     ! launched together by gpu_lr_commit
           return
        endif
-       if (jc(nf) + 1 > nd) call gpu_lr_flush(nf, 1)
+       if (jc(nf) + 1 > nd) call gpu_lr_flush(counts, nf, 1)
        j = jc(nf)
        call k_dly_accept(G_d(1,1,nf), X_d(1,1,nf), Y_d(1,1,nf), Ndim, Ndim, j, p, real(z), aimag(z))
        upd_cnt(4) = upd_cnt(4) + 1
        jc(nf) = j + 1
-       if (jc(nf) >= nd) call gpu_lr_flush(nf, 1)
+       if (jc(nf) >= nd) call gpu_lr_flush(counts, nf, 1)
        return
     endif
     ! submatrix, host only
@@ -728,7 +738,7 @@ Contains
        write(error_unit,*) 'gpu_lr_accept: pending sites exceed N_delay inside a block'
        call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
     endif
-    if (slot_h(p,nf) == 0 .and. jc(nf) + 1 > nd) call gpu_lr_flush(nf, 1)
+    if (slot_h(p,nf) == 0 .and. jc(nf) + 1 > nd) call gpu_lr_flush(counts, nf, 1)
     k = jc(nf)
     i = slot_h(p,nf)
     kp = k
@@ -766,7 +776,7 @@ Contains
     if (blk_open) then
        continue                          ! block mode: flushed by blk_end
     elseif (kp >= nd) then
-       call gpu_lr_flush(nf, 1)          ! (fast: syncs the deferred work first; this accept's pad is dropped, the flush clears slot_d)
+       call gpu_lr_flush(counts, nf, 1)          ! (fast: syncs the deferred work first; this accept's pad is dropped, the flush clears slot_d)
     elseif (fast .and. padded .and. .not. blk_open) then
        dfr_pp(nf_eff) = p; dfr_pk(nf_eff) = kp           ! slot_d(p) := kp, applied by the next launch
     endif
@@ -1150,8 +1160,9 @@ Contains
 
 !--------------------------------------------------------------------
 !> WRAPGRUP step at vertex n, slice t: one launch for all flavours (wrap, gather / G(p,p)), one synchronisation
-  Subroutine gpu_lr_step_up(n, t)
+  Subroutine gpu_lr_step_up(counts, n, t)
     Implicit none
+    Type(update_counts_t), intent(inout) :: counts
     Integer, intent(in) :: n, t
     Integer :: fl, nf, nfm(2), r(2), eo(2), jcv(2)
     Complex (Kind=Kind(0.d0)) :: za, zb
@@ -1172,7 +1183,7 @@ Contains
             & dfr_n, dfr_t, dfr_vr, dfr_vi)
     endif
     upd_cnt(3) = upd_cnt(3) + 1
-    n_fused = n_fused + 1
+    counts%fused = counts%fused + 1
     do fl = 1, N_FL_eff
        nf = Calc_Fl_map(fl)
        call wrap_factors(nf, n, t, 1, za, zb)
@@ -1183,8 +1194,9 @@ Contains
   end subroutine gpu_lr_step_up
 
 !> WRAPGRDO step at vertex n, slice t: the deferred wrap of the previous vertex, then gather / G(p,p) at n, one launch
-  Subroutine gpu_lr_step_down(n, t)
+  Subroutine gpu_lr_step_down(counts, n, t)
     Implicit none
+    Type(update_counts_t), intent(inout) :: counts
     Integer, intent(in) :: n, t
     Integer :: fl, nf, nfm(2), pn(2), rw(2), jcv(2), wv
     Real (Kind=Kind(0.d0)) :: z(8)
@@ -1212,7 +1224,7 @@ Contains
             & z(1), z(2), z(3), z(4), z(5), z(6), z(7), z(8), dfr_n, dfr_t, dfr_vr, dfr_vi)
     endif
     upd_cnt(3) = upd_cnt(3) + 1
-    n_fused = n_fused + 1
+    counts%fused = counts%fused + 1
     call clear_deferred()
     stepped = .true.
   end subroutine gpu_lr_step_down
@@ -1246,8 +1258,9 @@ Contains
   end subroutine gpu_lr_defer
 
 !> delayed: launch the accepts collected by gpu_lr_accept (both flavours in one kernel), flush at capacity
-  Subroutine gpu_lr_commit()
+  Subroutine gpu_lr_commit(counts)
     Implicit none
+    Type(update_counts_t), intent(inout) :: counts
     Integer :: fl, nf, nfm(2), pv(2), jv(2), fg(2)
     Complex (Kind=Kind(0.d0)) :: zz(2)
     if (.not. (fast .and. mode == LR_DELAYED)) return
@@ -1255,7 +1268,7 @@ Contains
     nfm = 1; pv = 1; jv = 0; fg = 0; zz = (0.d0,0.d0)
     do fl = 1, N_FL_eff
        nf = Calc_Fl_map(fl)
-       if (acc_flag(fl) /= 0 .and. jc(nf) + 1 > nd) call gpu_lr_flush(nf, 1)     ! capacity
+       if (acc_flag(fl) /= 0 .and. jc(nf) + 1 > nd) call gpu_lr_flush(counts, nf, 1)     ! capacity
     enddo
     do fl = 1, N_FL_eff
        nf = Calc_Fl_map(fl)
@@ -1274,7 +1287,7 @@ Contains
     acc_flag = 0
     do fl = 1, N_FL_eff
        nf = Calc_Fl_map(fl)
-       if (jc(nf) >= nd) call gpu_lr_flush(nf, 1)
+       if (jc(nf) >= nd) call gpu_lr_flush(counts, nf, 1)
     enddo
   end subroutine gpu_lr_commit
 
@@ -1417,8 +1430,9 @@ Contains
   end subroutine k_blk_scale
 
 !> open a block at vertex v1 (v1, v1 + dv, ...), b vertices
-  Subroutine blk_begin(v1, dv, b)
+  Subroutine blk_begin(counts, v1, dv, b)
     Implicit none
+    Type(update_counts_t), intent(inout) :: counts
     Integer, intent(in) :: v1, dv, b
     Integer :: fl, nf, a, v, nfm(2)
     call blk_alloc()
@@ -1445,7 +1459,7 @@ Contains
        Gb(1:b,1:b,fl) = gbd(1:b,1:b,fl)
     enddo
     endif
-    n_blocks = n_blocks + 1
+    counts%blocks = counts%blocks + 1
     upd_cnt(3) = upd_cnt(3) + 1
   end subroutine blk_begin
 
@@ -1453,13 +1467,14 @@ Contains
 !> NOTE: nvfortran 26.9 at -O2/-O3 mis-compiles this routine (wrong G after the first stabilisation; -O1 and -O0 are correct,
 !> found by bisecting the optimisation level per routine).  Kept at -O1 until the cause is understood.
 !pgi$r opt=1
-  Subroutine blk_end(t)
+  Subroutine blk_end(counts, t)
     Implicit none
+    Type(update_counts_t), intent(inout) :: counts
     Integer, intent(in) :: t
     Integer :: fl, nf, a, k, b, m, v, vmin, vmax, nfm(2), kk
     b = blk_b
     if (blk_ext) then
-       call blk_end_ext(t)
+       call blk_end_ext(counts, t)
        return
     endif
     ! cbuf: za, zb of every block site (1 if not wrapped), M packed after them; bS_d: pending sites
@@ -1492,7 +1507,7 @@ Contains
     do fl = 1, N_FL_eff
        nf = Calc_Fl_map(fl)
        if (jc(nf) > 0) then
-          call blk_flush(nf, fl, .false.)
+          call blk_flush(counts, nf, fl, .false.)
        endif
        do a = 1, b
           bidx(bs_h(a,fl),nf) = 0
@@ -1506,8 +1521,9 @@ Contains
 
 !> block end by the backend's own sequence (kernel table blk_end: scale, flush of every flavour, fields to the device),
 !> then the host bookkeeping of the flush, as blk_flush does it
-  Subroutine blk_end_ext(t)
+  Subroutine blk_end_ext(counts, t)
     Implicit none
+    Type(update_counts_t), intent(inout) :: counts
     Integer, intent(in) :: t
     Integer :: fl, nf, k, m, b, nfm(2)
     b = blk_b
@@ -1521,7 +1537,7 @@ Contains
        nf = nfm(fl)
        if (jc(nf) > 0) then
           k = jc(nf)
-          n_flush(3) = n_flush(3) + 1; n_flush(2) = n_flush(2) + 1
+          counts%flushes = counts%flushes + 1; counts%forced = counts%forced + 1
           upd_cnt(4) = upd_cnt(4) + 3
           do m = 1, k
              slot_h(S_h(m,nf),nf) = 0
@@ -1541,8 +1557,9 @@ Contains
 
 
 !> flush from the already uploaded S and packed M (bS_d, cbuf): same device sequence as gpu_lr_flush, no further uploads
-  Subroutine blk_flush(nf, fl, gathered)
+  Subroutine blk_flush(counts, nf, fl, gathered)
     Implicit none
+    Type(update_counts_t), intent(inout) :: counts
     Integer, intent(in) :: nf, fl
     Logical, intent(in) :: gathered       ! gathers (X, scr 1) already done by the caller
     Integer :: k, m, kk
@@ -1550,7 +1567,7 @@ Contains
     k = jc(nf)
     kk = k
     if (k == 1 .and. nd >= 2) kk = 2
-    n_flush(3) = n_flush(3) + 1; n_flush(2) = n_flush(2) + 1
+    counts%flushes = counts%flushes + 1; counts%forced = counts%forced + 1
     if (.not. gathered) call k_sub_flush_gather(G_d(1,1,nf), Ndim, Ndim, bS_d(1,fl), kk, nf, X_d(1,1,nf), scr_c(1,1,1), slot_d, size(slot_d,2))
     call la_zgemm('N', 'T', Ndim, kk, kk, cone, scr_c(1,1,1), Ndim, cbuf(2*nd+1,fl), kk, czero, scr_c(1,1,2), Ndim)
     call la_zgemm('N', 'T', Ndim, Ndim, kk, cmone, X_d(1,1,nf), Ndim, scr_c(1,1,2), Ndim, cone, G_d(1,1,nf), Ndim)
@@ -1565,19 +1582,20 @@ Contains
 
 !> vertex n of the sequence n, n + dv, ... up to nlast, slice t: opens a block if none is open; dv = +1 (WRAPGRUP):
 !> the wrap of vertex n (old field) is applied to the host copy before the proposal
-  Subroutine gpu_lr_blk_enter(n, nlast, dv, t, wrap_first)
+  Subroutine gpu_lr_blk_enter(counts, n, nlast, dv, t, wrap_first)
     Implicit none
+    Type(update_counts_t), intent(inout) :: counts
     Integer, intent(in) :: n, nlast, dv, t
     Logical, intent(in) :: wrap_first
     Integer :: b, fl, nf
     if (blk_open) then                    ! not the next vertex of the open block (a caller out of sequence, KNOWN_ISSUES
-       if (.not. blk_next(n, dv)) call blk_end(t)   ! T23-1): close it, so the block index stays inside the block
+       if (.not. blk_next(n, dv)) call blk_end(counts, t)   ! T23-1): close it, so the block index stays inside the block
     endif
     blk_nlast = nlast                     ! last vertex of the sequence: a backend's block sequence may prefetch the next block
     if (.not. blk_open) then
        b = min(nd, abs(nlast - n) + 1)
        call up_tic(UP_SB_BEGIN)
-       call blk_begin(n, dv, b)
+       call blk_begin(counts, n, dv, b)
        call up_toc(UP_SB_BEGIN)
     endif
     blk_a = abs(n - blk_v1) + 1
@@ -1585,22 +1603,23 @@ Contains
   end subroutine gpu_lr_blk_enter
 
 !> end of the vertex: WRAPGRDO applies the wrap after the update (final field); closes the block when it is complete
-  Subroutine gpu_lr_blk_leave(n, t, wrap_after)
+  Subroutine gpu_lr_blk_leave(counts, n, t, wrap_after)
     Implicit none
+    Type(update_counts_t), intent(inout) :: counts
     Integer, intent(in) :: n, t
     Logical, intent(in) :: wrap_after
     if (blk_open) then                    ! not the vertex the open block is at (KNOWN_ISSUES T23-1): close it
-       if (.not. blk_next(n, blk_dv)) call blk_end(t)
+       if (.not. blk_next(n, blk_dv)) call blk_end(counts, t)
     endif
     if (.not. blk_open) then              ! no block entered for this vertex: a block of this vertex alone
-       call blk_begin(n, 1, 1)
+       call blk_begin(counts, n, 1, 1)
        blk_a = 1
     endif
     if (wrap_after) call blk_wrap_vertex(n, t, -1)
     blk_cnt = blk_cnt + 1
     if (blk_cnt >= blk_b) then
        call up_tic(UP_SB_END)
-       call blk_end(t)
+       call blk_end(counts, t)
        call up_toc(UP_SB_END)
     endif
   end subroutine gpu_lr_blk_leave

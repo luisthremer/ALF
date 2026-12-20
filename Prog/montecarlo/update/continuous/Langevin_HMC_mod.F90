@@ -204,14 +204,14 @@
                  IF (NTAU1 .GT. LTROT/2) NVAR = 2
                  TEST(:,:) = GR(:,:,nf)
                  CALL CGR(Z1, NVAR, GR(:,:,nf), UDVR(nf_eff), UDVL(nf_eff), solver)
-                 Call Control_PrecisionG(GR(:,:,nf),Test,Ndim)
+                 Call Control_PrecisionG(lanes(1)%report%stats, GR(:,:,nf),Test,Ndim)
                  call Op_phase(Z1,OP_V,lanes(1)%sigma,nf)
                  Phase_array(nf)=Z1
               ENDDO
               if (reconstruction_needed) call ham%weight_reconstruction(lanes(1)%sigma, Phase_array)
               Z=product(Phase_array)
               Z=Z**N_SUN 
-              Call Control_PrecisionP(Z,Phase)
+              Call Control_PrecisionP(lanes(1)%report%stats, Z,Phase)
               Phase = Z
               NST = NST + 1
            ENDIF
@@ -573,7 +573,7 @@
                 &  Call this%calc_Forces(lanes, Phase, GR, solver, device, measure, Test, udvr, udvl, Stab_nt, udvst,&
                 &  LOBS_ST, LOBS_EN, Calc_Obser_eq )
            
-           Call Control_Langevin   ( this%Forces,Group_Comm )
+           Call Control_Langevin   (lanes(1)%report%stats,  this%Forces,Group_Comm )
            
            Call ham%Ham_Langevin_HMC_S0(lanes(1)%sigma,  this%Forces_0)
            ! check: should this be going over all the operators?
@@ -754,7 +754,7 @@
 
            TOGGLE = .false.
            ranf_val = lanes(1)%rng%uniform()
-           if (replay_mode /= 0) call Replay_decision(REPLAY_HMC, Weight, ranf_val)
+           if (replay_mode /= 0) call Replay_decision(lanes(1)%report,REPLAY_HMC, Weight, ranf_val,lanes(1)%rng%position())
            if ( Weight > ranf_val )  Then
               TOGGLE = .true.
               ! store det[phi']
@@ -776,9 +776,9 @@
            ! Keep track of the HMC acceptance rate and precision
            Z = Phase_old * Ratiotot/ABS(Ratiotot)
 
-           Call Control_PrecisionP_HMC(Z,Phase_new)
+           Call Control_PrecisionP_HMC(lanes(1)%report%stats, Z,Phase_new)
            cluster_size=dble(size(lanes(1)%sigma%f))
-           Call Control_upgrade_HMC(TOGGLE)
+           Call Control_upgrade_HMC(lanes(1)%report%stats, TOGGLE)
 
 
            ! reset storage
@@ -823,7 +823,7 @@
            
            call ham%Global_MALA_move(lanes(1)%sigma, lanes(1)%rng, Flip_list)
 
-           call Control_MALA_Global(forces_old, forces_0_old, flip_list)
+           call Control_MALA_Global(lanes(1)%report%stats, forces_old, forces_0_old, flip_list)
 
            Xmax = 0.d0
            do n = 1,n1
@@ -856,7 +856,7 @@
            Call this%calc_Forces(lanes, Phase, GR, solver, device, measure, Test, udvr, udvl, Stab_nt, udvst,&
                    &  LOBS_ST, LOBS_EN, Calc_Obser_eq )
            Call ham%Ham_Langevin_HMC_S0(lanes(1)%sigma,  this%Forces_0)
-           call Control_MALA_Global(this%forces, this%forces_0, flip_list)
+           call Control_MALA_Global(lanes(1)%report%stats, this%forces, this%forces_0, flip_list)
 
            Xmax = 0.d0
            do n = 1,n1
@@ -899,7 +899,7 @@
 
            TOGGLE = .false.
            ranf_val = lanes(1)%rng%uniform()
-           if (replay_mode /= 0) call Replay_decision(REPLAY_HMC, Weight, ranf_val)
+           if (replay_mode /= 0) call Replay_decision(lanes(1)%report,REPLAY_HMC, Weight, ranf_val,lanes(1)%rng%position())
            if ( Weight > ranf_val )  Then
               TOGGLE = .true.
               this%Det_vec_old   = Det_vec_new
@@ -913,8 +913,8 @@
            endif
 
            Z = Phase_old * Ratiotot/ABS(Ratiotot)
-           Call Control_PrecisionP_MALA(Z,Phase)
-           Call Control_upgrade_MALA(TOGGLE)
+           Call Control_PrecisionP_MALA(lanes(1)%report%stats, Z,Phase)
+           Call Control_upgrade_MALA(lanes(1)%report%stats, TOGGLE)
 
            Call Langevin_HMC_Reset_storage(solver, device, lanes(1)%sigma, Phase, GR, udvr, udvl, Stab_nt, udvst)
 

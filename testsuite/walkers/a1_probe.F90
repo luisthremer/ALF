@@ -57,7 +57,7 @@ Program a1_probe
      Call Walker_init_GR(walkers(iw))
      Call Walker_deactivate(walkers(iw))
   Enddo
-  Call Control_init(Group_Comm)
+  Call Control_init(Group_Comm,walkers%report)
   Inquire(file="reverse", exist=reverse)
   width = Walker_group_size()
   Open(newunit=out, file="probe", status="new")
@@ -72,6 +72,13 @@ Program a1_probe
            Call advance(walkers(first:first+width-1))
         Endif
      Enddo
+  Enddo
+  Close(out)
+  Open(newunit=out, file="work_counts", status="new")
+  Do iw = 1, size(walkers)
+     Associate (c => walkers(iw)%updates%pending%counts)
+        Write(out,'(*(I0,1X))') walkers(iw)%logical_id,c%proposals,c%accepted,c%flushes
+     End associate
   Enddo
   Close(out)
   Do iw = 1, size(walkers)

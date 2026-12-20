@@ -156,7 +156,7 @@ Module qmc_driver_mod
       Do iw = 1, size(group)
          Call Walker_select(group, iw)
          Call Walker_to_host(group(iw))
-         Call Global_Updates(group(iw)%cgr, group(iw)%sigma, group(iw)%rng, group(iw)%Phase, group(iw)%GR, group(iw)%udvr, group(iw)%udvl, group(iw)%Stab_nt, &
+         Call Global_Updates(group(iw)%cgr, group(iw)%sigma, group(iw)%rng, group(iw)%report, group(iw)%Phase, group(iw)%GR, group(iw)%udvr, group(iw)%udvl, group(iw)%Stab_nt, &
               &              group(iw)%udvst, get_N_Global())
          Call group(iw)%Langevin_HMC%invalidate()
          Call group(iw)%Metropolis_Langevin%invalidate()

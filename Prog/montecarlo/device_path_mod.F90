@@ -259,18 +259,33 @@ contains
   !> Releases the device state (delayed/submatrix arrays, the stabilisation buffers, then the mirror). Called before
   !> Walker_dealloc.
   !--------------------------------------------------------------------
-  Subroutine Device_finalize(walker)
+  Subroutine Device_finalize(walker, others)
+    Use field_state_mod, only: update_counts_t
     Type(qmc_walker_t), intent(inout) :: walker
+    Type(update_counts_t), intent(in), optional :: others(:)
 #ifdef ALF_GPU
+    Type(update_counts_t) :: total
     Call Device_retire(walker)
+    total = walker%updates%gpu_counts
+    If (present(others)) then
+       total%site_proposals = total%site_proposals + sum(others%site_proposals)
+       total%site_accepted = total%site_accepted + sum(others%site_accepted)
+       total%proposals = total%proposals + sum(others%proposals)
+       total%accepted = total%accepted + sum(others%accepted)
+       total%flushes = total%flushes + sum(others%flushes)
+       total%capacity = total%capacity + sum(others%capacity)
+       total%forced = total%forced + sum(others%forced)
+       total%fused = total%fused + sum(others%fused)
+       total%blocks = total%blocks + sum(others%blocks)
+    Endif
     Call gpu_lang_finalize()        ! info line with the device force passes, frees the device force buffers
     Call gpu_tau_finalize()
     Call gpu_measure_finalize()
-    Call gpu_lr_finalize()          ! writes the update counts, frees the device arrays of the delayed/submatrix state
+    Call gpu_lr_finalize(total)          ! writes the update counts, frees the device arrays of the delayed/submatrix state
     Call gpu_upd_finalize()         ! frees G_st_d and the rank-r scratch of gpu_update_mod
     Call gpu_walker_finalize()
     Call gpu_stab_finalize()
-    Call gpu_state_finalize(walker%device%g)
+    Call gpu_state_finalize(walker%device%g,total%site_proposals,total%site_accepted)
 #endif
   end Subroutine Device_finalize
 

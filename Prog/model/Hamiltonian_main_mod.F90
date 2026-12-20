@@ -152,7 +152,7 @@
 
     Module Hamiltonian_main
       Use runtime_error_mod, only: Terminate_on_error, ERROR_HAMILTONIAN, Is_finite
-      Use comm_mod, only: is_root, comm_allreduce_sum_i4
+      Use comm_mod, only: is_root, comm_allreduce_sum_i4, comm_barrier
       Use files_mod, only: str_to_upper
       Use Operator_mod, only: Operator, Op_V_is_symmetric, Op_clear
       Use WaveFunction_mod, only: WaveFunction, WF_clear
@@ -624,9 +624,13 @@
     
           end Subroutine ObserT_base
 
-    Subroutine Observable_error(message)
+    Subroutine Observable_error(message, failing_group)
       Character(len=*), intent(in) :: message
+      Integer, optional, intent(in) :: failing_group
       Write(error_unit,'(A)') 'Model observables: '//trim(message)
+      Flush(error_unit)
+      ! Only the collective empty-bin check guarantees participation of the entire group.
+      If (present(failing_group)) Call comm_barrier(failing_group)
       Call Terminate_on_error(ERROR_HAMILTONIAN,__FILE__,__LINE__)
     End Subroutine Observable_error
 
@@ -783,7 +787,7 @@
       If (allocated(Obs_eq))    invalid = invalid .or. any(Obs_eq%N    <= 0)
       If (allocated(Obs_tau))   invalid = invalid .or. any(Obs_tau%N   <= 0)
       Call comm_allreduce_sum_i4(merge(1,0,invalid), bad_ranks, Group_Comm)
-      If (bad_ranks > 0) Call Observable_error('empty model channel or invalid measurement count before bin output')
+      If (bad_ranks > 0) Call Observable_error('empty model channel or invalid measurement count before bin output', Group_Comm)
     End Subroutine Pool_observables
 
     Subroutine Add_owner(src, invalid)

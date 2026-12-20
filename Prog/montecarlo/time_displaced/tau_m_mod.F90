@@ -132,7 +132,7 @@
                  DO nf_eff = 1,N_FL_eff
                     nf=Calc_Fl_map(nf_eff)
                     Do k = 1, 4
-                       If (collect) Call Control_Precision_tau_vals(chk(k,nf)%xmax, chk(k,nf)%xmean)
+                       If (collect) Call Control_Precision_tau_vals(lanes(1)%report%stats, chk(k,nf)%xmax, chk(k,nf)%xmean)
                     Enddo
                  Enddo
                  NST = NST + 1

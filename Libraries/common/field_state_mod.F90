@@ -56,6 +56,7 @@
 
      Module field_state_mod
        Use runtime_error_mod, only: Terminate_on_error, ERROR_FIELDS
+       Use walker_report_mod, only: walker_report_t
        Use Random_Wrap, only: legacy_rng_t, legacy_draw_t
        Use iso_fortran_env, only: error_unit, int64
        Implicit none
@@ -94,9 +95,20 @@
 
        END TYPE Fields
 
+       ! Work counts are cumulative across slices and belong to the same
+       ! walker as the updates. Pool them only when writing the rank report.
+       Type, public :: update_counts_t
+          Integer(int64) :: site_proposals = 0, site_accepted = 0
+          ! Low-rank work below uses the original units. In particular
+          ! a device G(p,p) proposal is counted per computed flavour.
+          Integer(int64) :: proposals = 0, accepted = 0, flushes = 0
+          Integer(int64) :: capacity = 0, forced = 0, fused = 0, blocks = 0
+       End Type update_counts_t
+
        ! A correction belongs to one Green function across wraps and calls.
        ! Allocate the selected representation only on its first proposal.
        Type, public :: lowrank_state_t
+          Type(update_counts_t) :: counts
           Integer :: generation = -1
           Integer              :: n_pend     = 0       ! pending accepted vertices since the last flush
           Integer, allocatable :: n_cols(:)            ! used columns per computed flavour
@@ -122,6 +134,7 @@
 
        Type, public :: local_update_t
           Type(lowrank_state_t) :: pending
+          Type(update_counts_t) :: gpu_counts
           Type(legacy_draw_t), allocatable :: decisions(:)  ! deferred vertex-block accepts
           Complex (Kind=Kind(0.d0)), allocatable :: std_Delta(:,:), std_Mat(:,:), std_u(:,:), std_v(:,:)
           Complex (Kind=Kind(0.d0)), allocatable :: std_y_v(:,:), std_xp_v(:,:), std_x_v(:,:)
@@ -150,6 +163,7 @@
           Integer :: logical_id = -1  ! measurement owner, independent of lane position
           Type(local_update_t), pointer :: updates => null()
           Integer :: parameter_group = 0
+          Type(walker_report_t), pointer :: report => null()
        End Type field_view_t
 
     Contains
@@ -166,6 +180,12 @@
         If (nw < 1 .or. size(lanes) /= nw) return
         Do w = 1, nw
            If (.not. associated(lanes(w)%sigma)) return
+           If (associated(lanes(w)%report)) then
+              If (lanes(w)%report%logical_id >= 0) then
+                 If (lanes(w)%report%logical_id /= lanes(w)%logical_id .or. &
+                      & lanes(w)%report%parameter_group /= lanes(w)%parameter_group) return
+              Endif
+           Endif
            If (present(need_rng)) then
               If (need_rng) then
                  If (.not. associated(lanes(w)%rng)) return

@@ -142,7 +142,7 @@
               enddo
               Do nf_eff = 1,N_FL_eff
                  nf=Calc_Fl_map(nf_eff)
-                 If (collect) Call Control_Precision_tau(work%GTT(:,:,nf), work%GRUP(:,:,nf), Ndim)
+                 If (collect) Call Control_Precision_tau(lanes(1)%report%stats, work%GTT(:,:,nf), work%GRUP(:,:,nf), Ndim)
               enddo
               work%GTT = work%GRUP
               NT_ST = NT_ST+1
@@ -178,7 +178,7 @@
               NT_ST = NT_ST+1
               Do nf_eff = 1,N_FL_eff
                  nf=Calc_Fl_map(nf_eff)
-                 If (collect) Call Control_Precision_tau(work%GTT(:,:,nf), work%GRUP(:,:,nf), Ndim)
+                 If (collect) Call Control_Precision_tau(lanes(1)%report%stats, work%GTT(:,:,nf), work%GRUP(:,:,nf), Ndim)
               enddo
               NCHECK = NCHECK + 1
               work%GTT = work%GRUP
@@ -243,7 +243,7 @@
            NT_ST = NT_ST + 1
            Do nf_eff = 1, N_FL_eff
               nf = Calc_Fl_map(nf_eff)
-              If (collect) Call Control_Precision_tau(work%GTT(:,:,nf), work%GRUP(:,:,nf), Ndim)
+              If (collect) Call Control_Precision_tau(lanes(1)%report%stats, work%GTT(:,:,nf), work%GRUP(:,:,nf), Ndim)
            Enddo
         Endif
 
@@ -260,7 +260,7 @@
                  NT_ST = NT_ST+1
                  Do nf_eff = 1,N_FL_eff
                     nf=Calc_Fl_map(nf_eff)
-                    If (collect) Call Control_Precision_tau(work%GTT(:,:,nf), work%GRUP(:,:,nf), Ndim)
+                    If (collect) Call Control_Precision_tau(lanes(1)%report%stats, work%GTT(:,:,nf), work%GRUP(:,:,nf), Ndim)
                  enddo
                  work%GTT = work%GRUP
               ENDIF

@@ -53,6 +53,7 @@ Module Global_mod
       Use Control, only: Control_upgrade_Glob, Control_PrecisionP_Glob
       Use files_mod, only: str_to_upper
       Use Fields_mod, only: Fields
+      Use walker_report_mod, only: walker_report_t
       Use Random_Wrap, only: legacy_rng_t
       Use replay_mod, only: replay_mode, Replay_decision, REPLAY_GLOBAL
       use iso_fortran_env, only: output_unit, error_unit
@@ -101,7 +102,7 @@ Module Global_mod
 !> \endverbatim
 !>
 !--------------------------------------------------------------------
-      Subroutine Global_Updates(solver, nsigma, rng, Phase,GR, udvr, udvl, Stab_nt, udvst,N_Global)
+      Subroutine Global_Updates(solver, nsigma, rng, report, Phase,GR, udvr, udvl, Stab_nt, udvst,N_Global)
         Use Fields_mod, only: Fields
 
         Use UDV_State_mod, only: UDV_State
@@ -113,6 +114,7 @@ Module Global_mod
         !  Arguments
         Type(Fields), intent(inout) :: nsigma
         Type(legacy_rng_t), intent(inout) :: rng
+        Type(walker_report_t), intent(inout) :: report
         COMPLEX (Kind=Kind(0.d0)),                                INTENT(INOUT) :: Phase
         CLASS   (UDV_State), DIMENSION(:), ALLOCATABLE,           INTENT(INOUT) :: udvl, udvr
         COMPLEX (Kind=Kind(0.d0)), Dimension(:,:,:),  allocatable,INTENT(INOUT) :: GR
@@ -227,13 +229,13 @@ Module Global_mod
               Weight = abs(  real( Phase_old * Ratiotot, kind=Kind(0.d0))/real(Phase_old,kind=Kind(0.d0)) )
 
               Z = Phase_old * Ratiotot/ABS(Ratiotot)
-              Call Control_PrecisionP_Glob(Z,Phase_new)
+              Call Control_PrecisionP_Glob(report%stats, Z,Phase_new)
               !Write(6,*) Z, Phase_new
 
 
               TOGGLE = .false.
               ranf_val = rng%uniform()
-              if (replay_mode /= 0) call Replay_decision(REPLAY_GLOBAL, Weight, ranf_val)
+              if (replay_mode /= 0) call Replay_decision(report,REPLAY_GLOBAL, Weight, ranf_val,rng%position())
               if ( Weight > ranf_val )  Then
                  TOGGLE = .true.
                  Phase_old     = Phase_new
@@ -243,7 +245,7 @@ Module Global_mod
               else
                  nsigma%f = nsigma_old%f
               endif
-              Call Control_upgrade_Glob(TOGGLE,size_clust)
+              Call Control_upgrade_Glob(report%stats, TOGGLE,size_clust)
            else
               nsigma%f = nsigma_old%f
            endif
