@@ -206,7 +206,10 @@ contains
 
   Subroutine individual_case()
     Call Setup_gpu(walker, 'info')                  ! mode refuse: stops here
-    If (.not. gpu_active) Call fail('GPU path inactive')
+    If (.not. gpu_active) Then
+       Call fail('GPU path inactive')
+       Return
+    Endif
 
     allocate(G0(Ndim,Ndim,N_FL), Gh(Ndim,Ndim,N_FL), Gx(Ndim,Ndim,N_FL), Gw(Ndim,Ndim,N_FL))
     Call random_G(G0)
