@@ -5,6 +5,8 @@ import sys
 mode = sys.argv[1]
 message = {
     "crossed": "crossed group",
+    "crossed-u": "wrong working factor",
+    "crossed-gap": "wrong working factor",
     "mixed": "mapping already live",
     "skip": "missing transfer",
     "overflow": "size overflow",

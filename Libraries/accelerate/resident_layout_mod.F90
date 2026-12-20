@@ -47,7 +47,7 @@ Module resident_layout_mod
      Integer :: n=0, nfl=0, nfe=0, nop=0, ltrot=0, nstm=0
      Integer :: owners=0, width=0, first_id=0, parameter_group=0
      Integer :: sites=1, bands=1, eq_slots=0, tau_slots=0, times=1, local_values=0
-     Logical :: with_tau=.false.
+     Logical :: with_tau=.false., dense=.false.
      Integer(int64) :: shared_bytes=0, backend_bytes=0, scratch_bytes=0
   End type
 
@@ -140,6 +140,10 @@ Contains
        Call array_bytes(p%obs_bytes,[s%sites,s%times,s%bands,s%bands,nt],16,1)
        Call array_bytes(p%obs_bytes,[s%bands,nt],16,1)
        Call array_bytes(p%work_bytes,[s%n,s%n,s%nfl,s%width],16,4)
+    Endif
+    If (s%dense) Then
+       Call array_bytes(p%work_bytes,[s%n,s%n,s%width,s%nfl,4],16,1)
+       Call array_bytes(p%work_bytes,[s%n,s%n,s%width],16,1)
     Endif
     Call Resident_add(p%work_bytes,Resident_product([s%width],s%scratch_bytes))
     Call Resident_add(p%total_bytes,s%shared_bytes)

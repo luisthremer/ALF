@@ -67,7 +67,7 @@
 module device_memory_mod
   Use iso_fortran_env, only: int64, error_unit
   Use field_state_mod, only: local_update_t
-  Use iso_c_binding, only: c_intptr_t, c_loc
+  Use iso_c_binding, only: c_intptr_t, c_loc, c_associated
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
   Use linalg_mod, only: la_device_sync
   Use resident_layout_mod, only: resident_shape_t, resident_plan_t, Resident_plan, Resident_error, Resident_add
@@ -173,6 +173,8 @@ module device_memory_mod
   Type(resident_plan_t), protected, public :: residence
   Complex(Kind=Kind(0.d0)), allocatable, public :: phase_d(:,:)
   Real(Kind=Kind(0.d0)), allocatable, public :: prepared_d(:,:)
+  Public :: Dev_resident_factor, Dev_resident_origin, Dev_resident_active, Dev_map_tables, Dev_unmap_tables
+  Complex(Kind=Kind(0.d0)), allocatable, public :: group_hop(:,:,:,:,:), hop_work(:,:,:)
   Public :: Dev_resident_map, Dev_resident_publish, Dev_resident_begin, Dev_resident_end
   Public :: Dev_resident_check, Dev_resident_fetch, Dev_resident_unmap, Dev_resident_host_valid
 
@@ -577,11 +579,18 @@ contains
             & tacc(s%sites,s%times,nb,nb,nt),tacc0(nb,nt),stat=stat)
        If (stat/=0) Call Resident_error('allocation failed'//trim(diagnostic))
     Endif
+    If (s%dense) Then
+       Allocate(group_hop(n,n,s%width,s%nfl,4),hop_work(n,n,s%width),stat=stat)
+       If (stat/=0) Call Resident_error('allocation failed'//trim(diagnostic))
+    Endif
     ! A target enter data failure is fatal in the OpenMP runtime (no STAT).
     ! Publish the sizes before invoking it, including on an allocation race.
     If (.not.initial) Then
        Write(error_unit,'(2a)') 'Resident group mapping',trim(diagnostic)
        Flush(error_unit)
+    Endif
+    If (s%dense) Then
+       !$omp target enter data map(alloc:group_hop,hop_work)
     Endif
     !$omp target enter data map(alloc:G_d,nsigma_d,phase_d,prepared_d)
     !$omp target enter data map(alloc:udv_U,udv_V,udv_D,udv_det,udw_U,udw_V,udw_D,udw_det)
@@ -678,6 +687,59 @@ contains
        mapped(r(k)%pos)%host_valid=.false.
     Enddo
   End Subroutine
+
+  !> @brief Validate a complete locked range used by one numerical operation.
+  !> @details Indices refer to the physical reservation and are one-based.
+  Subroutine Dev_resident_active(first,width)
+    Integer, intent(in) :: first,width
+    If (.not.allocated(mapped)) Call Resident_error('no mapping')
+    If (width/=residence%shape%width) Call Resident_error('incomplete group')
+    If (first<1 .or. first>size(mapped)-width+1) Call Resident_error('crossed group')
+    If (mod(first-1,width)/=0) Call Resident_error('crossed group')
+    If (.not.all(mapped(first:first+(width-1))%pending)) Call Resident_error('inactive range')
+  End Subroutine
+
+  !> @brief Require the left or right U of the declared flavour and owner.
+  !> @details Validate both the physical origin and stride before modifying a factor.
+  Subroutine Dev_resident_factor(U,n,gap,width,fe,first,side)
+    Complex(Kind=Kind(0.d0)), target, intent(in) :: U(*)
+    Integer, intent(in) :: n,gap,width,fe,first,side
+    Integer :: e
+    Call Dev_resident_active(first,width)
+    Associate(s=>residence%shape)
+      If (n/=s%n .or. gap/=2*s%nfe .or. fe<1 .or. fe>s%nfe .or. side<1 .or. side>2) &
+           & Call Resident_error('wrong working factor')
+      e=(first-1)*s%nfe+fe
+      If (.not.same_factor(udw_U(1,1,side,e))) Call Resident_error('wrong working factor')
+    End Associate
+  Contains
+    Logical Function same_factor(x)
+      Complex(Kind=Kind(0.d0)), target, intent(in) :: x
+      same_factor=c_associated(c_loc(U(1)),c_loc(x))
+    End Function
+  End Subroutine
+
+  !> @brief Resolve a slot argument to the locked physical G range.
+  !> @details Reject a host staging copy, a wrong flavour or a neighbouring group.
+  Integer Function Dev_resident_origin(g,n,nfl,width) Result(first)
+    Integer, intent(in) :: n,nfl,width
+    Complex(Kind=Kind(0.d0)), target, intent(in) :: g(*)
+    If (.not.allocated(mapped)) Call Resident_error('no mapping')
+    If (n/=residence%shape%n .or. nfl/=residence%shape%nfl) Call Resident_error('wrong flavour')
+    If (width/=residence%shape%width) Call Resident_error('incomplete group')
+    Do first=1,size(mapped),width
+       If (same_address(G_d(1,1,1+(first-1)*nfl))) Then
+          Call Dev_resident_active(first,width)
+          Return
+       Endif
+    Enddo
+    Call Resident_error('crossed group')
+  Contains
+    Logical Function same_address(x)
+      Complex(Kind=Kind(0.d0)), target, intent(in) :: x
+      same_address=c_associated(c_loc(g(1)),c_loc(x))
+    End Function
+  End Function
 
   !> @brief Complete target tasks and backend work before the next reader.
   !> @details Require the complete locked set in physical order.
@@ -789,6 +851,10 @@ contains
     !$omp target exit data map(delete:udv_U,udv_V,udv_D,udv_det,udw_U,udw_V,udw_D,udw_det)
     !$omp target exit data map(delete:G_d,nsigma_d,phase_d,prepared_d)
     Deallocate(acc,acc0,ob_vacc,udv_U,udv_V,udv_D,udv_det,udw_U,udw_V,udw_D,udw_det)
+    If (residence%shape%dense) Then
+       !$omp target exit data map(delete:group_hop,hop_work)
+       Deallocate(group_hop,hop_work)
+    Endif
     Deallocate(G_d,nsigma_d,phase_d,prepared_d,mapped)
     r=resident_range_t()
     residence=resident_plan_t()
@@ -1223,23 +1289,9 @@ contains
   Subroutine Dev_map_state(have_tau,mirror)
     Type(G_mirror_t), intent(inout) :: mirror
     Logical, intent(in) :: have_tau
-    Character (len=*), parameter :: P = 'model tables (mirror)'
-    !$omp target enter data map(alloc: hop_start, hop_meta, hop_P, hop_Rval, hop_Cval)
-    !$omp target enter data map(alloc: V_meta, V_type, V_P, V_exp)
-    !$omp target enter data map(alloc: V_U, V_M, V_E, V_g, V_phi4)
-    !$omp target enter data map(alloc: nsigma_d, nsigma_t)
-    !$omp target enter data map(alloc: hop_gptr, hop_aux, hop_At, hop_Ac, vr_ptr, vr_ent)
-    call Sync_to_device_i(P, size(hop_start), hop_start); call Sync_to_device_i(P, size(hop_meta), hop_meta)
-    call Sync_to_device_i(P, size(hop_P), hop_P); call Sync_to_device_r(P, size(hop_Rval), hop_Rval)
-    call Sync_to_device(P, size(hop_Cval), hop_Cval)
-    call Sync_to_device_i(P, size(V_meta), V_meta); call Sync_to_device_i(P, size(V_type), V_type)
-    call Sync_to_device_i(P, size(V_P), V_P); call Sync_to_device(P, size(V_exp), V_exp)
-    call Sync_to_device(P, size(V_U), V_U); call Sync_to_device(P, size(V_M), V_M); call Sync_to_device_r(P, size(V_E), V_E)
-    call Sync_to_device(P, size(V_g), V_g); call Sync_to_device_r(P, size(V_phi4), V_phi4)
-    call Sync_to_device('fields', size(nsigma_d), nsigma_d); call Sync_to_device_i('fields', size(nsigma_t), nsigma_t)
-    call Sync_to_device_i(P, size(hop_gptr), hop_gptr); call Sync_to_device_i(P, size(hop_aux), hop_aux)
-    call Sync_to_device_r(P, size(hop_At), hop_At); call Sync_to_device(P, size(hop_Ac), hop_Ac)
-    call Sync_to_device_i(P, size(vr_ptr), vr_ptr); call Sync_to_device_i(P, size(vr_ent), vr_ent)
+    Call Dev_map_tables()
+    !$omp target enter data map(alloc: nsigma_d)
+    call Sync_to_device('fields', size(nsigma_d), nsigma_d)
     Call Dev_map_g(mirror)
     !$omp target enter data map(alloc: udv_U, udv_V, udw_U, udw_V)
     !$omp target enter data map(alloc: udv_D, udv_L, udw_D, udw_L)
@@ -1260,12 +1312,42 @@ contains
     !$omp target exit data map(delete: udv_D, udv_L, udw_D, udw_L)
     !$omp target exit data map(delete: udv_U, udv_V, udw_U, udw_V)
     Call Dev_unmap_g(mirror)
+    !$omp target exit data map(delete: nsigma_d)
+    Call Dev_unmap_tables()
+  end Subroutine Dev_unmap_state
+
+  !> @brief Upload the immutable model once for either mapping lifetime.
+  !> @details Mutable fields are separate and have one range per owner.
+  Subroutine Dev_map_tables()
+    Character (len=*), parameter :: P = 'model tables (mirror)'
+    !$omp target enter data map(alloc: hop_start, hop_meta, hop_P, hop_Rval, hop_Cval)
+    !$omp target enter data map(alloc: V_meta, V_type, V_P, V_exp)
+    !$omp target enter data map(alloc: V_U, V_M, V_E, V_g, V_phi4)
+    !$omp target enter data map(alloc: nsigma_t)
+    !$omp target enter data map(alloc: hop_gptr, hop_aux, hop_At, hop_Ac, vr_ptr, vr_ent)
+    call Sync_to_device_i(P, size(hop_start), hop_start); call Sync_to_device_i(P, size(hop_meta), hop_meta)
+    call Sync_to_device_i(P, size(hop_P), hop_P); call Sync_to_device_r(P, size(hop_Rval), hop_Rval)
+    call Sync_to_device(P, size(hop_Cval), hop_Cval)
+    call Sync_to_device_i(P, size(V_meta), V_meta); call Sync_to_device_i(P, size(V_type), V_type)
+    call Sync_to_device_i(P, size(V_P), V_P); call Sync_to_device(P, size(V_exp), V_exp)
+    call Sync_to_device(P, size(V_U), V_U); call Sync_to_device(P, size(V_M), V_M); call Sync_to_device_r(P, size(V_E), V_E)
+    call Sync_to_device(P, size(V_g), V_g); call Sync_to_device_r(P, size(V_phi4), V_phi4)
+    call Sync_to_device_i('fields', size(nsigma_t), nsigma_t)
+    call Sync_to_device_i(P, size(hop_gptr), hop_gptr); call Sync_to_device_i(P, size(hop_aux), hop_aux)
+    call Sync_to_device_r(P, size(hop_At), hop_At); call Sync_to_device(P, size(hop_Ac), hop_Ac)
+    call Sync_to_device_i(P, size(vr_ptr), vr_ptr); call Sync_to_device_i(P, size(vr_ent), vr_ent)
+  End Subroutine
+
+  !> @brief Release the immutable model after all users have finished.
+  !> @details The host tables are still owned by the model mirror.
+  Subroutine Dev_unmap_tables()
     !$omp target exit data map(delete: hop_gptr, hop_aux, hop_At, hop_Ac, vr_ptr, vr_ent)
-    !$omp target exit data map(delete: nsigma_d, nsigma_t)
+    !$omp target exit data map(delete: nsigma_t)
     !$omp target exit data map(delete: V_meta, V_type, V_P, V_exp)
     !$omp target exit data map(delete: V_U, V_M, V_E, V_g, V_phi4)
     !$omp target exit data map(delete: hop_start, hop_meta, hop_P, hop_Rval, hop_Cval)
-  end Subroutine Dev_unmap_state
+  End Subroutine
+
 
   !> @brief Dense hopping product Hd (gpu_wrap_mod, gpu_hopd): device allocation, kept to the end of the run.
   Subroutine Dev_map_hopd()
