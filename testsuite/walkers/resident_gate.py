@@ -57,6 +57,39 @@ def expect(text, name, **expected):
     return row
 
 
+def verify_batches(text, target, case, groups, nstm, eq, bins, width, updates):
+    """Count operations in the static Hubbard fixtures at fixed walker work."""
+    n, flavours = case.slices, case.flavours
+    tau = case.edits["Ltau"]
+    passes = groups * tau
+    samples = (n + 1) * passes
+    equal = eq * groups
+    # Each sweep leg applies two sides of G and advances one UDV factor.
+    # A tau slice advances its factor and four sides of displaced matrices.
+    # Symm adds two half products per measured matrix, including both endpoints.
+    hops = 6 * n * groups + 5 * n * passes
+    if case.edits.get("Symm", True):
+        hops += 2 * equal + 8 * samples
+    hops *= flavours
+    # The dense operator on the four-site ring still fits the small kernel.
+    dense = not case.edits.get("Checkerboard", True) and case.sites > 8
+    cgr = 2 * nstm * flavours * groups
+    displaced = nstm * flavours * passes
+    qr = 2 * (cgr + displaced)
+    expect(text, "GPU resident batches", qr=qr, cgr=cgr, flushes=bins, tau_samples=samples, hops=hops,
+           dense_gemm=hops if dense and target == "device" else 0, updates=updates, wraps=updates * flavours,
+           apply_q=qr, stab_gemm=10 * cgr + 7 * displaced, trsm=3 * (cgr + displaced),
+           lu=displaced, inverse=displaced, tau_cgr=displaced)
+    # Per member of each displaced solve, column norms and pivots of size n
+    # and 2n, two QR signs, two scale checks and the displaced precision check.
+    solver_bytes = 3 * case.sites * (8 + 4) + 2 * 4 + 2 * 32 + 72
+    if target == "device":
+        # Five pointer pairs for QR/TRSM, three pointers and two statuses for LU/inverse.
+        solver_bytes += (5 * 2 + 3) * 8 + 2 * 4
+    expect(text, "GPU resident measurements", scalar=3 * equal, local=0, corr=3 * equal, tau_corr=3 * samples,
+           reconstruction=0, tau_solver_bytes=solver_bytes * displaced * width)
+
+
 def verify(text, target, width, case, *, bins=2, sweeps=1, owners=4, window=(1, 20), nwrap=6, disabled=False):
     require(text.count("FIN TIME:") == 1, "missing or repeated completion")
     require(not re.search(r"\b(?:nan|inf(?:inity)?)\b", text, re.I), "nonfinite info")
@@ -130,9 +163,7 @@ def verify(text, target, width, case, *, bins=2, sweeps=1, owners=4, window=(1, 
             "memory total mismatch")
     require(0 < sizes["total"] <= sizes["budget"], "memory budget exceeded")
     require(min(sizes[k] for k in ("shared", "state", "observables", "work")) > 0, "missing allocation")
-    expect(text, "GPU resident batches", qr=(4+2*tau)*nstm*case.flavours*groups,
-           cgr=2*nstm*case.flavours*groups, flushes=bins, tau_samples=tau*(n+1)*groups,
-           updates=proposals // width, wraps=case.flavours * (proposals // width))
+    verify_batches(text, target, case, groups, nstm, eq, bins, width, proposals // width)
     for label, direction, words in (("resident local factors", "device", 2 * case.flavours),
                                     ("resident local determinants", "host", case.flavours),
                                     ("resident local decisions", "device", 2)):
@@ -163,6 +194,9 @@ def check_mutations(text, target, width, case, **kwargs):
         changes += [edit("GPU work measure_eq", "calls", 1), edit("GPU work stabilise", "assisted", "no"),
                     balanced + "\n resident G               to host  0/1  0/4096\n",
                     re.sub(r"(sweeps: to device )\d+", r"\g<1>0", text)]
+        for row in ("GPU resident batches", "GPU resident measurements"):
+            for key, value in record(text, row).items():
+                changes.append(edit(row, key, int(value) + 1))
     changes.append(edit("GPU mapped reductions", "scalar_bytes", 1))
     changes.append(edit("GPU mapped reductions", "precision_bytes", 1))
     changes.append(edit("GPU work measure_eq", "assisted", "no"))
