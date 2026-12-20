@@ -191,6 +191,7 @@ def reference_matrix(a):
     from pathlib import Path
     import walker_reference as ref
 
+    layout = ref.seed_layout(a.seed_probe)
     start = Path(a.repo) / "Scripts_and_Parameters_files/Start"
     template = (start / "parameters").read_bytes()
     ref.require(hashlib.sha256(template).hexdigest() == ref.TEMPLATE_SHA256, "A1 template changed from " + ref.BASE)
@@ -228,7 +229,7 @@ def reference_matrix(a):
                 ref.require(info.count("GPU path (gpu_state):") == 1 and marker in info, "wrong execution mode")
             initial = tuple(map(int, re.findall(r"No initial configuration, Seed_in\s+(\d+)", info)))
             ref.require(initial == (() if previous else seeds), f"seed or restart mismatch: {initial}")
-            return (ref.read_states(directory, len(seeds), case), rates,
+            return (ref.read_states(directory, len(seeds), case, layout), rates,
                     ref.read_outputs(directory, case.outputs, bins))
         except ValueError as exc:
             raise ValueError(f"{directory}: {exc}") from exc
@@ -294,6 +295,7 @@ def mixed_restore(a):
 
     work = Path(a.work)
     work.mkdir(parents=True, exist_ok=True)
+    layout = ref.seed_layout(a.seed_probe)
     template = (Path(a.repo) / "Scripts_and_Parameters_files/Start/parameters").read_text()
     case = ref.CASES["mixed"]
     exe = str(Path(a.exe).resolve())
@@ -318,7 +320,7 @@ def mixed_restore(a):
         initial = tuple(map(int, re.findall(r"No initial configuration, Seed_in\s+(\d+)", info)))
         ref.require(initial == seeds, f"{label}: wrong initial seeds {initial}")
         ref.check_info(info, rc, case, len(seeds), 1, 2, False)
-        return ref.read_states(directory, len(seeds), case)
+        return ref.read_states(directory, len(seeds), case, layout)
 
     seeds = ref.SEEDS_BY_ID
     expected = [run(f"single{i}", (seed,))[0] for i, seed in enumerate(seeds)]
@@ -334,6 +336,7 @@ def main():
     ap.add_argument("repo"); ap.add_argument("exe"); ap.add_argument("work")
     ap.add_argument("--mpi-exe"); ap.add_argument("--mpiexec", default="mpirun --oversubscribe")
     ap.add_argument("--scenarios")
+    ap.add_argument("--seed-probe", help="native seed_layout executable for --a1 or --mixed-restore")
     ap.add_argument("--baseline-exe", help="clean pinned production build for --a1")
     ap.add_argument("--mixed-restore", action="store_true", help="exercise the skipped walker load in a DEBUG device build")
     ap.add_argument("--a1", action="store_true", help="run the fixed reference matrix for #342")

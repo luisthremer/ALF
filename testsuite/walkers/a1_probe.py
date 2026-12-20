@@ -13,7 +13,7 @@ from pathlib import Path
 import tempfile
 
 from walker_gate import close, make_text, prepare, with_group, with_scheme, execute
-from walker_reference import COMMON, PERTURBED, SEEDS_BY_ID, Case, check_info, read_states, require
+from walker_reference import COMMON, PERTURBED, SEEDS_BY_ID, Case, check_info, read_states, require, seed_layout
 
 
 def pooled(rows):
@@ -78,7 +78,7 @@ def check_owners(singles, observed, label):
         check_raw(row, observed[ib, wid, name], f"{label} bin {ib+1} ID {wid} {name}")
 
 
-def read_probe(folder, order, width, mz, tau, bins, gpu):
+def read_probe(folder, order, width, mz, tau, bins, gpu, layout):
     # 20 slices, 16 vertices per slice in each direction and 20 + 19
     # equal-time measurements. One time-displaced series starts at tau=0.
     lines = iter((folder / "probe").read_text().splitlines())
@@ -95,7 +95,7 @@ def read_probe(folder, order, width, mz, tau, bins, gpu):
     accepted = sum(event[-1] for event in events)
     require(0 < accepted < len(events), "need both accepts and rejects")
     require(close(rates, [accepted / len(events)] * 2), "acceptance disagrees with trace")
-    fields = read_states(folder, len(order), case)
+    fields = read_states(folder, len(order), case, layout)
     phases = {}
     histories = {}
     sums = GroupSums()
@@ -151,7 +151,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("exe", type=Path)
     parser.add_argument("--gpu-build", action="store_true")
+    parser.add_argument("--seed-probe", type=Path)
     args = parser.parse_args()
+    layout = seed_layout(args.seed_probe)
     start = Path(__file__).resolve().parents[2] / "Scripts_and_Parameters_files" / "Start"
     template = (start / "parameters").read_text()
     seeds = list(reversed(SEEDS_BY_ID))
@@ -177,7 +179,7 @@ def main():
             require(rc == 0, f"probe exit {rc}: {(directory / 'stdout').read_text()[-800:]}")
             require("FIN TIME:" in (directory / "info").read_text(), "incomplete probe")
             try:
-                return read_probe(directory, order, width, mz, tau, bins, args.gpu_build)
+                return read_probe(directory, order, width, mz, tau, bins, args.gpu_build, layout)
             except StopIteration as exc:
                 raise ValueError(f"incomplete probe for width {width}, IDs {order}") from exc
 

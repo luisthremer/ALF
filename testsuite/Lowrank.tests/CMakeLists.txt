@@ -205,6 +205,10 @@ if(Python3_FOUND)
     # A1 compares the supported host variants. Device refusals stay in walkers-gate.
     if(NOT "${FLAG_LIST}" MATCHES "-DALF_LA_(CUDA|HIP|ONEMKL)")
       set(walkers_dir ${CMAKE_CURRENT_SOURCE_DIR}/../walkers)
+      # Measure the compiler's native seed vector and its external record boundaries.
+      add_executable(walkers-seed-layout ${walkers_dir}/seed_layout.F90)
+      target_compile_options(walkers-seed-layout PRIVATE ${FLAG_LIST})
+      set(seed_probe --seed-probe $<TARGET_FILE:walkers-seed-layout>)
       set(prog_dir ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog)
       # Width-one device execution with four live walkers. A real skipped
       # device restore must fail the comparison to independent checkpoints.
@@ -214,7 +218,7 @@ if(Python3_FOUND)
         add_test(NAME walkers-mixed-restore
                  COMMAND ${Python3_EXECUTABLE} ${walkers_dir}/walker_gate.py
                          ${CMAKE_CURRENT_SOURCE_DIR}/../.. ${prog_dir}/ALF.out
-                         ${CMAKE_CURRENT_BINARY_DIR}/walkers_mixed_restore --mixed-restore)
+                         ${CMAKE_CURRENT_BINARY_DIR}/walkers_mixed_restore --mixed-restore ${seed_probe})
         set_tests_properties(walkers-mixed-restore PROPERTIES TIMEOUT 300 ENVIRONMENT "OMP_NUM_THREADS=1")
       endif()
       add_test(NAME walkers-controls COMMAND ${Python3_EXECUTABLE} ${walkers_dir}/walker_controls.py)
@@ -222,7 +226,7 @@ if(Python3_FOUND)
       add_test(NAME walkers-references
                COMMAND ${Python3_EXECUTABLE} ${walkers_dir}/walker_gate.py
                        ${CMAKE_CURRENT_SOURCE_DIR}/../.. ${prog_dir}/ALF.out
-                       ${CMAKE_CURRENT_BINARY_DIR}/walkers_references --a1 ${WALKER_GATE_GPU})
+                       ${CMAKE_CURRENT_BINARY_DIR}/walkers_references --a1 ${WALKER_GATE_GPU} ${seed_probe})
       # Recompile only the local update with its existing trace enabled. No replay:
       # it would force the wrap to loop over walkers even at widths 2 and 4.
       set(probe_objects ${LOWRANK_UNIT_PROG_OBJS})
@@ -230,13 +234,14 @@ if(Python3_FOUND)
       add_executable(walker-probe ${walkers_dir}/a1_probe.F90
                      ${prog_dir}/montecarlo/update/local/upgrade_mod.F90)
       # Keep the instrumented upgrade_mod.mod out of the other tests' search path.
+      add_dependencies(walker-probe walkers-seed-layout)
       set_target_properties(walker-probe PROPERTIES Fortran_MODULE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/probe-mod")
       target_compile_options(walker-probe PRIVATE ${FLAG_LIST})
       target_compile_definitions(walker-probe PRIVATE ALF_TRACE_UPDATES)
       target_include_directories(walker-probe PRIVATE ${prog_dir} ${prog_dir}/../Libraries/Modules)
       target_link_libraries(walker-probe ${probe_objects} ${LOWRANK_UNIT_HAM_OBJS} ${LIB_LIST})
       add_test(NAME walkers-probe COMMAND ${Python3_EXECUTABLE} ${walkers_dir}/a1_probe.py
-               $<TARGET_FILE:walker-probe> ${WALKER_GATE_GPU})
+               $<TARGET_FILE:walker-probe> ${WALKER_GATE_GPU} ${seed_probe})
       set_tests_properties(walkers-references walkers-probe PROPERTIES TIMEOUT 900)
     endif()
   endif()

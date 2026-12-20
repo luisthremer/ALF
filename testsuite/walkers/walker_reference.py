@@ -8,8 +8,13 @@ inside a grouped bin. Those need raw state before formatting (A3). Grouping,
 completion and refusal checks are RULE. Exact.tests supplies the physics REF.
 """
 import math
+import os
 import re
+import shlex
+import subprocess
+import tempfile
 from dataclasses import dataclass
+from pathlib import Path
 
 BASE = "9d6dcf8396c1609da1446e80f58bfeb6bc7c4739"
 TEMPLATE_SHA256 = "490098717934277043cd12358b27dfb0dabdf25477051c760ccc727b64d2293d"
@@ -160,19 +165,49 @@ def check_info(text, rc, case, n, width, bins, gpu):
     return rates
 
 
-def read_states(directory, n, case):
+@dataclass(frozen=True)
+class SeedLayout:
+    widths: tuple
+    limit: int
+
+
+def seed_layout(probe):
+    """Use a separate program from the same toolchain. Never infer the boundary from a checkpoint."""
+    with tempfile.TemporaryDirectory(prefix="alf-seeds-") as work:
+        if probe:
+            exe = Path(probe).resolve()
+        else:
+            # Standalone --a1 also works after configure.sh and make, before building the tests.
+            exe = Path(work) / "probe"
+            compiler = shlex.split(os.environ.get("ALF_FC", "gfortran"))
+            source = Path(__file__).resolve().with_name("seed_layout.F90")
+            subprocess.run([*compiler, str(source), "-o", str(exe)], cwd=work, check=True)
+        subprocess.run([str(exe)], cwd=work, check=True)
+        header, *records = (Path(work) / "layout").read_text().splitlines()
+    n, limit = map(int, header.split())
+    widths = tuple(len(row.split()) for row in records)
+    require(n > 0 and sum(widths) == n and all(widths), "incomplete intrinsic seed probe")
+    expected = [(limit - i) * (1 if i % 2 else -1) for i in range(1, n + 1)]
+    require([int(x) for row in records for x in row.split()] == expected, "damaged intrinsic seed probe")
+    print(f"Intrinsic seed: {n} words, record widths {widths}")
+    return SeedLayout(widths, limit)
+
+
+def read_states(directory, n, case, layout):
     files = [directory / f"confout_{c}" for c in range(n)]
     require(set(directory.glob("confout*")) == set(files), "missing or unexpected walker ID")
     states = []
     for path in files:
         state = path.read_bytes()
         rows = state.splitlines()
-        # One compiler-specific random_seed vector followed by one field per vertex and slice.
-        require(len(rows) == 1 + case.vertices * case.slices, f"{path}: wrong record count")
-        require(rows[0].split() and all(re.fullmatch(rb"-?\d+", x) for x in rows[0].split()),
-                f"{path}: missing RNG state")
+        first_field = len(layout.widths)
+        require(len(rows) == first_field + case.vertices * case.slices, f"{path}: wrong record count")
+        for row, width in zip(rows, layout.widths):
+            words = row.split()
+            require(len(words) == width and all(re.fullmatch(rb"-?\d+", x) and
+                    -layout.limit - 1 <= int(x) <= layout.limit for x in words), f"{path}: invalid RNG state")
         require(not re.search(rb"\b(?:nan|inf(?:inity)?)\b", state, re.I), f"{path}: nonfinite state")
-        for row in rows[1:]:
+        for row in rows[first_field:]:
             field = row.strip()
             if case.spin and field.startswith(b"("):
                 pair = PAIR.fullmatch(field.decode().replace("D", "E"))
