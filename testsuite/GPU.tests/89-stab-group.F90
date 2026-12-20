@@ -13,6 +13,7 @@ Program test_group_stabilisation
   Use qmc_walker_mod, only: qmc_walker_t, Walker_layout, Walker_alloc, Walker_dealloc, Walker_init_stack, Walker_init_GR
   Use gpu_state_mod, only: gpu_resident_prepare, gpu_resident_start, gpu_resident_finish
   Use gpu_wrap_mod, only: gpu_group_hop_init
+  Use gpu_stab_mod, only: gpu_tpup_entry, gpu_column_norm
   Use stabilisation_mod, only: Stab_pick, Stab_begin, Stabilise, Stab_resident_begin, Stabilise_resident
   Use gpu_stab_group_mod, only: gpu_stab_group_plan, gpu_stab_group_setup, gpu_stab_group_pack, &
        & gpu_stab_group_tau_reset, gpu_stab_group_tau_wrap, gpu_stab_group_finalize, gpu_stab_group_stats, group_stab_stats_t
@@ -22,7 +23,7 @@ Program test_group_stabilisation
        & Sync_to_device, Sync_to_host, Sync_sweep, Sync_bytes, SYNC_RUN
   Use Hop_mod, only: Hop_mod_mmthr, Hop_mod_mmthlc
   Use Operator_mod, only: Op_mmultR, Op_phase
-  Use Control, only: Control_init, Control_All_Finite_Mat
+  Use Control, only: Control_init, Control_All_Finite_Mat, Control_Is_Finite
   Use linalg_mod, only: la_device_finalize, la_zgetrf, LA_BATCH_GROUP, LA_BATCH_HOST, LA_BATCH_SINGLE
   Implicit none
   Integer, parameter :: dp=kind(0.d0), owners=4
@@ -64,6 +65,7 @@ Program test_group_stabilisation
   Call gpu_resident_start(s)
   Call gpu_group_hop_init()
   Call gpu_stab_group_setup()
+  If (mode=='one') Call check_scales()
   prepared_d=0
   Do i=1,owners
      f=1+(i-1)*N_FL
@@ -202,6 +204,31 @@ Contains
     Call Setup_walker_fields(w,nop)
     Call Setup_update_schemes(w(1)%sigma,nop,'info')
   End Subroutine model
+
+  ! Exact powers of two straddle the binary64 limit. Finite products
+  ! at both ends must survive, even when D_R * D_L alone would overflow.
+  Subroutine check_scales()
+    Complex(dp) :: r(5),v(5),l(5),t(5),column(2)
+    Real(dp) :: norm,half
+    Integer :: j
+    half=huge(1.d0)*0.5d0
+    r=[2.d0,1.d0,4.d0,2.d0**700,1.d0]
+    v=[cmplx(half,-half,dp),cmplx(0.d0,half,dp),cmplx(half,0.d0,dp), &
+         & cmplx(2.d0**(-1000),0.d0,dp),cmplx(half,0.d0,dp)]
+    l=[1.d0,nearest(2.d0,1.d0),0.25d0,2.d0**700,2.d0]
+    column=huge(1.d0)
+    !$omp target map(to:r,v,l,column) map(from:t,norm) private(j)
+    Do j=1,5
+       t(j)=gpu_tpup_entry(r(j),v(j),l(j),(0.d0,0.d0))
+    Enddo
+    norm=gpu_column_norm(2,column)
+    !$omp end target
+    Call require(t(1)==cmplx(huge(half),-huge(half),dp) .and. t(5)==huge(half),'finite boundary scale')
+    Call require(t(4)==2.d0**400,'compensating scales')
+    Call require(.not.Control_Is_Finite(real(t(2))) .or. .not.Control_Is_Finite(aimag(t(2))),'left scale overflow')
+    Call require(.not.Control_Is_Finite(real(t(3))) .or. .not.Control_Is_Finite(aimag(t(3))),'right scale overflow')
+    Call require(.not.Control_Is_Finite(norm),'column norm overflow')
+  End Subroutine check_scales
 
   Subroutine start(x)
     Type(qmc_walker_t), intent(inout) :: x

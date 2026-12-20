@@ -1175,6 +1175,14 @@ Contains
           s = s + v*v
        enddo
     endif
+    ! A column can have finite components but a norm outside binary64.
+    ! sqrt(s) <= sqrt(2*n), so only very large mx can need the check.
+    if (mx > 2.d0**990) then
+       if (product_overflows(mx,sqrt(s))) then
+          norm = transfer(int(z'7ff8000000000000',int64),0.d0)
+          return
+       endif
+    endif
     norm = mx*sqrt(s)
   end function gpu_column_norm
 
@@ -2662,7 +2670,7 @@ Contains
     do ser_i = 1, 1
     do j = 1, n
        do i = 1, n
-          T(i,j) = gpu_tpup_entry(Dr(i),T(i,j),Dl(j),R(i,j))
+          T(i,j) = tpup_entry(Dr(i),T(i,j),Dl(j),R(i,j))
        enddo
     enddo
     det = gpu_tracked_phase(dw)
@@ -2844,14 +2852,51 @@ Contains
     enddo
   end subroutine k_colinv
 
-  !> @brief Form one entry of the scaled system of the default CGR.
-  !> @details Apply the right scale, the left scale and then the additive term.
+  ! Check x*y for finite nonnegative inputs without a division by a
+  ! near-limit factor. If their binary exponents sum to 1025, the two
+  ! significands in [1,2) decide whether the rounded product reaches 2^1024.
+  Logical Function product_overflows(x,y) Result(overflow)
+    !$omp declare target
+    Real (Kind=Kind(0.d0)), intent(in) :: x,y
+    Integer(int64), parameter :: fraction_mask=int(z'000fffffffffffff',int64), unit=int(z'3ff0000000000000',int64)
+    Integer :: e
+    Real (Kind=Kind(0.d0)) :: a,b
+    e = bits_exponent(x) + bits_exponent(y)
+    overflow = e > 1025
+    if (e == 1025) then
+       a = transfer(ior(iand(transfer(x,0_int64),fraction_mask),unit),0.d0)
+       b = transfer(ior(iand(transfer(y,0_int64),fraction_mask),unit),0.d0)
+       overflow = a*b >= 2.d0
+    endif
+  end function product_overflows
+
+  !> @brief Form one entry of the grouped default CGR, checking both scales.
+  !> @details D is real and positive. For extreme inputs check each product
+  !> in order. A non-finite sentinel reaches the usual column-norm transfer
+  !> and identifies the walker and flavour before QR, also with traps enabled.
   Complex (Kind=Kind(0.d0)) Function gpu_tpup_entry(dr,v,dl,rhs) Result(t)
+    !$omp declare target
+    Complex (Kind=Kind(0.d0)), intent(in) :: dr,v,dl,rhs
+    Complex (Kind=Kind(0.d0)) :: scaled
+    Real (Kind=Kind(0.d0)) :: m
+    m = max(abs(real(v)),abs(aimag(v)))
+    if (max(real(dr),real(dl),m) < 2.d0**340) then
+       t = tpup_entry(dr,v,dl,rhs)
+    else
+       t = transfer([int(z'7ff8000000000000',int64),0_int64],t)
+       if (product_overflows(real(dr),m)) return
+       scaled = real(dr)*v
+       if (product_overflows(real(dl),max(abs(real(scaled)),abs(aimag(scaled))))) return
+       t = scaled*real(dl) + rhs
+    endif
+  end function gpu_tpup_entry
+
+  Complex (Kind=Kind(0.d0)) Function tpup_entry(dr,v,dl,rhs) Result(t)
     !$omp declare target
     Complex (Kind=Kind(0.d0)), intent(in) :: dr,v,dl,rhs
     t = dr * v * dl
     t = t + rhs
-  end function gpu_tpup_entry
+  end function tpup_entry
 
 #if !defined(STABLOG)
   ! default CGR: T(i,j) = Dr(i) * T(i,j) * Dl(j) + RHS(i,j)
@@ -2868,7 +2913,7 @@ Contains
     !$omp target teams distribute parallel do collapse(2) OMP_TARGET_TL
     do j = 1, n
        do i = 1, n
-          T(i,j) = gpu_tpup_entry(Dr(i),T(i,j),Dl(j),R(i,j))
+          T(i,j) = tpup_entry(Dr(i),T(i,j),Dl(j),R(i,j))
        enddo
     enddo
   end subroutine k_tpup
