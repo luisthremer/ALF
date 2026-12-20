@@ -34,6 +34,7 @@ Module philox_mod
   !> @details Stream version 1 in docs/ai/DESIGN.md. Array element one is
   !> word zero. Every word is an unsigned value held in a signed int64.
   Use, intrinsic :: iso_fortran_env, only: int64
+  Use runtime_error_mod, only: Is_finite
   Implicit none
   Private
   Public :: philox_state_t, philox_t, Philox_block, PHILOX_ROUNDS
@@ -49,6 +50,8 @@ Module philox_mod
      Integer :: rounds = 0
      Integer(int64) :: key(2) = 0, counter(4) = 0
      Integer :: p = 0
+     Logical :: has_spare = .false.
+     Real(Kind=Kind(0.d0)) :: spare = 0.d0
   Contains
      Procedure :: valid => Cursor_valid
   End Type philox_state_t
@@ -62,6 +65,8 @@ Module philox_mod
      Procedure :: snapshot => Snapshot_cursor
      Procedure :: available => Words_available
      Procedure :: take => Take_words
+     Procedure :: take_spare => Take_spare
+     Procedure :: save_spare => Save_spare
   End Type philox_t
 
 Contains
@@ -117,11 +122,13 @@ Contains
     If (ok) Call Generate(key,counter,block)
   End Subroutine Philox_block
 
-  !> @brief Validate the round count, words and next position of a saved cursor.
+  !> @brief Validate a saved cursor and the exact binary64 spare.
+  !> @details An absent spare has a single representation, positive zero.
   Pure Logical Function Cursor_valid(this)
     Class(philox_state_t), intent(in) :: this
     Cursor_valid = this%rounds==PHILOX_ROUNDS .and. In_range(this%key,this%counter) .and. &
-         & this%p>=0 .and. (this%p<4 .or. (this%p==4 .and. all(this%counter(1:2)==mask)))
+         & this%p>=0 .and. (this%p<4 .or. (this%p==4 .and. all(this%counter(1:2)==mask))) .and. &
+         & Is_finite(this%spare) .and. (this%has_spare .or. transfer(this%spare,0_int64)==0)
   End Function Cursor_valid
 
   !> @brief Restore a checked cursor, reconstructing a partially consumed block.
@@ -143,6 +150,31 @@ Contains
     ok = this%cursor%rounds==PHILOX_ROUNDS
     If (ok) state = this%cursor
   End Subroutine Snapshot_cursor
+
+  !> @brief Consume the saved variate, including at the exhausted cursor.
+  !> @details No raw word request inspects or changes the spare.
+  Pure Subroutine Take_spare(this,value,found)
+    Class(philox_t), intent(inout) :: this
+    Real(Kind=Kind(0.d0)), intent(out) :: value
+    Logical, intent(out) :: found
+    found = this%cursor%has_spare
+    value = this%cursor%spare
+    If (.not.found) return
+    this%cursor%has_spare = .false.
+    this%cursor%spare = 0.d0
+  End Subroutine Take_spare
+
+  !> @brief Save one finite variate alongside the next word position.
+  !> @details Refuse to overwrite an unconsumed spare.
+  Pure Subroutine Save_spare(this,value,ok)
+    Class(philox_t), intent(inout) :: this
+    Real(Kind=Kind(0.d0)), intent(in) :: value
+    Logical, intent(out) :: ok
+    ok = this%cursor%rounds==PHILOX_ROUNDS .and. .not.this%cursor%has_spare .and. Is_finite(value)
+    If (.not.ok) return
+    this%cursor%spare = value
+    this%cursor%has_spare = .true.
+  End Subroutine Save_spare
 
   !> @brief Test whether the entire request fits before drawing anything.
   !> @details Locate the last requested word with a split addition. Neither

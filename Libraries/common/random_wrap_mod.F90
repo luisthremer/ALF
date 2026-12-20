@@ -41,13 +41,14 @@ Module Random_Wrap
 !
 !--------------------------------------------------------------------
    Use, intrinsic :: iso_fortran_env, only: int32, int64, compiler_version
-   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
+   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC, Is_finite
    Use philox_mod, only: philox_t, philox_state_t
    Implicit none
    Private
    Public :: legacy_rng_t, legacy_draw_t, Get_seed_Len, Ranset, Ranget, lcg, ranf_wrap, rang_wrap, nranf
    Public :: rng_state_t, RNG_FORTRAN, RNG_STATE_VERSION, RNG_FORTRAN_VERSION
    Public :: RNG_PHILOX, RNG_PHILOX_VERSION
+   Public :: Philox_uniform, Philox_index, Philox_pair
 
    Integer, parameter :: RNG_FORTRAN = 1, RNG_STATE_VERSION = 1, RNG_FORTRAN_VERSION = 1
    Integer, parameter :: RNG_PHILOX = 2, RNG_PHILOX_VERSION = 1
@@ -381,21 +382,70 @@ Module Random_Wrap
        Endif
      End Subroutine Refuse_draw
 
+     !> @brief Convert two unsigned 32-bit words to the midpoint of a binary64 bin.
+     !> @details The largest odd numerator is 2**53-1. Conversion and scaling
+     !> are exact, and both endpoints of the unit interval are excluded.
+     Pure Real(Kind=Kind(0.d0)) Function Philox_uniform(words)
+       Integer(int64), intent(in) :: words(2)
+       Integer(int64) :: j
+       j = shiftl(words(1),20) + shiftr(words(2),12)
+       Philox_uniform = dble(2*j+1) * 2.d0**(-53)
+     End Function Philox_uniform
+
+     !> @brief Convert a Philox uniform to an index for 1 <= n <= 2**31-1.
+     !> @details Round the product to binary64 before the wide conversion.
+     Pure Integer Function Philox_index(draw,n)
+       Real(Kind=Kind(0.d0)), intent(in) :: draw
+       Integer, intent(in) :: n
+       Philox_index = 1 + int(min(int(n,int64)-1,floor(dble(n)*draw,kind=int64)))
+     End Function Philox_index
+
+     !> @brief Convert four consecutive unsigned 32-bit words to two normal variates.
+     !> @details Stream version one fixes the binary64 angle constant and returns cosine first.
+     Pure Subroutine Philox_pair(words,cosine,sine)
+       Integer(int64), intent(in) :: words(4)
+       Real(Kind=Kind(0.d0)), intent(out) :: cosine,sine
+       Real(Kind=Kind(0.d0)) :: radius,angle
+       radius = sqrt(-2.d0 * log(Philox_uniform(words(:2))))
+       angle = 6.283185307179586d0 * Philox_uniform(words(3:))
+       cosine = radius * cos(angle)
+       sine = radius * sin(angle)
+     End Subroutine Philox_pair
+
      !> @brief Draw one scalar from the owning stream, including when a worker changes thread.
      !> @details An optional status reports an invalid or exhausted stream without advancing it.
      Real(Kind=Kind(0.d0)) Function Stream_uniform(this,ok)
        Class(legacy_rng_t), intent(inout) :: this
        Logical, optional, intent(out) :: ok
-       Call Draw_intrinsic(Stream_uniform,rng=this,ok=ok)
+       Integer(int64) :: words(2)
+       Logical :: success
+       If (this%algorithm/=RNG_PHILOX) then
+          Call Draw_intrinsic(Stream_uniform,rng=this,ok=ok)
+          return
+       Endif
+       success = this%offset<huge(this%offset)
+       If (success) Call this%philox%take(words,success)
+       If (.not.success) then
+          Stream_uniform = 0.d0
+          Call Refuse_draw(ok)
+          return
+       Endif
+       Stream_uniform = Philox_uniform(words)
+       this%offset = this%offset+1
+       If (present(ok)) ok = .true.
      End Function Stream_uniform
 
-     !> @brief Draw the legacy Box-Muller pair in order. Discard its sine component.
-     !> @details Preflight both scalar draws before advancing either one.
+     !> @brief Return a standard normal variate in stream order.
+     !> @details Only Philox retains the sine component of each Box-Muller pair.
      Real(Kind=Kind(0.d0)) Function Stream_gaussian(this,ok)
        Use Natural_Constants, only: twopi
        Class(legacy_rng_t), intent(inout) :: this
        Logical, optional, intent(out) :: ok
        Real(Kind=Kind(0.d0)) :: x,y,ranmod,theta
+       If (this%algorithm==RNG_PHILOX) then
+          Call Draw_philox_gaussian(this,Stream_gaussian,ok)
+          return
+       Endif
        Call Draw_intrinsic(x,y,this,ok)
        If (present(ok)) then
           If (.not.ok) then
@@ -408,7 +458,39 @@ Module Random_Wrap
        Stream_gaussian = ranmod*cos(theta)
      End Function Stream_gaussian
 
-     !> @brief Pick an integer in 1..n with the legacy rounding and clamping.
+     ! A spare consumes no events. For a fresh pair commit the staged cursor
+     ! only after both variates are finite, even on a block boundary.
+     Subroutine Draw_philox_gaussian(this,value,ok)
+       Class(legacy_rng_t), intent(inout) :: this
+       Real(Kind=Kind(0.d0)), intent(out) :: value
+       Logical, optional, intent(out) :: ok
+       Type(philox_t) :: staged
+       Integer(int64) :: words(4)
+       Real(Kind=Kind(0.d0)) :: spare
+       Logical :: success
+       Call this%philox%take_spare(value,success)
+       If (.not.success .and. this%offset<=huge(this%offset)-2) then
+          staged = this%philox
+          Call staged%take(words,success)
+          If (success) then
+             Call Philox_pair(words,value,spare)
+             success = Is_finite(value)
+             If (success) Call staged%save_spare(spare,success)
+          Endif
+          If (success) then
+             this%philox = staged
+             this%offset = this%offset+2
+          Endif
+       Endif
+       If (.not.success) then
+          value = 0.d0
+          Call Refuse_draw(ok)
+          return
+       Endif
+       If (present(ok)) ok = .true.
+     End Subroutine Draw_philox_gaussian
+
+     !> @brief Pick an integer in 1..n with the selected stream's rounding rule.
      !> @details Invalid bounds consume no uniform.
      Integer Function Stream_choose(this,n,ok)
        Class(legacy_rng_t), intent(inout) :: this
@@ -424,7 +506,11 @@ Module Random_Wrap
        If (present(ok)) then
           If (.not.ok) return
        Endif
-       Stream_choose = max(1,min(n,nint(draw*dble(n)+0.5d0)))
+       If (this%algorithm==RNG_PHILOX) then
+          Stream_choose = Philox_index(draw,n)
+       Else
+          Stream_choose = max(1,min(n,nint(draw*dble(n)+0.5d0)))
+       Endif
      End Function Stream_choose
 
      ! One owner uses a handle at a time. Hold the lock across PUT, every scalar

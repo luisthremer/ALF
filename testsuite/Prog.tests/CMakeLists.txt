@@ -118,6 +118,14 @@ add_test(NAME philox-host COMMAND ${Python3_EXECUTABLE} -I -S -B ${CMAKE_CURRENT
          $<TARGET_FILE:philox-host-driver>)
 set_tests_properties(philox-host PROPERTIES TIMEOUT 120)
 
+add_executable(philox-draws-driver philox_draws.F90)
+target_link_libraries(philox-draws-driver ${LIB_LIST})
+target_compile_options(philox-draws-driver PRIVATE ${FLAG_LIST})
+target_include_directories(philox-draws-driver PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+add_test(NAME philox-draws COMMAND ${Python3_EXECUTABLE} -I -S -B ${CMAKE_CURRENT_SOURCE_DIR}/philox_draws.py
+         $<TARGET_FILE:philox-draws-driver>)
+set_tests_properties(philox-draws PROPERTIES TIMEOUT 120)
+
 # add_test(1-copy-sel-rows 1-copy-sel-rows)
 # add_test(2-copy-sel-columns 2-copy-sel-columns)
 # add_test(3-opmult 3-opmult)
