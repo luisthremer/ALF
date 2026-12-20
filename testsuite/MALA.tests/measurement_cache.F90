@@ -231,7 +231,7 @@ program test_measurement_cache
         call cached%calc_Forces([field_view_t(trial)], phase,gr,solver,device,measure,work,right,left,stab,storage,1,Ltrot,.false.)
         call reset_storage()
       endif
-      call cached%remember(after)
+      call cached%remember(after,phase)
       call require(cached%matches(after), 'incorrect retained cache validity')
       if (mod(i+1,13)==0) then
         before=after

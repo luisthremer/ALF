@@ -75,6 +75,7 @@
            ! When true, cached fermionic forces and determinants describe the current nsigma.
            Logical                                 :: L_Forces = .false.
            Complex (Kind=Kind(0.d0)), allocatable  :: cached_field(:,:)
+           Complex (Kind=Kind(0.d0))               :: force_phase  ! phase for the first HMC half step
            Real    (Kind=Kind(0.d0))               :: Delta_t_running, Delta_t_Langevin_HMC, Max_Force
            Integer                                 :: Leapfrog_Steps
            Real    (Kind=Kind(0.d0)), allocatable  :: Det_vec_old(:,:)
@@ -633,6 +634,9 @@
            If ( .not. this%L_Forces) then
               Call this%calc_Forces(lanes, Phase, GR, solver, device, measure, Test, udvr, udvl, Stab_nt, udvst,&
               &  LOBS_ST, LOBS_EN, Calc_Obser_eq )
+           else
+              ! Phase_old remains the pre-pass value for the acceptance ratio and rollback.
+              Phase = this%force_phase
            endif
            !Draw p and store E_kin_old
            allocate(p_tilde(n1,n2))
@@ -1128,9 +1132,10 @@
 !> @brief
 !> Bind the joint force and determinant cache to the retained configuration.
 !> @details The model and integrator are fixed for the lifetime of this instance.
-      Subroutine Langevin_remember(this, field)
+      Subroutine Langevin_remember(this, field, phase)
         Class(Langevin_HMC_type), intent(inout) :: this
-        Complex(Kind=Kind(0.d0)), intent(in) :: field(:,:)
+        Complex(Kind=Kind(0.d0)), intent(in) :: field(:,:), phase
+        this%force_phase = phase
         If (.not. allocated(this%cached_field)) allocate(this%cached_field(size(field,1),size(field,2)))
         this%cached_field(:,:) = field
         this%L_Forces = .true.

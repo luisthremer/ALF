@@ -246,7 +246,9 @@ USEs: Hamiltonian_main, MyMats(DET_C, DET_C_LU), Operator_mod(Op_phase), Control
   reconstructs the original final force pass and HMC determinant once, without measurements or
   draws. For Ltau=1, only exact agreement with the full block permits reuse of that pass.
   For Ltau=0, HMC computes the ordinary initial force and determinant directly and uses them
-  once even if a different backend wrote the file. No saved number enters a proposal.
+  once even if a different backend wrote the file. On a mismatch, HMC keeps the phase
+  before that pass for acceptance and the phase after it for the first half step, just as
+  it does with no cache. No saved number enters a proposal.
   Mixed updates never restore a cache.
   On device, a resumed continuous run resets the stack through the same forces variant as the
   previous trajectory. This also applies when the optional cache is absent or invalid.

@@ -11,7 +11,7 @@ import subprocess
 import tempfile
 
 
-def parameters(*, ltau=0, projector=False, hmc=False, mala_sweeps=1, coupling=4.0,
+def parameters(*, ltau=0, projector=False, hmc=False, mala_sweeps=1, coupling=4.0, complex_phase=False,
                sweeps=8, bins=2, langevin=False, global_mala=True):
     def logical(value):
         return ".true." if value else ".false."
@@ -27,7 +27,7 @@ Checkerboard = .false., Symm = .true., Dtau = 0.1, Beta = 1.0
 Projector = {logical(projector)}, Theta = 2.0
 /
 &VAR_Hubbard
-ham_T = 1.0, ham_Tperp = 0.0, ham_U = {coupling}, Mz = .true., Continuous = .true.
+ham_T = 1.0, ham_Tperp = 0.0, ham_U = {coupling}, Mz = {logical(not complex_phase)}, Continuous = .true., ham_chem = {1.5 if complex_phase else 0.0}
 /
 &VAR_QMC
 Nwrap = 5, NSweep = {sweeps}, NBin = {bins}, Ltau = {ltau}
@@ -162,6 +162,9 @@ def cache_identity(binary, root):
                 pattern = r"device force passes\s+(\d+)"
                 expected = re.findall(pattern, (reference / "info").read_text())
                 actual = re.findall(pattern, (candidate / "info").read_text())
+                info = (reference / "info").read_text()
+                if re.search(r"langevin_forces +\S+ +device", info) and expected != ["9"]:
+                    failures.append(f"{folder.name}/{kind}/expected nine device passes, got {expected}")
                 if actual != expected:
                     failures.append(f"{folder.name}/{kind}/force passes {actual} vs {expected}")
             names = ["confout_0", "Ener_scal", "Green_eq"]
@@ -170,6 +173,24 @@ def cache_identity(binary, root):
             for name in names:
                 if (candidate / name).read_bytes() != (reference / name).read_bytes():
                     failures.append(f"{folder.name}/{kind}/{name}")
+    # With a complex determinant the phase at the end of the force pass and
+    # after resetting storage can differ in the last bits. The first kick of
+    # a cache miss uses the former. Exercise both host and device witnesses.
+    for coupling in (1.0, 4.0):
+        options = dict(hmc=True, global_mala=False, bins=1, sweeps=3, coupling=coupling, complex_phase=True)
+        folder = root / f"complex-{coupling}"
+        source = run(binary, folder / "source", **options)
+        path = source / "confout_0"
+        fields, cache = path.read_text().split("#restart_cache")
+        block = cache.splitlines(keepends=True)
+        block[3] = "5.2\n"
+        path.write_text(fields)
+        reference = run(binary, folder / "bare", previous=source, **options)
+        path.write_text(fields + "#restart_cache" + "".join(block))
+        candidate = run(binary, folder / "corrupt", previous=source, **options)
+        for name in ("confout_0", "Ener_scal", "Green_eq"):
+            if (candidate / name).read_bytes() != (reference / name).read_bytes():
+                failures.append(f"{folder.name}/{name}")
     assert not failures, "cache identity or force pass count: " + ", ".join(failures)
 
 

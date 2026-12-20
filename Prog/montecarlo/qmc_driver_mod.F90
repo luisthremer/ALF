@@ -81,6 +81,7 @@ Module qmc_driver_mod
       Type(field_view_t) :: lane(1)
 
       Logical :: candidate
+      Complex(Kind=Kind(0.d0)) :: phase_at_zero, phase_after_force
 
       If (.not. walker%sigma%from_checkpoint) return
       If (.not. (get_Langevin() .or. get_HMC() .or. get_Global_MALA_moves())) return
@@ -97,8 +98,10 @@ Module qmc_driver_mod
         If (.not. candidate) return
         lane(1) = field_view_t(w%sigma,logical_id=w%logical_id)
         If (get_Ltau() == 0) then
+           phase_at_zero = w%Phase
            Call w%Langevin_HMC%calc_Forces(lane, w%Phase, w%GR, w%cgr, w%device, w%measure, w%Test, &
                 & w%udvr, w%udvl, w%Stab_nt, w%udvst, get_LOBS_ST(), get_LOBS_EN(), .false.)
+           phase_after_force = w%Phase
            Call Langevin_HMC_Reset_storage(w%cgr, w%device, w%sigma, w%Phase, w%GR, w%udvr, w%udvl, w%Stab_nt, w%udvst)
         Else if (Projector) then
            Call Tau_p(w%tau, w%Langevin_HMC, w%cgr, w%measure, lane, w%udvl, w%udvr, w%udvst, w%GR, w%Phase, &
@@ -107,13 +110,18 @@ Module qmc_driver_mod
            Call Tau_m(w%tau, w%Langevin_HMC, w%device, w%measure, lane, w%udvst, w%GR, w%Phase, w%NSTM, &
                 & get_Nwrap(), w%Stab_nt, get_LOBS_ST(), get_LOBS_EN(), cache_only=.true.)
         Endif
-        Call w%Langevin_HMC%remember(w%sigma%f)
-        ! In HMC with Ltau=0 the freshly computed force and determinant are already those
-        ! of an uncached proposal. Discarding them on a cross-backend mismatch would repeat
-        ! the entire pass and copy a second force array to the host before the first move.
-        If (get_Ltau() /= 0) then
-           Call Langevin_HMC_cache_pack(w%Langevin_HMC, w%Metropolis_Langevin, w%sigma%f, rebuilt, .true., get_Ltau())
-           If (any(rebuilt /= w%sigma%restart_cache)) Call w%Langevin_HMC%invalidate()
+        Call w%Langevin_HMC%remember(w%sigma%f, w%Phase)
+        Call Langevin_HMC_cache_pack(w%Langevin_HMC, w%Metropolis_Langevin, w%sigma%f, rebuilt, .true., get_Ltau())
+        If (any(rebuilt /= w%sigma%restart_cache)) then
+           If (get_Ltau() == 0) then
+              ! HMC already computed the ordinary initial force and determinant. On a
+              ! cache miss preserve the phase before that pass for the acceptance ratio,
+              ! and the phase at its end for the first kick, even for complex weights.
+              w%Phase = phase_at_zero
+              Call w%Langevin_HMC%remember(w%sigma%f, phase_after_force)
+           else
+              Call w%Langevin_HMC%invalidate()
+           Endif
         Endif
       End associate
     End Subroutine Restore_continuous_cache
@@ -217,10 +225,10 @@ Module qmc_driver_mod
          If (Projector) then 
             NST = 0 
             Call Tau_p (walker%tau, walker%Langevin_HMC, walker%cgr, walker%measure, [field_view_t(walker%sigma,logical_id=walker%logical_id)],  walker%udvl, walker%udvr, walker%udvst, walker%GR, walker%PHASE, walker%NSTM, walker%STAB_NT, NST, get_LOBS_ST(), get_LOBS_EN())
-            call walker%Langevin_HMC%remember(walker%sigma%f)
+            call walker%Langevin_HMC%remember(walker%sigma%f, walker%Phase)
          else
             Call Tau_m(walker%tau, walker%Langevin_HMC, walker%device, walker%measure, [field_view_t(walker%sigma,logical_id=walker%logical_id)],  walker%udvst, walker%GR, walker%PHASE, walker%NSTM, get_Nwrap(), walker%STAB_NT, get_LOBS_ST(), get_LOBS_EN() )
-            call walker%Langevin_HMC%remember(walker%sigma%f)
+            call walker%Langevin_HMC%remember(walker%sigma%f, walker%Phase)
          endif
       endif
     end Subroutine Langevin_update_walker
@@ -249,7 +257,7 @@ Module qmc_driver_mod
              Call walker%Langevin_HMC%calc_Forces([field_view_t(walker%sigma,logical_id=walker%logical_id)], walker%Phase, walker%GR, walker%cgr, walker%device, walker%measure, walker%Test, walker%udvr, walker%udvl, walker%Stab_nt, walker%udvst,&
                   &  get_LOBS_ST(), get_LOBS_EN(), .True. )
              Call Langevin_HMC_Reset_storage(walker%cgr, walker%device, walker%sigma, walker%Phase, walker%GR, walker%udvr, walker%udvl, walker%Stab_nt, walker%udvst)
-             call walker%Langevin_HMC%remember(walker%sigma%f)
+             call walker%Langevin_HMC%remember(walker%sigma%f, walker%Phase)
           endif
       enddo
 
@@ -267,7 +275,7 @@ Module qmc_driver_mod
             &  get_LOBS_ST(), get_LOBS_EN(), .True. )
             Call Langevin_HMC_Reset_storage(walker%cgr, walker%device, walker%sigma, walker%Phase, walker%GR, walker%udvr, walker%udvl, walker%Stab_nt, walker%udvst)
          endif
-         call walker%Langevin_HMC%remember(walker%sigma%f)
+         call walker%Langevin_HMC%remember(walker%sigma%f, walker%Phase)
       endif
     end Subroutine HMC_update_walker
 
@@ -296,7 +304,7 @@ Module qmc_driver_mod
              Call walker%Metropolis_Langevin%calc_Forces([field_view_t(walker%sigma,logical_id=walker%logical_id)], walker%Phase, walker%GR, walker%cgr, walker%device, walker%measure, walker%Test, walker%udvr, walker%udvl, walker%Stab_nt, walker%udvst,&
                   &  get_LOBS_ST(), get_LOBS_EN(), .True. )
              Call Langevin_HMC_Reset_storage(walker%cgr, walker%device, walker%sigma, walker%Phase, walker%GR, walker%udvr, walker%udvl, walker%Stab_nt, walker%udvst)
-             call walker%Metropolis_Langevin%remember(walker%sigma%f)
+             call walker%Metropolis_Langevin%remember(walker%sigma%f, walker%Phase)
           endif
       enddo
 
@@ -322,7 +330,7 @@ Module qmc_driver_mod
             &  get_LOBS_ST(), get_LOBS_EN(), .True. )
             Call Langevin_HMC_Reset_storage(walker%cgr, walker%device, walker%sigma, walker%Phase, walker%GR, walker%udvr, walker%udvl, walker%Stab_nt, walker%udvst)
          endif
-         call walker%Metropolis_Langevin%remember(walker%sigma%f)
+         call walker%Metropolis_Langevin%remember(walker%sigma%f, walker%Phase)
       endif
     end Subroutine MALA_update_walker
 
