@@ -100,15 +100,15 @@ Contains
     Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
   End Subroutine fail
 
-  Subroutine capture(stream,record)
+  Subroutine capture(stream,snapshot_words)
     Type(legacy_rng_t), intent(in) :: stream
-    Integer(int64), intent(out) :: record(:)
+    Integer(int64), intent(out) :: snapshot_words(:)
     Type(rng_state_t) :: state
     Logical :: ok
     Call stream%snapshot(state,ok)
     If (.not.ok .or. .not.allocated(state%philox)) Call fail('snapshot')
     If (.not.state%valid(state%parameter_group,state%logical_id)) Call fail('invalid snapshot')
-    record = [integer(int64) :: state%state_version, state%algorithm, state%stream_version, &
+    snapshot_words = [integer(int64) :: state%state_version, state%algorithm, state%stream_version, &
          & state%parameter_group, state%logical_id, state%position, state%philox%rounds, &
          & state%philox%key, state%philox%counter, state%philox%p]
   End Subroutine capture
@@ -132,7 +132,7 @@ Contains
   Subroutine standalone(row)
     Integer, intent(in) :: row
     Type(legacy_rng_t) :: stream
-    Integer(int64) :: words(draws), record(fields)
+    Integer(int64) :: words(draws), snapshot_words(fields)
     Integer :: j
     Logical :: ok
     Call stream%seed(RNG_PHILOX,int(seeds(row)),int(groups(row)),int(ids(row)),ok)
@@ -141,8 +141,8 @@ Contains
        Call stream%raw(words(j:j),ok)
        If (.not.ok) Call fail('scalar raw')
     Enddo
-    Call capture(stream,record)
-    Write(out,'(*(i0,1x))') trial,1,row,1,0,record,words
+    Call capture(stream,snapshot_words)
+    Write(out,'(*(i0,1x))') trial,1,row,1,0,snapshot_words,words
   End Subroutine standalone
 
   Subroutine leg(width,source)
