@@ -21,7 +21,7 @@ Program Test_slot_local_update_device
   Use Hamiltonian_main, only: Set_Group_Comm
 #endif
   Use QMC_runtime_var, only: set_QMC_runtime_default_var, set_ham_name, set_Nwrap, set_Ltau, get_Nwrap, &
-       &                     set_NSweep, set_NBin
+       &                     set_NSweep, set_NBin, set_Propose_S0
   Use qmc_setup_mod, only: Setup_model, Setup_fields, Setup_update_schemes, Setup_accel
   Use device_path_mod, only: Setup_gpu => Device_setup, Finalize_gpu => Device_finalize, Device_walker_store
   Use gpu_test_debug_mod, only: Test_debug_from_env, Test_accel_from_env
@@ -54,7 +54,7 @@ Program Test_slot_local_update_device
 #endif
   n_fail = 0
   Call get_command_argument(1, mode)
-  If (all(trim(mode) /= [Character(len=16) :: 'up', 'down', 'pending-fetch', 'pending-store', 'wrong-owner', 'stale', 'nested-save'])) then
+  If (index(mode,'group')/=1 .and. all(trim(mode) /= [Character(len=16) :: 'up', 'down', 'pending-fetch', 'pending-store', 'wrong-owner', 'stale', 'nested-save'])) then
      Write(error_unit,*) 'usage: 62-slot-local-update-device up|down|pending-fetch|pending-store|wrong-owner|stale|nested-save'
      Call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
   Endif
@@ -64,6 +64,294 @@ Program Test_slot_local_update_device
   Call setup_model_for_run(.true., N_op)
   Call Walker_layout(walker, Ltrot, get_Nwrap())
   Call Walker_alloc(walker)
+  If (index(mode,'group')==1) Then
+     scheme='standard'
+     Call group_case()
+  Else
+     Call individual_case()
+  Endif
+  Call Walker_dealloc(walker)
+  Call Clear_Ham_state()
+  If (n_fail > 0) then
+     Write(error_unit,*) 'slot-local-update-device test (', trim(mode), '): ', n_fail, ' failure(s)'
+     Call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
+  endif
+#ifdef MPI
+  Call MPI_Finalize(ierr)
+#endif
+  Write(*,*) 'slot-local-update-device test passed: ', trim(scheme), ' ', trim(mode)
+
+contains
+
+  ! Compare complex ratios with the host variant before applying a mixed mask.
+  ! Then compare natural decisions with four separate one-walker runs, including
+  ! the host stream position and the device copy of the field and total phase.
+  Subroutine group_case()
+    Use resident_layout_mod, only: resident_shape_t
+    Use device_memory_mod, only: resident_range_t, Dev_resident_publish, Dev_resident_begin, Dev_resident_end, &
+         & Dev_resident_fetch, Sync_bytes, Sync_sweep, SYNC_RUN, phase_d, prepared_d, &
+         & udw_U, udw_V, udw_D, udw_det, udv_U, udv_V, udv_D, udv_det
+    Use gpu_state_mod, only: gpu_resident_prepare, gpu_resident_start, gpu_resident_finish
+    Use gpu_wrap_mod, only: gpu_group_hop_init
+    Use gpu_update_mod, only: gpu_local_group_plan, gpu_group_ratios, gpu_group_updates
+    Use accelerate_mod, only: Local_ratio, Local_accept, Propagate_slice_pick, Propagate_slice
+    Use Wrapgr_mod, only: Wrapgr_group
+    Use qmc_sweep_mod, only: Sweep_group_plan
+    Use iso_fortran_env, only: int64
+    Use omp_lib, only: omp_is_initial_device
+    Use Random_Wrap, only: legacy_draw_t
+    Type(resident_shape_t) :: s
+    Type(resident_range_t) :: r(4)
+    Type(qmc_walker_t), target :: lane(4), ref(4)
+    Type(field_view_t) :: candidate(4), host(4)
+    Type(legacy_draw_t) :: stray
+    Integer, parameter :: ids(4)=[0,1,2,3]
+    Integer :: width,i,slot,lo,hi,first,f,pass,t,j,op,direction
+    Integer, allocatable :: words(:),words_ref(:)
+    Integer(int64) :: before,groups
+    Complex(Kind=Kind(0.d0)), allocatable :: g(:,:,:,:), old(:,:,:,:)
+    Complex(Kind=Kind(0.d0)) :: ph(4),ph_ref(4),new(4),prev(4),ratio(4),ratio_ref(4)
+    Real(Kind=Kind(0.d0)) :: worst,d,draw,expect
+    Character(len=160) :: reason
+    Logical :: mask(4),initial,one_call
+    !$omp target map(from:initial)
+    initial=omp_is_initial_device()
+    !$omp end target
+    Write(*,'(a,l1)') 'initial device=',initial
+    If (mode=='group-inactive') Then
+       Call Setup_gpu(walker,'info')
+       If (gpu_active) Call fail('expected a disabled device')
+       Call Local_update_pick('standard')
+       Call Propagate_slice_pick('openmp_offload')
+       Call Sweep_group_plan(one_call,reason)
+       If (one_call.or.index(reason,'one walker')==0) Call fail('device update grouped without residency')
+       Call Finalize_gpu(walker)
+       Return
+    Endif
+    Call gpu_resident_prepare(walker,'info',s)
+    width=merge(4,2,index(mode,'four')/=0)
+    s%width=width
+    s%owners=4
+    Call gpu_local_group_plan(s)
+    Call gpu_resident_start(s)
+    Call gpu_group_hop_init()
+    If (s%nfe/=merge(1,2,index(mode,'su2')/=0)) Call fail('wrong flavour count')
+    Call Get_seed_Len(k_seed)
+    Allocate(words(k_seed),words_ref(k_seed))
+    Allocate(g(Ndim,Ndim,N_FL,4),old(Ndim,Ndim,N_FL,4))
+    phase_d=1
+    prepared_d=0
+    udw_U=0
+    udw_V=0
+    udw_D=1
+    udw_det=1
+    udv_U=0
+    udv_V=0
+    udv_D=1
+    udv_det=1
+    Do i=1,4
+       lane(i)%sigma=walker%sigma
+       lane(i)%sigma%f=cshift(walker%sigma%f,i,dim=2)
+       Call lane(i)%rng%fresh(4711+317*i,0,ids(i))
+       lane(i)%report%logical_id=ids(i)
+       lane(i)%report%parameter_group=0
+       ref(i)%sigma=lane(i)%sigma
+       ref(i)%report=lane(i)%report
+       Call ref(i)%rng%fresh(4711+317*i,0,ids(i))
+       candidate(i)=field_view_t(lane(i)%sigma,lane(i)%rng,logical_id=ids(i),updates=lane(i)%updates,report=lane(i)%report)
+       host(i)=field_view_t(ref(i)%sigma,ref(i)%rng,logical_id=ids(i),updates=ref(i)%updates,report=ref(i)%report)
+       Call random_G(g(:,:,:,i))
+       g(:,:,:,i)=g(:,:,:,i)*cmplx(0.015d0*i,0.01d0*i,kind(0.d0))
+       Do j=1,Ndim
+          g(j,j,:,i)=0.4d0+g(j,j,:,i)
+       Enddo
+       f=1+(i-1)*N_FL
+       G_d(:,:,f:f+N_FL-1)=g(:,:,:,i)
+       ph(i)=cmplx(cos(i*0.1d0),sin(i*0.1d0),kind(0.d0))
+       phase_d(N_FL+1,i)=ph(i)
+       nsigma_d(:,(i-1)*Ltrot+1:i*Ltrot)=lane(i)%sigma%f
+       Call Dev_resident_publish(r(i),ids(i),0)
+    Enddo
+    ph_ref=ph
+    Call Sync_sweep()
+    If (index(mode,'reference')/=0.or.index(mode,'replay')/=0) Then
+       Call replay_case(lane,candidate,r,ids,g,ph,width)
+       Call gpu_resident_finish(r)
+       Return
+    Endif
+    worst=0
+    Do pass=1,2
+       direction=3-2*pass
+       op=merge(1,N_op,direction==1)
+       Do slot=1,4/width
+          lo=1+(slot-1)*width
+          If (direction<0) lo=5-slot*width
+          hi=lo+width-1
+          Call Dev_resident_begin(r(lo:hi),ids(lo:hi),0,first)
+          f=1+(first-1)*N_FL
+          before=Sync_bytes(SYNC_RUN,'')
+          old(:,:,:,lo:hi)=g(:,:,:,lo:hi)
+          Do i=lo,hi
+             new(i)=-lane(i)%sigma%f(op,5)
+             prev(i)=cmplx(0.5d0,i*0.13d0,kind(0.d0))
+             mask(i)=mod(i+pass,2)==0
+          Enddo
+          Call Local_update_pick('standard_host')
+          Call Local_ratio(host(lo:hi),g(1,1,1,lo),Ndim,N_FL,width,op,5,new(lo:hi),prev(lo:hi),ratio_ref(lo:hi),.false.)
+          Call Local_accept(host(lo:hi),g(1,1,1,lo),Ndim,N_FL,width,op,5,new(lo:hi),mask(lo:hi),.false.)
+          Call Local_update_pick('standard')
+          If (mode=='group-owner') Then
+             Call Local_flush(candidate(hi:lo:-1),G_d(1,1,f),Ndim,N_FL,width,LOCAL_SLICE_ENTER)
+             Call fail('accepted swapped owners')
+          Endif
+          Call Local_ratio(candidate(lo:hi),G_d(1,1,f),Ndim,N_FL,width,op,5,new(lo:hi),prev(lo:hi),ratio(lo:hi),.false.)
+          If (mode=='group-order') Then
+             Call Propagate_slice_pick('openmp_offload')
+             Call Propagate_slice(G_d(1,1,f),Ndim,N_FL,width,5,+1)
+          Endif
+          If (mode=='group-unfinished') Call Dev_resident_end(r(lo:hi))
+          If (mode=='group-pending') Call Local_flush(candidate(lo:hi),G_d(1,1,f),Ndim,N_FL,width,LOCAL_SLICE_END)
+          If (mode=='group-proposal') new(hi)=-new(hi)
+          Do i=lo,hi
+             d=abs(ratio(i)-ratio_ref(i))/max(1.d0,abs(ratio_ref(i)))
+             If (.not.(d<=1.d-12)) Call fail('complex ratio')
+             worst=max(worst,d)
+             If (abs(ratio(i)*1.01d0-ratio_ref(i))<=TOL) Call fail('insensitive ratio')
+             d=maxval(abs(old(:,:,:,i)-g(:,:,:,i)))
+             If (mask(i).neqv.(d>1.d-8)) Call fail('insensitive mixed mask')
+          Enddo
+          Call Local_accept(candidate(lo:hi),G_d(1,1,f),Ndim,N_FL,width,op,5,new(lo:hi),mask(lo:hi),.false.)
+          If (mode=='group-draw') Then
+             Call lane(hi)%rng%prepare(stray)
+             Call Local_flush(candidate(lo:hi),G_d(1,1,f),Ndim,N_FL,width,LOCAL_SLICE_END)
+          Endif
+
+          Do j=1,2
+             t=merge(j-1,3-j,direction==1)
+             Call Local_update_pick('standard_host')
+             Call Propagate_slice_pick('host')
+             Do i=lo,hi
+                Call Wrapgr_group(host(i:i),g(1,1,1,i),1,t,ph_ref(i:i),direction)
+             Enddo
+             Call Local_update_pick('standard')
+             Call Propagate_slice_pick('openmp_offload')
+             Call Wrapgr_group(candidate(lo:hi),G_d(1,1,f),width,t,ph(lo:hi),direction)
+          Enddo
+          Call Dev_resident_end(r(lo:hi))
+          If (Sync_bytes(SYNC_RUN,'')-before/=int(1+2*N_op,int64)*width*16*(3*N_FL_eff+2)) Call fail('vertex transfers')
+          Do i=lo,hi
+             Call Dev_resident_fetch(r(i),ids(i),0)
+             f=1+(i-1)*N_FL
+             d=maxval(abs(G_d(:,:,f:f+N_FL-1)-g(:,:,:,i)))/max(1.d0,maxval(abs(g(:,:,:,i))))
+             worst=max(worst,d)
+             If (.not.(d<=TOL)) Call fail('lost update or wrong order')
+             If (.not.(abs(ph(i)-ph_ref(i))<=TOL.and.abs(phase_d(N_FL+1,i)-ph_ref(i))<=TOL)) Call fail('phase')
+             If (any(nsigma_d(:,(i-1)*Ltrot+1:i*Ltrot)/=ref(i)%sigma%f)) Call fail('device field')
+             If (any(lane(i)%sigma%f/=ref(i)%sigma%f)) Call fail('host field')
+             If (lane(i)%report%stats%NC_up/=pass*2*N_op .or. &
+                  & lane(i)%report%stats%ACC_up/=ref(i)%report%stats%ACC_up) Call fail('decision counts')
+             If (.not.lane(i)%rng%idle().or.lane(i)%rng%position()/=ref(i)%rng%position()) Call fail('draw positions')
+             Call lane(i)%rng%export(words)
+             Call ref(i)%rng%export(words_ref)
+             If (any(words/=words_ref)) Call fail('restart')
+             Call lane(i)%rng%restore(words,0,ids(i))
+             Call ref(i)%rng%restore(words_ref,0,ids(i))
+             draw=lane(i)%rng%uniform()
+             expect=ref(i)%rng%uniform()
+             If (draw/=expect) Call fail('draw after restore')
+          Enddo
+       Enddo
+    Enddo
+    groups=2*(4/width)*(1+2*N_op)
+    If (gpu_group_ratios/=groups.or.gpu_group_updates/=groups) Call fail('group counts')
+    Write(*,'(a,i0,a,i0,a,i0,a,es12.4)') 'width=',width,' nfe=',N_FL_eff,' groups=',groups,' max error=',worst
+    Call gpu_resident_finish(r)
+  End Subroutine
+
+  ! Host recordings and forced replays run in separate processes. One reference
+  ! record per ID and direction is independent of the order of the device groups.
+  Subroutine replay_case(lane,views,r,ids,g,ph,width)
+    Use replay_mod, only: Replay_init, Replay_finish
+    Use device_memory_mod, only: resident_range_t, Dev_resident_begin, Dev_resident_end, Dev_resident_fetch, phase_d
+    Use Wrapgr_mod, only: Wrapgr_group
+    Use accelerate_mod, only: Propagate_slice_pick
+    Use iso_fortran_env, only: int64
+    Type(qmc_walker_t), intent(inout) :: lane(4)
+    Type(field_view_t), intent(in) :: views(4)
+    Type(resident_range_t), intent(inout) :: r(4)
+    Integer, intent(in) :: ids(4),width
+    Complex(Kind=Kind(0.d0)), intent(inout) :: g(Ndim,Ndim,N_FL,4),ph(4)
+    Complex(Kind=Kind(0.d0)) :: expected(Ndim,Ndim,N_FL),fields(N_op,Ltrot),phase
+    Integer :: pass,t,i,lo,hi,first,f,u,step,slot,direction,owner,words(k_seed),state(k_seed)
+    Integer(int64) :: count,accepted,position
+    Real(Kind=Kind(0.d0)) :: d,draw,next
+    Logical :: record
+    record=index(mode,'reference')/=0
+    Call Replay_init(lane%report,[0,0,0,0],ids)
+    If (record) Then
+       Call Local_update_pick('standard_host')
+       Call Propagate_slice_pick('host')
+       Open(newunit=u,file='scalar-states',status='replace',action='write',form='unformatted')
+    Else
+       Call Local_update_pick('standard')
+       Call Propagate_slice_pick('openmp_offload')
+       Open(newunit=u,file='scalar-states',status='old',action='read',form='unformatted')
+    Endif
+    Do pass=1,2
+       direction=3-2*pass
+       step=merge(1,width,record)
+       Do slot=1,4/step
+          lo=1+(slot-1)*step
+          If (pass==2) lo=5-slot*step
+          hi=lo+step-1
+          If (.not.record) Then
+             Call Dev_resident_begin(r(lo:hi),ids(lo:hi),0,first)
+             f=1+(first-1)*N_FL
+          Endif
+          Do t=merge(0,2,pass==1),1,direction
+             If (record) Then
+                Call Wrapgr_group(views(lo:hi),g(1,1,1,lo),1,t,ph(lo:hi),direction)
+             Else
+                Call Wrapgr_group(views(lo:hi),G_d(1,1,f),width,t,ph(lo:hi),direction)
+             Endif
+          Enddo
+          If (.not.record) Call Dev_resident_end(r(lo:hi))
+       Enddo
+       Do i=1,4
+          If (.not.lane(i)%rng%idle().or.lane(i)%report%last%position/=lane(i)%rng%position()) Call fail('pending replay')
+          If (lane(i)%report%written/=pass*2*N_op) Call fail('replay count')
+          Call lane(i)%rng%export(words)
+          ! Probe restore on a copy so the continuing replay keeps its scalar positions.
+          Call restored_draw(words,ids(i),draw)
+          If (record) Then
+             Write(u) ids(i),g(:,:,:,i),lane(i)%sigma%f,ph(i),lane(i)%report%stats%NC_up,lane(i)%report%stats%ACC_up, &
+                  & lane(i)%rng%position(),words,draw
+          Else
+             Call Dev_resident_fetch(r(i),ids(i),0)
+             f=1+(i-1)*N_FL
+             Read(u) owner,expected,fields,phase,count,accepted,position,state,next
+             d=maxval(abs(G_d(:,:,f:f+N_FL-1)-expected))/max(1.d0,maxval(abs(expected)))
+             If (.not.(d<=TOL.and.abs(ph(i)-phase)<=TOL.and.abs(phase_d(N_FL+1,i)-phase)<=TOL).or. &
+                  & owner/=ids(i).or.any(fields/=lane(i)%sigma%f).or.any(fields/=nsigma_d(:,(i-1)*Ltrot+1:i*Ltrot)).or. &
+                  & count/=lane(i)%report%stats%NC_up.or.accepted/=lane(i)%report%stats%ACC_up.or. &
+                  & position/=lane(i)%rng%position().or.any(words/=state).or.draw/=next) Call fail('mismatched replay state')
+          Endif
+       Enddo
+    Enddo
+    Close(u)
+    Call Replay_finish(lane%report)
+  End Subroutine
+
+  Subroutine restored_draw(words,id,draw)
+    Use Random_Wrap, only: legacy_rng_t
+    Integer, intent(in) :: words(:),id
+    Real(Kind=Kind(0.d0)), intent(out) :: draw
+    Type(legacy_rng_t) :: restored
+    Call restored%restore(words,0,id)
+    draw=restored%uniform()
+  End Subroutine
+
+  Subroutine individual_case()
   Call Setup_gpu(walker, 'info')
   If (.not. gpu_active) Call fail('GPU path inactive')
   If (.not. Local_update_on_device()) Call fail('the chosen variant is not a device variant')
@@ -114,18 +402,7 @@ Program Test_slot_local_update_device
   Call save_restore()
 
   Call Finalize_gpu(walker)
-  Call Walker_dealloc(walker)
-  Call Clear_Ham_state()
-  If (n_fail > 0) then
-     Write(error_unit,*) 'slot-local-update-device test (', trim(mode), '): ', n_fail, ' failure(s)'
-     Call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
-  endif
-#ifdef MPI
-  Call MPI_Finalize(ierr)
-#endif
-  Write(*,*) 'slot-local-update-device test passed: ', trim(scheme), ' ', trim(mode)
-
-contains
+  End Subroutine
 
   !> The first down vertex has no proposal. Its wrap still belongs to this walker until flush.
   Subroutine interrupt_down()
@@ -324,6 +601,7 @@ contains
     else
        Write(u,'(A)') 'Checkerboard = .F.'
     endif
+    If (index(mode,'group')==1) Write(u,'(A)') 'Phi_X = 0.17d0'
     Write(u,'(A)') 'Symm = .T.'
     Write(u,'(A)') 'N_SUN = 2'
     Write(u,'(A)') 'N_FL = 1'
@@ -332,8 +610,8 @@ contains
     Write(u,'(A)') 'Projector = .F.'
     Write(u,'(A)') '/'
     Write(u,'(A)') '&VAR_Hubbard'
-    Write(u,'(A)') 'Mz = .T.'
-    Write(u,'(A)') 'Continuous = .F.'
+    Write(u,'(A,L1)') 'Mz = ',index(mode,'su2')==0
+    Write(u,'(A,L1)') 'Continuous = ',mode=='group-continuous'
     Write(u,'(A)') 'ham_T = 1.d0'
     Write(u,'(A)') 'ham_chem = 0.d0'
     Write(u,'(A)') 'ham_U = 4.d0'
@@ -353,6 +631,7 @@ contains
     Call set_NSweep(1)
     Call set_NBin(1)
     Call set_Ltau(1)
+    If (mode=='group-action') Call set_Propose_S0(.true.)
     Call Setup_model(N_op)
     Call Setup_fields(walker%sigma, N_op, walker%rng)
     Call Setup_update_schemes(walker%sigma, N_op, 'info')

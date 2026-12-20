@@ -142,6 +142,8 @@
           Logical :: saved = .false., valid = .false.
           Integer :: vertex = 0, slice = 0
           Complex (Kind=Kind(0.d0)) :: proposed = (0.d0,0.d0)
+          ! Total phase supplied by the owning decision before a grouped accept.
+          Complex (Kind=Kind(0.d0)) :: decision_phase = (1.d0,0.d0)
           ! Device proposal and rollback log. Mapped arrays stay in device_memory_mod.
           Integer(int64) :: device_revision = -1
           Integer :: device_owner = -1

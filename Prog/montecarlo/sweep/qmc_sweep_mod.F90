@@ -65,11 +65,12 @@ Module qmc_sweep_mod
   Use Wrapgr_mod, only: WRAPGRUP, WRAPGRDO, Wrapgr_group, Wrapgr_group_supported
   Use Tau_m_mod, only: Tau_m
   Use Tau_p_mod, only: Tau_p
-  Use accelerate_mod, only: Measure_eq, Propagate_slice_takes_group, Local_update_takes_group, Measure_takes_group
+  Use accelerate_mod, only: Measure_eq, Propagate_slice_takes_group, Local_update_takes_group, Local_update_on_device, &
+       & Measure_takes_group
   Use accel_config_mod, only: Accel_get_str
   Use slot_walker_sync_mod, only: Walker_sync_g, SYNC_G_WRAP, SYNC_G_MEASURE, SYNC_G_TAU_P_STAB, SYNC_G_TAU_P_END, SYNC_G_TAU_M, &
        &                          Walker_sync_on_device
-  Use device_memory_mod, only: G_d
+  Use device_memory_mod, only: G_d, residence
   Use device_path_mod, only: Slot_timer_start, Slot_timer_stop, ST_SWEEP, ST_BEGIN, ST_WRAP, ST_STAB, ST_SYNCG, ST_MEAS, &
        &                     ST_TAUM, ST_TAUP
   Use QMC_runtime_var, only: get_Propose_S0, get_Nt_sequential_start, get_Nt_sequential_end, &
@@ -100,7 +101,7 @@ Module qmc_sweep_mod
       reason = ''
       If (.not. Propagate_slice_takes_group()) then
          reason = 'propagate_slice = '//trim(Accel_get_str('propagate_slice'))//' serves one walker per call'
-      elseif (.not. Local_update_takes_group()) then
+      elseif (.not. Local_update_takes_group() .or. (Local_update_on_device() .and. .not.residence%shape%with_local)) then
          reason = 'Sequential_scheme = '//trim(Accel_get_str('Sequential_scheme'))//' serves one walker per call'
       elseif (.not. Wrapgr_group_supported(get_Propose_S0(), get_Nt_sequential_start(), get_Nt_sequential_end(), &
            &   get_N_Global_tau(), get_Sequential_MALA(), get_N_Global_tau_MALA(), reason)) then

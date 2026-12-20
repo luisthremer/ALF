@@ -250,6 +250,7 @@ module upgrade_mod
         Do w = 1, nw
            Call lanes(w)%rng%consume(decision(w),draw(w))
            Call Final_decide(lanes(w)%report,decision(w)%offset(),Phase(w), ratio(w), S0_ratio(w), T0_proposal_ratio(w), draw(w), Weight(w), toggle(w))
+           If (associated(lanes(w)%updates)) lanes(w)%updates%decision_phase=Phase(w)
         Enddo
         Call Local_accept(lanes, G, Ndim, N_FL, nw, N_op, NT, Hs_new, toggle, .false.)
         Do w = 1, nw

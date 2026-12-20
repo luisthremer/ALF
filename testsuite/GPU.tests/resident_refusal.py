@@ -4,6 +4,16 @@ import sys
 
 mode = sys.argv[1]
 message = {
+    "group-unfinished": "unfinished proposal",
+    "group-action": "local action",
+    "group-skip": "missing transfer",
+    "group-order": "unfinished proposal",
+    "group-owner": "wrong local owner",
+    "group-pending": "unfinished proposal",
+    "group-proposal": "mismatched proposal",
+    "group-draw": "pending decision",
+    "group-continuous": "local operator",
+    "group-delayed": "local scheme",
     "crossed": "crossed group",
     "crossed-u": "wrong working factor",
     "crossed-gap": "wrong working factor",
