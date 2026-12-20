@@ -64,7 +64,8 @@ module stabilisation_mod
   private
 
   public :: g_check_t, stab_begin_if, stab_step_if
-  public :: Stab_scheme_add, Stab_variant_add, Stab_declare, Stab_pick, Stab_begin, Stab_step, Stabilise, Stabilise_parallel
+  public :: Stab_scheme_add, Stab_variant_add, Stab_declare, Stab_pick, Stab_begin, Stab_step, Stabilise
+  public :: Stabilise_parallel
 
   !> Recomputed G against the wrapped G of one flavour, as Control_PrecisionG_vals judges it: max and sum of
   !> |G_new - G_wrapped|, and the number of NaN or Inf entries of G_new and G_wrapped (0 = none).
@@ -206,19 +207,6 @@ contains
     Stab_step => var(k)%step
   end subroutine Stab_pick
 
-  !> @brief The stabilisation step at slice Stab_nt(nst) (see stab_step_if) with the precision guard and the phase:
-  !> the new G of every computed flavour is judged against the wrapped one (Control_PrecisionG_vals), the field part of
-  !> the phase is added (Op_phase), and the walker's phase is recomputed and compared with the tracked one
-  !> (Control_PrecisionP).
-  subroutine Stabilise(walker, nst, dir)
-    Type (qmc_walker_t), intent(inout) :: walker
-    Integer, intent(in) :: nst, dir
-    Type (g_check_t) :: chk(N_FL)
-
-    call Stabilise_compute(walker, nst, dir, chk)
-    call Stabilise_finish(walker, chk)
-  end subroutine Stabilise
-
   !> @brief Recompute independent walkers concurrently, then check them in sweep order.
   !> @details Each step uses the fields, UDV states, CGR scratch and check values
   !> of one walker. Keep precision reporting and phase reconstruction outside
@@ -229,9 +217,10 @@ contains
     Type(g_check_t) :: chk(N_FL,size(group))
     Integer :: iw
 
-    !$omp parallel do default(none) shared(group,nst,dir,chk) num_threads(workers) schedule(runtime)
+    !$omp parallel do default(none) shared(group,nst,dir,chk,Stab_step) num_threads(workers) schedule(runtime)
     Do iw = 1, size(group)
-       call Stabilise_compute(group(iw), nst, dir, chk(:,iw))
+       group(iw)%Phase_array = cmplx(1.d0, 0.d0, kind(0.D0))
+       call Stab_step(group(iw), nst, dir, chk(:,iw))
     Enddo
     !$omp end parallel do
     Do iw = 1, size(group)
@@ -239,21 +228,28 @@ contains
     Enddo
   end subroutine Stabilise_parallel
 
-  subroutine Stabilise_compute(walker, nst, dir, chk)
-    Type(qmc_walker_t), intent(inout) :: walker
+  !> @brief The stabilisation step at slice Stab_nt(nst) (see stab_step_if) with the precision guard and the phase:
+  !> the new G of every computed flavour is judged against the wrapped one (Control_PrecisionG_vals), the field part of
+  !> the phase is added (Op_phase), and the walker's phase is recomputed and compared with the tracked one
+  !> (Control_PrecisionP).
+  subroutine Stabilise(walker, nst, dir)
+    Type (qmc_walker_t), intent(inout) :: walker
     Integer, intent(in) :: nst, dir
-    Type(g_check_t), intent(inout) :: chk(:)
+    Type (g_check_t) :: chk(N_FL)
 
     walker%Phase_array = cmplx(1.d0, 0.d0, kind(0.D0))
     call Stab_step(walker, nst, dir, chk)
-  end subroutine Stabilise_compute
+    call Stabilise_finish(walker, chk)
+  end subroutine Stabilise
 
+  !> @brief Check one owner's Green functions and finish the determinant phases.
+  !> @details The grouped variant also keeps the fields and total phase current
+  !> on the host. Model-specific reconstruction and accounting stay here.
   subroutine Stabilise_finish(walker, chk)
-    Type(qmc_walker_t), intent(inout) :: walker
-    Type(g_check_t), intent(in) :: chk(:)
+    Type (qmc_walker_t), intent(inout) :: walker
+    Type (g_check_t), intent(in) :: chk(:)
     Integer :: nf, nf_eff
     Complex (Kind=Kind(0.d0)) :: Z
-
     Do nf_eff = 1, N_FL_eff
        nf = Calc_Fl_map(nf_eff)
        call Control_PrecisionG_vals(walker%report%stats, chk(nf)%xmax, chk(nf)%xsum, chk(nf)%n_bad_new, chk(nf)%n_bad_old, Ndim)

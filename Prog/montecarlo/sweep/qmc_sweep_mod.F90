@@ -60,12 +60,13 @@ Module qmc_sweep_mod
 
   Use qmc_walker_mod, only: qmc_walker_t, Walker_view, Walker_assert_ready, Walker_gather, Walker_scatter
   Use lowrank_update_mod, only: Lowrank_assert_flushed
-  Use stabilisation_mod, only: Stab_begin, Stabilise, Stabilise_parallel
+  Use stabilisation_mod, only: Stab_begin, Stabilise
   Use Hamiltonian_main, only: ham, Ltrot, Thtrot, Projector, Ndim, N_FL
   Use Wrapgr_mod, only: WRAPGRUP, WRAPGRDO, Wrapgr_group, Wrapgr_group_supported
   Use Tau_m_mod, only: Tau_m
   Use Tau_p_mod, only: Tau_p
-  Use accelerate_mod, only: Measure_eq, Propagate_slice_takes_group, Local_update_takes_group, Measure_takes_group
+  Use accelerate_mod, only: Measure_eq, Propagate_slice_takes_group, Local_update_takes_group, Local_update_on_device, &
+       & Measure_takes_group
   Use accel_config_mod, only: Accel_get_str
   Use slot_walker_sync_mod, only: Walker_sync_g, SYNC_G_WRAP, SYNC_G_MEASURE, SYNC_G_TAU_P_STAB, SYNC_G_TAU_P_END, SYNC_G_TAU_M, &
        &                          Walker_sync_on_device
@@ -93,7 +94,6 @@ Module qmc_sweep_mod
     Subroutine Sweep_parallel_setup()
       Use qmc_walker_mod, only: Walker_group_size
       Use accel_config_mod, only: Accel_get_log
-      Use accelerate_mod, only: Local_update_on_device
       Use comm_mod, only: mpi_enabled
       Use Hamiltonian_main, only: host_parallel_safe, Op_V
       Use QMC_runtime_var, only: get_N_walkers, get_sequential, get_Global_moves, get_Global_tau_moves, &
@@ -380,27 +380,37 @@ Module qmc_sweep_mod
       Call Slot_timer_stop(ST_WRAP)
     end Subroutine Wrap_slice_group
 
-    !> @brief Stabilisation at slice Stab_nt(nst) (Stabilise: slot, precision guard, phase) for every walker of the group.
+    !> @brief Select host concurrency only for groups with more than one worker.
+    !> @details All other groups follow the usual stabilisation schedule.
     Subroutine Stabilise_group(group, nst, dir)
+      Use stabilisation_mod, only: Stabilise_parallel
       Type (qmc_walker_t), target, intent(inout) :: group(:)
       Integer,             intent(in)    :: nst, dir
       Integer :: iw
-      If (host_workers > 1 .and. size(group) > 1) then
-         Call Slot_timer_start(ST_STAB)
-         Call Stabilise_parallel(group, nst, dir, min(host_workers,size(group)))
-         Call Slot_timer_stop(ST_STAB)
-         Do iw = 1, size(group)
-            Call Walker_assert_ready(group(iw))
-         Enddo
+      If (host_workers <= 1 .or. size(group) <= 1) then
+         Call Stabilise_default(group, nst, dir)
          return
       Endif
+      Call Slot_timer_start(ST_STAB)
+      Call Stabilise_parallel(group, nst, dir, min(host_workers,size(group)))
+      Call Slot_timer_stop(ST_STAB)
+      Do iw = 1, size(group)
+         Call Walker_assert_ready(group(iw))
+      Enddo
+    end Subroutine Stabilise_group
+
+    !> @brief Stabilisation at slice Stab_nt(nst) (Stabilise: slot, precision guard, phase) for every walker of the group.
+    Subroutine Stabilise_default(group, nst, dir)
+      Type (qmc_walker_t), target, intent(inout) :: group(:)
+      Integer,             intent(in)    :: nst, dir
+      Integer :: iw
       Do iw = 1, size(group)
          Call Slot_timer_start(ST_STAB)
          Call Stabilise(group(iw), nst, dir)
          Call Slot_timer_stop(ST_STAB)
          Call Walker_assert_ready(group(iw))
       Enddo
-    end Subroutine Stabilise_group
+    end Subroutine Stabilise_default
 
     !> @brief Equal-time measurement on slice ntau1 (slot measure: Symm, reconstruction, ham%Obser) of every walker of
     !> the group. Sweep_group_measure_plan selects either a single call with views in the group order or
