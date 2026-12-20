@@ -536,9 +536,10 @@
             INTEGER,ALLOCATABLE :: SEED_VEC(:)
             Type(legacy_rng_t), intent(in) :: rng
             CHARACTER (LEN=72)  :: tmpname
-            Character(len=64) :: probe
+            Character(len=128) :: probe
             Real(Kind=Kind(0.d0)) :: decoded
-            Logical :: short_output
+            Complex(Kind=Kind(0.d0)) :: decoded_pair
+            Logical :: short_output, short_complex
 
             CALL GET_SEED_LEN(K)
             ALLOCATE(SEED_VEC(K))
@@ -555,11 +556,14 @@
             tmpname = trim(filename)//".tmp"
             OPEN (UNIT = 10, FILE=trim(tmpname), STATUS='UNKNOWN', ACTION='WRITE')
             WRITE(10,*) SEED_VEC
-            ! Some list-directed writers print only 16 significant digits. Test once per
-            ! checkpoint and keep the original spelling on runtimes that round-trip.
+            ! List-directed real and complex output can use different precisions.
+            ! Probe each once per checkpoint to preserve records that already round-trip.
             Write(probe,*) nearest(1.d0,1.d0)
             Read(probe,*) decoded
             short_output = decoded /= nearest(1.d0,1.d0)
+            Write(probe,*) cmplx(1.d0,nearest(1.d0,1.d0),Kind=Kind(0.d0))
+            Read(probe,*) decoded_pair
+            short_complex = aimag(decoded_pair) /= nearest(1.d0,1.d0)
             DO NT = 1,size(this%f,2)
                DO I = 1,size(this%f,1)
                   if (this%t(i) ==  3 ) then
@@ -571,7 +575,11 @@
                   elseif ( this%t(i) ==  1  .or. this%t(i) ==  2 ) then
                      WRITE(10,*) nint(real(this%f(I,NT)))
                   elseif ( this%t(i) ==  4  ) then
-                     WRITE(10,*) this%f(I,NT) 
+                     If (short_complex) then
+                        Write(10,'("(",ES25.17E3,",",ES25.17E3,")")') this%f(I,NT)
+                     else
+                        Write(10,*) this%f(I,NT)
+                     Endif
                   endif
                ENDDO
             ENDDO

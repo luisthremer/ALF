@@ -1,5 +1,13 @@
 # Log of backward compatibility changes and critical bugs
 
+### 2026-12-20 Text restart of type-4 fields (#382)
+
+Some Fortran runtimes rounded the continuous imaginary part of type-4 fields when writing
+text checkpoints. A resumed Spin_Peierls run could then differ from an uninterrupted run
+even with identical random states. On affected runtimes the writer now uses 18 significant
+digits for each part of the complex value. The reader still accepts earlier files, but it
+cannot recover digits already lost. HDF5 checkpoints and seed records are unchanged.
+
 ### 2026-12-20 Explicit walker arguments (#360)
 
 Custom drivers must pass a walker or a view of a live target to each step. The activation and

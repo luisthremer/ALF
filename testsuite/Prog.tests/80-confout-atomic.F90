@@ -1,6 +1,6 @@
 ! 80-confout-atomic (issue #179): Fields_out writes confout_0 through a temporary file and a rename.
 ! Checks: (1) confout_0 is written and no confout_0.tmp is left behind; (2) a restart from it (Fields_in on confin_0) gives the same
-! fields, types 1, 2 and 3; (3) a stale, truncated confout_0.tmp (left by a killed run) is replaced and never ends up as confout_0,
+! fields, types 1 through 4; (3) a stale, truncated confout_0.tmp (left by a killed run) is replaced and never ends up as confout_0,
 ! and the previous good confout_0 stays readable until the new one has been renamed over it (the new content differs from the old).
 ! usage: 80-confout-atomic [control]; control: one field is changed after the restart read, the comparison must detect it.
 Program Confout_atomic
@@ -11,6 +11,7 @@ Program Confout_atomic
   Use comm_mod, only: comm_world
   Use program_variant_mod, only: Tempering_folder
   Use Random_Wrap, only: get_seed_len, legacy_rng_t
+  Use runtime_error_mod, only: Terminate_on_error, ERROR_FIELDS
   Use iso_fortran_env, only: error_unit
   Implicit none
   Integer, parameter :: dp = Kind(0.d0)
@@ -20,6 +21,7 @@ Program Confout_atomic
   Character (len=:), allocatable :: out, tmp, in
   Logical :: control, ex
   Integer :: n, nt, u, nvals, nseed, fsize
+  Integer, allocatable :: before(:), after(:)
   Character (len=:), allocatable :: buf
   Logical :: intok
 #ifdef MPI
@@ -90,6 +92,24 @@ Program Confout_atomic
      Enddo
   Enddo
   If (control) error stop 1
+
+  ! #382: a complex field is one list-directed value even with spaces inside
+  ! the parentheses. Check it separately from the token count above.
+  a%local_type(3) = 4
+  a%f(3,:) = [cmplx(2.d0, 0.22844946194356177d0, dp), cmplx(-1.d0, nearest(1.d0,1.d0), dp), &
+              cmplx(1.d0, -0.10986083296515404d0, dp), cmplx(-2.d0, -1.2345678901234567d-120, dp)]
+  Allocate(before(nseed), after(nseed))
+  Call rng%export(before)
+  Call Fields_out(a, comm_world(),rng)
+  Call execute_command_line("mv " // out // " " // in, wait=.true.)
+  b%local_type = a%local_type
+  Call rng%fresh(7381,0,0)
+  Call Fields_in(b, comm_world(),rng)
+  Call rng%export(after)
+  If (any(b%f /= a%f) .or. any(after /= before)) then
+     Write(error_unit,*) 'type-4 restart changed fields or RNG words', count(b%f /= a%f), count(after /= before)
+     Call Terminate_on_error(ERROR_FIELDS,__FILE__,__LINE__)
+  Endif
   Write(*,*) 'PASS: 80-confout-atomic'
 #ifdef MPI
   Call MPI_Finalize(ierr)
