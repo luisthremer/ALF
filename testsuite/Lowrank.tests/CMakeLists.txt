@@ -184,6 +184,8 @@ if(Python3_FOUND)
       list(FILTER probe_objects EXCLUDE REGEX ".*/upgrade_mod\\.o$")
       add_executable(walker-probe ${walkers_dir}/a1_probe.F90
                      ${prog_dir}/montecarlo/update/local/upgrade_mod.F90)
+      # Keep the instrumented upgrade_mod.mod out of the other tests' search path.
+      set_target_properties(walker-probe PROPERTIES Fortran_MODULE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/probe-mod")
       target_compile_options(walker-probe PRIVATE ${FLAG_LIST})
       target_compile_definitions(walker-probe PRIVATE ALF_TRACE_UPDATES)
       target_include_directories(walker-probe PRIVATE ${prog_dir} ${prog_dir}/../Libraries/Modules)

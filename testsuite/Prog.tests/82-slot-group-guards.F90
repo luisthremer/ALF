@@ -12,7 +12,7 @@
 ! at all: lowrank-flush, gstore), never in lowrank_update_mod.F90. The measure cases came back (a model that reads no
 ! field, as here, was measured correctly; one that reads nsigma got the fields of the active walker for every walker).
 Module slot_group_guards_fixture
-  Use field_state_mod, only: field_view_t
+  Use field_state_mod, only: field_view_t, local_update_t
   Use Hamiltonian_main
   Implicit none
   Type, extends(ham_base) :: guard_ham
@@ -45,7 +45,7 @@ contains
 End Module slot_group_guards_fixture
 
 Program Test_slot_group_guards
-  Use field_state_mod, only: field_view_t
+  Use field_state_mod, only: field_view_t, local_update_t
   Use Fields_mod, only: Fields
   Use slot_group_guards_fixture
   Use Operator_mod, only: Operator
@@ -59,6 +59,8 @@ Program Test_slot_group_guards
   Type(Measure_workspace) :: measure
   Type(Fields), allocatable, target :: trial(:)
   Integer, parameter :: dp = kind(0.d0), N = 2, NFL = 1, NW = 2
+  Type(local_update_t), target :: updates(NW)
+  Type(field_view_t) :: views(NW)
   Character (len=32) :: mode
   Complex (dp) :: G(N,N,NFL,NW), G2(N,N,NFL,NW), G3(N,N,NFL,NW), G4(N,N,NFL,NW), hs(NW), prev(NW), ratio(NW)
   Logical :: acc(NW)
@@ -66,6 +68,7 @@ Program Test_slot_group_guards
   Logical, allocatable :: calc(:)
 
   allocate(trial(NW))
+  views = [field_view_t(trial(1),updates=updates(1)),field_view_t(trial(2),updates=updates(2))]
   Call get_command_argument(1, mode)
   G = cmplx(0.5d0, 0.d0, dp)
   hs = cmplx(1.d0, 0.d0, dp)
@@ -75,19 +78,19 @@ Program Test_slot_group_guards
   Select case (trim(mode))
   case ('lowrank-wrap')
      Call Local_update_pick('delayed')
-     Call Local_wrap(G, N, NFL, NW, 1, 1, hs, 1, +1, .true.)
+     Call Local_wrap(views, G, N, NFL, NW, 1, 1, hs, 1, +1, .true.)
   case ('lowrank-ratio')
      Call Local_update_pick('delayed')
-     Call Local_ratio([field_view_t(trial(1)),field_view_t(trial(2))], G, N, NFL, NW, 1, 1, hs, prev, ratio, .true.)
+     Call Local_ratio(views, G, N, NFL, NW, 1, 1, hs, prev, ratio, .true.)
   case ('lowrank-accept')
      Call Local_update_pick('delayed')
-     Call Local_accept([field_view_t(trial(1)),field_view_t(trial(2))], G, N, NFL, NW, 1, 1, hs, acc, .true.)
+     Call Local_accept(views, G, N, NFL, NW, 1, 1, hs, acc, .true.)
   case ('lowrank-flush')
      Call Local_update_pick('delayed')
-     Call Local_flush([field_view_t(trial(1)),field_view_t(trial(2))], G, N, NFL, NW, LOCAL_SLICE_ENTER)
+     Call Local_flush(views, G, N, NFL, NW, LOCAL_SLICE_ENTER)
   case ('gstore')
      Call Local_update_pick('standard')
-     Call Local_flush([field_view_t(trial(1)),field_view_t(trial(2))], G, N, NFL, NW, LOCAL_G_SAVE)
+     Call Local_flush(views, G, N, NFL, NW, LOCAL_G_SAVE)
   case ('measure-eq', 'measure-tau')
      ! a model without hopping and vertices, Symm = .F., every flavour computed: the measurement is ham%Obser(T) only
      Call Set_Group_Comm(0)

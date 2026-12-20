@@ -299,12 +299,12 @@ Module qmc_sweep_mod
       Subroutine Wrap_one(GR)
          Complex(Kind=Kind(0.d0)), allocatable, intent(inout) :: GR(:,:,:)
          If (dir == +1) then
-            CALL WRAPGRUP([field_view_t(group(iw)%sigma)], GR,NTAU,group(iw)%PHASE,get_Propose_S0(), get_Nt_sequential_start(), get_Nt_sequential_end(), &
+            CALL WRAPGRUP([field_view_t(group(iw)%sigma,logical_id=group(iw)%logical_id,updates=group(iw)%updates)], GR,NTAU,group(iw)%PHASE,get_Propose_S0(), get_Nt_sequential_start(), get_Nt_sequential_end(), &
                  &        get_N_Global_tau(), &
                  &        get_Sequential_MALA(), get_Delta_t_MALA_sequential(), get_Max_Force_MALA_sequential(), &
                  &        get_N_Global_tau_MALA(), get_delta_t_MALA_global_tau(), get_Max_Force_MALA_global_tau())
          else
-            CALL WRAPGRDO([field_view_t(group(iw)%sigma)], GR,NTAU, group(iw)%PHASE,get_Propose_S0(),get_Nt_sequential_start(), get_Nt_sequential_end(), &
+            CALL WRAPGRDO([field_view_t(group(iw)%sigma,logical_id=group(iw)%logical_id,updates=group(iw)%updates)], GR,NTAU, group(iw)%PHASE,get_Propose_S0(),get_Nt_sequential_start(), get_Nt_sequential_end(), &
                  &        get_N_Global_tau(), &
                  &        get_Sequential_MALA(), get_Delta_t_MALA_sequential(), get_Max_Force_MALA_sequential(), &
                  &        get_N_Global_tau_MALA(), get_delta_t_MALA_global_tau(), get_Max_Force_MALA_global_tau())

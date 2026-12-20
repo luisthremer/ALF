@@ -66,6 +66,7 @@
 !--------------------------------------------------------------------
 module device_memory_mod
   Use iso_fortran_env, only: int64, error_unit
+  Use field_state_mod, only: local_update_t
   Use iso_c_binding, only: c_intptr_t, c_loc
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
   Use linalg_mod, only: la_device_sync
@@ -118,7 +119,7 @@ module device_memory_mod
   Integer(int64) :: g_revision = 0, g_epoch = 0
   ! Each wk_c slot may be consumed only once, even through copied metadata.
   Integer(int64), allocatable :: g_saved(:)
-  Public :: Dev_require_free_slot
+  Public :: Dev_require_free_slot, Dev_check_updates
 
   !> @brief Exclusive use of the mapped G_d by one explicitly named walker.
   !> @details Allocate once with Dev_map_g. A host allocation must remain
@@ -134,6 +135,7 @@ module device_memory_mod
    contains
      procedure :: acquire => g_acquire
      procedure :: owner => g_owner
+     procedure :: bind_updates => g_bind_updates
      procedure :: bound => g_bound
      procedure :: device_valid => g_device_valid
      procedure :: park => g_park
@@ -588,6 +590,26 @@ contains
     Call g_check(self)
     g_owner=self%walker
   End Function g_owner
+
+  !> @brief Lend the exclusive G mapping to the local update slot.
+  !> @details Even the same ID must renew this binding after park and resume.
+  Subroutine g_bind_updates(self, work)
+    Class(G_mirror_t), intent(in) :: self
+    Type(local_update_t), intent(inout) :: work
+    Call g_check(self)
+    If (work%gsave_on .or. work%valid) Call g_error('unfinished local update')
+    work%device_owner = self%walker
+    work%device_revision = self%revision
+  End Subroutine g_bind_updates
+
+  !> @brief Validate the walker and the lifetime of the mapped local update buffers.
+  !> @details A transfer or reassignment of G invalidates an earlier binding.
+  Subroutine Dev_check_updates(work, id)
+    Type(local_update_t), intent(in) :: work
+    Integer, intent(in) :: id
+    If (.not.g_mapped .or. .not.g_busy .or. work%device_revision /= g_revision .or. &
+         & id < 0 .or. work%device_owner /= id) Call g_error('wrong local update owner')
+  End Subroutine Dev_check_updates
 
   !> @brief Choose between a device copy of G and direct host upload of G00.
   Logical Function g_device_valid(self,walker,nf)

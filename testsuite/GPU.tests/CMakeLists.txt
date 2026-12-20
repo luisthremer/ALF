@@ -290,6 +290,11 @@ else()
     set(alf_legacy_stab TRUE)
   endif()
   if(NOT alf_legacy_stab)
+    slot_local_device_test(slot-local-device-wrong-owner "" "wrong local update owner" wrong-owner)
+    slot_local_device_test(slot-local-device-stale "" "wrong local update owner" stale)
+    slot_local_device_test(slot-local-device-nested-save "" "nested device rollback" nested-save)
+    set_tests_properties(slot-local-device-wrong-owner slot-local-device-stale slot-local-device-nested-save
+      PROPERTIES FAIL_REGULAR_EXPRESSION "NOT STOPPED")
     foreach(scheme delayed submatrix)
       slot_local_device_test(slot-local-device-${scheme}-pending-fetch "ALF_TEST_ACCEL=Sequential_scheme=${scheme},N_delay=4"
         "G mirror: pending updates" pending-fetch)

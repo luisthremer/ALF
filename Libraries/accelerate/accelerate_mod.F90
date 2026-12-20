@@ -59,7 +59,7 @@ module accelerate_mod
        &                           Local_update_declare, Local_update_pick, Local_update_on_device, &
        &                           Local_update_takes_group, &
        &                           LOCAL_FLUSH_NOW, LOCAL_SLICE_BEGIN, LOCAL_SLICE_END, LOCAL_SWEEP_END, &
-       &                           Local_pass, Local_gstore_host, LOCAL_SLICE_ENTER, LOCAL_G_SAVE, LOCAL_G_RESTORE
+       &                           Local_pass, Local_gstore_host, LOCAL_SLICE_ENTER, LOCAL_G_SAVE, LOCAL_G_RESTORE, LOCAL_G_COMMIT
   implicit none
   private
   public :: Accel_init, Accel_start, Accel_backend, Accel_declare_slots, Accel_dispatch
@@ -68,7 +68,7 @@ module accelerate_mod
   public :: Measure_eq, Measure_tau, Measure_add, Measure_pick, Measure_on_device
   public :: Local_wrap, Local_ratio, Local_accept, Local_flush, Local_update_add, Local_update_declare, &
        &    Local_update_pick, Local_update_on_device, LOCAL_FLUSH_NOW, LOCAL_SLICE_BEGIN, LOCAL_SLICE_END, LOCAL_SWEEP_END, &
-       &    Local_pass, Local_gstore_host, LOCAL_SLICE_ENTER, LOCAL_G_SAVE, LOCAL_G_RESTORE
+       &    Local_pass, Local_gstore_host, LOCAL_SLICE_ENTER, LOCAL_G_SAVE, LOCAL_G_RESTORE, LOCAL_G_COMMIT
 
   logical :: installed = .false., started = .false.
 contains

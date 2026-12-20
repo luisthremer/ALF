@@ -40,24 +40,24 @@
 !> The algorithm (Wrapgr_mod: the vertex loop, the proposal; upgrade_mod: Upgrade2, the Metropolis decision) exists
 !> once; a variant supplies four operations on the Green functions G of a walker group (G(n,n,nfl,nw), a single walker
 !> is a group of one), chosen together:
-!>   Local_wrap  (G, n, nfl, nw, n_op, nt, field, wkind, dir, explicit_g)
+!>   Local_wrap  (lanes, G, n, nfl, nw, n_op, nt, field, wkind, dir, explicit_g)
 !>        G <- the wrap of vertex n_op at slice nt with N_Type wkind (1 or 2), Op_Wrapup (dir = +1) or Op_Wrapdo
 !>        (dir = -1), field(w) = the field of the wrap; any pending state of the variant follows the wrap.
-!>   Local_ratio (G, n, nfl, nw, n_op, nt, hs_new, prev, ratio, explicit_g)
+!>   Local_ratio (lanes, G, n, nfl, nw, n_op, nt, hs_new, prev, ratio, explicit_g)
 !>        ratio(w) = W(C')/W(C) * prev(w) for the proposal nsigma(n_op,nt) -> hs_new(w), N_SUN power and Gama included;
 !>        prev(w) = the running product of a multi-flip move (Upgrade2's Prev_Ratiotot, 1 for a single flip). The product
 !>        with prev is part of the variant: under -ffast-math the compiler reassociates it with the Gama factor, so
 !>        moving it out would change the last bits of the standard ratio (KNOWN_ISSUES T22-1). Draws no random number,
 !>        changes no G.
-!>   Local_accept(G, n, nfl, nw, n_op, nt, hs_new, acc, explicit_g)
+!>   Local_accept(lanes, G, n, nfl, nw, n_op, nt, hs_new, acc, explicit_g)
 !>        for every walker with acc(w): G and the field of vertex n_op take the accepted proposal of the last
 !>        Local_ratio (same n_op, nt, hs_new).
-!>   Local_flush (G, n, nfl, nw, point)
+!>   Local_flush (lanes, G, n, nfl, nw, point)
 !>        point = LOCAL_FLUSH_NOW: G becomes the explicit Green function (no pending state); LOCAL_SLICE_BEGIN /
 !>        LOCAL_SLICE_END / LOCAL_SWEEP_END bracket the vertex loop of a slice (the end also flushes; LOCAL_SWEEP_END
 !>        after the last slice of a sweep, WRAPGRDO with NTAU = 1); LOCAL_SLICE_ENTER (before the hopping of
-!>        WRAPGRUP / WRAPGRDO), LOCAL_G_SAVE / LOCAL_G_RESTORE (the global tau move keeps G and puts it back).
-!>   Local_pass (optional, G, n, nfl, nw, nt, n1, n2, dir, phase, propose_s0, done)
+!>        WRAPGRUP / WRAPGRDO), LOCAL_G_SAVE, then LOCAL_G_RESTORE on rejection or LOCAL_G_COMMIT on acceptance.
+!>   Local_pass (optional, lanes, G, n, nfl, nw, nt, n1, n2, dir, phase, propose_s0, done)
 !>        the whole vertex loop of a slice in one go (device vertex blocks); a variant without it reports done = .false.
 !> explicit_g = .true.: G must stay the explicit Green function for this vertex (global tau moves, MALA vertices, the
 !> placement Wrapgr_PlaceGR); a variant that keeps updates pending flushes first and takes the standard update.
@@ -69,6 +69,7 @@
 module slot_local_update_mod
   use accel_slot_mod, only: accel_variants_t, ACCEL_MAX_VARIANTS
   use accel_config_mod, only: Accel_declare_slot, Accel_get_str
+  use iso_fortran_env, only: error_unit
   use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
   implicit none
   private
@@ -79,12 +80,14 @@ module slot_local_update_mod
   !> points of Local_flush
   integer, parameter, public :: LOCAL_FLUSH_NOW = 0, LOCAL_SLICE_BEGIN = 1, LOCAL_SLICE_END = 2, LOCAL_SWEEP_END = 3
   !> LOCAL_SLICE_ENTER: first call of WRAPGRUP / WRAPGRDO, before the hopping (a device variant makes G resident);
-  !> LOCAL_G_SAVE / LOCAL_G_RESTORE: keep G of this moment / put it back (rejected multi-flip global tau move)
-  integer, parameter, public :: LOCAL_SLICE_ENTER = 4, LOCAL_G_SAVE = 5, LOCAL_G_RESTORE = 6
+  !> LOCAL_G_SAVE opens a multi-flip move. LOCAL_G_RESTORE rolls it back, LOCAL_G_COMMIT discards its snapshot.
+  integer, parameter, public :: LOCAL_SLICE_ENTER = 4, LOCAL_G_SAVE = 5, LOCAL_G_RESTORE = 6, LOCAL_G_COMMIT = 7
 
   abstract interface
      !> G <- wrap of vertex n_op at slice nt (N_Type wkind, dir = +1 Op_Wrapup, -1 Op_Wrapdo) with field(w).
-     subroutine local_wrap_if(G, n, nfl, nw, n_op, nt, field, wkind, dir, explicit_g)
+     subroutine local_wrap_if(lanes, G, n, nfl, nw, n_op, nt, field, wkind, dir, explicit_g)
+      Use field_state_mod, only: field_view_t
+      Type(field_view_t), intent(in) :: lanes(:)
        integer, intent(in) :: n, nfl, nw, n_op, nt, wkind, dir
        complex(kind=kind(0.d0)), intent(inout) :: G(n, n, nfl, nw)
        complex(kind=kind(0.d0)), intent(in) :: field(nw)
@@ -135,9 +138,6 @@ module slot_local_update_mod
   procedure(local_accept_if), pointer, protected :: Local_accept => null()
   procedure(local_flush_if),  pointer, protected :: Local_flush  => null()
   procedure(local_pass_if),   pointer, protected :: Local_pass   => null()
-  !> G kept by LOCAL_G_SAVE of a host variant (Local_gstore_host)
-  complex(kind=kind(0.d0)), allocatable, save :: gstore(:,:,:,:)
-
   type :: proc_t
      procedure(local_wrap_if),   pointer, nopass :: wrap   => null()
      procedure(local_ratio_if),  pointer, nopass :: ratio  => null()
@@ -189,23 +189,35 @@ contains
     done = .false.
   end subroutine pass_none
 
-  !> @brief LOCAL_G_SAVE / LOCAL_G_RESTORE of the host variants: G is copied to / from a module array (any other
-  !> point does nothing). One buffer and no walker mask: the restore puts back the whole array, so a group of one only
-  !> (a call with nw /= 1 at these two points stops, KNOWN_ISSUES RA1).
-  subroutine Local_gstore_host(G, n, nfl, nw, point)
+  !> @brief Save or restore the explicit Green function of one walker.
+  !> @details The caller restores the fields and phase. A restore consumes the snapshot.
+  subroutine Local_gstore_host(lanes, G, n, nfl, nw, point)
+    Use field_state_mod, only: field_view_t
+    Type(field_view_t), intent(in) :: lanes(:)
     integer, intent(in) :: n, nfl, nw, point
     complex(kind=kind(0.d0)), intent(inout) :: G(n, n, nfl, nw)
-    if ((point == LOCAL_G_SAVE .or. point == LOCAL_G_RESTORE) .and. nw /= 1) &
-         & call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
-    if (point == LOCAL_G_SAVE) then
-       if (allocated(gstore)) then
-          if (any(shape(gstore) /= shape(G))) deallocate(gstore)
-       endif
-       if (.not. allocated(gstore)) allocate(gstore(n, n, nfl, nw))
-       gstore = G
-    elseif (point == LOCAL_G_RESTORE) then
-       if (allocated(gstore)) G = gstore
+    if (point /= LOCAL_G_SAVE .and. point /= LOCAL_G_RESTORE .and. point /= LOCAL_G_COMMIT) return
+    if (nw /= 1 .or. size(lanes) /= 1) then
+       write(error_unit,*) 'Local_gstore_host requires one walker'
+       call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
     endif
+    if (.not.associated(lanes(1)%updates)) call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
+    associate (work => lanes(1)%updates)
+       work%valid = .false.
+       if (point == LOCAL_G_SAVE) then
+          if (work%saved) call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
+          work%gstore = G(:,:,:,1)
+          work%saved = .true.
+       else
+          if (.not.work%saved) then
+             write(error_unit,*) 'Local_gstore_host: no live rollback snapshot'
+             call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
+          endif
+          if (any(shape(work%gstore) /= [n,n,nfl])) call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
+          if (point == LOCAL_G_RESTORE) G(:,:,:,1) = work%gstore
+          work%saved = .false.
+       endif
+    end associate
   end subroutine Local_gstore_host
 
   !> @brief Declares the slot and its offered variants to the acceleration settings (before Accel_check; a second call

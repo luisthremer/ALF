@@ -58,15 +58,6 @@ module upgrade_mod
    public :: Upgrade2, Upgrade_group
    public :: Upgrade_wrap_host, Upgrade_ratio_host, Upgrade_accept_host, Upgrade_flush_host
 
-   !> Delta(m, nf_eff) = exp(Z1 E_m) - 1 of the last Upgrade_ratio_host, used by Upgrade_accept_host
-   Complex (Kind=Kind(0.d0)), allocatable :: std_Delta(:,:)
-   !> Work arrays of Std_ratio (std_Mat) and Std_accept (the others), kept between the calls and allocated again only when
-   !> the size of the vertex changes: an allocation per proposal and five per accepted move cost a large part of the
-   !> time of small systems (issue #331). Their contents are not used across calls.
-   Complex (Kind=Kind(0.d0)), allocatable :: std_Mat(:,:), std_u(:,:), std_v(:,:), std_y_v(:,:), std_xp_v(:,:), std_x_v(:,:)
-   !> The same per walker of a group (nw > 1): grp_Delta(:,:,w) is the Delta of walker w's last ratio
-   Complex (Kind=Kind(0.d0)), allocatable :: grp_Delta(:,:,:)
-
    contains
 
 !--------------------------------------------------------------------
@@ -197,11 +188,9 @@ module upgrade_mod
            CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
         endif
 
-        if (toggle) then
-           ! Update G and flip the field (the variant of the slot)
-           acc(1) = .true.
-           Call Local_accept(lanes, GR, Ndim, N_FL, 1, N_op, NT, hs, acc, expl)
-        endif
+        ! The decision consumes this proposal even on rejection.
+        acc(1) = toggle
+        Call Local_accept(lanes, GR, Ndim, N_FL, 1, N_op, NT, hs, acc, expl)
 
 #ifdef ALF_TRACE_UPDATES
         If ( str_to_upper(mode) == "FINAL" )  Call Trace_update_write(nt, n_op, Ratiotot, Weight, ranf_val, toggle)
@@ -290,10 +279,12 @@ module upgrade_mod
 !> with N_Type wkind of vertex n_op at slice nt, every computed flavour, walker w with field(w) (the wrap reads no
 !> other walker data, so a group needs nothing lent).
 !--------------------------------------------------------------------
-      Subroutine Upgrade_wrap_host(G, n, nfl, nw, n_op, nt, field, wkind, dir, explicit_g)
+      Subroutine Upgrade_wrap_host(lanes, G, n, nfl, nw, n_op, nt, field, wkind, dir, explicit_g)
+      Use field_state_mod, only: field_view_t
         Use Hamiltonian_main, only: N_FL_eff, Calc_Fl_map, Op_V
         Use Operator_mod, only: Op_Wrapup, Op_Wrapdo
         Implicit none
+      Type(field_view_t), intent(in) :: lanes(:)
         Integer, intent(in) :: n, nfl, nw, n_op, nt, wkind, dir
         Complex (Kind=Kind(0.d0)), intent(inout) :: G(n, n, nfl, nw)
         Complex (Kind=Kind(0.d0)), intent(in) :: field(nw)
@@ -330,31 +321,27 @@ module upgrade_mod
         Logical, intent(in) :: explicit_g
         Integer :: w
         If (.not. Fields_views_valid(lanes, nw)) Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
-        if (nw == 1) then
-           call Std_ratio(lanes(1)%sigma, G(:,:,:,1), n_op, nt, hs_new(1), prev(1), ratio(1))
-           return
-        endif
-        ! a walker group: Std_ratio per walker with that walker's fields; its Delta is kept per walker
         do w = 1, nw
-           call Std_ratio(lanes(w)%sigma, G(:,:,:,w), n_op, nt, hs_new(w), prev(w), ratio(w))
-           if (allocated(std_Delta)) then
-              if (allocated(grp_Delta)) then
-                 if (size(grp_Delta,1) /= size(std_Delta,1) .or. size(grp_Delta,2) /= size(std_Delta,2) .or. &
-                      & size(grp_Delta,3) /= nw) deallocate(grp_Delta)
-              endif
-              if (.not. allocated(grp_Delta)) allocate(grp_Delta(size(std_Delta,1), size(std_Delta,2), nw))
-              grp_Delta(:,:,w) = std_Delta
-           endif
+           if (.not.associated(lanes(w)%updates)) call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+           associate (work => lanes(w)%updates)
+              call Std_ratio(work, lanes(w)%sigma, G(:,:,:,w), n_op, nt, hs_new(w), prev(w), ratio(w))
+              work%vertex = n_op
+              work%slice = nt
+              work%proposed = hs_new(w)
+              work%valid = .true.
+           end associate
         enddo
       end Subroutine Upgrade_ratio_host
 
 !> Upgrade2's former ratio code on one walker's G (GR(Ndim,Ndim,N_FL)).
-      Subroutine Std_ratio(nsigma, GR, n_op, nt, Hs_new, Prev_Ratiotot, Ratiotot)
+      Subroutine Std_ratio(work, nsigma, GR, n_op, nt, Hs_new, Prev_Ratiotot, Ratiotot)
+        Use field_state_mod, only: local_update_t
         Use Fields_mod, only: Fields
         Use Hamiltonian_main, only: ham, Ndim, N_FL, N_FL_eff, N_SUN, Op_V, Calc_Fl_map, reconstruction_needed
         Use Fields_mod, only: Field_Phi, Field_Gama
         Use MyMats, only: Det
         Implicit none
+        Type(local_update_t), intent(inout) :: work
         Type(Fields), intent(in) :: nsigma
         Complex (Kind=Kind(0.d0)), INTENT(IN)  :: GR(Ndim,Ndim, N_FL)
         Integer                  , INTENT(IN)  :: N_op, Nt
@@ -373,14 +360,14 @@ module upgrade_mod
         Enddo
 
         if (op_dim > 0) then
-           if (allocated(std_Mat)) then
-              if (size(std_Mat,1) /= op_dim) deallocate(std_Mat)
+           if (allocated(work%std_Mat)) then
+              if (size(work%std_Mat,1) /= op_dim) deallocate(work%std_Mat)
            endif
-           if (.not. allocated(std_Mat)) Allocate ( std_Mat(Op_dim,Op_Dim) )
-           if (allocated(std_Delta)) then
-              if (size(std_Delta,1) < op_dim .or. size(std_Delta,2) < N_FL_eff) deallocate(std_Delta)
+           if (.not. allocated(work%std_Mat)) Allocate ( work%std_Mat(Op_dim,Op_Dim) )
+           if (allocated(work%std_Delta)) then
+              if (size(work%std_Delta,1) < op_dim .or. size(work%std_Delta,2) < N_FL_eff) deallocate(work%std_Delta)
            endif
-           if (.not. allocated(std_Delta)) Allocate ( std_Delta(Op_dim,N_FL_eff) )
+           if (.not. allocated(work%std_Delta)) Allocate ( work%std_Delta(Op_dim,N_FL_eff) )
         endif
 
         ! Compute the ratio
@@ -395,26 +382,26 @@ module upgrade_mod
            Do m = 1,op_dim_nf
               myexp = exp( Z1* Op_V(n_op,nf)%E(m) )
               Z = myexp - 1.d0
-              std_Delta(m,nf_eff) = Z
+              work%std_Delta(m,nf_eff) = Z
               do i = 1,op_dim_nf
-                 std_Mat(i,m) = - Z * GR( Op_V(n_op,nf)%P(i), Op_V(n_op,nf)%P(m),nf )
+                 work%std_Mat(i,m) = - Z * GR( Op_V(n_op,nf)%P(i), Op_V(n_op,nf)%P(m),nf )
               Enddo
-              std_Mat(m,m) = myexp + std_Mat(m,m)
+              work%std_Mat(m,m) = myexp + work%std_Mat(m,m)
            Enddo
            If (op_dim_nf == 0 ) then
               D_mat = 1.0d0
            elseIf (op_dim_nf == 1 ) then
-              D_mat = std_Mat(1,1)
+              D_mat = work%std_Mat(1,1)
            elseif (op_dim_nf == 2 ) then
-              s1 = std_Mat(1,1)*std_Mat(2,2)
-              s2 = std_Mat(2,1)*std_Mat(1,2)
+              s1 = work%std_Mat(1,1)*work%std_Mat(2,2)
+              s2 = work%std_Mat(2,1)*work%std_Mat(1,2)
               If (Abs(s1) > Abs(s2)) then
                 D_mat = s1*(1.D0 - s2/s1)
               else
                 D_mat = s2*(s1/s2 - 1.D0)
               Endif
            else
-              D_mat = Det(std_Mat,op_dim_nf)
+              D_mat = Det(work%std_Mat,op_dim_nf)
            endif
            Ratio_fl(nf) =  D_Mat * exp( Z1*Op_V(n_op,nf)%alpha )
         Enddo
@@ -446,26 +433,28 @@ module upgrade_mod
         Logical, intent(in) :: acc(nw), explicit_g
         Integer :: w
         If (.not. Fields_views_valid(lanes, nw)) Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
-        if (nw == 1) then
-           if (acc(1)) call Std_accept(lanes(1)%sigma, G(:,:,:,1), n_op, nt, hs_new(1))
-           return
-        endif
-        ! a walker group: every accepting walker gets its own Delta (of its last ratio) and its own field
         do w = 1, nw
-           if (.not. acc(w)) cycle
-           if (allocated(std_Delta)) then
-              if (.not. allocated(grp_Delta)) call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)   ! accept without ratio
-              std_Delta = grp_Delta(:,:,w)
-           endif
-           call Std_accept(lanes(w)%sigma, G(:,:,:,w), n_op, nt, hs_new(w))
+           if (.not.associated(lanes(w)%updates)) call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+           associate (work => lanes(w)%updates)
+              if (.not.work%valid .or. work%vertex /= n_op .or. work%slice /= nt .or. work%proposed /= hs_new(w)) &
+                   & call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+           end associate
+        enddo
+        do w = 1, nw
+           associate (work => lanes(w)%updates)
+              work%valid = .false.
+              if (acc(w)) call Std_accept(work, lanes(w)%sigma, G(:,:,:,w), n_op, nt, hs_new(w))
+           end associate
         enddo
       end Subroutine Upgrade_accept_host
 
 !> Upgrade2's former accept code on one walker's G (GR(Ndim,Ndim,N_FL)).
-      Subroutine Std_accept(nsigma, GR, n_op, nt, Hs_new)
+      Subroutine Std_accept(work, nsigma, GR, n_op, nt, Hs_new)
+        Use field_state_mod, only: local_update_t
         Use Fields_mod, only: Fields
         Use Hamiltonian_main, only: Ndim, N_FL, N_FL_eff, Op_V, Calc_Fl_map
         Implicit none
+        Type(local_update_t), intent(inout) :: work
         Type(Fields), intent(inout) :: nsigma
         Complex (Kind=Kind(0.d0)), INTENT(INOUT) :: GR(Ndim,Ndim, N_FL)
         Integer                  , INTENT(IN)    :: N_op, Nt
@@ -483,17 +472,17 @@ module upgrade_mod
            if (op_dim<Op_V(n_op,nf)%N_non_zero) op_dim=Op_V(n_op,nf)%N_non_zero
         Enddo
         if (op_dim > 0) then
-           if (allocated(std_u)) then
-              if (size(std_u,1) /= Ndim .or. size(std_u,2) /= Op_dim) deallocate ( std_u, std_v, std_y_v, std_xp_v, std_x_v )
+           if (allocated(work%std_u)) then
+              if (size(work%std_u,1) /= Ndim .or. size(work%std_u,2) /= Op_dim) deallocate ( work%std_u, work%std_v, work%std_y_v, work%std_xp_v, work%std_x_v )
            endif
-           if (.not. allocated(std_u)) then
-              Allocate ( std_u(Ndim,Op_dim), std_v(Ndim,Op_dim) )
-              Allocate ( std_y_v(Ndim,Op_dim), std_xp_v(Ndim,Op_dim), std_x_v(Ndim,Op_dim) )
+           if (.not. allocated(work%std_u)) then
+              Allocate ( work%std_u(Ndim,Op_dim), work%std_v(Ndim,Op_dim) )
+              Allocate ( work%std_y_v(Ndim,Op_dim), work%std_xp_v(Ndim,Op_dim), work%std_x_v(Ndim,Op_dim) )
            endif
         endif
 
         if (op_dim > 0) then
-        associate (u => std_u, v => std_v, y_v => std_y_v, xp_v => std_xp_v, x_v => std_x_v)
+        associate (u => work%std_u, v => work%std_v, y_v => work%std_y_v, xp_v => work%std_xp_v, x_v => work%std_x_v)
         Do nf_eff = 1,N_FL_eff
            nf=Calc_Fl_map(nf_eff)
            ! Setup u(i,k), v(k,i)
@@ -503,7 +492,7 @@ module upgrade_mod
              call la_zlaset('N', Ndim, op_dim_nf, beta, beta, u, size(u, 1))
              call la_zlaset('N', Ndim, op_dim_nf, beta, beta, v, size(v, 1))
              do k = 1,op_dim_nf
-                 u( Op_V(n_op,nf)%P(k), k) = std_Delta(k,nf_eff)
+                 u( Op_V(n_op,nf)%P(k), k) = work%std_Delta(k,nf_eff)
                  do i = 1,Ndim
                      v(i,k) = - GR( Op_V(n_op,nf)%P(k), i, nf )
                  enddo
@@ -569,7 +558,7 @@ module upgrade_mod
         Type(field_view_t), intent(in) :: lanes(:)
         Integer, intent(in) :: n, nfl, nw, point
         Complex (Kind=Kind(0.d0)), intent(inout) :: G(n, n, nfl, nw)
-        call Local_gstore_host(G, n, nfl, nw, point)
+        call Local_gstore_host(lanes, G, n, nfl, nw, point)
       end Subroutine Upgrade_flush_host
 
 end module upgrade_mod

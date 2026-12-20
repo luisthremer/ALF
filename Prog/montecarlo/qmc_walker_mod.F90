@@ -71,7 +71,7 @@ Module qmc_walker_mod
   Use QMC_runtime_var, only: get_Ltau, get_N_walkers
   Use lowrank_update_mod, only: Lowrank_assert_flushed
   Use Fields_mod, only: Fields
-  Use field_state_mod, only: field_view_t
+  Use field_state_mod, only: field_view_t, local_update_t
   Use Random_Wrap, only: legacy_rng_t, Legacy_resume, Legacy_suspend
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
   Use accel_config_mod, only: Accel_declare_number, Accel_get_int, ACCEL_STABLE
@@ -111,6 +111,7 @@ Module qmc_walker_mod
      ! Stable identity within a parameter set. The file suffix is logical_id.
      Integer :: parameter_group, logical_id=0
      Type(Fields) :: sigma
+     Type(local_update_t) :: updates
      Type(observable_owner) :: obs
      Type(legacy_rng_t) :: rng
      Type(Tau_workspace) :: tau
@@ -205,6 +206,7 @@ Module qmc_walker_mod
       Type (qmc_walker_t), intent(inout) :: walker
       Integer :: nf_eff, n
 
+      Call Lowrank_assert_flushed("Walker_dealloc", walker%updates%pending)
       Call walker%batch%dealloc()
       Call walker%device%dealloc()
       Call walker%measure%dealloc()
@@ -220,6 +222,7 @@ Module qmc_walker_mod
       DEALLOCATE(walker%udvl, walker%udvr, walker%udvst)
       DEALLOCATE(walker%GR, walker%TEST, walker%Stab_nt)
       deallocate(walker%Phase_array)
+      walker%updates = local_update_t()
     end Subroutine Walker_dealloc
 
     !--------------------------------------------------------------------
@@ -238,8 +241,8 @@ Module qmc_walker_mod
     Subroutine Walker_deactivate(walker)
       Type (qmc_walker_t), intent(inout) :: walker
 
+      Call Lowrank_assert_flushed("Walker_deactivate", walker%updates%pending)
       If (get_N_walkers() == 1) return
-      Call Lowrank_assert_flushed("Walker_deactivate")
       Call Legacy_suspend(walker%rng)
     end Subroutine Walker_deactivate
 
@@ -455,6 +458,7 @@ Module qmc_walker_mod
             work%green(:,:,:,iw) = group(iw)%GR
             work%phase(iw) = group(iw)%Phase
             work%views(iw)%logical_id = group(iw)%logical_id
+            group(1)%batch%views(iw)%updates => group(iw)%updates
             group(1)%batch%views(iw)%sigma => group(iw)%sigma
             group(1)%batch%views(iw)%rng => group(iw)%rng
          Enddo
@@ -474,10 +478,12 @@ Module qmc_walker_mod
          Do iw=1,size(group)
             If (.not.group(iw)%batch%member) Call Group_error("Inactive group member")
             If (work%views(iw)%logical_id /= group(iw)%logical_id .or. &
+                 & .not.associated(work%views(iw)%updates,group(iw)%updates) .or. &
                  & .not.associated(work%views(iw)%sigma,group(iw)%sigma) .or. &
                  & .not.associated(work%views(iw)%rng,group(iw)%rng)) Call Group_error("Changed group order")
          Enddo
          Do iw=1,size(group)
+            Nullify(group(1)%batch%views(iw)%updates)
             Nullify(group(1)%batch%views(iw)%sigma,group(1)%batch%views(iw)%rng)
             work%views(iw)%logical_id = -1
             group(iw)%GR(:,:,:) = work%green(:,:,:,iw)
