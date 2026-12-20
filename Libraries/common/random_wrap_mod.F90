@@ -72,6 +72,12 @@ Module Random_Wrap
      end Subroutine Get_seed_Len
 
      
+     !> @brief Resume a complete intrinsic checkpoint without expanding a fresh seed.
+     Subroutine Legacy_restore(words)
+       Integer, intent(in) :: words(:)
+       Call random_seed(put=words)
+     end Subroutine Legacy_restore
+
      Subroutine Ranset(Iseed_vec)
        Implicit none
        Integer, Dimension(:) :: Iseed_vec

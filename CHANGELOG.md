@@ -1,5 +1,12 @@
 # Log of backward compatibility changes and critical bugs
 
+### 2026-12-20 Random stream after a restart (#358)
+
+A text or HDF5 checkpoint with zero as the first word of the saved Fortran random state
+used to restart from the default seed. For exact continuation, resume from the original
+affected checkpoint using the same Fortran runtime. Previously written checkpoints need
+no conversion. A fresh zero in the `seeds` file still selects the historical default.
+
 ### 2026-12-20 HMC and Langevin restart caches (#347, #264)
 
 Check earlier runs that reused a checkpoint after changing the Hamiltonian or editing the fields.
