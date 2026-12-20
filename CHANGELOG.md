@@ -18,8 +18,9 @@ formats and the mapping of complete input sets are unchanged.
 
 Some runtimes accepted incomplete text seed words or repeated the previous
 field after a null item. HDF5 could round or saturate a seed on conversion.
-ALF now checks each text word and field and requires HDF5 integer values
-within the native range. It stops before using an incompatible record.
+ALF now checks each text word and field, including the end of the record
+and any optional cache. HDF5 seed values must be integers within the native
+range. ALF stops before using an incompatible record.
 To resume, use a complete, undamaged checkpoint from a compatible runtime.
 
 ### 2026-12-20 Text restart of type-4 fields (#382)
