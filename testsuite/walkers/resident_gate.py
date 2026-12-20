@@ -88,9 +88,14 @@ def verify(text, target, width, case, *, bins=2, sweeps=1, owners=4, window=(1, 
     # Each Hubbard equal-time sample requests three complex scalar
     # reductions (kinetic, interaction, density). Groups fetch a pool.
     scalar_bytes = 16 * 3 * groups * eq if schedule == "individual" else 0
-    # Default individual stabilisation fuses its check. The tau pass
-    # compares G00, GTT, GT0 and G0T separately at each wrap per flavour.
-    precision_bytes = 16 * 4 * nstm * case.flavours * tau * groups if schedule == "individual" else 0
+    # Each unfused individual wrap checks one matrix on each sweep leg.
+    # Tau always compares G00, GTT, GT0 and G0T separately per flavour.
+    precision_bytes = 0
+    if schedule == "individual":
+        limits = re.findall(r"(?m)^[ \t]*gpu_fuse_n\s*=\s*(\d+)\b", text)
+        require(len(limits) == 1, "missing or repeated fusion limit")
+        checks = 4 * tau + 2 * (case.sites > int(limits[0]))
+        precision_bytes = 16 * checks * nstm * case.flavours * groups
     expect(text, "GPU mapped reductions", scalar_bytes=scalar_bytes, precision_bytes=precision_bytes)
     if disabled:
         return
@@ -226,8 +231,23 @@ def check_atomic(repo, exe, root):
     print("Atomic limit passed")
 
 
+def check_unfused(repo, exe, root, target):
+    """The individual solver has separate precision maps above the fusion limit."""
+    from resident_science import Hubbard
+
+    for name in ("mz0", "su2_1"):
+        case = Hubbard(dict(ref.COMMON, **ref.CASES[name].edits, L1=8, L2=8, Nwrap=10, Phi_X=0.))
+        directory = setup(repo, root, f"unfused-{name}", 1, case)
+        info = outputs(directory, execute(exe, directory, None, 1), case)
+        expect(info, "GPU mapped reductions", precision_bytes=1024 if name == "mz0" else 1536)
+        verify(info, target, 1, case, nwrap=10)
+        check_mutations(info, target, 1, case, nwrap=10)
+        print(f"{name} individual unfused PASS")
+
+
 def gate(repo, exe, root, target):
     check_atomic(repo, exe, root)
+    check_unfused(repo, exe, root, target)
     for width, name, disabled in ((2, "mz0", False), (4, "mz0", False), (2, "mz1", False),
                                   (4, "su2_1", False), (1, "mz0", False), (1, "mz1", False), (2, "mz0", True)):
         case = ref.CASES[name]
