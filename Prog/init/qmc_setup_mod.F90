@@ -90,7 +90,7 @@ Module qmc_setup_mod
   Use mpi_shared_memory, only: use_mpi_shm
   Use comm_mod, only: is_root, comm_size, comm_rank, comm_world, mpi_enabled, comm_world_rank
   Use qmc_walker_mod, only: qmc_walker_t, Walker_declare_settings, Walker_group_check, Walker_group_size
-  Use qmc_sweep_mod, only: Sweep_group_write_info
+  Use qmc_sweep_mod, only: Sweep_group_write_info, Sweep_parallel_setup
   Use iso8601_datetime_mod, only: iso8601_datetime
   Use iso_fortran_env, only: output_unit, error_unit
   Use device_path_mod, only: Device_declare_local_update, Device_declare_stab, Device_declare_tau, Device_declare_other
@@ -337,6 +337,7 @@ Module qmc_setup_mod
       endif
       Call check_MALA_variables()
       Call check_update_schemes_compatibility()
+      Call Sweep_parallel_setup()
       !  HE1: HMC alone is not ergodic (KNOWN_ISSUES HE1). Warn on stderr and in the info file, do not stop.
       If ( get_HMC() .and. .not. get_Langevin() .and. .not. get_sequential() .and. .not. get_Global_moves() ) then
          If (is_root(Group_Comm)) then

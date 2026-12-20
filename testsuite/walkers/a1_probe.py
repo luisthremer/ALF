@@ -78,20 +78,20 @@ def check_owners(singles, observed, label):
         check_raw(row, observed[ib, wid, name], f"{label} bin {ib+1} ID {wid} {name}")
 
 
-def read_probe(folder, order, width, mz, tau, bins, gpu, layout):
-    # 20 slices, 16 vertices per slice in each direction and 20 + 19
+def read_probe(folder, order, width, mz, tau, bins, gpu, layout, side=4):
+    # 20 slices, one vertex per site in each direction and 20 + 19
     # equal-time measurements. One time-displaced series starts at tau=0.
     lines = iter((folder / "probe").read_text().splitlines())
     header = list(map(int, next(lines).split()))
     require(header == [len(order), width, 1 + mz, tau, bins, 0, 6, 12, 18, 20],
             f"unexpected run or wrap layout {header}")
-    case = Case(dict(Mz=mz, Ltau=tau))
+    case = Case(dict(Mz=mz, Ltau=tau, L1=side, L2=side))
     rates = check_info((folder / "info").read_text(), 0, case, len(order), width, bins, gpu)
     # Independent reference for Obser_Vec%measure, including its phase factor.
     for expected in [(3, 3, 9 + 6j), (1, -1, -1 + 2j), (0, 0, 0j), (1, 1, 2 - 1j)]:
         require(raw(next(lines)) == expected, "analytic raw accumulator")
     events = read_events((folder / "trace_updates.txt").read_text().splitlines())
-    require(len(events) == bins * len(order) * 640, "wrong decision count")
+    require(len(events) == bins * len(order) * 40 * case.vertices, "wrong decision count")
     accepted = sum(event[-1] for event in events)
     require(0 < accepted < len(events), "need both accepts and rejects")
     require(close(rates, [accepted / len(events)] * 2), "acceptance disagrees with trace")
@@ -99,7 +99,7 @@ def read_probe(folder, order, width, mz, tau, bins, gpu, layout):
     phases = {}
     histories = {}
     sums = GroupSums()
-    sites = [(t, n) for t in range(1, 21) for n in range(1, 17)]
+    sites = [(t, n) for t in range(1, 21) for n in range(1, case.vertices + 1)]
     records = iter(events)
     for ib in range(bins):
         for offset in range(0, len(order), width):

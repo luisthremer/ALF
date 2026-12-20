@@ -129,7 +129,7 @@
 !>
 !> @par Write access
 !> Op_V, Op_T, WF_L, WF_R, Calc_Fl, Calc_Fl_map, Ndim, N_FL, N_FL_eff, N_SUN, Ltrot, Thtrot,
-!> Projector, Group_Comm, Symm, reconstruction_needed and S0_slice_local are PUBLIC, PROTECTED: every module can
+!> Projector, Group_Comm, Symm, reconstruction_needed, S0_slice_local and host_parallel_safe are PUBLIC, PROTECTED: every module can
 !> read them, but only this module and its submodules (the Hamiltonians) can change them.
 !> They are fixed once Ham_set and Setup_flavor_map have run. The Monte Carlo core sets
 !> Group_Comm with Set_Group_Comm and releases the model with Clear_Ham_state. Unit tests that
@@ -227,6 +227,9 @@
       Logical      , public, protected        :: Symm
       Logical      , public, protected        :: reconstruction_needed
       Logical      , public, protected        :: S0_slice_local = .false.   ! ADR 0010
+      ! Explicit promise for concurrent host stabilisation and equal-time measurements:
+      ! model state is read-only, writes go to arguments, no random draws, I/O or collectives.
+      Logical      , public, protected        :: host_parallel_safe = .false.
 
 
       ! For one walker the model allocation is its destination. For several it
@@ -1352,6 +1355,7 @@
       Projector = .false.
       Symm      = .false.
       S0_slice_local = .false.
+      host_parallel_safe = .false.
     end subroutine Init_Ham_Variables
 
 
@@ -1632,6 +1636,7 @@
       ! Calc_Fl is set by Ham_set or Setup_flavor_map; a new model may have another N_FL
       if (allocated(Calc_Fl)) deallocate(Calc_Fl)
       S0_slice_local = .false.
+      host_parallel_safe = .false.
 
     end subroutine Clear_Ham_state
 

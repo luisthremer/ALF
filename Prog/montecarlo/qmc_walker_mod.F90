@@ -75,7 +75,7 @@ Module qmc_walker_mod
   Use Random_Wrap, only: legacy_rng_t
   Use walker_report_mod, only: walker_report_t
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
-  Use accel_config_mod, only: Accel_declare_number, Accel_get_int, ACCEL_STABLE
+  Use accel_config_mod, only: Accel_declare_number, Accel_declare_flag, Accel_get_int, ACCEL_STABLE, ACCEL_EXPERIMENTAL
   Use Langevin_HMC_mod, only: Langevin_HMC_type
   Use time_displaced_mod, only: Tau_workspace
   Use slot_measure_mod, only: Measure_workspace
@@ -409,6 +409,8 @@ Module qmc_walker_mod
     !--------------------------------------------------------------------
     Subroutine Walker_declare_settings()
       Call Accel_declare_number('walker_group_size', 1, 1, huge(0), ACCEL_STABLE)
+      ! Keep the single-walker settings and info file unchanged.
+      If (get_N_walkers() > 1) Call Accel_declare_flag('walker_parallel', .false., ACCEL_EXPERIMENTAL)
     end Subroutine Walker_declare_settings
 
     !> @brief Walkers per group (walker_group_size of the acceleration file).

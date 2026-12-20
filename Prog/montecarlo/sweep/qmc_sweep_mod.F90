@@ -65,7 +65,8 @@ Module qmc_sweep_mod
   Use Wrapgr_mod, only: WRAPGRUP, WRAPGRDO, Wrapgr_group, Wrapgr_group_supported
   Use Tau_m_mod, only: Tau_m
   Use Tau_p_mod, only: Tau_p
-  Use accelerate_mod, only: Measure_eq, Propagate_slice_takes_group, Local_update_takes_group, Measure_takes_group
+  Use accelerate_mod, only: Measure_eq, Propagate_slice_takes_group, Local_update_takes_group, Local_update_on_device, &
+       & Measure_takes_group
   Use accel_config_mod, only: Accel_get_str
   Use slot_walker_sync_mod, only: Walker_sync_g, SYNC_G_WRAP, SYNC_G_MEASURE, SYNC_G_TAU_P_STAB, SYNC_G_TAU_P_END, SYNC_G_TAU_M, &
        &                          Walker_sync_on_device
@@ -81,9 +82,55 @@ Module qmc_sweep_mod
   Implicit none
   private
 
-  public :: Sweep_up, Sweep_down, Sweep_group_plan, Sweep_group_measure_plan, Sweep_group_write_info
+  public :: Sweep_up, Sweep_down, Sweep_group_plan, Sweep_group_measure_plan, Sweep_group_write_info, Sweep_parallel_setup
+
+  Integer :: host_workers = 0  ! immutable after setup, zero when walker_parallel is off
 
   contains
+
+    !> @brief Check the opt-in host group after all model and update defaults have been applied.
+    !> @details No device variant, collective or legacy RNG access may run in a worker region.
+    !> A model must explicitly certify concurrent measurement hooks.
+    Subroutine Sweep_parallel_setup()
+      Use qmc_walker_mod, only: Walker_group_size
+      Use accel_config_mod, only: Accel_get_log
+      Use comm_mod, only: mpi_enabled
+      Use Hamiltonian_main, only: host_parallel_safe, Op_V
+      Use QMC_runtime_var, only: get_N_walkers, get_sequential, get_Global_moves, get_Global_tau_moves, &
+           & get_Global_MALA_moves, get_Global_tau_MALA_moves, get_Langevin, get_HMC
+      !$ Use omp_lib, only: omp_get_max_threads
+      Logical :: one_call
+      Character(len=128) :: reason
+
+      host_workers = 0
+      If (get_N_walkers() == 1) return
+      If (.not. Accel_get_log('walker_parallel')) return
+      If (Walker_group_size() == 1) Call Refuse('walker_group_size > 1')
+      If (mpi_enabled) Call Refuse('a noMPI build')
+      If (Local_update_on_device() .or. Accel_get_str('Sequential_scheme') /= 'standard' .or. &
+           & Accel_get_str('measure') /= 'host' .or. Accel_get_str('propagate_slice') /= 'host' .or. &
+           & Accel_get_str('stab_scheme') /= 'householder_qr') Call Refuse('the standard host variants')
+      If (Projector .or. .not. get_sequential() .or. get_Global_moves() .or. get_Global_tau_moves() .or. &
+           & get_Global_MALA_moves() .or. get_Global_tau_MALA_moves() .or. get_Langevin() .or. get_HMC()) &
+           & Call Refuse('finite temperature with sequential updates only')
+      If (.not. host_parallel_safe) Call Refuse('a model with concurrent host measurements')
+      If (any(Op_V%N /= 1)) Call Refuse('rank-one operators')
+      Call Sweep_group_plan(one_call,reason)
+      If (.not. one_call) Call Refuse('a grouped wrap ('//trim(reason)//')')
+      Call Sweep_group_measure_plan(one_call,reason)
+      If (.not. one_call) Call Refuse('a grouped measurement ('//trim(reason)//')')
+      !$ host_workers = min(Walker_group_size(),omp_get_max_threads())
+      If (host_workers == 0) Call Refuse('an OpenMP build')
+
+    Contains
+      Subroutine Refuse(requirement)
+        Use iso_fortran_env, only: error_unit
+        Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
+        Character(*), intent(in) :: requirement
+        Write(error_unit,'(2A)') 'Error: walker_parallel requires ', requirement
+        Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+      End Subroutine Refuse
+    End Subroutine Sweep_parallel_setup
 
     !--------------------------------------------------------------------
     !> @brief
@@ -133,6 +180,10 @@ Module qmc_sweep_mod
       Integer, intent(in) :: unit
       Logical :: one_call
       Character (len=128) :: reason
+      If (host_workers > 0) then
+         Write(unit,'(A,I0)') ' Walker parallel, worker limit for stabilisation and equal-time measurement: ', host_workers
+         Write(unit,'(A)') ' Walker parallel, serial: wrap, updates, RNG, replay, precision, phase, tau, pooling and output'
+      Endif
       Call Sweep_group_plan(one_call, reason)
       If (one_call) then
          Write(unit,'(A)') ' Walker groups, wrap and local update: one slot call per group'
@@ -158,6 +209,7 @@ Module qmc_sweep_mod
       Call Sweep_group_plan(wrap_batch,reason)
       Call Sweep_group_measure_plan(measure_batch,reason)
       If (wrap_batch .or. measure_batch) Call group(1)%batch%prepare(Ndim,N_FL,size(group))
+      If (host_workers > 1 .and. measure_batch) Call group(1)%measure%prepare_group(min(host_workers,size(group)))
     end Subroutine Prepare_group
 
     !> @brief Credit one batched slot call to its smallest logical ID, independent of lane order.
@@ -328,8 +380,27 @@ Module qmc_sweep_mod
       Call Slot_timer_stop(ST_WRAP)
     end Subroutine Wrap_slice_group
 
-    !> @brief Stabilisation at slice Stab_nt(nst) (Stabilise: slot, precision guard, phase) for every walker of the group.
+    !> @brief Select host concurrency only for groups with more than one worker.
+    !> @details All other groups follow the usual stabilisation schedule.
     Subroutine Stabilise_group(group, nst, dir)
+      Use stabilisation_mod, only: Stabilise_parallel
+      Type (qmc_walker_t), target, intent(inout) :: group(:)
+      Integer,             intent(in)    :: nst, dir
+      Integer :: iw
+      If (host_workers <= 1 .or. size(group) <= 1) then
+         Call Stabilise_default(group, nst, dir)
+         return
+      Endif
+      Call Slot_timer_start(ST_STAB)
+      Call Stabilise_parallel(group, nst, dir, min(host_workers,size(group)))
+      Call Slot_timer_stop(ST_STAB)
+      Do iw = 1, size(group)
+         Call Walker_assert_ready(group(iw))
+      Enddo
+    end Subroutine Stabilise_group
+
+    !> @brief Stabilisation at slice Stab_nt(nst) (Stabilise: slot, precision guard, phase) for every walker of the group.
+    Subroutine Stabilise_default(group, nst, dir)
       Type (qmc_walker_t), target, intent(inout) :: group(:)
       Integer,             intent(in)    :: nst, dir
       Integer :: iw
@@ -339,7 +410,7 @@ Module qmc_sweep_mod
          Call Slot_timer_stop(ST_STAB)
          Call Walker_assert_ready(group(iw))
       Enddo
-    end Subroutine Stabilise_group
+    end Subroutine Stabilise_default
 
     !> @brief Equal-time measurement on slice ntau1 (slot measure: Symm, reconstruction, ham%Obser) of every walker of
     !> the group. Sweep_group_measure_plan selects either a single call with views in the group order or

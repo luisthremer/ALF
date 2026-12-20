@@ -262,7 +262,7 @@ if(Python3_FOUND)
       # Recompile the local update to trace natural decisions without forcing them.
       set(probe_objects ${LOWRANK_UNIT_PROG_OBJS})
       list(FILTER probe_objects EXCLUDE REGEX ".*/upgrade_mod\\.o$")
-      add_executable(walker-probe ${walkers_dir}/a1_probe.F90
+      add_executable(walker-probe ${walkers_dir}/a1_probe.F90 ${walkers_dir}/overlap_probe.F90
                      ${prog_dir}/montecarlo/update/local/upgrade_mod.F90)
       # Keep the instrumented upgrade_mod.mod out of the other tests' search path.
       add_dependencies(walker-probe walkers-seed-layout)
@@ -273,6 +273,15 @@ if(Python3_FOUND)
       target_link_libraries(walker-probe ${probe_objects} ${LOWRANK_UNIT_HAM_OBJS} ${LIB_LIST})
       add_test(NAME walkers-probe COMMAND ${Python3_EXECUTABLE} ${walkers_dir}/a1_probe.py
                $<TARGET_FILE:walker-probe> ${WALKER_GATE_GPU} ${seed_probe})
+      if(NOT "${FLAG_LIST}" MATCHES "-DALF_GPU" AND "${FLAG_LIST}" MATCHES "-fopenmp|-qopenmp|-fiopenmp|-mp($|;)")
+        set(overlap_args --production ${prog_dir}/ALF.out)
+        if("enabled" IN_LIST replay_args)
+          list(APPEND overlap_args --replay)
+        endif()
+        add_test(NAME walkers-overlap COMMAND ${Python3_EXECUTABLE} ${walkers_dir}/a8_probe.py
+                 $<TARGET_FILE:walker-probe> ${seed_probe} ${overlap_args})
+        set_tests_properties(walkers-overlap PROPERTIES TIMEOUT 300 RUN_SERIAL TRUE)
+      endif()
       if("enabled" IN_LIST replay_args)
         add_test(NAME walker-replay-trace COMMAND ${Python3_EXECUTABLE} ${walkers_dir}/replay_contract.py
                  $<TARGET_FILE:walker-probe> ${CMAKE_CURRENT_SOURCE_DIR}/../../Scripts_and_Parameters_files/Start

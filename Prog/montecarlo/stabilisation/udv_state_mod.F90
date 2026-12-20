@@ -281,29 +281,33 @@ CONTAINS
 #if !defined(STABLOG)
        ! Check if any scale is NaN or Inf (bit-pattern test: any(D /= D) is folded away under -ffast-math)
        if ( .not. Control_All_Finite(this%D, size(this%D)) )  then
-          write(error_unit,*) 
+          !$omp critical(alf_stab_diagnostic)
+          write(error_unit,*)
           write(error_unit,*) "Error: At least one scale is NaN or Inf."
           write(error_unit,*) "       Likely cause: extreme parameters (very large interaction, hopping, chemical"
           write(error_unit,*) "       potential or field values, or a very large Beta) overflowed double precision."
           write(error_unit,*) "       Check the input values first; if they are meant, switch to LOG (configure.sh LOG)."
+          !$omp end critical(alf_stab_diagnostic)
           call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
        end if 
 
        ! ATTENTION, the test assumes a (mostly) sorted array D [real and positive numbers]!
-       ! Check if largest scale is approaching the largest representable value
-       if ( dble(this%D(1)) > 0.1*huge(real(0.0, kind=kind(this%D(1)))) .and. trigger_scale_warning) then
-          write(error_unit,*) 
-          write(error_unit,*) "Warning: Largest scale is approaching the largest representable value."
-          write(error_unit,*) "         Consider switching to LOG."
-          trigger_scale_warning = .false.
-       end if  
-       ! Check if myVariable is approaching the smallest representable value
-       if ( dble(this%D(this%n_part)) < 10.0*tiny(real(0.0, kind=kind(this%D(1)))) .and. trigger_scale_warning) then
-          write(error_unit,*) 
-          write(error_unit,*) "Warning: Smallest scale is approaching the smallest representable value."
-          write(error_unit,*) "         Consider switching to LOG."
-          trigger_scale_warning = .false.
-       end if
+       ! Protect the process-wide, one-shot warning only on the rare warning path.
+       if (dble(this%D(1)) > 0.1*huge(real(0.0, kind=kind(this%D(1)))) .or. &
+            & dble(this%D(this%n_part)) < 10.0*tiny(real(0.0, kind=kind(this%D(1))))) then
+          !$omp critical(alf_stab_diagnostic)
+          if (trigger_scale_warning) then
+             write(error_unit,*)
+             if (dble(this%D(1)) > 0.1*huge(real(0.0, kind=kind(this%D(1))))) then
+                write(error_unit,*) "Warning: Largest scale is approaching the largest representable value."
+             else
+                write(error_unit,*) "Warning: Smallest scale is approaching the smallest representable value."
+             endif
+             write(error_unit,*) "         Consider switching to LOG."
+             trigger_scale_warning = .false.
+          endif
+          !$omp end critical(alf_stab_diagnostic)
+       endif
 #endif
      END SUBROUTINE testscale_UDV_state
 

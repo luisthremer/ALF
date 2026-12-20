@@ -35,6 +35,7 @@
 !> without changing a seed, persistent ID or checkpoint name. Inspect raw
 !> contributions through each walker before pooling the same group as in A1.
 Program a1_probe
+  Use overlap_probe, only: Observe_start, Observe_bin, Observe_finish
   Use Fields_mod, only: Fields_out
   Use QMC_runtime_var, only: get_Ltau
   Use Hamiltonian_main, only: Pool_observables, ham, Group_Comm, Obs_scal, Obs_eq, Obs_tau, N_FL_eff
@@ -57,6 +58,7 @@ Program a1_probe
      Call Walker_assert_ready(walkers(iw))
   Enddo
   Call Control_init(Group_Comm,walkers%report)
+  Call Observe_start(size(walkers), walkers(1)%NSTM, nbins)
   Inquire(file="reverse", exist=reverse)
   width = Walker_group_size()
   Open(newunit=out, file="probe", status="new")
@@ -73,6 +75,7 @@ Program a1_probe
      Enddo
   Enddo
   Close(out)
+  Call Observe_finish()
   Open(newunit=out, file="work_counts", status="new")
   Do iw = 1, size(walkers)
      Associate (c => walkers(iw)%updates%pending%counts)
@@ -124,6 +127,9 @@ Contains
     Write(out,'(2(ES26.17E3,1X))') group%Phase
     Call Sweep_down(group)
     Write(out,'(2(ES26.17E3,1X))') group%Phase
+    Do i = 1, size(group)
+       Call Observe_bin(group(i))
+    Enddo
     If (size(walkers) > 1) then
        Do i = 1, size(group)
           Write(out,'(A,I0)') 'owner ',group(i)%logical_id

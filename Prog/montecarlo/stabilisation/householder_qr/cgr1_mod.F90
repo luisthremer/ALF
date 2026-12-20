@@ -247,10 +247,12 @@ module cgr1_mod
         Do i = 1, size(DL)
            If (Control_Is_Finite(abs(DL(i)))) xl = max(xl, abs(DL(i)))
         Enddo
+        !$omp critical(alf_stab_diagnostic)
         write(error_unit,'(A)') 'CGR: the product of the scales of the right and left UDV states overflows (H2).'
         write(error_unit,'(A,ES10.3,A,ES10.3,A)') '     largest finite scales: right ', xr, ', left ', xl, '  (with the V factors in between the scaled matrix is out of'
         write(error_unit,'(A)') '     range; a scale that is not finite is not counted). The inverse temperature is too large for the default'
         write(error_unit,'(A)') '     stabilisation: configure with LOG (log scales, works on such inputs) or reduce Beta, U or Nwrap.'
+        !$omp end critical(alf_stab_diagnostic)
         CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
       END SUBROUTINE CGR_check_overflow
 #endif
@@ -320,9 +322,11 @@ module cgr1_mod
         !Write(6,*) 'In CGR', N_size
         CALL MMULT(Vlocal, udvr%V, udvl%V)
         if ( dble(udvr%D(1)*Vlocal(1,1)*udvl%D(1)) > 0.1*huge(1.0d0) .and. Scale_warning_message) then
-           write(error_unit,*) 
+           !$omp critical(alf_stab_diagnostic)
+           write(error_unit,*)
            write(error_unit,*) "Warning: Large number encountered; Generation of NaN's is imminent"
            write(error_unit,*) "         Switching to LOG stablilization scheme is likely to help"
+           !$omp end critical(alf_stab_diagnostic)
            Scale_warning_message = .false.
         endif
         DO J = 1,N_size
@@ -457,9 +461,11 @@ module cgr1_mod
         CALL MMULT(TPUP, udvr%V, udvl%V)
 #if !(defined(STAB3) || defined(STABLOG))
         if ( dble(udvr%D(1)*TPUP(1,1)*udvl%D(1) + RHS(1,1)) > 0.1*huge(1.0d0) .and. Scale_warning_message) then
-           write(error_unit,*) 
+           !$omp critical(alf_stab_diagnostic)
+           write(error_unit,*)
            write(error_unit,*) "Warning: Large number encountered; Generation of NaN's is imminent"
            write(error_unit,*) "         Switching to LOG stablilization scheme is likely to help"
+           !$omp end critical(alf_stab_diagnostic)
            Scale_warning_message = .false.
         endif
         DO J = 1,N_size
