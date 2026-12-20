@@ -14,6 +14,39 @@ def require(condition, message):
         raise AssertionError(message)
 
 
+def check_text_records(run, restart, resumed):
+    # Start has one Hubbard field per site and slice. The native seed may span several records.
+    nfields = 6 * 6 * 50
+    records = restart["confin_0"].splitlines()
+    fields = records[-nfields:]
+    words = b" ".join(records[:-nfields]).replace(b",", b" ").split()
+    require(words and all(re.fullmatch(rb"[+-]?\d+", w) for w in words), "bad native fixture")
+    seed = b" ".join(words)
+
+    def inputs(row, values=fields):
+        return {**restart, "confin_0": row + b"\n" + b"\n".join(values) + b"\n"}
+
+    wrapped = run("wrapped", inputs=inputs(b"1*" + words[0] + b"\n" + b", ".join(words[1:])))
+    require((wrapped / "confout_0").read_bytes() == (resumed / "confout_0").read_bytes(),
+            "rewrapping native words changed continuation")
+    run("leading-zero", inputs=inputs(b" ".join([b"0", *words[1:]])))
+
+    # Omit seeds so a missed refusal cannot pass by failing later in model initialisation.
+    for name, row in [
+            ("slash", b"/"), ("leading-null", b"," + b" ".join(words[1:])),
+            ("null", words[0] + b",, " + b" ".join(words[2:])),
+            ("repeat-null", b"1* " + b" ".join(words[1:])),
+            ("signed-repeat", b"+1*" + seed), ("extra-repeat", b"2*" + seed),
+            ("extra", seed + b" 9123"), ("trailing-marker", seed + b" #ALF_RESTART 2"),
+            ("overlong", seed + b" " * (256 + 32 * len(words)) + b" 1"),
+            ("overflow", b"2147483648 " + b" ".join(words[1:]))]:
+        run(name, inputs=inputs(row), refuse="invalid legacy seed", seeds=False)
+    run("short-seed", inputs=inputs(b" ".join(words[:-1])), refuse="invalid legacy", seeds=False)
+    run("short-fields", inputs=inputs(seed, fields[:-1]), refuse="invalid legacy field", seeds=False)
+    for name, value in [("slash-field", b"/"), ("null-field", b","), ("extra-field", b"1 2")]:
+        run(name, inputs=inputs(seed, [fields[0], value, *fields[2:]]), refuse="invalid legacy field", seeds=False)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("start", type=Path)
@@ -111,6 +144,8 @@ def main():
         base = run("resume", inputs=restart)
         resumed = run("match", "fortran", inputs=restart)
         run("conflict", "philox", inputs=restart, refuse="conflicts with the saved RNG", seeds=False)
+        if not args.hdf5:
+            check_text_records(run, restart, base)
         run("marker", inputs={f"confin_{i}": b"#ALF_RESTART 2\n" for i in range(args.ranks)}, refuse="invalid legacy seed", seeds=False)
         if not args.hdf5 and not failures:
             require(saved(reference) == saved(auto) == saved(explicit), "changed fresh native trajectory")

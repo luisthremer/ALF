@@ -498,12 +498,13 @@
 !> Name of file from which to read configuration and random seed \endverbatim
 !--------------------------------------------------------------------
         SUBROUTINE Fields_read_conf(this, filename, SEED_VEC)
+            Use, intrinsic :: iso_fortran_env, only: int64
             IMPLICIT NONE
 
             Class (Fields)    , INTENT(INOUT) :: this
             CHARACTER (LEN=64), intent(in)    :: filename
 
-            INTEGER                :: K, I, NT, I1, ios
+            INTEGER                :: K, I, NT, I1, ios, n
             Integer, allocatable, intent(out) :: SEED_VEC(:)
             Real (Kind=Kind(0.d0)) :: X
             Character (len=256)    :: line, detail
@@ -513,20 +514,24 @@
 
             Open(unit=10,file=filename,status='old',action='read',iostat=ios,iomsg=detail)
             If (ios/=0) Call unreadable('input')
-            Read(10,*,iostat=ios,iomsg=detail) SEED_VEC
-            If (ios/=0) Call unreadable('seed')
+            Call Read_words(SEED_VEC)
             DO NT = 1,SIZE(this%f,2)
                DO I = 1,SIZE(this%f,1)
                   IF (this%t(I) == 1 .or.  this%t(I) == 2) then
-                     Read(10,*,iostat=ios,iomsg=detail) I1
-                     If (ios/=0) Call unreadable('field')
+                     Call Next_record('field',line)
+                     I1 = Native_integer(trim(line),'field')
                      this%f(I,NT) = cmplx(real(I1,kind(0.d0)), 0.d0,kind(0.d0))
                   elseif (this%t(I) == 3)   then
-                     Read(10,*,iostat=ios,iomsg=detail) X
+                     Call Next_record('field',line)
+                     If (scan(trim(line),' ,/*')/=0) Call unreadable('field')
+                     Read(line,*,iostat=ios,iomsg=detail) X
                      If (ios/=0) Call unreadable('field')
                      this%f(I,NT) = cmplx(X,0.d0,kind(0.d0))
                   elseif (this%t(I) == 4)   then
-                     Read(10,*,iostat=ios,iomsg=detail) this%f(I,NT)
+                     Call Next_record('field',line)
+                     n = len_trim(line)
+                     If (line(1:1)/='(' .or. index(line,')')/=n .or. scan(line,'/*')/=0) Call unreadable('field')
+                     Read(line,*,iostat=ios,iomsg=detail) this%f(I,NT)
                      If (ios/=0) Call unreadable('field')
                   Endif
                ENDDO
@@ -562,6 +567,84 @@
             ENDDO
             CLOSE(10)
           Contains
+            ! List-directed input alone accepts nulls and slash without assigning
+            ! a value, and discards anything after the last requested item.
+            Subroutine Next_record(item,row)
+              Character(*), intent(in) :: item
+              Character(*), intent(out) :: row
+              Integer :: j, used
+              Do
+                 Read(10,'(A)',advance='no',size=used,iostat=ios,iomsg=detail) row
+                 If (ios==0) detail='record too long'
+                 If (.not.is_iostat_eor(ios)) Call unreadable(item)
+                 Do j=1,used
+                    If (row(j:j)==achar(9)) row(j:j)=' '
+                 Enddo
+                 If (len_trim(row)>0) exit
+              Enddo
+              row=adjustl(row)
+              detail='malformed record'
+            End Subroutine Next_record
+
+            ! Some runtimes silently narrow out-of-range list-directed integers.
+            ! Bound the decimal input before conversion, including the native minimum.
+            Integer Function Native_integer(token,item)
+              Character(*), intent(in) :: token, item
+              Integer(int64) :: value
+              Integer :: first
+              If (len(token)==0) Call unreadable(item)
+              first=1
+              If (scan(token(:1),'+-')/=0) first=2
+              If (first>len(token) .or. verify(token(first:),'0123456789')/=0) Call unreadable(item)
+              Do while (first<len(token))
+                 If (token(first:first)/='0') exit
+                 first=first+1
+              Enddo
+              If (len(token(first:))>range(0)+1) Call unreadable(item)
+              Read(token,*,iostat=ios,iomsg=detail) value
+              If (ios/=0) Call unreadable(item)
+              If (value>huge(0) .or. value < -int(huge(0),int64)-1) Call unreadable(item)
+              Native_integer=int(value)
+            End Function Native_integer
+
+            ! The writer may wrap the vector across several records. Finish
+            ! checking the last record even when all native words are present.
+            Subroutine Read_words(words)
+              Integer, intent(out) :: words(:)
+              Character(max(256,32*size(words))) :: row
+              Integer :: filled, first, j, copies, star
+              Logical :: need_word
+              filled=0
+              need_word=.true.
+              Do while (filled<size(words))
+                 Call Next_record('seed',row)
+                 first=1
+                 Do j=1,len_trim(row)+1
+                    If (row(j:j)==' ' .or. row(j:j)==',') then
+                       If (first<j) then
+                          copies=1
+                          star=index(row(first:j-1),'*')
+                          If (star/=0) then
+                             If (scan(row(first:first),'+-')/=0) Call unreadable('seed')
+                             copies=Native_integer(row(first:first+star-2),'seed')
+                             first=first+star
+                          Endif
+                          If (copies<1 .or. copies>size(words)-filled) Call unreadable('seed')
+                          words(filled+1:filled+copies)=Native_integer(row(first:j-1),'seed')
+                          filled=filled+copies
+                          need_word=.false.
+                       Endif
+                       If (row(j:j)==',') then
+                          If (need_word) Call unreadable('seed')
+                          need_word=.true.
+                       Endif
+                       first=j+1
+                    Endif
+                 Enddo
+              Enddo
+              If (need_word) Call unreadable('seed')
+            End Subroutine Read_words
+
             Subroutine unreadable(item)
               Character(*), intent(in) :: item
               Write(error_unit,'(a)') 'Fields_read_conf: invalid legacy '//item//' in '//trim(filename)//' '//trim(detail)
