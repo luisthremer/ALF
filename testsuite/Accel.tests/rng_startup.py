@@ -46,6 +46,29 @@ def check_text_records(run, restart, resumed, saved):
     for name, value in [("slash-field", b"/"), ("null-field", b","), ("extra-field", b"1 2")]:
         run(name, inputs=inputs(seed, [fields[0], value, *fields[2:]]), refuse="invalid legacy field", seeds=False)
 
+    # The optional cache is the only permitted trailer. It must not hide another record.
+    header = b"#restart_cache\n"
+    marker = b"#ALF_RESTART 2\n"
+
+    def trailer(value):
+        return {**restart, "confin_0": restart["confin_0"] + value}
+
+    for tag, suffix in [("blanks", b"\n  \n"), ("empty", header + b"0\n"),
+                        ("unused", header + b"2\n-.625D+00\nNaN\n")]:
+        result = run("trailer-" + tag, inputs=trailer(suffix))
+        require(saved(result) == saved(resumed), "unused cache changed legacy continuation")
+    for tag, suffix in [
+            ("hidden", b" " * 256 + marker),
+            ("header", header.rstrip().ljust(256) + marker + b"0\n"),
+            ("count", header + b"0 " + marker),
+            ("value", header + b"1\n.625 " + marker),
+            ("null", header + b"1\n/\n"),
+            ("duplicate", (header + b"1\n1\n") * 2),
+            ("short", header + b"2\n1\n"),
+            ("extra", header + b"1\n.125 42\n")]:
+        run("trailer-" + tag, inputs=trailer(suffix), seeds=False,
+            refuse="damaged #restart_cache" if tag not in ("hidden", "header") else "invalid legacy trailer")
+
     # Some list readers silently skip a semicolon or ignore part of a complex pair.
     for label, model, valid, damaged in [
             ("real", dict(Continuous=".true."), b"-.125D+00",

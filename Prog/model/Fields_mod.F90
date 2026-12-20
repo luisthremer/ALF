@@ -506,6 +506,8 @@
 
             INTEGER                :: K, I, NT, I1, ios, n, comma
             Integer, allocatable, intent(out) :: SEED_VEC(:)
+            Integer(int64) :: file_size
+            Logical :: finished, have_cache
             Real (Kind=Kind(0.d0)) :: X
             Character (len=256)    :: line, detail
 
@@ -541,27 +543,29 @@
             ENDDO
             ! More values than fields: a confin of a larger lattice or of more time slices would be used in part
             ! An optional block "#restart_cache", n, n values follows the configuration (written for Langevin/HMC runs).
-            DO
-               READ(10,'(A)',IOSTAT=ios) line
-               IF (ios /= 0) EXIT
-               IF (trim(adjustl(line)) == "#restart_cache") THEN
-                  READ(10,*,IOSTAT=ios) K
-                  IF (ios /= 0 .or. K < 0) THEN
-                     write(error_unit,'(A,A,A)') "Fields_read_conf: ", trim(filename), " has a damaged #restart_cache block"
-                     CALL Terminate_on_error(ERROR_FIELDS,__FILE__,__LINE__)
-                  ENDIF
-                  if (allocated(this%restart_cache)) deallocate(this%restart_cache)
-                  ALLOCATE(this%restart_cache(K))
-                  DO I = 1,K
-                     READ(10,*,IOSTAT=ios) this%restart_cache(I)
-                     IF (ios /= 0) THEN
-                        write(error_unit,'(A,A,A)') "Fields_read_conf: ", trim(filename), " has a damaged #restart_cache block"
-                        CALL Terminate_on_error(ERROR_FIELDS,__FILE__,__LINE__)
-                     ENDIF
-                  ENDDO
-                  CYCLE
-               ENDIF
-               IF (len_trim(line) > 0) THEN
+            have_cache=.false.
+            Do
+               Call Next_record('trailer',line,finished)
+               If (finished) exit
+               If (line=="#restart_cache") then
+                  If (have_cache) Call unreadable('cache')
+                  have_cache=.true.
+                  Call Next_record('cache',line)
+                  K=Native_integer(trim(line),'cache')
+                  ! Each item needs at least one character in the input.
+                  Inquire(unit=10,size=file_size,iostat=ios,iomsg=detail)
+                  If (ios/=0) Call unreadable('cache')
+                  If (K<0 .or. K==huge(K) .or. (file_size>=0 .and. K>file_size)) Call unreadable('cache')
+                  If (allocated(this%restart_cache)) deallocate(this%restart_cache)
+                  Allocate(this%restart_cache(K),stat=ios,errmsg=detail)
+                  If (ios/=0) Call unreadable('cache')
+                  Do I=1,K
+                     Call Next_record('cache',line)
+                     If (.not.Cache_value(line)) Call unreadable('cache')
+                     Read(line,*,iostat=ios,iomsg=detail) this%restart_cache(I)
+                     If (ios/=0) Call unreadable('cache')
+                  Enddo
+               Else
                   write(error_unit,'(A,A,A,I0,A,I0,A)') "Fields_read_conf: ", trim(filename), &
                        & " has more values than the ", SIZE(this%f,1), " x ", SIZE(this%f,2), &
                        & " fields of this run (another lattice size or Beta?)"
@@ -572,12 +576,18 @@
           Contains
             ! List-directed input alone accepts nulls and slash without assigning
             ! a value, and discards anything after the last requested item.
-            Subroutine Next_record(item,row)
+            Subroutine Next_record(item,row,at_end)
               Character(*), intent(in) :: item
               Character(*), intent(out) :: row
+              Logical, intent(out), optional :: at_end
               Integer :: j, used
+              If (present(at_end)) at_end=.false.
               Do
                  Read(10,'(A)',advance='no',size=used,iostat=ios,iomsg=detail) row
+                 If (present(at_end) .and. is_iostat_end(ios) .and. used==0) then
+                    at_end=.true.
+                    return
+                 Endif
                  If (ios==0) detail='record too long'
                  If (.not.is_iostat_eor(ios)) Call unreadable(item)
                  Do j=1,used
@@ -624,6 +634,25 @@
               Endif
               Complete_real=.true.
             End Function Complete_real
+
+            ! A complete nonfinite cache value still triggers the existing
+            ! Langevin/HMC rebuild. A missing value or a second item is invalid.
+            Pure Logical Function Cache_value(row)
+              Character(*), intent(in) :: row
+              Character(8) :: name
+              Integer :: j, code
+              Cache_value=Complete_real(row)
+              If (Cache_value) return
+              j=1
+              If (scan(row(1:1),'+-')/=0) j=2
+              If (len_trim(row)-j+1>len(name)) return
+              name=row(j:)
+              Do j=1,len_trim(name)
+                 code=iachar(name(j:j))
+                 If (code>=iachar('A') .and. code<=iachar('Z')) name(j:j)=achar(code+iachar('a')-iachar('A'))
+              Enddo
+              Cache_value=name=='nan' .or. name=='inf' .or. name=='infinity'
+            End Function Cache_value
 
             ! Some runtimes silently narrow out-of-range list-directed integers.
             ! Bound the decimal input before conversion, including the native minimum.
@@ -686,7 +715,11 @@
 
             Subroutine unreadable(item)
               Character(*), intent(in) :: item
-              Write(error_unit,'(a)') 'Fields_read_conf: invalid legacy '//item//' in '//trim(filename)//' '//trim(detail)
+              If (item=='cache') then
+                 Write(error_unit,'(a)') 'Fields_read_conf: '//trim(filename)//' has a damaged #restart_cache block'
+              Else
+                 Write(error_unit,'(a)') 'Fields_read_conf: invalid legacy '//item//' in '//trim(filename)//' '//trim(detail)
+              Endif
               Flush(error_unit)
               Call Terminate_on_error(ERROR_FIELDS,__FILE__,__LINE__)
             End Subroutine unreadable
