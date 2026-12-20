@@ -163,3 +163,161 @@ Decisions 0012–0014 define the target of
 [Phase A](https://github.com/luisthremer/ALF/issues/339) and
 [Phase B](https://github.com/luisthremer/ALF/issues/340). The code map describes the implementation.
 The supported combinations remain those declared and checked at setup.
+
+## Random streams under ADR 0014
+
+### Philox4x32-10, stream version 1
+
+A stream belongs to one persistent pair `(parameter_group, logical_id)`. Both are integers in
+`[0, 2^31-1]`. Assign the group number to the named parameter set and the ID within that set once,
+before placement. Carry both with the walker. Reject missing or duplicate owners across the complete
+requested inventory, even for different seeds. Check bounds before narrowing. A new job with the
+same tuple deliberately reproduces the stream. Independent jobs must reserve distinct tuples.
+
+For a fresh Philox stream take the **value** of the owner's seed line, a signed integer in
+`[-2^31, 2^31-1]`. Zero is literal. In a dense set with N walkers, line `N-logical_id` (one-based)
+has the order used by `Chain_seed`. Resolve this association before partitioning. A standalone
+comparison can rename a file to `confin_0` or copy the chosen seed to line one. It must keep the
+original group, logical ID and seed value or complete saved state. Rank, world size, thread, lane,
+group width, launch order and file position never enter the Philox mapping.
+
+All tuples below are in array order, starting at index zero, independent of byte order. Each word
+is an unsigned integer in `[0, 2^32-1]`. Use nonnegative signed 64-bit storage on the host. For a
+fresh stream set
+
+```text
+K = (seed modulo 2^32, 0)
+C = (0, 0, logical_id, parameter_group)
+p = 0
+has_spare = false
+spare = +0.0
+```
+
+The pair `(C2,C3)` is immutable. The low two words address exactly `2^64` blocks for that pair,
+with C0 least significant. Distinct owners cannot share a counter because at least one immutable
+word differs. Distinct seeds have distinct K0 since the source interval spans exactly one residue
+system. Thus the sets of (key, counter) inputs are disjoint. This proves separation of addresses.
+Individual random values can coincide. The standalone block primitive also accepts arbitrary
+four-word counters and two-word keys for [Random123 known answers](https://github.com/DEShawResearch/random123/blob/main/tests/kat_vectors).
+
+Compute a block on copies of C and K, with hexadecimal constants as in
+[Random123 Philox](https://github.com/DEShawResearch/random123/blob/main/include/Random123/philox.h).
+Use simultaneous assignment and bitwise XOR. Every block starts with the original key.
+
+```text
+x = C
+k = K
+for r = 1..10
+    (h0,l0) = high_and_low_32(D2511F53 * x0)
+    (h1,l1) = high_and_low_32(CD9E8D57 * x2)
+    x = (h1 xor x1 xor k0, l1, h0 xor x3 xor k1, l0)
+    if r < 10
+        k = ((k0 + 9E3779B9) modulo 2^32, (k1 + BB67AE85) modulo 2^32)
+return (x0,x1,x2,x3)
+```
+
+For example, split each factor into high and low base-`B=2^16` digits, with low digits a0 and b0.
+Set `t=a0*b0` and `u=a1*b0+a0*b1+floor(t/B)`. Return `(a1*b1+floor(u/B), (u mod B)*B+t mod B)`,
+where the last sum means `((u mod B)*B)+(t mod B)`. Each intermediate is below `2^33`.
+Never form a full unsigned product in signed 64-bit arithmetic or rely on signed wraparound.
+
+### Draw order and continuation
+
+C addresses the **current** block. Position p is the index of its next word, 0 through 3.
+Only the exhausted final block can have p = 4. Generate or reconstruct the block from (K,C).
+Advance immediately after word 3, including on an exact block boundary.
+
+```text
+word()
+    require p < 4
+    result = block(K,C)[p]
+    p = p + 1
+    if p == 4 and (C0,C1) != (FFFFFFFF,FFFFFFFF)
+        if C0 == FFFFFFFF
+            C0 = 0
+            C1 = C1 + 1
+        else
+            C0 = C0 + 1
+        p = 0
+    return result
+
+uniform()
+    require 2 words available
+    a = word()
+    b = word()
+    j = a * 2^20 + floor(b / 2^12)
+    return (2*j + 1) * 2^-53
+
+gaussian()
+    if has_spare
+        result = spare
+        (has_spare,spare) = (false,+0.0)
+        return result
+    require 4 words available
+    u = uniform()
+    v = uniform()
+    radius = sqrt(-2 * log(u))
+    angle = 6.283185307179586 * v
+    (has_spare,spare) = (true,radius * sin(angle))
+    return radius * cos(angle)
+```
+
+The 52-bit midpoint conversion gives exactly representable binary64 values from `2^-53` through
+`1-2^-53`. For integer choice require `1 <= n <= 2^31-1` and use one uniform, returning
+`1 + min(n-1, floor(n*uniform()))` with a binary64 product and a wide integer conversion.
+No other operation consumes or discards a Gaussian spare. Preflight each request before advancing.
+At the final block require at least the requested number of remaining words. A saved spare is
+available even after exhaustion. No wrap, partial failed draw, implicit reseed or carry into C2.
+Compare words, uniform bits, positions and restored spare bits exactly. For freshly computed
+Gaussian values require finite binary64 and absolute error at most `2^-44` against a high-precision
+evaluation of the specified transform with the binary64 angle constant. This allows for argument
+rounding and elementary functions at radius below 9. It grants no tolerance for stream drift or
+simulation outputs. Apply ADR 0009 and the existing device rule to those outputs separately.
+
+Use a single ordered sequence per owner, starting with model and field initialisation. Do not rewind
+Philox after model draws. Execute proposal draws in algorithm order. A skipped decision consumes
+no acceptance uniform. At a reached decision draw once, even on rejection or forced replay. A
+prepared ticket already owns that draw. Retire it exactly once in order, checking owner, generation
+and ordinal. Neither rollback of fields nor replay restores consumed random numbers. The event
+position counts scalar uniforms (two for an uncached Gaussian, zero for a spare) independently of
+the raw cursor. Guard signed event and ticket counters before overflow. These counters do not
+define the block address.
+
+**Example.** Seed 0, group 0, ID 0 start at key `(00000000,00000000)` and the zero counter.
+The first block is `6627e8d5 e169c58d bc57ac4c 9b00dbd8`. A proposal uniform uses the first
+two words and leaves p = 2. If its gate skips acceptance, a snapshot there resumes at `bc57ac4c`.
+If the gate opens, the acceptance uniform uses the last two words and leaves C = (1,0,0,0),
+p = 0, even on rejection. In the skipped case a Gaussian now uses the last pair of block 0
+and the first pair of block 1. Save C = (1,0,0,0), p = 2, the sine result and its valid bit.
+After restore a uniform consumes the last pair of block 1. The next Gaussian returns that saved
+sine without moving C = (2,0,0,0), p = 0. The uniform count is four.
+
+### State boundary and rollout
+
+- B1 supplies independent input/output vectors and negative controls. B2 keeps the explicit
+  `Random_Wrap` interface in `common` with no dependency on acceleration. Callers hold one live
+  handle per owner. Only export or replace it when all prepared decisions are retired. In-memory
+  state version 1 includes algorithm, stream version, owner, scalar position and the complete
+  algorithm payload. Invalidate old tickets on install. Validate a staged record against the
+  expected owner before replacing anything. Reject unknown versions, algorithms, lengths, ranges,
+  nonfinite spares, inconsistent key layout, counter prefix or cursor and incompatible runtimes.
+  Failure leaves the live handle unchanged.
+- For Philox save rounds (10), original key, current counter, p, spare flag and exact binary64
+  spare (positive zero when absent). A cached block is redundant. For Fortran preserve the full
+  native vector and its length for the same runtime. Legacy file restore resets the diagnostic
+  position. Pass every saved word, including a leading zero, through native PUT/GET without seed
+  expansion. Fresh Fortran retains the historical zero substitution, expansion, descending world
+  distribution for one walker per process, `Chain_seed` order for several, second fresh start after
+  model setup, scalar intrinsic draws and cosine-only Box–Muller without a spare. Keep the
+  serialized intrinsic adapter and the handle-free Analysis entry points.
+- The acceleration setting `rng` accepts `auto`, `fortran` and `philox`. Fresh `auto` uses Fortran on
+  every backend. Continuation uses the saved generator and complete state. Fail on conflict or
+  incompatible inventories before advancing any owner. A generator request never implies an import.
+  Keep public execution on representable legacy Fortran checkpoints until B11. Refuse public Philox,
+  v2 and configuration-only import in the meantime. Preserve all capability refusals.
+- B8 must bind this payload to validated fields, caches and identity, with separate file format,
+  algorithm, state version and Fortran runtime metadata. Legacy files cannot prove the originating
+  runtime or a remapped identity. B11 must agree on the entire inventory before installation.
+  B12 must map one state per owner, preserve partially used blocks and spare bits, and complete
+  pending decisions and transfers before export. Neither placement nor vectorisation may reorder
+  requests within an owner. Changing this stream definition requires a new stream version.
