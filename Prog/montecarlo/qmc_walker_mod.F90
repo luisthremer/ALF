@@ -226,8 +226,13 @@ Module qmc_walker_mod
       DEALLOCATE(walker%udvl, walker%udvr, walker%udvst)
       DEALLOCATE(walker%GR, walker%TEST, walker%Stab_nt)
       deallocate(walker%Phase_array)
-      walker%updates = local_update_t()
+      Call Clear_updates(walker%updates)
     end Subroutine Walker_dealloc
+
+    ! INTENT(OUT) deallocates every workspace and resets nested counters.
+    Pure Subroutine Clear_updates(work)
+      Type(local_update_t), intent(out) :: work
+    end Subroutine Clear_updates
 
     !--------------------------------------------------------------------
     !> @brief

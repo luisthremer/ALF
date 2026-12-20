@@ -1412,12 +1412,23 @@ contains
          trial%f = f_save
          call test_rng%restore(rng_state,0,0)
          call Lowrank_init(trim(eq_scheme(isch)), N_DELAY_LIST(id))
+         ! Poison the old generation. The first new proposal must start
+         ! with an empty state and fresh work counts in either scheme.
+         work_local%pending%counts%proposals = -100
+         work_local%pending%counts%accepted = -100
+         work_local%pending%counts%flushes = -100
          Gb = G0
          phase_b = phase0
          do k = 1, N_PROP_EQ
             call upgrade_lr(trial, Gb, n_eq(k), nt_eq(k), phase_b, hs_eq(k), tog_b(k))
          enddo
          next_b = test_rng%uniform()
+         associate (c => work_local%pending%counts)
+            if (c%proposals /= N_PROP_EQ .or. c%accepted /= count(tog_b) .or. c%flushes < 0) then
+               write(6,*) "FAIL stale low-rank counts after reinitialisation", c%proposals, c%accepted, c%flushes
+               n_fail = n_fail + 1
+            endif
+         end associate
          n_pend_end = Lowrank_pending()
          gmax = maxval(abs(Ga))
          gerr_cur = 0.d0

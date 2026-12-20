@@ -867,10 +867,16 @@ contains
    ! Each walker allocates its own arrays once per layout, even if a test
    ! reinitialises the scheme with the same model dimensions.
    subroutine Prepare_pending(state)
-      Use Hamiltonian_main, only: Ndim, N_FL_eff
       Type(lowrank_state_t), intent(inout) :: state
       call Lowrank_assert_flushed("Prepare_pending", state)
-      state = lowrank_state_t()
+      call Allocate_pending(state)
+   end subroutine Prepare_pending
+
+   ! INTENT(OUT) releases the previous layout and restores all component
+   ! defaults, including the per-walker work counts, after the flush check.
+   subroutine Allocate_pending(state)
+      Use Hamiltonian_main, only: Ndim, N_FL_eff
+      Type(lowrank_state_t), intent(out) :: state
       state%generation = generation
       ! Per computed flavour state
       allocate (state%n_cols(N_FL_eff))
@@ -904,8 +910,7 @@ contains
          state%slot = 0
          state%Msub = czero
       end select
-
-   end subroutine Prepare_pending
+   end subroutine Allocate_pending
 
 !--------------------------------------------------------------------
 !> @author
