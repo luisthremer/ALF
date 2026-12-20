@@ -341,13 +341,15 @@
 !--------------------------------------------------------------------
       !> Reads seed_vec, the fields f and (if the file has it) restart_cache from the HDF5 configuration file.
       Subroutine io_conf_read_h5(filename, seed_vec, f, restart_cache)
+        Use, intrinsic :: iso_fortran_env, only: int64
         Character (len=*), intent(in) :: filename
         Integer, intent(out) :: seed_vec(:)
         Complex (Kind=Kind(0.d0)), intent(inout) :: f(:,:)
         Real (Kind=Kind(0.d0)), allocatable, intent(inout) :: restart_cache(:)
 #if defined(HDF5)
         INTEGER             :: K, hdferr
-        INTEGER(HID_T)      :: file_id, dset_id
+        INTEGER(HID_T)      :: file_id, dset_id, word_type
+        Integer(int64)      :: words(size(seed_vec))
         Character (len=64)  :: dset_name
         INTEGER(HSIZE_T), allocatable :: dims(:)
         INTEGER(HSIZE_T)    :: dims_file(3)
@@ -382,11 +384,19 @@
         dset_name = "seed"
         call dataset_shape(dset_name)
         if (rank /= 1 .or. dims_file(1) /= int(K, HSIZE_T)) call conf_h5_error("dataset 'seed' does not hold the seed")
-        allocate( dims(1) )
-        dims(1) = K
-        CALL h5ltread_dataset_int_f(file_id, dset_name, seed_vec, dims, hdferr)
-        if (hdferr /= 0) call conf_h5_error("dataset 'seed' cannot be read")
-        deallocate( dims )
+        ! HDF5 silently rounds reals and saturates integers on overflow.
+        ! Stage the complete vector in a wider integer type before narrowing.
+        If (type_class/=H5T_INTEGER_F) Call conf_h5_error("dataset 'seed' must hold native signed integers")
+        Call h5dopen_f(file_id, dset_name, dset_id, hdferr)
+        If (hdferr/=0) Call conf_h5_error("dataset 'seed' cannot be opened")
+        word_type = h5kind_to_type(int64, H5_INTEGER_KIND)
+        Call h5dread_f(dset_id, word_type, words, dims_file(1:1), hdferr)
+        If (hdferr/=0) Call conf_h5_error("dataset 'seed' cannot be read")
+        Call h5dclose_f(dset_id, hdferr)
+        If (hdferr/=0) Call conf_h5_error("dataset 'seed' cannot be closed")
+        If (any(words>huge(0) .or. words < -int(huge(0),int64)-1)) &
+           & Call conf_h5_error("dataset 'seed' must hold native signed integers")
+        seed_vec = int(words)
 
         if (SIZE(f) > 0) then
            !Open and read configuration dataset
