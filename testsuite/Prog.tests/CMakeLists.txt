@@ -104,6 +104,12 @@ foreach(iflag ${FLAG_LIST})
 endforeach(iflag)
 
 enable_testing()
+
+# #363: offline known answers and failure controls, independent of the build variant.
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+add_test(NAME philox-reference
+         COMMAND ${Python3_EXECUTABLE} -I -S -B ${CMAKE_CURRENT_SOURCE_DIR}/philox_reference.py -v)
+
 # add_test(1-copy-sel-rows 1-copy-sel-rows)
 # add_test(2-copy-sel-columns 2-copy-sel-columns)
 # add_test(3-opmult 3-opmult)
