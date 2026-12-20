@@ -567,7 +567,9 @@ Module qmc_setup_mod
             Write(50,'(A,I0)') ' Walker groups, equal-time measurements in one slot call per group: ', &
                  &  totals%group_measurements
          endif
-         write(50,*)'FIN TIME: ' // iso8601_datetime()
+         ! Keep the explicit format after the group counters. Switching back to list-directed
+         ! output here can abort during finalization (#337). Preserve the leading space in info.
+         Write(50,'(1X,A)') 'FIN TIME: ' // iso8601_datetime()
          Close(50)
       endif
     end Subroutine Write_info_end
