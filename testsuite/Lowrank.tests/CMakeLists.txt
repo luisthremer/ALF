@@ -43,6 +43,14 @@ target_include_directories(walkers-streams PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/
 add_test(NAME walkers-streams COMMAND walkers-streams)
 set_tests_properties(walkers-streams PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=4" TIMEOUT 60)
 
+# In-memory continuation of a walker's stream, independent of file I/O.
+add_executable(walkers-rng-state ../walkers/rng_state.F90)
+target_link_libraries(walkers-rng-state ${LIB_LIST})
+target_compile_options(walkers-rng-state PRIVATE ${FLAG_LIST})
+target_include_directories(walkers-rng-state PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+add_test(NAME walkers-rng-state COMMAND walkers-rng-state)
+set_tests_properties(walkers-rng-state PROPERTIES TIMEOUT 60)
+
 # The two checkpoint readers must resume the intrinsic state, including word one equal to zero.
 add_executable(walker-events ../walkers/walker_events.F90)
 target_link_libraries(walker-events ${LOWRANK_UNIT_PROG_OBJS} ${LOWRANK_UNIT_HAM_OBJS} ${LIB_LIST})

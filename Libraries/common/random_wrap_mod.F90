@@ -35,15 +35,37 @@ Module Random_Wrap
 !> @author 
 !> ALF-project
 !
-!> @brief 
-!> Wrappers for random number generator
+!> @brief Per-owner random streams and the handle-free Analysis generator.
+!> @details Live handles own their draw queues. Only completed streams can be
+!> copied to or installed from versioned in-memory records.
 !
 !--------------------------------------------------------------------
-   Use iso_fortran_env, only: int64
+   Use, intrinsic :: iso_fortran_env, only: int32, int64, compiler_version
    Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
    Implicit none
    Private
    Public :: legacy_rng_t, legacy_draw_t, Get_seed_Len, Ranset, Ranget, lcg, ranf_wrap, rang_wrap, nranf
+   Public :: rng_state_t, RNG_FORTRAN, RNG_STATE_VERSION, RNG_FORTRAN_VERSION
+
+   Integer, parameter :: RNG_FORTRAN = 1, RNG_STATE_VERSION = 1, RNG_FORTRAN_VERSION = 1
+
+   ! Process-wide issuance of distinct ticket generations, serialized only at
+   ! install. A new handle may resume the same owner with ordinal one again.
+   ! This number has no part in the stream or its exported state.
+   Integer(int64) :: last_generation = 0
+
+   ! A staging record, never live state. The native vector carries its own
+   ! exact length. State and stream versions are independent of file formats.
+   Type :: rng_state_t
+      Integer :: state_version = 0, algorithm = 0, stream_version = 0
+      Integer :: parameter_group = -1, logical_id = -1
+      Integer(int64) :: position = -1
+      Character(:), allocatable :: runtime
+      Integer :: word_bits = 0
+      Integer, allocatable :: words(:)
+   Contains
+      Procedure :: valid => State_valid
+   End Type rng_state_t
 
    ! A prepared decision has already advanced the stream. Its owner retires
    ! it once, in order, even when replay forces a different outcome.
@@ -57,14 +79,18 @@ Module Random_Wrap
       Procedure :: offset => Draw_offset
    End Type legacy_draw_t
 
-   ! Position is the number of scalar uniforms consumed since fresh seeding
-   ! or exact restore. Only the complete intrinsic words cross a restart.
+   ! Keep the original handle name for models and field views. Position counts
+   ! scalar uniforms. Only the legacy vector interface resets it on restore.
    Type :: legacy_rng_t
       Private
+      Integer :: algorithm = 0
       Integer, allocatable :: words(:)
       Integer :: parameter_group = -1, logical_id = -1
       Integer(int64) :: generation = 0, offset = 0, issued = 0, retired = 0
    Contains
+      Procedure :: seed => Stream_seed
+      Procedure :: snapshot => Stream_snapshot
+      Procedure :: install => Stream_install
       Procedure :: fresh => Stream_fresh
       Procedure :: restore => Stream_restore
       Procedure :: export => Stream_export
@@ -104,48 +130,160 @@ Module Random_Wrap
        Enddo
      End Subroutine Expand_seed
 
+     Logical Function Valid_owner(parameter_group, logical_id)
+       Integer, intent(in) :: parameter_group, logical_id
+       Valid_owner = min(parameter_group,logical_id)>=0 .and. max(parameter_group,logical_id)<=huge(0_int32)
+     End Function Valid_owner
+
+     !> @brief Validate a staged state against its intended owner, without installing it.
+     !> @details The intrinsic words are opaque. Check the compiler identity, word width
+     !> and native length before passing any vector to the runtime. These fields
+     !> cannot identify a replacement runtime with the same compiler and layout.
+     Logical Function State_valid(this, parameter_group, logical_id)
+       Class(rng_state_t), intent(in) :: this
+       Integer, intent(in) :: parameter_group, logical_id
+       Integer :: k
+       State_valid = .false.
+       If (this%state_version/=RNG_STATE_VERSION .or. this%position<0) return
+       If (.not.Valid_owner(parameter_group,logical_id)) return
+       If (this%parameter_group/=parameter_group .or. this%logical_id/=logical_id) return
+       Select case (this%algorithm)
+       Case (RNG_FORTRAN)
+          If (this%stream_version/=RNG_FORTRAN_VERSION .or. this%word_bits/=storage_size(0)) return
+          If (.not.allocated(this%runtime) .or. .not.allocated(this%words)) return
+          If (len(this%runtime)/=len(compiler_version()) .or. this%runtime/=compiler_version()) return
+          Call Get_seed_Len(k)
+          If (size(this%words,kind=int64)/=k) return
+       Case default
+          return
+       End select
+       State_valid = .true.
+     End Function State_valid
+
+     !> @brief Bind an idle handle to a fresh owner and generator.
+     !> @details The caller supplies the algorithm. Unknown tags never imply a default.
+     Subroutine Stream_seed(this, algorithm, seed, parameter_group, logical_id, ok)
+       Class(legacy_rng_t), intent(inout) :: this
+       Integer, intent(in) :: algorithm, seed, parameter_group, logical_id
+       Logical, intent(out) :: ok
+       Integer, allocatable :: words(:)
+       Integer :: k
+       ok = .false.
+       If (.not.this%idle() .or. .not.Valid_owner(parameter_group,logical_id)) return
+       Select case (algorithm)
+       Case (RNG_FORTRAN)
+          Call Get_seed_Len(k)
+          Allocate(words(k))
+          Call Expand_seed([seed],words)
+          Call Install_native(this,words,parameter_group,logical_id,0_int64,ok)
+       Case default
+          return
+       End select
+     End Subroutine Stream_seed
+
+     !> @brief Copy a complete stream at a completed decision boundary.
+     !> @details No draw, pending ticket or process-local generation crosses the boundary.
+     Subroutine Stream_snapshot(this, state, ok)
+       Class(legacy_rng_t), intent(in) :: this
+       Type(rng_state_t), intent(inout) :: state
+       Logical, intent(out) :: ok
+       ok = .false.
+       If (.not.this%idle()) return
+       Select case (this%algorithm)
+       Case (RNG_FORTRAN)
+          state%stream_version = RNG_FORTRAN_VERSION
+          state%runtime = compiler_version()
+          state%word_bits = storage_size(0)
+          state%words = this%words
+       Case default
+          return
+       End select
+       state%state_version = RNG_STATE_VERSION
+       state%algorithm = this%algorithm
+       state%parameter_group = this%parameter_group
+       state%logical_id = this%logical_id
+       state%position = this%offset
+       ok = .true.
+     End Subroutine Stream_snapshot
+
+     !> @brief Resume a validated stream on an unbound handle or its existing owner.
+     !> @details Recheck the staged record at commit. A refusal leaves the live handle intact.
+     Subroutine Stream_install(this, state, parameter_group, logical_id, ok)
+       Class(legacy_rng_t), intent(inout) :: this
+       Type(rng_state_t), intent(in) :: state
+       Integer, intent(in) :: parameter_group, logical_id
+       Logical, intent(out) :: ok
+       ok = .false.
+       If (.not.this%idle()) return
+       If (this%algorithm/=0 .and. .not.this%owns(parameter_group,logical_id)) return
+       If (.not.state%valid(parameter_group,logical_id)) return
+       Select case (state%algorithm)
+       Case (RNG_FORTRAN)
+          Call Install_native(this,state%words,parameter_group,logical_id,state%position,ok)
+       Case default
+          return
+       End select
+     End Subroutine Stream_install
+
      !> @brief Initialise one stream from its fresh seed line.
      Subroutine Stream_fresh(this, seed, parameter_group, logical_id)
        Class(legacy_rng_t), intent(inout) :: this
        Integer, intent(in) :: seed, parameter_group, logical_id
-       Integer, allocatable :: words(:)
-       Integer :: k
-       Call Get_seed_Len(k)
-       Allocate(words(k))
-       Call Expand_seed([seed],words)
-       Call this%restore(words,parameter_group,logical_id)
+       Logical :: ok
+       Call this%seed(RNG_FORTRAN,seed,parameter_group,logical_id,ok)
+       If (.not.ok) Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
      End Subroutine Stream_fresh
 
      !> @brief Install a complete state from the same Fortran runtime, including a leading zero.
-     !> @details No process-wide seed change occurs while the input is being staged.
+     !> @details Legacy vectors have no saved event count or originating runtime identity.
      Subroutine Stream_restore(this, words, parameter_group, logical_id)
        Class(legacy_rng_t), intent(inout) :: this
        Integer, intent(in) :: words(:), parameter_group, logical_id
        Integer :: k
+       Logical :: ok
        Call Get_seed_Len(k)
-       If (size(words)/=k .or. min(parameter_group,logical_id)<0 .or. .not.this%idle()) &
+       If (size(words,kind=int64)/=k .or. .not.Valid_owner(parameter_group,logical_id) .or. .not.this%idle()) &
             & Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
-       ! The runtime can map a seed vector to a different representation.
-       ! Capture the state a legacy GET would return even before the first draw.
-       this%words = words
+       Call Install_native(this,words,parameter_group,logical_id,0_int64,ok)
+       If (.not.ok) Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+     End Subroutine Stream_restore
+
+     ! Inputs are already validated. Capture native PUT/GET canonicalisation
+     ! even before the first draw. Never recycle a generation on exhaustion.
+     Subroutine Install_native(this, words, parameter_group, logical_id, position, ok)
+       Class(legacy_rng_t), intent(inout) :: this
+       Integer, intent(in) :: words(:), parameter_group, logical_id
+       Integer(int64), intent(in) :: position
+       Logical, intent(out) :: ok
+       Integer, allocatable :: staged(:)
+       Allocate(staged(size(words)))
+       ok = .false.
        !$omp critical(alf_legacy_random)
-       Call random_seed(put=words)
-       Call random_seed(get=this%words)
+       If (last_generation<huge(last_generation)) then
+          Call random_seed(put=words)
+          Call random_seed(get=staged)
+          last_generation = last_generation+1
+          this%generation = last_generation
+          ok = .true.
+       Endif
        !$omp end critical(alf_legacy_random)
+       If (.not.ok) return
+       Call move_alloc(staged,this%words)
+       this%algorithm = RNG_FORTRAN
        this%parameter_group = parameter_group
        this%logical_id = logical_id
-       this%generation = this%generation+1
-       this%offset = 0
+       this%offset = position
        this%issued = 0
        this%retired = 0
-     End Subroutine Stream_restore
+     End Subroutine Install_native
 
      !> @brief Export every word only at a completed decision boundary.
      Subroutine Stream_export(this, words)
        Class(legacy_rng_t), intent(in) :: this
        Integer, intent(out) :: words(:)
-       If (.not.allocated(this%words)) Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
-       If (size(words) /= size(this%words) .or. .not.this%idle()) Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+       If (this%algorithm/=RNG_FORTRAN) Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+       If (size(words,kind=int64)/=size(this%words) .or. .not.this%idle()) &
+            & Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
        words = this%words
      End Subroutine Stream_export
 
@@ -153,7 +291,7 @@ Module Random_Wrap
      Logical Function Stream_owns(this, parameter_group, logical_id)
        Class(legacy_rng_t), intent(in) :: this
        Integer, intent(in) :: parameter_group, logical_id
-       Stream_owns = allocated(this%words) .and. this%parameter_group==parameter_group .and. this%logical_id==logical_id
+       Stream_owns = this%algorithm/=0 .and. this%parameter_group==parameter_group .and. this%logical_id==logical_id
      End Function Stream_owns
 
      !> @brief Count scalar uniforms, including prepared decisions and both Gaussian draws.
@@ -168,56 +306,107 @@ Module Random_Wrap
        Stream_idle = this%issued==this%retired
      End Function Stream_idle
 
+     ! New callers can inspect a refusal. Existing callers must still stop.
+     Subroutine Refuse_draw(ok)
+       Logical, optional, intent(out) :: ok
+       If (present(ok)) then
+          ok = .false.
+       Else
+          Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+       Endif
+     End Subroutine Refuse_draw
+
      !> @brief Draw one scalar from the owning stream, including when a worker changes thread.
-     Real(Kind=Kind(0.d0)) Function Stream_uniform(this)
+     !> @details An optional status reports an invalid or exhausted stream without advancing it.
+     Real(Kind=Kind(0.d0)) Function Stream_uniform(this,ok)
        Class(legacy_rng_t), intent(inout) :: this
-       Call Draw_intrinsic(Stream_uniform,rng=this)
+       Logical, optional, intent(out) :: ok
+       Call Draw_intrinsic(Stream_uniform,rng=this,ok=ok)
      End Function Stream_uniform
 
      !> @brief Draw the legacy Box-Muller pair in order. Discard its sine component.
-     Real(Kind=Kind(0.d0)) Function Stream_gaussian(this)
+     !> @details Preflight both scalar draws before advancing either one.
+     Real(Kind=Kind(0.d0)) Function Stream_gaussian(this,ok)
        Use Natural_Constants, only: twopi
        Class(legacy_rng_t), intent(inout) :: this
+       Logical, optional, intent(out) :: ok
        Real(Kind=Kind(0.d0)) :: x,y,ranmod,theta
-       Call Draw_intrinsic(x,y,this)
+       Call Draw_intrinsic(x,y,this,ok)
+       If (present(ok)) then
+          If (.not.ok) then
+             Stream_gaussian = 0.d0
+             return
+          Endif
+       Endif
        ranmod = sqrt(-2.d0 * log(x))
        theta = twopi*y
        Stream_gaussian = ranmod*cos(theta)
      End Function Stream_gaussian
 
      !> @brief Pick an integer in 1..n with the legacy rounding and clamping.
-     Integer Function Stream_choose(this,n)
+     !> @details Invalid bounds consume no uniform.
+     Integer Function Stream_choose(this,n,ok)
        Class(legacy_rng_t), intent(inout) :: this
        Integer, intent(in) :: n
-       Stream_choose = max(1,min(n,nint(this%uniform()*dble(n)+0.5d0)))
+       Logical, optional, intent(out) :: ok
+       Real(Kind=Kind(0.d0)) :: draw
+       Stream_choose = 0
+       If (n<1 .or. n>huge(0_int32)) then
+          Call Refuse_draw(ok)
+          return
+       Endif
+       draw = this%uniform(ok)
+       If (present(ok)) then
+          If (.not.ok) return
+       Endif
+       Stream_choose = max(1,min(n,nint(draw*dble(n)+0.5d0)))
      End Function Stream_choose
 
      ! One owner uses a handle at a time. Hold the lock across PUT, every scalar
      ! draw in this variate and GET, even if the intrinsic state is thread-local.
      ! Analysis retains its original handle-free entry points.
-     Subroutine Draw_intrinsic(x,y,rng)
+     Subroutine Draw_intrinsic(x,y,rng,ok)
        Real(Kind=Kind(0.d0)), intent(out) :: x
        Real(Kind=Kind(0.d0)), intent(out), optional :: y
        Class(legacy_rng_t), intent(inout), optional :: rng
+       Logical, optional, intent(out) :: ok
+       Integer :: count
+       count = merge(2,1,present(y))
        If (present(rng)) then
-          If (.not.allocated(rng%words)) Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+          If (rng%algorithm/=RNG_FORTRAN .or. rng%offset>huge(rng%offset)-count) then
+             Call Refuse_draw(ok)
+             x = 0.d0
+             return
+          Endif
        Endif
+       If (present(ok)) ok = .true.
        !$omp critical(alf_legacy_random)
        If (present(rng)) Call random_seed(put=rng%words)
        Call random_number(x)
        If (present(y)) Call random_number(y)
        If (present(rng)) then
           Call random_seed(get=rng%words)
-          rng%offset = rng%offset + merge(2,1,present(y))
+          rng%offset = rng%offset + count
        Endif
        !$omp end critical(alf_legacy_random)
      End Subroutine Draw_intrinsic
 
      !> @brief Reserve a draw after the proposal gate, before grouped or device decisions.
-     Subroutine Stream_prepare(this,ticket)
+     !> @details A refusal preserves the supplied ticket and consumes no variate.
+     Subroutine Stream_prepare(this,ticket,ok)
        Class(legacy_rng_t), intent(inout) :: this
-       Type(legacy_draw_t), intent(out) :: ticket
-       ticket%draw = this%uniform()
+       Type(legacy_draw_t), intent(inout) :: ticket
+       Logical, optional, intent(out) :: ok
+       Real(Kind=Kind(0.d0)) :: draw
+       If (this%issued==huge(this%issued)) then
+          Call Refuse_draw(ok)
+          return
+       Endif
+       draw = this%uniform(ok)
+       If (present(ok)) then
+          If (.not.ok) return
+       Endif
+       ticket%draw = draw
        this%issued = this%issued+1
        ticket%parameter_group = this%parameter_group
        ticket%logical_id = this%logical_id
@@ -230,6 +419,8 @@ Module Random_Wrap
      Logical Function Stream_next(this,ticket)
        Class(legacy_rng_t), intent(in) :: this
        Type(legacy_draw_t), intent(in) :: ticket
+       Stream_next = .false.
+       If (this%retired>=this%issued) return
        Stream_next = this%owns(ticket%parameter_group,ticket%logical_id) .and. ticket%generation==this%generation &
             & .and. ticket%ordinal==this%retired+1 .and. ticket%ordinal<=this%issued .and. ticket%position<=this%offset
      End Function Stream_next
