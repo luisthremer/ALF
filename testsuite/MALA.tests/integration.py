@@ -128,14 +128,16 @@ def cache_identity(binary, root):
             cases += ["det", "phase"]
         # The L4 block contains real and imaginary force arrays followed
         # by Ndim x N_FL determinant logs and N_FL complex phases.
-        det = 3 + 2 * (len(fields.splitlines()) - 1)
+        # Four sites, ten slices. The seed vector may span several records.
+        nfields = 4 * 10
+        det = 3 + 2 * nfields
         for kind in cases:
             coupling = 1.0 if kind == "model" else 16.0
             data = fields
             block = lines.copy()
             if kind == "field":
                 values = data.splitlines(keepends=True)
-                values[1] = f"{float(values[1]) + 0.75}\n"
+                values[-nfields] = f"{float(values[-nfields]) + 0.75}\n"
                 data = "".join(values)
             if kind == "force":
                 block[3] = "3.5\n"
@@ -154,13 +156,21 @@ def cache_identity(binary, root):
             reference = run(binary, folder / (kind+"-bare"), previous=source, coupling=coupling, **options)
             path.write_text(data+"#restart_cache"+"".join(block))
             candidate = run(binary, folder / kind, previous=source, coupling=coupling, **options)
+            # The HMC Ltau=0 validation pass already computes the first force from the
+            # loaded fields. A corrupt block must cost no extra device pass or transfer.
+            if hmc and not ltau:
+                pattern = r"device force passes\s+(\d+)"
+                expected = re.findall(pattern, (reference / "info").read_text())
+                actual = re.findall(pattern, (candidate / "info").read_text())
+                if actual != expected:
+                    failures.append(f"{folder.name}/{kind}/force passes {actual} vs {expected}")
             names = ["confout_0", "Ener_scal", "Green_eq"]
             if ltau:
                 names.append("Green_tau")
             for name in names:
                 if (candidate / name).read_bytes() != (reference / name).read_bytes():
                     failures.append(f"{folder.name}/{kind}/{name}")
-    assert not failures, "stale cache used: " + ", ".join(failures)
+    assert not failures, "cache identity or force pass count: " + ", ".join(failures)
 
 
 def restart_exact(binary, root):

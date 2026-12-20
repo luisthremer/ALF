@@ -72,9 +72,9 @@ Module qmc_driver_mod
 
     !> @brief Verify a legacy restart cache against the loaded fields and current Hamiltonian.
     !> @details L4 stores no model identifier. Reproduce the original final force pass once, with
-    !> no draws or observations, before Control_init resets the setup diagnostics. Only retain the
-    !> freshly computed cache if the complete legacy block agrees. A mismatch follows the normal
-    !> uncached start, including the first proposal's force schedule and measurement count.
+    !> no draws or observations, before Control_init resets the setup diagnostics. Ltau=1 uses a
+    !> different pass from an uncached start and requires exact agreement before reuse. Ltau=0
+    !> computes the ordinary initial HMC force directly. No saved number enters a proposal.
     Subroutine Restore_continuous_cache(walker)
       Type(qmc_walker_t), target, intent(inout) :: walker
       Real(Kind=Kind(0.d0)), allocatable :: rebuilt(:)
@@ -108,8 +108,13 @@ Module qmc_driver_mod
                 & get_Nwrap(), w%Stab_nt, get_LOBS_ST(), get_LOBS_EN(), cache_only=.true.)
         Endif
         Call w%Langevin_HMC%remember(w%sigma%f)
-        Call Langevin_HMC_cache_pack(w%Langevin_HMC, w%Metropolis_Langevin, w%sigma%f, rebuilt, .true., get_Ltau())
-        If (any(rebuilt /= w%sigma%restart_cache)) Call w%Langevin_HMC%invalidate()
+        ! In HMC with Ltau=0 the freshly computed force and determinant are already those
+        ! of an uncached proposal. Discarding them on a cross-backend mismatch would repeat
+        ! the entire pass and copy a second force array to the host before the first move.
+        If (get_Ltau() /= 0) then
+           Call Langevin_HMC_cache_pack(w%Langevin_HMC, w%Metropolis_Langevin, w%sigma%f, rebuilt, .true., get_Ltau())
+           If (any(rebuilt /= w%sigma%restart_cache)) Call w%Langevin_HMC%invalidate()
+        Endif
       End associate
     End Subroutine Restore_continuous_cache
 

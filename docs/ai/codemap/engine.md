@@ -244,8 +244,10 @@ USEs: Hamiltonian_main, MyMats(DET_C, DET_C_LU), Operator_mod(Op_phase), Control
   A rejected HMC trajectory refreshes the force before reuse. Rejection never rewinds the generator.
   The legacy L4 block does not identify a Hamiltonian. After stack setup, `Restore_continuous_cache`
   reconstructs the original final force pass and HMC determinant once, without measurements or
-  draws. It retains only the reconstructed data and only after an exact check of the full block.
-  A mismatch follows the uncached path. Mixed updates never restore a cache.
+  draws. For Ltau=1, only exact agreement with the full block permits reuse of that pass.
+  For Ltau=0, HMC computes the ordinary initial force and determinant directly and uses them
+  once even if a different backend wrote the file. No saved number enters a proposal.
+  Mixed updates never restore a cache.
   On device, a resumed continuous run resets the stack through the same forces variant as the
   previous trajectory. This also applies when the optional cache is absent or invalid.
 - Methods: `make`=`Langevin_HMC_setup` (742), `clean` (862), `Wrap_Forces`=`Wrapgrup_Forces(this,nsigma,Gr,NT1)` (201;
@@ -555,8 +557,8 @@ GR ← B_T(ntau)^{-1} GR B_T(ntau)                         (slot Propagate_slice
   model channel with a nonpositive local total. Such a bin is refused. A positive count with cancelling
   signs is valid. The existing printers divide once by the local count, apply the lattice background
   factors and average ranks as before. Exchange acceptance is a separate diagnostic (T344-1).
-- Refused for N_walkers > 1 (`check_update_schemes_compatibility`): Langevin, HMC, MALA (their cached forces are not per
-  walker yet) and tempering builds. Device paths retain their existing restrictions on grouping and supported variants.
+- Refused for N_walkers > 1 (`check_update_schemes_compatibility`): Langevin, HMC, MALA and tempering
+  builds. Separate sampler state does not enable these combinations. Device paths retain their existing restrictions on grouping and supported variants.
 - Gate: `testsuite/walkers/walker_gate.py` (N walkers = N separate runs and = N MPI ranks, confout byte-identical; restart;
   groups of 2 and 4 = independent walkers, confout byte-identical, observables within 1e-10);
   unit tests `40-walker` (field, cache and stream isolation) and `85-walker-fields` (reversed measurements).
