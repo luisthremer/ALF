@@ -3,6 +3,7 @@
 program h5mut
   use hdf5
   use h5lt
+  use, intrinsic :: iso_fortran_env, only: int64
   use, intrinsic :: ieee_arithmetic, only: ieee_value, ieee_quiet_nan
   implicit none
   character(len=256) :: fn, op
@@ -12,6 +13,7 @@ program h5mut
   integer :: err, rank, tclass, n
   real(kind(0.d0)), allocatable :: x(:)
   integer, allocatable :: iv(:)
+  integer(int64), allocatable :: bits(:)
 
   call get_command_argument(1, fn)
   call get_command_argument(2, op)
@@ -33,7 +35,7 @@ program h5mut
      call h5ldelete_f(fid, "seed", err)
      d1 = 1   ! one value: shorter than the seed of gfortran (8+) and Intel (2)
      call h5ltmake_dataset_int_f(fid, "seed", 1, d1, [12345], err)
-  case ("seed_float", "seed_unsigned", "seed_wide", "seed_low", "seed_wide_ok")
+  case ("seed_float", "seed_unsigned", "seed_wide", "seed_low", "seed_wide_ok", "seed_u64be", "seed_u64le")
      ! Preserve rank and length. Invalid values would be rounded or saturated by a native integer read.
      call h5ltget_dataset_info_f(fid, "seed", d1, tclass, tsize, err)
      if (err /= 0) goto 100
@@ -42,6 +44,14 @@ program h5mut
      if (err /= 0) goto 100
      dtype = H5T_STD_I64BE
      select case (trim(op))
+     case ("seed_u64be", "seed_u64le")
+        ! Use the same unsigned type in memory and on disk. All one bits
+        ! mean the unsigned maximum in either byte order.
+        dtype = H5T_STD_U64BE
+        if (op == "seed_u64le") dtype = H5T_STD_U64LE
+        allocate(bits(d1(1)))
+        bits = 0_int64
+        bits(d1(1)) = not(0_int64)
      case ("seed_float")
         dtype = H5T_IEEE_F64LE
         x(1) = 0.5d0
@@ -56,7 +66,11 @@ program h5mut
      call h5ldelete_f(fid, "seed", err)
      if (err == 0) call h5screate_simple_f(1, d1, sid, err)
      if (err == 0) call h5dcreate_f(fid, "seed", dtype, sid, did, err)
-     if (err == 0) call h5dwrite_f(did, H5T_NATIVE_DOUBLE, x, d1, err)
+     if (allocated(bits)) then
+        if (err == 0) call h5dwrite_f(did, dtype, bits, d1, err)
+     else
+        if (err == 0) call h5dwrite_f(did, H5T_NATIVE_DOUBLE, x, d1, err)
+     endif
      if (err == 0) call h5dclose_f(did, err)
      if (err == 0) call h5sclose_f(sid, err)
   case ("version_marker")

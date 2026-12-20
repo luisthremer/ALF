@@ -349,6 +349,8 @@ H5_CASES = [
     ("h5_seed_unsigned", "stop", h5(h5_mut("seed_unsigned"))),
     ("h5_seed_wide", "stop", h5(h5_mut("seed_wide"))),
     ("h5_seed_low", "stop", h5(h5_mut("seed_low"))),
+    ("h5_seed_u64be", "stop", h5(h5_mut("seed_u64be"))),
+    ("h5_seed_u64le", "stop", h5(h5_mut("seed_u64le"))),
     ("h5_seed_wide_ok", "run", h5(h5_mut("seed_wide_ok"))),
     ("h5_marker", "stop", h5(h5_mut("version_marker"))),
     ("h5_version_group", "stop", h5(h5_mut("restart_version"))),

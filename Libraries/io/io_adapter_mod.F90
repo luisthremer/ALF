@@ -348,7 +348,8 @@
         Real (Kind=Kind(0.d0)), allocatable, intent(inout) :: restart_cache(:)
 #if defined(HDF5)
         INTEGER             :: K, hdferr
-        INTEGER(HID_T)      :: file_id, dset_id, word_type
+        INTEGER(HID_T)      :: file_id, dset_id, word_type, stored_type
+        Integer             :: stored_sign
         Integer(int64)      :: words(size(seed_vec))
         Character (len=64)  :: dset_name
         INTEGER(HSIZE_T), allocatable :: dims(:)
@@ -389,12 +390,21 @@
         If (type_class/=H5T_INTEGER_F) Call conf_h5_error("dataset 'seed' must hold native signed integers")
         Call h5dopen_f(file_id, dset_name, dset_id, hdferr)
         If (hdferr/=0) Call conf_h5_error("dataset 'seed' cannot be opened")
+        ! Some conversions of unsigned 64-bit data with the opposite
+        ! byte order return a negative value instead of reporting overflow.
+        Call h5dget_type_f(dset_id, stored_type, hdferr)
+        If (hdferr/=0) Call conf_h5_error("dataset 'seed' type cannot be read")
+        Call h5tget_sign_f(stored_type, stored_sign, hdferr)
+        If (hdferr/=0) Call conf_h5_error("dataset 'seed' sign cannot be read")
+        Call h5tclose_f(stored_type, hdferr)
+        If (hdferr/=0) Call conf_h5_error("dataset 'seed' type cannot be closed")
         word_type = h5kind_to_type(int64, H5_INTEGER_KIND)
         Call h5dread_f(dset_id, word_type, words, dims_file(1:1), hdferr)
         If (hdferr/=0) Call conf_h5_error("dataset 'seed' cannot be read")
         Call h5dclose_f(dset_id, hdferr)
         If (hdferr/=0) Call conf_h5_error("dataset 'seed' cannot be closed")
-        If (any(words>huge(0) .or. words < -int(huge(0),int64)-1)) &
+        If ((stored_sign==H5T_SGN_NONE_F .and. any(words<0)) .or. &
+           & any(words>huge(0) .or. words < -int(huge(0),int64)-1)) &
            & Call conf_h5_error("dataset 'seed' must hold native signed integers")
         seed_vec = int(words)
 
