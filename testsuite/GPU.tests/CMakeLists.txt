@@ -689,6 +689,15 @@ else()
         ${CMAKE_CURRENT_SOURCE_DIR}/../../Scripts_and_Parameters_files/Start)
       set_tests_properties(gpu-slot-timers PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=1" TIMEOUT 300)
     endif()
+    # CX12. Same executable, device stack and backend across every segment.
+    if(NOT "${FLAG_LIST}" MATCHES "-D(MPI|HDF5|STAB[12]|ALF_LA_(CUDA|ONEMKL|HIP))")
+      foreach(scenario restart-exact cache-identity)
+        add_test(NAME gpu-host-mala-${scenario}
+                 COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../MALA.tests/integration.py
+                         ${PROG_DIR}/ALF.out ${scenario})
+        set_tests_properties(gpu-host-mala-${scenario} PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=1" TIMEOUT 600)
+      endforeach()
+    endif()
     # L6: confin_0 with a field value 0 stops with the field check (serial builds)
     if(NOT "${FLAG_LIST}" MATCHES "-DMPI")
       add_test(NAME gpu-confin-zero COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gpu_confin_zero.py ${PROG_DIR}/ALF.out

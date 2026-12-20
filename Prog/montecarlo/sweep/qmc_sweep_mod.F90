@@ -187,11 +187,15 @@ Module qmc_sweep_mod
     !--------------------------------------------------------------------
     Subroutine Sweep_up(group)
       Type (qmc_walker_t), target, intent(inout) :: group(:)
-      Integer :: NST, NTAU, NTAU1
+      Integer :: NST, NTAU, NTAU1, iw
       Logical :: wrap_batch, measure_batch
 
       Call Slot_timer_start(ST_SWEEP)
       Call Prepare_group(group,wrap_batch,measure_batch)
+      Do iw = 1, size(group)
+         Call group(iw)%Langevin_HMC%invalidate()
+         Call group(iw)%Metropolis_Langevin%invalidate()
+      Enddo
       ! Propagation from 1 to Ltrot
       ! Set the right storage to 1
       Call Stab_begin_group(group, +1)
@@ -398,7 +402,7 @@ Module qmc_sweep_mod
          Call Walker_select(group, iw)
          Call Slot_timer_start(ST_TAUP)
          Call Walker_sync_g(group(iw), sync, on_dev)
-         Call tau_p (group(iw)%tau, group(iw)%cgr, group(iw)%measure, [field_view_t(group(iw)%sigma,logical_id=group(iw)%logical_id)],  group(iw)%udvl, group(iw)%udvr, group(iw)%udvst, group(iw)%GR, group(iw)%PHASE, group(iw)%NSTM, &
+         Call tau_p (group(iw)%tau, group(iw)%Langevin_HMC, group(iw)%cgr, group(iw)%measure, [field_view_t(group(iw)%sigma,logical_id=group(iw)%logical_id)],  group(iw)%udvl, group(iw)%udvr, group(iw)%udvst, group(iw)%GR, group(iw)%PHASE, group(iw)%NSTM, &
               &       group(iw)%STAB_NT, NST,  get_LOBS_ST(), get_LOBS_EN() )
          Call Slot_timer_stop(ST_TAUP)
          Call Walker_release(group, iw)
@@ -415,7 +419,7 @@ Module qmc_sweep_mod
          Call Walker_select(group, iw)
          Call Slot_timer_start(ST_TAUM)
          Call Walker_sync_g(group(iw), SYNC_G_TAU_M, on_dev)
-         Call TAU_M(group(iw)%tau, group(iw)%device, group(iw)%measure, [field_view_t(group(iw)%sigma,logical_id=group(iw)%logical_id)],  group(iw)%udvst, group(iw)%GR, group(iw)%PHASE, group(iw)%NSTM, get_Nwrap(), group(iw)%STAB_NT, &
+         Call TAU_M(group(iw)%tau, group(iw)%Langevin_HMC, group(iw)%device, group(iw)%measure, [field_view_t(group(iw)%sigma,logical_id=group(iw)%logical_id)],  group(iw)%udvst, group(iw)%GR, group(iw)%PHASE, group(iw)%NSTM, get_Nwrap(), group(iw)%STAB_NT, &
               &      get_LOBS_ST(), get_LOBS_EN() )
          Call Slot_timer_stop(ST_TAUM)
          Call Walker_release(group, iw)

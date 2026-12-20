@@ -75,6 +75,7 @@
        Type Fields
           Complex (Kind=Kind(0.d0)), allocatable    :: f(:,:)             ! Field
           Integer, allocatable :: local_type(:), local_protocol(:)
+          Logical :: from_checkpoint = .false.  ! independent of presence or validity of the optional L4 block
           Real (Kind=Kind(0.d0)), allocatable     :: restart_cache(:)   ! Optional extra state stored with the configuration
                                                                           ! (Langevin/HMC forces, KNOWN_ISSUES L4); filled by
                                                                           ! the caller before out and by in when present in the file.
@@ -411,6 +412,7 @@
         deallocate(this%f)
         if (allocated(this%local_type)) deallocate(this%local_type, this%local_protocol)
         if (allocated(this%restart_cache)) deallocate(this%restart_cache)
+        this%from_checkpoint = .false.
       end Subroutine Fields_clear
 
 !-------------------------------------------------------------------

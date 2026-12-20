@@ -112,13 +112,12 @@ Program Main
   Use Fields_mod, only: Fields_out
 
   Use QMC_runtime_var, only: get_cpu_max, get_global_mala_moves, get_global_moves, get_global_tau_moves, get_ltau, &
-       &                     get_nbin, get_nsweep, get_sequential
+       &                     get_nbin, get_nsweep, get_sequential, get_HMC, get_Langevin
   Use Hamiltonian_main, only: ham, Group_Comm
-  Use files_mod, only: str_to_upper
   Use Natural_Constants, only: Eps_small
   Use Control, only: Control_init, make_truncation
-  Use Langevin_HMC_mod, only: Langevin_HMC, Metropolis_Langevin, Langevin_HMC_cache_pack
-  Use qmc_driver_mod, only: Tempering_step, Global_step, Langevin_update, HMC_update, MALA_update
+  Use Langevin_HMC_mod, only: Langevin_HMC_cache_pack
+  Use qmc_driver_mod, only: Restore_continuous_cache, Tempering_step, Global_step, Langevin_update, HMC_update, MALA_update
   Use qmc_sweep_mod, only: Sweep_up, Sweep_down
   Use qmc_walker_mod, only: qmc_walker_t, Walker_alloc, Walker_activate, Walker_deactivate, &
        &                    Walker_init_stack, Walker_init_GR, Walker_group_count, Walker_group_first, &
@@ -146,6 +145,7 @@ Program Main
      Call Walker_init_stack(walkers(iw))
      Call Walker_init_GR(walkers(iw))
      Call Device_upload(walkers, iw)
+     Call Restore_continuous_cache(walkers(iw))
      Call Walker_deactivate(walkers(iw))
   Enddo
   ! Acceptance and precision statistics start with the first bin
@@ -173,9 +173,9 @@ Program Main
              If (get_Global_moves()) Call Global_step(group)
 
              ! Continuous fields: one Langevin, HMC or MALA step, as chosen by Update_scheme
-             If (str_to_upper(Langevin_HMC%get_Update_scheme()) == "LANGEVIN")    Call Langevin_update(group, NSW)
-             If (str_to_upper(Langevin_HMC%get_Update_scheme()) == "HMC")         Call HMC_update(group, NSW)
-             If (str_to_upper(Metropolis_Langevin%get_Update_scheme()) == "MALA") Call MALA_update(group, NSW)
+             If (get_Langevin())          Call Langevin_update(group, NSW)
+             If (get_HMC())               Call HMC_update(group, NSW)
+             If (get_Global_MALA_moves()) Call MALA_update(group, NSW)
 
              ! Local updates, sweeping up and down in imaginary time; measurements happen inside the sweep
              Call Device_host_sweep(group, .true.)
@@ -199,7 +199,8 @@ Program Main
      ! Configurations for a restart (with the Langevin/HMC forces for a single walker, KNOWN_ISSUES L4)
      Do iw = 1, size(walkers)
         Call Walker_activate(walkers(iw))
-        If (size(walkers) == 1) Call Langevin_HMC_cache_pack(walkers(iw)%sigma%restart_cache, &
+        If (size(walkers) == 1) Call Langevin_HMC_cache_pack(walkers(iw)%Langevin_HMC, &
+             &   walkers(iw)%Metropolis_Langevin, walkers(iw)%sigma%f, walkers(iw)%sigma%restart_cache, &
              &   .not. (get_sequential() .or. get_Global_moves() .or. get_Global_tau_moves() .or. get_Global_MALA_moves()), get_Ltau())
         Call Fields_out(walkers(iw)%sigma, Group_Comm, walkers(iw)%logical_id, walkers(iw)%parameter_group)
         Call Walker_deactivate(walkers(iw))

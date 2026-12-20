@@ -75,6 +75,7 @@ Module qmc_walker_mod
   Use Random_Wrap, only: legacy_rng_t, Legacy_resume, Legacy_suspend
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
   Use accel_config_mod, only: Accel_declare_number, Accel_get_int, ACCEL_STABLE
+  Use Langevin_HMC_mod, only: Langevin_HMC_type
   Use time_displaced_mod, only: Tau_workspace
   Use slot_measure_mod, only: Measure_workspace
   Use device_memory_mod, only: Device_workspace
@@ -111,6 +112,7 @@ Module qmc_walker_mod
      ! Stable identity within a parameter set. The file suffix is logical_id.
      Integer :: parameter_group, logical_id=0
      Type(Fields) :: sigma
+     Type(Langevin_HMC_type) :: Langevin_HMC, Metropolis_Langevin
      Type(local_update_t) :: updates
      Type(observable_owner) :: obs
      Type(legacy_rng_t) :: rng
@@ -323,6 +325,8 @@ Module qmc_walker_mod
             CALL walker%udvst(n,nf_eff)%dealloc
          enddo
       enddo
+      Call walker%Langevin_HMC%invalidate()
+      Call walker%Metropolis_Langevin%invalidate()
       deallocate(walker%udvst, walker%Stab_nt)
       walker%NSTM = new%NSTM
       Call move_alloc(new%Stab_nt, walker%Stab_nt)

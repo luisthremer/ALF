@@ -59,8 +59,7 @@ module qmc_init_mod
   Use lowrank_update_mod, only: Lowrank_finalize
   Use entanglement_mod, only: Init_Entanglement_replicas
   Use iso_fortran_env, only: error_unit
-  Use Langevin_HMC_mod, only: Langevin_HMC, Metropolis_Langevin
-  Use qmc_setup_mod, only: Init_hdf5_file, Setup_model, Setup_walker_fields, Setup_update_schemes, Write_info_parameters, &
+  Use qmc_setup_mod, only: Init_hdf5_file, Setup_model, Setup_walker_fields, Setup_update_schemes, Setup_continuous, Write_info_parameters, &
        &                   Write_info_start, Write_info_end, Setup_accel
   Use device_path_mod, only: Device_retire, Device_finalize
   Use comm_mod, only: is_root, comm_world, comm_world_rank, comm_world_size, comm_size, comm_split, comm_init, comm_finalize, &
@@ -113,6 +112,9 @@ contains
        Call Walker_layout(walkers(iw), Ltrot, get_Nwrap())
     Enddo
     Call Setup_update_schemes(walkers(1)%sigma, N_op, file_info)
+    Do iw = 1, size(walkers)
+       Call Setup_continuous(walkers(iw))
+    Enddo
     Call Write_info_parameters(walkers(1)%sigma, file_info, walkers(1)%NSTM, N_op, chunk_size_gb)
 
   end Subroutine QMC_init
@@ -122,24 +124,26 @@ contains
     Type (qmc_walker_t), allocatable, intent(inout) :: walkers(:)
     Integer, intent(in) :: NBin_eff
     Integer :: iw
+    Character(len=64) :: scheme
 
+    scheme = walkers(1)%Langevin_HMC%get_Update_scheme()
     Do iw = 2, size(walkers)
        Call Device_retire(walkers(iw))
     Enddo
     Call Device_finalize(walkers(1))
     Call Clear_observable_owners(walkers%obs)
     Do iw = 1, size(walkers)
+       Call walkers(iw)%Langevin_HMC%clean()
+       Call walkers(iw)%Metropolis_Langevin%clean()
        Call Walker_dealloc(walkers(iw))
     Enddo
     deallocate(walkers)
     Call Lowrank_finalize()
     Call Clear_Ham_state()
     if (mpi_enabled) call deallocate_all_shared_memory
-    Call Control_Print(Group_Comm, Langevin_HMC%get_Update_scheme(), get_Global_MALA_moves(), &
+    Call Control_Print(Group_Comm, scheme, get_Global_MALA_moves(), &
          &              get_Sequential_MALA(), get_Global_tau_MALA_moves())
     Call Write_info_end(file_info, NBin_eff)
-    Call Langevin_HMC%clean()
-    Call Metropolis_Langevin%clean()
     Call Release_run_directory()
     Call comm_finalize()
   end Subroutine QMC_finalize

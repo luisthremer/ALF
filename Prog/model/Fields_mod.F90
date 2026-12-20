@@ -291,6 +291,7 @@
                endif
             ENDIF
             call Fields_test(this)
+            this%from_checkpoint = .not. LNEW
 
        end Subroutine Fields_in
 !--------------------------------------------------------------------
@@ -534,6 +535,9 @@
             INTEGER             :: K, I, NT
             INTEGER,ALLOCATABLE :: SEED_VEC(:)
             CHARACTER (LEN=72)  :: tmpname
+            Character(len=64) :: probe
+            Real(Kind=Kind(0.d0)) :: decoded
+            Logical :: short_output
 
             CALL GET_SEED_LEN(K)
             ALLOCATE(SEED_VEC(K))
@@ -550,10 +554,19 @@
             tmpname = trim(filename)//".tmp"
             OPEN (UNIT = 10, FILE=trim(tmpname), STATUS='UNKNOWN', ACTION='WRITE')
             WRITE(10,*) SEED_VEC
+            ! Some list-directed writers print only 16 significant digits. Test once per
+            ! checkpoint and keep the original spelling on runtimes that round-trip.
+            Write(probe,*) nearest(1.d0,1.d0)
+            Read(probe,*) decoded
+            short_output = decoded /= nearest(1.d0,1.d0)
             DO NT = 1,size(this%f,2)
                DO I = 1,size(this%f,1)
                   if (this%t(i) ==  3 ) then
-                     WRITE(10,*) real(this%f(I,NT))
+                     If (short_output) then
+                        Write(10,'(ES25.17E3)') real(this%f(I,NT))
+                     else
+                        WRITE(10,*) real(this%f(I,NT))
+                     Endif
                   elseif ( this%t(i) ==  1  .or. this%t(i) ==  2 ) then
                      WRITE(10,*) nint(real(this%f(I,NT)))
                   elseif ( this%t(i) ==  4  ) then

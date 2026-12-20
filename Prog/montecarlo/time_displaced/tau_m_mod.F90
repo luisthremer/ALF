@@ -50,7 +50,7 @@
        Use accel_config_mod, only: ACCEL_STABLE
        Use time_displaced_mod, only: Tau_workspace, tau_check_t, Tau_step_add, Tau_step_begin, Tau_step_slice, Tau_step_stab, Tau_step_end
        Use UDV_State_mod, only: UDV_State
-       Use Langevin_HMC_mod, only: Langevin_HMC
+       Use Langevin_HMC_mod, only: Langevin_HMC_type
        use wrapur_mod, only: WRAPUR
        use cgr2_2_mod, only: CGR2_2
        Use files_mod, only: str_to_upper
@@ -72,13 +72,14 @@
 !> The control flow exists once, here; the slot time_displaced computes (host variant below, device variant gpu_tau_mod).
 !> NWRAP is not used (Stab_nt holds the stabilisation points).
 !--------------------------------------------------------------------
-         SUBROUTINE TAU_M(work, device, measure, lanes, udvst, GR, PHASE, NSTM, NWRAP, STAB_NT, LOBS_ST, LOBS_EN)
+         SUBROUTINE TAU_M(work, Langevin_HMC, device, measure, lanes, udvst, GR, PHASE, NSTM, NWRAP, STAB_NT, LOBS_ST, LOBS_EN, cache_only)
            Use field_state_mod, only: field_view_t
            
            Use slot_measure_mod, only: Measure_workspace
            Use device_memory_mod, only: Device_workspace
            Implicit none
            Type(Device_workspace), intent(inout) :: device
+           Type(Langevin_HMC_type), intent(inout) :: Langevin_HMC
            Type(Measure_workspace), intent(inout) :: measure
            Type(Tau_workspace), target, intent(inout) :: work
      
@@ -88,6 +89,8 @@
            Complex (Kind=Kind(0.d0)), Intent(in) :: GR(NDIM,NDIM,N_FL),  Phase
            Integer, Intent(In) :: STAB_NT(0:NSTM)         
            Integer, Intent(In) :: LOBS_ST, LOBS_EN
+           Logical, optional, intent(in) :: cache_only
+           Logical :: collect
 
            ! Local: the four Green functions are the arrays of the chosen variant
            Complex (Kind=Kind(0.d0)), Dimension(:,:,:), Pointer, Contiguous :: GT0, G0T, G00, GTT
@@ -96,6 +99,9 @@
            Real (Kind=Kind(0.d0))  ::  Mc_step_Weight
            Logical  ::  with_eq, forces
 
+           ! A restart reconstructs only the original wrap sequence, without collecting another bin.
+           collect = .true.
+           If (present(cache_only)) collect = .not. cache_only
            Mc_step_Weight  = 1.d0
            !needed for integration weight in Langevin, dt is taken care of by acceptance ratio for HMC
            if ( str_to_upper(Langevin_HMC%get_Update_scheme()) == "LANGEVIN" ) Mc_step_weight = Langevin_HMC%get_Delta_t_running()
@@ -107,7 +113,7 @@
            CALL Tau_step_begin(work, device, GR, GT0, G0T, G00, GTT)
            NT = 0
            ! slot measure (Symm, reconstruction, ham%OBSERT): G00 and GTT on slice 0
-           CALL Measure_tau(measure, lanes, GT0, G0T, G00, GTT, Ndim, N_FL, 1, [PHASE], NT, NT, 0, Mc_step_Weight, .false.)
+           If (collect) CALL Measure_tau(measure, lanes, GT0, G0T, G00, GTT, Ndim, N_FL, 1, [PHASE], NT, NT, 0, Mc_step_Weight, .false.)
 
            NST = 1
            DO NT = 0,LTROT - 1
@@ -118,7 +124,7 @@
               If (forces) Call Langevin_HMC%Wrap_Forces(lanes(1)%sigma, GTT,NT1)
               ! slot measure: time displaced (GTT on slice NT1, G00 on slice 0), with Langevin/HMC also equal time on GTT
               with_eq = forces .and. NT1.ge.LOBS_ST .and. NT1.le.LOBS_EN
-              CALL Measure_tau(measure, lanes, GT0, G0T, G00, GTT, Ndim, N_FL, 1, [PHASE], NT1, NT1, 0, Mc_step_weight, with_eq)
+              If (collect) CALL Measure_tau(measure, lanes, GT0, G0T, G00, GTT, Ndim, N_FL, 1, [PHASE], NT1, NT1, 0, Mc_step_weight, with_eq)
               
               IF ( Stab_nt(NST) == NT1 ) THEN
                  measure%g00_same=.false.
@@ -126,7 +132,7 @@
                  DO nf_eff = 1,N_FL_eff
                     nf=Calc_Fl_map(nf_eff)
                     Do k = 1, 4
-                       Call Control_Precision_tau_vals(chk(k,nf)%xmax, chk(k,nf)%xmean)
+                       If (collect) Call Control_Precision_tau_vals(chk(k,nf)%xmax, chk(k,nf)%xmean)
                     Enddo
                  Enddo
                  NST = NST + 1

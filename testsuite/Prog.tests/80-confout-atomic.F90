@@ -36,7 +36,9 @@ Program Confout_atomic
   Do nt = 1, 4
      a%f(1,nt) = cmplx(Merge(1.d0, -1.d0, Mod(nt, 2) == 0), 0.d0, dp)
      a%f(2,nt) = cmplx(Merge(2.d0, -1.d0, Mod(nt, 3) == 0), 0.d0, dp)
-     a%f(3,nt) = cmplx(0.25d0*nt, 0.d0, dp)
+     ! One ulp above each value. List-directed output with 16 significant
+     ! digits can change the next force pass even for a valid checkpoint.
+     a%f(3,nt) = cmplx(nearest(1.d0+0.125d0*nt, 1.d0), 0.d0, dp)
   Enddo
 
   ! (3) preparation: an old good confout_0 and a truncated stale .tmp
@@ -75,7 +77,7 @@ Program Confout_atomic
   If (control) b%f(3,2) = b%f(3,2) + 1.d-3
   Do nt = 1, 4
      Do n = 1, 3
-        If (abs(b%f(n,nt) - a%f(n,nt)) > 1.d-12) then
+        If (b%f(n,nt) /= a%f(n,nt)) then
            Write(error_unit,*) 'field differs at ', n, nt, b%f(n,nt), a%f(n,nt)
            If (control) then
               Write(*,*) 'PASS: 80-confout-atomic control detected'

@@ -11,7 +11,7 @@ import subprocess
 import tempfile
 
 
-def parameters(*, ltau=0, projector=False, hmc=False, mala_sweeps=1,
+def parameters(*, ltau=0, projector=False, hmc=False, mala_sweeps=1, coupling=4.0, complex_phase=False,
                sweeps=8, bins=2, langevin=False, global_mala=True):
     def logical(value):
         return ".true." if value else ".false."
@@ -27,7 +27,7 @@ Checkerboard = .false., Symm = .true., Dtau = 0.1, Beta = 1.0
 Projector = {logical(projector)}, Theta = 2.0
 /
 &VAR_Hubbard
-ham_T = 1.0, ham_Tperp = 0.0, ham_U = 4.0, Mz = .true., Continuous = .true.
+ham_T = 1.0, ham_Tperp = 0.0, ham_U = {coupling}, Mz = {logical(not complex_phase)}, Continuous = .true., ham_chem = {1.5 if complex_phase else 0.0}
 /
 &VAR_QMC
 Nwrap = 5, NSweep = {sweeps}, NBin = {bins}, Ltau = {ltau}
@@ -111,6 +111,89 @@ def restart(binary, root):
         compare_configs(whole, previous)
 
 
+def cache_identity(binary, root):
+    """Same-length L4 data from another model must be treated as a cache miss."""
+    failures = []
+    for hmc, ltau in [(True, 0), (True, 1), (False, 1)]:
+        options = dict(langevin=not hmc, hmc=hmc, ltau=ltau, global_mala=False, bins=1, sweeps=4)
+        folder = root / f"hmc-{hmc}-ltau-{ltau}"
+        source = run(binary, folder / "source", coupling=16.0, **options)
+        path = source / "confout_0"
+        raw = path.read_text()
+        fields, cache = raw.split("#restart_cache")
+        lines = cache.splitlines(keepends=True)
+        assert int(lines[1]) == len(lines)-2 and float(lines[2]) == 1+ltau
+        cases = ["model", "force", "nan", "field", "flag", "length"]
+        if hmc:
+            cases += ["det", "phase"]
+        # The L4 block contains real and imaginary force arrays followed
+        # by Ndim x N_FL determinant logs and N_FL complex phases.
+        # Four sites, ten slices. The seed vector may span several records.
+        nfields = 4 * 10
+        det = 3 + 2 * nfields
+        for kind in cases:
+            coupling = 1.0 if kind == "model" else 16.0
+            data = fields
+            block = lines.copy()
+            if kind == "field":
+                values = data.splitlines(keepends=True)
+                values[-nfields] = f"{float(values[-nfields]) + 0.75}\n"
+                data = "".join(values)
+            if kind == "force":
+                block[3] = "3.5\n"
+            if kind == "nan":
+                block[det if hmc else 3] = "NaN\n"
+            if kind == "det":
+                block[det] = "300.0\n"
+            if kind == "phase":
+                block[det+4*2] = "0.5\n"
+            if kind == "flag":
+                block[2] = f"{2-ltau}\n"
+            if kind == "length":
+                block[1] = f"{int(lines[1])-1}\n"
+                block.pop()
+            path.write_text(data)
+            reference = run(binary, folder / (kind+"-bare"), previous=source, coupling=coupling, **options)
+            path.write_text(data+"#restart_cache"+"".join(block))
+            candidate = run(binary, folder / kind, previous=source, coupling=coupling, **options)
+            # The HMC Ltau=0 validation pass already computes the first force from the
+            # loaded fields. A corrupt block must cost no extra device pass or transfer.
+            if hmc and not ltau:
+                pattern = r"device force passes\s+(\d+)"
+                expected = re.findall(pattern, (reference / "info").read_text())
+                actual = re.findall(pattern, (candidate / "info").read_text())
+                info = (reference / "info").read_text()
+                if re.search(r"langevin_forces +\S+ +device", info) and expected != ["9"]:
+                    failures.append(f"{folder.name}/{kind}/expected nine device passes, got {expected}")
+                if actual != expected:
+                    failures.append(f"{folder.name}/{kind}/force passes {actual} vs {expected}")
+            names = ["confout_0", "Ener_scal", "Green_eq"]
+            if ltau:
+                names.append("Green_tau")
+            for name in names:
+                if (candidate / name).read_bytes() != (reference / name).read_bytes():
+                    failures.append(f"{folder.name}/{kind}/{name}")
+    # With a complex determinant the phase at the end of the force pass and
+    # after resetting storage can differ in the last bits. The first kick of
+    # a cache miss uses the former. Exercise both host and device witnesses.
+    for coupling in (1.0, 4.0):
+        options = dict(hmc=True, global_mala=False, bins=1, sweeps=3, coupling=coupling, complex_phase=True)
+        folder = root / f"complex-{coupling}"
+        source = run(binary, folder / "source", **options)
+        path = source / "confout_0"
+        fields, cache = path.read_text().split("#restart_cache")
+        block = cache.splitlines(keepends=True)
+        block[3] = "5.2\n"
+        path.write_text(fields)
+        reference = run(binary, folder / "bare", previous=source, **options)
+        path.write_text(fields + "#restart_cache" + "".join(block))
+        candidate = run(binary, folder / "corrupt", previous=source, **options)
+        for name in ("confout_0", "Ener_scal", "Green_eq"):
+            if (candidate / name).read_bytes() != (reference / name).read_bytes():
+                failures.append(f"{folder.name}/{name}")
+    assert not failures, "cache identity or force pass count: " + ", ".join(failures)
+
+
 def restart_exact(binary, root):
     """KNOWN_ISSUES L4: a run split into one-sweep restarts must give a byte-identical confout_0 (configuration,
     random number generator state and the stored forces) for Langevin and HMC, with Ltau = 0 and 1."""
@@ -134,11 +217,11 @@ def restart_exact(binary, root):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
-    parser.add_argument("scenario", choices=["measurements", "restart", "restart-exact"])
+    parser.add_argument("scenario", choices=["measurements", "restart", "restart-exact", "cache-identity"])
     args = parser.parse_args()
     # Keep failed runs for inspection; successful test runs clean up their files.
     root = Path(tempfile.mkdtemp(prefix=f"alf-mala-{args.scenario}-"))
     print(f"Test runs: {root}", flush=True)
-    {"measurements": measurements, "restart": restart, "restart-exact": restart_exact}[args.scenario](args.binary.resolve(), root)
+    {"measurements": measurements, "restart": restart, "restart-exact": restart_exact, "cache-identity": cache_identity}[args.scenario](args.binary.resolve(), root)
     shutil.rmtree(root)
     print(f"MALA {args.scenario} checks passed")

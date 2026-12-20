@@ -8,6 +8,7 @@ module measurement_fixture
   implicit none
   integer, parameter :: dp = kind(0.d0)
   logical :: measurements_allowed = .false.
+  logical :: force_rejection = .false.
   integer :: measurements = 0
   integer :: tau_measurements = 0
   complex(dp) :: retained(1,2)
@@ -41,6 +42,9 @@ contains
     Type(Fields), intent(in) :: nsigma
     type(Fields), intent(in) :: nsigma_old
     delta_action = 0.5d0 * sum(real(nsigma_old%f,dp)**2 - real(nsigma%f,dp)**2)
+    ! Inject a rejection at the weight boundary, after both configurations
+    ! and all proposal noise exist. Leave the acceptance draw in place.
+    if (force_rejection) delta_action = delta_action - 100.d0
   end function
 
   subroutine select_fields(nsigma, Flip_list)
@@ -120,7 +124,7 @@ program test_measurement_cache
   Type(CGR_workspace) :: solver
   Type(Measure_workspace) :: measure
   Type(Device_workspace) :: device
-  type(Langevin_HMC_type) :: cached, fresh
+  type(Langevin_HMC_type) :: cached, fresh, no_forces
   class(UDV_State), allocatable :: left(:), right(:), storage(:,:)
   complex(dp), allocatable :: gr(:,:,:), work(:,:)
   complex(dp) :: phase, cached_phase, before(1,2), after(1,2)
@@ -130,7 +134,6 @@ program test_measurement_cache
   type(Operator), allocatable :: model_Op_T(:,:), model_Op_V(:,:)
 
   call Set_Group_Comm(0)
-  leap_frog_bulk=.false.
   allocate(fixture_hamiltonian :: ham)
   allocate(model_Op_T(1,1),model_Op_V(1,1))
   call Op_make(model_Op_T(1,1),1)
@@ -167,9 +170,6 @@ program test_measurement_cache
   enddo
   call Get_seed_Len(k)
   allocate(seed_before(k),seed_after(k),seed_fresh(k))
-  ! These tests use local samplers. Tau_m must only propagate and measure,
-  ! without using or modifying the unrelated module-level Langevin/HMC object.
-  call Langevin_HMC%set_Update_scheme(.false.,.false.,.false.)
 
   do scheme=1,2
     ! MALA uses its cache across decisions; HMC is recomputed here because its
@@ -181,6 +181,12 @@ program test_measurement_cache
     accepted=0; rejected=0
     call reset_storage()
     do i=1,200
+      ! Another update may have replaced phi without touching our force cache.
+      if (mod(i,13)==0) then
+        trial%f(1,1)=trial%f(1,1)+0.875d0
+        call reset_storage()
+      endif
+      force_rejection = i==7 .or. i==25
       before=trial%f
       call Ranget(seed_before)
       measurements_allowed=.false.
@@ -188,7 +194,9 @@ program test_measurement_cache
       call cached%update([field_view_t(trial)], phase,gr,solver,device,measure,work,right,left,stab,storage,1,Ltrot,1)
       call require(measurements==count_before, 'update must not measure')
       after=trial%f; cached_phase=phase
+      if (force_rejection) call require(all(after==before), 'forced rejection must exactly restore the field')
       call Ranget(seed_after)
+      call check_decision()
       if (maxval(abs(after-before)) > 1.d-12) then
         accepted=accepted+1
       else
@@ -200,7 +208,7 @@ program test_measurement_cache
       trial%f=before
       call Ranset(seed_before)
       call reset_storage()
-      call fresh%set_L_Forces(.false.)
+      call fresh%invalidate()
       call fresh%update([field_view_t(trial)], phase,gr,solver,device,measure,work,right,left,stab,storage,1,Ltrot,1)
       call require(maxval(abs(trial%f-after)) < 1.d-10, 'cached and fresh proposals differ')
       call require(abs(phase-cached_phase) < 1.d-10, 'cached and fresh phases differ')
@@ -215,10 +223,21 @@ program test_measurement_cache
       call require(measurements-count_before==Ltrot, 'must measure after rejection as well as acceptance')
       call reset_storage()
       count_before=tau_measurements
-      call Tau_m(tw, device, measure, [field_view_t(trial)], storage,gr,phase,2,1,stab,1,Ltrot)
+      call Tau_m(tw, no_forces, device, measure, [field_view_t(trial)], storage,gr,phase,2,1,stab,1,Ltrot)
       call require(tau_measurements-count_before==Ltrot+1, 'missing time-displaced observations')
       measurements_allowed=.false.
-      call cached%set_L_Forces(scheme==1)
+      if (scheme==2) then
+        call require(.not. cached%matches(after), 'last leapfrog force must be invalid after decision')
+        call cached%calc_Forces([field_view_t(trial)], phase,gr,solver,device,measure,work,right,left,stab,storage,1,Ltrot,.false.)
+        call reset_storage()
+      endif
+      call cached%remember(after,phase)
+      call require(cached%matches(after), 'incorrect retained cache validity')
+      if (mod(i+1,13)==0) then
+        before=after
+        before(1,1)=before(1,1)+0.875d0
+        call require(.not. cached%matches(before), 'force and determinant survived a field change')
+      endif
     enddo
     call require(accepted>0 .and. rejected>0, 'fixture must exercise acceptance and rejection')
     write(*,*) 'Scheme ',scheme,': accepted ',accepted,', rejected ',rejected
@@ -230,6 +249,47 @@ program test_measurement_cache
   call tw%dealloc()
   write(*,*) 'Measurement boundary and MALA cache checks passed'
 contains
+  ! One-orbital action S = x.x/2 - log(2 cosh(0.35 sum(x))).
+  ! Use the two Gaussian variates and the acceptance draw directly from
+  ! the intrinsic generator, without using the sampler or ALF wrappers.
+  subroutine check_decision()
+    real(dp) :: x(2), y(2), p(2), noise(2), u(5), dt, rev, log_ratio
+    integer :: j, expected(size(seed_before))
+    call random_seed(put=seed_before)
+    do j=1,5
+      call random_number(u(j))
+    enddo
+    call random_seed(get=expected)
+    call require(all(expected==seed_after),'wrong draw count (including rejection)')
+    x=real(before(1,:),dp)
+    noise=sqrt(-2.d0*log(u(1:3:2)))*cos(2.d0*acos(-1.d0)*u(2:4:2))
+    if (scheme==1) then
+      dt=4.d0/max(5.d0,maxval(abs(x)))
+      y=x-dt*grad(x)+sqrt(2*dt)*noise
+      rev=4.d0/max(5.d0,maxval(abs(y)))
+      log_ratio=log(dt/rev)-sum((x-y+rev*grad(y))**2)/(4*rev)+sum(noise**2)/2
+    else
+      y=x
+      p=noise
+      do j=1,2
+        p=p-0.4d0*grad(y)
+        y=y+0.8d0*p
+        p=p-0.4d0*grad(y)
+      enddo
+      log_ratio=(sum(noise**2)-sum(p**2))/2
+    endif
+    log_ratio=log_ratio+(sum(x**2)-sum(y**2))/2+log(cosh(0.35d0*sum(y))/cosh(0.35d0*sum(x)))
+    if (force_rejection) log_ratio=log_ratio-100.d0
+    if (log(u(5))>=log_ratio) y=x
+    call require(maxval(abs(after(1,:)-y))<1.d-10,'retained field differs from analytic decision')
+  end subroutine
+
+  pure function grad(x)
+    real(dp), intent(in) :: x(2)
+    real(dp) :: grad(2)
+    grad=x-0.35d0*tanh(0.35d0*sum(x))
+  end function
+
   subroutine reset_storage()
     call Langevin_HMC_Reset_storage(solver, device, trial, phase,gr,right,left,stab,storage)
   end subroutine
