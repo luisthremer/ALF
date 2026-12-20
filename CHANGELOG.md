@@ -13,6 +13,9 @@ inconsistent cache data trigger the uncached calculation. An invalid or incomple
 
 On device, a continuous restart rebuilds the stack with the same variant as the preceding update.
 This removes the last-bit discrepancy seen in split `GPU=host` Langevin runs with `Ltau=0` (#273).
+On runtimes that round continuous fields to 16 significant digits, the text writer now uses
+the existing cache precision for type-3 fields. Old files remain readable. Digits already
+lost when an earlier checkpoint was written cannot be recovered.
 
 ### 2026-12-19 Incorrect complex operator rotations with optimized GNU Fortran on Arm (#387)
 
