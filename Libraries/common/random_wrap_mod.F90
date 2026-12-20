@@ -125,7 +125,13 @@ Module Random_Wrap
        Call Get_seed_Len(k)
        If (size(words)/=k .or. min(parameter_group,logical_id)<0 .or. .not.this%idle()) &
             & Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+       ! The runtime can map a seed vector to a different representation.
+       ! Capture the state a legacy GET would return even before the first draw.
        this%words = words
+       !$omp critical(alf_legacy_random)
+       Call random_seed(put=words)
+       Call random_seed(get=this%words)
+       !$omp end critical(alf_legacy_random)
        this%parameter_group = parameter_group
        this%logical_id = logical_id
        this%generation = this%generation+1

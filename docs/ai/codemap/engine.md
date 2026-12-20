@@ -511,10 +511,11 @@ GR ← B_T(ntau)^{-1} GR B_T(ntau)                         (slot Propagate_slice
   At bin end `Fields_out` writes each walker's configuration and current stream in the original order.
 - `legacy_rng_t` owns the complete intrinsic state. After model initialisation, fresh fields use the same
   seed line again. A fresh zero expands from 8752143. Both readers stage the saved vector and install it
-  with `restore` after field validation, even if its first word is zero. Use the same Fortran runtime
-  for continuation. Only the state words are persistent. The scalar draw position starts at zero on
-  seeding or restoration. One caller owns a stream at a time. A named critical section encloses the
-  intrinsic PUT, draw and GET. Box–Muller draws both uniforms in that section.
+  with `restore` after field validation, even if its first word is zero. Installation captures the
+  runtime's own PUT/GET representation without a draw so even an immediate export matches legacy GET.
+  Use the same Fortran runtime for continuation. Only the state words are persistent. The scalar
+  draw position starts at zero on seeding or restoration. One caller owns a stream at a time. A named
+  critical section encloses the intrinsic PUT, draw and GET. Box–Muller draws both uniforms in that section.
 - A scalar acceptance consumes one uniform at the decision. Group and vertex-block code can prepare it
   earlier, after the proposal gate. Each `legacy_draw_t` identifies the parameter group, logical ID,
   stream generation, ordinal and scalar position. `prepare` advances the state. `consume` retires the

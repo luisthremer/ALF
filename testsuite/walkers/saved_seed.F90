@@ -62,6 +62,7 @@ Program saved_seed
   Enddo
   Call random_seed(put=words)
   Call random_seed(get=before)
+  Write(*,*) 'fresh seed words normalized by intrinsic PUT/GET', count(words /= before), 'of', k
   ! Put the intrinsic in a distinguishable state so a missing seed call must fail.
   Call random_number(draws(1))
   Call random_seed(get=actual)
@@ -70,6 +71,9 @@ Program saved_seed
   Call rng%fresh(0,0,0)
   Call rng%export(actual)
   If (any(actual /= before)) Call fail('fresh zero expansion changed')
+  If (rng%position()/=0) Call fail('seed advanced generator')
+  observed(1) = rng%uniform()
+  If (observed(1)/=draws(1)) Call fail('fresh zero first uniform changed')
   Write(*,*) 'fresh zero expansion OK'
 
   Call a%make(1,2)
@@ -84,6 +88,7 @@ Program saved_seed
      words(1) = seed
      Call random_seed(put=words)
      Call random_seed(get=before)
+     Write(*,*) 'saved seed words normalized by intrinsic PUT/GET', count(words /= before), 'of', k
      Do i=1,size(draws)
         Call random_number(draws(i))
      Enddo
