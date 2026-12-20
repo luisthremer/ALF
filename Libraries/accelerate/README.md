@@ -9,6 +9,7 @@ backend folder per technology (folders are named after technologies, never after
 | `accelerate_mod.F90` | the interface module the simulation uses: `Accel_init` (installs the variants of the build's backend, called by `Setup_accel`), `Accel_backend` (technology of the build), the slots (re-exported), `Accel_declare_slots`, `Accel_dispatch` (the dispatcher of the slots) |
 | `accel_kernels_mod.F90` | the kernel table: one abstract interface per replaceable device kernel, the installed table (`kn_<name>`, protected procedure pointers), `Kernels_install` / `Kernels_get` |
 | `omp_capabilities.inc` | capability macros of the OpenMP compilers (`OMP_DEV_ALLOC`, `OMP_TARGET_TL`: one thread per target region in GPU=host builds, KNOWN_ISSUES QCF1), set by `configure.sh` (ADR 0007) |
+| `resident_layout_mod.F90` | Checked array shapes and byte budget for all resident walkers and concurrent scratch |
 | `device_memory_mod.F90` | the owner of the device memory: every device array of the device path, its mapping (`Dev_map_*` / `Dev_unmap_*`) and the synchronisation points (`Sync_to_device` / `Sync_to_host`, counted; GPU INFO box "host/device copies") |
 | `slots/` | the slots of the algorithm steps: one module per slot (`slot_<step>_mod.F90`: interface, procedure pointer, variant list), the shared variant list `accel_slot_mod.F90` |
 | `config/` | the acceleration settings: declarations, acceleration file, start-up checks, GPU INFO box (ADR 0004) |
@@ -72,6 +73,26 @@ tickets #21-#28. How to add a slot or variant: `docs/ai/readability/notes/slots.
 binds a stable host array to the one width-one mapping and tracks validity by flavour. Use
 `gpu_g_host` at a host reader after the pending update flush. Complete the mapping and park the
 current result before loading the next walker. See [the ownership and copy rules](../../docs/ai/codemap/accelerate.md#width-one-walker-ownership).
+
+The resident group uses a separate lifetime for the same arrays. Before the first sweep,
+`Dev_resident_map` checks the total against 80% of free device bytes after context creation.
+`Dev_model_bytes` counts the actual flattened model and field types. Reserve any additional
+shared tables and backend work once and additional simultaneous scratch per lane. All groups
+keep their fields, G, phases, factors and bin accumulators. No automatic reduction in width
+or stack streaming is allowed. Grouped production dispatch stays gated during development.
+
+For parameter group `p`, logical ID `id` has physical range `i = 1 + id - first_id` for the
+life of the mapping. Its full-flavour planes start at `1+(i-1)*nfl`, its UDV planes at
+`1+(i-1)*nfe` and its field columns at `1+(i-1)*ltrot`. Observable slots use the same
+owner-major order. A forward or reverse pass locks a complete group before writing.
+`Dev_resident_end` waits for target tasks and the backend queue before release or host reads.
+A change of width at restart rebuilds the mapping from the logical IDs.
+
+The Fortran stream still belongs to the walker. Prepared proposal and decision values have
+two reserved real entries per owner, independent of the current lane. A future opaque RNG
+state would add one checked byte range per ID under the same validity stamp and queue
+completion. A checkpoint must wait for outstanding writes before exporting that state and
+any unconsumed values. The reserved entries do not change draws or the checkpoint format.
 
 Every array the device path keeps on the device is declared in `device_memory_mod.F90` and mapped and unmapped only
 there (`Dev_map_<group>` / `Dev_unmap_<group>`, one pair per group of arrays; the module that fills the host array

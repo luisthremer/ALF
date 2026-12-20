@@ -52,6 +52,7 @@
 !--------------------------------------------------------------------
 module accel_kernels_mod
   use iso_c_binding, only: c_int, c_ptr
+  use iso_fortran_env, only: int64
   implicit none
   private
   public :: accel_kernels_t, Kernels_install, Kernels_get
@@ -61,7 +62,7 @@ module accel_kernels_mod
        &    kn_blk_scale, kn_sub_flush_gather, kn_corr, kn_cb_left, kn_cb_right, kn_dly_gpp, kn_dly_wrap, kn_nd, &
        &    kn_rk_gpp, kn_rk_accept, kn_tcorr, kn_lu_rhs, kn_vxb_init, kn_vxb_stream, kn_blk_setup, kn_blk_begin, &
        &    kn_blk_end, kn_blk_drain, kn_blk_report
-  public :: kn_corr_note
+  public :: kn_corr_note, kn_free_bytes
 
   abstract interface
     subroutine kn_copyz_if(n, a, b)
@@ -245,6 +246,9 @@ module accel_kernels_mod
       import :: c_int
     end function kn_vxb_init_if
     !> the stream the native vertex-block kernel is launched on (c_null_ptr: the default stream)
+    integer(int64) function kn_free_bytes_if()
+      import :: int64
+    end function kn_free_bytes_if
     type(c_ptr) function kn_vxb_stream_if()
       import :: c_ptr
     end function kn_vxb_stream_if
@@ -315,6 +319,7 @@ module accel_kernels_mod
      procedure(kn_tcorr_if), pointer, nopass :: tcorr => null()
      procedure(kn_lu_rhs_if), pointer, nopass :: lu_rhs => null()
      procedure(kn_vxb_init_if), pointer, nopass :: vxb_init => null()
+     procedure(kn_free_bytes_if), pointer, nopass :: free_bytes => null()
      procedure(kn_vxb_stream_if), pointer, nopass :: vxb_stream => null()
      procedure(kn_blk_setup_if), pointer, nopass :: blk_setup => null()
      procedure(kn_blk_begin_if), pointer, nopass :: blk_begin => null()
@@ -363,6 +368,7 @@ module accel_kernels_mod
   procedure(kn_tcorr_if), pointer, protected :: kn_tcorr => null()
   procedure(kn_lu_rhs_if), pointer, protected :: kn_lu_rhs => null()
   procedure(kn_vxb_init_if), pointer, protected :: kn_vxb_init => null()
+  procedure(kn_free_bytes_if), pointer, protected :: kn_free_bytes => null()
   procedure(kn_vxb_stream_if), pointer, protected :: kn_vxb_stream => null()
   procedure(kn_blk_setup_if), pointer, protected :: kn_blk_setup => null()
   procedure(kn_blk_begin_if), pointer, protected :: kn_blk_begin => null()
@@ -415,6 +421,7 @@ contains
     kn_tcorr => t%tcorr
     kn_lu_rhs => t%lu_rhs
     kn_vxb_init => t%vxb_init
+    kn_free_bytes => t%free_bytes
     kn_vxb_stream => t%vxb_stream
     kn_blk_setup => t%blk_setup
     kn_blk_begin => t%blk_begin

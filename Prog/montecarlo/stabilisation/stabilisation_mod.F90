@@ -48,7 +48,8 @@
 !> A slot call is one indirect call (Stab_begin, Stab_step). The precision guard (Control_PrecisionG_vals: abort above
 !> Unstable_threshold; Control_Print warns above 1e-3) and the phase are applied here, after every variant, so that no
 !> scheme can skip them.
-!> The slot takes one walker: the sweep's step Stabilise_group (qmc_sweep_mod) loops over the walker group (#31). Its arguments are Prog types (qmc_walker_t,
+!> Variants can also offer one call for a resident group, with the same guard and phase logic.
+!> Its arguments are Prog types (qmc_walker_t,
 !> UDV_State), so the slot lives here and not in Libraries/accelerate/slots.
 !--------------------------------------------------------------------
 module stabilisation_mod
@@ -64,6 +65,8 @@ module stabilisation_mod
   private
 
   public :: g_check_t, stab_begin_if, stab_step_if
+  public :: Stab_group_add, Stab_resident_begin, Stabilise_resident, Stabilise_finish
+  public :: Stab_resident_tau_reset, Stab_resident_tau_wrap
   public :: Stab_scheme_add, Stab_variant_add, Stab_declare, Stab_pick, Stab_begin, Stab_step, Stabilise
   public :: Stabilise_parallel
 
@@ -93,11 +96,35 @@ module stabilisation_mod
        Integer, intent(in) :: nst, dir
        Type (g_check_t), intent(inout) :: chk(:)
      end subroutine stab_step_if
+     subroutine group_begin_if(group, first, dir)
+       import :: qmc_walker_t
+       Type(qmc_walker_t), intent(inout) :: group(:)
+       Integer, intent(in) :: first, dir
+     end subroutine group_begin_if
+     subroutine group_step_if(group, first, nst, dir)
+       import :: qmc_walker_t
+       Type(qmc_walker_t), intent(inout) :: group(:)
+       Integer, intent(in) :: first, nst, dir
+     end subroutine group_step_if
+     subroutine group_tau_reset_if(group, first)
+       import :: qmc_walker_t
+       Type(qmc_walker_t), intent(inout) :: group(:)
+       Integer, intent(in) :: first
+     end subroutine
+     subroutine group_tau_wrap_if(group, first, ntau, ntau1)
+       import :: qmc_walker_t
+       Type(qmc_walker_t), intent(inout) :: group(:)
+       Integer, intent(in) :: first, ntau, ntau1
+     end subroutine
   end interface
 
   !> The slot: the chosen variant of the chosen scheme (null until Stab_pick).
   procedure(stab_begin_if), pointer, protected :: Stab_begin => null()
   procedure(stab_step_if),  pointer, protected :: Stab_step  => null()
+  procedure(group_begin_if), pointer, protected :: Stab_resident_begin => null()
+  procedure(group_step_if), pointer, protected :: Stabilise_resident => null()
+  procedure(group_tau_reset_if), pointer, protected :: Stab_resident_tau_reset => null()
+  procedure(group_tau_wrap_if), pointer, protected :: Stab_resident_tau_wrap => null()
 
   Integer, parameter :: MAXS = 8, NLEN = 32, LLEN = 128
   ! schemes: name, status, supported storage layouts (blank-separated UDV_LAYOUT values)
@@ -111,6 +138,10 @@ module stabilisation_mod
      Logical :: on_device = .false.
      procedure(stab_begin_if), pointer, nopass :: begin => null()
      procedure(stab_step_if),  pointer, nopass :: step  => null()
+     procedure(group_begin_if), pointer, nopass :: group_begin => null()
+     procedure(group_step_if), pointer, nopass :: group_step => null()
+     procedure(group_tau_reset_if), pointer, nopass :: tau_reset => null()
+     procedure(group_tau_wrap_if), pointer, nopass :: tau_wrap => null()
   end type variant_t
   Integer :: n_var = 0
   Type (variant_t) :: var(MAXS)
@@ -148,6 +179,27 @@ contains
     var(n_var)%begin => begin
     var(n_var)%step => step
   end subroutine Stab_variant_add
+
+  !> @brief Offer grouped execution on an existing variant.
+  !> @details The same variant owns the right factor for the tau pass.
+  !> Picking a variant without grouped operations clears these pointers.
+  subroutine Stab_group_add(scheme, name, begin, step, tau_reset, tau_wrap)
+    Character (len=*), intent(in) :: scheme, name
+    procedure(group_begin_if) :: begin
+    procedure(group_step_if) :: step
+    procedure(group_tau_reset_if), optional :: tau_reset
+    procedure(group_tau_wrap_if), optional :: tau_wrap
+    Integer :: k
+    k = find_variant(scheme, name)
+    If (k == 0) call fail('unknown grouped stabilisation variant '//name)
+    var(k)%group_begin => begin
+    var(k)%group_step => step
+    If (present(tau_reset) .neqv. present(tau_wrap)) call fail('incomplete grouped tau stabilisation')
+    If (present(tau_reset)) then
+       var(k)%tau_reset => tau_reset
+       var(k)%tau_wrap => tau_wrap
+    endif
+  end subroutine Stab_group_add
 
   !> @brief Declares stab_scheme with every offered scheme to the acceleration settings (before Accel_check). Default:
   !> the first scheme that supports the storage layout of this build.
@@ -205,6 +257,10 @@ contains
     If (k == 0) call fail('stab_scheme = '//trim(s)//' has no such variant in this build')
     Stab_begin => var(k)%begin
     Stab_step => var(k)%step
+    Stab_resident_begin => var(k)%group_begin
+    Stabilise_resident => var(k)%group_step
+    Stab_resident_tau_reset => var(k)%tau_reset
+    Stab_resident_tau_wrap => var(k)%tau_wrap
   end subroutine Stab_pick
 
   !> @brief Recompute independent walkers concurrently, then check them in sweep order.

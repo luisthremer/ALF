@@ -65,6 +65,64 @@ module linalg_mod
   public :: la_dev_zgemm_if, la_dev_zgemm_cr_if, la_dev_ztrsm_if, la_dev_zgetrf_if, la_dev_zgetri_if, la_dev_zgeqrf_if, &
        &    la_dev_zunmqr_if, la_dev_zqrpp_if, la_dev_call_if
 
+  public :: la_zgemm_batch, la_ztrsm_batch, la_zgeqrf_batch, la_zgetrf_batch, la_zgetri_batch
+  public :: la_batch_workspace, la_batch_reserve, la_batch_available
+  integer, parameter, public :: LA_BATCH_INVALID=-2, LA_BATCH_UNAVAILABLE=-1, LA_BATCH_EMPTY=0
+  integer, parameter, public :: LA_BATCH_SINGLE=1, LA_BATCH_HOST=2, LA_BATCH_GROUP=3
+
+  abstract interface
+    integer(int64) function batch_workspace_if(count)
+      import :: int64
+      integer, intent(in) :: count
+    end function
+    subroutine batch_reserve_if(count)
+      integer, intent(in) :: count
+    end subroutine
+    subroutine batch_gemm_if(ta,tb,m,n,k,alpha,a,lda,sa,b,ldb,sb,beta,c,ldc,sc,count,method)
+      import :: int64
+      character, intent(in) :: ta,tb
+      integer, intent(in) :: m,n,k,lda,ldb,ldc,count
+      integer(int64), intent(in) :: sa,sb,sc
+      complex(kind=kind(0.d0)), target, intent(in) :: alpha,beta,a(*),b(*)
+      complex(kind=kind(0.d0)), target, intent(inout) :: c(*)
+      integer, intent(out) :: method
+    end subroutine
+    subroutine batch_trsm_if(side,trans,n,a,lda,sa,b,ldb,sb,count,method)
+      import :: int64
+      character, intent(in) :: side,trans
+      integer, intent(in) :: n,lda,ldb,count
+      integer(int64), intent(in) :: sa,sb
+      complex(kind=kind(0.d0)), target, intent(in) :: a(*)
+      complex(kind=kind(0.d0)), target, intent(inout) :: b(*)
+      integer, intent(out) :: method
+    end subroutine
+    subroutine batch_geqrf_if(n,a,lda,sa,tau,st,count,info,method)
+      import :: int64
+      integer, intent(in) :: n,lda,count
+      integer(int64), intent(in) :: sa,st
+      complex(kind=kind(0.d0)), target, intent(inout) :: a(*),tau(*)
+      integer, intent(out) :: info(*),method
+    end subroutine
+    subroutine batch_getrf_if(n,a,lda,sa,ipiv,count,info,method)
+      import :: int64
+      integer, intent(in) :: n,lda,count
+      integer(int64), intent(in) :: sa
+      complex(kind=kind(0.d0)), target, intent(inout) :: a(*)
+      integer, target, intent(out) :: ipiv(*)
+      integer, intent(out) :: info(*),method
+    end subroutine
+    subroutine batch_getri_if(n,a,lda,sa,ipiv,c,ldc,sc,count,info,method)
+      import :: int64
+      integer, intent(in) :: n,lda,ldc,count
+      integer, target, intent(in) :: ipiv(*)
+      integer(int64), intent(in) :: sa,sc
+      complex(kind=kind(0.d0)), target, intent(in) :: a(*)
+      complex(kind=kind(0.d0)), target, intent(inout) :: c(*)
+      integer, intent(out) :: info(*),method
+    end subroutine
+  end interface
+  logical :: partial_batch=.false.
+
   !> Interfaces of the device variants: the argument list of the la_* routine; .true. = done on the device.
   abstract interface
     logical function la_dev_zgemm_if(transa, transb, m, n, k, alpha, a, lda, b, ldb, beta, c, ldc)
@@ -136,10 +194,24 @@ module linalg_mod
     procedure(la_dev_zqrpp_if),    pointer, nopass :: qrpp => null()
     procedure(la_dev_call_if),     pointer, nopass :: sync => null()
     procedure(la_dev_call_if),     pointer, nopass :: finalize => null()
+    procedure(batch_gemm_if), pointer, nopass :: batch_gemm => null()
+    procedure(batch_trsm_if), pointer, nopass :: batch_trsm => null()
+    procedure(batch_geqrf_if), pointer, nopass :: batch_geqrf => null()
+    procedure(batch_getrf_if), pointer, nopass :: batch_getrf => null()
+    procedure(batch_getri_if), pointer, nopass :: batch_getri => null()
+    procedure(batch_workspace_if), pointer, nopass :: batch_workspace => null()
+    procedure(batch_reserve_if), pointer, nopass :: batch_reserve => null()
   end type la_device_t
 
   ! the installed table, as plain procedure pointers (gfortran 16 rejects a function reference through a pointer
   ! component with an assumed-size actual argument)
+  procedure(batch_gemm_if), pointer :: dev_batch_gemm => null()
+  procedure(batch_trsm_if), pointer :: dev_batch_trsm => null()
+  procedure(batch_geqrf_if), pointer :: dev_batch_geqrf => null()
+  procedure(batch_getrf_if), pointer :: dev_batch_getrf => null()
+  procedure(batch_getri_if), pointer :: dev_batch_getri => null()
+  procedure(batch_workspace_if), pointer :: dev_batch_workspace => null()
+  procedure(batch_reserve_if), pointer :: dev_batch_reserve => null()
   procedure(la_dev_zgemm_if), pointer :: dev_zgemm => null()
   procedure(la_dev_zgemm_cr_if), pointer :: dev_zgemm_cr => null()
   procedure(la_dev_ztrsm_if), pointer :: dev_ztrsm => null()
@@ -154,6 +226,13 @@ contains
   !> Installs the device variants of a backend (Accel_init); an empty la_device_t() restores the host calls.
   subroutine la_set_device(table)
     type(la_device_t), intent(in) :: table
+    dev_batch_gemm => table%batch_gemm
+    dev_batch_trsm => table%batch_trsm
+    dev_batch_geqrf => table%batch_geqrf
+    dev_batch_getrf => table%batch_getrf
+    dev_batch_getri => table%batch_getri
+    dev_batch_workspace => table%batch_workspace
+    dev_batch_reserve => table%batch_reserve
     dev_zgemm => table%gemm
     dev_zgemm_cr => table%gemm_cr
     dev_ztrsm => table%trsm
@@ -164,6 +243,9 @@ contains
     dev_zqrpp => table%qrpp
     dev_sync => table%sync
     dev_finalize => table%finalize
+    partial_batch=.not.la_batch_available() .and. (associated(dev_zgemm) .or. associated(dev_batch_workspace) .or. &
+         & associated(dev_batch_reserve) .or. associated(dev_batch_gemm) .or. associated(dev_batch_trsm) .or. &
+         & associated(dev_batch_geqrf) .or. associated(dev_batch_getrf) .or. associated(dev_batch_getri))
   end subroutine la_set_device
 
   !> Vendor-neutral synchronisation point of the device backend: waits for the queued device work and checks deferred error
@@ -327,6 +409,278 @@ contains
       ipvt(dest:dest+(left_size-left)) = left_run(left:left_size)
     end subroutine merge_sort
   end subroutine la_qrpp_order
+
+  !> @brief Backend work required by the batched calls, in device bytes.
+  !> @details Includes status and address lists, excluding caller-owned numerical arrays.
+  integer(int64) function la_batch_workspace(count) result(bytes)
+    integer, intent(in) :: count
+    bytes=0
+    if (count<0 .or. count>huge(0)/2) then
+       bytes=-1
+    else if (associated(dev_batch_workspace)) then
+       bytes=dev_batch_workspace(count)
+    endif
+  end function
+
+  !> @brief Prepare the backend for up to count simultaneous matrices.
+  !> @details The context owns the work until la_device_finalize.
+  subroutine la_batch_reserve(count)
+    integer, intent(in) :: count
+    if (count>0 .and. associated(dev_batch_reserve)) call dev_batch_reserve(count)
+  end subroutine
+
+  !> @brief The installed device backend implements the whole batch interface.
+  !> @details A host loop can exercise the arithmetic but cannot establish offload.
+  logical function la_batch_available()
+    la_batch_available=associated(dev_batch_gemm) .and. associated(dev_batch_trsm) .and. &
+         & associated(dev_batch_geqrf) .and. associated(dev_batch_getrf) .and. associated(dev_batch_getri) .and. &
+         & associated(dev_batch_reserve) .and. associated(dev_batch_workspace) .and. associated(dev_sync)
+  end function
+
+  ! Strides in elements. Check the last element without evaluating a
+  ! potentially overflowing subtotal. The common kernels index with LP64 ints.
+  logical function fits(rows,cols,ld,stride,count,capacity)
+    integer, intent(in) :: rows,cols,ld,count
+    integer(int64), intent(in) :: stride,capacity
+    integer(int64) :: used,limit
+    fits=.false.
+    if (min(rows,cols,count)<1 .or. ld<rows) return
+    used=int(cols-1,int64)*ld+rows
+    limit=min(capacity,int(huge(0),int64))
+    if (used>limit .or. stride<used) return
+    fits=count-1<=(limit-used)/stride
+  end function
+
+  !> @brief Strided complex matrix products over independent physical ranges.
+  !> @details Each stride is in elements. Return the actual method. A zero
+  !> matrix count or empty output does no work. The inner size must be positive.
+  subroutine la_zgemm_batch(ta,tb,m,n,k,alpha,a,lda,sa,b,ldb,sb,beta,c,ldc,sc,count,method)
+    character, intent(in) :: ta,tb
+    integer, intent(in) :: m,n,k,lda,ldb,ldc,count
+    integer(int64), intent(in) :: sa,sb,sc
+    complex(kind=kind(0.d0)), intent(in) :: alpha,beta,a(:,:,:),b(:,:,:)
+    complex(kind=kind(0.d0)), intent(inout) :: c(:,:,:)
+    integer, intent(out) :: method
+    logical :: na,nb
+    method=LA_BATCH_INVALID
+    if (min(m,n,k,count)<0 .or. index('NnTtCc',ta)==0 .or. index('NnTtCc',tb)==0) return
+    if (min(m,n,count)==0) then
+       method=LA_BATCH_EMPTY
+       return
+    endif
+    na=index('Nn',ta)>0
+    nb=index('Nn',tb)>0
+    if (.not.fits(merge(m,k,na),merge(k,m,na),lda,sa,count,size(a,kind=int64))) return
+    if (.not.fits(merge(k,n,nb),merge(n,k,nb),ldb,sb,count,size(b,kind=int64))) return
+    if (.not.fits(m,n,ldc,sc,count,size(c,kind=int64))) return
+    if (.not.is_contiguous(a) .or. .not.is_contiguous(b) .or. .not.is_contiguous(c)) return
+    if (partial_batch .and. count>1) then
+       method=LA_BATCH_UNAVAILABLE
+       return
+    endif
+    call gemm_flat(ta,tb,m,n,k,alpha,a,lda,sa,b,ldb,sb,beta,c,ldc,sc,count,method)
+  end subroutine
+
+  subroutine gemm_flat(ta,tb,m,n,k,alpha,a,lda,sa,b,ldb,sb,beta,c,ldc,sc,count,method)
+    character, intent(in) :: ta,tb
+    integer, intent(in) :: m,n,k,lda,ldb,ldc,count
+    integer(int64), intent(in) :: sa,sb,sc
+    complex(kind=kind(0.d0)), intent(in) :: alpha,beta,a(*),b(*)
+    complex(kind=kind(0.d0)), intent(inout) :: c(*)
+    integer, intent(out) :: method
+    integer :: i
+    if (count==1) then
+       call la_zgemm(ta,tb,m,n,k,alpha,a,lda,b,ldb,beta,c,ldc)
+       method=LA_BATCH_SINGLE
+    else if (associated(dev_batch_gemm)) then
+       call dev_batch_gemm(ta,tb,m,n,k,alpha,a(1),lda,sa,b(1),ldb,sb,beta,c(1),ldc,sc,count,method)
+    else
+       do i=0,count-1
+          call la_zgemm(ta,tb,m,n,k,alpha,a(1+i*sa),lda,b(1+i*sb),ldb,beta,c(1+i*sc),ldc)
+       enddo
+       method=LA_BATCH_HOST
+    endif
+  end subroutine
+
+  !> @brief Solve against independent square, upper, non-unit triangles.
+  !> @details The right hand sides are square. The multiplier is one.
+  subroutine la_ztrsm_batch(side,trans,n,a,lda,sa,b,ldb,sb,count,method)
+    character, intent(in) :: side,trans
+    integer, intent(in) :: n,lda,ldb,count
+    integer(int64), intent(in) :: sa,sb
+    complex(kind=kind(0.d0)), intent(in) :: a(:,:,:)
+    complex(kind=kind(0.d0)), intent(inout) :: b(:,:,:)
+    integer, intent(out) :: method
+    method=LA_BATCH_INVALID
+    if (min(n,count)<0 .or. index('LlRr',side)==0 .or. index('NnTtCc',trans)==0) return
+    if (min(n,count)==0) then
+       method=LA_BATCH_EMPTY
+       return
+    endif
+    if (.not.fits(n,n,lda,sa,count,size(a,kind=int64))) return
+    if (.not.fits(n,n,ldb,sb,count,size(b,kind=int64))) return
+    if (.not.is_contiguous(a) .or. .not.is_contiguous(b)) return
+    if (partial_batch .and. count>1) then
+       method=LA_BATCH_UNAVAILABLE
+       return
+    endif
+    call trsm_flat(side,trans,n,a,lda,sa,b,ldb,sb,count,method)
+  end subroutine
+
+  subroutine trsm_flat(side,trans,n,a,lda,sa,b,ldb,sb,count,method)
+    character, intent(in) :: side,trans
+    integer, intent(in) :: n,lda,ldb,count
+    integer(int64), intent(in) :: sa,sb
+    complex(kind=kind(0.d0)), intent(in) :: a(*)
+    complex(kind=kind(0.d0)), intent(inout) :: b(*)
+    integer, intent(out) :: method
+    integer :: i
+    if (count==1) then
+       call la_ztrsm(side,'U',trans,'N',n,n,(1.d0,0.d0),a,lda,b,ldb)
+       method=LA_BATCH_SINGLE
+    else if (associated(dev_batch_trsm)) then
+       call dev_batch_trsm(side,trans,n,a(1),lda,sa,b(1),ldb,sb,count,method)
+    else
+       do i=0,count-1
+          call la_ztrsm(side,'U',trans,'N',n,n,(1.d0,0.d0),a(1+i*sa),lda,b(1+i*sb),ldb)
+       enddo
+       method=LA_BATCH_HOST
+    endif
+  end subroutine
+
+  !> @brief Householder QR of independent square matrices.
+  !> @details A already has the desired column order. TAU contains n values per
+  !> member. As in GEQRF, a zero diagonal is checked by the consumer of R.
+  subroutine la_zgeqrf_batch(n,a,lda,sa,tau,st,count,info,method)
+    integer, intent(in) :: n,lda,count
+    integer(int64), intent(in) :: sa,st
+    complex(kind=kind(0.d0)), intent(inout) :: a(:,:,:),tau(:,:)
+    integer, intent(out) :: info(:),method
+    method=LA_BATCH_INVALID
+    if (min(n,count)<0) return
+    if (min(n,count)==0) then
+       method=LA_BATCH_EMPTY
+       return
+    endif
+    if (.not.fits(n,n,lda,sa,count,size(a,kind=int64))) return
+    if (.not.fits(n,1,n,st,count,size(tau,kind=int64))) return
+    if (size(info,kind=int64)<count) return
+    if (.not.is_contiguous(tau) .or. .not.is_contiguous(info) .or. .not.is_contiguous(a)) return
+    if (partial_batch) then
+       method=LA_BATCH_UNAVAILABLE
+       return
+    endif
+    call geqrf_flat(n,a,lda,sa,tau,st,count,info,method)
+  end subroutine
+
+  subroutine geqrf_flat(n,a,lda,sa,tau,st,count,info,method)
+    integer, intent(in) :: n,lda,count
+    integer(int64), intent(in) :: sa,st
+    complex(kind=kind(0.d0)), intent(inout) :: a(*),tau(*)
+    integer, intent(out) :: info(*),method
+    integer :: i
+    if (associated(dev_batch_geqrf)) then
+       call dev_batch_geqrf(n,a(1),lda,sa,tau(1),st,count,info(1),method)
+    else
+       block
+         complex(kind=kind(0.d0)) :: work(n)
+         do i=0,count-1
+            call la_zgeqrf(n,n,a(1+i*sa),lda,tau(1+i*st),work,n,info(i+1))
+         enddo
+       end block
+       method=merge(LA_BATCH_SINGLE,LA_BATCH_HOST,count==1)
+    endif
+  end subroutine
+
+  !> @brief Pivoted LU with one completed INFO per matrix.
+  !> @details The pivot vector has n contiguous entries per member, in batch order.
+  subroutine la_zgetrf_batch(n,a,lda,sa,ipiv,count,info,method)
+    integer, intent(in) :: n,lda,count
+    integer(int64), intent(in) :: sa
+    complex(kind=kind(0.d0)), intent(inout) :: a(:,:,:)
+    integer, intent(out) :: ipiv(:,:),info(:),method
+    method=LA_BATCH_INVALID
+    if (min(n,count)<0) return
+    if (min(n,count)==0) then
+       method=LA_BATCH_EMPTY
+       return
+    endif
+    if (.not.fits(n,n,lda,sa,count,size(a,kind=int64))) return
+    if (size(info,kind=int64)<count) return
+    if (size(ipiv,kind=int64)<int(n,int64)*count) return
+    if (.not.is_contiguous(ipiv) .or. .not.is_contiguous(info) .or. .not.is_contiguous(a)) return
+    if (partial_batch) then
+       method=LA_BATCH_UNAVAILABLE
+       return
+    endif
+    call getrf_flat(n,a,lda,sa,ipiv,count,info,method)
+  end subroutine
+
+  subroutine getrf_flat(n,a,lda,sa,ipiv,count,info,method)
+    integer, intent(in) :: n,lda,count
+    integer(int64), intent(in) :: sa
+    complex(kind=kind(0.d0)), intent(inout) :: a(*)
+    integer, intent(out) :: ipiv(*),info(*),method
+    integer :: i
+    if (associated(dev_batch_getrf)) then
+       call dev_batch_getrf(n,a(1),lda,sa,ipiv(1),count,info(1),method)
+    else
+       do i=0,count-1
+          call la_zgetrf(n,n,a(1+i*sa),lda,ipiv(1+i*n),info(i+1))
+       enddo
+       method=merge(LA_BATCH_SINGLE,LA_BATCH_HOST,count==1)
+    endif
+  end subroutine
+
+  !> @brief Invert LU factors into independent output matrices.
+  !> @details The caller checks every LU status before requesting an inverse.
+  subroutine la_zgetri_batch(n,a,lda,sa,ipiv,c,ldc,sc,count,info,method)
+    integer, intent(in) :: n,lda,ldc,ipiv(:,:),count
+    integer(int64), intent(in) :: sa,sc
+    complex(kind=kind(0.d0)), intent(in) :: a(:,:,:)
+    complex(kind=kind(0.d0)), intent(inout) :: c(:,:,:)
+    integer, intent(out) :: info(:),method
+    method=LA_BATCH_INVALID
+    if (min(n,count)<0) return
+    if (min(n,count)==0) then
+       method=LA_BATCH_EMPTY
+       return
+    endif
+    if (.not.fits(n,n,lda,sa,count,size(a,kind=int64))) return
+    if (.not.fits(n,n,ldc,sc,count,size(c,kind=int64))) return
+    if (size(info,kind=int64)<count) return
+    if (size(ipiv,kind=int64)<int(n,int64)*count) return
+    if (.not.is_contiguous(ipiv) .or. .not.is_contiguous(info) .or. .not.is_contiguous(a)) return
+    if (.not.is_contiguous(c)) return
+    if (partial_batch) then
+       method=LA_BATCH_UNAVAILABLE
+       return
+    endif
+    call getri_flat(n,a,lda,sa,ipiv,c,ldc,sc,count,info,method)
+  end subroutine
+
+  subroutine getri_flat(n,a,lda,sa,ipiv,c,ldc,sc,count,info,method)
+    integer, intent(in) :: n,lda,ldc,ipiv(*),count
+    integer(int64), intent(in) :: sa,sc
+    complex(kind=kind(0.d0)), intent(in) :: a(*)
+    complex(kind=kind(0.d0)), intent(inout) :: c(*)
+    integer, intent(out) :: info(*),method
+    integer :: i,j
+    if (associated(dev_batch_getri)) then
+       call dev_batch_getri(n,a(1),lda,sa,ipiv(1),c(1),ldc,sc,count,info(1),method)
+    else
+       block
+         complex(kind=kind(0.d0)) :: work(n)
+         do i=0,count-1
+            do j=0,n-1
+               c(1+i*sc+j*ldc:n+i*sc+j*ldc)=a(1+i*sa+j*lda:n+i*sa+j*lda)
+            enddo
+            call la_zgetri(n,c(1+i*sc),ldc,ipiv(1+i*n),work,n,info(i+1))
+         enddo
+       end block
+       method=merge(LA_BATCH_SINGLE,LA_BATCH_HOST,count==1)
+    endif
+  end subroutine
 
   !> C = alpha op(A) op(B) + beta C (BLAS 3)
   subroutine la_zgemm(transa, transb, m, n, k, alpha, a, lda, b, ldb, beta, c, ldc)

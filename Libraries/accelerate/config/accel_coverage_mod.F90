@@ -42,7 +42,7 @@ module accel_coverage_mod
   private
 
   public :: Coverage_add, Coverage_declare_assisted, Coverage_reset, Coverage_write, Coverage_n_host, Coverage_enforce, &
-       &    Coverage_report, Coverage_write_host_build, Coverage_set_path
+       &    Coverage_report, Coverage_write_host_build, Coverage_set_path, Coverage_assisted, Coverage_use_routine
 
   Integer, parameter, public :: COV_DEVICE = 1, COV_HOST = 2, COV_ASSISTED = 3
 
@@ -98,6 +98,28 @@ contains
   Subroutine Coverage_reset()
     n_ent = 0
   end Subroutine Coverage_reset
+
+  !> @brief Register another active caller of a backend routine.
+  !> @details Copy its declared assistance only if this backend uses it.
+  !> Optional calls disappear on reset, leaving the installed backend intact.
+  Subroutine Coverage_use_routine(slot,routine)
+    Character(*), intent(in) :: slot,routine
+    Integer :: i
+    Do i=1,n_ast
+       If (a_routine(i)/=routine) Cycle
+       If (a_slot(i)/=slot) Call Coverage_add(slot,routine,COV_ASSISTED,a_note(i))
+       Return
+    Enddo
+  End Subroutine
+
+  !> @brief Does the current plan declare host assistance under this slot?
+  !> @details This includes the backend declarations. The caller still has
+  !> to establish whether any work in this slot actually completed.
+  Logical Function Coverage_assisted(slot)
+    Character(*), intent(in) :: slot
+    Coverage_assisted=path_active.and.(any(e_slot(1:n_ent)==slot.and.e_state(1:n_ent)==COV_ASSISTED) &
+         & .or.any(a_slot(1:n_ast)==slot))
+  End Function
 
   !> @brief Says whether the device path of the run is active (Device_setup, after the decision). Inactive: every slot row is a
   !> host variant, whatever variant the slot chose.

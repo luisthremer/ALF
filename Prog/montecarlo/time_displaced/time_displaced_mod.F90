@@ -34,6 +34,7 @@
 !> The slot sits in Prog (not Libraries/accelerate/slots): its arguments are UDV_State objects.
 !--------------------------------------------------------------------
 module time_displaced_mod
+  Use device_memory_mod, only: Device_workspace
   Use UDV_State_mod, only: UDV_State
   Use accel_slot_mod, only: accel_variants_t, ACCEL_MAX_VARIANTS
   Use accel_config_mod, only: Accel_declare_slot, Accel_get_str
@@ -43,6 +44,7 @@ module time_displaced_mod
   public :: tau_check_t, tau_begin_if, tau_slice_if, tau_stab_if, tau_end_if
   public :: Tau_step_add, Tau_step_declare, Tau_step_pick, Tau_step_on_device
   public :: Tau_step_begin, Tau_step_slice, Tau_step_stab, Tau_step_end
+  public :: Tau_resident_slice, Tau_resident_stab
 
   Integer, parameter :: unallocated_work=0, idle=1, active=2
 
@@ -62,6 +64,13 @@ module time_displaced_mod
      procedure :: complete => tau_complete
      procedure :: dealloc => tau_dealloc
   End type Tau_workspace
+
+  !> @brief Non-owning access to a member of one locked pass.
+  !> @details Bind once for all slices. Passing a whole section of the
+  !> walkers' device workspaces can cause a temporary on each slot call.
+  Type, public :: tau_member_t
+     Type(Device_workspace), pointer :: device=>null()
+  End Type
 
   !> Precision numbers of one pair at a stabilisation point (Control_Precision_tau_vals).
   type :: tau_check_t
@@ -105,18 +114,33 @@ module time_displaced_mod
        Type(Device_workspace), intent(inout) :: device
        Type(Tau_workspace), target, intent(inout) :: work
      end subroutine tau_end_if
+     subroutine tau_resident_slice_if(members,first,t,interval)
+       import :: tau_member_t
+       Type(tau_member_t), intent(in) :: members(:)
+       Integer, intent(in) :: first,t,interval
+     end subroutine
+     subroutine tau_resident_stab_if(members,first,nst,chk)
+       import :: tau_check_t, tau_member_t
+       Type(tau_member_t), intent(in) :: members(:)
+       Integer, intent(in) :: first,nst
+       Type(tau_check_t), intent(out) :: chk(:,:,:)
+     end subroutine
   end interface
 
   procedure(tau_begin_if), pointer, protected :: Tau_step_begin => null()
   procedure(tau_slice_if), pointer, protected :: Tau_step_slice => null()
   procedure(tau_stab_if),  pointer, protected :: Tau_step_stab  => null()
   procedure(tau_end_if),   pointer, protected :: Tau_step_end   => null()
+  procedure(tau_resident_slice_if), pointer, protected :: Tau_resident_slice => null()
+  procedure(tau_resident_stab_if), pointer, protected :: Tau_resident_stab => null()
 
   type :: proc_t
      procedure(tau_begin_if), pointer, nopass :: begin => null()
      procedure(tau_slice_if), pointer, nopass :: slice => null()
      procedure(tau_stab_if),  pointer, nopass :: stab  => null()
      procedure(tau_end_if),   pointer, nopass :: end   => null()
+     procedure(tau_resident_slice_if), pointer, nopass :: group_slice => null()
+     procedure(tau_resident_stab_if), pointer, nopass :: group_stab => null()
   end type proc_t
   type(accel_variants_t), save :: variants
   type(proc_t), save :: procs(ACCEL_MAX_VARIANTS)
@@ -214,16 +238,24 @@ contains
 
 
   !> @brief Offers variant \p name (its four operations) to the slot.
-  subroutine Tau_step_add(name, begin, slice, stab, end, status, on_device)
+  !> @details A variant may also advance and stabilise a locked group.
+  subroutine Tau_step_add(name, begin, slice, stab, end, status, on_device, group_slice, group_stab)
     Character (len=*), intent(in) :: name
     procedure(tau_begin_if) :: begin
     procedure(tau_slice_if) :: slice
     procedure(tau_stab_if)  :: stab
     procedure(tau_end_if)   :: end
+    procedure(tau_resident_slice_if), optional :: group_slice
+    procedure(tau_resident_stab_if), optional :: group_stab
     Integer, intent(in) :: status
     Logical, intent(in) :: on_device
     Integer :: i
-    i = variants%add('time_displaced', name, status, on_device)
+    if (present(group_slice) .neqv. present(group_stab)) call tau_error('incomplete grouped variant')
+    i = variants%add('time_displaced', name, status, on_device, present(group_slice))
+    if (present(group_slice)) then
+       procs(i)%group_slice => group_slice
+       procs(i)%group_stab => group_stab
+    endif
     procs(i)%begin => begin
     procs(i)%slice => slice
     procs(i)%stab  => stab
@@ -249,6 +281,8 @@ contains
     Tau_step_slice => procs(i)%slice
     Tau_step_stab  => procs(i)%stab
     Tau_step_end   => procs(i)%end
+    Tau_resident_slice => procs(i)%group_slice
+    Tau_resident_stab  => procs(i)%group_stab
   end subroutine Tau_step_pick
 
   !> @brief .true. if the chosen variant works on the device.

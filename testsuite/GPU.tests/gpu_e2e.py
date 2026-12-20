@@ -393,6 +393,15 @@ def green_precision(d):
     return (float(m.group(1).replace("D", "E")), float(m.group(2).replace("D", "E"))) if m else None
 
 
+def block_counts(info, assisted):
+    """These Kondo cases use the entire 32-vertex slice, six sweeps in both bins."""
+    actual = re.findall(r"GPU work local_update calls=(\d+) width=(\d+) offload_width=\d+ assisted=(\w+)", info)
+    counts = re.findall(r"GPU local totals proposals=(\d+) ratios=(\d+) passes=(\d+) blocks=(\d+)", info)
+    passes = 2 * 50 * 6 * 2
+    return (actual == [(str(passes), "1", "yes" if assisted else "no")] and len(counts) == 1
+            and list(map(int, counts[0][:3])) == [passes * 32, 0, passes] and int(counts[0][3]) >= passes)
+
+
 def device_backend(d):
     """True if the info file of run directory d names a device backend (CUDA, ONEMKL, HIP), False for HOST or a CPU run"""
     m = re.search(r"GPU build: backend (\w+)", open(os.path.join(d, "info"), errors="replace").read())
@@ -634,6 +643,10 @@ def main():
                 ok_v = "GPU vertex blocks (P2.13): OFF" in info
             print("%-16s vertex blocks: %s" % (label, "OK" if ok_v else "FAILED (info has no '%s')" % want_v))
             fail += not ok_v
+            if label in ("kondo-vxb-nat", "kondo-vxb-host") and VXB_LINE in info:
+                ok_counts = block_counts(info, label.endswith("-host"))
+                print("%-16s completed vertex-block passes and assistance %s" % (label, "OK" if ok_counts else "FAILED"))
+                fail += not ok_counts
             if label.endswith("-host"):
                 ok_c = VXB_HOST_COVERAGE.search(info) is not None
                 print("%-16s coverage: host chain host-assisted (gpu_vxb_host), no host variant: %s" % (label, "OK" if ok_c else "FAILED"))

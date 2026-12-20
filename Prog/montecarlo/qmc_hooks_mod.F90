@@ -44,7 +44,7 @@ module qmc_hooks_mod
   Use QMC_runtime_var, only: get_sequential, get_Sequential_MALA, get_Global_tau_MALA_moves, get_N_Global_tau_MALA
   Use qmc_init_mod, only: file_info
   Use device_path_mod, only: Device_path_setup => Device_setup, Device_setup_stack, Device_walker_store, &
-       &                     Device_walker_load, Device_path_obs_flush => Device_obs_flush
+       &                     Device_group_begin, Device_group_end, Device_walker_load, Device_path_obs_flush => Device_obs_flush
   Use slot_walker_sync_mod, only: Walker_host_sweep
   Use qmc_walker_mod, only: qmc_walker_t, Walker_assert_ready
   Use device_memory_mod, only: Sync_sweep
@@ -90,6 +90,7 @@ contains
        Call Walker_assert_ready(walkers(iw))
        Call Device_walker_load(walkers(iw), iw, size(walkers))
     Enddo
+    Call Device_group_begin(walkers(first:last))
   end Subroutine Device_load
 
   !> @brief Stores the current device state of the walker group walkers(first:last) into the walkers' slots.
@@ -97,6 +98,7 @@ contains
     Type (qmc_walker_t), intent(inout) :: walkers(:)
     Integer, intent(in) :: first, last
     Integer :: iw
+    Call Device_group_end(walkers(first:last))
     Do iw = first, last
        Call Device_walker_store(walkers(iw), iw, size(walkers))
        Call Walker_assert_ready(walkers(iw))

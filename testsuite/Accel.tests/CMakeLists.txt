@@ -81,9 +81,13 @@ if(Python3_FOUND AND NOT "${FLAG_LIST}" MATCHES "-DTEMPERING")
   # coverage_matrix.txt. GPU builds with the default stabilisation (the table is for that build; STABLOG / STAB3 add the
   # host-assisted la_zgeqp3 entries of ADR 0011).
   if("${FLAG_LIST}" MATCHES "-DALF_GPU" AND NOT "${FLAG_LIST}" MATCHES "-DSTAB(LOG|3)")
+    set(ACCEL_PIVOT_ARG "")
+    if("${FLAG_LIST}" MATCHES "-DALF_LA_(CUDA|HIP|ONEMKL)")
+      set(ACCEL_PIVOT_ARG --host-pivot)
+    endif()
     add_test(NAME coverage-matrix
       COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/coverage_matrix.py ${CMAKE_CURRENT_SOURCE_DIR}/../..
-        ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/ALF.out ${CMAKE_CURRENT_BINARY_DIR}/coverage-matrix --mpiexec "${ACCEL_MPIEXEC}")
+        ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/ALF.out ${CMAKE_CURRENT_BINARY_DIR}/coverage-matrix --mpiexec "${ACCEL_MPIEXEC}" ${ACCEL_PIVOT_ARG})
     set_tests_properties(coverage-matrix PROPERTIES PASS_REGULAR_EXPRESSION "FAILED: 0" ENVIRONMENT "OMP_NUM_THREADS=1"
       TIMEOUT 300)
   endif()

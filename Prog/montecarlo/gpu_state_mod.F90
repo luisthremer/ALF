@@ -135,7 +135,7 @@ Module gpu_state_mod
        &                     get_Propose_S0, get_Sequential_MALA, get_Global_MALA_moves, get_Global_tau_MALA_moves, &
        &                     get_N_Global_tau_MALA, get_ham_name, get_Ltau, get_N_walkers
   Use accel_coverage_mod, only: Coverage_add, COV_HOST
-  Use accel_config_mod, only: Accel_get_str, Accel_get_int, Accel_get_log, Accel_declare_flag, ACCEL_STABLE, &
+  Use accel_config_mod, only: Accel_get_str, Accel_get_int, Accel_get_log, Accel_declare_flag, ACCEL_STABLE, ACCEL_EXPERIMENTAL, &
        &                      Accel_backend_tag, Accel_limit
   Use debug_config_mod, only: Debug_get, Debug_is
   Use Hop_mod, only: Hop_mod_mmthr, Hop_mod_mmthr_m1, Hop_mod_mmthl, Hop_mod_mmthlc, Hop_mod_mmthl_m1, Hop_mod_Symm, &
@@ -145,14 +145,17 @@ Module gpu_state_mod
   Use qmc_walker_mod, only: qmc_walker_t
   Use UDV_State_mod, only: UDV_State
   Use comm_mod, only: is_root, comm_world_rank, comm_world_size
-  Use device_memory_mod, only: hop_start, hop_meta, hop_P, hop_Rval, hop_Cval, V_meta, V_type, V_P, V_exp, V_U, V_M, V_g, &
+  Use device_memory_mod, only: Sync_skipped, local_fl_d, hop_start, hop_meta, hop_P, hop_Rval, hop_Cval, V_meta, V_type, V_P, V_exp, V_U, V_M, V_g, &
        &                       V_E, V_phi4, nsigma_d, nsigma_t, hop_gptr, hop_aux, vr_ptr, vr_ent, hop_At, hop_Ac, G_d, &
        &                       udv_U, udv_V, udv_D, udv_L, udw_U, udw_V, udw_D, udw_L, GT0_d, G0T_d, GTT_d, scr_c, scr_vec, &
        &                       scr_work, scr_r, scr_ipiv, V_NMAX, Sync_to_device, Sync_to_host, &
        &                       Dev_map_state, Dev_unmap_state, Sync_write_info, Sync_to_device_r, Sync_to_host_r, &
        &                       Sync_to_device_i, Sync_to_host_i
   Use, intrinsic :: iso_c_binding, only: c_ptr, c_loc, c_associated
-  Use device_memory_mod, only: G_mirror_t
+  Use device_memory_mod, only: G_mirror_t, Dev_model_bytes, Dev_map_tables, Dev_unmap_tables, &
+       & Dev_resident_map, Dev_resident_unmap, resident_range_t
+  Use resident_layout_mod, only: resident_shape_t, Resident_error
+  Use linalg_mod, only: la_batch_reserve
 
   Implicit none
 
@@ -163,6 +166,7 @@ Module gpu_state_mod
   Public :: td_grp, td_n, td_any, td_symm_active
   Public :: rnd, rand_mat, rel_diff, finite_c, selftest_fail, info_line, say, n_nonfinite_r, n_nonfinite_c, same_bits_c, same_bits
   Public :: v_sstart, v_seg, v_hasnd, v_nd
+  Public :: gpu_resident_prepare, gpu_resident_start, gpu_resident_finish
   Public :: gpu_is_g_d
   Public :: upd_cnt
   ! the debug switches of the device path (debug namelist, ticket #17): the other GPU files only call these
@@ -211,6 +215,7 @@ Contains
   Subroutine Gpu_declare_settings()
     Implicit none
     Call Accel_declare_flag('gpu_disable', .false., ACCEL_STABLE)
+    Call Accel_declare_flag('gpu_resident', .false., ACCEL_EXPERIMENTAL)
     Call Accel_declare_flag('coverage_strict', .false., ACCEL_STABLE)   ! ADR 0011: stop a device run that has a host variant
   End Subroutine Gpu_declare_settings
 
@@ -270,7 +275,7 @@ Contains
     ! fault values: an unknown or unparsable value is an error in every run
     If (Debug_get('gpu_fault', v)) then
        Select case (trim(v))
-       Case ('hop', 'hopc', 'vexp', 'nan', 'order', 'upd', 'nsig', 'obs', 'temper', 'gtau', 'walker', 'lang', 'ownloop', 'mala-seq', 'mala-tau', 'hmc')
+       Case ('hop', 'hopc', 'vexp', 'nan', 'order', 'upd', 'nsig', 'obs', 'temper', 'gtau', 'walker', 'lang', 'ownloop', 'owntau', 'owndiag', 'mala-seq', 'mala-tau', 'hmc')
        Case default
           Call env_fail('GPU fault value invalid: ALF_GPU_FAULT='//trim(v))
        End Select
@@ -478,47 +483,14 @@ Contains
 
     Integer(int64) :: c0, c1, crate
     Real (Kind=Kind(0.d0)) :: tsetup
-    Character (len=256) :: reason, line
+    Character (len=256) :: line
     Character (len=16)  :: env
     Logical :: ok
 
-    info_file = file_info
-    info_root = is_root(Group_Comm)
-    ! T12 B1: device state per walker (gpu_walker_store/load) is checked on some backends only (moved from
-    ! QMC_runtime_var_mod, ticket #30; the backend declares the limit walkers)
-    if (get_N_walkers() > 1) then
-       if (Accel_limit('walkers', line)) then
-          write(error_unit,*) trim(line)
-          call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
-       endif
-    endif
-    call gpu_env_check()      ! backend line, fault values of the debug namelist (may stop the run)
-    call system_clock(c0, crate)
-    ok = gpu_supported(reason)
-    gpu_reason = reason
-    if (.not. ok) then
-       gpu_active = .false.
-       call info_line('GPU path (gpu_state): INACTIVE, reason: '//trim(reason))
-       call Coverage_add('device path', 'every step and observable', COV_HOST, trim(reason))
-       if (Debug_get('gpu_selftest', env) .and. trim(env) /= '0') then
-          write(error_unit,'(A)') ' ALF_GPU_SELFTEST is set but the GPU path is inactive: '//trim(reason)
-          call info_line('GPU self-test requested but GPU path inactive: '//trim(reason))
-          call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
-       endif
-       return
-    endif
-
-    g_NFL = N_FL; g_Ndim = Ndim; g_Nop = size(Op_V,1); g_Ltrot = Ltrot; g_NSTM = walker%NSTM; g_NFLeff = N_FL_eff
-    have_tau = ( get_Ltau() == 1 )
-
-    call build_hopping()
-    call build_groups()
-    call build_V()
-    call build_vrows()
-    call build_vseg()
-    allocate( nsigma_d(g_Nop, g_Ltrot), nsigma_t(g_Nop) )
+    call prepare_tables(walker,file_info,c0,crate,ok)
+    if (.not.ok) return
+    allocate(nsigma_d(g_Nop,g_Ltrot))
     nsigma_d = walker%sigma%f
-    nsigma_t = Op_V(:,1)%type
     call alloc_buffers()
     call map_to_device(walker%device%g)
     gpu_active = .true.
@@ -573,6 +545,109 @@ Contains
     endif
     call walker%device%g%acquire(walker%logical_id,walker%GR)
   end subroutine gpu_state_setup
+
+  Subroutine prepare_tables(walker,file_info,c0,crate,ok)
+    Type(qmc_walker_t), intent(in) :: walker
+    Character(*), intent(in) :: file_info
+    Integer(int64), intent(out) :: c0,crate
+    Logical, intent(out) :: ok
+    Character(256) :: line,reason
+    Character(16) :: env
+    info_file = file_info
+    info_root = is_root(Group_Comm)
+    ! T12 B1: device state per walker (gpu_walker_store/load) is checked on some backends only (moved from
+    ! QMC_runtime_var_mod, ticket #30; the backend declares the limit walkers)
+    if (get_N_walkers() > 1) then
+       if (Accel_limit('walkers', line)) then
+          write(error_unit,*) trim(line)
+          call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+       endif
+    endif
+    call gpu_env_check()      ! backend line, fault values of the debug namelist (may stop the run)
+    call system_clock(c0, crate)
+    ok = gpu_supported(reason)
+    gpu_reason = reason
+    if (.not. ok) then
+       gpu_active = .false.
+       call info_line('GPU path (gpu_state): INACTIVE, reason: '//trim(reason))
+       call Coverage_add('device path', 'every step and observable', COV_HOST, trim(reason))
+       if (Debug_get('gpu_selftest', env) .and. trim(env) /= '0') then
+          write(error_unit,'(A)') ' ALF_GPU_SELFTEST is set but the GPU path is inactive: '//trim(reason)
+          call info_line('GPU self-test requested but GPU path inactive: '//trim(reason))
+          call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+       endif
+       return
+    endif
+
+    g_NFL = N_FL; g_Ndim = Ndim; g_Nop = size(Op_V,1); g_Ltrot = Ltrot; g_NSTM = walker%NSTM; g_NFLeff = N_FL_eff
+    have_tau = ( get_Ltau() == 1 )
+
+    call build_hopping()
+    call build_groups()
+    call build_V()
+    call build_vrows()
+    call build_vseg()
+    Allocate(nsigma_t(g_Nop))
+    nsigma_t=Op_V(:,1)%type
+  End Subroutine
+
+  !> @brief Build the shared model and size a resident mapping before allocation.
+  !> @details The remaining slots add observable extents and their actual scratch.
+  Subroutine gpu_resident_prepare(walker,file_info,s)
+    Type(qmc_walker_t), intent(in) :: walker
+    Character(*), intent(in) :: file_info
+    Type(resident_shape_t), intent(out) :: s
+    Integer(int64) :: c0,crate
+    Integer :: nf,e
+    Logical :: ok
+    Call prepare_tables(walker,file_info,c0,crate,ok)
+    If (.not.ok) Call Resident_error(trim(gpu_reason))
+    If (td_any) Call Resident_error('time-dependent hopping')
+    s%n=g_Ndim
+    s%nfl=g_NFL
+    s%nfe=g_NFLeff
+    s%nop=g_Nop
+    s%ltrot=g_Ltrot
+    s%nstm=g_NSTM
+    s%first_id=walker%logical_id
+    s%parameter_group=walker%parameter_group
+    s%with_tau=have_tau
+    s%shared_bytes=Dev_model_bytes()
+    s%dense=any(hop_big)
+    If (s%dense) Then
+       Do nf=1,g_NFL
+          e=hop_start(nf)
+          If (hop_start(nf+1)-e/=1) Call Resident_error('mixed or multiple dense hopping elements')
+          If (hop_meta(2,e)/=g_Ndim .or. hop_aux(2,e)/=1) Call Resident_error('dense hopping with nonidentity layout')
+       Enddo
+    Endif
+  End Subroutine
+
+  !> @brief Allocate all groups and upload the shared model once.
+  !> @details The caller publishes every ID before starting a group.
+  Subroutine gpu_resident_start(s)
+    Type(resident_shape_t), intent(in) :: s
+    Call Dev_resident_map(s)
+    Call Dev_map_tables()
+    If (s%with_local) Then
+       local_fl_d=Calc_Fl_map(1:s%nfe)
+       Call Sync_to_device_i('resident local flavours',s%nfe,local_fl_d)
+    Endif
+    If (Sync_skipped()/=0) Call Resident_error('missing transfer')
+    If (s%backend_bytes>0) Call la_batch_reserve(s%width)
+    gpu_active=.true.
+  End Subroutine
+
+  !> @brief Release grouped storage and the shared tables.
+  !> @details All reads of the final bin and checkpoint must have finished.
+  Subroutine gpu_resident_finish(r)
+    Type(resident_range_t), intent(inout) :: r(:)
+    Call report_sync()
+    Call Dev_resident_unmap(r)
+    Call Dev_unmap_tables()
+    Call release_tables()
+  End Subroutine
+
 
 !--------------------------------------------------------------------
   Subroutine build_hopping()
@@ -1174,7 +1249,12 @@ Contains
     call Dev_unmap_state(have_tau,mirror)
     if (have_tau) deallocate(GT0_d, G0T_d, GTT_d)
     deallocate(scr_c, scr_vec, scr_r, scr_ipiv, scr_work, udv_D, udv_L, udw_D, udw_L)
-    deallocate(G_d, udv_U, udv_V, udw_U, udw_V, nsigma_d, nsigma_t)
+    deallocate(G_d, udv_U, udv_V, udw_U, udw_V, nsigma_d)
+    call release_tables()
+  end subroutine gpu_state_finalize
+
+  Subroutine release_tables()
+    deallocate(nsigma_t)
     deallocate(V_U, V_M, V_E, V_g, v_seg, v_sstart, v_hasnd)
     deallocate(V_meta, V_type, V_P, V_exp, hop_start, hop_meta, hop_P, hop_Rval, hop_Cval)
     deallocate(hop_gstart, hop_gptr, hop_big, hop_aux, hop_At, hop_Ac, vr_ptr, vr_ent)
@@ -1185,7 +1265,7 @@ Contains
     ! queue (the other gpu_* modules are finalized); no-op for host / HIP
     call la_device_finalize()
     gpu_active = .false.
-  end subroutine gpu_state_finalize
+  end subroutine release_tables
 
 !--------------------------------------------------------------------
 !> @brief

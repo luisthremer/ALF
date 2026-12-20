@@ -57,6 +57,9 @@
 !--------------------------------------------------------------------
 module linalg_cuda_mod
   use iso_c_binding, only: c_ptr, c_int, c_size_t, c_null_ptr, c_loc, c_associated
+  use iso_c_binding, only: c_intptr_t, c_long_long, c_sizeof
+  use linalg_mod, only: LA_BATCH_UNAVAILABLE, LA_BATCH_SINGLE, LA_BATCH_GROUP
+  use device_memory_mod, only: Sync_to_device_addr, Sync_skipped
   use iso_fortran_env, only: error_unit, int64
   use omp_lib, only: omp_target_is_present, omp_get_default_device
   use openacc, only: acc_get_cuda_stream, acc_async_sync
@@ -66,7 +69,9 @@ module linalg_cuda_mod
   private
   public :: cu_zgemm, cu_zgemm_cr, cu_ztrsm, cu_zgeqrf, cu_zunmqr, cu_zgetrf, cu_zgetri
   public :: cu_qrpp_on_device, cu_colnorms, cu_permute_cols
-  public :: la_cuda_sync, la_cuda_finalize
+  public :: cu_batch_workspace, cu_batch_reserve, cu_gemm_batch, cu_trsm_batch
+  public :: cu_geqrf_batch, cu_getrf_batch, cu_getri_batch
+  public :: la_cuda_sync, la_cuda_finalize, cu_free_bytes
 
   integer, parameter :: dp = kind(0.d0)
   integer, parameter :: LA_NSLOT = 4096                 ! device info slots
@@ -80,11 +85,46 @@ module linalg_cuda_mod
   complex(dp), allocatable, target, save :: dscr(:)     ! device scratch (column permutation, identity of getri)
   real(dp), allocatable, target, save :: dnrm(:)        ! column norms of la_zqrpp (device)
   integer(c_int), allocatable, target, save :: dinfo(:) ! cuSOLVER info slots (device)
+  integer(c_intptr_t), allocatable, target :: baddr(:)
+  integer(c_int), allocatable, target :: bstatus(:)
   integer, save :: islot
   character(len=16), save :: islot_what(LA_NSLOT)
   logical, save :: islot_tol(LA_NSLOT)                  ! positive info tolerated (getrf: exactly singular)
 
   interface
+    integer(c_int) function gemm_strided(h,ta,tb,m,n,k,alpha,a,lda,sa,b,ldb,sb,beta,c,ldc,sc,count) &
+         & bind(C,name='cublasZgemmStridedBatched')
+      import :: c_ptr,c_int,c_long_long
+      type(c_ptr), value :: h,alpha,a,b,beta,c
+      integer(c_int), value :: ta,tb,m,n,k,lda,ldb,ldc,count
+      integer(c_long_long), value :: sa,sb,sc
+    end function
+    integer(c_int) function trsm_list(h,side,uplo,ta,diag,m,n,alpha,a,lda,b,ldb,count) &
+         & bind(C,name='cublasZtrsmBatched')
+      import :: c_ptr,c_int
+      type(c_ptr), value :: h,alpha,a,b
+      integer(c_int), value :: side,uplo,ta,diag,m,n,lda,ldb,count
+    end function
+    integer(c_int) function geqrf_list(h,m,n,a,lda,tau,info,count) bind(C,name='cublasZgeqrfBatched')
+      import :: c_ptr,c_int
+      type(c_ptr), value :: h,a,tau
+      integer(c_int), value :: m,n,lda,count
+      integer(c_int), intent(out) :: info
+    end function
+    integer(c_int) function getrf_list(h,n,a,lda,piv,info,count) bind(C,name='cublasZgetrfBatched')
+      import :: c_ptr,c_int
+      type(c_ptr), value :: h,a,piv,info
+      integer(c_int), value :: n,lda,count
+    end function
+    integer(c_int) function getri_list(h,n,a,lda,piv,c,ldc,info,count) bind(C,name='cublasZgetriBatched')
+      import :: c_ptr,c_int
+      type(c_ptr), value :: h,a,piv,c,info
+      integer(c_int), value :: n,lda,ldc,count
+    end function
+    integer(c_int) function cudaMemGetInfo(free,total) bind(C, name='cudaMemGetInfo')
+      import :: c_int, c_size_t
+      integer(c_size_t) :: free,total
+    end function
     integer(c_int) function cudaGetDevice(d) bind(C, name='cudaGetDevice')
       import :: c_int; integer(c_int) :: d
     end function
@@ -227,6 +267,15 @@ contains
     inited = .true.
   end subroutine cu_init
 
+  !> @brief Query available bytes on the selected device.
+  !> @details Establish the context, handles and info slots before taking the snapshot.
+  integer(int64) function cu_free_bytes()
+    integer(c_size_t) :: free,total
+    call cu_init()
+    call chk(cudaMemGetInfo(free,total), 'cudaMemGetInfo')
+    cu_free_bytes = int(free,int64)
+  end function cu_free_bytes
+
   !> Waits for the device work of the stream and checks the cuSOLVER info slots (no-op before the first device call)
   subroutine la_cuda_sync()
     integer :: i
@@ -254,6 +303,7 @@ contains
     call chk(cusolverDnDestroy(hsolv), 'cusolverDnDestroy')
     !$omp target exit data map(delete: dinfo)
     deallocate(dinfo, cab, rab)
+    call free_batch()
     call free_c(dws)
     call free_c(dscr)
     if (allocated(dnrm)) then
@@ -334,6 +384,211 @@ contains
     character(len=1), intent(in) :: c
     sidec = merge(1_c_int, 0_c_int, c == 'R' .or. c == 'r')      ! CUBLAS_SIDE_LEFT = 0, RIGHT = 1
   end function sidec
+
+  !> @brief Bytes in the backend address and status lists.
+  !> @details No matrix is packed into backend work arrays.
+  integer(int64) function cu_batch_workspace(count)
+    integer, intent(in) :: count
+    cu_batch_workspace=int(count,int64)*(2*c_sizeof(c_null_ptr)+c_sizeof(0_c_int))
+  end function
+
+  !> @brief Reserve address and status lists before the first grouped call.
+  !> @details Their lifetime ends with the handles. There is one stream.
+  subroutine cu_batch_reserve(count)
+    integer, intent(in) :: count
+    integer :: stat
+    character(120) :: msg
+    if (count<=0 .or. count>huge(0)/2) call cu_fail('invalid batch capacity')
+    call cu_init()
+    if (allocated(bstatus)) then
+       if (size(bstatus)>=count) return
+       call la_cuda_sync()
+       call free_batch()
+    endif
+    allocate(baddr(2*count),bstatus(count),stat=stat)
+    if (stat/=0) then
+       write(msg,'(a,i0,a,i0)') 'batch allocation failed count=',count,' bytes=',cu_batch_workspace(count)
+       call cu_fail(trim(msg))
+    endif
+    !$omp target enter data map(alloc:baddr,bstatus)
+  end subroutine
+
+  subroutine free_batch()
+    if (.not.allocated(bstatus)) return
+    !$omp target exit data map(delete:baddr,bstatus)
+    deallocate(baddr,bstatus)
+  end subroutine
+
+  ! The lists are contiguous, regardless of spacing between matrices.
+  ! Use device addresses only inside the use_device_addr region.
+  subroutine address_lists(a,sa,count,b,sb)
+    complex(dp), target, intent(in) :: a(*)
+    integer(int64), intent(in) :: sa
+    integer, intent(in) :: count
+    complex(dp), target, optional, intent(in) :: b(*)
+    integer(int64), optional, intent(in) :: sb
+    integer(int64) :: before
+    integer :: i,entries
+    if (.not.allocated(bstatus)) call cu_fail('unreserved batch')
+    if (count>size(bstatus)) call cu_fail('batch exceeds reservation')
+    entries=count
+    !$omp target data use_device_addr(a)
+    do i=1,count
+       baddr(i)=transfer(c_loc(a(1+(i-1)*sa)),0_c_intptr_t)
+    enddo
+    !$omp end target data
+    if (present(b)) then
+       !$omp target data use_device_addr(b)
+       do i=1,count
+          baddr(count+i)=transfer(c_loc(b(1+(i-1)*sb)),0_c_intptr_t)
+       enddo
+       !$omp end target data
+       entries=2*count
+    endif
+    before=Sync_skipped()
+    call Sync_to_device_addr('batch address lists',entries,baddr)
+    if (Sync_skipped()/=before) call cu_fail('missing batch addresses')
+  end subroutine
+
+  subroutine batch_status(info,count)
+    integer, intent(in) :: count
+    integer, intent(out) :: info(*)
+    integer(int64) :: before
+    call la_cuda_sync()
+    before=Sync_skipped()
+    call Sync_to_host_i('batch factor status',count,bstatus)
+    if (Sync_skipped()/=before) call cu_fail('missing batch status')
+    info(1:count)=bstatus(1:count)
+  end subroutine
+
+  ! The owner supplies one contiguous mapping. Check both ends of the
+  ! used range so a mapping covering only the first member is rejected.
+  logical function mapped_span(a,rows,cols,ld,stride,count)
+    complex(dp), target, intent(in) :: a(*)
+    integer, intent(in) :: rows,cols,ld,count
+    integer(int64), intent(in) :: stride
+    integer(int64) :: last
+    last=(count-1)*stride+(cols-1)*ld+rows
+    mapped_span=omp_target_is_present(c_loc(a(last)),omp_get_default_device())/=0
+  end function
+
+  !> @brief One strided call on the common device stream.
+  !> @details Use aligned host scalar storage as in cu_zgemm.
+  subroutine cu_gemm_batch(ta,tb,m,n,k,alpha,a,lda,sa,b,ldb,sb,beta,c,ldc,sc,count,method)
+    character, intent(in) :: ta,tb
+    integer, intent(in) :: m,n,k,lda,ldb,ldc,count
+    integer(int64), intent(in) :: sa,sb,sc
+    complex(dp), target, intent(in) :: alpha,beta,a(*),b(*)
+    complex(dp), target, intent(inout) :: c(*)
+    integer, intent(out) :: method
+    method=LA_BATCH_UNAVAILABLE
+    if (.not.cu_on_device('batch gemm',[c_loc(a(1)),c_loc(b(1)),c_loc(c(1))])) return
+    if (index('Nn',ta)>0) then
+       if (.not.mapped_span(a,m,k,lda,sa,count)) return
+    else
+       if (.not.mapped_span(a,k,m,lda,sa,count)) return
+    endif
+    if (index('Nn',tb)>0) then
+       if (.not.mapped_span(b,k,n,ldb,sb,count)) return
+    else
+       if (.not.mapped_span(b,n,k,ldb,sb,count)) return
+    endif
+    if (.not.mapped_span(c,m,n,ldc,sc,count)) return
+    cab(1)=alpha
+    cab(2)=beta
+    !$omp target data use_device_addr(a,b,c)
+    call chk(gemm_strided(hblas,op(ta),op(tb),m,n,k,c_loc(cab(1)),c_loc(a(1)),lda,sa,c_loc(b(1)),ldb,sb, &
+         & c_loc(cab(2)),c_loc(c(1)),ldc,sc,count),'gemm batch')
+    !$omp end target data
+    method=LA_BATCH_GROUP
+  end subroutine
+
+  !> @brief One solve for a list of upper triangular matrices.
+  !> @details Upper fill and non-unit diagonal match la_ztrsm_batch.
+  subroutine cu_trsm_batch(side,trans,n,a,lda,sa,b,ldb,sb,count,method)
+    character, intent(in) :: side,trans
+    integer, intent(in) :: n,lda,ldb,count
+    integer(int64), intent(in) :: sa,sb
+    complex(dp), target, intent(in) :: a(*)
+    complex(dp), target, intent(inout) :: b(*)
+    integer, intent(out) :: method
+    method=LA_BATCH_UNAVAILABLE
+    if (.not.cu_on_device('batch trsm',[c_loc(a(1)),c_loc(b(1))])) return
+    if (.not.mapped_span(a,n,n,lda,sa,count)) return
+    if (.not.mapped_span(b,n,n,ldb,sb,count)) return
+    call address_lists(a,sa,count,b,sb)
+    cab(1)=1
+    !$omp target data use_device_addr(baddr)
+    call chk(trsm_list(hblas,sidec(side),1_c_int,op(trans),0_c_int,n,n,c_loc(cab(1)),c_loc(baddr(1)),lda, &
+         & c_loc(baddr(count+1)),ldb,count),'trsm batch')
+    !$omp end target data
+    method=LA_BATCH_GROUP
+  end subroutine
+
+  !> @brief Batched QR with householder vectors kept in the supplied matrices.
+  !> @details The library's single host INFO diagnoses argument errors only.
+  !> GEQRF does not diagnose rank deficiency. Check each scale before division.
+  subroutine cu_geqrf_batch(n,a,lda,sa,tau,st,count,info,method)
+    integer, intent(in) :: n,lda,count
+    integer(int64), intent(in) :: sa,st
+    complex(dp), target, intent(inout) :: a(*),tau(*)
+    integer, intent(out) :: info(*),method
+    integer(c_int) :: status
+    method=LA_BATCH_UNAVAILABLE
+    if (.not.cu_on_device('batch geqrf',[c_loc(a(1)),c_loc(tau(1))])) return
+    if (.not.mapped_span(a,n,n,lda,sa,count)) return
+    if (.not.mapped_span(tau,n,1,n,st,count)) return
+    call address_lists(a,sa,count,tau,st)
+    !$omp target data use_device_addr(baddr)
+    call chk(geqrf_list(hblas,n,n,c_loc(baddr(1)),lda,c_loc(baddr(count+1)),status,count),'geqrf batch')
+    !$omp end target data
+    if (status/=0) call cu_fail('batch QR argument error')
+    info(1:count)=0
+    method=merge(LA_BATCH_SINGLE,LA_BATCH_GROUP,count==1)
+  end subroutine
+
+  !> @brief Device LU over distinct matrices, with a pivot vector per matrix.
+  !> @details A singular member retains its own positive INFO.
+  subroutine cu_getrf_batch(n,a,lda,sa,ipiv,count,info,method)
+    integer, intent(in) :: n,lda,count
+    integer(int64), intent(in) :: sa
+    complex(dp), target, intent(inout) :: a(*)
+    integer, target, intent(out) :: ipiv(*)
+    integer, intent(out) :: info(*),method
+    method=LA_BATCH_UNAVAILABLE
+    if (.not.cu_on_device('batch getrf',[c_loc(a(1)),c_loc(ipiv(1))])) return
+    if (.not.mapped_span(a,n,n,lda,sa,count)) return
+    if (omp_target_is_present(c_loc(ipiv(n*count)),omp_get_default_device())==0) return
+    call address_lists(a,sa,count)
+    !$omp target data use_device_addr(baddr,bstatus,ipiv)
+    call chk(getrf_list(hblas,n,c_loc(baddr(1)),lda,c_loc(ipiv(1)),c_loc(bstatus(1)),count),'getrf batch')
+    !$omp end target data
+    call batch_status(info,count)
+    method=merge(LA_BATCH_SINGLE,LA_BATCH_GROUP,count==1)
+  end subroutine
+
+  !> @brief Out-of-place batched inverse from the device LU factors.
+  !> @details Check separate statuses on the host after completion.
+  subroutine cu_getri_batch(n,a,lda,sa,ipiv,c,ldc,sc,count,info,method)
+    integer, intent(in) :: n,lda,ldc,count
+    integer, target, intent(in) :: ipiv(*)
+    integer(int64), intent(in) :: sa,sc
+    complex(dp), target, intent(in) :: a(*)
+    complex(dp), target, intent(inout) :: c(*)
+    integer, intent(out) :: info(*),method
+    method=LA_BATCH_UNAVAILABLE
+    if (.not.cu_on_device('batch getri',[c_loc(a(1)),c_loc(ipiv(1)),c_loc(c(1))])) return
+    if (.not.mapped_span(a,n,n,lda,sa,count)) return
+    if (.not.mapped_span(c,n,n,ldc,sc,count)) return
+    if (omp_target_is_present(c_loc(ipiv(n*count)),omp_get_default_device())==0) return
+    call address_lists(a,sa,count,c,sc)
+    !$omp target data use_device_addr(baddr,bstatus,ipiv)
+    call chk(getri_list(hblas,n,c_loc(baddr(1)),lda,c_loc(ipiv(1)),c_loc(baddr(count+1)),ldc, &
+         & c_loc(bstatus(1)),count),'getri batch')
+    !$omp end target data
+    call batch_status(info,count)
+    method=merge(LA_BATCH_SINGLE,LA_BATCH_GROUP,count==1)
+  end subroutine
 
   !> C = alpha op(A) op(B) + beta C on the device (cublasZgemm)
   subroutine cu_zgemm(transa, transb, m, n, k, alpha, a, lda, b, ldb, beta, c, ldc, done)

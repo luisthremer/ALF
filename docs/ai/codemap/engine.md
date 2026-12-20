@@ -557,12 +557,12 @@ GR ← B_T(ntau)^{-1} GR B_T(ntau)                         (slot Propagate_slice
   `N_walkers`. A group of one passes its owner directly. Larger groups interleave the walkers
   slice by slice. Each step takes the group, loops over owners or passes the group to one slot.
   Field, stream and measurement ownership follow the logical ID at every width.
-  All field reads and writes refer directly to the walker. Refused: `walker_group_size > 1` on an
-  active device path (`Device_setup`).
+  All field reads and writes refer directly to the walker. Active device groups require the
+  [experimental resident schedule](accelerate.md#resident-walker-groups).
 - One slot call per group (#327): `Wrap_slice` hands a group of several walkers to the slots `propagate_slice` and
   `local_update` in one call each when `Sweep_group_plan` allows (variants that take a group, `Wrapgr_group_supported`:
   no `Propose_S0`, no MALA, no global tau moves, full sequential range, vertices diagonal with a field of type 1 or 2).
-  `Wrap_slice_group` gathers G and the phases of the group into one array each, forms a call-scoped
+  `Wrap_slice_group` uses the mapped range or gathers host matrices, gathers the phases, forms a call-scoped
   `field_view_t` for each corresponding walker and calls `Wrapgr_group` (hopping, then
   per vertex: `Local_wrap` for the group, the proposal and both random numbers per walker from its own stream,
   `Upgrade_group` = one `Local_ratio`, the decisions of `Upgrade2`, one `Local_accept`). The host variant `standard`
@@ -575,7 +575,8 @@ GR ← B_T(ntau)^{-1} GR B_T(ntau)                         (slot Propagate_slice
 - `Measure_slice` gathers G and phases for the host variant of `measure` when `walker_sync` keeps G on the host.
   The variant pairs each lane with its fields. Measurement does not switch streams.
   It passes the fields and destination arrays explicitly to `Obser` and `ObserT`. The sweep copies
-  reconstructed flavours back. The time-displaced step still runs per walker.
+  reconstructed flavours back. The host time-displaced step runs per walker. On a resident group, the
+  numerical pass and helpers act across the locked lanes and accumulate into separate destinations.
 - Each walker owns all mutable field values and its optional restart cache. Read-only vertex types
   and flip protocols come from a single layout set from `Op_V(:,1)`. The scratch contexts above can be
   interleaved at completed boundaries. This does not make the entire algorithm concurrent.

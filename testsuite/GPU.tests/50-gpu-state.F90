@@ -26,6 +26,7 @@ Program Test_gpu_state
        &                     set_Propose_S0, set_Sequential_MALA, set_Global_MALA_moves, set_Global_tau_MALA_moves, &
        &                     set_N_Global_tau_MALA, set_default_global_tau_sampling, set_NSweep, set_NBin
   Use qmc_setup_mod, only: Setup_model, Setup_fields, Setup_update_schemes, Setup_accel
+  Use device_memory_mod, only: Dev_model_bytes, Sync_bytes, SYNC_SETUP
   Use device_path_mod, only: Setup_gpu => Device_setup, Finalize_gpu => Device_finalize
   Use gpu_test_debug_mod, only: Test_debug_from_env, Test_accel_from_env
   Use qmc_walker_mod, only: qmc_walker_t, Walker_layout, Walker_alloc, Walker_dealloc
@@ -56,6 +57,8 @@ Program Test_gpu_state
      Call Walker_alloc(walker)
      Call Setup_gpu(walker, 'info')
      Call check(gpu_active, 'mirror active')
+     Call check(Dev_model_bytes()==Sync_bytes(SYNC_SETUP,'model tables (mirror)')+4_int64*N_op, &
+          & 'shared table budget includes field types')
      Call check(info_has('ACTIVE (mirror; wraps, updates and stabilisation on the device path)'), 'info: ACTIVE line')
      Call check(info_has('GPU build: backend'), 'info: backend line')
      Call check(info_has('GPU debug env reader:'), 'info: env reader line')

@@ -60,7 +60,7 @@ Module qmc_sweep_mod
 
   Use qmc_walker_mod, only: qmc_walker_t, Walker_view, Walker_assert_ready, Walker_gather, Walker_scatter
   Use lowrank_update_mod, only: Lowrank_assert_flushed
-  Use stabilisation_mod, only: Stab_begin, Stabilise
+  Use stabilisation_mod, only: Stab_begin, Stabilise, Stab_resident_begin, Stabilise_resident
   Use Hamiltonian_main, only: ham, Ltrot, Thtrot, Projector, Ndim, N_FL
   Use Wrapgr_mod, only: WRAPGRUP, WRAPGRDO, Wrapgr_group, Wrapgr_group_supported
   Use Tau_m_mod, only: Tau_m
@@ -69,10 +69,10 @@ Module qmc_sweep_mod
        & Measure_takes_group
   Use accel_config_mod, only: Accel_get_str
   Use slot_walker_sync_mod, only: Walker_sync_g, SYNC_G_WRAP, SYNC_G_MEASURE, SYNC_G_TAU_P_STAB, SYNC_G_TAU_P_END, SYNC_G_TAU_M, &
-       &                          Walker_sync_on_device
-  Use device_memory_mod, only: G_d
+       &                          Walker_sync_on_device, Walker_sync_group
+  Use device_memory_mod, only: G_d, residence
   Use device_path_mod, only: Slot_timer_start, Slot_timer_stop, ST_SWEEP, ST_BEGIN, ST_WRAP, ST_STAB, ST_SYNCG, ST_MEAS, &
-       &                     ST_TAUM, ST_TAUP
+       &                     ST_TAUM, ST_TAUP, Device_group_tau
   Use QMC_runtime_var, only: get_Propose_S0, get_Nt_sequential_start, get_Nt_sequential_end, &
        &                     get_N_Global_tau, get_Sequential_MALA, get_Delta_t_MALA_sequential, &
        &                     get_Max_Force_MALA_sequential, get_N_Global_tau_MALA, &
@@ -147,7 +147,7 @@ Module qmc_sweep_mod
       reason = ''
       If (.not. Propagate_slice_takes_group()) then
          reason = 'propagate_slice = '//trim(Accel_get_str('propagate_slice'))//' serves one walker per call'
-      elseif (.not. Local_update_takes_group()) then
+      elseif (.not. Local_update_takes_group() .or. (Local_update_on_device() .and. .not.residence%shape%with_local)) then
          reason = 'Sequential_scheme = '//trim(Accel_get_str('Sequential_scheme'))//' serves one walker per call'
       elseif (.not. Wrapgr_group_supported(get_Propose_S0(), get_Nt_sequential_start(), get_Nt_sequential_end(), &
            &   get_N_Global_tau(), get_Sequential_MALA(), get_N_Global_tau_MALA(), reason)) then
@@ -159,8 +159,7 @@ Module qmc_sweep_mod
     !--------------------------------------------------------------------
     !> @brief
     !> The same decision for the equal-time measurement of a slice (slot measure): one call per group needs a chosen
-    !> variant of measure that takes a group and a variant of walker_sync that keeps G on the host (the synchronisation
-    !> point serves one walker).
+    !> variant of measure that takes a group and matching host or resident storage.
     !--------------------------------------------------------------------
     Subroutine Sweep_group_measure_plan(one_call, reason)
       Logical,           intent(out) :: one_call
@@ -168,7 +167,7 @@ Module qmc_sweep_mod
       reason = ''
       If (.not. Measure_takes_group()) then
          reason = 'measure = '//trim(Accel_get_str('measure'))//' serves one walker per call'
-      elseif (Walker_sync_on_device()) then
+      elseif (Walker_sync_on_device().and..not.residence%shape%with_local) then
          reason = 'walker_sync = '//trim(Accel_get_str('walker_sync'))//' serves one walker per call'
       endif
       one_call = (len_trim(reason) == 0)
@@ -312,7 +311,12 @@ Module qmc_sweep_mod
     Subroutine Stab_begin_group(group, dir)
       Type (qmc_walker_t), target, intent(inout) :: group(:)
       Integer,             intent(in)    :: dir
-      Integer :: iw
+      Integer :: iw,first
+      If (residence%shape%with_local) then
+         Call Walker_sync_group(group,SYNC_G_WRAP,first)
+         Call Stab_resident_begin(group,first,dir)
+         Return
+      Endif
       Do iw = 1, size(group)
          Call Slot_timer_start(ST_BEGIN)
          Call Stab_begin(group(iw), dir)
@@ -368,11 +372,17 @@ Module qmc_sweep_mod
     Subroutine Wrap_slice_group(group, ntau, dir)
       Type (qmc_walker_t), target, intent(inout) :: group(:)
       Integer,             intent(in)    :: ntau, dir
+      Integer :: first
       Call Slot_timer_start(ST_WRAP)
       Call Lowrank_assert_flushed("before group slot")
       Call Walker_gather(group)
       Associate (work => group(1)%batch)
-         Call Wrapgr_group(work%views, work%green, size(group), ntau, work%phase, dir)
+         If (residence%shape%with_local) then
+            Call Walker_sync_group(group,SYNC_G_WRAP,first)
+            Call Wrapgr_group(work%views,G_d(1,1,1+(first-1)*N_FL),size(group),ntau,work%phase,dir)
+         Else
+            Call Wrapgr_group(work%views, work%green, size(group), ntau, work%phase, dir)
+         Endif
       End associate
       Call Lowrank_assert_flushed("after group slot")
       Call Walker_scatter(group,.true.)
@@ -403,7 +413,12 @@ Module qmc_sweep_mod
     Subroutine Stabilise_default(group, nst, dir)
       Type (qmc_walker_t), target, intent(inout) :: group(:)
       Integer,             intent(in)    :: nst, dir
-      Integer :: iw
+      Integer :: iw,first
+      If (residence%shape%with_local) then
+         Call Walker_sync_group(group,SYNC_G_WRAP,first)
+         Call Stabilise_resident(group,first,nst,dir)
+         Return
+      Endif
       Do iw = 1, size(group)
          Call Slot_timer_start(ST_STAB)
          Call Stabilise(group(iw), nst, dir)
@@ -419,7 +434,7 @@ Module qmc_sweep_mod
       Logical, intent(in) :: one_call
       Type (qmc_walker_t), target, intent(inout) :: group(:)
       Integer,             intent(in)    :: ntau1
-      Integer :: iw, nw
+      Integer :: iw, nw, first
       Real (Kind=Kind(0.d0)) :: Mc_step_weight
       Logical :: on_dev
       Mc_step_weight = 1.d0
@@ -429,7 +444,12 @@ Module qmc_sweep_mod
          Call Lowrank_assert_flushed("before group slot")
          Call Walker_gather(group)
          Associate (work => group(1)%batch)
-            Call Measure_eq(group(1)%measure, work%views, work%green, Ndim, N_FL, nw, work%phase, Ntau1, Mc_step_weight)
+            If (residence%shape%with_local) then
+               Call Walker_sync_group(group,SYNC_G_MEASURE,first)
+               Call Measure_eq(group(1)%measure,work%views,G_d(1,1,1+(first-1)*N_FL),Ndim,N_FL,nw,work%phase,Ntau1,Mc_step_weight)
+            Else
+               Call Measure_eq(group(1)%measure, work%views, work%green, Ndim, N_FL, nw, work%phase, Ntau1, Mc_step_weight)
+            Endif
          End associate
          Call Lowrank_assert_flushed("after group slot")
          Call Walker_scatter(group,.false.)   ! a measurement may reconstruct flavours in G
@@ -475,8 +495,13 @@ Module qmc_sweep_mod
     !> synchronisation point (the host variant of time_displaced reads GR and udvst, exported at the exchange).
     Subroutine Tau_m_group(group)
       Type (qmc_walker_t), target, intent(inout) :: group(:)
-      Integer :: iw
+      Integer :: iw,first
       Logical :: on_dev
+      If (residence%shape%with_local) then
+         Call Walker_sync_group(group,SYNC_G_TAU_M,first)
+         Call Device_group_tau(group,first)
+         Return
+      Endif
       Do iw = 1, size(group)
          Call Slot_timer_start(ST_TAUM)
          Call Walker_sync_g(group(iw), SYNC_G_TAU_M, on_dev)

@@ -74,7 +74,7 @@ Module gpu_vxb_mod
        & S0_slice_local
   Use Control, only: Control_upgrade, Control_upgrade_eff
   Use walker_report_mod, only: walker_report_t
-  Use Random_Wrap, only: legacy_rng_t
+  Use Random_Wrap, only: legacy_rng_t, legacy_draw_t
   Use field_state_mod, only: local_update_t
   Use replay_mod, only: replay_mode, Replay_force, REPLAY_LOCAL
   Use linalg_mod, only: la_zgemm
@@ -103,7 +103,7 @@ Module gpu_vxb_mod
   Implicit none
 
   Private
-  Public :: gpu_vxb_on, gpu_vxb_pass, gpu_vxb_finalize, Vxb_declare_settings, gpu_vxb_coverage, Vxb_refusal
+  Public :: gpu_vxb_on, gpu_vxb_pass, gpu_vxb_finalize, Vxb_declare_settings, gpu_vxb_coverage, Vxb_refusal, Vxb_prepare
 
   Integer, Parameter :: RMAX = 2                ! largest update rank (N_non_zero) of the block kernel
   Integer, Parameter :: NWS = 4                 ! largest operator size N of the block kernel (staged in team memory)
@@ -117,7 +117,7 @@ Module gpu_vxb_mod
 #endif
   Logical, Save :: np_set = .false.
   Logical, Save :: fault_upd = .false.
-  Integer(int64), Save :: n_pass = 0, n_blk = 0
+  Integer(int64), public, protected :: n_pass = 0, n_blk = 0
 
   ! per pass (host + device): vertex n, active flag, accept flag, local slots of P(1:N) per flavour
   ! exp(Z1 E_m) (1:RMAX) and exp(Z1 alpha) (RMAX+1) per flavour; new field; Gama new, Gama old, S0, T0 ratio, acceptance draw
@@ -295,6 +295,17 @@ Contains
     enddo
   end function host_chain_named
 
+  !> @brief Draw T0 and reserve an acceptance comparison only for an active proposal.
+  !> @details INTENT(OUT) discards a retired ticket when a slot is reused.
+  !> Replay may override the comparison, never the number of draws.
+  Logical Function Vxb_prepare(rng,probability,ticket)
+    Type(legacy_rng_t), intent(inout) :: rng
+    Real(Kind=Kind(0.d0)), intent(in) :: probability
+    Type(legacy_draw_t), intent(out) :: ticket
+    Vxb_prepare=probability>rng%uniform()
+    If (Vxb_prepare) Call rng%prepare(ticket)
+  End Function
+
 !--------------------------------------------------------------------
 !> @brief The sequential vertices n1..n2 of slice nt (dir = +1: WRAPGRUP order n1 -> n2, N_Type 1 wrap before and N_Type 2
 !> after each update; dir = -1: WRAPGRDO order n2 -> n1, N_Type 2 before and N_Type 1 (final field) after).  G_d must be
@@ -316,7 +327,6 @@ Contains
     Logical :: tg
 
     if (n2 < n1) return
-    n_pass = n_pass + 1
     call up_tic(UP_VX_HOST)
     nv = n2 - n1 + 1
     If (.not.rng%idle()) Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
@@ -343,7 +353,7 @@ Contains
        vact(v) = 0
        vacc(v) = 0
        vrk(v) = Op_V(n,Calc_Fl_map(1))%N_non_zero
-       if (T0_proposal > rng%uniform()) then
+       if (Vxb_prepare(rng,T0_proposal,work%decisions(v))) then
           vact(v) = 1
           do fl = 1, nfl
              nf = Calc_Fl_map(fl)
@@ -359,7 +369,6 @@ Contains
           vrw(2,v) = nsigma%Gama(n,nt)
           vrw(3,v) = S0_ratio
           vrw(4,v) = T0_ratio
-          Call rng%prepare(work%decisions(v))
           vrw(5,v) = work%decisions(v)%value()
           if (replay_mode /= 0) call Replay_force(report, REPLAY_LOCAL, vrw(5,v), work%decisions(v)%offset())
        endif
@@ -443,6 +452,7 @@ Contains
     do v = 1, nv
        n = vn(v)
        tg = (vacc(v) == 1)
+       If (tg.and.vact(v)/=1) Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
        if (vact(v) == 1) then
           Call rng%consume(work%decisions(v))
           work%gpu_counts%site_proposals = work%gpu_counts%site_proposals + 1
@@ -456,12 +466,14 @@ Contains
           nsigma%f(n,nt) = vhs(v)
        endif
     enddo
+    If (.not.rng%idle()) Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
     upd_cnt(4) = upd_cnt(4) + 7*nb
     if (hx_on) then        ! the device fields of slice nt follow the accepted flips (the device kernel writes them itself)
        nsigma_d(:,nt) = nsigma%f(:,nt)
        call Sync_to_device('vertex-block host chain: fields', size(nsigma_d,1), nsigma_d(1,nt))
     endif
     call up_toc(UP_VX_RES)
+    n_pass = n_pass + 1
   end subroutine gpu_vxb_pass
 
 !--------------------------------------------------------------------

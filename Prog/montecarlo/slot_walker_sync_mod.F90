@@ -60,7 +60,7 @@ module slot_walker_sync_mod
   private
   public :: walker_sync_if
   public :: walker_host_sweep_if, walker_sync_g_if
-  public :: Walker_to_host, Walker_to_device, Walker_host_sweep, Walker_sync_g, Walker_sync_add, Walker_sync_declare, &
+  public :: Walker_to_host, Walker_to_device, Walker_host_sweep, Walker_sync_g, Walker_sync_group, Walker_sync_add, Walker_sync_declare, &
        &    Walker_sync_pick, Walker_sync_on_device, Walker_sync_declare_settings
   public :: SYNC_G_MEASURE, SYNC_G_TAU_P_STAB, SYNC_G_TAU_P_END, SYNC_G_TAU_M, SYNC_G_WRAP
 
@@ -87,6 +87,12 @@ module slot_walker_sync_mod
        Integer, intent(in) :: point
        Logical, intent(out) :: on_dev
      end subroutine walker_sync_g_if
+     subroutine walker_sync_group_if(group, point, first)
+       import :: qmc_walker_t
+       Type(qmc_walker_t), intent(in) :: group(:)
+       Integer, intent(in) :: point
+       Integer, intent(out) :: first
+     end subroutine walker_sync_group_if
   end interface
 
   !> The slot: the chosen variant (null until Walker_sync_pick).
@@ -95,11 +101,14 @@ module slot_walker_sync_mod
   procedure(walker_host_sweep_if), pointer, protected :: Walker_host_sweep => null()
   procedure(walker_sync_g_if), pointer, protected :: Walker_sync_g => null()
 
+  procedure(walker_sync_group_if), pointer, protected :: Walker_sync_group => null()
+
   type :: proc_t
      procedure(walker_sync_if), pointer, nopass :: to_host => null()
      procedure(walker_sync_if), pointer, nopass :: to_device => null()
      procedure(walker_host_sweep_if), pointer, nopass :: host_sweep => null()
      procedure(walker_sync_g_if), pointer, nopass :: sync_g => null()
+     procedure(walker_sync_group_if), pointer, nopass :: sync_group => null()
   end type proc_t
 
   type(accel_variants_t), save :: variants
@@ -133,11 +142,12 @@ contains
 
   !> @brief Offers variant \p name with its \p to_host, \p to_device, \p host_sweep and \p sync_g, status ACCEL_STABLE or
   !> ACCEL_EXPERIMENTAL, \p on_device = .true. if it works on device-resident walker data.
-  subroutine Walker_sync_add(name, to_host, to_device, host_sweep, sync_g, status, on_device)
+  subroutine Walker_sync_add(name, to_host, to_device, host_sweep, sync_g, status, on_device, sync_group)
     character(len=*), intent(in) :: name
     procedure(walker_sync_if) :: to_host, to_device
     procedure(walker_host_sweep_if) :: host_sweep
     procedure(walker_sync_g_if) :: sync_g
+    procedure(walker_sync_group_if), optional :: sync_group
     integer, intent(in) :: status
     logical, intent(in) :: on_device
     integer :: i
@@ -146,6 +156,7 @@ contains
     procs(i)%to_device => to_device
     procs(i)%host_sweep => host_sweep
     procs(i)%sync_g => sync_g
+    if (present(sync_group)) procs(i)%sync_group => sync_group
   end subroutine Walker_sync_add
 
   !> @brief Declares the slot and its offered variants to the acceleration settings (before Accel_check).
@@ -168,6 +179,7 @@ contains
     Walker_to_device => procs(i)%to_device
     Walker_host_sweep => procs(i)%host_sweep
     Walker_sync_g => procs(i)%sync_g
+    Walker_sync_group => procs(i)%sync_group
   end subroutine Walker_sync_pick
 
   !> @brief .true. if the chosen variant works on device-resident walker data.

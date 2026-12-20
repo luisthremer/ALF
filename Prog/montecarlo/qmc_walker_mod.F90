@@ -79,7 +79,7 @@ Module qmc_walker_mod
   Use Langevin_HMC_mod, only: Langevin_HMC_type
   Use time_displaced_mod, only: Tau_workspace
   Use slot_measure_mod, only: Measure_workspace
-  Use device_memory_mod, only: Device_workspace
+  Use device_memory_mod, only: Device_workspace, residence
 
   Implicit none
   private
@@ -458,11 +458,19 @@ Module qmc_walker_mod
       If (this%member) Call Group_error("Group workspace in use")
       If (min(n,nfl,nw)<1) Call Group_error("Invalid group shape")
       If (int(n,int64)>huge(0_int64)/n/nfl/nw/16) Call Group_error("Group matrix extent overflow")
-      If (allocated(this%green)) then
-         If (all(shape(this%green)==[n,n,nfl,nw])) return
+      If (allocated(this%views)) then
+         If (allocated(this%green)) then
+            If (.not.residence%shape%with_local.and.all(shape(this%green)==[n,n,nfl,nw])) return
+         Else
+            If (residence%shape%with_local.and.size(this%views)==nw) return
+         Endif
          Call this%dealloc()
       Endif
-      Allocate(this%green(n,n,nfl,nw), this%phase(nw), this%views(nw), stat=status, errmsg=message)
+      If (residence%shape%with_local) then
+         Allocate(this%phase(nw), this%views(nw), stat=status, errmsg=message)
+      Else
+         Allocate(this%green(n,n,nfl,nw), this%phase(nw), this%views(nw), stat=status, errmsg=message)
+      Endif
       If (status/=0) Call Group_error(message)
     end Subroutine Group_prepare
 
@@ -470,7 +478,8 @@ Module qmc_walker_mod
     Subroutine Group_dealloc(this)
       Class(Group_workspace), intent(inout) :: this
       If (this%member) Call Group_error("Group workspace in use")
-      If (allocated(this%green)) Deallocate(this%green, this%phase, this%views)
+      If (allocated(this%green)) Deallocate(this%green)
+      If (allocated(this%views)) Deallocate(this%phase, this%views)
     end Subroutine Group_dealloc
 
     Subroutine Group_error(message)
@@ -491,12 +500,16 @@ Module qmc_walker_mod
          Call Walker_assert_ready(group(iw))
       Enddo
       Associate (work => group(1)%batch)
-         If (.not.allocated(work%green)) Call Group_error("Missing group workspace")
-         If (any(shape(work%green)/=[Ndim,Ndim,N_FL,size(group)])) Call Group_error("Wrong group shape")
+         If (.not.allocated(work%views)) Call Group_error("Missing group workspace")
+         If (size(work%views)/=size(group)) Call Group_error("Wrong group shape")
+         If (allocated(work%green).eqv.residence%shape%with_local) Call Group_error("Wrong group storage")
+         If (allocated(work%green)) then
+            If (any(shape(work%green)/=[Ndim,Ndim,N_FL,size(group)])) Call Group_error("Wrong group shape")
+         Endif
          work%active = .true.
          Do iw=1,size(group)
             group(iw)%batch%member=.true.
-            work%green(:,:,:,iw) = group(iw)%GR
+            If (allocated(work%green)) work%green(:,:,:,iw) = group(iw)%GR
             work%phase(iw) = group(iw)%Phase
             group(1)%batch%views(iw) = Bind_view(group(iw))
          Enddo
@@ -528,7 +541,7 @@ Module qmc_walker_mod
             Nullify(group(1)%batch%views(iw)%sigma,group(1)%batch%views(iw)%rng)
             Nullify(group(1)%batch%views(iw)%report)
             work%views(iw)%logical_id = -1
-            group(iw)%GR(:,:,:) = work%green(:,:,:,iw)
+            If (allocated(work%green)) group(iw)%GR(:,:,:) = work%green(:,:,:,iw)
             If (updated) group(iw)%Phase = work%phase(iw)
             group(iw)%batch%member=.false.
          Enddo

@@ -7,21 +7,19 @@ the device variants sit next to the code they replace.
 
 Walker groups (#31, done): every algorithm step takes a walker group (`walker_group_size` in the acceleration file,
 default 1). The slot interfaces of `Libraries/accelerate/slots/` already carry a trailing walker dimension `nw`; the
-Prog-type slots (`stab_scheme`, `time_displaced`, `langevin_forces`, `walker_sync`) take one walker. The walker loop of
+Prog-type slots for stabilisation, time-displaced measurements and walker synchronisation also offer resident operations. The walker loop of
 each step sits in one place (`qmc_sweep_mod`, `qmc_driver_mod`, `qmc_hooks_mod`) and calls the slot with one walker at a
 time (nw = 1) unless a step supports batching. One slot call per group (#327): a variant that serves a group in one call says so where it is offered
-(`takes_group = .true.` in `Propagate_slice_add`, `Local_update_add`; today the host variants `host` of `propagate_slice`
-and `standard` of `local_update`); the wrap step of a group of several walkers (`Wrap_slice` in `qmc_sweep_mod`) then
+(`takes_group = .true.` in `Propagate_slice_add`, `Local_update_add` or `Measure_add`). The wrap step of a group of several walkers (`Wrap_slice` in `qmc_sweep_mod`) then
 makes one call per slot and group (`Wrapgr_group`), if `Sweep_group_plan` allows it (both variants take a group, plain
 vertex loop, vertices diagonal with a discrete field). Otherwise it keeps the loop. Each owner has its own replay
 cursor, so replay can use the same host groups. The info file says which
 (`walker_group_size > 1` only) and counts the slices done in one call. A group of one always runs the code of a single
 walker. A run with `propagate_slice = noop` keeps the wrap loop. Equal-time measurement separately takes a
-group when the `measure` variant supports groups and `walker_sync` keeps G on the host. For grouped host calls in a
+group when `measure` and `walker_sync` agree on group storage. For grouped host calls in a
 `GPU=host` build set `gpu_disable = .true.`, `propagate_slice = "host"`, `Sequential_scheme = "standard_host"`,
 `measure = "host"` and `walker_sync = "host"` in the acceleration file. Disabling the device alone leaves the
-single-walker wrappers selected. The device path runs groups of one walker
-(`walker_group_size > 1` stops in `Device_setup`). Device kernels of one technology sit in
+single-walker wrappers selected. Active device groups require the experimental resident schedule in section 4. Device kernels of one technology sit in
 `Libraries/accelerate/backends/` and reach the device variants through the kernel table (#35, section 5).
 
 ## 1. The pieces
@@ -52,7 +50,7 @@ The vertex-block variant passes the proposed value and field type directly to `F
 `Field_Gama`. Its shared buffers are bound to the serial device queue until completion.
 Slots in `Libraries/accelerate/slots/` take the
 group as a trailing array dimension (`nw`); a variant that serves one walker stops a call with `nw > 1` itself (RA1).
-The Prog-type slots take one walker (group dimension: later, with a batched variant).
+The Prog-type slots keep their individual entry points. The resident schedule checks the group entry points before use.
 
 | Slot | Module | Host variant | Device variant (GPU builds) |
 |---|---|---|---|
@@ -78,7 +76,7 @@ stabilisation, not a slot. How to add a slot or variant: `docs/ai/readability/no
 
 The one module of `Prog/` that tests `ALF_GPU` for the algorithm's benefit (ADR 0007; the other device modules are
 whole-file device code). It offers the device variants of the slots, sets up and releases the device state
-(`Device_declare_*`, `Device_setup`, `Device_setup_stack`, `Device_finalize`), moves walkers in and out
+(`Device_declare_*`, `Device_setup`, `Device_setup_stack`, `Device_finalize_walkers`), moves walkers in and out
 (`Device_walker_store`, `Device_walker_load`) and flushes the device observables (`Device_obs_flush`). Without a device path it does nothing. `qmc_hooks_mod.F90` keeps the one-line wrappers `main.F90`
 calls (`Device_setup`, `_upload`, `_load`, `_store`, `_host_sweep`, `_obs_flush`; `Tempering_*`). `gpu_state_mod.F90` is the device mirror of the model and walker data (declared and mapped
 by `device_memory_mod`). What a backend cannot do is a limit it declares (`Accel_declare_limit`: `device_required`,
@@ -90,6 +88,67 @@ CI: `check_vendor_names.py` lists the modules allowed to test `ALF_GPU` (`DEVICE
 `Libraries/accelerate/device_memory_mod.F90` owns every device array (`Dev_map_<group>` / `Dev_unmap_<group>`); every copy
 is `Sync_to_device` / `Sync_to_host` with a name that says why; bytes per sweep and point are printed in the info file.
 Never `target update` or `target enter/exit data` in `Prog/` (KNOWN_ISSUES G14). Notes: `docs/ai/readability/notes/device-memory.md`.
+
+### Resident walker groups
+
+For the experimental finite-temperature sweep, use a serial device build with the default UDV
+layout. Set `N_walkers` in the simulation parameters and choose a width larger than one that
+divides this count. Four walkers can run in two groups of two with this acceleration file.
+
+```fortran
+&ACCEL
+  allow_experimental = .true.
+  gpu_resident = .true.
+  walker_group_size = 2
+  Sequential_scheme = "standard"
+  coverage_strict = .true.
+/
+```
+
+`gpu_resident` defaults to false. Leave it off at width one for individual device work.
+`gpu_execution_mod` checks the selected variants and the actual operator and observable plans before
+the first sweep. Use static checkerboard hopping or a single full dense operator with identity site
+order, sequential discrete diagonal rank-one updates, and observables implemented by the grouped
+helpers. With no interaction vertices the group still propagates and measures, with zero local updates.
+Both `Ltau=0` and `Ltau=1` use the same per-owner bin destinations. Projector, non-default
+stabilisation, low-rank and mixed updates, vertex-block execution, `gpu_hopd`, the individual slot
+timers and unsupported device backends are outside this route. A failed check ends the run.
+`GPU=host` exercises the schedule on the initial OpenMP device with host linear algebra.
+
+`Resident_plan` accounts for the shared tables, persistent state and observables for **all** owners,
+plus work for the active width and backend scratch. `Dev_resident_map` checks 80% of free device
+memory after context creation. On the initial device the budget is an arithmetic bound.
+`Execution_upload` publishes each owner's Green function, fields, phase and stack once. The
+physical position is `1 + logical_id - first_id` within one parameter group. The first flavour
+of position `i` is `1 + (i-1)*N_FL`, and the stack uses `N_FL_eff` in the same formula.
+The prepared draw storage belongs to that position. The legacy stream, proposals, acceptance
+and replay decisions stay with the host walker. A decision updates the host field and the
+corresponding device lane. Checkpoints consume the current fields and random stream.
+The old host Green matrices and factors stay invalid during a resident sweep.
+
+`Dev_resident_begin` validates the range and its generation. `Walker_sync_group` checks the
+locked members before a reader. `Dev_resident_end` waits for target tasks and the backend queue.
+Only then can another group reuse scratch. Flush the raw bin once before pooling in logical ID
+order. Teardown releases the observable tables and the complete set of mapped ranges.
+
+Read the plan and the final rows together. `GPU work` counts slice products, local ratios or
+vertex-block passes, stabilisation steps, equal-time samples, time-displaced passes and samples.
+A grouped call counts once. `width` gives the number of walkers it covers and `offload_width`
+is zero for initial-device execution or inactive work. The separate assistance column uses
+the coverage declarations. Host pivot ordering, scalar accumulation, decision work and bin
+output appear in the coverage or copy tables. The copy table separates setup from sweeps
+and counts explicit transfers by reason. `GPU mapped reductions` gives the logical payload
+in each direction of the individual observable and precision scalar reductions after setup.
+These OpenMP maps are separate from the explicit transfers. A compiler can initialise
+a reduction on the device or pass values with the kernel arguments. Use a trace to
+measure actual traffic, including launch arguments and the runtime's own copies.
+Require a clean exit and one `FIN TIME` in addition to the teardown report.
+
+Run the [resident checks](build.md#checking-resident-walker-groups) for the intended build.
+For larger lattices compare a short trajectory with the host variant and its half-wrap control.
+Equal checkpoints alone cannot establish numerical agreement. In particular, see
+[G7 and G9](../../KNOWN_ISSUES.md#resident-precision) for a cold-start Hubbard example with
+matching decisions and out-of-tolerance proposal weights and observables.
 
 ### Width-one walker ownership
 

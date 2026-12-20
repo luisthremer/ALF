@@ -64,7 +64,7 @@ module qmc_init_mod
   Use iso_fortran_env, only: error_unit
   Use qmc_setup_mod, only: Init_hdf5_file, Setup_model, Setup_walker_fields, Setup_update_schemes, Setup_continuous, Write_info_parameters, &
        &                   Write_info_start, Write_info_end, Setup_accel
-  Use device_path_mod, only: Device_retire, Device_finalize
+  Use device_path_mod, only: Device_finalize_walkers
   Use comm_mod, only: is_root, comm_world, comm_world_rank, comm_world_size, comm_size, comm_split, comm_init, comm_finalize, &
        &              comm_abort, mpi_enabled
   Use qmc_walker_mod, only: qmc_walker_t, Walker_layout, Walker_dealloc, Walker_assert_ready
@@ -134,10 +134,7 @@ contains
     Type(control_stats_t) :: totals
 
     scheme = walkers(1)%Langevin_HMC%get_Update_scheme()
-    Do iw = 2, size(walkers)
-       Call Device_retire(walkers(iw))
-    Enddo
-    Call Device_finalize(walkers(1),walkers(2:)%updates%gpu_counts)
+    Call Device_finalize_walkers(walkers)
     Call Replay_finish(walkers%report)
     Call Trace_finish(walkers%report)
     Call Control_summary(walkers%report,totals)

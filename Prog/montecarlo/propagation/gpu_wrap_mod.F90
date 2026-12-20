@@ -79,7 +79,9 @@ Module gpu_wrap_mod
   Use Hop_mod, only: hop_mod_mmthl, hop_mod_mmthl_m1, hop_mod_mmthlc, hop_mod_mmthr, hop_mod_mmthr_m1, &
        & hop_mod_symm, Propagate_slice_host
   Use accelerate_mod, only: Propagate_slice_add, Propagate_slice_on_device
-  Use linalg_mod, only: la_zgemm, la_zgemm_cr
+  Use linalg_mod, only: la_zgemm, la_zgemm_cr, la_zgemm_batch, LA_BATCH_SINGLE, LA_BATCH_GROUP, LA_BATCH_HOST
+  Use resident_layout_mod, only: Resident_error
+  Use device_memory_mod, only: residence, group_hop, hop_work, Dev_resident_origin, Dev_resident_active, Dev_resident_factor
   Use accel_config_mod, only: Accel_declare_flag, Accel_declare_number, Accel_get_int, Accel_get_log, ACCEL_EXPERIMENTAL, &
        & ACCEL_STABLE
   Use device_memory_mod, only: Dev_map_hopd, Dev_map_test, Dev_unmap_test, Dt => dev_test, g_d, hop_ac, hop_at, hop_aux, &
@@ -94,12 +96,18 @@ Module gpu_wrap_mod
 
   Private
   Public :: gpu_mmthr, gpu_mmthr_m1, gpu_mmthlc, gpu_mmthl, gpu_mmthl_m1, gpu_symm, gpu_symm_copy, gpu_symm_build
+  Public :: gpu_wrapur_group, gpu_wrapul_group
+  Public :: gpu_group_symm
+  Public :: gpu_tau_slice_group
+  Public :: gpu_group_hop_init, gpu_group_products, gpu_group_gemms
   Public :: gpu_hopd_on
   Public :: gpu_Vop_R, gpu_Vop_L, gpu_Vop_wrap, gpu_Vslice_R, gpu_Vslice_L, gpu_Vwrap_all, k_nd_rows, gpu_nd_wrap_seg, nd_work, nd_factors, nd_rows_d, nd_cols_d, hop_two_d, hop_fwd_fuse_ok
   Public :: gpu_wrapur_slices, gpu_wrapul_slices, gpu_wrapgr_up, gpu_wrapgr_do, gpu_propagate_slice
   Public :: gpu_wrap_hook, gpu_wrap_selftest
   Public :: gpu_dense_left_mode, gpu_tl, gpu_tr, gpu_vb, gpu_n_launch, gpu_n_lib, Wrap_declare_settings, gpu_fuse_n, gpu_fuse_on
 
+  Integer(int64), protected :: gpu_group_products=0, gpu_group_gemms=0
+  Integer(int64), protected, public :: gpu_group_slices=0, gpu_individual_slices=0, gpu_group_visits=0
   Integer, Save :: gpu_dense_left_mode = 0     ! 0 auto (v1 for nd <= 400, else v2), 1 complex copy + ZGEMM, 2 transposes + DGEMM (measured, ticket 204)
   Integer(int64), Save :: gpu_n_launch = 0, gpu_n_lib = 0    ! counters: target-region launches / linalg_mod calls issued here
   Logical, Save :: fault_order = .false.
@@ -409,7 +417,7 @@ Contains
        first = ga; last = gb; step = 1
     endif
     if (.not. hop_big(nf) .and. gb > ga .and. gpu_fuse_on() .and. .not. associated(kn_cb_left)) then
-       call k_hop_all(M, ld, ncol, ncol, first, last, step, k, .true.)      ! ticket #154: all groups in one launch
+       call k_hop_all(M, ld, ncol, ncol, first, last, step, k, .true.,1,1)      ! ticket #154: all groups in one launch
        gpu_n_launch = gpu_n_launch + 1
     elseif (.not. hop_big(nf)) then
        do g = first, last, step
@@ -447,7 +455,7 @@ Contains
        first = ga; last = gb; step = 1
     endif
     if (.not. hop_big(nf) .and. gb > ga .and. gpu_fuse_on() .and. .not. associated(kn_cb_right)) then
-       call k_hop_all(M, ld, Ndim, nrow, first, last, step, k, .false.)     ! ticket #154: all groups in one launch
+       call k_hop_all(M, ld, Ndim, nrow, first, last, step, k, .false.,1,1)     ! ticket #154: all groups in one launch
        gpu_n_launch = gpu_n_launch + 1
     elseif (.not. hop_big(nf)) then
        do g = first, last, step
@@ -703,20 +711,22 @@ Contains
 !> (left: M <- A M, n = nc = columns of M) or from the right (M <- M A, n = rows, nc = Ndim).  A left product acts on every column on its own
 !> and a right product on every row, so one thread per column / row applies all groups in order with the element bodies of
 !> k_cb_left_g / k_cb_right_g: the result of the per-group launches, bit for bit.
-  Subroutine k_hop_all(M, ld, nc, n, first, last, step, k, left)
+  Subroutine k_hop_all(M, ld, nc, n, first, last, step, k, left, nw, gap)
     Implicit none
-    Integer, intent(in) :: ld, nc, n, first, last, step, k
+    Integer, intent(in) :: ld, nc, n, first, last, step, k, nw, gap
     Logical, intent(in) :: left
-    Complex (Kind=Kind(0.d0)), intent(inout) :: M(ld,nc)
-    Integer :: j, g, e
-    !$omp target teams distribute parallel do private(g, e) OMP_TARGET_TL
-    do j = 1, n
+    Complex (Kind=Kind(0.d0)), intent(inout) :: M(ld,nc,1+(nw-1)*gap)
+    Integer :: j, g, e, lane, iw
+    !$omp target teams distribute parallel do private(g, e, j, iw) OMP_TARGET_TL
+    do lane = 0, n*nw-1
+       j = 1+mod(lane,n)
+       iw = 1+(lane/n)*gap
        do g = first, last, step
           do e = hop_gptr(g), hop_gptr(g+1) - 1
              if (left) then
-                call el_left_d(M, ld, j, j, e, k, hop_meta, hop_P, hop_Rval, hop_Cval)
+                call el_left_d(M(1,1,iw), ld, j, j, e, k, hop_meta, hop_P, hop_Rval, hop_Cval)
              else
-                call el_right_d(M, ld, j, j, 1, e, k, hop_meta, hop_P, hop_Rval, hop_Cval)
+                call el_right_d(M(1,1,iw), ld, j, j, 1, e, k, hop_meta, hop_P, hop_Rval, hop_Cval)
              endif
           enddo
        enddo
@@ -1354,29 +1364,34 @@ Contains
        call nd_slice(M, ld, ncol, nf, t, cop, 1, desc, 1)      ! P2.6.1: operator segments
        return
     endif
-    call k_vslice_R(M, ld, ncol, Ndim, nf, t, (cop == 'c' .or. cop == 'C'), desc, gpu_vb)
+    call k_vslice_R(M, ld, ncol, Ndim, nf, t, (cop == 'c' .or. cop == 'C'), desc, gpu_vb,1,1,0)
     gpu_n_launch = gpu_n_launch + 1
   end subroutine gpu_Vslice_R
 
-  Subroutine k_vslice_R(M, ld, ncol, nd, nf, t, cj, desc, vb)
+  Subroutine k_vslice_R(M, ld, ncol, nd, nf, t, cj, desc, vb, nw, gap, lt)
     Implicit none
     Integer, intent(in) :: ld, ncol, nd, nf, t, vb
+    Integer, intent(in) :: nw, gap, lt
     Logical, intent(in) :: cj, desc
-    Complex (Kind=Kind(0.d0)), intent(inout) :: M(ld,ncol)
+    Complex (Kind=Kind(0.d0)), intent(inout) :: M(ld,ncol,1+(nw-1)*gap)
+    Integer :: lane, plane, col
     Integer :: jb, nblk, j, j1, j2, r, pa, pb, p, q, n, i, sp, nact
     Complex (Kind=Kind(0.d0)) :: x, z, zq(4)
-    if (associated(kn_vslice_r)) then
+    if (nw==1 .and. associated(kn_vslice_r)) then
        call kn_vslice_r(nd, ncol, ld, nf, t, cj, desc, size(vr_ptr,1), size(V_meta,1), size(V_meta,2), size(nsigma_d,1), vr_ptr, vr_ent, &
-            & V_meta, V_type, nsigma_d, V_exp, M)
+            & V_meta, V_type, nsigma_d, V_exp, M(1,1,1))
        return
     endif
 
     nblk = (ncol + vb - 1) / vb
     ! thread (r, column block): the factors of row r are looked up once per thread when there are at most 4 of them
     ! (always in the models with one operator per site); more: per element, the same products in the same order
-    !$omp target teams distribute parallel do collapse(2) private(j1, j2, j, pa, pb, p, q, n, i, sp, nact, x, z, zq) OMP_TARGET_TL
-    do jb = 1, nblk
+    !$omp target teams distribute parallel do collapse(2) private(jb, plane, col, j1, j2, j, pa, pb, p, q, n, i, sp, nact, x, z, zq) OMP_TARGET_TL
+    do lane = 0, nblk*nw-1
        do r = 1, nd
+          jb = 1+mod(lane,nblk)
+          plane = 1+(lane/nblk)*gap
+          col = t+(lane/nblk)*lt
           pa = vr_ptr(r,nf); pb = vr_ptr(r+1,nf) - 1
           j1 = (jb-1)*vb + 1; j2 = min(ncol, jb*vb)
           if (pb >= pa) then
@@ -1390,7 +1405,7 @@ Contains
                    endif
                    n = vr_ent(1,p); i = vr_ent(2,p)
                    if (V_meta(4,n,nf) /= 1) then
-                      sp = nint(real(nsigma_d(n,t)))
+                      sp = nint(real(nsigma_d(n,col)))
                       z = V_exp(V_meta(3,n,nf) + i + (sp+V_type(n))*V_meta(1,n,nf))
                       if (cj) z = conjg(z)
                       nact = nact + 1
@@ -1398,15 +1413,15 @@ Contains
                    endif
                 enddo
                 do j = j1, j2
-                   x = M(r,j)
+                   x = M(r,j,plane)
                    do q = 1, nact
                       x = zq(q) * x
                    enddo
-                   M(r,j) = x
+                   M(r,j,plane) = x
                 enddo
              else
                 do j = j1, j2
-                   x = M(r,j)
+                   x = M(r,j,plane)
                    do q = 0, pb - pa
                       if (desc) then
                          p = pb - q
@@ -1415,13 +1430,13 @@ Contains
                       endif
                       n = vr_ent(1,p); i = vr_ent(2,p)
                       if (V_meta(4,n,nf) /= 1) then
-                         sp = nint(real(nsigma_d(n,t)))
+                         sp = nint(real(nsigma_d(n,col)))
                          z = V_exp(V_meta(3,n,nf) + i + (sp+V_type(n))*V_meta(1,n,nf))
                          if (cj) z = conjg(z)
                          x = z * x
                       endif
                    enddo
-                   M(r,j) = x
+                   M(r,j,plane) = x
                 enddo
              endif
           endif
@@ -1441,22 +1456,27 @@ Contains
        call nd_slice(M, ld, nrow, nf, t, cop, sign, desc, 2)   ! P2.6.1: operator segments
        return
     endif
-    call k_vslice_L(M, ld, nrow, Ndim, nf, t, (cop == 'c' .or. cop == 'C'), sign, desc, gpu_vb)
+    call k_vslice_L(M, ld, nrow, Ndim, nf, t, (cop == 'c' .or. cop == 'C'), sign, desc, gpu_vb,1,1,0)
     gpu_n_launch = gpu_n_launch + 1
   end subroutine gpu_Vslice_L
 
-  Subroutine k_vslice_L(M, ld, nrow, nd, nf, t, cj, sign, desc, vb)
+  Subroutine k_vslice_L(M, ld, nrow, nd, nf, t, cj, sign, desc, vb, nw, gap, lt)
     Implicit none
     Integer, intent(in) :: ld, nrow, nd, nf, t, sign, vb
+    Integer, intent(in) :: nw, gap, lt
     Logical, intent(in) :: cj, desc
-    Complex (Kind=Kind(0.d0)), intent(inout) :: M(ld,Ndim)
+    Complex (Kind=Kind(0.d0)), intent(inout) :: M(ld,Ndim,1+(nw-1)*gap)
+    Integer :: lane, plane, col
     Integer :: ib, nblk, c, i1, i2, i0, pa, pb, p, q, n, i, sp, nact
     Complex (Kind=Kind(0.d0)) :: x, z, zq(4)
 
     nblk = (nrow + vb - 1) / vb
-    !$omp target teams distribute parallel do collapse(2) private(i1, i2, i0, pa, pb, p, q, n, i, sp, nact, x, z, zq) OMP_TARGET_TL
-    do ib = 1, nblk
+    !$omp target teams distribute parallel do collapse(2) private(ib, plane, col, i1, i2, i0, pa, pb, p, q, n, i, sp, nact, x, z, zq) OMP_TARGET_TL
+    do lane = 0, nblk*nw-1
        do c = 1, nd
+          ib = 1+mod(lane,nblk)
+          plane = 1+(lane/nblk)*gap
+          col = t+(lane/nblk)*lt
           pa = vr_ptr(c,nf); pb = vr_ptr(c+1,nf) - 1
           i1 = (ib-1)*vb + 1; i2 = min(nrow, ib*vb)
           if (pb >= pa) then
@@ -1470,7 +1490,7 @@ Contains
                    endif
                    n = vr_ent(1,p); i = vr_ent(2,p)
                    if (V_meta(4,n,nf) /= 1) then
-                      sp = sign*nint(real(nsigma_d(n,t)))
+                      sp = sign*nint(real(nsigma_d(n,col)))
                       z = V_exp(V_meta(3,n,nf) + i + (sp+V_type(n))*V_meta(1,n,nf))
                       if (cj) z = conjg(z)
                       nact = nact + 1
@@ -1478,15 +1498,15 @@ Contains
                    endif
                 enddo
                 do i0 = i1, i2
-                   x = M(i0,c)
+                   x = M(i0,c,plane)
                    do q = 1, nact
                       x = zq(q) * x
                    enddo
-                   M(i0,c) = x
+                   M(i0,c,plane) = x
                 enddo
              else
                 do i0 = i1, i2
-                   x = M(i0,c)
+                   x = M(i0,c,plane)
                    do q = 0, pb - pa
                       if (desc) then
                          p = pb - q
@@ -1495,13 +1515,13 @@ Contains
                       endif
                       n = vr_ent(1,p); i = vr_ent(2,p)
                       if (V_meta(4,n,nf) /= 1) then
-                         sp = sign*nint(real(nsigma_d(n,t)))
+                         sp = sign*nint(real(nsigma_d(n,col)))
                          z = V_exp(V_meta(3,n,nf) + i + (sp+V_type(n))*V_meta(1,n,nf))
                          if (cj) z = conjg(z)
                          x = z * x
                       endif
                    enddo
-                   M(i0,c) = x
+                   M(i0,c,plane) = x
                 enddo
              endif
           endif
@@ -1728,6 +1748,200 @@ Contains
     enddo
   end subroutine k_wrap_range
 
+  !> @brief Apply all diagonal operators of one slice to a resident group.
+  !> @details Fields are indexed by physical owner even for compact scratch.
+  !> Left multiplication uses the row kernel, right multiplication the column kernel.
+  Subroutine gpu_Vslice_group(M,n,gap,nw,nf,first,t,cop,sign,desc,left)
+    Integer, intent(in) :: n,gap,nw,nf,first,t,sign
+    Character, intent(in) :: cop
+    Logical, intent(in) :: desc,left
+    Complex(Kind=Kind(0.d0)), intent(inout) :: M(n,n,*)
+    Integer :: column
+    Logical :: cj
+    Call Dev_resident_active(first,nw)
+    If (n/=Ndim .or. gap<1 .or. t<1 .or. t>Ltrot) Call Resident_error('invalid operator layout')
+    If (nf<1 .or. nf>N_FL) Call Resident_error('invalid operator flavour')
+    If (v_hasnd(nf)) Call Resident_error('nondiagonal operator in grouped slice')
+    If (residence%shape%nop==0) Return
+    column=t+(first-1)*Ltrot
+    cj=cop=='c' .or. cop=='C'
+    If (left) Then
+       If (sign/=1) Call Resident_error('invalid row operator sign')
+       Call k_vslice_R(M,n,n,n,nf,column,cj,desc,gpu_vb,nw,gap,Ltrot)
+    Else
+       Call k_vslice_L(M,n,n,n,nf,column,cj,sign,desc,gpu_vb,nw,gap,Ltrot)
+    Endif
+    gpu_n_launch=gpu_n_launch+1
+  End Subroutine
+
+  !> @brief Advance the right factors of a group across a wrap interval.
+  !> @details Keep the scalar order of hopping then ascending vertices.
+  Subroutine gpu_wrapur_group(U,n,gap,nw,nf,first,ntau,ntau1)
+    Integer, intent(in) :: n,gap,nw,nf,first,ntau,ntau1
+    Complex(Kind=Kind(0.d0)), intent(inout) :: U(n,n,*)
+    Integer :: t,fe
+    Do fe=1,N_FL_eff
+       If (Calc_Fl_map(fe)==nf) Exit
+    Enddo
+    Call Dev_resident_factor(U,n,gap,nw,fe,first,2)
+    If (ntau<0 .or. ntau1<ntau .or. ntau1>Ltrot) Call Resident_error('invalid wrap interval')
+    Do t=ntau+1,ntau1
+       Call gpu_hop_group(U,n,gap,nw,nf,1,.true.,.true.)
+       Call gpu_Vslice_group(U,n,gap,nw,nf,first,t,'n',1,.false.,.true.)
+    Enddo
+  End Subroutine
+
+  !> @brief Advance left factors in reverse time order.
+  !> @details Apply conjugated vertices in descending order before hopping.
+  Subroutine gpu_wrapul_group(U,n,gap,nw,nf,first,ntau,ntau1)
+    Integer, intent(in) :: n,gap,nw,nf,first,ntau,ntau1
+    Complex(Kind=Kind(0.d0)), intent(inout) :: U(n,n,*)
+    Integer :: t,fe
+    Do fe=1,N_FL_eff
+       If (Calc_Fl_map(fe)==nf) Exit
+    Enddo
+    Call Dev_resident_factor(U,n,gap,nw,fe,first,1)
+    If (ntau<0 .or. ntau1<ntau .or. ntau1>Ltrot) Call Resident_error('invalid wrap interval')
+    Do t=ntau1,ntau+1,-1
+       Call gpu_Vslice_group(U,n,gap,nw,nf,first,t,'c',1,.true.,.true.)
+       Call gpu_hop_group(U,n,gap,nw,nf,1,.true.,.false.)
+    Enddo
+  End Subroutine
+
+  !> @brief Advance all three moving matrices of a locked tau group.
+  !> @details The matrices use the simultaneous width. The diagonal operators
+  !> use the physical field columns starting at first. GTT takes the right
+  !> inverse product before the left forward product, as in TAU_M.
+  Subroutine gpu_tau_slice_group(first,nw,t)
+    Use device_memory_mod, only: GT0_d,G0T_d,GTT_d
+    Integer, intent(in) :: first,nw,t
+    Integer :: fe,nf
+    Call Dev_resident_active(first,nw)
+    If (.not.residence%shape%with_tau_solver .or. t<1 .or. t>Ltrot) Call Resident_error('invalid tau slice')
+    If (Ndim/=residence%shape%n .or. N_FL/=residence%shape%nfl) Call Resident_error('invalid tau dimensions')
+    Do fe=1,N_FL_eff
+       nf=Calc_Fl_map(fe)
+       Call forward(GT0_d(1,1,nf))
+       Call inverse(G0T_d(1,1,nf))
+       Call inverse(GTT_d(1,1,nf))
+       Call forward(GTT_d(1,1,nf))
+    Enddo
+  Contains
+    Subroutine forward(M)
+      Complex(Kind=Kind(0.d0)), intent(inout) :: M(Ndim,Ndim,*)
+      Call gpu_hop_group(M,Ndim,N_FL,nw,nf,1,.true.,.true.)
+      Call gpu_Vslice_group(M,Ndim,N_FL,nw,nf,first,t,'n',1,.false.,.true.)
+    End Subroutine
+    Subroutine inverse(M)
+      Complex(Kind=Kind(0.d0)), intent(inout) :: M(Ndim,Ndim,*)
+      Call gpu_hop_group(M,Ndim,N_FL,nw,nf,2,.false.,.true.)
+      Call gpu_Vslice_group(M,Ndim,N_FL,nw,nf,first,t,'n',-1,.false.,.false.)
+    End Subroutine
+  End Subroutine gpu_tau_slice_group
+
+  !> @brief Prepare optional full-size hopping matrices for batched products.
+  !> @details The shared flattened table fixes the order of all four matrices.
+  !> Give each batch member a disjoint read-only copy and reuse it across groups.
+  Subroutine gpu_group_hop_init()
+    Integer :: n,nf,e,k,i,off
+    gpu_group_slices=0
+    gpu_group_visits=0
+    gpu_group_products=0
+    gpu_group_gemms=0
+    If (.not.residence%shape%dense) Return
+    n=residence%shape%n
+    Do nf=1,residence%shape%nfl
+       e=hop_start(nf)
+       Do k=1,4
+          Do i=1,residence%shape%width
+             If (hop_meta(1,e)==2) Then
+                off=hop_meta(4,e)+(k-1)*n*n
+                group_hop(:,:,i,nf,k)=reshape(hop_Cval(off+1:off+n*n),[n,n])
+             Else
+                off=hop_aux(1,e)+(k-1)*n*n
+                group_hop(:,:,i,nf,k)=reshape(hop_Ac(off+1:off+n*n),[n,n])
+             Endif
+          Enddo
+       Enddo
+    Enddo
+    Call Sync_to_device('resident dense hopping',size(group_hop),group_hop)
+  End Subroutine
+
+  !> @brief Apply one ordered product to a group of matrices of flavour nf.
+  !> @details gap is in square planes. Each checkerboard thread handles one
+  !> row or column of one ID. Successive left and right calls are ordered.
+  !> A full dense element uses one strided product plus a grouped copy.
+  Subroutine gpu_hop_group(M,n,gap,nw,nf,k,left,desc)
+    Integer, intent(in) :: n,gap,nw,nf,k
+    Logical, intent(in) :: left,desc
+    Complex(Kind=Kind(0.d0)), intent(inout) :: M(n,n,1+(nw-1)*gap)
+    Integer :: a,b,step,method,ij,i,j,w
+    Integer(int64) :: pitch
+    If (nw/=residence%shape%width .or. n/=residence%shape%n .or. gap<=0) Call Resident_error('invalid product layout')
+    If (nf<1 .or. nf>residence%shape%nfl .or. k<1 .or. k>4) Call Resident_error('invalid hopping table')
+    a=hop_gstart(nf)
+    b=hop_gstart(nf+1)-1
+    If (b<a) Return
+    If (residence%shape%dense) Then
+       pitch=int(n,int64)*n
+       If (left) Then
+          Call la_zgemm_batch('N','N',n,n,n,z1,group_hop(:,:,:,nf,k),n,pitch,M,n,pitch*gap, &
+               & z0,hop_work,n,pitch,nw,method)
+       Else
+          Call la_zgemm_batch('N','N',n,n,n,z1,M,n,pitch*gap,group_hop(:,:,:,nf,k),n,pitch, &
+               & z0,hop_work,n,pitch,nw,method)
+       Endif
+       If (method<=0) Call Resident_error('unavailable hopping product')
+       If (nw>1 .and. method==LA_BATCH_SINGLE) Call Resident_error('individual hopping product')
+       !$omp target teams distribute parallel do private(i,j,w) map(OMP_DEV_ALLOC:M) OMP_TARGET_TL
+       Do ij=0,n*n*nw-1
+          i=1+mod(ij,n)
+          j=1+mod(ij/n,n)
+          w=ij/(n*n)
+          M(i,j,1+w*gap)=hop_work(i,j,1+w)
+       Enddo
+       If (method==LA_BATCH_GROUP) gpu_group_gemms=gpu_group_gemms+1
+       gpu_n_lib=gpu_n_lib+merge(nw,1,method==LA_BATCH_HOST)
+    Else
+       step=merge(-1,1,desc)
+       Call k_hop_all(M,n,n,n,merge(b,a,desc),merge(a,b,desc),step,k,left,nw,gap)
+    Endif
+    gpu_n_launch=gpu_n_launch+1
+    gpu_group_products=gpu_group_products+1
+  End Subroutine
+
+  !> @brief Apply both static half hops on disjoint measurement scratch.
+  !> @details All left factors commute with the right products. Preserve
+  !> descending order on each side, as in gpu_symm, for all group lanes.
+  Subroutine gpu_group_symm(M,n,nfl,nw,first)
+    Integer, intent(in) :: n,nfl,nw,first
+    Complex(Kind=Kind(0.d0)), intent(inout) :: M(n,n,nfl*nw)
+    Integer :: nf,fe
+    Call Dev_resident_active(first,nw)
+    If (n/=residence%shape%n.or.nfl/=residence%shape%nfl) Call Resident_error('invalid measurement dimensions')
+    Do fe=1,N_FL_eff
+       nf=Calc_Fl_map(fe)
+       Call gpu_hop_group(M(1,1,nf),n,nfl,nw,nf,3,.true.,.true.)
+       Call gpu_hop_group(M(1,1,nf),n,nfl,nw,nf,4,.false.,.true.)
+    Enddo
+  End Subroutine
+
+  !> @brief Propagate every computed flavour of the locked group.
+  !> @details Match the individual variant's left and right order. No host
+  !> matrix is gathered, including for groups after the first.
+  Subroutine propagate_group(G,n,nfl,nw,t,dir)
+    Integer, intent(in) :: n,nfl,nw,t,dir
+    Complex(Kind=Kind(0.d0)), intent(inout) :: G(n,n,nfl,nw)
+    Integer :: first,fe,nf
+    first=Dev_resident_origin(G,n,nfl,nw)
+    If (abs(dir)/=1 .or. t<1 .or. t>Ltrot) Call Resident_error('invalid hopping step')
+    Do fe=1,N_FL_eff
+       nf=Calc_Fl_map(fe)
+       Call gpu_hop_group(G(1,1,nf,1),n,nfl,nw,nf,1,dir>0,dir>0)
+       Call gpu_hop_group(G(1,1,nf,1),n,nfl,nw,nf,2,dir<0,dir>0)
+    Enddo
+  End Subroutine
+
 !> OpenMP offload variant of the slot propagate_slice (slot_propagate_mod): the hopping of slice t on the device copy G_d,
 !> B_T(t) G B_T(t)^-1 (dir = +1) or B_T(t)^-1 G B_T(t) (dir = -1), every walker of the group and computed flavour. Host data
 !> (GPU path off, the host sweeps of MALA, the host Langevin pass) goes to the host variant, as a la_* device variant leaves
@@ -1737,6 +1951,15 @@ Contains
     Integer, intent(in) :: n, nfl, nw, t, dir
     Complex (Kind=Kind(0.d0)), intent(inout) :: G(n, n, nfl, nw)
     Integer :: iw, nf_eff, nf
+    Integer(int64) :: launches,products
+    launches=gpu_n_launch
+    products=gpu_n_lib
+    if (residence%shape%owners>0) then
+       call propagate_group(G,n,nfl,nw,t,dir)
+       gpu_group_visits=gpu_group_visits+1
+       If (gpu_n_launch/=launches.or.gpu_n_lib/=products) gpu_group_slices=gpu_group_slices+1
+       return
+    endif
     if (.not. gpu_is_g_d(G)) then
        call Propagate_slice_host(G, n, nfl, nw, t, dir)
        return
@@ -1754,6 +1977,7 @@ Contains
           endif
        enddo
     enddo
+    If (gpu_n_launch/=launches.or.gpu_n_lib/=products) gpu_individual_slices=gpu_individual_slices+nw
   end subroutine gpu_propagate_slice
 
 !> Ticket #154: the hopping of propagate_slice on one flavour of G (n x n) in one serial region for small N: dir = +1
@@ -1894,7 +2118,7 @@ Contains
 !> time-displaced wraps, so these settings belong to no single variant.
   Subroutine Wrap_declare_settings()
     Implicit none
-    Call Propagate_slice_add('openmp_offload', gpu_propagate_slice, ACCEL_STABLE, .true.)
+    Call Propagate_slice_add('openmp_offload', gpu_propagate_slice, ACCEL_STABLE, .true., takes_group=.true.)
     Call Accel_declare_number('gpu_tl', 1, 1, huge(0), ACCEL_EXPERIMENTAL)
     Call Accel_declare_number('gpu_tr', 2, 1, huge(0), ACCEL_EXPERIMENTAL)
     Call Accel_declare_number('gpu_vb', 8, 1, huge(0), ACCEL_EXPERIMENTAL)

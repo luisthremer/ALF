@@ -137,6 +137,10 @@ Module gpu_stab_mod
   Implicit none
 
   Private
+  Public :: gpu_column_norm, is_nonfinite, div_re, gpu_scale_guard
+  Integer(int64), public, protected :: gpu_precision_map_bytes=0
+  Public :: h2_overflow_stop, PH_ABORT, gpu_tpup_entry
+  Public :: gpu_qr_phase, gpu_cgr_factor_phase, gpu_tracked_phase, gpu_lu_products, gpu_column_deviation
   Public :: gpu_stab_on, gpu_stab_setup, gpu_stab_finalize, gpu_stab_prepare, gpu_stab_require
   Public :: gpu_stab_wrapur, gpu_stab_wrapul, gpu_stab_exchange, gpu_stab_store_l, gpu_stab_cgr
   Public :: gpu_stab_reset_l, gpu_stab_reset_r, gpu_stab_reset_st, gpu_stab_put_udv, gpu_stab_untrack, gpu_stab_export_r
@@ -1140,26 +1144,48 @@ Contains
     Integer, intent(in) :: n, ld
     Complex (Kind=Kind(0.d0)), intent(in) :: U(ld,n)
     Real (Kind=Kind(0.d0)), intent(inout) :: nrm(n)
-    Integer :: i, j
-    Real (Kind=Kind(0.d0)) :: mx, s, v
-    !$omp target teams distribute parallel do private(i, mx, s, v) OMP_TARGET_TL
+    Integer :: j
+    !$omp target teams distribute parallel do OMP_TARGET_TL
     do j = 1, n
-       mx = 0.d0
-       do i = 1, n
-          mx = max(mx, abs(real(U(i,j))), abs(aimag(U(i,j))))
-       enddo
-       s = 0.d0
-       if (mx > 0.d0) then
-          do i = 1, n
-             v = real(U(i,j)) / mx
-             s = s + v*v
-             v = aimag(U(i,j)) / mx
-             s = s + v*v
-          enddo
-       endif
-       nrm(j) = mx*sqrt(s)
+       nrm(j) = gpu_column_norm(n,U(1,j))
     enddo
   end subroutine k_colnorm
+
+  !> @brief Scaled column norm for pre-pivoting on the device.
+  !> @details The bit test also catches invalid entries under fast math.
+  Real (Kind=Kind(0.d0)) Function gpu_column_norm(n,x) Result(norm)
+    !$omp declare target
+    Integer, intent(in) :: n
+    Complex (Kind=Kind(0.d0)), intent(in) :: x(n)
+    Integer :: i
+    Real (Kind=Kind(0.d0)) :: mx, s, v
+    mx = 0.d0
+    do i = 1, n
+       if (is_nonfinite(real(x(i))) .or. is_nonfinite(aimag(x(i)))) then
+          norm = transfer(int(z'7ff8000000000000',int64),0.d0)
+          return
+       endif
+       mx = max(mx,abs(real(x(i))),abs(aimag(x(i))))
+    enddo
+    s = 0.d0
+    if (mx > 0.d0) then
+       do i = 1, n
+          v = real(x(i)) / mx
+          s = s + v*v
+          v = aimag(x(i)) / mx
+          s = s + v*v
+       enddo
+    endif
+    ! A column can have finite components but a norm outside binary64.
+    ! sqrt(s) <= sqrt(2*n), so only very large mx can need the check.
+    if (mx > 2.d0**990) then
+       if (product_overflows(mx,sqrt(s))) then
+          norm = transfer(int(z'7ff8000000000000',int64),0.d0)
+          return
+       endif
+    endif
+    norm = mx*sqrt(s)
+  end function gpu_column_norm
 
   ! gpu_stab_bgs: column j of the m x nc panel Y is divided by s(j) = 2^e with ||Y(:,j)|| / 2^e in [0.5, 1) (exact: a power of
   ! two; e clamped to [-1021, 1021]); a zero or non-finite column keeps s(j) = 1.  One thread per column.  The exponent and the
@@ -1361,26 +1387,33 @@ Contains
     Implicit none
     ! D->H: NaN/Inf count and the extreme scales (testscale of UDV_State, 24 B)
     call Sync_to_host_r('scale test', 3, st_r(1))
-    if (st_r(1) > 0.5d0) then
+    call gpu_scale_guard(st_r(1),st_r(2),st_r(3))
+  end subroutine testscale_check
+
+  !> @brief Check the scale diagnostics of a single factorisation.
+  !> @details Width one and resident groups issue the same warnings.
+  Subroutine gpu_scale_guard(bad,largest,smallest)
+    Real (Kind=Kind(0.d0)), intent(in) :: bad,largest,smallest
+    if (bad > 0.5d0) then
        if (in_selftest) call selftest_fail('stab: NaN or Inf scale in decompose')
        write(error_unit,*)
        write(error_unit,*) "Error: At least one scale is NaN or Inf."
        write(error_unit,*) "       Switch to LOG is required."
        call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
     endif
-    if (st_r(2) > 0.1d0*huge(1.d0) .and. warn_once) then
+    if (largest > 0.1d0*huge(1.d0) .and. warn_once) then
        write(error_unit,*)
        write(error_unit,*) "Warning: Largest scale is approaching the largest representable value."
        write(error_unit,*) "         Consider switching to LOG."
        warn_once = .false.
     endif
-    if (st_r(3) < 10.d0*tiny(1.d0) .and. warn_once) then
+    if (smallest < 10.d0*tiny(1.d0) .and. warn_once) then
        write(error_unit,*)
        write(error_unit,*) "Warning: Smallest scale is approaching the smallest representable value."
        write(error_unit,*) "         Consider switching to LOG."
        warn_once = .false.
     endif
-  end subroutine testscale_check
+  end subroutine gpu_scale_guard
 
 !> Ticket #154: .true. when the chains of small stabilisation kernels run as one serial target region each: small N
 !> (gpu_fuse_on) and none of their kernels replaced by a backend (kernel table).
@@ -1404,7 +1437,6 @@ Contains
     Complex (Kind=Kind(0.d0)), intent(inout) :: U(n,n), D(n), cs(8), R(n,n), W(n,n), Q(n,n)
     Complex (Kind=Kind(0.d0)), intent(in) :: V(n,n), tau(n)
     Integer :: i, j
-    Complex (Kind=Kind(0.d0)) :: ph, dq
     !$omp target teams distribute parallel do num_teams(1) thread_limit(1)
     do ser_i = 1, 1
     do i = 1, n
@@ -1415,17 +1447,7 @@ Contains
           if (j >= i) U(i,j) = div_re(U(i,j), D(i))
        enddo
     enddo
-    ph = cmplx(1.d0, 0.d0, kind(0.d0))
-    dq = cmplx(1.d0, 0.d0, kind(0.d0))
-    do i = 1, n
-       ph = ph*U(i,i)
-       dq = dq*refl_det(tau(i))
-    enddo
-    if (sgn < 0) ph = -ph
-    if (.not. rside) ph = conjg(ph)
-    cs(1) = ph
-    cs(2) = cmplx(1.d0, 0.d0, kind(0.d0)) / ph
-    cs(6) = dq*ph
+    call gpu_qr_phase(n,U,n,sgn,.not.rside,cs,tau)
     do j = 1, n
        U(1,j) = cs(2)*U(1,j)
     enddo
@@ -1493,28 +1515,36 @@ Contains
 !====================================================================
 !  CGR
 !====================================================================
-#if !(defined(STAB3) || defined(STABLOG))
-  !> @brief H2 on the device path: the CGR phase is not finite; names the largest finite scales of the two UDV states (D->H, failure path only) and the LOG build, stops.
+  !> @brief Diagnose a non-finite scaled matrix or phase in the default CGR.
+  !> Report both working scales and, for a group, the failed member and flavour.
   !> @details Same cause and message as CGR_check_overflow of cgr1_mod (the default stabilisation forms DR(i) VR VL DL(j) in k_tpup, which leaves the double range at
   !> Beta of order 30 at U = 8). No check on the hot path: the phase is already on the host.
-  Subroutine h2_overflow_stop(nfe)
+  Subroutine h2_overflow_stop(nfe,owner,nf)
     Implicit none
     Integer, intent(in) :: nfe
+    Integer, intent(in), optional :: owner,nf
     Integer :: i
-    Real (Kind=Kind(0.d0)) :: xr, xl
+    Real (Kind=Kind(0.d0)) :: xr, xl, scale
     call Sync_to_host('overflow check', size(udw_D,1)*2, udw_D(1,1,nfe))
     xr = 0.d0; xl = 0.d0
-    do i = 1, s_N
-       if (Control_Is_Finite(abs(udw_D(i,2,nfe)))) xr = max(xr, abs(udw_D(i,2,nfe)))
-       if (Control_Is_Finite(abs(udw_D(i,1,nfe)))) xl = max(xl, abs(udw_D(i,1,nfe)))
+    do i = 1, size(udw_D,1)
+       ! An unscaled complex modulus can overflow on a finite factor.
+       scale = gpu_column_norm(1,udw_D(i,2,nfe))
+       if (Control_Is_Finite(scale)) xr = max(xr,scale)
+       scale = gpu_column_norm(1,udw_D(i,1,nfe))
+       if (Control_Is_Finite(scale)) xl = max(xl,scale)
     enddo
-    write(error_unit,'(A)') 'CGR (GPU path): the determinant phase is not finite; most likely the scaled matrix of the default stabilisation overflowed (H2).'
+    if (present(owner) .and. present(nf)) then
+       write(error_unit,'(A,I0,A,I0)') 'Resident group: non-finite CGR, walker=',owner,' flavour=',nf
+       write(error_unit,'(A)') '     The scaled matrix of the default stabilisation may have overflowed (H2).'
+    else
+       write(error_unit,'(A)') 'CGR (GPU path): the determinant phase is not finite; most likely the scaled matrix of the default stabilisation overflowed (H2).'
+    endif
     write(error_unit,'(A,ES11.3E3,A,ES11.3E3)') '     largest finite scales: right ', xr, ', left ', xl
     write(error_unit,'(A)') '     The inverse temperature is too large for the default stabilisation: configure with LOG (log scales, works on such inputs) or reduce Beta, U or Nwrap.'
     call info_line('GPU error: non-finite CGR phase, scaled matrix overflow (H2)')
     call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
   end subroutine h2_overflow_stop
-#endif
 
 !--------------------------------------------------------------------
 !> @brief
@@ -2010,16 +2040,27 @@ Contains
     Complex (Kind=Kind(0.d0)), intent(in) :: A(lda,n)
     Integer, intent(in) :: ipiv(n)
     Complex (Kind=Kind(0.d0)), intent(inout) :: cs(8)
-    Complex (Kind=Kind(0.d0)) :: raw, p
-    Real (Kind=Kind(0.d0)) :: amod
-    Integer :: i, sg
-    Logical :: zero
     if (associated(kn_det_phase)) then
        call kn_det_phase(n, lda, A, ipiv, cs)
        return
     endif
     !$omp target teams distribute parallel do num_teams(1) thread_limit(1)
     do ser_i = 1, 1
+    call gpu_lu_products(n,A,lda,ipiv,cs)
+    enddo
+  end subroutine k_det_phase
+
+  !> @brief Return the normalised and raw products of a pivoted LU.
+  !> @details gpu_lu_phase_select chooses between them on the host.
+  Subroutine gpu_lu_products(n,A,lda,ipiv,cs)
+    !$omp declare target
+    Integer, intent(in) :: n, lda, ipiv(n)
+    Complex (Kind=Kind(0.d0)), intent(in) :: A(lda,n)
+    Complex (Kind=Kind(0.d0)), intent(inout) :: cs(8)
+    Complex (Kind=Kind(0.d0)) :: raw, p
+    Real (Kind=Kind(0.d0)) :: amod
+    Integer :: i, sg
+    Logical :: zero
     raw = cmplx(1.d0, 0.d0, kind(0.d0))
     p = cmplx(1.d0, 0.d0, kind(0.d0))
     sg = 1
@@ -2041,8 +2082,7 @@ Contains
     if (zero) p = cmplx(0.d0, 0.d0, kind(0.d0))
     cs(4) = p
     cs(5) = raw
-    enddo
-  end subroutine k_det_phase
+  end subroutine gpu_lu_products
 
 !--------------------------------------------------------------------
 !> @brief
@@ -2135,12 +2175,20 @@ Contains
     Complex (Kind=Kind(0.d0)) :: det
     !$omp target teams distribute parallel do num_teams(1) thread_limit(1)
     do ser_i = 1, 1
-    det = conjg(conjg(dw(2))*dw(1))
-    det = det/abs(det)
+    det = gpu_tracked_phase(dw)
     if (bad == 1) det = -det
     cs(7) = det
     enddo
   end subroutine k_det_phase_u
+
+  !> @brief Phase from the tracked left and right determinants.
+  !> @details dw(1) belongs to U_L, dw(2) to U_R.
+  Complex (Kind=Kind(0.d0)) Function gpu_tracked_phase(dw) Result(det)
+    !$omp declare target
+    Complex (Kind=Kind(0.d0)), intent(in) :: dw(2)
+    det = conjg(conjg(dw(2))*dw(1))
+    det = det/abs(det)
+  end function gpu_tracked_phase
 
 !--------------------------------------------------------------------
 !> @brief
@@ -2416,14 +2464,27 @@ Contains
     Logical, intent(in) :: cj
     Complex (Kind=Kind(0.d0)), intent(in) :: U(ld,n), tau(n)
     Complex (Kind=Kind(0.d0)), intent(inout) :: cs(8)
-    Complex (Kind=Kind(0.d0)) :: ph, dq
-    Integer :: i
     if (associated(kn_phase)) then
        call kn_phase(n, ld, U, sgn, cj, tau, cs)
        return
     endif
     !$omp target teams distribute parallel do num_teams(1) thread_limit(1)
     do ser_i = 1, 1
+    call gpu_qr_phase(n,U,ld,sgn,cj,cs,tau)
+    enddo
+  end subroutine k_phase
+
+  !> @brief Phase of V and the tracked determinant of the new U.
+  !> @details All Householder kernels use the same permutation sign,
+  !> side-dependent conjugation and unit-modulus reflector factors.
+  Subroutine gpu_qr_phase(n,U,ld,sgn,cj,cs,tau)
+    !$omp declare target
+    Integer, intent(in) :: n, ld, sgn
+    Logical, intent(in) :: cj
+    Complex (Kind=Kind(0.d0)), intent(in) :: U(ld,n), tau(n)
+    Complex (Kind=Kind(0.d0)), intent(inout) :: cs(8)
+    Complex (Kind=Kind(0.d0)) :: ph, dq
+    Integer :: i
     ph = cmplx(1.d0, 0.d0, kind(0.d0))
     dq = cmplx(1.d0, 0.d0, kind(0.d0))
     do i = 1, n
@@ -2435,8 +2496,7 @@ Contains
     cs(1) = ph
     cs(2) = cmplx(1.d0, 0.d0, kind(0.d0)) / ph
     cs(6) = dq*ph
-    enddo
-  end subroutine k_phase
+  end subroutine gpu_qr_phase
 
   ! U(1,j) = cs(2) * U(1,j)   (ZSCAL of the first row of R with 1/Phase)
   Subroutine k_scale_row1(n, U, ld, cs)
@@ -2611,12 +2671,11 @@ Contains
     do ser_i = 1, 1
     do j = 1, n
        do i = 1, n
-          T(i,j) = Dr(i) * T(i,j) * Dl(j)
+          T(i,j) = tpup_product(Dr(i),T(i,j),Dl(j))
           T(i,j) = T(i,j) + R(i,j)
        enddo
     enddo
-    det = conjg(conjg(dw(2))*dw(1))
-    det = det/abs(det)
+    det = gpu_tracked_phase(dw)
     if (bad == 1) det = -det
     cs(7) = det
     if (nvar == 2) then
@@ -2640,8 +2699,8 @@ Contains
     Complex (Kind=Kind(0.d0)), intent(inout) :: T(n,n), Dl(n), cs(8), B(n,n)
     Complex (Kind=Kind(0.d0)), intent(in) :: tau(n), Us(n,n)
     Complex (Kind=Kind(0.d0)), intent(in) :: ph0
-    Complex (Kind=Kind(0.d0)) :: ph, z
-    Real (Kind=Kind(0.d0)) :: x, ph0r, ph0i
+    Complex (Kind=Kind(0.d0)) :: ph
+    Real (Kind=Kind(0.d0)) :: ph0r, ph0i
     Integer :: i, j
     ! ph0 enters as two reals (no complex scalar in a target region, KNOWN_ISSUES G5; no map(to:) copy per launch)
     ph0r = real(ph0, kind(0.d0)); ph0i = aimag(ph0)
@@ -2660,21 +2719,7 @@ Contains
     else
        ph = cmplx(ph0r, ph0i, kind(0.d0))
     endif
-    if (sgn < 0) ph = -ph
-    do i = 1, n
-       z = tau(i)
-       if (nvar == 1) then
-          ph = ph * T(i,i)/abs(T(i,i))
-       else
-          ph = ph * conjg(T(i,i))/abs(T(i,i))
-          z = conjg(z)
-       endif
-       if (z /= cmplx(0.d0, 0.d0, kind(0.d0))) then
-          x = abs(z)
-          z = 1.d0 - 2.d0 * (z/x) * (real(z)/x)
-          ph = ph * z/abs(z)
-       endif
-    enddo
+    ph = gpu_cgr_factor_phase(n,T,n,tau,nvar,sgn,ph)
     if (bad == 1) ph = -ph
     cs(3) = ph
     do j = 1, n
@@ -2700,8 +2745,7 @@ Contains
     Complex (Kind=Kind(0.d0)), intent(inout) :: Gd(n,n)
     Real (Kind=Kind(0.d0)), intent(inout) :: r(16), pw(n)
     Integer :: i, j, na, nb
-    Real (Kind=Kind(0.d0)) :: xm, xs, d, cs
-    Logical :: fa, fb
+    Real (Kind=Kind(0.d0)) :: xm, xs, cs
     !$omp target teams distribute parallel do num_teams(1) thread_limit(1)
     do ser_i = 1, 1
     do j = 1, n
@@ -2711,18 +2755,7 @@ Contains
     enddo
     xm = 0.d0; na = 0; nb = 0
     do j = 1, n
-       cs = 0.d0
-       do i = 1, n
-          fa = is_nonfinite(real(Gn(i,j))) .or. is_nonfinite(aimag(Gn(i,j)))
-          fb = is_nonfinite(real(Gt(i,j))) .or. is_nonfinite(aimag(Gt(i,j)))
-          if (fa) na = na + 1
-          if (fb) nb = nb + 1
-          if (.not. (fa .or. fb)) then
-             d = abs(Gn(i,j) - Gt(i,j))
-             cs = cs + d
-             xm = max(xm, d)
-          endif
-       enddo
+       call gpu_column_deviation(n,Gn(1,j),Gt(1,j),xm,cs,na,nb)
        pw(j) = cs
     enddo
     xs = 0.d0
@@ -2735,6 +2768,32 @@ Contains
     r(7) = real(nb, kind(0.d0))
     enddo
   end subroutine k_cgr_end
+
+  !> @brief Add one column to a matrix precision check in fixed row order.
+  !> @details Return its sum separately so each column can run independently.
+  Subroutine gpu_column_deviation(n,Gn,Gt,xm,cs,na,nb)
+    !$omp declare target
+    Integer, intent(in) :: n
+    Complex (Kind=Kind(0.d0)), intent(in) :: Gn(n), Gt(n)
+    Real (Kind=Kind(0.d0)), intent(inout) :: xm
+    Real (Kind=Kind(0.d0)), intent(out) :: cs
+    Integer, intent(inout) :: na,nb
+    Real (Kind=Kind(0.d0)) :: d
+    Logical :: fa,fb
+    Integer :: i
+    cs = 0.d0
+    do i = 1, n
+       fa = is_nonfinite(real(Gn(i))) .or. is_nonfinite(aimag(Gn(i)))
+       fb = is_nonfinite(real(Gt(i))) .or. is_nonfinite(aimag(Gt(i)))
+       if (fa) na = na + 1
+       if (fb) nb = nb + 1
+       if (.not. (fa .or. fb)) then
+          d = abs(Gn(i) - Gt(i))
+          cs = cs + d
+          xm = max(xm, d)
+       endif
+    enddo
+  end subroutine gpu_column_deviation
 
   ! B(i,j) = conjg(A(j,i))
   Subroutine k_ct(n, A, lda, B, ldb)
@@ -2795,6 +2854,57 @@ Contains
     enddo
   end subroutine k_colinv
 
+  ! Check x*y for finite nonnegative inputs without a division by a
+  ! near-limit factor. If their binary exponents sum to 1025, the two
+  ! significands in [1,2) decide whether the rounded product reaches 2^1024.
+  Logical Function product_overflows(x,y) Result(overflow)
+    !$omp declare target
+    Real (Kind=Kind(0.d0)), intent(in) :: x,y
+    Integer(int64), parameter :: fraction_mask=int(z'000fffffffffffff',int64), unit=int(z'3ff0000000000000',int64)
+    Integer :: e
+    Real (Kind=Kind(0.d0)) :: a,b
+    e = bits_exponent(x) + bits_exponent(y)
+    overflow = e > 1025
+    if (e == 1025) then
+       a = transfer(ior(iand(transfer(x,0_int64),fraction_mask),unit),0.d0)
+       b = transfer(ior(iand(transfer(y,0_int64),fraction_mask),unit),0.d0)
+       overflow = a*b >= 2.d0
+    endif
+  end function product_overflows
+
+  !> @brief Form one entry of the grouped default CGR, checking both scales.
+  !> @details D is real and positive. For extreme inputs check each product
+  !> in order. A non-finite sentinel reaches the usual column-norm transfer
+  !> and identifies the walker and flavour before QR, also with traps enabled.
+  Complex (Kind=Kind(0.d0)) Function gpu_tpup_entry(dr,v,dl,rhs) Result(t)
+    !$omp declare target
+    Complex (Kind=Kind(0.d0)), intent(in) :: dr,v,dl,rhs
+    Complex (Kind=Kind(0.d0)) :: scaled
+    Real (Kind=Kind(0.d0)) :: m,bad
+    m = max(abs(real(v)),abs(aimag(v)))
+    if (max(real(dr),real(dl),m) < 2.d0**340) then
+       t = tpup_product(dr,v,dl) + rhs
+    else
+       ! Use a scalar bit transfer. A constant array here can introduce
+       ! an address with no device symbol in the target procedure.
+       bad = transfer(int(z'7ff8000000000000',int64),0.d0)
+       t = cmplx(bad,0.d0,kind=kind(0.d0))
+       if (product_overflows(real(dr),m)) return
+       scaled = real(dr)*v
+       if (product_overflows(real(dl),max(abs(real(scaled)),abs(aimag(scaled))))) return
+       t = scaled*real(dl) + rhs
+    endif
+  end function gpu_tpup_entry
+
+  ! The individual kernels assign the scaled entry before adding the
+  ! right hand side. Moving the addition into this function changes
+  ! contraction in the width-one reconstruction under fast math.
+  Complex (Kind=Kind(0.d0)) Function tpup_product(dr,v,dl) Result(t)
+    !$omp declare target
+    Complex (Kind=Kind(0.d0)), intent(in) :: dr,v,dl
+    t = dr * v * dl
+  end function tpup_product
+
 #if !defined(STABLOG)
   ! default CGR: T(i,j) = Dr(i) * T(i,j) * Dl(j) + RHS(i,j)
   Subroutine k_tpup(n, T, R, Dr, Dl)
@@ -2810,7 +2920,7 @@ Contains
     !$omp target teams distribute parallel do collapse(2) OMP_TARGET_TL
     do j = 1, n
        do i = 1, n
-          T(i,j) = Dr(i) * T(i,j) * Dl(j)
+          T(i,j) = tpup_product(Dr(i),T(i,j),Dl(j))
           T(i,j) = T(i,j) + R(i,j)
        enddo
     enddo
@@ -2962,9 +3072,8 @@ Contains
     Complex (Kind=Kind(0.d0)), intent(in) :: T(ld,n), tau(n)
     Complex (Kind=Kind(0.d0)), intent(inout) :: cs(8)
     Complex (Kind=Kind(0.d0)), intent(in) :: ph0
-    Complex (Kind=Kind(0.d0)) :: ph, z
-    Real (Kind=Kind(0.d0)) :: x, ph0r, ph0i
-    Integer :: i
+    Complex (Kind=Kind(0.d0)) :: ph
+    Real (Kind=Kind(0.d0)) :: ph0r, ph0i
     if (associated(kn_cgr_phase)) then
        call kn_cgr_phase(n, ld, T, tau, cs, nvar, sgn, bad, ph0, dev)
        return
@@ -2979,6 +3088,23 @@ Contains
     else
        ph = cmplx(ph0r, ph0i, kind(0.d0))
     endif
+    ph = gpu_cgr_factor_phase(n,T,ld,tau,nvar,sgn,ph)
+    if (bad == 1) ph = -ph
+    cs(3) = ph
+    enddo
+  end subroutine k_cgr_phase
+
+  !> @brief Finish the CGR phase from the pre-pivoted Householder factors.
+  !> @details For variant 2 the input matrix was conjugate-transposed,
+  !> so both the diagonal and the reflectors must be conjugated here.
+  Complex (Kind=Kind(0.d0)) Function gpu_cgr_factor_phase(n,T,ld,tau,nvar,sgn,base) Result(ph)
+    !$omp declare target
+    Integer, intent(in) :: n, ld, nvar, sgn
+    Complex (Kind=Kind(0.d0)), intent(in) :: T(ld,n), tau(n), base
+    Complex (Kind=Kind(0.d0)) :: z
+    Real (Kind=Kind(0.d0)) :: x
+    Integer :: i
+    ph = base
     if (sgn < 0) ph = -ph
     do i = 1, n
        z = tau(i)
@@ -2994,10 +3120,7 @@ Contains
           ph = ph * z/abs(z)
        endif
     enddo
-    if (bad == 1) ph = -ph
-    cs(3) = ph
-    enddo
-  end subroutine k_cgr_phase
+  end function gpu_cgr_factor_phase
 
   ! scale test: r(1) = number of NaN or Inf scales, r(2) = Re D(1), r(3) = Re D(n)
   Subroutine k_testscale(n, D, r)
@@ -3060,6 +3183,7 @@ Contains
        enddo
        st_pw(j) = cs
     enddo
+    gpu_precision_map_bytes = gpu_precision_map_bytes + (storage_size(xm)+storage_size(na)+storage_size(nb))/8
     !$omp target teams distribute parallel do num_teams(1) thread_limit(1)
     do ser_i = 1, 1
     xs = 0.d0
@@ -3094,7 +3218,8 @@ Contains
 #endif
   end function state_finite
 
-  !> z / Re(d), the element operation of k_divrows, for the serial regions of ticket #154: both parts divided exactly, as the
+  !> @brief Divide a complex entry by a real scale.
+  !> @details z / Re(d), the element operation of k_divrows, for the serial regions of ticket #154: both parts divided exactly, as the
   !> kernel does (one paired division).  Without the two volatile copies -ffast-math turns the two divisions by the same
   !> number in serial code into 1/Re(d) and two multiplications (other rounding: measured with gfortran 16 on arm64).
   Complex (Kind=Kind(0.d0)) function div_re(z, d)
@@ -3106,6 +3231,8 @@ Contains
     div_re = cmplx(real(z)/x1, aimag(z)/x2, kind(0.d0))
   end function div_re
 
+  !> @brief Test a real value for NaN or infinity.
+  !> @details Inspect the exponent so fast math cannot discard the guard.
   Logical function is_nonfinite(x)
     Implicit none
     !$omp declare target
