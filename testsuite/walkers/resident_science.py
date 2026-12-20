@@ -272,6 +272,12 @@ def run(args):
     layout = ref.seed_layout(args.seed_probe)
     work = Path(args.work).resolve()
     work.mkdir(parents=True, exist_ok=True)
+    if args.resident_check == "statistics":
+        from resident_exact import statistics
+        # Preserve every bin for a failed or successful statistical test.
+        output = Path(tempfile.mkdtemp(prefix="rings-", dir=work))
+        print(f"Statistical evidence in {output}", flush=True)
+        return statistics(args, output, layout)
     with tempfile.TemporaryDirectory(dir=work) as tmp:
         if args.resident_check == "exact":
             from resident_exact import free_fermions

@@ -33,6 +33,7 @@ stop with REFUSED in its output: the device state per walker is not checked on t
 
 With --resident, check completed device work, transfers and refusals for fixed serial text runs.
 Add --resident-check natural or replay for independent runs, restarts or per-ID forced decisions.
+Use --resident-check exact for free fermions or statistics for the two interacting rings.
 With --a1, run the frozen production matrix in walker_reference.py (serial text, host variants).
 Supply --baseline-exe from the clean pinned checkout, built with matching compiler and flags,
 to additionally check single-walker production bytes. Otherwise comparisons use the current build only.
@@ -341,7 +342,7 @@ def main():
     ap.add_argument("--seed-probe", help="native seed_layout executable for --a1 or --mixed-restore")
     ap.add_argument("--baseline-exe", help="clean pinned production build for --a1")
     ap.add_argument("--mixed-restore", action="store_true", help="exercise the skipped walker load in a DEBUG device build")
-    ap.add_argument("--resident-check", choices=("natural", "replay", "exact"), help="compare resident runs against separate references")
+    ap.add_argument("--resident-check", choices=("natural", "replay", "exact", "statistics"), help="compare resident runs against separate references")
     ap.add_argument("--resident-reverse", help="test executable visiting resident groups in reverse order")
     ap.add_argument("--resident-debug", action="store_true", help="check the resident debug refusals")
     ap.add_argument("--resident", choices=("initial", "device"), help="check the resident schedule on the named target")

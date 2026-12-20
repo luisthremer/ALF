@@ -73,3 +73,58 @@ def free_fermions(args, root, layout):
             expect_failure("shifted chemical potential", lambda: free_check(trial, case, offset=0.01))
     print("Resident exact passed")
     return 0
+
+
+def ring_statistics(path, references, count):
+    """Same ratio jackknife and 4σ/2% limits as T15. A bin already pools all four owners."""
+    failed = []
+    for name, reference in references.items():
+        records = exact_lib.bins(path, name + "_scal")
+        require(len(records) == count, f"{path}: incomplete {name}")
+        require(all(abs(sign - 1.) <= 1.e-12 for _, sign in records), f"{path}: wrong {name} sign")
+        mean, error = exact_lib.jackknife(records, skip=1)
+        require(math.isfinite(mean) and math.isfinite(error) and error >= 0., f"{path}: invalid jackknife")
+        delta = abs(mean - reference)
+        z = delta / error if error else (0. if delta < 1.e-9 else math.inf)
+        precise = error <= 0.02 * max(1., abs(reference))
+        print(f"{path.name} {name} mean={mean:.12g} se={error:.9g} exact={reference:.12g} "
+              f"z={z:.5f} precise={precise}", flush=True)
+        if z > 4. or not precise:
+            failed.append(name)
+    return failed
+
+
+def statistics(args, root, layout):
+    # Four-site bipartite ring, exact sum over 4**8 HS configurations at the
+    # finite time step. The second case transforms one species into holes:
+    # at mu=0, (-2)n_up*(1-n_down) = 2*n_up*n_down - 2*n_up, sum <n_up>=2.
+    # This maps the repulsive spin decomposition to the attractive density
+    # decomposition field by field. The hopping and half filling are unchanged.
+    from ref_hubbard_enum import CASES, enumerate_hubbard
+    # A missing half of the sum can hide if the sign is also halved.
+    control = root / "sign-control"
+    control.mkdir()
+    (control / "Pot_scal").write_text("2 (0.5,0.) 0.5\n" * 100)
+    expect_failure("lost half of both sums", lambda: ring_statistics(control, {"Pot": 1.}, 100))
+    failures = []
+    for label, mz, coupling, mu, tau in (("ring4_U4_mu03", True, 4., 0.3, 0), ("ring4_U2_mu0", False, -2., 0., 1)):
+        exact = enumerate_hubbard(*CASES[label])
+        require(abs(exact.pop("avg_sign") - 1.) < 1.e-12, "unexpected sign problem in enumeration")
+        if not mz:
+            exact["Pot"] -= 4.
+            exact["Ener"] -= 4.
+        case = Hubbard(dict(Lattice_type="N_leg_ladder", L1=4, L2=1, ham_Tperp=0., Beta=1., Dtau=0.5,
+                            Nwrap=2, Phi_X=0., NSweep=25, NBin=100, Ltau=tau, Mz=mz, ham_U=coupling,
+                            ham_T=1., ham_chem=mu, Checkerboard=False, Symm=False))
+        for mode, width in (("host", 1), ("one", 1), ("two", 2), ("four", 4)):
+            run = f"ring-U{coupling:g}-{mode}"
+            print(f"{run} 100 bins x 25 sweeps x 4 IDs, discard 1 pooled bin, seeds={ref.SEEDS_BY_ID}", flush=True)
+            result = run_case(args, root, layout, case, run, width, disabled=mode == "host")
+            bad = ring_statistics(result.path, exact, 100)
+            failures.extend(f"{run}:{name}" for name in bad)
+            if mode == "four":
+                missed = ring_statistics(result.path, {"Pot": -exact["Pot"]}, 100)
+                require(missed == ["Pot"], "missed wrong-sign interaction energy")
+    require(not failures, f"outside predeclared band: {failures}")
+    print("Resident statistics passed")
+    return 0
