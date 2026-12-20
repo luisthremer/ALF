@@ -80,6 +80,7 @@ module device_memory_mod
 
   ! ---- synchronisation points ----
   Public :: Sync_to_device, Sync_to_host, Sync_to_device_r, Sync_to_host_r, Sync_to_device_i, Sync_to_host_i
+  Public :: Sync_to_device_addr
   Public :: Sync_sweep, Sync_write_info, Sync_reset, Sync_bytes, Sync_skipped
   Public :: SYNC_SETUP, SYNC_RUN
   Public :: Sync_count, SYNC_H2D, SYNC_D2H                                             ! copies a backend makes itself
@@ -427,6 +428,17 @@ contains
     If (count_point(name, D2H, n, 8)) Return
     !$omp target update from(x)
   end Subroutine Sync_to_host_r
+
+  !> @brief Copy a backend list of mapped matrix addresses.
+  !> @details The address kind determines the transfer size.
+  Subroutine Sync_to_device_addr(name,n,x)
+    Character(*), intent(in) :: name
+    Integer, intent(in) :: n
+    Integer(c_intptr_t), intent(in) :: x(n)
+    If (n<=0) Return
+    If (count_point(name,H2D,n,storage_size(x)/8)) Return
+    !$omp target update to(x)
+  End Subroutine
 
   !> @brief H->D of the n integers at x, point \p name.
   Subroutine Sync_to_device_i(name, n, x)

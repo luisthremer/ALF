@@ -44,6 +44,8 @@
 !--------------------------------------------------------------------
 module accel_backend_mod
   use linalg_mod, only: la_device_t, la_set_device, la_not_finite, la_qrpp_order, la_zgeqrf
+  use linalg_cuda_mod, only: cu_batch_workspace, cu_batch_reserve, cu_gemm_batch, cu_trsm_batch, &
+       & cu_geqrf_batch, cu_getrf_batch, cu_getri_batch
   use linalg_cuda_mod, only: cu_free_bytes, cu_zgemm, cu_zgemm_cr, cu_ztrsm, cu_zgeqrf, cu_zunmqr, cu_zgetrf, cu_zgetri, &
        &                     cu_qrpp_on_device, cu_colnorms, cu_permute_cols, la_cuda_sync, la_cuda_finalize
   use accel_config_mod, only: Accel_set_backend_label, Accel_declare_limit
@@ -62,6 +64,13 @@ contains
   subroutine Backend_install()
     type(la_device_t) :: t
     type(accel_kernels_t) :: k
+    t%batch%gemm => cu_gemm_batch
+    t%batch%geqrf => cu_geqrf_batch
+    t%batch%trsm => cu_trsm_batch
+    t%batch%getrf => cu_getrf_batch
+    t%batch%getri => cu_getri_batch
+    t%batch%workspace => cu_batch_workspace
+    t%batch%reserve => cu_batch_reserve
     t%gemm => d_zgemm
     t%gemm_cr => d_zgemm_cr
     t%trsm => d_ztrsm
