@@ -40,13 +40,20 @@ target_link_libraries(walkers-saved-seed ${LOWRANK_UNIT_PROG_OBJS} ${LOWRANK_UNI
 target_compile_options(walkers-saved-seed PRIVATE ${FLAG_LIST})
 target_include_directories(walkers-saved-seed PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../Prog"
   "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
-file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/saved-seed/Temp_0")
+# Keep text, HDF5 and rank layouts separate when the build directory is reused.
+set(SAVED_SEED_DIR "${CMAKE_CURRENT_BINARY_DIR}/saved-seed-${LOWRANK_BUILD}")
+if("${FLAG_LIST}" MATCHES "-DHDF5")
+  string(APPEND SAVED_SEED_DIR "-hdf5")
+else()
+  string(APPEND SAVED_SEED_DIR "-text")
+endif()
+file(MAKE_DIRECTORY "${SAVED_SEED_DIR}/Temp_0")
 if(LOWRANK_MPIRUN)
   add_test(NAME walkers-saved-seed COMMAND ${LOWRANK_MPIRUN} -np 1 $<TARGET_FILE:walkers-saved-seed>)
 else()
   add_test(NAME walkers-saved-seed COMMAND walkers-saved-seed)
 endif()
-set_tests_properties(walkers-saved-seed PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/saved-seed"
+set_tests_properties(walkers-saved-seed PROPERTIES WORKING_DIRECTORY "${SAVED_SEED_DIR}"
   ENVIRONMENT "OMP_NUM_THREADS=1" TIMEOUT 60)
 
 if(LOWRANK_MPIRUN)

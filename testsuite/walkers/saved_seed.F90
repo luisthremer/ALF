@@ -61,6 +61,10 @@ Program saved_seed
   Enddo
   Call random_seed(put=words)
   Call random_seed(get=before)
+  ! Put the intrinsic in a distinguishable state so a missing seed call must fail.
+  Call random_number(draws(1))
+  Call random_seed(get=actual)
+  If (all(actual == before)) Call fail('fresh control did not advance')
   Call Ranset([0])
   Call random_seed(get=actual)
   If (any(actual /= before)) Call fail('fresh zero expansion changed')
