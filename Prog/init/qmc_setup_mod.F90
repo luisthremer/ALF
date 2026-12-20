@@ -278,8 +278,10 @@ Module qmc_setup_mod
       Endif
       parameter_group = comm_world_rank()/comm_size(Group_Comm)
       first_id = comm_rank(Group_Comm)*N_w
-      Do iw = 1, N_w
-         Call Validate_field_input(source(iw), Group_Comm, parameter_group, first_id+iw-1, N_w > 1)
+      Call Validate_field_input(source(1), Group_Comm, parameter_group, first_id, skip_agreement=.false.)
+      Do iw = 2, N_w
+         Call Validate_field_input(source(iw), Group_Comm, parameter_group, first_id+iw-1, &
+              & skip_agreement=.true., first=source(1))
       Enddo
       Do iw = 1, N_w
          Call Stage_field_input(source(iw),N_op,Ltrot)

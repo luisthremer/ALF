@@ -112,12 +112,13 @@
 
 !-------------------------------------------------------------------
       !> @brief Resolve a legacy input without allocating fields, seeding or drawing.
-      !> @details All local inputs are resolved before installing any walker.
-      !> Width one retains the world-wide agreement before the seed distribution.
-      Subroutine Validate_field_input(source, Group_Comm, parameter_group, logical_id, several)
+      !> @details Agree once per rank on fresh or continued and once per group on the format.
+      !> Additional local owners use that first decision even if the directory changes.
+      Subroutine Validate_field_input(source, Group_Comm, parameter_group, logical_id, skip_agreement, first)
         Type(field_input_t), intent(out) :: source
         Integer, intent(in) :: Group_Comm, parameter_group, logical_id
-        Logical, intent(in) :: several
+        Logical, intent(in) :: skip_agreement
+        Type(field_input_t), intent(in), optional :: first
         Integer :: ISIZE, IRANK, irank_g, igroup, ich, n_have, my_have
         Character(64) :: File1, File1_h5
         Logical :: plain, binary
@@ -135,8 +136,13 @@
         write(FILE1_H5,  '(A,A)') trim(FILE1)  , ".h5"
         write(source%FILE_TG_H5,'(A,A)') trim(source%FILE_TG), ".h5"
 
-        INQUIRE (FILE=File1, EXIST=source%LCONF)
-        INQUIRE (FILE=File1_h5, EXIST=source%LCONF_H5)
+        If (present(first)) then
+           source%LCONF = first%LCONF
+           source%LCONF_H5 = first%LCONF_H5
+        Else
+           Inquire(file=File1,exist=source%LCONF)
+           Inquire(file=File1_h5,exist=source%LCONF_H5)
+        Endif
         IF (source%LCONF .and. source%LCONF_H5) THEN
            write(error_unit,*) "ERROR: Both plain text configuration file confin_0 and HDF5 file confin_0.h5 exists."
            write(error_unit,*) "   Delete one of them to remove ambiguity, program aborted!"
@@ -144,7 +150,7 @@
         ENDIF
         ! Rank 0 sends the seeds of the ranks that start fresh (below): all ranks must agree on whether the run starts
         ! fresh, else the receivers wait for ever (ticket #176: parameter set added to a restarted run).
-        if (.not. several) then
+        if (.not. skip_agreement) then
            my_have = 0
            if (source%LCONF .or. source%LCONF_H5) my_have = 1
            CALL comm_allreduce_sum_i4(my_have, n_have, comm_world())
@@ -166,6 +172,14 @@
               Call comm_barrier(comm_world())
               CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
            endif
+           If (hdf5_enabled .and. comm_size(Group_Comm)>1) then
+              Call comm_allreduce_sum_i4(merge(1,0,source%LCONF_H5), n_have, Group_Comm)
+              If (n_have/=0 .and. n_have/=comm_size(Group_Comm)) then
+                 Write(error_unit,*) 'ERROR: inconsistent restart formats within a parameter group'
+                 Flush(error_unit)
+                 Call Terminate_on_error(ERROR_FIELDS,__FILE__,__LINE__)
+              Endif
+           Endif
         endif
         If (.not. hdf5_enabled .and. source%LCONF_H5) then
            write(error_unit,*) "ERROR: HDF5 configuration file confin_0.h5 exists, even though program is compiled"

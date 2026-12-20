@@ -93,6 +93,37 @@ def main():
                 count=count, refuse="incomplete restart inventory")
             run("damaged-last", inputs={first: restart[first], last: b"bad\n"}, count=count, seeds=False,
                 refuse="cannot be opened as an HDF5 file" if suffix else "invalid legacy seed")
+        if args.ranks == 2 and not args.one_only:
+            # Give ranks different views without deriving any stream identity from placement.
+            # Both directories are complete in isolation. Either rank can claim the first.
+            for views in (["mode", "format"] if args.hdf5 else ["mode"]):
+                work = root / views
+                work.mkdir()
+                for label in ("first", "second"):
+                    folder = work / label
+                    folder.mkdir()
+                    text = re.sub(r"(?im)^[ \t]*N_walkers[ \t]*=.*$", "N_walkers = 2",
+                                  (reference / "parameters").read_text())
+                    (folder / "parameters").write_text(text)
+                    shutil.copyfile(args.start / "seeds", folder / "seeds")
+                    for i in range(4):
+                        if label == "first":
+                            (folder / f"confin_{i}{suffix}").write_bytes(restart["confin_0" + suffix])
+                        elif views == "format":
+                            # Format disagreement must precede payload access.
+                            (folder / f"confin_{i}").write_bytes(b"unreadable\n")
+                wrapper = ('if mkdir claimed 2>/dev/null; then cd first; else cd second; fi && '
+                           'exec "$0" > rank.out 2>&1')
+                cp = subprocess.run([*command[:-1], "sh", "-c", wrapper, command[-1]], cwd=work, timeout=180,
+                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=False)
+                logs = list(work.glob("*/rank.out"))
+                text = "".join(p.read_text(errors="replace") for p in logs)
+                expected = ("confin_0 exists in some parameter-set folders" if views == "mode" else
+                            "inconsistent restart formats within a parameter group")
+                if len(logs) != 2 or not cp.returncode or expected not in text or any(work.glob("*/confout_*")):
+                    failures.append(f"rank views {views} rc={cp.returncode} {text[-400:]}")
+                else:
+                    passed.append("rank-" + views)
     print("PASS", len(passed), "startup cases", *passed)
     if failures:
         raise AssertionError("\n".join(failures))
