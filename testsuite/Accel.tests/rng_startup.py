@@ -14,7 +14,7 @@ def require(condition, message):
         raise AssertionError(message)
 
 
-def check_text_records(run, restart, resumed):
+def check_text_records(run, restart, resumed, saved):
     # Start has one Hubbard field per site and slice. The native seed may span several records.
     nfields = 6 * 6 * 50
     records = restart["confin_0"].splitlines()
@@ -46,6 +46,21 @@ def check_text_records(run, restart, resumed):
     for name, value in [("slash-field", b"/"), ("null-field", b","), ("extra-field", b"1 2")]:
         run(name, inputs=inputs(seed, [fields[0], value, *fields[2:]]), refuse="invalid legacy field", seeds=False)
 
+    # Some list readers silently skip a semicolon or ignore part of a complex pair.
+    for label, model, valid, damaged in [
+            ("real", dict(Continuous=".true."), b"-.125D+00",
+             [b";", b"1.25;#ALF_RESTART", b"+.", b"1-"]),
+            ("pair", dict(ham_name='"Spin_Peierls"'), b"( +1.E0, .125-000 )",
+             [b"(1,,2)", b"(1,1,2)", b"(1 2,1)", b"(1,.)"])]:
+        fixture = saved(run(label, model=model))
+        rows = fixture["confin_0"].splitlines()
+        pos = len(rows) - nfields + 1 if label == "real" else next(i for i, row in enumerate(rows) if b"(" in row)
+        for i, value in enumerate([valid, *damaged]):
+            rows[pos] = value
+            case = {**fixture, "confin_0": b"\n".join(rows) + b"\n"}
+            run(f"{label}-{i}", model=model, inputs=case, seeds=i == 0,
+                refuse="invalid legacy field" if i else None)
+
 
 def main():
     parser = argparse.ArgumentParser()
@@ -63,7 +78,7 @@ def main():
     failures = []
     passed = []
 
-    def run(name, request=None, *, extra="", inputs=None, count=1, refuse=None, seeds=True):
+    def run(name, request=None, *, extra="", inputs=None, count=1, refuse=None, seeds=True, model=None):
         folder = root / name
         folder.mkdir()
         parameters = template
@@ -72,6 +87,7 @@ def main():
             edits["Accel_file"] = '"accel"'
             setting = "" if request is None else f'rng = "{request}"\n'
             (folder / "accel").write_text(f"&ACCEL\n{setting}{extra}/\n")
+        edits.update(model or {})
         for field, value in edits.items():
             parameters, n = re.subn(rf"(?im)^[ \t]*{field}[ \t]*=.*$", f"{field} = {value}", parameters)
             require(n == 1, f"{field} escaped the fixture")
@@ -145,7 +161,7 @@ def main():
         resumed = run("match", "fortran", inputs=restart)
         run("conflict", "philox", inputs=restart, refuse="conflicts with the saved RNG", seeds=False)
         if not args.hdf5:
-            check_text_records(run, restart, base)
+            check_text_records(run, restart, base, saved)
         run("marker", inputs={f"confin_{i}": b"#ALF_RESTART 2\n" for i in range(args.ranks)}, refuse="invalid legacy seed", seeds=False)
         if not args.hdf5 and not failures:
             require(saved(reference) == saved(auto) == saved(explicit), "changed fresh native trajectory")

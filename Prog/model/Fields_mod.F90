@@ -504,7 +504,7 @@
             Class (Fields)    , INTENT(INOUT) :: this
             CHARACTER (LEN=64), intent(in)    :: filename
 
-            INTEGER                :: K, I, NT, I1, ios, n
+            INTEGER                :: K, I, NT, I1, ios, n, comma
             Integer, allocatable, intent(out) :: SEED_VEC(:)
             Real (Kind=Kind(0.d0)) :: X
             Character (len=256)    :: line, detail
@@ -523,14 +523,17 @@
                      this%f(I,NT) = cmplx(real(I1,kind(0.d0)), 0.d0,kind(0.d0))
                   elseif (this%t(I) == 3)   then
                      Call Next_record('field',line)
-                     If (scan(trim(line),' ,/*')/=0) Call unreadable('field')
+                     If (.not.Complete_real(line)) Call unreadable('field')
                      Read(line,*,iostat=ios,iomsg=detail) X
                      If (ios/=0) Call unreadable('field')
                      this%f(I,NT) = cmplx(X,0.d0,kind(0.d0))
                   elseif (this%t(I) == 4)   then
                      Call Next_record('field',line)
                      n = len_trim(line)
-                     If (line(1:1)/='(' .or. index(line,')')/=n .or. scan(line,'/*')/=0) Call unreadable('field')
+                     comma = index(line,',')
+                     If (line(1:1)/='(' .or. line(n:n)/=')' .or. comma<=2 .or. comma>=n-1) Call unreadable('field')
+                     If (.not.Complete_real(line(2:comma-1)) .or. .not.Complete_real(line(comma+1:n-1))) &
+                          & Call unreadable('field')
                      Read(line,*,iostat=ios,iomsg=detail) this%f(I,NT)
                      If (ios/=0) Call unreadable('field')
                   Endif
@@ -585,6 +588,42 @@
               row=adjustl(row)
               detail='malformed record'
             End Subroutine Next_record
+
+            ! Some list readers accept a null real, a prefix or an extra component.
+            ! Check a complete decimal before conversion. A three-digit exponent
+            ! can have a sign without an E in legacy output.
+            Pure Logical Function Complete_real(token)
+              Character(*), intent(in) :: token
+              Character(*), parameter :: digits='0123456789'
+              Integer :: j, last
+              Logical :: point, have_digit
+              Complete_real=.false.
+              j=verify(token,' ')
+              If (j==0) return
+              last=len_trim(token)
+              If (scan(token(j:j),'+-')/=0) j=j+1
+              point=.false.
+              have_digit=.false.
+              Do while (j<=last)
+                 If (scan(token(j:j),digits)/=0) then
+                    have_digit=.true.
+                 Elseif (token(j:j)=='.' .and. .not.point) then
+                    point=.true.
+                 Else
+                    exit
+                 Endif
+                 j=j+1
+              Enddo
+              If (.not.have_digit) return
+              If (j<=last) then
+                 If (scan(token(j:j),'EeDd')/=0) j=j+1
+                 If (j>last) return
+                 If (scan(token(j:j),'+-')/=0) j=j+1
+                 If (j>last) return
+                 If (verify(token(j:last),digits)/=0) return
+              Endif
+              Complete_real=.true.
+            End Function Complete_real
 
             ! Some runtimes silently narrow out-of-range list-directed integers.
             ! Bound the decimal input before conversion, including the native minimum.
