@@ -40,7 +40,7 @@ message = {
     "reject-tau-owner": "inactive member",
     "reject-tau-dropped": "Group tau test: missing or repeated time",
     "reject-tau-swap": "Group tau test: wrong view",
-    "reject-tau-imag": "Group tau test: dense identity mismatch",
+    "reject-tau-imag": "Group tau test: imaginary GT0 mismatch at k=2 f=1 t=4",
     "reject-tau-sync": "missing tau precision transfer",
     "reject-h2": "non-finite CGR, walker=1 flavour=2",
     "reject-factor": "LU factorisation failed, walker=1 flavour=2",

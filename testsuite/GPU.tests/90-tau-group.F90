@@ -157,6 +157,7 @@ Contains
     Complex(dp), intent(in) :: gt0(:,:),g0t(:,:),g00(:,:),gtt(:,:)
     Complex(dp) :: a(Ndim,Ndim),b(Ndim,Ndim),eye(Ndim,Ndim),z(Ndim,Ndim),ref(Ndim,Ndim)
     Integer :: piv(Ndim),info
+    Logical :: injected,signature
     Call require(Control_All_Finite_Mat(gt0,Ndim) .and. Control_All_Finite_Mat(g0t,Ndim) .and. &
          & Control_All_Finite_Mat(g00,Ndim) .and. Control_All_Finite_Mat(gtt,Ndim),'non-finite sample')
     Associate(x=>h(k)%tau)
@@ -167,8 +168,17 @@ Contains
     Call product(k,f,t,Ltrot,b)
     Call product(k,f,0,0,eye)
     z=gt0
-    If (mode=='reject-tau-imag' .and. t==4 .and. k==2) z(1,1)=z(1,1)+(0.d0,1.d-4)
-    residual(1)=max(residual(1),maxval(abs(z-matmul(a,g00))))
+    injected=mode=='reject-tau-imag' .and. k==2 .and. f==1 .and. t==4
+    If (injected) z(1,1)=z(1,1)+(0.d0,1.d-4)
+    z=z-matmul(a,g00)
+    residual(1)=max(residual(1),maxval(abs(z)))
+    ! The negative control must find the signed error at its planted
+    ! entry. Every other entry and every earlier sample must still pass.
+    signature=.false.
+    If (injected) Then
+       z(1,1)=z(1,1)-(0.d0,1.d-4)
+       signature=maxval(abs(z))<tol
+    Endif
     residual(2)=max(residual(2),maxval(abs(matmul(g0t,a)-g00+eye)))
     residual(3)=max(residual(3),maxval(abs(matmul(eye+matmul(b,a),g00)-eye)))
     ! Solve the N by N system for GTT directly. Multiplying an already
@@ -183,8 +193,10 @@ Contains
     imaginary=max(imaginary,maxval(abs(aimag(gt0))))
     If (maxval(residual)>=tol .or. maxval(diff)>=tol) &
          & Write(error_unit,'(a,3i5,8es12.4)') 'k f t residual diff ',k,f,t,residual,diff
-    Call require(maxval(residual)<tol,'dense identity mismatch')
     Call require(maxval(diff)<tol,'host matrix mismatch')
+    Call require(maxval(residual(2:4))<tol,'dense identity mismatch')
+    If (signature) Call require(residual(1)<tol,'imaginary GT0 mismatch at k=2 f=1 t=4')
+    Call require(residual(1)<tol,'dense identity mismatch')
   End Subroutine
 End Module group_tau_reference
 
