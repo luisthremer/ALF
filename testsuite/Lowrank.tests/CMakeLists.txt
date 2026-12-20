@@ -51,6 +51,11 @@ target_include_directories(walkers-rng-state PRIVATE "${CMAKE_CURRENT_SOURCE_DIR
 add_test(NAME walkers-rng-state COMMAND walkers-rng-state)
 set_tests_properties(walkers-rng-state PROPERTIES TIMEOUT 60)
 
+add_executable(philox-owners philox_owners.F90)
+target_link_libraries(philox-owners ${LIB_LIST})
+target_compile_options(philox-owners PRIVATE ${FLAG_LIST})
+target_include_directories(philox-owners PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+
 # The two checkpoint readers must resume the intrinsic state, including word one equal to zero.
 add_executable(walker-events ../walkers/walker_events.F90)
 target_link_libraries(walker-events ${LOWRANK_UNIT_PROG_OBJS} ${LOWRANK_UNIT_HAM_OBJS} ${LIB_LIST})
@@ -119,6 +124,13 @@ add_test(NAME slot-local-update COMMAND ${LOWRANK_UNIT_COMMAND} slot WORKING_DIR
 # only with -DALF_LOWRANK_FULL_TESTS=ON).
 find_package(Python3 COMPONENTS Interpreter)
 if(Python3_FOUND)
+  set(owner_check ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/philox_owners.py $<TARGET_FILE:philox-owners>)
+  add_test(NAME philox-owners COMMAND ${owner_check})
+  set_tests_properties(philox-owners PROPERTIES TIMEOUT 90 PROCESSORS 4 ENVIRONMENT "OMP_DYNAMIC=FALSE")
+  if(LOWRANK_MPIRUN)
+    add_test(NAME philox-owners-mpi COMMAND ${owner_check} ${LOWRANK_MPIRUN})
+    set_tests_properties(philox-owners-mpi PROPERTIES TIMEOUT 60 PROCESSORS 2 ENVIRONMENT "OMP_NUM_THREADS=1")
+  endif()
   if(LOWRANK_BUILD STREQUAL "serial" AND NOT "${FLAG_LIST}" MATCHES "-DHDF5")
     add_test(NAME walker-replay-contract
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../walkers/replay_contract.py

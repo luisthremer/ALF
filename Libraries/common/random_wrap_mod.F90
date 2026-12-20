@@ -42,12 +42,12 @@ Module Random_Wrap
 !--------------------------------------------------------------------
    Use, intrinsic :: iso_fortran_env, only: int32, int64, compiler_version
    Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC, Is_finite
-   Use philox_mod, only: philox_t, philox_state_t
+   Use philox_mod, only: philox_t, philox_state_t, PHILOX_ROUNDS
    Implicit none
    Private
    Public :: legacy_rng_t, legacy_draw_t, Get_seed_Len, Ranset, Ranget, lcg, ranf_wrap, rang_wrap, nranf
    Public :: rng_state_t, RNG_FORTRAN, RNG_STATE_VERSION, RNG_FORTRAN_VERSION
-   Public :: RNG_PHILOX, RNG_PHILOX_VERSION
+   Public :: RNG_PHILOX, RNG_PHILOX_VERSION, Seed_philox
    Public :: Philox_uniform, Philox_index, Philox_pair
 
    Integer, parameter :: RNG_FORTRAN = 1, RNG_STATE_VERSION = 1, RNG_FORTRAN_VERSION = 1
@@ -174,13 +174,107 @@ Module Random_Wrap
        State_valid = .true.
      End Function State_valid
 
-     !> @brief Bind an idle handle to a fresh owner and generator.
-     !> @details The caller supplies the algorithm. Unknown tags never imply a default.
+     ! Version 1 maps a seed value and a persistent pair, never a lane.
+     ! Check the full input before conversion to the handle's integer kind.
+     Subroutine Fresh_cursor(cursor, seed, parameter_group, logical_id, ok)
+       Type(philox_t), intent(out) :: cursor
+       Integer(int64), intent(in) :: seed, parameter_group, logical_id
+       Logical, intent(out) :: ok
+       Type(philox_state_t) :: initial
+
+       ok = .false.
+       If (seed < -2147483648_int64 .or. seed > huge(0_int32)) return
+       If (min(parameter_group,logical_id)<0 .or. max(parameter_group,logical_id)>huge(0_int32)) return
+       initial%rounds = PHILOX_ROUNDS
+       initial%key = [modulo(seed,4294967296_int64),0_int64]
+       initial%counter = [0_int64,0_int64,logical_id,parameter_group]
+       Call cursor%install(initial,ok)
+     End Subroutine Fresh_cursor
+
+     ! Sort the 62-bit prefixes in eight stable byte passes. Work and
+     ! storage are linear in the inventory size, even for sparse IDs.
+     Logical Function Unique_prefixes(prefixes)
+       Integer(int64), intent(inout) :: prefixes(:)
+       Integer(int64), allocatable :: work(:)
+       Integer(int64) :: counts(0:255), i, n, slot
+       Integer :: shift, status
+       Character(160) :: message
+
+       Unique_prefixes = .false.
+       n = size(prefixes,kind=int64)
+       Allocate(work(n),stat=status,errmsg=message)
+       If (status/=0) return
+       Do shift=0,56,8
+          counts = 0
+          Do i=1,n
+             slot = ibits(prefixes(i),shift,8)
+             counts(slot) = counts(slot)+1
+          Enddo
+          Do slot=1,255
+             counts(slot) = counts(slot)+counts(slot-1)
+          Enddo
+          Do i=n,1,-1
+             slot = ibits(prefixes(i),shift,8)
+             work(counts(slot)) = prefixes(i)
+             counts(slot) = counts(slot)-1
+          Enddo
+          prefixes(:) = work
+       Enddo
+       Unique_prefixes = all(prefixes(2:)/=prefixes(:n-1))
+     End Function Unique_prefixes
+
+     !> @brief Bind a complete inventory of fresh Philox streams before placement.
+     !> @details Supply one seed value per persistent owner, in the same order as
+     !> the unbound destinations. For a dense set, resolve line N-ID first.
+     !> Only a single-owner job may use the scalar seed call instead. Continue
+     !> existing owners with snapshot/install, never by repeating this operation.
+     Subroutine Seed_philox(streams, seeds, parameter_groups, logical_ids, ok)
+       Type(legacy_rng_t), intent(inout) :: streams(:)
+       Integer(int64), intent(in) :: seeds(:), parameter_groups(:), logical_ids(:)
+       Logical, intent(out) :: ok
+       Type(philox_t), allocatable :: staged(:)
+       Integer(int64), allocatable :: prefixes(:)
+       Integer(int64) :: i, n, prior
+       Integer :: status
+       Character(160) :: message
+       Logical :: valid
+
+       ok = .false.
+       n = size(streams,kind=int64)
+       If (n==0 .or. size(seeds,kind=int64)/=n .or. size(parameter_groups,kind=int64)/=n .or. &
+            & size(logical_ids,kind=int64)/=n) return
+       Allocate(staged(n),prefixes(n),stat=status,errmsg=message)
+       If (status/=0) return
+       Do i=1,n
+          If (streams(i)%algorithm/=0) return
+          Call Fresh_cursor(staged(i),seeds(i),parameter_groups(i),logical_ids(i),valid)
+          If (.not.valid) return
+          ! Two checked 31-bit components fit without overlap. Ignore the
+          ! seed so even different keys cannot mask a duplicate owner.
+          prefixes(i) = shiftl(parameter_groups(i),31) + logical_ids(i)
+       Enddo
+       If (n>1) then
+          If (.not.Unique_prefixes(prefixes)) return
+       Endif
+
+       !$omp critical(alf_legacy_random)
+       Call Reserve_generations(n,prior,ok)
+       !$omp end critical(alf_legacy_random)
+       If (.not.ok) return
+       Do i=1,n
+          streams(i)%generation = prior+i
+          Call Bind_philox(streams(i),staged(i),int(parameter_groups(i)),int(logical_ids(i)),0_int64)
+       Enddo
+     End Subroutine Seed_philox
+
+     !> @brief Bind a standalone owner or perform the historical native second start.
+     !> @details A live handle cannot switch generators or rewind a Philox stream.
      Subroutine Stream_seed(this, algorithm, seed, parameter_group, logical_id, ok)
        Class(legacy_rng_t), intent(inout) :: this
        Integer, intent(in) :: algorithm, seed, parameter_group, logical_id
        Logical, intent(out) :: ok
        Integer, allocatable :: words(:)
+       Type(philox_t) :: cursor
        Integer :: k
        ok = .false.
        If (.not.this%idle() .or. .not.Valid_owner(parameter_group,logical_id)) return
@@ -191,6 +285,10 @@ Module Random_Wrap
           Allocate(words(k))
           Call Expand_seed([seed],words)
           Call Install_native(this,words,parameter_group,logical_id,0_int64,ok)
+       Case (RNG_PHILOX)
+          If (this%algorithm/=0) return
+          Call Fresh_cursor(cursor,int(seed,int64),int(parameter_group,int64),int(logical_id,int64),ok)
+          If (ok) Call Install_one_philox(this,cursor,parameter_group,logical_id,0_int64,ok)
        Case default
           return
        End select
@@ -278,13 +376,22 @@ Module Random_Wrap
 
      ! Called only within the installation lock. This counter identifies
      ! tickets across handle lifetimes, independently of the random sequence.
+     Subroutine Reserve_generations(count,prior,ok)
+       Integer(int64), intent(in) :: count
+       Integer(int64), intent(out) :: prior
+       Logical, intent(out) :: ok
+       prior = last_generation
+       ok = count<=huge(prior)-prior
+       If (ok) last_generation = prior+count
+     End Subroutine Reserve_generations
+
      Subroutine New_generation(this,ok)
        Class(legacy_rng_t), intent(inout) :: this
        Logical, intent(out) :: ok
-       ok = last_generation<huge(last_generation)
+       Integer(int64) :: prior
+       Call Reserve_generations(1_int64,prior,ok)
        If (.not.ok) return
-       last_generation = last_generation+1
-       this%generation = last_generation
+       this%generation = prior+1
        this%issued = 0
        this%retired = 0
      End Subroutine New_generation
@@ -295,17 +402,33 @@ Module Random_Wrap
        Logical, intent(out) :: ok
        Type(philox_t) :: staged
        Call staged%install(state%philox,ok)
-       If (.not.ok) return
+       If (ok) Call Install_one_philox(this,staged,state%parameter_group,state%logical_id,state%position,ok)
+     End Subroutine Install_philox
+
+     Subroutine Install_one_philox(this,staged,parameter_group,logical_id,position,ok)
+       Class(legacy_rng_t), intent(inout) :: this
+       Type(philox_t), intent(in) :: staged
+       Integer, intent(in) :: parameter_group, logical_id
+       Integer(int64), intent(in) :: position
+       Logical, intent(out) :: ok
        !$omp critical(alf_legacy_random)
        Call New_generation(this,ok)
        !$omp end critical(alf_legacy_random)
-       If (.not.ok) return
+       If (ok) Call Bind_philox(this,staged,parameter_group,logical_id,position)
+     End Subroutine Install_one_philox
+
+     ! The cursor and ticket generation are both ready. Nothing can fail here.
+     Subroutine Bind_philox(this,staged,parameter_group,logical_id,position)
+       Class(legacy_rng_t), intent(inout) :: this
+       Type(philox_t), intent(in) :: staged
+       Integer, intent(in) :: parameter_group, logical_id
+       Integer(int64), intent(in) :: position
        this%philox = staged
        this%algorithm = RNG_PHILOX
-       this%parameter_group = state%parameter_group
-       this%logical_id = state%logical_id
-       this%offset = state%position
-     End Subroutine Install_philox
+       this%parameter_group = parameter_group
+       this%logical_id = logical_id
+       this%offset = position
+     End Subroutine Bind_philox
 
      !> @brief Read raw Philox words at an idle decision boundary.
      !> @details Raw probes advance the block cursor only. Event offsets

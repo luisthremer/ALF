@@ -53,6 +53,7 @@ Program saved_seed
   Integer :: ierr
   Call MPI_Init(ierr)
 #endif
+  Call seed_lines()
   Call random_seed(size=k)
   Allocate(words(k),before(k),after(k),actual(k))
   seed = 8752143
@@ -125,6 +126,39 @@ Program saved_seed
 #endif
   Write(*,*) 'PASS saved_seed'
 Contains
+  ! Resolve the legacy dense association before placement. Compare both
+  ! readers and the Philox value for a permuted list of the same owners.
+  Subroutine seed_lines()
+    Use Fields_mod, only: Chain_seed
+    Use set_random, only: Set_Random_number_Generator
+    Use Random_Wrap, only: Seed_philox, rng_state_t
+    Character(64), parameter :: path = 'owner-seeds'
+    Integer, parameter :: lines(4) = [43,0,-1,1287]
+    Integer(int64), parameter :: ids(4) = [2_int64,0_int64,3_int64,1_int64], groups(4) = 0
+    Integer(int64) :: values(4)
+    Integer :: unit, j, id, actual_seed
+    Type(legacy_rng_t) :: native, streams(4)
+    Type(rng_state_t) :: state
+    Logical :: ok
+    Open(newunit=unit,file=path,status='replace',action='write')
+    Write(unit,'(i0)') lines
+    Close(unit)
+    Do j=1,4
+       id = int(ids(j))
+       values(j) = Chain_seed(path,id,4)
+       Call Set_Random_number_Generator(path,actual_seed,native,0,id,id,4)
+       If (values(j)/=lines(4-id) .or. actual_seed/=lines(4-id)) Call fail('seed line')
+       If (.not.native%owns(0,id)) Call fail('native identity')
+    Enddo
+    Call Seed_philox(streams,values,groups,ids,ok)
+    If (.not.ok) Call fail('permuted seed lines')
+    Do j=1,4
+       Call streams(j)%snapshot(state,ok)
+       If (.not.ok .or. .not.streams(j)%owns(0,int(ids(j)))) Call fail('mapped identity')
+       If (state%philox%key(1)/=modulo(int(lines(4-int(ids(j))),int64),4294967296_int64)) Call fail('mapped line')
+    Enddo
+  End Subroutine seed_lines
+
   Subroutine fail(reason)
     Use iso_fortran_env, only: error_unit
     Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
