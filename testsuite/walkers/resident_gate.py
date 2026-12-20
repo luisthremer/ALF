@@ -85,6 +85,9 @@ def verify(text, target, width, case, *, bins=2, sweeps=1, owners=4, window=(1, 
                     f"incorrect assistance for {slot}")
     if disabled:
         return
+    # Explicit standard scheme, no vertex blocks in these runs.
+    proposals = count * 2 * n * case.vertices
+    expect(text, "GPU local totals", proposals=proposals, ratios=proposals // width, passes=0, blocks=0)
     require("Host variants: 0 " in text, "unexpected host variant")
     require(re.findall(r"Sweeps \(walker sweeps\)\s*:\s*(\d+)", text) == [str(count)], "wrong sweep denominator")
     copies = re.findall(r"(?m)^[ \t]*(.+?)[ \t]+to (device|host)\s+(\d+)/(\d+)\s+(\d+)/(\d+)[ \t]*$", text)
@@ -111,12 +114,14 @@ def verify(text, target, width, case, *, bins=2, sweeps=1, owners=4, window=(1, 
     require(0 < sizes["total"] <= sizes["budget"], "memory budget exceeded")
     require(min(sizes[k] for k in ("shared", "state", "observables", "work")) > 0, "missing allocation")
     expect(text, "GPU resident batches", qr=(4+2*tau)*nstm*case.flavours*groups,
-           cgr=2*nstm*case.flavours*groups, flushes=bins, tau_samples=tau*(n+1)*groups)
-    for label, direction, expected in (("resident local determinants", "host", 2*n*case.vertices),
-                                       ("resident local decisions", "device", 2*n*case.vertices)):
+           cgr=2*nstm*case.flavours*groups, flushes=bins, tau_samples=tau*(n+1)*groups,
+           updates=proposals // width, wraps=case.flavours * (proposals // width))
+    for label, direction, words in (("resident local factors", "device", 2 * case.flavours),
+                                    ("resident local determinants", "host", case.flavours),
+                                    ("resident local decisions", "device", 2)):
         got = [(int(c), int(b)) for name, d, _, c, _, b in copies if name.strip() == label and direction == d]
-        if expected:
-            require(len(got) == 1 and got[0][0] == expected * groups and got[0][1] > 0, f"{label}: {got}")
+        if proposals:
+            require(got == [(proposals // width, 16 * words * proposals)], f"{label}: {got}")
         else:
             require(not got, f"inactive local step copied {label}")
     for name, _, _, calls, _, run in copies:
@@ -132,7 +137,7 @@ def check_mutations(text, target, width, case, **kwargs):
 
     changes = [edit("GPU work propagate_slice", "width", 1 if width > 1 else 2),
                edit("GPU work local_update", "offload_width", 0 if target == "device" else width),
-               text.replace("FIN TIME:", "aborted")]
+               edit("GPU local totals", "proposals", 1), text.replace("FIN TIME:", "aborted")]
     missing = r"resident setup G " if width > 1 else r"G, before the device update "
     changes.append(re.sub(r"(?m)^ +"+missing+r".+\n", "", text))
     if width > 1:

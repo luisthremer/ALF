@@ -48,6 +48,8 @@ class Result:
     bins: dict
     rates: list
     seconds: float
+    started_ns: int
+    ended_ns: int
 
 
 def parameters(repo):
@@ -125,6 +127,12 @@ def run_case(args, root, layout, case, label, width, *, ids=ref.SEEDS_BY_ID, edi
     if record or force is not None:
         changes["Debug_file"] = "debug"
     path = gate.setup(Path(args.repo).resolve(), root, label, width, case, ids=ids, edits=changes, disabled=disabled)
+    # prepare() has already expanded the generated acceleration comment.
+    # Keep the actual parameter files identical across benchmark routes.
+    inputs = path / "parameters"
+    text = inputs.read_text()
+    if text.startswith("! accel: "):
+        inputs.write_text(text.partition("\n")[2])
     if previous:
         for i in range(len(ids)):
             shutil.copyfile(previous.path / f"confout_{i}", path / f"confin_{i}")
@@ -135,9 +143,11 @@ def run_case(args, root, layout, case, label, width, *, ids=ref.SEEDS_BY_ID, edi
         for f in force.glob("replay_decisions*.txt"):
             shutil.copyfile(f, path / f.name)
     exe = Path(args.resident_reverse if reverse else args.exe).resolve()
+    started_ns = time.time_ns()
     start = time.perf_counter()
     rc = gate.execute(exe, path, None, 1)
     elapsed = time.perf_counter() - start
+    ended_ns = time.time_ns()
     bins, sweeps, wrap = (changes[k] for k in ("NBin", "NSweep", "Nwrap"))
     owners = len(ids)
     info, output = gate.outputs(path, rc, case, bins, owners, with_bins=True)
@@ -154,7 +164,7 @@ def run_case(args, root, layout, case, label, width, *, ids=ref.SEEDS_BY_ID, edi
         visits = re.findall(r"(?m)^\s*Resident order ([\d ]+)$", (path / "stdout").read_text())
         require([list(map(int, x.split())) for x in visits] == [[2, 3], [0, 1]] * (bins * sweeps),
                 f"{label}: order was {visits}")
-    return Result(path, info, states, output, rates, elapsed)
+    return Result(path, info, states, output, rates, elapsed, started_ns, ended_ns)
 
 
 def expect_failure(label, check):
@@ -272,6 +282,10 @@ def run(args):
     layout = ref.seed_layout(args.seed_probe)
     work = Path(args.work).resolve()
     work.mkdir(parents=True, exist_ok=True)
+    if args.resident_check == "benchmark":
+        from resident_benchmark import benchmark
+        output = Path(tempfile.mkdtemp(prefix=f"bench-L{args.resident_lattice}-", dir=work))
+        return benchmark(args, output, layout)
     if args.resident_check == "statistics":
         from resident_exact import statistics
         # Preserve every bin for a failed or successful statistical test.
