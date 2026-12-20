@@ -1315,6 +1315,8 @@ Contains
     Logical :: on_dev, reuse
     If (.not. Fields_views_valid(lanes, nw)) Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
     If (residence%shape%owners>0) Then
+       ! Finite-temperature sequential passes start at slice zero.
+       If (t0/=0.or.nt/=t) Call Resident_error('wrong measurement time')
        Call measure%reset(n,nfl,m_symm,.true.)
        Call measure_tau_group(lanes,GT0,G0T,G00,GTT,n,nfl,nw,phase,nt,t,weight,with_eq)
        measure%g00_same=.false.

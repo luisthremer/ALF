@@ -694,7 +694,7 @@ else()
     endforeach()
     if(NOT "${FLAG_LIST}" MATCHES "-DMPI")
       set(obs_negative_modes groupeq-cross groupeq-flush groupeq-dest groupeq-unflushed groupeq-layout groupeq-dims groupeq-live
-                             grouptau-nt grouptau-cross grouptau-dest)
+                             grouptau-nt grouptau-cross grouptau-dest grouptau-clock grouptau-origin)
       if(alf_debug_build)
         list(APPEND obs_negative_modes groupeq-skip groupeq-bin)
       endif()

@@ -121,7 +121,7 @@ Program Test_gpu_obs
        & 'groupeq-dest','groupeq-bin','groupeq-unflushed','groupeq-fixed','groupeq-layout','groupeq-dims','groupeq-live')
      Call run_case('sq2s',0)
   Case ('grouptau','grouptau-fixed','grouptau-four','grouptau-cross','grouptau-dest','grouptau-nt', &
-       & 'grouptau-dense','grouptau-with-eq')
+       & 'grouptau-dense','grouptau-with-eq','grouptau-clock','grouptau-origin')
      Call run_case('sq2s',0)
   Case ('grouptau-recon')
      Call run_case('pv',0)
@@ -504,7 +504,7 @@ contains
     Integer(int64) :: before,start_bytes,fixture_bytes
     Character(24) :: labels(64)
     Complex(dp), allocatable :: g(:,:,:,:),ref(:,:),got(:),again(:),pooled(:),out(:),work(:,:,:)
-    Complex(dp), allocatable :: tau(:,:,:,:,:),tw(:,:,:,:),last_tau(:,:,:)
+    Complex(dp), allocatable :: tau(:,:,:,:,:,:),tw(:,:,:,:),last_tau(:,:,:)
     Complex(dp) :: phase(4)
     Real(dp) :: weight,worst
     Logical :: initial,with_eq,recon
@@ -531,7 +531,7 @@ contains
     Call gpu_measure_group_setup()
     Call check_detached_plan()
     If (.not.gpu_measure_eq_dev().or.(gpu_measure_tau_dev().neqv.(lt==1))) n_fail=n_fail+1
-    If (lt==1) Allocate(tau(Ndim,Ndim,N_FL,4,4),tw(Ndim,Ndim,N_FL,4))
+    If (lt==1) Allocate(tau(Ndim,Ndim,N_FL,4,4,ntimes),tw(Ndim,Ndim,N_FL,4))
     Allocate(g(Ndim,Ndim,N_FL,4),work(Ndim,Ndim,N_FL))
     phase_d=1
     prepared_d=0
@@ -549,8 +549,10 @@ contains
        views(i)=field_view_t(lane(i)%sigma,lane(i)%rng,logical_id=ids(i))
        Call fill_random(g(:,:,:,i))
        If (lt==1) Then
-          Do im=1,4
-             Call fill_random(tau(:,:,:,i,im))
+          Do im=1,ntimes
+             Do j=1,4
+                Call fill_random(tau(:,:,:,i,j,im))
+             Enddo
           Enddo
        Endif
        f=1+(i-1)*N_FL
@@ -578,7 +580,7 @@ contains
              Call Measure_eq(walker%measure,views(i:i),work,Ndim,N_FL,1,[phase(i)],j,weight)
              Do im=1,ntimes
                 nt=(im-1)*Ltrot/2
-                tw=tau(:,:,:,i,:)
+                tw=tau(:,:,:,i,:,im)
                 with_eq=mode=='grouptau-with-eq'.and.nt==Ltrot
                 Call Measure_tau(walker%measure,views(i:i),tw(:,:,:,1),tw(:,:,:,2),tw(:,:,:,3),tw(:,:,:,4), &
                      & Ndim,N_FL,1,[phase(i)],nt,nt,0,weight,with_eq)
@@ -600,19 +602,6 @@ contains
           If (mode=='groupeq-dest') owners(lo)%data%scal(1)%owner_slot=hi
           If (mode=='groupeq-cross') Call Measure_eq(walker%measure,views(hi:lo:-1),G_d(1,1,f),Ndim,N_FL,width, &
                & phase(lo:hi),1,1.d0)
-          If (lt==1) Then
-             GT0_d=reshape(tau(:,:,:,lo:hi,1),shape(GT0_d))
-             G0T_d=reshape(tau(:,:,:,lo:hi,2),shape(G0T_d))
-             G00_d=reshape(tau(:,:,:,lo:hi,3),shape(G00_d))
-             GTT_d=reshape(tau(:,:,:,lo:hi,4),shape(GTT_d))
-             Call Sync_to_device('tau test input',size(GT0_d),GT0_d)
-             Call Sync_to_device('tau test input',size(G0T_d),G0T_d)
-             Call Sync_to_device('tau test input',size(G00_d),G00_d)
-             Call Sync_to_device('tau test input',size(GTT_d),GTT_d)
-             fixture_bytes=fixture_bytes+64_int64*Ndim*Ndim*N_FL*width
-             If (mode=='grouptau-cross') Call Measure_tau(walker%measure,views(lo:hi),G0T_d,GT0_d,G00_d,GTT_d, &
-                  & Ndim,N_FL,width,phase(lo:hi),0,0,0,1.d0,.false.)
-          Endif
           Do j=1,nrep(lo)
              weight=(2*j+ib)*0.25d0
              Call Measure_eq(walker%measure,views(lo:hi),G_d(1,1,f),Ndim,N_FL,width,phase(lo:hi),j,weight)
@@ -620,6 +609,22 @@ contains
              neq=neq+1
              Do im=1,ntimes
                 nt=(im-1)*Ltrot/2
+                ! Each displacement carries distinct complex matrices. Count only the fixture writes here.
+                GT0_d=reshape(tau(:,:,:,lo:hi,1,im),shape(GT0_d))
+                G0T_d=reshape(tau(:,:,:,lo:hi,2,im),shape(G0T_d))
+                G00_d=reshape(tau(:,:,:,lo:hi,3,im),shape(G00_d))
+                GTT_d=reshape(tau(:,:,:,lo:hi,4,im),shape(GTT_d))
+                Call Sync_to_device('tau test input',size(GT0_d),GT0_d)
+                Call Sync_to_device('tau test input',size(G0T_d),G0T_d)
+                Call Sync_to_device('tau test input',size(G00_d),G00_d)
+                Call Sync_to_device('tau test input',size(GTT_d),GTT_d)
+                fixture_bytes=fixture_bytes+64_int64*Ndim*Ndim*N_FL*width
+                If (mode=='grouptau-cross') Call Measure_tau(walker%measure,views(lo:hi),G0T_d,GT0_d,G00_d,GTT_d, &
+                     & Ndim,N_FL,width,phase(lo:hi),0,0,0,1.d0,.false.)
+                If (mode=='grouptau-clock') Call Measure_tau(walker%measure,views(lo:hi),GT0_d,G0T_d,G00_d,GTT_d, &
+                     & Ndim,N_FL,width,phase(lo:hi),Ltrot,Ltrot/2,0,weight,.false.)
+                If (mode=='grouptau-origin') Call Measure_tau(walker%measure,views(lo:hi),GT0_d,G0T_d,G00_d,GTT_d, &
+                     & Ndim,N_FL,width,phase(lo:hi),nt,nt,1,weight,.false.)
                 If (mode=='grouptau-nt') nt=Ltrot+1
                 If (mode=='grouptau-dest') owners(lo)%data%tau(1)%owner_slot=hi
                 with_eq=mode=='grouptau-with-eq'.and.nt==Ltrot
@@ -654,7 +659,14 @@ contains
                 owners(i)%data%tau(1)%Obs_Latt(:,Ltrot+1,:,:)=(0.d0,0.d0)
                 Call pack_owner(owners(i),again)
                 If (compare(ref(:,i),again,nblk,blk,blabel,'dropped tau')<1.d3*tol) n_fail=n_fail+1
-                owners(i)%data%tau(1)%Obs_Latt(:,Ltrot+1,:,:)=last_tau
+                Associate(x=>owners(i)%data%tau(1)%Obs_Latt)
+                  x(:,Ltrot+1,:,:)=x(:,Ltrot/2+1,:,:)
+                  x(:,Ltrot/2+1,:,:)=last_tau
+                  Call pack_owner(owners(i),again)
+                  If (compare(ref(:,i),again,nblk,blk,blabel,'exchanged tau slices')<1.d3*tol) n_fail=n_fail+1
+                  x(:,Ltrot/2+1,:,:)=x(:,Ltrot+1,:,:)
+                  x(:,Ltrot+1,:,:)=last_tau
+                End Associate
              Endif
              again=got
              again(2)=again(2)+(0.d0,0.01d0)

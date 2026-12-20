@@ -7,6 +7,8 @@ message = {
     "groupeq-dest": "crossed scalar destination",
     "groupeq-bin": "missing measurement transfer",
     "groupeq-unflushed": "unflushed measurements",
+    "grouptau-origin": "wrong measurement time",
+    "grouptau-clock": "wrong measurement time",
     "grouptau-cross": "wrong time-displaced matrix",
     "grouptau-dest": "crossed tau destination",
     "grouptau-nt": "invalid measurement displacement",
