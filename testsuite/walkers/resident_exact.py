@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 
 from resident_science import Hubbard, compare, expect_failure, run_case, tolerance
-from walker_reference import require
+from walker_reference import SEEDS_BY_ID, require
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "Exact.tests"))
 import exact_lib  # noqa: E402
@@ -118,7 +118,7 @@ def statistics(args, root, layout):
                             ham_T=1., ham_chem=mu, Checkerboard=False, Symm=False))
         for mode, width in (("host", 1), ("one", 1), ("two", 2), ("four", 4)):
             run = f"ring-U{coupling:g}-{mode}"
-            print(f"{run} 100 bins x 25 sweeps x 4 IDs, discard 1 pooled bin, seeds={ref.SEEDS_BY_ID}", flush=True)
+            print(f"{run} 100 bins x 25 sweeps x 4 IDs, discard 1 pooled bin, seeds={SEEDS_BY_ID}", flush=True)
             result = run_case(args, root, layout, case, run, width, disabled=mode == "host")
             bad = ring_statistics(result.path, exact, 100)
             failures.extend(f"{run}:{name}" for name in bad)
