@@ -195,7 +195,8 @@ contains
     if (ctx%n/=n .or. ctx%nfl/=nfl) call workspace_error('wrong shape')
     if (symm .neqv. allocated(ctx%prepared)) call workspace_error('wrong decomposition')
     if (symm) then
-       if (size(ctx%prepared,4)<merge(4,ctx%workers,tau)) call workspace_error('wrong scratch count')
+       if (tau .and. size(ctx%prepared,4)<4) call workspace_error('wrong shape for tau')
+       if (.not.tau .and. size(ctx%prepared,4)<ctx%workers) call workspace_error('wrong shape for equal-time workers')
     endif
   end subroutine measure_reset
 
