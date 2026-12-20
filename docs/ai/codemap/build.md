@@ -140,6 +140,43 @@ OMP_NUM_THREADS=1 ctest --test-dir testsuite/tests -R exact --output-on-failure
 - Valgrind (CI): `. ./configure.sh GNU devel noMPI; make program; cd Scripts_and_Parameters_files/test_valgrind;
   valgrind --leak-check=full --errors-for-leak-kinds=definite,indirect,possible --error-exitcode=1 ../../Prog/ALF.out`.
 
+### Checking resident walker groups
+
+Use a clean serial text build with the default UDV layout. Run from the repository root in one shell.
+The following local check uses the initial OpenMP device. It must report zero offload width.
+
+```bash
+export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
+source configure.sh GNU noMPI REPLAY GPU=host NO-INTERACTIVE
+make -j8 all
+b=testsuite/tests
+cmake -S testsuite -B "$b"
+cmake --build "$b" -j8
+ctest --test-dir "$b" -j1 --no-tests=error --output-on-failure -R '^gpu-resident-(execution|natural|exact)$'
+ctest --test-dir "$b" -j1 --no-tests=error --output-on-failure -R '^gpu-resident-replay$'
+```
+
+- `gpu-resident-execution` checks the schedule, counters and transfers. `gpu-resident-natural`
+  compares two bins with separate walkers and tests a restart from width two to four.
+  `gpu-resident-exact` uses free fermions. `gpu-resident-replay` needs REPLAY or DEBUG.
+  It forces each ID's recorded decisions and checks the unforced weights too.
+- For hardware evidence use the device's build settings, the machine lock and
+  `OMP_TARGET_OFFLOAD=MANDATORY`. Verify actual grouped launches with a separate trace.
+  Keep a clean production build for statistics and timings. Use a fresh CMake build directory
+  when changing options and clean the make build between configurations.
+- To include the interacting ring test, configure CMake with `-DALF_EXACT_TESTS=ON`.
+  Run `gpu-resident-exact-statistics` once per planned sample and retain the bins on failure.
+  Investigate a failed statistical test before any further measurement.
+- `-DALF_RESIDENT_BENCHMARKS=ON` adds four long tests to CTest. Select one size at a time,
+  for example `ctest --test-dir "$b" -j1 -V --no-tests=error -R '^gpu-resident-benchmark-L12$'`.
+  Each case starts from the same four warmed checkpoints at every width, with four balanced
+  orders and a separate half-wrap host control. A failed comparison suppresses the case's
+  speed summary. Both `rings-*` and `bench-L*-*` directories remain under
+  `$b/GPU.tests/resident_runs/`. Archive them before cleaning.
+
+See [resident settings and coverage](accelerate.md#resident-walker-groups) and the
+[host-derived tolerance](../../gpu-tolerance-rule.md).
+
 ### testsuite/ contents
 - `testsuite/AUDIT.md`: per test directory what it compares against, backend, strength (independent reference /
   self-consistency / rule / cannot fail) and pipeline; checked by ctest `audit-table`.

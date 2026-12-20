@@ -144,6 +144,12 @@ a reduction on the device or pass values with the kernel arguments. Use a trace 
 measure actual traffic, including launch arguments and the runtime's own copies.
 Require a clean exit and one `FIN TIME` in addition to the teardown report.
 
+Run the [resident checks](build.md#checking-resident-walker-groups) for the intended build.
+For larger lattices compare a short trajectory with the host variant and its half-wrap control.
+Equal checkpoints alone cannot establish numerical agreement. In particular, see
+[G7 and G9](../../KNOWN_ISSUES.md#resident-precision) for a cold-start Hubbard example with
+matching decisions and out-of-tolerance proposal weights and observables.
+
 ### Width-one walker ownership
 
 `walker%device%g` is the explicit `G_mirror_t` for one walker's host `GR`. `G_d` is mapped once.
