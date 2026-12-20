@@ -70,6 +70,9 @@ module device_memory_mod
   Use iso_c_binding, only: c_intptr_t, c_loc
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
   Use linalg_mod, only: la_device_sync
+  Use resident_layout_mod, only: resident_shape_t, resident_plan_t, Resident_plan, Resident_error, Resident_add
+  Use accel_kernels_mod, only: kn_free_bytes
+  !$ Use omp_lib, only: omp_is_initial_device
   Use debug_config_mod, only: Debug_get
   Use config_text_mod, only: CFG_VLEN
   Implicit none
@@ -86,7 +89,7 @@ module device_memory_mod
   Public :: V_meta, V_type, V_P, V_exp, V_U, V_M, V_E, V_g, V_phi4, nsigma_d, nsigma_t
   Public :: G_d, udv_U, udv_V, udv_D, udv_L, udw_U, udw_V, udw_D, udw_L, GT0_d, G0T_d, GTT_d
   Public :: scr_c, scr_vec, scr_r, scr_ipiv, scr_work
-  Public :: Dev_map_state, Dev_unmap_state, Dev_map_g, Dev_unmap_g
+  Public :: Dev_model_bytes, Dev_map_state, Dev_unmap_state, Dev_map_g, Dev_unmap_g
   ! ---- kernel work arrays ----
   Public :: Hd, Dev_map_hopd                                                           ! gpu_wrap_mod
   Public :: dev_test, Dev_map_test, Dev_unmap_test                                     ! self-tests of gpu_wrap_mod
@@ -153,11 +156,31 @@ module device_memory_mod
      procedure :: release => g_release
   End type G_mirror_t
 
+  ! One physical entry per resident ID. Only allocation state and a monotonically
+  ! increasing stamp live here. Each walker carries its own capability.
+  Type, public :: resident_range_t
+     Private
+     Integer :: pos=0
+     Integer(int64) :: stamp=0
+  End type
+  Type :: mapping_t
+     Integer(int64) :: stamp=0
+     Logical :: pending=.false., host_valid=.false.
+  End type
+  Type(mapping_t), allocatable :: mapped(:)
+  Integer(int64) :: next_stamp=0
+  Type(resident_plan_t), protected, public :: residence
+  Complex(Kind=Kind(0.d0)), allocatable, public :: phase_d(:,:)
+  Real(Kind=Kind(0.d0)), allocatable, public :: prepared_d(:,:)
+  Public :: Dev_resident_map, Dev_resident_publish, Dev_resident_begin, Dev_resident_end
+  Public :: Dev_resident_check, Dev_resident_fetch, Dev_resident_unmap, Dev_resident_host_valid
+
   !> @brief Per-walker device state for width-one execution.
   !> @details The mapping is shared. Its exclusive G lease also covers the
   !> numeric scratch used from tau begin until the final synchronisation.
   Type, public :: Device_workspace
      Type(G_mirror_t) :: g
+     Type(resident_range_t) :: range
      Logical :: stack_on_device=.false., host_sweep=.false., tau_active=.false.
      Real (Kind=Kind(0.d0)), allocatable :: t_rw(:), st_rw(:)
      Complex (Kind=Kind(0.d0)), allocatable :: st_work(:), bg_hc(:,:)
@@ -460,6 +483,305 @@ contains
   ! Residency: device allocation of each group of arrays (the host arrays are allocated and filled by their module first)
   !====================================================================
 
+  !> @brief Bytes of the immutable model tables, including any padding.
+  !> @details Measure the actual flattened model after construction. Mutable
+  !> fields are counted per owner by Resident_plan. Each table is uploaded
+  !> by an explicit-shape Sync_* call with a default integer element count.
+  Integer(int64) Function Dev_model_bytes() Result(total)
+    total=0
+    Call table(size(hop_start,kind=int64),storage_size(hop_start)/8)
+    Call table(size(hop_meta,kind=int64),storage_size(hop_meta)/8)
+    Call table(size(hop_P,kind=int64),storage_size(hop_P)/8)
+    Call table(size(hop_Rval,kind=int64),storage_size(hop_Rval)/8)
+    Call table(size(hop_Cval,kind=int64),storage_size(hop_Cval)/8)
+    Call table(size(V_meta,kind=int64),storage_size(V_meta)/8)
+    Call table(size(V_type,kind=int64),storage_size(V_type)/8)
+    Call table(size(V_P,kind=int64),storage_size(V_P)/8)
+    Call table(size(V_exp,kind=int64),storage_size(V_exp)/8)
+    Call table(size(V_U,kind=int64),storage_size(V_U)/8)
+    Call table(size(V_M,kind=int64),storage_size(V_M)/8)
+    Call table(size(V_E,kind=int64),storage_size(V_E)/8)
+    Call table(size(V_g,kind=int64),storage_size(V_g)/8)
+    Call table(size(V_phi4,kind=int64),storage_size(V_phi4)/8)
+    Call table(size(nsigma_t,kind=int64),storage_size(nsigma_t)/8)
+    Call table(size(hop_gptr,kind=int64),storage_size(hop_gptr)/8)
+    Call table(size(hop_aux,kind=int64),storage_size(hop_aux)/8)
+    Call table(size(hop_At,kind=int64),storage_size(hop_At)/8)
+    Call table(size(hop_Ac,kind=int64),storage_size(hop_Ac)/8)
+    Call table(size(vr_ptr,kind=int64),storage_size(vr_ptr)/8)
+    Call table(size(vr_ent,kind=int64),storage_size(vr_ent)/8)
+  Contains
+    Subroutine table(n,bytes)
+      Integer(int64), intent(in) :: n
+      Integer, intent(in) :: bytes
+      If (n>huge(0)) Call Resident_error('size overflow in model table')
+      Call Resident_add(total,n*bytes)
+    End Subroutine
+  End Function
+
+  !> @brief Establish the physical arrays for all groups before any sweep.
+  !> @details A real target must report capacity. The optional limit can only
+  !> reduce the reported free bytes. On the initial device it exercises the
+  !> capacity check without assigning a fictitious hardware size.
+  Subroutine Dev_resident_map(s,free_limit)
+    Type(resident_shape_t), intent(in) :: s
+    Integer(int64), optional, intent(in) :: free_limit
+    Integer(int64) :: free,budget
+    Integer :: n,nf,ne,ns,nw,eq,nt,nb,stat
+    Logical :: initial
+    Character(192) :: diagnostic
+    If (allocated(mapped) .or. allocated(G_d) .or. g_mapped) Call Resident_error('mapping already live')
+    Call Resident_plan(s,residence)
+    initial=.true.
+    !$omp target map(from:initial)
+    !$ initial=omp_is_initial_device()
+    !$omp end target
+    free=huge(free)
+    If (.not.initial) Then
+       If (.not.associated(kn_free_bytes)) Call Resident_error('backend has no capacity query')
+       free=kn_free_bytes()
+    Endif
+    If (present(free_limit)) free=min(free,free_limit)
+    If (free<0) Call Resident_error('invalid free memory')
+    budget=(free/5)*4+mod(free,5_int64)*4/5
+    Write(diagnostic,'(a,i0,a,i0,a,i0)') ' width=',s%width,' bytes=',residence%total_bytes,' budget=',budget
+    If (residence%total_bytes>budget) Call Resident_error('insufficient device memory'//trim(diagnostic))
+    n=s%n
+    nw=s%owners
+    nf=nw*s%nfl
+    ne=nw*s%nfe
+    ns=s%nstm
+    nb=s%bands
+    eq=max(1,s%eq_slots*nw)
+    nt=max(1,s%tau_slots*nw)
+    Allocate(mapped(nw),G_d(n,n,nf),nsigma_d(s%nop,s%ltrot*nw),phase_d(s%nfl+1,nw),prepared_d(2,nw), &
+         & udv_U(n,n,ns,ne),udv_V(n,n,ns,ne),udv_D(n,ns,ne),udv_det(ns,ne), &
+         & udw_U(n,n,2,ne),udw_V(n,n,2,ne),udw_D(n,2,ne),udw_det(2,ne), &
+         & acc(s%sites,1,nb,nb,eq),acc0(nb,eq),ob_vacc(max(1,s%local_values*nw)),stat=stat)
+    If (stat/=0) Call Resident_error('allocation failed'//trim(diagnostic))
+    If (s%with_tau) Then
+       nf=s%width*s%nfl
+       Allocate(GT0_d(n,n,nf),G0T_d(n,n,nf),GTT_d(n,n,nf),G00_d(n,n,nf), &
+            & tacc(s%sites,s%times,nb,nb,nt),tacc0(nb,nt),stat=stat)
+       If (stat/=0) Call Resident_error('allocation failed'//trim(diagnostic))
+    Endif
+    ! A target enter data failure is fatal in the OpenMP runtime (no STAT).
+    ! Publish the sizes before invoking it, including on an allocation race.
+    If (.not.initial) Then
+       Write(error_unit,'(2a)') 'Resident group mapping',trim(diagnostic)
+       Flush(error_unit)
+    Endif
+    !$omp target enter data map(alloc:G_d,nsigma_d,phase_d,prepared_d)
+    !$omp target enter data map(alloc:udv_U,udv_V,udv_D,udv_det,udw_U,udw_V,udw_D,udw_det)
+    !$omp target enter data map(alloc:acc,acc0,ob_vacc)
+    If (s%with_tau) Then
+       !$omp target enter data map(alloc:GT0_d,G0T_d,GTT_d,G00_d,tacc,tacc0)
+       tacc=0
+       tacc0=0
+    Endif
+    acc=0
+    acc0=0
+    ob_vacc=0
+  End Subroutine
+
+  Subroutine renew(r)
+    Type(resident_range_t), intent(inout) :: r
+    If (next_stamp==huge(next_stamp)) Call Resident_error('range generation exhausted')
+    next_stamp=next_stamp+1
+    r%stamp=next_stamp
+    mapped(r%pos)%stamp=r%stamp
+  End Subroutine
+
+  Subroutine validate(r)
+    Type(resident_range_t), intent(in) :: r
+    If (.not.allocated(mapped)) Call Resident_error('no mapping')
+    If (r%pos<1 .or. r%pos>size(mapped)) Call Resident_error('invalid range')
+    If (r%stamp==0 .or. mapped(r%pos)%stamp/=r%stamp) Call Resident_error('stale range')
+  End Subroutine
+
+  !> @brief Check an explicit physical flavour origin against its logical owner.
+  !> @details A pending write makes the entire owner inaccessible to readers.
+  Subroutine Dev_resident_check(r,id,parameter_group,flavour)
+    Type(resident_range_t), intent(in) :: r
+    Integer, intent(in) :: id,parameter_group,flavour
+    Call validate(r)
+    Associate(s=>residence%shape)
+      If (id/=s%first_id+(r%pos-1) .or. parameter_group/=s%parameter_group) Call Resident_error('wrong owner')
+      If (flavour/=1+(r%pos-1)*s%nfl) Call Resident_error('wrong flavour')
+    End Associate
+    If (mapped(r%pos)%pending) Call Resident_error('pending work')
+  End Subroutine
+
+  !> @brief Is the full host copy current?
+  !> @details A checkpoint can consume it after a successful fetch.
+  Logical Function Dev_resident_host_valid(r,id,parameter_group)
+    Type(resident_range_t), intent(in) :: r
+    Integer, intent(in) :: id,parameter_group
+    Call validate(r)
+    Call Dev_resident_check(r,id,parameter_group,1+(r%pos-1)*residence%shape%nfl)
+    Dev_resident_host_valid=mapped(r%pos)%host_valid
+  End Function
+
+  !> @brief Upload a new owner's entire initial state and its empty bin.
+  !> @details Calls after setup cannot overwrite live state, even via copied metadata.
+  Subroutine Dev_resident_publish(r,id,parameter_group)
+    Type(resident_range_t), intent(inout) :: r
+    Integer, intent(in) :: id,parameter_group
+    If (.not.allocated(mapped)) Call Resident_error('no mapping')
+    If (r%stamp/=0) Call Resident_error('range already published')
+    Associate(s=>residence%shape)
+      If (id<s%first_id .or. id>s%first_id+(s%owners-1) .or. parameter_group/=s%parameter_group) &
+           & Call Resident_error('wrong owner')
+      r%pos=1+(id-s%first_id)
+    End Associate
+    If (mapped(r%pos)%stamp/=0) Call Resident_error('duplicate owner')
+    Call resident_copy(r%pos,.true.)
+    Call renew(r)
+    mapped(r%pos)%host_valid=.true.
+  End Subroutine
+
+  !> @brief Lock an entire group, including exclusive use of concurrent scratch.
+  !> @details Every owner must be initialised before the first group starts.
+  !> Validate every ID before invalidating any host copy.
+  Subroutine Dev_resident_begin(r,ids,parameter_group,first)
+    Type(resident_range_t), intent(inout) :: r(:)
+    Integer, intent(in) :: ids(:),parameter_group
+    Integer, intent(out) :: first
+    Integer :: k
+    If (.not.allocated(mapped)) Call Resident_error('no mapping')
+    If (any(mapped%stamp==0)) Call Resident_error('incomplete setup')
+    If (any(mapped%pending)) Call Resident_error('pending work')
+    If (size(r)/=residence%shape%width .or. size(ids)/=size(r)) Call Resident_error('incomplete group')
+    Call validate(r(1))
+    first=r(1)%pos
+    If (mod(first-1,size(r))/=0) Call Resident_error('crossed group')
+    Do k=1,size(r)
+       Call validate(r(k))
+       Call Dev_resident_check(r(k),ids(k),parameter_group,1+(r(k)%pos-1)*residence%shape%nfl)
+       If (r(k)%pos-first/=k-1) Call Resident_error('noncontiguous group')
+    Enddo
+    Do k=1,size(r)
+       Call renew(r(k))
+       mapped(r(k)%pos)%pending=.true.
+       mapped(r(k)%pos)%host_valid=.false.
+    Enddo
+  End Subroutine
+
+  !> @brief Complete target tasks and backend work before the next reader.
+  !> @details Require the complete locked set in physical order.
+  Subroutine Dev_resident_end(r)
+    Type(resident_range_t), intent(inout) :: r(:)
+    Integer :: k
+    If (.not.allocated(mapped)) Call Resident_error('no mapping')
+    If (size(r)/=residence%shape%width) Call Resident_error('incomplete group')
+    Do k=1,size(r)
+       Call validate(r(k))
+       If (.not.mapped(r(k)%pos)%pending .or. r(k)%pos-r(1)%pos/=k-1) Call Resident_error('wrong completion')
+    Enddo
+    !$omp taskwait
+    Call la_device_sync()
+    Do k=1,size(r)
+       mapped(r(k)%pos)%pending=.false.
+       Call renew(r(k))
+    Enddo
+  End Subroutine
+
+  !> @brief Synchronise one owner for a checkpoint or explicit host read.
+  !> @details Observables and working factors stay disjoint even in inactive groups.
+  Subroutine Dev_resident_fetch(r,id,parameter_group)
+    Type(resident_range_t), intent(in) :: r
+    Integer, intent(in) :: id,parameter_group
+    If (Dev_resident_host_valid(r,id,parameter_group)) Return
+    Call resident_copy(r%pos,.false.)
+    mapped(r%pos)%host_valid=.true.
+  End Subroutine
+
+  Subroutine resident_copy(i,upload)
+    Integer, intent(in) :: i
+    Logical, intent(in) :: upload
+    Integer :: f,e,n,ns,nf,ne,b,eq,nt,v
+    Integer(int64) :: before
+    before=Sync_skipped()
+    Associate(s=>residence%shape)
+      n=s%n
+      ns=s%nstm
+      nf=s%nfl
+      ne=s%nfe
+      b=s%bands
+      f=1+(i-1)*nf
+      e=1+(i-1)*ne
+      Call transfer_z('G',n*n*nf,G_d(1,1,f))
+      Call transfer_z('fields',s%nop*s%ltrot,nsigma_d(1,1+(i-1)*s%ltrot))
+      Call transfer_z('phase',nf+1,phase_d(1,i))
+      If (upload) Then
+         Call Sync_to_device_r('resident setup draws',2,prepared_d(1,i))
+      Else
+         Call Sync_to_host_r('resident fetch draws',2,prepared_d(1,i))
+      Endif
+      Call transfer_z('stack',n*n*ns*ne,udv_U(1,1,1,e))
+      Call transfer_z('stack',n*n*ns*ne,udv_V(1,1,1,e))
+      Call transfer_z('stack',n*ns*ne,udv_D(1,1,e))
+      Call transfer_z('stack',ns*ne,udv_det(1,e))
+      Call transfer_z('work',n*n*2*ne,udw_U(1,1,1,e))
+      Call transfer_z('work',n*n*2*ne,udw_V(1,1,1,e))
+      Call transfer_z('work',n*2*ne,udw_D(1,1,e))
+      Call transfer_z('work',2*ne,udw_det(1,e))
+      If (s%eq_slots>0) Then
+         eq=1+(i-1)*s%eq_slots
+         Call transfer_z('eq',s%sites*b*b*s%eq_slots,acc(1,1,1,1,eq))
+         Call transfer_z('eq',b*s%eq_slots,acc0(1,eq))
+      Endif
+      If (s%local_values>0) Then
+         v=1+(i-1)*s%local_values
+         Call transfer_z('local',s%local_values,ob_vacc(v))
+      Endif
+      If (s%tau_slots>0) Then
+         nt=1+(i-1)*s%tau_slots
+         Call transfer_z('tau',s%sites*s%times*b*b*s%tau_slots,tacc(1,1,1,1,nt))
+         Call transfer_z('tau',b*s%tau_slots,tacc0(1,nt))
+      Endif
+    End Associate
+    If (before/=Sync_skipped()) Call Resident_error('missing transfer')
+  Contains
+    Subroutine transfer_z(part,count,x)
+      Character(*), intent(in) :: part
+      Integer, intent(in) :: count
+      Complex(Kind=Kind(0.d0)), intent(inout) :: x(count)
+      If (upload) Then
+         Call Sync_to_device('resident setup '//part,count,x)
+      Else
+         Call Sync_to_host('resident fetch '//part,count,x)
+      Endif
+    End Subroutine
+  End Subroutine
+
+  !> @brief Retire every physical range and release the mapping.
+  !> @details No outstanding group or stale binding may tear down shared arrays.
+  Subroutine Dev_resident_unmap(r)
+    Type(resident_range_t), intent(inout) :: r(:)
+    Integer :: i
+    If (.not.allocated(mapped)) Call Resident_error('no mapping')
+    If (any(mapped%pending)) Call Resident_error('pending work')
+    If (size(r)/=size(mapped)) Call Resident_error('incomplete teardown')
+    Do i=1,size(r)
+       Call validate(r(i))
+       If (r(i)%pos/=i) Call Resident_error('wrong owner')
+    Enddo
+    !$omp taskwait
+    Call la_device_sync()
+    If (residence%shape%with_tau) Then
+       !$omp target exit data map(delete:GT0_d,G0T_d,GTT_d,G00_d,tacc,tacc0)
+       Deallocate(GT0_d,G0T_d,GTT_d,G00_d,tacc,tacc0)
+    Endif
+    !$omp target exit data map(delete:acc,acc0,ob_vacc)
+    !$omp target exit data map(delete:udv_U,udv_V,udv_D,udv_det,udw_U,udw_V,udw_D,udw_det)
+    !$omp target exit data map(delete:G_d,nsigma_d,phase_d,prepared_d)
+    Deallocate(acc,acc0,ob_vacc,udv_U,udv_V,udv_D,udv_det,udw_U,udw_V,udw_D,udw_det)
+    Deallocate(G_d,nsigma_d,phase_d,prepared_d,mapped)
+    r=resident_range_t()
+    residence=resident_plan_t()
+  End Subroutine
+
   !> @brief Require the last host sweep and device tau pass to have completed.
   Subroutine device_require_idle(self)
     Class(Device_workspace), intent(in) :: self
@@ -470,6 +792,7 @@ contains
   Subroutine device_dealloc(self)
     Class(Device_workspace), intent(inout) :: self
     Call self%require_idle()
+    If (self%range%stamp/=0) Call Resident_error('release before teardown')
     Call self%g%dealloc()
     If (allocated(self%t_rw)) Deallocate(self%t_rw)
     If (allocated(self%st_rw)) Deallocate(self%st_rw)
@@ -533,6 +856,7 @@ contains
   !> @brief Map the one physical G_d allocation of Dev_map_state.
   Subroutine Dev_map_g(mirror)
     Type(G_mirror_t), intent(inout) :: mirror
+    If (allocated(mapped)) Call Resident_error('mapping already live')
     If (g_mapped) Call g_error('already mapped')
     If (.not. allocated(G_d)) Call g_error('missing G allocation')
     If (any(shape(G_d) <= 0) .or. size(G_d,1) /= size(G_d,2)) Call g_error('invalid G layout')

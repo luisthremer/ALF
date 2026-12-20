@@ -66,7 +66,7 @@ module linalg_cuda_mod
   private
   public :: cu_zgemm, cu_zgemm_cr, cu_ztrsm, cu_zgeqrf, cu_zunmqr, cu_zgetrf, cu_zgetri
   public :: cu_qrpp_on_device, cu_colnorms, cu_permute_cols
-  public :: la_cuda_sync, la_cuda_finalize
+  public :: la_cuda_sync, la_cuda_finalize, cu_free_bytes
 
   integer, parameter :: dp = kind(0.d0)
   integer, parameter :: LA_NSLOT = 4096                 ! device info slots
@@ -85,6 +85,10 @@ module linalg_cuda_mod
   logical, save :: islot_tol(LA_NSLOT)                  ! positive info tolerated (getrf: exactly singular)
 
   interface
+    integer(c_int) function cudaMemGetInfo(free,total) bind(C, name='cudaMemGetInfo')
+      import :: c_int, c_size_t
+      integer(c_size_t) :: free,total
+    end function
     integer(c_int) function cudaGetDevice(d) bind(C, name='cudaGetDevice')
       import :: c_int; integer(c_int) :: d
     end function
@@ -226,6 +230,15 @@ contains
     islot = 0
     inited = .true.
   end subroutine cu_init
+
+  !> @brief Query available bytes on the selected device.
+  !> @details Establish the context, handles and info slots before taking the snapshot.
+  integer(int64) function cu_free_bytes()
+    integer(c_size_t) :: free,total
+    call cu_init()
+    call chk(cudaMemGetInfo(free,total), 'cudaMemGetInfo')
+    cu_free_bytes = int(free,int64)
+  end function cu_free_bytes
 
   !> Waits for the device work of the stream and checks the cuSOLVER info slots (no-op before the first device call)
   subroutine la_cuda_sync()
