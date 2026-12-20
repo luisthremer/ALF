@@ -469,7 +469,14 @@ def main():
     if a.walkers_refused:
         gpu_cases = [c if c[0] != "walker-group-gpu-off" else c[:3] + ("stop", r"N_walkers > 1 is not supported \(yet\) in GPU=amd/intel builds")
                      for c in gpu_cases]
-    cases = [c for c in CASES + machine + (gpu_cases if a.gpu_build else CPU_CASES) if only is None or c[0] in only]
+    restrictions = []
+    if a.mpiexec or (a.gpu_build and not a.walkers_refused):
+        reason = "a noMPI build" if a.mpiexec else "the standard host"
+        restrictions.append(("walker-parallel-refused", ACCEL + "\nN_walkers = 2",
+                             "&ACCEL\nallow_experimental = .true.\nwalker_parallel = .true.\nwalker_group_size = 2\n/\n",
+                             "stop", "walker_parallel requires " + reason))
+    cases = [c for c in CASES + machine + restrictions + (gpu_cases if a.gpu_build else CPU_CASES)
+             if only is None or c[0] in only]
     os.makedirs(a.work, exist_ok=True)
     alf, exe, mpi = os.path.abspath(a.alf), os.path.abspath(a.exe), shlex.split(a.mpiexec)
     failed = failed_self + check_machine_contents(a.alf) + sum(not run_case(alf, exe, a.work, mpi, c) for c in cases)

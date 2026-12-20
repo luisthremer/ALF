@@ -61,16 +61,18 @@ module slot_measure_mod
        &    Measure_on_device, Measure_takes_group
 
   !> @brief Exclusive scratch for one host measurement, including a group.
-  !> @details Equal-time and time-displaced calls do not overlap. The first
-  !> matrix suffices for equal time. The tau pass uses all four until the last
-  !> observer has returned. No field or destination is stored here.
+  !> @details Equal-time and time-displaced calls do not overlap. Each concurrent
+  !> equal-time worker uses one matrix. The serial tau pass uses the first four
+  !> until the last observer returns. No field or destination is stored here.
   integer, parameter :: empty=0, idle=1, active=2
   type, public :: Measure_workspace
      complex(kind=kind(0.d0)), allocatable :: prepared(:,:,:,:)
      logical :: g00_same=.false.  ! symmetrised G00 for this tau pass, cleared at every new G00
+     integer :: workers=1
      integer, private :: state=empty, n=0, nfl=0
    contains
      procedure :: alloc => measure_alloc
+     procedure :: prepare_group => measure_prepare_group
      procedure :: reset => measure_reset
      procedure :: complete => measure_complete
      procedure :: dealloc => measure_dealloc
@@ -160,6 +162,29 @@ contains
     call ctx%complete()
   end subroutine measure_alloc
 
+  !> @brief Ensure disjoint Symm scratch for concurrent equal-time workers before the slice loop.
+  !> @details Grow the group leader only. A larger tau reservation can be reused.
+  subroutine measure_prepare_group(ctx,workers)
+    use iso_fortran_env, only: int64
+    class(Measure_workspace), intent(inout) :: ctx
+    integer, intent(in) :: workers
+    integer :: status
+    character(len=256) :: message
+
+    call transition(ctx,idle,active,'group setup while in use')
+    if (workers<1) call workspace_error('invalid worker count')
+    if (allocated(ctx%prepared)) then
+       if (size(ctx%prepared,4)<workers) then
+          if (int(ctx%n,int64)>huge(0_int64)/ctx%n/ctx%nfl/workers/16) call workspace_error('matrix extent overflow')
+          deallocate(ctx%prepared)
+          allocate(ctx%prepared(ctx%n,ctx%n,ctx%nfl,workers),stat=status,errmsg=message)
+          if (status/=0) call workspace_error(message)
+       endif
+    endif
+    ctx%workers=workers
+    call ctx%complete()
+  end subroutine measure_prepare_group
+
   !> @brief Reserve the scratch before touching the fields, RNG or observables.
   !> @details The first writer, Hop_mod_Symm, overwrites each needed matrix.
   subroutine measure_reset(ctx,n,nfl,symm,tau)
@@ -170,7 +195,7 @@ contains
     if (ctx%n/=n .or. ctx%nfl/=nfl) call workspace_error('wrong shape')
     if (symm .neqv. allocated(ctx%prepared)) call workspace_error('wrong decomposition')
     if (symm) then
-       if (size(ctx%prepared,4)<merge(4,1,tau)) call workspace_error('wrong shape for tau')
+       if (size(ctx%prepared,4)<merge(4,ctx%workers,tau)) call workspace_error('wrong scratch count')
     endif
   end subroutine measure_reset
 
@@ -187,6 +212,7 @@ contains
     if (allocated(ctx%prepared)) deallocate(ctx%prepared)
     ctx%n=0
     ctx%nfl=0
+    ctx%workers=1
     ctx%g00_same=.false.
     call transition(ctx,active,empty,'release without reservation')
   end subroutine measure_dealloc

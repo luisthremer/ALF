@@ -53,6 +53,7 @@ load/store/host_sweep/obs_flush` (ALF_GPU); empty otherwise. They call `device_p
   unfinished draws, proposals, snapshots or low-rank updates. It runs before binding views, between steps
   and before checkpoint output. It does not synchronise device work. See §5.
 - `Walker_declare_settings` declares `walker_group_size` (acceleration file, default 1).
+  For multiple walkers it also offers the experimental `walker_parallel` switch (off by default).
   `Walker_group_check` requires it to divide `N_walkers`. `Walker_group_count/_first/_last`
   give the number and bounds of the consecutive groups.
 - `Walker_gather` reserves **all** members. Only the leader needs the arrays. Keep the enclosing `TARGET`
@@ -545,6 +546,19 @@ GR ← B_T(ntau)^{-1} GR B_T(ntau)                         (slot Propagate_slice
   Field, stream and measurement ownership follow the logical ID at every width.
   All field reads and writes refer directly to the walker. Refused: `walker_group_size > 1` on an
   active device path (`Device_setup`).
+- To enable host concurrency (#349), use an OpenMP noMPI host build, set `N_walkers` to a multiple of
+  `walker_group_size > 1`, and set both `allow_experimental = .true.` and `walker_parallel = .true.` in
+  the acceleration file. `Sweep_parallel_setup` requires the standard grouped host variants, finite
+  temperature, sequential updates only, diagonal discrete rank-one operators and a model that declares
+  `host_parallel_safe` (currently discrete Hubbard). The model's hooks must use read-only shared state,
+  write only to their arguments and avoid random draws, output and collectives.
+  The team size is capped by the group width and the OpenMP worker limit. Use a thread-safe BLAS and
+  LAPACK with one thread per call to avoid nested teams. The runtime can reduce the actual team size.
+  `Stabilise_parallel` runs each owner's `Stab_step` with its fields and scratch. `Stabilise_finish`
+  then performs the precision and phase checks serially in sweep order. The equal-time slot gives each
+  worker a separate `Symm` matrix and selects each destination by logical ID. Wrap and local updates,
+  legacy draws, replay, time-displaced measurements, pooling and output remain serial. The test
+  `walkers-overlap` records actual host steps on distinct workers and checks a deliberately serial run.
 - One slot call per group (#327): `Wrap_slice` hands a group of several walkers to the slots `propagate_slice` and
   `local_update` in one call each when `Sweep_group_plan` allows (variants that take a group, `Wrapgr_group_supported`:
   no `Propose_S0`, no MALA, no global tau moves, full sequential range, vertices diagonal with a field of type 1 or 2).

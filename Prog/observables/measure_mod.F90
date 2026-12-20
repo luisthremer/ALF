@@ -72,26 +72,52 @@ contains
   Subroutine Measure_eq_host(measure, lanes, G, n, nfl, nw, phase, ntau, weight)
     Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
     Use field_state_mod, only: field_view_t, Fields_views_valid
+    !$ Use omp_lib, only: omp_get_thread_num
     Type(Measure_workspace), intent(inout) :: measure
-    Type(observable_set), pointer :: dest
     Type(field_view_t), intent(in) :: lanes(:)
     Integer, intent(in) :: n, nfl, nw, ntau
     Complex (Kind=Kind(0.d0)), intent(inout) :: G(n, n, nfl, nw)
     Complex (Kind=Kind(0.d0)), intent(in) :: phase(nw)
     Real (Kind=Kind(0.d0)), intent(in) :: weight
-    Integer :: w
+    Integer :: w, scratch, workers
 
     If (.not. Fields_views_valid(lanes, nw, need_rng=nw > 1)) Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
     Call measure%reset(n,nfl,Symm,.false.)
-    Do w = 1, nw
+    workers = min(nw,measure%workers)
+    If (workers > 1) then
+       ! The single-walker destination is shared. Every parallel lane must own a set.
+       Do w = 1, nw
+          If (.not. associated(Observable_destination(lanes(w)%logical_id))) &
+               & Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+       Enddo
+       !$omp parallel do default(none) shared(nw,measure,G,phase,lanes,ntau,weight) &
+       !$omp& private(scratch) num_threads(workers) schedule(runtime)
+       Do w = 1, nw
+          ! The team index selects only temporary scratch. All results belong to the lane's ID.
+          scratch = 1
+          !$ scratch = 1 + omp_get_thread_num()
+          Call Measure_one(w,scratch)
+       Enddo
+       !$omp end parallel do
+    Else
+       Do w = 1, nw
+          Call Measure_one(w,1)
+       Enddo
+    Endif
+    Call measure%complete()
+
+  Contains
+    Subroutine Measure_one(w,scratch)
+       Integer, intent(in) :: w, scratch
+       Type(observable_set), pointer :: dest
        dest => Observable_destination(lanes(w)%logical_id)
        If (Symm) then
-          Call Hop_mod_Symm(measure%prepared(:,:,:,1), G(:,:,:,w), ntau)
-          If (reconstruction_needed) Call ham%GR_reconstruction(lanes(w)%sigma, measure%prepared(:,:,:,1))
+          Call Hop_mod_Symm(measure%prepared(:,:,:,scratch), G(:,:,:,w), ntau)
+          If (reconstruction_needed) Call ham%GR_reconstruction(lanes(w)%sigma, measure%prepared(:,:,:,scratch))
           If (associated(dest)) then
-             Call ham%Obser(lanes(w)%sigma, dest%scal, dest%local, dest%eq, measure%prepared(:,:,:,1), phase(w), ntau, weight)
+             Call ham%Obser(lanes(w)%sigma, dest%scal, dest%local, dest%eq, measure%prepared(:,:,:,scratch), phase(w), ntau, weight)
           Else
-             Call ham%Obser(lanes(w)%sigma, Obs_scal, Obs_local, Obs_eq, measure%prepared(:,:,:,1), phase(w), ntau, weight)
+             Call ham%Obser(lanes(w)%sigma, Obs_scal, Obs_local, Obs_eq, measure%prepared(:,:,:,scratch), phase(w), ntau, weight)
           Endif
        else
           If (reconstruction_needed) Call ham%GR_reconstruction(lanes(w)%sigma, G(:,:,:,w))
@@ -101,8 +127,7 @@ contains
              Call ham%Obser(lanes(w)%sigma, Obs_scal, Obs_local, Obs_eq, G(:,:,:,w), phase(w), ntau, weight)
           Endif
        endif
-    Enddo
-    Call measure%complete()
+    End Subroutine Measure_one
   end Subroutine Measure_eq_host
 
 !> @brief Time-displaced measurements of nw walkers at displacement nt, GTT on slice t, G00 on slice t0; with_eq: also
