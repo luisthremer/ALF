@@ -64,13 +64,13 @@ contains
   subroutine Backend_install()
     type(la_device_t) :: t
     type(accel_kernels_t) :: k
-    t%batch%gemm => cu_gemm_batch
-    t%batch%geqrf => cu_geqrf_batch
-    t%batch%trsm => cu_trsm_batch
-    t%batch%getrf => cu_getrf_batch
-    t%batch%getri => cu_getri_batch
-    t%batch%workspace => cu_batch_workspace
-    t%batch%reserve => cu_batch_reserve
+    t%batch_gemm => cu_gemm_batch
+    t%batch_geqrf => cu_geqrf_batch
+    t%batch_trsm => cu_trsm_batch
+    t%batch_getrf => cu_getrf_batch
+    t%batch_getri => cu_getri_batch
+    t%batch_workspace => cu_batch_workspace
+    t%batch_reserve => cu_batch_reserve
     t%gemm => d_zgemm
     t%gemm_cr => d_zgemm_cr
     t%trsm => d_ztrsm

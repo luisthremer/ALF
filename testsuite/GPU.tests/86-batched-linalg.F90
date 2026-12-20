@@ -114,7 +114,7 @@ Program batched_linalg
      Call require(Sync_bytes(SYNC_SETUP,'batch factor status')==48,'factor status bytes')
   Endif
   Call la_device_finalize()
-  incomplete%batch%getrf=>lost_status
+  incomplete%batch_getrf=>lost_status
   Call la_set_device(incomplete)
   Call la_zgetrf_batch(n,a,ld,pitch,ipiv,nw,info,method)
   Call require(method==LA_BATCH_UNAVAILABLE,'missing completion')

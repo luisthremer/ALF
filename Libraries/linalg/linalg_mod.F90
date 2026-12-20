@@ -121,16 +121,6 @@ module linalg_mod
       integer, intent(out) :: info(*),method
     end subroutine
   end interface
-  type :: batch_table_t
-    procedure(batch_gemm_if), pointer, nopass :: gemm => null()
-    procedure(batch_trsm_if), pointer, nopass :: trsm => null()
-    procedure(batch_geqrf_if), pointer, nopass :: geqrf => null()
-    procedure(batch_getrf_if), pointer, nopass :: getrf => null()
-    procedure(batch_getri_if), pointer, nopass :: getri => null()
-    procedure(batch_workspace_if), pointer, nopass :: workspace => null()
-    procedure(batch_reserve_if), pointer, nopass :: reserve => null()
-  end type
-  type(batch_table_t) :: batch
   logical :: partial_batch=.false.
 
   !> Interfaces of the device variants: the argument list of the la_* routine; .true. = done on the device.
@@ -204,11 +194,24 @@ module linalg_mod
     procedure(la_dev_zqrpp_if),    pointer, nopass :: qrpp => null()
     procedure(la_dev_call_if),     pointer, nopass :: sync => null()
     procedure(la_dev_call_if),     pointer, nopass :: finalize => null()
-    type(batch_table_t) :: batch
+    procedure(batch_gemm_if), pointer, nopass :: batch_gemm => null()
+    procedure(batch_trsm_if), pointer, nopass :: batch_trsm => null()
+    procedure(batch_geqrf_if), pointer, nopass :: batch_geqrf => null()
+    procedure(batch_getrf_if), pointer, nopass :: batch_getrf => null()
+    procedure(batch_getri_if), pointer, nopass :: batch_getri => null()
+    procedure(batch_workspace_if), pointer, nopass :: batch_workspace => null()
+    procedure(batch_reserve_if), pointer, nopass :: batch_reserve => null()
   end type la_device_t
 
   ! the installed table, as plain procedure pointers (gfortran 16 rejects a function reference through a pointer
   ! component with an assumed-size actual argument)
+  procedure(batch_gemm_if), pointer :: dev_batch_gemm => null()
+  procedure(batch_trsm_if), pointer :: dev_batch_trsm => null()
+  procedure(batch_geqrf_if), pointer :: dev_batch_geqrf => null()
+  procedure(batch_getrf_if), pointer :: dev_batch_getrf => null()
+  procedure(batch_getri_if), pointer :: dev_batch_getri => null()
+  procedure(batch_workspace_if), pointer :: dev_batch_workspace => null()
+  procedure(batch_reserve_if), pointer :: dev_batch_reserve => null()
   procedure(la_dev_zgemm_if), pointer :: dev_zgemm => null()
   procedure(la_dev_zgemm_cr_if), pointer :: dev_zgemm_cr => null()
   procedure(la_dev_ztrsm_if), pointer :: dev_ztrsm => null()
@@ -223,7 +226,13 @@ contains
   !> Installs the device variants of a backend (Accel_init); an empty la_device_t() restores the host calls.
   subroutine la_set_device(table)
     type(la_device_t), intent(in) :: table
-    batch = table%batch
+    dev_batch_gemm => table%batch_gemm
+    dev_batch_trsm => table%batch_trsm
+    dev_batch_geqrf => table%batch_geqrf
+    dev_batch_getrf => table%batch_getrf
+    dev_batch_getri => table%batch_getri
+    dev_batch_workspace => table%batch_workspace
+    dev_batch_reserve => table%batch_reserve
     dev_zgemm => table%gemm
     dev_zgemm_cr => table%gemm_cr
     dev_ztrsm => table%trsm
@@ -234,9 +243,9 @@ contains
     dev_zqrpp => table%qrpp
     dev_sync => table%sync
     dev_finalize => table%finalize
-    partial_batch=.not.la_batch_available() .and. (associated(dev_zgemm) .or. associated(batch%workspace) .or. &
-         & associated(batch%reserve) .or. associated(batch%gemm) .or. associated(batch%trsm) .or. &
-         & associated(batch%geqrf) .or. associated(batch%getrf) .or. associated(batch%getri))
+    partial_batch=.not.la_batch_available() .and. (associated(dev_zgemm) .or. associated(dev_batch_workspace) .or. &
+         & associated(dev_batch_reserve) .or. associated(dev_batch_gemm) .or. associated(dev_batch_trsm) .or. &
+         & associated(dev_batch_geqrf) .or. associated(dev_batch_getrf) .or. associated(dev_batch_getri))
   end subroutine la_set_device
 
   !> Vendor-neutral synchronisation point of the device backend: waits for the queued device work and checks deferred error
@@ -408,8 +417,8 @@ contains
     bytes=0
     if (count<0 .or. count>huge(0)/2) then
        bytes=-1
-    else if (associated(batch%workspace)) then
-       bytes=batch%workspace(count)
+    else if (associated(dev_batch_workspace)) then
+       bytes=dev_batch_workspace(count)
     endif
   end function
 
@@ -417,15 +426,15 @@ contains
   !> @details The context owns the work until la_device_finalize.
   subroutine la_batch_reserve(count)
     integer, intent(in) :: count
-    if (count>0 .and. associated(batch%reserve)) call batch%reserve(count)
+    if (count>0 .and. associated(dev_batch_reserve)) call dev_batch_reserve(count)
   end subroutine
 
   !> @brief The installed device backend implements the whole batch interface.
   !> @details A host loop can exercise the arithmetic but cannot establish offload.
   logical function la_batch_available()
-    la_batch_available=associated(batch%gemm) .and. associated(batch%trsm) .and. &
-         & associated(batch%geqrf) .and. associated(batch%getrf) .and. associated(batch%getri) .and. &
-         & associated(batch%reserve) .and. associated(batch%workspace) .and. associated(dev_sync)
+    la_batch_available=associated(dev_batch_gemm) .and. associated(dev_batch_trsm) .and. &
+         & associated(dev_batch_geqrf) .and. associated(dev_batch_getrf) .and. associated(dev_batch_getri) .and. &
+         & associated(dev_batch_reserve) .and. associated(dev_batch_workspace) .and. associated(dev_sync)
   end function
 
   ! Strides in elements. Check the last element without evaluating a
@@ -483,8 +492,8 @@ contains
     if (count==1) then
        call la_zgemm(ta,tb,m,n,k,alpha,a,lda,b,ldb,beta,c,ldc)
        method=LA_BATCH_SINGLE
-    else if (associated(batch%gemm)) then
-       call batch%gemm(ta,tb,m,n,k,alpha,a(1),lda,sa,b(1),ldb,sb,beta,c(1),ldc,sc,count,method)
+    else if (associated(dev_batch_gemm)) then
+       call dev_batch_gemm(ta,tb,m,n,k,alpha,a(1),lda,sa,b(1),ldb,sb,beta,c(1),ldc,sc,count,method)
     else
        do i=0,count-1
           call la_zgemm(ta,tb,m,n,k,alpha,a(1+i*sa),lda,b(1+i*sb),ldb,beta,c(1+i*sc),ldc)
@@ -529,8 +538,8 @@ contains
     if (count==1) then
        call la_ztrsm(side,'U',trans,'N',n,n,(1.d0,0.d0),a,lda,b,ldb)
        method=LA_BATCH_SINGLE
-    else if (associated(batch%trsm)) then
-       call batch%trsm(side,trans,n,a(1),lda,sa,b(1),ldb,sb,count,method)
+    else if (associated(dev_batch_trsm)) then
+       call dev_batch_trsm(side,trans,n,a(1),lda,sa,b(1),ldb,sb,count,method)
     else
        do i=0,count-1
           call la_ztrsm(side,'U',trans,'N',n,n,(1.d0,0.d0),a(1+i*sa),lda,b(1+i*sb),ldb)
@@ -570,8 +579,8 @@ contains
     complex(kind=kind(0.d0)), intent(inout) :: a(*),tau(*)
     integer, intent(out) :: info(*),method
     integer :: i
-    if (associated(batch%geqrf)) then
-       call batch%geqrf(n,a(1),lda,sa,tau(1),st,count,info(1),method)
+    if (associated(dev_batch_geqrf)) then
+       call dev_batch_geqrf(n,a(1),lda,sa,tau(1),st,count,info(1),method)
     else
        block
          complex(kind=kind(0.d0)) :: work(n)
@@ -613,8 +622,8 @@ contains
     complex(kind=kind(0.d0)), intent(inout) :: a(*)
     integer, intent(out) :: ipiv(*),info(*),method
     integer :: i
-    if (associated(batch%getrf)) then
-       call batch%getrf(n,a(1),lda,sa,ipiv(1),count,info(1),method)
+    if (associated(dev_batch_getrf)) then
+       call dev_batch_getrf(n,a(1),lda,sa,ipiv(1),count,info(1),method)
     else
        do i=0,count-1
           call la_zgetrf(n,n,a(1+i*sa),lda,ipiv(1+i*n),info(i+1))
@@ -657,8 +666,8 @@ contains
     complex(kind=kind(0.d0)), intent(inout) :: c(*)
     integer, intent(out) :: info(*),method
     integer :: i,j
-    if (associated(batch%getri)) then
-       call batch%getri(n,a(1),lda,sa,ipiv(1),c(1),ldc,sc,count,info(1),method)
+    if (associated(dev_batch_getri)) then
+       call dev_batch_getri(n,a(1),lda,sa,ipiv(1),c(1),ldc,sc,count,info(1),method)
     else
        block
          complex(kind=kind(0.d0)) :: work(n)
