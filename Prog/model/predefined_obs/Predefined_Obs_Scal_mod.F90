@@ -86,7 +86,8 @@ contains
 !> @details Without fl: sum_{nf} sum_{i = 1..n} GRC(i,i,nf) (flavours outer; n = size(GRC,1) if absent). With fl (two
 !> flavours, sites outer): sum_{i = 1..n} GRC(i,i,fl(1)) + GRC(i,i,fl(2)).
 !--------------------------------------------------------------------
-  complex(kind=kind(0.d0)) function Predefined_Obs_density(GRC, n, fl) result(Z)
+  complex(kind=kind(0.d0)) function Predefined_Obs_density(GRC, n, fl, owner_slot) result(Z)
+    integer, intent(in), optional :: owner_slot
     complex(kind=kind(0.d0)), intent(in), contiguous :: GRC(:,:,:)
     integer, intent(in), optional :: n, fl(2)
     integer :: nf, I, nn
@@ -94,7 +95,7 @@ contains
     nn = size(GRC, 1)
     if (present(n)) nn = n
     if (obs_mode /= OBS_HOST) then
-       if (Obs_dev_scal('density', Z)) return
+       if (Obs_dev_scal('density', Z, owner_slot)) return
        if (present(fl)) then
           Do I = 1, nn
              call Obs_dev_term(ONE, I, I, fl(1), OBS_GRC)
@@ -128,7 +129,8 @@ contains
 !> @details With Invlist and w: sum over unit cells I (outer) and orbitals no (inner) of i = Invlist(I,no), each term times
 !> w(no). Without them: sum over i = 1..size(GRC,1), no weight.
 !--------------------------------------------------------------------
-  complex(kind=kind(0.d0)) function Predefined_Obs_onsite_pair(GRC, f1, f2, Latt, Latt_unit, Invlist, w) result(Z)
+  complex(kind=kind(0.d0)) function Predefined_Obs_onsite_pair(GRC, f1, f2, Latt, Latt_unit, Invlist, w, owner_slot) result(Z)
+    integer, intent(in), optional :: owner_slot
     complex(kind=kind(0.d0)), intent(in), contiguous :: GRC(:,:,:)
     integer, intent(in) :: f1, f2
     type(Lattice), intent(in), optional :: Latt
@@ -138,7 +140,7 @@ contains
     integer :: I, no_I, I1
 
     if (obs_mode /= OBS_HOST) then
-       if (Obs_dev_scal('onsite pair', Z)) return
+       if (Obs_dev_scal('onsite pair', Z, owner_slot)) return
        if (present(Invlist)) then
           Do I = 1, Latt%N
              do no_I = 1, Latt_unit%Norb

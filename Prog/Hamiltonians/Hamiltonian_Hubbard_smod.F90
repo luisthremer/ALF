@@ -737,7 +737,8 @@
 
 
           Zkin = cmplx(0.d0, 0.d0, kind(0.D0))
-          Call Predefined_Hoppings_Compute_Kin(Hopping_Matrix,List,Invlist, Latt, Latt_unit, GRC, ZKin)
+          Call Predefined_Hoppings_Compute_Kin(Hopping_Matrix,List,Invlist, Latt, Latt_unit, GRC, ZKin, &
+               & owner_slot=dest_scal(1)%owner_slot)
           Zkin = Zkin* dble(N_SUN)
           dest_scal(1)%Obs_vec(1)  =    dest_scal(1)%Obs_vec(1) + Zkin *ZP* ZS
 
@@ -751,11 +752,12 @@
                 if (no_I > Latt_unit%Norb/2) w(no_I) = ham_U2
              enddo
           Endif
-          ZPot = Predefined_Obs_onsite_pair(GRC, 1, dec, Latt, Latt_unit, Invlist, w)
+          ZPot = Predefined_Obs_onsite_pair(GRC, 1, dec, Latt, Latt_unit, Invlist, w, &
+               & owner_slot=dest_scal(2)%owner_slot)
           dest_scal(2)%Obs_vec(1)=  dest_scal(2)%Obs_vec(1) + Zpot * ZP*ZS
 
 
-          Zrho = Predefined_Obs_density(GRC)
+          Zrho = Predefined_Obs_density(GRC,owner_slot=dest_scal(3)%owner_slot)
           Zrho = Zrho* dble(N_SUN)
           dest_scal(3)%Obs_vec(1)  =    dest_scal(3)%Obs_vec(1) + Zrho * ZP*ZS
 

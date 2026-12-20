@@ -47,6 +47,7 @@ Module resident_layout_mod
      Integer :: n=0, nfl=0, nfe=0, nop=0, ltrot=0, nstm=0
      Integer :: owners=0, width=0, first_id=0, parameter_group=0
      Integer :: sites=1, bands=1, eq_slots=0, tau_slots=0, times=1, local_values=0
+     Integer :: measure_steps=0
      Logical :: with_local=.false.
      Logical :: with_tau=.false., dense=.false.
      Logical :: with_stab=.false.
@@ -115,7 +116,7 @@ Contains
     Integer :: ne,nt,nv,q
     If (min(s%n,s%nfl,s%nfe,s%nop,s%ltrot,s%nstm,s%owners,s%width,s%sites,s%bands,s%times)<1) &
          & Call Resident_error('nonpositive dimension')
-    If (min(s%first_id,s%parameter_group,s%eq_slots,s%tau_slots,s%local_values)<0 .or. s%nfe>s%nfl) &
+    If (min(s%first_id,s%parameter_group,s%eq_slots,s%tau_slots,s%local_values,s%measure_steps)<0 .or. s%nfe>s%nfl) &
          & Call Resident_error('invalid layout')
     If (.not.s%with_tau .and. s%tau_slots/=0) Call Resident_error('tau slots without tau')
     If (mod(s%owners,s%width)/=0) Call Resident_error('incomplete group')
@@ -138,6 +139,11 @@ Contains
     Call array_bytes(p%obs_bytes,[s%sites,s%bands,s%bands,ne],16,1)
     Call array_bytes(p%obs_bytes,[s%bands,ne],16,1)
     Call array_bytes(p%obs_bytes,[nv],16,1)
+    If (s%measure_steps>0) Then
+       Call array_bytes(p%work_bytes,[s%measure_steps,s%width],16,2)
+       Call array_bytes(p%work_bytes,[s%n,s%n,s%nfl,s%width],16,1)
+       If (s%with_tau) Call array_bytes(p%work_bytes,[s%n,s%n,s%nfl,s%width,4],16,1)
+    Endif
     If (s%with_local) Then
        Call array_bytes(p%work_bytes,[s%nfe],4,1)
        Call array_bytes(p%work_bytes,[s%n,2,s%nfe,s%width],16,1)

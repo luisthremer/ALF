@@ -1840,9 +1840,10 @@
 !>
 !--------------------------------------------------------------------
       Subroutine  Predefined_Hoppings_Compute_Kin(this,List,Invlist, Latt, Latt_unit, GRC, Z_Kin, & 
-                                             &    pinned_vertices, pinning_factor, pinning_offset)
+                                             &    pinned_vertices, pinning_factor, pinning_offset, owner_slot)
 
         Implicit none
+        Integer, intent(in), optional :: owner_slot
 
         type (Hopping_Matrix_type), allocatable  :: this(:)
         Integer, Intent(IN), Dimension(:,:)                 :: List, Invlist
@@ -1899,7 +1900,7 @@
 
         if (obs_mode /= OBS_HOST) then
            ! Device modes (Predefined_Obs_device): the sums below as Wick terms c GRC(i,j,nf).
-           if (Obs_dev_scal('kinetic energy', Z_Kin)) return
+           if (Obs_dev_scal('kinetic energy', Z_Kin, owner_slot)) return
            call Compute_Kin_record()
            return
         endif

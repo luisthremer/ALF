@@ -68,6 +68,7 @@
           Character (len=64) :: File_Vec                      ! Name of file in which the bins will be written out
           Character (len=64) :: analysis_mode                 ! How to analyze the observable
           Character (len=64), allocatable :: description(:)   ! Optional short description
+          Integer :: owner_slot = 1  ! local index of the scalar result in a device group
        contains
           !procedure :: make        => Obser_vec_make
           procedure :: init        => Obser_vec_init
@@ -180,6 +181,7 @@
              Allocate(this%scal(size(scal)), stat=stat, errmsg=message)
              If (stat /= 0) Call Obs_allocation_error(message)
              Do i = 1, size(scal)
+                this%scal(i)%owner_slot = slot
                 Associate (src => scal(i))
                    If (allocated(src%description)) then
                       Call Obser_Vec_make(this%scal(i), size(src%Obs_vec), src%File_Vec, src%analysis_mode, src%description)

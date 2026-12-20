@@ -102,6 +102,7 @@ module Predefined_Obs_device
      integer :: t0 = 1, t1 = 0                     !< terms t0..t1 (SCAL; VEC through its targets)
      integer :: g0 = 1, g1 = 0                     !< targets g0..g1 (VEC)
      complex(kind=kind(0.d0)) :: c0 = (0.d0, 0.d0) !< constant of a SCAL step
+     logical :: has_owner = .false.               !< scalar result explicitly addressed by destination
      integer :: nref = 0, ref(3) = 0               !< observables (obs_refs)
      integer :: i0 = 0                             !< offset in obs_ti of the index table (inv(N, norb) or bonds(N, norb, 2))
      integer :: n = 0, norb = 0, nt = 0            !< unit cells, orbitals and time slices of the observable
@@ -133,8 +134,8 @@ module Predefined_Obs_device
 
   abstract interface
      !> scalar step k on the equal-time Green function of the measurement: Z = c0 + sum_k c_k E1_k E2_k
-     subroutine obs_dev_scal_if(k, Z)
-       integer, intent(in) :: k
+     subroutine obs_dev_scal_if(k, slot, Z)
+       integer, intent(in) :: k, slot
        complex(kind=kind(0.d0)), intent(out) :: Z
      end subroutine obs_dev_scal_if
      !> local step k: every target += ZW * (its sum of terms)
@@ -337,16 +338,21 @@ contains
 !> @brief Scalar helper \p what. RUN: Z from the device, returns .true. RECORD: opens the step, Z = 0, returns .false.;
 !> the helper then records its terms (Obs_dev_term, Obs_dev_const).
 !--------------------------------------------------------------------
-  logical function Obs_dev_scal(what, Z)
+  logical function Obs_dev_scal(what, Z, owner_slot)
+    integer, optional, intent(in) :: owner_slot
+    integer :: slot
     character(len=*), intent(in) :: what
     complex(kind=kind(0.d0)), intent(out) :: Z
     integer :: k
     if (obs_mode == OBS_RUN) then
        k = next_step(OBS_STEP_SCAL, what)
-       call dev_scal(k, Z)
+       slot = 0
+       if (present(owner_slot)) slot = owner_slot
+       call dev_scal(k, slot, Z)
        Obs_dev_scal = .true.
     else
        k = new_step(OBS_STEP_SCAL, what)
+       obs_steps(k)%has_owner = present(owner_slot)
        Z = (0.d0, 0.d0)
        Obs_dev_scal = .false.
     endif

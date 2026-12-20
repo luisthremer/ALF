@@ -4,6 +4,12 @@ import sys
 
 mode = sys.argv[1]
 message = {
+    "groupeq-dest": "crossed scalar destination",
+    "groupeq-bin": "missing measurement transfer",
+    "groupeq-unflushed": "unflushed measurements",
+    "groupeq-cross": "wrong measurement owner",
+    "groupeq-flush": "pending work",
+    "groupeq-skip": "missing measurement transfer",
     "group-unfinished": "unfinished proposal",
     "group-action": "local action",
     "group-skip": "missing transfer",

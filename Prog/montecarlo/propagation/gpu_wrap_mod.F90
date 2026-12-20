@@ -97,6 +97,7 @@ Module gpu_wrap_mod
   Private
   Public :: gpu_mmthr, gpu_mmthr_m1, gpu_mmthlc, gpu_mmthl, gpu_mmthl_m1, gpu_symm, gpu_symm_copy, gpu_symm_build
   Public :: gpu_wrapur_group, gpu_wrapul_group
+  Public :: gpu_group_symm
   Public :: gpu_group_hop_init, gpu_group_products, gpu_group_gemms
   Public :: gpu_hopd_on
   Public :: gpu_Vop_R, gpu_Vop_L, gpu_Vop_wrap, gpu_Vslice_R, gpu_Vslice_L, gpu_Vwrap_all, k_nd_rows, gpu_nd_wrap_seg, nd_work, nd_factors, nd_rows_d, nd_cols_d, hop_two_d, hop_fwd_fuse_ok
@@ -1871,6 +1872,22 @@ Contains
     Endif
     gpu_n_launch=gpu_n_launch+1
     gpu_group_products=gpu_group_products+1
+  End Subroutine
+
+  !> @brief Apply both static half hops on disjoint measurement scratch.
+  !> @details All left factors commute with the right products. Preserve
+  !> descending order on each side, as in gpu_symm, for all group lanes.
+  Subroutine gpu_group_symm(M,n,nfl,nw,first)
+    Integer, intent(in) :: n,nfl,nw,first
+    Complex(Kind=Kind(0.d0)), intent(inout) :: M(n,n,nfl*nw)
+    Integer :: nf,fe
+    Call Dev_resident_active(first,nw)
+    If (n/=residence%shape%n.or.nfl/=residence%shape%nfl) Call Resident_error('invalid measurement dimensions')
+    Do fe=1,N_FL_eff
+       nf=Calc_Fl_map(fe)
+       Call gpu_hop_group(M(1,1,nf),n,nfl,nw,nf,3,.true.,.true.)
+       Call gpu_hop_group(M(1,1,nf),n,nfl,nw,nf,4,.false.,.true.)
+    Enddo
   End Subroutine
 
   !> @brief Propagate every computed flavour of the locked group.

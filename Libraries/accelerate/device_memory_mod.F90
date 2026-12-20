@@ -112,6 +112,7 @@ module device_memory_mod
   Public :: Dev_map_tau, Dev_map_tau_work, Dev_unmap_tau
   Public :: o_jc, ob_ti, ob_te, ob_tc, ob_tg, ob_vacc, ob_tx, ob_w, acc, acc0, tacc, tacc0   ! gpu_measure_mod
   Public :: Asy, Bsy, Tmp, Gw, Ts, ft_P, ft_X, ft_Y
+  Public :: Dev_obs_table_bytes, Dev_resident_idle, ob_scalar_d, ob_weight_d
   Public :: Dev_map_obs, Dev_unmap_obs, Dev_map_obs_tau, Dev_unmap_obs_tau, Dev_map_symm, Dev_unmap_symm
   Public :: Dev_map_obs_gw, Dev_unmap_obs_gw, Dev_map_obs_ts, Dev_unmap_obs_ts
   Public :: Dev_map_ft_phase, Dev_unmap_ft_phase, Dev_map_ft_work, Dev_unmap_ft_work
@@ -311,6 +312,7 @@ module device_memory_mod
   ! partner table o_jc of Latt%imj; accumulators: correlations (acc, acc0, tacc, tacc0), local observables (ob_vacc);
   ! sign tables of the reconstruction steps (ob_tx, static), weights of the bosonic fields of a measurement (ob_w, per call)
   Integer, Allocatable :: o_jc(:,:), ob_ti(:), ob_te(:,:), ob_tg(:,:)
+  Complex (Kind=Kind(0.d0)), Allocatable :: ob_scalar_d(:,:), ob_weight_d(:,:)
   Complex (Kind=Kind(0.d0)), Allocatable :: ob_tc(:), ob_vacc(:)
   Real (Kind=Kind(0.d0)), Allocatable :: ob_tx(:), ob_w(:)
   Complex (Kind=Kind(0.d0)), Allocatable :: acc(:,:,:,:,:), acc0(:,:), tacc(:,:,:,:,:), tacc0(:,:)
@@ -587,6 +589,15 @@ contains
          & udw_U(n,n,2,ne),udw_V(n,n,2,ne),udw_D(n,2,ne),udw_det(2,ne), &
          & acc(s%sites,1,nb,nb,eq),acc0(nb,eq),ob_vacc(max(1,s%local_values*nw)),stat=stat)
     If (stat/=0) Call Resident_error('allocation failed'//trim(diagnostic))
+    If (s%measure_steps>0) Then
+       nf=s%width*s%nfl
+       Allocate(ob_scalar_d(s%measure_steps,s%width),ob_weight_d(s%measure_steps,s%width),Gw(n,n,nf),stat=stat)
+       If (stat/=0) Call Resident_error('measurement allocation failed'//trim(diagnostic))
+       If (s%with_tau) Then
+          Allocate(Ts(n,n,nf,4),stat=stat)
+          If (stat/=0) Call Resident_error('measurement allocation failed'//trim(diagnostic))
+       Endif
+    Endif
     If (s%with_local) Then
        Allocate(local_fl_d(s%nfe),local_xy_d(n,2,s%nfe,s%width),local_factor_d(2,s%nfe,s%width), &
             & local_ratio_d(s%nfe,s%width),local_command_d(2,s%width),stat=stat)
@@ -630,6 +641,16 @@ contains
     !$omp target enter data map(alloc:G_d,nsigma_d,phase_d,prepared_d)
     !$omp target enter data map(alloc:udv_U,udv_V,udv_D,udv_det,udw_U,udw_V,udw_D,udw_det)
     !$omp target enter data map(alloc:acc,acc0,ob_vacc)
+    If (s%measure_steps>0) Then
+       !$omp target enter data map(alloc:ob_scalar_d,ob_weight_d,Gw)
+       If (s%with_tau) Then
+          !$omp target enter data map(alloc:Ts)
+       Endif
+       ! Unused entries of the single packed scalar download stay zero.
+       ob_scalar_d=0
+       Call Sync_to_device('observable tables',size(ob_scalar_d),ob_scalar_d)
+       Call map_obs_tables()
+    Endif
     If (s%with_stab) Then
        !$omp target enter data map(alloc:gs_a,gs_b,gs_c,gs_vectors,gs_gram,gs_work)
        !$omp target enter data map(alloc:gs_tau,gs_d,gs_phase,gs_result,gs_norm,gs_check,gs_perm,gs_sign)
@@ -902,13 +923,19 @@ contains
     End Subroutine
   End Subroutine
 
+  !> @brief Require a complete group boundary for an observable flush.
+  !> @details All writers share the pool. Finish every group before draining it.
+  Subroutine Dev_resident_idle()
+    If (.not.allocated(mapped)) Call Resident_error('no mapping')
+    If (any(mapped%pending)) Call Resident_error('pending work')
+  End Subroutine
+
   !> @brief Retire every physical range and release the mapping.
   !> @details No outstanding group or stale binding may tear down shared arrays.
   Subroutine Dev_resident_unmap(r)
     Type(resident_range_t), intent(inout) :: r(:)
     Integer :: i
-    If (.not.allocated(mapped)) Call Resident_error('no mapping')
-    If (any(mapped%pending)) Call Resident_error('pending work')
+    Call Dev_resident_idle()
     If (size(r)/=size(mapped)) Call Resident_error('incomplete teardown')
     Do i=1,size(r)
        Call validate(r(i))
@@ -929,6 +956,14 @@ contains
        !$omp target exit data map(delete:gs_a,gs_b,gs_c,gs_vectors,gs_gram,gs_work)
        Deallocate(gs_tau,gs_d,gs_phase,gs_result,gs_norm,gs_check,gs_perm,gs_sign)
        Deallocate(gs_a,gs_b,gs_c,gs_vectors,gs_gram,gs_work)
+    Endif
+    If (residence%shape%measure_steps>0) Then
+       !$omp target exit data map(delete:ob_scalar_d,ob_weight_d,Gw)
+       Deallocate(ob_scalar_d,ob_weight_d,Gw)
+       If (residence%shape%with_tau) Then
+          !$omp target exit data map(delete:Ts)
+          Deallocate(Ts)
+       Endif
     Endif
     !$omp target exit data map(delete:acc,acc0,ob_vacc)
     !$omp target exit data map(delete:udv_U,udv_V,udv_D,udv_det,udw_U,udw_V,udw_D,udw_det)
@@ -1633,10 +1668,29 @@ contains
     !$omp target exit data map(delete: t_D3, t_Dm1, t_Dm2, t_Rs, t_ipvt, t_ipiv, G00_d, t_work)
   end Subroutine Dev_unmap_tau
 
-  !> @brief Plan tables and zeroed accumulators of gpu_measure_mod, copied once.
-  Subroutine Dev_map_obs()
+  !> @brief Size of the immutable observable tables before device mapping.
+  !> @details The same tables serve all IDs. Include unused minimum extents.
+  Integer(int64) Function Dev_obs_table_bytes() Result(total)
+    total=0
+    Call table(size(o_jc,kind=int64),storage_size(o_jc)/8)
+    Call table(size(ob_ti,kind=int64),storage_size(ob_ti)/8)
+    Call table(size(ob_te,kind=int64),storage_size(ob_te)/8)
+    Call table(size(ob_tc,kind=int64),storage_size(ob_tc)/8)
+    Call table(size(ob_tg,kind=int64),storage_size(ob_tg)/8)
+    Call table(size(ob_tx,kind=int64),storage_size(ob_tx)/8)
+    Call table(size(ob_w,kind=int64),storage_size(ob_w)/8)
+  Contains
+    Subroutine table(n,bytes)
+      Integer(int64), intent(in) :: n
+      Integer, intent(in) :: bytes
+      If (n>huge(0)) Call Resident_error('size overflow in observable table')
+      Call Resident_add(total,n*bytes)
+    End Subroutine
+  End Function
+
+  Subroutine map_obs_tables()
     Character (len=*), parameter :: P = 'observable tables'
-    !$omp target enter data map(alloc: o_jc, ob_ti, ob_te, ob_tc, ob_tg, ob_vacc, ob_tx, ob_w, acc, acc0)
+    !$omp target enter data map(alloc: o_jc, ob_ti, ob_te, ob_tc, ob_tg, ob_tx, ob_w)
     ! the sign tables only if a reconstruction step has one (all zero: no table; the copy form reads none). ob_tx and ob_w
     ! are optional for an owner without weighted or reconstruction steps (e.g. the kernel test of k_corr): not allocated,
     ! nothing is mapped or copied
@@ -1648,6 +1702,13 @@ contains
     call Sync_to_device_i(P, size(ob_te), ob_te)
     call Sync_to_device(P, size(ob_tc), ob_tc)
     call Sync_to_device_i(P, size(ob_tg), ob_tg)
+  End Subroutine map_obs_tables
+
+  !> @brief Plan tables and zeroed accumulators of gpu_measure_mod, copied once.
+  Subroutine Dev_map_obs()
+    Character (len=*), parameter :: P = 'observable tables'
+    Call map_obs_tables()
+    !$omp target enter data map(alloc:ob_vacc,acc,acc0)
     call Sync_to_device(P, size(ob_vacc), ob_vacc)
     call Sync_to_device(P, size(acc), acc)
     call Sync_to_device(P, size(acc0), acc0)
@@ -1655,7 +1716,10 @@ contains
 
   !> @brief Releases the plan tables and accumulators.
   Subroutine Dev_unmap_obs()
-    !$omp target exit data map(delete: o_jc, ob_ti, ob_te, ob_tc, ob_tg, ob_vacc, ob_tx, ob_w, acc, acc0)
+    !$omp target exit data map(delete: o_jc, ob_ti, ob_te, ob_tc, ob_tg, ob_tx, ob_w)
+    If (residence%shape%measure_steps==0) Then
+       !$omp target exit data map(delete:ob_vacc,acc,acc0)
+    Endif
   end Subroutine Dev_unmap_obs
 
   !> @brief Zeroed tau accumulators of gpu_measure_mod, copied once.
