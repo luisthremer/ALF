@@ -69,7 +69,7 @@ Module qmc_setup_mod
   Use tempering_mod, only: Tempering_write_info, Tempering_warn_langevin, Tempering_langevin_override
   Use runtime_error_mod, only: Terminate_on_error, ERROR_HAMILTONIAN, ERROR_GENERIC
   Use field_state_mod, only: Fields_define_layout
-  Use Fields_mod, only: Fields_in, Fields_init, field_input_t, Validate_field_input
+  Use Fields_mod, only: Fields_in, Fields_init, field_input_t, Validate_field_input, Stage_field_input
   Use Hop_mod, only: Hop_mod_init, Hop_declare_settings
   Use measure_mod, only: Measure_declare_settings
   Use lowrank_update_mod, only: Lowrank_init, Lowrank_declare_settings
@@ -88,7 +88,7 @@ Module qmc_setup_mod
   Use Langevin_HMC_mod, only: Langevin_declare_settings
   Use Natural_Constants, only: Eps_small
   Use mpi_shared_memory, only: use_mpi_shm
-  Use comm_mod, only: is_root, comm_size, comm_rank, comm_world, mpi_enabled, comm_world_rank
+  Use comm_mod, only: is_root, comm_size, comm_rank, comm_world, mpi_enabled, comm_world_rank, comm_barrier
   Use qmc_walker_mod, only: qmc_walker_t, Walker_declare_settings, Walker_group_check, Walker_group_size
   Use qmc_sweep_mod, only: Sweep_group_write_info, Sweep_parallel_setup
   Use iso8601_datetime_mod, only: iso8601_datetime
@@ -226,8 +226,9 @@ Module qmc_setup_mod
       Type(legacy_rng_t), intent(inout) :: rng
       Integer, intent(in) :: N_op
       Integer, intent(in), optional :: chain, n_chains
-      Type(field_input_t), intent(in), optional :: input
-      Type(field_input_t) :: source
+      Type(field_input_t), intent(inout), optional, target :: input
+      Type(field_input_t), target :: local_input
+      Type(field_input_t), pointer :: source
       Integer :: id, igroup, Seed_in
       Character (len=64) :: file_seeds
       Complex (Kind=Kind(0.d0)), allocatable, dimension(:,:) :: Initial_field
@@ -236,8 +237,9 @@ Module qmc_setup_mod
       id = comm_rank(Group_Comm)
       If (present(chain)) id = chain
       If (present(input)) then
-         source = input
+         source => input
       else
+         source => local_input
          Call Validate_field_input(source, Group_Comm, igroup, id, present(chain))
       endif
       Call nsigma%make(N_op, Ltrot, shared=.true.)
@@ -270,11 +272,21 @@ Module qmc_setup_mod
       Integer :: iw, N_w, parameter_group, first_id
 
       N_w = size(walkers)
+      If (N_w<1 .or. N_w>huge(0)/comm_size(Group_Comm)) then
+         Write(error_unit,*) 'ERROR: walker inventory exceeds the logical ID range'
+         Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+      Endif
       parameter_group = comm_world_rank()/comm_size(Group_Comm)
       first_id = comm_rank(Group_Comm)*N_w
       Do iw = 1, N_w
          Call Validate_field_input(source(iw), Group_Comm, parameter_group, first_id+iw-1, N_w > 1)
       Enddo
+      Do iw = 1, N_w
+         Call Stage_field_input(source(iw),N_op,Ltrot)
+      Enddo
+      ! A missing or unreadable record on another rank must stop this rank
+      ! before it can enter the seed distribution or draw in a model hook.
+      Call comm_barrier(comm_world())
       Do iw = 1, N_w
          walkers(iw)%parameter_group = parameter_group
          walkers(iw)%logical_id = first_id+iw-1

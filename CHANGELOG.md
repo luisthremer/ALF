@@ -1,5 +1,13 @@
 # Log of backward compatibility changes and critical bugs
 
+### 2026-12-20 Partial restart inventories (#368)
+
+A missing `confin_0` could start a fresh run even when another expected walker
+had a checkpoint. ALF now checks each expected owner before initialising any
+stream. To continue, supply a complete set in one format per parameter folder.
+For a fresh run, keep all previous inputs separately. The legacy checkpoint
+formats and the mapping of complete input sets are unchanged.
+
 ### 2026-12-20 Text restart of type-4 fields (#382)
 
 Some Fortran runtimes rounded the continuous imaginary part of type-4 fields when writing

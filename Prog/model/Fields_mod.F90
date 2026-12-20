@@ -58,7 +58,7 @@
        Public Fields, Fields_in, Fields_out
        Public Fields_init
        Public Field_Phi, Field_Gama
-       Public Chain_seed, Validate_field_input, field_input_t
+       Public Chain_seed, Validate_field_input, Stage_field_input, field_input_t
 
        Private
 
@@ -75,6 +75,9 @@
           private
           Character(64) :: FILE_TG, FILE_TG_H5, FILE_info
           Logical :: LCONF, LCONF_H5
+          ! Owned only until this particular legacy record is installed.
+          Type(Fields) :: saved
+          Integer, allocatable :: words(:)
        End Type field_input_t
 
     Contains
@@ -117,6 +120,7 @@
         Logical, intent(in) :: several
         Integer :: ISIZE, IRANK, irank_g, igroup, ich, n_have, my_have
         Character(64) :: File1, File1_h5
+        Logical :: plain, binary
 
         ! Without MPI: one rank, group 0
         ISIZE   = comm_world_size()
@@ -168,7 +172,42 @@
            write(error_unit,*) "   without HDF5! You cannot mix up HDF5 runs with non-HDF5 runs, program aborted!"
            Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
         Endif
+        Inquire(file=source%FILE_TG, exist=plain)
+        Inquire(file=source%FILE_TG_H5, exist=binary)
+        If ((plain .neqv. source%LCONF) .or. (binary .neqv. source%LCONF_H5)) then
+           Write(error_unit,'(a)') 'ERROR: incomplete restart inventory or inconsistent formats at '//trim(source%FILE_TG)
+           Flush(error_unit)
+           Call Terminate_on_error(ERROR_FIELDS,__FILE__,__LINE__)
+        Endif
       end Subroutine Validate_field_input
+
+      !> @brief Read one legacy input before any owner draws, retaining exactly the data checked.
+      !> @details Storage is transferred to the walker after model initialisation. A fresh run allocates nothing here.
+      Subroutine Stage_field_input(source, N_op, N_tau)
+        Type(field_input_t), intent(inout) :: source
+        Integer, intent(in) :: N_op, N_tau
+        If (.not.(source%LCONF .or. source%LCONF_H5)) return
+        Call source%saved%make(N_op,N_tau,shared=.true.)
+        Call Read_checkpoint(source%saved,source%FILE_TG,source%FILE_TG_H5,source%LCONF_H5,source%words)
+        Call Fields_test(source%saved)
+      End Subroutine Stage_field_input
+
+      Subroutine Read_checkpoint(sigma, text_file, h5_file, binary, words)
+        Type(Fields), intent(inout) :: sigma
+        Character(64), intent(in) :: text_file, h5_file
+        Logical, intent(in) :: binary
+        Integer, allocatable, intent(out) :: words(:)
+        If (hdf5_enabled) Call io_hdf5_open()
+        If (binary) then
+           Call Fields_read_conf_h5(sigma,h5_file,words)
+        Else
+           If (hdf5_enabled) then
+              Write(error_unit,*) "WARNING: READING plain text configuration file confin_0 even though HDF5 support is compiled in."
+              Write(error_unit,*) "   This feature is only for switching from plain text to HDF5, please do not mix up both formats!"
+           Endif
+           Call Fields_read_conf(sigma,text_file,words)
+        Endif
+      End Subroutine Read_checkpoint
 
 
 
@@ -207,7 +246,7 @@
       Subroutine Fields_in(this,Group_Comm,rng,Initial_field,chain,n_chains,input)
 
         Implicit none
-        Type(field_input_t), Intent(in), optional :: input
+        Type(field_input_t), Intent(inout), optional :: input
         Type(field_input_t) :: source
 
         Class (Fields)        , INTENT(INOUT) :: this
@@ -232,30 +271,23 @@
         If (present(chain)) ich = chain
         FILE_seeds = "seeds"
         If (present(input)) then
+           If (allocated(input%words)) then
+              Call move_alloc(input%saved%f,this%f)
+              Call move_alloc(input%saved%restart_cache,this%restart_cache)
+              Call rng%restore(input%words,igroup,ich)
+              Deallocate(input%words)
+              this%from_checkpoint = .true.
+              return
+           Endif
            source = input
         else
            Call Validate_field_input(source, Group_Comm, igroup, ich, present(chain))
         endif
-            LNEW = .false.
-            IF (hdf5_enabled) THEN
-               CALL io_hdf5_open()
-               IF (source%LCONF_H5) THEN
-                  CALL Fields_read_conf_h5(this, source%FILE_TG_H5, SEED_VEC)
-               elseif (source%LCONF) THEN
-                  write(error_unit,*) "WARNING: READING plain text configuration file confin_0 even though HDF5 support is compiled in."
-                  write(error_unit,*) "   This feature is only for switching from plain text to HDF5, please do not mix up both formats!"
-                  CALL Fields_read_conf(this, source%FILE_TG, SEED_VEC)
-               ELSE
-                  LNEW = .true.
-               ENDIF
-            ELSE
-               IF (source%LCONF) THEN
-                  CALL Fields_read_conf(this, source%FILE_TG, SEED_VEC)
-               ELSE
-                  LNEW = .true.
-               ENDIF
-            ENDIF
-            IF (LNEW) THEN
+            LNEW = .not.(source%LCONF .or. source%LCONF_H5)
+            If (.not.LNEW) then
+               Call Read_checkpoint(this,source%FILE_TG,source%FILE_TG_H5,source%LCONF_H5,SEED_VEC)
+            Else
+               If (hdf5_enabled) Call io_hdf5_open()
                if (present(chain)) then
                   SEED_IN = Chain_seed(FILE_seeds, chain, n_chains)
                else
@@ -441,23 +473,28 @@
             INTEGER                :: K, I, NT, I1, ios
             Integer, allocatable, intent(out) :: SEED_VEC(:)
             Real (Kind=Kind(0.d0)) :: X
-            Character (len=256)    :: line
+            Character (len=256)    :: line, detail
 
             CALL GET_SEED_LEN(K)
             ALLOCATE(SEED_VEC(K))
 
-            OPEN (UNIT = 10, FILE=filename, STATUS='OLD', ACTION='READ')
-            READ(10,*) SEED_VEC
+            Open(unit=10,file=filename,status='old',action='read',iostat=ios,iomsg=detail)
+            If (ios/=0) Call unreadable('input')
+            Read(10,*,iostat=ios,iomsg=detail) SEED_VEC
+            If (ios/=0) Call unreadable('seed')
             DO NT = 1,SIZE(this%f,2)
                DO I = 1,SIZE(this%f,1)
                   IF (this%t(I) == 1 .or.  this%t(I) == 2) then
-                     Read(10,*)  I1
+                     Read(10,*,iostat=ios,iomsg=detail) I1
+                     If (ios/=0) Call unreadable('field')
                      this%f(I,NT) = cmplx(real(I1,kind(0.d0)), 0.d0,kind(0.d0))
                   elseif (this%t(I) == 3)   then
-                     Read(10,*)  X
+                     Read(10,*,iostat=ios,iomsg=detail) X
+                     If (ios/=0) Call unreadable('field')
                      this%f(I,NT) = cmplx(X,0.d0,kind(0.d0))
                   elseif (this%t(I) == 4)   then
-                     Read(10,*)  this%f(I,NT)
+                     Read(10,*,iostat=ios,iomsg=detail) this%f(I,NT)
+                     If (ios/=0) Call unreadable('field')
                   Endif
                ENDDO
             ENDDO
@@ -491,6 +528,13 @@
                ENDIF
             ENDDO
             CLOSE(10)
+          Contains
+            Subroutine unreadable(item)
+              Character(*), intent(in) :: item
+              Write(error_unit,'(a)') 'Fields_read_conf: invalid legacy '//item//' in '//trim(filename)//' '//trim(detail)
+              Flush(error_unit)
+              Call Terminate_on_error(ERROR_FIELDS,__FILE__,__LINE__)
+            End Subroutine unreadable
         END SUBROUTINE Fields_read_conf
 !--------------------------------------------------------------------
         !> Reads seed and configuration from an HDF5 file (the file access is in io_adapter_mod).
