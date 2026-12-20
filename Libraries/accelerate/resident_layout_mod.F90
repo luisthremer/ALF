@@ -58,6 +58,8 @@ Module resident_layout_mod
   !> @details Aggregate sizes include the padding of empty observable tables.
   Type, public :: resident_plan_t
      Type(resident_shape_t) :: shape
+     Logical :: initial=.true.
+     Integer(int64) :: budget=0
      Integer(int64) :: state_bytes=0, obs_bytes=0, work_bytes=0, total_bytes=0
   End type
 

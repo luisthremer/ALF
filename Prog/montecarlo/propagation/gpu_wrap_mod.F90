@@ -107,6 +107,7 @@ Module gpu_wrap_mod
   Public :: gpu_dense_left_mode, gpu_tl, gpu_tr, gpu_vb, gpu_n_launch, gpu_n_lib, Wrap_declare_settings, gpu_fuse_n, gpu_fuse_on
 
   Integer(int64), protected :: gpu_group_products=0, gpu_group_gemms=0
+  Integer(int64), protected, public :: gpu_group_slices=0, gpu_individual_slices=0, gpu_group_visits=0
   Integer, Save :: gpu_dense_left_mode = 0     ! 0 auto (v1 for nd <= 400, else v2), 1 complex copy + ZGEMM, 2 transposes + DGEMM (measured, ticket 204)
   Integer(int64), Save :: gpu_n_launch = 0, gpu_n_lib = 0    ! counters: target-region launches / linalg_mod calls issued here
   Logical, Save :: fault_order = .false.
@@ -1842,6 +1843,8 @@ Contains
   !> Give each batch member a disjoint read-only copy and reuse it across groups.
   Subroutine gpu_group_hop_init()
     Integer :: n,nf,e,k,i,off
+    gpu_group_slices=0
+    gpu_group_visits=0
     gpu_group_products=0
     gpu_group_gemms=0
     If (.not.residence%shape%dense) Return
@@ -1947,8 +1950,13 @@ Contains
     Integer, intent(in) :: n, nfl, nw, t, dir
     Complex (Kind=Kind(0.d0)), intent(inout) :: G(n, n, nfl, nw)
     Integer :: iw, nf_eff, nf
+    Integer(int64) :: launches,products
+    launches=gpu_n_launch
+    products=gpu_n_lib
     if (residence%shape%owners>0) then
        call propagate_group(G,n,nfl,nw,t,dir)
+       gpu_group_visits=gpu_group_visits+1
+       If (gpu_n_launch/=launches.or.gpu_n_lib/=products) gpu_group_slices=gpu_group_slices+1
        return
     endif
     if (.not. gpu_is_g_d(G)) then
@@ -1968,6 +1976,7 @@ Contains
           endif
        enddo
     enddo
+    If (gpu_n_launch/=launches.or.gpu_n_lib/=products) gpu_individual_slices=gpu_individual_slices+nw
   end subroutine gpu_propagate_slice
 
 !> Ticket #154: the hopping of propagate_slice on one flavour of G (n x n) in one serial region for small N: dir = +1

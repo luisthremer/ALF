@@ -49,6 +49,8 @@ end module accel_backend_fake
 program accel_backend_test
   Use linalg_mod, only: la_device_t, la_set_device, la_zgemm, la_zgeqrf, la_zqrpp, la_device_sync
   Use accelerate_mod, only: Accel_init, Accel_backend
+  Use accel_coverage_mod, only: Coverage_declare_assisted, Coverage_assisted, Coverage_use_routine, &
+       & Coverage_reset, Coverage_set_path
   Use accel_backend_fake, only: fake_zgemm, fake_zgeqrf, fake_zqrpp, fake_sync, n_sync
   Implicit none
   Integer, parameter :: N = 6
@@ -57,6 +59,19 @@ program accel_backend_test
   Type (la_device_t) :: dev
   external :: zgemm, zgeqrf
 
+  ! A backend declares one host-assisted solver. Only an active second
+  ! caller inherits the note. A reset discards callers, not the backend.
+  Call Coverage_declare_assisted('first','test_solver','pivot order on the host')
+  If (.not.Coverage_assisted('first').or.Coverage_assisted('second')) Call fail('wrong initial callers')
+  Call Coverage_use_routine('second','other_solver')
+  If (Coverage_assisted('second')) Call fail('unrelated assistance')
+  Call Coverage_use_routine('second','test_solver')
+  If (.not.Coverage_assisted('second')) Call fail('lost assisted solver')
+  Call Coverage_set_path(.false.)
+  If (Coverage_assisted('second')) Call fail('inactive assistance')
+  Call Coverage_reset()
+  Call Coverage_set_path(.true.)
+  If (.not.Coverage_assisted('first').or.Coverage_assisted('second')) Call fail('stale assistance')
   Call fill(A, 1); Call fill(B, 2)
 
   ! no device variant: the host call, bit for bit

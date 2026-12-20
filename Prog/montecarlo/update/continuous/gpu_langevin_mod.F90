@@ -84,7 +84,7 @@ Contains
     Implicit none
     Call Forces_add('openmp_offload', gpu_lang_forces, gpu_lang_reset, gpu_lang_now, ACCEL_STABLE, .true.)
     Call Walker_sync_add('openmp_offload', gpu_walker_to_host, gpu_walker_to_device, gpu_walker_host_sweep, gpu_walker_sync_g, &
-         &               ACCEL_STABLE, .true.)
+         &               ACCEL_STABLE, .true., sync_group=gpu_walker_sync_group)
   end subroutine Lang_declare_settings
 
 !> Setup_gpu_stack, once the GPU path is known: a host variant cannot see device data, so it stops the run there.
@@ -155,6 +155,28 @@ Contains
        if (gpu_stab_on .and. .not. gpu_tau_on) call gpu_g_host(walker%device%g,walker%GR)
     end select
   end subroutine gpu_walker_sync_g
+
+  !> @brief Verify the locked owners before a group reads G in place.
+  !> @details Queue completion belongs to the sweep boundary. The slot
+  !> returns a physical offset without touching the old host matrices.
+  Subroutine gpu_walker_sync_group(group, point, first)
+    Use device_memory_mod, only: residence, Dev_resident_active, Dev_resident_member
+    Use resident_layout_mod, only: Resident_error
+    Type(qmc_walker_t), intent(in) :: group(:)
+    Integer, intent(in) :: point
+    Integer, intent(out) :: first
+    Integer :: w
+    If (size(group)==0) Call Resident_error('empty walker group')
+    If (all(point/=[SYNC_G_WRAP,SYNC_G_MEASURE,SYNC_G_TAU_M])) Call Resident_error('unsupported group sync')
+    If (point==SYNC_G_TAU_M.and..not.residence%shape%with_tau_solver) Call Resident_error('inactive tau pass')
+    first=1+(group(1)%logical_id-residence%shape%first_id)
+    Call Dev_resident_active(first,size(group))
+    Do w=1,size(group)
+       If (group(w)%logical_id-group(1)%logical_id/=w-1.or.group(w)%parameter_group/=residence%shape%parameter_group) &
+            & Call Resident_error('wrong sync owner')
+       Call Dev_resident_member(group(w)%device%range,first+(w-1),.false.)
+    Enddo
+  End Subroutine gpu_walker_sync_group
 
 !> langevin_forces, device variant: G and the storage are on the device iff the device stabilisation is on.
   Logical function gpu_lang_now(device)

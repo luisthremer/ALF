@@ -110,6 +110,7 @@ Use measure_mod, only: Measure_eq_host, Measure_tau_host
      Integer(int64) :: scalar_bytes=0, weight_bytes=0, bin_bytes=0
   End type
   Type(group_measure_stats_t) :: m_counts
+  Integer(int64), public, protected :: gpu_individual_eq=0,gpu_individual_tau=0
   Integer(int64) :: m_flushed_eq,m_flushed_tau
   Public :: k_corr                                   ! test hook (testsuite/GPU.tests/56-kernel-table)
   Public :: gpu_measure_plan_ok                      ! test hook (testsuite/GPU.tests/53-gpu-obs, mode plan)
@@ -1292,6 +1293,7 @@ Contains
     endif
     call Obs_dev_run_end()
     call measure%complete()
+    gpu_individual_eq=gpu_individual_eq+1
   End Subroutine Measure_eq_dev
 
 !--------------------------------------------------------------------
@@ -1379,6 +1381,7 @@ Contains
     call Obs_dev_run_end()
     measure%g00_same = m_symm  ! TAU_M invalidates the cache before begin and each stabilisation
     call measure%complete()
+    gpu_individual_tau=gpu_individual_tau+1
   End Subroutine Measure_tau_dev
 
 !> out = Symm(inn) = A inn B (A, B built once from the hopping elements); inn and out must be different arrays

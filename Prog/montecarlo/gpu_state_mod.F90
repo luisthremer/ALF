@@ -135,7 +135,7 @@ Module gpu_state_mod
        &                     get_Propose_S0, get_Sequential_MALA, get_Global_MALA_moves, get_Global_tau_MALA_moves, &
        &                     get_N_Global_tau_MALA, get_ham_name, get_Ltau, get_N_walkers
   Use accel_coverage_mod, only: Coverage_add, COV_HOST
-  Use accel_config_mod, only: Accel_get_str, Accel_get_int, Accel_get_log, Accel_declare_flag, ACCEL_STABLE, &
+  Use accel_config_mod, only: Accel_get_str, Accel_get_int, Accel_get_log, Accel_declare_flag, ACCEL_STABLE, ACCEL_EXPERIMENTAL, &
        &                      Accel_backend_tag, Accel_limit
   Use debug_config_mod, only: Debug_get, Debug_is
   Use Hop_mod, only: Hop_mod_mmthr, Hop_mod_mmthr_m1, Hop_mod_mmthl, Hop_mod_mmthlc, Hop_mod_mmthl_m1, Hop_mod_Symm, &
@@ -215,6 +215,7 @@ Contains
   Subroutine Gpu_declare_settings()
     Implicit none
     Call Accel_declare_flag('gpu_disable', .false., ACCEL_STABLE)
+    Call Accel_declare_flag('gpu_resident', .false., ACCEL_EXPERIMENTAL)
     Call Accel_declare_flag('coverage_strict', .false., ACCEL_STABLE)   ! ADR 0011: stop a device run that has a host variant
   End Subroutine Gpu_declare_settings
 
@@ -641,6 +642,7 @@ Contains
   !> @details All reads of the final bin and checkpoint must have finished.
   Subroutine gpu_resident_finish(r)
     Type(resident_range_t), intent(inout) :: r(:)
+    Call report_sync()
     Call Dev_resident_unmap(r)
     Call Dev_unmap_tables()
     Call release_tables()

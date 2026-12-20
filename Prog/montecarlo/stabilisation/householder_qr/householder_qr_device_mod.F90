@@ -50,6 +50,7 @@
 module householder_qr_device_mod
   Use stabilisation_mod, only: g_check_t, Stab_variant_add, Stab_group_add
   Use UDV_State_mod, only: UDV_LAYOUT
+  Use iso_fortran_env, only: int64
   Use gpu_stab_group_mod, only: gpu_stab_group_begin, gpu_stab_group_step, gpu_stab_group_tau_reset, gpu_stab_group_tau_wrap
   Use accel_config_mod, only: Accel_limit, Accel_declare_flag, Accel_declare_number, ACCEL_EXPERIMENTAL
   Use qmc_walker_mod, only: qmc_walker_t, Reset_udv
@@ -60,6 +61,7 @@ module householder_qr_device_mod
   Implicit none
   private
 
+  Integer(int64), protected, public :: gpu_individual_steps=0
   public :: Householder_qr_device_declare_settings, Householder_qr_begin_device, Householder_qr_step_device
 
 contains
@@ -148,6 +150,7 @@ contains
        Enddo
        call Reset_udv(walker%udvst(walker%NSTM,:), 'l')
     endif
+    gpu_individual_steps=gpu_individual_steps+1
   end subroutine Householder_qr_step_device
 
 end module householder_qr_device_mod

@@ -39,7 +39,7 @@
 !>
 !> @details
 !> Offers the device variants of the slots (Device_declare_*, called by Setup_accel in the order the defaults need),
-!> builds and releases the device mirror of the model and the walkers (Device_setup, Device_setup_stack, Device_finalize),
+!> builds and releases the device mirror of the model and the walkers (Device_setup, Device_setup_stack, Device_finalize_walkers),
 !> swaps the device state of the walkers (Device_walker_store / _load) and flushes the device observable accumulators
 !> (Device_obs_flush). Without ALF_GPU every routine does nothing and no device variant is offered, so the slots keep
 !> their host variants. Moved from qmc_setup_mod and qmc_hooks_mod (ticket luisthremer/ALF#30).
@@ -60,7 +60,9 @@ module device_path_mod
   Use comm_mod, only: is_root
   Use Hamiltonian_main, only: Group_Comm
   Use accelerate_mod, only: Local_update_on_device
-  Use device_memory_mod, only: nsigma_d, Sync_to_device
+  Use device_memory_mod, only: nsigma_d, Sync_to_device, residence
+  Use gpu_execution_mod, only: Execution_setup, Execution_upload, Execution_plan, Execution_begin, Execution_end, &
+       & Execution_finish, Execution_observed
   Use gpu_state_mod, only: gpu_state_setup, gpu_state_finalize, gpu_active, Gpu_declare_settings
   Use debug_config_mod, only: Debug_is
   Use gpu_wrap_mod, only: gpu_wrap_hook, Wrap_declare_settings
@@ -72,7 +74,7 @@ module device_path_mod
   Use gpu_stab_mod, only: gpu_stab_on, gpu_stab_setup, gpu_stab_prepare, gpu_stab_hook, gpu_stab_finalize, gpu_stab_put_udv, &
        &                  gpu_walker_finalize, gpu_walker_store, gpu_walker_load
   Use gpu_measure_mod, only: gpu_measure_setup, gpu_measure_finalize, gpu_measure_flush, Obs_declare_settings
-  Use gpu_tau_mod, only: gpu_tau_setup, gpu_tau_on, gpu_tau_prepare, gpu_tau_finalize, Tau_device_declare_settings
+  Use gpu_tau_mod, only: gpu_tau_group_pass, gpu_tau_setup, gpu_tau_on, gpu_tau_prepare, gpu_tau_finalize, Tau_device_declare_settings
   Use gpu_langevin_mod, only: Lang_declare_settings, gpu_lang_check, gpu_lang_finalize
   Use gpu_uprof_mod, only: st_tic, st_toc, ST_SWEEP, ST_BEGIN, ST_WRAP, ST_STAB, ST_SYNCG, ST_MEAS, ST_TAUM, ST_TAUP
 #endif
@@ -80,6 +82,7 @@ module device_path_mod
   Implicit none
   private
   public :: Device_declare_local_update, Device_declare_stab, Device_declare_tau, Device_declare_other
+  public :: Device_group_begin, Device_group_end, Device_group_tau, Device_finalize_walkers, Device_resident_requested
   public :: Device_setup, Device_setup_stack, Device_retire, Device_finalize, Device_walker_store, Device_walker_load, Device_obs_flush
   public :: Slot_timer_start, Slot_timer_stop, ST_SWEEP, ST_BEGIN, ST_WRAP, ST_STAB, ST_SYNCG, ST_MEAS, ST_TAUM, ST_TAUP
 #ifndef ALF_GPU
@@ -155,10 +158,15 @@ contains
     Type (qmc_walker_t), intent(inout) :: walker
     Character (len=*),   intent(in) :: file_info
 #ifdef ALF_GPU
+    If (Device_resident_requested()) then
+       Call Execution_setup(walker,file_info)
+       Call report_plan(file_info)
+       Return
+    Endif
     Call gpu_state_setup(walker, file_info)
-    ! walker groups (ticket #31): the device path keeps the state of one walker; batched device variants come later
+    ! An unrequested group must never enter one walker's device mirror.
     If (gpu_active .and. Walker_group_size() > 1) then
-       Write(error_unit,*) 'walker_group_size > 1 is not supported (yet) on the device path: set walker_group_size = 1 or gpu_disable = .true.'
+       Write(error_unit,*) 'walker_group_size > 1 requires experimental gpu_resident or gpu_disable = .true.'
        Call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
     Endif
     If (gpu_active .and. .not. Local_update_on_device()) then
@@ -181,12 +189,28 @@ contains
     If (gpu_active) Call gpu_tau_setup(walker)
     ! device coverage (ADR 0011): the steps registered above and by the slots; the strict setting stops a run with a host variant
     Call gpu_upd_coverage()
+    Call report_plan(file_info)
+#endif
+  end Subroutine Device_setup
+
+  !> @brief Whether setup will check the experimental resident schedule.
+  Logical Function Device_resident_requested()
+    Device_resident_requested=.false.
+#ifdef ALF_GPU
+    Device_resident_requested=Accel_get_log('gpu_resident')
+#endif
+  End Function
+
+#ifdef ALF_GPU
+  Subroutine report_plan(file_info)
+    Character(*), intent(in) :: file_info
     Call run_coverage()
     Call Coverage_set_path(gpu_active)
     Call Coverage_enforce(Accel_get_log('coverage_strict'), .true., file_info, is_root(Group_Comm))
     Call Coverage_report(file_info, is_root(Group_Comm), .true.)
+    Call Execution_plan()
+  End Subroutine report_plan
 #endif
-  end Subroutine Device_setup
 
   !> The parts of a device run that are host code by construction, registered where the run accepts them (device coverage,
   !> ADR 0011): the sweeps of sequential and global-tau MALA (gpu_host_sweep), the global moves, the determinants of HMC and
@@ -222,6 +246,10 @@ contains
   Subroutine Device_setup_stack(walker)
     Type (qmc_walker_t), intent(inout) :: walker
 #ifdef ALF_GPU
+    If (residence%shape%with_local) then
+       Call Execution_upload(walker)
+       Return
+    Endif
     ! gpu_state_setup copied walker 1. Upload this owner's fields before using its device slot.
     If (gpu_active) then
        If (.not.walker%device%g%bound()) Call walker%device%g%acquire(walker%logical_id,walker%GR)
@@ -289,12 +317,55 @@ contains
 #endif
   end Subroutine Device_finalize
 
+  !> @brief Check the complete group before any slot operates on it.
+  Subroutine Device_group_begin(group)
+    Type(qmc_walker_t), intent(inout) :: group(:)
+#ifdef ALF_GPU
+    Call Execution_begin(group)
+#endif
+  End Subroutine
+
+  !> @brief Wait for the occupied range before lending scratch to another group.
+  Subroutine Device_group_end(group)
+    Type(qmc_walker_t), intent(inout) :: group(:)
+#ifdef ALF_GPU
+    Call Execution_end(group)
+#endif
+  End Subroutine
+
+  !> @brief Run the finite-temperature pass on the locked resident group.
+  Subroutine Device_group_tau(group,first)
+    Type(qmc_walker_t), intent(inout), target :: group(:)
+    Integer, intent(in) :: first
+#ifdef ALF_GPU
+    Call gpu_tau_group_pass(group,first)
+#endif
+  End Subroutine
+
+  !> @brief Finish all owners before deallocation and the final run marker.
+  Subroutine Device_finalize_walkers(walkers)
+    Type(qmc_walker_t), intent(inout) :: walkers(:)
+#ifdef ALF_GPU
+    Integer :: iw
+    Logical :: grouped
+    grouped=residence%shape%with_local
+    Call Execution_finish(walkers)
+    If (.not.grouped) Then
+       Do iw=2,size(walkers)
+          Call Device_retire(walkers(iw))
+       Enddo
+       Call Device_finalize(walkers(1),walkers(2:)%updates%gpu_counts)
+    Endif
+    Call Execution_observed()
+#endif
+  End Subroutine
+
   !> @brief Stores the current device state into the slot of walker iw (of nw walkers).
   Subroutine Device_walker_store(walker, iw, nw)
     Type(qmc_walker_t), intent(inout) :: walker
     Integer, intent(in) :: iw, nw
 #ifdef ALF_GPU
-    Call gpu_walker_store(walker, iw, nw)
+    If (.not.residence%shape%with_local) Call gpu_walker_store(walker, iw, nw)
 #endif
   end Subroutine Device_walker_store
 
@@ -303,7 +374,7 @@ contains
     Type(qmc_walker_t), intent(inout) :: walker
     Integer, intent(in) :: iw, nw
 #ifdef ALF_GPU
-    Call gpu_walker_load(walker, iw, nw)
+    If (.not.residence%shape%with_local) Call gpu_walker_load(walker, iw, nw)
 #endif
   end Subroutine Device_walker_load
 

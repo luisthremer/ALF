@@ -100,6 +100,7 @@ Module gpu_update_mod
   Public :: gpu_g_wrap, gpu_upd_enabled, gpu_upd_coverage, gpu_g_host, gpu_g_host_wrote, gpu_upd_finalize, Gpu_local_declare_settings
 
   Public :: gpu_local_group_plan
+  Integer(int64), public, protected :: gpu_individual_ratios=0
   Integer(int64), public, protected :: gpu_group_ratios=0, gpu_group_updates=0, gpu_group_wraps=0
 
   Logical, Save :: checked = .false., enabled = .false.
@@ -918,6 +919,7 @@ Contains
        Ratiotot = (Ratiotot**dble(N_SUN)) * Field_Gama(t_new,hs_new(1))/lanes(1)%sigma%Gama(n_op,nt)
        ratio(1) = Ratiotot * prev(1)
        work%gpu_counts%site_proposals = work%gpu_counts%site_proposals + 1
+       gpu_individual_ratios=gpu_individual_ratios+1
        work%valid = .true.
        work%vertex = n_op
        work%slice = nt

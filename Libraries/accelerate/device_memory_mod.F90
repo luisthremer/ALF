@@ -181,7 +181,7 @@ module device_memory_mod
   Complex(Kind=Kind(0.d0)), allocatable, public :: local_ratio_d(:,:), local_command_d(:,:)
   Public :: Dev_resident_factor, Dev_resident_origin, Dev_resident_active, Dev_map_tables, Dev_unmap_tables
   Complex(Kind=Kind(0.d0)), allocatable, public :: group_hop(:,:,:,:,:), hop_work(:,:,:)
-  Public :: Dev_resident_member
+  Public :: Dev_resident_member, Dev_initial_target
   Public :: Dev_resident_map, Dev_resident_publish, Dev_resident_begin, Dev_resident_end
   Public :: Dev_resident_check, Dev_resident_fetch, Dev_resident_unmap, Dev_resident_host_valid
 
@@ -569,10 +569,8 @@ contains
     Character(192) :: diagnostic
     If (allocated(mapped) .or. allocated(G_d) .or. g_mapped) Call Resident_error('mapping already live')
     Call Resident_plan(s,residence)
-    initial=.true.
-    !$omp target map(from:initial)
-    !$ initial=omp_is_initial_device()
-    !$omp end target
+    initial=Dev_initial_target()
+    residence%initial=initial
     free=huge(free)
     If (.not.initial) Then
        If (.not.associated(kn_free_bytes)) Call Resident_error('backend has no capacity query')
@@ -581,6 +579,7 @@ contains
     If (present(free_limit)) free=min(free,free_limit)
     If (free<0) Call Resident_error('invalid free memory')
     budget=(free/5)*4+mod(free,5_int64)*4/5
+    residence%budget=budget
     Write(diagnostic,'(a,i0,a,i0,a,i0)') ' width=',s%width,' bytes=',residence%total_bytes,' budget=',budget
     If (residence%total_bytes>budget) Call Resident_error('insufficient device memory'//trim(diagnostic))
     n=s%n
@@ -762,6 +761,15 @@ contains
        mapped(r(k)%pos)%host_valid=.false.
     Enddo
   End Subroutine
+
+  !> @brief Check where a target region actually executes.
+  !> @details A selected backend and the reported device count alone do not prove offload.
+  Logical Function Dev_initial_target() Result(initial)
+    initial=.true.
+    !$omp target map(from:initial)
+    !$ initial=omp_is_initial_device()
+    !$omp end target
+  End Function
 
   !> @brief Validate a complete locked range used by one numerical operation.
   !> @details Indices refer to the physical reservation and are one-based.

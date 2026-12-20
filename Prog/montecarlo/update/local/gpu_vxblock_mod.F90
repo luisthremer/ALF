@@ -117,7 +117,7 @@ Module gpu_vxb_mod
 #endif
   Logical, Save :: np_set = .false.
   Logical, Save :: fault_upd = .false.
-  Integer(int64), Save :: n_pass = 0, n_blk = 0
+  Integer(int64), public, protected :: n_pass = 0, n_blk = 0
 
   ! per pass (host + device): vertex n, active flag, accept flag, local slots of P(1:N) per flavour
   ! exp(Z1 E_m) (1:RMAX) and exp(Z1 alpha) (RMAX+1) per flavour; new field; Gama new, Gama old, S0, T0 ratio, acceptance draw
@@ -327,7 +327,6 @@ Contains
     Logical :: tg
 
     if (n2 < n1) return
-    n_pass = n_pass + 1
     call up_tic(UP_VX_HOST)
     nv = n2 - n1 + 1
     If (.not.rng%idle()) Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
@@ -474,6 +473,7 @@ Contains
        call Sync_to_device('vertex-block host chain: fields', size(nsigma_d,1), nsigma_d(1,nt))
     endif
     call up_toc(UP_VX_RES)
+    n_pass = n_pass + 1
   end subroutine gpu_vxb_pass
 
 !--------------------------------------------------------------------

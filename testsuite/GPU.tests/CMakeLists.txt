@@ -854,6 +854,20 @@ else()
   # observables equal to the tolerance rule of docs/gpu-tolerance-rule.md (max(1e-11, 100 x PG, 30 x null)); refusal of the timed N_delay; negative control ALF_GPU_FAULT=upd.
   find_package(Python3 COMPONENTS Interpreter)
   if(Python3_FOUND)
+    if(NOT "${FLAG_LIST}" MATCHES "-D(MPI|HDF5|STAB|ALF_LA_HIP|ALF_LA_ONEMKL)")
+      set(resident_target initial)
+      if("${FLAG_LIST}" MATCHES "-DALF_LA_CUDA")
+        set(resident_target device)
+      endif()
+      set(resident_debug)
+      if(alf_debug_build)
+        set(resident_debug --resident-debug)
+      endif()
+      add_test(NAME gpu-resident-execution COMMAND ${Python3_EXECUTABLE}
+        ${CMAKE_CURRENT_SOURCE_DIR}/../walkers/walker_gate.py ${CMAKE_CURRENT_SOURCE_DIR}/../..
+        ${PROG_DIR}/ALF.out ${CMAKE_CURRENT_BINARY_DIR}/resident_runs --resident ${resident_target} ${resident_debug})
+      set_tests_properties(gpu-resident-execution PROPERTIES TIMEOUT 900 RUN_SERIAL TRUE)
+    endif()
     set(gpu_e2e_args --exe ${PROG_DIR}/ALF.out --start ${CMAKE_CURRENT_SOURCE_DIR}/../../Scripts_and_Parameters_files/Start
         --work ${CMAKE_CURRENT_BINARY_DIR}/e2e_runs)
     if(DEFINED ENV{ALF_GPU_REF_EXE})
