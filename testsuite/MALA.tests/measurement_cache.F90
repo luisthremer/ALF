@@ -8,6 +8,7 @@ module measurement_fixture
   implicit none
   integer, parameter :: dp = kind(0.d0)
   logical :: measurements_allowed = .false.
+  logical :: force_rejection = .false.
   integer :: measurements = 0
   integer :: tau_measurements = 0
   complex(dp) :: retained(1,2)
@@ -41,6 +42,9 @@ contains
     Type(Fields), intent(in) :: nsigma
     type(Fields), intent(in) :: nsigma_old
     delta_action = 0.5d0 * sum(real(nsigma_old%f,dp)**2 - real(nsigma%f,dp)**2)
+    ! Inject a rejection at the weight boundary, after both configurations
+    ! and all proposal noise exist. Leave the acceptance draw in place.
+    if (force_rejection) delta_action = delta_action - 100.d0
   end function
 
   subroutine select_fields(nsigma, Flip_list)
@@ -182,6 +186,7 @@ program test_measurement_cache
         trial%f(1,1)=trial%f(1,1)+0.875d0
         call reset_storage()
       endif
+      force_rejection = i==7 .or. i==25
       before=trial%f
       call Ranget(seed_before)
       measurements_allowed=.false.
@@ -189,6 +194,7 @@ program test_measurement_cache
       call cached%update([field_view_t(trial)], phase,gr,solver,device,measure,work,right,left,stab,storage,1,Ltrot,1)
       call require(measurements==count_before, 'update must not measure')
       after=trial%f; cached_phase=phase
+      if (force_rejection) call require(all(after==before), 'forced rejection must exactly restore the field')
       call Ranget(seed_after)
       call check_decision()
       if (maxval(abs(after-before)) > 1.d-12) then
@@ -220,8 +226,18 @@ program test_measurement_cache
       call Tau_m(tw, no_forces, device, measure, [field_view_t(trial)], storage,gr,phase,2,1,stab,1,Ltrot)
       call require(tau_measurements-count_before==Ltrot+1, 'missing time-displaced observations')
       measurements_allowed=.false.
-      if (scheme==1) call cached%remember(after)
-      call require(cached%matches(after) .eqv. (scheme==1), 'incorrect post-decision cache validity')
+      if (scheme==2) then
+        call require(.not. cached%matches(after), 'last leapfrog force must be invalid after decision')
+        call cached%calc_Forces([field_view_t(trial)], phase,gr,solver,device,measure,work,right,left,stab,storage,1,Ltrot,.false.)
+        call reset_storage()
+      endif
+      call cached%remember(after)
+      call require(cached%matches(after), 'incorrect retained cache validity')
+      if (mod(i+1,13)==0) then
+        before=after
+        before(1,1)=before(1,1)+0.875d0
+        call require(.not. cached%matches(before), 'force and determinant survived a field change')
+      endif
     enddo
     call require(accepted>0 .and. rejected>0, 'fixture must exercise acceptance and rejection')
     write(*,*) 'Scheme ',scheme,': accepted ',accepted,', rejected ',rejected
@@ -263,6 +279,7 @@ contains
       log_ratio=(sum(noise**2)-sum(p**2))/2
     endif
     log_ratio=log_ratio+(sum(x**2)-sum(y**2))/2+log(cosh(0.35d0*sum(y))/cosh(0.35d0*sum(x)))
+    if (force_rejection) log_ratio=log_ratio-100.d0
     if (log(u(5))>=log_ratio) y=x
     call require(maxval(abs(after(1,:)-y))<1.d-10,'retained field differs from analytic decision')
   end subroutine
