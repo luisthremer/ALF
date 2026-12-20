@@ -40,15 +40,19 @@ Program philox_host
   Integer(int64), parameter :: mask = 4294967295_int64
   Type(philox_state_t) :: initial
   Integer :: ios, n
+  Integer(int64) :: key(2), counter(4)
   Character(160) :: message
 
   Call invalid_inputs()
   initial%rounds = 10
   Do
-     Read(input_unit,*,iostat=ios,iomsg=message) initial%key,initial%counter,initial%p,n
+     Read(input_unit,*,iostat=ios,iomsg=message) key,counter,initial%p,n
      If (ios==iostat_end) exit
      If (ios/=0) Call fail(message)
      If (n<0 .or. n>64) Call fail('input size')
+     ! Keep list-directed I/O off array components (T365-1).
+     initial%key = key
+     initial%counter = counter
      Call check_request(initial,n)
   Enddo
 Contains

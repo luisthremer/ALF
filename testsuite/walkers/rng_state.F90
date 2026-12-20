@@ -120,12 +120,8 @@ Program rng_state
   damaged = saved
   damaged%word_bits = 2*storage_size(0)
   Call reject('word size')
-  damaged = saved
-  damaged%words = saved%words(:k-1)
-  Call reject('short vector')
-  damaged = saved
-  damaged%words = [saved%words,0]
-  Call reject('long vector')
+  Call reject_length(k-1,'short vector')
+  Call reject_length(k+1,'long vector')
   damaged = saved
   Deallocate(damaged%words)
   Call reject('missing vector')
@@ -248,6 +244,25 @@ Contains
     If (resumed%next(old)) Call fail('stale ticket on a new handle')
     Call resumed%consume(current)
   End Subroutine resume_elsewhere
+
+  ! Array section assignment can retain the original length (T364-1).
+  ! Construct the malformed shape explicitly, including length zero for k=1.
+  Subroutine reject_length(length,reason)
+    Integer, intent(in) :: length
+    Character(*), intent(in) :: reason
+    Integer :: n
+    damaged = saved
+    Deallocate(damaged%words)
+    Allocate(damaged%words(length))
+    n = min(k,length)
+    damaged%words(:) = 0
+    damaged%words(:n) = saved%words(:n)
+    If (size(damaged%words)/=length) Call fail('fixture length')
+    Call reject(reason)
+    Call rng%snapshot(damaged,ok)
+    If (.not.ok .or. .not.damaged%valid(group,id)) Call fail('reused snapshot')
+    If (damaged%position/=3 .or. any(damaged%words/=reference(:,3))) Call fail('resized snapshot')
+  End Subroutine reject_length
 
   Subroutine reject(reason)
     Character(*), intent(in) :: reason
