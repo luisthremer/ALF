@@ -149,7 +149,7 @@ Contains
 !--------------------------------------------------------------------
   Subroutine Obs_declare_settings()
     Implicit none
-    Call Measure_add('openmp_offload', Measure_eq_dev, Measure_tau_dev, ACCEL_STABLE, .true.)
+    Call Measure_add('openmp_offload', Measure_eq_dev, Measure_tau_dev, ACCEL_STABLE, .true., takes_group=.true.)
     Call Accel_declare_flag('gpu_hostft', .false., ACCEL_STABLE)
     Call Accel_declare_flag('gpu_meas_symm_fact', .false., ACCEL_STABLE)   ! Symm half step by the group kernels (#57)
   End Subroutine Obs_declare_settings
@@ -437,16 +437,28 @@ Contains
     Integer, intent(in) :: n,nfl,nw,first,ntau
     Complex(Kind=Kind(0.d0)), intent(in) :: phase(nw),G(n,n,nfl,nw)
     Real(Kind=Kind(0.d0)), intent(in) :: weight
+    Integer :: k
+    Call prepare_group(G,Gw,n,nfl,nw,first)
+    Do k=obs_plan_lo(OBS_PLAN_EQ),obs_plan_hi(OBS_PLAN_EQ)
+       If (obs_steps(k)%knd==OBS_STEP_RECON) Call reconstruct_group(k,n,nfl,nw,Gw)
+    Enddo
+    Call accumulate_eq(lanes,Gw,n,nfl,nw,first,phase,ntau,weight)
+  End Subroutine
+
+  Subroutine accumulate_eq(lanes,Gm,n,nfl,nw,first,phase,ntau,weight)
+    Use field_state_mod, only: field_view_t
+    Type(field_view_t), intent(in) :: lanes(:)
+    Integer, intent(in) :: n,nfl,nw,first,ntau
+    Complex(Kind=Kind(0.d0)), intent(in) :: phase(nw)
+    Complex(Kind=Kind(0.d0)), intent(inout) :: Gm(n,n,nfl*nw)
+    Real(Kind=Kind(0.d0)), intent(in) :: weight
     Type(observable_set), pointer :: dest
     Integer :: k,w,f
-    Call prepare_group(G,Gw,n,nfl,nw,first)
     Do k=obs_plan_lo(OBS_PLAN_EQ),obs_plan_hi(OBS_PLAN_EQ)
        Associate(step=>obs_steps(k))
          Select case(step%knd)
-         Case(OBS_STEP_RECON)
-            Call reconstruct_group(k,n,nfl,nw,Gw)
          Case(OBS_STEP_SCAL)
-            Call reduce_group(k,step%t0,step%t1,n,nfl,nw,Gw)
+            Call reduce_group(k,step%t0,step%t1,n,nfl,nw,Gm)
          Case default
             Cycle
          End Select
@@ -460,8 +472,8 @@ Contains
        f=1+(w-1)*nfl
        dest=>Observable_destination(lanes(w)%logical_id)
        Call Obs_dev_run_begin(OBS_PLAN_EQ)
-       If (reconstruction_needed) Call ham%GR_reconstruction(lanes(w)%sigma,Gw(:,:,f:f+nfl-1))
-       Call ham%Obser(lanes(w)%sigma,dest%scal,dest%local,dest%eq,Gw(:,:,f:f+nfl-1),phase(w),ntau,weight)
+       If (reconstruction_needed) Call ham%GR_reconstruction(lanes(w)%sigma,Gm(:,:,f:f+nfl-1))
+       Call ham%Obser(lanes(w)%sigma,dest%scal,dest%local,dest%eq,Gm(:,:,f:f+nfl-1),phase(w),ntau,weight)
        Call Obs_dev_run_end()
     Enddo
     Call send_weights()
@@ -469,11 +481,11 @@ Contains
        Associate(step=>obs_steps(k))
          Select case(step%knd)
          Case(OBS_STEP_VEC)
-            Call targets_kernel(pool_offset(first,obs_ntarget),step%g0,step%g1,step%t1,0.d0,0.d0,n,nfl,Gw,nw,obs_ntarget,k)
+            Call targets_kernel(pool_offset(first,obs_ntarget),step%g0,step%g1,step%t1,0.d0,0.d0,n,nfl,Gm,nw,obs_ntarget,k)
             m_counts%vec=m_counts%vec+1
          Case(OBS_STEP_CORR)
             Call corr_kernel(pool_offset(first,m_neslot)+m_eslot(step%ref(1)),step%sub,step%n,step%norb,nfl, &
-                 & dble(step%nsun),sqrt(3.d0),0.d0,0.d0,n,Gw,ob_ti(step%i0+1),nw,m_neslot,k)
+                 & dble(step%nsun),sqrt(3.d0),0.d0,0.d0,n,Gm,ob_ti(step%i0+1),nw,m_neslot,k)
             m_counts%corr=m_counts%corr+1
          Case default
             Cycle
@@ -481,6 +493,75 @@ Contains
        End Associate
     Enddo
     m_counts%eq=m_counts%eq+1
+  End Subroutine
+
+  ! The four matrix arguments have different time origins. Check their
+  ! identities and the owning range, even if a pair happens to be equal.
+  Subroutine measure_tau_group(lanes,GT0,G0T,G00,GTT,n,nfl,nw,phase,nt,t,weight,with_eq)
+    Use field_state_mod, only: field_view_t
+    Use device_memory_mod, only: G0T_d,G00_d,GTT_d
+    Type(field_view_t), intent(in) :: lanes(:)
+    Integer, intent(in) :: n,nfl,nw,nt,t
+    Complex(Kind=Kind(0.d0)), intent(in) :: phase(nw),GT0(n,n,nfl,nw),G0T(n,n,nfl,nw),G00(n,n,nfl,nw),GTT(n,n,nfl,nw)
+    Real(Kind=Kind(0.d0)), intent(in) :: weight
+    Logical, intent(in) :: with_eq
+    Type(observable_set), pointer :: dest
+    Integer :: first,k,w,f,h,j,nr
+    If (.not.m_tdev.or.n/=m_nd.or.nfl/=m_nfl.or.nw/=m_counts%width) Call Resident_error('invalid tau group')
+    If (.not.same_addr(GT0,GT0_d).or..not.same_addr(G0T,G0T_d).or..not.same_addr(G00,G00_d).or. &
+         & .not.same_addr(GTT,GTT_d)) Call Resident_error('wrong time-displaced matrix')
+    If (nt<0.or.nt>=m_Nt) Call Resident_error('invalid measurement displacement')
+    If (lanes(1)%logical_id<m_first.or.lanes(1)%logical_id>m_first+(m_owners-1)) &
+         & Call Resident_error('wrong measurement owner')
+    first=1+(lanes(1)%logical_id-m_first)
+    Call check_group(lanes,nw,first)
+    Call prepare_group(GT0,Ts(:,:,:,1),n,nfl,nw,first)
+    Call prepare_group(G0T,Ts(:,:,:,2),n,nfl,nw,first)
+    Call prepare_group(G00,Ts(:,:,:,3),n,nfl,nw,first)
+    Call prepare_group(GTT,Ts(:,:,:,4),n,nfl,nw,first)
+    ! Recording visits G00, GTT and the displaced pair, in this order.
+    If (reconstruction_needed) Then
+       nr=count(obs_steps(obs_plan_lo(OBS_PLAN_EQ):obs_plan_hi(OBS_PLAN_EQ))%knd==OBS_STEP_RECON)
+       k=obs_plan_lo(OBS_PLAN_TAU)
+       Do h=3,4
+          Do j=1,nr
+             If (k>obs_plan_hi(OBS_PLAN_TAU)) Call Resident_error('incomplete reconstruction plan')
+             If (obs_steps(k)%knd/=OBS_STEP_RECON) Call Resident_error('wrong reconstruction order')
+             Call reconstruct_group(k,n,nfl,nw,Ts(:,:,:,h))
+             k=k+1
+          Enddo
+       Enddo
+       Do j=k,obs_plan_hi(OBS_PLAN_TAU)
+          If (obs_steps(j)%knd==OBS_STEP_RECON) Call Resident_error('unexpected reconstruction')
+          If (obs_steps(j)%knd==OBS_STEP_TRECON) Call reconstruct_pair(j,n,nfl,nw,Ts(:,:,:,1),Ts(:,:,:,2))
+       Enddo
+    Endif
+    ob_weight_d=0
+    Do w=1,nw
+       f=1+(w-1)*nfl
+       h=f+nfl-1
+       dest=>Observable_destination(lanes(w)%logical_id)
+       Call Obs_dev_run_begin(OBS_PLAN_TAU)
+       If (reconstruction_needed) Then
+          Call ham%GR_reconstruction(lanes(w)%sigma,Ts(:,:,f:h,3))
+          Call ham%GR_reconstruction(lanes(w)%sigma,Ts(:,:,f:h,4))
+          Call ham%GRT_reconstruction(lanes(w)%sigma,Ts(:,:,f:h,1),Ts(:,:,f:h,2))
+       Endif
+       Call ham%ObserT(lanes(w)%sigma,dest%tau,nt,Ts(:,:,f:h,1),Ts(:,:,f:h,2),Ts(:,:,f:h,3),Ts(:,:,f:h,4),phase(w),weight)
+       Call Obs_dev_run_end()
+    Enddo
+    Call send_weights()
+    Do k=obs_plan_lo(OBS_PLAN_TAU),obs_plan_hi(OBS_PLAN_TAU)
+       Associate(step=>obs_steps(k))
+         If (step%knd/=OBS_STEP_TCORR) Cycle
+         If (nt>=step%nt) Call Resident_error('invalid channel displacement')
+         Call tcorr_kernel(pool_offset(first,m_ntslot)+m_tslot(step%ref(1)),step%sub,nt,0.d0,0.d0,step%n,step%norb, &
+              & nfl,step%nsun,n,Ts(:,:,:,1),Ts(:,:,:,2),Ts(:,:,:,3),Ts(:,:,:,4),ob_ti(step%i0+1),nw,m_ntslot,k)
+         m_counts%tcorr=m_counts%tcorr+1
+       End Associate
+    Enddo
+    m_counts%tau=m_counts%tau+1
+    If (with_eq) Call accumulate_eq(lanes,Ts(:,:,:,4),n,nfl,nw,first,phase,t,weight)
   End Subroutine
 
   Subroutine send_weights()
@@ -1233,6 +1314,13 @@ Contains
     Integer :: nf
     Logical :: on_dev, reuse
     If (.not. Fields_views_valid(lanes, nw)) Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+    If (residence%shape%owners>0) Then
+       Call measure%reset(n,nfl,m_symm,.true.)
+       Call measure_tau_group(lanes,GT0,G0T,G00,GTT,n,nfl,nw,phase,nt,t,weight,with_eq)
+       measure%g00_same=.false.
+       Call measure%complete()
+       Return
+    Endif
     on_dev = .false.
     if (allocated(GT0_d) .and. nw == 1 .and. .not. with_eq) on_dev = same_addr(GT0, GT0_d)
     if (.not. (on_dev .and. gpu_measure_tau_dev())) then
@@ -1516,6 +1604,10 @@ Contains
     Complex (Kind=Kind(0.d0)), intent(in) :: GT0(nd, nd, nfl), G0T(nd, nd, nfl), G00(nd, nd, nfl), GTT(nd, nd, nfl), ZW
     Real (Kind=Kind(0.d0)) :: wr, wi
     Integer :: offset
+    If (residence%shape%measure_steps>0) Then
+       ob_weight_d(k,group_lane(slot))=ZW*m_ff*obs_steps(k)%scale
+       Return
+    Endif
     offset = pool_offset(slot, m_ntslot)
     wr = real(ZW)*m_ff*obs_steps(k)%scale; wi = aimag(ZW)*m_ff*obs_steps(k)%scale
     associate (s => obs_steps(k))
@@ -1704,110 +1796,153 @@ Contains
     Real (Kind=Kind(0.d0)), intent(in) :: wr, wi
     Complex (Kind=Kind(0.d0)), intent(in) :: GT0(nd,nd,NFL), G0T(nd,nd,NFL), G00(nd,nd,NFL), GTT(nd,nd,NFL)
     Integer, intent(in) :: inv(N,Norb)        ! inv(I,no): the row of List of unit cell I, orbital no
-    Integer :: m, imj, no, no2, I, J, i1, j1, nf, it
-    Complex (Kind=Kind(0.d0)) :: s1, s2, s3, z, zi, zj, zxy, zz, zs0
-    Real (Kind=Kind(0.d0)) :: ns, rn, sq3
-
     if (associated(kn_tcorr)) then             ! a backend with its own form of this kernel
        call kn_tcorr(k, kind_k, nt, wr, wi, N, Norb, NFL, NSUN, nd, GT0, G0T, G00, GTT, inv)
        return
     endif
+    Call tcorr_kernel(k, kind_k, nt, wr, wi, N, Norb, NFL, NSUN, &
+         & nd, GT0, G0T, G00, GTT, inv, 1, 0, 0)
+  End Subroutine k_tcorr
+
+  ! Flat team index over the correlation outputs and lanes. Each team
+  ! reduces one unit-cell sum. The background uses its own orbital sum.
+  ! Construct a private complex weight on target even for the one-lane call.
+  Subroutine tcorr_kernel(k, kind_k, nt, wr, wi, N, Norb, NFL, NSUN, &
+         & nd, GT0, G0T, G00, GTT, inv, nw, stride, step)
+    Implicit none
+    Integer, intent(in) :: nw, stride, step
+    Integer, intent(in) :: k, kind_k, nt, N, Norb, NFL, NSUN, nd
+    Real (Kind=Kind(0.d0)), intent(in) :: wr, wi
+    Complex (Kind=Kind(0.d0)), intent(in) :: GT0(nd,nd,NFL,nw), G0T(nd,nd,NFL,nw), G00(nd,nd,NFL,nw), GTT(nd,nd,NFL,nw)
+    Integer, intent(in) :: inv(N,Norb)        ! inv(I,no): the row of List of unit cell I, orbital no
+    Integer :: w, slot
+    Complex(Kind=Kind(0.d0)) :: zw
+    Integer :: m, imj, no, no2, I, J, i1, j1, nf, it
+    Complex (Kind=Kind(0.d0)) :: s1, s2, s3, z, zi, zj, zxy, zz, zs0
+    Real (Kind=Kind(0.d0)) :: ns, rn, sq3
+
 
     it = nt + 1
     ns = dble(NSUN); rn = 1.d0/dble(NFL); sq3 = sqrt(3.d0)
     if (kind_k == 1) then            ! Green: sum_nf GT0 / N_FL
-       !$omp target teams distribute private(imj,no,no2,s1) OMP_TARGET_TL
-       do m = 0, N*Norb*Norb - 1
-          imj = mod(m,N) + 1; no = mod(m/N,Norb) + 1; no2 = m/(N*Norb) + 1
+       !$omp target teams distribute private(w,slot,zw,imj,no,no2,s1) OMP_TARGET_TL
+       do m = 0, N*Norb*Norb*nw - 1
+          imj = mod(m,N) + 1; no = mod(m/N,Norb) + 1; no2 = mod(m/(N*Norb),Norb) + 1
+          w=1+m/(N*Norb*Norb)
+          slot=k+(w-1)*stride
+          zw=cmplx(wr,wi,kind(0.d0))
+          If (step>0) zw=ob_weight_d(step,w)
           s1 = (0.d0, 0.d0)
           !$omp parallel do private(I,J,i1,j1,nf,z) reduction(+:s1)
           do I = 1, N
              J = o_jc(I,imj); i1 = inv(I,no); j1 = inv(J,no2)
              z = (0.d0, 0.d0)
              do nf = 1, NFL
-                z = z + GT0(i1,j1,nf)
+                z = z + GT0(i1,j1,nf,w)
              enddo
              s1 = s1 + z*rn
           enddo
           !$omp end parallel do
-          tacc(imj,it,no,no2,k) = tacc(imj,it,no,no2,k) + s1*cmplx(wr,wi,kind(0.d0))
+          tacc(imj,it,no,no2,slot) = tacc(imj,it,no,no2,slot) + s1*zw
        enddo
     elseif (kind_k == 2) then        ! SpinSUN (N_FL = 1): - N_SUN G0T(J1,I1,1) GT0(I1,J1,1)
-       !$omp target teams distribute private(imj,no,no2,s1) OMP_TARGET_TL
-       do m = 0, N*Norb*Norb - 1
-          imj = mod(m,N) + 1; no = mod(m/N,Norb) + 1; no2 = m/(N*Norb) + 1
+       !$omp target teams distribute private(w,slot,zw,imj,no,no2,s1) OMP_TARGET_TL
+       do m = 0, N*Norb*Norb*nw - 1
+          imj = mod(m,N) + 1; no = mod(m/N,Norb) + 1; no2 = mod(m/(N*Norb),Norb) + 1
+          w=1+m/(N*Norb*Norb)
+          slot=k+(w-1)*stride
+          zw=cmplx(wr,wi,kind(0.d0))
+          If (step>0) zw=ob_weight_d(step,w)
           s1 = (0.d0, 0.d0)
           !$omp parallel do private(I,J,i1,j1) reduction(+:s1)
           do I = 1, N
              J = o_jc(I,imj); i1 = inv(I,no); j1 = inv(J,no2)
-             s1 = s1 - ns*G0T(j1,i1,1)*GT0(i1,j1,1)
+             s1 = s1 - ns*G0T(j1,i1,1,w)*GT0(i1,j1,1,w)
           enddo
           !$omp end parallel do
-          tacc(imj,it,no,no2,k) = tacc(imj,it,no,no2,k) + s1*cmplx(wr,wi,kind(0.d0))
+          tacc(imj,it,no,no2,slot) = tacc(imj,it,no,no2,slot) + s1*zw
        enddo
     elseif (kind_k == 3) then        ! Den
-       !$omp target teams distribute private(imj,no,no2,s1) OMP_TARGET_TL
-       do m = 0, N*Norb*Norb - 1
-          imj = mod(m,N) + 1; no = mod(m/N,Norb) + 1; no2 = m/(N*Norb) + 1
+       !$omp target teams distribute private(w,slot,zw,imj,no,no2,s1) OMP_TARGET_TL
+       do m = 0, N*Norb*Norb*nw - 1
+          imj = mod(m,N) + 1; no = mod(m/N,Norb) + 1; no2 = mod(m/(N*Norb),Norb) + 1
+          w=1+m/(N*Norb*Norb)
+          slot=k+(w-1)*stride
+          zw=cmplx(wr,wi,kind(0.d0))
+          If (step>0) zw=ob_weight_d(step,w)
           s1 = (0.d0, 0.d0)
           !$omp parallel do private(I,J,i1,j1,nf,z,zi,zj) reduction(+:s1)
           do I = 1, N
              J = o_jc(I,imj); i1 = inv(I,no); j1 = inv(J,no2)
              zi = (0.d0, 0.d0); zj = (0.d0, 0.d0); z = (0.d0, 0.d0)
              do nf = 1, NFL
-                zi = zi + ((1.d0, 0.d0) - GTT(i1,i1,nf))
-                zj = zj + ((1.d0, 0.d0) - G00(j1,j1,nf))
-                z = z - G0T(j1,i1,nf)*GT0(i1,j1,nf)
+                zi = zi + ((1.d0, 0.d0) - GTT(i1,i1,nf,w))
+                zj = zj + ((1.d0, 0.d0) - G00(j1,j1,nf,w))
+                z = z - G0T(j1,i1,nf,w)*GT0(i1,j1,nf,w)
              enddo
              s1 = s1 + (zi*ns)*(zj*ns) + z*ns
           enddo
           !$omp end parallel do
-          tacc(imj,it,no,no2,k) = tacc(imj,it,no,no2,k) + s1*cmplx(wr,wi,kind(0.d0))
+          tacc(imj,it,no,no2,slot) = tacc(imj,it,no,no2,slot) + s1*zw
        enddo
-       !$omp target teams distribute parallel do private(I,i1,zi,nf,zs0) OMP_TARGET_TL
-       do no = 1, Norb
+       !$omp target teams distribute parallel do private(w,slot,zw,no,I,i1,zi,nf,zs0) OMP_TARGET_TL
+       do m = 0, Norb*nw - 1
+          no=1+mod(m,Norb)
+          w=1+m/Norb
+          slot=k+(w-1)*stride
+          zw=cmplx(wr,wi,kind(0.d0))
+          If (step>0) zw=ob_weight_d(step,w)
           zs0 = (0.d0, 0.d0)
           do I = 1, N
              i1 = inv(I,no); zi = (0.d0, 0.d0)
              do nf = 1, NFL
-                zi = zi + ((1.d0, 0.d0) - GTT(i1,i1,nf))
+                zi = zi + ((1.d0, 0.d0) - GTT(i1,i1,nf,w))
              enddo
              zs0 = zs0 + zi*ns
           enddo
-          tacc0(no,k) = tacc0(no,k) + zs0*cmplx(wr,wi,kind(0.d0))
+          tacc0(no,slot) = tacc0(no,slot) + zs0*zw
        enddo
     else                             ! SpinMz (N_FL = 2): k = SpinZ, k+1 = SpinXY, k+2 = SpinT
-       !$omp target teams distribute private(imj,no,no2,s1,s2,s3) OMP_TARGET_TL
-       do m = 0, N*Norb*Norb - 1
-          imj = mod(m,N) + 1; no = mod(m/N,Norb) + 1; no2 = m/(N*Norb) + 1
+       !$omp target teams distribute private(w,slot,zw,imj,no,no2,s1,s2,s3) OMP_TARGET_TL
+       do m = 0, N*Norb*Norb*nw - 1
+          imj = mod(m,N) + 1; no = mod(m/N,Norb) + 1; no2 = mod(m/(N*Norb),Norb) + 1
+          w=1+m/(N*Norb*Norb)
+          slot=k+(w-1)*stride
+          zw=cmplx(wr,wi,kind(0.d0))
+          If (step>0) zw=ob_weight_d(step,w)
           s1 = (0.d0, 0.d0); s2 = (0.d0, 0.d0); s3 = (0.d0, 0.d0)
           !$omp parallel do private(I,J,i1,j1,zxy,zz) reduction(+:s1,s2,s3)
           do I = 1, N
              J = o_jc(I,imj); i1 = inv(I,no); j1 = inv(J,no2)
-             zz  = (GTT(i1,i1,1) - GTT(i1,i1,2))*(G00(j1,j1,1) - G00(j1,j1,2)) &
-                  &  - G0T(j1,i1,1)*GT0(i1,j1,1) - G0T(j1,i1,2)*GT0(i1,j1,2)
-             zxy = - G0T(j1,i1,1)*GT0(i1,j1,2) - G0T(j1,i1,2)*GT0(i1,j1,1)
+             zz  = (GTT(i1,i1,1,w) - GTT(i1,i1,2,w))*(G00(j1,j1,1,w) - G00(j1,j1,2,w)) &
+                  &  - G0T(j1,i1,1,w)*GT0(i1,j1,1,w) - G0T(j1,i1,2,w)*GT0(i1,j1,2,w)
+             zxy = - G0T(j1,i1,1,w)*GT0(i1,j1,2,w) - G0T(j1,i1,2,w)*GT0(i1,j1,1,w)
              s1 = s1 + zz
              s2 = s2 + zxy
              s3 = s3 + (2.d0*zxy + zz)/3.d0
           enddo
           !$omp end parallel do
-          tacc(imj,it,no,no2,k)   = tacc(imj,it,no,no2,k)   + s1*cmplx(wr,wi,kind(0.d0))
-          tacc(imj,it,no,no2,k+1) = tacc(imj,it,no,no2,k+1) + s2*cmplx(wr,wi,kind(0.d0))
-          tacc(imj,it,no,no2,k+2) = tacc(imj,it,no,no2,k+2) + s3*cmplx(wr,wi,kind(0.d0))
+          tacc(imj,it,no,no2,slot)   = tacc(imj,it,no,no2,slot)   + s1*zw
+          tacc(imj,it,no,no2,slot+1) = tacc(imj,it,no,no2,slot+1) + s2*zw
+          tacc(imj,it,no,no2,slot+2) = tacc(imj,it,no,no2,slot+2) + s3*zw
        enddo
-       !$omp target teams distribute parallel do private(I,i1,zs0) OMP_TARGET_TL
-       do no = 1, Norb
+       !$omp target teams distribute parallel do private(w,slot,zw,no,I,i1,zs0) OMP_TARGET_TL
+       do m = 0, Norb*nw - 1
+          no=1+mod(m,Norb)
+          w=1+m/Norb
+          slot=k+(w-1)*stride
+          zw=cmplx(wr,wi,kind(0.d0))
+          If (step>0) zw=ob_weight_d(step,w)
           zs0 = (0.d0, 0.d0)
           do I = 1, N
              i1 = inv(I,no)
-             zs0 = zs0 + (GTT(i1,i1,2) - GTT(i1,i1,1))
+             zs0 = zs0 + (GTT(i1,i1,2,w) - GTT(i1,i1,1,w))
           enddo
-          tacc0(no,k)   = tacc0(no,k)   + zs0*cmplx(wr,wi,kind(0.d0))
-          tacc0(no,k+2) = tacc0(no,k+2) + zs0*cmplx(wr,wi,kind(0.d0))/sq3
+          tacc0(no,slot)   = tacc0(no,slot)   + zs0*zw
+          tacc0(no,slot+2) = tacc0(no,slot+2) + zs0*zw/sq3
        enddo
     endif
-  End Subroutine k_tcorr
+  End Subroutine tcorr_kernel
 
 !> P2.11: Predefined_Obs_dimer_eq(i,m,j,n) for N_FL = 1, N_SUN = 2 on the device (the same expression; GRC(a,b) = delta - G(b,a))
   Complex (Kind=Kind(0.d0)) function dimer_n2(i, m, j, n, nd, Gm)
@@ -2534,38 +2669,48 @@ Contains
   Subroutine eng_trecon(k, GT0, G0T, nd, nfl)
     Integer, intent(in) :: k, nd, nfl
     Complex (Kind=Kind(0.d0)), intent(inout) :: GT0(nd, nd, nfl), G0T(nd, nd, nfl)
+    If (residence%shape%measure_steps>0) Return
+    Call reconstruct_pair(k,nd,nfl,1,GT0,G0T)
+  End Subroutine eng_trecon
+
+  Subroutine reconstruct_pair(k,nd,nfl,nw,GT0,G0T)
+    Integer, intent(in) :: k, nd, nfl, nw
+    Complex(Kind=Kind(0.d0)), intent(inout) :: GT0(nd,nd,nfl*nw),G0T(nd,nd,nfl*nw)
+    If (residence%shape%measure_steps>0) m_counts%recon=m_counts%recon+1
     associate (s => obs_steps(k))
       if (s%sub == OBS_RC_PH) then
-         call k_trecon(.true., s%conj, s%nfr, s%nfc, s%n, nd, nfl, GT0, G0T, s%n*s%n, ob_tx(s%x0+1))
+         call k_trecon(.true., s%conj, s%nfr, s%nfc, s%n, nd, nfl, nw, GT0, G0T, s%n*s%n, ob_tx(s%x0+1))
       else
-         call k_trecon(.false., s%conj, s%nfr, s%nfc, nd, nd, nfl, GT0, G0T, 1, ob_tx(1))
+         call k_trecon(.false., s%conj, s%nfr, s%nfc, nd, nd, nfl, nw, GT0, G0T, 1, ob_tx(1))
       endif
     end associate
-  End Subroutine eng_trecon
+  End Subroutine reconstruct_pair
 
   !> GT0, G0T of flavour nfr from nfc on i, j = 1..n: ph: G0T_r(i,j) = -X(i,j) op(GT0_c(j,i)), GT0_r(i,j) = -X(i,j) op(G0T_c(j,i));
   !> else GT0_r = op(GT0_c), G0T_r = op(G0T_c)
-  Subroutine k_trecon(ph, cj, nfr, nfc, n, nd, nfl, GT0, G0T, nx, X)
+  Subroutine k_trecon(ph, cj, nfr, nfc, n, nd, nfl, nw, GT0, G0T, nx, X)
     Logical, intent(in) :: ph, cj
-    Integer, intent(in) :: nfr, nfc, n, nd, nfl, nx
-    Complex (Kind=Kind(0.d0)), intent(inout) :: GT0(nd,nd,nfl), G0T(nd,nd,nfl)
+    Integer, intent(in) :: nfr, nfc, n, nd, nfl, nw, nx
+    Complex (Kind=Kind(0.d0)), intent(inout) :: GT0(nd,nd,nfl,nw), G0T(nd,nd,nfl,nw)
     Real (Kind=Kind(0.d0)), intent(in) :: X(nx)             ! sign table X(n,n) (ph), else unused
-    Integer :: i, j
+    Integer :: i, j, w
     Complex (Kind=Kind(0.d0)) :: a, b
     Real (Kind=Kind(0.d0)) :: x1
-    !$omp target teams distribute parallel do collapse(2) private(a, b, x1) OMP_TARGET_TL
-    do j = 1, n
-       do i = 1, n
-          if (ph) then
-             a = GT0(j,i,nfc); b = G0T(j,i,nfc); x1 = -real(X(i + n*(j-1)), kind(0.d0))
-          else
-             a = G0T(i,j,nfc); b = GT0(i,j,nfc); x1 = 1.d0
-          endif
-          if (cj) then
-             a = conjg(a); b = conjg(b)
-          endif
-          G0T(i,j,nfr) = x1*a
-          GT0(i,j,nfr) = x1*b
+    !$omp target teams distribute parallel do collapse(3) private(a, b, x1) OMP_TARGET_TL
+    do w=1,nw
+       do j = 1, n
+          do i = 1, n
+             if (ph) then
+                a = GT0(j,i,nfc,w); b = G0T(j,i,nfc,w); x1 = -real(X(i + n*(j-1)), kind(0.d0))
+             else
+                a = G0T(i,j,nfc,w); b = GT0(i,j,nfc,w); x1 = 1.d0
+             endif
+             if (cj) then
+                a = conjg(a); b = conjg(b)
+             endif
+             G0T(i,j,nfr,w) = x1*a
+             GT0(i,j,nfr,w) = x1*b
+          enddo
        enddo
     enddo
   End Subroutine k_trecon

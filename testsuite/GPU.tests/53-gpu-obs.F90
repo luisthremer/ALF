@@ -120,11 +120,18 @@ Program Test_gpu_obs
   Case ('groupeq','groupeq-four','groupeq-cross','groupeq-flush','groupeq-skip','groupeq-dense', &
        & 'groupeq-dest','groupeq-bin','groupeq-unflushed','groupeq-fixed','groupeq-layout','groupeq-dims','groupeq-live')
      Call run_case('sq2s',0)
-  Case ('groupeq-local')
+  Case ('grouptau','grouptau-fixed','grouptau-four','grouptau-cross','grouptau-dest','grouptau-nt', &
+       & 'grouptau-dense','grouptau-with-eq')
+     Call run_case('sq2s',0)
+  Case ('grouptau-recon')
+     Call run_case('pv',0)
+  Case ('grouptau-conj')
+     Call run_case('pvneg',0)
+  Case ('groupeq-local','grouptau-local')
      Call run_case('sq2h',0)
-  Case ('groupeq-su2')
+  Case ('groupeq-su2','grouptau-su2')
      Call run_case('sq1s',0)
-  Case ('groupeq-plain')
+  Case ('groupeq-plain','grouptau-plain')
      Call run_case('sq2',0)
   Case ('probe','owners')
      Call run_case('sq2h', 0)
@@ -248,7 +255,7 @@ contains
     Call Setup_update_schemes(walker%sigma, N_op, 'info')
     Call Walker_layout(walker, Ltrot, 5)
     Call Walker_alloc(walker)
-    If (index(mode,'groupeq')==1) Then
+    If (index(mode,'group')==1) Then
        Call group_case()
        Call Walker_dealloc(walker)
        Call Clear_Ham_state()
@@ -478,6 +485,7 @@ contains
     Use omp_lib, only: omp_is_initial_device
     Use Hamiltonian_main, only: observable_owner, Setup_observable_owners, Clear_observable_owners, Pool_observables
     Use resident_layout_mod, only: resident_shape_t
+    Use device_memory_mod, only: G00_d
     Use device_memory_mod, only: Sync_bytes, SYNC_SETUP, resident_range_t, Dev_resident_publish, Dev_resident_begin, Dev_resident_end, &
          & Dev_resident_fetch, phase_d, prepared_d, nsigma_d, udw_U, udw_V, udw_D, udw_det, udv_U, udv_V, udv_D, udv_det
     Use gpu_state_mod, only: gpu_resident_prepare, gpu_resident_start, gpu_resident_finish
@@ -492,17 +500,24 @@ contains
     Type(field_view_t) :: views(4)
     Type(resident_range_t) :: ranges(4)
     Integer :: width,i,lo,hi,first,f,ib,j,nrep(4),groups,nh,hblk(64)
-    Integer(int64) :: before,start_bytes
+    Integer :: nt,ntimes,ngtau,neq,im,nscalar,nrecon,lt
+    Integer(int64) :: before,start_bytes,fixture_bytes
     Character(24) :: labels(64)
     Complex(dp), allocatable :: g(:,:,:,:),ref(:,:),got(:),again(:),pooled(:),out(:),work(:,:,:)
+    Complex(dp), allocatable :: tau(:,:,:,:,:),tw(:,:,:,:),last_tau(:,:,:)
     Complex(dp) :: phase(4)
     Real(dp) :: weight,worst
-    Logical :: initial
+    Logical :: initial,with_eq,recon
     !$omp target map(from:initial)
     initial=omp_is_initial_device()
     !$omp end target
     Write(*,'(a,l1)') 'initial device=',initial
     width=merge(4,2,index(mode,'four')/=0)
+    lt=merge(1,0,index(mode,'grouptau')==1)
+    recon=mode=='grouptau-recon'.or.mode=='grouptau-conj'
+    ntimes=3*lt
+    nscalar=merge(4,3,recon)
+    fixture_bytes=0
     Call Setup_observable_owners(owners,ids)
     Call gpu_resident_prepare(walker,'info',s)
     s%width=width
@@ -515,7 +530,8 @@ contains
     Call gpu_group_hop_init()
     Call gpu_measure_group_setup()
     Call check_detached_plan()
-    If (.not.gpu_measure_eq_dev().or.gpu_measure_tau_dev()) n_fail=n_fail+1
+    If (.not.gpu_measure_eq_dev().or.(gpu_measure_tau_dev().neqv.(lt==1))) n_fail=n_fail+1
+    If (lt==1) Allocate(tau(Ndim,Ndim,N_FL,4,4),tw(Ndim,Ndim,N_FL,4))
     Allocate(g(Ndim,Ndim,N_FL,4),work(Ndim,Ndim,N_FL))
     phase_d=1
     prepared_d=0
@@ -532,6 +548,11 @@ contains
        Call lane(i)%rng%fresh(4219+i,0,ids(i))
        views(i)=field_view_t(lane(i)%sigma,lane(i)%rng,logical_id=ids(i))
        Call fill_random(g(:,:,:,i))
+       If (lt==1) Then
+          Do im=1,4
+             Call fill_random(tau(:,:,:,i,im))
+          Enddo
+       Endif
        f=1+(i-1)*N_FL
        G_d(:,:,f:f+N_FL-1)=g(:,:,:,i)
        phase(i)=cmplx((-1)**i*cos(i*0.2d0),sin(i*0.2d0),dp)
@@ -541,18 +562,27 @@ contains
     Enddo
 
     groups=0
+    ngtau=0
+    neq=0
     worst=0.d0
     start_bytes=Sync_bytes(SYNC_SETUP,'')
     Do ib=1,2
        nrep=3-ib
-       If (width==2.and.mode/='groupeq-fixed') nrep(1:2)=2-ib
+       If (width==2.and.index(mode,'fixed')==0) nrep(1:2)=2-ib
        Call Measure_pick('host')
-       Call ham%Init_obs(0)
+       Call ham%Init_obs(lt)
        Do i=1,4
           Do j=1,nrep(i)
              weight=(2*j+ib)*0.25d0
              work=g(:,:,:,i)
              Call Measure_eq(walker%measure,views(i:i),work,Ndim,N_FL,1,[phase(i)],j,weight)
+             Do im=1,ntimes
+                nt=(im-1)*Ltrot/2
+                tw=tau(:,:,:,i,:)
+                with_eq=mode=='grouptau-with-eq'.and.nt==Ltrot
+                Call Measure_tau(walker%measure,views(i:i),tw(:,:,:,1),tw(:,:,:,2),tw(:,:,:,3),tw(:,:,:,4), &
+                     & Ndim,N_FL,1,[phase(i)],nt,nt,0,weight,with_eq)
+             Enddo
           Enddo
           Call pack_owner(owners(i),got)
           If (.not.allocated(ref)) Allocate(ref(size(got),4))
@@ -561,7 +591,7 @@ contains
        Call Pool_observables()
        Call pack_all(pooled,nh,hblk,labels)
        Call Measure_pick('openmp_offload')
-       Call ham%Init_obs(0)
+       Call ham%Init_obs(lt)
        Do hi=4,width,-width
           lo=hi-width+1
           If (nrep(lo)==0) cycle
@@ -570,10 +600,34 @@ contains
           If (mode=='groupeq-dest') owners(lo)%data%scal(1)%owner_slot=hi
           If (mode=='groupeq-cross') Call Measure_eq(walker%measure,views(hi:lo:-1),G_d(1,1,f),Ndim,N_FL,width, &
                & phase(lo:hi),1,1.d0)
+          If (lt==1) Then
+             GT0_d=reshape(tau(:,:,:,lo:hi,1),shape(GT0_d))
+             G0T_d=reshape(tau(:,:,:,lo:hi,2),shape(G0T_d))
+             G00_d=reshape(tau(:,:,:,lo:hi,3),shape(G00_d))
+             GTT_d=reshape(tau(:,:,:,lo:hi,4),shape(GTT_d))
+             Call Sync_to_device('tau test input',size(GT0_d),GT0_d)
+             Call Sync_to_device('tau test input',size(G0T_d),G0T_d)
+             Call Sync_to_device('tau test input',size(G00_d),G00_d)
+             Call Sync_to_device('tau test input',size(GTT_d),GTT_d)
+             fixture_bytes=fixture_bytes+64_int64*Ndim*Ndim*N_FL*width
+             If (mode=='grouptau-cross') Call Measure_tau(walker%measure,views(lo:hi),G0T_d,GT0_d,G00_d,GTT_d, &
+                  & Ndim,N_FL,width,phase(lo:hi),0,0,0,1.d0,.false.)
+          Endif
           Do j=1,nrep(lo)
              weight=(2*j+ib)*0.25d0
              Call Measure_eq(walker%measure,views(lo:hi),G_d(1,1,f),Ndim,N_FL,width,phase(lo:hi),j,weight)
              groups=groups+1
+             neq=neq+1
+             Do im=1,ntimes
+                nt=(im-1)*Ltrot/2
+                If (mode=='grouptau-nt') nt=Ltrot+1
+                If (mode=='grouptau-dest') owners(lo)%data%tau(1)%owner_slot=hi
+                with_eq=mode=='grouptau-with-eq'.and.nt==Ltrot
+                If (with_eq) neq=neq+1
+                Call Measure_tau(walker%measure,views(lo:hi),GT0_d,G0T_d,G00_d,GTT_d, &
+                     & Ndim,N_FL,width,phase(lo:hi),nt,nt,0,weight,with_eq)
+                ngtau=ngtau+1
+             Enddo
           Enddo
           If (mode=='groupeq-flush') Call gpu_measure_flush()
           Call Dev_resident_end(ranges(lo:hi))
@@ -594,6 +648,14 @@ contains
           If (any(got(blk(1:nblk))/=ref(blk(1:nblk),i))) n_fail=n_fail+1
           If (i==4) Then
              If (compare(ref(:,3),got,nblk,blk,blabel,'crossed owner')<1.d3*tol) n_fail=n_fail+1
+             If (lt==1) Then
+                ! Removing just one displacement cannot be hidden by the bin totals.
+                last_tau=owners(i)%data%tau(1)%Obs_Latt(:,Ltrot+1,:,:)
+                owners(i)%data%tau(1)%Obs_Latt(:,Ltrot+1,:,:)=(0.d0,0.d0)
+                Call pack_owner(owners(i),again)
+                If (compare(ref(:,i),again,nblk,blk,blabel,'dropped tau')<1.d3*tol) n_fail=n_fail+1
+                owners(i)%data%tau(1)%Obs_Latt(:,Ltrot+1,:,:)=last_tau
+             Endif
              again=got
              again(2)=again(2)+(0.d0,0.01d0)
              If (compare(ref(:,i),again,nblk,blk,blabel,'altered imaginary')<1.d3*tol) n_fail=n_fail+1
@@ -610,12 +672,16 @@ contains
        If (any(out/=again)) n_fail=n_fail+1
     Enddo
     Call gpu_measure_group_stats(stats)
-    If (stats%eq/=groups.or.stats%flush/=2.or.stats%scalar/=3*groups.or.stats%corr/=3*groups) n_fail=n_fail+1
-    If (stats%vec/=merge(groups,0,allocated(Obs_local))) n_fail=n_fail+1
-    If (stats%scalar_bytes/=16_int64*s%measure_steps*width*groups) n_fail=n_fail+1
-    If (stats%weight_bytes/=stats%scalar_bytes) n_fail=n_fail+1
+    nrecon=merge(neq+3*ngtau,0,recon)
+    If (ngtau/=ntimes*groups.or.stats%tau/=ngtau.or.stats%tcorr/=3*ngtau.or.stats%recon/=nrecon) n_fail=n_fail+1
+    If (stats%eq/=neq.or.stats%flush/=2.or.stats%scalar/=nscalar*neq.or.stats%corr/=3*neq) n_fail=n_fail+1
+    If (stats%vec/=merge(neq,0,allocated(Obs_local))) n_fail=n_fail+1
+    If (stats%scalar_bytes/=16_int64*s%measure_steps*width*neq) n_fail=n_fail+1
+    If (stats%weight_bytes/=16_int64*s%measure_steps*width*(neq+ngtau)) n_fail=n_fail+1
     If (stats%bin_bytes/=4*gpu_measure_pool_bytes()) n_fail=n_fail+1
-    If (Sync_bytes(SYNC_SETUP,'')-start_bytes/=stats%scalar_bytes+stats%weight_bytes+stats%bin_bytes) n_fail=n_fail+1
+    If (Sync_bytes(SYNC_SETUP,'tau test input')/=fixture_bytes) n_fail=n_fail+1
+    If (Sync_bytes(SYNC_SETUP,'')-start_bytes-fixture_bytes/=stats%scalar_bytes+stats%weight_bytes+stats%bin_bytes) n_fail=n_fail+1
+    Write(*,*) 'tau samples, eq, scalar, correlations, recon=',ngtau,neq,stats%scalar,stats%tcorr,stats%recon
     Write(*,*) 'group measures, width, max error=',groups,width,worst
     If (worst>tol) n_fail=n_fail+1
     Do i=1,4
@@ -1218,7 +1284,7 @@ contains
     Write(u,'(A)') '/'
     Write(u,'(A)') '&VAR_Model_Generic'
     Write(u,'(A,L1)') 'Checkerboard = ',index(mode,'dense')==0
-    If (index(mode,'groupeq')==1) Write(u,'(A)') 'Phi_X = 0.17d0'
+    If (index(mode,'group')==1.and.model=='Hubbard') Write(u,'(A)') 'Phi_X = 0.17d0'
     If (symm_c) then
        Write(u,'(A)') 'Symm = .T.'
     else

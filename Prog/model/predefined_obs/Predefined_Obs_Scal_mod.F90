@@ -365,7 +365,8 @@ contains
 !> @brief Bond sum Z = Z + sum_I sum_{f = fl(1), fl(2)} GRC(I,J,f) + GRC(J,I,f), J = Latt%nnlist(I, n1, n2) (one orbital
 !> per unit cell, Ndim = Latt%N; the kinetic energy of a nearest-neighbour hopping without its factor).
 !--------------------------------------------------------------------
-  subroutine Predefined_Obs_bond_sum(Latt, GRC, n1, n2, fl, Z)
+  subroutine Predefined_Obs_bond_sum(Latt, GRC, n1, n2, fl, Z, owner_slot)
+    integer, intent(in), optional :: owner_slot
     type(Lattice), intent(in) :: Latt
     complex(kind=kind(0.d0)), intent(in), contiguous :: GRC(:,:,:)
     integer, intent(in) :: n1, n2, fl(2)
@@ -374,7 +375,7 @@ contains
     integer :: I, Ix
 
     if (obs_mode /= OBS_HOST) then
-       if (Obs_dev_scal('bond sum', S)) then
+       if (Obs_dev_scal('bond sum', S, owner_slot)) then
           Z = Z + S
           return
        endif

@@ -617,18 +617,18 @@
 
           Zkin = cmplx(0.d0, 0.d0, kind(0.D0))
           Zkin = Zkin* dble(N_SUN)
-          Call Predefined_Obs_bond_sum(Latt, GRC, 1, 0, [1, 2], Zkin)
-          If (L2 > 1) Call Predefined_Obs_bond_sum(Latt, GRC, 0, 1, [2, 1], Zkin)
+          Call Predefined_Obs_bond_sum(Latt, GRC, 1, 0, [1, 2], Zkin, owner_slot=dest_scal(1)%owner_slot)
+          If (L2 > 1) Call Predefined_Obs_bond_sum(Latt, GRC, 0, 1, [2, 1], Zkin, owner_slot=dest_scal(1)%owner_slot)
           Zkin = Zkin*cmplx(-Ham_T,0.d0,Kind(0.d0))
           dest_scal(1)%Obs_vec(1)  =    dest_scal(1)%Obs_vec(1) + Zkin *ZP* ZS
 
 
-          ZPot = Predefined_Obs_onsite_pair(GRC, 1, 2)
+          ZPot = Predefined_Obs_onsite_pair(GRC, 1, 2, owner_slot=dest_scal(2)%owner_slot)
 Zpot = Zpot*ham_U
           dest_scal(2)%Obs_vec(1)  =  dest_scal(2)%Obs_vec(1) + Zpot * ZP*ZS
 
 
-          Zrho = Predefined_Obs_density(GRC, fl=[1, 2])
+          Zrho = Predefined_Obs_density(GRC, fl=[1, 2], owner_slot=dest_scal(3)%owner_slot)
 dest_scal(3)%Obs_vec(1)  =    dest_scal(3)%Obs_vec(1) + Zrho * ZP*ZS
           dest_scal(4)%Obs_vec(1)  =    dest_scal(4)%Obs_vec(1) + (Zkin + Zpot)*ZP*ZS
 
