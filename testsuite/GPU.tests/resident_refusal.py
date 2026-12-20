@@ -1,8 +1,41 @@
 """A failed launch or an unrelated crash must not satisfy a refusal test."""
 import subprocess
 import sys
+import tempfile
+from pathlib import Path
+
+
+def check_build(mode, command):
+    """Run the production binary. A build refusal must precede any completed work."""
+    repo = Path(__file__).resolve().parents[2]
+    sys.path.insert(0, str(repo / "testsuite/walkers"))
+    import resident_gate
+    import walker_reference as ref
+
+    reason = {
+        "build-legacy": "STAB1/STAB2",
+        "build-storage": "grouped stabilisation requires default storage",
+        "build-mpi": "resident execution requires a serial build",
+    }[mode]
+    with tempfile.TemporaryDirectory(dir=Path.cwd()) as tmp:
+        for name in ("mz0", "su2_1"):
+            d = resident_gate.setup(repo, Path(tmp), name, 2, ref.CASES[name])
+            result = subprocess.run(command, cwd=d, text=True, stdout=subprocess.PIPE,
+                                    stderr=subprocess.STDOUT, timeout=90)
+            info = (d / "info").read_text() if (d / "info").exists() else ""
+            # A launcher can turn a signal into a positive process status.
+            crashed = "Program received signal" in result.stdout or "BAD TERMINATION" in result.stdout
+            if (crashed or not 0 < result.returncode < 126 or "Terminating program" not in result.stdout
+                    or f"Resident group: {reason}" not in result.stdout or any(d.glob("confout*"))
+                    or "FIN TIME:" in info or "GPU execution observed" in info):
+                raise SystemExit(f"{name} missing refusal {reason}: rc={result.returncode} {result.stdout[-750:]}")
+            print(f"{name} refusal PASS: {reason}")
+
 
 mode = sys.argv[1]
+if mode.startswith("build-"):
+    check_build(mode, sys.argv[2:])
+    sys.exit(0)
 message = {
     "groupeq-dest": "crossed scalar destination",
     "groupeq-bin": "missing measurement transfer",

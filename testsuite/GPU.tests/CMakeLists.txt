@@ -916,6 +916,22 @@ else()
         add_test(NAME gpu-resident-replay COMMAND ${science_args} --resident-check replay)
         set_tests_properties(gpu-resident-replay PROPERTIES TIMEOUT 1800 RUN_SERIAL TRUE)
       endif()
+    elseif("${FLAG_LIST}" MATCHES "-D(MPI|STAB)" AND
+           NOT "${FLAG_LIST}" MATCHES "-D(TEMPERING|PARALLEL_PARAMS|HDF5|ALF_LA_HIP|ALF_LA_ONEMKL)")
+      # The legacy device path is inactive even before the resident MPI gate.
+      set(refused_run ${PROG_DIR}/ALF.out)
+      set(refused_mode build-storage)
+      if("${FLAG_LIST}" MATCHES "-DMPI")
+        set(refused_run ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 1 ${MPIEXEC_PREFLAGS}
+                        ${PROG_DIR}/ALF.out ${MPIEXEC_POSTFLAGS})
+        set(refused_mode build-mpi)
+      endif()
+      if(alf_legacy_stab)
+        set(refused_mode build-legacy)
+      endif()
+      add_test(NAME gpu-resident-build-refusal COMMAND ${Python3_EXECUTABLE}
+        ${CMAKE_CURRENT_SOURCE_DIR}/resident_refusal.py ${refused_mode} ${refused_run})
+      set_tests_properties(gpu-resident-build-refusal PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=1" TIMEOUT 200)
     endif()
     set(gpu_e2e_args --exe ${PROG_DIR}/ALF.out --start ${CMAKE_CURRENT_SOURCE_DIR}/../../Scripts_and_Parameters_files/Start
         --work ${CMAKE_CURRENT_BINARY_DIR}/e2e_runs)
