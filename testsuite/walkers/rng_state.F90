@@ -36,7 +36,7 @@ Program rng_state
   Use Random_Wrap, only: legacy_rng_t, legacy_draw_t, rng_state_t, RNG_FORTRAN, &
        & RNG_STATE_VERSION, RNG_FORTRAN_VERSION, Ranset, Ranget, ranf_wrap, rang_wrap, nranf
   Use Natural_Constants, only: twopi
-  Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
+  Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC, Is_finite
   Implicit none
   Integer, parameter :: group = 2, id = 13, dp = kind(0.d0)
   Integer(int64), parameter :: limit = huge(0_int64)
@@ -277,6 +277,7 @@ Contains
     Real(dp), intent(in) :: x
     Real(dp) :: expected
     expected = sqrt(-2.d0 * log(draws(2))) * cos(twopi*draws(3))
+    If (.not.Is_finite(x) .or. .not.Is_finite(expected)) Call fail('Gaussian value')
     If (abs(x-expected)>16*epsilon(1.d0)*max(1.d0,abs(expected))) Call fail('Gaussian value')
   End Subroutine check_gaussian
 
