@@ -22,11 +22,12 @@ def check_harness(root):
     record.mkdir()
     replay.mkdir()
     paths = []
+    first, second = "2.5000000000000000E-01", "7.5000000000000000E-01"
     for rank in (0, 1):
         suffix = f"_{rank}_walker_{2*rank}.txt"
-        (record / ("replay_decisions" + suffix)).write_text(f"1 {rank} 0.25\n5 1 0.75\n")
+        (record / ("replay_decisions" + suffix)).write_text(f"1 {rank} {first}\n5 1 {second}\n")
         f = replay / ("replay_check" + suffix)
-        f.write_text(f"1 {rank} -1 -1\n5 1 1 0.75\n")
+        f.write_text(f"1 {rank} -1 -1\n5 1 1 {second}\n")
         paths.append(f)
     try:
         gate.check_events(record, replay)
@@ -39,9 +40,10 @@ def check_harness(root):
     line, tail = a.splitlines(keepends=True)
     for label, x, y in (("owner", b, a), ("ordinal", tail + line, b),
                         ("totals", line, b + tail), ("double", line + line, b),
-                        ("partial", a[:-1], b), ("nonfinite", a.replace("0.75", "NaN"), b),
-                        ("host site", a.replace("5 1 1 0.75", "5 1 -1 -1"), b),
-                        ("partial sentinel", a.replace("5 1 1 0.75", "5 1 1 -1"), b)):
+                        ("partial", a[:-1], b), ("nonfinite", a.replace(second, "NaN"), b),
+                        ("host site", a.replace(f"5 1 1 {second}", "5 1 -1 -1"), b),
+                        ("missing digit", a.replace(second, second[:-1]), b),
+                        ("partial sentinel", a.replace(second, "-1"), b)):
         paths[0].write_text(x)
         paths[1].write_text(y)
         try:
@@ -169,13 +171,20 @@ def main():
                 site, take, weight = raw.split()
                 which, forced, natural, unforced = observed.split()
                 require((which, forced, natural) == (site, take, take), "event mismatch")
-                require(math.isfinite(float(weight)) and weight == unforced, "unforced weight changed")
+                require(math.isfinite(gate.decision_weight(weight)) and weight == unforced, "unforced weight changed")
 
         compare(rows, (replay / checks).read_text().splitlines())
         # ES24.16 also represents a three-digit exponent without a marker.
         extreme = rows.copy()
         extreme[-1] = " ".join(rows[-1].split()[:2]) + " 1.2500000000000000+100"
-        run("wide-exponent", "replay", {records: extreme})
+        wide = run("wide-exponent", "replay", {records: extreme})
+        observed, _ = gate.check_events(wide, wide)
+        require(observed[-1] == 1.25e100, "markerless exponent in the input")
+        lines = (wide / checks).read_text().splitlines()
+        lines[-1] = " ".join(lines[-1].split()[:3]) + " 1.2500000000000000-100"
+        (wide / checks).write_text("\n".join(lines) + "\n")
+        _, events = gate.check_events(wide, wide)
+        require(events[-1][3] == 1.25e-100, "markerless exponent in a replay check")
         swapped = rows.copy()
         swapped[0], swapped[1] = swapped[1], swapped[0]
         require(swapped[0].split()[0] != rows[0].split()[0], "ineffective swap")

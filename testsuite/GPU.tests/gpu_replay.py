@@ -155,6 +155,20 @@ def completed(status, folder, groups):
     return True
 
 
+# ES24.16 drops the exponent marker for three exponent digits.
+WEIGHT = re.compile(r"([+-]?[0-9]\.[0-9]{16})(?:[EeDd]([+-][0-9]{2})|([+-][0-9]{3}))")
+
+
+def decision_weight(token):
+    match = WEIGHT.fullmatch(token)
+    if not match:
+        raise ValueError(f"incomplete recorded weight: {token}")
+    value = float(match[1] + "E" + (match[2] or match[3]))
+    if not math.isfinite(value):
+        raise ValueError(f"nonfinite recorded weight: {token}")
+    return value
+
+
 def check_events(record, replay, device_local=False):
     """Match complete ordered decisions per rank and walker. Keep natural differences for reporting."""
     def rows(path):
@@ -181,12 +195,13 @@ def check_events(record, replay, device_local=False):
             if event[2:] == ["-1", "-1"]:
                 if not device_local or src[0] != "1":
                     raise ValueError(f"{where}: missing host decision and weight")
-            elif event[2] not in ("0", "1") or float(event[3]) == -1.0:
-                raise ValueError(f"{where}: malformed natural decision")
-            if not (math.isfinite(float(src[2])) and math.isfinite(float(event[3]))):
-                raise ValueError(f"{where}: nonfinite weight")
-            weights.append(float(src[2]))
-            events.append(event)
+                comparison = -1.0
+            else:
+                if event[2] not in ("0", "1"):
+                    raise ValueError(f"{where}: malformed natural decision")
+                comparison = decision_weight(event[3])
+            weights.append(decision_weight(src[2]))
+            events.append((*event[:3], comparison))
     return weights, events
 
 
@@ -329,7 +344,7 @@ def run_case(a, label, edits, env, expect, groups, record=None):
     if not nrec and not continuous:
         bad.append("record run wrote no decisions")
     flips = sum(1 for c in chk if c[2] != "-1" and c[1] != c[2])
-    wdiff = max([abs(float(c[3]) - w) / max(1.0, abs(w)) for c, w in zip(chk, recw) if float(c[3]) >= 0.0] + [0.0])
+    wdiff = max([abs(c[3] - w) / max(1.0, abs(w)) for c, w in zip(chk, recw) if c[3] >= 0.0] + [0.0])
     worst, sweep, tol = 0.0, None, 1e-11
     for sr, sp, sn in zip(subdirs(d["record"], groups), subdirs(d["replay"], groups), subdirs(d["null"], groups)):
         info = open(os.path.join(sp, "info"), errors="replace").read()
