@@ -45,8 +45,8 @@ Module qmc_sweep_mod
   !> Walker groups (ticket #31): the sweep runs over the time slices once for the whole group; each algorithm step
   !> of a slice (Wrap_slice, Stabilise_group, Measure_slice, Tau_p_group, Tau_m_group) takes the group and is the one
   !> place of its walker loop, so that a batched variant replaces that loop by one slot call with nw = size(group).
-  !> Inside the loop the step activates each walker of a larger group (Walker_select / Walker_release); a group of one
-  !> is active for the whole sweep, and the calls are then those of the single-walker sweep.
+  !> Scalar steps use the walker argument directly. Batched steps bind views
+  !> for one slot call and discard them before another step uses the group.
   !> The measurement calls (slot Measure_eq, Tau_m, Tau_p) are the points where a
   !> device variant may hold the Green function on the device: before each host reader of walker%GR the sweep
   !> calls the synchronisation point Walker_sync_g of the slot walker_sync (the host variant does nothing).
@@ -58,7 +58,7 @@ Module qmc_sweep_mod
   !> walkers below, unchanged.
   !--------------------------------------------------------------------
 
-  Use qmc_walker_mod, only: qmc_walker_t, Walker_view, Walker_select, Walker_release, Walker_gather, Walker_scatter
+  Use qmc_walker_mod, only: qmc_walker_t, Walker_view, Walker_assert_ready, Walker_gather, Walker_scatter
   Use lowrank_update_mod, only: Lowrank_assert_flushed
   Use stabilisation_mod, only: Stab_begin, Stabilise
   Use Hamiltonian_main, only: ham, Ltrot, Thtrot, Projector, Ndim, N_FL
@@ -262,11 +262,10 @@ Module qmc_sweep_mod
       Integer,             intent(in)    :: dir
       Integer :: iw
       Do iw = 1, size(group)
-         Call Walker_select(group, iw)
          Call Slot_timer_start(ST_BEGIN)
          Call Stab_begin(group(iw), dir)
          Call Slot_timer_stop(ST_BEGIN)
-         Call Walker_release(group, iw)
+         Call Walker_assert_ready(group(iw))
       Enddo
     end Subroutine Stab_begin_group
 
@@ -284,7 +283,6 @@ Module qmc_sweep_mod
          return
       endif
       Do iw = 1, size(group)
-         Call Walker_select(group, iw)
          Call Slot_timer_start(ST_WRAP)
          Call Walker_sync_g(group(iw), SYNC_G_WRAP, on_dev)
          If (on_dev) then
@@ -293,7 +291,7 @@ Module qmc_sweep_mod
             Call Wrap_one(group(iw)%GR)
          Endif
          Call Slot_timer_stop(ST_WRAP)
-         Call Walker_release(group, iw)
+         Call Walker_assert_ready(group(iw))
       Enddo
     contains
       Subroutine Wrap_one(GR)
@@ -336,11 +334,10 @@ Module qmc_sweep_mod
       Integer,             intent(in)    :: nst, dir
       Integer :: iw
       Do iw = 1, size(group)
-         Call Walker_select(group, iw)
          Call Slot_timer_start(ST_STAB)
          Call Stabilise(group(iw), nst, dir)
          Call Slot_timer_stop(ST_STAB)
-         Call Walker_release(group, iw)
+         Call Walker_assert_ready(group(iw))
       Enddo
     end Subroutine Stabilise_group
 
@@ -370,7 +367,6 @@ Module qmc_sweep_mod
          return
       endif
       Do iw = 1, size(group)
-         Call Walker_select(group, iw)
          ! synchronisation point (slot walker_sync): G current where the measurement reads it
          Call Slot_timer_start(ST_SYNCG)
          Call Walker_sync_g(group(iw), SYNC_G_MEASURE, on_dev)
@@ -382,7 +378,7 @@ Module qmc_sweep_mod
             Call Measure_eq(group(iw)%measure, [Walker_view(group(iw))], group(iw)%GR, Ndim, N_FL, 1, [group(iw)%PHASE], Ntau1, Mc_step_weight)
          Endif
          Call Slot_timer_stop(ST_MEAS)
-         Call Walker_release(group, iw)
+         Call Walker_assert_ready(group(iw))
       Enddo
     end Subroutine Measure_slice
 
@@ -395,13 +391,12 @@ Module qmc_sweep_mod
       Integer :: iw
       Logical :: on_dev
       Do iw = 1, size(group)
-         Call Walker_select(group, iw)
          Call Slot_timer_start(ST_TAUP)
          Call Walker_sync_g(group(iw), sync, on_dev)
          Call tau_p (group(iw)%tau, group(iw)%Langevin_HMC, group(iw)%cgr, group(iw)%measure, [Walker_view(group(iw))],  group(iw)%udvl, group(iw)%udvr, group(iw)%udvst, group(iw)%GR, group(iw)%PHASE, group(iw)%NSTM, &
               &       group(iw)%STAB_NT, NST,  get_LOBS_ST(), get_LOBS_EN() )
          Call Slot_timer_stop(ST_TAUP)
-         Call Walker_release(group, iw)
+         Call Walker_assert_ready(group(iw))
       Enddo
     end Subroutine Tau_p_group
 
@@ -412,13 +407,12 @@ Module qmc_sweep_mod
       Integer :: iw
       Logical :: on_dev
       Do iw = 1, size(group)
-         Call Walker_select(group, iw)
          Call Slot_timer_start(ST_TAUM)
          Call Walker_sync_g(group(iw), SYNC_G_TAU_M, on_dev)
          Call TAU_M(group(iw)%tau, group(iw)%Langevin_HMC, group(iw)%device, group(iw)%measure, [Walker_view(group(iw))],  group(iw)%udvst, group(iw)%GR, group(iw)%PHASE, group(iw)%NSTM, get_Nwrap(), group(iw)%STAB_NT, &
               &      get_LOBS_ST(), get_LOBS_EN() )
          Call Slot_timer_stop(ST_TAUM)
-         Call Walker_release(group, iw)
+         Call Walker_assert_ready(group(iw))
       Enddo
     end Subroutine Tau_m_group
 

@@ -68,7 +68,7 @@ Module Wrapgr_mod
   
 Contains
 
-  !> @brief Save the current walker's G for a sequential or global-tau MALA proposal.
+  !> @brief Save the supplied walker's G for a sequential or global-tau MALA proposal.
   !> @details Allocate once on first use. Do not rely on assignment to allocate
   !> a component reached through the field view (KNOWN_ISSUES T346-1).
   Subroutine Save_mala_green(lane, G)

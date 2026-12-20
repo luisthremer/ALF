@@ -41,16 +41,14 @@ Module qmc_driver_mod
   !> continuous-field updates (Langevin, HMC, MALA).
   !>
   !> @details
-  !> These updates are not ported to the GPU at first; a GPU build can guard
-  !> them here in one place. Each step loops over the walkers of the group
-  !> (Walker_select / Walker_release, qmc_walker_mod); the body for one walker
-  !> is the step as it was before walker groups (ticket #31). Tempering and the
+  !> Each step passes the owner directly to its update and checks for
+  !> unfinished work before the next step. Tempering and the
   !> continuous-field updates run with N_walkers = 1 only (QMC_runtime_var),
   !> so their group is a group of one.
   !--------------------------------------------------------------------
 
   Use field_state_mod, only: field_view_t
-  Use qmc_walker_mod, only: qmc_walker_t, Walker_view, Walker_select, Walker_release
+  Use qmc_walker_mod, only: qmc_walker_t, Walker_view, Walker_assert_ready
   Use Hamiltonian_main, only: Projector
   Use Langevin_HMC_mod, only: Langevin_HMC_Reset_storage, Langevin_HMC_cache_pack
   Use slot_forces_mod, only: Forces_on_device_now
@@ -135,13 +133,12 @@ Module qmc_driver_mod
       Type (qmc_walker_t), intent(inout) :: group(:)
       Integer :: iw
       Do iw = 1, size(group)
-         Call Walker_select(group, iw)
          Call Walker_to_host(group(iw))
          Call Tempering_exchange(group(iw))
          Call group(iw)%Langevin_HMC%invalidate()
          Call group(iw)%Metropolis_Langevin%invalidate()
          Call Walker_to_device(group(iw))
-         Call Walker_release(group, iw)
+         Call Walker_assert_ready(group(iw))
       Enddo
     end Subroutine Tempering_step
 
@@ -154,14 +151,13 @@ Module qmc_driver_mod
       Type (qmc_walker_t), intent(inout) :: group(:)
       Integer :: iw
       Do iw = 1, size(group)
-         Call Walker_select(group, iw)
          Call Walker_to_host(group(iw))
          Call Global_Updates(group(iw)%cgr, group(iw)%sigma, group(iw)%rng, group(iw)%report, group(iw)%Phase, group(iw)%GR, group(iw)%udvr, group(iw)%udvl, group(iw)%Stab_nt, &
               &              group(iw)%udvst, get_N_Global())
          Call group(iw)%Langevin_HMC%invalidate()
          Call group(iw)%Metropolis_Langevin%invalidate()
          Call Walker_to_device(group(iw))
-         Call Walker_release(group, iw)
+         Call Walker_assert_ready(group(iw))
       Enddo
     end Subroutine Global_step
 
@@ -171,9 +167,8 @@ Module qmc_driver_mod
       Integer,             intent(in)    :: NSW
       Integer :: iw
       Do iw = 1, size(group)
-         Call Walker_select(group, iw)
          Call Langevin_update_walker(group(iw), NSW)
-         Call Walker_release(group, iw)
+         Call Walker_assert_ready(group(iw))
       Enddo
     end Subroutine Langevin_update
 
@@ -183,9 +178,8 @@ Module qmc_driver_mod
       Integer,             intent(in)    :: NSW
       Integer :: iw
       Do iw = 1, size(group)
-         Call Walker_select(group, iw)
          Call HMC_update_walker(group(iw), NSW)
-         Call Walker_release(group, iw)
+         Call Walker_assert_ready(group(iw))
       Enddo
     end Subroutine HMC_update
 
@@ -195,9 +189,8 @@ Module qmc_driver_mod
       Integer,             intent(in)    :: NSW
       Integer :: iw
       Do iw = 1, size(group)
-         Call Walker_select(group, iw)
          Call MALA_update_walker(group(iw), NSW)
-         Call Walker_release(group, iw)
+         Call Walker_assert_ready(group(iw))
       Enddo
     end Subroutine MALA_update
 

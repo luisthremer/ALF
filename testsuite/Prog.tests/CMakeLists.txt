@@ -382,7 +382,9 @@ else()
   target_compile_options(345-walker-work PRIVATE ${FLAG_LIST})
   target_include_directories(345-walker-work PRIVATE "${PROG_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
   target_link_libraries(345-walker-work ${prog_objects} ${LIB_LIST})
-  foreach(mode completed overlap bad-G bad-phase bad-stack bad-tau nan-tau nan-phase nan-residual early-reuse stale teardown group-reuse group-overlap group-member group-partial group-scatter cgr-reuse)
+  foreach(mode completed overlap bad-G bad-phase bad-stack bad-tau nan-tau nan-phase nan-residual early-reuse stale teardown group-reuse group-overlap group-member group-partial group-scatter cgr-reuse
+               wrong-stream wrong-report pending-draw pending-release pending-update active-view
+               pending-ratio pending-lowrank pending-host-save pending-device-save)
     if("${FLAG_LIST}" MATCHES "-DMPI")
       add_test(NAME 345-walker-work-${mode}
         COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 1 ${MPIEXEC_PREFLAGS}
@@ -395,6 +397,16 @@ else()
   endforeach()
   set_tests_properties(345-walker-work-early-reuse PROPERTIES PASS_REGULAR_EXPRESSION "Tau workspace: reuse")
   set_tests_properties(345-walker-work-cgr-reuse PROPERTIES PASS_REGULAR_EXPRESSION "CGR workspace: reuse")
+  set_tests_properties(345-walker-work-active-view PROPERTIES PASS_REGULAR_EXPRESSION "Group workspace in use")
+  set_tests_properties(345-walker-work-pending-ratio 345-walker-work-pending-lowrank
+    PROPERTIES PASS_REGULAR_EXPRESSION "Pending proposal")
+  set_tests_properties(345-walker-work-pending-host-save 345-walker-work-pending-device-save
+    PROPERTIES PASS_REGULAR_EXPRESSION "Pending rollback")
+  set_tests_properties(345-walker-work-wrong-stream PROPERTIES PASS_REGULAR_EXPRESSION "Wrong stream owner")
+  set_tests_properties(345-walker-work-wrong-report PROPERTIES PASS_REGULAR_EXPRESSION "Wrong report owner")
+  set_tests_properties(345-walker-work-pending-draw 345-walker-work-pending-release
+    PROPERTIES PASS_REGULAR_EXPRESSION "Pending decision")
+  set_tests_properties(345-walker-work-pending-update PROPERTIES PASS_REGULAR_EXPRESSION "accepted vertices pending")
   set_tests_properties(345-walker-work-group-scatter PROPERTIES PASS_REGULAR_EXPRESSION "Group workspace is idle")
   set_tests_properties(345-walker-work-group-reuse 345-walker-work-group-overlap 345-walker-work-group-member
     345-walker-work-group-partial PROPERTIES PASS_REGULAR_EXPRESSION "Group workspace in use")

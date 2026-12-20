@@ -67,7 +67,7 @@ module qmc_init_mod
   Use device_path_mod, only: Device_retire, Device_finalize
   Use comm_mod, only: is_root, comm_world, comm_world_rank, comm_world_size, comm_size, comm_split, comm_init, comm_finalize, &
        &              comm_abort, mpi_enabled
-  Use qmc_walker_mod, only: qmc_walker_t, Walker_layout, Walker_dealloc
+  Use qmc_walker_mod, only: qmc_walker_t, Walker_layout, Walker_dealloc, Walker_assert_ready
 
   Implicit none
   private
@@ -81,7 +81,7 @@ module qmc_init_mod
 contains
 
   !> @brief Set-up of a run, up to (not including) the walkers' initial Green function.
-  !> @param walkers   allocated here, one per independent chain (N_walkers)
+  !> @param walkers   allocated here, one per independent walker (N_walkers)
   !> @param NBin_eff  number of bins requested before the CPU_MAX policy; reduced if the run is truncated
   Subroutine QMC_init(walkers, NBin_eff)
     Type (qmc_walker_t), allocatable, intent(out) :: walkers(:)
@@ -114,6 +114,7 @@ contains
     Call ham%Alloc_obs(get_Ltau())
     Call Setup_observable_owners(walkers%obs, walkers%logical_id)
     Do iw = 1, size(walkers)
+       Call Walker_assert_ready(walkers(iw))
        Call Walker_layout(walkers(iw), Ltrot, get_Nwrap())
     Enddo
     Call Setup_update_schemes(walkers(1)%sigma, N_op, file_info)

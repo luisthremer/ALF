@@ -180,6 +180,12 @@ Use `Type(Fields), intent(inout)` for `Hamiltonian_set_nsigma`, `Global_move` an
 and `Type(Fields), intent(in)` elsewhere. A move on one time slice returns a list of changes.
 Keep the old configuration argument of a global move separate. Never retain a pointer to a walker's fields.
 
+For `Hamiltonian_set_nsigma`, `Global_move`, `Global_move_log_T0`, `Global_move_tau` and
+`Global_MALA_move`, take `Type(legacy_rng_t), intent(inout) :: rng` after `nsigma` (`Random_Wrap`).
+For example, change `trial = nsigma%flip(n,nt)` to `trial = nsigma%flip(n,nt,rng)` inside the same
+proposal branch. Preserve the order of every draw, including on rejection. Do not recover state
+from a saved lane number. `Global_MALA_move_tau` takes the fields alone before the flip list.
+
 For example, migrate `Obser(GR,Phase,Ntau,Mc_step_weight)` to the following signature. Keep the existing
 measurement formula and use `dest_scal`, `dest_local` and `dest_eq` wherever it accumulated into
 `Obs_scal`, `Obs_local` and `Obs_eq`. The two executable lines illustrate a count and field read only.
@@ -203,8 +209,9 @@ End Subroutine Obser
 
 For `ObserT`, prepend `nsigma, dest_tau` and declare `dest_tau` like `dest_eq` above. Use it in place of
 `Obs_tau`. Leave allocation, initialisation and printing in `Alloc_obs`, `Init_obs` and `Pr_obs`.
-The measurement driver currently supplies the same process bins for all walkers. Each measurement
-receives only its own fields and the destination arrays. See `Hamiltonian_Spin_Peierls_smod.F90` for
+For one walker the destination is the rank bin. For several, each logical ID has its own raw
+accumulators. Pool counts, signs and sums within the rank before normalisation. A model must
+update only the supplied arrays. See `Hamiltonian_Spin_Peierls_smod.F90` for
 a complete example and `85-walker-fields` for a test with identical Green functions and different fields.
 
 ### Adding a model

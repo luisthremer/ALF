@@ -70,7 +70,6 @@ Module gpu_vxb_mod
 
   Use iso_fortran_env, only: int64
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
-  Use Fields_mod, only: Fields
   Use Hamiltonian_main, only: Calc_Fl_map, ham, N_FL, N_FL_eff, N_SUN, Ndim, Op_V, reconstruction_needed, &
        & S0_slice_local
   Use Control, only: Control_upgrade, Control_upgrade_eff
@@ -127,8 +126,6 @@ Module gpu_vxb_mod
   ! before the update), 2 (after, rejected), 3 (after, accepted); WI(1:3,k,fl,v) = N, kind (0 none, 1 dense, 2 diagonal), columns first
   ! device work (per flavour index fl = 1..N_FL_eff)
   ! host scratch
-  Type (Fields), Save :: fnew
-  Logical, Save :: fnew_made = .false.
   Integer, Allocatable, Save :: slot(:)
   ! gpu_vxb_host: the vertex chain on the host (vxb_block_host).  XP(MB,4*MB) host + device, per block [K | A | B | Gs] in the
   ! columns 1:2m | 2m+1:3m | 3m+1:4m (leading dimension MB); on entry its columns 1:m hold G0(S,S) (k_gather_hx); G0h host only
@@ -303,7 +300,7 @@ Contains
 !> after each update; dir = -1: WRAPGRDO order n2 -> n1, N_Type 2 before and N_Type 1 (final field) after).  G_d must be
 !> current on entry and is current on return.
   Subroutine gpu_vxb_pass(nsigma, rng, report, work, n1, n2, nt, dir, PHASE, Propose_S0)
-    Use Fields_mod, only: Fields
+    Use Fields_mod, only: Fields, Field_Phi, Field_Gama
     Implicit none
     Type(Fields), intent(inout) :: nsigma
     Type(legacy_rng_t), intent(inout) :: rng
@@ -319,10 +316,6 @@ Contains
     Logical :: tg
 
     if (n2 < n1) return
-    if (.not. fnew_made) then
-       call fnew%make(1,1)
-       fnew_made = .true.
-    endif
     n_pass = n_pass + 1
     call up_tic(UP_VX_HOST)
     nv = n2 - n1 + 1
@@ -352,19 +345,17 @@ Contains
        vrk(v) = Op_V(n,Calc_Fl_map(1))%N_non_zero
        if (T0_proposal > rng%uniform()) then
           vact(v) = 1
-          fnew%f(1,1) = Hs_new
-          fnew%local_type(1)   = Op_V(n,1)%Type
           do fl = 1, nfl
              nf = Calc_Fl_map(fl)
              g_loc = Op_V(n,nf)%g
-             Z1 = g_loc * ( fnew%Phi(1,1) - nsigma%Phi(n,nt) )
+             Z1 = g_loc * ( Field_Phi(Op_V(n,1)%Type,Hs_new) - nsigma%Phi(n,nt) )
              do k = 1, Op_V(n,nf)%N_non_zero
                 vex(k,fl,v) = exp( Z1 * Op_V(n,nf)%E(k) )
              enddo
              vex(RMAX+1,fl,v) = exp( Z1 * Op_V(n,nf)%alpha )
           enddo
           vhs(v) = Hs_new
-          vrw(1,v) = fnew%Gama(1,1)
+          vrw(1,v) = Field_Gama(Op_V(n,1)%Type,Hs_new)
           vrw(2,v) = nsigma%Gama(n,nt)
           vrw(3,v) = S0_ratio
           vrw(4,v) = T0_ratio

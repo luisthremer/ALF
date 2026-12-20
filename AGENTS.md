@@ -87,7 +87,7 @@ mkdir -p testsuite/tests && cd testsuite/tests && cmake .. && make -j8 && ctest 
   `make clean` when you switch options.
 - From the repository root: `tools/lint_new_code.sh`, and `python3 testsuite/Build.tests/check_<name>.py .` for
   `ai_docs`, `library_layers`, `accel_settings`, `env_reads`, `device_memory`, `target_reduction`, `target_collapse`,
-  `gpu_model_free`, `vendor_names`.
+  `gpu_model_free`, `vendor_names`, `walker_ownership`.
 - A host change: output bit for bit the same as before (procedure in `docs/ai/codemap/build.md` §2). A device change:
   the variant against the host variant, and the replay test on a real device.
 - Report what you ran, with numbers, and what you did not run. A failed statistical check is investigated, not re-run

@@ -110,8 +110,7 @@ Program a3_probe
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
   Use a3_inspector, only: inspector, out, dp
   Use qmc_init_mod, only: QMC_init, QMC_finalize
-  Use qmc_walker_mod, only: qmc_walker_t, Walker_alloc, Walker_gather, Walker_scatter, &
-       & Walker_group_enter, Walker_group_leave
+  Use qmc_walker_mod, only: qmc_walker_t, Walker_alloc, Walker_gather, Walker_scatter
   Use Hamiltonian_main, only: ham, ham_base, Group_Comm, Ltrot, Ndim, N_FL, N_SUN
   Use accelerate_mod, only: Measure_eq, Measure_tau
   Use comm_mod, only: comm_rank, comm_size
@@ -276,9 +275,6 @@ contains
     Integer :: nw, nt, i_site
 
     nw = abs(tail-leader)+1
-    ! Enter and leave only activate singletons. Give them a contiguous
-    ! range and keep the requested lane order at gather and scatter.
-    Call Walker_group_enter(walkers(min(leader,tail):max(leader,tail)))
     If (nw == 1) then
        Call prepare(leader,nw)
     Else
@@ -317,6 +313,5 @@ contains
     Else
        Call Walker_scatter(walkers(leader:tail),.false.)
     Endif
-    Call Walker_group_leave(walkers(min(leader,tail):max(leader,tail)))
   End Subroutine visit
 End Program a3_probe

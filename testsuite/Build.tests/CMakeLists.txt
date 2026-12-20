@@ -19,6 +19,8 @@ add_test(NAME library-layers COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURC
 add_test(NAME accel-settings-read COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/accel_settings_test.py)
 # No environment variable is read outside the config part of the accelerate layer (ticket luisthremer/ALF#18, ADR 0004)
 add_test(NAME env-reads COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/env_reads_test.py)
+# Explicit walker ownership and planted hidden selectors (#360)
+add_test(NAME walker-ownership COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/walker_ownership_test.py)
 # Every host/device copy goes through the owner of the device memory (ticket luisthremer/ALF#21, KNOWN_ISSUES G14)
 add_test(NAME device-memory COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/device_memory_test.py)
 # Every reduction variable of a target construct is mapped tofrom; GCC 11 kept it firstprivate (ticket luisthremer/ALF#108, KNOWN_ISSUES G13)

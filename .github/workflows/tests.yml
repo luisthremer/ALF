@@ -57,6 +57,10 @@ jobs:
         # Switches live in the parameters file, the acceleration file or the debug namelist; only Libraries/accelerate/config/
         # reads the environment (ticket luisthremer/ALF#18). Build-time variables of configure.sh are not scanned.
         run: python3 testsuite/Build.tests/check_env_reads.py
+      - name: Check walker ownership and planted selectors
+        run: |
+          python3 -B testsuite/Build.tests/check_walker_ownership.py .
+          python3 -B testsuite/Build.tests/walker_ownership_test.py
       - name: Every host/device copy goes through the owner of the device memory (KNOWN_ISSUES G14)
         # Only Libraries/accelerate/device_memory_mod.F90 has target update; Prog/ maps nothing itself and maps no array
         # section on a target construct; no data directive names an array use-associated from the owner (ticket luisthremer/ALF#21).

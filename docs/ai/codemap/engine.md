@@ -48,15 +48,15 @@ load/store/host_sweep/obs_flush` (ALF_GPU); empty otherwise. They call `device_p
   `Stab_step` (householder_qr host variant `Householder_qr_step_host`: wrap, storage swap, Test=GR, CGR, the four
   numbers of `Control_G_deviation`), then `Control_PrecisionG_vals`, Op_phase, `Control_PrecisionP(Z,Phase)`, Phase=Z.
 - `Reset_udv(udv(:), side)` (258): reset to identity or trial WF (projector).
-- `Walker_view(walker)` binds the fields, generator and local workspace to the parameter group and
-  logical ID. `Walker_activate` checks ownership and `Walker_deactivate` checks the two pending queues.
-  The caller keeps the target alive until the step ends. See §5.
-- Walker groups (#31): `Walker_declare_settings` (`walker_group_size`, acceleration file, default 1), `Walker_group_check`
-  (must divide `N_walkers`), `Walker_group_count/_first/_last(ig)` (consecutive walkers), `Walker_group_enter/_leave(group)`
-  (a group of one is active for the whole sweep), `Walker_select/_release(group, iw)` (inside a step: activate walker iw
-  of a larger group). See §5.
+- `Walker_view(walker)` binds the fields, generator, report and update work to the parameter group
+  and logical ID. Supply a live `TARGET` or pointer. `Walker_assert_ready` checks both owners and refuses
+  unfinished draws, proposals, snapshots or low-rank updates. It runs before binding views, between steps
+  and before checkpoint output. It does not synchronise device work. See §5.
+- `Walker_declare_settings` declares `walker_group_size` (acceleration file, default 1).
+  `Walker_group_check` requires it to divide `N_walkers`. `Walker_group_count/_first/_last`
+  give the number and bounds of the consecutive groups.
 - `Walker_gather` reserves **all** members. Only the leader needs the arrays. Keep the enclosing `TARGET`
-  alive through `Walker_scatter`, which verifies lane order, nullifies the field and stream views, copies
+  alive through `Walker_scatter`, which verifies lane order, nullifies all four pointers per view, copies
   results back and releases the members. Disjoint groups may be gathered together. Sharing a nonleader
   between live groups or deallocating a member while a view is bound is invalid.
 
@@ -514,7 +514,7 @@ GR ← B_T(ntau)^{-1} GR B_T(ntau)                         (slot Propagate_slice
 ---------------------------------------------------------------------------------------------
 ## 5. Several walkers per process (`N_walkers`, CG-ALF T12)
 
-`&VAR_QMC` `N_walkers` (default 1) runs that many independent Markov chains one after another in each process.
+`N_walkers` in `&VAR_QMC` sets the number of independent walkers per process (default 1).
 - The logical ID is `r*N_walkers + w - 1` for one-based walker `w` on rank `r` of `Group_Comm`.
   It remains fixed if the walker changes lane in a slot call. The parameter group is a separate namespace
   (`Temp_<g>/` where applicable). `confin_<id>` and `confout_<id>` use the group-local logical ID.
@@ -540,9 +540,8 @@ GR ← B_T(ntau)^{-1} GR B_T(ntau)                         (slot Propagate_slice
   value only. A skipped proposal has no acceptance event. Finish every pending decision before export,
   reseeding or leaving the step. The device receives only the comparison values.
 - Walker groups (#31, ADR 0005, batching level W1): `walker_group_size` (acceleration file, default 1) must divide
-  `N_walkers` (what is simulated: the number of chains); the walkers form `N_walkers/walker_group_size` groups of
-  consecutive walkers. A group of one is activated once around its sweep (`Walker_group_enter/_leave`): the calls are
-  then those of a single sweep. Larger groups interleave the walkers slice by slice.
+  `N_walkers`. A group of one passes its owner directly. Larger groups interleave the walkers
+  slice by slice. Each step takes the group, loops over owners or passes the group to one slot.
   Field, stream and measurement ownership follow the logical ID at every width.
   All field reads and writes refer directly to the walker. Refused: `walker_group_size > 1` on an
   active device path (`Device_setup`).

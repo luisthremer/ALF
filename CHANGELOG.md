@@ -1,5 +1,13 @@
 # Log of backward compatibility changes and critical bugs
 
+### 2026-12-20 Explicit walker arguments (#360)
+
+Custom drivers must pass a walker or a view of a live target to each step. The activation and
+selection procedures are gone. Use `Walker_assert_ready` to check ownership and completion.
+For grouped slots, keep the same owners and lane order from `Walker_gather` through `Walker_scatter`.
+The [model migration example](docs/ai/codemap/model.md#migrating-an-existing-model-to-walker-owned-fields-343)
+covers fields, RNG and measurement destinations. The generator and file formats are unchanged.
+
 ### 2026-12-20 Walker diagnostics and decision replay (#359)
 
 The debug replay reader now rejects malformed, truncated and unconsumed records. Regenerate
