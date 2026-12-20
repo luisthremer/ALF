@@ -175,7 +175,8 @@ class Ownership(unittest.TestCase):
                           "type(fields), save :: scratch", "type(field_view_t) :: view",
                           "type(langevin_hmc_type) :: sampler", "type(observable_owner) :: selected",
                           "integer, protected :: current_walker", "type(legacy_rng_t) :: stream",
-                          "type(rng_state_t) :: snapshot"):
+                          "type(rng_state_t) :: snapshot", "type(philox_t) :: raw",
+                          "type(philox_state_t) :: cursor"):
             with self.subTest(statement=statement):
                 hits = self.inspect(f"module storage\n{statement}\nend module", "Libraries/accelerate")
                 self.assertTrue(hits)

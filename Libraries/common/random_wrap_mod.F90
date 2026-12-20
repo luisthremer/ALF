@@ -42,12 +42,15 @@ Module Random_Wrap
 !--------------------------------------------------------------------
    Use, intrinsic :: iso_fortran_env, only: int32, int64, compiler_version
    Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
+   Use philox_mod, only: philox_t, philox_state_t
    Implicit none
    Private
    Public :: legacy_rng_t, legacy_draw_t, Get_seed_Len, Ranset, Ranget, lcg, ranf_wrap, rang_wrap, nranf
    Public :: rng_state_t, RNG_FORTRAN, RNG_STATE_VERSION, RNG_FORTRAN_VERSION
+   Public :: RNG_PHILOX, RNG_PHILOX_VERSION
 
    Integer, parameter :: RNG_FORTRAN = 1, RNG_STATE_VERSION = 1, RNG_FORTRAN_VERSION = 1
+   Integer, parameter :: RNG_PHILOX = 2, RNG_PHILOX_VERSION = 1
 
    ! Process-wide issuance of distinct ticket generations, serialized only at
    ! install. A new handle may resume the same owner with ordinal one again.
@@ -63,6 +66,7 @@ Module Random_Wrap
       Character(:), allocatable :: runtime
       Integer :: word_bits = 0
       Integer, allocatable :: words(:)
+      Type(philox_state_t), allocatable :: philox
    Contains
       Procedure :: valid => State_valid
    End Type rng_state_t
@@ -85,10 +89,12 @@ Module Random_Wrap
       Private
       Integer :: algorithm = 0
       Integer, allocatable :: words(:)
+      Type(philox_t) :: philox
       Integer :: parameter_group = -1, logical_id = -1
       Integer(int64) :: generation = 0, offset = 0, issued = 0, retired = 0
    Contains
       Procedure :: seed => Stream_seed
+      Procedure :: raw => Stream_raw
       Procedure :: snapshot => Stream_snapshot
       Procedure :: install => Stream_install
       Procedure :: fresh => Stream_fresh
@@ -149,11 +155,18 @@ Module Random_Wrap
        If (this%parameter_group/=parameter_group .or. this%logical_id/=logical_id) return
        Select case (this%algorithm)
        Case (RNG_FORTRAN)
+          If (allocated(this%philox)) return
           If (this%stream_version/=RNG_FORTRAN_VERSION .or. this%word_bits/=storage_size(0)) return
           If (.not.allocated(this%runtime) .or. .not.allocated(this%words)) return
           If (len(this%runtime)/=len(compiler_version()) .or. this%runtime/=compiler_version()) return
           Call Get_seed_Len(k)
           If (size(this%words,kind=int64)/=k) return
+       Case (RNG_PHILOX)
+          If (this%stream_version/=RNG_PHILOX_VERSION .or. .not.allocated(this%philox)) return
+          If (allocated(this%words) .or. allocated(this%runtime) .or. this%word_bits/=0) return
+          If (.not.this%philox%valid()) return
+          If (this%philox%key(2)/=0 .or. this%philox%counter(3)/=logical_id .or. &
+               & this%philox%counter(4)/=parameter_group) return
        Case default
           return
        End select
@@ -170,6 +183,7 @@ Module Random_Wrap
        Integer :: k
        ok = .false.
        If (.not.this%idle() .or. .not.Valid_owner(parameter_group,logical_id)) return
+       If (this%algorithm==RNG_PHILOX) return
        Select case (algorithm)
        Case (RNG_FORTRAN)
           Call Get_seed_Len(k)
@@ -191,10 +205,19 @@ Module Random_Wrap
        If (.not.this%idle()) return
        Select case (this%algorithm)
        Case (RNG_FORTRAN)
+          If (allocated(state%philox)) Deallocate(state%philox)
           state%stream_version = RNG_FORTRAN_VERSION
           state%runtime = compiler_version()
           state%word_bits = storage_size(0)
           state%words = this%words
+       Case (RNG_PHILOX)
+          If (.not.allocated(state%philox)) Allocate(state%philox)
+          Call this%philox%snapshot(state%philox,ok)
+          If (.not.ok) return
+          state%stream_version = RNG_PHILOX_VERSION
+          If (allocated(state%words)) Deallocate(state%words)
+          If (allocated(state%runtime)) Deallocate(state%runtime)
+          state%word_bits = 0
        Case default
           return
        End select
@@ -216,10 +239,13 @@ Module Random_Wrap
        ok = .false.
        If (.not.this%idle()) return
        If (this%algorithm/=0 .and. .not.this%owns(parameter_group,logical_id)) return
+       If (this%algorithm/=0 .and. this%algorithm/=state%algorithm) return
        If (.not.state%valid(parameter_group,logical_id)) return
        Select case (state%algorithm)
        Case (RNG_FORTRAN)
           Call Install_native(this,state%words,parameter_group,logical_id,state%position,ok)
+       Case (RNG_PHILOX)
+          Call Install_philox(this,state,ok)
        Case default
           return
        End select
@@ -242,11 +268,55 @@ Module Random_Wrap
        Integer :: k
        Logical :: ok
        Call Get_seed_Len(k)
-       If (size(words,kind=int64)/=k .or. .not.Valid_owner(parameter_group,logical_id) .or. .not.this%idle()) &
+       If (this%algorithm==RNG_PHILOX .or. size(words,kind=int64)/=k .or. &
+            & .not.Valid_owner(parameter_group,logical_id) .or. .not.this%idle()) &
             & Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
        Call Install_native(this,words,parameter_group,logical_id,0_int64,ok)
        If (.not.ok) Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
      End Subroutine Stream_restore
+
+     ! Called only within the installation lock. This counter identifies
+     ! tickets across handle lifetimes, independently of the random sequence.
+     Subroutine New_generation(this,ok)
+       Class(legacy_rng_t), intent(inout) :: this
+       Logical, intent(out) :: ok
+       ok = last_generation<huge(last_generation)
+       If (.not.ok) return
+       last_generation = last_generation+1
+       this%generation = last_generation
+       this%issued = 0
+       this%retired = 0
+     End Subroutine New_generation
+
+     Subroutine Install_philox(this,state,ok)
+       Class(legacy_rng_t), intent(inout) :: this
+       Type(rng_state_t), intent(in) :: state
+       Logical, intent(out) :: ok
+       Type(philox_t) :: staged
+       Call staged%install(state%philox,ok)
+       If (.not.ok) return
+       !$omp critical(alf_legacy_random)
+       Call New_generation(this,ok)
+       !$omp end critical(alf_legacy_random)
+       If (.not.ok) return
+       this%philox = staged
+       this%algorithm = RNG_PHILOX
+       this%parameter_group = state%parameter_group
+       this%logical_id = state%logical_id
+       this%offset = state%position
+     End Subroutine Install_philox
+
+     !> @brief Read raw Philox words at an idle decision boundary.
+     !> @details Raw probes advance the block cursor only. Event offsets
+     !> count scalar uniforms, independently of this lower-level interface.
+     Subroutine Stream_raw(this,words,ok)
+       Class(legacy_rng_t), intent(inout) :: this
+       Integer(int64), intent(inout) :: words(:)
+       Logical, intent(out) :: ok
+       ok = .false.
+       If (this%algorithm/=RNG_PHILOX .or. .not.this%idle()) return
+       Call this%philox%take(words,ok)
+     End Subroutine Stream_raw
 
      ! Inputs are already validated. Capture native PUT/GET canonicalisation
      ! even before the first draw. Never recycle a generation on exhaustion.
@@ -257,14 +327,11 @@ Module Random_Wrap
        Logical, intent(out) :: ok
        Integer, allocatable :: staged(:)
        Allocate(staged(size(words)))
-       ok = .false.
        !$omp critical(alf_legacy_random)
-       If (last_generation<huge(last_generation)) then
+       Call New_generation(this,ok)
+       If (ok) then
           Call random_seed(put=words)
           Call random_seed(get=staged)
-          last_generation = last_generation+1
-          this%generation = last_generation
-          ok = .true.
        Endif
        !$omp end critical(alf_legacy_random)
        If (.not.ok) return
@@ -273,8 +340,6 @@ Module Random_Wrap
        this%parameter_group = parameter_group
        this%logical_id = logical_id
        this%offset = position
-       this%issued = 0
-       this%retired = 0
      End Subroutine Install_native
 
      !> @brief Export every word only at a completed decision boundary.
