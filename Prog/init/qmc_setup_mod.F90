@@ -45,7 +45,7 @@ Module qmc_setup_mod
 
   Use Hamiltonian_main, only: ham, Alloc_Ham, Validate_Ham_Variables, Setup_flavor_map, &
        &                      N_FL, N_FL_eff, Ltrot, Thtrot, Op_T, Op_V, WF_L, WF_R, &
-       &                      Calc_Fl, Calc_Fl_map, Projector, Group_Comm, leap_frog_bulk
+       &                      Calc_Fl, Calc_Fl_map, Projector, Group_Comm
   Use QMC_runtime_var, only: apply_Langevin_overrides, &
        &                     check_compatibility_reconstruct_greens_function, &
        &                     check_langevin_schemes_and_variables, check_MALA_variables, &
@@ -85,7 +85,7 @@ Module qmc_setup_mod
   Use accelerate_mod, only: Accel_init, Accel_declare_slots, Accel_dispatch, Local_update_on_device
   Use debug_config_mod, only: Debug_banner, Debug_check_env, Debug_write_info
   Use set_random, only: Set_Random_number_Generator
-  Use Langevin_HMC_mod, only: Langevin_HMC, Metropolis_Langevin, Langevin_HMC_cache_restore, Langevin_declare_settings
+  Use Langevin_HMC_mod, only: Langevin_HMC_cache_restore, Langevin_declare_settings
   Use Natural_Constants, only: Eps_small
   Use mpi_shared_memory, only: use_mpi_shm
   Use comm_mod, only: is_root, comm_size, comm_rank, comm_world, mpi_enabled, comm_world_rank
@@ -101,7 +101,7 @@ Module qmc_setup_mod
 
   public :: Init_hdf5_file
   public :: Write_info_end, Write_info_start, Write_info_parameters, Setup_update_schemes, Setup_fields, Setup_model, &
-       &    Setup_walker_fields, Setup_accel
+       &    Setup_walker_fields, Setup_accel, Setup_continuous
 
   contains
 
@@ -161,7 +161,6 @@ Module qmc_setup_mod
 
       Call Fields_init(get_Amplitude())
       Call Alloc_Ham(get_ham_name())
-      leap_frog_bulk = .false.
       Call ham%Ham_set()
       Call Validate_Ham_Variables()
       If ( allocated(Calc_Fl) ) then
@@ -294,9 +293,8 @@ Module qmc_setup_mod
     !> Wrapgr work arrays), Langevin/HMC and global MALA; checks their
     !> compatibility.
     !--------------------------------------------------------------------
-    Subroutine Setup_update_schemes(nsigma, N_op, file_info)
-      Use Fields_mod, only: Fields
-      Type(Fields), intent(in) :: nsigma
+    Subroutine Setup_update_schemes(walkers, N_op, file_info)
+      Type(qmc_walker_t), intent(inout) :: walkers(:)
       Integer, intent(in) :: N_op
       Character (len=*), intent(in) :: file_info
       Integer :: n
@@ -333,17 +331,10 @@ Module qmc_setup_mod
              call apply_Langevin_overrides()
              Call Tempering_langevin_override()
          endif
-         Call Langevin_HMC%make(nsigma, get_Langevin(), get_HMC() , get_Global_MALA_moves(), get_Delta_t_Langevin_HMC(), get_Max_Force(), get_Leapfrog_Steps())
-      else
-         Call Langevin_HMC%set_Update_scheme(get_Langevin(), get_HMC(), .false. )
       endif
-      if (get_Global_MALA_moves()) then
-         Call Metropolis_Langevin%make(nsigma, .False., .False., get_Global_MALA_moves(), get_Delta_t_MALA_global(), get_MAX_Force_MALA_global(), get_Leapfrog_Steps())
-      else
-         Call Metropolis_Langevin%set_Update_scheme(.False., .False., get_Global_MALA_moves() )
-      endif 
-      ! Forces stored with the configuration (KNOWN_ISSUES L4); only for a single walker, others recompute them
-      If (allocated(nsigma%restart_cache)) Call Langevin_HMC_cache_restore(nsigma%restart_cache, get_Ltau())
+      Do n = 1, size(walkers)
+         Call Setup_continuous(walkers(n))
+      Enddo
       Call check_MALA_variables()
       Call check_update_schemes_compatibility()
       !  HE1: HMC alone is not ergodic (KNOWN_ISSUES HE1). Warn on stderr and in the info file, do not stop.
@@ -364,7 +355,7 @@ Module qmc_setup_mod
 
       if ( get_Sequential_MALA() .or. get_Global_tau_MALA_moves() ) then
        Do n = 1,N_op
-        if ( nsigma%t(n) /= 3 ) then
+        if ( walkers(1)%sigma%t(n) /= 3 ) then
            write(output_unit,*)
            WRITE(output_unit,*) 'Warning:    Not all fields are of type 3.'
            WRITE(output_unit,*) 'Fields that are not of type 3 will not be updated with MALA updates.'
@@ -374,6 +365,23 @@ Module qmc_setup_mod
        enddo
       endif
     end Subroutine Setup_update_schemes
+
+    !> @brief Create the two independent samplers for one walker after model setup.
+    !> @details Mixed updates keep distinct integrators, adaptation and cache lifetimes.
+    Subroutine Setup_continuous(walker)
+      Type(qmc_walker_t), intent(inout) :: walker
+
+      If (get_Langevin() .or. get_HMC()) then
+         Call walker%Langevin_HMC%make(walker%sigma, get_Langevin(), get_HMC(), .false., &
+              & get_Delta_t_Langevin_HMC(), get_Max_Force(), get_Leapfrog_steps())
+      Endif
+      If (get_Global_MALA_moves()) then
+         Call walker%Metropolis_Langevin%make(walker%sigma, .false., .false., .true., &
+              & get_Delta_t_MALA_global(), get_MAX_Force_MALA_global(), get_Leapfrog_steps())
+      Endif
+      If (allocated(walker%sigma%restart_cache)) Call Langevin_HMC_cache_restore(walker%Langevin_HMC, &
+           & walker%Metropolis_Langevin, walker%sigma%f, walker%sigma%restart_cache, get_Ltau())
+    End Subroutine Setup_continuous
 
 
 

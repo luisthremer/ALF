@@ -21,7 +21,6 @@ State (all module variables; `PROTECTED_ARRAY` = `, protected` except for PGI/NV
 | `Calc_Fl_map(:)` | :211 | public, protected | indices of computed flavours, size `N_FL_eff` |
 | `Ndim, N_FL, N_FL_eff, N_SUN, Ltrot, Thtrot` | :213-217 | public, protected | sizes |
 | `Projector, Group_Comm, Symm, reconstruction_needed` | :218-221 | public, protected | flags / MPI group communicator |
-| `leap_frog_bulk` | :222 | public, writable | HMC flag (set .false. in `qmc_setup_mod.F90:109`) |
 | `Obs_scal, Obs_local, Obs_eq, Obs_tau` | :226-229 | private to module + submodules | observable containers filled by the model |
 | `LOG_T0_REJECTED = -huge(1d0)` | :167 | public | sentinel for rejected global moves (log scale) |
 | `HAM_VAR_UNSET_INT = -huge(0)` | :170 | private | sentinel for "not set by Ham_set" |

@@ -50,7 +50,7 @@
        Use accel_config_mod, only: ACCEL_STABLE
        Use time_displaced_mod, only: Tau_workspace, tau_check_t, Tau_step_add, Tau_step_begin, Tau_step_slice, Tau_step_stab, Tau_step_end
        Use UDV_State_mod, only: UDV_State
-       Use Langevin_HMC_mod, only: Langevin_HMC
+       Use Langevin_HMC_mod, only: Langevin_HMC_type
        use wrapur_mod, only: WRAPUR
        use cgr2_2_mod, only: CGR2_2
        Use files_mod, only: str_to_upper
@@ -72,13 +72,14 @@
 !> The control flow exists once, here; the slot time_displaced computes (host variant below, device variant gpu_tau_mod).
 !> NWRAP is not used (Stab_nt holds the stabilisation points).
 !--------------------------------------------------------------------
-         SUBROUTINE TAU_M(work, device, measure, lanes, udvst, GR, PHASE, NSTM, NWRAP, STAB_NT, LOBS_ST, LOBS_EN)
+         SUBROUTINE TAU_M(work, Langevin_HMC, device, measure, lanes, udvst, GR, PHASE, NSTM, NWRAP, STAB_NT, LOBS_ST, LOBS_EN)
            Use field_state_mod, only: field_view_t
            
            Use slot_measure_mod, only: Measure_workspace
            Use device_memory_mod, only: Device_workspace
            Implicit none
            Type(Device_workspace), intent(inout) :: device
+           Type(Langevin_HMC_type), intent(inout) :: Langevin_HMC
            Type(Measure_workspace), intent(inout) :: measure
            Type(Tau_workspace), target, intent(inout) :: work
      

@@ -35,10 +35,9 @@
 
       Module Langevin_HMC_mod
         
-        Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
+        Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC, Is_finite
         Use Hamiltonian_main, only: ham, Ndim, N_FL, N_FL_eff, N_SUN, Calc_Fl_map, Ltrot, Op_V, &
-             &                      Projector, WF_L, WF_R, Group_Comm, reconstruction_needed, &
-             &                      leap_frog_bulk
+             &                      Projector, WF_L, WF_R, Group_Comm, reconstruction_needed
         Use UDV_State_mod, only: UDV_State
         Use Control, only: Control_Langevin, Control_MALA_Global, Control_PrecisionG, Control_PrecisionP, &
              &             Control_PrecisionP_HMC, Control_PrecisionP_MALA, Control_Upgrade_HMC, &
@@ -59,7 +58,7 @@
 
         Private
         
-        Public :: Langevin_HMC, Metropolis_Langevin, Langevin_HMC_type, Langevin_HMC_Reset_storage, calculate_Force, &
+        Public :: Langevin_HMC_type, Langevin_HMC_Reset_storage, calculate_Force, &
              &         Langevin_HMC_cache_pack, Langevin_HMC_cache_restore, Langevin_declare_settings, &
              &         Forces_pass_host, Forces_reset_host
         
@@ -71,10 +70,11 @@
         end enum
         Type Langevin_HMC_type
            private
-           Integer                                 :: scheme
-           Character (Len=64)                      :: Update_scheme
+           Integer                                 :: scheme = Scheme_none
+           Character (Len=64)                      :: Update_scheme = "None"
            ! When true, cached fermionic forces and determinants describe the current nsigma.
-           Logical                                 :: L_Forces
+           Logical                                 :: L_Forces = .false.
+           Complex (Kind=Kind(0.d0)), allocatable  :: cached_field(:,:)
            Real    (Kind=Kind(0.d0))               :: Delta_t_running, Delta_t_Langevin_HMC, Max_Force
            Integer                                 :: Leapfrog_Steps
            Real    (Kind=Kind(0.d0)), allocatable  :: Det_vec_old(:,:)
@@ -87,14 +87,14 @@
            procedure  ::    clean       => Langevin_HMC_clear
            procedure  ::    Wrap_Forces => Wrapgrup_Forces
            procedure  ::    Update      => Langevin_HMC_update
-           procedure  ::    set_L_Forces         => Langevin_HMC_set_L_Forces
+           procedure  ::    remember             => Langevin_remember
+           procedure  ::    invalidate           => Langevin_invalidate
+           procedure  ::    matches              => Langevin_matches
            procedure  ::    get_Update_scheme    => Langevin_HMC_get_Update_scheme
-           procedure  ::    set_Update_scheme    => Langevin_HMC_set_Update_scheme
            procedure  ::    get_Delta_t_running  => Langevin_HMC_get_Delta_t_running
            procedure  ::    calc_Forces          => Langevin_HMC_Forces
         end type Langevin_HMC_type
 
-        Type (Langevin_HMC_type) :: Langevin_HMC, Metropolis_Langevin
 
            
       Contains
@@ -416,14 +416,16 @@
 !>   (zeros if not valid, so that the output is deterministic) into cache; Restore reads it back.
 !>   Restore ignores a cache of another length (other model or settings), which gives the old behaviour.
 !--------------------------------------------------------------------
-      Subroutine Langevin_HMC_cache_pack(cache, cache_ok, ltau)
+      Subroutine Langevin_HMC_cache_pack(Langevin_HMC, Metropolis_Langevin, field, cache, cache_ok, ltau)
         Implicit none
+        Type(Langevin_HMC_type), intent(in) :: Langevin_HMC, Metropolis_Langevin
+        Complex(Kind=Kind(0.d0)), intent(in) :: field(:,:)
         Real (Kind=Kind(0.d0)), allocatable, intent(inout) :: cache(:)
         Logical, intent(in) :: cache_ok   ! no update after the measurement has changed the configuration
         Integer, intent(in) :: ltau
         Integer :: n
         if (allocated(cache)) deallocate(cache)
-        n = total_length()
+        n = total_length(Langevin_HMC, Metropolis_Langevin)
         if (n == 0) return
         allocate(cache(n))
         n = 0
@@ -433,10 +435,12 @@
         subroutine pack_one(obj)
           Type (Langevin_HMC_type), intent(in) :: obj
           Integer :: m
+          Logical :: valid
           if (.not. allocated(obj%Forces)) return
+          valid = cache_ok .and. obj%matches(field)
           m = size(obj%Forces)
           cache(n+1:n+1+2*m) = 0.d0
-          if (obj%L_Forces .and. cache_ok) then
+          if (valid) then
              cache(n+1) = 1.d0 + ltau
              cache(n+2    :n+1+m  ) = real (reshape(obj%Forces,[m]),Kind(0.d0))
              cache(n+2+m  :n+1+2*m) = aimag(reshape(obj%Forces,[m]))
@@ -445,7 +449,7 @@
           if (allocated(obj%Det_vec_old)) then
              m = size(obj%Det_vec_old)
              cache(n+1:n+m+2*size(obj%Phase_Det_old)) = 0.d0
-             if (obj%L_Forces .and. cache_ok) then
+             if (valid) then
                 cache(n+1:n+m) = reshape(obj%Det_vec_old,[m])
                 cache(n+m+1:n+m+size(obj%Phase_Det_old)) = real(obj%Phase_Det_old,Kind(0.d0))
                 cache(n+m+size(obj%Phase_Det_old)+1:n+m+2*size(obj%Phase_Det_old)) = aimag(obj%Phase_Det_old)
@@ -455,13 +459,15 @@
         end subroutine pack_one
       end Subroutine Langevin_HMC_cache_pack
 
-      Subroutine Langevin_HMC_cache_restore(cache, ltau)
+      Subroutine Langevin_HMC_cache_restore(Langevin_HMC, Metropolis_Langevin, field, cache, ltau)
         Implicit none
+        Type(Langevin_HMC_type), intent(inout) :: Langevin_HMC, Metropolis_Langevin
+        Complex(Kind=Kind(0.d0)), intent(in) :: field(:,:)
         Real (Kind=Kind(0.d0)), allocatable, intent(in) :: cache(:)
         Integer, intent(in) :: ltau
         Integer :: n
         if (.not. allocated(cache)) return
-        if (size(cache) /= total_length()) return
+        if (size(cache) /= total_length(Langevin_HMC, Metropolis_Langevin)) return
         n = 0
         call restore_one(Langevin_HMC)
         call restore_one(Metropolis_Langevin)
@@ -474,7 +480,7 @@
           nr = size(obj%Forces,1); nt = size(obj%Forces,2); m = nr*nt
           if (cache(n+1) == 1.d0 + ltau) then
              obj%Forces = reshape(cmplx(cache(n+2:n+1+m), cache(n+2+m:n+1+2*m), Kind(0.d0)), [nr,nt])
-             obj%L_Forces = .true.
+             Call obj%remember(field)
           endif
           n = n + 1 + 2*m
           if (allocated(obj%Det_vec_old)) then
@@ -490,7 +496,8 @@
       end Subroutine Langevin_HMC_cache_restore
 
       ! Only Langevin/HMC runs have a cache (a MALA-only run, where just Metropolis_Langevin exists, writes none)
-      Integer function total_length()
+      Integer function total_length(Langevin_HMC, Metropolis_Langevin)
+        Type(Langevin_HMC_type), intent(in) :: Langevin_HMC, Metropolis_Langevin
         total_length = 0
         if (.not. allocated(Langevin_HMC%Forces)) return
         total_length = cache_length(Langevin_HMC) + cache_length(Metropolis_Langevin)
@@ -559,8 +566,9 @@
         Integer,      allocatable :: Flip_list(:,:)
         Complex (Kind=Kind(0.d0))  :: Phase_array(N_FL)
 
-        select case (this%scheme) !(trim(this%Update_scheme))
-        case(Scheme_Langevin) !("Langevin")
+        If (.not. this%matches(lanes(1)%sigma%f)) Call this%invalidate()
+        select case (this%scheme)
+        case(Scheme_Langevin)
            Calc_Obser_eq = .True.
            If (LTAU == 1)   Calc_Obser_eq = .false.
            If ( .not. this%L_Forces) &
@@ -650,7 +658,6 @@
            write(1000,*) lanes(1)%sigma%f
 #endif
 
-           leap_frog_bulk=.true.
            !Start Leapfrog loop (Leapfrog_steps)
            Do t_leap=1,this%Leapfrog_Steps
                ! update phi by delta t
@@ -662,7 +669,6 @@
 #endif
 
                ! reset storage
-               if (t_leap == this%Leapfrog_Steps) leap_frog_bulk=.false.
                Call Langevin_HMC_Reset_storage(solver, device, lanes(1)%sigma, Phase, GR, udvr, udvl, Stab_nt, udvst)
                ! if last step
                X=1.0d0
@@ -763,6 +769,9 @@
               Phase = Phase_old
            endif
 
+           ! The last leapfrog force may describe a rejected configuration.
+           ! The caller refreshes it before any subsequent trajectory.
+           Call this%invalidate()
            ! Keep track of the HMC acceptance rate and precision
            Z = Phase_old * Ratiotot/ABS(Ratiotot)
 
@@ -977,9 +986,13 @@
            if (lexist) then
               IF (IRANK == 0) THEN
                  OPEN(UNIT=10,FILE="Langevin_time_steps",STATUS='OLD',ACTION='READ',IOSTAT=IERR)
-                 Read(10,*) this%Delta_t_running
+                 If (IERR /= 0) then
+                    Write(error_unit,*) 'Cannot open Langevin_time_steps'
+                    Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+                 Endif
+                 Call Read_step(10, this%Delta_t_running)
                  DO I = 1,ISIZE-1
-                    Read (10,*) X
+                    Call Read_step(10, X)
                     CALL comm_send(X, I, I+1024)
                  ENDDO
                  Close(10)
@@ -1038,6 +1051,22 @@
            this%Update_scheme        =  "None"
         endif
         
+      Contains
+        Subroutine Read_step(unit, step)
+          Integer, intent(in) :: unit
+          Real(Kind=Kind(0.d0)), intent(out) :: step
+          Integer :: stat
+
+          step = 0.d0
+          Read(unit,*,iostat=stat) step
+          If (stat == 0) then
+             If (Is_finite(step)) then
+                If (step > 0.d0) return
+             Endif
+          Endif
+          Write(error_unit,*) 'Langevin_time_steps needs one finite positive step per rank'
+          Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+        End Subroutine Read_step
       end SUBROUTINE Langevin_HMC_setup
 
 !--------------------------------------------------------------------
@@ -1088,6 +1117,10 @@
            Deallocate ( this%Det_vec_old, this%Phase_Det_old )
         case default
         end select
+        If (allocated(this%cached_field)) deallocate(this%cached_field)
+        Call this%invalidate()
+        this%scheme = Scheme_none
+        this%Update_scheme = "None"
       end SUBROUTINE Langevin_HMC_clear
 
 !--------------------------------------------------------------------
@@ -1095,20 +1128,32 @@
 !> ALF Collaboration
 !>
 !> @brief
-!>       sets L_Forces
-!--------------------------------------------------------------------
-      Subroutine Langevin_HMC_set_L_Forces(this, L_Forces)
-        Implicit none
-        
-        class (Langevin_HMC_type) :: this
-        Logical, intent(in) :: L_Forces
-        this%L_Forces = L_Forces
-      end Subroutine Langevin_HMC_set_L_Forces
+!> Bind the joint force and determinant cache to the retained configuration.
+!> @details The model and integrator are fixed for the lifetime of this instance.
+      Subroutine Langevin_remember(this, field)
+        Class(Langevin_HMC_type), intent(inout) :: this
+        Complex(Kind=Kind(0.d0)), intent(in) :: field(:,:)
+        If (.not. allocated(this%cached_field)) allocate(this%cached_field(size(field,1),size(field,2)))
+        this%cached_field(:,:) = field
+        this%L_Forces = .true.
+      End Subroutine Langevin_remember
 
-!--------------------------------------------------------------------
-!> @author
-!> ALF Collaboration
-!>
+!> @brief Drop both forces and determinants before an incompatible change.
+      Subroutine Langevin_invalidate(this)
+        Class(Langevin_HMC_type), intent(inout) :: this
+        this%L_Forces = .false.
+      End Subroutine Langevin_invalidate
+
+!> @brief Reject stale data even after an out-of-band edit of a field.
+      Logical Function Langevin_matches(this, field)
+        Class(Langevin_HMC_type), intent(in) :: this
+        Complex(Kind=Kind(0.d0)), intent(in) :: field(:,:)
+        Langevin_matches = .false.
+        If (.not. this%L_Forces) return
+        If (any(shape(this%cached_field) /= shape(field))) return
+        Langevin_matches = all(this%cached_field == field)
+      End Function Langevin_matches
+
 !> @brief
 !>       Returns Update_scheme
 !--------------------------------------------------------------------
@@ -1123,37 +1168,6 @@
         
       end function Langevin_HMC_get_Update_scheme
 
-!--------------------------------------------------------------------
-!> @author
-!> ALF Collaboration
-!>
-!> @brief
-!>       Sets the update_scheme
-!--------------------------------------------------------------------
-      subroutine Langevin_HMC_set_Update_scheme(this, Langevin, HMC, MALA )
-        Implicit none
-        
-        class (Langevin_HMC_type) :: this
-        
-        Logical, intent(in) :: Langevin, HMC, MALA
-
-        If (Langevin) then
-           this%Update_scheme        =  "Langevin"
-           this%scheme               =  Scheme_Langevin
-        elseif (HMC)  then
-           this%Update_scheme        =  "HMC"
-           this%scheme               =  Scheme_HMC
-        elseif (MALA) then
-           this%Update_scheme        =  "MALA"
-           this%scheme               =  Scheme_MALA
-        else
-           this%Update_scheme        =  "None"
-           this%scheme               =  Scheme_none
-        endif
-           
-
-      end subroutine Langevin_HMC_set_Update_scheme
-      
 !--------------------------------------------------------------------
 !> @author
 !> ALF Collaboration

@@ -52,7 +52,7 @@ Module qmc_driver_mod
   Use field_state_mod, only: field_view_t
   Use qmc_walker_mod, only: qmc_walker_t, Walker_select, Walker_release
   Use Hamiltonian_main, only: Projector
-  Use Langevin_HMC_mod, only: Langevin_HMC, Langevin_HMC_Reset_storage, Metropolis_Langevin
+  Use Langevin_HMC_mod, only: Langevin_HMC_Reset_storage
   Use Tau_m_mod, only: Tau_m
   Use Tau_p_mod, only: Tau_p
   Use QMC_runtime_var, only: get_LOBS_ST, get_LOBS_EN, get_Ltau, get_Nwrap, &
@@ -81,6 +81,8 @@ Module qmc_driver_mod
          Call Walker_select(group, iw)
          Call Walker_to_host(group(iw))
          Call Tempering_exchange(group(iw))
+         Call group(iw)%Langevin_HMC%invalidate()
+         Call group(iw)%Metropolis_Langevin%invalidate()
          Call Walker_to_device(group(iw))
          Call Walker_release(group, iw)
       Enddo
@@ -99,6 +101,8 @@ Module qmc_driver_mod
          Call Walker_to_host(group(iw))
          Call Global_Updates(group(iw)%cgr, group(iw)%sigma, group(iw)%Phase, group(iw)%GR, group(iw)%udvr, group(iw)%udvl, group(iw)%Stab_nt, &
               &              group(iw)%udvst, get_N_Global())
+         Call group(iw)%Langevin_HMC%invalidate()
+         Call group(iw)%Metropolis_Langevin%invalidate()
          Call Walker_to_device(group(iw))
          Call Walker_release(group, iw)
       Enddo
@@ -153,21 +157,21 @@ Module qmc_driver_mod
 
       ! The forces stored by the Ltau = 1 measurement of the previous sweep are only valid if no other update
       ! (sequential sweep, global moves, tempering exchange) has changed the configuration since.
-      if ( get_sequential() .or. get_Global_moves() ) call Langevin_HMC%set_L_Forces(.False.)
-      IF (Tempering_due(NSW)) call Langevin_HMC%set_L_Forces(.False.)
+      if ( get_sequential() .or. get_Global_moves() ) call walker%Langevin_HMC%invalidate()
+      IF (Tempering_due(NSW)) call walker%Langevin_HMC%invalidate()
 
       !  Carry out a Langevin update and calculate equal time observables.
-      Call Langevin_HMC%update([field_view_t(walker%sigma,logical_id=walker%logical_id)], walker%Phase, walker%GR, walker%cgr, walker%device, walker%measure, walker%Test, walker%udvr, walker%udvl, walker%Stab_nt, walker%udvst, &
+      Call walker%Langevin_HMC%update([field_view_t(walker%sigma,logical_id=walker%logical_id)], walker%Phase, walker%GR, walker%cgr, walker%device, walker%measure, walker%Test, walker%udvr, walker%udvl, walker%Stab_nt, walker%udvst, &
            &                   get_LOBS_ST(), get_LOBS_EN(), get_Ltau())
 
       IF ( get_Ltau() == 1 ) then
          If (Projector) then 
             NST = 0 
-            Call Tau_p (walker%tau, walker%cgr, walker%measure, [field_view_t(walker%sigma,logical_id=walker%logical_id)],  walker%udvl, walker%udvr, walker%udvst, walker%GR, walker%PHASE, walker%NSTM, walker%STAB_NT, NST, get_LOBS_ST(), get_LOBS_EN())
-            call Langevin_HMC%set_L_Forces(.true.)
+            Call Tau_p (walker%tau, walker%Langevin_HMC, walker%cgr, walker%measure, [field_view_t(walker%sigma,logical_id=walker%logical_id)],  walker%udvl, walker%udvr, walker%udvst, walker%GR, walker%PHASE, walker%NSTM, walker%STAB_NT, NST, get_LOBS_ST(), get_LOBS_EN())
+            call walker%Langevin_HMC%remember(walker%sigma%f)
          else
-            Call Tau_m(walker%tau, walker%device, walker%measure, [field_view_t(walker%sigma,logical_id=walker%logical_id)],  walker%udvst, walker%GR, walker%PHASE, walker%NSTM, get_Nwrap(), walker%STAB_NT, get_LOBS_ST(), get_LOBS_EN() )
-            call Langevin_HMC%set_L_Forces(.true.)
+            Call Tau_m(walker%tau, walker%Langevin_HMC, walker%device, walker%measure, [field_view_t(walker%sigma,logical_id=walker%logical_id)],  walker%udvst, walker%GR, walker%PHASE, walker%NSTM, get_Nwrap(), walker%STAB_NT, get_LOBS_ST(), get_LOBS_EN() )
+            call walker%Langevin_HMC%remember(walker%sigma%f)
          endif
       endif
     end Subroutine Langevin_update_walker
@@ -185,17 +189,18 @@ Module qmc_driver_mod
 
       ! The stored forces and determinants are only valid if no other update (sequential sweep, global MALA,
       ! global moves, tempering exchange) has changed the configuration since they were computed.
-      if ( get_sequential() .or. get_Global_MALA_moves() .or. get_Global_moves() ) call Langevin_HMC%set_L_Forces(.False.)
-      IF (Tempering_due(NSW)) call Langevin_HMC%set_L_Forces(.False.)
+      if ( get_sequential() .or. get_Global_MALA_moves() .or. get_Global_moves() ) call walker%Langevin_HMC%invalidate()
+      IF (Tempering_due(NSW)) call walker%Langevin_HMC%invalidate()
+      Call walker%Metropolis_Langevin%invalidate()
       Do n=1, get_N_HMC_sweeps()
           !  Carry out a Langevin update and calculate equal time observables.
-          Call Langevin_HMC%update([field_view_t(walker%sigma,logical_id=walker%logical_id)], walker%Phase, walker%GR, walker%cgr, walker%device, walker%measure, walker%Test, walker%udvr, walker%udvl, walker%Stab_nt, walker%udvst, &
+          Call walker%Langevin_HMC%update([field_view_t(walker%sigma,logical_id=walker%logical_id)], walker%Phase, walker%GR, walker%cgr, walker%device, walker%measure, walker%Test, walker%udvr, walker%udvl, walker%Stab_nt, walker%udvst, &
                &                   get_LOBS_ST(), get_LOBS_EN(), get_Ltau())
           if (n /= get_N_HMC_sweeps()) then
-             Call Langevin_HMC%calc_Forces([field_view_t(walker%sigma,logical_id=walker%logical_id)], walker%Phase, walker%GR, walker%cgr, walker%device, walker%measure, walker%Test, walker%udvr, walker%udvl, walker%Stab_nt, walker%udvst,&
+             Call walker%Langevin_HMC%calc_Forces([field_view_t(walker%sigma,logical_id=walker%logical_id)], walker%Phase, walker%GR, walker%cgr, walker%device, walker%measure, walker%Test, walker%udvr, walker%udvl, walker%Stab_nt, walker%udvst,&
                   &  get_LOBS_ST(), get_LOBS_EN(), .True. )
              Call Langevin_HMC_Reset_storage(walker%cgr, walker%device, walker%sigma, walker%Phase, walker%GR, walker%udvr, walker%udvl, walker%Stab_nt, walker%udvst)
-             call Langevin_HMC%set_L_Forces(.true.)
+             call walker%Langevin_HMC%remember(walker%sigma%f)
           endif
       enddo
 
@@ -204,16 +209,16 @@ Module qmc_driver_mod
          IF ( get_Ltau() == 1 ) then
             If (Projector) then 
                NST = 0 
-               Call Tau_p (walker%tau, walker%cgr, walker%measure, [field_view_t(walker%sigma,logical_id=walker%logical_id)],  walker%udvl, walker%udvr, walker%udvst, walker%GR, walker%PHASE, walker%NSTM, walker%STAB_NT, NST, get_LOBS_ST(), get_LOBS_EN())
+               Call Tau_p (walker%tau, walker%Langevin_HMC, walker%cgr, walker%measure, [field_view_t(walker%sigma,logical_id=walker%logical_id)],  walker%udvl, walker%udvr, walker%udvst, walker%GR, walker%PHASE, walker%NSTM, walker%STAB_NT, NST, get_LOBS_ST(), get_LOBS_EN())
             else
-               Call Tau_m(walker%tau, walker%device, walker%measure, [field_view_t(walker%sigma,logical_id=walker%logical_id)],  walker%udvst, walker%GR, walker%PHASE, walker%NSTM, get_Nwrap(), walker%STAB_NT, get_LOBS_ST(), get_LOBS_EN() )
+               Call Tau_m(walker%tau, walker%Langevin_HMC, walker%device, walker%measure, [field_view_t(walker%sigma,logical_id=walker%logical_id)],  walker%udvst, walker%GR, walker%PHASE, walker%NSTM, get_Nwrap(), walker%STAB_NT, get_LOBS_ST(), get_LOBS_EN() )
             endif
          else
-            Call Langevin_HMC%calc_Forces([field_view_t(walker%sigma,logical_id=walker%logical_id)], walker%Phase, walker%GR, walker%cgr, walker%device, walker%measure, walker%Test, walker%udvr, walker%udvl, walker%Stab_nt, walker%udvst,&
+            Call walker%Langevin_HMC%calc_Forces([field_view_t(walker%sigma,logical_id=walker%logical_id)], walker%Phase, walker%GR, walker%cgr, walker%device, walker%measure, walker%Test, walker%udvr, walker%udvl, walker%Stab_nt, walker%udvst,&
             &  get_LOBS_ST(), get_LOBS_EN(), .True. )
             Call Langevin_HMC_Reset_storage(walker%cgr, walker%device, walker%sigma, walker%Phase, walker%GR, walker%udvr, walker%udvl, walker%Stab_nt, walker%udvst)
          endif
-         call Langevin_HMC%set_L_Forces(.true.)
+         call walker%Langevin_HMC%remember(walker%sigma%f)
       endif
     end Subroutine HMC_update_walker
 
@@ -231,17 +236,18 @@ Module qmc_driver_mod
       ! The stored forces and determinants are only valid if no other update
       ! has changed the configuration since they were computed.
       if ( get_sequential() .or. get_Global_moves() .or. get_HMC() .or. get_Langevin() ) then
-         call Metropolis_Langevin%set_L_Forces(.False.)
+         call walker%Metropolis_Langevin%invalidate()
       endif
-      IF (Tempering_due(NSW)) call Metropolis_Langevin%set_L_Forces(.False.)
+      IF (Tempering_due(NSW)) call walker%Metropolis_Langevin%invalidate()
+      Call walker%Langevin_HMC%invalidate()
       Do n=1, get_N_Global_MALA_sweeps()
-          Call Metropolis_Langevin%update([field_view_t(walker%sigma,logical_id=walker%logical_id)], walker%Phase, walker%GR, walker%cgr, walker%device, walker%measure, walker%Test, walker%udvr, walker%udvl, walker%Stab_nt, walker%udvst, &
+          Call walker%Metropolis_Langevin%update([field_view_t(walker%sigma,logical_id=walker%logical_id)], walker%Phase, walker%GR, walker%cgr, walker%device, walker%measure, walker%Test, walker%udvr, walker%udvl, walker%Stab_nt, walker%udvst, &
                &                   get_LOBS_ST(), get_LOBS_EN(), get_Ltau())
           if (n /= get_N_Global_MALA_sweeps()) then
-             Call Metropolis_Langevin%calc_Forces([field_view_t(walker%sigma,logical_id=walker%logical_id)], walker%Phase, walker%GR, walker%cgr, walker%device, walker%measure, walker%Test, walker%udvr, walker%udvl, walker%Stab_nt, walker%udvst,&
+             Call walker%Metropolis_Langevin%calc_Forces([field_view_t(walker%sigma,logical_id=walker%logical_id)], walker%Phase, walker%GR, walker%cgr, walker%device, walker%measure, walker%Test, walker%udvr, walker%udvl, walker%Stab_nt, walker%udvst,&
                   &  get_LOBS_ST(), get_LOBS_EN(), .True. )
              Call Langevin_HMC_Reset_storage(walker%cgr, walker%device, walker%sigma, walker%Phase, walker%GR, walker%udvr, walker%udvl, walker%Stab_nt, walker%udvst)
-             call Metropolis_Langevin%set_L_Forces(.true.)
+             call walker%Metropolis_Langevin%remember(walker%sigma%f)
           endif
       enddo
 
@@ -252,22 +258,22 @@ Module qmc_driver_mod
             ! Without HMC, measure the retained MALA configuration here, including
             ! the restored old configuration after a rejected proposal.
             if ( .not. get_HMC() ) then
-               Call Metropolis_Langevin%calc_Forces([field_view_t(walker%sigma,logical_id=walker%logical_id)], walker%Phase, walker%GR, walker%cgr, walker%device, walker%measure, walker%Test, walker%udvr, walker%udvl, walker%Stab_nt, walker%udvst,&
+               Call walker%Metropolis_Langevin%calc_Forces([field_view_t(walker%sigma,logical_id=walker%logical_id)], walker%Phase, walker%GR, walker%cgr, walker%device, walker%measure, walker%Test, walker%udvr, walker%udvl, walker%Stab_nt, walker%udvst,&
                     &  get_LOBS_ST(), get_LOBS_EN(), .True. )
                Call Langevin_HMC_Reset_storage(walker%cgr, walker%device, walker%sigma, walker%Phase, walker%GR, walker%udvr, walker%udvl, walker%Stab_nt, walker%udvst)
             endif
             If (Projector) then
                NST = 0
-               Call Tau_p (walker%tau, walker%cgr, walker%measure, [field_view_t(walker%sigma,logical_id=walker%logical_id)],  walker%udvl, walker%udvr, walker%udvst, walker%GR, walker%PHASE, walker%NSTM, walker%STAB_NT, NST, get_LOBS_ST(), get_LOBS_EN())
+               Call Tau_p (walker%tau, walker%Langevin_HMC, walker%cgr, walker%measure, [field_view_t(walker%sigma,logical_id=walker%logical_id)],  walker%udvl, walker%udvr, walker%udvst, walker%GR, walker%PHASE, walker%NSTM, walker%STAB_NT, NST, get_LOBS_ST(), get_LOBS_EN())
             else
-               Call Tau_m(walker%tau, walker%device, walker%measure, [field_view_t(walker%sigma,logical_id=walker%logical_id)],  walker%udvst, walker%GR, walker%PHASE, walker%NSTM, get_Nwrap(), walker%STAB_NT, get_LOBS_ST(), get_LOBS_EN() )
+               Call Tau_m(walker%tau, walker%Langevin_HMC, walker%device, walker%measure, [field_view_t(walker%sigma,logical_id=walker%logical_id)],  walker%udvst, walker%GR, walker%PHASE, walker%NSTM, get_Nwrap(), walker%STAB_NT, get_LOBS_ST(), get_LOBS_EN() )
             endif
          else
-            Call Metropolis_Langevin%calc_Forces([field_view_t(walker%sigma,logical_id=walker%logical_id)], walker%Phase, walker%GR, walker%cgr, walker%device, walker%measure, walker%Test, walker%udvr, walker%udvl, walker%Stab_nt, walker%udvst,&
+            Call walker%Metropolis_Langevin%calc_Forces([field_view_t(walker%sigma,logical_id=walker%logical_id)], walker%Phase, walker%GR, walker%cgr, walker%device, walker%measure, walker%Test, walker%udvr, walker%udvl, walker%Stab_nt, walker%udvst,&
             &  get_LOBS_ST(), get_LOBS_EN(), .True. )
             Call Langevin_HMC_Reset_storage(walker%cgr, walker%device, walker%sigma, walker%Phase, walker%GR, walker%udvr, walker%udvl, walker%Stab_nt, walker%udvst)
          endif
-         call Metropolis_Langevin%set_L_Forces(.true.)
+         call walker%Metropolis_Langevin%remember(walker%sigma%f)
       endif
     end Subroutine MALA_update_walker
 

@@ -134,8 +134,7 @@
 !> They are fixed once Ham_set and Setup_flavor_map have run. The Monte Carlo core sets
 !> Group_Comm with Set_Group_Comm and releases the model with Clear_Ham_state. Unit tests that
 !> build a model without a Hamiltonian use Set_model_for_testing.
-!> The fields belong to the walker. leap_frog_bulk and ham stay writable from outside, because the
-!> Monte Carlo updates change them during the run.
+!> Fields and continuous-update caches belong to the walker. The model object ham is shared.
 !>
 !> You still have to add some docu for the other private variables in this module.
 !>
@@ -227,7 +226,6 @@
       Logical      , public, protected        :: Symm
       Logical      , public, protected        :: reconstruction_needed
       Logical      , public, protected        :: S0_slice_local = .false.   ! ADR 0010
-      Logical      , public        :: leap_frog_bulk
 
 
       ! For one walker the model allocation is its destination. For several it
@@ -1332,7 +1330,7 @@
     !> ham_set fails to initialize them. Logical variables are set to
     !> safe defaults (.false.).
     !> Variables managed by main.F90 (Group_Comm, N_FL_eff,
-    !> reconstruction_needed, leap_frog_bulk) are not touched here.
+    !> reconstruction_needed) are not touched here.
     !--------------------------------------------------------------------
     subroutine Init_Ham_Variables()
       implicit none

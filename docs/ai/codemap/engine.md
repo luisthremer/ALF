@@ -22,7 +22,7 @@ Langevin_HMC_mod, qmc_driver_mod, qmc_sweep_mod, qmc_walker_mod, qmc_init_mod, q
   communicators, shared memory, entanglement replicas, info file names (`Set_up_groups`), then the set-up calls of
   §2 in order up to `Write_info_parameters`. Module state: `file_info` (protected), `file_git_info`, `chunk_size_gb`, `igroup`.
 - `QMC_finalize(walkers, NBin_eff)`: Device_finalize (device_path_mod), Walker_dealloc, Lowrank_finalize, Clear_Ham_state,
-  shared memory, Control_Print, Write_info_end, Langevin clean, RUNNING removed, MPI_FINALIZE.
+  shared memory, Control_Print, Write_info_end, RUNNING removed, MPI_FINALIZE.
 
 ### montecarlo/qmc_hooks_mod.F90 — no-op wrappers (ALF#9, temporary)
 `Tempering_init_obs/exchange/print` (TEMPERING; exchange and print not with PARALLEL_PARAMS) and `Device_setup/upload/
@@ -73,7 +73,7 @@ USEs: qmc_walker_mod, Wrapgr_mod(WRAPGRUP/WRAPGRDO), wrapur/wrapul, Tau_m/Tau_p,
   `Walker_to_device` (slot walker_sync).
 - `Langevin_update(group, NSW)`, `HMC_update(group, NSW)`, `MALA_update(group, NSW)`: loop over the group around the
   private one-walker bodies `*_update_walker`:
-  - Langevin: `Langevin_HMC%update(...)`, then Tau_p (NST=0) or Tau_m if Ltau=1; set_L_Forces(.true.).
+  - Langevin: `Langevin_HMC%update(...)`, then Tau_p (NST=0) or Tau_m if Ltau=1; bind the forces to the retained field with remember.
   - HMC: N_HMC_sweeps × `Langevin_HMC%update`; between trajectories calc_Forces + `Langevin_HMC_Reset_storage`;
     measurements only if `.not. sequential`.
   - MALA: same with `Metropolis_Langevin` and N_Global_MALA_sweeps; invalidates cached forces if any other update ran.
@@ -238,12 +238,16 @@ USEs: Hamiltonian_main, MyMats(DET_C, DET_C_LU), Operator_mod(Op_phase), Control
 - `Type Langevin_HMC_type` (69–93, private components): `scheme` (enum none/Langevin/HMC/MALA, 63–68),
   `Update_scheme` (string), `L_Forces` (cached forces valid), `Delta_t_running`, `Delta_t_Langevin_HMC`, `Max_Force`,
   `Leapfrog_Steps`, `Det_vec_old`, `Phase_Det_old`, `Forces(N_op,Ltrot)` (complex), `Forces_0(N_op,Ltrot)` (real).
-- Module instances: `Langevin_HMC` (Langevin or HMC), `Metropolis_Langevin` (global MALA) (95).
+- Each walker owns two instances: `Langevin_HMC` (Langevin or HMC), `Metropolis_Langevin` (global MALA).
+  Each instance binds its force and determinant data to the exact retained field. A model and its
+  integrator settings are fixed at setup. Global and sequential updates, tempering exchanges and
+  changes of stabilisation layout invalidate both caches. Proposal snapshots live only within the call.
+  A rejected HMC trajectory refreshes the force before reuse. Rejection never rewinds the generator.
 - Methods: `make`=`Langevin_HMC_setup` (742), `clean` (862), `Wrap_Forces`=`Wrapgrup_Forces(this,nsigma,Gr,NT1)` (201;
   propagates G NT→NT1 like WRAPGRUP without updates and stores forces of slice NT1), `Update`=`Langevin_HMC_update`
   selects the scheme. `calc_Forces` calls `Langevin_HMC_Forces(this,lanes,Phase,GR,solver,device,measure,Test,udvr,udvl,Stab_nt,udvst,
   LOBS_ST,LOBS_EN,Calc_Obser_eq)` (114; full up-sweep computing forces, stabilising, optionally measuring),
-  `set_L_Forces` (919), `set_det_OLD` (934), `get/set_Update_scheme` (952/970), `get_Delta_t_running` (1001).
+  `remember`, `matches`, `invalidate`, `get_Update_scheme`, `get_Delta_t_running` (1001).
 - `Langevin_HMC_Reset_storage(solver,device,nsigma,Phase,GR,udvr,udvl,Stab_nt,udvst)` rebuilds left
   propagations and G at slice 0. `calculate_Force` evaluates one type-3 vertex for MALA.
 USEs: Hamiltonian_main, UDV_State_mod, Control, Hop_mod, Operator_mod, wrapur/wrapul, cgr1; Global_mod (inside update).
@@ -274,7 +278,7 @@ main (main.F90; the set-up lines below up to Write_info_parameters are in QMC_in
 ├─ Init_hdf5_file (HDF5)                              main:297
 ├─ Control:control_init; ham%Alloc_obs(Ltau)          main:301–302
 ├─ qmc_walker_mod:Walker_layout                       main:304
-├─ qmc_setup_mod:Setup_update_schemes(N_op)           main:306  → Langevin_HMC%make, lock settings
+├─ qmc_setup_mod:Setup_update_schemes(walkers,N_op,file_info)           main:306  → Langevin_HMC%make, lock settings
 ├─ Walker_alloc → Walker_init_stack (WRAPUL Ltrot→0) → Walker_init_GR (CGR)   main:311–315
 ├─ Control:control_init (again)                       main:324
 └─ DO NBC=1,NBin                                       main:326
@@ -353,7 +357,7 @@ Global_Updates, Langevin/HMC/MALA, Exchange_Step all assume and restore the "G o
 | Group G, phases and borrowed views | leader's `batch` | Walker_gather and the selected slot | Walker_scatter |
 | Device validity and host QR work | `walker%device` | walker_sync, stabilisation and tau operations | owner of the width-one mapping |
 | Acceptance / precision stats | Control module SAVE vars | Control_* | Control_Print |
-| Langevin/HMC forces | `Langevin_HMC%Forces/Forces_0`, `Metropolis_Langevin%…` | Wrapgrup_Forces, ham%Ham_Langevin_HMC_S0 | update step, tau_m/tau_p via Wrap_Forces |
+| Langevin/HMC forces | `walker%Langevin_HMC%Forces/Forces_0`, `Metropolis_Langevin%…` | Wrapgrup_Forces, ham%Ham_Langevin_HMC_S0 | update step, tau_m/tau_p via Wrap_Forces |
 
 Note: sequential parameters reach WRAPGRUP/WRAPGRDO only as arguments (qmc_sweep:87–90, 145–148); Wrapgr_mod
 itself does not USE QMC_runtime_var.

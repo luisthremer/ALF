@@ -1,0 +1,118 @@
+!  Copyright (C) 2026 The ALF project
+!
+!     The ALF project is free software: you can redistribute it and/or modify
+!     it under the terms of the GNU General Public License as published by
+!     the Free Software Foundation, either version 3 of the License, or
+!     (at your option) any later version.
+!
+!     The ALF project is distributed in the hope that it will be useful,
+!     but WITHOUT ANY WARRANTY; without even the implied warranty of
+!     MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+!     GNU General Public License for more details.
+!
+!     You should have received a copy of the GNU General Public License
+!     along with ALF.  If not, see http://www.gnu.org/licenses/.
+!
+!     Under Section 7 of GPL version 3 we require you to fulfill the following additional terms:
+!
+!     - It is our hope that this program makes a contribution to the scientific community. Being
+!       part of that community we feel that it is reasonable to require you to give an attribution
+!       back to the original authors if you have benefitted from this program.
+!       Guidelines for a proper citation can be found on the project's homepage
+!       http://alf.physik.uni-wuerzburg.de .
+!
+!     - We require the preservation of the above copyright notice and this license in all original files.
+!
+!     - We prohibit the misrepresentation of the origin of the original source files. To obtain
+!       the original source files please visit the homepage http://alf.physik.uni-wuerzburg.de .
+!
+!     - If you make substantial changes to the program we require you to either consider contributing
+!       to the ALF project or to mark your material in a reasonable way as different from the original version.
+
+! Adapted from #335. Keep the public one-walker restriction. After normal
+! model setup, build four independent test walkers and print each bin before
+! the next walker contributes. Alternate their traversal order every bin.
+Program continuous_bins
+  Use QMC_runtime_var, only: get_Ltau, get_Sequential, get_Global_moves, get_Global_MALA_moves, &
+       &                     get_Global_tau_moves, get_HMC, get_Langevin, get_Nwrap
+  Use Hamiltonian_main, only: ham, Group_Comm, OP_V, Ltrot, Setup_observable_owners, Clear_observable_owners
+  Use Control, only: Control_init
+  Use Fields_mod, only: Fields_out
+  Use Random_wrap, only: Legacy_resume, Legacy_suspend
+  Use Langevin_HMC_mod, only: Langevin_HMC_cache_pack
+  Use qmc_driver_mod, only: Global_step, Langevin_update, HMC_update, MALA_update
+  Use qmc_sweep_mod, only: Sweep_up, Sweep_down
+  Use qmc_walker_mod, only: qmc_walker_t, Walker_alloc, Walker_layout, Walker_init_stack, Walker_init_GR
+  Use qmc_setup_mod, only: Setup_fields, Setup_continuous
+  Use qmc_init_mod, only: QMC_init, QMC_finalize
+  Implicit none
+  Integer, parameter :: nw = 4
+  Type(qmc_walker_t), allocatable :: walkers(:)
+  Integer :: iw, nbins, ib, i, unit
+  Logical :: keep, resumed
+  Real(Kind=Kind(0.d0)) :: step(nw)
+
+  Call QMC_init(walkers, nbins)
+  Call Clear_observable_owners(walkers%obs)
+  Deallocate(walkers)
+  Allocate(walkers(nw))
+  Inquire(file='steps.in', exist=resumed)
+  If (resumed) then
+     Open(newunit=unit, file='steps.in', status='old')
+     Read(unit,*) step
+     Close(unit)
+  Endif
+  Do iw = 1, nw
+     Associate(w => walkers(iw))
+       w%logical_id = iw-1
+       w%parameter_group = 0
+       Call Setup_fields(w%sigma, size(OP_V,1), w%logical_id, nw)
+       Call Legacy_suspend(w%rng)
+       Call Walker_layout(w, Ltrot, get_Nwrap())
+       ! Feed each sampler its own original single-rank step record.
+       If (resumed) then
+          Open(newunit=unit, file='Langevin_time_steps', status='replace')
+          Write(unit,*) step(iw)
+          Close(unit)
+       Endif
+       Call Setup_continuous(w)
+       Call Walker_alloc(w)
+       Call Walker_init_stack(w)
+       Call Walker_init_GR(w)
+     End associate
+  Enddo
+  Call ham%Alloc_obs(get_Ltau())
+  Call Setup_observable_owners(walkers%obs, walkers%logical_id)
+  Call Control_init(Group_Comm)
+  keep = .not. (get_Sequential() .or. get_Global_moves() .or. get_Global_tau_moves() .or. get_Global_MALA_moves())
+  Do ib = 1, nbins
+     Do i = 1, nw
+        iw = merge(i, nw-i+1, mod(ib,2)==1)
+        Call ham%Init_obs(get_Ltau())
+        Call Legacy_resume(walkers(iw)%rng)
+        Associate (group => walkers(iw:iw))
+          If (get_Global_moves()) Call Global_step(group)
+          If (get_Langevin()) Call Langevin_update(group, 1)
+          If (get_HMC()) Call HMC_update(group, 1)
+          If (get_Global_MALA_moves()) Call MALA_update(group, 1)
+          If (get_Sequential()) then
+             Call Sweep_up(group)
+             Call Sweep_down(group)
+          Endif
+        End associate
+        Call ham%Pr_obs(get_Ltau())
+        Call Langevin_HMC_cache_pack(walkers(iw)%Langevin_HMC, walkers(iw)%Metropolis_Langevin, &
+             & walkers(iw)%sigma%f, walkers(iw)%sigma%restart_cache, keep, get_Ltau())
+        Call Fields_out(walkers(iw)%sigma, Group_Comm, walkers(iw)%logical_id, walkers(iw)%parameter_group)
+        Call Legacy_suspend(walkers(iw)%rng)
+     Enddo
+  Enddo
+  If (get_Langevin()) then
+     Open(newunit=unit, file='steps.out', status='replace')
+     Do iw = 1, nw
+        Write(unit,*) walkers(iw)%Langevin_HMC%get_Delta_t_running()
+     Enddo
+     Close(unit)
+  Endif
+  Call QMC_finalize(walkers, nbins)
+End Program continuous_bins

@@ -44,7 +44,7 @@
        Use Control, only: Control_Precision_tau
        Use accelerate_mod, only: Measure_eq, Measure_tau
        Use UDV_State_mod, only: UDV_State
-       Use Langevin_HMC_mod, only: Langevin_HMC
+       Use Langevin_HMC_mod, only: Langevin_HMC_type
        Use time_displaced_mod, only: Tau_workspace
        Use tau_m_mod, only: PropR, PropRm1
        use cgr1_mod, only: cgrp, CGR_workspace
@@ -75,11 +75,12 @@
 !>                observables are  measured.      
 !--------------------------------------------------------------------
 
-       SUBROUTINE Tau_p(work, solver, measure, lanes, udvl, udvr, udvst, GR, PHASE, NSTM, STAB_NT, NST_IN, LOBS_ST, LOBS_EN )
+       SUBROUTINE Tau_p(work, Langevin_HMC, solver, measure, lanes, udvl, udvr, udvst, GR, PHASE, NSTM, STAB_NT, NST_IN, LOBS_ST, LOBS_EN )
          Use field_state_mod, only: field_view_t
 
          Use slot_measure_mod, only: Measure_workspace
          Implicit none
+         Type(Langevin_HMC_type), intent(inout) :: Langevin_HMC
          Type(Measure_workspace), intent(inout) :: measure
          Type(CGR_workspace), intent(inout) :: solver
 

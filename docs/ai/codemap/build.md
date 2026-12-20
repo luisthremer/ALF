@@ -258,7 +258,7 @@ Facts to know:
 5. Model state in `Hamiltonian_main` is `PUBLIC, PROTECTED` (Ndim, N_FL, N_FL_eff, N_SUN, Ltrot, Thtrot,
    Projector, Symm, Group_Comm, Op_T, Op_V, WF_L, WF_R, Calc_Fl, Calc_Fl_map, reconstruction_needed);
    only Hamiltonian submodules write it. Outside: `Setup_flavor_map`, `Set_Group_Comm`, `Clear_Ham_state`,
-   `Set_model_for_testing`. Writable: `leap_frog_bulk`, `ham`. Each walker owns its fields. Allocatable arrays use macro
+   `Set_model_for_testing`. Writable: `ham`. Each walker owns its fields. Allocatable arrays use macro
    `PROTECTED_ARRAY` (empty under `__PGI`/`__NVCOMPILER`, compiler bug). — 4.1–4.18, CHANGELOG 2026-11-21.
 6. MPI communication goes through `Libraries/parallel/comm_mod.F90` (`comm_rank/size`, `is_root`,
    `comm_world*`, `comm_reduce_sum/max/mean(_array)`, `comm_bcast`; serial no-ops without MPI).
