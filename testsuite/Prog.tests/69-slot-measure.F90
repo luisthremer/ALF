@@ -90,7 +90,7 @@ Program Test_slot_measure
   Use iso_fortran_env, only: int64
   Use field_state_mod, only: field_view_t
   Use Fields_mod, only: Fields
-  Use Random_Wrap, only: legacy_rng_t, Legacy_suspend
+  Use Random_Wrap, only: legacy_rng_t
   Use slot_measure_fixture
   Use Operator_mod, only: Operator, Op_make, Op_set
   Use Hop_mod, only: Hop_mod_init, Hop_mod_Symm
@@ -172,7 +172,7 @@ Program Test_slot_measure
   Call reference%make(1, LT)
   fw(1,:,1) = (1.5d0, 0.d0); fw(1,:,2) = (-2.5d0, 0.d0)
   Do k = 1, 2
-     Call Legacy_suspend(streams(k))
+     Call streams(k)%fresh(121+k,0,k)
      Call lanes(k)%make(1, LT)
      lanes(k)%f = fw(:,:,k)
   Enddo
@@ -195,7 +195,7 @@ Program Test_slot_measure
         endif
      Enddo
      Call keep_ref()
-     Call Measure_eq(scratch, [(field_view_t(lanes(k),streams(k)),k=1,2)], G, N, NFL, 2, ph, nts(it), w)
+     Call Measure_eq(scratch, [(field_view_t(lanes(k),streams(k),k),k=1,2)], G, N, NFL, 2, ph, nts(it), w)
      Call check_fields()
      Call compare('equal time')
      If (any(G /= Gref)) Call fail('equal time: G after the measurement')
@@ -220,7 +220,7 @@ Program Test_slot_measure
            Call tau_reference(T4ref(:,:,:,k,:), conv, lab, t, ph(k), .false., lab > 0)
         Enddo
         Call keep_ref()
-        Call Measure_tau(scratch, [(field_view_t(lanes(k),streams(k)),k=1,2)], T4(:,:,:,:,1), T4(:,:,:,:,2), T4(:,:,:,:,3), T4(:,:,:,:,4), N, NFL, 2, ph, lab, t, t0, w, lab > 0)
+        Call Measure_tau(scratch, [(field_view_t(lanes(k),streams(k),k),k=1,2)], T4(:,:,:,:,1), T4(:,:,:,:,2), T4(:,:,:,:,3), T4(:,:,:,:,4), N, NFL, 2, ph, lab, t, t0, w, lab > 0)
         Call check_fields()
         Call compare('time displaced')
         If (any(T4 /= T4ref)) Call fail('time displaced: matrices after the measurement')

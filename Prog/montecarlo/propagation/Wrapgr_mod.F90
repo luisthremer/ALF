@@ -47,7 +47,6 @@ Module Wrapgr_mod
   Use MyMats, only: Compare
   Use Control, only: Control_upgrade, Control_upgrade_eff, Control_MALA_sequential, &
        &             Control_MALA_Global_tau
-  Use Random_Wrap, only: nranf, ranf_wrap, rang_wrap
   Use replay_mod, only: replay_mode, Replay_decision, REPLAY_MALA_SEQ, REPLAY_MALA_GTAU
   Use accelerate_mod, only: Propagate_slice, Local_wrap, Local_flush, Local_pass, LOCAL_FLUSH_NOW, LOCAL_SLICE_BEGIN, &
        &                    LOCAL_SLICE_END, LOCAL_SWEEP_END, LOCAL_SLICE_ENTER, LOCAL_G_SAVE, LOCAL_G_RESTORE, LOCAL_G_COMMIT
@@ -174,16 +173,16 @@ Contains
           if (Xmax > Max_Force_MALA_sequential) delta_t_running_old = Max_Force_MALA_sequential*Delta_t_MALA_sequential/Xmax
           HS_New =  lanes(1)%sigma%f(n,ntau1)  -  ( force_0_old +  &
               &  real( Phase*force_old,kind(0.d0)) / Real(Phase,kind(0.d0)) ) * delta_t_running_old + &
-              &  sqrt( 2.d0 * delta_t_running_old) * rang_wrap()
+              &  sqrt( 2.d0 * delta_t_running_old) * lanes(1)%rng%gaussian()
        else
-          Hs_New =   lanes(1)%sigma%flip(n,ntau1)
+          Hs_New =   lanes(1)%sigma%flip(n,ntau1,lanes(1)%rng)
        Endif
        S0_ratio          = ham%S0(lanes(1)%sigma, n,ntau1, Hs_New )
        if ( Propose_S0 .and.   Op_V(n,1)%type == 1)   then
           T0_proposal       = 1.d0 - 1.d0/(1.d0+S0_ratio)
           T0_Proposal_ratio = 1.d0/S0_ratio
        Endif
-       If ( T0_proposal > ranf_wrap() ) Then
+       If ( T0_proposal > lanes(1)%rng%uniform() ) Then
           !Write(6,*) 'Hi', n, Op_V(n,nf)%type, T0_Proposal_ratio, S0_ratio
           if (L_MALA) then
              mode = "Intermediate"
@@ -214,7 +213,7 @@ Contains
 
           weight = S0_ratio * T0_proposal_ratio * abs(  real(Phase_st * Prev_Ratiotot, kind=Kind(0.d0))/real(Phase_st,kind=Kind(0.d0)) )
 
-          ranf_val = ranf_wrap()
+          ranf_val = lanes(1)%rng%uniform()
           if (replay_mode /= 0) call Replay_decision(REPLAY_MALA_SEQ, weight, ranf_val)
           if (weight > ranf_val) then
              acc = .true.
@@ -325,7 +324,7 @@ Contains
     Integer :: nt
     Logical :: pass_done
 
-    If (.not. Fields_views_valid(lanes, nw, need_rng=nw > 1)) call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+    If (.not. Fields_views_valid(lanes, nw, need_rng=.true.)) call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
     If (dir == +1) then
        ! Wrap up, upgrade ntau1 with B^{1}(tau1); the vertices in the order 1 .. N_op
        nt = NTAU + 1
@@ -356,7 +355,7 @@ Contains
   !> @details The scalar callers position G around partial ranges and global moves. Only they
   !> handle proposals according to S0 and sequential MALA when the slot leaves the pass to ALF.
   Subroutine Wrapgr_pass(lanes, GR, nw, nt, lo, hi, dir, PHASE, Propose_S0, Sequential_MALA, pass_done)
-    Use Random_Wrap, only: Legacy_resume, Legacy_suspend
+    Use Random_Wrap, only: legacy_draw_t
     Use field_state_mod, only: field_view_t
     Type(field_view_t), intent(in) :: lanes(:)
     Integer, intent(in) :: nw, nt, lo, hi, dir
@@ -365,7 +364,8 @@ Contains
     Logical, intent(out) :: pass_done
     Integer :: n, n_first, n_last, w
     Complex (Kind=Kind(0.d0)) :: HS_Field(nw), HS_New(nw), prev
-    Real (Kind=Kind(0.d0)) :: S0_ratio(nw), T0_Proposal_ratio(nw), ranf_val(nw), T0_draw
+    Real (Kind=Kind(0.d0)) :: S0_ratio(nw), T0_Proposal_ratio(nw), T0_draw
+    Type(legacy_draw_t) :: decision(nw)
     Logical :: Acc(nw)
     Character (Len=64), parameter :: mode = "Final"
 
@@ -386,20 +386,16 @@ Contains
        ! The proposal of every walker, from its own fields and random numbers. T0_proposal = 1.5 (no Propose_S0):
        ! the proposal is always made, its random number is drawn and not used, as in WRAPGRUP / WRAPGRDO.
        Do w = 1, nw
-          If (nw > 1) Call Legacy_resume(lanes(w)%rng)
-          HS_New(w)   = lanes(w)%sigma%flip(n, nt)
+          HS_New(w)   = lanes(w)%sigma%flip(n, nt, lanes(w)%rng)
           S0_ratio(w) = ham%S0(lanes(w)%sigma, n, nt, HS_New(w))
-          T0_draw     = ranf_wrap()
-          If (nw > 1) then
-             ranf_val(w) = ranf_wrap()
-             Call Legacy_suspend(lanes(w)%rng)
-          endif
+          T0_draw     = lanes(w)%rng%uniform()
+          If (nw > 1) Call lanes(w)%rng%prepare(decision(w))
        Enddo
        If (nw == 1) then
           prev = cmplx(1.d0, 0.d0, kind(0.d0))
           Call Upgrade2(lanes, GR(:,:,:,1), n, nt, PHASE(1), HS_New(1), prev, S0_ratio(1), T0_Proposal_ratio(1), Acc(1), mode, .false.)
        else
-          Call Upgrade_group(lanes, GR, nw, n, nt, PHASE, HS_New, S0_ratio, T0_Proposal_ratio, ranf_val, Acc)
+          Call Upgrade_group(lanes, GR, nw, n, nt, PHASE, HS_New, S0_ratio, T0_Proposal_ratio, decision, Acc)
        endif
        If (dir == +1) then
           Call Local_wrap(lanes, GR, Ndim, N_FL, nw, n, nt, HS_Field, 2, +1, .false.)
@@ -509,16 +505,16 @@ Contains
           if (Xmax > Max_Force_MALA_sequential) delta_t_running_old = Max_Force_MALA_sequential*Delta_t_MALA_sequential/Xmax
           HS_New =  lanes(1)%sigma%f(n,ntau)  -  ( force_0_old +  &
             &  real( Phase*force_old,kind(0.d0)) / Real(Phase,kind(0.d0)) ) * delta_t_running_old + &
-            &  sqrt( 2.d0 * delta_t_running_old) * rang_wrap()
+            &  sqrt( 2.d0 * delta_t_running_old) * lanes(1)%rng%gaussian()
        else
-          HS_new            = lanes(1)%sigma%flip(n,ntau)
+          HS_new            = lanes(1)%sigma%flip(n,ntau,lanes(1)%rng)
        endif
        S0_ratio          = ham%S0(lanes(1)%sigma, n,ntau,HS_new)
        if ( Propose_S0 .and.   Op_V(n,1)%type == 1)   then
            T0_proposal       = 1.d0 - 1.d0/(1.d0+S0_ratio)
            T0_Proposal_ratio = 1.d0/S0_ratio
        Endif
-       If ( T0_proposal > ranf_wrap() ) Then
+       If ( T0_proposal > lanes(1)%rng%uniform() ) Then
           Prev_Ratiotot = cmplx(1.d0,0.d0,kind(0.d0))
           if (L_MALA) then
              mode = "Intermediate"
@@ -541,7 +537,7 @@ Contains
 
              weight = S0_ratio * T0_proposal_ratio * abs(  real(Phase_st * Prev_Ratiotot, kind=Kind(0.d0))/real(Phase_st,kind=Kind(0.d0)) )
 
-             ranf_val = ranf_wrap()
+             ranf_val = lanes(1)%rng%uniform()
              if (replay_mode /= 0) call Replay_decision(REPLAY_MALA_SEQ, weight, ranf_val)
              if (weight > ranf_val) then
                 acc = .true.
@@ -690,7 +686,7 @@ Contains
 
     Do ng_c = 1,N_Global_tau
        ! New configuration
-       Call ham%Global_move_tau(lanes(1)%sigma, T0_Proposal_ratio, S0_ratio,  Flip_list, Flip_length,Flip_value,ntau )
+       Call ham%Global_move_tau(lanes(1)%sigma, lanes(1)%rng, T0_Proposal_ratio, S0_ratio,  Flip_list, Flip_length,Flip_value,ntau )
        !Write(6,*)  "Calling global move",  m, Flip_list(1), nsigma(Flip_list(1),ntau),Flip_value(1)
        If ( Wrapgr_tau_move_attempted(T0_Proposal_ratio) )  Then
           ! Order the list
@@ -843,7 +839,7 @@ Contains
           n = Flip_list(Flip_count)
           flip_value(Flip_count) = lanes(1)%sigma%f(n,ntau) - ( forces_0_old(flip_count) +  &
             &  real( Phase*forces_old(flip_count),kind(0.d0)) / Real(Phase,kind(0.d0)) ) * delta_t_running_old + &
-            &  sqrt( 2.d0 * delta_t_running_old) * rang_wrap()
+            &  sqrt( 2.d0 * delta_t_running_old) * lanes(1)%rng%gaussian()
        enddo
 
        !Update Greens function
@@ -900,7 +896,7 @@ Contains
       
        weight = S0_ratio * T0_proposal_ratio * abs(  real(Phase_st * Prev_Ratiotot, kind=Kind(0.d0))/real(Phase_st,kind=Kind(0.d0)) )
 
-       ranf_val = ranf_wrap()
+       ranf_val = lanes(1)%rng%uniform()
        if (replay_mode /= 0) call Replay_decision(REPLAY_MALA_GTAU, weight, ranf_val)
        if (weight > ranf_val) then
           acc = .true.

@@ -50,7 +50,7 @@
             &                  comm_allreduce_sum_i4, comm_barrier
        Use io_adapter_mod, only: hdf5_enabled, io_hdf5_open, io_conf_read_h5, io_conf_write_h5
        Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC, ERROR_FIELDS, ERROR_FILE_NOT_FOUND, Is_finite
-       Use Random_Wrap, only: RANSET, RANGET, GET_SEED_LEN, Legacy_restore
+       Use Random_Wrap, only: legacy_rng_t, GET_SEED_LEN
        use iso_fortran_env, only: output_unit, error_unit
        use iso_c_binding, only: c_char, c_int, c_null_char
        Implicit none
@@ -204,13 +204,14 @@
 !> Type Complex
 !> Initial field \endverbatim
 !--------------------------------------------------------------------
-      Subroutine Fields_in(this,Group_Comm,Initial_field,chain,n_chains,input)
+      Subroutine Fields_in(this,Group_Comm,rng,Initial_field,chain,n_chains,input)
 
         Implicit none
         Type(field_input_t), Intent(in), optional :: input
         Type(field_input_t) :: source
 
         Class (Fields)        , INTENT(INOUT) :: this
+        Type(legacy_rng_t), intent(inout) :: rng
         Integer               , INTENT(IN   ) :: Group_Comm
         Complex (Kind=Kind(0.d0)), Dimension(:,:), Optional   :: Initial_field
         ! Several walkers per process: chain index (file number confin_<chain>) and number of chains (Chain_seed)
@@ -221,34 +222,35 @@
         Integer, DIMENSION(:), ALLOCATABLE :: SEED_VEC
         Logical ::   LNEW
         Character (LEN=64) :: FILE_seeds
-        Integer :: ich
+        Integer :: ich, igroup
 
         ISIZE = comm_world_size()
         IRANK = comm_world_rank()
         irank_g = comm_rank(Group_Comm)
+        igroup = IRANK/comm_size(Group_Comm)
+        ich = irank_g
+        If (present(chain)) ich = chain
         FILE_seeds = "seeds"
         If (present(input)) then
            source = input
         else
-           ich = irank_g
-           If (present(chain)) ich = chain
-           Call Validate_field_input(source, Group_Comm, IRANK/comm_size(Group_Comm), ich, present(chain))
+           Call Validate_field_input(source, Group_Comm, igroup, ich, present(chain))
         endif
             LNEW = .false.
             IF (hdf5_enabled) THEN
                CALL io_hdf5_open()
                IF (source%LCONF_H5) THEN
-                  CALL Fields_read_conf_h5(this, source%FILE_TG_H5)
+                  CALL Fields_read_conf_h5(this, source%FILE_TG_H5, SEED_VEC)
                elseif (source%LCONF) THEN
                   write(error_unit,*) "WARNING: READING plain text configuration file confin_0 even though HDF5 support is compiled in."
                   write(error_unit,*) "   This feature is only for switching from plain text to HDF5, please do not mix up both formats!"
-                  CALL Fields_read_conf(this, source%FILE_TG)
+                  CALL Fields_read_conf(this, source%FILE_TG, SEED_VEC)
                ELSE
                   LNEW = .true.
                ENDIF
             ELSE
                IF (source%LCONF) THEN
-                  CALL Fields_read_conf(this, source%FILE_TG)
+                  CALL Fields_read_conf(this, source%FILE_TG, SEED_VEC)
                ELSE
                   LNEW = .true.
                ENDIF
@@ -275,14 +277,12 @@
                   CALL comm_recv(SEED_IN, 0, IRANK + 1024)
                ENDIF
                endif
-               ALLOCATE (SEED_VEC(1))
-               SEED_VEC(1) = SEED_IN
-               CALL RANSET(SEED_VEC)
-               DEALLOCATE (SEED_VEC)
+               ! Historically a fresh run restarts this seed line after model initialisation.
+               Call rng%fresh(SEED_IN, igroup, ich)
                If (Present(Initial_field)) then
                   this%f = Initial_field
                else
-                  Call  this%set()
+                  Call this%set(rng)
                endif
                if (irank_g == 0) then
                   Open (Unit = 50,file=source%FILE_info,status="unknown",position="append")
@@ -291,6 +291,8 @@
                endif
             ENDIF
             call Fields_test(this)
+            ! The readers stage all words. Commit only after the field and cache checks.
+            If (.not. LNEW) Call rng%restore(SEED_VEC, igroup, ich)
             this%from_checkpoint = .not. LNEW
 
        end Subroutine Fields_in
@@ -314,7 +316,7 @@
 !>
 !--------------------------------------------------------------------
 
-       SUBROUTINE Fields_out(this,Group_Comm,chain,parameter_group)
+       SUBROUTINE Fields_out(this,Group_Comm,rng,chain,parameter_group)
 
          IMPLICIT NONE
 
@@ -324,6 +326,7 @@
 
          ! LOCAL
          CHARACTER (LEN=64) :: FILE_TG
+         Type(legacy_rng_t), intent(in) :: rng
          Integer, intent(in), optional :: parameter_group
          Integer :: ich, irank_g, igroup
 
@@ -335,7 +338,8 @@
          write(FILE_TG,'(A,I0)') Tempering_folder(igroup)//"confout_",ich
 
          if (hdf5_enabled) write(FILE_TG,'(A,A)') trim(FILE_TG), ".h5"
-         call Fields_write_conf(this, FILE_TG)
+         If (.not.rng%owns(igroup,ich)) Call Terminate_on_error(ERROR_FIELDS,__FILE__,__LINE__)
+         call Fields_write_conf(this, FILE_TG, rng)
 
        END SUBROUTINE Fields_out
 
@@ -428,14 +432,14 @@
 !> Type CHARACTER (LEN=64)
 !> Name of file from which to read configuration and random seed \endverbatim
 !--------------------------------------------------------------------
-        SUBROUTINE Fields_read_conf(this, filename)
+        SUBROUTINE Fields_read_conf(this, filename, SEED_VEC)
             IMPLICIT NONE
 
             Class (Fields)    , INTENT(INOUT) :: this
             CHARACTER (LEN=64), intent(in)    :: filename
 
             INTEGER                :: K, I, NT, I1, ios
-            INTEGER,ALLOCATABLE    :: SEED_VEC(:)
+            Integer, allocatable, intent(out) :: SEED_VEC(:)
             Real (Kind=Kind(0.d0)) :: X
             Character (len=256)    :: line
 
@@ -444,7 +448,6 @@
 
             OPEN (UNIT = 10, FILE=filename, STATUS='OLD', ACTION='READ')
             READ(10,*) SEED_VEC
-            Call Legacy_restore(SEED_VEC)
             DO NT = 1,SIZE(this%f,2)
                DO I = 1,SIZE(this%f,1)
                   IF (this%t(I) == 1 .or.  this%t(I) == 2) then
@@ -488,24 +491,21 @@
                ENDIF
             ENDDO
             CLOSE(10)
-            DEALLOCATE(SEED_VEC)
         END SUBROUTINE Fields_read_conf
 !--------------------------------------------------------------------
         !> Reads seed and configuration from an HDF5 file (the file access is in io_adapter_mod).
-        SUBROUTINE Fields_read_conf_h5(this, filename)
+        SUBROUTINE Fields_read_conf_h5(this, filename, SEED_VEC)
             IMPLICIT NONE
 
             Class (Fields)    , INTENT(INOUT) :: this
             CHARACTER (LEN=64), intent(in)    :: filename
 
             INTEGER             :: K
-            INTEGER,ALLOCATABLE :: SEED_VEC(:)
+            Integer, allocatable, intent(out) :: SEED_VEC(:)
 
             CALL GET_SEED_LEN(K)
             ALLOCATE(SEED_VEC(K))
             CALL io_conf_read_h5(filename, SEED_VEC, this%f, this%restart_cache)
-            Call Legacy_restore(SEED_VEC)
-            DEALLOCATE(SEED_VEC)
         END SUBROUTINE Fields_read_conf_h5
 
 
@@ -526,7 +526,7 @@
 !> Type CHARACTER (LEN=64)
 !> Name of file in which to write configuration and random seed \endverbatim
 !--------------------------------------------------------------------
-        SUBROUTINE Fields_write_conf(this, filename)
+        SUBROUTINE Fields_write_conf(this, filename, rng)
             IMPLICIT NONE
 
             Class (Fields)    , INTENT(INOUT) :: this
@@ -534,6 +534,7 @@
 
             INTEGER             :: K, I, NT
             INTEGER,ALLOCATABLE :: SEED_VEC(:)
+            Type(legacy_rng_t), intent(in) :: rng
             CHARACTER (LEN=72)  :: tmpname
             Character(len=64) :: probe
             Real(Kind=Kind(0.d0)) :: decoded
@@ -541,7 +542,7 @@
 
             CALL GET_SEED_LEN(K)
             ALLOCATE(SEED_VEC(K))
-            CALL RANGET(SEED_VEC)
+            Call rng%export(SEED_VEC)
 
             if (hdf5_enabled) then
                CALL io_conf_write_h5(filename, SEED_VEC, this%f, this%restart_cache)

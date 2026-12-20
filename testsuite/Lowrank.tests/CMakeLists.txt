@@ -34,6 +34,15 @@ if("${FLAG_LIST}" MATCHES "-D(MPI|TEMPERING|PARALLEL_PARAMS)")
     set(LOWRANK_BUILD parallel_params)
   endif()
 endif()
+# Schedule-independent comparison with uninterrupted scalar intrinsic draws.
+add_executable(walkers-streams ../walkers/walker_streams.F90)
+target_link_libraries(walkers-streams ${LOWRANK_UNIT_PROG_OBJS} ${LOWRANK_UNIT_HAM_OBJS} ${LIB_LIST})
+target_compile_options(walkers-streams PRIVATE ${FLAG_LIST})
+target_include_directories(walkers-streams PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../Prog"
+  "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+add_test(NAME walkers-streams COMMAND walkers-streams)
+set_tests_properties(walkers-streams PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=4" TIMEOUT 60)
+
 # The two checkpoint readers must resume the intrinsic state, including word one equal to zero.
 add_executable(walkers-saved-seed ../walkers/saved_seed.F90)
 target_link_libraries(walkers-saved-seed ${LOWRANK_UNIT_PROG_OBJS} ${LOWRANK_UNIT_HAM_OBJS} ${LIB_LIST})
@@ -271,6 +280,13 @@ add_test(NAME upgrade2-dense COMMAND ${UPGRADE2_DENSE_COMMAND}
   WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/run-upgrade2-dense)
 add_test(NAME upgrade2-dense-planted COMMAND ${UPGRADE2_DENSE_COMMAND} planted
   WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/run-upgrade2-dense-planted)
+if(NOT LOWRANK_MPIRUN)
+  file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/run-upgrade2-foreign-stream)
+  add_test(NAME upgrade2-foreign-stream COMMAND upgrade2-dense foreign-stream
+    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/run-upgrade2-foreign-stream)
+  set_tests_properties(upgrade2-foreign-stream PROPERTIES PASS_REGULAR_EXPRESSION "upgrade_mod\\.F90 \\("
+    FAIL_REGULAR_EXPRESSION "upgrade2-dense: PASS" TIMEOUT 60)
+endif()
 set_tests_properties(upgrade2-dense PROPERTIES PASS_REGULAR_EXPRESSION "upgrade2-dense: PASS" TIMEOUT 120)
 set_tests_properties(upgrade2-dense-planted PROPERTIES PASS_REGULAR_EXPRESSION "upgrade2-dense planted: defect detected"
   TIMEOUT 120)

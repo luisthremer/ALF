@@ -162,6 +162,7 @@
       Use Fields_mod, only: Fields
       use iso_fortran_env, only: output_unit, error_unit, int64
       
+    Use Random_Wrap, only: legacy_rng_t
     Implicit none
     
     private
@@ -359,10 +360,11 @@
     !>  Size of cluster that will be flipped.
     !> \endverbatim
     !-------------------------------------------------------------------
-          Subroutine Global_move_base(nsigma, T0_Proposal_ratio, nsigma_old, size_clust)
+          Subroutine Global_move_base(nsigma, rng, T0_Proposal_ratio, nsigma_old, size_clust)
 
              Implicit none
             Type(Fields), intent(inout) :: nsigma
+            Type(legacy_rng_t), intent(inout) :: rng
              Real (Kind=Kind(0.d0)), intent(out) :: T0_Proposal_ratio, size_clust
              Type (Fields),  Intent(IN)  :: nsigma_old
 
@@ -399,10 +401,11 @@
     !>  Size of cluster that will be flipped.
     !> \endverbatim
     !-------------------------------------------------------------------
-          Subroutine Global_move_log_T0_base(nsigma, Log_T0_Proposal_ratio, nsigma_old, size_clust)
+          Subroutine Global_move_log_T0_base(nsigma, rng, Log_T0_Proposal_ratio, nsigma_old, size_clust)
 
              Implicit none
             Type(Fields), intent(inout) :: nsigma
+            Type(legacy_rng_t), intent(inout) :: rng
              Real (Kind=Kind(0.d0)), intent(out) :: Log_T0_Proposal_ratio, size_clust
              Type (Fields),  Intent(IN)  :: nsigma_old
 
@@ -411,7 +414,7 @@
              Real (Kind=Kind(0.d0))     :: min_safe_T0, max_safe_T0
 
              ! Call the Hamiltonian's (possibly overridden) Global_move implementation
-             Call ham%Global_move(nsigma, T0_Proposal_ratio, nsigma_old, size_clust)
+             Call ham%Global_move(nsigma, rng, T0_Proposal_ratio, nsigma_old, size_clust)
 
              ! Define safe range for T0_Proposal_ratio to avoid extreme log values
              ! Using sqrt of machine limits keeps log(T0) within roughly [-354, 354] in double precision
@@ -968,11 +971,12 @@
     !>  Note that Ndim = size(Op_V,1)
     !> \endverbatim
     !--------------------------------------------------------------------
-          Subroutine Global_move_tau_base(nsigma, T0_Proposal_ratio, S0_ratio, &
+          Subroutine Global_move_tau_base(nsigma, rng, T0_Proposal_ratio, S0_ratio, &
                 &                     Flip_list, Flip_length,Flip_value,ntau)
 
              Implicit none
             Type(Fields), intent(in) :: nsigma
+            Type(legacy_rng_t), intent(inout) :: rng
              Real (Kind = Kind(0.d0)),   INTENT(OUT) :: T0_Proposal_ratio,  S0_ratio
              Integer                   , INTENT(OUT) :: Flip_list(:)
              Complex (Kind = Kind(0.d0)),INTENT(OUT) :: Flip_value(:)
@@ -1052,10 +1056,11 @@
 !>  Note that Ndim = size(Op_V,1)
 !> \endverbatim
 !--------------------------------------------------------------------
-      Subroutine Global_MALA_move_base(nsigma, Flip_list)
+      Subroutine Global_MALA_move_base(nsigma, rng, Flip_list)
 
          Implicit none
         Type(Fields), intent(in) :: nsigma
+        Type(legacy_rng_t), intent(inout) :: rng
          Integer                   , INTENT(OUT) :: Flip_list(:,:)
 
          Logical, save              :: first_call=.True.
@@ -1087,10 +1092,11 @@
 !>  the initial field
 !> \endverbatim
 !--------------------------------------------------------------------
-          Subroutine  Hamiltonian_set_nsigma_base(nsigma, Initial_field)
+          Subroutine  Hamiltonian_set_nsigma_base(nsigma, rng, Initial_field)
              Implicit none
 
             Type(Fields), intent(inout) :: nsigma
+            Type(legacy_rng_t), intent(inout) :: rng
              Complex (Kind=Kind(0.d0)), allocatable, dimension(:,:), Intent(INOUT) :: Initial_field
 
              !  Consider  when we implement  different debugging  levels

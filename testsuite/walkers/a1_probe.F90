@@ -76,7 +76,7 @@ Program a1_probe
   Close(out)
   Do iw = 1, size(walkers)
      Call Walker_activate(walkers(iw))
-     Call Fields_out(walkers(iw)%sigma, Group_Comm, walkers(iw)%logical_id, walkers(iw)%parameter_group)
+     Call Fields_out(walkers(iw)%sigma, Group_Comm, walkers(iw)%rng, walkers(iw)%logical_id, walkers(iw)%parameter_group)
      Call Walker_deactivate(walkers(iw))
   Enddo
   Call QMC_finalize(walkers, nbins)

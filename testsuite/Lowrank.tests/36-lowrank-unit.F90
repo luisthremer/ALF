@@ -59,6 +59,7 @@ module lowrank_unit_harness
         &                        Lowrank_current_N_delay, Lowrank_set_N_delay
    implicit none
    Type(local_update_t), target :: work_local
+   Type(legacy_rng_t), target :: test_rng
 
    integer, parameter :: dp = kind(0.d0)
 
@@ -265,7 +266,7 @@ contains
          ratio = cmplx(1.d0, 0.d0, dp)
          phase = cmplx(1.d0, 0.d0, dp)
          mode  = "Intermediate"
-         call Upgrade2([field_view_t(trial,updates=work_local)], std_Gwork, n_op, nt, phase, HS_new, ratio, 1.d0, 1.d0, toggle, mode)
+         call Upgrade2([field_view_t(trial,test_rng,0,updates=work_local)], std_Gwork, n_op, nt, phase, HS_new, ratio, 1.d0, 1.d0, toggle, mode)
          return
       endif
       ! delayed or submatrix. A drop of the pending count = a flush inside Lowrank_propose
@@ -326,7 +327,7 @@ contains
       prev = cmplx(1.d0, 0.d0, dp)
       mode = "Final"
       call Local_update_pick('delayed')
-      call Upgrade2([field_view_t(trial,updates=work_local)], G, n_op, nt, phase, hs_new, prev, 1.d0, 1.d0, toggle, mode, .false.)
+      call Upgrade2([field_view_t(trial,test_rng,0,updates=work_local)], G, n_op, nt, phase, hs_new, prev, 1.d0, 1.d0, toggle, mode, .false.)
       call Local_update_pick('standard')
    end subroutine upgrade_lr
 
@@ -373,8 +374,8 @@ contains
 
    complex(dp) function crandn()
       real(dp) :: x, y
-      x = rang_wrap()
-      y = rang_wrap()
+      x = test_rng%gaussian()
+      y = test_rng%gaussian()
       crandn = cmplx(x, y, dp) / sqrt(2.d0)
    end function crandn
 
@@ -396,7 +397,7 @@ contains
       Qinv = Q
       call invert(Qinv)
       do j = 1, n
-         x = 8.d0 * ranf_wrap() - 4.d0
+         x = 8.d0 * test_rng%uniform() - 4.d0
          Q(:,j) = Q(:,j) * exp(x)
       enddo
       A = matmul(Q, Qinv)
@@ -455,7 +456,7 @@ contains
       integer :: i, j, tmp
       perm = [(i, i = 1, size(perm))]
       do i = size(perm), 2, -1
-         j = 1 + int(real(i, dp) * ranf_wrap())
+         j = 1 + int(real(i, dp) * test_rng%uniform())
          if (j > i) j = i
          tmp = perm(i); perm(i) = perm(j); perm(j) = tmp
       enddo
@@ -581,22 +582,22 @@ contains
          do n = 1, M_ops
             select case (trial%local_type(n))
             case (1)
-               if (ranf_wrap() < 0.5d0) then
+               if (test_rng%uniform() < 0.5d0) then
                   trial%f(n,nt) = cmplx(-1.d0, 0.d0, dp)
                else
                   trial%f(n,nt) = cmplx( 1.d0, 0.d0, dp)
                endif
             case (2)
-               k = 1 + int(4.d0 * ranf_wrap())
+               k = 1 + int(4.d0 * test_rng%uniform())
                if (k > 4) k = 4
                trial%f(n,nt) = cmplx(disc(k), 0.d0, dp)
             case (4)
-               k = 1 + int(4.d0 * ranf_wrap())
+               k = 1 + int(4.d0 * test_rng%uniform())
                if (k > 4) k = 4
                ! |Im| <= 0.4 initially, one flip (Amplitude 1) moves it by <= 0.5: 1 + Im > 0 (real phi)
-               trial%f(n,nt) = cmplx(disc(k), 0.8d0 * ranf_wrap() - 0.4d0, dp)
+               trial%f(n,nt) = cmplx(disc(k), 0.8d0 * test_rng%uniform() - 0.4d0, dp)
             case default
-               trial%f(n,nt) = cmplx(3.d0 * ranf_wrap() - 1.5d0, 0.d0, dp)
+               trial%f(n,nt) = cmplx(3.d0 * test_rng%uniform() - 1.5d0, 0.d0, dp)
             end select
          enddo
       enddo
@@ -910,15 +911,17 @@ contains
       ! The configuration depends on the case only (mz_illcond reuses mz's configuration;
       ! bonds_skip reuses tv_bond's; bonds_illcond uses tv_bond's seed at its own Ndim).
       if (case_id == CASE_MZ_ILLCOND) then
-         call Ranset([1000 + 17 * CASE_MZ])
+         call test_rng%fresh(1000 + 17 * CASE_MZ,0,0)
       elseif (case_id == CASE_BONDS_SKIP .or. case_id == CASE_BONDS_ILLCOND) then
-         call Ranset([1000 + 17 * CASE_TV_BOND])
+         call test_rng%fresh(1000 + 17 * CASE_TV_BOND,0,0)
       else
-         call Ranset([1000 + 17 * case_id])
+         call test_rng%fresh(1000 + 17 * case_id,0,0)
       endif
       call setup_case(trial, case_id)
       lane(1)%sigma => trial
       lane(1)%updates => work_local
+      lane(1)%rng => test_rng
+      lane(1)%logical_id = 0
       n_proposals = 0; n_accepted = 0; n_repeat_flush = 0; n_skipped = 0
       cond_Q_max = 0.d0; cond_S_max = 0.d0; cond_1pA_last = 0.d0
 
@@ -976,13 +979,13 @@ contains
                n_skipped = n_skipped + 1
             else
             ! ---- proposal (drawn once, shared) and fixed decision ----
-            hs_new = trial%flip(n,nt)
-            accept = ranf_wrap() < ACCEPT_FRACTION
+            hs_new = trial%flip(n,nt,test_rng)
+            accept = test_rng%uniform() < ACCEPT_FRACTION
             n_proposals = n_proposals + 1
             if (accept) n_accepted = n_accepted + 1
             ! Engines may consume random numbers (Upgrade2 does); keep the proposal
             ! stream independent of the engines.
-            call random_seed(get=rng_state)
+            call test_rng%export(rng_state)
 
             ! ---- reference: Upgrade2 Intermediate on G_ref or a copy ----
             trial%f(n,nt) = hs_old
@@ -1015,7 +1018,7 @@ contains
             else
                trial%f(n,nt) = hs_old
             endif
-            call random_seed(put=rng_state)
+            call test_rng%restore(rng_state,0,0)
             endif   ! not skipped
 
             if (dir == 1) then
@@ -1102,7 +1105,7 @@ end module lowrank_unit_harness
 ! delayed scheme reports it with exactly one info line.
 module lowrank_eligibility_section
   Use field_state_mod, only: field_view_t, local_update_t
-   use lowrank_unit_harness, only: work_local, dp, clear_case, info_path, SUBMATRIX_RANKN, Op_V, Ndim, N_FL, publish_model
+   use lowrank_unit_harness, only: work_local, test_rng, dp, clear_case, info_path, SUBMATRIX_RANKN, Op_V, Ndim, N_FL, publish_model
    use Operator_mod
    use Predefined_Int
    use Lowrank_update_mod, only: Lowrank_init, Lowrank_finalize, Lowrank_active, &
@@ -1329,11 +1332,11 @@ end module lowrank_eligibility_section
 ! (delayed and submatrix),
 ! each on its own G copy and its own field values. The proposals hit random
 ! vertices, so sites repeat within a block (rank-N submatrix: no flush, one M-form accept formula). Asserted: identical toggle sequence and
-! fields, |Delta Phase| <= PHASE_TOL, the same next ranf_wrap() value (same RNG consumption),
+! fields, |Delta Phase| <= PHASE_TOL, the same next test_rng%uniform() value (same RNG consumption),
 ! and G after the final flush (and Lowrank_current_G before it) within TOL_UNIT.
 module lowrank_kernel_equiv_section
   Use field_state_mod, only: field_view_t, local_update_t
-   use lowrank_unit_harness, only: work_local, dp, TOL_UNIT, N_SLICES, N_DELAY_LIST, N_NDELAY, CASE_MZ, &
+   use lowrank_unit_harness, only: work_local, test_rng, dp, TOL_UNIT, N_SLICES, N_DELAY_LIST, N_NDELAY, CASE_MZ, &
         &                          M_ops, setup_case, random_initial_G, clear_case, upgrade_lr
    use Hamiltonian_main, only: Ndim, N_FL
    use upgrade_mod
@@ -1376,7 +1379,7 @@ contains
       allocate(rng_state(k_seed))
       do isch = 1, size(eq_scheme)
       do id = 1, N_NDELAY
-         call Ranset([1000 + 17 * CASE_MZ])
+         call test_rng%fresh(1000 + 17 * CASE_MZ,0,0)
          call setup_case(trial, CASE_MZ)
          allocate(G0(Ndim,Ndim,N_FL), Ga(Ndim,Ndim,N_FL), Gb(Ndim,Ndim,N_FL), Aex(Ndim,Ndim,N_FL), Gcur(Ndim,Ndim))
          do nf = 1, N_FL
@@ -1384,34 +1387,34 @@ contains
          enddo
          ! Proposals, drawn once (relative to the initial configuration)
          do k = 1, N_PROP_EQ
-            n_eq(k)  = min(M_ops,    1 + int(real(M_ops, dp)    * ranf_wrap()))
-            nt_eq(k) = min(N_SLICES, 1 + int(real(N_SLICES, dp) * ranf_wrap()))
-            hs_eq(k) = trial%flip(n_eq(k), nt_eq(k))
+            n_eq(k)  = min(M_ops,    1 + int(real(M_ops, dp)    * test_rng%uniform()))
+            nt_eq(k) = min(N_SLICES, 1 + int(real(N_SLICES, dp) * test_rng%uniform()))
+            hs_eq(k) = trial%flip(n_eq(k), nt_eq(k),test_rng)
          enddo
          phase0 = cmplx(cos(0.3d0), sin(0.3d0), dp)
          f_save = trial%f
-         call random_seed(get=rng_state)
+         call test_rng%export(rng_state)
 
          ! ---- pass A: Upgrade2, mode Final ----
          Ga = G0
          phase_a = phase0
          do k = 1, N_PROP_EQ
             prev = cmplx(1.d0, 0.d0, dp)
-            call Upgrade2([field_view_t(trial,updates=work_local)], Ga, n_eq(k), nt_eq(k), phase_a, hs_eq(k), prev, 1.d0, 1.d0, tog_a(k), mode)
+            call Upgrade2([field_view_t(trial,test_rng,0,updates=work_local)], Ga, n_eq(k), nt_eq(k), phase_a, hs_eq(k), prev, 1.d0, 1.d0, tog_a(k), mode)
          enddo
-         next_a = ranf_wrap()
+         next_a = test_rng%uniform()
          f_a = trial%f
 
          ! ---- pass B: Upgrade2 through the low-rank variant, same RNG state and fields ----
          trial%f = f_save
-         call random_seed(put=rng_state)
+         call test_rng%restore(rng_state,0,0)
          call Lowrank_init(trim(eq_scheme(isch)), N_DELAY_LIST(id))
          Gb = G0
          phase_b = phase0
          do k = 1, N_PROP_EQ
             call upgrade_lr(trial, Gb, n_eq(k), nt_eq(k), phase_b, hs_eq(k), tog_b(k))
          enddo
-         next_b = ranf_wrap()
+         next_b = test_rng%uniform()
          n_pend_end = Lowrank_pending()
          gmax = maxval(abs(Ga))
          gerr_cur = 0.d0
@@ -1460,7 +1463,7 @@ end module lowrank_kernel_equiv_section
 ! lowrank_auto_terminate below.
 module lowrank_auto_section
   Use field_state_mod, only: field_view_t, local_update_t
-   use lowrank_unit_harness, only: work_local, dp, TOL_UNIT, CASE_MZ, CASE_MIXED, M_ops, setup_case, random_initial_G, &
+   use lowrank_unit_harness, only: work_local, test_rng, dp, TOL_UNIT, CASE_MZ, CASE_MIXED, M_ops, setup_case, random_initial_G, &
         &                          clear_case, run_case, cand_set_nd, n_cap_bad, max_pend_cols, info_path, upgrade_lr, &
         &                          H_DELAYED => SCHEME_DELAYED, H_SUBMATRIX => SCHEME_SUBMATRIX
    use lowrank_eligibility_section, only: info_has_line, info_count_line
@@ -1573,8 +1576,10 @@ contains
       complex(dp), intent(inout) :: G(:,:,:), phase
       integer :: n
       logical :: toggle
+      complex(dp) :: proposed
       do n = 1, M_ops
-         call upgrade_lr(trial, G, n, 1, phase, trial%flip(n, 1), toggle)
+         proposed = trial%flip(n, 1,test_rng)
+         call upgrade_lr(trial, G, n, 1, phase, proposed, toggle)
       enddo
       call Lowrank_flush(work_local%pending, G)
    end subroutine tune_slice
@@ -1827,7 +1832,7 @@ contains
       call Lowrank_init('delayed', 0)
       select case (mode)
       case ('pending')
-         hs_new = trial%flip(1, 1)
+         hs_new = trial%flip(1, 1,test_rng)
          call Lowrank_propose(work_local%pending, trial, G, 1, 1, hs_new, ratio)
          call Lowrank_accept(work_local%pending, trial, G, 1, 1, hs_new)
          if (Lowrank_pending() /= 1) then
@@ -1855,12 +1860,12 @@ end module lowrank_auto_section
 ! of WRAPGRUP / WRAPGRDO without MALA and S0: the Local_flush slice bracket, Local_wrap N_Type 1 / 2, the proposal
 ! trial%flip, a draw that skips some vertices, Upgrade2 in mode Final with explicit_g = .false.; N_SLICES slices from
 ! a random G0 (random_initial_G), up and down. Asserted per row: the same accept / reject sequence and fields, the
-! same next ranf_wrap() value (same random-number consumption: the replay order), |Delta Phase| <= SLOT_TOL and the
+! same next test_rng%uniform() value (same random-number consumption: the replay order), |Delta Phase| <= SLOT_TOL and the
 ! flushed G within SLOT_TOL (relative to max |G|). Control row: the candidate does the N_Type 1 wrap of the first vertex
 ! of the first slice in the wrong direction; that row must differ, else the comparison would not see a wrong variant.
 module lowrank_slot_section
   Use field_state_mod, only: field_view_t, local_update_t
-   use lowrank_unit_harness, only: work_local, dp, N_SLICES, M_ops, setup_case, random_initial_G, clear_case, case_name, &
+   use lowrank_unit_harness, only: work_local, test_rng, dp, N_SLICES, M_ops, setup_case, random_initial_G, clear_case, case_name, &
         &                          CASE_MZ, CASE_MIXED, CASE_ASYM, CASE_TV_BOND, CASE_KONDO_J, CASE_SP_TYPE4, CASE_BIGOP
    use Hamiltonian_main, only: Ndim, N_FL
    use upgrade_mod, only: Upgrade2
@@ -1900,7 +1905,7 @@ contains
       do it = 1, N_SLICES
          nt = it
          if (dir < 0) nt = N_SLICES + 1 - it
-         call Local_flush([field_view_t(trial,updates=work_local)], G, Ndim, N_FL, 1, LOCAL_SLICE_BEGIN)
+         call Local_flush([field_view_t(trial,test_rng,0,updates=work_local)], G, Ndim, N_FL, 1, LOCAL_SLICE_BEGIN)
          do i = 1, M_ops
             n = i
             if (dir < 0) n = M_ops + 1 - i
@@ -1908,26 +1913,26 @@ contains
             if (control .and. it == 1 .and. i == 1) d1 = -dir
             hs(1) = trial%f(n, nt)
             if (dir > 0) then
-               Call Local_wrap([field_view_t(trial,updates=work_local)], G, Ndim, N_FL, 1, n, nt, hs, 1, d1, .false.)
+               Call Local_wrap([field_view_t(trial,test_rng,0,updates=work_local)], G, Ndim, N_FL, 1, n, nt, hs, 1, d1, .false.)
             else
-               Call Local_wrap([field_view_t(trial,updates=work_local)], G, Ndim, N_FL, 1, n, nt, hs, 2, -1, .false.)
+               Call Local_wrap([field_view_t(trial,test_rng,0,updates=work_local)], G, Ndim, N_FL, 1, n, nt, hs, 2, -1, .false.)
             endif
-            if (ranf_wrap() < PROPOSE_PROB) then
-               hs_new = trial%flip(n, nt)
+            if (test_rng%uniform() < PROPOSE_PROB) then
+               hs_new = trial%flip(n, nt,test_rng)
                prev = cmplx(1.d0, 0.d0, dp)
-               call Upgrade2([field_view_t(trial,updates=work_local)], G, n, nt, phase, hs_new, prev, 1.d0, 1.d0, acc, mode, .false.)
+               call Upgrade2([field_view_t(trial,test_rng,0,updates=work_local)], G, n, nt, phase, hs_new, prev, 1.d0, 1.d0, acc, mode, .false.)
                nprop = nprop + 1
                if (nprop > MAX_PROP) error stop 'slot_run: MAX_PROP too small'
                tog(nprop) = acc
             endif
             if (dir > 0) then
-               Call Local_wrap([field_view_t(trial,updates=work_local)], G, Ndim, N_FL, 1, n, nt, hs, 2, +1, .false.)
+               Call Local_wrap([field_view_t(trial,test_rng,0,updates=work_local)], G, Ndim, N_FL, 1, n, nt, hs, 2, +1, .false.)
             else
                hs(1) = trial%f(n, nt)      ! the field after the update
-               Call Local_wrap([field_view_t(trial,updates=work_local)], G, Ndim, N_FL, 1, n, nt, hs, 1, d1, .false.)
+               Call Local_wrap([field_view_t(trial,test_rng,0,updates=work_local)], G, Ndim, N_FL, 1, n, nt, hs, 1, d1, .false.)
             endif
          enddo
-         call Local_flush([field_view_t(trial,updates=work_local)], G, Ndim, N_FL, 1, LOCAL_SLICE_END)
+         call Local_flush([field_view_t(trial,test_rng,0,updates=work_local)], G, Ndim, N_FL, 1, LOCAL_SLICE_END)
       enddo
    end subroutine slot_run
 
@@ -1949,7 +1954,7 @@ contains
       call Get_seed_Len(k_seed)
       allocate(rng_state(k_seed))
       do ic = 1, size(SLOT_CASES)
-         call Ranset([2000 + 31 * SLOT_CASES(ic)])
+         call test_rng%fresh(2000 + 31 * SLOT_CASES(ic),0,0)
          call setup_case(trial, SLOT_CASES(ic))
          allocate(G0(Ndim,Ndim,N_FL), Gr(Ndim,Ndim,N_FL), Gc(Ndim,Ndim,N_FL), Aex(Ndim,Ndim,N_FL))
          do nf = 1, N_FL
@@ -1957,17 +1962,17 @@ contains
          enddo
          phase0 = cmplx(cos(0.3d0), sin(0.3d0), dp)
          f_save = trial%f
-         call random_seed(get=rng_state)
+         call test_rng%export(rng_state)
          do idir = 1, 2
             dir = 3 - 2 * idir
             ! reference: the variant standard
             trial%f = f_save
-            call random_seed(put=rng_state)
+            call test_rng%restore(rng_state,0,0)
             call Local_update_pick('standard')
             Gr = G0
             phase_r = phase0
             call slot_run(trial, Gr, phase_r, dir, tog_r, np_r, .false.)
-            next_r = ranf_wrap()
+            next_r = test_rng%uniform()
             f_ref = trial%f
             do iv = 1, size(VARIANTS)
                ! id = 0: the control row (delayed only, N_delay = 3, a wrong wrap)
@@ -1977,13 +1982,13 @@ contains
                   nd = 3
                   if (id > 0) nd = SLOT_NDELAY(id)
                   trial%f = f_save
-                  call random_seed(put=rng_state)
+                  call test_rng%restore(rng_state,0,0)
                   call Lowrank_init(trim(VARIANTS(iv)), nd)
                   call Local_update_pick(trim(VARIANTS(iv)))
                   Gc = G0
                   phase_c = phase0
                   call slot_run(trial, Gc, phase_c, dir, tog_c, np_c, ctrl)
-                  next_c = ranf_wrap()
+                  next_c = test_rng%uniform()
                   call Lowrank_finalize()
                   call Local_update_pick('standard')
                   gerr = maxval(abs(Gc - Gr)) / maxval(abs(Gr))
@@ -2043,6 +2048,7 @@ program lowrank_unit
    call MPI_Init(ierr)
    call Set_Group_Comm(MPI_COMM_WORLD)
 #endif
+   call test_rng%fresh(4711,0,0)
    call Fields_init(1.d0)
    ! The host variants of the slot local_update (no Setup_accel here); Upgrade2 runs the variant standard
    call Lowrank_declare_settings()

@@ -57,7 +57,7 @@ Module qmc_walker_mod
   !> declare their dummy arguments ALLOCATABLE.
   !>
   !> Each walker owns sigma from initialisation through checkpoint, including
-  !> any restart cache. Only the serial intrinsic RNG needs switching. Group
+  !> any restart cache. Draws use explicit handles with no stream switching. Group
   !> calls pass the walkers' fields directly (ADR 0012). A lane is transient.
   !--------------------------------------------------------------------
 
@@ -72,7 +72,7 @@ Module qmc_walker_mod
   Use lowrank_update_mod, only: Lowrank_assert_flushed
   Use Fields_mod, only: Fields
   Use field_state_mod, only: field_view_t, local_update_t
-  Use Random_Wrap, only: legacy_rng_t, Legacy_resume, Legacy_suspend
+  Use Random_Wrap, only: legacy_rng_t
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
   Use accel_config_mod, only: Accel_declare_number, Accel_get_int, ACCEL_STABLE
   Use Langevin_HMC_mod, only: Langevin_HMC_type
@@ -110,7 +110,7 @@ Module qmc_walker_mod
      Integer,                   Dimension(:),     Allocatable :: Stab_nt
      Class (UDV_State),         Dimension(:,:),   Allocatable :: udvst
      ! Stable identity within a parameter set. The file suffix is logical_id.
-     Integer :: parameter_group, logical_id=0
+     Integer :: parameter_group=0, logical_id=0
      Type(Fields) :: sigma
      Type(Langevin_HMC_type) :: Langevin_HMC, Metropolis_Langevin
      Type(local_update_t) :: updates
@@ -125,7 +125,7 @@ Module qmc_walker_mod
 
   public :: Walker_gather, Walker_scatter
   public :: Walker_layout, Walker_alloc, Walker_dealloc, Walker_init_stack, Walker_init_GR, &
-       &    Walker_set_nwrap, Reset_udv, Walker_activate, Walker_deactivate
+       &    Walker_set_nwrap, Reset_udv, Walker_view, Walker_activate, Walker_deactivate
   public :: Walker_declare_settings, Walker_group_check, Walker_group_size, Walker_group_count, Walker_group_first, &
        &    Walker_group_last, Walker_group_enter, Walker_group_leave, Walker_select, Walker_release
 
@@ -229,23 +229,33 @@ Module qmc_walker_mod
 
     !--------------------------------------------------------------------
     !> @brief
-    !> Resume the serial intrinsic stream of this walker if switching streams.
+    !> Bind a non-owning view to one walker. Its lifetime ends before the caller
+    !> releases the walker or changes the group.
+    Function Walker_view(walker) result(view)
+      Type(qmc_walker_t), target, intent(in) :: walker
+      Type(field_view_t) :: view
+      view%sigma => walker%sigma
+      view%rng => walker%rng
+      view%updates => walker%updates
+      view%logical_id = walker%logical_id
+      view%parameter_group = walker%parameter_group
+    End Function Walker_view
+
+    !> @brief Check stream identity at the existing algorithm boundary.
     Subroutine Walker_activate(walker)
       Type (qmc_walker_t), intent(inout) :: walker
 
-      If (get_N_walkers() == 1) return
-      Call Legacy_resume(walker%rng)
+      If (.not.walker%rng%owns(walker%parameter_group,walker%logical_id)) Call Group_error("Wrong stream owner")
     end Subroutine Walker_activate
 
     !--------------------------------------------------------------------
     !> @brief
-    !> Save the serial stream. No low-rank update may be pending here.
+    !> Neither a prepared draw nor a low-rank update may be pending here.
     Subroutine Walker_deactivate(walker)
       Type (qmc_walker_t), intent(inout) :: walker
 
       Call Lowrank_assert_flushed("Walker_deactivate", walker%updates%pending)
-      If (get_N_walkers() == 1) return
-      Call Legacy_suspend(walker%rng)
+      If (.not.walker%rng%idle()) Call Group_error("Pending decision")
     end Subroutine Walker_deactivate
 
     !--------------------------------------------------------------------
@@ -461,10 +471,7 @@ Module qmc_walker_mod
             group(iw)%batch%member=.true.
             work%green(:,:,:,iw) = group(iw)%GR
             work%phase(iw) = group(iw)%Phase
-            work%views(iw)%logical_id = group(iw)%logical_id
-            group(1)%batch%views(iw)%updates => group(iw)%updates
-            group(1)%batch%views(iw)%sigma => group(iw)%sigma
-            group(1)%batch%views(iw)%rng => group(iw)%rng
+            group(1)%batch%views(iw) = Walker_view(group(iw))
          Enddo
       End associate
     end Subroutine Walker_gather
@@ -482,6 +489,7 @@ Module qmc_walker_mod
          Do iw=1,size(group)
             If (.not.group(iw)%batch%member) Call Group_error("Inactive group member")
             If (work%views(iw)%logical_id /= group(iw)%logical_id .or. &
+                 & work%views(iw)%parameter_group /= group(iw)%parameter_group .or. &
                  & .not.associated(work%views(iw)%updates,group(iw)%updates) .or. &
                  & .not.associated(work%views(iw)%sigma,group(iw)%sigma) .or. &
                  & .not.associated(work%views(iw)%rng,group(iw)%rng)) Call Group_error("Changed group order")

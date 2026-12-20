@@ -87,7 +87,7 @@ Program Test_slot_forces
   Call set_NBin(1)
   Call set_Ltau(0)
   Call Setup_model(N_op)
-  Call Setup_fields(w%sigma, N_op)
+  Call Setup_fields(w%sigma, N_op, w%rng)
   Call ham%Alloc_obs(0)
   Call Setup_update_schemes(w%sigma, N_op, 'info')
   Call Control_init(Group_Comm)

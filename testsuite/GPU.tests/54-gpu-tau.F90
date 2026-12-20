@@ -98,7 +98,7 @@ Program Test_gpu_tau
   Call set_NBin(1)            ! the start-up check of P2.8 needs at least one bin
   Call set_Ltau(1)
   Call Setup_model(N_op)
-  Call Setup_fields(walker%sigma, N_op)
+  Call Setup_fields(walker%sigma, N_op, walker%rng)
   Call ham%Alloc_obs(1)
   Call Setup_update_schemes(walker%sigma, N_op, 'info')
   Call Walker_layout(walker, Ltrot, nwrap)

@@ -49,7 +49,7 @@
       Use WaveFunction_mod
       Use Lattices_v3
       Use MyMats
-      Use Random_Wrap
+      Use Random_Wrap, only: legacy_rng_t
       Use Files_mod
       Use Matrix
       Use Observables
@@ -519,12 +519,13 @@
 !> The move will be carried out with prbablity  T0 ( sigma -> sigma_new ).   If T0 ( sigma -> sigma_new ) > Ranf
 !> then T0_Proposal_ratio  will be initialized. Otherwise the latter quantity is set to zero.
 !--------------------------------------------------------------------
-        Subroutine Global_move_tau(nsigma, T0_Proposal_ratio, S0_ratio, &
+        Subroutine Global_move_tau(nsigma, rng, T0_Proposal_ratio, S0_ratio, &
              &                     Flip_list, Flip_length,Flip_value,ntau)
 
 
           Implicit none
           Type(Fields), intent(in) :: nsigma
+          Type(legacy_rng_t), intent(inout) :: rng
           Real (Kind= kind(0.d0)),INTENT(OUT) :: T0_Proposal_ratio, S0_ratio
           Integer                ,INTENT(OUT) :: Flip_list(:)
           Complex (Kind= Kind(0.d0)),INTENT(out) :: Flip_value(:)
@@ -544,7 +545,7 @@
 
           Allocate (Isigma1(Latt%N), Isigma2(Latt%N), Isigma3(Latt%N) )
 
-          I  =  nranf(Latt%N)
+          I  =  rng%choose(Latt%N)
           Flip_length = 4
           S0_Matter = 1.d0
           do n = 1,4
@@ -578,14 +579,14 @@
                 CALL Terminate_on_error(ERROR_HAMILTONIAN,__FILE__,__LINE__)
              end select
              Flip_list(n)  = n_op
-             Flip_value(n) = nsigma%flip(n_op,ntau)  
+             Flip_value(n) = nsigma%flip(n_op,ntau,rng)
           enddo
           If ( I == Latt%N )   then
              Flip_length   = 5
              n             = 5
              n_op          = Field_list(Latt%N,3,4)
              Flip_list (n) = n_op
-             Flip_value(n) = nsigma%flip(n_op,ntau)  
+             Flip_value(n) = nsigma%flip(n_op,ntau,rng)
           endif
 
           If (Projector) then
@@ -617,7 +618,7 @@
 
           T0_Proposal       =  1.d0 - 1.d0/(1.d0+S0_Matter)
           !  Move acceptance probability.
-          If ( T0_Proposal > Ranf_wrap() )  then
+          If ( T0_Proposal > rng%uniform() )  then
              T0_Proposal_ratio =  1.d0 / S0_Matter
              !T0_Proposal       =  1.d0
              !T0_Proposal_ratio =  1.d0
@@ -1178,13 +1179,14 @@ Integer,  allocatable  :: Isigma(:), Isigmap1(:)
 !>  the initial field
 !> \endverbatim
 !--------------------------------------------------------------------
-      Subroutine  Hamiltonian_set_nsigma(nsigma, Initial_field)
+      Subroutine  Hamiltonian_set_nsigma(nsigma, rng, Initial_field)
 
         ! The user can set the initial configuration
 
         Implicit none
 
         Type(Fields), intent(inout) :: nsigma
+        Type(legacy_rng_t), intent(inout) :: rng
         Complex (Kind=Kind(0.d0)), allocatable, dimension(:,:), Intent(INOUT) :: Initial_field
 
         ! Local
@@ -1203,7 +1205,7 @@ Integer,  allocatable  :: Isigma(:), Isigmap1(:)
               do I = 1,Latt%N
                  nc = Field_list(I,3,3)
                  Initial_field(nc,nt) = cmplx(1.D0, 0.d0,Kind(0.d0))
-                 if ( ranf_wrap()  > 0.5D0 ) Initial_field(nc,nt)  = cmplx(-1.D0,0.d0,Kind(0.d0))
+                 if ( rng%uniform()  > 0.5D0 ) Initial_field(nc,nt)  = cmplx(-1.D0,0.d0,Kind(0.d0))
               enddo
            enddo
         endif
@@ -1225,7 +1227,7 @@ Integer,  allocatable  :: Isigma(:), Isigmap1(:)
            Do nt = 1,Ltrot
               Do I = 1,Latt%N
                  Isigma(I) = 1
-                 if ( ranf_wrap()  > 0.5D0 ) Isigma(I)  = -1
+                 if ( rng%uniform()  > 0.5D0 ) Isigma(I)  = -1
               enddo
               Do I = 1,Latt%N
                  Do n_orientation = 1,2

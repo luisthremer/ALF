@@ -73,8 +73,8 @@ Program Test_walker
   Call w1%sigma%make(2, 3, shared=.true.)
   w1%sigma%f = cmplx(1.d0, 0.d0, kind(0.d0))
   w1%sigma%restart_cache = [1.d0, 3.d0]
-  Call random_seed(put=seed1)
-  Call random_number(x)                  ! walker 1 draws its first number
+  Call w1%rng%restore(seed1,0,0)
+  x = w1%rng%uniform()                  ! walker 1 draws its first number
   Call Walker_deactivate(w1)
   Call check(allocated(w1%sigma%f) .and. .not. allocated(w1%sigma%local_type), "walker retains its fields")
 
@@ -85,13 +85,14 @@ Program Test_walker
   Call check(.not. Fields_views_valid([field_view_t()], 1), "missing fields")
   w2%sigma%restart_cache = [2.d0, 4.d0]
   w2%sigma%f = cmplx(-1.d0, 0.d0, kind(0.d0))
-  Call random_seed(put=seed2)
-  Call random_number(x)                  ! walker 2 uses another stream
+  w2%logical_id = 1
+  Call w2%rng%restore(seed2,0,1)
+  x = w2%rng%uniform()                  ! walker 2 uses another stream
   Call Walker_deactivate(w2)
 
   Call Walker_activate(w1)
   Call check(all(w1%sigma%f == cmplx(1.d0, 0.d0, kind(0.d0))), "fields of walker 1")
-  Call random_number(x)
+  x = w1%rng%uniform()
   Call check(x == x_ref(2), "random stream of walker 1 continues bitwise")
   Call Walker_deactivate(w1)
   Call Walker_activate(w2)

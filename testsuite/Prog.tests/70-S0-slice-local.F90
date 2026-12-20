@@ -23,7 +23,7 @@ Program Test_S0_slice_local
 #endif
   Use Hamiltonian_main
   Use Fields_mod, only: Fields_init
-  Use Random_Wrap, only: Ranset
+  Use Random_Wrap, only: legacy_rng_t
   Implicit None
   Type(Fields) :: trial
 
@@ -31,6 +31,7 @@ Program Test_S0_slice_local
   Integer, parameter :: N_CONF = 3         ! random field configurations
   Real (Kind=dp), parameter :: TOL = 1.d-12
   Character (len=64) :: name, s0_kind
+  Type(legacy_rng_t) :: rng
   Integer :: unit_para, nop, n, k, nt, it, a, b, iconf, n_pairs, n_coupled, n_nontrivial, seed(1), nts(3), a1, b1, nt1
   Complex (Kind=dp), allocatable :: hs(:)
   Real (Kind=dp), allocatable :: r_up(:)
@@ -71,7 +72,7 @@ Program Test_S0_slice_local
   Call Setup_flavor_map()
   Call Fields_init(1.d0)
   seed(1) = 4782347
-  Call Ranset(seed)
+  Call rng%fresh(seed(1),0,0)
 
   nop = size(Op_V, 1)
   Call trial%make(nop, Ltrot)
@@ -88,7 +89,7 @@ Program Test_S0_slice_local
   do nt = 1, Ltrot
      do n = 1, nop
         do k = 1, 1 + mod(n + 7*nt + iconf, 3)
-           trial%f(n,nt) = trial%flip(n,nt)
+           trial%f(n,nt) = trial%flip(n,nt,rng)
         enddo
      enddo
   enddo
@@ -98,13 +99,13 @@ Program Test_S0_slice_local
         if (nt == nts(it-1)) cycle
      endif
      do b = 1, nop
-        hs(b)   = trial%flip(b,nt)           ! depends on field b only (Fields_flip)
+        hs(b)   = trial%flip(b,nt,rng)           ! depends on field b only (Fields_flip)
         r_up(b) = ham%S0(trial, b, nt, hs(b))        ! up-front order: all fields of the slice as at the start
         if (abs(r_up(b) - 1.d0) > TOL) n_nontrivial = n_nontrivial + 1
      enddo
      do a = 1, nop
         f_a = trial%f(a,nt)
-        trial%f(a,nt) = trial%flip(a,nt)    ! field a updated first (sequential order)
+        trial%f(a,nt) = trial%flip(a,nt,rng)    ! field a updated first (sequential order)
         do b = 1, nop
            if (b == a) cycle
            r_seq = ham%S0(trial, b, nt, hs(b))

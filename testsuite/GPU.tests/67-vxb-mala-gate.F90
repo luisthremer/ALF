@@ -131,7 +131,7 @@ contains
     Call set_NBin(1)
     Call set_Ltau(1)
     Call Setup_model(N_op)
-    Call Setup_fields(walker%sigma, N_op)
+    Call Setup_fields(walker%sigma, N_op, walker%rng)
     Call Setup_update_schemes(walker%sigma, N_op, 'info')
   end Subroutine setup_model_for_run
 

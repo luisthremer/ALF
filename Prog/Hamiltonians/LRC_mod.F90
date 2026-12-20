@@ -48,7 +48,7 @@
       use runtime_error_mod
       Use Lattices_v3
       Use MyMats
-      Use Random_wrap
+      Use Random_Wrap, only: legacy_rng_t
       Use Natural_Constants, only: Eps_small
       use iso_fortran_env, only: output_unit, error_unit
 
@@ -486,7 +486,7 @@
 !>  Imaginary time step
 !> \endverbatim
 !--------------------------------------------------------------------
-      Subroutine LRC_draw_field(Percent_change, Dtau, A_old, A_new,N_SUN)
+      Subroutine LRC_draw_field(Percent_change, Dtau, A_old, A_new,N_SUN,rng)
 
 
         Implicit none
@@ -496,16 +496,17 @@
         Real (Kind=Kind(0.d0)), Intent(IN) , dimension(:) :: A_old
         Real (Kind=Kind(0.d0)), Intent(OUT), dimension(:) :: A_new
 
+        Type(legacy_rng_t), intent(inout) :: rng
         Integer :: n, n1, m
         Real (Kind=Kind(0.d0)) :: Alpha, Beta
 
         M    =  Size(E_int,1)
         do n = 1,M
-           if ( ranf_wrap() <= Percent_change )  then
+           if ( rng%uniform() <= Percent_change )  then
               ! X = Dtau/E_int(n)
               ! X = rang(iseed)/sqrt(2.d0*gk)
               ! Distribution of X is P(X) = sqrt(gk/3.141)* exp(-gk*x**2)
-              A_tmp(n) = rang_wrap()*2.d0*sqrt(E_int(n)/(2.d0*Dtau*real(N_SUN,kind(0.d0)) ))
+              A_tmp(n) = rng%gaussian()*2.d0*sqrt(E_int(n)/(2.d0*Dtau*real(N_SUN,kind(0.d0)) ))
            else
               A_tmp(n) = 0.d0
               do n1 = 1,Size(E_int,1)

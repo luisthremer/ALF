@@ -219,36 +219,39 @@ Module qmc_setup_mod
     !> With several walkers per process, chain and n_chains select the seed
     !> line and the confin_ file of the chain (Chain_seed in Fields_mod).
     !--------------------------------------------------------------------
-    Subroutine Setup_fields(nsigma, N_op, chain, n_chains, input)
+    Subroutine Setup_fields(nsigma, N_op, rng, chain, n_chains, input)
       Use Fields_mod, only: Fields
+      Use Random_Wrap, only: legacy_rng_t
       Type(Fields), intent(inout) :: nsigma
+      Type(legacy_rng_t), intent(inout) :: rng
       Integer, intent(in) :: N_op
       Integer, intent(in), optional :: chain, n_chains
       Type(field_input_t), intent(in), optional :: input
       Type(field_input_t) :: source
-      Integer :: id, Seed_in
+      Integer :: id, igroup, Seed_in
       Character (len=64) :: file_seeds
       Complex (Kind=Kind(0.d0)), allocatable, dimension(:,:) :: Initial_field
 
+      igroup = comm_world_rank()/comm_size(Group_Comm)
+      id = comm_rank(Group_Comm)
+      If (present(chain)) id = chain
       If (present(input)) then
          source = input
       else
-         id = comm_rank(Group_Comm)
-         If (present(chain)) id = chain
-         Call Validate_field_input(source, Group_Comm, comm_world_rank()/comm_size(Group_Comm), id, present(chain))
+         Call Validate_field_input(source, Group_Comm, igroup, id, present(chain))
       endif
       Call nsigma%make(N_op, Ltrot, shared=.true.)
 
       File_seeds="seeds"
-      Call Set_Random_number_Generator(File_seeds,Seed_in,chain,n_chains)
+      Call Set_Random_number_Generator(File_seeds,Seed_in,rng,igroup,id,chain,n_chains)
       !Write(6,*) Seed_in
 
-      Call ham%Hamiltonian_set_nsigma(nsigma, Initial_field)
+      Call ham%Hamiltonian_set_nsigma(nsigma, rng, Initial_field)
       if (allocated(Initial_field)) then
-         Call Fields_in(nsigma, Group_Comm,Initial_field,chain=chain,n_chains=n_chains,input=source)
+         Call Fields_in(nsigma, Group_Comm,rng,Initial_field,chain=chain,n_chains=n_chains,input=source)
          deallocate(Initial_field)
       else
-         Call Fields_in(nsigma, Group_Comm,chain=chain,n_chains=n_chains,input=source)
+         Call Fields_in(nsigma, Group_Comm,rng,chain=chain,n_chains=n_chains,input=source)
       endif
     end Subroutine Setup_fields
 
@@ -276,9 +279,9 @@ Module qmc_setup_mod
          walkers(iw)%parameter_group = parameter_group
          walkers(iw)%logical_id = first_id+iw-1
          If (N_w == 1) then
-            Call Setup_fields(walkers(iw)%sigma, N_op, input=source(iw))
+            Call Setup_fields(walkers(iw)%sigma, N_op, walkers(iw)%rng, input=source(iw))
          else
-            Call Setup_fields(walkers(iw)%sigma, N_op, walkers(iw)%logical_id, comm_size(Group_Comm)*N_w, source(iw))
+            Call Setup_fields(walkers(iw)%sigma, N_op, walkers(iw)%rng, walkers(iw)%logical_id, comm_size(Group_Comm)*N_w, source(iw))
             ! Several walkers cannot resume a continuous-update cache (L4).
             If (allocated(walkers(iw)%sigma%restart_cache)) deallocate(walkers(iw)%sigma%restart_cache)
          endif

@@ -38,7 +38,6 @@ Program continuous_bins
   Use Hamiltonian_main, only: ham, Group_Comm, OP_V, Ltrot, Setup_observable_owners, Clear_observable_owners
   Use Control, only: Control_init
   Use Fields_mod, only: Fields_out
-  Use Random_wrap, only: Legacy_resume, Legacy_suspend
   Use Langevin_HMC_mod, only: Langevin_HMC_cache_pack
   Use qmc_driver_mod, only: Restore_continuous_cache, Global_step, Langevin_update, HMC_update, MALA_update
   Use qmc_sweep_mod, only: Sweep_up, Sweep_down
@@ -66,8 +65,7 @@ Program continuous_bins
      Associate(w => walkers(iw))
        w%logical_id = iw-1
        w%parameter_group = 0
-       Call Setup_fields(w%sigma, size(OP_V,1), w%logical_id, nw)
-       Call Legacy_suspend(w%rng)
+       Call Setup_fields(w%sigma, size(OP_V,1), w%rng, w%logical_id, nw)
        Call Walker_layout(w, Ltrot, get_Nwrap())
        ! Feed each sampler its own original single-rank step record.
        If (resumed) then
@@ -91,7 +89,6 @@ Program continuous_bins
      Do i = 1, nw
         iw = merge(i, nw-i+1, mod(ib,2)==1)
         Call ham%Init_obs(get_Ltau())
-        Call Legacy_resume(walkers(iw)%rng)
         Associate (group => walkers(iw:iw))
           If (get_Global_moves()) Call Global_step(group)
           If (get_Langevin()) Call Langevin_update(group, 1)
@@ -112,8 +109,7 @@ Program continuous_bins
         Call ham%Pr_obs(get_Ltau())
         Call Langevin_HMC_cache_pack(walkers(iw)%Langevin_HMC, walkers(iw)%Metropolis_Langevin, &
              & walkers(iw)%sigma%f, walkers(iw)%sigma%restart_cache, keep, get_Ltau())
-        Call Fields_out(walkers(iw)%sigma, Group_Comm, walkers(iw)%logical_id, walkers(iw)%parameter_group)
-        Call Legacy_suspend(walkers(iw)%rng)
+        Call Fields_out(walkers(iw)%sigma, Group_Comm, walkers(iw)%rng, walkers(iw)%logical_id, walkers(iw)%parameter_group)
      Enddo
   Enddo
   Close(unit)

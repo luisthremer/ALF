@@ -52,7 +52,6 @@
 module measure_mod
   Use Observables, only: observable_set
   Use Hamiltonian_main, only: Observable_destination, ham, Obs_scal, Obs_local, Obs_eq, Obs_tau, Symm, reconstruction_needed, Ltrot
-  Use Random_Wrap, only: Legacy_resume, Legacy_suspend
   Use Hop_mod, only: Hop_mod_Symm
   Use accelerate_mod, only: Measure_add
   Use slot_measure_mod, only: Measure_workspace
@@ -86,7 +85,6 @@ contains
     Call measure%reset(n,nfl,Symm,.false.)
     Do w = 1, nw
        dest => Observable_destination(lanes(w)%logical_id)
-       If (nw > 1) Call Legacy_resume(lanes(w)%rng)
        If (Symm) then
           Call Hop_mod_Symm(measure%prepared(:,:,:,1), G(:,:,:,w), ntau)
           If (reconstruction_needed) Call ham%GR_reconstruction(lanes(w)%sigma, measure%prepared(:,:,:,1))
@@ -103,7 +101,6 @@ contains
              Call ham%Obser(lanes(w)%sigma, Obs_scal, Obs_local, Obs_eq, G(:,:,:,w), phase(w), ntau, weight)
           Endif
        endif
-       If (nw > 1) Call Legacy_suspend(lanes(w)%rng)
     Enddo
     Call measure%complete()
   end Subroutine Measure_eq_host
@@ -130,7 +127,6 @@ contains
     If (te == 0) te = Ltrot          ! end slice of G0T and GT0 (see the module header)
     Do w = 1, nw
        dest => Observable_destination(lanes(w)%logical_id)
-       If (nw > 1) Call Legacy_resume(lanes(w)%rng)
        If (Symm) then
           If (nt == 0) then
              Call Hop_mod_Symm(measure%prepared(:,:,:,3), G00(:,:,:,w), t)
@@ -179,7 +175,6 @@ contains
              Endif
           Endif
        endif
-       If (nw > 1) Call Legacy_suspend(lanes(w)%rng)
     Enddo
     Call measure%complete()
   end Subroutine Measure_tau_host

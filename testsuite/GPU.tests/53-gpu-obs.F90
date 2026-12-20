@@ -214,7 +214,7 @@ contains
     Call set_NBin(1)            ! the start-up check of P2.8 needs at least one bin
     Call set_Ltau(1)
     Call Setup_model(N_op)
-    Call Setup_fields(walker%sigma, N_op)
+    Call Setup_fields(walker%sigma, N_op, walker%rng)
     If (heap_nan) Call poison_heap()
     Call ham%Alloc_obs(1)
     If (mode == 'owners') then
@@ -713,7 +713,7 @@ contains
     Call set_NBin(1)
     Call set_Ltau(1)
     Call Setup_model(N_op)
-    Call Setup_fields(walker%sigma, N_op)
+    Call Setup_fields(walker%sigma, N_op, walker%rng)
     Call ham%Alloc_obs(1)
     Call Setup_update_schemes(walker%sigma, N_op, 'info')
     Call Walker_layout(walker, Ltrot, 5)
@@ -761,7 +761,7 @@ contains
     Call set_NBin(1)
     Call set_Ltau(1)
     Call Setup_model(N_op)
-    Call Setup_fields(walker%sigma, N_op)
+    Call Setup_fields(walker%sigma, N_op, walker%rng)
     Call ham%Alloc_obs(1)
     Call Setup_update_schemes(walker%sigma, N_op, 'info')
     Call Walker_layout(walker, Ltrot, 5)

@@ -30,7 +30,7 @@ Program Test_slot_local_update_device
   Use gpu_state_mod, only: gpu_active
   Use gpu_update_mod, only: gpu_g_host, gpu_g_host_wrote, gpu_g_wrap
   Use upgrade_mod, only: Upgrade2
-  Use Random_Wrap, only: ranf_wrap, Ranset, Get_seed_Len
+  Use Random_Wrap, only: Get_seed_Len
   Use accelerate_mod, only: Local_wrap, Local_flush, Local_update_pick, Local_update_on_device, LOCAL_SLICE_ENTER, &
        &                    LOCAL_SLICE_BEGIN, LOCAL_SLICE_END, LOCAL_G_SAVE, LOCAL_G_RESTORE
   Use accel_config_mod, only: Accel_get_str
@@ -77,20 +77,20 @@ Program Test_slot_local_update_device
   f_save = walker%sigma%f
   Call Get_seed_Len(k_seed)
   allocate(rng_state(k_seed))
-  Call Ranset([4711])
-  Call random_seed(get=rng_state)
+  Call walker%rng%fresh(4711,0,walker%logical_id)
+  Call walker%rng%export(rng_state)
 
   If (mode == 'wrong-owner' .or. mode == 'stale' .or. mode == 'nested-save') then
      walker%GR = G0
      Call gpu_g_wrap(walker%device%g,walker%GR,walker%updates)
      If (mode == 'stale') Call gpu_g_host(walker%device%g,walker%GR)
      If (mode == 'nested-save') then
-        Call Local_flush([field_view_t(walker%sigma,logical_id=walker%logical_id,updates=walker%updates)], &
+        Call Local_flush([field_view_t(walker%sigma,walker%rng,logical_id=walker%logical_id,updates=walker%updates)], &
              & G_d, Ndim, N_FL, 1, LOCAL_G_SAVE)
-        Call Local_flush([field_view_t(walker%sigma,logical_id=walker%logical_id,updates=walker%updates)], &
+        Call Local_flush([field_view_t(walker%sigma,walker%rng,logical_id=walker%logical_id,updates=walker%updates)], &
              & G_d, Ndim, N_FL, 1, LOCAL_G_SAVE)
      Else
-        Call Local_flush([field_view_t(walker%sigma,logical_id=walker%logical_id+merge(1,0,mode=='wrong-owner'), &
+        Call Local_flush([field_view_t(walker%sigma,walker%rng,logical_id=walker%logical_id+merge(1,0,mode=='wrong-owner'), &
              & updates=walker%updates)], G_d, Ndim, N_FL, 1, LOCAL_SLICE_ENTER)
      Endif
      Write(error_unit,*) 'NOT STOPPED: ', trim(mode)
@@ -101,10 +101,10 @@ Program Test_slot_local_update_device
   ! reference: the host variant
   Call Local_update_pick('standard_host')
   walker%sigma%f = f_save
-  Call random_seed(put=rng_state)
+  Call walker%rng%restore(rng_state,0,walker%logical_id)
   Gr = G0; phase_r = phase0
   Call slot_run(Gr, phase_r, dir, tog_r, np_r, .false.)
-  next_r = ranf_wrap()
+  next_r = walker%rng%uniform()
   f_ref = walker%sigma%f
 
   ! candidate and its control row
@@ -133,11 +133,11 @@ contains
     walker%GR = G0
     Call gpu_g_host_wrote(walker%device%g)
     Call gpu_g_wrap(walker%device%g,walker%GR,walker%updates)
-    Call Local_flush([field_view_t(walker%sigma,logical_id=walker%logical_id,updates=walker%updates)], G_d, Ndim, N_FL, 1, LOCAL_SLICE_ENTER)
-    Call Local_flush([field_view_t(walker%sigma,logical_id=walker%logical_id,updates=walker%updates)], G_d, Ndim, N_FL, 1, LOCAL_SLICE_BEGIN)
+    Call Local_flush([field_view_t(walker%sigma,walker%rng,logical_id=walker%logical_id,updates=walker%updates)], G_d, Ndim, N_FL, 1, LOCAL_SLICE_ENTER)
+    Call Local_flush([field_view_t(walker%sigma,walker%rng,logical_id=walker%logical_id,updates=walker%updates)], G_d, Ndim, N_FL, 1, LOCAL_SLICE_BEGIN)
     hs(1) = walker%sigma%f(M_ops, nslices)
-    Call Local_wrap([field_view_t(walker%sigma,logical_id=walker%logical_id,updates=walker%updates)], G_d, Ndim, N_FL, 1, M_ops, nslices, hs, 2, -1, .false.)
-    Call Local_wrap([field_view_t(walker%sigma,logical_id=walker%logical_id,updates=walker%updates)], G_d, Ndim, N_FL, 1, M_ops, nslices, hs, 1, -1, .false.)
+    Call Local_wrap([field_view_t(walker%sigma,walker%rng,logical_id=walker%logical_id,updates=walker%updates)], G_d, Ndim, N_FL, 1, M_ops, nslices, hs, 2, -1, .false.)
+    Call Local_wrap([field_view_t(walker%sigma,walker%rng,logical_id=walker%logical_id,updates=walker%updates)], G_d, Ndim, N_FL, 1, M_ops, nslices, hs, 1, -1, .false.)
     If (mode == 'pending-fetch') then
        Call gpu_g_host(walker%device%g,walker%GR)
     else
@@ -161,14 +161,14 @@ contains
     walker%sigma%f = f_save
     nsigma_d = walker%sigma%f
     Call Sync_to_device('test input', size(nsigma_d), nsigma_d)
-    Call random_seed(put=rng_state)
+    Call walker%rng%restore(rng_state,0,walker%logical_id)
     Gc = G0; phase_c = phase0
     walker%GR = Gc
     Call gpu_g_host_wrote(walker%device%g)
     Call gpu_g_wrap(walker%device%g,walker%GR,walker%updates)                                    ! Upload Gc from the bound host array
-    Call Local_flush([field_view_t(walker%sigma,logical_id=walker%logical_id,updates=walker%updates)], G_d, Ndim, N_FL, 1, LOCAL_SLICE_ENTER)
+    Call Local_flush([field_view_t(walker%sigma,walker%rng,logical_id=walker%logical_id,updates=walker%updates)], G_d, Ndim, N_FL, 1, LOCAL_SLICE_ENTER)
     Call slot_run(G_d, phase_c, dir, tog_c, np_c, control)
-    next_c = ranf_wrap()
+    next_c = walker%rng%uniform()
     Call gpu_g_host(walker%device%g,walker%GR)
     Gc = walker%GR
     gerr = maxval(abs(Gc - Gr)) / maxval(abs(Gr))
@@ -203,7 +203,7 @@ contains
     Do it = 1, nslices
        nt = it
        If (dir < 0) nt = nslices + 1 - it
-       Call Local_flush([field_view_t(walker%sigma,logical_id=walker%logical_id,updates=walker%updates)], G, Ndim, N_FL, 1, LOCAL_SLICE_BEGIN)
+       Call Local_flush([field_view_t(walker%sigma,walker%rng,logical_id=walker%logical_id,updates=walker%updates)], G, Ndim, N_FL, 1, LOCAL_SLICE_BEGIN)
        Do i = 1, M_ops
           n = i
           If (dir < 0) n = M_ops + 1 - i
@@ -211,26 +211,26 @@ contains
           If (control .and. it == 1 .and. i == 1) d1 = -dir
           hs(1) = walker%sigma%f(n, nt)
           If (dir > 0) then
-             Call Local_wrap([field_view_t(walker%sigma,logical_id=walker%logical_id,updates=walker%updates)], G, Ndim, N_FL, 1, n, nt, hs, 1, d1, .false.)
+             Call Local_wrap([field_view_t(walker%sigma,walker%rng,logical_id=walker%logical_id,updates=walker%updates)], G, Ndim, N_FL, 1, n, nt, hs, 1, d1, .false.)
           else
-             Call Local_wrap([field_view_t(walker%sigma,logical_id=walker%logical_id,updates=walker%updates)], G, Ndim, N_FL, 1, n, nt, hs, 2, -1, .false.)
+             Call Local_wrap([field_view_t(walker%sigma,walker%rng,logical_id=walker%logical_id,updates=walker%updates)], G, Ndim, N_FL, 1, n, nt, hs, 2, -1, .false.)
           endif
-          If (ranf_wrap() < PROPOSE_PROB) then
-             hs_new = walker%sigma%flip(n, nt)
+          If (walker%rng%uniform() < PROPOSE_PROB) then
+             hs_new = walker%sigma%flip(n, nt,walker%rng)
              prev = cmplx(1.d0, 0.d0, kind(0.d0))
-             Call Upgrade2([field_view_t(walker%sigma,logical_id=walker%logical_id,updates=walker%updates)], G, n, nt, phase, hs_new, prev, 1.d0, 1.d0, acc, m, .false.)
+             Call Upgrade2([field_view_t(walker%sigma,walker%rng,logical_id=walker%logical_id,updates=walker%updates)], G, n, nt, phase, hs_new, prev, 1.d0, 1.d0, acc, m, .false.)
              nprop = nprop + 1
              If (nprop > MAX_PROP) Call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
              tog(nprop) = acc
           endif
           If (dir > 0) then
-             Call Local_wrap([field_view_t(walker%sigma,logical_id=walker%logical_id,updates=walker%updates)], G, Ndim, N_FL, 1, n, nt, hs, 2, +1, .false.)
+             Call Local_wrap([field_view_t(walker%sigma,walker%rng,logical_id=walker%logical_id,updates=walker%updates)], G, Ndim, N_FL, 1, n, nt, hs, 2, +1, .false.)
           else
              hs(1) = walker%sigma%f(n, nt)      ! the field after the update
-             Call Local_wrap([field_view_t(walker%sigma,logical_id=walker%logical_id,updates=walker%updates)], G, Ndim, N_FL, 1, n, nt, hs, 1, d1, .false.)
+             Call Local_wrap([field_view_t(walker%sigma,walker%rng,logical_id=walker%logical_id,updates=walker%updates)], G, Ndim, N_FL, 1, n, nt, hs, 1, d1, .false.)
           endif
        Enddo
-       Call Local_flush([field_view_t(walker%sigma,logical_id=walker%logical_id,updates=walker%updates)], G, Ndim, N_FL, 1, LOCAL_SLICE_END)
+       Call Local_flush([field_view_t(walker%sigma,walker%rng,logical_id=walker%logical_id,updates=walker%updates)], G, Ndim, N_FL, 1, LOCAL_SLICE_END)
     Enddo
   end Subroutine slot_run
 
@@ -252,21 +252,21 @@ contains
     walker%GR = Gc
     Call gpu_g_host_wrote(walker%device%g)
     Call gpu_g_wrap(walker%device%g,walker%GR,walker%updates)
-    Call Local_flush([field_view_t(walker%sigma,logical_id=walker%logical_id,updates=walker%updates)], G_d, Ndim, N_FL, 1, LOCAL_SLICE_ENTER)
-    Call Local_flush([field_view_t(walker%sigma,logical_id=walker%logical_id,updates=walker%updates)], G_d, Ndim, N_FL, 1, LOCAL_G_SAVE)
+    Call Local_flush([field_view_t(walker%sigma,walker%rng,logical_id=walker%logical_id,updates=walker%updates)], G_d, Ndim, N_FL, 1, LOCAL_SLICE_ENTER)
+    Call Local_flush([field_view_t(walker%sigma,walker%rng,logical_id=walker%logical_id,updates=walker%updates)], G_d, Ndim, N_FL, 1, LOCAL_G_SAVE)
     hs(1) = walker%sigma%f(1, nt)
-    Call Local_wrap([field_view_t(walker%sigma,logical_id=walker%logical_id,updates=walker%updates)], G_d, Ndim, N_FL, 1, 1, nt, hs, 1, +1, .true.)
-    hs_new = walker%sigma%flip(1, nt)
+    Call Local_wrap([field_view_t(walker%sigma,walker%rng,logical_id=walker%logical_id,updates=walker%updates)], G_d, Ndim, N_FL, 1, 1, nt, hs, 1, +1, .true.)
+    hs_new = walker%sigma%flip(1, nt,walker%rng)
     prev = cmplx(1.d0, 0.d0, kind(0.d0)); ph = phase0
-    Call Upgrade2([field_view_t(walker%sigma,logical_id=walker%logical_id,updates=walker%updates)], G_d, 1, nt, ph, hs_new, prev, 1.d0, 1.d0, acc, m, .true.)
-    Call Local_wrap([field_view_t(walker%sigma,logical_id=walker%logical_id,updates=walker%updates)], G_d, Ndim, N_FL, 1, 1, nt, hs, 2, +1, .true.)
+    Call Upgrade2([field_view_t(walker%sigma,walker%rng,logical_id=walker%logical_id,updates=walker%updates)], G_d, 1, nt, ph, hs_new, prev, 1.d0, 1.d0, acc, m, .true.)
+    Call Local_wrap([field_view_t(walker%sigma,walker%rng,logical_id=walker%logical_id,updates=walker%updates)], G_d, Ndim, N_FL, 1, 1, nt, hs, 2, +1, .true.)
     If (.not. acc) Call fail('save/restore: the intermediate update was not accepted')
     allocate(Gs(Ndim,Ndim,N_FL))
     Call Sync_to_host('test output', size(G_d), G_d)           ! read G_d directly: G stays device-resident for the restore
     Gs = G_d
     If (maxval(abs(Gs - G0)) / maxval(abs(G0)) < 1.d-3) Call fail('save/restore: the explicit update did not change G')
     walker%sigma%f = f_save                                           ! the caller resets the fields ...
-    Call Local_flush([field_view_t(walker%sigma,logical_id=walker%logical_id,updates=walker%updates)], G_d, Ndim, N_FL, 1, LOCAL_G_RESTORE)       ! ... and the restore puts G and the device fields back
+    Call Local_flush([field_view_t(walker%sigma,walker%rng,logical_id=walker%logical_id,updates=walker%updates)], G_d, Ndim, N_FL, 1, LOCAL_G_RESTORE)       ! ... and the restore puts G and the device fields back
     Call Sync_to_host('test output', size(nsigma_d), nsigma_d)
     If (any(nsigma_d /= walker%sigma%f)) Call fail('save/restore: nsigma_d differs from the host field')
     Call Sync_to_host('test output', size(G_d), G_d)
@@ -337,7 +337,7 @@ contains
     Call set_NBin(1)
     Call set_Ltau(1)
     Call Setup_model(N_op)
-    Call Setup_fields(walker%sigma, N_op)
+    Call Setup_fields(walker%sigma, N_op, walker%rng)
     Call Setup_update_schemes(walker%sigma, N_op, 'info')
   end Subroutine setup_model_for_run
 
