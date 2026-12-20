@@ -590,6 +590,9 @@
                  Endif
                  If (ios==0) detail='record too long'
                  If (.not.is_iostat_eor(ios)) Call unreadable(item)
+                 ! A zero-length record can leave the preceding buffer intact.
+                 ! Never count its contents as a word, field or cache value.
+                 If (used==0) cycle
                  Do j=1,used
                     If (row(j:j)==achar(9)) row(j:j)=' '
                  Enddo

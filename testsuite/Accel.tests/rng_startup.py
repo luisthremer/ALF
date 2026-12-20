@@ -42,7 +42,13 @@ def check_text_records(run, restart, resumed, saved):
             ("overflow", b"2147483648 " + b" ".join(words[1:]))]:
         run(name, inputs=inputs(row), refuse="invalid legacy seed", seeds=False)
     run("short-seed", inputs=inputs(b" ".join(words[:-1])), refuse="invalid legacy", seeds=False)
+    if len(words) >= 2:
+        # A zero-length record cannot supply another copy of the preceding word.
+        missing = words[0] + b"\n\n" + b" ".join(words[2:])
+        run("missing-word", inputs=inputs(missing), refuse="invalid legacy", seeds=False)
     run("short-fields", inputs=inputs(seed, fields[:-1]), refuse="invalid legacy field", seeds=False)
+    run("missing-field", inputs=inputs(seed, [fields[0], b"", *fields[2:]]),
+        refuse="invalid legacy field", seeds=False)
     for name, value in [("slash-field", b"/"), ("null-field", b","), ("extra-field", b"1 2")]:
         run(name, inputs=inputs(seed, [fields[0], value, *fields[2:]]), refuse="invalid legacy field", seeds=False)
 
@@ -53,10 +59,6 @@ def check_text_records(run, restart, resumed, saved):
     def trailer(value):
         return {**restart, "confin_0": restart["confin_0"] + value}
 
-    for tag, suffix in [("blanks", b"\n  \n"), ("empty", header + b"0\n"),
-                        ("unused", header + b"2\n-.625D+00\nNaN\n")]:
-        result = run("trailer-" + tag, inputs=trailer(suffix))
-        require(saved(result) == saved(resumed), "unused cache changed legacy continuation")
     for tag, suffix in [
             ("hidden", b" " * 256 + marker),
             ("header", header.rstrip().ljust(256) + marker + b"0\n"),
@@ -65,9 +67,18 @@ def check_text_records(run, restart, resumed, saved):
             ("null", header + b"1\n/\n"),
             ("duplicate", (header + b"1\n1\n") * 2),
             ("short", header + b"2\n1\n"),
+            ("missing", header + b"2\n1\n\n"),
             ("extra", header + b"1\n.125 42\n")]:
         run("trailer-" + tag, inputs=trailer(suffix), seeds=False,
             refuse="damaged #restart_cache" if tag not in ("hidden", "header") else "invalid legacy trailer")
+
+    spaced = inputs(b"\n" + b"\n\n".join(words), [fields[0], b"", *fields[1:]])
+    for tag, fixture in [("records", spaced), ("blanks", trailer(b"\n  \n")),
+                         ("empty", trailer(header + b"0\n")),
+                         ("unused", trailer(header + b"2\n-.625D+00\nNaN\n")),
+                         ("spaced", trailer(header + b"2\n1\n\n2\n"))]:
+        result = run("trailer-" + tag, inputs=fixture)
+        require(saved(result) == saved(resumed), f"trailer-{tag} changed legacy continuation")
 
     # Some list readers silently skip a semicolon or ignore part of a complex pair.
     for label, model, valid, damaged in [
@@ -161,6 +172,9 @@ def main():
             passed.append(name)
         except AssertionError as error:
             failures.append(f"{name} rc={process.returncode} {error}\n{out[-500:]}")
+            if not refuse:
+                # Surface the failed process before any comparison of its missing output.
+                raise AssertionError("\n".join(failures)) from error
         return folder
 
     def saved(folder):
