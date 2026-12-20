@@ -10,10 +10,11 @@ Program check_345
   Use comm_mod, only: comm_init, comm_finalize, comm_world
   Use Hamiltonian_main, only: Set_model_for_testing, Setup_flavor_map, Clear_Ham_state, Set_Group_Comm, ham, ham_base
   Use Fields_mod, only: Fields_init
+  Use random_wrap, only: legacy_draw_t
   Use Operator_mod, only: Operator, Op_make, Op_set
   Use QMC_runtime_var, only: set_QMC_runtime_default_var, set_Ltau
   Use qmc_walker_mod, only: qmc_walker_t, Walker_alloc, Walker_layout, Walker_init_stack, Walker_init_GR, &
-       & Walker_dealloc, Walker_gather, Walker_scatter
+       & Walker_dealloc, Walker_view, Walker_gather, Walker_scatter
   Use Control, only: Control_init, Control_Is_Finite
   Use Hop_mod, only: Hop_declare_settings, Hop_mod_init
   Use Lowrank_update_mod, only: Lowrank_declare_settings
@@ -120,8 +121,14 @@ Contains
   ! cannot borrow a participating walker through a different leader.
   Subroutine strided_groups()
     Type(qmc_walker_t), target :: lane(4)
+    Type(legacy_draw_t) :: decision
+    Type(field_view_t) :: extra
     Integer :: i
     Do i=1,4
+       lane(i)%logical_id=i-1
+       lane(i)%report%logical_id=i-1
+       lane(i)%report%parameter_group=0
+       Call lane(i)%rng%fresh(137+i,0,i-1)
        Call Walker_layout(lane(i),L,interval)
        Call Walker_alloc(lane(i))
        lane(i)%GR=cmplx(i,0,dp)
@@ -131,7 +138,25 @@ Contains
     Call lane(4)%batch%prepare(2,nf,2)
     If (mode/='group-scatter') Call lane(3)%batch%prepare(2,nf,2)
     Call lane(2)%batch%prepare(2,nf,2)
+    If (mode=='wrong-stream') Call lane(3)%rng%fresh(14,1,2)
+    If (mode=='wrong-report') lane(3)%report%logical_id=1
+    If (mode=='pending-draw') Call lane(3)%rng%prepare(decision)
     Call Walker_gather(lane(1:3:2))
+    If (mode=='wrong-stream'.or.mode=='wrong-report'.or.mode=='pending-draw') Call fail('NOT STOPPED')
+    If (mode=='active-view') then
+       extra = Walker_view(lane(3))
+       If (associated(extra%sigma)) Call fail('NOT STOPPED')
+    Endif
+    If (index(mode,'pending-') == 1) then
+       If (mode=='pending-release') Call lane(3)%rng%prepare(decision)
+       If (mode=='pending-update') lane(3)%updates%pending%n_pend=1
+       If (mode=='pending-ratio') lane(3)%updates%valid=.true.
+       If (mode=='pending-lowrank') lane(3)%updates%pending%prop_valid=.true.
+       If (mode=='pending-host-save') lane(3)%updates%saved=.true.
+       If (mode=='pending-device-save') lane(3)%updates%gsave_on=.true.
+       Call Walker_scatter(lane(1:3:2),.true.)
+       Call fail('NOT STOPPED')
+    Endif
     If (mode=='group-member') then
        Call Walker_dealloc(lane(3))
        Call fail('NOT STOPPED')
@@ -185,7 +210,8 @@ Contains
        Enddo
        Call Walker_scatter(w,.true.)
        Do i=1,size(w)
-          If (associated(work%views(i)%sigma) .or. associated(work%views(i)%rng)) Call fail('leaked view')
+          If (associated(work%views(i)%sigma) .or. associated(work%views(i)%rng) .or. &
+               & associated(work%views(i)%report) .or. associated(work%views(i)%updates)) Call fail('leaked view')
        Enddo
     End associate
   End subroutine
@@ -248,6 +274,9 @@ Contains
     Integer, intent(in) :: i
     w(i)%logical_id=i-1
     w(i)%parameter_group=0
+    w(i)%report%logical_id=i-1
+    w(i)%report%parameter_group=0
+    Call w(i)%rng%fresh(211+i,0,i-1)
     Call w(i)%sigma%make(1,L)
     w(i)%sigma%local_type=1
     w(i)%sigma%local_protocol=1

@@ -119,9 +119,9 @@ Program Main
   Use Langevin_HMC_mod, only: Langevin_HMC_cache_pack
   Use qmc_driver_mod, only: Restore_continuous_cache, Tempering_step, Global_step, Langevin_update, HMC_update, MALA_update
   Use qmc_sweep_mod, only: Sweep_up, Sweep_down
-  Use qmc_walker_mod, only: qmc_walker_t, Walker_alloc, Walker_activate, Walker_deactivate, &
+  Use qmc_walker_mod, only: qmc_walker_t, Walker_alloc, Walker_assert_ready, &
        &                    Walker_init_stack, Walker_init_GR, Walker_group_count, Walker_group_first, &
-       &                    Walker_group_last, Walker_group_enter, Walker_group_leave
+       &                    Walker_group_last
   Use qmc_init_mod, only: QMC_init, QMC_finalize
   Use tempering_mod, only: Tempering_init_obs, Tempering_due, Tempering_print
   Use qmc_hooks_mod, only: Device_setup, Device_upload, Device_load, Device_store, Device_host_sweep, Device_obs_flush, Flush_diagnostics
@@ -139,14 +139,13 @@ Program Main
 
   ! Initial configuration: UDV storage from Ltrot down to 0, then the Green function and phase on time slice 0
   Do iw = 1, size(walkers)
-     Call Walker_activate(walkers(iw))
      Call Walker_alloc(walkers(iw))
      Call Device_setup(walkers, iw)
      Call Walker_init_stack(walkers(iw))
      Call Walker_init_GR(walkers(iw))
      Call Device_upload(walkers, iw)
      Call Restore_continuous_cache(walkers(iw))
-     Call Walker_deactivate(walkers(iw))
+     Call Walker_assert_ready(walkers(iw))
   Enddo
   ! Acceptance and precision statistics start with the first bin
   Call Control_init(Group_Comm,walkers%report)
@@ -161,8 +160,6 @@ Program Main
         ! Walker groups of walker_group_size walkers (acceleration file; default 1): every step advances a whole group
         DO ig = 1, Walker_group_count()
            associate (group => walkers(Walker_group_first(ig):Walker_group_last(ig)))
-           ! A group of one walker is active for the whole sweep; in a larger group each step activates every walker in turn
-           Call Walker_group_enter(group)
            Call Device_load(walkers, Walker_group_first(ig), Walker_group_last(ig))
 
              ! Parallel tempering: exchange configurations with the neighbouring parameter set (host code, bracketed by
@@ -186,7 +183,6 @@ Program Main
              Call Device_host_sweep(group, .false.)
 
            Call Device_store(walkers, Walker_group_first(ig), Walker_group_last(ig))
-           Call Walker_group_leave(group)
            end associate
         ENDDO
      ENDDO
@@ -199,12 +195,11 @@ Program Main
 
      ! Configurations for a restart (with the Langevin/HMC forces for a single walker, KNOWN_ISSUES L4)
      Do iw = 1, size(walkers)
-        Call Walker_activate(walkers(iw))
+        Call Walker_assert_ready(walkers(iw))
         If (size(walkers) == 1) Call Langevin_HMC_cache_pack(walkers(iw)%Langevin_HMC, &
              &   walkers(iw)%Metropolis_Langevin, walkers(iw)%sigma%f, walkers(iw)%sigma%restart_cache, &
              &   .not. (get_sequential() .or. get_Global_moves() .or. get_Global_tau_moves() .or. get_Global_MALA_moves()), get_Ltau())
         Call Fields_out(walkers(iw)%sigma, Group_Comm, walkers(iw)%rng, walkers(iw)%logical_id, walkers(iw)%parameter_group)
-        Call Walker_deactivate(walkers(iw))
      Enddo
 
      ! CPU_MAX: stop before a bin that would not finish in time

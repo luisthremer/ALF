@@ -120,7 +120,7 @@ Contains
 !> @details Bring this walker to the host before Sweep_up and Sweep_down
 !> and publish its fields, stacks and G afterwards. The chosen variants
 !> stay fixed. Only this walker's slots see the temporary host sweep.
-!> @param[inout] walker the active walker
+!> @param[inout] walker the owner of the temporary host sweep
 !> @param[in] on .true. before the sweeps, .false. after them
 !--------------------------------------------------------------------
   Subroutine gpu_host_sweep(walker, on)

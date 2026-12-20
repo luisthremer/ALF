@@ -26,11 +26,18 @@ change in the diff. In an old file keep that file's style (indentation, case, `1
 | 11 | A new module is `private` by default and lists its `public` names. | The interface of a module is visible in one place. | review |
 | 12 | Files are opened with `open(newunit=u, ..., action=...)`; standard output is `output_unit`, errors go to `error_unit`. | Fixed unit numbers collide between modules. | review |
 | 13 | Nested loops that use `exit` or `cycle` are named. | It is clear which loop is left. | review |
-| 14 | No new module variable for data that may differ per walker: reach it through the walker (DESIGN rule 17). Module work arrays are allocated once, not per call. No local name shadows a module name. | Walker groups and device residency need per-walker state; hidden state breaks both. | review |
+| 14 | No new module variable for data that may differ per walker: reach it through the walker (DESIGN rule 17). Module work arrays are allocated once, not per call. No local name shadows a module name. | Walker groups and device residency require explicit ownership. | `check_walker_ownership.py` and review |
 | 15 | BLAS/LAPACK only through `linalg_mod` (`la_z*`), MPI only through `comm_mod`, HDF5 only through `io_adapter_mod`; add a wrapper there if one is missing. | One place to change a backend or a library. | `report_use_only` (direct BLAS calls), ctest `platform-blocks`, `check_library_layers.py` |
 | 16 | No vendor, machine or model name and no technology `#if` outside `Libraries/accelerate/backends/`; `#if` only in the module its class allows (ADR 0007), none in `main.F90`. | The algorithm stays one source for every machine (DESIGN rules 7, 14, 15). | `check_vendor_names.py`, `check_gpu_model_free.py`, ctests `platform-blocks`, `variant-blocks`, `main-calls-only` |
 | 17 | Device arrays and host/device copies only through `device_memory_mod.F90`. | Copies are named and counted (DESIGN rule 16). | `check_device_memory.py`, `check_target_reduction.py`, `check_target_collapse.py` |
 | 18 | A speed setting is declared next to its variant (`Accel_declare_*`); no environment variable is read. | One acceleration file says how a run is computed (DESIGN rules 19-21). | `check_accel_settings.py`, `check_env_reads.py` |
+
+For rule 14, `check_walker_ownership.py` scans free-form source in `Prog/` and `Libraries/`. It flags
+retired interfaces, persistent walker types, direct pointer aliases to walker data and persistent
+indices into walker arrays. It recognises `SAVE`, initialised locals, `THREADPRIVATE` and simple
+`USE, ONLY` renames. Component declarations in owner types and shared parameters are valid.
+Review indirect data flow, preprocessing, target lifetimes, view order and device completion by
+hand. The [group guide](ai/readability/notes/walker-groups.md) lists the shared resources.
 
 ## Tier 2: when the line is touched anyway (modernisation)
 

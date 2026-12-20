@@ -44,12 +44,12 @@ else host).
 
 ## 2. Slots (one row per slot; acceleration file key in the first column)
 
-Every slot is called from an algorithm step that takes a walker group; the step loops over the group's walkers
-(`Walker_select`/`Walker_release`) and calls the slot per walker, or hands the group to the slot in one call where the
-chosen variant takes a group (#327, section 1). The local update and measurement slots take call-scoped
-`field_view_t` values, one per lane in the same order as G. Each measurement view carries the walker's
-logical ID for destination lookup. Each view points into that walker's fields and,
-for grouped proposals or measurements, its saved stream. Never store these views or their pointers.
+Steps call slots with one walker at a time or pass the entire group to a variant that supports it
+(#327, section 1). The local update and measurement slots take call-scoped `field_view_t` values
+in the same order as G. A view refers to the fields, RNG, report and update work of one owner.
+Measurements find their destination by logical ID. Never retain a view beyond its call or scatter.
+The vertex-block variant passes the proposed value and field type directly to `Field_Phi` and
+`Field_Gama`. Its shared buffers are bound to the serial device queue until completion.
 Slots in `Libraries/accelerate/slots/` take the
 group as a trailing array dimension (`nw`); a variant that serves one walker stops a call with `nw > 1` itself (RA1).
 The Prog-type slots take one walker (group dimension: later, with a batched variant).

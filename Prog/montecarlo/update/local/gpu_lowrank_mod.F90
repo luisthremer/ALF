@@ -393,7 +393,7 @@ Contains
     enddo
   end subroutine k_gen_accept
 
-  !> A wrap, field write or slot update still belongs to the current walker until the next launch.
+  !> Deferred writes belong to the owner of the width-one mapping until the next launch.
   Logical function deferred_work()
     Implicit none
     deferred_work = dfr_wrap .or. dfr_n > 0 .or. any(dfr_pk > 0)

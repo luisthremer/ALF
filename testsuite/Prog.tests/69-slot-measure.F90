@@ -20,7 +20,7 @@ Module slot_measure_fixture
   Complex (dp), allocatable :: logm(:,:,:,:,:)          ! (Ndim, Ndim, N_FL, 4 matrices, call)
   Complex (dp) :: logph(MAXLOG)
   Real (dp)    :: logw(MAXLOG)
-  Complex (dp) :: logf(MAXLOG)                           ! the field nsigma%f(1,1) the model saw (the active walker's)
+  Complex (dp) :: logf(MAXLOG)                           ! the field nsigma%f(1,1) the model saw for each lane
   Integer      :: lognt(MAXLOG), logkind(MAXLOG), nlog = 0
   Type, extends(ham_base) :: fixture_ham
    contains
@@ -184,7 +184,7 @@ Program Test_slot_measure
      Gref = G
      nlog = 0
      Do k = 1, 2                                   ! the code before the slot (qmc_sweep_mod, one walker)
-        reference%f = fw(:,:,k)                       ! walker k is the active walker
+        reference%f = fw(:,:,k)                       ! independent reference for walker k
         If (Symm) then
            Call Hop_mod_Symm(Gt, Gref(:,:,:,k), nts(it))
            If (reconstruction_needed) Call ham%GR_reconstruction(reference, Gt)

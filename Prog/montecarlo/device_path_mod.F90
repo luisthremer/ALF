@@ -222,7 +222,7 @@ contains
   Subroutine Device_setup_stack(walker)
     Type (qmc_walker_t), intent(inout) :: walker
 #ifdef ALF_GPU
-    ! fields of the active walker (gpu_state_setup copied those of walker 1; with N_walkers > 1 every walker has its own)
+    ! gpu_state_setup copied walker 1. Upload this owner's fields before using its device slot.
     If (gpu_active) then
        If (.not.walker%device%g%bound()) Call walker%device%g%acquire(walker%logical_id,walker%GR)
        nsigma_d = walker%sigma%f

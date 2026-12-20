@@ -5,8 +5,8 @@
 ! message of Terminate_on_error and fails on the line "NOT STOPPED" (the call came back).
 !   lowrank-wrap | lowrank-ratio | lowrank-accept | lowrank-flush   the variant delayed of the slot local_update
 !   gstore                                                          LOCAL_G_SAVE of the variant standard (rollback buffer)
-!   measure-eq | measure-tau                                        the host variant of the slot measure (the model's
-!                                                                   measurement reads the fields of the active walker)
+!   measure-eq | measure-tau                                        the host variant of the slot measure requires
+!                                                                   one field view per walker
 ! The variant standard has had its own guards since ticket #31 (Upgrade_wrap_host, ...): with explicit_g = .true. the
 ! low-rank operations hand over to them, so before the guards of #320 these cases stopped in upgrade_mod.F90 (or not
 ! at all: lowrank-flush, gstore), never in lowrank_update_mod.F90. The measure cases came back (a model that reads no

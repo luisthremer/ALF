@@ -11,14 +11,15 @@ Program Test_walker
   Use field_state_mod, only: Fields_define_layout, field_view_t, Fields_views_valid
   Use Operator_mod, only: Operator
   Use qmc_walker_mod, only: qmc_walker_t, Walker_layout, Walker_alloc, Walker_dealloc, &
-       &                    Walker_activate, Walker_deactivate
+       &                    Walker_view
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
   Use iso_fortran_env, only: error_unit
   Implicit none
 
   Type (qmc_walker_t), target :: walker, w1, w2
   Integer, allocatable :: seed1(:), seed2(:)
-  Real (Kind=Kind(0.d0)) :: x, x_ref(2)
+  Real (Kind=Kind(0.d0)) :: x, x_ref(2), y_ref(2)
+  Type(field_view_t) :: left, right
   Integer :: k
   Type (Operator), dimension(:,:), allocatable :: Op_T, Op_V
   Integer :: n_fail, nf_eff, n
@@ -64,7 +65,7 @@ Program Test_walker
   Call check(.not. allocated(walker%GR) .and. .not. allocated(walker%udvst) .and. &
        &     .not. allocated(walker%Stab_nt) .and. .not. allocated(walker%Phase_array), "deallocated")
 
-  ! Switching intrinsic streams leaves both fields and restart caches in their owners.
+  ! Both views stay live. Each stream has an uninterrupted intrinsic reference.
   Call set_N_walkers(2)
   Call random_seed(size=k)
   allocate(seed1(k), seed2(k))
@@ -72,15 +73,21 @@ Program Test_walker
   seed2 = [(54321 + 3*n, n = 1, k)]
   Call random_seed(put=seed1)
   Call random_number(x_ref(1))
-  Call random_number(x_ref(2))          ! reference: stream 1 without interruption
+  Call random_number(x_ref(2))
+  Call random_seed(put=seed2)
+  Call random_number(y_ref(1))
+  Call random_number(y_ref(2))
 
   Call Fields_define_layout([1,4], [1,3])
   Call w1%sigma%make(2, 3, shared=.true.)
   w1%sigma%f = cmplx(1.d0, 0.d0, kind(0.d0))
   w1%sigma%restart_cache = [1.d0, 3.d0]
   Call w1%rng%restore(seed1,0,0)
-  x = w1%rng%uniform()                  ! walker 1 draws its first number
-  Call Walker_deactivate(w1)
+  w1%report%parameter_group = 0
+  w1%report%logical_id = 0
+  left = Walker_view(w1)
+  x = left%rng%uniform()
+  Call check(x == x_ref(1), "first draw of walker 1")
   Call check(allocated(w1%sigma%f) .and. .not. allocated(w1%sigma%local_type), "walker retains its fields")
 
   Call w2%sigma%make_like(w1%sigma)
@@ -92,16 +99,20 @@ Program Test_walker
   w2%sigma%f = cmplx(-1.d0, 0.d0, kind(0.d0))
   w2%logical_id = 1
   Call w2%rng%restore(seed2,0,1)
-  x = w2%rng%uniform()                  ! walker 2 uses another stream
-  Call Walker_deactivate(w2)
-
-  Call Walker_activate(w1)
-  Call check(all(w1%sigma%f == cmplx(1.d0, 0.d0, kind(0.d0))), "fields of walker 1")
-  x = w1%rng%uniform()
+  w2%report%parameter_group = 0
+  w2%report%logical_id = 1
+  right = Walker_view(w2)
+  x = right%rng%uniform()
+  Call check(x == y_ref(1), "first draw of walker 2")
+  Call check(Fields_views_valid([right,left], 2, .true.), "reversed views")
+  Call check(associated(left%report,w1%report) .and. associated(right%report,w2%report), "report owners")
+  Call check(associated(left%updates,w1%updates) .and. associated(right%updates,w2%updates), "work owners")
+  Call check(all(left%sigma%f == cmplx(1.d0, 0.d0, kind(0.d0))), "fields of walker 1")
+  x = left%rng%uniform()
   Call check(x == x_ref(2), "random stream of walker 1 continues bitwise")
-  Call Walker_deactivate(w1)
-  Call Walker_activate(w2)
-  Call check(all(w2%sigma%f == cmplx(-1.d0, 0.d0, kind(0.d0))), "fields of walker 2")
+  x = right%rng%uniform()
+  Call check(x == y_ref(2), "random stream of walker 2 continues bitwise")
+  Call check(all(right%sigma%f == cmplx(-1.d0, 0.d0, kind(0.d0))), "fields of walker 2")
   Call check(all(w1%sigma%restart_cache == [1.d0,3.d0]), "walker 1 cache")
   Call w1%sigma%clear()
   Call check(.not. allocated(w1%sigma%restart_cache), "cache released")

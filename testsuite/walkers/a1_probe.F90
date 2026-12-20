@@ -41,8 +41,8 @@ Program a1_probe
   Use Control, only: Control_init
   Use qmc_init_mod, only: QMC_init, QMC_finalize
   Use qmc_sweep_mod, only: Sweep_up, Sweep_down
-  Use qmc_walker_mod, only: qmc_walker_t, Walker_alloc, Walker_activate, Walker_deactivate, &
-       & Walker_init_stack, Walker_init_GR, Walker_group_enter, Walker_group_leave, Walker_group_size
+  Use qmc_walker_mod, only: qmc_walker_t, Walker_alloc, Walker_assert_ready, &
+       & Walker_init_stack, Walker_init_GR, Walker_group_size
   Implicit none
   Type(qmc_walker_t), allocatable :: walkers(:)
   Integer :: iw, nbins, ib, width, out, first, last
@@ -51,11 +51,10 @@ Program a1_probe
 
   Call QMC_init(walkers, nbins)
   Do iw = 1, size(walkers)
-     Call Walker_activate(walkers(iw))
      Call Walker_alloc(walkers(iw))
      Call Walker_init_stack(walkers(iw))
      Call Walker_init_GR(walkers(iw))
-     Call Walker_deactivate(walkers(iw))
+     Call Walker_assert_ready(walkers(iw))
   Enddo
   Call Control_init(Group_Comm,walkers%report)
   Inquire(file="reverse", exist=reverse)
@@ -82,9 +81,8 @@ Program a1_probe
   Enddo
   Close(out)
   Do iw = 1, size(walkers)
-     Call Walker_activate(walkers(iw))
+     Call Walker_assert_ready(walkers(iw))
      Call Fields_out(walkers(iw)%sigma, Group_Comm, walkers(iw)%rng, walkers(iw)%logical_id, walkers(iw)%parameter_group)
-     Call Walker_deactivate(walkers(iw))
   Enddo
   Call QMC_finalize(walkers, nbins)
 
@@ -122,12 +120,10 @@ Contains
 
     Call ham%Init_obs(get_Ltau())
     Write(out,'(*(I0,1X))') ib, group%logical_id
-    Call Walker_group_enter(group)
     Call Sweep_up(group)
     Write(out,'(2(ES26.17E3,1X))') group%Phase
     Call Sweep_down(group)
     Write(out,'(2(ES26.17E3,1X))') group%Phase
-    Call Walker_group_leave(group)
     If (size(walkers) > 1) then
        Do i = 1, size(group)
           Write(out,'(A,I0)') 'owner ',group(i)%logical_id

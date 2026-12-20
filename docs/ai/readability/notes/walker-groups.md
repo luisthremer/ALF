@@ -1,20 +1,37 @@
-# Walker groups (ticket #31, W1) - notes for later tickets
+# Walker groups and ownership
 
-- Setting: `walker_group_size` (acceleration file, `Accel_declare_number`, default 1, stable), declared by
-  `Walker_declare_settings` (qmc_walker_mod) in `Setup_accel`; `Walker_group_check` stops unless it divides `N_walkers`.
-  `N_walkers` stays in `&VAR_QMC` (number of chains = what is simulated); the group size says how many advance together.
-- Groups = consecutive walkers: `Walker_group_count()`, `Walker_group_first/last(ig)`. main: `DO ig` with
-  `associate (group => walkers(first:last))`, every step called with `group`.
-- Activation: a group of one is activated once around its sweep (`Walker_group_enter/_leave`), so the calls are those of
-  the code before groups (host bitwise, S1 5 variants). In a larger group each step loops `Walker_select(group, iw)` ...
-  `Walker_release(group, iw)`; that is the one place where per-walker model data is swapped in (fields, RNG; W2: add the
-  couplings there).
-- Where the walker loops are: qmc_sweep_mod (`Stab_begin_group`, `Wrap_slice`, `Stabilise_group`, `Measure_slice`,
-  `Tau_p_group`, `Tau_m_group`), qmc_driver_mod (`Tempering_step`, `Global_step`, `Langevin_update`, `HMC_update`,
-  `MALA_update`), qmc_hooks_mod (`Device_load/_store(walkers, first, last)`, `Device_host_sweep(group, on)`). A batched
-  variant replaces one loop by one slot call with nw = size(group).
-- Not done (speed phase / optimisation list): slot variants keep one-walker interfaces (Prog-type slots) or nw = 1
-  (library slots); the device path refuses `walker_group_size > 1` (`Device_setup`); Langevin/HMC/MALA and tempering
-  still refuse `N_walkers > 1` (cached forces).
-- Gate: `testsuite/walkers/walker_gate.py` cases G2/G4 (confout byte-identical to independent walkers, acceptance 1e-13,
-  observables 1e-10; measured 0 on the printed files for 10 scenarios). S4: accel_startup.py `walker-group-*`.
+`N_walkers` in `&VAR_QMC` counts the walkers in a process. `walker_group_size` in the acceleration
+file sets how many advance together. Its default is one and it must divide `N_walkers`.
+`Walker_group_count`, `Walker_group_first` and `Walker_group_last` give the consecutive sections
+of the rank's walkers. A lane identifies a position in one call. The parameter group and logical
+ID identify the walker through bin output and restart.
+
+## Passing state
+
+- `qmc_driver_mod` sends the owner directly to exchanges, global moves or continuous updates.
+  `qmc_sweep_mod` loops over individual owners or calls a group-capable slot once. Existing
+  refusals for multiple walkers with tempering and continuous updates still apply.
+- Bind `Walker_view` to a live target. `Walker_gather` reserves every member of a group and uses
+  the first member's preallocated Green functions, phases and views. Keep the enclosing target
+  alive in the same order until `Walker_scatter` checks all owners and nullifies the pointers.
+  A second group may use disjoint members. Never queue a view for later use.
+- Flush delayed and submatrix updates at slice end. `Walker_assert_ready` checks that the stream
+  and report belong to this ID. Resolve every prepared draw, proposal, rollback snapshot and
+  pending low-rank update before reuse. The check cannot complete copies or repair a missing flush.
+- `qmc_hooks_mod` loads and stores the device slots and brackets host sweeps. The active device
+  path still refuses group widths above one. See the [slot guide](../../codemap/accelerate.md).
+
+## Shared state to review
+
+| Resource | Lifetime and reason for sharing |
+|---|---|
+| Model operators, field layout, group size, replay mode | Common to the run after setup. Per-walker fields, proposals and continuous caches live with their owner. |
+| Observable directory | One entry per local logical ID. It points at each owner's raw bins until teardown. A single walker uses the rank bin directly. Multiple walkers pool raw data before rank normalisation. |
+| Intrinsic generator | The legacy wrapper restores, draws and saves inside one named critical section. Complete words and pending tickets belong to their walker. |
+| Files, timers and totals | The rank owns I/O units and clocks. Each walker produces decisions, traces and raw counts. Check all writes at bin and shutdown boundaries. |
+| Device arrays, library handles and queue | A serial slot leases the width-one mapping. Verify owner and revision, wait for queued users and finish restores before reuse, remap or teardown. Device launches and transfers count rank work. |
+
+`walker-ownership` checks direct selectors and aliases. Review aliases passed through helpers,
+pointer targets in derived types, asynchronous completions and all error paths by hand.
+`345-walker-work-*`, `walkers-gate`, `walker-group-*` and the [reference comparisons](../../codemap/build.md)
+exercise interleaving, refusal and restart. These checks do not certify concurrent sweeps.

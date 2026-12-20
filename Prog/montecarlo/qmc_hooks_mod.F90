@@ -46,7 +46,7 @@ module qmc_hooks_mod
   Use device_path_mod, only: Device_path_setup => Device_setup, Device_setup_stack, Device_walker_store, &
        &                     Device_walker_load, Device_path_obs_flush => Device_obs_flush
   Use slot_walker_sync_mod, only: Walker_host_sweep
-  Use qmc_walker_mod, only: qmc_walker_t, Walker_select, Walker_release
+  Use qmc_walker_mod, only: qmc_walker_t, Walker_assert_ready
   Use device_memory_mod, only: Sync_sweep
 
   Implicit none
@@ -87,6 +87,7 @@ contains
     Integer :: iw
     Do iw = first, last
        Call Sync_sweep()
+       Call Walker_assert_ready(walkers(iw))
        Call Device_walker_load(walkers(iw), iw, size(walkers))
     Enddo
   end Subroutine Device_load
@@ -98,6 +99,7 @@ contains
     Integer :: iw
     Do iw = first, last
        Call Device_walker_store(walkers(iw), iw, size(walkers))
+       Call Walker_assert_ready(walkers(iw))
     Enddo
   end Subroutine Device_store
 
@@ -110,9 +112,8 @@ contains
     If (.not. (get_sequential() .and. (get_Sequential_MALA() .or. get_Global_tau_MALA_moves() .or. get_N_Global_tau_MALA() > 0))) &
          & return
     Do iw = 1, size(group)
-       Call Walker_select(group, iw)
        Call Walker_host_sweep(group(iw), on)   ! slot walker_sync
-       Call Walker_release(group, iw)
+       Call Walker_assert_ready(group(iw))
     Enddo
   end Subroutine Device_host_sweep
 

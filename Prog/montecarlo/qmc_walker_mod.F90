@@ -84,7 +84,7 @@ Module qmc_walker_mod
   Implicit none
   private
 
-  ! The first member lends its buffer to a group call. Other members need no
+  ! The first member owns the group's reusable buffer. Other members need no
   ! allocation. Field and stream pointers are valid only until the scatter.
   Type, public :: Group_workspace
      Complex (Kind=Kind(0.d0)), allocatable :: green(:,:,:,:), phase(:)
@@ -127,9 +127,9 @@ Module qmc_walker_mod
 
   public :: Walker_gather, Walker_scatter
   public :: Walker_layout, Walker_alloc, Walker_dealloc, Walker_init_stack, Walker_init_GR, &
-       &    Walker_set_nwrap, Reset_udv, Walker_view, Walker_activate, Walker_deactivate
+       &    Walker_set_nwrap, Reset_udv, Walker_view, Walker_assert_ready
   public :: Walker_declare_settings, Walker_group_check, Walker_group_size, Walker_group_count, Walker_group_first, &
-       &    Walker_group_last, Walker_group_enter, Walker_group_leave, Walker_select, Walker_release
+       &    Walker_group_last
 
   contains
 
@@ -237,9 +237,19 @@ Module qmc_walker_mod
     !--------------------------------------------------------------------
     !> @brief
     !> Bind a non-owning view to one walker. Its lifetime ends before the caller
-    !> releases the walker or changes the group.
+    !> changes the group or ends the lifetime of the target.
+    !> @details The pointer dummy requires a TARGET or pointer actual. An
+    !> ordinary dummy could leave undefined pointers as soon as we return.
     Function Walker_view(walker) result(view)
-      Type(qmc_walker_t), target, intent(in) :: walker
+      Type(qmc_walker_t), pointer, intent(in) :: walker
+      Type(field_view_t) :: view
+      Call Walker_assert_ready(walker)
+      view = Bind_view(walker)
+    End Function Walker_view
+
+    ! The scalar caller or the entire group has been checked before binding.
+    Function Bind_view(walker) result(view)
+      Type(qmc_walker_t), pointer, intent(in) :: walker
       Type(field_view_t) :: view
       view%sigma => walker%sigma
       view%rng => walker%rng
@@ -247,24 +257,31 @@ Module qmc_walker_mod
       view%updates => walker%updates
       view%logical_id = walker%logical_id
       view%parameter_group = walker%parameter_group
-    End Function Walker_view
+    End Function Bind_view
 
-    !> @brief Check stream identity at the existing algorithm boundary.
-    Subroutine Walker_activate(walker)
-      Type (qmc_walker_t), intent(inout) :: walker
+    !> @brief Check owner identity and completion at a synchronous walker boundary.
+    !> @details Refuse a live group view, prepared draw, unconsumed ratio,
+    !> rollback snapshot or pending low-rank update. This never changes state.
+    Subroutine Walker_assert_ready(walker)
+      Type(qmc_walker_t), intent(in) :: walker
+      If (walker%batch%member) Call Group_error("Group workspace in use")
+      Call Check_completion(walker)
+    end Subroutine Walker_assert_ready
+
+    ! Scatter also verifies completion while the group is still reserved.
+    Subroutine Check_completion(walker)
+      Type(qmc_walker_t), intent(in) :: walker
 
       If (.not.walker%rng%owns(walker%parameter_group,walker%logical_id)) Call Group_error("Wrong stream owner")
-    end Subroutine Walker_activate
-
-    !--------------------------------------------------------------------
-    !> @brief
-    !> Neither a prepared draw nor a low-rank update may be pending here.
-    Subroutine Walker_deactivate(walker)
-      Type (qmc_walker_t), intent(inout) :: walker
-
-      Call Lowrank_assert_flushed("Walker_deactivate", walker%updates%pending)
+      If (walker%report%parameter_group /= walker%parameter_group .or. &
+           & walker%report%logical_id /= walker%logical_id) Call Group_error("Wrong report owner")
       If (.not.walker%rng%idle()) Call Group_error("Pending decision")
-    end Subroutine Walker_deactivate
+      Associate (work => walker%updates)
+         If (work%valid .or. work%pending%prop_valid) Call Group_error("Pending proposal")
+         If (work%saved .or. work%gsave_on) Call Group_error("Pending rollback")
+         Call Lowrank_assert_flushed("Walker_assert_ready", work%pending)
+      End associate
+    end Subroutine Check_completion
 
     !--------------------------------------------------------------------
     !> @brief
@@ -469,7 +486,7 @@ Module qmc_walker_mod
       Integer :: iw
       If (size(group)==0) Call Group_error("Empty group")
       Do iw=1,size(group)
-         If (group(iw)%batch%member) Call Group_error("Group workspace in use")
+         Call Walker_assert_ready(group(iw))
       Enddo
       Associate (work => group(1)%batch)
          If (.not.allocated(work%green)) Call Group_error("Missing group workspace")
@@ -479,7 +496,7 @@ Module qmc_walker_mod
             group(iw)%batch%member=.true.
             work%green(:,:,:,iw) = group(iw)%GR
             work%phase(iw) = group(iw)%Phase
-            group(1)%batch%views(iw) = Walker_view(group(iw))
+            group(1)%batch%views(iw) = Bind_view(group(iw))
          Enddo
       End associate
     end Subroutine Walker_gather
@@ -496,6 +513,7 @@ Module qmc_walker_mod
          If (size(work%views)/=size(group)) Call Group_error("Changed group width")
          Do iw=1,size(group)
             If (.not.group(iw)%batch%member) Call Group_error("Inactive group member")
+            Call Check_completion(group(iw))
             If (work%views(iw)%logical_id /= group(iw)%logical_id .or. &
                  & work%views(iw)%parameter_group /= group(iw)%parameter_group .or. &
                  & .not.associated(work%views(iw)%updates,group(iw)%updates) .or. &
@@ -515,31 +533,5 @@ Module qmc_walker_mod
          work%active = .false.
       End associate
     end Subroutine Walker_scatter
-
-    !> @brief Start of a sweep of a group: a group of one walker is activated here for the whole sweep.
-    Subroutine Walker_group_enter(group)
-      Type (qmc_walker_t), intent(inout) :: group(:)
-      If (size(group) == 1) Call Walker_activate(group(1))
-    end Subroutine Walker_group_enter
-
-    !> @brief End of a sweep of a group (counterpart of Walker_group_enter).
-    Subroutine Walker_group_leave(group)
-      Type (qmc_walker_t), intent(inout) :: group(:)
-      If (size(group) == 1) Call Walker_deactivate(group(1))
-    end Subroutine Walker_group_leave
-
-    !> @brief Inside an algorithm step: makes walker iw of a larger group active (a group of one already is).
-    Subroutine Walker_select(group, iw)
-      Type (qmc_walker_t), intent(inout) :: group(:)
-      Integer,             intent(in)    :: iw
-      If (size(group) > 1) Call Walker_activate(group(iw))
-    end Subroutine Walker_select
-
-    !> @brief Inside an algorithm step: stores walker iw of a larger group again (counterpart of Walker_select).
-    Subroutine Walker_release(group, iw)
-      Type (qmc_walker_t), intent(inout) :: group(:)
-      Integer,             intent(in)    :: iw
-      If (size(group) > 1) Call Walker_deactivate(group(iw))
-    end Subroutine Walker_release
 
 end Module qmc_walker_mod

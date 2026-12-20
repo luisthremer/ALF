@@ -2183,7 +2183,7 @@ Contains
 !> Tempering (TEMPERING without PARALLEL_PARAMS), before Exchange_Step, and before Global_Updates (Global_moves): the host walker becomes current.  Exchange_Step is
 !> host code (weights from udvl/udvst, MPI swap of nsigma, GR and the stacks); on the device path the device owns them.
 !> D->H of udvst, udvl, udvr and of G.  The call site is the start of a sweep: no low-rank update may be pending.
-!> @param[inout] walker the active walker
+!> @param[inout] walker the owner of the tempering configuration
 !--------------------------------------------------------------------
   Subroutine gpu_temper_pre(walker)
     Implicit none
@@ -2203,7 +2203,7 @@ Contains
 !> Tempering, after Exchange_Step, and after Global_Updates: fields, stacks and G of the (possibly new) configuration back to the device.  The stacks go
 !> through gpu_stab_put_udv (it re-derives the tracked det(U) of every slot); G was written by the host (CGR or MPI swap), the
 !> device copy is marked stale and uploaded at its next use.  ALF_GPU_FAULT=temper keeps the old nsigma_d (negative control).
-!> @param[in] walker the active walker
+!> @param[in] walker the owner of the tempering configuration
 !--------------------------------------------------------------------
   Subroutine gpu_temper_post(walker)
     Implicit none

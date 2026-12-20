@@ -89,7 +89,7 @@ Module qmc_setup_mod
   Use Natural_Constants, only: Eps_small
   Use mpi_shared_memory, only: use_mpi_shm
   Use comm_mod, only: is_root, comm_size, comm_rank, comm_world, mpi_enabled, comm_world_rank
-  Use qmc_walker_mod, only: qmc_walker_t, Walker_deactivate, Walker_declare_settings, Walker_group_check, Walker_group_size
+  Use qmc_walker_mod, only: qmc_walker_t, Walker_declare_settings, Walker_group_check, Walker_group_size
   Use qmc_sweep_mod, only: Sweep_group_write_info
   Use iso8601_datetime_mod, only: iso8601_datetime
   Use iso_fortran_env, only: output_unit, error_unit
@@ -285,7 +285,6 @@ Module qmc_setup_mod
             ! Several walkers cannot resume a continuous-update cache (L4).
             If (allocated(walkers(iw)%sigma%restart_cache)) deallocate(walkers(iw)%sigma%restart_cache)
          endif
-         Call Walker_deactivate(walkers(iw))
       Enddo
     end Subroutine Setup_walker_fields
 
