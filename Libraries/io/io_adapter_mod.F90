@@ -408,25 +408,38 @@
            & Call conf_h5_error("dataset 'seed' must hold native signed integers")
         seed_vec = int(words)
 
-        if (SIZE(f) > 0) then
-           !Open and read configuration dataset
-           dset_name = "configuration"
+        ! ALF omits configuration when there are no fields. An explicit
+        ! empty dataset must still match both the field and slice counts.
+        dset_name = "configuration"
+        exists = .true.
+        if (size(f,kind=int64) == 0) then
+           call h5lexists_f(file_id, dset_name, exists, hdferr)
+           if (hdferr /= 0) call conf_h5_error("dataset 'configuration' cannot be inspected")
+        endif
+        if (exists) then
            call dataset_shape(dset_name)
            if (rank == 2) then
-              ! rank=2 -> Read real config values
               allocate( dims(2) )
               dims = [SIZE(f,1), SIZE(f,2)]
-              if (any(dims_file(1:2) /= dims)) call conf_h5_error("dataset 'configuration' does not fit the fields")
+           elseif (rank == 3) then
+              allocate( dims(3) )
+              dims = [2, SIZE(f,1), SIZE(f,2)]
+           else
+              call conf_h5_error("dataset 'configuration' does not fit the fields")
+           endif
+           if (any(dims_file(1:rank) /= dims)) call conf_h5_error("dataset 'configuration' does not fit the fields")
+           if (size(f,kind=int64) == 0) then
+              ! Do not form a C address from an empty complex array.
+              deallocate(dims)
+           elseif (rank == 2) then
+              ! Read real config values
               allocate(f_tmp_real(dims(1), dims(2)))
               CALL h5ltread_dataset_double_f(file_id, dset_name, f_tmp_real, dims, hdferr)
               if (hdferr /= 0) call conf_h5_error("dataset 'configuration' cannot be read")
               f(:,:) = f_tmp_real(:,:)
               deallocate(dims, f_tmp_real)
-           elseif (rank == 3) then
+           else
               ! Read complex config values
-              allocate( dims(3) )
-              dims = [2, SIZE(f,1), SIZE(f,2)]
-              if (any(dims_file(1:3) /= dims)) call conf_h5_error("dataset 'configuration' does not fit the fields")
               !Open the  dataset.
               CALL h5dopen_f(file_id, dset_name, dset_id, hdferr)
               if (hdferr /= 0) call conf_h5_error("dataset 'configuration' cannot be opened")
@@ -437,8 +450,6 @@
               f(:,:) = f_tmp_cplx(:,:)
               deallocate(dims, f_tmp_cplx)
               CALL h5dclose_f(dset_id, hdferr)
-           else
-              call conf_h5_error("dataset 'configuration' does not fit the fields")
            endif
         endif
         ! Optional extra state of Langevin/HMC runs; files without it are valid

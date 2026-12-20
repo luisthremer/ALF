@@ -123,7 +123,9 @@ def main():
             (folder / "accel").write_text(f"&ACCEL\n{setting}{extra}/\n")
         edits.update(model or {})
         for field, value in edits.items():
-            parameters, n = re.subn(rf"(?im)^[ \t]*{field}[ \t]*=.*$", f"{field} = {value}", parameters)
+            # The first ham_U belongs to Hubbard. Other models have their own namelists.
+            parameters, n = re.subn(rf"(?im)^[ \t]*{field}[ \t]*=.*$", f"{field} = {value}", parameters,
+                                    count=1 if field == "ham_U" else 0)
             require(n == 1, f"{field} escaped the fixture")
         (folder / "parameters").write_text(parameters)
         if seeds:
@@ -199,6 +201,18 @@ def main():
         run("conflict", "philox", inputs=restart, refuse="conflicts with the saved RNG", seeds=False)
         if not args.hdf5:
             check_text_records(run, restart, base, saved)
+        else:
+            # A zero-field checkpoint contains the seed alone. Never drop a saved field array.
+            free = dict(ham_U="0.d0")
+            empty = saved(run("zero-fields", model=free))
+            run("zero-continue", model=free, inputs=empty)
+            run("zero-missing", inputs=empty, seeds=False, refuse="has no dataset 'configuration'")
+            mismatch = "dataset 'configuration' does not fit the fields"
+            run("zero-extra", model=free, inputs=restart, seeds=False, refuse=mismatch)
+            if not args.one_only:
+                mixed = {"confin_0.h5": empty["confin_0.h5"], "confin_1.h5": restart["confin_0.h5"]}
+                run("zero-last", model=free, inputs=mixed, count=2 if args.ranks == 1 else 1,
+                    seeds=False, refuse=mismatch)
         run("marker", inputs={f"confin_{i}": b"#ALF_RESTART 2\n" for i in range(args.ranks)}, refuse="invalid legacy seed", seeds=False)
         if not args.hdf5 and not failures:
             require(saved(reference) == saved(auto) == saved(explicit), "changed fresh native trajectory")
