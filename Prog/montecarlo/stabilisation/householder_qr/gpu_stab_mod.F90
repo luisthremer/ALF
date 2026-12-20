@@ -137,6 +137,7 @@ Module gpu_stab_mod
   Implicit none
 
   Private
+  Public :: gpu_column_norm, is_nonfinite, div_re, gpu_scale_guard
   Public :: gpu_stab_on, gpu_stab_setup, gpu_stab_finalize, gpu_stab_prepare, gpu_stab_require
   Public :: gpu_stab_wrapur, gpu_stab_wrapul, gpu_stab_exchange, gpu_stab_store_l, gpu_stab_cgr
   Public :: gpu_stab_reset_l, gpu_stab_reset_r, gpu_stab_reset_st, gpu_stab_put_udv, gpu_stab_untrack, gpu_stab_export_r
@@ -1140,26 +1141,40 @@ Contains
     Integer, intent(in) :: n, ld
     Complex (Kind=Kind(0.d0)), intent(in) :: U(ld,n)
     Real (Kind=Kind(0.d0)), intent(inout) :: nrm(n)
-    Integer :: i, j
-    Real (Kind=Kind(0.d0)) :: mx, s, v
-    !$omp target teams distribute parallel do private(i, mx, s, v) OMP_TARGET_TL
+    Integer :: j
+    !$omp target teams distribute parallel do OMP_TARGET_TL
     do j = 1, n
-       mx = 0.d0
-       do i = 1, n
-          mx = max(mx, abs(real(U(i,j))), abs(aimag(U(i,j))))
-       enddo
-       s = 0.d0
-       if (mx > 0.d0) then
-          do i = 1, n
-             v = real(U(i,j)) / mx
-             s = s + v*v
-             v = aimag(U(i,j)) / mx
-             s = s + v*v
-          enddo
-       endif
-       nrm(j) = mx*sqrt(s)
+       nrm(j) = gpu_column_norm(n,U(1,j))
     enddo
   end subroutine k_colnorm
+
+  !> @brief Scaled column norm for pre-pivoting on the device.
+  !> @details The bit test also catches invalid entries under fast math.
+  Real (Kind=Kind(0.d0)) Function gpu_column_norm(n,x) Result(norm)
+    !$omp declare target
+    Integer, intent(in) :: n
+    Complex (Kind=Kind(0.d0)), intent(in) :: x(n)
+    Integer :: i
+    Real (Kind=Kind(0.d0)) :: mx, s, v
+    mx = 0.d0
+    do i = 1, n
+       if (is_nonfinite(real(x(i))) .or. is_nonfinite(aimag(x(i)))) then
+          norm = transfer(int(z'7ff8000000000000',int64),0.d0)
+          return
+       endif
+       mx = max(mx,abs(real(x(i))),abs(aimag(x(i))))
+    enddo
+    s = 0.d0
+    if (mx > 0.d0) then
+       do i = 1, n
+          v = real(x(i)) / mx
+          s = s + v*v
+          v = aimag(x(i)) / mx
+          s = s + v*v
+       enddo
+    endif
+    norm = mx*sqrt(s)
+  end function gpu_column_norm
 
   ! gpu_stab_bgs: column j of the m x nc panel Y is divided by s(j) = 2^e with ||Y(:,j)|| / 2^e in [0.5, 1) (exact: a power of
   ! two; e clamped to [-1021, 1021]); a zero or non-finite column keeps s(j) = 1.  One thread per column.  The exponent and the
@@ -1361,26 +1376,33 @@ Contains
     Implicit none
     ! D->H: NaN/Inf count and the extreme scales (testscale of UDV_State, 24 B)
     call Sync_to_host_r('scale test', 3, st_r(1))
-    if (st_r(1) > 0.5d0) then
+    call gpu_scale_guard(st_r(1),st_r(2),st_r(3))
+  end subroutine testscale_check
+
+  !> @brief Check the scale diagnostics of a single factorisation.
+  !> @details Width one and resident groups issue the same warnings.
+  Subroutine gpu_scale_guard(bad,largest,smallest)
+    Real (Kind=Kind(0.d0)), intent(in) :: bad,largest,smallest
+    if (bad > 0.5d0) then
        if (in_selftest) call selftest_fail('stab: NaN or Inf scale in decompose')
        write(error_unit,*)
        write(error_unit,*) "Error: At least one scale is NaN or Inf."
        write(error_unit,*) "       Switch to LOG is required."
        call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
     endif
-    if (st_r(2) > 0.1d0*huge(1.d0) .and. warn_once) then
+    if (largest > 0.1d0*huge(1.d0) .and. warn_once) then
        write(error_unit,*)
        write(error_unit,*) "Warning: Largest scale is approaching the largest representable value."
        write(error_unit,*) "         Consider switching to LOG."
        warn_once = .false.
     endif
-    if (st_r(3) < 10.d0*tiny(1.d0) .and. warn_once) then
+    if (smallest < 10.d0*tiny(1.d0) .and. warn_once) then
        write(error_unit,*)
        write(error_unit,*) "Warning: Smallest scale is approaching the smallest representable value."
        write(error_unit,*) "         Consider switching to LOG."
        warn_once = .false.
     endif
-  end subroutine testscale_check
+  end subroutine gpu_scale_guard
 
 !> Ticket #154: .true. when the chains of small stabilisation kernels run as one serial target region each: small N
 !> (gpu_fuse_on) and none of their kernels replaced by a backend (kernel table).
@@ -3094,7 +3116,8 @@ Contains
 #endif
   end function state_finite
 
-  !> z / Re(d), the element operation of k_divrows, for the serial regions of ticket #154: both parts divided exactly, as the
+  !> @brief Divide a complex entry by a real scale.
+  !> @details z / Re(d), the element operation of k_divrows, for the serial regions of ticket #154: both parts divided exactly, as the
   !> kernel does (one paired division).  Without the two volatile copies -ffast-math turns the two divisions by the same
   !> number in serial code into 1/Re(d) and two multiplications (other rounding: measured with gfortran 16 on arm64).
   Complex (Kind=Kind(0.d0)) function div_re(z, d)
@@ -3106,6 +3129,8 @@ Contains
     div_re = cmplx(real(z)/x1, aimag(z)/x2, kind(0.d0))
   end function div_re
 
+  !> @brief Test a real value for NaN or infinity.
+  !> @details Inspect the exponent so fast math cannot discard the guard.
   Logical function is_nonfinite(x)
     Implicit none
     !$omp declare target

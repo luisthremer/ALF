@@ -49,6 +49,7 @@ Module resident_layout_mod
      Integer :: sites=1, bands=1, eq_slots=0, tau_slots=0, times=1, local_values=0
      Logical :: with_local=.false.
      Logical :: with_tau=.false., dense=.false.
+     Logical :: with_stab=.false.
      Integer(int64) :: shared_bytes=0, backend_bytes=0, scratch_bytes=0
   End type
 
@@ -111,7 +112,7 @@ Contains
   Subroutine Resident_plan(s,p)
     Type(resident_shape_t), intent(in) :: s
     Type(resident_plan_t), intent(out) :: p
-    Integer :: ne,nt,nv
+    Integer :: ne,nt,nv,q
     If (min(s%n,s%nfl,s%nfe,s%nop,s%ltrot,s%nstm,s%owners,s%width,s%sites,s%bands,s%times)<1) &
          & Call Resident_error('nonpositive dimension')
     If (min(s%first_id,s%parameter_group,s%eq_slots,s%tau_slots,s%local_values)<0 .or. s%nfe>s%nfl) &
@@ -147,6 +148,20 @@ Contains
        Call array_bytes(p%obs_bytes,[s%sites,s%times,s%bands,s%bands,nt],16,1)
        Call array_bytes(p%obs_bytes,[s%bands,nt],16,1)
        Call array_bytes(p%work_bytes,[s%n,s%n,s%nfl,s%width],16,4)
+    Endif
+    If (s%with_stab) Then
+       ! One flavour at a time. The tau solve shares the QR norms and
+       ! the three work arrays of the block reflector at twice the order.
+       q=merge(2,1,s%with_tau)
+       Call array_bytes(p%work_bytes,[s%n,s%n,s%width],16,3)
+       Call array_bytes(p%work_bytes,[q,s%n,q,s%n,s%width],16,3)
+       Call array_bytes(p%work_bytes,[s%n,s%width],16,2)
+       Call array_bytes(p%work_bytes,[s%n,s%width],4,1)
+       Call array_bytes(p%work_bytes,[q,s%n,s%width],8,1)
+       Call array_bytes(p%work_bytes,[8,s%width],16,1)
+       Call array_bytes(p%work_bytes,[s%width],16,1)
+       Call array_bytes(p%work_bytes,[4,s%width],8,1)
+       Call array_bytes(p%work_bytes,[s%width],4,1)
     Endif
     If (s%dense) Then
        Call array_bytes(p%work_bytes,[s%n,s%n,s%width,s%nfl,4],16,1)

@@ -213,7 +213,7 @@ module device_memory_mod
   Character (len=CFG_VLEN) :: skip_name = ''      ! the full setting value: a longer one never matches a point (SP_LEN)
   Integer(int64) :: n_skipped = 0
 
-  ! ================= model mirror and walker state (filled and documented by Prog/montecarlo/gpu_state_mod.F90) =================
+  ! ================= model mirror and walker state (filled and documented by Prog/montecarlo/gpu_state_mod.F90) ==========    Endif
   Integer, Parameter :: V_NMAX = 8         ! largest operator N the device kernels accept (gpu_supported refuses larger)
   Integer,                 Allocatable :: hop_start(:), hop_meta(:,:), hop_P(:)
   Real    (Kind=Kind(0.d0)), Allocatable :: hop_Rval(:)
@@ -241,16 +241,16 @@ module device_memory_mod
   Real    (Kind=Kind(0.d0)), Allocatable :: scr_r(:,:)
   Integer,                 Allocatable :: scr_ipiv(:)
 
-  ! ================= gpu_wrap_mod: dense hopping product (gpu_hopd); self-test buffer =================
+  ! ================= gpu_wrap_mod: dense hopping product (gpu_hopd); self-test buffer ==========    Endif
   Complex (Kind=Kind(0.d0)), Allocatable :: Hd(:,:,:,:)
   Complex (Kind=Kind(0.d0)), Allocatable :: dev_test(:,:)
 
-  ! ================= gpu_update_mod: rank-r update scratch, copy of G of the global tau moves =================
+  ! ================= gpu_update_mod: rank-r update scratch, copy of G of the global tau moves ==========    Endif
   Complex (Kind=Kind(0.d0)), Allocatable :: rk_g(:), rk_w(:), rk_c(:), rk_t(:)
   Integer, Allocatable :: rk_p(:)
   Complex (Kind=Kind(0.d0)), Allocatable :: G_st_d(:,:,:)
 
-  ! ================= gpu_lowrank_mod: delayed / submatrix update =================
+  ! ================= gpu_lowrank_mod: delayed / submatrix update ==========    Endif
   Complex (Kind=Kind(0.d0)), Allocatable :: X_d(:,:,:), Y_d(:,:,:)       ! (Ndim, nd, N_FL)
   Complex (Kind=Kind(0.d0)), Allocatable :: gbuf(:)                      ! (2*nd+1) gather buffer, device + host
   Real    (Kind=Kind(0.d0)), Allocatable :: res2(:)                      ! (2) single-thread result
@@ -265,7 +265,7 @@ module device_memory_mod
   Integer :: gp_d(V_NMAX) = 0                                            ! general vertices: sites, block, W, Tri
   Complex (Kind=Kind(0.d0)) :: gb_d(V_NMAX*V_NMAX), gw_d(V_NMAX*V_NMAX), gt_d(V_NMAX*V_NMAX)
 
-  ! ================= gpu_vxblock_mod: vertex blocks (Target: the native kernels take their addresses) =================
+  ! ================= gpu_vxblock_mod: vertex blocks (Target: the native kernels take their addresses) ==========    Endif
   Integer, Allocatable, Target :: vrk(:), vn(:), vact(:), vacc(:), vpl(:,:,:)
   Complex (Kind=Kind(0.d0)), Allocatable, Target :: vex(:,:,:), vhs(:)
   Real    (Kind=Kind(0.d0)), Allocatable, Target :: vrw(:,:)
@@ -276,9 +276,17 @@ module device_memory_mod
   Complex (Kind=Kind(0.d0)), Allocatable, Target :: Gs(:,:,:), Bm(:,:,:), KA(:,:,:), CT(:,:,:), RT(:,:,:), TC(:,:,:), BR(:,:,:)
   Complex (Kind=Kind(0.d0)), Allocatable, Target :: XP(:,:)        ! gpu_vxb_host: packed block buffer (allocated by vxb_alloc)
 
-  ! ================= gpu_stab_mod: stabilisation work, determinants, projector, walker slots =================
+  ! ================= gpu_stab_mod: stabilisation work, determinants, projector, walker slots ==========    Endif
   Complex (Kind=Kind(0.d0)), Allocatable :: sA(:,:), sB(:,:), sC(:,:), st_Gn(:,:), st_Gt(:,:), st_tau(:), st_Dl(:), st_c(:)
   Complex (Kind=Kind(0.d0)), Allocatable :: udw_det(:,:), udv_det(:,:)
+
+  ! Resident QR, one matrix per simultaneous walker. Only the block
+  ! reflector and norm scratch are also used by the larger tau solve.
+  Complex (Kind=Kind(0.d0)), allocatable, public :: gs_a(:,:,:), gs_b(:,:,:), gs_c(:,:,:)
+  Complex (Kind=Kind(0.d0)), allocatable, public :: gs_vectors(:,:,:), gs_gram(:,:,:), gs_work(:,:,:)
+  Complex (Kind=Kind(0.d0)), allocatable, public :: gs_tau(:,:), gs_d(:,:), gs_phase(:,:), gs_result(:)
+  Real (Kind=Kind(0.d0)), allocatable, public :: gs_norm(:,:), gs_check(:,:)
+  Integer, allocatable, public :: gs_perm(:,:), gs_sign(:)
   Real    (Kind=Kind(0.d0)), Allocatable :: st_r(:), st_nrm(:), st_Lt(:), st_pw(:)
   Integer, Allocatable :: st_ipvt(:), st_perm(:), st_ipiv(:)
   ! experimental decompose gpu_stab_bgs (block Gram-Schmidt): b x b Gram / Cholesky factor, panel triangle and its update,
@@ -289,14 +297,14 @@ module device_memory_mod
   Complex (Kind=Kind(0.d0)), Allocatable :: wk_c(:,:)
   Real    (Kind=Kind(0.d0)), Allocatable :: wk_r(:,:)
 
-  ! ================= gpu_tau_mod: time-displaced pass =================
+  ! ================= gpu_tau_mod: time-displaced pass ==========    Endif
   Complex (Kind=Kind(0.d0)), Allocatable, Target :: G00_d(:,:,:)
   Complex (Kind=Kind(0.d0)), Allocatable :: t_H1(:,:), t_H2(:,:), t_V1i(:,:), t_U2h(:,:), t_old(:,:,:), t_GR(:,:,:)
   Complex (Kind=Kind(0.d0)), Allocatable :: t_tau(:), t_D3(:), t_Dm1(:), t_Dm2(:), t_work(:)
   Real    (Kind=Kind(0.d0)), Allocatable :: t_Rs(:,:)
   Integer, Allocatable :: t_ipvt(:), t_ipiv(:)
 
-  ! ================= gpu_measure_mod: observables, Fourier transform =================
+  ! ================= gpu_measure_mod: observables, Fourier transform ==========    Endif
   ! plan tables of Predefined_Obs_device: index tables (ob_ti), Wick terms (ob_te, ob_tc), targets of local helpers (ob_tg);
   ! partner table o_jc of Latt%imj; accumulators: correlations (acc, acc0, tacc, tacc0), local observables (ob_vacc);
   ! sign tables of the reconstruction steps (ob_tx, static), weights of the bosonic fields of a measurement (ob_w, per call)
@@ -307,15 +315,15 @@ module device_memory_mod
   Complex (Kind=Kind(0.d0)), Allocatable :: Asy(:,:,:), Bsy(:,:,:), Tmp(:,:), Gw(:,:,:), Ts(:,:,:,:)
   Complex (Kind=Kind(0.d0)), Allocatable :: ft_P(:,:), ft_X(:,:), ft_Y(:,:)
 
-  ! ================= gpu_langevin_mod: Langevin forces =================
+  ! ================= gpu_langevin_mod: Langevin forces ==========    Endif
   Complex (Kind=Kind(0.d0)), Allocatable :: lg_O(:), lg_alpha(:,:), lg_Z(:,:), lg_F(:,:)
   Integer, Allocatable :: lg_ooff(:,:)
 
 contains
 
-  !====================================================================
+  !=============================================================    Endif
   ! Synchronisation points
-  !====================================================================
+  !=============================================================    Endif
 
   !> @brief One sweep of one walker begins (hook Device_load): later copies count as copies of the sweeps.
   Subroutine Sync_sweep()
@@ -497,9 +505,9 @@ contains
     Write(unit,'(A)') ' --------------------------------------------------------------------------'
   end Subroutine Sync_write_info
 
-  !====================================================================
+  !=============================================================    Endif
   ! Residency: device allocation of each group of arrays (the host arrays are allocated and filled by their module first)
-  !====================================================================
+  !=============================================================    Endif
 
   !> @brief Bytes of the immutable model tables, including any padding.
   !> @details Measure the actual flattened model after construction. Mutable
@@ -588,6 +596,19 @@ contains
             & tacc(s%sites,s%times,nb,nb,nt),tacc0(nb,nt),stat=stat)
        If (stat/=0) Call Resident_error('allocation failed'//trim(diagnostic))
     Endif
+    If (s%with_stab) Then
+       Block
+         Integer :: m,width
+         Character(192) :: reason
+         m=n*merge(2,1,s%with_tau)
+         width=s%width
+         Allocate(gs_a(n,n,width),gs_b(n,n,width),gs_c(n,n,width), &
+              & gs_vectors(m,m,width),gs_gram(m,m,width),gs_work(m,m,width), &
+              & gs_tau(n,width),gs_d(n,width),gs_phase(8,width),gs_result(width), &
+              & gs_norm(m,width),gs_check(4,width),gs_perm(n,width),gs_sign(width),stat=stat,errmsg=reason)
+         If (stat/=0) Call Resident_error('stabilisation allocation failed'//trim(diagnostic)//' '//trim(reason))
+       End Block
+    Endif
     If (s%dense) Then
        Allocate(group_hop(n,n,s%width,s%nfl,4),hop_work(n,n,s%width),stat=stat)
        If (stat/=0) Call Resident_error('allocation failed'//trim(diagnostic))
@@ -607,6 +628,10 @@ contains
     !$omp target enter data map(alloc:G_d,nsigma_d,phase_d,prepared_d)
     !$omp target enter data map(alloc:udv_U,udv_V,udv_D,udv_det,udw_U,udw_V,udw_D,udw_det)
     !$omp target enter data map(alloc:acc,acc0,ob_vacc)
+    If (s%with_stab) Then
+       !$omp target enter data map(alloc:gs_a,gs_b,gs_c,gs_vectors,gs_gram,gs_work)
+       !$omp target enter data map(alloc:gs_tau,gs_d,gs_phase,gs_result,gs_norm,gs_check,gs_perm,gs_sign)
+    Endif
     If (s%with_tau) Then
        !$omp target enter data map(alloc:GT0_d,G0T_d,GTT_d,G00_d,tacc,tacc0)
        tacc=0
@@ -879,6 +904,12 @@ contains
     If (residence%shape%with_local) Then
        !$omp target exit data map(delete:local_fl_d,local_xy_d,local_factor_d,local_ratio_d,local_command_d)
        Deallocate(local_fl_d,local_xy_d,local_factor_d,local_ratio_d,local_command_d)
+    Endif
+    If (residence%shape%with_stab) Then
+       !$omp target exit data map(delete:gs_tau,gs_d,gs_phase,gs_result,gs_norm,gs_check,gs_perm,gs_sign)
+       !$omp target exit data map(delete:gs_a,gs_b,gs_c,gs_vectors,gs_gram,gs_work)
+       Deallocate(gs_tau,gs_d,gs_phase,gs_result,gs_norm,gs_check,gs_perm,gs_sign)
+       Deallocate(gs_a,gs_b,gs_c,gs_vectors,gs_gram,gs_work)
     Endif
     !$omp target exit data map(delete:acc,acc0,ob_vacc)
     !$omp target exit data map(delete:udv_U,udv_V,udv_D,udv_det,udw_U,udw_V,udw_D,udw_det)

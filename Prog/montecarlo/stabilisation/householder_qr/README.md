@@ -8,6 +8,7 @@ The Householder QR scheme (today's only scheme; `stab_scheme = householder_qr`, 
 - `UDV_WRAP_mod.F90`: UDV decomposition of a product step by step (the wrap helpers).
 - `householder_qr_device_mod.F90`: Device variant `openmp_offload` of the scheme (calls the kernels of gpu_stab_mod; GPU builds).
 - `gpu_stab_mod.F90`: Decomposition and CGR kernels of the device variant on the device-resident UDV stacks.
+- `gpu_stab_group_mod.F90`: Grouped Householder factorisation, application of Q and Green reconstruction on resident walkers.
 
 ## Experimental: QR without the vendor routine (`gpu_stab_bgs`, `gpu_stab_bgs_cgr`, `gpu_stab_bgs_nb`)
 
