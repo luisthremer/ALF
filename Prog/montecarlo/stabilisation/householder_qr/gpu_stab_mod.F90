@@ -2671,7 +2671,8 @@ Contains
     do ser_i = 1, 1
     do j = 1, n
        do i = 1, n
-          T(i,j) = tpup_entry(Dr(i),T(i,j),Dl(j),R(i,j))
+          T(i,j) = tpup_product(Dr(i),T(i,j),Dl(j))
+          T(i,j) = T(i,j) + R(i,j)
        enddo
     enddo
     det = gpu_tracked_phase(dw)
@@ -2882,7 +2883,7 @@ Contains
     Real (Kind=Kind(0.d0)) :: m,bad
     m = max(abs(real(v)),abs(aimag(v)))
     if (max(real(dr),real(dl),m) < 2.d0**340) then
-       t = tpup_entry(dr,v,dl,rhs)
+       t = tpup_product(dr,v,dl) + rhs
     else
        ! Use a scalar bit transfer. A constant array here can introduce
        ! an address with no device symbol in the target procedure.
@@ -2895,12 +2896,14 @@ Contains
     endif
   end function gpu_tpup_entry
 
-  Complex (Kind=Kind(0.d0)) Function tpup_entry(dr,v,dl,rhs) Result(t)
+  ! The individual kernels assign the scaled entry before adding the
+  ! right hand side. Moving the addition into this function changes
+  ! contraction in the width-one reconstruction under fast math.
+  Complex (Kind=Kind(0.d0)) Function tpup_product(dr,v,dl) Result(t)
     !$omp declare target
-    Complex (Kind=Kind(0.d0)), intent(in) :: dr,v,dl,rhs
+    Complex (Kind=Kind(0.d0)), intent(in) :: dr,v,dl
     t = dr * v * dl
-    t = t + rhs
-  end function tpup_entry
+  end function tpup_product
 
 #if !defined(STABLOG)
   ! default CGR: T(i,j) = Dr(i) * T(i,j) * Dl(j) + RHS(i,j)
@@ -2917,7 +2920,8 @@ Contains
     !$omp target teams distribute parallel do collapse(2) OMP_TARGET_TL
     do j = 1, n
        do i = 1, n
-          T(i,j) = tpup_entry(Dr(i),T(i,j),Dl(j),R(i,j))
+          T(i,j) = tpup_product(Dr(i),T(i,j),Dl(j))
+          T(i,j) = T(i,j) + R(i,j)
        enddo
     enddo
   end subroutine k_tpup
