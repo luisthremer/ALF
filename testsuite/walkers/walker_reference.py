@@ -43,6 +43,10 @@ class Case:
         return 60 if self.edits.get("Projector") else 20  # (Beta + 2 Theta)/Dtau
 
     @property
+    def sites(self):
+        return 16
+
+    @property
     def vertices(self):
         return 48 if self.spin else 16
 
@@ -228,7 +232,7 @@ def match_states(got, expected):
 PAIR = re.compile(r"\(([^(),]+),([^(),]+)\)")
 
 
-def read_outputs(directory, shape, bins):
+def read_outputs(directory, shape, bins, *, cells=16, tau_points=21, dtau=0.1):
     """Check both inventories against the workload, even on identical files."""
     files = {p.name for p in directory.iterdir() if p.name.endswith(("_scal", "_eq", "_tau"))}
     require(files and files == shape.keys(), f"wrong observable files: {files ^ shape.keys()}")
@@ -237,10 +241,10 @@ def read_outputs(directory, shape, bins):
         path = directory / name
         lines = path.read_text().replace("D", "E").replace("d", "e").splitlines()
         scalar = name.endswith("_scal")
-        nt = 21 if name.endswith("_tau") else 1
-        # One header, one mean per orbital, then 16 momentum records each
+        nt = tau_points if name.endswith("_tau") else 1
+        # One header, one mean per orbital, then one momentum per cell
         # followed by nt complex numbers for every pair of orbitals.
-        records = 1 if scalar else 1 + size + 16 * (1 + nt * size**2)
+        records = 1 if scalar else 1 + size + cells * (1 + nt * size**2)
         require(len(lines) == bins * records, f"{path}: wrong record count")
         plain, components = [], []
         for i, line in enumerate(lines):
@@ -249,7 +253,7 @@ def read_outputs(directory, shape, bins):
                 require(int(line.split()[0]) == size + 1, f"{path}: vector length")
                 n_real, n_complex = 2, size
             elif j == 0:
-                header = [size, 16] + ([nt, 0.1] if nt > 1 else [])
+                header = [size, cells] + ([nt, dtau] if nt > 1 else [])
                 require(list(map(float, line.split()[1:])) == header, f"{path}: lattice shape")
                 n_real, n_complex = 1 + len(header), 0
             elif j > size and (j - size - 1) % (1 + nt * size**2) == 0:

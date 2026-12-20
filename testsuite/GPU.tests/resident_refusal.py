@@ -72,6 +72,8 @@ message = {
     "mixed": "mapping already live",
     "skip": "missing transfer",
     "overflow": "size overflow",
+    "nofields-size": "size overflow in field columns",
+    "negative-fields": "invalid layout",
     "sum": "size overflow",
     "short": "incomplete group",
     "capacity": "insufficient device memory",

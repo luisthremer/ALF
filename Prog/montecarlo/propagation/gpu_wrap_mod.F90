@@ -1762,6 +1762,7 @@ Contains
     If (n/=Ndim .or. gap<1 .or. t<1 .or. t>Ltrot) Call Resident_error('invalid operator layout')
     If (nf<1 .or. nf>N_FL) Call Resident_error('invalid operator flavour')
     If (v_hasnd(nf)) Call Resident_error('nondiagonal operator in grouped slice')
+    If (residence%shape%nop==0) Return
     column=t+(first-1)*Ltrot
     cj=cop=='c' .or. cop=='C'
     If (left) Then

@@ -902,7 +902,7 @@ contains
       f=1+(i-1)*nf
       e=1+(i-1)*ne
       Call transfer_z('G',n*n*nf,G_d(1,1,f))
-      Call transfer_z('fields',s%nop*s%ltrot,nsigma_d(1,1+(i-1)*s%ltrot))
+      If (s%nop>0) Call transfer_z('fields',s%nop*s%ltrot,nsigma_d(1,1+(i-1)*s%ltrot))
       Call transfer_z('phase',nf+1,phase_d(1,i))
       If (upload) Then
          Call Sync_to_device_r('resident setup draws',2,prepared_d(1,i))

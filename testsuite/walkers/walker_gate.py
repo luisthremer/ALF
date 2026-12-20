@@ -32,6 +32,7 @@ With --refused-build (GPU=intel and GPU=amd builds, whose backend declares the l
 stop with REFUSED in its output: the device state per walker is not checked on these backends (T12 B1, ticket #30).
 
 With --resident, check completed device work, transfers and refusals for fixed serial text runs.
+Add --resident-check natural or replay for independent runs, restarts or per-ID forced decisions.
 With --a1, run the frozen production matrix in walker_reference.py (serial text, host variants).
 Supply --baseline-exe from the clean pinned checkout, built with matching compiler and flags,
 to additionally check single-walker production bytes. Otherwise comparisons use the current build only.
@@ -340,6 +341,8 @@ def main():
     ap.add_argument("--seed-probe", help="native seed_layout executable for --a1 or --mixed-restore")
     ap.add_argument("--baseline-exe", help="clean pinned production build for --a1")
     ap.add_argument("--mixed-restore", action="store_true", help="exercise the skipped walker load in a DEBUG device build")
+    ap.add_argument("--resident-check", choices=("natural", "replay", "exact"), help="compare resident runs against separate references")
+    ap.add_argument("--resident-reverse", help="test executable visiting resident groups in reverse order")
     ap.add_argument("--resident-debug", action="store_true", help="check the resident debug refusals")
     ap.add_argument("--resident", choices=("initial", "device"), help="check the resident schedule on the named target")
     ap.add_argument("--a1", action="store_true", help="run the fixed reference matrix for #342")
@@ -347,11 +350,16 @@ def main():
     ap.add_argument("--refused-build", action="store_true", help="the backend refuses N_walkers > 1 (GPU=intel, amd)")
     a = ap.parse_args()
     check_comparison()
-    if a.resident_debug and not a.resident:
-        ap.error("--resident-debug requires --resident")
+    if (a.resident_debug or a.resident_check or a.resident_reverse) and not a.resident:
+        ap.error("resident options require --resident")
+    if bool(a.resident_reverse) != (a.resident_check == "natural"):
+        ap.error("the natural check requires --resident-reverse and uses it exclusively")
     if a.resident:
         if a.a1 or a.mixed_restore or a.mpi_exe or a.baseline_exe or a.refused_build or a.scenarios:
             ap.error("--resident requires a supported serial text build and its fixed workload")
+        if a.resident_check:
+            import resident_science
+            return resident_science.run(a)
         import resident_gate
         return resident_gate.run(a)
     if a.mixed_restore:

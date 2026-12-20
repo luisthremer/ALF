@@ -116,9 +116,12 @@ Contains
     Type(resident_shape_t), intent(in) :: s
     Type(resident_plan_t), intent(out) :: p
     Integer :: ne,nt,nv,q
-    If (min(s%n,s%nfl,s%nfe,s%nop,s%ltrot,s%nstm,s%owners,s%width,s%sites,s%bands,s%times)<1) &
+    If (min(s%n,s%nfl,s%nfe,s%ltrot,s%nstm,s%owners,s%width,s%sites,s%bands,s%times)<1) &
          & Call Resident_error('nonpositive dimension')
-    If (min(s%first_id,s%parameter_group,s%eq_slots,s%tau_slots,s%local_values,s%measure_steps)<0 .or. s%nfe>s%nfl) &
+    ! A free system has no field rows. The packed column extent still has
+    ! to fit in a default integer when the element count is zero.
+    If (s%ltrot>huge(0)/s%owners) Call Resident_error('size overflow in field columns')
+    If (min(s%nop,s%first_id,s%parameter_group,s%eq_slots,s%tau_slots,s%local_values,s%measure_steps)<0 .or. s%nfe>s%nfl) &
          & Call Resident_error('invalid layout')
     If (.not.s%with_tau .and. s%tau_slots/=0) Call Resident_error('tau slots without tau')
     If (mod(s%owners,s%width)/=0) Call Resident_error('incomplete group')

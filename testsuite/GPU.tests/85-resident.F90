@@ -61,6 +61,11 @@ Program resident_test
   s%backend_bytes=257
   s%scratch_bytes=137
   If (mode == 'overflow') s%n = huge(0)
+  If (mode == 'nofields-size') Then
+     s%nop=0
+     s%ltrot=huge(0)
+  Endif
+  If (mode == 'negative-fields') s%nop=-1
   If (mode == 'sum') s%backend_bytes = huge(0_int64)
   If (mode == 'short') s%owners=3
   Call Resident_plan(s,plan)

@@ -97,7 +97,7 @@ def verify(text, target, width, case, *, bins=2, sweeps=1, owners=4, window=(1, 
             require(found == [str(total)], f"unaccounted transfer to {direction} in {heading}")
     if width == 1:
         return
-    matrix = 16 * case.vertices ** 2 * case.flavours
+    matrix = 16 * case.sites ** 2 * case.flavours
     setup_g = [(int(c), int(b)) for name, d, c, _, b, _ in copies if name == "resident setup G" and d == "device"]
     require(setup_g == [(owners, owners * matrix)], f"wrong initial G transfer {setup_g}")
     require("host-assisted" in text, "unreported host assistance")
@@ -115,7 +115,10 @@ def verify(text, target, width, case, *, bins=2, sweeps=1, owners=4, window=(1, 
     for label, direction, expected in (("resident local determinants", "host", 2*n*case.vertices),
                                        ("resident local decisions", "device", 2*n*case.vertices)):
         got = [(int(c), int(b)) for name, d, _, c, _, b in copies if name.strip() == label and direction == d]
-        require(len(got) == 1 and got[0][0] == expected * groups and got[0][1] > 0, f"{label}: {got}")
+        if expected:
+            require(len(got) == 1 and got[0][0] == expected * groups and got[0][1] > 0, f"{label}: {got}")
+        else:
+            require(not got, f"inactive local step copied {label}")
     for name, _, _, calls, _, run in copies:
         if int(calls) and re.search(r"\b(?:G|GR|stack|UDV|UDW)\b", name, re.I):
             require(int(run) == 0, f"matrix transfer in sweep: {name}")
@@ -147,14 +150,15 @@ def check_mutations(text, target, width, case, **kwargs):
         raise ValueError("missed damaged execution report")
 
 
-def outputs(directory, rc, case, bins=2, owners=4):
+def outputs(directory, rc, case, bins=2, owners=4, *, with_bins=False):
     text = (directory / "info").read_text() if (directory / "info").exists() else ""
     if rc or text.count("FIN TIME:") != 1 or (directory / "RUNNING").exists():
         raise ValueError(f"{directory.name} rc={rc}: {(directory / 'stdout').read_text()[-1600:]}")
     files = {path.name for path in directory.glob("confout*") if path.stat().st_size}
     require(files == {f"confout_{i}" for i in range(owners)}, f"wrong checkpoints {files}")
-    ref.read_outputs(directory, case.outputs, bins)
-    return text
+    values = ref.read_outputs(directory, case.outputs, bins, cells=case.sites, tau_points=case.slices+1,
+                              dtau=case.edits.get("Dtau", ref.COMMON["Dtau"]))
+    return (text, values) if with_bins else text
 
 
 def run(args):

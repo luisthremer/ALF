@@ -536,7 +536,8 @@ Contains
   Integer Function local_origin(lanes,G,n,nfl,nw,op,nt,explicit_g,accepting) Result(first)
     Use field_state_mod, only: field_view_t, Fields_views_valid
     Type(field_view_t), intent(in) :: lanes(:)
-    Integer, intent(in) :: n,nfl,nw,op,nt
+    Integer, intent(in) :: n,nfl,nw,nt
+    Integer, intent(in), optional :: op
     Complex(Kind=Kind(0.d0)), intent(in) :: G(n,n,nfl,nw)
     Logical, intent(in) :: explicit_g
     Logical, intent(in), optional :: accepting
@@ -544,7 +545,11 @@ Contains
     If (.not.residence%shape%with_local.or.explicit_g) Call Resident_error('local scheme')
     first=Dev_resident_origin(G,n,nfl,nw,accepting)
     If (.not.Fields_views_valid(lanes,nw,.true.)) Call Resident_error('wrong local owner')
-    If (op<1.or.op>residence%shape%nop.or.nt<1.or.nt>residence%shape%ltrot) Call Resident_error('local operator range')
+    ! Flush and pass validate the owner and slice even without a vertex.
+    If (nt<1.or.nt>residence%shape%ltrot) Call Resident_error('local operator range')
+    If (present(op)) Then
+       If (op<1.or.op>residence%shape%nop) Call Resident_error('local operator range')
+    Endif
     Do w=1,nw
        id=residence%shape%first_id+((first-1)+(w-1))
        If (lanes(w)%logical_id/=id.or.lanes(w)%parameter_group/=residence%shape%parameter_group.or. &
@@ -1050,7 +1055,7 @@ Contains
     Integer :: i
     Integer :: first
     If (residence%shape%owners>0) Then
-       first=local_origin(lanes,G,n,nfl,nw,1,1,.false.)
+       first=local_origin(lanes,G,n,nfl,nw,nt=1,explicit_g=.false.)
        If (.not.gpu_upd_enabled()) Call Resident_error('local scheme disabled')
        If (all(point/=[LOCAL_SLICE_ENTER,LOCAL_SLICE_BEGIN,LOCAL_SLICE_END,LOCAL_SWEEP_END])) &
             & Call Resident_error('local scheme flush')
@@ -1123,7 +1128,7 @@ Contains
     Logical, intent(out) :: done
     Integer :: first
     If (residence%shape%owners>0) Then
-       first=local_origin(lanes,G,n,nfl,nw,n1,nt,.false.)
+       first=local_origin(lanes,G,n,nfl,nw,nt=nt,explicit_g=.false.)
        If (propose_s0.or.n1/=1.or.n2/=residence%shape%nop.or.abs(dir)/=1) Call Resident_error('local action')
        done=.false.
        Return

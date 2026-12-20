@@ -109,7 +109,8 @@ divides this count. Four walkers can run in two groups of two with this accelera
 `gpu_execution_mod` checks the selected variants and the actual operator and observable plans before
 the first sweep. Use static checkerboard hopping or a single full dense operator with identity site
 order, sequential discrete diagonal rank-one updates, and observables implemented by the grouped
-helpers. Both `Ltau=0` and `Ltau=1` use the same per-owner bin destinations. Projector, non-default
+helpers. With no interaction vertices the group still propagates and measures, with zero local updates.
+Both `Ltau=0` and `Ltau=1` use the same per-owner bin destinations. Projector, non-default
 stabilisation, low-rank and mixed updates, vertex-block execution, `gpu_hopd`, the individual slot
 timers and unsupported device backends are outside this route. A failed check ends the run.
 `GPU=host` exercises the schedule on the initial OpenMP device with host linear algebra.
