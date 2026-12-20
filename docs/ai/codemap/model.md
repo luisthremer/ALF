@@ -8,23 +8,34 @@ Status: facts read from the code on 2026-11-25. "Inferred" marks statements not 
 ## 1. Modules
 
 ### 1.1 `Prog/model/Hamiltonian_main_mod.F90` (module `Hamiltonian_main`)
-Purpose: owns the whole model state and the abstract model class `ham_base`; every model is a submodule of it.
+`Hamiltonian_main` defines the base type `ham_base` and the model interface. Each model is a submodule.
 
-State (all module variables; `PROTECTED_ARRAY` = `, protected` except for PGI/NVHPC, where it is empty, :139-144):
+The model object and operators are shared. Walkers own their fields, generators, sampler caches and
+measurement state. The table gives declaration lines in `Hamiltonian_main_mod.F90`. For arrays marked
+`PROTECTED_ARRAY`, the compiler enforces read-only access outside the module except on PGI/NVHPC
+(lines 147–151).
+
 | Variable | Line | Access | Meaning |
 |---|---|---|---|
-| `ham` (`class(ham_base), allocatable`) | :204 | public | the active model object |
-| `Op_V(:,:)` Operator | :206 | public, protected | interaction ops, `(n_op, nf)` |
-| `Op_T(:,:)` Operator | :207 | public, protected | hopping ops, `(n_hop, nf)` |
-| `WF_L(:)`, `WF_R(:)` WaveFunction | :208-209 | public, protected | trial wave functions per flavour (projector only) |
-| `Calc_Fl(:)` logical | :210 | public, protected | flavours actually computed (optional, set by model) |
-| `Calc_Fl_map(:)` | :211 | public, protected | indices of computed flavours, size `N_FL_eff` |
-| `Ndim, N_FL, N_FL_eff, N_SUN, Ltrot, Thtrot` | :213-217 | public, protected | sizes |
-| `Projector, Group_Comm, Symm, reconstruction_needed` | :218-221 | public, protected | flags / MPI group communicator |
-| `Obs_scal, Obs_local, Obs_eq, Obs_tau` | :226-229 | private to module + submodules | observable containers filled by the model |
-| `LOG_T0_REJECTED = -huge(1d0)` | :167 | public | sentinel for rejected global moves (log scale) |
-| `HAM_VAR_UNSET_INT = -huge(0)` | :170 | private | sentinel for "not set by Ham_set" |
-| `override_symmetric_decomposition_check` | :173 | private | silences the Symm warning |
+| `ham` (`class(ham_base), allocatable`) | :212 | public | the active model object |
+| `Op_V(:,:)` Operator | :214 | public, `PROTECTED_ARRAY` | interaction ops, `(n_op, nf)` |
+| `Op_T(:,:)` Operator | :215 | public, `PROTECTED_ARRAY` | hopping ops, `(n_hop, nf)` |
+| `WF_L(:)`, `WF_R(:)` WaveFunction | :216-217 | public, `PROTECTED_ARRAY` | trial wave functions per flavour (projector only) |
+| `Calc_Fl(:)` logical | :218 | public, `PROTECTED_ARRAY` | flavours actually computed (optional, set by model) |
+| `Calc_Fl_map(:)` | :219 | public, `PROTECTED_ARRAY` | indices of computed flavours, size `N_FL_eff` |
+| `Ndim, N_FL, N_FL_eff, N_SUN, Ltrot, Thtrot` | :220-224 | public, protected | sizes |
+| `Projector, Group_Comm, Symm, reconstruction_needed, S0_slice_local` | :225-229 | public, protected | flags and MPI group communicator |
+| `owner_directory(:)` | :238 | private | `observable_owner` entries indexed by logical ID, with borrowed pointers to the walkers' bins |
+| `Obs_scal, Obs_local, Obs_eq, Obs_tau` | :240-243 | public | rank output arrays and direct measurement destination for a single walker |
+| `LOG_T0_REJECTED = -huge(1d0)` | :177 | public | sentinel for rejected global moves (log scale) |
+| `HAM_VAR_UNSET_INT = -huge(0)` | :180 | private | sentinel for "not set by Ham_set" |
+| `override_symmetric_decomposition_check` | :183 | private | silences the Symm warning |
+
+`Setup_observable_owners` sets up the directory. For several walkers on a rank,
+`Observable_destination` returns the bins of the requested walker. For one walker its null result
+selects the rank arrays directly. After the device flush, `Pool_observables` combines raw sums, signs
+and counts in logical ID order before the rank prints its bin. `Clear_observable_owners` drops the
+borrowed pointers after device teardown and before releasing the bins.
 
 "protected" binds only code outside the module; Hamiltonian submodules write `Ndim`, `N_FL`, `Op_V`, ... directly.
 
@@ -36,15 +47,16 @@ Public routines:
 - `Set_Group_Comm(comm)` :1306 — only writer of `Group_Comm` (called in `qmc_init_mod` `Set_up_groups` after MPI_COMM_SPLIT).
 - `Set_model_for_testing(Ndim,N_FL,N_SUN,Ltrot,Thtrot,Projector,Symm,Op_T_in,Op_V_in)` :1324 — unit tests only; `move_alloc` of the operator arrays; call `Setup_flavor_map` afterwards (used by `testsuite/Prog.tests/40-walker.F90:26`, `testsuite/MALA.tests/measurement_cache.F90:114`).
 
-Type `ham_base` (:175-202): **no deferred procedures**; all are `nopass` with a `_base` default. A model overrides by re-binding the same name in its extended type.
+The `ham_base` bindings (lines 185–210) use `nopass` with a `_base` default. A model overrides a binding
+by reusing its name in the extended type.
 | Binding | Default (line) | Default behaviour | Called from |
 |---|---|---|---|
-| `Ham_set` | :273 | terminate ("Ham_set not defined") — must override | `qmc_setup_mod.F90:110` |
-| `Alloc_obs(Ltau)` | :316 | warning only | `QMC_init` (`qmc_init_mod`) |
-| `Obser(nsigma,dest_scal,dest_local,dest_eq,GR,Phase,Ntau,Mc_step_weight)` | :541 | warning once | sweep / `Langevin_HMC_mod.F90:180` |
-| `ObserT(nsigma,dest_tau,NT,GT0,G0T,G00,GTT,Phase,Mc_step_weight)` | :582 | warning once | `tau_m_mod.F90:138` |
-| `Init_obs(Ltau)` | :650 | init all allocated `Obs_*` | `main.F90:332` |
-| `Pr_obs(Ltau)` | :608 | `Print_bin_*` all allocated `Obs_*` on `Group_Comm` | `main.F90:368` |
+| `Ham_set` | :287 | terminate ("Ham_set not defined") — must override | `qmc_setup_mod.F90:164` |
+| `Alloc_obs(Ltau)` | :331 | warning only | `QMC_init` (`qmc_init_mod`) |
+| `Obser(nsigma,dest_scal,dest_local,dest_eq,GR,Phase,Ntau,Mc_step_weight)` | :562 | warning once | `Measure_eq_host` and `Measure_tau_host` |
+| `ObserT(nsigma,dest_tau,NT,GT0,G0T,G00,GTT,Phase,Mc_step_weight)` | :607 | warning once | `Measure_tau_host` |
+| `Init_obs(Ltau)` | :894 | reset each walker's bins or the rank arrays for one walker | `main.F90:156` |
+| `Pr_obs(Ltau)` | :851 | pool raw contributions and call `Print_bin_*` on `Group_Comm` | `main.F90:193` |
 | `S0(nsigma,n,nt,Hs_new)` | :290 | returns 1; terminates if `Op_V(n,1)%type==1` | `upgrade`, `Delta_S0_global_base` |
 | `Global_move(nsigma,rng,T0_ratio,nsigma_old,size_clust)` | :348 | terminate | via `Global_move_log_T0` |
 | `Global_move_log_T0(nsigma,rng,...)` | :387 | log of `Global_move` with safe-range warning | `Global_mod.F90:552` |

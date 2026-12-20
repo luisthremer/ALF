@@ -302,14 +302,14 @@ Contains
 !> to NTAU + 1, updating the fields of slice NTAU + 1) or of WRAPGRDO (dir = -1: updating the fields of slice NTAU,
 !> then to NTAU - 1), with every slot called once for the group (nw = size of the group).
 !> @details
-!> The plain case of WRAPGRUP / WRAPGRDO (see Wrapgr_group_supported; the caller checks it): the same calls in the
-!> same order per walker, but the vertex is the outer loop and the walkers are inside the slot calls. Per vertex:
-!> Local_wrap for the group, then per walker the proposal with that walker's fields and random number state
-!> (the flip, ham%S0, the random number of the proposal and the one of the Metropolis decision, in the
-!> order of the single-walker code, which draws the last one inside Upgrade2 after a ratio that draws nothing), then
-!> Upgrade_group (one Local_ratio, the decisions, one Local_accept), then Local_wrap.
-!> The views supply the fields for each lane, plus saved streams for nw > 1.
-!> A single walker uses the current intrinsic stream as in WRAPGRUP / WRAPGRDO.
+!> The caller checks Wrapgr_group_supported. The vertex loop encloses the
+!> walker loop. Each view supplies the walker's fields and generator.
+!> Between the two Local_wrap calls, each walker proposes a flip, evaluates
+!> ham%S0 and draws the proposal uniform, as in WRAPGRUP and WRAPGRDO.
+!> At width one, Upgrade2 draws the acceptance uniform after Local_ratio.
+!> At larger widths, each walker prepares its draw before Upgrade_group
+!> calls Local_ratio, consumes each ticket and calls Local_accept once.
+!> Local_ratio draws nothing, so both orders use the same stream positions.
 !> @param [inout] GR(Ndim,Ndim,N_FL,nw)  Green functions of the group on slice NTAU (m = 0 for dir = +1, m = N_op for -1)
 !> @param [inout] PHASE(nw)  phases of the group
 !--------------------------------------------------------------------

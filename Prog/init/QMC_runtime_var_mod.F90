@@ -404,9 +404,9 @@ Module QMC_runtime_var
         end subroutine check_walker_count
 
         !--------------------------------------------------------------------
-        !> @brief Refuse updates whose cached forces are not per walker.
-        !> @details Each walker owns its fields. Force setup still uses one cache,
-        !> which cannot represent the state of several walkers.
+        !> @brief Limit Langevin, HMC and MALA runs to one walker per process.
+        !> @details Each walker owns its sampler caches. The continuous update
+        !> drivers still require N_walkers = 1.
         !--------------------------------------------------------------------
         subroutine check_walker_updates()
             implicit none

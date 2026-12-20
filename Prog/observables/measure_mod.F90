@@ -45,9 +45,9 @@
 !> of G0T and GT0, as TAU_M always did (the same slice; a time-dependent hopping maps 0 to its last slice).
 !> This is the sequence the sweeps, TAU_M, TAU_P and the Langevin force pass wrote out before the slot existed, so the
 !> results are bitwise the same. The work arrays are allocated at the first measurement with Symm.
-!> Each Green function and phase are paired with the same lane's fields. The model
-!> receives that configuration and the destination bins separately. When nw > 1
-!> resume each intrinsic stream for its measurement and save it afterwards.
+!> Each lane pairs its fields, Green functions and phase with the destination
+!> selected by logical ID. Grouped measurements check stream ownership.
+!> The measurement leaves every generator at its original position.
 !--------------------------------------------------------------------
 module measure_mod
   Use Observables, only: observable_set
