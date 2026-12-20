@@ -13,6 +13,11 @@ from walker_gate import make_text, prepare, with_group, with_scheme
 from walker_reference import CASES, COMMON, PERTURBED, SEEDS_BY_ID, Case, require, seed_layout
 
 
+# The production output comparison keeps the frozen 4 x 4 case. Give the
+# overlap probe more numerical work per QR step, especially on busy hosts.
+SIDE = 8
+
+
 def intervals(directory, ids, bins):
     records = {wid: [] for wid in ids}
     for line in (directory / "overlap").read_text().splitlines():
@@ -110,6 +115,7 @@ def main():
             scheme="standard", refusal=None, experimental=True, **extra):
         # A pinning field exercises the local channels as well as lattice and scalar data.
         edits = dict(COMMON, Mz=mz, Ltau=tau, Symm=symm, N_walkers=len(seeds), NBin=bins,
+                     L1=SIDE, L2=SIDE,
                      ham_h0=.25 if mz and tau else 0.)
         edits.update(extra)
         text, missing = make_text(template, edits)
@@ -138,7 +144,7 @@ def main():
             require(p.returncode == 0, f"probe exit {p.returncode}: {p.stdout[-800:]}")
             info = (directory / "info").read_text()
             require(("Walker parallel, worker limit" in info) == (width > 1), "wrong host execution policy")
-            result = read_probe(directory, order, width, mz, tau, bins, False, layout)
+            result = read_probe(directory, order, width, mz, tau, bins, False, layout, side=SIDE)
             raw = {wid: (directory / f"raw_{wid}").read_bytes() for wid in order}
             return result, raw, intervals(directory, order, bins)
 
@@ -193,15 +199,16 @@ def main():
             _, n, hits = verify(changed, 4, PERTURBED, workers=2, schedule="dynamic,1")
             total += n
             pairs += hits
-            split = {i: run(1, [seed], bins=1) for i, seed in enumerate(seeds)}
-            checkpoints, n, hits = verify(split, 2, seeds, workers=2, bins=1)
+            # Keep two bins of actual work on both legs, including the short last wrap.
+            checkpoints, n, hits = verify(refs, 2, seeds, workers=2, schedule="guided,1")
             total += n
             pairs += hits
-            resumed = {i: run(1, [seed], restart=split[i][0][0], bins=1) for i, seed in enumerate(seeds)}
-            _, n, hits = verify(resumed, 4, seeds, workers=4, reverse=True, restart=checkpoints, bins=1)
+            resumed = {i: run(1, [seed], restart=refs[i][0][0]) for i, seed in enumerate(seeds)}
+            _, n, hits = verify(resumed, 4, seeds, workers=4, reverse=True, restart=checkpoints)
             total += n
             pairs += hits
-            require(total == 51200, "incomplete host comparison")
+            # Eleven two-bin comparisons x four walkers x 40 slices x 64 sites.
+            require(total == 225280, "incomplete host comparison")
             print(f"N_FL_eff={1+mz} Ltau={tau} Symm={symm}: {total} decisions, {pairs} overlapping pairs")
 
 

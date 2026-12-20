@@ -44,7 +44,10 @@ class Case:
 
     @property
     def vertices(self):
-        return 48 if self.spin else 16
+        # Square Hubbard has one vertex per site. The A1 Spin_Peierls fixture stays at 4 x 4.
+        if self.spin:
+            return 48
+        return self.edits.get("L1", COMMON["L1"]) * self.edits.get("L2", COMMON["L2"])
 
     @property
     def outputs(self):
