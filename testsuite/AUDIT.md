@@ -95,6 +95,7 @@ an old GitLab pipeline; not run).
 
 | Tests | Compares against | Strength | Note |
 |---|---|---|---|
+| `restart-text`, `restart-text-legacy`, `restart-text-publication` | Physical fixtures from B8, exact next uniform from B1 or direct intrinsic, leading-zero continuation, cached Gaussian, owner and shape refusals, malformed rows, legacy output and reader, real short writes at early and late offsets, and a stale temporary alias. | REF / RULE / SELF | #371. The codec runs in every build. The production writer and compatibility cases run in serial host text builds. |
 | `9-Op-Phase`, `10-Op-mmultL`, `11-Op-mmultR`, `14-Op-Wrapdo`, `21-Op-make`, `22-sl-mat-mults` (file `21-sl-mat-mults.F90`) | the older implementation of the same operator routine, kept in the test (1e-14 .. 1e-12) | SELF | |
 | `13-Op-Wrapup` | the older implementation kept in the test (`Op_WrapupFFA`), with a non-zero Hermitian operator; max difference / max element <= 1e-12 (measured 2e-16) | SELF | #92: was a zero operator; planted U^T for U^dagger in `Op_Wrapup` fails (old test passed) |
 | `86-Op-wrap-dense` | `Op_Wrapup` and `Op_Wrapdo` from the same complex, non-Hermitian G against B G B⁻¹ and B⁻¹ G B. The two-site Hermitian generator H squares to I, so B = cosh(z) I + sinh(z) H on those sites. Complex coupling makes B non-Hermitian. Maximum error relative to the largest reference element ≤ 1e-12. | REF | #387. Static and time-dependent discrete fields and types 3 and 4. Transposing H at fixed coupling must change each reference by at least 1e-2 on the same scale. |

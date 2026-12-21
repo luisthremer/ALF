@@ -48,6 +48,7 @@
        
        Use comm_mod, only: comm_world, comm_world_rank, comm_world_size, comm_rank, comm_size, comm_send, comm_recv, &
             &                  comm_allreduce_sum_i4, comm_barrier
+       Use restart_text_mod, only: Legacy_read_text, Legacy_write_text
        Use io_adapter_mod, only: hdf5_enabled, io_hdf5_open, io_conf_read_h5, io_conf_write_h5
        Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC, ERROR_FIELDS, ERROR_FILE_NOT_FOUND, Is_finite
        Use Random_Wrap, only: legacy_rng_t, GET_SEED_LEN
@@ -498,236 +499,43 @@
 !> Name of file from which to read configuration and random seed \endverbatim
 !--------------------------------------------------------------------
         SUBROUTINE Fields_read_conf(this, filename, SEED_VEC)
-            Use, intrinsic :: iso_fortran_env, only: int64
-            IMPLICIT NONE
-
-            Class (Fields)    , INTENT(INOUT) :: this
-            CHARACTER (LEN=64), intent(in)    :: filename
-
-            INTEGER                :: K, I, NT, I1, ios, n, comma
+            Class(Fields), intent(inout) :: this
+            Character(64), intent(in) :: filename
             Integer, allocatable, intent(out) :: SEED_VEC(:)
-            Integer(int64) :: file_size
-            Logical :: finished, have_cache
-            Real (Kind=Kind(0.d0)) :: X
-            Character (len=256)    :: line, detail
+            Integer, allocatable :: types(:)
+            Character(16) :: problem
 
-            CALL GET_SEED_LEN(K)
-            ALLOCATE(SEED_VEC(K))
-
-            Open(unit=10,file=filename,status='old',action='read',iostat=ios,iomsg=detail)
-            If (ios/=0) Call unreadable('input')
-            Call Read_words(SEED_VEC)
-            DO NT = 1,SIZE(this%f,2)
-               DO I = 1,SIZE(this%f,1)
-                  IF (this%t(I) == 1 .or.  this%t(I) == 2) then
-                     Call Next_record('field',line)
-                     I1 = Native_integer(trim(line),'field')
-                     this%f(I,NT) = cmplx(real(I1,kind(0.d0)), 0.d0,kind(0.d0))
-                  elseif (this%t(I) == 3)   then
-                     Call Next_record('field',line)
-                     If (.not.Complete_real(line)) Call unreadable('field')
-                     Read(line,*,iostat=ios,iomsg=detail) X
-                     If (ios/=0) Call unreadable('field')
-                     this%f(I,NT) = cmplx(X,0.d0,kind(0.d0))
-                  elseif (this%t(I) == 4)   then
-                     Call Next_record('field',line)
-                     n = len_trim(line)
-                     comma = index(line,',')
-                     If (line(1:1)/='(' .or. line(n:n)/=')' .or. comma<=2 .or. comma>=n-1) Call unreadable('field')
-                     If (.not.Complete_real(line(2:comma-1)) .or. .not.Complete_real(line(comma+1:n-1))) &
-                          & Call unreadable('field')
-                     Read(line,*,iostat=ios,iomsg=detail) this%f(I,NT)
-                     If (ios/=0) Call unreadable('field')
-                  Endif
-               ENDDO
-            ENDDO
-            ! More values than fields: a confin of a larger lattice or of more time slices would be used in part
-            ! An optional block "#restart_cache", n, n values follows the configuration (written for Langevin/HMC runs).
-            have_cache=.false.
-            Do
-               Call Next_record('trailer',line,finished)
-               If (finished) exit
-               If (line=="#restart_cache") then
-                  If (have_cache) Call unreadable('cache')
-                  have_cache=.true.
-                  Call Next_record('cache',line)
-                  K=Native_integer(trim(line),'cache')
-                  ! Each item needs at least one character in the input.
-                  Inquire(unit=10,size=file_size,iostat=ios,iomsg=detail)
-                  If (ios/=0) Call unreadable('cache')
-                  If (K<0 .or. K==huge(K) .or. (file_size>=0 .and. K>file_size)) Call unreadable('cache')
-                  If (allocated(this%restart_cache)) deallocate(this%restart_cache)
-                  Allocate(this%restart_cache(K),stat=ios,errmsg=detail)
-                  If (ios/=0) Call unreadable('cache')
-                  Do I=1,K
-                     Call Next_record('cache',line)
-                     If (.not.Cache_value(line)) Call unreadable('cache')
-                     Read(line,*,iostat=ios,iomsg=detail) this%restart_cache(I)
-                     If (ios/=0) Call unreadable('cache')
-                  Enddo
-               Else
-                  write(error_unit,'(A,A,A,I0,A,I0,A)') "Fields_read_conf: ", trim(filename), &
-                       & " has more values than the ", SIZE(this%f,1), " x ", SIZE(this%f,2), &
-                       & " fields of this run (another lattice size or Beta?)"
-                  CALL Terminate_on_error(ERROR_FIELDS,__FILE__,__LINE__)
-               ENDIF
-            ENDDO
-            CLOSE(10)
-          Contains
-            ! List-directed input alone accepts nulls and slash without assigning
-            ! a value, and discards anything after the last requested item.
-            Subroutine Next_record(item,row,at_end)
-              Character(*), intent(in) :: item
-              Character(*), intent(out) :: row
-              Logical, intent(out), optional :: at_end
-              Integer :: j, used
-              If (present(at_end)) at_end=.false.
-              Do
-                 Read(10,'(A)',advance='no',size=used,iostat=ios,iomsg=detail) row
-                 If (present(at_end) .and. is_iostat_end(ios) .and. used==0) then
-                    at_end=.true.
-                    return
-                 Endif
-                 If (ios==0) detail='record too long'
-                 If (.not.is_iostat_eor(ios)) Call unreadable(item)
-                 ! A zero-length record can leave the preceding buffer intact.
-                 ! Never count its contents as a word, field or cache value.
-                 If (used==0) cycle
-                 Do j=1,used
-                    If (row(j:j)==achar(9)) row(j:j)=' '
-                 Enddo
-                 If (len_trim(row)>0) exit
-              Enddo
-              row=adjustl(row)
-              detail='malformed record'
-            End Subroutine Next_record
-
-            ! Some list readers accept a null real, a prefix or an extra component.
-            ! Check a complete decimal before conversion. A three-digit exponent
-            ! can have a sign without an E in legacy output.
-            Pure Logical Function Complete_real(token)
-              Character(*), intent(in) :: token
-              Character(*), parameter :: digits='0123456789'
-              Integer :: j, last
-              Logical :: point, have_digit
-              Complete_real=.false.
-              j=verify(token,' ')
-              If (j==0) return
-              last=len_trim(token)
-              If (scan(token(j:j),'+-')/=0) j=j+1
-              point=.false.
-              have_digit=.false.
-              Do while (j<=last)
-                 If (scan(token(j:j),digits)/=0) then
-                    have_digit=.true.
-                 Elseif (token(j:j)=='.' .and. .not.point) then
-                    point=.true.
-                 Else
-                    exit
-                 Endif
-                 j=j+1
-              Enddo
-              If (.not.have_digit) return
-              If (j<=last) then
-                 If (scan(token(j:j),'EeDd')/=0) j=j+1
-                 If (j>last) return
-                 If (scan(token(j:j),'+-')/=0) j=j+1
-                 If (j>last) return
-                 If (verify(token(j:last),digits)/=0) return
-              Endif
-              Complete_real=.true.
-            End Function Complete_real
-
-            ! A complete nonfinite cache value still triggers the existing
-            ! Langevin/HMC rebuild. A missing value or a second item is invalid.
-            Pure Logical Function Cache_value(row)
-              Character(*), intent(in) :: row
-              Character(8) :: name
-              Integer :: j, code
-              Cache_value=Complete_real(row)
-              If (Cache_value) return
-              j=1
-              If (scan(row(1:1),'+-')/=0) j=2
-              If (len_trim(row)-j+1>len(name)) return
-              name=row(j:)
-              Do j=1,len_trim(name)
-                 code=iachar(name(j:j))
-                 If (code>=iachar('A') .and. code<=iachar('Z')) name(j:j)=achar(code+iachar('a')-iachar('A'))
-              Enddo
-              Cache_value=name=='nan' .or. name=='inf' .or. name=='infinity'
-            End Function Cache_value
-
-            ! Some runtimes silently narrow out-of-range list-directed integers.
-            ! Bound the decimal input before conversion, including the native minimum.
-            Integer Function Native_integer(token,item)
-              Character(*), intent(in) :: token, item
-              Integer(int64) :: value
-              Integer :: first
-              If (len(token)==0) Call unreadable(item)
-              first=1
-              If (scan(token(:1),'+-')/=0) first=2
-              If (first>len(token) .or. verify(token(first:),'0123456789')/=0) Call unreadable(item)
-              Do while (first<len(token))
-                 If (token(first:first)/='0') exit
-                 first=first+1
-              Enddo
-              If (len(token(first:))>range(0)+1) Call unreadable(item)
-              Read(token,*,iostat=ios,iomsg=detail) value
-              If (ios/=0) Call unreadable(item)
-              If (value>huge(0) .or. value < -int(huge(0),int64)-1) Call unreadable(item)
-              Native_integer=int(value)
-            End Function Native_integer
-
-            ! The writer may wrap the vector across several records. Finish
-            ! checking the last record even when all native words are present.
-            Subroutine Read_words(words)
-              Integer, intent(out) :: words(:)
-              Character(max(256,32*size(words))) :: row
-              Integer :: filled, first, j, copies, star
-              Logical :: need_word
-              filled=0
-              need_word=.true.
-              Do while (filled<size(words))
-                 Call Next_record('seed',row)
-                 first=1
-                 Do j=1,len_trim(row)+1
-                    If (row(j:j)==' ' .or. row(j:j)==',') then
-                       If (first<j) then
-                          copies=1
-                          star=index(row(first:j-1),'*')
-                          If (star/=0) then
-                             If (scan(row(first:first),'+-')/=0) Call unreadable('seed')
-                             copies=Native_integer(row(first:first+star-2),'seed')
-                             first=first+star
-                          Endif
-                          If (copies<1 .or. copies>size(words)-filled) Call unreadable('seed')
-                          words(filled+1:filled+copies)=Native_integer(row(first:j-1),'seed')
-                          filled=filled+copies
-                          need_word=.false.
-                       Endif
-                       If (row(j:j)==',') then
-                          If (need_word) Call unreadable('seed')
-                          need_word=.true.
-                       Endif
-                       first=j+1
-                    Endif
-                 Enddo
-              Enddo
-              If (need_word) Call unreadable('seed')
-            End Subroutine Read_words
-
-            Subroutine unreadable(item)
-              Character(*), intent(in) :: item
-              If (item=='cache') then
-                 Write(error_unit,'(a)') 'Fields_read_conf: '//trim(filename)//' has a damaged #restart_cache block'
-              Else
-                 Write(error_unit,'(a)') 'Fields_read_conf: invalid legacy '//item//' in '//trim(filename)//' '//trim(detail)
-              Endif
-              Flush(error_unit)
-              Call Terminate_on_error(ERROR_FIELDS,__FILE__,__LINE__)
-            End Subroutine unreadable
+            Call Text_field_types(this,types)
+            Call Legacy_read_text(filename,types,this%f,SEED_VEC,this%restart_cache,problem)
+            Select case(problem)
+            Case('')
+               return
+            Case('cache')
+               Write(error_unit,'(a)') 'Fields_read_conf: '//trim(filename)//' has a damaged #restart_cache block'
+            Case('extra')
+               Write(error_unit,'(a,a,a,i0,a,i0,a)') "Fields_read_conf: ", trim(filename), &
+                    & " has more values than the ", size(this%f,1), " x ", size(this%f,2), &
+                    & " fields of this run (another lattice size or Beta?)"
+            Case default
+               Write(error_unit,'(a)') 'Fields_read_conf: invalid legacy '//trim(problem)//' in '//trim(filename)
+            End select
+            Flush(error_unit)
+            Call Terminate_on_error(ERROR_FIELDS,__FILE__,__LINE__)
         END SUBROUTINE Fields_read_conf
 !--------------------------------------------------------------------
+        Subroutine Text_field_types(this,types)
+            Class(Fields), intent(in) :: this
+            Integer, allocatable, intent(out) :: types(:)
+            Integer :: i,ios
+            Character(256) :: detail
+
+            Allocate(types(size(this%f,1)),stat=ios,errmsg=detail)
+            If (ios/=0) Call Terminate_on_error(ERROR_FIELDS,__FILE__,__LINE__)
+            Do i=1,size(types)
+               types(i)=this%t(i)
+            Enddo
+        End Subroutine Text_field_types
+
         !> Reads seed and configuration from an HDF5 file (the file access is in io_adapter_mod).
         SUBROUTINE Fields_read_conf_h5(this, filename, SEED_VEC)
             IMPLICIT NONE
@@ -762,75 +570,47 @@
 !> Name of file in which to write configuration and random seed \endverbatim
 !--------------------------------------------------------------------
         SUBROUTINE Fields_write_conf(this, filename, rng)
-            IMPLICIT NONE
-
-            Class (Fields)    , INTENT(INOUT) :: this
-            CHARACTER (LEN=64), intent(in)    :: filename
-
-            INTEGER             :: K, I, NT
-            INTEGER,ALLOCATABLE :: SEED_VEC(:)
+            Use, intrinsic :: iso_fortran_env, only: int64
+            Class(Fields), intent(inout) :: this
+            Character(64), intent(in) :: filename
             Type(legacy_rng_t), intent(in) :: rng
-            CHARACTER (LEN=72)  :: tmpname
-            Character(len=128) :: probe
-            Real(Kind=Kind(0.d0)) :: decoded
-            Complex(Kind=Kind(0.d0)) :: decoded_pair
-            Logical :: short_output, short_complex
+            Integer :: k,ios
+            Integer(int64) :: stamp
+            Integer, allocatable :: seed_vec(:),types(:)
+            Character(72) :: tmpname
+            Character(96) :: stage
+            Character(256) :: detail
+            Logical :: ok
 
-            CALL GET_SEED_LEN(K)
-            ALLOCATE(SEED_VEC(K))
-            Call rng%export(SEED_VEC)
-
-            if (hdf5_enabled) then
-               CALL io_conf_write_h5(filename, SEED_VEC, this%f, this%restart_cache)
-               DEALLOCATE(SEED_VEC)
+            Call Get_seed_len(k)
+            Allocate(seed_vec(k),stat=ios,errmsg=detail)
+            If (ios/=0) Call Terminate_on_error(ERROR_FIELDS,__FILE__,__LINE__)
+            Call rng%export(seed_vec)
+            If (hdf5_enabled) then
+               Call io_conf_write_h5(filename,seed_vec,this%f,this%restart_cache)
                return
-            endif
+            Endif
 
-            ! Write to <filename>.tmp and rename it over <filename> after CLOSE: a kill during the write
-            ! leaves the previous configuration intact (issue #179).
-            tmpname = trim(filename)//".tmp"
-            OPEN (UNIT = 10, FILE=trim(tmpname), STATUS='UNKNOWN', ACTION='WRITE')
-            WRITE(10,*) SEED_VEC
-            ! List-directed real and complex output can use different precisions.
-            ! Probe each once per checkpoint to preserve records that already round-trip.
-            Write(probe,*) nearest(1.d0,1.d0)
-            Read(probe,*) decoded
-            short_output = decoded /= nearest(1.d0,1.d0)
-            Write(probe,*) cmplx(1.d0,nearest(1.d0,1.d0),Kind=Kind(0.d0))
-            Read(probe,*) decoded_pair
-            short_complex = aimag(decoded_pair) /= nearest(1.d0,1.d0)
-            DO NT = 1,size(this%f,2)
-               DO I = 1,size(this%f,1)
-                  if (this%t(i) ==  3 ) then
-                     If (short_output) then
-                        Write(10,'(ES25.17E3)') real(this%f(I,NT))
-                     else
-                        WRITE(10,*) real(this%f(I,NT))
-                     Endif
-                  elseif ( this%t(i) ==  1  .or. this%t(i) ==  2 ) then
-                     WRITE(10,*) nint(real(this%f(I,NT)))
-                  elseif ( this%t(i) ==  4  ) then
-                     If (short_complex) then
-                        Write(10,'("(",ES25.17E3,",",ES25.17E3,")")') this%f(I,NT)
-                     else
-                        Write(10,*) this%f(I,NT)
-                     Endif
-                  endif
-               ENDDO
-            ENDDO
-            if (allocated(this%restart_cache)) then
-               ! Marker line, length, values (18 significant digits: exact on reading back with every compiler).
-               WRITE(10,'(A)') "#restart_cache"
-               WRITE(10,*) size(this%restart_cache)
-               DO I = 1,size(this%restart_cache)
-                  WRITE(10,'(ES25.17E3)') this%restart_cache(I)
-               ENDDO
-            endif
-            CLOSE(10)
-            if (c_rename(trim(tmpname)//c_null_char, trim(filename)//c_null_char) /= 0) then
-               write(error_unit,*) "Fields_write_conf: cannot rename ", trim(tmpname), " to ", trim(filename)
-               CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
-            endif
-            DEALLOCATE(SEED_VEC)
-            END SUBROUTINE Fields_write_conf
+            Call Text_field_types(this,types)
+            ! Never truncate an existing temporary path. A stale .tmp may
+            ! alias an older checkpoint. Replace its name only after the new
+            ! file has passed close and readback, then publish as in #179.
+            tmpname=trim(filename)//'.tmp'
+            Call system_clock(stamp)
+            Write(stage,'(ss,a,".",i0)',iostat=ios,iomsg=detail) trim(tmpname),stamp
+            If (ios/=0) Call Terminate_on_error(ERROR_FIELDS,__FILE__,__LINE__)
+            Call Legacy_write_text(stage,types,this%f,seed_vec,this%restart_cache,ok)
+            If (.not.ok) then
+               Write(error_unit,'(a)') 'Fields_write_conf: failed to stage or verify '//trim(stage)
+               Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+            Endif
+            If (c_rename(trim(stage)//c_null_char, trim(tmpname)//c_null_char)/=0) then
+               Write(error_unit,'(a)') 'Fields_write_conf: cannot rename '//trim(stage)//' to '//trim(tmpname)
+               Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+            Endif
+            If (c_rename(trim(tmpname)//c_null_char, trim(filename)//c_null_char)/=0) then
+               Write(error_unit,'(a)') 'Fields_write_conf: cannot rename '//trim(tmpname)//' to '//trim(filename)
+               Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+            Endif
+        END SUBROUTINE Fields_write_conf
      end Module Fields_Mod

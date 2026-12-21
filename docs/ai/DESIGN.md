@@ -374,6 +374,27 @@ With zero key and counter, p = 2, position one and no spare the next raw words a
 `BC57AC4C 9B00DBD8`. The next uniform has bits `3FE78AF58993601B` and leaves
 C = (1,0,0,0), p = 0. See `testsuite/Prog.tests/restart_schema.F90` for the full logical case.
 
+### Text staging (B9, internal)
+
+`restart_text_mod` exposes `Restart_read_text(path,target,record,ok)` and
+`Restart_write_text(path,target,record,ok)`. Supply a B8 target from setup. Both text and HDF5
+readers take an allocatable scalar `restart_record_t` as the destination. Check allocation of
+a private record and transfer the whole scalar with `move_alloc` only after consuming the file,
+validating it and closing successfully. A failed read leaves an unallocated destination
+unallocated and a populated destination unchanged, including all nested strings and arrays.
+For implicit v1 the runtime and owner come from the current environment and file mapping.
+The event count starts at zero and the progress fields remain unknown. A missing cache stays
+unallocated. A nonempty staged cache must match the expected length. A separate model decision
+must establish whether an absent or legacy cache can be reconstructed.
+
+A writer takes an unused path, creates it exclusively and reads back the complete file after
+flush and close. A false result invalidates the candidate even if a partial file exists.
+The caller owns cleanup, durability and publication. Only legacy input permits a final line
+without a newline. A new stage requires all line endings. Legacy text omits the imaginary
+zero for field types 1–3. Readback checks all stored bits, including the signs of other zeros.
+`Fields_mod` still uses only the legacy text interface. Its new sibling file passes these
+checks before either rename, including replacement of a stale temporary name.
+
 ### Checkpoint selection and publication
 
 - Accept implicit v1 only after validating the complete legacy grammar, including the optional

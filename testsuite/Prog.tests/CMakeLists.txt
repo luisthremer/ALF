@@ -122,6 +122,28 @@ add_test(NAME restart-fixtures-paired COMMAND ${Python3_EXECUTABLE} -I -B
          ${CMAKE_CURRENT_SOURCE_DIR}/check_restart_fixtures.py Fixtures.test_paired)
 set_tests_properties(restart-fixtures-paired PROPERTIES SKIP_RETURN_CODE 77)
 
+add_executable(restart-text-driver restart_text.F90 text_file_limit.c)
+target_link_libraries(restart-text-driver ${LIB_LIST})
+target_compile_options(restart-text-driver PRIVATE "$<$<COMPILE_LANGUAGE:Fortran>:${FLAG_LIST}>")
+target_include_directories(restart-text-driver PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+add_test(NAME restart-text COMMAND ${Python3_EXECUTABLE} -I -S -B ${CMAKE_CURRENT_SOURCE_DIR}/check_restart_text.py
+         $<TARGET_FILE:restart-text-driver>)
+set_tests_properties(restart-text PROPERTIES TIMEOUT 180)
+if(NOT "${FLAG_LIST}" MATCHES "-D(MPI|HDF5|ALF_GPU)")
+  add_executable(restart-publication restart_publication.F90 text_file_limit.c)
+  target_link_libraries(restart-publication ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/Fields_mod.o
+                        ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/program_variant_mod.o ${LIB_LIST})
+  target_compile_options(restart-publication PRIVATE "$<$<COMPILE_LANGUAGE:Fortran>:${FLAG_LIST}>")
+  target_include_directories(restart-publication PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules"
+                             "${CMAKE_CURRENT_SOURCE_DIR}/../../Prog")
+  add_test(NAME restart-text-publication COMMAND ${Python3_EXECUTABLE} -I -S -B ${CMAKE_CURRENT_SOURCE_DIR}/check_restart_text.py
+           $<TARGET_FILE:restart-publication> --publication)
+  set_tests_properties(restart-text-publication PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=1" TIMEOUT 120)
+  add_test(NAME restart-text-legacy COMMAND ${Python3_EXECUTABLE} -I -S -B ${CMAKE_CURRENT_SOURCE_DIR}/check_restart_text.py
+           $<TARGET_FILE:restart-text-driver> ${CMAKE_CURRENT_SOURCE_DIR}/../..)
+  set_tests_properties(restart-text-legacy PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=1" TIMEOUT 400)
+endif()
+
 add_executable(philox-host-driver philox_host.F90)
 target_link_libraries(philox-host-driver ${LIB_LIST})
 target_compile_options(philox-host-driver PRIVATE ${FLAG_LIST})

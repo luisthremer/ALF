@@ -34,11 +34,12 @@
 !> walker or a stream handle and can report failure before collective agreement.
 Module restart_schema_mod
   Use, intrinsic :: iso_fortran_env, only: int32, int64
-  Use Random_Wrap, only: rng_state_t
+  Use Random_Wrap, only: rng_state_t, RNG_FORTRAN
   Use runtime_error_mod, only: Is_finite
   Implicit none
   Private
   Public :: restart_record_t, restart_target_t, Restart_extents, Restart_inventory
+  Public :: Restart_legacy_valid, Restart_matches, Restart_payload_matches
   Public :: RESTART_VERSION, RESTART_TEXT, RESTART_HDF5
 
   Integer, parameter :: RESTART_VERSION = 2, RESTART_TEXT = 1, RESTART_HDF5 = 2
@@ -118,13 +119,118 @@ Contains
     End select
   End Function Valid_field
 
+  ! Only compare two records already validated against the same target. This
+  ! fixes identity, dimensions, layout, native runtime and version numbers.
+  !> @brief Check readback including signs of zero and the exact stream cursor.
+  !> @details Legacy files have neither event position nor bin provenance.
+  Logical Function Restart_matches(record,readback)
+    Type(restart_record_t), intent(in) :: record,readback
+
+    Restart_matches = .false.
+    If (record%format_version/=readback%format_version .or. record%encoding/=readback%encoding) return
+    If (record%format_version==RESTART_VERSION) then
+       If (record%generation/=readback%generation .or. record%bins/=readback%bins .or. &
+            & record%sweeps/=readback%sweeps .or. record%equal_count/=readback%equal_count .or. &
+            & record%tau_count/=readback%tau_count .or. record%rng%position/=readback%rng%position) return
+    Endif
+    If (record%rng%algorithm/=readback%rng%algorithm) return
+    If (record%rng%algorithm==RNG_FORTRAN) then
+       If (any(record%rng%words/=readback%rng%words)) return
+    Else
+       Associate(a=>record%rng%philox,b=>readback%rng%philox)
+         If (any(a%key/=b%key) .or. any(a%counter/=b%counter) .or. a%p/=b%p) return
+         If (a%has_spare .neqv. b%has_spare) return
+         If (transfer(a%spare,0_int64)/=transfer(b%spare,0_int64)) return
+       End associate
+    Endif
+    Restart_matches = Restart_payload_matches(record%field,record%cache,readback)
+  End Function Restart_matches
+
+  !> @brief Compare a decoded field array and optional cache to their sources.
+  !> @details Only legacy text omits the imaginary zero of real-valued fields.
+  !> The sign of every stored zero remains significant.
+  Logical Function Restart_payload_matches(field,cache,readback,legacy_types)
+    Complex(Kind=Kind(0.d0)), intent(in) :: field(:,:)
+    Real(Kind=Kind(0.d0)), allocatable, intent(in) :: cache(:)
+    Type(restart_record_t), intent(in) :: readback
+    Integer, intent(in), optional :: legacy_types(:)
+    Integer :: op,t
+    Integer(int64) :: i,x,y
+
+    Restart_payload_matches = .false.
+    If (allocated(cache) .neqv. allocated(readback%cache)) return
+    If (allocated(cache)) then
+       If (size(cache,kind=int64)/=size(readback%cache,kind=int64)) return
+       If (lbound(cache,1)/=1 .or. lbound(readback%cache,1)/=1) return
+       Do i=1,size(cache,kind=int64)
+          If (transfer(cache(i),0_int64)/=transfer(readback%cache(i),0_int64)) return
+       Enddo
+    Endif
+    If (.not.allocated(readback%field)) return
+    If (any(shape(field)/=shape(readback%field)) .or. any(lbound(readback%field)/=1)) return
+    If (present(legacy_types)) then
+       If (size(legacy_types)/=size(field,1)) return
+    Endif
+    Do t=1,size(field,2)
+       Do op=1,size(field,1)
+          If (transfer(real(field(op,t)),0_int64)/=transfer(real(readback%field(op,t)),0_int64)) return
+          x = transfer(aimag(field(op,t)),0_int64)
+          y = transfer(aimag(readback%field(op,t)),0_int64)
+          If (present(legacy_types)) then
+             If (legacy_types(op)/=4 .and. ibclr(x,63)==0) x = 0
+          Endif
+          If (x/=y) return
+       Enddo
+    Enddo
+    Restart_payload_matches = .true.
+  End Function Restart_payload_matches
+
+  !> @brief Validate the representable parts of a legacy record.
+  !> @details The owner and runtime are inferred. Missing caches require a
+  !> separate reconstruction decision. No legacy record can attest model identity.
+  Logical Function Restart_legacy_valid(record,target)
+    Type(restart_record_t), intent(in) :: record
+    Type(restart_target_t), intent(in) :: target
+    Integer(int64) :: n
+
+    Restart_legacy_valid = .false.
+    If (record%format_version/=1 .or. record%rng%algorithm/=RNG_FORTRAN) return
+    If (record%encoding/=RESTART_TEXT .and. record%encoding/=RESTART_HDF5) return
+    If (allocated(record%model_id) .or. allocated(record%cache_id)) return
+    If (.not.record%rng%valid(target%parameter_group,target%walker_id)) return
+    If (.not.allocated(record%field)) return
+    If (.not.Restart_extents(target,size(record%field,1,kind=int64),size(record%field,2,kind=int64), &
+         & target%cache_length)) return
+    If (allocated(record%cache)) then
+       n = size(record%cache,kind=int64)
+       If (n/=0 .and. n/=target%cache_length) return
+       If (n>=huge(0) .or. lbound(record%cache,1)/=1) return
+       If (.not.all(Is_finite(record%cache))) return
+    Endif
+    Restart_legacy_valid = Fields_valid(record,target)
+  End Function Restart_legacy_valid
+
+  Logical Function Fields_valid(this,target)
+    Type(restart_record_t), intent(in) :: this
+    Type(restart_target_t), intent(in) :: target
+    Integer :: op,t
+
+    Fields_valid = .false.
+    If (any(lbound(this%field)/=1) .or. lbound(target%vertex_type,1)/=1) return
+    Do t=1,target%ntime
+       Do op=1,size(target%vertex_type)
+          If (.not.Valid_field(this%field(op,t),target%vertex_type(op))) return
+       Enddo
+    Enddo
+    Fields_valid = .true.
+  End Function Fields_valid
+
   !> @brief Validate one decoded v2 record for continuation by its expected owner.
   !> @details Checks representation and identity. The caller must additionally
   !> verify any model-specific cache invariants before agreeing to install.
   Logical Function Record_valid(this,target)
     Class(restart_record_t), intent(in) :: this
     Type(restart_target_t), intent(in) :: target
-    Integer :: op,t
     Integer(int64) :: n
 
     Record_valid = .false.
@@ -140,16 +246,11 @@ Contains
     If (n==0) then
        If (allocated(this%cache) .or. allocated(this%cache_id) .or. allocated(target%cache_id)) return
     Else
+       If (lbound(this%cache,1)/=1) return
        If (.not.Same_identity(this%cache_id,target%cache_id)) return
        If (.not.all(Is_finite(this%cache))) return
     Endif
-    If (any(lbound(this%field)/=1) .or. lbound(target%vertex_type,1)/=1) return
-    Do t=1,target%ntime
-       Do op=1,size(target%vertex_type)
-          If (.not.Valid_field(this%field(op,t),target%vertex_type(op))) return
-       Enddo
-    Enddo
-    Record_valid = .true.
+    Record_valid = Fields_valid(this,target)
   End Function Record_valid
 
   !> @brief Check a complete staged inventory in canonical (group, ID) order.
