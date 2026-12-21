@@ -108,9 +108,12 @@ Contains
     Call stream%snapshot(state,ok)
     If (.not.ok .or. .not.allocated(state%philox)) Call fail('snapshot')
     If (.not.state%valid(state%parameter_group,state%logical_id)) Call fail('invalid snapshot')
-    snapshot_words = [integer(int64) :: state%state_version, state%algorithm, state%stream_version, &
-         & state%parameter_group, state%logical_id, state%position, state%philox%rounds, &
-         & state%philox%key, state%philox%counter, state%philox%p]
+    ! Mirror resume. Keep array components out of the typed constructor (T366-2).
+    snapshot_words(1:7) = [integer(int64) :: state%state_version, state%algorithm, state%stream_version, &
+         & state%parameter_group, state%logical_id, state%position, state%philox%rounds]
+    snapshot_words(8:9) = state%philox%key
+    snapshot_words(10:13) = state%philox%counter
+    snapshot_words(14) = state%philox%p
   End Subroutine capture
 
   Subroutine fresh_starts()
@@ -234,6 +237,8 @@ Contains
     Call live(4)%raw(word,ok)
     If (.not.ok) Call fail('last owner draw')
     Call capture(live(4),before)
+    ! Seed and group zero, owner three, one raw word consumed in the first block.
+    If (any(before/=[1,2,1,0,3,0,10,0,0,0,0,3,0,1])) Call fail('wrong initial owner snapshot')
     Call Seed_philox(live,pairs,pairs,unique,ok)
     If (ok) Call fail('rebound owner')
     Call capture(live(4),after)
