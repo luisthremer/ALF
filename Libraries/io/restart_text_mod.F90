@@ -34,6 +34,7 @@
 !> staged interface accepts v2. Neither interface installs a random stream.
 Module restart_text_mod
   Use, intrinsic :: iso_fortran_env, only: int64, compiler_version
+  Use, intrinsic :: ieee_exceptions, only: ieee_all, ieee_get_flag, ieee_set_flag
   Use Random_Wrap, only: Get_seed_Len, RNG_FORTRAN, RNG_PHILOX, RNG_FORTRAN_VERSION, RNG_STATE_VERSION
   Use restart_schema_mod, only: restart_record_t, restart_target_t, Restart_extents, Restart_move, &
        & Restart_matches, Restart_payload_matches, Restart_legacy_valid, RESTART_VERSION, RESTART_TEXT
@@ -495,6 +496,7 @@ Contains
     Character(*), intent(out) :: problem
     Integer(int64), intent(in), optional :: expected_cache
     Type(text_input_t) :: s
+    Logical :: flags(size(ieee_all))
     Logical :: ok
 
     problem='input'
@@ -503,7 +505,9 @@ Contains
     ! A truncated final exponent can still decode to the same value.
     ! On readback require the newline written by every complete record.
     s%require_eol=present(expected_cache)
+    Call ieee_get_flag(ieee_all,flags)
     Call Legacy_payload(s,types,field,words,cache,problem,expected_cache)
+    Call ieee_set_flag(ieee_all,flags)
     ok=problem==''
     Call Close_input(s,ok)
     If (.not.ok .and. problem=='') problem='close'
@@ -517,6 +521,7 @@ Contains
     Integer :: ios,ops
     Character(256) :: detail
     Character(16) :: problem
+    Logical :: flags(size(ieee_all))
 
     ok=.false.
     ops=size(target%vertex_type)
@@ -524,7 +529,10 @@ Contains
     Allocate(record%field(ops,target%ntime),stat=ios,errmsg=detail)
     If (ios/=0) return
     s%require_eol=.false.
+    ! Valid subnormals and inexact decimals must not leak IEEE flags.
+    Call ieee_get_flag(ieee_all,flags)
     Call Legacy_payload(s,target%vertex_type,record%field,record%rng%words,record%cache,problem,target%cache_length)
+    Call ieee_set_flag(ieee_all,flags)
     If (problem/='') return
     ! Legacy metadata is inferred, never proof of a matching source runtime.
     record%format_version=1
@@ -623,8 +631,16 @@ Contains
   Pure Logical Function Complete_real(token)
     Character(*), intent(in) :: token
     Character(*), parameter :: digits='0123456789'
-    Integer :: j, last
-    Logical :: point, have_digit
+    ! First decimal magnitude rounding to infinity in binary64, exactly
+    ! 2**1024 - 2**970. A list read of that magnitude can trap before IOSTAT.
+    Character(*), parameter :: limit= &
+         & '17976931348623158079372897140530341507993413271003782693617377898044496829276475'// &
+         & '09466490179775872070963302864166928879109465555478519404026306574886715058206819'// &
+         & '08902000708383676273854845817711531764475730270069855571366959622842914819860834'// &
+         & '936475292719074168444365510704342711559699508093042880177904174497792'
+    Character(len(token)) :: significant
+    Integer :: j,last,n,fractional,power,digit
+    Logical :: point,have_digit,negative
     Complete_real=.false.
     j=verify(token,' ')
     If (j==0) return
@@ -632,9 +648,16 @@ Contains
     If (scan(token(j:j),'+-')/=0) j=j+1
     point=.false.
     have_digit=.false.
+    n=0
+    fractional=0
     Do while (j<=last)
        If (scan(token(j:j),digits)/=0) then
           have_digit=.true.
+          If (point) fractional=fractional+1
+          If (n>0 .or. token(j:j)/='0') then
+             n=n+1
+             significant(n:n)=token(j:j)
+          Endif
        Elseif (token(j:j)=='.' .and. .not.point) then
           point=.true.
        Else
@@ -643,12 +666,31 @@ Contains
        j=j+1
     Enddo
     If (.not.have_digit) return
+    power=0
     If (j<=last) then
        If (scan(token(j:j),'EeDd')/=0) j=j+1
        If (j>last) return
+       negative=token(j:j)=='-'
        If (scan(token(j:j),'+-')/=0) j=j+1
        If (j>last) return
-       If (verify(token(j:last),digits)/=0) return
+       ! The entire legacy row has at most 255 characters. Larger exponent
+       ! magnitudes cannot bring any nonzero mantissa back into range.
+       Do while (j<=last)
+          digit=index(digits,token(j:j))-1
+          If (digit<0) return
+          power=min(1000,10*power+digit)
+          j=j+1
+       Enddo
+       If (negative) power=-power
+    Endif
+    If (n>0) then
+       power=power+n-fractional
+       If (power>len(limit)) return
+       If (power==len(limit)) then
+          ! At equal scale compare all significant digits, including those
+          ! beyond normal output precision. Shorter equal prefixes are safe.
+          If (significant(:n)>limit(:n)) return
+       Endif
     Endif
     Complete_real=.true.
   End Function Complete_real
@@ -795,6 +837,7 @@ Contains
     Integer(int64) :: n
     Character(256) :: detail
     Character(16) :: problem
+    Logical :: flags(size(ieee_all))
 
     ok=.false.
     If (len_trim(path)==0 .or. index(path,achar(0))/=0) return
@@ -806,7 +849,9 @@ Contains
     Endif
     Open(newunit=u,file=path,status='new',action='write',iostat=ios,iomsg=detail)
     If (ios/=0) return
+    Call ieee_get_flag(ieee_all,flags)
     Call Write_legacy_payload(u,types,field,words,cache,ok)
+    Call ieee_set_flag(ieee_all,flags)
     Call Finish_output(u,ok)
     If (.not.ok) return
     ok=.false.

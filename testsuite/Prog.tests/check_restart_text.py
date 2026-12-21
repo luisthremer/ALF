@@ -19,6 +19,24 @@ def require(condition, label):
         raise AssertionError(label)
 
 
+def stage_difference(path, data):
+    """Keep the first mismatch against the input fixture after temporary cleanup."""
+    try:
+        with path.open('rb') as stage:
+            actual = stage.read(len(data) + 32)
+    except FileNotFoundError:
+        return 'no stage'
+    except OSError as error:
+        return f'cannot inspect stage (errno {error.errno})'
+    if actual == data:
+        return f'stage identical to input ({len(data)} bytes)'
+    offset = next((i for i, (a, b) in enumerate(zip(data, actual)) if a != b), min(len(data), len(actual)))
+    row = data.count(b'\n', 0, offset) + 1
+    column = offset - data.rfind(b'\n', 0, offset)
+    window = slice(max(0, offset - 16), offset + 32)
+    return f'row {row}, column {column}, input {data[window]!r}, stage {actual[window]!r}'
+
+
 class Probe:
     def __init__(self, path, driver):
         self.path = path
@@ -36,13 +54,19 @@ class Probe:
         result = subprocess.run([self.driver, mode], cwd=base, timeout=30, stdout=subprocess.PIPE, env=env,
                                 stderr=subprocess.STDOUT)
         out = result.stdout.decode(errors='replace').strip()
-        require(result.returncode == 0 and out.endswith(expected),
-                (self.count, mode, data[:1400], expected, result.returncode, out[-1200:]))
+        stage = base / 'stage'
+        passed = result.returncode == 0 and out.endswith(expected)
+        require(passed, (self.count, mode, data[:1400], expected, result.returncode, out[-1200:],
+                         '' if passed else stage_difference(stage, data)))
         require((base / 'input').read_bytes() == data and protected.read_bytes() == data, 'overwrote a checkpoint')
-        if mode in ('reject', 'bad-write'):
-            require(not (base / 'stage').exists(), 'attempted to stage invalid record')
+        if mode.startswith('reject') or mode == 'bad-write':
+            require(not stage.exists(), 'attempted to stage invalid record')
         if expected != 'REFUSED':
-            return (base / 'stage').read_bytes()
+            require(stage.is_file(), (self.count, mode, 'no stage'))
+            saved = stage.read_bytes()
+            if data.startswith(b'#ALF_RESTART 2\n') and saved != data:
+                raise AssertionError((self.count, mode, stage_difference(stage, data)))
+            return saved
 
     def fixture(self, values):
         path = self.path / 'fixture'
@@ -141,6 +165,28 @@ def native_cases(probe):
                     cache.replace(b'-.5', b'/'), cache.replace(b'-.5', b'-.5 #ALF_RESTART 2'),
                     b'#restart_cache\n2147483646\n', b'#restart_cache\n1\n1\n'):
         probe.run('reject', legacy + trailer, 'REFUSED')
+    decimal_cases(probe, seed)
+
+
+def decimal_cases(probe, seed):
+    def payload(items):
+        body = ''.join(f'{items[i]}\n(1,{items[i+1]})\n-1\n' for i in range(0, 8, 2))
+        return seed + (body + '#restart_cache\n2\n' + items[8] + '\n' + items[9] + '\n').encode()
+
+    # The binary64 upper rounding boundary lies between these consecutive
+    # decimal values, even at 230 significant digits. Compute it independently.
+    largest = int(sys.float_info.max)
+    below = str(largest + (largest - int(float.fromhex('0x1.ffffffffffffep1023'))) // 2)[:230]
+    above = str(int(below) + 1)
+    items = ['1.7976931348623158e308', '-000.17976931348623158e309', '5e-324', '-2e-324',
+             '-1e-' + '9' * 200, '0e+' + '9' * 200, '-0.', '.1', below + 'e79', '-5e-324']
+    expected = 'BITS ' + ' '.join(bits(float(v)) for v in items) + '\nNATIVE 1 0'
+    probe.run('decimals', payload(items), expected)
+    for bad in ['1e9999', '-1.7976931348623159D308', '+.17976931348623159+309', above + 'e79', '9e' + '9' * 200]:
+        for offset in (0, 1, 9):
+            probe.run('reject-cache' if offset == 9 else 'reject-field',
+                      payload(items[:offset] + [bad] + items[offset + 1:]), 'REFUSED')
+    probe.run('reject-field', payload(items).replace(b'(1,', b'(1e9999,', 1), 'REFUSED')
 
 
 def faults(probe):

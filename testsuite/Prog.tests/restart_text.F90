@@ -32,9 +32,11 @@
 ! Exercise the staged codec without starting ALF, including in MPI builds.
 Program restart_text_driver
   Use, intrinsic :: iso_fortran_env, only: int64, compiler_version, error_unit
+  Use, intrinsic :: ieee_exceptions, only: ieee_all, ieee_inexact, ieee_underflow, ieee_get_halting_mode, &
+       & ieee_get_flag, ieee_set_flag
   Use Random_Wrap, only: legacy_rng_t, RNG_FORTRAN, RNG_PHILOX
   Use restart_schema_mod, only: restart_record_t, restart_target_t, RESTART_TEXT
-  Use restart_text_mod, only: Restart_read_text, Restart_write_text
+  Use restart_text_mod, only: Restart_read_text, Restart_write_text, Legacy_read_text
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
   Implicit none
   Interface
@@ -63,6 +65,11 @@ Program restart_text_driver
   Endif
 Contains
   Subroutine exercise()
+    Logical :: flags(size(ieee_all)),halt(size(ieee_all)),current(size(ieee_all)),reject
+    Logical :: saved(size(ieee_all)),trap
+    Type(restart_record_t) :: legacy
+    Character(16) :: problem
+
     Allocate(before(k),after(k),words(k))
     words = [(i-1,i=1,k)]
     If (k>1) words(2) = -17
@@ -88,6 +95,8 @@ Contains
        target%cache_length=0
     Elseif (mode=='continuous') then
        target%vertex_type=[3]
+    Elseif (mode=='decimals' .or. index(mode,'reject-')==1) then
+       target%vertex_type=[3,4,2]
     Endif
 
     ! Even refusal on the final line must leave the entire caller's stage intact.
@@ -96,10 +105,28 @@ Contains
     record%rng%words=[17,31]
     record%field=reshape([(0.25d0,-0.5d0)],[1,1])
     record%cache=[-9.d0]
+    reject=index(mode,'reject')==1
+    If (index(mode,'reject-')==1) then
+       ! The production reader must diagnose overflow before the schema check.
+       Allocate(legacy%field(3,4))
+       Call Legacy_read_text('input',target%vertex_type,legacy%field,legacy%rng%words,legacy%cache,problem)
+       Call require(problem==mode(8:),'legacy overflow diagnosis')
+    Endif
+    Call ieee_get_flag(ieee_all,saved)
+    Call ieee_get_halting_mode(ieee_all,halt)
+    Call ieee_set_flag(ieee_inexact,.false.)
+    Call ieee_get_halting_mode(ieee_underflow,trap)
+    If (mode=='decimals' .and. .not.trap) Call ieee_set_flag(ieee_underflow,.true.)
+    Call ieee_get_flag(ieee_all,flags)
     Call Restart_read_text('input',target,record,ok)
+    Call ieee_get_flag(ieee_all,current)
+    Call require(all(current .eqv. flags),'changed IEEE flags')
+    Call ieee_get_halting_mode(ieee_all,current)
+    Call require(all(current .eqv. halt),'changed IEEE halting mode')
+    Call ieee_set_flag(ieee_all,saved)
     Call random_seed(get=after)
     Call require(all(after==before),'read changed native generator')
-    If (mode=='reject') then
+    If (reject) then
        Call require(.not.ok,'accepted invalid input')
        Call require(record%format_version==47 .and. record%rng%position==819,'overwrote header')
        Call require(all(record%rng%words==[17,31]),'overwrote words')
@@ -125,6 +152,10 @@ Contains
        return
     Endif
     Call require(ok,'failed to stage')
+    If (mode=='decimals') then
+       Write(*,'(a,*(1x,z16.16))') 'BITS',(transfer(real(record%field(1,i)),0_int64), &
+            & transfer(aimag(record%field(2,i)),0_int64),i=1,4),(transfer(record%cache(i),0_int64),i=1,2)
+    Endif
     If (mode=='start') then
        Call require(record%format_version==1 .and. record%rng%algorithm==RNG_FORTRAN,'legacy layout')
        Write(*,'(a)') 'COPIED'
