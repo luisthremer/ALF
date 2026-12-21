@@ -387,15 +387,19 @@ contains
 
   !> @brief Bytes in the backend address and status lists.
   !> @details No matrix is packed into backend work arrays.
-  integer(int64) function cu_batch_workspace(count)
+  integer(int64) function cu_batch_workspace(count,n,doubled_qr)
     integer, intent(in) :: count
+    integer, optional, intent(in) :: n
+    logical, optional, intent(in) :: doubled_qr
     cu_batch_workspace=int(count,int64)*(2*c_sizeof(c_null_ptr)+c_sizeof(0_c_int))
   end function
 
   !> @brief Reserve address and status lists before the first grouped call.
   !> @details Their lifetime ends with the handles. There is one stream.
-  subroutine cu_batch_reserve(count)
+  subroutine cu_batch_reserve(count,n,doubled_qr)
     integer, intent(in) :: count
+    integer, optional, intent(in) :: n
+    logical, optional, intent(in) :: doubled_qr
     integer :: stat
     character(120) :: msg
     if (count<=0 .or. count>huge(0)/2) call cu_fail('invalid batch capacity')

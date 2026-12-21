@@ -71,12 +71,16 @@ module linalg_mod
   integer, parameter, public :: LA_BATCH_SINGLE=1, LA_BATCH_HOST=2, LA_BATCH_GROUP=3
 
   abstract interface
-    integer(int64) function batch_workspace_if(count)
+    integer(int64) function batch_workspace_if(count,n,doubled_qr)
       import :: int64
       integer, intent(in) :: count
+      integer, optional, intent(in) :: n
+      logical, optional, intent(in) :: doubled_qr
     end function
-    subroutine batch_reserve_if(count)
+    subroutine batch_reserve_if(count,n,doubled_qr)
       integer, intent(in) :: count
+      integer, optional, intent(in) :: n
+      logical, optional, intent(in) :: doubled_qr
     end subroutine
     subroutine batch_gemm_if(ta,tb,m,n,k,alpha,a,lda,sa,b,ldb,sb,beta,c,ldc,sc,count,method)
       import :: int64
@@ -411,22 +415,37 @@ contains
   end subroutine la_qrpp_order
 
   !> @brief Backend work required by the batched calls, in device bytes.
-  !> @details Includes status and address lists, excluding caller-owned numerical arrays.
-  integer(int64) function la_batch_workspace(count) result(bytes)
+  !> @details Supply the matrix order and whether QR also factors blocks of order 2*n.
+  !> Backends with only address lists and status words need just the count.
+  !> Exclude caller-owned numerical arrays.
+  integer(int64) function la_batch_workspace(count,n,doubled_qr) result(bytes)
     integer, intent(in) :: count
+    integer, optional, intent(in) :: n
+    logical, optional, intent(in) :: doubled_qr
     bytes=0
     if (count<0 .or. count>huge(0)/2) then
        bytes=-1
-    else if (associated(dev_batch_workspace)) then
-       bytes=dev_batch_workspace(count)
+       return
+    endif
+    if (count==0) return
+    if (present(n)) then
+       if (n<1) then
+          bytes=-1
+          return
+       endif
+    endif
+    if (associated(dev_batch_workspace)) then
+       bytes=dev_batch_workspace(count,n,doubled_qr)
     endif
   end function
 
   !> @brief Prepare the backend for up to count simultaneous matrices.
   !> @details The context owns the work until la_device_finalize.
-  subroutine la_batch_reserve(count)
+  subroutine la_batch_reserve(count,n,doubled_qr)
     integer, intent(in) :: count
-    if (count>0 .and. associated(dev_batch_reserve)) call dev_batch_reserve(count)
+    integer, optional, intent(in) :: n
+    logical, optional, intent(in) :: doubled_qr
+    if (count>0 .and. associated(dev_batch_reserve)) call dev_batch_reserve(count,n,doubled_qr)
   end subroutine
 
   !> @brief The installed device backend implements the whole batch interface.

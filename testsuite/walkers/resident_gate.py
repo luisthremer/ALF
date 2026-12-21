@@ -84,8 +84,10 @@ def verify_batches(text, target, case, groups, nstm, eq, bins, width, updates):
     # and 2n, two QR signs, two scale checks and the displaced precision check.
     solver_bytes = 3 * case.sites * (8 + 4) + 2 * 4 + 2 * 32 + 72
     if target == "device":
-        # Five pointer pairs for QR/TRSM, three pointers and two statuses for LU/inverse.
-        solver_bytes += (5 * 2 + 3) * 8 + 2 * 4
+        # Both solvers return two status words. Strided calls have no pointer lists.
+        solver_bytes += 2 * 4
+        if not re.search(r"(?m)^[ \t]*Backend ONEMKL[ \t]*$", text):
+            solver_bytes += (5 * 2 + 3) * 8
     expect(text, "GPU resident measurements", scalar=3 * equal, local=0, corr=3 * equal, tau_corr=3 * samples,
            reconstruction=0, tau_solver_bytes=solver_bytes * displaced * width)
 

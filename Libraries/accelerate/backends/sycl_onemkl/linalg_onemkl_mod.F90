@@ -58,14 +58,19 @@ module linalg_onemkl_mod
   use omp_lib, only: omp_get_default_device, omp_get_num_devices, omp_target_is_present, omp_interop_kind, &
        & omp_interop_none, omp_ifr_sycl
   use onemkl_blas_omp_offload_lp64, only: zgemm, dgemm, ztrsm
-  use linalg_mod, only: la_qrpp_order
+  use linalg_mod, only: la_qrpp_order, LA_BATCH_UNAVAILABLE, LA_BATCH_SINGLE, LA_BATCH_GROUP
   use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
-  use device_memory_mod, only: Sync_to_host_r, Sync_to_device_i, Sync_count, SYNC_H2D
+  use device_memory_mod, only: Sync_to_host_r, Sync_to_device_i, Sync_count, SYNC_H2D, Sync_to_host_i, Sync_skipped
   use iso_fortran_env, only: error_unit, int64
   implicit none
   private
   public :: om_zgemm, om_zgemm_cr, om_ztrsm, om_zgeqrf, om_zunmqr, om_zgetrf, om_zgetri, om_zqrpp, om_finalize, om_get_queue
 
+  public :: om_sync, om_free_bytes, om_batch_workspace, om_batch_reserve
+  public :: om_batch_gemm, om_batch_trsm, om_batch_geqrf, om_batch_getrf, om_batch_getri
+
+  integer, parameter :: qr_op=1, lu_op=2, inverse_op=3
+  integer, allocatable, target, save :: bstatus(:)
   integer, save :: ndev = -1            ! number of offload devices, queried once
   logical, save :: inited = .false.     ! interop queue handed to the shim
   integer(omp_interop_kind), save :: iop = omp_interop_none
@@ -151,6 +156,52 @@ module linalg_onemkl_mod
       import :: c_ptr, c_int, c_int64_t
       type(c_ptr), value :: a, ipiv, work
       integer(c_int64_t), value :: n, lda, lwork
+    end function
+    integer(c_int) function alfsh_free_bytes(bytes) bind(C)
+      import :: c_int, c_int64_t
+      integer(c_int64_t), intent(out) :: bytes
+    end function
+    type(c_ptr) function alfsh_span(first,last) bind(C)
+      import :: c_ptr
+      type(c_ptr), value :: first,last
+    end function
+    integer(c_int) function alfsh_batch_ws(op,n,lda,sa,ldc,sc,count,ws) bind(C)
+      import :: c_int, c_int64_t
+      integer(c_int), value :: op,n,lda,ldc,count
+      integer(c_int64_t), value :: sa,sc
+      integer(c_int64_t), intent(out) :: ws
+    end function
+    integer(c_int) function alfsh_gemm_batch(ta,tb,m,n,k,alpha,a,lda,sa,b,ldb,sb,beta,c,ldc,sc,count) bind(C)
+      import :: c_ptr, c_int, c_int64_t
+      integer(c_int), value :: ta,tb,m,n,k,lda,ldb,ldc,count
+      integer(c_int64_t), value :: sa,sb,sc
+      type(c_ptr), value :: alpha,a,b,beta,c
+    end function
+    integer(c_int) function alfsh_trsm_batch(side,trans,n,a,lda,sa,b,ldb,sb,count) bind(C)
+      import :: c_ptr, c_int, c_int64_t
+      integer(c_int), value :: side,trans,n,lda,ldb,count
+      integer(c_int64_t), value :: sa,sb
+      type(c_ptr), value :: a,b
+    end function
+    integer(c_int) function alfsh_geqrf_batch(n,a,lda,sa,tau,st,count,work,lwork) bind(C)
+      import :: c_ptr, c_int, c_int64_t
+      integer(c_int), value :: n,lda,count
+      integer(c_int64_t), value :: sa,st,lwork
+      type(c_ptr), value :: a,tau,work
+    end function
+    integer(c_int) function alfsh_getrf_batch(n,a,lda,sa,piv,count,work,lwork,info) bind(C)
+      import :: c_ptr, c_int, c_int64_t
+      integer(c_int), value :: n,lda,count
+      integer(c_int64_t), value :: sa,lwork
+      type(c_ptr), value :: a,piv,work
+      integer(c_int), intent(inout) :: info(*)
+    end function
+    integer(c_int) function alfsh_getri_batch(n,a,lda,sa,piv,c,ldc,sc,count,work,lwork,info) bind(C)
+      import :: c_ptr, c_int, c_int64_t
+      integer(c_int), value :: n,lda,ldc,count
+      integer(c_int64_t), value :: sa,sc,lwork
+      type(c_ptr), value :: a,piv,c,work
+      integer(c_int), intent(inout) :: info(*)
     end function
   end interface
 
@@ -256,6 +307,10 @@ contains
       !$omp target exit data map(delete: dpiv)
       deallocate(dpiv)
     end if
+    if (allocated(bstatus)) then
+      !$omp target exit data map(delete: bstatus)
+      deallocate(bstatus)
+    end if
     if (allocated(dscr)) then
       !$omp target exit data map(delete: dscr)
       deallocate(dscr)
@@ -271,32 +326,39 @@ contains
     inited = .false.
   end subroutine om_finalize
 
+  !> @brief Wait for the OpenMP interop queue before releasing or reusing storage.
+  !> @details Initialization is lazy, including in runs that never use a device.
   subroutine om_sync()
+    if (.not. inited) return
     if (alfsh_wait() /= 0) call om_fail('queue wait failed', __LINE__)
   end subroutine om_sync
 
   !> device scratch of at least n elements (grown on demand; the queue is idle before a free)
   subroutine ensure_dws(n)
     integer(c_int64_t), intent(in) :: n
+    integer :: rc
     if (allocated(dws)) then
       if (size(dws, kind=c_int64_t) >= n) return
       call om_sync()
       !$omp target exit data map(delete: dws)
       deallocate(dws)
     end if
-    allocate(dws(max(n, 1_c_int64_t)))
+    allocate(dws(max(n, 1_c_int64_t)),stat=rc)
+    if (rc/=0) call om_fail('scratchpad allocation failed',__LINE__)
     !$omp target enter data map(alloc: dws)
   end subroutine ensure_dws
 
   subroutine ensure_dpiv(n)
     integer, intent(in) :: n
+    integer :: rc
     if (allocated(dpiv)) then
       if (size(dpiv) >= n) return
       call om_sync()
       !$omp target exit data map(delete: dpiv)
       deallocate(dpiv)
     end if
-    allocate(dpiv(max(n, 1)))
+    allocate(dpiv(max(n, 1)),stat=rc)
+    if (rc/=0) call om_fail('pivot allocation failed',__LINE__)
     !$omp target enter data map(alloc: dpiv)
   end subroutine ensure_dpiv
 
@@ -331,6 +393,249 @@ contains
     integer, intent(in) :: line
     if (rc /= 0) call om_fail(what//': scratchpad size query failed', line)
   end subroutine ws_check
+
+  !> @brief Bytes currently free on the queue device, including tile selection.
+  !> @details Refuse to plan against total capacity when a live query is unavailable.
+  integer(int64) function om_free_bytes() result(bytes)
+    call om_init()
+    if (alfsh_free_bytes(bytes)/=0) call om_fail('cannot determine free device memory',__LINE__)
+  end function
+
+  integer(int64) function batch_ws(op,n,lda,sa,ldc,sc,count) result(ws)
+    integer, intent(in) :: op,n,lda,ldc,count
+    integer(int64), intent(in) :: sa,sc
+    call ws_check(alfsh_batch_ws(op,n,lda,sa,ldc,sc,count,ws),'batch',__LINE__)
+    ws=max(1_int64,ws)
+  end function
+
+  ! All resident matrices are packed. The three operations use one scratchpad
+  ! in succession. Only the time-displaced QR works on matrices of order 2*n.
+  integer(int64) function batch_capacity(count,n,doubled_qr) result(ws)
+    integer, intent(in) :: count,n
+    logical, intent(in) :: doubled_qr
+    integer(int64) :: pitch
+    if (min(n,count)<1) call om_fail('invalid batch dimensions',__LINE__)
+    pitch=int(n,int64)*n
+    if (pitch>huge(0)/count/merge(4,1,doubled_qr)) call om_fail('batch index overflow',__LINE__)
+    call om_init()
+    ws=batch_ws(qr_op,n,n,pitch,n,int(n,int64),count)
+    ws=max(ws,batch_ws(lu_op,n,n,pitch,n,pitch,count))
+    ws=max(ws,batch_ws(inverse_op,n,n,pitch,n,pitch,count))
+    if (doubled_qr) ws=max(ws,batch_ws(qr_op,2*n,2*n,4*pitch,2*n,2_int64*n,count))
+  end function
+
+  !> @brief Additional device bytes for a group of packed matrices.
+  !> @details Include the shared scratchpad, 64-bit pivots and one status per member.
+  integer(int64) function om_batch_workspace(count,n,doubled_qr) result(bytes)
+    integer, intent(in) :: count
+    integer, optional, intent(in) :: n
+    logical, optional, intent(in) :: doubled_qr
+    integer(int64) :: ws
+    bytes=-1
+    if (.not.present(n) .or. .not.present(doubled_qr)) return
+    ws=batch_capacity(count,n,doubled_qr)
+    bytes=(8_int64*n+4)*count
+    if (ws>(huge(bytes)-bytes)/16) call om_fail('batch workspace overflow',__LINE__)
+    bytes=bytes+16*ws
+  end function
+
+  !> @brief Map scratch, pivots and status before the first resident sweep.
+  !> @details Reuse the scalar scratchpad and pivot storage until finalization.
+  subroutine om_batch_reserve(count,n,doubled_qr)
+    integer, intent(in) :: count
+    integer, optional, intent(in) :: n
+    logical, optional, intent(in) :: doubled_qr
+    integer :: rc
+    if (.not.present(n) .or. .not.present(doubled_qr)) call om_fail('missing batch dimensions',__LINE__)
+    call ensure_dws(batch_capacity(count,n,doubled_qr))
+    call ensure_dpiv(n*count)
+    if (allocated(bstatus)) then
+      if (size(bstatus)>=count) return
+      call om_sync()
+      !$omp target exit data map(delete: bstatus)
+      deallocate(bstatus)
+    endif
+    allocate(bstatus(count),stat=rc)
+    if (rc/=0) call om_fail('batch status allocation failed',__LINE__)
+    !$omp target enter data map(alloc: bstatus)
+  end subroutine
+
+  ! linalg_mod checks the shape, strides, contiguity and LP64 index bound.
+  type(c_ptr) function batch_ptr(a,rows,cols,ld,stride,count) result(ptr)
+    complex(kind=kind(0.d0)), target, intent(in) :: a(*)
+    integer, intent(in) :: rows,cols,ld,count
+    integer(int64), intent(in) :: stride
+    integer(int64) :: last
+    last=ext2(rows,cols,ld)+(count-1)*stride
+    ptr=alfsh_span(c_loc(a(1)),c_loc(a(last)))
+  end function
+
+  integer function trans_code(t)
+    character, intent(in) :: t
+    trans_code=(index('NnTtCc',t)-1)/2
+  end function
+
+  !> @brief Multiply a strided group on the OpenMP interop queue.
+  !> @details The host scalars are copied by value. Matrices stay mapped.
+  subroutine om_batch_gemm(ta,tb,m,n,k,alpha,a,lda,sa,b,ldb,sb,beta,c,ldc,sc,count,method)
+    character, intent(in) :: ta,tb
+    integer, intent(in) :: m,n,k,lda,ldb,ldc,count
+    integer(int64), intent(in) :: sa,sb,sc
+    complex(kind=kind(0.d0)), target, intent(in) :: alpha,beta,a(*),b(*)
+    complex(kind=kind(0.d0)), target, intent(inout) :: c(*)
+    integer, intent(out) :: method
+    type(c_ptr) :: pa,pb,pc
+    integer :: ia,ib,rc
+    method=LA_BATCH_UNAVAILABLE
+    ia=trans_code(ta)
+    ib=trans_code(tb)
+    pa=batch_ptr(a,merge(m,k,ia==0),merge(k,m,ia==0),lda,sa,count)
+    pb=batch_ptr(b,merge(k,n,ib==0),merge(n,k,ib==0),ldb,sb,count)
+    pc=batch_ptr(c,m,n,ldc,sc,count)
+    if (.not.(c_associated(pa).and.c_associated(pb).and.c_associated(pc))) return
+    call om_init()
+    rc=alfsh_gemm_batch(ia,ib,m,n,k,c_loc(alpha),pa,lda,sa,pb,ldb,sb,c_loc(beta),pc,ldc,sc,count)
+    if (rc/=0) call om_fail('group product failed',__LINE__)
+    method=LA_BATCH_GROUP
+  end subroutine
+
+  !> @brief Solve against independent square upper triangles.
+  !> @details The queue event completes before any dependent OpenMP work.
+  subroutine om_batch_trsm(side,trans,n,a,lda,sa,b,ldb,sb,count,method)
+    character, intent(in) :: side,trans
+    integer, intent(in) :: n,lda,ldb,count
+    integer(int64), intent(in) :: sa,sb
+    complex(kind=kind(0.d0)), target, intent(in) :: a(*)
+    complex(kind=kind(0.d0)), target, intent(inout) :: b(*)
+    integer, intent(out) :: method
+    type(c_ptr) :: pa,pb
+    integer :: rc
+    method=LA_BATCH_UNAVAILABLE
+    pa=batch_ptr(a,n,n,lda,sa,count)
+    pb=batch_ptr(b,n,n,ldb,sb,count)
+    if (.not.(c_associated(pa).and.c_associated(pb))) return
+    call om_init()
+    rc=alfsh_trsm_batch(merge(0,1,index('Ll',side)>0),trans_code(trans),n,pa,lda,sa,pb,ldb,sb,count)
+    if (rc/=0) call om_fail('group triangular solve failed',__LINE__)
+    method=LA_BATCH_GROUP
+  end subroutine
+
+  !> @brief Factor the pre-ordered group, preserving the per-member tau stride.
+  !> @details Any library failure is fatal. The caller checks the resulting R factors.
+  subroutine om_batch_geqrf(n,a,lda,sa,tau,st,count,info,method)
+    integer, intent(in) :: n,lda,count
+    integer(int64), intent(in) :: sa,st
+    complex(kind=kind(0.d0)), target, intent(inout) :: a(*),tau(*)
+    integer, intent(out) :: info(*),method
+    type(c_ptr) :: pa,pt
+    integer :: rc
+    integer(int64) :: ws
+    method=LA_BATCH_UNAVAILABLE
+    pa=batch_ptr(a,n,n,lda,sa,count)
+    pt=batch_ptr(tau,n,1,n,st,count)
+    if (.not.(c_associated(pa).and.c_associated(pt))) return
+    call om_init()
+    ws=batch_ws(qr_op,n,lda,sa,n,st,count)
+    call ensure_dws(ws)
+    !$omp target data use_device_addr(dws)
+    rc=alfsh_geqrf_batch(n,pa,lda,sa,pt,st,count,c_loc(dws(1)),ws)
+    !$omp end target data
+    if (rc/=0) call om_fail('group QR failed',__LINE__)
+    info(1:count)=0
+    method=merge(LA_BATCH_SINGLE,LA_BATCH_GROUP,count==1)
+  end subroutine
+
+  ! Inspect U even if the library reported success. Batch routines do not
+  ! always surface a zero pivot as an exception. Never accept a missing copy.
+  subroutine batch_status(n,a,lda,sa,count,info)
+    integer, intent(in) :: n,lda,count
+    integer(int64), intent(in) :: sa
+    complex(kind=kind(0.d0)), intent(in) :: a(*)
+    integer, intent(inout) :: info(*)
+    integer :: i,j,last
+    integer(int64) :: before
+    last=int(ext2(n,n,lda)+(count-1)*sa)
+    !$omp target teams distribute parallel do map(alloc:a(1:last),bstatus(1:count)) private(j)
+    do i=1,count
+      bstatus(i)=0
+      do j=1,n
+        if (a(1+(i-1)*sa+(j-1)*(lda+1))==(0.d0,0.d0)) then
+          bstatus(i)=j
+          exit
+        endif
+      enddo
+    enddo
+    !$omp end target teams distribute parallel do
+    before=Sync_skipped()
+    call Sync_to_host_i('batch factor status',count,bstatus)
+    if (Sync_skipped()/=before) call om_fail('missing batch status',__LINE__)
+    if (any(info(1:count)/=0.and.info(1:count)/=bstatus(1:count))) call om_fail('inconsistent batch status',__LINE__)
+    info(1:count)=bstatus(1:count)
+  end subroutine
+
+  logical function have_pivots(ipiv,n,count)
+    integer, target, intent(in) :: ipiv(*)
+    integer, intent(in) :: n,count
+    have_pivots=.false.
+    if (.not.allocated(dpiv) .or. .not.allocated(bstatus)) return
+    if (size(dpiv)<n*count .or. size(bstatus)<count) return
+    have_pivots=c_associated(alfsh_span(c_loc(ipiv(1)),c_loc(ipiv(n*count))))
+  end function
+
+  !> @brief Factor each member with partial pivoting.
+  !> @details Convert all packed pivot vectors on the device before returning.
+  subroutine om_batch_getrf(n,a,lda,sa,ipiv,count,info,method)
+    integer, intent(in) :: n,lda,count
+    integer(int64), intent(in) :: sa
+    complex(kind=kind(0.d0)), target, intent(inout) :: a(*)
+    integer, target, intent(out) :: ipiv(*)
+    integer, intent(out) :: info(*),method
+    type(c_ptr) :: pa
+    integer :: rc
+    integer(int64) :: ws
+    method=LA_BATCH_UNAVAILABLE
+    pa=batch_ptr(a,n,n,lda,sa,count)
+    if (.not.c_associated(pa) .or. .not.have_pivots(ipiv,n,count)) return
+    ws=batch_ws(lu_op,n,lda,sa,n,sa,count)
+    call ensure_dws(ws)
+    info(1:count)=0
+    !$omp target data use_device_addr(dpiv,dws)
+    rc=alfsh_getrf_batch(n,pa,lda,sa,c_loc(dpiv(1)),count,c_loc(dws(1)),ws,info)
+    !$omp end target data
+    if (rc/=0) call om_fail('group LU failed',__LINE__)
+    call piv_from64(n*count,ipiv)
+    call batch_status(n,a,lda,sa,count,info)
+    method=merge(LA_BATCH_SINGLE,LA_BATCH_GROUP,count==1)
+  end subroutine
+
+  !> @brief Invert each LU into a separate output matrix.
+  !> @details Read the caller's packed pivots afresh. The LU input stays intact.
+  subroutine om_batch_getri(n,a,lda,sa,ipiv,c,ldc,sc,count,info,method)
+    integer, intent(in) :: n,lda,ldc,count
+    integer, target, intent(in) :: ipiv(*)
+    integer(int64), intent(in) :: sa,sc
+    complex(kind=kind(0.d0)), target, intent(in) :: a(*)
+    complex(kind=kind(0.d0)), target, intent(inout) :: c(*)
+    integer, intent(out) :: info(*),method
+    type(c_ptr) :: pa,pc
+    integer :: rc
+    integer(int64) :: ws
+    method=LA_BATCH_UNAVAILABLE
+    pa=batch_ptr(a,n,n,lda,sa,count)
+    pc=batch_ptr(c,n,n,ldc,sc,count)
+    if (.not.(c_associated(pa).and.c_associated(pc))) return
+    if (.not.have_pivots(ipiv,n,count)) return
+    ws=batch_ws(inverse_op,n,lda,sa,ldc,sc,count)
+    call ensure_dws(ws)
+    call piv_to64(n*count,ipiv)
+    info(1:count)=0
+    !$omp target data use_device_addr(dpiv,dws)
+    rc=alfsh_getri_batch(n,pa,lda,sa,c_loc(dpiv(1)),pc,ldc,sc,count,c_loc(dws(1)),ws,info)
+    !$omp end target data
+    if (rc/=0) call om_fail('group inverse failed',__LINE__)
+    call batch_status(n,a,lda,sa,count,info)
+    method=merge(LA_BATCH_SINGLE,LA_BATCH_GROUP,count==1)
+  end subroutine
 
   !> Presence dispatch: p1(i), pn(i) = first and last element of operand i. .true. if all are on the default device,
   !> .false. if none is (or there is no offload device); a mix stops the run.

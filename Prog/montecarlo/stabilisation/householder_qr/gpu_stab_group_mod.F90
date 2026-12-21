@@ -40,7 +40,7 @@ Module gpu_stab_group_mod
   Use accel_config_mod, only: Accel_get_log, Accel_get_str
   Use debug_config_mod, only: Debug_is
   Use accel_coverage_mod, only: Coverage_add, COV_ASSISTED
-  Use resident_layout_mod, only: resident_shape_t, Resident_add, Resident_error
+  Use resident_layout_mod, only: resident_shape_t, Resident_add, Resident_error, Resident_product
   Use device_memory_mod, only: residence, gs_norm, gs_sign, gs_check, gs_vectors, gs_gram, gs_work, &
        & gs_a, gs_b, gs_c, gs_tau, gs_d, gs_phase, gs_perm, gs_result, G_d, phase_d, &
        & udw_U, udw_V, udw_D, udw_det, udv_U, udv_V, udv_D, udv_det, Dev_resident_active, Dev_resident_member, &
@@ -93,8 +93,11 @@ Contains
     If (Accel_get_log('gpu_stab_bgs') .or. Accel_get_log('gpu_stab_bgs_cgr')) &
          & Call Resident_error('grouped stabilisation requires Householder QR')
     If (.not.la_batch_available() .and. Accel_backend()/='host') Call Resident_error('grouped QR unavailable')
+    ! Bound the largest leading dimension and stride before a backend workspace query.
+    If (Resident_product([s%n,s%n,s%width],1_int64)>huge(0)/merge(4,1,s%with_tau)) &
+         & Call Resident_error('size overflow in array index')
     s%with_stab=.true.
-    Call Resident_add(s%backend_bytes,la_batch_workspace(s%width))
+    Call Resident_add(s%backend_bytes,la_batch_workspace(s%width,s%n,s%with_tau))
     Call Coverage_add('stab_scheme','resident Householder QR',COV_ASSISTED, &
          & 'host stable sort of column norms, permutation sign, scale and precision checks, field phase and reconstruction')
     If (Accel_get_str('cgr_phase')=='lu' .or. Debug_is('cgr_phase_check','.true.')) &

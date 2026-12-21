@@ -68,9 +68,9 @@ Program test_group_qr
   Call require(mode/='reject-qr-size','large QR array accepted')
   m=merge(2*order,order,s%with_tau)
   bytes=16_int64*(3*order**2+3*m**2+2*order+8+1)+4*(order+1)+8*(m+4)
-  Call require(after%total_bytes-before%total_bytes==nw*bytes+la_batch_workspace(nw),'scratch reservation')
+  Call require(after%total_bytes-before%total_bytes==nw*bytes+la_batch_workspace(nw,order,s%with_tau),'scratch reservation')
   Call Dev_resident_map(s)
-  Call la_batch_reserve(nw)
+  Call la_batch_reserve(nw,order,s%with_tau)
   Call gpu_stab_group_setup()
   G_d=0
   nsigma_d=0
