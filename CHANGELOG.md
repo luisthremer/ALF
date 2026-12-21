@@ -9,6 +9,9 @@ members or attributes, soft or external links, unwritten data, or a configuratio
 that is not stored as double precision are refused. Remove the additions, or continue from a
 checkpoint written by ALF.
 
+A run killed while it writes a checkpoint can leave `confout_*.h5.tmp.<number>`. ALF never reads
+or reuses such a file; it is safe to delete.
+
 ### 2026-12-20 Random generator selection (#340)
 
 The acceleration file accepts `rng = "auto"` (default) or `rng = "fortran"` for public runs.

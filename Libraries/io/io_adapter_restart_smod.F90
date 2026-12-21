@@ -535,21 +535,16 @@ Contains
     Endif
   End Subroutine Extents
 
-  ! Stored data must live in this file: allocated (if there is any), not external, not virtual.
-  Subroutine Stored_here(s,dset,n)
+  ! Stored data must live in this file: written (if there is any), not external, not virtual.
+  Subroutine Stored_here(s,dset,dims)
     Type(h5_session_t), intent(inout) :: s
     Integer(HID_T), intent(in) :: dset
-    Integer(HSIZE_T), intent(in) :: n
+    Integer(HSIZE_T), intent(in) :: dims(:)
     Integer(HID_T) :: plist
-    Integer :: status, external, layout, err
+    Integer(HSIZE_T) :: chunk(3)
+    Integer :: status, external, layout, rank, err
+    Logical :: one_piece
 
-    If (.not.s%ok) return
-    If (n > 0) then
-       status = -1
-       Call h5dget_space_status_f(dset,status,err)
-       Call Check(s,err)
-       If (status /= H5D_SPACE_STS_ALLOCATED_F) s%ok = .false.
-    Endif
     If (.not.s%ok) return
     Call h5dget_create_plist_f(dset,plist,err)
     Call Push(s,plist,id_plist,err)
@@ -562,7 +557,25 @@ Contains
     Call h5pget_layout_f(plist,layout,err)
     Call Check(s,err)
     If (layout == H5D_VIRTUAL_F) s%ok = .false.
+    If (.not.s%ok) return
+    one_piece = .true.
+    rank = size(dims)
+    If (layout == H5D_CHUNKED_F .and. rank > 0) then
+       chunk = 0
+       ! hdferr returns the chunk rank here, a negative value on failure.
+       Call h5pget_chunk_f(plist,rank,chunk(1:rank),err)
+       err = min(err,0)
+       Call Check(s,err)
+       one_piece = all(chunk(1:rank) >= dims)
+    Endif
     Call Release(s)
+    If (.not.s%ok) return
+    If (product(dims) > 0) then
+       status = -1
+       Call h5dget_space_status_f(dset,status,err)
+       Call Check(s,err)
+       If (.not.Restart_h5_written(status,one_piece,product(dims))) s%ok = .false.
+    Endif
   End Subroutine Stored_here
 
   ! Open a version 2 dataset: no attributes, the exact stored type and extents (size(want)==0: scalar).
@@ -602,7 +615,7 @@ Contains
     Else If (rank > 0) then
        If (any(dims(1:rank) /= want)) s%ok = .false.
     Endif
-    Call Stored_here(s,dset,product(want))
+    Call Stored_here(s,dset,want)
   End Subroutine Open_exact
 
   Subroutine Read_data(s,dset,mtype,ptr)
@@ -988,7 +1001,7 @@ Contains
        s%ok = .false.
        return
     Endif
-    Call Stored_here(s,dset,dims(1))
+    Call Stored_here(s,dset,dims(1:1))
     If (n_words > 0) Call Read_data(s,dset,h5kind_to_type(int64,H5_INTEGER_KIND),C_LOC(wide(1)))
     Call Release(s)
     If (.not.s%ok) then
@@ -1027,7 +1040,7 @@ Contains
           return
        Endif
        elements = product(dims(1:rank))
-       Call Stored_here(s,dset,elements)
+       Call Stored_here(s,dset,dims(1:rank))
        ! No C address is formed for an empty array.
        If (s%ok .and. elements > 0) then
           If (rank == 2) then
@@ -1063,7 +1076,7 @@ Contains
        s%ok = .false.
        return
     Endif
-    Call Stored_here(s,dset,dims(1))
+    Call Stored_here(s,dset,dims(1:1))
     If (.not.s%ok) then
        problem = "dataset 'restart_cache' cannot be read"
        return

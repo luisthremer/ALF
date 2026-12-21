@@ -145,18 +145,25 @@
       End Function Restart_h5_open_count
 
 #if defined(HDF5)
+      !> True if H5Dget_space_status proves that all n elements of a dataset were written.
+      !> one_piece: contiguous, compact or a single chunk; it is written as a whole or not at all, so
+      !> everything but "not allocated" is proof. HDF5 1.10.6 to 1.12.1 report a complete compressed
+      !> chunk as partly allocated (bytes compared with the raw size). With several chunks only
+      !> "allocated" is proof: those versions cannot tell a complete compressed or edge-chunked
+      !> dataset from a half-written one. ALF writes one chunk (chunk = dims).
       Pure Logical Function Restart_h5_written(status,one_piece,n)
         Integer, intent(in) :: status
         Logical, intent(in) :: one_piece
         Integer(HSIZE_T), intent(in) :: n
-        Restart_h5_written = n==0 .or. status==H5D_SPACE_STS_ALLOCATED_F
+        Restart_h5_written = n==0 .or. status==H5D_SPACE_STS_ALLOCATED_F .or. &
+             & (one_piece .and. status==H5D_SPACE_STS_PART_ALLOCATED_F)
       End Function Restart_h5_written
 #endif
 
       Subroutine h5_status(status)
         Integer, intent(inout) :: status
         h5_calls = h5_calls + 1
-        If (h5_calls == h5_fail_at) then
+        If (h5_fail_at > 0 .and. h5_calls == h5_fail_at) then
            status = -1
            h5_hit = .true.
         Endif

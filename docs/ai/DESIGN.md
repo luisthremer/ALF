@@ -419,8 +419,16 @@ are not binary64. It still accepts real rank-two configurations, an omitted conf
 without fields, and a signed or byte-order conversion of seed words that fit. Cache length and
 values are checked by the consumer, as before. `Fields_mod` does not write v2 yet.
 
+A dataset is read only if its space status proves it was written (`Restart_h5_written`). One
+chunk or contiguous data: anything but "not allocated". HDF5 1.10.6 to 1.12.1 report a complete
+compressed chunk as "partly allocated". Several chunks: "allocated" only, so those versions
+also refuse complete compressed or edge-chunked datasets of several chunks. ALF writes one
+chunk, and v2 is contiguous.
+
 If a real write fails at flush, HDF5 1.14.6 cannot close the file and keeps it open. The caller
-gets `ok=.false.`; the production writer then stops the run.
+gets `ok=.false.`; the production writer then stops the run. Other versions are not tested.
+
+A killed or failed write can leave `confout_*.h5.tmp.<stamp>`. Nothing reads it; delete it.
 
 `Restart_h5_fail_at`, `Restart_h5_fired` and `Restart_h5_open_count` exist for the tests only.
 
