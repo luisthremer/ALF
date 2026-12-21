@@ -99,7 +99,8 @@ Module gpu_update_mod
   Private
   Public :: gpu_g_wrap, gpu_upd_enabled, gpu_upd_coverage, gpu_g_host, gpu_g_host_wrote, gpu_upd_finalize, Gpu_local_declare_settings
 
-  Public :: gpu_local_group_plan, gpu_group_uniforms
+  Public :: gpu_local_group_plan, gpu_group_uniforms, gpu_vertex_uniforms
+  Integer(int64), public, protected :: gpu_group_uniform_count=0
   Integer(int64), public, protected :: gpu_individual_ratios=0
   Integer(int64), public, protected :: gpu_group_ratios=0, gpu_group_updates=0, gpu_group_wraps=0
 
@@ -531,6 +532,7 @@ Contains
     gpu_group_ratios=0
     gpu_group_updates=0
     gpu_group_wraps=0
+    gpu_group_uniform_count=0
   End Subroutine
 
   Integer Function local_origin(lanes,G,n,nfl,nw,op,nt,explicit_g,accepting) Result(first)
@@ -704,6 +706,21 @@ Contains
     call Dev_check_updates(lanes(1)%updates, lanes(1)%logical_id)
   End Subroutine check_owner
 
+  !> @brief Reserve the uniforms for one plain discrete proposal per owner.
+  !> @details The grouped plan excludes conditional gates. Each owner draws
+  !> T0 and the decision, plus a proposal choice for four-valued fields.
+  Subroutine gpu_vertex_uniforms(lanes,first,vertex_type)
+    Use field_state_mod, only: field_view_t
+    Type(field_view_t), intent(in) :: lanes(:)
+    Integer, intent(in) :: first,vertex_type
+    Integer :: demand(size(lanes))
+    Logical :: ok
+    If (vertex_type/=1.and.vertex_type/=2) Call Resident_error('invalid Philox vertex type')
+    demand=merge(2,3,vertex_type==1)
+    Call gpu_group_uniforms(lanes,first,demand,ok)
+    If (.not.ok) Call Resident_error('invalid or exhausted Philox group')
+  End Subroutine gpu_vertex_uniforms
+
   !> @brief Generate the requested uniforms together for a complete resident group.
   !> @details Validate every range before issuing work. The synchronous target
   !> and counted downloads finish before any stream reserves a window. A zero
@@ -720,7 +737,7 @@ Contains
     Logical, intent(out) :: ok
     Integer(int64), optional, intent(out) :: raw(:,:)
     Integer :: nw,w,j
-    Integer(int64) :: words(8)
+    Integer(int64) :: words(8),generated
     Logical :: valid,initial
     ok=.false.
     If (.not.residence%shape%with_philox) return
@@ -756,6 +773,12 @@ Contains
     If (present(raw)) Call Sync_to_host_i64('resident Philox words',size(philox_words_d),philox_words_d)
     If (Sync_skipped()/=0) Call Resident_error('missing Philox result transfer')
     If (any(philox_draws_d(1,:)<0.d0)) Call Resident_error('invalid Philox request or execution target')
+    ! The target zeroes unused elements. Count positive results, since
+    ! fixed-size transfers alone cannot prove a single draw was generated.
+    generated=count(philox_draws_d>0.d0,kind=int64)
+    If (generated/=sum(int(demand,int64))) Call Resident_error('incorrect Philox uniform count')
+    If (gpu_group_uniform_count>huge(generated)-generated) Call Resident_error('Philox uniform count overflow')
+    gpu_group_uniform_count=gpu_group_uniform_count+generated
     If (present(raw)) raw=philox_words_d
     Do w=1,nw
        Call lanes(w)%rng%stage(philox_request_d(:,w),philox_draws_d(:demand(w),w),valid)
@@ -777,8 +800,7 @@ Contains
     Logical, intent(in) :: explicit_g
     Integer :: nf, nf_eff
     Logical :: fast_lr, bm
-    Integer :: first,demand(nw)
-    Logical :: ok
+    Integer :: first
     If (residence%shape%owners>0) Then
        first=local_origin(lanes,G,n,nfl,nw,n_op,nt,explicit_g)
        If (abs(dir)/=1.or.(wkind/=1.and.wkind/=2)) Call Resident_error('local operator direction')
@@ -787,9 +809,7 @@ Contains
        ! Type 1 needs only T0 and the decision. Type 2 first chooses
        ! a new field. Rejections and forced replay retire the same ticket.
        If (wkind==merge(1,2,dir>0).and.residence%shape%with_philox) Then
-          demand=merge(2,3,V_type(n_op)==1)
-          Call gpu_group_uniforms(lanes,first,demand,ok)
-          If (.not.ok) Call Resident_error('invalid or exhausted Philox group')
+          Call gpu_vertex_uniforms(lanes,first,V_type(n_op))
        Endif
        If (wkind==2) return
        Do nf_eff=1,N_FL_eff

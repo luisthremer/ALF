@@ -93,7 +93,7 @@ contains
          & udw_U, udw_V, udw_D, udw_det, udv_U, udv_V, udv_D, udv_det
     Use gpu_state_mod, only: gpu_resident_prepare, gpu_resident_start, gpu_resident_finish
     Use gpu_wrap_mod, only: gpu_group_hop_init
-    Use gpu_update_mod, only: gpu_local_group_plan, gpu_group_ratios, gpu_group_updates
+    Use gpu_update_mod, only: gpu_local_group_plan, gpu_group_ratios, gpu_group_updates, gpu_group_uniform_count
     Use accelerate_mod, only: Local_ratio, Local_accept, Propagate_slice_pick, Propagate_slice
     Use Wrapgr_mod, only: Wrapgr_group
     Use qmc_sweep_mod, only: Sweep_group_plan
@@ -115,7 +115,7 @@ contains
     Real(Kind=Kind(0.d0)) :: worst,d,draw,expect
     Character(len=160) :: reason
     Logical :: mask(4),initial,one_call,philox,ok
-    Integer(int64) :: traffic
+    Integer(int64) :: traffic,generated,required
     philox=index(mode,"philox")/=0
     !$omp target map(from:initial)
     initial=omp_is_initial_device()
@@ -204,6 +204,7 @@ contains
           Call Dev_resident_begin(r(lo:hi),ids(lo:hi),0,first)
           f=1+(first-1)*N_FL
           before=Sync_bytes(SYNC_RUN,'')
+          generated=gpu_group_uniform_count
           old(:,:,:,lo:hi)=g(:,:,:,lo:hi)
           Do i=lo,hi
              new(i)=-lane(i)%sigma%f(op,5)
@@ -254,6 +255,14 @@ contains
           Call Dev_resident_end(r(lo:hi))
           traffic=int(1+2*N_op,int64)*width*16*(3*N_FL_eff+2)
           If (philox) Then
+             ! Two slices. Every owner draws a gate and a decision. A
+             ! four-valued field also needs one proposal choice.
+             required=2_int64*N_op
+             Do j=1,N_op
+                If (walker%sigma%t(j)==2) required=required+1
+             Enddo
+             required=2_int64*width*required
+             If (gpu_group_uniform_count-generated/=required) Call fail('wrong grouped Philox uniform count')
              If (Sync_bytes(SYNC_RUN,'resident Philox draws')==0) Call fail('missing grouped Philox generation')
              traffic=traffic+2_int64*N_op*width*(8+4)*8
           Endif

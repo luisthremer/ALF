@@ -167,7 +167,7 @@ Contains
     Use field_state_mod, only: field_view_t, Fields_init, Fields
     Use Random_Wrap, only: legacy_rng_t, legacy_draw_t, rng_state_t, RNG_PHILOX
     Use philox_mod, only: Philox_window
-    Use gpu_update_mod, only: gpu_group_uniforms
+    Use gpu_update_mod, only: gpu_group_uniforms, gpu_vertex_uniforms, gpu_group_uniform_count
     Use gpu_vxb_mod, only: Vxb_prepare
     Integer(int64), parameter :: zero_block(4)=[int(z'6627E8D5',int64),int(z'E169C58D',int64), &
          & int(z'BC57AC4C',int64),int(z'9B00DBD8',int64)]
@@ -326,6 +326,21 @@ Contains
     ! Failure at the final owner must leave every earlier stream idle.
     lo=5-width
     Call Dev_resident_begin(owner(lo:4)%range,ids(lo:4),0,first)
+    ! Exercise the same demand selection as the grouped wrap. An Ising
+    ! flip is deterministic. Only T0 and the decision consume uniforms.
+    saved=gpu_group_uniform_count
+    Call gpu_vertex_uniforms(lanes(lo:4),first,1)
+    Call require(gpu_group_uniform_count-saved==2_int64*width,'Ising uniform count')
+    Do k=lo,4
+       u=field(k)%flip(1,1,stream(k))
+       Call require(u==-field(k)%f(1,1),'Ising flip')
+       Do j=1,2
+          x=stream(k)%uniform()
+          y=ref(k)%uniform()
+          Call require(x==y,'Ising decision stream')
+       Enddo
+       Call require(stream(k)%idle(),'Ising window')
+    Enddo
     Call stream(4)%snapshot(a,ok)
     Call require(ok,'pre-exhaustion')
     a%philox%counter(1:2)=4294967295_int64
