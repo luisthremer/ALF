@@ -377,8 +377,9 @@ C = (1,0,0,0), p = 0. See `testsuite/Prog.tests/restart_schema.F90` for the full
 ### Checkpoint selection and publication
 
 - Accept implicit v1 only after validating the complete legacy grammar, including the optional
-  cache, with no v2 markers. Never retry a damaged or unknown version as legacy. Missing ID zero
-  with other records present is an error. Keep writing legacy Fortran for the original mapping
+  cache, with no v2 markers. Never retry a damaged or unknown version as legacy. A dense legacy inventory
+  requires file zero. For v2 require exactly the requested owners, which can be sparse and
+  need not include ID zero. Keep writing legacy Fortran for the original mapping
   when it represents the required state. Continue v2 as v2, including Fortran. Always write v2
   for Philox or when legacy cannot express the identity or required metadata.
 - Before any model draw, file replacement or live installation, enumerate the complete requested
@@ -391,8 +392,9 @@ C = (1,0,0,0), p = 0. See `testsuite/Prog.tests/restart_schema.F90` for the full
   of sign or acceptance. Distinct groups can have different schedules. B11 must check each
   group's absolute counts against its schedule and committed bin provenance, even for one owner.
   Every rank participates in the same ordered status reductions even on local error.
-  Agree on each stage before dependent collectives. Reserve resources and finish all fallible
-  setup before a final all-rank success vote. On refusal discard the whole stage. Commit only
+  Agree on each stage before dependent collectives. For v2 verify every record against the
+  committed manifest, including its length, content digest and progress. Reserve resources
+  and prepare every stream handle before a final all-rank success vote. On refusal discard the whole stage. Commit only
   prepared state, with no further allocation or parsing. B11 owns this orchestration.
 - For continuation, only reconstruct caches established to be reproducible from the verified
   state. Otherwise require the exact valid payload. An explicit configuration import validates

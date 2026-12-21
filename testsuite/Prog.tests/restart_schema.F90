@@ -81,6 +81,8 @@ Program restart_schema
   Enddo
   Call require(Restart_inventory(saved,target),'complete')
   Call require(.not.Restart_inventory(saved(2:),target),'orphan')
+  Call require(Restart_inventory(saved(2:),target(2:)),'nonzero singleton')
+  Call require(.not.Restart_inventory(saved(2:),target(:1)),'wrong singleton')
   Call require(.not.Restart_inventory(saved,target(:1)),'extra')
   Call require(.not.Restart_inventory(saved(:0),target(:0)),'empty')
   Call require(Restart_extents(target(1),3_int64,4_int64,2_int64),'sizes')
