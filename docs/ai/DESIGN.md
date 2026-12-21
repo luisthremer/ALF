@@ -395,6 +395,35 @@ zero for field types 1–3. Readback checks all stored bits, including the signs
 `Fields_mod` still uses only the legacy text interface. Its new sibling file passes these
 checks before either rename, including replacement of a stale temporary name.
 
+### HDF5 staging (B10, internal)
+
+`io_adapter_mod` exposes `Restart_read_hdf5(path,target,record,ok)` and
+`Restart_write_hdf5(path,target,record,ok)` with the same destination and caller duties as the
+text interface above. The code is its submodule `io_adapter_restart_smod`; both refuse in a
+build without HDF5. A file with a `restart_version` attribute is read as v2 only. A link of
+that name, or an `rng` link beside no attribute, is never read as legacy.
+
+Every HDF5 status is checked. A record is moved to the caller only after all handles closed and
+the record passed validation. The writer creates an unused path exclusively, writes, flushes,
+closes, reads the file back and compares every bit. The v2 reader requires the exact set of
+members, types and extents of the layout above, datasets stored in the file itself, and no
+soft, external or second hard link. Stored extents are compared with the target before they
+size an allocation.
+
+The production writer of `confout_*.h5` writes the same datasets as before through the same
+staging: a new `<file>.tmp.<clock>` name, readback, then rename over `<file>.tmp` and `<file>`.
+A failed create, write, close, readback or rename stops the run and keeps the previous
+checkpoint. The production reader assigns nothing unless the whole legacy file was read and
+closed, and refuses attributes, extra members, links, unwritten data and fields or cache that
+are not binary64. It still accepts real rank-two configurations, an omitted configuration
+without fields, and a signed or byte-order conversion of seed words that fit. Cache length and
+values are checked by the consumer, as before. `Fields_mod` does not write v2 yet.
+
+If a real write fails at flush, HDF5 1.14.6 cannot close the file and keeps it open. The caller
+gets `ok=.false.`; the production writer then stops the run.
+
+`Restart_h5_fail_at`, `Restart_h5_fired` and `Restart_h5_open_count` exist for the tests only.
+
 ### Checkpoint selection and publication
 
 - Accept implicit v1 only after validating the complete legacy grammar, including the optional
