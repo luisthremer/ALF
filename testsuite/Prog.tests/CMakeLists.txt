@@ -115,6 +115,12 @@ target_link_libraries(restart-schema ${LIB_LIST})
 target_compile_options(restart-schema PRIVATE ${FLAG_LIST})
 target_include_directories(restart-schema PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
 add_test(NAME restart-schema COMMAND restart-schema)
+add_test(NAME restart-fixtures-text COMMAND ${Python3_EXECUTABLE} -I -S -B
+         ${CMAKE_CURRENT_SOURCE_DIR}/check_restart_fixtures.py Fixtures.test_text Fixtures.test_mutations)
+# The external HDF5 reader is optional, even in a non-HDF5 ALF build.
+add_test(NAME restart-fixtures-paired COMMAND ${Python3_EXECUTABLE} -I -B
+         ${CMAKE_CURRENT_SOURCE_DIR}/check_restart_fixtures.py Fixtures.test_paired)
+set_tests_properties(restart-fixtures-paired PROPERTIES SKIP_RETURN_CODE 77)
 
 add_executable(philox-host-driver philox_host.F90)
 target_link_libraries(philox-host-driver ${LIB_LIST})
