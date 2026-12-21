@@ -110,6 +110,12 @@ find_package(Python3 REQUIRED COMPONENTS Interpreter)
 add_test(NAME philox-reference
          COMMAND ${Python3_EXECUTABLE} -I -S -B ${CMAKE_CURRENT_SOURCE_DIR}/philox_reference.py -v)
 
+add_executable(restart-schema restart_schema.F90)
+target_link_libraries(restart-schema ${LIB_LIST})
+target_compile_options(restart-schema PRIVATE ${FLAG_LIST})
+target_include_directories(restart-schema PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+add_test(NAME restart-schema COMMAND restart-schema)
+
 add_executable(philox-host-driver philox_host.F90)
 target_link_libraries(philox-host-driver ${LIB_LIST})
 target_compile_options(philox-host-driver PRIVATE ${FLAG_LIST})

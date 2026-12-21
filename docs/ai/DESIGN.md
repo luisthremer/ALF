@@ -321,3 +321,91 @@ sine without moving C = (2,0,0,0), p = 0. The uniform count is four.
   B12 must map one state per owner, preserve partially used blocks and spare bits, and complete
   pending decisions and transfers before export. Neither placement nor vectorisation may reorder
   requests within an owner. Changing this stream definition requires a new stream version.
+
+### Version 2 restart record (B8, internal)
+
+Both readers stage a `restart_record_t` from `restart_schema_mod`. Obtain the expected
+`restart_target_t` independently from model setup and the requested owner mapping. Never fill
+it from file metadata. The target describes one owner, vertex types in operator order, time
+extent, model identity and the required cache identity and length. Model identity must cover
+the model, parameters, operator order, field protocols and update settings affecting continuation.
+Cache identity includes its layout version and dependencies. Compare the complete canonical bytes
+including their length. Equal array sizes alone prove neither identity. B11 must refuse exact
+continuation for a model without sufficient metadata or a check for its required cache.
+
+Use the following order in text and the same names at the HDF5 root or in its `rng` group.
+The first text line is exactly `#ALF_RESTART 2`. The HDF5 root has a scalar integer attribute
+`restart_version` equal to 2. All other HDF5 entries below are datasets. The reader records its
+encoding in memory (1 text, 2 HDF5). Only the header sets the format version.
+
+| Entries in order | Contents |
+|---|---|
+| `walker_id parameter_group` | Persistent pair, stored once in `rng%logical_id` and `rng%parameter_group`. |
+| `generation bins sweeps equal_count tau_count` | Positive publication generation, completed bins, completed sweeps and cumulative equal-time and time-displaced measurement counts. Counts are nonnegative per owner at a complete bin boundary. |
+| `n_op n_time cache_length model_id` | Field dimensions, cache element count and exact model identity bytes. Zero operators are allowed. |
+| `cache_id` | Exact cache identity bytes. Omit both this entry and `restart_cache` for zero length. |
+| `rng/algorithm rng/state_version rng/stream_version rng/position` | Algorithm 1 Fortran or 2 Philox, independent state and stream versions (both currently 1), nonnegative scalar uniform count. |
+| For Philox only, `rng/rounds rng/key rng/counter rng/p rng/has_spare rng/spare` | Ten rounds, two and four unsigned 32-bit values in array order, current block cursor as defined above, flag 0 or 1, exact finite binary64 spare including its sign. Require positive zero when absent. Reconstruct unused words from the key and current block. |
+| For Fortran only, `rng/runtime rng/word_bits rng/word_count rng/words` | Exact compiler identity bytes, native word width, length from `Get_seed_Len` and that many signed native words. Retain leading zero. The same compiler identity cannot prove an unchanged runtime library. |
+| `configuration` | Binary64 real and imaginary pairs, varying operator first, then time. HDF5 shape in C order is `[n_time,n_op,2]`, in Fortran `[2,n_op,n_time]`. Discrete components are exact, even in text. Type 4 has an independent finite imaginary component. |
+| `restart_cache` | Finite binary64 vector in the model's declared order, if required. Validate its semantics against the staged fields separately. |
+
+Use signed 64-bit integers on disk for all integer values including flags and unsigned
+Philox words. HDF5 types are `H5T_STD_I64LE`, `H5T_IEEE_F64LE` and `H5T_STD_U8LE` for byte
+strings. Use scalar dataspaces for scalars and rank-one vectors for arrays and strings,
+without padding or terminators. Check stored types, ranks and extents before conversion.
+Text uses one ASCII line per entry, name then space-separated values. Emit decimal integers
+without leading plus or redundant zeroes, byte strings as uppercase hex pairs and each binary64
+as 16 uppercase hex digits of its bit pattern, most significant digit first. The names
+`configuration` and `restart_cache` each stand alone followed by one pair or one value per line,
+respectively. Require exactly the declared tokens and rows through EOF. Reject unknown, malformed,
+duplicate or missing entries, null tokens, invalid flags, conversion losses and trailing data.
+
+Bound record lengths by the known names, required element counts and encoded widths. Before any
+allocation compare lengths to setup, the runtime and fixed vector counts in wide integers.
+Use `Restart_extents` on external dimensions before narrowing. Bound both byte totals and any
+intermediate work buffers, counts and loop indices for the selected API. Guard multiplication,
+addition, allocation status and every read and close. A codec error invalidates the whole stage.
+
+For the paired fixture, take group and ID zero, generation 7, three bins, nine sweeps,
+18 equal-time and nine time-displaced measurements, vertex types (1,4,2) and four times.
+The first time slice is (1,0), (2,−0.5), (−1,0), the second (−1,0), (−2,0.25), (1,0).
+With zero key and counter, p = 2, position one and no spare the next raw words are
+`BC57AC4C 9B00DBD8`. The next uniform has bits `3FE78AF58993601B` and leaves
+C = (1,0,0,0), p = 0. See `testsuite/Prog.tests/restart_schema.F90` for the full logical case.
+
+### Checkpoint selection and publication
+
+- Accept implicit v1 only after validating the complete legacy grammar, including the optional
+  cache, with no v2 markers. Never retry a damaged or unknown version as legacy. Missing ID zero
+  with other records present is an error. Keep writing legacy Fortran for the original mapping
+  when it represents the required state. Continue v2 as v2, including Fortran. Always write v2
+  for Philox or when legacy cannot express the identity or required metadata.
+- Before any model draw, file replacement or live installation, enumerate the complete requested
+  inventory, including orphan, extra and conflicting names. Resolve each record to its expected
+  owner. Validate in increasing (group, ID) order independent of placement. `Restart_inventory`
+  checks a complete in-memory v2 set. For distributed staging, validate locally with `%valid`,
+  then check the same global uniqueness, coverage, format, encoding, generator, generation
+  and bin agreement on compact metadata through `comm_mod`. Require identical sweeps and both
+  measurement counts within each parameter group. Count scheduled measurement events, regardless
+  of sign or acceptance. Distinct groups can have different schedules. B11 must check each
+  group's absolute counts against its schedule and committed bin provenance, even for one owner.
+  Every rank participates in the same ordered status reductions even on local error.
+  Agree on each stage before dependent collectives. Reserve resources and finish all fallible
+  setup before a final all-rank success vote. On refusal discard the whole stage. Commit only
+  prepared state, with no further allocation or parsing. B11 owns this orchestration.
+- For continuation, only reconstruct caches established to be reproducible from the verified
+  state. Otherwise require the exact valid payload. An explicit configuration import validates
+  compatible fields and source structure, discards RNG, cache, adaptation, replay and measurement
+  history, then starts fresh with separate provenance. A failed continuation never implies import.
+- Publish v2 only at a completed bin with measurements flushed, pending updates applied, all
+  decisions retired and device transfers finished. Under exclusive run ownership stage new files
+  under unique generation names on the destination filesystem. Check create, write, flush, close,
+  readback and durability for every owner. Agree across ranks before publishing one complete
+  manifest by atomic same-directory replacement. Bind each owner, generation, length, content
+  digest and progress to that manifest. Sync its directory, then report publication status to
+  every rank. Keep the previous complete generation recoverable. A failure before replacement
+  leaves it selected. After an uncertain replacement report failure and reconcile the committed
+  manifest before resuming. Never combine generations or infer completion from individual
+  renames. Refuse publication where these guarantees are unavailable. These requirements for
+  B9–B11 do not enable new files in the current production path.
