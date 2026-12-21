@@ -42,7 +42,8 @@ Module philox_mod
   Integer, parameter :: PHILOX_ROUNDS = 10
   Integer(int64), parameter :: mask = 4294967295_int64, top_bit = 2147483648_int64
   Integer(int64), parameter :: m0 = int(z'D2511F53',int64), m1 = int(z'CD9E8D57',int64)
-  Integer(int64), parameter :: weyl(2) = [int(z'9E3779B9',int64),int(z'BB67AE85',int64)]
+  ! Scalar increments need no device mapping (RNG374).
+  Integer(int64), parameter :: weyl0 = int(z'9E3779B9',int64), weyl1 = int(z'BB67AE85',int64)
 
   ! The first two counter words address the current block. Never advance
   ! the other two. Position four denotes exhaustion at the last block.
@@ -107,7 +108,8 @@ Contains
     k = key
     Call Philox_round(block,k)
     Do r=2,PHILOX_ROUNDS
-       k = iand(k+weyl,mask)
+       k(1) = iand(k(1)+weyl0,mask)
+       k(2) = iand(k(2)+weyl1,mask)
        Call Philox_round(block,k)
     Enddo
   End Subroutine Generate
