@@ -214,6 +214,12 @@ def publication(driver, tmp):
         require(sorted(os.listdir(folder)) == ['confout_0'], ('stage left behind', n, os.listdir(folder)))
     else:
         raise AssertionError('sweep did not end')
+    # Real write failures: the file size limit stops HDF5 itself.
+    for limit in (64, 1000, 3000):
+        target.write_bytes(good)
+        out = run(driver, folder, 'prod-limit', limit, fails=True)
+        require('WRITTEN' not in out and target.read_bytes() == good, ('lost checkpoint at limit', limit))
+        require(sorted(os.listdir(folder)) == ['confout_0'], ('stage left behind', limit, os.listdir(folder)))
     # A stale temporary that aliases another checkpoint is replaced, never opened.
     target.write_bytes(good)
     (folder / 'preserved').write_bytes(good)

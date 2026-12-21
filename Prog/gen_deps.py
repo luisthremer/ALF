@@ -32,7 +32,8 @@ USE_RE_2 = re.compile(r"^\s*use\s+([a-zA-Z0-9_]+)", re.IGNORECASE)
 MOD_RE = re.compile(r"^\s*module\s+([a-zA-Z0-9_]+)\b", re.IGNORECASE)
 SUBMOD_RE = re.compile(r"^\s*submodule\b", re.IGNORECASE)
 ENDMOD_RE = re.compile(r"^\s*end\s*module\b", re.IGNORECASE)
-MODPROC_RE = re.compile(r"^\s*module\s+procedure\b", re.IGNORECASE)
+# "module procedure", "module subroutine" and "module function" (also with a prefix) declare no module
+MODPROC_RE = re.compile(r"^\s*module\s+(?:[a-z0-9_()*=]+\s+)*?(?:procedure|subroutine|function)\b", re.IGNORECASE)
 
 
 def read_statements(path: str) -> List[str]:
