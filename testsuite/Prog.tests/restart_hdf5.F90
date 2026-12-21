@@ -30,6 +30,9 @@ Program restart_hdf5_driver
   Use restart_schema_mod, only: restart_record_t, restart_target_t, Restart_matches, RESTART_HDF5
   Use io_adapter_mod, only: io_hdf5_open, io_conf_read_h5, io_conf_write_h5, hdf5_enabled, &
        & Restart_read_hdf5, Restart_write_hdf5, Restart_h5_fail_at, Restart_h5_fired, Restart_h5_open_count
+#if defined(HDF5)
+  Use io_adapter_mod, only: Restart_h5_written
+#endif
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
   Implicit none
   Interface
@@ -47,7 +50,7 @@ Program restart_hdf5_driver
   Real(Kind=Kind(0.d0)), allocatable :: cache(:)
   Real(Kind=Kind(0.d0)) :: draw
   Integer, allocatable :: seed(:)
-  Integer :: i, n, k, limit
+  Integer :: i, n, k, limit, read_steps = 0
   Logical :: ok
 
   Call get_command_argument(1,mode)
@@ -64,7 +67,9 @@ Program restart_hdf5_driver
   Case('words')
      Call Get_seed_Len(k)
      Write(*,'(i0)') k
-  Case('copy','empty','continuous','legacy')
+  Case('space-status')
+     Call space_status()
+  Case('copy','empty','continuous','legacy','distinct')
      Call Restart_read_hdf5('input',target,record,ok)
      If (.not.hdf5_enabled) then
         Call require(.not.ok .and. .not.allocated(record),'disabled build accepted input')
@@ -77,7 +82,7 @@ Program restart_hdf5_driver
         Call require(ok,'write refused')
         Call show_draws()
      Endif
-  Case('reject','legacy-reject')
+  Case('reject','legacy-reject','reject-empty')
      Call sentinel()
      Call Restart_read_hdf5('input',target,record,ok)
      Call require(.not.ok,'accepted invalid input')
@@ -138,11 +143,13 @@ Contains
     Integer(hid_t) :: file, group, other, space, attr, i64
     Integer(int64), target :: v
     Integer(int64), allocatable :: words(:)
+    Integer(int64), allocatable, target :: wide(:)
     Real(Kind=Kind(0.d0)), target :: x(2,3,4)
     Real(Kind=Kind(0.d0)), allocatable :: c(:)
     Complex(Kind=Kind(0.d0)) :: z(3,4)
     Type(c_ptr) :: ptr
     Integer :: err, op, t, n_words, j
+    Integer(hid_t) :: dcpl, dset, memory
 
     i64 = h5kind_to_type(int64,H5_INTEGER_KIND)
     Call payload(z,c)
@@ -159,9 +166,47 @@ Contains
     Call made(err)
     If (index(name,'legacy')==1) then
        If (name/='legacy-staged') words = [0_int64,-1_int64,2_int64,-3_int64,4_int64,-5_int64,6_int64,-7_int64]
-       Call ints(file,'seed',words,merge(H5T_STD_I32BE,H5T_STD_I32LE,name=='legacy-be'))
-       Call reals(file,'configuration',c_loc(x),[2_hsize_t,3_hsize_t,4_hsize_t],H5T_IEEE_F64LE)
-       Call doubles(file,'restart_cache',c)
+       If (name=='legacy-u64be') then
+          ! The bits of -1, -3, ... stored as huge unsigned numbers of the other byte order.
+          wide = words
+          Call dataset(file,'seed',H5T_STD_U64BE,[int(size(wide),hsize_t)],H5T_STD_U64LE,c_loc(wide))
+       Else
+          Call ints(file,'seed',words,merge(H5T_STD_I32BE,H5T_STD_I32LE,name=='legacy-be'))
+       Endif
+       Select case(name)
+       Case('legacy-chunks','legacy-half','legacy-never')
+          ! Two chunks of two time slices each; 'half' writes one of them, 'never' writes nothing.
+          Call h5screate_simple_f(3,[2_hsize_t,3_hsize_t,4_hsize_t],space,err); Call made(err)
+          Call h5pcreate_f(H5P_DATASET_CREATE_F,dcpl,err); Call made(err)
+          Call h5pset_chunk_f(dcpl,3,[2_hsize_t,3_hsize_t,2_hsize_t],err); Call made(err)
+          Call h5dcreate_f(file,'configuration',H5T_IEEE_F64LE,space,dset,err,dcpl); Call made(err)
+          ptr = c_loc(x)
+          If (name=='legacy-chunks') then
+             Call h5dwrite_f(dset,H5T_NATIVE_DOUBLE,ptr,err); Call made(err)
+          Elseif (name=='legacy-half') then
+             Call h5sselect_hyperslab_f(space,H5S_SELECT_SET_F,[0_hsize_t,0_hsize_t,0_hsize_t], &
+                  & [2_hsize_t,3_hsize_t,2_hsize_t],err); Call made(err)
+             Call h5screate_simple_f(3,[2_hsize_t,3_hsize_t,2_hsize_t],memory,err); Call made(err)
+             Call h5dwrite_f(dset,H5T_NATIVE_DOUBLE,ptr,err,memory,space); Call made(err)
+             Call h5sclose_f(memory,err)
+          Endif
+          Call h5dclose_f(dset,err); Call made(err)
+          Call h5pclose_f(dcpl,err)
+          Call h5sclose_f(space,err)
+       Case default
+          Call reals(file,'configuration',c_loc(x),[2_hsize_t,3_hsize_t,4_hsize_t],H5T_IEEE_F64LE)
+       End select
+       Select case(name)
+       Case('legacy-external-link')
+          Call h5fcreate_f('other.h5',H5F_ACC_TRUNC_F,other,err); Call made(err)
+          Call doubles(other,'restart_cache',c)
+          Call h5fclose_f(other,err)
+          Call h5lcreate_external_f('other.h5','/restart_cache',file,'restart_cache',err); Call made(err)
+       Case('legacy-external-store')
+          Call external_doubles(file,'restart_cache',c)
+       Case default
+          Call doubles(file,'restart_cache',c)
+       End select
        If (name=='legacy-extra-group') then
           Call h5gcreate_f(file,'unknown',group,err); Call made(err)
           Call h5gclose_f(group,err)
@@ -190,8 +235,8 @@ Contains
        Call h5aclose_f(attr,err)
        Call h5sclose_f(space,err)
     Endif
-    Call scalar(file,'walker_id',0_int64)
-    Call scalar(file,'parameter_group',0_int64)
+    Call scalar(file,'walker_id',merge(5_int64,0_int64,name=='distinct'))
+    Call scalar(file,'parameter_group',merge(3_int64,0_int64,name=='distinct'))
     Call scalar(file,'generation',7_int64)
     Call scalar(file,'bins',3_int64)
     Call scalar(file,'sweeps',9_int64)
@@ -217,16 +262,36 @@ Contains
        Call ints(group,'words',words,H5T_STD_I64LE)
     Else
        Call scalar(group,'rounds',10_int64)
-       Call ints(group,'key',[0_int64,0_int64],H5T_STD_I64LE)
-       Call ints(group,'counter',[0_int64,0_int64,0_int64,0_int64],H5T_STD_I64LE)
-       Call scalar(group,'p',2_int64)
+       If (name=='distinct') then
+          ! Six different words (key 2 is zero in stream version 1; counter 3 and 4 name the owner).
+          Call ints(group,'key',[11256099_int64,0_int64],H5T_STD_I64LE)
+          Call ints(group,'counter',[1000000007_int64,42_int64,5_int64,3_int64],H5T_STD_I64LE)
+          Call scalar(group,'p',0_int64)
+       Else
+          Call ints(group,'key',[0_int64,0_int64],H5T_STD_I64LE)
+          Call ints(group,'counter',[0_int64,0_int64,0_int64,0_int64],H5T_STD_I64LE)
+          Call scalar(group,'p',2_int64)
+       Endif
        Call scalar(group,'has_spare',0_int64)
        Call double_scalar(group,'spare',0.d0)
     Endif
     Call h5gclose_f(group,err); Call made(err)
 
     Select case(name)
-    Case('base','native','version-3','version-i32','marker-gone','stale-model','stale-cache-id','cache-nan','huge-n_op')
+    Case('external-store')
+       Call drop(file,'restart_cache')
+       Call external_doubles(file,'restart_cache',c)
+    Case('empty-record','empty-length')
+       ! No fields and no cache. 'length' lies about the cache: nothing but the extent check reads it.
+       Call drop(file,'n_op')
+       Call scalar(file,'n_op',0_int64)
+       Call drop(file,'cache_length')
+       Call scalar(file,'cache_length',merge(-1_int64,0_int64,name=='empty-length'))
+       Call drop(file,'cache_id')
+       Call drop(file,'restart_cache')
+       Call drop(file,'configuration')
+       Call empty(file,'configuration',[2_hsize_t,0_hsize_t,4_hsize_t],H5T_IEEE_F64LE)
+    Case('distinct','base','native','version-3','version-i32','marker-gone','stale-model','stale-cache-id','cache-nan','huge-n_op')
     Case('field-2d')
        Call drop(file,'configuration')
        Call reals(file,'configuration',c_loc(x),[3_hsize_t,4_hsize_t],H5T_IEEE_F64LE)
@@ -379,6 +444,46 @@ Contains
     Call dataset(loc,name,H5T_IEEE_F64LE,[int(size(v),hsize_t)],H5T_NATIVE_DOUBLE,c_loc(v))
   End Subroutine doubles
 
+  ! Contiguous binary64 whose bytes live in another file.
+  Subroutine external_doubles(loc,name,values)
+    Integer(hid_t), intent(in) :: loc
+    Character(*), intent(in) :: name
+    Real(Kind=Kind(0.d0)), intent(in) :: values(:)
+    Real(Kind=Kind(0.d0)), target :: v(size(values))
+    Integer(hid_t) :: space, plist, dset
+    Type(c_ptr) :: buf
+    Integer :: err
+    v = values
+    Call h5screate_simple_f(1,[int(size(v),hsize_t)],space,err); Call made(err)
+    Call h5pcreate_f(H5P_DATASET_CREATE_F,plist,err); Call made(err)
+    Call h5pset_external_f(plist,'external.bin',int(0,off_t),int(8*size(v),hsize_t),err); Call made(err)
+    Call h5dcreate_f(loc,name,H5T_IEEE_F64LE,space,dset,err,plist); Call made(err)
+    buf = c_loc(v)
+    Call h5dwrite_f(dset,H5T_NATIVE_DOUBLE,buf,err); Call made(err)
+    Call h5dclose_f(dset,err); Call made(err)
+    Call h5pclose_f(plist,err)
+    Call h5sclose_f(space,err)
+  End Subroutine external_doubles
+
+  ! The values HDF5 reports, so libraries that are not here can be asked about.
+  Subroutine space_status()
+    Integer(hsize_t), parameter :: n = 96, none = 0
+    Integer :: all_, part, not_
+    all_ = H5D_SPACE_STS_ALLOCATED_F
+    part = H5D_SPACE_STS_PART_ALLOCATED_F
+    not_ = H5D_SPACE_STS_NOT_ALLOCATED_F
+    ! 1.10.6 to 1.12.1 report PART for a complete compressed chunk (measured on 1.12.1).
+    Call require(Restart_h5_written(part,.true.,n),'one complete compressed chunk refused')
+    Call require(Restart_h5_written(all_,.true.,n),'allocated data refused')
+    Call require(.not.Restart_h5_written(not_,.true.,n),'never written data accepted')
+    Call require(.not.Restart_h5_written(part,.false.,n),'partly written chunks accepted')
+    Call require(Restart_h5_written(all_,.false.,n),'allocated chunks refused')
+    Call require(.not.Restart_h5_written(not_,.false.,n),'never written chunks accepted')
+    Call require(Restart_h5_written(not_,.true.,none),'empty dataset refused')
+    Call require(.not.Restart_h5_written(-1,.true.,n),'unknown status accepted')
+    Write(*,'(a)') 'SPACE'
+  End Subroutine space_status
+
   Subroutine double_scalar(loc,name,value)
     Integer(hid_t), intent(in) :: loc
     Character(*), intent(in) :: name
@@ -389,6 +494,10 @@ Contains
     Call dataset(loc,name,H5T_IEEE_F64LE,none,H5T_NATIVE_DOUBLE,c_loc(v))
   End Subroutine double_scalar
 #else
+  Subroutine space_status()
+    Call require(.false.,'no HDF5')
+  End Subroutine space_status
+
   Subroutine make_case(name)
     Character(*), intent(in) :: name
     Call require(.false.,'no HDF5: '//name)
@@ -400,7 +509,10 @@ Contains
     target%model_id='fixture-A'
     target%vertex_type=[1,4,2]
     target%ntime=4; target%cache_length=2; target%cache_id='L4-A'
-    If (mode=='empty') then
+    If (mode=='distinct') then
+       target%walker_id=5; target%parameter_group=3
+    Endif
+    If (mode=='empty' .or. mode=='reject-empty') then
        Deallocate(target%vertex_type,target%cache_id)
        Allocate(target%vertex_type(0))
        target%cache_length=0
@@ -476,12 +588,15 @@ Contains
     Enddo
     Call require(ok .and. step>20 .and. step<10000,'read sweep did not finish')
     Call Restart_h5_fail_at(0)
+    read_steps = step-1
     Write(*,'(a,1x,i0)') 'READSWEEP',step-1
   End Subroutine sweep_read
 
   Subroutine sweep_write()
-    Integer :: step,u,ios
-    Logical :: exists
+    Integer :: step,u,ios,complete
+    Logical :: exists,whole
+    Type(restart_record_t), allocatable :: left
+    complete = 0
     Do step=1,10000
        Inquire(file='stage',exist=exists)
        If (exists) then
@@ -494,9 +609,18 @@ Contains
        If (.not.Restart_h5_fired()) exit
        Call require(.not.ok,'ignored write status')
        Call require_closed()
+       Call Restart_h5_fail_at(0)
+       Inquire(file='stage',exist=exists)
+       If (exists) then
+          Call Restart_read_hdf5('stage',target,left,whole)
+          If (whole) complete = complete+1
+          If (allocated(left)) Deallocate(left)
+       Endif
     Enddo
     Call require(ok .and. step>20 .and. step<10000,'write sweep did not finish')
     Call Restart_h5_fail_at(0)
+    ! The writer reads its file back: each status of that read fails with a complete file on disk.
+    If (read_steps>0) Call require(complete>=read_steps,'write without a checked readback')
     Write(*,'(a,1x,i0)') 'WRITESWEEP',step-1
   End Subroutine sweep_write
 
@@ -517,7 +641,7 @@ Contains
   End Subroutine show_record
 
   Subroutine show_draws()
-    Call probe%install(record%rng,0,0,ok)
+    Call probe%install(record%rng,target%parameter_group,target%walker_id,ok)
     Call require(ok,'install')
     If (record%rng%algorithm==RNG_FORTRAN) then
        Call require(allocated(record%rng%words),'words')

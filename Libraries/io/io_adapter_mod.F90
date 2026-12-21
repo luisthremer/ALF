@@ -62,6 +62,9 @@
       public :: io_conf_read_h5, io_conf_write_h5
       public :: io_params_open, io_params_namelist, io_params_attr, io_params_close
       public :: Restart_read_hdf5, Restart_write_hdf5, Restart_h5_fail_at, Restart_h5_fired, Restart_h5_open_count
+#if defined(HDF5)
+      public :: Restart_h5_written
+#endif
 
       ! Test only: the n-th checked HDF5 status reads as failed. 0 (the default) is off; only test drivers set it.
       Integer :: h5_fail_at = 0, h5_calls = 0, h5_open = 0
@@ -140,6 +143,15 @@
       Integer Function Restart_h5_open_count()
         Restart_h5_open_count = h5_open
       End Function Restart_h5_open_count
+
+#if defined(HDF5)
+      Pure Logical Function Restart_h5_written(status,one_piece,n)
+        Integer, intent(in) :: status
+        Logical, intent(in) :: one_piece
+        Integer(HSIZE_T), intent(in) :: n
+        Restart_h5_written = n==0 .or. status==H5D_SPACE_STS_ALLOCATED_F
+      End Function Restart_h5_written
+#endif
 
       Subroutine h5_status(status)
         Integer, intent(inout) :: status

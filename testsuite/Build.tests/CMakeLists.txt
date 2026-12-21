@@ -21,6 +21,8 @@ add_test(NAME accel-settings-read COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_
 add_test(NAME env-reads COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/env_reads_test.py)
 # Explicit walker ownership and planted hidden selectors (#360)
 add_test(NAME walker-ownership COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/walker_ownership_test.py)
+# Each HDF5 status of the checkpoint codec is checked; planted removals are reported (#372)
+add_test(NAME hdf5-status COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/hdf5_status_test.py)
 # Every host/device copy goes through the owner of the device memory (ticket luisthremer/ALF#21, KNOWN_ISSUES G14)
 add_test(NAME device-memory COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/device_memory_test.py)
 # Every reduction variable of a target construct is mapped tofrom; GCC 11 kept it firstprivate (ticket luisthremer/ALF#108, KNOWN_ISSUES G13)

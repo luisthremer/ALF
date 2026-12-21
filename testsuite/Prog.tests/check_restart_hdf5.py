@@ -232,15 +232,21 @@ def publication(driver, tmp):
 MALFORMED = ('field-2d', 'field-f32', 'key-short', 'scalar-as-vector', 'owner-i32', 'key-bigendian',
              'version-3', 'version-i32', 'marker-gone', 'no-rng', 'no-field', 'stale-model', 'stale-cache-id',
              'cache-nan', 'huge-n_op', 'huge-field', 'huge-cache', 'unwritten', 'soft-link', 'alias',
-             'external-link', 'extra-member', 'extra-attr')
+             'external-link', 'extra-member', 'extra-attr', 'external-store')
+
+
+LEGACY_GOOD = ('legacy-le', 'legacy-be', 'legacy-chunks')
+LEGACY_BAD = ('legacy-extra-group', 'legacy-soft', 'legacy-half', 'legacy-never', 'legacy-external-link',
+              'legacy-external-store', 'legacy-u64be')
 
 
 def raw_cases(driver, tmp):
     words = ['0', '-1', '2', '-3', '4', '-5', '6', '-7']
     flat = [bits(float(x)) for row in example(0)['configuration'] for pair in row for x in pair]
     # The accepted controls come first: a codec that refuses everything fails before any reject case.
-    for name in ('base', 'native', 'legacy-staged', *MALFORMED, 'legacy-le', 'legacy-be', 'legacy-extra-group',
-                 'legacy-soft'):
+    require('SPACE' in run(driver, tmp, 'space-status'), 'space status')
+    for name in ('base', 'distinct', 'native', 'legacy-staged', 'empty-record', 'empty-length', *MALFORMED,
+                 *LEGACY_GOOD, *LEGACY_BAD):
         folder = tmp / name
         folder.mkdir()
         run(driver, folder, 'make', name)
@@ -256,7 +262,17 @@ def raw_cases(driver, tmp):
             require(rows(out, 'FIELD') == [flat] and rows(out, 'UNIFORM') == rows(out, 'INTRINSIC'), out)
         elif name in MALFORMED:
             require(run(driver, folder, 'reject').strip().endswith('REFUSED'), name)
-        elif name in ('legacy-le', 'legacy-be'):
+        elif name == 'distinct':
+            out = run(driver, folder, 'distinct')
+            counter = (1000000007, 42, 5, 3)
+            raw, _, _ = ref.take_words((11256099, 0), counter, 0, 2)
+            require(rows(out, 'META') == [[str(v) for v in (2, 5, 3, 7, 3, 9, 18, 9, 1, 2)]]
+                    and rows(out, 'UNIFORM')[0] == [bits(ref.uniform(*raw))], out)
+        elif name == 'empty-record':
+            run(driver, folder, 'empty')
+        elif name == 'empty-length':
+            require(run(driver, folder, 'reject-empty').strip().endswith('REFUSED'), name)
+        elif name in LEGACY_GOOD:
             require(rows(run(driver, folder, 'prod-read'), 'SEED') == [words], name)
         else:
             run(driver, folder, 'prod-read', fails=True)
@@ -291,6 +307,9 @@ def verify_raw(driver, tmp):
                 dtype = '|u1' if isinstance(value, bytes) else \
                     '<f8' if name in ('configuration', 'restart_cache', 'rng/spare') else '<i8'
                 expected = np.frombuffer(value, dtype='u1') if isinstance(value, bytes) else np.array(value, dtype=dtype)
+                if d.id.get_create_plist().get_external_count():
+                    found.add(name)
+                    continue
                 if d.dtype.str != dtype or d.shape != expected.shape or (
                         d.size and d.id.get_space_status() != h5py.h5d.SPACE_STATUS_ALLOCATED) \
                         or d[()].tobytes() != expected.tobytes():
@@ -306,15 +325,17 @@ def verify_raw(driver, tmp):
                 'stale-model': {'model_id'}, 'stale-cache-id': {'cache_id'}, 'cache-nan': {'restart_cache'},
                 'huge-n_op': {'n_op'}, 'huge-field': {'configuration'}, 'huge-cache': {'restart_cache'},
                 'unwritten': {'restart_cache'}, 'soft-link': {'walker_id'}, 'alias': {'walker_id', 'parameter_group'},
-                'external-link': {'walker_id'}, 'extra-member': {'unknown'}, 'extra-attr': {'@extra'}}
-    require(set(expected) == {'base', *MALFORMED}, 'case list')
+                'external-link': {'walker_id'}, 'extra-member': {'unknown'}, 'extra-attr': {'@extra'},
+                'external-store': {'restart_cache'},
+                'distinct': {'walker_id', 'parameter_group', 'rng/key', 'rng/counter', 'rng/p'}}
+    require(set(expected) == {'base', 'distinct', *MALFORMED}, 'case list')
     for name, difference in expected.items():
         folder = tmp / name
         folder.mkdir()
         run(driver, folder, 'make', name)
         found = differences(folder / 'input')
         require(found == difference, (name, found, difference))
-    for name in ('legacy-le', 'legacy-be', 'legacy-extra-group', 'legacy-soft'):
+    for name in (*LEGACY_GOOD, *LEGACY_BAD):
         folder = tmp / name
         folder.mkdir()
         run(driver, folder, 'make', name)
@@ -322,8 +343,17 @@ def verify_raw(driver, tmp):
             links = {k: isinstance(h.get(k, getlink=True), h5py.HardLink) for k in h}
             require(set(links) - {'unknown'} == {'seed', 'configuration', 'restart_cache'}, name)
             require(('unknown' in links) == (name == 'legacy-extra-group'), name)
-            require(links['restart_cache'] == (name != 'legacy-soft'), name)
-            require(h['seed'].dtype.str == ('>i4' if name == 'legacy-be' else '<i4'), name)
+            require(links['restart_cache'] == (name not in ('legacy-soft', 'legacy-external-link')), name)
+            require(h['seed'].dtype.str == {'legacy-be': '>i4', 'legacy-u64be': '>u8'}.get(name, '<i4'), name)
+            conf = h['configuration']
+            require(conf.chunks == (2, 3, 2) if name in
+                    ('legacy-chunks', 'legacy-half', 'legacy-never') else conf.chunks is None, (name, conf.chunks))
+            written = conf.id.get_space_status()
+            require(written == {'legacy-half': h5py.h5d.SPACE_STATUS_PART_ALLOCATED,
+                                'legacy-never': h5py.h5d.SPACE_STATUS_NOT_ALLOCATED}
+                    .get(name, h5py.h5d.SPACE_STATUS_ALLOCATED), (name, written))
+            if name == 'legacy-external-store':
+                require(h['restart_cache'].id.get_create_plist().get_external_count() == 1, name)
 
 
 def codec_failures(driver, tmp):
