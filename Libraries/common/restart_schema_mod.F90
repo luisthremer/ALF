@@ -39,7 +39,7 @@ Module restart_schema_mod
   Implicit none
   Private
   Public :: restart_record_t, restart_target_t, Restart_extents, Restart_inventory
-  Public :: Restart_move, Restart_legacy_valid, Restart_matches, Restart_payload_matches
+  Public :: Restart_legacy_valid, Restart_matches, Restart_payload_matches
   Public :: RESTART_VERSION, RESTART_TEXT, RESTART_HDF5
 
   Integer, parameter :: RESTART_VERSION = 2, RESTART_TEXT = 1, RESTART_HDF5 = 2
@@ -118,36 +118,6 @@ Contains
        return
     End select
   End Function Valid_field
-
-  !> @brief Transfer complete ownership of a decoded record after checking the close.
-  !> @details No allocations, copies of the large arrays or live RNG handles.
-  Subroutine Restart_move(source,destination)
-    Type(restart_record_t), intent(inout) :: source
-    Type(restart_record_t), intent(out) :: destination
-
-    destination%format_version = source%format_version
-    destination%encoding = source%encoding
-    destination%generation = source%generation
-    destination%bins = source%bins
-    destination%sweeps = source%sweeps
-    destination%equal_count = source%equal_count
-    destination%tau_count = source%tau_count
-    Call move_alloc(source%model_id,destination%model_id)
-    Call move_alloc(source%cache_id,destination%cache_id)
-    Call move_alloc(source%field,destination%field)
-    Call move_alloc(source%cache,destination%cache)
-    Call move_alloc(source%rng%runtime,destination%rng%runtime)
-    Call move_alloc(source%rng%words,destination%rng%words)
-    Call move_alloc(source%rng%philox,destination%rng%philox)
-    destination%rng%state_version = source%rng%state_version
-    destination%rng%algorithm = source%rng%algorithm
-    destination%rng%stream_version = source%rng%stream_version
-    destination%rng%parameter_group = source%rng%parameter_group
-    destination%rng%logical_id = source%rng%logical_id
-    destination%rng%position = source%rng%position
-    destination%rng%word_bits = source%rng%word_bits
-    source%format_version = 0
-  End Subroutine Restart_move
 
   ! Only compare two records already validated against the same target. This
   ! fixes identity, dimensions, layout, native runtime and version numbers.

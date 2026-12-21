@@ -48,7 +48,7 @@ Program restart_text_driver
      End Function Limit_text_file
   End Interface
   Type(restart_target_t) :: target
-  Type(restart_record_t) :: record
+  Type(restart_record_t), allocatable :: record
   Type(legacy_rng_t) :: probe
   Integer :: i,k
   Integer, allocatable :: before(:),after(:),words(:)
@@ -73,8 +73,10 @@ Contains
     Logical :: saved(size(ieee_all)),trap,abrupt,gradual,previous
     Type(restart_record_t) :: legacy
     Character(16) :: problem
+    Integer :: ios
 
-    Allocate(before(k),after(k),words(k))
+    Allocate(before(k),after(k),words(k),stat=ios)
+    Call require(ios==0,'allocate words')
     words = [(i-1,i=1,k)]
     If (k>1) words(2) = -17
     Call random_seed(put=words)
@@ -88,6 +90,10 @@ Contains
     target%ntime=4
     target%cache_length=2
     target%cache_id='L4-A'
+    If (mode=='replace') then
+       Call exercise_replacement()
+       return
+    Endif
     If (mode=='start') then
        target%vertex_type=[(2,i=1,36)]
        target%ntime=50
@@ -110,11 +116,19 @@ Contains
     Endif
 
     ! Even refusal on the final line must leave the entire caller's stage intact.
+    Allocate(record,stat=ios)
+    Call require(ios==0,'allocate sentinel')
+    Allocate(record%rng%words(2),record%field(1,1),record%cache(1),stat=ios)
+    Call require(ios==0,'allocate sentinel payload')
+    Allocate(character(3) :: record%model_id,record%cache_id,stat=ios)
+    Call require(ios==0,'allocate sentinel labels')
+    record%model_id(:)='old'
+    record%cache_id(:)='old'
     record%format_version=47
     record%rng%position=819
-    record%rng%words=[17,31]
-    record%field=reshape([(0.25d0,-0.5d0)],[1,1])
-    record%cache=[-9.d0]
+    record%rng%words(:)=[17,31]
+    record%field(:,:)=(0.25d0,-0.5d0)
+    record%cache(:)=-9.d0
     reject=index(mode,'reject')==1
     If (index(mode,'reject-')==1) then
        ! The production reader must diagnose overflow before the schema check.
@@ -140,17 +154,19 @@ Contains
     Call ieee_set_flag(ieee_all,saved)
     Call random_seed(get=after)
     Call require(all(after==before),'read changed native generator')
+    Call require(allocated(record),'lost allocated destination')
     If (reject) then
        If (abrupt) Call ieee_set_underflow_mode(previous)
        Call require(.not.ok,'accepted invalid input')
        Call require(record%format_version==47 .and. record%rng%position==819,'overwrote header')
+       Call require(record%model_id=='old' .and. record%cache_id=='old','overwrote identity')
        Call require(all(record%rng%words==[17,31]),'overwrote words')
        Call require(all(record%field==(0.25d0,-0.5d0)) .and. all(record%cache==-9.d0),'overwrote payload')
        Write(*,'(a)') 'REFUSED'
        return
     Endif
     Call require(ok,'refused valid input')
-    If (record%format_version==2) Call require(record%valid(target),'invalid after move')
+    If (record%format_version==2) Call check_v2()
     Call require(record%encoding==RESTART_TEXT,'encoding')
     Call require(record%rng%logical_id==0 .and. record%rng%parameter_group==0,'owner')
     If (mode=='bad-write') record%rng%logical_id=1
@@ -214,6 +230,61 @@ Contains
     End select
   End Subroutine exercise
 
+  Subroutine check_v2()
+    Call require(allocated(record%model_id),'missing model identity')
+    Call require(len(record%model_id)==len(target%model_id),'model identity length')
+    Call require(record%model_id==target%model_id,'model identity bytes')
+    Call require(allocated(record%field),'missing fields')
+    Call require(all(lbound(record%field)==1),'field lower bounds')
+    Call require(all(shape(record%field)==[size(target%vertex_type),target%ntime]),'field shape')
+    If (target%cache_length>0) then
+       Call require(allocated(record%cache_id),'missing cache identity')
+       Call require(len(record%cache_id)==len(target%cache_id),'cache identity length')
+       Call require(record%cache_id==target%cache_id,'cache identity bytes')
+       Call require(allocated(record%cache),'missing cache')
+       Call require(lbound(record%cache,1)==1 .and. size(record%cache)==target%cache_length,'cache bounds')
+    Else
+       Call require(.not.allocated(record%cache_id) .and. .not.allocated(record%cache),'unexpected cache')
+    Endif
+    Call require(record%rng%valid(target%parameter_group,target%walker_id),'invalid stream after move')
+    Call require(record%valid(target),'invalid after move')
+  End Subroutine check_v2
+
+  Subroutine exercise_replacement()
+    Integer :: step,attempt
+    Logical :: philox
+
+    Call Restart_read_text('damaged',target,record,ok)
+    Call require(.not.ok .and. .not.allocated(record),'allocated on failed read')
+    Do step=1,8
+       philox=mod(step,2)==1
+       Call Restart_read_text(merge('alternate','input    ',philox),target,record,ok)
+       Call require(ok .and. allocated(record),'replacement failed')
+       Do attempt=1,2
+          If (attempt==2) then
+             Call Restart_read_text('damaged',target,record,ok)
+             Call require(.not.ok .and. allocated(record),'lost stage on damaged replacement')
+          Endif
+          Call check_v2()
+          Call require(record%field(2,1)==(2.d0,-0.5d0) .and. all(record%cache==[1.25d0,-0.5d0]),'replaced payload')
+          Call require(record%rng%position==1,'replaced position')
+          If (philox) then
+             Call require(record%generation==huge(1_int64) .and. record%rng%algorithm==RNG_PHILOX,'Philox metadata')
+             Call require(record%rng%philox%has_spare .and. record%rng%philox%spare==-0.75d0,'replaced spare')
+          Else
+             Call require(record%generation==7 .and. record%rng%algorithm==RNG_FORTRAN,'native metadata')
+             Call require(len(record%rng%runtime)==len(runtime) .and. record%rng%runtime==runtime,'replaced runtime')
+             Call require(lbound(record%rng%words,1)==1 .and. all(record%rng%words==words),'replaced words')
+          Endif
+       Enddo
+    Enddo
+    Call Restart_write_text('stage',target,record,ok)
+    Call require(ok,'replacement write')
+    Call random_seed(get=after)
+    Call require(all(after==before),'replacement changed native generator')
+    Write(*,'(a)') 'REPLACED'
+  End Subroutine exercise_replacement
+
   Subroutine check_ieee(label,initial,current)
     Character(*), intent(in) :: label
     Logical, intent(in) :: initial(:),current(:)
@@ -226,7 +297,7 @@ Contains
   End Subroutine check_ieee
 
   Subroutine diagnose_stage()
-    Type(restart_record_t) :: actual
+    Type(restart_record_t), allocatable :: actual
     Logical :: exists,decoded
     Integer :: ios
     Character(256) :: detail

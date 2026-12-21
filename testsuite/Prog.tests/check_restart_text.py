@@ -43,11 +43,14 @@ class Probe:
         self.driver = driver
         self.count = 0
 
-    def run(self, mode, data, expected, *, collision=False, plus=False):
+    def run(self, mode, data, expected, *, collision=False, plus=False, alternate=None):
         self.count += 1
         base = self.path / str(self.count)
         base.mkdir()
         (base / 'input').write_bytes(data)
+        if alternate is not None:
+            (base / 'alternate').write_bytes(alternate)
+            (base / 'damaged').write_bytes(alternate[:-1])
         protected = base / ('stage' if collision else 'previous')
         protected.write_bytes(data)
         env = dict(os.environ, GFORTRAN_OPTIONAL_PLUS='1') if plus else None
@@ -128,6 +131,9 @@ def native_cases(probe):
     data = probe.fixture(values)
     require(probe.run('copy', data, 'NATIVE 2 1') == data, 'native v2 round trip')
     require(probe.run('copy', data, 'NATIVE 2 1', plus=True) == data, 'native optional plus')
+    alternating = example(0)
+    alternating.update({'rng/has_spare': 1, 'rng/spare': -0.75, 'generation': 2**63 - 1})
+    probe.run('replace', data, 'REPLACED', alternate=probe.fixture(alternating))
     for name, value in [('rng/runtime', b'other'), ('rng/word_count', n + 1), ('rng/word_count', 2**63 - 1),
                         ('rng/words', words[1:]), ('rng/words', words + [1]), ('rng/word_bits', 7),
                         ('rng/words', [2**(width - 1)] + words[1:]),

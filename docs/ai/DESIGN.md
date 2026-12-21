@@ -377,8 +377,11 @@ C = (1,0,0,0), p = 0. See `testsuite/Prog.tests/restart_schema.F90` for the full
 ### Text staging (B9, internal)
 
 `restart_text_mod` exposes `Restart_read_text(path,target,record,ok)` and
-`Restart_write_text(path,target,record,ok)`. Supply a B8 target from setup. A read replaces the
-caller’s stage only after consuming the whole file, validating it and closing successfully.
+`Restart_write_text(path,target,record,ok)`. Supply a B8 target from setup. Both text and HDF5
+readers take an allocatable scalar `restart_record_t` as the destination. Check allocation of
+a private record and transfer the whole scalar with `move_alloc` only after consuming the file,
+validating it and closing successfully. A failed read leaves an unallocated destination
+unallocated and a populated destination unchanged, including all nested strings and arrays.
 For implicit v1 the runtime and owner come from the current environment and file mapping.
 The event count starts at zero and the progress fields remain unknown. A missing cache stays
 unallocated. A nonempty staged cache must match the expected length. A separate model decision

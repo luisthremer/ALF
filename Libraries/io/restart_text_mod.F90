@@ -38,7 +38,7 @@ Module restart_text_mod
   Use, intrinsic :: ieee_exceptions, only: ieee_all, ieee_get_flag, ieee_set_flag
   Use runtime_error_mod, only: Is_finite
   Use Random_Wrap, only: Get_seed_Len, RNG_FORTRAN, RNG_PHILOX, RNG_FORTRAN_VERSION, RNG_STATE_VERSION
-  Use restart_schema_mod, only: restart_record_t, restart_target_t, Restart_extents, Restart_move, &
+  Use restart_schema_mod, only: restart_record_t, restart_target_t, Restart_extents, &
        & Restart_matches, Restart_payload_matches, Restart_legacy_valid, RESTART_VERSION, RESTART_TEXT
   Implicit none
   Private
@@ -202,16 +202,20 @@ Contains
   Subroutine Restart_read_text(path,target,record,ok)
     Character(*), intent(in) :: path
     Type(restart_target_t), intent(in) :: target
-    Type(restart_record_t), intent(inout) :: record
+    Type(restart_record_t), allocatable, intent(inout) :: record
     Logical, intent(out) :: ok
-    Type(restart_record_t) :: staged
+    Type(restart_record_t), allocatable :: staged
     Type(text_input_t) :: s
+    Integer :: ios
+    Character(256) :: detail
 
     ok=.false.
     If (.not.allocated(target%vertex_type)) return
     If (.not.Restart_extents(target,size(target%vertex_type,kind=int64),int(target%ntime,int64), &
          & target%cache_length)) return
     If (lbound(target%vertex_type,1)/=1) return
+    Allocate(staged,stat=ios,errmsg=detail)
+    If (ios/=0) return
     Call Open_input(path,s)
     If (.not.s%ok) return
     Call Fill(s)
@@ -225,7 +229,9 @@ Contains
        Endif
     Endif
     Call Close_input(s,ok)
-    If (ok) Call Restart_move(staged,record)
+    ! Move the whole record, including the deferred lengths and allocation
+    ! state of all nested components, without any further allocations.
+    If (ok) Call move_alloc(staged,record)
   End Subroutine Restart_read_text
 
   Subroutine Read_label(s,label)
@@ -836,7 +842,7 @@ Contains
     Type(restart_target_t), intent(in) :: target
     Type(restart_record_t), intent(in) :: record
     Logical, intent(out) :: ok
-    Type(restart_record_t) :: readback
+    Type(restart_record_t), allocatable :: readback
     Character(256) :: detail
     Integer :: u,ios
 
