@@ -54,12 +54,33 @@
       Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC, ERROR_FIELDS
       Use Lattices_v3, only: Lattice, Unit_cell
       Use iso_fortran_env, only: error_unit
+      Use restart_schema_mod, only: restart_record_t, restart_target_t
       Implicit none
       private
       public :: hdf5_enabled, io_hdf5_open, io_hdf5_create_data_file
       public :: io_hdf5_bin_latt, io_hdf5_bin_latt_local, io_hdf5_bin_vec
       public :: io_conf_read_h5, io_conf_write_h5
       public :: io_params_open, io_params_namelist, io_params_attr, io_params_close
+      public :: Restart_read_hdf5, Restart_write_hdf5, Restart_h5_fail_at, Restart_h5_fired, Restart_h5_open_count
+
+      ! Test only: the n-th checked HDF5 status reads as failed. 0 (the default) is off; only test drivers set it.
+      Integer :: h5_fail_at = 0, h5_calls = 0, h5_open = 0
+      Logical :: h5_hit = .false.
+
+      Interface
+         Module Subroutine Restart_read_hdf5(path,target,record,ok)
+           Character(*), intent(in) :: path
+           Type(restart_target_t), intent(in) :: target
+           Type(restart_record_t), allocatable, intent(inout) :: record
+           Logical, intent(out) :: ok
+         End Subroutine Restart_read_hdf5
+         Module Subroutine Restart_write_hdf5(path,target,record,ok)
+           Character(*), intent(in) :: path
+           Type(restart_target_t), intent(in) :: target
+           Type(restart_record_t), intent(in) :: record
+           Logical, intent(out) :: ok
+         End Subroutine Restart_write_hdf5
+      End Interface
 
 #if defined(HDF5)
       Interface
@@ -88,6 +109,30 @@
 #endif
 
     contains
+
+      Subroutine Restart_h5_fail_at(n)
+        Integer, intent(in) :: n
+        h5_fail_at = n
+        h5_calls = 0
+        h5_hit = .false.
+      End Subroutine Restart_h5_fail_at
+
+      Logical Function Restart_h5_fired()
+        Restart_h5_fired = h5_hit
+      End Function Restart_h5_fired
+
+      Integer Function Restart_h5_open_count()
+        Restart_h5_open_count = h5_open
+      End Function Restart_h5_open_count
+
+      Subroutine h5_status(status)
+        Integer, intent(inout) :: status
+        h5_calls = h5_calls + 1
+        If (h5_calls == h5_fail_at) then
+           status = -1
+           h5_hit = .true.
+        Endif
+      End Subroutine h5_status
 
       !> h5open_f (no-op without HDF5).
       Subroutine io_hdf5_open()
@@ -521,6 +566,7 @@
         endif
         IF (.true.) THEN
             CALL h5fcreate_f(tmpname, H5F_ACC_TRUNC_F, file_id, hdferr)
+            Call h5_status(hdferr)
 
             !Create and write dataset for random seed
             dset_name = "seed"
@@ -528,6 +574,7 @@
             allocate( dims(1) )
             dims(1) = K
             CALL  h5ltmake_dataset_int_f(file_id, dset_name, rank, dims, seed_vec, hdferr)
+            Call h5_status(hdferr)
             deallocate( dims )
 
 
@@ -539,29 +586,39 @@
               dims = [2, SIZE(f,1), SIZE(f,2)]
               !Create Dataspace
               CALL h5screate_simple_f(rank, dims, space_id, hdferr)
+            Call h5_status(hdferr)
               !Modify dataset creation properties, i.e. enable chunking
               CALL h5pcreate_f(H5P_DATASET_CREATE_F, crp_list, hdferr)
+            Call h5_status(hdferr)
               CALL h5pset_chunk_f(crp_list, rank, dims, hdferr)
+            Call h5_status(hdferr)
 #if defined HDF5_ZLIB
               ! Set ZLIB / DEFLATE Compression using compression level HDF5_ZLIB
               CALL h5pset_deflate_f(crp_list, HDF5_ZLIB, hdferr)
+            Call h5_status(hdferr)
 #endif
               !Create a dataset using cparms creation properties.
               CALL h5dcreate_f(file_id, dset_name, H5T_NATIVE_DOUBLE, space_id, &
                              dset_id, hdferr, crp_list )
+            Call h5_status(hdferr)
               !Write configuration
               allocate(f_tmp(SIZE(f,1), SIZE(f,2)))
               f_tmp(:,:) = f(:,:)
               dat_ptr = C_LOC(f_tmp(1,1))
               CALL H5dwrite_f(dset_id, H5T_NATIVE_DOUBLE, dat_ptr, hdferr)
+            Call h5_status(hdferr)
               !Close objects
               deallocate(dims, f_tmp)
               CALL h5sclose_f(space_id, hdferr)
+            Call h5_status(hdferr)
               CALL h5pclose_f(crp_list, hdferr)
+            Call h5_status(hdferr)
               CALL h5dclose_f(dset_id, hdferr)
+            Call h5_status(hdferr)
             endif
             call write_restart_cache_h5()
             CALL h5fclose_f(file_id, hdferr)
+            Call h5_status(hdferr)
             if (hdferr /= 0) then
                write(error_unit,*) "io_conf_write_h5: cannot write ", tmpname
                CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
@@ -580,6 +637,7 @@
           INTEGER          :: tclass, rank_file1
           INTEGER(HID_T)   :: did
           CALL h5lexists_f(file_id, "restart_cache", ex, hdferr)
+            Call h5_status(hdferr)
           if (.not. present(restart_cache)) then
              ! a cache of an earlier run must not survive in a file that now has none
              if (ex) CALL h5ldelete_f(file_id, "restart_cache", hdferr)
@@ -589,16 +647,22 @@
           if (ex) then
              ! same size: overwrite in place (deleting and recreating would grow the file with every bin)
              CALL h5ltget_dataset_ndims_f(file_id, "restart_cache", rank_file1, hdferr)
+            Call h5_status(hdferr)
              if (hdferr == 0 .and. rank_file1 == 1) CALL h5ltget_dataset_info_f(file_id, "restart_cache", dims_file1, tclass, tsize, hdferr)
              if (hdferr == 0 .and. rank_file1 == 1 .and. dims_file1(1) == dims1(1)) then
                 CALL h5dopen_f(file_id, "restart_cache", did, hdferr)
+            Call h5_status(hdferr)
                 CALL h5dwrite_f(did, H5T_NATIVE_DOUBLE, restart_cache, dims1, hdferr)
+            Call h5_status(hdferr)
                 CALL h5dclose_f(did, hdferr)
+            Call h5_status(hdferr)
                 return
              endif
              CALL h5ldelete_f(file_id, "restart_cache", hdferr)
+            Call h5_status(hdferr)
           endif
           CALL h5ltmake_dataset_double_f(file_id, "restart_cache", 1, dims1, restart_cache, hdferr)
+            Call h5_status(hdferr)
         end subroutine write_restart_cache_h5
 #endif
       end Subroutine io_conf_write_h5

@@ -129,6 +129,21 @@ target_include_directories(restart-text-driver PRIVATE "${CMAKE_CURRENT_SOURCE_D
 add_test(NAME restart-text COMMAND ${Python3_EXECUTABLE} -I -S -B ${CMAKE_CURRENT_SOURCE_DIR}/check_restart_text.py
          $<TARGET_FILE:restart-text-driver>)
 set_tests_properties(restart-text PROPERTIES TIMEOUT 180)
+# HDF5 codec and publication of #372; without HDF5 only the explicit refusal is checked.
+add_executable(restart-hdf5-driver restart_hdf5.F90 text_file_limit.c)
+target_link_libraries(restart-hdf5-driver ${LIB_LIST})
+target_compile_options(restart-hdf5-driver PRIVATE "$<$<COMPILE_LANGUAGE:Fortran>:${FLAG_LIST}>")
+target_include_directories(restart-hdf5-driver PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+if("${FLAG_LIST}" MATCHES "-DHDF5")
+  foreach(part self fixtures)
+    add_test(NAME restart-hdf5-${part} COMMAND ${Python3_EXECUTABLE} -I -B
+             ${CMAKE_CURRENT_SOURCE_DIR}/check_restart_hdf5.py $<TARGET_FILE:restart-hdf5-driver> ${part})
+    set_tests_properties(restart-hdf5-${part} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300 ENVIRONMENT "OMP_NUM_THREADS=1")
+  endforeach()
+else()
+  add_test(NAME restart-hdf5-disabled COMMAND ${Python3_EXECUTABLE} -I -S -B
+           ${CMAKE_CURRENT_SOURCE_DIR}/check_restart_hdf5.py $<TARGET_FILE:restart-hdf5-driver> disabled)
+endif()
 if(NOT "${FLAG_LIST}" MATCHES "-D(MPI|HDF5|ALF_GPU)")
   add_executable(restart-publication restart_publication.F90 text_file_limit.c)
   target_link_libraries(restart-publication ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/Fields_mod.o

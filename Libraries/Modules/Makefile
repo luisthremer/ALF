@@ -16,6 +16,7 @@ SRCS = accel_config_mod.F90 \
 	device_memory_mod.F90 \
 	files_mod.F90 \
 	io_adapter_mod.F90 \
+	io_adapter_restart_smod.F90 \
 	iso8601_datetime_mod.F90 \
 	lattices_interface_mod.F90 \
 	lattices_v3_mod.F90 \
@@ -148,6 +149,9 @@ lattices_armv8.4-a.so: ../common/runtime_error_mod.F90 ../lattice/lattices_inter
 	gfortran -O3 -march=armv8.4-a -shared -fPIC ../lattice/lattices_interface_mod.F90 -o lattices_armv8.4-a.so \
 			runtime_error_mod.o matrix_mod.o lattices_v3_mod.o
 
+# gen_deps.py does not follow submodule parents
+io_adapter_restart_smod.o: io_adapter_mod.o
+
 %.o: %.F90
 	$(ALF_FC) -c $(ALF_FLAGS_MODULES) -o $@ $<
 
@@ -174,7 +178,7 @@ $(DEPSFILE): $(SRCS) $(DEPSGEN)
 	python3 $(DEPSGEN) --search .. $(SRCS) > $@.tmp && mv $@.tmp $@
 
 clean: $(DEPSFILE)
-	rm -f $(OBJS) $(MODS) $(LIB) $(DEPSFILE) libfakeintel.so linalg_sycl_shim.o alf_la_hip_shim.o alf_hip_kernels.o alf_hip_qr.o alf_vxb_hip.o libalfsb.so alf_vxb_cuda.o alf_vxb_host.o alf_vxb_none.o alf_vxb_hostexec.o
+	rm -f $(OBJS) $(MODS) *.smod $(LIB) $(DEPSFILE) libfakeintel.so linalg_sycl_shim.o alf_la_hip_shim.o alf_hip_kernels.o alf_hip_qr.o alf_vxb_hip.o libalfsb.so alf_vxb_cuda.o alf_vxb_host.o alf_vxb_none.o alf_vxb_hostexec.o
 
 #unused modules: natural_constants
 #unused, except for in Prog/FFA_Orginals/: precdef
