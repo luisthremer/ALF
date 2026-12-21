@@ -99,12 +99,13 @@ contains
     Use qmc_sweep_mod, only: Sweep_group_plan
     Use iso_fortran_env, only: int64
     Use omp_lib, only: omp_is_initial_device
-    Use Random_Wrap, only: legacy_draw_t
+    Use Random_Wrap, only: legacy_draw_t, RNG_PHILOX, rng_state_t
     Type(resident_shape_t) :: s
     Type(resident_range_t) :: r(4)
     Type(qmc_walker_t), target :: lane(4), ref(4)
     Type(field_view_t) :: candidate(4), host(4)
     Type(legacy_draw_t) :: stray
+    Type(rng_state_t) :: actual,expected
     Integer, parameter :: ids(4)=[0,1,2,3]
     Integer :: width,i,slot,lo,hi,first,f,pass,t,j,op,direction
     Integer, allocatable :: words(:),words_ref(:)
@@ -113,7 +114,9 @@ contains
     Complex(Kind=Kind(0.d0)) :: ph(4),ph_ref(4),new(4),prev(4),ratio(4),ratio_ref(4)
     Real(Kind=Kind(0.d0)) :: worst,d,draw,expect
     Character(len=160) :: reason
-    Logical :: mask(4),initial,one_call
+    Logical :: mask(4),initial,one_call,philox,ok
+    Integer(int64) :: traffic
+    philox=index(mode,"philox")/=0
     !$omp target map(from:initial)
     initial=omp_is_initial_device()
     !$omp end target
@@ -132,6 +135,7 @@ contains
     width=merge(4,2,index(mode,'four')/=0)
     s%width=width
     s%owners=4
+    s%with_philox=philox
     Call gpu_local_group_plan(s)
     Call gpu_resident_start(s)
     Call gpu_group_hop_init()
@@ -152,12 +156,22 @@ contains
     Do i=1,4
        lane(i)%sigma=walker%sigma
        lane(i)%sigma%f=cshift(walker%sigma%f,i,dim=2)
-       Call lane(i)%rng%fresh(4711+317*i,0,ids(i))
        lane(i)%report%logical_id=ids(i)
        lane(i)%report%parameter_group=0
        ref(i)%sigma=lane(i)%sigma
        ref(i)%report=lane(i)%report
-       Call ref(i)%rng%fresh(4711+317*i,0,ids(i))
+       If (philox) Then
+          Call lane(i)%rng%seed(RNG_PHILOX,4711+317*i,0,ids(i),ok)
+          If (.not.ok) Call fail('seed')
+          Call ref(i)%rng%seed(RNG_PHILOX,4711+317*i,0,ids(i),ok)
+          If (.not.ok) Call fail('reference seed')
+          draw=lane(i)%rng%gaussian()
+          expect=ref(i)%rng%gaussian()
+          If (draw/=expect) Call fail('initial Gaussian')
+       Else
+          Call lane(i)%rng%fresh(4711+317*i,0,ids(i))
+          Call ref(i)%rng%fresh(4711+317*i,0,ids(i))
+       Endif
        candidate(i)=field_view_t(lane(i)%sigma,lane(i)%rng,logical_id=ids(i),updates=lane(i)%updates,report=lane(i)%report)
        host(i)=field_view_t(ref(i)%sigma,ref(i)%rng,logical_id=ids(i),updates=ref(i)%updates,report=ref(i)%report)
        Call random_G(g(:,:,:,i))
@@ -238,7 +252,12 @@ contains
              Call Wrapgr_group(candidate(lo:hi),G_d(1,1,f),width,t,ph(lo:hi),direction)
           Enddo
           Call Dev_resident_end(r(lo:hi))
-          If (Sync_bytes(SYNC_RUN,'')-before/=int(1+2*N_op,int64)*width*16*(3*N_FL_eff+2)) Call fail('vertex transfers')
+          traffic=int(1+2*N_op,int64)*width*16*(3*N_FL_eff+2)
+          If (philox) Then
+             If (Sync_bytes(SYNC_RUN,'resident Philox draws')==0) Call fail('missing grouped Philox generation')
+             traffic=traffic+2_int64*N_op*width*(8+4)*8
+          Endif
+          If (Sync_bytes(SYNC_RUN,'')-before/=traffic) Call fail('vertex transfers')
           Do i=lo,hi
              Call Dev_resident_fetch(r(i),ids(i),0)
              f=1+(i-1)*N_FL
@@ -251,11 +270,22 @@ contains
              If (lane(i)%report%stats%NC_up/=pass*2*N_op .or. &
                   & lane(i)%report%stats%ACC_up/=ref(i)%report%stats%ACC_up) Call fail('decision counts')
              If (.not.lane(i)%rng%idle().or.lane(i)%rng%position()/=ref(i)%rng%position()) Call fail('draw positions')
-             Call lane(i)%rng%export(words)
-             Call ref(i)%rng%export(words_ref)
-             If (any(words/=words_ref)) Call fail('restart')
-             Call lane(i)%rng%restore(words,0,ids(i))
-             Call ref(i)%rng%restore(words_ref,0,ids(i))
+             If (philox) Then
+                Call lane(i)%rng%snapshot(actual,ok)
+                If (.not.ok) Call fail('Philox export')
+                Call ref(i)%rng%snapshot(expected,ok)
+                If (.not.ok) Call fail('reference export')
+                If (any(actual%philox%counter/=expected%philox%counter).or.actual%philox%p/=expected%philox%p.or. &
+                     & .not.actual%philox%has_spare.or.actual%philox%spare/=expected%philox%spare) Call fail('Philox cursor')
+                Call lane(i)%rng%install(actual,0,ids(i),ok)
+                If (.not.ok) Call fail('Philox resume')
+             Else
+                Call lane(i)%rng%export(words)
+                Call ref(i)%rng%export(words_ref)
+                If (any(words/=words_ref)) Call fail('restart')
+                Call lane(i)%rng%restore(words,0,ids(i))
+                Call ref(i)%rng%restore(words_ref,0,ids(i))
+             Endif
              draw=lane(i)%rng%uniform()
              expect=ref(i)%rng%uniform()
              If (draw/=expect) Call fail('draw after restore')
@@ -272,6 +302,7 @@ contains
   ! record per ID and direction is independent of the order of the device groups.
   Subroutine replay_case(lane,views,r,ids,g,ph,width)
     Use replay_mod, only: Replay_init, Replay_finish
+    Use Random_Wrap, only: rng_state_t, legacy_rng_t
     Use device_memory_mod, only: resident_range_t, Dev_resident_begin, Dev_resident_end, Dev_resident_fetch, phase_d
     Use Wrapgr_mod, only: Wrapgr_group
     Use accelerate_mod, only: Propagate_slice_pick
@@ -285,7 +316,10 @@ contains
     Integer :: pass,t,i,lo,hi,first,f,u,step,slot,direction,owner,words(k_seed),state(k_seed)
     Integer(int64) :: count,accepted,position
     Real(Kind=Kind(0.d0)) :: d,draw,next
-    Logical :: record
+    Logical :: record,ok
+    Type(rng_state_t) :: snapshot
+    Type(legacy_rng_t) :: copy(4)
+    Integer(int64) :: cursor(9),saved(9)
     record=index(mode,'reference')/=0
     Call Replay_init(lane%report,[0,0,0,0],ids)
     If (record) Then
@@ -320,21 +354,34 @@ contains
        Do i=1,4
           If (.not.lane(i)%rng%idle().or.lane(i)%report%last%position/=lane(i)%rng%position()) Call fail('pending replay')
           If (lane(i)%report%written/=pass*2*N_op) Call fail('replay count')
-          Call lane(i)%rng%export(words)
           ! Probe restore on a copy so the continuing replay keeps its scalar positions.
-          Call restored_draw(words,ids(i),draw)
+          cursor=0
+          If (lane(i)%rng%uses_philox()) Then
+             words=0
+             Call lane(i)%rng%snapshot(snapshot,ok)
+             If (.not.ok) Call fail('replay snapshot')
+             Call copy(i)%install(snapshot,0,ids(i),ok)
+             If (.not.ok) Call fail('replay resume')
+             draw=copy(i)%uniform()
+             Associate(p=>snapshot%philox)
+               cursor=[p%key,p%counter,int(p%p,int64),merge(1_int64,0_int64,p%has_spare),transfer(p%spare,0_int64)]
+             End Associate
+          Else
+             Call lane(i)%rng%export(words)
+             Call restored_draw(words,ids(i),draw)
+          Endif
           If (record) Then
              Write(u) ids(i),g(:,:,:,i),lane(i)%sigma%f,ph(i),lane(i)%report%stats%NC_up,lane(i)%report%stats%ACC_up, &
-                  & lane(i)%rng%position(),words,draw
+                  & lane(i)%rng%position(),words,draw,cursor
           Else
              Call Dev_resident_fetch(r(i),ids(i),0)
              f=1+(i-1)*N_FL
-             Read(u) owner,expected,fields,phase,count,accepted,position,state,next
+             Read(u) owner,expected,fields,phase,count,accepted,position,state,next,saved
              d=maxval(abs(G_d(:,:,f:f+N_FL-1)-expected))/max(1.d0,maxval(abs(expected)))
              If (.not.(d<=TOL.and.abs(ph(i)-phase)<=TOL.and.abs(phase_d(N_FL+1,i)-phase)<=TOL).or. &
                   & owner/=ids(i).or.any(fields/=lane(i)%sigma%f).or.any(fields/=nsigma_d(:,(i-1)*Ltrot+1:i*Ltrot)).or. &
                   & count/=lane(i)%report%stats%NC_up.or.accepted/=lane(i)%report%stats%ACC_up.or. &
-                  & position/=lane(i)%rng%position().or.any(words/=state).or.draw/=next) Call fail('mismatched replay state')
+                  & position/=lane(i)%rng%position().or.any(words/=state).or.draw/=next.or.any(cursor/=saved)) Call fail('mismatched replay state')
           Endif
        Enddo
     Enddo

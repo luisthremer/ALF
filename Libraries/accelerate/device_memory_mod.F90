@@ -175,6 +175,9 @@ module device_memory_mod
   Type(resident_plan_t), protected, public :: residence
   Complex(Kind=Kind(0.d0)), allocatable, public :: phase_d(:,:)
   Real(Kind=Kind(0.d0)), allocatable, public :: prepared_d(:,:)
+  Integer(int64), allocatable, public :: philox_request_d(:,:), philox_words_d(:,:)
+  Real(Kind=Kind(0.d0)), allocatable, public :: philox_draws_d(:,:)
+  Public :: Sync_to_device_i64, Sync_to_host_i64
   Public :: Dev_resident_proposal
   Integer, allocatable, public :: local_fl_d(:)
   Complex(Kind=Kind(0.d0)), allocatable, public :: local_xy_d(:,:,:,:), local_factor_d(:,:,:)
@@ -454,6 +457,26 @@ contains
     !$omp target update from(x)
   end Subroutine Sync_to_host_r
 
+  !> @brief Upload packed 64-bit integers through a counted synchronisation point.
+  Subroutine Sync_to_device_i64(name,n,x)
+    Character(*), intent(in) :: name
+    Integer, intent(in) :: n
+    Integer(int64), intent(in) :: x(n)
+    If (n<=0) return
+    If (count_point(name,H2D,n,storage_size(x)/8)) return
+    !$omp target update to(x)
+  End Subroutine Sync_to_device_i64
+
+  !> @brief Retrieve packed 64-bit integers through a counted synchronisation point.
+  Subroutine Sync_to_host_i64(name,n,x)
+    Character(*), intent(in) :: name
+    Integer, intent(in) :: n
+    Integer(int64), intent(inout) :: x(n)
+    If (n<=0) return
+    If (count_point(name,D2H,n,storage_size(x)/8)) return
+    !$omp target update from(x)
+  End Subroutine Sync_to_host_i64
+
   !> @brief Copy a backend list of mapped matrix addresses.
   !> @details The address kind determines the transfer size.
   Subroutine Sync_to_device_addr(name,n,x)
@@ -566,7 +589,7 @@ contains
     Integer(int64) :: free,budget
     Integer :: n,nf,ne,ns,nw,eq,nt,nb,stat
     Logical :: initial
-    Character(192) :: diagnostic
+    Character(192) :: diagnostic,philox_reason
     If (allocated(mapped) .or. allocated(G_d) .or. g_mapped) Call Resident_error('mapping already live')
     Call Resident_plan(s,residence)
     initial=Dev_initial_target()
@@ -637,6 +660,11 @@ contains
        Allocate(group_hop(n,n,s%width,s%nfl,4),hop_work(n,n,s%width),stat=stat)
        If (stat/=0) Call Resident_error('allocation failed'//trim(diagnostic))
     Endif
+    If (s%with_philox) Then
+       Allocate(philox_request_d(8,s%width),philox_words_d(8,s%width),philox_draws_d(4,s%width), &
+            & stat=stat,errmsg=philox_reason)
+       If (stat/=0) Call Resident_error('Philox allocation failed'//trim(diagnostic)//' '//trim(philox_reason))
+    Endif
     ! A target enter data failure is fatal in the OpenMP runtime (no STAT).
     ! Publish the sizes before invoking it, including on an allocation race.
     If (.not.initial) Then
@@ -648,6 +676,9 @@ contains
     Endif
     If (s%with_local) Then
        !$omp target enter data map(alloc:local_fl_d,local_xy_d,local_factor_d,local_ratio_d,local_command_d)
+    Endif
+    If (s%with_philox) Then
+       !$omp target enter data map(alloc:philox_request_d,philox_words_d,philox_draws_d)
     Endif
     !$omp target enter data map(alloc:G_d,nsigma_d,phase_d,prepared_d)
     !$omp target enter data map(alloc:udv_U,udv_V,udv_D,udv_det,udw_U,udw_V,udw_D,udw_det)
@@ -974,6 +1005,10 @@ contains
     If (residence%shape%with_tau) Then
        !$omp target exit data map(delete:GT0_d,G0T_d,GTT_d,G00_d,tacc,tacc0)
        Deallocate(GT0_d,G0T_d,GTT_d,G00_d,tacc,tacc0)
+    Endif
+    If (residence%shape%with_philox) Then
+       !$omp target exit data map(delete:philox_request_d,philox_words_d,philox_draws_d)
+       Deallocate(philox_request_d,philox_words_d,philox_draws_d)
     Endif
     If (residence%shape%with_local) Then
        !$omp target exit data map(delete:local_fl_d,local_xy_d,local_factor_d,local_ratio_d,local_command_d)

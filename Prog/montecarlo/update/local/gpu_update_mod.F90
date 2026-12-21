@@ -38,8 +38,8 @@
 !> The slot ops (Local_wrap, Local_ratio, Local_accept, Local_flush and the optional Local_pass) are called by the one control
 !> flow of Wrapgr_mod / Upgrade2; there is no second copy of the wrap with updates. When G is host data (the variant was
 !> chosen but the device path is inactive, or the host sweep of a MALA step) each op hands over to the host code
-!> (Upgrade_*_host, Lowrank_*_slot). The device never draws random numbers: Upgrade2 draws from the walker in ALF's order,
-!> so for the same compiler and seeds the trajectory is the CPU one until round-off first changes a decision.
+!> (Upgrade_*_host, Lowrank_*_slot). The legacy generator stays on the host. For in-memory Philox groups the first
+!> wrap prepares the uniforms on the device. Fields_flip and the decision still consume them in the same order.
 !>
 !> Per site and flavour (nf), as before the merge:
 !>   Local_wrap   the per-site wrap (Op_Wrapup/Op_Wrapdo, N_Type 1 and 2, fused kernel for N = 1, dense-block kernels for
@@ -99,7 +99,7 @@ Module gpu_update_mod
   Private
   Public :: gpu_g_wrap, gpu_upd_enabled, gpu_upd_coverage, gpu_g_host, gpu_g_host_wrote, gpu_upd_finalize, Gpu_local_declare_settings
 
-  Public :: gpu_local_group_plan
+  Public :: gpu_local_group_plan, gpu_group_uniforms
   Integer(int64), public, protected :: gpu_individual_ratios=0
   Integer(int64), public, protected :: gpu_group_ratios=0, gpu_group_updates=0, gpu_group_wraps=0
 
@@ -704,6 +704,66 @@ Contains
     call Dev_check_updates(lanes(1)%updates, lanes(1)%logical_id)
   End Subroutine check_owner
 
+  !> @brief Generate the requested uniforms together for a complete resident group.
+  !> @details Validate every range before issuing work. The synchronous target
+  !> and counted downloads finish before any stream reserves a window. A zero
+  !> count consumes nothing. The optional raw output is for stream verification.
+  Subroutine gpu_group_uniforms(lanes,first,demand,ok,raw)
+    Use field_state_mod, only: field_view_t, Fields_views_valid
+    Use Random_Wrap, only: Philox_uniform
+    Use omp_lib, only: omp_is_initial_device
+    Use philox_mod, only: Philox_window
+    Use device_memory_mod, only: Dev_resident_active, philox_request_d, philox_words_d, philox_draws_d, &
+         & Sync_to_device_i64, Sync_to_host_i64, Sync_to_host_r
+    Type(field_view_t), intent(in) :: lanes(:)
+    Integer, intent(in) :: first,demand(:)
+    Logical, intent(out) :: ok
+    Integer(int64), optional, intent(out) :: raw(:,:)
+    Integer :: nw,w,j
+    Integer(int64) :: words(8)
+    Logical :: valid,initial
+    ok=.false.
+    If (.not.residence%shape%with_philox) return
+    nw=residence%shape%width
+    Call Dev_resident_active(first,nw)
+    If (size(demand)/=nw.or..not.Fields_views_valid(lanes,nw,.true.)) return
+    If (present(raw)) Then
+       If (any(shape(raw)/=[8,nw])) return
+    Endif
+    Do w=1,nw
+       If (lanes(w)%logical_id/=residence%shape%first_id+((first-1)+(w-1)).or. &
+            & lanes(w)%parameter_group/=residence%shape%parameter_group) return
+       Call lanes(w)%rng%request(demand(w),philox_request_d(:,w),valid)
+       If (.not.valid) return
+    Enddo
+    Call Sync_to_device_i64('resident Philox requests',size(philox_request_d),philox_request_d)
+    If (Sync_skipped()/=0) Call Resident_error('missing Philox request transfer')
+    initial=residence%initial
+    !$omp target teams distribute parallel do private(j,words,valid) firstprivate(initial) OMP_TARGET_TL
+    Do w=1,nw
+       Call Philox_window(philox_request_d(:,w),words,valid)
+       philox_words_d(:,w)=words
+       philox_draws_d(:,w)=0.d0
+       If (valid.and.(omp_is_initial_device().eqv.initial)) Then
+          Do j=1,int(philox_request_d(8,w))
+             philox_draws_d(j,w)=Philox_uniform(words(2*j-1:2*j))
+          Enddo
+       Else
+          philox_draws_d(1,w)=-1.d0
+       Endif
+    Enddo
+    Call Sync_to_host_r('resident Philox draws',size(philox_draws_d),philox_draws_d)
+    If (present(raw)) Call Sync_to_host_i64('resident Philox words',size(philox_words_d),philox_words_d)
+    If (Sync_skipped()/=0) Call Resident_error('missing Philox result transfer')
+    If (any(philox_draws_d(1,:)<0.d0)) Call Resident_error('invalid Philox request or execution target')
+    If (present(raw)) raw=philox_words_d
+    Do w=1,nw
+       Call lanes(w)%rng%stage(philox_request_d(:,w),philox_draws_d(:demand(w),w),valid)
+       If (.not.valid) Call Resident_error('invalid Philox result')
+    Enddo
+    ok=.true.
+  End Subroutine gpu_group_uniforms
+
 !> Operation wrap. Device: Op_Wrapup / Op_Wrapdo of vertex n_op on G_d (wkind 1 = N_Type 1, 2 = N_Type 2) with the delayed /
 !> submatrix state following, or the fused step / block of the scheme (the same launches as before, one slot call per
 !> wrap of the host vertex loop of WRAPGRUP / WRAPGRDO). explicit_g: pending state flushed, standard wrap.
@@ -717,10 +777,20 @@ Contains
     Logical, intent(in) :: explicit_g
     Integer :: nf, nf_eff
     Logical :: fast_lr, bm
-    Integer :: first
+    Integer :: first,demand(nw)
+    Logical :: ok
     If (residence%shape%owners>0) Then
        first=local_origin(lanes,G,n,nfl,nw,n_op,nt,explicit_g)
        If (abs(dir)/=1.or.(wkind/=1.and.wkind/=2)) Call Resident_error('local operator direction')
+       ! Only the first wrap precedes a proposal. The grouped plan
+       ! permits types 1 and 2, plain proposals and unconditional T0.
+       ! Type 1 needs only T0 and the decision. Type 2 first chooses
+       ! a new field. Rejections and forced replay retire the same ticket.
+       If (wkind==merge(1,2,dir>0).and.residence%shape%with_philox) Then
+          demand=merge(2,3,V_type(n_op)==1)
+          Call gpu_group_uniforms(lanes,first,demand,ok)
+          If (.not.ok) Call Resident_error('invalid or exhausted Philox group')
+       Endif
        If (wkind==2) return
        Do nf_eff=1,N_FL_eff
           nf=Calc_Fl_map(nf_eff)
@@ -1126,10 +1196,13 @@ Contains
     Complex (Kind=Kind(0.d0)), intent(inout) :: phase(nw)
     Logical, intent(in) :: propose_s0
     Logical, intent(out) :: done
-    Integer :: first
+    Integer :: first,w
     If (residence%shape%owners>0) Then
        first=local_origin(lanes,G,n,nfl,nw,nt=nt,explicit_g=.false.)
        If (propose_s0.or.n1/=1.or.n2/=residence%shape%nop.or.abs(dir)/=1) Call Resident_error('local action')
+       Do w=1,nw
+          If (lanes(w)%rng%uses_philox().neqv.residence%shape%with_philox) Call Resident_error('wrong generator mapping')
+       Enddo
        done=.false.
        Return
     Endif
