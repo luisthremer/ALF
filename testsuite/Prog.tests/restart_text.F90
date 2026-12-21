@@ -32,10 +32,10 @@
 ! Exercise the staged codec without starting ALF, including in MPI builds.
 Program restart_text_driver
   Use, intrinsic :: iso_fortran_env, only: int64, compiler_version, error_unit
-  Use, intrinsic :: ieee_exceptions, only: ieee_all, ieee_inexact, ieee_underflow, ieee_get_halting_mode, &
-       & ieee_get_flag, ieee_set_flag
+  Use, intrinsic :: ieee_exceptions, only: ieee_flag_type, ieee_all, ieee_invalid, ieee_divide_by_zero, ieee_overflow, &
+       & ieee_underflow, ieee_inexact, ieee_get_halting_mode, ieee_get_flag, ieee_set_flag
   Use Random_Wrap, only: legacy_rng_t, RNG_FORTRAN, RNG_PHILOX
-  Use restart_schema_mod, only: restart_record_t, restart_target_t, RESTART_TEXT
+  Use restart_schema_mod, only: restart_record_t, restart_target_t, Restart_matches, RESTART_TEXT
   Use restart_text_mod, only: Restart_read_text, Restart_write_text, Legacy_read_text
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
   Implicit none
@@ -65,7 +65,10 @@ Program restart_text_driver
   Endif
 Contains
   Subroutine exercise()
-    Logical :: flags(size(ieee_all)),halt(size(ieee_all)),current(size(ieee_all)),reject
+    ! Report the five named exceptions in a known order, retaining the full processor set.
+    Type(ieee_flag_type), parameter :: checked(*)=[ieee_invalid,ieee_divide_by_zero,ieee_overflow, &
+         & ieee_underflow,ieee_inexact,ieee_all]
+    Logical :: flags(size(checked)),halt(size(checked)),current(size(checked)),reject
     Logical :: saved(size(ieee_all)),trap
     Type(restart_record_t) :: legacy
     Character(16) :: problem
@@ -113,16 +116,16 @@ Contains
        Call require(problem==mode(8:),'legacy overflow diagnosis')
     Endif
     Call ieee_get_flag(ieee_all,saved)
-    Call ieee_get_halting_mode(ieee_all,halt)
+    Call ieee_get_halting_mode(checked,halt)
     Call ieee_set_flag(ieee_inexact,.false.)
     Call ieee_get_halting_mode(ieee_underflow,trap)
     If (mode=='decimals' .and. .not.trap) Call ieee_set_flag(ieee_underflow,.true.)
-    Call ieee_get_flag(ieee_all,flags)
+    Call ieee_get_flag(checked,flags)
     Call Restart_read_text('input',target,record,ok)
-    Call ieee_get_flag(ieee_all,current)
-    Call require(all(current .eqv. flags),'changed IEEE flags')
-    Call ieee_get_halting_mode(ieee_all,current)
-    Call require(all(current .eqv. halt),'changed IEEE halting mode')
+    Call ieee_get_flag(checked,current)
+    Call check_ieee('flags',flags,current)
+    Call ieee_get_halting_mode(checked,current)
+    Call check_ieee('halting mode',halt,current)
     Call ieee_set_flag(ieee_all,saved)
     Call random_seed(get=after)
     Call require(all(after==before),'read changed native generator')
@@ -135,6 +138,7 @@ Contains
        return
     Endif
     Call require(ok,'refused valid input')
+    If (record%format_version==2) Call require(record%valid(target),'invalid after move')
     Call require(record%encoding==RESTART_TEXT,'encoding')
     Call require(record%rng%logical_id==0 .and. record%rng%parameter_group==0,'owner')
     If (mode=='bad-write') record%rng%logical_id=1
@@ -151,6 +155,7 @@ Contains
        Write(*,'(a)') 'REFUSED'
        return
     Endif
+    If (.not.ok .and. record%format_version==2) Call diagnose_stage()
     Call require(ok,'failed to stage')
     If (mode=='decimals') then
        Write(*,'(a,*(1x,z16.16))') 'BITS',(transfer(real(record%field(1,i)),0_int64), &
@@ -186,6 +191,38 @@ Contains
        Call require(.false.,'algorithm')
     End select
   End Subroutine exercise
+
+  Subroutine check_ieee(label,initial,current)
+    Character(*), intent(in) :: label
+    Logical, intent(in) :: initial(:),current(:)
+
+    If (all(initial .eqv. current)) return
+    Write(error_unit,'(a)') 'IEEE order: invalid, divide by zero, overflow, underflow, inexact, then IEEE_ALL'
+    Write(error_unit,'(a,*(1x,l1))') label//' before',initial
+    Write(error_unit,'(a,*(1x,l1))') label//' after ',current
+    Call require(.false.,'changed IEEE '//label)
+  End Subroutine check_ieee
+
+  Subroutine diagnose_stage()
+    Type(restart_record_t) :: actual
+    Logical :: exists,decoded
+    Integer :: ios
+    Character(256) :: detail
+
+    Inquire(file='stage',exist=exists,iostat=ios,iomsg=detail)
+    If (ios/=0) then
+       Write(error_unit,*) 'stage inquiry failed ',trim(detail)
+    Elseif (exists) then
+       Call Restart_read_text('stage',target,actual,decoded)
+       If (.not.decoded) then
+          Write(error_unit,*) 'stage read failed'
+       Elseif (.not.Restart_matches(record,actual)) then
+          Write(error_unit,*) 'stage mismatch after successful read'
+       Else
+          Write(error_unit,*) 'stage identical after successful read despite failed write'
+       Endif
+    Endif
+  End Subroutine diagnose_stage
 
   Subroutine require(valid,label)
     Logical, intent(in) :: valid
