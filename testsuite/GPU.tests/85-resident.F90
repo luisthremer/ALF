@@ -189,19 +189,7 @@ Contains
     s=resident_shape_t(n=1,nfl=1,nfe=1,nop=1,ltrot=1,nstm=1,owners=4,width=width,with_philox=.true.)
     Call Resident_plan(s,plan)
     Call require(plan%total_bytes==4*(16*(1+1+2+3*4)+16)+3*16+width*160,'Philox budget')
-    Call Dev_resident_map(s)
-    G_d=1
-    phase_d=1
-    nsigma_d=1
-    prepared_d=0
-    udv_U=1
-    udv_V=1
-    udv_D=1
-    udv_det=1
-    udw_U=1
-    udw_V=1
-    udw_D=1
-    udw_det=1
+    Call map_philox()
     ids=[0,1,2,3]
     Call Fields_init()
     Do k=1,4
@@ -360,8 +348,108 @@ Contains
     scratch(7:8)=[0,5]
     Call Philox_window(scratch,words,ok)
     Call require(.not.ok,'oversize window')
+    Call philox_carry(field)
     Write(*,'(a,i0)') 'Philox PASS 36 requests, 4 IDs, 7 flip protocols, delayed decisions, width=',width
   End Subroutine philox_case
+  Subroutine map_philox()
+    Call Sync_reset()
+    Call Dev_resident_map(s)
+    G_d=1
+    phase_d=1
+    nsigma_d=1
+    prepared_d=0
+    udv_U=1
+    udv_V=1
+    udv_D=1
+    udv_det=1
+    udw_U=1
+    udw_V=1
+    udw_D=1
+    udw_det=1
+  End Subroutine map_philox
+
+  ! Cross the low-word carry in the last legal parameter group. The
+  ! last owner's two blocks come from Random123 (#363, philox_reference.py).
+  Subroutine philox_carry(field)
+    Use field_state_mod, only: field_view_t, Fields
+    Use Random_Wrap, only: legacy_rng_t, legacy_draw_t, rng_state_t, RNG_PHILOX
+    Use gpu_update_mod, only: gpu_group_uniforms
+    Type(Fields), target, intent(inout) :: field(4)
+    Integer, parameter :: group=2147483647
+    Integer(int64), parameter :: answer(4)=[int(z'7E150F25',int64),int(z'89672387',int64), &
+         & int(z'32DC383A',int64),int(z'B47FF863',int64)]
+    Type(legacy_rng_t), target :: stream(4)
+    Type(legacy_draw_t) :: decision(4)
+    Type(field_view_t) :: lanes(4)
+    Type(rng_state_t) :: state
+    Integer(int64) :: raw(8,4),request(8),before
+    Integer :: demand(4),k,w
+    Real(Kind=Kind(0.d0)) :: gate(4),draw
+    Logical :: ok
+    s%first_id=group-3
+    s%parameter_group=group
+    Call map_philox()
+    Do k=1,4
+       ids(k)=s%first_id+(k-1)
+       Call stream(k)%seed(RNG_PHILOX,0,group,ids(k),ok)
+       Call require(ok,'carry owner')
+       Call stream(k)%snapshot(state,ok)
+       Call require(ok,'carry start')
+       state%philox%key(1)=2147483648_int64
+       state%philox%counter(1)=4294967295_int64
+       state%philox%p=2
+       state%position=8589934591_int64
+       Call stream(k)%install(state,group,ids(k),ok)
+       Call require(ok,'carry install')
+       lanes(k)=field_view_t(field(k),stream(k),logical_id=ids(k),parameter_group=group)
+       Call Dev_resident_publish(owner(k)%range,ids(k),group)
+    Enddo
+    Call Sync_sweep()
+    demand=2
+    Do lo=1,4,width
+       hi=lo+width-1
+       Call Dev_resident_begin(owner(lo:hi)%range,ids(lo:hi),group,first)
+       Call stream(lo)%request(2,request,ok)
+       Call require(ok.and.request(6)==group,'request namespace')
+       request(5)=ieor(request(5),1_int64)
+       Call stream(lo)%stage(request,[0.25d0,0.75d0],ok)
+       Call require(.not.ok,'foreign window')
+       Call gpu_group_uniforms(lanes(lo:hi),first,demand(:width),ok,raw(:,:width))
+       Call require(ok,'carry generation')
+       If (hi==4) Call require(all(raw(:4,width)==answer),'carry raw words')
+       Do k=lo,hi
+          gate(k)=stream(k)%uniform()
+          Call stream(k)%prepare(decision(k))
+       Enddo
+       ! Every queue has been drained, but decisions are still pending.
+       ! Check that no upload occurred and no ticket changed owners.
+       before=Sync_bytes(SYNC_RUN,'')
+       Call gpu_group_uniforms(lanes(lo:hi),first,demand(:width),ok)
+       Call require(.not.ok.and.Sync_bytes(SYNC_RUN,'')==before,'early window reuse')
+       Do k=lo,hi
+          w=lo+mod(k-lo+1,width)
+          Call require(stream(k)%next(decision(k)),'own pending ticket')
+          If (width>1) Call require(.not.stream(k)%next(decision(w)),'foreign pending ticket')
+       Enddo
+       Do k=lo,hi
+          Call stream(k)%consume(decision(k),draw)
+          Call stream(k)%snapshot(state,ok)
+          Call require(ok.and.state%position==8589934593_int64.and.state%philox%p==2.and. &
+               & all(state%philox%counter==[0,1,ids(k),group]),'carry export')
+          If (k==4) Then
+             Call require(transfer(gate(k),0_int64)==int(z'3FDF8543C96259CA',int64),'carry uniform')
+             Call require(transfer(draw,0_int64)==int(z'3FC96E1C1D5A3FFC',int64),'carry decision')
+             draw=stream(k)%uniform()
+             Call require(transfer(draw,0_int64)==int(z'3FD0A7D07DBDF9BE',int64),'carry next draw')
+          Endif
+       Enddo
+       Call Dev_resident_end(owner(lo:hi)%range)
+    Enddo
+    Call require(Sync_bytes(SYNC_RUN,'')==4*160,'carry transfers')
+    Call Dev_resident_unmap(owner%range)
+    Write(*,'(a,i0)') 'Philox carry PASS 4 IDs, width=',width
+  End Subroutine philox_carry
+
   Subroutine minimum()
     s=resident_shape_t(n=1,nfl=2,nfe=1,nop=1,ltrot=1,nstm=1,owners=2,width=2)
     Call Resident_plan(s,plan)
