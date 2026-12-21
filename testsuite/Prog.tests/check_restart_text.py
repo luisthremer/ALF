@@ -173,6 +173,19 @@ def decimal_cases(probe, seed):
         body = ''.join(f'{items[i]}\n(1,{items[i+1]})\n-1\n' for i in range(0, 8, 2))
         return seed + (body + '#restart_cache\n2\n' + items[8] + '\n' + items[9] + '\n').encode()
 
+    def round_trip(mode, values):
+        expected = [bits(float(v)) for v in values]
+        saved = probe.run(mode, payload(values), 'BITS ' + ' '.join(expected) + '\nNATIVE 1 0')
+        # Check physical output independently, including legacy signed exponents without E.
+        rows = saved.splitlines()[-16:]
+        emitted = []
+        for i in range(0, 12, 3):
+            emitted.extend((rows[i], rows[i+1].split(b',')[1].split(b')')[0]))
+        emitted.extend(rows[-2:])
+        actual = [bits(float(re.sub(rb'(?<=\d)([+-]\d+)$', rb'e\1', v.strip().upper().replace(b'D', b'E'))))
+                  for v in emitted]
+        require(actual == expected, ('legacy output bits', actual, expected))
+
     # The binary64 upper rounding boundary lies between these consecutive
     # decimal values, even at 230 significant digits. Compute it independently.
     largest = int(sys.float_info.max)
@@ -180,8 +193,19 @@ def decimal_cases(probe, seed):
     above = str(int(below) + 1)
     items = ['1.7976931348623158e308', '-000.17976931348623158e309', '5e-324', '-2e-324',
              '-1e-' + '9' * 200, '0e+' + '9' * 200, '-0.', '.1', below + 'e79', '-5e-324']
-    expected = 'BITS ' + ' '.join(bits(float(v)) for v in items) + '\nNATIVE 1 0'
-    probe.run('decimals', payload(items), expected)
+    round_trip('decimals', items)
+    round_trip('decimals-abrupt', items)
+    # 2**-1075 = 5**1075 * 10**-1075 is halfway from zero to the first
+    # subnormal. Straddle it with adjacent 220-digit decimal mantissas.
+    half = str(5**1075)[:220]
+    padded = '0' * 209
+    edges = ['1e+' + padded + '2', '-1e-' + padded + '1', '2.2250738585072014e-308',
+             '-2.2250738585072011e-308', '1.7976931348623157e308', '-0.1e-9999',
+             '-0e+' + '9' * 220, '0.5e-' + padded + '4', half + 'e-543', str(int(half) + 1) + 'e-543']
+    round_trip('decimals', edges)
+    round_trip('decimals-abrupt', edges)
+    zeros = ['-0.', '-0.', '0.', '0.', '-0e-002', '-0e-9999', '-0.', '-0.', '-0.', '0.']
+    round_trip('decimals', zeros)
     for bad in ['1e9999', '-1.7976931348623159D308', '+.17976931348623159+309', above + 'e79', '9e' + '9' * 200]:
         for offset in (0, 1, 9):
             probe.run('reject-cache' if offset == 9 else 'reject-field',

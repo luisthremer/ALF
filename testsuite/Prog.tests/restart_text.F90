@@ -32,6 +32,7 @@
 ! Exercise the staged codec without starting ALF, including in MPI builds.
 Program restart_text_driver
   Use, intrinsic :: iso_fortran_env, only: int64, compiler_version, error_unit
+  Use, intrinsic :: ieee_arithmetic, only: ieee_support_underflow_control, ieee_get_underflow_mode, ieee_set_underflow_mode
   Use, intrinsic :: ieee_exceptions, only: ieee_flag_type, ieee_all, ieee_invalid, ieee_divide_by_zero, ieee_overflow, &
        & ieee_underflow, ieee_inexact, ieee_get_halting_mode, ieee_get_flag, ieee_set_flag
   Use Random_Wrap, only: legacy_rng_t, RNG_FORTRAN, RNG_PHILOX
@@ -69,7 +70,7 @@ Contains
     Type(ieee_flag_type), parameter :: checked(*)=[ieee_invalid,ieee_divide_by_zero,ieee_overflow, &
          & ieee_underflow,ieee_inexact,ieee_all]
     Logical :: flags(size(checked)),halt(size(checked)),current(size(checked)),reject
-    Logical :: saved(size(ieee_all)),trap
+    Logical :: saved(size(ieee_all)),trap,abrupt,gradual,previous
     Type(restart_record_t) :: legacy
     Character(16) :: problem
 
@@ -98,8 +99,14 @@ Contains
        target%cache_length=0
     Elseif (mode=='continuous') then
        target%vertex_type=[3]
-    Elseif (mode=='decimals' .or. index(mode,'reject-')==1) then
+    Elseif (index(mode,'decimals')==1 .or. index(mode,'reject-')==1) then
        target%vertex_type=[3,4,2]
+    Endif
+    abrupt=(mode=='decimals-abrupt' .or. index(mode,'reject-')==1 .or. mode=='limit-write') &
+         & .and. ieee_support_underflow_control(1.d0)
+    If (abrupt) then
+       Call ieee_get_underflow_mode(previous)
+       Call ieee_set_underflow_mode(.false.)
     Endif
 
     ! Even refusal on the final line must leave the entire caller's stage intact.
@@ -122,6 +129,10 @@ Contains
     If (mode=='decimals' .and. .not.trap) Call ieee_set_flag(ieee_underflow,.true.)
     Call ieee_get_flag(checked,flags)
     Call Restart_read_text('input',target,record,ok)
+    If (abrupt) then
+       Call ieee_get_underflow_mode(gradual)
+       Call require(.not.gradual,'read changed underflow mode')
+    Endif
     Call ieee_get_flag(checked,current)
     Call check_ieee('flags',flags,current)
     Call ieee_get_halting_mode(checked,current)
@@ -130,6 +141,7 @@ Contains
     Call random_seed(get=after)
     Call require(all(after==before),'read changed native generator')
     If (reject) then
+       If (abrupt) Call ieee_set_underflow_mode(previous)
        Call require(.not.ok,'accepted invalid input')
        Call require(record%format_version==47 .and. record%rng%position==819,'overwrote header')
        Call require(all(record%rng%words==[17,31]),'overwrote words')
@@ -147,7 +159,17 @@ Contains
        Call require(btest(transfer(aimag(record%field(1,1)),0_int64),63),'flipped imaginary zero')
     Endif
     If (mode=='limit-write') Call require(Limit_text_file(64)==0,'set file limit')
+    Call ieee_get_flag(checked,flags)
     Call Restart_write_text('stage',target,record,ok)
+    Call ieee_get_flag(checked,current)
+    Call check_ieee('write flags',flags,current)
+    Call ieee_get_halting_mode(checked,current)
+    Call check_ieee('write halting mode',halt,current)
+    If (abrupt) then
+       Call ieee_get_underflow_mode(gradual)
+       Call require(.not.gradual,'write changed underflow mode')
+       Call ieee_set_underflow_mode(previous)
+    Endif
     Call random_seed(get=after)
     Call require(all(after==before),'write changed native generator')
     If (mode=='bad-write' .or. mode=='fail-write' .or. mode=='limit-write') then
@@ -157,7 +179,7 @@ Contains
     Endif
     If (.not.ok .and. record%format_version==2) Call diagnose_stage()
     Call require(ok,'failed to stage')
-    If (mode=='decimals') then
+    If (index(mode,'decimals')==1) then
        Write(*,'(a,*(1x,z16.16))') 'BITS',(transfer(real(record%field(1,i)),0_int64), &
             & transfer(aimag(record%field(2,i)),0_int64),i=1,4),(transfer(record%cache(i),0_int64),i=1,2)
     Endif

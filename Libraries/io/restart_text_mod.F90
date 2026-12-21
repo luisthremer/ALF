@@ -34,7 +34,9 @@
 !> staged interface accepts v2. Neither interface installs a random stream.
 Module restart_text_mod
   Use, intrinsic :: iso_fortran_env, only: int64, compiler_version
+  Use, intrinsic :: ieee_arithmetic, only: ieee_support_underflow_control, ieee_get_underflow_mode, ieee_set_underflow_mode
   Use, intrinsic :: ieee_exceptions, only: ieee_all, ieee_get_flag, ieee_set_flag
+  Use runtime_error_mod, only: Is_finite
   Use Random_Wrap, only: Get_seed_Len, RNG_FORTRAN, RNG_PHILOX, RNG_FORTRAN_VERSION, RNG_STATE_VERSION
   Use restart_schema_mod, only: restart_record_t, restart_target_t, Restart_extents, Restart_move, &
        & Restart_matches, Restart_payload_matches, Restart_legacy_valid, RESTART_VERSION, RESTART_TEXT
@@ -484,6 +486,17 @@ Contains
     ok=s%remaining==0 .and. record%valid(target)
   End Subroutine Read_v2
 
+  ! Decimal I/O can flush subnormals to zero and raise sticky flags. Set
+  ! and restore both in the scope doing the I/O. A helper returning to
+  ! its caller can implicitly restore that caller's stale flags or mode.
+  Logical Function Abrupt_underflow()
+    Logical :: gradual
+
+    gradual=.true.
+    If (ieee_support_underflow_control(1.d0)) Call ieee_get_underflow_mode(gradual)
+    Abrupt_underflow=.not.gradual
+  End Function Abrupt_underflow
+
   !> @brief Read only the original sequential layout for Fields_mod.
   !> @details Keep the old optional cache policy and field diagnostics. The
   !> production path cannot select v2 or install a Philox state here.
@@ -496,7 +509,7 @@ Contains
     Character(*), intent(out) :: problem
     Integer(int64), intent(in), optional :: expected_cache
     Type(text_input_t) :: s
-    Logical :: flags(size(ieee_all))
+    Logical :: flags(size(ieee_all)),abrupt
     Logical :: ok
 
     problem='input'
@@ -506,7 +519,10 @@ Contains
     ! On readback require the newline written by every complete record.
     s%require_eol=present(expected_cache)
     Call ieee_get_flag(ieee_all,flags)
+    abrupt=Abrupt_underflow()
+    If (abrupt) Call ieee_set_underflow_mode(.true.)
     Call Legacy_payload(s,types,field,words,cache,problem,expected_cache)
+    If (abrupt) Call ieee_set_underflow_mode(.false.)
     Call ieee_set_flag(ieee_all,flags)
     ok=problem==''
     Call Close_input(s,ok)
@@ -521,7 +537,7 @@ Contains
     Integer :: ios,ops
     Character(256) :: detail
     Character(16) :: problem
-    Logical :: flags(size(ieee_all))
+    Logical :: flags(size(ieee_all)),abrupt
 
     ok=.false.
     ops=size(target%vertex_type)
@@ -529,9 +545,11 @@ Contains
     Allocate(record%field(ops,target%ntime),stat=ios,errmsg=detail)
     If (ios/=0) return
     s%require_eol=.false.
-    ! Valid subnormals and inexact decimals must not leak IEEE flags.
     Call ieee_get_flag(ieee_all,flags)
+    abrupt=Abrupt_underflow()
+    If (abrupt) Call ieee_set_underflow_mode(.true.)
     Call Legacy_payload(s,target%vertex_type,record%field,record%rng%words,record%cache,problem,target%cache_length)
+    If (abrupt) Call ieee_set_underflow_mode(.false.)
     Call ieee_set_flag(ieee_all,flags)
     If (problem/='') return
     ! Legacy metadata is inferred, never proof of a matching source runtime.
@@ -625,11 +643,20 @@ Contains
     Read_words=.not.need_word
   End Function Read_words
 
-  ! Some list readers accept a null real, a prefix or an extra component.
-  ! Check a complete decimal before conversion. A three-digit exponent
-  ! can have a sign without an E in legacy output.
-  Pure Logical Function Complete_real(token)
+  ! Validate each component separately. The legacy grammar includes D and
+  ! signed exponents without E, and permits long runs of leading zeros.
+  Logical Function Legacy_real(token,value)
+    Use, intrinsic :: iso_c_binding, only: c_char, c_ptr, c_double, c_loc, c_associated, c_null_char
     Character(*), intent(in) :: token
+    Real(dp), intent(out) :: value
+    Interface
+       Function Convert(text,tail) Bind(C,name='strtod') Result(number)
+         Import :: c_char, c_ptr, c_double
+         Character(kind=c_char), intent(in) :: text(*)
+         Type(c_ptr), intent(out) :: tail
+         Real(c_double) :: number
+       End Function Convert
+    End Interface
     Character(*), parameter :: digits='0123456789'
     ! First decimal magnitude rounding to infinity in binary64, exactly
     ! 2**1024 - 2**970. A list read of that magnitude can trap before IOSTAT.
@@ -638,13 +665,15 @@ Contains
          & '09466490179775872070963302864166928879109465555478519404026306574886715058206819'// &
          & '08902000708383676273854845817711531764475730270069855571366959622842914819860834'// &
          & '936475292719074168444365510704342711559699508093042880177904174497792'
-    Character(len(token)) :: significant
+    Character(kind=c_char,len=len(token)+6), target :: significant
+    Type(c_ptr) :: tail
     Integer :: j,last,n,fractional,power,digit
-    Logical :: point,have_digit,negative
-    Complete_real=.false.
+    Logical :: point,have_digit,negative,minus
+    Legacy_real=.false.
     j=verify(token,' ')
     If (j==0) return
     last=len_trim(token)
+    minus=token(j:j)=='-'
     If (scan(token(j:j),'+-')/=0) j=j+1
     point=.false.
     have_digit=.false.
@@ -683,26 +712,44 @@ Contains
        Enddo
        If (negative) power=-power
     Endif
-    If (n>0) then
-       power=power+n-fractional
+    power=power+n-fractional
+    If (n==0 .or. power< -323) then
+       ! Magnitudes below 1e-324 round to zero even with gradual underflow.
+       value=0.d0
+    Else
        If (power>len(limit)) return
        If (power==len(limit)) then
           ! At equal scale compare all significant digits, including those
           ! beyond normal output precision. Shorter equal prefixes are safe.
           If (significant(:n)>limit(:n)) return
        Endif
+       ! Use only integer digits and a bounded exponent. This needs no locale
+       ! changes and bypasses processor limits on list-directed exponents.
+       ! With at most 255 digits, -578 <= power - n <= 308.
+       significant(n+1:n+2)='e+'
+       If (power<n) significant(n+2:n+2)='-'
+       power=abs(power-n)
+       Do j=n+5,n+3,-1
+          digit=mod(power,10)+1
+          significant(j:j)=digits(digit:digit)
+          power=power/10
+       Enddo
+       significant(n+6:n+6)=c_null_char
+       value=Convert(significant,tail)
+       If (.not.c_associated(tail,c_loc(significant(n+6:n+6)))) return
+       If (.not.Is_finite(value)) return
     Endif
-    Complete_real=.true.
-  End Function Complete_real
+    If (minus) value=transfer(ibset(transfer(value,0_int64),63),0.d0)
+    Legacy_real=.true.
+  End Function Legacy_real
 
   ! A complete nonfinite cache value still triggers the existing
   ! Langevin/HMC rebuild. A missing value or a second item is invalid.
-  Pure Logical Function Cache_value(row)
+  Pure Logical Function Special_cache_value(row)
     Character(*), intent(in) :: row
     Character(8) :: name
     Integer :: j, code
-    Cache_value=Complete_real(row)
-    If (Cache_value) return
+    Special_cache_value=.false.
     j=1
     If (scan(row(1:1),'+-')/=0) j=2
     If (len_trim(row)-j+1>len(name)) return
@@ -711,8 +758,8 @@ Contains
        code=iachar(name(j:j))
        If (code>=iachar('A') .and. code<=iachar('Z')) name(j:j)=achar(code+iachar('a')-iachar('A'))
     Enddo
-    Cache_value=name=='nan' .or. name=='inf' .or. name=='infinity'
-  End Function Cache_value
+    Special_cache_value=name=='nan' .or. name=='inf' .or. name=='infinity'
+  End Function Special_cache_value
 
   Subroutine Legacy_payload(s,types,field,words,cache,problem,expected_cache)
     Type(text_input_t), intent(inout) :: s
@@ -724,7 +771,7 @@ Contains
     Integer(int64), intent(in), optional :: expected_cache
     Integer :: i,t,v,n,comma,k,ios
     Character(256) :: row,detail
-    Real(dp) :: x
+    Real(dp) :: x,y
 
     problem='seed'
     If (.not.Read_words(s,words)) return
@@ -738,17 +785,15 @@ Contains
              If (.not.Native_integer(trim(row),v,.false.)) return
              field(i,t)=cmplx(real(v,dp),0.d0,dp)
           Case(3)
-             If (.not.Complete_real(row)) return
-             Read(row,*,iostat=ios,iomsg=detail) x
-             If (ios/=0) return
+             If (.not.Legacy_real(row,x)) return
              field(i,t)=cmplx(x,0.d0,dp)
           Case(4)
              n=len_trim(row)
              comma=index(row,',')
              If (row(1:1)/='(' .or. row(n:n)/=')' .or. comma<=2 .or. comma>=n-1) return
-             If (.not.Complete_real(row(2:comma-1)) .or. .not.Complete_real(row(comma+1:n-1))) return
-             Read(row,*,iostat=ios,iomsg=detail) field(i,t)
-             If (ios/=0) return
+             If (.not.Legacy_real(row(2:comma-1),x)) return
+             If (.not.Legacy_real(row(comma+1:n-1),y)) return
+             field(i,t)=cmplx(x,y,dp)
           Case default
              return
           End select
@@ -772,9 +817,11 @@ Contains
        If (ios/=0) return
        Do i=1,k
           If (.not.Legacy_row(s,row)) return
-          If (.not.Cache_value(row)) return
-          Read(row,*,iostat=ios,iomsg=detail) cache(i)
-          If (ios/=0) return
+          If (.not.Legacy_real(row,cache(i))) then
+             If (.not.Special_cache_value(row)) return
+             Read(row,*,iostat=ios,iomsg=detail) cache(i)
+             If (ios/=0) return
+          Endif
        Enddo
        problem='trailer'
     Enddo
@@ -837,7 +884,7 @@ Contains
     Integer(int64) :: n
     Character(256) :: detail
     Character(16) :: problem
-    Logical :: flags(size(ieee_all))
+    Logical :: flags(size(ieee_all)),abrupt
 
     ok=.false.
     If (len_trim(path)==0 .or. index(path,achar(0))/=0) return
@@ -850,7 +897,10 @@ Contains
     Open(newunit=u,file=path,status='new',action='write',iostat=ios,iomsg=detail)
     If (ios/=0) return
     Call ieee_get_flag(ieee_all,flags)
+    abrupt=Abrupt_underflow()
+    If (abrupt) Call ieee_set_underflow_mode(.true.)
     Call Write_legacy_payload(u,types,field,words,cache,ok)
+    If (abrupt) Call ieee_set_underflow_mode(.false.)
     Call ieee_set_flag(ieee_all,flags)
     Call Finish_output(u,ok)
     If (.not.ok) return
@@ -875,6 +925,10 @@ Contains
     Real(dp) :: decoded
     Complex(dp) :: pair
     Logical :: short_output,short_complex
+    Integer(int64), parameter :: sign_bit=ibset(0_int64,63)
+    Real(dp), parameter :: minus_zero=transfer(sign_bit,0.d0)
+    Character(*), parameter :: signed_zero='-0.00000000000000000E+000'
+    Logical :: unsigned_real,unsigned_pair,unsigned_cache
 
     ok=.false.
     If (size(field,1)/=size(types)) return
@@ -890,19 +944,40 @@ Contains
     Read(probe,*,iostat=ios,iomsg=detail) pair
     If (ios/=0) return
     short_complex=aimag(pair)/=nearest(1.d0,1.d0)
+    ! Some processors suppress the sign even on explicit ES output. Only
+    ! override a lost zero sign, keeping the usual legacy formatting intact.
+    Write(probe,'(ES25.17E3)',iostat=ios,iomsg=detail) minus_zero
+    If (ios/=0) return
+    unsigned_cache=index(probe,'-')==0
+    unsigned_real=unsigned_cache
+    unsigned_pair=unsigned_cache
+    If (.not.short_output) then
+       Write(probe,*,iostat=ios,iomsg=detail) minus_zero
+       If (ios/=0) return
+       unsigned_real=index(probe,'-')==0
+    Endif
+    If (.not.short_complex) then
+       Write(probe,*,iostat=ios,iomsg=detail) cmplx(1.d0,minus_zero,dp)
+       If (ios/=0) return
+       unsigned_pair=index(probe,'-')==0
+    Endif
     Do t=1,size(field,2)
        Do i=1,size(types)
           Select case(types(i))
           Case(1,2)
              Write(u,*,iostat=ios,iomsg=detail) nint(real(field(i,t)))
           Case(3)
-             If (short_output) then
+             If (unsigned_real .and. transfer(real(field(i,t)),0_int64)==sign_bit) then
+                Write(u,'(a)',iostat=ios,iomsg=detail) signed_zero
+             Elseif (short_output) then
                 Write(u,'(ES25.17E3)',iostat=ios,iomsg=detail) real(field(i,t))
              Else
                 Write(u,*,iostat=ios,iomsg=detail) real(field(i,t))
              Endif
           Case(4)
-             If (short_complex) then
+             If (unsigned_pair .and. transfer(aimag(field(i,t)),0_int64)==sign_bit) then
+                Write(u,'("(",ES25.17E3,",",a,")")',iostat=ios,iomsg=detail) real(field(i,t)),signed_zero
+             Elseif (short_complex) then
                 Write(u,'("(",ES25.17E3,",",ES25.17E3,")")',iostat=ios,iomsg=detail) field(i,t)
              Else
                 Write(u,*,iostat=ios,iomsg=detail) field(i,t)
@@ -919,7 +994,11 @@ Contains
        Write(u,*,iostat=ios,iomsg=detail) size(cache)
        If (ios/=0) return
        Do i=1,size(cache)
-          Write(u,'(ES25.17E3)',iostat=ios,iomsg=detail) cache(i)
+          If (unsigned_cache .and. transfer(cache(i),0_int64)==sign_bit) then
+             Write(u,'(a)',iostat=ios,iomsg=detail) signed_zero
+          Else
+             Write(u,'(ES25.17E3)',iostat=ios,iomsg=detail) cache(i)
+          Endif
           If (ios/=0) return
        Enddo
     Endif
