@@ -345,6 +345,16 @@ H5_CASES = [
     ("h5_from_L6", "stop", h5(h5_other_L(6))),
     ("h5_from_L2", "stop", h5(h5_other_L(2))),
     ("h5_no_configuration", "stop", h5(h5_mut("del_conf"))),
+    ("h5_seed_float", "stop", h5(h5_mut("seed_float"))),
+    ("h5_seed_unsigned", "stop", h5(h5_mut("seed_unsigned"))),
+    ("h5_seed_wide", "stop", h5(h5_mut("seed_wide"))),
+    ("h5_seed_low", "stop", h5(h5_mut("seed_low"))),
+    ("h5_seed_u64be", "stop", h5(h5_mut("seed_u64be"))),
+    ("h5_seed_u64le", "stop", h5(h5_mut("seed_u64le"))),
+    ("h5_seed_wide_ok", "run", h5(h5_mut("seed_wide_ok"))),
+    ("h5_marker", "stop", h5(h5_mut("version_marker"))),
+    ("h5_version_group", "stop", h5(h5_mut("restart_version"))),
+    ("h5_rng_group", "stop", h5(h5_mut("rng"))),
     ("h5_no_seed", "stop", h5(h5_mut("del_seed"))),
     ("h5_short_seed", "stop", h5(h5_mut("short_seed"))),
     ("h5_field_0", "stop", h5(h5_mut("conf_zero"))),
@@ -575,6 +585,11 @@ def main():
         kind, rc, text = classify(d, args.timeout, args.mem_gb, exe)
         # macOS: the watchdog kill at the limit is the expected end of a size probe (Linux: the allocation fails inside ALF)
         v = "ok" if (WATCHDOG and name in MEM_CASES and kind == "oom") else verdict(expect, kind, args.lenient_io)
+        if (name.startswith("h5_seed_") and expect == "stop") or name in ("h5_marker", "h5_version_group", "h5_rng_group"):
+            message = "native signed integers" if name.startswith("h5_seed_") else "versioned checkpoint metadata"
+            if kind != "clean" or message not in text or any(
+                    f == "data.h5" or f.startswith("confout_") for f in os.listdir(d)):
+                v = "FAIL"
         n_fail += v == "FAIL"
         msg = text if kind in ("nan", "frozen") else first_message(text)
         print("%-26s %-6s %-7s rc=%-4s %-4s %s" % (name, expect, kind, rc, v, msg), flush=True)

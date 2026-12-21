@@ -10,6 +10,20 @@ target_link_libraries(accel-config ${LIB_LIST})
 if("${FLAG_LIST}" MATCHES "-DMPI")
   find_package(MPI REQUIRED COMPONENTS Fortran)
 endif()
+# Validate the policy with synthetic inventories only. The executable never reads a checkpoint.
+add_executable(rng-selection rng_selection.F90)
+target_compile_options(rng-selection PRIVATE ${FLAG_LIST})
+target_include_directories(rng-selection PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../Prog"
+  "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+target_link_libraries(rng-selection "${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/rng_selection_mod.o" ${LIB_LIST})
+if("${FLAG_LIST}" MATCHES "-DMPI")
+  add_test(NAME rng-selection COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 2 ${MPIEXEC_PREFLAGS}
+    $<TARGET_FILE:rng-selection> ${MPIEXEC_POSTFLAGS} 2)
+else()
+  add_test(NAME rng-selection COMMAND rng-selection 1)
+endif()
+set_tests_properties(rng-selection PROPERTIES TIMEOUT 90 ENVIRONMENT "OMP_NUM_THREADS=1")
+
 foreach(case_msg "experimental|test_slot = trial is experimental; set allow_experimental = .true."
     "allow-bad|allow_experimental = yes is not .true. or .false."
     "allowed|test_slot +=  *trial +\\(file\\) experimental.*accel-config allowed: OK"
@@ -53,6 +67,24 @@ if(Python3_FOUND AND NOT "${FLAG_LIST}" MATCHES "-DTEMPERING")
   if("${FLAG_LIST}" MATCHES "-DMPI")
     string(JOIN " " ACCEL_MPIEXEC ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 1 ${MPIEXEC_PREFLAGS})
   endif()
+  # Validate every owner before the first seed, including owners on another rank.
+  set(RNG_OPTIONS "")
+  if("${FLAG_LIST}" MATCHES "-DHDF5")
+    list(APPEND RNG_OPTIONS --hdf5)
+  endif()
+  if("${FLAG_LIST}" MATCHES "-DALF_LA_HIP|-DALF_LA_ONEMKL")
+    list(APPEND RNG_OPTIONS --one-only)
+    if("${FLAG_LIST}" MATCHES "-DMPI")
+      list(APPEND RNG_OPTIONS --mpiexec "${ACCEL_MPIEXEC}")
+    endif()
+  elseif("${FLAG_LIST}" MATCHES "-DMPI")
+    string(JOIN " " RNG_LAUNCH ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 2 ${MPIEXEC_PREFLAGS})
+    list(APPEND RNG_OPTIONS --mpiexec "${RNG_LAUNCH}" --ranks 2)
+  endif()
+  add_test(NAME rng-startup COMMAND ${Python3_EXECUTABLE} -I -S -B ${CMAKE_CURRENT_SOURCE_DIR}/rng_startup.py
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../Scripts_and_Parameters_files/Start
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/ALF.out ${RNG_OPTIONS})
+  set_tests_properties(rng-startup PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=1" TIMEOUT 900)
   set(ACCEL_DEBUG_ARG "")
   if("${FLAG_LIST}" MATCHES "-DALF_DEBUG")
     set(ACCEL_DEBUG_ARG --debug-build)

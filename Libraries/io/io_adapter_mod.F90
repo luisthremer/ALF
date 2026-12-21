@@ -341,13 +341,16 @@
 !--------------------------------------------------------------------
       !> Reads seed_vec, the fields f and (if the file has it) restart_cache from the HDF5 configuration file.
       Subroutine io_conf_read_h5(filename, seed_vec, f, restart_cache)
+        Use, intrinsic :: iso_fortran_env, only: int64
         Character (len=*), intent(in) :: filename
         Integer, intent(out) :: seed_vec(:)
         Complex (Kind=Kind(0.d0)), intent(inout) :: f(:,:)
         Real (Kind=Kind(0.d0)), allocatable, intent(inout) :: restart_cache(:)
 #if defined(HDF5)
         INTEGER             :: K, hdferr
-        INTEGER(HID_T)      :: file_id, dset_id
+        INTEGER(HID_T)      :: file_id, dset_id, word_type, stored_type
+        Integer             :: stored_sign
+        Integer(int64)      :: words(size(seed_vec))
         Character (len=64)  :: dset_name
         INTEGER(HSIZE_T), allocatable :: dims(:)
         INTEGER(HSIZE_T)    :: dims_file(3)
@@ -369,35 +372,74 @@
         CALL h5fopen_f(filename, H5F_ACC_RDONLY_F, file_id, hdferr)
         if (hdferr /= 0) call conf_h5_error("cannot be opened as an HDF5 file")
 
+        ! Never interpret a versioned or ambiguous record as a legacy restart.
+        ! No versioned payload is opened or read by the legacy adapter.
+        Call h5aexists_f(file_id,"restart_version",exists,hdferr)
+        If (hdferr/=0 .or. exists) Call conf_h5_error("unsupported versioned checkpoint metadata")
+        Call h5lexists_f(file_id,"restart_version",exists,hdferr)
+        If (hdferr/=0 .or. exists) Call conf_h5_error("unsupported versioned checkpoint metadata")
+        Call h5lexists_f(file_id,"rng",exists,hdferr)
+        If (hdferr/=0 .or. exists) Call conf_h5_error("unsupported versioned checkpoint metadata")
+
         !Open and read random seed dataset
         dset_name = "seed"
         call dataset_shape(dset_name)
         if (rank /= 1 .or. dims_file(1) /= int(K, HSIZE_T)) call conf_h5_error("dataset 'seed' does not hold the seed")
-        allocate( dims(1) )
-        dims(1) = K
-        CALL h5ltread_dataset_int_f(file_id, dset_name, seed_vec, dims, hdferr)
-        if (hdferr /= 0) call conf_h5_error("dataset 'seed' cannot be read")
-        deallocate( dims )
+        ! HDF5 silently rounds reals and saturates integers on overflow.
+        ! Stage the complete vector in a wider integer type before narrowing.
+        If (type_class/=H5T_INTEGER_F) Call conf_h5_error("dataset 'seed' must hold native signed integers")
+        Call h5dopen_f(file_id, dset_name, dset_id, hdferr)
+        If (hdferr/=0) Call conf_h5_error("dataset 'seed' cannot be opened")
+        ! Some conversions of unsigned 64-bit data with the opposite
+        ! byte order return a negative value instead of reporting overflow.
+        Call h5dget_type_f(dset_id, stored_type, hdferr)
+        If (hdferr/=0) Call conf_h5_error("dataset 'seed' type cannot be read")
+        Call h5tget_sign_f(stored_type, stored_sign, hdferr)
+        If (hdferr/=0) Call conf_h5_error("dataset 'seed' sign cannot be read")
+        Call h5tclose_f(stored_type, hdferr)
+        If (hdferr/=0) Call conf_h5_error("dataset 'seed' type cannot be closed")
+        word_type = h5kind_to_type(int64, H5_INTEGER_KIND)
+        Call h5dread_f(dset_id, word_type, words, dims_file(1:1), hdferr)
+        If (hdferr/=0) Call conf_h5_error("dataset 'seed' cannot be read")
+        Call h5dclose_f(dset_id, hdferr)
+        If (hdferr/=0) Call conf_h5_error("dataset 'seed' cannot be closed")
+        If ((stored_sign==H5T_SGN_NONE_F .and. any(words<0)) .or. &
+           & any(words>huge(0) .or. words < -int(huge(0),int64)-1)) &
+           & Call conf_h5_error("dataset 'seed' must hold native signed integers")
+        seed_vec = int(words)
 
-        if (SIZE(f) > 0) then
-           !Open and read configuration dataset
-           dset_name = "configuration"
+        ! ALF omits configuration when there are no fields. An explicit
+        ! empty dataset must still match both the field and slice counts.
+        dset_name = "configuration"
+        exists = .true.
+        if (size(f,kind=int64) == 0) then
+           call h5lexists_f(file_id, dset_name, exists, hdferr)
+           if (hdferr /= 0) call conf_h5_error("dataset 'configuration' cannot be inspected")
+        endif
+        if (exists) then
            call dataset_shape(dset_name)
            if (rank == 2) then
-              ! rank=2 -> Read real config values
               allocate( dims(2) )
               dims = [SIZE(f,1), SIZE(f,2)]
-              if (any(dims_file(1:2) /= dims)) call conf_h5_error("dataset 'configuration' does not fit the fields")
+           elseif (rank == 3) then
+              allocate( dims(3) )
+              dims = [2, SIZE(f,1), SIZE(f,2)]
+           else
+              call conf_h5_error("dataset 'configuration' does not fit the fields")
+           endif
+           if (any(dims_file(1:rank) /= dims)) call conf_h5_error("dataset 'configuration' does not fit the fields")
+           if (size(f,kind=int64) == 0) then
+              ! Do not form a C address from an empty complex array.
+              deallocate(dims)
+           elseif (rank == 2) then
+              ! Read real config values
               allocate(f_tmp_real(dims(1), dims(2)))
               CALL h5ltread_dataset_double_f(file_id, dset_name, f_tmp_real, dims, hdferr)
               if (hdferr /= 0) call conf_h5_error("dataset 'configuration' cannot be read")
               f(:,:) = f_tmp_real(:,:)
               deallocate(dims, f_tmp_real)
-           elseif (rank == 3) then
+           else
               ! Read complex config values
-              allocate( dims(3) )
-              dims = [2, SIZE(f,1), SIZE(f,2)]
-              if (any(dims_file(1:3) /= dims)) call conf_h5_error("dataset 'configuration' does not fit the fields")
               !Open the  dataset.
               CALL h5dopen_f(file_id, dset_name, dset_id, hdferr)
               if (hdferr /= 0) call conf_h5_error("dataset 'configuration' cannot be opened")
@@ -408,8 +450,6 @@
               f(:,:) = f_tmp_cplx(:,:)
               deallocate(dims, f_tmp_cplx)
               CALL h5dclose_f(dset_id, hdferr)
-           else
-              call conf_h5_error("dataset 'configuration' does not fit the fields")
            endif
         endif
         ! Optional extra state of Langevin/HMC runs; files without it are valid

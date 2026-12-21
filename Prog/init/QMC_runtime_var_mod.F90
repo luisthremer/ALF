@@ -401,6 +401,12 @@ Module QMC_runtime_var
                 write(error_unit,*) "Error: N_walkers must be >= 1, got ", N_walkers
                 CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
             endif
+            ! Also called immediately after the broadcast. All parameter sets
+            ! must enter the same seed distribution and restart collectives.
+            if (tempering_enabled .and. N_walkers > 1) then
+                write(error_unit,*) "Error: N_walkers > 1 is not supported (yet) in tempering builds."
+                CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+            endif
         end subroutine check_walker_count
 
         !--------------------------------------------------------------------
@@ -446,17 +452,8 @@ Module QMC_runtime_var
                 write(output_unit,*) "Global_moves are all .False. in the parameter file."
             endif
 
+            call check_walker_updates()
             call check_walker_count()
-            if ( N_walkers > 1 ) then
-                call check_walker_updates()
-                ! The tempering exchange is not per walker yet.
-                if (tempering_enabled) then
-                   write(error_unit,*) "Error: N_walkers > 1 is not supported (yet) in tempering builds."
-                   CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
-                endif
-                ! device builds: the backends that support walker groups are checked in gpu_state_setup
-            endif
-
 
             call lock_QMC_runtime_settings()
             

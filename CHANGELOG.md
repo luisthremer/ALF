@@ -1,5 +1,29 @@
 # Log of backward compatibility changes and critical bugs
 
+### 2026-12-20 Random generator selection (#340)
+
+The acceleration file accepts `rng = "auto"` (default) or `rng = "fortran"` for public runs.
+Both keep the existing Fortran generator on every backend. The `info` file now records
+the request, effective generator, stream and state versions, input mode and selection
+reason. Philox remains internal until complete checkpoint support is available.
+Versioned markers in otherwise legacy input are rejected to prevent a false continuation.
+
+### 2026-12-20 Partial restart inventories (#368)
+
+A missing `confin_0` could start a fresh run even when another expected walker
+had a checkpoint. ALF now checks each expected owner before initialising any
+stream. To continue, supply a complete set in one format per parameter folder.
+For a fresh run, keep all previous inputs separately. The legacy checkpoint
+formats and the mapping of complete input sets are unchanged.
+
+Some runtimes accepted incomplete text seed words or repeated the previous
+field after a null item. HDF5 could round or saturate a seed on conversion.
+ALF now checks each text word and field, including the end of the record
+and any optional cache. HDF5 seed values must be integers within the native
+range. A zero-field HDF5 run no longer ignores a saved configuration with
+incompatible dimensions. ALF stops before using an incompatible record.
+To resume, use a complete, undamaged checkpoint from a compatible runtime.
+
 ### 2026-12-20 Text restart of type-4 fields (#382)
 
 Some Fortran runtimes rounded the continuous imaginary part of type-4 fields when writing

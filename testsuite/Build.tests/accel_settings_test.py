@@ -58,6 +58,13 @@ class AccelSettings(unittest.TestCase):
         self.assertEqual(dead, ["setting Gpu_num is declared but read by no Accel_get_*",
                                 "setting Gpu_real is declared but read by no Accel_get_*"])
 
+    def test_text_setting_requires_a_reader(self):
+        path = "Prog/init/choice.F90"
+        write(self.root, path, "call Accel_declare_text('rng', 'auto', ACCEL_STABLE)\n")
+        self.assertIn(path + ": setting rng is declared but read by no Accel_get_*", chk.dead_settings(self.root))
+        write(self.root, "Prog/init/read.F90", "call pick(Accel_get_text('RNG'))\n")
+        self.assertFalse(any("setting rng " in line for line in chk.dead_settings(self.root)))
+
     def test_testsuite_is_not_scanned(self):
         write(self.root, "Prog/init/setup.F90", "x = Accel_get_str('My_slot'); n = Accel_get_int('Block_size')\n")
         write(self.root, "testsuite/t.F90", "call Accel_declare_int('s', 'v', 'test_n', 3, 1, 10)\n")

@@ -9,6 +9,8 @@ times, git data and the timed N_delay are ignored, and so is the DEVICE COVERAGE
 lines from its own first line (dashes, "DEVICE COVERAGE", dashes) to its own closing line (dashes only); a first line
 without a closing line is no box, nothing after it is dropped. The box is an
 account of the build, not a result; a reference commit without it and a head with it must not differ because of it.
+When crossing the introduction of the RNG setting, require its five exact default-report lines in the new info.
+Every old line still compares as before. Two builds with the setting use the ordinary comparison.
 
 Usage: strict_s1.py --ref <commit> [--head <commit>] [--work <dir>] [--jobs N] [--allow-change]
 Exit 0: identical (or differences allowed); 1: a run differs; 2: build or run failed.
@@ -119,7 +121,19 @@ def info_lines(p):
     return out + [l for l in box if not VARY.search(l)]
 
 
-def differ(a, b):
+def default_rng_info(lines):
+    """Expand the earlier implicit default for these fresh GNU noMPI text runs (#368)."""
+    start = lines.index(" ------------------------------ GPU INFO ------------------------------\n")
+    end = lines.index(" ----------------------------------------------------------------------\n", start + 1)
+    return (lines[:end] + [' rng                  = "auto"               (untuned default)\n', lines[end],
+                            " RNG requested=auto effective=fortran stream=1 state=1\n",
+                            " RNG mode=fresh input=none reason=initial policy\n",
+                            " RNG owner=parameter group and logical walker\n",
+                            " RNG output=legacy-text, legacy files cannot verify runtime or remapped IDs\n"]
+            + lines[end + 1:])
+
+
+def differ(a, b, *, expect_rng=False):
     out = []
     for root, _, files in os.walk(a):
         for f in files:
@@ -130,7 +144,10 @@ def differ(a, b):
             if not os.path.exists(fb):
                 out.append(f + " (missing)")
             elif f == "info":
-                if info_lines(fa) != info_lines(fb):
+                expected = info_lines(fa)
+                if expect_rng:
+                    expected = default_rng_info(expected)
+                if expected != info_lines(fb):
                     out.append(f)
             elif not filecmp.cmp(fa, fb, shallow=False):
                 out.append(f)
@@ -158,6 +175,10 @@ def main():
             print(f"strict_s1: build of {tag} ({commit}) FAILED, see {log}")
             return 2
     src = os.path.join(trees["head"], "Scripts_and_Parameters_files", "Start")
+    policy = "Prog/init/rng_selection_mod.F90"
+    expect_rng = not os.path.isfile(os.path.join(trees["ref"], policy)) and os.path.isfile(os.path.join(trees["head"], policy))
+    if expect_rng:
+        print("strict_s1: requiring the exact fresh Fortran default report added in #368")
     bad = 0
     for name, (model, scheme, nd) in CASES.items():
         runs = {}
@@ -170,7 +191,7 @@ def main():
                 print(f"strict_s1: {name} ({tag}) exited with {rc}, see {d}/stdout.txt")
                 return 2
             runs[tag] = d
-        diff = differ(runs["ref"], runs["head"])
+        diff = differ(runs["ref"], runs["head"], expect_rng=expect_rng)
         print(f"  {name:16s} {'IDENTICAL' if not diff else 'DIFF ' + ' '.join(diff)}")
         bad += bool(diff)
     if bad and a.allow_change:

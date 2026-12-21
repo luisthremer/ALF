@@ -58,7 +58,7 @@
        Public Fields, Fields_in, Fields_out
        Public Fields_init
        Public Field_Phi, Field_Gama
-       Public Chain_seed, Validate_field_input, field_input_t
+       Public Chain_seed, Validate_field_input, Stage_field_input, Field_input_origin, field_input_t
 
        Private
 
@@ -75,6 +75,9 @@
           private
           Character(64) :: FILE_TG, FILE_TG_H5, FILE_info
           Logical :: LCONF, LCONF_H5
+          ! Owned only until this particular legacy record is installed.
+          Type(Fields) :: saved
+          Integer, allocatable :: words(:)
        End Type field_input_t
 
     Contains
@@ -109,14 +112,16 @@
 
 !-------------------------------------------------------------------
       !> @brief Resolve a legacy input without allocating fields, seeding or drawing.
-      !> @details All local inputs are resolved before installing any walker.
-      !> Width one retains the world-wide agreement before the seed distribution.
-      Subroutine Validate_field_input(source, Group_Comm, parameter_group, logical_id, several)
+      !> @details Agree once per rank on fresh or continued and once per group on the format.
+      !> Additional local owners use that first decision even if the directory changes.
+      Subroutine Validate_field_input(source, Group_Comm, parameter_group, logical_id, skip_agreement, first)
         Type(field_input_t), intent(out) :: source
         Integer, intent(in) :: Group_Comm, parameter_group, logical_id
-        Logical, intent(in) :: several
+        Logical, intent(in) :: skip_agreement
+        Type(field_input_t), intent(in), optional :: first
         Integer :: ISIZE, IRANK, irank_g, igroup, ich, n_have, my_have
         Character(64) :: File1, File1_h5
+        Logical :: plain, binary
 
         ! Without MPI: one rank, group 0
         ISIZE   = comm_world_size()
@@ -131,8 +136,13 @@
         write(FILE1_H5,  '(A,A)') trim(FILE1)  , ".h5"
         write(source%FILE_TG_H5,'(A,A)') trim(source%FILE_TG), ".h5"
 
-        INQUIRE (FILE=File1, EXIST=source%LCONF)
-        INQUIRE (FILE=File1_h5, EXIST=source%LCONF_H5)
+        If (present(first)) then
+           source%LCONF = first%LCONF
+           source%LCONF_H5 = first%LCONF_H5
+        Else
+           Inquire(file=File1,exist=source%LCONF)
+           Inquire(file=File1_h5,exist=source%LCONF_H5)
+        Endif
         IF (source%LCONF .and. source%LCONF_H5) THEN
            write(error_unit,*) "ERROR: Both plain text configuration file confin_0 and HDF5 file confin_0.h5 exists."
            write(error_unit,*) "   Delete one of them to remove ambiguity, program aborted!"
@@ -140,7 +150,7 @@
         ENDIF
         ! Rank 0 sends the seeds of the ranks that start fresh (below): all ranks must agree on whether the run starts
         ! fresh, else the receivers wait for ever (ticket #176: parameter set added to a restarted run).
-        if (.not. several) then
+        if (.not. skip_agreement) then
            my_have = 0
            if (source%LCONF .or. source%LCONF_H5) my_have = 1
            CALL comm_allreduce_sum_i4(my_have, n_have, comm_world())
@@ -162,13 +172,75 @@
               Call comm_barrier(comm_world())
               CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
            endif
+           If (hdf5_enabled .and. comm_size(Group_Comm)>1) then
+              Call comm_allreduce_sum_i4(merge(1,0,source%LCONF_H5), n_have, Group_Comm)
+              If (n_have/=0 .and. n_have/=comm_size(Group_Comm)) then
+                 Write(error_unit,*) 'ERROR: inconsistent restart formats within a parameter group'
+                 Flush(error_unit)
+                 Call Terminate_on_error(ERROR_FIELDS,__FILE__,__LINE__)
+              Endif
+           Endif
         endif
         If (.not. hdf5_enabled .and. source%LCONF_H5) then
            write(error_unit,*) "ERROR: HDF5 configuration file confin_0.h5 exists, even though program is compiled"
            write(error_unit,*) "   without HDF5! You cannot mix up HDF5 runs with non-HDF5 runs, program aborted!"
            Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
         Endif
+        Inquire(file=source%FILE_TG, exist=plain)
+        Inquire(file=source%FILE_TG_H5, exist=binary)
+        If ((plain .neqv. source%LCONF) .or. (binary .neqv. source%LCONF_H5)) then
+           Write(error_unit,'(a)') 'ERROR: incomplete restart inventory or inconsistent formats at '//trim(source%FILE_TG)
+           Flush(error_unit)
+           Call Terminate_on_error(ERROR_FIELDS,__FILE__,__LINE__)
+        Endif
       end Subroutine Validate_field_input
+
+      !> @brief Read one legacy input before any owner draws, retaining exactly the data checked.
+      !> @details Storage is transferred to the walker after model initialisation. A fresh run allocates nothing here.
+      Subroutine Stage_field_input(source, N_op, N_tau)
+        Type(field_input_t), intent(inout) :: source
+        Integer, intent(in) :: N_op, N_tau
+        If (.not.(source%LCONF .or. source%LCONF_H5)) return
+        Call source%saved%make(N_op,N_tau,shared=.true.)
+        Call Read_checkpoint(source%saved,source%FILE_TG,source%FILE_TG_H5,source%LCONF_H5,source%words)
+        Call Fields_test(source%saved)
+      End Subroutine Stage_field_input
+
+      !> @brief Summarise the validated inventory without transferring ownership.
+      !> @details All expected records must be staged, or none for a fresh start.
+      Subroutine Field_input_origin(sources, continuation, binary)
+        Type(field_input_t), intent(in) :: sources(:)
+        Logical, intent(out) :: continuation,binary
+        Integer :: iw
+        If (size(sources)==0) Call Terminate_on_error(ERROR_FIELDS,__FILE__,__LINE__)
+        binary = sources(1)%LCONF_H5
+        continuation = sources(1)%LCONF .or. binary
+        Do iw=1,size(sources)
+           If ((allocated(sources(iw)%words) .neqv. continuation) .or. &
+                & (allocated(sources(iw)%saved%f) .neqv. continuation) .or. &
+                & (sources(iw)%LCONF_H5 .neqv. binary)) then
+              Write(error_unit,*) 'ERROR: incomplete restart inventory'
+              Call Terminate_on_error(ERROR_FIELDS,__FILE__,__LINE__)
+           Endif
+        Enddo
+      End Subroutine Field_input_origin
+
+      Subroutine Read_checkpoint(sigma, text_file, h5_file, binary, words)
+        Type(Fields), intent(inout) :: sigma
+        Character(64), intent(in) :: text_file, h5_file
+        Logical, intent(in) :: binary
+        Integer, allocatable, intent(out) :: words(:)
+        If (hdf5_enabled) Call io_hdf5_open()
+        If (binary) then
+           Call Fields_read_conf_h5(sigma,h5_file,words)
+        Else
+           If (hdf5_enabled) then
+              Write(error_unit,*) "WARNING: READING plain text configuration file confin_0 even though HDF5 support is compiled in."
+              Write(error_unit,*) "   This feature is only for switching from plain text to HDF5, please do not mix up both formats!"
+           Endif
+           Call Fields_read_conf(sigma,text_file,words)
+        Endif
+      End Subroutine Read_checkpoint
 
 
 
@@ -207,7 +279,7 @@
       Subroutine Fields_in(this,Group_Comm,rng,Initial_field,chain,n_chains,input)
 
         Implicit none
-        Type(field_input_t), Intent(in), optional :: input
+        Type(field_input_t), Intent(inout), optional :: input
         Type(field_input_t) :: source
 
         Class (Fields)        , INTENT(INOUT) :: this
@@ -232,30 +304,23 @@
         If (present(chain)) ich = chain
         FILE_seeds = "seeds"
         If (present(input)) then
+           If (allocated(input%words)) then
+              Call move_alloc(input%saved%f,this%f)
+              Call move_alloc(input%saved%restart_cache,this%restart_cache)
+              Call rng%restore(input%words,igroup,ich)
+              Deallocate(input%words)
+              this%from_checkpoint = .true.
+              return
+           Endif
            source = input
         else
            Call Validate_field_input(source, Group_Comm, igroup, ich, present(chain))
         endif
-            LNEW = .false.
-            IF (hdf5_enabled) THEN
-               CALL io_hdf5_open()
-               IF (source%LCONF_H5) THEN
-                  CALL Fields_read_conf_h5(this, source%FILE_TG_H5, SEED_VEC)
-               elseif (source%LCONF) THEN
-                  write(error_unit,*) "WARNING: READING plain text configuration file confin_0 even though HDF5 support is compiled in."
-                  write(error_unit,*) "   This feature is only for switching from plain text to HDF5, please do not mix up both formats!"
-                  CALL Fields_read_conf(this, source%FILE_TG, SEED_VEC)
-               ELSE
-                  LNEW = .true.
-               ENDIF
-            ELSE
-               IF (source%LCONF) THEN
-                  CALL Fields_read_conf(this, source%FILE_TG, SEED_VEC)
-               ELSE
-                  LNEW = .true.
-               ENDIF
-            ENDIF
-            IF (LNEW) THEN
+            LNEW = .not.(source%LCONF .or. source%LCONF_H5)
+            If (.not.LNEW) then
+               Call Read_checkpoint(this,source%FILE_TG,source%FILE_TG_H5,source%LCONF_H5,SEED_VEC)
+            Else
+               If (hdf5_enabled) Call io_hdf5_open()
                if (present(chain)) then
                   SEED_IN = Chain_seed(FILE_seeds, chain, n_chains)
                else
@@ -433,57 +498,74 @@
 !> Name of file from which to read configuration and random seed \endverbatim
 !--------------------------------------------------------------------
         SUBROUTINE Fields_read_conf(this, filename, SEED_VEC)
+            Use, intrinsic :: iso_fortran_env, only: int64
             IMPLICIT NONE
 
             Class (Fields)    , INTENT(INOUT) :: this
             CHARACTER (LEN=64), intent(in)    :: filename
 
-            INTEGER                :: K, I, NT, I1, ios
+            INTEGER                :: K, I, NT, I1, ios, n, comma
             Integer, allocatable, intent(out) :: SEED_VEC(:)
+            Integer(int64) :: file_size
+            Logical :: finished, have_cache
             Real (Kind=Kind(0.d0)) :: X
-            Character (len=256)    :: line
+            Character (len=256)    :: line, detail
 
             CALL GET_SEED_LEN(K)
             ALLOCATE(SEED_VEC(K))
 
-            OPEN (UNIT = 10, FILE=filename, STATUS='OLD', ACTION='READ')
-            READ(10,*) SEED_VEC
+            Open(unit=10,file=filename,status='old',action='read',iostat=ios,iomsg=detail)
+            If (ios/=0) Call unreadable('input')
+            Call Read_words(SEED_VEC)
             DO NT = 1,SIZE(this%f,2)
                DO I = 1,SIZE(this%f,1)
                   IF (this%t(I) == 1 .or.  this%t(I) == 2) then
-                     Read(10,*)  I1
+                     Call Next_record('field',line)
+                     I1 = Native_integer(trim(line),'field')
                      this%f(I,NT) = cmplx(real(I1,kind(0.d0)), 0.d0,kind(0.d0))
                   elseif (this%t(I) == 3)   then
-                     Read(10,*)  X
+                     Call Next_record('field',line)
+                     If (.not.Complete_real(line)) Call unreadable('field')
+                     Read(line,*,iostat=ios,iomsg=detail) X
+                     If (ios/=0) Call unreadable('field')
                      this%f(I,NT) = cmplx(X,0.d0,kind(0.d0))
                   elseif (this%t(I) == 4)   then
-                     Read(10,*)  this%f(I,NT)
+                     Call Next_record('field',line)
+                     n = len_trim(line)
+                     comma = index(line,',')
+                     If (line(1:1)/='(' .or. line(n:n)/=')' .or. comma<=2 .or. comma>=n-1) Call unreadable('field')
+                     If (.not.Complete_real(line(2:comma-1)) .or. .not.Complete_real(line(comma+1:n-1))) &
+                          & Call unreadable('field')
+                     Read(line,*,iostat=ios,iomsg=detail) this%f(I,NT)
+                     If (ios/=0) Call unreadable('field')
                   Endif
                ENDDO
             ENDDO
             ! More values than fields: a confin of a larger lattice or of more time slices would be used in part
             ! An optional block "#restart_cache", n, n values follows the configuration (written for Langevin/HMC runs).
-            DO
-               READ(10,'(A)',IOSTAT=ios) line
-               IF (ios /= 0) EXIT
-               IF (trim(adjustl(line)) == "#restart_cache") THEN
-                  READ(10,*,IOSTAT=ios) K
-                  IF (ios /= 0 .or. K < 0) THEN
-                     write(error_unit,'(A,A,A)') "Fields_read_conf: ", trim(filename), " has a damaged #restart_cache block"
-                     CALL Terminate_on_error(ERROR_FIELDS,__FILE__,__LINE__)
-                  ENDIF
-                  if (allocated(this%restart_cache)) deallocate(this%restart_cache)
-                  ALLOCATE(this%restart_cache(K))
-                  DO I = 1,K
-                     READ(10,*,IOSTAT=ios) this%restart_cache(I)
-                     IF (ios /= 0) THEN
-                        write(error_unit,'(A,A,A)') "Fields_read_conf: ", trim(filename), " has a damaged #restart_cache block"
-                        CALL Terminate_on_error(ERROR_FIELDS,__FILE__,__LINE__)
-                     ENDIF
-                  ENDDO
-                  CYCLE
-               ENDIF
-               IF (len_trim(line) > 0) THEN
+            have_cache=.false.
+            Do
+               Call Next_record('trailer',line,finished)
+               If (finished) exit
+               If (line=="#restart_cache") then
+                  If (have_cache) Call unreadable('cache')
+                  have_cache=.true.
+                  Call Next_record('cache',line)
+                  K=Native_integer(trim(line),'cache')
+                  ! Each item needs at least one character in the input.
+                  Inquire(unit=10,size=file_size,iostat=ios,iomsg=detail)
+                  If (ios/=0) Call unreadable('cache')
+                  If (K<0 .or. K==huge(K) .or. (file_size>=0 .and. K>file_size)) Call unreadable('cache')
+                  If (allocated(this%restart_cache)) deallocate(this%restart_cache)
+                  Allocate(this%restart_cache(K),stat=ios,errmsg=detail)
+                  If (ios/=0) Call unreadable('cache')
+                  Do I=1,K
+                     Call Next_record('cache',line)
+                     If (.not.Cache_value(line)) Call unreadable('cache')
+                     Read(line,*,iostat=ios,iomsg=detail) this%restart_cache(I)
+                     If (ios/=0) Call unreadable('cache')
+                  Enddo
+               Else
                   write(error_unit,'(A,A,A,I0,A,I0,A)') "Fields_read_conf: ", trim(filename), &
                        & " has more values than the ", SIZE(this%f,1), " x ", SIZE(this%f,2), &
                        & " fields of this run (another lattice size or Beta?)"
@@ -491,6 +573,159 @@
                ENDIF
             ENDDO
             CLOSE(10)
+          Contains
+            ! List-directed input alone accepts nulls and slash without assigning
+            ! a value, and discards anything after the last requested item.
+            Subroutine Next_record(item,row,at_end)
+              Character(*), intent(in) :: item
+              Character(*), intent(out) :: row
+              Logical, intent(out), optional :: at_end
+              Integer :: j, used
+              If (present(at_end)) at_end=.false.
+              Do
+                 Read(10,'(A)',advance='no',size=used,iostat=ios,iomsg=detail) row
+                 If (present(at_end) .and. is_iostat_end(ios) .and. used==0) then
+                    at_end=.true.
+                    return
+                 Endif
+                 If (ios==0) detail='record too long'
+                 If (.not.is_iostat_eor(ios)) Call unreadable(item)
+                 ! A zero-length record can leave the preceding buffer intact.
+                 ! Never count its contents as a word, field or cache value.
+                 If (used==0) cycle
+                 Do j=1,used
+                    If (row(j:j)==achar(9)) row(j:j)=' '
+                 Enddo
+                 If (len_trim(row)>0) exit
+              Enddo
+              row=adjustl(row)
+              detail='malformed record'
+            End Subroutine Next_record
+
+            ! Some list readers accept a null real, a prefix or an extra component.
+            ! Check a complete decimal before conversion. A three-digit exponent
+            ! can have a sign without an E in legacy output.
+            Pure Logical Function Complete_real(token)
+              Character(*), intent(in) :: token
+              Character(*), parameter :: digits='0123456789'
+              Integer :: j, last
+              Logical :: point, have_digit
+              Complete_real=.false.
+              j=verify(token,' ')
+              If (j==0) return
+              last=len_trim(token)
+              If (scan(token(j:j),'+-')/=0) j=j+1
+              point=.false.
+              have_digit=.false.
+              Do while (j<=last)
+                 If (scan(token(j:j),digits)/=0) then
+                    have_digit=.true.
+                 Elseif (token(j:j)=='.' .and. .not.point) then
+                    point=.true.
+                 Else
+                    exit
+                 Endif
+                 j=j+1
+              Enddo
+              If (.not.have_digit) return
+              If (j<=last) then
+                 If (scan(token(j:j),'EeDd')/=0) j=j+1
+                 If (j>last) return
+                 If (scan(token(j:j),'+-')/=0) j=j+1
+                 If (j>last) return
+                 If (verify(token(j:last),digits)/=0) return
+              Endif
+              Complete_real=.true.
+            End Function Complete_real
+
+            ! A complete nonfinite cache value still triggers the existing
+            ! Langevin/HMC rebuild. A missing value or a second item is invalid.
+            Pure Logical Function Cache_value(row)
+              Character(*), intent(in) :: row
+              Character(8) :: name
+              Integer :: j, code
+              Cache_value=Complete_real(row)
+              If (Cache_value) return
+              j=1
+              If (scan(row(1:1),'+-')/=0) j=2
+              If (len_trim(row)-j+1>len(name)) return
+              name=row(j:)
+              Do j=1,len_trim(name)
+                 code=iachar(name(j:j))
+                 If (code>=iachar('A') .and. code<=iachar('Z')) name(j:j)=achar(code+iachar('a')-iachar('A'))
+              Enddo
+              Cache_value=name=='nan' .or. name=='inf' .or. name=='infinity'
+            End Function Cache_value
+
+            ! Some runtimes silently narrow out-of-range list-directed integers.
+            ! Bound the decimal input before conversion, including the native minimum.
+            Integer Function Native_integer(token,item)
+              Character(*), intent(in) :: token, item
+              Integer(int64) :: value
+              Integer :: first
+              If (len(token)==0) Call unreadable(item)
+              first=1
+              If (scan(token(:1),'+-')/=0) first=2
+              If (first>len(token) .or. verify(token(first:),'0123456789')/=0) Call unreadable(item)
+              Do while (first<len(token))
+                 If (token(first:first)/='0') exit
+                 first=first+1
+              Enddo
+              If (len(token(first:))>range(0)+1) Call unreadable(item)
+              Read(token,*,iostat=ios,iomsg=detail) value
+              If (ios/=0) Call unreadable(item)
+              If (value>huge(0) .or. value < -int(huge(0),int64)-1) Call unreadable(item)
+              Native_integer=int(value)
+            End Function Native_integer
+
+            ! The writer may wrap the vector across several records. Finish
+            ! checking the last record even when all native words are present.
+            Subroutine Read_words(words)
+              Integer, intent(out) :: words(:)
+              Character(max(256,32*size(words))) :: row
+              Integer :: filled, first, j, copies, star
+              Logical :: need_word
+              filled=0
+              need_word=.true.
+              Do while (filled<size(words))
+                 Call Next_record('seed',row)
+                 first=1
+                 Do j=1,len_trim(row)+1
+                    If (row(j:j)==' ' .or. row(j:j)==',') then
+                       If (first<j) then
+                          copies=1
+                          star=index(row(first:j-1),'*')
+                          If (star/=0) then
+                             If (scan(row(first:first),'+-')/=0) Call unreadable('seed')
+                             copies=Native_integer(row(first:first+star-2),'seed')
+                             first=first+star
+                          Endif
+                          If (copies<1 .or. copies>size(words)-filled) Call unreadable('seed')
+                          words(filled+1:filled+copies)=Native_integer(row(first:j-1),'seed')
+                          filled=filled+copies
+                          need_word=.false.
+                       Endif
+                       If (row(j:j)==',') then
+                          If (need_word) Call unreadable('seed')
+                          need_word=.true.
+                       Endif
+                       first=j+1
+                    Endif
+                 Enddo
+              Enddo
+              If (need_word) Call unreadable('seed')
+            End Subroutine Read_words
+
+            Subroutine unreadable(item)
+              Character(*), intent(in) :: item
+              If (item=='cache') then
+                 Write(error_unit,'(a)') 'Fields_read_conf: '//trim(filename)//' has a damaged #restart_cache block'
+              Else
+                 Write(error_unit,'(a)') 'Fields_read_conf: invalid legacy '//item//' in '//trim(filename)//' '//trim(detail)
+              Endif
+              Flush(error_unit)
+              Call Terminate_on_error(ERROR_FIELDS,__FILE__,__LINE__)
+            End Subroutine unreadable
         END SUBROUTINE Fields_read_conf
 !--------------------------------------------------------------------
         !> Reads seed and configuration from an HDF5 file (the file access is in io_adapter_mod).
