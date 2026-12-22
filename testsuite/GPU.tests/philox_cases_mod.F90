@@ -271,7 +271,8 @@ Contains
     If (fault=='c2') inject=2
     If (fault=='c3') inject=3
     Call require(inject/=1 .and. inject/=3 .or. width>1,'control needs two lanes')
-    Call ensure_map(4,width,0,chain_group)
+    ! This kernel maps its own requests and results. It needs no resident
+    ! workspace, so we can test it even on a backend without a capacity query.
     Open(newunit=unit,file=path,status='old',action='read')
     number=0
     first_chunk=.true.

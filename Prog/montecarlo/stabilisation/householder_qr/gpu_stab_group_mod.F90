@@ -40,12 +40,12 @@ Module gpu_stab_group_mod
   Use accel_config_mod, only: Accel_get_log, Accel_get_str
   Use debug_config_mod, only: Debug_is
   Use accel_coverage_mod, only: Coverage_add, COV_ASSISTED
-  Use resident_layout_mod, only: resident_shape_t, Resident_add, Resident_error
+  Use resident_layout_mod, only: resident_shape_t, Resident_add, Resident_error, Resident_product
   Use device_memory_mod, only: residence, gs_norm, gs_sign, gs_check, gs_vectors, gs_gram, gs_work, &
        & gs_a, gs_b, gs_c, gs_tau, gs_d, gs_phase, gs_perm, gs_result, G_d, phase_d, &
        & udw_U, udw_V, udw_D, udw_det, udv_U, udv_V, udv_D, udv_det, Dev_resident_active, Dev_resident_member, &
        & Sync_to_device_i, Sync_to_host_r, Sync_skipped, Sync_to_host, Sync_to_device
-  Use linalg_mod, only: la_qrpp_order, la_not_finite, la_zgeqrf_batch, la_zgemm_batch, la_ztrsm_batch, &
+  Use linalg_mod, only: la_decompose_q_members, la_qrpp_order, la_not_finite, la_zgeqrf_batch, la_zgemm_batch, la_ztrsm_batch, &
        & la_zgetrf_batch, la_device_sync, la_batch_workspace, la_batch_available, LA_BATCH_GROUP, LA_BATCH_HOST, LA_BATCH_SINGLE
   Use QDRP_mod, only: Pivot_phase
   Use UDV_State_mod, only: UDV_LAYOUT, UDV_State
@@ -71,7 +71,7 @@ Module gpu_stab_group_mod
   !> @details Method distinguishes individual calls, host loops and device batches.
   Type, public :: group_stab_stats_t
      Integer :: width=0, method=0
-     Integer(int64) :: qr=0, apply_q=0, gemm=0, trsm=0, lu=0
+     Integer(int64) :: qr=0, apply_q=0, member_q=0, gemm=0, trsm=0, lu=0
      Integer(int64) :: steps=0, exchange=0, decompose=0, cgr=0, tau_wrap=0
      Integer(int64) :: phase_checks=0
      Real(dp) :: phase_max=0.d0
@@ -93,8 +93,11 @@ Contains
     If (Accel_get_log('gpu_stab_bgs') .or. Accel_get_log('gpu_stab_bgs_cgr')) &
          & Call Resident_error('grouped stabilisation requires Householder QR')
     If (.not.la_batch_available() .and. Accel_backend()/='host') Call Resident_error('grouped QR unavailable')
+    ! Bound the largest leading dimension and stride before a backend workspace query.
+    If (Resident_product([s%n,s%n,s%width],1_int64)>huge(0)/merge(4,1,s%with_tau)) &
+         & Call Resident_error('size overflow in array index')
     s%with_stab=.true.
-    Call Resident_add(s%backend_bytes,la_batch_workspace(s%width))
+    Call Resident_add(s%backend_bytes,la_batch_workspace(s%width,s%n,s%with_tau))
     Call Coverage_add('stab_scheme','resident Householder QR',COV_ASSISTED, &
          & 'host stable sort of column norms, permutation sign, scale and precision checks, field phase and reconstruction')
     If (Accel_get_str('cgr_phase')=='lu' .or. Debug_is('cgr_phase_check','.true.')) &
@@ -703,7 +706,8 @@ Contains
   Subroutine decompose_group(n,nw,first,nf,e0,slot,gap,V)
     Integer, intent(in) :: n,nw,first,nf,e0,slot,gap
     Complex(dp), intent(inout) :: V(n,n,1+(nw-1)*gap)
-    Integer :: w,i,j,e,ne,k
+    Integer :: w,i,j,e,ne,k,failed
+    Logical :: individual_q
 
     ne=gap/2
     !$omp target teams distribute parallel do collapse(3) private(e) OMP_TARGET_TL
@@ -760,7 +764,15 @@ Contains
           Enddo
        Enddo
     Enddo
-    Call gpu_apply_q_group('L','N',n,nw,gs_a,gs_tau,gs_c)
+    ! A small change in U can be amplified over a full stabilisation interval.
+    ! Use the width-one device operation where requested, with no host copies.
+    Call la_decompose_q_members(n,nw,gs_a,gs_tau,gs_c,gs_work,individual_q,failed)
+    If (failed/=0) Call member_error('device UNMQR failed',first+(failed-1),nf)
+    If (individual_q) Then
+       counts%member_q=counts%member_q+nw
+    Else
+       Call gpu_apply_q_group('L','N',n,nw,gs_a,gs_tau,gs_c)
+    Endif
     !$omp target teams distribute parallel do collapse(3) OMP_TARGET_TL
     Do w=1,nw
        Do j=1,n

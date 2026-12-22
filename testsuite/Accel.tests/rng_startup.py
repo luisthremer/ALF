@@ -188,8 +188,9 @@ def main():
         auto = run("auto", "auto")
         explicit = run("explicit", "fortran")
         run("unknown", "fortran-extra", refuse="rng must be auto, fortran or philox", seeds=False)
-        # Philox runs where a whole-run test covers it (restart_philox.py); sequential MALA is not covered anywhere.
-        refused = dict(refuse="Philox is not tested with sequential",
+        # Sequential MALA can now start a Philox run. A legacy checkpoint still fixes
+        # the generator, even with experimental settings. Reject before touching output.
+        refused = dict(refuse="conflicts with the saved RNG", inputs=saved(reference),
                        model=dict(Continuous=".true.", Sequential_MALA=".true."), seeds=False)
         run("disabled", "philox", **refused)
         run("experimental", "philox", extra="allow_experimental = .true.\n", **refused)

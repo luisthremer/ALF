@@ -9,6 +9,8 @@
 // getri is new (gpu-port inverted with getrf + getrs).
 #include <sycl/sycl.hpp>
 #include <oneapi/mkl/lapack.hpp>
+#include <oneapi/mkl/blas.hpp>
+#include <omp.h>
 #include <complex>
 #include <cstdint>
 #include <cstdio>
@@ -44,6 +46,27 @@ template <class F> int guarded(const char *what, F &&f) {
   }
 }
 sycl::queue &Q() { return *g_q; }
+// For a batched factorization, LAPACK info in the outer exception is the
+// number of failures, not a pivot. Only a zero U diagonal is recoverable.
+template <class F> void factor_batch(int n, int count, int *info, F &&submit) {
+  try {
+    submit().wait_and_throw();
+  } catch (const lp::batch_error &e) {
+    const auto &ids = e.ids();
+    const auto &errors = e.exceptions();
+    if (ids.empty() || errors.size() != ids.size() || e.info() != (int64_t)ids.size()) throw;
+    for (size_t i = 0; i < ids.size(); ++i) {
+      auto id = ids[i];
+      if (!errors[i] || id < 0 || id >= count || info[id] != 0) throw;
+      try {
+        std::rethrow_exception(errors[i]);
+      } catch (const lp::computation_error &failure) {
+        if (failure.info() < 1 || failure.info() > n) throw;
+        info[id] = static_cast<int>(failure.info());
+      }
+    }
+  }
+}
 }  // namespace
 
 extern "C" {
@@ -116,6 +139,84 @@ int alfsh_zgetri_ws(int64_t n, int64_t lda, int64_t *ws) {
 }
 int alfsh_zgetri(int64_t n, void *a, int64_t lda, int64_t *ipiv, void *work, int64_t lwork) {
   return guarded("getri", [&] { lp::getri(Q(), n, (cd *)a, lda, ipiv, (cd *)work, lwork).wait_and_throw(); });
+}
+
+// Use the very same device as the OpenMP interop queue, including its
+// subdevice selection. Total memory alone is not a usable capacity bound.
+int alfsh_free_bytes(int64_t *bytes) {
+  return guarded("free_bytes", [&] {
+    auto d = Q().get_device();
+    if (!d.has(sycl::aspect::ext_intel_free_memory))
+      throw std::runtime_error("device free memory unavailable (enable ZES_ENABLE_SYSMAN before launch)");
+    auto available = d.get_info<sycl::ext::intel::info::device::free_memory>();
+    if (available > d.get_info<sycl::info::device::global_mem_size>() || available > INT64_MAX)
+      throw std::runtime_error("inconsistent free memory");
+    *bytes = static_cast<int64_t>(available);
+  });
+}
+
+// All operands are contiguous sections of a mapping. The first element can
+// itself be inside a larger array. Reject partial or split mappings.
+void *alfsh_span(const void *first, const void *last) {
+  int device = omp_get_default_device();
+  void *a = omp_get_mapped_ptr(first, device);
+  void *b = omp_get_mapped_ptr(last, device);
+  if (!a || !b || uintptr_t(b) - uintptr_t(a) != uintptr_t(last) - uintptr_t(first)) return nullptr;
+  return a;
+}
+
+int alfsh_gemm_batch(int ta, int tb, int m, int n, int k, const cd *alpha, const cd *a, int lda, int64_t sa,
+                     const cd *b, int ldb, int64_t sb, const cd *beta, cd *c, int ldc, int64_t sc, int count) {
+  return guarded("gemm_batch", [&] {
+    oneapi::mkl::blas::column_major::gemm_batch(Q(), tr(ta), tr(tb), m, n, k, *alpha, a, lda, sa, b, ldb, sb,
+                                                *beta, c, ldc, sc, count).wait_and_throw();
+  });
+}
+
+int alfsh_trsm_batch(int side, int trans, int n, const cd *a, int lda, int64_t sa, cd *b, int ldb,
+                     int64_t sb, int count) {
+  return guarded("trsm_batch", [&] {
+    oneapi::mkl::blas::column_major::trsm_batch(Q(), sd(side), oneapi::mkl::uplo::upper, tr(trans),
+                                                oneapi::mkl::diag::nonunit, n, n, cd(1), a, lda, sa,
+                                                b, ldb, sb, count).wait_and_throw();
+  });
+}
+
+// Each query takes the actual leading dimensions and strides. For QR, sc
+// denotes the stride of tau. All sizes are in complex elements.
+int alfsh_batch_ws(int op, int n, int lda, int64_t sa, int ldc, int64_t sc, int count, int64_t *ws) {
+  return guarded("batch_ws", [&] {
+    switch (op) {
+      case 1: *ws = lp::geqrf_batch_scratchpad_size<cd>(Q(), n, n, lda, sa, sc, count); break;
+      case 2: *ws = lp::getrf_batch_scratchpad_size<cd>(Q(), n, n, lda, sa, n, count); break;
+      case 3: *ws = lp::getri_batch_scratchpad_size<cd>(Q(), n, lda, sa, n, ldc, sc, count); break;
+      default: throw std::runtime_error("invalid factorization");
+    }
+    if (*ws < 0 || *ws > INT64_MAX / sizeof(cd)) throw std::runtime_error("invalid scratchpad size");
+  });
+}
+
+int alfsh_geqrf_batch(int n, cd *a, int lda, int64_t sa, cd *tau, int64_t st, int count, cd *work, int64_t lwork) {
+  return guarded("geqrf_batch", [&] {
+    lp::geqrf_batch(Q(), n, n, a, lda, sa, tau, st, count, work, lwork).wait_and_throw();
+  });
+}
+
+int alfsh_getrf_batch(int n, cd *a, int lda, int64_t sa, int64_t *piv, int count, cd *work, int64_t lwork, int *info) {
+  return guarded("getrf_batch", [&] {
+    factor_batch(n, count, info, [&] {
+      return lp::getrf_batch(Q(), n, n, a, lda, sa, piv, n, count, work, lwork);
+    });
+  });
+}
+
+int alfsh_getri_batch(int n, cd *a, int lda, int64_t sa, const int64_t *piv, cd *c, int ldc, int64_t sc,
+                      int count, cd *work, int64_t lwork, int *info) {
+  return guarded("getri_batch", [&] {
+    factor_batch(n, count, info, [&] {
+      return lp::getri_batch(Q(), n, a, lda, sa, piv, n, c, ldc, sc, count, work, lwork);
+    });
+  });
 }
 
 }  // extern "C"

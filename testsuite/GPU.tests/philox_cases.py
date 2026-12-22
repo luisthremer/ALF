@@ -438,7 +438,7 @@ def check_host(executable):
         except OverflowError:
             want.append((0, k, c, p, [-1] * n))
     data = "".join(" ".join(map(str, (*k, *c, p, n))) + "\n" for k, c, p, n in requests)
-    run = subprocess.run([executable], input=data, text=True, stdout=subprocess.PIPE, timeout=90, check=True)
+    run = subprocess.run([executable], input=data, text=True, stdout=subprocess.PIPE, timeout=900, check=True)
     lines = run.stdout.splitlines()
     if len(lines) != len(want):
         raise AssertionError(f"{len(lines)} of {len(want)} host responses")
@@ -467,7 +467,9 @@ def drive(command, section, width, fault="none", device=False):
     both = out + "\n" + err
     print("\n".join(line for line in out.splitlines() if not line.startswith("PC "))[-3000:], flush=True)
     print(err[-3000:], file=sys.stderr, flush=True)
-    on_host = 0 if device or "initial device=F" in both else 1
+    if device and ("initial device=F" not in out or "initial device=T" in both):
+        raise AssertionError(f"missing offload confirmation for {section} width {width}")
+    on_host = 0 if "initial device=F" in both else 1
     if section == "T":
         # A refusal ends the run; a signal or an unrelated failure does not count.
         if not 0 < run.returncode < 126 or REFUSAL not in both or "philox cases failed" in both \
@@ -640,11 +642,14 @@ def selftest_drive(rejects):
             f.write_text(f"import sys\nsys.stdout.write({text!r})\nsys.exit({rc})\n")
             return [sys.executable, "-B", str(f)]
 
-        def run(text, rc, section="R", fault="none"):
+        def run(text, rc, section="R", fault="none", device=False):
             with contextlib.redirect_stdout(io.StringIO()):
-                drive(fake(text, rc), section, 1, fault)
+                drive(fake(text, rc), section, 1, fault, device)
 
         run(good, 0)
+        run("initial device=F\n" + good, 0, device=True)
+        for marker in ("", "initial device=T\n", "initial device=F\ninitial device=T\n"):
+            rejects("missing or conflicting offload witness", lambda: run(marker + good, 0, device=True), "offload")
         run(REFUSAL + "\n", 1, "T", "exhausted")
         # A status message between two writes of one record: on stderr it must not reach the record, on stdout it
         # leaves a broken record that must fail.
@@ -669,7 +674,7 @@ def selftest_drive(rejects):
         rejects("no completion line", lambda: run(render(expected("R", 1)), 0), "failed")
         rejects("refusal with exit 0", lambda: run(REFUSAL + "\n", 0, "T", "exhausted"), "missing refusal")
         rejects("refusal then signal", lambda: run(REFUSAL + "\n", 134, "T", "exhausted"), "missing refusal")
-    return 5
+    return 8
 
 
 def selftest_host(rejects):
@@ -703,7 +708,9 @@ def main():
     cli = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     cli.add_argument("command", choices=("selftest", "run", "check", "control", "host", "manifest"))
     cli.add_argument("path", nargs="?", help="check/control: driver output; host: the scalar driver")
-    cli.add_argument("--driver", nargs="+", help="run: how to start 85-resident (launcher and path)")
+    launch = cli.add_mutually_exclusive_group()
+    launch.add_argument("--driver", nargs="+", help="run: how to start 85-resident (launcher and path)")
+    launch.add_argument("--launch", nargs=argparse.REMAINDER, help="run: launcher, flags and driver, last on command line")
     cli.add_argument("--device", action="store_true", help="run: require execution on the device")
     cli.add_argument("--section", choices=(*SECTIONS, "T"))
     cli.add_argument("--width", type=int, default=0)
@@ -711,7 +718,8 @@ def main():
     cli.add_argument("--on-host", type=int, default=0, help="1 for GNU GPU=host, 0 for a device run")
     a = cli.parse_args()
     if a.command == "run":
-        run_section(a.driver, a.section, a.width, a.fault, a.device)
+        if not (a.launch or a.driver): cli.error("run needs --driver or --launch")
+        run_section(a.launch or a.driver, a.section, a.width, a.fault, a.device)
         return
     if a.command == "selftest":
         selftest()

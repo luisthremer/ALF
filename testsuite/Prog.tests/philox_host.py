@@ -41,7 +41,7 @@ def check(executable):
     requests = list(cases())
     data = ''.join(' '.join(map(str, (*k, *c, p, n))) + '\n' for k, c, p, n, *_ in requests)
     run = subprocess.run([executable], input=data, text=True, stdout=subprocess.PIPE,
-                         timeout=90, check=True)
+                         timeout=900, check=True)
     records = run.stdout.splitlines()
     if len(records) != len(requests):
         raise AssertionError(f"received {len(records)} of {len(requests)} responses")

@@ -266,7 +266,8 @@ Contains
       ratio=Resident_product([s%nop],gpu_group_visits)
       If (gpu_group_ratios/=ratio.or.gpu_group_updates/=ratio.or.proposals/=ratio*s%width.or. &
            & gpu_group_wraps/=ratio*s%nfe) Call Resident_error('incomplete local updates')
-      If (b%steps/=2*intervals.or.b%cgr/=b%steps*s%nfe.or.b%qr/=2*(b%cgr+blocks).or.b%apply_q/=b%qr.or. &
+      If (b%steps/=2*intervals.or.b%cgr/=b%steps*s%nfe.or.b%qr/=2*(b%cgr+blocks).or. &
+           & (b%qr-b%apply_q)*s%width/=b%member_q.or. &
            & b%decompose/=b%cgr+blocks) Call Resident_error('incomplete stabilisation')
       If (m%eq/=eq*groups.or.m%tau/=(n+1_int64)*passes.or.m%flush/=bins) Call Resident_error('incomplete measurements')
       If (passes>0.and.(t%method/=method.or.t%width/=s%width)) Call Resident_error('unverified tau batch')
@@ -288,6 +289,10 @@ Contains
          & ' hops=',gpu_group_products,' dense_gemm=',gpu_group_gemms,' updates=',gpu_group_updates,' wraps=',gpu_group_wraps, &
          & ' apply_q=',b%apply_q,' stab_gemm=',b%gemm,' trsm=',b%trsm+t%trsm,' lu=',b%lu+t%lu,' inverse=',t%inverse,' tau_cgr=',t%cgr
     Call info_line(line)
+    If (b%member_q>0) Then
+       Write(line,'(a,i0)') 'GPU resident individual device calls unmqr=',b%member_q
+       Call info_line(line)
+    Endif
     Write(line,'(a,6(a,i0))') 'GPU resident measurements',' scalar=',m%scalar,' local=',m%vec,' corr=',m%corr, &
          & ' tau_corr=',m%tcorr,' reconstruction=',m%recon,' tau_solver_bytes=',t%bytes
     Call info_line(line)

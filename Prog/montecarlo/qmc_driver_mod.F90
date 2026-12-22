@@ -161,6 +161,20 @@ Module qmc_driver_mod
       Enddo
     end Subroutine Global_step
 
+    ! A sequential sweep leaves a device stack with different last bits from
+    ! the initial upload. Before the first force pass of a mixed bin, rebuild
+    ! from the fields on both uninterrupted and resumed Philox trajectories.
+    Subroutine Prepare_mixed_bin(walker, NSW)
+      Type(qmc_walker_t), intent(inout) :: walker
+      Integer, intent(in) :: NSW
+
+      If (NSW/=1 .or. .not.get_sequential()) return
+      If (.not.walker%rng%uses_philox()) return
+      If (.not.Forces_on_device_now(walker%device)) return
+      Call Langevin_HMC_Reset_storage(walker%cgr, walker%device, walker%sigma, walker%Phase, walker%GR, &
+           & walker%udvr, walker%udvl, walker%Stab_nt, walker%udvst)
+    End Subroutine Prepare_mixed_bin
+
     !> @brief One Langevin update (Langevin_update_walker) of every walker of the group.
     Subroutine Langevin_update(group, NSW)
       Type (qmc_walker_t), intent(inout) :: group(:)
@@ -178,6 +192,7 @@ Module qmc_driver_mod
       Integer,             intent(in)    :: NSW
       Integer :: iw
       Do iw = 1, size(group)
+         Call Prepare_mixed_bin(group(iw), NSW)
          Call HMC_update_walker(group(iw), NSW)
          Call Walker_assert_ready(group(iw))
       Enddo
@@ -189,6 +204,7 @@ Module qmc_driver_mod
       Integer,             intent(in)    :: NSW
       Integer :: iw
       Do iw = 1, size(group)
+         If (.not.get_HMC()) Call Prepare_mixed_bin(group(iw), NSW)
          Call MALA_update_walker(group(iw), NSW)
          Call Walker_assert_ready(group(iw))
       Enddo

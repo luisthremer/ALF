@@ -32,6 +32,7 @@ Program test_group_stabilisation
   Type(resident_shape_t) :: s
   Type(group_stab_stats_t) :: stats
   Character(32) :: mode
+  Integer(int64) :: member_calls
   Integer :: width,interval,nop,lo,hi,first,part,dir,pass,i,nst,f,fe,e,nf,nsteps,nwrap_tau
   Real(dp) :: green,phase,stack,unitary,det,guard,imaginary,residual,complex_phase
   Logical :: initial,with_tau
@@ -142,8 +143,15 @@ Program test_group_stabilisation
   Call require(stats%method==merge(LA_BATCH_SINGLE,merge(LA_BATCH_HOST,LA_BATCH_GROUP,initial),width==1),'batch method')
   Call require(stats%steps==nsteps .and. stats%cgr==nsteps*N_FL_eff,'CGR count')
   Call require(stats%decompose==(nsteps+nwrap_tau)*N_FL_eff,'decomposition count')
-  Call require(stats%qr==(2*nsteps+nwrap_tau)*N_FL_eff .and. stats%apply_q==stats%qr,'QR count')
-  Call require(stats%gemm==4*stats%decompose+6*stats%cgr .and. stats%trsm==stats%decompose+2*stats%cgr,'solve counts')
+#ifdef ALF_LA_ONEMKL
+  member_calls=stats%decompose*width
+#else
+  member_calls=0
+#endif
+  Call require(stats%member_q==member_calls,'individual device Q count')
+  Call require(stats%qr==(2*nsteps+nwrap_tau)*N_FL_eff .and. stats%apply_q==stats%qr-member_calls/width,'QR count')
+  Call require(stats%gemm==4*stats%decompose+6*stats%cgr-3*(member_calls/width) .and. &
+       & stats%trsm==stats%decompose+2*stats%cgr-member_calls/width,'solve counts')
   Call require(stats%exchange==nsteps-2*owners/width,'stack exchanges')
   Call require(stats%lu==merge(nsteps*N_FL_eff,0,mode=='two-lu' .or. mode=='check'),'LU count')
   Call require(stats%phase_checks==merge(nsteps*N_FL_eff*width,0,mode=='check'),'phase comparison count')
