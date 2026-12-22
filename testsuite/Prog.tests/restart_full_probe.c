@@ -3,6 +3,7 @@
 
 /* Test program of restart_sets.py (#373): restart_kill.c must let every way a runtime may write a file fail.
    usage: restart_full_probe <write|pwrite|writev|fwrite|fputc|fflush> <path>. Exit 0 if every call reported success.
+   restart_sets.py also runs it with ALF_SHORT and ALF_GARBLE, where the calls succeed and the file is wrong.
    Linux only. */
 #define _GNU_SOURCE
 #include <fcntl.h>
@@ -22,7 +23,7 @@ int main(int argc, char **argv)
     if (*way == 'f') {
         FILE *f = fopen(argv[2], "w");
         if (!f) return 2;
-        if (!strcmp(way, "fputc")) bad |= fputc('0', f) == EOF;
+        if (!strcmp(way, "fputc")) for (int i = 0; i < 10; i++) bad |= fputc(text[i], f) == EOF;
         else bad |= fwrite(text, 1, 10, f) != 10;
         if (!strcmp(way, "fflush")) {
             /* the only report: the close that follows is not looked at */
