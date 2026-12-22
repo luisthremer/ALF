@@ -1,0 +1,75 @@
+#  Copyright (C) 2026 The ALF project. GPL v3 or later; see LICENSE and LICENSES/LicenseRef-ALF-additional-terms.txt.
+"""Produce a B14 build receipt from an unbuilt checkout, including the CTest helpers."""
+import argparse
+import json
+import os
+import platform
+import subprocess
+from pathlib import Path
+
+import science_run as runner
+from science_plan import require
+
+BUILDS = ("cpu", "mpi", "h5", "mh", "dev", "dh")
+
+
+def pristine(base, git):
+    # No --exclude-standard. Ignored stale objects and symlinks count too.
+    require(not git("ls-files", "--others") and not (base / "build").exists()
+            and not (base / "testsuite/check").exists(), f"{base}: need an unbuilt checkout")
+
+
+def inventory(base):
+    check = base / "testsuite/check"
+    paths = [base / "Prog/ALF.out", check / "CTestTestfile.cmake"]
+    paths.extend(p for p in check.glob("*.tests/*") if p.is_file() and
+                 (p.name == "CTestTestfile.cmake" or os.access(p, os.X_OK)))
+    return {str(p): runner.sha(p) for p in sorted(paths)}
+
+
+def receipt(base, commit, rtx):
+    require(not rtx or base.name in ("dev", "dh"), "unexpected device build")
+    git = runner.real_git(base)
+    runner.check_tree(git, commit)
+    short = git("log", "-1", "--format=%h")
+    require(commit.startswith(short) and f'#define GIT_COMMIT_HASH "{short}"' in
+            (base / "Prog/git.h").read_text().splitlines(), "wrong build commit")
+    return dict(commit=commit, host=platform.node(), rtx=rtx, files=inventory(base))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("name", choices=BUILDS)
+    parser.add_argument("commit")
+    parser.add_argument("--rtx", action="store_true")
+    args = parser.parse_args()
+    base = Path.cwd() / args.name
+    target = base.parent / (args.name + "-build.json")
+    require(not target.exists(), "build receipt exists")
+    git = runner.real_git(base)
+    runner.check_tree(git, args.commit)
+    runner.merged(git, args.commit, runner.REQUIRED)
+    pristine(base, git)
+    device = args.name in ("dev", "dh")
+    require(device or not args.rtx, "unexpected device build")
+    options = ["PGI" if args.rtx else "GNU", "MPI" if args.name in ("mpi", "mh") else "noMPI"]
+    if device:
+        options += ["DEBUG", "GPU=nvidia" if args.rtx else "GPU=host"]
+    if args.name in ("h5", "mh", "dh"):
+        options.append("HDF5")
+        fc = "pgfortran" if args.rtx else "gfortran"
+        tool = base / "testsuite/compiler-version"
+        subprocess.run([fc, "-o", tool, "config/get_compiler_version.F90"], cwd=base, timeout=40, check=True)
+        version = subprocess.check_output([tool], timeout=10, text=True).rstrip("\n")
+        h5 = Path(os.environ["ALF_HDF5_DIR"]) / version.translate(str.maketrans(" ,()", "____"))
+        require(all(os.access(h5 / "bin" / name, os.X_OK) for name in ("h5fc", "h5dump")), "need installed HDF5")
+    flags = "-DALF_MALA_TESTS=ON -DALF_EXACT_TESTS=ON" if args.name == "cpu" else ""
+    steps = ('source configure.sh "$@" NO-INTERACTIVE && make -j2 all && '
+             f'cmake -S testsuite -B testsuite/check {flags} && cmake --build testsuite/check -j2')
+    subprocess.run(["bash", "-c", steps, "_", *options], cwd=base, check=True, timeout=1800)
+    with target.open("x") as stream:
+        json.dump(receipt(base, args.commit, args.rtx), stream, sort_keys=True, indent=2)
+
+
+if __name__ == "__main__":
+    main()

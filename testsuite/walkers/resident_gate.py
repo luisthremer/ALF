@@ -223,8 +223,7 @@ def outputs(directory, rc, case, bins=2, owners=4, *, with_bins=False):
     text = (directory / "info").read_text() if (directory / "info").exists() else ""
     if rc or text.count("FIN TIME:") != 1 or (directory / "RUNNING").exists():
         raise ValueError(f"{directory.name} rc={rc}: {(directory / 'stdout').read_text()[-1600:]}")
-    files = {path.name for path in directory.glob("confout*") if path.stat().st_size}
-    require(files == {f"confout_{i}" for i in range(owners)}, f"wrong checkpoints {files}")
+    ref.restart.outputs(directory, owners)
     values = ref.read_outputs(directory, case.outputs, bins, cells=case.sites, tau_points=case.slices+1,
                               dtau=case.edits.get("Dtau", ref.COMMON["Dtau"]))
     return (text, values) if with_bins else text
