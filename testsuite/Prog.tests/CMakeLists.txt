@@ -130,7 +130,7 @@ add_test(NAME restart-text COMMAND ${Python3_EXECUTABLE} -I -S -B ${CMAKE_CURREN
          $<TARGET_FILE:restart-text-driver>)
 set_tests_properties(restart-text PROPERTIES TIMEOUT 180)
 # HDF5 codec and publication of #372; without HDF5 only the explicit refusal is checked.
-add_executable(restart-hdf5-driver restart_hdf5.F90 restart_hdf5_probe.F90 text_file_limit.c)
+add_executable(restart-hdf5-driver restart_hdf5.F90 text_file_limit.c)
 target_link_libraries(restart-hdf5-driver ${LIB_LIST})
 target_compile_options(restart-hdf5-driver PRIVATE "$<$<COMPILE_LANGUAGE:Fortran>:${FLAG_LIST}>")
 target_include_directories(restart-hdf5-driver PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
