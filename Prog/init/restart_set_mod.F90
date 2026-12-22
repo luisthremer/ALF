@@ -18,7 +18,7 @@ Module restart_set_mod
   Use fs_mod, only: File_digest, Sync_path, Rename_path, Remove_path, Read_file, Write_file
   Use comm_mod, only: comm_world, comm_world_rank, comm_world_size, comm_bcast, comm_allreduce_sum_i4, &
        &              comm_send, comm_recv, comm_barrier
-  Use program_variant_mod, only: Tempering_folder
+  Use program_variant_mod, only: Tempering_folder, tempering_enabled, parallel_params_enabled
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
   Use qmc_walker_mod, only: qmc_walker_t, Walker_assert_ready
   Use QMC_runtime_var, only: get_Langevin, get_HMC, get_sequential, get_Global_MALA_moves, get_N_HMC_sweeps, &
@@ -27,7 +27,7 @@ Module restart_set_mod
   Implicit none
   Private
   Public :: Set_import_receipt, Set_present, Set_input_file, Set_read_record, Set_identity, Set_start, Set_writes_v2, Set_publish_walkers
-  Public :: Set_check_manifests
+  Public :: Set_check_manifests, Set_check_unmoved
   Public :: set_owner_t
 
   Character(*), parameter :: magic = 'ALF-restart-manifest 1'
@@ -55,6 +55,52 @@ Contains
   Logical Function Set_present()
     Inquire(file='confin.manifest', exist=Set_present)
   End Function Set_present
+
+  !> @brief Refuse a fresh start beside a published set. Older scripts silently leave it in place.
+  !> @details World collective before creating RUNNING or writing anything in a parameter folder.
+  Subroutine Set_check_unmoved()
+    Character(256) :: problem
+    Logical :: refuse
+
+    problem = ''
+    If (comm_world_rank()==0) Call Check_output(problem)
+    refuse = problem/=''
+    Call comm_bcast(refuse,comm_world())
+    If (refuse) Call Stop_set(trim(problem))
+  End Subroutine Set_check_unmoved
+
+  ! A complete legacy input has walker 0 in every group. Leave mixed groups to the inventory checks.
+  Subroutine Check_output(problem)
+    Character(*), intent(inout) :: problem
+    Character(:), allocatable :: script, input
+    Integer :: g, max_groups
+    Logical :: there
+
+    Inquire(file=current, exist=there)
+    If (.not.there) return
+    If (Set_present()) return
+    ! The number of ranks per parameter set is not known yet. There is at most one group per rank.
+    max_groups = merge(comm_world_size(),1,tempering_enabled)
+    Do g = 0, max_groups-1
+       input = Tempering_folder(g)//'confin_0'
+       Inquire(file=input, exist=there)
+       If (there) return
+       Inquire(file=input//'.h5', exist=there)
+       If (there) return
+    Enddo
+    ! Do not suggest moving a damaged manifest into place as input.
+    Call Set_check_manifests(problem)
+    If (problem/='') then
+       problem = current//' or '//previous//' is damaged or empty. Restore the complete set from backup or start in a new folder.'
+       return
+    Endif
+    script = 'Start/out_to_in.sh'
+    If (tempering_enabled) script = 'Start_Tempering/out_to_in_temper.sh'
+    If (parallel_params_enabled) script = 'Start_PP/out_to_in_temper.sh'
+    problem = current//' but no input. To avoid repeated bins set ALF_DIR to this ALF source tree. Run here'//new_line('a') &
+         & //'bash "$ALF_DIR/Scripts_and_Parameters_files/'//script//'"'//new_line('a') &
+         & //'Use rng="auto" and Restart_import_configuration=.false. in all sets.'
+  End Subroutine Check_output
 
   !> @brief For a run that will publish sets: the manifests in the run folder must be readable. No communication.
   !> @details problem is set on world rank 0, so that the start is refused before anything is written. A damaged

@@ -221,14 +221,15 @@ def t_generation():
             rc, out = run(d)
             if rc in (0, None) or 'damaged or empty' not in out: bad.append(f'{what} {which}: rc={rc} {out[-300:]}')
             if snapshot(d) != before: bad.append(f'{what} {which}: files changed')
-    # A new Philox run publishes sets too. A run that writes plain checkpoints never reads these files.
-    for name, generator in (('damaged_philox', True), ('damaged_legacy', False)):
+    # A fresh start must refuse even an empty output manifest. A legacy continuation still ignores it.
+    for name, generator in (('damaged_philox', True), ('damaged_default', False), ('damaged_legacy', False)):
         d = folder(name, 'sequential')
         if generator: philox(d)
+        if name == 'damaged_legacy': ok(d); shift(d)
         (d / 'confout.manifest').write_text('')
         before = snapshot(d)
         rc, out = run(d)
-        if generator:
+        if name != 'damaged_legacy':
             if rc in (0, None) or 'damaged or empty' not in out: bad.append(f'{name}: rc={rc} {out[-300:]}')
             if snapshot(d) != before: bad.append(f'{name}: files changed')
         elif rc != 0 or (d / 'confout.manifest').read_text() != '': bad.append(f'{name}: rc={rc} {out[-300:]}')
@@ -618,6 +619,19 @@ KILLS = {
     'first': ('rename:confout.manifest.tmp:1', 0),              # first publication: no manifest yet
 }
 
+def t_kill_first_set():
+    """The first manifest was renamed just before the kill. The user has cleared the stale lock."""
+    d = folder('first_set', 'sequential'); philox(d)
+    killed(d, 'renamed:confout.manifest.tmp:1')
+    if not (d / 'confout.manifest').exists(): return ['first set was not published']
+    before = snapshot(d)
+    rc, out = run(d)
+    if rc in (0, None) or 'confout.manifest' not in out or 'out_to_in.sh' not in out:
+        return [f'after first publication: rc={rc}: {out[-500:]}']
+    if (d / 'RUNNING').exists() or snapshot(d) != before: return ['first publication: files changed']
+    shift(d); ok(d)
+    return [] if all(o['bins'] == '2' for o in manifest(d)) else ['did not continue the first set']
+
 def t_kills():
     """Every row of the table: the next run takes a complete set and continues it as the uninterrupted run does."""
     bad = []
@@ -821,7 +835,7 @@ TESTS = [(f'chain_{k}', lambda k=k: t_chain(k)) for k in KINDS if k != 'walkers2
 TESTS += [('script_reads_alf', t_script_reads_alf), ('refusals', t_refusals), ('counter_checks', t_counter_checks),
           ('way_out', t_way_out), ('owners', t_owners), ('generation', t_generation), ('full_library', t_full_library), ('full_disk', t_full_disk),
           ('damaged_write', t_damaged_write), ('no_fsync', t_no_fsync),
-          ('order', t_order), ('script_and_alf', t_script_and_alf), ('ways_out', t_ways_out), ('miscount', t_miscount), ('kills', t_kills),
+          ('order', t_order), ('script_and_alf', t_script_and_alf), ('ways_out', t_ways_out), ('miscount', t_miscount), ('kills', t_kills), ('kill_first_set', t_kill_first_set),
           ('kill_chain', lambda: t_kill_chain('sequential') + t_kill_chain('langevin')), ('schedules', t_schedules), ('import', t_import)]
 
 if a.sets: TESTS = [('sets_chain', t_sets_chain), ('sets_nbin', t_sets_nbin), ('sets_cpu_max', t_sets_cpu_max), ('sets_bin_fails', t_sets_bin_fails)]

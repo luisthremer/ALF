@@ -182,6 +182,59 @@ def split(name, setup, second=None, half=2):
 def snapshot(d): return sorted((str(f.relative_to(d)), f.read_bytes()) for f in d.rglob('*')
                                if f.is_file() and f.name not in ('info', 'info_git'))
 
+# out_to_in.sh and out_to_in_temper.sh of ddd7fa9a, as run folders still hold them: they know plain checkpoints only.
+OLD_MOVE = """  if [ -e confout_0.h5 ]; then
+    for file_out in confout_+([0-9]).h5; do mv "$file_out" "${file_out/out/in}"; done
+  elif [ -e confout_0 ]; then
+    for file_out in confout_+([0-9]); do mv "$file_out" "${file_out/out/in}"; done
+  fi
+"""
+OLD_OUT_TO_IN = 'shopt -s extglob\n' + OLD_MOVE
+OLD_OUT_TO_IN_TEMPER = 'shopt -s extglob\nout_to_in()\n{\n' + OLD_MOVE + '}\nfor i in Temp_*; do (cd "$i" && out_to_in); done\n'
+
+def t_before_setup():
+    """Neither model setup (Coulomb_Rep) nor the Temp_* directory probes may run before this refusal."""
+    d = (Setup() if a.sets else SETUPS['lrc']).write(TMP / 'before_setup', 1)
+    ok(d)
+    if a.sets:
+        for folder in FOLDERS: (d / folder / '.alf_dir_probe').write_text('kept')
+    else:
+        (d / 'Coulomb_Rep').unlink()
+    before = snapshot(d)
+    rc, out = run(d)
+    if rc in (0, None) or 'confout.manifest' not in out: return [f'before setup: rc={rc}: {out[-500:]}']
+    return [] if snapshot(d) == before else ['setup wrote files before refusing the published set']
+
+def t_old_script():
+    """A legacy script succeeds but moves nothing. Follow ALF's advice from the run root."""
+    d = Setup().write(TMP / 'old_script', 1); ok(d)
+    p = sp.run(['bash', '-c', OLD_OUT_TO_IN_TEMPER if a.sets else OLD_OUT_TO_IN],
+               cwd=d, capture_output=True, text=True, timeout=60)
+    if p.returncode or list(d.rglob('confin*')): return [f'old script: rc={p.returncode} {p.stderr[-300:]}']
+    script = {None: 'Start/out_to_in.sh', 'tempering': 'Start_Tempering/out_to_in_temper.sh',
+              'parallel_params': 'Start_PP/out_to_in_temper.sh'}[a.sets]
+    command = f'bash "$ALF_DIR/Scripts_and_Parameters_files/{script}"'
+    bad = []
+    for mode, rng, switch in [('original', 'philox', '.false.'), ('default', 'auto', '.false.'), ('import', 'auto', '.true.')]:
+        setup = Setup(var=f'Restart_import_configuration = {switch}')
+        setup.rng = f'rng = "{rng}"\n'
+        setup.write(d, 1)
+        before = snapshot(d)
+        rc, out = run(d)
+        if (rc in (0, None) or command not in out.splitlines()
+                or any(t not in out for t in ('confout.manifest', 'rng="auto"', 'Restart_import_configuration=.false.'))):
+            bad.append(f'{mode}: rc={rc} or missing recovery instructions: {out[-600:]}')
+        if snapshot(d) != before: return bad + [f'{mode}: refusal changed files or left RUNNING']
+    if bad: return bad
+    env = dict(os.environ, ALF_DIR=str(Path(OUT_TO_IN).resolve().parents[2]))
+    p = sp.run(['bash', '-ec', command], cwd=d, env=env, capture_output=True, text=True, timeout=60)
+    if p.returncode: return [f'{command}: rc={p.returncode} {p.stderr[-300:]}']
+    setup.var = 'Restart_import_configuration = .false.'
+    setup.write(d, 1)
+    ok(d)
+    whole = Setup().write(TMP / 'old_script_whole', 2); ok(whole)
+    return compare(d, whole, 'old script')
+
 def refused(name, setup, word):
     """A configuration without a passing test stops with its reason before anything changes."""
     d = setup.write(TMP / name, 1)
@@ -393,6 +446,7 @@ else:
     TESTS = [('fresh_blocks', t_fresh_blocks), ('import', t_import), ('conflict', t_conflict), ('queued', t_queued)]
     TESTS += [(f'split_{n}', lambda n=n: split(n, *SECOND[n])) for n in SECOND]
     TESTS.append(('spare', t_spare))
+if not a.device: TESTS += [('old_script', t_old_script), ('before_setup', t_before_setup)]
 if not a.device and not a.sets:
     TESTS += [(f'split_{n}', splits(n)) for n in SETUPS]
     TESTS += [(f'refused_{n}', lambda n=n: refused(f'refused_{n}', *REFUSED[n])) for n in REFUSED]

@@ -64,7 +64,7 @@ module qmc_init_mod
   Use iso_fortran_env, only: error_unit
   Use io_adapter_mod, only: hdf5_enabled, io_hdf5_bin_failed, io_hdf5_bin_keep, io_hdf5_bin_undo
   Use program_variant_mod, only: parallel_params_enabled
-  Use restart_set_mod, only: Set_writes_v2
+  Use restart_set_mod, only: Set_writes_v2, Set_check_unmoved
   Use rng_selection_mod, only: rng_selection_t
   Use qmc_setup_mod, only: Init_hdf5_file, Setup_model, Setup_walker_fields, Setup_update_schemes, Setup_continuous, Write_info_parameters, &
        &                   Write_info_start, Write_info_end, Setup_accel
@@ -213,8 +213,18 @@ contains
     Call comm_init()
   end Subroutine Start_parallel
 
-  !> @brief Prints the licence and creates the file RUNNING; stops if it exists (another or a crashed run).
+  !> @brief Check the existing lock and restart set before creating RUNNING or probing the parameter folders.
   Subroutine Claim_run_directory()
+    Call Check_run_directory()
+    Call Set_check_unmoved()
+    If (.not.is_root(comm_world())) return
+    open (unit=5, file='RUNNING', status='replace', action='write')
+    write (5,*) "ALF is running"
+    close (5)
+  End Subroutine Claim_run_directory
+
+  !> @brief Print the licence and stop if RUNNING exists (another or a crashed run).
+  Subroutine Check_run_directory()
     Logical :: run_file_exists
     If (.not. is_root(comm_world())) return
     write (*,*) "ALF Copyright (C) 2016 - " // ALF_YEAR // " The ALF project contributors"
@@ -243,12 +253,8 @@ contains
        else
           CALL Terminate_on_error(ERROR_RUNNING_FILE_FOUND,__FILE__,__LINE__)
        endif
-    else
-       open (unit=5, file='RUNNING', status='replace', action='write')
-       write (5,*) "ALF is running"
-       close (5)
     end if
-  end Subroutine Claim_run_directory
+  end Subroutine Check_run_directory
 
   !> @brief Deletes RUNNING: the run finished normally.
   Subroutine Release_run_directory()

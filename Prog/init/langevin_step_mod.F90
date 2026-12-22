@@ -106,9 +106,8 @@ Contains
        step = saved(1)%step
        found = .true.
     Else
-       problem = record//' is damaged or does not belong to '//input//'. Start again from the confin of the ' &
-            & //'interrupted run, or start a new run from the stored configuration with ' &
-            & //'Restart_import_configuration=.true.'
+       problem = record//' is damaged or does not belong to '//input//'. Before out_to_in.sh use the old confin ' &
+            & //'if available. After replacement only import into a clean run with Restart_import_configuration=.true.'
     Endif
   End Subroutine Step_record_resolve
 
