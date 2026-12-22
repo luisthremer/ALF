@@ -53,6 +53,8 @@ message = {
     "groupeq-skip": "missing measurement transfer",
     "group-unfinished": "unfinished proposal",
     "group-action": "local action",
+    "group-philox-input": "missing Philox request transfer",
+    "group-philox-output": "missing Philox result transfer",
     "group-skip": "missing transfer",
     "group-order": "unfinished proposal",
     "group-owner": "wrong local owner",

@@ -91,6 +91,10 @@ Module Random_Wrap
       Integer :: algorithm = 0
       Integer, allocatable :: words(:)
       Type(philox_t) :: philox
+      ! One confirmed vertex demand. Only the ordinary scalar API
+      ! consumes these draws and advances the event offset.
+      Real(Kind=Kind(0.d0)) :: queued(4) = 0.d0
+      Integer :: remaining = 0
       Integer :: parameter_group = -1, logical_id = -1
       Integer(int64) :: generation = 0, offset = 0, issued = 0, retired = 0
    Contains
@@ -104,6 +108,9 @@ Module Random_Wrap
       Procedure :: owns => Stream_owns
       Procedure :: position => Stream_position
       Procedure :: idle => Stream_idle
+      Procedure :: uses_philox => Stream_uses_philox
+      Procedure :: request => Stream_request
+      Procedure :: stage => Stream_stage
       Procedure :: uniform => Stream_uniform
       Procedure :: gaussian => Stream_gaussian
       Procedure :: choose => Stream_choose
@@ -489,10 +496,61 @@ Module Random_Wrap
        Stream_position = this%offset
      End Function Stream_position
 
-     !> @brief Report whether every prepared acceptance has been consumed.
+     !> @brief Identify the bound generator without copying or changing it.
+     Logical Function Stream_uses_philox(this)
+       Class(legacy_rng_t), intent(in) :: this
+       Stream_uses_philox = this%algorithm==RNG_PHILOX
+     End Function Stream_uses_philox
+
+     !> @brief Describe the exact demand for one local vertex without drawing.
+     !> @details A request encodes key, counter (including the owner), cursor
+     !> and uniform count. A pending decision or previous window prevents reuse.
+     Subroutine Stream_request(this,count,request,ok)
+       Class(legacy_rng_t), intent(in) :: this
+       Integer, intent(in) :: count
+       Integer(int64), intent(out) :: request(8)
+       Logical, intent(out) :: ok
+       Type(philox_state_t) :: state
+       ok = .false.
+       If (.not.this%uses_philox().or..not.this%idle()) return
+       If (count<0.or.count>size(this%queued)) return
+       If (this%offset>huge(this%offset)-count) return
+       If (.not.this%philox%available(2_int64*count)) return
+       Call this%philox%snapshot(state,ok)
+       If (ok) request = [state%key,state%counter,int(state%p,int64),int(count,int64)]
+     End Subroutine Stream_request
+
+     !> @brief Reserve a completed device window until its last draw is used.
+     !> @details Recheck the owner, cursor and demand. Snapshot and restore are
+     !> refused while a window or a prepared decision remains outstanding.
+     Subroutine Stream_stage(this,request,draws,ok)
+       Class(legacy_rng_t), intent(inout) :: this
+       Integer(int64), intent(in) :: request(8)
+       Real(Kind=Kind(0.d0)), intent(in) :: draws(:)
+       Logical, intent(out) :: ok
+       Integer(int64) :: current(8)
+       Integer :: n,i
+       Logical :: valid
+       ok = .false.
+       If (size(draws,kind=int64)>size(this%queued)) return
+       n = size(draws)
+       Call this%request(n,current,valid)
+       If (.not.valid) return
+       If (any(current/=request)) return
+       Do i=1,n
+          If (.not.Is_finite(draws(i))) return
+          If (draws(i)<=0.d0.or.draws(i)>=1.d0) return
+       Enddo
+       Call this%philox%advance(2*n,ok)
+       If (.not.ok) return
+       this%remaining = n
+       this%queued(1:n) = draws(n:1:-1)
+     End Subroutine Stream_stage
+
+     !> @brief Report whether every completed window and prepared acceptance has been consumed.
      Logical Function Stream_idle(this)
        Class(legacy_rng_t), intent(in) :: this
-       Stream_idle = this%issued==this%retired
+       Stream_idle = this%issued==this%retired .and. this%remaining==0
      End Function Stream_idle
 
      ! New callers can inspect a refusal. Existing callers must still stop.
@@ -509,6 +567,7 @@ Module Random_Wrap
      !> @details The largest odd numerator is 2**53-1. Conversion and scaling
      !> are exact, and both endpoints of the unit interval are excluded.
      Pure Real(Kind=Kind(0.d0)) Function Philox_uniform(words)
+       !$omp declare target
        Integer(int64), intent(in) :: words(2)
        Integer(int64) :: j
        j = ishft(words(1),20) + ishft(words(2),-12)
@@ -544,6 +603,13 @@ Module Random_Wrap
        Logical :: success
        If (this%algorithm/=RNG_PHILOX) then
           Call Draw_intrinsic(Stream_uniform,rng=this,ok=ok)
+          return
+       Endif
+       If (this%remaining>0) then
+          Stream_uniform = this%queued(this%remaining)
+          this%remaining = this%remaining-1
+          this%offset = this%offset+1
+          If (present(ok)) ok = .true.
           return
        Endif
        success = this%offset<huge(this%offset)
@@ -591,6 +657,11 @@ Module Random_Wrap
        Integer(int64) :: words(4)
        Real(Kind=Kind(0.d0)) :: spare
        Logical :: success
+       If (this%remaining/=0) then
+          value = 0.d0
+          Call Refuse_draw(ok)
+          return
+       Endif
        Call this%philox%take_spare(value,success)
        If (.not.success .and. this%offset<=huge(this%offset)-2) then
           staged = this%philox
