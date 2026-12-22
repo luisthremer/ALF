@@ -4,8 +4,10 @@ usage: restart_preflight.py <ALF.out> [--mpiexec <mpiexec>] [--only NAME ...]   
 With --tempering <Start_Tempering dir> (TEMPERING build) the tempering cases run instead.
 A refused start must: exit non-zero in time, print 'restart inventory:' and the owner or file, add or change
 nothing but info files, and leave no RUNNING. Exit code 1 if any case fails."""
-import argparse, hashlib, os, re, shutil, signal, subprocess as sp, sys, tempfile, time
+import argparse, hashlib, os, re, shutil, signal, sys, tempfile, time
 from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import proc_run
 
 ap = argparse.ArgumentParser()
 ap.add_argument('exe'); ap.add_argument('--mpiexec'); ap.add_argument('--mpiexec-flags', default='-n'); ap.add_argument('--tempering'); ap.add_argument('--only', nargs='*'); ap.add_argument('--keep')
@@ -39,12 +41,8 @@ Max_Force = 0.25, Delta_t_Langevin_HMC = 0.1
 """
 
 def run(d):
-    cmd = LAUNCH + [EXE]
-    try:
-        p = sp.run(cmd, cwd=d, capture_output=True, text=True, timeout=60, errors='replace')
-    except sp.TimeoutExpired:
-        return None, 'HANG'
-    return p.returncode, p.stdout + p.stderr
+    rc, out = proc_run.run(LAUNCH + [EXE], d, 60)    # a timeout leaves no rank behind
+    return (None, 'HANG') if rc is None else (rc, out)
 
 BASES = {}
 def base(kind):
