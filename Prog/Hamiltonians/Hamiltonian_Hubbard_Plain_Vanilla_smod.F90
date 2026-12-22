@@ -147,6 +147,7 @@
         procedure, nopass :: GR_reconstruction
         procedure, nopass :: GRT_reconstruction
         procedure, nopass :: write_parameters_hdf5
+        procedure, nopass :: model_identity
       end type ham_Hubbard_Plain_Vanilla
       
       !#PARAMETERS START# VAR_lattice

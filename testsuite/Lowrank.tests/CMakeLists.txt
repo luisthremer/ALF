@@ -237,6 +237,17 @@ if(Python3_FOUND)
                      ${CMAKE_CURRENT_BINARY_DIR}/continuous_runs)
     set_tests_properties(walkers-continuous PROPERTIES TIMEOUT 900 ENVIRONMENT "OMP_NUM_THREADS=1")
   endif()
+  # #373: the model identity changes with every model and update input, and only with those.
+  if(LOWRANK_BUILD STREQUAL "serial" AND NOT "${FLAG_LIST}" MATCHES "-D(HDF5|ALF_GPU|TEMPERING)")
+    add_executable(model-identity ${a3_dir}/model_identity.F90)
+    target_compile_options(model-identity PRIVATE ${FLAG_LIST})
+    target_include_directories(model-identity PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog
+      ${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules)
+    target_link_libraries(model-identity ${LOWRANK_UNIT_PROG_OBJS} ${LOWRANK_UNIT_HAM_OBJS} ${LIB_LIST})
+    add_test(NAME model-identity COMMAND ${Python3_EXECUTABLE} ${a3_dir}/model_identity.py $<TARGET_FILE:model-identity>
+             ${CMAKE_CURRENT_SOURCE_DIR}/../../Scripts_and_Parameters_files/Start ${CMAKE_CURRENT_BINARY_DIR}/model_identity_runs)
+    set_tests_properties(model-identity PROPERTIES TIMEOUT 600 ENVIRONMENT "OMP_NUM_THREADS=1")
+  endif()
   # T12: 4 walkers in one process = 4 separate runs, chain by chain (confout byte-identical, also after a restart);
   # in GPU builds this checks the device state per walker (gpu_walker_store / gpu_walker_load). Serial builds only, not
   # HDF5 (the gate compares the plain confout_<c> files).

@@ -1,0 +1,118 @@
+#!/usr/bin/env python3
+"""#373: the model identity changes with every model and update input and with nothing else.
+usage: model_identity.py <driver> <Start dir> <workdir>"""
+import os, re, shutil, subprocess as sp, sys, tempfile
+from pathlib import Path
+
+driver, start, work = (Path(a).resolve() for a in sys.argv[1:4])
+work.mkdir(parents=True, exist_ok=True)
+top = Path(tempfile.mkdtemp(dir=work))
+template = (start / 'parameters').read_text()
+env = dict(os.environ, OMP_NUM_THREADS='1')
+count = 0
+
+def change(text, settings):
+    """settings: {(namelist, name): value}"""
+    for (nl, name), value in settings.items():
+        m = re.search(r'(?ims)^&%s\b.*?^/' % nl, text)
+        assert m, nl
+        block, n = re.subn(r'(?im)^(\s*%s\s*=\s*)(".*?"|\'.*?\'|[^\s!]+)' % name, lambda g: g[1] + value, m[0])
+        if not n: block = m[0][:-1] + '%s = %s\n/' % (name, value)
+        text = text[:m.start()] + block + text[m.end():]
+    return text
+
+def identity(settings):
+    global count
+    d = top / str(count); d.mkdir(); count += 1
+    (d / 'parameters').write_text(change(template, settings))
+    shutil.copy(start / 'seeds', d / 'seeds')
+    p = sp.run([str(driver)], cwd=d, env=env, capture_output=True, text=True, errors='replace', timeout=60)
+    if p.returncode: return 'RUN FAILED: ' + ' | '.join((p.stdout + p.stderr).split('\n')[-12:])[-600:]
+    text = (d / 'model_id').read_text()
+    shutil.rmtree(d)
+    return text
+
+small = {('VAR_lattice', 'L1'): '4', ('VAR_lattice', 'L2'): '4', ('VAR_Model_Generic', 'Beta'): '1.d0',
+         ('VAR_Hubbard_Plain_Vanilla', 'Beta'): '1.d0', ('VAR_Z2_Matter', 'Beta'): '1.d0'}
+hams = {
+    'Hubbard': {},
+    'Hubbard_Plain_Vanilla': {},
+    'tV': {},
+    'Kondo': {('VAR_lattice', 'Lattice_type'): '"Bilayer_square"'},
+    'LRC': {('VAR_lattice', 'Model'): '"LRC"'},
+    'Z2_Matter': {('VAR_lattice', 'Model'): '"Z2_Matter"', ('VAR_Z2_Matter', 'Theta'): '1.d0'},
+    'Spin_Peierls': {('VAR_Model_Generic', 'N_FL'): '1'},
+}
+# Another valid value of each parameter; None: the model accepts no second value.
+other = {'model': '"x"', 'lattice_type': '"Honeycomb"', 'l1': '6', 'l2': '6', 'n_sun': '4', 'phi_x': '0.25d0',
+         'phi_y': '0.25d0', 'bulk': '.F.', 'n_phi': '1', 'dtau': '0.05d0', 'beta': '2.d0', 'checkerboard': '.F.',
+         'symm': '.F.', 'projector': '.T.', 'theta': '2.d0', 'n_fl': '2', 'mz': '.F.', 'continuous': '.T.',
+         'adiabatic': '.T.', 'n_part': '6'}
+# (hamiltonian, namelist.name) -> value where the general one is not valid; None: the model has no second value
+# (it refuses every other one or overwrites the input, so the identity rightly stays).
+special = {
+    ('Hubbard', 'var_model_generic.n_fl'): None,                 # fixed by Mz
+    ('tV', 'var_model_generic.n_fl'): None,                      # fixed by the model
+    ('Kondo', 'var_lattice.lattice_type'): '"Bilayer_honeycomb"',
+    ('Kondo', 'var_model_generic.n_fl'): None,
+    ('LRC', 'var_lattice.model'): None, ('Z2_Matter', 'var_lattice.model'): None,
+    ('Spin_Peierls', 'var_lattice.lattice_type'): None, ('Spin_Peierls', 'var_model_generic.n_sun'): None,
+    ('Spin_Peierls', 'var_model_generic.n_fl'): None, ('Spin_Peierls', 'var_model_generic.projector'): None,
+    ('Spin_Peierls', 'var_spin_peierls.ham_h'): None,
+    ('Hubbard_Plain_Vanilla', 'var_lattice.lattice_type'): None,
+    ('Z2_Matter', 'var_lattice.lattice_type'): None, ('LRC', 'var_model_generic.n_fl'): None,
+}
+
+def keys(text):
+    return [l.split('=')[0][2:] for l in text.splitlines() if l.startswith('p:')]
+
+bad = []
+for ham, fixed in hams.items():
+    base_set = dict(small, **{}) | fixed | {('VAR_ham_name', 'ham_name'): '"%s"' % ham}
+    base = identity(base_set)
+    if base.startswith('RUN'):
+        bad.append(f'{ham}: {base}'); continue
+    if identity(base_set) != base: bad.append(f'{ham}: a repeated run differs')
+    names = keys(base)
+    for key in names:
+        nl, name = key.split('.', 1)
+        value = special.get((ham, key), other.get(name, None))
+        if (ham, key) in special and value is None: continue
+        if value is None:                              # real couplings
+            old = re.search(r'p:%s=r:([0-9A-F]{16})' % re.escape(key), base)
+            if not old: bad.append(f'{ham}: no second value for {key}'); continue
+            value = '0.375d0'
+        nl_name = {'var_lattice': 'VAR_lattice', 'var_model_generic': 'VAR_Model_Generic'}.get(nl, 'VAR_' + nl[4:])
+        got = identity(base_set | {(nl_name, name): value})
+        if got.startswith('RUN'): bad.append(f'{ham}: {key}={value}: {got[:300]}')
+        elif got == base: bad.append(f'{ham}: {key}={value} does not change the identity')
+    print(ham, len(names), 'parameters:', ' '.join(names), flush=True)
+
+# Run-time settings, on the Hubbard model.
+base_set = dict(small) | {('VAR_ham_name', 'ham_name'): '"Hubbard"'}
+base = identity(base_set)
+def q(name, value): return {('VAR_QMC', name): value}
+for name, value in [('NSweep', '3'), ('NBin', '2'), ('CPU_MAX', '1.0'), ('Ltau', '0'), ('LOBS_ST', '2'),
+                    ('N_walkers', '2'), ('Unstable_threshold', '5.0')]:
+    if identity(base_set | q(name, value)) != base: bad.append(f'{name}={value} changes the identity')
+for name, value in [('Nwrap', '5'), ('Sequential', '.F.'), ('Propose_S0', '.T.'), ('Global_tau_moves', '.T.'),
+                    ('Global_moves', '.T.'), ('N_Global', '2'), ('Amplitude', '0.5d0')]:
+    if identity(base_set | q(name, value)) == base: bad.append(f'{name}={value} does not change the identity')
+window = base_set | q('Global_tau_moves', '.T.')
+if identity(window | q('Nt_sequential_end', '2')) == identity(window): bad.append('Nt_sequential_end is ignored')
+cont = base_set | {('VAR_Hubbard', 'Continuous'): '.T.', ('VAR_QMC', 'Sequential'): '.F.'}
+for scheme in ('Langevin', 'HMC'):
+    one = cont | q(scheme, '.T.')
+    base = identity(one)
+    if base.startswith('RUN'): bad.append(f'{scheme}: {base}'); continue
+    for name, value in [('Ltau', '0'), ('Max_Force', '1.5'), ('Delta_t_Langevin_HMC', '0.05')]:
+        if identity(one | q(name, value)) == base: bad.append(f'{scheme}: {name}={value} does not change the identity')
+    if identity(one | q('NBin', '2')) != base: bad.append(f'{scheme}: NBin changes the identity')
+ops = lambda s: [l for l in identity(s).splitlines() if l.startswith('ops=')]
+if ops(base_set) == ops(base_set | {('VAR_Hubbard', 'ham_T'): '0.5d0'}): bad.append('the digest ignores the hopping')
+
+print(count, 'runs')
+if bad:
+    print('\n'.join(bad)); sys.exit(1)
+shutil.rmtree(top)
+print('PASS: model identity')

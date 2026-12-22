@@ -73,6 +73,7 @@
         procedure, nopass :: Get_Delta_S0_global
         procedure, nopass :: S0
         procedure, nopass :: write_parameters_hdf5
+        procedure, nopass :: model_identity
       end type ham_Z2_Matter
 
       !#PARAMETERS START# VAR_lattice

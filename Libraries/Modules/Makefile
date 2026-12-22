@@ -16,6 +16,7 @@ SRCS = accel_config_mod.F90 \
 	device_memory_mod.F90 \
 	files_mod.F90 \
 	fs_mod.F90 \
+	identity_text_mod.F90 \
 	io_adapter_mod.F90 \
 	io_adapter_restart_smod.F90 \
 	iso8601_datetime_mod.F90 \

@@ -151,6 +151,7 @@
         procedure, nopass :: Global_move
         procedure, nopass :: Global_MALA_move
         procedure, nopass :: write_parameters_hdf5
+        procedure, nopass :: model_identity
       end type ham_Hubbard
 
       !#PARAMETERS START# VAR_lattice
