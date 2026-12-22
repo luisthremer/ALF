@@ -509,7 +509,8 @@ contains
 
   !> @brief The build's backend cannot run \p feature (in its Backend_install); \p reason is what the device path reports.
   !> Features asked today: device_required (a run without an OpenMP device stops the device path), stab3 (STAB3 layout on
-  !> the device), global_tau (global tau moves), walkers (N_walkers > 1), dimer_corr (device dimer correlation).
+  !> the device), global_tau (global tau moves), walkers (N_walkers > 1), dimer_corr (device dimer correlation),
+  !> philox (public runs with rng = "philox").
   Subroutine Accel_declare_limit(feature, reason)
     Character (len=*), intent(in) :: feature, reason
     If (n_lim == MAXL) Call fail_decl('too many backend limits')
