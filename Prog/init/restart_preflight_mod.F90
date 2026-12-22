@@ -119,9 +119,9 @@ Contains
 
   !> @brief A set import must not inherit plain checkpoints. On a later plain continuation
   !> all outputs must have been moved, even if an older complete input still exists.
-  Subroutine Restart_check_import_names(group, importing, problem)
+  Subroutine Restart_check_import_names(group, importing, published, retained, problem)
     Integer, intent(in) :: group
-    Logical, intent(in) :: importing
+    Logical, intent(in) :: importing, published, retained
     Character(*), intent(inout) :: problem
     Character(name_length), allocatable :: names(:)
     Character(:), allocatable :: folder
@@ -141,11 +141,17 @@ Contains
        If (names(i)(1:8)=='confout_') then
           Call Record_name('confin_'//names(i)(9:),record,canonical,binary,id)
        Else
-          If (.not.importing) cycle
+          If (.not.importing .and. .not.published) cycle
           Call Record_name(names(i),record,canonical,binary,id)
        Endif
        If (.not.record) cycle
-       If (importing) then
+       If (published .and. retained) then
+          problem = 'Unexpected plain checkpoint '//folder//trim(names(i))//' beside both manifests. ' &
+               & //'Verify the published set and archive the unrelated confout.manifest.import with its files.'
+       Else If (retained .and. importing) then
+          problem = 'Possible newer plain checkpoint '//folder//trim(names(i))//'. Check the bin and finish out_to_in. ' &
+               & //'Set Restart_import_configuration=.false. to continue, or import the plain inputs in a new folder.'
+       Else If (importing) then
           problem = 'Move away '//folder//trim(names(i))//' and all plain confin and confout files before import. ' &
                & //'Set Restart_import_configuration=.false. to continue, or import in a new folder.'
        Else
@@ -155,10 +161,12 @@ Contains
     Enddo
     If (importing) then
        Call Restart_check_import_folder(group,.true.,problem)
-    Else
+    Else If (.not.published) then
        Inquire(file=folder//'confin_0',exist=have_text)
        Inquire(file=folder//'confin_0.h5',exist=have_h5)
-       If (.not.have_text .and. .not.have_h5) problem = 'confout.manifest.import: no plain input after import.'
+       If (.not.have_text .and. .not.have_h5) problem = 'No plain input. Check plain output and run out_to_in first. ' &
+            & //'To retry, move measurements away and set Restart_import_configuration=.true. ' &
+            & //'To go back, restore old parameters and measurements and run mv confout.manifest.import confout.manifest'
     Endif
   End Subroutine Restart_check_import_names
 
@@ -249,7 +257,7 @@ Contains
     Character(*), intent(in) :: problem
     Character(name_length) :: message
     Integer :: n, rank, unit, ios
-    Logical :: running, have_previous, have_start, locked, have_import, published
+    Logical :: running, have_previous, have_start, locked, have_import
 
     Call comm_allreduce_sum_i4(merge(1,0,problem/=''), n, comm_world())
     If (n==0) return
@@ -264,12 +272,7 @@ Contains
        Inquire(file='confout.manifest.previous', exist=have_previous)
        Inquire(file='confout.manifest.start', exist=have_start)
        Inquire(file='confout.manifest.import', exist=have_import)
-       Inquire(file='confout.manifest', exist=published)
-       If (have_import .and. .not.published) then
-          Write(error_unit,'(a)') 'To import again, move unfinished measurements and plain checkpoints away and set', &
-               & 'Restart_import_configuration=.true. To go back, restore the old parameters and measurements and run', &
-               & 'mv confout.manifest.import confout.manifest'
-       Else If (have_previous .or. have_start) then
+       If (.not.have_import .and. (have_previous .or. have_start)) then
           Write(error_unit,'(a)') 'To go back, verify the backup and set aside later measurement bins first.'
           If (have_previous) Write(error_unit,'(a)') 'For the previous checkpoint, if complete:', &
                & 'mv confout.manifest.previous confout.manifest'

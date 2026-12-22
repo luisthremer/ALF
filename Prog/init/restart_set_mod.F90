@@ -37,6 +37,8 @@ Module restart_set_mod
   Character(*), parameter :: current = 'confout.manifest', previous = current//'.previous', saved_start = current//'.start'
 
   Character(*), parameter :: imported = current//'.import'
+  Character(*), parameter :: old_previous = imported//'.previous', old_start = imported//'.start'
+  Logical, save :: have_parked = .false.
   Logical, save :: have_current = .false., have_import = .false.
   Character(:), allocatable, save :: plain_guard
 
@@ -62,23 +64,65 @@ Contains
 
   !> @brief Agree on the sole restart-set input before choosing the startup path.
   !> @details A dangling link is a damaged manifest too. INQUIRE alone would miss it.
+  !> A recovery copy without the manifest is a run whose state was removed: never start fresh beside it.
   Logical Function Set_present()
     Character(256), allocatable :: names(:)
-    Integer :: n_found
+    Integer :: n_found, i
     Logical :: ok
 
-    Call List_directory('.',names,ok)
+    ! The listing fails if another program adds a file while it is read.
+    Do i = 1, 3
+       Call List_directory('.',names,ok)
+       If (ok) exit
+    Enddo
     Call comm_allreduce_sum_i4(merge(1,0,ok),n_found,comm_world())
     If (n_found/=comm_world_size()) Call Stop_set('cannot list the run folder')
     have_current = any(names==current)
     have_import = any(names==imported)
+    have_parked = any(names==old_previous .or. names==old_start)
     Call comm_allreduce_sum_i4(merge(1,0,have_current.or.have_import),n_found,comm_world())
     Set_present = n_found/=0
-    If (.not.Set_present) return
-    Call comm_allreduce_sum_i4(merge(1,0,have_current),n_found,comm_world())
-    If (n_found/=0 .and. n_found/=comm_world_size()) Call Stop_set('not every rank sees '//current)
-    Call comm_allreduce_sum_i4(merge(1,0,have_import),n_found,comm_world())
-    If (n_found/=0 .and. n_found/=comm_world_size()) Call Stop_set('not every rank sees '//imported)
+    If (Set_present) then
+       Call comm_allreduce_sum_i4(merge(1,0,have_current),n_found,comm_world())
+       If (n_found/=0 .and. n_found/=comm_world_size()) Call Stop_set('not every rank sees '//current)
+       Call comm_allreduce_sum_i4(merge(1,0,have_import),n_found,comm_world())
+       If (n_found/=0 .and. n_found/=comm_world_size()) Call Stop_set('not every rank sees '//imported)
+       Call comm_allreduce_sum_i4(merge(1,0,have_parked),n_found,comm_world())
+       If (n_found/=0 .and. n_found/=comm_world_size()) Call Stop_set('not every rank sees the import backups')
+       If (have_current .and. .not.have_import) then
+          ! Check BOTH pairs before moving either. INQUIRE alone misses dangling links.
+          ok = Backup_ready(previous,old_previous) .and. Backup_ready(saved_start,old_start)
+          Call comm_allreduce_sum_i4(merge(0,1,ok),n_found,comm_world())
+          If (n_found/=0) Call Stop_set('duplicate or dangling recovery copy. Check '//previous//' and '//saved_start &
+               & //' and their .import backups.')
+          return
+       Endif
+    Endif
+
+    ! Set_accept moves both recovery copies aside before renaming the current manifest.
+    ! Even .import cannot excuse a missing current beside .previous or .start.
+    ok = .not.any(names==previous .or. names==saved_start) .and. (Set_present .or. .not.have_parked)
+    Call comm_allreduce_sum_i4(merge(0,1,ok),n_found,comm_world())
+    If (n_found==0) return
+    If (have_current) Call Stop_set('unexpected recovery copy beside '//current//' and '//imported//'. Check the backups.')
+    Call Stop_set(current//' is missing beside its recovery copy '//previous//' or '//saved_start &
+         & //' or an import backup. To continue, restore it or rename a complete copy to '//current &
+         & //'. For a new run use a new folder.')
+
+  Contains
+
+    Logical Function Backup_ready(active,parked)
+      Character(*), intent(in) :: active, parked
+
+      Backup_ready = .true.
+      If (any(names==active)) then
+         Inquire(file=active,exist=Backup_ready)
+         If (any(names==parked)) Backup_ready = .false.
+      Else If (any(names==parked)) then
+         Inquire(file=parked,exist=Backup_ready)
+      Endif
+    End Function Backup_ready
+
   End Function Set_present
 
   !> @brief Validate the published set collectively before RUNNING, directory probes and model setup.
@@ -88,7 +132,7 @@ Contains
     Logical, intent(in) :: importing
     Type(set_owner_t), allocatable, intent(out) :: local(:)
     Type(restart_record_t) :: header
-    Type(set_owner_t), allocatable :: owners(:)
+    Type(set_owner_t), allocatable :: owners(:), source(:)
     Character(:), allocatable :: file, request
     Character(256) :: problem
     Integer :: iw, first_id, algorithm, n_import
@@ -100,13 +144,13 @@ Contains
     If (n_import/=0 .and. n_import/=comm_world_size()) problem = 'Restart_import_configuration differs between parameter sets'
     If (importing .and. have_current .and. have_import) &
          & problem = 'The import has published a set. Set Restart_import_configuration=.false. to continue.'
-    If (importing .or. .not.have_current) then
+    If (importing .or. have_import) then
        plain_guard = Tempering_folder(group)//'confout.import.partial'
        Inquire(file=plain_guard,exist=partial)
        If (partial .and. have_current) problem = 'Move away '//plain_guard//' from an interrupted plain run before importing.'
        If (partial .and. .not.importing) problem = 'Plain checkpoint interrupted during import. Restore a complete ' &
             & //'checkpoint or move unfinished files away and import again.'
-       Call Restart_check_import_names(group,importing,problem)
+       Call Restart_check_import_names(group,importing,have_current,have_import,problem)
     Endif
     If (n_per_rank>huge(0)/comm_world_size()) problem = 'walker inventory exceeds the logical ID range'
     Call Restart_refuse_unless_agreed(problem, before_lock=.true.)
@@ -118,6 +162,12 @@ Contains
        If (size(owners)/=comm_world_size()*n_per_rank) problem = incomplete
     Endif
     If (have_current .or. importing) Call Set_check_manifests(problem)
+    If (problem=='' .and. have_current .and. have_import) then
+       Call Read_manifest(imported,source,ok)
+       If (.not.ok) problem = imported//' is damaged or empty. Restore that backup or move it and its files aside.'
+       If (ok .and. minval(owners%generation)<=maxval(source%generation)) &
+            & problem = current//' must have a later generation than '//imported//'. Check the import source.'
+    Endif
     Call Restart_refuse_unless_agreed(problem, before_lock=.true.)
     ! With only .import, switch off requires the complete plain inventory in the same folders.
     If (.not.have_current .and. .not.importing) then
@@ -166,7 +216,10 @@ Contains
     If (problem/='' .or. comm_world_rank()/=0) return
     Call Check_one(previous)
     Call Check_one(saved_start)
-    If (have_current .and. have_import) Call Check_one(imported)
+    If (have_parked) then
+       Call Check_one(old_previous)
+       Call Check_one(old_start)
+    Endif
 
   Contains
 
@@ -190,17 +243,26 @@ Contains
     Logical :: ok
     Character(256) :: problem
 
-    If (.not.importing .and. .not.(have_current .and. have_import)) return
+    If (.not.importing .and. .not.(have_current .and. (have_import .or. have_parked))) return
     Call comm_barrier(comm_world())
     problem = ''
     If (comm_world_rank()==0) then
+       ok = .true.
        If (importing) then
-          ok = .true.
-          If (have_current) ok = Rename_path(current,imported)
+          If (have_current) then
+             Call Move_backup(previous,old_previous,ok)
+             Call Move_backup(saved_start,old_start,ok)
+             If (ok) ok = Rename_path(current,imported)
+          Endif
           If (ok) ok = Sync_path('.')
-       Else
+       Else If (have_import) then
           ok = Sync_path('.')
           If (ok) Call Finish_import(ok)
+       Else
+          ! Interrupted before the import rename, or the user explicitly restored the old run.
+          Call Move_backup(old_previous,previous,ok)
+          Call Move_backup(old_start,saved_start,ok)
+          If (ok) ok = Sync_path('.')
        Endif
        If (.not.ok) problem = 'cannot rename or sync '//imported//'. Check the manifests before restarting.'
     Endif
@@ -216,6 +278,23 @@ Contains
     Else
        have_import = .false.
     Endif
+
+  Contains
+
+    ! Both directions are repeatable after a kill. Never replace a different backup.
+    Subroutine Move_backup(from,to,success)
+      Character(*), intent(in) :: from, to
+      Logical, intent(inout) :: success
+      Logical :: there
+
+      If (.not.success) return
+      Inquire(file=from,exist=there)
+      If (.not.there) return
+      Inquire(file=to,exist=there)
+      success = .not.there
+      If (success) success = Rename_path(from,to)
+    End Subroutine Move_backup
+
   End Subroutine Set_accept
 
   !> @brief Guard plain checkpoints while .import exists. An interrupted write followed by the
@@ -684,6 +763,8 @@ Contains
           Call Include_manifest(previous)
           Call Include_manifest(saved_start)
           Call Include_manifest(imported)
+          Call Include_manifest(old_previous)
+          Call Include_manifest(old_start)
        Endif
        Call comm_bcast(state,comm_world())
        If (state(2)/=0) Call Stop_set('damaged or empty manifest. Nothing is published or removed.')
@@ -826,23 +907,34 @@ Contains
   ! World rank zero only. The new manifest is durable. Repeating any prefix is safe.
   Subroutine Finish_import(ok)
     Logical, intent(out) :: ok
-    Type(set_owner_t), allocatable :: source(:), published(:), old(:)
-    Logical :: there
+    Type(set_owner_t), allocatable :: source(:), published(:)
 
     Call Read_manifest(current,published,ok)
     If (.not.ok) return
     Call Read_manifest(imported,source,ok)
     If (.not.ok) return
-    Call Read_manifest(previous,old,there)
-    If (there) then
-       Call Prune(old,source,published)
-       ok = Remove_path(previous)
-       If (.not.ok) return
-    Endif
-    Call Read_manifest(saved_start,old,there)
-    If (there) Call Prune(old,source,published)
+    Call Retire(old_previous)
+    Call Retire(old_start)
+    If (.not.ok) return
     ok = Rename_path(imported,saved_start)
     If (ok) ok = Sync_path('.')
+
+  Contains
+
+    Subroutine Retire(path)
+      Character(*), intent(in) :: path
+      Type(set_owner_t), allocatable :: old(:)
+      Logical :: there
+
+      If (.not.ok) return
+      Inquire(file=path,exist=there)
+      If (.not.there) return
+      Call Read_manifest(path,old,ok)
+      If (.not.ok) return
+      Call Prune(old,source,published)
+      ok = Remove_path(path)
+    End Subroutine Retire
+
   End Subroutine Finish_import
 
   ! Discard a stale temporary name first. Writing through an alias could truncate a live file.

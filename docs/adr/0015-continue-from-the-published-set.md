@@ -14,20 +14,22 @@ scripts and startup rules for plain checkpoints.
 
 **Consequences.** A fresh run needs a new folder. An explicit configuration import can
 reuse a published set in place after removing measurements and plain checkpoints.
-Only after acceptance does rank zero rename the manifest to `confout.manifest.import`
-and sync the directory. This prevents a kill from making the old run current again or
-allowing a fresh start. A new published set wins even during rotation of the import
+Only after acceptance does rank zero set aside both recovery copies, rename the
+manifest to `confout.manifest.import` and sync the directory. This prevents a kill from
+making the old run current again or allowing a fresh start.
+A new published set wins even during rotation of the import
 source to `.start`. Plain output keeps the source separate until the user retires it.
 A temporary marker prevents ALF from reading a mixture of old and new inputs if a script
 moves a partial plain checkpoint. The recovery commands in the
 [publication protocol](../ai/DESIGN.md#checkpoint-selection-and-publication) leave later
 measurement bins in place. The walker and manifest formats are unchanged.
 
-**Reversal.** Revert the in-place import change first, then the direct restart merge
-(`b363700d`, mainline parent 1), keeping ADR 0014 and the codecs. Older builds ignore
-`.import`. Finish recovery with this build first, then copy only the desired complete
-checkpoint and matching measurements into a clean folder. To resume with the script-based
-build (`ad514d70`), use its matching script on the
+**Reversal.** Revert the in-place import change first, then the later commits that
+touch the direct start or its texts, newest first. PR 414 lists them. Revert the direct
+restart merge with `git revert -m 1 b363700d`, keeping ADR 0014 and the codecs.
+Older builds ignore `.import`. Finish recovery with this build first, then copy only the
+desired complete checkpoint and matching measurements into a clean folder.
+To resume with the script-based build (`ad514d70`), use its matching script on the
 published set before launching that build. Work on a copy with the current manifest and its
 listed files, parameters and matching measurements. Keep the recovery copies separately.
 In the other direction, a published set from that build works directly. If its script

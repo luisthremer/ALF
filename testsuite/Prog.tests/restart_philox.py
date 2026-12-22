@@ -444,9 +444,12 @@ def t_set_import():
 
 def t_plain_after_set():
     """Switch generators. Either copy of the script can move only the new, plain checkpoints."""
-    d = Setup().write(TMP / 'plain_after_set', 1)
+    d = Setup().write(TMP / 'plain_after_set', 2)
     ok(d)
     saved = (d / 'confout.manifest').read_bytes()
+    # Keep only generation 2 so a plain import publishing g1 cannot replace its files.
+    for f in named(d, 'confout.manifest.previous'): f.unlink()
+    (d / 'confout.manifest.previous').unlink()
     for f in measurements(d): (d / f).unlink()
     setup = Setup(var='Restart_import_configuration = .true.')
     setup.rng = 'rng = "fortran"\n'
@@ -462,8 +465,17 @@ def t_plain_after_set():
         rc, out = run(d)
         if rc in (0, None) or snapshot(d) != before or 'confout.manifest.import' not in out:
             bad.append(f'{move}: accepted stale inputs or started fresh: {out[-300:]}')
+        if 'out_to_in' not in out or 'mv confout.manifest.import' in out:
+            bad.append(f'{move}: finish out_to_in before offering rollback: {out[-500:]}')
         if move == 'old':
+            guard = d / FOLDERS[-1] / 'confout.import.partial'
+            guard.touch()
             sp.run(['bash', '-c', OLD_OUT_TO_IN_TEMPER if a.sets else OLD_OUT_TO_IN], check=True, cwd=d, timeout=60)
+            before = snapshot(d)
+            rc, out = run(d)
+            if rc in (0, None) or snapshot(d) != before or 'interrupted' not in out:
+                bad.append('old script bypassed the partial checkpoint guard')
+            guard.unlink()  # synthetic marker on a known complete output
         else:
             shift(d)
         rc, out = run(d)
@@ -471,6 +483,33 @@ def t_plain_after_set():
             bad.append(f'{move}: plain continuation failed: {out[-300:]}')
         for folder in FOLDERS:
             if 'input=legacy' not in (d / folder / 'info').read_text(): bad.append(f'{move}: no plain continuation')
+    # A later import must never offer the old fields as the source of the plain run.
+    shift(d)
+    for f in measurements(d): (d / f).unlink()
+    setup.var = 'Restart_import_configuration = .true.'
+    setup.write(d, 1)
+    before = snapshot(d)
+    rc, out = run(d)
+    if rc in (0, None) or snapshot(d) != before or 'newer plain' not in out or 'mv confout.manifest.import' in out:
+        bad.append(f'plain reimport: unsafe choice or advice: {out[-500:]}')
+
+    # A plain-to-Philox import after retiring the old source. Simulate an older
+    # executable that did not know about .import by putting it back after publication.
+    marker.unlink()
+    Setup(var=setup.var).write(d, 1)
+    (d / 'seeds').write_text(''.join(f'{seed + 1}\n' for seed in SEEDS))
+    ok(d)
+    Setup().write(d, 1)
+    marker.write_bytes(saved)
+    before = snapshot(d)
+    rc, out = run(d)
+    if rc in (0, None) or snapshot(d) != before or 'plain' not in out or (d / 'confout.manifest.start').exists():
+        bad.append(f'ancient .import treated as interrupted rotation: {out[-500:]}')
+    for f in d.rglob('confin_*'): f.unlink()
+    before = snapshot(d)
+    rc, out = run(d)
+    if rc in (0, None) or snapshot(d) != before or 'generation' not in out:
+        bad.append('a newer .import became the start of an older generation')
     return bad
 
 def t_plain_import():

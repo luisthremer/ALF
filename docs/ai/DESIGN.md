@@ -611,12 +611,12 @@ submodule: GCC 12 and 14 do not export a private contained procedure of the pare
 
 ### Checkpoint selection and publication
 
-All ranks agree on the presence of `confout.manifest` and `confout.manifest.import` in the
-run root (ADR 0015). The current manifest selects the only published set. Continuation
-ignores any old plain inputs beside it. Reject damage, never search by generation or select
-a recovery copy automatically. Without either manifest use the plain inventory, with
-exactly one legacy input per walker, canonical IDs starting at zero and one encoding per
-parameter set, or start fresh if no input is present.
+All ranks agree on the presence of `confout.manifest` (M) and `confout.manifest.import`
+(I) in the run root (ADR 0015). M selects the published set. When M stands alone,
+continuation ignores any old plain inputs. Reject damage, never search by generation
+or select a recovery copy automatically. Without either manifest or any recovery copy,
+use the plain inventory, with exactly one legacy input per walker, canonical IDs starting
+at zero and one encoding per parameter set, or start fresh if no input is present.
 
 Before creating `RUNNING`, probing the parameter directories or setting up the model,
 `Set_preflight` checks the manifest, file digests, record headers, walker counts and, for
@@ -644,40 +644,69 @@ For an import from a set, every participating folder must be clear of measuremen
 (`data.h5`, `*_scal`, `*_eq`, `*_tau`) and plain `confin_<id>` or `confout_<id>` files
 (including `.h5`). A script could otherwise promote old output to input for the new run.
 After validation and setup, before creating `data.h5` or taking measurements, all ranks
-meet. World rank zero renames the current manifest to `.import` and syncs the run folder.
-No rank proceeds on failure. A retry from `.import` syncs again. This leaves the source
-and its numbered files intact until the new run has a durable checkpoint.
+meet. World rank zero renames the old `.previous` and `.start`, if present, to
+`confout.manifest.import.previous` and `confout.manifest.import.start` in that order.
+It then renames M to I atomically and syncs the run folder. No rank proceeds on failure.
+A retry from I syncs again. The old numbered files stay intact through the first durable
+publication. With plain output the user keeps the backup until explicitly retiring it.
 
-In the table, M denotes `confout.manifest` and I denotes `confout.manifest.import`. Both versions of
-the move scripts handle only plain files. Assume the run has stopped, the user has checked
-the measurements against the last bin and cleared any stale `RUNNING` lock. In a separate
-directory copy M and its listed files unchanged, preserving parameter folders.
+This order keeps the missing-manifest check intact. If M is missing beside an active
+`.previous` or `.start`, refuse even if I exists. Once M has become I, neither old copy
+can be mistaken for a checkpoint of the new run. If M still exists alone, an accepted
+continuation restores each copy to its original name and syncs the folder. An accepted
+import completes the moves instead. Before moving either copy, reject a dangling
+backup or a pair with both names occupied. Neither direction overwrites a backup.
 
-| State on disk after interruption | Import switch | Next start |
+The table covers a process kill at each change of state. The suffixes below are relative
+to M. Both old and shipped move scripts act only on plain files. Assume the run has stopped,
+the user has checked measurements against the last bin and removed any stale `RUNNING`.
+A switch on requires new seeds and no measurement output in any participating folder.
+
+| State on disk after interruption | Switch off | Switch on |
 |---|---|---|
-| Old M, before the rename | off / on | Continue the old set / import after clearing measurements and plain files. |
-| I only, even before directory sync, no output | on / off | Retry the import / refuse and print the recovery command. |
-| I, measurements or even just the new `data.h5`, no plain input | either | Refuse. Move unfinished measurements away before retrying. |
-| I, partial numbered files or manifest temporary, no M | off / on | Refuse / retry after clearing measurements. Ignore unfinished generations. |
-| I and new M, even before sync or during pruning | off / on | Continue M and finish rotation / refuse and request switch off. |
-| New M, I renamed to `.start` | off / on with output | Continue M / refuse and request switch off. |
-| I, plain checkpoints still being written (`confout.import.partial`) | off | Refuse even if a script has moved the files. |
-| I, any plain output or a partial move | either | Refuse. Check completeness and finish the move for continuation. |
-| I, complete plain inputs after a move, no partial write | off / on | Continue those inputs / refuse to import beside plain files. |
+| Old M, before either backup move | Continue M. | Import M after clearing plain files. |
+| M, after moving `.previous` or `.start` aside | Restore either or both copies and continue M. | Finish setting copies aside and import M. |
+| M, partway through restoring copies or at the following directory sync | Finish restoring and continue M. | A continuation can already have created `data.h5`. Move it away before importing M. |
+| I, before or after directory sync or during setup cleanup, no plain or measurement files | Refuse, never start fresh. | Retry I. |
+| I, after creating `data.h5` or appending measurements, before the first checkpoint | Refuse without plain input. | Refuse until measurements are moved away. |
+| I, during numbered file writes, file or directory sync, the vote, or writing or syncing the temporary M | Refuse without plain input. | Ignore unfinished generations. Retry I after clearing measurements. |
+| New M and I, before or after directory sync | Continue M and finish rotation. | Refuse and request switch off. |
+| M and I, during pruning or after removal of either old backup | Finish rotation and continue M. | Refuse and request switch off. |
+| New M, I renamed to `.start`, before or after directory sync | Continue M. | Refuse while measurements remain. A subsequent clean import uses M. |
+| I, plain write marker present, before the first walker rename, between walkers, during step update or before marker removal | Refuse even after the script. | Retry I only after clearing measurements and all plain files. |
+| I, marker removed, plain output present or only partly moved | Refuse. Check the bin and finish `out_to_in` first. | Refuse. Plain output can be newer. |
+| I, complete plain inputs after a move, no marker or plain output | Continue the plain inputs. | Refuse even with measurements removed. Import the newer inputs separately or retire I first. |
+| I, next bin appended before the plain write marker, earlier complete input or output | Check for a repeated bin and move any complete output before continuing. | Refuse beside plain files or measurements. |
+| M missing beside an active backup, both M and I missing beside an import backup, or a duplicate or dangling backup before a move | Refuse. | Refuse. |
+| Both manifests with plain files, active recovery copies or M no newer than I | Refuse ambiguous rotation. | Refuse. |
 
-For a plain run retaining I, each group root creates `confout.import.partial` before
-any walker can replace an output file. Remove it only after all writers have finished,
-including the step record. Synchronise within a parallel parameter set, otherwise across
-the world. Without the marker a later kill after replacing only walker 0, followed by
-the script, could leave a complete set of input names with walker 1 still a bin behind.
-Until the move finishes, even a complete older input is unsafe. This protects against
-process interruption. Plain checkpoints still lack the durability guarantees of sets.
+**Why the plain marker is needed.** After a Fortran import, the script moves walkers 0
+and 1 to `confin_0` and `confin_1`. A continuation advances both walkers and appends a
+bin. It replaces `confout_0` and dies before replacing `confout_1`. An old job runs
+`out_to_in.sh` and moves only walker 0 over its input. There are now two valid inputs
+and no outputs, exactly the names of a complete move, but walker 1 is one bin behind.
+The same problem occurs if a later bin partly replaces an earlier bin's outputs.
+Neither the inventory nor a check for remaining output can detect this.
 
-When only I remains, move away unfinished measurements and plain files before retrying the import.
-To go back instead, restore the source parameters and measurements, switch import off and
-run `mv confout.manifest.import confout.manifest`. To retire the backup after a successful
-plain restart, archive the files named only by I and move I away last. Keep files
-referenced by any other manifest. Once I is gone an empty plain inventory starts fresh.
+While I is retained, each group root creates `confout.import.partial` in its own folder
+before any walker replaces output. The writers agree on creation and wait for all
+checkpoints and any Langevin step records before removing the marker. Synchronisation
+covers the world except for independent parallel parameter sets, which use their group.
+A failed bin exits before marker creation. A kill or error during a write leaves the
+marker intentionally. Neither move script matches it. An accepted retry from I removes
+it before starting either generator, after rejecting any remaining plain files and
+measurements. Ordinary plain runs never inspect, create or remove it. This guard covers
+process interruption only. It cannot undo a measurement append or guarantee durability
+of plain files after power loss.
+
+For a retry from I, move unfinished measurements and plain files away. To go back instead,
+set aside the new run's files including any partial marker, restore the original parameters
+and measurements, switch import off and run `mv confout.manifest.import confout.manifest`.
+To retire I after a verified plain restart, archive the numbered files named by I and
+its two backups, then the backups, then I last. Preserve any files another manifest names.
+With no remaining manifests or backups an empty plain inventory starts fresh.
+For a separate import copy just M and its listed files unchanged, preserving parameter
+folders, or supply plain inputs alone.
 
 #### Progress and publication
 
@@ -696,7 +725,8 @@ coordinate the `CPU_MAX` stop across ranks. A malformed manifest, including eith
 copy, blocks publication. The generation of a damaged copy cannot be trusted.
 
 1. For the first publication take one more than the maximum of zero, the generation being
-   continued and those in `confout.manifest`, `.import`, `.previous` and `.start`. Then increment
+   continued and those in `confout.manifest`, `.import`, `.previous`, `.start`,
+   `.import.previous` and `.import.start`. Then increment
    by one per completed bin. Only the manifest commits a generation.
 2. After measurement output and the bin checks, stage each numbered file, replacing any
    unfinished file at the chosen name. Check creation, writes, flush, close and readback.
@@ -708,9 +738,10 @@ copy, blocks publication. The generation of a damaged copy cannot be trusted.
    `confout.manifest.start`.
 4. Publish `confout.manifest` by atomic rename and sync its directory. Until the rename,
    any old current manifest selects the checkpoint. After it, the new one does.
-5. On the first publication after an import, retire the former run's `.previous` and
-   `.start` files, protecting the new generation and the import source. Remove the old
-   `.previous`, rename `.import` to `.start` and sync the directory. All these steps can
+5. On the first publication after an import, prune the files of `.import.previous` and
+   `.import.start` while each copy still names them. Protect the generations of both M
+   and I. Remove each obsolete copy after pruning it, then rename I to `.start` and
+   sync the directory. All these steps can
    be repeated after a kill. The next accepted continuation with both manifests first
    syncs the directory and finishes this rotation before publishing again.
 6. On the first publication of an ordinary continuation, retire the preceding segment's start files while
@@ -754,7 +785,7 @@ One `owner` line per walker of the run, fields separated by one blank, in this o
 
 The order of the `owner` lines carries no meaning. The folder is `.` for an ordinary run
 and `Temp_<group>` for tempering and parallel parameter sets. Use decimal IDs and generations
-without padding. For the current manifest and both backups the path is
+without padding. For the current manifest, I and their backups the path is
 `<folder>/confout_<id>.g<generation>[.h5]`. The suffix selects the extension.
 
 **Digest.** Use 64-bit FNV-1a over all file bytes. Start with `h = CBF29CE484222325`. For each

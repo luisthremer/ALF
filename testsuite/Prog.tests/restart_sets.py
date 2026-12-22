@@ -407,6 +407,9 @@ def t_refusals():
                 (d / MANIFESTS[0]).read_text()[:-1] + ' ' * 512 + 'x\n'), 'damaged or incomplete')
             + refused('dangling', lambda d: ((d / 'confout.manifest').unlink(), (d / 'confout.manifest').symlink_to('absent')),
                       'damaged or incomplete')
+            + refused('lost', lambda d: (d / MANIFESTS[0]).rename(d / MANIFESTS[1]), 'is missing beside', 'new folder')
+            + refused('lost_plain', lambda d: ((d / MANIFESTS[0]).rename(d / MANIFESTS[2]), (d / MANIFESTS[1]).unlink(missing_ok=True),
+                                               (d / 'confin_0').write_text('x\n')), 'is missing beside', 'new folder')
             + refused('both', lambda d: ((d / 'confin_0').write_text('x\n'), switch_import(d, True)),
                       'Restart_import_configuration=.false.', 'new folder')
             + refused('model', lambda d: edit(d, 'ham_U = 4.0', 'ham_U = 5.0'), 'cannot continue from')
@@ -830,6 +833,48 @@ def blocked(d, word):
         return [f'{d.name}: expected refusal with {word}: rc={rc} {out[-400:]}']
     return []
 
+def t_import_backups():
+    """Only the old current can remain active as the import source. Both backups may be newer after rollback."""
+    d = folder('import_backups', 'walkers2')
+    philox(d)
+    ok(d); ok(d); ok(d)
+    current, previous, start = MANIFESTS
+    # A valid rollback with a higher-numbered backup and a second copy of the input.
+    (d / start).write_bytes((d / current).read_bytes())
+    (d / current).write_bytes((d / previous).read_bytes())
+    saved = {f.name: f.read_bytes() for f in named(d, current)}
+    for f in d.iterdir():
+        if f.name.endswith(('_scal', '_eq', '_tau')) or f.name == 'data.h5': f.unlink()
+    switch_import(d, True)
+    (d / 'seeds').write_text('111\n222\n333\n444\n')
+    bad = []
+    for case in ('dangling_backup', 'backup_collision'):
+        conflict = TMP / case
+        shutil.copytree(d, conflict)
+        if case == 'dangling_backup':
+            (conflict / previous).unlink()
+            (conflict / previous).symlink_to('absent')
+        else:
+            shutil.copy(conflict / start, conflict / (MARKER + '.start'))
+        bad += blocked(conflict, 'recovery copy')
+        if case == 'dangling_backup' and not (conflict / previous).is_symlink():
+            bad.append('dangling recovery copy moved')
+    killed(d, 'renamed:confout.manifest:1')
+    for suffix in ('.previous', '.start'):
+        if (d / (current + suffix)).exists() or not (d / (MARKER + suffix)).exists():
+            bad.append(f'old recovery copy still active: {suffix}')
+        else:
+            lost = TMP / ('lost_import' + suffix)
+            shutil.copytree(d, lost)
+            shutil.copy(lost / (MARKER + suffix), lost / (current + suffix))
+            bad += blocked(lost, 'is missing beside')
+    rc, out = run(d)
+    if rc or any(o['g'] != '4' for o in manifest(d)):
+        return bad + [f'retry beside parked backups: {rc}, {out[-500:]}']
+    if any((d / f).read_bytes() != b for f, b in saved.items()) or list(d.glob(MARKER + '*')):
+        bad.append('pruned the source or failed to retire its old backups')
+    return bad
+
 def t_import_kills():
     """Crash before and after each rename, including the first publication and rotation."""
     base = folder('import_kills', 'walkers2')
@@ -852,6 +897,10 @@ def t_import_kills():
         if rc in (0, None) or 'cannot rename or sync' not in out or (d / MARKER).read_bytes() != saved or measurements(d):
             bad.append(f'failed import sync: rc={rc}: {out[-300:]}')
     for case, (point, state) in enumerate((
+            ('rename:confout.manifest.previous:1', 'old'),
+            ('renamed:confout.manifest.previous:1', 'old'),
+            ('rename:confout.manifest.start:1', 'old'),
+            ('renamed:confout.manifest.start:1', 'old'),
             ('rename:confout.manifest:1', 'old'),
             ('renamed:confout.manifest:1', 'retry'),
             ('sync:{folder}:1', 'retry'),
@@ -861,7 +910,8 @@ def t_import_kills():
             ('renamed:confout.manifest.tmp:1', 'both'),
             ('sync:{folder}:4', 'both'),
             (f'remove:.g2{H5}:1', 'both'),
-            ('remove:confout.manifest.previous:1', 'both'),
+            ('remove:confout.manifest.import.previous:1', 'both'),
+            ('remove:confout.manifest.import.start:1', 'both'),
             ('rename:confout.manifest.import:1', 'both'),
             ('renamed:confout.manifest.import:1', 'new'),
             ('sync:{folder}:5', 'new'))):
@@ -874,6 +924,13 @@ def t_import_kills():
         if (d / source).read_bytes() != saved or any((d / f).read_bytes() != b for f, b in files.items()):
             bad.append(f'{point}: source lost')
         if (d / current).exists() != (state in ('old', 'both', 'new')): bad.append(f'{point}: wrong manifest')
+        if state == 'old':
+            resume = TMP / f'resume_old{case}'
+            shutil.copytree(d, resume)
+            switch_import(resume, False)
+            ok(resume)
+            if list(resume.glob(MARKER + '*')) or any(o['bins'] != '4' for o in manifest(resume)):
+                bad.append(f'{point}: could not continue the original set')
         if state in ('both', 'new', 'measured'):
             bad += blocked(d, 'Restart_import_configuration=.false.')
         if state in ('retry', 'measured'):
@@ -904,9 +961,39 @@ def t_plain_kill():
     switch_import(d, True)
     (d / 'acceleration').write_text('&ACCEL\nrng = "fortran"\n/\n')
     ok(d); shift(d); switch_import(d, False)
+    bad = []
+    guard = d / 'confout.import.partial'
+    if guard.exists(): bad.append('marker left after a successful plain checkpoint')
+    for i, point in enumerate((f'rename:confout_0{H5}.tmp:1', 'remove:confout.import.partial:1')):
+        interrupted = TMP / f'plain_interrupted{i}'
+        shutil.copytree(d, interrupted)
+        killed(interrupted, point)
+        shift(interrupted)
+        bad += blocked(interrupted, 'interrupted')
     killed(d, f'renamed:confout_0{H5}.tmp:1')
     shift(d)
-    return blocked(d, 'interrupted') + ([] if (d / MARKER).exists() else ['plain kill: source lost'])
+    bad += blocked(d, 'interrupted')
+    if not (d / MARKER).exists(): bad.append('plain kill: source lost')
+    if not guard.exists(): bad.append('script removed the partial marker')
+    switch_import(d, True)
+    bad += blocked(d, 'newer plain')
+    for f in d.iterdir():
+        if f.name.startswith(('confin_', 'confout_')) and '.g' not in f.name: f.unlink()
+        if f.name.endswith(('_scal', '_eq', '_tau')) or f.name == 'data.h5': f.unlink()
+    for rng in ('philox', 'fortran'):
+        retry = TMP / f'plain_retry_{rng}'
+        shutil.copytree(d, retry)
+        (retry / 'acceleration').write_text(f'&ACCEL\nrng = "{rng}"\n/\n')
+        (retry / 'seeds').write_text('111\n222\n333\n444\n')
+        ok(retry)
+        if (retry / guard.name).exists(): bad.append(f'{rng}: stale marker after retry')
+    # Ordinary Fortran runs neither create nor consume the marker.
+    ordinary = folder('ordinary_plain', 'walkers2')
+    sentinel = ordinary / guard.name
+    sentinel.write_text('unrelated')
+    ok(ordinary); shift(ordinary); ok(ordinary)
+    if sentinel.read_text() != 'unrelated': bad.append('ordinary run touched the marker')
+    return bad
 
 def t_script_and_alf():
     """Stale, partial and complete plain checkpoints cannot take precedence, in either format."""
@@ -935,7 +1022,7 @@ TESTS += [('script_reads_alf', t_script_reads_alf), ('refusals', t_refusals), ('
           ('damaged_write', t_damaged_write), ('no_fsync', t_no_fsync),
           ('order', t_order), ('script_and_alf', t_script_and_alf), ('ways_out', t_ways_out), ('miscount', t_miscount), ('kills', t_kills), ('first_publication', t_first_publication), ('kill_first_set', t_kill_first_set),
           ('kill_chain', lambda: t_kill_chain('sequential') + t_kill_chain('langevin')), ('schedules', t_schedules), ('import', t_import),
-          ('import_kills', t_import_kills), ('plain_kill', t_plain_kill)]
+          ('import_backups', t_import_backups), ('import_kills', t_import_kills), ('plain_kill', t_plain_kill)]
 
 if a.sets: TESTS = [('sets_chain', t_sets_chain), ('sets_nbin', t_sets_nbin), ('sets_cpu_max', t_sets_cpu_max), ('sets_bin_fails', t_sets_bin_fails)]
 
