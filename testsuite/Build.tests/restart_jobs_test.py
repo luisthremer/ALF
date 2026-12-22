@@ -26,7 +26,7 @@ class RestartJobs(unittest.TestCase):
     def test_templates(self):
         templates = sorted(SCRIPTS.glob("Jobfile*.sh"))
         self.assertTrue(templates)
-        # Script that must run, file present, its exit code, expected launch, other script in the folder.
+        # Script that must run, files present, its exit code, expected launch, other script in the folder.
         cases = [(PLAIN, None, 0, True), (PLAIN, "confout_0", 0, True),
                  (TEMPER, "Temp_0/confout_1.h5", 0, True),
                  (None, None, 0, True), (None, "confin_0", 0, True),
@@ -38,7 +38,10 @@ class RestartJobs(unittest.TestCase):
                  (None, "confout_0.h5.tmp.123", 0, True),
                  (PLAIN, "confout_0", 7, False), (TEMPER, None, 8, False),
                  (TEMPER, "Temp_0/confout_0", 0, True, PLAIN),
-                 (None, "Temp_0/confout_0", 0, False, PLAIN)]     # the plain script moves nothing in Temp_*
+                 (None, "confout_0.h5", 0, False), (PLAIN, "confout_0.h5", 0, True),
+                 # The plain script moves nothing in Temp_*, whatever lies in the run root.
+                 (None, "Temp_0/confout_0", 0, False, PLAIN),
+                 (None, "confout_0 Temp_0/confout_0", 0, False, PLAIN)]
         for template in templates:
             # Omit site login profiles, stub modules and launchers, keep the job logic intact.
             job = "\n".join(line for line in template.read_text().splitlines()
@@ -56,10 +59,10 @@ mpiexec() { echo launch >> trace; }
                         if output == "dangling":
                             (root / "confout.manifest").symlink_to("missing")
                             (root / "confout_0").touch()
-                        elif output:
-                            path = root / output
-                            path.parent.mkdir(exist_ok=True)
-                            path.touch()
+                        else:
+                            for path in [root / name for name in (output or "").split()]:
+                                path.parent.mkdir(exist_ok=True)
+                                path.touch()
                         for name in [script, *other]:
                             if name: (root / name).write_text(f'echo {name} >> trace\nexit {status}\n')
                         result = run_job(root, shell + ["job.sh"])
