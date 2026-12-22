@@ -37,16 +37,25 @@ Program restart_seed
   Use qmc_walker_mod, only: qmc_walker_t
   Use restart_set_mod, only: Set_start, Set_publish_walkers
   Use comm_mod, only: comm_barrier, comm_world, comm_world_rank, comm_finalize
+  Use iso_fortran_env, only: int64
   Implicit none
   Type(qmc_walker_t), allocatable :: walkers(:)
   Integer :: nbins, unit
   Character(16) :: argument
+  Integer(int64) :: request(8)
+  Logical :: ok
 
   Call QMC_init(walkers,nbins)
   Call Set_start(0,walkers)
   ! 'miscount': one time-displaced pass more than the schedule of a run without bins has.
   Call get_command_argument(1,argument)
   If (argument=='miscount') walkers(1)%report%tau_count = walkers(1)%report%tau_count+1
+  ! 'queued': a Philox draw handed out and not yet used, as a device window leaves it. Publication must stop.
+  If (argument=='queued') then
+     Call walkers(1)%rng%request(1,request,ok)
+     If (ok) Call walkers(1)%rng%stage(request,[0.5d0],ok)
+     If (.not.ok) Error stop 'cannot queue a draw'
+  Endif
   Call Set_publish_walkers(walkers,0)
   ! Nothing was measured, so there is nothing to finalize but the run marker and MPI.
   Call comm_barrier(comm_world())

@@ -314,8 +314,13 @@ sine without moving C = (2,0,0,0), p = 0. The uniform count is four.
   every backend. Continuation uses the saved generator and complete state. Fail on conflict or
   incompatible inventories before advancing any owner. A generator request never implies an import.
   B11 opens Philox, v2 continuation and configuration-only import. Philox runs only where a whole-run
-  test covers it (`testsuite/Prog.tests/restart_philox.py`): CPU builds, discrete fields of types 1
-  and 2, sequential and global moves. Everything else is refused with its reason.
+  test covers it (`testsuite/Prog.tests/restart_philox.py`): CPU builds, fields of types 1 to 3,
+  sequential and global moves, Langevin, HMC and global MALA, tempering and parallel parameter sets; in serial `GPU=host`/`nvidia` builds the device path with plain
+  sequential sweeps at finite temperature. Everything else is refused with its reason. A device-path
+  continuation repeats fields, streams and counts byte for byte, observables to rounding (also with the
+  Fortran generator). Whole runs on a real GPU are not validated until B14 (#376).
+  An import into Philox refuses only the key of its direct source; no list of ancestors is stored. The user
+  must not return to seeds used earlier in the chain; equal source and equal new seeds give equal runs.
 - B8 must bind this payload to validated fields, caches and identity, with separate file format,
   algorithm, state version and Fortran runtime metadata. Legacy files cannot prove the originating
   runtime or a remapped identity. B11 must agree on the entire inventory before installation.

@@ -55,7 +55,7 @@ Module qmc_setup_mod
        &                     check_update_schemes_compatibility, get_Amplitude, get_CPU_MAX, &
        &                     get_Delta_t_Langevin_HMC, get_Delta_t_MALA_global, &
        &                     get_Delta_t_MALA_global_tau, get_Delta_t_MALA_sequential, &
-       &                     get_Global_MALA_moves, get_Global_moves, get_Global_tau_MALA_moves, &
+       &                     get_Global_MALA_moves, get_Global_moves, get_Global_tau_MALA_moves, get_Sequential_MALA, &
        &                     get_Global_tau_moves, get_ham_name, get_HMC, get_Langevin, &
        &                     get_Leapfrog_Steps, get_LOBS_EN, get_LOBS_ST, get_Ltau, get_Max_Force, &
        &                     get_MAX_Force_MALA_global, get_Max_Force_MALA_global_tau, &
@@ -90,7 +90,7 @@ Module qmc_setup_mod
   Use measure_mod, only: Measure_declare_settings
   Use lowrank_update_mod, only: Lowrank_init, Lowrank_declare_settings
   Use accel_coverage_mod, only: Coverage_reset, Coverage_write_host_build
-  Use accel_config_mod, only: Accel_check, Accel_get_str, Accel_get_int, Accel_write_info, Accel_declare_real, ACCEL_STABLE
+  Use accel_config_mod, only: Accel_get_log, Accel_limit, Accel_check, Accel_get_str, Accel_get_int, Accel_write_info, Accel_declare_real, ACCEL_STABLE
   Use cgr1_mod, only: Cgr_declare_settings, Cgr_apply_settings
   Use householder_qr_mod, only: Householder_qr_declare_settings
   Use stabilisation_mod, only: Stab_declare, Stab_pick
@@ -109,7 +109,7 @@ Module qmc_setup_mod
   Use qmc_sweep_mod, only: Sweep_group_write_info, Sweep_parallel_setup
   Use iso8601_datetime_mod, only: iso8601_datetime
   Use iso_fortran_env, only: output_unit, error_unit
-  Use program_variant_mod, only: Tempering_folder, parallel_params_enabled, tempering_enabled
+  Use program_variant_mod, only: Tempering_folder, parallel_params_enabled
   Use Random_wrap, only: RNG_PHILOX
   Use device_path_mod, only: Device_gpu_build, Device_resident_requested, Device_declare_local_update, Device_declare_stab, Device_declare_tau, Device_declare_other
   Use io_adapter_mod, only: hdf5_enabled, io_hdf5_create_data_file, io_hdf5_check_bins
@@ -445,7 +445,8 @@ Module qmc_setup_mod
       If (import .and. philox .and. problem=='') then
          Do iw = 1, N_w
             If (Field_input_same_stream(source(iw), seed_of(iw))) problem = 'a configuration import would '&
-                 & //'repeat the random numbers of the imported run: change the seeds file'
+                 & //'repeat the random numbers of the imported run: change the seeds file, and use no seeds '&
+                 & //'of an earlier run in this chain of imports'
          Enddo
       Endif
       ! The Langevin step of a continuation: the record of the walker, else Langevin_time_steps (C4).
@@ -526,21 +527,34 @@ Module qmc_setup_mod
       Logical, intent(in) :: described
       Character(*), intent(out) :: refusal
       Integer :: i
+      Logical :: continuous
 
       refusal = ''
-      If (Device_gpu_build()) then
-         refusal = 'Philox is not tested in GPU builds'
-      Else If (tempering_enabled .or. parallel_params_enabled) then
-         refusal = 'Philox is not tested with tempering or parallel parameter sets'
-      Else If (get_Langevin() .or. get_HMC() .or. get_Global_MALA_moves()) then
-         refusal = 'Philox is not tested with Langevin, HMC or global MALA updates'
-      Else If (.not.described) then
-         refusal = 'Philox needs a Hamiltonian that describes itself: its runs write restart sets'
-      Endif
+      continuous = get_Langevin() .or. get_HMC() .or. get_Global_MALA_moves()
       Do i = 1, N_op
-         If (refusal=='' .and. Op_V(i,1)%type/=1 .and. Op_V(i,1)%type/=2) &
-              & refusal = 'Philox is not tested with continuous or four-component fields of type 3 and 4'
+         If (Op_V(i,1)%type==3) continuous = .true.
+         If (refusal=='' .and. Op_V(i,1)%type/=1 .and. Op_V(i,1)%type/=2 .and. Op_V(i,1)%type/=3) &
+              & refusal = 'Philox is not tested with fields of type 4'
       Enddo
+      If (refusal=='' .and. (get_Sequential_MALA() .or. get_Global_tau_MALA_moves())) &
+           & refusal = 'Philox is not tested with sequential or global-tau MALA moves'
+      If (refusal=='' .and. Device_gpu_build()) then
+         If (Accel_limit('philox', refusal)) then
+            return                          ! the backend's own reason
+         Else If (continuous) then
+            refusal = 'Philox is not tested with continuous fields or updates in GPU builds'
+         Else If (.not.Accel_get_log('gpu_disable')) then
+            ! The device path: what the B12 tests draw on the device, and the walker's own stream.
+            If (mpi_enabled) then
+               refusal = 'Philox on the device path is tested in serial builds only'
+            Else If (Projector .or. get_Propose_S0() .or. get_Global_moves() .or. get_Global_tau_moves() &
+                 & .or. .not.get_Sequential()) then
+               refusal = 'Philox on the device path is tested with plain sequential sweeps at finite temperature only'
+            Endif
+         Endif
+      Endif
+      If (refusal=='' .and. .not.described) &
+           & refusal = 'Philox needs a Hamiltonian that describes itself: its runs write restart sets'
     End Subroutine Philox_check
 
     !> @brief A set is published by all parameter sets together: they need the same number of bins. Collective.

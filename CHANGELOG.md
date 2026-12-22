@@ -1,13 +1,22 @@
 # Log of backward compatibility changes and critical bugs
 
-### 2026-12-22 `rng = "philox"` for runs on the CPU (#373)
+### 2026-12-22 `rng = "philox"` for public runs (#373)
 
-`rng = "philox"` in the acceleration file now runs in builds without a GPU backend, for discrete fields
-(vertex types 1 and 2) with sequential updates and global moves, with and without MPI, with any number of
-walkers. Such a run writes restart sets (`confout_<id>.g<G>` and `confout.manifest`) instead of
+`rng = "philox"` in the acceleration file now runs in builds without a GPU backend, for discrete and
+continuous fields (vertex types 1, 2 and 3) with sequential updates, global moves, Langevin, HMC and global
+MALA, with and without MPI, with any number of walkers (continuous updates: one walker), with parallel
+tempering and parallel parameter sets. A Gaussian left over at a checkpoint, the adaptive step and the force
+caches are continued. In `GPU=host` and `GPU=nvidia` builds (serial) the device path opens what B12 implements:
+individual walkers and resident groups, discrete fields, plain sequential sweeps at finite temperature.
+Whole runs on a real GPU are not validated until B14 (#376). Intel and AMD GPU builds refuse Philox. Such a run writes restart sets (`confout_<id>.g<G>` and `confout.manifest`) instead of
 `confout_<id>`; `out_to_in.sh` moves them as before, and `rng = "auto"` continues with Philox. Refused,
-with the reason: Langevin, HMC, global MALA, continuous fields, tempering, parallel parameter sets and
-GPU builds. The default stays the Fortran generator.
+with the reason: sequential and global-tau MALA, fields of type 4, a Hamiltonian that does not describe
+itself; in GPU builds continuous fields and updates, also with `gpu_disable`; on the device path also MPI, the
+projector and global moves. `auto` stays the Fortran generator everywhere.
+
+A configuration-only import into Philox needs a changed `seeds` file. ALF compares only with the run it
+imports from: seeds used anywhere earlier in a chain of imports must not come back, and two imports of one
+source with the same new seeds are the same run, bit for bit.
 
 ### 2026-12-22 A failed HDF5 append stops the run (#266)
 

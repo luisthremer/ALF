@@ -188,8 +188,9 @@ def main():
         auto = run("auto", "auto")
         explicit = run("explicit", "fortran")
         run("unknown", "fortran-extra", refuse="rng must be auto, fortran or philox", seeds=False)
-        # Philox runs where a whole-run test covers it (restart_philox.py); continuous fields are not covered.
-        refused = dict(refuse="Philox is not tested with continuous", model=dict(Continuous=".true."), seeds=False)
+        # Philox runs where a whole-run test covers it (restart_philox.py); sequential MALA is not covered anywhere.
+        refused = dict(refuse="Philox is not tested with sequential",
+                       model=dict(Continuous=".true.", Sequential_MALA=".true."), seeds=False)
         run("disabled", "philox", **refused)
         run("experimental", "philox", extra="allow_experimental = .true.\n", **refused)
         run("twice", "auto", extra='rng = "fortran"\n', refuse="is set twice", seeds=False)

@@ -12,9 +12,16 @@ import philox_reference
 ap = argparse.ArgumentParser()
 ap.add_argument('exe'); ap.add_argument('seed_tool'); ap.add_argument('out_to_in'); ap.add_argument('--mpiexec')
 ap.add_argument('--h5tool'); ap.add_argument('--only', nargs='*'); ap.add_argument('--keep')
+ap.add_argument('--device', action='store_true', help='GPU=host build: the device path')
+ap.add_argument('--no-groups', action='store_true', help='LOG and STAB3 builds have no resident groups')
+ap.add_argument('--sets', choices=('tempering', 'parallel_params'), help='that build: parameter sets Temp_0, Temp_1')
 a = ap.parse_args()
 EXE, SEED_TOOL, OUT_TO_IN = (os.path.abspath(p) for p in (a.exe, a.seed_tool, a.out_to_in))
 NP = 2 if a.mpiexec else 1
+FOLDERS = ['.']
+if a.sets:
+    FOLDERS = ['Temp_0', 'Temp_1']
+    NP = 2 if a.sets == 'tempering' else 4    # ranks per parameter set: 1 and 2
 TMP = Path(a.keep or tempfile.mkdtemp(prefix='restart_philox_')); TMP.mkdir(exist_ok=True)
 os.environ.update(OMP_NUM_THREADS='1', OPENBLAS_NUM_THREADS='1', VECLIB_MAXIMUM_THREADS='1')
 if a.h5tool: os.environ['ALF_H5TOOL'] = a.h5tool
@@ -28,8 +35,10 @@ class Failed(Exception): pass
 class Setup:
     """One ALF input: update settings, model, walkers, acceleration lines."""
     rng = ACCEL
-    def __init__(self, qmc=SEQUENTIAL, var='', continuous=False, model='', accel='', ham=''):
+    def __init__(self, qmc=SEQUENTIAL, var='', continuous=False, model='', accel='', ham='', exchange=0, odd=False):
         self.qmc, self.var, self.continuous, self.model, self.accel, self.ham = qmc, var, continuous, model, accel, ham
+        self.exchange = exchange    # N_exchange_steps (tempering)
+        self.odd = odd              # 27 sites and 9 time slices: an odd number of fields, so a Gaussian is left over
 
     def write(self, d, bins):
         d.mkdir(exist_ok=True)
@@ -51,8 +60,40 @@ Accel_file = 'acceleration', Nwrap = 5, NSweep = 4, NBin = {bins}, {self.qmc}
 {self.var}
 /
 """
+        if self.odd: text = text.replace('NSweep = 4', 'NSweep = 3')    # 3 x 243 Gaussians in a bin
+        if self.odd: text = text.replace("'N_leg_ladder', Model = 'Hubbard', L1 = 4, L2 = 1", "'Kagome', Model = 'Hubbard', L1 = 3, L2 = 3").replace(
+            'Beta = 1.0', 'Beta = 0.9')
+        for i, folder in enumerate(FOLDERS):
+            (d / folder).mkdir(exist_ok=True)
+            if a.sets:    # the sets differ in U, so that an exchange is a real decision
+                text_i = text.replace('ham_U = 4.0', f'ham_U = {4.0 + 0.5 * i}') + (
+                    f'&VAR_TEMP\nN_exchange_steps = {self.exchange}, N_Tempering_frequency = 1, '
+                    f'mpi_per_parameter_set = {NP // 2}\n/\n')
+            else: text_i = text
+            (d / folder / 'parameters').write_text(text_i)
+            (d / folder / 'acceleration').write_text(f'&ACCEL\n{lines}/\n')
+            if folder == 'Temp_0':
+                (d / 'parameters').write_text(text_i)
+                (d / 'acceleration').write_text(f'&ACCEL\n{lines}/\n')
+        (d / 'seeds').write_text(''.join(f'{s}\n' for s in SEEDS))
+        return d
+
+class Model(Setup):
+    """Another Hamiltonian, or other options, on the parameters file that ships with ALF."""
+    def __init__(self, **fields):
+        super().__init__()
+        self.fields = fields
+
+    def write(self, d, bins):
+        d.mkdir(exist_ok=True)
+        text = (Path(OUT_TO_IN).parent / 'parameters').read_text()
+        values = dict(Accel_file='"acceleration"', Beta='1.0d0', NSweep=4, NBin=bins, Nwrap=5, L1=4, L2=4, **self.fields)
+        for name, value in values.items():
+            if isinstance(value, bool): value = '.true.' if value else '.false.'
+            text, n = re.subn(rf'(?im)^([ \t]*{name}[ \t]*=)[^!\n]*', lambda m: f'{m[1]} {value} ', text)
+            if not n: raise Failed(f'{name} is not in the parameters file')
         (d / 'parameters').write_text(text)
-        (d / 'acceleration').write_text(f'&ACCEL\n{lines}/\n')
+        (d / 'acceleration').write_text(f'&ACCEL\n{self.rng}/\n')
         (d / 'seeds').write_text(''.join(f'{s}\n' for s in SEEDS))
         return d
 
@@ -63,8 +104,10 @@ def run(d, timeout=120, exe=EXE):
 def ok(d):
     rc, out = run(d)
     if rc != 0: raise Failed(f'{d.name}: rc={rc}: ' + ' | '.join(out.strip().splitlines()[-8:])[-700:])
-    info = (d / 'info').read_text() if (d / 'info').exists() else ''
+    info = (d / FOLDERS[-1] / 'info').read_text() if (d / FOLDERS[-1] / 'info').exists() else ''
     if 'effective=philox' not in info: raise Failed(f'{d.name}: info does not say effective=philox')
+    if 'gpu_resident = .true.' in (d / FOLDERS[-1] / 'acceleration').read_text() and 'resident groups' not in info:
+        raise Failed(f'{d.name}: the resident path did not run')
     return out
 
 def shift(d):
@@ -93,6 +136,29 @@ def measurements(d):
         elif f.name.endswith(('_scal', '_eq', '_tau')): found[key] = f.read_bytes()
     return found
 
+NUMBER = re.compile(rb'[-+]?\d+\.\d+(?:[EeDd][-+]?\d+)?')
+
+def same_measurements(got, want):
+    """Byte for byte on the CPU. A device-path continuation differs from the uninterrupted run in the last digits
+    of the observables, with the native generator as well, so there the numbers agree to 1e-10 (walker_gate.py);
+    fields, streams and counts stay byte for byte."""
+    if not want or got.keys() != want.keys(): return False
+    if not a.device: return got == want
+    for key in want:
+        x, y = got[key], want[key]
+        if isinstance(x, list):    # datasets of data.h5: name, extents, doubles
+            if [(n, e) for n, e, _ in x] != [(n, e) for n, e, _ in y]: return False
+            pairs = [(struct.unpack('<%dd' % (len(u[2]) // 8), u[2]), struct.unpack('<%dd' % (len(v[2]) // 8), v[2]))
+                     for u, v in zip(x, y)]
+        else:
+            # list-directed output: a blank where the other has the minus sign of a rounding error
+            layout = lambda t: re.sub(rb' *#', b'#', NUMBER.sub(b'#', t))
+            if layout(x) != layout(y): return False
+            pairs = [tuple([float(n.replace(b'D', b'E')) for n in NUMBER.findall(t)] for t in (x, y))]
+        for u, v in pairs:
+            if any(abs(p - q) > 1e-10 * max(1.0, abs(p), abs(q)) for p, q in zip(u, v)): return False
+    return True
+
 def compare(got, want, name):
     bad = []
     if len(manifest(got)) != len(manifest(want)): return [f'{name}: {len(manifest(got))} owners']
@@ -100,21 +166,21 @@ def compare(got, want, name):
         if content(x) != content(y): bad.append(f'{name}: {x.name} differs from the uninterrupted run')
         counts = lambda o: [o[k] for k in ('group', 'id', 'bins', 'sweeps', 'equal', 'tau')]
         if counts(u) != counts(v): bad.append(f'{name}: counts {counts(u)}, uninterrupted {counts(v)}')
-    if measurements(got) != measurements(want) or not measurements(want): bad.append(f'{name}: measurements differ')
+    if not same_measurements(measurements(got), measurements(want)): bad.append(f'{name}: measurements differ')
     return bad
 
-def split(name, setup, second=None):
-    """4 bins at once against 2 + 2; second: the setup of the second half, if it differs."""
-    whole = setup.write(TMP / f'{name}_whole', 4); ok(whole)
-    part = setup.write(TMP / f'{name}_split', 2); ok(part)
+def split(name, setup, second=None, half=2):
+    """2 half bins at once against half + half; second: the setup of the second half, if it differs."""
+    whole = setup.write(TMP / f'{name}_whole', 2 * half); ok(whole)
+    part = setup.write(TMP / f'{name}_split', half); ok(part)
     shift(part)
-    if second is not None: second.write(part, 2)
+    if second is not None: second.write(part, half)
     ok(part)
-    if 'input=v2' not in (part / 'info').read_text(): return [f'{name}: the second half did not read a set']
+    if 'input=v2' not in (part / FOLDERS[-1] / 'info').read_text(): return [f'{name}: the second half did not read a set']
     return compare(part, whole, name)
 
 def snapshot(d): return sorted((str(f.relative_to(d)), f.read_bytes()) for f in d.rglob('*')
-                               if f.is_file() and f.name not in ('RUNNING', 'info', 'info_git'))
+                               if f.is_file() and f.name not in ('info', 'info_git'))
 
 def refused(name, setup, word):
     """A configuration without a passing test stops with its reason before anything changes."""
@@ -158,19 +224,37 @@ SETUPS = {
     'global_moves': Setup(var='Global_moves = .true., N_Global = 2'),
     'su2': Setup(ham=', Mz = .false.'),
 }
+HMC = 'Sequential = .false., HMC = .true., Leapfrog_Steps = 2, Delta_t_Langevin_HMC = 0.1'
+LANGEVIN = 'Sequential = .false., Langevin = .true., Max_Force = 0.25, Delta_t_Langevin_HMC = 0.1'
+MALA = ('Sequential = .true., Global_MALA_moves = .true., N_Global_MALA_sweeps = 1, Delta_t_MALA_global = 0.1, '
+        'Max_Force_MALA_global = 1.5')
+# Continuous fields: proposals, Gaussian spares, the adaptive step and the force caches must survive the split.
+CONTINUOUS = {'langevin': LANGEVIN + ', Ltau = 1', 'langevin_ltau0': LANGEVIN + ', Ltau = 0',
+              'hmc': HMC + ', Ltau = 1', 'hmc_ltau0': HMC + ', Ltau = 0', 'mala': MALA + ', Ltau = 1',
+              'hmc_mala': HMC + ', Global_MALA_moves = .true., N_Global_MALA_sweeps = 2, Ltau = 1, '
+                                'Delta_t_MALA_global = 0.1, Max_Force_MALA_global = 1.5',
+              'continuous_sequential': SEQUENTIAL}
+SETUPS.update({n: Setup(q, continuous=True) for n, q in CONTINUOUS.items()})
+SETUPS['propose_s0'] = Setup(var='Propose_S0 = .true.')
 WALKERS = lambda n, g=1: Setup(var=f'N_walkers = {n}', accel=f'walker_group_size = {g}\n' if g > 1 else '')
 SETUPS.update({'walkers2': WALKERS(2), 'walkers4': WALKERS(4), 'groups2': WALKERS(4, 2), 'groups4': WALKERS(4, 4)})
 # name -> setup of the second half, where it differs: another group width, or the generator taken from the set
 SECOND = {'width_2_to_4': (WALKERS(4, 2), WALKERS(4, 4)), 'auto_resume': (Setup(), Setup(accel=''))}
 SECOND['auto_resume'][1].rng = ''
+SETUPS.update({
+    'partial_sequential': Setup('Sequential = .true., Ltau = 0, Nt_sequential_start = 2, Nt_sequential_end = 7'),
+    'walkers_global': Setup(var='N_walkers = 2, Global_tau_moves = .true., N_Global_tau = 2, Propose_S0 = .true.'),
+    'tv': Model(ham_name='"tV"', Model='"tV"', Ltau=1),
+    'kondo': Model(ham_name='"Kondo"', Model='"Kondo"', Lattice_type='"Bilayer_square"', Ltau=1),
+    'plain_vanilla': Model(ham_name='"Hubbard_Plain_Vanilla"', Model='"Hubbard_Plain_Vanilla"', Ltau=1),
+    'lrc': Model(ham_name='"LRC"', Model='"LRC"', Ltau=0, Global_tau_moves=True),
+    'z2_matter': Model(ham_name='"Z2_Matter"', Model='"Z2_Matter"', Ltau=0, Global_tau_moves=True),
+})
 REFUSED = {
-    'langevin': (Setup('Sequential = .false., Ltau = 0', var='Langevin = .true., Delta_t_Langevin_HMC = 0.01',
-                       continuous=True), 'Philox is not tested'),
-    'hmc': (Setup('Sequential = .false., Ltau = 0', var='HMC = .true., Delta_t_Langevin_HMC = 0.1, Leapfrog_steps = 2',
-                  continuous=True), 'Philox is not tested'),
-    'mala': (Setup(var='Global_MALA_moves = .true., N_Global_MALA_sweeps = 1, Delta_t_MALA_global = 0.1, '
-                       'Max_Force_MALA_global = 1.5', continuous=True), 'Philox is not tested'),
-    'continuous': (Setup(continuous=True), 'Philox is not tested'),
+    'sequential_mala': (Setup(var='Sequential_MALA = .true.', continuous=True), 'sequential or global-tau MALA'),
+    'global_tau_mala': (Setup(var='Global_tau_MALA_moves = .true., N_Global_tau_MALA = 1', continuous=True),
+                        'sequential or global-tau MALA'),
+    'type_4': (Model(ham_name='"Spin_Peierls"', Model='"Spin_Peierls"', Ltau=0), 'fields of type 4'),
 }
 
 def splits(*names):
@@ -185,17 +269,28 @@ def imported(d, source, name, seeds):
     (d / 'seeds').write_text(''.join(f'{s}\n' for s in seeds))
     for f in source.glob('confin*'): shutil.copy(f, d / f.name)
 
+def refused_import(d, name):
+    before = snapshot(d)
+    rc, out = run(d, exe=SEED_TOOL)
+    bad = []
+    if rc in (0, None) or 'repeat the random numbers' not in out: bad.append(f'import: {name}: rc={rc}: {out[-300:]}')
+    if snapshot(d) != before: bad.append(f'import: {name}: the refused run changed files')
+    return bad
+
 def t_import():
     """An import takes the fields and nothing else: new streams from seeds, and never the imported ones again (C2)."""
     source = WALKERS(2).write(TMP / 'import_source', 2); ok(source)
     fields = [read_field(f) for f in named(source)] if not a.h5tool else None
     shift(source)
     d = TMP / 'import_same'; imported(d, source, 'same', SEEDS)
-    before = snapshot(d)
-    rc, out = run(d, exe=SEED_TOOL)
-    bad = []
-    if rc in (0, None) or 'repeat the random numbers' not in out: bad.append(f'import: same seeds rc={rc}: {out[-300:]}')
-    if snapshot(d) != before: bad.append('import: the refused run changed files')
+    bad = refused_import(d, 'same seeds')
+    # walker c reads line n - c: only the second walker's seed is the source's
+    d = TMP / 'import_second'; imported(d, source, 'second', [SEEDS[0], SEEDS[1] + 1])
+    bad += refused_import(d, 'second walker')
+    negative = WALKERS(2).write(TMP / 'import_negative_source', 1)
+    (negative / 'seeds').write_text(''.join(f'{-s}\n' for s in SEEDS)); ok(negative); shift(negative)
+    d = TMP / 'import_negative'; imported(d, negative, 'negative', [-s for s in SEEDS])
+    bad += refused_import(d, 'negative seeds')
     d = TMP / 'import_new'; imported(d, source, 'new', [s + 1 for s in SEEDS])
     rc, out = run(d, exe=SEED_TOOL)
     if rc != 0: raise Failed(f'import: rc={rc}: ' + out[-600:])
@@ -205,6 +300,16 @@ def t_import():
         lines = dict(l.split(' ', 1) for l in path.read_text().splitlines() if l.startswith('rng/'))
         if lines['rng/position'] != '0': bad.append(f'import: {path.name} at position {lines["rng/position"]}')
         if [owner[k] for k in ('bins', 'sweeps')] != ['0', '0']: bad.append(f'import: counts {owner}')
+    return bad
+
+def t_queued():
+    """A draw handed out to a device window and not yet used stops the publication."""
+    d = Setup().write(TMP / 'queued', 1)
+    launch = a.mpiexec.split() + ['-n', str(NP)] if a.mpiexec else []
+    rc, out = proc_run.run(launch + [SEED_TOOL, 'queued'], d, 120)
+    bad = []
+    if rc in (0, None) or 'ending decision' not in out: bad.append(f'queued: rc={rc}: {out[-300:]}')
+    if list(d.glob('confout*')): bad.append('queued: a checkpoint was written')
     return bad
 
 def t_conflict():
@@ -226,10 +331,71 @@ def t_conflict():
     if snapshot(old) != before: bad.append('legacy: files changed')
     return bad
 
-TESTS = [('fresh_blocks', t_fresh_blocks), ('import', t_import), ('conflict', t_conflict)]
-TESTS += [(f'split_{n}', lambda n=n: split(n, *SECOND[n])) for n in SECOND]
-TESTS += [(f'split_{n}', splits(n)) for n in SETUPS]
-TESTS += [(f'refused_{n}', lambda n=n: refused(f'refused_{n}', *REFUSED[n])) for n in REFUSED]
+# The device path of a GPU=host build (DESIGN 6.1): individual walkers draw on the host, resident groups on the device.
+def device(width, mz=True, resident=True, qmc=SEQUENTIAL, var='N_walkers = 4', **more):
+    accel = ''
+    if width > 1: accel = f'allow_experimental = .true.\ngpu_resident = .true.\nwalker_group_size = {width}\n'
+    if not resident: accel = 'gpu_disable = .true.\n' + (f'walker_group_size = {width}\n' if width > 1 else '')
+    return Setup(qmc, var=var, accel=accel, ham='' if mz else ', Mz = .false.', **more)
+
+DEVICE = {}
+for mz, tag in ((True, 'mz'), (False, 'su2')):
+    for width in (1, 2, 4):
+        DEVICE[f'{tag}_width{width}'] = (device(width, mz), None)
+    DEVICE[f'{tag}_width_2_to_4'] = (device(2, mz), device(4, mz))
+    DEVICE[f'{tag}_host_to_device'] = (device(2, mz, resident=False), device(2, mz))
+    DEVICE[f'{tag}_device_to_host'] = (device(4, mz), device(1, mz, resident=False))
+DEVICE['ltau0_width2'] = (device(2, qmc='Sequential = .true., Ltau = 0'), None)
+# The reference of a change of path is the run on the first path.
+PLAIN, UPDATES = 'plain sequential sweeps', 'continuous fields or updates in GPU builds'
+DEVICE_REFUSED = {
+    'projector': (device(2, model='Projector = .true., Theta = 0.5, '), PLAIN),
+    'global_tau': (device(2, var='N_walkers = 4, Global_tau_moves = .true., N_Global_tau = 2'), PLAIN),
+    'global_moves': (device(2, var='N_walkers = 4, Global_moves = .true., N_Global = 2'), PLAIN),
+    'continuous': (device(2, continuous=True), UPDATES),
+    'hmc': (Setup(HMC + ', Ltau = 1', continuous=True), UPDATES),
+    'host_langevin': (Setup(LANGEVIN + ', Ltau = 1', continuous=True, accel='gpu_disable = .true.\n'), UPDATES),
+}
+
+def t_spare():
+    """A Gaussian spare left at the checkpoint is used by the continuation, not lost or drawn again."""
+    bad, left = [], 0
+    for n in ('langevin', 'hmc'):
+        name = f'spare_{n}'
+        bad += split(name, Setup(CONTINUOUS[n], continuous=True, odd=True), half=1)
+        if a.h5tool: continue
+        # the set after the first half, kept as confin by the second
+        records = [p.read_text() for p in (TMP / f'{name}_split').glob('confin_*.g*')]
+        left += sum('rng/has_spare 1' in r for r in records)
+    if not a.h5tool and not left: bad.append('spare: no checkpoint held a spare, the test tests nothing')
+    return bad
+
+def t_exchange():
+    """Exchange steps draw from the walkers' streams and survive a split run."""
+    bad = split('exchange', Setup(exchange=6))
+    plain = Setup().write(TMP / 'no_exchange', 4); ok(plain)
+    positions = lambda d: [l for f in named(d) for l in f.read_text().splitlines() if l.startswith('rng/position')]
+    if not a.h5tool and positions(plain) == positions(TMP / 'exchange_whole'):
+        bad.append('exchange: no stream drew for an exchange')
+    return bad
+
+if a.sets:
+    TESTS = [(f'split_{n}', lambda n=n: split(n, SETUPS[n]))
+             for n in ('sequential', 'sequential_ltau0', 'su2', 'langevin', 'hmc', 'mala')]
+    if a.sets == 'tempering': TESTS.append(('exchange', t_exchange))
+    TESTS.append(('refused_sequential_mala', lambda: refused('refused_sequential_mala', *REFUSED['sequential_mala'])))
+elif a.device:
+    TESTS = [('queued', t_queued)]
+    TESTS += [(f'split_{n}', lambda n=n: split(n, *DEVICE[n])) for n in DEVICE
+              if not (a.no_groups and any(s is not None and 'gpu_resident' in s.accel for s in DEVICE[n]))]
+    TESTS += [(f'refused_{n}', lambda n=n: refused(f'refused_{n}', *DEVICE_REFUSED[n])) for n in DEVICE_REFUSED]
+else:
+    TESTS = [('fresh_blocks', t_fresh_blocks), ('import', t_import), ('conflict', t_conflict), ('queued', t_queued)]
+    TESTS += [(f'split_{n}', lambda n=n: split(n, *SECOND[n])) for n in SECOND]
+    TESTS.append(('spare', t_spare))
+if not a.device and not a.sets:
+    TESTS += [(f'split_{n}', splits(n)) for n in SETUPS]
+    TESTS += [(f'refused_{n}', lambda n=n: refused(f'refused_{n}', *REFUSED[n])) for n in REFUSED]
 
 failures = []
 for name, test in TESTS:
