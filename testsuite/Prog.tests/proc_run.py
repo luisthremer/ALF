@@ -2,7 +2,8 @@
 SIGKILL to mpiexec or to its process group does not end the ranks: under Open MPI they are in process
 groups of their own, keep running and write into folders that later runs use. So every run carries a mark in
 its environment, which finds its processes also after mpiexec is gone."""
-import os, signal, subprocess as sp, time, uuid
+import os, signal, subprocess as sp, tempfile, time, uuid
+from pathlib import Path
 
 MARK = 'ALF_TEST_RUN'
 
@@ -31,7 +32,7 @@ def carriers(mark):
                  check=True, timeout=30).stdout
     return {int(line.split(None, 1)[0]) for line in out.splitlines() if mark in line}
 
-def members(p):
+def members(p, waiting=None):
     """The living processes of the run: marked, descendants of p or in its process group."""
     out = sp.run(['ps', '-A', '-o', 'pid=,ppid=,pgid=,stat='], capture_output=True, text=True, check=True,
                  timeout=30).stdout
@@ -43,7 +44,12 @@ def members(p):
         if not more: break
         found |= more
     # A zombie neither runs nor writes.
-    return {pid for pid in found if pid in table and not table[pid][2].startswith('Z')}
+    living = {pid for pid, (_, _, state) in table.items() if not state.startswith('Z')}
+    if waiting is not None:
+        # A reparented rank can lose its mark during exit while an I/O operation
+        # is still pending. Wait for known PIDs, but only signal current members.
+        waiting.intersection_update(living)
+    return found & living
 
 def send(pids, sig):
     for pid in pids:
@@ -63,14 +69,27 @@ def end(p, timeout=30):
     deadline = time.monotonic() + timeout
     p.wait(timeout=timeout)
     while True:
-        left = members(p)
-        if not left: return
+        left = members(p, stopped)
+        stopped.update(left)
+        if not stopped: return
         if time.monotonic() > deadline:
-            raise RuntimeError(f'processes {sorted(left)} of a killed run are still alive after {timeout} s')
+            raise RuntimeError(f'processes {sorted(stopped)} of a killed run are still alive after {timeout} s')
         send(left, signal.SIGKILL)
         time.sleep(0.01)                                    # between two looks at the process table
 
-def run(command, cwd, timeout, env=None):
+def run(command, cwd, timeout, env=None, *, launcher=None):
+    """Keep rank output even when MPI_Abort interrupts the launcher's forwarding (T19-2)."""
+    if not launcher:
+        return capture(command, cwd, timeout, env)
+    # A new sibling directory for each invocation, outside the refusal snapshot.
+    with tempfile.TemporaryDirectory(dir=Path(cwd).resolve().parent) as logs:
+        wrapper = ['sh', '-c', 'exec "$@" > "$0/rank.$$" 2>&1', logs]
+        code, out = capture(launcher + wrapper + command, cwd, timeout, env)
+        for log in sorted(Path(logs).glob('rank.*')):
+            out += '\n' + log.read_text(errors='replace')
+        return code, out
+
+def capture(command, cwd, timeout, env):
     """(return code or None for a timeout, output). No process of the run is left afterwards."""
     p = start(command, env=env, cwd=cwd, stdout=sp.PIPE, stderr=sp.STDOUT)
     try:

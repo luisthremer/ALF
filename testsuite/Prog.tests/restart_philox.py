@@ -101,7 +101,7 @@ class Model(Setup):
 
 def run(d, timeout=120, exe=EXE, ranks=NP):
     launch = a.mpiexec.split() + ['-n', str(ranks)] if a.mpiexec else []
-    return proc_run.run(launch + [exe], d, timeout)
+    return proc_run.run([exe], d, timeout, launcher=launch)
 
 def ok(d, ranks=NP):
     rc, out = run(d, ranks=ranks)
@@ -432,7 +432,7 @@ def t_queued():
     """A draw handed out to a device window and not yet used stops the publication."""
     d = Setup().write(TMP / 'queued', 1)
     launch = a.mpiexec.split() + ['-n', str(NP)] if a.mpiexec else []
-    rc, out = proc_run.run(launch + [SEED_TOOL, 'queued'], d, 120)
+    rc, out = proc_run.run([SEED_TOOL, 'queued'], d, 120, launcher=launch)
     bad = []
     if rc in (0, None) or 'ending decision' not in out: bad.append(f'queued: rc={rc}: {out[-300:]}')
     if list(d.glob('confout*')): bad.append('queued: a checkpoint was written')
