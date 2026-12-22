@@ -40,6 +40,10 @@ Submodule (io_adapter_mod) io_adapter_restart_smod
   Use restart_schema_mod, only: Restart_extents, Restart_legacy_valid, Restart_matches, RESTART_VERSION, RESTART_HDF5
   Implicit none
 
+  ! Test hook and accounting, see the interfaces in io_adapter_mod.
+  Integer :: h5_fail_at = 0, h5_calls = 0, h5_open = 0, h5_real = 0
+  Logical :: h5_hit = .false.
+
 #if defined(HDF5)
   Integer, parameter :: id_file = 1, id_plist = 2, id_dset = 3, id_space = 4, id_type = 5, id_attr = 6, &
        & id_group = 7, id_object = 8
@@ -56,6 +60,40 @@ Submodule (io_adapter_mod) io_adapter_restart_smod
 #endif
 
 Contains
+
+  Module Subroutine Restart_h5_fail_at(n)
+    Integer, intent(in) :: n
+    h5_fail_at = n
+    h5_calls = 0
+    h5_real = 0
+    h5_hit = .false.
+  End Subroutine Restart_h5_fail_at
+
+  Module Logical Function Restart_h5_fired()
+    Restart_h5_fired = h5_hit
+  End Function Restart_h5_fired
+
+  Module Integer Function Restart_h5_open_count()
+    Restart_h5_open_count = h5_open
+  End Function Restart_h5_open_count
+
+  Module Integer Function Restart_h5_calls()
+    Restart_h5_calls = h5_calls
+  End Function Restart_h5_calls
+
+  Module Integer Function Restart_h5_real_failure()
+    Restart_h5_real_failure = h5_real
+  End Function Restart_h5_real_failure
+
+  Subroutine h5_status(status)
+    Integer, intent(inout) :: status
+    h5_calls = h5_calls + 1
+    If (status < 0 .and. h5_real == 0) h5_real = h5_calls
+    If (h5_fail_at > 0 .and. h5_calls == h5_fail_at) then
+       status = -1
+       h5_hit = .true.
+    Endif
+  End Subroutine h5_status
 
   Module Subroutine Restart_read_hdf5(path,target,record,ok)
     Character(*), intent(in) :: path

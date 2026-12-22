@@ -430,7 +430,8 @@ gets `ok=.false.`; the production writer then stops the run. Other versions are 
 
 A killed or failed write can leave `confout_*.h5.tmp.<stamp>`. Nothing reads it; delete it.
 
-`Restart_h5_fail_at`, `Restart_h5_fired` and `Restart_h5_open_count` exist for the tests only.
+The `Restart_h5_*` hook and accounting routines exist for the tests only. Their state lives in the
+submodule: GCC 12 and 14 do not export a private contained procedure of the parent to it.
 
 ### Checkpoint selection and publication
 

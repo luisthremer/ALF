@@ -62,13 +62,10 @@
       public :: io_conf_read_h5, io_conf_write_h5
       public :: io_params_open, io_params_namelist, io_params_attr, io_params_close
       public :: Restart_read_hdf5, Restart_write_hdf5, Restart_h5_fail_at, Restart_h5_fired, Restart_h5_open_count
+      public :: Restart_h5_calls, Restart_h5_real_failure
 #if defined(HDF5)
       public :: Restart_h5_written
 #endif
-
-      ! Test only: the n-th checked HDF5 status reads as failed. 0 (the default) is off; only test drivers set it.
-      Integer :: h5_fail_at = 0, h5_calls = 0, h5_open = 0
-      Logical :: h5_hit = .false.
 
       Interface
          Module Subroutine Restart_read_hdf5(path,target,record,ok)
@@ -99,6 +96,24 @@
            Real(Kind=Kind(0.d0)), intent(in), optional :: cache(:)
            Logical, intent(out) :: created, ok
          End Subroutine Legacy_write_h5
+         ! Test only, all of these. The state lives in the submodule: nothing private crosses that
+         ! boundary (GCC 12 and 14 do not export private contained procedures).
+         ! Make the n-th checked HDF5 status read as failed; 0 (the default) is off. Resets the counts.
+         Module Subroutine Restart_h5_fail_at(n)
+           Integer, intent(in) :: n
+         End Subroutine Restart_h5_fail_at
+         ! True if the chosen status was reached.
+         Module Logical Function Restart_h5_fired()
+         End Function Restart_h5_fired
+         ! Identifiers the codec holds open.
+         Module Integer Function Restart_h5_open_count()
+         End Function Restart_h5_open_count
+         ! Statuses checked since the last reset.
+         Module Integer Function Restart_h5_calls()
+         End Function Restart_h5_calls
+         ! Number of the first status that HDF5 itself reported as failed; 0 if none.
+         Module Integer Function Restart_h5_real_failure()
+         End Function Restart_h5_real_failure
       End Interface
 
 #if defined(HDF5)
@@ -129,21 +144,6 @@
 
     contains
 
-      Subroutine Restart_h5_fail_at(n)
-        Integer, intent(in) :: n
-        h5_fail_at = n
-        h5_calls = 0
-        h5_hit = .false.
-      End Subroutine Restart_h5_fail_at
-
-      Logical Function Restart_h5_fired()
-        Restart_h5_fired = h5_hit
-      End Function Restart_h5_fired
-
-      Integer Function Restart_h5_open_count()
-        Restart_h5_open_count = h5_open
-      End Function Restart_h5_open_count
-
 #if defined(HDF5)
       !> True if H5Dget_space_status proves that all n elements of a dataset were written.
       !> one_piece: contiguous, compact or a single chunk; it is written as a whole or not at all, so
@@ -159,15 +159,6 @@
              & (one_piece .and. status==H5D_SPACE_STS_PART_ALLOCATED_F)
       End Function Restart_h5_written
 #endif
-
-      Subroutine h5_status(status)
-        Integer, intent(inout) :: status
-        h5_calls = h5_calls + 1
-        If (h5_fail_at > 0 .and. h5_calls == h5_fail_at) then
-           status = -1
-           h5_hit = .true.
-        Endif
-      End Subroutine h5_status
 
       !> h5open_f (no-op without HDF5).
       Subroutine io_hdf5_open()
