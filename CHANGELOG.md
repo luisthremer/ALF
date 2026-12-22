@@ -4,11 +4,11 @@
 
 `rng = "philox"` in the acceleration file now runs in builds without a GPU backend, for discrete fields
 (vertex types 1 and 2) with sequential updates and global moves, with and without MPI, with any number of
-walkers. In `GPU=host` and `GPU=nvidia` builds (serial) the device path opens what B12 implements:
+walkers, with parallel tempering and parallel parameter sets. In `GPU=host` and `GPU=nvidia` builds (serial) the device path opens what B12 implements:
 individual walkers and resident groups, discrete fields, plain sequential sweeps at finite temperature.
 Whole runs on a real GPU are not validated until B14 (#376). Intel and AMD GPU builds refuse Philox. Such a run writes restart sets (`confout_<id>.g<G>` and `confout.manifest`) instead of
 `confout_<id>`; `out_to_in.sh` moves them as before, and `rng = "auto"` continues with Philox. Refused,
-with the reason: Langevin, HMC, global MALA, continuous fields, tempering, parallel parameter sets, and on
+with the reason: Langevin, HMC, global MALA, continuous fields, and on
 the device path also MPI, the projector and global moves. `auto` stays the Fortran generator everywhere.
 
 ### 2026-12-22 A failed HDF5 append stops the run (#266)

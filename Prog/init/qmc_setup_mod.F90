@@ -109,7 +109,7 @@ Module qmc_setup_mod
   Use qmc_sweep_mod, only: Sweep_group_write_info, Sweep_parallel_setup
   Use iso8601_datetime_mod, only: iso8601_datetime
   Use iso_fortran_env, only: output_unit, error_unit
-  Use program_variant_mod, only: Tempering_folder, parallel_params_enabled, tempering_enabled
+  Use program_variant_mod, only: Tempering_folder, parallel_params_enabled
   Use Random_wrap, only: RNG_PHILOX
   Use device_path_mod, only: Device_gpu_build, Device_resident_requested, Device_declare_local_update, Device_declare_stab, Device_declare_tau, Device_declare_other
   Use io_adapter_mod, only: hdf5_enabled, io_hdf5_create_data_file, io_hdf5_check_bins
@@ -542,9 +542,7 @@ Module qmc_setup_mod
          Endif
       Endif
       If (refusal/='') return
-      If (tempering_enabled .or. parallel_params_enabled) then
-         refusal = 'Philox is not tested with tempering or parallel parameter sets'
-      Else If (get_Langevin() .or. get_HMC() .or. get_Global_MALA_moves()) then
+      If (get_Langevin() .or. get_HMC() .or. get_Global_MALA_moves()) then
          refusal = 'Philox is not tested with Langevin, HMC or global MALA updates'
       Else If (.not.described) then
          refusal = 'Philox needs a Hamiltonian that describes itself: its runs write restart sets'

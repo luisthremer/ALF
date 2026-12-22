@@ -307,6 +307,25 @@ if(Python3_FOUND)
     set_tests_properties(restart-philox PROPERTIES PASS_REGULAR_EXPRESSION "PASS: restart philox" TIMEOUT 900
       ENVIRONMENT "OMP_NUM_THREADS=1;OMPI_MCA_hwloc_base_binding_policy=none;PRTE_MCA_hwloc_default_binding_policy=none;I_MPI_PIN=0")
   endif()
+  # #373: Philox with parameter sets, with exchange steps in the TEMPERING build.
+  if(LOWRANK_BUILD MATCHES "^(tempering|parallel_params)$" AND NOT "${FLAG_LIST}" MATCHES "-DALF_GPU")
+    add_executable(restart-seed ${a3_dir}/restart_seed.F90)
+    target_compile_options(restart-seed PRIVATE ${FLAG_LIST})
+    target_include_directories(restart-seed PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog
+      ${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules)
+    target_link_libraries(restart-seed ${LOWRANK_UNIT_PROG_OBJS} ${LOWRANK_UNIT_HAM_OBJS} ${LIB_LIST})
+    string(REPLACE ";" " " philox_mpirun "${LOWRANK_MPIRUN}")
+    set(philox_h5tool "")
+    if("${FLAG_LIST}" MATCHES "-DHDF5")
+      set(philox_h5tool --h5tool $<TARGET_FILE:restart-h5tool>)
+    endif()
+    add_test(NAME restart-philox-sets COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../Prog.tests/restart_philox.py
+             ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/ALF.out $<TARGET_FILE:restart-seed>
+             ${CMAKE_CURRENT_SOURCE_DIR}/../../Scripts_and_Parameters_files/Start_Tempering/out_to_in_temper.sh
+             --mpiexec "${philox_mpirun}" --sets ${LOWRANK_BUILD} ${philox_h5tool})
+    set_tests_properties(restart-philox-sets PROPERTIES PASS_REGULAR_EXPRESSION "PASS: restart philox" TIMEOUT 900
+      ENVIRONMENT "OMP_NUM_THREADS=1;OMPI_MCA_hwloc_base_binding_policy=none;PRTE_MCA_hwloc_default_binding_policy=none;I_MPI_PIN=0")
+  endif()
   # #373: Philox on the device path of a GPU=host build (serial): split runs, resident and individual.
   if(LOWRANK_BUILD STREQUAL "serial" AND "${FLAG_LIST}" MATCHES "-DALF_GPU" AND NOT TARGET restart-seed)
     add_executable(restart-seed ${a3_dir}/restart_seed.F90)

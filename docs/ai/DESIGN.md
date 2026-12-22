@@ -315,7 +315,7 @@ sine without moving C = (2,0,0,0), p = 0. The uniform count is four.
   incompatible inventories before advancing any owner. A generator request never implies an import.
   B11 opens Philox, v2 continuation and configuration-only import. Philox runs only where a whole-run
   test covers it (`testsuite/Prog.tests/restart_philox.py`): CPU builds, discrete fields of types 1
-  and 2, sequential and global moves; in serial `GPU=host`/`nvidia` builds the device path with plain
+  and 2, sequential and global moves, tempering and parallel parameter sets; in serial `GPU=host`/`nvidia` builds the device path with plain
   sequential sweeps at finite temperature. Everything else is refused with its reason. A device-path
   continuation repeats fields, streams and counts byte for byte, observables to rounding (also with the
   Fortran generator). Whole runs on a real GPU are not validated until B14 (#376).

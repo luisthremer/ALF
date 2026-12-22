@@ -13,9 +13,14 @@ ap = argparse.ArgumentParser()
 ap.add_argument('exe'); ap.add_argument('seed_tool'); ap.add_argument('out_to_in'); ap.add_argument('--mpiexec')
 ap.add_argument('--h5tool'); ap.add_argument('--only', nargs='*'); ap.add_argument('--keep')
 ap.add_argument('--device', action='store_true', help='GPU=host build: the device path')
+ap.add_argument('--sets', choices=('tempering', 'parallel_params'), help='that build: parameter sets Temp_0, Temp_1')
 a = ap.parse_args()
 EXE, SEED_TOOL, OUT_TO_IN = (os.path.abspath(p) for p in (a.exe, a.seed_tool, a.out_to_in))
 NP = 2 if a.mpiexec else 1
+FOLDERS = ['.']
+if a.sets:
+    FOLDERS = ['Temp_0', 'Temp_1']
+    NP = 2 if a.sets == 'tempering' else 4    # ranks per parameter set: 1 and 2
 TMP = Path(a.keep or tempfile.mkdtemp(prefix='restart_philox_')); TMP.mkdir(exist_ok=True)
 os.environ.update(OMP_NUM_THREADS='1', OPENBLAS_NUM_THREADS='1', VECLIB_MAXIMUM_THREADS='1')
 if a.h5tool: os.environ['ALF_H5TOOL'] = a.h5tool
@@ -29,8 +34,9 @@ class Failed(Exception): pass
 class Setup:
     """One ALF input: update settings, model, walkers, acceleration lines."""
     rng = ACCEL
-    def __init__(self, qmc=SEQUENTIAL, var='', continuous=False, model='', accel='', ham=''):
+    def __init__(self, qmc=SEQUENTIAL, var='', continuous=False, model='', accel='', ham='', exchange=0):
         self.qmc, self.var, self.continuous, self.model, self.accel, self.ham = qmc, var, continuous, model, accel, ham
+        self.exchange = exchange    # N_exchange_steps (tempering)
 
     def write(self, d, bins):
         d.mkdir(exist_ok=True)
@@ -52,8 +58,18 @@ Accel_file = 'acceleration', Nwrap = 5, NSweep = 4, NBin = {bins}, {self.qmc}
 {self.var}
 /
 """
-        (d / 'parameters').write_text(text)
-        (d / 'acceleration').write_text(f'&ACCEL\n{lines}/\n')
+        for i, folder in enumerate(FOLDERS):
+            (d / folder).mkdir(exist_ok=True)
+            if a.sets:    # the sets differ in U, so that an exchange is a real decision
+                text_i = text.replace('ham_U = 4.0', f'ham_U = {4.0 + 0.5 * i}') + (
+                    f'&VAR_TEMP\nN_exchange_steps = {self.exchange}, N_Tempering_frequency = 1, '
+                    f'mpi_per_parameter_set = {NP // 2}\n/\n')
+            else: text_i = text
+            (d / folder / 'parameters').write_text(text_i)
+            (d / folder / 'acceleration').write_text(f'&ACCEL\n{lines}/\n')
+            if folder == 'Temp_0':
+                (d / 'parameters').write_text(text_i)
+                (d / 'acceleration').write_text(f'&ACCEL\n{lines}/\n')
         (d / 'seeds').write_text(''.join(f'{s}\n' for s in SEEDS))
         return d
 
@@ -64,9 +80,9 @@ def run(d, timeout=120, exe=EXE):
 def ok(d):
     rc, out = run(d)
     if rc != 0: raise Failed(f'{d.name}: rc={rc}: ' + ' | '.join(out.strip().splitlines()[-8:])[-700:])
-    info = (d / 'info').read_text() if (d / 'info').exists() else ''
+    info = (d / FOLDERS[-1] / 'info').read_text() if (d / FOLDERS[-1] / 'info').exists() else ''
     if 'effective=philox' not in info: raise Failed(f'{d.name}: info does not say effective=philox')
-    if 'gpu_resident = .true.' in (d / 'acceleration').read_text() and 'resident groups' not in info:
+    if 'gpu_resident = .true.' in (d / FOLDERS[-1] / 'acceleration').read_text() and 'resident groups' not in info:
         raise Failed(f'{d.name}: the resident path did not run')
     return out
 
@@ -136,7 +152,7 @@ def split(name, setup, second=None):
     shift(part)
     if second is not None: second.write(part, 2)
     ok(part)
-    if 'input=v2' not in (part / 'info').read_text(): return [f'{name}: the second half did not read a set']
+    if 'input=v2' not in (part / FOLDERS[-1] / 'info').read_text(): return [f'{name}: the second half did not read a set']
     return compare(part, whole, name)
 
 def snapshot(d): return sorted((str(f.relative_to(d)), f.read_bytes()) for f in d.rglob('*')
@@ -285,14 +301,27 @@ DEVICE_REFUSED = {
     'continuous': device(2, continuous=True),
 }
 
-if a.device:
+def t_exchange():
+    """Exchange steps draw from the walkers' streams and survive a split run."""
+    bad = split('exchange', Setup(exchange=6))
+    plain = Setup().write(TMP / 'no_exchange', 4); ok(plain)
+    positions = lambda d: [l for f in named(d) for l in f.read_text().splitlines() if l.startswith('rng/position')]
+    if not a.h5tool and positions(plain) == positions(TMP / 'exchange_whole'):
+        bad.append('exchange: no stream drew for an exchange')
+    return bad
+
+if a.sets:
+    TESTS = [(f'split_{n}', lambda n=n: split(n, SETUPS[n])) for n in ('sequential', 'sequential_ltau0', 'su2')]
+    if a.sets == 'tempering': TESTS.append(('exchange', t_exchange))
+    TESTS.append(('refused_langevin', lambda: refused('refused_langevin', *REFUSED['langevin'])))
+elif a.device:
     TESTS = [('queued', t_queued)]
     TESTS += [(f'split_{n}', lambda n=n: split(n, *DEVICE[n])) for n in DEVICE]
     TESTS += [(f'refused_{n}', lambda n=n: refused(f'refused_{n}', DEVICE_REFUSED[n], 'Philox')) for n in DEVICE_REFUSED]
 else:
     TESTS = [('fresh_blocks', t_fresh_blocks), ('import', t_import), ('conflict', t_conflict), ('queued', t_queued)]
     TESTS += [(f'split_{n}', lambda n=n: split(n, *SECOND[n])) for n in SECOND]
-if not a.device:
+if not a.device and not a.sets:
     TESTS += [(f'split_{n}', splits(n)) for n in SETUPS]
     TESTS += [(f'refused_{n}', lambda n=n: refused(f'refused_{n}', *REFUSED[n])) for n in REFUSED]
 
