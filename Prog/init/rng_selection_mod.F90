@@ -188,10 +188,13 @@ Contains
   !> @brief Bind public startup to complete legacy checkpoints until versioned I/O is available.
   !> @details Call only after validating all local records. The public capabilities are fixed,
   !> including in experimental and device builds.
-  Subroutine Rng_startup(continuation,binary,choice)
+  !> @details stored: the generator of a restart set; without it a continuation is from legacy files.
+  Subroutine Rng_startup(continuation,binary,choice,stored)
     Logical, intent(in) :: continuation,binary
     Type(rng_selection_t), intent(out) :: choice
+    Integer, intent(in), optional :: stored
     Type(rng_inventory_t) :: inventory
+    Type(rng_support_t) :: support
     Integer :: mode
 
     If (continuation) then
@@ -201,7 +204,12 @@ Contains
        mode = RNG_START
        inventory = rng_inventory_t(0,0,0,0,.true.)
     Endif
-    Call Rng_select(Accel_get_text('rng'),inventory,mode,rng_support_t(),choice)
+    If (continuation .and. present(stored)) then
+       inventory = rng_inventory_t(2,stored,merge(RNG_FORTRAN_VERSION,RNG_PHILOX_VERSION,stored==RNG_FORTRAN), &
+            & RNG_STATE_VERSION,.true.)
+       support%versioned = .true.
+    Endif
+    Call Rng_select(Accel_get_text('rng'),inventory,mode,support,choice)
     Call Rng_agree(choice)
     If (.not.choice%allowed) then
        Write(error_unit,'(a)') 'ERROR: '//trim(choice%reason)

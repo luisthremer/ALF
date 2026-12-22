@@ -43,7 +43,7 @@
 !--------------------------------------------------------------------
 Module langevin_step_mod
   Use iso_fortran_env, only: int64, error_unit
-  Use fs_mod, only: Digest_start, Digest_add, Rename_path
+  Use fs_mod, only: Rename_path, File_digest
   Use io_adapter_mod, only: hdf5_enabled
   Use program_variant_mod, only: Tempering_folder
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC, Is_finite
@@ -76,6 +76,7 @@ Contains
     Character(:), allocatable :: input
     Type(entry_t) :: saved(2)
     Character(16) :: digest
+    Integer(int64) :: length
     Logical :: present, ok
 
     found = .false.
@@ -86,7 +87,7 @@ Contains
     write_start = .true.
     If (problem/='') return
     If (continuation) then
-       Call File_digest(input,digest,ok)
+       Call File_digest(input,digest,length,ok)
        If (.not.ok) then
           problem = 'cannot read '//input
           return
@@ -134,9 +135,10 @@ Contains
   !> @brief After a checkpoint is in place: record its digest and the step that belongs to it.
   Subroutine Step_record_checkpoint(step)
     Real(Kind=Kind(0.d0)), intent(in) :: step
+    Integer(int64) :: length
     Logical :: ok
 
-    Call File_digest(output,last%digest,ok)
+    Call File_digest(output,last%digest,length,ok)
     If (.not.ok) Call Stop_record('cannot read '//output)
     last%step = step
     Call Write_record()
@@ -162,32 +164,6 @@ Contains
        If (found) input = input//'.h5'
     Endif
   End Subroutine Name_files
-
-  !> @brief FNV-1a 64 of the file bytes, as 16 hexadecimal digits.
-  Subroutine File_digest(path, digest, ok)
-    Character(*), intent(in) :: path
-    Character(16), intent(out) :: digest
-    Logical, intent(out) :: ok
-    Character(65536) :: chunk
-    Integer(int64) :: hash, left
-    Integer :: unit, ios, n
-
-    digest = 'none'
-    ok = .false.
-    Open(newunit=unit, file=path, access='stream', form='unformatted', status='old', action='read', iostat=ios)
-    If (ios/=0) return
-    Inquire(unit=unit, size=left)
-    hash = Digest_start()
-    Do While (left>0 .and. ios==0)
-       n = int(min(left,int(len(chunk),int64)))
-       Read(unit,iostat=ios) chunk(1:n)
-       If (ios==0) hash = Digest_add(hash,chunk(1:n))
-       left = left-n
-    Enddo
-    Close(unit)
-    ok = ios==0 .and. left==0
-    If (ok) Write(digest,'(z16.16)') hash
-  End Subroutine File_digest
 
   !> @brief Parse a record: entries(1) the start of a run, entries(2) its last checkpoint.
   !> @details ok is .false. for anything but the exact bytes Write_record writes: a copy that was cut

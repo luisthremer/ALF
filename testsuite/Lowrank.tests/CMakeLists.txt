@@ -259,6 +259,24 @@ if(Python3_FOUND)
              ${CMAKE_CURRENT_SOURCE_DIR}/../../Scripts_and_Parameters_files/Start ${CMAKE_CURRENT_BINARY_DIR}/model_identity_runs)
     set_tests_properties(model-identity PROPERTIES TIMEOUT 600 ENVIRONMENT "OMP_NUM_THREADS=1")
   endif()
+  # #373: ALF.out continues restart sets as it continues legacy checkpoints. The test tool creates the first set.
+  if(LOWRANK_BUILD MATCHES "^(serial|mpi)$" AND NOT "${FLAG_LIST}" MATCHES "-DALF_GPU")
+    add_executable(restart-seed ${a3_dir}/restart_seed.F90)
+    target_compile_options(restart-seed PRIVATE ${FLAG_LIST})
+    target_include_directories(restart-seed PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog
+      ${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules)
+    target_link_libraries(restart-seed ${LOWRANK_UNIT_PROG_OBJS} ${LOWRANK_UNIT_HAM_OBJS} ${LIB_LIST})
+    set(sets_launcher "")
+    if(LOWRANK_BUILD STREQUAL "mpi")
+      string(REPLACE ";" " " sets_mpirun "${LOWRANK_MPIRUN}")
+      set(sets_launcher --mpiexec "${sets_mpirun}")
+    endif()
+    add_test(NAME restart-sets COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../Prog.tests/restart_sets.py
+             ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/ALF.out $<TARGET_FILE:restart-seed>
+             ${CMAKE_CURRENT_SOURCE_DIR}/../../Scripts_and_Parameters_files/Start/out_to_in.sh ${sets_launcher})
+    set_tests_properties(restart-sets PROPERTIES PASS_REGULAR_EXPRESSION "PASS: restart sets" TIMEOUT 900
+      ENVIRONMENT "OMP_NUM_THREADS=1;OMPI_MCA_hwloc_base_binding_policy=none;PRTE_MCA_hwloc_default_binding_policy=none;I_MPI_PIN=0")
+  endif()
   # #373: a model that draws in Hamiltonian_set_nsigma gets the fresh run's numbers on a continuation.
   if(LOWRANK_BUILD MATCHES "^(serial|mpi)$" AND NOT "${FLAG_LIST}" MATCHES "-D(HDF5|ALF_GPU)")
     add_executable(hook-stream ${a3_dir}/hook_stream.F90)

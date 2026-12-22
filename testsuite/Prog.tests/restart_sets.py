@@ -1,0 +1,230 @@
+#!/usr/bin/env python3
+"""#373: ALF.out continues a restart set exactly as it continues the legacy checkpoint of the same state.
+usage: restart_sets.py <ALF.out> <restart-seed> <out_to_in.sh> [--mpiexec "<launcher and flags>"] [--only NAME ...]
+Reference: legacy chains of ALF.out. restart-seed (test tool) turns the first legacy checkpoint into a set; from
+then on ALF.out and out_to_in.sh work alone. Fields, generator words and caches must be equal bit for bit, the
+measurement files byte for byte (HDF5: dataset for dataset)."""
+import argparse, os, shutil, signal, subprocess as sp, sys, tempfile
+from pathlib import Path
+
+ap = argparse.ArgumentParser()
+ap.add_argument('exe'); ap.add_argument('seed'); ap.add_argument('out_to_in'); ap.add_argument('--mpiexec')
+ap.add_argument('--only', nargs='*'); ap.add_argument('--keep')
+a = ap.parse_args()
+EXE, SEED, OUT_TO_IN = (os.path.abspath(p) for p in (a.exe, a.seed, a.out_to_in))
+NP = 2 if a.mpiexec else 1
+TMP = Path(a.keep or tempfile.mkdtemp(prefix='restart_sets_')); TMP.mkdir(exist_ok=True)
+os.environ.update(OMP_NUM_THREADS='1', OPENBLAS_NUM_THREADS='1', VECLIB_MAXIMUM_THREADS='1')
+NSWEEP = 6
+
+KINDS = {   # name -> (Continuous, VAR_QMC update settings)
+    'sequential': (False, 'Sequential = .true., Ltau = 1'),
+    'langevin': (True, 'Sequential = .false., Langevin = .true., Max_Force = 0.25, Delta_t_Langevin_HMC = 0.1'),
+    'hmc': (True, 'Sequential = .false., HMC = .true., Leapfrog_Steps = 2, Delta_t_Langevin_HMC = 0.1'),
+    'mala': (True, 'Sequential = .true., Global_MALA_moves = .true., N_Global_MALA_sweeps = 1, '
+                   'Delta_t_MALA_global = 0.1, Max_Force_MALA_global = 1.5'),
+}
+
+def params(kind, extra=''):
+    continuous, qmc = KINDS[kind]
+    return f"""&VAR_ham_name
+ham_name = 'Hubbard'
+/
+&VAR_lattice
+Lattice_type = 'N_leg_ladder', Model = 'Hubbard', L1 = 4, L2 = 1
+/
+&VAR_Model_Generic
+Checkerboard = .false., Symm = .true., Dtau = 0.1, Beta = 1.0
+/
+&VAR_Hubbard
+ham_T = 1.0, ham_U = 4.0, Mz = .true., Continuous = {'.true.' if continuous else '.false.'}
+/
+&VAR_QMC
+Nwrap = 5, NSweep = {NSWEEP}, NBin = 1, {qmc}{extra}
+/
+"""
+
+def folder(name, kind, extra=''):
+    d = TMP / name; d.mkdir()
+    (d / 'parameters').write_text(params(kind, extra))
+    (d / 'seeds').write_text('8752143\n6469788\n7345512\n5521091\n')
+    return d
+
+def run(d, exe=EXE, np=NP, timeout=90):
+    """(return code or None for a timeout, output). The whole process group is stopped on a timeout."""
+    launch = a.mpiexec.split() + ['-n', str(np)] if a.mpiexec else []
+    p = sp.Popen(launch + [exe], cwd=d, stdout=sp.PIPE, stderr=sp.STDOUT, start_new_session=True)
+    try:
+        out, _ = p.communicate(timeout=timeout)
+        return p.returncode, out.decode(errors='replace')
+    except sp.TimeoutExpired:
+        os.killpg(p.pid, signal.SIGKILL)
+        out, _ = p.communicate()
+        return None, out.decode(errors='replace')
+
+class Failed(Exception): pass
+
+def ok(d, exe=EXE, np=NP):
+    rc, out = run(d, exe, np)
+    if rc != 0: raise Failed(f'{d.name}: rc={rc}: ' + ' | '.join(out.strip().splitlines()[-8:])[-700:])
+    return out
+
+def shift(d):
+    p = sp.run(['bash', OUT_TO_IN], cwd=d, capture_output=True, text=True, timeout=60)
+    if p.returncode: raise Failed(f'{d.name}: out_to_in rc={p.returncode}: {p.stdout}{p.stderr}'[-700:])
+
+def manifest(d, name='confout.manifest'):
+    lines = (d / name).read_text().splitlines()
+    if lines[0] != 'ALF-restart-manifest 1' or lines[-1] != 'end': raise Failed(f'{d.name}: {name} is not complete')
+    return [dict(zip('tag group id g folder suffix length digest bins sweeps equal tau'.split(), l.split())) for l in lines[1:-1]]
+
+def named(d, name, what='confout'):
+    return [d / o['folder'] / f"{what}_{o['id']}.g{o['g']}{'.h5' if o['suffix'] == 'h5' else ''}" for o in manifest(d, name)]
+
+PROGRESS = ('generation', 'bins', 'sweeps', 'equal_count', 'tau_count', 'rng/position')
+
+def content(path):
+    """A set record without what counts progress: a legacy checkpoint does not have it."""
+    if path.suffix == '.h5':
+        import h5py
+        items = []
+        with h5py.File(path) as h:
+            def visit(n, o):
+                if isinstance(o, h5py.Dataset): items.append((n, o[()].tobytes()))
+                items.extend((n + '@' + k, repr(v)) for k, v in o.attrs.items() if k not in PROGRESS)
+            visit('', h); h.visititems(visit)
+        return sorted((n, v) for n, v in items if n.split('/')[-1] not in PROGRESS)
+    return [l for l in path.read_text().splitlines() if l.split(' ')[0] not in PROGRESS]
+
+def measurements(d):
+    if (d / 'data.h5').exists():
+        import h5py
+        items = []
+        with h5py.File(d / 'data.h5') as h:
+            h.visititems(lambda n, o: items.append((n, o[()].tobytes())) if isinstance(o, h5py.Dataset) else None)
+        return items
+    return sorted((p.name, p.read_bytes()) for p in d.iterdir() if p.name.endswith(('_scal', '_eq', '_tau')))
+
+def as_set(legacy, name, kind):
+    """The set of the state in legacy/confout_*, made by the test tool in a copy of the folder."""
+    d = TMP / name; shutil.copytree(legacy, d)
+    shift(d)
+    ok(d, SEED)
+    return d
+
+def adopt(d, made):
+    """Put the set of a converted copy into d as its output, in place of the legacy checkpoint."""
+    for f in made.glob('confout*'):
+        if f.name.startswith('confout.manifest') or '.g' in f.name: shutil.copy(f, d / f.name)
+    for f in d.glob('confout_*'):
+        if '.g' not in f.name: f.unlink()
+
+def differs(set_dir, legacy_dir, kind, name):
+    """Problems of the set in set_dir against the legacy checkpoint in legacy_dir and its measurements."""
+    bad = []
+    if measurements(set_dir) != measurements(legacy_dir): bad.append(f'{name}: measurements differ')
+    reference = as_set(legacy_dir, name + '_ref', kind)
+    got, want = named(set_dir, 'confout.manifest'), named(reference, 'confout.manifest')
+    if len(got) != NP or len(want) != NP: return bad + [f'{name}: {len(got)} and {len(want)} owners']
+    for x, y in zip(got, want):
+        if content(x) != content(y): bad.append(f'{name}: {x.name} differs from the legacy state')
+    return bad
+
+def t_chain(kind):
+    """Three continuations of a set against three legacy continuations."""
+    legacy = folder(f'{kind}_legacy', kind)
+    ok(legacy)
+    d = TMP / f'{kind}_set'; shutil.copytree(legacy, d)
+    adopt(d, as_set(legacy, f'{kind}_seeded', kind))
+    bad = []
+    for leg in (1, 2, 3):
+        shift(legacy); ok(legacy)
+        shift(d); out = ok(d)
+        info = (d / 'info').read_text()
+        if 'input=v2' not in info: bad.append(f'{kind} leg {leg}: info does not say that a set was read')
+        bad += differs(d, legacy, kind, f'{kind}_leg{leg}')
+        got = manifest(d)
+        if any(o['bins'] != str(leg) or o['sweeps'] != str(leg * NSWEEP) for o in got):
+            bad.append(f'{kind} leg {leg}: counters {[(o["bins"], o["sweeps"]) for o in got]}')
+        # The adaptive step travels in the set; no step record is written beside it.
+        if kind == 'langevin' and any(f.stat().st_mtime > (d / 'confin.manifest').stat().st_mtime for f in d.glob('Langevin_step_*')):
+            bad.append(f'{kind} leg {leg}: a step record was written')
+        left = sorted(f.name for f in d.glob('conf*'))
+        if len(left) > 3 * NP + 3: bad.append(f'{kind} leg {leg}: files pile up: {left}')
+    return bad
+
+def t_script_reads_alf():
+    """The manifest out_to_in.sh moves here was written by ALF.out itself."""
+    d = TMP / 'script'; shutil.copytree(TMP / 'sequential_set', d)
+    written = (d / 'confout.manifest').read_bytes()
+    shift(d)
+    bad = []
+    if (d / 'confin.manifest').read_bytes() != written: bad.append('script: confin.manifest is not the manifest ALF wrote')
+    missing = [f.name for f in named(d, 'confin.manifest', 'confin') if not f.exists()]
+    if missing: bad.append(f'script: not moved: {missing}')
+    ok(d)
+    return bad
+
+# The model description in info is written before any restart check, for legacy input too.
+def snapshot(d): return sorted((str(f.relative_to(d)), f.read_bytes()) for f in d.rglob('*') if f.is_file() and f.name not in ('RUNNING', 'info'))
+
+def refused(name, change, *words, kind='sequential'):
+    """A broken input stops with one message and changes nothing."""
+    d = TMP / name; shutil.copytree(TMP / f'{kind}_set', d)
+    shift(d); change(d)
+    before = snapshot(d)
+    rc, out = run(d)
+    bad = []
+    if rc in (0, None): bad.append(f'{name}: rc={rc}')
+    for w in words:
+        if w not in out: bad.append(f'{name}: no "{w}" in: ' + ' | '.join(out.strip().splitlines()[-6:])[-400:])
+    after = snapshot(d)
+    if after != before: bad.append(f"{name}: files changed: {sorted({n for n, _ in set(after) ^ set(before)})}")
+    return bad
+
+def first(d): return named(d, 'confin.manifest', 'confin')[-1]
+def flip(path):
+    b = bytearray(path.read_bytes()); b[len(b) // 2] ^= 1; path.write_bytes(bytes(b))
+def edit(d, old, new): (d / 'parameters').write_text((d / 'parameters').read_text().replace(old, new))
+
+def t_refusals():
+    return (refused('missing', lambda d: first(d).unlink(), 'missing or changed')
+            + refused('changed', lambda d: flip(first(d)), 'missing or changed')
+            + refused('cut', lambda d: (d / 'confin.manifest').write_text((d / 'confin.manifest').read_text()[:-4]), 'damaged or incomplete')
+            + refused('unnamed', lambda d: (d / 'confin.manifest').unlink(), 'no confin.manifest')
+            + refused('both', lambda d: (d / 'confin_0').write_text('x\n'), 'both confin.manifest')
+            + refused('model', lambda d: edit(d, 'ham_U = 4.0', 'ham_U = 5.0'), 'cannot continue from')
+            + refused('philox', philox, 'conflicts'))
+
+def philox(d):
+    (d / 'acceleration').write_text('&ACCEL\nrng = "philox"\n/\n')
+    edit(d, '&VAR_QMC\n', "&VAR_QMC\nAccel_file = 'acceleration'\n")
+
+def t_import():
+    """A configuration import takes its fields from a set and writes legacy checkpoints."""
+    d = TMP / 'import'; shutil.copytree(TMP / 'sequential_set', d)
+    shift(d)
+    for f in d.iterdir():
+        if f.name.endswith(('_scal', '_eq', '_tau')) or f.name in ('data.h5', 'info'): f.unlink()
+    edit(d, 'NBin = 1', 'NBin = 1, Restart_import_configuration = .true.')
+    ok(d)
+    bad = []
+    if 'format=v2' not in (d / 'info').read_text(): bad.append('import: info does not name a v2 source')
+    if not list(d.glob('confout_0')) + list(d.glob('confout_0.h5')): bad.append('import: no legacy checkpoint')
+    if list(d.glob('confout.manifest')) and manifest(d)[0]['bins'] != '1': bad.append('import: published a set')
+    return bad
+
+TESTS = [(f'chain_{k}', lambda k=k: t_chain(k)) for k in KINDS]
+TESTS += [('script_reads_alf', t_script_reads_alf), ('refusals', t_refusals), ('import', t_import)]
+
+failures = []
+for name, test in TESTS:
+    if a.only and name not in a.only: continue
+    try: bad = test()
+    except (Failed, OSError, KeyError, IndexError, sp.TimeoutExpired) as e: bad = [f'{name}: {type(e).__name__}: {e}']
+    print(('ok   ' if not bad else 'FAIL ') + name, flush=True)
+    failures += bad
+for f in failures: print('  ' + f)
+if failures: sys.exit(f'FAIL: restart sets ({len(failures)} problems), kept in {TMP}')
+if not a.keep: shutil.rmtree(TMP)
+print('PASS: restart sets')

@@ -45,7 +45,7 @@ Module qmc_setup_mod
 
   Use Hamiltonian_main, only: ham, Alloc_Ham, Validate_Ham_Variables, Setup_flavor_map, &
        &                      N_FL, N_FL_eff, Ltrot, Thtrot, Op_T, Op_V, WF_L, WF_R, &
-       &                      Calc_Fl, Calc_Fl_map, Projector, Group_Comm
+       &                      Calc_Fl, Calc_Fl_map, Projector, Group_Comm, Ndim
   Use QMC_runtime_var, only: get_Restart_import_configuration
   Use QMC_runtime_var, only: apply_Langevin_overrides, &
        &                     check_compatibility_reconstruct_greens_function, &
@@ -67,18 +67,23 @@ Module qmc_setup_mod
        &                     set_default_global_tau_sampling, &
        &                     set_default_values_measuring_interval, set_N_Global_tau, &
        &                     set_N_Global_tau_MALA, set_Nt_sequential_end, set_Nt_sequential_start
+  Use restart_schema_mod, only: restart_record_t, restart_target_t
+  Use restart_set_mod, only: set_owner_t, Set_present, Set_input_file, Set_read_record, Set_identity, Set_start
+  Use model_identity_mod, only: Build_model_id
+  Use Random_Wrap, only: rng_state_t
   Use tempering_mod, only: Tempering_write_info, Tempering_warn_langevin, Tempering_langevin_override
   Use runtime_error_mod, only: Terminate_on_error, ERROR_HAMILTONIAN, ERROR_GENERIC
   Use field_state_mod, only: Fields_define_layout
   Use Fields_mod, only: Fields_in, Fields_init, field_input_t, Validate_field_input, Stage_field_input, Field_input_origin, &
        & Field_input_staged
   Use Fields_mod, only: Stage_field_import, Field_input_imported, Field_input_source, Field_input_take_import, &
+       & Field_input_use_file, Field_input_stage_record, &
        & Field_input_present
   Use restart_preflight_mod, only: Restart_check_inventory, Restart_check_step_history, &
        & Restart_refuse_unless_agreed, Restart_check_import_folder
   Use fs_mod, only: Digest_start, Digest_add, Remove_path
   Use Random_Wrap, only: RNG_PHILOX
-  Use Langevin_HMC_mod, only: Langevin_history_select
+  Use Langevin_HMC_mod, only: Langevin_history_select, Langevin_cache_layout
   Use langevin_step_mod, only: Step_record_resolve, Step_record_import
   Use rng_selection_mod, only: rng_selection_t, Rng_declare_settings, Rng_startup, Rng_write_info
   Use Hop_mod, only: Hop_mod_init, Hop_declare_settings
@@ -307,6 +312,16 @@ Module qmc_setup_mod
       Integer :: n_history
       Real(Kind=Kind(0.d0)) :: step
       Character(256) :: fault, problem
+      ! Restart sets (#373)
+      Logical :: set, from_set, described
+      Integer :: n_set, n_owners, n_per_group, length, input_generation
+      Character(:), allocatable :: model_id, cache_id, file
+      Type(set_owner_t) :: owner
+      Type(restart_target_t) :: target
+      Type(restart_record_t), allocatable :: record
+      Type(rng_state_t) :: stored(size(walkers))
+      Logical :: ok
+      Real(Kind=Kind(0.d0)), allocatable :: cache(:)
 
       N_w = size(walkers)
       If (N_w<1 .or. N_w>huge(0)/comm_size(Group_Comm)) then
@@ -324,12 +339,38 @@ Module qmc_setup_mod
          If (problem=='') problem = fault
       Enddo
       If (problem=='') Call Restart_check_inventory(Group_Comm, parameter_group, comm_size(Group_Comm)*N_w, problem)
+      n_per_group = comm_size(Group_Comm)*N_w
+      n_owners = comm_world_size()*N_w
+      set = Set_present()
+      Call comm_allreduce_sum_i4(merge(1,0,set), n_set, comm_world())
+      If (n_set/=0 .and. n_set/=comm_world_size() .and. problem=='') problem = 'not every rank sees confin.manifest'
+      set = n_set==comm_world_size()
+      input_generation = 0
       ! Restart_import_configuration (#373): a new run from the stored fields. All ranks must ask for it.
       import = get_Restart_import_configuration()
       Call comm_allreduce_sum_i4(merge(1,0,import), n_import, comm_world())
       If (n_import/=0 .and. n_import/=comm_world_size() .and. problem=='') &
            & problem = 'Restart_import_configuration differs between parameter sets'
       import = n_import==comm_world_size()
+      from_set = set .and. .not.import
+      ! An import from a set reads the files its manifest names, not confin_<id>.
+      If (import .and. set) then
+         Do iw = 1, N_w
+            Call Set_input_file(parameter_group, first_id+iw-1, n_owners, n_per_group, owner, file, problem)
+            If (problem=='') Call Field_input_use_file(source(iw), file, owner%suffix=='h5')
+         Enddo
+      Endif
+      ! Identities of the Markov chain, before any scheme adjusts the parameters.
+      Call Langevin_cache_layout(N_op, Ltrot, Ndim, N_FL, get_Langevin(), get_HMC(), get_Global_MALA_moves(), &
+           & length, cache_id)
+      Call Build_model_id(model_id, described)
+      If (described) then
+         Call Set_identity(length, model_id, cache_id)
+      Else
+         Call Set_identity(length, cache=cache_id)
+         If (from_set .and. problem=='') problem = 'cannot continue from a restart set: this Hamiltonian does ' &
+              & //'not describe itself'
+      Endif
       If (import) then
          If (problem=='') Call Restart_check_import_folder(parameter_group, &
               & Field_input_present(source(1)), problem)
@@ -343,7 +384,43 @@ Module qmc_setup_mod
             If (problem=='' .and. .not.seeds_usable) problem = 'a configuration import needs a readable seeds file'
          Enddo
       Endif
-      If (problem=='') then
+      If (from_set) Call Check_equal_bins(problem)
+      If (from_set .and. described) then
+         Do iw = 1, N_w
+            Call Set_input_file(parameter_group, first_id+iw-1, n_owners, n_per_group, owner, file, problem)
+            If (problem/='') exit
+            target = restart_target_t()
+            target%parameter_group = parameter_group
+            target%walker_id = first_id+iw-1
+            target%ntime = Ltrot
+            target%vertex_type = Op_V(:,1)%type
+            target%model_id = model_id
+            target%cache_length = length
+            If (allocated(cache_id)) target%cache_id = cache_id
+            Call Set_read_record(owner, file, target, record, problem)
+            If (problem/='') exit
+            cache = [Real(Kind=Kind(0.d0)) ::]
+            If (length>0) cache = record%cache
+            ! The adaptive step is the last value of a Langevin cache and not part of the force cache.
+            If (get_Langevin()) then
+               If (iw==1) step = cache(length)
+               cache = cache(1:length-1)
+            Endif
+            stored(iw) = record%rng
+            If (.not.allocated(record%rng%words)) then
+               ! Rng_startup refuses it; no field is taken over.
+               Call Field_input_stage_record(source(iw), record%field, cache, [Integer ::])
+            Else
+               Call Field_input_stage_record(source(iw), record%field, cache, record%rng%words)
+            Endif
+            Call Field_input_use_file(source(iw), file, owner%suffix=='h5')
+            walkers(iw)%report%bins = record%bins
+            walkers(iw)%report%sweeps = record%sweeps
+            walkers(iw)%report%equal_count = record%equal_count
+            walkers(iw)%report%tau_count = record%tau_count
+            input_generation = owner%generation
+         Enddo
+      Else If (problem=='') then
          Do iw = 1, N_w
             If (import) then
                Call Stage_field_import(source(iw),N_op,Ltrot,parameter_group,first_id+iw-1,fault)
@@ -359,6 +436,8 @@ Module qmc_setup_mod
       If (problem=='' .and. get_Langevin()) then
          If (import) then
             Call Step_record_import(parameter_group,first_id)
+         Else If (from_set) then
+            has_record = .true.
          Else
             Call Step_record_resolve(parameter_group,first_id,Field_input_staged(source(1)),has_record,step,problem)
             If (Field_input_staged(source(1)) .and. .not.has_record) Call Restart_check_step_history(problem)
@@ -389,8 +468,13 @@ Module qmc_setup_mod
          If (comm_rank(Group_Comm)==0) Call Write_import_info(parameter_group, source(1), decision)
       Else
          Call Field_input_origin(source,continuation,binary)
-         Call Rng_startup(continuation,binary,decision)
+         If (from_set) then
+            Call Rng_startup(continuation,binary,decision,stored(1)%algorithm)
+         Else
+            Call Rng_startup(continuation,binary,decision)
+         Endif
       Endif
+      If (from_set) Call Set_start(input_generation)
       If (present(selection)) selection = decision
       Do iw = 1, N_w
          walkers(iw)%parameter_group = parameter_group
@@ -403,9 +487,25 @@ Module qmc_setup_mod
             ! Several walkers cannot resume a continuous-update cache (L4).
             If (allocated(walkers(iw)%sigma%restart_cache)) deallocate(walkers(iw)%sigma%restart_cache)
          endif
+         ! A set also holds the position of the stream.
+         If (from_set) then
+            Call walkers(iw)%rng%install(stored(iw), parameter_group, walkers(iw)%logical_id, ok)
+            If (.not.ok) Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+         Endif
       Enddo
     end Subroutine Setup_walker_fields
 
+
+    !> @brief A set is published by all parameter sets together: they need the same number of bins. Collective.
+    Subroutine Check_equal_bins(problem)
+      Character(*), intent(inout) :: problem
+      Integer :: bins(1)
+
+      bins = get_NBin()
+      Call comm_bcast(bins,comm_world())
+      If (problem=='' .and. bins(1)/=get_NBin()) &
+           & problem = 'NBin differs between parameter sets, which a run from a restart set does not support'
+    End Subroutine Check_equal_bins
 
     !> @brief All records of an import must be of one format, generator and encoding, on all ranks.
     !> @details Collective.

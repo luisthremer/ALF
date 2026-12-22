@@ -35,7 +35,7 @@ Module fs_mod
   Use, intrinsic :: iso_fortran_env, only: int64
   Implicit none
   Private
-  Public :: List_directory, Sync_path, Rename_path, Remove_path, Digest_start, Digest_add
+  Public :: List_directory, Sync_path, Rename_path, Remove_path, Digest_start, Digest_add, File_digest
 
   Interface
      Function alf_dir_list(path,buf,cap) Bind(C,name='alf_dir_list') Result(used)
@@ -156,5 +156,34 @@ Contains
     Character(*), intent(in) :: bytes
     Digest_add = alf_fnv1a64(digest,bytes,int(len(bytes),c_long))
   End Function Digest_add
+
+  !> @brief FNV-1a 64 of the file bytes as 16 hexadecimal digits, and the number of bytes.
+  Subroutine File_digest(path, digest, length, ok)
+    Character(*), intent(in) :: path
+    Character(16), intent(out) :: digest
+    Integer(int64), intent(out) :: length
+    Logical, intent(out) :: ok
+    Character(65536) :: chunk
+    Integer(int64) :: hash, left
+    Integer :: unit, ios, n
+
+    digest = 'none'
+    length = -1
+    ok = .false.
+    Open(newunit=unit, file=path, access='stream', form='unformatted', status='old', action='read', iostat=ios)
+    If (ios/=0) return
+    Inquire(unit=unit, size=left)
+    length = left
+    hash = Digest_start()
+    Do While (left>0 .and. ios==0)
+       n = int(min(left,int(len(chunk),int64)))
+       Read(unit,iostat=ios) chunk(1:n)
+       If (ios==0) hash = Digest_add(hash,chunk(1:n))
+       left = left-n
+    Enddo
+    Close(unit)
+    ok = ios==0 .and. left==0
+    If (ok) Write(digest,'(z16.16)') hash
+  End Subroutine File_digest
 
 End Module fs_mod

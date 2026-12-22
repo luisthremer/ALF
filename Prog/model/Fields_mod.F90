@@ -62,7 +62,7 @@
        Public Field_Phi, Field_Gama
        Public Chain_seed, Validate_field_input, Stage_field_input, Field_input_origin, field_input_t
        Public Field_input_staged
-       Public Field_input_present, Stage_field_import, Field_input_imported, Field_input_source, Field_input_take_import
+       Public Field_input_present, Stage_field_import, Field_input_use_file, Field_input_stage_record, Field_input_imported, Field_input_source, Field_input_take_import
 
        Private
 
@@ -267,6 +267,32 @@
         source%algorithm = record%rng%algorithm
         If (allocated(record%model_id)) source%model_id = record%model_id
       End Subroutine Stage_field_import
+
+      !> @brief Read this file instead of confin_<id>: the one a restart set names.
+      Subroutine Field_input_use_file(source, file, binary)
+        Type(field_input_t), intent(inout) :: source
+        Character(*), intent(in) :: file
+        Logical, intent(in) :: binary
+        source%LCONF = .not.binary
+        source%LCONF_H5 = binary
+        If (binary) then
+           source%FILE_TG_H5 = file
+        Else
+           source%FILE_TG = file
+        Endif
+      End Subroutine Field_input_use_file
+
+      !> @brief Stage a record that was already decoded and checked, as Stage_field_input stages a file.
+      Subroutine Field_input_stage_record(source, field, cache, words)
+        Type(field_input_t), intent(inout) :: source
+        Complex(Kind=Kind(0.d0)), intent(in) :: field(:,:)
+        Real(Kind=Kind(0.d0)), intent(in) :: cache(:)
+        Integer, intent(in) :: words(:)
+        Call source%saved%make(size(field,1),size(field,2),shared=.true.)
+        source%saved%f = field
+        If (size(cache)>0) Allocate(source%saved%restart_cache, source=cache)
+        source%words = words
+      End Subroutine Field_input_stage_record
 
       !> @brief True if a confin_ file is there to read.
       Logical Function Field_input_present(source)

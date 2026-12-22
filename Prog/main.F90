@@ -118,6 +118,7 @@ Program Main
   Use Control, only: Control_init, make_truncation
   Use Langevin_HMC_mod, only: Langevin_HMC_cache_pack
   Use langevin_step_mod, only: Step_record_begin, Step_record_checkpoint
+  Use restart_set_mod, only: Set_writes_v2, Set_publish_walkers
   Use io_adapter_mod, only: hdf5_enabled, io_hdf5_bin_failed
   Use program_variant_mod, only: parallel_params_enabled
   Use comm_mod, only: comm_world, comm_rank, comm_barrier, comm_allreduce_sum_i4
@@ -158,7 +159,8 @@ Program Main
 
   ! Each Langevin walker keeps the step of its input and of its last checkpoint beside them (#373).
   ! Continuous updates run with one walker per process.
-  If (get_Langevin()) Call Step_record_begin(walkers(1)%Langevin_HMC%get_Delta_t_running())
+  ! A restart set carries the step itself.
+  If (get_Langevin() .and. .not.Set_writes_v2()) Call Step_record_begin(walkers(1)%Langevin_HMC%get_Delta_t_running())
 
   DO NBC = 1, get_NBin()
      ! New bin: observables to zero (G is on time slice 0)
@@ -216,15 +218,21 @@ Program Main
         If (size(walkers) == 1) Call Langevin_HMC_cache_pack(walkers(iw)%Langevin_HMC, &
              &   walkers(iw)%Metropolis_Langevin, walkers(iw)%sigma%f, walkers(iw)%sigma%restart_cache, &
              &   .not. (get_sequential() .or. get_Global_moves() .or. get_Global_tau_moves() .or. get_Global_MALA_moves()), get_Ltau())
-        Call Fields_out(walkers(iw)%sigma, Group_Comm, walkers(iw)%rng, walkers(iw)%logical_id, walkers(iw)%parameter_group)
+        If (.not.Set_writes_v2()) Call Fields_out(walkers(iw)%sigma, Group_Comm, walkers(iw)%rng, walkers(iw)%logical_id, &
+             & walkers(iw)%parameter_group)
      Enddo
-     If (get_Langevin()) Call Step_record_checkpoint(walkers(1)%Langevin_HMC%get_Delta_t_running())
+     If (Set_writes_v2()) then
+        Call Set_publish_walkers(walkers)
+     Else If (get_Langevin()) then
+        Call Step_record_checkpoint(walkers(1)%Langevin_HMC%get_Delta_t_running())
+     Endif
 
      ! CPU_MAX: stop before a bin that would not finish in time
      call system_clock(count_bin_end)
      prog_truncation = .false.
      if (abs(get_CPU_MAX()) > Eps_small) then
-        Call make_truncation(prog_truncation, get_CPU_MAX(), count_bin_start, count_bin_end, Group_Comm)
+        ! Parameter sets that publish one restart set have to stop together.
+        Call make_truncation(prog_truncation, get_CPU_MAX(), count_bin_start, count_bin_end, Group_Comm, Set_writes_v2())
      endif
      If (prog_truncation) then
         NBin_eff = NBC

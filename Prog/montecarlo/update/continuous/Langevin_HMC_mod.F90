@@ -62,7 +62,7 @@
         Logical, save :: history_wanted = .true.
         Real (Kind=Kind(0.d0)), allocatable, save :: selected_step
 
-        Public :: Langevin_history_select
+        Public :: Langevin_history_select, Langevin_cache_layout
         Public :: Langevin_HMC_type, Langevin_HMC_Reset_storage, calculate_Force, &
              &         Langevin_HMC_cache_pack, Langevin_declare_settings, &
              &         Forces_pass_host, Forces_reset_host
@@ -106,6 +106,32 @@
 
            
       Contains
+
+!--------------------------------------------------------------------
+!> @brief Length and identity of the restart cache of a version 2 checkpoint (#373), known from the
+!> parameters before the Langevin objects exist. It is Langevin_HMC_cache_pack's layout and, for
+!> Langevin, the adaptive step as the last value.
+!--------------------------------------------------------------------
+      Subroutine Langevin_cache_layout(n_op, ntime, ndim, n_fl, langevin, hmc, mala, length, id)
+        Integer, intent(in) :: n_op, ntime, ndim, n_fl
+        Logical, intent(in) :: langevin, hmc, mala
+        Integer, intent(out) :: length
+        Character(:), allocatable, intent(out) :: id
+        Character(128) :: text
+        Integer :: forces, determinant
+
+        length = 0
+        If (.not.(langevin .or. hmc)) return
+        forces = 1+2*n_op*ntime
+        determinant = ndim*n_fl+2*n_fl
+        length = forces
+        If (hmc .and. .not. langevin) length = length+determinant
+        If (mala) length = length+forces+determinant
+        If (langevin) length = length+1
+        Write(text,'(3a,l1,4(a,i0),a,l1)') 'ALF-cache/1 main=', trim(merge('langevin','hmc     ',langevin)), &
+             & ' mala=', mala, ' nop=', n_op, ' nt=', ntime, ' ndim=', ndim, ' nfl=', n_fl, ' step=', langevin
+        id = trim(text)
+      End Subroutine Langevin_cache_layout
 
 !--------------------------------------------------------------------
 !> @brief Before Langevin_HMC%make: whether Langevin_time_steps is read (collective there, so all

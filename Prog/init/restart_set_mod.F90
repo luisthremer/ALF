@@ -1,0 +1,531 @@
+!  Copyright (C) 2026 The ALF project. GPL v3 or later; see LICENSE and
+!  LICENSES/LicenseRef-ALF-additional-terms.txt.
+
+!--------------------------------------------------------------------
+!> @brief Restart sets of the version 2 format (#373): a manifest and the files it names.
+!> @details Every owner (parameter group, walker) writes confout_<id>.g<G>[.h5] in its folder; world rank 0
+!> then publishes confout.manifest in the run root and keeps the replaced one as confout.manifest.previous.
+!> A file a manifest names is never overwritten. out_to_in.sh reads the same lines:
+!>   ALF-restart-manifest 1
+!>   owner <group> <id> <G> <folder or .> <- or h5> <bytes> <digest> <bins> <sweeps> <equal> <tau>
+!>   end
+!--------------------------------------------------------------------
+Module restart_set_mod
+  Use iso_fortran_env, only: int64, error_unit
+  Use restart_schema_mod, only: restart_record_t, restart_target_t, RESTART_VERSION, RESTART_TEXT, RESTART_HDF5
+  Use restart_text_mod, only: Restart_read_text, Restart_write_text
+  Use io_adapter_mod, only: hdf5_enabled, io_hdf5_open, Restart_read_hdf5, Restart_write_hdf5
+  Use fs_mod, only: File_digest, Sync_path, Rename_path, Remove_path
+  Use comm_mod, only: comm_world, comm_world_rank, comm_world_size, comm_bcast, comm_allreduce_sum_i4, &
+       &              comm_send, comm_recv, comm_barrier
+  Use program_variant_mod, only: Tempering_folder
+  Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
+  Use qmc_walker_mod, only: qmc_walker_t, Walker_assert_ready
+  Use QMC_runtime_var, only: get_Langevin
+  Implicit none
+  Private
+  Public :: Set_present, Set_input_file, Set_read_record, Set_identity, Set_start, Set_writes_v2, Set_publish_walkers
+  Public :: set_owner_t
+
+  Character(*), parameter :: magic = 'ALF-restart-manifest 1'
+  Character(*), parameter :: current = 'confout.manifest', previous = 'confout.manifest.previous'
+
+  Type :: set_owner_t
+     Integer :: group = -1, id = -1, generation = -1
+     Character(64) :: folder = '.'
+     Character(2) :: suffix = '-'
+     Integer(int64) :: length = -1, bins = -1, sweeps = -1, equal_count = -1, tau_count = -1
+     Character(16) :: digest = 'none'
+  End Type set_owner_t
+
+  ! This run publishes sets; the generation of the last one, or of its input before the first.
+  Logical, save :: write_v2 = .false., first = .true.
+  Integer, save :: generation = 0
+  Character(:), allocatable, save :: model_id, cache_id
+  Integer, save :: cache_length = 0
+
+Contains
+
+  !> @brief Whether this run starts from a restart set.
+  Logical Function Set_present()
+    Inquire(file='confin.manifest', exist=Set_present)
+  End Function Set_present
+
+  !> @brief The identities of this run, from the parameters before any scheme adjusts them.
+  !> @details No model: the Hamiltonian does not describe itself. No cache: length 0 and no identity.
+  Subroutine Set_identity(length, model, cache)
+    Integer, intent(in) :: length
+    Character(*), intent(in), optional :: model, cache
+    cache_length = length
+    If (present(model)) model_id = model
+    If (present(cache)) cache_id = cache
+  End Subroutine Set_identity
+
+  !> @brief From now on checkpoints are restart sets, numbered above that of the input.
+  Subroutine Set_start(input_generation)
+    Integer, intent(in) :: input_generation
+    write_v2 = .true.
+    first = .true.
+    generation = input_generation
+  End Subroutine Set_start
+
+  Logical Function Set_writes_v2()
+    Set_writes_v2 = write_v2
+  End Function Set_writes_v2
+
+  Function Set_file(kind, owner) result(file)
+    Character(*), intent(in) :: kind
+    Type(set_owner_t), intent(in) :: owner
+    Character(:), allocatable :: file
+    Character(160) :: name
+
+    Write(name,'(a,a,i0,a,i0)') trim(owner%folder)//'/', kind//'_', owner%id, '.g', owner%generation
+    file = trim(name)
+    If (owner%suffix=='h5') file = file//'.h5'
+  End Function Set_file
+
+  !> @brief All owner lines of a manifest. ok is false for anything but a complete, well formed file.
+  Subroutine Read_manifest(path, owners, ok)
+    Character(*), intent(in) :: path
+    Type(set_owner_t), allocatable, intent(out) :: owners(:)
+    Logical, intent(out) :: ok
+    Character(512) :: line
+    Character(8) :: tag
+    Type(set_owner_t) :: owner
+    Type(set_owner_t), allocatable :: more(:)
+    Integer :: unit, ios, n
+    Logical :: closed
+
+    Allocate(owners(16))
+    n = 0
+    closed = .false.
+    Open(newunit=unit, file=path, status='old', action='read', iostat=ios)
+    ok = ios==0
+    If (ok) then
+       Read(unit,'(a)',iostat=ios) line
+       ok = ios==0 .and. line==magic
+       Do While (ok)
+          Read(unit,'(a)',iostat=ios) line
+          If (ios/=0) exit
+          If (closed) then
+             ok = .false.
+          Else If (line=='end') then
+             closed = .true.
+          Else
+             Call Parse_line(line,tag,owner,ok)
+             ok = ok .and. tag=='owner'
+             If (.not.ok) exit
+             n = n+1
+             If (n>size(owners)) then
+                Allocate(more(2*n))
+                more(1:n-1) = owners(1:n-1)
+                Call move_alloc(more,owners)
+             Endif
+             owners(n) = owner
+          Endif
+       Enddo
+       Close(unit)
+    Endif
+    ok = ok .and. closed .and. n>0
+    If (.not.ok) n = 0
+    Allocate(more(n))
+    more = owners(1:n)
+    Call move_alloc(more,owners)
+  End Subroutine Read_manifest
+
+  ! Words split at blanks: list-directed input would end a record at the slash of a folder name.
+  Subroutine Parse_line(line, tag, owner, ok)
+    Character(*), intent(in) :: line
+    Character(8), intent(out) :: tag
+    Type(set_owner_t), intent(out) :: owner
+    Logical, intent(out) :: ok
+    Character(64) :: word(12)
+    Integer :: i, a, b, ios(10)
+
+    a = 1
+    Do i = 1, 12
+       Do While (a<len(line))
+          If (line(a:a)/=' ') exit
+          a = a+1
+       Enddo
+       b = index(line(a:),' ')
+       ok = b>1 .and. b<=len(word(i))
+       If (.not.ok) return
+       word(i) = line(a:a+b-2)
+       a = a+b
+    Enddo
+    tag = word(1)
+    owner%folder = word(5)
+    owner%suffix = word(6)(1:2)
+    owner%digest = word(8)(1:16)
+    Read(word(2),*,iostat=ios(1)) owner%group
+    Read(word(3),*,iostat=ios(2)) owner%id
+    Read(word(4),*,iostat=ios(3)) owner%generation
+    Read(word(7),*,iostat=ios(4)) owner%length
+    Read(word(9),*,iostat=ios(5)) owner%bins
+    Read(word(10),*,iostat=ios(6)) owner%sweeps
+    Read(word(11),*,iostat=ios(7)) owner%equal_count
+    Read(word(12),*,iostat=ios(8)) owner%tau_count
+    ios(9:10) = 0
+    ok = all(ios==0) .and. line(a:)=='' .and. (word(6)=='-' .or. word(6)=='h5')
+  End Subroutine Parse_line
+
+  !> @brief The input file of one owner, from confin.manifest, checked against its line. No communication.
+  !> @details The manifest must list exactly the n_owners walkers of this run, all of one generation, format
+  !> and number of bins, and each parameter group one sweep and measurement count.
+  Subroutine Set_input_file(parameter_group, walker, n_owners, n_per_group, owner, file, problem)
+    Integer, intent(in) :: parameter_group, walker, n_owners, n_per_group
+    Type(set_owner_t), intent(out) :: owner
+    Character(:), allocatable, intent(out) :: file
+    Character(*), intent(inout) :: problem
+    Type(set_owner_t), allocatable :: owners(:)
+    Logical, allocatable :: seen(:)
+    Character(16) :: digest
+    Integer(int64) :: length
+    Integer :: i, j, mine
+    Logical :: ok
+
+    file = ''
+    If (problem/='') return
+    Call Read_manifest('confin.manifest',owners,ok)
+    If (.not.ok) then
+       problem = 'confin.manifest is damaged or incomplete'
+       return
+    Endif
+    ok = size(owners)==n_owners
+    Allocate(seen(0:n_owners-1))
+    seen = .false.
+    mine = 0
+    Do i = 1, size(owners)
+       If (.not.ok) exit
+       Associate(o=>owners(i))
+         ok = o%group>=0 .and. o%id>=0 .and. o%id<n_per_group .and. o%group<n_owners/n_per_group .and. o%generation>0
+         If (.not.ok) exit
+         j = o%group*n_per_group+o%id
+         ok = .not.seen(j)
+         seen(j) = .true.
+         If (o%group==parameter_group .and. o%id==walker) mine = i
+         ok = ok .and. o%generation==owners(1)%generation .and. o%bins==owners(1)%bins .and. o%suffix==owners(1)%suffix
+         Do j = 1, i-1
+            If (owners(j)%group==o%group) ok = ok .and. owners(j)%sweeps==o%sweeps .and. &
+                 & owners(j)%equal_count==o%equal_count .and. owners(j)%tau_count==o%tau_count
+         Enddo
+       End associate
+    Enddo
+    If (.not.ok .or. mine==0) then
+       problem = 'confin.manifest does not describe one complete set of exactly the walkers of this run'
+       return
+    Endif
+    owner = owners(mine)
+    file = Set_file('confin',owner)
+    If (owner%suffix=='h5' .and. .not.hdf5_enabled) then
+       problem = 'confin.manifest names HDF5 files, but ALF is compiled without HDF5'
+       return
+    Endif
+    Call File_digest(file,digest,length,ok)
+    If (.not.ok .or. digest/=owner%digest .or. length/=owner%length) &
+         & problem = 'a file of the set named in confin.manifest is missing or changed: '//file
+  End Subroutine Set_input_file
+
+  !> @brief Decode the named file for continuation and compare it with its manifest line. No communication.
+  Subroutine Set_read_record(owner, file, target, record, problem)
+    Type(set_owner_t), intent(in) :: owner
+    Character(*), intent(in) :: file
+    Type(restart_target_t), intent(in) :: target
+    Type(restart_record_t), allocatable, intent(inout) :: record
+    Character(*), intent(inout) :: problem
+    Logical :: ok
+
+    If (problem/='') return
+    If (owner%suffix=='h5') then
+       Call io_hdf5_open()
+       Call Restart_read_hdf5(file,target,record,ok)
+    Else
+       Call Restart_read_text(file,target,record,ok)
+    Endif
+    If (ok) ok = record%format_version==RESTART_VERSION
+    If (ok) ok = record%generation==owner%generation .and. record%bins==owner%bins .and. record%sweeps==owner%sweeps &
+         & .and. record%equal_count==owner%equal_count .and. record%tau_count==owner%tau_count
+    If (.not.ok) problem = 'cannot continue from '//file//': damaged, or written by another model, ' &
+         & //'update scheme, build or walker'
+  End Subroutine Set_read_record
+
+  !> @brief Publish the checkpoints of this process as part of one set. Collective over the world.
+  !> @details Each walker's restart_cache is what the legacy checkpoint would hold; a Langevin set gets the
+  !> adaptive step appended.
+  Subroutine Set_publish_walkers(walkers)
+    Type(qmc_walker_t), intent(inout) :: walkers(:)
+    Type(restart_record_t) :: records(size(walkers))
+    Type(restart_target_t) :: targets(size(walkers))
+    Integer :: iw, i, n
+    Logical :: ok
+
+    If (.not.allocated(model_id)) Call Stop_set('this Hamiltonian does not describe itself')
+    Do iw = 1, size(walkers)
+       Associate(w=>walkers(iw), r=>records(iw), t=>targets(iw))
+         Call Walker_assert_ready(w)
+         t%parameter_group = w%parameter_group
+         t%walker_id = w%logical_id
+         t%ntime = size(w%sigma%f,2)
+         Allocate(t%vertex_type(size(w%sigma%f,1)))
+         Do i = 1, size(t%vertex_type)
+            t%vertex_type(i) = w%sigma%t(i)
+         Enddo
+         t%model_id = model_id
+         r%model_id = model_id
+         Allocate(r%field, source=w%sigma%f)
+         If (allocated(cache_id)) then
+            If (allocated(w%sigma%restart_cache)) n = size(w%sigma%restart_cache)
+            If (get_Langevin()) then
+               Allocate(r%cache(n+1))
+               r%cache(n+1) = w%Langevin_HMC%get_Delta_t_running()
+            Else
+               Allocate(r%cache(n))
+            Endif
+            If (n>0) r%cache(1:n) = w%sigma%restart_cache
+            r%cache_id = cache_id
+            t%cache_id = cache_id
+         Endif
+         ! A packed length other than the layout's makes the record invalid, and the writer refuses it.
+         t%cache_length = cache_length
+         Call w%rng%snapshot(r%rng,ok)
+         If (.not.ok) Call Stop_set('the random number stream has a pending decision')
+         r%bins = w%report%bins
+         r%sweeps = w%report%sweeps
+         r%equal_count = w%report%equal_count
+         r%tau_count = w%report%tau_count
+       End associate
+    Enddo
+    Call Set_publish(records,targets)
+  End Subroutine Set_publish_walkers
+
+  !> @brief Publish one set from the records of this process. Collective over the world.
+  !> @details records(i) holds everything but the generation and the encoding.
+  Subroutine Set_publish(records, targets)
+    Type(restart_record_t), intent(inout) :: records(:)
+    Type(restart_target_t), intent(in) :: targets(:)
+    Type(set_owner_t) :: owners(size(records))
+    Type(set_owner_t), allocatable :: all_owners(:)
+    Character(:), allocatable :: file
+    Integer :: i, n_bad, failed
+
+    Call Next_generation()
+    failed = 0
+    Do i = 1, size(records)
+       owners(i)%group = targets(i)%parameter_group
+       owners(i)%id = targets(i)%walker_id
+       owners(i)%generation = generation
+       owners(i)%folder = Folder_of(owners(i)%group)
+       If (hdf5_enabled) owners(i)%suffix = 'h5'
+       owners(i)%bins = records(i)%bins
+       owners(i)%sweeps = records(i)%sweeps
+       owners(i)%equal_count = records(i)%equal_count
+       owners(i)%tau_count = records(i)%tau_count
+       records(i)%format_version = RESTART_VERSION
+       records(i)%encoding = merge(RESTART_HDF5,RESTART_TEXT,hdf5_enabled)
+       records(i)%generation = generation
+       file = Set_file('confout',owners(i))
+       If (.not.Stage(file,targets(i),records(i),Folder_of(owners(i)%group))) failed = 1
+    Enddo
+    Call comm_allreduce_sum_i4(failed,n_bad,comm_world())
+    If (n_bad/=0) Call Stop_set('cannot write a file of the restart set')
+
+    Call Gather(owners,all_owners)
+    failed = 0
+    If (comm_world_rank()==0) Call Commit(all_owners,failed)
+    Call comm_allreduce_sum_i4(failed,n_bad,comm_world())
+    If (n_bad/=0) Call Stop_set('cannot publish confout.manifest')
+  End Subroutine Set_publish
+
+  Function Folder_of(group) result(folder)
+    Integer, intent(in) :: group
+    Character(64) :: folder
+    Character(:), allocatable :: name
+
+    name = Tempering_folder(group)
+    folder = '.'
+    If (name/='') folder = name(1:len_trim(name)-1)
+  End Function Folder_of
+
+  ! One above the input and both manifests, so that no file they name is touched.
+  Subroutine Next_generation()
+    Type(set_owner_t), allocatable :: owners(:)
+    Integer :: highest
+    Logical :: ok
+
+    If (.not.first) then
+       generation = generation+1
+       return
+    Endif
+    first = .false.
+    highest = generation
+    If (comm_world_rank()==0) then
+       Call Read_manifest(current,owners,ok)
+       If (ok) highest = max(highest,maxval(owners%generation))
+       Call Read_manifest(previous,owners,ok)
+       If (ok) highest = max(highest,maxval(owners%generation))
+    Endif
+    Call comm_bcast(highest,comm_world())
+    generation = highest+1
+  End Subroutine Next_generation
+
+  !> @brief Write, read back and sync one file. A file of this name is the partial output of a killed run.
+  Logical Function Stage(file, target, record, folder)
+    Character(*), intent(in) :: file, folder
+    Type(restart_target_t), intent(in) :: target
+    Type(restart_record_t), intent(in) :: record
+
+    Stage = .false.
+    If (.not.Remove_path(file)) return
+    If (record%encoding==RESTART_HDF5) then
+       Call io_hdf5_open()
+       Call Restart_write_hdf5(file,target,record,Stage)
+    Else
+       Call Restart_write_text(file,target,record,Stage)
+    Endif
+    If (Stage) Stage = Sync_path(file)
+    If (Stage) Stage = Sync_path(trim(folder))
+  End Function Stage
+
+  !> @brief All owner lines on world rank 0. Integers travel as the two halves of their 32 bit words.
+  Subroutine Gather(owners, all_owners)
+    Type(set_owner_t), intent(in) :: owners(:)
+    Type(set_owner_t), allocatable, intent(out) :: all_owners(:)
+    Type(set_owner_t), allocatable :: more(:)
+    Complex(Kind=Kind(0.d0)) :: packet(6), n_lines(1)
+    Integer(int64) :: values(6)
+    Integer :: i, k, rank, n
+
+    If (comm_world_rank()/=0) then
+       n_lines = cmplx(size(owners),0,Kind(0.d0))
+       Call comm_send(n_lines, 0, 2*comm_world_rank()+2048)
+       Do i = 1, size(owners)
+          values = [int(owners(i)%group,int64), int(owners(i)%id,int64), owners(i)%bins, owners(i)%sweeps, &
+               &    owners(i)%equal_count, owners(i)%tau_count]
+          Do k = 1, 6
+             packet(k) = cmplx(real(values(k)/1073741824_int64,Kind(0.d0)), &
+                  &            real(mod(values(k),1073741824_int64),Kind(0.d0)), Kind(0.d0))
+          Enddo
+          Call comm_send(packet, 0, 2*comm_world_rank()+2049)
+       Enddo
+       Allocate(all_owners(0))
+       return
+    Endif
+    Allocate(all_owners(size(owners)))
+    all_owners = owners
+    Do rank = 1, comm_world_size()-1
+       Call comm_recv(n_lines, rank, 2*rank+2048)
+       Do i = 1, nint(real(n_lines(1)))
+          Call comm_recv(packet, rank, 2*rank+2049)
+          Do k = 1, 6
+             values(k) = nint(real(packet(k)),int64)*1073741824_int64+nint(aimag(packet(k)),int64)
+          Enddo
+          n = size(all_owners)
+          Allocate(more(n+1))
+          more(1:n) = all_owners
+          more(n+1) = set_owner_t()
+          more(n+1)%group = int(values(1))
+          more(n+1)%id = int(values(2))
+          more(n+1)%bins = values(3)
+          more(n+1)%sweeps = values(4)
+          more(n+1)%equal_count = values(5)
+          more(n+1)%tau_count = values(6)
+          more(n+1)%generation = generation
+          more(n+1)%folder = Folder_of(int(values(1)))
+          If (hdf5_enabled) more(n+1)%suffix = 'h5'
+          Call move_alloc(more,all_owners)
+       Enddo
+    Enddo
+  End Subroutine Gather
+
+  !> @brief World rank 0: publish the manifest and remove what only the replaced previous one named.
+  Subroutine Commit(owners, failed)
+    Type(set_owner_t), intent(inout) :: owners(:)
+    Integer, intent(inout) :: failed
+    Type(set_owner_t), allocatable :: dropped(:), kept(:)
+    Integer :: i, j, unit, ios
+    Logical :: ok, have_dropped, have_kept
+
+    failed = 1
+    Do i = 1, size(owners)
+       Call File_digest(Set_file('confout',owners(i)),owners(i)%digest,owners(i)%length,ok)
+       If (.not.ok) return
+    Enddo
+    Call Read_manifest(previous,dropped,have_dropped)
+    Call Read_manifest(current,kept,have_kept)
+    If (have_kept) then
+       Call Copy_file(current,previous//'.tmp',ok)
+       If (ok) ok = Sync_path(previous//'.tmp')
+       If (ok) ok = Rename_path(previous//'.tmp',previous)
+       If (.not.ok) return
+    Endif
+    Open(newunit=unit, file=current//'.tmp', status='replace', action='write', iostat=ios)
+    If (ios==0) Write(unit,'(a)',iostat=ios) magic
+    Do i = 1, size(owners)
+       Associate(o=>owners(i))
+         If (ios==0) Write(unit,'(a,3(1x,i0),4(1x,a),4(1x,i0))',iostat=ios) 'owner', o%group, o%id, o%generation, &
+              & trim(o%folder), trim(o%suffix), Text_of(o%length), o%digest, o%bins, o%sweeps, o%equal_count, o%tau_count
+       End associate
+    Enddo
+    If (ios==0) Write(unit,'(a)',iostat=ios) 'end'
+    If (ios==0) Flush(unit,iostat=ios)
+    If (ios==0) Close(unit,iostat=ios)
+    If (ios/=0) return
+    If (.not.Sync_path(current//'.tmp')) return
+    If (.not.Rename_path(current//'.tmp',current)) return
+    If (.not.Sync_path('.')) return
+    failed = 0
+    If (.not.(have_dropped .and. have_kept)) return
+    Do i = 1, size(dropped)
+       ok = .false.
+       Do j = 1, size(kept)
+          ok = ok .or. Set_file('confout',dropped(i))==Set_file('confout',kept(j))
+       Enddo
+       Do j = 1, size(owners)
+          ok = ok .or. Set_file('confout',dropped(i))==Set_file('confout',owners(j))
+       Enddo
+       ! A file that is already gone, or cannot be removed, does not harm the published set.
+       If (.not.ok) ok = Remove_path(Set_file('confout',dropped(i)))
+    Enddo
+  End Subroutine Commit
+
+  Function Text_of(value) result(text)
+    Integer(int64), intent(in) :: value
+    Character(:), allocatable :: text
+    Character(24) :: buffer
+
+    Write(buffer,'(i0)') value
+    text = trim(buffer)
+  End Function Text_of
+
+  Subroutine Copy_file(from, to, ok)
+    Character(*), intent(in) :: from, to
+    Logical, intent(out) :: ok
+    Character(1) :: byte
+    Integer :: source, sink, ios
+
+    ok = .false.
+    Open(newunit=source, file=from, access='stream', form='unformatted', status='old', action='read', iostat=ios)
+    If (ios/=0) return
+    Open(newunit=sink, file=to, access='stream', form='unformatted', status='replace', action='write', iostat=ios)
+    Do While (ios==0)
+       Read(source,iostat=ios) byte
+       If (ios<0) exit
+       If (ios==0) Write(sink,iostat=ios) byte
+    Enddo
+    ok = ios<0
+    Close(source)
+    Close(sink,iostat=ios)
+    ok = ok .and. ios==0
+  End Subroutine Copy_file
+
+  Subroutine Stop_set(message)
+    Character(*), intent(in) :: message
+
+    If (comm_world_rank()==0) Write(error_unit,'(a)') 'ERROR: restart set: '//message
+    Flush(error_unit)
+    Call comm_barrier(comm_world())
+    Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+  End Subroutine Stop_set
+
+End Module restart_set_mod

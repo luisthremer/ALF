@@ -62,6 +62,7 @@ Contains
     Logical :: ok, binary, canonical, record
     Integer(int64) :: id, i, j
     Integer :: n_sets
+    Logical :: set
 
     If (problem/='') return
     ! out_to_in replaces inputs in several steps and removes this marker last.
@@ -79,9 +80,16 @@ Contains
     Endif
     Allocate(found(0:n_owners-1,2))
     found = .false.
+    Inquire(file='confin.manifest', exist=set)
     Do i = 1, size(names)
+       If (Is_set_file(names(i)) .and. .not.set) &
+            & Call First(problem,folder//trim(names(i))//' belongs to a restart set, but there is no confin.manifest')
        Call Record_name(names(i),record,canonical,binary,id)
        If (.not.record) cycle
+       If (set) then
+          Call First(problem,'both confin.manifest and '//folder//trim(names(i))//' are present')
+          cycle
+       Endif
        If (.not.canonical) then
           Call First(problem,'aliased record '//folder//trim(names(i))//': the walker ID has a leading zero')
        Elseif (id>=n_owners) then
@@ -122,6 +130,22 @@ Contains
        Enddo
     Enddo
   End Subroutine Restart_check_inventory
+
+  !> @brief confin_<digits>.g<digits>[.h5]
+  Logical Function Is_set_file(name)
+    Character(*), intent(in) :: name
+    Integer :: dot, n
+
+    Is_set_file = .false.
+    If (name(1:min(7,len(name)))/='confin_') return
+    n = len_trim(name)
+    If (n>3) then
+       If (name(n-2:n)=='.h5') n = n-3
+    Endif
+    dot = index(name(1:n),'.g')
+    If (dot<9 .or. dot+2>n) return
+    Is_set_file = verify(name(8:dot-1),'0123456789')==0 .and. verify(name(dot+2:n),'0123456789')==0
+  End Function Is_set_file
 
   !> @brief An import needs files to import and a run folder without measurement output, which it would
   !> extend with statistics of a new run. Measurement output: data.h5 and every name ending in _scal,
