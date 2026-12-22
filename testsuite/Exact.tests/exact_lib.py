@@ -6,6 +6,22 @@ def run_alf(exe, start, edits, label, keep=False):
     """Copy the Start parameters and seeds, apply the namelist edits, run exe; returns the run directory (the caller removes it).
     With $ALF_TEST_SEED set (the pipeline's rerun of a statistical failure, ticket #89) the seeds are fresh: as many as in Start,
     drawn from a generator seeded with ALF_TEST_SEED and the label (reproducible from the seed the pipeline reports)."""
+    # B14 is opt-in. Preserve all original input, output and exits before the caller cleans up.
+    selected = sys.argv[sys.argv.index("--rng")+1] if "--rng" in sys.argv else None
+    if selected:
+        from pathlib import Path
+        if selected not in ("fortran", "philox") or "--keep" not in sys.argv or os.environ.get("ALF_TEST_SEED"):
+            sys.exit("B14 needs --rng fortran|philox --keep DIRECTORY and the frozen seeds")
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "walkers"))
+        import science_exact
+        import restart_matrix as matrix
+        root = Path(sys.argv[sys.argv.index("--keep")+1]).resolve()
+        target = root / label
+        target.mkdir(parents=True)
+        edits = dict(edits, rng='"%s"' % selected)
+        rehearsal = "--rehearse" in sys.argv
+        if rehearsal and "ham_U" in edits and int(edits["NBin"]) > 3:
+            edits.update(NSweep="1", NBin="200" if label.startswith("hmc_") else "4")
     d = tempfile.mkdtemp(prefix="exact_%s_" % label)
     for f in ("parameters", "seeds"):
         shutil.copy(os.path.join(start, f), d)
@@ -17,7 +33,7 @@ def run_alf(exe, start, edits, label, keep=False):
         print("%s: fresh seeds from ALF_TEST_SEED=%s: %s" % (label, os.environ["ALF_TEST_SEED"], " ".join(map(str, seeds[:8]))))
     p = os.path.join(d, "parameters")
     t = open(p).read()
-    accel = {k: v for k, v in edits.items() if k in ("Sequential_scheme", "N_delay")}   # acceleration file (ADR 0004)
+    accel = {k: v for k, v in edits.items() if k in ("Sequential_scheme", "N_delay", "rng")}   # acceleration file (ADR 0004)
     edits = {k: v for k, v in edits.items() if k not in accel}
     if accel:
         edits["Accel_file"] = '"accel"'
@@ -30,6 +46,21 @@ def run_alf(exe, start, edits, label, keep=False):
         if n == 0:
             sys.exit("cannot set %s" % k)
     open(p, "w").write(t)
+    if selected:
+        path = Path(d)
+        seed = int((path / "seeds").read_text().split()[1260 if rehearsal else 160])
+        (path / "seeds").write_text(str(seed) + "\n")
+        refusal = selected == "philox" and label in ("mala_sequential", "mala_global_tau")
+        try:
+            matrix.checked([exe], path, timeout=1500, empty_range=edits.get("ham_U") == "0.d0" or label == "mala_global_tau",
+                           hmc_alone=label.startswith("hmc_alone"),
+                           refusal="sequential or global-tau MALA" if refusal else None)
+            if refusal:
+                sys.exit("expected refusal: sequential or global-tau MALA")
+            science_exact.verify(path, selected, seed, edits)
+        finally:
+            shutil.copytree(path, target / "run")
+        return d
     return launch(exe, d)
 
 def launch(exe, d):
