@@ -17,8 +17,8 @@ Module restart_set_mod
   Use io_adapter_mod, only: hdf5_enabled, io_hdf5_open, Restart_header_hdf5, Restart_read_hdf5, Restart_write_hdf5
   Use fs_mod, only: List_directory, File_digest, Sync_path, Rename_path, Remove_path, Read_file, Write_file
   Use comm_mod, only: comm_world, comm_world_rank, comm_world_size, comm_bcast, comm_allreduce_sum_i4, &
-       &              comm_send, comm_recv, comm_barrier
-  Use program_variant_mod, only: Tempering_folder
+       &              comm_send, comm_recv, comm_barrier, comm_rank
+  Use program_variant_mod, only: Tempering_folder, parallel_params_enabled
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
   Use qmc_walker_mod, only: qmc_walker_t, Walker_assert_ready
   Use QMC_runtime_var, only: get_Langevin, get_HMC, get_sequential, get_Global_MALA_moves, get_N_HMC_sweeps, &
@@ -26,17 +26,23 @@ Module restart_set_mod
   Use Hamiltonian_main, only: Ltrot
   Use Random_Wrap, only: RNG_FORTRAN, RNG_PHILOX
   Use accel_config_mod, only: Accel_get_text
-  Use restart_preflight_mod, only: Restart_refuse_unless_agreed
+  Use restart_preflight_mod, only: Restart_refuse_unless_agreed, Restart_check_import_names
   Implicit none
   Private
   Public :: Set_present, Set_preflight, Set_file, Set_read_record, Set_identity, Set_start, Set_writes_v2, Set_publish_walkers
-  Public :: Set_check_manifests, Set_record_error
+  Public :: Set_check_manifests, Set_accept, Set_plain_checkpoint, Set_record_error
   Public :: set_owner_t
 
   Character(*), parameter :: magic = 'ALF-restart-manifest 1'
   Character(*), parameter :: current = 'confout.manifest', previous = current//'.previous', saved_start = current//'.start'
 
-  Character(*), parameter :: incomplete = current//' does not describe one complete set of exactly the walkers of this run'
+  Character(*), parameter :: imported = current//'.import'
+  Character(*), parameter :: old_previous = imported//'.previous', old_start = imported//'.start'
+  Logical, save :: have_parked = .false., backups_ready = .true.
+  Logical, save :: have_current = .false., have_import = .false.
+  Character(:), allocatable, save :: plain_guard
+
+  Character(*), parameter :: incomplete = ' does not describe one complete set of exactly the walkers of this run'
 
   Type :: set_owner_t
      Integer :: group = -1, id = -1, generation = -1
@@ -71,13 +77,50 @@ Contains
     Enddo
     Call comm_allreduce_sum_i4(merge(1,0,ok),n_found,comm_world())
     If (n_found/=comm_world_size()) Call Stop_set('cannot list the run folder')
-    Call comm_allreduce_sum_i4(merge(1,0,any(names==current)),n_found,comm_world())
-    If (n_found/=0 .and. n_found/=comm_world_size()) Call Stop_set('not every rank sees '//current)
+    have_current = any(names==current)
+    have_import = any(names==imported)
+    have_parked = any(names==old_previous .or. names==old_start)
+    Call comm_allreduce_sum_i4(merge(1,0,have_current.or.have_import),n_found,comm_world())
     Set_present = n_found/=0
-    If (Set_present) return
-    Call comm_allreduce_sum_i4(merge(1,0,any(names==previous .or. names==saved_start)),n_found,comm_world())
-    If (n_found/=0) Call Stop_set(current//' is missing beside its recovery copy '//previous//' or '//saved_start &
-         & //'. To continue, restore it or rename a complete copy to '//current//'. For a new run use a new folder.')
+    If (Set_present) then
+       Call comm_allreduce_sum_i4(merge(1,0,have_current),n_found,comm_world())
+       If (n_found/=0 .and. n_found/=comm_world_size()) Call Stop_set('not every rank sees '//current)
+       Call comm_allreduce_sum_i4(merge(1,0,have_import),n_found,comm_world())
+       If (n_found/=0 .and. n_found/=comm_world_size()) Call Stop_set('not every rank sees '//imported)
+       Call comm_allreduce_sum_i4(merge(1,0,have_parked),n_found,comm_world())
+       If (n_found/=0 .and. n_found/=comm_world_size()) Call Stop_set('not every rank sees the import backups')
+       If (have_current .and. .not.have_import) then
+          ! The import switch is read later. Only a move to or from the import backups
+          ! needs both pairs checked against the directory listing before the first rename.
+          backups_ready = Backup_ready(previous,old_previous) .and. Backup_ready(saved_start,old_start)
+          return
+       Endif
+    Endif
+
+    ! Set_accept moves both recovery copies aside before renaming the current manifest.
+    ! Even .import cannot excuse a missing current beside .previous or .start.
+    ok = .not.any(names==previous .or. names==saved_start) .and. (Set_present .or. .not.have_parked)
+    Call comm_allreduce_sum_i4(merge(0,1,ok),n_found,comm_world())
+    If (n_found==0) return
+    If (have_current) Call Stop_set('unexpected recovery copy beside '//current//' and '//imported//'. Check the backups.')
+    Call Stop_set(current//' is missing beside its recovery copy '//previous//' or '//saved_start &
+         & //' or an import backup. To continue, restore it or rename a complete copy to '//current &
+         & //'. For a new run use a new folder.')
+
+  Contains
+
+    Logical Function Backup_ready(active,parked)
+      Character(*), intent(in) :: active, parked
+
+      Backup_ready = .true.
+      If (any(names==active)) then
+         Inquire(file=active,exist=Backup_ready)
+         If (any(names==parked)) Backup_ready = .false.
+      Else If (any(names==parked)) then
+         Inquire(file=parked,exist=Backup_ready)
+      Endif
+    End Function Backup_ready
+
   End Function Set_present
 
   !> @brief Validate the published set collectively before RUNNING, directory probes and model setup.
@@ -87,28 +130,61 @@ Contains
     Logical, intent(in) :: importing
     Type(set_owner_t), allocatable, intent(out) :: local(:)
     Type(restart_record_t) :: header
-    Type(set_owner_t), allocatable :: owners(:)
+    Type(set_owner_t), allocatable :: owners(:), source(:)
     Character(:), allocatable :: file, request
     Character(256) :: problem
-    Integer :: iw, first_id, algorithm
-    Logical :: ok
+    Integer :: iw, first_id, algorithm, n_import, n_partial
+    Logical :: ok, partial
+    Character(:), allocatable :: path
 
     problem = ''
-    If (importing) problem = current//' already names a run. Set Restart_import_configuration=.false. to continue,' &
-         & //' or import the fields in a new folder.'
-    If (n_per_rank>huge(0)/comm_world_size()) problem = 'walker inventory exceeds the logical ID range'
-    Call Read_manifest(current,owners,ok)
-    If (problem=='' .and. .not.ok) problem = current//' is damaged or incomplete. Restore a complete backup.'
-    If (problem=='') then
-       If (size(owners)/=comm_world_size()*n_per_rank) problem = incomplete
+    Call comm_allreduce_sum_i4(merge(1,0,importing),n_import,comm_world())
+    If (n_import/=0 .and. n_import/=comm_world_size()) problem = 'Restart_import_configuration differs between parameter sets'
+    If (importing .and. have_current .and. have_import) &
+         & problem = 'The import has published a set. Set Restart_import_configuration=.false. to continue.'
+    If (importing .or. have_import) then
+       plain_guard = Tempering_folder(group)//'confout.import.partial'
+       Inquire(file=plain_guard,exist=partial)
+       If (partial .and. have_current) problem = 'Move away '//plain_guard//' from an interrupted plain run before importing.'
+       If (have_import .and. .not.have_current) then
+          ! The first rank reporting plain files may be in a group that finished its write.
+          Call comm_allreduce_sum_i4(merge(1,0,partial),n_partial,comm_world())
+          partial = n_partial/=0
+       Endif
+       If (partial .and. .not.importing) problem = 'Plain checkpoint interrupted during import. Restore a complete ' &
+            & //'checkpoint or move unfinished files away and import again.'
+       Call Restart_check_import_names(group,importing,have_current,have_import,partial,problem)
     Endif
-    Call Set_check_manifests(problem)
+    If ((importing .or. have_parked) .and. .not.backups_ready) &
+         & problem = 'duplicate or dangling recovery copy. Check '//previous//' and '//saved_start//' and their .import backups.'
+    If (n_per_rank>huge(0)/comm_world_size()) problem = 'walker inventory exceeds the logical ID range'
     Call Restart_refuse_unless_agreed(problem, before_lock=.true.)
+    path = current
+    If (.not.have_current) path = imported
+    Call Read_manifest(path,owners,ok)
+    If (.not.ok) problem = path//' is damaged or incomplete. Restore a complete backup.'
+    If (problem=='') then
+       If (size(owners)/=comm_world_size()*n_per_rank) problem = path//incomplete
+    Endif
+    If (have_current .or. importing) Call Set_check_manifests(problem)
+    If (problem=='' .and. have_current .and. have_import) then
+       Call Read_manifest(imported,source,ok)
+       If (.not.ok) problem = imported//' is damaged or empty. Restore that backup or move it and its files aside.'
+       If (ok .and. minval(owners%generation)<=maxval(source%generation)) &
+            & problem = current//' must have a later generation than '//imported//'. Check the import source.'
+    Endif
+    Call Restart_refuse_unless_agreed(problem, before_lock=.true.)
+    ! With only .import, switch off requires the complete plain inventory in the same folders.
+    If (.not.have_current .and. .not.importing) then
+       If (count(owners%folder==Folder_of(group))/=group_size*n_per_rank) problem = imported//' names different folders'
+       Call Restart_refuse_unless_agreed(problem, before_lock=.true.)
+       return
+    Endif
     Allocate(local(n_per_rank))
     first_id = mod(comm_world_rank(),group_size)*n_per_rank
     request = Accel_get_text('rng')
     Do iw = 1, n_per_rank
-       Call Set_input_file(owners,group,first_id+iw-1,group_size*n_per_rank,local(iw),file,problem)
+       Call Set_input_file(path,owners,group,first_id+iw-1,group_size*n_per_rank,local(iw),file,problem)
        If (problem/='') exit
        If (local(iw)%suffix=='h5') then
           Call io_hdf5_open()
@@ -118,9 +194,10 @@ Contains
        Endif
        If (ok) ok = Matches_header(local(iw),header)
        If (.not.ok) then
-          problem = 'cannot continue from '//file//': header disagrees with '//current
+          problem = 'cannot continue from '//file//': header disagrees with '//path
           exit
        Endif
+       If (importing) cycle
        If (iw==1) algorithm = header%rng%algorithm
        If (algorithm/=RNG_FORTRAN .and. algorithm/=RNG_PHILOX) problem = current//' names an unknown generator'
        If (algorithm/=header%rng%algorithm) problem = current//' names different generators'
@@ -129,6 +206,7 @@ Contains
        If (problem/='') exit
     Enddo
     Call Restart_refuse_unless_agreed(problem, before_lock=.true.)
+    If (importing) return
     Call comm_bcast(algorithm,comm_world())
     If (algorithm/=header%rng%algorithm) problem = current//' names different generators across ranks'
     Call Restart_refuse_unless_agreed(problem, before_lock=.true.)
@@ -143,6 +221,10 @@ Contains
     If (problem/='' .or. comm_world_rank()/=0) return
     Call Check_one(previous)
     Call Check_one(saved_start)
+    If (have_parked) then
+       Call Check_one(old_previous)
+       Call Check_one(old_start)
+    Endif
 
   Contains
 
@@ -158,6 +240,96 @@ Contains
     End Subroutine Check_one
 
   End Subroutine Set_check_manifests
+
+  !> @brief Commit an accepted import, or finish a rotation interrupted after publication.
+  !> @details All ranks have finished setup. No rank may write measurements before the directory sync.
+  Subroutine Set_accept(importing)
+    Logical, intent(in) :: importing
+    Logical :: ok
+    Character(256) :: problem
+
+    If (.not.importing .and. .not.(have_current .and. (have_import .or. have_parked))) return
+    Call comm_barrier(comm_world())
+    problem = ''
+    If (comm_world_rank()==0) then
+       ok = .true.
+       If (importing) then
+          If (have_current) then
+             Call Move_backup(previous,old_previous,ok)
+             Call Move_backup(saved_start,old_start,ok)
+             If (ok) ok = Rename_path(current,imported)
+          Endif
+          If (ok) ok = Sync_path('.')
+       Else If (have_import) then
+          ok = Sync_path('.')
+          If (ok) Call Finish_import(ok)
+       Else
+          ! Interrupted before the import rename, or the user explicitly restored the old run.
+          Call Move_backup(old_previous,previous,ok)
+          Call Move_backup(old_start,saved_start,ok)
+          If (ok) ok = Sync_path('.')
+       Endif
+       If (.not.ok) problem = 'cannot rename or sync '//imported//'. Check the manifests before restarting.'
+    Endif
+    Call Restart_refuse_unless_agreed(problem)
+    If (importing) then
+       If (have_import) then
+          If (.not.Remove_path(plain_guard)) problem = 'cannot remove '//plain_guard
+       Endif
+       have_current = .false.
+       have_import = .true.
+       If (.not.Remove_path('Langevin_time_steps')) problem = 'cannot remove Langevin_time_steps'
+       Call Restart_refuse_unless_agreed(problem)
+    Else
+       have_import = .false.
+    Endif
+
+  Contains
+
+    ! Both directions are repeatable after a kill. Never replace a different backup.
+    Subroutine Move_backup(from,to,success)
+      Character(*), intent(in) :: from, to
+      Logical, intent(inout) :: success
+      Logical :: there
+
+      If (.not.success) return
+      Inquire(file=from,exist=there)
+      If (.not.there) return
+      Inquire(file=to,exist=there)
+      success = .not.there
+      If (success) success = Rename_path(from,to)
+    End Subroutine Move_backup
+
+  End Subroutine Set_accept
+
+  !> @brief Guard plain checkpoints while .import exists. An interrupted write followed by the
+  !> old move script can otherwise leave a complete inventory from two different bins.
+  Subroutine Set_plain_checkpoint(group_comm, writing)
+    Integer, intent(in) :: group_comm
+    Logical, intent(in) :: writing
+    Integer :: team, unit, ios, failures
+    Logical :: ok
+
+    If (.not.allocated(plain_guard) .or. write_v2) return
+    team = comm_world()
+    If (parallel_params_enabled) team = group_comm
+    ok = .true.
+    If (.not.writing) Call comm_barrier(team)
+    If (comm_rank(group_comm)==0) then
+       If (writing) then
+          Open(newunit=unit,file=plain_guard,status='new',action='write',iostat=ios)
+          If (ios==0) Close(unit,iostat=ios)
+          ok = ios==0
+       Else
+          ok = Remove_path(plain_guard)
+       Endif
+    Endif
+    Call comm_allreduce_sum_i4(merge(0,1,ok),failures,team)
+    If (failures/=0) then
+       Write(error_unit,'(a)') 'ERROR: cannot update '//plain_guard
+       Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+    Endif
+  End Subroutine Set_plain_checkpoint
 
   !> @brief The identities of this run, from the parameters before any scheme adjusts them.
   !> @details No model: the Hamiltonian does not describe itself. No cache: length 0 and no identity.
@@ -391,10 +563,11 @@ Contains
     If (ios/=0) ok = .false.
   End Subroutine Parse_line
 
-  !> @brief The input file of one owner, from confout.manifest, checked against its line. No communication.
+  !> @brief The input file of one owner, checked against its manifest line. No communication.
   !> @details The manifest must list exactly the walkers of this run, all of one generation, format
   !> and number of bins, and each parameter group one sweep and measurement count.
-  Subroutine Set_input_file(owners, parameter_group, walker, n_per_group, owner, file, problem)
+  Subroutine Set_input_file(path, owners, parameter_group, walker, n_per_group, owner, file, problem)
+    Character(*), intent(in) :: path
     Type(set_owner_t), intent(in) :: owners(:)
     Integer, intent(in) :: parameter_group, walker, n_per_group
     Type(set_owner_t), intent(out) :: owner
@@ -419,7 +592,7 @@ Contains
          ! sweep has at most two time-displaced passes.
          If (min(o%bins,o%sweeps,o%equal_count,o%tau_count)<0 .or. o%bins>o%sweeps .or. &
               & (o%sweeps==0 .and. max(o%equal_count,o%tau_count)>0) .or. o%tau_count-o%sweeps>o%sweeps) then
-            problem = 'confout.manifest has impossible counters'
+            problem = path//' has impossible counters'
             return
          Endif
          ok = o%group>=0 .and. o%id>=0 .and. o%id<n_per_group .and. o%group<size(owners)/n_per_group .and. o%generation>0
@@ -437,19 +610,19 @@ Contains
        End associate
     Enddo
     If (.not.ok .or. mine==0) then
-       problem = incomplete
+       problem = path//incomplete
        return
     Endif
     owner = owners(mine)
     file = Set_file(owner)
     If (owner%suffix=='h5' .and. .not.hdf5_enabled) then
-       problem = 'confout.manifest names HDF5 files, but ALF is compiled without HDF5'
+       problem = path//' names HDF5 files, but ALF is compiled without HDF5'
        return
     Endif
     Call File_digest(file,digest,length,ok)
     If (.not.ok .or. digest/=owner%digest .or. length/=owner%length) &
-         & problem = 'a file of the set named in confout.manifest is missing or changed: '//file// &
-         & '. Restore a complete backup. For a field import use Restart_import_configuration=.true. in a new folder.'
+         & problem = 'a file of the set named in '//path//' is missing or changed: '//file// &
+         & '. Restore a complete backup before continuing or importing with Restart_import_configuration=.true.'
   End Subroutine Set_input_file
 
   Logical Function Matches_header(owner,record)
@@ -603,6 +776,9 @@ Contains
           Call Include_manifest(current)
           Call Include_manifest(previous)
           Call Include_manifest(saved_start)
+          Call Include_manifest(imported)
+          Call Include_manifest(old_previous)
+          Call Include_manifest(old_start)
        Endif
        Call comm_bcast(state,comm_world())
        If (state(2)/=0) Call Stop_set('damaged or empty manifest. Nothing is published or removed.')
@@ -730,7 +906,10 @@ Contains
     If (.not.Sync_path('.')) return
     ! Until this first publication is durable, keep even the preceding run's start.
     ! During rotation .previous already names this run's input.
-    If (first .and. have_kept) then
+    If (first .and. have_import) then
+       Call Finish_import(ok)
+       If (.not.ok) return
+    Else If (first .and. have_kept) then
        ! Retire the obsolete input while still named, so a kill cannot leak a set per start.
        If (have_pin) Call Prune(pinned,kept,owners)
        If (.not.Rename_path(saved_start//'.tmp',saved_start)) return
@@ -738,6 +917,39 @@ Contains
     Endif
     failed = 0
   End Subroutine Commit
+
+  ! World rank zero only. The new manifest is durable. Repeating any prefix is safe.
+  Subroutine Finish_import(ok)
+    Logical, intent(out) :: ok
+    Type(set_owner_t), allocatable :: source(:), published(:)
+
+    Call Read_manifest(current,published,ok)
+    If (.not.ok) return
+    Call Read_manifest(imported,source,ok)
+    If (.not.ok) return
+    Call Retire(old_previous)
+    Call Retire(old_start)
+    If (.not.ok) return
+    ok = Rename_path(imported,saved_start)
+    If (ok) ok = Sync_path('.')
+
+  Contains
+
+    Subroutine Retire(path)
+      Character(*), intent(in) :: path
+      Type(set_owner_t), allocatable :: old(:)
+      Logical :: there
+
+      If (.not.ok) return
+      Inquire(file=path,exist=there)
+      If (.not.there) return
+      Call Read_manifest(path,old,ok)
+      If (.not.ok) return
+      Call Prune(old,source,published)
+      ok = Remove_path(path)
+    End Subroutine Retire
+
+  End Subroutine Finish_import
 
   ! Discard a stale temporary name first. Writing through an alias could truncate a live file.
   Subroutine Stage_manifest(path,text,ok)

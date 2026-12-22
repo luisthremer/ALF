@@ -218,6 +218,13 @@ def t_before_setup():
         rc, out = run(copy)
         if rc in (0, None) or 'confout.manifest' not in out: bad.append(f'{case} before setup: rc={rc}: {out[-500:]}')
         if snapshot(copy) != before: bad.append(f'{case}: setup wrote files before refusing the published set')
+    for f in measurements(d): (d / f).unlink()
+    for path in d.rglob('parameters'):
+        path.write_text(path.read_text().replace('&VAR_QMC', '&VAR_QMC\nRestart_import_configuration = .true.'))
+    before = snapshot(d)
+    rc, out = run(d)
+    if rc in (0, None) or 'repeat the random numbers' not in out or snapshot(d) != before:
+        bad.append(f'repeated seed: expected refusal without side effects: rc={rc}: {out[-300:]}')
     return bad
 
 def t_old_script():
@@ -378,6 +385,155 @@ def t_import():
         lines = dict(l.split(' ', 1) for l in path.read_text().splitlines() if l.startswith('rng/'))
         if lines['rng/position'] != '0': bad.append(f'import: {path.name} at position {lines["rng/position"]}')
         if [owner[k] for k in ('bins', 'sweeps')] != ['0', '0']: bad.append(f'import: counts {owner}')
+    return bad
+
+def t_set_import():
+    """Import the same fields via the published names and the plain reader, with changed parameters."""
+    d = Setup().write(TMP / 'in_place', 2)
+    ok(d)
+    m = 'confout.manifest'
+    saved = {f: f.read_bytes() for f in named(d)}
+    original = (d / m).read_bytes()
+    setup = Setup(var='Restart_import_configuration = .true.')
+    setup.write(d, 1, hopping=0.75)
+    bad = []
+
+    def reject(word):
+        before = snapshot(d)
+        rc, out = run(d)
+        if rc in (0, None) or word not in out or snapshot(d) != before:
+            bad.append(f'set import: expected {word}, rc={rc}: {out[-300:]}')
+
+    reject('Restart_import_configuration=.false.')
+    for f in measurements(d): (d / f).unlink()
+    reject('repeat the random numbers')
+    (d / 'seeds').write_text(''.join(f'{seed + 1}\n' for seed in SEEDS))
+    last = named(d)[-1]
+    last.write_bytes(saved[last] + b'x')
+    reject('missing or changed')
+    last.write_bytes(saved[last])
+    for name in ('confin_0', 'confout_7.h5'):
+        path = d / FOLDERS[-1] / name
+        path.touch()
+        reject(name)
+        path.unlink()
+    if a.sets == 'parallel_params':
+        path = d / FOLDERS[-1] / 'parameters'
+        old = path.read_text()
+        path.write_text(old.replace('configuration = .true.', 'configuration = .false.'))
+        reject('differs between parameter sets')
+        path.write_text(old)
+
+    ref = setup.write(TMP / 'via_plain', 1, hopping=0.75)
+    shutil.copy(d / 'seeds', ref)
+    for f, owner in zip(named(d), manifest(d)):
+        shutil.copy(f, ref / owner['folder'] / ('confin_' + owner['id'] + ('.h5' if f.suffix == '.h5' else '')))
+    ok(ref)
+    ok(d)
+    bad += compare(d, ref, 'set import')
+    if (d / (m + '.start')).read_bytes() != original or any(f.read_bytes() != b for f, b in saved.items()):
+        bad.append('set import lost its source')
+    if (d / (m + '.import')).exists() or any(o['g'] != '3' for o in manifest(d)):
+        bad.append('set import did not rotate or advance the generation')
+    reject('Restart_import_configuration=.false.')
+    for part in (ref, d):
+        Setup().write(part, 1, hopping=0.75)
+        shift(part)
+        ok(part)
+    return bad + compare(d, ref, 'continued set import')
+
+def t_nwrap_import():
+    """Only a continuation compares Nwrap with the identity published by the preceding run."""
+    setup = Setup(CONTINUOUS['langevin'], continuous=True)
+    d = setup.write(TMP / 'nwrap_import', 1)
+    ok(d)
+    for f in measurements(d): (d / f).unlink()
+    setup.var = 'Restart_import_configuration = .true.'
+    setup.write(d, 1)
+    for f in d.rglob('parameters'):
+        f.write_text(f.read_text().replace('Nwrap = 5', 'Nwrap = 10'))
+    (d / 'seeds').write_text(''.join(f'{seed + 1}\n' for seed in SEEDS))
+    warning = 'WARNING: restart Nwrap'
+    out = ok(d)
+    if warning in out or any(warning in (d / folder / 'info').read_text() for folder in FOLDERS):
+        return ['Nwrap warning during import']
+    setup.var = ''
+    setup.write(d, 1)
+    ok(d)
+    for folder in FOLDERS:
+        info = (d / folder / 'info').read_text()
+        if [l.strip() for l in info.splitlines() if warning in l] != [warning + ' old=10 new=5']:
+            return [f'{folder}: wrong Nwrap warning after import']
+    return []
+
+def t_plain_after_set():
+    """Switch generators. Either copy of the script can move only the new, plain checkpoints."""
+    d = Setup().write(TMP / 'plain_after_set', 2)
+    ok(d)
+    saved = (d / 'confout.manifest').read_bytes()
+    # Keep only generation 2 so a plain import publishing g1 cannot replace its files.
+    for f in named(d, 'confout.manifest.previous'): f.unlink()
+    (d / 'confout.manifest.previous').unlink()
+    for f in measurements(d): (d / f).unlink()
+    setup = Setup(var='Restart_import_configuration = .true.')
+    setup.rng = 'rng = "fortran"\n'
+    setup.write(d, 1)
+    rc, out = run(d)
+    if rc or (d / 'confout.manifest').exists(): return [f'plain after set: rc={rc}: {out[-400:]}']
+    marker = d / 'confout.manifest.import'
+    setup.var = ''
+    setup.write(d, 1)
+    bad = []
+    for move in ('old', 'shipped'):
+        before = snapshot(d)
+        rc, out = run(d)
+        if rc in (0, None) or snapshot(d) != before or 'confout.manifest.import' not in out:
+            bad.append(f'{move}: accepted stale inputs or started fresh: {out[-300:]}')
+        if 'out_to_in' not in out or 'mv confout.manifest.import' in out:
+            bad.append(f'{move}: finish out_to_in before offering rollback: {out[-500:]}')
+        if move == 'old':
+            guard = d / FOLDERS[-1] / 'confout.import.partial'
+            guard.touch()
+            sp.run(['bash', '-c', OLD_OUT_TO_IN_TEMPER if a.sets else OLD_OUT_TO_IN], check=True, cwd=d, timeout=60)
+            before = snapshot(d)
+            rc, out = run(d)
+            if rc in (0, None) or snapshot(d) != before or 'interrupted' not in out:
+                bad.append('old script bypassed the partial checkpoint guard')
+            guard.unlink()  # synthetic marker on a known complete output
+        else:
+            shift(d)
+        rc, out = run(d)
+        if rc or marker.read_bytes() != saved or (d / 'confout.manifest').exists():
+            bad.append(f'{move}: plain continuation failed: {out[-300:]}')
+        for folder in FOLDERS:
+            if 'input=legacy' not in (d / folder / 'info').read_text(): bad.append(f'{move}: no plain continuation')
+    # A later import must never offer the old fields as the source of the plain run.
+    shift(d)
+    for f in measurements(d): (d / f).unlink()
+    setup.var = 'Restart_import_configuration = .true.'
+    setup.write(d, 1)
+    before = snapshot(d)
+    rc, out = run(d)
+    if rc in (0, None) or snapshot(d) != before or 'newer plain' not in out or 'mv confout.manifest.import' in out:
+        bad.append(f'plain reimport: unsafe choice or advice: {out[-500:]}')
+
+    # A plain-to-Philox import after retiring the old source. Simulate an older
+    # executable that did not know about .import by putting it back after publication.
+    marker.unlink()
+    Setup(var=setup.var).write(d, 1)
+    (d / 'seeds').write_text(''.join(f'{seed + 1}\n' for seed in SEEDS))
+    ok(d)
+    Setup().write(d, 1)
+    marker.write_bytes(saved)
+    before = snapshot(d)
+    rc, out = run(d)
+    if rc in (0, None) or snapshot(d) != before or 'plain' not in out or (d / 'confout.manifest.start').exists():
+        bad.append(f'ancient .import treated as interrupted rotation: {out[-500:]}')
+    for f in d.rglob('confin_*'): f.unlink()
+    before = snapshot(d)
+    rc, out = run(d)
+    if rc in (0, None) or snapshot(d) != before or 'generation' not in out:
+        bad.append('a newer .import became the start of an older generation')
     return bad
 
 def t_plain_import():
@@ -672,7 +828,9 @@ else:
     TESTS += [(f'split_{n}', lambda n=n: split(n, *SECOND[n])) for n in SECOND]
     TESTS += [('spare', t_spare), ('plain_import', t_plain_import)]
     if a.mpiexec: TESTS.append(('redistribute', t_redistribute))
-if not a.device: TESTS += [('old_script', t_old_script), ('before_setup', t_before_setup)]
+if not a.device: TESTS += [('old_script', t_old_script), ('before_setup', t_before_setup),
+                           ('set_import', t_set_import), ('nwrap_import', t_nwrap_import),
+                           ('plain_after_set', t_plain_after_set)]
 if not a.device and not a.sets:
     TESTS += [(f'split_{n}', splits(n)) for n in SETUPS]
     TESTS += [(f'refused_{n}', lambda n=n: refused(f'refused_{n}', *REFUSED[n])) for n in REFUSED]

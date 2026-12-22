@@ -42,7 +42,7 @@ Module restart_preflight_mod
   Implicit none
   Private
   Public :: Restart_check_inventory, Restart_check_step_history, Restart_refuse_unless_agreed, &
-       & Restart_check_import_folder
+       & Restart_check_import_folder, Restart_check_import_names
 
   Integer, parameter :: name_length = 256
 
@@ -116,6 +116,64 @@ Contains
        Enddo
     Enddo
   End Subroutine Restart_check_inventory
+
+  !> @brief A set import must not inherit plain checkpoints. On a later plain continuation
+  !> all outputs must have been moved, even if an older complete input still exists.
+  Subroutine Restart_check_import_names(group, importing, published, retained, partial, problem)
+    Integer, intent(in) :: group
+    Logical, intent(in) :: importing, published, retained, partial
+    Character(*), intent(inout) :: problem
+    Character(name_length), allocatable :: names(:)
+    Character(:), allocatable :: folder
+    Integer :: i
+    Integer(int64) :: id
+    Logical :: ok, record, canonical, binary, have_text, have_h5
+    Character(*), parameter :: retry_import = 'Interrupted write (confout.import.partial). To retry the original import, ' &
+         & //'move all plain checkpoints and measurements away in every participating folder.'
+
+    If (problem/='') return
+    folder = Tempering_folder(group)
+    If (folder=='') folder = './'
+    Call List_directory(folder,names,ok)
+    If (.not.ok) then
+       problem = 'cannot list the folder '//folder
+       return
+    Endif
+    Do i = 1, size(names)
+       If (names(i)(1:8)=='confout_') then
+          Call Record_name('confin_'//names(i)(9:),record,canonical,binary,id)
+       Else
+          If (.not.importing .and. .not.published) cycle
+          Call Record_name(names(i),record,canonical,binary,id)
+       Endif
+       If (.not.record) cycle
+       If (published .and. retained) then
+          problem = 'Unexpected plain checkpoint '//folder//trim(names(i))//' beside both manifests. ' &
+               & //'Verify the published set and archive the unrelated confout.manifest.import with its files.'
+       Else If (retained .and. importing .and. partial) then
+          problem = 'Possible newer plain checkpoint '//folder//trim(names(i))//'. '//retry_import
+       Else If (retained .and. importing) then
+          problem = 'Possible newer plain checkpoint '//folder//trim(names(i))//'. Check the bin and finish out_to_in. ' &
+               & //'Set Restart_import_configuration=.false. to continue, or import the plain inputs in a new folder.'
+       Else If (importing) then
+          problem = 'Move away '//folder//trim(names(i))//' and all plain confin and confout files before import. ' &
+               & //'Set Restart_import_configuration=.false. to continue, or import in a new folder.'
+       Else
+          problem = 'confout.manifest.import: unmoved '//folder//trim(names(i))//'. Check the bin and finish out_to_in.'
+       Endif
+       return
+    Enddo
+    If (importing) then
+       Call Restart_check_import_folder(group,.true.,problem)
+       If (partial .and. problem/='') problem = retry_import
+    Else If (.not.published) then
+       Inquire(file=folder//'confin_0',exist=have_text)
+       Inquire(file=folder//'confin_0.h5',exist=have_h5)
+       If (.not.have_text .and. .not.have_h5) problem = 'No plain input. Check plain output and run out_to_in first. ' &
+            & //'To retry, move measurements away and set Restart_import_configuration=.true. ' &
+            & //'To go back, restore old parameters and measurements and run mv confout.manifest.import confout.manifest'
+    Endif
+  End Subroutine Restart_check_import_names
 
   !> @brief An import needs files to import and a run folder without measurement output, which it would
   !> extend with statistics of a new run. Measurement output: data.h5 and every name ending in _scal,
@@ -204,7 +262,7 @@ Contains
     Character(*), intent(in) :: problem
     Character(name_length) :: message
     Integer :: n, rank, unit, ios
-    Logical :: running, have_previous, have_start, locked
+    Logical :: running, have_previous, have_start, locked, have_import
 
     Call comm_allreduce_sum_i4(merge(1,0,problem/=''), n, comm_world())
     If (n==0) return
@@ -218,7 +276,8 @@ Contains
        Write(error_unit,'(2a)') 'ERROR: restart inventory: ', trim(message)
        Inquire(file='confout.manifest.previous', exist=have_previous)
        Inquire(file='confout.manifest.start', exist=have_start)
-       If (have_previous .or. have_start) then
+       Inquire(file='confout.manifest.import', exist=have_import)
+       If (.not.have_import .and. (have_previous .or. have_start)) then
           Write(error_unit,'(a)') 'To go back, verify the backup and set aside later measurement bins first.'
           If (have_previous) Write(error_unit,'(a)') 'For the previous checkpoint, if complete:', &
                & 'mv confout.manifest.previous confout.manifest'

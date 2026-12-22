@@ -9,7 +9,7 @@ Support for more general parameter changes remains open (#423).
 
 ### 2026-12-22 Restart sets continue in place (#373)
 
-**Starting ALF again in a folder with `confout.manifest` always continues that run.**
+**With `confout.manifest`, ALF continues the published run by default.**
 For a fresh simulation use a new folder. Philox runs and runs continuing a restart set publish
 one checkpoint for all walkers at each completed bin. Start ALF directly, with no script.
 Even if older plain inputs remain after an import, the published set takes precedence.
@@ -47,15 +47,15 @@ checkpoint, use `mv confout.manifest.start confout.manifest`. ALF keeps that inp
 the first publication of the next segment. A fresh run has no starting set. After an
 interruption check that the chosen copy names the desired bin and all its files are intact.
 During publication `.previous` may be incomplete or identical to the current set.
-If interrupted while replacing `.start`, the new segment's input is in `.previous` and
-the older `.start` may already be incomplete.
+If interrupted while replacing `.start`, look for the input in `.import` after an import
+or in `.previous` after an ordinary continuation. The older `.start` may already be incomplete.
 
 **Neither command rolls back measurements.** ALF will repeat and append the later bins.
 Restore measurement files from the same checkpoint or move them aside before restarting.
 
 #### Plain checkpoints still use the script
 
-Without `confout.manifest`, ALF continues from plain `confin_<id>` or `confin_<id>.h5`
+Without `confout.manifest` or `confout.manifest.import`, ALF continues from plain `confin_<id>` or `confin_<id>.h5`
 files and starts fresh if there are none. If `confout.manifest` is missing but one of its
 recovery copies is there, ALF stops instead. Default Fortran runs still write plain
 `confout_<id>` or `confout_<id>.h5`. Move these to input before continuing.
@@ -90,15 +90,47 @@ file (named by `Accel_file` in `&VAR_QMC`) or select the same generator explicit
 is optional for continuation. If a model draws random numbers during initialisation, keeping the
 original file preserves those draws. Without it ALF uses a fixed stream for that step and warns.
 
-To start **new statistics from saved fields**, for example after a warm-up with a different update
-scheme, prepare a separate directory with your `parameters` and acceleration file. For a set, copy just the files listed by the current
-manifest (the command under "Going back" lists them, with `confout.manifest` at its end) to the corresponding folders as plain inputs, e.g. `confout_0.g17.h5` becomes
-`confin_0.h5`. Leave the manifest and measurements behind. Supply new `seeds` and set
-`Restart_import_configuration = .true.` in `&VAR_QMC` for one run only. ALF discards the saved random
-stream, forces, adaptive step and counters. Set the switch back to `.false.` for continuation.
+To start **new statistics from thermalised fields in the same folder**, keep `confout.manifest`
+and its listed files in place.
+
+1. Move the measurements (`data.h5`, `*_scal`, `*_eq`, `*_tau`) out of every participating
+   folder. Move any plain `confin_<id>` or `confout_<id>` files, including `.h5` versions, away too.
+2. Supply new `seeds` and change parameters as needed, keeping the walkers and field layout compatible.
+3. Set `Restart_import_configuration = .true.` in `&VAR_QMC` and start ALF directly.
+4. Switch back to `.false.` before continuing. Use the script only for plain output.
+
 All parameter sets must agree. Parallel tempering reads this switch from the root `parameters` only.
-An import refuses existing measurements (`data.h5` or names ending in `_scal`, `_eq` or `_tau`) in
-any participating folder. ALF refuses an import wherever `confout.manifest` exists.
+ALF refuses the import if measurements remain. It discards the saved random stream, forces,
+adaptive step and counters.
+
+For a separate folder, for example after a warm-up with a different update scheme, supply
+`parameters`, the acceleration file and new `seeds`. Copy the manifest and all listed files
+unchanged, preserving subdirectories. Alternatively, leave the manifest and measurements
+behind and copy just the files as plain inputs, e.g. `confout_0.g17.h5` becomes `confin_0.h5`.
+Use the command under "Going back" with `confout.manifest` at its end to list the files.
+Use the same switch for one run only.
+
+Before measurements ALF sets aside the old backups as `confout.manifest.import.previous`
+and `confout.manifest.import.start`, then renames `confout.manifest` to `confout.manifest.import`.
+A new set takes precedence and saves the source as `.start`. Without a new set, ALF never
+starts fresh beside `.import`.
+
+* Fortran output stays plain. Check the bin and run the move script before continuing with
+  the switch off. ALF refuses another import beside plain files and `.import` because those
+  files can be newer. To import them, use a separate folder or archive the old set first.
+* If `confout.import.partial` remains in any participating folder, the checkpoint write was
+  interrupted. The script alone cannot establish matching bins. To retry the original import,
+  leave the marker in place and move all measurements and plain checkpoints out of every
+  participating folder. ALF removes the marker when it accepts the retry.
+* To go back to the original set, stop ALF, set the switch off, put aside the new run's
+  files and restore the old parameters and measurements. Then run
+
+```sh
+mv confout.manifest.import confout.manifest
+```
+
+See the [restart protocol](docs/ai/DESIGN.md#checkpoint-selection-and-publication)
+for the order of recovery and how to archive the backup.
 
 For Philox, change each walker's seed. ALF detects reuse of the corresponding seed from the Philox
 run being imported. It has no list of earlier seeds. Never reuse them in later imports. Importing
