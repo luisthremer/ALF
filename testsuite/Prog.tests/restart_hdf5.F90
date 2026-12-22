@@ -48,6 +48,22 @@ Program restart_hdf5_driver
        Character(kind=c_char), intent(in) :: path(*)
        Integer(c_int) :: C_remove
      End Function C_remove
+     ! Temporary probes, see restart_hdf5_probe.F90.
+     Subroutine Probe_record(record,address,version)
+       Use, intrinsic :: iso_fortran_env, only: int64
+       Use restart_schema_mod, only: restart_record_t
+       Type(restart_record_t), intent(in), optional :: record
+       Integer(int64), intent(out) :: address
+       Integer, intent(out) :: version
+     End Subroutine Probe_record
+     Subroutine Report_call(allocated_at,record,target,done)
+       Use, intrinsic :: iso_fortran_env, only: int64
+       Use restart_schema_mod, only: restart_record_t, restart_target_t
+       Integer(int64), intent(in) :: allocated_at
+       Type(restart_record_t), intent(in), optional :: record
+       Type(restart_target_t), intent(in) :: target
+       Logical, intent(inout) :: done
+     End Subroutine Report_call
   End Interface
   Type(restart_target_t) :: target
   Type(restart_record_t), allocatable :: record
@@ -64,6 +80,9 @@ Program restart_hdf5_driver
   Integer :: at_step = 0
   ! Set by the two diagnosis steps.
   Logical :: stale, defaults_ok, fresh_valid
+  ! Temporary: the address own_record_again allocated.
+  Integer(int64) :: allocated_at = 0
+  Integer :: allocated_version
   Character(160) :: wrong = ''
 
   Call get_command_argument(1,mode)
@@ -73,8 +92,8 @@ Program restart_hdf5_driver
   Call make_target()
   ! Markers only in the step modes: the other modes' output is parsed.
   Select case(trim(mode))
-  Case('write1','refill','write2','hooks','fail','delete-idiom','delete-loop','delete-loop-buffer', &
-       & 'fresh-record','round-v2-fortran','round-v2-philox','round-legacy','sweep-read','sweep-write')
+  Case('write1','refill','write2','hooks','fail','delete-idiom','delete-loop','address-loop','loop-direct', &
+       & 'loop-wrapped','fresh-record','round-v2-fortran','round-v2-philox','round-legacy','sweep-read','sweep-write')
      stepping = .true.
   End select
   detail = stepping
@@ -175,8 +194,12 @@ Program restart_hdf5_driver
      Call require(.not.stale,'delete-idiom: the old close did not remove the stage')
   Case('delete-loop')
      Call delete_loop()
-  Case('delete-loop-buffer')
-     Call delete_loop_buffer()
+  Case('address-loop')
+     Call address_loop()
+  Case('loop-direct')
+     Call loop_direct()
+  Case('loop-wrapped')
+     Call loop_wrapped()
   Case('fresh-record')
      Call fresh_record()
      Call require(defaults_ok,'fresh-record: a default component is wrong: '//trim(wrong))
@@ -770,6 +793,7 @@ Contains
        Call sweep_mark('fail_at')
        Call Restart_h5_fail_at(step)
        Call sweep_mark('write')
+       Call Report_call(allocated_at,record,target,done)
        Call Restart_write_hdf5('stage',target,record,done)
        Call sweep_mark('fired')
        If (.not.Restart_h5_fired()) exit
@@ -786,49 +810,84 @@ Contains
     Flush(output_unit)
   End Subroutine delete_loop
 
-  ! Temporary: delete_loop with the C string in a plain local buffer instead of path//achar(0).
-  Subroutine delete_loop_buffer()
+  ! Temporary: the shape of delete_loop without a codec call. Does the address the caller passes
+  ! follow what own_record_again allocated?
+  Subroutine address_loop()
+    Integer :: step,version,differ
+    Integer(int64) :: address
+    differ = 0
+    Do step=1,10000
+       at_step = step
+       Call delete_file('stage')
+       Call own_record_again()
+       Call Probe_record(record,address,version)
+       Write(*,'(a,i0,2(a,z0),a,i0)') 'DIAG address-loop step=',step,' passed=',address, &
+            & ' allocated=',allocated_at,' format_version=',version
+       Flush(output_unit)
+       If (address/=allocated_at) differ = differ+1
+       If (step==3) exit
+    Enddo
+    Call require(differ==0,'the caller passed a stale record address')
+  End Subroutine address_loop
+
+  ! Temporary: delete_loop with the deallocation and the fill visible in the loop body.
+  Subroutine loop_direct()
     Integer :: step
     Logical :: done,exists
     exists = .false.
     Do step=1,10000
        at_step = step
        Call sweep_mark('delete_file')
-       Call delete_file_buffer('stage')
+       Call delete_file('stage')
        Call sweep_mark('deleted; refill')
-       Call own_record_again()
+       If (allocated(record)) Deallocate(record)
+       Call fill_record(.false.)
+       Call require(record%valid(target),'own record invalid')
        Call sweep_mark('fail_at')
        Call Restart_h5_fail_at(step)
        Call sweep_mark('write')
        Call Restart_write_hdf5('stage',target,record,done)
        Call sweep_mark('fired')
        If (.not.Restart_h5_fired()) exit
-       Call sweep_mark('inquire')
        Inquire(file='stage',exist=exists)
-       Call sweep_mark('inquired')
        If (exists) exit
     Enddo
     Call require(exists,'no stage was left')
-    Call sweep_mark('final delete_file')
-    Call delete_file_buffer('stage')
-    Call sweep_mark('final deleted')
-    Write(*,'(a,i0)') 'DIAG delete-loop-buffer stage_left_at=',step
+    Call delete_file('stage')
+    Write(*,'(a,i0)') 'DIAG loop-direct stage_left_at=',step
     Flush(output_unit)
-  End Subroutine delete_loop_buffer
+  End Subroutine loop_direct
 
-  Subroutine delete_file_buffer(path)
-    Character(*), intent(in) :: path
-    Character :: buffer(64)
-    Logical :: exists
-    Integer :: i
-    Inquire(file=path,exist=exists)
-    If (.not.exists) return
-    Do i=1,len(path)
-       buffer(i) = path(i:i)
+  ! Temporary: delete_loop with the write in an internal procedure that refers to record itself.
+  Subroutine loop_wrapped()
+    Integer :: step
+    Logical :: done,exists
+    exists = .false.
+    Do step=1,10000
+       at_step = step
+       Call sweep_mark('delete_file')
+       Call delete_file('stage')
+       Call sweep_mark('deleted; refill')
+       Call own_record_again()
+       Call sweep_mark('fail_at')
+       Call Restart_h5_fail_at(step)
+       Call sweep_mark('write')
+       Call write_own(done)
+       Call sweep_mark('fired')
+       If (.not.Restart_h5_fired()) exit
+       Inquire(file='stage',exist=exists)
+       If (exists) exit
     Enddo
-    buffer(len(path)+1) = achar(0)
-    Call require(C_remove(buffer)==0,'cannot remove '//path)
-  End Subroutine delete_file_buffer
+    Call require(exists,'no stage was left')
+    Call delete_file('stage')
+    Write(*,'(a,i0)') 'DIAG loop-wrapped stage_left_at=',step
+    Flush(output_unit)
+  End Subroutine loop_wrapped
+
+  Subroutine write_own(done)
+    Logical, intent(out) :: done
+    Call Restart_write_hdf5('stage',target,record,done)
+  End Subroutine write_own
 
   Subroutine sentinel()
     If (allocated(record)) Deallocate(record)
@@ -1059,6 +1118,7 @@ Contains
     If (allocated(record)) Deallocate(record)
     Call mark('deallocated')
     Call own_record()
+    Call Probe_record(record,allocated_at,allocated_version)
   End Subroutine own_record_again
 
   ! Decoded values go to Python, which compares them with the fixture.

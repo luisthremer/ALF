@@ -434,8 +434,10 @@ def self_steps(driver, tmp):
     step('fail', 1)
     step('fail', 4)
     step('delete-idiom')
+    step('address-loop')
     step('delete-loop')
-    step('delete-loop-buffer')
+    step('loop-direct')
+    step('loop-wrapped')
     step('fresh-record')
     for kind in ('v2-fortran', 'v2-philox', 'legacy'):
         require(rows(step('round-' + kind), 'ROUNDTRIP') in ([[kind]], []), kind)
