@@ -61,7 +61,7 @@ def folder(name, kind, extra=''):
 def run(d, exe=EXE, np=NP, timeout=90, env=None):
     """(return code or None for a timeout, output). No process of the run is left afterwards."""
     launch = a.mpiexec.split() + ['-n', str(np)] if a.mpiexec else []
-    return proc_run.run(launch + [exe], d, timeout, dict(os.environ, **env) if env else None)
+    return proc_run.run([exe], d, timeout, dict(os.environ, **env) if env else None, launcher=launch)
 
 class Failed(Exception): pass
 

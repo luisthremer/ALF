@@ -41,7 +41,7 @@ Max_Force = 0.25, Delta_t_Langevin_HMC = 0.1
 """
 
 def run(d):
-    rc, out = proc_run.run(LAUNCH + [EXE], d, 60)    # a timeout leaves no rank behind
+    rc, out = proc_run.run([EXE], d, 60, launcher=LAUNCH)    # a timeout leaves no rank behind
     return (None, 'HANG') if rc is None else (rc, out)
 
 BASES = {}

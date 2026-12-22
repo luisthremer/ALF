@@ -46,7 +46,7 @@ Max_Force = 0.25, Delta_t_Langevin_HMC = {STEP}
 """
 
 def run(d):
-    code, out = proc_run.run(LAUNCH + [EXE], d, 60)
+    code, out = proc_run.run([EXE], d, 60, launcher=LAUNCH)
     return code, out if code is not None else 'HANG'
 
 def folder(name, kind, seeds=SEEDS, **kw):

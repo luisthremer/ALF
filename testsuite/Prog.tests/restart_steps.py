@@ -49,7 +49,7 @@ def folder(name, seeds=(8752143, 6469788, 7345512, 5521091), **kw):
 
 def run(d, np=NP, timeout=60):
     """(return code or None for a timeout, output). No process of the run is left afterwards."""
-    return proc_run.run(launch(np) + [EXE], d, timeout)
+    return proc_run.run([EXE], d, timeout, launcher=launch(np))
 
 def ok(d, np=NP):
     rc, out = run(d, np)
