@@ -180,7 +180,11 @@ and stored forces where needed. See [the restart format](docs/ai/DESIGN.md#versi
   with tempering, parallel parameter sets, HDF5, STAB1/2/3 or LOG refuse Philox before the
   generator starts.
   **Whole Philox runs on a real GPU were run on one card with one build profile only:** the
-  Intel Max 1550, `DEBUG Devel`, compiled ahead of time for that card. No production build,
+  Intel Max 1550, `DEBUG Devel`, compiled ahead of time for that card. The models were Hubbard
+  (Mz and SU(2), discrete and continuous fields) and Spin_Peierls (fields of type 4). The
+  backend does not refuse other models and field types, an import of a configuration, or a
+  changed `Nwrap` at a restart under MPI, but none of these was run on the card: check such a
+  run against `gpu_disable = .true.` first. No production build,
   no other Intel card and no NVIDIA card was run.
 * `GPU=intel` runs several walkers per process (`N_walkers > 1`, #402) in the serial build with
   plain files and the default stabilisation: resident groups, and individual walkers with the

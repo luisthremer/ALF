@@ -352,7 +352,10 @@ against the cursor. Restore both as recorded. The next word depends on `K,C,p` a
   builds; fields of type 4, continuous fields and MALA not even with `gpu_disable`).
   `GPU=intel` declares `philox_builds`: single walkers run as with `GPU=host`, in serial and MPI
   builds. Whole runs with Philox on a real GPU were run on the Intel Max 1550 only, with a
-  `DEBUG Devel` build compiled for that card (#421); no production build, other Intel card or
+  `DEBUG Devel` build compiled for that card (#421), for Hubbard (Mz, SU(2), discrete and continuous
+  fields) and Spin_Peierls (type 4). The limit sees the build options, not the model or the kind of
+  start: other models and field types, an import and a changed `Nwrap` under MPI are open and were
+  not run; no production build, other Intel card or
   NVIDIA card was run.
   Several walkers per process follow the same pattern in `gpu_state_mod`: the limits `walkers` (none),
   `walkers_builds` (only serial builds with plain files and the default stabilisation) and
