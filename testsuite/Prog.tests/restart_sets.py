@@ -6,7 +6,7 @@ Reference: legacy chains of ALF.out. restart-seed (test tool) turns the first le
 then on ALF.out and out_to_in.sh work alone. Fields, generator words and caches must be equal bit for bit, the
 measurement files byte for byte (HDF5: dataset for dataset).
 Kills: restart_kill.c, compiled here and preloaded, stops ALF.out at each step of a publication."""
-import argparse, os, re, shutil, subprocess as sp, sys, tempfile
+import argparse, os, re, shutil, subprocess as sp, sys, tempfile, time
 from pathlib import Path
 import h5mini
 import proc_run
@@ -543,9 +543,13 @@ def t_sets_nbin():
 def t_sets_cpu_max():
     """The time limit of the faster-to-stop set ends both after the same bin: they publish one set together."""
     d, _ = two_seeded('pp_cpu_max')
-    for g, sweeps, hours in ((0, 2, '0.001'), (1, 100, '0.002')):
-        setting(d, g, 'NSweep', sweeps); setting(d, g, 'CPU_MAX', hours)
-    rc, out = run(d, timeout=60)
+    for g, sweeps in ((0, 2), (1, 100)): setting(d, g, 'NSweep', sweeps)
+    # ALF stops when less than 1.5 bins fit. The limits follow the time of a run with one bin on this machine.
+    one = TMP / 'pp_cpu_max_one'; shutil.copytree(d, one)
+    start = time.monotonic(); ok(one)
+    seconds = max(time.monotonic() - start, 0.5)
+    for g, factor in ((0, 4), (1, 8)): setting(d, g, 'CPU_MAX', f'{factor * seconds / 3600:.7f}')
+    rc, out = run(d, timeout=60 + 20 * seconds)
     if rc != 0: return [f'CPU_MAX: rc={rc}: {out[-400:]}']
     bins = [int(o['bins']) for o in manifest(d)]
     return [] if bins[0] == bins[1] > 1 else [f'CPU_MAX: bins {bins}']
