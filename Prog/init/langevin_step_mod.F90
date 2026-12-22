@@ -218,8 +218,9 @@ Contains
 
     Write(first_step,'(es25.17e3)') start%step
     Write(last_step,'(es25.17e3)') last%step
+    ! No fsync requirement: runs with plain checkpoints went through without it before; a restart set has its own.
     Call Write_file(record//'.tmp', magic//new_line('a')//'start '//start%digest//' '//first_step//new_line('a') &
-         & //'checkpoint '//last%digest//' '//last_step//new_line('a')//'end'//new_line('a'), ok)
+         & //'checkpoint '//last%digest//' '//last_step//new_line('a')//'end'//new_line('a'), ok, sync_needed=.false.)
     If (.not.ok) Call Stop_record('cannot write '//record//'.tmp')
     If (.not.Rename_path(record//'.tmp',record)) Call Stop_record('cannot rename '//record//'.tmp to '//record)
   End Subroutine Write_record

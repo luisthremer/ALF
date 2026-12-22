@@ -11,7 +11,9 @@
    Linux only: ALF_FULL = <end of the path>, such a file is on a full disk, however the runtime writes it: write,
    pwrite and writev fail; fwrite, fputc and fputs report success and lose the data, and fflush and fclose fail;
    Linux only: ALF_SHORT / ALF_GARBLE = <end of the path>, after the close of a written file it holds only its first
-   half / one digit is another one, so that it still reads (the last of the line rng/words, else of the file), and no call reports it, however the runtime writes;
+   half / one digit is another one, so that it still reads (the last of the line rng/words, else of the file),
+   and no call reports it, however the runtime writes;
+   ALF_NOSYNC = <end of the path>, fsync of such a file fails with EINVAL (a file system without it);
    ALF_TRACE = <file>, one line per fsync, rename and remove. */
 #define _GNU_SOURCE
 #include <fcntl.h>
@@ -251,8 +253,21 @@ int remove(const char *path)
     event("remove", path);
     return real(path);
 }
+static int no_sync(int fd)
+{
+    const char *want = getenv("ALF_NOSYNC");
+    char path[4096];
+    size_t m, l;
+    if (!want || !path_of(fd, path, sizeof path) || (l = strlen(path)) < (m = strlen(want))
+        || strcmp(path + l - m, want)) return 0;
+    fprintf(stderr, "ALF_NOSYNC fired: %s\n", path);
+    errno = EINVAL;
+    return 1;
+}
+
 int fsync(int fd)
 {
+    if (no_sync(fd)) return -1;
     int (*real)(int) = (int (*)(int))dlsym(RTLD_NEXT, "fsync");
     before_sync(fd);
     return real(fd);

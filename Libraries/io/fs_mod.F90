@@ -210,9 +210,11 @@ Contains
 
   !> @brief Write a small file, sync it and compare what it holds with what was meant to be written.
   !> @details On a full disk the write, flush and close of gfortran may all report success.
-  Subroutine Write_file(path, text, ok)
+  !> With sync_needed false, a file system on which fsync fails does not make the write fail.
+  Subroutine Write_file(path, text, ok, sync_needed)
     Character(*), intent(in) :: path, text
     Logical, intent(out) :: ok
+    Logical, intent(in), optional :: sync_needed
     Character(:), allocatable :: written
     Integer :: unit, ios
 
@@ -223,7 +225,10 @@ Contains
     If (ios==0) Flush(unit,iostat=ios)
     If (ios==0) Close(unit,iostat=ios)
     If (ios/=0) return
-    If (.not.Sync_path(path)) return
+    If (.not.Sync_path(path)) then
+       If (.not.present(sync_needed)) return
+       If (sync_needed) return
+    Endif
     Call Read_file(path,written,ok)
     If (ok) ok = len(written)==len(text)
     If (ok) ok = written==text

@@ -260,6 +260,24 @@ def t_full_library():
                 bad.append(f'probe {way} {fault}: rc={p.returncode}, {target.read_bytes()!r}')
     return bad
 
+def t_no_fsync():
+    """Where fsync fails, a run with plain checkpoints goes on as it did before; a restart set is not published."""
+    if sys.platform == 'darwin': return []
+    bad = []
+    d = folder('nosync_record', 'langevin')
+    rc, out = run(d, env={'LD_PRELOAD': kill_library(), 'ALF_NOSYNC': 'Langevin_step_0.tmp'})
+    if 'ALF_NOSYNC fired' not in out: bad.append('record: the fault did not fire')
+    elif rc != 0 or not (d / 'Langevin_step_0').is_file(): bad.append(f'record: rc={rc}: {out[-400:]}')
+    d = segment('nosync_set', 'sequential_seeded', 2)
+    one = segment('nosync_set_one', 'sequential_seeded', 1); ok(one)
+    for f in one.glob('confout*'): shutil.copy(f, d / f.name)
+    published = (d / 'confout.manifest').read_bytes()
+    rc, out = run(d, env={'LD_PRELOAD': kill_library(), 'ALF_NOSYNC': 'confout.manifest.tmp'})
+    if 'ALF_NOSYNC fired' not in out: bad.append('set: the fault did not fire')
+    elif rc in (0, None) or 'ERROR: restart set' not in out: bad.append(f'set: rc={rc}: {out[-400:]}')
+    if (d / 'confout.manifest').read_bytes() != published: bad.append('set: confout.manifest changed')
+    return bad
+
 def t_damaged_write():
     """A file that is written in part, or wrongly, without any call failing: it is read back, nothing is published."""
     if sys.platform == 'darwin': return []
@@ -730,7 +748,7 @@ def t_script_and_alf():
 TESTS = [(f'chain_{k}', lambda k=k: t_chain(k)) for k in KINDS if k != 'walkers2']
 TESTS += [('script_reads_alf', t_script_reads_alf), ('refusals', t_refusals), ('counter_checks', t_counter_checks),
           ('way_out', t_way_out), ('owners', t_owners), ('generation', t_generation), ('full_library', t_full_library), ('full_disk', t_full_disk),
-          ('damaged_write', t_damaged_write),
+          ('damaged_write', t_damaged_write), ('no_fsync', t_no_fsync),
           ('order', t_order), ('script_and_alf', t_script_and_alf), ('miscount', t_miscount), ('kills', t_kills),
           ('kill_chain', lambda: t_kill_chain('sequential') + t_kill_chain('langevin')), ('schedules', t_schedules), ('import', t_import)]
 
