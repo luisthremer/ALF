@@ -36,6 +36,7 @@ Module fs_mod
   Implicit none
   Private
   Public :: List_directory, Sync_path, Rename_path, Remove_path, Digest_start, Digest_add, File_digest
+  Public :: Read_file, Write_file
 
   Interface
      Function alf_dir_list(path,buf,cap) Bind(C,name='alf_dir_list') Result(used)
@@ -185,5 +186,47 @@ Contains
     ok = ios==0 .and. left==0
     If (ok) Write(digest,'(z16.16)') hash
   End Subroutine File_digest
+
+  !> @brief All bytes of a small file.
+  Subroutine Read_file(path, text, ok)
+    Character(*), intent(in) :: path
+    Character(:), allocatable, intent(out) :: text
+    Logical, intent(out) :: ok
+    Integer :: unit, ios, bytes
+
+    ok = .false.
+    text = ''
+    Open(newunit=unit, file=path, access='stream', form='unformatted', status='old', action='read', iostat=ios)
+    If (ios/=0) return
+    Inquire(unit=unit, size=bytes)
+    If (bytes>=0) then
+       Deallocate(text)
+       Allocate(character(bytes) :: text)
+       If (bytes>0) Read(unit,iostat=ios) text
+    Endif
+    Close(unit)
+    ok = bytes>=0 .and. ios==0
+  End Subroutine Read_file
+
+  !> @brief Write a small file, sync it and compare what it holds with what was meant to be written.
+  !> @details On a full disk the write, flush and close of gfortran may all report success.
+  Subroutine Write_file(path, text, ok)
+    Character(*), intent(in) :: path, text
+    Logical, intent(out) :: ok
+    Character(:), allocatable :: written
+    Integer :: unit, ios
+
+    ok = .false.
+    Open(newunit=unit, file=path, access='stream', form='unformatted', status='replace', action='write', iostat=ios)
+    If (ios/=0) return
+    Write(unit,iostat=ios) text
+    If (ios==0) Flush(unit,iostat=ios)
+    If (ios==0) Close(unit,iostat=ios)
+    If (ios/=0) return
+    If (.not.Sync_path(path)) return
+    Call Read_file(path,written,ok)
+    If (ok) ok = len(written)==len(text)
+    If (ok) ok = written==text
+  End Subroutine Write_file
 
 End Module fs_mod

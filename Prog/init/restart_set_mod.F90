@@ -15,7 +15,7 @@ Module restart_set_mod
   Use restart_schema_mod, only: restart_record_t, restart_target_t, RESTART_VERSION, RESTART_TEXT, RESTART_HDF5
   Use restart_text_mod, only: Restart_read_text, Restart_write_text
   Use io_adapter_mod, only: hdf5_enabled, io_hdf5_open, Restart_read_hdf5, Restart_write_hdf5
-  Use fs_mod, only: File_digest, Sync_path, Rename_path, Remove_path
+  Use fs_mod, only: File_digest, Sync_path, Rename_path, Remove_path, Read_file, Write_file
   Use comm_mod, only: comm_world, comm_world_rank, comm_world_size, comm_bcast, comm_allreduce_sum_i4, &
        &              comm_send, comm_recv, comm_barrier
   Use program_variant_mod, only: Tempering_folder
@@ -256,7 +256,12 @@ Contains
     owner%folder = word(5)
     owner%suffix = word(6)(1:2)
     owner%digest = word(8)(1:16)
-    ok = line(a:)=='' .and. (word(6)=='-' .or. word(6)=='h5')
+    ok = line(a:)=='' .and. (word(6)=='-' .or. word(6)=='h5') .and. len_trim(word(8))==16 .and. &
+         & verify(word(8)(1:16),'0123456789ABCDEF')==0
+    Do i = 2, 12
+       If (i==5 .or. i==6 .or. i==8) cycle
+       ok = ok .and. verify(trim(word(i)),'-0123456789')==0
+    Enddo
     Read(word(2),*,iostat=ios) owner%group
     If (ios/=0) ok = .false.
     Read(word(3),*,iostat=ios) owner%id
@@ -312,6 +317,7 @@ Contains
             return
          Endif
          ok = o%group>=0 .and. o%id>=0 .and. o%id<n_per_group .and. o%group<n_owners/n_per_group .and. o%generation>0
+         If (ok) ok = o%folder==Folder_of(o%group)
          If (.not.ok) exit
          j = o%group*n_per_group+o%id
          ok = .not.seen(j)
@@ -391,6 +397,7 @@ Contains
          r%model_id = model_id
          Allocate(r%field, source=w%sigma%f)
          If (allocated(cache_id)) then
+            n = 0
             If (allocated(w%sigma%restart_cache)) n = size(w%sigma%restart_cache)
             If (get_Langevin()) then
                Allocate(r%cache(n+1))
@@ -466,8 +473,8 @@ Contains
   ! One above the input and both manifests, so that no file they name is touched.
   Subroutine Next_generation()
     Type(set_owner_t), allocatable :: owners(:)
-    Integer :: highest
-    Logical :: ok
+    Integer :: highest, state(2)
+    Logical :: ok, there(2)
 
     If (.not.first) then
        generation = generation+1
@@ -475,14 +482,23 @@ Contains
     Endif
     first = .false.
     highest = generation
+    state = 0
     If (comm_world_rank()==0) then
+       Inquire(file=current, exist=there(1))
        Call Read_manifest(current,owners,ok)
        If (ok) highest = max(highest,maxval(owners%generation))
+       If (there(1) .and. .not.ok) state(2) = 1
+       Inquire(file=previous, exist=there(2))
        Call Read_manifest(previous,owners,ok)
        If (ok) highest = max(highest,maxval(owners%generation))
+       If (there(2) .and. .not.ok) state(2) = 1
+       state(1) = highest
     Endif
-    Call comm_bcast(highest,comm_world())
-    generation = highest+1
+    Call comm_bcast(state,comm_world())
+    ! A damaged manifest may name files of any generation: nothing is written or removed beside it.
+    If (state(2)/=0) Call Stop_set(current//' or '//previous//' is damaged or empty. Nothing is published or ' &
+         & //'removed. Move it away once you have what you need from its files.')
+    generation = state(1)+1
   End Subroutine Next_generation
 
   !> @brief Write, read back and sync one file. A file of this name is the partial output of a killed run.
@@ -559,7 +575,9 @@ Contains
     Type(set_owner_t), intent(inout) :: owners(:)
     Integer, intent(inout) :: failed
     Type(set_owner_t), allocatable :: dropped(:), kept(:)
-    Integer :: i, j, unit, ios
+    Character(:), allocatable :: text
+    Character(256) :: line
+    Integer :: i, j
     Logical :: ok, have_dropped, have_kept
 
     failed = 1
@@ -585,24 +603,21 @@ Contains
        Enddo
     Endif
     If (have_kept) then
-       Call Copy_file(current,previous//'.tmp',ok)
-       If (ok) ok = Sync_path(previous//'.tmp')
+       Call Read_file(current,text,ok)
+       If (ok) Call Write_file(previous//'.tmp',text,ok)
        If (ok) ok = Rename_path(previous//'.tmp',previous)
        If (.not.ok) return
     Endif
-    Open(newunit=unit, file=current//'.tmp', status='replace', action='write', iostat=ios)
-    If (ios==0) Write(unit,'(a)',iostat=ios) magic
+    text = magic//new_line('a')
     Do i = 1, size(owners)
        Associate(o=>owners(i))
-         If (ios==0) Write(unit,'(a,3(1x,i0),4(1x,a),4(1x,i0))',iostat=ios) 'owner', o%group, o%id, o%generation, &
-              & trim(o%folder), trim(o%suffix), Text_of(o%length), o%digest, o%bins, o%sweeps, o%equal_count, o%tau_count
+         Write(line,'(a,3(1x,i0),4(1x,a),4(1x,i0))') 'owner', o%group, o%id, o%generation, trim(o%folder), &
+              & trim(o%suffix), Text_of(o%length), o%digest, o%bins, o%sweeps, o%equal_count, o%tau_count
        End associate
+       text = text//trim(line)//new_line('a')
     Enddo
-    If (ios==0) Write(unit,'(a)',iostat=ios) 'end'
-    If (ios==0) Flush(unit,iostat=ios)
-    If (ios==0) Close(unit,iostat=ios)
-    If (ios/=0) return
-    If (.not.Sync_path(current//'.tmp')) return
+    Call Write_file(current//'.tmp', text//'end'//new_line('a'), ok)
+    If (.not.ok) return
     If (.not.Rename_path(current//'.tmp',current)) return
     If (.not.Sync_path('.')) return
     failed = 0
@@ -616,27 +631,6 @@ Contains
     Write(buffer,'(i0)') value
     text = trim(buffer)
   End Function Text_of
-
-  Subroutine Copy_file(from, to, ok)
-    Character(*), intent(in) :: from, to
-    Logical, intent(out) :: ok
-    Character(1) :: byte
-    Integer :: source, sink, ios
-
-    ok = .false.
-    Open(newunit=source, file=from, access='stream', form='unformatted', status='old', action='read', iostat=ios)
-    If (ios/=0) return
-    Open(newunit=sink, file=to, access='stream', form='unformatted', status='replace', action='write', iostat=ios)
-    Do While (ios==0)
-       Read(source,iostat=ios) byte
-       If (ios<0) exit
-       If (ios==0) Write(sink,iostat=ios) byte
-    Enddo
-    ok = ios<0
-    Close(source)
-    Close(sink,iostat=ios)
-    ok = ok .and. ios==0
-  End Subroutine Copy_file
 
   Subroutine Stop_set(message)
     Character(*), intent(in) :: message

@@ -43,7 +43,7 @@
 !--------------------------------------------------------------------
 Module langevin_step_mod
   Use iso_fortran_env, only: int64, error_unit
-  Use fs_mod, only: Rename_path, File_digest
+  Use fs_mod, only: Rename_path, File_digest, Write_file
   Use io_adapter_mod, only: hdf5_enabled
   Use program_variant_mod, only: Tempering_folder
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC, Is_finite
@@ -213,16 +213,14 @@ Contains
   End Subroutine Read_entries
 
   Subroutine Write_record()
-    Integer :: unit, ios
+    Character(25) :: first_step, last_step
+    Logical :: ok
 
-    Open(newunit=unit, file=record//'.tmp', status='replace', action='write', iostat=ios)
-    If (ios==0) Write(unit,'(a)',iostat=ios) magic
-    If (ios==0) Write(unit,'(3a,es25.17e3)',iostat=ios) 'start ', start%digest, ' ', start%step
-    If (ios==0) Write(unit,'(3a,es25.17e3)',iostat=ios) 'checkpoint ', last%digest, ' ', last%step
-    If (ios==0) Write(unit,'(a)',iostat=ios) 'end'
-    If (ios==0) Flush(unit,iostat=ios)
-    If (ios==0) Close(unit,iostat=ios)
-    If (ios/=0) Call Stop_record('cannot write '//record//'.tmp')
+    Write(first_step,'(es25.17e3)') start%step
+    Write(last_step,'(es25.17e3)') last%step
+    Call Write_file(record//'.tmp', magic//new_line('a')//'start '//start%digest//' '//first_step//new_line('a') &
+         & //'checkpoint '//last%digest//' '//last_step//new_line('a')//'end'//new_line('a'), ok)
+    If (.not.ok) Call Stop_record('cannot write '//record//'.tmp')
     If (.not.Rename_path(record//'.tmp',record)) Call Stop_record('cannot rename '//record//'.tmp to '//record)
   End Subroutine Write_record
 

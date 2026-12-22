@@ -7,7 +7,9 @@
      sync         before fsync of a path ending so
      rename       before rename of a source ending so
      renamed      after that rename
-     remove       before remove of a path ending so */
+     remove       before remove of a path ending so
+   Linux only: ALF_FULL = <end of the path>, every write to such a path fails as on a full disk;
+   ALF_TRACE = <file>, one line per fsync, rename and remove. */
 #define _GNU_SOURCE
 #include <fcntl.h>
 #include <signal.h>
@@ -17,6 +19,7 @@
 #include <unistd.h>
 #ifndef __APPLE__
 #include <dlfcn.h>
+#include <errno.h>
 #endif
 
 static int seen;
@@ -26,6 +29,10 @@ static void event(const char *kind, const char *path)
     const char *want = getenv("ALF_KILL"), *colon;
     size_t k = strlen(kind), m, n;
 
+    if (getenv("ALF_TRACE")) {
+        FILE *log = fopen(getenv("ALF_TRACE"), "a");
+        if (log) { fprintf(log, "%s %s\n", kind, path); fclose(log); }
+    }
     if (!want || strncmp(want, kind, k) || want[k] != ':') return;
     want += k + 1;
     colon = strchr(want, ':');
@@ -45,20 +52,26 @@ static int after_rename(const char *old, int rc)
     return rc;
 }
 
-static void before_sync(int fd)
+static int path_of(int fd, char *path, size_t size)
 {
-    char path[4096];
 #ifdef __APPLE__
-    if (fcntl(fd, F_GETPATH, path)) return;
+    (void)size;
+    return fcntl(fd, F_GETPATH, path) == 0;
 #else
     char link[64];
     ssize_t n;
     snprintf(link, sizeof link, "/proc/self/fd/%d", fd);
-    n = readlink(link, path, sizeof path - 1);
-    if (n < 0) return;
+    n = readlink(link, path, size - 1);
+    if (n < 0) return 0;
     path[n] = 0;
+    return 1;
 #endif
-    event("sync", path);
+}
+
+static void before_sync(int fd)
+{
+    char path[4096];
+    if (path_of(fd, path, sizeof path)) event("sync", path);
 }
 
 #ifdef __APPLE__
@@ -77,6 +90,22 @@ INTERPOSE(my_rename, rename)
 INTERPOSE(my_remove, remove)
 INTERPOSE(my_fsync, fsync)
 #else
+ssize_t write(int fd, const void *data, size_t n)
+{
+    static ssize_t (*real)(int, const void *, size_t);
+    const char *full = getenv("ALF_FULL");
+    char path[4096];
+    if (!real) real = (ssize_t (*)(int, const void *, size_t))dlsym(RTLD_NEXT, "write");
+    if (full && fd > 2 && path_of(fd, path, sizeof path)) {
+        size_t m = strlen(full), l = strlen(path);
+        if (l >= m && !strcmp(path + l - m, full)) {
+            fprintf(stderr, "ALF_FULL fired: %s\n", path);
+            errno = ENOSPC;
+            return -1;
+        }
+    }
+    return real(fd, data, n);
+}
 int rename(const char *old, const char *new_)
 {
     int (*real)(const char *, const char *) = (int (*)(const char *, const char *))dlsym(RTLD_NEXT, "rename");

@@ -361,8 +361,9 @@ Module qmc_setup_mod
          Enddo
       Endif
       ! Identities of the Markov chain, before any scheme adjusts the parameters.
-      Call Langevin_cache_layout(N_op, Ltrot, Ndim, N_FL, get_Langevin(), get_HMC(), get_Global_MALA_moves(), &
-           & length, cache_id)
+      ! Langevin switches HMC and global MALA off later (apply_Langevin_overrides).
+      Call Langevin_cache_layout(N_op, Ltrot, Ndim, N_FL, get_Langevin(), get_HMC() .and. .not.get_Langevin(), &
+           & get_Global_MALA_moves() .and. .not.get_Langevin(), length, cache_id)
       Call Build_model_id(model_id, described)
       If (described) then
          Call Set_identity(length, model_id, cache_id)

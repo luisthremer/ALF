@@ -23,6 +23,7 @@ if a.h5tool: os.environ['ALF_H5TOOL'] = a.h5tool
 
 KINDS = {   # name -> (Continuous, VAR_QMC update settings)
     'sequential': (False, 'Sequential = .true., Ltau = 1'),
+    'walkers2': (False, 'Sequential = .true., Ltau = 1, N_walkers = 2'),
     'langevin': (True, 'Sequential = .false., Langevin = .true., Max_Force = 0.25, Delta_t_Langevin_HMC = 0.1'),
     'hmc': (True, 'Sequential = .false., HMC = .true., Leapfrog_Steps = 2, Delta_t_Langevin_HMC = 0.1'),
     'mala': (True, 'Sequential = .true., Global_MALA_moves = .true., N_Global_MALA_sweeps = 1, '
@@ -143,6 +144,129 @@ def t_chain(kind):
         if len(left) > 3 * NP + 3: bad.append(f'{kind} leg {leg}: files pile up: {left}')
     return bad
 
+def lines_of(d, change):
+    """Rewrite the owner lines of confin.manifest; change gets them as lists of words."""
+    lines = (d / 'confin.manifest').read_text().splitlines()
+    owners = [l.split() for l in lines[1:-1]]
+    change(d, owners)
+    (d / 'confin.manifest').write_text('\n'.join(lines[:1] + [' '.join(o) for o in owners] + ['end']) + '\n')
+
+def owners_case(name, change, *words):
+    return refused(name, lambda d: lines_of(d, change), *words, kind='walkers2')
+
+def set_word(index, value, which=None):
+    def change(d, owners):
+        for i, o in enumerate(owners):
+            if which is None or i == which: o[index] = str(value)
+    return change
+
+def new_generation(d, owners):
+    """Name the same files with another generation: record and manifest disagree."""
+    for o in owners:
+        suffix = '.h5' if o[5] == 'h5' else ''
+        (d / o[4] / f'confin_{o[2]}.g{o[3]}{suffix}').rename(d / o[4] / f'confin_{o[2]}.g9{suffix}')
+        o[3] = '9'
+
+def t_owners():
+    """One set is exactly the walkers of the run, with one bin count and one count per group."""
+    BINS, SWEEPS, EQUAL, TAU = 8, 9, 10, 11
+    legacy = folder('walkers2_legacy', 'walkers2')
+    ok(legacy)
+    d = TMP / 'walkers2_set'; shutil.copytree(legacy, d)
+    adopt(d, as_set(legacy, 'walkers2_seeded', 'walkers2'))
+    # A second bin, so that bins = 2 and lowering one owner to 1 stays a possible count.
+    shift(d); ok(d)
+    one = 'does not describe one complete set'
+    bad = owners_case('owner_bins', set_word(BINS, 0, 0), one)
+    bad += owners_case('group_sweeps', set_word(SWEEPS, 3 * NSWEEP, 0), one)
+    bad += owners_case('group_equal', set_word(EQUAL, 1, 0), one)
+    bad += owners_case('duplicate_owner', lambda d, o: o.__setitem__(1, list(o[0])), one)
+    bad += owners_case('surplus_owner', lambda d, o: o.append(o[0][:2] + [str(len(o))] + o[0][3:]), one)
+    bad += owners_case('record_bins', set_word(BINS, 0), 'cannot continue from')
+    bad += owners_case('record_equal', set_word(EQUAL, 1), 'cannot continue from')
+    bad += owners_case('record_generation', new_generation, 'cannot continue from')
+    return bad
+
+def set_generation(path, g):
+    path.write_text(re.sub(r'(?m)^(owner \d+ \d+) \d+', rf'\1 {g}', path.read_text()))
+
+def all_named(d, name):
+    return [f'{name}: {f.name} named by {m} is gone' for m in ('confout.manifest', 'confout.manifest.previous')
+            if (d / m).exists() for f in named(d, m) if not f.exists()]
+
+def t_generation():
+    """A generation is above both manifests, and nothing either of them names disappears early."""
+    bad = []
+    for which in ('confout.manifest', 'confout.manifest.previous'):
+        d = segment(f'gen_{which}', 'sequential_seeded', 1); ok(d)
+        other = d / which
+        if not other.exists(): shutil.copy(d / 'confout.manifest', other)
+        set_generation(other, 50)
+        (d / 'run').mkdir()
+        ok(d)
+        got = int(manifest(d)[0]['g'])
+        if got != 51: bad.append(f'generation beside {which} naming 50: {got}')
+    # Both manifests equal, as after a kill between the copy and the rename.
+    d = segment('gen_same', 'sequential_seeded', 1); ok(d)
+    shutil.copy(d / 'confout.manifest', d / 'confout.manifest.previous')
+    ok(d)
+    bad += all_named(d, 'gen_same')
+    for what, content_ in (('empty', ''), ('cut', 'ALF-restart-manifest 1\n')):
+        for which in ('confout.manifest', 'confout.manifest.previous'):
+            d = segment(f'damaged_{what}_{which}', 'sequential_seeded', 1); ok(d)
+            (d / which).write_text(content_)
+            before = sorted((f.name, f.read_bytes()) for f in d.glob('conf*'))
+            rc, out = run(d)
+            if rc in (0, None) or 'damaged or empty' not in out: bad.append(f'{what} {which}: rc={rc} {out[-300:]}')
+            if sorted((f.name, f.read_bytes()) for f in d.glob('conf*')) != before: bad.append(f'{what} {which}: files changed')
+    return bad
+
+def t_full_disk():
+    """A disk that is full at any file of a publication stops all ranks; the published set stays."""
+    if sys.platform == 'darwin': return []      # the test library replaces write() on Linux only
+    bad = []
+    for name in ('set', 'set_last_rank', 'manifest', 'previous'):
+        if H5 and name.startswith('set'): continue      # HDF5 reports its own write errors
+        d = segment(f'full_{name}', 'sequential_seeded', 2)
+        first = segment(f'full_{name}_one', 'sequential_seeded', 1); ok(first)
+        for f in first.glob('confout*'): shutil.copy(f, d / f.name)
+        g = int(manifest(d)[0]['g']) + 1
+        target = {'set': f'.g{g}{H5}', 'set_last_rank': f'confout_{NP - 1}.g{g}{H5}',
+                  'manifest': 'confout.manifest.tmp', 'previous': 'confout.manifest.previous.tmp'}[name]
+        published = (d / 'confout.manifest').read_bytes()
+        rc, out = run(d, env={'LD_PRELOAD': kill_library(), 'ALF_FULL': target})
+        if rc in (0, None) or 'ALF_FULL fired' not in out: bad.append(f'full {name}: rc={rc}: {out[-400:]}')
+        if (d / 'confout.manifest').read_bytes() != published: bad.append(f'full {name}: confout.manifest changed')
+        bad += all_named(d, f'full {name}')
+    # The step record of a legacy Langevin run is checked the same way.
+    d = folder('full_step', 'langevin')
+    rc, out = run(d, env={'LD_PRELOAD': kill_library(), 'ALF_FULL': 'Langevin_step_0.tmp'})
+    if rc in (0, None) or 'cannot write' not in out: bad.append(f'full step record: rc={rc}: {out[-400:]}')
+    return bad
+
+def t_order():
+    """Each file is synced before the rename that publishes it, the folder after it."""
+    if sys.platform == 'darwin': return []
+    d = segment('order', 'sequential_seeded', 1)
+    log = TMP / 'order.log'
+    rc, out = run(d, env={'LD_PRELOAD': kill_library(), 'ALF_TRACE': str(log)})
+    if rc != 0: return [f'order: rc={rc} {out[-300:]}']
+    events = [l.split(' ', 1) for l in log.read_text().splitlines()]
+    def where(kind, end):
+        return [i for i, (k, p) in enumerate(events) if k == kind and p.endswith(end)]
+    bad = []
+    publish = where('rename', 'confout.manifest.tmp')
+    if not publish: return [f'order: no publication: {events}']
+    files = [where('sync', f.name) for f in named(d, 'confout.manifest')]
+    if not all(f and f[0] < publish[0] for f in files): bad.append('order: a set file is not synced before the manifest')
+    synced = where('sync', 'confout.manifest.tmp')
+    if not synced or synced[0] > publish[0]: bad.append('order: the manifest is renamed before it is synced')
+    folder_sync = [i for i, (k, p) in enumerate(events) if k == 'sync' and p.endswith('order')]
+    if not any(i > publish[0] for i in folder_sync): bad.append('order: the folder is not synced after the rename')
+    if not any(files[-1][0] < i < publish[0] for i in folder_sync):
+        bad.append('order: the folder is not synced between the set files and the manifest')
+    return bad
+
 def t_script_reads_alf():
     """The manifest out_to_in.sh moves here was written by ALF.out itself."""
     d = TMP / 'script'; shutil.copytree(TMP / 'sequential_set', d)
@@ -209,8 +333,12 @@ def t_counter_checks():
     if NP > 1: return bad      # walkers of one group must agree anyway; one line is enough for the values
     bad += refused('bins_over_sweeps', both(count(BINS, 2), count(SWEEPS, 1)), 'impossible counters')
     bad += refused('negative', count(EQUAL, -1), 'impossible counters')
-    bad += refused('no_sweeps', both(count(SWEEPS, 0), count(EQUAL, 4)), 'impossible counters')
-    bad += refused('tau_over', both(count(SWEEPS, 2), count(TAU, 5)), 'impossible counters')
+    # bins is lowered too, so that only the rule named here is broken.
+    bad += refused('no_sweeps', both(count(BINS, 0), count(SWEEPS, 0), count(EQUAL, 4)), 'impossible counters')
+    bad += refused('tau_over', both(count(BINS, 2), count(SWEEPS, 2), count(TAU, 5)), 'impossible counters')
+    bad += refused('digest_tail', lambda d: (d / 'confin.manifest').write_text(
+        re.sub(r'( [0-9A-F]{16})', r'\1ZZ', (d / 'confin.manifest').read_text())), 'damaged or incomplete')
+    bad += refused('folder_form', count(4, './.'), 'does not describe one complete set')
     return bad
 
 # Every place that measures: (parameters after NSweep, VAR_Model_Generic addition)
@@ -222,6 +350,9 @@ SCHEDULES = {
     'seq_projector': ('sequential', '', PROJECTOR),
     'seq_projector_end': ('sequential', ', Nwrap = 8', PROJECTOR),
     'langevin_tau': ('langevin', ', Ltau = 1' + WINDOW, ''),
+    # Legal input: Langevin switches the MALA moves off.
+    'langevin_mala': ('langevin', ', Global_MALA_moves = .true., N_Global_MALA_sweeps = 1, Ltau = 1, '
+                      'Delta_t_MALA_global = 0.1, Max_Force_MALA_global = 1.5', ''),
     'langevin_projector': ('langevin', ', Ltau = 1', PROJECTOR),
     'langevin_projector0': ('langevin', ', Ltau = 0', PROJECTOR),
     'hmc_sweeps': ('hmc', ', N_HMC_sweeps = 3, Ltau = 0' + WINDOW, ''),
@@ -396,9 +527,10 @@ def t_import():
     if list(d.glob('confout.manifest')) and manifest(d)[0]['bins'] != '1': bad.append('import: published a set')
     return bad
 
-TESTS = [(f'chain_{k}', lambda k=k: t_chain(k)) for k in KINDS]
+TESTS = [(f'chain_{k}', lambda k=k: t_chain(k)) for k in KINDS if k != 'walkers2']
 TESTS += [('script_reads_alf', t_script_reads_alf), ('refusals', t_refusals), ('counter_checks', t_counter_checks),
-          ('way_out', t_way_out), ('miscount', t_miscount), ('kills', t_kills),
+          ('way_out', t_way_out), ('owners', t_owners), ('generation', t_generation), ('full_disk', t_full_disk),
+          ('order', t_order), ('miscount', t_miscount), ('kills', t_kills),
           ('kill_chain', lambda: t_kill_chain('sequential') + t_kill_chain('langevin')), ('schedules', t_schedules), ('import', t_import)]
 
 failures = []
