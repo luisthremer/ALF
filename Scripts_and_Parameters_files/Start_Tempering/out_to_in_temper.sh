@@ -44,8 +44,37 @@ sets_file() {    # <confin|confout> <folder> <id> <generation> <suffix>
   echo "$name"
 }
 
-sets_aside() {   # <file>: its name once set aside
-  case "$1" in */*) echo "${1%/*}/replaced.${1##*/}" ;; *) echo "replaced.$1" ;; esac
+sets_prefixed() {   # <prefix> <file>: the file's name with the prefix
+  case "$2" in */*) echo "${2%/*}/$1${2##*/}" ;; *) echo "$1$2" ;; esac
+}
+
+sets_aside() { sets_prefixed replaced. "$1"; }   # <file>: its name once set aside
+
+sets_named() {   # <manifest>: the input files it names that are there
+  local folder id gen suffix file
+  while read -r folder id gen suffix; do
+    file=$(sets_file confin "$folder" "$id" "$gen" "$suffix")
+    [ ! -e "$file" ] || echo "$file"
+  done <<SETS_END
+$(sets_lines "$1")
+SETS_END
+}
+
+sets_plain() {   # <confin|confout>: the plain files of all folders
+  local folder file
+  for folder in "${folders[@]}"; do
+    for file in "$folder"/"$1"_+([0-9]) "$folder"/"$1"_+([0-9]).h5; do [ ! -e "$file" ] || echo "$file"; done
+  done
+}
+
+sets_moves() {   # <files...>: print the commands that move them out of the way without overwriting a file
+  local file n="" taken=1
+  while [ "$taken" = 1 ]; do
+    taken=0
+    for file in "$@"; do [ ! -e "$(sets_prefixed "unused$n." "$file")" ] || taken=1; done
+    [ "$taken" = 0 ] || n=$((n+1))
+  done
+  for file in "$@"; do echo "  mv $file $(sets_prefixed "unused$n." "$file")"; done
 }
 
 # The set that is to replace the input is complete. <direction> <pending: 0 or 1>
@@ -81,10 +110,43 @@ SETS_END
   [ -z "$missing" ] || sets_fail "the plain output does not replace every owner of $manifest, missing:$missing. Nothing is changed."
   [ -z "$stale" ] || sets_fail "both $manifest and plain input files are present:$stale. Nothing is changed."
   # ALF leaves confin.manifest.imported when it imports from the set; it refuses to do so beside plain output.
-  [ "$2" = 1 ] || cmp -s confin.manifest confin.manifest.imported || sets_fail "plain confout files stand beside the" \
-    "restart set confin.manifest and no import from this set wrote them, so they may be older than the set. Nothing" \
-    "is changed. To continue from the set, remove or rename the plain confout files; to continue from them, rename" \
-    "confin.manifest."
+  if [ "$2" != 1 ] && ! cmp -s confin.manifest confin.manifest.imported; then
+    {
+      echo "out_to_in: plain confout files stand beside the restart set confin.manifest and no import from this set" \
+        "wrote them, so they may be older than the set. Nothing is changed."
+      echo "To continue from the set, move the plain files away:"
+      sets_moves $(sets_plain confout)
+      echo "To continue from them instead, move the set away and run this script again:"
+      sets_moves "$manifest" $(sets_named "$manifest")
+      printf '  bash %q\n' "$0"
+    } >&2
+    exit 1
+  fi
+}
+
+# The commands that make the set just set aside the input again, printed once it is in place.
+sets_way_back() {
+  local folder id gen suffix file current="" old=""
+  while read -r folder id gen suffix; do
+    file=$(sets_file confin "$folder" "$id" "$gen" "$suffix")
+    [ ! -e "$(sets_aside "$file")" ] || old="$old $file"
+  done <<SETS_END
+$(sets_lines replaced.confin.manifest)
+SETS_END
+  if [ -e confin.manifest ]; then
+    current=confin.manifest
+    # A file both sets name stays where it is.
+    for file in $(sets_named confin.manifest); do
+      awk '$1 == "owner" { print $5 "/confin_" $3 ".g" $4 ($6 == "h5" ? ".h5" : "") }' replaced.confin.manifest \
+        | grep -qxF "$file" || current="$current $file"
+    done
+  else
+    current=$(sets_plain confin)
+  fi
+  echo "The next replacement removes it. To go back to it instead of the input now in place:"
+  sets_moves $current
+  echo "  mv replaced.confin.manifest confin.manifest"
+  for file in $old; do echo "  mv $(sets_aside "$file") $file"; done
 }
 
 sets_to_in() {   # the output is a version 2 set
@@ -135,6 +197,7 @@ $(sets_lines confin.manifest.old)
 SETS_END
     mv confin.manifest.old replaced.confin.manifest || sets_fail "cannot set confin.manifest.old aside"
     echo "out_to_in: the previous restart set is set aside: replaced.confin.manifest and the replaced.confin_* files."
+    sets_way_back
   fi
   rm -f confin.manifest.imported || sets_fail "cannot remove confin.manifest.imported"
 }

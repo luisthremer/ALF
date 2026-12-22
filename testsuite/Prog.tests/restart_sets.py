@@ -663,6 +663,67 @@ def t_way_out():
     ok(d)
     return bad
 
+def commands(out, after):
+    """The indented commands a script printed below the line holding `after`."""
+    lines = out.splitlines()
+    at = next((i for i, x in enumerate(lines) if after in x), len(lines))
+    got = []
+    for x in lines[at + 1:]:
+        if not x.startswith('  '): break
+        got.append(x.strip())
+    return got
+
+def t_ways_out():
+    """What out_to_in.sh prints works as it stands: the two ways out of its refusal, and the way back to a set
+    it has set aside."""
+    if not (TMP / 'walkers2_set').exists(): t_owners()
+    base = TMP / 'ways'; shutil.copytree(TMP / 'walkers2_set', base)
+    shift(base)
+    for f in base.iterdir():
+        if f.name.endswith(('_scal', '_eq', '_tau')) or f.name in ('data.h5', 'info'): f.unlink()
+    plain = sorted((TMP / 'walkers2_legacy').glob(f'confout_[0-9]{H5}')) or sorted((TMP / 'walkers2_seeded').glob(f'confin_[0-9]{H5}'))
+    bad = []
+    def follow(d, name, out, word):
+        cmds = commands(out, word)
+        if not cmds: bad.append(f'{name}: no commands below "{word}": {out[-600:]}'); return False
+        p = sp.run(['bash', '-e', '-c', '\n'.join(cmds)], cwd=d, capture_output=True, text=True, timeout=60)
+        if p.returncode: bad.append(f'{name}: {cmds} rc={p.returncode} {p.stderr[-300:]}'); return False
+        rc, said = run(d)
+        if rc != 0: bad.append(f'{name}: ALF.out after {cmds}: rc={rc} {said[-400:]}'); return False
+        return True
+
+    for way, word in (('set', 'continue from the set'), ('plain', 'continue from them')):
+        d = TMP / f'way_{way}'; shutil.copytree(base, d)
+        for f in plain: shutil.copy(f, d / f.name.replace('confin', 'confout'))
+        # A file a user moved away before must survive.
+        for f in plain: (d / ('unused.' + f.name.replace('confin', 'confout'))).write_text('kept')
+        (d / 'unused.confin.manifest').write_text('kept')
+        rc, out = try_shift(d)
+        if rc == 0: bad.append(f'{way}: the script did not refuse'); continue
+        if follow(d, way, out, word):
+            kept = [f.read_bytes() for f in d.glob('unused.*') if f.read_bytes() == b'kept']
+            if len(kept) != len(plain) + 1: bad.append(f'{way}: an earlier unused.* file was overwritten')
+
+    # Back to a set that was set aside: after plain output replaced it, and after a newer set did.
+    for way in ('after_plain', 'after_set'):
+        d = TMP / f'back_{way}'; shutil.copytree(base, d)
+        old = (d / 'confin.manifest').read_bytes()
+        if way == 'after_plain':
+            switch_import(d, True); ok(d); switch_import(d, False)
+        else:
+            ok(d)
+        rc, out = try_shift(d)
+        if rc: bad.append(f'{way}: out_to_in rc={rc} {out[-300:]}'); continue
+        if 'next replacement removes it' not in out: bad.append(f'{way}: not told that the next replacement removes it')
+        cmds = commands(out, 'go back')
+        if not cmds: bad.append(f'{way}: no commands to go back: {out[-600:]}'); continue
+        p = sp.run(['bash', '-e', '-c', '\n'.join(cmds)], cwd=d, capture_output=True, text=True, timeout=60)
+        if p.returncode or (d / 'confin.manifest').read_bytes() != old:
+            bad.append(f'{way}: {cmds} rc={p.returncode}: the old set is not the input {p.stderr[-300:]}'); continue
+        rc, said = run(d)
+        if rc != 0: bad.append(f'{way}: ALF.out after going back: rc={rc} {said[-400:]}')
+    return bad
+
 def t_import():
     """A configuration import takes its fields from a set and writes legacy checkpoints."""
     d = TMP / 'import'; shutil.copytree(TMP / 'sequential_set', d)
@@ -749,7 +810,7 @@ TESTS = [(f'chain_{k}', lambda k=k: t_chain(k)) for k in KINDS if k != 'walkers2
 TESTS += [('script_reads_alf', t_script_reads_alf), ('refusals', t_refusals), ('counter_checks', t_counter_checks),
           ('way_out', t_way_out), ('owners', t_owners), ('generation', t_generation), ('full_library', t_full_library), ('full_disk', t_full_disk),
           ('damaged_write', t_damaged_write), ('no_fsync', t_no_fsync),
-          ('order', t_order), ('script_and_alf', t_script_and_alf), ('miscount', t_miscount), ('kills', t_kills),
+          ('order', t_order), ('script_and_alf', t_script_and_alf), ('ways_out', t_ways_out), ('miscount', t_miscount), ('kills', t_kills),
           ('kill_chain', lambda: t_kill_chain('sequential') + t_kill_chain('langevin')), ('schedules', t_schedules), ('import', t_import)]
 
 if a.sets: TESTS = [('sets_chain', t_sets_chain), ('sets_nbin', t_sets_nbin), ('sets_cpu_max', t_sets_cpu_max)]
