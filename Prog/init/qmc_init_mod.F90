@@ -64,6 +64,8 @@ module qmc_init_mod
   Use iso_fortran_env, only: error_unit
   Use io_adapter_mod, only: hdf5_enabled, io_hdf5_bin_failed, io_hdf5_bin_keep, io_hdf5_bin_undo
   Use program_variant_mod, only: parallel_params_enabled
+  Use Langevin_HMC_mod, only: Langevin_history_select
+  Use fs_mod, only: Remove_path
   Use restart_set_mod, only: Set_writes_v2, Set_check_unmoved
   Use rng_selection_mod, only: rng_selection_t
   Use qmc_setup_mod, only: Init_hdf5_file, Setup_model, Setup_walker_fields, Setup_update_schemes, Setup_continuous, Write_info_parameters, &
@@ -75,7 +77,7 @@ module qmc_init_mod
 
   Implicit none
   private
-  public :: QMC_init, QMC_finalize, Check_bin_written, Stop_if_a_bin_was_lost, file_info
+  public :: QMC_init, QMC_finalize, Check_bin_written, file_info
 
   Character (len=64), protected :: file_info    ! info file of this parameter set (also read by Device_setup)
   Character (len=64) :: file_git_info
@@ -130,45 +132,65 @@ contains
 
   end Subroutine QMC_init
 
-  !> @brief Clean-up after the last bin: frees all state, closes the info file, removes RUNNING, ends MPI.
-  Subroutine QMC_finalize(walkers, NBin_eff)
+  !> @brief Finish each complete parameter set. Remove RUNNING and end MPI only on success.
+  !> @param bin_lost This parameter set had to undo its last bin (#266).
+  Subroutine QMC_finalize(walkers, NBin_eff, bin_lost)
     Type (qmc_walker_t), allocatable, intent(inout) :: walkers(:)
     Integer, intent(in) :: NBin_eff
-    Integer :: iw
+    Logical, intent(in), optional :: bin_lost
+    Integer :: iw, n_lost
+    Logical :: lost
     Character(len=64) :: scheme
     Type(control_stats_t) :: totals
 
-    ! A set that lost a bin waits in this vote and never enters the final Langevin step exchange.
-    Call Stop_if_a_bin_was_lost(.false.)
-    scheme = walkers(1)%Langevin_HMC%get_Update_scheme()
-    Call Device_finalize_walkers(walkers)
-    Call Replay_finish(walkers%report)
-    Call Trace_finish(walkers%report)
-    Call Control_summary(walkers%report,totals)
-    Call Lowrank_finalize(walkers%updates%pending%counts)
-    Call Clear_observable_owners(walkers%obs)
-    Do iw = 1, size(walkers)
-       Call walkers(iw)%Langevin_HMC%clean()
-       Call walkers(iw)%Metropolis_Langevin%clean()
-       Call Walker_dealloc(walkers(iw))
-    Enddo
-    deallocate(walkers)
-    Call Clear_Ham_state()
-    if (mpi_enabled) call deallocate_all_shared_memory
-    Call Control_Print(totals,Group_Comm, scheme, get_Global_MALA_moves(), &
-         &              get_Sequential_MALA(), get_Global_tau_MALA_moves())
-    Call Write_info_end(file_info, NBin_eff, totals)
-    ! Keep RUNNING until even the last independent parameter set has finished writing.
-    If (parallel_params_enabled) Call comm_barrier(comm_world())
+    lost = .false.
+    If (present(bin_lost)) lost = bin_lost
+    If (.not.lost) then
+       scheme = walkers(1)%Langevin_HMC%get_Update_scheme()
+       Call Device_finalize_walkers(walkers)
+       Call Replay_finish(walkers%report)
+       Call Trace_finish(walkers%report)
+       Call Control_summary(walkers%report,totals)
+       Call Lowrank_finalize(walkers%updates%pending%counts)
+       Call Clear_observable_owners(walkers%obs)
+       ! Only Group_Comm participates. A short set can report while other sets are still running.
+       If (parallel_params_enabled) Call Finish_info()
+    Endif
+
+    ! All sets, including a failed one, meet here before clean can exchange Langevin steps.
+    ! This vote also keeps RUNNING until every set has closed its files. Only world rank zero
+    ! can still write Langevin_time_steps, and it closes that file before releasing RUNNING.
+    n_lost = 0
+    If (parallel_params_enabled) Call comm_allreduce_sum_i4(merge(1,0,lost), n_lost, comm_world())
+    If (.not.lost) then
+       If (n_lost>0) Call Langevin_history_select(.false., write_history=.false.)
+       Do iw = 1, size(walkers)
+          Call walkers(iw)%Langevin_HMC%clean()
+          Call walkers(iw)%Metropolis_Langevin%clean()
+          Call Walker_dealloc(walkers(iw))
+       Enddo
+       deallocate(walkers)
+       Call Clear_Ham_state()
+       if (mpi_enabled) call deallocate_all_shared_memory
+       If (.not.parallel_params_enabled) Call Finish_info()
+    Endif
+    If (n_lost>0) Call Stop_if_a_bin_was_lost(lost)
     Call Release_run_directory()
     Call comm_finalize()
+
+  Contains
+    Subroutine Finish_info()
+      Call Control_Print(totals,Group_Comm, scheme, get_Global_MALA_moves(), &
+           &              get_Sequential_MALA(), get_Global_tau_MALA_moves())
+      Call Write_info_end(file_info, NBin_eff, totals)
+    End Subroutine Finish_info
   end Subroutine QMC_finalize
 
   !> @brief No checkpoint may count a bin that data.h5 does not hold (#266). Collective: if any rank that publishes
   !> together with this one could not append, all of them set their data files back to the bins before this one and
   !> the run stops. Under PARALLEL_PARAMS without restart sets every parameter set publishes on its own: its ranks
   !> only return lost = .true., so that the other sets are not killed between an append and their checkpoint.
-  !> @param lost  .true.: publish nothing, run no further bin and call Stop_if_a_bin_was_lost(.true.)
+  !> @param lost  .true.: publish nothing, run no further bin and pass the loss to QMC_finalize.
   Subroutine Check_bin_written(lost)
     Logical, intent(out) :: lost
     Integer :: n, failed, comm
@@ -195,15 +217,15 @@ contains
     lost = .true.
   end Subroutine Check_bin_written
 
-  !> @brief End of the run: non-zero exit, and RUNNING stays, if a parameter set lost a bin (#266). Collective over
-  !> the world under PARALLEL_PARAMS, a no-op otherwise. The other sets have written everything before they call it.
+  !> @brief After a failed world vote, leave RUNNING and stop together once healthy sets have finished.
+  !> No single step history describes the checkpoints of both the failed and the completed sets.
   Subroutine Stop_if_a_bin_was_lost(lost)
     Logical, intent(in) :: lost
-    Integer :: n
 
-    If (.not.(hdf5_enabled .and. parallel_params_enabled)) return
-    Call comm_allreduce_sum_i4(merge(1,0,lost), n, comm_world())
-    If (n==0) return
+    If (is_root(comm_world())) then
+       If (.not.Remove_path('Langevin_time_steps')) Write(error_unit,'(a)') &
+            & 'ERROR: cannot remove stale Langevin_time_steps. Remove it before restarting.'
+    Endif
     If (.not.lost .and. is_root(Group_Comm)) Write(error_unit,'(a)') 'ERROR: another parameter set could not append '// &
          & 'a bin to its data.h5 (see above); the bins of this set are complete.'
     Flush(error_unit)

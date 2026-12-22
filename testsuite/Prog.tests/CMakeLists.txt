@@ -1179,6 +1179,9 @@ if(NOT "${FLAG_LIST}" MATCHES "-DALF_GPU" AND
   endif()
   if("${FLAG_LIST}" MATCHES "-DPARALLEL_PARAMS")
     list(APPEND args_373s --sets)
+    if("${FLAG_LIST}" MATCHES "-DHDF5")
+      list(APPEND args_373s --hdf5)
+    endif()
   endif()
   if(PYTHON_EXECUTABLE_373S AND (MPIEXEC_373S OR NOT "${FLAG_LIST}" MATCHES "-D(MPI|PARALLEL_PARAMS)"))
     add_test(NAME restart-steps COMMAND ${PYTHON_EXECUTABLE_373S} ${CMAKE_CURRENT_SOURCE_DIR}/restart_steps.py
@@ -1187,10 +1190,14 @@ if(NOT "${FLAG_LIST}" MATCHES "-DALF_GPU" AND
     set(step_tests restart-steps)
     if("${FLAG_LIST}" MATCHES "-DPARALLEL_PARAMS")
       # Link the same program objects with a Fortran MPI profiling wrapper. No preload or C ABI assumptions.
-      file(GLOB step_objects ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/*.o ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/Hamiltonians/*.o)
+      set(step_main "${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/main.o")
+      if(NOT EXISTS "${step_main}" OR NOT LOWRANK_UNIT_PROG_OBJS OR NOT LOWRANK_UNIT_HAM_OBJS)
+        message(FATAL_ERROR "alf-steps-probe needs Prog/main.o and the program and Hamiltonian objects. "
+                            "Run make all in the ALF root before configuring the testsuite.")
+      endif()
       add_executable(alf-steps-probe restart_steps_probe.F90)
       target_compile_options(alf-steps-probe PRIVATE ${FLAG_LIST})
-      target_link_libraries(alf-steps-probe ${step_objects} ${LIB_LIST})
+      target_link_libraries(alf-steps-probe ${step_main} ${LOWRANK_UNIT_PROG_OBJS} ${LOWRANK_UNIT_HAM_OBJS} ${LIB_LIST})
       add_test(NAME restart-steps-probe COMMAND ${PYTHON_EXECUTABLE_373S} ${CMAKE_CURRENT_SOURCE_DIR}/restart_steps.py
         $<TARGET_FILE:alf-steps-probe> ${CMAKE_CURRENT_SOURCE_DIR}/../../Scripts_and_Parameters_files/Start/out_to_in.sh
         ${args_373s} --probe --only sets-2-0 sets-2-1 sets-4-0 sets-4-1 sets-4-01)

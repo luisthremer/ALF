@@ -11,6 +11,7 @@ import proc_run
 ap = argparse.ArgumentParser()
 ap.add_argument('exe'); ap.add_argument('out_to_in'); ap.add_argument('--mpiexec'); ap.add_argument('--mpiexec-flags', default='-n')
 ap.add_argument('--sets', action='store_true'); ap.add_argument('--only', nargs='*'); ap.add_argument('--keep')
+ap.add_argument('--hdf5', action='store_true', help='run the HDF5 append failure cases')
 ap.add_argument('--probe', action='store_true', help='require the MPI_Finalize probe in the test executable')
 a = ap.parse_args()
 EXE, OUT_TO_IN = os.path.abspath(a.exe), os.path.abspath(a.out_to_in)
@@ -353,8 +354,8 @@ def sets(name, langevin, np, bins=2, sweeps=2):
         (d / f'Temp_{g}' / 'parameters').write_text(params(g in langevin, bins, sweeps))
     return d
 
-def sets_case(np, langevin):
-    name = f'sets-{np}-' + ''.join(map(str, langevin))
+def sets_case(np, langevin, partial=False):
+    name = f'sets-{np}-' + ('partial' if partial else ''.join(map(str, langevin)))
     d = sets(name, langevin, np)
     expected = {}
     def complete(what):
@@ -385,6 +386,14 @@ def sets_case(np, langevin):
     for g in (0, 1):
         t = d / f'Temp_{g}'
         shift(t, np // 2)
+    if partial:
+        # Rank zero has a record but must still send the history to the missing non-root.
+        # All other walkers must prefer their records to the deliberately different history.
+        missing = f'Langevin_step_{np // 2 - 1}'
+        (d / 'Temp_1' / missing).unlink()
+        steps = [(i + 1) / 128 for i in range(np)]
+        (d / 'Langevin_time_steps').write_text(''.join(f'{v}\n' for v in steps))
+        expected[1, missing] = steps[-1]
     return complete('continuation')
 
 def sets_half(np):
@@ -458,15 +467,44 @@ def sets_walkers(np):
     rc, out = run(d, np)
     return [] if rc not in (0, None) and 'N_walkers > 1' in out else [f'rc={rc}: ' + excerpt(out)]
 
-def sets_lost_bin():
-    """A failed HDF5 append in one set must stop both before either exchanges final steps."""
-    d = sets('lost-bin', (0, 1), 2)
+def sets_early():
+    """Set zero can write its summary while set one still owns the run directory."""
+    d = sets('early', (1,), 2, bins=1)
+    (d / 'Temp_1/parameters').write_text(params(bins=1, sweeps=2000000))
+    info = d / 'Temp_0/info'
+    p = proc_run.start(launch(2) + [EXE], cwd=d, stdout=sp.DEVNULL, stderr=sp.DEVNULL)
+    try:
+        end = time.monotonic() + 30
+        while p.poll() is None and time.monotonic() < end:
+            if info.exists() and 'FIN TIME:' in info.read_text(): break
+            time.sleep(0.02)
+        else:
+            return ['set zero did not finish its summary independently']
+        time.sleep(0.3)
+        if p.poll() is not None or list((d / 'Temp_1').glob('confout_*')):
+            return ['set one was not still in its first bin']
+        return [] if (d / 'RUNNING').exists() else ['RUNNING removed while set one was still active']
+    finally:
+        proc_run.end(p)
+
+def sets_lost_bin(langevin):
+    """The healthy set finishes its summary, but a failed append prevents a world step exchange."""
+    d = sets('lost-bin-' + ''.join(map(str, langevin)), langevin, 2)
     why = ok(d, 2)
     if why: return why
-    for g in (0, 1): shift(d / f'Temp_{g}', 1)
+    for g in (0, 1):
+        t = d / f'Temp_{g}'
+        shift(t, 1)
+        (t / 'info').unlink()  # do not count the first run's summary
     h5mini.tool('freeze', d / 'Temp_1/data.h5', 'Ener_scal/obser')
     rc, out = run(d, 2)
-    return [] if rc not in (0, None) and 'no checkpoint is written' in out else [f'rc={rc}: ' + excerpt(out)]
+    if rc in (0, None) or 'no checkpoint is written' not in out: return [f'rc={rc}: ' + excerpt(out)]
+    info = (d / 'Temp_0/info').read_text()
+    for marker in ('Acceptance precision and timing', 'CPU Time', 'FIN TIME:'):
+        if info.count(marker) != 1: why.append(f'healthy set lacks a single {marker} in {len(info.splitlines())} lines')
+    if not (d / 'RUNNING').exists(): why.append('RUNNING removed after a lost bin')
+    if (d / 'Langevin_time_steps').exists(): why.append('stale step history after a lost bin')
+    return why
 
 def sets_killed(np, langevin):
     name = f'sets-{np}-killed-' + ''.join(map(str, langevin))
@@ -505,6 +543,7 @@ if a.sets:
     for np in (2, 4):
         for langevin in ((0,), (1,), (0, 1)):
             CASES[f'sets-{np}-' + ''.join(map(str, langevin))] = lambda np=np, l=langevin: sets_case(np, l)
+        CASES[f'sets-{np}-partial'] = lambda np=np: sets_case(np, (0, 1), partial=True)
         CASES[f'sets-{np}-half'] = lambda np=np: sets_half(np)
         CASES[f'sets-{np}-switch'] = lambda np=np: sets_switch(np)
         CASES[f'sets-{np}-killed'] = lambda np=np: sets_killed(np, (0, 1))
@@ -513,7 +552,11 @@ if a.sets:
         for group in (0, 1):
             CASES[f'sets-{np}-stale-{group}'] = lambda np=np, g=group: sets_stale(np, g)
             CASES[f'sets-{np}-killed-{group}'] = lambda np=np, g=group: sets_killed(np, (g,))
-    if os.environ.get('ALF_H5TOOL'): CASES['sets-lost-bin'] = sets_lost_bin
+    CASES['sets-early'] = sets_early
+    if a.hdf5:
+        CASES['sets-lost-bin'] = lambda: sets_lost_bin((0, 1))
+        CASES['sets-lost-bin-mixed'] = lambda: sets_lost_bin((0,))
+        CASES['sets-lost-bin-discrete'] = lambda: sets_lost_bin(())
 
 failed = 0
 for name, fn in CASES.items():
