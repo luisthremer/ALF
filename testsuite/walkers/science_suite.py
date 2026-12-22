@@ -15,6 +15,7 @@ import time
 import traceback
 from pathlib import Path
 
+import m4_machine as machine
 import restart_matrix as matrix
 import science_build as build
 import science_device as device
@@ -184,7 +185,7 @@ def rtx(ended=None, expected=None):
     """Only a just-reaped child gets a bounded accounting delay. Never launch while busy."""
     def query(field):
         try:
-            return subprocess.check_output(["nvidia-smi", "--query-" + field, "--format=csv,noheader,nounits"],
+            return subprocess.check_output(["nvidia-smi", *machine.selector(), "--query-" + field, "--format=csv,noheader,nounits"],
                                            timeout=15, text=True).strip()
         except (OSError, subprocess.SubprocessError) as exc:
             raise Infrastructure(str(exc)) from exc
@@ -196,7 +197,7 @@ def rtx(ended=None, expected=None):
         pids = query("compute-apps=pid").splitlines()
         until += time.monotonic() - started  # Query time still counts against the step deadline.
         fields = [v.strip() for v in card.split(",")]
-        if ("\n" in card or len(fields) != 4 or not fields[0].endswith("RTX 4060")
+        if ("\n" in card or len(fields) != 4 or not fields[0]
                 or not fields[1].startswith("GPU-") or not re.fullmatch(r"[0-9.]+", fields[2])
                 or not re.fullmatch(r"\d{1,3}", fields[3]) or int(fields[3]) > 100):
             raise Infrastructure(f"wrong or unreadable GPU {card}")
@@ -213,6 +214,19 @@ def rtx(ended=None, expected=None):
         if ended is None:
             raise Infrastructure(f"busy GPU {card}")
         time.sleep(0.1)
+
+
+def device_lock(resources, path, expected):
+    import fcntl
+    lock = resources.enter_context(path.open("a"))
+    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    if expected is not None:
+        from rng_bench import CPU_LIMIT
+        from rng_monitor import require_idle
+        machine.bind(machine.current())
+        rtx(expected=expected)
+        require_idle(CPU_LIMIT)
+    return rtx(expected=expected)
 
 
 def configure(args):
@@ -286,7 +300,12 @@ def cohort_hashes(root):
 
 def phase_plan(args):
     trial = args.phase == "trial"
-    return dict(phase=args.phase, commit=args.commit, require_merged=args.require_merged,
+    gpu = {}
+    if args.target == "device":
+        m = machine.current()
+        args.lock = machine.folder(m) / "gpu.lock"
+        gpu = dict(machine=m, gpu=machine.identity(m) + ", 0")
+    return dict(**gpu, phase=args.phase, commit=args.commit, require_merged=args.require_merged,
                 compiler=args.compiler, host=platform.node(), rehearsal=args.rehearse or trial,
                 files=pins(args), scripts=scripts(), rows=catalog(args.phase), seeds=seed_book(args.rehearse or trial))
 
@@ -317,16 +336,23 @@ def declare(args):
     device_site = args.phase == "declare-device"
     if device_site:
         require(not args.rehearse, "no device in rehearsal")
-        declaration(args)
+        m = declaration(args)["machine"]
+        require(m == machine.current(), "wrong machine for CPU declaration")
         path = args.keep / "rtx.json"
         phases = ("device", "trial")
-        frozen = dict(freeze=args.freeze, declaration=args.declaration)
+        frozen = dict(freeze=args.freeze, declaration=args.declaration, machine=m)
     else:
+        if not args.rehearse:
+            require(args.machine, "machine declaration required")
+            m = json.loads(args.machine.read_text())
+            machine.model(m)
         root = args.keep / "declaration"
         root.mkdir(parents=True)
         path = root / "manifest.json"
         phases = CPU_PHASES
         frozen = dict(commit=args.commit, require_merged=args.require_merged, rehearsal=args.rehearse)
+        if not args.rehearse:
+            frozen["machine"] = m
     frozen["plans"] = {}
     for phase in phases:
         args.phase = phase
@@ -348,8 +374,14 @@ def frozen_phase(args, phase):
         require(runner.sha(path) == args.device_sha256, "wrong device declaration")
         frozen = json.loads(path.read_text())
         require(frozen["freeze"] == args.freeze and frozen["declaration"] == args.declaration, "wrong CPU package")
+        m = args.frozen["machine"]
+        plan = frozen["plans"][phase]
+        require(frozen["machine"] == plan["machine"] == m and plan["gpu"] == machine.identity(m) + ", 0",
+                "wrong declared GPU")
     else:
         frozen = args.frozen
+        if not args.rehearse:
+            machine.model(frozen["machine"])
     return frozen["plans"][phase]
 
 
@@ -427,14 +459,10 @@ def acquire_phase(args, resources):
     trial = args.phase == "trial"
     gpu = args.target == "device"
     if gpu:
-        import fcntl
         require(not args.rehearse and args.lock and os.environ.get("OMP_TARGET_OFFLOAD") == "MANDATORY",
                 "device acquisition requires the manager's lock and mandatory offload")
-        require("25.5" in args.compiler and "cc89" in args.compiler, "planned NVHPC 25.5 cc89 build")
         require(not any("NOTIFY" in k for k in os.environ), "disable NOTIFY")
-        lock = resources.enter_context(args.lock.open("a"))
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        card = rtx()
+        card = device_lock(resources, args.lock, declared.get("gpu"))
     if hasattr(args, "seed_probe"):
         args.layout = ref.seed_layout(args.seed_probe)
         if not gpu:
@@ -593,7 +621,7 @@ def table(root, rows, rehearsal, diagnostics):
     matrix.write_json(root / "failures.json", failures)
     matrix.write_json(root / "diagnostics.json", diagnostics)
     matrix.write_json(root / "paired.json", paired(rows))
-    matrix.write_json(root / "limits.json", dict(unsupported=LIMITATIONS, hardware_untested=["RTX 4060"] if rehearsal else [],
+    matrix.write_json(root / "limits.json", dict(unsupported=LIMITATIONS, hardware_untested=["declared machine"] if rehearsal else [],
                       prior=["G7/G9", "#357", "RG14", "MG11"], interpretation=runner.analysis.NOTE))
     label = "NOT-DATA" if rehearsal else "B16"
     bad = False
@@ -737,7 +765,7 @@ def main():
     parser.add_argument("--builds", type=Path, default=Path.cwd())
     parser.add_argument("--decoder", type=Path, default=Path("decode.py"))
     parser.add_argument("--compiler")
-    parser.add_argument("--lock", type=Path)
+    parser.add_argument("--machine", type=Path, help="manager machine JSON for declare")
     parser.add_argument("--commit")
     parser.add_argument("--declaration", help="published Git commit of the separate declaration repository")
     parser.add_argument("--freeze", help="published SHA-256 of declaration/manifest.json")
@@ -748,7 +776,13 @@ def main():
     args.keep = args.keep.resolve()
     require(args.rehearse or (args.commit and args.require_merged and args.compiler), "unsealed acquisition")
     require(not args.rehearse or not args.commit, "rehearsal cannot pin an evidence commit")
-    if args.phase in ("declare", "declare-device"):
+    if args.phase in ("trial", "device", "declare-device"):
+        m = machine.current()
+    if args.phase == "declare-device":
+        with contextlib.ExitStack() as resources:
+            device_lock(resources, machine.folder(m) / "gpu.lock", machine.identity(m) + ", 0")
+            return declare(args)
+    if args.phase == "declare":
         return declare(args)
     if args.phase == "report":
         return report(args)

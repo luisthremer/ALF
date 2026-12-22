@@ -16,6 +16,7 @@ import time
 from pathlib import Path
 from types import SimpleNamespace
 
+import m4_machine as machine
 import rng_bench as k
 import rng_guard as guard
 import rng_monitor as monitor
@@ -66,6 +67,7 @@ def capture(*cmd):
 
 def identity(real):
     tools = [*HERE.glob("rng_*"), *(HERE / name for name in (
+        "m4_machine.py", "m4_dispatch.py", "science_plan.py",
         "resident_science.py", "resident_benchmark.py", "resident_gate.py", "walker_reference.py", "walker_gate.py",
         "restart_inventory.py", "seed_layout.F90"))]
     result = dict(tools={p.name: k.sha(p) for p in tools if p.is_file()},
@@ -75,9 +77,11 @@ def identity(real):
                   ctest=capture("ctest", "--version"), python=platform.python_version(), ranks=1,
                   **{n: k.sha(p) for n, p in executable_paths().items()})
     if real:
-        result.update(gpu=capture("nvidia-smi", "--query-gpu=name,uuid,driver_version,memory.total",
+        m = machine.current()
+        result.update(machine=m, gpu=capture("nvidia-smi", *machine.selector(), "--query-gpu=name,uuid,driver_version,memory.total",
                                   "--format=csv,noheader"), nsys=capture("nsys", "--version"))
-        require("RTX 4060" in result["gpu"] and "\n" not in result["gpu"], "expected the single RTX 4060")
+        require("\n" not in result["gpu"] and result["gpu"].rsplit(", ", 1)[0] == machine.identity(m),
+                "undeclared GPU or driver")
         require(not any(x in os.environ for x in ("LD_PRELOAD", "NVCOMPILER_ACC_NOTIFY", "NVCOMPILER_ACC_TIME",
                                                   "ALF_TEST_ACCEL", "ALF_TEST_DEBUG")), "profiling or test override")
         result["build"] = read(REPO.parent / "build.json")
@@ -93,8 +97,10 @@ def declare(root, a):
     require(re.fullmatch("[a-f0-9]{40}", a.commit), "full integrated commit required")
     real = not a.rehearsal
     if real:
-        require(root == Path.home() / "alf-gpu-check/gate" / ("b15-" + a.commit) / "evidence"
-                and REPO == root.parent / "work", "wrong real declaration directory")
+        require(REPO == root.parent / "work" and
+                root == machine.folder(machine.current()) / "gate" / ("b15-" + a.commit) / "evidence",
+                "wrong real declaration directory")
+        machine.bind(machine.current())
     require(not root.exists(), "existing declaration directory")
     env = dict(ENV, OMP_TARGET_OFFLOAD="MANDATORY" if real else "DISABLED")
     os.environ.update(env)
@@ -103,7 +109,8 @@ def declare(root, a):
                     directory=str(root), cpu=a.cpu, **identity(real))
     if real:
         build = declared["build"]
-        require(build["commit"] == a.commit and build["flags"] == a.flags and
+        require(build["compiler"] == declared["compiler"] and build["machine"] == declared["machine"] and
+                build["commit"] == a.commit and build["flags"] == a.flags and
                 len(build["merged"]) == 2 and "-DALF_DEBUG" not in a.flags and "-DALF_REPLAY_BUILD" not in a.flags and "-DALF_LA_CUDA" in a.flags,
                 "unpinned B11/B13 build, missing CUDA or DEBUG")
         require(a.cpu is not None and a.cpu in os.sched_getaffinity(0) and len(os.sched_getaffinity(0)) > 1,
@@ -130,7 +137,7 @@ def declare(root, a):
 
 
 def lock_dir(root, declared):
-    return Path.home() / "alf-gpu-check" if declared["data"] else root
+    return machine.folder(declared["machine"]) if declared["data"] else root
 
 
 def listing(root, digest):
@@ -148,6 +155,9 @@ def listing(root, digest):
                 [(g, r) for _, g, r in k.production_order(cell["side"], cell["name"])], "missing arm or width")
     for name, value in d["schedules"].items():
         require(k.sha(root / "schedules" / name) == value, f"changed schedule {name}")
+    if d["data"]:
+        require(d["machine"] == machine.current(), "wrong machine declaration")
+        machine.bind(d["machine"])
     os.environ.update(d["env"])
     for key, actual in identity(d["data"]).items():
         require(d[key] == actual, "wrong " + key)
@@ -199,7 +209,7 @@ class Watch:
         if self.d["data"]:
             # Persistent pmon. It must not extend the period of the compute and CPU samples.
             with self.path.with_suffix(".pmon").open("x") as out, self.path.with_suffix(".err").open("x") as err:
-                self.graphics = subprocess.Popen(cmd[:3] + ["nvidia-smi", "pmon", "-d", "1", "-o", "DT"],
+                self.graphics = subprocess.Popen(cmd[:3] + ["nvidia-smi", "pmon", *machine.selector(), "-d", "1", "-o", "DT"],
                                                  stdout=out, stderr=err, preexec_fn=watch_parent)
         self.cmd, self.watch_parent = cmd, watch_parent
         self.start_sampler()
@@ -441,6 +451,9 @@ def measure(d, a, dest, watch, selected, attempt):
 def session_record(d, digest, stage):
     keys = ("commit", "binary", "exe", "probe", "demand", "tools", "sources", "flags", "data",
             "require_offload", "env", "host", "uname", "lscpu", "compiler", "ctest", "python", "ranks", "cpu")
+    if d["data"]:
+        require(d["gpu"].rsplit(", ", 1)[0] == machine.identity(d["machine"]), "wrong GPU in declaration")
+        keys += ("machine",)
     return dict({key: d[key] for key in keys}, gpu=d.get("gpu"), nsys=d.get("nsys"),
                 declared=digest, stage=stage, attempt={"run": 1, "repeat": 2}.get(stage, 0))
 
@@ -514,6 +527,8 @@ def session(root, d, digest, a, stage):
         require(os.path.samefile(lock.fileno(), lock_path), "wrong machine lock")
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         if d["data"]:
+            cores = os.sched_getaffinity(0)
+            require(d["cpu"] in cores and len(cores) > 1, "need the declared CPU and a separate monitor core")
             # Do not consume an attempt when the machine is already in use.
             monitor.require_idle(k.CPU_LIMIT)
         earlier = list(STAGES[:STAGES.index(stage)])

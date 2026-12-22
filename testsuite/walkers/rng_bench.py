@@ -354,6 +354,8 @@ def session_faults(declared, declared_path, evidence, attempt):
     faults = []
     if session.get("declared") != sha(declared_path):
         faults.append("session ran against another declared list")
+    if session.get("machine") != declared.get("machine") or session.get("gpu") != declared.get("gpu"):
+        faults.append("wrong declared GPU")
     if session.get("binary") != declared["binary"]:
         faults.append("wrong binary")
     if session.get("tools") != declared["tools"]:

@@ -13,6 +13,8 @@ import subprocess
 import sys
 import time
 
+import m4_machine
+
 SMI = "nvidia-smi"
 PROC = "/proc"
 PERIOD = 1.0
@@ -49,7 +51,7 @@ def reading(session):
 
 def smi(*args):
     try:
-        done = subprocess.run([SMI, *args], capture_output=True, text=True, timeout=10)
+        done = subprocess.run([SMI, *m4_machine.selector(), *args], capture_output=True, text=True, timeout=10)
     except (OSError, subprocess.TimeoutExpired):
         return None
     return done.stdout if done.returncode == 0 else None

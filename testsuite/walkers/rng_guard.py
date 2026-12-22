@@ -11,6 +11,7 @@ import subprocess
 import sys
 import time
 
+import m4_machine as machine
 import rng_monitor as monitor
 from rng_bench import CPU_LIMIT
 
@@ -152,12 +153,15 @@ def supervise(stage, cmd, seconds, lock):
             signal.signal(sig, handler)
 
 
-def launch(folder, stage, cmd, seconds):
+def launch(folder, stage, cmd, seconds, declared=None):
     with (folder / "gpu.lock").open("a") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            if declared:
+                machine.bind(declared)
+                os.environ["M4_ROOT"] = str(folder)
             monitor.require_idle(CPU_LIMIT)
-        except (OSError, ValueError) as exc:
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
             print(f"B15 refused before {stage}: {exc}", file=sys.stderr)
             return 4
         return supervise(stage, cmd, seconds, lock)
@@ -177,8 +181,16 @@ if __name__ == "__main__":
             sys.exit("B15 requires an isolated session")
         command = ["bash", str(Path(__file__).with_name("rng_rtx.sh")), "--guarded", *sys.argv[1:]]
         try:
+            m = machine.current()
+            if sys.argv[1] != "prepare":
+                import rng_session as session
+                path = Path("evidence/declared.json")
+                if session.k.sha(path) != sys.argv[2] or session.read(path)["machine"] != m:
+                    raise ValueError("wrong machine or declaration")
             limit = stage_seconds(sys.argv[1], sys.argv[2:])
+            if m["access"] == "batch" and str(limit) != os.environ.get("M4_SECONDS"):
+                raise ValueError("batch deadline differs from declared stage limit")
         except (OSError, KeyError, IndexError, TypeError, ValueError) as exc:
             print(f"B15 refused before {sys.argv[1]}: {exc}", file=sys.stderr)
             sys.exit(4)
-        sys.exit(launch(Path.home() / "alf-gpu-check", sys.argv[1], command, limit))
+        sys.exit(launch(machine.folder(m), sys.argv[1], command, limit, m))
