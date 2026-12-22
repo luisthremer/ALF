@@ -307,7 +307,7 @@ def process_faults(cell, out, require_offload, reps=WARMUPS + PAIRS):
 def busy(samples, start, end):
     """Reason why the window [start,end] was not idle, or None. Never looks at a run time.
 
-    A sample at ns describes the interval since the sample before it."""
+    CPU covers the preceding interval. GPU covers the closed query interval."""
     ordered = sorted(samples, key=lambda s: s["ns"])
     before = [s for s in ordered if s["ns"] <= start]
     after = [s for s in ordered if s["ns"] >= end]
@@ -316,12 +316,15 @@ def busy(samples, start, end):
     bracket = [before[-1]] + [s for s in ordered if start < s["ns"] < end] + [after[0]]
     if any(b["ns"] - a["ns"] > GAP_NS for a, b in zip(bracket, bracket[1:])):
         return "gap in the monitor log"
-    # The left bracket proves coverage. Its interval cannot overlap a later start.
-    inside = [s for s in bracket if s["ns"] >= start]
-    if any(s["gpu_pids"] is None for s in inside):
+    # A query starting before the window can still see a PID inside it, even at equality.
+    gpu = [s for s in ordered if s["ns"] <= end and
+           (not isinstance(s.get("gpu_end_ns"), int) or s["gpu_end_ns"] < s["ns"] or s["gpu_end_ns"] >= start)]
+    if any(not isinstance(s.get("gpu_end_ns"), int) or s["gpu_end_ns"] < s["ns"] or
+           not isinstance(s.get("gpu_pids"), list) for s in gpu):
         return "GPU query unreadable"
-    if any(s["gpu_pids"] for s in inside):
+    if any(s["gpu_pids"] for s in gpu):
         return "foreign GPU process"
+    inside = [s for s in bracket if s["ns"] >= start]
     if any(not isinstance(s.get("cpu_percent"), (int, float)) or not math.isfinite(s["cpu_percent"])
            or s["cpu_percent"] < 0 for s in inside):
         return "gap in the monitor log"
@@ -332,6 +335,15 @@ def busy(samples, start, end):
 
 def jsonl(path):
     return [json.loads(x) for x in Path(path).read_text().splitlines()] if Path(path).exists() else []
+
+
+def monitor_samples(dest):
+    """A killed sampler may leave an incomplete final line. Never bridge two segments with a CPU estimate."""
+    samples = []
+    for path in sorted(dest.glob("monitor*.jsonl"), key=lambda p: (len(p.name), p.name)):
+        lines = path.read_bytes().splitlines(keepends=True)
+        samples.extend(json.loads(line) for line in lines if line.endswith(b"\n"))
+    return samples
 
 
 def session_faults(declared, declared_path, evidence, attempt):
@@ -359,7 +371,7 @@ def session_faults(declared, declared_path, evidence, attempt):
 
 def read_attempt(declared, declared_path, evidence, attempt):
     evidence = Path(evidence)
-    return dict(dir=evidence, rows=jsonl(evidence / "runs.jsonl"), samples=jsonl(evidence / "monitor.jsonl"),
+    return dict(dir=evidence, rows=jsonl(evidence / "runs.jsonl"), samples=monitor_samples(evidence),
                 stopped=bool(jsonl(evidence / "stops.jsonl")),
                 faults=session_faults(declared, declared_path, evidence, attempt))
 
@@ -367,7 +379,7 @@ def read_attempt(declared, declared_path, evidence, attempt):
 def repeat_list(declared, evidence):
     """The cells of a second attempt, from the load log alone: no output and no time is read."""
     rows = jsonl(Path(evidence) / "runs.jsonl")
-    samples = jsonl(Path(evidence) / "monitor.jsonl")
+    samples = monitor_samples(Path(evidence))
     stopped = bool(jsonl(Path(evidence) / "stops.jsonl"))
     out = []
     for cell in declared["cells"]:
@@ -687,6 +699,8 @@ def clean_evidence(root, ids=IDS):
                          argv=[], start_ns=t, end_ns=t + 10**9))
         t += 2 * 10**9
     samples = [dict(ns=10**12 - 10**9 + k * 10**9, gpu_pids=[], cpu_percent=0.0) for k in range(2 * len(chosen) + 4)]
+    for sample in samples:
+        sample["gpu_end_ns"] = sample["ns"]
     return dict(declared=declared, rows=runs, outs=outs, samples=samples, stops=[], session={}, schedules={})
 
 

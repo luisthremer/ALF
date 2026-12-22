@@ -32,16 +32,27 @@ if [[ $action == prepare ]]; then
           if timeout 10 mkdir '$base' 2>/dev/null; then
               cd '$base' || exit 4
               timeout 180 cat >source.tgz
-              timeout 10 mkdir work
-              timeout 120 tar -C work -xzf source.tgz
           else
               # A preflight refusal can leave the uploaded archive. Never replace a declaration.
               cd '$base' && test ! -e evidence && timeout 180 cmp - source.tgz || exit 4
+          fi
+          if test -e work; then
+              timeout 120 tar -C work -dzf source.tgz || exit 4
+          else
+              incoming=\$(timeout 10 mktemp -d extract.XXXXXXXX)
+              timeout 120 tar -C \"\$incoming\" -xzf source.tgz
+              timeout 10 mv -T \"\$incoming\" work
           fi
           exec bash work/testsuite/walkers/rng_rtx.sh prepare '$sha' '$b11' '$b13'"
     exit
 fi
 digest=${1:?provide the published declaration hash}
 [[ $digest =~ ^[0-9a-f]{64}$ ]]
+shift
+pins=()
+for pin in "$@"; do
+    [[ $pin =~ ^(correctness|calibrate|run|repeat|profile)=[0-9a-f]{64}$ ]] || exit 2
+    pins+=("$pin")
+done
 timeout $((limit + 180)) ssh "${ssh_options[@]}" maksim "
-  cd '$base' && exec bash work/testsuite/walkers/rng_rtx.sh '$action' '$digest'"
+  cd '$base' && exec bash work/testsuite/walkers/rng_rtx.sh '$action' '$digest' ${pins[*]}"

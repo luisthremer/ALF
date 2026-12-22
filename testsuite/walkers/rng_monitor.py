@@ -6,7 +6,7 @@ cpu_percent: CPU time of everything outside the session since the last sample, i
 of the machine (/proc/stat) minus the time of the session's processes, their reaped children included. Short
 processes count. So do kernel threads, also those working for our own GPU calls. null in the first sample.
 gpu_pids: foreign GPU compute processes, null if the query failed. A GPU process that starts and ends between two
-queries is not seen. Clocks and memory are recorded every tenth sample, not judged."""
+queries is not seen. ns and gpu_end_ns bracket each query. Clocks and memory are recorded every tenth sample, not judged."""
 import json
 import os
 import subprocess
@@ -98,8 +98,10 @@ def main(out, session, rehearsal):
                         active[pid] = 100. * (total-previous[pid][1]) / hz / (now-then)
             previous = table
             old, then = ticks, now
-            sample = dict(ns=time.time_ns(), gpu_pids=[] if rehearsal else foreign_gpu(session), cpu_percent=percent,
-                          foreign_percent=active, loadavg=os.getloadavg())
+            ns = time.time_ns()
+            pids = [] if rehearsal else foreign_gpu(session)
+            sample = dict(ns=ns, gpu_end_ns=time.time_ns(), gpu_pids=pids,
+                          cpu_percent=percent, foreign_percent=active, loadavg=os.getloadavg())
             if n % 10 == 0 and not rehearsal:
                 sample["gpu"] = smi("--query-gpu=utilization.gpu,clocks.sm,temperature.gpu,power.draw,memory.used",
                                     "--format=csv,noheader")

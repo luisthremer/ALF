@@ -59,18 +59,24 @@ PY
         echo "$2  evidence/declared.json" | timeout 10 sha256sum -c -
         # Preserve a failed acquisition too, but never silently package changes since analysis.
         rc=0
-        python3 -B "$script" verify evidence "$2" >verify.log 2>verify.err || rc=$?
-        timeout 60 mkdir package
-        timeout 60 cp "$HOME"/alf-gpu-check/b15-"$2"-* package/
-        find evidence package -type f -print0 | xargs -0 sha256sum >inventory.sha
-        tar czf package.tgz source.tgz build.json *.log *.err limits.jsonl inventory.sha package evidence
-        sha256sum package.tgz
+        python3 -B "$script" verify evidence "$2" "${@:3}" >verify.log 2>verify.err || rc=$?
+        # A killed pack leaves only a private staging directory. Never replace a published archive.
+        staging=$(timeout 10 mktemp -d pack.XXXXXXXX)
+        timeout 60 mkdir "$staging/package"
+        timeout 60 cp "$HOME"/alf-gpu-check/b15-"$2"-* "$staging/package/"
+        find evidence -type f -print0 | xargs -0 sha256sum >"$staging/inventory.sha"
+        (cd "$staging" && find package -type f -print0 | xargs -0 sha256sum >>inventory.sha)
+        tar czf "$staging/package.tgz" source.tgz build.json *.log *.err limits.jsonl evidence \
+            -C "$staging" inventory.sha package
+        package_hash=$(sha256sum "$staging/package.tgz")
+        timeout 10 ln "$staging/package.tgz" package.tgz
+        printf '%s  package.tgz\n' "${package_hash%% *}"
         exit "$rc"
         ;;
     analyze)
         # Keep the two JSON tables separate even for a failed measurement.
         rc=0
-        python3 -B "$script" analyze evidence "$2" >tables.log 2>analyze.err || rc=$?
+        python3 -B "$script" analyze evidence "$2" "${@:3}" >tables.log 2>analyze.err || rc=$?
         if [[ -s tables.log ]]; then
             timeout 60 sed -n '1p' tables.log >kernel-only.log
             timeout 60 sed -n '2p' tables.log >full-simulation.log
@@ -81,9 +87,9 @@ PY
         # Unique logs also keep a refused invocation from truncating the first one.
         prefix=$(timeout 10 mktemp "$1.XXXXXXXX")
         rc=0
-        python3 -B "$script" "$1" evidence "$2" >"$prefix.log" 2>"$prefix.err" || rc=$?
+        python3 -B "$script" "$1" evidence "$2" "${@:3}" >"$prefix.log" 2>"$prefix.err" || rc=$?
         printf '%s exit %s. Logs in %s.log and %s.err\n' "$1" "$rc" "$prefix" "$prefix"
-        timeout 10 tail -2 "$prefix.log"
+        timeout 10 tail -3 "$prefix.log"
         if [[ $rc != 0 ]]; then timeout 10 tail -5 "$prefix.err" >&2; fi
         exit "$rc"
         ;;

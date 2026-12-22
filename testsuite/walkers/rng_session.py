@@ -17,6 +17,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import rng_bench as k
+import rng_guard as guard
 import rng_monitor as monitor
 import rng_production as prod
 import rng_profile
@@ -174,6 +175,9 @@ class Watch:
         self.path, self.d = path, d
         self.sid = os.getsid(0)
         self.samples = []
+        self.segment = 0
+        self.streak = self.seen = 0
+        self.shared = path.parent.name in ("run", "repeat", "profile")
         self.window = None
         self.timings = {}
         self.lock_fds = (lock.fileno(),) if lock else ()
@@ -197,9 +201,17 @@ class Watch:
             with self.path.with_suffix(".pmon").open("x") as out, self.path.with_suffix(".err").open("x") as err:
                 self.graphics = subprocess.Popen(cmd[:3] + ["nvidia-smi", "pmon", "-d", "1", "-o", "DT"],
                                                  stdout=out, stderr=err, preexec_fn=watch_parent)
-        self.child = subprocess.Popen(cmd, preexec_fn=watch_parent)
-        self.offset = 0
+        self.cmd, self.watch_parent = cmd, watch_parent
+        self.start_sampler()
         return self
+
+    def start_sampler(self):
+        self.log = self.path if not self.segment else self.path.with_suffix(f".{self.segment}.jsonl")
+        cmd = self.cmd.copy()
+        cmd[-3] = str(self.log)
+        self.child = subprocess.Popen(cmd, preexec_fn=self.watch_parent)
+        self.offset = 0
+        self.first = len(self.samples)
 
     def __exit__(self, *_):
         for child in (self.child, self.graphics):
@@ -208,21 +220,43 @@ class Watch:
                 child.wait(timeout=15)
 
     def update(self, end):
+        # Restart a failed sampler once per interruption. The first new CPU reading is null,
+        # so even a short unmonitored interval invalidates every window it intersects.
         until = time.monotonic() + 15
-        while len(self.samples) < 2 or self.samples[-1]["ns"] < end:
-            if self.child.poll() is not None or (self.graphics and self.graphics.poll() is not None) or time.monotonic() > until:
-                raise Busy("monitor unavailable")
-            time.sleep(.025)
-            if self.path.exists():
-                with self.path.open() as f:
+        restarted = False
+        while True:
+            if self.log.exists():
+                with self.log.open() as f:
                     f.seek(self.offset)
                     for line in f:
                         if line.endswith("\n"):
                             self.samples.append(json.loads(line))
                             self.offset += len(line.encode())
+            if self.child.poll() is not None or time.monotonic() > until:
+                if not self.shared or restarted:
+                    raise Busy("monitor unavailable")
+                if self.child.poll() is None:
+                    self.child.kill()
+                    self.child.wait(timeout=15)
+                restarted = True
+                self.segment += 1
+                self.start_sampler()
+                until = time.monotonic() + 15
+            elif len(self.samples) >= self.first + 2 and self.samples[-1]["ns"] >= end:
+                return
+            time.sleep(.025)
+
+    def check_streak(self):
+        if self.shared:
+            for sample in self.samples[self.seen:]:
+                self.seen += 1
+                self.streak = self.streak + 1 if sample["gpu_pids"] else 0
+                if self.streak == 3:
+                    raise Busy("stopped for another user")
 
     def before(self):
         self.update(time.time_ns() - 1_500_000_000)
+        self.check_streak()
         if self.d["data"]:
             if monitor.foreign_gpu(self.sid) != []:
                 raise Busy("foreign GPU process or unreadable query")
@@ -230,8 +264,10 @@ class Watch:
             last = self.samples[-1]
             if self.window is not None and last["ns"] > self.window:
                 reason = k.busy(self.samples, self.window, last["ns"])
-                if reason:
+                if reason and reason != "gap in the monitor log":
                     raise Busy(reason)
+                if reason and last["cpu_percent"] >= k.CPU_LIMIT:
+                    raise Busy("foreign CPU load")
             elif last["cpu_percent"] >= k.CPU_LIMIT:
                 # The last interval ended before this window. Check current use once, never wait for idle.
                 if monitor.cpu_load(self.sid) >= k.CPU_LIMIT or monitor.foreign_gpu(self.sid) != []:
@@ -241,8 +277,9 @@ class Watch:
         if not self.d["data"]:
             return
         self.update(end)
+        self.check_streak()
         why = k.busy(self.samples, start, end)
-        if why:
+        if why and why != "gap in the monitor log":
             raise Busy(why)
 
 
@@ -328,6 +365,36 @@ def calibration(d, a, dest, watch):
             require(row["rc"] == 0, "failed calibration")
 
 
+def calibration_record(d, digest, dest):
+    inputs = {}
+    for cell in d["calibration"]:
+        rows = k.jsonl(dest / cell["id"] / "runs.jsonl")
+        require([r["key"] for r in rows] == ["F-" + route for route in prod.ROUTES] and
+                all(r["rc"] == 0 and r["binary"] == d["exe"] for r in rows), "invalid calibration runs")
+        inputs[cell["side"]] = {r["route"]: r["process_s"] for r in rows}
+    require(set(inputs) == ({12, 16} if d["data"] else {4}), "wrong calibration sizes")
+    return dict(data=False, declared=digest, commit=d["commit"], gpu=d.get("gpu"), exe=d["exe"],
+                binary=d["binary"], seconds=guard.budgets(inputs))
+
+
+def check_pins(root, pins, expected):
+    require(set(pins) == set(expected), f"expected published stage digests for {expected}")
+    for stage in expected:
+        require(pins[stage] == k.sha(root / stage / "finished.json"),
+                f"{stage}: wrong published stage digest")
+
+
+def calibrated_seconds(root, digest, pins, stage):
+    require(k.sha(root / "declared.json") == digest, "wrong declaration for calibration")
+    d = read(root / "declared.json")
+    dest = root / "calibrate"
+    check_pins(root, {"calibrate": pins.get("calibrate")}, ["calibrate"])
+    validate_session(root, d, digest, "calibrate")
+    limits = read(dest / "limits.json")
+    require(limits == calibration_record(d, digest, dest), "changed calibration limits or identity")
+    return guard.bound(stage, limits["seconds"])
+
+
 def all_ids(d):
     return [c["id"] for c in d["cells"] + d["production"]]
 
@@ -335,7 +402,7 @@ def all_ids(d):
 def repeats(d, first):
     """Read only the ordered cell boundaries, stop and load, before looking at any times or outcomes."""
     windows = k.jsonl(first / "windows.jsonl")
-    samples = k.jsonl(first / "monitor.jsonl")
+    samples = k.monitor_samples(first)
     stop = k.jsonl(first / "stops.jsonl")
     ids = all_ids(d)
     require([w["id"] for w in windows] == ids[:len(windows)], "wrong first attempt order")
@@ -383,8 +450,15 @@ def seal_path(root, d, digest, stage):
 
 
 def load_record(dest):
-    return {name: k.sha(dest / name) if (dest / name).exists() else None
-            for name in ("session.json", "windows.jsonl", "monitor.jsonl", "stops.jsonl")}
+    names = {"session.json", "windows.jsonl", "stops.jsonl", "limits.json", "runs.jsonl", "record.json",
+             "exit", "err", "stderr", "profiler.err", "monitor.pmon", "monitor.err"}
+    logs = {}
+    for folder, _, files in os.walk(dest):
+        for name in files:
+            if name in names or (name.startswith("monitor") and name.endswith(".jsonl")):
+                path = Path(folder) / name
+                logs[str(path.relative_to(dest))] = k.sha(path)
+    return logs
 
 
 def validate_session(root, d, digest, stage):
@@ -398,11 +472,11 @@ def validate_session(root, d, digest, stage):
             (dest / "finished.json").is_file(), "no passed check or unfinished session")
     require(k.sha(dest / "finished.json") == read(seal_path(root, d, digest, stage)), "changed session seal")
     finished = read(dest / "finished.json")
-    require(finished["logs"] == load_record(dest), "changed session or load log")
+    require(finished["logs"] == load_record(dest), "changed session, load or timing log")
     require(row["started"] <= finished["begin"] < finished["end"], "bad session timestamps")
     if d["data"] and stage in ("correctness", "calibrate"):
         # Keep coverage checks. These stages have no timed window to invalidate.
-        reason = k.busy(k.jsonl(dest / "monitor.jsonl"), finished["begin"], finished["end"])
+        reason = k.busy(k.monitor_samples(dest), finished["begin"], finished["end"])
         require(reason in (None, "foreign CPU load", "foreign GPU process"), f"invalid prerequisite monitor: {reason}")
     stop = k.jsonl(dest / "stops.jsonl")
     require(finished["stopped"] == bool(stop) and len(stop) <= 1, "wrong stop record")
@@ -433,12 +507,18 @@ def session(root, d, digest, a, stage):
         if d["data"]:
             # Do not consume an attempt when the machine is already in use.
             monitor.require_idle(k.CPU_LIMIT)
+        earlier = list(STAGES[:STAGES.index(stage)])
+        if stage == "profile" and not repeats(d, root / "run"):
+            earlier.remove("repeat")
+        check_pins(root, a.pins, earlier)
         gate = None
         if stage != "correctness":
             verify_gate(root, d, digest, a)
             gate = k.sha(root / "correctness/passed.json")
         if stage in ("run", "repeat", "profile"):
-            validate_session(root, d, digest, "calibrate")
+            limit = calibrated_seconds(root, digest, a.pins, stage)
+            if d["data"]:
+                require(inherited and os.environ.get("B15_LIMIT_S") == str(limit), "wrong guarded deadline")
         selected = all_ids(d)
         if stage in ("repeat", "profile"):
             validate_session(root, d, digest, "run")
@@ -457,6 +537,7 @@ def session(root, d, digest, a, stage):
         require(k.write_schedules(dest / "schedules") == d["schedules"], "wrong schedules")
         with Watch(dest / "monitor.jsonl", d, lock) as watch:
             begin = time.time_ns()
+            stop = None
             try:
                 watch.before()
                 begin = time.time_ns()
@@ -464,26 +545,40 @@ def session(root, d, digest, a, stage):
                     control(d, a, dest, watch)
                 elif stage == "calibrate":
                     calibration(d, a, dest, watch)
+                    write(dest / "limits.json", calibration_record(d, digest, dest))
                 elif stage in ("run", "repeat"):
                     measure(d, a, dest, watch, selected, record["attempt"])
                 else:
                     profiles(root, d, a, dest, watch, selected)
             except Busy as exc:
-                write(dest / "stops.jsonl", dict(ns=time.time_ns(), stop=str(exc)))
+                stop = dict(ns=time.time_ns(), stop=str(exc))
             finally:
                 end = time.time_ns()
-                watch.update(end)
-        stopped = (dest / "stops.jsonl").exists()
+                try:
+                    watch.update(end)
+                    watch.check_streak()
+                except Busy as exc:
+                    if not watch.shared:
+                        raise
+                    if stop is None or str(exc) == "stopped for another user":
+                        stop = dict(ns=time.time_ns(), stop=str(exc))
+        stopped = stop is not None
+        if stopped:
+            write(dest / "stops.jsonl", stop)
         write(dest / "finished.json", dict(begin=begin, end=end, stopped=stopped,
                                           timings=watch.timings, logs=load_record(dest)))
         seal = k.sha(dest / "finished.json")
         write(seal_path(root, d, digest, stage), seal)
-        print(f"{stage} SHA-256 {seal}", flush=True)
         validate_session(root, d, digest, stage)
         if stage == "correctness" and not stopped:
             write(dest / "passed.json", dict(record, check="passed", end=end, evidence=check_control(d, a, dest)))
         if stage == "run":
             print(f"Cells requiring one repeat: {len(repeats(d, dest))}")
+        if stage == "calibrate":
+            print("Sealed limits in seconds", read(dest / "limits.json")["seconds"])
+        if stopped:
+            print(stop["stop"])
+        print(f"{stage} SHA-256 {seal}", flush=True)
         return 3 if stopped else 0
 
 
@@ -492,6 +587,7 @@ def main(argv):
     ap.add_argument("stage", choices=("declare", *STAGES, "analyze", "verify"))
     ap.add_argument("root", type=Path)
     ap.add_argument("digest", nargs="?")
+    ap.add_argument("seals", nargs="*")
     ap.add_argument("--commit")
     ap.add_argument("--flags")
     ap.add_argument("--cpu", type=int)
@@ -505,6 +601,7 @@ def main(argv):
         d = listing(root, a.digest)
         args = arguments(d)
         args.layout = SimpleNamespace(**d["layout"])
+        args.pins = guard.pins(a.seals)
         if a.stage == "analyze":
             return final(root, d, a.digest, args)
         if a.stage == "verify":
@@ -636,12 +733,12 @@ def profiles(root, d, a, dest, watch, selected):
 
 def load_windows(dest, selected):
     windows = k.jsonl(dest / "windows.jsonl")
-    samples = k.jsonl(dest / "monitor.jsonl")
+    samples = k.monitor_samples(dest)
     stop = k.jsonl(dest / "stops.jsonl")
     end = read(dest / "finished.json")
     start = read(dest / "session.json")["started"]
     require(end["stopped"] == bool(stop) and len(stop) <= 1, "wrong stop record")
-    require(samples and all(x["ns"] < y["ns"] for x, y in zip(samples, samples[1:])), "bad monitor order")
+    require(all(x["ns"] < y["ns"] for x, y in zip(samples, samples[1:])), "bad monitor order")
     require([w["id"] for w in windows] == (selected[:len(windows)] if stop else selected), "wrong or missing cells")
     result = {}
     for i, cid in enumerate(selected):
@@ -657,16 +754,42 @@ def load_windows(dest, selected):
     return result
 
 
+def missing_profile(root, pins):
+    if not (root / "profile/finished.json").is_file():
+        return True
+    # The deadline may cut the seal or its publication after finished.json was opened.
+    if "profile" not in pins:
+        return any(row["stage"] == "profile" and row["reason"] == "timeout"
+                   for row in k.jsonl(root.parent / "limits.jsonl"))
+    return False
+
+
 def verify_inventory(root, d, digest, a):
     verify_gate(root, d, digest, a)
     selected = repeats(d, root / "run")
     expected = [s for s in STAGES if s != "repeat" or selected]
+    # Unsealed profiles supply no evidence. Keep every independently sealed timing and
+    # require the exclusive attempt marker even if the deadline interrupted setup.
+    incomplete = missing_profile(root, a.pins)
+    if incomplete:
+        expected.remove("profile")
+        require(read(lock_dir(root, d) / f"b15-{digest}-profile") == str(root / "profile"),
+                "missing profile attempt")
+    pins = dict(a.pins)
+    if incomplete:
+        pins.pop("profile", None)
+    check_pins(root, pins, expected)
     markers = {x.name for x in lock_dir(root, d).glob(f"b15-{digest}-*")}
+    directories = {x.name for x in root.iterdir() if x.is_dir()}
+    sessions = set(root.rglob("session*.json"))
+    if incomplete:
+        markers -= {f"b15-{digest}-profile", f"b15-{digest}-profile.sha"}
+        directories.discard("profile")
+        sessions.discard(root / "profile/session.json")
     require(markers == {f"b15-{digest}-{s}{ext}" for s in expected for ext in ("", ".sha")},
             "missing, extra or repeated session marker")
-    require({x.name for x in root.iterdir() if x.is_dir()} == set(expected + ["schedules"]),
+    require(directories == set(expected + ["schedules"]),
             "missing, extra or repeated session directory")
-    sessions = set(root.rglob("session*.json"))
     require(sessions == {root / stage / "session.json" for stage in expected}, "wrong session inventory")
     last = 0
     for stage in expected:
@@ -726,17 +849,23 @@ def attempts(root, d, selected, a):
 def assess(root, d, digest, a):
     selected = verify_inventory(root, d, digest, a)
     windows = attempts(root, d, selected, a)
+    incomplete = missing_profile(root, a.pins)
     # Kernel and production share attempt markers but use different row schemas.
     report = k.kernel_report(root / "declared.json", root / "run", root / "repeat" if selected else None, windows)
     for i, cell in enumerate(d["cells"]):
         entry = report["cells"][cell["id"]]
         try:
+            if incomplete and cell["target"] == "device":
+                raise FileNotFoundError("missing profile completion")
             entry["profile"] = profile_kernel(d, a, root / "profile", cell, i, None)
         except prod.ERRORS as exc:
             entry["reasons"].append(f"profile: {exc}")
             for key in ("rates", "speed_P_over_F", "verdict", "F", "P"):
                 entry.pop(key, None)
-            entry["status"] = "invalid"
+            if isinstance(exc, FileNotFoundError):
+                entry.update(status="missing", profile=dict(status="missing"))
+            else:
+                entry["status"] = "invalid"
         if d["data"] and entry["status"] != "valid":
             for attempt in entry["attempts"]:
                 attempt["unranked_ns"] = {g: dict(median=prod.median(v), low=min(v), high=max(v))
@@ -772,10 +901,15 @@ def assess(root, d, digest, a):
         final_attempt = history[-1]
         profile, profile_errors = {}, {}
         try:
+            if incomplete:
+                raise FileNotFoundError("missing profile completion")
             profile, profile_errors = profile_production(d, a, root / "profile", cell,
                                                           root / final_attempt["stage"], None)
         except prod.ERRORS as exc:
             profile_errors = {r: [f"profile: {exc}"] for r in bad}
+        for kind in ("trace", "memory"):
+            for spec in production_specs(cell, kind, {}):
+                profile.setdefault(kind + "/" + spec["key"], dict(status="missing", data=False))
         for route in bad:
             bad[route].extend(profile_errors[route])
         valid = [r for r in bad if not bad[r] and not final_attempt["load"] and d["data"]]
@@ -789,6 +923,9 @@ def assess(root, d, digest, a):
                 status = "missing"
             elif reasons and all("Q4:" in reason for reason in reasons):
                 status = "unavailable"
+            if any(row.get("status") == "missing" and key.endswith("-"+route) for key, row in profile.items()):
+                reasons.append("missing profile")
+                status = "missing"
             entry = full["cells"][cid+"/"+route] = dict(status=status, reasons=reasons)
             if route == "1":
                 entry["note"] = "individual width 1, #357 fused risk"
@@ -800,7 +937,13 @@ def assess(root, d, digest, a):
                 entry.update(prod.summary(final_attempt["records"], route, valid))
     telemetry = {}
     for stage in ("correctness", "calibrate", *windows, "profile"):
-        samples = k.jsonl(root / stage / "monitor.jsonl")
+        if stage == "profile" and incomplete:
+            telemetry[stage] = dict(status="missing profile completion")
+            continue
+        samples = k.monitor_samples(root / stage)
+        if len(samples) < 2 and stage in ("run", "repeat", "profile"):
+            telemetry[stage] = dict(samples=len(samples), status="missing coverage")
+            continue
         require(len(samples) >= 2, f"{stage}: no monitor coverage")
         periods = [(y["ns"] - x["ns"]) / 1e9 for x, y in zip(samples, samples[1:])]
         costs = [r["cost_s"] for r in samples]
@@ -811,6 +954,7 @@ def assess(root, d, digest, a):
             telemetry[stage]["graphics_pids_advisory"] = graphics_clients(root / stage / "monitor.pmon")
     for table in (report, full):
         table.update(declaration=digest, commit=d["commit"], monitor=telemetry,
+                     stage_digests=dict(a.pins, profile=None) if incomplete else a.pins,
                      coverage_assumption="independent repetitions, paired ranges include every observation")
     return report, full
 
