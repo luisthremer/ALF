@@ -1,0 +1,208 @@
+!  Copyright (C) 2026 The ALF project
+! 
+!     The ALF project is free software: you can redistribute it and/or modify
+!     it under the terms of the GNU General Public License as published by
+!     the Free Software Foundation, either version 3 of the License, or
+!     (at your option) any later version.
+! 
+!     The ALF project is distributed in the hope that it will be useful,
+!     but WITHOUT ANY WARRANTY; without even the implied warranty of
+!     MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+!     GNU General Public License for more details.
+! 
+!     You should have received a copy of the GNU General Public License
+!     along with ALF.  If not, see http://www.gnu.org/licenses/.
+!     
+!     Under Section 7 of GPL version 3 we require you to fulfill the following additional terms:
+!     
+!     - It is our hope that this program makes a contribution to the scientific community. Being
+!       part of that community we feel that it is reasonable to require you to give an attribution
+!       back to the original authors if you have benefitted from this program.
+!       Guidelines for a proper citation can be found on the project's homepage
+!       http://alf.physik.uni-wuerzburg.de .
+!       
+!     - We require the preservation of the above copyright notice and this license in all original files.
+!     
+!     - We prohibit the misrepresentation of the origin of the original source files. To obtain 
+!       the original source files please visit the homepage http://alf.physik.uni-wuerzburg.de .
+! 
+!     - If you make substantial changes to the program we require you to either consider contributing
+!       to the ALF project or to mark your material in a reasonable way as different from the original version.
+
+!> @brief Legacy restart preflight (#373): the names in every participating folder and one decision of all ranks.
+!> @details A rank collects its first fault as text and never stops by itself. Restart_refuse_unless_agreed
+!> then refuses on every rank with the message of the lowest failing one, before any draw or output.
+Module restart_preflight_mod
+  Use, intrinsic :: iso_fortran_env, only: int64, error_unit
+  Use fs_mod, only: List_directory
+  Use comm_mod, only: comm_world, comm_world_rank, comm_world_size, comm_size, comm_bcast, comm_barrier, &
+       & comm_allreduce_sum_i4
+  Use program_variant_mod, only: tempering_enabled, Tempering_folder
+  Use runtime_error_mod, only: Terminate_on_error, ERROR_FIELDS
+  Implicit none
+  Private
+  Public :: Restart_check_inventory, Restart_refuse_unless_agreed
+
+  Integer, parameter :: name_length = 256
+
+Contains
+
+  !> @brief Check the restart names of this parameter set against its owners 0 .. n_owners-1.
+  !> @details The names are read from the folder, not derived from the owners, so that surplus,
+  !> orphan and aliased records are seen. Only confin_<digits> and confin_<digits>.h5 are records.
+  !> In tempering builds world rank 0 also checks the Temp_<n> folders no rank uses.
+  !> No communication. problem is left empty if the names are consistent.
+  Subroutine Restart_check_inventory(Group_Comm, parameter_group, n_owners, problem)
+    Integer, intent(in) :: Group_Comm, parameter_group, n_owners
+    Character(*), intent(inout) :: problem
+    Character(name_length), allocatable :: names(:), inner(:)
+    Character(:), allocatable :: folder
+    Logical, allocatable :: found(:,:)
+    Logical :: ok, binary, canonical, record
+    Integer(int64) :: id, i, j
+    Integer :: n_sets
+
+    If (problem/='') return
+    folder = Tempering_folder(parameter_group)
+    If (folder=='') folder = './'
+    Call List_directory(folder,names,ok)
+    If (.not.ok) then
+       problem = 'cannot list the folder '//folder
+       return
+    Endif
+    Allocate(found(0:n_owners-1,2))
+    found = .false.
+    Do i = 1, size(names)
+       Call Record_name(names(i),record,canonical,binary,id)
+       If (.not.record) cycle
+       If (.not.canonical) then
+          Call First(problem,'aliased record '//folder//trim(names(i))//': the walker ID has a leading zero')
+       Elseif (id>=n_owners) then
+          Call First(problem,'surplus record '//folder//trim(names(i))//': this run has no such walker')
+       Else
+          found(int(id),merge(2,1,binary)) = .true.
+       Endif
+    Enddo
+    Do j = 0, n_owners-1
+       If (all(found(int(j),:))) Call First(problem,'incomplete restart inventory or inconsistent formats, both '//folder//'confin_' &
+            & //Number(j)//' and confin_'//Number(j)//'.h5 exist')
+    Enddo
+    If (any(found)) then
+       Do j = 0, n_owners-1
+          If (.not.any(found(int(j),:))) Call First(problem,'incomplete restart inventory, record '//folder//'confin_'//Number(j) &
+               & //' is missing')
+       Enddo
+    Endif
+
+    If (.not.tempering_enabled .or. comm_world_rank()/=0) return
+    n_sets = comm_world_size()/comm_size(Group_Comm)
+    Call List_directory('.',names,ok)
+    If (.not.ok) then
+       Call First(problem,'cannot list the run folder')
+       return
+    Endif
+    Do i = 1, size(names)
+       If (names(i)(1:5)/='Temp_' .or. Participating(names(i),n_sets)) cycle
+       ! Not a folder, or unreadable: it cannot hold a record of this run.
+       Call List_directory(trim(names(i)),inner,ok)
+       If (.not.ok) cycle
+       If (.not.All_digits(trim(names(i)(6:)))) cycle
+       Do j = 1, size(inner)
+          Call Record_name(inner(j),record,canonical,binary,id)
+          If (record) Call First(problem,'record '//trim(names(i))//'/'//trim(inner(j)) &
+               & //' in a parameter-set folder this run does not use')
+       Enddo
+    Enddo
+  End Subroutine Restart_check_inventory
+
+  !> @brief Collective over all ranks: refuse the start on every rank if any rank has a problem.
+  !> @details World rank 0 prints the problem of the lowest failing rank and removes RUNNING,
+  !> because nothing has been changed.
+  Subroutine Restart_refuse_unless_agreed(problem)
+    Character(*), intent(in) :: problem
+    Character(name_length) :: message
+    Integer :: n, rank, unit, ios
+    Logical :: running
+
+    Call comm_allreduce_sum_i4(merge(1,0,problem/=''), n, comm_world())
+    If (n==0) return
+    Do rank = 0, comm_world_size()-1
+       Call comm_allreduce_sum_i4(merge(1,0,comm_world_rank()==rank .and. problem/=''), n, comm_world())
+       If (n/=0) exit
+    Enddo
+    message = problem
+    Call comm_bcast(message, comm_world(), rank)
+    If (comm_world_rank()==0) then
+       Write(error_unit,'(2a)') 'ERROR: restart inventory: ', trim(message)
+       Flush(error_unit)
+       Inquire(file='RUNNING', exist=running)
+       If (running) then
+          Open(newunit=unit, file='RUNNING', status='old', iostat=ios)
+          If (ios==0) Close(unit, status='delete')
+       Endif
+    Endif
+    Call comm_barrier(comm_world())
+    Call Terminate_on_error(ERROR_FIELDS,__FILE__,__LINE__)
+  End Subroutine Restart_refuse_unless_agreed
+
+  Subroutine First(problem,text)
+    Character(*), intent(inout) :: problem
+    Character(*), intent(in) :: text
+    If (problem=='') problem = text
+  End Subroutine First
+
+  ! confin_<digits> with an optional .h5. id is huge for digits beyond int64.
+  Subroutine Record_name(name,record,canonical,binary,id)
+    Character(*), intent(in) :: name
+    Logical, intent(out) :: record, canonical, binary
+    Integer(int64), intent(out) :: id
+    Integer :: n, i
+
+    record = .false.
+    canonical = .false.
+    binary = .false.
+    id = huge(id)
+    n = len_trim(name)
+    If (n<8) return
+    If (name(1:7)/='confin_') return
+    If (n>10) then
+       If (name(n-2:n)=='.h5') then
+          binary = .true.
+          n = n-3
+       Endif
+    Endif
+    If (.not.All_digits(name(8:n))) return
+    record = .true.
+    canonical = n==8 .or. name(8:8)/='0'
+    If (n-7>18) return
+    id = 0
+    Do i = 8, n
+       id = 10*id + index('0123456789',name(i:i))-1
+    Enddo
+  End Subroutine Record_name
+
+  Logical Function All_digits(text)
+    Character(*), intent(in) :: text
+    All_digits = len(text)>0 .and. verify(text,'0123456789')==0
+  End Function All_digits
+
+  ! Temp_0 .. Temp_<n_sets-1>, written without leading zeros.
+  Logical Function Participating(name,n_sets)
+    Character(*), intent(in) :: name
+    Integer, intent(in) :: n_sets
+    Integer :: g
+    Participating = .false.
+    Do g = 0, n_sets-1
+       If (trim(name)//'/'==Tempering_folder(g)) Participating = .true.
+    Enddo
+  End Function Participating
+
+  Function Number(value) result(text)
+    Integer(int64), intent(in) :: value
+    Character(:), allocatable :: text
+    Character(20) :: buffer
+    Write(buffer,'(i0)') value
+    text = trim(buffer)
+  End Function Number
+
+End Module restart_preflight_mod

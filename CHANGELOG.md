@@ -1,5 +1,14 @@
 # Log of backward compatibility changes and critical bugs
 
+### 2026-12-22 Restart names are checked before a run starts (#373)
+
+A run directory that was accepted before is now refused if a parameter-set folder holds a
+`confin_<n>` record this run has no walker for (for example left over from a run with more
+ranks or walkers), a name with a leading zero such as `confin_00`, both `confin_<n>` and
+`confin_<n>.h5`, or, with tempering, a record in a `Temp_<n>` folder the run does not use.
+Move these files away to continue. A refused start changes no file and leaves no `RUNNING`.
+A continuation no longer needs the `seeds` file.
+
 ### 2026-12-22 Checked HDF5 checkpoints (#372, #265)
 
 A failed HDF5 write of `confout_*.h5` could replace the previous checkpoint with an incomplete

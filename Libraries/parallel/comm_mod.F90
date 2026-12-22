@@ -251,12 +251,15 @@
 #endif
       end Subroutine bcast_l
 
-      Subroutine bcast_c(x, comm)
+      Subroutine bcast_c(x, comm, root)
         Character (len=*), intent(inout) :: x
         Integer, intent(in) :: comm
+        Integer, intent(in), optional :: root   ! sending rank, default 0
 #ifdef MPI
-        Integer :: ierr
-        call MPI_Bcast(x, len(x), MPI_CHARACTER, 0, comm, ierr)
+        Integer :: ierr, from
+        from = 0
+        If (present(root)) from = root
+        call MPI_Bcast(x, len(x), MPI_CHARACTER, from, comm, ierr)
 #endif
       end Subroutine bcast_c
 

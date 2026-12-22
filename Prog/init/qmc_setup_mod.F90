@@ -69,7 +69,9 @@ Module qmc_setup_mod
   Use tempering_mod, only: Tempering_write_info, Tempering_warn_langevin, Tempering_langevin_override
   Use runtime_error_mod, only: Terminate_on_error, ERROR_HAMILTONIAN, ERROR_GENERIC
   Use field_state_mod, only: Fields_define_layout
-  Use Fields_mod, only: Fields_in, Fields_init, field_input_t, Validate_field_input, Stage_field_input, Field_input_origin
+  Use Fields_mod, only: Fields_in, Fields_init, field_input_t, Validate_field_input, Stage_field_input, Field_input_origin, &
+       & Field_input_staged
+  Use restart_preflight_mod, only: Restart_check_inventory, Restart_refuse_unless_agreed
   Use rng_selection_mod, only: rng_selection_t, Rng_declare_settings, Rng_startup, Rng_write_info
   Use Hop_mod, only: Hop_mod_init, Hop_declare_settings
   Use measure_mod, only: Measure_declare_settings
@@ -89,7 +91,7 @@ Module qmc_setup_mod
   Use Langevin_HMC_mod, only: Langevin_declare_settings
   Use Natural_Constants, only: Eps_small
   Use mpi_shared_memory, only: use_mpi_shm
-  Use comm_mod, only: is_root, comm_size, comm_rank, comm_world, mpi_enabled, comm_world_rank
+  Use comm_mod, only: is_root, comm_size, comm_rank, comm_world, mpi_enabled, comm_world_rank, comm_bcast
   Use qmc_walker_mod, only: qmc_walker_t, Walker_declare_settings, Walker_group_check, Walker_group_size
   Use qmc_sweep_mod, only: Sweep_group_write_info, Sweep_parallel_setup
   Use iso8601_datetime_mod, only: iso8601_datetime
@@ -221,7 +223,7 @@ Module qmc_setup_mod
     !> With several walkers per process, chain and n_chains select the seed
     !> line and the confin_ file of the chain (Chain_seed in Fields_mod).
     !--------------------------------------------------------------------
-    Subroutine Setup_fields(nsigma, N_op, rng, chain, n_chains, input)
+    Subroutine Setup_fields(nsigma, N_op, rng, chain, n_chains, input, seeds_present)
       Use Fields_mod, only: Fields
       Use Random_Wrap, only: legacy_rng_t
       Type(Fields), intent(inout) :: nsigma
@@ -229,6 +231,8 @@ Module qmc_setup_mod
       Integer, intent(in) :: N_op
       Integer, intent(in), optional :: chain, n_chains
       Type(field_input_t), intent(inout), optional, target :: input
+      Logical, intent(in), optional :: seeds_present   ! .false.: continuation without the seeds file
+      Logical :: seeded
       Type(field_input_t), target :: local_input
       Type(field_input_t), pointer :: source
       Integer :: id, igroup, Seed_in
@@ -247,7 +251,15 @@ Module qmc_setup_mod
       Call nsigma%make(N_op, Ltrot, shared=.true.)
 
       File_seeds="seeds"
-      Call Set_Random_number_Generator(File_seeds,Seed_in,rng,igroup,id,chain,n_chains)
+      seeded = .true.
+      If (present(seeds_present)) seeded = seeds_present .or. .not.Field_input_staged(source)
+      If (seeded) then
+         Call Set_Random_number_Generator(File_seeds,Seed_in,rng,igroup,id,chain,n_chains)
+      else
+         ! The model hook below may draw. The saved state replaces this stream before the first
+         ! draw of the run, and the hook's initial field is not used on continuation.
+         Call rng%fresh(0,igroup,id)
+      endif
       !Write(6,*) Seed_in
 
       Call ham%Hamiltonian_set_nsigma(nsigma, rng, Initial_field)
@@ -275,6 +287,8 @@ Module qmc_setup_mod
       Logical :: continuation, binary
       Type(field_input_t) :: source(size(walkers))
       Integer :: iw, N_w, parameter_group, first_id
+      Character(256) :: fault, problem
+      Logical :: seeds_present
 
       N_w = size(walkers)
       If (N_w<1 .or. N_w>huge(0)/comm_size(Group_Comm)) then
@@ -283,14 +297,25 @@ Module qmc_setup_mod
       Endif
       parameter_group = comm_world_rank()/comm_size(Group_Comm)
       first_id = comm_rank(Group_Comm)*N_w
-      Call Validate_field_input(source(1), Group_Comm, parameter_group, first_id, skip_agreement=.false.)
+      ! Preflight: every check of this rank is collected, then all ranks decide together,
+      ! before anything is seeded, drawn or written.
+      Call Validate_field_input(source(1), Group_Comm, parameter_group, first_id, skip_agreement=.false., problem=problem)
       Do iw = 2, N_w
          Call Validate_field_input(source(iw), Group_Comm, parameter_group, first_id+iw-1, &
-              & skip_agreement=.true., first=source(1))
+              & skip_agreement=.true., first=source(1), problem=fault)
+         If (problem=='') problem = fault
       Enddo
-      Do iw = 1, N_w
-         Call Stage_field_input(source(iw),N_op,Ltrot)
-      Enddo
+      If (problem=='') Call Restart_check_inventory(Group_Comm, parameter_group, comm_size(Group_Comm)*N_w, problem)
+      If (problem=='') then
+         Do iw = 1, N_w
+            Call Stage_field_input(source(iw),N_op,Ltrot,fault)
+            If (problem=='') problem = fault
+         Enddo
+      Endif
+      Call Restart_refuse_unless_agreed(problem)
+      ! A continuation does not need the seeds file. One view of it for all ranks.
+      If (comm_world_rank()==0) Inquire(file='seeds', exist=seeds_present)
+      Call comm_bcast(seeds_present, comm_world())
       ! The collective selection also waits for every rank to finish validation.
       Call Field_input_origin(source,continuation,binary)
       Call Rng_startup(continuation,binary,decision)
@@ -299,9 +324,10 @@ Module qmc_setup_mod
          walkers(iw)%parameter_group = parameter_group
          walkers(iw)%logical_id = first_id+iw-1
          If (N_w == 1) then
-            Call Setup_fields(walkers(iw)%sigma, N_op, walkers(iw)%rng, input=source(iw))
+            Call Setup_fields(walkers(iw)%sigma, N_op, walkers(iw)%rng, input=source(iw), seeds_present=seeds_present)
          else
-            Call Setup_fields(walkers(iw)%sigma, N_op, walkers(iw)%rng, walkers(iw)%logical_id, comm_size(Group_Comm)*N_w, source(iw))
+            Call Setup_fields(walkers(iw)%sigma, N_op, walkers(iw)%rng, walkers(iw)%logical_id, comm_size(Group_Comm)*N_w, &
+                 & source(iw), seeds_present)
             ! Several walkers cannot resume a continuous-update cache (L4).
             If (allocated(walkers(iw)%sigma%restart_cache)) deallocate(walkers(iw)%sigma%restart_cache)
          endif

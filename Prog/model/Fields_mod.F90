@@ -60,6 +60,7 @@
        Public Fields_init
        Public Field_Phi, Field_Gama
        Public Chain_seed, Validate_field_input, Stage_field_input, Field_input_origin, field_input_t
+       Public Field_input_staged
 
        Private
 
@@ -115,11 +116,15 @@
       !> @brief Resolve a legacy input without allocating fields, seeding or drawing.
       !> @details Agree once per rank on fresh or continued and once per group on the format.
       !> Additional local owners use that first decision even if the directory changes.
-      Subroutine Validate_field_input(source, Group_Comm, parameter_group, logical_id, skip_agreement, first)
+      !> With problem the routine never stops the run: it reports the first fault of this rank there
+      !> (empty otherwise) after taking part in every agreement, so the caller can let all ranks decide.
+      Subroutine Validate_field_input(source, Group_Comm, parameter_group, logical_id, skip_agreement, first, problem)
         Type(field_input_t), intent(out) :: source
         Integer, intent(in) :: Group_Comm, parameter_group, logical_id
         Logical, intent(in) :: skip_agreement
         Type(field_input_t), intent(in), optional :: first
+        Character(*), intent(out), optional :: problem
+        Character(256) :: fault
         Integer :: ISIZE, IRANK, irank_g, igroup, ich, n_have, my_have
         Character(64) :: File1, File1_h5
         Logical :: plain, binary
@@ -144,11 +149,9 @@
            Inquire(file=File1,exist=source%LCONF)
            Inquire(file=File1_h5,exist=source%LCONF_H5)
         Endif
-        IF (source%LCONF .and. source%LCONF_H5) THEN
-           write(error_unit,*) "ERROR: Both plain text configuration file confin_0 and HDF5 file confin_0.h5 exists."
-           write(error_unit,*) "   Delete one of them to remove ambiguity, program aborted!"
-           CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
-        ENDIF
+        fault = ''
+        IF (source%LCONF .and. source%LCONF_H5) fault = 'Both plain text configuration file confin_0 and HDF5 file ' &
+             & //'confin_0.h5 exists in '//trim(Folder_name(igroup))//'. Delete one of them to remove ambiguity.'
         ! Rank 0 sends the seeds of the ranks that start fresh (below): all ranks must agree on whether the run starts
         ! fresh, else the receivers wait for ever (ticket #176: parameter set added to a restarted run).
         if (.not. skip_agreement) then
@@ -171,41 +174,71 @@
               ! diagnostics reach their streams before any rank calls MPI_Abort.
               flush(error_unit)
               Call comm_barrier(comm_world())
-              CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+              If (fault=='') fault = 'the configuration file confin_0 exists in some parameter-set folders but not in others'
            endif
            If (hdf5_enabled .and. comm_size(Group_Comm)>1) then
               Call comm_allreduce_sum_i4(merge(1,0,source%LCONF_H5), n_have, Group_Comm)
               If (n_have/=0 .and. n_have/=comm_size(Group_Comm)) then
-                 Write(error_unit,*) 'ERROR: inconsistent restart formats within a parameter group'
-                 Flush(error_unit)
-                 Call Terminate_on_error(ERROR_FIELDS,__FILE__,__LINE__)
+                 If (fault=='') fault = 'inconsistent restart formats within a parameter group, folder ' &
+                      & //trim(Folder_name(igroup))
               Endif
            Endif
         endif
-        If (.not. hdf5_enabled .and. source%LCONF_H5) then
-           write(error_unit,*) "ERROR: HDF5 configuration file confin_0.h5 exists, even though program is compiled"
-           write(error_unit,*) "   without HDF5! You cannot mix up HDF5 runs with non-HDF5 runs, program aborted!"
-           Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+        If (fault=='' .and. .not. hdf5_enabled .and. source%LCONF_H5) then
+           fault = 'HDF5 configuration file confin_0.h5 exists, even though program is compiled without HDF5. ' &
+                & //'You cannot mix up HDF5 runs with non-HDF5 runs.'
         Endif
         Inquire(file=source%FILE_TG, exist=plain)
         Inquire(file=source%FILE_TG_H5, exist=binary)
-        If ((plain .neqv. source%LCONF) .or. (binary .neqv. source%LCONF_H5)) then
-           Write(error_unit,'(a)') 'ERROR: incomplete restart inventory or inconsistent formats at '//trim(source%FILE_TG)
-           Flush(error_unit)
-           Call Terminate_on_error(ERROR_FIELDS,__FILE__,__LINE__)
+        If (fault=='' .and. ((plain .neqv. source%LCONF) .or. (binary .neqv. source%LCONF_H5))) then
+           fault = 'incomplete restart inventory or inconsistent formats at '//trim(source%FILE_TG)
+        Endif
+        If (present(problem)) then
+           problem = fault
+        Elseif (fault/='') then
+           Call Stop_field_input(fault)
         Endif
       end Subroutine Validate_field_input
 
       !> @brief Read one legacy input before any owner draws, retaining exactly the data checked.
       !> @details Storage is transferred to the walker after model initialisation. A fresh run allocates nothing here.
-      Subroutine Stage_field_input(source, N_op, N_tau)
+      !> With problem a damaged record is reported there instead of stopping the run. No communication.
+      Subroutine Stage_field_input(source, N_op, N_tau, problem)
         Type(field_input_t), intent(inout) :: source
         Integer, intent(in) :: N_op, N_tau
+        Character(*), intent(out), optional :: problem
+        Character(256) :: fault
+        If (present(problem)) problem = ''
         If (.not.(source%LCONF .or. source%LCONF_H5)) return
         Call source%saved%make(N_op,N_tau,shared=.true.)
-        Call Read_checkpoint(source%saved,source%FILE_TG,source%FILE_TG_H5,source%LCONF_H5,source%words)
-        Call Fields_test(source%saved)
+        Call Read_checkpoint(source%saved,source%FILE_TG,source%FILE_TG_H5,source%LCONF_H5,source%words,fault)
+        If (fault=='') Call Fields_test(source%saved,fault)
+        If (present(problem)) then
+           problem = fault
+        Elseif (fault/='') then
+           Call Stop_field_input(fault)
+        Endif
       End Subroutine Stage_field_input
+
+      !> @brief True if this input holds a staged record, false for a fresh start.
+      Logical Function Field_input_staged(source)
+        Type(field_input_t), intent(in) :: source
+        Field_input_staged = allocated(source%words)
+      End Function Field_input_staged
+
+      Function Folder_name(igroup) result(name)
+        Integer, intent(in) :: igroup
+        Character(:), allocatable :: name
+        name = Tempering_folder(igroup)
+        If (name=='') name = './'
+      End Function Folder_name
+
+      Subroutine Stop_field_input(fault)
+        Character(*), intent(in) :: fault
+        Write(error_unit,'(2a)') 'ERROR: ', trim(fault)
+        Flush(error_unit)
+        Call Terminate_on_error(ERROR_FIELDS,__FILE__,__LINE__)
+      End Subroutine Stop_field_input
 
       !> @brief Summarise the validated inventory without transferring ownership.
       !> @details All expected records must be staged, or none for a fresh start.
@@ -226,20 +259,23 @@
         Enddo
       End Subroutine Field_input_origin
 
-      Subroutine Read_checkpoint(sigma, text_file, h5_file, binary, words)
+      Subroutine Read_checkpoint(sigma, text_file, h5_file, binary, words, problem)
         Type(Fields), intent(inout) :: sigma
         Character(64), intent(in) :: text_file, h5_file
         Logical, intent(in) :: binary
         Integer, allocatable, intent(out) :: words(:)
+        Character(*), intent(out) :: problem
+        problem = ''
         If (hdf5_enabled) Call io_hdf5_open()
         If (binary) then
-           Call Fields_read_conf_h5(sigma,h5_file,words)
+           ! Without HDF5 an .h5 record was refused by Validate_field_input.
+           Call Fields_read_conf_h5(sigma,h5_file,words,problem)
         Else
            If (hdf5_enabled) then
               Write(error_unit,*) "WARNING: READING plain text configuration file confin_0 even though HDF5 support is compiled in."
               Write(error_unit,*) "   This feature is only for switching from plain text to HDF5, please do not mix up both formats!"
            Endif
-           Call Fields_read_conf(sigma,text_file,words)
+           Call Fields_read_conf(sigma,text_file,words,problem)
         Endif
       End Subroutine Read_checkpoint
 
@@ -296,6 +332,7 @@
         Logical ::   LNEW
         Character (LEN=64) :: FILE_seeds
         Integer :: ich, igroup
+        Character(256) :: fault
 
         ISIZE = comm_world_size()
         IRANK = comm_world_rank()
@@ -319,7 +356,8 @@
         endif
             LNEW = .not.(source%LCONF .or. source%LCONF_H5)
             If (.not.LNEW) then
-               Call Read_checkpoint(this,source%FILE_TG,source%FILE_TG_H5,source%LCONF_H5,SEED_VEC)
+               Call Read_checkpoint(this,source%FILE_TG,source%FILE_TG_H5,source%LCONF_H5,SEED_VEC,fault)
+               If (fault/='') Call Stop_field_input(fault)
             Else
                If (hdf5_enabled) Call io_hdf5_open()
                if (present(chain)) then
@@ -356,7 +394,8 @@
                   Close(50)
                endif
             ENDIF
-            call Fields_test(this)
+            call Fields_test(this,fault)
+            If (fault/='') Call Stop_field_input(fault)
             ! The readers stage all words. Commit only after the field and cache checks.
             If (.not. LNEW) Call rng%restore(SEED_VEC, igroup, ich)
             this%from_checkpoint = .not. LNEW
@@ -424,54 +463,57 @@
 !> Type Fields
 !> \endverbatim
 !--------------------------------------------------------------------
-       Subroutine  Fields_test(this)
+       Subroutine  Fields_test(this, problem)
 
          Implicit none
 
          Class (Fields), INTENT(INOUT) :: this
 
+         Character(*), intent(out) :: problem   ! empty if every value fits its type
          Integer :: nt, I
+
+         problem = ''
 
          !Write(6,*) "Fields_set", size(this%f,1), size(this%f,2)
          Do nt = 1,size(this%f,2)
             Do I = 1,size(this%f,1)
                ! NaN passes the comparisons below (e.g. from confin_0.h5) and crashes the run later
                if (.not. (Is_finite(real(this%f(I,nt))) .and. Is_finite(aimag(this%f(I,nt))))) then
-                  write(error_unit, '(A,I0,A,I0,A)') "Field I=", I, " nt=", nt, " is NaN or Inf"
-                  CALL Terminate_on_error(ERROR_FIELDS,__FILE__,__LINE__)
+                  write(problem, '(A,I0,A,I0,A)') "Field I=", I, " nt=", nt, " is NaN or Inf"
+                  return
                endif
                Select Case(this%t(i))
                Case(1)
                   ! Field should be 1 or -1
                   if (abs(abs(this%f(I,nt))-1.d0) > 1e-8 .or. abs(aimag(this%f(I,nt))) > 1e-8) then
-                     write(error_unit, '(A,I0,A,I0,A,"(",ES13.5,",",ES13.5,")",A,I0)') &
+                     write(problem, '(A,I0,A,I0,A,"(",ES13.5,",",ES13.5,")",A,I0)') &
                        & "Field I=", I, " nt=", nt, "value=", this%f(I,nt), " does not fit to type ", this%t(i)
-                     CALL Terminate_on_error(ERROR_FIELDS,__FILE__,__LINE__)
+                     return
                   endif
                Case(2)
                   ! Field should be 1, -1, 2, or -2
                   if ((abs(abs(this%f(I,nt))-1.d0) > 1e-8 .and. abs(abs(this%f(I,nt))-2.d0) > 1e-8) .or. abs(aimag(this%f(I,nt))) > 1e-8) then
-                     write(error_unit, '(A,I0,A,I0,A,"(",ES13.5,",",ES13.5,")",A,I0)') &
+                     write(problem, '(A,I0,A,I0,A,"(",ES13.5,",",ES13.5,")",A,I0)') &
                        & "Field I=", I, " nt=", nt, "value=", this%f(I,nt), " does not fit to type ", this%t(i)
-                     CALL Terminate_on_error(ERROR_FIELDS,__FILE__,__LINE__)
+                     return
                   endif
                Case(3)
                   ! Field should be real
                   if (abs(aimag(this%f(I,nt))) > 0) then
-                     write(error_unit, '(A,I0,A,I0,A,"(",ES13.5,",",ES13.5,")",A,I0)') &
+                     write(problem, '(A,I0,A,I0,A,"(",ES13.5,",",ES13.5,")",A,I0)') &
                        & "Field I=", I, " nt=", nt, "value=", this%f(I,nt), " does not fit to type ", this%t(i)
-                     CALL Terminate_on_error(ERROR_FIELDS,__FILE__,__LINE__)
+                     return
                   endif
                Case(4)
                   ! Real part of Field should be 1, -1, 2, or -2
                   if (abs(abs(real(this%f(I,nt)))-1.d0) > 1e-8 .and. abs(abs(real(this%f(I,nt)))-2.d0) > 1e-8) then
-                     write(error_unit, '(A,I0,A,I0,A,"(",ES13.5,",",ES13.5,")",A,I0)') &
+                     write(problem, '(A,I0,A,I0,A,"(",ES13.5,",",ES13.5,")",A,I0)') &
                        & "Real part of field I=", I, " nt=", nt, "value=", this%f(I,nt), " does not fit to type ", this%t(i)
-                     CALL Terminate_on_error(ERROR_FIELDS,__FILE__,__LINE__)
+                     return
                   endif
                Case default
-                  write(error_unit, '(A,I0,A,I0)') "Field ", I, " has unrecongnized type ", this%t(i)
-                  CALL Terminate_on_error(ERROR_FIELDS,__FILE__,__LINE__)
+                  write(problem, '(A,I0,A,I0)') "Field ", I, " has unrecongnized type ", this%t(i)
+                  return
                end Select
             enddo
          enddo
@@ -498,29 +540,29 @@
 !> Type CHARACTER (LEN=64)
 !> Name of file from which to read configuration and random seed \endverbatim
 !--------------------------------------------------------------------
-        SUBROUTINE Fields_read_conf(this, filename, SEED_VEC)
+        SUBROUTINE Fields_read_conf(this, filename, SEED_VEC, refusal)
             Class(Fields), intent(inout) :: this
             Character(64), intent(in) :: filename
             Integer, allocatable, intent(out) :: SEED_VEC(:)
             Integer, allocatable :: types(:)
+            Character(*), intent(out) :: refusal
             Character(16) :: problem
 
+            refusal = ''
             Call Text_field_types(this,types)
             Call Legacy_read_text(filename,types,this%f,SEED_VEC,this%restart_cache,problem)
             Select case(problem)
             Case('')
                return
             Case('cache')
-               Write(error_unit,'(a)') 'Fields_read_conf: '//trim(filename)//' has a damaged #restart_cache block'
+               refusal = 'Fields_read_conf: '//trim(filename)//' has a damaged #restart_cache block'
             Case('extra')
-               Write(error_unit,'(a,a,a,i0,a,i0,a)') "Fields_read_conf: ", trim(filename), &
+               Write(refusal,'(a,a,a,i0,a,i0,a)') "Fields_read_conf: ", trim(filename), &
                     & " has more values than the ", size(this%f,1), " x ", size(this%f,2), &
                     & " fields of this run (another lattice size or Beta?)"
             Case default
-               Write(error_unit,'(a)') 'Fields_read_conf: invalid legacy '//trim(problem)//' in '//trim(filename)
+               refusal = 'Fields_read_conf: invalid legacy '//trim(problem)//' in '//trim(filename)
             End select
-            Flush(error_unit)
-            Call Terminate_on_error(ERROR_FIELDS,__FILE__,__LINE__)
         END SUBROUTINE Fields_read_conf
 !--------------------------------------------------------------------
         Subroutine Text_field_types(this,types)
@@ -537,7 +579,7 @@
         End Subroutine Text_field_types
 
         !> Reads seed and configuration from an HDF5 file (the file access is in io_adapter_mod).
-        SUBROUTINE Fields_read_conf_h5(this, filename, SEED_VEC)
+        SUBROUTINE Fields_read_conf_h5(this, filename, SEED_VEC, refusal)
             IMPLICIT NONE
 
             Class (Fields)    , INTENT(INOUT) :: this
@@ -545,10 +587,12 @@
 
             INTEGER             :: K
             Integer, allocatable, intent(out) :: SEED_VEC(:)
+            Character(*), intent(out) :: refusal
 
             CALL GET_SEED_LEN(K)
             ALLOCATE(SEED_VEC(K))
-            CALL io_conf_read_h5(filename, SEED_VEC, this%f, this%restart_cache)
+            refusal = ''
+            CALL io_conf_read_h5(filename, SEED_VEC, this%f, this%restart_cache, refusal)
         END SUBROUTINE Fields_read_conf_h5
 
 

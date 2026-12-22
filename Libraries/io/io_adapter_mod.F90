@@ -412,20 +412,28 @@
 ! Field configuration
 !--------------------------------------------------------------------
       !> Reads seed_vec, the fields f and (if the file has it) restart_cache from the HDF5 configuration file.
-      !> Nothing is assigned unless the whole file was read and closed; a damaged file stops the run.
-      Subroutine io_conf_read_h5(filename, seed_vec, f, restart_cache)
+      !> Nothing is assigned unless the whole file was read and closed; a damaged file stops the run,
+      !> or is reported in refusal (empty on success) if the caller passes it.
+      Subroutine io_conf_read_h5(filename, seed_vec, f, restart_cache, refusal)
         Character (len=*), intent(in) :: filename
         Integer, intent(out) :: seed_vec(:)
         Complex (Kind=Kind(0.d0)), intent(inout) :: f(:,:)
         Real (Kind=Kind(0.d0)), allocatable, intent(inout) :: restart_cache(:)
+        Character (len=*), intent(out), optional :: refusal
 #if defined(HDF5)
         Integer, allocatable :: words(:)
         Complex (Kind=Kind(0.d0)), allocatable :: field(:,:)
         Real (Kind=Kind(0.d0)), allocatable :: cache(:)
         Character (len=96) :: problem
 
+        if (present(refusal)) refusal = ''
         Call Legacy_decode_h5(filename, size(seed_vec), size(f,1), size(f,2), words, field, cache, problem)
         if (problem /= '') then
+           if (present(refusal)) then
+              refusal = 'Fields_read_conf_h5: '//trim(filename)//' '//trim(problem)
+              seed_vec = 0
+              return
+           endif
            write(error_unit,'(A,A,A,A)') "Fields_read_conf_h5: ", trim(filename), " ", trim(problem)
            CALL Terminate_on_error(ERROR_FIELDS,__FILE__,__LINE__)
         endif

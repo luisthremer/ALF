@@ -1124,6 +1124,31 @@ if(NOT "${FLAG_LIST}" MATCHES "-D(MPI|TEMPERING)")
   set_tests_properties(55-wf-overlap 55-wf-overlap-control PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=1" TIMEOUT 300)
 endif()
 
+# #373: the restart preflight refuses a wrong inventory on every rank, changes nothing and accepts a
+# continuation without seeds. Serial and MPI builds run the Hubbard cases, TEMPERING builds the Temp_<n> ones.
+if(NOT "${FLAG_LIST}" MATCHES "-D(ALF_GPU|PARALLEL_PARAMS)")
+  find_program(PYTHON_EXECUTABLE_373 NAMES python3)
+  set(args_373 "")
+  if("${FLAG_LIST}" MATCHES "-DMPI")
+    find_program(MPIEXEC_373 NAMES mpiexec mpirun)
+    set(flags_373 "-n")
+    execute_process(COMMAND ${MPIEXEC_373} --version OUTPUT_VARIABLE mpi_version_373 ERROR_QUIET)
+    if("${mpi_version_373}" MATCHES "Open MPI|OpenRTE")
+      set(flags_373 "--allow-run-as-root --oversubscribe -n")
+    endif()
+    set(args_373 --mpiexec ${MPIEXEC_373} "--mpiexec-flags=${flags_373}")
+  endif()
+  if("${FLAG_LIST}" MATCHES "-DTEMPERING")
+    list(APPEND args_373 --tempering ${CMAKE_CURRENT_SOURCE_DIR}/../../Scripts_and_Parameters_files/Start_Tempering)
+  endif()
+  if(PYTHON_EXECUTABLE_373 AND (MPIEXEC_373 OR NOT "${FLAG_LIST}" MATCHES "-D(MPI|TEMPERING)"))
+    add_test(NAME restart-preflight COMMAND ${PYTHON_EXECUTABLE_373} ${CMAKE_CURRENT_SOURCE_DIR}/restart_preflight.py
+      ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/ALF.out ${args_373})
+    set_tests_properties(restart-preflight PROPERTIES PASS_REGULAR_EXPRESSION "PASS: restart preflight" TIMEOUT 600
+      ENVIRONMENT "OMP_NUM_THREADS=1;OMPI_MCA_hwloc_base_binding_policy=none;PRTE_MCA_hwloc_default_binding_policy=none;I_MPI_PIN=0")
+  endif()
+endif()
+
 # #176: restart of a TEMPERING / PARALLEL_PARAMS run with confin_0 in some parameter-set folders only (a newly added Temp_<n>/) stops with a
 # message instead of hanging in comm_recv (two MPI processes = two parameter sets; the script has the controls and the hang limit).
 if("${FLAG_LIST}" MATCHES "-DTEMPERING" AND NOT "${FLAG_LIST}" MATCHES "-DHDF5")

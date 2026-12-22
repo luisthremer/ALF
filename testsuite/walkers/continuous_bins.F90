@@ -44,17 +44,36 @@ Program continuous_bins
   Use qmc_walker_mod, only: qmc_walker_t, Walker_alloc, Walker_layout, Walker_init_stack, Walker_init_GR
   Use qmc_setup_mod, only: Setup_fields, Setup_continuous
   Use qmc_init_mod, only: QMC_init, QMC_finalize
+  Use, intrinsic :: iso_c_binding, only: c_int, c_char, c_null_char
   Implicit none
+  Interface
+     Function c_rename(old,new) Bind(C,name='rename') Result(rc)
+       Import :: c_int, c_char
+       Character(kind=c_char), Intent(in) :: old(*), new(*)
+       Integer(c_int) :: rc
+     End Function c_rename
+  End Interface
   Integer, parameter :: nw = 4
   Type(qmc_walker_t), allocatable :: walkers(:)
   Integer :: iw, nbins, ib, i, unit, nt
   Logical :: keep, resumed
   Real(Kind=Kind(0.d0)) :: step(nw)
+  Character(32) :: held, record
 
   Call QMC_init(walkers, nbins)
   Call Clear_observable_owners(walkers%obs)
   Deallocate(walkers)
   Allocate(walkers(nw))
+  ! The one-walker preflight of QMC_init refuses records of the other walkers, so the
+  ! gate hands them over as held_<id>.
+  Do iw = 0, nw-1
+     Write(held,'(a,i0)') 'held_', iw
+     Write(record,'(a,i0)') 'confin_', iw
+     Inquire(file=held, exist=resumed)
+     If (resumed) then
+        If (c_rename(trim(held)//c_null_char, trim(record)//c_null_char) /= 0) Error stop 'rename failed'
+     Endif
+  Enddo
   Inquire(file='steps.in', exist=resumed)
   If (resumed) then
      Open(newunit=unit, file='steps.in', status='old')
