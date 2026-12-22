@@ -201,7 +201,7 @@
         Character (len=256) :: name
         INTEGER(HID_T) :: file_id
         INTEGER(HSIZE_T) :: bins(3)
-        INTEGER :: members, i, kind, hdferr
+        INTEGER :: members, i, object_type, hdferr
         Logical :: there
 
         If (problem/='') return
@@ -213,8 +213,8 @@
         CALL h5gn_members_f(file_id, '/', members, hdferr)
         If (hdferr /= 0) members = 0
         Do i = 0, members-1
-          CALL h5gget_obj_info_idx_f(file_id, '/', i, name, kind, hdferr)
-          If (hdferr /= 0 .or. kind /= H5G_GROUP_F) cycle
+          CALL h5gget_obj_info_idx_f(file_id, '/', i, name, object_type, hdferr)
+          If (hdferr /= 0 .or. object_type /= H5G_GROUP_F) cycle
           bins = [Bins_of(trim(name)//'/obser'), Bins_of(trim(name)//'/sign'), Bins_of(trim(name)//'/back')]
           ! -1: no such dataset, or not one the append could extend; that stops the run at its first bin.
           If (bins(1)<0 .or. bins(2)<0) cycle
