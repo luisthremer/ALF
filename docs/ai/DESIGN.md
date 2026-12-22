@@ -345,8 +345,15 @@ against the cursor. Restore both as recorded. The next word depends on `K,C,p` a
   sweep of each bin so restart and uninterrupted proposals see the same inputs.
   Resident groups and the `GPU=nvidia` device path require a serial build and plain
   sequential sweeps at finite temperature. See
-  `testsuite/Prog.tests/restart_philox.py` for the whole-run checks. Whole runs with
-  Philox on a real GPU have yet to be tested.
+  `testsuite/Prog.tests/restart_philox.py` for the whole-run checks. A backend states what its
+  checks cover as limits that `Philox_check` reads: `philox` (no Philox), `philox_builds` (only
+  builds without tempering, parallel parameter sets, HDF5, STAB1/2/3 and LOG) and
+  `philox_individual` (on the device path, individual walkers only with plain sequential sweeps in serial
+  builds; fields of type 4, continuous fields and MALA not even with `gpu_disable`).
+  `GPU=intel` declares `philox_builds`: single walkers run as with `GPU=host`, in serial and MPI
+  builds. Whole runs with Philox on a real GPU were run on the Intel Max 1550 only, with a
+  `DEBUG Devel` build compiled for that card (#421); no production build, other Intel card or
+  NVIDIA card was run.
   An import into Philox refuses only the key of its direct source; no list of ancestors is stored. The user
   must not return to seeds used earlier in the chain; equal source and equal new seeds give equal runs.
 - Bind this payload to validated fields, caches and identity, with separate file format,

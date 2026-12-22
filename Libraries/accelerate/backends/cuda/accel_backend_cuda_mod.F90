@@ -84,6 +84,9 @@ contains
     call la_set_device(t)
     call Accel_set_backend_label('CUDA (OpenMP offload)', 'CUDA')
     call Accel_declare_limit('device_required', 'no OpenMP offload device found')
+    ! public runs with rng = "philox" (#374): individual walkers are tested with plain sequential sweeps only
+    call Accel_declare_limit('philox_individual', &
+         & 'Philox with individual walkers is tested with plain sequential sweeps at finite temperature only')
     call Coverage_declare_assisted('stab_scheme', 'la_zqrpp', 'pre-pivot: column norms on the device, norm test and ordering on the host (norms D->H, ipvt H->D), QR on the device')
     k = Kernels_get()
     k%free_bytes => cu_free_bytes

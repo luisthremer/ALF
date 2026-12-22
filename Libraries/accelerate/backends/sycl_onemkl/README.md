@@ -9,6 +9,11 @@ For the resident component tests set `ZES_ENABLE_SYSMAN=1` before launch so the 
 CTest sets it for these tests. An unavailable query stops setup. The applications still enforce the
 `N_walkers > 1` limit until the grouped numerical checks pass.
 
+Philox (`rng = "philox"`, #421): one walker per process draws on its host stream, in serial and MPI builds with plain
+files and the default stabilisation. The backend declares the limit `philox_builds` for every other build (tempering,
+parallel parameter sets, HDF5, STAB1/2/3, LOG). Run on the Intel Max 1550 with `DEBUG Devel` and `ALF_INTEL_AOT=pvc`
+only: no production build and no other Intel card was run.
+
 - `accel_backend_sycl_onemkl_mod.F90`: the SYCL/oneMKL backend: installs the device variants of the `la_*` routines (adapters to `linalg_onemkl_mod`), its label, limits and settings, and fills the kernel table from `sycl_kernels_mod` (`Backend_start`).
 - `linalg_onemkl_mod.F90`: oneMKL implementations of the `la_*` routines, including device scratch, pivots and per-member status for grouped calls.
 - `sycl_kernels_mod.F90`: the backend's kernels of the kernel table: correlations (`sb_corr`), the asynchronous block path of the submatrix update (`sb_blk_*`, provisional, moved as is), the vertex-kernel queue (`sb_vxb_init`); settings `sycl_*`.

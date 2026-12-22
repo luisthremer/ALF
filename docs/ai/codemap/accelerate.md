@@ -80,7 +80,7 @@ whole-file device code). It offers the device variants of the slots, sets up and
 (`Device_walker_store`, `Device_walker_load`) and flushes the device observables (`Device_obs_flush`). Without a device path it does nothing. `qmc_hooks_mod.F90` keeps the one-line wrappers `main.F90`
 calls (`Device_setup`, `_upload`, `_load`, `_store`, `_host_sweep`, `_obs_flush`; `Tempering_*`). `gpu_state_mod.F90` is the device mirror of the model and walker data (declared and mapped
 by `device_memory_mod`). What a backend cannot do is a limit it declares (`Accel_declare_limit`: `device_required`,
-`walkers`, `stab3`, `global_tau`, `dimer_corr`); the device modules ask `Accel_limit(<feature>)`, never the technology.
+`walkers`, `stab3`, `global_tau`, `dimer_corr`, `philox`, `philox_builds`, `philox_individual`); the device modules ask `Accel_limit(<feature>)`, never the technology.
 CI: `check_vendor_names.py` lists the modules allowed to test `ALF_GPU` (`DEVICE_MODULES`).
 
 ## 4. Device memory and synchronisation

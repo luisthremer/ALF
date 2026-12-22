@@ -166,7 +166,7 @@ Module gpu_state_mod
   Public :: td_grp, td_n, td_any, td_symm_active
   Public :: rnd, rand_mat, rel_diff, finite_c, selftest_fail, info_line, say, n_nonfinite_r, n_nonfinite_c, same_bits_c, same_bits
   Public :: v_sstart, v_seg, v_hasnd, v_nd
-  Public :: gpu_resident_prepare, gpu_resident_start, gpu_resident_finish
+  Public :: gpu_resident_prepare, gpu_resident_start, gpu_resident_finish, gpu_walkers_refused
   Public :: gpu_is_g_d
   Public :: upd_cnt
   ! the debug switches of the device path (debug namelist, ticket #17): the other GPU files only call these
@@ -556,12 +556,10 @@ Contains
     info_file = file_info
     info_root = is_root(Group_Comm)
     ! T12 B1: device state per walker (gpu_walker_store/load) is checked on some backends only (moved from
-    ! QMC_runtime_var_mod, ticket #30; the backend declares the limit walkers)
-    if (get_N_walkers() > 1) then
-       if (Accel_limit('walkers', line)) then
-          write(error_unit,*) trim(line)
-          call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
-       endif
+    ! QMC_runtime_var_mod, ticket #30; the backend declares its walker limits)
+    if (gpu_walkers_refused(line)) then
+       write(error_unit,*) trim(line)
+       call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
     endif
     call gpu_env_check()      ! backend line, fault values of the debug namelist (may stop the run)
     call system_clock(c0, crate)
@@ -590,6 +588,16 @@ Contains
     Allocate(nsigma_t(g_Nop))
     nsigma_t=Op_V(:,1)%type
   End Subroutine
+
+  !> @brief Whether the backend refuses this run's N_walkers > 1; then \p reason is the backend's text, else unchanged.
+  !> @details The limit a backend declares: walkers (no run with several walkers). Asked before a Philox start is
+  !> accepted (Philox_check) and again when the device is set up.
+  Logical Function gpu_walkers_refused(reason)
+    Character(*), intent(inout) :: reason
+    gpu_walkers_refused = .false.
+    if (get_N_walkers() <= 1) return
+    gpu_walkers_refused = Accel_limit('walkers', reason)
+  End Function gpu_walkers_refused
 
   !> @brief Build the shared model and size a resident mapping before allocation.
   !> @details The remaining slots add observable extents and their actual scratch.

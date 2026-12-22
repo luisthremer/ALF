@@ -174,8 +174,14 @@ and stored forces where needed. See [the restart format](docs/ai/DESIGN.md#versi
   once per Philox bin so a restart gives the same proposals as an uninterrupted run.
 * Resident groups and the `GPU=nvidia` device path still require a serial build, discrete
   fields and plain sequential sweeps at finite temperature. NVIDIA builds refuse continuous
-  fields and continuous updates even with `gpu_disable`. Intel and AMD builds refuse Philox.
-  **Whole Philox runs on a real GPU have not yet been tested.**
+  fields and continuous updates even with `gpu_disable`. AMD builds refuse Philox.
+* `GPU=intel` runs Philox with one walker per process, on its host stream as with `GPU=host`
+  (#421), in serial and MPI builds with plain files and the default stabilisation. Its builds
+  with tempering, parallel parameter sets, HDF5, STAB1/2/3 or LOG refuse Philox before the
+  generator starts.
+  **Whole Philox runs on a real GPU were run on one card with one build profile only:** the
+  Intel Max 1550, `DEBUG Devel`, compiled ahead of time for that card. No production build,
+  no other Intel card and no NVIDIA card was run.
 
 ### 2026-12-22 Failed measurement writes and restart limits (#266, #417)
 
