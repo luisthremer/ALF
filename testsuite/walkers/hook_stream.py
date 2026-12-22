@@ -66,9 +66,13 @@ d = top / 'philox'; d.mkdir()
 (d / 'parameters').write_text(params(1).replace('Ltau = 0', "Ltau = 0, Accel_file = 'acceleration'"))
 (d / 'acceleration').write_text('&ACCEL\nrng = "philox"\n/\n')
 (d / 'seeds').write_text('8752143\n6469788\n7345512\n5521091\n')
-p = sp.run(launch + [str(driver), '0'], cwd=d, env=env, capture_output=True, text=True, errors='replace', timeout=60)
-if p.returncode == 0 or 'describes itself' not in p.stdout + p.stderr:
-    bad.append(f'undescribed Hamiltonian with Philox: rc={p.returncode}: {(p.stdout + p.stderr)[-400:]}')
+# Ask the hook to draw. Rejection must come from preflight, before any call to the hook.
+p = sp.run(launch + [str(driver), '3'], cwd=d, env=env, capture_output=True, text=True, errors='replace', timeout=60)
+out = p.stdout + p.stderr
+if p.returncode == 0 or 'Philox needs a Hamiltonian that describes itself' not in out:
+    bad.append(f'undescribed Hamiltonian with Philox: rc={p.returncode}: {out[-400:]}')
+if any(line.startswith(('HOOK ', 'AFTER ')) for line in out.splitlines()) or list(d.glob('confout*')):
+    bad.append('undescribed Hamiltonian with Philox: drew or published before refusal')
 for line in bad: print('FAIL', line)
 if not bad:
     print('PASS: model hook stream')

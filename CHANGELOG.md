@@ -120,6 +120,7 @@ bin count. With parallel parameter sets and plain checkpoints, other parameter s
 bins before the job returns an error. With restart sets all ranks stop together.
 
 * ALF requires 8-byte floating-point datasets and refuses unequal bin counts **within** an observable.
+  The start message gives no target bin count for observables written earlier with a different measurement history.
   It cannot detect an earlier observable that still has one extra bin after a failed append. Check
   all observables against the checkpoint with `h5ls -r data.h5`, allowing for different measurement
   histories. A full disk can also damage the HDF5 file itself.

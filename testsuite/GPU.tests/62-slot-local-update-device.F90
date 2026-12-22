@@ -1,6 +1,6 @@
 ! Seam S3 of the slot local_update, device variants (ticket luisthremer/ALF#23): the variant of a GPU build (Sequential_scheme
 ! = standard | delayed | submatrix, run on the device copy of G) against the host variant standard_host, through the slot.
-! Usage: 62-slot-local-update-device <up|down|pending-fetch|pending-store|wrong-owner|stale|nested-save>
+! Usage: 62-slot-local-update-device <up|down|philox-up|philox-down|pending-fetch|pending-store|wrong-owner|stale|nested-save>
 ! The scheme comes from ALF_TEST_ACCEL (Sequential_scheme=..., N_delay=...), one
 ! ctest per scheme and direction, each in its own directory. The model is Hubbard on a 4x4 square lattice, beta = 2, Dtau = 0.1.
 !
@@ -30,7 +30,7 @@ Program Test_slot_local_update_device
   Use gpu_state_mod, only: gpu_active
   Use gpu_update_mod, only: gpu_g_host, gpu_g_host_wrote, gpu_g_wrap
   Use upgrade_mod, only: Upgrade2
-  Use Random_Wrap, only: Get_seed_Len
+  Use Random_Wrap, only: Get_seed_Len, RNG_PHILOX
   Use accelerate_mod, only: Local_wrap, Local_flush, Local_update_pick, Local_update_on_device, LOCAL_SLICE_ENTER, &
        &                    LOCAL_SLICE_BEGIN, LOCAL_SLICE_END, LOCAL_G_SAVE, LOCAL_G_RESTORE
   Use accel_config_mod, only: Accel_get_str
@@ -43,7 +43,7 @@ Program Test_slot_local_update_device
   Character (len=64) :: mode, scheme
   Integer :: n_fail, N_op, dir, np_r, np_c, k_seed, M_ops, nslices
   Integer, allocatable :: rng_state(:)
-  Logical :: tog_r(MAX_PROP), tog_c(MAX_PROP)
+  Logical :: tog_r(MAX_PROP), tog_c(MAX_PROP), individual_philox
   Complex (Kind=Kind(0.d0)), allocatable :: G0(:,:,:), Gr(:,:,:), Gc(:,:,:), f_save(:,:), f_ref(:,:)
   Complex (Kind=Kind(0.d0)) :: phase0, phase_r, phase_c
   Real (Kind=Kind(0.d0)) :: next_r, next_c, gerr
@@ -54,12 +54,15 @@ Program Test_slot_local_update_device
 #endif
   n_fail = 0
   Call get_command_argument(1, mode)
-  If (index(mode,'group')/=1 .and. all(trim(mode) /= [Character(len=16) :: 'up', 'down', 'pending-fetch', 'pending-store', 'wrong-owner', 'stale', 'nested-save'])) then
-     Write(error_unit,*) 'usage: 62-slot-local-update-device up|down|pending-fetch|pending-store|wrong-owner|stale|nested-save'
+  individual_philox = index(mode,'philox-') == 1
+  If (index(mode,'group')/=1 .and. all(trim(mode) /= [Character(len=16) :: 'up', 'down', &
+       & 'philox-up', 'philox-down', 'pending-fetch', 'pending-store', 'wrong-owner', 'stale', 'nested-save'])) then
+     Write(error_unit,*) 'usage: 62-slot-local-update-device up|down|philox-up|philox-down|pending-fetch|', &
+          & 'pending-store|wrong-owner|stale|nested-save'
      Call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
   Endif
   dir = 1
-  If (trim(mode) == 'down') dir = -1
+  If (mode == 'down' .or. mode == 'philox-down') dir = -1
 
   Call setup_model_for_run(.true., N_op)
   Call Walker_layout(walker, Ltrot, get_Nwrap())
@@ -99,7 +102,7 @@ contains
     Use qmc_sweep_mod, only: Sweep_group_plan
     Use iso_fortran_env, only: int64
     Use omp_lib, only: omp_is_initial_device
-    Use Random_Wrap, only: legacy_draw_t, RNG_PHILOX, rng_state_t
+    Use Random_Wrap, only: legacy_draw_t, rng_state_t
     Type(resident_shape_t) :: s
     Type(resident_range_t) :: r(4)
     Type(qmc_walker_t), target :: lane(4), ref(4)
@@ -419,10 +422,14 @@ contains
   Call random_G(G0)
   phase0 = cmplx(cos(0.3d0), sin(0.3d0), kind(0.d0))
   f_save = walker%sigma%f
-  Call Get_seed_Len(k_seed)
-  allocate(rng_state(k_seed))
-  Call walker%rng%fresh(4711,0,walker%logical_id)
-  Call walker%rng%export(rng_state)
+  If (individual_philox) then
+     If (.not.walker%rng%uses_philox()) Call fail('expected a Philox stream')
+  Else
+     Call Get_seed_Len(k_seed)
+     allocate(rng_state(k_seed))
+     Call walker%rng%fresh(4711,0,walker%logical_id)
+     Call walker%rng%export(rng_state)
+  Endif
 
   If (mode == 'wrong-owner' .or. mode == 'stale' .or. mode == 'nested-save') then
      walker%GR = G0
@@ -445,9 +452,12 @@ contains
   ! reference: the host variant
   Call Local_update_pick('standard_host')
   walker%sigma%f = f_save
-  Call walker%rng%restore(rng_state,0,walker%logical_id)
+  Call restart_draws()
   Gr = G0; phase_r = phase0
   Call slot_run(Gr, phase_r, dir, tog_r, np_r, .false.)
+  If (individual_philox) then
+     If (all(tog_r(1:np_r)) .or. .not.any(tog_r(1:np_r))) Call fail('expected both accepts and rejects')
+  Endif
   next_r = walker%rng%uniform()
   f_ref = walker%sigma%f
 
@@ -459,6 +469,15 @@ contains
 
   Call Finalize_gpu(walker)
   End Subroutine
+
+  ! Start the reference, candidate and wrong-wrap control at the same draw.
+  Subroutine restart_draws()
+    If (individual_philox) then
+       Call walker%rng%fresh(4711,0,walker%logical_id,RNG_PHILOX)
+    Else
+       Call walker%rng%restore(rng_state,0,walker%logical_id)
+    Endif
+  End Subroutine restart_draws
 
   !> The first down vertex has no proposal. Its wrap still belongs to this walker until flush.
   Subroutine interrupt_down()
@@ -501,7 +520,7 @@ contains
     walker%sigma%f = f_save
     nsigma_d = walker%sigma%f
     Call Sync_to_device('test input', size(nsigma_d), nsigma_d)
-    Call walker%rng%restore(rng_state,0,walker%logical_id)
+    Call restart_draws()
     Gc = G0; phase_c = phase0
     walker%GR = Gc
     Call gpu_g_host_wrote(walker%device%g)
@@ -689,7 +708,11 @@ contains
     Call set_Ltau(1)
     If (mode=='group-action') Call set_Propose_S0(.true.)
     Call Setup_model(N_op)
-    Call Setup_fields(walker%sigma, N_op, walker%rng)
+    If (individual_philox) then
+       Call Setup_fields(walker%sigma, N_op, walker%rng, algorithm=RNG_PHILOX)
+    Else
+       Call Setup_fields(walker%sigma, N_op, walker%rng)
+    Endif
     Call Setup_update_schemes(walker%sigma, N_op, 'info')
   end Subroutine setup_model_for_run
 

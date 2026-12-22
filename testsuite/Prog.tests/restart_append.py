@@ -140,6 +140,23 @@ rc, out = run(d)
 why = [] if rc not in (0, None) and f'Green_eq/back: {e[0] + 1} bins, cut to {e[0]}' in out else [f'rc={rc}: {out[-600:]}']
 if (checkpoints(d), (d / faulty / 'data.h5').read_bytes()) != before: why.append('files changed')
 report('continuation with more bins of the background', why)
+# Two interrupted observables with different histories have no common target for earlier observables.
+d = TMP / 'unequal_two'; shutil.copytree(first, d)
+file = d / faulty / 'data.h5'
+n = shape('Ener_scal/sign')[0]
+for dataset, bins in (('Ener_scal/sign', n + 1), ('Green_eq/obser', n + 1),
+                      ('Green_eq/sign', n + 1), ('Green_eq/back', n + 2)):
+    h5mini.tool('reshape', file, dataset, bins, *shape(dataset)[1:])
+before = checkpoints(d), file.read_bytes()
+rc, out = run(d)
+why = [] if rc not in (0, None) and 'different numbers of bins' in out else [f'rc={rc}: {out[-300:]}']
+for word in (f'Ener_scal/sign: {n + 1} bins, cut to {n}', f'Green_eq/back: {n + 2} bins, cut to {n + 1}',
+             'Cut each observable that holds one bin more than those measured in the same runs'):
+    if word not in out: why.append(f'message without "{word}": {out[-600:]}')
+if 'cut those that hold' in out: why.append('one target given for different histories')
+if (checkpoints(d), file.read_bytes()) != before: why.append('files changed')
+report('continuation with two different cut counts', why)
+
 # Observables may hold different numbers of bins: here the time-displaced ones miss a segment.
 d = TMP / 'ltau'; shutil.copytree(first, d)
 why = []

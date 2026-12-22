@@ -281,7 +281,8 @@ if(Python3_FOUND)
     set_tests_properties(restart-proc-run PROPERTIES TIMEOUT 120)
   endif()
   # #373: ALF.out continues restart sets as it continues legacy checkpoints. The test tool creates the first set.
-  if(NOT "${FLAG_LIST}" MATCHES "-DALF_GPU")
+  if(NOT "${FLAG_LIST}" MATCHES "-DALF_GPU" OR LOWRANK_BUILD STREQUAL "serial" OR
+     (LOWRANK_BUILD STREQUAL "mpi" AND "${FLAG_LIST}" MATCHES "-DALF_OMP_SERIAL_TARGET"))
     add_executable(restart-seed ${a3_dir}/restart_seed.F90)
     target_compile_options(restart-seed PRIVATE ${FLAG_LIST})
     target_include_directories(restart-seed PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog
@@ -332,13 +333,13 @@ if(Python3_FOUND)
     set_tests_properties(restart-philox-sets PROPERTIES PASS_REGULAR_EXPRESSION "PASS: restart philox" TIMEOUT 900
       ENVIRONMENT "OMP_NUM_THREADS=1;OMPI_MCA_hwloc_base_binding_policy=none;PRTE_MCA_hwloc_default_binding_policy=none;I_MPI_PIN=0")
   endif()
-  # #373: Philox on the device path of a GPU=host build (serial): split runs, resident and individual.
-  if(LOWRANK_BUILD STREQUAL "serial" AND "${FLAG_LIST}" MATCHES "-DALF_GPU" AND NOT TARGET restart-seed)
-    add_executable(restart-seed ${a3_dir}/restart_seed.F90)
-    target_compile_options(restart-seed PRIVATE ${FLAG_LIST})
-    target_include_directories(restart-seed PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog
-      ${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules)
-    target_link_libraries(restart-seed ${LOWRANK_UNIT_PROG_OBJS} ${LOWRANK_UNIT_HAM_OBJS} ${LIB_LIST})
+  # #373: serial device splits, or the preflight refusal on two ranks with GPU=host.
+  if("${FLAG_LIST}" MATCHES "-DALF_GPU" AND TARGET restart-seed)
+    set(device_launcher "")
+    if(LOWRANK_BUILD STREQUAL "mpi")
+      string(REPLACE ";" " " device_mpirun "${LOWRANK_MPIRUN}")
+      set(device_launcher --mpiexec "${device_mpirun}")
+    endif()
     set(device_h5tool "")
     if("${FLAG_LIST}" MATCHES "-DHDF5")
       set(device_h5tool --h5tool $<TARGET_FILE:restart-h5tool>)
@@ -349,7 +350,7 @@ if(Python3_FOUND)
     endif()
     add_test(NAME restart-philox-device COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../Prog.tests/restart_philox.py
              ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/ALF.out $<TARGET_FILE:restart-seed>
-             ${CMAKE_CURRENT_SOURCE_DIR}/../../Scripts_and_Parameters_files/Start/out_to_in.sh --device ${device_h5tool} ${device_groups})
+             ${CMAKE_CURRENT_SOURCE_DIR}/../../Scripts_and_Parameters_files/Start/out_to_in.sh --device ${device_launcher} ${device_h5tool} ${device_groups})
     set_tests_properties(restart-philox-device PROPERTIES PASS_REGULAR_EXPRESSION "PASS: restart philox" TIMEOUT 900
       ENVIRONMENT "OMP_NUM_THREADS=1")
   endif()
