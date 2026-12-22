@@ -6,8 +6,13 @@ The strided matrix calls and the resident memory check use the same device as th
 The resident decomposition applies Q to each identity with the width-one device UNMQR.
 The QR factorisation stays batched. Green reconstruction and the doubled tau solve use the compact group reflector.
 For the resident component tests set `ZES_ENABLE_SYSMAN=1` before launch so the selected device can report free memory.
-CTest sets it for these tests. An unavailable query stops setup. The applications still enforce the
-`N_walkers > 1` limit until the grouped numerical checks pass.
+CTest sets it for these tests. An unavailable query stops setup.
+
+Several walkers (`N_walkers > 1`, #402): resident groups, and individual walkers with the same plain sequential sweeps
+at finite temperature, in the serial build with plain files and the default stabilisation. The backend declares the
+limits `walkers_builds` (MPI, HDF5, STAB1/2/3, LOG builds) and `walkers_plain` (without resident groups: projector,
+`Propose_S0`, global and global-tau moves). Run on the Intel Max 1550 with `DEBUG` and `REPLAY` builds only: four
+walkers, groups of 1, 2 and 4, Hubbard on 4x4 and 8x8 sites. No production build and no other Intel card was run.
 
 Philox (`rng = "philox"`, #421): one walker per process draws on its host stream, in serial and MPI builds with plain
 files and the default stabilisation. The backend declares the limit `philox_builds` for every other build (tempering,

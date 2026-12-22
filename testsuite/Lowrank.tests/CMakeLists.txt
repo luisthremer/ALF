@@ -347,7 +347,7 @@ if(Python3_FOUND)
            ("${FLAG_LIST}" MATCHES "-DALF_LA_ONEMKL" AND "${FLAG_LIST}" MATCHES "-D(HDF5|STAB)"))
       list(APPEND device_tests --backend-refusal)   # the backend's limit philox, or philox_builds in this build
     elseif("${FLAG_LIST}" MATCHES "-DALF_LA_ONEMKL")
-      # #421: single walkers draw on the host. Exactly the cases checked on the device; several walkers are refused.
+      # #421: single walkers draw on the host. Exactly the cases checked on the device.
       list(APPEND device_tests --individual --expect-backend ONEMKL)
       set(device_only --only individual_delayed individual_submatrix strict_sequential_mala strict_global_tau_mala spare
           split_host_langevin refused_non_sequential refused_global_only)
@@ -357,7 +357,13 @@ if(Python3_FOUND)
         list(APPEND device_only compare_${case})
       endforeach()
       if(LOWRANK_BUILD STREQUAL "serial")
-        list(APPEND device_only nwrap_sequential)
+        # #402: several walkers in the serial build, individual and in resident groups, with plain sweeps
+        list(APPEND device_only nwrap_sequential split_ltau0_width2)
+        foreach(case mz su2)
+          foreach(part width1 width2 width4 width_2_to_4 host_to_device device_to_host)
+            list(APPEND device_only split_${case}_${part})
+          endforeach()
+        endforeach()
       endif()
     endif()
     if("${FLAG_LIST}" MATCHES "-DALF_DEBUG")
@@ -396,7 +402,8 @@ if(Python3_FOUND)
     set_tests_properties(restart-philox-device PROPERTIES PASS_REGULAR_EXPRESSION "PASS: restart philox" TIMEOUT 900
       ENVIRONMENT "OMP_NUM_THREADS=1")
     if("${FLAG_LIST}" MATCHES "-DALF_LA_ONEMKL")
-      # about 150 runs on the device
+      # the split cases with resident groups ask the device for its free memory; about 200 runs on the device
+      set_property(TEST restart-philox-device APPEND PROPERTY ENVIRONMENT "ZES_ENABLE_SYSMAN=1")
       set_tests_properties(restart-philox-device PROPERTIES TIMEOUT 3600)
     endif()
   endif()
@@ -419,8 +426,10 @@ if(Python3_FOUND)
     if("${FLAG_LIST}" MATCHES "-DALF_GPU")
       set(WALKER_GATE_GPU --gpu-build)   # walker groups (#31) run with the device path off
     endif()
-    if("${FLAG_LIST}" MATCHES "-DALF_LA_HIP|-DALF_LA_ONEMKL")
-      set(WALKER_GATE_GPU --refused-build)   # the backend refuses N_walkers > 1 (limit walkers, ticket #30)
+    if("${FLAG_LIST}" MATCHES "-DALF_LA_HIP" OR
+       ("${FLAG_LIST}" MATCHES "-DALF_LA_ONEMKL" AND "${FLAG_LIST}" MATCHES "-D(MPI|HDF5|STAB)"))
+      # the backend refuses N_walkers > 1 (limit walkers, ticket #30; walkers_builds in this build, #402)
+      set(WALKER_GATE_GPU --refused-build)
     endif()
     add_test(NAME walkers-gate
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../walkers/walker_gate.py

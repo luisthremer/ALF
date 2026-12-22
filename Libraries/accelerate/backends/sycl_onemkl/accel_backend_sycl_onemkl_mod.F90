@@ -90,9 +90,12 @@ contains
     ! plain files and the default stabilisation; every other build keeps the refusal. The reasons fit 128 characters.
     call Accel_declare_limit('philox_builds', 'Philox is not tested with this GPU backend in this build: '// &
          & 'only without Tempering, parallel parameters, HDF5, STAB1/2/3 and LOG')
-    ! T12 B1: device state per walker (gpu_walker_store/load) is checked on GPU=host and nvidia only
-    call Accel_declare_limit('walkers', &
-         & 'Error: N_walkers > 1 is not supported (yet) in GPU=amd/intel builds: only GPU=host and nvidia are checked.')
+    ! several walkers (#402): resident groups, and individual walkers with the same plain sweeps, are checked on the
+    ! device in serial builds with plain files and the default stabilisation; everything else keeps the refusal
+    call Accel_declare_limit('walkers_builds', &
+         & 'Error: N_walkers > 1 is not supported (yet) in GPU=amd/intel builds with MPI, HDF5, STAB1/2/3 or LOG.')
+    call Accel_declare_limit('walkers_plain', 'Error: N_walkers > 1 is not supported (yet) in GPU=amd/intel builds '// &
+         & 'with these updates: plain sequential sweeps only.')
     ! environment variables of this backend that moved to the acceleration file (stop the run, debug_config_mod)
     call Debug_declare_env('ALFSH_ASYNCBLK', 'a', 'sycl_asyncblk', ' ')
     call Debug_declare_env('ALFSH_BLKFUSE', 'a', 'sycl_blkfuse', ' ')

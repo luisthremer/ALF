@@ -354,6 +354,12 @@ against the cursor. Restore both as recorded. The next word depends on `K,C,p` a
   builds. Whole runs with Philox on a real GPU were run on the Intel Max 1550 only, with a
   `DEBUG Devel` build compiled for that card (#421); no production build, other Intel card or
   NVIDIA card was run.
+  Several walkers per process follow the same pattern in `gpu_state_mod`: the limits `walkers` (none),
+  `walkers_builds` (only serial builds with plain files and the default stabilisation) and
+  `walkers_plain` (without resident groups only plain sequential sweeps at finite temperature;
+  the resident route refuses everything else itself). A Philox start asks them in `Philox_check` already, before
+  it is accepted. `GPU=intel` declares the last two (#402),
+  run on the Max 1550 with `DEBUG` and `REPLAY` builds only.
   An import into Philox refuses only the key of its direct source; no list of ancestors is stored. The user
   must not return to seeds used earlier in the chain; equal source and equal new seeds give equal runs.
 - Bind this payload to validated fields, caches and identity, with separate file format,

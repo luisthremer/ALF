@@ -444,7 +444,8 @@ def main():
     ap.add_argument("--replay-build", action="store_true", help="the binary is a replay build (configure.sh REPLAY, no DEBUG)")
     ap.add_argument("--gpu-build", action="store_true", help="the binary has the GPU code path (configure.sh GPU=...)")
     ap.add_argument("--walkers-refused", action="store_true",
-                    help="the backend refuses N_walkers > 1 also with the device path off (GPU=intel, amd; limit walkers)")
+                    help="the backend refuses N_walkers > 1 in this build, also with the device path off (GPU=amd; GPU=intel with MPI, "
+                         "HDF5, STAB or LOG: limits walkers, walkers_builds)")
     a = ap.parse_args()
     only = set(a.only.split(",")) if a.only else None
     kind = "debug" if a.debug_build else "replay" if a.replay_build else "prod"

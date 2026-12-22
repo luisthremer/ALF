@@ -182,6 +182,13 @@ and stored forces where needed. See [the restart format](docs/ai/DESIGN.md#versi
   **Whole Philox runs on a real GPU were run on one card with one build profile only:** the
   Intel Max 1550, `DEBUG Devel`, compiled ahead of time for that card. No production build,
   no other Intel card and no NVIDIA card was run.
+* `GPU=intel` runs several walkers per process (`N_walkers > 1`, #402) in the serial build with
+  plain files and the default stabilisation: resident groups, and individual walkers with the
+  same plain sequential sweeps at finite temperature, with either generator. Its MPI, HDF5,
+  STAB1/2/3 and LOG builds refuse several walkers; without resident groups so do projector
+  runs, `Propose_S0`, global and global-tau moves. Run on the Intel Max 1550 only: four
+  walkers in groups of 1, 2 and 4, the Hubbard model on 4×4 and 8×8 sites, `DEBUG` and
+  `REPLAY` builds. No production build and no other Intel card was run.
 
 ### 2026-12-22 Failed measurement writes and restart limits (#266, #417)
 

@@ -133,7 +133,7 @@ Module gpu_state_mod
        &                      reconstruction_needed, Group_Comm
   Use QMC_runtime_var, only: get_Langevin, get_HMC, get_Global_moves, get_Global_tau_moves, get_N_Global_tau, &
        &                     get_Propose_S0, get_Sequential_MALA, get_Global_MALA_moves, get_Global_tau_MALA_moves, &
-       &                     get_N_Global_tau_MALA, get_ham_name, get_Ltau, get_N_walkers
+       &                     get_N_Global_tau_MALA, get_ham_name, get_Ltau, get_N_walkers, get_Sequential
   Use accel_coverage_mod, only: Coverage_add, COV_HOST
   Use accel_config_mod, only: Accel_get_str, Accel_get_int, Accel_get_log, Accel_declare_flag, ACCEL_STABLE, ACCEL_EXPERIMENTAL, &
        &                      Accel_backend_tag, Accel_limit
@@ -143,8 +143,9 @@ Module gpu_state_mod
   Use Mat_subroutines, only: ZDSLSYMM, ZSLHEMM
   Use Files_mod, only: str_to_upper
   Use qmc_walker_mod, only: qmc_walker_t
-  Use UDV_State_mod, only: UDV_State
-  Use comm_mod, only: is_root, comm_world_rank, comm_world_size
+  Use UDV_State_mod, only: UDV_State, UDV_LAYOUT
+  Use comm_mod, only: is_root, comm_world_rank, comm_world_size, mpi_enabled
+  Use io_adapter_mod, only: hdf5_enabled
   Use device_memory_mod, only: Sync_skipped, local_fl_d, hop_start, hop_meta, hop_P, hop_Rval, hop_Cval, V_meta, V_type, V_P, V_exp, V_U, V_M, V_g, &
        &                       V_E, V_phi4, nsigma_d, nsigma_t, hop_gptr, hop_aux, vr_ptr, vr_ent, hop_At, hop_Ac, G_d, &
        &                       udv_U, udv_V, udv_D, udv_L, udw_U, udw_V, udw_D, udw_L, GT0_d, G0T_d, GTT_d, scr_c, scr_vec, &
@@ -590,14 +591,30 @@ Contains
   End Subroutine
 
   !> @brief Whether the backend refuses this run's N_walkers > 1; then \p reason is the backend's text, else unchanged.
-  !> @details The limit a backend declares: walkers (no run with several walkers). Asked before a Philox start is
-  !> accepted (Philox_check) and again when the device is set up.
+  !> @details The limits a backend declares: walkers (no run with several walkers), walkers_builds (only serial builds
+  !> with plain files and the default stabilisation), walkers_plain (without resident groups only plain sequential
+  !> sweeps at finite temperature). The resident route asks for those sweeps itself (Resident_error), so its own
+  !> reasons stay. Asked before a Philox start is accepted (Philox_check) and again when the device is set up.
   Logical Function gpu_walkers_refused(reason)
     Character(*), intent(inout) :: reason
     gpu_walkers_refused = .false.
     if (get_N_walkers() <= 1) return
     gpu_walkers_refused = Accel_limit('walkers', reason)
+    if (.not. gpu_walkers_refused .and. (mpi_enabled .or. hdf5_enabled .or. UDV_LAYOUT /= 'default')) &
+         & gpu_walkers_refused = Accel_limit('walkers_builds', reason)
+    if (.not. gpu_walkers_refused .and. .not. Accel_get_log('gpu_resident') .and. .not. plain_sweeps()) &
+         & gpu_walkers_refused = Accel_limit('walkers_plain', reason)
   End Function gpu_walkers_refused
+
+  !> @brief Plain sequential sweeps at finite temperature: the updates the resident route runs (gpu_local_group_plan).
+  !> @details No projector, Propose_S0, global or global-tau moves, Langevin, HMC or MALA. Decided by the switches
+  !> alone: the counts N_Global_tau and N_Global_tau_MALA still hold their input values when Philox_check asks, and
+  !> are zero without their switch once the update schemes are set up.
+  Logical Function plain_sweeps()
+    plain_sweeps = get_Sequential() .and. .not. (Projector .or. get_Langevin() .or. get_HMC() .or. get_Propose_S0() &
+         & .or. get_Sequential_MALA() .or. get_Global_moves() .or. get_Global_tau_moves() .or. get_Global_MALA_moves() &
+         & .or. get_Global_tau_MALA_moves())
+  End Function plain_sweeps
 
   !> @brief Build the shared model and size a resident mapping before allocation.
   !> @details The remaining slots add observable extents and their actual scratch.
