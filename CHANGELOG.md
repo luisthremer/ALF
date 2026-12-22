@@ -27,6 +27,9 @@ run can be started again from its old `confin_<n>` or from its last `confout_<n>
 precedence over `Langevin_time_steps`. A record that is damaged or belongs to neither file refuses the run:
 `Langevin_step_<n> is damaged or does not belong to confin_<n>. Start again from the confin of the
 interrupted run, or start a new run from the stored configuration with Restart_import_configuration=.true.`
+A record names files by their bytes. An HDF5 file holds more than its data, for example the time each
+dataset was written, so a `confin_<n>.h5` or `confout_<n>.h5` that a tool rewrote (h5repack, an HDF5 editor)
+no longer matches its record even with the same data; ALF then refuses with the message above.
 Do not remove the record to get past this: the run would take the step of `Langevin_time_steps`, which can be
 that of an older run. A folder in which an older ALF, which ignores records, has run since, or which got a
 `confin_<n>` of another run, needs one of the two ways as well. Without a record `Langevin_time_steps` is used;

@@ -4,7 +4,7 @@ usage: restart_import.py <ALF.out> <fresh_words> [--mpiexec <mpiexec>] [--only N
 An import must give the bytes of a fresh run from the same configuration and seeds. The reference is built
 without the import code: a legacy record with the stored fields and the words of a just started stream, run as a
 continuation. A refused start changes no file except info and leaves no RUNNING."""
-import argparse, hashlib, os, re, shutil, subprocess as sp, sys, tempfile
+import argparse, hashlib, os, re, shutil, subprocess as sp, sys, tempfile, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import h5mini
@@ -151,11 +151,30 @@ def results(d):
         if not p.is_file() or p.name in ('parameters', 'seeds') or p.name.startswith(('confin', 'info')): continue
         if p.suffix == '.h5':
             out[p.name] = h5mini.datasets(p)
-        elif p.name.startswith('Langevin_step_'):     # the start line names the input, which differs by design
-            out[p.name] = [l for l in p.read_text().splitlines() if not l.startswith('start ')]
+        elif p.name.startswith('Langevin_step_'):
+            # The steps only: the digests name each run's own files (record_faults). The bytes of an HDF5
+            # checkpoint differ between two runs with the same data, because HDF5 stores when it wrote them.
+            out[p.name] = [l.split()[0::2] for l in p.read_text().splitlines()]
         else:
             out[p.name] = p.read_bytes()
     return out
+
+def digest(path):
+    """FNV-1a, 64 bit, as ALF writes it into a step record."""
+    h = 0xcbf29ce484222325
+    for byte in path.read_bytes(): h = ((h ^ byte) * 0x100000001b3) % 2**64
+    return f'{h:016X}'
+
+def record_faults(d, imported):
+    """A record names its run's own input ('none' for an import, which has no step of its input) and checkpoint."""
+    why = []
+    for i in range(NP):
+        words = [l.split() for l in (d / f'Langevin_step_{i}').read_text().splitlines()]
+        for line, file in ((1, f'confin_{i}{SFX}'), (2, f'confout_{i}{SFX}')):
+            want = 'none' if imported and line == 1 else digest(d / file)
+            if words[line][1] != want:
+                why.append(f'{d.name}: Langevin_step_{i}: the {words[line][0]} line does not name {file}')
+    return why
 
 def equality(name, kind, variant):
     src = source(kind)
@@ -170,10 +189,12 @@ def equality(name, kind, variant):
         for i in range(NP if kind == 'langevin' else 0):              # a record is ignored as well
             (got / f'Langevin_step_{i}').write_text('junk\n')
     for d in (ref, got):
+        # HDF5 stamps every dataset with the second it was written: keep the two runs in different seconds.
+        if SFX and d == got: time.sleep(1.2)
         rc, out = run(d)
         if rc != 0: return [f'{d.name}: rc={rc} ' + ' | '.join(out.strip().splitlines()[-6:])]
     one, two = results(ref), results(got)
-    why = []
+    why = record_faults(ref, False) + record_faults(got, True) if kind == 'langevin' else []
     differ = sorted(k for k in set(one) | set(two) if one.get(k) != two.get(k))
     if differ: why.append(f'differs from the fresh reference in {differ[:6]}')
     if not any(k.startswith('confout') for k in two) or not ('data.h5' in two or any(k.endswith('_scal') for k in two)):
