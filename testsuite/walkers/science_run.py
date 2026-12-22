@@ -43,8 +43,7 @@ def make_inputs(repo, root, workload, ids, width, rng="fortran", seeds=None):
     import resident_gate
     side, name = next((side, name) for label, side, name in plan.WORKLOADS if label == workload)
     case = resident_benchmark.workload(side, name)
-    expected = dict(Mz=workload == "L4_mz0", Ltau=plan.LTAU[workload], L1=side, L2=side, Beta=2., Dtau=.1,
-                    Nwrap=10, Phi_X=0., ham_T=1., ham_chem=0., ham_U=4., Checkerboard=True, Symm=True)
+    expected = plan.settings(workload)
     require(expected == {k: v for k, v in case.edits.items() if k not in ("NBin", "NSweep")}
             and case.scheme == "standard", f"changed production workload {workload}")
     root.mkdir(parents=True, exist_ok=False)
@@ -70,7 +69,7 @@ def new_attempt(base):
     return folder
 
 
-def command(argv, folder, timeout, env=None):
+def command(argv, folder, timeout, env=None, *, with_pid=False):
     """Preserve both streams even for a nonzero exit. End outstanding ranks on failure."""
     env = dict(os.environ if env is None else env, OMP_NUM_THREADS="1", OPENBLAS_NUM_THREADS="1",
                MKL_NUM_THREADS="1", VECLIB_MAXIMUM_THREADS="1")
@@ -78,7 +77,8 @@ def command(argv, folder, timeout, env=None):
         try:
             process = proc_run.start(list(map(str, argv)), cwd=folder, env=env, stdout=out, stderr=err)
         except OSError as exc:
-            return "not started: %s" % exc
+            failure = "not started: %s" % exc
+            return (failure, None) if with_pid else failure
         try:
             code = process.wait(timeout=timeout)
         except subprocess.TimeoutExpired:
@@ -86,7 +86,7 @@ def command(argv, folder, timeout, env=None):
         finally:
             if process.returncode is None or (process.returncode and str(argv[0]) == "mpiexec"):
                 proc_run.end(process)
-    return code
+    return (code, process.pid) if with_pid else code
 
 
 def execute(exe, folder, key, ledger_sha, timeout=3600, prefix=()):
@@ -133,7 +133,7 @@ def merged(git, commit, required):
 def make_ledger(repo, exe, mpi_exe, runs, commit, compiler, git=None, required=REQUIRED, rehearsal=False):
     git = git or real_git(repo)
     if rehearsal:
-        require(commit is None and runs.name == DRY, "unmarked rehearsal")
+        require(commit is None and runs.name in (DRY, "cohort"), "unmarked rehearsal")
     else:
         require(re.fullmatch(r"[0-9a-f]{40}", commit), "--commit takes one full 40-digit sha")
         check_tree(git, commit)
@@ -236,8 +236,9 @@ def launch_controls(books, cell, runs, ledger_sha, again):
 
 def rehearse(repo, exe, mpi, root):
     runs = root / DRY
-    make_ledger(repo, exe, mpi, runs, None, DRY, rehearsal=True)
     books = json.loads((runs / "ledger.json").read_text())
+    require(books["rehearsal"] is True and books["commit"] is None and books["binary_sha256"] == sha(exe)
+            and books["control_binary_sha256"] == sha(mpi), "wrong rehearsal declaration")
     digest = sha(runs / "ledger.json")
     mapping = plan.rehearsal_map(plan.read_seeds(repo))
     for cell in mapping:
@@ -254,7 +255,7 @@ def dry(repo, exe, runs, first_line):
     require(first_line > plan.LAST_LINE and last <= len(seeds) and all(last < a or first_line > b for a, b in used),
             "dry seed lines must lie after line 581 and be unused so far: %s" % (used,))
     root = new_attempt(runs / DRY)
-    books = dict(binary_sha256=sha(exe), host=platform.node(), commit=None, controls={})
+    books = dict(binary_sha256=sha(exe), host=platform.node(), commit=None, rehearsal=True, controls={})
     for index, (workload, _, _) in enumerate(plan.WORKLOADS):
         lines = range(first_line + 4 * index, first_line + 4 * index + 4)
         ids = plan.ids(seeds, lines)
@@ -290,9 +291,9 @@ for name in ("Ener", "Kin", "Pot", "Part"):
     open(name + "_scal", "w").write("".join(row(name, b) for b in range(10)))
 info = [" RNG requested=fortran effective=fortran stream=1 state=1", " RNG mode=fresh input=none"]
 info += [" No initial configuration, Seed_in %d" % s for s in seeds]
-info += [" Sweeps : 10", " Bins : 10"]
+info += @FIXTURE@[get("L1"), n]
 if n > 1:
-    info += [" Walkers (chains) per process : %d" % n, " walker_group_size    = %d   (file)" % n,
+    info += [" Walkers (chains) per process : %d" % n,
              " Walker groups, slices done in one slot call per group: 4000",
              " Walker groups, equal-time measurements in one slot call per group: 3900"]
 open("info", "w").write("\n".join(info + [" This executable represents commit @COMMIT@ of branch x .",
@@ -323,6 +324,8 @@ def selftest(repo):
         tmp = Path(tmp)
         fake, mpi = tmp / "ALF.out", tmp / "ALF-mpi.out"
         source = FAKE.replace("@COMMIT@", commit[:8])
+        source = source.replace("@FIXTURE@", repr({(side, n): analysis.fixture_settings(side, n)
+                                                    for side in (4, 8) for n in (1, 4)}))
         fake.write_text(source)
         fake.chmod(0o755)
         mpi.write_text("mpi")
@@ -413,24 +416,13 @@ def main():
     if sys.argv[1:2] == ["selftest"]:
         return selftest(sys.argv[2])
     ap = argparse.ArgumentParser()
-    ap.add_argument("action", choices=("ledger", "run", "control", "dry"))
+    ap.add_argument("action", choices=("dry",), help="Use science_suite.py declare and ensemble for acquisition")
     ap.add_argument("repo"); ap.add_argument("exe"); ap.add_argument("runs")
-    ap.add_argument("--commit"); ap.add_argument("--compiler"); ap.add_argument("--mpi-exe")
-    ap.add_argument("--require-merged", nargs=2, metavar=("B11", "B13"))
-    ap.add_argument("--cell"); ap.add_argument("--new-attempt", action="store_true")
     ap.add_argument("--first-line", type=int)
     a = ap.parse_args()
     repo, exe, runs = Path(a.repo).resolve(), Path(a.exe).resolve(), Path(a.runs).resolve()
-    if a.action == "ledger":
-        require(a.commit and a.compiler and a.mpi_exe, "--commit, --compiler and --mpi-exe are required")
-        make_ledger(repo, exe, Path(a.mpi_exe).resolve(), runs, a.commit, a.compiler, required=a.require_merged)
-    elif a.action == "run":
-        run_cells(repo, exe, runs, a.cell, a.new_attempt)
-    elif a.action == "control":
-        controls(repo, exe, runs, a.cell, a.new_attempt)
-    else:
-        require(a.first_line, "--first-line is required")
-        dry(repo, exe, runs, a.first_line)
+    require(a.first_line, "--first-line is required")
+    dry(repo, exe, runs, a.first_line)
 
 
 if __name__ == "__main__":

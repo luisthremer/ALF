@@ -21,7 +21,8 @@ from science_plan import require
 
 FILES = tuple(name + "_scal" for name in plan.OBSERVABLES)
 POWER80 = 4.89
-SCRIPTS = ("science_plan.py", "science_v2.py", "science_analysis.py", "science_run.py", "walker_reference.py")
+SCRIPTS = ("science_plan.py", "science_v2.py", "science_analysis.py", "science_run.py", "walker_reference.py",
+           "resident_science.py", "resident_gate.py", "resident_benchmark.py")
 BAD_OUTPUT = re.compile(r"(?i)error|abort|segmentation|backtrace|fatal|unstable|exception|signal|warning|\bSTOP\b|\bnan\b")
 NOTE = ("Power: under equal Gaussian variances a two-sided four-estimated-SE rule has about 51% power at four "
         "population SE and 80% near 4.89 SE; normality and equal variance are planning assumptions only. A passing "
@@ -92,6 +93,44 @@ def pooled(together, alone):
                         "%s line %d: pooled value differs from the control" % (name, i + 1))
 
 
+def check_commit(info, commit):
+    commits = re.findall(r"This executable represents commit ([0-9a-f]{7,40}) of branch", info)
+    require(isinstance(commit, str) and re.fullmatch("[0-9a-f]{40}", commit) and
+            len(commits) == 1 and commit.startswith(commits[0]),
+            "the executable does not name the pinned commit: %s" % commits)
+
+
+def check_warnings(info, allowed=()):
+    unexpected = [line for line in info.splitlines() if re.search(r"\bwarning\b", line, re.I)
+                  and line.strip() not in allowed]
+    require(not unexpected, f"info warning: {unexpected[:1]}")
+
+
+def check_settings(folder, workload, info, width):
+    """P16. ALF prints the cell count, so also check both lengths in the sealed input."""
+    import resident_science
+    expected = dict(plan.settings(workload), NBin=plan.BINS, NSweep=plan.NSWEEP)
+    case = resident_science.Hubbard(expected)
+    resident_science.verify_settings(info, case, expected)
+    for label, value in (("Model is", "Hubbard"), ("Lattice is", "Square"), ("Measure Int.", "1 20")):
+        rows = re.findall(r"(?m)^[ \t]*" + re.escape(label) + r"[ \t]*:[ \t]*(.+)$", info)
+        require([" ".join(row.split()) for row in rows] == [value], f"expected {label} {value}")
+    coupling = "z-component of spin" if expected["Mz"] else "density"
+    require(re.findall(r"(?m)^\s*HS +couples to (.+)$", info) == [coupling], "wrong Mz")
+    require("Finite temperture version" in info and info.count("Space-sequential Time-sequential moves") == 1
+            and not re.search(r"Space-global|MALA Update|Propose Ising", info), "unexpected update scheme")
+    printed(info, "Nt_sequential_start", 1)
+    printed(info, "Nt_sequential_end", case.vertices)
+    for key, wanted in (("Sequential_scheme", "standard"), ("walker_group_size", str(width))):
+        require(re.findall(r"(?m)^\s*" + key + r"\s*=\s*(\S+)", info) == [wanted], "unexpected " + key)
+    if width == 1:
+        require("Walkers (chains) per process" not in info, "control must have one walker per process")
+    text = (folder / "parameters").read_text()
+    for key, wanted in (("L1", expected["L1"]), ("L2", expected["L2"]), ("N_walkers", width)):
+        found = re.findall(r"(?im)^[ \t]*" + key + r"[ \t]*=[ \t]*(\d+)[ \t]*(?:!.*)?$", text)
+        require(found == [str(int(wanted))], f"wrong {key}")
+
+
 def check_record(folder, key, books, ledger, ledger_sha, binary):
     """One process: completed, the pinned binary, inputs and ledger, nothing changed since. Returns info."""
     record = json.loads((folder / "record.json").read_text())
@@ -115,9 +154,9 @@ def check_record(folder, key, books, ledger, ledger_sha, binary):
     info = (folder / "info").read_text()
     require(info.count("FIN TIME:") == 1, "missing completion")
     require(not re.search(r"\b(?:nan|inf(?:inity)?)\b", info, re.I), "nonfinite info")
-    commits = re.findall(r"This executable represents commit ([0-9a-f]{7,40}) of branch", info)
-    require(ledger["commit"] is None or (len(commits) == 1 and ledger["commit"].startswith(commits[0])),
-            "the executable does not name the pinned commit: %s" % commits)
+    check_warnings(info)
+    if ledger.get("rehearsal") is not True:
+        check_commit(info, ledger["commit"])
     return info
 
 
@@ -176,6 +215,7 @@ def check_run(folder, cell, books, ledger, ledger_sha):
     """All checks of one first attempt. Returns {observable: (x_r, imaginary, first half, second half)}."""
     info = check_record(folder, plan.key(cell), books, ledger, ledger_sha, ledger["binary_sha256"])
     check_identity(folder, cell, books["ids"], info)
+    check_settings(folder, cell[0], info, plan.OWNERS)
     sites = plan.SIDE[cell[0]]**2
     out = {}
     for name in plan.OBSERVABLES:
@@ -204,6 +244,7 @@ def check_control(root, cell, ids, ledger, ledger_sha):
         require((folder / "record.json").exists(), "control %s: no first attempt" % name)
         binary = ledger["binary_sha256" if generator == "fortran" else "control_binary_sha256"]
         info = check_record(folder, "control/" + name, ledger["controls"][name], ledger, ledger_sha, binary)
+        check_settings(folder, workload, info, 1)
         folders.append((folder, info))
     for folder, info in folders:
         require(info.count(f"RNG requested={generator} effective={generator} stream=1 state=1") == 1
@@ -277,6 +318,15 @@ def analyse(ledger, root, mapping, ledger_sha, *, synthetic_files=False):
         key = plan.key(cell)
         if key in ledger["cells"] and ledger["cells"][key]["ids"] != list(ids):
             problems.append(key + ": the ledger has not the declared seeds by ID")
+    # A directory outside the plan can hide a discarded result even without a record.
+    bases = {Path(key) for key in keys} | {Path("control") / n for c in mapping for n in control_names(c)}
+    parents = {p for base in bases for p in base.parents}
+    for path in sorted(root.rglob("*")):
+        rel = path.relative_to(root)
+        if rel.parts[0] == "inputs" or rel in bases or rel in parents or not path.is_dir():
+            continue
+        if rel.parent not in bases or not re.fullmatch(r"attempt[1-9]\d*", path.name):
+            problems.append(f"unplanned folder: {rel}")
     later = []
     later += [str(p.relative_to(root)) for p in sorted(root.rglob("attempt*"))
               if p.name != "attempt1" and p.relative_to(root).parts[0] != "inputs"]
@@ -373,6 +423,18 @@ def line(value, sign=1.0):
     return "2 (%.17e,%.17e) %.17e\n" % (value.real, value.imag, sign)
 
 
+def fixture_settings(side, width):
+    """Output of the two square Hubbard fixtures, independent of P16 generation."""
+    return ["Model is : Hubbard", "Lattice is : Square", f"# unit cells : {side*side}",
+            "N_FL : " + ("2" if side == 4 else "1"), "N_SUN : 2", "Beta : 2.", "Stabilization,Wrap : 10",
+            "Ltau : " + ("0" if side == 4 else "1"), "Flux_1 : 0.", "Ham_U : 4.", "Ham_chem : 0.", "t : 1.",
+            f"# of interacting Ops per time slice : {side*side}", "dtau,Ltrot_eff : 0.1 20", "Checkerboard : T",
+            "Symm. decomp : T", "Measure Int. : 1 20", "Finite temperture version",
+            "HS  couples to " + ("z-component of spin" if side == 4 else "density"),
+            "Space-sequential Time-sequential moves", "Nt_sequential_start : 1", f"Nt_sequential_end : {side*side}",
+            "Sequential_scheme = standard (file)", f"walker_group_size = {width} (file)", "Sweeps : 10", "Bins : 10"]
+
+
 def synthetic(repo, root, value=None):
     """A clean cohort with its controls, made-up numbers. v2 records come from the independent B8 fixture writer.
     value(cell, bin, observable) -> complex per site, or None for the default."""
@@ -385,6 +447,10 @@ def synthetic(repo, root, value=None):
 
     def process(folder, key, books, inputs, info, binary):
         folder.mkdir(parents=True)
+        width = 1 if key.startswith("control/") else 4
+        side = 4 if "L4_mz0" in key else 8
+        inputs["parameters"] += f"L1 = {side}\nL2 = {side}\nN_walkers = {width}\n"
+        info = info + fixture_settings(side, width)
         inputs.update(info="\n".join(info + [" This executable represents commit 01234567 of branch x .",
                                               " FIN TIME: x", ""]), stdout="",
                       stderr=" Setting N_FL = 2 since this is mandatory for Mz-Hubbard model\n")
@@ -432,8 +498,7 @@ def synthetic(repo, root, value=None):
         for files in owners:
             files["Green_tau"] = values["Green_tau"]
         block = "".join("%d\n" % seeds[n - 1] for n in lines)
-        info = head + [" Walkers (chains) per process : 4", " walker_group_size    = 4                    (file)",
-                       " Sweeps : 10", " Bins : 10",
+        info = head + [" Walkers (chains) per process : 4",
                        " Walker groups, slices done in one slot call per group: %d" % plan.WRAP_SLICES,
                        " Walker groups, equal-time measurements in one slot call per group: %d" % plan.EQUAL_COUNT]
         if generator == "fortran":
@@ -515,6 +580,15 @@ def selftest(repo):
         philox = ["L4_mz0/philox/r%02d" % r for r in range(plan.REPLICATES)]
         owner = "control/L4_mz0/r05/owner2"
         mpi = "control/L4_mz0/r05/mpi4"
+        case("null production commit", "FAIL", "pinned commit", books={**ledger, "commit": None, "rehearsal": False})
+        for key in (fortran[0], owner, mpi):
+            case("changed U " + key, "FAIL", "Ham_U", on("info", lambda i, row: row.replace("Ham_U : 4.", "Ham_U : 2.")), [key])
+        case("warning in info", "FAIL", "info warning", on("info", lambda i, row:
+             row + " WARNING: parameters changed: Nwrap 10 -> 5\n" if i == 0 else row), philox[:1])
+        for extra in ("L4_mz0/fortran/r24", "L4_mz0/fortran/r00b", "control/L4_mz0/r00/owner4"):
+            (root / extra).mkdir()
+            case(extra, "FAIL", "unplanned folder: " + extra)
+            (root / extra).rmdir()
         case("biased contribution", "FAIL", "Ener: .*above 4", on("Ener_scal", scaled(1.02)), philox)
         for name in ("Ener_scal", "Pot_scal"):
             case("lost owner, numerator only, one bin of " + name, "FAIL", "pooled value",

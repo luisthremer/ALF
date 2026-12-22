@@ -1,6 +1,6 @@
 #  Copyright (C) 2026 The ALF project. GPL v3 or later; see LICENSE and LICENSES/LicenseRef-ALF-additional-terms.txt.
 """B14 (#376) acquisition and B16 table. Each session occupies a new folder under --keep.
-Run controls, cpu, initial, device and ensemble, then report. --rehearse omits real offload and cannot earn credit.
+Declare inputs separately before controls, cpu, initial, device and ensemble, then report. --rehearse omits real offload and cannot earn credit.
 """
 import argparse
 import contextlib
@@ -8,6 +8,7 @@ import json
 import os
 import platform
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -15,6 +16,7 @@ import traceback
 from pathlib import Path
 
 import restart_matrix as matrix
+import science_build as build
 import science_device as device
 import science_exact as exact
 import science_plan as plan
@@ -32,6 +34,8 @@ ROOT = Path(__file__).resolve().parents[2]
 
 def catalog(phase):
     """Key -> generator, driver, positional arguments, acceptance items, device step."""
+    if phase == "trial":
+        return {k: v for k, v in catalog("device").items() if v["step"] == 5}
     rows = {}
 
     def add(key, driver, params, items, step=0):
@@ -102,10 +106,12 @@ def dispatch(args, root, row, diag=False):
     driver, rng, params = row["driver"], row["rng"], row["args"]
     if driver == "cohort":
         binary, mpi = args.cpu / "Prog/ALF.out", args.mpi / "Prog/ALF.out"
+        cohort = root / runner.DRY if args.rehearse else root
+        shutil.copytree(args.keep / "declaration/cohort", cohort, dirs_exist_ok=True)
+        require(cohort_hashes(cohort) == args.frozen["cohort"], "changed cohort copy")
         if args.rehearse:
             result = runner.rehearse(args.repo, binary, mpi, root)
         else:
-            runner.make_ledger(args.repo, binary, mpi, root, args.commit, args.compiler, required=args.require_merged)
             runner.run_cells(args.repo, binary, root)
             runner.controls(args.repo, binary, root)
             ledger = root / "ledger.json"
@@ -174,7 +180,8 @@ def offload(info):
         raise Infrastructure("no observed device kernel")
 
 
-def rtx():
+def rtx(ended=None, expected=None):
+    """Only a just-reaped child gets a bounded accounting delay. Never launch while busy."""
     def query(field):
         try:
             return subprocess.check_output(["nvidia-smi", "--query-" + field, "--format=csv,noheader,nounits"],
@@ -182,30 +189,45 @@ def rtx():
         except (OSError, subprocess.SubprocessError) as exc:
             raise Infrastructure(str(exc)) from exc
 
-    card = query("gpu=name,uuid,driver_version,utilization.gpu")
-    if (not card.split(",")[0].endswith("RTX 4060") or "\n" in card or query("compute-apps=pid") or card.split(",")[-1].strip() != "0"):
-        raise Infrastructure(f"wrong, unreadable or busy GPU {card}")
-    return card
+    until = time.monotonic() + 2.0
+    while True:
+        card = query("gpu=name,uuid,driver_version,utilization.gpu")
+        pids = query("compute-apps=pid").splitlines()
+        fields = [v.strip() for v in card.split(",")]
+        if ("\n" in card or len(fields) != 4 or not fields[0].endswith("RTX 4060")
+                or not fields[1].startswith("GPU-") or not re.fullmatch(r"[0-9.]+", fields[2])
+                or not re.fullmatch(r"\d{1,3}", fields[3]) or int(fields[3]) > 100):
+            raise Infrastructure(f"wrong or unreadable GPU {card}")
+        idle = ", ".join(fields[:3] + ["0"])
+        if expected is not None and idle != expected:
+            raise Infrastructure("GPU identity changed")
+        expected = idle
+        if pids and (ended is None or pids != [str(ended)]):
+            raise Infrastructure(f"foreign or unreadable GPU process list {pids}")
+        if ended is not None and time.monotonic() >= until:
+            raise Infrastructure(f"GPU did not settle {card} {pids}")
+        if not pids and fields[3] == "0":
+            return idle
+        if ended is None:
+            raise Infrastructure(f"busy GPU {card}")
+        time.sleep(0.1)
 
 
 def configure(args):
     args.repo = ROOT
-    for name in ("cpu", "mpi", "h5", "mh", "dev", "dh"):
+    for name in build.BUILDS:
         setattr(args, name, args.builds.resolve() / name)
     args.guard = None
-    args.target = args.phase
-    if args.phase in ("cpu", "initial", "device"):
+    args.target = "device" if args.phase == "trial" else args.phase
+    if args.target in ("cpu", "initial", "device"):
         probe = (args.cpu if args.phase == "cpu" else args.dev) / "testsuite/check"
         paths = (probe / "Lowrank.tests/walkers-seed-layout", probe / "GPU.tests/resident-seed-layout")
         args.seed_probe = next(p for p in paths if p.is_file())
-        args.layout = ref.seed_layout(args.seed_probe)
-        if args.phase != "device":
-            args.reader = matrix.review_reader(args.decoder)
 
 
 def pins(args):
     files = []
-    builds = ("dev", "dh") if args.phase in ("initial", "device") else ("cpu", "mpi", "h5", "mh")
+    builds = ("dev", "dh") if args.phase in ("initial", "device", "trial") else ("cpu", "mpi", "h5", "mh")
     if args.phase == "controls":
         builds += ("dev", "dh")
     if args.phase == "ensemble":
@@ -221,16 +243,27 @@ def pins(args):
             files.append(base / "testsuite/check/GPU.tests/resident-reverse")
     if hasattr(args, "seed_probe"):
         files.append(args.seed_probe)
-    if hasattr(args, "reader"):
-        files.append(args.decoder)
-    if args.phase in ("cpu", "initial", "device"):
+    if args.phase in ("cpu", "initial"):
+        files.append(args.decoder.resolve())
+    if args.phase in ("cpu", "initial", "device", "trial"):
         files.append(Path(matrix.v2.h5tool()).resolve())
     if not args.rehearse:
         for repo in [args.repo] + [getattr(args, b) for b in builds]:
             git = runner.real_git(repo)
             runner.check_tree(git, args.commit)
             runner.merged(git, args.commit, args.require_merged)
-    return {str(p): runner.sha(p) for p in files}
+    pinned = {str(p): runner.sha(p) for p in files}
+    for name in builds:
+        base = getattr(args, name)
+        if not args.rehearse:
+            path = base.parent / (name + "-build.json")
+            receipt = json.loads(path.read_text())
+            require(receipt == build.receipt(base, args.commit, args.target == "device"),
+                    f"{base}: stale binary or wrong build")
+            pinned[str(path)] = runner.sha(path)
+        if args.phase == "controls":
+            pinned.update(build.inventory(base))
+    return pinned
 
 
 def scripts():
@@ -240,7 +273,107 @@ def scripts():
     return {str(p.relative_to(ROOT)): runner.sha(p) for p in sorted(files)}
 
 
+CPU_PHASES = ("controls", "cpu", "initial", "ensemble")
+
+
+def cohort_hashes(root):
+    paths = [root / "ledger.json"] if (root / "ledger.json").is_file() else []
+    paths.extend(p for p in (root / "inputs").rglob("*") if p.is_file())
+    return {str(p.relative_to(root)): runner.sha(p) for p in sorted(paths)}
+
+
+def phase_plan(args):
+    trial = args.phase == "trial"
+    return dict(phase=args.phase, commit=args.commit, require_merged=args.require_merged,
+                compiler=args.compiler, host=platform.node(), rehearsal=args.rehearse or trial,
+                files=pins(args), scripts=scripts(), rows=catalog(args.phase), seeds=seed_book(args.rehearse or trial))
+
+
+def declaration(args):
+    """Verify the published CPU package on both machines, including before the first controls."""
+    root = args.keep / "declaration"
+    path = root / "manifest.json"
+    require(path.is_file() and runner.sha(path) == args.freeze, "missing or changed declaration")
+    frozen = json.loads(path.read_text())
+    require(frozen["commit"] == args.commit and frozen["require_merged"] == args.require_merged
+            and frozen["rehearsal"] is args.rehearse, "wrong declaration")
+    require("ledger.json" in frozen["cohort"] and cohort_hashes(root / "cohort") == frozen["cohort"],
+            "changed cohort ledger or inputs")
+    if not args.rehearse:
+        git = runner.real_git(root)
+        require(re.fullmatch("[0-9a-f]{40}", args.declaration or "") and
+                Path(git("rev-parse", "--show-toplevel")) == root, "need dedicated declaration commit")
+        runner.check_tree(git, args.declaration)
+        tracked = set(git("ls-files", "-z").split("\0"))
+        require({"manifest.json", *("cohort/" + p for p in frozen["cohort"])} <= tracked,
+                "uncommitted ledger or inputs")
+    return frozen
+
+
+def declare(args):
+    """Write all pins before any seed probe, ALF, or CTest. Never refresh an existing declaration."""
+    device_site = args.phase == "declare-device"
+    if device_site:
+        require(not args.rehearse, "no device in rehearsal")
+        declaration(args)
+        path = args.keep / "rtx.json"
+        phases = ("device", "trial")
+        frozen = dict(freeze=args.freeze, declaration=args.declaration)
+    else:
+        root = args.keep / "declaration"
+        root.mkdir(parents=True)
+        path = root / "manifest.json"
+        phases = CPU_PHASES
+        frozen = dict(commit=args.commit, require_merged=args.require_merged, rehearsal=args.rehearse)
+    frozen["plans"] = {}
+    for phase in phases:
+        args.phase = phase
+        configure(args)
+        frozen["plans"][phase] = phase_plan(args)
+        if hasattr(args, "seed_probe"):
+            del args.seed_probe
+    if not device_site:
+        runner.make_ledger(args.repo, args.cpu / "Prog/ALF.out", args.mpi / "Prog/ALF.out", root / "cohort",
+                           args.commit, args.compiler, required=args.require_merged, rehearsal=args.rehearse)
+        frozen["cohort"] = cohort_hashes(root / "cohort")
+    matrix.write_json(path, frozen)
+    print(runner.sha(path), path)
+
+
+def frozen_phase(args, phase):
+    if phase in ("device", "trial"):
+        path = args.keep / "rtx.json"
+        require(runner.sha(path) == args.device_sha256, "wrong device declaration")
+        frozen = json.loads(path.read_text())
+        require(frozen["freeze"] == args.freeze and frozen["declaration"] == args.declaration, "wrong CPU package")
+    else:
+        frozen = args.frozen
+    return frozen["plans"][phase]
+
+
+def check_binaries(args, row):
+    """Recheck the declared files used by this row, including helper programs invoked by CTest."""
+    for name, digest in args.pinned.items():
+        path = Path(name)
+        if row["driver"] == "ctest" and getattr(args, row["args"][0]) not in path.parents:
+            continue
+        if not path.is_file() or runner.sha(path) != digest:
+            raise Infrastructure(f"stale or foreign binary/input {path}")
+
+
+def check_launches(root, files, commit):
+    for path in root.rglob("launch.json"):
+        launch = json.loads(path.read_text())
+        argv = launch["argv"]
+        binary = argv[-2] if argv[-1] == "next" else argv[-1]
+        require(files.get(binary) == launch["binary"], f"undeclared binary {binary}")
+        if commit and json.loads((path.parent / "exit.json").read_text())["status"] == 0:
+            runner.analysis.check_commit((path.parent / "info").read_text(), commit)
+
+
 def run_row(args, directory, key, row, diag=False):
+    if hasattr(args, "pinned"):
+        check_binaries(args, row)
     root = directory / key
     root.mkdir()
     error = None
@@ -252,6 +385,11 @@ def run_row(args, directory, key, row, diag=False):
         except Exception as exc:
             traceback.print_exc()
             error = f"{type(exc).__name__}: {exc}"
+    if hasattr(args, "pinned"):
+        try:
+            check_launches(root, args.pinned, args.commit)
+        except (ValueError, KeyError, OSError) as exc:
+            raise Infrastructure(str(exc)) from exc
     result = dict(key=key, passed=error is None, reason=error, diagnostic=diag,
                   files={str(f.relative_to(root)): runner.sha(f) for f in root.rglob("*") if f.is_file()})
     matrix.write_json(root / "result.json", result)
@@ -268,26 +406,43 @@ def seed_book(rehearse):
     return {key: dict(lines=ids, seeds=[seeds[i-1] for i in ids]) for key, ids in lines.items()}
 
 
+def control_group(args, directory, rows):
+    return [key for key, row in rows.items() if not run_row(args, directory, key, row)]
+
+
 def acquire(args):
-    gpu = args.phase == "device"
+    with contextlib.ExitStack() as resources:
+        return acquire_phase(args, resources)
+
+
+def acquire_phase(args, resources):
+    args.frozen = declaration(args)
+    declared = frozen_phase(args, args.phase)
+    configure(args)
+    actual = phase_plan(args)
+    require(actual == declared, "changed binary, host, or phase declaration")
+    args.pinned = declared["files"]
+    trial = args.phase == "trial"
+    gpu = args.target == "device"
     if gpu:
         import fcntl
         require(not args.rehearse and args.lock and os.environ.get("OMP_TARGET_OFFLOAD") == "MANDATORY",
                 "device acquisition requires the manager's lock and mandatory offload")
         require("25.5" in args.compiler and "cc89" in args.compiler, "planned NVHPC 25.5 cc89 build")
         require(not any("NOTIFY" in k for k in os.environ), "disable NOTIFY")
-        lock = args.lock.open("a")
+        lock = resources.enter_context(args.lock.open("a"))
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         card = rtx()
-    configure(args)
+    if hasattr(args, "seed_probe"):
+        args.layout = ref.seed_layout(args.seed_probe)
+        if not gpu:
+            args.reader = matrix.review_reader(args.decoder)
     directory = args.keep / args.phase
     directory.mkdir(parents=True)
     rows = catalog(args.phase)
-    metadata = dict(phase=args.phase, command=sys.argv, commit=args.commit, require_merged=args.require_merged,
-                    compiler=args.compiler, host=platform.node(), rehearsal=args.rehearse, files=pins(args),
-                    scripts=scripts(), rows=rows, seeds=seed_book(args.rehearse), start=time.time())
+    metadata = dict(**actual, command=sys.argv, start=time.time(), freeze=args.freeze, declaration=args.declaration)
     if gpu:
-        metadata.update(gpu=card, offload="MANDATORY", lock=str(args.lock.resolve()), limits=LIMITS)
+        metadata.update(device_sha256=args.device_sha256, gpu=card, offload="MANDATORY", lock=str(args.lock.resolve()), limits=LIMITS)
     matrix.write_json(directory / "plan.json", metadata)
     problems = []
     failed = []
@@ -299,19 +454,29 @@ def acquire(args):
         offload(info)
         observed = True
 
+    if args.rehearse and args.phase == "controls":
+        # Separate build trees. One serial job alongside at most four MPI ranks.
+        from concurrent.futures import ProcessPoolExecutor
+        mpi = {k: rows[k] for k in ("mpi", "mh")}
+        serial = {k: rows[k] for k in ("dev", "dh", "h5", "fock", "cpu")}
+        require(set(mpi) | set(serial) == rows.keys(), "control inventory")
+        with ProcessPoolExecutor(max_workers=1) as pool:
+            other = pool.submit(control_group, args, directory, mpi)
+            problems = control_group(args, directory, serial) + other.result()
     args.offload = observe
 
-    def guard():
+    def guard(ended=None):
         if time.monotonic() > deadline:
             raise Infrastructure(f"S{step} timeout")
-        if rtx() != metadata["gpu"]:
-            raise Infrastructure("GPU identity changed")
+        rtx(ended, metadata["gpu"])
         seconds = deadline - time.monotonic()
         if seconds <= 0:
             raise Infrastructure(f"S{step} timeout")
         return seconds
 
     for key, row in rows.items():
+        if args.rehearse and args.phase == "controls":
+            continue
         if gpu and row["step"] != step:
             if step != -1:
                 guard()
@@ -322,9 +487,15 @@ def acquire(args):
             args.guard = guard
         if not run_row(args, directory, key, row):
             problems.append(key)
-            if gpu and (row["driver"] != "ring" or row["args"][1]):
+            if gpu and not trial and (row["driver"] != "ring" or row["args"][1]):
                 failed.append(key)
-    if gpu:
+    if trial:
+        guard()
+        count = sum(1 for _ in directory.rglob("launch.json"))
+        elapsed = time.monotonic() - (deadline - LIMITS[5])
+        print(f"NOT-DATA S5 {elapsed:.3f}s {count} launches", flush=True)
+        require(observed and count == 864 and elapsed <= LIMITS[5], "incomplete S5 trial")
+    elif gpu:
         guard()
         step = 6
         deadline = time.monotonic() + LIMITS[step]
@@ -394,6 +565,21 @@ def paired(rows):
     return pairs
 
 
+def reduced_failure(root, row, reason):
+    """Only mark completed statistical decisions. Missing evidence and harness failures stay distinct."""
+    if row["driver"] == "ring":
+        return reason.startswith("ValueError: ring outside predeclared band ")
+    if row["driver"] == "cohort":
+        return reason == "ValueError: NOT-DATA INSUFFICIENT PRECISION"
+    if row["driver"] != "exact" or row["items"] == [10, 15] or row["args"][0] in ("free", "mu", "beta"):
+        return False
+    if reason != f'ValueError: {row["args"][0]} exited 1, see stdout and stderr':
+        return False
+    lines = (root / "stdout").read_text().splitlines()
+    return bool(lines and not (root / "stderr").read_bytes() and
+                (lines[-1] == "FAIL" or lines[-1].endswith(": NOT DETECTED")))
+
+
 def table(root, rows, rehearsal, diagnostics):
     """B16 uses the complete inventory. Diagnostic successes never enter the default totals."""
     failures = {name: [] for name in ("missing", "stream", "trajectory", "numerical", "other")}
@@ -411,7 +597,7 @@ def table(root, rows, rehearsal, diagnostics):
     bad = False
     with (root / (label + ".tsv")).open("x") as out:
         print("mode", "item", "name", "evidence", "planned", "attempted", "passed", "failed", "missing",
-              "unsupported", "status", sep="\t", file=out)
+              "unsupported", *(["reduced_stat_fail", "other_fail"] if rehearsal else []), "status", sep="\t", file=out)
         for i, name in enumerate(ITEMS, 1):
             part = [r for r in rows if i in r["items"]]
             attempted = sum(r["attempted"] for r in part)
@@ -421,8 +607,10 @@ def table(root, rows, rehearsal, diagnostics):
             matrix.write_json(root / evidence, dict(required=part, unsupported=limits))
             status = "PASS" if part and passed == len(part) else "FAIL"
             bad |= status == "FAIL"
+            reduced = sum(bool(r.get("reduced_stat_fail")) for r in part)
+            split = (reduced, attempted-passed-reduced) if rehearsal else ()
             fields = (f"A{i}", name, evidence, len(part), attempted, passed, attempted-passed,
-                      len(part)-attempted, len(limits), status)
+                      len(part)-attempted, len(limits), *split, status)
             print(label, *fields, sep="\t", file=out)
             print(*fields)
     return int(bad)
@@ -430,7 +618,12 @@ def table(root, rows, rehearsal, diagnostics):
 
 def report(args):
     rows, diagnostics = [], []
-    phases = ["controls", "cpu", "initial", "ensemble"]
+    phases = list(CPU_PHASES)
+    try:
+        args.frozen = declaration(args)
+    except (ValueError, OSError, KeyError, TypeError) as exc:
+        args.frozen = None
+        print("Invalid declaration", exc)
     if not args.rehearse:
         phases.append("device")
     invalid = (ValueError, KeyError, TypeError, OSError)
@@ -445,10 +638,23 @@ def report(args):
                     book["phase"] == phase and book["rehearsal"] == args.rehearse and book["commit"] == args.commit
                     and book["seeds"] == seed_book(args.rehearse) and book["scripts"] == scripts()
                     and book["require_merged"] == args.require_merged, "wrong ledger")
+            require(args.frozen is not None, "invalid declaration")
+            declared = frozen_phase(args, phase)
+            require(book["freeze"] == args.freeze and book["declaration"] == args.declaration and
+                    all(book[k] == v for k, v in declared.items()), "changed host, binaries or declaration")
+            if phase == "device":
+                require(book["device_sha256"] == args.device_sha256 and book["offload"] == "MANDATORY",
+                        "wrong device pins")
+            if phase == "ensemble":
+                cohort = root / "cohort"
+                if args.rehearse:
+                    cohort /= runner.DRY
+                require(cohort_hashes(cohort) == args.frozen["cohort"], "changed cohort copy")
             extra = ["diag-" + k for k in end["diagnostics"]]
             require(set(end["results"]) == set(wanted) | set(extra), "result inventory")
             for key in extra:
                 require(phase == "device" and key[5:] in wanted, "unexpected diagnostic")
+                check_launches(root / key, declared["files"], args.commit)
                 value = score(root, key, end["results"][key], diagnostic=True)
                 diagnostics.append(dict(key=key, passed=value["passed"], reason=value["reason"],
                                         file=f"device/{key}/result.json"))
@@ -456,17 +662,20 @@ def report(args):
             issue = str(exc) or "invalid ledger"
         for key, row in wanted.items():
             error = issue
+            reduced = False
             path = root / key / "result.json"
             if not error:
                 try:
+                    check_launches(root / key, declared["files"], args.commit)
                     value = score(root, key, end["results"][key])
                     require(value["passed"] is (key not in end["failed"]), "outcome disagrees with ledger")
                     if not value["passed"]:
                         error = value["reason"] or "failed"
+                        reduced = args.rehearse and reduced_failure(root / key, row, error)
                 except invalid as exc:
                     error = str(exc) or "invalid evidence"
             rows.append(dict(key=phase + "/" + key, items=row["items"], attempted=path.exists(), failure=error,
-                             file=str(path.relative_to(args.keep))))
+                             file=str(path.relative_to(args.keep)), reduced_stat_fail=reduced))
     rows.append(dict(key="independent-review", items=[17], attempted=False, failure="owner review outstanding",
                      file="independent-review"))
     return table(args.keep, rows, args.rehearse, diagnostics)
@@ -521,19 +730,24 @@ def controls():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("phase", choices=("controls", "cpu", "initial", "device", "ensemble", "report"))
+    parser.add_argument("phase", choices=(*CPU_PHASES, "declare", "declare-device", "device", "trial", "report"))
     parser.add_argument("--keep", type=Path, required=True)
     parser.add_argument("--builds", type=Path, default=Path.cwd())
     parser.add_argument("--decoder", type=Path, default=Path("decode.py"))
     parser.add_argument("--compiler")
     parser.add_argument("--lock", type=Path)
     parser.add_argument("--commit")
+    parser.add_argument("--declaration", help="published Git commit of the separate declaration repository")
+    parser.add_argument("--freeze", help="published SHA-256 of declaration/manifest.json")
+    parser.add_argument("--device-sha256", help="published SHA-256 of rtx.json")
     parser.add_argument("--require-merged", nargs=2, metavar=("B11", "B13"))
     parser.add_argument("--rehearse", action="store_true")
     args = parser.parse_args()
     args.keep = args.keep.resolve()
     require(args.rehearse or (args.commit and args.require_merged and args.compiler), "unsealed acquisition")
     require(not args.rehearse or not args.commit, "rehearsal cannot pin an evidence commit")
+    if args.phase in ("declare", "declare-device"):
+        return declare(args)
     if args.phase == "report":
         return report(args)
     return acquire(args)

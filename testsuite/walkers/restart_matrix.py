@@ -75,10 +75,16 @@ def checked(argv, path, *, refusal=None, timeout=180, guard=None, importing=Fals
     before = hashes(path)
     write_json(path / "launch.json", dict(argv=list(map(str, argv)), binary=runner.sha(argv[-1] if argv[-1] != "next"
                else argv[-2]), inputs=before, started=time.time()))
-    status = runner.command(argv, path, timeout)
-    write_json(path / "exit.json", dict(status=status, files=hashes(path), ended=time.time()))
     if guard:
-        guard()
+        status, pid = runner.command(argv, path, timeout, with_pid=True)
+        ended = time.time()
+        try:
+            guard(pid)
+        finally:
+            write_json(path / "exit.json", dict(status=status, pid=pid, files=hashes(path), ended=ended))
+    else:
+        status = runner.command(argv, path, timeout)
+        write_json(path / "exit.json", dict(status=status, files=hashes(path), ended=time.time()))
     output = "\n".join((path / name).read_text(errors="replace") for name in ("stdout", "stderr"))
     if refusal:
         require(isinstance(status, int) and status > 0 and refusal in output, f"{path}: expected {refusal}, rc={status}")
@@ -96,7 +102,9 @@ def checked(argv, path, *, refusal=None, timeout=180, guard=None, importing=Fals
         notices.add("Warning: Nt_sequential_end is smaller than Nt_sequential_start")
     bad = [line for line in output.splitlines() if runner.analysis.BAD_OUTPUT.search(line) and line.strip() not in notices]
     require(not bad, f"{path}: {bad[:2]}")
-    return (path / "info").read_text()
+    info = (path / "info").read_text()
+    runner.analysis.check_warnings(info, notices)
+    return info
 
 
 def inventory(path, owners, hdf, versioned):
@@ -232,7 +240,7 @@ class Run:
         self.mpi = args.mh if self.hdf else args.mpi
         if self.hdf:
             os.environ["ALF_H5TOOL"] = str(self.build / "testsuite/check/Prog.tests/restart-h5tool")
-        first = first or (1251 if args.rehearse else 101)
+        first = first or (1251 if args.rehearse or getattr(args, "phase", None) == "trial" else 101)
         seeds = plan.read_seeds(args.repo)
         self.ids = plan.ids(seeds, range(first, first + 4))
         self.perturb = (self.ids[0], seeds[first + 3], *self.ids[2:])
@@ -514,7 +522,8 @@ def incompatible(run, fault):
         require(all(a[0] != b[0] for a, b in zip(imported.states, source.states)), "import reused streams")
         run("resume-import", 4, ids=run.import_ids, previous=imported, edits=dict(NBin=1), words=True)
     else:
-        reason = "conflicts with the saved RNG" if fault == "rng" else "confout.manifest"
+        reason = "conflicts with the saved RNG" if fault == "rng" else (
+            "a file of the set named in confout.manifest is missing or changed: ")
         run("refuse", 2, previous=source, ranks=mpi, fault=fault, refusal=reason)
 
 

@@ -23,7 +23,8 @@ CONTROL_TOL = 1.e-10  # pooled one-owner / MPI control against the four-owner ru
 SWEEPS, EQUAL_COUNT, WRAP_SLICES = BINS * NSWEEP, 39 * BINS * NSWEEP, 40 * BINS * NSWEEP
 TAU_COUNT = {label: SWEEPS * ltau for label, ltau in LTAU.items()}
 USED_NOT_DATA = ((1, 8), (582, 589), (600, 695), (1000, 1095), (1100, 1107), (1201, 1232), (1241, 1245),
-                 (1251, 1259), (1261, 1261), (1271, 1286))  # seed lines already run in tests: never data
+                 (1251, 1259), (1261, 1261), (1271, 1286), (1301, 1309), (1401, 1404), (1501, 1514),
+                 (1531, 1546), (1601, 1984), (1991, 1994))
 
 
 def require(ok, message):
@@ -35,6 +36,13 @@ def read_seeds(repo):
     raw = (Path(repo) / "Scripts_and_Parameters_files/Start/seeds").read_bytes()
     require(hashlib.sha256(raw).hexdigest() == SEEDS_SHA256, "Start/seeds changed")
     return [int(x) for x in raw.split()]
+
+
+def settings(workload):
+    """P16, independent of the template and benchmark generator."""
+    side = SIDE[workload]
+    return dict(Mz=workload == "L4_mz0", Ltau=LTAU[workload], L1=side, L2=side, Beta=2., Dtau=.1,
+                Nwrap=10, Phi_X=0., ham_T=1., ham_chem=0., ham_U=4., Checkerboard=True, Symm=True)
 
 
 def cells():
@@ -68,7 +76,7 @@ def check_map(seeds, mapping):
     used = [s for _, by_id in mapping.values() for s in by_id]
     require(len(used) == len(set(used)), "a seed is used twice")
     forbidden = {seeds[n-1] for a, b in USED_NOT_DATA for n in range(a, b+1)}
-    require(not forbidden.intersection(used), "cohort overlaps test seeds")
+    require(not forbidden.intersection(used) and not any(900000000 <= s <= 900001919 for s in used), "cohort overlaps test seeds")
     require(len(set(seeds[:LAST_LINE])) == LAST_LINE, "first 581 seeds not distinct")
     require(not set(used) & set(seeds[:FIRST_LINE - 1]), "cohort overlaps the exact-test seeds")
 

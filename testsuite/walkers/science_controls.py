@@ -2,7 +2,10 @@
 """Negative controls on the B14 drivers, using only artificial files."""
 from pathlib import Path
 import tempfile
+import json
 import unittest
+from unittest.mock import patch
+from types import SimpleNamespace
 
 import science_plan as plan
 import science_run as runner
@@ -10,8 +13,160 @@ import science_v2 as decoder
 
 
 class Controls(unittest.TestCase):
+    def test_clean_build(self):
+        import science_build as build
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            (root / "Prog").mkdir()
+            (root / "Prog/ALF.out").touch()
+            with self.assertRaisesRegex(ValueError, "unbuilt"):
+                build.pristine(root, lambda *args: "Prog/ALF.out")
+
+    def test_frozen_inputs(self):
+        import science_suite as suite
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            (root / "inputs").mkdir()
+            data = root / "inputs/parameters"
+            data.write_text("ham_U=4")
+            saved = suite.cohort_hashes(root)
+            data.write_text("ham_U=2")
+            self.assertNotEqual(saved, suite.cohort_hashes(root))
+
+    def test_undeclared_phase(self):
+        import science_suite as suite
+        with tempfile.TemporaryDirectory() as work:
+            args = SimpleNamespace(keep=Path(work), phase="controls", rehearse=True,
+                                   commit=None, compiler="fixture", require_merged=None, builds=Path(work))
+            with self.assertRaisesRegex(ValueError, "declaration"):
+                suite.acquire(args)
+            self.assertFalse((args.keep / "controls").exists())
+
+    def test_stale_row(self):
+        import science_suite as suite
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            exe = root / "Prog/ALF.out"
+            exe.parent.mkdir()
+            exe.write_text("declared")
+            args = SimpleNamespace(cpu=root, pinned={str(exe): runner.sha(exe)})
+            exe.write_text("stale")
+            key = "fortran-exact-free"
+            with patch.object(suite, "dispatch") as launch:
+                with self.assertRaisesRegex(suite.Infrastructure, "binary"):
+                    suite.run_row(args, root, key, suite.catalog("cpu")[key])
+                launch.assert_not_called()
+
+    def test_declaration_commit(self):
+        import science_suite as suite
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work).resolve() / "declaration"
+            (root / "cohort").mkdir(parents=True)
+            data = root / "cohort/ledger.json"
+            data.write_text("{}")
+            path = root / "manifest.json"
+            path.write_text(json.dumps(dict(commit="b"*40, require_merged=list(runner.REQUIRED), rehearsal=False,
+                                            cohort=suite.cohort_hashes(data.parent))))
+            args = SimpleNamespace(keep=root.parent, commit="b"*40, require_merged=list(runner.REQUIRED),
+                                   rehearse=False, declaration="a"*40, freeze=runner.sha(path))
+            files = ["manifest.json"]
+            def git(*cmd):
+                if cmd[0] == "ls-files":
+                    return "\0".join(files)
+                if cmd[0] == "status":
+                    return ""
+                return str(root) if cmd[1] == "--show-toplevel" else "a"*40
+            with patch.object(runner, "real_git", return_value=git):
+                with self.assertRaisesRegex(ValueError, "uncommitted"):
+                    suite.declaration(args)
+                files.append("cohort/ledger.json")
+                suite.declaration(args)
+                data.write_text("changed")
+                with self.assertRaisesRegex(ValueError, "changed cohort"):
+                    suite.declaration(args)
+
+    def test_manifest_message(self):
+        import restart_matrix as matrix
+        def run(*args, **kw):
+            if "refusal" in kw:
+                self.assertIn("confout.manifest is missing or changed:", kw["refusal"])
+        for fault in ("swap", "damage"):
+            with self.subTest(fault=fault):
+                matrix.incompatible(run, fault)
+
+    def test_settling(self):
+        import science_suite as suite
+        card = "NVIDIA GeForce RTX 4060, GPU-1, 555, "
+        idle = card + "0"
+        with patch.object(suite.subprocess, "check_output", side_effect=[card+"7", "12", idle, ""]):
+            self.assertEqual(suite.rtx(ended=12), idle)
+        for busy, pid, ended in ((idle, "13", 12), (idle, "12\n13", 12), (card+"9", "", None),
+                                 (card+"N/A", "", 12), (idle, "N/A", 12)):
+            with self.subTest(pid=pid), patch.object(suite.subprocess, "check_output", side_effect=[busy, pid]):
+                with self.assertRaises(suite.Infrastructure):
+                    suite.rtx(ended=ended)
+        with patch.object(suite.subprocess, "check_output", side_effect=[card+"1", ""]), \
+                patch.object(suite.time, "monotonic", side_effect=[0., 3., 3., 3.]):
+            with self.assertRaises(suite.Infrastructure):
+                suite.rtx(ended=12)
+
+    def test_guard_failure_preserves_exit(self):
+        import science_suite as suite
+        seen = []
+        def guard(ended=None):
+            if ended is not None:
+                seen.append(ended)
+                raise suite.Infrastructure("foreign GPU process")
+            return 10
+        with tempfile.TemporaryDirectory() as work:
+            folder = Path(work)
+            with self.assertRaisesRegex(suite.Infrastructure, "foreign GPU"):
+                suite.matrix.checked(["/usr/bin/true"], folder, guard=guard)
+            record = json.loads((folder / "exit.json").read_text())
+            self.assertEqual(seen, [record["pid"]])
+            self.assertEqual(record["status"], 0)
+
+    def test_trial(self):
+        import science_suite as suite
+        rows = suite.catalog("trial")
+        self.assertEqual(rows, {k:v for k,v in suite.catalog("device").items() if v["step"] == 5})
+        self.assertEqual(len(rows), 48)
+        self.assertEqual(suite.LIMITS[5], 900)
+
+    def test_trial_failure_kept_without_diagnostics(self):
+        import os
+        import science_suite as suite
+        import io
+        from contextlib import ExitStack, redirect_stdout
+        rows = suite.catalog("trial")
+        failed = next(iter(rows))
+
+        def trial_row(args, directory, key, row):
+            (directory / key).mkdir()
+            (directory / key / "result.json").write_text("{}")
+            args.offload("mock")
+            return key != failed
+
+        with tempfile.TemporaryDirectory() as work, ExitStack() as stack:
+            root = Path(work)
+            args = SimpleNamespace(phase="trial", keep=root, builds=root, lock=root / "lock",
+                                   compiler="25.5 cc89", freeze="", declaration="", device_sha256="", rehearse=False)
+            stack.enter_context(redirect_stdout(io.StringIO()))
+            stack.enter_context(patch.dict(os.environ, {"OMP_TARGET_OFFLOAD": "MANDATORY"}, clear=True))
+            stack.enter_context(patch.object(Path, "rglob", return_value=range(864)))
+            stack.enter_context(patch.object(suite, "run_row", side_effect=trial_row))
+            stack.enter_context(patch.object(suite, "configure", side_effect=lambda a: setattr(a, "target", "device")))
+            for name in ("declaration", "rtx", "offload", "pins", "scripts", "phase_plan", "frozen_phase"):
+                result = dict(files={}, scripts={}) if name in ("phase_plan", "frozen_phase") else {}
+                stack.enter_context(patch.object(suite, name, return_value=result))
+            self.assertEqual(suite.acquire(args), 1)
+            end = json.loads((root / "trial/end.json").read_text())
+            self.assertEqual(end["failed"], [failed])
+            self.assertEqual(end["diagnostics"], [])
+            self.assertEqual(set(end["results"]), set(rows))
+
     def test_used(self):
-        for line in (1100, 1107, 1201, 1259, 1261):
+        for line in (1100, 1107, 1201, 1259, 1261, 1309, 1401, 1514, 1546, 1984, 1994):
             with self.subTest(line=line):
                 self.assertTrue(any(a <= line <= b for a, b in plan.USED_NOT_DATA))
 
@@ -128,6 +283,7 @@ class Controls(unittest.TestCase):
             self.assertEqual(len(lines), 18)
             self.assertTrue(all(line.endswith("FAIL") for line in lines[1:]))
             self.assertIn("unsupported", lines[0])
+            self.assertIn("reduced_stat_fail", lines[0])
             self.assertIn("missing", json.loads((folder / "failures.json").read_text()))
             self.assertEqual(suite.category("ValueError: stream corruption: next draws"), "stream")
             self.assertEqual(suite.category("ValueError: trajectory divergence: fields"), "trajectory")
