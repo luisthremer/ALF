@@ -66,17 +66,21 @@ module linalg_mod
        &    la_dev_zunmqr_if, la_dev_zqrpp_if, la_dev_call_if
 
   public :: la_zgemm_batch, la_ztrsm_batch, la_zgeqrf_batch, la_zgetrf_batch, la_zgetri_batch
-  public :: la_batch_workspace, la_batch_reserve, la_batch_available
+  public :: la_batch_workspace, la_batch_reserve, la_batch_available, la_decompose_q_members
   integer, parameter, public :: LA_BATCH_INVALID=-2, LA_BATCH_UNAVAILABLE=-1, LA_BATCH_EMPTY=0
   integer, parameter, public :: LA_BATCH_SINGLE=1, LA_BATCH_HOST=2, LA_BATCH_GROUP=3
 
   abstract interface
-    integer(int64) function batch_workspace_if(count)
+    integer(int64) function batch_workspace_if(count,n,doubled_qr)
       import :: int64
       integer, intent(in) :: count
+      integer, optional, intent(in) :: n
+      logical, optional, intent(in) :: doubled_qr
     end function
-    subroutine batch_reserve_if(count)
+    subroutine batch_reserve_if(count,n,doubled_qr)
       integer, intent(in) :: count
+      integer, optional, intent(in) :: n
+      logical, optional, intent(in) :: doubled_qr
     end subroutine
     subroutine batch_gemm_if(ta,tb,m,n,k,alpha,a,lda,sa,b,ldb,sb,beta,c,ldc,sc,count,method)
       import :: int64
@@ -191,6 +195,8 @@ module linalg_mod
     procedure(la_dev_zgetri_if),   pointer, nopass :: getri => null()
     procedure(la_dev_zgeqrf_if),   pointer, nopass :: geqrf => null()
     procedure(la_dev_zunmqr_if),   pointer, nopass :: unmqr => null()
+    ! Optional width-one operation for forming the new U of each resident member.
+    procedure(la_dev_zunmqr_if),   pointer, nopass :: decompose_unmqr => null()
     procedure(la_dev_zqrpp_if),    pointer, nopass :: qrpp => null()
     procedure(la_dev_call_if),     pointer, nopass :: sync => null()
     procedure(la_dev_call_if),     pointer, nopass :: finalize => null()
@@ -219,6 +225,7 @@ module linalg_mod
   procedure(la_dev_zgetri_if), pointer :: dev_zgetri => null()
   procedure(la_dev_zgeqrf_if), pointer :: dev_zgeqrf => null()
   procedure(la_dev_zunmqr_if), pointer :: dev_zunmqr => null()
+  procedure(la_dev_zunmqr_if), pointer :: dev_decompose_unmqr => null()
   procedure(la_dev_zqrpp_if), pointer :: dev_zqrpp => null()
   procedure(la_dev_call_if), pointer :: dev_sync => null()
   procedure(la_dev_call_if), pointer :: dev_finalize => null()
@@ -240,6 +247,7 @@ contains
     dev_zgetri => table%getri
     dev_zgeqrf => table%geqrf
     dev_zunmqr => table%unmqr
+    dev_decompose_unmqr => table%decompose_unmqr
     dev_zqrpp => table%qrpp
     dev_sync => table%sync
     dev_finalize => table%finalize
@@ -410,23 +418,59 @@ contains
     end subroutine merge_sort
   end subroutine la_qrpp_order
 
+  !> @brief Apply Q to mapped identity matrices using the individual device operation.
+  !> @details Unless the backend requests this, leave C untouched for the compact group
+  !> reflector. Once selected, a missing mapping or a solver error fails that member.
+  subroutine la_decompose_q_members(n,count,a,tau,c,work,selected,failed)
+    integer, intent(in) :: n,count
+    complex(kind=kind(0.d0)), intent(in) :: a(n,n,count),tau(n,count)
+    complex(kind=kind(0.d0)), intent(inout) :: c(n,n,count),work(*)
+    logical, intent(out) :: selected
+    integer, intent(out) :: failed
+    integer :: w,info
+    selected=associated(dev_decompose_unmqr)
+    failed=0
+    if (.not.selected) return
+    do w=1,count
+       failed=w
+       if (.not.dev_decompose_unmqr('L','N',n,n,n,a(1,1,w),n,tau(1,w),c(1,1,w),n,work,n*n,info)) return
+       if (info/=0) return
+    enddo
+    failed=0
+  end subroutine la_decompose_q_members
+
   !> @brief Backend work required by the batched calls, in device bytes.
-  !> @details Includes status and address lists, excluding caller-owned numerical arrays.
-  integer(int64) function la_batch_workspace(count) result(bytes)
+  !> @details Supply the matrix order and whether QR also factors blocks of order 2*n.
+  !> Backends with only address lists and status words need just the count.
+  !> Exclude caller-owned numerical arrays.
+  integer(int64) function la_batch_workspace(count,n,doubled_qr) result(bytes)
     integer, intent(in) :: count
+    integer, optional, intent(in) :: n
+    logical, optional, intent(in) :: doubled_qr
     bytes=0
     if (count<0 .or. count>huge(0)/2) then
        bytes=-1
-    else if (associated(dev_batch_workspace)) then
-       bytes=dev_batch_workspace(count)
+       return
+    endif
+    if (count==0) return
+    if (present(n)) then
+       if (n<1) then
+          bytes=-1
+          return
+       endif
+    endif
+    if (associated(dev_batch_workspace)) then
+       bytes=dev_batch_workspace(count,n,doubled_qr)
     endif
   end function
 
   !> @brief Prepare the backend for up to count simultaneous matrices.
   !> @details The context owns the work until la_device_finalize.
-  subroutine la_batch_reserve(count)
+  subroutine la_batch_reserve(count,n,doubled_qr)
     integer, intent(in) :: count
-    if (count>0 .and. associated(dev_batch_reserve)) call dev_batch_reserve(count)
+    integer, optional, intent(in) :: n
+    logical, optional, intent(in) :: doubled_qr
+    if (count>0 .and. associated(dev_batch_reserve)) call dev_batch_reserve(count,n,doubled_qr)
   end subroutine
 
   !> @brief The installed device backend implements the whole batch interface.

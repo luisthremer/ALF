@@ -356,6 +356,11 @@ Program test_group_tau
   If (mode=='mixed-four') Call require(all(stats%branches==blocks*width/2),'mixed branches')
   Call require(stats%bytes==blocks*width*(3*12*Ndim+2*(4+32)+9*8)+Sync_bytes(SYNC_RUN,'batch address lists')+ &
        & Sync_bytes(SYNC_RUN,'batch factor status'),'counted traffic')
+#ifdef ALF_LA_ONEMKL
+  ! Each member sends just its LU and inverse statuses. No device pointer lists.
+  Call require(Sync_bytes(SYNC_RUN,'batch factor status')==8_int64*blocks*width,'LU and inverse status bytes')
+  Call require(Sync_bytes(SYNC_RUN,'batch address lists')==0,'unexpected pointer list')
+#endif
   Call require(imaginary>1.d-4 .and. gap<tol,'precision or complex test')
   Write(*,'(a,6i8)') 'width nfe samples CGR branches ',width,N_FL_eff,samples,blocks,stats%branches
   Write(*,'(a,5es12.4)') 'host GT0 G0T G00 GTT precision ',diff,gap

@@ -337,10 +337,14 @@ against the cursor. Restore both as recorded. The next word depends on `K,C,p` a
   every backend. Continuation uses the saved generator and complete state. Fail on conflict or
   incompatible inventories before advancing any owner. A generator request never implies an import.
   For Philox, `Philox_check` checks the field types, model description, update scheme and
-  backend. CPU builds support types 1 to 3, sequential and global moves, Langevin, HMC,
-  global MALA, tempering and parallel parameter sets. Sequential and global-tau MALA are
-  refused. The device path in serial `GPU=host` and `GPU=nvidia` builds allows discrete
-  fields and plain sequential sweeps at finite temperature. See
+  backend. CPU builds and individual walkers with `GPU=host` support types 1 to 4, MPI,
+  tempering and parallel parameter sets, projector, Propose_S0, sequential, global and
+  global-tau moves, Langevin, HMC and global MALA. Sequential and global-tau MALA use
+  host sweeps, so strict device coverage still refuses them. For Philox with
+  sequential sweeps and device forces, HMC or global MALA rebuilds the stack at the first
+  sweep of each bin so restart and uninterrupted proposals see the same inputs.
+  Resident groups and the `GPU=nvidia` device path require a serial build and plain
+  sequential sweeps at finite temperature. See
   `testsuite/Prog.tests/restart_philox.py` for the whole-run checks. Whole runs with
   Philox on a real GPU have yet to be tested.
   An import into Philox refuses only the key of its direct source; no list of ancestors is stored. The user

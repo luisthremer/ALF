@@ -91,7 +91,8 @@ Module qmc_setup_mod
   Use measure_mod, only: Measure_declare_settings
   Use lowrank_update_mod, only: Lowrank_init, Lowrank_declare_settings
   Use accel_coverage_mod, only: Coverage_reset, Coverage_write_host_build
-  Use accel_config_mod, only: Accel_get_log, Accel_limit, Accel_check, Accel_get_str, Accel_get_int, Accel_write_info, Accel_declare_real, ACCEL_STABLE
+  Use accel_config_mod, only: Accel_backend_tag, Accel_get_log, Accel_limit, Accel_check, Accel_get_str, &
+       &                      Accel_get_int, Accel_write_info, Accel_declare_real, ACCEL_STABLE
   Use cgr1_mod, only: Cgr_declare_settings, Cgr_apply_settings
   Use householder_qr_mod, only: Householder_qr_declare_settings
   Use stabilisation_mod, only: Stab_declare, Stab_pick
@@ -563,26 +564,38 @@ Module qmc_setup_mod
       Logical, intent(in) :: described
       Character(*), intent(out) :: refusal
       Integer :: i
-      Logical :: continuous
+      Logical :: continuous, dynamics, individual, type_four
 
+      type_four = .false.
       refusal = ''
-      continuous = get_Langevin() .or. get_HMC() .or. get_Global_MALA_moves()
+      dynamics = get_Langevin() .or. get_HMC() .or. get_Global_MALA_moves()
+      continuous = dynamics
       Do i = 1, N_op
          If (Op_V(i,1)%type==3) continuous = .true.
-         If (refusal=='' .and. Op_V(i,1)%type/=1 .and. Op_V(i,1)%type/=2 .and. Op_V(i,1)%type/=3) &
-              & refusal = 'Philox is not tested with fields of type 4'
+         If (Op_V(i,1)%type==4) type_four = .true.
+         If (Op_V(i,1)%type<1 .or. Op_V(i,1)%type>4) refusal = 'Philox requires field types 1 to 4'
       Enddo
-      If (refusal=='' .and. (get_Sequential_MALA() .or. get_Global_tau_MALA_moves())) &
-           & refusal = 'Philox is not tested with sequential or global-tau MALA moves'
       If (refusal=='' .and. Device_gpu_build()) then
          If (Accel_limit('philox', refusal)) then
             return                          ! the backend's own reason
-         Else If (continuous) then
-            refusal = 'Philox is not tested with continuous fields or updates in GPU builds'
+         Endif
+         ! Individual walkers draw from their host streams, including Gaussian pairs.
+         ! Only resident groups request Philox windows on target. Keep real backend limits.
+         individual = Accel_backend_tag()=='HOST' .and. .not.Device_resident_requested()
+         If (type_four .and. .not.individual) then
+            refusal = 'Philox is not tested with fields of type 4 on this GPU path'
+         Else If ((get_Sequential_MALA() .or. get_Global_tau_MALA_moves()) .and. .not.individual) then
+            refusal = 'Philox is not tested with sequential or global-tau MALA moves on this GPU path'
+         Else If (continuous .and. .not.individual) then
+            refusal = 'Philox is not tested with continuous fields or updates in GPU builds on this path'
          Else If (.not.Accel_get_log('gpu_disable')) then
-            ! The device path: what the B12 tests draw on the device, and the walker's own stream.
-            If (mpi_enabled) then
+            If (mpi_enabled .and. Device_resident_requested()) then
+               refusal = 'Philox resident execution requires a serial build'
+            Else If (mpi_enabled .and. .not.individual) then
                refusal = 'Philox on the device path is tested in serial builds only'
+            Else If (individual) then
+               If (.not.get_Sequential() .and. .not.dynamics) &
+                    & refusal = 'Philox needs sequential sweeps or Langevin, HMC or global MALA to measure a bin'
             Else If (Projector .or. get_Propose_S0() .or. get_Global_moves() .or. get_Global_tau_moves() &
                  & .or. .not.get_Sequential()) then
                refusal = 'Philox on the device path is tested with plain sequential sweeps at finite temperature only'
@@ -939,7 +952,9 @@ Module qmc_setup_mod
             Write(50,'(A,I0)') ' Walker groups, equal-time measurements in one slot call per group: ', &
                  &  totals%group_measurements
          endif
-         write(50,*)'FIN TIME: ' // iso8601_datetime()
+         ! Keep the explicit format after the group counters. Switching back to list-directed
+         ! output here can abort during finalization (#337). Preserve the leading space in info.
+         Write(50,'(1X,A)') 'FIN TIME: ' // iso8601_datetime()
          Close(50)
       endif
     end Subroutine Write_info_end
