@@ -1,0 +1,109 @@
+#!/usr/bin/env python3
+"""Exercise the shipped job templates and Sims driver without a scheduler (#373)."""
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+SCRIPTS = Path(__file__).resolve().parents[2] / "Scripts_and_Parameters_files"
+PLAIN = "out_to_in.sh"
+TEMPER = "out_to_in_temper.sh"
+
+
+def run_job(folder, command):
+    env = dict(PATH=f"{folder}:/usr/bin:/bin", SLURM_NTASKS="1", SLURM_CPUS_PER_TASK="1")
+    return subprocess.run(command, cwd=folder, env=env, stdin=subprocess.DEVNULL,
+                          capture_output=True, text=True, timeout=10)
+
+
+def stand_in(path, body):
+    path.write_text("#!/bin/sh\n" + body + "\n")
+    path.chmod(0o755)
+
+
+class RestartJobs(unittest.TestCase):
+    def test_templates(self):
+        templates = sorted(SCRIPTS.glob("Jobfile*.sh"))
+        self.assertTrue(templates)
+        # Input script, file present, script exit code, expected launch.
+        cases = [(PLAIN, None, 0, True), (PLAIN, "confout_0", 0, True),
+                 (TEMPER, "Temp_0/confout_1.h5", 0, True),
+                 (None, None, 0, True), (None, "confin_0", 0, True),
+                 (None, "confout_0", 0, False), (None, "confout.manifest", 0, False),
+                 (None, "Temp_0/confout_2.g1.h5", 0, False),
+                 (None, "out_to_in.pending", 0, False), (None, "confout.log", 0, True),
+                 (None, "confout_0.h5.tmp.123", 0, True),
+                 (PLAIN, "confout_0", 7, False), (TEMPER, None, 8, False)]
+        for template in templates:
+            # Omit site login profiles, stub modules and launchers, keep the job logic intact.
+            job = "\n".join(line for line in template.read_text().splitlines()
+                            if not line.startswith(". /etc/")) + "\n"
+            job = """module() { :; }
+srun() { echo launch >> trace; }
+mpiexec() { echo launch >> trace; }
+""" + job
+            for shell in (["sh"], ["sh", "-e"], ["bash"], ["bash", "-e"]):
+                for script, output, status, launch in cases:
+                    with self.subTest(job=template.name, shell=shell, script=script, output=output, rc=status), \
+                            tempfile.TemporaryDirectory() as tmp:
+                        root = Path(tmp)
+                        (root / "job.sh").write_text(job)
+                        if output:
+                            path = root / output
+                            path.parent.mkdir(exist_ok=True)
+                            path.touch()
+                        if script:
+                            (root / script).write_text(f'echo {script} >> trace\nexit {status}\n')
+                        result = run_job(root, shell + ["job.sh"])
+                        self.assertEqual(result.returncode == 0, launch, result.stderr)
+                        trace = root / "trace"
+                        self.assertEqual(trace.read_text().splitlines() if trace.exists() else [],
+                                         ([script] if script else []) + (["launch"] if launch else []))
+
+    def test_shipped_sims(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            start = root / "Start"
+            start.mkdir()
+            (root / "Sims").write_text((SCRIPTS / "Sims").read_text())
+            (start / "parameters").write_text("Lx_R UH_R J_Red_R Beta_R Dtau_R CPU_R\n")
+            (start / "job.sh").write_text("DIR_R Name_R\n")
+            stand_in(root / "sbatch", 'cat "$1" > ../submitted')
+            result = run_job(root, ["bash", "-e", str(SCRIPTS / "Start_chain.c")])
+            self.assertEqual(result.returncode, 0, result.stderr)
+            name = "Lx8_Ly2_JRe-0.3_JRo0.3_JYe0.2_JGr-0.2_U1_B20_dtau0.1"
+            self.assertEqual((root / "submitted").read_text(), f"{name} {name}\n")
+            self.assertEqual((root / name / "parameters").read_text(), "8 1.0 -0.3 20.0 0.1 0.0\n")
+
+    def test_sims(self):
+        for shell in (["bash"], ["bash", "-e"]):
+            with self.subTest(shell=shell), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                start = root / "Start"
+                start.mkdir()
+                (start / "parameters").write_text("Lx_R\n")
+                (start / "job.sh").write_text("DIR_R Name_R\n")
+                (start / PLAIN).write_text("echo first >> ../trace\n")
+                stand_in(root / "sbatch", 'echo "submit ${PWD##*/}" >> ../trace\n[ ! -f reject ]')
+                names = [f"Lx{i}_Ly2_JRe1_JRo1_JYe1_JGr1_U1_B1_dtau0.1" for i in range(6)]
+                (root / "Sims").write_text("".join(f"Y {i} 2 1 1 1 1 1 1 0.1 2 3 4 5\n"
+                                                  for i in range(6)) + "stop\n")
+                for name in names[1:]:
+                    (root / name).mkdir()
+                    (root / name / "job.sh").write_text("DIR_R Name_R\n")
+                (root / names[1] / PLAIN).write_text("exit 7\n")
+                (root / names[2] / TEMPER).write_text("echo temper >> ../trace\n")
+                (root / names[3] / "confout_0").touch()
+                (root / names[4] / "reject").touch()
+                result = run_job(root, shell + [str(SCRIPTS / "Start_chain.c")])
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual((root / "trace").read_text().splitlines(),
+                                 ["first", "submit " + names[0], "temper", "submit " + names[2],
+                                  "submit " + names[4], "submit " + names[5]])
+                summary = result.stderr.splitlines()[-1]
+                self.assertEqual(summary.split()[3:], [names[i] for i in (1, 3, 4)])
+
+
+if __name__ == "__main__":
+    unittest.main()
