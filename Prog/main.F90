@@ -119,17 +119,12 @@ Program Main
   Use Langevin_HMC_mod, only: Langevin_HMC_cache_pack
   Use langevin_step_mod, only: Step_record_begin, Step_record_checkpoint
   Use restart_set_mod, only: Set_writes_v2, Set_publish_walkers
-  Use io_adapter_mod, only: hdf5_enabled, io_hdf5_bin_failed
-  Use program_variant_mod, only: parallel_params_enabled
-  Use comm_mod, only: comm_world, comm_rank, comm_barrier, comm_allreduce_sum_i4
-  Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
-  Use iso_fortran_env, only: error_unit
   Use qmc_driver_mod, only: Restore_continuous_cache, Tempering_step, Global_step, Langevin_update, HMC_update, MALA_update
   Use qmc_sweep_mod, only: Sweep_up, Sweep_down
   Use qmc_walker_mod, only: qmc_walker_t, Walker_alloc, Walker_assert_ready, &
        &                    Walker_init_stack, Walker_init_GR, Walker_group_count, Walker_group_first, &
        &                    Walker_group_last
-  Use qmc_init_mod, only: QMC_init, QMC_finalize
+  Use qmc_init_mod, only: QMC_init, QMC_finalize, Check_bin_written, Stop_if_a_bin_was_lost
   Use tempering_mod, only: Tempering_init_obs, Tempering_due, Tempering_print
   Use qmc_hooks_mod, only: Device_setup, Device_upload, Device_load, Device_store, Device_host_sweep, Device_obs_flush, Flush_diagnostics
 
@@ -138,7 +133,7 @@ Program Main
   ! N_walkers independent Markov chains per process (one by default), advanced in walker groups
   Type (qmc_walker_t), allocatable :: walkers(:)
   Integer :: NBC, NSW, iw, ig, NBin_eff
-  Logical :: prog_truncation
+  Logical :: prog_truncation, bin_lost
   Integer (kind=kind(0.d0)) :: count_bin_start, count_bin_end
 
   ! Parameters, model, fields, observables, update schemes
@@ -162,6 +157,7 @@ Program Main
   ! A restart set carries the step itself.
   If (get_Langevin() .and. .not.Set_writes_v2()) Call Step_record_begin(walkers(1)%Langevin_HMC%get_Delta_t_running())
 
+  bin_lost = .false.
   DO NBC = 1, get_NBin()
      ! New bin: observables to zero (G is on time slice 0)
      call system_clock(count_bin_start)
@@ -210,7 +206,8 @@ Program Main
      Call Flush_diagnostics(walkers)
      Call ham%Pr_obs(get_Ltau())
      Call Tempering_print()
-     Call Check_bin_written()
+     Call Check_bin_written(bin_lost)
+     If (bin_lost) exit
 
      ! Configurations for a restart (with the Langevin/HMC forces for a single walker, KNOWN_ISSUES L4)
      Do iw = 1, size(walkers)
@@ -240,27 +237,10 @@ Program Main
      Endif
   ENDDO
 
+  ! A parameter set that lost a bin waits for the others and ends the run with an error (#266)
+  If (bin_lost) Call Stop_if_a_bin_was_lost(.true.)
+
   ! Free everything, close the info file, remove RUNNING
   Call QMC_finalize(walkers, NBin_eff)
-
-contains
-
-  !> @brief No checkpoint may count a bin that data.h5 does not hold (#266). Collective: the other ranks of a
-  !> parameter set, and under tempering all sets, would otherwise publish theirs while the writer stops.
-  subroutine Check_bin_written()
-    Integer :: n, failed, comm
-
-    If (.not.hdf5_enabled) return
-    comm = comm_world()
-    If (parallel_params_enabled) comm = Group_Comm
-    n = merge(1,0,io_hdf5_bin_failed())
-    Call comm_allreduce_sum_i4(n, failed, comm)
-    If (failed==0) return
-    If (comm_rank(comm)==0) Write(error_unit,'(a)') 'ERROR: a bin could not be appended to data.h5; no checkpoint '// &
-         & 'is written. The previous checkpoint is kept; data.h5 may hold a part of this bin.'
-    Flush(error_unit)
-    Call comm_barrier(comm)
-    Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
-  end subroutine Check_bin_written
 
 end Program Main

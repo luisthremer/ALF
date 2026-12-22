@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""#266: a failed HDF5 append stops the run before a checkpoint is published.
+"""#266: a bin that could not be appended completely leaves no trace, and no checkpoint is published.
 usage: restart_append.py <ALF.out> [--h5fault <ALF with h5_fault.c>] [--mpiexec <mpiexec>] [--sets]
 --sets (PARALLEL_PARAMS build): two parameter sets, the fault in the second one only."""
-import argparse, os, shutil, subprocess as sp, sys, tempfile
+import argparse, os, re, shutil, sys, tempfile
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import h5mini
@@ -80,6 +80,8 @@ def report(name, why):
     failed += bool(why)
     print(f"{'FAIL' if why else 'PASS'} {name}" + (': ' + '; '.join(why) if why else ''), flush=True)
 
+def data(d): return {f: h5mini.datasets(d / f / 'data.h5') for f in folders}
+
 def check(name, d, rc, out, before):
     changed = sorted(k for k, v in checkpoints(d).items() if before.get(k) != v)
     why = [] if rc not in (0, None) else [f'the run succeeded (rc={rc})']
@@ -91,20 +93,37 @@ def check(name, d, rc, out, before):
 for name, fault in CASES.items():
     d = TMP / name.replace('/', '-').replace(' ', '_'); shutil.copytree(first, d)
     if fault: fault(d / faulty / 'data.h5')
-    before = checkpoints(d)
+    before, kept = checkpoints(d), h5mini.datasets(d / faulty / 'data.h5')
     rc, out = run(d)
-    if fault: report(name, check(name, d, rc, out, before))
+    if fault:
+        why = check(name, d, rc, out, before)
+        now = h5mini.datasets(d / faulty / 'data.h5')
+        if now != kept: why.append(f'datasets changed: {[n[0] for n, o in zip(now, kept) if n != o][:4]}')
+        report(name, why)
     else: report(name, [] if rc == 0 and checkpoints(d) != before else [f'rc={rc}: {out[-300:]}'])
 
-# A run that stopped in the middle of an observable is not continued on top of what it left.
-d = TMP / 'frozen_Ener_scal-sign'
-(d / 'RUNNING').unlink(missing_ok=True)    # what the user does after a stopped run
+def set_nbin(d, n):
+    for p in [d / 'parameters'] + [d / f / 'parameters' for f in folders]:
+        p.write_text(re.sub(r'NBin = \d+', f'NBin = {n}', p.read_text()))
+
+def take_over(d):
+    """What the user does after a stopped run."""
+    (d / 'RUNNING').unlink(missing_ok=True)
+    for f in folders:
+        for p in (d / f).glob('confout_*'): shutil.copy(p, p.with_name(p.name.replace('confout', 'confin')))
+
+# Observables hold different numbers of bins, as after a killed run or with files of older versions: refused at the
+# start, naming the number every dataset has to be cut to.
+d = TMP / 'unequal'; shutil.copytree(first, d)
+e = shape('Ener_scal/sign')
+h5mini.tool('reshape', d / faulty / 'data.h5', 'Ener_scal/sign', e[0] + 1, *e[1:])
 before = checkpoints(d), (d / faulty / 'data.h5').read_bytes()
 rc, out = run(d)
 why = [] if rc not in (0, None) and 'different numbers of bins' in out else [f'rc={rc}: {out[-300:]}']
+for word in (f'Ener_scal/sign: {e[0] + 1} bins, cut to {e[0]}', f'Ener_scal/obser: {e[0]} bins'):
+    if word not in out: why.append(f'message without "{word}": {out[-600:]}')
 if (checkpoints(d), (d / faulty / 'data.h5').read_bytes()) != before: why.append('files changed')
-report('continuation after a stopped append', why)
-
+report('continuation with unequal bins', why)
 # Observables may hold different numbers of bins: here the time-displaced ones miss a segment.
 d = TMP / 'ltau'; shutil.copytree(first, d)
 why = []
@@ -116,15 +135,80 @@ for ltau in (0, 1):
     if rc: why.append(f'Ltau = {ltau}: rc={rc}: {out[-300:]}')
 report('Ltau changed between segments', why)
 
-# H5Dwrite, H5Dclose and H5Fclose reporting a failure (h5_fault.c, linked into a second ALF).
+# H5Dset_extent, H5Dwrite, H5Dclose and H5Fclose reporting a failure (h5_fault.c, linked into a second ALF), in the
+# first and in a later bin of a run. What is left equals an undisturbed run of as many bins as were published, and the
+# rerun of the rest equals the undisturbed run.
 if a.h5fault:
-    for call, what in (('H5Dwrite', 'Ener_scal/sign'), ('H5Dclose', 'Ener_scal/sign'), ('H5Fclose', 'data.h5')):
-        d = TMP / f'fail_{call}'; shutil.copytree(first, d)
-        before = checkpoints(d)
-        rc, out = run(d, os.path.abspath(a.h5fault), {'ALF_H5FAIL': f'{call}:{what}'})
-        why = check(call, d, rc, out, before)
+    H5FAULT = os.path.abspath(a.h5fault)
+    NBIN = 3
+    refs = [first]
+    for k in range(1, NBIN + 1):
+        d = TMP / f'ref{k}'; shutil.copytree(first, d); set_nbin(d, k)
+        rc, out = run(d)
+        if rc: sys.exit(f'SETUP FAIL: reference {k}: rc={rc}: {out[-800:]}')
+        refs.append(d)
+    names = [n for n, _, _ in h5mini.datasets(first / faulty / 'data.h5') if n.split('/')[-1] == 'sign']
+    last = 'Den_tau/sign' if 'Den_tau/sign' in names else names[-1]
+    in_file = {'ALF_H5FAILFILE': faulty + '/'} if a.sets else {}
+
+    def confout(d, f):    # HDF5 files carry time stamps: compare what is stored
+        return {p.name: h5mini.datasets(p) if p.suffix == '.h5' else p.read_bytes() for p in (d / f).glob('confout_*')}
+
+    # (fault, bins published before it); the check at the start closes every dataset once, before the first bin
+    for spec, k in (('H5Dwrite:Ener_scal/sign', 0), ('H5Dwrite:Green_eq/sign:2', 1), ('H5Dset_extent:Green_eq/obser:2', 1),
+                    ('H5Dclose:' + last + ':4', 2), ('H5Dwrite:Ener_scal/obser:3', 2), ('H5Fclose:data.h5:12', None)):
+        d = TMP / ('fail_' + spec.replace('/', '-').replace(':', '_')); shutil.copytree(first, d); set_nbin(d, NBIN)
+        rc, out = run(d, H5FAULT, dict(in_file, ALF_H5FAIL=spec))
+        why = [] if rc not in (0, None) else [f'the run succeeded (rc={rc})']
+        if 'no checkpoint is written' not in out: why.append('message: ' + out[-300:])
         if 'ALF_H5FAIL fired' not in out: why.append('the fault did not fire')
-        report(f'{call} fails', why)
+        if k is None:    # which bin this close belongs to depends on the number of observables
+            k = next((i for i in range(NBIN) if confout(d, faulty) == confout(refs[i], faulty)), 0)
+        if confout(d, faulty) != confout(refs[k], faulty): why.append(f'checkpoint is not the one after {k} bins')
+        if h5mini.datasets(d / faulty / 'data.h5') != h5mini.datasets(refs[k] / faulty / 'data.h5'):
+            why.append(f'data.h5 is not the one of {k} bins')
+        # The other parameter sets are not stopped in the middle of a bin.
+        for f in folders:
+            if f != faulty and data(d)[f] != data(refs[NBIN])[f]: why.append(f'{f} differs from its undisturbed run')
+        if not why:
+            take_over(d); set_nbin(d, NBIN - k)
+            if a.sets:    # the other sets are complete: rerun them from where the faulty one is
+                for f in folders:
+                    if f != faulty: shutil.rmtree(d / f); shutil.copytree(refs[k] / f, d / f)
+                take_over(d); set_nbin(d, NBIN - k)
+            rc, out = run(d)
+            if rc: why.append(f'rerun: rc={rc}: {out[-300:]}')
+            if data(d) != data(refs[NBIN]): why.append('rerun: data differ from the undisturbed run')
+            if any(confout(d, f) != confout(refs[NBIN], f) for f in folders): why.append('rerun: checkpoint differs')
+        report(f'{spec} fails', why)
+
+    # The very first bin of a new run: no observable stays behind.
+    d = TMP / 'fresh'; d.mkdir()
+    for p in ['seeds', 'parameters'] + [f + '/parameters' for f in folders if f != '.']:
+        (d / p).parent.mkdir(exist_ok=True); shutil.copy(first / p, d / p)
+    rc, out = run(d, H5FAULT, dict(in_file, ALF_H5FAIL='H5Dwrite:Green_eq/sign'))
+    why = [] if rc not in (0, None) and 'ALF_H5FAIL fired' in out else [f'rc={rc}: {out[-300:]}']
+    if h5mini.datasets(d / faulty / 'data.h5'): why.append(f"datasets left: {[n for n, _, _ in h5mini.datasets(d / faulty / 'data.h5')][:4]}")
+    if not why:
+        (d / 'RUNNING').unlink()
+        rc, out = run(d)
+        if rc or data(d)[faulty] != data(first)[faulty]: why.append(f'rerun differs, rc={rc}: {out[-300:]}')
+    report('first bin of a new run', why)
+
+    # Setting back fails as well: the message says what to cut by hand, and the next run refuses the file.
+    d = TMP / 'undo'; shutil.copytree(first, d)
+    n = shape('Ener_scal/obser')[0]
+    rc, out = run(d, H5FAULT, dict(in_file, ALF_H5FAIL='H5Dwrite:Green_eq/sign,H5Dset_extent:Ener_scal/obser:2'))
+    why = [] if rc not in (0, None) else [f'the run succeeded (rc={rc})']
+    word = f'data.h5: cut Ener_scal/obser to {n} bins by hand'
+    if word not in out: why.append(f'message without "{word}": {out[-600:]}')
+    now = {m: (e, b) for m, e, b in h5mini.datasets(d / faulty / 'data.h5')}
+    for m, e, b in h5mini.datasets(first / faulty / 'data.h5'):
+        if (now.get(m) != (e, b)) != (m == 'Ener_scal/obser'): why.append(f'{m}: {now.get(m, (None,))[0]}')
+    (d / 'RUNNING').unlink(missing_ok=True)
+    rc, out = run(d)
+    if rc in (0, None) or 'different numbers of bins' not in out: why.append(f'next run: rc={rc}: {out[-300:]}')
+    report('setting back fails', why)
 
 print(f'{failed} failed, work in {TMP}')
 if not failed:

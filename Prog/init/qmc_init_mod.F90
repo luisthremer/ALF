@@ -62,17 +62,20 @@ module qmc_init_mod
   Use lowrank_update_mod, only: Lowrank_finalize
   Use entanglement_mod, only: Init_Entanglement_replicas
   Use iso_fortran_env, only: error_unit
+  Use io_adapter_mod, only: hdf5_enabled, io_hdf5_bin_failed, io_hdf5_bin_keep, io_hdf5_bin_undo
+  Use program_variant_mod, only: parallel_params_enabled
+  Use restart_set_mod, only: Set_writes_v2
   Use rng_selection_mod, only: rng_selection_t
   Use qmc_setup_mod, only: Init_hdf5_file, Setup_model, Setup_walker_fields, Setup_update_schemes, Setup_continuous, Write_info_parameters, &
        &                   Write_info_start, Write_info_end, Setup_accel
   Use device_path_mod, only: Device_finalize_walkers
   Use comm_mod, only: is_root, comm_world, comm_world_rank, comm_world_size, comm_size, comm_split, comm_init, comm_finalize, &
-       &              comm_abort, mpi_enabled
+       &              comm_abort, mpi_enabled, comm_rank, comm_barrier, comm_allreduce_sum_i4
   Use qmc_walker_mod, only: qmc_walker_t, Walker_layout, Walker_dealloc, Walker_assert_ready
 
   Implicit none
   private
-  public :: QMC_init, QMC_finalize, file_info
+  public :: QMC_init, QMC_finalize, Check_bin_written, Stop_if_a_bin_was_lost, file_info
 
   Character (len=64), protected :: file_info    ! info file of this parameter set (also read by Device_setup)
   Character (len=64) :: file_git_info
@@ -153,9 +156,57 @@ contains
     Call Control_Print(totals,Group_Comm, scheme, get_Global_MALA_moves(), &
          &              get_Sequential_MALA(), get_Global_tau_MALA_moves())
     Call Write_info_end(file_info, NBin_eff, totals)
+    Call Stop_if_a_bin_was_lost(.false.)
     Call Release_run_directory()
     Call comm_finalize()
   end Subroutine QMC_finalize
+
+  !> @brief No checkpoint may count a bin that data.h5 does not hold (#266). Collective: if any rank that publishes
+  !> together with this one could not append, all of them set their data files back to the bins before this one and
+  !> the run stops. Under PARALLEL_PARAMS without restart sets every parameter set publishes on its own: its ranks
+  !> only return lost = .true., so that the other sets are not killed between an append and their checkpoint.
+  !> @param lost  .true.: publish nothing, run no further bin and call Stop_if_a_bin_was_lost(.true.)
+  Subroutine Check_bin_written(lost)
+    Logical, intent(out) :: lost
+    Integer :: n, failed, comm
+    Logical :: all_together
+
+    lost = .false.
+    If (.not.hdf5_enabled) return
+    all_together = .not.parallel_params_enabled .or. Set_writes_v2()
+    comm = comm_world()
+    If (.not.all_together) comm = Group_Comm
+    n = merge(1,0,io_hdf5_bin_failed())
+    Call comm_allreduce_sum_i4(n, failed, comm)
+    If (failed==0) then
+       Call io_hdf5_bin_keep()
+       return
+    Endif
+    Call io_hdf5_bin_undo()
+    Call comm_barrier(comm)
+    If (comm_rank(comm)==0) Write(error_unit,'(a)') 'ERROR: a bin could not be appended to data.h5; no checkpoint '// &
+         & 'is written. The previous checkpoint is kept and data.h5 is set back to the bins before this one.'
+    Flush(error_unit)
+    Call comm_barrier(comm)
+    If (all_together) Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+    lost = .true.
+  end Subroutine Check_bin_written
+
+  !> @brief End of the run: non-zero exit, and RUNNING stays, if a parameter set lost a bin (#266). Collective over
+  !> the world under PARALLEL_PARAMS, a no-op otherwise. The other sets have written everything before they call it.
+  Subroutine Stop_if_a_bin_was_lost(lost)
+    Logical, intent(in) :: lost
+    Integer :: n
+
+    If (.not.(hdf5_enabled .and. parallel_params_enabled)) return
+    Call comm_allreduce_sum_i4(merge(1,0,lost), n, comm_world())
+    If (n==0) return
+    If (.not.lost .and. is_root(Group_Comm)) Write(error_unit,'(a)') 'ERROR: another parameter set could not append '// &
+         & 'a bin to its data.h5 (see above); the bins of this set are complete.'
+    Flush(error_unit)
+    Call comm_barrier(comm_world())
+    Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+  end Subroutine Stop_if_a_bin_was_lost
 
   !> @brief MPI_INIT (no-op without MPI).
   Subroutine Start_parallel()

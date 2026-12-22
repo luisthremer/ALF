@@ -59,6 +59,7 @@
       private
       public :: hdf5_enabled, io_hdf5_open, io_hdf5_create_data_file
       public :: io_hdf5_bin_latt, io_hdf5_bin_latt_local, io_hdf5_bin_vec, io_hdf5_bin_failed, io_hdf5_check_bins
+      public :: io_hdf5_bin_keep, io_hdf5_bin_undo
       public :: io_conf_read_h5, io_conf_write_h5
       public :: io_params_open, io_params_namelist, io_params_attr, io_params_close
       public :: Restart_read_hdf5, Restart_import_hdf5, Restart_write_hdf5, Restart_h5_fail_at, Restart_h5_fired, Restart_h5_open_count
@@ -151,6 +152,17 @@
       ! Set once a bin could not be appended to the data file (#266), never cleared.
       Logical, save :: bin_failed = .false.
 
+#if defined(HDF5)
+      !> What the current bin of all observables changed in the data files, in this order, so that it can be taken
+      !> back: a dataset and its number of bins before, or (bins = -1) a group created for this bin.
+      Type appended_t
+         Character (len=64) :: file, path
+         Integer(HSIZE_T) :: bins
+      End Type appended_t
+      Type(appended_t), allocatable, save :: journal(:)
+      Integer, save :: n_journal = 0
+#endif
+
     contains
 
 #if defined(HDF5)
@@ -176,19 +188,121 @@
       End Function io_hdf5_bin_failed
 
 #if defined(HDF5)
+      Subroutine Journal_add(filename, path, bins)
+        Character (len=*), intent(in) :: filename, path
+        Integer(HSIZE_T), intent(in) :: bins
+        Type(appended_t), allocatable :: grown(:)
+
+        If (.not.allocated(journal)) allocate(journal(64))
+        If (n_journal==size(journal)) then
+           allocate(grown(2*n_journal))
+           grown(1:n_journal) = journal
+           Call move_alloc(grown, journal)
+        Endif
+        n_journal = n_journal+1
+        journal(n_journal) = appended_t(filename, path, bins)
+      End Subroutine Journal_add
+
       !> Nothing more is appended after the first failure.
-      Subroutine Append_bin(file_id, dsetname, dat_ptr, extents)
+      Subroutine Append_bin(filename, file_id, dsetname, dat_ptr, extents)
+        Character (len=*), intent(in) :: filename
         INTEGER(HID_T), intent(in) :: file_id
         Character (len=64), intent(in) :: dsetname
         TYPE(C_PTR), intent(in) :: dat_ptr
         Integer, intent(in) :: extents(:)
+        Integer(HSIZE_T) :: old
         Logical :: ok
 
         If (bin_failed) return
-        Call append_dat(file_id, dsetname, dat_ptr, ok=ok, extents=extents)
+        Call append_dat(file_id, dsetname, dat_ptr, ok=ok, extents=extents, old_bins=old)
+        If (old>=0) Call Journal_add(filename, dsetname, old)
         If (.not.ok) bin_failed = .true.
       End Subroutine Append_bin
+
+      !> Opens the data file for one bin of one observable. A file that does not open fails the bin like a failed
+      !> write: what this bin already appended has to be taken back before the run stops.
+      Subroutine Open_bin_file(filename, file_id, ok)
+        Character (len=*), intent(in) :: filename
+        INTEGER(HID_T), intent(out) :: file_id
+        Logical, intent(out) :: ok
+        Integer :: hdferr
+
+        ok = .false.
+        If (bin_failed) return
+        CALL h5fopen_f (filename, H5F_ACC_RDWR_F, file_id, hdferr)
+        ok = hdferr == 0
+        If (ok) return
+        write(error_unit,'(A,A,A)') "Print_bin: ", trim(filename), &
+             & " cannot be opened as an HDF5 file (corrupted or truncated?); the bin is not saved."
+        bin_failed = .true.
+      End Subroutine Open_bin_file
+
+      !> Sets one dataset back to its number of bins, or removes a group of this bin. .false. if that failed.
+      Logical Function Set_back(entry)
+        Type(appended_t), intent(in) :: entry
+        INTEGER(HID_T) :: file_id, dset_id, space
+        INTEGER(HSIZE_T), allocatable :: dims(:), maxdims(:)
+        Integer :: rank, hdferr, closeerr
+
+        Set_back = .false.
+        CALL h5fopen_f (trim(entry%file), H5F_ACC_RDWR_F, file_id, hdferr)
+        If (hdferr /= 0) return
+        If (entry%bins < 0) then
+           CALL h5ldelete_f(file_id, trim(entry%path), hdferr)
+           Set_back = hdferr == 0
+        Else
+           CALL h5dopen_f(file_id, trim(entry%path), dset_id, hdferr)
+           If (hdferr == 0) then
+              CALL h5dget_space_f(dset_id, space, hdferr)
+              If (hdferr == 0) CALL h5sget_simple_extent_ndims_f(space, rank, hdferr)
+              If (hdferr == 0 .and. rank >= 1) then
+                 allocate(dims(rank), maxdims(rank))
+                 CALL h5sget_simple_extent_dims_f(space, dims, maxdims, hdferr)
+                 Set_back = hdferr >= 0
+                 ! A dataset that did not grow is left alone.
+                 If (Set_back .and. dims(rank) /= entry%bins) then
+                    dims(rank) = entry%bins
+                    CALL h5dset_extent_f(dset_id, dims, hdferr)
+                    Set_back = hdferr == 0
+                 Endif
+              Endif
+              CALL h5sclose_f(space, closeerr)
+              CALL h5dclose_f(dset_id, closeerr)
+              If (closeerr /= 0) Set_back = .false.
+           Endif
+        Endif
+        CALL h5fclose_f(file_id, closeerr)
+        If (closeerr /= 0) Set_back = .false.
+      End Function Set_back
 #endif
+
+      !> @brief The current bin of all observables is complete on every rank: nothing to take back any more.
+      Subroutine io_hdf5_bin_keep()
+#if defined(HDF5)
+        n_journal = 0
+#endif
+      End Subroutine io_hdf5_bin_keep
+
+      !> @brief Take back what this process appended since the last io_hdf5_bin_keep (#266): every dataset is set back
+      !> to its number of bins and new groups are removed. What cannot be set back is named on error_unit.
+      !> No-op without HDF5.
+      Subroutine io_hdf5_bin_undo()
+#if defined(HDF5)
+        Integer :: i
+
+        Do i = n_journal, 1, -1
+           If (Set_back(journal(i))) cycle
+           If (journal(i)%bins < 0) then
+              write(error_unit,'(5A)') 'ERROR: ', trim(journal(i)%file), ': remove the group ', trim(journal(i)%path), &
+                   & ' by hand; it could not be removed.'
+           Else
+              write(error_unit,'(5A,I0,A)') 'ERROR: ', trim(journal(i)%file), ': cut ', trim(journal(i)%path), ' to ', &
+                   & journal(i)%bins, ' bins by hand; it could not be set back.'
+           Endif
+        Enddo
+        n_journal = 0
+#endif
+      End Subroutine io_hdf5_bin_undo
 
       !> @brief The datasets of an observable hold the same number of bins. No-op without HDF5 or without the file.
       !> @details A run that stopped while appending a bin leaves them unequal, and the next bins would be
@@ -199,10 +313,11 @@
         Character (len=*), intent(inout) :: problem
 #if defined(HDF5)
         Character (len=256) :: name
+        Character (len=5), parameter :: member(3) = ['obser', 'sign ', 'back ']
         INTEGER(HID_T) :: file_id
-        INTEGER(HSIZE_T) :: bins(3)
-        INTEGER :: members, i, object_type, hdferr
-        Logical :: there
+        INTEGER(HSIZE_T) :: bins(3), least
+        INTEGER :: members, i, j, object_type, hdferr
+        Logical :: there, unequal
 
         If (problem/='') return
         Inquire (file=filename, exist=there)
@@ -212,6 +327,7 @@
         If (hdferr /= 0) return
         CALL h5gn_members_f(file_id, '/', members, hdferr)
         If (hdferr /= 0) members = 0
+        unequal = .false.
         Do i = 0, members-1
           CALL h5gget_obj_info_idx_f(file_id, '/', i, name, object_type, hdferr)
           If (hdferr /= 0 .or. object_type /= H5G_GROUP_F) cycle
@@ -219,11 +335,23 @@
           ! -1: no such dataset, or not one the append could extend; that stops the run at its first bin.
           If (bins(1)<0 .or. bins(2)<0) cycle
           If (bins(1)/=bins(2) .or. (bins(3)>=0 .and. bins(3)/=bins(1))) then
-            problem = filename//': the datasets of '//trim(name)//' hold different numbers of bins, as after a run' &
-                 & //' that stopped while writing a bin. Cut them to the same number or move the file away.'
-            exit
+            problem = filename//': the datasets of an observable hold different numbers of bins; see above.'
+            least = minval(bins, mask=bins>=0)
+            Do j = 1, 3
+              If (bins(j)<0) cycle
+              If (bins(j)>least) then
+                write(error_unit,'(6A,I0,A,I0)') filename, ' ', trim(name), '/', trim(member(j)), ': ', bins(j), &
+                     & ' bins, cut to ', least
+              Else
+                write(error_unit,'(6A,I0,A)') filename, ' ', trim(name), '/', trim(member(j)), ': ', bins(j), ' bins'
+              Endif
+            Enddo
+            unequal = .true.
           Endif
         Enddo
+        If (unequal) write(error_unit,'(A)') 'A run stopped while writing a bin. Cut the datasets named above, and' &
+             & //' those of observables written before them that hold a bin more than the kept checkpoint; or move' &
+             & //' the file away.'
         CALL h5fclose_f(file_id, hdferr)
       contains
         INTEGER(HSIZE_T) Function Bins_of(dataset)
@@ -293,16 +421,6 @@
 !--------------------------------------------------------------------
 ! Observable bins
 !--------------------------------------------------------------------
-#if defined(HDF5)
-      !> Stops the run when the observable file cannot be opened: the bin would be lost with return code 0
-      Subroutine Data_file_error(filename)
-        Character (len=*), intent(in) :: filename
-        write(error_unit,'(A,A,A)') "Print_bin: ", trim(filename), &
-             & " cannot be opened as an HDF5 file (corrupted or truncated?); the bin is not saved."
-        CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
-      End Subroutine Data_file_error
-#endif
-
       !> Appends one bin of a lattice observable: data(Ns,Ntau,Norb,Norb), background obs0(Norb), sign.
       Subroutine io_hdf5_bin_latt(filename, groupname, Latt, Latt_unit, dtau, Channel, data, obs0, sgn_in)
         Character (len=*), intent(in) :: filename, groupname, Channel
@@ -316,6 +434,7 @@
         INTEGER(HID_T)                :: file_id, group_id
         logical                       :: link_exists
         INTEGER                       :: hdferr
+        Logical                       :: opened
         INTEGER(HSIZE_T), allocatable :: dims(:)
         TYPE(C_PTR)                   :: dat_ptr
         real(Kind=Kind(0.d0)), target :: sgn
@@ -324,17 +443,21 @@
         write(bak_dsetname,'(A,A,A)') trim(groupname), "/back"
         write(sgn_dsetname,'(A,A,A)') trim(groupname), "/sign"
 
-        CALL h5fopen_f (filename, H5F_ACC_RDWR_F, file_id, hdferr)
-
-        if (hdferr /= 0) Call Data_file_error(filename)
+        CALL Open_bin_file(filename, file_id, opened)
+        if (.not.opened) return
 
         !Writes the lattice to HDF5 file if it doesn't already exist
         call write_latt(file_id, Latt, Latt_Unit)
 
         CALL h5lexists_f(file_id, groupname, link_exists, hdferr)
+        if (hdferr /= 0) then
+          bin_failed = .true.
+          link_exists = .true.
+        endif
         if ( .not. link_exists ) then
           !Create Group for observable
           CALL h5gcreate_f (file_id, groupname, group_id, hdferr)
+          if (hdferr == 0) Call Journal_add(filename, groupname, -1_HSIZE_T)
           call write_attribute(group_id, '.', "dtau", dtau, hdferr)
           call write_attribute(group_id, '.', "Channel", Channel, hdferr)
           call write_latt(group_id, Latt, Latt_Unit)
@@ -361,16 +484,16 @@
 
         !Write data
         dat_ptr = C_LOC(data(1,1,1,1))
-        CALL Append_bin(file_id, obs_dsetname, dat_ptr, [2, shape(data)])
+        CALL Append_bin(filename, file_id, obs_dsetname, dat_ptr, [2, shape(data)])
 
         !Write background
         dat_ptr = C_LOC(obs0(1))
-        CALL Append_bin(file_id, bak_dsetname, dat_ptr, [2, size(obs0)])
+        CALL Append_bin(filename, file_id, bak_dsetname, dat_ptr, [2, size(obs0)])
 
         !Write sign
         sgn = sgn_in
         dat_ptr = C_LOC(sgn)
-        CALL Append_bin(file_id, sgn_dsetname, dat_ptr, [Integer ::])
+        CALL Append_bin(filename, file_id, sgn_dsetname, dat_ptr, [Integer ::])
 
         CALL h5fclose_f(file_id, hdferr)
         if (hdferr /= 0) bin_failed = .true.
@@ -389,6 +512,7 @@
         INTEGER(HID_T)                :: file_id, group_id
         logical                       :: link_exists
         INTEGER                       :: hdferr
+        Logical                       :: opened
         INTEGER(HSIZE_T), allocatable :: dims(:)
         TYPE(C_PTR)                   :: dat_ptr
         real(Kind=Kind(0.d0)), target :: sgn
@@ -396,17 +520,21 @@
         write(obs_dsetname,'(A,A,A)') trim(groupname), "/obser"
         write(sgn_dsetname,'(A,A,A)') trim(groupname), "/sign"
 
-        CALL h5fopen_f (filename, H5F_ACC_RDWR_F, file_id, hdferr)
-
-        if (hdferr /= 0) Call Data_file_error(filename)
+        CALL Open_bin_file(filename, file_id, opened)
+        if (.not.opened) return
 
         !Writes the lattice to HDF5 file if it doesn't already exist
         call write_latt(file_id, Latt, Latt_Unit)
 
         CALL h5lexists_f(file_id, groupname, link_exists, hdferr)
+        if (hdferr /= 0) then
+          bin_failed = .true.
+          link_exists = .true.
+        endif
         if ( .not. link_exists ) then
           !Create Group for observable
           CALL h5gcreate_f (file_id, groupname, group_id, hdferr)
+          if (hdferr == 0) Call Journal_add(filename, groupname, -1_HSIZE_T)
           call write_attribute(group_id, '.', "dtau", dtau, hdferr)
           call write_attribute(group_id, '.', "Channel", Channel, hdferr)
           call write_latt(group_id, Latt, Latt_Unit)
@@ -427,12 +555,12 @@
 
         !Write data
         dat_ptr = C_LOC(data(1,1,1))
-        CALL Append_bin(file_id, obs_dsetname, dat_ptr, [2, shape(data)])
+        CALL Append_bin(filename, file_id, obs_dsetname, dat_ptr, [2, shape(data)])
 
         !Write sign
         sgn = sgn_in
         dat_ptr = C_LOC(sgn)
-        CALL Append_bin(file_id, sgn_dsetname, dat_ptr, [Integer ::])
+        CALL Append_bin(filename, file_id, sgn_dsetname, dat_ptr, [Integer ::])
 
         CALL h5fclose_f(file_id, hdferr)
         if (hdferr /= 0) bin_failed = .true.
@@ -450,6 +578,7 @@
         INTEGER(HID_T)                :: file_id, group_id
         logical                       :: link_exists
         INTEGER                       :: hdferr
+        Logical                       :: opened
         INTEGER(HSIZE_T), allocatable :: dims(:)
         TYPE(C_PTR)                   :: dat_ptr
         real(Kind=Kind(0.d0)), target :: sgn
@@ -457,16 +586,20 @@
         write(obs_dsetname,'(A,A,A)') trim(groupname), "/obser"
         write(sgn_dsetname,'(A,A,A)') trim(groupname), "/sign"
 
-        CALL h5fopen_f (filename, H5F_ACC_RDWR_F, file_id, hdferr)
-
-        if (hdferr /= 0) Call Data_file_error(filename)
+        CALL Open_bin_file(filename, file_id, opened)
+        if (.not.opened) return
 
         !Check if observable already exists in hdf5 file
         CALL h5lexists_f(file_id, groupname, link_exists, hdferr)
+        if (hdferr /= 0) then
+          bin_failed = .true.
+          link_exists = .true.
+        endif
 
         if ( .not. link_exists ) then
           !Create Group for observable and write auxiliary info
           CALL h5gcreate_f (file_id, groupname, group_id, hdferr)
+          if (hdferr == 0) Call Journal_add(filename, groupname, -1_HSIZE_T)
           call write_attribute(group_id, '.', "analysis_mode", analysis_mode, hdferr)
           if(present(description)) then
             call write_comment(group_id, '.', "description", description, hdferr)
@@ -488,12 +621,12 @@
 
         !Write data
         dat_ptr = C_LOC(data(1))
-        CALL Append_bin(file_id, obs_dsetname, dat_ptr, [2, shape(data)])
+        CALL Append_bin(filename, file_id, obs_dsetname, dat_ptr, [2, shape(data)])
 
         !Write sign
         sgn = sgn_in
         dat_ptr = C_LOC(sgn)
-        CALL Append_bin(file_id, sgn_dsetname, dat_ptr, [Integer ::])
+        CALL Append_bin(filename, file_id, sgn_dsetname, dat_ptr, [Integer ::])
 
         CALL h5fclose_f(file_id, hdferr)
         if (hdferr /= 0) bin_failed = .true.

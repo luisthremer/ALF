@@ -153,7 +153,7 @@
 
 !--------------------------------------------------------------------
          
-         Subroutine append_dat(file_id, dsetname, dat_ptr, Nbins_in, ok, extents)
+         Subroutine append_dat(file_id, dsetname, dat_ptr, Nbins_in, ok, extents, old_bins)
 !--------------------------------------------------------------------
 !> @author
 !> ALF-project
@@ -183,6 +183,10 @@
 !> \verbatim
 !>  .false. if the bin was not written (#266)
 !> \endverbatim
+!> @param [OUT] old_bins INTEGER(HSIZE_T), optional
+!> \verbatim
+!>  Number of bins before this call, to set the dataset back to; -1 if the dataset was left alone (#266)
+!> \endverbatim
 !> @param [IN] Nbins_in Integer, optional
 !> \verbatim
 !>  Number of bins to be written, default = 1
@@ -196,6 +200,7 @@
            INTEGER, optional,  intent(in) :: Nbins_in
            LOGICAL, optional,  intent(out) :: ok
            INTEGER, optional,  intent(in) :: extents(:)
+           INTEGER(HSIZE_T), optional, intent(out) :: old_bins
            
            INTEGER                       :: rank, hdferr, i, Nbins, closeerr
            LOGICAL                       :: wrote
@@ -211,6 +216,7 @@
            endif
            
            if (present(ok)) ok = .false.
+           if (present(old_bins)) old_bins = -1
            !Open the  dataset.
            CALL h5dopen_f(file_id, dsetname, dset_id, hdferr)
            if (hdferr /= 0) return
@@ -239,6 +245,8 @@
                return
              endif
            endif
+           
+           if (present(old_bins) .and. hdferr >= 0) old_bins = dims(rank)
            
            !Extent dataset and define hyperslab to write on
            offset(:)    = 0
