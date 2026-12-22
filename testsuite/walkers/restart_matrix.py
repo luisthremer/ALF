@@ -68,7 +68,8 @@ def hashes(folder):
     return {p.name: runner.sha(p) for p in sorted(folder.iterdir()) if p.is_file()}
 
 
-def checked(argv, path, *, refusal=None, timeout=180, guard=None, importing=False, empty_range=False, hmc_alone=False):
+def checked(argv, path, *, refusal=None, timeout=180, guard=None, importing=False, empty_range=False, hmc_alone=False,
+            nwrap_change=None):
     """Seal the inputs before starting the process and keep the original streams, even on failure."""
     if guard:
         timeout = min(timeout, guard())
@@ -88,6 +89,9 @@ def checked(argv, path, *, refusal=None, timeout=180, guard=None, importing=Fals
     output = "\n".join((path / name).read_text(errors="replace") for name in ("stdout", "stderr"))
     if refusal:
         require(isinstance(status, int) and status > 0 and refusal in output, f"{path}: expected {refusal}, rc={status}")
+        runner.analysis.check_warnings(output)
+        if (path / "info").exists():
+            runner.analysis.check_warnings((path / "info").read_text())
         after = hashes(path)
         inventory = lambda h: {k: v for k, v in h.items() if k.startswith("conf") or k.endswith(("_scal", "_tau", "_eq", ".h5"))}
         require(inventory(before) == inventory(after), "refusal changed checkpoints or measurements")
@@ -100,9 +104,16 @@ def checked(argv, path, *, refusal=None, timeout=180, guard=None, importing=Fals
         notices.add("Warning: HMC without Sequential and without Global_moves is not ergodic")
     if empty_range:
         notices.add("Warning: Nt_sequential_end is smaller than Nt_sequential_start")
+    info = (path / "info").read_text()
+    if nwrap_change:
+        old, new = nwrap_change
+        notice = f"WARNING: restart Nwrap old={old} new={new}"
+        require(all(sum(line.strip() == notice for line in text.splitlines()) == 1 for text in (info, output)),
+                f"{path}: expected one {notice} in info and one on the error unit")
+        require("RNG mode=continue input=v2-" in info and "Seed_in" not in info, "expected set continuation")
+        notices.add(notice)
     bad = [line for line in output.splitlines() if runner.analysis.BAD_OUTPUT.search(line) and line.strip() not in notices]
     require(not bad, f"{path}: {bad[:2]}")
-    info = (path / "info").read_text()
     runner.analysis.check_warnings(info, notices)
     return info
 
@@ -197,6 +208,7 @@ class Result:
     rates: list
     seal: dict
     draws: tuple = ()
+    nwrap: int = 0
 
 
 def assert_draws(record, words):
@@ -204,7 +216,7 @@ def assert_draws(record, words):
     require(tuple(words) == expected, f"stream corruption at ID {record['walker_id']}: wrong next raw words")
 
 
-def probe(result, source, argv, path, guard):
+def probe(result, source, argv, path, guard, nwrap_change=None):
     path.mkdir()
     for name in ("parameters", "accel"):
         shutil.copyfile(source / name, path / name)
@@ -218,7 +230,8 @@ def probe(result, source, argv, path, guard):
         if not result.records or result.records[i]["rng/algorithm"] == 1:
             words = result.records[i]["rng/words"] if result.records else row[0]
             (path / f"native-{i}").write_text(" ".join(map(str, words)) + "\n")
-    checked([*argv, "next"], path, guard=guard, hmc_alone="HMC without Sequential" in result.info)
+    checked([*argv, "next"], path, guard=guard, hmc_alone="HMC without Sequential" in result.info,
+            nwrap_change=nwrap_change)
     draws = []
     for i in range(len(result.states)):
         words = tuple(int(x, 16) for x in (path / f"next-{i}").read_text().split())
@@ -301,11 +314,17 @@ class Run:
         if hasattr(self.args, "exe_override"):
             exe = (Path(self.args.resident_reverse).resolve() if reverse else
                    self.args.mpi_override if ranks else self.args.exe_override)
+        # Only an explicit edit on a set can change the interval. The after probe reads the new identity.
+        nwrap_change = None
+        if previous and previous.records and not importing and not refusal and edits and "Nwrap" in edits:
+            if previous.nwrap != edits["Nwrap"]:
+                nwrap_change = (previous.nwrap, edits["Nwrap"])
         if words and previous and not importing:
-            actual = probe(previous, path, [*prefix, tool], self.root / (name + "-before"), self.guard)
+            actual = probe(previous, path, [*prefix, tool], self.root / (name + "-before"), self.guard, nwrap_change)
             require(actual == previous.draws, "stream corruption on transfer")
         info = checked([*prefix, exe], path, refusal=refusal, guard=self.guard, importing=importing, empty_range=not case.vertices,
-                       hmc_alone=bool(changes.get("HMC")), timeout=3600 if changes["NBin"] > 10 else 180)
+                       hmc_alone=bool(changes.get("HMC")), timeout=3600 if changes["NBin"] > 10 else 180,
+                       nwrap_change=nwrap_change)
         if refusal:
             return
         need = f"RNG requested={requested} effective={self.rng} stream=1 state=1"
@@ -349,13 +368,18 @@ class Run:
                 else:
                     require(not r["cache_length"], "unexpected cache for discrete workload")
                 if old:
-                    require(old["model_id"] == r["model_id"], "model identity changed")
+                    expected = old["model_id"]
+                    if nwrap_change:
+                        saved, current = (f"\nq:nwrap=i:{n}\n".encode() for n in nwrap_change)
+                        require(expected.count(saved) == 1, "wrong saved Nwrap")
+                        expected = expected.replace(saved, current)
+                    require(expected == r["model_id"], "model identity changed")
             states = [state(r) for r in records]
         else:
             states = [legacy(p, case, self.args.layout) for p in members]
             if not self.hdf:
                 ref.read_states(path, count, case, self.args.layout)
-        result = Result(path, info, members, records, states, {}, [], hashes(path))
+        result = Result(path, info, members, records, states, {}, [], hashes(path), nwrap=changes["Nwrap"])
         if words:
             result.draws = probe(result, path, [*prefix, tool], self.root / (name + "-after"), self.guard)
         if publish:

@@ -191,8 +191,10 @@ def rtx(ended=None, expected=None):
 
     until = time.monotonic() + 2.0
     while True:
+        started = time.monotonic()
         card = query("gpu=name,uuid,driver_version,utilization.gpu")
         pids = query("compute-apps=pid").splitlines()
+        until += time.monotonic() - started  # Query time still counts against the step deadline.
         fields = [v.strip() for v in card.split(",")]
         if ("\n" in card or len(fields) != 4 or not fields[0].endswith("RTX 4060")
                 or not fields[1].startswith("GPU-") or not re.fullmatch(r"[0-9.]+", fields[2])

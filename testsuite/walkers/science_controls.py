@@ -94,11 +94,37 @@ class Controls(unittest.TestCase):
             with self.subTest(fault=fault):
                 matrix.incompatible(run, fault)
 
+    def test_nwrap(self):
+        import restart_matrix as matrix
+        notice = " WARNING: restart Nwrap old=6 new=3\n"
+        def check(info=notice, err=notice, out="", change=(6, 3), status=0):
+            with tempfile.TemporaryDirectory() as work:
+                root = Path(work)
+                (root / "info").write_text(" RNG mode=continue input=v2-text\n" + info)
+                (root / "stderr").write_text(err)
+                (root / "stdout").write_text(out)
+                with patch.object(runner, "command", return_value=status):
+                    matrix.checked(["/usr/bin/true"], root, nwrap_change=change)
+        check()
+        check(err="", out=notice)
+        check(info="", err="", change=None)
+        for fault in (dict(info=""), dict(err=""), dict(info=notice*2), dict(out=notice),
+                      dict(change=None), dict(change=(5, 3)), dict(status=1),
+                      dict(info=notice+"Warning: unstable"), dict(out="Warning: unstable"),
+                      dict(err=notice+"Warning: unstable")):
+            with self.subTest(fault=fault), self.assertRaises(ValueError):
+                check(**fault)
+
     def test_settling(self):
         import science_suite as suite
         card = "NVIDIA GeForce RTX 4060, GPU-1, 555, "
         idle = card + "0"
-        with patch.object(suite.subprocess, "check_output", side_effect=[card+"7", "12", idle, ""]):
+        samples = iter([card+"7", "12", idle, ""])
+        def slow_query(*args, **kwargs):
+            clock.return_value += 1.1
+            return next(samples)
+        with patch.object(suite.time, "monotonic", return_value=0.) as clock, \
+                patch.object(suite.subprocess, "check_output", side_effect=slow_query):
             self.assertEqual(suite.rtx(ended=12), idle)
         for busy, pid, ended in ((idle, "13", 12), (idle, "12\n13", 12), (card+"9", "", None),
                                  (card+"N/A", "", 12), (idle, "N/A", 12)):

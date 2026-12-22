@@ -103,10 +103,12 @@ def run(d, timeout=120, exe=EXE, ranks=NP):
     launch = a.mpiexec.split() + ['-n', str(ranks)] if a.mpiexec else []
     return proc_run.run([exe], d, timeout, launcher=launch)
 
-def ok(d, ranks=NP):
+def ok(d, ranks=NP, *, nwrap_change=False):
     rc, out = run(d, ranks=ranks)
     if rc != 0: raise Failed(f'{d.name}: rc={rc}: ' + ' | '.join(out.strip().splitlines()[-8:])[-700:])
     info = (d / FOLDERS[-1] / 'info').read_text() if (d / FOLDERS[-1] / 'info').exists() else ''
+    if not nwrap_change and ('WARNING: restart Nwrap' in out or 'WARNING: restart Nwrap' in info):
+        raise Failed(f'{d.name}: unexpected Nwrap warning')
     if 'effective=philox' not in info: raise Failed(f'{d.name}: info does not say effective=philox')
     if 'gpu_resident = .true.' in (d / FOLDERS[-1] / 'acceleration').read_text() and 'resident groups' not in info:
         raise Failed(f'{d.name}: the resident path did not run')
@@ -577,12 +579,22 @@ def t_exchange():
 
 def t_nwrap(name):
     """Continue the same set twice. Theta/Dtau=5 puts the two Tau_p calls on opposite sides of the change."""
+    notice = 'WARNING: restart Nwrap old=5 new=10'
+    allowed = set()
+    if name in ('hmc', 'hmc_mala'):
+        allowed.add('Warning: HMC without Sequential and without Global_moves is not ergodic')
+    if name == 'global_tau':
+        allowed.add('Warning: Nt_sequential_end is smaller than Nt_sequential_start')
+
+    def warnings(text):
+        return [line.strip() for line in text.splitlines() if 'warning' in line.lower() and line.strip() not in allowed]
+
     setup = Setup(exchange=2) if a.sets == 'tempering' else SETUPS[name]
     d = setup.write(TMP / ('nwrap_' + name), 1, sweeps=1)
     ok(d)
     fixed = TMP / ('fixed_' + name)
     shutil.copytree(d, fixed)
-    ok(fixed)
+    fixed_out = ok(fixed)
     whole = setup.write(TMP / ('whole_' + name), 2, sweeps=1)
     ok(whole)
     bad = compare(fixed, whole, name)
@@ -590,14 +602,16 @@ def t_nwrap(name):
     pp = a.sets == 'parallel_params'
     f = d / ('Temp_1' if pp else '.') / 'parameters'
     f.write_text(f.read_text().replace('Nwrap = 5', 'Nwrap = 10'))
-    ok(d)
+    out = ok(d, nwrap_change=True)
+    # Only world rank zero prints the warning. In PP only Temp_1 changes.
+    if warnings(fixed_out) or warnings(out) != ([] if pp else [notice]):
+        bad.append(f'{name}: unexpected output warnings {warnings(fixed_out)}, {warnings(out)}')
     for folder in FOLDERS:
         changed = not pp or folder == 'Temp_1'
         for path, warn in ((fixed, False), (d, changed)):
             info = (path / folder / 'info').read_text()
-            warnings = [l.strip() for l in info.splitlines() if 'WARNING: restart Nwrap' in l]
-            if warnings != (['WARNING: restart Nwrap old=5 new=10'] if warn else []):
-                bad.append(f'{path.name}/{folder}: wrong Nwrap warnings {warnings}')
+            if warnings(info) != ([notice] if warn else []):
+                bad.append(f'{path.name}/{folder}: wrong Nwrap warnings {warnings(info)}')
             if 'input=v2' not in info: bad.append(f'{path.name}/{folder}: did not continue the set')
 
     def stream(path):
@@ -650,7 +664,7 @@ def t_nwrap_refused():
         rc, out = run(d)
         if rc in (0, None) or 'damaged, or written by another model, update scheme, build or walker' not in out:
             bad.append(f'{case}: expected the model refusal, rc={rc}: {out[-500:]}')
-        if snapshot(d) != before or 'WARNING: restart Nwrap' in (d / 'info').read_text():
+        if snapshot(d) != before or 'WARNING: restart Nwrap' in out or 'WARNING: restart Nwrap' in (d / 'info').read_text():
             bad.append(f'{case}: files changed or unexpected warning')
     return bad
 
