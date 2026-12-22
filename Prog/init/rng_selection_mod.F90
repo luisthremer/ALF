@@ -36,7 +36,8 @@ Module rng_selection_mod
   Use, intrinsic :: iso_fortran_env, only: error_unit
   Use Random_Wrap, only: RNG_FORTRAN, RNG_PHILOX, RNG_FORTRAN_VERSION, RNG_PHILOX_VERSION, RNG_STATE_VERSION
   Use accel_config_mod, only: Accel_declare_text, Accel_get_text, ACCEL_STABLE
-  Use comm_mod, only: comm_world, comm_world_size, comm_bcast, comm_allreduce_sum_i4
+  Use comm_mod, only: comm_world, comm_world_size, comm_world_rank, comm_barrier, comm_bcast, comm_allreduce_sum_i4
+  Use fs_mod, only: Remove_path
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
   Implicit none
   Private
@@ -204,6 +205,7 @@ Contains
     Type(rng_inventory_t) :: inventory
     Type(rng_support_t) :: support
     Integer :: mode
+    Logical :: removed
 
     If (continuation) then
        mode = RNG_RESUME
@@ -228,6 +230,10 @@ Contains
     If (.not.choice%allowed) then
        Write(error_unit,'(a)') 'ERROR: '//trim(choice%reason)
        Flush(error_unit)
+       ! As the refusals of the restart inventory: nothing was run, so the corrected run must not find RUNNING.
+       ! Every rank takes this branch (Rng_agree).
+       If (comm_world_rank()==0) removed = Remove_path('RUNNING')
+       Call comm_barrier(comm_world())
        Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
     Endif
     choice%input_hdf5 = binary

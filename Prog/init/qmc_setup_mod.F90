@@ -55,7 +55,7 @@ Module qmc_setup_mod
        &                     check_update_schemes_compatibility, get_Amplitude, get_CPU_MAX, &
        &                     get_Delta_t_Langevin_HMC, get_Delta_t_MALA_global, &
        &                     get_Delta_t_MALA_global_tau, get_Delta_t_MALA_sequential, &
-       &                     get_Global_MALA_moves, get_Global_moves, get_Global_tau_MALA_moves, &
+       &                     get_Global_MALA_moves, get_Global_moves, get_Global_tau_MALA_moves, get_Sequential_MALA, &
        &                     get_Global_tau_moves, get_ham_name, get_HMC, get_Langevin, &
        &                     get_Leapfrog_Steps, get_LOBS_EN, get_LOBS_ST, get_Ltau, get_Max_Force, &
        &                     get_MAX_Force_MALA_global, get_Max_Force_MALA_global_tau, &
@@ -445,7 +445,8 @@ Module qmc_setup_mod
       If (import .and. philox .and. problem=='') then
          Do iw = 1, N_w
             If (Field_input_same_stream(source(iw), seed_of(iw))) problem = 'a configuration import would '&
-                 & //'repeat the random numbers of the imported run: change the seeds file'
+                 & //'repeat the random numbers of the imported run: change the seeds file, and use no seeds '&
+                 & //'of an earlier run in this chain of imports'
          Enddo
       Endif
       ! The Langevin step of a continuation: the record of the walker, else Langevin_time_steps (C4).
@@ -526,11 +527,22 @@ Module qmc_setup_mod
       Logical, intent(in) :: described
       Character(*), intent(out) :: refusal
       Integer :: i
+      Logical :: continuous
 
       refusal = ''
-      If (Device_gpu_build()) then
+      continuous = get_Langevin() .or. get_HMC() .or. get_Global_MALA_moves()
+      Do i = 1, N_op
+         If (Op_V(i,1)%type==3) continuous = .true.
+         If (refusal=='' .and. Op_V(i,1)%type/=1 .and. Op_V(i,1)%type/=2 .and. Op_V(i,1)%type/=3) &
+              & refusal = 'Philox is not tested with fields of type 4'
+      Enddo
+      If (refusal=='' .and. (get_Sequential_MALA() .or. get_Global_tau_MALA_moves())) &
+           & refusal = 'Philox is not tested with sequential or global-tau MALA moves'
+      If (refusal=='' .and. Device_gpu_build()) then
          If (Accel_limit('philox', refusal)) then
             return                          ! the backend's own reason
+         Else If (continuous) then
+            refusal = 'Philox is not tested with continuous fields or updates in GPU builds'
          Else If (.not.Accel_get_log('gpu_disable')) then
             ! The device path: what the B12 tests draw on the device, and the walker's own stream.
             If (mpi_enabled) then
@@ -541,16 +553,8 @@ Module qmc_setup_mod
             Endif
          Endif
       Endif
-      If (refusal/='') return
-      If (get_Langevin() .or. get_HMC() .or. get_Global_MALA_moves()) then
-         refusal = 'Philox is not tested with Langevin, HMC or global MALA updates'
-      Else If (.not.described) then
-         refusal = 'Philox needs a Hamiltonian that describes itself: its runs write restart sets'
-      Endif
-      Do i = 1, N_op
-         If (refusal=='' .and. Op_V(i,1)%type/=1 .and. Op_V(i,1)%type/=2) &
-              & refusal = 'Philox is not tested with continuous or four-component fields of type 3 and 4'
-      Enddo
+      If (refusal=='' .and. .not.described) &
+           & refusal = 'Philox needs a Hamiltonian that describes itself: its runs write restart sets'
     End Subroutine Philox_check
 
     !> @brief A set is published by all parameter sets together: they need the same number of bins. Collective.

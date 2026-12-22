@@ -61,6 +61,14 @@ for walkers in (1, 2):
         if one[0] != two[0] or set(one[0]) & set(fresh[0]): bad.append(f'walkers={walkers} {label}: fallback draws not fixed')
         if one[1] != quiet[1]: bad.append(f'walkers={walkers} {label}: restored stream differs')
         if one[2] != walkers * ranks or silent[2]: bad.append(f'walkers={walkers} {label}: note printed {one[2]} and {silent[2]} times')
+# With rng = "philox" a Hamiltonian that does not describe itself is refused: its runs write restart sets.
+d = top / 'philox'; d.mkdir()
+(d / 'parameters').write_text(params(1).replace('Ltau = 0', "Ltau = 0, Accel_file = 'acceleration'"))
+(d / 'acceleration').write_text('&ACCEL\nrng = "philox"\n/\n')
+(d / 'seeds').write_text('8752143\n6469788\n7345512\n5521091\n')
+p = sp.run(launch + [str(driver), '0'], cwd=d, env=env, capture_output=True, text=True, errors='replace', timeout=60)
+if p.returncode == 0 or 'describes itself' not in p.stdout + p.stderr:
+    bad.append(f'undescribed Hamiltonian with Philox: rc={p.returncode}: {(p.stdout + p.stderr)[-400:]}')
 for line in bad: print('FAIL', line)
 if not bad:
     print('PASS: model hook stream')
