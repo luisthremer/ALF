@@ -37,8 +37,9 @@ A fresh run with the default Fortran generator keeps the old format, one `confou
   Keep them together and unchanged. The manifest checks sizes and file contents but has no run
   identifier. Do not mix runs or repack HDF5 checkpoints.
 * Keep `replaced.confin.manifest` and `replaced.confin_*` if you may need the previous input. The
-  script prints recovery commands. Save a separate copy before the next replacement removes that
-  set. Leave `confin.manifest.imported` in place after an import. It lets the script recognise plain
+  script prints recovery commands. Going back repeats the bins measured after that checkpoint, and
+  ALF appends them again. Put back copies of the measurement files from that time, or move the files
+  away before the run. Save a separate copy of the set before the next replacement removes it. Leave `confin.manifest.imported` in place after an import. It lets the script recognise plain
   output from that import.
 * If `out_to_in.pending` remains, the move was interrupted. Leave the marker and any
   `confin.manifest.old` in place, rerun the same script and check its messages before starting ALF.

@@ -147,6 +147,8 @@ SETS_END
   sets_moves $current
   echo "  mv replaced.confin.manifest confin.manifest"
   for file in $old; do echo "  mv $(sets_aside "$file") $file"; done
+  echo "Measurement files still hold the bins written after that checkpoint. Put back copies from that time or move"
+  echo "these files away before the next run, or the same bins are counted twice."
 }
 
 sets_to_in() {   # the output is a version 2 set

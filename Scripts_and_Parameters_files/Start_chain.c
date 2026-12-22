@@ -13,7 +13,7 @@ submit_entry() (
   # Run the restart script from this run directory before launching ALF.
   if [ -f out_to_in_temper.sh ]; then
     bash ./out_to_in_temper.sh || exit 1
-  elif [ -f out_to_in.sh ]; then
+  elif [ -f out_to_in.sh ] && ! ls Temp_*/confout_[0-9]* >/dev/null 2>&1; then
     bash ./out_to_in.sh || exit 1
   else
     # A first run or prepared input needs no move. Ignore logs and temporary files.
@@ -23,7 +23,7 @@ submit_entry() (
         confout.manifest|out_to_in.pending) ;;
         *) echo "${f##*/}" | grep -Eq '^confout_[0-9]+(\.g[0-9]+)?(\.h5)?$' || continue ;;
       esac
-      echo "job: $f needs an out_to_in script in this directory" >&2
+      echo "job: $f needs the matching out_to_in script (Temp_*: out_to_in_temper.sh) in this directory" >&2
       exit 1
     done
   fi
@@ -36,8 +36,9 @@ submit_entry() (
 )
 
 failed=()
-while read -r -a Variable; do
-  [ "${Variable[0]}" != stop ] || break
+# The list ends at "stop", at a blank line or at the end of the file (a last line without newline counts).
+while read -r -a Variable || [ "${#Variable[@]}" -gt 0 ]; do
+  [ "${#Variable[@]}" -gt 0 ] && [ "${Variable[0]}" != stop ] || break
   [ "${Variable[0]}" = Y ] || continue
 
   # Keep existing run names, including the omission of .0 in the couplings and beta.

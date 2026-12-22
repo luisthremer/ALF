@@ -44,7 +44,7 @@ export OMP_NUM_THREADS=$SLURM_CPUS_PER_TASK
 # Run the restart script from this run directory before launching ALF.
 if [ -f out_to_in_temper.sh ]; then
   bash ./out_to_in_temper.sh || exit 1
-elif [ -f out_to_in.sh ]; then
+elif [ -f out_to_in.sh ] && ! ls Temp_*/confout_[0-9]* >/dev/null 2>&1; then
   bash ./out_to_in.sh || exit 1
 else
   # A first run or prepared input needs no move. Ignore logs and temporary files.
@@ -54,7 +54,7 @@ else
       confout.manifest|out_to_in.pending) ;;
       *) echo "${f##*/}" | grep -Eq '^confout_[0-9]+(\.g[0-9]+)?(\.h5)?$' || continue ;;
     esac
-    echo "job: $f needs an out_to_in script in this directory" >&2
+    echo "job: $f needs the matching out_to_in script (Temp_*: out_to_in_temper.sh) in this directory" >&2
     exit 1
   done
 fi

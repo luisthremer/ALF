@@ -183,7 +183,9 @@ exists without restart input. If older input exists, skipping the move can repea
 Keep the following files if present.
 \begin{itemize}
 \item Keep \path{replaced.confin.manifest} and \path{replaced.confin_*} to restore the
-previous input set. The script prints the recovery commands. Back up this set separately
+previous input set. The script prints the recovery commands. Going back repeats the bins
+measured after that checkpoint, and ALF appends them again. Put back copies of the measurement
+files from that time, or move the files away before the run. Back up this set separately
 before the next replacement removes it.
 \item If a move stops with \path{out_to_in.pending}, leave the files in place and run the
 same script again. ALF refuses to start until the move finishes.
@@ -201,7 +203,9 @@ With a time limit they stop together.
 
 \subsubsection*{Random numbers}
 In the acceleration file, \path{rng = "auto"} selects the Fortran generator for a fresh run
-and restores the saved generator on continuation. A continuation needs no \path{seeds} file.
+and restores the saved generator on continuation. A continuation needs no \path{seeds} file. Keep
+the original one if the model draws random numbers during initialisation. Without it ALF uses
+a fixed stream for that step and warns.
 A conflicting explicit selection stops the run. To start with Philox, use \path{rng = "philox"}.
 Whole simulations with Philox on a real GPU have yet to be tested.
 

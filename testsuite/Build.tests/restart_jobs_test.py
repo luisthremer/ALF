@@ -26,7 +26,7 @@ class RestartJobs(unittest.TestCase):
     def test_templates(self):
         templates = sorted(SCRIPTS.glob("Jobfile*.sh"))
         self.assertTrue(templates)
-        # Input script, file present, script exit code, expected launch.
+        # Script that must run, file present, its exit code, expected launch, other script in the folder.
         cases = [(PLAIN, None, 0, True), (PLAIN, "confout_0", 0, True),
                  (TEMPER, "Temp_0/confout_1.h5", 0, True),
                  (None, None, 0, True), (None, "confin_0", 0, True),
@@ -34,7 +34,9 @@ class RestartJobs(unittest.TestCase):
                  (None, "Temp_0/confout_2.g1.h5", 0, False),
                  (None, "out_to_in.pending", 0, False), (None, "confout.log", 0, True),
                  (None, "confout_0.h5.tmp.123", 0, True),
-                 (PLAIN, "confout_0", 7, False), (TEMPER, None, 8, False)]
+                 (PLAIN, "confout_0", 7, False), (TEMPER, None, 8, False),
+                 (TEMPER, "Temp_0/confout_0", 0, True, PLAIN),
+                 (None, "Temp_0/confout_0", 0, False, PLAIN)]     # the plain script moves nothing in Temp_*
         for template in templates:
             # Omit site login profiles, stub modules and launchers, keep the job logic intact.
             job = "\n".join(line for line in template.read_text().splitlines()
@@ -44,7 +46,7 @@ srun() { echo launch >> trace; }
 mpiexec() { echo launch >> trace; }
 """ + job
             for shell in (["sh"], ["sh", "-e"], ["bash"], ["bash", "-e"]):
-                for script, output, status, launch in cases:
+                for script, output, status, launch, *other in cases:
                     with self.subTest(job=template.name, shell=shell, script=script, output=output, rc=status), \
                             tempfile.TemporaryDirectory() as tmp:
                         root = Path(tmp)
@@ -53,8 +55,8 @@ mpiexec() { echo launch >> trace; }
                             path = root / output
                             path.parent.mkdir(exist_ok=True)
                             path.touch()
-                        if script:
-                            (root / script).write_text(f'echo {script} >> trace\nexit {status}\n')
+                        for name in [script, *other]:
+                            if name: (root / name).write_text(f'echo {name} >> trace\nexit {status}\n')
                         result = run_job(root, shell + ["job.sh"])
                         self.assertEqual(result.returncode == 0, launch, result.stderr)
                         trace = root / "trace"
@@ -103,6 +105,50 @@ mpiexec() { echo launch >> trace; }
                                   "submit " + names[4], "submit " + names[5]])
                 summary = result.stderr.splitlines()[-1]
                 self.assertEqual(summary.split()[3:], [names[i] for i in (1, 3, 4)])
+
+    def sims(self, text, prepare=lambda root: None):
+        """Return code and trace of the driver for a Sims file whose entries have a prepared folder."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "Start").mkdir()
+            (root / "Start/parameters").write_text("Lx_R\n")
+            (root / "Start/job.sh").write_text("DIR_R Name_R\n")
+            # A submit command that reads its input must not swallow the rest of Sims.
+            stand_in(root / "sbatch", 'cat > /dev/null; echo "submit ${PWD##*/}" >> ../trace')
+            (root / "Sims").write_text(text)
+            prepare(root)
+            result = run_job(root, ["bash", str(SCRIPTS / "Start_chain.c")])
+            trace = root / "trace"
+            return result.returncode, [line.split("_Ly")[0] for line in
+                                       (trace.read_text().splitlines() if trace.exists() else [])]
+
+    def test_end_of_sims(self):
+        one, two = ("Y %d 2 1 1 1 1 1 1 0.1 2 3 4 5" % i for i in (1, 2))
+        both, first = ["submit Lx1", "submit Lx2"], ["submit Lx1"]
+        for text, submitted in ((f"{one}\n{two}\n", both), (f"{one}\n{two}", both),
+                                (f"{one}\nstop\n{two}\n", first), (f"{one}\n\n{two}\n", first)):
+            with self.subTest(text=text):
+                self.assertEqual(self.sims(text), (0, submitted))
+
+    def test_entry_scripts(self):
+        entry = "Y 1 2 1 1 1 1 1 1 0.1 2 3 4 5\nstop\n"
+        name = "Lx1_Ly2_JRe1_JRo1_JYe1_JGr1_U1_B1_dtau0.1"
+
+        def folder(scripts, output=None):
+            def prepare(root):
+                (root / name / "Temp_0").mkdir(parents=True)
+                (root / name / "job.sh").write_text("DIR_R Name_R\n")
+                for script in scripts: (root / name / script).write_text(f"echo {script} >> ../trace\n")
+                if output: (root / name / output).touch()
+            return prepare
+
+        def no_parameters(root):
+            folder([PLAIN])(root)
+            (root / "Start/parameters").unlink()
+
+        self.assertEqual(self.sims(entry, folder([PLAIN, TEMPER])), (0, [TEMPER, "submit Lx1"]))
+        self.assertEqual(self.sims(entry, folder([PLAIN], "Temp_0/confout_0")), (1, []))
+        self.assertEqual(self.sims(entry, no_parameters), (1, []))
 
 
 if __name__ == "__main__":
