@@ -12,7 +12,9 @@ CTest sets it for these tests. An unavailable query stops setup. The application
 Philox (`rng = "philox"`, #421): one walker per process draws on its host stream, in serial and MPI builds with plain
 files and the default stabilisation. The backend declares the limit `philox_builds` for every other build (tempering,
 parallel parameter sets, HDF5, STAB1/2/3, LOG). Run on the Intel Max 1550 with `DEBUG Devel` and `ALF_INTEL_AOT=pvc`
-only: no production build and no other Intel card was run.
+only, for Hubbard (Mz, SU(2), discrete and continuous fields) and Spin_Peierls (type 4). Other models and field
+types, an import of a configuration and a changed `Nwrap` under MPI are not refused and were not run;
+no production build and no other Intel card was run.
 
 - `accel_backend_sycl_onemkl_mod.F90`: the SYCL/oneMKL backend: installs the device variants of the `la_*` routines (adapters to `linalg_onemkl_mod`), its label, limits and settings, and fills the kernel table from `sycl_kernels_mod` (`Backend_start`).
 - `linalg_onemkl_mod.F90`: oneMKL implementations of the `la_*` routines, including device scratch, pivots and per-member status for grouped calls.
