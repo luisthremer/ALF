@@ -55,6 +55,20 @@ def smi(*args):
     return done.stdout if done.returncode == 0 else None
 
 
+def cpu_load(session):
+    before, _ = reading(session)
+    then = time.monotonic()
+    time.sleep(PERIOD)
+    after, _ = reading(session)
+    return 100*(after-before) / os.sysconf("SC_CLK_TCK") / (time.monotonic()-then)
+
+
+def require_idle(limit):
+    sid = os.getsid(0)
+    if foreign_gpu(sid) != [] or cpu_load(sid) >= limit or foreign_gpu(sid) != []:
+        raise ValueError("foreign CPU load, GPU busy or unreadable")
+
+
 def foreign_gpu(session):
     text = smi("--query-compute-apps=pid", "--format=csv,noheader")
     if text is None:

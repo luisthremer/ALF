@@ -3,47 +3,74 @@
 # B15 receiver, launched by rng_send.sh inside the archive's parent directory.
 set -eo pipefail
 umask 077
+guard="$PWD/work/testsuite/walkers/rng_guard.py"
+if [[ $1 != --guarded ]]; then
+    # Start a new session *outside* the supervisor. Its deadline survives a lost ssh client.
+    exec setsid --wait python3 -B "$guard" "$@"
+fi
+shift
+[[ ${B15_LOCK_FD:-} =~ ^[0-9]+$ && /proc/self/fd/$B15_LOCK_FD -ef "$HOME/alf-gpu-check/gpu.lock" ]] || exit 4
+flock -n "$B15_LOCK_FD" || exit 4
+check_idle() {
+    timeout 30 python3 -B "$guard" --idle || exit 4
+}
 source "$HOME/alf-gpu-check/env/nvhpc.sh"
 export ALF_GPU_CC=cc89 OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 PYTHONDONTWRITEBYTECODE=1
 base=$PWD
 script="$base/work/testsuite/walkers/rng_bench.py"
 case "$1" in
     prepare)
+        [[ ! -e evidence ]] || exit 4
+        jobs=3
         (
             cd work
-            export CUDA_VISIBLE_DEVICES=""
-            source configure.sh PGI noMPI NO-INTERACTIVE GPU=nvidia >../configure.log 2>../configure.err
-            timeout 20m make -j3 all >../make.log 2>../make.err
-            timeout 3m cmake -S testsuite -B testsuite/check -DALF_RESIDENT_BENCHMARKS=ON >../cmake.log 2>../cmake.err
-            timeout 10m cmake --build testsuite/check -j3 --target 91-rng-bench rng-demand resident-seed-layout \
+            check_idle
+            CUDA_VISIBLE_DEVICES="" source configure.sh PGI noMPI NO-INTERACTIVE GPU=nvidia >../configure.log 2>../configure.err
+            check_idle
+            CUDA_VISIBLE_DEVICES="" timeout 20m make -j"$jobs" all >../make.log 2>../make.err
+            check_idle
+            CUDA_VISIBLE_DEVICES="" timeout 3m cmake -S testsuite -B testsuite/check -DALF_RESIDENT_BENCHMARKS=ON >../cmake.log 2>../cmake.err
+            check_idle
+            CUDA_VISIBLE_DEVICES="" timeout 10m cmake --build testsuite/check -j"$jobs" --target 91-rng-bench rng-demand resident-seed-layout \
                 >../targets.log 2>../targets.err
             timeout 30 python3 - "$2" "$3" "$4" <<'PY'
 import hashlib, json, os, sys
 from pathlib import Path
 src = Path("../source.tgz")
-with open("../build.json", "x") as f:
-    json.dump(dict(commit=sys.argv[1], merged=sys.argv[2:], flags=os.environ["ALF_FLAGS_PROG"],
-                   archive=hashlib.sha256(src.read_bytes()).hexdigest()), f)
+record = dict(commit=sys.argv[1], merged=sys.argv[2:], flags=os.environ["ALF_FLAGS_PROG"],
+              archive=hashlib.sha256(src.read_bytes()).hexdigest())
+path = Path("../build.json")
+if path.exists():
+    if json.loads(path.read_text()) != record:
+        sys.exit("B15: conflicting build")
+else:
+    with path.open("x") as f:
+        json.dump(record, f)
 PY
         )
         flags=$(timeout 5 python3 -c 'import json;print(json.load(open("build.json"))["flags"])')
         cpu=$(timeout 5 python3 -c 'import os;print(max(os.sched_getaffinity(0)))')
+        check_idle
         timeout 600 python3 -B "$script" declare evidence --commit "$2" --flags="$flags" --cpu "$cpu" \
             >declare.log 2>declare.err
         timeout 10 sha256sum source.tgz build.json evidence/declared.json
         ;;
     pack)
         echo "$2  evidence/declared.json" | timeout 10 sha256sum -c -
+        # Preserve a failed acquisition too, but never silently package changes since analysis.
+        rc=0
+        python3 -B "$script" verify evidence "$2" >verify.log 2>verify.err || rc=$?
         timeout 60 mkdir package
         timeout 60 cp "$HOME"/alf-gpu-check/b15-"$2"-* package/
-        timeout 12h find evidence package -type f -print0 | timeout 12h xargs -0 sha256sum >inventory.sha
-        timeout 24h tar czf package.tgz source.tgz build.json *.log *.err inventory.sha package evidence
-        timeout 4h sha256sum package.tgz
+        find evidence package -type f -print0 | xargs -0 sha256sum >inventory.sha
+        tar czf package.tgz source.tgz build.json *.log *.err limits.jsonl inventory.sha package evidence
+        sha256sum package.tgz
+        exit "$rc"
         ;;
     analyze)
         # Keep the two JSON tables separate even for a failed measurement.
         rc=0
-        timeout 24h python3 -B "$script" analyze evidence "$2" >tables.log 2>analyze.err || rc=$?
+        python3 -B "$script" analyze evidence "$2" >tables.log 2>analyze.err || rc=$?
         if [[ -s tables.log ]]; then
             timeout 60 sed -n '1p' tables.log >kernel-only.log
             timeout 60 sed -n '2p' tables.log >full-simulation.log
@@ -54,9 +81,9 @@ PY
         # Unique logs also keep a refused invocation from truncating the first one.
         prefix=$(timeout 10 mktemp "$1.XXXXXXXX")
         rc=0
-        timeout --kill-after=30 6d python3 -B "$script" "$1" evidence "$2" >"$prefix.log" 2>"$prefix.err" || rc=$?
+        python3 -B "$script" "$1" evidence "$2" >"$prefix.log" 2>"$prefix.err" || rc=$?
         printf '%s exit %s. Logs in %s.log and %s.err\n' "$1" "$rc" "$prefix" "$prefix"
-        if [[ $1 == run ]]; then timeout 10 tail -1 "$prefix.log"; fi
+        timeout 10 tail -2 "$prefix.log"
         if [[ $rc != 0 ]]; then timeout 10 tail -5 "$prefix.err" >&2; fi
         exit "$rc"
         ;;

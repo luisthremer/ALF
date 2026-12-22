@@ -3,6 +3,7 @@
 import json
 import contextlib
 import io
+import re
 from unittest.mock import patch
 import sqlite3
 import sys
@@ -55,6 +56,14 @@ def controls(root):
     copied = copy_initial(root, root / "copy", 1)
     assert set(copied) == {"confout.manifest", "Temp_0/confout_0.g8.h5"}
     assert all((root / "copy" / x).read_bytes() == (root / x).read_bytes() for x in copied)
+    from restart_inventory import inventory, read_set
+    try:
+        read_set(root, inventory(root), session.prod.bench.workload(4, "mz1"), None, None)
+    except ValueError as exc:
+        assert "HDF5" in str(exc)
+        print("Detected unsupported HDF5 state, copy preserved")
+    else:
+        raise AssertionError("HDF5 set accepted by text reader")
     (root / "confout.manifest").write_text((root / "confout.manifest").read_text().replace("Temp_0", "../"))
     expect_failure("wrong set folder", lambda: copy_initial(root, root / "copy", 1))
     (root / "stderr").write_text("ERROR: restart inventory: cannot continue from ./confout_0.g2: damaged")
@@ -68,6 +77,15 @@ def controls(root):
         print("Detected repeated session")
     else:
         raise AssertionError("repeat survived")
+    with patch.object(session, "identity", side_effect=AssertionError("reached probe in alternate folder")):
+        expect_failure("alternate real declaration",
+                       lambda: session.declare(root / "other", session.SimpleNamespace(
+                           commit="a"*40, rehearsal=False, cpu=0, flags="")))
+    pmon = root / "monitor.pmon"
+    pmon.write_text("#Date Time gpu pid type\n2026/12/22 12:00:00 0 124 G 4 0\n"
+                    "2026/12/22 12:00:00 0 125 C 1 4\n")
+    assert session.graphics_clients(pmon) == [124]
+    print("Detected graphics client (advisory only)")
 
 
 
@@ -101,16 +119,31 @@ def monitoring(root):
     watch.samples = samples
     watch.update = lambda end: None
     with patch.object(monitor, "foreign_gpu", return_value=[]):
+        watch.before()  # a finished job in an untimed stage or between windows
+        watch.window = 10**9
         try:
             watch.before()
         except session.Busy:
             pass
         else:
-            raise AssertionError("foreign job left between launches")
-    require_idle = session.require_idle
-    expect_failure("load inside correctness record", lambda: require_idle(samples, 10**9, 4*10**9))
+            raise AssertionError("missed foreign job inside the production window")
+        watch.window = None
+        samples[2]["cpu_percent"] = 10.
+        watch.before()
+        samples[2]["cpu_percent"] = 0.
+    with patch.object(monitor, "foreign_gpu", return_value=[17]):
+        try:
+            watch.before()
+        except session.Busy:
+            pass
+        else:
+            raise AssertionError("launched while busy")
+    assert not k.busy(samples, 4*10**9+1, 5*10**9)
     samples[4]["gpu_pids"] = []
-    require_idle(samples, 10**9, 4*10**9)
+    samples[4]["cpu_percent"] = 10.
+    assert not k.busy(samples, 4*10**9+1, 5*10**9)
+    assert "CPU" in k.busy(samples, 4*10**9-1, 5*10**9)
+    samples[4]["cpu_percent"] = 0.
     samples[4]["gpu_pids"] = [17]
     d = dict(cells=[dict(id="clean")], production=[dict(id="disturbed"), dict(id="unrun")])
     session.write(root / "stops.jsonl", dict(stop="GPU busy"))
@@ -120,6 +153,60 @@ def monitoring(root):
         (root / f"{name}.jsonl").write_text("".join(json.dumps(row)+"\n" for row in rows))
     assert session.repeats(d, root) == ["disturbed", "unrun"]
     print("Detected missing brackets, gap, CPU limit, unseen work, unreadable and foreign GPU, stopped tail")
+
+
+def timing_edits(root, d, digest, a):
+    """Make actual edits only in the disposable integration fixture, before any packaging."""
+    out = root / "run/runs/0/out"
+    case = root / "run" / d["production"][0]["id"]
+    path = case / "runs.jsonl"
+    rows = session.k.jsonl(path)
+    rows[4]["process_s"] *= 2
+    for label, file, changed in (
+            ("edited kernel ns", out, re.sub(r"(rep index=2 .*? ns=)(\d+)", r"\g<1>1\2", out.read_text(), count=1)),
+            ("edited production process_s", path, "".join(json.dumps(r)+"\n" for r in rows))):
+        old = file.read_bytes()
+        assert old != changed.encode()
+        try:
+            file.write_text(changed)
+            session.assess(root, d, digest, a)
+        except ValueError as exc:
+            assert "timing" in str(exc), exc
+            print("Detected", label, exc)
+        else:
+            print("SURVIVED", label)
+            yield label
+        finally:
+            file.write_bytes(old)
+
+
+def dispatch(root):
+    """Linux-only control, no GPU calls. Include a detached, TERM-ignoring grandchild."""
+    import fcntl
+    import rng_guard as guard
+
+    lock = root / "gpu.lock"
+    with patch.object(guard.monitor, "foreign_gpu", return_value=[]), \
+            patch.object(guard.monitor, "cpu_load", return_value=0.), lock.open("a") as taken:
+        fcntl.flock(taken, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        assert guard.launch(root, "prepare", ["false"], 5) == 4
+    for pid, load in (([], 10.), ([123], 0.), (None, 0.)):
+        with patch.object(guard.monitor, "foreign_gpu", return_value=pid), \
+                patch.object(guard.monitor, "cpu_load", return_value=load):
+            for stage in ("prepare", "pack", "analyze"):
+                assert guard.launch(root, stage, ["false"], 5) == 4
+    print("Detected lock conflict, busy CPU, foreign PID and unreadable GPU before build or packaging")
+    sleeper = "trap '' TERM; echo $$ > child; sleep 20 & echo $! > leaf; wait"
+    cmd = ["bash", "-c", 'echo $$ > parent; setsid bash -c "$1" & wait', "_", sleeper]
+    with patch.object(guard.monitor, "require_idle"):
+        assert guard.launch(root, "run", cmd, 2) == 124
+    for name in ("parent", "child", "leaf"):
+        pid = int((Path.cwd() / name).read_text())
+        assert not Path(f"/proc/{pid}").exists()
+    assert session.k.jsonl(Path("limits.jsonl"))[-1]["reason"] == "timeout"
+    with lock.open("a") as released:
+        fcntl.flock(released, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    print("Detected stage timeout, all three PIDs gone, lock released")
 
 
 def statistics():
@@ -230,11 +317,18 @@ def integration_test(root):
     session.write(root / "declared.json", d)
     digest = k.sha(root / "declared.json")
     expect_failure("partial real list", lambda: session.listing(root, digest))
+    def stopped_profile(*args):
+        profiles(*args)
+        raise session.Busy("foreign GPU process before another launch")
+
+    profiles = session.profiles
     for stage in session.STAGES:
         if stage == "repeat" and not session.repeats(d, root / "run"):
             continue
-        assert session.session(root, d, digest, a, stage) == 0
+        with patch.object(session, "profiles", stopped_profile):
+            assert session.session(root, d, digest, a, stage) == (3 if stage == "profile" else 0)
     tables = session.assess(root, d, digest, a)
+    print("Detected profile stop, retained completed work")
     assert len(tables[1]["cells"]) == 4 and len(tables[0]["cells"]) == 2
     assert all(not t["data"] and "speed_P_over_F" not in json.dumps(t) for t in tables)
     for history in tables[1]["attempts"].values():
@@ -244,6 +338,14 @@ def integration_test(root):
     for item in tables[1]["untimed"].values():
         assert len(item) == 16 and all("error" not in row for row in item.values()), item
     rehearsal(root)
+    assert not list(timing_edits(root, d, digest, a)), "unbound times"
+    monitor = root / "run/monitor.jsonl"
+    old = monitor.read_bytes()
+    try:
+        monitor.write_bytes(old + b"\n")
+        expect_failure("edited monitor log", lambda: session.validate_session(root, d, digest, "run"))
+    finally:
+        monitor.write_bytes(old)
     # A wrapper reporting exit zero cannot replace a proper harness proof.
     out = next((root / "correctness/check").glob("*-none.out"))
     out.write_text(out.read_text().replace("requests=256", "requests=1"))
@@ -255,6 +357,15 @@ if __name__ == "__main__":
         controls(Path(work))
         monitoring(Path(work))
         statistics()
+    if sys.argv[1:] == ["--dispatch"]:
+        cwd = Path.cwd()
+        with tempfile.TemporaryDirectory() as work:
+            os.chdir(work)
+            try:
+                dispatch(Path(work))
+            finally:
+                os.chdir(cwd)
+        sys.exit(0)
     if len(sys.argv) > 1:
         with contextlib.redirect_stdout(io.StringIO()) as log:
             if sys.argv[1] == "--integration":

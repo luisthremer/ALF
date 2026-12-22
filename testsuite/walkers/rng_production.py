@@ -142,6 +142,11 @@ def acquire(args, cell, root, layout, execute, specs=None, warm=None):
             print(json.dumps(row, allow_nan=False), file=out, flush=True)
 
 
+def check_clock(row, monotonic_ns):
+    start, end = monotonic_ns
+    require(end > start and row["process_s"] == (end-start)/1e9, f"{row['key']}: changed process timing")
+
+
 def inspect(args, cell, root, layout, binary, specs=None, warm=None, partial=False, kind="timed"):
     case = bench.workload(cell["side"], cell["name"])
     require(cell["parameters"] == case.edits and cell["seeds"] == list(SEEDS_BY_ID), "wrong declared parameters")

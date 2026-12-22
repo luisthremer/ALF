@@ -1,7 +1,8 @@
 #  Copyright (C) 2026 The ALF project. GPL v3 or later; see LICENSE and LICENSES/LicenseRef-ALF-additional-terms.txt.
-"""B15 single-use sessions. Only acquisition holds the machine lock. Analysis reads deterministic paths."""
+"""B15 single-use sessions. Analysis reads deterministic paths and checks acquisition seals."""
 import argparse
 import contextlib
+import ctypes
 import fcntl
 import io
 import math
@@ -89,8 +90,11 @@ def arguments(declared):
 
 def declare(root, a):
     require(re.fullmatch("[a-f0-9]{40}", a.commit), "full integrated commit required")
-    root.mkdir()
     real = not a.rehearsal
+    if real:
+        require(root == Path.home() / "alf-gpu-check/gate" / ("b15-" + a.commit) / "evidence"
+                and REPO == root.parent / "work", "wrong real declaration directory")
+    require(not root.exists(), "existing declaration directory")
     env = dict(ENV, OMP_TARGET_OFFLOAD="MANDATORY" if real else "DISABLED")
     os.environ.update(env)
     parameters(REPO)
@@ -104,15 +108,22 @@ def declare(root, a):
         require(a.cpu is not None and a.cpu in os.sched_getaffinity(0) and len(os.sched_getaffinity(0)) > 1,
                 "reserve a measurement core and a separate monitor core")
     args = arguments(declared)
+    if real:
+        monitor.require_idle(k.CPU_LIMIT)
     layout = seed_layout(args.probe)
-    declared.update(layout=dict(widths=layout.widths, limit=layout.limit),
-                    schedules=k.write_schedules(root / "schedules"))
+    declared.update(layout=dict(widths=layout.widths, limit=layout.limit))
     declared["cells"], declared["unavailable"] = k.declaration()
-    declared["production"] = [prod.specification(args, side, name)
-                              for side in ((4, 8, 12, 16) if real else (4,)) for name in prod.NAMES]
+    declared["production"] = []
+    for side in ((4, 8, 12, 16) if real else (4,)):
+        for name in prod.NAMES:
+            if real:
+                monitor.require_idle(k.CPU_LIMIT)  # specification executes the intrinsic demand probe
+            declared["production"].append(prod.specification(args, side, name))
     declared["control"] = prod.specification(args, 4, "mz1", "correctness")
     declared["calibration"] = [prod.specification(args, side, "su2_0", "calibration")
                                for side in ((12, 16) if real else (4,))]
+    root.mkdir()
+    declared["schedules"] = k.write_schedules(root / "schedules")
     write(root / "declared.json", declared)
     print(k.sha(root / "declared.json"))
 
@@ -146,15 +157,35 @@ class Busy(Exception):
     pass
 
 
+def graphics_clients(path):
+    """Advisory only. pmon -o DT prefixes gpu, pid and type with date and time."""
+    pids = set()
+    with path.open() as log:
+        for line in log:
+            fields = line.split()
+            if len(fields) >= 5 and fields[2].isdigit() and fields[3].isdigit() and "G" in fields[4]:
+                pids.add(int(fields[3]))
+    return sorted(pids)
+
+
 class Watch:
     """One persistent sampler on other cores. Poll only outside measured intervals."""
-    def __init__(self, path, d):
+    def __init__(self, path, d, lock=None):
         self.path, self.d = path, d
         self.sid = os.getsid(0)
         self.samples = []
-        self.checked = 0
+        self.window = None
+        self.timings = {}
+        self.lock_fds = (lock.fileno(),) if lock else ()
 
     def __enter__(self):
+        parent = os.getpid()
+
+        def watch_parent():
+            # Linux PR_SET_PDEATHSIG. Check the fork-to-prctl race as well.
+            if ctypes.CDLL(None).prctl(1, 9, 0, 0, 0) != 0 or os.getppid() != parent:
+                os._exit(4)
+
         cmd = [sys.executable, "-B", str(HERE / "rng_monitor.py"), str(self.path), str(self.sid),
                "real" if self.d["data"] else "rehearsal"]
         if self.d["cpu"] is not None:
@@ -165,8 +196,8 @@ class Watch:
             # Persistent pmon. It must not extend the period of the compute and CPU samples.
             with self.path.with_suffix(".pmon").open("x") as out, self.path.with_suffix(".err").open("x") as err:
                 self.graphics = subprocess.Popen(cmd[:3] + ["nvidia-smi", "pmon", "-d", "1", "-o", "DT"],
-                                                 stdout=out, stderr=err)
-        self.child = subprocess.Popen(cmd)
+                                                 stdout=out, stderr=err, preexec_fn=watch_parent)
+        self.child = subprocess.Popen(cmd, preexec_fn=watch_parent)
         self.offset = 0
         return self
 
@@ -195,22 +226,23 @@ class Watch:
         if self.d["data"]:
             if monitor.foreign_gpu(self.sid) != []:
                 raise Busy("foreign GPU process or unreadable query")
-            # Latch even a short job which has gone away before the next launch.
-            for i in range(max(1, self.checked), len(self.samples)):
-                pair = self.samples[i-1:i+1]
-                if i == 1:  # the very first reading only establishes the baseline
-                    pair = [dict(pair[0], cpu_percent=0.), pair[1]]
-                reason = k.busy(pair, pair[0]["ns"], pair[1]["ns"])
+            # Only latch work inside the current whole-cell window, including between its processes.
+            last = self.samples[-1]
+            if self.window is not None and last["ns"] > self.window:
+                reason = k.busy(self.samples, self.window, last["ns"])
                 if reason:
                     raise Busy(reason)
-            self.checked = len(self.samples)
+            elif last["cpu_percent"] >= k.CPU_LIMIT:
+                # The last interval ended before this window. Check current use once, never wait for idle.
+                if monitor.cpu_load(self.sid) >= k.CPU_LIMIT or monitor.foreign_gpu(self.sid) != []:
+                    raise Busy("machine busy before launch")
 
     def after(self, start, end):
         if not self.d["data"]:
             return
         self.update(end)
         why = k.busy(self.samples, start, end)
-        if why and self.d["data"]:
+        if why:
             raise Busy(why)
 
 
@@ -223,8 +255,8 @@ def process(watch, argv, path, kind, timeout, out="stdout", err="stderr"):
     watch.before()
     with (path / out).open("x") as so, (path / err).open("x") as se:
         start = time.time_ns()
-        then = time.perf_counter()
-        child = subprocess.Popen(cmd, cwd=path, stdout=so, stderr=se)
+        then = time.perf_counter_ns()
+        child = subprocess.Popen(cmd, cwd=path, stdout=so, stderr=se, pass_fds=watch.lock_fds)
         try:
             if real and kind == "memory":
                 rng_profile.sample(child, path / "memory.jsonl", timeout)
@@ -233,15 +265,22 @@ def process(watch, argv, path, kind, timeout, out="stdout", err="stderr"):
             child.kill()
             child.wait(timeout=20)
             rc = str(exc)
-        elapsed = time.perf_counter() - then
+        done = time.perf_counter_ns()
         end = time.time_ns()
+    if kind == "timed":
+        # Capture at process exit, before checks or the next launch. Never rebuild this map from logs.
+        subject = path / ("out" if out == "out" else "info")
+        key = str(path.relative_to(watch.path.parent))
+        require(key not in watch.timings, "duplicate timing")
+        watch.timings[key] = dict(start_ns=start, end_ns=end, monotonic_ns=[then, done],
+                                  raw=k.sha(subject) if subject.exists() else None)
     if real and kind == "trace":
         if rc == 0:
             rc = int((path / "exit").read_text()) if (path / "exit").exists() else "missing child status"
     else:
         (path / "exit").write_text(f"{rc}\n")
     return dict(argv=argv, command=cmd, binary=binary, kind=kind, pid=child.pid, rc=rc,
-                start_ns=start, end_ns=end, process_s=elapsed)
+                start_ns=start, end_ns=end, process_s=(done-then)/1e9)
 
 
 def kernel_cmd(args, directory, cell, reps=10):
@@ -256,7 +295,7 @@ def execute_alf(watch, kind):
 
 def control(d, a, dest, watch):
     with (dest / "check.out").open("x") as f, contextlib.redirect_stdout(f):
-        rc = k.check(a.binary, dest / "check", d["require_offload"], before=watch.before)
+        rc = k.check(a.binary, dest / "check", d["require_offload"], before=watch.before, pass_fds=watch.lock_fds)
     require(rc == 0, "kernel correctness failed")
     prod.acquire(a, d["control"], dest / "production", a.layout, execute_alf(watch, "correctness"))
     check_control(d, a, dest)
@@ -308,7 +347,7 @@ def measure(d, a, dest, watch, selected, attempt):
     with (dest / "windows.jsonl").open("x") as windows, (dest / "runs.jsonl").open("x") as log:
         for i, cell in enumerate(c for c in d["cells"] + d["production"] if c["id"] in selected):
             watch.before()
-            start = time.time_ns()
+            watch.window = start = time.time_ns()
             partial = False
             try:
                 if "mode" in cell:
@@ -326,6 +365,7 @@ def measure(d, a, dest, watch, selected, attempt):
                 raise
             finally:
                 end = time.time_ns()
+                watch.window = None
                 print(json.dumps(dict(id=cell["id"], start_ns=start, end_ns=end, partial=partial)),
                       file=windows, flush=True)
             watch.after(start, end)
@@ -338,9 +378,13 @@ def session_record(d, digest, stage):
                 declared=digest, stage=stage, attempt={"run": 1, "repeat": 2}.get(stage, 0))
 
 
-def require_idle(samples, start, end):
-    reason = k.busy(samples, start, end)
-    require(not reason, f"invalid prerequisite load record: {reason}")
+def seal_path(root, d, digest, stage):
+    return lock_dir(root, d) / f"b15-{digest}-{stage}.sha"
+
+
+def load_record(dest):
+    return {name: k.sha(dest / name) if (dest / name).exists() else None
+            for name in ("session.json", "windows.jsonl", "monitor.jsonl", "stops.jsonl")}
 
 
 def validate_session(root, d, digest, stage):
@@ -352,11 +396,17 @@ def validate_session(root, d, digest, stage):
         require(row.get(key) == value, f"{stage}: wrong {key}")
     require(row["check"] == ("pending" if stage == "correctness" else "passed") and
             (dest / "finished.json").is_file(), "no passed check or unfinished session")
+    require(k.sha(dest / "finished.json") == read(seal_path(root, d, digest, stage)), "changed session seal")
     finished = read(dest / "finished.json")
+    require(finished["logs"] == load_record(dest), "changed session or load log")
     require(row["started"] <= finished["begin"] < finished["end"], "bad session timestamps")
     if d["data"] and stage in ("correctness", "calibrate"):
-        require_idle(k.jsonl(dest / "monitor.jsonl"), finished["begin"], finished["end"])
-    require(not (dest / "stops.jsonl").exists() or stage in ("run", "repeat"), "stopped prerequisite")
+        # Keep coverage checks. These stages have no timed window to invalidate.
+        reason = k.busy(k.jsonl(dest / "monitor.jsonl"), finished["begin"], finished["end"])
+        require(reason in (None, "foreign CPU load", "foreign GPU process"), f"invalid prerequisite monitor: {reason}")
+    stop = k.jsonl(dest / "stops.jsonl")
+    require(finished["stopped"] == bool(stop) and len(stop) <= 1, "wrong stop record")
+    require(not stop or stage in ("run", "repeat", "profile"), "stopped prerequisite")
     if stage != "correctness":
         gate = root / "correctness/passed.json"
         require(row["gate"] == k.sha(gate) and read(gate)["end"] < row["started"], "wrong or late correctness record")
@@ -375,17 +425,14 @@ def verify_gate(root, d, digest, a):
 def session(root, d, digest, a, stage):
     folder = lock_dir(root, d)
     dest = root / stage
-    with (folder / "gpu.lock").open("a") as lock:
+    inherited = os.environ.get("B15_LOCK_FD") if d["data"] else None
+    lock_path = folder / "gpu.lock"
+    with (os.fdopen(os.dup(int(inherited)), "a") if inherited else lock_path.open("a")) as lock:
+        require(os.path.samefile(lock.fileno(), lock_path), "wrong machine lock")
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         if d["data"]:
             # Do not consume an attempt when the machine is already in use.
-            require(monitor.foreign_gpu(os.getsid(0)) == [], "GPU busy or unreadable")
-            before, _ = monitor.reading(os.getsid(0))
-            then = time.monotonic()
-            time.sleep(1)
-            after, _ = monitor.reading(os.getsid(0))
-            require(100*(after-before) / os.sysconf("SC_CLK_TCK") / (time.monotonic()-then) < k.CPU_LIMIT,
-                    "foreign CPU load before session")
+            monitor.require_idle(k.CPU_LIMIT)
         gate = None
         if stage != "correctness":
             verify_gate(root, d, digest, a)
@@ -408,7 +455,7 @@ def session(root, d, digest, a, stage):
                                           users=subprocess.run(["who"], capture_output=True, timeout=10,
                                                                text=True).stdout if d["data"] else None))
         require(k.write_schedules(dest / "schedules") == d["schedules"], "wrong schedules")
-        with Watch(dest / "monitor.jsonl", d) as watch:
+        with Watch(dest / "monitor.jsonl", d, lock) as watch:
             begin = time.time_ns()
             try:
                 watch.before()
@@ -427,9 +474,12 @@ def session(root, d, digest, a, stage):
                 end = time.time_ns()
                 watch.update(end)
         stopped = (dest / "stops.jsonl").exists()
-        write(dest / "finished.json", dict(begin=begin, end=end, stopped=stopped))
-        if d["data"] and stage in ("correctness", "calibrate") and not stopped:
-            require_idle(k.jsonl(dest / "monitor.jsonl"), begin, end)
+        write(dest / "finished.json", dict(begin=begin, end=end, stopped=stopped,
+                                          timings=watch.timings, logs=load_record(dest)))
+        seal = k.sha(dest / "finished.json")
+        write(seal_path(root, d, digest, stage), seal)
+        print(f"{stage} SHA-256 {seal}", flush=True)
+        validate_session(root, d, digest, stage)
         if stage == "correctness" and not stopped:
             write(dest / "passed.json", dict(record, check="passed", end=end, evidence=check_control(d, a, dest)))
         if stage == "run":
@@ -439,7 +489,7 @@ def session(root, d, digest, a, stage):
 
 def main(argv):
     ap = argparse.ArgumentParser()
-    ap.add_argument("stage", choices=("declare", *STAGES, "analyze"))
+    ap.add_argument("stage", choices=("declare", *STAGES, "analyze", "verify"))
     ap.add_argument("root", type=Path)
     ap.add_argument("digest", nargs="?")
     ap.add_argument("--commit")
@@ -457,6 +507,10 @@ def main(argv):
         args.layout = SimpleNamespace(**d["layout"])
         if a.stage == "analyze":
             return final(root, d, a.digest, args)
+        if a.stage == "verify":
+            selected = verify_inventory(root, d, a.digest, args)
+            attempts(root, d, selected, args)
+            return 0
         return session(root, d, a.digest, args, a.stage)
     except (*prod.ERRORS, subprocess.SubprocessError, Busy) as exc:
         print(f"B15 refused: {exc}", file=sys.stderr)
@@ -499,7 +553,12 @@ def profile_production(d, a, dest, cell, source, acquire):
             prod.acquire(a, cell, path, a.layout, execute_alf(acquire, kind), specs, warm)
             continue
         try:
-            records, results, errors = prod.inspect(a, cell, path, a.layout, d["exe"], specs, warm, kind=kind)
+            partial = (dest / "stops.jsonl").exists()
+            records, results, errors = prod.inspect(a, cell, path, a.layout, d["exe"], specs, warm,
+                                                     partial=partial, kind=kind)
+            for missing in specs[len(records):]:
+                if kind != "diagnostic":
+                    faults[missing["route"]].append(f"{kind}/{missing['key']}: stopped before launch")
         except prod.ERRORS as exc:
             details[kind] = dict(error=str(exc))
             if kind != "diagnostic":
@@ -603,7 +662,8 @@ def verify_inventory(root, d, digest, a):
     selected = repeats(d, root / "run")
     expected = [s for s in STAGES if s != "repeat" or selected]
     markers = {x.name for x in lock_dir(root, d).glob(f"b15-{digest}-*")}
-    require(markers == {f"b15-{digest}-{s}" for s in expected}, "missing, extra or repeated session marker")
+    require(markers == {f"b15-{digest}-{s}{ext}" for s in expected for ext in ("", ".sha")},
+            "missing, extra or repeated session marker")
     require({x.name for x in root.iterdir() if x.is_dir()} == set(expected + ["schedules"]),
             "missing, extra or repeated session directory")
     sessions = set(root.rglob("session*.json"))
@@ -620,6 +680,27 @@ def verify_inventory(root, d, digest, a):
     return selected
 
 
+def check_timings(dest, rows, production):
+    seals = read(dest / "finished.json")["timings"]
+
+    def check(folder, row, name):
+        seal = seals.pop(folder, None)
+        require(seal and (row["start_ns"], row["end_ns"]) == (seal["start_ns"], seal["end_ns"]),
+                f"{folder}: changed timing window")
+        path = dest / folder / name
+        require(seal["raw"] == (k.sha(path) if path.exists() else None), f"{folder}: changed raw timing")
+        if name == "info":
+            prod.check_clock(row, seal["monotonic_ns"])
+
+    for i, row in enumerate(rows):
+        check(f"runs/{i}", row, "out")
+    for cell in production:
+        for row in k.jsonl(dest / cell["id"] / "runs.jsonl"):
+            if "start_ns" in row:
+                check(cell["id"] + "/" + row["key"], row, "info")
+    require(not seals, "missing timing records")
+
+
 def attempts(root, d, selected, a):
     attempts = {}
     for stage in (["run", "repeat"] if selected else ["run"]):
@@ -631,6 +712,7 @@ def attempts(root, d, selected, a):
         allowed = {"runs", "schedules"} | {cid for cid, w in windows.items() if not w.get("missing")}
         require(all(p.name in allowed for p in dest.iterdir() if p.is_dir()), "undeclared attempt directory")
         require([r["cell"] for r in rows] == [c["id"] for c in ks], "missing, extra or repeated kernel row")
+        check_timings(dest, rows, d["production"])
         for i, (r, cell) in enumerate(zip(rows, ks)):
             w = windows[r["cell"]]
             require(r["argv"] == kernel_cmd(a, dest, cell) and r["out"] == f"runs/{i}/out" and
@@ -725,6 +807,8 @@ def assess(root, d, digest, a):
         require(all(math.isfinite(v) and v >= 0 for v in costs), f"{stage}: missing monitor cost")
         telemetry[stage] = dict(samples=len(samples), max_period_s=max(periods), max_query_s=max(costs),
                                 median_query_s=prod.median(costs), median_period_s=prod.median(periods))
+        if d["data"]:
+            telemetry[stage]["graphics_pids_advisory"] = graphics_clients(root / stage / "monitor.pmon")
     for table in (report, full):
         table.update(declaration=digest, commit=d["commit"], monitor=telemetry,
                      coverage_assumption="independent repetitions, paired ranges include every observation")

@@ -78,6 +78,7 @@ def outputs(root, n):
 
 def philox_state(raw, owner, case, progress, seed=None):
     """Validate a whole-uniform stream, including cursor and the two sweep legs per site."""
+    check(not raw.startswith(b"\x89HDF\r\n\x1a\n"), "HDF5 state unsupported by the B15 text reader")
     header, separator, fields = raw.partition(b"\nconfiguration\n")
     generation, bins, sweeps, equal, tau = progress
     area = case.vertices * case.slices
@@ -108,6 +109,7 @@ def read_set(root, entries, case, progress, seeds):
     states = []
     for i in range(len(entries)):
         path, counts, digest = entries[0, i]
+        check(path.suffix != ".h5", f"{path}: HDF5 set unsupported by the B15 text reader")
         check(progress is None or counts == progress, f"{path}: wrong absolute progress {counts} vs {progress}")
         raw = (root / path).read_bytes()
         philox_state(raw, i, case, counts, seeds[i] if seeds else None)

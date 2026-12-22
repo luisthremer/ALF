@@ -313,10 +313,11 @@ def busy(samples, start, end):
     after = [s for s in ordered if s["ns"] >= end]
     if not before or not after:
         return "gap in the monitor log"
-    inside = [before[-1]] + [s for s in ordered if start < s["ns"] < end] + [after[0]]
-    if any(b["ns"] - a["ns"] > GAP_NS for a, b in zip(inside, inside[1:])) or \
-            any(s["cpu_percent"] is None for s in inside[1:]):
+    bracket = [before[-1]] + [s for s in ordered if start < s["ns"] < end] + [after[0]]
+    if any(b["ns"] - a["ns"] > GAP_NS for a, b in zip(bracket, bracket[1:])):
         return "gap in the monitor log"
+    # The left bracket proves coverage. Its interval cannot overlap a later start.
+    inside = [s for s in bracket if s["ns"] >= start]
     if any(s["gpu_pids"] is None for s in inside):
         return "GPU query unreadable"
     if any(s["gpu_pids"] for s in inside):
@@ -596,7 +597,7 @@ def command(exe, schedule_file, cell, reps=WARMUPS + PAIRS, output="sum", fault=
             output, fault]
 
 
-def check(exe, work, require_offload=False, before=None, replay=False):
+def check(exe, work, require_offload=False, before=None, replay=False, pass_fds=()):
     """The short correctness matrix is checked from raw streams both at acquisition and at final review."""
     work = Path(work)
     if not replay:
@@ -611,7 +612,7 @@ def check(exe, work, require_offload=False, before=None, replay=False):
         if not replay:
             if before:
                 before()
-            done = subprocess.run(cmd, cwd=work, capture_output=True, timeout=120)
+            done = subprocess.run(cmd, cwd=work, capture_output=True, timeout=120, pass_fds=pass_fds)
             prefix.with_suffix(".out").write_bytes(done.stdout)
             prefix.with_suffix(".err").write_bytes(done.stderr)
             prefix.with_suffix(".json").write_text(json.dumps(dict(argv=cmd, rc=done.returncode, exe=sha(exe))))
