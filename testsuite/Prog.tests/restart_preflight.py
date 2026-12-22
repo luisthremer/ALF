@@ -41,7 +41,7 @@ Max_Force = 0.25, Delta_t_Langevin_HMC = 0.1
 """
 
 def run(d):
-    rc, out = proc_run.run(LAUNCH + [EXE], d, 60)    # a timeout leaves no rank behind
+    rc, out = proc_run.run([EXE], d, 60, launcher=LAUNCH)    # a timeout leaves no rank behind
     return (None, 'HANG') if rc is None else (rc, out)
 
 BASES = {}
@@ -157,8 +157,6 @@ def c_surplus(d):   shutil.copy(d / rec(0), d / rec(7)); return refused(d, 'conf
 def c_mixed(d):                                        # a record of the other format beside it
     (d / f'confin_{NP-1}{"" if SFX else ".h5"}').write_bytes(b'not read')
     return refused(d, 'confin_')
-def c_pending(d):                                       # out_to_in.sh was interrupted
-    (d / 'out_to_in.pending').write_text('v2\n'); return refused(d, 'out_to_in')
 def c_late(d):  return damaged(d, NP-1)                        # damaged record of the last rank
 def w_valid(d): return accepted(d)
 def w_late(d):  return damaged(d, 2*NP-1)                       # only a later walker's record is damaged
@@ -209,7 +207,7 @@ def s_cpumax(d):    # CPU_MAX stops all ranks in the same bin: the per-bin histo
     return why
 CASES = [('valid', 'discrete', c_valid), ('noseeds', 'discrete', c_noseeds), ('badseeds', 'discrete', c_badseeds), ('orphan', 'discrete', c_orphan),
          ('alias', 'discrete', c_alias), ('surplus', 'discrete', c_surplus), ('mixed', 'discrete', c_mixed),
-         ('late', 'discrete', c_late), ('pending', 'discrete', c_pending),
+         ('late', 'discrete', c_late),
          ('walkers-valid', 'walkers', w_valid), ('walkers-late', 'walkers', w_late),
          ('walkers-format', 'walkers', w_format),
          ('steps-zero', 'langevin', s_zero), ('steps-negative', 'langevin', s_negative),

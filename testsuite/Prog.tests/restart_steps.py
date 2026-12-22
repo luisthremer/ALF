@@ -49,7 +49,7 @@ def folder(name, seeds=(8752143, 6469788, 7345512, 5521091), **kw):
 
 def run(d, np=NP, timeout=60):
     """(return code or None for a timeout, output). No process of the run is left afterwards."""
-    return proc_run.run(launch(np) + [EXE], d, timeout)
+    return proc_run.run([EXE], d, timeout, launcher=launch(np))
 
 def ok(d, np=NP):
     rc, out = run(d, np)
@@ -62,9 +62,21 @@ def shift(d, np=NP):     # confout -> confin with the script users run
     sp.run(['bash', OUT_TO_IN], cwd=d, check=True, stdout=sp.DEVNULL, timeout=60)
 def clean(d, keep_confout=False):
     """What a user does with a killed run before starting it again from its confin files."""
-    for p in d.rglob('*'):
-        if p.is_file() and (p.name == 'RUNNING' or p.name == 'data.h5' or p.name.endswith(('_scal', '_eq', '_tau', '_info'))
-                            or (p.name.startswith('confout') and not keep_confout)): p.unlink()
+    # On CephFS the last rename of a killed rank can finish after the rank exits.
+    # Require two empty scans, allowing for the observed 0.3 s delay.
+    deadline = time.monotonic() + 10
+    empty = False
+    while time.monotonic() < deadline:
+        found = False
+        for p in d.rglob('*'):
+            if p.is_file() and (p.name in ('RUNNING', 'data.h5') or p.name.endswith(('_scal', '_eq', '_tau', '_info'))
+                                or (p.name.startswith('confout') and not keep_confout)):
+                p.unlink(missing_ok=True)
+                found = True
+        if not found and empty: return
+        empty = not found
+        if empty: time.sleep(0.4)
+    raise RuntimeError(f'{d}: cleanup did not settle')
 
 def observables(d):
     """The weighted equal-time results: the step of the first forces pass enters their weight."""

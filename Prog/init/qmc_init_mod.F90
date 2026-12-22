@@ -50,7 +50,7 @@ module qmc_init_mod
   Use QMC_runtime_var, only: get_global_mala_moves, get_global_tau_mala_moves, get_ltau, get_mpi_per_parameter_set, &
        &                     get_n_global_tau, get_n_global_tau_mala, get_nbin, get_nwrap, get_sequential_mala, &
        &                     read_and_broadcast_qmc_var_and_ham_name, set_mpi_per_parameter_set, &
-       &                     apply_CPU_MAX_policy, get_N_walkers, get_Unstable_threshold
+       &                     apply_CPU_MAX_policy, get_N_walkers, get_Restart_import_configuration, get_Unstable_threshold
   Use Hamiltonian_main, only: ham, Clear_Ham_state, Set_Group_Comm, Ltrot, Group_Comm, &
        & Setup_observable_owners, Clear_observable_owners
   Use Control, only: Control_init, Control_Print, Control_set_threshold, Control_summary
@@ -58,7 +58,7 @@ module qmc_init_mod
   Use replay_mod, only: Replay_init, Replay_finish
   Use Trace_updates_mod, only: Trace_init, Trace_finish
   Use accel_config_mod, only: Accel_get_real
-  Use tempering_mod, only: Tempering_setup, Tempering_folder
+  Use tempering_mod, only: Tempering_setup, Tempering_folder, Tempering_probe
   Use lowrank_update_mod, only: Lowrank_finalize
   Use entanglement_mod, only: Init_Entanglement_replicas
   Use iso_fortran_env, only: error_unit
@@ -66,7 +66,7 @@ module qmc_init_mod
   Use program_variant_mod, only: parallel_params_enabled
   Use Langevin_HMC_mod, only: Langevin_history_select
   Use fs_mod, only: Remove_path
-  Use restart_set_mod, only: Set_writes_v2, Set_check_unmoved
+  Use restart_set_mod, only: Set_writes_v2, Set_present, Set_preflight, Set_accept, set_owner_t
   Use rng_selection_mod, only: rng_selection_t
   Use qmc_setup_mod, only: Init_hdf5_file, Setup_model, Setup_walker_fields, Setup_update_schemes, Setup_continuous, Write_info_parameters, &
        &                   Write_info_start, Write_info_end, Setup_accel
@@ -94,15 +94,25 @@ contains
     Integer, intent(out) :: NBin_eff
     Integer :: N_op, iw
     Type(rng_selection_t) :: selection
+    Type(set_owner_t), allocatable :: inputs(:)
+    Logical :: published, importing_set
 
     chunk_size_gb = 0.d0
     Call Start_parallel()
-    Call Claim_run_directory()
-    Call Set_up_groups()
+    Call Check_run_directory()
+    published = Set_present()
+    If (.not.published) Call Claim_run_directory()
+    Call Set_up_groups(published)
 
     Call Write_info_start(file_info, file_git_info)
     Call read_and_broadcast_QMC_var_and_ham_name(Group_Comm)
     Call Setup_accel()
+    importing_set = published .and. get_Restart_import_configuration()
+    If (published) then
+       Call Set_preflight(igroup,get_N_walkers(),comm_size(Group_Comm),get_Restart_import_configuration(),inputs)
+       Call Claim_run_directory()
+       If (.not.importing_set) Call Tempering_probe()
+    Endif
     Call Init_shared_memory()
     NBin_eff = get_NBin()
 
@@ -111,8 +121,8 @@ contains
     Call apply_CPU_MAX_policy()
 
     allocate(walkers(get_N_walkers()))
-    Call Setup_walker_fields(walkers, N_op, selection)
-    Call Open_data_file()
+    Call Setup_walker_fields(walkers, N_op, selection, inputs)
+    If (.not.importing_set) Call Open_data_file()
 
     Call Control_set_threshold(get_Unstable_threshold())
     Call Trace_init(comm_world_rank(),comm_world_size())
@@ -130,6 +140,9 @@ contains
     Enddo
     Call Write_info_parameters(walkers(1)%sigma, file_info, walkers(1)%NSTM, N_op, chunk_size_gb, selection)
 
+    If (importing_set) Call Tempering_probe()
+    If (published) Call Set_accept(importing_set)
+    If (importing_set) Call Open_data_file()
   end Subroutine QMC_init
 
   !> @brief Finish each complete parameter set. Remove RUNNING and end MPI only on success.
@@ -238,12 +251,16 @@ contains
     Call comm_init()
   end Subroutine Start_parallel
 
-  !> @brief Check the existing lock and restart set before creating RUNNING or probing the parameter folders.
+  !> @brief Claim the run folder after checking the lock and any published set.
   Subroutine Claim_run_directory()
-    Call Check_run_directory()
-    Call Set_check_unmoved()
+    Integer :: ios
+
     If (.not.is_root(comm_world())) return
-    open (unit=5, file='RUNNING', status='replace', action='write')
+    open (unit=5, file='RUNNING', status='new', action='write', iostat=ios)
+    If (ios/=0) then
+       Write(error_unit,*) 'ERROR: cannot create RUNNING. Check for another run in this directory.'
+       Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+    Endif
     write (5,*) "ALF is running"
     close (5)
   End Subroutine Claim_run_directory
@@ -267,10 +284,8 @@ contains
        write (error_unit,*) "       (run the analysis)"
        write (error_unit,*) "    2) the configuration files are not corrupted"
        write (error_unit,*) "       (e.g., h5dump confout_*.h5 or check number of lines in confout_*)"
-       write (error_unit,*) "    3) If either data or configuration file are currupted (rare event), either"
-       write (error_unit,*) "       * [PREFERED] remove them and start fresh (safe)"
-       write (error_unit,*) "       * repair them (if you know what you are doing)"
-       write (error_unit,*) "         (difficult or impossible; ensure data and configuration files synced)"
+       write (error_unit,*) "    3) check the measurement bins against the checkpoint before resuming"
+       write (error_unit,*) "       Keep confout.manifest and its files together. Use a new folder for a fresh run."
        write (error_unit,*) "    4) remove the file RUNNING manually before resubmition"
        write (error_unit,*) "Afterwards, you may rerun the simulation."
        if (mpi_enabled) then
@@ -290,13 +305,15 @@ contains
   end Subroutine Release_run_directory
 
   !> @brief Tempering checks, parameter-set communicators, shared memory, entanglement replicas, info file names.
-  Subroutine Set_up_groups()
+  Subroutine Set_up_groups(published)
+    Logical, intent(in) :: published
     Integer :: Isize, Irank, Isize_g, color, key, comm_sub
     ISIZE = comm_world_size()
     IRANK = comm_world_rank()
     igroup = 0
 
     Call Tempering_setup(Isize)
+    If (.not.published) Call Tempering_probe()
 
     ! Parameter-set communicators and shared memory exist only with MPI (without it Group_Comm stays unset)
     if (mpi_enabled) then

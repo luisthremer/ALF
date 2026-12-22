@@ -42,7 +42,7 @@ Module restart_text_mod
   Use runtime_error_mod, only: Is_finite
   Implicit none
   Private
-  Public :: Restart_read_text, Restart_import_text, Restart_write_text, Legacy_read_text, Legacy_write_text
+  Public :: Restart_header_text, Restart_read_text, Restart_import_text, Restart_write_text, Legacy_read_text, Legacy_write_text
 
   Character(*), parameter :: magic = '#ALF_RESTART 2', hex = '0123456789ABCDEF'
   Integer, parameter :: dp = Kind(0.d0)
@@ -402,19 +402,23 @@ Contains
     Decode_bits=.true.
   End Function Decode_bits
 
-  ! Import: any identity of even hex length, returned as stored.
-  Subroutine Read_stored(s,label,saved)
+  ! Decode the stored identity when its length can differ. Bound a set read by the target.
+  Subroutine Read_stored(s,label,saved,max_bytes)
     Type(text_input_t), intent(inout) :: s
     Character(*), intent(in) :: label
     Character(:), allocatable, intent(out) :: saved
     Character(:), allocatable :: row
     Character(256) :: detail
     Integer :: n,i,j,ios,high,low,first
+    Integer(int64), intent(in), optional :: max_bytes
+    Integer(int64) :: capacity
 
     If (.not.s%ok) return
-    s%ok=s%remaining<huge(0)-1
+    capacity=s%remaining
+    If (present(max_bytes)) capacity=min(capacity,len(label)+1+2*max_bytes)
+    s%ok=capacity<huge(0)-1
     If (.not.s%ok) return
-    Allocate(character(int(s%remaining)+1) :: row,stat=ios,errmsg=detail)
+    Allocate(character(int(capacity)+1) :: row,stat=ios,errmsg=detail)
     If (ios/=0) then
        s%ok=.false.
        return
@@ -499,6 +503,54 @@ Contains
     End associate
   End Subroutine Read_rng
 
+  Subroutine Read_header(s,record)
+    Type(text_input_t), intent(inout) :: s
+    Type(restart_record_t), intent(inout) :: record
+    Call Read_label(s,magic)
+    If (.not.s%ok) return
+    record%format_version=RESTART_VERSION
+    record%rng%logical_id=Small(s,'walker_id')
+    record%rng%parameter_group=Small(s,'parameter_group')
+    record%generation=Number(s,'generation')
+    record%bins=Number(s,'bins')
+    record%sweeps=Number(s,'sweeps')
+    record%equal_count=Number(s,'equal_count')
+    record%tau_count=Number(s,'tau_count')
+  End Subroutine Read_header
+
+  !> @brief Read owner, progress and generator before the model supplies the field layout.
+  !> @details Skip the variable-length identities. The full decoder validates them after setup.
+  Subroutine Restart_header_text(path,record,ok)
+    Character(*), intent(in) :: path
+    Type(restart_record_t), intent(out) :: record
+    Logical, intent(out) :: ok
+    Type(text_input_t) :: s
+    Integer(int64) :: cache_size
+    Integer :: ios, i, nl, take
+
+    ok=.false.
+    Call Open_input(path,s)
+    If (.not.s%ok) return
+    Call Read_header(s,record)
+    If (Number(s,'n_op')<0) s%ok=.false.
+    If (Number(s,'n_time')<0) s%ok=.false.
+    cache_size=Number(s,'cache_length')
+    Do i=1,merge(2,1,cache_size>0)
+       Do while (s%ok .and. s%remaining>0)
+          If (s%first>s%last) Call Fill(s)
+          If (.not.s%ok) exit
+          nl=index(s%buffer(s%first:s%last),achar(10))
+          take=merge(nl,s%last-s%first+1,nl>0)
+          s%first=s%first+take
+          s%remaining=s%remaining-take
+          If (nl>0) exit
+       Enddo
+    Enddo
+    record%rng%algorithm=Small(s,'rng/algorithm')
+    Close(s%unit,iostat=ios)
+    ok=s%ok .and. ios==0
+  End Subroutine Restart_header_text
+
   Subroutine Read_v2(s,target,record,ok)
     Type(text_input_t), intent(inout) :: s
     Type(restart_target_t), intent(in) :: target
@@ -512,16 +564,7 @@ Contains
     Type(restart_target_t) :: extents
 
     ok=.false.
-    Call Read_label(s,magic)
-    If (.not.s%ok) return
-    record%format_version=RESTART_VERSION
-    record%rng%logical_id=Small(s,'walker_id')
-    record%rng%parameter_group=Small(s,'parameter_group')
-    record%generation=Number(s,'generation')
-    record%bins=Number(s,'bins')
-    record%sweeps=Number(s,'sweeps')
-    record%equal_count=Number(s,'equal_count')
-    record%tau_count=Number(s,'tau_count')
+    Call Read_header(s,record)
     ops=Number(s,'n_op')
     times=Number(s,'n_time')
     cache_length=Number(s,'cache_length')
@@ -535,7 +578,12 @@ Contains
        If (cache_length>0) Call Read_stored(s,'cache_id',record%cache_id)
     Else
        If (.not.allocated(target%model_id)) return
-       Call Read_identity(s,'model_id',target%model_id,record%model_id)
+       If (target%allow_nwrap_change) then
+          ! Nwrap can gain at most range(0) decimal places. Record_valid checks the decoded bytes.
+          Call Read_stored(s,'model_id',record%model_id,len(target%model_id,kind=int64)+range(0))
+       Else
+          Call Read_identity(s,'model_id',target%model_id,record%model_id)
+       Endif
        If (cache_length>0) then
           If (.not.allocated(target%cache_id)) return
           Call Read_identity(s,'cache_id',target%cache_id,record%cache_id)

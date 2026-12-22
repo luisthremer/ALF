@@ -2,6 +2,7 @@
 """Exercise the shipped job templates and Sims driver without a scheduler (#373)."""
 import os
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import unittest
@@ -26,17 +27,24 @@ class RestartJobs(unittest.TestCase):
     def test_templates(self):
         templates = sorted(SCRIPTS.glob("Jobfile*.sh"))
         self.assertTrue(templates)
-        # Script that must run, file present, its exit code, expected launch, other script in the folder.
+        # Script that must run, files present, its exit code, expected launch, other script in the folder.
         cases = [(PLAIN, None, 0, True), (PLAIN, "confout_0", 0, True),
                  (TEMPER, "Temp_0/confout_1.h5", 0, True),
                  (None, None, 0, True), (None, "confin_0", 0, True),
-                 (None, "confout_0", 0, False), (None, "confout.manifest", 0, False),
-                 (None, "Temp_0/confout_2.g1.h5", 0, False),
-                 (None, "out_to_in.pending", 0, False), (None, "confout.log", 0, True),
+                 (None, "confout_0", 0, False), (None, "confout.manifest", 0, True),
+                 (None, "Temp_0/confout_2.g1.h5", 0, True),
+                 (None, "confout.manifest.import", 0, True),
+                 (PLAIN, "confout.manifest.import", 0, True),
+                 (None, "confout.manifest", 7, True, PLAIN, TEMPER),
+                 (None, "dangling", 7, True, PLAIN),
+                 (None, "confout_1.g5", 0, True), (None, "confout.log", 0, True),
                  (None, "confout_0.h5.tmp.123", 0, True),
                  (PLAIN, "confout_0", 7, False), (TEMPER, None, 8, False),
                  (TEMPER, "Temp_0/confout_0", 0, True, PLAIN),
-                 (None, "Temp_0/confout_0", 0, False, PLAIN)]     # the plain script moves nothing in Temp_*
+                 (None, "confout_0.h5", 0, False), (PLAIN, "confout_0.h5", 0, True),
+                 # The plain script moves nothing in Temp_*, whatever lies in the run root.
+                 (None, "Temp_0/confout_0", 0, False, PLAIN),
+                 (None, "confout_0 Temp_0/confout_0", 0, False, PLAIN)]
         for template in templates:
             # Omit site login profiles, stub modules and launchers, keep the job logic intact.
             job = "\n".join(line for line in template.read_text().splitlines()
@@ -51,10 +59,13 @@ mpiexec() { echo launch >> trace; }
                             tempfile.TemporaryDirectory() as tmp:
                         root = Path(tmp)
                         (root / "job.sh").write_text(job)
-                        if output:
-                            path = root / output
-                            path.parent.mkdir(exist_ok=True)
-                            path.touch()
+                        if output == "dangling":
+                            (root / "confout.manifest").symlink_to("missing")
+                            (root / "confout_0").touch()
+                        else:
+                            for path in [root / name for name in (output or "").split()]:
+                                path.parent.mkdir(exist_ok=True)
+                                path.touch()
                         for name in [script, *other]:
                             if name: (root / name).write_text(f'echo {name} >> trace\nexit {status}\n')
                         result = run_job(root, shell + ["job.sh"])
@@ -139,7 +150,11 @@ mpiexec() { echo launch >> trace; }
                 (root / name / "Temp_0").mkdir(parents=True)
                 (root / name / "job.sh").write_text("DIR_R Name_R\n")
                 for script in scripts: (root / name / script).write_text(f"echo {script} >> ../trace\n")
-                if output: (root / name / output).touch()
+                if output == "dangling":
+                    (root / name / "confout.manifest").symlink_to("missing")
+                    (root / name / "confout_0").touch()
+                elif output:
+                    (root / name / output).touch()
             return prepare
 
         def no_parameters(root):
@@ -148,7 +163,34 @@ mpiexec() { echo launch >> trace; }
 
         self.assertEqual(self.sims(entry, folder([PLAIN, TEMPER])), (0, [TEMPER, "submit Lx1"]))
         self.assertEqual(self.sims(entry, folder([PLAIN], "Temp_0/confout_0")), (1, []))
+        for name_of_output in ("confout.manifest", "confout.manifest.import", "Temp_0/confout_0.g2.h5", "confout_0.g2"):
+            self.assertEqual(self.sims(entry, folder([], name_of_output)), (0, ["submit Lx1"]))
+        self.assertEqual(self.sims(entry, folder([PLAIN, TEMPER], "confout.manifest")), (0, ["submit Lx1"]))
+        self.assertEqual(self.sims(entry, folder([PLAIN], "confout.manifest.import")), (0, [PLAIN, "submit Lx1"]))
+        self.assertEqual(self.sims(entry, folder([PLAIN], "dangling")), (0, ["submit Lx1"]))
         self.assertEqual(self.sims(entry, no_parameters), (1, []))
+
+    def test_commands_in_texts(self):
+        """The recovery commands of the user texts, run on a set of two walkers."""
+        manifest = ("ALF-restart-manifest 1\n" "owner 0 0 7 . - 4 18C0328B5F8073C8 80 1 1 0\n"
+                    "owner 1 0 7 Temp_1 h5 9 18C0328B5F8073C8 80 1 1 0\n" "end\n")
+        for text in ("CHANGELOG.md", "Documentation/running.tex"):
+            lines = (SCRIPTS.parent / text).read_text().splitlines()
+            moves = [line for line in lines if line.startswith("mv confout")]
+            check = re.findall(r"^awk '[^']*' confout\.manifest\.previous$", "\n".join(lines), re.M)
+            self.assertIn("mv confout.manifest.previous confout.manifest", moves)
+            self.assertIn("mv confout.manifest.import confout.manifest", moves)
+            self.assertEqual(len(check), 1)
+            self.assertIn("mv confout.manifest.start confout.manifest", "\n".join(lines))
+            with self.subTest(text=text), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                for copy in ("previous", "start", "import"): (root / f"confout.manifest.{copy}").write_text(manifest)
+                listed = subprocess.run(check[0], shell=True, cwd=root, capture_output=True, text=True, timeout=10)
+                self.assertEqual(listed.stdout, "./confout_0.g7 - 4 80\nTemp_1/confout_0.g7 h5 9 80\n", listed.stderr)
+                for move in moves:
+                    (root / "confout.manifest").write_text("newer\n")
+                    subprocess.run(move, shell=True, cwd=root, check=True, timeout=10)
+                    self.assertEqual((root / "confout.manifest").read_text(), manifest)
 
 
 if __name__ == "__main__":

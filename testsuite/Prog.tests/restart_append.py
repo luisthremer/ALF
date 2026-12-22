@@ -35,7 +35,7 @@ Nwrap = 5, NSweep = 2, NBin = 1, Ltau = 1
 
 def run(d, exe=EXE, env=None):
     cmd = [a.mpiexec] + a.mpiexec_flags.split() + [str(NP)] if a.mpiexec else []
-    return proc_run.run(cmd + [exe], d, 60, dict(os.environ, **env) if env else None)
+    return proc_run.run([exe], d, 60, dict(os.environ, **env) if env else None, launcher=cmd)
 
 folders = ['Temp_0', 'Temp_1'] if a.sets else ['.']
 first = TMP / 'first'; first.mkdir()
