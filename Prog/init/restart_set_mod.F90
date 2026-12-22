@@ -58,17 +58,26 @@ Contains
 
   !> @brief Agree on the sole restart-set input before choosing the startup path.
   !> @details A dangling link is a damaged manifest too. INQUIRE alone would miss it.
+  !> A recovery copy without the manifest is a run whose state was removed: never start fresh beside it.
   Logical Function Set_present()
     Character(256), allocatable :: names(:)
-    Integer :: n_found
+    Integer :: n_found, i
     Logical :: ok
 
-    Call List_directory('.',names,ok)
+    ! The listing fails if another program adds a file while it is read.
+    Do i = 1, 3
+       Call List_directory('.',names,ok)
+       If (ok) exit
+    Enddo
     Call comm_allreduce_sum_i4(merge(1,0,ok),n_found,comm_world())
     If (n_found/=comm_world_size()) Call Stop_set('cannot list the run folder')
     Call comm_allreduce_sum_i4(merge(1,0,any(names==current)),n_found,comm_world())
     If (n_found/=0 .and. n_found/=comm_world_size()) Call Stop_set('not every rank sees '//current)
     Set_present = n_found/=0
+    If (Set_present) return
+    Call comm_allreduce_sum_i4(merge(1,0,any(names==previous .or. names==saved_start)),n_found,comm_world())
+    If (n_found/=0) Call Stop_set(current//' is missing beside its recovery copy '//previous//' or '//saved_start &
+         & //'. To continue, restore it or rename a complete copy to '//current//'. For a new run use a new folder.')
   End Function Set_present
 
   !> @brief Validate the published set collectively before RUNNING, directory probes and model setup.

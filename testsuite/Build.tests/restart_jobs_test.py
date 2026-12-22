@@ -2,6 +2,7 @@
 """Exercise the shipped job templates and Sims driver without a scheduler (#373)."""
 import os
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import unittest
@@ -173,7 +174,7 @@ mpiexec() { echo launch >> trace; }
         for text in ("CHANGELOG.md", "Documentation/running.tex"):
             lines = (SCRIPTS.parent / text).read_text().splitlines()
             moves = [line for line in lines if line.startswith("mv confout")]
-            check = [line for line in lines if line.startswith("awk ") and "confout.manifest" in line]
+            check = re.findall(r"^awk '[^']*' confout\.manifest\.previous$", "\n".join(lines), re.M)
             self.assertIn("mv confout.manifest.previous confout.manifest", moves)
             self.assertEqual(len(check), 1)
             self.assertIn("mv confout.manifest.start confout.manifest", "\n".join(lines))
@@ -181,8 +182,7 @@ mpiexec() { echo launch >> trace; }
                 root = Path(tmp)
                 for copy in ("previous", "start"): (root / f"confout.manifest.{copy}").write_text(manifest)
                 listed = subprocess.run(check[0], shell=True, cwd=root, capture_output=True, text=True, timeout=10)
-                self.assertEqual(listed.stdout, "./confout_0.g7 4 bytes 80 bins\n"
-                                                "Temp_1/confout_0.g7.h5 9 bytes 80 bins\n", listed.stderr)
+                self.assertEqual(listed.stdout, "./confout_0.g7 - 4 80\nTemp_1/confout_0.g7 h5 9 80\n", listed.stderr)
                 for move in moves:
                     (root / "confout.manifest").write_text("newer\n")
                     subprocess.run(move, shell=True, cwd=root, check=True, timeout=10)

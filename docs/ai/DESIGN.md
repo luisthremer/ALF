@@ -616,7 +616,8 @@ If present, it alone selects the input. Read the listed files directly, ignoring
 inputs, even after an import. A damaged set stops the start. Never choose a higher numbered
 file or a recovery copy automatically. Without the manifest use the plain inventory, with
 exactly one legacy input per walker, canonical IDs starting at zero and one encoding per
-parameter set, or start fresh if no input is present.
+parameter set, or start fresh if no input is present. Refuse to start if only a recovery copy
+(`.previous` or `.start`) is there: the state of that run was removed, not finished.
 
 Before creating `RUNNING`, probing the parameter directories or setting up the model,
 `Set_preflight` checks the manifest, file digests, record headers, walker counts and RNG

@@ -19,8 +19,9 @@ plain inputs left by an earlier import. Both recovery commands in the
 [publication protocol](../ai/DESIGN.md#checkpoint-selection-and-publication) leave later
 measurement bins in place. The walker and manifest formats are unchanged.
 
-**Reversal.** Revert the single merge commit for this decision, keeping ADR 0014 and the
-codecs. To resume with the script-based build (`ad514d70`), use its matching script on the
+**Reversal.** Revert the later commits that touch this start or its texts, newest first, then
+the single merge commit for this decision with `git revert -m 1`. PR 414 lists them. Keep ADR
+0014 and the codecs. To resume with the script-based build (`ad514d70`), use its matching script on the
 published set before launching that build. Work on a copy with the current manifest and its
 listed files, parameters and matching measurements. Keep the recovery copies separately.
 In the other direction, a published set from that build works directly. If its script

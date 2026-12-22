@@ -161,9 +161,11 @@ check the bin number and completeness of the previous set and run
 \begin{lstlisting}[style=bash]
 mv confout.manifest.previous confout.manifest
 \end{lstlisting}
-For the check, this command lists the files of the set with their sizes and completed bins:
+For the check, this command prints for each file name, format (\path{h5}: the name ends in \path{.h5},
+\path{-}: text), size in bytes and completed bins:
 \begin{lstlisting}[style=bash]
-awk '$1=="owner" {f=$5"/confout_"$3".g"$4; if ($6=="h5") f=f".h5"; print f, $7" bytes", $9" bins"}' confout.manifest.previous
+awk '$1=="owner" {print $5"/confout_"$3".g"$4,
+     $6, $7, $9}' confout.manifest.previous
 \end{lstlisting}
 Every listed file must be there with that size. At the start ALF also compares the contents
 and stops if a file is missing or changed.
@@ -181,7 +183,8 @@ those bins again.
 
 \subsubsection*{Plain checkpoints}
 Without \path{confout.manifest}, ALF continues from \path{confin_<id>} files (with
-\path{.h5} for HDF5) and starts fresh if none exist. For plain Fortran output move
+\path{.h5} for HDF5) and starts fresh if none exist. If the manifest is missing but
+\path{confout.manifest.previous} or \path{confout.manifest.start} is there, ALF stops instead. For plain Fortran output move
 \path{confout_<id>} to input with \path{bash ./out_to_in.sh} in the run root.
 For tempering and parallel parameter sets run \path{bash ./out_to_in_temper.sh} once
 in the run root containing the \path{Temp_<n>} folders. Copy the script there from
@@ -227,7 +230,8 @@ have an extra bin. On a full disk text output can lose bins even if ALF reports 
 
 \subsubsection*{Starting new statistics from saved configurations}
 For a warm-up followed by a different update scheme, for example, prepare the restart input
-in a separate directory and supply new \path{seeds}. For a set, copy each listed file to
+in a separate directory, copy \path{parameters} and the acceleration file and supply new \path{seeds}.
+For a set, list its files with the command above, applied to \path{confout.manifest}, and copy each one to
 the corresponding folder under its plain input name, e.g. \path{confout_0.g5.h5} becomes
 \path{confin_0.h5}. Leave the manifest in the original directory. Set
 \texttt{Restart\_import\_configuration = .true.} in \texttt{\&VAR\_QMC} for one run only,

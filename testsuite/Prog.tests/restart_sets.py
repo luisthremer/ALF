@@ -407,6 +407,9 @@ def t_refusals():
                 (d / MANIFESTS[0]).read_text()[:-1] + ' ' * 512 + 'x\n'), 'damaged or incomplete')
             + refused('dangling', lambda d: ((d / 'confout.manifest').unlink(), (d / 'confout.manifest').symlink_to('absent')),
                       'damaged or incomplete')
+            + refused('lost', lambda d: (d / MANIFESTS[0]).rename(d / MANIFESTS[1]), 'is missing beside', 'new folder')
+            + refused('lost_plain', lambda d: ((d / MANIFESTS[0]).rename(d / MANIFESTS[2]), (d / MANIFESTS[1]).unlink(missing_ok=True),
+                                               (d / 'confin_0').write_text('x\n')), 'is missing beside', 'new folder')
             + refused('both', lambda d: ((d / 'confin_0').write_text('x\n'), switch_import(d, True)),
                       'Restart_import_configuration=.false.', 'new folder')
             + refused('model', lambda d: edit(d, 'ham_U = 4.0', 'ham_U = 5.0'), 'cannot continue from')

@@ -24,10 +24,12 @@ completed checkpoint** after a normal run, use this command in the run root.
 mv confout.manifest.previous confout.manifest
 ```
 
-**Check the copy first.** This lists its files with their sizes and completed bins:
+**Check the copy first.** For each file this prints name, format (`h5`: the name ends in `.h5`,
+`-`: text), size in bytes and completed bins:
 
 ```sh
-awk '$1=="owner" {f=$5"/confout_"$3".g"$4; if ($6=="h5") f=f".h5"; print f, $7" bytes", $9" bins"}' confout.manifest.previous
+awk '$1=="owner" {print $5"/confout_"$3".g"$4,
+     $6, $7, $9}' confout.manifest.previous
 ```
 
 Every listed file must be there with that size (`ls -l`). At the start ALF also compares the
@@ -47,7 +49,8 @@ Restore measurement files from the same checkpoint or move them aside before res
 #### Plain checkpoints still use the script
 
 Without `confout.manifest`, ALF continues from plain `confin_<id>` or `confin_<id>.h5`
-files and starts fresh if there are none. Default Fortran runs still write plain
+files and starts fresh if there are none. If `confout.manifest` is missing but one of its
+recovery copies is there, ALF stops instead. Default Fortran runs still write plain
 `confout_<id>` or `confout_<id>.h5`. Move these to input before continuing.
 
 | Run | Command in the run root |
@@ -81,8 +84,8 @@ is optional for continuation. If a model draws random numbers during initialisat
 original file preserves those draws. Without it ALF uses a fixed stream for that step and warns.
 
 To start **new statistics from saved fields**, for example after a warm-up with a different update
-scheme, prepare a separate directory. For a set, copy just the files listed by the current
-manifest to the corresponding folders as plain inputs, e.g. `confout_0.g17.h5` becomes
+scheme, prepare a separate directory with your `parameters` and acceleration file. For a set, copy just the files listed by the current
+manifest (the command under "Going back" lists them, with `confout.manifest` at its end) to the corresponding folders as plain inputs, e.g. `confout_0.g17.h5` becomes
 `confin_0.h5`. Leave the manifest and measurements behind. Supply new `seeds` and set
 `Restart_import_configuration = .true.` in `&VAR_QMC` for one run only. ALF discards the saved random
 stream, forces, adaptive step and counters. Set the switch back to `.false.` for continuation.
