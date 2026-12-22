@@ -42,6 +42,8 @@ without a record: do not rely on such a continuation being exact, import instead
 random numbers from `seeds`, no saved generator state, forces, steps or counters. It is refused if a
 parameter-set folder already holds measurement output (`data.h5` or a file ending in `_scal`, `_eq` or
 `_tau`). Set it back to `.false.` afterwards.
+Under tempering without PARALLEL_PARAMS, `&VAR_QMC` and with it this switch are read from the root `parameters`
+only; a switch in `Temp_<n>/parameters` has no effect.
 
 ### 2026-12-22 Checked HDF5 checkpoints (#372, #265)
 
